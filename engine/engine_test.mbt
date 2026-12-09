@@ -284,4 +284,28 @@ test "PacketEncoder writes 64B header, 32B opcodes, 64B quads, empty clip, and s
   assert_eq(read_u32_le(pkt, 256 + 52), (8.0 : Float).reinterpret_as_uint())
   assert_eq(read_u32_le(pkt, 256 + 56), (-4.0 : Float).reinterpret_as_uint())
   assert_eq(read_u32_le(pkt, 256 + 60), 0U)
+
+  // Zero-area quads (w <= 0 or h <= 0) must produce empty bounds and be skipped on encode
+  let zero_w : @engine.NbQuad = {
+    ..shadow_only,
+    x: 8.5,
+    y: 0.0,
+    w: 0.0,
+    h: 12.0,
+    fill: @nb.Color::rgb(255, 255, 255),
+  }
+  assert_eq(
+    @engine.quad_paint_bounds_px(zero_w),
+    @nb.Rect::new(8.5, 0.0, 0.0, 0.0),
+  )
+  let enc_z = @engine.PacketEncoder::new(
+    8U,
+    100,
+    100,
+    1.0,
+    @nb.Color::transparent(),
+  )
+  enc_z.push_quad(zero_w, 1.0)
+  let pkt_z = enc_z.finish()
+  assert_eq(read_u32_le(pkt_z, 32), 0U)
 }

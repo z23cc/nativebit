@@ -19,6 +19,14 @@ enum {
   NB_SUBMIT_NEED_RESHAPE = 3,
 };
 
+// NBFP v1 opcode tags
+enum {
+  NB_CMD_PUSH_CLIP = 0,
+  NB_CMD_POP_CLIP = 1,
+  NB_CMD_DRAW_QUAD_RANGE = 2,
+  NB_CMD_DRAW_SHAPE = 3,
+};
+
 // Fixed 64-byte FrameHeader (Little-Endian, Version 1; 4-byte naturally aligned).
 // Native consumers that require 64-byte address alignment must copy into aligned storage.
 typedef struct {
@@ -39,6 +47,18 @@ typedef struct {
   uint32_t aux_bytes;
   uint8_t reserved[8];
 } NbFrameHeader;
+
+// Fixed 32-byte ordered opcode wire record (Little-Endian, Version 1)
+typedef struct {
+  uint32_t tag;
+  uint32_t w1;
+  uint32_t w2;
+  uint32_t w3;
+  uint32_t w4;
+  uint32_t w5;
+  uint32_t w6;
+  uint32_t w7;
+} NbCmdWire;
 
 // Fixed 64-byte NbQuad (body rect never mutated; dy@52, dx@56, reserved@60=0)
 typedef struct {
@@ -70,10 +90,11 @@ typedef struct {
 
 // Compile-time ABI size assertions
 _Static_assert(sizeof(NbFrameHeader) == 64, "NbFrameHeader must be 64 bytes");
+_Static_assert(sizeof(NbCmdWire) == 32, "NbCmdWire must be 32 bytes");
 _Static_assert(sizeof(NbQuad) == 64, "NbQuad must be 64 bytes");
 _Static_assert(sizeof(NbEventHeader) == 16, "NbEventHeader must be 16 bytes");
 
-// ARC gate: MUST return 1 (enforced at compile time in nb_host_macos.m)
+// ARC gate: MUST return 1 (enforced at compile time in every .m file)
 int32_t nb_host_arc(void);
 
 // Opaque AppContext handle (replaces Phase 0 global singleton g_engine)
@@ -81,6 +102,48 @@ int64_t nb_host_app_create(void);
 void nb_host_app_destroy(int64_t app_handle);
 int32_t nb_host_app_metal_available(int64_t app_handle);
 int32_t nb_host_app_gpu_is_uma(int64_t app_handle);
+uint32_t nb_host_app_font_epoch(int64_t app_handle);
+uint32_t nb_host_app_bump_font_epoch(int64_t app_handle);
+
+// CoreText scale-independent logical `pt` whole-paragraph shaper (zero UVs exported)
+// out_meta: [shape_id, font_epoch, line_count, reserved] (4 x uint32)
+// out_size: [width_pt, height_pt] (2 x float)
+// Returns shape_id (0 on failure).
+uint32_t nb_host_shape_paragraph(
+    int64_t app_handle,
+    const uint16_t *utf16,
+    int32_t utf16_len,
+    float font_size_pt,
+    float max_w_pt,
+    uint32_t *out_meta,
+    float *out_size);
+
+// Read visual line metrics for a live shape_id.
+// out_ints: 2 * line_count [utf16_start, utf16_len]
+// out_floats: 5 * line_count [width_pt, ascent_pt, descent_pt, leading_pt, baseline_y_pt]
+// Returns number of lines written (-1 on invalid/stale shape_id).
+int32_t nb_host_shape_read_lines(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t *out_ints,
+    float *out_floats,
+    int32_t capacity);
+
+void nb_host_release_shape(int64_t app_handle, uint32_t shape_id);
+
+// Offscreen Metal BGRA8Unorm_sRGB render target for M1.1 pixel verification & --snap
+int64_t nb_host_offscreen_create(int64_t app_handle, int32_t width_px, int32_t height_px);
+void nb_host_offscreen_destroy(int64_t target_handle);
+int32_t nb_host_offscreen_submit(
+    int64_t target_handle,
+    const uint8_t *packet_bytes,
+    int32_t packet_len);
+// Read back encoded sRGB RGBA8 pixel (R | G<<8 | B<<16 | A<<24) after waiting for target's last CB.
+uint32_t nb_host_offscreen_read_pixel(int64_t target_handle, int32_t x_px, int32_t y_px);
+int32_t nb_host_offscreen_save_png(
+    int64_t target_handle,
+    const uint8_t *path_utf8,
+    int32_t path_len);
 
 #ifdef __cplusplus
 }

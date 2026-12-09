@@ -100,6 +100,9 @@ pub fn quad_paint_bounds_px(q : NbQuad) -> @nb.Rect {
   let raw_h = @nb.sanitize_float(q.h)
   let w = if raw_w < 0.0 { (0.0 : Float) } else { raw_w }
   let h = if raw_h < 0.0 { (0.0 : Float) } else { raw_h }
+  if w <= 0.0 || h <= 0.0 {
+    return @nb.Rect::new(x, y, 0.0, 0.0)
+  }
   let body_x0 = x - 1.0
   let body_y0 = y - 1.0
   let body_x1 = x + w + 1.0
@@ -294,7 +297,7 @@ pub fn PacketEncoder::push_quad(
     return
   }
   let scaled = sanitize_quad(q, node_opacity)
-  if quad_is_fully_transparent(scaled) {
+  if scaled.w <= 0.0 || scaled.h <= 0.0 || quad_is_fully_transparent(scaled) {
     return
   }
   if self.pending_quad_count == 0 {

@@ -1,26 +1,65 @@
-#import "nb_host.h"
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
+#import "nb_internal.h"
 
-#if !__has_feature(objc_arc)
-#error "nb_host_macos.m MUST be compiled with -fobjc-arc (see docs/architecture.md)"
-#endif
+@implementation NbHostShapedParagraph
+- (void)dealloc {
+  if (_lines != NULL) {
+    for (int32_t i = 0; i < _lineCount; i++) {
+      if (_lines[i].ct_line != NULL) {
+        CFRelease(_lines[i].ct_line);
+        _lines[i].ct_line = NULL;
+      }
+    }
+    free(_lines);
+    _lines = NULL;
+  }
+}
+@end
 
-@interface NbAppContext : NSObject
-@property(nonatomic, strong, readonly) id<MTLDevice> device;
-@property(nonatomic, strong, readonly) id<MTLCommandQueue> commandQueue;
+@implementation NbAtlasPage
+@end
+
+@implementation NbUploadSlot
+@end
+
+@implementation NbOffscreenTarget
 @end
 
 @implementation NbAppContext
 - (instancetype)init {
   self = [super init];
   if (self) {
+    _lock = OS_UNFAIR_LOCK_INIT;
     _device = MTLCreateSystemDefaultDevice();
     if (_device != nil) {
       _commandQueue = [_device newCommandQueue];
+      NSMutableArray<NbUploadSlot *> *ring =
+          [NSMutableArray arrayWithCapacity:NB_UPLOAD_RING_SLOTS];
+      for (int i = 0; i < NB_UPLOAD_RING_SLOTS; i++) {
+        NbUploadSlot *slot = [[NbUploadSlot alloc] init];
+        slot.inUse = NO;
+        [ring addObject:slot];
+      }
+      _uploadRing = [ring copy];
     }
+    _monoPages = [NSMutableArray array];
+    _colorPages = [NSMutableArray array];
+    _glyphCache = [NSMutableDictionary dictionary];
+    _shapeTable = [NSMutableDictionary dictionary];
+    _nextShapeId = 1;
+    _fontEpoch = 1;
+    _useSeq = 1;
   }
   return self;
+}
+
+- (BOOL)ensurePipelinesReady {
+  if (_device == nil || _commandQueue == nil) {
+    return NO;
+  }
+  if (_quadPSO != nil && _glyphPSO != nil && _glyphSampler != nil) {
+    return YES;
+  }
+  return nb_metal_init_pipelines(self);
 }
 @end
 
@@ -68,5 +107,37 @@ int32_t nb_host_app_gpu_is_uma(int64_t app_handle) {
       return 0;
     }
     return ctx.device.hasUnifiedMemory ? 1 : 0;
+  }
+}
+
+uint32_t nb_host_app_font_epoch(int64_t app_handle) {
+  if (app_handle == 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    os_unfair_lock_lock(&ctx->_lock);
+    uint32_t ep = ctx.fontEpoch;
+    os_unfair_lock_unlock(&ctx->_lock);
+    return ep;
+  }
+}
+
+uint32_t nb_host_app_bump_font_epoch(int64_t app_handle) {
+  if (app_handle == 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    os_unfair_lock_lock(&ctx->_lock);
+    ctx.fontEpoch += 1;
+    if (ctx.fontEpoch == 0) {
+      ctx.fontEpoch = 1;
+    }
+    [ctx.shapeTable removeAllObjects];
+    [ctx.glyphCache removeAllObjects];
+    uint32_t ep = ctx.fontEpoch;
+    os_unfair_lock_unlock(&ctx->_lock);
+    return ep;
   }
 }

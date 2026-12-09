@@ -1,4 +1,9 @@
 // Library package intentionally declares NO `native-stub` and NO `link` flags.
 // Objective-C sources in `native/` are compiled explicitly with `-fobjc-arc`
 // into `_build/macos/libnb_host_macos.a` and linked only by executable packages.
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+}
+
 supported_targets = "-all+native"

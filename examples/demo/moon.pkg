@@ -2,9 +2,12 @@ import {
   "moonbitlang/core/debug",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/element",
-  "z23cc/nativebit/engine",
   "z23cc/nativebit/platform/macos" @macos_host,
 }
+
+import {
+  "z23cc/nativebit/engine",
+} for "wbtest"
 
 supported_targets = "-all+native"
 

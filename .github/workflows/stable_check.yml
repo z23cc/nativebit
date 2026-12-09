@@ -68,7 +68,9 @@ jobs:
         run: |
           mkdir -p _build/macos
           /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -c platform/macos/native/nb_host_macos.m -o _build/macos/nb_host_macos.o
-          ar rcs _build/macos/libnb_host_macos.a _build/macos/nb_host_macos.o
+          /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -c platform/macos/native/nb_text_atlas.m -o _build/macos/nb_text_atlas.o
+          /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -c platform/macos/native/nb_metal_renderer.m -o _build/macos/nb_metal_renderer.o
+          /usr/bin/libtool -static -o _build/macos/libnb_host_macos.a _build/macos/nb_host_macos.o _build/macos/nb_text_atlas.o _build/macos/nb_metal_renderer.o
 
       - name: moon check (full macOS workspace)
         run: moon check --deny-warn

@@ -3,6 +3,8 @@ package "z23cc/nativebit/platform/macos"
 
 import {
   "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
 }
 
 // Values
@@ -13,17 +15,36 @@ pub fn host_arc_enabled() -> Bool
 pub suberror HostError {
   ArcDisabled
   AppInitFailed
+  TargetInitFailed
+  SavePngFailed
 }
 
 // Types and methods
 pub struct AppContext {
   // private fields
 }
+pub fn AppContext::bump_font_epoch(Self) -> UInt32
 pub fn AppContext::destroy(Self) -> Unit
+pub fn AppContext::font_epoch(Self) -> UInt32
 pub fn AppContext::gpu_is_uma(Self) -> Bool
 pub fn AppContext::is_alive(Self) -> Bool
 pub fn AppContext::metal_available(Self) -> Bool
 pub fn AppContext::new() -> Self raise HostError
+
+pub struct MacosTextShaper {
+  // private fields
+}
+pub fn MacosTextShaper::new(AppContext) -> Self
+pub impl @engine.TextLayoutPort for MacosTextShaper
+
+pub struct OffscreenTarget {
+  // private fields
+}
+pub fn OffscreenTarget::destroy(Self) -> Unit
+pub fn OffscreenTarget::new(AppContext, Int32, Int32) -> Self raise HostError
+pub fn OffscreenTarget::read_pixel(Self, Int32, Int32) -> @nativebit.Color
+pub fn OffscreenTarget::save_png(Self, Bytes) -> Unit raise HostError
+pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
 
 // Type aliases
 

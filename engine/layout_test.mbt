@@ -498,3 +498,120 @@ test "decode_event_ring decodes Pointer, Scroll, composite Key (with IME & Emoji
   }
   assert_true(bad2 is Err(InvalidRecordLength(65532)))
 }
+
+///|
+struct CountingShaper {
+  inner : @engine.DeterministicMetricsShaper
+  mut calls : Int32
+  mut releases : Int32
+}
+
+///|
+impl @engine.TextLayoutPort for CountingShaper with fn font_epoch(self) {
+  self.inner.current_font_epoch()
+}
+
+///|
+impl @engine.TextLayoutPort for CountingShaper with fn shape_paragraph(
+  self,
+  text,
+  font_size_pt,
+  max_w_pt,
+) {
+  self.calls = self.calls + 1
+  self.inner.shape_paragraph(text, font_size_pt, max_w_pt)
+}
+
+///|
+impl @engine.TextLayoutPort for CountingShaper with fn release_shape(
+  self,
+  _shape_id,
+) {
+  self.releases = self.releases + 1
+}
+
+///|
+test "reconcile preserves unchanged container measure_cache, unwrapped text avoids reshape thrash, and encode culls offscreen items" {
+  let shaper : CountingShaper = {
+    inner: @engine.DeterministicMetricsShaper::new(),
+    calls: 0,
+    releases: 0,
+  }
+  let arena = @engine.FrameArena::new()
+  let scene = @engine.Scene::new()
+
+  let root_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(400.0)).with_h(Pt(100.0)),
+    overflow: Clip,
+    gap: 10.0,
+  }
+  let row_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(400.0)).with_h(Pt(40.0)),
+    direction: Row,
+    flex_shrink: 0.0,
+    gap: 10.0,
+  }
+  let badge_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(30.0)).with_h(Pt(30.0)),
+    flex_shrink: 0.0,
+  }
+  let col_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default(),
+    flex_grow: 1.0,
+  }
+  let card_paint : @engine.PaintStyle = {
+    ..@engine.PaintStyle::default(),
+    bg: @nb.Color::rgb(30, 40, 50),
+  }
+  let hi_paint : @engine.PaintStyle = {
+    ..@engine.PaintStyle::default(),
+    bg: @nb.Color::rgb(59, 130, 246),
+  }
+
+  let build = fn(sel : Int32) -> Unit {
+    arena.clear()
+    let r = arena.push_box(-1, 1UL, root_st, None, -1, -1)
+    for i = 0; i < 20; i = i + 1 {
+      let p = if i == sel { hi_paint } else { card_paint }
+      let row = arena.push_box(r, (i + 10).to_uint64(), row_st, Some(p), -1, -1)
+      let _ = arena.push_box(row, 0UL, badge_st, Some(p), -1, -1)
+      let col = arena.push_box(row, 0UL, col_st, None, -1, -1)
+      let label = if i == sel { "Active" } else { "Item" }
+      let _ = arena.push_text(
+        col,
+        0UL,
+        @engine.LayoutStyle::default(),
+        None,
+        label,
+        @engine.TextStyle::default(),
+        -1,
+        -1,
+      )
+    }
+    arena.set_root(r)
+  }
+
+  // Frame 0: 20 short unwrapped texts inside flex_grow columns -> shaped ONCE each (20, NOT 40!)
+  build(0)
+  scene.reconcile(arena)
+  scene.layout(400.0, 100.0, shaper)
+  assert_eq(shaper.calls, 20)
+  assert_eq(shaper.releases, 0)
+
+  // Frame 1: change selection 0 -> 1 -> only 2 text strings changed, 18 unchanged cards hit cache!
+  build(1)
+  scene.reconcile(arena)
+  scene.reset_measure_cache_stats()
+  scene.layout(400.0, 100.0, shaper)
+  assert_eq(shaper.calls, 22) // +2 only, NOT +20 or +40!
+  assert_eq(shaper.releases, 2)
+  let (hits, _) = scene.measure_cache_stats()
+  assert_true(hits >= 18)
+
+  // Encode at 400x100 viewport: 20 cards × 50pt = 1000pt tall; only top ~2-3 cards intersect 100pt clip!
+  let pkt = scene.encode(400.0, 100.0, 2.0, @nb.Color::rgb(0, 0, 0))
+  let quad_count = read_u32_le(pkt, 32).reinterpret_as_int()
+  let shape_cmds = count_opcode(pkt, 3U)
+  assert_true(quad_count > 0 && quad_count <= 8)
+  assert_true(shape_cmds > 0 && shape_cmds <= 4)
+}

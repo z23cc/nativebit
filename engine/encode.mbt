@@ -43,6 +43,25 @@ fn push_clamped_clip_i64(
 }
 
 ///|
+fn rect_intersects_clip_i64(
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+  clip_x0 : Int64,
+  clip_y0 : Int64,
+  clip_x1 : Int64,
+  clip_y1 : Int64,
+) -> Bool {
+  clip_x1 > clip_x0 &&
+  clip_y1 > clip_y0 &&
+  x1 > clip_x0.to_double() &&
+  x0 < clip_x1.to_double() &&
+  y1 > clip_y0.to_double() &&
+  y0 < clip_y1.to_double()
+}
+
+///|
 /// Encode the entire `Scene` in strict paint order into an NBFP v1 binary packet.
 /// Increments `scene.frame_id` monotonically on every encode.
 pub fn Scene::encode(
@@ -61,7 +80,19 @@ pub fn Scene::encode(
   let fid = self.next_frame_id()
   let enc = PacketEncoder::new(fid, vw_px, vh_px, scale, clear_color)
   if self.is_valid(self.root) {
-    self.encode_node(self.root.idx, 0.0, 0.0, scale, vw_i64, vh_i64, enc)
+    self.encode_node(
+      self.root.idx,
+      0.0,
+      0.0,
+      scale,
+      vw_i64,
+      vh_i64,
+      0L,
+      0L,
+      vw_i64,
+      vh_i64,
+      enc,
+    )
   }
   enc.finish()
 }
@@ -75,6 +106,10 @@ fn Scene::encode_node(
   scale : Float,
   vw_px : Int64,
   vh_px : Int64,
+  clip_x0 : Int64,
+  clip_y0 : Int64,
+  clip_x1 : Int64,
+  clip_y1 : Int64,
   enc : PacketEncoder,
 ) -> Unit raise PacketError {
   let r = self.rects[slot]
@@ -111,19 +146,58 @@ fn Scene::encode_node(
         shadow_offset_y: p.shadow_offset_y_pt * scale,
         shadow_offset_x: p.shadow_offset_x_pt * scale,
       }
-      enc.push_quad(quad, node_opacity)
+      // Cull quads (including their 3*sigma shadow outset) completely outside the active clip rect
+      let b = quad_paint_bounds_px(quad)
+      if b.w > 0.0 &&
+        b.h > 0.0 &&
+        rect_intersects_clip_i64(
+          b.x.to_double(),
+          b.y.to_double(),
+          (b.x + b.w).to_double(),
+          (b.y + b.h).to_double(),
+          clip_x0,
+          clip_y0,
+          clip_x1,
+          clip_y1,
+        ) {
+        enc.push_quad(quad, node_opacity)
+      }
     }
     None => ()
   }
 
   let (sx, sy) = self.effective_scroll(slot)
   let clipped = st.overflow is Clip
+  let mut child_cx0 = clip_x0
+  let mut child_cy0 = clip_y0
+  let mut child_cx1 = clip_x1
+  let mut child_cy1 = clip_y1
   if clipped {
-    let cx0 = snap_edge_px_i64(abs_x + bw_pt, scale)
-    let cy0 = snap_edge_px_i64(abs_y + bw_pt, scale)
-    let cx1 = snap_edge_px_i64(abs_x + r.w - bw_pt, scale)
-    let cy1 = snap_edge_px_i64(abs_y + r.h - bw_pt, scale)
-    push_clamped_clip_i64(enc, cx0, cy0, cx1, cy1, vw_px, vh_px)
+    let raw_cx0 = snap_edge_px_i64(abs_x + bw_pt, scale)
+    let raw_cy0 = snap_edge_px_i64(abs_y + bw_pt, scale)
+    let raw_cx1 = snap_edge_px_i64(abs_x + r.w - bw_pt, scale)
+    let raw_cy1 = snap_edge_px_i64(abs_y + r.h - bw_pt, scale)
+    push_clamped_clip_i64(enc, raw_cx0, raw_cy0, raw_cx1, raw_cy1, vw_px, vh_px)
+    let clamped_x0 = clamp_i64(raw_cx0, 0L, vw_px)
+    let clamped_y0 = clamp_i64(raw_cy0, 0L, vh_px)
+    let clamped_x1 = clamp_i64(raw_cx1, 0L, vw_px)
+    let clamped_y1 = clamp_i64(raw_cy1, 0L, vh_px)
+    if clamped_x0 > child_cx0 {
+      child_cx0 = clamped_x0
+    }
+    if clamped_y0 > child_cy0 {
+      child_cy0 = clamped_y0
+    }
+    if clamped_x1 < child_cx1 {
+      child_cx1 = clamped_x1
+    }
+    if clamped_y1 < child_cy1 {
+      child_cy1 = clamped_y1
+    }
+    if child_cx1 <= child_cx0 || child_cy1 <= child_cy0 {
+      enc.pop_clip()
+      return
+    }
   }
 
   if self.kinds[slot] is Text {
@@ -139,17 +213,40 @@ fn Scene::encode_node(
             snap_edge_px_i64(abs_y + pad_t - sy, scale).to_double(),
           )
           let color = self.text_styles[slot].color
-          // Spec §4.2: M1.1 emits one DrawShape per visual line (line_start=i, line_count=1).
+          let scale_d = scale.to_double()
+          let font_pad = max_f(
+              8.0,
+              @nb.sanitize_float(self.text_styles[slot].font_size_pt) *
+              (0.5 : Float),
+            ).to_double() *
+            scale_d
+          // Spec §4.2: M1.1 emits one DrawShape per visible visual line (line_start=i, line_count=1).
           for li = 0; li < sp.lines.length(); li = li + 1 {
-            enc.push_shape(
-              sp.shape_id,
-              li.reinterpret_as_uint(),
-              1U,
-              tx_px,
-              ty_px,
-              color,
-              node_opacity,
-            )
+            let ln = sp.lines[li]
+            let l_top = ty_px.to_double() +
+              (ln.baseline_y_pt - ln.ascent_pt).to_double() * scale_d -
+              font_pad
+            let l_bot = ty_px.to_double() +
+              (ln.baseline_y_pt + ln.descent_pt + ln.leading_pt).to_double() *
+              scale_d +
+              font_pad
+            let l_left = tx_px.to_double() - font_pad
+            let l_right = tx_px.to_double() +
+              ln.width_pt.to_double() * scale_d +
+              font_pad
+            if rect_intersects_clip_i64(
+                l_left, l_top, l_right, l_bot, child_cx0, child_cy0, child_cx1, child_cy1,
+              ) {
+              enc.push_shape(
+                sp.shape_id,
+                li.reinterpret_as_uint(),
+                1U,
+                tx_px,
+                ty_px,
+                color,
+                node_opacity,
+              )
+            }
           }
         }
       None => ()
@@ -165,7 +262,8 @@ fn Scene::encode_node(
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.encode_node(
-      c, child_origin_x, child_origin_y, scale, vw_px, vh_px, enc,
+      c, child_origin_x, child_origin_y, scale, vw_px, vh_px, child_cx0, child_cy0,
+      child_cx1, child_cy1, enc,
     )
     c = self.next_sibling[c]
   }

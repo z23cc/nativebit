@@ -203,10 +203,16 @@ fragment float4 nb_glyph_fragment(
     texture2d<float> atlasTex [[texture(0)]],
     sampler atlasSampler [[sampler(0)]]) {
   if (in.is_color == 0u) {
-    // R8 monochrome coverage: linear coverage, no sRGB decode
+    // R8 monochrome coverage with foreground-luminance-adaptive stem darkening:
+    // dark ink (fg_luma -> 0) lifts partial coverage via pow(cov, 0.46) so light-theme
+    // stem weight matches both our dark-theme weight and native macOS AppKit; light ink stays gamma 1.0.
     float cov = atlasTex.sample(atlasSampler, in.uv).r;
-    float out_a = cov * in.color_srgb.a * in.opacity;
-    float3 out_rgb = srgb_to_linear(in.color_srgb.rgb) * out_a;
+    float3 lin_rgb = srgb_to_linear(in.color_srgb.rgb);
+    float fg_luma = dot(lin_rgb, float3(0.2126f, 0.7152f, 0.0722f));
+    float text_gamma = mix(0.46f, 1.0f, smoothstep(0.0f, 0.5f, fg_luma));
+    float adj_cov = (cov > 0.0f && cov < 1.0f) ? pow(cov, text_gamma) : cov;
+    float out_a = adj_cov * in.color_srgb.a * in.opacity;
+    float3 out_rgb = lin_rgb * out_a;
     return float4(out_rgb, out_a);
   } else {
     // BGRA8 Color Emoji from CoreGraphics is sRGB-space premultiplied:

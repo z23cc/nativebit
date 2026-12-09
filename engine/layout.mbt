@@ -94,7 +94,11 @@ fn[T : TextLayoutPort] Scene::sync_font_epoch(self : Scene, shaper : T) -> Unit 
     self.stale_shape_ids.clear()
     for i = 0; i < self.shaped.length(); i = i + 1 {
       match self.shaped[i] {
-        Some(sp) => if sp.font_epoch != host_epoch { self.shaped[i] = None }
+        Some(sp) =>
+          if sp.font_epoch != host_epoch {
+            self.shaped[i] = None
+            self.shaped_wrapped[i] = false
+          }
         None => ()
       }
       self.measure_cache[i] = MeasureCache2::empty()
@@ -115,6 +119,24 @@ fn[T : TextLayoutPort] Scene::flush_stale_shapes(
 }
 
 ///|
+
+///|
+/// Returns true iff every visual line in `sp` ended at a hard `'\n'` or end-of-string
+/// (no soft line-wrap occurred), so widening or narrowing `max_w_pt` while staying
+/// `>= sp.width_pt` produces an identical shaping result.
+fn is_unwrapped_shape(text : String, sp : ShapedParagraph) -> Bool {
+  let len = text.length()
+  for i = 0; i < sp.lines.length(); i = i + 1 {
+    let ln = sp.lines[i]
+    let end_pos = ln.utf16_start + ln.utf16_len
+    if end_pos < len && text.code_unit_at(end_pos).to_int() != 0x0A {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   self : Scene,
   slot : Int32,
@@ -124,25 +146,32 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   let text = self.texts[slot]
   let style = self.text_styles[slot]
   let size_q = quantize_pt(style.font_size_pt)
-  let max_wq = quantize_pt(max_w_pt)
+  let wrap_w : Float = if max_w_pt > 0.0 { max_w_pt } else { 0.0 }
+  let max_wq = quantize_pt(wrap_w)
   match self.shaped[slot] {
     Some(existing) =>
       if existing.font_epoch == self.font_epoch &&
         self.shaped_text[slot] == text &&
-        self.shaped_size_q[slot] == size_q &&
-        self.shaped_max_wq[slot] == max_wq {
-        return existing
+        self.shaped_size_q[slot] == size_q {
+        if self.shaped_max_wq[slot] == max_wq ||
+          (
+            !self.shaped_wrapped[slot] &&
+            (wrap_w <= 0.0 || existing.width_pt + (0.5 : Float) <= wrap_w)
+          ) {
+          return existing
+        }
+        shaper.release_shape(existing.shape_id)
       } else if existing.font_epoch == self.font_epoch {
         shaper.release_shape(existing.shape_id)
       }
     None => ()
   }
-  let wrap_w : Float = if max_w_pt > 0.0 { max_w_pt } else { 0.0 }
   let sp = shaper.shape_paragraph(text, style.font_size_pt, wrap_w)
   self.shaped[slot] = Some(sp)
   self.shaped_text[slot] = text
   self.shaped_size_q[slot] = size_q
   self.shaped_max_wq[slot] = max_wq
+  self.shaped_wrapped[slot] = !is_unwrapped_shape(text, sp)
   sp
 }
 

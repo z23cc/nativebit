@@ -249,6 +249,7 @@ pub struct Scene {
   priv shaped_text : Array[String]
   priv shaped_size_q : Array[Int32]
   priv shaped_max_wq : Array[Int32]
+  priv shaped_wrapped : Array[Bool]
   priv stale_shape_ids : Array[UInt32]
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
   priv accepted_hits : Array[AcceptedHitEntry]
@@ -298,6 +299,7 @@ pub fn Scene::new() -> Scene {
     shaped_text: [],
     shaped_size_q: [],
     shaped_max_wq: [],
+    shaped_wrapped: [],
     stale_shape_ids: [],
     accepted_hits: [],
     accepted_frame_id: 0U,
@@ -474,6 +476,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.shaped_text[idx] = ""
       self.shaped_size_q[idx] = 0
       self.shaped_max_wq[idx] = -1
+      self.shaped_wrapped[idx] = false
       { idx, gen, }
     }
     None => {
@@ -499,6 +502,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.shaped_text.push("")
       self.shaped_size_q.push(0)
       self.shaped_max_wq.push(-1)
+      self.shaped_wrapped.push(false)
       { idx, gen: 1U, }
     }
   }
@@ -548,7 +552,7 @@ pub fn Scene::reconcile(self : Scene, arena : FrameArena) -> Unit {
     return
   }
   let old_root = if self.is_valid(self.root) { self.root.idx } else { -1 }
-  let root_slot = self.reconcile_node(arena, arena.root, old_root, -1)
+  let (root_slot, _) = self.reconcile_node(arena, arena.root, old_root, -1)
   self.root = { idx: root_slot, gen: self.slot_gen[root_slot], }
 }
 
@@ -598,7 +602,7 @@ fn Scene::reconcile_node(
   arena_idx : Int32,
   existing_slot : Int32,
   parent_slot : Int32,
-) -> Int32 {
+) -> (Int32, Bool) {
   let can_reuse = existing_slot >= 0 &&
     self.alive[existing_slot] &&
     self.kinds[existing_slot] == arena.kinds[arena_idx] &&
@@ -615,12 +619,12 @@ fn Scene::reconcile_node(
   let has_old_children = can_reuse && self.first_child[slot] >= 0
   let has_new_children = arena.first_child[arena_idx] >= 0
   if !has_old_children && !has_new_children {
-    let _ = self.write_node_fields(
+    let layout_changed = self.write_node_fields(
       arena, arena_idx, slot, parent_slot, can_reuse,
     )
     self.first_child[slot] = -1
     self.next_sibling[slot] = -1
-    return slot
+    return (slot, !can_reuse || layout_changed)
   }
   let old_children : Array[Int32] = []
   let keyed_buckets : Map[UInt64, Array[Int32]] = Map([])
@@ -641,8 +645,9 @@ fn Scene::reconcile_node(
     }
   }
   let used = FixedArray::make(old_children.length(), false)
-  let _ = self.write_node_fields(arena, arena_idx, slot, parent_slot, can_reuse)
-  self.measure_cache[slot] = MeasureCache2::empty()
+  let self_layout_changed = self.write_node_fields(
+    arena, arena_idx, slot, parent_slot, can_reuse,
+  )
   self.first_child[slot] = -1
   self.next_sibling[slot] = -1
 
@@ -689,14 +694,21 @@ fn Scene::reconcile_node(
       self.free_subtree(old_children[i])
     }
   }
+  let mut subtree_changed = !can_reuse ||
+    self_layout_changed ||
+    old_children.length() != arena_children.length()
   let mut prev_child_slot = -1
   for i = 0; i < arena_children.length(); i = i + 1 {
-    let child_slot = self.reconcile_node(
+    let (child_slot, child_changed) = self.reconcile_node(
       arena,
       arena_children[i],
       matched_slots[i],
       slot,
     )
+    if child_changed ||
+      (i < old_children.length() && child_slot != old_children[i]) {
+      subtree_changed = true
+    }
     if prev_child_slot < 0 {
       self.first_child[slot] = child_slot
     } else {
@@ -704,7 +716,10 @@ fn Scene::reconcile_node(
     }
     prev_child_slot = child_slot
   }
-  slot
+  if subtree_changed {
+    self.measure_cache[slot] = MeasureCache2::empty()
+  }
+  (slot, subtree_changed)
 }
 
 ///|

@@ -1,3 +1,4 @@
 #!/bin/sh
+set -eu
 
-moon check
+moon check --deny-warn --fmt nativebit.mbt cmd/main

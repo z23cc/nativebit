@@ -90,6 +90,60 @@ extern "C" fn nb_run_window_probe(
 ) -> Int32 = "nb_run_window_probe"
 
 ///|
+#derive(Eq, Debug)
+pub suberror ProbeError {
+  CallbackRegistrationFailed
+  InvalidDimensions(Int32, Int32)
+  InvalidScissor(Int32, Int32, Int32, Int32)
+  RenderFailed(String)
+  SavePngFailed
+  WindowProbeFailed
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct TextMetrics {
+  glyph_count : Int32
+  width_pt : Double
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum ProbeEvent {
+  MouseDown(Double, Double)
+  KeyDown(Double, Double)
+  InsertText(Int32)
+  SetMarkedText(Int32, Int32)
+  RunLoopTick(Int32)
+  Unknown(Int32, Double, Double)
+}
+
+///|
+pub fn ProbeEvent::from_raw(kind : Int32, a : Double, b : Double) -> ProbeEvent {
+  match kind {
+    1 => MouseDown(a, b)
+    2 => KeyDown(a, b)
+    3 => InsertText(a.to_int())
+    4 => SetMarkedText(a.to_int(), b.to_int())
+    10 => RunLoopTick(a.to_int())
+    _ => Unknown(kind, a, b)
+  }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct UberQuad {
+  rect : @nb.Rect
+  corners : @nb.Corners
+  fill : @nb.Color
+  border : @nb.Color
+  border_width : Float
+  shadow_blur : Float
+  shadow : @nb.Color
+  shadow_offset_y : Float
+}
+
+///|
 pub fn has_objc_arc() -> Bool {
   nb_probe_has_arc() != 0
 }
@@ -97,8 +151,8 @@ pub fn has_objc_arc() -> Bool {
 ///|
 pub fn register_probe_cb(
   cb : FuncRef[(Int32, Double, Double) -> Int32],
-) -> Int32 {
-  nb_probe_register_cb(cb)
+) -> Unit raise ProbeError {
+  guard nb_probe_register_cb(cb) != 0 else { raise CallbackRegistrationFailed }
 }
 
 ///|
@@ -112,10 +166,15 @@ pub fn sum_borrowed_bytes(buf : FixedArray[Byte]) -> Int32 {
 }
 
 ///|
-pub fn measure_utf16_text(text : String, font_size : Double) -> (Int32, Double) {
+pub fn measure_utf16_text(text : String, font_size : Double) -> TextMetrics {
   let out = FixedArray::make(1, 0.0)
-  let glyphs = nb_probe_measure_utf16_text(text, text.length(), font_size, out)
-  (glyphs, out[0])
+  let glyph_count = nb_probe_measure_utf16_text(
+    text,
+    text.length(),
+    font_size,
+    out,
+  )
+  { glyph_count, width_pt: out[0], }
 }
 
 ///|
@@ -154,51 +213,27 @@ pub fn print_gpu_info() -> Unit {
 }
 
 ///|
-pub(all) struct UberQuad {
-  x : Float
-  y : Float
-  w : Float
-  h : Float
-  r_tl : Float
-  r_tr : Float
-  r_br : Float
-  r_bl : Float
-  fill_rgba : UInt32
-  border_rgba : UInt32
-  border_width : Float
-  shadow_blur : Float
-  shadow_rgba : UInt32
-  shadow_offset_y : Float
-}
-
-///|
-pub fn pack_rgba(r : Int32, g : Int32, b : Int32, a : Int32) -> UInt32 {
-  (r & 0xFF).reinterpret_as_uint() |
-  ((g & 0xFF).reinterpret_as_uint() << 8) |
-  ((b & 0xFF).reinterpret_as_uint() << 16) |
-  ((a & 0xFF).reinterpret_as_uint() << 24)
-}
-
-///|
+/// Encode `UberQuad` instances into tightly packed 64-byte little-endian records
+/// matching `NbUberQuad` in `platform/macos_probe/bridge.m`.
 pub fn encode_quads(quads : Array[UberQuad]) -> FixedArray[Byte] {
   let stride = 64
   let buf = FixedArray::make(quads.length() * stride, b'\x00')
   for i = 0; i < quads.length(); i = i + 1 {
     let q = quads[i]
     let off = i * stride
-    buf.unsafe_write_uint32_le(off + 0, q.x.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 4, q.y.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 8, q.w.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 12, q.h.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 16, q.r_tl.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 20, q.r_tr.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 24, q.r_br.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 28, q.r_bl.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 32, q.fill_rgba)
-    buf.unsafe_write_uint32_le(off + 36, q.border_rgba)
+    buf.unsafe_write_uint32_le(off + 0, q.rect.x.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 4, q.rect.y.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 8, q.rect.w.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 12, q.rect.h.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 16, q.corners.tl.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 20, q.corners.tr.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 24, q.corners.br.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 28, q.corners.bl.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 32, q.fill.to_uint())
+    buf.unsafe_write_uint32_le(off + 36, q.border.to_uint())
     buf.unsafe_write_uint32_le(off + 40, q.border_width.reinterpret_as_uint())
     buf.unsafe_write_uint32_le(off + 44, q.shadow_blur.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 48, q.shadow_rgba)
+    buf.unsafe_write_uint32_le(off + 48, q.shadow.to_uint())
     buf.unsafe_write_uint32_le(
       off + 52,
       q.shadow_offset_y.reinterpret_as_uint(),
@@ -218,9 +253,10 @@ pub fn render_offscreen_full(
   text_x : Float,
   text_y : Float,
   font_size_px : Float,
-  text_rgba : UInt32,
-) -> Int32 {
-  nb_render_offscreen_full(
+  text_color : @nb.Color,
+) -> Int32 raise ProbeError {
+  guard width > 0 && height > 0 else { raise InvalidDimensions(width, height) }
+  let glyphs = nb_render_offscreen_full(
     width,
     height,
     quad_bytes,
@@ -230,8 +266,10 @@ pub fn render_offscreen_full(
     text_x,
     text_y,
     font_size_px,
-    text_rgba,
+    text_color.to_uint(),
   )
+  guard glyphs >= 0 else { raise RenderFailed("offscreen full render failed") }
+  glyphs
 }
 
 ///|
@@ -241,26 +279,30 @@ pub fn render_offscreen_dirty_quads(
   sy : Int32,
   sw : Int32,
   sh : Int32,
-) -> Bool {
-  nb_render_offscreen_dirty_quads(
+) -> Unit raise ProbeError {
+  guard sw > 0 && sh > 0 else { raise InvalidScissor(sx, sy, sw, sh) }
+  let ok = nb_render_offscreen_dirty_quads(
     quad_bytes,
     quad_bytes.length(),
     sx,
     sy,
     sw,
     sh,
-  ) !=
-  0
+  )
+  guard ok != 0 else { raise RenderFailed("offscreen dirty render failed") }
 }
 
 ///|
-pub fn read_offscreen_pixel_rgba(x : Int32, y : Int32) -> UInt32 {
-  nb_read_offscreen_pixel_rgba(x, y)
+pub fn read_offscreen_pixel(x : Int32, y : Int32) -> @nb.Color {
+  @nb.Color(nb_read_offscreen_pixel_rgba(x, y))
 }
 
 ///|
-pub fn save_offscreen_png(path_utf8 : Bytes) -> Bool {
-  nb_save_offscreen_png(path_utf8, path_utf8.length()) != 0
+pub fn save_offscreen_png(path_utf8 : Bytes) -> Unit raise ProbeError {
+  guard path_utf8.length() > 0 else { raise SavePngFailed }
+  guard nb_save_offscreen_png(path_utf8, path_utf8.length()) != 0 else {
+    raise SavePngFailed
+  }
 }
 
 ///|
@@ -268,6 +310,11 @@ pub fn run_window_probe(
   width_pt : Int32,
   height_pt : Int32,
   auto_close_ms : Int32,
-) -> Bool {
-  nb_run_window_probe(width_pt, height_pt, auto_close_ms) != 0
+) -> Unit raise ProbeError {
+  guard width_pt > 0 && height_pt > 0 else {
+    raise InvalidDimensions(width_pt, height_pt)
+  }
+  guard nb_run_window_probe(width_pt, height_pt, auto_close_ms) != 0 else {
+    raise WindowProbeFailed
+  }
 }

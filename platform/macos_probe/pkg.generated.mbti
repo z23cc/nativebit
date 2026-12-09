@@ -1,6 +1,11 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "z23cc/nativebit/platform/macos_probe"
 
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+}
+
 // Values
 pub fn encode_quads(Array[UberQuad]) -> FixedArray[Byte]
 
@@ -16,47 +21,66 @@ pub fn last_full_gpu_ms() -> Double
 
 pub fn last_text_ms() -> Double
 
-pub fn measure_utf16_text(String, Double) -> (Int32, Double)
+pub fn measure_utf16_text(String, Double) -> TextMetrics
 
 pub fn metal_device_available() -> Bool
 
-pub fn pack_rgba(Int32, Int32, Int32, Int32) -> UInt32
-
 pub fn print_gpu_info() -> Unit
 
-pub fn read_offscreen_pixel_rgba(Int32, Int32) -> UInt32
+pub fn read_offscreen_pixel(Int32, Int32) -> @nativebit.Color
 
-pub fn register_probe_cb(FuncRef[(Int32, Double, Double) -> Int32]) -> Int32
+pub fn register_probe_cb(FuncRef[(Int32, Double, Double) -> Int32]) -> Unit raise ProbeError
 
-pub fn render_offscreen_dirty_quads(FixedArray[Byte], Int32, Int32, Int32, Int32) -> Bool
+pub fn render_offscreen_dirty_quads(FixedArray[Byte], Int32, Int32, Int32, Int32) -> Unit raise ProbeError
 
-pub fn render_offscreen_full(Int32, Int32, FixedArray[Byte], String, Float, Float, Float, UInt32) -> Int32
+pub fn render_offscreen_full(Int32, Int32, FixedArray[Byte], String, Float, Float, Float, @nativebit.Color) -> Int32 raise ProbeError
 
-pub fn run_window_probe(Int32, Int32, Int32) -> Bool
+pub fn run_window_probe(Int32, Int32, Int32) -> Unit raise ProbeError
 
-pub fn save_offscreen_png(Bytes) -> Bool
+pub fn save_offscreen_png(Bytes) -> Unit raise ProbeError
 
 pub fn shader_compile_ms() -> Double
 
 pub fn sum_borrowed_bytes(FixedArray[Byte]) -> Int32
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub suberror ProbeError {
+  CallbackRegistrationFailed
+  InvalidDimensions(Int32, Int32)
+  InvalidScissor(Int32, Int32, Int32, Int32)
+  RenderFailed(String)
+  SavePngFailed
+  WindowProbeFailed
+}
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ProbeEvent {
+  MouseDown(Double, Double)
+  KeyDown(Double, Double)
+  InsertText(Int32)
+  SetMarkedText(Int32, Int32)
+  RunLoopTick(Int32)
+  Unknown(Int32, Double, Double)
+}
+pub fn ProbeEvent::from_raw(Int32, Double, Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TextMetrics {
+  glyph_count : Int32
+  width_pt : Double
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct UberQuad {
-  x : Float
-  y : Float
-  w : Float
-  h : Float
-  r_tl : Float
-  r_tr : Float
-  r_br : Float
-  r_bl : Float
-  fill_rgba : UInt32
-  border_rgba : UInt32
+  rect : @nativebit.Rect
+  corners : @nativebit.Corners
+  fill : @nativebit.Color
+  border : @nativebit.Color
   border_width : Float
   shadow_blur : Float
-  shadow_rgba : UInt32
+  shadow : @nativebit.Color
   shadow_offset_y : Float
 }
 

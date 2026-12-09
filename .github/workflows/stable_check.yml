@@ -21,7 +21,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     continue-on-error: false
     env:
-      PURE_PACKAGES: nativebit.mbt cmd/main
+      PURE_CHECK_PATHS: nativebit.mbt cmd/main
+      PURE_TEST_PKGS: -p z23cc/nativebit -p z23cc/nativebit/cmd/main
     steps:
       - uses: actions/checkout@v4
 
@@ -40,13 +41,13 @@ jobs:
           git diff --exit-code
 
       - name: moon check (pure MoonBit packages, all targets)
-        run: moon check --deny-warn --target all ${{ env.PURE_PACKAGES }}
+        run: moon check --deny-warn --target all ${{ env.PURE_CHECK_PATHS }}
 
       - name: moon test (pure MoonBit packages, all targets)
-        run: moon test --target all ${{ env.PURE_PACKAGES }}
+        run: moon test --target all ${{ env.PURE_TEST_PKGS }}
 
       - name: moon test --release (pure MoonBit packages, all targets)
-        run: moon test --target all --release ${{ env.PURE_PACKAGES }}
+        run: moon test --target all --release ${{ env.PURE_TEST_PKGS }}
 
   # macOS native host build, ARC static library (M1.1+), and macOS probe/demo verification.
   # Once M1.1 lands and archives platform/macos_probe + cmd/phase0_probe, this job will compile

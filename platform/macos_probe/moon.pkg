@@ -1,3 +1,7 @@
+import {
+  "z23cc/nativebit" @nb,
+}
+
 supported_targets = "-all+native"
 
 options(

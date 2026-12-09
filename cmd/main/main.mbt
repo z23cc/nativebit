@@ -1,7 +1,7 @@
 ///|
-/// Entry point for the CLI or runnable program in this template.
-/// Keep main focused; move logic into the library package.
-/// Run with `moon run cmd/main` from the project root.
 fn main {
-  println("Hello")
+  let accent = @nb.Color::rgb(59, 130, 246)
+  println(
+    "NativeBit core ready (accent=rgba(\{accent.r()},\{accent.g()},\{accent.b()},\{accent.a()}))",
+  )
 }

@@ -1,11 +1,57 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "z23cc/nativebit"
 
+import {
+  "moonbitlang/core/debug",
+}
+
 // Values
 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Color(UInt32)
+pub fn Color::a(Self) -> Int32
+pub fn Color::b(Self) -> Int32
+pub fn Color::g(Self) -> Int32
+pub fn Color::r(Self) -> Int32
+pub fn Color::rgb(Int32, Int32, Int32) -> Self
+pub fn Color::rgba(Int32, Int32, Int32, Int32) -> Self
+pub fn Color::to_uint(Self) -> UInt32
+pub fn Color::transparent() -> Self
+pub fn Color::with_opacity(Self, Float) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Corners {
+  tl : Float
+  tr : Float
+  br : Float
+  bl : Float
+}
+pub fn Corners::all(Float) -> Self
+pub fn Corners::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Rect {
+  x : Float
+  y : Float
+  w : Float
+  h : Float
+}
+pub fn Rect::intersect(Self, Self) -> Self?
+pub fn Rect::is_empty(Self) -> Bool
+pub fn Rect::new(Float, Float, Float, Float) -> Self
+pub fn Rect::sanitize(Self) -> Self
+pub fn Rect::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Size {
+  w : Float
+  h : Float
+}
+pub fn Size::new(Float, Float) -> Self
+pub fn Size::zero() -> Self
 
 // Type aliases
 

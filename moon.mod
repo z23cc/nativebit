@@ -19,8 +19,8 @@ repository = "https://github.com/z23cc/nativebit"
 
 license = "Apache-2.0"
 
-keywords = [ ]
+keywords = [ "native", "ui", "gui", "metal", "macos", "self-drawn" ]
 
 preferred_target = "native"
 
-description = ""
+description = "High-performance, lightweight self-drawn native UI framework for MoonBit."

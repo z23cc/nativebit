@@ -8,6 +8,8 @@ package "z23cc/nativebit/examples/demo"
 // Types and methods
 type DemoMsg
 
+type DemoState
+
 // Type aliases
 
 // Traits

@@ -170,7 +170,7 @@ pub fn Scene::apply_pointer(
       }
     Move => NoOp
     Up => {
-      if seq_id != self.captured_seq_id {
+      if seq_id == 0U || seq_id != self.captured_seq_id {
         return NoOp
       }
       let cap = self.captured_pointer
@@ -189,7 +189,7 @@ pub fn Scene::apply_pointer(
       }
     }
     Cancel =>
-      if seq_id == self.captured_seq_id {
+      if seq_id != 0U && seq_id == self.captured_seq_id {
         self.clear_pointer_capture()
         Cancelled
       } else {

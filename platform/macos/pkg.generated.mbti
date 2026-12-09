@@ -10,12 +10,16 @@ import {
 // Values
 pub fn host_arc_enabled() -> Bool
 
+pub fn host_now_ns() -> UInt64
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub suberror HostError {
   ArcDisabled
   AppInitFailed
   TargetInitFailed
+  WindowInitFailed
+  EventPollFailed
   SavePngFailed
 }
 
@@ -30,12 +34,24 @@ pub fn AppContext::gpu_is_uma(Self) -> Bool
 pub fn AppContext::is_alive(Self) -> Bool
 pub fn AppContext::metal_available(Self) -> Bool
 pub fn AppContext::new() -> Self raise HostError
+pub fn AppContext::poll_events(Self, wait_ms? : Int32) -> Array[@engine.HostEvent] raise HostError
+pub fn AppContext::test_enqueue_sample_events(Self, UInt32) -> Int32
 
 pub struct MacosTextShaper {
   // private fields
 }
 pub fn MacosTextShaper::new(AppContext) -> Self
 pub impl @engine.TextLayoutPort for MacosTextShaper
+
+pub struct NativeWindow {
+  // private fields
+}
+pub fn NativeWindow::destroy(Self) -> Unit
+pub fn NativeWindow::metrics(Self) -> (Int32, Int32, Float)
+pub fn NativeWindow::new(AppContext, Bytes, Int32, Int32) -> Self raise HostError
+pub fn NativeWindow::show(Self) -> Unit
+pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
+pub fn NativeWindow::window_id(Self) -> UInt32
 
 pub struct OffscreenTarget {
   // private fields

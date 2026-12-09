@@ -6,6 +6,7 @@
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
 #import <os/lock.h>
 
 #if !__has_feature(objc_arc)
@@ -102,6 +103,8 @@ typedef struct {
 @property(nonatomic, assign) BOOL inUse;
 @end
 
+@class NbWindowContext;
+
 @interface NbAppContext : NSObject {
 @public
   os_unfair_lock _lock;
@@ -116,9 +119,15 @@ typedef struct {
 @property(nonatomic, strong) NSMutableArray<NbAtlasPage *> *colorPages;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSValue *> *glyphCache;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbHostShapedParagraph *> *shapeTable;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbWindowContext *> *windows;
+@property(nonatomic, strong) NSMutableData *eventBuffer;
 @property(nonatomic, assign) uint32_t nextShapeId;
+@property(nonatomic, assign) uint32_t nextWindowId;
+@property(nonatomic, assign) uint32_t nextPointerSeqId;
 @property(nonatomic, assign) uint32_t fontEpoch;
 @property(nonatomic, assign) uint64_t useSeq;
+@property(nonatomic, assign) BOOL appBootstrapped;
+@property(nonatomic, assign) BOOL pumpBlocking;
 
 - (BOOL)ensurePipelinesReady;
 @end
@@ -155,7 +164,25 @@ BOOL nb_atlas_lookup_or_rasterize(
 
 void nb_atlas_unpin_pages_locked(NbAppContext *app, NSArray<NbAtlasPage *> *pages);
 
-// Internal helper implemented in nb_metal_renderer.m
+// Internal helpers implemented in nb_metal_renderer.m
 BOOL nb_metal_init_pipelines(NbAppContext *app);
+
+int32_t nb_metal_precheck_window_packet(
+    const uint8_t *packet_bytes,
+    int32_t packet_len,
+    int32_t expected_w_px,
+    int32_t expected_h_px,
+    float expected_scale);
+
+int32_t nb_metal_submit_to_texture(
+    NbAppContext *app,
+    id<MTLTexture> colorTexture,
+    id<CAMetalDrawable> drawable,
+    int32_t width_px,
+    int32_t height_px,
+    float expected_scale,
+    const uint8_t *packet_bytes,
+    int32_t packet_len,
+    NbOffscreenTarget *offscreen_target);
 
 #endif // NATIVEBIT_INTERNAL_H

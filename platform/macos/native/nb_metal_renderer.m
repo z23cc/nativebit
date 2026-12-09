@@ -494,38 +494,73 @@ static id<MTLTexture> nb_resolve_atlas_texture(
   return nil;
 }
 
-int32_t nb_host_offscreen_submit(
-    int64_t target_handle, const uint8_t *packet_bytes, int32_t packet_len) {
-  if (target_handle == 0) {
+int32_t nb_metal_precheck_window_packet(
+    const uint8_t *packet_bytes,
+    int32_t packet_len,
+    int32_t expected_w_px,
+    int32_t expected_h_px,
+    float expected_scale) {
+  NbFrameHeader hdr;
+  if (!nb_validate_packet_v1(packet_bytes, packet_len, &hdr)) {
     return NB_SUBMIT_RETRY;
   }
-  @autoreleasepool {
-    NbOffscreenTarget *target =
-        (__bridge NbOffscreenTarget *)(void *)(uintptr_t)target_handle;
-    NbAppContext *app = target.app;
-    if (app == nil || app.device == nil || app.commandQueue == nil) {
-      return NB_SUBMIT_RETRY;
-    }
+  if (expected_w_px > 0 && expected_h_px > 0 &&
+      (hdr.viewport_w_px != (uint32_t)expected_w_px ||
+       hdr.viewport_h_px != (uint32_t)expected_h_px)) {
+    return NB_SUBMIT_NEED_FULL;
+  }
+  if (expected_scale > 0.0f && fabsf(hdr.scale_factor - expected_scale) > 1e-4f) {
+    return NB_SUBMIT_NEED_FULL;
+  }
+  // Live swapchain drawables rotate across frames without previous-frame retention:
+  // reject non-FULL_CLEAR packets before acquiring a drawable or upload slot.
+  if ((hdr.flags & 1U) == 0U) {
+    return NB_SUBMIT_NEED_FULL;
+  }
+  return NB_SUBMIT_ACCEPTED;
+}
 
-    NbFrameHeader hdr;
-    if (!nb_validate_packet_v1(packet_bytes, packet_len, &hdr)) {
-      return NB_SUBMIT_RETRY;
-    }
-    if (hdr.viewport_w_px != (uint32_t)target.widthPx ||
-        hdr.viewport_h_px != (uint32_t)target.heightPx) {
-      return NB_SUBMIT_NEED_FULL;
-    }
+int32_t nb_metal_submit_to_texture(
+    NbAppContext *app,
+    id<MTLTexture> colorTexture,
+    id<CAMetalDrawable> drawable,
+    int32_t width_px,
+    int32_t height_px,
+    float expected_scale,
+    const uint8_t *packet_bytes,
+    int32_t packet_len,
+    NbOffscreenTarget *offscreen_target) {
+  if (app == nil || app.device == nil || app.commandQueue == nil ||
+      colorTexture == nil || width_px <= 0 || height_px <= 0) {
+    return NB_SUBMIT_RETRY;
+  }
 
-    float scale = hdr.scale_factor;
+  NbFrameHeader hdr;
+  if (!nb_validate_packet_v1(packet_bytes, packet_len, &hdr)) {
+    return NB_SUBMIT_RETRY;
+  }
+  if (hdr.viewport_w_px != (uint32_t)width_px ||
+      hdr.viewport_h_px != (uint32_t)height_px) {
+    return NB_SUBMIT_NEED_FULL;
+  }
+  if (expected_scale > 0.0f && fabsf(hdr.scale_factor - expected_scale) > 1e-4f) {
+    return NB_SUBMIT_NEED_FULL;
+  }
+  // Swapchain drawables have no previous-frame retention contract: disallow MTLLoadActionLoad.
+  if (drawable != nil && (hdr.flags & 1U) == 0U) {
+    return NB_SUBMIT_NEED_FULL;
+  }
 
-    // Acquire upload slot & execute transactional Phase A1 + Phase B command recording
-    // under single serial host executor lock so glyphCache entries and GPU blit queue
-    // order stay strictly atomic.
-    os_unfair_lock_lock(&app->_lock);
-    if (![app ensurePipelinesReady]) {
-      os_unfair_lock_unlock(&app->_lock);
-      return NB_SUBMIT_RETRY;
-    }
+  float scale = hdr.scale_factor;
+
+  // Acquire upload slot & execute transactional Phase A1 + Phase B command recording
+  // under single serial host executor lock so glyphCache entries and GPU blit queue
+  // order stay strictly atomic.
+  os_unfair_lock_lock(&app->_lock);
+  if (![app ensurePipelinesReady]) {
+    os_unfair_lock_unlock(&app->_lock);
+    return NB_SUBMIT_RETRY;
+  }
 
     NbUploadSlot *slot = nil;
     for (NbUploadSlot *candidate in app.uploadRing) {
@@ -773,7 +808,7 @@ int32_t nb_host_offscreen_submit(
     }
 
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
-    rp.colorAttachments[0].texture = target.colorTexture;
+    rp.colorAttachments[0].texture = colorTexture;
     rp.colorAttachments[0].loadAction =
         (hdr.flags & 1U) ? MTLLoadActionClear : MTLLoadActionLoad;
     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -788,12 +823,12 @@ int32_t nb_host_offscreen_submit(
       abort_result = NB_SUBMIT_RETRY;
       break;
     }
-    float viewport[2] = {(float)target.widthPx, (float)target.heightPx};
+    float viewport[2] = {(float)width_px, (float)height_px};
 
     NbClipRect clipStack[NB_MAX_CLIP_DEPTH];
     int32_t clipDepth = 0;
     int32_t emptyClipDepth = 0;
-    MTLScissorRect fullScissor = {0, 0, (NSUInteger)target.widthPx, (NSUInteger)target.heightPx};
+    MTLScissorRect fullScissor = {0, 0, (NSUInteger)width_px, (NSUInteger)height_px};
     [enc setScissorRect:fullScissor];
 
     for (uint32_t ci = 0; ci < hdr.cmd_count; ci++) {
@@ -810,8 +845,8 @@ int32_t nb_host_offscreen_submit(
         int64_t y1 = (h <= 0) ? y0 : (y0 + (int64_t)h);
         if (x0 < 0) x0 = 0;
         if (y0 < 0) y0 = 0;
-        if (x1 > target.widthPx) x1 = target.widthPx;
-        if (y1 > target.heightPx) y1 = target.heightPx;
+        if (x1 > width_px) x1 = width_px;
+        if (y1 > height_px) y1 = height_px;
         if (clipDepth > 0) {
           NbClipRect top = clipStack[clipDepth - 1];
           int64_t tx0 = top.x;
@@ -923,9 +958,14 @@ int32_t nb_host_offscreen_submit(
 
     // Enqueue and commit while holding app->_lock so staged atlas blits execute in the
     // exact queue order that glyphCache entries became visible.
+    if (drawable != nil) {
+      [cb presentDrawable:drawable];
+    }
     [cb enqueue];
-    target.lastCB = cb;
-    target.lastRenderFailed = NO;
+    if (offscreen_target != nil) {
+      offscreen_target.lastCB = cb;
+      offscreen_target.lastRenderFailed = NO;
+    }
     [cb commit];
     submitted = YES;
     } while (0);
@@ -943,6 +983,26 @@ int32_t nb_host_offscreen_submit(
     free(glyphs);
     free(cmdSpans);
     return submitted ? NB_SUBMIT_ACCEPTED : abort_result;
+}
+
+int32_t nb_host_offscreen_submit(
+    int64_t target_handle, const uint8_t *packet_bytes, int32_t packet_len) {
+  if (target_handle == 0) {
+    return NB_SUBMIT_RETRY;
+  }
+  @autoreleasepool {
+    NbOffscreenTarget *target =
+        (__bridge NbOffscreenTarget *)(void *)(uintptr_t)target_handle;
+    return nb_metal_submit_to_texture(
+        target.app,
+        target.colorTexture,
+        nil,
+        target.widthPx,
+        target.heightPx,
+        0.0f,
+        packet_bytes,
+        packet_len,
+        target);
   }
 }
 

@@ -78,11 +78,66 @@ extern "C" fn nb_host_offscreen_save_png(
 ) -> Int32 = "nb_host_offscreen_save_png"
 
 ///|
+extern "C" fn nb_host_now_ns() -> UInt64 = "nb_host_now_ns"
+
+///|
+#borrow(title_utf8)
+extern "C" fn nb_host_window_create(
+  app_handle : Int64,
+  title_utf8 : Bytes,
+  title_len : Int32,
+  width_pt : Int32,
+  height_pt : Int32,
+) -> Int64 = "nb_host_window_create"
+
+///|
+extern "C" fn nb_host_window_destroy(window_handle : Int64) = "nb_host_window_destroy"
+
+///|
+extern "C" fn nb_host_window_show(window_handle : Int64) = "nb_host_window_show"
+
+///|
+extern "C" fn nb_host_window_id(window_handle : Int64) -> UInt32 = "nb_host_window_id"
+
+///|
+#borrow(out_px_wh, out_scale)
+extern "C" fn nb_host_window_get_metrics(
+  window_handle : Int64,
+  out_px_wh : FixedArray[Int32],
+  out_scale : FixedArray[Float],
+) -> Int32 = "nb_host_window_get_metrics"
+
+///|
+#borrow(packet_bytes)
+extern "C" fn nb_host_window_submit(
+  window_handle : Int64,
+  packet_bytes : FixedArray[Byte],
+  packet_len : Int32,
+) -> Int32 = "nb_host_window_submit"
+
+///|
+#borrow(out_buf)
+extern "C" fn nb_host_poll_events(
+  app_handle : Int64,
+  wait_ms : Int32,
+  out_buf : FixedArray[Byte],
+  out_cap : Int32,
+) -> Int32 = "nb_host_poll_events"
+
+///|
+extern "C" fn nb_host_test_enqueue_sample_events(
+  app_handle : Int64,
+  window_id : UInt32,
+) -> Int32 = "nb_host_test_enqueue_sample_events"
+
+///|
 #derive(Eq, Debug)
 pub suberror HostError {
   ArcDisabled
   AppInitFailed
   TargetInitFailed
+  WindowInitFailed
+  EventPollFailed
   SavePngFailed
 }
 
@@ -144,6 +199,52 @@ pub fn AppContext::bump_font_epoch(self : AppContext) -> UInt32 {
     0U
   } else {
     nb_host_app_bump_font_epoch(self.handle)
+  }
+}
+
+///|
+/// Monotonic host timestamp in nanoseconds (`CLOCK_UPTIME_RAW`).
+pub fn host_now_ns() -> UInt64 {
+  nb_host_now_ns()
+}
+
+///|
+/// Pull-based drain of the C→MoonBit binary event ring (`wait_ms < 0` blocks with 0% idle CPU).
+pub fn AppContext::poll_events(
+  self : AppContext,
+  wait_ms~ : Int32 = 0,
+) -> Array[@engine.HostEvent] raise HostError {
+  if self.handle == 0L {
+    return []
+  }
+  let cap = 65536
+  let raw = FixedArray::make(cap, b'\x00')
+  let n = nb_host_poll_events(self.handle, wait_ms, raw, cap)
+  guard n >= 0 else { raise EventPollFailed }
+  if n == 0 {
+    return []
+  }
+  let slice = FixedArray::make(n, b'\x00')
+  for i = 0; i < n; i = i + 1 {
+    slice[i] = raw[i]
+  }
+  try @engine.decode_event_ring(slice) catch {
+    _ => raise EventPollFailed
+  } noraise {
+    events => events
+  }
+}
+
+///|
+/// Headless-safe helper that enqueues 4 sample C binary events for round-trip verification.
+pub fn AppContext::test_enqueue_sample_events(
+  self : AppContext,
+  window_id : UInt32,
+) -> Int32 {
+  if self.handle == 0L {
+    0
+  } else {
+    nb_host_test_enqueue_sample_events(self.handle, window_id)
   }
 }
 
@@ -312,6 +413,87 @@ pub fn OffscreenTarget::save_png(
 pub fn OffscreenTarget::destroy(self : OffscreenTarget) -> Unit {
   if self.handle != 0L {
     nb_host_offscreen_destroy(self.handle)
+    self.handle = 0L
+  }
+}
+
+///|
+/// Live interactive macOS `NSWindow` + `CAMetalLayer` (zero `waitUntilCompleted`, zero re-entry).
+pub struct NativeWindow {
+  priv mut handle : Int64
+  priv id : UInt32
+}
+
+///|
+pub fn NativeWindow::new(
+  app : AppContext,
+  title_utf8 : Bytes,
+  width_pt : Int32,
+  height_pt : Int32,
+) -> NativeWindow raise HostError {
+  guard app.handle != 0L && width_pt > 0 && height_pt > 0 else {
+    raise WindowInitFailed
+  }
+  let handle = nb_host_window_create(
+    app.handle,
+    title_utf8,
+    title_utf8.length(),
+    width_pt,
+    height_pt,
+  )
+  guard handle != 0L else { raise WindowInitFailed }
+  let id = nb_host_window_id(handle)
+  { handle, id, }
+}
+
+///|
+pub fn NativeWindow::window_id(self : NativeWindow) -> UInt32 {
+  self.id
+}
+
+///|
+pub fn NativeWindow::show(self : NativeWindow) -> Unit {
+  if self.handle != 0L {
+    nb_host_window_show(self.handle)
+  }
+}
+
+///|
+pub fn NativeWindow::metrics(self : NativeWindow) -> (Int32, Int32, Float) {
+  if self.handle == 0L {
+    return (0, 0, 1.0)
+  }
+  let wh : FixedArray[Int32] = FixedArray::make(2, 0)
+  let sc : FixedArray[Float] = FixedArray::make(1, 1.0)
+  let ok = nb_host_window_get_metrics(self.handle, wh, sc)
+  if ok == 0 {
+    (0, 0, 1.0)
+  } else {
+    (wh[0], wh[1], sc[0])
+  }
+}
+
+///|
+pub fn NativeWindow::submit_packet(
+  self : NativeWindow,
+  packet_bytes : FixedArray[Byte],
+) -> @engine.SubmitResult {
+  if self.handle == 0L {
+    return Retry
+  }
+  match
+    nb_host_window_submit(self.handle, packet_bytes, packet_bytes.length()) {
+    0 => Accepted
+    2 => NeedFull
+    3 => NeedReshape
+    _ => Retry
+  }
+}
+
+///|
+pub fn NativeWindow::destroy(self : NativeWindow) -> Unit {
+  if self.handle != 0L {
+    nb_host_window_destroy(self.handle)
     self.handle = 0L
   }
 }

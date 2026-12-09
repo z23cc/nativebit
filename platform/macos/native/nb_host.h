@@ -146,6 +146,43 @@ int32_t nb_host_offscreen_save_png(
     const uint8_t *path_utf8,
     int32_t path_len);
 
+// Monotonic host timestamp in nanoseconds (CLOCK_UPTIME_RAW).
+uint64_t nb_host_now_ns(void);
+
+// Live macOS NSWindow + CAMetalLayer (zero waitUntilCompleted, zero synchronous re-entry).
+// out_px_wh: [width_px, height_px] (2 x int32); out_scale: [scale_factor] (1 x float).
+int64_t nb_host_window_create(
+    int64_t app_handle,
+    const uint8_t *title_utf8,
+    int32_t title_len,
+    int32_t width_pt,
+    int32_t height_pt);
+void nb_host_window_destroy(int64_t window_handle);
+void nb_host_window_show(int64_t window_handle);
+uint32_t nb_host_window_id(int64_t window_handle);
+int32_t nb_host_window_get_metrics(
+    int64_t window_handle,
+    int32_t *out_px_wh,
+    float *out_scale);
+int32_t nb_host_window_submit(
+    int64_t window_handle,
+    const uint8_t *packet_bytes,
+    int32_t packet_len);
+
+// Pull-based binary event ring drain matching engine/events.mbt wire layout.
+// wait_ms < 0: block until an event arrives (0% idle CPU);
+// wait_ms == 0: non-blocking drain;
+// wait_ms > 0: wait up to wait_ms milliseconds if queue is empty.
+// Returns exact bytes written into out_buf (complete 4B-aligned records only), or -1 on error.
+int32_t nb_host_poll_events(
+    int64_t app_handle,
+    int32_t wait_ms,
+    uint8_t *out_buf,
+    int32_t out_cap);
+
+// Headless-safe synthetic enqueue helpers for automated C->MoonBit event ring verification.
+int32_t nb_host_test_enqueue_sample_events(int64_t app_handle, uint32_t window_id);
+
 #ifdef __cplusplus
 }
 #endif

@@ -499,3 +499,60 @@ test "Scroll double-inertia guard, Cancelled/Ended phases, and deterministic byt
     assert_eq(pkt_a[i], pkt_b[i])
   }
 }
+
+///|
+test "M1.1 pointer button isolation: Secondary/Aux never trigger on_click or clobber Primary chording" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let rt = @element.Runtime::new(
+    pipe_app(),
+    { clicks: 0, bg_ticks: 0, btn_y: 0.0, },
+    400.0,
+    300.0,
+    2.0,
+  )
+  let _ = rt.frame([], 1000UL, shaper, fn(_p) { Accepted })
+  assert_eq(rt.state().clicks, 0)
+
+  // Standalone Secondary (right) and Aux (middle) clicks must NOT trigger on_click
+  let _ = rt.frame(
+    [
+      Pointer(1U, 2000UL, 1U, Down, Secondary, 0U, 20.0, 15.0),
+      Pointer(1U, 2100UL, 1U, Up, Secondary, 0U, 20.0, 15.0),
+      Pointer(1U, 2200UL, 2U, Down, Aux, 0U, 20.0, 15.0),
+      Pointer(1U, 2300UL, 2U, Up, Aux, 0U, 20.0, 15.0),
+    ],
+    2500UL,
+    shaper,
+    fn(_p) { Accepted },
+  )
+  assert_eq(rt.state().clicks, 0)
+
+  // Chording: Primary Down (seq=3) -> Secondary Down/Up (seq=4) -> Primary Up (seq=3)
+  // Primary capture must survive intact and complete the click exactly once.
+  let _ = rt.frame(
+    [
+      Pointer(1U, 3000UL, 3U, Down, Primary, 0U, 20.0, 15.0),
+      Pointer(1U, 3100UL, 4U, Down, Secondary, 0U, 20.0, 15.0),
+      Pointer(1U, 3200UL, 4U, Up, Secondary, 0U, 20.0, 15.0),
+      Pointer(1U, 3300UL, 3U, Up, Primary, 0U, 20.0, 15.0),
+    ],
+    3500UL,
+    shaper,
+    fn(_p) { Accepted },
+  )
+  assert_eq(rt.state().clicks, 1)
+
+  // Stray seq=0 Up or Cancel must never trigger or clear anything
+  let _ = rt.frame(
+    [
+      Pointer(1U, 4000UL, 5U, Down, Primary, 0U, 20.0, 15.0),
+      Pointer(1U, 4100UL, 0U, Up, Primary, 0U, 20.0, 15.0),
+      Pointer(1U, 4200UL, 0U, Cancel, Primary, 0U, 20.0, 15.0),
+      Pointer(1U, 4300UL, 5U, Up, Primary, 0U, 20.0, 15.0),
+    ],
+    4500UL,
+    shaper,
+    fn(_p) { Accepted },
+  )
+  assert_eq(rt.state().clicks, 2)
+}

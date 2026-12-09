@@ -132,27 +132,31 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
   // 1. Apply events using the frozen last-Accepted hit snapshot and accepted_actions
   for i = 0; i < events.length(); i = i + 1 {
     match events[i] {
-      Pointer(_, _, seq_id, phase, _, _, x_pt, y_pt) =>
-        match self.scene.apply_pointer(seq_id, phase, x_pt, y_pt) {
-          Captured(_, scope, slot) =>
-            self.captured_msg = self.accepted_actions.dispatch_click(
-              scope, slot,
-            )
-          ClickCompleted(_, _, _) => {
-            let msg_opt = self.captured_msg
-            self.captured_msg = None
-            match msg_opt {
-              Some(msg) => self.dispatch_msg(msg)
-              None => ()
-            }
-          }
-          Cancelled => self.captured_msg = None
-          NoOp =>
-            if phase is Down || phase is Up {
-              if !self.scene.captured_pointer().is_present() {
-                self.captured_msg = None
+      Pointer(_, _, seq_id, phase, button, _, x_pt, y_pt) =>
+        // M1.1 on_click semantics bind strictly to Primary button; Secondary/Aux must neither
+        // trigger on_click nor clobber an active Primary capture.
+        if button is Primary {
+          match self.scene.apply_pointer(seq_id, phase, x_pt, y_pt) {
+            Captured(_, scope, slot) =>
+              self.captured_msg = self.accepted_actions.dispatch_click(
+                scope, slot,
+              )
+            ClickCompleted(_, _, _) => {
+              let msg_opt = self.captured_msg
+              self.captured_msg = None
+              match msg_opt {
+                Some(msg) => self.dispatch_msg(msg)
+                None => ()
               }
             }
+            Cancelled => self.captured_msg = None
+            NoOp =>
+              if phase is Down || phase is Up {
+                if !self.scene.captured_pointer().is_present() {
+                  self.captured_msg = None
+                }
+              }
+          }
         }
       Scroll(_, ev_ns, phase, momentum, precise, _, x_pt, y_pt, dx_pt, dy_pt) => {
         let _ = self.scene.apply_scroll(

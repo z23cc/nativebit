@@ -11,10 +11,13 @@ test "M1.1 host integration: AppContext lifecycle, Metal device, and element/eng
 
   let arena = @engine.FrameArena::new()
   let scene = @engine.Scene::new()
-  let actions = @element.lower(demo_view(true), arena)
+  let actions = @element.lower(
+    demo_view(DemoState::initial(item_count=5)),
+    arena,
+  )
   scene.reconcile(arena)
-  assert_eq(arena.node_count(), 6)
-  assert_eq(actions.length(), 1)
+  assert_true(arena.node_count() > 25)
+  assert_eq(actions.length(), 6) // 1 theme toggle + 5 clickable cards
 
   app.destroy()
   assert_false(app.is_alive())
@@ -519,4 +522,112 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
   app_warm.destroy()
   t_cold.destroy()
   app_cold.destroy()
+}
+
+///|
+test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, and deterministic dump_tree" {
+  // 1. Monotonic host clock
+  let t0 = @macos_host.host_now_ns()
+  let t1 = @macos_host.host_now_ns()
+  assert_true(t0 > 0UL && t1 >= t0)
+
+  // 2. Headless C binary event encoder -> MoonBit decode_event_ring round-trip
+  let app = @macos_host.AppContext::new()
+  assert_eq(app.poll_events(wait_ms=0).length(), 0)
+  assert_eq(app.test_enqueue_sample_events(7U), 4)
+  let evs = app.poll_events(wait_ms=0)
+  assert_eq(evs.length(), 4)
+  assert_true(evs[0] is Pointer(7U, _, 1U, Down, Primary, 1U, 120.5, 44.25))
+  assert_true(
+    evs[1] is Scroll(7U, _, Changed, None, true, 0U, 120.5, 44.25, 0.0, 28.0),
+  )
+  assert_true(evs[2] is Key(7U, _, 48U, 8U, Down, false, "🚀", _))
+  assert_true(evs[3] is Signal(7U, _, ViewportChanged(1600, 1200, 2.0)))
+  // Queue drained cleanly
+  assert_eq(app.poll_events(wait_ms=0).length(), 0)
+
+  // 3. Pure logic determinism: two fresh Runtimes fed identical HostEvent sequences produce
+  // byte-identical dump_tree() output (M1.1 Exit Gate 5).
+  let run_script = fn() -> String raise {
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    let rt = @element.Runtime::new(
+      demo_app(),
+      DemoState::initial(item_count=20),
+      820.0,
+      640.0,
+      2.0,
+    )
+    let _ = rt.frame([], 1000UL, shaper, fn(_pkt) { Accepted })
+    // Standalone Secondary right-click on theme button must NOT toggle theme
+    let _ = rt.frame(
+      [
+        Pointer(1U, 1500UL, 10U, Down, Secondary, 0U, 710.0, 58.0),
+        Pointer(1U, 1600UL, 10U, Up, Secondary, 0U, 710.0, 58.0),
+      ],
+      1700UL,
+      shaper,
+      fn(_pkt) { Accepted },
+    )
+    assert_true(rt.state().dark)
+    assert_eq(rt.state().clicks, 0)
+    // Scroll down card list + chorded Primary click on theme toggle + Primary click on non-zero card
+    let _ = rt.frame(
+      [
+        Scroll(1U, 2000UL, Changed, None, true, 0U, 400.0, 300.0, 0.0, 140.0),
+        Pointer(1U, 3000UL, 1U, Down, Primary, 0U, 710.0, 58.0),
+        Pointer(1U, 3100UL, 2U, Down, Secondary, 0U, 710.0, 58.0),
+        Pointer(1U, 3200UL, 2U, Up, Secondary, 0U, 710.0, 58.0),
+        Pointer(1U, 3500UL, 1U, Up, Primary, 0U, 710.0, 58.0),
+        Pointer(1U, 4000UL, 3U, Down, Primary, 0U, 300.0, 320.0),
+        Pointer(1U, 4500UL, 3U, Up, Primary, 0U, 300.0, 320.0),
+      ],
+      5000UL,
+      shaper,
+      fn(_pkt) { Accepted },
+    )
+    assert_false(rt.state().dark)
+    assert_eq(rt.state().clicks, 2)
+    assert_true(rt.state().selected > 0)
+    let root_children = rt.scene().children_ids(rt.scene().root_id())
+    assert_eq(root_children.length(), 2)
+    assert_eq(rt.scene().scroll_offset(root_children[1]), Some((0.0, 140.0)))
+    rt.scene().dump_tree()
+  }
+  let dump_a = run_script()
+  let dump_b = run_script()
+  assert_eq(dump_a, dump_b)
+  assert_true(dump_a.length() > 500)
+
+  // 4. Upgraded scrollable card-list Demo renders cleanly to Metal OffscreenTarget in Dark & Light
+  let shaper = @macos_host.MacosTextShaper::new(app)
+  let target = @macos_host.OffscreenTarget::new(app, 1640, 1280)
+  let rt = @element.Runtime::new(
+    demo_app(),
+    DemoState::initial(item_count=20),
+    820.0,
+    640.0,
+    2.0,
+    clear_color=@nb.Color::rgb(15, 23, 42),
+  )
+  assert_eq(
+    rt.frame([], 1000UL, shaper, fn(pkt) { target.submit_packet(pkt) }),
+    Some(Accepted),
+  )
+  // Toggle to Light theme and scroll down
+  rt.dispatch_msg(ToggleTheme)
+  assert_eq(
+    rt.frame(
+      [Scroll(1U, 2000UL, Changed, None, true, 0U, 400.0, 300.0, 0.0, 120.0)],
+      2000UL,
+      shaper,
+      fn(pkt) { target.submit_packet(pkt) },
+    ),
+    Some(Accepted),
+  )
+  // Corner background pixel matches light theme (#F1F5F9)
+  let bg_px = target.read_pixel(4, 4)
+  assert_eq(bg_px, @nb.Color::rgb(241, 245, 249))
+
+  target.destroy()
+  app.destroy()
 }

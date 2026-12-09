@@ -45,9 +45,15 @@
     _colorPages = [NSMutableArray array];
     _glyphCache = [NSMutableDictionary dictionary];
     _shapeTable = [NSMutableDictionary dictionary];
+    _windows = [NSMutableDictionary dictionary];
+    _eventBuffer = [NSMutableData dataWithCapacity:16384];
     _nextShapeId = 1;
+    _nextWindowId = 1;
+    _nextPointerSeqId = 1;
     _fontEpoch = 1;
     _useSeq = 1;
+    _appBootstrapped = NO;
+    _pumpBlocking = NO;
   }
   return self;
 }

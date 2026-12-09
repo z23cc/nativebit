@@ -1,112 +1,373 @@
 ///|
 enum DemoMsg {
-  Toggle
+  SelectCard(Int32)
+  ToggleTheme
+  Quit
 }
 
 ///|
-fn demo_view(active : Bool) -> @element.Element[DemoMsg] {
-  let fill = if active {
-    @nb.Color::rgb(34, 197, 94)
-  } else {
-    @nb.Color::rgb(59, 130, 246)
+struct DemoState {
+  selected : Int32
+  clicks : Int32
+  dark : Bool
+  should_close : Bool
+  item_count : Int32
+}
+
+///|
+fn DemoState::initial(item_count~ : Int32 = 40) -> DemoState {
+  { selected: 0, clicks: 0, dark: true, should_close: false, item_count, }
+}
+
+///|
+fn demo_update(state : DemoState, msg : DemoMsg) -> DemoState {
+  match msg {
+    SelectCard(idx) => { ..state, selected: idx, clicks: state.clicks + 1, }
+    ToggleTheme => { ..state, dark: !state.dark, clicks: state.clicks + 1, }
+    Quit => { ..state, should_close: true, }
   }
-  @element.div()
-  .key_str("demo-root")
-  .w_pt(640.0)
-  .h_pt(360.0)
-  .padding(32.0)
-  .gap(20.0)
-  .bg(@nb.Color::rgb(18, 22, 32))
-  .child(
-    @element.div()
-    .key_str("demo-card")
-    .w_pt(576.0)
-    .h_pt(296.0)
-    .padding(28.0)
-    .gap(18.0)
-    .radius(18.0)
-    .bg(@nb.Color::rgba(30, 36, 52, 220))
-    .border(1.5, @nb.Color::rgba(148, 163, 184, 90))
-    .shadow(
-      @nb.Color::rgba(0, 0, 0, 180),
-      16.0,
-      offset_x_pt=0.0,
-      offset_y_pt=10.0,
-    )
+}
+
+///|
+fn demo_on_host(sig : @engine.HostSignal) -> DemoMsg? {
+  match sig {
+    CloseRequested => Some(Quit)
+    _ => None
+  }
+}
+
+///|
+fn demo_badge_color(i : Int32) -> @nb.Color {
+  match i % 4 {
+    0 => @nb.Color::rgb(59, 130, 246)
+    1 => @nb.Color::rgb(16, 185, 129)
+    2 => @nb.Color::rgb(168, 85, 247)
+    _ => @nb.Color::rgb(245, 158, 11)
+  }
+}
+
+///|
+fn demo_card_emoji(i : Int32) -> String {
+  match i % 4 {
+    0 => "🚀"
+    1 => "⚡️"
+    2 => "🎨"
+    _ => "✨"
+  }
+}
+
+///|
+fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
+  let bg_root = if state.dark {
+    @nb.Color::rgb(15, 23, 42)
+  } else {
+    @nb.Color::rgb(241, 245, 249)
+  }
+  let bg_header = if state.dark {
+    @nb.Color::rgba(30, 41, 59, 235)
+  } else {
+    @nb.Color::rgba(255, 255, 255, 245)
+  }
+  let bg_card = if state.dark {
+    @nb.Color::rgba(30, 41, 59, 215)
+  } else {
+    @nb.Color::rgba(255, 255, 255, 240)
+  }
+  let bg_selected = if state.dark {
+    @nb.Color::rgba(37, 99, 235, 230)
+  } else {
+    @nb.Color::rgba(219, 234, 254, 255)
+  }
+  let border_c = if state.dark {
+    @nb.Color::rgba(148, 163, 184, 55)
+  } else {
+    @nb.Color::rgba(148, 163, 184, 95)
+  }
+  let border_sel = if state.dark {
+    @nb.Color::rgba(147, 197, 253, 180)
+  } else {
+    @nb.Color::rgba(59, 130, 246, 200)
+  }
+  let title_c = if state.dark {
+    @nb.Color::rgb(241, 245, 249)
+  } else {
+    @nb.Color::rgb(15, 23, 42)
+  }
+  let sub_c = if state.dark {
+    @nb.Color::rgb(148, 163, 184)
+  } else {
+    @nb.Color::rgb(71, 85, 105)
+  }
+  let shadow_c = if state.dark {
+    @nb.Color::rgba(0, 0, 0, 140)
+  } else {
+    @nb.Color::rgba(15, 23, 42, 42)
+  }
+  let btn_bg = if state.dark {
+    @nb.Color::rgb(59, 130, 246)
+  } else {
+    @nb.Color::rgb(15, 23, 42)
+  }
+
+  let header = @element.div()
+    .key_str("demo-header")
+    .row()
+    .w(Pct(100.0))
+    .h_pt(78.0)
+    .flex_shrink(0.0)
+    .padding(16.0)
+    .gap(16.0)
+    .radius(14.0)
+    .align_items(Center)
+    .justify_content(SpaceBetween)
+    .bg(bg_header)
+    .border(1.0, border_c)
+    .shadow(shadow_c, 12.0, offset_y_pt=6.0)
     .child(
-      @element.text(
-        "NativeBit M1.1 原生自绘 🚀 Metal + CoreText",
-        size_pt=24.0,
-        color=@nb.Color::rgb(241, 245, 249),
-      ),
-    )
-    .child(
-      @element.text(
-        "64B Single-Quad Cutout Shadow · Linear Premul sRGB · Dual Atlas (R8 + BGRA8)",
-        size_pt=14.0,
-        color=@nb.Color::rgb(148, 163, 184),
+      @element.div()
+      .flex_grow(1.0)
+      .gap(4.0)
+      .child(
+        @element.text(
+          "NativeBit M1.1 原生自绘 🚀 Metal + CoreText",
+          size_pt=20.0,
+          color=title_c,
+        ),
+      )
+      .child(
+        @element.text(
+          "Selected #\{state.selected + 1} · Clicks: \{state.clicks} · 120Hz Scrollable Cards (\{state.item_count} items)",
+          size_pt=12.5,
+          color=sub_c,
+        ),
       ),
     )
     .child(
       @element.div()
-      .key_str("demo-btn")
-      .w_pt(190.0)
-      .h_pt(44.0)
+      .key_str("theme-toggle")
+      .w_pt(138.0)
+      .h_pt(38.0)
+      .flex_shrink(0.0)
       .radius(10.0)
       .align_items(Center)
       .justify_content(Center)
-      .bg(fill)
-      .shadow(
-        @nb.Color::rgba(0, 0, 0, 140),
-        8.0,
-        offset_x_pt=0.0,
-        offset_y_pt=4.0,
-      )
-      .on_click(Toggle)
+      .bg(btn_bg)
+      .shadow(shadow_c, 6.0, offset_y_pt=3.0)
+      .on_click(ToggleTheme)
       .child(
         @element.text(
-          if active {
-            "Active ✓"
+          if state.dark {
+            "☀️ 切换浅色"
           } else {
-            "Click to Toggle"
+            "🌙 切换深色"
           },
-          size_pt=15.0,
+          size_pt=13.5,
           color=@nb.Color::rgb(255, 255, 255),
         ),
       ),
-    ),
+    )
+
+  let cards : Array[@element.Element[DemoMsg]] = []
+  for i = 0; i < state.item_count; i = i + 1 {
+    let is_sel = i == state.selected
+    let emoji = demo_card_emoji(i)
+    let card_title_c = if is_sel && state.dark {
+      @nb.Color::rgb(255, 255, 255)
+    } else {
+      title_c
+    }
+    let card_sub_c = if is_sel && state.dark {
+      @nb.Color::rgb(219, 234, 254)
+    } else {
+      sub_c
+    }
+    let card = @element.div()
+      .key((i + 1).to_uint64())
+      .row()
+      .w(Pct(100.0))
+      .h_pt(64.0)
+      .flex_shrink(0.0)
+      .padding(12.0)
+      .gap(14.0)
+      .radius(12.0)
+      .align_items(Center)
+      .bg(if is_sel { bg_selected } else { bg_card })
+      .border(1.0, if is_sel { border_sel } else { border_c })
+      .shadow(shadow_c, 8.0, offset_y_pt=4.0)
+      .on_click(SelectCard(i))
+      .child(
+        @element.div()
+        .w_pt(38.0)
+        .h_pt(38.0)
+        .flex_shrink(0.0)
+        .radius(19.0)
+        .align_items(Center)
+        .justify_content(Center)
+        .bg(demo_badge_color(i))
+        .child(
+          @element.text(
+            emoji,
+            size_pt=18.0,
+            color=@nb.Color::rgb(255, 255, 255),
+          ),
+        ),
+      )
+      .child(
+        @element.div()
+        .flex_grow(1.0)
+        .gap(3.0)
+        .child(
+          @element.text(
+            if is_sel {
+              "Card #\{i + 1} · 已选中 ✓ — NativeBit 零依赖原生渲染"
+            } else {
+              "Card #\{i + 1} — NativeBit 64B Quad + CoreText 中英混排"
+            },
+            size_pt=14.5,
+            color=card_title_c,
+          ),
+        )
+        .child(
+          @element.text(
+            "Linear Premul sRGB · Dual Atlas (R8 + BGRA8) · 点击切换选中态，滚轮流畅滚动",
+            size_pt=12.0,
+            color=card_sub_c,
+          ),
+        ),
+      )
+    cards.push(card)
+  }
+
+  let list = @element.div()
+    .key_str("card-list")
+    .w(Pct(100.0))
+    .flex_grow(1.0)
+    .padding(4.0)
+    .gap(10.0)
+    .overflow(Clip)
+    .children(cards)
+
+  @element.div()
+  .key_str("demo-root")
+  .w(Pct(100.0))
+  .h(Pct(100.0))
+  .padding(20.0)
+  .gap(16.0)
+  .bg(bg_root)
+  .child(header)
+  .child(list)
+}
+
+///|
+fn demo_app() -> @element.App[DemoState, DemoMsg] {
+  { update: demo_update, view: demo_view, on_host: demo_on_host, }
+}
+
+///|
+fn has_snap_flag() -> Bool {
+  let args = @env.args()
+  for i = 1; i < args.length(); i = i + 1 {
+    if args[i] == "--snap" {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn run_offscreen_snap() -> Unit raise {
+  let app = @macos_host.AppContext::new()
+  let shaper = @macos_host.MacosTextShaper::new(app)
+  let target = @macos_host.OffscreenTarget::new(app, 1640, 1280)
+  let rt = @element.Runtime::new(
+    demo_app(),
+    DemoState::initial(),
+    820.0,
+    640.0,
+    2.0,
+    clear_color=@nb.Color::rgb(15, 23, 42),
   )
+  let res = rt.frame([], @macos_host.host_now_ns(), shaper, fn(pkt) {
+    target.submit_packet(pkt)
+  })
+  target.save_png(b"/tmp/nativebit_m1_1_demo.png")
+  println(
+    "NativeBit M1.1 snap: arc=\{@macos_host.host_arc_enabled()} metal=\{app.metal_available()} uma=\{app.gpu_is_uma()} submit=\{@debug.to_string(res)} png=/tmp/nativebit_m1_1_demo.png",
+  )
+  target.destroy()
+  app.destroy()
+}
+
+///|
+fn run_live_window() -> Unit raise {
+  let app = @macos_host.AppContext::new()
+  let shaper = @macos_host.MacosTextShaper::new(app)
+  let win = @macos_host.NativeWindow::new(
+    app, b"NativeBit M1.1 \xe2\x80\x94 Metal + CoreText Demo", 820, 640,
+  )
+  win.show()
+  let (init_w_px, init_h_px, init_scale) = win.metrics()
+  let safe_scale : Float = if init_scale > 0.0 { init_scale } else { 1.0 }
+  let rt = @element.Runtime::new(
+    demo_app(),
+    DemoState::initial(),
+    Float::from_int(init_w_px) / safe_scale,
+    Float::from_int(init_h_px) / safe_scale,
+    safe_scale,
+    clear_color=@nb.Color::rgb(15, 23, 42),
+  )
+
+  // Initial paint before entering idle-sleeping event loop
+  let mut pending_events : Array[@engine.HostEvent] = []
+  let mut immediate_retries = 0
+  while !rt.state().should_close {
+    let now_ns = @macos_host.host_now_ns()
+    let res = rt.frame(pending_events, now_ns, shaper, fn(pkt) {
+      win.submit_packet(pkt)
+    })
+    pending_events = []
+    match res {
+      Some(NeedFull) => {
+        let (w_px, h_px, sc) = win.metrics()
+        let s : Float = if sc > 0.0 { sc } else { 1.0 }
+        rt.apply_need_full_metrics(
+          Float::from_int(w_px) / s,
+          Float::from_int(h_px) / s,
+          s,
+        )
+        if immediate_retries < 2 {
+          immediate_retries = immediate_retries + 1
+          continue
+        }
+      }
+      Some(NeedReshape) =>
+        if immediate_retries < 2 {
+          immediate_retries = immediate_retries + 1
+          continue
+        }
+      _ => immediate_retries = 0
+    }
+    if rt.state().should_close {
+      break
+    }
+    // Zero-idle CPU sleep (-1) when static; 8ms (~120Hz) tick when inertia/retry is active.
+    let wait_ms = if rt.needs_tick() { 8 } else { -1 }
+    pending_events = app.poll_events(wait_ms~)
+    immediate_retries = 0
+  }
+
+  win.destroy()
+  app.destroy()
 }
 
 ///|
 fn main {
   try {
-    let app = @macos_host.AppContext::new()
-    let shaper = @macos_host.MacosTextShaper::new(app)
-    let target = @macos_host.OffscreenTarget::new(app, 1280, 720)
-    let rt = @element.Runtime::new(
-      {
-        update: fn(active, msg) {
-          match msg {
-            Toggle => !active
-          }
-        },
-        view: demo_view,
-        on_host: fn(_sig) { None },
-      },
-      false,
-      640.0,
-      360.0,
-      2.0,
-      clear_color=@nb.Color::rgb(18, 22, 32),
-    )
-    let res = rt.frame([], 1000UL, shaper, fn(pkt) { target.submit_packet(pkt) })
-    target.save_png(b"/tmp/nativebit_m1_1_demo.png")
-    println(
-      "NativeBit M1.1 demo: arc=\{@macos_host.host_arc_enabled()} metal=\{app.metal_available()} uma=\{app.gpu_is_uma()} submit=\{@debug.to_string(res)} png=/tmp/nativebit_m1_1_demo.png",
-    )
-    target.destroy()
-    app.destroy()
+    if has_snap_flag() {
+      run_offscreen_snap()
+    } else {
+      run_live_window()
+    }
   } catch {
     err => {
       println("demo failed: \{@debug.to_string(err)}")

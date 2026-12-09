@@ -1,0 +1,404 @@
+///|
+pub let event_header_bytes : Int32 = 16
+
+///|
+pub let mod_shift : UInt32 = 1U
+
+///|
+pub let mod_ctrl : UInt32 = 2U
+
+///|
+pub let mod_alt : UInt32 = 4U
+
+///|
+pub let mod_meta : UInt32 = 8U
+
+///|
+#derive(Eq, Debug)
+pub(all) enum PointerPhase {
+  Down
+  Move
+  Up
+  Cancel
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum PointerButton {
+  Primary
+  Secondary
+  Aux
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum ScrollPhase {
+  None
+  Began
+  Changed
+  Ended
+  Cancelled
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum MomentumPhase {
+  None
+  Began
+  Changed
+  Ended
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum KeyPhase {
+  Down
+  Up
+  Repeat
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct MarkedClause {
+  start : UInt32
+  len : UInt32
+  style : UInt32
+}
+
+///|
+/// Decoded `interpretKeyEvents:` sub-records (`-1` encodes `NSNotFound`).
+#derive(Eq, Debug)
+pub(all) enum KeyInterp {
+  InsertText(Int32, Int32, String)
+  Selector(UInt32)
+  SetMarkedText(Int32, Int32, Int32, Int32, String, Array[MarkedClause])
+  UnmarkText
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum HostEvent {
+  Pointer(
+    UInt32, // window_id
+    UInt64, // now_ns
+    UInt32, // seq_id
+    PointerPhase,
+    PointerButton,
+    UInt32, // modifiers
+    Float, // x_pt
+    Float, // y_pt
+  )
+  Scroll(
+    UInt32, // window_id
+    UInt64, // now_ns
+    ScrollPhase,
+    MomentumPhase,
+    Bool, // precise
+    UInt32, // modifiers
+    Float, // x_pt
+    Float, // y_pt
+    Float, // dx_pt
+    Float, // dy_pt
+  )
+  Key(
+    UInt32, // window_id
+    UInt64, // now_ns
+    UInt32, // keycode
+    UInt32, // modifiers
+    KeyPhase,
+    Bool, // composing_before
+    String, // unmod_chars
+    Array[KeyInterp],
+  )
+  Signal(UInt32, UInt64, HostSignal)
+}
+
+///|
+#derive(Eq, Debug)
+pub suberror EventDecodeError {
+  TruncatedHeader
+  InvalidRecordLength(Int32)
+  UnknownEventKind(UInt32)
+  UnknownEnumTag(String, UInt32)
+  TruncatedPayload
+}
+
+///|
+fn ev_read_u16_le(buf : FixedArray[Byte], off : Int32) -> UInt32 {
+  buf[off].to_uint() | (buf[off + 1].to_uint() << 8)
+}
+
+///|
+fn ev_read_u32_le(buf : FixedArray[Byte], off : Int32) -> UInt32 {
+  buf[off].to_uint() |
+  (buf[off + 1].to_uint() << 8) |
+  (buf[off + 2].to_uint() << 16) |
+  (buf[off + 3].to_uint() << 24)
+}
+
+///|
+fn ev_read_u64_le(buf : FixedArray[Byte], off : Int32) -> UInt64 {
+  let lo = ev_read_u32_le(buf, off).to_uint64()
+  let hi = ev_read_u32_le(buf, off + 4).to_uint64()
+  lo | (hi << 32)
+}
+
+///|
+fn ev_read_f32_le(buf : FixedArray[Byte], off : Int32) -> Float {
+  @nb.sanitize_float(Float::reinterpret_from_uint(ev_read_u32_le(buf, off)))
+}
+
+///|
+/// Overflow-safe remaining-bytes check (`need <= limit - off` avoids Int32 wrap).
+fn ensure_remaining(
+  off : Int32,
+  need : Int32,
+  limit : Int32,
+) -> Unit raise EventDecodeError {
+  guard off >= 0 && off <= limit && need >= 0 && need <= limit - off else {
+    raise TruncatedPayload
+  }
+}
+
+///|
+/// Advance `off` past `advance` bytes and pad up to a 4-byte boundary without exceeding `limit`.
+fn advance_aligned4(
+  off : Int32,
+  advance : Int32,
+  limit : Int32,
+) -> Int32 raise EventDecodeError {
+  ensure_remaining(off, advance, limit)
+  let after = off + advance
+  let rem = after & 3
+  let pad = if rem == 0 { 0 } else { 4 - rem }
+  ensure_remaining(after, pad, limit)
+  after + pad
+}
+
+///|
+fn decode_utf16_le(
+  buf : FixedArray[Byte],
+  off : Int32,
+  code_units : Int32,
+  limit : Int32,
+) -> String raise EventDecodeError {
+  let byte_len = code_units * 2
+  ensure_remaining(off, byte_len, limit)
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < code_units {
+    let cu = ev_read_u16_le(buf, off + i * 2).reinterpret_as_int()
+    if cu >= 0xD800 && cu <= 0xDBFF && i + 1 < code_units {
+      let lo = ev_read_u16_le(buf, off + (i + 1) * 2).reinterpret_as_int()
+      if lo >= 0xDC00 && lo <= 0xDFFF {
+        let cp = 0x10000 + ((cu - 0xD800) << 10) + (lo - 0xDC00)
+        sb.write_char(Int32::unsafe_to_char(cp))
+        i = i + 2
+        continue
+      }
+    }
+    if cu >= 0xD800 && cu <= 0xDFFF {
+      sb.write_char('\u{FFFD}')
+    } else {
+      sb.write_char(Int32::unsafe_to_char(cu))
+    }
+    i = i + 1
+  }
+  sb.to_string()
+}
+
+///|
+/// Decode a C→MoonBit binary event ring buffer (`docs/phase1-spec.md` §2.4).
+/// Uses overflow-safe remaining-byte bounds checks throughout.
+pub fn decode_event_ring(
+  buf : FixedArray[Byte],
+) -> Array[HostEvent] raise EventDecodeError {
+  let events : Array[HostEvent] = []
+  let total = buf.length()
+  let mut pos = 0
+  while pos < total {
+    guard event_header_bytes <= total - pos else { raise TruncatedHeader }
+    let kind = ev_read_u16_le(buf, pos)
+    let byte_len = ev_read_u16_le(buf, pos + 2).reinterpret_as_int()
+    guard byte_len >= event_header_bytes &&
+      byte_len % 4 == 0 &&
+      byte_len <= total - pos else {
+      raise InvalidRecordLength(byte_len)
+    }
+    let window_id = ev_read_u32_le(buf, pos + 4)
+    let now_ns = ev_read_u64_le(buf, pos + 8)
+    let payload_off = pos + event_header_bytes
+    let record_end = pos + byte_len
+    match kind {
+      1U => {
+        ensure_remaining(payload_off, 16, record_end)
+        let seq_id = ev_read_u32_le(buf, payload_off)
+        let phase_raw = buf[payload_off + 4].to_uint()
+        let phase : PointerPhase = match phase_raw {
+          0U => Down
+          1U => Move
+          2U => Up
+          3U => Cancel
+          _ => raise UnknownEnumTag("PointerPhase", phase_raw)
+        }
+        let btn_raw = buf[payload_off + 5].to_uint()
+        let button : PointerButton = match btn_raw {
+          0U => Primary
+          1U => Secondary
+          2U => Aux
+          _ => raise UnknownEnumTag("PointerButton", btn_raw)
+        }
+        let modifiers = ev_read_u16_le(buf, payload_off + 6)
+        let x_pt = ev_read_f32_le(buf, payload_off + 8)
+        let y_pt = ev_read_f32_le(buf, payload_off + 12)
+        events.push(
+          Pointer(
+            window_id, now_ns, seq_id, phase, button, modifiers, x_pt, y_pt,
+          ),
+        )
+      }
+      2U => {
+        ensure_remaining(payload_off, 24, record_end)
+        let sp_raw = buf[payload_off].to_uint()
+        let sp : ScrollPhase = match sp_raw {
+          0U => None
+          1U => Began
+          2U => Changed
+          3U => Ended
+          4U => Cancelled
+          _ => raise UnknownEnumTag("ScrollPhase", sp_raw)
+        }
+        let mp_raw = buf[payload_off + 1].to_uint()
+        let mp : MomentumPhase = match mp_raw {
+          0U => None
+          1U => Began
+          2U => Changed
+          3U => Ended
+          _ => raise UnknownEnumTag("MomentumPhase", mp_raw)
+        }
+        let precise = buf[payload_off + 2].to_uint() != 0U
+        let modifiers = ev_read_u16_le(buf, payload_off + 4)
+        let x_pt = ev_read_f32_le(buf, payload_off + 8)
+        let y_pt = ev_read_f32_le(buf, payload_off + 12)
+        let dx_pt = ev_read_f32_le(buf, payload_off + 16)
+        let dy_pt = ev_read_f32_le(buf, payload_off + 20)
+        events.push(
+          Scroll(
+            window_id, now_ns, sp, mp, precise, modifiers, x_pt, y_pt, dx_pt, dy_pt,
+          ),
+        )
+      }
+      3U => {
+        ensure_remaining(payload_off, 12, record_end)
+        let keycode = ev_read_u32_le(buf, payload_off)
+        let modifiers = ev_read_u16_le(buf, payload_off + 4)
+        let kp_raw = buf[payload_off + 6].to_uint()
+        let kphase : KeyPhase = match kp_raw {
+          0U => Down
+          1U => Up
+          2U => Repeat
+          _ => raise UnknownEnumTag("KeyPhase", kp_raw)
+        }
+        let composing_before = (buf[payload_off + 7].to_uint() & 1U) != 0U
+        let unmod_len = ev_read_u16_le(buf, payload_off + 8).reinterpret_as_int()
+        let interp_count = ev_read_u16_le(buf, payload_off + 10).reinterpret_as_int()
+        let text_start = payload_off + 12
+        let unmod_chars = decode_utf16_le(
+          buf, text_start, unmod_len, record_end,
+        )
+        let mut cursor = advance_aligned4(text_start, unmod_len * 2, record_end)
+        let interps : Array[KeyInterp] = []
+        for i = 0; i < interp_count; i = i + 1 {
+          ensure_remaining(cursor, 4, record_end)
+          let tag = ev_read_u16_le(buf, cursor)
+          let sub_len = ev_read_u16_le(buf, cursor + 2).reinterpret_as_int()
+          guard sub_len >= 4 &&
+            sub_len % 4 == 0 &&
+            sub_len <= record_end - cursor else {
+            raise InvalidRecordLength(sub_len)
+          }
+          let sub_end = cursor + sub_len
+          let sub_body = cursor + 4
+          match tag {
+            0U => {
+              ensure_remaining(sub_body, 12, sub_end)
+              let repl_start = ev_read_u32_le(buf, sub_body).reinterpret_as_int()
+              let repl_len = ev_read_u32_le(buf, sub_body + 4).reinterpret_as_int()
+              let ulen = ev_read_u16_le(buf, sub_body + 8).reinterpret_as_int()
+              let s = decode_utf16_le(buf, sub_body + 12, ulen, sub_end)
+              interps.push(InsertText(repl_start, repl_len, s))
+            }
+            1U => {
+              ensure_remaining(sub_body, 4, sub_end)
+              interps.push(Selector(ev_read_u32_le(buf, sub_body)))
+            }
+            2U => {
+              ensure_remaining(sub_body, 20, sub_end)
+              let repl_start = ev_read_u32_le(buf, sub_body).reinterpret_as_int()
+              let repl_len = ev_read_u32_le(buf, sub_body + 4).reinterpret_as_int()
+              let sel_start = ev_read_u32_le(buf, sub_body + 8).reinterpret_as_int()
+              let sel_len = ev_read_u32_le(buf, sub_body + 12).reinterpret_as_int()
+              let ulen = ev_read_u16_le(buf, sub_body + 16).reinterpret_as_int()
+              let clause_count = ev_read_u16_le(buf, sub_body + 18).reinterpret_as_int()
+              let marked_start = sub_body + 20
+              let s = decode_utf16_le(buf, marked_start, ulen, sub_end)
+              let mut cl_off = advance_aligned4(marked_start, ulen * 2, sub_end)
+              let clauses : Array[MarkedClause] = []
+              for c = 0; c < clause_count; c = c + 1 {
+                ensure_remaining(cl_off, 12, sub_end)
+                clauses.push({
+                  start: ev_read_u32_le(buf, cl_off),
+                  len: ev_read_u32_le(buf, cl_off + 4),
+                  style: ev_read_u32_le(buf, cl_off + 8),
+                })
+                cl_off = cl_off + 12
+              }
+              interps.push(
+                SetMarkedText(
+                  repl_start, repl_len, sel_start, sel_len, s, clauses,
+                ),
+              )
+            }
+            3U => interps.push(UnmarkText)
+            _ => raise UnknownEnumTag("KeyInterp", tag)
+          }
+          cursor = sub_end
+        }
+        events.push(
+          Key(
+            window_id, now_ns, keycode, modifiers, kphase, composing_before, unmod_chars,
+            interps,
+          ),
+        )
+      }
+      4U => {
+        ensure_remaining(payload_off, 16, record_end)
+        let skind = ev_read_u32_le(buf, payload_off)
+        let arg0 = ev_read_u32_le(buf, payload_off + 4)
+        let arg1 = ev_read_f32_le(buf, payload_off + 8)
+        let arg2 = ev_read_f32_le(buf, payload_off + 12)
+        let sig : HostSignal = match skind {
+          0U => AppearanceChanged(arg0 != 0U)
+          1U => CloseRequested
+          2U => WindowOccluded
+          3U => WindowExposed
+          4U =>
+            ViewportChanged(
+              arg0.reinterpret_as_int(),
+              arg1.to_int(),
+              if arg2 > 0.0 {
+                arg2
+              } else {
+                1.0
+              },
+            )
+          _ => raise UnknownEnumTag("HostSignal", skind)
+        }
+        events.push(Signal(window_id, now_ns, sig))
+      }
+      _ => raise UnknownEventKind(kind)
+    }
+    pos = record_end
+  }
+  events
+}

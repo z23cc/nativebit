@@ -1,0 +1,704 @@
+///|
+/// Quantize a logical `pt` dimension to 1/64 pt integer buckets for measurement caching.
+/// Negative values represent unconstrained (`-1`).
+fn quantize_pt(v : Float) -> Int32 {
+  let clean = @nb.sanitize_float(v)
+  if clean < 0.0 {
+    -1
+  } else {
+    (clean * (64.0 : Float)).round().to_int()
+  }
+}
+
+///|
+fn max_f(a : Float, b : Float) -> Float {
+  if a > b {
+    a
+  } else {
+    b
+  }
+}
+
+///|
+fn min_f(a : Float, b : Float) -> Float {
+  if a < b {
+    a
+  } else {
+    b
+  }
+}
+
+///|
+fn resolve_dim(d : Dim, pct_basis : Float) -> Float? {
+  match d {
+    Auto => None
+    Pt(v) => Some(max_f(0.0, @nb.sanitize_float(v)))
+    Pct(p) =>
+      if pct_basis >= 0.0 {
+        Some(max_f(0.0, pct_basis * @nb.sanitize_float(p) / (100.0 : Float)))
+      } else {
+        None
+      }
+  }
+}
+
+///|
+fn clamp_min_max(
+  v : Float,
+  min_d : Dim,
+  max_d : Dim,
+  pct_basis : Float,
+) -> Float {
+  let mut out = max_f(0.0, v)
+  match resolve_dim(max_d, pct_basis) {
+    Some(mx) => out = min_f(out, mx)
+    None => ()
+  }
+  match resolve_dim(min_d, pct_basis) {
+    Some(mn) => out = max_f(out, mn)
+    None => ()
+  }
+  out
+}
+
+///|
+pub fn Scene::measure_cache_stats(self : Scene) -> (Int32, Int32) {
+  (self.measure_hits, self.measure_misses)
+}
+
+///|
+pub fn Scene::reset_measure_cache_stats(self : Scene) -> Unit {
+  self.measure_hits = 0
+  self.measure_misses = 0
+}
+
+///|
+pub fn Scene::font_epoch(self : Scene) -> UInt32 {
+  self.font_epoch
+}
+
+///|
+pub fn Scene::shaped_paragraph(self : Scene, id : StableId) -> ShapedParagraph? {
+  if self.is_valid(id) {
+    self.shaped[id.idx]
+  } else {
+    None
+  }
+}
+
+///|
+fn[T : TextLayoutPort] Scene::sync_font_epoch(self : Scene, shaper : T) -> Unit {
+  let host_epoch = shaper.font_epoch()
+  if host_epoch != self.font_epoch {
+    // Host is the single source of truth for font_epoch; never release old-epoch IDs.
+    self.stale_shape_ids.clear()
+    for i = 0; i < self.shaped.length(); i = i + 1 {
+      match self.shaped[i] {
+        Some(sp) => if sp.font_epoch != host_epoch { self.shaped[i] = None }
+        None => ()
+      }
+      self.measure_cache[i] = MeasureCache2::empty()
+    }
+    self.font_epoch = host_epoch
+  }
+}
+
+///|
+fn[T : TextLayoutPort] Scene::flush_stale_shapes(
+  self : Scene,
+  shaper : T,
+) -> Unit {
+  for i = 0; i < self.stale_shape_ids.length(); i = i + 1 {
+    shaper.release_shape(self.stale_shape_ids[i])
+  }
+  self.stale_shape_ids.clear()
+}
+
+///|
+fn[T : TextLayoutPort] Scene::ensure_text_shaped(
+  self : Scene,
+  slot : Int32,
+  max_w_pt : Float,
+  shaper : T,
+) -> ShapedParagraph {
+  let text = self.texts[slot]
+  let style = self.text_styles[slot]
+  let size_q = quantize_pt(style.font_size_pt)
+  let max_wq = quantize_pt(max_w_pt)
+  match self.shaped[slot] {
+    Some(existing) =>
+      if existing.font_epoch == self.font_epoch &&
+        self.shaped_text[slot] == text &&
+        self.shaped_size_q[slot] == size_q &&
+        self.shaped_max_wq[slot] == max_wq {
+        return existing
+      } else if existing.font_epoch == self.font_epoch {
+        shaper.release_shape(existing.shape_id)
+      }
+    None => ()
+  }
+  let wrap_w : Float = if max_w_pt > 0.0 { max_w_pt } else { 0.0 }
+  let sp = shaper.shape_paragraph(text, style.font_size_pt, wrap_w)
+  self.shaped[slot] = Some(sp)
+  self.shaped_text[slot] = text
+  self.shaped_size_q[slot] = size_q
+  self.shaped_max_wq[slot] = max_wq
+  sp
+}
+
+///|
+/// Lookup / update the 2-slot quantized measurement cache for `slot`.
+fn Scene::measure_cache_get(
+  self : Scene,
+  slot : Int32,
+  wq : Int32,
+  hq : Int32,
+  pwq : Int32,
+  phq : Int32,
+) -> (Float, Float)? {
+  let c = self.measure_cache[slot]
+  if c.valid0 && c.wq0 == wq && c.hq0 == hq && c.pwq0 == pwq && c.phq0 == phq {
+    Some((c.out_w0, c.out_h0))
+  } else if c.valid1 &&
+    c.wq1 == wq &&
+    c.hq1 == hq &&
+    c.pwq1 == pwq &&
+    c.phq1 == phq {
+    Some((c.out_w1, c.out_h1))
+  } else {
+    None
+  }
+}
+
+///|
+fn Scene::measure_cache_put(
+  self : Scene,
+  slot : Int32,
+  wq : Int32,
+  hq : Int32,
+  pwq : Int32,
+  phq : Int32,
+  out_w : Float,
+  out_h : Float,
+) -> Unit {
+  let c = self.measure_cache[slot]
+  if !c.valid0 || (c.valid1 && c.next_evict == 0) {
+    self.measure_cache[slot] = {
+      ..c,
+      valid0: true,
+      wq0: wq,
+      hq0: hq,
+      pwq0: pwq,
+      phq0: phq,
+      out_w0: out_w,
+      out_h0: out_h,
+      next_evict: 1,
+    }
+  } else {
+    self.measure_cache[slot] = {
+      ..c,
+      valid1: true,
+      wq1: wq,
+      hq1: hq,
+      pwq1: pwq,
+      phq1: phq,
+      out_w1: out_w,
+      out_h1: out_h,
+      next_evict: 0,
+    }
+  }
+}
+
+///|
+/// Compute intrinsic/desired border-box size `(w_pt, h_pt)` for `slot`.
+/// `avail_w`/`avail_h` carry available wrapping space (`-1.0` = unconstrained);
+/// `pct_w`/`pct_h` carry parent definite inner basis for `Dim::Pct` (`-1.0` when parent axis is `Auto`).
+fn[T : TextLayoutPort] Scene::measure_node(
+  self : Scene,
+  slot : Int32,
+  avail_w : Float,
+  avail_h : Float,
+  pct_w : Float,
+  pct_h : Float,
+  shaper : T,
+) -> (Float, Float) {
+  let wq = quantize_pt(avail_w)
+  let hq = quantize_pt(avail_h)
+  let pwq = quantize_pt(pct_w)
+  let phq = quantize_pt(pct_h)
+  match self.measure_cache_get(slot, wq, hq, pwq, phq) {
+    Some(hit) => {
+      self.measure_hits = self.measure_hits + 1
+      return hit
+    }
+    None => ()
+  }
+  self.measure_misses = self.measure_misses + 1
+
+  let st = self.layouts[slot]
+  let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
+  let pad_h = max_f(0.0, @nb.sanitize_float(st.pad_l)) +
+    max_f(0.0, @nb.sanitize_float(st.pad_r)) +
+    bw * 2.0
+  let pad_v = max_f(0.0, @nb.sanitize_float(st.pad_t)) +
+    max_f(0.0, @nb.sanitize_float(st.pad_b)) +
+    bw * 2.0
+
+  let explicit_w = resolve_dim(st.w(), pct_w)
+  let explicit_h = resolve_dim(st.h(), pct_h)
+
+  let (raw_w, raw_h) = match self.kinds[slot] {
+    Text => {
+      // Apply min_w / max_w BEFORE shaping so wrapped Text computes its true multi-line height!
+      let max_w_opt = resolve_dim(st.max_w(), pct_w)
+      let min_w_opt = resolve_dim(st.min_w(), pct_w)
+      let mut outer_wrap_w : Float = match explicit_w {
+        Some(ew) => ew
+        None => if avail_w >= 0.0 { avail_w } else { -1.0 }
+      }
+      match max_w_opt {
+        Some(mx) =>
+          outer_wrap_w = if outer_wrap_w >= 0.0 {
+            min_f(outer_wrap_w, mx)
+          } else {
+            mx
+          }
+        None => ()
+      }
+      match min_w_opt {
+        Some(mn) =>
+          if outer_wrap_w >= 0.0 && outer_wrap_w < mn {
+            outer_wrap_w = mn
+          }
+        None => ()
+      }
+      let inner_max_w : Float = if outer_wrap_w >= 0.0 {
+        max_f(0.0, outer_wrap_w - pad_h)
+      } else {
+        0.0
+      }
+      let sp = self.ensure_text_shaped(slot, inner_max_w, shaper)
+      let w = match explicit_w {
+        Some(ew) => ew
+        None => sp.width_pt + pad_h
+      }
+      let h = match explicit_h {
+        Some(eh) => eh
+        None => sp.height_pt + pad_v
+      }
+      (w, h)
+    }
+    Box =>
+      match (explicit_w, explicit_h) {
+        (Some(ew), Some(eh)) => (ew, eh)
+        _ => {
+          let clamped_ew : Float? = match explicit_w {
+            Some(ew) => Some(clamp_min_max(ew, st.min_w(), st.max_w(), pct_w))
+            None => None
+          }
+          let clamped_eh : Float? = match explicit_h {
+            Some(eh) => Some(clamp_min_max(eh, st.min_h(), st.max_h(), pct_h))
+            None => None
+          }
+          let inner_avail_w : Float = match clamped_ew {
+            Some(ew) => max_f(0.0, ew - pad_h)
+            None => {
+              let mut w_cap : Float = if avail_w >= 0.0 {
+                avail_w
+              } else {
+                -1.0
+              }
+              match resolve_dim(st.max_w(), pct_w) {
+                Some(mx) =>
+                  w_cap = if w_cap >= 0.0 { min_f(w_cap, mx) } else { mx }
+                None => ()
+              }
+              if w_cap >= 0.0 {
+                max_f(0.0, w_cap - pad_h)
+              } else {
+                -1.0
+              }
+            }
+          }
+          let inner_avail_h : Float = match clamped_eh {
+            Some(eh) => max_f(0.0, eh - pad_v)
+            None => {
+              let mut h_cap : Float = if avail_h >= 0.0 {
+                avail_h
+              } else {
+                -1.0
+              }
+              match resolve_dim(st.max_h(), pct_h) {
+                Some(mx) =>
+                  h_cap = if h_cap >= 0.0 { min_f(h_cap, mx) } else { mx }
+                None => ()
+              }
+              if h_cap >= 0.0 {
+                max_f(0.0, h_cap - pad_v)
+              } else {
+                -1.0
+              }
+            }
+          }
+          // Definite Pct basis only when this container's axis is NOT Auto
+          let child_pct_w : Float = match clamped_ew {
+            Some(ew) => max_f(0.0, ew - pad_h)
+            None => -1.0
+          }
+          let child_pct_h : Float = match clamped_eh {
+            Some(eh) => max_f(0.0, eh - pad_v)
+            None => -1.0
+          }
+
+          let is_row = st.direction is Row
+          let gap = max_f(0.0, @nb.sanitize_float(st.gap))
+          let children : Array[Int32] = []
+          let mut c = self.first_child[slot]
+          while c >= 0 {
+            children.push(c)
+            c = self.next_sibling[c]
+          }
+          let n = children.length()
+          let total_gap = if n > 1 { gap * Float::from_int(n - 1) } else { 0.0 }
+          let base_w = FixedArray::make(n, (0.0 : Float))
+          let base_h = FixedArray::make(n, (0.0 : Float))
+          let m_h = FixedArray::make(n, (0.0 : Float))
+          let m_v = FixedArray::make(n, (0.0 : Float))
+          let mut main_sum : Float = total_gap
+          let mut cross_max : Float = 0.0
+          let mut total_grow : Float = 0.0
+          let mut total_shrink_weight : Float = 0.0
+
+          for i = 0; i < n; i = i + 1 {
+            let ch = children[i]
+            let cst = self.layouts[ch]
+            let ml = @nb.sanitize_float(cst.margin_l)
+            let mr = @nb.sanitize_float(cst.margin_r)
+            let mt = @nb.sanitize_float(cst.margin_t)
+            let mb = @nb.sanitize_float(cst.margin_b)
+            m_h[i] = ml + mr
+            m_v[i] = mt + mb
+            let c_avail_w = if inner_avail_w >= 0.0 {
+              max_f(0.0, inner_avail_w - m_h[i])
+            } else {
+              -1.0
+            }
+            let c_avail_h = if inner_avail_h >= 0.0 {
+              max_f(0.0, inner_avail_h - m_v[i])
+            } else {
+              -1.0
+            }
+            let (cw, ch_h) = self.measure_node(
+              ch, c_avail_w, c_avail_h, child_pct_w, child_pct_h, shaper,
+            )
+            base_w[i] = cw
+            base_h[i] = ch_h
+            if is_row {
+              main_sum = main_sum + cw + m_h[i]
+              cross_max = max_f(cross_max, ch_h + m_v[i])
+              total_grow = total_grow +
+                max_f(0.0, @nb.sanitize_float(cst.flex_grow))
+              total_shrink_weight = total_shrink_weight +
+                max_f(0.0, @nb.sanitize_float(cst.flex_shrink)) * cw
+            } else {
+              main_sum = main_sum + ch_h + m_v[i]
+              cross_max = max_f(cross_max, cw + m_h[i])
+            }
+          }
+
+          // When a Row with Auto height has a definite width budget and flex-shrink/grow changes child widths,
+          // re-measure Auto-height children at their flexed widths so wrapped Text height is reflected in Row height.
+          if is_row && clamped_eh is None && inner_avail_w >= 0.0 && n > 0 {
+            let free = inner_avail_w - main_sum
+            let needs_flex = (free < 0.0 && total_shrink_weight > 0.0) ||
+              (free > 0.0 && total_grow > 0.0)
+            if needs_flex {
+              let mut flexed_main_sum : Float = total_gap
+              let mut flexed_cross_max : Float = 0.0
+              for i = 0; i < n; i = i + 1 {
+                let ch = children[i]
+                let cst = self.layouts[ch]
+                let mut nw = base_w[i]
+                if free > 0.0 && total_grow > 0.0 {
+                  nw = nw +
+                    free *
+                    (max_f(0.0, @nb.sanitize_float(cst.flex_grow)) / total_grow)
+                } else if free < 0.0 && total_shrink_weight > 0.0 {
+                  let sw = max_f(0.0, @nb.sanitize_float(cst.flex_shrink)) *
+                    base_w[i]
+                  nw = max_f(0.0, nw - -free * (sw / total_shrink_weight))
+                }
+                nw = clamp_min_max(nw, cst.min_w(), cst.max_w(), child_pct_w)
+                let mut nh = base_h[i]
+                if (nw - base_w[i]).abs() > (0.001 : Float) && cst.h() is Auto {
+                  let c_avail_h = if inner_avail_h >= 0.0 {
+                    max_f(0.0, inner_avail_h - m_v[i])
+                  } else {
+                    -1.0
+                  }
+                  let (_, re_h) = self.measure_node(
+                    ch, nw, c_avail_h, child_pct_w, child_pct_h, shaper,
+                  )
+                  nh = re_h
+                }
+                flexed_main_sum = flexed_main_sum + nw + m_h[i]
+                flexed_cross_max = max_f(flexed_cross_max, nh + m_v[i])
+              }
+              main_sum = flexed_main_sum
+              cross_max = flexed_cross_max
+            }
+          }
+
+          let content_w = if is_row { main_sum } else { cross_max }
+          let content_h = if is_row { cross_max } else { main_sum }
+          let w = match clamped_ew {
+            Some(ew) => ew
+            None => content_w + pad_h
+          }
+          let h = match clamped_eh {
+            Some(eh) => eh
+            None => content_h + pad_v
+          }
+          (w, h)
+        }
+      }
+  }
+
+  let final_w = clamp_min_max(raw_w, st.min_w(), st.max_w(), pct_w)
+  let final_h = clamp_min_max(raw_h, st.min_h(), st.max_h(), pct_h)
+  self.measure_cache_put(slot, wq, hq, pwq, phq, final_w, final_h)
+  (final_w, final_h)
+}
+
+///|
+/// Run M1.1 single-line border-box Flexbox layout for the entire `Scene`
+/// inside `(viewport_w_pt, viewport_h_pt)` using `shaper`.
+pub fn[T : TextLayoutPort] Scene::layout(
+  self : Scene,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+  shaper : T,
+) -> Unit {
+  self.sync_font_epoch(shaper)
+  self.flush_stale_shapes(shaper)
+  guard self.is_valid(self.root) else { return }
+  let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
+  let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
+  let root = self.root.idx
+  let st = self.layouts[root]
+  let (mw, mh) = self.measure_node(root, vw, vh, vw, vh, shaper)
+  let rw = match resolve_dim(st.w(), vw) {
+    Some(w) => clamp_min_max(w, st.min_w(), st.max_w(), vw)
+    None => clamp_min_max(mw, st.min_w(), st.max_w(), vw)
+  }
+  let rh = match resolve_dim(st.h(), vh) {
+    Some(h) => clamp_min_max(h, st.min_h(), st.max_h(), vh)
+    None => clamp_min_max(mh, st.min_h(), st.max_h(), vh)
+  }
+  self.layout_box(root, 0.0, 0.0, rw, rh, shaper)
+}
+
+///|
+fn[T : TextLayoutPort] Scene::layout_box(
+  self : Scene,
+  slot : Int32,
+  x : Float,
+  y : Float,
+  w : Float,
+  h : Float,
+  shaper : T,
+) -> Unit {
+  let st = self.layouts[slot]
+  let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
+  let pl = max_f(0.0, @nb.sanitize_float(st.pad_l)) + bw
+  let pr = max_f(0.0, @nb.sanitize_float(st.pad_r)) + bw
+  let pt = max_f(0.0, @nb.sanitize_float(st.pad_t)) + bw
+  let pb = max_f(0.0, @nb.sanitize_float(st.pad_b)) + bw
+  let inner_w = max_f(0.0, w - pl - pr)
+  let inner_h = max_f(0.0, h - pt - pb)
+
+  if self.kinds[slot] is Text {
+    let sp = self.ensure_text_shaped(slot, inner_w, shaper)
+    let content_w = max_f(w, sp.width_pt + pl + pr)
+    let content_h = max_f(h, sp.height_pt + pt + pb)
+    self.rects[slot] = { x, y, w, h, content_w, content_h, }.sanitize()
+    let max_sx = max_f(0.0, content_w - w)
+    let max_sy = max_f(0.0, content_h - h)
+    self.scroll_x[slot] = self.scroll_x[slot].clamp(min=0.0, max=max_sx)
+    self.scroll_y[slot] = self.scroll_y[slot].clamp(min=0.0, max=max_sy)
+    return
+  }
+
+  let children : Array[Int32] = []
+  let mut c = self.first_child[slot]
+  while c >= 0 {
+    children.push(c)
+    c = self.next_sibling[c]
+  }
+  let n = children.length()
+  if n == 0 {
+    self.rects[slot] = { x, y, w, h, content_w: w, content_h: h, }.sanitize()
+    self.scroll_x[slot] = 0.0
+    self.scroll_y[slot] = 0.0
+    return
+  }
+
+  let is_row = st.direction is Row
+  let gap = max_f(0.0, @nb.sanitize_float(st.gap))
+  let total_gap = if n > 1 { gap * Float::from_int(n - 1) } else { 0.0 }
+  let inner_main = if is_row { inner_w } else { inner_h }
+  let inner_cross = if is_row { inner_h } else { inner_w }
+
+  let base_main = FixedArray::make(n, (0.0 : Float))
+  let base_cross = FixedArray::make(n, (0.0 : Float))
+  let child_ml = FixedArray::make(n, (0.0 : Float))
+  let child_mr = FixedArray::make(n, (0.0 : Float))
+  let child_mt = FixedArray::make(n, (0.0 : Float))
+  let child_mb = FixedArray::make(n, (0.0 : Float))
+  let mut used_main : Float = total_gap
+  let mut total_grow : Float = 0.0
+  let mut total_shrink_weight : Float = 0.0
+
+  // Pct basis for children is definite ONLY when parent's axis is non-Auto (or root/definite)
+  let child_pct_w : Float = inner_w
+  let child_pct_h : Float = if st.h() is Auto { -1.0 } else { inner_h }
+
+  for i = 0; i < n; i = i + 1 {
+    let ch = children[i]
+    let cst = self.layouts[ch]
+    let ml = @nb.sanitize_float(cst.margin_l)
+    let mr = @nb.sanitize_float(cst.margin_r)
+    let mt = @nb.sanitize_float(cst.margin_t)
+    let mb = @nb.sanitize_float(cst.margin_b)
+    child_ml[i] = ml
+    child_mr[i] = mr
+    child_mt[i] = mt
+    child_mb[i] = mb
+    let avail_cw = max_f(0.0, inner_w - ml - mr)
+    let avail_ch = max_f(0.0, inner_h - mt - mb)
+    let (mw, mh) = self.measure_node(
+      ch, avail_cw, avail_ch, child_pct_w, child_pct_h, shaper,
+    )
+    let bm = if is_row { mw } else { mh }
+    let bc = if is_row { mh } else { mw }
+    base_main[i] = bm
+    base_cross[i] = bc
+    let margin_main = if is_row { ml + mr } else { mt + mb }
+    used_main = used_main + bm + margin_main
+    let grow = max_f(0.0, @nb.sanitize_float(cst.flex_grow))
+    let shrink = max_f(0.0, @nb.sanitize_float(cst.flex_shrink))
+    total_grow = total_grow + grow
+    total_shrink_weight = total_shrink_weight + shrink * bm
+  }
+
+  let free_space = inner_main - used_main
+  let final_main = FixedArray::make(n, (0.0 : Float))
+  let final_cross = FixedArray::make(n, (0.0 : Float))
+
+  for i = 0; i < n; i = i + 1 {
+    let ch = children[i]
+    let cst = self.layouts[ch]
+    let mut m = base_main[i]
+    if free_space > 0.0 && total_grow > 0.0 {
+      let grow = max_f(0.0, @nb.sanitize_float(cst.flex_grow))
+      m = m + free_space * (grow / total_grow)
+    } else if free_space < 0.0 && total_shrink_weight > 0.0 {
+      let shrink = max_f(0.0, @nb.sanitize_float(cst.flex_shrink))
+      let delta = -free_space * (shrink * base_main[i] / total_shrink_weight)
+      m = max_f(0.0, m - delta)
+    }
+    if is_row {
+      m = clamp_min_max(m, cst.min_w(), cst.max_w(), child_pct_w)
+    } else {
+      m = clamp_min_max(m, cst.min_h(), cst.max_h(), child_pct_h)
+    }
+    let margin_cross = if is_row {
+      child_mt[i] + child_mb[i]
+    } else {
+      child_ml[i] + child_mr[i]
+    }
+    let cross_auto = if is_row { cst.h() is Auto } else { cst.w() is Auto }
+    let mut cr = if st.align_items is Stretch && cross_auto {
+      max_f(0.0, inner_cross - margin_cross)
+    } else if is_row && cross_auto && (m - base_main[i]).abs() > (0.001 : Float) {
+      // Width changed by flex grow/shrink: re-measure height at the final width!
+      let avail_ch = max_f(0.0, inner_h - margin_cross)
+      let (_, re_h) = self.measure_node(
+        ch, m, avail_ch, child_pct_w, child_pct_h, shaper,
+      )
+      re_h
+    } else {
+      base_cross[i]
+    }
+    if is_row {
+      cr = clamp_min_max(cr, cst.min_h(), cst.max_h(), child_pct_h)
+    } else {
+      cr = clamp_min_max(cr, cst.min_w(), cst.max_w(), child_pct_w)
+    }
+    final_main[i] = m
+    final_cross[i] = cr
+  }
+
+  let mut resolved_main_sum : Float = total_gap
+  for i = 0; i < n; i = i + 1 {
+    let margin_main = if is_row {
+      child_ml[i] + child_mr[i]
+    } else {
+      child_mt[i] + child_mb[i]
+    }
+    resolved_main_sum = resolved_main_sum + final_main[i] + margin_main
+  }
+  let rem = max_f(0.0, inner_main - resolved_main_sum)
+  let (start_offset, extra_gap) : (Float, Float) = match st.justify_content {
+    Start => (0.0, 0.0)
+    Center => (rem * (0.5 : Float), 0.0)
+    End => (rem, 0.0)
+    SpaceBetween =>
+      if n > 1 {
+        (0.0, rem / Float::from_int(n - 1))
+      } else {
+        (0.0, 0.0)
+      }
+  }
+
+  let mut cursor_main = start_offset
+  let mut max_right : Float = pl
+  let mut max_bottom : Float = pt
+
+  for i = 0; i < n; i = i + 1 {
+    let ch = children[i]
+    let ml = child_ml[i]
+    let mr = child_mr[i]
+    let mt = child_mt[i]
+    let mb = child_mb[i]
+    let m = final_main[i]
+    let cr = final_cross[i]
+    let margin_cross_start = if is_row { mt } else { ml }
+    let margin_cross_total = if is_row { mt + mb } else { ml + mr }
+    let cross_rem = max_f(0.0, inner_cross - cr - margin_cross_total)
+    let cross_offset : Float = match st.align_items {
+      Start | Stretch => margin_cross_start
+      Center => margin_cross_start + cross_rem * (0.5 : Float)
+      End => margin_cross_start + cross_rem
+    }
+    let (cx, cy, cw, ch_h) = if is_row {
+      (pl + cursor_main + ml, pt + cross_offset, m, cr)
+    } else {
+      (pl + cross_offset, pt + cursor_main + mt, cr, m)
+    }
+    self.layout_box(ch, cx, cy, cw, ch_h, shaper)
+    let placed = self.rects[ch]
+    max_right = max_f(max_right, placed.x + placed.w + mr)
+    max_bottom = max_f(max_bottom, placed.y + placed.h + mb)
+    let margin_main = if is_row { ml + mr } else { mt + mb }
+    cursor_main = cursor_main + m + margin_main + gap + extra_gap
+  }
+
+  let content_w = max_f(w, max_right + pr)
+  let content_h = max_f(h, max_bottom + pb)
+  self.rects[slot] = { x, y, w, h, content_w, content_h, }.sanitize()
+  let max_sx = max_f(0.0, content_w - w)
+  let max_sy = max_f(0.0, content_h - h)
+  self.scroll_x[slot] = self.scroll_x[slot].clamp(min=0.0, max=max_sx)
+  self.scroll_y[slot] = self.scroll_y[slot].clamp(min=0.0, max=max_sy)
+}

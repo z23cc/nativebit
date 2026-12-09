@@ -46,6 +46,7 @@ pub fn[Msg] Element::child_opt(Self[Msg], Self[Msg]?) -> Self[Msg]
 pub fn[Msg] Element::children(Self[Msg], Array[Self[Msg]]) -> Self[Msg]
 pub fn[Msg] Element::col(Self[Msg]) -> Self[Msg]
 pub fn[Msg] Element::flex_grow(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::flex_shrink(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::gap(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::h(Self[Msg], @engine.Dim) -> Self[Msg]
 pub fn[Msg] Element::h_pt(Self[Msg], Float) -> Self[Msg]
@@ -65,6 +66,20 @@ pub fn[Msg] Element::seal(Self[Msg]) -> Unit
 pub fn[Msg] Element::shadow(Self[Msg], @nativebit.Color, Float, offset_x_pt? : Float, offset_y_pt? : Float) -> Self[Msg]
 pub fn[Msg] Element::w(Self[Msg], @engine.Dim) -> Self[Msg]
 pub fn[Msg] Element::w_pt(Self[Msg], Float) -> Self[Msg]
+
+pub struct Runtime[State, Msg] {
+  // private fields
+}
+pub fn[State, Msg] Runtime::apply_need_full_metrics(Self[State, Msg], Float, Float, Float) -> Unit
+pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
+pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
+pub fn[State, Msg] Runtime::is_occluded(Self[State, Msg]) -> Bool
+pub fn[State, Msg] Runtime::needs_tick(Self[State, Msg]) -> Bool
+pub fn[State, Msg] Runtime::new(App[State, Msg], State, Float, Float, Float, clear_color? : @nativebit.Color) -> Self[State, Msg]
+pub fn[State, Msg] Runtime::scene(Self[State, Msg]) -> @engine.Scene
+pub fn[State, Msg] Runtime::set_viewport(Self[State, Msg], Float, Float, Float) -> Bool
+pub fn[State, Msg] Runtime::state(Self[State, Msg]) -> State
+pub fn[State, Msg] Runtime::stats(Self[State, Msg]) -> (Int32, Int32, Int32)
 
 // Type aliases
 

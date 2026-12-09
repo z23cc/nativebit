@@ -215,6 +215,16 @@ pub fn[Msg] Element::flex_grow(self : Element[Msg], g : Float) -> Element[Msg] {
 }
 
 ///|
+pub fn[Msg] Element::flex_shrink(
+  self : Element[Msg],
+  s : Float,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.layout = { ..self.layout, flex_shrink: s, }
+  self
+}
+
+///|
 pub fn[Msg] Element::gap(self : Element[Msg], g : Float) -> Element[Msg] {
   self.assert_unsealed()
   self.layout = { ..self.layout, gap: g, }

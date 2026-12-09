@@ -1,0 +1,500 @@
+///|
+fn ev_w16(buf : Array[Byte], v : UInt32) -> Unit {
+  buf.push((v & 0xFFU).to_byte())
+  buf.push(((v >> 8) & 0xFFU).to_byte())
+}
+
+///|
+fn ev_w32(buf : Array[Byte], v : UInt32) -> Unit {
+  buf.push((v & 0xFFU).to_byte())
+  buf.push(((v >> 8) & 0xFFU).to_byte())
+  buf.push(((v >> 16) & 0xFFU).to_byte())
+  buf.push(((v >> 24) & 0xFFU).to_byte())
+}
+
+///|
+fn ev_w64(buf : Array[Byte], v : UInt64) -> Unit {
+  ev_w32(buf, (v & 0xFFFF_FFFFUL).to_uint())
+  ev_w32(buf, ((v >> 32) & 0xFFFF_FFFFUL).to_uint())
+}
+
+///|
+fn ev_wf32(buf : Array[Byte], v : Float) -> Unit {
+  ev_w32(buf, v.reinterpret_as_uint())
+}
+
+///|
+fn ev_pad4(buf : Array[Byte]) -> Unit {
+  while buf.length() % 4 != 0 {
+    buf.push(b'\x00')
+  }
+}
+
+///|
+fn ev_write_utf16(buf : Array[Byte], s : String) -> Unit {
+  for i = 0; i < s.length(); i = i + 1 {
+    ev_w16(buf, s.code_unit_at(i).to_int().reinterpret_as_uint())
+  }
+}
+
+///|
+fn to_fixed_bytes(arr : Array[Byte]) -> FixedArray[Byte] {
+  let out = FixedArray::make(arr.length(), b'\x00')
+  for i = 0; i < arr.length(); i = i + 1 {
+    out[i] = arr[i]
+  }
+  out
+}
+
+///|
+fn count_opcode(pkt : FixedArray[Byte], tag : UInt32) -> Int32 {
+  let cmd_count = read_u32_le(pkt, 28).reinterpret_as_int()
+  let cmd_off = read_u32_le(pkt, 36).reinterpret_as_int()
+  let mut hits = 0
+  for i = 0; i < cmd_count; i = i + 1 {
+    if read_u32_le(pkt, cmd_off + i * 32) == tag {
+      hits = hits + 1
+    }
+  }
+  hits
+}
+
+///|
+test "Flexbox border-box Row layout with padding, gap, flex_grow, and AlignItems::Center" {
+  let arena = @engine.FrameArena::new()
+  let scene = @engine.Scene::new()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+
+  let root_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(400.0)).with_h(Pt(100.0)),
+    direction: Row,
+    align_items: Center,
+    gap: 10.0,
+    pad_l: 10.0,
+    pad_r: 10.0,
+    pad_t: 10.0,
+    pad_b: 10.0,
+    border_width: 2.0,
+  }
+  let c0_st = @engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(36.0))
+  let c1_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_h(Pt(20.0)),
+    flex_grow: 1.0,
+  }
+  let c2_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_h(Pt(40.0)),
+    flex_grow: 2.0,
+  }
+  let r = arena.push_box(-1, 1UL, root_st, None, -1, -1)
+  let _ = arena.push_box(r, 2UL, c0_st, None, -1, -1)
+  let _ = arena.push_box(r, 3UL, c1_st, None, -1, -1)
+  let _ = arena.push_box(r, 4UL, c2_st, None, -1, -1)
+  arena.set_root(r)
+  scene.reconcile(arena)
+  scene.layout(800.0, 600.0, shaper)
+
+  let kids = scene.children_ids(scene.root_id())
+  let r0 = scene.layout_rect(kids[0]).unwrap()
+  let r1 = scene.layout_rect(kids[1]).unwrap()
+  let r2 = scene.layout_rect(kids[2]).unwrap()
+  assert_eq(r0.x, (12.0 : Float))
+  assert_eq(r0.y, (32.0 : Float))
+  assert_eq(r0.w, (100.0 : Float))
+  assert_eq(r0.h, (36.0 : Float))
+  assert_eq(r1.x, (122.0 : Float))
+  assert_eq(r1.y, (40.0 : Float))
+  assert_true((r1.w - (256.0 : Float) / (3.0 : Float)).abs() < (0.01 : Float))
+  assert_true((r2.w - (512.0 : Float) / (3.0 : Float)).abs() < (0.01 : Float))
+  assert_eq(r2.y, (30.0 : Float))
+}
+
+///|
+test "Flexbox Text max_w wrapping, Row flex_shrink height re-measure, and Pct basis inside Auto parent" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+
+  // (a) Column w=400, AlignItems::Start, Text max_w=Pt(50) with 20 'a's -> wraps to 4 lines, rect.h == content_h
+  let arena_a = @engine.FrameArena::new()
+  let scene_a = @engine.Scene::new()
+  let root_a : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(400.0)).with_h(Pt(300.0)),
+    direction: Column,
+    align_items: Start,
+  }
+  let txt_st = @engine.LayoutStyle::default().with_max_w(Pt(50.0))
+  let ra = arena_a.push_box(-1, 1UL, root_a, None, -1, -1)
+  let _ = arena_a.push_text(
+    ra,
+    2UL,
+    txt_st,
+    None,
+    "aaaaaaaaaaaaaaaaaaaa",
+    @engine.TextStyle::default(),
+    -1,
+    -1,
+  )
+  let _ = arena_a.push_box(
+    ra,
+    3UL,
+    @engine.LayoutStyle::default().with_w(Pt(20.0)).with_h(Pt(20.0)),
+    None,
+    -1,
+    -1,
+  )
+  arena_a.set_root(ra)
+  scene_a.reconcile(arena_a)
+  scene_a.layout(400.0, 300.0, shaper)
+  let kids_a = scene_a.children_ids(scene_a.root_id())
+  let r_txt = scene_a.layout_rect(kids_a[0]).unwrap()
+  let r_next = scene_a.layout_rect(kids_a[1]).unwrap()
+  assert_eq(r_txt.h, r_txt.content_h)
+  assert_true(r_txt.h > (50.0 : Float)) // 4 lines * 16.8 = 67.2
+  assert_eq(r_next.y, r_txt.h) // next sibling placed cleanly below wrapped text
+
+  // (b) Row w=200, h=Auto, align=Start: Box(w=100,h=10,shrink=0) + Text("aaaaaaaaaaaaaaaaaaaa", shrink=1)
+  let arena_b = @engine.FrameArena::new()
+  let scene_b = @engine.Scene::new()
+  let row_b : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(200.0)),
+    direction: Row,
+    align_items: Start,
+  }
+  let rb = arena_b.push_box(-1, 1UL, row_b, None, -1, -1)
+  let _ = arena_b.push_box(
+    rb,
+    2UL,
+    {
+      ..@engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(10.0)),
+      flex_shrink: 0.0,
+    },
+    None,
+    -1,
+    -1,
+  )
+  let _ = arena_b.push_text(
+    rb,
+    3UL,
+    @engine.LayoutStyle::default(),
+    None,
+    "aaaaaaaaaaaaaaaaaaaa",
+    @engine.TextStyle::default(),
+    -1,
+    -1,
+  )
+  arena_b.set_root(rb)
+  scene_b.reconcile(arena_b)
+  scene_b.layout(200.0, 400.0, shaper)
+  let r_row = scene_b.layout_rect(scene_b.root_id()).unwrap()
+  let r_t2 = scene_b
+    .layout_rect(scene_b.children_ids(scene_b.root_id())[1])
+    .unwrap()
+  assert_eq(r_t2.h, r_t2.content_h)
+  assert_true(r_t2.h > (30.0 : Float)) // wrapped to 2 lines (33.6 pt)
+  assert_eq(r_row.h, r_t2.h) // Auto-height Row expands to fit wrapped Text
+
+  // (c) Auto-width Row inside Column(w=200, align=Start): width and wrapped height MUST stay consistent
+  let arena_h = @engine.FrameArena::new()
+  let scene_h = @engine.Scene::new()
+  let col_h : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(300.0)),
+    direction: Column,
+    align_items: Start,
+  }
+  let auto_row : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default(),
+    direction: Row,
+    align_items: Start,
+  }
+  let rh = arena_h.push_box(-1, 1UL, col_h, None, -1, -1)
+  let row_idx = arena_h.push_box(rh, 2UL, auto_row, None, -1, -1)
+  let _ = arena_h.push_text(
+    row_idx,
+    3UL,
+    @engine.LayoutStyle::default(),
+    None,
+    "aaaaaaaaaaaaaaaaaaaa",
+    @engine.TextStyle::default(),
+    -1,
+    -1,
+  )
+  let _ = arena_h.push_box(
+    row_idx,
+    4UL,
+    {
+      ..@engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(10.0)),
+      flex_shrink: 0.0,
+    },
+    None,
+    -1,
+    -1,
+  )
+  arena_h.set_root(rh)
+  scene_h.reconcile(arena_h)
+  scene_h.layout(200.0, 300.0, shaper)
+  let row_id_h = scene_h.children_ids(scene_h.root_id())[0]
+  let r_row_h = scene_h.layout_rect(row_id_h).unwrap()
+  let r_txt_h = scene_h.layout_rect(scene_h.children_ids(row_id_h)[0]).unwrap()
+  assert_true(r_row_h.w <= (200.01 : Float))
+  assert_eq(r_txt_h.h, r_txt_h.content_h)
+  assert_eq(r_row_h.h, r_txt_h.h)
+
+  // (d) Pct inside Auto-height card resolves as Auto (not 50% of grandparent 600pt)
+  let arena_c = @engine.FrameArena::new()
+  let scene_c = @engine.Scene::new()
+  let root_c = @engine.LayoutStyle::default()
+    .with_w(Pt(400.0))
+    .with_h(Pt(600.0))
+  let card_c = @engine.LayoutStyle::default().with_w(Pt(200.0))
+  let child_c = @engine.LayoutStyle::default()
+    .with_w(Pt(100.0))
+    .with_h(Pct(50.0))
+  let rc = arena_c.push_box(-1, 1UL, root_c, None, -1, -1)
+  let card_idx = arena_c.push_box(rc, 2UL, card_c, None, -1, -1)
+  let _ = arena_c.push_box(card_idx, 3UL, child_c, None, -1, -1)
+  arena_c.set_root(rc)
+  scene_c.reconcile(arena_c)
+  scene_c.layout(400.0, 600.0, shaper)
+  let card_id = scene_c.children_ids(scene_c.root_id())[0]
+  let child_id = scene_c.children_ids(card_id)[0]
+  assert_eq(scene_c.layout_rect(card_id).unwrap().h, (0.0 : Float))
+  assert_eq(scene_c.layout_rect(child_id).unwrap().h, (0.0 : Float))
+}
+
+///|
+test "Flexbox Column SpaceBetween, Stretch, and 2-slot quantized measure cache hits" {
+  let arena = @engine.FrameArena::new()
+  let scene = @engine.Scene::new()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+
+  let root_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(300.0)),
+    direction: Column,
+    align_items: Stretch,
+    justify_content: SpaceBetween,
+  }
+  let top_st = @engine.LayoutStyle::default().with_h(Pt(50.0))
+  let bot_st = @engine.LayoutStyle::default().with_h(Pt(70.0))
+  let r = arena.push_box(-1, 1UL, root_st, None, -1, -1)
+  let _ = arena.push_box(r, 2UL, top_st, None, -1, -1)
+  let _ = arena.push_box(r, 3UL, bot_st, None, -1, -1)
+  arena.set_root(r)
+  scene.reconcile(arena)
+
+  scene.reset_measure_cache_stats()
+  scene.layout(200.0, 300.0, shaper)
+  let kids = scene.children_ids(scene.root_id())
+  let rt = scene.layout_rect(kids[0]).unwrap()
+  let rb = scene.layout_rect(kids[1]).unwrap()
+  assert_eq(rt.w, (200.0 : Float))
+  assert_eq(rt.y, (0.0 : Float))
+  assert_eq(rb.w, (200.0 : Float))
+  assert_eq(rb.y, (230.0 : Float))
+
+  scene.reset_measure_cache_stats()
+  scene.layout(200.0, 300.0, shaper)
+  let (hits, misses) = scene.measure_cache_stats()
+  assert_true(hits > 0)
+  assert_eq(misses, 0)
+}
+
+///|
+test "Scene::encode syncs host font_epoch, clips Text, emits per-line DrawShape, ignores Visible scroll, and clamps huge clips" {
+  let arena = @engine.FrameArena::new()
+  let scene = @engine.Scene::new()
+  // Simulate a new window joining a host already at font_epoch = 2
+  let shaper = @engine.DeterministicMetricsShaper::new(font_epoch=2U)
+
+  assert_eq(@engine.snap_edge_px(10.3, 1.5), 15)
+  assert_eq(@engine.snap_edge_px(20.3, 1.5), 30)
+
+  let root_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(100.0)),
+    overflow: Visible,
+  }
+  let text_clip_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(80.0)).with_h(Pt(20.0)),
+    overflow: Clip,
+  }
+  let r = arena.push_box(-1, 1UL, root_st, None, -1, -1)
+  let _ = arena.push_text(
+    r,
+    2UL,
+    text_clip_st,
+    None,
+    "LineA\nLineB",
+    @engine.TextStyle::default(),
+    -1,
+    -1,
+  )
+  arena.set_root(r)
+  scene.reconcile(arena)
+  // Retained scroll on an Overflow::Visible root MUST NOT shift children
+  scene.set_scroll_offset(scene.root_id(), 0.0, 50.0)
+  scene.layout(200.0, 100.0, shaper)
+
+  assert_eq(scene.font_epoch(), 2U)
+  let txt_id = scene.children_ids(scene.root_id())[0]
+  assert_eq(scene.abs_rect(txt_id).unwrap().y, (0.0 : Float))
+
+  let pkt = scene.encode(200.0, 100.0, 2.0, @nb.Color::rgb(0, 0, 0))
+  // Commands: PushClip (for Clip Text), DrawShape(line 0, count 1), DrawShape(line 1, count 1), PopClip
+  assert_eq(read_u32_le(pkt, 28), 4U)
+  assert_eq(read_u32_le(pkt, 64), 0U) // PushClip
+  assert_eq(read_u32_le(pkt, 96), 3U) // DrawShape line 0
+  assert_eq(read_u32_le(pkt, 96 + 8), 0U) // line_start = 0
+  assert_eq(read_u32_le(pkt, 96 + 12), 1U) // line_count = 1
+  assert_eq(read_u32_le(pkt, 128), 3U) // DrawShape line 1
+  assert_eq(read_u32_le(pkt, 128 + 8), 1U) // line_start = 1
+  assert_eq(read_u32_le(pkt, 128 + 12), 1U) // line_count = 1
+  assert_eq(read_u32_le(pkt, 160), 1U) // PopClip
+
+  // Huge coordinates crossing viewport [-1.5e9, +1.5e9] MUST clamp cleanly to [0, 100] (width 100, not 0)
+  let arena_big = @engine.FrameArena::new()
+  let scene_big = @engine.Scene::new()
+  let big_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default(),
+    overflow: Clip,
+  }
+  let rb = arena_big.push_box(-1, 1UL, big_st, None, -1, -1)
+  arena_big.set_root(rb)
+  scene_big.reconcile(arena_big)
+  scene_big.set_layout_rect(scene_big.root_id(), {
+    x: -1_500_000_000.0,
+    y: 0.0,
+    w: 3_000_000_000.0,
+    h: 100.0,
+    content_w: 3_000_000_000.0,
+    content_h: 100.0,
+  })
+  let pkt_big = scene_big.encode(100.0, 100.0, 1.0, @nb.Color::transparent())
+  assert_eq(read_u32_le(pkt_big, 64), 0U) // PushClip
+  assert_eq(read_u32_le(pkt_big, 64 + 4), 0U) // x = 0
+  assert_eq(read_u32_le(pkt_big, 64 + 12), 100U) // w = 100
+  assert_eq(count_opcode(pkt_big, 1U), 1) // PopClip
+}
+
+///|
+test "decode_event_ring decodes Pointer, Scroll, composite Key (with IME & Emoji), and HostSignal" {
+  let raw : Array[Byte] = []
+
+  ev_w16(raw, 1U)
+  ev_w16(raw, 32U)
+  ev_w32(raw, 7U)
+  ev_w64(raw, 1000UL)
+  ev_w32(raw, 42U)
+  raw.push(b'\x00')
+  raw.push(b'\x00')
+  ev_w16(raw, @engine.mod_shift)
+  ev_wf32(raw, 12.5)
+  ev_wf32(raw, 34.25)
+
+  ev_w16(raw, 2U)
+  ev_w16(raw, 40U)
+  ev_w32(raw, 7U)
+  ev_w64(raw, 2000UL)
+  raw.push(b'\x00')
+  raw.push(b'\x02')
+  raw.push(b'\x01')
+  raw.push(b'\x00')
+  ev_w16(raw, 0U)
+  ev_w16(raw, 0U)
+  ev_wf32(raw, 50.0)
+  ev_wf32(raw, 60.0)
+  ev_wf32(raw, 0.0)
+  ev_wf32(raw, -18.0)
+
+  let key_body : Array[Byte] = []
+  ev_w32(key_body, 36U)
+  ev_w16(key_body, @engine.mod_meta)
+  key_body.push(b'\x00')
+  key_body.push(b'\x01')
+  ev_w16(key_body, 1U)
+  ev_w16(key_body, 4U)
+  ev_write_utf16(key_body, "a")
+  ev_pad4(key_body)
+
+  ev_w16(key_body, 0U)
+  ev_w16(key_body, 20U)
+  ev_w32(key_body, (-1).reinterpret_as_uint())
+  ev_w32(key_body, 0U)
+  ev_w16(key_body, 2U)
+  ev_w16(key_body, 0U)
+  ev_write_utf16(key_body, "🚀")
+
+  ev_w16(key_body, 1U)
+  ev_w16(key_body, 8U)
+  ev_w32(key_body, 8U)
+
+  ev_w16(key_body, 2U)
+  ev_w16(key_body, 40U)
+  ev_w32(key_body, (-1).reinterpret_as_uint())
+  ev_w32(key_body, (-1).reinterpret_as_uint())
+  ev_w32(key_body, 0U)
+  ev_w32(key_body, 2U)
+  ev_w16(key_body, 2U)
+  ev_w16(key_body, 1U)
+  ev_write_utf16(key_body, "你好")
+  ev_w32(key_body, 0U)
+  ev_w32(key_body, 2U)
+  ev_w32(key_body, 1U)
+
+  ev_w16(key_body, 3U)
+  ev_w16(key_body, 4U)
+
+  ev_w16(raw, 3U)
+  ev_w16(raw, (16 + key_body.length()).reinterpret_as_uint())
+  ev_w32(raw, 7U)
+  ev_w64(raw, 3000UL)
+  for i = 0; i < key_body.length(); i = i + 1 {
+    raw.push(key_body[i])
+  }
+
+  ev_w16(raw, 4U)
+  ev_w16(raw, 32U)
+  ev_w32(raw, 7U)
+  ev_w64(raw, 4000UL)
+  ev_w32(raw, 0U)
+  ev_w32(raw, 1U)
+  ev_wf32(raw, 0.0)
+  ev_wf32(raw, 0.0)
+
+  let events = @engine.decode_event_ring(to_fixed_bytes(raw))
+  assert_eq(events.length(), 4)
+  assert_eq(
+    events[0],
+    Pointer(7U, 1000UL, 42U, Down, Primary, @engine.mod_shift, 12.5, 34.25),
+  )
+  assert_eq(
+    events[1],
+    Scroll(7U, 2000UL, None, Changed, true, 0U, 50.0, 60.0, 0.0, -18.0),
+  )
+  assert_eq(
+    events[2],
+    Key(7U, 3000UL, 36U, @engine.mod_meta, Down, true, "a", [
+      InsertText(-1, 0, "🚀"),
+      Selector(8U),
+      SetMarkedText(-1, -1, 0, 2, "你好", [{ start: 0U, len: 2U, style: 1U, }]),
+      UnmarkText,
+    ]),
+  )
+  assert_eq(events[3], Signal(7U, 4000UL, AppearanceChanged(true)))
+
+  // Truncated header & invalid record length raise typed errors
+  let bad = try @engine.decode_event_ring(FixedArray::make(4, b'\x00')) catch {
+    e => Err(e)
+  } noraise {
+    ok => Ok(ok)
+  }
+  assert_true(bad is Err(TruncatedHeader))
+
+  let bad_len : Array[Byte] = []
+  ev_w16(bad_len, 1U)
+  ev_w16(bad_len, 65532U) // larger than remaining 16 bytes
+  ev_w32(bad_len, 1U)
+  ev_w64(bad_len, 0UL)
+  let bad2 = try @engine.decode_event_ring(to_fixed_bytes(bad_len)) catch {
+    e => Err(e)
+  } noraise {
+    ok => Ok(ok)
+  }
+  assert_true(bad2 is Err(InvalidRecordLength(65532)))
+}

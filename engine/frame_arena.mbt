@@ -165,6 +165,61 @@ fn FrameArena::link_child(
 }
 
 ///|
+priv struct MeasureCache2 {
+  valid0 : Bool
+  wq0 : Int32
+  hq0 : Int32
+  pwq0 : Int32
+  phq0 : Int32
+  out_w0 : Float
+  out_h0 : Float
+  valid1 : Bool
+  wq1 : Int32
+  hq1 : Int32
+  pwq1 : Int32
+  phq1 : Int32
+  out_w1 : Float
+  out_h1 : Float
+  next_evict : Int32
+}
+
+///|
+fn MeasureCache2::empty() -> MeasureCache2 {
+  {
+    valid0: false,
+    wq0: 0,
+    hq0: 0,
+    pwq0: 0,
+    phq0: 0,
+    out_w0: 0.0,
+    out_h0: 0.0,
+    valid1: false,
+    wq1: 0,
+    hq1: 0,
+    pwq1: 0,
+    phq1: 0,
+    out_w1: 0.0,
+    out_h1: 0.0,
+    next_evict: 0,
+  }
+}
+
+///|
+/// Self-contained frozen paint-order hit entry published ONLY on `SubmitResult::Accepted`.
+/// Prevents `hit_test` from ever reading mutated live tree links, `overflow`, `content_*`,
+/// or unpresented `action_slot`s after a `Retry`.
+#derive(Eq, Debug)
+pub(all) struct AcceptedHitEntry {
+  id : StableId
+  rect : @nb.Rect
+  clip : @nb.Rect
+  has_action : Bool
+  action_scope : Int32
+  action_slot : Int32
+  scrollable : Bool
+}
+
+///|
 /// Single retained `Scene` indexed by generational `StableId(idx, gen)`.
 /// Satisfies R1, R2, R3 strictly (zero closures, zero generics, integer IDs only).
 pub struct Scene {
@@ -185,10 +240,35 @@ pub struct Scene {
   priv scroll_y : Array[Float]
   priv action_scope : Array[Int32]
   priv action_slot : Array[Int32]
+  // 2-slot quantized (1/64 pt) measurement cache per slot
+  priv measure_cache : Array[MeasureCache2]
+  priv mut measure_hits : Int32
+  priv mut measure_misses : Int32
+  // Cached whole-paragraph shaping per text slot
+  priv shaped : Array[ShapedParagraph?]
+  priv shaped_text : Array[String]
+  priv shaped_size_q : Array[Int32]
+  priv shaped_max_wq : Array[Int32]
+  priv stale_shape_ids : Array[UInt32]
+  // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
+  priv accepted_hits : Array[AcceptedHitEntry]
+  priv mut accepted_frame_id : UInt32
+  // Viewport, font epoch, pointer capture & scroll inertia state
   priv mut root : StableId
   priv mut frame_id : UInt32
+  priv mut font_epoch : UInt32
   priv mut dirty : UInt32
   priv mut captured_pointer : StableId
+  priv mut captured_seq_id : UInt32
+  priv mut captured_rect : @nb.Rect
+  priv mut captured_clip : @nb.Rect
+  priv mut captured_action_scope : Int32
+  priv mut captured_action_slot : Int32
+  priv mut inertia_target : StableId
+  priv mut inertia_vx : Float
+  priv mut inertia_vy : Float
+  priv mut inertia_last_ns : UInt64
+  priv mut os_momentum_active : Bool
 }
 
 ///|
@@ -211,10 +291,31 @@ pub fn Scene::new() -> Scene {
     scroll_y: [],
     action_scope: [],
     action_slot: [],
+    measure_cache: [],
+    measure_hits: 0,
+    measure_misses: 0,
+    shaped: [],
+    shaped_text: [],
+    shaped_size_q: [],
+    shaped_max_wq: [],
+    stale_shape_ids: [],
+    accepted_hits: [],
+    accepted_frame_id: 0U,
     root: StableId::invalid(),
     frame_id: 0U,
+    font_epoch: 1U,
     dirty: dirty_view | dirty_layout | dirty_paint,
     captured_pointer: StableId::invalid(),
+    captured_seq_id: 0U,
+    captured_rect: @nb.Rect::zero(),
+    captured_clip: @nb.Rect::zero(),
+    captured_action_scope: -1,
+    captured_action_slot: -1,
+    inertia_target: StableId::invalid(),
+    inertia_vx: 0.0,
+    inertia_vy: 0.0,
+    inertia_last_ns: 0UL,
+    os_momentum_active: false,
   }
 }
 
@@ -329,7 +430,18 @@ pub fn Scene::action_ref(self : Scene, id : StableId) -> (Int32, Int32)? {
 }
 
 ///|
-/// Computes absolute coordinates on demand by walking ancestors and subtracting scroll offsets.
+/// Effective scroll offset for `slot`: `Overflow::Visible` ALWAYS yields `(0.0, 0.0)`
+/// so rendering, hit-testing, and `abs_rect` share a single source of truth.
+fn Scene::effective_scroll(self : Scene, slot : Int32) -> (Float, Float) {
+  if self.layouts[slot].overflow is Clip {
+    (self.scroll_x[slot], self.scroll_y[slot])
+  } else {
+    (0.0, 0.0)
+  }
+}
+
+///|
+/// Computes absolute coordinates on demand by walking ancestors and subtracting effective scroll offsets.
 pub fn Scene::abs_rect(self : Scene, id : StableId) -> @nb.Rect? {
   guard self.is_valid(id) else { return None }
   let r = self.rects[id.idx]
@@ -338,8 +450,9 @@ pub fn Scene::abs_rect(self : Scene, id : StableId) -> @nb.Rect? {
   let mut cur = self.parents[id.idx]
   while cur >= 0 {
     let pr = self.rects[cur]
-    ax = ax + pr.x - self.scroll_x[cur]
-    ay = ay + pr.y - self.scroll_y[cur]
+    let (sx, sy) = self.effective_scroll(cur)
+    ax = ax + pr.x - sx
+    ay = ay + pr.y - sy
     cur = self.parents[cur]
   }
   Some(@nb.Rect::new(ax, ay, r.w, r.h))
@@ -356,6 +469,11 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.rects[idx] = LayoutRect::zero()
       self.scroll_x[idx] = 0.0
       self.scroll_y[idx] = 0.0
+      self.measure_cache[idx] = MeasureCache2::empty()
+      self.shaped[idx] = None
+      self.shaped_text[idx] = ""
+      self.shaped_size_q[idx] = 0
+      self.shaped_max_wq[idx] = -1
       { idx, gen, }
     }
     None => {
@@ -376,6 +494,11 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.scroll_y.push(0.0)
       self.action_scope.push(-1)
       self.action_slot.push(-1)
+      self.measure_cache.push(MeasureCache2::empty())
+      self.shaped.push(None)
+      self.shaped_text.push("")
+      self.shaped_size_q.push(0)
+      self.shaped_max_wq.push(-1)
       { idx, gen: 1U, }
     }
   }
@@ -392,6 +515,15 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
     self.free_subtree(child)
     child = next
   }
+  match self.shaped[slot] {
+    Some(sp) => {
+      if sp.font_epoch == self.font_epoch {
+        self.stale_shape_ids.push(sp.shape_id)
+      }
+      self.shaped[slot] = None
+    }
+    None => ()
+  }
   self.alive[slot] = false
   self.parents[slot] = -1
   self.first_child[slot] = -1
@@ -400,6 +532,7 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
   self.texts[slot] = ""
   self.action_scope[slot] = -1
   self.action_slot[slot] = -1
+  self.measure_cache[slot] = MeasureCache2::empty()
   self.free_slots.push(slot)
 }
 
@@ -426,22 +559,36 @@ fn Scene::write_node_fields(
   arena_idx : Int32,
   slot : Int32,
   parent_slot : Int32,
-) -> Unit {
+  reused : Bool,
+) -> Bool {
+  let new_layout = arena.layouts[arena_idx]
+  let tidx = arena.text_idx[arena_idx]
+  let new_text = if tidx >= 0 { arena.texts[tidx] } else { "" }
+  let new_style = if tidx >= 0 {
+    arena.text_styles[tidx]
+  } else {
+    TextStyle::default()
+  }
+  let layout_changed = !reused ||
+    self.layouts[slot] != new_layout ||
+    self.texts[slot] != new_text ||
+    (tidx >= 0 && self.text_styles[slot] != new_style)
+  if layout_changed {
+    self.measure_cache[slot] = MeasureCache2::empty()
+  }
   self.keys[slot] = arena.keys[arena_idx]
   self.kinds[slot] = arena.kinds[arena_idx]
   self.parents[slot] = parent_slot
-  self.layouts[slot] = arena.layouts[arena_idx]
+  self.layouts[slot] = new_layout
   let pidx = arena.paint_idx[arena_idx]
   self.paints[slot] = if pidx >= 0 { Some(arena.paints[pidx]) } else { None }
-  let tidx = arena.text_idx[arena_idx]
+  self.texts[slot] = new_text
   if tidx >= 0 {
-    self.texts[slot] = arena.texts[tidx]
-    self.text_styles[slot] = arena.text_styles[tidx]
-  } else {
-    self.texts[slot] = ""
+    self.text_styles[slot] = new_style
   }
   self.action_scope[slot] = arena.action_scope[arena_idx]
   self.action_slot[slot] = arena.action_slot[arena_idx]
+  layout_changed
 }
 
 ///|
@@ -464,6 +611,17 @@ fn Scene::reconcile_node(
     }
     self.alloc_slot().idx
   }
+  // Leaf fast-path: skip temporary Map / Array allocations when neither old nor new has children.
+  let has_old_children = can_reuse && self.first_child[slot] >= 0
+  let has_new_children = arena.first_child[arena_idx] >= 0
+  if !has_old_children && !has_new_children {
+    let _ = self.write_node_fields(
+      arena, arena_idx, slot, parent_slot, can_reuse,
+    )
+    self.first_child[slot] = -1
+    self.next_sibling[slot] = -1
+    return slot
+  }
   let old_children : Array[Int32] = []
   let keyed_buckets : Map[UInt64, Array[Int32]] = Map([])
   let keyed_cursor : Map[UInt64, Int32] = Map([])
@@ -483,7 +641,8 @@ fn Scene::reconcile_node(
     }
   }
   let used = FixedArray::make(old_children.length(), false)
-  self.write_node_fields(arena, arena_idx, slot, parent_slot)
+  let _ = self.write_node_fields(arena, arena_idx, slot, parent_slot, can_reuse)
+  self.measure_cache[slot] = MeasureCache2::empty()
   self.first_child[slot] = -1
   self.next_sibling[slot] = -1
 

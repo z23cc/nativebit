@@ -93,7 +93,11 @@ test "Scene::reconcile preserves keyed StableId, handles duplicates, mixed keys,
 test "Scene::set_layout_rect sanitizes NaN/Inf and abs_rect subtracts scroll" {
   let arena = @engine.FrameArena::new()
   let scene = @engine.Scene::new()
-  let r = arena.push_box(-1, 1UL, @engine.LayoutStyle::default(), None, -1, -1)
+  let clip_root : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default(),
+    overflow: Clip,
+  }
+  let r = arena.push_box(-1, 1UL, clip_root, None, -1, -1)
   let _ = arena.push_box(r, 2UL, @engine.LayoutStyle::default(), None, -1, -1)
   arena.set_root(r)
   scene.reconcile(arena)

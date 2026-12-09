@@ -28,6 +28,7 @@ pub(all) struct ShapedParagraph {
 /// 1. Native host whole-paragraph shaper (macOS CoreText in logical `pt`, no `scale`)
 /// 2. Pure MoonBit `DeterministicMetricsShaper` for CI / headless / `wasm-gc`
 pub(open) trait TextLayoutPort {
+  fn font_epoch(Self) -> UInt32
   fn shape_paragraph(Self, String, Float, Float) -> ShapedParagraph
   fn release_shape(Self, UInt32) -> Unit
 }
@@ -42,7 +43,7 @@ pub(open) trait TextLayoutPort {
 /// combining marks) are intentionally treated as separate code points in this Tier 0/1 stub.
 pub struct DeterministicMetricsShaper {
   priv mut next_shape_id : UInt32
-  priv font_epoch : UInt32
+  priv mut font_epoch : UInt32
 }
 
 ///|
@@ -50,6 +51,22 @@ pub fn DeterministicMetricsShaper::new(
   font_epoch~ : UInt32 = 1U,
 ) -> DeterministicMetricsShaper {
   { next_shape_id: 1U, font_epoch, }
+}
+
+///|
+pub fn DeterministicMetricsShaper::current_font_epoch(
+  self : DeterministicMetricsShaper,
+) -> UInt32 {
+  self.font_epoch
+}
+
+///|
+/// Simulate a host font-table reset (as accompanies `SubmitResult::NeedReshape`).
+pub fn DeterministicMetricsShaper::bump_font_epoch(
+  self : DeterministicMetricsShaper,
+) -> UInt32 {
+  self.font_epoch = self.font_epoch + 1U
+  self.font_epoch
 }
 
 ///|
@@ -164,6 +181,11 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
     height_pt: Float::from_int(lines.length()) * line_h,
     lines,
   }
+}
+
+///|
+pub impl TextLayoutPort for DeterministicMetricsShaper with fn font_epoch(self) {
+  self.font_epoch
 }
 
 ///|

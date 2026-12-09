@@ -1,0 +1,65 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/macos_probe"
+
+// Values
+pub fn encode_quads(Array[UberQuad]) -> FixedArray[Byte]
+
+pub fn fire_probe_cb(Int32, Double, Double) -> Int32
+
+pub fn gpu_is_uma() -> Bool
+
+pub fn has_objc_arc() -> Bool
+
+pub fn last_dirty_gpu_ms() -> Double
+
+pub fn last_full_gpu_ms() -> Double
+
+pub fn last_text_ms() -> Double
+
+pub fn measure_utf16_text(String, Double) -> (Int32, Double)
+
+pub fn metal_device_available() -> Bool
+
+pub fn pack_rgba(Int32, Int32, Int32, Int32) -> UInt32
+
+pub fn print_gpu_info() -> Unit
+
+pub fn read_offscreen_pixel_rgba(Int32, Int32) -> UInt32
+
+pub fn register_probe_cb(FuncRef[(Int32, Double, Double) -> Int32]) -> Int32
+
+pub fn render_offscreen_dirty_quads(FixedArray[Byte], Int32, Int32, Int32, Int32) -> Bool
+
+pub fn render_offscreen_full(Int32, Int32, FixedArray[Byte], String, Float, Float, Float, UInt32) -> Int32
+
+pub fn run_window_probe(Int32, Int32, Int32) -> Bool
+
+pub fn save_offscreen_png(Bytes) -> Bool
+
+pub fn shader_compile_ms() -> Double
+
+pub fn sum_borrowed_bytes(FixedArray[Byte]) -> Int32
+
+// Errors
+
+// Types and methods
+pub(all) struct UberQuad {
+  x : Float
+  y : Float
+  w : Float
+  h : Float
+  r_tl : Float
+  r_tr : Float
+  r_br : Float
+  r_bl : Float
+  fill_rgba : UInt32
+  border_rgba : UInt32
+  border_width : Float
+  shadow_blur : Float
+  shadow_rgba : UInt32
+  shadow_offset_y : Float
+}
+
+// Type aliases
+
+// Traits

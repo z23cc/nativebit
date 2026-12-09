@@ -1,0 +1,16 @@
+import {
+  "z23cc/nativebit/platform/macos_probe" @macos,
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
+
+options(
+  link: {
+    "native": {
+      "stub-cc-flags": "-fobjc-arc -Wall -Wextra",
+      "cc-link-flags": "-framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics",
+    },
+  },
+)

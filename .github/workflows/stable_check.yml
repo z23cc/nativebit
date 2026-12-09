@@ -1,0 +1,77 @@
+name: check
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  # Pure MoonBit packages run across Linux, macOS, and Windows on all targets (including wasm-gc).
+  # Note: supported_targets = "-all+native" filters by backend, not OS, so macOS-only native packages
+  # must never be included in this matrix. Pass explicit package paths (nativebit.mbt selects only the
+  # root package without recursing into platform/macos_probe or cmd/phase0_probe).
+  # As M1.1 lands, append `element engine` to PURE_PACKAGES.
+  core-check:
+    name: core-check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: false
+    env:
+      PURE_PACKAGES: nativebit.mbt cmd/main
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: moon version --all
+
+      - name: moon update
+        run: moon update
+
+      - name: format diff
+        run: |
+          moon fmt
+          git diff --exit-code
+
+      - name: moon check (pure MoonBit packages, all targets)
+        run: moon check --deny-warn --target all ${{ env.PURE_PACKAGES }}
+
+      - name: moon test (pure MoonBit packages, all targets)
+        run: moon test --target all ${{ env.PURE_PACKAGES }}
+
+      - name: moon test --release (pure MoonBit packages, all targets)
+        run: moon test --target all --release ${{ env.PURE_PACKAGES }}
+
+  # macOS native host build, ARC static library (M1.1+), and macOS probe/demo verification.
+  # Once M1.1 lands and archives platform/macos_probe + cmd/phase0_probe, this job will compile
+  # libnb_host_macos.a with `clang -fobjc-arc` and run examples/demo tests.
+  macos-host:
+    name: macos-host (macos-latest)
+    runs-on: macos-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: moon version --all
+
+      - name: moon update
+        run: moon update
+
+      - name: moon check (full macOS workspace)
+        run: moon check --deny-warn
+
+      - name: moon test (macOS native probes)
+        run: moon test --target native platform/macos_probe cmd/phase0_probe
+
+      - name: moon build --release (macOS probe)
+        run: moon build --target native --release --strip cmd/phase0_probe

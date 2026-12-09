@@ -1,0 +1,5 @@
+// import {
+//   "z23cc/nativebit" @lib,
+// }
+
+pkgtype(kind: "executable")

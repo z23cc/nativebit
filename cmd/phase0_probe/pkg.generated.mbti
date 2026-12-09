@@ -1,0 +1,13 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/cmd/phase0_probe"
+
+// Values
+
+// Errors
+
+// Types and methods
+type ProbeState
+
+// Type aliases
+
+// Traits

@@ -142,9 +142,32 @@ pub suberror HostError {
 }
 
 ///|
+extern "C" fn nb_host_set_live_resize_callback(
+  app_handle : Int64,
+  cb : FuncRef[(Int64) -> Unit],
+) = "nb_host_set_live_resize_callback"
+
+///|
+extern "C" fn nb_host_clear_live_resize_callback(app_handle : Int64) = "nb_host_clear_live_resize_callback"
+
+///|
+let active_live_resize_hooks : Map[Int64, () -> Unit] = Map([])
+
+///|
+fn nb_live_resize_trampoline(app_handle : Int64) -> Unit {
+  match active_live_resize_hooks.get(app_handle) {
+    Some(cb) => cb()
+    None => ()
+  }
+}
+
+///|
 /// Opaque handle to a macOS host `AppContext` (zero global singleton).
 pub struct AppContext {
   priv mut handle : Int64
+  priv mut poll_buf : FixedArray[Byte]
+  priv mut resize_poll_buf : FixedArray[Byte]
+  priv mut in_poll : Bool
 }
 
 ///|
@@ -158,7 +181,12 @@ pub fn AppContext::new() -> AppContext raise HostError {
   guard nb_host_arc() == 1 else { raise ArcDisabled }
   let handle = nb_host_app_create()
   guard handle != 0L else { raise AppInitFailed }
-  { handle, }
+  {
+    handle,
+    poll_buf: FixedArray::make(65536, b'\x00'),
+    resize_poll_buf: FixedArray::make(4096, b'\x00'),
+    in_poll: false,
+  }
 }
 
 ///|
@@ -210,25 +238,77 @@ pub fn host_now_ns() -> UInt64 {
 
 ///|
 /// Pull-based drain of the C→MoonBit binary event ring (`wait_ms < 0` blocks with 0% idle CPU).
+/// Reuses an internal buffer (0 bytes allocated on empty wakes, zero intermediate copy on decode).
+/// Optional `on_live_resize` is invoked strictly on the main thread during macOS modal window-border
+/// live resize (coalesced before CoreAnimation's transaction commit, non-reentrant).
 pub fn AppContext::poll_events(
   self : AppContext,
   wait_ms~ : Int32 = 0,
+  on_live_resize? : () -> Unit,
 ) -> Array[@engine.HostEvent] raise HostError {
   if self.handle == 0L {
     return []
   }
-  let cap = 65536
-  let raw = FixedArray::make(cap, b'\x00')
-  let n = nb_host_poll_events(self.handle, wait_ms, raw, cap)
+  let nested = self.in_poll
+  if !nested {
+    self.in_poll = true
+  }
+  let prev_hook = active_live_resize_hooks.get(self.handle)
+  let hooked = match on_live_resize {
+    Some(cb) => {
+      active_live_resize_hooks[self.handle] = cb
+      nb_host_set_live_resize_callback(self.handle, fn(h) {
+        nb_live_resize_trampoline(h)
+      })
+      true
+    }
+    None => false
+  }
+
+  let mut cur_wait = wait_ms
+  let mut n : Int32 = -1
+  let mut used_buf = if nested { self.resize_poll_buf } else { self.poll_buf }
+  let mut attempts = 0
+  while attempts < 6 {
+    used_buf = if nested { self.resize_poll_buf } else { self.poll_buf }
+    n = nb_host_poll_events(self.handle, cur_wait, used_buf, used_buf.length())
+    if n == -2 {
+      // NB_POLL_BUFFER_TOO_SMALL: future-proof growth up to 1 MiB (v1 max record is 65535B)
+      let next_cap = used_buf.length() * 2
+      if next_cap > 1048576 {
+        break
+      }
+      let grown = FixedArray::make(next_cap, b'\x00')
+      if nested {
+        self.resize_poll_buf = grown
+      } else {
+        self.poll_buf = grown
+      }
+      cur_wait = 0
+      attempts = attempts + 1
+      continue
+    }
+    break
+  }
+
+  if hooked {
+    match prev_hook {
+      Some(old) => active_live_resize_hooks[self.handle] = old
+      None => {
+        active_live_resize_hooks.remove(self.handle)
+        nb_host_clear_live_resize_callback(self.handle)
+      }
+    }
+  }
+  if !nested {
+    self.in_poll = false
+  }
+
   guard n >= 0 else { raise EventPollFailed }
   if n == 0 {
     return []
   }
-  let slice = FixedArray::make(n, b'\x00')
-  for i = 0; i < n; i = i + 1 {
-    slice[i] = raw[i]
-  }
-  try @engine.decode_event_ring(slice) catch {
+  try @engine.decode_event_ring(used_buf, byte_len=n) catch {
     _ => raise EventPollFailed
   } noraise {
     events => events
@@ -251,6 +331,8 @@ pub fn AppContext::test_enqueue_sample_events(
 ///|
 pub fn AppContext::destroy(self : AppContext) -> Unit {
   if self.handle != 0L {
+    active_live_resize_hooks.remove(self.handle)
+    nb_host_clear_live_resize_callback(self.handle)
     nb_host_app_destroy(self.handle)
     self.handle = 0L
   }

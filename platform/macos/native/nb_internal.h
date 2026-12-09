@@ -128,6 +128,10 @@ typedef struct {
 @property(nonatomic, assign) uint64_t useSeq;
 @property(nonatomic, assign) BOOL appBootstrapped;
 @property(nonatomic, assign) BOOL pumpBlocking;
+@property(nonatomic, assign) NbLiveResizeCallback liveResizeCallback;
+@property(nonatomic, assign) CFRunLoopObserverRef liveResizeObserver;
+@property(nonatomic, strong) NSTimer *liveResizeRetryTimer;
+@property(nonatomic, assign) int32_t liveResizeActiveCount;
 
 - (BOOL)ensurePipelinesReady;
 @end
@@ -181,6 +185,7 @@ int32_t nb_metal_submit_to_texture(
     int32_t width_px,
     int32_t height_px,
     float expected_scale,
+    BOOL present_with_transaction,
     const uint8_t *packet_bytes,
     int32_t packet_len,
     NbOffscreenTarget *offscreen_target);

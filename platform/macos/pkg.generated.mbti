@@ -34,7 +34,7 @@ pub fn AppContext::gpu_is_uma(Self) -> Bool
 pub fn AppContext::is_alive(Self) -> Bool
 pub fn AppContext::metal_available(Self) -> Bool
 pub fn AppContext::new() -> Self raise HostError
-pub fn AppContext::poll_events(Self, wait_ms? : Int32) -> Array[@engine.HostEvent] raise HostError
+pub fn AppContext::poll_events(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> Array[@engine.HostEvent] raise HostError
 pub fn AppContext::test_enqueue_sample_events(Self, UInt32) -> Int32
 
 pub struct MacosTextShaper {

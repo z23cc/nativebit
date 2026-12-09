@@ -317,43 +317,75 @@ fn run_live_window() -> Unit raise {
     clear_color=@nb.Color::rgb(15, 23, 42),
   )
 
-  // Initial paint before entering idle-sleeping event loop
-  let mut pending_events : Array[@engine.HostEvent] = []
-  let mut immediate_retries = 0
-  while !rt.state().should_close {
-    let now_ns = @macos_host.host_now_ns()
-    let res = rt.frame(pending_events, now_ns, shaper, fn(pkt) {
-      win.submit_packet(pkt)
-    })
-    pending_events = []
-    match res {
-      Some(NeedFull) => {
-        let (w_px, h_px, sc) = win.metrics()
-        let s : Float = if sc > 0.0 { sc } else { 1.0 }
-        rt.apply_need_full_metrics(
-          Float::from_int(w_px) / s,
-          Float::from_int(h_px) / s,
-          s,
-        )
-        if immediate_retries < 2 {
-          immediate_retries = immediate_retries + 1
-          continue
+  let render_step = fn(evs : Array[@engine.HostEvent]) -> Unit raise {
+    let mut step_evs = evs
+    let mut retries = 0
+    while !rt.state().should_close {
+      let now_ns = @macos_host.host_now_ns()
+      let res = rt.frame(step_evs, now_ns, shaper, fn(pkt) {
+        win.submit_packet(pkt)
+      })
+      step_evs = []
+      match res {
+        Some(NeedFull) => {
+          let (w_px, h_px, sc) = win.metrics()
+          let s : Float = if sc > 0.0 { sc } else { 1.0 }
+          rt.apply_need_full_metrics(
+            Float::from_int(w_px) / s,
+            Float::from_int(h_px) / s,
+            s,
+          )
+          if retries < 2 {
+            retries = retries + 1
+            continue
+          }
+          break
+        }
+        Some(NeedReshape) =>
+          if retries < 2 {
+            retries = retries + 1
+            continue
+          } else {
+            break
+          }
+        _ => break
+      }
+    }
+  }
+
+  let on_live_resize = fn() -> Unit {
+    try {
+      // Non-blocking drain to empty (NSApp pumping is suppressed during live-resize tick,
+      // so the buffered queue is finite and guaranteed to reach empty without dropping
+      // a trailing ViewportChanged behind a burst of mouseMoved records).
+      let all_evs : Array[@engine.HostEvent] = []
+      while true {
+        let batch = app.poll_events(wait_ms=0)
+        if batch.is_empty() {
+          break
+        }
+        for i = 0; i < batch.length(); i = i + 1 {
+          all_evs.push(batch[i])
         }
       }
-      Some(NeedReshape) =>
-        if immediate_retries < 2 {
-          immediate_retries = immediate_retries + 1
-          continue
-        }
-      _ => immediate_retries = 0
+      render_step(all_evs)
+    } catch {
+      err => println("live resize frame error: \{@debug.to_string(err)}")
     }
+  }
+
+  // Initial paint before entering idle-sleeping event loop
+  let mut pending_events : Array[@engine.HostEvent] = []
+  while !rt.state().should_close {
+    render_step(pending_events)
+    pending_events = []
     if rt.state().should_close {
       break
     }
     // Zero-idle CPU sleep (-1) when static; 8ms (~120Hz) tick when inertia/retry is active.
+    // During modal window-border drag, AppKit invokes on_live_resize right before CATransaction commit.
     let wait_ms = if rt.needs_tick() { 8 } else { -1 }
-    pending_events = app.poll_events(wait_ms~)
-    immediate_retries = 0
+    pending_events = app.poll_events(wait_ms~, on_live_resize~)
   }
 
   win.destroy()

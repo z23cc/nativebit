@@ -210,11 +210,18 @@ fn decode_utf16_le(
 ///|
 /// Decode a C→MoonBit binary event ring buffer (`docs/phase1-spec.md` §2.4).
 /// Uses overflow-safe remaining-byte bounds checks throughout.
+/// Optional `byte_len` allows decoding a prefix of a reusable buffer with zero extra copies.
 pub fn decode_event_ring(
   buf : FixedArray[Byte],
+  byte_len~ : Int32 = -1,
 ) -> Array[HostEvent] raise EventDecodeError {
   let events : Array[HostEvent] = []
-  let total = buf.length()
+  let total = if byte_len < 0 {
+    buf.length()
+  } else {
+    guard byte_len <= buf.length() else { raise TruncatedHeader }
+    byte_len
+  }
   let mut pos = 0
   while pos < total {
     guard event_header_bytes <= total - pos else { raise TruncatedHeader }

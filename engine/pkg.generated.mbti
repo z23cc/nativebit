@@ -9,7 +9,7 @@ import {
 // Values
 pub let cmd_stride_bytes : Int32
 
-pub fn decode_event_ring(FixedArray[Byte]) -> Array[HostEvent] raise EventDecodeError
+pub fn decode_event_ring(FixedArray[Byte], byte_len? : Int32) -> Array[HostEvent] raise EventDecodeError
 
 pub let dirty_layout : UInt32
 

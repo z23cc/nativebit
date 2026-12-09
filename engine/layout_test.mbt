@@ -497,6 +497,24 @@ test "decode_event_ring decodes Pointer, Scroll, composite Key (with IME & Emoji
     ok => Ok(ok)
   }
   assert_true(bad2 is Err(InvalidRecordLength(65532)))
+
+  // Zero-copy prefix decoding (`byte_len`) ignores trailing bytes in reusable buffers
+  let padded = FixedArray::make(raw.length() + 64, b'\xFF')
+  for i = 0; i < raw.length(); i = i + 1 {
+    padded[i] = raw[i]
+  }
+  let sliced = @engine.decode_event_ring(padded, byte_len=raw.length())
+  assert_eq(sliced.length(), 4)
+  assert_eq(sliced[0], events[0])
+  assert_eq(sliced[3], events[3])
+  let over = try
+    @engine.decode_event_ring(padded, byte_len=padded.length() + 1)
+  catch {
+    e => Err(e)
+  } noraise {
+    ok => Ok(ok)
+  }
+  assert_true(over is Err(TruncatedHeader))
 }
 
 ///|

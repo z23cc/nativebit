@@ -527,6 +527,7 @@ int32_t nb_metal_submit_to_texture(
     int32_t width_px,
     int32_t height_px,
     float expected_scale,
+    BOOL present_with_transaction,
     const uint8_t *packet_bytes,
     int32_t packet_len,
     NbOffscreenTarget *offscreen_target) {
@@ -590,6 +591,7 @@ int32_t nb_metal_submit_to_texture(
     int32_t glyphCap = 0;
 
     NbCmdGlyphSpan *cmdSpans = NULL;
+    id<MTLCommandBuffer> submittedCB = nil;
     int32_t abort_result = NB_SUBMIT_ACCEPTED;
     BOOL submitted = NO;
     const uint8_t *cmd_base = packet_bytes + hdr.cmd_offset;
@@ -958,7 +960,9 @@ int32_t nb_metal_submit_to_texture(
 
     // Enqueue and commit while holding app->_lock so staged atlas blits execute in the
     // exact queue order that glyphCache entries became visible.
-    if (drawable != nil) {
+    // Normal path uses zero-wait presentDrawable; live-resize uses CoreAnimation
+    // presentsWithTransaction (waitUntilScheduled + drawable present after unlock).
+    if (drawable != nil && !present_with_transaction) {
       [cb presentDrawable:drawable];
     }
     [cb enqueue];
@@ -967,6 +971,7 @@ int32_t nb_metal_submit_to_texture(
       offscreen_target.lastRenderFailed = NO;
     }
     [cb commit];
+    submittedCB = cb;
     submitted = YES;
     } while (0);
 
@@ -978,6 +983,11 @@ int32_t nb_metal_submit_to_texture(
       slot.inUse = NO;
     }
     os_unfair_lock_unlock(&app->_lock);
+
+    if (submitted && drawable != nil && present_with_transaction && submittedCB != nil) {
+      [submittedCB waitUntilScheduled];
+      [drawable present];
+    }
 
     free(pendingBlits);
     free(glyphs);
@@ -1000,6 +1010,7 @@ int32_t nb_host_offscreen_submit(
         target.widthPx,
         target.heightPx,
         0.0f,
+        NO,
         packet_bytes,
         packet_len,
         target);

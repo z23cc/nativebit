@@ -169,11 +169,25 @@ int32_t nb_host_window_submit(
     const uint8_t *packet_bytes,
     int32_t packet_len);
 
+// Return codes for nb_host_poll_events (negative values signal error / insufficient buffer).
+enum {
+  NB_POLL_ERROR = -1,
+  NB_POLL_BUFFER_TOO_SMALL = -2,
+};
+
+// Optional main-thread frame tick invoked strictly while AppKit's modal live-resize
+// tracking loop is active inside nb_host_poll_events (guaranteed non-reentrant).
+typedef void (*NbLiveResizeCallback)(int64_t app_handle);
+void nb_host_set_live_resize_callback(int64_t app_handle, NbLiveResizeCallback cb);
+void nb_host_clear_live_resize_callback(int64_t app_handle);
+
 // Pull-based binary event ring drain matching engine/events.mbt wire layout.
 // wait_ms < 0: block until an event arrives (0% idle CPU);
 // wait_ms == 0: non-blocking drain;
 // wait_ms > 0: wait up to wait_ms milliseconds if queue is empty.
-// Returns exact bytes written into out_buf (complete 4B-aligned records only), or -1 on error.
+// Returns exact bytes written into out_buf (complete 4B-aligned records only),
+// NB_POLL_BUFFER_TOO_SMALL (-2) if out_cap cannot hold the next record (record kept intact),
+// or NB_POLL_ERROR (-1) on invalid arguments / corrupted queue.
 int32_t nb_host_poll_events(
     int64_t app_handle,
     int32_t wait_ms,

@@ -9,6 +9,10 @@
 // Binary event ring encoders strictly matching engine/events.mbt (Little-Endian, 4B aligned).
 #define NB_WAKE_EVENT_SUBTYPE ((short)0x4E42)
 
+// Main-thread process-wide re-entrancy guard preventing any AppContext from re-entering
+// NSApp event pumping while a live-resize tick callback is executing.
+static BOOL g_nb_in_live_resize_tick = NO;
+
 static void nb_append_u16_le(NSMutableData *buf, uint16_t v) {
   uint8_t b[2] = {(uint8_t)(v & 0xFFU), (uint8_t)((v >> 8) & 0xFFU)};
   [buf appendBytes:b length:2];
@@ -204,6 +208,7 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
     case NSEventPhaseChanged:
       return 2U;
     case NSEventPhaseEnded:
+    case NSEventPhaseCancelled:
       return 3U;
     default:
       return 0U;
@@ -225,6 +230,9 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) int32_t widthPx;
 @property(nonatomic, assign) int32_t heightPx;
 @property(nonatomic, assign) float scaleFactor;
+@property(nonatomic, assign) BOOL inLiveResize;
+@property(nonatomic, assign) BOOL liveResizeDirty;
+@property(nonatomic, assign) int32_t liveResizeLastSubmit;
 @end
 
 @interface NbMetalView : NSView
@@ -273,6 +281,7 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   layer.framebufferOnly = YES;
   layer.maximumDrawableCount = NB_UPLOAD_RING_SLOTS;
   layer.presentsWithTransaction = NO;
+  layer.contentsGravity = kCAGravityTopLeft;
   return layer;
 }
 
@@ -306,6 +315,10 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   ctx.widthPx = w_px;
   ctx.heightPx = h_px;
   ctx.scaleFactor = (float)scale;
+
+  if (changed && ctx.inLiveResize) {
+    ctx.liveResizeDirty = YES;
+  }
 
   if (emitSignal && changed && ctx.app != nil) {
     // engine/events.mbt ViewportChanged decodes arg0=u32 width_px, arg1=f32 height_px, arg2=f32 scale
@@ -424,8 +437,14 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;
   uint16_t mods = nb_modifiers_from_ns(event.modifierFlags);
-  // Cmd+Q routes cleanly through CloseRequested so MoonBit owns teardown.
-  if ((mods & 8U) != 0U && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"q"]) {
+  // Cmd+Q (pure Command modifier) routes cleanly through CloseRequested so MoonBit owns teardown.
+  // Match layout 'q' for ASCII/Latin layouts (preserving Dvorak/Colemak), and fall back to
+  // ANSI physical keyCode 12 ('Q') for non-Latin layouts (Cyrillic/Greek/Arabic/etc.).
+  NSString *unmod = event.charactersIgnoringModifiers;
+  unichar first_ch = (unmod != nil && unmod.length > 0) ? [unmod characterAtIndex:0] : 0;
+  BOOL is_quit_key = (unmod != nil && [unmod.lowercaseString isEqualToString:@"q"]) ||
+                     (first_ch >= 0x80 && event.keyCode == 12);
+  if ((mods & 8U) != 0U && (mods & ~8U) == 0U && is_quit_key) {
     nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), 1U, 0U, 0.0f, 0.0f);
     return;
   }
@@ -446,7 +465,142 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
 
 @end
 
+static void nb_live_resize_begin(NbWindowContext *ctx) {
+  if (ctx == nil || ctx.app == nil || ctx.inLiveResize) {
+    return;
+  }
+  ctx.inLiveResize = YES;
+  ctx.liveResizeDirty = YES;
+  ctx.liveResizeLastSubmit = -1;
+  CAMetalLayer *layer = [ctx.metalView metalLayer];
+  if (layer != nil) {
+    layer.presentsWithTransaction = YES;
+  }
+  NbAppContext *app = ctx.app;
+  app.liveResizeActiveCount += 1;
+  if (app.liveResizeObserver == NULL) {
+    __weak NbAppContext *weakApp = app;
+    CFRunLoopObserverRef obs = CFRunLoopObserverCreateWithHandler(
+        kCFAllocatorDefault,
+        kCFRunLoopBeforeWaiting,
+        true,
+        0, // Execute before CoreAnimation's CA::Transaction::commit (order 2000000)
+        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+          (void)observer;
+          (void)activity;
+          NbAppContext *strongApp = weakApp;
+          if (strongApp == nil || g_nb_in_live_resize_tick ||
+              strongApp.liveResizeCallback == NULL) {
+            return;
+          }
+          NSMutableArray<NbWindowContext *> *dirtyWins = [NSMutableArray array];
+          for (NbWindowContext *w in strongApp.windows.allValues) {
+            if (w.inLiveResize && w.liveResizeDirty) {
+              w.liveResizeLastSubmit = -1;
+              [dirtyWins addObject:w];
+            }
+          }
+          if (dirtyWins.count == 0) {
+            return;
+          }
+          NSUInteger before_ev_len = strongApp.eventBuffer.length;
+          int64_t app_handle = (int64_t)(uintptr_t)(__bridge void *)strongApp;
+          g_nb_in_live_resize_tick = YES;
+          strongApp.liveResizeCallback(app_handle);
+          g_nb_in_live_resize_tick = NO;
+          NSUInteger after_ev_len = strongApp.eventBuffer.length;
+          BOOL has_more_events = (after_ev_len > 0 && after_ev_len < before_ev_len);
+
+          BOOL needRetryTimer = NO;
+          for (NbWindowContext *w in dirtyWins) {
+            if (!w.inLiveResize) {
+              continue;
+            }
+            if (w.liveResizeLastSubmit == NB_SUBMIT_ACCEPTED) {
+              if (has_more_events) {
+                needRetryTimer = YES;
+              } else {
+                w.liveResizeDirty = NO;
+              }
+            } else if (w.liveResizeLastSubmit == NB_SUBMIT_RETRY ||
+                       w.liveResizeLastSubmit == NB_SUBMIT_NEED_FULL ||
+                       w.liveResizeLastSubmit == NB_SUBMIT_NEED_RESHAPE) {
+              // Keep liveResizeDirty=YES and wake NSEventTrackingRunLoopMode after 8ms so a
+              // transient upload-ring stall never drops the final resize frame while holding border.
+              needRetryTimer = YES;
+            } else if (has_more_events) {
+              // Caller partially drained a large event burst; schedule follow-up tick so a
+              // trailing ViewportChanged behind mouseMoved is never stranded.
+              needRetryTimer = YES;
+            } else {
+              // MoonBit skipped submission (e.g. occluded / no dirty flags): do not busy-loop.
+              w.liveResizeDirty = NO;
+            }
+          }
+          if (needRetryTimer && strongApp.liveResizeRetryTimer == nil &&
+              strongApp.liveResizeActiveCount > 0) {
+            NSTimer *t = [NSTimer timerWithTimeInterval:0.008
+                                                repeats:NO
+                                                  block:^(NSTimer *timer) {
+                                                    (void)timer;
+                                                    NbAppContext *a = weakApp;
+                                                    if (a != nil) {
+                                                      a.liveResizeRetryTimer = nil;
+                                                    }
+                                                  }];
+            strongApp.liveResizeRetryTimer = t;
+            [[NSRunLoop mainRunLoop] addTimer:t forMode:NSEventTrackingRunLoopMode];
+          }
+        });
+    if (obs != NULL) {
+      app.liveResizeObserver = obs;
+      CFRunLoopAddObserver(
+          CFRunLoopGetMain(), obs, (__bridge CFStringRef)NSEventTrackingRunLoopMode);
+    }
+  }
+}
+
+static void nb_live_resize_end(NbWindowContext *ctx) {
+  if (ctx == nil || !ctx.inLiveResize) {
+    return;
+  }
+  ctx.inLiveResize = NO;
+  ctx.liveResizeDirty = NO;
+  ctx.liveResizeLastSubmit = -1;
+  CAMetalLayer *layer = [ctx.metalView metalLayer];
+  if (layer != nil) {
+    layer.presentsWithTransaction = NO;
+  }
+  NbAppContext *app = ctx.app;
+  if (app != nil) {
+    if (app.liveResizeActiveCount > 0) {
+      app.liveResizeActiveCount -= 1;
+    }
+    if (app.liveResizeActiveCount == 0) {
+      if (app.liveResizeRetryTimer != nil) {
+        [app.liveResizeRetryTimer invalidate];
+        app.liveResizeRetryTimer = nil;
+      }
+      if (app.liveResizeObserver != NULL) {
+        CFRunLoopObserverInvalidate(app.liveResizeObserver);
+        CFRelease(app.liveResizeObserver);
+        app.liveResizeObserver = NULL;
+      }
+    }
+  }
+}
+
 @implementation NbWindowDelegate
+
+- (void)windowWillStartLiveResize:(NSNotification *)notification {
+  (void)notification;
+  nb_live_resize_begin(self.winCtx);
+}
+
+- (void)windowDidEndLiveResize:(NSNotification *)notification {
+  (void)notification;
+  nb_live_resize_end(self.winCtx);
+}
 
 - (BOOL)windowShouldClose:(NSWindow *)sender {
   (void)sender;
@@ -575,6 +729,7 @@ int64_t nb_host_window_create(
 
     NbMetalView *view = [[NbMetalView alloc] initWithFrame:frame];
     view.winCtx = ctx;
+    view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
     view.wantsLayer = YES;
     ctx.metalView = view;
 
@@ -614,6 +769,7 @@ void nb_host_window_destroy(int64_t window_handle) {
   }
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    nb_live_resize_end(ctx);
     if (ctx.app != nil) {
       [ctx.app.windows removeObjectForKey:@(ctx.windowId)];
     }
@@ -686,28 +842,47 @@ int32_t nb_host_window_submit(
     int32_t precheck = nb_metal_precheck_window_packet(
         packet_bytes, packet_len, expected_w, expected_h, expected_scale);
     if (precheck != NB_SUBMIT_ACCEPTED) {
+      ctx.liveResizeLastSubmit = precheck;
       return precheck;
     }
     id<CAMetalDrawable> drawable = [layer nextDrawable];
     if (drawable == nil || drawable.texture == nil) {
+      ctx.liveResizeLastSubmit = NB_SUBMIT_RETRY;
       return NB_SUBMIT_RETRY;
     }
     int32_t dw = (int32_t)drawable.texture.width;
     int32_t dh = (int32_t)drawable.texture.height;
-    return nb_metal_submit_to_texture(
+    BOOL present_with_tx = ctx.inLiveResize && layer.presentsWithTransaction;
+    int32_t res = nb_metal_submit_to_texture(
         ctx.app, drawable.texture, drawable, dw, dh, expected_scale,
-        packet_bytes, packet_len, nil);
+        present_with_tx, packet_bytes, packet_len, nil);
+    ctx.liveResizeLastSubmit = res;
+    return res;
   }
+}
+
+void nb_host_set_live_resize_callback(int64_t app_handle, NbLiveResizeCallback cb) {
+  if (app_handle == 0) {
+    return;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    app.liveResizeCallback = cb;
+  }
+}
+
+void nb_host_clear_live_resize_callback(int64_t app_handle) {
+  nb_host_set_live_resize_callback(app_handle, NULL);
 }
 
 int32_t nb_host_poll_events(
     int64_t app_handle, int32_t wait_ms, uint8_t *out_buf, int32_t out_cap) {
   if (app_handle == 0 || out_buf == NULL || out_cap < 0) {
-    return -1;
+    return NB_POLL_ERROR;
   }
   @autoreleasepool {
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-    if (app.appBootstrapped) {
+    if (app.appBootstrapped && !g_nb_in_live_resize_tick) {
       if (app.eventBuffer.length == 0 && wait_ms != 0) {
         NSDate *until = (wait_ms < 0)
                             ? [NSDate distantFuture]
@@ -741,7 +916,7 @@ int32_t nb_host_poll_events(
     }
 
     NSUInteger avail = app.eventBuffer.length;
-    if (avail == 0 || out_cap == 0) {
+    if (avail == 0) {
       return 0;
     }
     const uint8_t *src = (const uint8_t *)app.eventBuffer.bytes;
@@ -752,11 +927,11 @@ int32_t nb_host_poll_events(
           copied + (NSUInteger)rec_len > avail) {
         // Corrupted internal queue safety guard: drop remainder
         [app.eventBuffer setLength:0];
-        return -1;
+        return NB_POLL_ERROR;
       }
       if (copied + (NSUInteger)rec_len > (NSUInteger)out_cap) {
         if (copied == 0) {
-          return -1;
+          return NB_POLL_BUFFER_TOO_SMALL;
         }
         break;
       }

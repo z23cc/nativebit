@@ -54,8 +54,24 @@
     _useSeq = 1;
     _appBootstrapped = NO;
     _pumpBlocking = NO;
+    _liveResizeCallback = NULL;
+    _liveResizeObserver = NULL;
+    _liveResizeRetryTimer = nil;
+    _liveResizeActiveCount = 0;
   }
   return self;
+}
+
+- (void)dealloc {
+  if (_liveResizeRetryTimer != nil) {
+    [_liveResizeRetryTimer invalidate];
+    _liveResizeRetryTimer = nil;
+  }
+  if (_liveResizeObserver != NULL) {
+    CFRunLoopObserverInvalidate(_liveResizeObserver);
+    CFRelease(_liveResizeObserver);
+    _liveResizeObserver = NULL;
+  }
 }
 
 - (BOOL)ensurePipelinesReady {

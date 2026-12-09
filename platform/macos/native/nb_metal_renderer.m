@@ -479,14 +479,15 @@ static id<MTLTexture> nb_resolve_atlas_texture(
   if (page_index < 0) {
     return nil;
   }
-  if (page_index < NB_ATLAS_MAX_PAGES) {
+  int32_t max_pages = app.atlasMaxPages;
+  if (page_index < max_pages) {
     NSArray<NbAtlasPage *> *pages = is_color ? app.colorPages : app.monoPages;
     if (page_index < (int32_t)pages.count) {
       return pages[(NSUInteger)page_index].texture;
     }
     return nil;
   }
-  int32_t tidx = page_index - NB_ATLAS_MAX_PAGES;
+  int32_t tidx = page_index - max_pages;
   NSArray<NbAtlasPage *> *tpages = is_color ? transientColorPages : transientMonoPages;
   if (tidx >= 0 && tidx < (int32_t)tpages.count) {
     return tpages[(NSUInteger)tidx].texture;
@@ -708,7 +709,7 @@ int32_t nb_metal_submit_to_texture(
             // CoreText rp[gi].y is Y-up relative to baseline; subtract in Y-down screen coords
             // to preserve diacritics and vertical glyph offsets.
             float gy = roundf(baseline_y_px - (float)rp[gi].y * scale) - cg.bearing_y_px;
-            float inv = 1.0f / (float)NB_ATLAS_DIM;
+            float inv = 1.0f / (float)app.atlasDim;
             NbGlyphInstance inst;
             inst.x = gx;
             inst.y = gy;

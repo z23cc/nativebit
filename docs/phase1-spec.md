@@ -17,7 +17,7 @@
    - **(R3)** 保留对象间的交叉引用一律用整数 ID（`StableId`、槽位号），禁止引用类型可变反向指针。
    - 所有用户事件闭包仅存于每状态帧整表替换的回调表内。
 4. **UTF-16 文本下标不变量**：本机实测证实 `String::length()` 在 `native`、`wasm-gc`、`js` 三目标下均恒等于 UTF-16 码元数。一切对外文本区间以 **UTF-16 码元偏移**计量，合法光标位必须落在字形簇边界上。
-5. **确定性事件信封与禁止同步重入**：核心禁止读系统时钟；所有输入、时间（`now_ns`）、窗口指标与按键统一经携带 `window_id` 的二进制事件环进入；宿主回调一律只入队、禁止同步重入。布局输出端过滤 `NaN`/`Inf` 为 `0.0`；Scissor 坐标在编码端与宿主端双重钳位至视口范围，且若 `PushClip` 与栈顶求交为空（`w <= 0 || h <= 0`），**必须压入空裁剪条目并跳过其后绘制直至对应 `PopClip`**（禁止丢弃或报错跳过 `PushClip`，防止漏裁或裁剪栈失衡）。
+5. **确定性事件信封与禁止同步重入**：核心禁止读系统时钟；所有输入、时间（`now_ns`）、窗口指标与按键统一经携带 `window_id` 的二进制事件环进入；宿主回调一律只入队、禁止同步重入（唯一受控例外：macOS 模态拖边 Live Resize 期间，`NSEventTrackingRunLoopMode` 阻塞在 `poll_events` 内部的 `[NSApp sendEvent:]` 栈帧中，宿主允许调用方仅在 `poll_events` 生命周期内按 `AppContext` 句柄主动注册受主线程全局守卫保护的非重入帧回调，在 CoreAnimation 事务提交前合并排空事件并提交单帧，回调期间严禁二次泵取 `NSApp`）。布局输出端过滤 `NaN`/`Inf` 为 `0.0`；Scissor 坐标在编码端与宿主端双重钳位至视口范围，且若 `PushClip` 与栈顶求交为空（`w <= 0 || h <= 0`），**必须压入空裁剪条目并跳过其后绘制直至对应 `PopClip`**（禁止丢弃或报错跳过 `PushClip`，防止漏裁或裁剪栈失衡）。
 6. **App 与 Window 双层隔离**：禁止单窗口全局静态单例（废除 Phase 0 `g_engine`）。全局共享 **`AppContext`**（GPU 设备、命令队列、PSO、共享双图集、字体表、无 `scale` 排版缓存）由单一宿主执行器管理；单窗独立 **`WindowContext`** 按 `(window_id, gen)` 索引。
 7. **状态三分契约（M1.1 文档冻结，零运行时开销）**：业务状态明确区分为 `UiState`（窗口几何/焦点/滚动/展开，纯值可恢复）、`DocState`（文档路径/修订号/光标选区，大缓冲不进内存快照）与 `LiveState`（PTY fd / socket / LSP / 子进程句柄，永不序列化）。开发期恢复仅针对 `UiState` 与用户显式标注的 `PersistSlice`，绝不承诺 `AppState` 全量无损热重启。
 
@@ -146,7 +146,7 @@ M1.2 在不破坏 M1.1 `lower()` 签名的前提下，于 `element`/`engine` 增
 - **上传与资源寿命硬不变量**：
   - 废除 `bridge.m` 的 `setVertexBytes`（规避 Metal 4KB / 64 Quad 上限），改用按命令缓冲完成回收的 `MTLBuffer` 上传槽（3 槽环为默认策略，满槽返回 `Retry`）。
   - 每次绘制与同进程 `--snap` 创建宿主私有 **`Submission`**，对目标纹理、上传槽及所有引用的图集页/槽**从查槽命中或分配起即 pin**，编码放弃立即解 pin，commit 后在 CB 完成回调释放；新增图集像素经有序 staging blit 在 draw 前写入（禁止对活跃图集用无 CB 保护的 `replaceRegion`）；单窗跨屏目标参数失配仅令该窗返回 `NeedFull`，绝不清共享字体页。
-  - 严禁主线程逐帧 `waitUntilCompleted`；被遮挡窗口取 drawable 先于进入共享图集临界区。
+  - 严禁主线程逐帧 `waitUntilCompleted`（仅在 macOS Live Resize 启用 `CAMetalLayer.presentsWithTransaction` 期间，允许在释放宿主锁后调用非 GPU 阻塞的 `waitUntilScheduled` + `[drawable present]` 以与 CoreAnimation 窗口帧事务原子同步）；被遮挡窗口取 drawable 先于进入共享图集临界区。
 
 ### 4.2 命令流 v1 二进制布局（Little-Endian，Version = 1）
 

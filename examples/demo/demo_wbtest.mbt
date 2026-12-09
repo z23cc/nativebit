@@ -17,7 +17,7 @@ test "M1.1 host integration: AppContext lifecycle, Metal device, and element/eng
   )
   scene.reconcile(arena)
   assert_true(arena.node_count() > 25)
-  assert_eq(actions.length(), 6) // 1 theme toggle + 5 clickable cards
+  assert_eq(actions.length(), 7) // 1 theme toggle + 5 clickable cards + 1 scroll-settled list
 
   app.destroy()
   assert_false(app.is_alive())
@@ -570,7 +570,7 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
     )
     assert_true(rt.state().dark)
     assert_eq(rt.state().clicks, 0)
-    // Scroll down card list + chorded Primary click on theme toggle + Primary click on non-zero card
+    // Scroll down card list + chorded Primary click on theme toggle + Disabled card #3 blocked + enabled card #4 clicked
     let _ = rt.frame(
       [
         Scroll(1U, 2000UL, Changed, None, true, 0U, 400.0, 300.0, 0.0, 140.0),
@@ -578,8 +578,12 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
         Pointer(1U, 3100UL, 2U, Down, Secondary, 0U, 710.0, 58.0),
         Pointer(1U, 3200UL, 2U, Up, Secondary, 0U, 710.0, 58.0),
         Pointer(1U, 3500UL, 1U, Up, Primary, 0U, 710.0, 58.0),
-        Pointer(1U, 4000UL, 3U, Down, Primary, 0U, 300.0, 320.0),
-        Pointer(1U, 4500UL, 3U, Up, Primary, 0U, 300.0, 320.0),
+        // (300, 300) hits Disabled Card #3 (index 2) -> MUST be blocked
+        Pointer(1U, 4000UL, 3U, Down, Primary, 0U, 300.0, 300.0),
+        Pointer(1U, 4200UL, 3U, Up, Primary, 0U, 300.0, 300.0),
+        // (300, 370) hits enabled Card #4 (index 3) -> selects index 3
+        Pointer(1U, 4400UL, 4U, Down, Primary, 0U, 300.0, 370.0),
+        Pointer(1U, 4600UL, 4U, Up, Primary, 0U, 300.0, 370.0),
       ],
       5000UL,
       shaper,
@@ -587,7 +591,7 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
     )
     assert_false(rt.state().dark)
     assert_eq(rt.state().clicks, 2)
-    assert_true(rt.state().selected > 0)
+    assert_eq(rt.state().selected, 3)
     let root_children = rt.scene().children_ids(rt.scene().root_id())
     assert_eq(root_children.length(), 2)
     assert_eq(rt.scene().scroll_offset(root_children[1]), Some((0.0, 140.0)))
@@ -630,4 +634,205 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
 
   target.destroy()
   app.destroy()
+}
+
+///|
+fn render_text_card_scene(
+  shaper : @macos_host.MacosTextShaper,
+  w_pt : Float,
+  h_pt : Float,
+  scale : Float,
+  title : String,
+  body : String,
+  focus_outline : Bool,
+) -> FixedArray[Byte] raise {
+  let scene = @engine.Scene::new()
+  let arena = @engine.FrameArena::new()
+  let card : @element.Element[Unit] = @element.div()
+    .key_str("m12-gate-card")
+    .w_pt(w_pt - 24.0)
+    .h_pt(h_pt - 24.0)
+    .padding(14.0)
+    .gap(8.0)
+    .radius(10.0)
+    .bg(@nb.Color::rgb(24, 34, 52))
+    .border(1.0, @nb.Color::rgb(71, 85, 105))
+    .focusable()
+    .focus_outline(2.0, @nb.Color::rgb(56, 189, 248), offset_pt=2.0)
+    .child(
+      @element.text(title, size_pt=18.0, color=@nb.Color::rgb(241, 245, 249)),
+    )
+    .child(
+      @element.text(body, size_pt=14.0, color=@nb.Color::rgb(148, 163, 184)),
+    )
+  let root = @element.div()
+    .key_str("m12-gate-root")
+    .w(Pct(100.0))
+    .h(Pct(100.0))
+    .padding(12.0)
+    .bg(@nb.Color::rgb(15, 23, 42))
+    .child(card)
+  let _ = @element.lower(root, arena)
+  scene.reconcile(arena)
+  scene.layout(w_pt, h_pt, shaper)
+  if focus_outline {
+    // Tab focuses the card with focus_visible=true -> emits non-layout outline Quad
+    assert_true(scene.apply_key(48U, 0U, Down, false, "\t"))
+  }
+  scene.encode(w_pt, h_pt, scale, @nb.Color::rgb(15, 23, 42))
+}
+
+///|
+fn assert_targets_pixel_identical(
+  a : @macos_host.OffscreenTarget,
+  b : @macos_host.OffscreenTarget,
+  w : Int32,
+  h : Int32,
+  step : Int32,
+) -> Unit raise {
+  let mut mismatches = 0
+  let mut y = 0
+  while y < h {
+    let mut x = 0
+    while x < w {
+      if a.read_pixel(x, y) != b.read_pixel(x, y) {
+        mismatches = mismatches + 1
+      }
+      x = x + step
+    }
+    y = y + step
+  }
+  assert_eq(mismatches, 0)
+}
+
+///|
+test "M1.2 Exit Gate 2: v1 freeze dual-scale 1x/2x + small-atlas forced eviction + interleaved --snap + mid-flight target destroy + single-window NeedFull" {
+  // Build clean isolated single-window baselines (1x, 2x with focus outline, and --snap)
+  let text_1x_t = "Window A 1x 中文测试 🚀"
+  let text_1x_b = "ABCDEFGHIJKLMN 0123456789 零依赖原生图形引擎验证"
+  let text_2x_t = "Window B 2x Retina 焦点环 ⚡️"
+  let text_2x_b = "OPQRSTUVWXYZ abcdefghijklmn 跨屏驱逐零污染门禁"
+  let text_snap_t = "Interleaved Snap 离屏快照 🎨"
+  let text_snap_b = "一二三四五六七八九十 壹贰叁肆伍陆柒捌玖拾"
+
+  let base_app_1x = @macos_host.AppContext::new()
+  let base_sh_1x = @macos_host.MacosTextShaper::new(base_app_1x)
+  let base_t_1x = @macos_host.OffscreenTarget::new(base_app_1x, 280, 140)
+  let pkt_b1 = render_text_card_scene(
+    base_sh_1x, 280.0, 140.0, 1.0, text_1x_t, text_1x_b, false,
+  )
+  assert_eq(base_t_1x.submit_packet(pkt_b1), Accepted)
+
+  let base_app_2x = @macos_host.AppContext::new()
+  let base_sh_2x = @macos_host.MacosTextShaper::new(base_app_2x)
+  let base_t_2x = @macos_host.OffscreenTarget::new(base_app_2x, 560, 280)
+  let pkt_b2 = render_text_card_scene(
+    base_sh_2x, 280.0, 140.0, 2.0, text_2x_t, text_2x_b, true,
+  )
+  assert_eq(base_t_2x.submit_packet(pkt_b2), Accepted)
+  // Verify focus outline cyan pixel (#38BDF8) rendered outside the card border on 2x baseline
+  // Card sits at (12..268, 12..128) pt; outline expands to (8..272, 8..132) pt = (16..544, 16..264) px
+  let outline_px = base_t_2x.read_pixel(280, 18)
+  assert_true(outline_px.b() > 200 && outline_px.g() > 150)
+
+  let base_app_snap = @macos_host.AppContext::new()
+  let base_sh_snap = @macos_host.MacosTextShaper::new(base_app_snap)
+  let base_t_snap = @macos_host.OffscreenTarget::new(base_app_snap, 480, 220)
+  let pkt_bs = render_text_card_scene(
+    base_sh_snap, 240.0, 110.0, 2.0, text_snap_t, text_snap_b, false,
+  )
+  assert_eq(base_t_snap.submit_packet(pkt_bs), Accepted)
+
+  // Now run ALL targets on ONE shared AppContext with tiny atlas (128x128, max 2 pages)
+  // to deterministically force real LRU page evictions under 1x/2x + interleaved snap + destroy!
+  let shared = @macos_host.AppContext::new()
+  assert_true(shared.configure_atlas(128, 2))
+  let sh = @macos_host.MacosTextShaper::new(shared)
+  let epoch_before = shared.font_epoch()
+
+  let t_1x = @macos_host.OffscreenTarget::new(shared, 280, 140)
+  let t_2x = @macos_host.OffscreenTarget::new(shared, 560, 280)
+  let t_snap = @macos_host.OffscreenTarget::new(shared, 480, 220)
+
+  // Helper that retries transient Retry (when both tiny pages are pinned by in-flight CBs)
+  let submit_with_retry = fn(
+    tgt : @macos_host.OffscreenTarget,
+    pkt : FixedArray[Byte],
+  ) -> Unit {
+    let mut tries = 0
+    while tries < 200 {
+      match tgt.submit_packet(pkt) {
+        Accepted => return
+        Retry => {
+          // Reading a pixel from t_1x drains completed GPU work without blocking permanently
+          let _ = t_1x.read_pixel(0, 0)
+          tries = tries + 1
+        }
+        other => abort("unexpected submit result: \{@debug.to_string(other)}")
+      }
+    }
+    abort("submit_with_retry exceeded budget")
+  }
+
+  // Fill tiny atlas with multiple distinct CJK / Latin / Emoji frames across 1x & 2x + mid-flight destroy
+  let churn_texts = [
+    "甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥", "天地玄黄宇宙洪荒日月盈昃辰宿列张寒来暑往秋收冬藏",
+    "闰余成岁律吕调阳云腾致雨露结为霜金生丽水玉出昆冈", "剑号巨阙珠称夜光果珍李柰菜重芥姜海咸河淡鳞潜羽翔",
+  ]
+  for i = 0; i < churn_texts.length(); i = i + 1 {
+    let temp = @macos_host.OffscreenTarget::new(shared, 480, 200)
+    let p = render_text_card_scene(
+      sh,
+      240.0,
+      100.0,
+      2.0,
+      churn_texts[i],
+      "Stress #\{i} 🚀⚡️🎨✨",
+      false,
+    )
+    submit_with_retry(temp, p)
+    // Destroy target immediately while CB may still be in flight (simulating mid-flight window close)
+    temp.destroy()
+    // Wait once via t_1x readback between rounds so unpinned pages get LRU-evicted deterministically
+    let _ = t_1x.read_pixel(0, 0)
+  }
+
+  // Trigger single-window NeedFull on t_2x (mismatched 280x140 packet sent to 560x280 target):
+  // MUST return NeedFull WITHOUT bumping shared font_epoch or clearing shared glyph pages!
+  let pkt_1x = render_text_card_scene(
+    sh, 280.0, 140.0, 1.0, text_1x_t, text_1x_b, false,
+  )
+  assert_eq(t_2x.submit_packet(pkt_1x), NeedFull)
+  assert_eq(shared.font_epoch(), epoch_before)
+
+  // Now render final 1x, 2x (with focus outline), and interleaved --snap frames on shared AppContext
+  let pkt_2x = render_text_card_scene(
+    sh, 280.0, 140.0, 2.0, text_2x_t, text_2x_b, true,
+  )
+  let pkt_snap = render_text_card_scene(
+    sh, 240.0, 110.0, 2.0, text_snap_t, text_snap_b, false,
+  )
+  submit_with_retry(t_1x, pkt_1x)
+  submit_with_retry(t_2x, pkt_2x)
+  submit_with_retry(t_snap, pkt_snap)
+
+  // Confirm forced small-atlas evictions actually happened and font_epoch stayed untouched!
+  assert_true(shared.atlas_evictions() > 0U)
+  assert_eq(shared.font_epoch(), epoch_before)
+
+  // Pixel-exact comparison against clean isolated single-window baselines (0 mismatches!)
+  assert_targets_pixel_identical(t_1x, base_t_1x, 280, 140, 2)
+  assert_targets_pixel_identical(t_2x, base_t_2x, 560, 280, 4)
+  assert_targets_pixel_identical(t_snap, base_t_snap, 480, 220, 4)
+
+  t_1x.destroy()
+  t_2x.destroy()
+  t_snap.destroy()
+  shared.destroy()
+  base_t_1x.destroy()
+  base_app_1x.destroy()
+  base_t_2x.destroy()
+  base_app_2x.destroy()
+  base_t_snap.destroy()
+  base_app_snap.destroy()
 }

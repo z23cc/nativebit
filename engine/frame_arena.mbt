@@ -16,6 +16,9 @@ pub struct FrameArena {
   priv text_styles : Array[TextStyle]
   priv action_scope : Array[Int32]
   priv action_slot : Array[Int32]
+  priv control_flags : Array[UInt32]
+  priv delta_idx : Array[Int32]
+  priv deltas_pool : Array[Array[StateDelta]]
   priv mut root : Int32
 }
 
@@ -36,6 +39,9 @@ pub fn FrameArena::new() -> FrameArena {
     text_styles: [],
     action_scope: [],
     action_slot: [],
+    control_flags: [],
+    delta_idx: [],
+    deltas_pool: [],
     root: -1,
   }
 }
@@ -56,6 +62,9 @@ pub fn FrameArena::clear(self : FrameArena) -> Unit {
   self.text_styles.clear()
   self.action_scope.clear()
   self.action_slot.clear()
+  self.control_flags.clear()
+  self.delta_idx.clear()
+  self.deltas_pool.clear()
   self.root = -1
 }
 
@@ -83,6 +92,8 @@ pub fn FrameArena::push_box(
   paint : PaintStyle?,
   action_scope : Int32,
   action_slot : Int32,
+  control_flags~ : UInt32 = 0U,
+  state_deltas~ : Array[StateDelta] = [],
 ) -> Int32 {
   let idx = self.kinds.length()
   self.keys.push(key)
@@ -103,6 +114,14 @@ pub fn FrameArena::push_box(
   self.text_idx.push(-1)
   self.action_scope.push(action_scope)
   self.action_slot.push(action_slot)
+  self.control_flags.push(control_flags)
+  if state_deltas.length() > 0 {
+    let didx = self.deltas_pool.length()
+    self.deltas_pool.push(state_deltas)
+    self.delta_idx.push(didx)
+  } else {
+    self.delta_idx.push(-1)
+  }
   if parent >= 0 {
     self.link_child(parent, idx)
   }
@@ -120,6 +139,8 @@ pub fn FrameArena::push_text(
   style : TextStyle,
   action_scope : Int32,
   action_slot : Int32,
+  control_flags~ : UInt32 = 0U,
+  state_deltas~ : Array[StateDelta] = [],
 ) -> Int32 {
   let idx = self.kinds.length()
   self.keys.push(key)
@@ -143,6 +164,14 @@ pub fn FrameArena::push_text(
   self.text_idx.push(tidx)
   self.action_scope.push(action_scope)
   self.action_slot.push(action_slot)
+  self.control_flags.push(control_flags)
+  if state_deltas.length() > 0 {
+    let didx = self.deltas_pool.length()
+    self.deltas_pool.push(state_deltas)
+    self.delta_idx.push(didx)
+  } else {
+    self.delta_idx.push(-1)
+  }
   if parent >= 0 {
     self.link_child(parent, idx)
   }
@@ -217,6 +246,8 @@ pub(all) struct AcceptedHitEntry {
   action_scope : Int32
   action_slot : Int32
   scrollable : Bool
+  control_flags : UInt32
+  has_style_deltas : Bool
 }
 
 ///|
@@ -240,6 +271,15 @@ pub struct Scene {
   priv scroll_y : Array[Float]
   priv action_scope : Array[Int32]
   priv action_slot : Array[Int32]
+  // M1.2 interaction state columns & refcounted structural StyleTable
+  priv control_flags : Array[UInt32]
+  priv style_ids : Array[Int32]
+  priv state_masks : Array[UInt32]
+  priv resolved_paints : Array[PaintProps]
+  priv scroll_pending_settle : Array[Bool]
+  priv scroll_pending_scope : Array[Int32]
+  priv scroll_pending_slot : Array[Int32]
+  priv style_table : StyleTable
   // 2-slot quantized (1/64 pt) measurement cache per slot
   priv measure_cache : Array[MeasureCache2]
   priv mut measure_hits : Int32
@@ -254,11 +294,18 @@ pub struct Scene {
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
   priv accepted_hits : Array[AcceptedHitEntry]
   priv mut accepted_frame_id : UInt32
-  // Viewport, font epoch, pointer capture & scroll inertia state
+  // Viewport, font epoch, pointer capture, hover/focus & scroll inertia state
   priv mut root : StableId
   priv mut frame_id : UInt32
   priv mut font_epoch : UInt32
   priv mut dirty : UInt32
+  priv mut hovered_node : StableId
+  priv mut focused_node : StableId
+  priv mut focus_visible : Bool
+  priv mut last_pointer_x : Float
+  priv mut last_pointer_y : Float
+  priv mut has_pointer_pos : Bool
+  priv mut pointer_in_captured : Bool
   priv mut captured_pointer : StableId
   priv mut captured_seq_id : UInt32
   priv mut captured_rect : @nb.Rect
@@ -270,6 +317,10 @@ pub struct Scene {
   priv mut inertia_vy : Float
   priv mut inertia_last_ns : UInt64
   priv mut os_momentum_active : Bool
+  priv mut last_scrolled_slot : Int32
+  priv mut precise_settle_slot : Int32
+  priv mut precise_settle_deadline_ns : UInt64
+  priv settled_scrolls : Array[(StableId, Int32, Int32, Float, Float)]
 }
 
 ///|
@@ -292,6 +343,14 @@ pub fn Scene::new() -> Scene {
     scroll_y: [],
     action_scope: [],
     action_slot: [],
+    control_flags: [],
+    style_ids: [],
+    state_masks: [],
+    resolved_paints: [],
+    scroll_pending_settle: [],
+    scroll_pending_scope: [],
+    scroll_pending_slot: [],
+    style_table: StyleTable::new(),
     measure_cache: [],
     measure_hits: 0,
     measure_misses: 0,
@@ -307,6 +366,13 @@ pub fn Scene::new() -> Scene {
     frame_id: 0U,
     font_epoch: 1U,
     dirty: dirty_view | dirty_layout | dirty_paint,
+    hovered_node: StableId::invalid(),
+    focused_node: StableId::invalid(),
+    focus_visible: false,
+    last_pointer_x: 0.0,
+    last_pointer_y: 0.0,
+    has_pointer_pos: false,
+    pointer_in_captured: false,
     captured_pointer: StableId::invalid(),
     captured_seq_id: 0U,
     captured_rect: @nb.Rect::zero(),
@@ -318,6 +384,10 @@ pub fn Scene::new() -> Scene {
     inertia_vy: 0.0,
     inertia_last_ns: 0UL,
     os_momentum_active: false,
+    last_scrolled_slot: -1,
+    precise_settle_slot: -1,
+    precise_settle_deadline_ns: 0UL,
+    settled_scrolls: [],
   }
 }
 
@@ -471,6 +541,13 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.rects[idx] = LayoutRect::zero()
       self.scroll_x[idx] = 0.0
       self.scroll_y[idx] = 0.0
+      self.control_flags[idx] = 0U
+      self.style_ids[idx] = -1
+      self.state_masks[idx] = 0U
+      self.resolved_paints[idx] = PaintProps::default()
+      self.scroll_pending_settle[idx] = false
+      self.scroll_pending_scope[idx] = -1
+      self.scroll_pending_slot[idx] = -1
       self.measure_cache[idx] = MeasureCache2::empty()
       self.shaped[idx] = None
       self.shaped_text[idx] = ""
@@ -497,6 +574,13 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.scroll_y.push(0.0)
       self.action_scope.push(-1)
       self.action_slot.push(-1)
+      self.control_flags.push(0U)
+      self.style_ids.push(-1)
+      self.state_masks.push(0U)
+      self.resolved_paints.push(PaintProps::default())
+      self.scroll_pending_settle.push(false)
+      self.scroll_pending_scope.push(-1)
+      self.scroll_pending_slot.push(-1)
       self.measure_cache.push(MeasureCache2::empty())
       self.shaped.push(None)
       self.shaped_text.push("")
@@ -528,6 +612,28 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
       self.shaped_wrapped[slot] = false
     }
     None => ()
+  }
+  self.style_table.release(self.style_ids[slot])
+  self.style_ids[slot] = -1
+  self.control_flags[slot] = 0U
+  self.state_masks[slot] = 0U
+  self.resolved_paints[slot] = PaintProps::default()
+  self.scroll_pending_settle[slot] = false
+  self.scroll_pending_scope[slot] = -1
+  self.scroll_pending_slot[slot] = -1
+  if self.hovered_node.idx == slot {
+    self.hovered_node = StableId::invalid()
+  }
+  if self.focused_node.idx == slot {
+    self.focused_node = StableId::invalid()
+    self.focus_visible = false
+  }
+  if self.last_scrolled_slot == slot {
+    self.last_scrolled_slot = -1
+  }
+  if self.precise_settle_slot == slot {
+    self.precise_settle_slot = -1
+    self.precise_settle_deadline_ns = 0UL
   }
   self.alive[slot] = false
   self.parents[slot] = -1
@@ -593,6 +699,35 @@ fn Scene::write_node_fields(
   }
   self.action_scope[slot] = arena.action_scope[arena_idx]
   self.action_slot[slot] = arena.action_slot[arena_idx]
+  let new_flags = arena.control_flags[arena_idx]
+  self.control_flags[slot] = new_flags
+  // Intern new style deltas BEFORE releasing old style_id so unchanged styles avoid bucket churn.
+  let didx = arena.delta_idx[arena_idx]
+  let new_style_id = if didx >= 0 {
+    self.style_table.intern(arena.deltas_pool[didx])
+  } else {
+    -1
+  }
+  let old_style_id = self.style_ids[slot]
+  self.style_ids[slot] = new_style_id
+  self.style_table.release(old_style_id)
+  let cur_id : StableId = { idx: slot, gen: self.slot_gen[slot], }
+  if (new_flags & ctrl_disabled) != 0U {
+    if self.hovered_node == cur_id {
+      self.hovered_node = StableId::invalid()
+    }
+    if self.focused_node == cur_id {
+      self.focused_node = StableId::invalid()
+      self.focus_visible = false
+    }
+    if self.captured_pointer == cur_id {
+      self.pointer_in_captured = false
+    }
+  } else if (new_flags & ctrl_focusable) == 0U && self.focused_node == cur_id {
+    self.focused_node = StableId::invalid()
+    self.focus_visible = false
+  }
+  let _ = self.sync_slot_state_and_resolve(slot)
   layout_changed
 }
 

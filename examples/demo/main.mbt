@@ -2,6 +2,7 @@
 enum DemoMsg {
   SelectCard(Int32)
   ToggleTheme
+  ScrollSettled(Float)
   Quit
 }
 
@@ -10,13 +11,21 @@ struct DemoState {
   selected : Int32
   clicks : Int32
   dark : Bool
+  settled_y : Float
   should_close : Bool
   item_count : Int32
 }
 
 ///|
 fn DemoState::initial(item_count~ : Int32 = 40) -> DemoState {
-  { selected: 0, clicks: 0, dark: true, should_close: false, item_count, }
+  {
+    selected: 0,
+    clicks: 0,
+    dark: true,
+    settled_y: 0.0,
+    should_close: false,
+    item_count,
+  }
 }
 
 ///|
@@ -24,6 +33,7 @@ fn demo_update(state : DemoState, msg : DemoMsg) -> DemoState {
   match msg {
     SelectCard(idx) => { ..state, selected: idx, clicks: state.clicks + 1, }
     ToggleTheme => { ..state, dark: !state.dark, clicks: state.clicks + 1, }
+    ScrollSettled(sy) => { ..state, settled_y: sy, }
     Quit => { ..state, should_close: true, }
   }
 }
@@ -108,6 +118,32 @@ fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
   } else {
     @nb.Color::rgb(15, 23, 42)
   }
+  let btn_hover = if state.dark {
+    @nb.Color::rgb(96, 165, 250)
+  } else {
+    @nb.Color::rgb(30, 41, 59)
+  }
+  let btn_active = if state.dark {
+    @nb.Color::rgb(37, 99, 235)
+  } else {
+    @nb.Color::rgb(51, 65, 85)
+  }
+  let card_hover = if state.dark {
+    @nb.Color::rgba(51, 65, 85, 235)
+  } else {
+    @nb.Color::rgba(226, 232, 240, 250)
+  }
+  let card_active = if state.dark {
+    @nb.Color::rgba(71, 85, 105, 245)
+  } else {
+    @nb.Color::rgba(203, 213, 225, 255)
+  }
+  let card_disabled = if state.dark {
+    @nb.Color::rgba(30, 41, 59, 130)
+  } else {
+    @nb.Color::rgba(226, 232, 240, 160)
+  }
+  let focus_ring = @nb.Color::rgb(56, 189, 248)
 
   let header = @element.div()
     .key_str("demo-header")
@@ -129,14 +165,14 @@ fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
       .gap(4.0)
       .child(
         @element.text(
-          "NativeBit M1.1 原生自绘 🚀 Metal + CoreText",
+          "NativeBit M1.2 原生自绘 🚀 Metal + CoreText",
           size_pt=20.0,
           color=title_c,
         ),
       )
       .child(
         @element.text(
-          "Selected #\{state.selected + 1} · Clicks: \{state.clicks} · 120Hz Scrollable Cards (\{state.item_count} items)",
+          "Selected #\{state.selected + 1} · Clicks: \{state.clicks} · Scroll: \{state.settled_y.to_int()}pt · Tab 切换焦点环",
           size_pt=12.5,
           color=sub_c,
         ),
@@ -153,6 +189,10 @@ fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
       .justify_content(Center)
       .bg(btn_bg)
       .shadow(shadow_c, 6.0, offset_y_pt=3.0)
+      .focusable()
+      .active_bg(btn_active)
+      .hover_bg(btn_hover)
+      .focus_outline(2.0, focus_ring, offset_pt=2.0)
       .on_click(ToggleTheme)
       .child(
         @element.text(
@@ -170,6 +210,7 @@ fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
   let cards : Array[@element.Element[DemoMsg]] = []
   for i = 0; i < state.item_count; i = i + 1 {
     let is_sel = i == state.selected
+    let is_disabled = i == 2
     let emoji = demo_card_emoji(i)
     let card_title_c = if is_sel && state.dark {
       @nb.Color::rgb(255, 255, 255)
@@ -194,6 +235,15 @@ fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
       .bg(if is_sel { bg_selected } else { bg_card })
       .border(1.0, if is_sel { border_sel } else { border_c })
       .shadow(shadow_c, 8.0, offset_y_pt=4.0)
+      .focusable()
+      .disabled(enabled=is_disabled)
+      .state(
+        @engine.StateMask::disabled(),
+        @element.patch().bg(card_disabled).opacity(0.55),
+      )
+      .active_bg(if is_sel { bg_selected } else { card_active })
+      .hover_bg(if is_sel { bg_selected } else { card_hover })
+      .focus_outline(2.0, focus_ring, offset_pt=2.0)
       .on_click(SelectCard(i))
       .child(
         @element.div()
@@ -218,7 +268,9 @@ fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
         .gap(3.0)
         .child(
           @element.text(
-            if is_sel {
+            if is_disabled {
+              "Card #\{i + 1} · Disabled 禁用门控（无 Hover/Active/Tab/Click）"
+            } else if is_sel {
               "Card #\{i + 1} · 已选中 ✓ — NativeBit 零依赖原生渲染"
             } else {
               "Card #\{i + 1} — NativeBit 64B Quad + CoreText 中英混排"
@@ -229,7 +281,7 @@ fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
         )
         .child(
           @element.text(
-            "Linear Premul sRGB · Dual Atlas (R8 + BGRA8) · 点击切换选中态，滚轮流畅滚动",
+            "PaintPatch 瞬时 Hover/Active · Tab 非布局焦点环 · 滚轮停止触发 on_scroll_settled",
             size_pt=12.0,
             color=card_sub_c,
           ),
@@ -245,6 +297,7 @@ fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
     .padding(4.0)
     .gap(10.0)
     .overflow(Clip)
+    .on_scroll_settled(fn(_sx, sy) { ScrollSettled(sy) })
     .children(cards)
 
   @element.div()

@@ -27,7 +27,9 @@ pub suberror HostError {
 pub struct AppContext {
   // private fields
 }
+pub fn AppContext::atlas_evictions(Self) -> UInt32
 pub fn AppContext::bump_font_epoch(Self) -> UInt32
+pub fn AppContext::configure_atlas(Self, Int32, Int32) -> Bool
 pub fn AppContext::destroy(Self) -> Unit
 pub fn AppContext::font_epoch(Self) -> UInt32
 pub fn AppContext::gpu_is_uma(Self) -> Bool

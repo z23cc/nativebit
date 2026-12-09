@@ -126,6 +126,9 @@ typedef struct {
 @property(nonatomic, assign) uint32_t nextPointerSeqId;
 @property(nonatomic, assign) uint32_t fontEpoch;
 @property(nonatomic, assign) uint64_t useSeq;
+@property(nonatomic, assign) int32_t atlasDim;
+@property(nonatomic, assign) int32_t atlasMaxPages;
+@property(nonatomic, assign) uint32_t atlasEvictions;
 @property(nonatomic, assign) BOOL appBootstrapped;
 @property(nonatomic, assign) BOOL pumpBlocking;
 @property(nonatomic, assign) NbLiveResizeCallback liveResizeCallback;

@@ -52,6 +52,9 @@
     _nextPointerSeqId = 1;
     _fontEpoch = 1;
     _useSeq = 1;
+    _atlasDim = NB_ATLAS_DIM;
+    _atlasMaxPages = NB_ATLAS_MAX_PAGES;
+    _atlasEvictions = 0;
     _appBootstrapped = NO;
     _pumpBlocking = NO;
     _liveResizeCallback = NULL;
@@ -161,5 +164,38 @@ uint32_t nb_host_app_bump_font_epoch(int64_t app_handle) {
     uint32_t ep = ctx.fontEpoch;
     os_unfair_lock_unlock(&ctx->_lock);
     return ep;
+  }
+}
+
+int32_t nb_host_app_configure_atlas(
+    int64_t app_handle, int32_t atlas_dim, int32_t max_pages) {
+  if (app_handle == 0 || atlas_dim < 64 || atlas_dim > 4096 ||
+      max_pages < 1 || max_pages > 64) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    os_unfair_lock_lock(&ctx->_lock);
+    int32_t ok = 0;
+    if (ctx.monoPages.count == 0 && ctx.colorPages.count == 0) {
+      ctx.atlasDim = atlas_dim;
+      ctx.atlasMaxPages = max_pages;
+      ok = 1;
+    }
+    os_unfair_lock_unlock(&ctx->_lock);
+    return ok;
+  }
+}
+
+uint32_t nb_host_app_atlas_evictions(int64_t app_handle) {
+  if (app_handle == 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    os_unfair_lock_lock(&ctx->_lock);
+    uint32_t ev = ctx.atlasEvictions;
+    os_unfair_lock_unlock(&ctx->_lock);
+    return ev;
   }
 }

@@ -125,40 +125,97 @@ fn Scene::encode_node(
   let pw = if px1 > px0 { px1 - px0 } else { 0L }
   let ph = if py1 > py0 { py1 - py0 } else { 0L }
 
-  let mut node_opacity : Float = 1.0
-  match self.paints[slot] {
-    Some(p) => {
-      node_opacity = p.opacity
-      let quad : NbQuad = {
-        x: Float::from_double(px0.to_double()),
-        y: Float::from_double(py0.to_double()),
-        w: Float::from_double(pw.to_double()),
-        h: Float::from_double(ph.to_double()),
-        r_tl: p.radius.tl * scale,
-        r_tr: p.radius.tr * scale,
-        r_br: p.radius.br * scale,
-        r_bl: p.radius.bl * scale,
-        fill: p.bg,
-        border: p.border_color,
-        border_width: bw_pt * scale,
-        shadow_blur: p.shadow_blur_pt * scale,
-        shadow: p.shadow_color,
-        shadow_offset_y: p.shadow_offset_y_pt * scale,
-        shadow_offset_x: p.shadow_offset_x_pt * scale,
-      }
-      // Apply node_opacity BEFORE computing 64-bit Double min/max paint extents so shadows
-      // quantized to alpha=0 do not distort extents and Float x0+w cancellation cannot drop quads.
-      let scaled = sanitize_quad(quad, node_opacity)
-      if scaled.w > 0.0 && scaled.h > 0.0 && !quad_is_fully_transparent(scaled) {
-        let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(scaled)
-        if rect_intersects_clip_i64(
-            qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
-          ) {
-          enc.push_quad(quad, node_opacity)
-        }
+  let rp = self.resolved_paints[slot]
+  let node_opacity : Float = rp.opacity
+  if rp.has_quad {
+    let quad : NbQuad = {
+      x: Float::from_double(px0.to_double()),
+      y: Float::from_double(py0.to_double()),
+      w: Float::from_double(pw.to_double()),
+      h: Float::from_double(ph.to_double()),
+      r_tl: rp.radius.tl * scale,
+      r_tr: rp.radius.tr * scale,
+      r_br: rp.radius.br * scale,
+      r_bl: rp.radius.bl * scale,
+      fill: rp.bg,
+      border: rp.border_color,
+      border_width: bw_pt * scale,
+      shadow_blur: rp.shadow_blur_pt * scale,
+      shadow: rp.shadow_color,
+      shadow_offset_y: rp.shadow_offset_y_pt * scale,
+      shadow_offset_x: rp.shadow_offset_x_pt * scale,
+    }
+    // Apply node_opacity BEFORE computing 64-bit Double min/max paint extents so shadows
+    // quantized to alpha=0 do not distort extents and Float x0+w cancellation cannot drop quads.
+    let scaled = sanitize_quad(quad, node_opacity)
+    if scaled.w > 0.0 && scaled.h > 0.0 && !quad_is_fully_transparent(scaled) {
+      let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(scaled)
+      if rect_intersects_clip_i64(
+          qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
+        ) {
+        enc.push_quad(quad, node_opacity)
       }
     }
-    None => ()
+  }
+  // M1.2 non-layout focus outline Quad: expands outward by outline_offset + outline_width,
+  // draws as a pure stroked Quad (fill.a == 0 && shadow.a == 0), subject to parent clip stack.
+  let ow_pt = max_f(0.0, @nb.sanitize_float(rp.outline_width_pt))
+  if ow_pt > 0.0 && rp.outline_color.a() > 0 && r.w > 0.0 && r.h > 0.0 {
+    let ooff_pt = @nb.sanitize_float(rp.outline_offset_pt)
+    let expand_pt = ooff_pt + ow_pt
+    let ox0 = snap_edge_px_i64(abs_x - expand_pt, scale)
+    let oy0 = snap_edge_px_i64(abs_y - expand_pt, scale)
+    let ox1 = snap_edge_px_i64(abs_x + r.w + expand_pt, scale)
+    let oy1 = snap_edge_px_i64(abs_y + r.h + expand_pt, scale)
+    let ow_px = if ox1 > ox0 { ox1 - ox0 } else { 0L }
+    let oh_px = if oy1 > oy0 { oy1 - oy0 } else { 0L }
+    let expand_px = max_f(0.0, expand_pt * scale)
+    let or_tl = if rp.radius.tl > 0.0 {
+      rp.radius.tl * scale + expand_px
+    } else {
+      0.0
+    }
+    let or_tr = if rp.radius.tr > 0.0 {
+      rp.radius.tr * scale + expand_px
+    } else {
+      0.0
+    }
+    let or_br = if rp.radius.br > 0.0 {
+      rp.radius.br * scale + expand_px
+    } else {
+      0.0
+    }
+    let or_bl = if rp.radius.bl > 0.0 {
+      rp.radius.bl * scale + expand_px
+    } else {
+      0.0
+    }
+    let oquad : NbQuad = {
+      x: Float::from_double(ox0.to_double()),
+      y: Float::from_double(oy0.to_double()),
+      w: Float::from_double(ow_px.to_double()),
+      h: Float::from_double(oh_px.to_double()),
+      r_tl: or_tl,
+      r_tr: or_tr,
+      r_br: or_br,
+      r_bl: or_bl,
+      fill: @nb.Color::transparent(),
+      border: rp.outline_color,
+      border_width: ow_pt * scale,
+      shadow_blur: 0.0,
+      shadow: @nb.Color::transparent(),
+      shadow_offset_y: 0.0,
+      shadow_offset_x: 0.0,
+    }
+    let oscaled = sanitize_quad(oquad, node_opacity)
+    if oscaled.w > 0.0 && oscaled.h > 0.0 && !quad_is_fully_transparent(oscaled) {
+      let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(oscaled)
+      if rect_intersects_clip_i64(
+          qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
+        ) {
+        enc.push_quad(oquad, node_opacity)
+      }
+    }
   }
 
   let (sx, sy) = self.effective_scroll(slot)
@@ -207,7 +264,11 @@ fn Scene::encode_node(
           let ty_px = Float::from_double(
             snap_edge_px_i64(abs_y + pad_t - sy, scale).to_double(),
           )
-          let color = self.text_styles[slot].color
+          let color = if rp.has_text_color {
+            rp.text_color
+          } else {
+            self.text_styles[slot].color
+          }
           let scale_d = scale.to_double()
           // Spec §4.2: M1.1 emits one DrawShape per visible visual line (line_start=i, line_count=1).
           // Cull using exact shaper-supplied glyph-path ink bounds (including tall combining marks,

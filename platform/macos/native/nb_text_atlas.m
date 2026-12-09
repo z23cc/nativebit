@@ -51,7 +51,9 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
     NSMutableArray<NbAtlasPage *> *transientPages,
     int32_t *out_x,
     int32_t *out_y) {
-  if (w > NB_ATLAS_DIM || h > NB_ATLAS_DIM) {
+  int32_t atlas_dim = app.atlasDim;
+  int32_t max_pages = app.atlasMaxPages;
+  if (w > atlas_dim || h > atlas_dim) {
     return nil;
   }
   NSMutableArray<NbAtlasPage *> *pages = is_color ? app.colorPages : app.monoPages;
@@ -61,12 +63,12 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
     int32_t cx = page.cursorX;
     int32_t cy = page.cursorY;
     int32_t sh = page.shelfH;
-    if (cx + w > NB_ATLAS_DIM) {
+    if (cx + w > atlas_dim) {
       cx = 0;
       cy = cy + sh;
       sh = 0;
     }
-    if (cy + h <= NB_ATLAS_DIM) {
+    if (cy + h <= atlas_dim) {
       *out_x = cx;
       *out_y = cy;
       page.cursorX = cx + w;
@@ -82,11 +84,11 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
   }
 
   // 2. Create a new persistent page if under cap
-  if ((int32_t)pages.count < NB_ATLAS_MAX_PAGES) {
+  if ((int32_t)pages.count < max_pages) {
     MTLTextureDescriptor *desc = [MTLTextureDescriptor
         texture2DDescriptorWithPixelFormat:(is_color ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatR8Unorm)
-                                     width:NB_ATLAS_DIM
-                                    height:NB_ATLAS_DIM
+                                     width:(NSUInteger)atlas_dim
+                                    height:(NSUInteger)atlas_dim
                                  mipmapped:NO];
     desc.storageMode = MTLStorageModePrivate;
     desc.usage = MTLTextureUsageShaderRead;
@@ -121,6 +123,7 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
   }
   if (victim != nil) {
     nb_purge_glyphs_for_page_locked(app, victim.pageIndex, is_color);
+    app.atlasEvictions += 1;
     victim.cursorX = w;
     victim.cursorY = 0;
     victim.shelfH = h;
@@ -134,7 +137,7 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
 
   // 4. All persistent pages are pinned. Distinguish transient contention from another
   //    in-flight GPU submission (must Retry) vs this single submission's own working set
-  //    exceeding NB_ATLAS_MAX_PAGES (use submission-private transient overflow pages).
+  //    exceeding max_pages (use submission-private transient overflow pages).
   for (NbAtlasPage *page in pages) {
     int32_t self_pin = [pinnedPages containsObject:page] ? 1 : 0;
     if (page.pinCount > self_pin) {
@@ -150,12 +153,12 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
     int32_t cx = page.cursorX;
     int32_t cy = page.cursorY;
     int32_t sh = page.shelfH;
-    if (cx + w > NB_ATLAS_DIM) {
+    if (cx + w > atlas_dim) {
       cx = 0;
       cy = cy + sh;
       sh = 0;
     }
-    if (cy + h <= NB_ATLAS_DIM) {
+    if (cy + h <= atlas_dim) {
       *out_x = cx;
       *out_y = cy;
       page.cursorX = cx + w;
@@ -165,11 +168,11 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
     }
   }
 
-  // 6. Allocate a new submission-private transient overflow page (pageIndex >= NB_ATLAS_MAX_PAGES)
+  // 6. Allocate a new submission-private transient overflow page (pageIndex >= max_pages)
   MTLTextureDescriptor *desc = [MTLTextureDescriptor
       texture2DDescriptorWithPixelFormat:(is_color ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatR8Unorm)
-                                   width:NB_ATLAS_DIM
-                                  height:NB_ATLAS_DIM
+                                   width:(NSUInteger)atlas_dim
+                                  height:(NSUInteger)atlas_dim
                                mipmapped:NO];
   desc.storageMode = MTLStorageModePrivate;
   desc.usage = MTLTextureUsageShaderRead;
@@ -180,7 +183,7 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
   NbAtlasPage *page = [[NbAtlasPage alloc] init];
   page.texture = tex;
   page.isColor = is_color;
-  page.pageIndex = NB_ATLAS_MAX_PAGES + (int32_t)transientPages.count;
+  page.pageIndex = max_pages + (int32_t)transientPages.count;
   page.cursorX = w;
   page.cursorY = 0;
   page.shelfH = h;
@@ -282,9 +285,10 @@ BOOL nb_atlas_lookup_or_rasterize(
     return YES;
   }
 
-  // Fit oversized glyphs (> NB_ATLAS_DIM) into the atlas via proportional downscale while
+  // Fit oversized glyphs (> atlas_dim) into the atlas via proportional downscale while
   // keeping exact screen-space geometry (draw_w_px/draw_h_px/bearing), so huge font sizes
   // or extreme scales render cleanly and NEVER cause a permanent Retry livelock.
+  int32_t atlas_dim = app.atlasDim;
   double fit = 1.0;
   double rscale = scale;
   double fmin_x = 0.0, fmin_y = 0.0, fmax_x = 0.0, fmax_y = 0.0;
@@ -295,11 +299,11 @@ BOOL nb_atlas_lookup_or_rasterize(
     fmin_y = floor(sy0) - 1.0;
     fmax_x = ceil(sx1) + 1.0;
     fmax_y = ceil(sy1) + 1.0;
-    needs_fit = ((fmax_x - fmin_x) > (double)NB_ATLAS_DIM ||
-                 (fmax_y - fmin_y) > (double)NB_ATLAS_DIM);
+    needs_fit = ((fmax_x - fmin_x) > (double)atlas_dim ||
+                 (fmax_y - fmin_y) > (double)atlas_dim);
   }
   if (needs_fit) {
-    double target_max = (double)(NB_ATLAS_DIM - 4);
+    double target_max = (double)(atlas_dim - 4);
     rscale = fmin(target_max / bbox_pt.size.width, target_max / bbox_pt.size.height);
     fit = rscale / scale;
     if (!isfinite(rscale) || rscale <= 0.0 || !isfinite(fit) || fit <= 0.0) {
@@ -315,7 +319,7 @@ BOOL nb_atlas_lookup_or_rasterize(
     fmax_x = ceil((bbox_pt.origin.x + bbox_pt.size.width) * rscale) + 1.0;
     fmax_y = ceil((bbox_pt.origin.y + bbox_pt.size.height) * rscale) + 1.0;
     if (!isfinite(fmin_x) || !isfinite(fmin_y) || !isfinite(fmax_x) || !isfinite(fmax_y) ||
-        (fmax_x - fmin_x) > (double)NB_ATLAS_DIM || (fmax_y - fmin_y) > (double)NB_ATLAS_DIM) {
+        (fmax_x - fmin_x) > (double)atlas_dim || (fmax_y - fmin_y) > (double)atlas_dim) {
       NbCachedGlyph empty;
       memset(&empty, 0, sizeof(empty));
       empty.is_color = is_color;
@@ -429,10 +433,10 @@ BOOL nb_atlas_lookup_or_rasterize(
   g.bearing_x_px = (fit == 1.0) ? (float)min_x : (float)((double)min_x / fit);
   // Top edge of bitmap is at baseline_y - max_y (Y-down screen coords)
   g.bearing_y_px = (fit == 1.0) ? (float)max_y : (float)((double)max_y / fit);
-  // Persistent pages (< NB_ATLAS_MAX_PAGES) enter shared glyphCache & stagedKeys;
-  // submission-private transient overflow pages (>= NB_ATLAS_MAX_PAGES) stay local to this frame.
+  // Persistent pages (< max_pages) enter shared glyphCache & stagedKeys;
+  // submission-private transient overflow pages (>= max_pages) stay local to this frame.
   NSValue *boxed = [NSValue valueWithBytes:&g objCType:@encode(NbCachedGlyph)];
-  if (page.pageIndex < NB_ATLAS_MAX_PAGES) {
+  if (page.pageIndex < app.atlasMaxPages) {
     app.glyphCache[key] = boxed;
     if (stagedKeys != nil) {
       [stagedKeys addObject:key];

@@ -20,6 +20,16 @@ extern "C" fn nb_host_app_font_epoch(app_handle : Int64) -> UInt32 = "nb_host_ap
 extern "C" fn nb_host_app_bump_font_epoch(app_handle : Int64) -> UInt32 = "nb_host_app_bump_font_epoch"
 
 ///|
+extern "C" fn nb_host_app_configure_atlas(
+  app_handle : Int64,
+  atlas_dim : Int32,
+  max_pages : Int32,
+) -> Int32 = "nb_host_app_configure_atlas"
+
+///|
+extern "C" fn nb_host_app_atlas_evictions(app_handle : Int64) -> UInt32 = "nb_host_app_atlas_evictions"
+
+///|
 #borrow(text, out_meta, out_size)
 extern "C" fn nb_host_shape_paragraph(
   app_handle : Int64,
@@ -227,6 +237,30 @@ pub fn AppContext::bump_font_epoch(self : AppContext) -> UInt32 {
     0U
   } else {
     nb_host_app_bump_font_epoch(self.handle)
+  }
+}
+
+///|
+/// Configure per-AppContext atlas dimensions and page cap before first glyph rasterization.
+pub fn AppContext::configure_atlas(
+  self : AppContext,
+  atlas_dim : Int32,
+  max_pages : Int32,
+) -> Bool {
+  if self.handle == 0L {
+    false
+  } else {
+    nb_host_app_configure_atlas(self.handle, atlas_dim, max_pages) != 0
+  }
+}
+
+///|
+/// Number of LRU atlas page evictions performed on this AppContext.
+pub fn AppContext::atlas_evictions(self : AppContext) -> UInt32 {
+  if self.handle == 0L {
+    0U
+  } else {
+    nb_host_app_atlas_evictions(self.handle)
   }
 }
 

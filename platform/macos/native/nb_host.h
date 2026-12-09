@@ -104,6 +104,10 @@ int32_t nb_host_app_metal_available(int64_t app_handle);
 int32_t nb_host_app_gpu_is_uma(int64_t app_handle);
 uint32_t nb_host_app_font_epoch(int64_t app_handle);
 uint32_t nb_host_app_bump_font_epoch(int64_t app_handle);
+// Configure per-AppContext atlas dimensions & page cap before first glyph upload (defaults: 1024, 8).
+// Returns 1 on success, 0 if invalid or atlas pages already exist.
+int32_t nb_host_app_configure_atlas(int64_t app_handle, int32_t atlas_dim, int32_t max_pages);
+uint32_t nb_host_app_atlas_evictions(int64_t app_handle);
 
 // CoreText scale-independent logical `pt` whole-paragraph shaper (zero UVs exported)
 // out_meta: [shape_id, font_epoch, line_count, reserved] (4 x uint32)

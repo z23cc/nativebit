@@ -1,8 +1,9 @@
 ///|
-/// Extensible user action enum (M1.1 freezes `Click(Msg)` only).
-#derive(Eq, Debug)
+/// Extensible user action enum (M1.1 `Click(Msg)`, M1.2 adds `ScrollSettled`).
 pub(all) enum ActionEntry[Msg] {
   Click(Msg)
+  ScrollSettled((Float, Float) -> Msg)
+  ClickAndScrollSettled(Msg, (Float, Float) -> Msg)
 }
 
 ///|
@@ -39,6 +40,8 @@ pub struct Element[Msg] {
   priv mut key : UInt64
   priv mut layout : @engine.LayoutStyle
   priv mut paint : @engine.PaintStyle?
+  priv mut control_flags : UInt32
+  priv state_deltas : Array[@engine.StateDelta]
   priv mut action : ActionEntry[Msg]?
 }
 
@@ -77,6 +80,8 @@ pub fn[Msg] div() -> Element[Msg] {
     key: 0UL,
     layout: @engine.LayoutStyle::default(),
     paint: None,
+    control_flags: @engine.ctrl_none,
+    state_deltas: [],
     action: None,
   }
 }
@@ -93,6 +98,8 @@ pub fn[Msg] text(
     key: 0UL,
     layout: @engine.LayoutStyle::default(),
     paint: None,
+    control_flags: @engine.ctrl_none,
+    state_deltas: [],
     action: None,
   }
 }
@@ -360,15 +367,115 @@ pub fn[Msg] Element::opacity(self : Element[Msg], v : Float) -> Element[Msg] {
 }
 
 ///|
+/// Ergonomic re-export of `@engine.patch()` for `.state(mask, patch().bg(c))`.
+pub fn patch() -> @engine.PaintPatch {
+  @engine.patch()
+}
+
+///|
+/// Attach a pure-value visual override rule for interaction states (M1.2 4B API, zero closures).
+/// Multiple `.state` rules on the same node resolve per-property in declaration order (first match wins).
+pub fn[Msg] Element::state(
+  self : Element[Msg],
+  mask : @engine.StateMask,
+  patch : @engine.PaintPatch,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.state_deltas.push({ mask, patch, })
+  self
+}
+
+///|
+/// Syntactic sugar 1/3: instantaneous hover background override (zero `view` rerun).
+pub fn[Msg] Element::hover_bg(
+  self : Element[Msg],
+  color : @nb.Color,
+) -> Element[Msg] {
+  self.state(@engine.StateMask::hover(), @engine.patch().bg(color))
+}
+
+///|
+/// Syntactic sugar 2/3: instantaneous active/pressed background override (zero `view` rerun).
+pub fn[Msg] Element::active_bg(
+  self : Element[Msg],
+  color : @nb.Color,
+) -> Element[Msg] {
+  self.state(@engine.StateMask::active(), @engine.patch().bg(color))
+}
+
+///|
+/// Syntactic sugar 3/3: non-layout focus-visible outline ring (expands outward without affecting layout).
+pub fn[Msg] Element::focus_outline(
+  self : Element[Msg],
+  width_pt : Float,
+  color : @nb.Color,
+  offset_pt~ : Float = 2.0,
+) -> Element[Msg] {
+  self.state(
+    @engine.StateMask::focus_visible(),
+    @engine.patch().outline(width_pt, color, offset_pt~),
+  )
+}
+
+///|
+/// Opt this node into keyboard `Tab` / `Shift+Tab` focus traversal and pointer focus.
+pub fn[Msg] Element::focusable(
+  self : Element[Msg],
+  enabled~ : Bool = true,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  if enabled {
+    self.control_flags = self.control_flags | @engine.ctrl_focusable
+  } else {
+    self.control_flags = self.control_flags & @engine.ctrl_focusable.lnot()
+  }
+  self
+}
+
+///|
+/// Behavior gate (`ControlFlags::DISABLED`): suppresses Hover, Active, Focus, and event dispatch.
+pub fn[Msg] Element::disabled(
+  self : Element[Msg],
+  enabled~ : Bool = true,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  if enabled {
+    self.control_flags = self.control_flags | @engine.ctrl_disabled
+  } else {
+    self.control_flags = self.control_flags & @engine.ctrl_disabled.lnot()
+  }
+  self
+}
+
+///|
 pub fn[Msg] Element::on_click(self : Element[Msg], msg : Msg) -> Element[Msg] {
   self.assert_unsealed()
-  self.action = Some(Click(msg))
+  self.action = match self.action {
+    Some(ScrollSettled(h)) | Some(ClickAndScrollSettled(_, h)) =>
+      Some(ClickAndScrollSettled(msg, h))
+    _ => Some(Click(msg))
+  }
+  self
+}
+
+///|
+/// Optional M1.2 callback invoked once uncontrolled scrolling settles to rest `(scroll_x_pt, scroll_y_pt)`.
+pub fn[Msg] Element::on_scroll_settled(
+  self : Element[Msg],
+  handler : (Float, Float) -> Msg,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.action = match self.action {
+    Some(Click(m)) | Some(ClickAndScrollSettled(m, _)) =>
+      Some(ClickAndScrollSettled(m, handler))
+    _ => Some(ScrollSettled(handler))
+  }
   self
 }
 
 ///|
 /// Transform message type and seal the source subtree (S1).
-/// `LayoutStyle` and `PaintStyle` are immutable value structs and can be shared safely.
+/// `LayoutStyle`, `PaintStyle`, and `StateDelta` are pure value structs and can be shared safely.
 pub fn[Msg, Out] Element::map(
   self : Element[Msg],
   f : (Msg) -> Out,
@@ -388,6 +495,9 @@ pub fn[Msg, Out] Element::map(
   }
   let mapped_action : ActionEntry[Out]? = match self.action {
     Some(Click(m)) => Some(Click(f(m)))
+    Some(ScrollSettled(h)) => Some(ScrollSettled(fn(sx, sy) { f(h(sx, sy)) }))
+    Some(ClickAndScrollSettled(m, h)) =>
+      Some(ClickAndScrollSettled(f(m), fn(sx, sy) { f(h(sx, sy)) }))
     None => None
   }
   {
@@ -396,6 +506,8 @@ pub fn[Msg, Out] Element::map(
     key: self.key,
     layout: self.layout,
     paint: self.paint,
+    control_flags: self.control_flags,
+    state_deltas: self.state_deltas.copy(),
     action: mapped_action,
   }
 }
@@ -422,7 +534,25 @@ pub fn[Msg] ActionTable::dispatch_click(
     return None
   }
   match self.entries[slot] {
-    Click(msg) => Some(msg)
+    Click(msg) | ClickAndScrollSettled(msg, _) => Some(msg)
+    ScrollSettled(_) => None
+  }
+}
+
+///|
+pub fn[Msg] ActionTable::dispatch_scroll_settled(
+  self : ActionTable[Msg],
+  scope : Int32,
+  slot : Int32,
+  sx : Float,
+  sy : Float,
+) -> Msg? {
+  if scope != 0 || slot < 0 || slot >= self.entries.length() {
+    return None
+  }
+  match self.entries[slot] {
+    ScrollSettled(h) | ClickAndScrollSettled(_, h) => Some(h(sx, sy))
+    Click(_) => None
   }
 }
 
@@ -449,8 +579,12 @@ fn[Msg] lower_node(
   entries : Array[ActionEntry[Msg]],
 ) -> Int32 {
   el.seal()
+  let mut flags = el.control_flags
   let (scope, slot) = match el.action {
     Some(act) => {
+      if act is ScrollSettled(_) {
+        flags = flags | @engine.ctrl_scroll_only
+      }
       let s = entries.length()
       entries.push(act)
       (0, s)
@@ -459,7 +593,16 @@ fn[Msg] lower_node(
   }
   match el.kind {
     Box(kids) => {
-      let idx = arena.push_box(parent, el.key, el.layout, el.paint, scope, slot)
+      let idx = arena.push_box(
+        parent,
+        el.key,
+        el.layout,
+        el.paint,
+        scope,
+        slot,
+        control_flags=flags,
+        state_deltas=el.state_deltas,
+      )
       for i = 0; i < kids.length(); i = i + 1 {
         let _ = lower_node(kids[i], idx, arena, entries)
       }
@@ -475,6 +618,8 @@ fn[Msg] lower_node(
         style,
         scope,
         slot,
+        control_flags=flags,
+        state_deltas=el.state_deltas,
       )
   }
 }

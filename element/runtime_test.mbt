@@ -556,3 +556,846 @@ test "M1.1 pointer button isolation: Secondary/Aux never trigger on_click or clo
   )
   assert_eq(rt.state().clicks, 2)
 }
+
+///|
+priv struct M12State {
+  theme_idx : Int32
+  clicks : Int32
+  last_btn : Int32
+  settled_x : Float
+  settled_y : Float
+  settled_count : Int32
+  disable_second : Bool
+}
+
+///|
+priv enum M12Msg {
+  M12Click(Int32)
+  M12Settled(Float, Float)
+  M12SwitchTheme
+}
+
+///|
+fn m12_app() -> @element.App[M12State, M12Msg] {
+  {
+    update: fn(s, m) {
+      match m {
+        M12Click(id) => { ..s, clicks: s.clicks + 1, last_btn: id, }
+        M12Settled(sx, sy) =>
+          {
+            ..s,
+            settled_x: sx,
+            settled_y: sy,
+            settled_count: s.settled_count + 1,
+          }
+        M12SwitchTheme => { ..s, theme_idx: s.theme_idx + 1, }
+      }
+    },
+    view: fn(s) {
+      let base_c = @nb.Color::rgb(30 + s.theme_idx * 5, 40, 50)
+      let hover_c = @nb.Color::rgb(60 + s.theme_idx * 5, 80, 120)
+      let active_c = @nb.Color::rgb(90 + s.theme_idx * 5, 130, 200)
+      let focus_c = @nb.Color::rgb(56, 189, 248)
+      let disabled_c = @nb.Color::rgb(100, 100, 100)
+      let btn_a = @element.div()
+        .key_str("btn-a")
+        .w_pt(100.0)
+        .h_pt(40.0)
+        .bg(base_c)
+        .radius(6.0)
+        .focusable()
+        // Active declared BEFORE Hover so Active wins on bg when both Active|Hover are set
+        .active_bg(active_c)
+        .hover_bg(hover_c)
+        .focus_outline(2.0, focus_c, offset_pt=2.0)
+        .on_click(M12Click(1))
+      let btn_b = @element.div()
+        .key_str("btn-b")
+        .w_pt(100.0)
+        .h_pt(40.0)
+        .bg(base_c)
+        .focusable()
+        .disabled(enabled=s.disable_second)
+        .state(
+          @engine.StateMask::disabled(),
+          @element.patch().bg(disabled_c).opacity(0.5),
+        )
+        .hover_bg(hover_c)
+        .focus_outline(2.0, focus_c)
+        .on_click(M12Click(2))
+      let btn_c = @element.div()
+        .key_str("btn-c")
+        .w_pt(100.0)
+        .h_pt(40.0)
+        .bg(base_c)
+        .focusable()
+        .hover_bg(hover_c)
+        .focus_outline(2.0, focus_c)
+        .on_click(M12Click(3))
+      let scroller = @element.div()
+        .key_str("m12-scroller")
+        .w_pt(200.0)
+        .h_pt(80.0)
+        .overflow(Clip)
+        .on_scroll_settled(fn(sx, sy) { M12Settled(sx, sy) })
+        .child(@element.div().w_pt(180.0).h_pt(300.0).flex_shrink(0.0))
+      @element.div()
+      .key_str("m12-root")
+      .w(Pct(100.0))
+      .h(Pct(100.0))
+      .gap(10.0)
+      .child(btn_a)
+      .child(btn_b)
+      .child(btn_c)
+      .child(scroller)
+    },
+    on_host: fn(_sig) { None },
+  }
+}
+
+///|
+fn read_u32_le(pkt : FixedArray[Byte], off : Int32) -> UInt32 {
+  pkt[off].to_uint() |
+  (pkt[off + 1].to_uint() << 8) |
+  (pkt[off + 2].to_uint() << 16) |
+  (pkt[off + 3].to_uint() << 24)
+}
+
+///|
+fn count_quads_in_packet(pkt : FixedArray[Byte]) -> UInt32 {
+  read_u32_le(pkt, 32)
+}
+
+///|
+test "M1.2 Exit Gate 1: PaintPatch/StateMask zero-view hover/active, Disabled gate, Tab focus outline, StyleTable GC, and on_scroll_settled" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let rt = @element.Runtime::new(
+    m12_app(),
+    {
+      theme_idx: 0,
+      clicks: 0,
+      last_btn: 0,
+      settled_x: 0.0,
+      settled_y: 0.0,
+      settled_count: 0,
+      disable_second: true,
+    },
+    400.0,
+    400.0,
+    2.0,
+  )
+  let mut last_pkt : FixedArray[Byte] = FixedArray::make(0, b'\x00')
+  let capture_submit = fn(p : FixedArray[Byte]) -> @engine.SubmitResult {
+    last_pkt = p
+    Accepted
+  }
+  assert_eq(rt.frame([], 1000UL, shaper, capture_submit), Some(Accepted))
+  assert_eq(rt.stats(), (1, 1, 1))
+  let kids = rt.scene().children_ids(rt.scene().root_id())
+  let btn_a = kids[0]
+  let btn_b = kids[1]
+  let btn_c = kids[2]
+  let base_quad_count = count_quads_in_packet(last_pkt)
+  let initial_styles = rt.scene().style_table_live_count()
+  assert_true(initial_styles > 0)
+
+  // 1. Hover over btn_a -> StateMask::hover, resolved bg changes, ZERO view/layout reruns!
+  assert_eq(
+    rt.frame(
+      [Pointer(1U, 2000UL, 0U, Move, Primary, 0U, 20.0, 20.0)],
+      2000UL,
+      shaper,
+      capture_submit,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.stats(), (1, 1, 2))
+  assert_eq(rt.scene().hovered_id(), btn_a)
+  assert_eq(rt.scene().node_state_mask(btn_a), @engine.StateMask::hover())
+  assert_eq(
+    rt.scene().resolved_paint(btn_a).unwrap().bg,
+    @nb.Color::rgb(60, 80, 120),
+  )
+
+  // 2. Press btn_a -> Active|Hover, Active declared first wins on bg, still ZERO view/layout reruns!
+  assert_eq(
+    rt.frame(
+      [Pointer(1U, 2500UL, 1U, Down, Primary, 0U, 20.0, 20.0)],
+      2500UL,
+      shaper,
+      capture_submit,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.stats(), (1, 1, 3))
+  assert_eq(
+    rt.scene().node_state_mask(btn_a),
+    @engine.StateMask::hover().or(@engine.StateMask::active()),
+  )
+  assert_eq(
+    rt.scene().resolved_paint(btn_a).unwrap().bg,
+    @nb.Color::rgb(90, 130, 200),
+  )
+  // Release outside btn_a -> no click, Active clears, zero view reruns
+  assert_eq(
+    rt.frame(
+      [Pointer(1U, 3000UL, 1U, Up, Primary, 0U, 300.0, 300.0)],
+      3000UL,
+      shaper,
+      capture_submit,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.state().clicks, 0)
+  assert_eq(rt.stats(), (1, 1, 4))
+
+  // 3. Disabled gate on btn_b (y = 50..90): hover & click MUST be suppressed; state stays Disabled
+  assert_eq(rt.scene().node_state_mask(btn_b), @engine.StateMask::disabled())
+  assert_eq(
+    rt.scene().resolved_paint(btn_b).unwrap().bg,
+    @nb.Color::rgb(100, 100, 100),
+  )
+  let _ = rt.frame(
+    [
+      Pointer(1U, 3500UL, 0U, Move, Primary, 0U, 20.0, 60.0),
+      Pointer(1U, 3600UL, 2U, Down, Primary, 0U, 20.0, 60.0),
+      Pointer(1U, 3700UL, 2U, Up, Primary, 0U, 20.0, 60.0),
+    ],
+    3800UL,
+    shaper,
+    capture_submit,
+  )
+  assert_eq(rt.state().clicks, 0)
+  assert_eq(rt.scene().hovered_id(), @engine.StableId::invalid())
+  assert_eq(rt.scene().node_state_mask(btn_b), @engine.StateMask::disabled())
+
+  // Step 2's Down on focusable btn_a focused it with focus_visible=false; clicking empty area blurs it.
+  assert_eq(rt.scene().focused_id(), btn_a)
+  assert_false(rt.scene().is_focus_visible())
+  let _ = rt.frame(
+    [
+      Pointer(1U, 3900UL, 3U, Down, Primary, 0U, 350.0, 350.0),
+      Pointer(1U, 3950UL, 3U, Up, Primary, 0U, 350.0, 350.0),
+    ],
+    3950UL,
+    shaper,
+    capture_submit,
+  )
+  assert_eq(rt.scene().focused_id(), @engine.StableId::invalid())
+
+  // 4. Tab traversal consuming HostEvent::Key.chord (skips disabled btn_b; IME composing ignored)
+  // composing_before=true MUST NOT steal Tab
+  let _ = rt.frame(
+    [Key(1U, 4000UL, 48U, 0U, Down, true, "\t", [])],
+    4000UL,
+    shaper,
+    capture_submit,
+  )
+  assert_eq(rt.scene().focused_id(), @engine.StableId::invalid())
+
+  // Tab #1 -> focuses btn_a with focus_visible=true, emits +1 non-layout outline Quad, zero view/layout!
+  let before_layout_a = rt.scene().layout_rect(btn_a)
+  assert_eq(
+    rt.frame(
+      [Key(1U, 4100UL, 48U, 0U, Down, false, "\t", [])],
+      4100UL,
+      shaper,
+      capture_submit,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.stats().0, 1) // view_runs STILL 1
+  assert_eq(rt.stats().1, 1) // layout_runs STILL 1
+  assert_eq(rt.scene().focused_id(), btn_a)
+  assert_true(rt.scene().is_focus_visible())
+  assert_eq(rt.scene().layout_rect(btn_a), before_layout_a)
+  assert_eq(count_quads_in_packet(last_pkt), base_quad_count + 1U)
+  // Decode the emitted non-layout outline Quad (quad index 1, immediately after btn_a body quad 0):
+  // verify fill.a == 0, shadow.a == 0, border_rgba == focus_c (#38BDF8), and border_width > 0.
+  let quad_off = read_u32_le(last_pkt, 40).reinterpret_as_int()
+  let oq_off = quad_off + 64
+  let oq_fill = read_u32_le(last_pkt, oq_off + 32)
+  let oq_border = read_u32_le(last_pkt, oq_off + 36)
+  let oq_bw = Float::reinterpret_from_uint(read_u32_le(last_pkt, oq_off + 40))
+  let oq_shadow = read_u32_le(last_pkt, oq_off + 48)
+  assert_eq(oq_fill & 0xFF000000U, 0U)
+  assert_eq(oq_shadow & 0xFF000000U, 0U)
+  assert_eq(oq_border, @nb.Color::rgb(56, 189, 248).0)
+  assert_eq(oq_bw, 4.0) // 2.0pt * 2.0x scale
+
+  // Hover btn_a while focused -> per-property resolution composes hover bg AND focus outline!
+  let _ = rt.frame(
+    [Pointer(1U, 4200UL, 0U, Move, Primary, 0U, 20.0, 20.0)],
+    4200UL,
+    shaper,
+    capture_submit,
+  )
+  let rp_a = rt.scene().resolved_paint(btn_a).unwrap()
+  assert_eq(rp_a.bg, @nb.Color::rgb(60, 80, 120))
+  assert_eq(rp_a.outline_width_pt, 2.0)
+
+  // Tab #2 -> skips disabled btn_b, lands directly on btn_c!
+  let _ = rt.frame(
+    [Key(1U, 4300UL, 48U, 0U, Down, false, "\t", [])],
+    4300UL,
+    shaper,
+    capture_submit,
+  )
+  assert_eq(rt.scene().focused_id(), btn_c)
+
+  // Shift+Tab -> wraps back to btn_a (skipping disabled btn_b)
+  let _ = rt.frame(
+    [Key(1U, 4400UL, 48U, @engine.mod_shift, Down, false, "\t", [])],
+    4400UL,
+    shaper,
+    capture_submit,
+  )
+  assert_eq(rt.scene().focused_id(), btn_a)
+
+  // 5. StyleTable pure structural hash + slot refcount GC across 10 Theme switches (0 leaks!)
+  for t = 0; t < 10; t = t + 1 {
+    rt.dispatch_msg(M12SwitchTheme)
+    let _ = rt.frame([], 5000UL + t.to_uint64() * 100UL, shaper, capture_submit)
+  }
+  assert_eq(rt.scene().style_table_live_count(), initial_styles)
+  assert_eq(rt.state().last_btn, 0)
+  assert_eq(rt.state().settled_x, 0.0)
+
+  // 6. on_scroll_settled fires once discrete inertia stops (and hover is suppressed during inertia)
+  // Scroller starts at y = 3*(40+10) = 150..230
+  let _ = rt.frame(
+    [
+      Pointer(1U, 7000UL, 0U, Move, Primary, 0U, 20.0, 20.0),
+      Scroll(1U, 7100UL, None, None, false, 0U, 50.0, 180.0, 0.0, 20.0),
+    ],
+    7100UL,
+    shaper,
+    capture_submit,
+  )
+  assert_true(rt.scene().has_active_scroll_inertia())
+  // Hover MUST be suppressed while scroll inertia is active
+  assert_eq(rt.scene().hovered_id(), @engine.StableId::invalid())
+  let mut now = 7100UL
+  let mut steps = 0
+  while rt.scene().has_active_scroll_inertia() && steps < 200 {
+    now = now + 16_000_000UL
+    let _ = rt.frame([], now, shaper, capture_submit)
+    steps = steps + 1
+  }
+  assert_false(rt.scene().has_active_scroll_inertia())
+  assert_eq(rt.state().settled_count, 1)
+  assert_true(rt.state().settled_y > (20.0 : Float))
+
+  // Trackpad slow drag & lift (no momentum): deferred 32ms grace window prevents premature settle
+  let t_end = now + 2000UL
+  let _ = rt.frame(
+    [
+      Scroll(1U, now + 1000UL, Changed, None, true, 0U, 50.0, 180.0, 0.0, 15.0),
+      Scroll(1U, t_end, Ended, None, true, 0U, 50.0, 180.0, 0.0, 0.0),
+    ],
+    t_end,
+    shaper,
+    capture_submit,
+  )
+  // Immediately after finger lift: grace window active, NOT prematurely settled
+  assert_eq(rt.state().settled_count, 1)
+  assert_true(rt.needs_tick())
+  // After 40ms with no OS momentum: settles exactly once and returns to idle
+  let t_grace = t_end + 40_000_000UL
+  let _ = rt.frame([], t_grace, shaper, capture_submit)
+  assert_eq(rt.state().settled_count, 2)
+  assert_true(rt.state().settled_y > (35.0 : Float))
+  assert_false(rt.scene().has_pending_scroll_settle())
+
+  // Trackpad flick: finger lift Ended followed by OS Momentum(Began -> Changed -> Ended)
+  // MUST fire on_scroll_settled ONLY ONCE at final Momentum(Ended), NEVER mid-scroll!
+  let t_f1 = t_grace + 10_000_000UL
+  let _ = rt.frame(
+    [
+      Scroll(1U, t_f1, Changed, None, true, 0U, 50.0, 180.0, 0.0, 10.0),
+      Scroll(
+        1U,
+        t_f1 + 4_000_000UL,
+        Ended,
+        None,
+        true,
+        0U,
+        50.0,
+        180.0,
+        0.0,
+        0.0,
+      ),
+    ],
+    t_f1 + 4_000_000UL,
+    shaper,
+    capture_submit,
+  )
+  assert_eq(rt.state().settled_count, 2) // 0 premature settles on lift!
+  let _ = rt.frame(
+    [
+      Scroll(
+        1U,
+        t_f1 + 12_000_000UL,
+        None,
+        Began,
+        true,
+        0U,
+        50.0,
+        180.0,
+        0.0,
+        12.0,
+      ),
+      Scroll(
+        1U,
+        t_f1 + 20_000_000UL,
+        None,
+        Changed,
+        true,
+        0U,
+        50.0,
+        180.0,
+        0.0,
+        8.0,
+      ),
+    ],
+    t_f1 + 20_000_000UL,
+    shaper,
+    capture_submit,
+  )
+  assert_eq(rt.state().settled_count, 2) // still 0 during coasting
+  assert_false(rt.scene().has_pending_scroll_settle())
+  let _ = rt.frame(
+    [
+      Scroll(
+        1U,
+        t_f1 + 36_000_000UL,
+        None,
+        Ended,
+        true,
+        0U,
+        50.0,
+        180.0,
+        0.0,
+        2.0,
+      ),
+    ],
+    t_f1 + 36_000_000UL,
+    shaper,
+    capture_submit,
+  )
+  assert_eq(rt.state().settled_count, 3) // fired ONCE at final resting position!
+}
+
+///|
+priv struct RegState {
+  clicks : Int32
+  insert_c : Bool
+  a_settled : Int32
+  c_settled : Int32
+}
+
+///|
+priv enum RegMsg {
+  RegClick
+  RegInsertC
+  RegSettledA
+  RegSettledC
+}
+
+///|
+test "M1.2 review regressions: canonical PaintPatch +Inf isolation, nested hover/focusable child click pass-through, and Accepted slot-shift scroll settle" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+
+  // 1. Codex P1: raw struct literal { ..patch().opacity(0.0), opacity: +Inf } must NEVER poison sibling opacity(0.0)
+  let inf_f : Float = (1.0 : Float) / (0.0 : Float)
+  let raw_inf_patch : @engine.PaintPatch = {
+    ..@element.patch().opacity(0.0),
+    opacity: inf_f,
+  }
+  let clean_zero_patch = @element.patch().opacity(0.0)
+  let arena = @engine.FrameArena::new()
+  let scene = @engine.Scene::new()
+  let root : @element.Element[Unit] = @element.div()
+    .w_pt(200.0)
+    .h_pt(200.0)
+    .child(
+      @element.div()
+      .w_pt(50.0)
+      .h_pt(50.0)
+      .bg(@nb.Color::rgb(255, 0, 0))
+      .state(@engine.StateMask::disabled(), raw_inf_patch),
+    )
+    .child(
+      @element.div()
+      .w_pt(50.0)
+      .h_pt(50.0)
+      .bg(@nb.Color::rgb(255, 0, 0))
+      .disabled()
+      .state(@engine.StateMask::disabled(), clean_zero_patch),
+    )
+  let _ = @element.lower(root, arena)
+  scene.reconcile(arena)
+  let kids = scene.children_ids(scene.root_id())
+  assert_eq(scene.resolved_paint(kids[1]).unwrap().opacity, (0.0 : Float))
+  // Direct resolve_paint_props with raw +Inf also canonicalizes to 0.0
+  let direct = @engine.resolve_paint_props(
+    None,
+    [{ mask: @engine.StateMask::disabled(), patch: raw_inf_patch, }],
+    @engine.state_disabled,
+  )
+  assert_eq(direct.opacity, (0.0 : Float))
+
+  // 2. Claude P1-1 & P1-2: nested .hover_bg / .focusable children preserve parent on_click,
+  // and inserting an earlier on_scroll_settled node mid-inertia + Accepted still dispatches to node A!
+  let reg_app : @element.App[RegState, RegMsg] = {
+    update: fn(s, m) {
+      match m {
+        RegClick => { ..s, clicks: s.clicks + 1, }
+        RegInsertC => { ..s, insert_c: true, }
+        RegSettledA => { ..s, a_settled: s.a_settled + 1, }
+        RegSettledC => { ..s, c_settled: s.c_settled + 1, }
+      }
+    },
+    view: fn(s) {
+      let btn_with_hover_child = @element.div()
+        .key_str("parent-hover")
+        .w_pt(100.0)
+        .h_pt(40.0)
+        .on_click(RegClick)
+        .child(
+          @element.div()
+          .key_str("hover-child")
+          .w_pt(100.0)
+          .h_pt(40.0)
+          .hover_bg(@nb.Color::rgb(80, 90, 100)),
+        )
+      let btn_with_focus_child = @element.div()
+        .key_str("parent-focus")
+        .w_pt(100.0)
+        .h_pt(40.0)
+        .on_click(RegClick)
+        .child(
+          @element.div()
+          .key_str("focus-child")
+          .w_pt(100.0)
+          .h_pt(40.0)
+          .focusable(),
+        )
+      let scroller_c : @element.Element[RegMsg]? = if s.insert_c {
+        Some(
+          @element.div()
+          .key_str("scroller-c")
+          .w_pt(100.0)
+          .h_pt(40.0)
+          .overflow(Clip)
+          .on_scroll_settled(fn(_, _) { RegSettledC })
+          .child(@element.div().w_pt(80.0).h_pt(200.0).flex_shrink(0.0)),
+        )
+      } else {
+        None
+      }
+      let scroller_a = @element.div()
+        .key_str("scroller-a")
+        .w_pt(100.0)
+        .h_pt(60.0)
+        .overflow(Clip)
+        .on_scroll_settled(fn(_, _) { RegSettledA })
+        .child(@element.div().w_pt(80.0).h_pt(300.0).flex_shrink(0.0))
+      @element.div()
+      .key_str("reg-root")
+      .w_pt(200.0)
+      .h_pt(300.0)
+      .child(btn_with_hover_child)
+      .child(btn_with_focus_child)
+      .child_opt(scroller_c)
+      .child(scroller_a)
+    },
+    on_host: fn(_) { None },
+  }
+  let rt = @element.Runtime::new(
+    reg_app,
+    { clicks: 0, insert_c: false, a_settled: 0, c_settled: 0, },
+    200.0,
+    300.0,
+    1.0,
+  )
+  let _ = rt.frame([], 1000UL, shaper, fn(_) { Accepted })
+  // Click on hover-child (y=20) -> parent clicks=1
+  let _ = rt.frame(
+    [
+      Pointer(1U, 2000UL, 1U, Down, Primary, 0U, 20.0, 20.0),
+      Pointer(1U, 2100UL, 1U, Up, Primary, 0U, 20.0, 20.0),
+    ],
+    2100UL,
+    shaper,
+    fn(_) { Accepted },
+  )
+  assert_eq(rt.state().clicks, 1)
+  // Click on focus-child (y=60) -> parent clicks=2 AND focus-child gets focus
+  let _ = rt.frame(
+    [
+      Pointer(1U, 3000UL, 2U, Down, Primary, 0U, 20.0, 60.0),
+      Pointer(1U, 3100UL, 2U, Up, Primary, 0U, 20.0, 60.0),
+    ],
+    3100UL,
+    shaper,
+    fn(_) { Accepted },
+  )
+  assert_eq(rt.state().clicks, 2)
+  assert_true(rt.scene().focused_id().is_present())
+
+  // Start discrete scroll inertia on scroller-a (y=80..140)
+  let _ = rt.frame(
+    [Scroll(1U, 4000UL, None, None, false, 0U, 20.0, 100.0, 0.0, 20.0)],
+    4000UL,
+    shaper,
+    fn(_) { Accepted },
+  )
+  assert_true(rt.scene().has_active_scroll_inertia())
+  // Mid-inertia background Msg inserts scroller-c BEFORE scroller-a and commits Accepted!
+  rt.dispatch_msg(RegInsertC)
+  let _ = rt.frame([], 4_016_000UL, shaper, fn(_) { Accepted })
+  // Finish inertia ticks
+  let mut t = 4_016_000UL
+  let mut steps = 0
+  while rt.scene().has_active_scroll_inertia() && steps < 200 {
+    t = t + 16_000_000UL
+    let _ = rt.frame([], t, shaper, fn(_) { Accepted })
+    steps = steps + 1
+  }
+  assert_eq(rt.state().a_settled, 1)
+  assert_eq(rt.state().c_settled, 0)
+
+  // 3. Codex Round 2 P1: switching from scroller-a (y=120..180) to scroller-c (y=80..120)
+  // within the 32ms precise grace window MUST settle scroller-a instead of dropping it!
+  let base_t = t + 100_000_000UL
+  let _ = rt.frame(
+    [
+      Scroll(
+        1U,
+        base_t + 1_000_000UL,
+        Changed,
+        None,
+        true,
+        0U,
+        20.0,
+        140.0,
+        0.0,
+        12.0,
+      ),
+      Scroll(
+        1U,
+        base_t + 2_000_000UL,
+        Ended,
+        None,
+        true,
+        0U,
+        20.0,
+        140.0,
+        0.0,
+        0.0,
+      ),
+    ],
+    base_t + 2_000_000UL,
+    shaper,
+    fn(_) { Accepted },
+  )
+  assert_true(rt.scene().has_pending_scroll_settle())
+  // 20ms later (< 32ms grace): user starts a new gesture on scroller-c (y=80..120)
+  let _ = rt.frame(
+    [
+      Scroll(
+        1U,
+        base_t + 22_000_000UL,
+        Began,
+        None,
+        true,
+        0U,
+        20.0,
+        100.0,
+        0.0,
+        10.0,
+      ),
+      Scroll(
+        1U,
+        base_t + 24_000_000UL,
+        Ended,
+        None,
+        true,
+        0U,
+        20.0,
+        100.0,
+        0.0,
+        0.0,
+      ),
+    ],
+    base_t + 24_000_000UL,
+    shaper,
+    fn(_) { Accepted },
+  )
+  // Scroller-a settled immediately when scroller-c started its new gesture!
+  assert_eq(rt.state().a_settled, 2)
+  assert_eq(rt.state().c_settled, 0)
+  // After grace expires for scroller-c: scroller-c settles too!
+  let _ = rt.frame([], base_t + 100_000_000UL, shaper, fn(_) { Accepted })
+  assert_eq(rt.state().a_settled, 2)
+  assert_eq(rt.state().c_settled, 1)
+
+  // 4. Codex Round 3 P1-①: momentum starts on scroller-a then pointer shifts to scroller-c mid-momentum
+  let t4 = base_t + 200_000_000UL
+  let _ = rt.frame(
+    [
+      Scroll(
+        1U,
+        t4 + 1_000_000UL,
+        Changed,
+        None,
+        true,
+        0U,
+        20.0,
+        140.0,
+        0.0,
+        10.0,
+      ),
+      Scroll(1U, t4 + 2_000_000UL, Ended, None, true, 0U, 20.0, 140.0, 0.0, 0.0),
+      Scroll(
+        1U,
+        t4 + 12_000_000UL,
+        None,
+        Began,
+        true,
+        0U,
+        20.0,
+        140.0,
+        0.0,
+        8.0,
+      ),
+      Scroll(
+        1U,
+        t4 + 20_000_000UL,
+        None,
+        Changed,
+        true,
+        0U,
+        20.0,
+        100.0,
+        0.0,
+        8.0,
+      ),
+      Scroll(
+        1U,
+        t4 + 24_000_000UL,
+        None,
+        Ended,
+        true,
+        0U,
+        20.0,
+        100.0,
+        0.0,
+        2.0,
+      ),
+    ],
+    t4 + 24_000_000UL,
+    shaper,
+    fn(_) { Accepted },
+  )
+  let _ = rt.frame([], t4 + 100_000_000UL, shaper, fn(_) { Accepted })
+  assert_eq(rt.state().a_settled, 3)
+  assert_eq(rt.state().c_settled, 2)
+
+  // 5. Codex Round 3 P1-②: scroller-a scrolls to bottom -> Ended (32ms grace) -> zero-delta discrete
+  // wheel hits scroller-a at bottom 12ms later -> scroller-a MUST still settle (never stranded)!
+  let t5 = t4 + 200_000_000UL
+  let _ = rt.frame(
+    [
+      Scroll(
+        1U,
+        t5 + 1_000_000UL,
+        Changed,
+        None,
+        true,
+        0U,
+        20.0,
+        140.0,
+        0.0,
+        500.0,
+      ),
+      Scroll(1U, t5 + 2_000_000UL, Ended, None, true, 0U, 20.0, 140.0, 0.0, 0.0),
+    ],
+    t5 + 2_000_000UL,
+    shaper,
+    fn(_) { Accepted },
+  )
+  assert_true(rt.scene().has_pending_scroll_settle())
+  let _ = rt.frame(
+    [
+      Scroll(
+        1U,
+        t5 + 14_000_000UL,
+        None,
+        None,
+        false,
+        0U,
+        20.0,
+        140.0,
+        0.0,
+        20.0,
+      ),
+    ],
+    t5 + 14_000_000UL,
+    shaper,
+    fn(_) { Accepted },
+  )
+  let _ = rt.frame([], t5 + 100_000_000UL, shaper, fn(_) { Accepted })
+  assert_eq(rt.state().a_settled, 4)
+
+  // 6. Codex Round 4 P1: phaseless pixel-unit mouse wheel (precise=true, phase=None, momentum=None)
+  // renews grace timer on consecutive ticks and settles ONCE after idle grace expires!
+  let t6 = t5 + 200_000_000UL
+  let _ = rt.frame(
+    [
+      Scroll(
+        1U,
+        t6 + 1_000_000UL,
+        None,
+        None,
+        true,
+        0U,
+        20.0,
+        140.0,
+        0.0,
+        -10.0,
+      ),
+    ],
+    t6 + 1_000_000UL,
+    shaper,
+    fn(_) { Accepted },
+  )
+  assert_true(rt.scene().has_pending_scroll_settle())
+  assert_eq(rt.state().a_settled, 4)
+  // Second tick 15ms later renews timer without prematurely settling
+  let _ = rt.frame(
+    [
+      Scroll(
+        1U,
+        t6 + 16_000_000UL,
+        None,
+        None,
+        true,
+        0U,
+        20.0,
+        140.0,
+        0.0,
+        -10.0,
+      ),
+    ],
+    t6 + 16_000_000UL,
+    shaper,
+    fn(_) { Accepted },
+  )
+  assert_eq(rt.state().a_settled, 4)
+  // 40ms after last tick: settles once and returns to idle
+  let _ = rt.frame([], t6 + 60_000_000UL, shaper, fn(_) { Accepted })
+  assert_eq(rt.state().a_settled, 5)
+  assert_false(rt.scene().has_pending_scroll_settle())
+}

@@ -72,7 +72,11 @@ pub fn[State, Msg] Runtime::is_occluded(self : Runtime[State, Msg]) -> Bool {
 ///|
 pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
   !self.occluded &&
-  (self.scene.has_active_scroll_inertia() || self.scene.dirty_flags() != 0U)
+  (
+    self.scene.has_active_scroll_inertia() ||
+    self.scene.has_pending_scroll_settle() ||
+    self.scene.dirty_flags() != 0U
+  )
 }
 
 ///|
@@ -163,7 +167,11 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
           ev_ns, phase, momentum, precise, x_pt, y_pt, dx_pt, dy_pt,
         )
       }
-      Key(_, _, _, _, _, _, _, _) => () // M1.1 freezes ABI shape; M1.2 consumes chord
+      Key(_, _, keycode, modifiers, phase, composing_before, unmod_chars, _) => {
+        let _ = self.scene.apply_key(
+          keycode, modifiers, phase, composing_before, unmod_chars,
+        )
+      }
       Signal(_, _, sig) => {
         match sig {
           WindowOccluded => self.occluded = true
@@ -191,6 +199,16 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
 
   // Advance engine-side discrete scroll inertia (never runs under OS native momentum)
   let _ = self.scene.tick_scroll_inertia(now_ns)
+
+  // Dispatch any M1.2 on_scroll_settled callbacks settled by OS momentum end or engine inertia stop
+  let settled = self.scene.take_scroll_settled()
+  for i = 0; i < settled.length(); i = i + 1 {
+    let (_, scope, slot, sx, sy) = settled[i]
+    match self.accepted_actions.dispatch_scroll_settled(scope, slot, sx, sy) {
+      Some(msg) => self.dispatch_msg(msg)
+      None => ()
+    }
+  }
 
   // 2. View -> lower -> reconcile (only if DIRTY_VIEW)
   if (self.scene.dirty_flags() & @engine.dirty_view) != 0U {

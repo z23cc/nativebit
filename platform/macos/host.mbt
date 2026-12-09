@@ -203,7 +203,7 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_paragraph(
   let lines : Array[@engine.ShapedLine] = []
   if sid != 0U && line_count > 0 {
     let out_ints : FixedArray[Int32] = FixedArray::make(line_count * 2, 0)
-    let out_floats : FixedArray[Float] = FixedArray::make(line_count * 5, 0.0)
+    let out_floats : FixedArray[Float] = FixedArray::make(line_count * 9, 0.0)
     let written = nb_host_shape_read_lines(
       self.app.handle,
       sid,
@@ -215,11 +215,15 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_paragraph(
       lines.push({
         utf16_start: out_ints[i * 2 + 0],
         utf16_len: out_ints[i * 2 + 1],
-        width_pt: out_floats[i * 5 + 0],
-        ascent_pt: out_floats[i * 5 + 1],
-        descent_pt: out_floats[i * 5 + 2],
-        leading_pt: out_floats[i * 5 + 3],
-        baseline_y_pt: out_floats[i * 5 + 4],
+        width_pt: out_floats[i * 9 + 0],
+        ascent_pt: out_floats[i * 9 + 1],
+        descent_pt: out_floats[i * 9 + 2],
+        leading_pt: out_floats[i * 9 + 3],
+        baseline_y_pt: out_floats[i * 9 + 4],
+        ink_left_pt: out_floats[i * 9 + 5],
+        ink_top_pt: out_floats[i * 9 + 6],
+        ink_right_pt: out_floats[i * 9 + 7],
+        ink_bottom_pt: out_floats[i * 9 + 8],
       })
     }
   }

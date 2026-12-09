@@ -43,6 +43,10 @@ typedef struct {
   float descent_pt;
   float leading_pt;
   float baseline_y_pt;
+  float ink_left_pt;
+  float ink_top_pt;
+  float ink_right_pt;
+  float ink_bottom_pt;
   // CoreText line retained inside host (released when paragraph is released)
   CTLineRef ct_line;
 } NbHostShapedLine;

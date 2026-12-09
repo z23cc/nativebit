@@ -122,15 +122,29 @@ fn[T : TextLayoutPort] Scene::flush_stale_shapes(
 
 ///|
 /// Returns true iff every visual line in `sp` ended at a hard `'\n'` or end-of-string
-/// (no soft line-wrap occurred), so widening or narrowing `max_w_pt` while staying
-/// `>= sp.width_pt` produces an identical shaping result.
+/// AND contains no secondary Unicode line-break controls (`\r`, `\v`, `\f`, NEL, LS, PS)
+/// whose break behavior could differ between `max_w=0` and `max_w>0` across shapers.
 fn is_unwrapped_shape(text : String, sp : ShapedParagraph) -> Bool {
   let len = text.length()
   for i = 0; i < sp.lines.length(); i = i + 1 {
     let ln = sp.lines[i]
-    let end_pos = ln.utf16_start + ln.utf16_len
+    let start_pos = ln.utf16_start
+    let end_pos = start_pos + ln.utf16_len
     if end_pos < len && text.code_unit_at(end_pos).to_int() != 0x0A {
       return false
+    }
+    let mut k = start_pos
+    while k < end_pos && k < len {
+      let c = text.code_unit_at(k).to_int()
+      if c == 0x0B ||
+        c == 0x0C ||
+        c == 0x0D ||
+        c == 0x85 ||
+        c == 0x2028 ||
+        c == 0x2029 {
+        return false
+      }
+      k = k + 1
     }
   }
   true

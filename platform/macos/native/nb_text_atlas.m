@@ -526,7 +526,9 @@ uint32_t nb_host_shape_paragraph(
     BOOL ok = YES;
 
     if (len == 0) {
-      NbHostShapedLine empty_ln = {0, 0, 0.0f, default_asc, default_desc, default_lead, default_asc, NULL};
+      NbHostShapedLine empty_ln = {
+          0, 0, 0.0f, default_asc, default_desc, default_lead, default_asc,
+          0.0f, 0.0f, 0.0f, 0.0f, NULL};
       ok = nb_append_shaped_line(&lines, &count, &cap, &empty_ln);
       total_h = default_asc + default_desc + default_lead;
     } else {
@@ -553,7 +555,7 @@ uint32_t nb_host_shape_paragraph(
         if (hard_end == start) {
           NbHostShapedLine blank_ln = {
               (int32_t)start, 0, 0.0f, default_asc, default_desc, default_lead,
-              total_h + default_asc, NULL};
+              total_h + default_asc, 0.0f, 0.0f, 0.0f, 0.0f, NULL};
           if (!nb_append_shaped_line(&lines, &count, &cap, &blank_ln)) {
             ok = NO;
             break;
@@ -564,16 +566,17 @@ uint32_t nb_host_shape_paragraph(
         }
 
         CFIndex seg_pos = start;
+        double suggest_w = (wrap_w > 0.0f) ? (double)wrap_w : 1.0e7;
         while (ok && seg_pos < hard_end) {
           CFIndex take = hard_end - seg_pos;
-          if (wrap_w > 0.0f) {
-            CFIndex suggested = CTTypesetterSuggestLineBreak(ts, seg_pos, (double)wrap_w);
-            if (suggested <= 0) {
-              suggested = 1;
-            }
-            if (suggested < take) {
-              take = suggested;
-            }
+          // Always query CTTypesetterSuggestLineBreak (using 1e7 when unwrapped) so secondary
+          // Unicode breaks (\r, U+2028/2029, NEL, \v, \f) behave identically for wrap_w==0 and >0.
+          CFIndex suggested = CTTypesetterSuggestLineBreak(ts, seg_pos, suggest_w);
+          if (suggested <= 0) {
+            suggested = 1;
+          }
+          if (suggested < take) {
+            take = suggested;
           }
           CTLineRef ct_line = CTTypesetterCreateLine(ts, CFRangeMake(seg_pos, take));
           CGFloat asc = 0.0, desc = 0.0, lead = 0.0;
@@ -588,9 +591,23 @@ uint32_t nb_host_shape_paragraph(
           float line_lead = (lead > 0.0) ? (float)lead : default_lead;
           float line_w = (visible_w > 0.0) ? (float)visible_w : 0.0f;
 
+          float ink_l = 0.0f, ink_t = 0.0f, ink_r = 0.0f, ink_b = 0.0f;
+          if (ct_line != NULL) {
+            CGRect gpb = CTLineGetBoundsWithOptions(ct_line, kCTLineBoundsUseGlyphPathBounds);
+            if (!CGRectIsEmpty(gpb) &&
+                isfinite(gpb.origin.x) && isfinite(gpb.origin.y) &&
+                isfinite(gpb.size.width) && isfinite(gpb.size.height)) {
+              // Convert CoreText Y-up relative-to-baseline bounds into Y-down relative-to-baseline
+              ink_l = (float)gpb.origin.x;
+              ink_r = (float)(gpb.origin.x + gpb.size.width);
+              ink_t = (float)(-(gpb.origin.y + gpb.size.height));
+              ink_b = (float)(-gpb.origin.y);
+            }
+          }
+
           NbHostShapedLine ln = {
               (int32_t)seg_pos, (int32_t)take, line_w, line_asc, line_desc, line_lead,
-              total_h + line_asc, ct_line};
+              total_h + line_asc, ink_l, ink_t, ink_r, ink_b, ct_line};
           if (!nb_append_shaped_line(&lines, &count, &cap, &ln)) {
             ok = NO;
             break;
@@ -673,11 +690,15 @@ int32_t nb_host_shape_read_lines(
       const NbHostShapedLine *ln = &para.lines[i];
       out_ints[i * 2 + 0] = ln->utf16_start;
       out_ints[i * 2 + 1] = ln->utf16_len;
-      out_floats[i * 5 + 0] = ln->width_pt;
-      out_floats[i * 5 + 1] = ln->ascent_pt;
-      out_floats[i * 5 + 2] = ln->descent_pt;
-      out_floats[i * 5 + 3] = ln->leading_pt;
-      out_floats[i * 5 + 4] = ln->baseline_y_pt;
+      out_floats[i * 9 + 0] = ln->width_pt;
+      out_floats[i * 9 + 1] = ln->ascent_pt;
+      out_floats[i * 9 + 2] = ln->descent_pt;
+      out_floats[i * 9 + 3] = ln->leading_pt;
+      out_floats[i * 9 + 4] = ln->baseline_y_pt;
+      out_floats[i * 9 + 5] = ln->ink_left_pt;
+      out_floats[i * 9 + 6] = ln->ink_top_pt;
+      out_floats[i * 9 + 7] = ln->ink_right_pt;
+      out_floats[i * 9 + 8] = ln->ink_bottom_pt;
     }
     os_unfair_lock_unlock(&app->_lock);
     return n;

@@ -614,4 +614,68 @@ test "reconcile preserves unchanged container measure_cache, unwrapped text avoi
   let shape_cmds = count_opcode(pkt, 3U)
   assert_true(quad_count > 0 && quad_count <= 8)
   assert_true(shape_cmds > 0 && shape_cmds <= 4)
+
+  // Regression (extreme shadow dx + opacity=0.25 quantizing shadow.a=1 -> 0):
+  // Float x0+w roundtrip MUST NOT drop the visible 10x10 red body quad!
+  let a_ext = @engine.FrameArena::new()
+  let s_ext = @engine.Scene::new()
+  let p_ext : @engine.PaintStyle = {
+    ..@engine.PaintStyle::default(),
+    bg: @nb.Color::rgb(255, 0, 0),
+    opacity: 0.25,
+    shadow_color: @nb.Color::rgba(0, 0, 0, 1),
+    shadow_blur_pt: 0.0,
+    shadow_offset_x_pt: -536870912.0,
+    shadow_offset_y_pt: 0.0,
+  }
+  let r_ext = a_ext.push_box(
+    -1,
+    1UL,
+    @engine.LayoutStyle::default().with_w(Pt(10.0)).with_h(Pt(10.0)),
+    Some(p_ext),
+    -1,
+    -1,
+  )
+  a_ext.set_root(r_ext)
+  s_ext.reconcile(a_ext)
+  s_ext.layout(10.0, 10.0, shaper)
+  let pkt_ext = s_ext.encode(10.0, 10.0, 1.0, @nb.Color::transparent())
+  assert_eq(read_u32_le(pkt_ext, 32), 1U)
+
+  // Regression: text containing '\r' or U+2028 MUST NOT be treated as unwrapped across max_w 0 -> 200
+  let a_cr = @engine.FrameArena::new()
+  let s_cr = @engine.Scene::new()
+  let make_cr = fn(w : Float) -> Unit {
+    a_cr.clear()
+    let r = a_cr.push_box(
+      -1,
+      1UL,
+      @engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(100.0)),
+      None,
+      -1,
+      -1,
+    )
+    let _ = a_cr.push_text(
+      r,
+      2UL,
+      @engine.LayoutStyle::default(),
+      None,
+      "ab\rcd",
+      @engine.TextStyle::default(),
+      -1,
+      -1,
+    )
+    a_cr.set_root(r)
+  }
+  let before_cr_calls = shaper.calls
+  make_cr(0.0)
+  s_cr.reconcile(a_cr)
+  s_cr.layout(200.0, 100.0, shaper)
+  let after_zero_calls = shaper.calls
+  make_cr(200.0)
+  s_cr.reconcile(a_cr)
+  s_cr.layout(200.0, 100.0, shaper)
+  assert_true(
+    shaper.calls > after_zero_calls && after_zero_calls > before_cr_calls,
+  )
 }

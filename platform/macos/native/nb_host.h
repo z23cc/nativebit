@@ -120,7 +120,8 @@ uint32_t nb_host_shape_paragraph(
 
 // Read visual line metrics for a live shape_id.
 // out_ints: 2 * line_count [utf16_start, utf16_len]
-// out_floats: 5 * line_count [width_pt, ascent_pt, descent_pt, leading_pt, baseline_y_pt]
+// out_floats: 9 * line_count [width_pt, ascent_pt, descent_pt, leading_pt, baseline_y_pt,
+//                             ink_left_pt, ink_top_pt, ink_right_pt, ink_bottom_pt]
 // Returns number of lines written (-1 on invalid/stale shape_id).
 int32_t nb_host_shape_read_lines(
     int64_t app_handle,

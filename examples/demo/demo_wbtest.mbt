@@ -456,6 +456,62 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
   let enc_s17 = @engine.PacketEncoder::new(3U, 400, 480, 17.0, bg)
   assert_eq(t_cold.submit_packet(enc_s17.finish()), Accepted)
 
+  // 3. Tall stacked combining marks (A + 20x U+0301) extending upward into ancestor clip [0, 100)
+  // MUST NOT be culled by Scene::encode and MUST render visible ink inside [0, 100).
+  let zalgo = "A\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}"
+  let t_z = @macos_host.OffscreenTarget::new(app_cold, 200, 200)
+  let arena_z = @engine.FrameArena::new()
+  let scene_z = @engine.Scene::new()
+  let clip_st : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(100.0)),
+    overflow: Clip,
+  }
+  let rz = arena_z.push_box(-1, 1UL, clip_st, None, -1, -1)
+  let _ = arena_z.push_text(
+    rz,
+    2UL,
+    { ..@engine.LayoutStyle::default(), margin_t: 120.0, },
+    None,
+    zalgo,
+    { font_size_pt: 32.0, color: fg, },
+    -1,
+    -1,
+  )
+  arena_z.set_root(rz)
+  scene_z.reconcile(arena_z)
+  scene_z.layout(200.0, 200.0, shaper_cold)
+  let pkt_z = scene_z.encode(200.0, 200.0, 1.0, bg)
+  assert_eq(t_z.submit_packet(pkt_z), Accepted)
+  let mut zalgo_ink = 0
+  for y = 0; y < 100; y = y + 1 {
+    for x = 0; x < 40; x = x + 1 {
+      let px = t_z.read_pixel(x, y)
+      if px.r() > 80 {
+        zalgo_ink = zalgo_ink + 1
+      }
+    }
+  }
+  assert_true(zalgo_ink > 10)
+
+  // 4. CoreText '\r' / U+2028 break identically for max_w=0 and max_w=200
+  let s_cr0 = @engine.TextLayoutPort::shape_paragraph(
+    shaper_cold, "ab\rcd", 14.0, 0.0,
+  )
+  let s_cr200 = @engine.TextLayoutPort::shape_paragraph(
+    shaper_cold, "ab\rcd", 14.0, 200.0,
+  )
+  assert_eq(s_cr0.lines.length(), 2)
+  assert_eq(s_cr200.lines.length(), 2)
+  let s_ls0 = @engine.TextLayoutPort::shape_paragraph(
+    shaper_cold, "ab\u{2028}cd", 14.0, 0.0,
+  )
+  assert_eq(s_ls0.lines.length(), 2)
+
+  @engine.TextLayoutPort::release_shape(shaper_cold, s_cr0.shape_id)
+  @engine.TextLayoutPort::release_shape(shaper_cold, s_cr200.shape_id)
+  @engine.TextLayoutPort::release_shape(shaper_cold, s_ls0.shape_id)
+  t_z.destroy()
+
   @engine.TextLayoutPort::release_shape(shaper_warm, s_warm.shape_id)
   @engine.TextLayoutPort::release_shape(shaper_cold, s_cold.shape_id)
   @engine.TextLayoutPort::release_shape(shaper_cold, s_huge.shape_id)

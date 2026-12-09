@@ -90,34 +90,29 @@ fn sanitize_quad(q : NbQuad, node_opacity : Float) -> NbQuad {
 }
 
 ///|
-/// Shared CPU/GPU asymmetric bounding box for an `NbQuad` in physical pixels.
-/// Never mutates the original body rect stored in `NbQuad`.
-/// `shadow_blur` is Gaussian sigma (px); pad = ceil(3.0 * sigma) + 1 when sigma > 0, else 1px.
-pub fn quad_paint_bounds_px(q : NbQuad) -> @nb.Rect {
-  let x = @nb.sanitize_float(q.x)
-  let y = @nb.sanitize_float(q.y)
-  let raw_w = @nb.sanitize_float(q.w)
-  let raw_h = @nb.sanitize_float(q.h)
-  let w = if raw_w < 0.0 { (0.0 : Float) } else { raw_w }
-  let h = if raw_h < 0.0 { (0.0 : Float) } else { raw_h }
+/// Exact 64-bit `Double` `(x0, y0, x1, y1)` paint extents for an `NbQuad` in physical pixels,
+/// avoiding `Float` `x0 + (x1 - x0)` mantissa cancellation for extreme shadow offsets.
+fn quad_paint_extents_px_d(q : NbQuad) -> (Double, Double, Double, Double) {
+  let x = @nb.sanitize_float(q.x).to_double()
+  let y = @nb.sanitize_float(q.y).to_double()
+  let raw_w = @nb.sanitize_float(q.w).to_double()
+  let raw_h = @nb.sanitize_float(q.h).to_double()
+  let w = if raw_w < 0.0 { 0.0 } else { raw_w }
+  let h = if raw_h < 0.0 { 0.0 } else { raw_h }
   if w <= 0.0 || h <= 0.0 {
-    return @nb.Rect::new(x, y, 0.0, 0.0)
+    return (x, y, x, y)
   }
   let body_x0 = x - 1.0
   let body_y0 = y - 1.0
   let body_x1 = x + w + 1.0
   let body_y1 = y + h + 1.0
   if q.shadow.a() == 0 {
-    return @nb.Rect::new(body_x0, body_y0, body_x1 - body_x0, body_y1 - body_y0)
+    return (body_x0, body_y0, body_x1, body_y1)
   }
-  let blur = @nb.sanitize_float(q.shadow_blur)
-  let dx = @nb.sanitize_float(q.shadow_offset_x)
-  let dy = @nb.sanitize_float(q.shadow_offset_y)
-  let pad : Float = if blur > 0.0 {
-    (blur * (3.0 : Float)).ceil() + 1.0
-  } else {
-    1.0
-  }
+  let blur = @nb.sanitize_float(q.shadow_blur).to_double()
+  let dx = @nb.sanitize_float(q.shadow_offset_x).to_double()
+  let dy = @nb.sanitize_float(q.shadow_offset_y).to_double()
+  let pad : Double = if blur > 0.0 { (blur * 3.0).ceil() + 1.0 } else { 1.0 }
   let sh_x0 = x + dx - pad
   let sh_y0 = y + dy - pad
   let sh_x1 = x + w + dx + pad
@@ -126,7 +121,21 @@ pub fn quad_paint_bounds_px(q : NbQuad) -> @nb.Rect {
   let y0 = if body_y0 < sh_y0 { body_y0 } else { sh_y0 }
   let x1 = if body_x1 > sh_x1 { body_x1 } else { sh_x1 }
   let y1 = if body_y1 > sh_y1 { body_y1 } else { sh_y1 }
-  @nb.Rect::new(x0, y0, x1 - x0, y1 - y0)
+  (x0, y0, x1, y1)
+}
+
+///|
+/// Shared CPU/GPU asymmetric bounding box for an `NbQuad` in physical pixels.
+/// Never mutates the original body rect stored in `NbQuad`.
+/// `shadow_blur` is Gaussian sigma (px); pad = ceil(3.0 * sigma) + 1 when sigma > 0, else 1px.
+pub fn quad_paint_bounds_px(q : NbQuad) -> @nb.Rect {
+  let (x0, y0, x1, y1) = quad_paint_extents_px_d(q)
+  @nb.Rect::new(
+    Float::from_double(x0),
+    Float::from_double(y0),
+    Float::from_double(x1 - x0),
+    Float::from_double(y1 - y0),
+  )
 }
 
 ///|

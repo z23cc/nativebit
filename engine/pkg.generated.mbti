@@ -361,6 +361,10 @@ pub(all) struct ShapedLine {
   descent_pt : Float
   leading_pt : Float
   baseline_y_pt : Float
+  ink_left_pt : Float
+  ink_top_pt : Float
+  ink_right_pt : Float
+  ink_bottom_pt : Float
 }
 
 #derive(Eq, @debug.Debug)

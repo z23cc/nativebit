@@ -389,6 +389,7 @@ pub fn Scene::on_submit_result(
       self.stale_shape_ids.clear()
       for i = 0; i < self.shaped.length(); i = i + 1 {
         self.shaped[i] = None
+        self.shaped_wrapped[i] = false
         self.measure_cache[i] = MeasureCache2::empty()
       }
       self.mark_dirty(dirty_layout | dirty_paint)

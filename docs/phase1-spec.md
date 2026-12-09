@@ -9,7 +9,7 @@
 1. **单一坐标系边界**：`element` 与 `engine` 内部一律使用**逻辑点（`Float`, `pt`）**，原点在左上角、Y 轴向下；物理像素（`px`）换算与边缘一致像素对齐仅在命令流编码器一处完成。
 2. **颜色与色彩管线（冻结）**：`Color(UInt)` 统一采用 **sRGB 8-bit 直线 Alpha** 小端编码 `R | (G << 8) | (B << 16) | (A << 24)`。节点 `opacity` 为**线性几何覆盖率**（不做 sRGB 解码）。宿主渲染管线冻结为：**输入 sRGB 直线色 → 解码为线性光并乘 Alpha → 线性空间预乘 source-over 混合 → 编码 sRGB 输出**（可用 sRGB 附件硬件完成）：
    - **`NbQuad`**：编码期将节点有效 `opacity` 仅乘入 `fill_rgba.a`、`border_rgba.a`、`shadow_rgba.a`（`round(a * opacity)`），RGB 保持 sRGB；着色器仅对 RGB 做 sRGB→线性，再乘线性 Alpha。
-   - **单色字形（R8 图集）**：`out_a = cov * (color.a / 255.0) * node_opacity`，`out_rgb = srgb2lin(color.rgb) * out_a`。
+   - **单色字形（R8 图集）**：采用前景亮度自适应的 Stem Darkening 校准线性混合下的浅底/深底字重对称性：`lin_rgb = srgb2lin(color.rgb)`，`fg_luma = dot(lin_rgb, (0.2126, 0.7152, 0.0722))`，`text_gamma = mix(0.46, 1.0, smoothstep(0.0, 0.5, fg_luma))`，`adj_cov = (cov > 0 && cov < 1) ? pow(cov, text_gamma) : cov`，`out_a = adj_cov * (color.a / 255.0) * node_opacity`，`out_rgb = lin_rgb * out_a`（浅色前景 `fg_luma >= 0.5` 保持 `gamma = 1.0`；端值 `cov = 0 / 1` 零畸变）。
    - **彩色字形 / Emoji（BGRA8 图集）**：CoreGraphics 输出为 **sRGB 空间预乘 BGRA**，直接送线性混合会产生 `srgb2lin(c*a) ≠ srgb2lin(c)*a` 发黑暗边。必须在上传图集前或 `GlyphPSO` 内**先解预乘（`A==0` 清零，`rgb/A`）→ sRGB 解码至线性 → 乘 `A` 得线性预乘，再将 RGBA 四通道同乘 `DrawShape.opacity_unorm16`**（完全忽略文字 `color_rgba`，避免透明字色误隐 Emoji）。
 3. **单线程与 3 条 `.mbti` 可机械检查 RC 规则**：受 native 非原子 `int32_t rc` 与默认 `MOONBIT_TRIAL_DELETION = 0`（不回收环）约束，核心全在主线程运行，且保留层（`Scene`、布局缓存、文本缓存）严格遵守：
    - **(R1)** 类型定义中不出现函数类型字段，也不出现 trait object 字段；

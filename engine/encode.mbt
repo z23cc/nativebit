@@ -146,21 +146,16 @@ fn Scene::encode_node(
         shadow_offset_y: p.shadow_offset_y_pt * scale,
         shadow_offset_x: p.shadow_offset_x_pt * scale,
       }
-      // Cull quads (including their 3*sigma shadow outset) completely outside the active clip rect
-      let b = quad_paint_bounds_px(quad)
-      if b.w > 0.0 &&
-        b.h > 0.0 &&
-        rect_intersects_clip_i64(
-          b.x.to_double(),
-          b.y.to_double(),
-          (b.x + b.w).to_double(),
-          (b.y + b.h).to_double(),
-          clip_x0,
-          clip_y0,
-          clip_x1,
-          clip_y1,
-        ) {
-        enc.push_quad(quad, node_opacity)
+      // Apply node_opacity BEFORE computing 64-bit Double min/max paint extents so shadows
+      // quantized to alpha=0 do not distort extents and Float x0+w cancellation cannot drop quads.
+      let scaled = sanitize_quad(quad, node_opacity)
+      if scaled.w > 0.0 && scaled.h > 0.0 && !quad_is_fully_transparent(scaled) {
+        let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(scaled)
+        if rect_intersects_clip_i64(
+            qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
+          ) {
+          enc.push_quad(quad, node_opacity)
+        }
       }
     }
     None => ()
@@ -214,29 +209,38 @@ fn Scene::encode_node(
           )
           let color = self.text_styles[slot].color
           let scale_d = scale.to_double()
-          let font_pad = max_f(
-              8.0,
-              @nb.sanitize_float(self.text_styles[slot].font_size_pt) *
-              (0.5 : Float),
-            ).to_double() *
-            scale_d
           // Spec §4.2: M1.1 emits one DrawShape per visible visual line (line_start=i, line_count=1).
+          // Cull using exact shaper-supplied glyph-path ink bounds (including tall combining marks,
+          // Arabic diacritics, overhangs, and Emoji) + 2px raster/snapping gutter.
           for li = 0; li < sp.lines.length(); li = li + 1 {
             let ln = sp.lines[li]
-            let l_top = ty_px.to_double() +
-              (ln.baseline_y_pt - ln.ascent_pt).to_double() * scale_d -
-              font_pad
-            let l_bot = ty_px.to_double() +
-              (ln.baseline_y_pt + ln.descent_pt + ln.leading_pt).to_double() *
-              scale_d +
-              font_pad
-            let l_left = tx_px.to_double() - font_pad
-            let l_right = tx_px.to_double() +
-              ln.width_pt.to_double() * scale_d +
-              font_pad
-            if rect_intersects_clip_i64(
+            let has_ink = ln.ink_right_pt > ln.ink_left_pt &&
+              ln.ink_bottom_pt > ln.ink_top_pt
+            let visible = if has_ink {
+              let baseline_y_px = (ty_px.to_double() +
+              ln.baseline_y_pt.to_double() * scale_d).round()
+              let gutter = 2.0
+              let l_left = tx_px.to_double() +
+                ln.ink_left_pt.to_double() * scale_d -
+                gutter
+              let l_right = tx_px.to_double() +
+                ln.ink_right_pt.to_double() * scale_d +
+                gutter
+              let l_top = baseline_y_px +
+                ln.ink_top_pt.to_double() * scale_d -
+                gutter
+              let l_bot = baseline_y_px +
+                ln.ink_bottom_pt.to_double() * scale_d +
+                gutter
+              rect_intersects_clip_i64(
                 l_left, l_top, l_right, l_bot, child_cx0, child_cy0, child_cx1, child_cy1,
-              ) {
+              )
+            } else {
+              // Empty/whitespace lines have zero ink; if a custom shaper omitted ink bounds
+              // for non-empty text, keep conservatively without culling.
+              ln.utf16_len > 0 && child_cx1 > child_cx0 && child_cy1 > child_cy0
+            }
+            if visible {
               enc.push_shape(
                 sp.shape_id,
                 li.reinterpret_as_uint(),

@@ -9,6 +9,11 @@ pub(all) struct ShapedLine {
   descent_pt : Float
   leading_pt : Float
   baseline_y_pt : Float
+  // Conservative glyph-path ink bounds in logical pt relative to (line_origin_x, baseline_y_pt), Y-down.
+  ink_left_pt : Float
+  ink_top_pt : Float
+  ink_right_pt : Float
+  ink_bottom_pt : Float
 }
 
 ///|
@@ -125,6 +130,10 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
         descent_pt: descent,
         leading_pt: leading,
         baseline_y_pt: baseline_y,
+        ink_left_pt: 0.0,
+        ink_top_pt: -ascent,
+        ink_right_pt: line_w,
+        ink_bottom_pt: descent + leading,
       })
       if line_w > max_line_w {
         max_line_w = line_w
@@ -149,6 +158,10 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
         descent_pt: descent,
         leading_pt: leading,
         baseline_y_pt: baseline_y,
+        ink_left_pt: 0.0,
+        ink_top_pt: -ascent,
+        ink_right_pt: line_w,
+        ink_bottom_pt: descent + leading,
       })
       if line_w > max_line_w {
         max_line_w = line_w
@@ -169,6 +182,10 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
       descent_pt: descent,
       leading_pt: leading,
       baseline_y_pt: baseline_y,
+      ink_left_pt: 0.0,
+      ink_top_pt: -ascent,
+      ink_right_pt: line_w,
+      ink_bottom_pt: descent + leading,
     })
     if line_w > max_line_w {
       max_line_w = line_w

@@ -525,6 +525,7 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
         self.stale_shape_ids.push(sp.shape_id)
       }
       self.shaped[slot] = None
+      self.shaped_wrapped[slot] = false
     }
     None => ()
   }

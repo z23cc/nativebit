@@ -1,0 +1,13 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/demo"
+
+// Values
+
+// Errors
+
+// Types and methods
+type DemoMsg
+
+// Type aliases
+
+// Traits

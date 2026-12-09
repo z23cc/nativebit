@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 
-moon check --deny-warn --fmt nativebit.mbt cmd/main
+moon check --deny-warn --fmt nativebit.mbt cmd/main engine element

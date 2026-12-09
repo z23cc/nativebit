@@ -148,21 +148,21 @@ pub fn Corners::all(radius : Float) -> Corners {
 
 ///|
 /// Replace NaN / Inf with `0.0` at layout output boundaries.
+pub fn sanitize_float(v : Float) -> Float {
+  let inf = Float::from_double(1.0 / 0.0)
+  if v != v || v == inf || v == -inf {
+    0.0
+  } else {
+    v
+  }
+}
+
+///|
 pub fn Rect::sanitize(self : Rect) -> Rect {
   {
     x: sanitize_float(self.x),
     y: sanitize_float(self.y),
     w: sanitize_float(self.w),
     h: sanitize_float(self.h),
-  }
-}
-
-///|
-fn sanitize_float(v : Float) -> Float {
-  let inf = Float::from_double(1.0 / 0.0)
-  if v != v || v == inf || v == -inf {
-    0.0
-  } else {
-    v
   }
 }

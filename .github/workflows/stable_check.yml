@@ -9,9 +9,7 @@ on:
 jobs:
   # Pure MoonBit packages run across Linux, macOS, and Windows on all targets (including wasm-gc).
   # Note: supported_targets = "-all+native" filters by backend, not OS, so macOS-only native packages
-  # must never be included in this matrix. Pass explicit package paths (nativebit.mbt selects only the
-  # root package without recursing into platform/macos_probe or cmd/phase0_probe).
-  # As M1.1 lands, append `element engine` to PURE_PACKAGES.
+  # must never be included in this matrix.
   core-check:
     name: core-check (${{ matrix.os }})
     strategy:
@@ -21,8 +19,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     continue-on-error: false
     env:
-      PURE_CHECK_PATHS: nativebit.mbt cmd/main
-      PURE_TEST_PKGS: -p z23cc/nativebit -p z23cc/nativebit/cmd/main
+      PURE_CHECK_PATHS: nativebit.mbt cmd/main engine element
+      PURE_TEST_PKGS: -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element
     steps:
       - uses: actions/checkout@v4
 
@@ -49,9 +47,7 @@ jobs:
       - name: moon test --release (pure MoonBit packages, all targets)
         run: moon test --target all --release ${{ env.PURE_TEST_PKGS }}
 
-  # macOS native host build, ARC static library (M1.1+), and macOS probe/demo verification.
-  # Once M1.1 lands and archives platform/macos_probe + cmd/phase0_probe, this job will compile
-  # libnb_host_macos.a with `clang -fobjc-arc` and run examples/demo tests.
+  # macOS native host static library (-fobjc-arc), demo ARC gate, and legacy Phase 0 probe.
   macos-host:
     name: macos-host (macos-latest)
     runs-on: macos-latest
@@ -68,11 +64,19 @@ jobs:
       - name: moon update
         run: moon update
 
+      - name: Build libnb_host_macos.a (-fobjc-arc)
+        run: |
+          mkdir -p _build/macos
+          /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -c platform/macos/native/nb_host_macos.m -o _build/macos/nb_host_macos.o
+          ar rcs _build/macos/libnb_host_macos.a _build/macos/nb_host_macos.o
+
       - name: moon check (full macOS workspace)
         run: moon check --deny-warn
 
-      - name: moon test (macOS native probes)
-        run: moon test --target native platform/macos_probe cmd/phase0_probe
+      - name: moon test (macOS demo ARC gate & probes)
+        run: moon test --target native examples/demo platform/macos_probe cmd/phase0_probe
 
-      - name: moon build --release (macOS probe)
-        run: moon build --target native --release --strip cmd/phase0_probe
+      - name: moon build --release (macOS demo & probe)
+        run: |
+          moon build --target native --release --strip examples/demo
+          moon build --target native --release --strip cmd/phase0_probe

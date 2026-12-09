@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/macos"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn host_arc_enabled() -> Bool
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror HostError {
+  ArcDisabled
+  AppInitFailed
+}
+
+// Types and methods
+pub struct AppContext {
+  // private fields
+}
+pub fn AppContext::destroy(Self) -> Unit
+pub fn AppContext::gpu_is_uma(Self) -> Bool
+pub fn AppContext::is_alive(Self) -> Bool
+pub fn AppContext::metal_available(Self) -> Bool
+pub fn AppContext::new() -> Self raise HostError
+
+// Type aliases
+
+// Traits

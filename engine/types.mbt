@@ -1,0 +1,345 @@
+///|
+/// Generational identity indexing retained `Scene` slots (R3: integer IDs only).
+#derive(Eq, Debug)
+pub(all) struct StableId {
+  idx : Int32
+  gen : UInt32
+}
+
+///|
+pub fn StableId::invalid() -> StableId {
+  { idx: -1, gen: 0U, }
+}
+
+///|
+/// Structural non-null check only; use `Scene::is_valid(id)` to check generational liveness.
+pub fn StableId::is_present(self : StableId) -> Bool {
+  self.idx >= 0 && self.gen != 0U
+}
+
+///|
+/// Logical point (`pt`) or percentage dimension (`element`/`engine` always operate in `pt`).
+#derive(Eq, Debug)
+pub(all) enum Dim {
+  Auto
+  Pt(Float)
+  Pct(Float)
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum FlexDirection {
+  Row
+  Column
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum AlignItems {
+  Start
+  Center
+  End
+  Stretch
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum JustifyContent {
+  Start
+  Center
+  End
+  SpaceBetween
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum Overflow {
+  Visible
+  Clip
+}
+
+///|
+fn dim_kind_bits(d : Dim) -> UInt32 {
+  match d {
+    Auto => 0U
+    Pt(_) => 1U
+    Pct(_) => 2U
+  }
+}
+
+///|
+fn dim_value(d : Dim) -> Float {
+  match d {
+    Auto => 0.0
+    Pt(v) => v
+    Pct(v) => v
+  }
+}
+
+///|
+fn decode_dim(kinds : UInt32, shift : Int32, val : Float) -> Dim {
+  match (kinds >> shift) & 3U {
+    1U => Pt(val)
+    2U => Pct(val)
+    _ => Auto
+  }
+}
+
+///|
+fn pack_dim_kind(kinds : UInt32, shift : Int32, d : Dim) -> UInt32 {
+  let mask = 3U << shift
+  (kinds & mask.lnot()) | (dim_kind_bits(d) << shift)
+}
+
+///|
+/// Immutable, fully scalarized Flexbox layout style (zero heap sub-allocations,
+/// zero shared mutable aliasing between `Element`, `FrameArena`, and `Scene`).
+/// `border_width` (in logical `pt`) lives exclusively here as the single source of truth.
+#derive(Eq, Debug)
+pub(all) struct LayoutStyle {
+  dim_kinds : UInt32
+  w_val : Float
+  h_val : Float
+  min_w_val : Float
+  min_h_val : Float
+  max_w_val : Float
+  max_h_val : Float
+  flex_grow : Float
+  flex_shrink : Float
+  gap : Float
+  border_width : Float
+  pad_t : Float
+  pad_r : Float
+  pad_b : Float
+  pad_l : Float
+  margin_t : Float
+  margin_r : Float
+  margin_b : Float
+  margin_l : Float
+  direction : FlexDirection
+  align_items : AlignItems
+  justify_content : JustifyContent
+  overflow : Overflow
+}
+
+///|
+pub fn LayoutStyle::default() -> LayoutStyle {
+  {
+    dim_kinds: 0U,
+    w_val: 0.0,
+    h_val: 0.0,
+    min_w_val: 0.0,
+    min_h_val: 0.0,
+    max_w_val: 0.0,
+    max_h_val: 0.0,
+    flex_grow: 0.0,
+    flex_shrink: 1.0,
+    gap: 0.0,
+    border_width: 0.0,
+    pad_t: 0.0,
+    pad_r: 0.0,
+    pad_b: 0.0,
+    pad_l: 0.0,
+    margin_t: 0.0,
+    margin_r: 0.0,
+    margin_b: 0.0,
+    margin_l: 0.0,
+    direction: Column,
+    align_items: Stretch,
+    justify_content: Start,
+    overflow: Visible,
+  }
+}
+
+///|
+pub fn LayoutStyle::w(self : LayoutStyle) -> Dim {
+  decode_dim(self.dim_kinds, 0, self.w_val)
+}
+
+///|
+pub fn LayoutStyle::with_w(self : LayoutStyle, d : Dim) -> LayoutStyle {
+  {
+    ..self,
+    dim_kinds: pack_dim_kind(self.dim_kinds, 0, d),
+    w_val: dim_value(d),
+  }
+}
+
+///|
+pub fn LayoutStyle::h(self : LayoutStyle) -> Dim {
+  decode_dim(self.dim_kinds, 2, self.h_val)
+}
+
+///|
+pub fn LayoutStyle::with_h(self : LayoutStyle, d : Dim) -> LayoutStyle {
+  {
+    ..self,
+    dim_kinds: pack_dim_kind(self.dim_kinds, 2, d),
+    h_val: dim_value(d),
+  }
+}
+
+///|
+pub fn LayoutStyle::min_w(self : LayoutStyle) -> Dim {
+  decode_dim(self.dim_kinds, 4, self.min_w_val)
+}
+
+///|
+pub fn LayoutStyle::with_min_w(self : LayoutStyle, d : Dim) -> LayoutStyle {
+  {
+    ..self,
+    dim_kinds: pack_dim_kind(self.dim_kinds, 4, d),
+    min_w_val: dim_value(d),
+  }
+}
+
+///|
+pub fn LayoutStyle::min_h(self : LayoutStyle) -> Dim {
+  decode_dim(self.dim_kinds, 6, self.min_h_val)
+}
+
+///|
+pub fn LayoutStyle::with_min_h(self : LayoutStyle, d : Dim) -> LayoutStyle {
+  {
+    ..self,
+    dim_kinds: pack_dim_kind(self.dim_kinds, 6, d),
+    min_h_val: dim_value(d),
+  }
+}
+
+///|
+pub fn LayoutStyle::max_w(self : LayoutStyle) -> Dim {
+  decode_dim(self.dim_kinds, 8, self.max_w_val)
+}
+
+///|
+pub fn LayoutStyle::with_max_w(self : LayoutStyle, d : Dim) -> LayoutStyle {
+  {
+    ..self,
+    dim_kinds: pack_dim_kind(self.dim_kinds, 8, d),
+    max_w_val: dim_value(d),
+  }
+}
+
+///|
+pub fn LayoutStyle::max_h(self : LayoutStyle) -> Dim {
+  decode_dim(self.dim_kinds, 10, self.max_h_val)
+}
+
+///|
+pub fn LayoutStyle::with_max_h(self : LayoutStyle, d : Dim) -> LayoutStyle {
+  {
+    ..self,
+    dim_kinds: pack_dim_kind(self.dim_kinds, 10, d),
+    max_h_val: dim_value(d),
+  }
+}
+
+///|
+/// Immutable M1.1 minimal paint properties in logical `pt`
+/// (no `outline_*`; those belong to M1.2 `PaintPatch` / resolved `PaintProps`).
+#derive(Eq, Debug)
+pub(all) struct PaintStyle {
+  bg : @nb.Color
+  border_color : @nb.Color
+  radius : @nb.Corners
+  shadow_color : @nb.Color
+  shadow_blur_pt : Float
+  shadow_offset_x_pt : Float
+  shadow_offset_y_pt : Float
+  opacity : Float
+}
+
+///|
+pub fn PaintStyle::default() -> PaintStyle {
+  {
+    bg: @nb.Color::transparent(),
+    border_color: @nb.Color::transparent(),
+    radius: @nb.Corners::zero(),
+    shadow_color: @nb.Color::transparent(),
+    shadow_blur_pt: 0.0,
+    shadow_offset_x_pt: 0.0,
+    shadow_offset_y_pt: 0.0,
+    opacity: 1.0,
+  }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct TextStyle {
+  font_size_pt : Float
+  color : @nb.Color
+}
+
+///|
+pub fn TextStyle::default() -> TextStyle {
+  { font_size_pt: 14.0, color: @nb.Color::rgb(255, 255, 255), }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum NodeKindTag {
+  Box
+  Text
+}
+
+///|
+/// Relative layout geometry in logical `pt` (never caches expanded absolute coordinates).
+#derive(Eq, Debug)
+pub(all) struct LayoutRect {
+  x : Float
+  y : Float
+  w : Float
+  h : Float
+  content_w : Float
+  content_h : Float
+}
+
+///|
+pub fn LayoutRect::zero() -> LayoutRect {
+  { x: 0.0, y: 0.0, w: 0.0, h: 0.0, content_w: 0.0, content_h: 0.0, }
+}
+
+///|
+/// Filter all NaN / Inf components to `0.0` at the layout output boundary.
+pub fn LayoutRect::sanitize(self : LayoutRect) -> LayoutRect {
+  {
+    x: @nb.sanitize_float(self.x),
+    y: @nb.sanitize_float(self.y),
+    w: @nb.sanitize_float(self.w),
+    h: @nb.sanitize_float(self.h),
+    content_w: @nb.sanitize_float(self.content_w),
+    content_h: @nb.sanitize_float(self.content_h),
+  }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum SubmitResult {
+  Accepted
+  Retry
+  NeedFull
+  NeedReshape
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum HostSignal {
+  AppearanceChanged(Bool)
+  CloseRequested
+  WindowOccluded
+  WindowExposed
+  ViewportChanged(Int32, Int32, Float)
+}
+
+///|
+pub let dirty_view : UInt32 = 1U
+
+///|
+pub let dirty_layout : UInt32 = 2U
+
+///|
+pub let dirty_paint : UInt32 = 4U
+
+///|
+pub let dirty_scroll : UInt32 = 8U

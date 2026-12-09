@@ -6,6 +6,7 @@ import {
 }
 
 // Values
+pub fn sanitize_float(Float) -> Float
 
 // Errors
 

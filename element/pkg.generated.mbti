@@ -1,0 +1,71 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/element"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+}
+
+// Values
+pub fn[Msg] div() -> Element[Msg]
+
+pub fn[Msg] lower(Element[Msg], @engine.FrameArena) -> ActionTable[Msg]
+
+pub fn[Msg] text(String, size_pt? : Float, color? : @nativebit.Color) -> Element[Msg]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ActionEntry[Msg] {
+  Click(Msg)
+}
+
+pub struct ActionTable[Msg] {
+  // private fields
+}
+pub fn[Msg] ActionTable::dispatch_click(Self[Msg], Int32, Int32) -> Msg?
+pub fn[Msg] ActionTable::length(Self[Msg]) -> Int32
+
+pub(all) struct App[State, Msg] {
+  update : (State, Msg) -> State
+  view : (State) -> Element[Msg]
+  on_host : (@engine.HostSignal) -> Msg?
+}
+pub fn[State, Msg] App::render(Self[State, Msg], State) -> Element[Msg]
+
+pub struct Element[Msg] {
+  // private fields
+}
+pub fn[Msg] Element::align_items(Self[Msg], @engine.AlignItems) -> Self[Msg]
+pub fn[Msg] Element::bg(Self[Msg], @nativebit.Color) -> Self[Msg]
+pub fn[Msg] Element::border(Self[Msg], Float, @nativebit.Color) -> Self[Msg]
+pub fn[Msg] Element::child(Self[Msg], Self[Msg]) -> Self[Msg]
+pub fn[Msg] Element::child_opt(Self[Msg], Self[Msg]?) -> Self[Msg]
+pub fn[Msg] Element::children(Self[Msg], Array[Self[Msg]]) -> Self[Msg]
+pub fn[Msg] Element::col(Self[Msg]) -> Self[Msg]
+pub fn[Msg] Element::flex_grow(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::gap(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::h(Self[Msg], @engine.Dim) -> Self[Msg]
+pub fn[Msg] Element::h_pt(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::is_sealed(Self[Msg]) -> Bool
+pub fn[Msg] Element::justify_content(Self[Msg], @engine.JustifyContent) -> Self[Msg]
+pub fn[Msg] Element::key(Self[Msg], UInt64) -> Self[Msg]
+pub fn[Msg] Element::key_str(Self[Msg], String) -> Self[Msg]
+pub fn[Msg, Out] Element::map(Self[Msg], (Msg) -> Out) -> Self[Out]
+pub fn[Msg] Element::margin(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::on_click(Self[Msg], Msg) -> Self[Msg]
+pub fn[Msg] Element::opacity(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::overflow(Self[Msg], @engine.Overflow) -> Self[Msg]
+pub fn[Msg] Element::padding(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::radius(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::row(Self[Msg]) -> Self[Msg]
+pub fn[Msg] Element::seal(Self[Msg]) -> Unit
+pub fn[Msg] Element::shadow(Self[Msg], @nativebit.Color, Float, offset_x_pt? : Float, offset_y_pt? : Float) -> Self[Msg]
+pub fn[Msg] Element::w(Self[Msg], @engine.Dim) -> Self[Msg]
+pub fn[Msg] Element::w_pt(Self[Msg], Float) -> Self[Msg]
+
+// Type aliases
+
+// Traits

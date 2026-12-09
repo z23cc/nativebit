@@ -80,6 +80,14 @@ extern "C" fn nb_host_offscreen_read_pixel(
 ) -> UInt32 = "nb_host_offscreen_read_pixel"
 
 ///|
+#borrow(out_rgba)
+extern "C" fn nb_host_offscreen_read_rgba(
+  target_handle : Int64,
+  out_rgba : FixedArray[Byte],
+  out_cap : Int32,
+) -> Int32 = "nb_host_offscreen_read_rgba"
+
+///|
 #borrow(path_utf8)
 extern "C" fn nb_host_offscreen_save_png(
   target_handle : Int64,
@@ -271,7 +279,8 @@ pub fn host_now_ns() -> UInt64 {
 }
 
 ///|
-/// Pull-based drain of the C→MoonBit binary event ring (`wait_ms < 0` blocks with 0% idle CPU).
+/// Pull-based drain of the C→MoonBit binary event ring (`wait_ms < 0` blocks with 0% idle CPU once
+/// `NSApp` is bootstrapped by window creation; returns immediately with `[]` before any window exists).
 /// Reuses an internal buffer (0 bytes allocated on empty wakes, zero intermediate copy on decode).
 /// Optional `on_live_resize` is invoked strictly on the main thread during macOS modal window-border
 /// live resize (coalesced before CoreAnimation's transaction commit, non-reentrant).
@@ -467,6 +476,8 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn release_shape(
 /// Offscreen Metal `BGRA8Unorm_sRGB` render target for NBFP v1 verification and `--snap`.
 pub struct OffscreenTarget {
   priv mut handle : Int64
+  priv width_px : Int32
+  priv height_px : Int32
 }
 
 ///|
@@ -480,7 +491,7 @@ pub fn OffscreenTarget::new(
   }
   let handle = nb_host_offscreen_create(app.handle, width_px, height_px)
   guard handle != 0L else { raise TargetInitFailed }
-  { handle, }
+  { handle, width_px, height_px, }
 }
 
 ///|
@@ -510,6 +521,29 @@ pub fn OffscreenTarget::read_pixel(
     @nb.Color::transparent()
   } else {
     @nb.Color(nb_host_offscreen_read_pixel(self.handle, x_px, y_px))
+  }
+}
+
+///|
+/// Read back the entire offscreen target as tightly packed sRGB RGBA8 bytes (`width * height * 4`)
+/// using a single GPU blit. Returns an empty array if destroyed or readback fails.
+pub fn OffscreenTarget::read_all_rgba(
+  self : OffscreenTarget,
+) -> FixedArray[Byte] {
+  if self.handle == 0L || self.width_px <= 0 || self.height_px <= 0 {
+    return FixedArray::make(0, b'\x00')
+  }
+  let total_i64 = self.width_px.to_int64() * self.height_px.to_int64() * 4L
+  if total_i64 <= 0L || total_i64 > 268_435_456L {
+    return FixedArray::make(0, b'\x00')
+  }
+  let total = total_i64.to_int()
+  let out = FixedArray::make(total, b'\x00')
+  let got = nb_host_offscreen_read_rgba(self.handle, out, total)
+  if got == total {
+    out
+  } else {
+    FixedArray::make(0, b'\x00')
   }
 }
 

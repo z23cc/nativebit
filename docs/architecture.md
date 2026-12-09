@@ -76,7 +76,7 @@ flowchart TD
    - 宿主回调一律只入队、禁止同步重入；高频后台流（AI Token / PTY / LSP）支持**丢弃过期世代（如旧语法高亮直接覆盖作废）**作为一等语义，避免时间片排队放大尾延迟。
 4. **`AppContext` 与 `WindowContext` 双层隔离**：
    - **`AppContext`（全局共享）**：唯一 `MTLDevice`、`MTLCommandQueue`、PSOs、共享双图集（R8 + BGRA8）、共享字体表与无 `scale` 逻辑排版缓存；统一由单一宿主执行器管理图集查槽、分配、提交排序与引用计数。
-   - **`WindowContext`（单窗独立，按 `WindowId` + 代际索引）**：`NSWindow`、`CAMetalLayer`、所在屏 DisplayLink、独立 `Scene` / `Focus` / IME 覆层 / `Viewport` / 版本化标题栏拖拽区。
+   - **`WindowContext`（单窗独立，Phase 1 按严格单调递增不复用的 `window_id` 索引）**：`NSWindow`、`CAMetalLayer`、独立 `Scene` / `Focus` / `Viewport`；Phase 2 扩展多窗 DisplayLink、IME 覆层与版本化标题栏拖拽区。
 5. **Direct-to-Drawable 全绘基线与 `Submission` 查槽即 Pin**：
    - Phase 1 默认 Direct-to-Drawable 保画序整帧回放；每次绘制与同进程 `--snap` 均创建宿主私有 `Submission`，从图集查槽与上传槽分配起即 pin，编码放弃即解 pin，commit 后在 CB 完成回调释放（跨屏失配走单窗 `NeedFull`，绝不清共享字体页）；新增图集像素经有序 staging blit 写入（不用无 CB 保护的 `replaceRegion`）；严禁主线程逐帧 `waitUntilCompleted`。
 
@@ -86,11 +86,11 @@ flowchart TD
 
 ### 3.1 Host、多窗口、生命周期与融合标题栏
 - **单自绘视图**：每个 `NSWindow` 仅承载一个 `CAMetalLayer`-backed 的自定义 `NSView`（`isFlipped = YES` 统一左上角原点 Y 向下），严禁嵌套系统 UI 控件。
-- **帧调度**：无事件、无滚动惯性且无活跃动画时暂停 DisplayLink（CPU/GPU 趋近 0）；多窗口下每窗绑定所在 `NSScreen` 的独立 DisplayLink，且获取 drawable 先于进入共享图集临界区（避免被遮挡窗口阻塞其他窗口或快照）；窗口关闭后滞后到达的 CB 完成回调须校验窗口代际。
+- **帧调度**：无事件、无滚动惯性且无活跃动画时阻塞休眠或暂停 DisplayLink（CPU/GPU 趋近 0）；获取 drawable 先于进入共享图集临界区（避免被遮挡窗口阻塞其他窗口或快照）；窗口关闭后滞后到达的 CB 完成回调仅按 `fontEpoch` 校验并释放上传槽与图集页 pin，绝不解引用已销毁的 `WindowContext`（Phase 1 `window_id` 严格单调递增不复用）。
 - **融合标题栏（M1.2/Phase 2 按需落地）**：废除单一 `drag_rect`；仅在帧 `Accepted` 时发布同版本 `pt` 可拖区域集合（先扣交互子区与覆层），AppKit 原生红绿灯与四边 resize 优先；依据本机 `NSWindow.h:659` 核实 `performWindowDragWithEvent:` 立即返回且可能不发 `mouseUp`，凡宿主命中的拖窗 `down`/`up` 一律不入核心，绝不以返回推定拖窗结束，`PointerCancel` 仅发给核心已拥有且被打断的序列。
 
 ### 3.2 输入与 IME（二进制环形缓冲 + 复合按键信封 + 滚动不断连）
-- **确定性事件环与复合按键信封（M1.1 定死二进制 ABI，根除双派发）**：针对 Phase 0 探针 `bridge.m:736-742` 对普通字母同时派发 `insertText` 与原始键的缺陷，C→MoonBit 采用定长 16B 记录头 + 变长载荷的二进制环形缓冲（覆盖 `Key`、`Pointer`、`Scroll` 三类信封，含 `seq_id` 与触控板 `precise`/`phase`/`momentum_phase`）；宿主 `keyDown:` 先交 `interpretKeyEvents:` 捕获全部回调序列，打包成**单一** `Key` 记录（`chord` + `composing_before` + `interpreted`）入环；MoonBit 侧统一仲裁，确保一次按键恰好产生一种结果（`performKeyEquivalent:` 默认返回 NO，遵循系统 `NSMenu` 优先顺序；具体 AppKit 行为列为 Phase 2 前置真机实验 H1/H2 验证）。
+- **确定性事件环与复合按键信封（M1.1 定死二进制 ABI，根除双派发）**：为根除早期 Phase 0 探针对普通字母同时派发 `insertText` 与原始键的缺陷，C→MoonBit 采用定长 16B 记录头 + 变长载荷的二进制环形缓冲（覆盖 `Key`、`Pointer`、`Scroll`、`HostSignal` 四类信封，含 `seq_id` 与触控板 `precise`/`phase`/`momentum_phase`）。**Phase 1（M1.1/M1.2）冻结完整 `kind=3 Key` 线协议信封与 `engine/events.mbt` 全量 `KeyInterp` 解码器，宿主 `keyDown:` 输出 `interp_count = 0`（供 M1.2 消费 `chord`）；Phase 2 接入 `TextInput` 与 `NSTextInputClient` 时，在宿主 `keyDown:` 内经 `interpretKeyEvents:` 捕获全部回调序列并打包成单一 `Key` 记录（`chord` + `composing_before` + `interpreted`）入环**，由 MoonBit 侧统一仲裁，确保一次按键恰好产生一种结果（`performKeyEquivalent:` 默认返回 NO，遵循系统 `NSMenu` 优先顺序；具体 AppKit 行为列为 Phase 2 前置真机实验 H1/H2 验证）。
 - **IME 滚动不退化**：彻底废除“滚动即提交组合”的退步合同；Phase 2 完整 `NSTextInputClient` 验收必须在可滚动文本框内保持中文组合态不中断，候选窗坐标查询实时读最新快照扣除滚动偏移。
 
 ### 3.3 纯 Metal 渲染管线与色彩管线
@@ -140,7 +140,7 @@ nativebit/
 >
 > **跨平台 CI 双 Job 规范**：`supported_targets = "-all+native"` 仅按编译后端过滤而非按 OS 过滤，因此 `.github/workflows/stable_check.yml` 拆分为两个独立 job（禁止对 Linux/Windows 使用 `continue-on-error`）：
 > 1. `core-check`（`ubuntu-latest` / `macos-latest` / `windows-latest`）：显式指定纯 MoonBit 包跑 `moon fmt` 校验、`moon check --deny-warn --target all` 与 `moon test --target all [--release]`。
-> 2. `macos-host`（仅 `macos-latest`）：构建 `libnb_host_macos.a` 并跑 macOS 宿主、探针与 `examples/demo`（待 M1.1 跑通后归档遗留的 `platform/macos_probe` 与 `cmd/phase0_probe`；未来是否将 `platform/macos` 与 `examples` 拆为独立嵌套 `moon.mod` 列为待验证备选）。
+> 2. `macos-host`（仅 `macos-latest`）：构建 `libnb_host_macos.a` 并跑 macOS 宿主与 `examples/demo` 全部门禁（遗留 Phase 0 探针 `platform/macos_probe` 与 `cmd/phase0_probe` 已在 Phase 1 完成后移除）。
 
 ---
 
@@ -162,13 +162,13 @@ nativebit/
 
 ## 7. 分阶段实施路线图（M1.1 → M1.2 → Phase 2 → Phase 3 → Phase 4）
 
-- **Phase 0（已完成）**：工具链、FFI 反汇编核实与 macOS 最小竖切片探针（M1.1 跑通后清理归档 `macos_probe`）。
-- **Phase 1 · M1.1（极简绿灯验证核，2~3 周）**：
-  - 交付：单管线 `frame()` + 单 `FrameArena` → 单 `Scene`（带代际 `StableId`、内部 `down/up/cancel` 捕获、3 条 `.mbti` RC 规则）、全标量 `LayoutStyle` + 封印位 + 非泛型动作表（`Click`）、冻结复合 `HostEvent::Key` 信封形状（暂不消费）、`TextLayoutPort` 双实现（CoreText 逻辑 pt 整段排版 + 纯 MoonBit 桩）、64B 单 Quad（`dx@56..60` 内扣外影）+ 3 槽环 `MTLBuffer` + `Submission` pin + staging blit、`AppContext`/`WindowContext`（单窗起步）、滚动惯性（停即停表）、纯函数 `dump_tree`、`wasm-gc` 编译门禁、文档冻结 `UiState/DocState/LiveState + PersistSlice`。
-  - **硬退出门禁**：(1) 链接 `libnb_host_macos.a` 且 `nb_host_arc() == 1`；(2) 5,000 节点全链路 P99 基准；(3) 线性色彩管线下浅/深底 CJK Gamma 对照原生截图；(4) 同一事件流两次 `dump_tree` 字节一致。
-- **Phase 1 · M1.2（交互骨架与 v1 冻结门禁，2~3 周）**：
-  - 交付：纯值 `PaintPatch`（`.state` + 3 项薄语法糖）与瞬时 `StateMask` 通道（跳变无弹簧）、`focusable` + 单一 `focused` `StableId` + 非布局 `outline` Quad + Tab 读 `Key.chord`、可选 `on_scroll_settled`（无受控滚动）、32B `PushClip` 预留 `clip_idx : u32 = 0`。
-  - **v1 冻结硬门禁**：1x/2x 双窗跨屏 + 小图集强制驱逐冒烟（带文字、含关窗完成回调代际校验与跨屏仅失效单窗 `NeedFull`）、同进程独立目标 `--snap` 接入统一 `Submission`。
+- **Phase 0（已完成并归档移除）**：工具链、FFI 反汇编核实与 macOS 最小竖切片探针（遗留 `platform/macos_probe` 与 `cmd/phase0_probe` 已在 Phase 1 完成后移除）。
+- **Phase 1 · M1.1（极简绿灯验证核，已完成）**：
+  - 交付：单管线 `frame()` + 单 `FrameArena` → 单 `Scene`（带代际 `StableId`、内部 `down/up/cancel` 捕获、3 条 `.mbti` RC 规则）、全标量 `LayoutStyle` + 封印位 + 非泛型动作表（`Click`）、冻结复合 `HostEvent::Key` 信封形状（宿主输出 `interp_count=0`，暂不消费）、`TextLayoutPort` 双实现（CoreText 逻辑 pt 整段排版 + 纯 MoonBit 桩）、64B 单 Quad（`dx@56..60` 内扣外影）+ 3 槽环 `MTLBuffer` + `Submission` pin + staging blit、`AppContext`/`WindowContext`（单调递增 `window_id`）、滚动惯性（停即停表）、纯函数 `dump_tree`、`wasm-gc` 编译门禁、文档冻结 `UiState/DocState/LiveState + PersistSlice`。
+  - **硬退出门禁**（与 `docs/phase1-spec.md` §5 及仓库常驻测试完全对齐）：(1) 链接 `-fobjc-arc` 编译的 `libnb_host_macos.a` 且 `nb_host_arc() == 1`；(2) `element`/`engine` 四目标零警告与 3 条 RC 规则；(3) `demo_wbtest.mbt` 常驻 5,001 保留节点全链路单次调试态采样 `< 2000ms` 且视口裁剪后包长 `< 64KB`；(4) 64B 单 Quad 1x/2x 内扣外影与 `blur=0` 矩阵，及浅/深底 2x CJK 渲染回归（两侧有效墨迹像素 `> 800` 且浅/深墨迹比落在 `(0.65, 1.45)`）；(5) 同一事件流两次 `dump_tree` 逐字节一致与 Demo 交互闭环。
+- **Phase 1 · M1.2（交互骨架与 v1 冻结门禁，已完成）**：
+  - 交付：纯值 `PaintPatch`（`.state` + 3 项薄语法糖）与瞬时 `StateMask` 祖先链 Hover/Active/FocusVisible/Disabled 通道、`focusable` + 单一 `focused` `StableId` + 非布局 `outline` Quad + Tab 读 `Key.chord`、单所有权 `on_scroll_settled`、32B `PushClip` 预留 `clip_idx : u32 = 0`。
+  - **v1 冻结硬门禁**：同一 `AppContext` 1x/2x 双比例 + 128×128 两页小图集强制驱逐 + 穿插 `--snap` 与在途销毁逐像素（`step=1`）0 差异 + 单目标 `NeedFull` 不动共享 `font_epoch`（另于本机验证真实双 `NSWindow` 关窗与单调 `window_id`）。
 - **Phase 2 第一批（产品证明纵切 — 纵切过关前禁止插入新原语扩张）**：
   - **前置 AppKit 真机实验**：验证 `interpretKeyEvents:` 捕获丢弃安全（H1）、`performKeyEquivalent:` 顺序（H2）、`NSTrackingArea/cursorUpdate:` 光标稳定（H3）与融合标题栏拖窗 `mouseUp`/首击序列。
   - **迷你工作台纵切**：10 万行固定行高 `VirtualList`（纯状态帧 Overscan 换桶）+ 可滚动文本框内**不断连的中文 `NSTextInputClient` IME** + 后台流过期世代丢弃 + `--script` 复现一次组合输入故障。

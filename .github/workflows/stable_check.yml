@@ -47,7 +47,7 @@ jobs:
       - name: moon test --release (pure MoonBit packages, all targets)
         run: moon test --target all --release ${{ env.PURE_TEST_PKGS }}
 
-  # macOS native host static library (-fobjc-arc), demo ARC gate, and legacy Phase 0 probe.
+  # macOS native host static library (-fobjc-arc) and demo gates.
   macos-host:
     name: macos-host (macos-latest)
     runs-on: macos-latest
@@ -77,10 +77,8 @@ jobs:
       - name: moon check (full macOS workspace)
         run: moon check --deny-warn
 
-      - name: moon test (macOS demo ARC gate & probes)
-        run: moon test --target native examples/demo platform/macos_probe cmd/phase0_probe
+      - name: moon test (macOS demo & Phase 1 gates)
+        run: moon test --target native examples/demo
 
-      - name: moon build --release (macOS demo & probe)
-        run: |
-          moon build --target native --release --strip examples/demo
-          moon build --target native --release --strip cmd/phase0_probe
+      - name: moon build --release (macOS demo)
+        run: moon build --target native --release --strip examples/demo

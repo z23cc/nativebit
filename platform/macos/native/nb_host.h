@@ -145,6 +145,9 @@ int32_t nb_host_offscreen_submit(
     int32_t packet_len);
 // Read back encoded sRGB RGBA8 pixel (R | G<<8 | B<<16 | A<<24) after waiting for target's last CB.
 uint32_t nb_host_offscreen_read_pixel(int64_t target_handle, int32_t x_px, int32_t y_px);
+// Read back the entire offscreen target into RGBA8 bytes (width * height * 4) with a single GPU blit.
+// Returns exact bytes written on success, or 0 on error / insufficient capacity.
+int32_t nb_host_offscreen_read_rgba(int64_t target_handle, uint8_t *out_rgba, int32_t out_cap);
 int32_t nb_host_offscreen_save_png(
     int64_t target_handle,
     const uint8_t *path_utf8,
@@ -186,7 +189,8 @@ void nb_host_set_live_resize_callback(int64_t app_handle, NbLiveResizeCallback c
 void nb_host_clear_live_resize_callback(int64_t app_handle);
 
 // Pull-based binary event ring drain matching engine/events.mbt wire layout.
-// wait_ms < 0: block until an event arrives (0% idle CPU);
+// wait_ms < 0: block until an event arrives once NSApp is bootstrapped by window creation
+//   (returns 0 immediately before any window exists so headless tests never hang);
 // wait_ms == 0: non-blocking drain;
 // wait_ms > 0: wait up to wait_ms milliseconds if queue is empty.
 // Returns exact bytes written into out_buf (complete 4B-aligned records only),

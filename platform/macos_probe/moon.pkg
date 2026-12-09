@@ -1,9 +1,0 @@
-import {
-  "z23cc/nativebit" @nb,
-}
-
-supported_targets = "-all+native"
-
-options(
-  "native-stub": [ "bridge.m" ],
-)

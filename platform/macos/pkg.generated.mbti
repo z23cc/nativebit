@@ -60,6 +60,7 @@ pub struct OffscreenTarget {
 }
 pub fn OffscreenTarget::destroy(Self) -> Unit
 pub fn OffscreenTarget::new(AppContext, Int32, Int32) -> Self raise HostError
+pub fn OffscreenTarget::read_all_rgba(Self) -> FixedArray[Byte]
 pub fn OffscreenTarget::read_pixel(Self, Int32, Int32) -> @nativebit.Color
 pub fn OffscreenTarget::save_png(Self, Bytes) -> Unit raise HostError
 pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult

@@ -167,10 +167,14 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
       if existing.font_epoch == self.font_epoch &&
         self.shaped_text[slot] == text &&
         self.shaped_size_q[slot] == size_q {
+        let fits = existing.width_pt <= wrap_w + (1.0 : Float) / (64.0 : Float)
         if self.shaped_max_wq[slot] == max_wq ||
+          (!self.shaped_wrapped[slot] && (wrap_w <= 0.0 || fits)) ||
           (
-            !self.shaped_wrapped[slot] &&
-            (wrap_w <= 0.0 || existing.width_pt + (0.5 : Float) <= wrap_w)
+            self.shaped_wrapped[slot] &&
+            wrap_w > 0.0 &&
+            fits &&
+            max_wq <= self.shaped_max_wq[slot]
           ) {
           return existing
         }
@@ -198,15 +202,22 @@ fn Scene::measure_cache_get(
   hq : Int32,
   pwq : Int32,
   phq : Int32,
+  fwq : Int32,
 ) -> (Float, Float)? {
   let c = self.measure_cache[slot]
-  if c.valid0 && c.wq0 == wq && c.hq0 == hq && c.pwq0 == pwq && c.phq0 == phq {
+  if c.valid0 &&
+    c.wq0 == wq &&
+    c.hq0 == hq &&
+    c.pwq0 == pwq &&
+    c.phq0 == phq &&
+    c.fwq0 == fwq {
     Some((c.out_w0, c.out_h0))
   } else if c.valid1 &&
     c.wq1 == wq &&
     c.hq1 == hq &&
     c.pwq1 == pwq &&
-    c.phq1 == phq {
+    c.phq1 == phq &&
+    c.fwq1 == fwq {
     Some((c.out_w1, c.out_h1))
   } else {
     None
@@ -221,6 +232,7 @@ fn Scene::measure_cache_put(
   hq : Int32,
   pwq : Int32,
   phq : Int32,
+  fwq : Int32,
   out_w : Float,
   out_h : Float,
 ) -> Unit {
@@ -233,6 +245,7 @@ fn Scene::measure_cache_put(
       hq0: hq,
       pwq0: pwq,
       phq0: phq,
+      fwq0: fwq,
       out_w0: out_w,
       out_h0: out_h,
       next_evict: 1,
@@ -245,6 +258,7 @@ fn Scene::measure_cache_put(
       hq1: hq,
       pwq1: pwq,
       phq1: phq,
+      fwq1: fwq,
       out_w1: out_w,
       out_h1: out_h,
       next_evict: 0,
@@ -255,7 +269,9 @@ fn Scene::measure_cache_put(
 ///|
 /// Compute intrinsic/desired border-box size `(w_pt, h_pt)` for `slot`.
 /// `avail_w`/`avail_h` carry available wrapping space (`-1.0` = unconstrained);
-/// `pct_w`/`pct_h` carry parent definite inner basis for `Dim::Pct` (`-1.0` when parent axis is `Auto`).
+/// `pct_w`/`pct_h` carry parent definite inner basis for `Dim::Pct` (`-1.0` when parent axis is `Auto`);
+/// `forced_w` (`>= 0.0`) overrides the node's own border-box width during flex re-measurement so
+/// measured height ALWAYS matches the exact width `layout_box` will place this node at.
 fn[T : TextLayoutPort] Scene::measure_node(
   self : Scene,
   slot : Int32,
@@ -264,12 +280,14 @@ fn[T : TextLayoutPort] Scene::measure_node(
   pct_w : Float,
   pct_h : Float,
   shaper : T,
+  forced_w~ : Float = -1.0,
 ) -> (Float, Float) {
   let wq = quantize_pt(avail_w)
   let hq = quantize_pt(avail_h)
   let pwq = quantize_pt(pct_w)
   let phq = quantize_pt(pct_h)
-  match self.measure_cache_get(slot, wq, hq, pwq, phq) {
+  let fwq = quantize_pt(forced_w)
+  match self.measure_cache_get(slot, wq, hq, pwq, phq, fwq) {
     Some(hit) => {
       self.measure_hits = self.measure_hits + 1
       return hit
@@ -287,33 +305,39 @@ fn[T : TextLayoutPort] Scene::measure_node(
     max_f(0.0, @nb.sanitize_float(st.pad_b)) +
     bw * 2.0
 
-  let explicit_w = resolve_dim(st.w(), pct_w)
+  let forced_w_opt : Float? = if forced_w >= 0.0 {
+    Some(max_f(0.0, @nb.sanitize_float(forced_w)))
+  } else {
+    None
+  }
+  let explicit_w = match forced_w_opt {
+    Some(fw) => Some(fw)
+    None => resolve_dim(st.w(), pct_w)
+  }
   let explicit_h = resolve_dim(st.h(), pct_h)
 
   let (raw_w, raw_h) = match self.kinds[slot] {
     Text => {
-      // Apply min_w / max_w BEFORE shaping so wrapped Text computes its true multi-line height!
-      let max_w_opt = resolve_dim(st.max_w(), pct_w)
-      let min_w_opt = resolve_dim(st.min_w(), pct_w)
-      let mut outer_wrap_w : Float = match explicit_w {
-        Some(ew) => ew
-        None => if avail_w >= 0.0 { avail_w } else { -1.0 }
-      }
-      match max_w_opt {
-        Some(mx) =>
-          outer_wrap_w = if outer_wrap_w >= 0.0 {
-            min_f(outer_wrap_w, mx)
-          } else {
-            mx
+      // Apply min_w / max_w BEFORE shaping unless forced_w already carries the clamped flex width.
+      let outer_wrap_w : Float = match forced_w_opt {
+        Some(fw) => fw
+        None => {
+          let max_w_opt = resolve_dim(st.max_w(), pct_w)
+          let min_w_opt = resolve_dim(st.min_w(), pct_w)
+          let mut w0 : Float = match explicit_w {
+            Some(ew) => ew
+            None => if avail_w >= 0.0 { avail_w } else { -1.0 }
           }
-        None => ()
-      }
-      match min_w_opt {
-        Some(mn) =>
-          if outer_wrap_w >= 0.0 && outer_wrap_w < mn {
-            outer_wrap_w = mn
+          match max_w_opt {
+            Some(mx) => w0 = if w0 >= 0.0 { min_f(w0, mx) } else { mx }
+            None => ()
           }
-        None => ()
+          match min_w_opt {
+            Some(mn) => if w0 >= 0.0 && w0 < mn { w0 = mn }
+            None => ()
+          }
+          w0
+        }
       }
       let inner_max_w : Float = if outer_wrap_w >= 0.0 {
         max_f(0.0, outer_wrap_w - pad_h)
@@ -335,9 +359,14 @@ fn[T : TextLayoutPort] Scene::measure_node(
       match (explicit_w, explicit_h) {
         (Some(ew), Some(eh)) => (ew, eh)
         _ => {
-          let clamped_ew : Float? = match explicit_w {
-            Some(ew) => Some(clamp_min_max(ew, st.min_w(), st.max_w(), pct_w))
-            None => None
+          let clamped_ew : Float? = match forced_w_opt {
+            Some(fw) => Some(fw)
+            None =>
+              match explicit_w {
+                Some(ew) =>
+                  Some(clamp_min_max(ew, st.min_w(), st.max_w(), pct_w))
+                None => None
+              }
           }
           let clamped_eh : Float? = match explicit_h {
             Some(eh) => Some(clamp_min_max(eh, st.min_h(), st.max_h(), pct_h))
@@ -383,13 +412,23 @@ fn[T : TextLayoutPort] Scene::measure_node(
               }
             }
           }
-          // Definite Pct basis only when this container's axis is NOT Auto
+          // Definite Pct basis only when this container's own axis resolves to Some (matches layout_box).
           let child_pct_w : Float = match clamped_ew {
-            Some(ew) => max_f(0.0, ew - pad_h)
+            Some(ew) =>
+              if resolve_dim(st.w(), pct_w) is None {
+                -1.0
+              } else {
+                max_f(0.0, ew - pad_h)
+              }
             None => -1.0
           }
           let child_pct_h : Float = match clamped_eh {
-            Some(eh) => max_f(0.0, eh - pad_v)
+            Some(eh) =>
+              if resolve_dim(st.h(), pct_h) is None {
+                -1.0
+              } else {
+                max_f(0.0, eh - pad_v)
+              }
             None => -1.0
           }
 
@@ -480,7 +519,13 @@ fn[T : TextLayoutPort] Scene::measure_node(
                     -1.0
                   }
                   let (_, re_h) = self.measure_node(
-                    ch, nw, c_avail_h, child_pct_w, child_pct_h, shaper,
+                    ch,
+                    nw,
+                    c_avail_h,
+                    child_pct_w,
+                    child_pct_h,
+                    shaper,
+                    forced_w=nw,
                   )
                   nh = re_h
                 }
@@ -507,9 +552,12 @@ fn[T : TextLayoutPort] Scene::measure_node(
       }
   }
 
-  let final_w = clamp_min_max(raw_w, st.min_w(), st.max_w(), pct_w)
+  let final_w = match forced_w_opt {
+    Some(fw) => fw
+    None => clamp_min_max(raw_w, st.min_w(), st.max_w(), pct_w)
+  }
   let final_h = clamp_min_max(raw_h, st.min_h(), st.max_h(), pct_h)
-  self.measure_cache_put(slot, wq, hq, pwq, phq, final_w, final_h)
+  self.measure_cache_put(slot, wq, hq, pwq, phq, fwq, final_w, final_h)
   (final_w, final_h)
 }
 
@@ -538,7 +586,7 @@ pub fn[T : TextLayoutPort] Scene::layout(
     Some(h) => clamp_min_max(h, st.min_h(), st.max_h(), vh)
     None => clamp_min_max(mh, st.min_h(), st.max_h(), vh)
   }
-  self.layout_box(root, 0.0, 0.0, rw, rh, shaper)
+  self.layout_box(root, 0.0, 0.0, rw, rh, vw, vh, shaper)
 }
 
 ///|
@@ -549,6 +597,8 @@ fn[T : TextLayoutPort] Scene::layout_box(
   y : Float,
   w : Float,
   h : Float,
+  pct_w : Float,
+  pct_h : Float,
   shaper : T,
 ) -> Unit {
   let st = self.layouts[slot]
@@ -557,13 +607,15 @@ fn[T : TextLayoutPort] Scene::layout_box(
   let pr = max_f(0.0, @nb.sanitize_float(st.pad_r)) + bw
   let pt = max_f(0.0, @nb.sanitize_float(st.pad_t)) + bw
   let pb = max_f(0.0, @nb.sanitize_float(st.pad_b)) + bw
-  let inner_w = max_f(0.0, w - pl - pr)
-  let inner_h = max_f(0.0, h - pt - pb)
+  let pad_h = pl + pr
+  let pad_v = pt + pb
+  let inner_w = max_f(0.0, w - pad_h)
+  let inner_h = max_f(0.0, h - pad_v)
 
   if self.kinds[slot] is Text {
     let sp = self.ensure_text_shaped(slot, inner_w, shaper)
-    let content_w = max_f(w, sp.width_pt + pl + pr)
-    let content_h = max_f(h, sp.height_pt + pt + pb)
+    let content_w = max_f(w, sp.width_pt + pad_h)
+    let content_h = max_f(h, sp.height_pt + pad_v)
     self.rects[slot] = { x, y, w, h, content_w, content_h, }.sanitize()
     let max_sx = max_f(0.0, content_w - w)
     let max_sy = max_f(0.0, content_h - h)
@@ -602,9 +654,17 @@ fn[T : TextLayoutPort] Scene::layout_box(
   let mut total_grow : Float = 0.0
   let mut total_shrink_weight : Float = 0.0
 
-  // Pct basis for children is definite ONLY when parent's axis is non-Auto (or root/definite)
-  let child_pct_w : Float = inner_w
-  let child_pct_h : Float = if st.h() is Auto { -1.0 } else { inner_h }
+  // Pct basis for children MUST match measure_node: definite ONLY when parent's axis resolves to Some.
+  let child_pct_w : Float = if resolve_dim(st.w(), pct_w) is None {
+    -1.0
+  } else {
+    inner_w
+  }
+  let child_pct_h : Float = if resolve_dim(st.h(), pct_h) is None {
+    -1.0
+  } else {
+    inner_h
+  }
 
   for i = 0; i < n; i = i + 1 {
     let ch = children[i]
@@ -664,10 +724,16 @@ fn[T : TextLayoutPort] Scene::layout_box(
     let mut cr = if st.align_items is Stretch && cross_auto {
       max_f(0.0, inner_cross - margin_cross)
     } else if is_row && cross_auto && (m - base_main[i]).abs() > (0.001 : Float) {
-      // Width changed by flex grow/shrink: re-measure height at the final width!
+      // Width changed by flex grow/shrink: re-measure height at the exact placed width!
       let avail_ch = max_f(0.0, inner_h - margin_cross)
       let (_, re_h) = self.measure_node(
-        ch, m, avail_ch, child_pct_w, child_pct_h, shaper,
+        ch,
+        m,
+        avail_ch,
+        child_pct_w,
+        child_pct_h,
+        shaper,
+        forced_w=m,
       )
       re_h
     } else {
@@ -729,7 +795,7 @@ fn[T : TextLayoutPort] Scene::layout_box(
     } else {
       (pl + cross_offset, pt + cursor_main + mt, cr, m)
     }
-    self.layout_box(ch, cx, cy, cw, ch_h, shaper)
+    self.layout_box(ch, cx, cy, cw, ch_h, child_pct_w, child_pct_h, shaper)
     let placed = self.rects[ch]
     max_right = max_f(max_right, placed.x + placed.w + mr)
     max_bottom = max_f(max_bottom, placed.y + placed.h + mb)

@@ -67,10 +67,10 @@ fn sanitize_quad(q : NbQuad, node_opacity : Float) -> NbQuad {
     } else {
       clean_h
     },
-    r_tl: @nb.sanitize_float(q.r_tl),
-    r_tr: @nb.sanitize_float(q.r_tr),
-    r_br: @nb.sanitize_float(q.r_br),
-    r_bl: @nb.sanitize_float(q.r_bl),
+    r_tl: max_f(0.0, @nb.sanitize_float(q.r_tl)),
+    r_tr: max_f(0.0, @nb.sanitize_float(q.r_tr)),
+    r_br: max_f(0.0, @nb.sanitize_float(q.r_br)),
+    r_bl: max_f(0.0, @nb.sanitize_float(q.r_bl)),
     fill: q.fill.with_opacity(node_opacity),
     border: q.border.with_opacity(node_opacity),
     border_width: if clean_bw < 0.0 {

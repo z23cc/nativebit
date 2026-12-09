@@ -27,9 +27,16 @@ test "basic color and geometry primitives" {
 
 ```sh
 # Check pure MoonBit packages across all backends (wasm, wasm-gc, js, native)
-moon check --deny-warn --target all nativebit.mbt cmd/main
-moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main
+moon check --deny-warn --target all . cmd/main engine element
+moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element
 
-# Run macOS Phase 0 Metal/CoreText probe tests
-moon test --target native platform/macos_probe cmd/phase0_probe
+# Build macOS ARC host static library and run Phase 1 Metal/CoreText/AppKit demo & tests
+mkdir -p _build/macos
+for src in nb_host_macos nb_text_atlas nb_metal_renderer nb_window_macos; do
+  /usr/bin/clang -c -fobjc-arc -Wall -Wextra -Werror -O2 "platform/macos/native/${src}.m" -o "_build/macos/${src}.o"
+done
+rm -f _build/macos/libnb_host_macos.a
+/usr/bin/libtool -static -o _build/macos/libnb_host_macos.a _build/macos/nb_host_macos.o _build/macos/nb_text_atlas.o _build/macos/nb_metal_renderer.o _build/macos/nb_window_macos.o
+MTL_DEBUG_LAYER=1 moon test --target native examples/demo
+moon run --target native --release examples/demo
 ```

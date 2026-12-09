@@ -1399,3 +1399,221 @@ test "M1.2 review regressions: canonical PaintPatch +Inf isolation, nested hover
   assert_eq(rt.state().a_settled, 5)
   assert_false(rt.scene().has_pending_scroll_settle())
 }
+
+///|
+test "Full-repo audit regressions: padded text no false wrap, Auto-width Pct basis parity, ancestor-chain Hover, and negative radius clamp" {
+  // 1. Claude P1-A: padded intrinsic-width text must stay 1 line (no 1-ulp false wrap)
+  let sh = @engine.DeterministicMetricsShaper::new()
+  let arena = @engine.FrameArena::new()
+  let scene = @engine.Scene::new()
+  let padded_row : @element.Element[Unit] = @element.div()
+    .row()
+    .w_pt(300.0)
+    .h_pt(100.0)
+    .child(@element.text("Hi", size_pt=18.0).padding(6.0))
+  let _ = @element.lower(padded_row, arena)
+  scene.reconcile(arena)
+  scene.layout(300.0, 100.0, sh)
+  let row_kids = scene.children_ids(scene.root_id())
+  let sp = scene.shaped_paragraph(row_kids[0]).unwrap()
+  assert_eq(sp.lines.length(), 1)
+  let lr = scene.layout_rect(row_kids[0]).unwrap()
+  assert_true(lr.content_h <= lr.h)
+
+  // 2. Claude P1-B: Auto-width parent with Pct(50) text child keeps consistent measure & layout height
+  let arena2 = @engine.FrameArena::new()
+  let scene2 = @engine.Scene::new()
+  let auto_col : @element.Element[Unit] = @element.div()
+    .w_pt(400.0)
+    .h_pt(300.0)
+    .align_items(Start)
+    .child(
+      @element.div().child(
+        @element.text("123456789012345678901234567890", size_pt=14.0).w(
+          Pct(50.0),
+        ),
+      ),
+    )
+    .child(@element.div().w_pt(50.0).h_pt(20.0))
+  let _ = @element.lower(auto_col, arena2)
+  scene2.reconcile(arena2)
+  scene2.layout(400.0, 300.0, sh)
+  let col_kids = scene2.children_ids(scene2.root_id())
+  let card_r = scene2.layout_rect(col_kids[0]).unwrap()
+  let card_text_id = scene2.children_ids(col_kids[0])[0]
+  let text_r = scene2.layout_rect(card_text_id).unwrap()
+  let sib_r = scene2.layout_rect(col_kids[1]).unwrap()
+  assert_true(card_r.h >= text_r.content_h)
+  assert_true(sib_r.y >= card_r.y + card_r.h)
+
+  // 3. Claude P1-C: ancestor-chain Hover preserves parent button hover_bg when hovering child label
+  // that carries its own unrelated StateDelta (e.g. .state(Disabled, text_color))
+  let hover_c = @nb.Color::rgb(64, 96, 160)
+  let hover_app : @element.App[Unit, Unit] = {
+    update: fn(_, _) { () },
+    view: fn(_) {
+      @element.div()
+      .w_pt(200.0)
+      .h_pt(100.0)
+      .child(
+        @element.div()
+        .key_str("anc-btn")
+        .w_pt(120.0)
+        .h_pt(44.0)
+        .bg(@nb.Color::rgb(20, 30, 40))
+        .radius(-8.0) // Also verify negative radius is clamped to 0.0 in encoded packet
+        .hover_bg(hover_c)
+        .on_click(())
+        .child(
+          @element.text("Label", size_pt=14.0).state(
+            @engine.StateMask::disabled(),
+            @element.patch().text_color(@nb.Color::rgb(120, 120, 120)),
+          ),
+        ),
+      )
+    },
+    on_host: fn(_) { None },
+  }
+  let mut last_pkt : FixedArray[Byte] = FixedArray::make(0, b'\x00')
+  let rt = @element.Runtime::new(hover_app, (), 200.0, 100.0, 1.0)
+  let _ = rt.frame([], 1000UL, sh, fn(p) {
+    last_pkt = p
+    Accepted
+  })
+  // Negative radius on quad 0 must be clamped to 0.0 (offset 16..32 inside quad)
+  let q_off = read_u32_le(last_pkt, 40).reinterpret_as_int()
+  assert_eq(
+    Float::reinterpret_from_uint(read_u32_le(last_pkt, q_off + 16)),
+    0.0,
+  )
+  // Move pointer directly onto the inner styled Text label -> parent button MUST stay Hovered!
+  let _ = rt.frame(
+    [Pointer(1U, 2000UL, 0U, Move, Primary, 0U, 20.0, 10.0)],
+    2000UL,
+    sh,
+    fn(p) {
+      last_pkt = p
+      Accepted
+    },
+  )
+  let btn_id = rt.scene().children_ids(rt.scene().root_id())[0]
+  assert_true(
+    rt.scene().node_state_mask(btn_id).contains(@engine.StateMask::hover()),
+  )
+  assert_eq(rt.scene().resolved_paint(btn_id).unwrap().bg, hover_c)
+
+  // 4. Flex-shrunk explicit-width Text & Box+Pct(50) re-measurement parity (forced_w source fix):
+  // Column(200) > Row(Auto h, Start) > text("a"*30).w(Pt(300)) + sibling
+  let arena3 = @engine.FrameArena::new()
+  let scene3 = @engine.Scene::new()
+  let shrink_text_col : @element.Element[Unit] = @element.div()
+    .w_pt(200.0)
+    .h_pt(300.0)
+    .child(
+      @element.div()
+      .row()
+      .align_items(Start)
+      .child(
+        @element.text("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", size_pt=14.0).w_pt(
+          300.0,
+        ),
+      ),
+    )
+    .child(@element.div().w_pt(50.0).h_pt(20.0))
+  let _ = @element.lower(shrink_text_col, arena3)
+  scene3.reconcile(arena3)
+  scene3.layout(200.0, 300.0, sh)
+  let c3_kids = scene3.children_ids(scene3.root_id())
+  let row3_r = scene3.layout_rect(c3_kids[0]).unwrap()
+  let txt3_id = scene3.children_ids(c3_kids[0])[0]
+  let txt3_r = scene3.layout_rect(txt3_id).unwrap()
+  let sib3_r = scene3.layout_rect(c3_kids[1]).unwrap()
+  assert_eq(txt3_r.w, (200.0 : Float))
+  assert_eq(scene3.shaped_paragraph(txt3_id).unwrap().lines.length(), 2)
+  assert_true(row3_r.h >= txt3_r.content_h)
+  assert_eq(txt3_r.h, txt3_r.content_h)
+  assert_true(sib3_r.y >= row3_r.y + txt3_r.content_h)
+
+  // Column(200) > Row(Auto h, Start) > Box.w(Pt(300)) > text("a"*30).w(Pct(50)) + sibling
+  let arena4 = @engine.FrameArena::new()
+  let scene4 = @engine.Scene::new()
+  let shrink_box_col : @element.Element[Unit] = @element.div()
+    .w_pt(200.0)
+    .h_pt(300.0)
+    .child(
+      @element.div()
+      .row()
+      .align_items(Start)
+      .child(
+        @element.div()
+        .w_pt(300.0)
+        .child(
+          @element.text("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", size_pt=14.0).w(
+            Pct(50.0),
+          ),
+        ),
+      ),
+    )
+    .child(@element.div().w_pt(50.0).h_pt(20.0))
+  let _ = @element.lower(shrink_box_col, arena4)
+  scene4.reconcile(arena4)
+  scene4.layout(200.0, 300.0, sh)
+  let c4_kids = scene4.children_ids(scene4.root_id())
+  let row4_r = scene4.layout_rect(c4_kids[0]).unwrap()
+  let box4_id = scene4.children_ids(c4_kids[0])[0]
+  let box4_r = scene4.layout_rect(box4_id).unwrap()
+  let txt4_id = scene4.children_ids(box4_id)[0]
+  let txt4_r = scene4.layout_rect(txt4_id).unwrap()
+  let sib4_r = scene4.layout_rect(c4_kids[1]).unwrap()
+  assert_eq(box4_r.w, (200.0 : Float))
+  assert_eq(txt4_r.w, (100.0 : Float))
+  assert_eq(scene4.shaped_paragraph(txt4_id).unwrap().lines.length(), 3)
+  assert_true(box4_r.h >= txt4_r.content_h)
+  assert_true(row4_r.h >= txt4_r.content_h)
+  assert_true(sib4_r.y >= row4_r.y + txt4_r.content_h)
+
+  // 5. Residual P1-A' (multi-line padded text 1-ulp reuse) & P1-B' (Auto -> Pct -> Pct basis parity)
+  let arena5 = @engine.FrameArena::new()
+  let scene5 = @engine.Scene::new()
+  let ml_pad : @element.Element[Unit] = @element.div()
+    .w_pt(75.3)
+    .h_pt(300.0)
+    .align_items(Start)
+    .child(
+      @element.text("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", size_pt=14.0).padding(3.3),
+    )
+  let _ = @element.lower(ml_pad, arena5)
+  scene5.reconcile(arena5)
+  scene5.layout(75.3, 300.0, sh)
+  let t5_id = scene5.children_ids(scene5.root_id())[0]
+  let t5_r = scene5.layout_rect(t5_id).unwrap()
+  assert_true(t5_r.content_h <= t5_r.h)
+
+  let arena6 = @engine.FrameArena::new()
+  let scene6 = @engine.Scene::new()
+  let nested_pct : @element.Element[Unit] = @element.div()
+    .w_pt(300.0)
+    .h_pt(300.0)
+    .align_items(Start)
+    .child(
+      @element.div().child(
+        @element.div()
+        .w(Pct(51.0))
+        .child(
+          @element.text("123456789012345678901234567890", size_pt=14.0).w(
+            Pct(66.0),
+          ),
+        ),
+      ),
+    )
+  let _ = @element.lower(nested_pct, arena6)
+  scene6.reconcile(arena6)
+  scene6.layout(300.0, 300.0, sh)
+  let auto_outer = scene6.children_ids(scene6.root_id())[0]
+  let pct_mid = scene6.children_ids(auto_outer)[0]
+  let pct_leaf = scene6.children_ids(pct_mid)[0]
+  let leaf6_r = scene6.layout_rect(pct_leaf).unwrap()
+  let mid6_r = scene6.layout_rect(pct_mid).unwrap()
+  assert_true(leaf6_r.content_h <= leaf6_r.h)
+  assert_true(mid6_r.h >= leaf6_r.content_h)
+}

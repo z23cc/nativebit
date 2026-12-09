@@ -74,6 +74,16 @@ fn Scene::is_hover_suppressed(self : Scene) -> Bool {
 }
 
 ///|
+fn Scene::is_in_hovered_chain(self : Scene, id : StableId) -> Bool {
+  for i = 0; i < self.hovered_chain.length(); i = i + 1 {
+    if self.hovered_chain[i] == id {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn Scene::compute_slot_state_mask(self : Scene, slot : Int32) -> UInt32 {
   if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
     return state_none
@@ -85,7 +95,7 @@ fn Scene::compute_slot_state_mask(self : Scene, slot : Int32) -> UInt32 {
   }
   let id : StableId = { idx: slot, gen: self.slot_gen[slot], }
   let mut mask = state_none
-  if !self.is_hover_suppressed() && self.hovered_node == id {
+  if !self.is_hover_suppressed() && self.is_in_hovered_chain(id) {
     mask = mask | state_hover
   }
   if self.captured_pointer == id && self.pointer_in_captured {
@@ -131,15 +141,61 @@ fn Scene::sync_id_and_mark_paint(self : Scene, id : StableId) -> Bool {
 }
 
 ///|
-fn Scene::set_hovered(self : Scene, next : StableId) -> Bool {
-  if self.hovered_node == next {
+fn Scene::build_hover_chain(self : Scene, leaf : StableId) -> Array[StableId] {
+  let chain : Array[StableId] = []
+  if !self.is_valid(leaf) {
+    return chain
+  }
+  let mut cur = leaf.idx
+  let mut guard_steps = 0
+  while cur >= 0 &&
+        cur < self.alive.length() &&
+        self.alive[cur] &&
+        guard_steps < 128 {
+    if (self.control_flags[cur] & ctrl_disabled) == 0U {
+      chain.push({ idx: cur, gen: self.slot_gen[cur], })
+    }
+    cur = self.parents[cur]
+    guard_steps = guard_steps + 1
+  }
+  chain
+}
+
+///|
+fn hover_chains_equal(a : Array[StableId], b : Array[StableId]) -> Bool {
+  if a.length() != b.length() {
     return false
   }
-  let prev = self.hovered_node
+  for i = 0; i < a.length(); i = i + 1 {
+    if a[i] != b[i] {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn Scene::set_hovered(self : Scene, next : StableId) -> Bool {
+  let next_chain = self.build_hover_chain(next)
+  if self.hovered_node == next &&
+    hover_chains_equal(self.hovered_chain, next_chain) {
+    return false
+  }
+  let old_chain = self.hovered_chain
   self.hovered_node = next
-  let c1 = self.sync_id_and_mark_paint(prev)
-  let c2 = self.sync_id_and_mark_paint(next)
-  c1 || c2
+  self.hovered_chain = next_chain
+  let mut changed = false
+  for i = 0; i < old_chain.length(); i = i + 1 {
+    if self.sync_id_and_mark_paint(old_chain[i]) {
+      changed = true
+    }
+  }
+  for i = 0; i < next_chain.length(); i = i + 1 {
+    if self.sync_id_and_mark_paint(next_chain[i]) {
+      changed = true
+    }
+  }
+  changed
 }
 
 ///|

@@ -200,6 +200,7 @@ priv struct MeasureCache2 {
   hq0 : Int32
   pwq0 : Int32
   phq0 : Int32
+  fwq0 : Int32
   out_w0 : Float
   out_h0 : Float
   valid1 : Bool
@@ -207,6 +208,7 @@ priv struct MeasureCache2 {
   hq1 : Int32
   pwq1 : Int32
   phq1 : Int32
+  fwq1 : Int32
   out_w1 : Float
   out_h1 : Float
   next_evict : Int32
@@ -220,6 +222,7 @@ fn MeasureCache2::empty() -> MeasureCache2 {
     hq0: 0,
     pwq0: 0,
     phq0: 0,
+    fwq0: -1,
     out_w0: 0.0,
     out_h0: 0.0,
     valid1: false,
@@ -227,6 +230,7 @@ fn MeasureCache2::empty() -> MeasureCache2 {
     hq1: 0,
     pwq1: 0,
     phq1: 0,
+    fwq1: -1,
     out_w1: 0.0,
     out_h1: 0.0,
     next_evict: 0,
@@ -300,6 +304,7 @@ pub struct Scene {
   priv mut font_epoch : UInt32
   priv mut dirty : UInt32
   priv mut hovered_node : StableId
+  priv mut hovered_chain : Array[StableId]
   priv mut focused_node : StableId
   priv mut focus_visible : Bool
   priv mut last_pointer_x : Float
@@ -367,6 +372,7 @@ pub fn Scene::new() -> Scene {
     font_epoch: 1U,
     dirty: dirty_view | dirty_layout | dirty_paint,
     hovered_node: StableId::invalid(),
+    hovered_chain: [],
     focused_node: StableId::invalid(),
     focus_visible: false,
     last_pointer_x: 0.0,
@@ -624,6 +630,15 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
   if self.hovered_node.idx == slot {
     self.hovered_node = StableId::invalid()
   }
+  if !self.hovered_chain.is_empty() {
+    let kept : Array[StableId] = []
+    for i = 0; i < self.hovered_chain.length(); i = i + 1 {
+      if self.hovered_chain[i].idx != slot {
+        kept.push(self.hovered_chain[i])
+      }
+    }
+    self.hovered_chain = kept
+  }
   if self.focused_node.idx == slot {
     self.focused_node = StableId::invalid()
     self.focus_visible = false
@@ -715,6 +730,7 @@ fn Scene::write_node_fields(
   if (new_flags & ctrl_disabled) != 0U {
     if self.hovered_node == cur_id {
       self.hovered_node = StableId::invalid()
+      self.hovered_chain = []
     }
     if self.focused_node == cur_id {
       self.focused_node = StableId::invalid()

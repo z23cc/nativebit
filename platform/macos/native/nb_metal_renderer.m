@@ -598,6 +598,34 @@ int32_t nb_metal_submit_to_texture(
     const uint8_t *cmd_base = packet_bytes + hdr.cmd_offset;
 
     do {
+      // Phase A0.5: pre-validate every DrawShape shape_id, fontEpoch, and line range BEFORE
+      // rasterizing or mutating atlas cursors/evictions, so a rejected NeedReshape frame
+      // can never waste atlas capacity or evict another window's hot glyphs.
+      for (uint32_t ci = 0; ci < hdr.cmd_count; ci++) {
+        NbCmdWire cmd;
+        memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
+        if (cmd.tag != NB_CMD_DRAW_SHAPE) {
+          continue;
+        }
+        uint32_t shape_id = cmd.w1;
+        uint32_t line_start = cmd.w2;
+        uint32_t line_count = cmd.w3;
+        NbHostShapedParagraph *para = app.shapeTable[@(shape_id)];
+        if (para == nil || para.fontEpoch != app.fontEpoch) {
+          abort_result = NB_SUBMIT_NEED_RESHAPE;
+          break;
+        }
+        if (para.lineCount < 0 ||
+            line_start > (uint32_t)para.lineCount ||
+            line_count > (uint32_t)para.lineCount - line_start) {
+          abort_result = NB_SUBMIT_RETRY;
+          break;
+        }
+      }
+      if (abort_result != NB_SUBMIT_ACCEPTED) {
+        break;
+      }
+
       if (hdr.cmd_count > 0) {
         cmdSpans = (NbCmdGlyphSpan *)calloc(hdr.cmd_count, sizeof(NbCmdGlyphSpan));
         if (cmdSpans == NULL) {
@@ -1092,6 +1120,40 @@ uint32_t nb_host_offscreen_read_pixel(int64_t target_handle, int32_t x_px, int32
     uint32_t r = px[off + 2];
     uint32_t a = px[off + 3];
     return r | (g << 8) | (b << 16) | (a << 24);
+  }
+}
+
+int32_t nb_host_offscreen_read_rgba(
+    int64_t target_handle, uint8_t *out_rgba, int32_t out_cap) {
+  if (target_handle == 0 || out_rgba == NULL || out_cap <= 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbOffscreenTarget *target =
+        (__bridge NbOffscreenTarget *)(void *)(uintptr_t)target_handle;
+    if (target.widthPx <= 0 || target.heightPx <= 0) {
+      return 0;
+    }
+    uint64_t total = (uint64_t)target.widthPx * (uint64_t)target.heightPx * 4ULL;
+    if (total > (uint64_t)(uint32_t)out_cap || total > (uint64_t)INT32_MAX) {
+      return 0;
+    }
+    if (!nb_sync_offscreen_readback(target)) {
+      return 0;
+    }
+    const uint8_t *src = (const uint8_t *)target.readbackBuffer.contents;
+    if (src == NULL) {
+      return 0;
+    }
+    size_t count = (size_t)target.widthPx * (size_t)target.heightPx;
+    for (size_t i = 0; i < count; i++) {
+      size_t off = i * 4U;
+      out_rgba[off + 0] = src[off + 2]; // R
+      out_rgba[off + 1] = src[off + 1]; // G
+      out_rgba[off + 2] = src[off + 0]; // B
+      out_rgba[off + 3] = src[off + 3]; // A
+    }
+    return (int32_t)total;
   }
 }
 

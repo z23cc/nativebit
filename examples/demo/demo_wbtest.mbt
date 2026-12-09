@@ -688,19 +688,20 @@ fn assert_targets_pixel_identical(
   b : @macos_host.OffscreenTarget,
   w : Int32,
   h : Int32,
-  step : Int32,
 ) -> Unit raise {
+  let pa = a.read_all_rgba()
+  let pb = b.read_all_rgba()
+  let expected = w * h * 4
+  assert_eq(pa.length(), expected)
+  assert_eq(pb.length(), expected)
   let mut mismatches = 0
-  let mut y = 0
-  while y < h {
-    let mut x = 0
-    while x < w {
-      if a.read_pixel(x, y) != b.read_pixel(x, y) {
-        mismatches = mismatches + 1
-      }
-      x = x + step
+  for i = 0; i < expected; i = i + 4 {
+    if pa[i] != pb[i] ||
+      pa[i + 1] != pb[i + 1] ||
+      pa[i + 2] != pb[i + 2] ||
+      pa[i + 3] != pb[i + 3] {
+      mismatches = mismatches + 1
     }
-    y = y + step
   }
   assert_eq(mismatches, 0)
 }
@@ -820,10 +821,48 @@ test "M1.2 Exit Gate 2: v1 freeze dual-scale 1x/2x + small-atlas forced eviction
   assert_true(shared.atlas_evictions() > 0U)
   assert_eq(shared.font_epoch(), epoch_before)
 
-  // Pixel-exact comparison against clean isolated single-window baselines (0 mismatches!)
-  assert_targets_pixel_identical(t_1x, base_t_1x, 280, 140, 2)
-  assert_targets_pixel_identical(t_2x, base_t_2x, 560, 280, 4)
-  assert_targets_pixel_identical(t_snap, base_t_snap, 480, 220, 4)
+  // Pixel-exact comparison (EVERY pixel, all 4 RGBA channels!) against clean isolated baselines (0 mismatches!)
+  assert_targets_pixel_identical(t_1x, base_t_1x, 280, 140)
+  assert_targets_pixel_identical(t_2x, base_t_2x, 560, 280)
+  assert_targets_pixel_identical(t_snap, base_t_snap, 480, 220)
+
+  // Codex P2 regression: rejected NeedReshape frame (valid shape followed by stale shape_id)
+  // MUST pre-validate before rasterizing and NEVER advance atlas evictions.
+  let ev_before_reject = shared.atlas_evictions()
+  let bad_enc = @engine.PacketEncoder::new(
+    99U,
+    280,
+    140,
+    1.0,
+    @nb.Color::rgb(15, 23, 42),
+  )
+  let valid_sp = @engine.TextLayoutPort::shape_paragraph(
+    sh, "有效前缀字形", 16.0, 200.0,
+  )
+  bad_enc.push_shape(
+    valid_sp.shape_id,
+    0U,
+    1U,
+    10.0,
+    10.0,
+    @nb.Color::rgb(255, 255, 255),
+    1.0,
+  )
+  bad_enc.push_shape(
+    999999U, // invalid/stale shape_id
+    0U,
+    1U,
+    10.0,
+    40.0,
+    @nb.Color::rgb(255, 255, 255),
+    1.0,
+  )
+  let bad_pkt = bad_enc.finish()
+  for _k = 0; _k < 6; _k = _k + 1 {
+    assert_eq(t_1x.submit_packet(bad_pkt), NeedReshape)
+  }
+  assert_eq(shared.atlas_evictions(), ev_before_reject)
+  @engine.TextLayoutPort::release_shape(sh, valid_sp.shape_id)
 
   t_1x.destroy()
   t_2x.destroy()
@@ -835,4 +874,136 @@ test "M1.2 Exit Gate 2: v1 freeze dual-scale 1x/2x + small-atlas forced eviction
   base_app_2x.destroy()
   base_t_snap.destroy()
   base_app_snap.destroy()
+}
+
+///|
+test "M1.1 Exit Gates 3 & 4: 5,001-node full pipeline regression and Light/Dark CJK linear stem-darkening quality" {
+  let app = @macos_host.AppContext::new()
+  let shaper = @macos_host.MacosTextShaper::new(app)
+
+  // 1. M1.1 Exit Gate 3: 5,001-node (1 root + 1,000 rows x 5 nodes) view -> lower -> reconcile -> layout -> encode
+  let bench_app : @element.App[Int32, Int32] = {
+    update: fn(_, m) { m },
+    view: fn(sel) {
+      let rows : Array[@element.Element[Int32]] = Array(capacity=1000)
+      for i = 0; i < 1000; i = i + 1 {
+        let is_sel = i == sel
+        rows.push(
+          @element.div()
+          .key((i + 1).to_uint64())
+          .row()
+          .w(Pct(100.0))
+          .h_pt(32.0)
+          .flex_shrink(0.0)
+          .padding(4.0)
+          .gap(8.0)
+          .bg(
+            if is_sel {
+              @nb.Color::rgb(37, 99, 235)
+            } else {
+              @nb.Color::rgb(30, 41, 59)
+            },
+          )
+          .on_click(i)
+          .child(
+            @element.div()
+            .w_pt(16.0)
+            .h_pt(16.0)
+            .bg(@nb.Color::rgb(59, 130, 246)),
+          )
+          .child(@element.text("Row #\{i}", size_pt=13.0))
+          .child(@element.div().flex_grow(1.0))
+          .child(@element.text("OK", size_pt=12.0)),
+        )
+      }
+      @element.div()
+      .key_str("bench-root")
+      .w(Pct(100.0))
+      .h(Pct(100.0))
+      .overflow(Clip)
+      .children(rows)
+    },
+    on_host: fn(_) { None },
+  }
+  let rt = @element.Runtime::new(bench_app, 0, 800.0, 600.0, 2.0)
+  assert_eq(rt.frame([], 1000UL, shaper, fn(_) { Accepted }), Some(Accepted))
+  let count_retained_nodes = fn(scene : @engine.Scene) -> Int32 {
+    let stack : Array[@engine.StableId] = [scene.root_id()]
+    let mut n = 0
+    while stack.length() > 0 {
+      let cur = stack.pop().unwrap()
+      if scene.is_valid(cur) {
+        n = n + 1
+        let kids = scene.children_ids(cur)
+        for i = 0; i < kids.length(); i = i + 1 {
+          stack.push(kids[i])
+        }
+      }
+    }
+    n
+  }
+  // Warm state update (5,001 retained nodes) must complete rapidly with frustum-culled packet
+  assert_eq(count_retained_nodes(rt.scene()), 5001)
+  let mut pkt_bytes = 0
+  let t0 = @macos_host.host_now_ns()
+  rt.dispatch_msg(1)
+  assert_eq(
+    rt.frame([], 2000UL, shaper, fn(p) {
+      pkt_bytes = p.length()
+      Accepted
+    }),
+    Some(Accepted),
+  )
+  assert_eq(count_retained_nodes(rt.scene()), 5001)
+  let elapsed_ms = (@macos_host.host_now_ns() - t0) / 1_000_000UL
+  // Frustum culling keeps encoded packet well under 64 KB even with 5,001 retained nodes
+  assert_true(pkt_bytes > 64 && pkt_bytes < 65536)
+  // Debug/CI single-sample regression upper bound (< 2000 ms)
+  assert_true(elapsed_ms < 2000UL)
+
+  // 2. M1.1 Exit Gate 4: Light (#F1F5F9 + dark ink) and Dark (#0F172A + light ink) CJK rendering
+  let measure_ink = fn(bg : @nb.Color, fg : @nb.Color) -> Int32 raise {
+    let tgt = @macos_host.OffscreenTarget::new(app, 320, 80)
+    let scene = @engine.Scene::new()
+    let arena = @engine.FrameArena::new()
+    let root : @element.Element[Unit] = @element.div()
+      .w_pt(160.0)
+      .h_pt(40.0)
+      .padding(8.0)
+      .bg(bg)
+      .child(@element.text("原生自绘渲染", size_pt=16.0, color=fg))
+    let _ = @element.lower(root, arena)
+    scene.reconcile(arena)
+    scene.layout(160.0, 40.0, shaper)
+    let pkt = scene.encode(160.0, 40.0, 2.0, bg)
+    assert_eq(tgt.submit_packet(pkt), Accepted)
+    let pixels = tgt.read_all_rgba()
+    assert_eq(pixels.length(), 320 * 80 * 4)
+    let mut ink_px = 0
+    for i = 0; i < pixels.length(); i = i + 4 {
+      let dr = (pixels[i].to_int() - bg.r()).abs()
+      let dg = (pixels[i + 1].to_int() - bg.g()).abs()
+      let db = (pixels[i + 2].to_int() - bg.b()).abs()
+      if dr + dg + db > 60 {
+        ink_px = ink_px + 1
+      }
+    }
+    tgt.destroy()
+    ink_px
+  }
+  let light_ink = measure_ink(
+    @nb.Color::rgb(241, 245, 249),
+    @nb.Color::rgb(15, 23, 42),
+  )
+  let dark_ink = measure_ink(
+    @nb.Color::rgb(15, 23, 42),
+    @nb.Color::rgb(241, 245, 249),
+  )
+  // Both Light (stem-darkened gamma 0.46) and Dark (gamma 1.0) CJK glyphs must render substantial,
+  // visually balanced ink coverage (within 35% of each other, no washed-out light text).
+  assert_true(light_ink > 800 && dark_ink > 800)
+  let ratio = Float::from_int(light_ink) / Float::from_int(dark_ink)
+  assert_true(ratio > (0.65 : Float) && ratio < (1.45 : Float))
+
+  app.destroy()
 }

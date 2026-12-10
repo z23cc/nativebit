@@ -173,9 +173,9 @@ nativebit/
 - **Phase 2 第一批（产品证明纵切 P2.1–P2.4，已完成 — 三平台四路 CI 全绿 + 本机 macOS 前台实窗人工验收通过，详见 `docs/phase2-spec.md`）**：
   - **前置 AppKit 真机实验（已完成，macOS 27.0.1 实测固化）**：已验证 `interpretKeyEvents:` 多回调数组/`noop:` 过滤/`discardMarkedText` 客户端自清/`invalidateCharacterCoordinates`（H1）、`performKeyEquivalent:` 默认返回 NO 与 `NSMenu` 分工（H2）、`NSTrackingInVisibleRect` + `cursorUpdate:` 光标稳定（H3）与融合标题栏 `32.0pt` 动态安全区 + `performWindowDragWithEvent:`（H4）。
   - **迷你工作台纵切（P2.1–P2.4，已完成并收官）**：10 万行固定行高 `VirtualList`（无垫片 `Double` 虚拟原点 + `max_scroll_d`/`child_origin_d` 统一真源 + 电平收敛 + 一次性 `ScrollRequest` + Level 2.5 `Up/Down` 导航）+ 可滚动文本框内**不断连的中文 `NSTextInputClient` IME**（宿主同步 UTF-16 镜像 + 双通道 `edit_seq` 围栏 + `TextOverlay` 零 NBFP 升级绘制）+ 双模式两阶段后台流闸门 `StreamGate`（`Replace`/`Append` 到达序与过期世代丢弃）+ 单写者 `encode_event_ring` 驱动的 `--script` 复现 + `examples/workbench` 融合标题栏工作台（6 元组 `metricsGen` KVO 与 `Accepted` 后安全 `drag_rects`）。
-- **Phase 2 第二批（P2.5–P2.11，v2 红队定稿详见 `docs/phase2-batch2-spec.md`）**：
-  - Wave 1（P2.5–P2.6）：`decode_packet`/`encode_decoded`、6 项物理不变量 `audit()`、确定性 `NBFP → SVG`、有状态 `AgentCursor`/`eval_agent_line` 与 `<100KB wasm-gc` 预览器；
-  - Wave 2（P2.7–P2.9）：`focus_scope`/`focus_group`/`keymap` 稀疏列与 F1/F3 仲裁、常驻栈根有序 Overlay（废除 6 档 `LayerBand`）+ Theme 热换/`PersistSlice`、`base/` 6 类薄受控原语；
-  - Wave 3（P2.10–P2.11）：闭式解析弹簧（`now_ns - t0_ns` + 双 ε + `pending_terminal_accept`）、NBFP v1 协商扩展 `submit_ext`（opt-in 圆角 SDF 裁剪 + R8 图标图集）与只读 UI Inspector；触控板橡皮筋与 profile 驱动宿主 ASCII 快路径列为按需门控项。
+- **Phase 2 第二批（P2.5–P2.11，已完成并全面收官 — 总纲见 `docs/phase2-batch2-spec.md`，Wave 3 详规见 `docs/phase2-p210-spring-spec.md` 与 `docs/phase2-p211-inspector-spec.md`）**：
+  - Wave 1（P2.5–P2.6，已完成）：`decode_packet`/`encode_decoded`、6 项物理不变量 `audit()`、确定性 `NBFP → SVG`、有状态 `AgentCursor`/`eval_agent_line` 与 `<100KB wasm-gc` 预览器（零 imports，当前锁定 `97,212 B` / `484` 函数）；
+  - Wave 2（P2.7–P2.9b，已完成）：`focus_scope`/`focus_group`/`keymap` 稀疏列与 F1/F3 仲裁、常驻栈根有序 Overlay（废除 6 档 `LayerBand`）+ Theme 热换/`PersistSlice`、`base/` 6 类薄受控原语及工作台接入；
+  - Wave 3（P2.10 `41d83a2` + P2.11 `d198b23`，已完成）：闭式解析弹簧（全阻尼域 `Double` 闭式解 + `Affine2D` 呈现变换 + 双 ε `pending_terminal_accept` + 退出动画 `on_exit_done`）、NBFP v1 协商扩展 `submit_ext` / `NBEX` v1（四端同源 opt-in 圆角 SDF 裁剪 + `NbResourceDomain` 隔离的 R8/SF Symbol 图标图集）与非激活 `NSPanel` 只读 UI Inspector（`base/inspector_panel.mbt` + `Cmd+Option+I` + `--script inspector-ext`）；触控板橡皮筋（Opt-1）与 profile 驱动宿主 ASCII 快路径（Opt-2）维持按需门控状态。
 - **Phase 3**：真实旗舰工作台与 OS 外壳完备化（多窗口协同、版本化融合标题栏、`NSMenu`、`NSOpenPanel`/`NSSavePanel`、`.app` 打包、按需 `NSAccessibility` 树、宿主离屏表面句柄承载终端/图表、多行编辑与可变行高列表、按重连实测决定是否立项双进程热重载、按 4K/5K 实测决定是否启用离屏脏区缓存）、对标 Electron 与 NSH 的量化报告。
 - **Phase 4**：多后端拓展（iOS 复用 Metal/CoreText，Windows Win32 + D3D11/12 + DirectWrite，Android 评估 Vulkan/wgpu 与文本整形方案）。

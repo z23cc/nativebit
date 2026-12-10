@@ -194,7 +194,12 @@
 
 ---
 
-## 6. 当前未验证项清单（开工前透明登记）
-1. `examples/web_preview` 最小预览器已于 P2.6 实测编译（`95,974B`），P2.8 隔离冷表后为 `97,211B`，经热路径侵入式链表优化后降至 **`95,563B`**（`< 102,400B` 硬锁，余量 `6,837B`，且 `WebAssembly.Module.imports` 为空），CI `ubuntu-latest` 持续锁死体积与导入白名单。
-2. F3 探针已于 macOS 27.0.1 实测完成（覆盖 `interpretKeyEvents:` 全量 38 组组合键与 ABC/US/Dvorak/DVORAK-QWERTYCMD/Russian/RussianWin/Greek/Hebrew/Arabic `uchr` 表），P2.7 已落地 `nb_key_base_chars` 并将可控事件替身/真实 `NbMetalView` `keyDown:`+`keyUp:`+34k `SpillRef` 回归测试（`platform/macos/native/tests/test_f3_key_norm.m`）固化进 `macos-host` CI；当前仍**未**切换本机全局输入法在真实前台窗口物理敲击非拉丁键盘。
-3. Wave 1（P2.5–P2.6）与 Wave 2（P2.7–P2.9a/P2.9b）已按规范全部落地并通过四后端、Metal 校验与三模型评审；Wave 3（P2.10–P2.11）尚未开始功能代码修改，待展开编码级详细规格后按批实施。
+## 6. 实施收官状态与未验证项清单（透明登记）
+1. **Wave 1–3（P2.5–P2.11）已全部实施合入 `main`**：
+   - Wave 1（P2.5–P2.6 `768476d`）：NBFP v1 对称编解码、6 项不变量审计、确定性 SVG、`AgentCursor` 与 `<100KB wasm-gc` 预览器；
+   - Wave 2（P2.7 `87a40d4` → P2.8 `e91e8ad` → P2.9a `a20153c` → P2.9b `02a6513`）：焦点作用域与 L0–L4 仲裁、F3 键位回归门禁、有序 `layer_stack`、Theme 热换/`PersistSlice`、`base/` 薄原语与工作台升级；
+   - Wave 3（P2.10 `41d83a2` → P2.11 `d198b23`）：闭式解析弹簧与 `Affine2D` 呈现变换（详规 [docs/phase2-p210-spring-spec.md](phase2-p210-spring-spec.md)）、`submit_ext` / `NBEX` v1 协商渲染、圆角 SDF 裁剪、R8/SF Symbol 图标图集与非激活 `NSPanel` 只读 UI Inspector（详规 [docs/phase2-p211-inspector-spec.md](phase2-p211-inspector-spec.md)），跨模型代码评审全员 **PASS**。
+2. **`examples/web_preview.wasm` 体积演进与硬锁**：P2.6 首次实测 `95,974 B` → P2.8 隔离冷表 `97,211 B` → 热路径侵入式链表优化 `95,563 B` → P2.10 `97,019 B` → P2.11 终态 **`97,212 B`**（`< 102,400 B`，余量 `5,188 B`、`484` 个定义函数零新增、`WebAssembly.Module.imports` 为空），CI `ubuntu-latest` 同步锁定体积、函数数与导入白名单。
+3. **透明保留的未人工实操项**：
+   - F3 探针已在 macOS 27.0.1 实测并固化 `platform/macos/native/tests/test_f3_key_norm.m`（9/9）进 `macos-host` CI，当前仍**未**切换本机全局输入法在真实前台窗口物理敲击非拉丁键盘；
+   - P2.11 非激活 `NSPanel` 与独立 `NbResourceDomain` 已由 `MTL_DEBUG_LAYER=1` 离屏像素零干扰测试与原生探针验证，当前仍**未**执行人工物理鼠标/键盘交互式前台窗口实操，且 `d198b23` 的远端 Linux/Windows CI runner 尚待 GitHub Actions 触发运行（本地已跑完等价四后端与 Python/Node 护栏）。

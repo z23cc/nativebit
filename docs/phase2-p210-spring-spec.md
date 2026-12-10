@@ -1,6 +1,8 @@
 # NativeBit Phase 2 · P2.10 闭式解析弹簧实施规范（v3 · 三模型红队终审定稿）
 
-> **基线与红队定稿状态**：承接已完成并合入 `main`（`02a6513`）的 **Wave 1（P2.5–P2.6）与 Wave 2（P2.7–P2.9b）**，将 [docs/phase2-batch2-spec.md](phase2-batch2-spec.md) §3.1 展开为 P2.10 编码级冻结规范。本 v3 定稿已完整吸收两轮三模型设计红队评审（Codex `gpt-6.2-astra` / Claude `opus` / Antigravity `gemini-4-neon`）的全部 `REVISE` 阻断项与实测证据（含 `web_preview.wasm` 体积实测与 Python RK4/高精度数值验证）。P2.11（`submit_ext` 与只读 UI Inspector）待 P2.10 落地后再独立细化。
+> **基线与红队定稿状态**：承接已完成并合入 `main`（`02a6513`）的 **Wave 1（P2.5–P2.6）与 Wave 2（P2.7–P2.9b）**，将 [docs/phase2-batch2-spec.md](phase2-batch2-spec.md) §3.1 展开为 P2.10 编码级冻结规范。本 v3 定稿已完整吸收两轮三模型设计红队评审（Codex `gpt-6.2-astra` / Claude `opus` / Antigravity `gemini-4-neon`）的全部 `REVISE` 阻断项与实测证据（含 `web_preview.wasm` 体积实测与 Python RK4/高精度数值验证）。
+>
+> **实施状态**：**已完成并合入 `main`（`41d83a2`）** — 经跨模型代码评审全员 `PASS+NOTES`，四后端测试、`MTL_DEBUG_LAYER=1`、workbench `--script spring-motion` 与 `web_preview.wasm`（`97,019 B` / `484` 函数 / `0` imports）全部通过。后续 P2.11 亦已于 `d198b23` 落盘。
 
 ---
 

@@ -2,7 +2,7 @@
 
 > **基线与红队定稿说明**：承接已合入 `main`（`41d83a2`）的 Wave 1（P2.5–P2.6）、Wave 2（P2.7–P2.9b）与 Wave 3 P2.10（闭式解析弹簧），将 [docs/phase2-batch2-spec.md](phase2-batch2-spec.md) §3.2 展开为 P2.11 编码级冻结规范。本 v3 定稿已按源头设计完整吸收两轮三模型红队评审（Codex `gpt-6.2-astra` / Claude `opus` / Antigravity `gemini-4-neon`）的全部阻断项与实机 AppKit 探针证据。
 >
-> 注：任何尚未在 P2.11 代码中实测的 GPU 着色器、非激活 `NSPanel` 点击探针、端到端像素读回与最终 `web_preview.wasm` 字节数均作为实施退出门禁实测项，不预先表述为已验证事实。
+> **实施状态**：**已完成并合入 `main`（`d198b23`）** — Phase A（`engine/`）、Phase B（`platform/macos/`）、Phase C（`element/`、`base/inspector_panel.mbt`、`examples/workbench/` 与 CI 门禁）全部落盘并通过跨模型代码评审（Codex & Claude 均 **PASS**）。实测：四后端 Debug/Release `104/104`（native `101 + 3 unsupported`）、`MTL_DEBUG_LAYER=1` 原生 `23/23`、`test_f3_key_norm` `9/9`、workbench 全部 9 条 `--script`（含 `inspector-ext`）、`examples/web_preview.wasm` 实测 **`97,212 B`**（`484` 定义函数、`0` imports、余量 `5,188 B`）。未实测项：物理鼠标/键盘人工交互会话中的前台 `NSPanel` 实操体验与远端 Linux/Windows CI runner。
 
 ---
 

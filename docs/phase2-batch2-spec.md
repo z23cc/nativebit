@@ -186,6 +186,6 @@
 ---
 
 ## 6. 当前未验证项清单（开工前透明登记）
-1. `examples/web_preview` 最小预览器的实际未压缩 `.wasm` 字节数尚未实测（将在 P2.6 首次编译验证并强制满足 `< 102400B`）。
+1. `examples/web_preview` 最小预览器已于 P2.6 实测编译：`moon build --target wasm-gc --release --strip examples/web_preview` 产出未压缩 `.wasm` 为 `95,974` 字节（`< 102,400B` 硬锁，且 `WebAssembly.Module.imports` 为空），CI `ubuntu-latest` 持续锁死体积与导入白名单。
 2. F3 探针已于 macOS 27.0.1 实测完成（覆盖 `interpretKeyEvents:` 全量 38 组组合键与 ABC/US/Dvorak/DVORAK-QWERTYCMD/Russian/RussianWin/Greek/Hebrew/Arabic `uchr` 表），但**未**切换本机全局输入法在真实前台窗口物理敲击非拉丁键盘；P2.7 落地 `charactersByApplyingModifiers:` 后结合前台实测复验。
-3. 尚未开始 P2.5+ 功能代码修改，本文经三路设计红队修订后作为 P2.5 开工冻结规范。
+3. P2.7–P2.11 尚未开始功能代码修改，本文对应条目作为冻结规划规范，待按批实施与多模型复审。

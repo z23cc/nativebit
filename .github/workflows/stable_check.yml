@@ -47,6 +47,135 @@ jobs:
       - name: moon test --release (pure MoonBit packages, all targets)
         run: moon test --target all --release ${{ env.PURE_TEST_PKGS }}
 
+      - name: Verify pure package boundaries & web_preview import whitelist
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          def strip_comments_preserve_strings(text: str) -> str:
+              out = []
+              i = 0
+              n = len(text)
+              in_str = False
+              while i < n:
+                  ch = text[i]
+                  if in_str:
+                      out.append(ch)
+                      if ch == "\\" and i + 1 < n:
+                          out.append(text[i + 1])
+                          i += 2
+                          continue
+                      if ch == '"':
+                          in_str = False
+                      i += 1
+                      continue
+                  if ch == '"':
+                      in_str = True
+                      out.append(ch)
+                      i += 1
+                  elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+                      i += 2
+                      while i < n and text[i] != "\n":
+                          i += 1
+                  elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+                      i += 2
+                      while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                          i += 1
+                      i += 2
+                  else:
+                      out.append(ch)
+                      i += 1
+              return "".join(out)
+
+          forbidden_native_keys = ("native-stub", "cc-link-flags", "cc-flags", "stub-cc-flags")
+          pure_manifests = [
+              "engine/moon.pkg",
+              "element/moon.pkg",
+              "examples/web_preview/moon.pkg",
+          ]
+          if pathlib.Path("base/moon.pkg").exists():
+              pure_manifests.append("base/moon.pkg")
+
+          for path in pure_manifests:
+              cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
+              for key in forbidden_native_keys:
+                  if re.search(rf'(^|[\s{{,"]){re.escape(key)}([\s":=}}]|$)', cleaned):
+                      sys.exit(f"FORBIDDEN native key '{key}' found in {path}")
+
+          wp_cleaned = strip_comments_preserve_strings(
+              pathlib.Path("examples/web_preview/moon.pkg").read_text(encoding="utf-8")
+          )
+          blocks = re.findall(r"\bimport\s*\{(.*?)\}", wp_cleaned, flags=re.S)
+          if not blocks:
+              sys.exit("examples/web_preview/moon.pkg missing import block")
+          imports = set()
+          for blk in blocks:
+              imports.update(re.findall(r'"([^"]+)"', blk))
+          allowed = {"z23cc/nativebit", "z23cc/nativebit/engine"}
+          extra = imports - allowed
+          if extra or not imports:
+              sys.exit(f"examples/web_preview/moon.pkg imports {sorted(imports)} violate whitelist {sorted(allowed)}")
+          print("Package guardrails PASS:", sorted(imports))
+          PY
+
+      - name: Build & lock <100KB wasm-gc web_preview (uncompressed)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          moon check --deny-warn --target wasm-gc examples/web_preview
+          moon test --target wasm-gc -p z23cc/nativebit/examples/web_preview
+          moon build --target wasm-gc --release --strip examples/web_preview
+          python3 - <<'PY'
+          import os, sys
+          wasm_path = "_build/wasm-gc/release/build/examples/web_preview/web_preview.wasm"
+          size = os.path.getsize(wasm_path)
+          limit = 102400
+          print(f"web_preview.wasm uncompressed size = {size} bytes (limit < {limit} bytes, headroom = {limit - size} bytes)")
+          if size >= limit:
+              sys.exit(f"SIZE GATE FAILED: {size} >= {limit}")
+          PY
+          node - <<'JS'
+          const fs = require("fs");
+          const buf = fs.readFileSync("_build/wasm-gc/release/build/examples/web_preview/web_preview.wasm");
+          const mod = new WebAssembly.Module(buf);
+          const imports = WebAssembly.Module.imports(mod);
+          if (imports.length !== 0) {
+            throw new Error("Expected zero wasm imports, got: " + JSON.stringify(imports));
+          }
+          const e = new WebAssembly.Instance(mod, {}).exports;
+          const n0 = e.nb_web_init(800, 520, 2);
+          if (n0 < 64 || (e.nb_web_packet_u32(0) >>> 0) !== 0x5046424e) {
+            throw new Error("Invalid initial NBFP v1 packet");
+          }
+          const c0 = e.nb_web_packet_u32(3) >>> 0;
+          // Right-click must not flip theme
+          e.nb_web_push_pointer(720, 40, 0, 2, 1);
+          e.nb_web_push_pointer(720, 40, 2, 2, 1);
+          e.nb_web_frame(16, 800, 520, 2);
+          if ((e.nb_web_packet_u32(3) >>> 0) !== c0) throw new Error("Right-click flipped theme");
+          // Primary click flips theme
+          e.nb_web_push_pointer(720, 40, 0, 0, 2);
+          e.nb_web_push_pointer(720, 40, 2, 0, 2);
+          e.nb_web_frame(32, 800, 520, 2);
+          const c1 = e.nb_web_packet_u32(3) >>> 0;
+          if (c1 === c0) throw new Error("Primary click did not flip clear color");
+          // Discrete wheel drives needs_frame to convergence
+          e.nb_web_push_scroll(200, 200, 0, 60, 0);
+          e.nb_web_frame(48, 800, 520, 2);
+          if (e.nb_web_needs_frame() !== 1) throw new Error("Expected needs_frame=1 during inertia");
+          let t = 64, ticks = 0;
+          while (e.nb_web_needs_frame() === 1 && ticks < 200) {
+            e.nb_web_frame(t, 800, 520, 2);
+            t += 16;
+            ticks++;
+          }
+          if (e.nb_web_needs_frame() !== 0) throw new Error("Inertia did not settle");
+          e.nb_web_push_key(48, 0, 0);
+          const n2 = e.nb_web_frame(t + 16, 800, 520, 2);
+          if (n2 < 64) throw new Error("Post-interaction packet invalid");
+          console.log("wasm-gc Node smoke PASS:", { n0, c0: c0.toString(16), c1: c1.toString(16), ticks, n2 });
+          JS
+
   # macOS native host static library (-fobjc-arc) and demo gates.
   macos-host:
     name: macos-host (macos-latest)

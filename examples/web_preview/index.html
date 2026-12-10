@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NativeBit wasm-gc NBFP v1 Preview</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0d111a; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+  #nb-canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  #nb-hud {
+    position: fixed; right: 12px; bottom: 12px; padding: 6px 10px; border-radius: 6px;
+    background: rgba(15, 23, 42, 0.85); color: #e2e8f0; font: 12px/1.4 ui-monospace, SFMono-Regular, monospace;
+    pointer-events: none; border: 1px solid rgba(148, 163, 184, 0.25);
+  }
+</style>
+</head>
+<body>
+<canvas id="nb-canvas"></canvas>
+<div id="nb-hud">Loading wasm-gc…</div>
+<script>
+(() => {
+  const canvas = document.getElementById("nb-canvas");
+  const ctx = canvas.getContext("2d");
+  const hud = document.getElementById("nb-hud");
+  let api = null;
+  let seqId = 1;
+  let activePointerId = null;
+  let activeSeq = 0;
+  let rafPending = false;
+
+  function rgbaCss(u32) {
+    const r = u32 & 0xff;
+    const g = (u32 >>> 8) & 0xff;
+    const b = (u32 >>> 16) & 0xff;
+    const a = ((u32 >>> 24) & 0xff) / 255;
+    return `rgba(${r},${g},${b},${a.toFixed(4)})`;
+  }
+
+  function traceRoundedRect(c, x, y, w, h, r0, r1, r2, r3) {
+    const half = Math.min(Math.max(0, w), Math.max(0, h)) * 0.5;
+    const tl = Math.min(Math.max(0, r0), half);
+    const tr = Math.min(Math.max(0, r1), half);
+    const br = Math.min(Math.max(0, r2), half);
+    const bl = Math.min(Math.max(0, r3), half);
+    c.beginPath();
+    c.moveTo(x + tl, y);
+    c.lineTo(x + w - tr, y);
+    if (tr > 0) c.arcTo(x + w, y, x + w, y + tr, tr);
+    c.lineTo(x + w, y + h - br);
+    if (br > 0) c.arcTo(x + w, y + h, x + w - br, y + h, br);
+    c.lineTo(x + bl, y + h);
+    if (bl > 0) c.arcTo(x, y + h, x, y + h - bl, bl);
+    c.lineTo(x, y + tl);
+    if (tl > 0) c.arcTo(x, y, x + tl, y, tl);
+    c.closePath();
+  }
+
+  function renderNbfp(bytes) {
+    if (bytes.byteLength < 64) return;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const magic = dv.getUint32(0, true);
+    const version = dv.getUint16(4, true);
+    if (magic !== 0x5046424e || version !== 1) return;
+
+    const frameId = dv.getUint32(8, true);
+    const clearCol = dv.getUint32(12, true);
+    const vwPx = dv.getInt32(16, true);
+    const vhPx = dv.getInt32(20, true);
+    const cmdCount = dv.getUint32(28, true);
+    const quadCount = dv.getUint32(32, true);
+    const cmdOff = dv.getUint32(36, true);
+    const quadOff = dv.getUint32(40, true);
+    const totalBytes = dv.getUint32(44, true);
+
+    // Pre-validate packet framing before touching canvas clip stack
+    const expectedQuadOff = (64 + cmdCount * 32 + 15) & ~15;
+    const expectedTotal = expectedQuadOff + quadCount * 64;
+    if (vwPx < 0 || vhPx < 0 || cmdOff !== 64 || quadOff !== expectedQuadOff ||
+        totalBytes !== expectedTotal || totalBytes !== bytes.byteLength) {
+      return;
+    }
+
+    if (canvas.width !== vwPx || canvas.height !== vhPx) {
+      canvas.width = vwPx;
+      canvas.height = vhPx;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = rgbaCss(clearCol);
+    ctx.fillRect(0, 0, vwPx, vhPx);
+
+    let clipDepth = 0;
+    for (let ci = 0; ci < cmdCount; ci++) {
+      const off = cmdOff + ci * 32;
+      const tag = dv.getUint32(off, true);
+      if (tag === 0) {
+        const cx = dv.getInt32(off + 4, true);
+        const cy = dv.getInt32(off + 8, true);
+        const cw = dv.getInt32(off + 12, true);
+        const ch = dv.getInt32(off + 16, true);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(cx, cy, Math.max(0, cw), Math.max(0, ch));
+        ctx.clip();
+        clipDepth++;
+      } else if (tag === 1) {
+        if (clipDepth > 0) {
+          ctx.restore();
+          clipDepth--;
+        }
+      } else if (tag === 2) {
+        const first = dv.getUint32(off + 4, true);
+        const count = dv.getUint32(off + 8, true);
+        for (let qi = first; qi < first + count && qi < quadCount; qi++) {
+          const q = quadOff + qi * 64;
+          const x = dv.getFloat32(q + 0, true);
+          const y = dv.getFloat32(q + 4, true);
+          const w = dv.getFloat32(q + 8, true);
+          const h = dv.getFloat32(q + 12, true);
+          const r0 = dv.getFloat32(q + 16, true);
+          const r1 = dv.getFloat32(q + 20, true);
+          const r2 = dv.getFloat32(q + 24, true);
+          const r3 = dv.getFloat32(q + 28, true);
+          const fill = dv.getUint32(q + 32, true);
+          const border = dv.getUint32(q + 36, true);
+          const bw = dv.getFloat32(q + 40, true);
+          const sBlur = dv.getFloat32(q + 44, true);
+          const sCol = dv.getUint32(q + 48, true);
+          const sDy = dv.getFloat32(q + 52, true);
+          const sDx = dv.getFloat32(q + 56, true);
+
+          const hasFill = ((fill >>> 24) & 0xff) > 0;
+          const hasShadow = ((sCol >>> 24) & 0xff) > 0;
+          if (hasShadow && hasFill) {
+            // Single fill+shadow pass avoids double-darkening semi-transparent fills
+            ctx.save();
+            ctx.shadowColor = rgbaCss(sCol);
+            ctx.shadowBlur = sBlur * 2;
+            ctx.shadowOffsetX = sDx;
+            ctx.shadowOffsetY = sDy;
+            traceRoundedRect(ctx, x, y, w, h, r0, r1, r2, r3);
+            ctx.fillStyle = rgbaCss(fill);
+            ctx.fill();
+            ctx.restore();
+          } else if (hasShadow) {
+            // Shadow-only quad: cast shadow from offscreen proxy so body stays transparent
+            ctx.save();
+            const shift = Math.max(vwPx, vhPx) + w + sBlur * 4 + Math.abs(sDx) + 64;
+            ctx.shadowColor = rgbaCss(sCol);
+            ctx.shadowBlur = sBlur * 2;
+            ctx.shadowOffsetX = sDx + shift;
+            ctx.shadowOffsetY = sDy;
+            traceRoundedRect(ctx, x - shift, y, w, h, r0, r1, r2, r3);
+            ctx.fillStyle = "rgba(0,0,0,1)";
+            ctx.fill();
+            ctx.restore();
+          } else if (hasFill) {
+            traceRoundedRect(ctx, x, y, w, h, r0, r1, r2, r3);
+            ctx.fillStyle = rgbaCss(fill);
+            ctx.fill();
+          }
+          if (((border >>> 24) & 0xff) > 0 && bw > 0) {
+            const hb = bw * 0.5;
+            traceRoundedRect(
+              ctx,
+              x + hb,
+              y + hb,
+              Math.max(0, w - bw),
+              Math.max(0, h - bw),
+              Math.max(0, r0 - hb),
+              Math.max(0, r1 - hb),
+              Math.max(0, r2 - hb),
+              Math.max(0, r3 - hb)
+            );
+            ctx.strokeStyle = rgbaCss(border);
+            ctx.lineWidth = bw;
+            ctx.stroke();
+          }
+        }
+      } else if (tag === 3) {
+        const ox = dv.getFloat32(off + 16, true);
+        const oy = dv.getFloat32(off + 20, true);
+        const col = dv.getUint32(off + 24, true);
+        ctx.fillStyle = rgbaCss(col);
+        ctx.fillRect(ox, oy, 4, 4);
+      }
+    }
+    while (clipDepth > 0) {
+      ctx.restore();
+      clipDepth--;
+    }
+    hud.textContent = `NBFP v1 · frame #${frameId} · ${bytes.byteLength}B · ${cmdCount} cmds · ${quadCount} quads`;
+  }
+
+  function pullPacket() {
+    const len = api.nb_web_packet_len();
+    const u8 = new Uint8Array(len);
+    const dv = new DataView(u8.buffer);
+    const words = len >>> 2;
+    for (let w = 0; w < words; w++) {
+      dv.setInt32(w * 4, api.nb_web_packet_u32(w), true);
+    }
+    for (let i = words * 4; i < len; i++) {
+      u8[i] = api.nb_web_packet_byte(i) & 0xff;
+    }
+    return u8;
+  }
+
+  function pumpFrame() {
+    rafPending = false;
+    if (!api) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const len = api.nb_web_frame(performance.now(), window.innerWidth, window.innerHeight, dpr);
+    if (len >= 64) renderNbfp(pullPacket());
+    if (api.nb_web_needs_frame()) scheduleFrame();
+  }
+
+  function scheduleFrame() {
+    if (!rafPending) {
+      rafPending = true;
+      requestAnimationFrame(pumpFrame);
+    }
+  }
+
+  async function boot() {
+    const candidates = [
+      "./web_preview.wasm",
+      "../../_build/wasm-gc/release/build/examples/web_preview/web_preview.wasm",
+    ];
+    let inst = null;
+    for (const url of candidates) {
+      try {
+        const resp = await fetch(url);
+        if (!resp.ok) continue;
+        const buf = await resp.arrayBuffer();
+        const res = await WebAssembly.instantiate(buf, {});
+        inst = res.instance;
+        break;
+      } catch (_) {}
+    }
+    if (!inst) {
+      hud.textContent = "Run: moon build --target wasm-gc --release --strip examples/web_preview";
+      return;
+    }
+    api = inst.exports;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const len = api.nb_web_init(window.innerWidth, window.innerHeight, dpr);
+    if (len >= 64) renderNbfp(pullPacket());
+
+    function canvasPt(e) {
+      const r = canvas.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    }
+    function cancelActivePointer(e) {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      const [x, y] = canvasPt(e);
+      api.nb_web_push_pointer(x, y, 3, 0, activeSeq);
+      activePointerId = null;
+      activeSeq = 0;
+      scheduleFrame();
+    }
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!e.isPrimary || e.button !== 0 || activePointerId !== null) return;
+      seqId++;
+      activePointerId = e.pointerId;
+      activeSeq = seqId;
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      const [x, y] = canvasPt(e);
+      api.nb_web_push_pointer(x, y, 0, 0, activeSeq);
+      scheduleFrame();
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      const [x, y] = canvasPt(e);
+      api.nb_web_push_pointer(x, y, 1, e.button, activePointerId !== null ? activeSeq : 0);
+      scheduleFrame();
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      const [x, y] = canvasPt(e);
+      api.nb_web_push_pointer(x, y, 2, 0, activeSeq);
+      try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+      activePointerId = null;
+      activeSeq = 0;
+      scheduleFrame();
+    });
+    canvas.addEventListener("pointercancel", cancelActivePointer);
+    canvas.addEventListener("lostpointercapture", cancelActivePointer);
+    canvas.addEventListener("wheel", (e) => {
+      if (e.ctrlKey) return; // Preserve browser pinch-zoom
+      e.preventDefault();
+      const [x, y] = canvasPt(e);
+      const isPixel = e.deltaMode === 0;
+      const mult = e.deltaMode === 1 ? 32 : (e.deltaMode === 2 ? window.innerHeight : 1);
+      api.nb_web_push_scroll(x, y, e.deltaX * mult, e.deltaY * mult, isPixel ? 1 : 0);
+      scheduleFrame();
+    }, { passive: false });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        api.nb_web_push_key(48, e.shiftKey ? 1 : 0, e.repeat ? 2 : 0);
+        scheduleFrame();
+      }
+    });
+    window.addEventListener("resize", scheduleFrame);
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>

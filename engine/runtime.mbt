@@ -206,6 +206,9 @@ fn Scene::set_focused(self : Scene, next : StableId, visible : Bool) -> Bool {
     return false
   }
   let prev = self.focused_node
+  if prev != next {
+    self.mutated_since_accept = true
+  }
   self.focused_node = next
   self.focus_visible = visible && next.is_present()
   let c1 = self.sync_id_and_mark_paint(prev)
@@ -391,6 +394,9 @@ pub fn Scene::publish_accepted_snapshot(
 ) -> Unit {
   self.accepted_hits.clear()
   self.accepted_frame_id = self.frame_id
+  self.accepted_viewport_w_pt = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
+  self.accepted_viewport_h_pt = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
+  self.mutated_since_accept = false
   // Keep every pending scroll-settled action reference strictly synchronized with the
   // newly promoted `accepted_actions` table (never drifts when a background Msg shifts DFS slots).
   for i = 0; i < self.scroll_pending_settle.length(); i = i + 1 {
@@ -831,6 +837,7 @@ fn Scene::scroll_slot_by(
     self.scroll_pending_settle[slot] = true
     self.last_scrolled_slot = slot
     self.dirty = self.dirty | dirty_scroll | dirty_paint
+    self.mutated_since_accept = true
     true
   } else {
     false
@@ -1124,6 +1131,7 @@ pub fn Scene::on_submit_result(
       }
     NeedReshape => {
       self.font_epoch = 0U
+      self.mutated_since_accept = true
       // Host already invalidated old-epoch shape_ids: clear without calling release_shape!
       self.stale_shape_ids.clear()
       self.text_overlays.clear()
@@ -1238,6 +1246,7 @@ pub fn Scene::apply_scroll_request(
     self.scroll_x[slot] = new_x
     self.scroll_y[slot] = new_y
     self.dirty = self.dirty | dirty_scroll | dirty_paint
+    self.mutated_since_accept = true
     true
   } else {
     false

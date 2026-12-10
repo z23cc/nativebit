@@ -436,3 +436,401 @@ pub fn PacketEncoder::finish(
   }
   buf
 }
+
+///|
+/// Errors raised by `decode_packet` when an NBFP v1 binary buffer fails structural,
+/// alignment, reserved-word, range, or finite-float validation (`docs/phase2-batch2-spec.md` §1.1).
+#derive(Eq, Debug)
+pub suberror PacketDecodeError {
+  TruncatedHeader(Int32)
+  BadMagic(UInt32)
+  UnsupportedVersion(UInt32)
+  InvalidHeaderFlags(UInt32)
+  InvalidViewport(Int32, Int32)
+  InvalidScaleFactor(UInt32)
+  InvalidOffsets(UInt32, UInt32, UInt32)
+  LengthMismatch(Int32, Int32)
+  NonZeroAuxOrReserved
+  UnknownCommandTag(Int32, UInt32)
+  NonZeroCommandReserved(Int32, UInt32)
+  InvalidQuadRange(Int32, UInt32, UInt32)
+  NonFiniteFloat(Int32, Int32)
+  NonZeroQuadReserved(Int32, UInt32)
+  InvalidClipStack(PacketError)
+}
+
+///|
+/// Decoded NBFP v1 frame header (64B wire layout).
+#derive(Eq, Debug)
+pub(all) struct DecodedFrameHeader {
+  version : UInt32
+  flags : UInt32
+  frame_id : UInt32
+  clear_color : @nb.Color
+  viewport_w_px : Int32
+  viewport_h_px : Int32
+  scale_factor : Float
+  cmd_count : UInt32
+  quad_count : UInt32
+  cmd_offset : UInt32
+  quad_offset : UInt32
+  total_bytes : UInt32
+}
+
+///|
+/// Decoded NBFP v1 command record (32B wire layout).
+#derive(Eq, Debug)
+pub(all) enum DecodedCmd {
+  PushClip(Int32, Int32, Int32, Int32, UInt32)
+  PopClip
+  DrawQuadRange(UInt32, UInt32)
+  DrawShape(UInt32, UInt32, UInt32, Float, Float, @nb.Color, UInt32, UInt32)
+}
+
+///|
+/// Complete lossless representation of a validated NBFP v1 packet.
+/// Preserves raw IEEE-754 float bit patterns (including `-0.0`) so
+/// `encode -> decode_packet -> encode_decoded` is byte-for-byte identical.
+#derive(Eq, Debug)
+pub(all) struct DecodedPacket {
+  header : DecodedFrameHeader
+  cmds : Array[DecodedCmd]
+  quads : Array[NbQuad]
+}
+
+///|
+fn pkt_read_u16_le(buf : FixedArray[Byte], off : Int32) -> UInt32 {
+  buf[off].to_uint() | (buf[off + 1].to_uint() << 8)
+}
+
+///|
+fn pkt_read_u32_le(buf : FixedArray[Byte], off : Int32) -> UInt32 {
+  buf[off].to_uint() |
+  (buf[off + 1].to_uint() << 8) |
+  (buf[off + 2].to_uint() << 16) |
+  (buf[off + 3].to_uint() << 24)
+}
+
+///|
+fn pkt_read_i32_le(buf : FixedArray[Byte], off : Int32) -> Int32 {
+  pkt_read_u32_le(buf, off).reinterpret_as_int()
+}
+
+///|
+fn pkt_read_finite_f32(
+  buf : FixedArray[Byte],
+  off : Int32,
+  item_idx : Int32,
+  field_idx : Int32,
+) -> Float raise PacketDecodeError {
+  let bits = pkt_read_u32_le(buf, off)
+  let f = Float::reinterpret_from_uint(bits)
+  if f.is_nan() || f.is_inf() {
+    raise NonFiniteFloat(item_idx, field_idx)
+  }
+  f
+}
+
+///|
+/// Strictly decode and validate an NBFP v1 binary packet (`docs/phase2-batch2-spec.md` §1.1).
+/// Enforces exact Metal header/offset equations, 16B `quad_offset` alignment, 64B `NbQuad` stride,
+/// zeroed aux/reserved/padding words, sequential non-overlapping `[0, quad_count)` coverage,
+/// and finite floats on every command and quad.
+pub fn decode_packet(
+  bytes : FixedArray[Byte],
+) -> DecodedPacket raise PacketDecodeError {
+  let len = bytes.length()
+  if len < frame_header_bytes {
+    raise TruncatedHeader(len)
+  }
+  let magic = pkt_read_u32_le(bytes, 0)
+  if magic != frame_magic {
+    raise BadMagic(magic)
+  }
+  let version = pkt_read_u16_le(bytes, 4)
+  if version != frame_version {
+    raise UnsupportedVersion(version)
+  }
+  let flags = pkt_read_u16_le(bytes, 6)
+  if (flags & 1U.lnot()) != 0U {
+    raise InvalidHeaderFlags(flags)
+  }
+  let frame_id = pkt_read_u32_le(bytes, 8)
+  let clear_color = @nb.Color(pkt_read_u32_le(bytes, 12))
+  let viewport_w_px = pkt_read_i32_le(bytes, 16)
+  let viewport_h_px = pkt_read_i32_le(bytes, 20)
+  if viewport_w_px < 0 || viewport_h_px < 0 {
+    raise InvalidViewport(viewport_w_px, viewport_h_px)
+  }
+  let scale_bits = pkt_read_u32_le(bytes, 24)
+  let scale_factor = Float::reinterpret_from_uint(scale_bits)
+  if scale_factor.is_nan() || scale_factor.is_inf() || scale_factor <= 0.0 {
+    raise InvalidScaleFactor(scale_bits)
+  }
+  let cmd_count = pkt_read_u32_le(bytes, 28)
+  let quad_count = pkt_read_u32_le(bytes, 32)
+  let cmd_offset = pkt_read_u32_le(bytes, 36)
+  let quad_offset = pkt_read_u32_le(bytes, 40)
+  let total_bytes = pkt_read_u32_le(bytes, 44)
+  let aux_offset = pkt_read_u32_le(bytes, 48)
+  let aux_bytes = pkt_read_u32_le(bytes, 52)
+  let res0 = pkt_read_u32_le(bytes, 56)
+  let res1 = pkt_read_u32_le(bytes, 60)
+  if aux_offset != 0U || aux_bytes != 0U || res0 != 0U || res1 != 0U {
+    raise NonZeroAuxOrReserved
+  }
+
+  let cmd_bytes_u64 = cmd_count.to_uint64() * cmd_stride_bytes.to_uint64()
+  let expected_quad_off = (
+      frame_header_bytes.to_uint64() + cmd_bytes_u64 + 15UL
+    ) &
+    15UL.lnot()
+  let quad_bytes_u64 = quad_count.to_uint64() * quad_stride_bytes.to_uint64()
+  let expected_total = expected_quad_off + quad_bytes_u64
+  if cmd_offset.to_uint64() != frame_header_bytes.to_uint64() ||
+    quad_offset.to_uint64() != expected_quad_off ||
+    total_bytes.to_uint64() != expected_total {
+    raise InvalidOffsets(cmd_offset, quad_offset, total_bytes)
+  }
+  if len.to_uint64() != expected_total {
+    raise LengthMismatch(len, total_bytes.reinterpret_as_int())
+  }
+  // Check any alignment padding between command stream and quad payload is zero
+  let cmd_end = (frame_header_bytes.to_uint64() + cmd_bytes_u64).to_int()
+  let q_off_i = quad_offset.reinterpret_as_int()
+  for p = cmd_end; p < q_off_i; p = p + 1 {
+    if bytes[p] != b'\x00' {
+      raise NonZeroAuxOrReserved
+    }
+  }
+
+  let cmds : Array[DecodedCmd] = []
+  let cmd_count_i = cmd_count.reinterpret_as_int()
+  let mut expected_next_quad = 0UL
+  let quad_count_u64 = quad_count.to_uint64()
+  for ci = 0; ci < cmd_count_i; ci = ci + 1 {
+    let off = frame_header_bytes + ci * cmd_stride_bytes
+    let tag = pkt_read_u32_le(bytes, off)
+    match tag {
+      0U => {
+        let x = pkt_read_i32_le(bytes, off + 4)
+        let y = pkt_read_i32_le(bytes, off + 8)
+        let w = pkt_read_i32_le(bytes, off + 12)
+        let h = pkt_read_i32_le(bytes, off + 16)
+        let w5 = pkt_read_u32_le(bytes, off + 20)
+        let w6 = pkt_read_u32_le(bytes, off + 24)
+        let w7 = pkt_read_u32_le(bytes, off + 28)
+        if w5 != 0U || w6 != 0U || w7 != 0U {
+          let bad = if w5 != 0U { w5 } else if w6 != 0U { w6 } else { w7 }
+          raise NonZeroCommandReserved(ci, bad)
+        }
+        cmds.push(PushClip(x, y, w, h, w5))
+      }
+      1U => {
+        for wi = 1; wi < 8; wi = wi + 1 {
+          let wv = pkt_read_u32_le(bytes, off + wi * 4)
+          if wv != 0U {
+            raise NonZeroCommandReserved(ci, wv)
+          }
+        }
+        cmds.push(PopClip)
+      }
+      2U => {
+        let first = pkt_read_u32_le(bytes, off + 4)
+        let count = pkt_read_u32_le(bytes, off + 8)
+        for wi = 3; wi < 8; wi = wi + 1 {
+          let wv = pkt_read_u32_le(bytes, off + wi * 4)
+          if wv != 0U {
+            raise NonZeroCommandReserved(ci, wv)
+          }
+        }
+        let first_u64 = first.to_uint64()
+        let end_u64 = first_u64 + count.to_uint64()
+        if count == 0U ||
+          first_u64 != expected_next_quad ||
+          end_u64 > quad_count_u64 {
+          raise InvalidQuadRange(ci, first, count)
+        }
+        expected_next_quad = end_u64
+        cmds.push(DrawQuadRange(first, count))
+      }
+      3U => {
+        let shape_id = pkt_read_u32_le(bytes, off + 4)
+        let line_start = pkt_read_u32_le(bytes, off + 8)
+        let line_count = pkt_read_u32_le(bytes, off + 12)
+        let ox = pkt_read_finite_f32(bytes, off + 16, ci, 4)
+        let oy = pkt_read_finite_f32(bytes, off + 20, ci, 5)
+        let color = @nb.Color(pkt_read_u32_le(bytes, off + 24))
+        let op_u16 = pkt_read_u16_le(bytes, off + 28)
+        let sh_flags = pkt_read_u16_le(bytes, off + 30)
+        if sh_flags != 0U {
+          raise NonZeroCommandReserved(ci, sh_flags)
+        }
+        cmds.push(
+          DrawShape(
+            shape_id, line_start, line_count, ox, oy, color, op_u16, sh_flags,
+          ),
+        )
+      }
+      _ => raise UnknownCommandTag(ci, tag)
+    }
+  }
+  if expected_next_quad != quad_count_u64 {
+    raise InvalidQuadRange(-1, expected_next_quad.to_uint(), quad_count)
+  }
+
+  let quads : Array[NbQuad] = []
+  let quad_count_i = quad_count.reinterpret_as_int()
+  for qi = 0; qi < quad_count_i; qi = qi + 1 {
+    let off = q_off_i + qi * quad_stride_bytes
+    let qx = pkt_read_finite_f32(bytes, off + 0, qi, 0)
+    let qy = pkt_read_finite_f32(bytes, off + 4, qi, 1)
+    let qw = pkt_read_finite_f32(bytes, off + 8, qi, 2)
+    let qh = pkt_read_finite_f32(bytes, off + 12, qi, 3)
+    let r_tl = pkt_read_finite_f32(bytes, off + 16, qi, 4)
+    let r_tr = pkt_read_finite_f32(bytes, off + 20, qi, 5)
+    let r_br = pkt_read_finite_f32(bytes, off + 24, qi, 6)
+    let r_bl = pkt_read_finite_f32(bytes, off + 28, qi, 7)
+    let fill = @nb.Color(pkt_read_u32_le(bytes, off + 32))
+    let border = @nb.Color(pkt_read_u32_le(bytes, off + 36))
+    let border_width = pkt_read_finite_f32(bytes, off + 40, qi, 10)
+    let shadow_blur = pkt_read_finite_f32(bytes, off + 44, qi, 11)
+    let shadow = @nb.Color(pkt_read_u32_le(bytes, off + 48))
+    let shadow_offset_y = pkt_read_finite_f32(bytes, off + 52, qi, 13)
+    let shadow_offset_x = pkt_read_finite_f32(bytes, off + 56, qi, 14)
+    let q_reserved = pkt_read_u32_le(bytes, off + 60)
+    if q_reserved != 0U {
+      raise NonZeroQuadReserved(qi, q_reserved)
+    }
+    quads.push({
+      x: qx,
+      y: qy,
+      w: qw,
+      h: qh,
+      r_tl,
+      r_tr,
+      r_br,
+      r_bl,
+      fill,
+      border,
+      border_width,
+      shadow_blur,
+      shadow,
+      shadow_offset_y,
+      shadow_offset_x,
+    })
+  }
+  {
+    header: {
+      version,
+      flags,
+      frame_id,
+      clear_color,
+      viewport_w_px,
+      viewport_h_px,
+      scale_factor,
+      cmd_count,
+      quad_count,
+      cmd_offset,
+      quad_offset,
+      total_bytes,
+    },
+    cmds,
+    quads,
+  }
+}
+
+///|
+/// Losslessly serialize a `DecodedPacket` back into NBFP v1 bytes without re-running
+/// `PacketEncoder` sanitization, clip intersection, or quad batching.
+/// Preserves exact IEEE-754 float bit patterns including `-0.0`.
+pub fn encode_decoded(pkt : DecodedPacket) -> FixedArray[Byte] {
+  let cmd_count = pkt.cmds.length()
+  let quad_count = pkt.quads.length()
+  let cmd_offset_u64 = frame_header_bytes.to_uint64()
+  let cmd_bytes_u64 = cmd_count.to_uint64() * cmd_stride_bytes.to_uint64()
+  let quad_offset_u64 = (cmd_offset_u64 + cmd_bytes_u64 + 15UL) & 15UL.lnot()
+  let total_bytes_u64 = quad_offset_u64 +
+    quad_count.to_uint64() * quad_stride_bytes.to_uint64()
+  if total_bytes_u64 > 2_147_483_647UL {
+    abort("encode_decoded: packet size exceeds Int32 allocation limit")
+  }
+  let cmd_offset = frame_header_bytes
+  let quad_offset = quad_offset_u64.to_int()
+  let total_bytes = total_bytes_u64.to_int()
+  let buf = FixedArray::make(total_bytes, b'\x00')
+  let h = pkt.header
+
+  buf.unsafe_write_uint32_le(0, frame_magic)
+  write_u16_le(buf, 4, h.version)
+  write_u16_le(buf, 6, h.flags)
+  buf.unsafe_write_uint32_le(8, h.frame_id)
+  buf.unsafe_write_uint32_le(12, h.clear_color.to_uint())
+  buf.unsafe_write_uint32_le(16, h.viewport_w_px.reinterpret_as_uint())
+  buf.unsafe_write_uint32_le(20, h.viewport_h_px.reinterpret_as_uint())
+  buf.unsafe_write_uint32_le(24, h.scale_factor.reinterpret_as_uint())
+  buf.unsafe_write_uint32_le(28, cmd_count.reinterpret_as_uint())
+  buf.unsafe_write_uint32_le(32, quad_count.reinterpret_as_uint())
+  buf.unsafe_write_uint32_le(36, cmd_offset.reinterpret_as_uint())
+  buf.unsafe_write_uint32_le(40, quad_offset.reinterpret_as_uint())
+  buf.unsafe_write_uint32_le(44, total_bytes.reinterpret_as_uint())
+
+  for i = 0; i < cmd_count; i = i + 1 {
+    let off = cmd_offset + i * cmd_stride_bytes
+    match pkt.cmds[i] {
+      PushClip(x, y, w, h_c, clip_idx) => {
+        buf.unsafe_write_uint32_le(off + 0, 0U)
+        buf.unsafe_write_uint32_le(off + 4, x.reinterpret_as_uint())
+        buf.unsafe_write_uint32_le(off + 8, y.reinterpret_as_uint())
+        buf.unsafe_write_uint32_le(off + 12, w.reinterpret_as_uint())
+        buf.unsafe_write_uint32_le(off + 16, h_c.reinterpret_as_uint())
+        buf.unsafe_write_uint32_le(off + 20, clip_idx)
+      }
+      PopClip => buf.unsafe_write_uint32_le(off + 0, 1U)
+      DrawQuadRange(first, count) => {
+        buf.unsafe_write_uint32_le(off + 0, 2U)
+        buf.unsafe_write_uint32_le(off + 4, first)
+        buf.unsafe_write_uint32_le(off + 8, count)
+      }
+      DrawShape(shape_id, line_start, line_count, ox, oy, color, op_u16, flags) => {
+        buf.unsafe_write_uint32_le(off + 0, 3U)
+        buf.unsafe_write_uint32_le(off + 4, shape_id)
+        buf.unsafe_write_uint32_le(off + 8, line_start)
+        buf.unsafe_write_uint32_le(off + 12, line_count)
+        buf.unsafe_write_uint32_le(off + 16, ox.reinterpret_as_uint())
+        buf.unsafe_write_uint32_le(off + 20, oy.reinterpret_as_uint())
+        buf.unsafe_write_uint32_le(off + 24, color.to_uint())
+        write_u16_le(buf, off + 28, op_u16)
+        write_u16_le(buf, off + 30, flags)
+      }
+    }
+  }
+
+  for i = 0; i < quad_count; i = i + 1 {
+    let q = pkt.quads[i]
+    let off = quad_offset + i * quad_stride_bytes
+    buf.unsafe_write_uint32_le(off + 0, q.x.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 4, q.y.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 8, q.w.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 12, q.h.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 16, q.r_tl.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 20, q.r_tr.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 24, q.r_br.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 28, q.r_bl.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 32, q.fill.to_uint())
+    buf.unsafe_write_uint32_le(off + 36, q.border.to_uint())
+    buf.unsafe_write_uint32_le(off + 40, q.border_width.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 44, q.shadow_blur.reinterpret_as_uint())
+    buf.unsafe_write_uint32_le(off + 48, q.shadow.to_uint())
+    buf.unsafe_write_uint32_le(
+      off + 52,
+      q.shadow_offset_y.reinterpret_as_uint(),
+    )
+    buf.unsafe_write_uint32_le(
+      off + 56,
+      q.shadow_offset_x.reinterpret_as_uint(),
+    )
+    buf.unsafe_write_uint32_le(off + 60, 0U)
+  }
+  buf
+}

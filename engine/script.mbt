@@ -606,704 +606,767 @@ fn parse_interp_segment(
 }
 
 ///|
+/// Stateful pure-data line parser shared by batch `compile_script` and interactive
+/// `--agent-stdio` `AgentCursor` (`docs/phase2-batch2-spec.md` §1.4). Zero closures (R1/R2/R3).
+pub struct ScriptParser {
+  priv mut line_no : Int32
+  priv mut cur_now_ns : UInt64
+  priv mut cur_submit : ScriptSubmitSpec?
+  priv mut cur_ops : Array[ScriptOp]
+  priv mut cur_events : Array[HostEvent]
+  priv mut cur_has_paste : Bool
+  priv mut cur_has_in_ring : Bool
+  priv mut cur_start_line : Int32
+  priv mut has_prev_ts : Bool
+  priv mut prev_frame_ns : UInt64
+  priv mut prev_ev_ns : UInt64
+}
+
+///|
+pub fn ScriptParser::new() -> ScriptParser {
+  {
+    line_no: 0,
+    cur_now_ns: 0UL,
+    cur_submit: None,
+    cur_ops: [],
+    cur_events: [],
+    cur_has_paste: false,
+    cur_has_in_ring: false,
+    cur_start_line: 0,
+    has_prev_ts: false,
+    prev_frame_ns: 0UL,
+    prev_ev_ns: 0UL,
+  }
+}
+
+///|
+pub fn ScriptParser::has_open_frame(self : ScriptParser) -> Bool {
+  self.cur_submit is Some(_)
+}
+
+///|
+/// Flush any pending open frame (equivalent to EOF in `compile_script`), encoding its
+/// in-ring events through the single writer `encode_event_ring`.
+/// Clears open-frame state BEFORE encoding so a failed encode can never wedge the cursor.
+pub fn ScriptParser::flush(
+  self : ScriptParser,
+) -> ScriptFrame? raise ScriptParseError {
+  match self.cur_submit {
+    Some(sub) => {
+      let now_ns = self.cur_now_ns
+      let ops = self.cur_ops
+      let events = self.cur_events
+      let start_line = self.cur_start_line
+      self.cur_submit = None
+      self.cur_ops = []
+      self.cur_events = []
+      self.cur_has_paste = false
+      self.cur_has_in_ring = false
+      let ring_bytes = encode_event_ring(events) catch {
+        err => raise RingEncodeFailed(start_line, err)
+      }
+      Some({ now_ns, submit: sub, ops, ring_bytes, })
+    }
+    None => None
+  }
+}
+
+///|
+/// Feed a single script line (must not contain `\r` or `\n`).
+/// Returns `Some(completed_frame)` when a new `frame` header flushes the previous open frame.
+pub fn ScriptParser::feed_line(
+  self : ScriptParser,
+  raw_line : String,
+) -> ScriptFrame? raise ScriptParseError {
+  for i = 0; i < raw_line.length(); i = i + 1 {
+    let cu = raw_line.code_unit_at(i).to_int()
+    if cu == 13 {
+      raise CarriageReturnNotAllowed(self.line_no + 1)
+    }
+    if cu == 10 {
+      raise InvalidSyntax(self.line_no + 1, "embedded newline in single line")
+    }
+  }
+  self.line_no = self.line_no + 1
+  let line_no = self.line_no
+  let toks = tokenize_script_line(raw_line, line_no)
+  if toks.is_empty() {
+    return None
+  }
+  let cmd = match toks[0] {
+    Word(w) => w
+    _ => raise InvalidSyntax(line_no, "line must start with command verb")
+  }
+  if cmd == "frame" {
+    if toks.length() < 3 {
+      raise InvalidSyntax(line_no, "frame requires <now_ns> <submit>")
+    }
+    let now_ns = match toks[1] {
+      Word(w) => parse_u64_strict(w, line_no)
+      _ => raise InvalidSyntax(line_no, "frame now_ns must be u64")
+    }
+    if self.has_prev_ts &&
+      (now_ns < self.prev_frame_ns || now_ns < self.prev_ev_ns) {
+      raise NonMonotonicTimestamp(line_no)
+    }
+    let sub_word = match toks[2] {
+      Word(w) => w
+      _ => raise InvalidSyntax(line_no, "frame submit must be word")
+    }
+    let submit : ScriptSubmitSpec = match sub_word {
+      "accepted" => {
+        if toks.length() != 3 {
+          raise InvalidSyntax(line_no, "unexpected trailing token on frame")
+        }
+        Accepted
+      }
+      "retry" => {
+        if toks.length() != 3 {
+          raise InvalidSyntax(line_no, "unexpected trailing token on frame")
+        }
+        Retry
+      }
+      "need_reshape" => {
+        if toks.length() != 3 {
+          raise InvalidSyntax(line_no, "unexpected trailing token on frame")
+        }
+        NeedReshape
+      }
+      "need_full" => {
+        if toks.length() != 6 {
+          raise InvalidSyntax(
+            line_no, "need_full requires <w_px> <h_px> <scale>",
+          )
+        }
+        let w_px = match toks[3] {
+          Word(w) => parse_i32_strict(w, line_no)
+          _ => raise InvalidSyntax(line_no, "need_full w_px must be i32")
+        }
+        let h_px = match toks[4] {
+          Word(w) => parse_i32_strict(w, line_no)
+          _ => raise InvalidSyntax(line_no, "need_full h_px must be i32")
+        }
+        let sc = match toks[5] {
+          Word(w) => parse_float_strict(w, line_no)
+          _ => raise InvalidSyntax(line_no, "need_full scale must be f32")
+        }
+        if w_px <= 0 || h_px <= 0 || sc <= 0.0 {
+          raise InvalidSyntax(line_no, "need_full metrics must be positive")
+        }
+        NeedFull(w_px, h_px, sc)
+      }
+      _ => raise InvalidSyntax(line_no, "unknown submit spec: " + sub_word)
+    }
+    let flushed = self.flush()
+    self.cur_now_ns = now_ns
+    self.cur_submit = Some(submit)
+    self.cur_start_line = line_no
+    self.has_prev_ts = true
+    self.prev_frame_ns = now_ns
+    self.prev_ev_ns = now_ns
+    return flushed
+  }
+  if self.cur_submit is None {
+    raise MissingFrameHeader(line_no)
+  }
+  match cmd {
+    "paste" => {
+      if self.cur_has_in_ring {
+        raise OutOfBandAfterInRing(line_no)
+      }
+      if self.cur_has_paste {
+        raise DuplicatePasteInFrame(line_no)
+      }
+      if toks.length() != 2 {
+        raise InvalidSyntax(line_no, "paste requires exactly 1 string")
+      }
+      match toks[1] {
+        Str(s) => {
+          self.cur_ops.push(Paste(s))
+          self.cur_has_paste = true
+        }
+        _ => raise InvalidSyntax(line_no, "paste requires string literal")
+      }
+    }
+    "scroll_to" => {
+      if self.cur_has_in_ring {
+        raise OutOfBandAfterInRing(line_no)
+      }
+      if toks.length() != 4 {
+        raise InvalidSyntax(line_no, "scroll_to requires <key> <x> <y>")
+      }
+      let key = match toks[1] {
+        Word(w) => parse_u64_strict(w, line_no)
+        _ => raise InvalidSyntax(line_no, "scroll_to key must be u64")
+      }
+      let x = match toks[2] {
+        Word(w) => parse_double_strict(w, line_no)
+        _ => raise InvalidSyntax(line_no, "scroll_to x must be double")
+      }
+      let y = match toks[3] {
+        Word(w) => parse_double_strict(w, line_no)
+        _ => raise InvalidSyntax(line_no, "scroll_to y must be double")
+      }
+      self.cur_ops.push(ScrollTo(key, x, y))
+    }
+    "stream_replace" | "stream_append" => {
+      if self.cur_has_in_ring {
+        raise OutOfBandAfterInRing(line_no)
+      }
+      if toks.length() != 5 {
+        raise InvalidSyntax(
+          line_no,
+          cmd + " requires <id> <epoch> <seq> \"payload\"",
+        )
+      }
+      let sid = match toks[1] {
+        Word(w) => parse_u32_strict(w, line_no)
+        _ => raise InvalidSyntax(line_no, "stream id must be u32")
+      }
+      let epoch = match toks[2] {
+        Word(w) => parse_u64_strict(w, line_no)
+        _ => raise InvalidSyntax(line_no, "stream epoch must be u64")
+      }
+      let seq = match toks[3] {
+        Word(w) => parse_u64_strict(w, line_no)
+        _ => raise InvalidSyntax(line_no, "stream seq must be u64")
+      }
+      let payload = match toks[4] {
+        Str(s) => s
+        _ => raise InvalidSyntax(line_no, "stream payload must be string")
+      }
+      if cmd == "stream_replace" {
+        self.cur_ops.push(StreamReplace(sid, epoch, seq, payload))
+      } else {
+        self.cur_ops.push(StreamAppend(sid, epoch, seq, payload))
+      }
+    }
+    "stream_cancel" => {
+      if self.cur_has_in_ring {
+        raise OutOfBandAfterInRing(line_no)
+      }
+      if toks.length() != 3 {
+        raise InvalidSyntax(line_no, "stream_cancel requires <id> <epoch>")
+      }
+      let sid = match toks[1] {
+        Word(w) => parse_u32_strict(w, line_no)
+        _ => raise InvalidSyntax(line_no, "stream id must be u32")
+      }
+      let epoch = match toks[2] {
+        Word(w) => parse_u64_strict(w, line_no)
+        _ => raise InvalidSyntax(line_no, "stream epoch must be u64")
+      }
+      self.cur_ops.push(StreamCancel(sid, epoch))
+    }
+    "ptr" => {
+      if toks.length() < 4 {
+        raise InvalidSyntax(line_no, "ptr requires phase, x, y")
+      }
+      let phase : PointerPhase = match toks[1] {
+        Word("down") => Down
+        Word("move") => Move
+        Word("up") => Up
+        Word("cancel") => Cancel
+        _ => raise InvalidSyntax(line_no, "invalid ptr phase")
+      }
+      let mut win = 1U
+      let mut has_win = false
+      let mut at_ns = self.cur_now_ns
+      let mut has_at = false
+      let mut seq_id = 0U
+      let mut has_seq = false
+      let mut btn : PointerButton = Primary
+      let mut has_btn = false
+      let mut mods = 0U
+      let mut has_mod = false
+      let mut x_pt : Float = 0.0
+      let mut has_x = false
+      let mut y_pt : Float = 0.0
+      let mut has_y = false
+      for i = 2; i < toks.length(); i = i + 1 {
+        match toks[i] {
+          Word(w) =>
+            match split_kv_word(w) {
+              Some(("x", v)) => {
+                if has_x {
+                  raise DuplicateField(line_no, "x")
+                }
+                x_pt = parse_float_strict(v, line_no)
+                has_x = true
+              }
+              Some(("y", v)) => {
+                if has_y {
+                  raise DuplicateField(line_no, "y")
+                }
+                y_pt = parse_float_strict(v, line_no)
+                has_y = true
+              }
+              Some(("seq", v)) => {
+                if has_seq {
+                  raise DuplicateField(line_no, "seq")
+                }
+                seq_id = parse_u32_strict(v, line_no)
+                has_seq = true
+              }
+              Some(("btn", v)) => {
+                if has_btn {
+                  raise DuplicateField(line_no, "btn")
+                }
+                btn = match v {
+                  "primary" => Primary
+                  "secondary" => Secondary
+                  "aux" => Aux
+                  _ => raise InvalidSyntax(line_no, "invalid btn: " + v)
+                }
+                has_btn = true
+              }
+              Some(("mod", v)) => {
+                if has_mod {
+                  raise DuplicateField(line_no, "mod")
+                }
+                mods = parse_modifiers(v, line_no)
+                has_mod = true
+              }
+              Some(("win", v)) => {
+                if has_win {
+                  raise DuplicateField(line_no, "win")
+                }
+                win = parse_u32_strict(v, line_no)
+                has_win = true
+              }
+              Some(("at", v)) => {
+                if has_at {
+                  raise DuplicateField(line_no, "at")
+                }
+                at_ns = parse_u64_strict(v, line_no)
+                has_at = true
+              }
+              _ => raise InvalidSyntax(line_no, "unknown ptr arg: " + w)
+            }
+          _ => raise InvalidSyntax(line_no, "unexpected token in ptr")
+        }
+      }
+      if !has_x || !has_y {
+        raise InvalidSyntax(line_no, "ptr requires x= and y=")
+      }
+      if at_ns < self.prev_ev_ns {
+        raise NonMonotonicTimestamp(line_no)
+      }
+      let ev : HostEvent = Pointer(
+        win, at_ns, seq_id, phase, btn, mods, x_pt, y_pt,
+      )
+      let _ = encode_event_ring([ev]) catch {
+        err => raise RingEncodeFailed(line_no, err)
+      }
+      self.prev_ev_ns = at_ns
+      self.cur_has_in_ring = true
+      self.cur_events.push(ev)
+    }
+    "scroll" => {
+      if toks.length() < 6 {
+        raise InvalidSyntax(line_no, "scroll requires phase, x, y, dx, dy")
+      }
+      let sp : ScrollPhase = match toks[1] {
+        Word("none") => None
+        Word("began") => Began
+        Word("changed") => Changed
+        Word("ended") => Ended
+        Word("cancelled") => Cancelled
+        _ => raise InvalidSyntax(line_no, "invalid scroll phase")
+      }
+      let mut win = 1U
+      let mut has_win = false
+      let mut at_ns = self.cur_now_ns
+      let mut has_at = false
+      let mut mp : MomentumPhase = None
+      let mut has_mp = false
+      let mut precise = true
+      let mut has_precise = false
+      let mut mods = 0U
+      let mut has_mod = false
+      let mut x_pt : Float = 0.0
+      let mut has_x = false
+      let mut y_pt : Float = 0.0
+      let mut has_y = false
+      let mut dx_pt : Float = 0.0
+      let mut has_dx = false
+      let mut dy_pt : Float = 0.0
+      let mut has_dy = false
+      for i = 2; i < toks.length(); i = i + 1 {
+        match toks[i] {
+          Word(w) =>
+            match split_kv_word(w) {
+              Some(("x", v)) => {
+                if has_x {
+                  raise DuplicateField(line_no, "x")
+                }
+                x_pt = parse_float_strict(v, line_no)
+                has_x = true
+              }
+              Some(("y", v)) => {
+                if has_y {
+                  raise DuplicateField(line_no, "y")
+                }
+                y_pt = parse_float_strict(v, line_no)
+                has_y = true
+              }
+              Some(("dx", v)) => {
+                if has_dx {
+                  raise DuplicateField(line_no, "dx")
+                }
+                dx_pt = parse_float_strict(v, line_no)
+                has_dx = true
+              }
+              Some(("dy", v)) => {
+                if has_dy {
+                  raise DuplicateField(line_no, "dy")
+                }
+                dy_pt = parse_float_strict(v, line_no)
+                has_dy = true
+              }
+              Some(("precise", v)) => {
+                if has_precise {
+                  raise DuplicateField(line_no, "precise")
+                }
+                precise = match v {
+                  "1" | "true" => true
+                  "0" | "false" => false
+                  _ => raise InvalidSyntax(line_no, "invalid precise")
+                }
+                has_precise = true
+              }
+              Some(("momentum", v)) => {
+                if has_mp {
+                  raise DuplicateField(line_no, "momentum")
+                }
+                mp = match v {
+                  "none" => None
+                  "began" => Began
+                  "changed" => Changed
+                  "ended" => Ended
+                  _ => raise InvalidSyntax(line_no, "invalid momentum")
+                }
+                has_mp = true
+              }
+              Some(("mod", v)) => {
+                if has_mod {
+                  raise DuplicateField(line_no, "mod")
+                }
+                mods = parse_modifiers(v, line_no)
+                has_mod = true
+              }
+              Some(("win", v)) => {
+                if has_win {
+                  raise DuplicateField(line_no, "win")
+                }
+                win = parse_u32_strict(v, line_no)
+                has_win = true
+              }
+              Some(("at", v)) => {
+                if has_at {
+                  raise DuplicateField(line_no, "at")
+                }
+                at_ns = parse_u64_strict(v, line_no)
+                has_at = true
+              }
+              _ => raise InvalidSyntax(line_no, "unknown scroll arg: " + w)
+            }
+          _ => raise InvalidSyntax(line_no, "unexpected token in scroll")
+        }
+      }
+      if !has_x || !has_y || !has_dx || !has_dy {
+        raise InvalidSyntax(line_no, "scroll requires x=, y=, dx=, dy=")
+      }
+      if at_ns < self.prev_ev_ns {
+        raise NonMonotonicTimestamp(line_no)
+      }
+      let ev : HostEvent = Scroll(
+        win, at_ns, sp, mp, precise, mods, x_pt, y_pt, dx_pt, dy_pt,
+      )
+      let _ = encode_event_ring([ev]) catch {
+        err => raise RingEncodeFailed(line_no, err)
+      }
+      self.prev_ev_ns = at_ns
+      self.cur_has_in_ring = true
+      self.cur_events.push(ev)
+    }
+    "signal" => {
+      if toks.length() < 2 {
+        raise InvalidSyntax(line_no, "signal requires kind")
+      }
+      let sk = match toks[1] {
+        Word(w) => w
+        _ => raise InvalidSyntax(line_no, "signal kind must be word")
+      }
+      let mut next_i = 2
+      let sig : HostSignal = match sk {
+        "occluded" => WindowOccluded
+        "exposed" => WindowExposed
+        "close" => CloseRequested
+        "focus" => {
+          if toks.length() < 3 {
+            raise InvalidSyntax(line_no, "signal focus requires 0|1")
+          }
+          next_i = 3
+          match toks[2] {
+            Word("1") => WindowFocusChanged(true)
+            Word("0") => WindowFocusChanged(false)
+            _ => raise InvalidSyntax(line_no, "signal focus expects 0|1")
+          }
+        }
+        "appearance" => {
+          if toks.length() < 3 {
+            raise InvalidSyntax(line_no, "signal appearance requires 0|1")
+          }
+          next_i = 3
+          match toks[2] {
+            Word("1") => AppearanceChanged(true)
+            Word("0") => AppearanceChanged(false)
+            _ => raise InvalidSyntax(line_no, "signal appearance expects 0|1")
+          }
+        }
+        "viewport" => {
+          if toks.length() < 5 {
+            raise InvalidSyntax(
+              line_no, "signal viewport requires <w_px> <h_px> <scale>",
+            )
+          }
+          next_i = 5
+          let wp = match toks[2] {
+            Word(w) => parse_i32_strict(w, line_no)
+            _ => raise InvalidSyntax(line_no, "viewport w_px")
+          }
+          let hp = match toks[3] {
+            Word(w) => parse_i32_strict(w, line_no)
+            _ => raise InvalidSyntax(line_no, "viewport h_px")
+          }
+          let sc = match toks[4] {
+            Word(w) => parse_float_strict(w, line_no)
+            _ => raise InvalidSyntax(line_no, "viewport scale")
+          }
+          ViewportChanged(wp, hp, sc)
+        }
+        _ => raise InvalidSyntax(line_no, "unknown signal kind: " + sk)
+      }
+      let mut win = 1U
+      let mut has_win = false
+      let mut at_ns = self.cur_now_ns
+      let mut has_at = false
+      for i = next_i; i < toks.length(); i = i + 1 {
+        match toks[i] {
+          Word(w) =>
+            match split_kv_word(w) {
+              Some(("win", v)) => {
+                if has_win {
+                  raise DuplicateField(line_no, "win")
+                }
+                win = parse_u32_strict(v, line_no)
+                has_win = true
+              }
+              Some(("at", v)) => {
+                if has_at {
+                  raise DuplicateField(line_no, "at")
+                }
+                at_ns = parse_u64_strict(v, line_no)
+                has_at = true
+              }
+              _ => raise InvalidSyntax(line_no, "unknown signal arg: " + w)
+            }
+          _ => raise InvalidSyntax(line_no, "unexpected token in signal")
+        }
+      }
+      if at_ns < self.prev_ev_ns {
+        raise NonMonotonicTimestamp(line_no)
+      }
+      let ev : HostEvent = Signal(win, at_ns, sig)
+      let _ = encode_event_ring([ev]) catch {
+        err => raise RingEncodeFailed(line_no, err)
+      }
+      self.prev_ev_ns = at_ns
+      self.cur_has_in_ring = true
+      self.cur_events.push(ev)
+    }
+    "key" => {
+      let segs : Array[Array[ScriptTok]] = [[]]
+      for i = 0; i < toks.length(); i = i + 1 {
+        match toks[i] {
+          Sep => segs.push([])
+          t => segs[segs.length() - 1].push(t)
+        }
+      }
+      let hdr = segs[0]
+      if hdr.length() < 3 {
+        raise InvalidSyntax(line_no, "key requires phase and code=")
+      }
+      let kphase : KeyPhase = match hdr[1] {
+        Word("down") => Down
+        Word("up") => Up
+        Word("repeat") => Repeat
+        _ => raise InvalidSyntax(line_no, "invalid key phase")
+      }
+      let mut win = 1U
+      let mut has_win = false
+      let mut at_ns = self.cur_now_ns
+      let mut has_at = false
+      let mut keycode = 0U
+      let mut has_code = false
+      let mut mods = 0U
+      let mut has_mod = false
+      let mut composing = false
+      let mut synthetic = false
+      let mut session = 0U
+      let mut has_session = false
+      let mut seq = 0UL
+      let mut has_seq = false
+      let mut unmod = ""
+      let mut has_unmod = false
+      let mut i = 2
+      while i < hdr.length() {
+        match hdr[i] {
+          Word("composing") => {
+            if composing {
+              raise DuplicateField(line_no, "composing")
+            }
+            composing = true
+            i = i + 1
+          }
+          Word("synthetic") => {
+            if synthetic {
+              raise DuplicateField(line_no, "synthetic")
+            }
+            synthetic = true
+            i = i + 1
+          }
+          Word(w) if w == "unmod=" => {
+            if has_unmod {
+              raise DuplicateField(line_no, "unmod")
+            }
+            if i + 1 >= hdr.length() {
+              raise InvalidSyntax(line_no, "missing string after unmod=")
+            }
+            match hdr[i + 1] {
+              Str(s) => {
+                unmod = s
+                has_unmod = true
+              }
+              _ => raise InvalidSyntax(line_no, "unmod= requires string")
+            }
+            i = i + 2
+          }
+          Word(w) =>
+            match split_kv_word(w) {
+              Some(("code", v)) => {
+                if has_code {
+                  raise DuplicateField(line_no, "code")
+                }
+                keycode = parse_u32_strict(v, line_no)
+                has_code = true
+                i = i + 1
+              }
+              Some(("mod", v)) => {
+                if has_mod {
+                  raise DuplicateField(line_no, "mod")
+                }
+                mods = parse_modifiers(v, line_no)
+                has_mod = true
+                i = i + 1
+              }
+              Some(("session", v)) => {
+                if has_session {
+                  raise DuplicateField(line_no, "session")
+                }
+                session = parse_u32_strict(v, line_no)
+                has_session = true
+                i = i + 1
+              }
+              Some(("seq", v)) => {
+                if has_seq {
+                  raise DuplicateField(line_no, "seq")
+                }
+                seq = parse_u64_strict(v, line_no)
+                has_seq = true
+                i = i + 1
+              }
+              Some(("win", v)) => {
+                if has_win {
+                  raise DuplicateField(line_no, "win")
+                }
+                win = parse_u32_strict(v, line_no)
+                has_win = true
+                i = i + 1
+              }
+              Some(("at", v)) => {
+                if has_at {
+                  raise DuplicateField(line_no, "at")
+                }
+                at_ns = parse_u64_strict(v, line_no)
+                has_at = true
+                i = i + 1
+              }
+              _ => raise InvalidSyntax(line_no, "unknown key arg: " + w)
+            }
+          _ => raise InvalidSyntax(line_no, "unexpected token in key")
+        }
+      }
+      if !has_code {
+        raise InvalidSyntax(line_no, "key requires code=")
+      }
+      if at_ns < self.prev_ev_ns {
+        raise NonMonotonicTimestamp(line_no)
+      }
+      let interps : Array[KeyInterp] = []
+      for s_idx = 1; s_idx < segs.length(); s_idx = s_idx + 1 {
+        interps.push(parse_interp_segment(segs[s_idx], line_no))
+      }
+      let ev : HostEvent = Key(
+        win, at_ns, keycode, mods, kphase, composing, synthetic, session, seq, unmod,
+        interps,
+      )
+      // Pre-validate single record encodability before mutating parser state so failed
+      // lines leave the cursor and open frame completely untouched.
+      let _ = encode_event_ring([ev]) catch {
+        err => raise RingEncodeFailed(line_no, err)
+      }
+      self.prev_ev_ns = at_ns
+      self.cur_has_in_ring = true
+      self.cur_events.push(ev)
+    }
+    _ => raise UnknownCommand(line_no, cmd)
+  }
+  None
+}
+
+///|
 /// Compile a line-based `--script` DSL string into `ScriptFrame`s whose in-ring events
 /// are encoded via `encode_event_ring`.
 pub fn compile_script(
   source : String,
 ) -> Array[ScriptFrame] raise ScriptParseError {
-  // Reject bare '\r' strictly (four-target embedded fixtures use '\n' only)
   for i = 0; i < source.length(); i = i + 1 {
     if source.code_unit_at(i).to_int() == 13 {
       raise CarriageReturnNotAllowed(1)
     }
   }
+  let parser = ScriptParser::new()
   let frames : Array[ScriptFrame] = []
-  let mut cur_now_ns = 0UL
-  let mut cur_submit : ScriptSubmitSpec? = None
-  let mut cur_ops : Array[ScriptOp] = []
-  let mut cur_events : Array[HostEvent] = []
-  let mut cur_has_paste = false
-  let mut cur_has_in_ring = false
-  let mut cur_start_line = 0
-  let mut has_prev_ts = false
-  let mut prev_frame_ns = 0UL
-  let mut prev_ev_ns = 0UL
-
-  let flush_frame = fn() -> Unit raise ScriptParseError {
-    match cur_submit {
-      Some(sub) => {
-        let ring_bytes = encode_event_ring(cur_events) catch {
-          err => raise RingEncodeFailed(cur_start_line, err)
-        }
-        frames.push({
-          now_ns: cur_now_ns,
-          submit: sub,
-          ops: cur_ops,
-          ring_bytes,
-        })
-        cur_submit = None
-        cur_ops = []
-        cur_events = []
-        cur_has_paste = false
-        cur_has_in_ring = false
-      }
-      None => ()
-    }
-  }
-
   let len = source.length()
   let mut line_start = 0
-  let mut line_no = 0
   while line_start <= len {
     let mut line_end = line_start
     while line_end < len && source.code_unit_at(line_end).to_int() != 10 {
       line_end = line_end + 1
     }
-    line_no = line_no + 1
     let raw_line = source.unsafe_substring(start=line_start, end=line_end)
-    let toks = tokenize_script_line(raw_line, line_no)
-    if !toks.is_empty() {
-      let cmd = match toks[0] {
-        Word(w) => w
-        _ => raise InvalidSyntax(line_no, "line must start with command verb")
-      }
-      if cmd == "frame" {
-        flush_frame()
-        if toks.length() < 3 {
-          raise InvalidSyntax(line_no, "frame requires <now_ns> <submit>")
-        }
-        let now_ns = match toks[1] {
-          Word(w) => parse_u64_strict(w, line_no)
-          _ => raise InvalidSyntax(line_no, "frame now_ns must be u64")
-        }
-        if has_prev_ts && (now_ns < prev_frame_ns || now_ns < prev_ev_ns) {
-          raise NonMonotonicTimestamp(line_no)
-        }
-        let sub_word = match toks[2] {
-          Word(w) => w
-          _ => raise InvalidSyntax(line_no, "frame submit must be word")
-        }
-        let submit : ScriptSubmitSpec = match sub_word {
-          "accepted" => {
-            if toks.length() != 3 {
-              raise InvalidSyntax(line_no, "unexpected trailing token on frame")
-            }
-            Accepted
-          }
-          "retry" => {
-            if toks.length() != 3 {
-              raise InvalidSyntax(line_no, "unexpected trailing token on frame")
-            }
-            Retry
-          }
-          "need_reshape" => {
-            if toks.length() != 3 {
-              raise InvalidSyntax(line_no, "unexpected trailing token on frame")
-            }
-            NeedReshape
-          }
-          "need_full" => {
-            if toks.length() != 6 {
-              raise InvalidSyntax(
-                line_no, "need_full requires <w_px> <h_px> <scale>",
-              )
-            }
-            let w_px = match toks[3] {
-              Word(w) => parse_i32_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "need_full w_px must be i32")
-            }
-            let h_px = match toks[4] {
-              Word(w) => parse_i32_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "need_full h_px must be i32")
-            }
-            let sc = match toks[5] {
-              Word(w) => parse_float_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "need_full scale must be f32")
-            }
-            if w_px <= 0 || h_px <= 0 || sc <= 0.0 {
-              raise InvalidSyntax(line_no, "need_full metrics must be positive")
-            }
-            NeedFull(w_px, h_px, sc)
-          }
-          _ => raise InvalidSyntax(line_no, "unknown submit spec: " + sub_word)
-        }
-        cur_now_ns = now_ns
-        cur_submit = Some(submit)
-        cur_start_line = line_no
-        has_prev_ts = true
-        prev_frame_ns = now_ns
-        prev_ev_ns = now_ns
-      } else {
-        if cur_submit is None {
-          raise MissingFrameHeader(line_no)
-        }
-        match cmd {
-          "paste" => {
-            if cur_has_in_ring {
-              raise OutOfBandAfterInRing(line_no)
-            }
-            if cur_has_paste {
-              raise DuplicatePasteInFrame(line_no)
-            }
-            if toks.length() != 2 {
-              raise InvalidSyntax(line_no, "paste requires exactly 1 string")
-            }
-            match toks[1] {
-              Str(s) => {
-                cur_ops.push(Paste(s))
-                cur_has_paste = true
-              }
-              _ => raise InvalidSyntax(line_no, "paste requires string literal")
-            }
-          }
-          "scroll_to" => {
-            if cur_has_in_ring {
-              raise OutOfBandAfterInRing(line_no)
-            }
-            if toks.length() != 4 {
-              raise InvalidSyntax(line_no, "scroll_to requires <key> <x> <y>")
-            }
-            let key = match toks[1] {
-              Word(w) => parse_u64_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "scroll_to key must be u64")
-            }
-            let x = match toks[2] {
-              Word(w) => parse_double_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "scroll_to x must be double")
-            }
-            let y = match toks[3] {
-              Word(w) => parse_double_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "scroll_to y must be double")
-            }
-            cur_ops.push(ScrollTo(key, x, y))
-          }
-          "stream_replace" | "stream_append" => {
-            if cur_has_in_ring {
-              raise OutOfBandAfterInRing(line_no)
-            }
-            if toks.length() != 5 {
-              raise InvalidSyntax(
-                line_no,
-                cmd + " requires <id> <epoch> <seq> \"payload\"",
-              )
-            }
-            let sid = match toks[1] {
-              Word(w) => parse_u32_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "stream id must be u32")
-            }
-            let epoch = match toks[2] {
-              Word(w) => parse_u64_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "stream epoch must be u64")
-            }
-            let seq = match toks[3] {
-              Word(w) => parse_u64_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "stream seq must be u64")
-            }
-            let payload = match toks[4] {
-              Str(s) => s
-              _ => raise InvalidSyntax(line_no, "stream payload must be string")
-            }
-            if cmd == "stream_replace" {
-              cur_ops.push(StreamReplace(sid, epoch, seq, payload))
-            } else {
-              cur_ops.push(StreamAppend(sid, epoch, seq, payload))
-            }
-          }
-          "stream_cancel" => {
-            if cur_has_in_ring {
-              raise OutOfBandAfterInRing(line_no)
-            }
-            if toks.length() != 3 {
-              raise InvalidSyntax(
-                line_no, "stream_cancel requires <id> <epoch>",
-              )
-            }
-            let sid = match toks[1] {
-              Word(w) => parse_u32_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "stream id must be u32")
-            }
-            let epoch = match toks[2] {
-              Word(w) => parse_u64_strict(w, line_no)
-              _ => raise InvalidSyntax(line_no, "stream epoch must be u64")
-            }
-            cur_ops.push(StreamCancel(sid, epoch))
-          }
-          "ptr" => {
-            if toks.length() < 4 {
-              raise InvalidSyntax(line_no, "ptr requires phase, x, y")
-            }
-            let phase : PointerPhase = match toks[1] {
-              Word("down") => Down
-              Word("move") => Move
-              Word("up") => Up
-              Word("cancel") => Cancel
-              _ => raise InvalidSyntax(line_no, "invalid ptr phase")
-            }
-            let mut win = 1U
-            let mut has_win = false
-            let mut at_ns = cur_now_ns
-            let mut has_at = false
-            let mut seq_id = 0U
-            let mut has_seq = false
-            let mut btn : PointerButton = Primary
-            let mut has_btn = false
-            let mut mods = 0U
-            let mut has_mod = false
-            let mut x_pt : Float = 0.0
-            let mut has_x = false
-            let mut y_pt : Float = 0.0
-            let mut has_y = false
-            for i = 2; i < toks.length(); i = i + 1 {
-              match toks[i] {
-                Word(w) =>
-                  match split_kv_word(w) {
-                    Some(("x", v)) => {
-                      if has_x {
-                        raise DuplicateField(line_no, "x")
-                      }
-                      x_pt = parse_float_strict(v, line_no)
-                      has_x = true
-                    }
-                    Some(("y", v)) => {
-                      if has_y {
-                        raise DuplicateField(line_no, "y")
-                      }
-                      y_pt = parse_float_strict(v, line_no)
-                      has_y = true
-                    }
-                    Some(("seq", v)) => {
-                      if has_seq {
-                        raise DuplicateField(line_no, "seq")
-                      }
-                      seq_id = parse_u32_strict(v, line_no)
-                      has_seq = true
-                    }
-                    Some(("btn", v)) => {
-                      if has_btn {
-                        raise DuplicateField(line_no, "btn")
-                      }
-                      btn = match v {
-                        "primary" => Primary
-                        "secondary" => Secondary
-                        "aux" => Aux
-                        _ => raise InvalidSyntax(line_no, "invalid btn: " + v)
-                      }
-                      has_btn = true
-                    }
-                    Some(("mod", v)) => {
-                      if has_mod {
-                        raise DuplicateField(line_no, "mod")
-                      }
-                      mods = parse_modifiers(v, line_no)
-                      has_mod = true
-                    }
-                    Some(("win", v)) => {
-                      if has_win {
-                        raise DuplicateField(line_no, "win")
-                      }
-                      win = parse_u32_strict(v, line_no)
-                      has_win = true
-                    }
-                    Some(("at", v)) => {
-                      if has_at {
-                        raise DuplicateField(line_no, "at")
-                      }
-                      at_ns = parse_u64_strict(v, line_no)
-                      has_at = true
-                    }
-                    _ => raise InvalidSyntax(line_no, "unknown ptr arg: " + w)
-                  }
-                _ => raise InvalidSyntax(line_no, "unexpected token in ptr")
-              }
-            }
-            if !has_x || !has_y {
-              raise InvalidSyntax(line_no, "ptr requires x= and y=")
-            }
-            if at_ns < prev_ev_ns {
-              raise NonMonotonicTimestamp(line_no)
-            }
-            prev_ev_ns = at_ns
-            cur_has_in_ring = true
-            cur_events.push(
-              Pointer(win, at_ns, seq_id, phase, btn, mods, x_pt, y_pt),
-            )
-          }
-          "scroll" => {
-            if toks.length() < 6 {
-              raise InvalidSyntax(
-                line_no, "scroll requires phase, x, y, dx, dy",
-              )
-            }
-            let sp : ScrollPhase = match toks[1] {
-              Word("none") => None
-              Word("began") => Began
-              Word("changed") => Changed
-              Word("ended") => Ended
-              Word("cancelled") => Cancelled
-              _ => raise InvalidSyntax(line_no, "invalid scroll phase")
-            }
-            let mut win = 1U
-            let mut has_win = false
-            let mut at_ns = cur_now_ns
-            let mut has_at = false
-            let mut mp : MomentumPhase = None
-            let mut has_mp = false
-            let mut precise = true
-            let mut has_precise = false
-            let mut mods = 0U
-            let mut has_mod = false
-            let mut x_pt : Float = 0.0
-            let mut has_x = false
-            let mut y_pt : Float = 0.0
-            let mut has_y = false
-            let mut dx_pt : Float = 0.0
-            let mut has_dx = false
-            let mut dy_pt : Float = 0.0
-            let mut has_dy = false
-            for i = 2; i < toks.length(); i = i + 1 {
-              match toks[i] {
-                Word(w) =>
-                  match split_kv_word(w) {
-                    Some(("x", v)) => {
-                      if has_x {
-                        raise DuplicateField(line_no, "x")
-                      }
-                      x_pt = parse_float_strict(v, line_no)
-                      has_x = true
-                    }
-                    Some(("y", v)) => {
-                      if has_y {
-                        raise DuplicateField(line_no, "y")
-                      }
-                      y_pt = parse_float_strict(v, line_no)
-                      has_y = true
-                    }
-                    Some(("dx", v)) => {
-                      if has_dx {
-                        raise DuplicateField(line_no, "dx")
-                      }
-                      dx_pt = parse_float_strict(v, line_no)
-                      has_dx = true
-                    }
-                    Some(("dy", v)) => {
-                      if has_dy {
-                        raise DuplicateField(line_no, "dy")
-                      }
-                      dy_pt = parse_float_strict(v, line_no)
-                      has_dy = true
-                    }
-                    Some(("precise", v)) => {
-                      if has_precise {
-                        raise DuplicateField(line_no, "precise")
-                      }
-                      precise = match v {
-                        "1" | "true" => true
-                        "0" | "false" => false
-                        _ => raise InvalidSyntax(line_no, "invalid precise")
-                      }
-                      has_precise = true
-                    }
-                    Some(("momentum", v)) => {
-                      if has_mp {
-                        raise DuplicateField(line_no, "momentum")
-                      }
-                      mp = match v {
-                        "none" => None
-                        "began" => Began
-                        "changed" => Changed
-                        "ended" => Ended
-                        _ => raise InvalidSyntax(line_no, "invalid momentum")
-                      }
-                      has_mp = true
-                    }
-                    Some(("mod", v)) => {
-                      if has_mod {
-                        raise DuplicateField(line_no, "mod")
-                      }
-                      mods = parse_modifiers(v, line_no)
-                      has_mod = true
-                    }
-                    Some(("win", v)) => {
-                      if has_win {
-                        raise DuplicateField(line_no, "win")
-                      }
-                      win = parse_u32_strict(v, line_no)
-                      has_win = true
-                    }
-                    Some(("at", v)) => {
-                      if has_at {
-                        raise DuplicateField(line_no, "at")
-                      }
-                      at_ns = parse_u64_strict(v, line_no)
-                      has_at = true
-                    }
-                    _ =>
-                      raise InvalidSyntax(line_no, "unknown scroll arg: " + w)
-                  }
-                _ => raise InvalidSyntax(line_no, "unexpected token in scroll")
-              }
-            }
-            if !has_x || !has_y || !has_dx || !has_dy {
-              raise InvalidSyntax(line_no, "scroll requires x=, y=, dx=, dy=")
-            }
-            if at_ns < prev_ev_ns {
-              raise NonMonotonicTimestamp(line_no)
-            }
-            prev_ev_ns = at_ns
-            cur_has_in_ring = true
-            cur_events.push(
-              Scroll(
-                win, at_ns, sp, mp, precise, mods, x_pt, y_pt, dx_pt, dy_pt,
-              ),
-            )
-          }
-          "signal" => {
-            if toks.length() < 2 {
-              raise InvalidSyntax(line_no, "signal requires kind")
-            }
-            let sk = match toks[1] {
-              Word(w) => w
-              _ => raise InvalidSyntax(line_no, "signal kind must be word")
-            }
-            let mut next_i = 2
-            let sig : HostSignal = match sk {
-              "occluded" => WindowOccluded
-              "exposed" => WindowExposed
-              "close" => CloseRequested
-              "focus" => {
-                if toks.length() < 3 {
-                  raise InvalidSyntax(line_no, "signal focus requires 0|1")
-                }
-                next_i = 3
-                match toks[2] {
-                  Word("1") => WindowFocusChanged(true)
-                  Word("0") => WindowFocusChanged(false)
-                  _ => raise InvalidSyntax(line_no, "signal focus expects 0|1")
-                }
-              }
-              "appearance" => {
-                if toks.length() < 3 {
-                  raise InvalidSyntax(line_no, "signal appearance requires 0|1")
-                }
-                next_i = 3
-                match toks[2] {
-                  Word("1") => AppearanceChanged(true)
-                  Word("0") => AppearanceChanged(false)
-                  _ =>
-                    raise InvalidSyntax(
-                      line_no, "signal appearance expects 0|1",
-                    )
-                }
-              }
-              "viewport" => {
-                if toks.length() < 5 {
-                  raise InvalidSyntax(
-                    line_no, "signal viewport requires <w_px> <h_px> <scale>",
-                  )
-                }
-                next_i = 5
-                let wp = match toks[2] {
-                  Word(w) => parse_i32_strict(w, line_no)
-                  _ => raise InvalidSyntax(line_no, "viewport w_px")
-                }
-                let hp = match toks[3] {
-                  Word(w) => parse_i32_strict(w, line_no)
-                  _ => raise InvalidSyntax(line_no, "viewport h_px")
-                }
-                let sc = match toks[4] {
-                  Word(w) => parse_float_strict(w, line_no)
-                  _ => raise InvalidSyntax(line_no, "viewport scale")
-                }
-                ViewportChanged(wp, hp, sc)
-              }
-              _ => raise InvalidSyntax(line_no, "unknown signal kind: " + sk)
-            }
-            let mut win = 1U
-            let mut has_win = false
-            let mut at_ns = cur_now_ns
-            let mut has_at = false
-            for i = next_i; i < toks.length(); i = i + 1 {
-              match toks[i] {
-                Word(w) =>
-                  match split_kv_word(w) {
-                    Some(("win", v)) => {
-                      if has_win {
-                        raise DuplicateField(line_no, "win")
-                      }
-                      win = parse_u32_strict(v, line_no)
-                      has_win = true
-                    }
-                    Some(("at", v)) => {
-                      if has_at {
-                        raise DuplicateField(line_no, "at")
-                      }
-                      at_ns = parse_u64_strict(v, line_no)
-                      has_at = true
-                    }
-                    _ =>
-                      raise InvalidSyntax(line_no, "unknown signal arg: " + w)
-                  }
-                _ => raise InvalidSyntax(line_no, "unexpected token in signal")
-              }
-            }
-            if at_ns < prev_ev_ns {
-              raise NonMonotonicTimestamp(line_no)
-            }
-            prev_ev_ns = at_ns
-            cur_has_in_ring = true
-            cur_events.push(Signal(win, at_ns, sig))
-          }
-          "key" => {
-            // Split tokens by `Sep` (`;;`): segment 0 = key header, segments 1.. = KeyInterps
-            let segs : Array[Array[ScriptTok]] = [[]]
-            for i = 0; i < toks.length(); i = i + 1 {
-              match toks[i] {
-                Sep => segs.push([])
-                t => segs[segs.length() - 1].push(t)
-              }
-            }
-            let hdr = segs[0]
-            if hdr.length() < 3 {
-              raise InvalidSyntax(line_no, "key requires phase and code=")
-            }
-            let kphase : KeyPhase = match hdr[1] {
-              Word("down") => Down
-              Word("up") => Up
-              Word("repeat") => Repeat
-              _ => raise InvalidSyntax(line_no, "invalid key phase")
-            }
-            let mut win = 1U
-            let mut has_win = false
-            let mut at_ns = cur_now_ns
-            let mut has_at = false
-            let mut keycode = 0U
-            let mut has_code = false
-            let mut mods = 0U
-            let mut has_mod = false
-            let mut composing = false
-            let mut synthetic = false
-            let mut session = 0U
-            let mut has_session = false
-            let mut seq = 0UL
-            let mut has_seq = false
-            let mut unmod = ""
-            let mut has_unmod = false
-            let mut i = 2
-            while i < hdr.length() {
-              match hdr[i] {
-                Word("composing") => {
-                  if composing {
-                    raise DuplicateField(line_no, "composing")
-                  }
-                  composing = true
-                  i = i + 1
-                }
-                Word("synthetic") => {
-                  if synthetic {
-                    raise DuplicateField(line_no, "synthetic")
-                  }
-                  synthetic = true
-                  i = i + 1
-                }
-                Word(w) if w == "unmod=" => {
-                  if has_unmod {
-                    raise DuplicateField(line_no, "unmod")
-                  }
-                  if i + 1 >= hdr.length() {
-                    raise InvalidSyntax(line_no, "missing string after unmod=")
-                  }
-                  match hdr[i + 1] {
-                    Str(s) => {
-                      unmod = s
-                      has_unmod = true
-                    }
-                    _ => raise InvalidSyntax(line_no, "unmod= requires string")
-                  }
-                  i = i + 2
-                }
-                Word(w) =>
-                  match split_kv_word(w) {
-                    Some(("code", v)) => {
-                      if has_code {
-                        raise DuplicateField(line_no, "code")
-                      }
-                      keycode = parse_u32_strict(v, line_no)
-                      has_code = true
-                      i = i + 1
-                    }
-                    Some(("mod", v)) => {
-                      if has_mod {
-                        raise DuplicateField(line_no, "mod")
-                      }
-                      mods = parse_modifiers(v, line_no)
-                      has_mod = true
-                      i = i + 1
-                    }
-                    Some(("session", v)) => {
-                      if has_session {
-                        raise DuplicateField(line_no, "session")
-                      }
-                      session = parse_u32_strict(v, line_no)
-                      has_session = true
-                      i = i + 1
-                    }
-                    Some(("seq", v)) => {
-                      if has_seq {
-                        raise DuplicateField(line_no, "seq")
-                      }
-                      seq = parse_u64_strict(v, line_no)
-                      has_seq = true
-                      i = i + 1
-                    }
-                    Some(("win", v)) => {
-                      if has_win {
-                        raise DuplicateField(line_no, "win")
-                      }
-                      win = parse_u32_strict(v, line_no)
-                      has_win = true
-                      i = i + 1
-                    }
-                    Some(("at", v)) => {
-                      if has_at {
-                        raise DuplicateField(line_no, "at")
-                      }
-                      at_ns = parse_u64_strict(v, line_no)
-                      has_at = true
-                      i = i + 1
-                    }
-                    _ => raise InvalidSyntax(line_no, "unknown key arg: " + w)
-                  }
-                _ => raise InvalidSyntax(line_no, "unexpected token in key")
-              }
-            }
-            if !has_code {
-              raise InvalidSyntax(line_no, "key requires code=")
-            }
-            if at_ns < prev_ev_ns {
-              raise NonMonotonicTimestamp(line_no)
-            }
-            prev_ev_ns = at_ns
-            let interps : Array[KeyInterp] = []
-            for s_idx = 1; s_idx < segs.length(); s_idx = s_idx + 1 {
-              interps.push(parse_interp_segment(segs[s_idx], line_no))
-            }
-            cur_has_in_ring = true
-            cur_events.push(
-              Key(
-                win, at_ns, keycode, mods, kphase, composing, synthetic, session,
-                seq, unmod, interps,
-              ),
-            )
-          }
-          _ => raise UnknownCommand(line_no, cmd)
-        }
-      }
+    if parser.feed_line(raw_line) is Some(frame) {
+      frames.push(frame)
     }
     if line_end == len {
       break
     }
     line_start = line_end + 1
   }
-  flush_frame()
+  if parser.flush() is Some(frame) {
+    frames.push(frame)
+  }
   frames
 }

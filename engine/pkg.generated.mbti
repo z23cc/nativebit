@@ -13,6 +13,8 @@ pub fn align_utf16_range_outward(String, Int32, Int32) -> (Int32, Int32)
 
 pub fn align_utf16_up(String, Int32) -> Int32
 
+pub fn audit_scene(Scene, FixedArray[Byte]) -> AuditReport
+
 pub fn[T : TextLayoutPort] caret_x_on_visual_line(T, ShapedParagraph, Array[ShapedLine], Int32, Int32) -> Float?
 
 pub let clause_style_selected : UInt32
@@ -39,6 +41,8 @@ pub let ctrl_virtual_list : UInt32
 
 pub fn decode_event_ring(FixedArray[Byte], byte_len? : Int32) -> Array[HostEvent] raise EventDecodeError
 
+pub fn decode_packet(FixedArray[Byte]) -> DecodedPacket raise PacketDecodeError
+
 pub let dirty_layout : UInt32
 
 pub let dirty_paint : UInt32
@@ -51,11 +55,17 @@ pub fn editable_extra_height_pt(String, ShapedParagraph, Float) -> Float
 
 pub fn editable_visual_lines(String, ShapedParagraph, Float) -> Array[ShapedLine]
 
+pub fn encode_decoded(DecodedPacket) -> FixedArray[Byte]
+
 pub fn encode_event_ring(Array[HostEvent]) -> FixedArray[Byte] raise EventEncodeError
 
 pub let event_header_bytes : Int32
 
 pub let flag_full_clear : UInt32
+
+pub fn fnv1a_64_hex(String) -> String
+
+pub fn format_f32_hex(Float) -> String
 
 pub let frame_header_bytes : Int32
 
@@ -82,6 +92,8 @@ pub let mod_ctrl : UInt32
 pub let mod_meta : UInt32
 
 pub let mod_shift : UInt32
+
+pub fn nbfp_to_svg(FixedArray[Byte]) -> String raise PacketDecodeError
 
 pub fn next_code_point(String, Int32) -> Int32
 
@@ -181,6 +193,26 @@ pub suberror EventEncodeError {
 }
 
 #derive(Eq, @debug.Debug)
+pub suberror PacketDecodeError {
+  TruncatedHeader(Int32)
+  BadMagic(UInt32)
+  UnsupportedVersion(UInt32)
+  InvalidHeaderFlags(UInt32)
+  InvalidViewport(Int32, Int32)
+  InvalidScaleFactor(UInt32)
+  InvalidOffsets(UInt32, UInt32, UInt32)
+  LengthMismatch(Int32, Int32)
+  NonZeroAuxOrReserved
+  UnknownCommandTag(Int32, UInt32)
+  NonZeroCommandReserved(Int32, UInt32)
+  InvalidQuadRange(Int32, UInt32, UInt32)
+  NonFiniteFloat(Int32, Int32)
+  NonZeroQuadReserved(Int32, UInt32)
+  InvalidClipStack(PacketError)
+}
+pub fn PacketDecodeError::describe(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub suberror PacketError {
   ClipStackOverflow(Int32)
   ClipStackUnderflow
@@ -226,6 +258,56 @@ pub(all) enum AlignItems {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum AuditCheck {
+  ClipStack
+  InteractiveGeometry
+  TextOverflow
+  FocusValidity
+  OverlayPenetration
+  PacketIntegrity
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AuditIssue {
+  check : AuditCheck
+  severity : AuditSeverity
+  node : StableId?
+  detail : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AuditReport {
+  frame_id : UInt32
+  stale : Bool
+  clip_status : AuditStatus
+  interactive_status : AuditStatus
+  text_overflow_status : AuditStatus
+  focus_status : AuditStatus
+  overlay_status : AuditStatus
+  packet_status : AuditStatus
+  issues : Array[AuditIssue]
+}
+pub fn AuditReport::format_summary(Self) -> String
+pub fn AuditReport::hard_count(Self) -> Int32
+pub fn AuditReport::has_hard(Self) -> Bool
+pub fn AuditReport::no_accepted_frame() -> Self
+pub fn AuditReport::warn_count(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AuditSeverity {
+  Warn
+  Hard
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AuditStatus {
+  Pass
+  Warn
+  Hard
+  NotApplicable(String)
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum CaretAffinity {
   Downstream
   Upstream
@@ -236,6 +318,37 @@ pub(all) struct CaretGeometry {
   caret_utf16 : Int32
   rect_pt : @nativebit.Rect
   visible : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DecodedCmd {
+  PushClip(Int32, Int32, Int32, Int32, UInt32)
+  PopClip
+  DrawQuadRange(UInt32, UInt32)
+  DrawShape(UInt32, UInt32, UInt32, Float, Float, @nativebit.Color, UInt32, UInt32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecodedFrameHeader {
+  version : UInt32
+  flags : UInt32
+  frame_id : UInt32
+  clear_color : @nativebit.Color
+  viewport_w_px : Int32
+  viewport_h_px : Int32
+  scale_factor : Float
+  cmd_count : UInt32
+  quad_count : UInt32
+  cmd_offset : UInt32
+  quad_offset : UInt32
+  total_bytes : UInt32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecodedPacket {
+  header : DecodedFrameHeader
+  cmds : Array[DecodedCmd]
+  quads : Array[NbQuad]
 }
 
 pub struct DeterministicMetricsShaper {
@@ -547,6 +660,7 @@ pub fn Scene::has_pending_scroll_settle(Self) -> Bool
 pub fn Scene::hit_test_accepted(Self, Float, Float, require_action? : Bool) -> StableId
 pub fn Scene::hovered_id(Self) -> StableId
 pub fn Scene::is_focus_visible(Self) -> Bool
+pub fn Scene::is_stale_since_accept(Self) -> Bool
 pub fn Scene::is_valid(Self, StableId) -> Bool
 pub fn[T : TextLayoutPort] Scene::layout(Self, Float, Float, T) -> Unit
 pub fn Scene::layout_rect(Self, StableId) -> LayoutRect?
@@ -594,6 +708,14 @@ pub(all) enum ScriptOp {
   StreamAppend(UInt32, UInt64, UInt64, String)
   StreamCancel(UInt32, UInt64)
 }
+
+pub struct ScriptParser {
+  // private fields
+}
+pub fn ScriptParser::feed_line(Self, String) -> ScriptFrame? raise ScriptParseError
+pub fn ScriptParser::flush(Self) -> ScriptFrame? raise ScriptParseError
+pub fn ScriptParser::has_open_frame(Self) -> Bool
+pub fn ScriptParser::new() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ScriptSubmitSpec {

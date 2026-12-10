@@ -18,7 +18,7 @@
   - `magic == 0x5046424E`、`version == 1`、`flags <= 1`（`PacketEncoder::finish()` 产出 `flags == 1`，`DecodedPacket` 保留该值以便 `encode_decoded` 原样写回）。
   - `cmd_offset == 64`；每条命令 32B；**`quad_offset == (64 + cmd_count * 32 + 15) & ~15`**（16B 对齐；例如奇数条命令 `cmd_count = 1` 时 `quad_offset = 96`）；每个 `NbQuad` stride 为 **64B**（非 `quad_offset` 64B 对齐）；`total_bytes == quad_offset + quad_count * 64 == bytes.length()`；所有偏移与乘法使用宽整数防溢出。
   - `aux_offset == 0`、`aux_bytes == 0`、Header `reserved[56..64]` 与任何间隙填充字节全为 0。
-  - 命令校验：`PushClip` 要求 `w5(clip_idx) == 0 && w6 == 0 && w7 == 0`；`PopClip` 要求 `w1..w7 == 0`；`DrawQuadRange` 要求 `w3..w7 == 0` 且所有 `DrawQuadRange` 按序、互不重叠、恰好覆盖 `[0, quad_count)`；`DrawShape` 要求 `flags == 0`（`w5 == 0`）、`w6 == 0 && w7 == 0` 且 `origin_x/origin_y` 有限。
+  - 命令校验：`PushClip` 要求 `w5(clip_idx) == 0 && w6 == 0 && w7 == 0`；`PopClip` 要求 `w1..w7 == 0`；`DrawQuadRange` 要求 `w3..w7 == 0` 且所有 `DrawQuadRange` 按序、互不重叠、恰好覆盖 `[0, quad_count)`；`DrawShape`（`w4=origin_x, w5=origin_y, w6=color, w7=opacity_u16 | (flags << 16)`）要求高 16 位 `flags == 0` 且 `origin_x/origin_y` 有限。
   - Quad 校验：每个 `NbQuad` 所有 `f32` 字段严格 `is_finite()`（比 Metal 仅查 reserved/origin 更严是有意收紧），`reserved == 0`。
 - **无损往返门禁（保留 `-0.0` 符号位）**：
   - `encode_decoded` 直接按 `DecodedPacket` 字段序列化，**不得**重走 `PacketEncoder::push_quad/push_clip`（避免重跑 sanitize/opacity/clip-intersect/合批掩盖解码差异），并逐 bit 保留 `-0.0` 符号位（不折叠负零）。
@@ -26,7 +26,7 @@
 
 ### 1.2 六项物理不变量审计（`engine/audit.mbt`）
 零原生、不依赖 `element`。
-- **同帧 `Accepted` 强绑定**：`element::Runtime` 在帧 `Accepted` 时持久化保存 `last_accepted_packet : Bytes?`；`Scene` 记录 `accepted_frame_id` 及「自上次 Accepted 后是否被 reconcile/layout 修改」标记。`audit()` 先验证 `packet.header.frame_id == scene.accepted_frame_id` 且 `Scene` 未在 Accepted 后被改写，否则返回 `NotApplicable(Stale)`——绝不拿 Retry 后的候选 `Scene` 与旧包混拼。
+- **同帧 `Accepted` 强绑定**：`element::Runtime` 在帧 `Accepted` 时持有不可别名修改的私有快照 `last_accepted_packet`；`Scene` 记录 `accepted_frame_id` 及「自上次 Accepted 后是否发生几何/焦点/字形失效变更」标记（`reconcile`/`layout`/`set_layout_rect`/实际滚动/`set_focused` 换焦/`NeedReshape`）。`audit()` 先验证 `packet.header.frame_id == scene.accepted_frame_id` 且 `Scene` 未在 Accepted 后被改写，否则返回 `NotApplicable(Stale)`——绝不拿 Retry 后的候选 `Scene` 与旧包混拼。
 - 输出结构化 `AuditReport`（区分 `Hard` 阻断、`Warn` 告警与 `NotApplicable`）：
 
 | # | 检查项 | 级别 | 冻结规则 |

@@ -619,6 +619,7 @@ pub fn[T : TextLayoutPort] Scene::layout(
   viewport_h_pt : Float,
   shaper : T,
 ) -> Unit {
+  self.mutated_since_accept = true
   self.sync_font_epoch(shaper)
   self.flush_stale_shapes(shaper)
   guard self.is_valid(self.root) else { return }

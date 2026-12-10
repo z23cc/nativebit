@@ -82,6 +82,7 @@ pub struct Runtime[State, Msg] {
   priv mut view_runs : Int32
   priv mut layout_runs : Int32
   priv mut encode_runs : Int32
+  priv mut last_accepted_packet : FixedArray[Byte]?
 }
 
 ///|
@@ -130,6 +131,7 @@ pub fn[State, Msg] Runtime::new(
     view_runs: 0,
     layout_runs: 0,
     encode_runs: 0,
+    last_accepted_packet: None,
   }
 }
 
@@ -141,6 +143,50 @@ pub fn[State, Msg] Runtime::state(self : Runtime[State, Msg]) -> State {
 ///|
 pub fn[State, Msg] Runtime::scene(self : Runtime[State, Msg]) -> @engine.Scene {
   self.scene
+}
+
+///|
+fn clone_packet_bytes(src : FixedArray[Byte]) -> FixedArray[Byte] {
+  let n = src.length()
+  let dst = FixedArray::make(n, b'\x00')
+  for i = 0; i < n; i = i + 1 {
+    dst[i] = src[i]
+  }
+  dst
+}
+
+///|
+/// Return a defensive copy of the NBFP v1 binary packet from the most recent
+/// `SubmitResult::Accepted` frame so caller mutations cannot corrupt stored audit/SVG state.
+pub fn[State, Msg] Runtime::last_accepted_packet(
+  self : Runtime[State, Msg],
+) -> FixedArray[Byte]? {
+  match self.last_accepted_packet {
+    Some(pkt) => Some(clone_packet_bytes(pkt))
+    None => None
+  }
+}
+
+///|
+/// Run the 6 physical invariant checks against the last `Accepted` packet and current `Scene`.
+pub fn[State, Msg] Runtime::audit_last_accepted(
+  self : Runtime[State, Msg],
+) -> @engine.AuditReport {
+  match self.last_accepted_packet {
+    Some(pkt) => @engine.audit_scene(self.scene, pkt)
+    None => @engine.AuditReport::no_accepted_frame()
+  }
+}
+
+///|
+/// Export deterministic physical-pixel SVG for the last `Accepted` NBFP v1 packet.
+pub fn[State, Msg] Runtime::last_accepted_svg(
+  self : Runtime[State, Msg],
+) -> String? raise @engine.PacketDecodeError {
+  match self.last_accepted_packet {
+    Some(pkt) => Some(@engine.nbfp_to_svg(pkt))
+    None => None
+  }
 }
 
 ///|
@@ -1517,10 +1563,14 @@ pub fn[
     self.scale_factor,
     self.clear_color,
   )
+  // Keep a private defensive snapshot before handing `pkt` to `submit`, so neither a
+  // submit callback retaining/mutating `pkt` nor a getter caller can alias stored bytes.
+  let pkt_snapshot = clone_packet_bytes(pkt)
   self.encode_runs = self.encode_runs + 1
   let res = submit(pkt)
   if res is Accepted {
     self.accepted_actions = self.pending_actions
+    self.last_accepted_packet = Some(pkt_snapshot)
     // Geometry channel publishes STRICTLY after SubmitResult::Accepted!
     if self.ime_owner.is_present() {
       match geom_candidate {

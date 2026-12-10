@@ -15,6 +15,78 @@ pub suberror ScriptReplayError {
 }
 
 ///|
+fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] replay_single_frame(
+  rt : Runtime[State, Msg],
+  frame : @engine.ScriptFrame,
+  fi : Int32,
+  shaper : @engine.DeterministicMetricsShaper,
+  host : H,
+  clipboard : C,
+  replace_mapper : ((UInt32, String) -> Msg?)?,
+) -> @engine.SubmitResult? raise ScriptReplayError {
+  // Execute frame-leading out-of-band operations before invoking frame_with_host
+  for op in frame.ops {
+    match op {
+      Paste(text) => {
+        let _ = clipboard.set_text(text)
+      }
+      ScrollTo(key, x, y) => rt.request_scroll(key, x, y)
+      StreamReplace(sid, epoch, seq, payload) =>
+        match replace_mapper {
+          Some(mapper) =>
+            if mapper(sid, payload) is Some(msg) {
+              let _ = rt.post_stream_replace(sid, epoch, seq, msg)
+            }
+          None => raise MissingReplaceMapper(fi, sid)
+        }
+      StreamAppend(sid, epoch, seq, payload) =>
+        match rt.post_stream_append_status(sid, epoch, seq, payload) {
+          Backpressured => raise StreamBackpressured(fi, sid)
+          Accepted | Dropped => ()
+        }
+      StreamCancel(sid, epoch) => rt.cancel_stream(sid, epoch)
+    }
+  }
+  let evs = @engine.decode_event_ring(frame.ring_bytes) catch {
+    err => raise DecodeFailed(fi, err)
+  }
+  let mut submit_called = false
+  let res = rt.frame_with_host(evs, frame.now_ns, shaper, host, clipboard, fn(
+    _pkt,
+  ) {
+    submit_called = true
+    match frame.submit {
+      Accepted => Accepted
+      Retry => Retry
+      NeedFull(_, _, _) => NeedFull
+      NeedReshape => {
+        let _ = shaper.bump_font_epoch()
+        NeedReshape
+      }
+    }
+  }) catch {
+    err => raise PacketFailed(fi, err)
+  }
+  if !submit_called && !(frame.submit is Accepted) {
+    raise UnconsumedSubmitSpec(fi, frame.submit)
+  }
+  if submit_called {
+    match frame.submit {
+      NeedFull(w_px, h_px, sc) => {
+        let safe_sc : Float = if sc > 0.0 { sc } else { 1.0 }
+        rt.apply_need_full_metrics(
+          Float::from_int(w_px) / safe_sc,
+          Float::from_int(h_px) / safe_sc,
+          safe_sc,
+        )
+      }
+      _ => ()
+    }
+  }
+  res
+}
+
+///|
 pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] replay_script(
   rt : Runtime[State, Msg],
   source : String,
@@ -28,66 +100,15 @@ pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] replay_script(
   }
   let results : Array[@engine.SubmitResult?] = []
   for fi = 0; fi < frames.length(); fi = fi + 1 {
-    let frame = frames[fi]
-    // Execute frame-leading out-of-band operations before invoking frame_with_host
-    for op in frame.ops {
-      match op {
-        Paste(text) => {
-          let _ = clipboard.set_text(text)
-        }
-        ScrollTo(key, x, y) => rt.request_scroll(key, x, y)
-        StreamReplace(sid, epoch, seq, payload) =>
-          match replace_mapper {
-            Some(mapper) =>
-              if mapper(sid, payload) is Some(msg) {
-                let _ = rt.post_stream_replace(sid, epoch, seq, msg)
-              }
-            None => raise MissingReplaceMapper(fi, sid)
-          }
-        StreamAppend(sid, epoch, seq, payload) =>
-          match rt.post_stream_append_status(sid, epoch, seq, payload) {
-            Backpressured => raise StreamBackpressured(fi, sid)
-            Accepted | Dropped => ()
-          }
-        StreamCancel(sid, epoch) => rt.cancel_stream(sid, epoch)
-      }
-    }
-    let evs = @engine.decode_event_ring(frame.ring_bytes) catch {
-      err => raise DecodeFailed(fi, err)
-    }
-    let mut submit_called = false
-    let res = rt.frame_with_host(evs, frame.now_ns, shaper, host, clipboard, fn(
-      _pkt,
-    ) {
-      submit_called = true
-      match frame.submit {
-        Accepted => Accepted
-        Retry => Retry
-        NeedFull(_, _, _) => NeedFull
-        NeedReshape => {
-          let _ = shaper.bump_font_epoch()
-          NeedReshape
-        }
-      }
-    }) catch {
-      err => raise PacketFailed(fi, err)
-    }
-    if !submit_called && !(frame.submit is Accepted) {
-      raise UnconsumedSubmitSpec(fi, frame.submit)
-    }
-    if submit_called {
-      match frame.submit {
-        NeedFull(w_px, h_px, sc) => {
-          let safe_sc : Float = if sc > 0.0 { sc } else { 1.0 }
-          rt.apply_need_full_metrics(
-            Float::from_int(w_px) / safe_sc,
-            Float::from_int(h_px) / safe_sc,
-            safe_sc,
-          )
-        }
-        _ => ()
-      }
-    }
+    let res = replay_single_frame(
+      rt,
+      frames[fi],
+      fi,
+      shaper,
+      host,
+      clipboard,
+      replace_mapper,
+    )
     results.push(res)
   }
   results

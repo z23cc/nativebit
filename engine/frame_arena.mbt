@@ -391,6 +391,9 @@ pub struct Scene {
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
   priv accepted_hits : Array[AcceptedHitEntry]
   priv mut accepted_frame_id : UInt32
+  priv mut accepted_viewport_w_pt : Float
+  priv mut accepted_viewport_h_pt : Float
+  priv mut mutated_since_accept : Bool
   // Viewport, font epoch, pointer capture, hover/focus & scroll inertia state
   priv mut root : StableId
   priv mut frame_id : UInt32
@@ -471,6 +474,9 @@ pub fn Scene::new() -> Scene {
     stale_shape_ids: [],
     accepted_hits: [],
     accepted_frame_id: 0U,
+    accepted_viewport_w_pt: 0.0,
+    accepted_viewport_h_pt: 0.0,
+    mutated_since_accept: true,
     root: StableId::invalid(),
     frame_id: 0U,
     font_epoch: 1U,
@@ -522,6 +528,11 @@ pub fn Scene::next_frame_id(self : Scene) -> UInt32 {
 }
 
 ///|
+pub fn Scene::is_stale_since_accept(self : Scene) -> Bool {
+  self.accepted_frame_id == 0U || self.mutated_since_accept
+}
+
+///|
 pub fn Scene::dirty_flags(self : Scene) -> UInt32 {
   self.dirty
 }
@@ -570,7 +581,11 @@ pub fn Scene::set_layout_rect(
   rect : LayoutRect,
 ) -> Unit {
   if self.is_valid(id) {
-    self.rects[id.idx] = rect.sanitize()
+    let next = rect.sanitize()
+    if self.rects[id.idx] != next {
+      self.rects[id.idx] = next
+      self.mutated_since_accept = true
+    }
   }
 }
 
@@ -623,9 +638,12 @@ pub fn Scene::set_scroll_offset_d(
       nx = nx.clamp(min=0.0, max=max_sx)
       ny = ny.clamp(min=0.0, max=max_sy)
     }
-    self.scroll_x[slot] = nx
-    self.scroll_y[slot] = ny
-    self.dirty = self.dirty | dirty_scroll | dirty_paint
+    if nx != self.scroll_x[slot] || ny != self.scroll_y[slot] {
+      self.scroll_x[slot] = nx
+      self.scroll_y[slot] = ny
+      self.dirty = self.dirty | dirty_scroll | dirty_paint
+      self.mutated_since_accept = true
+    }
   }
 }
 
@@ -966,6 +984,7 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
 /// Reconcile a freshly lowered `FrameArena` into the retained `Scene`,
 /// preserving `StableId` across frames by key (when non-zero) or unkeyed ordinal.
 pub fn Scene::reconcile(self : Scene, arena : FrameArena) -> Unit {
+  self.mutated_since_accept = true
   if arena.root < 0 {
     if self.is_valid(self.root) {
       self.free_subtree(self.root.idx)

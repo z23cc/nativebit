@@ -10,6 +10,8 @@ import {
 // Values
 pub fn[Msg] div() -> Element[Msg]
 
+pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] eval_agent_line(Runtime[State, Msg], AgentCursor, String, @engine.DeterministicMetricsShaper, H, C, replace_mapper? : (UInt32, String) -> Msg?) -> String
+
 pub fn hash_key_str(String) -> UInt64
 
 pub fn[Msg] lower(Element[Msg], @engine.FrameArena) -> ActionTable[Msg]
@@ -56,6 +58,13 @@ pub fn[Msg] ActionTable::dispatch_click(Self[Msg], Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_scroll_bucket(Self[Msg], Int32, Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_scroll_settled(Self[Msg], Int32, Int32, Float, Float) -> Msg?
 pub fn[Msg] ActionTable::length(Self[Msg]) -> Int32
+
+pub struct AgentCursor {
+  // private fields
+}
+pub fn AgentCursor::executed_frames(Self) -> Int32
+pub fn AgentCursor::has_open_frame(Self) -> Bool
+pub fn AgentCursor::new() -> Self
 
 pub(all) struct App[State, Msg] {
   update : (State, Msg) -> State
@@ -162,6 +171,7 @@ pub struct Runtime[State, Msg] {
   // private fields
 }
 pub fn[State, Msg] Runtime::apply_need_full_metrics(Self[State, Msg], Float, Float, Float) -> Unit
+pub fn[State, Msg] Runtime::audit_last_accepted(Self[State, Msg]) -> @engine.AuditReport
 pub fn[State, Msg] Runtime::cancel_stream(Self[State, Msg], UInt32, UInt64) -> Unit
 pub fn[State, Msg] Runtime::close_stream(Self[State, Msg], UInt32) -> Unit
 pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
@@ -171,6 +181,8 @@ pub fn[State, Msg] Runtime::has_pending_streams(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::ime_confirmed_seq(Self[State, Msg]) -> UInt64
 pub fn[State, Msg] Runtime::ime_session_id(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::is_occluded(Self[State, Msg]) -> Bool
+pub fn[State, Msg] Runtime::last_accepted_packet(Self[State, Msg]) -> FixedArray[Byte]?
+pub fn[State, Msg] Runtime::last_accepted_svg(Self[State, Msg]) -> String? raise @engine.PacketDecodeError
 pub fn[State, Msg] Runtime::needs_tick(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::new(App[State, Msg], State, Float, Float, Float, clear_color? : @nativebit.Color) -> Self[State, Msg]
 pub fn[State, Msg] Runtime::open_append_stream(Self[State, Msg], UInt32, (AppendBatch) -> Msg) -> Unit

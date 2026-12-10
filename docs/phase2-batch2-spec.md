@@ -58,7 +58,7 @@
 |---|---|---|
 | **F1** | `element/runtime.mbt:1188-1194` 只要按键带 `interps` 且非 Tab，Level 1 一律 `consumed = true`。 | 文本框聚焦时 Esc/Return/Up/Down 无法冒泡至 Overlay 或列表导航。**源头修法**：仅当同时满足「所有 `interps` 均为 selector 且均未被 `text_edit` 消费、无 IME 变更、非 synthetic、键前非 `composing_before`、键后无 marked 文本」时放行冒泡；其余保持 consumed。 |
 | **F2** | `engine/text_edit.mbt:983-988, 1001-1019` 单行输入框把 Up/Down 消费为行首/行尾移动。 | Command Palette / Combobox 无法用 Up/Down 切换候选项。**源头修法**：在 L1 内部引入 **L1a** 分流——当 owner 文本框绑定了 `ActiveDescendant` 且当前不在组字时，Up/Down/Return/PageUp/PageDown 先于 `text_edit` 交由 AD 处理。 |
-| **F3** | `nb_window_macos.m:601/634` 带 Cmd 按键 `interps` 预期为空；L2 剪贴板仅比较 `unmod_chars`（非拉丁键盘可能失效）。 | **P2.7 开工第一项实测**：在 macOS 真机验证 Cmd+K 与非拉丁布局下的 `interps` / `unmod_chars` / `keycode`，并以单一 `normalize_chord` 统一 L2 与 keymap。 |
+| **F3** | **已实测（macOS 27.0.1 AppKit + Carbon TIS 探针）**：① 所有字母/数字/Return/Esc 的 `Cmd+*` 键（`Cmd+K/P/Shift+P/A/C/V/X/Z/W/Return/Esc` 及西里尔 `Cmd+с/л`）经 `interpretKeyEvents:` 仅触发 `noop:`，`nb_window_macos.m` 输出 `interps == []`；② 例外：`Cmd+.` 触发 `cancelOperation:`（code 10），`Cmd+Left/Right/Backspace` 触发 `Sel(11/12/19)`，`Opt+字母` 触发 `insertText`（如 `Opt+A → "å"`），`Ctrl+N/P` 触发 `Sel(4/3)`，`PageUp/PageDown` 映射到 `0`（`interps == []`）；③ `NSEvent.charactersIgnoringModifiers` **会应用 Shift 且忽略 Command**，导致 `Cmd+Shift+1` 输出 `"!"`，且 `Greek`/`Hebrew` 布局下 `vk=12(Q)` 的无修饰字符为 ASCII `";"`/`"/"`（`nb_window_macos.m:1047` 的 `first_ch >= 0x80` 回退失效），`DVORAK-QWERTYCMD` 下为 `"'"`；而 macOS 原生 `uchr` 在 `cmdKey` 层已把 `Russian`/`RussianWin`/`Greek`/`Hebrew`/`Arabic`/`DVORAK-QWERTYCMD` 全部映射到拉丁 ASCII（`a/c/v/x/k/q`），纯 `Dvorak` 则保留 `Dvorak` 字母。 | **P2.7 源头修法**：① 宿主层当 `mods` 含 Command 时优先用 `[event charactersByApplyingModifiers:NSEventModifierFlagCommand]` 填充键位匹配基准（无 Command 时用 `charactersByApplyingModifiers:0` 规避 Shift 改写数字键符号），同步修复 `nb_window_macos.m:1044` 的 `Cmd+Q` 希腊/希伯来/`DVORAK-QWERTYCMD` 漏判；② 核内单一 `normalize_chord` 统一服务 L2 与 keymap，并明确不绑定 `Opt+字母` 作为文本框活跃时的快捷键。 |
 | **F4** | `engine/frame_arena.mbt:968-978` reconcile 将新旧树 root 槽位直接对齐。 | 若仅在打开 Overlay 时切换 root 包装，主树会整棵重挂，丢失 `StableId`/IME 会话/滚动。**源头修法**：常驻栈根 `layer_stack(main, layers)`。 |
 
 ### 2.2 `focus_scope` / `focus_group` / `keymap` 稀疏列与仲裁链（P2.7）
@@ -76,7 +76,7 @@
   - **L2.5** 焦点节点导航（AD、Roving 方向键、Return/Space 激活 click）→
   - **L3** `keymap` 沿 `accepted_keymap` 向上冒泡（遇 modal 根即停；到可关闭 layer 根且按键为 Esc 则触发 `Dismiss`）→
   - **L4** Tab / Shift+Tab（受最近 `Trap` 边界约束，Roving 组仅占 1 个 Tab 停靠点）。
-- **明确边界**：文本框有选区时首次 Esc 只收起选区；Cocoa 映射为 selector 的 `Ctrl+A/E`、`Cmd+←/⌫` 在文本框内不被 keymap 抢占；`Cmd+Q` 保留给宿主；**组字期间 L1a/L2.5/L3/L4 派发次数恒为 0、`discard_ime` 恒为 0**。
+- **明确边界**：文本框有选区时首次 Esc 只收起选区；Cocoa 映射为 selector 的 `Ctrl+A/E/N/P`、`Cmd+←/→/⌫` 在文本框内不被 keymap 抢占；`Cmd+.` 经 Cocoa 映射为 `cancelOperation:`（code 10），在 F1 修正后与 Esc 保持一致语义；`Opt+字母` 在文本框聚焦时由 IME 产出重音字符（如 `å`），不作为冲突快捷键绑定；`Cmd+Q` 保留给宿主；**组字期间 L1a/L2.5/L3/L4 派发次数恒为 0、`discard_ime` 恒为 0**。
 
 ### 2.3 有序 Overlay 栈与纯函数定位（P2.8）
 彻底废除旧 6 档 `LayerBand`，改为显式有序 Overlay 栈：
@@ -153,7 +153,7 @@
 |---|---|---|---|
 | **P2.5** | Tier 0/1 验证金字塔 | `engine/packet.mbt`（`decode_packet`）、`engine/audit.mbt`、`engine/svg.mbt`、`element/agent_stdio.mbt` | `[core-check]` 四后端 `encode→decode→encode` 字节一致；6 项不变量正反例（#5 锁死 `NotApplicable`）；SVG 哈希四后端一致；`eval_agent_line` 四后端通过；`engine/pkg.generated.mbti` 符合 RC。 |
 | **P2.6** | `<100KB wasm-gc` 预览器与包护栏 | `examples/web_preview/*`、`.github/workflows/stable_check.yml` | `[wasm-gc-size]` `ubuntu-latest` CI 未压缩 `.wasm < 102400B`；`web_preview` 零 `element`/`@async` 依赖；静态扫描 `engine`/`element` 零 `native-stub`/`cc-link-flags`。 |
-| **P2.7** | 焦点/键位仲裁骨架 | `engine/focus_scope.mbt`（稀疏列）、`engine/events.mbt`（`normalize_chord`）、`element/runtime.mbt`（F1/L1a/L3/AD） | `[core-check]` 先补 F3 真机验证记录；每键最多 1 Msg；组字期 L1a/L2.5/L3/L4 派发=0 & `discard_ime=0`；`accepted_keymap` 与 `accepted_actions` 同帧一致；Trap/Restore/AutoFocus/Roving/AD 回归全绿。 |
+| **P2.7** | 焦点/键位仲裁骨架 | `platform/macos/native/nb_window_macos.m`（`charactersByApplyingModifiers:`）、`engine/focus_scope.mbt`（稀疏列）、`engine/events.mbt`（`normalize_chord`）、`element/runtime.mbt`（F1/L1a/L3/AD） | `[core-check]` 每键最多 1 Msg；组字期 L1a/L2.5/L3/L4 派发=0 & `discard_ime=0`；`accepted_keymap` 与 `accepted_actions` 同帧一致；Trap/Restore/AutoFocus/Roving/AD 回归全绿；`[macos-host]` 验证 `Cmd+Q`/非拉丁/Shift+数字键归一化。 |
 | **P2.8** | 有序 Overlay 栈 + Theme + `PersistSlice` | `element/overlay.mbt`、`engine/layout.mbt`、`engine/audit.mbt`（激活 #5）、`element/persist.mbt` | `[core-check]` 开关 Overlay 主树 `StableId`/IME/滚动零重挂；modal 下层命中与输入派发=0 且 `audit()` #5 激活为 Hard；`place` 恒在视口内且每层 `<= 2` 次布局；Theme 100 次切换 `layout_runs` 增量 0、`style_table_live_count` 零增；VL `sy=1_999_000.1` `PersistSlice` 往返逐位一致。 |
 | **P2.9** | `base/` 六类薄原语与工作台升级 | `base/*`、`examples/workbench/*` | `[core-check]` `base/` 四后端全绿且静态禁 `Runtime`/`request_scroll`；Model 全部 `Eq/Debug/ToJson/FromJson`；`[macos-host]` `MTL_DEBUG_LAYER=1` + 4 条新 `--script`（含 `Cmd+K` 中文 IME 过滤与嵌套菜单）；`[manual-foreground]` 前台实窗体验。 |
 | **P2.10** | 闭式解析弹簧 | `engine/spring.mbt`、`element/runtime.mbt` | `[core-check]` 三阻尼闭式解与慢根精度、途中改目标速度连续、双 ε 吸附、`Retry`/遮挡/`wait_ms=-1` 契约、退出动画层不入命中快照全绿。 |
@@ -163,5 +163,5 @@
 
 ## 6. 当前未验证项清单（开工前透明登记）
 1. `examples/web_preview` 最小预览器的实际未压缩 `.wasm` 字节数尚未实测（将在 P2.6 首次编译验证并强制满足 `< 102400B`）。
-2. macOS 真实 `NSWindow` 下带 `Cmd` 组合键的 `interps` 空性与非拉丁键盘布局的 `unmod_chars` 行为尚未在前台实测（列为 P2.7 首条前置实测）。
-3. 尚未运行本轮代码修改，P2.5+ 全部规范目前仅作为规划文档冻结，待按批实施与多模型复审。
+2. F3 探针已于 macOS 27.0.1 实测完成（覆盖 `interpretKeyEvents:` 全量 38 组组合键与 ABC/US/Dvorak/DVORAK-QWERTYCMD/Russian/RussianWin/Greek/Hebrew/Arabic `uchr` 表），但**未**切换本机全局输入法在真实前台窗口物理敲击俄/希/希伯来键盘；P2.7 落地 `charactersByApplyingModifiers:` 后可结合前台实测复验。
+3. 尚未运行 P2.5+ 功能代码修改，本文其余条目目前作为冻结规划规范，待按批实施与多模型复审。

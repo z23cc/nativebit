@@ -393,7 +393,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
           size_pt=12.0,
           color=text_primary,
           wrap=false,
-        ),
+        ).overflow(Clip),
       ),
     )
     .child(
@@ -473,6 +473,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
         )
         .w(Pct(100.0))
         .padding(3.0)
+        .overflow(Clip)
         .bg(r_bg)
       },
       overscan=8,
@@ -560,7 +561,9 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
           size_pt=11.5,
           color=text_muted,
           wrap=false,
-        ),
+        )
+        .flex_shrink(0.0)
+        .overflow(Clip),
       )
       .child(
         @element.text_input(
@@ -598,7 +601,9 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
           size_pt=11.5,
           color=text_muted,
           wrap=false,
-        ),
+        )
+        .flex_shrink(0.0)
+        .overflow(Clip),
       )
       .child(
         @element.text_input(
@@ -639,7 +644,10 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
           size_pt=11.5,
           color=text_primary,
           wrap=false,
-        ).key_str("wb-stream-header"),
+        )
+        .key_str("wb-stream-header")
+        .flex_shrink(0.0)
+        .overflow(Clip),
       )
       .child(
         @element.text(
@@ -647,7 +655,10 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
           size_pt=11.5,
           color=text_muted,
           wrap=true,
-        ).key_str("wb-stream-body"),
+        )
+        .key_str("wb-stream-body")
+        .flex_grow(1.0)
+        .overflow(Clip),
       ),
     )
 

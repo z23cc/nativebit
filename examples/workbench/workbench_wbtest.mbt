@@ -79,6 +79,11 @@ test "Phase 2 P2.4 workbench Metal offscreen render, safe drag_rects exclusion, 
   target.save_png(b"/tmp/nativebit_workbench_test.png")
   let px = target.read_pixel(20, 20)
   assert_true(px.a() == 255)
+  // P2.5 audit regression: zero Hard and zero Warn at standard 2160x1400@2 CoreText layout
+  let audit_initial = rt.audit_last_accepted()
+  assert_eq(audit_initial.stale, false)
+  assert_eq(audit_initial.hard_count(), 0)
+  assert_eq(audit_initial.warn_count(), 0)
 
   // Verify safe drag_rects exclude traffic lights (>= safe_left=78), top 4pt edge, and right buttons
   let rects = compute_safe_drag_rects(rt.scene(), rt.state())
@@ -122,6 +127,11 @@ test "Phase 2 P2.4 workbench Metal offscreen render, safe drag_rects exclusion, 
   )
   let vl_id = rt.scene().find_by_key(wb_vl_key)
   assert_eq(rt.scene().virtual_list_needs_bucket(vl_id), None)
+  // P2.5 audit regression: zero Hard and zero Warn after narrow resize (1800x1040@2)
+  let audit_resized = rt.audit_last_accepted()
+  assert_eq(audit_resized.stale, false)
+  assert_eq(audit_resized.hard_count(), 0)
+  assert_eq(audit_resized.warn_count(), 0)
 
   // Regression (Claude Opus P1-1): VL bottom MUST fit strictly inside left-pane content bottom
   // (accounting for BOTH left_pad=10 and left_border=1) across odd & even scales/sizes!

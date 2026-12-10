@@ -37,14 +37,19 @@ pub struct AppContext {
 }
 pub fn AppContext::atlas_evictions(Self) -> UInt32
 pub fn AppContext::bump_font_epoch(Self) -> UInt32
+pub fn AppContext::bump_icon_epoch(Self) -> UInt32
+pub fn AppContext::caps(Self) -> UInt32
 pub fn AppContext::configure_atlas(Self, Int32, Int32) -> Bool
 pub fn AppContext::destroy(Self) -> Unit
 pub fn AppContext::font_epoch(Self) -> UInt32
 pub fn AppContext::gpu_is_uma(Self) -> Bool
+pub fn AppContext::icon_count(Self) -> Int32
+pub fn AppContext::icon_epoch(Self) -> UInt32
 pub fn AppContext::is_alive(Self) -> Bool
 pub fn AppContext::metal_available(Self) -> Bool
 pub fn AppContext::new() -> Self raise HostError
 pub fn AppContext::poll_events(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> Array[@engine.HostEvent] raise HostError
+pub fn AppContext::shape_count(Self) -> Int32
 pub fn AppContext::test_enqueue_sample_events(Self, UInt32) -> Int32
 
 #derive(Eq, @debug.Debug)
@@ -54,10 +59,22 @@ pub(all) enum CursorKind {
   PointingHand
 }
 
+pub struct MacosIconPort {
+  // private fields
+}
+pub fn MacosIconPort::bump_icon_epoch(Self) -> UInt32
+pub fn MacosIconPort::for_window(AppContext, NativeWindow) -> Self
+pub fn MacosIconPort::icon_count(Self) -> Int32
+pub fn MacosIconPort::new(AppContext) -> Self
+pub fn MacosIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
+pub fn MacosIconPort::shape_count(Self) -> Int32
+pub impl @engine.IconPort for MacosIconPort
+
 pub struct MacosTextShaper {
   // private fields
 }
 pub fn MacosTextShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
+pub fn MacosTextShaper::for_window(AppContext, NativeWindow) -> Self
 pub fn MacosTextShaper::new(AppContext) -> Self
 pub fn MacosTextShaper::utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
 pub impl @engine.TextLayoutPort for MacosTextShaper
@@ -68,14 +85,18 @@ pub struct NativeWindow {
 pub fn NativeWindow::destroy(Self) -> Unit
 pub fn NativeWindow::discard_ime(Self, UInt32) -> Unit
 pub fn NativeWindow::ime_edit_seq(Self) -> UInt64
+pub fn NativeWindow::is_key(Self) -> Bool
 pub fn NativeWindow::metrics(Self) -> (Int32, Int32, Float)
 pub fn NativeWindow::metrics_gen(Self) -> UInt32
 pub fn NativeWindow::new(AppContext, Bytes, Int32, Int32) -> Self raise HostError
+pub fn NativeWindow::new_inspector_panel(AppContext, Bytes, Int32, Int32) -> Self raise HostError
+pub fn NativeWindow::resource_domain_handle(Self) -> Int64
 pub fn NativeWindow::set_cursor(Self, CursorKind) -> Unit
 pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
 pub fn NativeWindow::set_unified_titlebar(Self, Bool) -> Unit
 pub fn NativeWindow::show(Self) -> Unit
 pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
+pub fn NativeWindow::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 pub fn NativeWindow::sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect, invalidate_coords? : Bool) -> Unit
 pub fn NativeWindow::sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
 pub fn NativeWindow::test_simulate_ime_session(Self) -> Int32
@@ -87,10 +108,12 @@ pub struct OffscreenTarget {
 }
 pub fn OffscreenTarget::destroy(Self) -> Unit
 pub fn OffscreenTarget::new(AppContext, Int32, Int32) -> Self raise HostError
+pub fn OffscreenTarget::new_for_window(NativeWindow, Int32, Int32) -> Self raise HostError
 pub fn OffscreenTarget::read_all_rgba(Self) -> FixedArray[Byte]
 pub fn OffscreenTarget::read_pixel(Self, Int32, Int32) -> @nativebit.Color
 pub fn OffscreenTarget::save_png(Self, Bytes) -> Unit raise HostError
 pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
+pub fn OffscreenTarget::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 
 // Type aliases
 

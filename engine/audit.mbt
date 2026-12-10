@@ -731,3 +731,39 @@ pub fn audit_scene(scene : Scene, packet : FixedArray[Byte]) -> AuditReport {
     issues,
   }
 }
+
+///|
+/// Capability-aware 6-check scene audit validating both `base_packet` and `NBEX` v1 `sidecar_bytes`
+/// (`docs/phase2-p211-inspector-spec.md` §3.3). Leaves `audit_scene` untouched for `web_preview.wasm`.
+pub fn audit_scene_ext(
+  scene : Scene,
+  base_packet : FixedArray[Byte],
+  sidecar_bytes : FixedArray[Byte],
+  host_caps : UInt32,
+) -> AuditReport {
+  let _ = decode_sidecar_ext(base_packet, sidecar_bytes, host_caps) catch {
+    err => {
+      let issues : Array[AuditIssue] = [
+        {
+          check: PacketIntegrity,
+          severity: Hard,
+          node: None,
+          detail: "ext decode failed: " + err.describe(),
+        },
+      ]
+      let na = NotApplicable("ext packet decode failed")
+      return {
+        frame_id: 0U,
+        stale: true,
+        clip_status: na,
+        interactive_status: na,
+        text_overflow_status: na,
+        focus_status: na,
+        overlay_status: na,
+        packet_status: Hard,
+        issues,
+      }
+    }
+  }
+  audit_scene(scene, base_packet)
+}

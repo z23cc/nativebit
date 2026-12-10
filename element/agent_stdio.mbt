@@ -100,6 +100,8 @@ fn submit_result_tag(res : @engine.SubmitResult?) -> String {
     Some(Retry) => "retry"
     Some(NeedFull) => "need_full"
     Some(NeedReshape) => "need_reshape"
+    Some(UnsupportedFeature) => "unsupported_feature"
+    Some(NeedIconRefresh) => "need_icon_refresh"
   }
 }
 

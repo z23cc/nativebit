@@ -15,6 +15,8 @@ pub fn align_utf16_up(String, Int32) -> Int32
 
 pub fn audit_scene(Scene, FixedArray[Byte]) -> AuditReport
 
+pub fn audit_scene_ext(Scene, FixedArray[Byte], FixedArray[Byte], UInt32) -> AuditReport
+
 pub fn[T : TextLayoutPort] caret_x_on_visual_line(T, ShapedParagraph, Array[ShapedLine], Int32, Int32) -> Float?
 
 pub fn chord_char(UInt32, Char) -> UInt32
@@ -37,6 +39,8 @@ pub fn compile_script(String) -> Array[ScriptFrame] raise ScriptParseError
 
 pub fn compose_node_affine(Affine2D, Double, Double, Double, Double, TransformStyle) -> Affine2D
 
+pub let ctrl_clip_rounded : UInt32
+
 pub let ctrl_disabled : UInt32
 
 pub let ctrl_editable_text : UInt32
@@ -54,6 +58,8 @@ pub let ctrl_virtual_list : UInt32
 pub fn decode_event_ring(FixedArray[Byte], byte_len? : Int32) -> Array[HostEvent] raise EventDecodeError
 
 pub fn decode_packet(FixedArray[Byte]) -> DecodedPacket raise PacketDecodeError
+
+pub fn decode_sidecar_ext(FixedArray[Byte], FixedArray[Byte], UInt32) -> (DecodedPacket, DecodedSidecar?) raise SidecarDecodeError
 
 pub fn decode_vl_anchor(Int32, UInt64, UInt64, Double) -> Double
 
@@ -77,6 +83,10 @@ pub fn encode_vl_anchor(Double, Double) -> (Int32, Double)
 
 pub let event_header_bytes : Int32
 
+pub let ext_kind_icon_quad : UInt32
+
+pub let ext_kind_rounded_clip : UInt32
+
 pub let flag_full_clear : UInt32
 
 pub fn fnv1a_64_hex(String) -> String
@@ -98,6 +108,16 @@ pub let frame_magic : UInt32
 pub let frame_version : UInt32
 
 pub fn[T : TextLayoutPort] hit_test_visual_text(T, String, ShapedParagraph, Float, Float, Float) -> (Int32, CaretAffinity)?
+
+pub let host_cap_all : UInt32
+
+pub let host_cap_none : UInt32
+
+pub let host_cap_r8_icon_atlas : UInt32
+
+pub let host_cap_rounded_clip : UInt32
+
+pub fn icon_source_key(IconSource) -> String
 
 pub fn is_cancel_chord(UInt32) -> Bool
 
@@ -123,6 +143,8 @@ pub let layer_flag_topmost : UInt32
 
 pub let max_clip_depth : Int32
 
+pub let max_rounded_clip_depth : Int32
+
 pub let mod_alt : UInt32
 
 pub let mod_ctrl : UInt32
@@ -133,6 +155,8 @@ pub let mod_shift : UInt32
 
 pub fn nbfp_to_svg(FixedArray[Byte]) -> String raise PacketDecodeError
 
+pub fn nbfp_to_svg_ext(FixedArray[Byte], FixedArray[Byte], UInt32) -> String raise SidecarDecodeError
+
 pub fn next_code_point(String, Int32) -> Int32
 
 pub fn normalize_chord(UInt32, UInt32, String) -> UInt32
@@ -140,6 +164,8 @@ pub fn normalize_chord(UInt32, UInt32, String) -> UInt32
 pub fn patch() -> PaintPatch
 
 pub fn place(@nativebit.Rect, Float, Float, @nativebit.Rect, Placement, gap_pt? : Float, margin_pt? : Float) -> PlaceResult
+
+pub fn point_in_rounded_rect(Float, Float, Float, Float, Float, Float, Float, Float, Float, Float) -> Bool
 
 pub fn prev_code_point(String, Int32) -> Int32
 
@@ -209,6 +235,14 @@ pub let sel_move_word_left : UInt32
 
 pub let sel_move_word_right : UInt32
 
+pub let sidecar_entry_bytes : Int32
+
+pub let sidecar_header_bytes : Int32
+
+pub let sidecar_magic : UInt32
+
+pub let sidecar_version : UInt32
+
 pub fn snap_edge_px(Float, Float) -> Int32
 
 pub fn snap_edge_px_i64(Float, Float) -> Int64
@@ -226,6 +260,8 @@ pub let state_hover : UInt32
 pub let state_none : UInt32
 
 pub fn transform_patch() -> TransformPatch
+
+pub fn truncate_utf16_codepoint_safe(String, Int32) -> String
 
 pub let ui_persist_slice_version : Int32
 
@@ -287,6 +323,28 @@ pub suberror ScriptParseError {
   NonMonotonicTimestamp(Int32)
   RingEncodeFailed(Int32, EventEncodeError)
 }
+
+#derive(Eq, @debug.Debug)
+pub suberror SidecarDecodeError {
+  BasePacketFailed(PacketDecodeError)
+  TruncatedHeader(Int32)
+  BadMagic(UInt32)
+  UnsupportedVersion(UInt32)
+  InvalidFlagsOrReserved
+  InvalidLength(Int32, UInt32)
+  FrameIdMismatch(UInt32, UInt32)
+  UnsupportedCaps(UInt32, UInt32)
+  InvalidOrdinal(Int32, UInt32)
+  UnknownEntryKind(Int32, UInt32)
+  InvalidEntryTarget(Int32, UInt32)
+  InvalidEntryPayload(Int32)
+  RoundedClipDepthExceeded(Int32)
+  RequiredCapsMismatch(UInt32, UInt32)
+  InvalidIconEpoch(UInt32, UInt32)
+  InvalidBaseClipStack(PacketError)
+}
+pub fn SidecarDecodeError::describe(Self) -> String
+pub fn SidecarDecodeError::to_submit_result(Self) -> SubmitResult
 
 // Types and methods
 #derive(Eq, @debug.Debug)
@@ -442,6 +500,35 @@ pub(all) struct DecodedPacket {
   quads : Array[NbQuad]
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct DecodedSidecar {
+  header : DecodedSidecarHeader
+  entries : Array[SidecarEntry]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecodedSidecarHeader {
+  version : UInt32
+  flags : UInt32
+  frame_id : UInt32
+  required_caps : UInt32
+  icon_epoch : UInt32
+  entry_count : UInt32
+  total_bytes : UInt32
+}
+
+pub struct DeterministicIconPort {
+  // private fields
+}
+pub fn DeterministicIconPort::bump_icon_epoch(Self) -> UInt32
+pub fn DeterministicIconPort::evict_icon(Self, UInt32) -> Unit
+pub fn DeterministicIconPort::is_live_icon(Self, UInt32, UInt32) -> Bool
+pub fn DeterministicIconPort::live_icon_count(Self) -> Int32
+pub fn DeterministicIconPort::new() -> Self
+pub fn DeterministicIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
+pub fn DeterministicIconPort::release_call_count(Self) -> Int32
+pub impl IconPort for DeterministicIconPort
+
 pub struct DeterministicMetricsShaper {
   // private fields
 }
@@ -483,6 +570,7 @@ pub fn FrameArena::push_text(Self, Int32, UInt64, LayoutStyle, PaintStyle?, Stri
 pub fn FrameArena::root_idx(Self) -> Int32
 pub fn FrameArena::set_focus_group(Self, Int32, UInt32) -> Unit
 pub fn FrameArena::set_focus_scope(Self, Int32, UInt32) -> Unit
+pub fn FrameArena::set_icon(Self, Int32, IconSource, @nativebit.Color) -> Unit
 pub fn FrameArena::set_keymap_bindings(Self, Int32, Array[(UInt32, UInt32)]) -> Unit
 pub fn FrameArena::set_layer_stack_root(Self, Int32) -> Unit
 pub fn FrameArena::set_overlay_layer(Self, Int32, UInt32, UInt64, AnchorSpec) -> Unit
@@ -509,6 +597,61 @@ pub(all) enum HostSignal {
   ViewportChanged(Int32, Int32, Float)
   WindowFocusChanged(Bool)
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct IconMetrics {
+  icon_id : UInt32
+  icon_epoch : UInt32
+  width_pt : Float
+  height_pt : Float
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum IconSource {
+  SfSymbol(String, Float, Int32)
+  RawR8(UInt64)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InspectorNode {
+  id : StableId
+  key : UInt64
+  parent_idx : Int32
+  depth : Int32
+  layer_idx : Int32
+  exiting : Bool
+  inert : Bool
+  kind : NodeKindTag
+  has_icon : Bool
+  rounded_clip : Bool
+  layout_rect : @nativebit.Rect
+  presented_rect : @nativebit.Rect
+  clip_rect : @nativebit.Rect
+  rclip_start : Int32
+  rclip_len : Int32
+  state_mask : UInt32
+  control_flags : UInt32
+  active_springs : Int32
+  text_preview : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InspectorSnapshot {
+  accepted_frame_id : UInt32
+  stale : Bool
+  negotiated_caps : UInt32
+  node_count : Int32
+  hit_count : Int32
+  layer_count : Int32
+  active_spring_count : Int32
+  audit_hard_count : Int32
+  audit_warn_count : Int32
+  nodes : Array[InspectorNode]
+  rclip_floats : Array[Float]
+}
+pub fn InspectorSnapshot::clone(Self, stale? : Bool) -> Self
+pub fn InspectorSnapshot::pick_node_at(Self, Float, Float) -> StableId
+pub fn InspectorSnapshot::with_stale(Self, Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum JustifyContent {
@@ -656,10 +799,12 @@ pub(all) struct OverlayQuad {
 pub struct PacketEncoder {
   // private fields
 }
+pub fn PacketEncoder::current_cmd_count(Self) -> Int32
 pub fn PacketEncoder::finish(Self) -> FixedArray[Byte] raise PacketError
 pub fn PacketEncoder::new(UInt32, Int32, Int32, Float, @nativebit.Color) -> Self
 pub fn PacketEncoder::pop_clip(Self) -> Unit raise PacketError
 pub fn PacketEncoder::push_clip(Self, Int32, Int32, Int32, Int32) -> Unit raise PacketError
+pub fn PacketEncoder::push_icon_quad(Self, NbQuad, Float) -> Int32
 pub fn PacketEncoder::push_quad(Self, NbQuad, Float) -> Unit
 pub fn PacketEncoder::push_shape(Self, UInt32, UInt32, UInt32, Float, Float, @nativebit.Color, Float) -> Unit
 
@@ -772,14 +917,18 @@ pub fn Scene::abs_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::accepted_frame_id(Self) -> UInt32
 pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
+pub fn Scene::active_icon_sources(Self) -> Array[(StableId, IconSource)]
 pub fn Scene::active_spring_count(Self) -> Int32
 pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
+pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
 pub fn Scene::apply_roving_arrow(Self, UInt32, Float, Float) -> Bool
 pub fn Scene::apply_scroll(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float) -> Bool
+pub fn Scene::apply_scroll_ext(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float) -> Bool
 pub fn Scene::apply_scroll_request(Self, StableId, Double, Double) -> Bool
 pub fn Scene::apply_tab_in_scope(Self, Bool, Float, Float) -> Bool
 pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(Self, StableId, TextEditState, TextOverlayStyle, Bool, Bool, Float, Float, T) -> CaretGeometry?
+pub fn Scene::capture_inspector_snapshot(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> InspectorSnapshot
 pub fn Scene::captured_pointer(Self) -> StableId
 pub fn Scene::check_outside_click_accepted(Self, Float, Float) -> OutsideClickResult
 pub fn Scene::children_ids(Self, StableId) -> Array[StableId]
@@ -794,10 +943,12 @@ pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
+pub fn Scene::encode_ext(Self, Float, Float, Float, @nativebit.Color, UInt32) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError
 pub fn Scene::encode_presented(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
 pub fn Scene::evaluate_springs_and_xforms(Self, UInt64) -> Bool
 pub fn Scene::exit_done_dispatched_count(Self) -> Int32
 pub fn Scene::export_ui_slice(Self) -> UiPersistSlice
+pub fn Scene::ext_node_count(Self) -> Int32
 pub fn Scene::find_by_key(Self, UInt64) -> StableId
 pub fn Scene::find_unique_by_key(Self, UInt64) -> StableId
 pub fn Scene::focused_id(Self) -> StableId
@@ -807,11 +958,14 @@ pub fn Scene::has_active_scroll_inertia(Self) -> Bool
 pub fn Scene::has_active_springs(Self) -> Bool
 pub fn Scene::has_layer_stack(Self) -> Bool
 pub fn Scene::has_pending_scroll_settle(Self) -> Bool
+pub fn Scene::hit_admits_ext(Self, AcceptedHitEntry, Float, Float) -> Bool
 pub fn Scene::hit_test_accepted(Self, Float, Float, require_action? : Bool) -> StableId
+pub fn Scene::hit_test_accepted_ext(Self, Float, Float, require_action? : Bool) -> StableId
 pub fn Scene::hovered_id(Self) -> StableId
 pub fn Scene::inert_floor(Self) -> Int32
 pub fn Scene::is_focus_visible(Self) -> Bool
 pub fn Scene::is_key_duplicated(Self, UInt64) -> Bool
+pub fn Scene::is_mutated_since_accept(Self) -> Bool
 pub fn Scene::is_node_interactive_in_stack(Self, StableId) -> Bool
 pub fn Scene::is_stale_since_accept(Self) -> Bool
 pub fn Scene::is_valid(Self, StableId) -> Bool
@@ -824,7 +978,9 @@ pub fn Scene::mark_dirty(Self, UInt32) -> Unit
 pub fn Scene::mark_exit_done_dispatched(Self, StableId) -> Unit
 pub fn Scene::materialize_presented_caret(Self, StableId, CaretGeometry?, Float, Float) -> CaretGeometry?
 pub fn Scene::measure_cache_stats(Self) -> (Int32, Int32)
+pub fn Scene::needs_ext_encode(Self) -> Bool
 pub fn Scene::needs_presented_encode(Self) -> Bool
+pub fn Scene::negotiated_caps(Self) -> UInt32
 pub fn Scene::new() -> Self
 pub fn Scene::next_frame_id(Self) -> UInt32
 pub fn Scene::node_state_mask(Self, StableId) -> StateMask
@@ -841,6 +997,7 @@ pub fn Scene::refresh_hover(Self) -> Bool
 pub fn Scene::refresh_hover_presented(Self) -> Bool
 pub fn Scene::republish_layer_hits(Self, Float, Float) -> Unit
 pub fn Scene::reset_measure_cache_stats(Self) -> Unit
+pub fn[P : IconPort] Scene::resolve_icons_with_port(Self, P) -> Unit
 pub fn Scene::resolve_keymap_dispatch(Self, UInt32) -> KeymapMatch
 pub fn Scene::resolved_paint(Self, StableId) -> PaintProps?
 pub fn Scene::root_id(Self) -> StableId
@@ -848,6 +1005,7 @@ pub fn Scene::scroll_offset(Self, StableId) -> (Float, Float)?
 pub fn Scene::scroll_offset_d(Self, StableId) -> (Double, Double)?
 pub fn Scene::set_captured_pointer(Self, StableId) -> Unit
 pub fn Scene::set_layout_rect(Self, StableId, LayoutRect) -> Unit
+pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
 pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit
 pub fn Scene::set_scroll_offset_d(Self, StableId, Double, Double) -> Unit
 pub fn Scene::settle_focus_scopes(Self, Float, Float) -> Bool
@@ -898,6 +1056,8 @@ pub(all) enum ScriptSubmitSpec {
   Retry
   NeedFull(Int32, Int32, Float)
   NeedReshape
+  UnsupportedFeature
+  NeedIconRefresh
 }
 
 #derive(Eq, @debug.Debug)
@@ -937,6 +1097,22 @@ pub(all) struct ShapedParagraph {
   width_pt : Float
   height_pt : Float
   lines : Array[ShapedLine]
+}
+
+pub struct SidecarEncoder {
+  // private fields
+}
+pub fn SidecarEncoder::finish(Self) -> FixedArray[Byte]
+pub fn SidecarEncoder::is_empty(Self) -> Bool
+pub fn SidecarEncoder::new(UInt32, UInt32) -> Self
+pub fn SidecarEncoder::push_icon_quad(Self, UInt32, UInt32, @nativebit.Color, UInt32) -> Unit
+pub fn SidecarEncoder::push_rounded_clip(Self, UInt32, Float, Float, Float, Float, Float, Float, Float, Float) -> Unit
+pub fn SidecarEncoder::required_caps(Self) -> UInt32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SidecarEntry {
+  RoundedClip(UInt32, Float, Float, Float, Float, Float, Float, Float, Float)
+  IconQuad(UInt32, UInt32, @nativebit.Color, UInt32)
 }
 
 #derive(Eq, @debug.Debug)
@@ -1057,6 +1233,8 @@ pub(all) enum SubmitResult {
   Retry
   NeedFull
   NeedReshape
+  UnsupportedFeature
+  NeedIconRefresh
 }
 
 #derive(Eq, @debug.Debug)
@@ -1157,6 +1335,12 @@ pub(all) struct UiPersistSlice {
 // Type aliases
 
 // Traits
+pub(open) trait IconPort {
+  fn icon_epoch(Self) -> UInt32
+  fn resolve_icon(Self, IconSource) -> IconMetrics?
+  fn release_icon(Self, UInt32, UInt32) -> Unit
+}
+
 pub(open) trait TextLayoutPort {
   fn font_epoch(Self) -> UInt32
   fn shape_paragraph(Self, String, Float, Float) -> ShapedParagraph

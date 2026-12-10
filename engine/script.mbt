@@ -8,6 +8,8 @@ pub(all) enum ScriptSubmitSpec {
   Retry
   NeedFull(Int32, Int32, Float)
   NeedReshape
+  UnsupportedFeature
+  NeedIconRefresh
 }
 
 ///|
@@ -731,6 +733,18 @@ pub fn ScriptParser::feed_line(
           raise InvalidSyntax(line_no, "unexpected trailing token on frame")
         }
         NeedReshape
+      }
+      "unsupported_feature" => {
+        if toks.length() != 3 {
+          raise InvalidSyntax(line_no, "unexpected trailing token on frame")
+        }
+        UnsupportedFeature
+      }
+      "need_icon_refresh" => {
+        if toks.length() != 3 {
+          raise InvalidSyntax(line_no, "unexpected trailing token on frame")
+        }
+        NeedIconRefresh
       }
       "need_full" => {
         if toks.length() != 6 {

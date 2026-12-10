@@ -63,6 +63,8 @@ fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] replay_single_frame(
         let _ = shaper.bump_font_epoch()
         NeedReshape
       }
+      UnsupportedFeature => UnsupportedFeature
+      NeedIconRefresh => NeedIconRefresh
     }
   }) catch {
     err => raise PacketFailed(fi, err)

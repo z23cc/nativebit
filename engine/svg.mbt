@@ -414,3 +414,209 @@ pub fn fnv1a_64_hex(s : String) -> String {
   }
   buf.to_string()
 }
+
+///|
+fn write_rounded_clip_path_d(
+  x : Float,
+  y : Float,
+  w : Float,
+  h : Float,
+  r_tl : Float,
+  r_tr : Float,
+  r_br : Float,
+  r_bl : Float,
+  buf : StringBuilder,
+) -> Unit {
+  let w_pos = if w > 0.0 { w } else { (0.0 : Float) }
+  let h_pos = if h > 0.0 { h } else { (0.0 : Float) }
+  let half_min = (if w_pos < h_pos { w_pos } else { h_pos }) * (0.5 : Float)
+  let r0 = clamp_radius(r_tl, half_min)
+  let r1 = clamp_radius(r_tr, half_min)
+  let r2 = clamp_radius(r_br, half_min)
+  let r3 = clamp_radius(r_bl, half_min)
+  let x0 = x
+  let y0 = y
+  let x1 = x0 + w_pos
+  let y1 = y0 + h_pos
+  buf.write_string("M ")
+  write_f32_px_fixed(x0 + r0, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(y0, buf)
+  buf.write_string(" L ")
+  write_f32_px_fixed(x1 - r1, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(y0, buf)
+  buf.write_string(" A ")
+  write_f32_px_fixed(r1, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(r1, buf)
+  buf.write_string(" 0 0 1 ")
+  write_f32_px_fixed(x1, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(y0 + r1, buf)
+  buf.write_string(" L ")
+  write_f32_px_fixed(x1, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(y1 - r2, buf)
+  buf.write_string(" A ")
+  write_f32_px_fixed(r2, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(r2, buf)
+  buf.write_string(" 0 0 1 ")
+  write_f32_px_fixed(x1 - r2, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(y1, buf)
+  buf.write_string(" L ")
+  write_f32_px_fixed(x0 + r3, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(y1, buf)
+  buf.write_string(" A ")
+  write_f32_px_fixed(r3, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(r3, buf)
+  buf.write_string(" 0 0 1 ")
+  write_f32_px_fixed(x0, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(y1 - r3, buf)
+  buf.write_string(" L ")
+  write_f32_px_fixed(x0, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(y0 + r0, buf)
+  buf.write_string(" A ")
+  write_f32_px_fixed(r0, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(r0, buf)
+  buf.write_string(" 0 0 1 ")
+  write_f32_px_fixed(x0 + r0, buf)
+  buf.write_char(',')
+  write_f32_px_fixed(y0, buf)
+  buf.write_string(" Z")
+}
+
+///|
+/// Capability-aware deterministic physical-pixel NBFP v1 + `NBEX` v1 -> SVG export
+/// (`docs/phase2-p211-inspector-spec.md` §3.3).
+/// Leaves `nbfp_to_svg(base_v1)` untouched; emits deterministic 4-corner arc `<clipPath><path .../></clipPath>`
+/// for `RoundedClip` and `<rect data-icon-id="..." data-tint="..." .../>` for `IconQuad`.
+pub fn nbfp_to_svg_ext(
+  base_packet : FixedArray[Byte],
+  sidecar_bytes : FixedArray[Byte],
+  host_caps : UInt32,
+) -> String raise SidecarDecodeError {
+  let (decoded, sidecar_opt) = decode_sidecar_ext(
+    base_packet, sidecar_bytes, host_caps,
+  )
+  let sidecar = match sidecar_opt {
+    Some(sc) => sc
+    None =>
+      return nbfp_to_svg(base_packet) catch {
+        err => raise BasePacketFailed(err)
+      }
+  }
+
+  let entry_by_ord : Map[Int32, SidecarEntry] = Map([])
+  for e in sidecar.entries {
+    match e {
+      RoundedClip(ord, _, _, _, _, _, _, _, _) =>
+        entry_by_ord[ord.reinterpret_as_int()] = e
+      IconQuad(ord, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
+    }
+  }
+
+  let defs : Array[(Int32, Int32, Int32, Int32, Int32)] = []
+  for ci = 0; ci < decoded.cmds.length(); ci = ci + 1 {
+    match decoded.cmds[ci] {
+      PushClip(x, y, w, h, _) => defs.push((ci, x, y, w, h))
+      _ => ()
+    }
+  }
+
+  let h = decoded.header
+  let buf = StringBuilder()
+  buf.write_string(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"\{h.viewport_w_px}\" height=\"\{h.viewport_h_px}\" viewBox=\"0 0 \{h.viewport_w_px} \{h.viewport_h_px}\" data-frame=\"\{h.frame_id}\" data-scale-bits=\"",
+  )
+  write_u32_hex8(h.scale_factor.reinterpret_as_uint(), buf)
+  buf.write_string("\" data-clear=\"")
+  write_color_hex(h.clear_color, buf)
+  buf.write_string("\" data-caps=\"\{sidecar.header.required_caps}\">")
+
+  if !defs.is_empty() {
+    buf.write_string("<defs>")
+    for di = 0; di < defs.length(); di = di + 1 {
+      let (ci, cx, cy, cw, ch) = defs[di]
+      match entry_by_ord.get(ci) {
+        Some(RoundedClip(_, rx, ry, rw, rh, rtl, rtr, rbr, rbl)) => {
+          buf.write_string("<clipPath id=\"c\{di}\"><path d=\"")
+          write_rounded_clip_path_d(rx, ry, rw, rh, rtl, rtr, rbr, rbl, buf)
+          buf.write_string("\"/></clipPath>")
+        }
+        _ => {
+          let rw = if cw > 0 { cw } else { 0 }
+          let rh = if ch > 0 { ch } else { 0 }
+          buf.write_string(
+            "<clipPath id=\"c\{di}\"><rect x=\"\{cx}\" y=\"\{cy}\" width=\"\{rw}\" height=\"\{rh}\"/></clipPath>",
+          )
+        }
+      }
+    }
+    buf.write_string("</defs>")
+  }
+
+  let mut next_clip_id = 0
+  for ci = 0; ci < decoded.cmds.length(); ci = ci + 1 {
+    match decoded.cmds[ci] {
+      PushClip(_, _, _, _, _) => {
+        buf.write_string("<g clip-path=\"url(#c\{next_clip_id})\">")
+        next_clip_id = next_clip_id + 1
+      }
+      PopClip => buf.write_string("</g>")
+      DrawQuadRange(first, count) =>
+        match entry_by_ord.get(ci) {
+          Some(IconQuad(_, icon_id, tint, op_u16)) => {
+            let qi = first.reinterpret_as_int()
+            let q = decoded.quads[qi]
+            buf.write_string(
+              "<rect data-q=\"\{qi}\" data-icon-id=\"\{icon_id}\" data-tint=\"",
+            )
+            write_color_hex(tint, buf)
+            buf.write_string("\" data-opacity=\"\{op_u16}\" x=\"")
+            write_f32_px_fixed(q.x, buf)
+            buf.write_string("\" y=\"")
+            write_f32_px_fixed(q.y, buf)
+            buf.write_string("\" width=\"")
+            write_f32_px_fixed(q.w, buf)
+            buf.write_string("\" height=\"")
+            write_f32_px_fixed(q.h, buf)
+            buf.write_char('"')
+            write_quad_bits_attr(q, buf)
+            buf.write_string("/>")
+          }
+          _ => {
+            let start_i = first.reinterpret_as_int()
+            let count_i = count.reinterpret_as_int()
+            for qi = start_i; qi < start_i + count_i; qi = qi + 1 {
+              write_quad_svg(decoded.quads[qi], qi, buf)
+            }
+          }
+        }
+      DrawShape(shape_id, line_start, line_count, ox, oy, color, op_u16, _) => {
+        buf.write_string(
+          "<g data-shape=\"\{shape_id}\" data-first-line=\"\{line_start}\" data-line-count=\"\{line_count}\" data-origin-x=\"",
+        )
+        write_f32_px_fixed(ox, buf)
+        buf.write_string("\" data-origin-y=\"")
+        write_f32_px_fixed(oy, buf)
+        buf.write_string("\" data-color=\"")
+        write_color_hex(color, buf)
+        buf.write_string("\" data-opacity=\"\{op_u16}\" data-bits=\"")
+        write_u32_hex8(ox.reinterpret_as_uint(), buf)
+        buf.write_char(',')
+        write_u32_hex8(oy.reinterpret_as_uint(), buf)
+        buf.write_string("\"/>")
+      }
+    }
+  }
+  buf.write_string("</svg>")
+  buf.to_string()
+}

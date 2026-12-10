@@ -11,12 +11,25 @@ extern "C" {
 #define NB_FRAME_MAGIC 0x5046424EU
 #define NB_FRAME_VERSION 1U
 
+// NBEX v1 sidecar magic ("NBEX" in little-endian wire bytes) & capability bits
+#define NB_SIDECAR_MAGIC 0x5845424EU
+#define NB_SIDECAR_VERSION 1U
+#define NB_CAP_NONE 0U
+#define NB_CAP_ROUNDED_CLIP (1U << 0)
+#define NB_CAP_R8_ICON_ATLAS (1U << 1)
+#define NB_CAP_ALL (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS)
+#define NB_EXT_ROUNDED_CLIP 1U
+#define NB_EXT_ICON_QUAD 2U
+#define NB_MAX_ROUNDED_CLIP_DEPTH 8
+
 // SubmitResult codes matching engine::SubmitResult
 enum {
   NB_SUBMIT_ACCEPTED = 0,
   NB_SUBMIT_RETRY = 1,
   NB_SUBMIT_NEED_FULL = 2,
   NB_SUBMIT_NEED_RESHAPE = 3,
+  NB_SUBMIT_UNSUPPORTED_FEATURE = 4,
+  NB_SUBMIT_NEED_ICON_REFRESH = 5,
 };
 
 // NBFP v1 opcode tags
@@ -88,11 +101,33 @@ typedef struct {
   uint64_t now_ns;
 } NbEventHeader;
 
+// Fixed 32-byte NBEX v1 SidecarHeader (Little-Endian)
+typedef struct {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t flags;
+  uint32_t frame_id;
+  uint32_t required_caps;
+  uint32_t icon_epoch;
+  uint32_t entry_count;
+  uint32_t total_bytes;
+  uint32_t reserved;
+} NbSidecarHeader;
+
+// Fixed 48-byte NBEX v1 SidecarEntry (Little-Endian)
+typedef struct {
+  uint32_t cmd_ordinal;
+  uint32_t kind;
+  uint32_t p[10];
+} NbSidecarEntry;
+
 // Compile-time ABI size assertions
 _Static_assert(sizeof(NbFrameHeader) == 64, "NbFrameHeader must be 64 bytes");
 _Static_assert(sizeof(NbCmdWire) == 32, "NbCmdWire must be 32 bytes");
 _Static_assert(sizeof(NbQuad) == 64, "NbQuad must be 64 bytes");
 _Static_assert(sizeof(NbEventHeader) == 16, "NbEventHeader must be 16 bytes");
+_Static_assert(sizeof(NbSidecarHeader) == 32, "NbSidecarHeader must be 32 bytes");
+_Static_assert(sizeof(NbSidecarEntry) == 48, "NbSidecarEntry must be 48 bytes");
 
 // ARC gate: MUST return 1 (enforced at compile time in every .m file)
 int32_t nb_host_arc(void);
@@ -285,6 +320,54 @@ int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
 int32_t nb_host_test_clipboard_set_utf16(const uint16_t *utf16, int32_t len);
 int32_t nb_host_test_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
 int32_t nb_host_test_simulate_ime_session(int64_t window_handle);
+
+// Phase 2 P2.11: Capability-negotiated submit_ext, R8 Icon Atlas & SF Symbols, isolated resource domains,
+// and non-activating Inspector NSPanel.
+// Resource functions accept either app_handle (main domain) or nb_host_window_resource_domain(window_handle).
+uint32_t nb_host_app_caps(int64_t app_handle);
+uint32_t nb_host_app_icon_epoch(int64_t domain_or_app_handle);
+uint32_t nb_host_app_bump_icon_epoch(int64_t domain_or_app_handle);
+int32_t nb_host_app_shape_count(int64_t domain_or_app_handle);
+int32_t nb_host_app_icon_count(int64_t domain_or_app_handle);
+uint32_t nb_host_register_sf_symbol(
+    int64_t domain_or_app_handle,
+    const uint8_t *name_utf8,
+    int32_t name_len,
+    float point_size,
+    int32_t weight,
+    float *out_size_pt2,
+    uint32_t *out_epoch);
+uint32_t nb_host_register_r8_icon(
+    int64_t domain_or_app_handle,
+    int32_t width_px,
+    int32_t height_px,
+    const uint8_t *alpha_bytes,
+    int32_t alpha_len,
+    uint32_t *out_epoch);
+void nb_host_release_icon(
+    int64_t domain_or_app_handle,
+    uint32_t icon_id,
+    uint32_t expected_epoch);
+int32_t nb_host_offscreen_submit_ext(
+    int64_t target_handle,
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len);
+int32_t nb_host_window_submit_ext(
+    int64_t window_handle,
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len);
+int64_t nb_host_panel_create_isolated(
+    int64_t app_handle,
+    const uint8_t *title_utf8,
+    int32_t title_len,
+    int32_t width_pt,
+    int32_t height_pt);
+int64_t nb_host_window_resource_domain(int64_t window_handle);
+int32_t nb_host_window_is_key(int64_t window_handle);
 
 #ifdef __cplusplus
 }

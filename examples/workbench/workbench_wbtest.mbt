@@ -200,6 +200,7 @@ test "Phase 2 P2.4 workbench CLI parser and all 4 built-in headless --script sui
   assert_true(run_headless_script("cmd-palette-ime") is Ok(_))
   assert_true(run_headless_script("theme-hotswap") is Ok(_))
   assert_true(run_headless_script("spring-motion") is Ok(_))
+  assert_true(run_headless_script("inspector-ext") is Ok(_))
 }
 
 ///|
@@ -509,4 +510,212 @@ test "Phase 2 P2.9b workbench Metal render with open Command Palette & Nested Me
 
   target.destroy()
   app.destroy()
+}
+
+///|
+test "Phase 2 P2.11 workbench Metal zero-interference Inspector panel and isolated NbResourceDomain pixel gate" {
+  // Run the exact same main workbench session (focus TextInput -> type new text after Inspector
+  // would open) twice on fresh AppContexts:
+  //   Run A: NO Inspector opened at all.
+  //   Run B: Open non-activating Inspector NSPanel with isolated NbResourceDomain, capture idle
+  //          zero-submit snapshot, render Inspector panel on its own OffscreenTarget, click tabs
+  //          and shape brand-new text in Inspector's domain, THEN type brand-new text in main.
+  // Assert main's base_v1, NBEX sidecar, AND full offscreen RGBA pixels are 100% byte-identical!
+  let run_session = fn(
+    with_inspector : Bool,
+  ) -> (FixedArray[Byte], FixedArray[Byte], FixedArray[Byte]) raise {
+    let app = @macos_host.AppContext::new()
+    let shaper = @macos_host.MacosTextShaper::new(app)
+    let icon_port = @macos_host.MacosIconPort::new(app)
+    let target = @macos_host.OffscreenTarget::new(app, 2160, 1400)
+    let host = @element.RecordingHostOutbound::new()
+    let clip = @element.MemoryClipboard::new()
+    let rt = @element.Runtime::new(
+      workbench_app(),
+      WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
+      1080.0,
+      700.0,
+      2.0,
+      clear_color=@base.Theme::dark().bg_surface,
+    )
+    rt.set_host_caps(app.caps())
+
+    // Frame 1: initial accepted frame + click into right-pane editor to focus TextInput.
+    assert_eq(
+      rt.frame_with_host_ext([], 1_000_000UL, shaper, icon_port, host, clip, fn(
+        b,
+        s,
+      ) {
+        target.submit_packet_ext(b, s)
+      }),
+      Some(Accepted),
+    )
+    let focus_evs : Array[@engine.HostEvent] = [
+      Pointer(1U, 2_000_000UL, 1U, Down, Primary, 0U, 760.0, 220.0),
+      Pointer(1U, 2_100_000UL, 1U, Up, Primary, 0U, 760.0, 220.0),
+    ]
+    assert_eq(
+      rt.frame_with_host_ext(
+        focus_evs,
+        2_200_000UL,
+        shaper,
+        icon_port,
+        host,
+        clip,
+        fn(b, s) { target.submit_packet_ext(b, s) },
+      ),
+      Some(Accepted),
+    )
+    let ed_id = rt.scene().find_by_key(wb_editor_key)
+    assert_eq(rt.scene().focused_id(), ed_id)
+    let frame_before = rt.scene().accepted_frame_id()
+
+    let mut insp_panel_opt : @macos_host.NativeWindow? = None
+    let mut insp_target_opt : @macos_host.OffscreenTarget? = None
+    if with_inspector {
+      let panel = @macos_host.NativeWindow::new_inspector_panel(
+        app, b"P2.11 Zero-Interference Inspector", 420, 620,
+      )
+      panel.show()
+      assert_eq(panel.is_key(), false)
+      let insp_shaper = @macos_host.MacosTextShaper::for_window(app, panel)
+      let insp_icon_port = @macos_host.MacosIconPort::for_window(app, panel)
+      let insp_target = @macos_host.OffscreenTarget::new_for_window(
+        panel, 840, 1240,
+      )
+      let insp_host = @element.NoopHostOutbound::new()
+      let insp_clip = @element.NoopClipboard::new()
+
+      // Idle zero-submit capture must NOT advance main frame_id.
+      rt.set_inspector_capture(true)
+      let snap = rt.capture_inspector_snapshot().unwrap()
+      assert_eq(snap.accepted_frame_id, frame_before)
+      assert_eq(snap.stale, false)
+      assert_eq(rt.scene().accepted_frame_id(), frame_before)
+
+      let snap_ref : Ref[@engine.InspectorSnapshot?] = { val: Some(snap), }
+      let insp_app : @element.App[
+        @base.InspectorPanelModel,
+        @base.InspectorPanelEvent,
+      ] = {
+        update: fn(m, ev) { @base.inspector_panel_update(m, ev, snap_ref.val) },
+        view: fn(m) {
+          @base.inspector_panel_view(
+            m,
+            snap_ref.val,
+            fn(ev) { ev },
+            @base.Theme::dark(),
+            width_pt=420.0,
+            height_pt=620.0,
+          )
+        },
+        on_host: fn(_) { None },
+      }
+      let insp_rt = @element.Runtime::new(
+        insp_app,
+        @base.InspectorPanelModel::new(),
+        420.0,
+        620.0,
+        2.0,
+        clear_color=@base.Theme::dark().bg_surface,
+      )
+      insp_rt.set_host_caps(app.caps())
+      assert_eq(
+        insp_rt.frame_with_host_ext(
+          [],
+          2_500_000UL,
+          insp_shaper,
+          insp_icon_port,
+          insp_host,
+          insp_clip,
+          fn(b, s) { insp_target.submit_packet_ext(b, s) },
+        ),
+        Some(Accepted),
+      )
+      // Click Tab 1 ("Box & Props") in Inspector -> shapes lots of new text strictly in Inspector's domain!
+      let tab1_click : Array[@engine.HostEvent] = [
+        Pointer(
+          panel.window_id(),
+          2_600_000UL,
+          1U,
+          Down,
+          Primary,
+          0U,
+          210.0,
+          96.0,
+        ),
+        Pointer(
+          panel.window_id(),
+          2_700_000UL,
+          1U,
+          Up,
+          Primary,
+          0U,
+          210.0,
+          96.0,
+        ),
+      ]
+      assert_eq(
+        insp_rt.frame_with_host_ext(
+          tab1_click,
+          2_800_000UL,
+          insp_shaper,
+          insp_icon_port,
+          insp_host,
+          insp_clip,
+          fn(b, s) { insp_target.submit_packet_ext(b, s) },
+        ),
+        Some(Accepted),
+      )
+      assert_eq(insp_rt.state().active_tab, 1)
+      let _ = insp_target.read_pixel(10, 10)
+      insp_rt.release_icons(insp_icon_port)
+      insp_panel_opt = Some(panel)
+      insp_target_opt = Some(insp_target)
+    }
+
+    // Frame 3: Main window shapes brand-new text ("新排版测试") AFTER Inspector was opened & operated!
+    let type_evs : Array[@engine.HostEvent] = [
+      Key(1U, 3_000_000UL, 0U, 0U, Down, false, false, 1U, 1UL, "a", [
+        InsertText(-1, 0, "新排版测试"),
+      ]),
+    ]
+    assert_eq(
+      rt.frame_with_host_ext(
+        type_evs,
+        3_100_000UL,
+        shaper,
+        icon_port,
+        host,
+        clip,
+        fn(b, s) { target.submit_packet_ext(b, s) },
+      ),
+      Some(Accepted),
+    )
+    assert_eq(rt.audit_last_accepted().hard_count(), 0)
+    let base_out = rt.last_accepted_packet().unwrap()
+    let sc_out = rt.last_accepted_sidecar()
+    let rgba_out = target.read_all_rgba()
+    assert_true(rgba_out.length() == 2160 * 1400 * 4)
+
+    rt.set_inspector_capture(false)
+    rt.release_icons(icon_port)
+    match insp_target_opt {
+      Some(t) => t.destroy()
+      None => ()
+    }
+    match insp_panel_opt {
+      Some(p) => p.destroy()
+      None => ()
+    }
+    target.destroy()
+    app.destroy()
+    (base_out, sc_out, rgba_out)
+  }
+
+  let (base_a, sc_a, rgba_a) = run_session(false)
+  let (base_b, sc_b, rgba_b) = run_session(true)
+  assert_true(wb_bytes_eq(base_a, base_b))
+  assert_true(wb_bytes_eq(sc_a, sc_b))
+  assert_true(wb_bytes_eq(rgba_a, rgba_b))
 }

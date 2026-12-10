@@ -297,6 +297,40 @@ pub fn PacketEncoder::push_quad(
 }
 
 ///|
+/// Return the number of commands currently buffered in the encoder (excluding any unflushed quad range).
+/// Call right after `push_clip` and subtract 1 to get the exact `cmd_ordinal` of that `PushClip`.
+pub fn PacketEncoder::current_cmd_count(self : PacketEncoder) -> Int32 {
+  self.cmds.length()
+}
+
+///|
+/// Emit an isolated single-quad `DrawQuadRange(q, 1)` placeholder for an `NB_EXT_ICON_QUAD`
+/// (`docs/phase2-p211-inspector-spec.md` §2.4).
+/// Pre-validates post-opacity visibility BEFORE flushing so a culled icon returns `-1`
+/// without corrupting ordinals or aliasing a previous quad range.
+pub fn PacketEncoder::push_icon_quad(
+  self : PacketEncoder,
+  q : NbQuad,
+  node_opacity : Float,
+) -> Int32 {
+  if self.empty_clip_depth > 0 {
+    return -1
+  }
+  let scaled = sanitize_quad(q, node_opacity)
+  if scaled.w <= 0.0 || scaled.h <= 0.0 || quad_is_fully_transparent(scaled) {
+    return -1
+  }
+  self.flush_quad_range()
+  let q_before = self.quads.length()
+  self.push_quad(q, node_opacity)
+  if self.quads.length() != q_before + 1 {
+    return -1
+  }
+  self.flush_quad_range()
+  self.cmds.length() - 1
+}
+
+///|
 pub fn PacketEncoder::push_shape(
   self : PacketEncoder,
   shape_id : UInt32,

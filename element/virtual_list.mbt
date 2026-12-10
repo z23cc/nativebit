@@ -189,5 +189,7 @@ pub fn[Msg] virtual_list(
     transform: None,
     transform_deltas: [],
     springs: [],
+    icon_source: None,
+    icon_tint: @nb.Color::transparent(),
   }
 }

@@ -18,7 +18,7 @@
 #define NB_ATLAS_DIM 1024
 #define NB_ATLAS_MAX_PAGES 8
 
-// GPU instance for GlyphPSO (48 bytes, 16-byte aligned)
+// GPU instance for GlyphPSO and IconPSO (48 bytes, 16-byte aligned)
 typedef struct {
   float x;
   float y;
@@ -35,6 +35,18 @@ typedef struct {
 } NbGlyphInstance;
 
 _Static_assert(sizeof(NbGlyphInstance) == 48, "NbGlyphInstance must be 48 bytes");
+
+// Unified 272-byte fragment uniform for active rounded-clip SDF stack ([[buffer(2)]])
+typedef struct {
+  uint32_t count;
+  uint32_t pad0;
+  uint32_t pad1;
+  uint32_t pad2;
+  float rects[NB_MAX_ROUNDED_CLIP_DEPTH][4];
+  float radii[NB_MAX_ROUNDED_CLIP_DEPTH][4];
+} NbClipUniform;
+
+_Static_assert(sizeof(NbClipUniform) == 272, "NbClipUniform must be 272 bytes");
 
 typedef struct {
   int32_t utf16_start;
@@ -61,6 +73,20 @@ typedef struct {
 @property(nonatomic, assign) NbHostShapedLine *lines;
 @end
 
+@interface NbHostIconEntry : NSObject
+@property(nonatomic, assign) uint32_t iconId;
+@property(nonatomic, assign) uint32_t iconEpoch;
+@property(nonatomic, assign) BOOL isSfSymbol;
+@property(nonatomic, copy) NSString *symbolName;
+@property(nonatomic, assign) float pointSizePt;
+@property(nonatomic, assign) int32_t weight;
+@property(nonatomic, assign) float widthPt;
+@property(nonatomic, assign) float heightPt;
+@property(nonatomic, assign) int32_t rawWidthPx;
+@property(nonatomic, assign) int32_t rawHeightPx;
+@property(nonatomic, strong) NSData *rawAlpha;
+@end
+
 @interface NbAtlasPage : NSObject
 @property(nonatomic, strong) id<MTLTexture> texture;
 @property(nonatomic, assign) BOOL isColor;
@@ -83,6 +109,7 @@ typedef struct {
   float draw_h_px;
   float bearing_x_px;
   float bearing_y_px;
+  uint64_t alloc_token;
 } NbCachedGlyph;
 
 typedef struct {
@@ -103,8 +130,36 @@ typedef struct {
 @property(nonatomic, assign) BOOL inUse;
 @end
 
+@class NbAppContext;
 @class NbWindowContext;
 @class NbImeSpillPayload;
+
+// Isolated rendering/shaping/atlas resource domain (main window uses app.mainDomain;
+// non-activating Inspector panel gets its own private NbResourceDomain while sharing
+// app's single process-wide AppKit event pump and focus barrier).
+@interface NbResourceDomain : NSObject {
+@public
+  os_unfair_lock _lock;
+}
+@property(nonatomic, weak) NbAppContext *app;
+@property(nonatomic, strong) NSArray<NbUploadSlot *> *uploadRing;
+@property(nonatomic, strong) NSMutableArray<NbAtlasPage *> *monoPages;
+@property(nonatomic, strong) NSMutableArray<NbAtlasPage *> *colorPages;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSValue *> *glyphCache;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbHostShapedParagraph *> *shapeTable;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbHostIconEntry *> *iconTable;
+@property(nonatomic, assign) uint32_t nextShapeId;
+@property(nonatomic, assign) uint32_t nextIconId;
+@property(nonatomic, assign) uint32_t fontEpoch;
+@property(nonatomic, assign) uint32_t iconEpoch;
+@property(nonatomic, assign) uint64_t useSeq;
+@property(nonatomic, assign) uint64_t nextAllocToken;
+@property(nonatomic, assign) int32_t atlasDim;
+@property(nonatomic, assign) int32_t atlasMaxPages;
+@property(nonatomic, assign) uint32_t atlasEvictions;
+
+- (instancetype)initWithApp:(NbAppContext *)app;
+@end
 
 @interface NbAppContext : NSObject {
 @public
@@ -114,24 +169,16 @@ typedef struct {
 @property(nonatomic, strong, readonly) id<MTLCommandQueue> commandQueue;
 @property(nonatomic, strong) id<MTLRenderPipelineState> quadPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphPSO;
+@property(nonatomic, strong) id<MTLRenderPipelineState> iconPSO;
 @property(nonatomic, strong) id<MTLSamplerState> glyphSampler;
-@property(nonatomic, strong) NSArray<NbUploadSlot *> *uploadRing;
-@property(nonatomic, strong) NSMutableArray<NbAtlasPage *> *monoPages;
-@property(nonatomic, strong) NSMutableArray<NbAtlasPage *> *colorPages;
-@property(nonatomic, strong) NSMutableDictionary<NSString *, NSValue *> *glyphCache;
-@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbHostShapedParagraph *> *shapeTable;
+@property(nonatomic, strong) id<MTLSamplerState> iconSampler;
+@property(nonatomic, strong) NbResourceDomain *mainDomain;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbWindowContext *> *windows;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbImeSpillPayload *> *imeSpills;
 @property(nonatomic, strong) NSMutableData *eventBuffer;
 @property(nonatomic, assign) uint64_t nextSpillId;
-@property(nonatomic, assign) uint32_t nextShapeId;
 @property(nonatomic, assign) uint32_t nextWindowId;
 @property(nonatomic, assign) uint32_t nextPointerSeqId;
-@property(nonatomic, assign) uint32_t fontEpoch;
-@property(nonatomic, assign) uint64_t useSeq;
-@property(nonatomic, assign) int32_t atlasDim;
-@property(nonatomic, assign) int32_t atlasMaxPages;
-@property(nonatomic, assign) uint32_t atlasEvictions;
 @property(nonatomic, assign) BOOL appBootstrapped;
 @property(nonatomic, assign) BOOL pumpBlocking;
 @property(nonatomic, assign) BOOL focusBarrierPending;
@@ -145,6 +192,7 @@ typedef struct {
 
 @interface NbOffscreenTarget : NSObject
 @property(nonatomic, strong) NbAppContext *app;
+@property(nonatomic, strong) NbResourceDomain *domain;
 @property(nonatomic, strong) id<MTLTexture> colorTexture;
 @property(nonatomic, strong) id<MTLBuffer> readbackBuffer;
 @property(nonatomic, strong) id<MTLCommandBuffer> lastCB;
@@ -160,11 +208,14 @@ typedef struct {
   uint64_t lastUsedSeq;
 } NbAtlasPageState;
 
+// Resolve either NbAppContext* (returns mainDomain) or NbResourceDomain* (returns self).
+NbResourceDomain *nb_resolve_domain(int64_t handle);
+
 // Internal helpers implemented in nb_text_atlas.m
 NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor);
 
 BOOL nb_atlas_lookup_or_rasterize(
-    NbAppContext *app,
+    NbResourceDomain *domain,
     CTFontRef ct_font,
     NSString *font_prefix,
     CGGlyph glyph,
@@ -174,35 +225,57 @@ BOOL nb_atlas_lookup_or_rasterize(
     int32_t *pendingBlitCount,
     int32_t *pendingBlitCap,
     NSMutableSet<NbAtlasPage *> *pinnedPages,
-    NSMutableArray<NSString *> *stagedKeys,
+    NSMutableDictionary<NSString *, NSNumber *> *stagedTokens,
     NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs,
     NSMutableArray<NbAtlasPage *> *transientMonoPages,
     NSMutableArray<NbAtlasPage *> *transientColorPages,
     NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache,
     NbCachedGlyph *outGlyph);
 
-void nb_atlas_unpin_pages_locked(NbAppContext *app, NSArray<NbAtlasPage *> *pages);
+BOOL nb_atlas_lookup_or_rasterize_icon(
+    NbResourceDomain *domain,
+    NbHostIconEntry *icon,
+    float scale_factor,
+    NSMutableData *stagingData,
+    NbPendingBlit **pendingBlits,
+    int32_t *pendingBlitCount,
+    int32_t *pendingBlitCap,
+    NSMutableSet<NbAtlasPage *> *pinnedPages,
+    NSMutableDictionary<NSString *, NSNumber *> *stagedTokens,
+    NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs,
+    NSMutableArray<NbAtlasPage *> *transientMonoPages,
+    NSMutableArray<NbAtlasPage *> *transientColorPages,
+    NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache,
+    NbCachedGlyph *outGlyph);
+
+void nb_atlas_unpin_pages_locked(NbResourceDomain *domain, NSArray<NbAtlasPage *> *pages);
 
 // Internal helpers implemented in nb_metal_renderer.m
 BOOL nb_metal_init_pipelines(NbAppContext *app);
 
-int32_t nb_metal_precheck_window_packet(
-    const uint8_t *packet_bytes,
-    int32_t packet_len,
+int32_t nb_metal_precheck_window_packet_ext(
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len,
+    uint32_t host_caps,
     int32_t expected_w_px,
     int32_t expected_h_px,
     float expected_scale);
 
-int32_t nb_metal_submit_to_texture(
+int32_t nb_metal_submit_ext_to_texture(
     NbAppContext *app,
+    NbResourceDomain *domain,
     id<MTLTexture> colorTexture,
     id<CAMetalDrawable> drawable,
     int32_t width_px,
     int32_t height_px,
     float expected_scale,
     BOOL present_with_transaction,
-    const uint8_t *packet_bytes,
-    int32_t packet_len,
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len,
     NbOffscreenTarget *offscreen_target);
 
 #endif // NATIVEBIT_INTERNAL_H

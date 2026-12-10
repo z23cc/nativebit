@@ -30,6 +30,89 @@ extern "C" fn nb_host_app_configure_atlas(
 extern "C" fn nb_host_app_atlas_evictions(app_handle : Int64) -> UInt32 = "nb_host_app_atlas_evictions"
 
 ///|
+extern "C" fn nb_host_app_caps(app_handle : Int64) -> UInt32 = "nb_host_app_caps"
+
+///|
+extern "C" fn nb_host_app_icon_epoch(domain_or_app_handle : Int64) -> UInt32 = "nb_host_app_icon_epoch"
+
+///|
+extern "C" fn nb_host_app_bump_icon_epoch(
+  domain_or_app_handle : Int64,
+) -> UInt32 = "nb_host_app_bump_icon_epoch"
+
+///|
+extern "C" fn nb_host_app_shape_count(domain_or_app_handle : Int64) -> Int32 = "nb_host_app_shape_count"
+
+///|
+extern "C" fn nb_host_app_icon_count(domain_or_app_handle : Int64) -> Int32 = "nb_host_app_icon_count"
+
+///|
+#borrow(name_utf8, out_size_pt2, out_epoch)
+extern "C" fn nb_host_register_sf_symbol(
+  domain_or_app_handle : Int64,
+  name_utf8 : Bytes,
+  name_len : Int32,
+  point_size : Float,
+  weight : Int32,
+  out_size_pt2 : FixedArray[Float],
+  out_epoch : FixedArray[UInt32],
+) -> UInt32 = "nb_host_register_sf_symbol"
+
+///|
+#borrow(alpha_bytes, out_epoch)
+extern "C" fn nb_host_register_r8_icon(
+  domain_or_app_handle : Int64,
+  width_px : Int32,
+  height_px : Int32,
+  alpha_bytes : Bytes,
+  alpha_len : Int32,
+  out_epoch : FixedArray[UInt32],
+) -> UInt32 = "nb_host_register_r8_icon"
+
+///|
+extern "C" fn nb_host_release_icon(
+  domain_or_app_handle : Int64,
+  icon_id : UInt32,
+  expected_epoch : UInt32,
+) = "nb_host_release_icon"
+
+///|
+#borrow(base_bytes, sidecar_bytes)
+extern "C" fn nb_host_offscreen_submit_ext(
+  target_handle : Int64,
+  base_bytes : FixedArray[Byte],
+  base_len : Int32,
+  sidecar_bytes : FixedArray[Byte],
+  sidecar_len : Int32,
+) -> Int32 = "nb_host_offscreen_submit_ext"
+
+///|
+#borrow(base_bytes, sidecar_bytes)
+extern "C" fn nb_host_window_submit_ext(
+  window_handle : Int64,
+  base_bytes : FixedArray[Byte],
+  base_len : Int32,
+  sidecar_bytes : FixedArray[Byte],
+  sidecar_len : Int32,
+) -> Int32 = "nb_host_window_submit_ext"
+
+///|
+#borrow(title_utf8)
+extern "C" fn nb_host_panel_create_isolated(
+  app_handle : Int64,
+  title_utf8 : Bytes,
+  title_len : Int32,
+  width_pt : Int32,
+  height_pt : Int32,
+) -> Int64 = "nb_host_panel_create_isolated"
+
+///|
+extern "C" fn nb_host_window_resource_domain(window_handle : Int64) -> Int64 = "nb_host_window_resource_domain"
+
+///|
+extern "C" fn nb_host_window_is_key(window_handle : Int64) -> Int32 = "nb_host_window_is_key"
+
+///|
 #borrow(text, out_meta, out_size)
 extern "C" fn nb_host_shape_paragraph(
   app_handle : Int64,
@@ -546,6 +629,7 @@ pub fn AppContext::destroy(self : AppContext) -> Unit {
 /// Reuses internal FFI scratch buffers across `shape_paragraph` calls to avoid per-shape allocations.
 pub struct MacosTextShaper {
   priv app : AppContext
+  priv win : NativeWindow?
   priv meta_buf : FixedArray[UInt32]
   priv size_buf : FixedArray[Float]
   priv mut ints_buf : FixedArray[Int32]
@@ -558,6 +642,7 @@ pub struct MacosTextShaper {
 pub fn MacosTextShaper::new(app : AppContext) -> MacosTextShaper {
   {
     app,
+    win: None,
     meta_buf: FixedArray::make(4, 0U),
     size_buf: FixedArray::make(2, 0.0),
     ints_buf: FixedArray::make(16, 0),
@@ -568,8 +653,43 @@ pub fn MacosTextShaper::new(app : AppContext) -> MacosTextShaper {
 }
 
 ///|
+/// Create a `MacosTextShaper` bound to a window's isolated `NbResourceDomain` (e.g. Inspector panel).
+/// Resolves the live window on every call and safely returns unavailable after `win.destroy()` or `app.destroy()`.
+pub fn MacosTextShaper::for_window(
+  app : AppContext,
+  win : NativeWindow,
+) -> MacosTextShaper {
+  {
+    app,
+    win: Some(win),
+    meta_buf: FixedArray::make(4, 0U),
+    size_buf: FixedArray::make(2, 0.0),
+    ints_buf: FixedArray::make(16, 0),
+    floats_buf: FixedArray::make(72, 0.0),
+    caret_x_buf: FixedArray::make(1, 0.0),
+    utf16_idx_buf: FixedArray::make(1, 0),
+  }
+}
+
+///|
+fn MacosTextShaper::target_handle(self : MacosTextShaper) -> Int64 {
+  if self.app.handle == 0L {
+    return 0L
+  }
+  match self.win {
+    Some(w) => w.resource_domain_handle()
+    None => self.app.handle
+  }
+}
+
+///|
 pub impl @engine.TextLayoutPort for MacosTextShaper with fn font_epoch(self) {
-  self.app.font_epoch()
+  let h = self.target_handle()
+  if h == 0L {
+    0U
+  } else {
+    nb_host_app_font_epoch(h)
+  }
 }
 
 ///|
@@ -579,7 +699,8 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_paragraph(
   font_size_pt,
   max_w_pt,
 ) {
-  if self.app.handle == 0L {
+  let h = self.target_handle()
+  if h == 0L {
     return {
       shape_id: 0U,
       font_epoch: 0U,
@@ -589,7 +710,7 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_paragraph(
     }
   }
   let sid = nb_host_shape_paragraph(
-    self.app.handle,
+    h,
     text,
     text.length(),
     font_size_pt,
@@ -612,7 +733,7 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_paragraph(
       self.floats_buf = FixedArray::make(need_floats, 0.0)
     }
     let written = nb_host_shape_read_lines(
-      self.app.handle,
+      h,
       sid,
       self.ints_buf,
       self.floats_buf,
@@ -650,8 +771,9 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn release_shape(
   self,
   shape_id,
 ) {
-  if self.app.handle != 0L && shape_id != 0U {
-    nb_host_release_shape(self.app.handle, shape_id)
+  let h = self.target_handle()
+  if h != 0L && shape_id != 0U {
+    nb_host_release_shape(h, shape_id)
   }
 }
 
@@ -684,16 +806,11 @@ pub fn MacosTextShaper::caret_x_for_utf16(
   line_idx : Int32,
   abs_utf16 : Int32,
 ) -> Float? {
-  if self.app.handle == 0L || shape_id == 0U {
+  let h = self.target_handle()
+  if h == 0L || shape_id == 0U {
     return None
   }
-  if nb_host_shape_caret_x(
-      self.app.handle,
-      shape_id,
-      line_idx,
-      abs_utf16,
-      self.caret_x_buf,
-    ) !=
+  if nb_host_shape_caret_x(h, shape_id, line_idx, abs_utf16, self.caret_x_buf) !=
     0 {
     Some(self.caret_x_buf[0])
   } else {
@@ -710,16 +827,11 @@ pub fn MacosTextShaper::utf16_for_x(
   line_idx : Int32,
   x_pt : Float,
 ) -> Int32? {
-  if self.app.handle == 0L || shape_id == 0U {
+  let h = self.target_handle()
+  if h == 0L || shape_id == 0U {
     return None
   }
-  if nb_host_shape_utf16_for_x(
-      self.app.handle,
-      shape_id,
-      line_idx,
-      x_pt,
-      self.utf16_idx_buf,
-    ) !=
+  if nb_host_shape_utf16_for_x(h, shape_id, line_idx, x_pt, self.utf16_idx_buf) !=
     0 {
     Some(self.utf16_idx_buf[0])
   } else {
@@ -762,6 +874,8 @@ pub fn OffscreenTarget::submit_packet(
     0 => Accepted
     2 => NeedFull
     3 => NeedReshape
+    4 => UnsupportedFeature
+    5 => NeedIconRefresh
     _ => Retry
   }
 }
@@ -891,6 +1005,8 @@ pub fn NativeWindow::submit_packet(
     0 => Accepted
     2 => NeedFull
     3 => NeedReshape
+    4 => UnsupportedFeature
+    5 => NeedIconRefresh
     _ => Retry
   }
 }
@@ -1207,4 +1323,355 @@ pub fn test_clipboard_get_text() -> String {
   read_pasteboard_utf16(fn(buf, cap) {
     nb_host_test_clipboard_get_utf16(buf, cap)
   })
+}
+
+///|
+fn string_to_utf8_bytes(s : String) -> Bytes {
+  let out : Array[Byte] = []
+  for ch in s {
+    let cp = ch.to_int()
+    if cp <= 0x7F {
+      out.push(cp.to_byte())
+    } else if cp <= 0x7FF {
+      out.push((0xC0 | (cp >> 6)).to_byte())
+      out.push((0x80 | (cp & 0x3F)).to_byte())
+    } else if cp <= 0xFFFF {
+      out.push((0xE0 | (cp >> 12)).to_byte())
+      out.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+      out.push((0x80 | (cp & 0x3F)).to_byte())
+    } else {
+      out.push((0xF0 | (cp >> 18)).to_byte())
+      out.push((0x80 | ((cp >> 12) & 0x3F)).to_byte())
+      out.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+      out.push((0x80 | (cp & 0x3F)).to_byte())
+    }
+  }
+  Bytes::from_array(out)
+}
+
+///|
+fn decode_submit_code(code : Int32) -> @engine.SubmitResult {
+  match code {
+    0 => Accepted
+    2 => NeedFull
+    3 => NeedReshape
+    4 => UnsupportedFeature
+    5 => NeedIconRefresh
+    _ => Retry
+  }
+}
+
+///|
+pub fn AppContext::caps(self : AppContext) -> UInt32 {
+  if self.handle == 0L {
+    @engine.host_cap_none
+  } else {
+    nb_host_app_caps(self.handle)
+  }
+}
+
+///|
+pub fn AppContext::icon_epoch(self : AppContext) -> UInt32 {
+  if self.handle == 0L {
+    0U
+  } else {
+    nb_host_app_icon_epoch(self.handle)
+  }
+}
+
+///|
+pub fn AppContext::bump_icon_epoch(self : AppContext) -> UInt32 {
+  if self.handle == 0L {
+    0U
+  } else {
+    nb_host_app_bump_icon_epoch(self.handle)
+  }
+}
+
+///|
+pub fn AppContext::shape_count(self : AppContext) -> Int32 {
+  if self.handle == 0L {
+    0
+  } else {
+    nb_host_app_shape_count(self.handle)
+  }
+}
+
+///|
+pub fn AppContext::icon_count(self : AppContext) -> Int32 {
+  if self.handle == 0L {
+    0
+  } else {
+    nb_host_app_icon_count(self.handle)
+  }
+}
+
+///|
+/// Native macOS `@engine.IconPort` supporting SF Symbols (RGBA8 alpha-extracted) and `RawR8` masks,
+/// bound either to `app.mainDomain` or to an isolated window/panel `NbResourceDomain`.
+pub struct MacosIconPort {
+  priv app : AppContext
+  priv win : NativeWindow?
+  priv raw_specs : Map[UInt64, (Int32, Int32, Bytes)]
+  priv size_buf : FixedArray[Float]
+  priv epoch_buf : FixedArray[UInt32]
+}
+
+///|
+pub fn MacosIconPort::new(app : AppContext) -> MacosIconPort {
+  {
+    app,
+    win: None,
+    raw_specs: Map([]),
+    size_buf: FixedArray::make(2, 0.0),
+    epoch_buf: FixedArray::make(1, 0U),
+  }
+}
+
+///|
+pub fn MacosIconPort::for_window(
+  app : AppContext,
+  win : NativeWindow,
+) -> MacosIconPort {
+  {
+    app,
+    win: Some(win),
+    raw_specs: Map([]),
+    size_buf: FixedArray::make(2, 0.0),
+    epoch_buf: FixedArray::make(1, 0U),
+  }
+}
+
+///|
+fn MacosIconPort::target_handle(self : MacosIconPort) -> Int64 {
+  if self.app.handle == 0L {
+    return 0L
+  }
+  match self.win {
+    Some(w) => w.resource_domain_handle()
+    None => self.app.handle
+  }
+}
+
+///|
+pub fn MacosIconPort::register_raw_r8(
+  self : MacosIconPort,
+  key : UInt64,
+  width_px : Int32,
+  height_px : Int32,
+  alpha : Bytes,
+) -> Bool {
+  if width_px <= 0 || height_px <= 0 {
+    return false
+  }
+  if alpha.length().to_int64() != width_px.to_int64() * height_px.to_int64() {
+    return false
+  }
+  self.raw_specs[key] = (width_px, height_px, alpha)
+  true
+}
+
+///|
+pub fn MacosIconPort::bump_icon_epoch(self : MacosIconPort) -> UInt32 {
+  let h = self.target_handle()
+  if h == 0L {
+    0U
+  } else {
+    nb_host_app_bump_icon_epoch(h)
+  }
+}
+
+///|
+pub fn MacosIconPort::icon_count(self : MacosIconPort) -> Int32 {
+  let h = self.target_handle()
+  if h == 0L {
+    0
+  } else {
+    nb_host_app_icon_count(h)
+  }
+}
+
+///|
+pub fn MacosIconPort::shape_count(self : MacosIconPort) -> Int32 {
+  let h = self.target_handle()
+  if h == 0L {
+    0
+  } else {
+    nb_host_app_shape_count(h)
+  }
+}
+
+///|
+pub impl @engine.IconPort for MacosIconPort with fn icon_epoch(self) {
+  let h = self.target_handle()
+  if h == 0L {
+    0U
+  } else {
+    nb_host_app_icon_epoch(h)
+  }
+}
+
+///|
+pub impl @engine.IconPort for MacosIconPort with fn resolve_icon(self, source) {
+  let h = self.target_handle()
+  if h == 0L {
+    return None
+  }
+  self.epoch_buf[0] = 0U
+  match source {
+    SfSymbol(name, point_size_pt, weight) => {
+      let utf8 = string_to_utf8_bytes(name)
+      if utf8.length() <= 0 {
+        return None
+      }
+      let iid = nb_host_register_sf_symbol(
+        h,
+        utf8,
+        utf8.length(),
+        point_size_pt,
+        weight,
+        self.size_buf,
+        self.epoch_buf,
+      )
+      if iid == 0U {
+        None
+      } else {
+        Some({
+          icon_id: iid,
+          icon_epoch: self.epoch_buf[0],
+          width_pt: self.size_buf[0],
+          height_pt: self.size_buf[1],
+        })
+      }
+    }
+    RawR8(key) =>
+      match self.raw_specs.get(key) {
+        Some((w_px, h_px, alpha)) => {
+          let iid = nb_host_register_r8_icon(
+            h,
+            w_px,
+            h_px,
+            alpha,
+            alpha.length(),
+            self.epoch_buf,
+          )
+          if iid == 0U {
+            None
+          } else {
+            Some({
+              icon_id: iid,
+              icon_epoch: self.epoch_buf[0],
+              width_pt: Float::from_int(w_px),
+              height_pt: Float::from_int(h_px),
+            })
+          }
+        }
+        None => None
+      }
+  }
+}
+
+///|
+pub impl @engine.IconPort for MacosIconPort with fn release_icon(
+  self,
+  icon_id,
+  expected_epoch,
+) {
+  let h = self.target_handle()
+  if h != 0L && icon_id != 0U {
+    nb_host_release_icon(h, icon_id, expected_epoch)
+  }
+}
+
+///|
+pub fn OffscreenTarget::new_for_window(
+  win : NativeWindow,
+  width_px : Int32,
+  height_px : Int32,
+) -> OffscreenTarget raise HostError {
+  let dh = win.resource_domain_handle()
+  guard dh != 0L && width_px > 0 && height_px > 0 else {
+    raise TargetInitFailed
+  }
+  let handle = nb_host_offscreen_create(dh, width_px, height_px)
+  guard handle != 0L else { raise TargetInitFailed }
+  { handle, width_px, height_px, }
+}
+
+///|
+pub fn OffscreenTarget::submit_packet_ext(
+  self : OffscreenTarget,
+  base_bytes : FixedArray[Byte],
+  sidecar_bytes : FixedArray[Byte],
+) -> @engine.SubmitResult {
+  if self.handle == 0L {
+    return Retry
+  }
+  decode_submit_code(
+    nb_host_offscreen_submit_ext(
+      self.handle,
+      base_bytes,
+      base_bytes.length(),
+      sidecar_bytes,
+      sidecar_bytes.length(),
+    ),
+  )
+}
+
+///|
+/// Create a non-activating `NSPanel` backed by an isolated `NbResourceDomain` (sharing `app`'s
+/// single process-wide AppKit event pump and IME focus barrier).
+pub fn NativeWindow::new_inspector_panel(
+  app : AppContext,
+  title_utf8 : Bytes,
+  width_pt : Int32,
+  height_pt : Int32,
+) -> NativeWindow raise HostError {
+  guard app.handle != 0L && width_pt > 0 && height_pt > 0 else {
+    raise WindowInitFailed
+  }
+  let handle = nb_host_panel_create_isolated(
+    app.handle,
+    title_utf8,
+    title_utf8.length(),
+    width_pt,
+    height_pt,
+  )
+  guard handle != 0L else { raise WindowInitFailed }
+  let id = nb_host_window_id(handle)
+  { handle, id, }
+}
+
+///|
+pub fn NativeWindow::resource_domain_handle(self : NativeWindow) -> Int64 {
+  if self.handle == 0L {
+    0L
+  } else {
+    nb_host_window_resource_domain(self.handle)
+  }
+}
+
+///|
+pub fn NativeWindow::is_key(self : NativeWindow) -> Bool {
+  self.handle != 0L && nb_host_window_is_key(self.handle) != 0
+}
+
+///|
+pub fn NativeWindow::submit_packet_ext(
+  self : NativeWindow,
+  base_bytes : FixedArray[Byte],
+  sidecar_bytes : FixedArray[Byte],
+) -> @engine.SubmitResult {
+  if self.handle == 0L {
+    return Retry
+  }
+  decode_submit_code(
+    nb_host_window_submit_ext(
+      self.handle,
+      base_bytes,
+      base_bytes.length(),
+      sidecar_bytes,
+      sidecar_bytes.length(),
+    ),
+  )
 }

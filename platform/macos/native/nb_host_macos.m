@@ -15,6 +15,9 @@
 }
 @end
 
+@implementation NbHostIconEntry
+@end
+
 @implementation NbAtlasPage
 @end
 
@@ -24,14 +27,13 @@
 @implementation NbOffscreenTarget
 @end
 
-@implementation NbAppContext
-- (instancetype)init {
+@implementation NbResourceDomain
+- (instancetype)initWithApp:(NbAppContext *)app {
   self = [super init];
   if (self) {
     _lock = OS_UNFAIR_LOCK_INIT;
-    _device = MTLCreateSystemDefaultDevice();
-    if (_device != nil) {
-      _commandQueue = [_device newCommandQueue];
+    _app = app;
+    if (app != nil && app.device != nil) {
       NSMutableArray<NbUploadSlot *> *ring =
           [NSMutableArray arrayWithCapacity:NB_UPLOAD_RING_SLOTS];
       for (int i = 0; i < NB_UPLOAD_RING_SLOTS; i++) {
@@ -45,18 +47,37 @@
     _colorPages = [NSMutableArray array];
     _glyphCache = [NSMutableDictionary dictionary];
     _shapeTable = [NSMutableDictionary dictionary];
+    _iconTable = [NSMutableDictionary dictionary];
+    _nextShapeId = 1;
+    _nextIconId = 1;
+    _fontEpoch = 1;
+    _iconEpoch = 1;
+    _useSeq = 1;
+    _nextAllocToken = 1;
+    _atlasDim = NB_ATLAS_DIM;
+    _atlasMaxPages = NB_ATLAS_MAX_PAGES;
+    _atlasEvictions = 0;
+  }
+  return self;
+}
+@end
+
+@implementation NbAppContext
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _lock = OS_UNFAIR_LOCK_INIT;
+    _device = MTLCreateSystemDefaultDevice();
+    if (_device != nil) {
+      _commandQueue = [_device newCommandQueue];
+    }
+    _mainDomain = [[NbResourceDomain alloc] initWithApp:self];
     _windows = [NSMutableDictionary dictionary];
     _imeSpills = [NSMutableDictionary dictionary];
     _eventBuffer = [NSMutableData dataWithCapacity:16384];
     _nextSpillId = 1ULL;
-    _nextShapeId = 1;
     _nextWindowId = 1;
     _nextPointerSeqId = 1;
-    _fontEpoch = 1;
-    _useSeq = 1;
-    _atlasDim = NB_ATLAS_DIM;
-    _atlasMaxPages = NB_ATLAS_MAX_PAGES;
-    _atlasEvictions = 0;
     _appBootstrapped = NO;
     _pumpBlocking = NO;
     _focusBarrierPending = NO;
@@ -84,12 +105,40 @@
   if (_device == nil || _commandQueue == nil) {
     return NO;
   }
-  if (_quadPSO != nil && _glyphPSO != nil && _glyphSampler != nil) {
+  if (_quadPSO != nil && _glyphPSO != nil && _iconPSO != nil &&
+      _glyphSampler != nil && _iconSampler != nil) {
     return YES;
   }
   return nb_metal_init_pipelines(self);
 }
 @end
+
+NbResourceDomain *nb_resolve_domain(int64_t handle) {
+  if (handle == 0) {
+    return nil;
+  }
+  id obj = (__bridge id)(void *)(uintptr_t)handle;
+  if ([obj isKindOfClass:[NbResourceDomain class]]) {
+    return (NbResourceDomain *)obj;
+  }
+  if ([obj isKindOfClass:[NbAppContext class]]) {
+    return ((NbAppContext *)obj).mainDomain;
+  }
+  return nil;
+}
+
+static void nb_remove_cache_keys_with_prefix_locked(
+    NbResourceDomain *domain, NSString *prefix) {
+  NSMutableArray<NSString *> *toRemove = [NSMutableArray array];
+  for (NSString *k in domain.glyphCache) {
+    if ([k hasPrefix:prefix]) {
+      [toRemove addObject:k];
+    }
+  }
+  if (toRemove.count > 0) {
+    [domain.glyphCache removeObjectsForKeys:toRemove];
+  }
+}
 
 int32_t nb_host_arc(void) {
   return 1;
@@ -138,67 +187,140 @@ int32_t nb_host_app_gpu_is_uma(int64_t app_handle) {
   }
 }
 
-uint32_t nb_host_app_font_epoch(int64_t app_handle) {
+uint32_t nb_host_app_caps(int64_t app_handle) {
   if (app_handle == 0) {
-    return 0;
+    return NB_CAP_NONE;
   }
   @autoreleasepool {
     NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
     os_unfair_lock_lock(&ctx->_lock);
-    uint32_t ep = ctx.fontEpoch;
+    BOOL ok = [ctx ensurePipelinesReady];
     os_unfair_lock_unlock(&ctx->_lock);
+    return ok ? NB_CAP_ALL : NB_CAP_NONE;
+  }
+}
+
+uint32_t nb_host_app_font_epoch(int64_t app_handle) {
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    uint32_t ep = domain.fontEpoch;
+    os_unfair_lock_unlock(&domain->_lock);
     return ep;
   }
 }
 
 uint32_t nb_host_app_bump_font_epoch(int64_t app_handle) {
-  if (app_handle == 0) {
-    return 0;
-  }
   @autoreleasepool {
-    NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-    os_unfair_lock_lock(&ctx->_lock);
-    ctx.fontEpoch += 1;
-    if (ctx.fontEpoch == 0) {
-      ctx.fontEpoch = 1;
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return 0;
     }
-    [ctx.shapeTable removeAllObjects];
-    [ctx.glyphCache removeAllObjects];
-    uint32_t ep = ctx.fontEpoch;
-    os_unfair_lock_unlock(&ctx->_lock);
+    os_unfair_lock_lock(&domain->_lock);
+    domain.fontEpoch += 1;
+    if (domain.fontEpoch == 0) {
+      domain.fontEpoch = 1;
+    }
+    [domain.shapeTable removeAllObjects];
+    nb_remove_cache_keys_with_prefix_locked(domain, @"FONT|");
+    uint32_t ep = domain.fontEpoch;
+    os_unfair_lock_unlock(&domain->_lock);
     return ep;
+  }
+}
+
+uint32_t nb_host_app_icon_epoch(int64_t domain_or_app_handle) {
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    uint32_t ep = domain.iconEpoch;
+    os_unfair_lock_unlock(&domain->_lock);
+    return ep;
+  }
+}
+
+uint32_t nb_host_app_bump_icon_epoch(int64_t domain_or_app_handle) {
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    domain.iconEpoch += 1;
+    if (domain.iconEpoch == 0) {
+      domain.iconEpoch = 1;
+    }
+    [domain.iconTable removeAllObjects];
+    nb_remove_cache_keys_with_prefix_locked(domain, @"ICON|");
+    uint32_t ep = domain.iconEpoch;
+    os_unfair_lock_unlock(&domain->_lock);
+    return ep;
+  }
+}
+
+int32_t nb_host_app_shape_count(int64_t domain_or_app_handle) {
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    int32_t c = (int32_t)domain.shapeTable.count;
+    os_unfair_lock_unlock(&domain->_lock);
+    return c;
+  }
+}
+
+int32_t nb_host_app_icon_count(int64_t domain_or_app_handle) {
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    int32_t c = (int32_t)domain.iconTable.count;
+    os_unfair_lock_unlock(&domain->_lock);
+    return c;
   }
 }
 
 int32_t nb_host_app_configure_atlas(
     int64_t app_handle, int32_t atlas_dim, int32_t max_pages) {
-  if (app_handle == 0 || atlas_dim < 64 || atlas_dim > 4096 ||
-      max_pages < 1 || max_pages > 64) {
+  if (atlas_dim < 64 || atlas_dim > 4096 || max_pages < 1 || max_pages > 64) {
     return 0;
   }
   @autoreleasepool {
-    NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-    os_unfair_lock_lock(&ctx->_lock);
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&domain->_lock);
     int32_t ok = 0;
-    if (ctx.monoPages.count == 0 && ctx.colorPages.count == 0) {
-      ctx.atlasDim = atlas_dim;
-      ctx.atlasMaxPages = max_pages;
+    if (domain.monoPages.count == 0 && domain.colorPages.count == 0) {
+      domain.atlasDim = atlas_dim;
+      domain.atlasMaxPages = max_pages;
       ok = 1;
     }
-    os_unfair_lock_unlock(&ctx->_lock);
+    os_unfair_lock_unlock(&domain->_lock);
     return ok;
   }
 }
 
 uint32_t nb_host_app_atlas_evictions(int64_t app_handle) {
-  if (app_handle == 0) {
-    return 0;
-  }
   @autoreleasepool {
-    NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-    os_unfair_lock_lock(&ctx->_lock);
-    uint32_t ev = ctx.atlasEvictions;
-    os_unfair_lock_unlock(&ctx->_lock);
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    uint32_t ev = domain.atlasEvictions;
+    os_unfair_lock_unlock(&domain->_lock);
     return ev;
   }
 }

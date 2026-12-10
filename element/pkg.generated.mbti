@@ -18,6 +18,8 @@ pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] eval_agent_line(Runt
 
 pub fn hash_key_str(String) -> UInt64
 
+pub fn[Msg] icon(@engine.IconSource, size_pt? : Float, color? : @nativebit.Color) -> Element[Msg]
+
 pub fn[Msg] layer_stack(Element[Msg], Array[OverlayEntry[Msg]]) -> Element[Msg]
 
 pub fn[Msg] lower(Element[Msg], @engine.FrameArena) -> ActionTable[Msg]
@@ -135,6 +137,7 @@ pub fn[Msg] Element::border(Self[Msg], Float, @nativebit.Color) -> Self[Msg]
 pub fn[Msg] Element::child(Self[Msg], Self[Msg]) -> Self[Msg]
 pub fn[Msg] Element::child_opt(Self[Msg], Self[Msg]?) -> Self[Msg]
 pub fn[Msg] Element::children(Self[Msg], Array[Self[Msg]]) -> Self[Msg]
+pub fn[Msg] Element::clip_rounded(Self[Msg]) -> Self[Msg]
 pub fn[Msg] Element::col(Self[Msg]) -> Self[Msg]
 pub fn[Msg] Element::disabled(Self[Msg], enabled? : Bool) -> Self[Msg]
 pub fn[Msg] Element::flex_grow(Self[Msg], Float) -> Self[Msg]
@@ -264,17 +267,23 @@ pub struct Runtime[State, Msg] {
 pub fn[State, Msg] Runtime::apply_need_full_metrics(Self[State, Msg], Float, Float, Float) -> Unit
 pub fn[State, Msg] Runtime::audit_last_accepted(Self[State, Msg]) -> @engine.AuditReport
 pub fn[State, Msg] Runtime::cancel_stream(Self[State, Msg], UInt32, UInt64) -> Unit
+pub fn[State, Msg] Runtime::capture_inspector_snapshot(Self[State, Msg]) -> @engine.InspectorSnapshot?
 pub fn[State, Msg] Runtime::close_stream(Self[State, Msg], UInt32) -> Unit
 pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
+pub fn[State, Msg] Runtime::effective_caps(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::export_persist_slice(Self[State, Msg]) -> String
 pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
 pub fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort, C : ClipboardPort] Runtime::frame_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
+pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : HostOutboundPort, C : ClipboardPort] Runtime::frame_with_host_ext(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, P, H, C, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
 pub fn[State, Msg] Runtime::has_pending_streams(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::ime_confirmed_seq(Self[State, Msg]) -> UInt64
 pub fn[State, Msg] Runtime::ime_session_id(Self[State, Msg]) -> UInt32
+pub fn[State, Msg] Runtime::inspector_snapshot_token(Self[State, Msg]) -> (UInt32, Bool)
 pub fn[State, Msg] Runtime::is_occluded(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::last_accepted_packet(Self[State, Msg]) -> FixedArray[Byte]?
+pub fn[State, Msg] Runtime::last_accepted_sidecar(Self[State, Msg]) -> FixedArray[Byte]
 pub fn[State, Msg] Runtime::last_accepted_svg(Self[State, Msg]) -> String? raise @engine.PacketDecodeError
+pub fn[State, Msg] Runtime::last_accepted_svg_ext(Self[State, Msg]) -> String? raise @engine.SidecarDecodeError
 pub fn[State, Msg] Runtime::last_restore_report(Self[State, Msg]) -> PersistRestoreReport?
 pub fn[State, Msg] Runtime::needs_tick(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::new(App[State, Msg], State, Float, Float, Float, clear_color? : @nativebit.Color) -> Self[State, Msg]
@@ -283,10 +292,13 @@ pub fn[State, Msg] Runtime::open_replace_stream(Self[State, Msg], UInt32) -> Uni
 pub fn[State, Msg] Runtime::post_stream_append(Self[State, Msg], UInt32, UInt64, UInt64, String) -> Bool
 pub fn[State, Msg] Runtime::post_stream_append_status(Self[State, Msg], UInt32, UInt64, UInt64, String) -> StreamPostResult
 pub fn[State, Msg] Runtime::post_stream_replace(Self[State, Msg], UInt32, UInt64, UInt64, Msg) -> Bool
+pub fn[State, Msg, P : @engine.IconPort] Runtime::release_icons(Self[State, Msg], P) -> Unit
 pub fn[State, Msg] Runtime::request_scroll(Self[State, Msg], UInt64, Double, Double) -> Unit
 pub fn[State, Msg] Runtime::restore_persist_slice(Self[State, Msg], String, max_vl_wait_frames? : Int32) -> PersistRestoreReport
 pub fn[State, Msg] Runtime::scene(Self[State, Msg]) -> @engine.Scene
 pub fn[State, Msg] Runtime::set_clear_color(Self[State, Msg], @nativebit.Color) -> Unit
+pub fn[State, Msg] Runtime::set_host_caps(Self[State, Msg], UInt32) -> Unit
+pub fn[State, Msg] Runtime::set_inspector_capture(Self[State, Msg], Bool) -> Unit
 pub fn[State, Msg] Runtime::set_max_append_pending_bytes(Self[State, Msg], Int32) -> Unit
 pub fn[State, Msg] Runtime::set_persist_hooks(Self[State, Msg], PersistHooks[State]) -> Unit
 pub fn[State, Msg] Runtime::set_viewport(Self[State, Msg], Float, Float, Float) -> Bool

@@ -1,4 +1,5 @@
 #import "nb_internal.h"
+#import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +11,19 @@ static uint32_t nb_float_bits_canonical(float v) {
   uint32_t bits = 0;
   memcpy(&bits, &v, sizeof(uint32_t));
   return bits;
+}
+
+static NSFontWeight nb_font_weight_for_index(int32_t weight) {
+  switch (weight) {
+    case 1:
+      return NSFontWeightMedium;
+    case 2:
+      return NSFontWeightSemibold;
+    case 3:
+      return NSFontWeightBold;
+    default:
+      return NSFontWeightRegular;
+  }
 }
 
 NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor) {
@@ -30,13 +44,13 @@ NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor) {
 }
 
 static void nb_purge_glyphs_for_page_locked(
-    NbAppContext *app,
+    NbResourceDomain *domain,
     int32_t page_index,
     BOOL is_color,
     NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs) {
   NSMutableArray<NSString *> *to_remove = [NSMutableArray array];
-  for (NSString *key in app.glyphCache) {
-    NSValue *val = app.glyphCache[key];
+  for (NSString *key in domain.glyphCache) {
+    NSValue *val = domain.glyphCache[key];
     NbCachedGlyph g;
     [val getValue:&g];
     if (g.is_color == is_color && g.page_index == page_index) {
@@ -46,11 +60,11 @@ static void nb_purge_glyphs_for_page_locked(
       [to_remove addObject:key];
     }
   }
-  [app.glyphCache removeObjectsForKeys:to_remove];
+  [domain.glyphCache removeObjectsForKeys:to_remove];
 }
 
 static NbAtlasPage *nb_alloc_or_evict_page_locked(
-    NbAppContext *app,
+    NbResourceDomain *domain,
     BOOL is_color,
     int32_t w,
     int32_t h,
@@ -59,12 +73,16 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
     NSMutableArray<NbAtlasPage *> *transientPages,
     int32_t *out_x,
     int32_t *out_y) {
-  int32_t atlas_dim = app.atlasDim;
-  int32_t max_pages = app.atlasMaxPages;
+  NbAppContext *app = domain.app;
+  if (app == nil || app.device == nil) {
+    return nil;
+  }
+  int32_t atlas_dim = domain.atlasDim;
+  int32_t max_pages = domain.atlasMaxPages;
   if (w > atlas_dim || h > atlas_dim) {
     return nil;
   }
-  NSMutableArray<NbAtlasPage *> *pages = is_color ? app.colorPages : app.monoPages;
+  NSMutableArray<NbAtlasPage *> *pages = is_color ? domain.colorPages : domain.monoPages;
 
   // 1. Try existing persistent pages
   for (NbAtlasPage *page in pages) {
@@ -82,7 +100,7 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
       page.cursorX = cx + w;
       page.cursorY = cy;
       page.shelfH = (h > sh) ? h : sh;
-      page.lastUsedSeq = ++app.useSeq;
+      page.lastUsedSeq = ++domain.useSeq;
       if (![pinnedPages containsObject:page]) {
         page.pinCount += 1;
         [pinnedPages addObject:page];
@@ -112,7 +130,7 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
     page.cursorY = 0;
     page.shelfH = h;
     page.pinCount = 1;
-    page.lastUsedSeq = ++app.useSeq;
+    page.lastUsedSeq = ++domain.useSeq;
     [pages addObject:page];
     [pinnedPages addObject:page];
     *out_x = 0;
@@ -130,12 +148,12 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
     }
   }
   if (victim != nil) {
-    nb_purge_glyphs_for_page_locked(app, victim.pageIndex, is_color, evictedGlyphs);
-    app.atlasEvictions += 1;
+    nb_purge_glyphs_for_page_locked(domain, victim.pageIndex, is_color, evictedGlyphs);
+    domain.atlasEvictions += 1;
     victim.cursorX = w;
     victim.cursorY = 0;
     victim.shelfH = h;
-    victim.lastUsedSeq = ++app.useSeq;
+    victim.lastUsedSeq = ++domain.useSeq;
     victim.pinCount = 1;
     [pinnedPages addObject:victim];
     *out_x = 0;
@@ -203,8 +221,8 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
   return page;
 }
 
-void nb_atlas_unpin_pages_locked(NbAppContext *app, NSArray<NbAtlasPage *> *pages) {
-  (void)app;
+void nb_atlas_unpin_pages_locked(NbResourceDomain *domain, NSArray<NbAtlasPage *> *pages) {
+  (void)domain;
   for (NbAtlasPage *page in pages) {
     if (page.pinCount > 0) {
       page.pinCount -= 1;
@@ -212,9 +230,28 @@ void nb_atlas_unpin_pages_locked(NbAppContext *app, NSArray<NbAtlasPage *> *page
   }
 }
 
-// Caller MUST hold app->_lock.
+static BOOL nb_append_pending_blit(
+    NbPendingBlit **pendingBlits,
+    int32_t *pendingBlitCount,
+    int32_t *pendingBlitCap,
+    NbPendingBlit blit) {
+  if (*pendingBlitCount >= *pendingBlitCap) {
+    int32_t next_cap = (*pendingBlitCap == 0) ? 64 : (*pendingBlitCap * 2);
+    NbPendingBlit *grown = (NbPendingBlit *)realloc(
+        *pendingBlits, (size_t)next_cap * sizeof(NbPendingBlit));
+    if (grown == NULL) {
+      return NO;
+    }
+    *pendingBlits = grown;
+    *pendingBlitCap = next_cap;
+  }
+  (*pendingBlits)[(*pendingBlitCount)++] = blit;
+  return YES;
+}
+
+// Caller MUST hold domain->_lock.
 BOOL nb_atlas_lookup_or_rasterize(
-    NbAppContext *app,
+    NbResourceDomain *domain,
     CTFontRef ct_font,
     NSString *font_prefix,
     CGGlyph glyph,
@@ -224,22 +261,22 @@ BOOL nb_atlas_lookup_or_rasterize(
     int32_t *pendingBlitCount,
     int32_t *pendingBlitCap,
     NSMutableSet<NbAtlasPage *> *pinnedPages,
-    NSMutableArray<NSString *> *stagedKeys,
+    NSMutableDictionary<NSString *, NSNumber *> *stagedTokens,
     NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs,
     NSMutableArray<NbAtlasPage *> *transientMonoPages,
     NSMutableArray<NbAtlasPage *> *transientColorPages,
     NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache,
     NbCachedGlyph *outGlyph) {
-  NSString *key = [NSString stringWithFormat:@"%@|%u", font_prefix, (unsigned)glyph];
-  NSValue *cachedVal = app.glyphCache[key];
+  NSString *key = [NSString stringWithFormat:@"FONT|%@|%u", font_prefix, (unsigned)glyph];
+  NSValue *cachedVal = domain.glyphCache[key];
   if (cachedVal != nil) {
     NbCachedGlyph g;
     [cachedVal getValue:&g];
     if (g.tex_w > 0 && g.tex_h > 0) {
-      NSMutableArray<NbAtlasPage *> *pages = g.is_color ? app.colorPages : app.monoPages;
+      NSMutableArray<NbAtlasPage *> *pages = g.is_color ? domain.colorPages : domain.monoPages;
       if (g.page_index >= 0 && g.page_index < (int32_t)pages.count) {
         NbAtlasPage *page = pages[(NSUInteger)g.page_index];
-        page.lastUsedSeq = ++app.useSeq;
+        page.lastUsedSeq = ++domain.useSeq;
         if (![pinnedPages containsObject:page]) {
           page.pinCount += 1;
           [pinnedPages addObject:page];
@@ -261,12 +298,8 @@ BOOL nb_atlas_lookup_or_rasterize(
 
   CTFontSymbolicTraits traits = CTFontGetSymbolicTraits(ct_font);
   BOOL is_color = (traits & kCTFontTraitColorGlyphs) != 0;
-  // Caller validates finite scale_factor > 0 once in nb_validate_packet_v1; use the exact
-  // same scale for both positioning and rasterization so no scale mismatch can occur.
   double scale = (double)scale_factor;
 
-  // Measure and draw with the original logical-pt CTFont + CTM scale so SF optical size (opsz)
-  // and font variations stay identical to CoreText shaping metrics at 2x/3x Retina.
   CGRect bbox_pt = CGRectZero;
   CTFontGetBoundingRectsForGlyphs(ct_font, kCTFontOrientationDefault, &glyph, &bbox_pt, 1);
   if (!isfinite(bbox_pt.origin.x) || !isfinite(bbox_pt.origin.y) ||
@@ -274,7 +307,8 @@ BOOL nb_atlas_lookup_or_rasterize(
     NbCachedGlyph empty;
     memset(&empty, 0, sizeof(empty));
     empty.is_color = is_color;
-    app.glyphCache[key] = [NSValue valueWithBytes:&empty objCType:@encode(NbCachedGlyph)];
+    empty.alloc_token = ++domain.nextAllocToken;
+    domain.glyphCache[key] = [NSValue valueWithBytes:&empty objCType:@encode(NbCachedGlyph)];
     *outGlyph = empty;
     return YES;
   }
@@ -289,15 +323,13 @@ BOOL nb_atlas_lookup_or_rasterize(
     NbCachedGlyph empty;
     memset(&empty, 0, sizeof(empty));
     empty.is_color = is_color;
-    app.glyphCache[key] = [NSValue valueWithBytes:&empty objCType:@encode(NbCachedGlyph)];
+    empty.alloc_token = ++domain.nextAllocToken;
+    domain.glyphCache[key] = [NSValue valueWithBytes:&empty objCType:@encode(NbCachedGlyph)];
     *outGlyph = empty;
     return YES;
   }
 
-  // Fit oversized glyphs (> atlas_dim) into the atlas via proportional downscale while
-  // keeping exact screen-space geometry (draw_w_px/draw_h_px/bearing), so huge font sizes
-  // or extreme scales render cleanly and NEVER cause a permanent Retry livelock.
-  int32_t atlas_dim = app.atlasDim;
+  int32_t atlas_dim = domain.atlasDim;
   double fit = 1.0;
   double rscale = scale;
   double fmin_x = 0.0, fmin_y = 0.0, fmax_x = 0.0, fmax_y = 0.0;
@@ -319,7 +351,8 @@ BOOL nb_atlas_lookup_or_rasterize(
       NbCachedGlyph empty;
       memset(&empty, 0, sizeof(empty));
       empty.is_color = is_color;
-      app.glyphCache[key] = [NSValue valueWithBytes:&empty objCType:@encode(NbCachedGlyph)];
+      empty.alloc_token = ++domain.nextAllocToken;
+      domain.glyphCache[key] = [NSValue valueWithBytes:&empty objCType:@encode(NbCachedGlyph)];
       *outGlyph = empty;
       return YES;
     }
@@ -332,7 +365,8 @@ BOOL nb_atlas_lookup_or_rasterize(
       NbCachedGlyph empty;
       memset(&empty, 0, sizeof(empty));
       empty.is_color = is_color;
-      app.glyphCache[key] = [NSValue valueWithBytes:&empty objCType:@encode(NbCachedGlyph)];
+      empty.alloc_token = ++domain.nextAllocToken;
+      domain.glyphCache[key] = [NSValue valueWithBytes:&empty objCType:@encode(NbCachedGlyph)];
       *outGlyph = empty;
       return YES;
     }
@@ -349,7 +383,7 @@ BOOL nb_atlas_lookup_or_rasterize(
   NSMutableArray<NbAtlasPage *> *transientPages =
       is_color ? transientColorPages : transientMonoPages;
   NbAtlasPage *page = nb_alloc_or_evict_page_locked(
-      app, is_color, gw, gh, pinnedPages, evictedGlyphs, transientPages, &dst_x, &dst_y);
+      domain, is_color, gw, gh, pinnedPages, evictedGlyphs, transientPages, &dst_x, &dst_y);
   if (page == nil) {
     return NO;
   }
@@ -358,7 +392,6 @@ BOOL nb_atlas_lookup_or_rasterize(
   NSUInteger row_bytes = (((NSUInteger)gw * bpp) + (NSUInteger)3) & ~(NSUInteger)3;
   NSUInteger total_bytes = row_bytes * (NSUInteger)gh;
 
-  // Align staging offset to 16 bytes with full 64-bit NSUInteger mask and overflow guards
   NSUInteger cur_len = stagingData.length;
   if (cur_len > NSUIntegerMax - (NSUInteger)15) {
     return NO;
@@ -368,7 +401,8 @@ BOOL nb_atlas_lookup_or_rasterize(
     return NO;
   }
   NSUInteger needed_len = aligned_off + total_bytes;
-  if (app.device != nil && needed_len > app.device.maxBufferLength) {
+  NbAppContext *app = domain.app;
+  if (app != nil && app.device != nil && needed_len > app.device.maxBufferLength) {
     return NO;
   }
   if (aligned_off > cur_len) {
@@ -401,24 +435,12 @@ BOOL nb_atlas_lookup_or_rasterize(
     CGContextSetGrayFillColor(cg, 1.0, 1.0);
   }
 
-  // CoreGraphics origin is bottom-left; Translate(-min_x, -min_y) * Scale(rscale, rscale) maps
-  // logical-pt glyph coordinates snugly into [1..gw-1, 1..gh-1] with exact optical size.
   CGContextTranslateCTM(cg, (CGFloat)(-min_x), (CGFloat)(-min_y));
   CGContextScaleCTM(cg, (CGFloat)rscale, (CGFloat)rscale);
   CGPoint draw_pos = CGPointZero;
   CTFontDrawGlyphs(ct_font, &glyph, &draw_pos, 1, cg);
   CGContextRelease(cg);
 
-  // Record staged blit for Metal BlitCommandEncoder
-  if (*pendingBlitCount >= *pendingBlitCap) {
-    int32_t next_cap = (*pendingBlitCap == 0) ? 64 : (*pendingBlitCap * 2);
-    NbPendingBlit *grown = (NbPendingBlit *)realloc(*pendingBlits, (size_t)next_cap * sizeof(NbPendingBlit));
-    if (grown == NULL) {
-      return NO;
-    }
-    *pendingBlits = grown;
-    *pendingBlitCap = next_cap;
-  }
   NbPendingBlit blit;
   blit.page_index = page.pageIndex;
   blit.is_color = is_color;
@@ -428,7 +450,9 @@ BOOL nb_atlas_lookup_or_rasterize(
   blit.height = gh;
   blit.staging_offset = aligned_off;
   blit.bytes_per_row = row_bytes;
-  (*pendingBlits)[(*pendingBlitCount)++] = blit;
+  if (!nb_append_pending_blit(pendingBlits, pendingBlitCount, pendingBlitCap, blit)) {
+    return NO;
+  }
 
   NbCachedGlyph g;
   g.page_index = page.pageIndex;
@@ -440,21 +464,436 @@ BOOL nb_atlas_lookup_or_rasterize(
   g.draw_w_px = (fit == 1.0) ? (float)gw : (float)((double)gw / fit);
   g.draw_h_px = (fit == 1.0) ? (float)gh : (float)((double)gh / fit);
   g.bearing_x_px = (fit == 1.0) ? (float)min_x : (float)((double)min_x / fit);
-  // Top edge of bitmap is at baseline_y - max_y (Y-down screen coords)
   g.bearing_y_px = (fit == 1.0) ? (float)max_y : (float)((double)max_y / fit);
-  // Persistent pages (< max_pages) enter shared glyphCache & stagedKeys;
-  // submission-private transient overflow pages (>= max_pages) stay local to this frame.
+  g.alloc_token = ++domain.nextAllocToken;
+
   NSValue *boxed = [NSValue valueWithBytes:&g objCType:@encode(NbCachedGlyph)];
-  if (page.pageIndex < app.atlasMaxPages) {
-    app.glyphCache[key] = boxed;
-    if (stagedKeys != nil) {
-      [stagedKeys addObject:key];
+  if (page.pageIndex < domain.atlasMaxPages) {
+    domain.glyphCache[key] = boxed;
+    if (stagedTokens != nil) {
+      stagedTokens[key] = @(g.alloc_token);
     }
   } else if (transientGlyphCache != nil) {
     transientGlyphCache[key] = boxed;
   }
   *outGlyph = g;
   return YES;
+}
+
+// Caller MUST hold domain->_lock.
+// Rasterizes an SF Symbol (via verified RGBA8 scratch + alpha extraction) or RawR8 mask into
+// an R8 mono atlas page with a 1px zeroed transparent gutter on all four sides.
+BOOL nb_atlas_lookup_or_rasterize_icon(
+    NbResourceDomain *domain,
+    NbHostIconEntry *icon,
+    float scale_factor,
+    NSMutableData *stagingData,
+    NbPendingBlit **pendingBlits,
+    int32_t *pendingBlitCount,
+    int32_t *pendingBlitCap,
+    NSMutableSet<NbAtlasPage *> *pinnedPages,
+    NSMutableDictionary<NSString *, NSNumber *> *stagedTokens,
+    NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs,
+    NSMutableArray<NbAtlasPage *> *transientMonoPages,
+    NSMutableArray<NbAtlasPage *> *transientColorPages,
+    NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache,
+    NbCachedGlyph *outGlyph) {
+  (void)transientColorPages;
+  NSString *key = icon.isSfSymbol
+      ? [NSString stringWithFormat:@"ICON|%u|%u|%08x",
+            domain.iconEpoch, icon.iconId, nb_float_bits_canonical(scale_factor)]
+      : [NSString stringWithFormat:@"ICON|%u|%u", domain.iconEpoch, icon.iconId];
+
+  NSValue *cachedVal = domain.glyphCache[key];
+  if (cachedVal != nil) {
+    NbCachedGlyph g;
+    [cachedVal getValue:&g];
+    if (g.tex_w > 0 && g.tex_h > 0 &&
+        g.page_index >= 0 && g.page_index < (int32_t)domain.monoPages.count) {
+      NbAtlasPage *page = domain.monoPages[(NSUInteger)g.page_index];
+      page.lastUsedSeq = ++domain.useSeq;
+      if (![pinnedPages containsObject:page]) {
+        page.pinCount += 1;
+        [pinnedPages addObject:page];
+      }
+    }
+    *outGlyph = g;
+    return YES;
+  }
+  if (transientGlyphCache != nil) {
+    NSValue *tVal = transientGlyphCache[key];
+    if (tVal != nil) {
+      NbCachedGlyph g;
+      [tVal getValue:&g];
+      *outGlyph = g;
+      return YES;
+    }
+  }
+
+  int32_t atlas_dim = domain.atlasDim;
+  int32_t max_inner = atlas_dim - 2;
+  if (max_inner < 1) {
+    return NO;
+  }
+
+  int32_t iw = 0;
+  int32_t ih = 0;
+  uint8_t *alpha_src = NULL; // owned temporary buffer of size iw * ih
+
+  if (icon.isSfSymbol) {
+    NSImage *baseImg = [NSImage imageWithSystemSymbolName:icon.symbolName
+                                 accessibilityDescription:nil];
+    if (baseImg == nil) {
+      return NO;
+    }
+    NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration
+        configurationWithPointSize:(CGFloat)icon.pointSizePt
+                            weight:nb_font_weight_for_index(icon.weight)];
+    NSImage *img = (cfg != nil) ? [baseImg imageWithSymbolConfiguration:cfg] : baseImg;
+    if (img == nil) {
+      img = baseImg;
+    }
+    NSSize imgSize = img.size;
+    double w_pt = (imgSize.width > 0.0) ? (double)imgSize.width : (double)icon.pointSizePt;
+    double h_pt = (imgSize.height > 0.0) ? (double)imgSize.height : (double)icon.pointSizePt;
+    double sc = (isfinite(scale_factor) && scale_factor > 0.0f) ? (double)scale_factor : 1.0;
+    double raw_w = round(w_pt * sc);
+    double raw_h = round(h_pt * sc);
+    if (raw_w < 1.0) raw_w = 1.0;
+    if (raw_h < 1.0) raw_h = 1.0;
+    if (raw_w > (double)max_inner || raw_h > (double)max_inner) {
+      double fit = fmin((double)max_inner / raw_w, (double)max_inner / raw_h);
+      raw_w = floor(raw_w * fit);
+      raw_h = floor(raw_h * fit);
+      if (raw_w < 1.0) raw_w = 1.0;
+      if (raw_h < 1.0) raw_h = 1.0;
+    }
+    iw = (int32_t)raw_w;
+    ih = (int32_t)raw_h;
+
+    // Empirically verified on macOS: draw configured SF Symbol into zeroed RGBA8 premultiplied-last
+    // sRGB CGBitmapContext (direct kCGImageAlphaOnly returns 0 alpha), then extract byte [3] (alpha).
+    size_t rgba_row = (size_t)iw * 4U;
+    uint8_t *rgba_buf = (uint8_t *)calloc((size_t)ih, rgba_row);
+    if (rgba_buf == NULL) {
+      return NO;
+    }
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGBitmapInfo bi =
+        (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextRef cg = CGBitmapContextCreate(
+        rgba_buf, (size_t)iw, (size_t)ih, 8, rgba_row, cs, bi);
+    CGColorSpaceRelease(cs);
+    if (cg == NULL) {
+      free(rgba_buf);
+      return NO;
+    }
+    // Aspect-fit centered inside (iw, ih) with row 0 = top (standard non-flipped CG context).
+    double fit_s = fmin((double)iw / w_pt, (double)ih / h_pt);
+    double dw = w_pt * fit_s;
+    double dh = h_pt * fit_s;
+    NSRect dstRect = NSMakeRect(
+        ((double)iw - dw) * 0.5, ((double)ih - dh) * 0.5, dw, dh);
+    NSGraphicsContext *ngc = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:NO];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ngc];
+    [img drawInRect:dstRect
+           fromRect:NSZeroRect
+          operation:NSCompositingOperationCopy
+           fraction:1.0];
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRelease(cg);
+
+    alpha_src = (uint8_t *)malloc((size_t)iw * (size_t)ih);
+    if (alpha_src == NULL) {
+      free(rgba_buf);
+      return NO;
+    }
+    size_t count = (size_t)iw * (size_t)ih;
+    for (size_t i = 0; i < count; i++) {
+      alpha_src[i] = rgba_buf[i * 4U + 3U];
+    }
+    free(rgba_buf);
+  } else {
+    if (icon.rawAlpha == nil || icon.rawWidthPx <= 0 || icon.rawHeightPx <= 0) {
+      return NO;
+    }
+    const uint8_t *src = (const uint8_t *)icon.rawAlpha.bytes;
+    int32_t sw = icon.rawWidthPx;
+    int32_t sh = icon.rawHeightPx;
+    if (sw <= max_inner && sh <= max_inner) {
+      iw = sw;
+      ih = sh;
+      alpha_src = (uint8_t *)malloc((size_t)iw * (size_t)ih);
+      if (alpha_src == NULL) {
+        return NO;
+      }
+      memcpy(alpha_src, src, (size_t)iw * (size_t)ih);
+    } else {
+      double fit = fmin((double)max_inner / (double)sw, (double)max_inner / (double)sh);
+      iw = (int32_t)floor((double)sw * fit);
+      ih = (int32_t)floor((double)sh * fit);
+      if (iw < 1) iw = 1;
+      if (ih < 1) ih = 1;
+      alpha_src = (uint8_t *)malloc((size_t)iw * (size_t)ih);
+      if (alpha_src == NULL) {
+        return NO;
+      }
+      for (int32_t y = 0; y < ih; y++) {
+        int32_t sy = (int32_t)((int64_t)y * (int64_t)sh / (int64_t)ih);
+        if (sy >= sh) sy = sh - 1;
+        for (int32_t x = 0; x < iw; x++) {
+          int32_t sx = (int32_t)((int64_t)x * (int64_t)sw / (int64_t)iw);
+          if (sx >= sw) sx = sw - 1;
+          alpha_src[(size_t)y * (size_t)iw + (size_t)x] =
+              src[(size_t)sy * (size_t)sw + (size_t)sx];
+        }
+      }
+    }
+  }
+
+  // Allocate (iw + 2) x (ih + 2) in R8 mono atlas with 1px zeroed transparent gutter all around.
+  int32_t gw = iw + 2;
+  int32_t gh = ih + 2;
+  int32_t dst_x = 0;
+  int32_t dst_y = 0;
+  NbAtlasPage *page = nb_alloc_or_evict_page_locked(
+      domain, NO, gw, gh, pinnedPages, evictedGlyphs, transientMonoPages, &dst_x, &dst_y);
+  if (page == nil) {
+    free(alpha_src);
+    return NO;
+  }
+
+  NSUInteger row_bytes = (((NSUInteger)gw) + (NSUInteger)3) & ~(NSUInteger)3;
+  NSUInteger total_bytes = row_bytes * (NSUInteger)gh;
+  NSUInteger cur_len = stagingData.length;
+  if (cur_len > NSUIntegerMax - (NSUInteger)15) {
+    free(alpha_src);
+    return NO;
+  }
+  NSUInteger aligned_off = (cur_len + (NSUInteger)15) & ~(NSUInteger)15;
+  if (total_bytes > NSUIntegerMax - aligned_off) {
+    free(alpha_src);
+    return NO;
+  }
+  NSUInteger needed_len = aligned_off + total_bytes;
+  NbAppContext *app = domain.app;
+  if (app != nil && app.device != nil && needed_len > app.device.maxBufferLength) {
+    free(alpha_src);
+    return NO;
+  }
+  if (aligned_off > cur_len) {
+    uint8_t zeros[16] = {0};
+    [stagingData appendBytes:zeros length:(aligned_off - cur_len)];
+  }
+  [stagingData increaseLengthBy:total_bytes];
+  uint8_t *pixels = ((uint8_t *)stagingData.mutableBytes) + aligned_off;
+  memset(pixels, 0, total_bytes);
+  for (int32_t y = 0; y < ih; y++) {
+    memcpy(
+        pixels + (size_t)(y + 1) * row_bytes + 1U,
+        alpha_src + (size_t)y * (size_t)iw,
+        (size_t)iw);
+  }
+  free(alpha_src);
+
+  NbPendingBlit blit;
+  blit.page_index = page.pageIndex;
+  blit.is_color = NO;
+  blit.dst_x = dst_x;
+  blit.dst_y = dst_y;
+  blit.width = gw;
+  blit.height = gh;
+  blit.staging_offset = aligned_off;
+  blit.bytes_per_row = row_bytes;
+  if (!nb_append_pending_blit(pendingBlits, pendingBlitCount, pendingBlitCap, blit)) {
+    return NO;
+  }
+
+  // Record exact inner rect (dst_x + 1, dst_y + 1, iw, ih) so UV maps cleanly inside the 1px gutter.
+  NbCachedGlyph g;
+  g.page_index = page.pageIndex;
+  g.is_color = NO;
+  g.tex_x = dst_x + 1;
+  g.tex_y = dst_y + 1;
+  g.tex_w = iw;
+  g.tex_h = ih;
+  g.draw_w_px = (float)iw;
+  g.draw_h_px = (float)ih;
+  g.bearing_x_px = 0.0f;
+  g.bearing_y_px = 0.0f;
+  g.alloc_token = ++domain.nextAllocToken;
+
+  NSValue *boxed = [NSValue valueWithBytes:&g objCType:@encode(NbCachedGlyph)];
+  if (page.pageIndex < domain.atlasMaxPages) {
+    domain.glyphCache[key] = boxed;
+    if (stagedTokens != nil) {
+      stagedTokens[key] = @(g.alloc_token);
+    }
+  } else if (transientGlyphCache != nil) {
+    transientGlyphCache[key] = boxed;
+  }
+  *outGlyph = g;
+  return YES;
+}
+
+uint32_t nb_host_register_sf_symbol(
+    int64_t domain_or_app_handle,
+    const uint8_t *name_utf8,
+    int32_t name_len,
+    float point_size,
+    int32_t weight,
+    float *out_size_pt2,
+    uint32_t *out_epoch) {
+  if (name_utf8 == NULL || name_len <= 0 || !isfinite(point_size) || point_size <= 0.0f) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    NSString *name = [[NSString alloc] initWithBytes:name_utf8
+                                              length:(NSUInteger)name_len
+                                            encoding:NSUTF8StringEncoding];
+    if (name == nil || name.length == 0) {
+      return 0;
+    }
+    float clamped_pt = (point_size > 2048.0f) ? 2048.0f : point_size;
+    int32_t w_idx = (weight < 0) ? 0 : ((weight > 3) ? 3 : weight);
+    NSImage *baseImg = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    if (baseImg == nil) {
+      return 0;
+    }
+    NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration
+        configurationWithPointSize:(CGFloat)clamped_pt
+                            weight:nb_font_weight_for_index(w_idx)];
+    NSImage *img = (cfg != nil) ? [baseImg imageWithSymbolConfiguration:cfg] : baseImg;
+    if (img == nil) {
+      img = baseImg;
+    }
+    NSSize sz = img.size;
+    float w_pt = (sz.width > 0.0) ? (float)sz.width : clamped_pt;
+    float h_pt = (sz.height > 0.0) ? (float)sz.height : clamped_pt;
+
+    os_unfair_lock_lock(&domain->_lock);
+    uint32_t iid = 0;
+    for (uint32_t tries = 0; tries < 64; tries++) {
+      uint32_t cand = domain.nextIconId++;
+      if (cand == 0) {
+        cand = domain.nextIconId++;
+      }
+      if (domain.iconTable[@(cand)] == nil) {
+        iid = cand;
+        break;
+      }
+    }
+    if (iid == 0) {
+      os_unfair_lock_unlock(&domain->_lock);
+      return 0;
+    }
+    NbHostIconEntry *entry = [[NbHostIconEntry alloc] init];
+    uint32_t allocated_epoch = domain.iconEpoch;
+    entry.iconId = iid;
+    entry.iconEpoch = allocated_epoch;
+    entry.isSfSymbol = YES;
+    entry.symbolName = name;
+    entry.pointSizePt = clamped_pt;
+    entry.weight = w_idx;
+    entry.widthPt = w_pt;
+    entry.heightPt = h_pt;
+    domain.iconTable[@(iid)] = entry;
+    os_unfair_lock_unlock(&domain->_lock);
+
+    if (out_size_pt2 != NULL) {
+      out_size_pt2[0] = w_pt;
+      out_size_pt2[1] = h_pt;
+    }
+    if (out_epoch != NULL) {
+      *out_epoch = allocated_epoch;
+    }
+    return iid;
+  }
+}
+
+uint32_t nb_host_register_r8_icon(
+    int64_t domain_or_app_handle,
+    int32_t width_px,
+    int32_t height_px,
+    const uint8_t *alpha_bytes,
+    int32_t alpha_len,
+    uint32_t *out_epoch) {
+  if (width_px <= 0 || height_px <= 0 || alpha_bytes == NULL || alpha_len <= 0) {
+    return 0;
+  }
+  uint64_t expected = (uint64_t)width_px * (uint64_t)height_px;
+  if ((uint64_t)(uint32_t)alpha_len != expected) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    // Copy caller's borrowed alpha buffer immediately.
+    NSData *alphaCopy = [NSData dataWithBytes:alpha_bytes length:(NSUInteger)alpha_len];
+    if (alphaCopy == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    uint32_t iid = 0;
+    for (uint32_t tries = 0; tries < 64; tries++) {
+      uint32_t cand = domain.nextIconId++;
+      if (cand == 0) {
+        cand = domain.nextIconId++;
+      }
+      if (domain.iconTable[@(cand)] == nil) {
+        iid = cand;
+        break;
+      }
+    }
+    if (iid == 0) {
+      os_unfair_lock_unlock(&domain->_lock);
+      return 0;
+    }
+    NbHostIconEntry *entry = [[NbHostIconEntry alloc] init];
+    uint32_t allocated_epoch = domain.iconEpoch;
+    entry.iconId = iid;
+    entry.iconEpoch = allocated_epoch;
+    entry.isSfSymbol = NO;
+    entry.rawWidthPx = width_px;
+    entry.rawHeightPx = height_px;
+    entry.widthPt = (float)width_px;
+    entry.heightPt = (float)height_px;
+    entry.rawAlpha = alphaCopy;
+    domain.iconTable[@(iid)] = entry;
+    os_unfair_lock_unlock(&domain->_lock);
+    if (out_epoch != NULL) {
+      *out_epoch = allocated_epoch;
+    }
+    return iid;
+  }
+}
+
+void nb_host_release_icon(
+    int64_t domain_or_app_handle, uint32_t icon_id, uint32_t expected_epoch) {
+  if (icon_id == 0) {
+    return;
+  }
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    if (domain.iconEpoch == expected_epoch) {
+      NbHostIconEntry *entry = domain.iconTable[@(icon_id)];
+      if (entry != nil && entry.iconEpoch == expected_epoch) {
+        [domain.iconTable removeObjectForKey:@(icon_id)];
+      }
+    }
+    os_unfair_lock_unlock(&domain->_lock);
+  }
 }
 
 static void nb_free_shaped_lines(NbHostShapedLine *lines, int32_t count) {
@@ -506,17 +945,18 @@ uint32_t nb_host_shape_paragraph(
     float max_w_pt,
     uint32_t *out_meta,
     float *out_size) {
-  if (app_handle == 0 || out_meta == NULL || out_size == NULL) {
+  if (out_meta == NULL || out_size == NULL) {
     return 0;
   }
   @autoreleasepool {
-    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return 0;
+    }
     float size_pt = (isfinite(font_size_pt) && font_size_pt > 0.0f) ? font_size_pt : 14.0f;
     if (size_pt > 2048.0f) {
       size_pt = 2048.0f;
     }
-    // Negative or non-finite max_w_pt means unconstrained (no soft wrap);
-    // max_w_pt >= 0.0f wraps at that width (0.0f = narrowest wrap, 1 cluster per line).
     BOOL constrained = isfinite(max_w_pt) && max_w_pt >= 0.0f;
     double suggest_w = constrained ? ((max_w_pt > 0.0f) ? (double)max_w_pt : 1.0e-3) : 1.0e7;
     int32_t len = (utf16 != NULL && utf16_len > 0) ? utf16_len : 0;
@@ -562,8 +1002,6 @@ uint32_t nb_host_shape_paragraph(
 
       CFIndex start = 0;
       while (ok && start < (CFIndex)len) {
-        // Handle explicit '\n' line by line (trailing '\n' terminates its line without
-        // appending an extra empty line, matching DeterministicMetricsShaper).
         CFIndex hard_end = start;
         while (hard_end < (CFIndex)len && utf16[hard_end] != 0x000A) {
           hard_end++;
@@ -584,11 +1022,8 @@ uint32_t nb_host_shape_paragraph(
         CFIndex seg_pos = start;
         while (ok && seg_pos < hard_end) {
           CFIndex take = hard_end - seg_pos;
-          // Always query CTTypesetterSuggestLineBreak (using 1e7 when unconstrained) so secondary
-          // Unicode breaks (\r, U+2028/2029, NEL, \v, \f) behave identically for constrained and unconstrained.
           CFIndex suggested = CTTypesetterSuggestLineBreak(ts, seg_pos, suggest_w);
           if (suggested <= 0) {
-            // Keep UTF-16 surrogate pairs indivisible even on degenerate zero-width fallback.
             if (seg_pos + 1 < hard_end &&
                 utf16[seg_pos] >= 0xD800 && utf16[seg_pos] <= 0xDBFF &&
                 utf16[seg_pos + 1] >= 0xDC00 && utf16[seg_pos + 1] <= 0xDFFF) {
@@ -619,7 +1054,6 @@ uint32_t nb_host_shape_paragraph(
             if (!CGRectIsEmpty(gpb) &&
                 isfinite(gpb.origin.x) && isfinite(gpb.origin.y) &&
                 isfinite(gpb.size.width) && isfinite(gpb.size.height)) {
-              // Convert CoreText Y-up relative-to-baseline bounds into Y-down relative-to-baseline
               ink_l = (float)gpb.origin.x;
               ink_r = (float)(gpb.origin.x + gpb.size.width);
               ink_t = (float)(-(gpb.origin.y + gpb.size.height));
@@ -652,24 +1086,24 @@ uint32_t nb_host_shape_paragraph(
       return 0;
     }
 
-    os_unfair_lock_lock(&app->_lock);
+    os_unfair_lock_lock(&domain->_lock);
     uint32_t sid = 0;
     for (uint32_t tries = 0; tries < 64; tries++) {
-      uint32_t cand = app.nextShapeId++;
+      uint32_t cand = domain.nextShapeId++;
       if (cand == 0) {
-        cand = app.nextShapeId++;
+        cand = domain.nextShapeId++;
       }
-      if (app.shapeTable[@(cand)] == nil) {
+      if (domain.shapeTable[@(cand)] == nil) {
         sid = cand;
         break;
       }
     }
     if (sid == 0) {
-      os_unfair_lock_unlock(&app->_lock);
+      os_unfair_lock_unlock(&domain->_lock);
       nb_free_shaped_lines(lines, count);
       return 0;
     }
-    uint32_t epoch = app.fontEpoch;
+    uint32_t epoch = domain.fontEpoch;
     NbHostShapedParagraph *para = [[NbHostShapedParagraph alloc] init];
     para.shapeId = sid;
     para.fontEpoch = epoch;
@@ -677,8 +1111,8 @@ uint32_t nb_host_shape_paragraph(
     para.heightPt = total_h;
     para.lineCount = count;
     para.lines = lines;
-    app.shapeTable[@(sid)] = para;
-    os_unfair_lock_unlock(&app->_lock);
+    domain.shapeTable[@(sid)] = para;
+    os_unfair_lock_unlock(&domain->_lock);
 
     out_meta[0] = sid;
     out_meta[1] = epoch;
@@ -696,15 +1130,18 @@ int32_t nb_host_shape_read_lines(
     int32_t *out_ints,
     float *out_floats,
     int32_t capacity) {
-  if (app_handle == 0 || shape_id == 0 || out_ints == NULL || out_floats == NULL || capacity < 0) {
+  if (shape_id == 0 || out_ints == NULL || out_floats == NULL || capacity < 0) {
     return -1;
   }
   @autoreleasepool {
-    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-    os_unfair_lock_lock(&app->_lock);
-    NbHostShapedParagraph *para = app.shapeTable[@(shape_id)];
-    if (para == nil || para.fontEpoch != app.fontEpoch) {
-      os_unfair_lock_unlock(&app->_lock);
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return -1;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    NbHostShapedParagraph *para = domain.shapeTable[@(shape_id)];
+    if (para == nil || para.fontEpoch != domain.fontEpoch) {
+      os_unfair_lock_unlock(&domain->_lock);
       return -1;
     }
     int32_t n = (para.lineCount < capacity) ? para.lineCount : capacity;
@@ -722,20 +1159,23 @@ int32_t nb_host_shape_read_lines(
       out_floats[i * 9 + 7] = ln->ink_right_pt;
       out_floats[i * 9 + 8] = ln->ink_bottom_pt;
     }
-    os_unfair_lock_unlock(&app->_lock);
+    os_unfair_lock_unlock(&domain->_lock);
     return n;
   }
 }
 
 void nb_host_release_shape(int64_t app_handle, uint32_t shape_id) {
-  if (app_handle == 0 || shape_id == 0) {
+  if (shape_id == 0) {
     return;
   }
   @autoreleasepool {
-    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-    os_unfair_lock_lock(&app->_lock);
-    [app.shapeTable removeObjectForKey:@(shape_id)];
-    os_unfair_lock_unlock(&app->_lock);
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    [domain.shapeTable removeObjectForKey:@(shape_id)];
+    os_unfair_lock_unlock(&domain->_lock);
   }
 }
 
@@ -745,33 +1185,36 @@ int32_t nb_host_shape_caret_x(
     int32_t line_idx,
     int32_t abs_utf16,
     float *out_x_pt) {
-  if (app_handle == 0 || shape_id == 0 || out_x_pt == NULL) {
+  if (shape_id == 0 || out_x_pt == NULL) {
     return 0;
   }
   @autoreleasepool {
-    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return 0;
+    }
     CTLineRef ct_line = NULL;
-    os_unfair_lock_lock(&app->_lock);
-    NbHostShapedParagraph *para = app.shapeTable[@(shape_id)];
-    if (para == nil || para.fontEpoch != app.fontEpoch ||
+    os_unfair_lock_lock(&domain->_lock);
+    NbHostShapedParagraph *para = domain.shapeTable[@(shape_id)];
+    if (para == nil || para.fontEpoch != domain.fontEpoch ||
         line_idx < 0 || line_idx >= para.lineCount) {
-      os_unfair_lock_unlock(&app->_lock);
+      os_unfair_lock_unlock(&domain->_lock);
       return 0;
     }
     const NbHostShapedLine *ln = &para.lines[line_idx];
     int32_t lo = ln->utf16_start;
     int32_t hi = ln->utf16_start + ln->utf16_len;
     if (abs_utf16 < lo || abs_utf16 > hi) {
-      os_unfair_lock_unlock(&app->_lock);
+      os_unfair_lock_unlock(&domain->_lock);
       return 0;
     }
     if (ln->ct_line == NULL) {
-      os_unfair_lock_unlock(&app->_lock);
+      os_unfair_lock_unlock(&domain->_lock);
       *out_x_pt = 0.0f;
       return 1;
     }
     ct_line = (CTLineRef)CFRetain(ln->ct_line);
-    os_unfair_lock_unlock(&app->_lock);
+    os_unfair_lock_unlock(&domain->_lock);
 
     CGFloat off = CTLineGetOffsetForStringIndex(ct_line, (CFIndex)abs_utf16, NULL);
     CFRelease(ct_line);
@@ -786,31 +1229,34 @@ int32_t nb_host_shape_utf16_for_x(
     int32_t line_idx,
     float x_pt,
     int32_t *out_utf16) {
-  if (app_handle == 0 || shape_id == 0 || out_utf16 == NULL) {
+  if (shape_id == 0 || out_utf16 == NULL) {
     return 0;
   }
   @autoreleasepool {
-    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return 0;
+    }
     CTLineRef ct_line = NULL;
     int32_t lo = 0;
     int32_t hi = 0;
-    os_unfair_lock_lock(&app->_lock);
-    NbHostShapedParagraph *para = app.shapeTable[@(shape_id)];
-    if (para == nil || para.fontEpoch != app.fontEpoch ||
+    os_unfair_lock_lock(&domain->_lock);
+    NbHostShapedParagraph *para = domain.shapeTable[@(shape_id)];
+    if (para == nil || para.fontEpoch != domain.fontEpoch ||
         line_idx < 0 || line_idx >= para.lineCount) {
-      os_unfair_lock_unlock(&app->_lock);
+      os_unfair_lock_unlock(&domain->_lock);
       return 0;
     }
     const NbHostShapedLine *ln = &para.lines[line_idx];
     lo = ln->utf16_start;
     hi = ln->utf16_start + ln->utf16_len;
     if (ln->ct_line == NULL) {
-      os_unfair_lock_unlock(&app->_lock);
+      os_unfair_lock_unlock(&domain->_lock);
       *out_utf16 = lo;
       return 1;
     }
     ct_line = (CTLineRef)CFRetain(ln->ct_line);
-    os_unfair_lock_unlock(&app->_lock);
+    os_unfair_lock_unlock(&domain->_lock);
 
     if (isnan(x_pt) || (isinf(x_pt) && x_pt < 0.0f)) {
       CFRelease(ct_line);

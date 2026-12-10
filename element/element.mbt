@@ -106,6 +106,9 @@ pub struct Element[Msg] {
   priv mut transform : @engine.TransformStyle?
   priv transform_deltas : Array[@engine.TransformDelta]
   priv springs : Array[@engine.SpringSpec]
+  // P2.11 cold declarative R8 icon source & tint.
+  priv icon_source : @engine.IconSource?
+  priv icon_tint : @nb.Color
 }
 
 ///|
@@ -156,7 +159,60 @@ pub fn[Msg] div() -> Element[Msg] {
     transform: None,
     transform_deltas: [],
     springs: [],
+    icon_source: None,
+    icon_tint: @nb.Color::transparent(),
   }
+}
+
+///|
+/// Declarative R8 icon element (`docs/phase2-p211-inspector-spec.md` §4.1).
+/// Uses a `Box` node with cold `IconSource` + tint transported into `text_styles[slot].color`
+/// so `.state(Hover, patch().text_color(...))`, Theme swaps, and `SpringProp::TextColor` unify.
+pub fn[Msg] icon(
+  source : @engine.IconSource,
+  size_pt~ : Float = 16.0,
+  color~ : @nb.Color = @nb.Color::rgb(255, 255, 255),
+) -> Element[Msg] {
+  let clean_sz = @nb.sanitize_float(size_pt)
+  let sz : Float = if clean_sz > 0.0 { clean_sz } else { 16.0 }
+  {
+    kind: Box([]),
+    is_frozen: false,
+    key: 0UL,
+    layout: {
+      ..@engine.LayoutStyle::default()
+      .with_w(@engine.Dim::Pt(sz))
+      .with_h(@engine.Dim::Pt(sz)),
+      flex_shrink: 0.0,
+    },
+    paint: None,
+    control_flags: @engine.ctrl_none,
+    state_deltas: [],
+    action: None,
+    text_child_index: -1,
+    vl_meta: None,
+    focus_scope_flags: 0U,
+    focus_group_mode: @engine.focus_group_none,
+    keymap_bindings: [],
+    is_layer_stack_root: false,
+    overlay_meta: None,
+    transform: None,
+    transform_deltas: [],
+    springs: [],
+    icon_source: Some(source),
+    icon_tint: color,
+  }
+}
+
+///|
+/// Opt-in rounded SDF clipping (`docs/phase2-p211-inspector-spec.md` §3.1):
+/// sets `Overflow::Clip` and `ctrl_clip_rounded` so GPU, hit-test, and SVG clip to the
+/// node's rounded inner boundary (gracefully degrading to rectangular on base-only hosts).
+pub fn[Msg] Element::clip_rounded(self : Element[Msg]) -> Element[Msg] {
+  self.assert_unsealed()
+  self.layout = { ..self.layout, overflow: @engine.Overflow::Clip, }
+  self.control_flags = self.control_flags | @engine.ctrl_clip_rounded
+  self
 }
 
 ///|
@@ -185,6 +241,8 @@ pub fn[Msg] text(
     transform: None,
     transform_deltas: [],
     springs: [],
+    icon_source: None,
+    icon_tint: @nb.Color::transparent(),
   }
 }
 
@@ -222,6 +280,8 @@ pub fn[Msg] text_input(
     transform: None,
     transform_deltas: [],
     springs: [],
+    icon_source: None,
+    icon_tint: @nb.Color::transparent(),
   }
   let flags = @engine.ctrl_focusable | @engine.ctrl_text_input
   let act : TextInputAction[Msg] = {
@@ -266,6 +326,8 @@ pub fn[Msg] text_input(
     transform: None,
     transform_deltas: [],
     springs: [],
+    icon_source: None,
+    icon_tint: @nb.Color::transparent(),
   }
 }
 
@@ -951,6 +1013,8 @@ pub fn[Msg, Out] Element::map(
     transform: self.transform,
     transform_deltas: self.transform_deltas.copy(),
     springs: self.springs.copy(),
+    icon_source: self.icon_source,
+    icon_tint: self.icon_tint,
   }
 }
 
@@ -1196,6 +1260,10 @@ fn[Msg] lower_node(
       if !el.springs.is_empty() {
         arena.set_springs(idx, el.springs)
       }
+      match el.icon_source {
+        Some(src) => arena.set_icon(idx, src, el.icon_tint)
+        None => ()
+      }
       match el.vl_meta {
         Some((row_h, total_rows, first_row, bucket_h, rendered_bucket, _)) =>
           arena.set_virtual_list(
@@ -1250,6 +1318,10 @@ fn[Msg] lower_node(
       }
       if !el.springs.is_empty() {
         arena.set_springs(idx, el.springs)
+      }
+      match el.icon_source {
+        Some(src) => arena.set_icon(idx, src, el.icon_tint)
+        None => ()
       }
       idx
     }

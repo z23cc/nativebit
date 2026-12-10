@@ -69,6 +69,9 @@ priv struct ArenaColdData {
   overlay_meta : Map[Int32, ArenaOverlayMeta]
   // P2.10 cold transform & spring declarations (0 bytes in web_preview.wasm).
   mut spring_data : ArenaSpringData?
+  // P2.11 cold icon declarations (reuses existing Map[Int32, UInt32] for tint; 0 bytes in web_preview.wasm).
+  icon_tints : Map[Int32, UInt32]
+  mut icon_sources : Map[Int32, IconSource]?
 }
 
 ///|
@@ -83,6 +86,8 @@ fn ArenaColdData::new() -> ArenaColdData {
     is_layer_stack_root: false,
     overlay_meta: Map([]),
     spring_data: None,
+    icon_tints: Map([]),
+    icon_sources: None,
   }
 }
 
@@ -135,6 +140,8 @@ priv struct SceneColdState {
   anchor_lost_notified : Map[UInt64, Bool]
   // P2.10 closed-form springs, presentation transforms, hover latch & exact-once exit tracking.
   mut springs : SpringState?
+  // P2.11 negotiated ext state: icons, single-producer rounded clip scissors/chains, value-copied capture/latch.
+  mut ext : SceneExtState?
 }
 
 ///|
@@ -160,6 +167,7 @@ fn SceneColdState::new() -> SceneColdState {
     accepted_inert_floor: 0,
     anchor_lost_notified: Map([]),
     springs: None,
+    ext: None,
   }
 }
 

@@ -1142,6 +1142,14 @@ pub fn Scene::on_submit_result(
       }
       self.mark_dirty(dirty_layout | dirty_paint)
     }
+    UnsupportedFeature => {
+      self.clear_dirty(dirty_paint | dirty_scroll)
+      self.mutated_since_accept = true
+    }
+    NeedIconRefresh => {
+      self.mark_dirty(dirty_paint)
+      self.mutated_since_accept = true
+    }
   }
 }
 

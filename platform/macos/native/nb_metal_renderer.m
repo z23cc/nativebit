@@ -1,5 +1,6 @@
 #import "nb_internal.h"
 #import <AppKit/AppKit.h>
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,15 @@ struct NbGlyphInstance {
   uint page_index;
 };
 
+struct NbClipUniform {
+  uint count;
+  uint pad0;
+  uint pad1;
+  uint pad2;
+  float4 rects[8];
+  float4 radii[8];
+};
+
 inline float srgb_ch_to_linear(float c) {
   return (c <= 0.04045f) ? (c / 12.92f) : pow((c + 0.055f) / 1.055f, 2.4f);
 }
@@ -60,15 +70,28 @@ inline float4 unpack_rgba8(uint packed) {
 }
 
 inline float sd_rounded_box(float2 p, float2 b, float4 r_tl_tr_br_bl) {
-  // Select corner radius by quadrant in Y-down coordinates:
-  // p.x < 0 -> left (tl/bl), p.x >= 0 -> right (tr/br)
-  // p.y < 0 -> top  (tl/tr), p.y >= 0 -> bottom (bl/br)
   float2 rx = (p.x > 0.0f) ? float2(r_tl_tr_br_bl.y, r_tl_tr_br_bl.z)
                            : float2(r_tl_tr_br_bl.x, r_tl_tr_br_bl.w);
   float r = (p.y > 0.0f) ? rx.y : rx.x;
   r = clamp(r, 0.0f, min(b.x, b.y));
   float2 q = abs(p) - b + r;
   return min(max(q.x, q.y), 0.0f) + length(max(q, 0.0f)) - r;
+}
+
+inline float eval_rounded_clip_mask(float2 px_pos, constant NbClipUniform &cu) {
+  float mask = 1.0f;
+  uint n = min(cu.count, 8u);
+  for (uint i = 0u; i < n; i++) {
+    float4 rc = cu.rects[i];
+    float2 half_size = rc.zw * 0.5f;
+    float2 center = rc.xy + half_size;
+    float sd = sd_rounded_box(px_pos - center, half_size, cu.radii[i]);
+    mask *= clamp(0.5f - sd, 0.0f, 1.0f);
+    if (mask <= 0.0f) {
+      return 0.0f;
+    }
+  }
+  return mask;
 }
 
 // Abramowitz & Stegun erf approximation (max abs error < 1.5e-7)
@@ -123,7 +146,12 @@ vertex QuadVarying nb_quad_vertex(
 
 fragment float4 nb_quad_fragment(
     QuadVarying in [[stage_in]],
-    device const NbQuad *quads [[buffer(0)]]) {
+    device const NbQuad *quads [[buffer(0)]],
+    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+  float clip_mask = eval_rounded_clip_mask(in.px_pos, clipUniform);
+  if (clip_mask <= 0.0f) {
+    discard_fragment();
+  }
   NbQuad q = quads[in.instance_id];
   if (!(q.w > 0.0f && q.h > 0.0f)) {
     discard_fragment();
@@ -153,24 +181,22 @@ fragment float4 nb_quad_fragment(
     float sd_sh = sd_rounded_box(in.px_pos - sh_center, half_size, radii);
     float sh_cov = 0.0f;
     if (q.shadow_blur <= 0.0f) {
-      // Explicit sharp-shadow branch: NEVER call smoothstep(0.0, 0.0, sd) (MSL UB).
       sh_cov = 1.0f - smoothstep(-0.5f, 0.5f, sd_sh);
     } else {
-      // Half-plane Gaussian CDF aligned with 3.0*sigma support
       float z = sd_sh / (1.41421356f * q.shadow_blur);
       sh_cov = clamp(0.5f * (1.0f - nb_erf(z)), 0.0f, 1.0f);
     }
-    // Geometric cutout (1 - body_cov): zero shadow bleed through transparent/semi-transparent body
     float sh_out_a = shadow.a * sh_cov * (1.0f - body_cov);
     out_rgb += srgb_to_linear(shadow.rgb) * sh_out_a;
     out_a += sh_out_a;
   }
 
-  return float4(out_rgb, out_a);
+  return float4(out_rgb * clip_mask, out_a * clip_mask);
 }
 
 struct GlyphVarying {
   float4 position [[position]];
+  float2 px_pos;
   float2 uv;
   float4 color_srgb [[flat]];
   float opacity [[flat]];
@@ -191,6 +217,7 @@ vertex GlyphVarying nb_glyph_vertex(
                       1.0f - (pos.y / viewport.y) * 2.0f);
   GlyphVarying out;
   out.position = float4(ndc, 0.0f, 1.0f);
+  out.px_pos = pos;
   out.uv = uv;
   out.color_srgb = unpack_rgba8(g.color_rgba);
   out.opacity = g.opacity;
@@ -201,29 +228,45 @@ vertex GlyphVarying nb_glyph_vertex(
 fragment float4 nb_glyph_fragment(
     GlyphVarying in [[stage_in]],
     texture2d<float> atlasTex [[texture(0)]],
-    sampler atlasSampler [[sampler(0)]]) {
+    sampler atlasSampler [[sampler(0)]],
+    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+  float clip_mask = eval_rounded_clip_mask(in.px_pos, clipUniform);
+  if (clip_mask <= 0.0f) {
+    discard_fragment();
+  }
   if (in.is_color == 0u) {
-    // R8 monochrome coverage with foreground-luminance-adaptive stem darkening:
-    // dark ink (fg_luma -> 0) lifts partial coverage via pow(cov, 0.46) so light-theme
-    // stem weight matches both our dark-theme weight and native macOS AppKit; light ink stays gamma 1.0.
     float cov = atlasTex.sample(atlasSampler, in.uv).r;
     float3 lin_rgb = srgb_to_linear(in.color_srgb.rgb);
     float fg_luma = dot(lin_rgb, float3(0.2126f, 0.7152f, 0.0722f));
     float text_gamma = mix(0.46f, 1.0f, smoothstep(0.0f, 0.5f, fg_luma));
     float adj_cov = (cov > 0.0f && cov < 1.0f) ? pow(cov, text_gamma) : cov;
-    float out_a = adj_cov * in.color_srgb.a * in.opacity;
+    float out_a = adj_cov * in.color_srgb.a * in.opacity * clip_mask;
     float3 out_rgb = lin_rgb * out_a;
     return float4(out_rgb, out_a);
   } else {
-    // BGRA8 Color Emoji from CoreGraphics is sRGB-space premultiplied:
-    // unpremultiply -> sRGB decode -> linear premultiply -> scale RGBA by node opacity
     float4 tex = atlasTex.sample(atlasSampler, in.uv);
     float a = tex.a;
     float3 srgb = (a > 1e-5f) ? clamp(tex.rgb / a, 0.0f, 1.0f) : float3(0.0f);
     float3 lin = srgb_to_linear(srgb);
-    float out_a = a * in.opacity;
+    float out_a = a * in.opacity * clip_mask;
     return float4(lin * out_a, out_a);
   }
+}
+
+// Linear R8 icon coverage shader (bypasses text pow(cov, 0.46) stem darkening).
+fragment float4 nb_icon_fragment(
+    GlyphVarying in [[stage_in]],
+    texture2d<float> atlasTex [[texture(0)]],
+    sampler iconSampler [[sampler(0)]],
+    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+  float clip_mask = eval_rounded_clip_mask(in.px_pos, clipUniform);
+  if (clip_mask <= 0.0f) {
+    discard_fragment();
+  }
+  float cov = atlasTex.sample(iconSampler, in.uv).r;
+  float3 lin_rgb = srgb_to_linear(in.color_srgb.rgb);
+  float out_a = cov * in.color_srgb.a * in.opacity * clip_mask;
+  return float4(lin_rgb * out_a, out_a);
 }
 )";
 
@@ -304,19 +347,46 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     return NO;
   }
 
+  MTLRenderPipelineDescriptor *idesc = [[MTLRenderPipelineDescriptor alloc] init];
+  idesc.vertexFunction = [lib newFunctionWithName:@"nb_glyph_vertex"];
+  idesc.fragmentFunction = [lib newFunctionWithName:@"nb_icon_fragment"];
+  idesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+  idesc.colorAttachments[0].blendingEnabled = YES;
+  idesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
+  idesc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+  idesc.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
+  idesc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+  idesc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+  idesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
+  app.iconPSO = [app.device newRenderPipelineStateWithDescriptor:idesc error:&err];
+  if (app.iconPSO == nil) {
+    return NO;
+  }
+
   MTLSamplerDescriptor *sdesc = [[MTLSamplerDescriptor alloc] init];
   sdesc.minFilter = MTLSamplerMinMagFilterNearest;
   sdesc.magFilter = MTLSamplerMinMagFilterNearest;
   sdesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
   sdesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
   app.glyphSampler = [app.device newSamplerStateWithDescriptor:sdesc];
-  return (app.glyphSampler != nil);
+  if (app.glyphSampler == nil) {
+    return NO;
+  }
+
+  MTLSamplerDescriptor *isdesc = [[MTLSamplerDescriptor alloc] init];
+  isdesc.minFilter = MTLSamplerMinMagFilterLinear;
+  isdesc.magFilter = MTLSamplerMinMagFilterLinear;
+  isdesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
+  isdesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
+  app.iconSampler = [app.device newSamplerStateWithDescriptor:isdesc];
+  return (app.iconSampler != nil);
 }
 
 typedef struct {
   int32_t glyph_start;
   int32_t glyph_count;
-} NbCmdGlyphSpan;
+  uint8_t is_icon;
+} NbCmdSpan;
 
 typedef struct {
   int32_t x;
@@ -333,7 +403,6 @@ static BOOL nb_validate_packet_v1(const uint8_t *bytes, int32_t len, NbFrameHead
   if (out_hdr->magic != NB_FRAME_MAGIC || out_hdr->version != NB_FRAME_VERSION) {
     return NO;
   }
-  // v1 allows only bit0 = FULL_CLEAR (bit1 = P3 is reserved 0 in Phase 1).
   if ((out_hdr->flags & ~1U) != 0U) {
     return NO;
   }
@@ -361,7 +430,6 @@ static BOOL nb_validate_packet_v1(const uint8_t *bytes, int32_t len, NbFrameHead
     return NO;
   }
 
-  // Phase A0 pure command-stream validation (zero mutation, zero allocation)
   const uint8_t *cmd_base = bytes + out_hdr->cmd_offset;
   int32_t clip_depth = 0;
   for (uint32_t ci = 0; ci < out_hdr->cmd_count; ci++) {
@@ -387,7 +455,6 @@ static BOOL nb_validate_packet_v1(const uint8_t *bytes, int32_t len, NbFrameHead
         return NO;
       }
     } else if (cmd.tag == NB_CMD_DRAW_SHAPE) {
-      // w7 high 16 bits are v1 flags (must be 0)
       if ((cmd.w7 >> 16) != 0U) {
         return NO;
       }
@@ -406,7 +473,6 @@ static BOOL nb_validate_packet_v1(const uint8_t *bytes, int32_t len, NbFrameHead
     return NO;
   }
 
-  // Validate v1 fixed quad.reserved == 0 (docs/phase1-spec.md §4.2 ③)
   const uint8_t *quad_base = bytes + out_hdr->quad_offset;
   for (uint32_t qi = 0; qi < out_hdr->quad_count; qi++) {
     uint32_t q_reserved = 0;
@@ -418,12 +484,220 @@ static BOOL nb_validate_packet_v1(const uint8_t *bytes, int32_t len, NbFrameHead
   return YES;
 }
 
+// Unified pure preflight (Stages P1, P1.5, P2 — zero locks, zero allocations, zero drawables).
+// Bijectively mirrors MoonBit engine::decode_sidecar_ext for all non-empty NBEX frames.
+static int32_t nb_validate_ext_packet(
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len,
+    uint32_t host_supported_caps,
+    NbFrameHeader *out_base_hdr,
+    NbSidecarHeader *out_sc_hdr,
+    BOOL *out_has_sidecar) {
+  *out_has_sidecar = NO;
+  memset(out_sc_hdr, 0, sizeof(NbSidecarHeader));
+
+  // Stage P1a: Legacy base v1 structural validation
+  if (!nb_validate_packet_v1(base_bytes, base_len, out_base_hdr)) {
+    return NB_SUBMIT_RETRY;
+  }
+  if (sidecar_len == 0) {
+    return NB_SUBMIT_ACCEPTED;
+  }
+
+  // Stage P1b: Sidecar header magic, version, flags/reserved, overflow-free size, frame_id, caps
+  // (runs BEFORE Stage P1.5 per frozen spec §2.3 so unsupported NBEX version/caps classify as
+  // NB_SUBMIT_UNSUPPORTED_FEATURE before strict viewport/quad checks).
+  if (sidecar_bytes == NULL || sidecar_len < (int32_t)sizeof(NbSidecarHeader)) {
+    return NB_SUBMIT_RETRY;
+  }
+  NbSidecarHeader sh;
+  memcpy(&sh, sidecar_bytes, sizeof(NbSidecarHeader));
+  if (sh.magic != NB_SIDECAR_MAGIC) {
+    return NB_SUBMIT_RETRY;
+  }
+  if (sh.version != NB_SIDECAR_VERSION) {
+    return NB_SUBMIT_UNSUPPORTED_FEATURE;
+  }
+  if (sh.flags != 0U || sh.reserved != 0U) {
+    return NB_SUBMIT_RETRY;
+  }
+  uint64_t expected_total =
+      (uint64_t)sizeof(NbSidecarHeader) + (uint64_t)sh.entry_count * (uint64_t)sizeof(NbSidecarEntry);
+  if (sh.entry_count > out_base_hdr->cmd_count ||
+      (uint64_t)sh.total_bytes != expected_total ||
+      expected_total != (uint64_t)(uint32_t)sidecar_len) {
+    return NB_SUBMIT_RETRY;
+  }
+  if (sh.frame_id != out_base_hdr->frame_id) {
+    return NB_SUBMIT_RETRY;
+  }
+  if ((sh.required_caps & ~host_supported_caps) != 0U) {
+    return NB_SUBMIT_UNSUPPORTED_FEATURE;
+  }
+
+  // Stage P1.5: Strict non-empty NBEX base-packet alignment with MoonBit decode_packet
+  if (out_base_hdr->viewport_w_px > (uint32_t)INT32_MAX ||
+      out_base_hdr->viewport_h_px > (uint32_t)INT32_MAX) {
+    return NB_SUBMIT_RETRY;
+  }
+  const uint8_t *quad_base = base_bytes + out_base_hdr->quad_offset;
+  static const size_t kQuadFloatOffsets[12] = {
+      0, 4, 8, 12, 16, 20, 24, 28, 40, 44, 52, 56};
+  for (uint32_t qi = 0; qi < out_base_hdr->quad_count; qi++) {
+    const uint8_t *qp = quad_base + (size_t)qi * sizeof(NbQuad);
+    for (size_t fi = 0; fi < 12; fi++) {
+      float fv = 0.0f;
+      memcpy(&fv, qp + kQuadFloatOffsets[fi], sizeof(float));
+      if (!isfinite(fv)) {
+        return NB_SUBMIT_RETRY;
+      }
+    }
+  }
+  const uint8_t *cmd_base = base_bytes + out_base_hdr->cmd_offset;
+  uint64_t expected_next_quad = 0ULL;
+  for (uint32_t ci = 0; ci < out_base_hdr->cmd_count; ci++) {
+    NbCmdWire cmd;
+    memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
+    if (cmd.tag == NB_CMD_DRAW_QUAD_RANGE) {
+      uint64_t first = (uint64_t)cmd.w1;
+      uint64_t count = (uint64_t)cmd.w2;
+      if (count == 0ULL || first != expected_next_quad ||
+          first + count > (uint64_t)out_base_hdr->quad_count) {
+        return NB_SUBMIT_RETRY;
+      }
+      expected_next_quad = first + count;
+    }
+  }
+  if (expected_next_quad != (uint64_t)out_base_hdr->quad_count) {
+    return NB_SUBMIT_RETRY;
+  }
+
+  // Stage P2: Synchronized base-cmd + sidecar-entry scan
+  const uint8_t *entry_base = sidecar_bytes + sizeof(NbSidecarHeader);
+  uint8_t clip_is_rounded[NB_MAX_CLIP_DEPTH];
+  int32_t clip_depth = 0;
+  int32_t rounded_depth = 0;
+  uint32_t seen_caps = 0U;
+  uint32_t prev_ordinal = 0U;
+  uint32_t ci = 0U;
+
+  for (uint32_t ei = 0; ei < sh.entry_count; ei++) {
+    NbSidecarEntry ent;
+    memcpy(&ent, entry_base + (size_t)ei * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
+    if (ent.cmd_ordinal >= out_base_hdr->cmd_count ||
+        (ei > 0 && ent.cmd_ordinal <= prev_ordinal)) {
+      return NB_SUBMIT_RETRY;
+    }
+    while (ci < ent.cmd_ordinal) {
+      NbCmdWire cmd;
+      memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
+      if (cmd.tag == NB_CMD_PUSH_CLIP) {
+        clip_is_rounded[clip_depth++] = 0U;
+      } else if (cmd.tag == NB_CMD_POP_CLIP) {
+        if (clip_is_rounded[--clip_depth] != 0U) {
+          rounded_depth--;
+        }
+      }
+      ci++;
+    }
+
+    NbCmdWire target;
+    memcpy(&target, cmd_base + (size_t)ent.cmd_ordinal * sizeof(NbCmdWire), sizeof(NbCmdWire));
+
+    if (ent.kind == NB_EXT_ROUNDED_CLIP) {
+      seen_caps |= NB_CAP_ROUNDED_CLIP;
+      if (target.tag != NB_CMD_PUSH_CLIP) {
+        return NB_SUBMIT_RETRY;
+      }
+      if (ent.p[8] != 0U || ent.p[9] != 0U) {
+        return NB_SUBMIT_RETRY;
+      }
+      float vals[8];
+      for (int k = 0; k < 8; k++) {
+        memcpy(&vals[k], &ent.p[k], sizeof(float));
+        if (!isfinite(vals[k])) {
+          return NB_SUBMIT_RETRY;
+        }
+      }
+      if (!(vals[2] > 0.0f && vals[3] > 0.0f)) {
+        return NB_SUBMIT_RETRY;
+      }
+      if (vals[4] < 0.0f || vals[5] < 0.0f || vals[6] < 0.0f || vals[7] < 0.0f ||
+          !(vals[4] > 0.0f || vals[5] > 0.0f || vals[6] > 0.0f || vals[7] > 0.0f)) {
+        return NB_SUBMIT_RETRY;
+      }
+      if (rounded_depth >= NB_MAX_ROUNDED_CLIP_DEPTH) {
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      }
+      clip_is_rounded[clip_depth++] = 1U;
+      rounded_depth++;
+      ci = ent.cmd_ordinal + 1U;
+    } else if (ent.kind == NB_EXT_ICON_QUAD) {
+      seen_caps |= NB_CAP_R8_ICON_ATLAS;
+      if (target.tag != NB_CMD_DRAW_QUAD_RANGE || target.w2 != 1U) {
+        return NB_SUBMIT_RETRY;
+      }
+      NbQuad iq;
+      memcpy(&iq, quad_base + (size_t)target.w1 * sizeof(NbQuad), sizeof(NbQuad));
+      if (!(iq.w > 0.0f && iq.h > 0.0f)) {
+        return NB_SUBMIT_RETRY;
+      }
+      if (ent.p[0] == 0U || (ent.p[2] >> 16) != 0U) {
+        return NB_SUBMIT_RETRY;
+      }
+      for (int k = 3; k < 10; k++) {
+        if (ent.p[k] != 0U) {
+          return NB_SUBMIT_RETRY;
+        }
+      }
+      ci = ent.cmd_ordinal + 1U;
+    } else {
+      return NB_SUBMIT_UNSUPPORTED_FEATURE;
+    }
+    prev_ordinal = ent.cmd_ordinal;
+  }
+
+  while (ci < out_base_hdr->cmd_count) {
+    NbCmdWire cmd;
+    memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
+    if (cmd.tag == NB_CMD_PUSH_CLIP) {
+      clip_is_rounded[clip_depth++] = 0U;
+    } else if (cmd.tag == NB_CMD_POP_CLIP) {
+      if (clip_is_rounded[--clip_depth] != 0U) {
+        rounded_depth--;
+      }
+    }
+    ci++;
+  }
+
+  if (seen_caps != sh.required_caps) {
+    return NB_SUBMIT_RETRY;
+  }
+  BOOL uses_icons = (sh.required_caps & NB_CAP_R8_ICON_ATLAS) != 0U;
+  if ((!uses_icons && sh.icon_epoch != 0U) || (uses_icons && sh.icon_epoch == 0U)) {
+    return NB_SUBMIT_RETRY;
+  }
+
+  *out_sc_hdr = sh;
+  *out_has_sidecar = YES;
+  return NB_SUBMIT_ACCEPTED;
+}
+
 int64_t nb_host_offscreen_create(int64_t app_handle, int32_t width_px, int32_t height_px) {
   if (app_handle == 0 || width_px <= 0 || height_px <= 0) {
     return 0;
   }
   @autoreleasepool {
-    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil || domain.app == nil) {
+      return 0;
+    }
+    NbAppContext *app = domain.app;
+    if (app.device == nil || app.commandQueue == nil) {
+      return 0;
+    }
     os_unfair_lock_lock(&app->_lock);
     BOOL ok = [app ensurePipelinesReady];
     os_unfair_lock_unlock(&app->_lock);
@@ -443,20 +717,20 @@ int64_t nb_host_offscreen_create(int64_t app_handle, int32_t width_px, int32_t h
       return 0;
     }
 
-    NSUInteger row_bytes = (NSUInteger)width_px * 4U;
-    id<MTLBuffer> rb = [app.device newBufferWithLength:(row_bytes * (NSUInteger)height_px)
-                                               options:MTLResourceStorageModeShared];
+    NSUInteger rb_len = (NSUInteger)width_px * (NSUInteger)height_px * 4U;
+    id<MTLBuffer> rb = [app.device newBufferWithLength:rb_len options:MTLResourceStorageModeShared];
     if (rb == nil) {
       return 0;
     }
 
-    NbOffscreenTarget *t = [[NbOffscreenTarget alloc] init];
-    t.app = app;
-    t.colorTexture = tex;
-    t.readbackBuffer = rb;
-    t.widthPx = width_px;
-    t.heightPx = height_px;
-    return (int64_t)(uintptr_t)CFBridgingRetain(t);
+    NbOffscreenTarget *target = [[NbOffscreenTarget alloc] init];
+    target.app = app;
+    target.domain = domain;
+    target.colorTexture = tex;
+    target.readbackBuffer = rb;
+    target.widthPx = width_px;
+    target.heightPx = height_px;
+    return (int64_t)(uintptr_t)CFBridgingRetain(target);
   }
 }
 
@@ -471,17 +745,17 @@ void nb_host_offscreen_destroy(int64_t target_handle) {
 }
 
 static id<MTLTexture> nb_resolve_atlas_texture(
-    NbAppContext *app,
+    NbResourceDomain *domain,
     NSArray<NbAtlasPage *> *transientMonoPages,
     NSArray<NbAtlasPage *> *transientColorPages,
     BOOL is_color,
     int32_t page_index) {
+  int32_t max_pages = domain.atlasMaxPages;
   if (page_index < 0) {
     return nil;
   }
-  int32_t max_pages = app.atlasMaxPages;
   if (page_index < max_pages) {
-    NSArray<NbAtlasPage *> *pages = is_color ? app.colorPages : app.monoPages;
+    NSMutableArray<NbAtlasPage *> *pages = is_color ? domain.colorPages : domain.monoPages;
     if (page_index < (int32_t)pages.count) {
       return pages[(NSUInteger)page_index].texture;
     }
@@ -495,15 +769,22 @@ static id<MTLTexture> nb_resolve_atlas_texture(
   return nil;
 }
 
-int32_t nb_metal_precheck_window_packet(
-    const uint8_t *packet_bytes,
-    int32_t packet_len,
+int32_t nb_metal_precheck_window_packet_ext(
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len,
+    uint32_t host_caps,
     int32_t expected_w_px,
     int32_t expected_h_px,
     float expected_scale) {
   NbFrameHeader hdr;
-  if (!nb_validate_packet_v1(packet_bytes, packet_len, &hdr)) {
-    return NB_SUBMIT_RETRY;
+  NbSidecarHeader sc_hdr;
+  BOOL has_sc = NO;
+  int32_t val = nb_validate_ext_packet(
+      base_bytes, base_len, sidecar_bytes, sidecar_len, host_caps, &hdr, &sc_hdr, &has_sc);
+  if (val != NB_SUBMIT_ACCEPTED) {
+    return val;
   }
   if (expected_w_px > 0 && expected_h_px > 0 &&
       (hdr.viewport_w_px != (uint32_t)expected_w_px ||
@@ -513,33 +794,43 @@ int32_t nb_metal_precheck_window_packet(
   if (expected_scale > 0.0f && fabsf(hdr.scale_factor - expected_scale) > 1e-4f) {
     return NB_SUBMIT_NEED_FULL;
   }
-  // Live swapchain drawables rotate across frames without previous-frame retention:
-  // reject non-FULL_CLEAR packets before acquiring a drawable or upload slot.
   if ((hdr.flags & 1U) == 0U) {
     return NB_SUBMIT_NEED_FULL;
   }
   return NB_SUBMIT_ACCEPTED;
 }
 
-int32_t nb_metal_submit_to_texture(
+int32_t nb_metal_submit_ext_to_texture(
     NbAppContext *app,
+    NbResourceDomain *domain,
     id<MTLTexture> colorTexture,
     id<CAMetalDrawable> drawable,
     int32_t width_px,
     int32_t height_px,
     float expected_scale,
     BOOL present_with_transaction,
-    const uint8_t *packet_bytes,
-    int32_t packet_len,
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len,
     NbOffscreenTarget *offscreen_target) {
-  if (app == nil || app.device == nil || app.commandQueue == nil ||
+  if (app == nil || domain == nil || app.device == nil || app.commandQueue == nil ||
       colorTexture == nil || width_px <= 0 || height_px <= 0) {
     return NB_SUBMIT_RETRY;
   }
 
+  os_unfair_lock_lock(&app->_lock);
+  BOOL pipes_ok = [app ensurePipelinesReady];
+  os_unfair_lock_unlock(&app->_lock);
+  uint32_t host_caps = pipes_ok ? NB_CAP_ALL : NB_CAP_NONE;
+
   NbFrameHeader hdr;
-  if (!nb_validate_packet_v1(packet_bytes, packet_len, &hdr)) {
-    return NB_SUBMIT_RETRY;
+  NbSidecarHeader sc_hdr;
+  BOOL has_sidecar = NO;
+  int32_t pre = nb_validate_ext_packet(
+      base_bytes, base_len, sidecar_bytes, sidecar_len, host_caps, &hdr, &sc_hdr, &has_sidecar);
+  if (pre != NB_SUBMIT_ACCEPTED) {
+    return pre;
   }
   if (hdr.viewport_w_px != (uint32_t)width_px ||
       hdr.viewport_h_px != (uint32_t)height_px) {
@@ -548,136 +839,144 @@ int32_t nb_metal_submit_to_texture(
   if (expected_scale > 0.0f && fabsf(hdr.scale_factor - expected_scale) > 1e-4f) {
     return NB_SUBMIT_NEED_FULL;
   }
-  // Swapchain drawables have no previous-frame retention contract: disallow MTLLoadActionLoad.
   if (drawable != nil && (hdr.flags & 1U) == 0U) {
     return NB_SUBMIT_NEED_FULL;
   }
-
-  float scale = hdr.scale_factor;
-
-  // Acquire upload slot & execute transactional Phase A1 + Phase B command recording
-  // under single serial host executor lock so glyphCache entries and GPU blit queue
-  // order stay strictly atomic.
-  os_unfair_lock_lock(&app->_lock);
-  if (![app ensurePipelinesReady]) {
-    os_unfair_lock_unlock(&app->_lock);
+  if (!pipes_ok) {
     return NB_SUBMIT_RETRY;
   }
 
-    NbUploadSlot *slot = nil;
-    for (NbUploadSlot *candidate in app.uploadRing) {
-      if (!candidate.inUse) {
-        slot = candidate;
-        slot.inUse = YES;
-        break;
-      }
+  float scale = hdr.scale_factor;
+  const uint8_t *cmd_base = base_bytes + hdr.cmd_offset;
+  const uint8_t *quad_base = base_bytes + hdr.quad_offset;
+  const uint8_t *entry_base = has_sidecar ? (sidecar_bytes + sizeof(NbSidecarHeader)) : NULL;
+
+  os_unfair_lock_lock(&domain->_lock);
+
+  // Stage P4: Resource preflight BEFORE acquiring upload slot or mutating atlas state.
+  // Rejecting here guarantees zero upload slot contention, zero page pins, zero evictions.
+  for (uint32_t ci = 0; ci < hdr.cmd_count; ci++) {
+    NbCmdWire cmd;
+    memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
+    if (cmd.tag != NB_CMD_DRAW_SHAPE) {
+      continue;
     }
-    if (slot == nil) {
-      os_unfair_lock_unlock(&app->_lock);
+    uint32_t shape_id = cmd.w1;
+    uint32_t line_start = cmd.w2;
+    uint32_t line_count = cmd.w3;
+    NbHostShapedParagraph *para = domain.shapeTable[@(shape_id)];
+    if (para == nil || para.fontEpoch != domain.fontEpoch) {
+      os_unfair_lock_unlock(&domain->_lock);
+      return NB_SUBMIT_NEED_RESHAPE;
+    }
+    if (para.lineCount < 0 ||
+        line_start > (uint32_t)para.lineCount ||
+        line_count > (uint32_t)para.lineCount - line_start) {
+      os_unfair_lock_unlock(&domain->_lock);
       return NB_SUBMIT_RETRY;
     }
-
-    NSMutableSet<NbAtlasPage *> *pinnedPages = [NSMutableSet set];
-    NSMutableArray<NSString *> *stagedKeys = [NSMutableArray array];
-    NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs = [NSMutableDictionary dictionary];
-    NSMutableArray<NbAtlasPage *> *transientMonoPages = [NSMutableArray array];
-    NSMutableArray<NbAtlasPage *> *transientColorPages = [NSMutableArray array];
-    NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache = [NSMutableDictionary dictionary];
-    NSMutableData *stagingData = [NSMutableData data];
-    NbPendingBlit *pendingBlits = NULL;
-    int32_t pendingBlitCount = 0;
-    int32_t pendingBlitCap = 0;
-
-    // Transactional atlas snapshot: if this submission aborts (e.g. in-flight contention Retry,
-    // staging/buffer allocation failure, or cb == nil), persistent atlas cursors, page arrays,
-    // evicted cache entries, and eviction counters roll back to exact pre-submission state.
-    BOOL hasAtlasSnapshot = NO;
-    NSUInteger savedMonoCount = 0;
-    NSUInteger savedColorCount = 0;
-    uint64_t savedUseSeq = 0;
-    uint32_t savedEvictions = 0;
-    NbAtlasPageState *savedMonoStates = NULL;
-    NbAtlasPageState *savedColorStates = NULL;
-
-    NbGlyphInstance *glyphs = NULL;
-    int32_t glyphCount = 0;
-    int32_t glyphCap = 0;
-
-    NbCmdGlyphSpan *cmdSpans = NULL;
-    id<MTLCommandBuffer> submittedCB = nil;
-    int32_t abort_result = NB_SUBMIT_ACCEPTED;
-    BOOL submitted = NO;
-    const uint8_t *cmd_base = packet_bytes + hdr.cmd_offset;
-
-    do {
-      // Phase A0.5: pre-validate every DrawShape shape_id, fontEpoch, and line range BEFORE
-      // rasterizing or mutating atlas cursors/evictions, so a rejected NeedReshape frame
-      // can never waste atlas capacity or evict another window's hot glyphs.
-      for (uint32_t ci = 0; ci < hdr.cmd_count; ci++) {
-        NbCmdWire cmd;
-        memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
-        if (cmd.tag != NB_CMD_DRAW_SHAPE) {
-          continue;
-        }
-        uint32_t shape_id = cmd.w1;
-        uint32_t line_start = cmd.w2;
-        uint32_t line_count = cmd.w3;
-        NbHostShapedParagraph *para = app.shapeTable[@(shape_id)];
-        if (para == nil || para.fontEpoch != app.fontEpoch) {
-          abort_result = NB_SUBMIT_NEED_RESHAPE;
-          break;
-        }
-        if (para.lineCount < 0 ||
-            line_start > (uint32_t)para.lineCount ||
-            line_count > (uint32_t)para.lineCount - line_start) {
-          abort_result = NB_SUBMIT_RETRY;
-          break;
+  }
+  if (has_sidecar && (sc_hdr.required_caps & NB_CAP_R8_ICON_ATLAS) != 0U) {
+    if (sc_hdr.icon_epoch != domain.iconEpoch) {
+      os_unfair_lock_unlock(&domain->_lock);
+      return NB_SUBMIT_NEED_ICON_REFRESH;
+    }
+    for (uint32_t ei = 0; ei < sc_hdr.entry_count; ei++) {
+      NbSidecarEntry ent;
+      memcpy(&ent, entry_base + (size_t)ei * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
+      if (ent.kind == NB_EXT_ICON_QUAD) {
+        NbHostIconEntry *icon = domain.iconTable[@(ent.p[0])];
+        if (icon == nil || icon.iconEpoch != domain.iconEpoch) {
+          os_unfair_lock_unlock(&domain->_lock);
+          return NB_SUBMIT_NEED_ICON_REFRESH;
         }
       }
-      if (abort_result != NB_SUBMIT_ACCEPTED) {
+    }
+  }
+
+  NbUploadSlot *slot = nil;
+  for (NbUploadSlot *candidate in domain.uploadRing) {
+    if (!candidate.inUse) {
+      slot = candidate;
+      slot.inUse = YES;
+      break;
+    }
+  }
+  if (slot == nil) {
+    os_unfair_lock_unlock(&domain->_lock);
+    return NB_SUBMIT_RETRY;
+  }
+
+  NSMutableSet<NbAtlasPage *> *pinnedPages = [NSMutableSet set];
+  NSMutableDictionary<NSString *, NSNumber *> *stagedTokens = [NSMutableDictionary dictionary];
+  NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs = [NSMutableDictionary dictionary];
+  NSMutableArray<NbAtlasPage *> *transientMonoPages = [NSMutableArray array];
+  NSMutableArray<NbAtlasPage *> *transientColorPages = [NSMutableArray array];
+  NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache = [NSMutableDictionary dictionary];
+  NSMutableData *stagingData = [NSMutableData data];
+  NbPendingBlit *pendingBlits = NULL;
+  int32_t pendingBlitCount = 0;
+  int32_t pendingBlitCap = 0;
+
+  BOOL hasAtlasSnapshot = NO;
+  NSUInteger savedMonoCount = 0;
+  NSUInteger savedColorCount = 0;
+  uint64_t savedUseSeq = 0;
+  uint32_t savedEvictions = 0;
+  NbAtlasPageState *savedMonoStates = NULL;
+  NbAtlasPageState *savedColorStates = NULL;
+
+  NbGlyphInstance *glyphs = NULL;
+  int32_t glyphCount = 0;
+  int32_t glyphCap = 0;
+
+  NbCmdSpan *cmdSpans = NULL;
+  id<MTLCommandBuffer> submittedCB = nil;
+  int32_t abort_result = NB_SUBMIT_ACCEPTED;
+  BOOL submitted = NO;
+
+  do {
+    if (hdr.cmd_count > 0) {
+      cmdSpans = (NbCmdSpan *)calloc(hdr.cmd_count, sizeof(NbCmdSpan));
+      if (cmdSpans == NULL) {
+        abort_result = NB_SUBMIT_RETRY;
         break;
       }
+    }
 
-      if (hdr.cmd_count > 0) {
-        cmdSpans = (NbCmdGlyphSpan *)calloc(hdr.cmd_count, sizeof(NbCmdGlyphSpan));
-        if (cmdSpans == NULL) {
-          abort_result = NB_SUBMIT_RETRY;
-          break;
-        }
+    savedMonoCount = domain.monoPages.count;
+    savedColorCount = domain.colorPages.count;
+    savedUseSeq = domain.useSeq;
+    savedEvictions = domain.atlasEvictions;
+    if (savedMonoCount > 0) {
+      savedMonoStates = (NbAtlasPageState *)malloc(savedMonoCount * sizeof(NbAtlasPageState));
+      if (savedMonoStates == NULL) {
+        abort_result = NB_SUBMIT_RETRY;
+        break;
       }
+      for (NSUInteger pi = 0; pi < savedMonoCount; pi++) {
+        NbAtlasPage *p = domain.monoPages[pi];
+        savedMonoStates[pi] = (NbAtlasPageState){
+            p.cursorX, p.cursorY, p.shelfH, p.lastUsedSeq};
+      }
+    }
+    if (savedColorCount > 0) {
+      savedColorStates = (NbAtlasPageState *)malloc(savedColorCount * sizeof(NbAtlasPageState));
+      if (savedColorStates == NULL) {
+        abort_result = NB_SUBMIT_RETRY;
+        break;
+      }
+      for (NSUInteger pi = 0; pi < savedColorCount; pi++) {
+        NbAtlasPage *p = domain.colorPages[pi];
+        savedColorStates[pi] = (NbAtlasPageState){
+            p.cursorX, p.cursorY, p.shelfH, p.lastUsedSeq};
+      }
+    }
+    hasAtlasSnapshot = YES;
 
-      // Capture persistent atlas page cursors & counters before Phase A1 can mutate them.
-      savedMonoCount = app.monoPages.count;
-      savedColorCount = app.colorPages.count;
-      savedUseSeq = app.useSeq;
-      savedEvictions = app.atlasEvictions;
-      if (savedMonoCount > 0) {
-        savedMonoStates = (NbAtlasPageState *)malloc(savedMonoCount * sizeof(NbAtlasPageState));
-        if (savedMonoStates == NULL) {
-          abort_result = NB_SUBMIT_RETRY;
-          break;
-        }
-        for (NSUInteger pi = 0; pi < savedMonoCount; pi++) {
-          NbAtlasPage *p = app.monoPages[pi];
-          savedMonoStates[pi] = (NbAtlasPageState){
-              p.cursorX, p.cursorY, p.shelfH, p.lastUsedSeq};
-        }
-      }
-      if (savedColorCount > 0) {
-        savedColorStates = (NbAtlasPageState *)malloc(savedColorCount * sizeof(NbAtlasPageState));
-        if (savedColorStates == NULL) {
-          abort_result = NB_SUBMIT_RETRY;
-          break;
-        }
-        for (NSUInteger pi = 0; pi < savedColorCount; pi++) {
-          NbAtlasPage *p = app.colorPages[pi];
-          savedColorStates[pi] = (NbAtlasPageState){
-              p.cursorX, p.cursorY, p.shelfH, p.lastUsedSeq};
-        }
-      }
-      hasAtlasSnapshot = YES;
+    float inv = 1.0f / (float)domain.atlasDim;
 
-    // Phase A1: expand DrawShape lines into glyphs, rasterize & pin atlas pages
+    // Phase A1a: expand DrawShape lines into glyphs, rasterize & pin atlas pages
     for (uint32_t ci = 0; ci < hdr.cmd_count; ci++) {
       NbCmdWire cmd;
       memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
@@ -695,15 +994,9 @@ int32_t nb_metal_submit_to_texture(
       uint16_t op_u16 = (uint16_t)(cmd.w7 & 0xFFFFU);
       float node_opacity = (float)op_u16 / 65535.0f;
 
-      NbHostShapedParagraph *para = app.shapeTable[@(shape_id)];
-      if (para == nil || para.fontEpoch != app.fontEpoch) {
+      NbHostShapedParagraph *para = domain.shapeTable[@(shape_id)];
+      if (para == nil || para.fontEpoch != domain.fontEpoch) {
         abort_result = NB_SUBMIT_NEED_RESHAPE;
-        break;
-      }
-      if (para.lineCount < 0 ||
-          line_start > (uint32_t)para.lineCount ||
-          line_count > (uint32_t)para.lineCount - line_start) {
-        abort_result = NB_SUBMIT_RETRY;
         break;
       }
 
@@ -714,7 +1007,6 @@ int32_t nb_metal_submit_to_texture(
         if (ln->ct_line == NULL) {
           continue;
         }
-        // Vertical baseline integer pixel snapping (spec §3.4)
         float baseline_y_px = roundf(origin_y_px + ln->baseline_y_pt * scale);
         CFArrayRef runs = CTLineGetGlyphRuns(ln->ct_line);
         CFIndex run_count = CFArrayGetCount(runs);
@@ -744,7 +1036,7 @@ int32_t nb_metal_submit_to_texture(
           for (CFIndex gi = 0; gi < rc; gi++) {
             NbCachedGlyph cg;
             if (!nb_atlas_lookup_or_rasterize(
-                    app,
+                    domain,
                     run_font,
                     font_prefix,
                     rg[gi],
@@ -754,7 +1046,7 @@ int32_t nb_metal_submit_to_texture(
                     &pendingBlitCount,
                     &pendingBlitCap,
                     pinnedPages,
-                    stagedKeys,
+                    stagedTokens,
                     evictedGlyphs,
                     transientMonoPages,
                     transientColorPages,
@@ -778,10 +1070,7 @@ int32_t nb_metal_submit_to_texture(
               glyphCap = next_cap;
             }
             float gx = roundf(origin_x_px + (float)rp[gi].x * scale) + cg.bearing_x_px;
-            // CoreText rp[gi].y is Y-up relative to baseline; subtract in Y-down screen coords
-            // to preserve diacritics and vertical glyph offsets.
             float gy = roundf(baseline_y_px - (float)rp[gi].y * scale) - cg.bearing_y_px;
-            float inv = 1.0f / (float)app.atlasDim;
             NbGlyphInstance inst;
             inst.x = gx;
             inst.y = gy;
@@ -818,7 +1107,79 @@ int32_t nb_metal_submit_to_texture(
       break;
     }
 
-    // Upload Quads, Glyphs, and Staging pixels into this slot's MTLBuffers
+    // Phase A1b: expand NB_EXT_ICON_QUAD entries into R8 icon instances
+    if (has_sidecar && (sc_hdr.required_caps & NB_CAP_R8_ICON_ATLAS) != 0U) {
+      for (uint32_t ei = 0; ei < sc_hdr.entry_count; ei++) {
+        NbSidecarEntry ent;
+        memcpy(&ent, entry_base + (size_t)ei * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
+        if (ent.kind != NB_EXT_ICON_QUAD) {
+          continue;
+        }
+        NbHostIconEntry *icon = domain.iconTable[@(ent.p[0])];
+        if (icon == nil || icon.iconEpoch != domain.iconEpoch) {
+          abort_result = NB_SUBMIT_NEED_ICON_REFRESH;
+          break;
+        }
+        NbCachedGlyph cg;
+        if (!nb_atlas_lookup_or_rasterize_icon(
+                domain,
+                icon,
+                scale,
+                stagingData,
+                &pendingBlits,
+                &pendingBlitCount,
+                &pendingBlitCap,
+                pinnedPages,
+                stagedTokens,
+                evictedGlyphs,
+                transientMonoPages,
+                transientColorPages,
+                transientGlyphCache,
+                &cg)) {
+          abort_result = NB_SUBMIT_RETRY;
+          break;
+        }
+        if (glyphCount >= glyphCap) {
+          int32_t next_cap = (glyphCap == 0) ? 256 : (glyphCap * 2);
+          NbGlyphInstance *grown = (NbGlyphInstance *)realloc(
+              glyphs, (size_t)next_cap * sizeof(NbGlyphInstance));
+          if (grown == NULL) {
+            abort_result = NB_SUBMIT_RETRY;
+            break;
+          }
+          glyphs = grown;
+          glyphCap = next_cap;
+        }
+        NbCmdWire cmd;
+        memcpy(&cmd, cmd_base + (size_t)ent.cmd_ordinal * sizeof(NbCmdWire), sizeof(NbCmdWire));
+        NbQuad iq;
+        memcpy(&iq, quad_base + (size_t)cmd.w1 * sizeof(NbQuad), sizeof(NbQuad));
+        NbGlyphInstance inst;
+        inst.x = iq.x;
+        inst.y = iq.y;
+        inst.w = iq.w;
+        inst.h = iq.h;
+        inst.u0 = (float)cg.tex_x * inv;
+        inst.v0 = (float)cg.tex_y * inv;
+        inst.u1 = (float)(cg.tex_x + cg.tex_w) * inv;
+        inst.v1 = (float)(cg.tex_y + cg.tex_h) * inv;
+        inst.color_rgba = ent.p[1];
+        inst.opacity = (float)(ent.p[2] & 0xFFFFU) / 65535.0f;
+        inst.is_color = 0U;
+        inst.page_index = (uint32_t)cg.page_index;
+        int32_t idx = glyphCount++;
+        glyphs[idx] = inst;
+        cmdSpans[ent.cmd_ordinal].glyph_start = idx;
+        cmdSpans[ent.cmd_ordinal].glyph_count = 1;
+        cmdSpans[ent.cmd_ordinal].is_icon = 1U;
+      }
+    }
+
+    if (abort_result != NB_SUBMIT_ACCEPTED) {
+      break;
+    }
+
+    // Upload Quads, Glyphs/Icons, and Staging pixels into this slot's MTLBuffers
     if (hdr.quad_count > 0) {
       NSUInteger qbytes = (NSUInteger)hdr.quad_count * sizeof(NbQuad);
       id<MTLBuffer> qb = nb_ensure_shared_buffer(app.device, slot.quadBuffer, qbytes);
@@ -827,7 +1188,7 @@ int32_t nb_metal_submit_to_texture(
         break;
       }
       slot.quadBuffer = qb;
-      memcpy(qb.contents, packet_bytes + hdr.quad_offset, qbytes);
+      memcpy(qb.contents, quad_base, qbytes);
     }
     if (glyphCount > 0) {
       NSUInteger gbytes = (NSUInteger)glyphCount * sizeof(NbGlyphInstance);
@@ -866,7 +1227,7 @@ int32_t nb_metal_submit_to_texture(
       for (int32_t bi = 0; bi < pendingBlitCount; bi++) {
         const NbPendingBlit *b = &pendingBlits[bi];
         id<MTLTexture> dst = nb_resolve_atlas_texture(
-            app, transientMonoPages, transientColorPages, b->is_color, b->page_index);
+            domain, transientMonoPages, transientColorPages, b->is_color, b->page_index);
         if (dst != nil) {
           [blit copyFromBuffer:slot.stagingBuffer
                   sourceOffset:b->staging_offset
@@ -898,11 +1259,18 @@ int32_t nb_metal_submit_to_texture(
       abort_result = NB_SUBMIT_RETRY;
       break;
     }
+
     float viewport[2] = {(float)width_px, (float)height_px};
+    NbClipUniform clipUniform;
+    memset(&clipUniform, 0, sizeof(clipUniform));
+    // Bind zeroed NbClipUniform at [[buffer(2)]] BEFORE ANY draw (even when sidecar_len == 0).
+    [enc setFragmentBytes:&clipUniform length:sizeof(clipUniform) atIndex:2];
 
     NbClipRect clipStack[NB_MAX_CLIP_DEPTH];
+    uint8_t clipIsRounded[NB_MAX_CLIP_DEPTH];
     int32_t clipDepth = 0;
     int32_t emptyClipDepth = 0;
+    uint32_t sidecarIdx = 0U;
     MTLScissorRect fullScissor = {0, 0, (NSUInteger)width_px, (NSUInteger)height_px};
     [enc setScissorRect:fullScissor];
 
@@ -938,7 +1306,27 @@ int32_t nb_metal_submit_to_texture(
         next.y = (int32_t)y0;
         next.w = (x1 > x0) ? (int32_t)(x1 - x0) : 0;
         next.h = (y1 > y0) ? (int32_t)(y1 - y0) : 0;
-        clipStack[clipDepth++] = next;
+        clipStack[clipDepth] = next;
+        clipIsRounded[clipDepth] = 0U;
+
+        // Always advance sidecar cursor even when emptyClipDepth > 0 so Push/Pop stay paired!
+        if (has_sidecar && sidecarIdx < sc_hdr.entry_count) {
+          NbSidecarEntry ent;
+          memcpy(&ent, entry_base + (size_t)sidecarIdx * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
+          if (ent.cmd_ordinal == ci && ent.kind == NB_EXT_ROUNDED_CLIP) {
+            sidecarIdx++;
+            if (clipUniform.count < NB_MAX_ROUNDED_CLIP_DEPTH) {
+              uint32_t slot_i = clipUniform.count++;
+              for (int k = 0; k < 4; k++) {
+                memcpy(&clipUniform.rects[slot_i][k], &ent.p[k], sizeof(float));
+                memcpy(&clipUniform.radii[slot_i][k], &ent.p[4 + k], sizeof(float));
+              }
+              clipIsRounded[clipDepth] = 1U;
+              [enc setFragmentBytes:&clipUniform length:sizeof(clipUniform) atIndex:2];
+            }
+          }
+        }
+        clipDepth++;
         if (next.w <= 0 || next.h <= 0) {
           emptyClipDepth++;
         } else if (emptyClipDepth == 0) {
@@ -947,7 +1335,12 @@ int32_t nb_metal_submit_to_texture(
           [enc setScissorRect:sc];
         }
       } else if (cmd.tag == NB_CMD_POP_CLIP) {
-        NbClipRect popped = clipStack[--clipDepth];
+        clipDepth--;
+        NbClipRect popped = clipStack[clipDepth];
+        if (clipIsRounded[clipDepth] != 0U && clipUniform.count > 0U) {
+          clipUniform.count--;
+          [enc setFragmentBytes:&clipUniform length:sizeof(clipUniform) atIndex:2];
+        }
         if (popped.w <= 0 || popped.h <= 0) {
           emptyClipDepth--;
         }
@@ -962,19 +1355,52 @@ int32_t nb_metal_submit_to_texture(
           }
         }
       } else if (cmd.tag == NB_CMD_DRAW_QUAD_RANGE) {
+        BOOL matched_icon = NO;
+        if (has_sidecar && sidecarIdx < sc_hdr.entry_count) {
+          NbSidecarEntry ent;
+          memcpy(&ent, entry_base + (size_t)sidecarIdx * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
+          if (ent.cmd_ordinal == ci && ent.kind == NB_EXT_ICON_QUAD) {
+            sidecarIdx++;
+            matched_icon = YES;
+          }
+        }
         if (emptyClipDepth == 0 && cmd.w2 > 0) {
-          [enc setRenderPipelineState:app.quadPSO];
-          [enc setVertexBuffer:slot.quadBuffer
-                        offset:((NSUInteger)cmd.w1 * sizeof(NbQuad))
-                       atIndex:0];
-          [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
-          [enc setFragmentBuffer:slot.quadBuffer
+          if (matched_icon && cmdSpans != NULL && cmdSpans[ci].is_icon != 0U &&
+              cmdSpans[ci].glyph_count == 1) {
+            int32_t g_idx = cmdSpans[ci].glyph_start;
+            id<MTLTexture> atlasTex = nb_resolve_atlas_texture(
+                domain,
+                transientMonoPages,
+                transientColorPages,
+                NO,
+                (int32_t)glyphs[g_idx].page_index);
+            if (atlasTex != nil) {
+              [enc setRenderPipelineState:app.iconPSO];
+              [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
+              [enc setVertexBuffer:slot.glyphBuffer
+                            offset:((NSUInteger)g_idx * sizeof(NbGlyphInstance))
+                           atIndex:0];
+              [enc setFragmentTexture:atlasTex atIndex:0];
+              [enc setFragmentSamplerState:app.iconSampler atIndex:0];
+              [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                      vertexStart:0
+                      vertexCount:4
+                    instanceCount:1];
+            }
+          } else {
+            [enc setRenderPipelineState:app.quadPSO];
+            [enc setVertexBuffer:slot.quadBuffer
                           offset:((NSUInteger)cmd.w1 * sizeof(NbQuad))
                          atIndex:0];
-          [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip
-                  vertexStart:0
-                  vertexCount:4
-                instanceCount:cmd.w2];
+            [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
+            [enc setFragmentBuffer:slot.quadBuffer
+                            offset:((NSUInteger)cmd.w1 * sizeof(NbQuad))
+                           atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                    vertexStart:0
+                    vertexCount:4
+                  instanceCount:cmd.w2];
+          }
         }
       } else if (cmd.tag == NB_CMD_DRAW_SHAPE) {
         if (emptyClipDepth == 0 && cmdSpans != NULL && cmdSpans[ci].glyph_count > 0) {
@@ -993,7 +1419,7 @@ int32_t nb_metal_submit_to_texture(
               run_end++;
             }
             id<MTLTexture> atlasTex = nb_resolve_atlas_texture(
-                app,
+                domain,
                 transientMonoPages,
                 transientColorPages,
                 cur_color != 0U,
@@ -1017,24 +1443,27 @@ int32_t nb_metal_submit_to_texture(
     [enc endEncoding];
 
     NSArray<NbAtlasPage *> *pinnedArray = [pinnedPages allObjects];
-    NSArray<NSString *> *stagedKeysCopy = [stagedKeys copy];
-    uint32_t submitEpoch = app.fontEpoch;
+    NSDictionary<NSString *, NSNumber *> *stagedTokensCopy = [stagedTokens copy];
     [cb addCompletedHandler:^(id<MTLCommandBuffer> completedCB) {
-      os_unfair_lock_lock(&app->_lock);
+      os_unfair_lock_lock(&domain->_lock);
       if (completedCB.status != MTLCommandBufferStatusCompleted &&
-          stagedKeysCopy.count > 0 &&
-          app.fontEpoch == submitEpoch) {
-        [app.glyphCache removeObjectsForKeys:stagedKeysCopy];
+          stagedTokensCopy.count > 0) {
+        for (NSString *key in stagedTokensCopy) {
+          NSValue *curVal = domain.glyphCache[key];
+          if (curVal != nil) {
+            NbCachedGlyph cg;
+            [curVal getValue:&cg];
+            if (cg.alloc_token == stagedTokensCopy[key].unsignedLongLongValue) {
+              [domain.glyphCache removeObjectForKey:key];
+            }
+          }
+        }
       }
-      nb_atlas_unpin_pages_locked(app, pinnedArray);
+      nb_atlas_unpin_pages_locked(domain, pinnedArray);
       slot.inUse = NO;
-      os_unfair_lock_unlock(&app->_lock);
+      os_unfair_lock_unlock(&domain->_lock);
     }];
 
-    // Enqueue and commit while holding app->_lock so staged atlas blits execute in the
-    // exact queue order that glyphCache entries became visible.
-    // Normal path uses zero-wait presentDrawable; live-resize uses CoreAnimation
-    // presentsWithTransaction (waitUntilScheduled + drawable present after unlock).
     if (drawable != nil && !present_with_transaction) {
       [cb presentDrawable:drawable];
     }
@@ -1046,104 +1475,126 @@ int32_t nb_metal_submit_to_texture(
     [cb commit];
     submittedCB = cb;
     submitted = YES;
-    } while (0);
+  } while (0);
 
-    if (!submitted) {
-      if (stagedKeys.count > 0) {
-        [app.glyphCache removeObjectsForKeys:stagedKeys];
+  if (!submitted) {
+    if (stagedTokens.count > 0) {
+      for (NSString *key in stagedTokens) {
+        NSValue *curVal = domain.glyphCache[key];
+        if (curVal != nil) {
+          NbCachedGlyph cg;
+          [curVal getValue:&cg];
+          if (cg.alloc_token == stagedTokens[key].unsignedLongLongValue) {
+            [domain.glyphCache removeObjectForKey:key];
+          }
+        }
       }
-      if (evictedGlyphs.count > 0) {
-        [app.glyphCache addEntriesFromDictionary:evictedGlyphs];
-      }
-      nb_atlas_unpin_pages_locked(app, [pinnedPages allObjects]);
-      if (hasAtlasSnapshot) {
-        while (app.monoPages.count > savedMonoCount) {
-          [app.monoPages removeLastObject];
-        }
-        while (app.colorPages.count > savedColorCount) {
-          [app.colorPages removeLastObject];
-        }
-        for (NSUInteger pi = 0; pi < savedMonoCount; pi++) {
-          NbAtlasPage *p = app.monoPages[pi];
-          p.cursorX = savedMonoStates[pi].cursorX;
-          p.cursorY = savedMonoStates[pi].cursorY;
-          p.shelfH = savedMonoStates[pi].shelfH;
-          p.lastUsedSeq = savedMonoStates[pi].lastUsedSeq;
-        }
-        for (NSUInteger pi = 0; pi < savedColorCount; pi++) {
-          NbAtlasPage *p = app.colorPages[pi];
-          p.cursorX = savedColorStates[pi].cursorX;
-          p.cursorY = savedColorStates[pi].cursorY;
-          p.shelfH = savedColorStates[pi].shelfH;
-          p.lastUsedSeq = savedColorStates[pi].lastUsedSeq;
-        }
-        app.useSeq = savedUseSeq;
-        app.atlasEvictions = savedEvictions;
-      }
-      slot.inUse = NO;
     }
-    os_unfair_lock_unlock(&app->_lock);
-
-    if (submitted && drawable != nil && present_with_transaction && submittedCB != nil) {
-      [submittedCB waitUntilScheduled];
-      [drawable present];
+    if (evictedGlyphs.count > 0) {
+      [domain.glyphCache addEntriesFromDictionary:evictedGlyphs];
     }
+    nb_atlas_unpin_pages_locked(domain, [pinnedPages allObjects]);
+    if (hasAtlasSnapshot) {
+      while (domain.monoPages.count > savedMonoCount) {
+        [domain.monoPages removeLastObject];
+      }
+      while (domain.colorPages.count > savedColorCount) {
+        [domain.colorPages removeLastObject];
+      }
+      for (NSUInteger pi = 0; pi < savedMonoCount; pi++) {
+        NbAtlasPage *p = domain.monoPages[pi];
+        p.cursorX = savedMonoStates[pi].cursorX;
+        p.cursorY = savedMonoStates[pi].cursorY;
+        p.shelfH = savedMonoStates[pi].shelfH;
+        p.lastUsedSeq = savedMonoStates[pi].lastUsedSeq;
+      }
+      for (NSUInteger pi = 0; pi < savedColorCount; pi++) {
+        NbAtlasPage *p = domain.colorPages[pi];
+        p.cursorX = savedColorStates[pi].cursorX;
+        p.cursorY = savedColorStates[pi].cursorY;
+        p.shelfH = savedColorStates[pi].shelfH;
+        p.lastUsedSeq = savedColorStates[pi].lastUsedSeq;
+      }
+      domain.useSeq = savedUseSeq;
+      domain.atlasEvictions = savedEvictions;
+    }
+    slot.inUse = NO;
+  }
+  os_unfair_lock_unlock(&domain->_lock);
 
-    free(savedMonoStates);
-    free(savedColorStates);
-    free(pendingBlits);
-    free(glyphs);
-    free(cmdSpans);
-    return submitted ? NB_SUBMIT_ACCEPTED : abort_result;
+  if (submitted && drawable != nil && present_with_transaction && submittedCB != nil) {
+    [submittedCB waitUntilScheduled];
+    [drawable present];
+  }
+
+  free(savedMonoStates);
+  free(savedColorStates);
+  free(pendingBlits);
+  free(glyphs);
+  free(cmdSpans);
+  return submitted ? NB_SUBMIT_ACCEPTED : abort_result;
 }
 
-int32_t nb_host_offscreen_submit(
-    int64_t target_handle, const uint8_t *packet_bytes, int32_t packet_len) {
+int32_t nb_host_offscreen_submit_ext(
+    int64_t target_handle,
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len) {
   if (target_handle == 0) {
     return NB_SUBMIT_RETRY;
   }
   @autoreleasepool {
     NbOffscreenTarget *target =
         (__bridge NbOffscreenTarget *)(void *)(uintptr_t)target_handle;
-    return nb_metal_submit_to_texture(
+    return nb_metal_submit_ext_to_texture(
         target.app,
+        target.domain,
         target.colorTexture,
         nil,
         target.widthPx,
         target.heightPx,
         0.0f,
         NO,
-        packet_bytes,
-        packet_len,
+        base_bytes,
+        base_len,
+        sidecar_bytes,
+        sidecar_len,
         target);
   }
 }
 
+int32_t nb_host_offscreen_submit(
+    int64_t target_handle, const uint8_t *packet_bytes, int32_t packet_len) {
+  return nb_host_offscreen_submit_ext(target_handle, packet_bytes, packet_len, NULL, 0);
+}
+
 static BOOL nb_sync_offscreen_readback(NbOffscreenTarget *target) {
-  if (target == nil || target.app == nil || target.colorTexture == nil ||
-      target.readbackBuffer == nil) {
+  if (target == nil || target.app == nil || target.domain == nil ||
+      target.colorTexture == nil || target.readbackBuffer == nil) {
     return NO;
   }
   NbAppContext *app = target.app;
-  os_unfair_lock_lock(&app->_lock);
+  NbResourceDomain *domain = target.domain;
+  os_unfair_lock_lock(&domain->_lock);
   if (target.lastRenderFailed) {
-    os_unfair_lock_unlock(&app->_lock);
+    os_unfair_lock_unlock(&domain->_lock);
     return NO;
   }
   id<MTLCommandBuffer> prev_cb = target.lastCB;
-  os_unfair_lock_unlock(&app->_lock);
+  os_unfair_lock_unlock(&domain->_lock);
 
   if (prev_cb != nil) {
     [prev_cb waitUntilCompleted];
     BOOL render_ok = (prev_cb.status == MTLCommandBufferStatusCompleted);
-    os_unfair_lock_lock(&app->_lock);
+    os_unfair_lock_lock(&domain->_lock);
     if (target.lastCB == prev_cb) {
       target.lastCB = nil;
       if (!render_ok) {
         target.lastRenderFailed = YES;
       }
     }
-    os_unfair_lock_unlock(&app->_lock);
+    os_unfair_lock_unlock(&domain->_lock);
     if (!render_ok) {
       return NO;
     }
@@ -1187,7 +1638,6 @@ uint32_t nb_host_offscreen_read_pixel(int64_t target_handle, int32_t x_px, int32
     }
     const uint8_t *px = (const uint8_t *)target.readbackBuffer.contents;
     size_t off = ((size_t)y_px * (size_t)target.widthPx + (size_t)x_px) * 4U;
-    // Metal BGRA8Unorm_sRGB memory layout is B, G, R, A -> return RGBA8 packed
     uint32_t b = px[off + 0];
     uint32_t g = px[off + 1];
     uint32_t r = px[off + 2];
@@ -1221,10 +1671,10 @@ int32_t nb_host_offscreen_read_rgba(
     size_t count = (size_t)target.widthPx * (size_t)target.heightPx;
     for (size_t i = 0; i < count; i++) {
       size_t off = i * 4U;
-      out_rgba[off + 0] = src[off + 2]; // R
-      out_rgba[off + 1] = src[off + 1]; // G
-      out_rgba[off + 2] = src[off + 0]; // B
-      out_rgba[off + 3] = src[off + 3]; // A
+      out_rgba[off + 0] = src[off + 2];
+      out_rgba[off + 1] = src[off + 1];
+      out_rgba[off + 2] = src[off + 0];
+      out_rgba[off + 3] = src[off + 3];
     }
     return (int32_t)total;
   }
@@ -1268,8 +1718,6 @@ int32_t nb_host_offscreen_save_png(
     uint8_t *dst = rep.bitmapData;
     size_t total = (size_t)w * (size_t)h;
     for (size_t i = 0; i < total; i++) {
-      // BGRA8Unorm_sRGB stores sRGB-encoded linear-premultiplied RGB.
-      // Convert to straight sRGB RGBA8 for PNG: sRGB decode -> linear unpremul -> sRGB encode.
       uint8_t b = src[i * 4 + 0];
       uint8_t g = src[i * 4 + 1];
       uint8_t r = src[i * 4 + 2];

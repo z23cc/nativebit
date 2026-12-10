@@ -332,9 +332,33 @@ jobs:
           wasm_path = "_build/wasm-gc/release/build/examples/web_preview/web_preview.wasm"
           size = os.path.getsize(wasm_path)
           limit = 102400
-          print(f"web_preview.wasm uncompressed size = {size} bytes (limit < {limit} bytes, headroom = {limit - size} bytes)")
+          data = open(wasm_path, "rb").read()
+          i = 8
+          defined_funcs = None
+          while i < len(data):
+              sec_id = data[i]; i += 1
+              shift = 0; sec_len = 0
+              while True:
+                  b = data[i]; i += 1
+                  sec_len |= (b & 0x7f) << shift
+                  if not (b & 0x80): break
+                  shift += 7
+              if sec_id == 3:
+                  j = i; shift = 0; cnt = 0
+                  while True:
+                      b = data[j]; j += 1
+                      cnt |= (b & 0x7f) << shift
+                      if not (b & 0x80): break
+                      shift += 7
+                  defined_funcs = cnt
+                  break
+              i += sec_len
+          max_funcs = 484
+          print(f"web_preview.wasm uncompressed size = {size} bytes (limit < {limit} bytes, headroom = {limit - size} bytes), defined_funcs = {defined_funcs} (limit <= {max_funcs})")
           if size >= limit:
               sys.exit(f"SIZE GATE FAILED: {size} >= {limit}")
+          if defined_funcs is None or defined_funcs > max_funcs:
+              sys.exit(f"DCE FUNC COUNT GATE FAILED: {defined_funcs} > {max_funcs}")
           PY
           node - <<'JS'
           const fs = require("fs");
@@ -429,8 +453,8 @@ jobs:
       - name: moon build --release (macOS Phase 2 workbench)
         run: moon build --target native --release --strip examples/workbench
 
-      - name: Run workbench --script headless deterministic replay suites (P2.4 + P2.9b + P2.10)
+      - name: Run workbench --script headless deterministic replay suites (P2.4 + P2.9b + P2.10 + P2.11)
         run: |
-          for s in builtin vl-100k stream-flood focus-keymap nested-menu cmd-palette-ime theme-hotswap spring-motion; do
+          for s in builtin vl-100k stream-flood focus-keymap nested-menu cmd-palette-ime theme-hotswap spring-motion inspector-ext; do
             _build/native/release/build/examples/workbench/workbench.exe --script "$s"
           done

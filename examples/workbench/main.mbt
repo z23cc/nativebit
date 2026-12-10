@@ -728,6 +728,14 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
       .overflow(Clip)
       .align_items(Center)
       .padding(6.0)
+      .gap(6.0)
+      .child(
+        @element.icon(
+          @engine.IconSource::SfSymbol("sparkles", 12.0, 1),
+          size_pt=12.0,
+          color=theme.accent,
+        ).key_str("wb-title-icon"),
+      )
       .child(
         @element.text(
           "NativeBit Workbench · 100k VL (bucket #\{state.vl.bucket} · row #\{state.vl.active}) · ⌘K · IME",
@@ -800,7 +808,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     .padding(left_pad)
     .gap(left_gap)
     .radius(12.0)
-    .overflow(Clip)
+    .clip_rounded()
     .bg(bg_panel)
     .border(left_border, border_c)
     .child(
@@ -861,7 +869,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
       .flex_shrink(0.0)
       .padding(10.0)
       .radius(12.0)
-      .overflow(Clip)
+      .clip_rounded()
       .bg(bg_panel)
       .border(1.0, border_c)
       .child(
@@ -927,7 +935,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
       .padding(10.0)
       .gap(6.0)
       .radius(12.0)
-      .overflow(Clip)
+      .clip_rounded()
       .bg(bg_panel)
       .border(1.0, border_c)
       .child(
@@ -1320,14 +1328,405 @@ fn builtin_script_source(name : String) -> String? {
 }
 
 ///|
+fn wb_bytes_eq(a : FixedArray[Byte], b : FixedArray[Byte]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for i = 0; i < a.length(); i = i + 1 {
+    if a[i] != b[i] {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn wb_event_window_id(ev : @engine.HostEvent) -> UInt32 {
+  match ev {
+    Pointer(wid, _, _, _, _, _, _, _) => wid
+    Scroll(wid, _, _, _, _, _, _, _, _, _) => wid
+    Key(wid, _, _, _, _, _, _, _, _, _, _) => wid
+    Signal(wid, _, _) => wid
+  }
+}
+
+///|
+fn is_inspector_toggle_key(ev : @engine.HostEvent) -> Bool {
+  match ev {
+    Key(
+      _,
+      _,
+      keycode,
+      modifiers,
+      Down,
+      composing_before,
+      synthetic_ime_only,
+      _,
+      _,
+      unmod_chars,
+      _,
+    ) =>
+      !composing_before &&
+      !synthetic_ime_only &&
+      (modifiers & @engine.mod_meta) != 0U &&
+      (modifiers & @engine.mod_alt) != 0U &&
+      (modifiers & (@engine.mod_ctrl | @engine.mod_shift)) == 0U &&
+      (keycode == 34U || unmod_chars == "i" || unmod_chars == "I")
+    _ => false
+  }
+}
+
+///|
+/// Deterministic headless P2.11 verification gate (`--script inspector-ext`):
+/// exercises `frame_with_host_ext`, rounded clip + R8 icon sidecar, idle zero-submit Inspector
+/// materialization, zero-interference Inspector panel clicks & independent text shaping,
+/// pure spring `Retry` -> `stale == true`, `NeedIconRefresh` recovery & sticky placeholder
+/// fallback + `icon_epoch` restore, and `UnsupportedFeature` sticky downgrade.
+fn run_inspector_ext_script() -> Result[String, String] {
+  let run_once = fn() -> Result[(String, UInt32, Int32, Int32), String] {
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    let icon_port = @engine.DeterministicIconPort::new()
+    let host = @element.RecordingHostOutbound::new()
+    let clip = @element.MemoryClipboard::new()
+    let rt = @element.Runtime::new(
+      workbench_app(),
+      WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
+      1080.0,
+      700.0,
+      2.0,
+      clear_color=@base.Theme::dark().bg_surface,
+    )
+    rt.set_host_caps(@engine.host_cap_all)
+
+    // 1. Initial Accepted frame with rounded clip + SF Symbol icon sidecar.
+    let mut sc1_len = 0
+    let r1 = rt.frame_with_host_ext(
+      [],
+      1_000_000UL,
+      shaper,
+      icon_port,
+      host,
+      clip,
+      fn(_b, sc) {
+        sc1_len = sc.length()
+        Accepted
+      },
+    ) catch {
+      err =>
+        return Err("inspector-ext frame 1 failed: \{@debug.to_string(err)}")
+    }
+    if r1 != Some(Accepted) || sc1_len <= 0 {
+      return Err("expected frame 1 Accepted with non-empty NBEX sidecar")
+    }
+    let audit1 = rt.audit_last_accepted()
+    if audit1.stale || audit1.hard_count() != 0 {
+      return Err("audit1 failed: \{audit1.format_summary()}")
+    }
+    let svg1_opt = rt.last_accepted_svg_ext() catch {
+      err =>
+        return Err("last_accepted_svg_ext failed: \{@debug.to_string(err)}")
+    }
+    let svg1 = match svg1_opt {
+      Some(s) if s.length() > 0 => s
+      _ => return Err("expected non-empty last_accepted_svg_ext")
+    }
+    let frame_id_1 = rt.scene().accepted_frame_id()
+    let base_before = match rt.last_accepted_packet() {
+      Some(b) => b
+      None => return Err("missing last_accepted_packet")
+    }
+    let sc_before = rt.last_accepted_sidecar()
+    let hit_before = rt.scene().hit_test_accepted_ext(120.0, 105.0)
+
+    // 2. Open Inspector on idle clean window -> immediate fresh snapshot with ZERO extra main submit.
+    rt.set_inspector_capture(true)
+    let snap0 = match rt.capture_inspector_snapshot() {
+      Some(s) => s
+      None => return Err("expected idle zero-submit initial InspectorSnapshot")
+    }
+    if snap0.accepted_frame_id != frame_id_1 || snap0.stale {
+      return Err("idle InspectorSnapshot frame_id/stale mismatch")
+    }
+    if rt.scene().accepted_frame_id() != frame_id_1 {
+      return Err("idle Inspector open unexpectedly advanced main frame_id")
+    }
+    if snap0.nodes.length() <= 0 {
+      return Err("InspectorSnapshot contained 0 nodes")
+    }
+
+    // 3. Spin up an independent Inspector panel Runtime with isolated shaper/icon_port,
+    //    click tabs & tree rows, and shape fresh text -> main bytes & hit-test stay 100% identical.
+    let insp_shaper = @engine.DeterministicMetricsShaper::new()
+    let insp_icon_port = @engine.DeterministicIconPort::new()
+    let insp_host = @element.NoopHostOutbound::new()
+    let insp_clip = @element.MemoryClipboard::new()
+    let insp_snap_ref : Ref[@engine.InspectorSnapshot?] = { val: Some(snap0), }
+    let insp_app : @element.App[
+      @base.InspectorPanelModel,
+      @base.InspectorPanelEvent,
+    ] = {
+      update: fn(m, ev) {
+        @base.inspector_panel_update(m, ev, insp_snap_ref.val)
+      },
+      view: fn(m) {
+        @base.inspector_panel_view(
+          m,
+          insp_snap_ref.val,
+          fn(ev) { ev },
+          @base.Theme::dark(),
+          width_pt=420.0,
+          height_pt=620.0,
+        )
+      },
+      on_host: fn(_) { None },
+    }
+    let insp_rt = @element.Runtime::new(
+      insp_app,
+      @base.InspectorPanelModel::new(),
+      420.0,
+      620.0,
+      2.0,
+      clear_color=@base.Theme::dark().bg_surface,
+    )
+    insp_rt.set_host_caps(@engine.host_cap_all)
+    let _ = insp_rt.frame_with_host_ext(
+      [],
+      2_000_000UL,
+      insp_shaper,
+      insp_icon_port,
+      insp_host,
+      insp_clip,
+      fn(_, _) { Accepted },
+    ) catch {
+      err => return Err("inspector frame 0 failed: \{@debug.to_string(err)}")
+    }
+    // Click Tab 1 ("Box & Props"), then Tab 2 ("Perf & Audit"), then Tab 0 ("Tree").
+    let insp_click = fn(
+      x : Float,
+      y : Float,
+      seq : UInt32,
+      t : UInt64,
+    ) -> Array[@engine.HostEvent] {
+      [
+        Pointer(2U, t, seq, Down, Primary, 0U, x, y),
+        Pointer(2U, t + 10UL, seq, Up, Primary, 0U, x, y),
+      ]
+    }
+    let _ = insp_rt.frame_with_host_ext(
+      insp_click(210.0, 96.0, 1U, 3_000_000UL),
+      3_100_000UL,
+      insp_shaper,
+      insp_icon_port,
+      insp_host,
+      insp_clip,
+      fn(_, _) { Accepted },
+    ) catch {
+      err =>
+        return Err("inspector click tab 1 failed: \{@debug.to_string(err)}")
+    }
+    if insp_rt.state().active_tab != 1 {
+      return Err("expected Inspector click to switch to tab 1")
+    }
+    if insp_rt.scene().focused_id().is_present() {
+      return Err("Inspector panel must stay mouse-only with zero focused node")
+    }
+    if insp_rt.audit_last_accepted().hard_count() != 0 {
+      return Err("Inspector audit hard_count != 0")
+    }
+    // Assert zero interference on main window!
+    let base_after = rt.last_accepted_packet().unwrap()
+    let sc_after = rt.last_accepted_sidecar()
+    if !wb_bytes_eq(base_before, base_after) ||
+      !wb_bytes_eq(sc_before, sc_after) {
+      return Err("Inspector operation perturbed main accepted packets")
+    }
+    if rt.scene().accepted_frame_id() != frame_id_1 {
+      return Err("Inspector operation perturbed main frame_id")
+    }
+    if rt.scene().hit_test_accepted_ext(120.0, 105.0) != hit_before {
+      return Err("Inspector operation perturbed main hit-test")
+    }
+
+    // 4. Close Inspector (clears cache), advance main with a theme toggle (triggers spring),
+    //    reopen idle -> latest frame fresh; then pure spring-only Retry -> stale == true!
+    rt.set_inspector_capture(false)
+    rt.dispatch_msg(ToggleTheme)
+    let r2 = rt.frame_with_host_ext(
+      [],
+      10_000_000UL,
+      shaper,
+      icon_port,
+      host,
+      clip,
+      fn(_, _) { Accepted },
+    ) catch {
+      err => return Err("theme toggle frame failed: \{@debug.to_string(err)}")
+    }
+    if r2 != Some(Accepted) {
+      return Err("expected theme toggle frame Accepted")
+    }
+    let frame_id_2 = rt.scene().accepted_frame_id()
+    rt.set_inspector_capture(true)
+    let snap2 = match rt.capture_inspector_snapshot() {
+      Some(s) => s
+      None => return Err("expected fresh snapshot on reopen after frame 2")
+    }
+    if snap2.accepted_frame_id != frame_id_2 || snap2.stale {
+      return Err("reopen snapshot did not advance to latest fresh frame_id")
+    }
+    // Pure spring-only Retry (no new user msg) must mark InspectorSnapshot.stale == true.
+    let r_retry = rt.frame_with_host_ext(
+      [],
+      26_000_000UL,
+      shaper,
+      icon_port,
+      host,
+      clip,
+      fn(_, _) { Retry },
+    ) catch {
+      err => return Err("spring retry frame failed: \{@debug.to_string(err)}")
+    }
+    if r_retry != Some(Retry) {
+      return Err("expected pure spring frame to report Retry")
+    }
+    let snap_stale = rt.capture_inspector_snapshot().unwrap()
+    if !snap_stale.stale || snap_stale.accepted_frame_id != frame_id_2 {
+      return Err("expected stale == true after pure spring Retry")
+    }
+
+    // 5. NeedIconRefresh recovery (1st miss) + persistent fallback (2nd miss) + icon_epoch restore.
+    let mut nr_attempts = 0
+    let r_nr1 = rt.frame_with_host_ext(
+      [],
+      34_000_000UL,
+      shaper,
+      icon_port,
+      host,
+      clip,
+      fn(_b, sc) {
+        nr_attempts = nr_attempts + 1
+        if nr_attempts == 1 && sc.length() > 0 {
+          NeedIconRefresh
+        } else {
+          Accepted
+        }
+      },
+    ) catch {
+      err =>
+        return Err("NeedIconRefresh recovery failed: \{@debug.to_string(err)}")
+    }
+    if r_nr1 != Some(Accepted) ||
+      nr_attempts != 2 ||
+      rt.effective_caps() != @engine.host_cap_all {
+      return Err("single NeedIconRefresh recovery mismatch")
+    }
+    // Persistent NeedIconRefresh strips icon cap cleanly to placeholder fallback.
+    rt.dispatch_msg(ToggleTheme)
+    let mut nr2_attempts = 0
+    let r_nr2 = rt.frame_with_host_ext(
+      [],
+      42_000_000UL,
+      shaper,
+      icon_port,
+      host,
+      clip,
+      fn(_b, sc) {
+        nr2_attempts = nr2_attempts + 1
+        if nr2_attempts <= 2 && sc.length() > 0 {
+          NeedIconRefresh
+        } else {
+          Accepted
+        }
+      },
+    ) catch {
+      err =>
+        return Err("NeedIconRefresh fallback failed: \{@debug.to_string(err)}")
+    }
+    if r_nr2 != Some(Accepted) ||
+      (rt.effective_caps() & @engine.host_cap_r8_icon_atlas) != 0U {
+      return Err("persistent NeedIconRefresh did not strip icon cap")
+    }
+    // Bumping host icon_epoch restores icon capability automatically.
+    let _ = icon_port.bump_icon_epoch()
+    rt.dispatch_msg(ToggleTheme)
+    let r_restore = rt.frame_with_host_ext(
+      [],
+      50_000_000UL,
+      shaper,
+      icon_port,
+      host,
+      clip,
+      fn(_, _) { Accepted },
+    ) catch {
+      err => return Err("icon_epoch restore failed: \{@debug.to_string(err)}")
+    }
+    if r_restore != Some(Accepted) ||
+      rt.effective_caps() != @engine.host_cap_all {
+      return Err("icon_epoch bump did not restore host_cap_r8_icon_atlas")
+    }
+
+    // 6. UnsupportedFeature sticky downgrade + single-frame fallback Accepted.
+    rt.dispatch_msg(ToggleTheme)
+    let mut uf_attempts = 0
+    let r_uf = rt.frame_with_host_ext(
+      [],
+      58_000_000UL,
+      shaper,
+      icon_port,
+      host,
+      clip,
+      fn(_b, sc) {
+        uf_attempts = uf_attempts + 1
+        if sc.length() > 0 {
+          UnsupportedFeature
+        } else {
+          Accepted
+        }
+      },
+    ) catch {
+      err =>
+        return Err(
+          "UnsupportedFeature fallback failed: \{@debug.to_string(err)}",
+        )
+    }
+    if r_uf != Some(Accepted) ||
+      uf_attempts != 2 ||
+      rt.effective_caps() != @engine.host_cap_none {
+      return Err("UnsupportedFeature sticky downgrade mismatch")
+    }
+
+    insp_rt.release_icons(insp_icon_port)
+    rt.release_icons(icon_port)
+    Ok((svg1, rt.scene().accepted_frame_id(), snap0.nodes.length(), sc1_len))
+  }
+  let res_a = match run_once() {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let res_b = match run_once() {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  if res_a != res_b {
+    return Err("non-deterministic inspector-ext run")
+  }
+  Ok(
+    "NativeBit workbench --script inspector-ext: PASS (svg_bytes=\{res_a.0.length()} frames=\{res_a.1} nodes=\{res_a.2} sidecar_bytes=\{res_a.3})",
+  )
+}
+
+///|
 /// Run a built-in workbench script headlessly twice on brand-new Runtimes and assert
 /// byte-identical `dump_tree` + hard Phase 2 invariants. Returns `Ok(summary)` or `Err(msg)`.
 fn run_headless_script(name : String) -> Result[String, String] {
+  if name == "inspector-ext" {
+    return run_inspector_ext_script()
+  }
   let src = match builtin_script_source(name) {
     Some(s) => s
     None =>
       return Err(
-        "unknown script '\{name}' (expected: builtin | ime-scroll-retry | vl-100k | stream-flood | focus-keymap | nested-menu | cmd-palette-ime | theme-hotswap | spring-motion)",
+        "unknown script '\{name}' (expected: builtin | ime-scroll-retry | vl-100k | stream-flood | focus-keymap | nested-menu | cmd-palette-ime | theme-hotswap | spring-motion | inspector-ext)",
       )
   }
   let run_once = fn() -> Result[
@@ -1587,6 +1986,7 @@ fn utf8_bytes(s : String) -> Bytes {
 fn run_offscreen_snap(path : String) -> Unit raise {
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
+  let icon_port = @macos_host.MacosIconPort::new(app)
   let target = @macos_host.OffscreenTarget::new(app, 2160, 1400)
   let host = @element.NoopHostOutbound::new()
   let clip = @element.NoopClipboard::new()
@@ -1598,18 +1998,21 @@ fn run_offscreen_snap(path : String) -> Unit raise {
     2.0,
     clear_color=@nb.Color::rgb(13, 17, 26),
   )
-  let res = rt.frame_with_host(
+  rt.set_host_caps(app.caps())
+  let res = rt.frame_with_host_ext(
     [],
     @macos_host.host_now_ns(),
     shaper,
+    icon_port,
     host,
     clip,
-    fn(pkt) { target.submit_packet(pkt) },
+    fn(base, sc) { target.submit_packet_ext(base, sc) },
   )
   target.save_png(utf8_bytes(path))
   println(
-    "NativeBit workbench --snap: arc=\{@macos_host.host_arc_enabled()} metal=\{app.metal_available()} submit=\{@debug.to_string(res)} png=\{path}",
+    "NativeBit workbench --snap: arc=\{@macos_host.host_arc_enabled()} metal=\{app.metal_available()} caps=\{app.caps()} submit=\{@debug.to_string(res)} png=\{path}",
   )
+  rt.release_icons(icon_port)
   target.destroy()
   app.destroy()
 }
@@ -1647,12 +2050,31 @@ fn read_window_metrics_snapshot(
 }
 
 ///|
+priv struct LiveInspectorState {
+  win : @macos_host.NativeWindow
+  win_id : UInt32
+  shaper : @macos_host.MacosTextShaper
+  icon_port : @macos_host.MacosIconPort
+  rt : @element.Runtime[@base.InspectorPanelModel, @base.InspectorPanelEvent]
+  snap_ref : Ref[@engine.InspectorSnapshot?]
+  theme_dark_ref : Ref[Bool]
+  dim_ref : Ref[(Float, Float)]
+  mut last_push_ns : UInt64
+  mut last_pushed_snap : @engine.InspectorSnapshot?
+  mut last_pushed_token : (UInt32, Bool)?
+  mut pending_snap_push : Bool
+  mut next_push_due_ns : UInt64
+}
+
+///|
 fn run_live_window() -> Unit raise {
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
+  let icon_port = @macos_host.MacosIconPort::new(app)
   let win = @macos_host.NativeWindow::new(
     app, b"NativeBit Phase 2 Workbench", 1080, 700,
   )
+  let main_win_id = win.window_id()
   win.set_unified_titlebar(true)
   win.show()
   let host_adapter : WorkbenchHostAdapter = {
@@ -1680,9 +2102,102 @@ fn run_live_window() -> Unit raise {
     init_sc,
     clear_color=@nb.Color::rgb(13, 17, 26),
   )
+  rt.set_host_caps(app.caps())
   rt.open_replace_stream(wb_stream_replace_id)
   rt.open_append_stream(wb_stream_append_id, fn(b) { AppendLog(b) })
   rt.set_persist_hooks(workbench_persist_hooks())
+
+  let mut inspector : LiveInspectorState? = None
+  let insp_noop_host = @element.NoopHostOutbound::new()
+  let insp_noop_clip = @element.NoopClipboard::new()
+
+  let close_inspector = fn() -> Unit {
+    match inspector {
+      Some(insp) => {
+        rt.set_inspector_capture(false)
+        insp.rt.release_icons(insp.icon_port)
+        insp.win.destroy()
+        inspector = None
+      }
+      None => ()
+    }
+  }
+
+  let open_inspector = fn() -> Unit raise {
+    if inspector is Some(_) {
+      return
+    }
+    let pwin = @macos_host.NativeWindow::new_inspector_panel(
+      app, b"NativeBit Inspector", 420, 620,
+    )
+    pwin.show()
+    let p_shaper = @macos_host.MacosTextShaper::for_window(app, pwin)
+    let p_icon_port = @macos_host.MacosIconPort::for_window(app, pwin)
+    let (pw_px, ph_px, p_sc0) = pwin.metrics()
+    let p_sc : Float = if p_sc0 > 0.0 { p_sc0 } else { 1.0 }
+    let pw_pt : Float = if pw_px > 0 {
+      Float::from_int(pw_px) / p_sc
+    } else {
+      420.0
+    }
+    let ph_pt : Float = if ph_px > 0 {
+      Float::from_int(ph_px) / p_sc
+    } else {
+      620.0
+    }
+    rt.set_inspector_capture(true)
+    let init_snap = rt.capture_inspector_snapshot()
+    let snap_ref : Ref[@engine.InspectorSnapshot?] = { val: init_snap, }
+    let theme_dark_ref : Ref[Bool] = { val: rt.state().dark, }
+    let dim_ref : Ref[(Float, Float)] = { val: (pw_pt, ph_pt), }
+    let p_app : @element.App[
+      @base.InspectorPanelModel,
+      @base.InspectorPanelEvent,
+    ] = {
+      update: fn(m, ev) { @base.inspector_panel_update(m, ev, snap_ref.val) },
+      view: fn(m) {
+        let th = if theme_dark_ref.val {
+          @base.Theme::dark()
+        } else {
+          @base.Theme::light()
+        }
+        let (w_pt, h_pt) = dim_ref.val
+        @base.inspector_panel_view(
+          m,
+          snap_ref.val,
+          fn(ev) { ev },
+          th,
+          width_pt=w_pt,
+          height_pt=h_pt,
+        )
+      },
+      on_host: fn(_) { None },
+    }
+    let p_rt = @element.Runtime::new(
+      p_app,
+      @base.InspectorPanelModel::new(),
+      pw_pt,
+      ph_pt,
+      p_sc,
+      clear_color=rt.state().theme().bg_surface,
+    )
+    p_rt.set_host_caps(app.caps())
+    inspector = Some({
+      win: pwin,
+      win_id: pwin.window_id(),
+      shaper: p_shaper,
+      icon_port: p_icon_port,
+      rt: p_rt,
+      snap_ref,
+      theme_dark_ref,
+      dim_ref,
+      last_push_ns: @macos_host.host_now_ns(),
+      last_pushed_snap: init_snap,
+      last_pushed_token: Some(rt.inspector_snapshot_token()),
+      pending_snap_push: false,
+      next_push_due_ns: 0UL,
+    })
+  }
 
   let mut last_published_drag : (UInt32, Array[@nb.Rect])? = None
   let mut last_dark = true
@@ -1782,13 +2297,14 @@ fn run_live_window() -> Unit raise {
       ) = read_window_metrics_snapshot(win)
       sync_insets_before_frame(cur_w_px, cur_h_px, cur_sc, cur_tb_h, cur_safe_l)
 
-      let res = rt.frame_with_host(
+      let res = rt.frame_with_host_ext(
         step_evs,
         now_ns,
         shaper,
+        icon_port,
         host_adapter,
         clip_adapter,
-        fn(pkt) { win.submit_packet(pkt) },
+        fn(base, sc) { win.submit_packet_ext(base, sc) },
       )
       step_evs = []
 
@@ -1853,8 +2369,162 @@ fn run_live_window() -> Unit raise {
           } else {
             break
           }
+        Some(UnsupportedFeature) => break
+        Some(NeedIconRefresh) =>
+          if retries < 2 {
+            retries = retries + 1
+            continue
+          } else {
+            break
+          }
         _ => break
       }
+    }
+  }
+
+  let render_inspector_step = fn(
+    insp_evs : Array[@engine.HostEvent],
+  ) -> Unit raise {
+    match inspector {
+      None => ()
+      Some(insp) => {
+        let now_ns = @macos_host.host_now_ns()
+        // Account for visibility signals arriving in this batch before the occlusion guard.
+        let mut will_be_occluded = insp.rt.is_occluded()
+        for ev in insp_evs {
+          match ev {
+            Signal(_, _, WindowOccluded) => will_be_occluded = true
+            Signal(_, _, WindowExposed) => will_be_occluded = false
+            _ => ()
+          }
+        }
+        // Sync theme and <= 10Hz Eq-deduped Accepted snapshot using an O(1) token check so we
+        // never deep-copy snapshot arrays before the throttle window expires.
+        if !will_be_occluded {
+          let mut need_refresh = false
+          if insp.theme_dark_ref.val != rt.state().dark {
+            insp.theme_dark_ref.val = rt.state().dark
+            insp.rt.set_clear_color(rt.state().theme().bg_surface)
+            need_refresh = true
+          }
+          let throttle_ns : UInt64 = 100_000_000UL
+          let cur_tok = rt.inspector_snapshot_token()
+          let tok_changed = match insp.last_pushed_token {
+            Some(prev) => prev != cur_tok
+            None => true
+          }
+          if tok_changed {
+            if insp.last_push_ns == 0UL ||
+              now_ns >= insp.last_push_ns + throttle_ns {
+              let cur_snap = rt.capture_inspector_snapshot()
+              insp.last_pushed_token = Some(cur_tok)
+              insp.pending_snap_push = false
+              insp.next_push_due_ns = 0UL
+              if cur_snap != insp.last_pushed_snap {
+                insp.last_pushed_snap = cur_snap
+                insp.snap_ref.val = cur_snap
+                insp.last_push_ns = now_ns
+                need_refresh = true
+              }
+            } else {
+              insp.pending_snap_push = true
+              insp.next_push_due_ns = insp.last_push_ns + throttle_ns
+            }
+          } else {
+            insp.pending_snap_push = false
+            insp.next_push_due_ns = 0UL
+          }
+          if need_refresh {
+            insp.rt.dispatch_msg(SelectTab(insp.rt.state().active_tab))
+          }
+        }
+        // Sync Inspector viewport metrics before frame.
+        let (pw_px, ph_px, p_sc0) = insp.win.metrics()
+        let p_sc : Float = if p_sc0 > 0.0 { p_sc0 } else { 1.0 }
+        if pw_px > 0 && ph_px > 0 {
+          let pw_pt = Float::from_int(pw_px) / p_sc
+          let ph_pt = Float::from_int(ph_px) / p_sc
+          let (old_w, old_h) = insp.dim_ref.val
+          if old_w != pw_pt || old_h != ph_pt {
+            insp.dim_ref.val = (pw_pt, ph_pt)
+            let _ = insp.rt.set_viewport(pw_pt, ph_pt, p_sc)
+            insp.rt.dispatch_msg(SelectTab(insp.rt.state().active_tab))
+          }
+        }
+        let mut step_evs = insp_evs
+        let mut retries = 0
+        while retries <= 2 {
+          let r = insp.rt.frame_with_host_ext(
+            step_evs,
+            @macos_host.host_now_ns(),
+            insp.shaper,
+            insp.icon_port,
+            insp_noop_host,
+            insp_noop_clip,
+            fn(base, sc) { insp.win.submit_packet_ext(base, sc) },
+          )
+          step_evs = []
+          match r {
+            Some(NeedFull) => {
+              let (nw, nh, nsc0) = insp.win.metrics()
+              let nsc : Float = if nsc0 > 0.0 { nsc0 } else { 1.0 }
+              if nw > 0 && nh > 0 {
+                let nw_pt = Float::from_int(nw) / nsc
+                let nh_pt = Float::from_int(nh) / nsc
+                insp.dim_ref.val = (nw_pt, nh_pt)
+                insp.rt.apply_need_full_metrics(nw_pt, nh_pt, nsc)
+                insp.rt.dispatch_msg(SelectTab(insp.rt.state().active_tab))
+              }
+              retries = retries + 1
+            }
+            Some(NeedReshape) => retries = retries + 1
+            _ => break
+          }
+        }
+      }
+    }
+  }
+
+  let dispatch_demuxed_events = fn(
+    raw_evs : Array[@engine.HostEvent],
+  ) -> Unit raise {
+    let main_evs : Array[@engine.HostEvent] = []
+    let insp_evs : Array[@engine.HostEvent] = []
+    let mut toggle_inspector = false
+    let mut should_close_insp = false
+    for ev in raw_evs {
+      if is_inspector_toggle_key(ev) {
+        toggle_inspector = !toggle_inspector
+        continue
+      }
+      let wid = wb_event_window_id(ev)
+      if wid == main_win_id {
+        main_evs.push(ev)
+      } else {
+        match inspector {
+          Some(insp) if wid == insp.win_id =>
+            if ev is Signal(_, _, CloseRequested) {
+              should_close_insp = true
+            } else {
+              insp_evs.push(ev)
+            }
+          _ => ()
+        }
+      }
+    }
+    if should_close_insp {
+      close_inspector()
+    }
+    if toggle_inspector {
+      if inspector is Some(_) {
+        close_inspector()
+      } else {
+        open_inspector()
+      }
+    }
+    render_step(main_evs)
+    if !rt.state().should_close {
+      render_inspector_step(insp_evs)
     }
   }
 
@@ -1870,7 +2540,7 @@ fn run_live_window() -> Unit raise {
           all_evs.push(batch[i])
         }
       }
-      render_step(all_evs)
+      dispatch_demuxed_events(all_evs)
     } catch {
       err => println("workbench live resize error: \{@debug.to_string(err)}")
     }
@@ -1878,22 +2548,44 @@ fn run_live_window() -> Unit raise {
 
   let mut pending_events : Array[@engine.HostEvent] = []
   while !rt.state().should_close {
-    render_step(pending_events)
+    dispatch_demuxed_events(pending_events)
     pending_events = []
     if rt.state().should_close {
       break
     }
     // Zero-idle CPU sleep (-1) when idle & stream simulator OFF; 16ms tick when stream simulator ON.
-    let wait_ms = if rt.needs_tick() {
+    let insp_tick = match inspector {
+      Some(insp) => insp.rt.needs_tick()
+      None => false
+    }
+    let mut wait_ms = if rt.needs_tick() || insp_tick {
       8
     } else if rt.state().streams_on && !rt.is_occluded() {
       16
     } else {
       -1
     }
+    match inspector {
+      Some(insp) if insp.pending_snap_push && !insp.rt.is_occluded() => {
+        let now_w = @macos_host.host_now_ns()
+        let rem_ms = if now_w >= insp.next_push_due_ns {
+          1
+        } else {
+          ((insp.next_push_due_ns - now_w + 999_999UL) / 1_000_000UL)
+          .to_int()
+          .clamp(min=1, max=100)
+        }
+        if wait_ms < 0 || rem_ms < wait_ms {
+          wait_ms = rem_ms
+        }
+      }
+      _ => ()
+    }
     pending_events = app.poll_events(wait_ms~, on_live_resize~)
   }
 
+  close_inspector()
+  rt.release_icons(icon_port)
   win.destroy()
   app.destroy()
 }

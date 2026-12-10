@@ -109,11 +109,13 @@ priv struct AcceptedLayerEntry {
   flags : UInt32
   logical_parent_layer : Int32
   rect : @nb.Rect
+  anchor_id : StableId
   anchor_rect : @nb.Rect
   has_anchor_rect : Bool
   anchor_presented_rect : @nb.Rect
   has_anchor_presented : Bool
   clipped_regions : Array[@nb.Rect]
+  clipped_region_ids : Array[StableId]
   action_scope : Int32
   action_slot : Int32
 }
@@ -556,7 +558,7 @@ fn Scene::sync_overlay_after_reconcile(
       for e in kept_hits {
         self.accepted_hits.push(e)
       }
-      let _ = self.refresh_hover()
+      let _ = self.refresh_hover_presented()
     }
   }
 }
@@ -770,7 +772,16 @@ pub fn Scene::republish_layer_hits(
       self.publish_node_snapshot(layer.id.idx, 0.0, 0.0, vp)
     }
     let hit_end = self.accepted_hits.length()
-    let clipped_regions = self.collect_layer_clipped_regions(hit_start, hit_end)
+    let (clipped_regions, clipped_region_ids) = self.collect_layer_clipped_regions(
+      layer.id.idx,
+      hit_start,
+      hit_end,
+    )
+    let anchor_id = if layer.has_anchor_rect && layer.anchor.anchor_key != 0UL {
+      self.find_unique_by_key(layer.anchor.anchor_key)
+    } else {
+      StableId::invalid()
+    }
     let (anc_log_r, has_anc_log) = self.clipped_logical_anchor_rect(layer, vp)
     let layer_clipped = match lrect.intersect(vp) {
       Some(cr) => cr
@@ -782,16 +793,18 @@ pub fn Scene::republish_layer_hits(
       flags: layer.flags,
       logical_parent_layer: layer.logical_parent_layer,
       rect: layer_clipped,
+      anchor_id,
       anchor_rect: anc_log_r,
       has_anchor_rect: has_anc_log,
       anchor_presented_rect: @nb.Rect::zero(),
       has_anchor_presented: false,
       clipped_regions,
+      clipped_region_ids,
       action_scope: layer.action_scope,
       action_slot: layer.action_slot,
     })
   }
-  let _ = self.refresh_hover()
+  let _ = self.refresh_hover_presented()
 }
 
 ///|
@@ -827,10 +840,12 @@ fn rect_contains_pt(r : @nb.Rect, x : Float, y : Float) -> Bool {
 ///|
 fn Scene::collect_layer_clipped_regions(
   self : Scene,
+  layer_slot : Int32,
   hit_start : Int32,
   hit_end : Int32,
-) -> Array[@nb.Rect] {
-  let out : Array[@nb.Rect] = []
+) -> (Array[@nb.Rect], Array[StableId]) {
+  let out_rects : Array[@nb.Rect] = []
+  let out_ids : Array[StableId] = []
   let mut hi = hit_start
   let limit = if hit_end < self.accepted_hits.length() {
     hit_end
@@ -838,14 +853,26 @@ fn Scene::collect_layer_clipped_regions(
     self.accepted_hits.length()
   }
   while hi < limit {
+    // Skip synthetic transparent layer_stack wrapper when it has child hits (P2.11 §3.3).
+    if hi == hit_start &&
+      layer_slot >= 0 &&
+      layer_slot < self.paints.length() &&
+      self.paints[layer_slot] is None &&
+      limit > hit_start + 1 {
+      hi = hi + 1
+      continue
+    }
     let e = self.accepted_hits[hi]
     match e.rect.intersect(e.clip) {
-      Some(cr) if cr.w > 0.0 && cr.h > 0.0 => out.push(cr)
+      Some(cr) if cr.w > 0.0 && cr.h > 0.0 => {
+        out_rects.push(cr)
+        out_ids.push(e.id)
+      }
       _ => ()
     }
     hi = hi + 1
   }
-  out
+  (out_rects, out_ids)
 }
 
 ///|
@@ -891,20 +918,22 @@ fn Scene::clipped_logical_anchor_rect(
 /// tests the self-contained frozen clipped regions (`e.rect ∩ e.clip`) captured on `Accepted`,
 /// completely immune to `accepted_hits` compaction when an earlier layer transitions to `Exiting`.
 fn Scene::layer_clipped_union_contains(
-  _self : Scene,
+  self : Scene,
   al : AcceptedLayerEntry,
   x_pt : Float,
   y_pt : Float,
 ) -> Bool {
   if !al.clipped_regions.is_empty() {
-    for cr in al.clipped_regions {
-      if rect_contains_pt(cr, x_pt, y_pt) {
+    for i = 0; i < al.clipped_regions.length(); i = i + 1 {
+      if rect_contains_pt(al.clipped_regions[i], x_pt, y_pt) &&
+        self.point_in_rclip_for_id(al.clipped_region_ids[i], x_pt, y_pt) {
         return true
       }
     }
     false
   } else {
-    rect_contains_pt(al.rect, x_pt, y_pt)
+    rect_contains_pt(al.rect, x_pt, y_pt) &&
+    self.point_in_rclip_for_id(al.id, x_pt, y_pt)
   }
 }
 
@@ -959,12 +988,22 @@ pub fn Scene::check_outside_click_accepted(
         return InsideOverlay
       }
     }
-    // Hit inside this layer's logical or presented anchor rect?
-    if (al.has_anchor_rect && rect_contains_pt(al.anchor_rect, x_pt, y_pt)) ||
+    // Hit inside this layer's logical or presented anchor rect (honoring frozen rounded clips)?
+    let in_pres_anchor = al.has_anchor_presented &&
+      rect_contains_pt(al.anchor_presented_rect, x_pt, y_pt) &&
       (
-        al.has_anchor_presented &&
-        rect_contains_pt(al.anchor_presented_rect, x_pt, y_pt)
-      ) {
+        !al.anchor_id.is_present() ||
+        self.point_in_rclip_for_id(al.anchor_id, x_pt, y_pt)
+      )
+    let in_log_anchor = al.has_anchor_rect &&
+      rect_contains_pt(al.anchor_rect, x_pt, y_pt) &&
+      (if al.has_anchor_presented && al.anchor_rect != al.anchor_presented_rect {
+        true
+      } else {
+        !al.anchor_id.is_present() ||
+        self.point_in_rclip_for_id(al.anchor_id, x_pt, y_pt)
+      })
+    if in_log_anchor || in_pres_anchor {
       return InsideOverlay
     }
     // Outside! Check dismiss_outside first, then modal block.

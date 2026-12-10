@@ -92,6 +92,17 @@ pub struct Runtime[State, Msg] {
   // Reusable frame-local working maps (cleared per frame to avoid 2 Map allocations every tick)
   priv work_map : Map[UInt64, @engine.TextEditState]
   priv list_active_work : Map[UInt64, Int32]
+  // P2.11 capability negotiation, bounded fallback, icon cache, and frozen Inspector snapshot
+  priv mut host_caps : UInt32
+  priv mut effective_caps : UInt32
+  priv mut icon_cap_downgraded_by_refresh : Bool
+  priv mut unsupported_feature_halted : Bool
+  priv mut last_submit_rejected : Bool
+  priv mut last_accepted_sidecar : FixedArray[Byte]
+  priv mut inspector_capture : Bool
+  priv mut last_accepted_inspector_snapshot : @engine.InspectorSnapshot?
+  priv icon_cache : Map[String, @engine.IconMetrics]
+  priv mut cached_icon_epoch : UInt32
 }
 
 ///|
@@ -148,6 +159,16 @@ pub fn[State, Msg] Runtime::new(
     last_restore_report: None,
     work_map: Map([]),
     list_active_work: Map([]),
+    host_caps: @engine.host_cap_none,
+    effective_caps: @engine.host_cap_none,
+    icon_cap_downgraded_by_refresh: false,
+    unsupported_feature_halted: false,
+    last_submit_rejected: false,
+    last_accepted_sidecar: FixedArray::make(0, b'\x00'),
+    inspector_capture: false,
+    last_accepted_inspector_snapshot: None,
+    icon_cache: Map([]),
+    cached_icon_epoch: 0U,
   }
 }
 
@@ -184,14 +205,125 @@ pub fn[State, Msg] Runtime::last_accepted_packet(
 }
 
 ///|
-/// Run the 6 physical invariant checks against the last `Accepted` packet and current `Scene`,
+/// Return a defensive copy of the `NBEX` v1 sidecar bytes from the most recent `Accepted` frame.
+pub fn[State, Msg] Runtime::last_accepted_sidecar(
+  self : Runtime[State, Msg],
+) -> FixedArray[Byte] {
+  clone_packet_bytes(self.last_accepted_sidecar)
+}
+
+///|
+/// Configure host-supported rendering capabilities (`host_cap_rounded_clip`, `host_cap_r8_icon_atlas`).
+/// Resets `effective_caps` to `caps` and clears any prior `unsupported_feature_halted` latch.
+pub fn[State, Msg] Runtime::set_host_caps(
+  self : Runtime[State, Msg],
+  caps : UInt32,
+) -> Unit {
+  let was_halted = self.unsupported_feature_halted
+  let changed = self.host_caps != caps || self.effective_caps != caps
+  self.host_caps = caps
+  self.effective_caps = caps
+  self.icon_cap_downgraded_by_refresh = false
+  self.unsupported_feature_halted = false
+  if changed || was_halted {
+    self.scene.mark_dirty(@engine.dirty_paint)
+  }
+}
+
+///|
+pub fn[State, Msg] Runtime::effective_caps(
+  self : Runtime[State, Msg],
+) -> UInt32 {
+  self.effective_caps
+}
+
+///|
+/// Enable or disable eager `Accepted`-boundary `InspectorSnapshot` capture (default `false` for
+/// zero-alloc closed-Inspector 120Hz frames). Disabling immediately clears any cached snapshot.
+pub fn[State, Msg] Runtime::set_inspector_capture(
+  self : Runtime[State, Msg],
+  enabled : Bool,
+) -> Unit {
+  self.inspector_capture = enabled
+  if !enabled {
+    self.last_accepted_inspector_snapshot = None
+  }
+}
+
+///|
+/// Cheap O(1) zero-allocation freshness token `(accepted_frame_id, is_stale)` for throttling
+/// Inspector panel refreshes without copying snapshot arrays before a push is due.
+pub fn[State, Msg] Runtime::inspector_snapshot_token(
+  self : Runtime[State, Msg],
+) -> (UInt32, Bool) {
+  (
+    self.scene.accepted_frame_id(),
+    self.scene.is_mutated_since_accept() || self.last_submit_rejected,
+  )
+}
+
+///|
+/// Return the immutable frozen `InspectorSnapshot` for the last `Accepted` frame (`docs/phase2-p211-inspector-spec.md` §5.1):
+/// - Cache hit with matching `accepted_frame_id`: returns snapshot with live `stale = mutated || last_submit_rejected`.
+/// - Cache miss on an already-clean idle window (`accepted_frame_id > 0`): materializes read-only with zero extra submission.
+/// - Dirty/rejected/pre-first-frame cache miss: returns `None` so Inspector shows an explicit waiting state.
+pub fn[State, Msg] Runtime::capture_inspector_snapshot(
+  self : Runtime[State, Msg],
+) -> @engine.InspectorSnapshot? {
+  let acc_fid = self.scene.accepted_frame_id()
+  let is_stale = self.scene.is_mutated_since_accept() ||
+    self.last_submit_rejected
+  match self.last_accepted_inspector_snapshot {
+    Some(snap) if snap.accepted_frame_id == acc_fid =>
+      return Some(snap.with_stale(is_stale))
+    _ => ()
+  }
+  if acc_fid > 0U && !is_stale {
+    let base_pkt = match self.last_accepted_packet {
+      Some(p) => p
+      None => FixedArray::make(0, b'\x00')
+    }
+    let snap = self.scene.capture_inspector_snapshot(
+      base_pkt,
+      self.last_accepted_sidecar,
+      self.host_caps,
+      stale=false,
+    )
+    if self.inspector_capture {
+      self.last_accepted_inspector_snapshot = Some(snap)
+      return Some(snap.clone(stale=false))
+    }
+    return Some(snap)
+  }
+  None
+}
+
+///|
+/// Release all cached icon handles owned by this `Runtime` (e.g. on window teardown).
+pub fn[State, Msg, P : @engine.IconPort] Runtime::release_icons(
+  self : Runtime[State, Msg],
+  icon_port : P,
+) -> Unit {
+  for _, m in self.icon_cache {
+    icon_port.release_icon(m.icon_id, m.icon_epoch)
+  }
+  self.icon_cache.clear()
+}
+
+///|
+/// Run the 6 physical invariant checks against the last `Accepted` packet + sidecar and current `Scene`,
 /// including P2.8 IME owner containment check against active overlay `inert_floor` / `Exiting`.
 pub fn[State, Msg] Runtime::audit_last_accepted(
   self : Runtime[State, Msg],
 ) -> @engine.AuditReport {
   match self.last_accepted_packet {
     Some(pkt) => {
-      let rep = @engine.audit_scene(self.scene, pkt)
+      let rep = @engine.audit_scene_ext(
+        self.scene,
+        pkt,
+        self.last_accepted_sidecar,
+        self.host_caps,
+      )
       if !rep.stale &&
         self.scene.has_layer_stack() &&
         self.ime_owner.is_present() &&
@@ -219,6 +351,20 @@ pub fn[State, Msg] Runtime::last_accepted_svg(
 ) -> String? raise @engine.PacketDecodeError {
   match self.last_accepted_packet {
     Some(pkt) => Some(@engine.nbfp_to_svg(pkt))
+    None => None
+  }
+}
+
+///|
+/// Export capability-aware deterministic physical-pixel SVG for the last `Accepted` packet + sidecar.
+pub fn[State, Msg] Runtime::last_accepted_svg_ext(
+  self : Runtime[State, Msg],
+) -> String? raise @engine.SidecarDecodeError {
+  match self.last_accepted_packet {
+    Some(pkt) =>
+      Some(
+        @engine.nbfp_to_svg_ext(pkt, self.last_accepted_sidecar, self.host_caps),
+      )
     None => None
   }
 }
@@ -252,6 +398,7 @@ pub fn[State, Msg] Runtime::has_pending_streams(
 ///|
 pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
   !self.occluded &&
+  !self.unsupported_feature_halted &&
   (
     self.scene.has_active_scroll_inertia() ||
     self.scene.has_pending_scroll_settle() ||
@@ -606,6 +753,9 @@ pub fn[State, Msg] Runtime::set_viewport(
   self.viewport_w_pt = nw
   self.viewport_h_pt = nh
   self.scale_factor = ns
+  if pt_changed || scale_changed {
+    self.unsupported_feature_halted = false
+  }
   if pt_changed {
     self.scene.mark_dirty(@engine.dirty_layout | @engine.dirty_paint)
   } else if scale_changed {
@@ -622,6 +772,7 @@ pub fn[State, Msg] Runtime::dispatch_msg(
   msg : Msg,
 ) -> Unit {
   self.state = (self.app.update)(self.state, msg)
+  self.unsupported_feature_halted = false
   self.scene.mark_dirty(@engine.dirty_view)
 }
 
@@ -1251,7 +1402,7 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
     }
   }
   let prev_hovered = self.scene.hovered_id()
-  let ptr_outcome = self.scene.apply_pointer(seq_id, phase, x_pt, y_pt)
+  let ptr_outcome = self.scene.apply_pointer_ext(seq_id, phase, x_pt, y_pt)
   self.scene.sync_hover_latch_after_pointer(phase, x_pt, y_pt, prev_hovered)
   match ptr_outcome {
     Captured(cid, scope, slot) =>
@@ -1477,21 +1628,23 @@ fn[State, Msg] Runtime::flush_pending_scroll_requests(
 
 ///|
 /// Full Phase 2 frame pipeline with dual-channel `HostOutboundPort` and `ClipboardPort`.
-pub fn[
+fn[
   State,
   Msg,
   T : @engine.TextLayoutPort,
   H : HostOutboundPort,
   C : ClipboardPort,
-] Runtime::frame_with_host(
+] Runtime::frame_prepare_candidate(
   self : Runtime[State, Msg],
   events : Array[@engine.HostEvent],
   now_ns : UInt64,
   shaper : T,
   host : H,
   clipboard : C,
-  submit : (FixedArray[Byte]) -> @engine.SubmitResult,
-) -> @engine.SubmitResult? raise @engine.PacketError {
+) -> (Bool, @engine.CaretGeometry?) {
+  if !events.is_empty() {
+    self.unsupported_feature_halted = false
+  }
   // Reuse frame-local working copy maps (keyed by full StableId gen+idx) so multiple edits within
   // the same frame reduce sequentially without allocating two fresh Maps on every tick.
   let work_map = self.work_map
@@ -1513,7 +1666,7 @@ pub fn[
           shaper, host,
         )
       Scroll(_, ev_ns, phase, momentum, precise, _, x_pt, y_pt, dx_pt, dy_pt) =>
-        if self.scene.apply_scroll(
+        if self.scene.apply_scroll_ext(
             ev_ns, phase, momentum, precise, x_pt, y_pt, dx_pt, dy_pt,
           ) {
           self.scene.clear_hover_latch()
@@ -2054,9 +2207,9 @@ pub fn[
   // while occluded start/retarget at `now_ns` and clear stale `TerminalAwaitingAccept` markers).
   self.scene.sync_spring_targets(now_ns)
 
-  // 4. Encode -> submit (skip when occluded; keep active springs suspended until WindowExposed)
-  if self.occluded {
-    return None
+  // 4. Encode -> submit (skip when occluded or halted; keep active springs suspended until WindowExposed)
+  if self.occluded || self.unsupported_feature_halted {
+    return (false, None)
   }
 
   // Evaluate closed-form springs & build sparse candidate_paints / candidate_local_xforms
@@ -2065,7 +2218,7 @@ pub fn[
 
   let dirty = self.scene.dirty_flags()
   if (dirty & (@engine.dirty_paint | @engine.dirty_scroll)) == 0U {
-    return None
+    return (false, None)
   }
 
   // Pure read-only presented caret materialization (`M(text_anchor) + local_caret.origin`, 1.0x size).
@@ -2075,33 +2228,26 @@ pub fn[
     self.viewport_w_pt,
     self.viewport_h_pt,
   )
+  (true, geom_candidate)
+}
 
-  let pkt = if self.scene.needs_presented_encode() {
-    self.scene.encode_presented(
-      self.viewport_w_pt,
-      self.viewport_h_pt,
-      self.scale_factor,
-      self.clear_color,
-    )
-  } else {
-    self.scene.encode(
-      self.viewport_w_pt,
-      self.viewport_h_pt,
-      self.scale_factor,
-      self.clear_color,
-    )
-  }
-  // Keep a private defensive snapshot before handing `pkt` to `submit`, so neither a
-  // submit callback retaining/mutating `pkt` nor a getter caller can alias stored bytes.
-  let pkt_snapshot = clone_packet_bytes(pkt)
-  self.encode_runs = self.encode_runs + 1
-  let res = submit(pkt)
+///|
+fn[State, Msg, H : HostOutboundPort] Runtime::frame_settle_final_result(
+  self : Runtime[State, Msg],
+  res : @engine.SubmitResult,
+  base_snapshot : FixedArray[Byte],
+  sidecar_snapshot : FixedArray[Byte],
+  geom_candidate : @engine.CaretGeometry?,
+  host : H,
+) -> Unit {
+  self.last_submit_rejected = !(res is Accepted)
   if res is Accepted {
     self.accepted_actions = self.pending_actions
-    self.last_accepted_packet = Some(pkt_snapshot)
+    self.last_accepted_packet = Some(base_snapshot)
+    self.last_accepted_sidecar = sidecar_snapshot
   }
-  // Single atomic post-submit settlement: commits springs, publishes accepted hits & layers ONCE
-  // with `accepted_local_xforms`, and refreshes hover ONCE via `refresh_hover_presented()`.
+  // Single atomic post-submit settlement: commits springs & ext rounded clips, publishes accepted hits
+  // & layers ONCE with `accepted_local_xforms`, and refreshes hover ONCE via `refresh_hover_presented()`.
   self.scene.on_submit_result_presented(
     res,
     self.viewport_w_pt,
@@ -2109,6 +2255,17 @@ pub fn[
   )
   if res is Accepted {
     self.scene.publish_accepted_keymap()
+    // Freeze immutable InspectorSnapshot at the clean Accepted boundary BEFORE on_exit_done can dirty view.
+    if self.inspector_capture {
+      self.last_accepted_inspector_snapshot = Some(
+        self.scene.capture_inspector_snapshot(
+          base_snapshot,
+          sidecar_snapshot,
+          self.host_caps,
+          stale=false,
+        ),
+      )
+    }
     // Geometry channel publishes STRICTLY after SubmitResult::Accepted (including visibility-only changes)!
     if self.ime_owner.is_present() {
       match geom_candidate {
@@ -2161,7 +2318,252 @@ pub fn[
       }
     }
   }
+}
+
+///|
+fn[State, Msg, P : @engine.IconPort] Runtime::sync_icons_for_frame(
+  self : Runtime[State, Msg],
+  icon_port : P,
+  ep : UInt32,
+) -> Unit {
+  if ep != self.cached_icon_epoch {
+    self.icon_cache.clear()
+    self.cached_icon_epoch = ep
+  }
+  let active = self.scene.active_icon_sources()
+  let used_keys : Map[String, Bool] = Map([])
+  for pair in active {
+    let (_, src) = pair
+    used_keys[@engine.icon_source_key(src)] = true
+  }
+  // Evict unreferenced icon handles with atomic expected_epoch release so host iconTable stays bounded.
+  let evict_keys : Array[String] = []
+  for k, m in self.icon_cache {
+    if !used_keys.contains(k) {
+      icon_port.release_icon(m.icon_id, m.icon_epoch)
+      evict_keys.push(k)
+    }
+  }
+  for k in evict_keys {
+    self.icon_cache.remove(k)
+  }
+
+  let resolved : Map[UInt64, UInt32] = Map([])
+  for pair in active {
+    let (id, src) = pair
+    let k = @engine.icon_source_key(src)
+    let metrics_opt = match self.icon_cache.get(k) {
+      Some(m) if m.icon_epoch == ep => Some(m)
+      _ =>
+        match icon_port.resolve_icon(src) {
+          Some(m) if m.icon_id > 0U && m.icon_epoch == ep => {
+            self.icon_cache[k] = m
+            Some(m)
+          }
+          Some(m) => {
+            if m.icon_id > 0U {
+              icon_port.release_icon(m.icon_id, m.icon_epoch)
+            }
+            None
+          }
+          None => None
+        }
+    }
+    match metrics_opt {
+      Some(m) => {
+        let pk = (id.gen.to_uint64() << 32) |
+          id.idx.reinterpret_as_uint().to_uint64()
+        resolved[pk] = m.icon_id
+      }
+      None => ()
+    }
+  }
+  self.scene.set_resolved_icons(resolved, ep)
+}
+
+///|
+/// Execute one NBFP v1 frame (legacy single-packet submit; automatically renders base-only
+/// icon placeholders when `needs_ext_encode()` is true).
+pub fn[
+  State,
+  Msg,
+  T : @engine.TextLayoutPort,
+  H : HostOutboundPort,
+  C : ClipboardPort,
+] Runtime::frame_with_host(
+  self : Runtime[State, Msg],
+  events : Array[@engine.HostEvent],
+  now_ns : UInt64,
+  shaper : T,
+  host : H,
+  clipboard : C,
+  submit : (FixedArray[Byte]) -> @engine.SubmitResult,
+) -> @engine.SubmitResult? raise @engine.PacketError {
+  let (should_submit, geom_candidate) = self.frame_prepare_candidate(
+    events, now_ns, shaper, host, clipboard,
+  )
+  if !should_submit {
+    return None
+  }
+  let empty_sc = FixedArray::make(0, b'\x00')
+  let pkt = if self.scene.needs_ext_encode() {
+    let (base_b, _, _) = self.scene.encode_ext(
+      self.viewport_w_pt,
+      self.viewport_h_pt,
+      self.scale_factor,
+      self.clear_color,
+      @engine.host_cap_none,
+    )
+    base_b
+  } else {
+    self.scene.encode(
+      self.viewport_w_pt,
+      self.viewport_h_pt,
+      self.scale_factor,
+      self.clear_color,
+    )
+  }
+  let pkt_snapshot = clone_packet_bytes(pkt)
+  self.encode_runs = self.encode_runs + 1
+  let res = submit(pkt)
+  if res is UnsupportedFeature {
+    self.unsupported_feature_halted = true
+  }
+  self.frame_settle_final_result(
+    res, pkt_snapshot, empty_sc, geom_candidate, host,
+  )
   Some(res)
+}
+
+///|
+/// Execute one capability-negotiated NBFP v1 + `NBEX` v1 frame as a single atomic transaction
+/// (`docs/phase2-p211-inspector-spec.md` §2.2):
+/// - Intermediate `UnsupportedFeature` / `NeedIconRefresh` fallbacks NEVER settle `Scene` early
+///   so terminal exiting springs retain `submitted_terminal_keys` onto fallback `Accepted`.
+/// - Total in-frame submit attempts are strictly bounded (`<= 3`).
+pub fn[
+  State,
+  Msg,
+  T : @engine.TextLayoutPort,
+  P : @engine.IconPort,
+  H : HostOutboundPort,
+  C : ClipboardPort,
+] Runtime::frame_with_host_ext(
+  self : Runtime[State, Msg],
+  events : Array[@engine.HostEvent],
+  now_ns : UInt64,
+  shaper : T,
+  icon_port : P,
+  host : H,
+  clipboard : C,
+  submit : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult,
+) -> @engine.SubmitResult? raise @engine.PacketError {
+  let (should_submit, geom_candidate) = self.frame_prepare_candidate(
+    events, now_ns, shaper, host, clipboard,
+  )
+  if !should_submit {
+    return None
+  }
+  // Sample host icon_epoch ONCE for both refresh-downgrade restoration and cache sync so an
+  // intervening epoch bump cannot be silently consumed by sync before restoration runs.
+  let cur_icon_ep = icon_port.icon_epoch()
+  if cur_icon_ep != self.cached_icon_epoch &&
+    self.icon_cap_downgraded_by_refresh &&
+    (self.host_caps & @engine.host_cap_r8_icon_atlas) != 0U {
+    self.effective_caps = self.effective_caps | @engine.host_cap_r8_icon_atlas
+    self.icon_cap_downgraded_by_refresh = false
+  }
+  self.sync_icons_for_frame(icon_port, cur_icon_ep)
+
+  let mut attempts = 0
+  let mut unsupported_retries = 0
+  let mut icon_retries = 0
+  let mut final_res : @engine.SubmitResult = Retry
+  let mut final_base_snap = FixedArray::make(0, b'\x00')
+  let mut final_sidecar_snap = FixedArray::make(0, b'\x00')
+
+  while attempts < 3 {
+    attempts = attempts + 1
+    let (base_pkt, sidecar_pkt, sc_req_caps) = if self.scene.needs_ext_encode() {
+      self.scene.encode_ext(
+        self.viewport_w_pt,
+        self.viewport_h_pt,
+        self.scale_factor,
+        self.clear_color,
+        self.effective_caps,
+      )
+    } else {
+      (
+        self.scene.encode(
+          self.viewport_w_pt,
+          self.viewport_h_pt,
+          self.scale_factor,
+          self.clear_color,
+        ),
+        FixedArray::make(0, b'\x00'),
+        0U,
+      )
+    }
+    final_base_snap = clone_packet_bytes(base_pkt)
+    final_sidecar_snap = clone_packet_bytes(sidecar_pkt)
+    self.encode_runs = self.encode_runs + 1
+
+    let res = submit(base_pkt, sidecar_pkt)
+    final_res = res
+    match res {
+      UnsupportedFeature => {
+        let prev_caps = self.effective_caps
+        if sc_req_caps != 0U {
+          self.effective_caps = self.effective_caps & sc_req_caps.lnot()
+          // Clear refresh-recovery cause ONLY if this rejection actually implicated the icon cap
+          // (preserve it across an unrelated rounded-only UnsupportedFeature!).
+          if (sc_req_caps & @engine.host_cap_r8_icon_atlas) != 0U {
+            self.icon_cap_downgraded_by_refresh = false
+          }
+        } else {
+          self.effective_caps = @engine.host_cap_none
+          self.icon_cap_downgraded_by_refresh = false
+        }
+        if self.effective_caps != prev_caps &&
+          unsupported_retries < 1 &&
+          attempts < 3 {
+          unsupported_retries = unsupported_retries + 1
+          continue
+        }
+        if self.effective_caps == @engine.host_cap_none {
+          self.unsupported_feature_halted = true
+        }
+        break
+      }
+      NeedIconRefresh => {
+        if icon_retries == 0 && attempts < 3 {
+          icon_retries = 1
+          for _, m in self.icon_cache {
+            icon_port.release_icon(m.icon_id, m.icon_epoch)
+          }
+          self.icon_cache.clear()
+          let refreshed_ep = icon_port.icon_epoch()
+          self.cached_icon_epoch = refreshed_ep
+          self.sync_icons_for_frame(icon_port, refreshed_ep)
+          continue
+        }
+        if (self.effective_caps & @engine.host_cap_r8_icon_atlas) != 0U &&
+          attempts < 3 {
+          self.effective_caps = self.effective_caps &
+            @engine.host_cap_r8_icon_atlas.lnot()
+          self.icon_cap_downgraded_by_refresh = true
+          continue
+        }
+        break
+      }
+      _ => break
+    }
+  }
+
+  self.frame_settle_final_result(
+    final_res, final_base_snap, final_sidecar_snap, geom_candidate, host,
+  )
+  Some(final_res)
 }
 
 ///|

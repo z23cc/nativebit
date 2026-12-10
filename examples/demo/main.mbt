@@ -638,6 +638,14 @@ fn run_live_window() -> Unit raise {
           } else {
             break
           }
+        Some(UnsupportedFeature) => break
+        Some(NeedIconRefresh) =>
+          if retries < 2 {
+            retries = retries + 1
+            continue
+          } else {
+            break
+          }
         _ => break
       }
     }

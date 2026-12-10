@@ -440,6 +440,8 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 
 @interface NbWindowContext : NSObject
 @property(nonatomic, strong) NbAppContext *app;
+@property(nonatomic, strong) NbResourceDomain *domain;
+@property(nonatomic, assign) BOOL isInspectorPanel;
 @property(nonatomic, assign) uint32_t windowId;
 @property(nonatomic, strong) NSWindow *nsWindow;
 @property(nonatomic, strong) NbMetalView *metalView;
@@ -740,6 +742,10 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
 }
 
 - (BOOL)acceptsFirstResponder {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil && ctx.isInspectorPanel) {
+    return NO;
+  }
   return YES;
 }
 
@@ -752,6 +758,9 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   if (ctx == nil || event == nil) {
     return NO;
   }
+  if (ctx.isInspectorPanel) {
+    return YES;
+  }
   NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
   return nb_point_in_valid_drag_rects(ctx, pt);
 }
@@ -761,7 +770,10 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   if (self.trackingArea != nil) {
     [self removeTrackingArea:self.trackingArea];
   }
-  NSTrackingAreaOptions opts = NSTrackingActiveInKeyWindow |
+  NbWindowContext *ctx = self.winCtx;
+  NSTrackingAreaOptions activeOpt =
+      (ctx != nil && ctx.isInspectorPanel) ? NSTrackingActiveAlways : NSTrackingActiveInKeyWindow;
+  NSTrackingAreaOptions opts = activeOpt |
                                NSTrackingCursorUpdate |
                                NSTrackingMouseMoved |
                                NSTrackingMouseEnteredAndExited |
@@ -787,7 +799,7 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   NbWindowContext *ctx = self.winCtx;
   if (ctx != nil) {
     ctx.pointerInside = YES;
-    if (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow) {
+    if (ctx.isInspectorPanel || (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow)) {
       [nb_nscursor_for_kind(ctx.desiredCursorKind) set];
     }
   }
@@ -1685,6 +1697,8 @@ int64_t nb_host_window_create(
 
     NbWindowContext *ctx = [[NbWindowContext alloc] init];
     ctx.app = app;
+    ctx.domain = app.mainDomain;
+    ctx.isInspectorPanel = NO;
     ctx.windowId = wid;
     ctx.nsWindow = nsWin;
 
@@ -1728,6 +1742,116 @@ int64_t nb_host_window_create(
   }
 }
 
+int64_t nb_host_panel_create_isolated(
+    int64_t app_handle,
+    const uint8_t *title_utf8,
+    int32_t title_len,
+    int32_t width_pt,
+    int32_t height_pt) {
+  if (app_handle == 0 || width_pt <= 0 || height_pt <= 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    os_unfair_lock_lock(&app->_lock);
+    BOOL ok = [app ensurePipelinesReady];
+    os_unfair_lock_unlock(&app->_lock);
+    if (!ok) {
+      return 0;
+    }
+
+    nb_bootstrap_nsapp_if_needed(app);
+
+    NSString *title = @"Inspector";
+    if (title_utf8 != NULL && title_len > 0) {
+      NSString *decoded = [[NSString alloc] initWithBytes:title_utf8
+                                                   length:(NSUInteger)title_len
+                                                 encoding:NSUTF8StringEncoding];
+      if (decoded != nil) {
+        title = decoded;
+      }
+    }
+
+    NSWindowStyleMask style = NSWindowStyleMaskNonactivatingPanel |
+                              NSWindowStyleMaskTitled |
+                              NSWindowStyleMaskClosable |
+                              NSWindowStyleMaskResizable;
+    NSRect frame = NSMakeRect(0, 0, (CGFloat)width_pt, (CGFloat)height_pt);
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
+                                                styleMask:style
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    if (panel == nil) {
+      return 0;
+    }
+    [panel setReleasedWhenClosed:NO];
+    [panel setTitle:title];
+    [panel setAcceptsMouseMovedEvents:YES];
+    panel.becomesKeyOnlyIfNeeded = YES;
+    panel.hidesOnDeactivate = NO;
+    panel.floatingPanel = NO;
+
+    uint32_t wid = app.nextWindowId++;
+    if (wid == 0U) {
+      wid = app.nextWindowId++;
+    }
+
+    NbResourceDomain *isoDomain = [[NbResourceDomain alloc] initWithApp:app];
+    if (isoDomain == nil) {
+      return 0;
+    }
+
+    NbWindowContext *ctx = [[NbWindowContext alloc] init];
+    ctx.app = app;
+    ctx.domain = isoDomain;
+    ctx.isInspectorPanel = YES;
+    ctx.windowId = wid;
+    ctx.nsWindow = panel;
+
+    NbMetalView *view = [[NbMetalView alloc] initWithFrame:frame];
+    view.winCtx = ctx;
+    view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
+    view.wantsLayer = YES;
+    ctx.metalView = view;
+
+    NbWindowDelegate *del = [[NbWindowDelegate alloc] init];
+    del.winCtx = ctx;
+    ctx.delegate = del;
+
+    [panel setDelegate:del];
+    [panel setContentView:view];
+    [view syncDrawableMetricsAndEmit:NO];
+    ctx.lastNotifiedMetricsGen = ctx.metricsGen;
+    ctx.windowInitialized = YES;
+
+    app.windows[@(wid)] = ctx;
+    return (int64_t)(uintptr_t)CFBridgingRetain(ctx);
+  }
+}
+
+int64_t nb_host_window_resource_domain(int64_t window_handle) {
+  if (window_handle == 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.domain == nil) {
+      return 0;
+    }
+    return (int64_t)(uintptr_t)(__bridge void *)ctx.domain;
+  }
+}
+
+int32_t nb_host_window_is_key(int64_t window_handle) {
+  if (window_handle == 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    return (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow) ? 1 : 0;
+  }
+}
+
 void nb_host_window_show(int64_t window_handle) {
   if (window_handle == 0) {
     return;
@@ -1735,8 +1859,12 @@ void nb_host_window_show(int64_t window_handle) {
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     if (ctx.nsWindow != nil) {
-      [ctx.nsWindow makeKeyAndOrderFront:nil];
-      [NSApp activateIgnoringOtherApps:YES];
+      if (ctx.isInspectorPanel) {
+        [ctx.nsWindow orderFront:nil];
+      } else {
+        [ctx.nsWindow makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+      }
       if (ctx.metalView != nil) {
         [ctx.metalView syncDrawableMetricsAndEmit:ctx.windowInitialized];
       }
@@ -1815,18 +1943,26 @@ int32_t nb_host_window_get_metrics(
   }
 }
 
-int32_t nb_host_window_submit(
-    int64_t window_handle, const uint8_t *packet_bytes, int32_t packet_len) {
+int32_t nb_host_window_submit_ext(
+    int64_t window_handle,
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len) {
   if (window_handle == 0) {
     return NB_SUBMIT_RETRY;
   }
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
-    if (ctx.app == nil || ctx.metalView == nil) {
+    if (ctx.app == nil || ctx.domain == nil || ctx.metalView == nil) {
+      if (ctx != nil) {
+        ctx.liveResizeLastSubmit = NB_SUBMIT_RETRY;
+      }
       return NB_SUBMIT_RETRY;
     }
     CAMetalLayer *layer = [ctx.metalView metalLayer];
     if (layer == nil) {
+      ctx.liveResizeLastSubmit = NB_SUBMIT_RETRY;
       return NB_SUBMIT_RETRY;
     }
     int32_t expected_w = (int32_t)llround(layer.drawableSize.width);
@@ -1837,9 +1973,15 @@ int32_t nb_host_window_submit(
     if (!(expected_scale > 0.0f)) {
       expected_scale = (ctx.scaleFactor > 0.0f) ? ctx.scaleFactor : 1.0f;
     }
-    // Validate packet dimensions, backing scale, and FULL_CLEAR before acquiring a drawable.
-    int32_t precheck = nb_metal_precheck_window_packet(
-        packet_bytes, packet_len, expected_w, expected_h, expected_scale);
+    os_unfair_lock_lock(&ctx.app->_lock);
+    BOOL pipes_ok = [ctx.app ensurePipelinesReady];
+    os_unfair_lock_unlock(&ctx.app->_lock);
+    uint32_t host_caps = pipes_ok ? NB_CAP_ALL : NB_CAP_NONE;
+
+    // Validate base + sidecar structure, caps, viewport, scale, and FULL_CLEAR BEFORE nextDrawable.
+    int32_t precheck = nb_metal_precheck_window_packet_ext(
+        base_bytes, base_len, sidecar_bytes, sidecar_len, host_caps,
+        expected_w, expected_h, expected_scale);
     if (precheck != NB_SUBMIT_ACCEPTED) {
       ctx.liveResizeLastSubmit = precheck;
       return precheck;
@@ -1852,12 +1994,17 @@ int32_t nb_host_window_submit(
     int32_t dw = (int32_t)drawable.texture.width;
     int32_t dh = (int32_t)drawable.texture.height;
     BOOL present_with_tx = ctx.inLiveResize && layer.presentsWithTransaction;
-    int32_t res = nb_metal_submit_to_texture(
-        ctx.app, drawable.texture, drawable, dw, dh, expected_scale,
-        present_with_tx, packet_bytes, packet_len, nil);
+    int32_t res = nb_metal_submit_ext_to_texture(
+        ctx.app, ctx.domain, drawable.texture, drawable, dw, dh, expected_scale,
+        present_with_tx, base_bytes, base_len, sidecar_bytes, sidecar_len, nil);
     ctx.liveResizeLastSubmit = res;
     return res;
   }
+}
+
+int32_t nb_host_window_submit(
+    int64_t window_handle, const uint8_t *packet_bytes, int32_t packet_len) {
+  return nb_host_window_submit_ext(window_handle, packet_bytes, packet_len, NULL, 0);
 }
 
 void nb_host_set_live_resize_callback(int64_t app_handle, NbLiveResizeCallback cb) {

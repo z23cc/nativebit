@@ -373,6 +373,8 @@ pub(all) enum SubmitResult {
   Retry
   NeedFull
   NeedReshape
+  UnsupportedFeature
+  NeedIconRefresh
 }
 
 ///|

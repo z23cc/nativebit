@@ -78,6 +78,9 @@ pub let ctrl_editable_text : UInt32 = 16U
 pub let ctrl_virtual_list : UInt32 = 32U
 
 ///|
+pub let ctrl_clip_rounded : UInt32 = 64U
+
+///|
 // Field presence bitmask constants for `PaintPatch` (pure scalar value, zero closures).
 let patch_bg : UInt32 = 1U
 

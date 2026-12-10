@@ -26,6 +26,10 @@ pub fn format_chord(UInt32) -> String
 
 pub fn fuzzy_match_score(String, String) -> Int32?
 
+pub fn inspector_panel_update(InspectorPanelModel, InspectorPanelEvent, @engine.InspectorSnapshot?) -> InspectorPanelModel
+
+pub fn[Msg] inspector_panel_view(InspectorPanelModel, @engine.InspectorSnapshot?, (InspectorPanelEvent) -> Msg, Theme, width_pt? : Float, height_pt? : Float) -> @element.Element[Msg]
+
 pub fn menu_action(UInt64, String, UInt32, shortcut_label? : String, disabled? : Bool) -> MenuItem
 
 pub fn menu_item_key(UInt64, UInt64) -> UInt64
@@ -124,6 +128,21 @@ pub fn EditField::new(text? : String) -> Self
 pub fn EditField::normalize_for_persist(Self) -> Self
 pub impl @json.FromJson for EditField
 pub impl @json.ToJson for EditField
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum InspectorPanelEvent {
+  SelectNode(Int32)
+  SelectTab(Int32)
+  ScrollBucketChanged(Int32)
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct InspectorPanelModel {
+  selected_idx : Int32
+  active_tab : Int32
+  scroll_bucket : Int32
+}
+pub fn InspectorPanelModel::new(selected_idx? : Int32, active_tab? : Int32, scroll_bucket? : Int32) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum MenuEvent {

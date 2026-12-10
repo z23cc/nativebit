@@ -195,6 +195,6 @@
 ---
 
 ## 6. 当前未验证项清单（开工前透明登记）
-1. `examples/web_preview` 最小预览器已于 P2.6 实测编译（`95,974B`），P2.8 将焦点域/Overlay/Persist 冷表完全隔离至 `sync_cold_after_reconcile` 侧表后，实测未压缩 `.wasm` 回落至 `97,211` 字节（`< 102,400B` 硬锁，余量 `5,189B`，且 `WebAssembly.Module.imports` 为空），CI `ubuntu-latest` 持续锁死体积与导入白名单。
+1. `examples/web_preview` 最小预览器已于 P2.6 实测编译（`95,974B`），P2.8 隔离冷表后为 `97,211B`，经热路径侵入式链表优化后降至 **`95,563B`**（`< 102,400B` 硬锁，余量 `6,837B`，且 `WebAssembly.Module.imports` 为空），CI `ubuntu-latest` 持续锁死体积与导入白名单。
 2. F3 探针已于 macOS 27.0.1 实测完成（覆盖 `interpretKeyEvents:` 全量 38 组组合键与 ABC/US/Dvorak/DVORAK-QWERTYCMD/Russian/RussianWin/Greek/Hebrew/Arabic `uchr` 表），P2.7 已落地 `nb_key_base_chars` 并将可控事件替身/真实 `NbMetalView` `keyDown:`+`keyUp:`+34k `SpillRef` 回归测试（`platform/macos/native/tests/test_f3_key_norm.m`）固化进 `macos-host` CI；当前仍**未**切换本机全局输入法在真实前台窗口物理敲击非拉丁键盘。
-3. P2.5–P2.8 已按规范落地并通过四后端与三模型评审；P2.9–P2.11 尚未开始功能代码修改，本文对应条目作为冻结规划规范，待按批实施与多模型复审。
+3. Wave 1（P2.5–P2.6）与 Wave 2（P2.7–P2.9a/P2.9b）已按规范全部落地并通过四后端、Metal 校验与三模型评审；Wave 3（P2.10–P2.11）尚未开始功能代码修改，待展开编码级详细规格后按批实施。

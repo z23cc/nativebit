@@ -709,6 +709,42 @@ fn acc_km_is_inside(
 }
 
 ///|
+fn Scene::match_keymap_entry(
+  self : Scene,
+  snap : AcceptedKeymapSnapshot,
+  entry_idx : Int32,
+  chord : UInt32,
+  cancel : Bool,
+) -> (KeymapMatch, Bool) {
+  let node = snap.nodes[entry_idx]
+  let live_ok = self.is_valid(node.id) &&
+    self.is_node_interactive_in_stack(node.id)
+  let live_enabled = live_ok &&
+    (self.control_flags[node.id.idx] & ctrl_disabled) == 0U
+  let live_sf = if live_ok { self.cold_scope_flags(node.id.idx) } else { 0U }
+  if live_enabled {
+    for bi = 0; bi < node.bind_len; bi = bi + 1 {
+      let idx = node.bind_start + bi
+      if snap.chords[idx] == chord {
+        return (
+          Command(node.id, node.action_scope, node.action_slot, snap.cmds[idx]),
+          false,
+        )
+      }
+    }
+    if cancel &&
+      (node.scope_flags & scope_dismissible) != 0U &&
+      (live_sf & scope_dismissible) != 0U {
+      return (Dismiss(node.id, node.action_scope, node.action_slot), false)
+    }
+  }
+  let hit_trap = live_ok &&
+    (node.scope_flags & scope_trap) != 0U &&
+    (live_sf & scope_trap) != 0U
+  (NoMatch, hit_trap)
+}
+
+///|
 /// Resolve L3 keymap & Cancel/Dismiss bubbling against the frozen `accepted_keymap` snapshot,
 /// cross-checked against live `Scene` validity, `ctrl_disabled`, and `focus_scope_flags`
 /// (matching `Scene::apply_key` on `accepted_hits`) so unmounted/disabled nodes from earlier
@@ -759,6 +795,16 @@ pub fn Scene::resolve_keymap_dispatch(
       walk = walk + 1
     }
   }
+  let main_e = if self.has_layer_stack() {
+    let main_id = self.layer_main_root()
+    if main_id.is_present() && self.is_node_interactive_in_stack(main_id) {
+      acc_km_entry_for(snap, main_id)
+    } else {
+      -1
+    }
+  } else {
+    -1
+  }
   let start_entry = if last_trap >= 0 {
     if foc_entry >= 0 && acc_km_is_inside(snap, foc_entry, last_trap) {
       foc_entry
@@ -773,38 +819,22 @@ pub fn Scene::resolve_keymap_dispatch(
   let cancel = is_cancel_chord(chord)
   let mut cur = start_entry
   let mut steps = 0
+  let mut visited_main = false
+  let mut stopped_at_trap = false
   let limit = snap.nodes.length()
   while cur >= 0 && cur < limit && steps < limit {
-    let node = snap.nodes[cur]
-    let live_ok = self.is_valid(node.id) &&
-      self.is_node_interactive_in_stack(node.id)
-    let live_enabled = live_ok &&
-      (self.control_flags[node.id.idx] & ctrl_disabled) == 0U
-    let live_sf = if live_ok { self.cold_scope_flags(node.id.idx) } else { 0U }
-    if live_enabled {
-      for bi = 0; bi < node.bind_len; bi = bi + 1 {
-        let idx = node.bind_start + bi
-        if snap.chords[idx] == chord {
-          return Command(
-            node.id,
-            node.action_scope,
-            node.action_slot,
-            snap.cmds[idx],
-          )
-        }
-      }
-      if cancel &&
-        (node.scope_flags & scope_dismissible) != 0U &&
-        (live_sf & scope_dismissible) != 0U {
-        return Dismiss(node.id, node.action_scope, node.action_slot)
-      }
+    if cur == main_e {
+      visited_main = true
     }
-    if live_ok &&
-      (node.scope_flags & scope_trap) != 0U &&
-      (live_sf & scope_trap) != 0U {
+    let (res, hit_trap) = self.match_keymap_entry(snap, cur, chord, cancel)
+    if !(res is NoMatch) {
+      return res
+    }
+    if hit_trap {
+      stopped_at_trap = true
       break
     }
-    cur = node.parent_entry
+    cur = snap.nodes[cur].parent_entry
     steps = steps + 1
   }
   // Ordered Overlay stack Cancel fallback (`docs/phase2-batch2-spec.md` §2.3):
@@ -836,6 +866,14 @@ pub fn Scene::resolve_keymap_dispatch(
         }
       }
       _ => ()
+    }
+  }
+  // When focus is inside a non-modal overlay sibling (no active Trap), unhandled shortcuts
+  // transparently fall through to the interactive `main` root of `layer_stack(main, layers)`.
+  if last_trap < 0 && !stopped_at_trap && !visited_main && main_e >= 0 {
+    let (res, _) = self.match_keymap_entry(snap, main_e, chord, cancel)
+    if !(res is NoMatch) {
+      return res
     }
   }
   NoMatch

@@ -190,9 +190,322 @@ test "Phase 2 P2.4 workbench CLI parser and all 4 built-in headless --script sui
   assert_true(parse_cli_args(["workbench", "--bogus"]) is Err(_))
   assert_true(run_headless_script("nonexistent") is Err(_))
 
-  // All 4 built-in deterministic scripts pass byte-identical double-run + hard invariants
+  // All 8 built-in deterministic scripts (P2.4 x4 + P2.9b x4) pass byte-identical double-run + hard invariants
   assert_true(run_headless_script("builtin") is Ok(_))
   assert_true(run_headless_script("ime-scroll-retry") is Ok(_))
   assert_true(run_headless_script("vl-100k") is Ok(_))
   assert_true(run_headless_script("stream-flood") is Ok(_))
+  assert_true(run_headless_script("focus-keymap") is Ok(_))
+  assert_true(run_headless_script("nested-menu") is Ok(_))
+  assert_true(run_headless_script("cmd-palette-ime") is Ok(_))
+  assert_true(run_headless_script("theme-hotswap") is Ok(_))
+}
+
+///|
+test "Phase 2 P2.9b workbench Metal render with open Command Palette & Nested Menu, 100x zero-layout Theme swap, and PersistSlice" {
+  let app = @macos_host.AppContext::new()
+  let shaper = @macos_host.MacosTextShaper::new(app)
+  let target = @macos_host.OffscreenTarget::new(app, 2160, 1400)
+  let host = @element.RecordingHostOutbound::new()
+  let clip = @element.MemoryClipboard::new()
+  let rt = @element.Runtime::new(
+    workbench_app(),
+    WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
+    1080.0,
+    700.0,
+    2.0,
+    clear_color=@nb.Color::rgb(13, 17, 26),
+  )
+  rt.set_persist_hooks(workbench_persist_hooks())
+  let submit_gpu = fn(pkt : FixedArray[Byte]) -> @engine.SubmitResult {
+    let r = target.submit_packet(pkt)
+    if r is Accepted {
+      let _ = target.read_pixel(0, 0)
+    }
+    r
+  }
+  assert_eq(
+    rt.frame_with_host([], 1000UL, shaper, host, clip, submit_gpu),
+    Some(Accepted),
+  )
+
+  // 1. Open nested submenu via Cmd+M -> Down -> Right on real Metal/CoreText and verify audit #5 & viewport bounds
+  assert_eq(
+    rt.frame_with_host(
+      [
+        Key(
+          1U,
+          2000UL,
+          46U,
+          @engine.mod_meta,
+          Down,
+          false,
+          false,
+          0U,
+          0UL,
+          "m",
+          [],
+        ),
+      ],
+      2000UL,
+      shaper,
+      host,
+      clip,
+      submit_gpu,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.state().menu.levels.length(), 1)
+  assert_eq(
+    rt.frame_with_host(
+      [
+        Key(1U, 3000UL, 125U, 0U, Down, false, false, 0U, 0UL, "", []),
+        Key(1U, 3001UL, 124U, 0U, Down, false, false, 0U, 0UL, "", []),
+      ],
+      3001UL,
+      shaper,
+      host,
+      clip,
+      submit_gpu,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.state().menu.levels.length(), 2)
+  // Native titlebar drag rects MUST be suppressed while menu is open (prevents hijacking OutsideClick)
+  assert_eq(compute_safe_drag_rects(rt.scene(), rt.state()).length(), 0)
+  // Both menu panels must sit strictly inside viewport (0..1080, 0..700) — submenu flips left near right edge!
+  let root_menu_id = rt.scene().find_by_key(wb_menu_root_id)
+  let sub_menu_id = rt.scene().find_by_key(wb_menu_nav_id)
+  match (rt.scene().abs_rect(root_menu_id), rt.scene().abs_rect(sub_menu_id)) {
+    (Some(rr), Some(sr)) => {
+      assert_true(rr.x >= 0.0 && rr.x + rr.w <= 1080.0 + 0.5)
+      assert_true(rr.y >= 0.0 && rr.y + rr.h <= 700.0 + 0.5)
+      assert_true(sr.x >= 0.0 && sr.x + sr.w <= 1080.0 + 0.5)
+      assert_true(sr.y >= 0.0 && sr.y + sr.h <= 700.0 + 0.5)
+    }
+    _ => assert_true(false)
+  }
+  let audit_menu = rt.audit_last_accepted()
+  assert_eq(audit_menu.stale, false)
+  assert_eq(audit_menu.hard_count(), 0)
+
+  // 2. Open modal Command Palette via Cmd+K (closes menu), verify modal inert_floor > 0,
+  //    continuous Chinese IME composition (0 discards during composition), and audit #5 Pass
+  assert_eq(
+    rt.frame_with_host(
+      [
+        Key(
+          1U,
+          4000UL,
+          40U,
+          @engine.mod_meta,
+          Down,
+          false,
+          false,
+          0U,
+          0UL,
+          "k",
+          [],
+        ),
+      ],
+      4000UL,
+      shaper,
+      host,
+      clip,
+      submit_gpu,
+    ),
+    Some(Accepted),
+  )
+  assert_true(rt.state().palette.open)
+  assert_false(rt.state().menu.is_open())
+  assert_true(rt.scene().inert_floor() > 0)
+  // Native titlebar drag rects MUST be suppressed while modal Command Palette is open
+  assert_eq(compute_safe_drag_rects(rt.scene(), rt.state()).length(), 0)
+  // Modal trap MUST block main_root global shortcuts (Cmd+M must NOT open menu behind modal!)
+  let _ = rt.frame_with_host(
+    [
+      Key(1U, 4100UL, 46U, @engine.mod_meta, Down, false, false, 0U, 0UL, "m", []),
+    ],
+    4100UL,
+    shaper,
+    host,
+    clip,
+    submit_gpu,
+  )
+  assert_false(rt.state().menu.is_open())
+  // Chinese IME composition inside palette must produce 0 discard_ime while composing
+  let discards_before_comp = host.discard_ime_count
+  let pal_sess = rt.ime_session_id()
+  assert_eq(
+    rt.frame_with_host(
+      [
+        Key(1U, 4200UL, 37U, 0U, Down, false, false, pal_sess, 1UL, "l", [
+          SetMarkedText(-1, 0, 0, 7, "liebiao", [
+            { start: 0U, len: 7U, style: 1U, },
+          ]),
+        ]),
+      ],
+      4200UL,
+      shaper,
+      host,
+      clip,
+      submit_gpu,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(host.discard_ime_count, discards_before_comp)
+  assert_eq(rt.state().palette.query.committed_text(), "")
+  assert_eq(
+    rt.frame_with_host(
+      [
+        Key(
+          1U,
+          4300UL,
+          @engine.key_code_synthetic_ime,
+          0U,
+          Down,
+          true,
+          true,
+          pal_sess,
+          2UL,
+          "",
+          [InsertText(-1, 0, "列表")],
+        ),
+      ],
+      4300UL,
+      shaper,
+      host,
+      clip,
+      submit_gpu,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(host.discard_ime_count, discards_before_comp)
+  assert_eq(rt.state().palette.query.committed_text(), "列表")
+  let audit_pal = rt.audit_last_accepted()
+  assert_eq(audit_pal.stale, false)
+  assert_eq(audit_pal.overlay_status, Pass)
+  assert_eq(audit_pal.hard_count(), 0)
+
+  // Close Command Palette via Esc
+  assert_eq(
+    rt.frame_with_host(
+      [Key(1U, 5000UL, 53U, 0U, Down, false, false, 0U, 0UL, "", [])],
+      5000UL,
+      shaper,
+      host,
+      clip,
+      submit_gpu,
+    ),
+    Some(Accepted),
+  )
+  assert_false(rt.state().palette.open)
+  // Closing all overlays restores safe drag rects
+  assert_eq(compute_safe_drag_rects(rt.scene(), rt.state()).length(), 1)
+  // Verify roving toolbar actually moves focus to wb-btn-palette on Right arrow
+  assert_eq(
+    rt.frame_with_host(
+      [Key(1U, 5100UL, 48U, 0U, Down, false, false, 0U, 0UL, "", [])],
+      5100UL,
+      shaper,
+      host,
+      clip,
+      submit_gpu,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.scene().focused_id(), rt.scene().find_by_key(wb_menu_anchor_key))
+  assert_eq(
+    rt.frame_with_host(
+      [Key(1U, 5200UL, 124U, 0U, Down, false, false, 0U, 0UL, "", [])],
+      5200UL,
+      shaper,
+      host,
+      clip,
+      submit_gpu,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(
+    rt.scene().focused_id(),
+    rt.scene().find_by_key(@element.hash_key_str("wb-btn-palette")),
+  )
+
+  // 3. 100 consecutive Theme hot-swaps: 0 layout_runs delta and 0 StyleTable live_count growth
+  let (_, layout_before, _) = rt.stats()
+  let style_before = rt.scene().style_table_live_count()
+  for i = 0; i < 100; i = i + 1 {
+    let want_dark = i % 2 == 1
+    assert_eq(
+      rt.frame_with_host(
+        [Signal(1U, 6000UL + i.to_uint64(), AppearanceChanged(want_dark))],
+        6000UL + i.to_uint64(),
+        shaper,
+        host,
+        clip,
+        fn(_) { Accepted },
+      ),
+      Some(Accepted),
+    )
+  }
+  let (_, layout_after, _) = rt.stats()
+  assert_eq(layout_after - layout_before, 0)
+  assert_eq(rt.scene().style_table_live_count(), style_before)
+
+  // 4. PersistSlice export & restore preserves Light theme, active_row, focused_key, and 100k VL anchor,
+  //    and rejects overflowing Int32 payloads cleanly without wrapping.
+  assert_eq(wb_parse_i32_simple("4294967296"), None)
+  assert_eq(wb_parse_i32_simple("-2147483649"), None)
+  assert_eq(wb_parse_i32_simple("2147483647"), Some(2147483647))
+  assert_eq(wb_parse_i32_simple("-2147483648"), Some(-2147483648))
+  rt.dispatch_msg(SetDark(false))
+  rt.dispatch_msg(JumpToRow(50_000))
+  rt.request_scroll(wb_vl_key, 0.0, 1_000_000.5)
+  assert_eq(
+    rt.frame_with_host([], 7000UL, shaper, host, clip, submit_gpu),
+    Some(Accepted),
+  )
+  let bundle = rt.export_persist_slice()
+
+  let rt2 = @element.Runtime::new(
+    workbench_app(),
+    WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
+    1080.0,
+    700.0,
+    2.0,
+    clear_color=@base.Theme::dark().bg_surface,
+  )
+  rt2.set_persist_hooks(workbench_persist_hooks())
+  assert_eq(
+    rt2.frame_with_host([], 1000UL, shaper, host, clip, submit_gpu),
+    Some(Accepted),
+  )
+  // Overflow payload MUST be rejected (app_restored == false)
+  let bad_rep = rt2.restore_persist_slice(
+    "NBPS 1 1 1 0000000000000000 0\nA 0;4294967296;4294967297",
+  )
+  assert_false(bad_rep.app_restored)
+  assert_eq(rt2.state().dark, true)
+  assert_eq(rt2.state().vl.active, 0)
+
+  let rep = rt2.restore_persist_slice(bundle)
+  assert_false(rep.version_mismatch)
+  assert_true(rep.app_restored)
+  assert_eq(rt2.state().dark, false)
+  assert_eq(rt2.state().vl.active, 50_000)
+  assert_eq(
+    rt2.frame_with_host([], 2000UL, shaper, host, clip, submit_gpu),
+    Some(Accepted),
+  )
+  let rep_after = rt2.last_restore_report().unwrap()
+  assert_true(rep_after.focus_restored)
+  assert_eq(
+    rt2.scene().focused_id(),
+    rt2.scene().find_by_key(@element.hash_key_str("wb-btn-palette")),
+  )
+  let vl2_id = rt2.scene().find_by_key(wb_vl_key)
+  assert_eq(rt2.scene().scroll_offset_d(vl2_id), Some((0.0, 1_000_000.5)))
+
+  target.destroy()
+  app.destroy()
 }

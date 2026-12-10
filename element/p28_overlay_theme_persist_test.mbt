@@ -1084,3 +1084,208 @@ test "p28: Codex R1 regressions (Retry wheel block, Retry shifted layer_idx moda
     assert_false(rt_chain.state()[i])
   }
 }
+
+///|
+struct P29bLayerKmState {
+  show_menu : Bool
+  show_modal : Bool
+  cmds : Array[UInt32]
+}
+
+///|
+enum P29bLayerKmMsg {
+  LkCmd(UInt32)
+  LkDismissMenu
+  LkDismissModal
+}
+
+///|
+test "p29b: layer_stack main_root keymap works unfocused and from non-modal overlay, but stays blocked by modal trap" {
+  let cmd_k = @engine.chord_char(@engine.mod_meta, 'k')
+  let cmd_m = @engine.chord_char(@engine.mod_meta, 'm')
+  let app : @element.App[P29bLayerKmState, P29bLayerKmMsg] = {
+    update: fn(s, msg) {
+      match msg {
+        LkCmd(c) => {
+          let next_cmds = s.cmds.copy()
+          next_cmds.push(c)
+          if c == 1U {
+            { show_menu: true, show_modal: false, cmds: next_cmds, }
+          } else if c == 2U {
+            { show_menu: false, show_modal: true, cmds: next_cmds, }
+          } else {
+            { ..s, cmds: next_cmds, }
+          }
+        }
+        LkDismissMenu => { ..s, show_menu: false, }
+        LkDismissModal => { ..s, show_modal: false, }
+      }
+    },
+    view: fn(s) {
+      let main_root = @element.div()
+        .key_str("lk_main")
+        .w_pt(400.0)
+        .h_pt(300.0)
+        .keymap([(cmd_m, 1U), (cmd_k, 2U)], fn(c) { LkCmd(c) })
+      let layers : Array[@element.OverlayEntry[P29bLayerKmMsg]] = []
+      if s.show_menu {
+        layers.push(
+          @element.overlay_entry(
+            @element.hash_key_str("lk_menu"),
+            @element.div()
+            .key_str("lk_menu_body")
+            .w_pt(120.0)
+            .h_pt(80.0)
+            .focusable(),
+            modal=false,
+            autofocus=true,
+            on_dismiss=fn(_) { LkDismissMenu },
+          ),
+        )
+      }
+      if s.show_modal {
+        layers.push(
+          @element.overlay_entry(
+            @element.hash_key_str("lk_modal"),
+            @element.div()
+            .key_str("lk_modal_body")
+            .w_pt(160.0)
+            .h_pt(100.0)
+            .focusable(),
+            modal=true,
+            autofocus=true,
+            on_dismiss=fn(_) { LkDismissModal },
+          ),
+        )
+      }
+      @element.layer_stack(main_root, layers)
+    },
+    on_host: fn(_) { None },
+  }
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let host = @element.RecordingHostOutbound::new()
+  let clip = @element.MemoryClipboard::new()
+  let rt = @element.Runtime::new(
+    app,
+    { show_menu: false, show_modal: false, cmds: [], },
+    400.0,
+    300.0,
+    1.0,
+  )
+  let _ = rt.frame_with_host([], 1000UL, shaper, host, clip, fn(_) { Accepted })
+  assert_false(rt.scene().focused_id().is_present())
+
+  // 1. Unfocused window: Cmd+M reaches main_root inside layer_stack and opens non-modal menu
+  let _ = rt.frame_with_host(
+    [
+      Key(1U, 2000UL, 46U, @engine.mod_meta, Down, false, false, 0U, 0UL, "m", []),
+    ],
+    2000UL,
+    shaper,
+    host,
+    clip,
+    fn(_) { Accepted },
+  )
+  assert_true(rt.state().show_menu)
+  assert_eq(rt.state().cmds, [1U])
+
+  // 2. Focus inside non-modal menu: Cmd+K falls through to main_root and switches to modal
+  let _ = rt.frame_with_host(
+    [
+      Key(1U, 3000UL, 40U, @engine.mod_meta, Down, false, false, 0U, 0UL, "k", []),
+    ],
+    3000UL,
+    shaper,
+    host,
+    clip,
+    fn(_) { Accepted },
+  )
+  assert_false(rt.state().show_menu)
+  assert_true(rt.state().show_modal)
+  assert_eq(rt.state().cmds, [1U, 2U])
+
+  // 3. Focus inside modal trap: Cmd+M MUST NOT leak to main_root!
+  let _ = rt.frame_with_host(
+    [
+      Key(1U, 4000UL, 46U, @engine.mod_meta, Down, false, false, 0U, 0UL, "m", []),
+    ],
+    4000UL,
+    shaper,
+    host,
+    clip,
+    fn(_) { Accepted },
+  )
+  assert_true(rt.state().show_modal)
+  assert_false(rt.state().show_menu)
+  assert_eq(rt.state().cmds, [1U, 2U])
+
+  // 4. Esc still dismisses modal cleanly
+  let _ = rt.frame_with_host(
+    [Key(1U, 5000UL, 53U, 0U, Down, false, false, 0U, 0UL, "", [])],
+    5000UL,
+    shaper,
+    host,
+    clip,
+    fn(_) { Accepted },
+  )
+  assert_false(rt.state().show_modal)
+
+  // 5. P1 regression: unfocused window + open non-modal dismissible overlay (autofocus=false)
+  //    + Esc bound on main_root -> Esc MUST dismiss the overlay BEFORE main_root's Esc binding!
+  let esc_chord = @engine.chord_key(0U, 53U)
+  let nofocus_app : @element.App[P29bLayerKmState, P29bLayerKmMsg] = {
+    update: app.update,
+    view: fn(s) {
+      let main_root = @element.div()
+        .key_str("lk2_main")
+        .w_pt(400.0)
+        .h_pt(300.0)
+        .keymap([(esc_chord, 7U)], fn(c) { LkCmd(c) })
+      let layers : Array[@element.OverlayEntry[P29bLayerKmMsg]] = []
+      if s.show_menu {
+        layers.push(
+          @element.overlay_entry(
+            @element.hash_key_str("lk2_pop"),
+            @element.div().key_str("lk2_pop_body").w_pt(120.0).h_pt(80.0),
+            modal=false,
+            autofocus=false,
+            on_dismiss=fn(_) { LkDismissMenu },
+          ),
+        )
+      }
+      @element.layer_stack(main_root, layers)
+    },
+    on_host: fn(_) { None },
+  }
+  let rt_nf = @element.Runtime::new(
+    nofocus_app,
+    { show_menu: true, show_modal: false, cmds: [], },
+    400.0,
+    300.0,
+    1.0,
+  )
+  let _ = rt_nf.frame_with_host([], 1000UL, shaper, host, clip, fn(_) {
+    Accepted
+  })
+  assert_false(rt_nf.scene().focused_id().is_present())
+  let _ = rt_nf.frame_with_host(
+    [Key(1U, 2000UL, 53U, 0U, Down, false, false, 0U, 0UL, "", [])],
+    2000UL,
+    shaper,
+    host,
+    clip,
+    fn(_) { Accepted },
+  )
+  assert_false(rt_nf.state().show_menu)
+  assert_eq(rt_nf.state().cmds, [])
+  // Once the overlay is closed, unfocused Esc now falls through cleanly to main_root's Esc binding!
+  let _ = rt_nf.frame_with_host(
+    [Key(1U, 3000UL, 53U, 0U, Down, false, false, 0U, 0UL, "", [])],
+    3000UL,
+    shaper,
+    host,
+    clip,
+    fn(_) { Accepted },
+  )
+  assert_eq(rt_nf.state().cmds, [7U])
+}

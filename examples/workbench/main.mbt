@@ -5,6 +5,27 @@ let wb_vl_key : UInt64 = @element.hash_key_str("wb-virtual-list")
 let wb_drag_spacer_key : UInt64 = @element.hash_key_str("wb-drag-spacer")
 
 ///|
+let wb_search_key : UInt64 = @element.hash_key_str("wb-search-input")
+
+///|
+let wb_editor_key : UInt64 = @element.hash_key_str("wb-ime-editor")
+
+///|
+let wb_menu_anchor_key : UInt64 = @element.hash_key_str("wb-btn-menu")
+
+///|
+let wb_palette_id : UInt64 = @element.hash_key_str("wb-command-palette")
+
+///|
+let wb_menu_root_id : UInt64 = @element.hash_key_str("wb-menu-root")
+
+///|
+let wb_menu_nav_id : UInt64 = @element.hash_key_str("wb-menu-nav")
+
+///|
+let wb_menu_stream_id : UInt64 = @element.hash_key_str("wb-menu-stream")
+
+///|
 let wb_stream_replace_id : UInt32 = 10U
 
 ///|
@@ -14,15 +35,164 @@ let wb_stream_append_id : UInt32 = 5U
 let wb_row_h_pt : Double = 20.0
 
 ///|
+let wb_cmd_open_palette : UInt32 = 100U
+
+///|
+let wb_cmd_toggle_theme : UInt32 = 101U
+
+///|
+let wb_cmd_toggle_menu : UInt32 = 102U
+
+///|
+let wb_cmd_toggle_streams : UInt32 = 103U
+
+///|
+let wb_cmd_cancel_stream : UInt32 = 104U
+
+///|
+let wb_cmd_next_epoch : UInt32 = 105U
+
+///|
+let wb_cmd_jump_top : UInt32 = 106U
+
+///|
+let wb_cmd_jump_mid : UInt32 = 107U
+
+///|
+let wb_cmd_jump_bot : UInt32 = 108U
+
+///|
+let wb_cmd_clear_search : UInt32 = 109U
+
+///|
+fn wb_shortcuts() -> Array[@base.Shortcut] {
+  let out : Array[@base.Shortcut] = []
+  let specs : Array[(String, UInt32)] = [
+    ("cmd+k", wb_cmd_open_palette),
+    ("cmd+shift+t", wb_cmd_toggle_theme),
+    ("cmd+m", wb_cmd_toggle_menu),
+    ("cmd+shift+s", wb_cmd_toggle_streams),
+  ]
+  for pair in specs {
+    if @base.shortcut(pair.0, pair.1) is Some(sc) {
+      out.push(sc)
+    }
+  }
+  out
+}
+
+///|
+fn wb_command_items() -> Array[@base.CommandItem] {
+  [
+    @base.command_item(
+      wb_cmd_toggle_theme,
+      "切换深浅色主题 · Toggle Theme",
+      subtitle="dark light appearance",
+      shortcut_label="⇧⌘T",
+    ),
+    @base.command_item(
+      wb_cmd_jump_top,
+      "列表顶部 #0 · Jump Top",
+      subtitle="virtual list top row 0",
+    ),
+    @base.command_item(
+      wb_cmd_jump_mid,
+      "列表中部 #50,000 · Jump Mid",
+      subtitle="virtual list middle 50k",
+    ),
+    @base.command_item(
+      wb_cmd_jump_bot,
+      "列表底部 #99,999 · Jump Bottom",
+      subtitle="virtual list bottom end",
+    ),
+    @base.command_item(
+      wb_cmd_toggle_streams,
+      "启动/暂停后台流 · Toggle StreamGate",
+      subtitle="stream replace append",
+      shortcut_label="⇧⌘S",
+    ),
+    @base.command_item(
+      wb_cmd_cancel_stream,
+      "取消当前流世代 · Cancel Stream",
+      subtitle="stream cancel epoch",
+    ),
+    @base.command_item(
+      wb_cmd_next_epoch,
+      "递增流世代 · Next Stream Epoch",
+      subtitle="stream epoch",
+    ),
+    @base.command_item(
+      wb_cmd_toggle_menu,
+      "打开工作台菜单 · Open Menu",
+      subtitle="nested menu popover",
+      shortcut_label="⌘M",
+    ),
+    @base.command_item(
+      wb_cmd_clear_search,
+      "清空搜索框 · Clear Search",
+      subtitle="search input clear",
+    ),
+  ]
+}
+
+///|
+fn wb_menu_items(menu_id : UInt64) -> Array[@base.MenuItem] {
+  if menu_id == wb_menu_root_id {
+    [
+      @base.menu_action(
+        1UL,
+        "命令面板…",
+        wb_cmd_open_palette,
+        shortcut_label="⌘K",
+      ),
+      @base.menu_submenu(2UL, "导航跳转", wb_menu_nav_id),
+      @base.menu_separator(3UL),
+      @base.menu_submenu(4UL, "后台流控制", wb_menu_stream_id),
+      @base.menu_separator(5UL),
+      @base.menu_action(
+        6UL,
+        "切换深浅色主题",
+        wb_cmd_toggle_theme,
+        shortcut_label="⇧⌘T",
+      ),
+      @base.menu_action(7UL, "禁用占位项", 999U, disabled=true),
+    ]
+  } else if menu_id == wb_menu_nav_id {
+    [
+      @base.menu_action(11UL, "列表顶部 #0", wb_cmd_jump_top),
+      @base.menu_action(12UL, "列表中部 #50,000", wb_cmd_jump_mid),
+      @base.menu_action(13UL, "列表底部 #99,999", wb_cmd_jump_bot),
+    ]
+  } else if menu_id == wb_menu_stream_id {
+    [
+      @base.menu_action(
+        21UL,
+        "切换后台流",
+        wb_cmd_toggle_streams,
+        shortcut_label="⇧⌘S",
+      ),
+      @base.menu_action(22UL, "取消当前世代", wb_cmd_cancel_stream),
+      @base.menu_action(23UL, "递增世代 Epoch+", wb_cmd_next_epoch),
+    ]
+  } else {
+    []
+  }
+}
+
+///|
 enum WorkbenchMsg {
   SetWinMetrics(Int32, Int32, Float, Float, Float)
   SetViewportOnly(Int32, Int32, Float)
-  SetVlBucket(Int32)
-  SetVlActive(Int32)
+  SetDark(Bool)
+  VlEv(@base.VirtualListEvent)
   JumpToRow(Int32)
-  EditSearch(@engine.TextEditState)
-  SubmitSearch(String)
+  SearchEv(@base.TextInputEvent)
   EditEditor(@engine.TextEditState)
+  PaletteEv(@base.CommandPaletteEvent)
+  MenuEv(@base.MenuEvent)
+  RunCommand(UInt32)
+  ToggleMenu
+  OpenPalette
   ToggleTheme
   ToggleStreams
   RequestCancelStream
@@ -43,13 +213,15 @@ struct WorkbenchState {
   dark : Bool
   should_close : Bool
   total_rows : Int32
-  vl_bucket : Int32
-  active_row : Int32
+  vl : @base.VirtualListModel
   jump_req_gen : Int32
   jump_req_row : Int32
-  search_input : @engine.TextEditState
+  search : @base.TextInputModel
   last_search : String
   editor_input : @engine.TextEditState
+  palette : @base.CommandPaletteModel
+  menu : @base.MenuModel
+  last_command : UInt32
   streams_on : Bool
   replace_status : String
   replace_count : Int32
@@ -60,6 +232,15 @@ struct WorkbenchState {
   append_saw_gap : Bool
   cancel_req_gen : Int32
   new_epoch_req_gen : Int32
+}
+
+///|
+fn WorkbenchState::theme(self : WorkbenchState) -> @base.Theme {
+  if self.dark {
+    @base.Theme::dark()
+  } else {
+    @base.Theme::light()
+  }
 }
 
 ///|
@@ -86,15 +267,17 @@ fn WorkbenchState::initial(
     dark: true,
     should_close: false,
     total_rows,
-    vl_bucket: 0,
-    active_row: 0,
+    vl: @base.VirtualListModel::new(active=0, bucket=0, selected=-1),
     jump_req_gen: 0,
     jump_req_row: 0,
-    search_input: @engine.TextEditState::new(text="搜索或输入命令 🚀"),
+    search: @base.TextInputModel::new(text="搜索或输入命令 🚀"),
     last_search: "",
     editor_input: @engine.TextEditState::new(
-      text="NativeBit Phase 2 迷你工作台 🚀\n支持不断连中文 IME 组合输入与触控板滚动\nLine 03: 10 万行 VirtualList + Double 虚拟原点\nLine 04: StreamGate Replace / Append 过期世代丢弃\nLine 05: 试试开启右上角「启动流」并在本框内打中文拼音\nLine 06: 候选窗应实时跟随光标且零断连\nLine 07: Cmd+A / Cmd+C / Cmd+X / Cmd+V 剪贴板联调\nLine 08: 拖动窗口顶部融合标题栏空白区可拖窗 / 双击缩放\nLine 09: 左侧 100,000 行列表支持滚轮、惯性与 Up/Down 导航\nLine 10: 点击 Top / #50k / Bottom 按钮一步跳转\nLine 11: 底部 +0.1pt 微滚保持 IEEE-754 Double 精度\nLine 12: 桶内滚动 view_runs 与 layout_runs 增量为 0\nLine 13: 跨桶滚动当帧收敛零空白帧\nLine 14: TextOverlay 四层绘制：选区下 / 字形中 / 下划线与光标上\nLine 15: 单行搜索框支持 Return 提交状态回显\nLine 16: 流开关关闭时主循环进入 wait_ms=-1 零 CPU 休眠\nLine 17: 流开关开启时按 16ms 时间步进避免打字加速灌流\nLine 18: Replace 覆盖流仅保留字典序最新 (epoch, seq)\nLine 19: Append 追加流严格到达序合并并显式标记缺号\nLine 20: Cancel 立即丢弃旧世代待发载荷与迟到块\nLine 21: Epoch+ 切代重置流上下文\nLine 22: 点击顶部太阳/月亮按钮切换深浅色主题\nLine 23: 拖动窗口边缘 Live Resize 实时同步虚拟列表高度\nLine 24: 融合标题栏 drag_rects 仅在 Accepted 后按同代 metricsGen 发布\nLine 25: 鼠标悬停文本框自动切 IBeam，移出恢复 Arrow\nLine 26: 组合态期间触控板上下滚动，候选窗实时跟随\nLine 27: 点击候选窗选词或按空格提交，零重复派发\nLine 28: 在这里继续输入中文、英文与 Emoji ✨",
+      text="NativeBit Phase 2 迷你工作台 🚀\n支持不断连中文 IME 组合输入与触控板滚动\nLine 03: 10 万行 VirtualList + Double 虚拟原点\nLine 04: StreamGate Replace / Append 过期世代丢弃\nLine 05: 试试开启右上角「启动流」并在本框内打中文拼音\nLine 06: 候选窗应实时跟随光标且零断连\nLine 07: Cmd+A / Cmd+C / Cmd+X / Cmd+V 剪贴板联调\nLine 08: 拖动窗口顶部融合标题栏空白区可拖窗 / 双击缩放\nLine 09: 左侧 100,000 行列表支持滚轮、惯性与 Up/Down 导航\nLine 10: 点击 Top / #50k / Bottom 按钮一步跳转\nLine 11: 底部 +0.1pt 微滚保持 IEEE-754 Double 精度\nLine 12: 桶内滚动 view_runs 与 layout_runs 增量为 0\nLine 13: 跨桶滚动当帧收敛零空白帧\nLine 14: TextOverlay 四层绘制：选区下 / 字形中 / 下划线与光标上\nLine 15: 单行搜索框支持 Return 提交状态回显\nLine 16: 流开关关闭时主循环进入 wait_ms=-1 零 CPU 休眠\nLine 17: 流开关开启时按 16ms 时间步进避免打字加速灌流\nLine 18: Replace 覆盖流仅保留字典序最新 (epoch, seq)\nLine 19: Append 追加流严格到达序合并并显式标记缺号\nLine 20: Cancel 立即丢弃旧世代待发载荷与迟到块\nLine 21: Epoch+ 切代重置流上下文\nLine 22: 按 Cmd+K 打开命令面板（支持中文 IME 不断连过滤）\nLine 23: 按 Cmd+M 或点击「菜单 ▾」体验嵌套子菜单与翻边\nLine 24: 按 Cmd+Shift+T 或系统深浅色切换零布局热换 Theme\nLine 25: 鼠标悬停文本框自动切 IBeam，移出恢复 Arrow\nLine 26: 组合态期间触控板上下滚动，候选窗实时跟随\nLine 27: 点击候选窗选词或按空格提交，零重复派发\nLine 28: 在这里继续输入中文、英文与 Emoji ✨",
     ),
+    palette: @base.CommandPaletteModel::closed(),
+    menu: @base.MenuModel::closed(),
+    last_command: 0U,
     streams_on: false,
     replace_status: "idle (0 updates)",
     replace_count: 0,
@@ -143,6 +326,68 @@ fn wb_trim_log_tail(s : String, max_u16 : Int32) -> String {
 }
 
 ///|
+fn wb_jump_to_row(state : WorkbenchState, row : Int32) -> WorkbenchState {
+  let clamped = if state.total_rows <= 0 {
+    0
+  } else {
+    row.clamp(min=0, max=state.total_rows - 1)
+  }
+  {
+    ..state,
+    vl: { ..state.vl, active: clamped, selected: clamped, },
+    jump_req_gen: state.jump_req_gen + 1,
+    jump_req_row: clamped,
+  }
+}
+
+///|
+fn wb_execute_command(state : WorkbenchState, cmd : UInt32) -> WorkbenchState {
+  let base_st = { ..state, last_command: cmd, }
+  if cmd == wb_cmd_open_palette {
+    let (next_pal, _) = @base.command_palette_update(
+      base_st.palette,
+      Open,
+      wb_command_items(),
+    )
+    { ..base_st, palette: next_pal, menu: @base.MenuModel::closed(), }
+  } else if cmd == wb_cmd_toggle_theme {
+    { ..base_st, dark: !base_st.dark, }
+  } else if cmd == wb_cmd_toggle_menu {
+    if base_st.menu.is_open() {
+      { ..base_st, menu: @base.MenuModel::closed(), }
+    } else {
+      let (next_menu, _) = @base.menu_update(
+        base_st.menu,
+        Open(wb_menu_root_id),
+        wb_menu_items,
+      )
+      {
+        ..base_st,
+        menu: next_menu,
+        palette: @base.CommandPaletteModel::closed(),
+      }
+    }
+  } else if cmd == wb_cmd_toggle_streams {
+    { ..base_st, streams_on: !base_st.streams_on, }
+  } else if cmd == wb_cmd_cancel_stream {
+    { ..base_st, cancel_req_gen: base_st.cancel_req_gen + 1, }
+  } else if cmd == wb_cmd_next_epoch {
+    { ..base_st, new_epoch_req_gen: base_st.new_epoch_req_gen + 1, }
+  } else if cmd == wb_cmd_jump_top {
+    wb_jump_to_row(base_st, 0)
+  } else if cmd == wb_cmd_jump_mid {
+    wb_jump_to_row(base_st, 50_000)
+  } else if cmd == wb_cmd_jump_bot {
+    wb_jump_to_row(base_st, base_st.total_rows - 1)
+  } else if cmd == wb_cmd_clear_search {
+    let (next_search, _) = @base.text_input_update(base_st.search, Clear)
+    { ..base_st, search: next_search, last_search: "", }
+  } else {
+    base_st
+  }
+}
+
+///|
 fn workbench_update(
   state : WorkbenchState,
   msg : WorkbenchMsg,
@@ -163,28 +408,53 @@ fn workbench_update(
       }
     SetViewportOnly(w_px, h_px, sc) =>
       { ..state, w_px, h_px, scale: if sc > 0.0 { sc } else { state.scale }, }
-    SetVlBucket(b) => { ..state, vl_bucket: b, }
-    SetVlActive(row) => { ..state, active_row: row, }
-    JumpToRow(row) => {
-      let clamped = if state.total_rows <= 0 {
-        0
-      } else if row < 0 {
-        0
-      } else if row >= state.total_rows {
-        state.total_rows - 1
-      } else {
-        row
+    SetDark(is_dark) => { ..state, dark: is_dark, }
+    VlEv(ev) => {
+      let (next_vl, _) = @base.virtual_list_update(
+        state.vl,
+        ev,
+        state.total_rows,
+      )
+      { ..state, vl: next_vl, }
+    }
+    JumpToRow(row) => wb_jump_to_row(state, row)
+    SearchEv(ev) => {
+      let (next_search, outcome) = @base.text_input_update(state.search, ev)
+      let next_last = match outcome {
+        Submitted(txt) => txt
+        Changed(txt) if txt.length() == 0 => ""
+        _ => state.last_search
       }
-      {
-        ..state,
-        active_row: clamped,
-        jump_req_gen: state.jump_req_gen + 1,
-        jump_req_row: clamped,
+      { ..state, search: next_search, last_search: next_last, }
+    }
+    EditEditor(es) => { ..state, editor_input: es, }
+    PaletteEv(ev) => {
+      let (next_pal, outcome) = @base.command_palette_update(
+        state.palette,
+        ev,
+        wb_command_items(),
+      )
+      let st1 = { ..state, palette: next_pal, }
+      match outcome {
+        Run(cmd) => wb_execute_command(st1, cmd)
+        _ => st1
       }
     }
-    EditSearch(es) => { ..state, search_input: es, }
-    SubmitSearch(txt) => { ..state, last_search: txt, }
-    EditEditor(es) => { ..state, editor_input: es, }
+    MenuEv(ev) => {
+      let (next_menu, outcome) = @base.menu_update(
+        state.menu,
+        ev,
+        wb_menu_items,
+      )
+      let st1 = { ..state, menu: next_menu, }
+      match outcome {
+        Picked(cmd) => wb_execute_command(st1, cmd)
+        _ => st1
+      }
+    }
+    RunCommand(cmd) => wb_execute_command(state, cmd)
+    ToggleMenu => wb_execute_command(state, wb_cmd_toggle_menu)
+    OpenPalette => wb_execute_command(state, wb_cmd_open_palette)
     ToggleTheme => { ..state, dark: !state.dark, }
     ToggleStreams => { ..state, streams_on: !state.streams_on, }
     RequestCancelStream =>
@@ -223,7 +493,89 @@ fn workbench_on_host(sig : @engine.HostSignal) -> WorkbenchMsg? {
   match sig {
     CloseRequested => Some(Quit)
     ViewportChanged(w_px, h_px, sc) => Some(SetViewportOnly(w_px, h_px, sc))
+    AppearanceChanged(is_dark) => Some(SetDark(is_dark))
     _ => None
+  }
+}
+
+///|
+fn wb_parse_i32_simple(s : String) -> Int32? {
+  if s.length() == 0 {
+    return None
+  }
+  let mut i = 0
+  let mut neg = false
+  if s.code_unit_at(0).to_int() == 45 {
+    neg = true
+    i = 1
+    if i >= s.length() {
+      return None
+    }
+  }
+  let limit : Int64 = if neg { 2147483648L } else { 2147483647L }
+  let mut acc : Int64 = 0L
+  while i < s.length() {
+    let cu = s.code_unit_at(i).to_int()
+    if cu < 48 || cu > 57 {
+      return None
+    }
+    acc = acc * 10L + (cu - 48).to_int64()
+    if acc > limit {
+      return None
+    }
+    i = i + 1
+  }
+  Some((if neg { -acc } else { acc }).to_int())
+}
+
+///|
+/// Pure UI persistence hooks for `WorkbenchState` (zero `LiveState`, zero IME marked text).
+fn workbench_persist_hooks() -> @element.PersistHooks[WorkbenchState] {
+  {
+    version: 1,
+    persist: fn(st) {
+      let d = if st.dark { 1 } else { 0 }
+      "\{d};\{st.vl.active};\{st.vl.selected}"
+    },
+    restore: fn(payload, st) {
+      let parts : Array[String] = []
+      let mut start = 0
+      for i = 0; i < payload.length(); i = i + 1 {
+        if payload.code_unit_at(i).to_int() == 59 {
+          parts.push(payload.unsafe_substring(start~, end=i))
+          start = i + 1
+        }
+      }
+      parts.push(payload.unsafe_substring(start~, end=payload.length()))
+      if parts.length() != 3 {
+        return None
+      }
+      match
+        (
+          wb_parse_i32_simple(parts[0]),
+          wb_parse_i32_simple(parts[1]),
+          wb_parse_i32_simple(parts[2]),
+        ) {
+        (Some(d), Some(act), Some(sel)) => {
+          let clamped_act = if st.total_rows <= 0 {
+            -1
+          } else {
+            act.clamp(min=-1, max=st.total_rows - 1)
+          }
+          let clamped_sel = if st.total_rows <= 0 {
+            -1
+          } else {
+            sel.clamp(min=-1, max=st.total_rows - 1)
+          }
+          Some({
+            ..st,
+            dark: d != 0,
+            vl: { ..st.vl, active: clamped_act, selected: clamped_sel, },
+          })
+        }
+        _ => None
+      }
+    },
   }
 }
 
@@ -238,6 +590,7 @@ fn workbench_titlebar_h(state : WorkbenchState) -> Float {
 
 ///|
 fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
+  let theme = state.theme()
   let safe_s : Float = if state.scale > 0.0 { state.scale } else { 1.0 }
   let win_w : Float = Float::from_int(state.w_px) / safe_s
   let win_h : Float = Float::from_int(state.h_px) / safe_s
@@ -253,84 +606,26 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     body_h - left_hdr_h - left_gap - (left_pad + left_border) * 2.0,
   )
 
-  let bg_root = if state.dark {
-    @nb.Color::rgb(13, 17, 26)
-  } else {
-    @nb.Color::rgb(241, 245, 249)
-  }
-  let bg_bar = if state.dark {
-    @nb.Color::rgb(20, 27, 42)
-  } else {
-    @nb.Color::rgb(255, 255, 255)
-  }
-  let bg_panel = if state.dark {
-    @nb.Color::rgb(22, 30, 46)
-  } else {
-    @nb.Color::rgb(255, 255, 255)
-  }
-  let bg_input = if state.dark {
-    @nb.Color::rgb(13, 18, 30)
-  } else {
-    @nb.Color::rgb(248, 250, 252)
-  }
-  let border_c = if state.dark {
-    @nb.Color::rgba(148, 163, 184, 52)
-  } else {
-    @nb.Color::rgba(148, 163, 184, 105)
-  }
-  let text_primary = if state.dark {
-    @nb.Color::rgb(241, 245, 249)
-  } else {
-    @nb.Color::rgb(15, 23, 42)
-  }
-  let text_muted = if state.dark {
-    @nb.Color::rgb(148, 163, 184)
-  } else {
-    @nb.Color::rgb(71, 85, 105)
-  }
-  let row_even_bg = if state.dark {
-    @nb.Color::rgba(30, 41, 59, 120)
-  } else {
-    @nb.Color::rgba(241, 245, 249, 180)
-  }
-  let row_odd_bg = if state.dark {
-    @nb.Color::rgba(15, 23, 42, 90)
-  } else {
-    @nb.Color::rgba(255, 255, 255, 220)
-  }
-  let row_active_bg = if state.dark {
-    @nb.Color::rgba(37, 99, 235, 210)
-  } else {
-    @nb.Color::rgba(219, 234, 254, 255)
-  }
-  let btn_bg = if state.dark {
-    @nb.Color::rgb(37, 50, 74)
-  } else {
-    @nb.Color::rgb(226, 232, 240)
-  }
-  let btn_hover = if state.dark {
-    @nb.Color::rgb(51, 68, 99)
-  } else {
-    @nb.Color::rgb(203, 213, 225)
-  }
-  let btn_accent = @nb.Color::rgb(37, 99, 235)
-  let btn_accent_hover = @nb.Color::rgb(59, 130, 246)
-  let focus_ring = @nb.Color::rgb(56, 189, 248)
-
-  let ti_overlay : @engine.TextOverlayStyle = if state.dark {
-    @engine.TextOverlayStyle::default()
-  } else {
-    {
-      ..@engine.TextOverlayStyle::default(),
-      selection_bg: @nb.Color::rgba(59, 130, 246, 80),
-      underline_unselected: @nb.Color::rgba(71, 85, 105, 200),
-      underline_selected: @nb.Color::rgb(37, 99, 235),
-      caret_color: @nb.Color::rgb(15, 23, 42),
-    }
-  }
+  let bg_root = theme.bg_surface
+  let bg_bar = theme.bg_elevated
+  let bg_panel = theme.bg_elevated
+  let bg_input = theme.bg_input
+  let border_c = theme.border
+  let text_primary = theme.text_primary
+  let text_muted = theme.text_muted
+  let row_even_bg = theme.bg_input
+  let row_odd_bg = theme.bg_surface
+  let row_active_bg = theme.bg_selected
+  let btn_bg = theme.bg_input
+  let btn_hover = theme.bg_hover
+  let btn_active = theme.bg_active
+  let btn_accent = theme.accent
+  let btn_accent_hover = theme.bg_selected
+  let focus_ring = theme.focus_ring
+  let ti_overlay = theme.overlay_style
 
   let mk_btn = fn(
-    key : String,
+    key_u64 : UInt64,
     label : String,
     msg : WorkbenchMsg,
     accent : Bool,
@@ -339,7 +634,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     let b_hv = if accent { btn_accent_hover } else { btn_hover }
     let b_tc = if accent { @nb.Color::rgb(255, 255, 255) } else { text_primary }
     @element.div()
-    .key_str(key)
+    .key(key_u64)
     .h_pt(24.0)
     .flex_shrink(0.0)
     .padding(4.0)
@@ -349,10 +644,19 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     .bg(b_bg)
     .focusable()
     .hover_bg(b_hv)
-    .active_bg(b_bg)
+    .active_bg(btn_active)
     .focus_outline(2.0, focus_ring, offset_pt=1.0)
     .on_click(msg)
     .child(@element.text(label, size_pt=11.5, color=b_tc, wrap=false))
+  }
+
+  let mk_btn_s = fn(
+    key : String,
+    label : String,
+    msg : WorkbenchMsg,
+    accent : Bool,
+  ) -> @element.Element[WorkbenchMsg] {
+    mk_btn(@element.hash_key_str(key), label, msg, accent)
   }
 
   let safe_left_w : Float = if state.unified_titlebar && state.safe_left > 0.0 {
@@ -361,7 +665,37 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     12.0
   }
 
-  // Fused titlebar: traffic-light spacer | draggable title spacer | interactive control group
+  // Fused titlebar: traffic-light spacer | draggable title spacer | roving interactive toolbar
+  let titlebar_actions = @base.roving_horizontal(
+    @element.div()
+    .key_str("wb-titlebar-actions")
+    .row()
+    .h(Pct(100.0))
+    .flex_shrink(0.0)
+    .align_items(Center)
+    .padding(4.0)
+    .gap(6.0)
+    .child(
+      mk_btn(wb_menu_anchor_key, "菜单 ▾", ToggleMenu, state.menu.is_open()),
+    )
+    .child(mk_btn_s("wb-btn-palette", "⌘K", OpenPalette, state.palette.open))
+    .child(
+      mk_btn_s(
+        "wb-btn-stream",
+        if state.streams_on {
+          "⏸ 暂停流"
+        } else {
+          "▶ 启动流"
+        },
+        ToggleStreams,
+        state.streams_on,
+      ),
+    )
+    .child(mk_btn_s("wb-btn-cancel", "Cancel", RequestCancelStream, false))
+    .child(mk_btn_s("wb-btn-epoch", "Epoch+", RequestNewEpoch, false))
+    .child(mk_btn_s("wb-btn-theme", "主题", ToggleTheme, !state.dark)),
+  )
+
   let titlebar = @element.div()
     .key_str("wb-titlebar")
     .row()
@@ -389,102 +723,68 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
       .padding(6.0)
       .child(
         @element.text(
-          "NativeBit Workbench · 100k VL (bucket #\{state.vl_bucket} · row #\{state.active_row}) · 中文 IME · StreamGate",
+          "NativeBit Workbench · 100k VL (bucket #\{state.vl.bucket} · row #\{state.vl.active}) · ⌘K · IME",
           size_pt=12.0,
           color=text_primary,
           wrap=false,
         ).overflow(Clip),
       ),
     )
-    .child(
-      @element.div()
-      .key_str("wb-titlebar-actions")
-      .row()
-      .h(Pct(100.0))
-      .flex_shrink(0.0)
-      .align_items(Center)
-      .padding(4.0)
-      .gap(6.0)
-      .child(
-        mk_btn(
-          "wb-btn-stream",
-          if state.streams_on {
-            "⏸ 暂停流"
-          } else {
-            "▶ 启动流"
-          },
-          ToggleStreams,
-          state.streams_on,
-        ),
-      )
-      .child(mk_btn("wb-btn-cancel", "Cancel", RequestCancelStream, false))
-      .child(mk_btn("wb-btn-epoch", "Epoch+", RequestNewEpoch, false))
-      .child(
-        mk_btn(
-          "wb-btn-theme",
-          if state.dark {
-            "☀️"
-          } else {
-            "🌙"
-          },
-          ToggleTheme,
-          false,
-        ),
-      ),
-    )
-
-  // Left pane: 100,000-row fixed-row-height VirtualList (single-node rows, locked viewport_h)
-  let vl = @element.virtual_list(
-      wb_vl_key,
-      state.total_rows,
-      wb_row_h_pt,
-      list_h.to_double(),
-      state.vl_bucket,
-      fn(b) { SetVlBucket(b) },
-      fn(row) {
-        let is_act = row == state.active_row
-        let r_bg = if is_act {
-          row_active_bg
-        } else if row % 2 == 0 {
-          row_even_bg
-        } else {
-          row_odd_bg
-        }
-        let r_tc = if is_act && state.dark {
-          @nb.Color::rgb(255, 255, 255)
-        } else {
-          text_primary
-        }
-        let tag = match row % 4 {
-          0 => "[INFO]"
-          1 => "[PERF]"
-          2 => "[IME ]"
-          _ => "[SYNC]"
-        }
-        @element.text(
-          if is_act {
-            "▸ #\{row} \{tag} NativeBit VirtualList row \{row} (Double precision)"
-          } else {
-            "  #\{row} \{tag} NativeBit VirtualList row \{row}"
-          },
-          size_pt=12.0,
-          color=r_tc,
-          wrap=false,
-        )
-        .w(Pct(100.0))
-        .padding(3.0)
-        .overflow(Clip)
-        .bg(r_bg)
-      },
-      overscan=8,
-      stride=4,
-      active_row=state.active_row,
-      on_active=fn(r) { SetVlActive(r) },
-    )
-    .w(Pct(100.0))
-    .focus_outline(2.0, focus_ring, offset_pt=1.0)
+    .child(titlebar_actions)
 
   let left_w = wb_max_f(280.0, (win_w - body_pad * 2.0 - 12.0) * (0.48 : Float))
+  let left_inner_w = wb_max_f(100.0, left_w - (left_pad + left_border) * 2.0)
+  let right_w = wb_max_f(220.0, win_w - body_pad * 2.0 - 12.0 - left_w)
+  let right_card_inner_w = wb_max_f(180.0, right_w - 22.0)
+
+  // Left pane: 100,000-row fixed-row-height VirtualList via pure `base::virtual_list_view`
+  let vl_theme : @base.Theme = { ..theme, row_h_pt: wb_row_h_pt, }
+  let vl = @base.virtual_list_view(
+    state.vl,
+    fn(ev) { VlEv(ev) },
+    vl_theme,
+    wb_vl_key,
+    state.total_rows,
+    list_h.to_double(),
+    fn(row, is_act, _is_sel) {
+      let r_bg = if is_act {
+        row_active_bg
+      } else if row % 2 == 0 {
+        row_even_bg
+      } else {
+        row_odd_bg
+      }
+      let r_tc = if is_act {
+        @nb.Color::rgb(255, 255, 255)
+      } else {
+        text_primary
+      }
+      let tag = match row % 4 {
+        0 => "[INFO]"
+        1 => "[PERF]"
+        2 => "[IME ]"
+        _ => "[SYNC]"
+      }
+      @element.text(
+        if is_act {
+          "▸ #\{row} \{tag} NativeBit VirtualList row \{row} (Double precision)"
+        } else {
+          "  #\{row} \{tag} NativeBit VirtualList row \{row}"
+        },
+        size_pt=12.0,
+        color=r_tc,
+        wrap=false,
+      )
+      .w(Pct(100.0))
+      .padding(3.0)
+      .overflow(Clip)
+      .bg(r_bg)
+    },
+    overscan=8,
+    stride=4,
+    width_pt=left_inner_w,
+  )
+
   let left_pane = @element.div()
     .key_str("wb-left-pane")
     .w_pt(left_w)
@@ -519,10 +819,10 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
         .row()
         .gap(5.0)
         .flex_shrink(0.0)
-        .child(mk_btn("wb-jump-top", "Top", JumpToRow(0), false))
-        .child(mk_btn("wb-jump-mid", "#50k", JumpToRow(50_000), false))
+        .child(mk_btn_s("wb-jump-top", "Top", JumpToRow(0), false))
+        .child(mk_btn_s("wb-jump-mid", "#50k", JumpToRow(50_000), false))
         .child(
-          mk_btn(
+          mk_btn_s(
             "wb-jump-bot",
             "Bottom",
             JumpToRow(state.total_rows - 1),
@@ -533,7 +833,13 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     )
     .child(vl)
 
-  // Right pane: search TextInput + scrollable Chinese IME editor + fixed-height Clip stream monitor
+  let search_label = if state.last_search.length() > 0 {
+    "单行输入 · Return 提交成功：「\{state.last_search}」"
+  } else {
+    "单行输入 · 中文 IME / Return 提交 / ⌘K 命令面板"
+  }
+
+  // Right pane: base::text_input_view + scrollable Chinese IME editor + fixed-height Clip stream monitor
   let right_pane = @element.div()
     .key_str("wb-right-pane")
     .flex_grow(1.0)
@@ -544,45 +850,24 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
       @element.div()
       .key_str("wb-search-card")
       .w(Pct(100.0))
-      .h_pt(82.0)
+      .h_pt(84.0)
       .flex_shrink(0.0)
       .padding(10.0)
-      .gap(6.0)
       .radius(12.0)
+      .overflow(Clip)
       .bg(bg_panel)
       .border(1.0, border_c)
       .child(
-        @element.text(
-          if state.last_search.length() > 0 {
-            "单行输入 · Return 提交成功：「\{state.last_search}」"
-          } else {
-            "单行输入 · 中文 IME / Return 提交 / Cmd+A/C/X/V"
-          },
-          size_pt=11.5,
-          color=text_muted,
-          wrap=false,
-        )
-        .flex_shrink(0.0)
-        .overflow(Clip),
-      )
-      .child(
-        @element.text_input(
-          state.search_input,
-          fn(es) { EditSearch(es) },
-          size_pt=14.0,
-          color=text_primary,
-          multiline=false,
-          overlay_style=ti_overlay,
-          on_submit=fn(s) { SubmitSearch(s) },
-        )
-        .key_str("wb-search-input")
-        .w(Pct(100.0))
-        .h_pt(36.0)
-        .padding(8.0)
-        .radius(8.0)
-        .bg(bg_input)
-        .border(1.0, border_c)
-        .focus_outline(2.0, focus_ring, offset_pt=2.0),
+        @base.text_input_view(
+          state.search,
+          fn(ev) { SearchEv(ev) },
+          theme,
+          wb_search_key,
+          label=search_label,
+          show_clear=true,
+          width_pt=right_card_inner_w,
+          input_h_pt=36.0,
+        ),
       ),
     )
     .child(
@@ -614,7 +899,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
           multiline=true,
           overlay_style=ti_overlay,
         )
-        .key_str("wb-ime-editor")
+        .key(wb_editor_key)
         .w(Pct(100.0))
         .flex_grow(1.0)
         .padding(8.0)
@@ -673,14 +958,46 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     .child(left_pane)
     .child(right_pane)
 
-  @element.div()
-  .key_str("wb-root")
-  .w(Pct(100.0))
-  .h(Pct(100.0))
-  .overflow(Clip)
-  .bg(bg_root)
-  .child(titlebar)
-  .child(body)
+  let main_root = @base.bind_shortcuts(
+    @base.focus_scope(
+      @element.div()
+      .key_str("wb-root")
+      .w(Pct(100.0))
+      .h(Pct(100.0))
+      .overflow(Clip)
+      .bg(bg_root)
+      .child(titlebar)
+      .child(body),
+    ),
+    wb_shortcuts(),
+    fn(cmd) { RunCommand(cmd) },
+  )
+
+  // Permanent ordered overlay stack: nested Menu + modal Cmd+K Command Palette
+  let layers : Array[@element.OverlayEntry[WorkbenchMsg]] = @base.menu_view(
+    state.menu,
+    fn(ev) { MenuEv(ev) },
+    theme,
+    wb_menu_anchor_key,
+    wb_menu_items,
+    width_pt=220.0,
+    root_placement=BottomEnd,
+  )
+  if @base.command_palette_view(
+      state.palette,
+      fn(ev) { PaletteEv(ev) },
+      theme,
+      wb_palette_id,
+      wb_command_items(),
+      width_pt=460.0,
+      list_h_pt=220.0,
+      placeholder_header="NativeBit 命令面板",
+    )
+    is Some(pal_entry) {
+    layers.push(pal_entry)
+  }
+
+  @element.layer_stack(main_root, layers)
 }
 
 ///|
@@ -779,12 +1096,17 @@ impl @element.ClipboardPort for WorkbenchSystemClipboard with fn set_text(
 
 ///|
 /// Compute safe flipped-view `pt` drag rectangles from the accepted `drag-spacer` rect,
-/// excluding traffic lights (`safe_left`), interactive titlebar buttons, and 4pt window edges.
+/// excluding traffic lights (`safe_left`), interactive titlebar buttons, 4pt window edges,
+/// and disabling native window dragging while any overlay (Command Palette / Menu) is open
+/// so AppKit never intercepts overlay interactions or OutsideClick dismissal.
 fn compute_safe_drag_rects(
   scene : @engine.Scene,
   state : WorkbenchState,
 ) -> Array[@nb.Rect] {
-  if !state.unified_titlebar || state.titlebar_h <= 0.0 {
+  if !state.unified_titlebar ||
+    state.titlebar_h <= 0.0 ||
+    state.palette.open ||
+    state.menu.is_open() {
     return []
   }
   let spacer_id = scene.find_by_key(wb_drag_spacer_key)
@@ -848,8 +1170,8 @@ fn builtin_script_source(name : String) -> String? {
         "# 100k VirtualList Level 2.5 keyboard nav + bottom jump + Double +0.1pt micro-scroll\n" +
         "frame 1000 accepted\n" +
         "frame 2000 accepted\n" +
-        "ptr down x=120 y=200 seq=1 btn=primary\n" +
-        "ptr up x=120 y=200 seq=1 btn=primary\n" +
+        "ptr down x=120 y=105 seq=1 btn=primary\n" +
+        "ptr up x=120 y=105 seq=1 btn=primary\n" +
         "key down code=125 session=0 seq=0\n" +
         "key down code=125 session=0 seq=0\n" +
         "frame 3000 accepted\n" +
@@ -875,6 +1197,96 @@ fn builtin_script_source(name : String) -> String? {
         #|stream_append 5 2 0 "FRESH"
       Some(s)
     }
+    "focus-keymap" => {
+      let s =
+        #|# P2.9b gate 1: roving horizontal toolbar (1 Tab stop, Right arrow roves) + global Cmd+Shift+S shortcut
+        #|frame 1000 accepted
+        #|frame 2000 accepted
+        #|# First Tab lands on roving titlebar toolbar (wb-btn-menu)
+        #|key down code=48 session=0 seq=0
+        #|frame 3000 accepted
+        #|# Right arrow roves inside toolbar (wb-btn-menu -> wb-btn-palette)
+        #|key down code=124 session=0 seq=0
+        #|frame 4000 accepted
+        #|# Tab leaves the entire roving toolbar in a single stop (lands on wb-jump-top)
+        #|key down code=48 session=0 seq=0
+        #|frame 5000 accepted
+        #|# Global Cmd+Shift+S via base::bind_shortcuts toggles background streams
+        #|key down code=1 mod=meta+shift session=0 seq=0 unmod="s"
+      Some(s)
+    }
+    "nested-menu" => {
+      let s =
+        #|# P2.9b gate 2: Cmd+M nested menu -> submenu open (Right) -> Esc pops 1 level -> reopen & activate #50k -> OutsideClick closes
+        #|frame 1000 accepted
+        #|frame 2000 accepted
+        #|# Open root menu via global Cmd+M
+        #|key down code=46 mod=meta session=0 seq=0 unmod="m"
+        #|frame 3000 accepted
+        #|# Move to row 1 ("导航跳转" submenu) and open child submenu with Right
+        #|key down code=125 session=0 seq=0
+        #|key down code=124 session=0 seq=0
+        #|frame 4000 accepted
+        #|# Esc pops ONLY the child submenu (Cancel closes topmost level)
+        #|key down code=53 session=0 seq=0
+        #|frame 5000 accepted
+        #|# Re-open submenu (Right), move to row 1 ("列表中部 #50,000") and activate (Return)
+        #|key down code=124 session=0 seq=0
+        #|frame 6000 accepted
+        #|key down code=125 session=0 seq=0
+        #|key down code=36 session=0 seq=0
+        #|frame 7000 accepted
+        #|# Re-open menu and verify OutsideClick closes the chain cleanly
+        #|key down code=46 mod=meta session=0 seq=0 unmod="m"
+        #|frame 8000 accepted
+        #|ptr down x=120 y=400 seq=1 btn=primary
+        #|ptr up x=120 y=400 seq=1 btn=primary
+      Some(s)
+    }
+    "cmd-palette-ime" => {
+      let s =
+        #|# P2.9b gate 3: Cmd+K modal Command Palette + continuous Chinese IME composition + Ctrl+N/Return activation + focus restore
+        #|frame 1000 accepted
+        #|frame 2000 accepted
+        #|# Focus editor first so restore_focus has a known target
+        #|ptr down x=760 y=220 seq=1 btn=primary
+        #|ptr up x=760 y=220 seq=1 btn=primary
+        #|frame 3000 accepted
+        #|# Open Command Palette via Cmd+K (auto-focuses palette input; session increments to 2)
+        #|key down code=40 mod=meta session=1 seq=0 unmod="k"
+        #|frame 4000 accepted
+        #|# Start Chinese IME composition "liebiao" (uncommitted: filter must stay on "" with discard_ime == 0)
+        #|key down code=37 session=2 seq=1 unmod="l" ;; set_marked repl=-1,0 sel=0,7 text="liebiao" clause=0,7,selected
+        #|frame 5000 accepted
+        #|# Global Cmd+M must be blocked by L1 during active composition (menu stays closed, discard_ime == 0)
+        #|key down code=46 mod=meta composing session=2 seq=1 unmod="m"
+        #|frame 6000 accepted
+        #|# Commit Chinese "列表" (matches #0, #50,000, #99,999 in deterministic order)
+        #|key down code=4294967295 composing synthetic session=2 seq=2 ;; insert repl=-1,0 text="列表"
+        #|frame 7000 accepted
+        #|# Ctrl+N (move_down selector) moves active 0 -> 1 (#50,000) and Return (insert_newline) runs Jump Mid + restores focus to editor
+        #|key down code=45 mod=ctrl session=2 seq=0 unmod="n" ;; selector move_down
+        #|frame 8000 accepted
+        #|key down code=36 session=2 seq=0 ;; selector insert_newline
+      Some(s)
+    }
+    "theme-hotswap" =>
+      Some(
+        "# P2.9b gate 4: AppearanceChanged hot-swap Theme with 0 layout_runs delta, 0 discard_ime, and preserved 100k VL scroll\n" +
+        "frame 1000 accepted\n" +
+        "frame 2000 accepted\n" +
+        "scroll_to \{wb_vl_key} 0.0 1_999_000.1\n" +
+        "ptr down x=760 y=220 seq=1 btn=primary\n" +
+        "ptr up x=760 y=220 seq=1 btn=primary\n" +
+        "frame 3000 accepted\n" +
+        "key down code=8 session=1 seq=1 unmod=\"c\" ;; set_marked repl=-1,0 sel=0,5 text=\"ceshi\" clause=0,5,selected\n" +
+        "frame 4000 accepted\n" +
+        "signal appearance 0\n" +
+        "frame 5000 accepted\n" +
+        "signal appearance 1\n" +
+        "frame 6000 accepted\n" +
+        "signal appearance 0",
+      )
     _ => None
   }
 }
@@ -887,7 +1299,7 @@ fn run_headless_script(name : String) -> Result[String, String] {
     Some(s) => s
     None =>
       return Err(
-        "unknown script '\{name}' (expected: builtin | ime-scroll-retry | vl-100k | stream-flood)",
+        "unknown script '\{name}' (expected: builtin | ime-scroll-retry | vl-100k | stream-flood | focus-keymap | nested-menu | cmd-palette-ime | theme-hotswap)",
       )
   }
   let run_once = fn() -> Result[
@@ -903,7 +1315,7 @@ fn run_headless_script(name : String) -> Result[String, String] {
       1080.0,
       700.0,
       2.0,
-      clear_color=@nb.Color::rgb(13, 17, 26),
+      clear_color=@base.Theme::dark().bg_surface,
     )
     rt.open_replace_stream(wb_stream_replace_id)
     rt.open_append_stream(wb_stream_append_id, fn(b) { AppendLog(b) })
@@ -967,8 +1379,11 @@ fn run_headless_script(name : String) -> Result[String, String] {
           }
         None => return Err("missing VirtualList scroll offset")
       }
-      if rt.state().active_row != 2 {
-        return Err("expected active_row == 2 after Down+Down")
+      if rt.state().vl.active != 2 {
+        return Err("expected vl.active == 2 after Down+Down")
+      }
+      if rt.state().vl.selected != 0 {
+        return Err("expected vl.selected == 0 after clicking row 0")
       }
     } else if name == "stream-flood" {
       if rt.state().replace_status != "r3" ||
@@ -976,6 +1391,90 @@ fn run_headless_script(name : String) -> Result[String, String] {
         !rt.state().append_saw_gap {
         return Err("stream-flood invariant mismatch")
       }
+    } else if name == "focus-keymap" {
+      if !rt.state().streams_on {
+        return Err("expected Cmd+Shift+S to toggle streams_on == true")
+      }
+      if rt.state().last_command != wb_cmd_toggle_streams {
+        return Err("expected last_command == wb_cmd_toggle_streams")
+      }
+      let jump_top_id = rt
+        .scene()
+        .find_by_key(@element.hash_key_str("wb-jump-top"))
+      if rt.scene().focused_id() != jump_top_id {
+        return Err("expected Tab out of roving toolbar to land on wb-jump-top")
+      }
+    } else if name == "nested-menu" {
+      if rt.state().menu.is_open() {
+        return Err("expected menu to be closed after OutsideClick")
+      }
+      if rt.state().vl.active != 50_000 || rt.state().jump_req_row != 50_000 {
+        return Err(
+          "expected nested menu submenu action to jump to row 50,000, got active=\{rt.state().vl.active}",
+        )
+      }
+      if rt.state().last_command != wb_cmd_toggle_menu {
+        return Err(
+          "expected last_command == wb_cmd_toggle_menu after reopen + OutsideClick",
+        )
+      }
+    } else if name == "cmd-palette-ime" {
+      if rt.state().palette.open {
+        return Err("expected Command Palette to close after Return activation")
+      }
+      if rt.state().menu.is_open() {
+        return Err("Cmd+M during active IME composition leaked into menu")
+      }
+      // 0 discards during composition; exactly 1 clean unmount discard when the palette input closes on Return.
+      if host.discard_ime_count != 1 {
+        return Err(
+          "expected exactly 1 unmount discard_ime on palette close (0 during composition), got \{host.discard_ime_count}",
+        )
+      }
+      if rt.state().vl.active != 50_000 ||
+        rt.state().last_command != wb_cmd_jump_mid {
+        return Err(
+          "expected Cmd+K Chinese filter '列表' + Ctrl+N + Return to run Jump Mid (#50,000), got active=\{rt.state().vl.active} cmd=\{rt.state().last_command}",
+        )
+      }
+      let ed_id = rt.scene().find_by_key(wb_editor_key)
+      if rt.scene().focused_id() != ed_id {
+        return Err("expected restore_focus to return focus to wb-ime-editor")
+      }
+    } else if name == "theme-hotswap" {
+      if rt.state().dark {
+        return Err("expected final theme to be Light (dark == false)")
+      }
+      if host.discard_ime_count != 0 {
+        return Err("expected discard_ime_count == 0 across Theme hot-swaps")
+      }
+      if !rt.state().editor_input.has_marked() {
+        return Err(
+          "expected editor IME composition to remain active after Theme swap",
+        )
+      }
+      let vl_id = rt.scene().find_by_key(wb_vl_key)
+      match rt.scene().scroll_offset_d(vl_id) {
+        Some((_, sy)) =>
+          if sy != 1_999_000.1 {
+            return Err(
+              "expected 100k VL scroll_y 1_999_000.1 preserved, got \{sy}",
+            )
+          }
+        None => return Err("missing VirtualList scroll offset after Theme swap")
+      }
+      let (_, layout_runs, _) = rt.stats()
+      // Initial frame (1) + 100k VL bucket convergence (1) + editor composition frame (1) = 3;
+      // the 3 AppearanceChanged Theme hot-swaps MUST add 0 layout runs!
+      if layout_runs != 3 {
+        return Err(
+          "expected 0 layout_runs added by AppearanceChanged Theme swaps (total == 3), got total layout_runs=\{layout_runs}",
+        )
+      }
+    }
+    let audit = rt.audit_last_accepted()
+    if audit.stale || audit.hard_count() != 0 {
+      return Err("audit_last_accepted failed: \{audit.format_summary()}")
     }
     let vl_id = rt.scene().find_by_key(wb_vl_key)
     let sy = match rt.scene().scroll_offset_d(vl_id) {
@@ -1013,7 +1512,7 @@ fn run_headless_script(name : String) -> Result[String, String] {
     return Err("non-deterministic dump_tree between runs")
   }
   Ok(
-    "NativeBit workbench --script \{name}: PASS (dump_bytes=\{dump_a.length()} discard_ime=\{disc_a} geom_syncs=\{geom_a} vl_y=\{sy_a} active=\{st_a.active_row} dropped_stale=\{stats_a.dropped_stale} dropped_dup=\{stats_a.dropped_dup} dropped_canceled=\{stats_a.dropped_canceled})",
+    "NativeBit workbench --script \{name}: PASS (dump_bytes=\{dump_a.length()} discard_ime=\{disc_a} geom_syncs=\{geom_a} vl_y=\{sy_a} active=\{st_a.vl.active} dropped_stale=\{stats_a.dropped_stale} dropped_dup=\{stats_a.dropped_dup} dropped_canceled=\{stats_a.dropped_canceled})",
   )
 }
 
@@ -1135,8 +1634,10 @@ fn run_live_window() -> Unit raise {
   )
   rt.open_replace_stream(wb_stream_replace_id)
   rt.open_append_stream(wb_stream_append_id, fn(b) { AppendLog(b) })
+  rt.set_persist_hooks(workbench_persist_hooks())
 
   let mut last_published_drag : (UInt32, Array[@nb.Rect])? = None
+  let mut last_dark = true
   let mut last_jump_gen = 0
   let mut last_cancel_gen = 0
   let mut last_epoch_gen = 0
@@ -1243,8 +1744,12 @@ fn run_live_window() -> Unit raise {
       )
       step_evs = []
 
-      // Process pure State-side jump / cancel / epoch requests cleanly after frame
+      // Process pure State-side jump / cancel / epoch / theme clear_color updates cleanly after frame
       let st_after = rt.state()
+      if st_after.dark != last_dark {
+        last_dark = st_after.dark
+        rt.set_clear_color(st_after.theme().bg_surface)
+      }
       if st_after.jump_req_gen != last_jump_gen {
         last_jump_gen = st_after.jump_req_gen
         rt.request_scroll(

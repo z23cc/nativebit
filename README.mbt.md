@@ -25,7 +25,7 @@ NativeBit keeps its entire layout, retained scene graph, input/IME state machine
 
 - `examples/demo` — macOS Metal/CoreText interactive demo with IME text input and live resize.
 - `examples/workbench` — Fused-titlebar macOS mini-workbench with a 100k-row `VirtualList`, stale-epoch-safe background streaming, and headless `--script` replay.
-- `examples/web_preview` — Zero-import `<100KB` `wasm-gc` browser previewer (`97,211` bytes uncompressed; Canvas 2D NBFP v1 consumer).
+- `examples/web_preview` — Zero-import `<100KB` `wasm-gc` browser previewer (`95,563` bytes uncompressed; Canvas 2D NBFP v1 consumer).
 
 ## Implementation Status
 
@@ -33,11 +33,11 @@ NativeBit keeps its entire layout, retained scene graph, input/IME state machine
 - **Phase 2 Batch 1 (P2.1–P2.4)** — Done: macOS IME/clipboard/fused-titlebar host, `TextEditState` & `TextInput`, 100k-row `Double`-precision `VirtualList` + `StreamGate` + `--script` DSL, `examples/workbench`.
 - **Phase 2 Batch 2 (in progress)**:
   - **P2.5** — Done: NBFP v1 round-trip decoder, 6-invariant `audit_scene`, deterministic physical-pixel SVG export, `AgentCursor` (`eval_agent_line`).
-  - **P2.6** — Done: `<100KB wasm-gc` `examples/web_preview` (`97,211 B`, zero wasm imports) and CI package boundary guardrails.
+  - **P2.6** — Done: `<100KB wasm-gc` `examples/web_preview` (`95,563 B`, zero wasm imports) and CI package boundary guardrails.
   - **P2.7** — Done: Focus scopes/roving groups, unified L0–L4 keymap arbitration, macOS F3 key normalization & CI test (`test_f3_key_norm.m`).
   - **P2.8** — Done: Ordered `layer_stack` overlays (`modal`, `topmost`, `Exiting`, `OutsideClick`, cascading `AnchorLost`), zero-layout `Theme` hot-swap, `PersistSlice` row-anchor persistence.
-  - **P2.9a** — Done: Pure MoonBit `base/` 6 controlled primitives + 4-target CI & static boundary guardrails.
-  - **Upcoming** — P2.9b (`examples/workbench` integration with `base/`), P2.10 (closed-form analytic springs), P2.11 (`submit_ext` negotiated rendering & read-only UI Inspector).
+  - **P2.9 (P2.9a + P2.9b)** — Done: Pure MoonBit `base/` 6 controlled primitives + 4-target CI guardrails + `examples/workbench` integration (`Cmd+K` Command Palette with continuous Chinese IME filtering, nested menus, `Theme` hot-swap, `PersistSlice`, and 4 new `--script` gates).
+  - **Upcoming (Wave 3)** — P2.10 (closed-form analytic springs), P2.11 (`submit_ext` negotiated rendering & read-only UI Inspector).
 
 ## Quick Example
 

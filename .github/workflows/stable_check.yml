@@ -429,5 +429,8 @@ jobs:
       - name: moon build --release (macOS Phase 2 workbench)
         run: moon build --target native --release --strip examples/workbench
 
-      - name: Run workbench --script builtin (headless deterministic replay)
-        run: _build/native/release/build/examples/workbench/workbench.exe --script builtin
+      - name: Run workbench --script headless deterministic replay suites (P2.4 + P2.9b)
+        run: |
+          for s in builtin vl-100k stream-flood focus-keymap nested-menu cmd-palette-ime theme-hotswap; do
+            _build/native/release/build/examples/workbench/workbench.exe --script "$s"
+          done

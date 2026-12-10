@@ -2,6 +2,7 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/env",
   "z23cc/nativebit" @nb,
+  "z23cc/nativebit/base",
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/platform/macos" @macos_host,

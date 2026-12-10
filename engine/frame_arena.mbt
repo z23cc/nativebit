@@ -729,8 +729,7 @@ fn Scene::write_node_fields(
   let cur_id : StableId = { idx: slot, gen: self.slot_gen[slot], }
   if (new_flags & ctrl_disabled) != 0U {
     if self.hovered_node == cur_id {
-      self.hovered_node = StableId::invalid()
-      self.hovered_chain = []
+      let _ = self.set_hovered(StableId::invalid())
     }
     if self.focused_node == cur_id {
       self.focused_node = StableId::invalid()

@@ -149,8 +149,7 @@ pub fn Corners::all(radius : Float) -> Corners {
 ///|
 /// Replace NaN / Inf with `0.0` at layout output boundaries.
 pub fn sanitize_float(v : Float) -> Float {
-  let inf = Float::from_double(1.0 / 0.0)
-  if v != v || v == inf || v == -inf {
+  if v.is_nan() || v.is_inf() {
     0.0
   } else {
     v

@@ -50,39 +50,19 @@ pub(all) struct NbQuad {
 
 ///|
 fn sanitize_quad(q : NbQuad, node_opacity : Float) -> NbQuad {
-  let clean_w = @nb.sanitize_float(q.w)
-  let clean_h = @nb.sanitize_float(q.h)
-  let clean_bw = @nb.sanitize_float(q.border_width)
-  let clean_blur = @nb.sanitize_float(q.shadow_blur)
   {
     x: @nb.sanitize_float(q.x),
     y: @nb.sanitize_float(q.y),
-    w: if clean_w < 0.0 {
-      0.0
-    } else {
-      clean_w
-    },
-    h: if clean_h < 0.0 {
-      0.0
-    } else {
-      clean_h
-    },
+    w: max_f(0.0, @nb.sanitize_float(q.w)),
+    h: max_f(0.0, @nb.sanitize_float(q.h)),
     r_tl: max_f(0.0, @nb.sanitize_float(q.r_tl)),
     r_tr: max_f(0.0, @nb.sanitize_float(q.r_tr)),
     r_br: max_f(0.0, @nb.sanitize_float(q.r_br)),
     r_bl: max_f(0.0, @nb.sanitize_float(q.r_bl)),
     fill: q.fill.with_opacity(node_opacity),
     border: q.border.with_opacity(node_opacity),
-    border_width: if clean_bw < 0.0 {
-      0.0
-    } else {
-      clean_bw
-    },
-    shadow_blur: if clean_blur < 0.0 {
-      0.0
-    } else {
-      clean_blur
-    },
+    border_width: max_f(0.0, @nb.sanitize_float(q.border_width)),
+    shadow_blur: max_f(0.0, @nb.sanitize_float(q.shadow_blur)),
     shadow: q.shadow.with_opacity(node_opacity),
     shadow_offset_y: @nb.sanitize_float(q.shadow_offset_y),
     shadow_offset_x: @nb.sanitize_float(q.shadow_offset_x),

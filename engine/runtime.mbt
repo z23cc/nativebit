@@ -75,8 +75,8 @@ fn Scene::is_hover_suppressed(self : Scene) -> Bool {
 
 ///|
 fn Scene::is_in_hovered_chain(self : Scene, id : StableId) -> Bool {
-  for i = 0; i < self.hovered_chain.length(); i = i + 1 {
-    if self.hovered_chain[i] == id {
+  for cur in self.hovered_chain {
+    if cur == id {
       return true
     }
   }
@@ -185,13 +185,13 @@ fn Scene::set_hovered(self : Scene, next : StableId) -> Bool {
   self.hovered_node = next
   self.hovered_chain = next_chain
   let mut changed = false
-  for i = 0; i < old_chain.length(); i = i + 1 {
-    if self.sync_id_and_mark_paint(old_chain[i]) {
+  for id in old_chain {
+    if self.sync_id_and_mark_paint(id) {
       changed = true
     }
   }
-  for i = 0; i < next_chain.length(); i = i + 1 {
-    if self.sync_id_and_mark_paint(next_chain[i]) {
+  for id in next_chain {
+    if self.sync_id_and_mark_paint(id) {
       changed = true
     }
   }

@@ -134,8 +134,8 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
   submit : (FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> @engine.SubmitResult? raise @engine.PacketError {
   // 1. Apply events using the frozen last-Accepted hit snapshot and accepted_actions
-  for i = 0; i < events.length(); i = i + 1 {
-    match events[i] {
+  for ev in events {
+    match ev {
       Pointer(_, _, seq_id, phase, button, _, x_pt, y_pt) =>
         // M1.1 on_click semantics bind strictly to Primary button; Secondary/Aux must neither
         // trigger on_click nor clobber an active Primary capture.
@@ -148,17 +148,15 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
             ClickCompleted(_, _, _) => {
               let msg_opt = self.captured_msg
               self.captured_msg = None
-              match msg_opt {
-                Some(msg) => self.dispatch_msg(msg)
-                None => ()
+              if msg_opt is Some(msg) {
+                self.dispatch_msg(msg)
               }
             }
             Cancelled => self.captured_msg = None
             NoOp =>
-              if phase is Down || phase is Up {
-                if !self.scene.captured_pointer().is_present() {
-                  self.captured_msg = None
-                }
+              if (phase is Down || phase is Up) &&
+                !self.scene.captured_pointer().is_present() {
+                self.captured_msg = None
               }
           }
         }
@@ -189,9 +187,8 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
           }
           AppearanceChanged(_) | CloseRequested => ()
         }
-        match (self.app.on_host)(sig) {
-          Some(msg) => self.dispatch_msg(msg)
-          None => ()
+        if (self.app.on_host)(sig) is Some(msg) {
+          self.dispatch_msg(msg)
         }
       }
     }
@@ -201,12 +198,11 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
   let _ = self.scene.tick_scroll_inertia(now_ns)
 
   // Dispatch any M1.2 on_scroll_settled callbacks settled by OS momentum end or engine inertia stop
-  let settled = self.scene.take_scroll_settled()
-  for i = 0; i < settled.length(); i = i + 1 {
-    let (_, scope, slot, sx, sy) = settled[i]
-    match self.accepted_actions.dispatch_scroll_settled(scope, slot, sx, sy) {
-      Some(msg) => self.dispatch_msg(msg)
-      None => ()
+  for item in self.scene.take_scroll_settled() {
+    let (_, scope, slot, sx, sy) = item
+    if self.accepted_actions.dispatch_scroll_settled(scope, slot, sx, sy)
+      is Some(msg) {
+      self.dispatch_msg(msg)
     }
   }
 

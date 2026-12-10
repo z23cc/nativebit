@@ -1734,4 +1734,51 @@ test "P2 cleanup regressions: -1 unconstrained text sentinel and Tab visibility 
   assert_eq(scene_pre.focused_id(), pre_kids[0])
   assert_true(scene_pre.apply_key(48U, 0U, Down, false, "\t"))
   assert_eq(scene_pre.focused_id(), pre_kids[3])
+
+  // 4. Hover-disabled consistency: when a hovered child flips to Disabled during reconcile,
+  //    set_hovered(invalid) immediately clears parent HOVER as well (matches pointer-enter-disabled).
+  let hover_dis_app : @element.App[Bool, Bool] = {
+    update: fn(_, next) { next },
+    view: fn(child_disabled) {
+      @element.div()
+      .key_str("hd-root")
+      .w_pt(200.0)
+      .h_pt(100.0)
+      .child(
+        @element.div()
+        .key_str("hd-btn")
+        .w_pt(120.0)
+        .h_pt(40.0)
+        .hover_bg(@nb.Color::rgb(60, 100, 180))
+        .on_click(true)
+        .child(
+          @element.div()
+          .key_str("hd-icon")
+          .w_pt(40.0)
+          .h_pt(40.0)
+          .disabled(enabled=child_disabled)
+          .hover_bg(@nb.Color::rgb(90, 140, 220)),
+        ),
+      )
+    },
+    on_host: fn(_) { None },
+  }
+  let rt_hd = @element.Runtime::new(hover_dis_app, false, 200.0, 100.0, 1.0)
+  let _ = rt_hd.frame([], 1000UL, sh, fn(_) { Accepted })
+  let _ = rt_hd.frame(
+    [Pointer(1U, 2000UL, 0U, Move, Primary, 0U, 20.0, 20.0)],
+    2000UL,
+    sh,
+    fn(_) { Accepted },
+  )
+  let hd_btn = rt_hd.scene().children_ids(rt_hd.scene().root_id())[0]
+  assert_true(
+    rt_hd.scene().node_state_mask(hd_btn).contains(@engine.StateMask::hover()),
+  )
+  rt_hd.dispatch_msg(true)
+  let _ = rt_hd.frame([], 3000UL, sh, fn(_) { Accepted })
+  assert_false(
+    rt_hd.scene().node_state_mask(hd_btn).contains(@engine.StateMask::hover()),
+  )
+  assert_eq(rt_hd.scene().hovered_id(), @engine.StableId::invalid())
 }

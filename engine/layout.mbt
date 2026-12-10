@@ -29,6 +29,18 @@ fn min_f(a : Float, b : Float) -> Float {
 }
 
 ///|
+/// Compute border-box inner insets `(pl, pr, pt, pb, pad_h, pad_v)` identically for both
+/// `measure_node` and `layout_box` so floating-point associativity matches bit-for-bit.
+fn box_edges(st : LayoutStyle) -> (Float, Float, Float, Float, Float, Float) {
+  let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
+  let pl = max_f(0.0, @nb.sanitize_float(st.pad_l)) + bw
+  let pr = max_f(0.0, @nb.sanitize_float(st.pad_r)) + bw
+  let pt = max_f(0.0, @nb.sanitize_float(st.pad_t)) + bw
+  let pb = max_f(0.0, @nb.sanitize_float(st.pad_b)) + bw
+  (pl, pr, pt, pb, pl + pr, pt + pb)
+}
+
+///|
 fn resolve_dim(d : Dim, pct_basis : Float) -> Float? {
   match d {
     Auto => None
@@ -302,13 +314,7 @@ fn[T : TextLayoutPort] Scene::measure_node(
   self.measure_misses = self.measure_misses + 1
 
   let st = self.layouts[slot]
-  let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
-  let pad_h = max_f(0.0, @nb.sanitize_float(st.pad_l)) +
-    max_f(0.0, @nb.sanitize_float(st.pad_r)) +
-    bw * 2.0
-  let pad_v = max_f(0.0, @nb.sanitize_float(st.pad_t)) +
-    max_f(0.0, @nb.sanitize_float(st.pad_b)) +
-    bw * 2.0
+  let (_, _, _, _, pad_h, pad_v) = box_edges(st)
 
   let forced_w_opt : Float? = if forced_w >= 0.0 {
     Some(max_f(0.0, @nb.sanitize_float(forced_w)))
@@ -437,122 +443,143 @@ fn[T : TextLayoutPort] Scene::measure_node(
             None => -1.0
           }
 
-          let is_row = st.direction is Row
-          let gap = max_f(0.0, @nb.sanitize_float(st.gap))
-          let children : Array[Int32] = []
-          let mut c = self.first_child[slot]
-          while c >= 0 {
-            children.push(c)
-            c = self.next_sibling[c]
-          }
-          let n = children.length()
-          let total_gap = if n > 1 { gap * Float::from_int(n - 1) } else { 0.0 }
-          let base_w = FixedArray::make(n, (0.0 : Float))
-          let base_h = FixedArray::make(n, (0.0 : Float))
-          let m_h = FixedArray::make(n, (0.0 : Float))
-          let m_v = FixedArray::make(n, (0.0 : Float))
-          let mut main_sum : Float = total_gap
-          let mut cross_max : Float = 0.0
-          let mut total_grow : Float = 0.0
-          let mut total_shrink_weight : Float = 0.0
+          // Zero-allocation fast path for leaf Box containers.
+          let first = self.first_child[slot]
+          if first < 0 {
+            let w = match clamped_ew {
+              Some(ew) => ew
+              None => pad_h
+            }
+            let h = match clamped_eh {
+              Some(eh) => eh
+              None => pad_v
+            }
+            (w, h)
+          } else {
+            let is_row = st.direction is Row
+            let gap = max_f(0.0, @nb.sanitize_float(st.gap))
+            let children : Array[Int32] = []
+            let mut c = first
+            while c >= 0 {
+              children.push(c)
+              c = self.next_sibling[c]
+            }
+            let n = children.length()
+            let total_gap = if n > 1 {
+              gap * Float::from_int(n - 1)
+            } else {
+              0.0
+            }
+            let base_w = FixedArray::make(n, (0.0 : Float))
+            let base_h = FixedArray::make(n, (0.0 : Float))
+            let m_h = FixedArray::make(n, (0.0 : Float))
+            let m_v = FixedArray::make(n, (0.0 : Float))
+            let mut main_sum : Float = total_gap
+            let mut cross_max : Float = 0.0
+            let mut total_grow : Float = 0.0
+            let mut total_shrink_weight : Float = 0.0
 
-          for i = 0; i < n; i = i + 1 {
-            let ch = children[i]
-            let cst = self.layouts[ch]
-            let ml = @nb.sanitize_float(cst.margin_l)
-            let mr = @nb.sanitize_float(cst.margin_r)
-            let mt = @nb.sanitize_float(cst.margin_t)
-            let mb = @nb.sanitize_float(cst.margin_b)
-            m_h[i] = ml + mr
-            m_v[i] = mt + mb
-            let c_avail_w = if inner_avail_w >= 0.0 {
-              max_f(0.0, inner_avail_w - m_h[i])
-            } else {
-              -1.0
-            }
-            let c_avail_h = if inner_avail_h >= 0.0 {
-              max_f(0.0, inner_avail_h - m_v[i])
-            } else {
-              -1.0
-            }
-            let (cw, ch_h) = self.measure_node(
-              ch, c_avail_w, c_avail_h, child_pct_w, child_pct_h, shaper,
-            )
-            base_w[i] = cw
-            base_h[i] = ch_h
-            if is_row {
-              main_sum = main_sum + cw + m_h[i]
-              cross_max = max_f(cross_max, ch_h + m_v[i])
-              total_grow = total_grow +
-                max_f(0.0, @nb.sanitize_float(cst.flex_grow))
-              total_shrink_weight = total_shrink_weight +
-                max_f(0.0, @nb.sanitize_float(cst.flex_shrink)) * cw
-            } else {
-              main_sum = main_sum + ch_h + m_v[i]
-              cross_max = max_f(cross_max, cw + m_h[i])
-            }
-          }
-
-          // When a Row with Auto height has a definite width budget and flex-shrink/grow changes child widths,
-          // re-measure Auto-height children at their flexed widths so wrapped Text height is reflected in Row height.
-          if is_row && clamped_eh is None && inner_avail_w >= 0.0 && n > 0 {
-            let free = inner_avail_w - main_sum
-            let needs_flex = (free < 0.0 && total_shrink_weight > 0.0) ||
-              (free > 0.0 && total_grow > 0.0)
-            if needs_flex {
-              let mut flexed_main_sum : Float = total_gap
-              let mut flexed_cross_max : Float = 0.0
-              for i = 0; i < n; i = i + 1 {
-                let ch = children[i]
-                let cst = self.layouts[ch]
-                let mut nw = base_w[i]
-                if free > 0.0 && total_grow > 0.0 {
-                  nw = nw +
-                    free *
-                    (max_f(0.0, @nb.sanitize_float(cst.flex_grow)) / total_grow)
-                } else if free < 0.0 && total_shrink_weight > 0.0 {
-                  let sw = max_f(0.0, @nb.sanitize_float(cst.flex_shrink)) *
-                    base_w[i]
-                  nw = max_f(0.0, nw - -free * (sw / total_shrink_weight))
-                }
-                nw = clamp_min_max(nw, cst.min_w(), cst.max_w(), child_pct_w)
-                let mut nh = base_h[i]
-                if (nw - base_w[i]).abs() > (0.001 : Float) && cst.h() is Auto {
-                  let c_avail_h = if inner_avail_h >= 0.0 {
-                    max_f(0.0, inner_avail_h - m_v[i])
-                  } else {
-                    -1.0
-                  }
-                  let (_, re_h) = self.measure_node(
-                    ch,
-                    nw,
-                    c_avail_h,
-                    child_pct_w,
-                    child_pct_h,
-                    shaper,
-                    forced_w=nw,
-                  )
-                  nh = re_h
-                }
-                flexed_main_sum = flexed_main_sum + nw + m_h[i]
-                flexed_cross_max = max_f(flexed_cross_max, nh + m_v[i])
+            for i = 0; i < n; i = i + 1 {
+              let ch = children[i]
+              let cst = self.layouts[ch]
+              let ml = @nb.sanitize_float(cst.margin_l)
+              let mr = @nb.sanitize_float(cst.margin_r)
+              let mt = @nb.sanitize_float(cst.margin_t)
+              let mb = @nb.sanitize_float(cst.margin_b)
+              m_h[i] = ml + mr
+              m_v[i] = mt + mb
+              let c_avail_w = if inner_avail_w >= 0.0 {
+                max_f(0.0, inner_avail_w - m_h[i])
+              } else {
+                -1.0
               }
-              main_sum = flexed_main_sum
-              cross_max = flexed_cross_max
+              let c_avail_h = if inner_avail_h >= 0.0 {
+                max_f(0.0, inner_avail_h - m_v[i])
+              } else {
+                -1.0
+              }
+              let (cw, ch_h) = self.measure_node(
+                ch, c_avail_w, c_avail_h, child_pct_w, child_pct_h, shaper,
+              )
+              base_w[i] = cw
+              base_h[i] = ch_h
+              if is_row {
+                main_sum = main_sum + cw + m_h[i]
+                cross_max = max_f(cross_max, ch_h + m_v[i])
+                total_grow = total_grow +
+                  max_f(0.0, @nb.sanitize_float(cst.flex_grow))
+                total_shrink_weight = total_shrink_weight +
+                  max_f(0.0, @nb.sanitize_float(cst.flex_shrink)) * cw
+              } else {
+                main_sum = main_sum + ch_h + m_v[i]
+                cross_max = max_f(cross_max, cw + m_h[i])
+              }
             }
-          }
 
-          let content_w = if is_row { main_sum } else { cross_max }
-          let content_h = if is_row { cross_max } else { main_sum }
-          let w = match clamped_ew {
-            Some(ew) => ew
-            None => content_w + pad_h
+            // When a Row with Auto height has a definite width budget and flex-shrink/grow changes child widths,
+            // re-measure Auto-height children at their flexed widths so wrapped Text height is reflected in Row height.
+            if is_row && clamped_eh is None && inner_avail_w >= 0.0 && n > 0 {
+              let free = inner_avail_w - main_sum
+              let needs_flex = (free < 0.0 && total_shrink_weight > 0.0) ||
+                (free > 0.0 && total_grow > 0.0)
+              if needs_flex {
+                let mut flexed_main_sum : Float = total_gap
+                let mut flexed_cross_max : Float = 0.0
+                for i = 0; i < n; i = i + 1 {
+                  let ch = children[i]
+                  let cst = self.layouts[ch]
+                  let mut nw = base_w[i]
+                  if free > 0.0 && total_grow > 0.0 {
+                    nw = nw +
+                      free *
+                      (
+                        max_f(0.0, @nb.sanitize_float(cst.flex_grow)) /
+                        total_grow
+                      )
+                  } else if free < 0.0 && total_shrink_weight > 0.0 {
+                    let sw = max_f(0.0, @nb.sanitize_float(cst.flex_shrink)) *
+                      base_w[i]
+                    nw = max_f(0.0, nw - -free * (sw / total_shrink_weight))
+                  }
+                  nw = clamp_min_max(nw, cst.min_w(), cst.max_w(), child_pct_w)
+                  let mut nh = base_h[i]
+                  if (nw - base_w[i]).abs() > (0.001 : Float) && cst.h() is Auto {
+                    let c_avail_h = if inner_avail_h >= 0.0 {
+                      max_f(0.0, inner_avail_h - m_v[i])
+                    } else {
+                      -1.0
+                    }
+                    let (_, re_h) = self.measure_node(
+                      ch,
+                      nw,
+                      c_avail_h,
+                      child_pct_w,
+                      child_pct_h,
+                      shaper,
+                      forced_w=nw,
+                    )
+                    nh = re_h
+                  }
+                  flexed_main_sum = flexed_main_sum + nw + m_h[i]
+                  flexed_cross_max = max_f(flexed_cross_max, nh + m_v[i])
+                }
+                main_sum = flexed_main_sum
+                cross_max = flexed_cross_max
+              }
+            }
+
+            let content_w = if is_row { main_sum } else { cross_max }
+            let content_h = if is_row { cross_max } else { main_sum }
+            let w = match clamped_ew {
+              Some(ew) => ew
+              None => content_w + pad_h
+            }
+            let h = match clamped_eh {
+              Some(eh) => eh
+              None => content_h + pad_v
+            }
+            (w, h)
           }
-          let h = match clamped_eh {
-            Some(eh) => eh
-            None => content_h + pad_v
-          }
-          (w, h)
         }
       }
   }
@@ -607,13 +634,7 @@ fn[T : TextLayoutPort] Scene::layout_box(
   shaper : T,
 ) -> Unit {
   let st = self.layouts[slot]
-  let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
-  let pl = max_f(0.0, @nb.sanitize_float(st.pad_l)) + bw
-  let pr = max_f(0.0, @nb.sanitize_float(st.pad_r)) + bw
-  let pt = max_f(0.0, @nb.sanitize_float(st.pad_t)) + bw
-  let pb = max_f(0.0, @nb.sanitize_float(st.pad_b)) + bw
-  let pad_h = pl + pr
-  let pad_v = pt + pb
+  let (pl, pr, pt, pb, pad_h, pad_v) = box_edges(st)
   let inner_w = max_f(0.0, w - pad_h)
   let inner_h = max_f(0.0, h - pad_v)
 
@@ -629,19 +650,21 @@ fn[T : TextLayoutPort] Scene::layout_box(
     return
   }
 
-  let children : Array[Int32] = []
-  let mut c = self.first_child[slot]
-  while c >= 0 {
-    children.push(c)
-    c = self.next_sibling[c]
-  }
-  let n = children.length()
-  if n == 0 {
+  let first = self.first_child[slot]
+  if first < 0 {
     self.rects[slot] = { x, y, w, h, content_w: w, content_h: h, }.sanitize()
     self.scroll_x[slot] = 0.0
     self.scroll_y[slot] = 0.0
     return
   }
+
+  let children : Array[Int32] = []
+  let mut c = first
+  while c >= 0 {
+    children.push(c)
+    c = self.next_sibling[c]
+  }
+  let n = children.length()
 
   let is_row = st.direction is Row
   let gap = max_f(0.0, @nb.sanitize_float(st.gap))
@@ -682,8 +705,8 @@ fn[T : TextLayoutPort] Scene::layout_box(
     child_mr[i] = mr
     child_mt[i] = mt
     child_mb[i] = mb
-    let avail_cw = max_f(0.0, inner_w - ml - mr)
-    let avail_ch = max_f(0.0, inner_h - mt - mb)
+    let avail_cw = max_f(0.0, inner_w - (ml + mr))
+    let avail_ch = max_f(0.0, inner_h - (mt + mb))
     let (mw, mh) = self.measure_node(
       ch, avail_cw, avail_ch, child_pct_w, child_pct_h, shaper,
     )

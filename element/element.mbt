@@ -483,9 +483,9 @@ pub fn[Msg, Out] Element::map(
   self.seal()
   let mapped_kind : NodeKind[Out] = match self.kind {
     Box(kids) => {
-      let out_kids : Array[Element[Out]] = []
-      for i = 0; i < kids.length(); i = i + 1 {
-        let mk = kids[i].map(f)
+      let out_kids : Array[Element[Out]] = Array(capacity=kids.length())
+      for kid in kids {
+        let mk = kid.map(f)
         mk.seal()
         out_kids.push(mk)
       }
@@ -603,8 +603,8 @@ fn[Msg] lower_node(
         control_flags=flags,
         state_deltas=el.state_deltas,
       )
-      for i = 0; i < kids.length(); i = i + 1 {
-        let _ = lower_node(kids[i], idx, arena, entries)
+      for kid in kids {
+        let _ = lower_node(kid, idx, arena, entries)
       }
       idx
     }

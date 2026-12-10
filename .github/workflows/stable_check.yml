@@ -203,6 +203,15 @@ jobs:
           rm -f _build/macos/libnb_host_macos.a
           /usr/bin/libtool -static -o _build/macos/libnb_host_macos.a _build/macos/nb_host_macos.o _build/macos/nb_text_atlas.o _build/macos/nb_metal_renderer.o _build/macos/nb_window_macos.o
 
+      - name: Run macOS host F3 key normalization tests (-fobjc-arc)
+        run: |
+          /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -I. \
+            platform/macos/native/tests/test_f3_key_norm.m \
+            _build/macos/nb_host_macos.o _build/macos/nb_text_atlas.o _build/macos/nb_metal_renderer.o \
+            -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics \
+            -o _build/macos/test_f3_key_norm
+          _build/macos/test_f3_key_norm
+
       - name: moon check (full macOS workspace)
         run: moon check --deny-warn
 

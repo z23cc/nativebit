@@ -194,5 +194,5 @@
 
 ## 6. 当前未验证项清单（开工前透明登记）
 1. `examples/web_preview` 最小预览器已于 P2.6 实测编译（`95,974B`），P2.7 合入焦点域与键位稀疏列后保持 DCE 隔离，实测未压缩 `.wasm` 为 `98,190` 字节（`< 102,400B` 硬锁，且 `WebAssembly.Module.imports` 为空），CI `ubuntu-latest` 持续锁死体积与导入白名单。
-2. F3 探针已于 macOS 27.0.1 实测完成（覆盖 `interpretKeyEvents:` 全量 38 组组合键与 ABC/US/Dvorak/DVORAK-QWERTYCMD/Russian/RussianWin/Greek/Hebrew/Arabic `uchr` 表），但**未**切换本机全局输入法在真实前台窗口物理敲击非拉丁键盘；P2.7 落地 `charactersByApplyingModifiers:` 后结合前台实测复验。
+2. F3 探针已于 macOS 27.0.1 实测完成（覆盖 `interpretKeyEvents:` 全量 38 组组合键与 ABC/US/Dvorak/DVORAK-QWERTYCMD/Russian/RussianWin/Greek/Hebrew/Arabic `uchr` 表），P2.7 已落地 `nb_key_base_chars` 并将可控事件替身/真实 `NbMetalView` `keyDown:`+`keyUp:`+34k `SpillRef` 回归测试（`platform/macos/native/tests/test_f3_key_norm.m`）固化进 `macos-host` CI；当前仍**未**切换本机全局输入法在真实前台窗口物理敲击非拉丁键盘。
 3. P2.7–P2.11 尚未开始功能代码修改，本文对应条目作为冻结规划规范，待按批实施与多模型复审。

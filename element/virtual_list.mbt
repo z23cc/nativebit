@@ -184,5 +184,7 @@ pub fn[Msg] virtual_list(
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
     keymap_bindings: [],
+    is_layer_stack_root: false,
+    overlay_meta: None,
   }
 }

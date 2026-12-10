@@ -8,13 +8,21 @@ import {
 }
 
 // Values
+pub fn decode_persist_bundle(String) -> (Int32, String, @engine.UiPersistSlice)?
+
 pub fn[Msg] div() -> Element[Msg]
+
+pub fn encode_persist_bundle(Int32, String, @engine.UiPersistSlice) -> String
 
 pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] eval_agent_line(Runtime[State, Msg], AgentCursor, String, @engine.DeterministicMetricsShaper, H, C, replace_mapper? : (UInt32, String) -> Msg?) -> String
 
 pub fn hash_key_str(String) -> UInt64
 
+pub fn[Msg] layer_stack(Element[Msg], Array[OverlayEntry[Msg]]) -> Element[Msg]
+
 pub fn[Msg] lower(Element[Msg], @engine.FrameArena) -> ActionTable[Msg]
+
+pub fn[Msg] overlay_entry(UInt64, Element[Msg], phase? : OverlayPhase, modal? : Bool, topmost? : Bool, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, logical_parent_id? : UInt64, anchor_key? : UInt64, placement? : @engine.Placement, gap_pt? : Float, margin_pt? : Float, drag_dx? : Float, drag_dy? : Float, on_dismiss? : (DismissReason) -> Msg, on_exit_done? : Msg) -> OverlayEntry[Msg]
 
 pub fn patch() -> @engine.PaintPatch
 
@@ -50,6 +58,7 @@ pub(all) struct ActionEntry[Msg] {
   active_descendant : ActiveDescendantAction[Msg]?
   command : ((UInt32) -> Msg)?
   dismiss : Msg?
+  overlay_dismiss : ((DismissReason) -> Msg)?
 }
 pub fn[Msg] ActionEntry::empty() -> Self[Msg]
 
@@ -59,6 +68,7 @@ pub struct ActionTable[Msg] {
 pub fn[Msg] ActionTable::dispatch_click(Self[Msg], Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_command(Self[Msg], Int32, Int32, UInt32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_dismiss(Self[Msg], Int32, Int32) -> Msg?
+pub fn[Msg] ActionTable::dispatch_overlay_dismiss(Self[Msg], Int32, Int32, DismissReason) -> Msg?
 pub fn[Msg] ActionTable::dispatch_scroll_bucket(Self[Msg], Int32, Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_scroll_settled(Self[Msg], Int32, Int32, Float, Float) -> Msg?
 pub fn[Msg] ActionTable::length(Self[Msg]) -> Int32
@@ -101,6 +111,13 @@ pub(all) enum CursorKind {
   Arrow
   IBeam
   PointingHand
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DismissReason {
+  Cancel
+  OutsideClick
+  AnchorLost
 }
 
 pub struct Element[Msg] {
@@ -172,6 +189,52 @@ pub(all) enum OutboundCall {
   SetDragRects(UInt32, Array[@nativebit.Rect])
 }
 
+pub(all) struct OverlayEntry[Msg] {
+  id : UInt64
+  phase : OverlayPhase
+  modal : Bool
+  topmost : Bool
+  dismiss_on_outside : Bool
+  autofocus : Bool
+  restore_focus : Bool
+  logical_parent_id : UInt64
+  anchor_key : UInt64
+  placement : @engine.Placement
+  gap_pt : Float
+  margin_pt : Float
+  drag_dx : Float
+  drag_dy : Float
+  on_dismiss : ((DismissReason) -> Msg)?
+  on_exit_done : Msg?
+  content : Element[Msg]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum OverlayPhase {
+  Open
+  Exiting
+}
+
+pub(all) struct PersistHooks[State] {
+  version : Int32
+  persist : (State) -> String
+  restore : (String, State) -> State?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PersistRestoreReport {
+  version_mismatch : Bool
+  app_restored : Bool
+  applied_scrolls : Int32
+  pending_vl_scrolls : Int32
+  expired_vl_scrolls : Int32
+  missing_keys : Int32
+  duplicate_keys : Int32
+  focus_restored : Bool
+  warnings : Array[String]
+}
+pub fn PersistRestoreReport::empty() -> Self
+
 pub struct RecordingHostOutbound {
   calls : Array[OutboundCall]
   mut model_sync_count : Int32
@@ -193,6 +256,7 @@ pub fn[State, Msg] Runtime::audit_last_accepted(Self[State, Msg]) -> @engine.Aud
 pub fn[State, Msg] Runtime::cancel_stream(Self[State, Msg], UInt32, UInt64) -> Unit
 pub fn[State, Msg] Runtime::close_stream(Self[State, Msg], UInt32) -> Unit
 pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
+pub fn[State, Msg] Runtime::export_persist_slice(Self[State, Msg]) -> String
 pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
 pub fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort, C : ClipboardPort] Runtime::frame_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
 pub fn[State, Msg] Runtime::has_pending_streams(Self[State, Msg]) -> Bool
@@ -201,6 +265,7 @@ pub fn[State, Msg] Runtime::ime_session_id(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::is_occluded(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::last_accepted_packet(Self[State, Msg]) -> FixedArray[Byte]?
 pub fn[State, Msg] Runtime::last_accepted_svg(Self[State, Msg]) -> String? raise @engine.PacketDecodeError
+pub fn[State, Msg] Runtime::last_restore_report(Self[State, Msg]) -> PersistRestoreReport?
 pub fn[State, Msg] Runtime::needs_tick(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::new(App[State, Msg], State, Float, Float, Float, clear_color? : @nativebit.Color) -> Self[State, Msg]
 pub fn[State, Msg] Runtime::open_append_stream(Self[State, Msg], UInt32, (AppendBatch) -> Msg) -> Unit
@@ -209,8 +274,11 @@ pub fn[State, Msg] Runtime::post_stream_append(Self[State, Msg], UInt32, UInt64,
 pub fn[State, Msg] Runtime::post_stream_append_status(Self[State, Msg], UInt32, UInt64, UInt64, String) -> StreamPostResult
 pub fn[State, Msg] Runtime::post_stream_replace(Self[State, Msg], UInt32, UInt64, UInt64, Msg) -> Bool
 pub fn[State, Msg] Runtime::request_scroll(Self[State, Msg], UInt64, Double, Double) -> Unit
+pub fn[State, Msg] Runtime::restore_persist_slice(Self[State, Msg], String, max_vl_wait_frames? : Int32) -> PersistRestoreReport
 pub fn[State, Msg] Runtime::scene(Self[State, Msg]) -> @engine.Scene
+pub fn[State, Msg] Runtime::set_clear_color(Self[State, Msg], @nativebit.Color) -> Unit
 pub fn[State, Msg] Runtime::set_max_append_pending_bytes(Self[State, Msg], Int32) -> Unit
+pub fn[State, Msg] Runtime::set_persist_hooks(Self[State, Msg], PersistHooks[State]) -> Unit
 pub fn[State, Msg] Runtime::set_viewport(Self[State, Msg], Float, Float, Float) -> Bool
 pub fn[State, Msg] Runtime::state(Self[State, Msg]) -> State
 pub fn[State, Msg] Runtime::stats(Self[State, Msg]) -> (Int32, Int32, Int32)

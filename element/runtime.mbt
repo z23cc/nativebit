@@ -47,10 +47,12 @@ pub struct Runtime[State, Msg] {
   priv mut pending_actions : ActionTable[Msg]
   priv mut accepted_actions : ActionTable[Msg]
   priv mut captured_msg : Msg?
+  priv mut swallowed_pointer_seq : UInt32
+  priv mut pending_overlay_recheck : Bool
   priv mut viewport_w_pt : Float
   priv mut viewport_h_pt : Float
   priv mut scale_factor : Float
-  priv clear_color : @nb.Color
+  priv mut clear_color : @nb.Color
   priv mut occluded : Bool
   priv mut window_focused : Bool
   // P2.2: Monotonic per-window IME session & dual-channel outbound sync tracking
@@ -83,6 +85,10 @@ pub struct Runtime[State, Msg] {
   priv mut layout_runs : Int32
   priv mut encode_runs : Int32
   priv mut last_accepted_packet : FixedArray[Byte]?
+  // P2.8: Optional hot-restart / PersistSlice hooks & pending restore state
+  priv mut persist_hooks : PersistHooks[State]?
+  priv mut pending_persist : PendingPersistRestore?
+  priv mut last_restore_report : PersistRestoreReport?
 }
 
 ///|
@@ -103,6 +109,8 @@ pub fn[State, Msg] Runtime::new(
     pending_actions: { entries: [], },
     accepted_actions: { entries: [], },
     captured_msg: None,
+    swallowed_pointer_seq: 0U,
+    pending_overlay_recheck: false,
     viewport_w_pt: @nb.sanitize_float(viewport_w_pt),
     viewport_h_pt: @nb.sanitize_float(viewport_h_pt),
     scale_factor: if clean_scale > 0.0 {
@@ -132,6 +140,9 @@ pub fn[State, Msg] Runtime::new(
     layout_runs: 0,
     encode_runs: 0,
     last_accepted_packet: None,
+    persist_hooks: None,
+    pending_persist: None,
+    last_restore_report: None,
   }
 }
 
@@ -168,12 +179,30 @@ pub fn[State, Msg] Runtime::last_accepted_packet(
 }
 
 ///|
-/// Run the 6 physical invariant checks against the last `Accepted` packet and current `Scene`.
+/// Run the 6 physical invariant checks against the last `Accepted` packet and current `Scene`,
+/// including P2.8 IME owner containment check against active overlay `inert_floor` / `Exiting`.
 pub fn[State, Msg] Runtime::audit_last_accepted(
   self : Runtime[State, Msg],
 ) -> @engine.AuditReport {
   match self.last_accepted_packet {
-    Some(pkt) => @engine.audit_scene(self.scene, pkt)
+    Some(pkt) => {
+      let rep = @engine.audit_scene(self.scene, pkt)
+      if !rep.stale &&
+        self.scene.has_layer_stack() &&
+        self.ime_owner.is_present() &&
+        !self.scene.is_node_interactive_in_stack(self.ime_owner) {
+        let issues = rep.issues.copy()
+        issues.push({
+          check: OverlayPenetration,
+          severity: Hard,
+          node: Some(self.ime_owner),
+          detail: "active IME owner escaped into inert or exiting overlay layer",
+        })
+        { ..rep, overlay_status: Hard, issues, }
+      } else {
+        rep
+      }
+    }
     None => @engine.AuditReport::no_accepted_frame()
   }
 }
@@ -223,6 +252,7 @@ pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
     self.scene.has_pending_scroll_settle() ||
     !self.pending_scroll_requests.is_empty() ||
     self.has_pending_streams() ||
+    self.pending_overlay_recheck ||
     self.scene.dirty_flags() != 0U
   )
 }
@@ -543,6 +573,18 @@ pub fn[State, Msg] Runtime::request_scroll(
 }
 
 ///|
+/// Update the window clear color (paint-only, zero `view`/`layout` rerun — used by Theme hot-swap).
+pub fn[State, Msg] Runtime::set_clear_color(
+  self : Runtime[State, Msg],
+  color : @nb.Color,
+) -> Unit {
+  if self.clear_color != color {
+    self.clear_color = color
+    self.scene.mark_dirty(@engine.dirty_paint)
+  }
+}
+
+///|
 pub fn[State, Msg] Runtime::set_viewport(
   self : Runtime[State, Msg],
   w_pt : Float,
@@ -856,15 +898,93 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
   self : Runtime[State, Msg],
 ) -> Bool {
   if (self.scene.dirty_flags() & @engine.dirty_view) != 0U {
+    let prev_focus = self.scene.focused_id()
     let root = self.app.render(self.state)
     self.pending_actions = lower(root, self.arena)
     self.scene.reconcile(self.arena)
+    self.scene.sync_cold_after_reconcile(self.arena, prev_focus)
+    if self.captured_msg is Some(_) &&
+      !self.scene.captured_pointer().is_present() {
+      self.captured_msg = None
+    }
     self.scene.clear_dirty(@engine.dirty_view)
     self.view_runs = self.view_runs + 1
     true
   } else {
     false
   }
+}
+
+///|
+/// Place all overlay layers and dispatch any cascading `AnchorLost` notifications in a bounded
+/// pass (so closing a parent menu on `AnchorLost` also notifies dependent child submenus).
+fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::place_overlays_with_anchor_lost(
+  self : Runtime[State, Msg],
+  work_map : Map[UInt64, @engine.TextEditState],
+  list_active_work : Map[UInt64, Int32],
+  shaper : T,
+  host : H,
+) -> Unit {
+  self.pending_overlay_recheck = false
+  if !self.scene.has_layer_stack() {
+    return
+  }
+  let mut any_dispatched = false
+  for pass = 0; pass < 8; pass = pass + 1 {
+    let lost = self.scene.place_overlay_layers(
+      self.viewport_w_pt,
+      self.viewport_h_pt,
+      shaper,
+    )
+    if lost.is_empty() {
+      break
+    }
+    let mut pass_msg = false
+    for item in lost {
+      let (_, scope, slot) = item
+      if self.pending_actions.dispatch_overlay_dismiss(scope, slot, AnchorLost)
+        is Some(msg) {
+        self.dispatch_msg(msg)
+        pass_msg = true
+        any_dispatched = true
+      }
+    }
+    if !pass_msg {
+      break
+    }
+    self.reconcile_and_check_ime(work_map, list_active_work, host)
+    if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+      self.run_layout(shaper)
+    }
+    if pass == 7 {
+      // Per-frame bounded cascade budget exhausted: schedule a continuation frame via needs_tick()
+      // so deep chains (>8 anchored layers) finish cascading cleanly without stalling.
+      self.pending_overlay_recheck = true
+      self.scene.mark_dirty(@engine.dirty_paint)
+    }
+  }
+  if any_dispatched {
+    self.publish_ime_model_channel(host)
+    self.sync_cursor(host)
+  }
+}
+
+///|
+fn[State, Msg, T : @engine.TextLayoutPort] Runtime::run_layout(
+  self : Runtime[State, Msg],
+  shaper : T,
+) -> Unit {
+  if self.scene.has_layer_stack() {
+    self.scene.layout_layer_stack(
+      self.viewport_w_pt,
+      self.viewport_h_pt,
+      shaper,
+    )
+  } else {
+    self.scene.layout(self.viewport_w_pt, self.viewport_h_pt, shaper)
+  }
+  self.scene.clear_dirty(@engine.dirty_layout)
+  self.layout_runs = self.layout_runs + 1
 }
 
 ///|
@@ -1086,14 +1206,50 @@ pub fn[
       Pointer(_, _, seq_id, phase, button, modifiers, x_pt, y_pt) =>
         // Primary button owns clicks & TextInput selection; Secondary/Aux never clobber capture.
         if button is Primary {
-          match self.scene.apply_pointer(seq_id, phase, x_pt, y_pt) {
-            Captured(_, scope, slot) => {
-              self.scene.record_roving_focus()
-              self.sync_ime_owner_change(work_map, host)
-              self.captured_msg = self.accepted_actions.dispatch_click(
-                scope, slot,
-              )
+          // Swallow the entire pointer seq started by an OutsideClick / BlockedByModal Down.
+          if self.swallowed_pointer_seq != 0U &&
+            seq_id == self.swallowed_pointer_seq {
+            if phase is Up || phase is Cancel {
+              self.swallowed_pointer_seq = 0U
             }
+            continue
+          }
+          if phase is Down && self.scene.has_layer_stack() {
+            match self.scene.check_outside_click_accepted(x_pt, y_pt) {
+              DismissOutside(_, scope, slot) => {
+                self.swallowed_pointer_seq = seq_id
+                self.captured_msg = None
+                if self.accepted_actions.dispatch_overlay_dismiss(
+                    scope,
+                    slot,
+                    OutsideClick,
+                  )
+                  is Some(msg) {
+                  self.dispatch_msg(msg)
+                  self.reconcile_and_check_ime(work_map, list_active_work, host)
+                }
+                continue
+              }
+              BlockedByModal => {
+                self.swallowed_pointer_seq = seq_id
+                self.captured_msg = None
+                continue
+              }
+              InsideOverlay | PassThrough => ()
+            }
+          }
+          match self.scene.apply_pointer(seq_id, phase, x_pt, y_pt) {
+            Captured(cid, scope, slot) =>
+              if self.scene.is_node_interactive_in_stack(cid) {
+                self.scene.record_roving_focus()
+                self.sync_ime_owner_change(work_map, host)
+                self.captured_msg = self.accepted_actions.dispatch_click(
+                  scope, slot,
+                )
+              } else {
+                self.scene.set_captured_pointer(@engine.StableId::invalid())
+                self.captured_msg = None
+              }
             ClickCompleted(_, _, _) => {
               let msg_opt = self.captured_msg
               self.captured_msg = None
@@ -1104,6 +1260,10 @@ pub fn[
             }
             TextInputDown(outer_id, px, py, tox, toy, _clip) => {
               self.captured_msg = None
+              if !self.scene.is_node_interactive_in_stack(outer_id) {
+                self.scene.set_captured_pointer(@engine.StableId::invalid())
+                continue
+              }
               self.scene.record_roving_focus()
               self.sync_ime_owner_change(work_map, host)
               if self.get_text_input_action(outer_id) is Some(act) {
@@ -1683,18 +1843,17 @@ pub fn[
 
   // 3. Layout (only if DIRTY_LAYOUT)
   if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
-    self.scene.layout(self.viewport_w_pt, self.viewport_h_pt, shaper)
-    self.scene.clear_dirty(@engine.dirty_layout)
-    self.layout_runs = self.layout_runs + 1
+    self.run_layout(shaper)
   }
 
-  // 3.5a Post-layout ScrollRequest execution (sees fresh total_rows, lr.h & newly mounted nodes)
+  // 3.5a Post-layout PersistSlice restore & ScrollRequest execution (sees fresh total_rows, lr.h & newly mounted nodes)
+  self.step_pending_persist_restore(work_map, host)
   if !self.pending_scroll_requests.is_empty() {
     for req in self.pending_scroll_requests {
       let (target, tx, ty) = req
       match target {
         ByKey(tkey) => {
-          let tid = self.scene.find_by_key(tkey)
+          let tid = self.scene.find_unique_by_key(tkey)
           if tid.is_present() {
             let _ = self.scene.apply_scroll_request(tid, tx, ty)
           }
@@ -1774,11 +1933,14 @@ pub fn[
     self.publish_ime_model_channel(host)
     self.sync_cursor(host)
     if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
-      self.scene.layout(self.viewport_w_pt, self.viewport_h_pt, shaper)
-      self.scene.clear_dirty(@engine.dirty_layout)
-      self.layout_runs = self.layout_runs + 1
+      self.run_layout(shaper)
     }
   }
+
+  // 3.5c Post-scroll / post-VL ordered overlay placement (bottom-up, <= 2 passes per layer,
+  // runs even on SCROLL/PAINT-only frames so anchored popovers track scroll with zero lag
+  // and cascading AnchorLost reaches dependent submenus).
+  self.place_overlays_with_anchor_lost(work_map, list_active_work, shaper, host)
 
   // 3.6 Post-layout focus scope settlement (AutoFocus > Restore > Trap containment)
   // followed immediately by IME owner synchronization so newly auto-focused TextInputs
@@ -1787,10 +1949,11 @@ pub fn[
     self.sync_ime_owner_change(work_map, host)
     self.reconcile_and_check_ime(work_map, list_active_work, host)
     if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
-      self.scene.layout(self.viewport_w_pt, self.viewport_h_pt, shaper)
-      self.scene.clear_dirty(@engine.dirty_layout)
-      self.layout_runs = self.layout_runs + 1
+      self.run_layout(shaper)
     }
+    self.place_overlays_with_anchor_lost(
+      work_map, list_active_work, shaper, host,
+    )
     self.publish_ime_model_channel(host)
     self.sync_cursor(host)
   }
@@ -1813,6 +1976,9 @@ pub fn[
         )
         if auto_reveal {
           self.ime_revealed_gen = self.ime_edit_gen
+          self.place_overlays_with_anchor_lost(
+            work_map, list_active_work, shaper, host,
+          )
         }
       }
       None => ()
@@ -1878,6 +2044,9 @@ pub fn[
   }
   self.scene.on_submit_result(res, self.viewport_w_pt, self.viewport_h_pt)
   if res is Accepted {
+    if self.scene.has_layer_stack() {
+      self.scene.republish_layer_hits(self.viewport_w_pt, self.viewport_h_pt)
+    }
     self.scene.publish_accepted_keymap()
   }
   Some(res)

@@ -123,7 +123,9 @@ test "p27: accepted_keymap ignores clip culling, bubbles up to Trap, and falls b
     control_flags=@engine.ctrl_focusable,
   )
   arena.set_root(root)
+  let pf1 = scene.focused_id()
   scene.reconcile(arena)
+  scene.sync_cold_after_reconcile(arena, pf1)
   scene.layout(400.0, 300.0, shaper)
   let _ = scene.encode(400.0, 300.0, 1.0, @nb.Color::rgb(0, 0, 0))
   scene.on_submit_result(Accepted, 400.0, 300.0)
@@ -187,7 +189,9 @@ test "p27: accepted_keymap ignores clip culling, bubbles up to Trap, and falls b
     control_flags=@engine.ctrl_focusable,
   )
   arena.set_root(root2)
+  let pf1 = scene.focused_id()
   scene.reconcile(arena)
+  scene.sync_cold_after_reconcile(arena, pf1)
   scene.layout(400.0, 300.0, shaper)
   assert_true(scene.apply_tab_in_scope(false, 400.0, 300.0))
   let child_id = scene.find_by_key(101UL)
@@ -226,7 +230,9 @@ test "p27: accepted_keymap ignores clip culling, bubbles up to Trap, and falls b
     control_flags=@engine.ctrl_focusable,
   )
   arena.set_root(root3)
+  let pf1 = scene.focused_id()
   scene.reconcile(arena)
+  scene.sync_cold_after_reconcile(arena, pf1)
   scene.layout(400.0, 300.0, shaper)
   let _ = scene.encode(400.0, 300.0, 1.0, @nb.Color::rgb(0, 0, 0))
   scene.on_submit_result(Accepted, 400.0, 300.0)
@@ -303,7 +309,9 @@ test "p27: apply_tab_in_scope Trap wrapping, empty Trap, and Roving single-stop 
     control_flags=@engine.ctrl_focusable,
   )
   arena.set_root(root)
+  let pf1 = scene.focused_id()
   scene.reconcile(arena)
+  scene.sync_cold_after_reconcile(arena, pf1)
   scene.layout(400.0, 300.0, shaper)
 
   let btn_a = scene.find_by_key(10UL)
@@ -368,7 +376,9 @@ test "p27: apply_tab_in_scope Trap wrapping, empty Trap, and Roving single-stop 
   )
   arena.set_focus_scope(empty_trap, @engine.scope_trap)
   arena.set_root(r2)
+  let pf1 = scene.focused_id()
   scene.reconcile(arena)
+  scene.sync_cold_after_reconcile(arena, pf1)
   scene.layout(400.0, 300.0, shaper)
   let _ = scene.settle_focus_scopes(400.0, 300.0)
   // Focus pulled out of outside nodes into invalid (since Trap has 0 focusables)
@@ -406,7 +416,9 @@ test "p27: settle_focus_scopes AutoFocus > Restore and Restore on unmount" {
     control_flags=@engine.ctrl_focusable,
   )
   arena.set_root(r1)
+  let pf1 = scene.focused_id()
   scene.reconcile(arena)
+  scene.sync_cold_after_reconcile(arena, pf1)
   scene.layout(400.0, 300.0, shaper)
   let btn_a = scene.find_by_key(10UL)
   assert_true(scene.apply_tab_in_scope(false, 400.0, 300.0))
@@ -456,7 +468,9 @@ test "p27: settle_focus_scopes AutoFocus > Restore and Restore on unmount" {
     control_flags=@engine.ctrl_focusable,
   )
   arena.set_root(r2)
+  let pf1 = scene.focused_id()
   scene.reconcile(arena)
+  scene.sync_cold_after_reconcile(arena, pf1)
   scene.layout(400.0, 300.0, shaper)
   assert_true(scene.settle_focus_scopes(400.0, 300.0))
   let btn_m = scene.find_by_key(51UL)
@@ -485,7 +499,9 @@ test "p27: settle_focus_scopes AutoFocus > Restore and Restore on unmount" {
     control_flags=@engine.ctrl_focusable,
   )
   arena.set_root(r3)
+  let pf1 = scene.focused_id()
   scene.reconcile(arena)
+  scene.sync_cold_after_reconcile(arena, pf1)
   scene.layout(400.0, 300.0, shaper)
   assert_true(scene.settle_focus_scopes(400.0, 300.0))
   assert_eq(scene.focused_id(), btn_a)

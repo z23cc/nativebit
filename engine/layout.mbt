@@ -611,6 +611,27 @@ fn[T : TextLayoutPort] Scene::measure_node(
 }
 
 ///|
+fn[T : TextLayoutPort] Scene::layout_sized_root(
+  self : Scene,
+  slot : Int32,
+  vw : Float,
+  vh : Float,
+  shaper : T,
+) -> Unit {
+  let st = self.layouts[slot]
+  let (mw, mh) = self.measure_node(slot, vw, vh, vw, vh, shaper)
+  let rw = match resolve_dim(st.w(), vw) {
+    Some(w) => clamp_min_max(w, st.min_w(), st.max_w(), vw)
+    None => clamp_min_max(mw, st.min_w(), st.max_w(), vw)
+  }
+  let rh = match resolve_dim(st.h(), vh) {
+    Some(h) => clamp_min_max(h, st.min_h(), st.max_h(), vh)
+    None => clamp_min_max(mh, st.min_h(), st.max_h(), vh)
+  }
+  self.layout_box(slot, 0.0, 0.0, rw, rh, vw, vh, shaper)
+}
+
+///|
 /// Run M1.1 single-line border-box Flexbox layout for the entire `Scene`
 /// inside `(viewport_w_pt, viewport_h_pt)` using `shaper`.
 pub fn[T : TextLayoutPort] Scene::layout(
@@ -625,18 +646,7 @@ pub fn[T : TextLayoutPort] Scene::layout(
   guard self.is_valid(self.root) else { return }
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
-  let root = self.root.idx
-  let st = self.layouts[root]
-  let (mw, mh) = self.measure_node(root, vw, vh, vw, vh, shaper)
-  let rw = match resolve_dim(st.w(), vw) {
-    Some(w) => clamp_min_max(w, st.min_w(), st.max_w(), vw)
-    None => clamp_min_max(mw, st.min_w(), st.max_w(), vw)
-  }
-  let rh = match resolve_dim(st.h(), vh) {
-    Some(h) => clamp_min_max(h, st.min_h(), st.max_h(), vh)
-    None => clamp_min_max(mh, st.min_h(), st.max_h(), vh)
-  }
-  self.layout_box(root, 0.0, 0.0, rw, rh, vw, vh, shaper)
+  self.layout_sized_root(self.root.idx, vw, vh, shaper)
 }
 
 ///|

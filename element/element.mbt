@@ -35,6 +35,7 @@ pub(all) struct ActionEntry[Msg] {
   active_descendant : ActiveDescendantAction[Msg]?
   command : ((UInt32) -> Msg)?
   dismiss : Msg?
+  overlay_dismiss : ((DismissReason) -> Msg)?
 }
 
 ///|
@@ -47,6 +48,7 @@ pub fn[Msg] ActionEntry::empty() -> ActionEntry[Msg] {
     active_descendant: None,
     command: None,
     dismiss: None,
+    overlay_dismiss: None,
   }
 }
 
@@ -95,6 +97,9 @@ pub struct Element[Msg] {
   priv mut focus_scope_flags : UInt32
   priv mut focus_group_mode : UInt32
   priv keymap_bindings : Array[(UInt32, UInt32)]
+  // P2.8 ordered overlay stack root & per-layer pure value metadata.
+  priv is_layer_stack_root : Bool
+  priv overlay_meta : (UInt32, UInt64, @engine.AnchorSpec)?
 }
 
 ///|
@@ -140,6 +145,8 @@ pub fn[Msg] div() -> Element[Msg] {
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
     keymap_bindings: [],
+    is_layer_stack_root: false,
+    overlay_meta: None,
   }
 }
 
@@ -164,6 +171,8 @@ pub fn[Msg] text(
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
     keymap_bindings: [],
+    is_layer_stack_root: false,
+    overlay_meta: None,
   }
 }
 
@@ -196,6 +205,8 @@ pub fn[Msg] text_input(
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
     keymap_bindings: [],
+    is_layer_stack_root: false,
+    overlay_meta: None,
   }
   let flags = @engine.ctrl_focusable | @engine.ctrl_text_input
   let act : TextInputAction[Msg] = {
@@ -235,6 +246,8 @@ pub fn[Msg] text_input(
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
     keymap_bindings: [],
+    is_layer_stack_root: false,
+    overlay_meta: None,
   }
 }
 
@@ -779,6 +792,10 @@ pub fn[Msg, Out] Element::map(
         Some(m) => Some(f(m))
         None => None
       }
+      let mapped_overlay_dismiss = match a.overlay_dismiss {
+        Some(h) => Some(fn(reason) { f(h(reason)) })
+        None => None
+      }
       Some({
         click: mapped_click,
         scroll_settled: mapped_scroll,
@@ -787,6 +804,7 @@ pub fn[Msg, Out] Element::map(
         active_descendant: mapped_ad,
         command: mapped_cmd,
         dismiss: mapped_dismiss,
+        overlay_dismiss: mapped_overlay_dismiss,
       })
     }
     None => None
@@ -805,6 +823,8 @@ pub fn[Msg, Out] Element::map(
     focus_scope_flags: self.focus_scope_flags,
     focus_group_mode: self.focus_group_mode,
     keymap_bindings: self.keymap_bindings.copy(),
+    is_layer_stack_root: self.is_layer_stack_root,
+    overlay_meta: self.overlay_meta,
   }
 }
 
@@ -914,7 +934,26 @@ pub fn[Msg] ActionTable::dispatch_dismiss(
   if scope != 0 || slot < 0 || slot >= self.entries.length() {
     return None
   }
-  self.entries[slot].dismiss
+  match self.entries[slot].overlay_dismiss {
+    Some(h) => Some(h(Cancel))
+    None => self.entries[slot].dismiss
+  }
+}
+
+///|
+pub fn[Msg] ActionTable::dispatch_overlay_dismiss(
+  self : ActionTable[Msg],
+  scope : Int32,
+  slot : Int32,
+  reason : DismissReason,
+) -> Msg? {
+  if scope != 0 || slot < 0 || slot >= self.entries.length() {
+    return None
+  }
+  match self.entries[slot].overlay_dismiss {
+    Some(h) => Some(h(reason))
+    None => if reason is Cancel { self.entries[slot].dismiss } else { None }
+  }
 }
 
 ///|
@@ -1001,6 +1040,14 @@ fn[Msg] lower_node(
       if !el.keymap_bindings.is_empty() {
         arena.set_keymap_bindings(idx, el.keymap_bindings)
       }
+      if el.is_layer_stack_root {
+        arena.set_layer_stack_root(idx)
+      }
+      match el.overlay_meta {
+        Some((lflags, lp_key, anchor)) =>
+          arena.set_overlay_layer(idx, lflags, lp_key, anchor)
+        None => ()
+      }
       match el.vl_meta {
         Some((row_h, total_rows, first_row, bucket_h, rendered_bucket, _)) =>
           arena.set_virtual_list(
@@ -1037,6 +1084,14 @@ fn[Msg] lower_node(
       }
       if !el.keymap_bindings.is_empty() {
         arena.set_keymap_bindings(idx, el.keymap_bindings)
+      }
+      if el.is_layer_stack_root {
+        arena.set_layer_stack_root(idx)
+      }
+      match el.overlay_meta {
+        Some((lflags, lp_key, anchor)) =>
+          arena.set_overlay_layer(idx, lflags, lp_key, anchor)
+        None => ()
       }
       idx
     }

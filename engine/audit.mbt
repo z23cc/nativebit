@@ -386,7 +386,81 @@ fn Scene::audit_interactive_geometry(
       }
     }
   }
+  // Check duplicate non-zero keys (`docs/phase2-batch2-spec.md` §2.3)
+  let dup_keys = self.duplicate_key_count()
+  if dup_keys > 0 {
+    status_ref.val = upgrade_status(status_ref.val, Warn)
+    issues.push({
+      check: InteractiveGeometry,
+      severity: Warn,
+      node: None,
+      detail: "duplicate non-zero keys detected: " + dup_keys.to_string(),
+    })
+  }
   status_ref.val
+}
+
+///|
+/// Check #5 (`OverlayPenetration`, activated in P2.8):
+/// Independently recomputes `inert_floor` from layer flags and verifies BOTH:
+/// (1) no node from an `Exiting` layer or layer `< inert_floor` leaked into `accepted_hits`;
+/// (2) live `focused_node` has not escaped below `inert_floor` or into an `Exiting` layer.
+fn Scene::audit_overlay_penetration(
+  self : Scene,
+  issues : Array[AuditIssue],
+) -> AuditStatus {
+  let scold = match self.cold {
+    Some(c) if c.has_layer_stack => c
+    _ => return NotApplicable("no layer_stack")
+  }
+  // Independently recompute inert_floor from live layer flags
+  let mut floor = 0
+  for li = 1; li < scold.layers.length(); li = li + 1 {
+    let lf = scold.layers[li].flags
+    if (lf & layer_flag_modal) != 0U && (lf & layer_flag_exiting) == 0U {
+      floor = li
+    }
+  }
+  let mut status : AuditStatus = Pass
+  // Path 1: check accepted_hits for any inert (< floor) or Exiting layer leak
+  for e in self.accepted_hits {
+    let li = self.layer_index_of(e.id)
+    if li < 0 {
+      continue
+    }
+    if self.is_layer_idx_exiting(li) {
+      status = upgrade_status(status, Hard)
+      issues.push({
+        check: OverlayPenetration,
+        severity: Hard,
+        node: Some(e.id),
+        detail: "exiting overlay layer leaked into accepted_hits",
+      })
+    } else if floor > 0 && li < floor {
+      status = upgrade_status(status, Hard)
+      issues.push({
+        check: OverlayPenetration,
+        severity: Hard,
+        node: Some(e.id),
+        detail: "inert layer below active modal leaked into accepted_hits",
+      })
+    }
+  }
+  // Path 2: check focused_node for escape below floor or into Exiting layer
+  if self.is_valid(self.focused_node) {
+    let fli = self.layer_index_of(self.focused_node)
+    if fli >= 0 &&
+      (self.is_layer_idx_exiting(fli) || (floor > 0 && fli < floor)) {
+      status = upgrade_status(status, Hard)
+      issues.push({
+        check: OverlayPenetration,
+        severity: Hard,
+        node: Some(self.focused_node),
+        detail: "focused node escaped into inert or exiting overlay layer",
+      })
+    }
+  }
+  status
 }
 
 ///|
@@ -636,8 +710,7 @@ pub fn audit_scene(scene : Scene, packet : FixedArray[Byte]) -> AuditReport {
     )
   }
   let focus_status = scene.audit_focus_validity(vp, issues)
-  // P2.5–P2.7: Overlay stack does not exist yet; must explicitly return NotApplicable (never fake Pass).
-  let overlay_status = NotApplicable("overlay stack not active before P2.8")
+  let overlay_status = scene.audit_overlay_penetration(issues)
   {
     frame_id: fid,
     stale: false,

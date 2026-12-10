@@ -1,5 +1,5 @@
 ///|
-/// Focus scope flags stored as pure integer bitmasks in `FrameArena` / `Scene` (R1/R2/R3).
+/// Focus scope flags stored as pure integer bitmasks in lazy cold tables (R1/R2/R3).
 pub let scope_trap : UInt32 = 1U
 
 ///|
@@ -54,6 +54,162 @@ pub(all) enum KeymapMatch {
   NoMatch
   Command(StableId, Int32, Int32, UInt32)
   Dismiss(StableId, Int32, Int32)
+}
+
+///|
+/// Lazy per-frame cold metadata on `FrameArena` (never allocated by `examples/web_preview`).
+priv struct ArenaColdData {
+  focus_scope_flags : Map[Int32, UInt32]
+  focus_group_mode : Map[Int32, UInt32]
+  keymap_start : Map[Int32, Int32]
+  keymap_len : Map[Int32, Int32]
+  keymap_chords : Array[UInt32]
+  keymap_cmds : Array[UInt32]
+  mut is_layer_stack_root : Bool
+  overlay_meta : Map[Int32, ArenaOverlayMeta]
+}
+
+///|
+fn ArenaColdData::new() -> ArenaColdData {
+  {
+    focus_scope_flags: Map([]),
+    focus_group_mode: Map([]),
+    keymap_start: Map([]),
+    keymap_len: Map([]),
+    keymap_chords: [],
+    keymap_cmds: [],
+    is_layer_stack_root: false,
+    overlay_meta: Map([]),
+  }
+}
+
+///|
+fn FrameArena::ensure_cold(self : FrameArena) -> ArenaColdData {
+  match self.cold {
+    Some(c) => c
+    None => {
+      let c = ArenaColdData::new()
+      self.cold = Some(c)
+      c
+    }
+  }
+}
+
+///|
+priv struct AcceptedKeymapSnapshot {
+  nodes : Array[AcceptedKeymapNode]
+  chords : Array[UInt32]
+  cmds : Array[UInt32]
+  entry_of_slot : Array[Int32]
+  gen_of_slot : Array[UInt32]
+}
+
+///|
+/// Lazy cold state on `Scene` (focus scopes, keymaps, O(1) key index).
+/// Completely absent from `web_preview`'s `wasm-gc` call graph.
+priv struct SceneColdState {
+  // Keyed by full StableId packed into UInt64 `(gen << 32) | idx` so slot reuse can never alias.
+  focus_scope_flags : Map[UInt64, UInt32]
+  focus_group_mode : Map[UInt64, UInt32]
+  focus_group_last : Map[UInt64, StableId]
+  restore_scopes : Array[(StableId, StableId)]
+  keymap_start : Map[UInt64, Int32]
+  keymap_len : Map[UInt64, Int32]
+  keymap_chords : Array[UInt32]
+  keymap_cmds : Array[UInt32]
+  pending_autofocus_scopes : Array[StableId]
+  pending_restore_targets : Array[StableId]
+  mut accepted_keymap : AcceptedKeymapSnapshot?
+  // O(1) unique key index (-2 marks duplicate non-zero key in live tree).
+  key_index : Map[UInt64, Int32]
+  mut dup_key_count : Int32
+  // P2.8: Ordered Overlay stack state (strictly zero bytes in web_preview.wasm).
+  mut has_layer_stack : Bool
+  layers : Array[LiveLayerEntry]
+  mut inert_floor : Int32
+  accepted_layers : Array[AcceptedLayerEntry]
+  mut accepted_inert_floor : Int32
+  anchor_lost_notified : Map[UInt64, Bool]
+}
+
+///|
+fn SceneColdState::new() -> SceneColdState {
+  {
+    focus_scope_flags: Map([]),
+    focus_group_mode: Map([]),
+    focus_group_last: Map([]),
+    restore_scopes: [],
+    keymap_start: Map([]),
+    keymap_len: Map([]),
+    keymap_chords: [],
+    keymap_cmds: [],
+    pending_autofocus_scopes: [],
+    pending_restore_targets: [],
+    accepted_keymap: None,
+    key_index: Map([]),
+    dup_key_count: 0,
+    has_layer_stack: false,
+    layers: [],
+    inert_floor: 0,
+    accepted_layers: [],
+    accepted_inert_floor: 0,
+    anchor_lost_notified: Map([]),
+  }
+}
+
+///|
+fn Scene::ensure_cold(self : Scene) -> SceneColdState {
+  match self.cold {
+    Some(c) => c
+    None => {
+      let c = SceneColdState::new()
+      self.cold = Some(c)
+      c
+    }
+  }
+}
+
+///|
+fn pack_stable_id(id : StableId) -> UInt64 {
+  (id.gen.to_uint64() << 32) | id.idx.reinterpret_as_uint().to_uint64()
+}
+
+///|
+fn Scene::slot_pack(self : Scene, slot : Int32) -> UInt64 {
+  (self.slot_gen[slot].to_uint64() << 32) |
+  slot.reinterpret_as_uint().to_uint64()
+}
+
+///|
+fn Scene::cold_scope_flags(self : Scene, slot : Int32) -> UInt32 {
+  match self.cold {
+    Some(c) =>
+      if slot >= 0 && slot < self.alive.length() && self.alive[slot] {
+        match c.focus_scope_flags.get(self.slot_pack(slot)) {
+          Some(f) => f
+          None => 0U
+        }
+      } else {
+        0U
+      }
+    None => 0U
+  }
+}
+
+///|
+fn Scene::cold_group_mode(self : Scene, slot : Int32) -> UInt32 {
+  match self.cold {
+    Some(c) =>
+      if slot >= 0 && slot < self.alive.length() && self.alive[slot] {
+        match c.focus_group_mode.get(self.slot_pack(slot)) {
+          Some(m) => m
+          None => focus_group_none
+        }
+      } else {
+        focus_group_none
+      }
+    None => focus_group_none
+  }
 }
 
 ///|
@@ -157,8 +313,9 @@ pub fn FrameArena::set_focus_scope(
   idx : Int32,
   flags : UInt32,
 ) -> Unit {
-  if idx >= 0 && idx < self.focus_scope_flags.length() {
-    self.focus_scope_flags[idx] = flags
+  if idx >= 0 && idx < self.kinds.length() && flags != 0U {
+    let cold = self.ensure_cold()
+    cold.focus_scope_flags[idx] = flags
   }
 }
 
@@ -169,8 +326,9 @@ pub fn FrameArena::set_focus_group(
   idx : Int32,
   mode : UInt32,
 ) -> Unit {
-  if idx >= 0 && idx < self.focus_group_mode.length() {
-    self.focus_group_mode[idx] = mode
+  if idx >= 0 && idx < self.kinds.length() && mode != focus_group_none {
+    let cold = self.ensure_cold()
+    cold.focus_group_mode[idx] = mode
   }
 }
 
@@ -182,34 +340,220 @@ pub fn FrameArena::set_keymap_bindings(
   idx : Int32,
   bindings : Array[(UInt32, UInt32)],
 ) -> Unit {
-  if idx < 0 || idx >= self.keymap_start.length() || bindings.is_empty() {
+  if idx < 0 || idx >= self.kinds.length() || bindings.is_empty() {
     return
   }
   let tab_base = (chord_tag_key << 4) | (48U << 8)
-  let start = self.keymap_chords.length()
+  let cold = self.ensure_cold()
+  let start = cold.keymap_chords.length()
   let mut count = 0
   for pair in bindings {
     let (ch, cmd_id) = pair
     if ch == 0U || (ch & 0xFU.lnot()) == tab_base {
       continue
     }
-    self.keymap_chords.push(ch)
-    self.keymap_cmds.push(cmd_id)
+    cold.keymap_chords.push(ch)
+    cold.keymap_cmds.push(cmd_id)
     count = count + 1
   }
   if count > 0 {
-    self.keymap_start[idx] = start
-    self.keymap_len[idx] = count
+    cold.keymap_start[idx] = start
+    cold.keymap_len[idx] = count
   }
 }
 
 ///|
-priv struct AcceptedKeymapSnapshot {
-  nodes : Array[AcceptedKeymapNode]
-  chords : Array[UInt32]
-  cmds : Array[UInt32]
-  entry_of_slot : Array[Int32]
-  gen_of_slot : Array[UInt32]
+fn Scene::sync_cold_walk(
+  self : Scene,
+  arena : FrameArena,
+  acold_opt : ArenaColdData?,
+  scold : SceneColdState,
+  prev_flags_map : Map[UInt64, UInt32],
+  prev_focus : StableId,
+  arena_idx : Int32,
+  slot : Int32,
+) -> Unit {
+  if arena_idx < 0 ||
+    slot < 0 ||
+    slot >= self.alive.length() ||
+    !self.alive[slot] {
+    return
+  }
+  let k = self.keys[slot]
+  if k != 0UL {
+    match scold.key_index.get(k) {
+      Some(existing) => {
+        if existing != -2 {
+          scold.dup_key_count = scold.dup_key_count + 1
+        }
+        scold.key_index[k] = -2
+      }
+      None => scold.key_index[k] = slot
+    }
+  }
+  let cur_id : StableId = { idx: slot, gen: self.slot_gen[slot], }
+  let pk = pack_stable_id(cur_id)
+  match acold_opt {
+    Some(ac) => {
+      let prev_f = match prev_flags_map.get(pk) {
+        Some(f) => f
+        None => 0U
+      }
+      match ac.focus_scope_flags.get(arena_idx) {
+        Some(nf) if nf != 0U => {
+          scold.focus_scope_flags[pk] = nf
+          if (prev_f & scope_autofocus) == 0U && (nf & scope_autofocus) != 0U {
+            scold.pending_autofocus_scopes.push(cur_id)
+          }
+          if (prev_f & scope_restore) == 0U && (nf & scope_restore) != 0U {
+            scold.restore_scopes.push((cur_id, prev_focus))
+          }
+        }
+        _ => ()
+      }
+      match ac.focus_group_mode.get(arena_idx) {
+        Some(m) if m != focus_group_none => scold.focus_group_mode[pk] = m
+        _ => ()
+      }
+      match (ac.keymap_start.get(arena_idx), ac.keymap_len.get(arena_idx)) {
+        (Some(st), Some(ln)) if st >= 0 && ln > 0 => {
+          scold.keymap_start[pk] = st
+          scold.keymap_len[pk] = ln
+        }
+        _ => ()
+      }
+    }
+    None => ()
+  }
+  let mut ac = arena.first_child[arena_idx]
+  let mut sc = self.first_child[slot]
+  while ac >= 0 && sc >= 0 {
+    self.sync_cold_walk(
+      arena, acold_opt, scold, prev_flags_map, prev_focus, ac, sc,
+    )
+    ac = arena.next_sibling[ac]
+    sc = self.next_sibling[sc]
+  }
+}
+
+///|
+/// Synchronize cold focus-scope / roving / keymap / key-index metadata immediately AFTER
+/// `Scene::reconcile(arena)`. Called ONLY by `element::Runtime` (and P2.7/P2.8 tests),
+/// keeping hot `FrameArena`/`Scene` paths 100% free of cold tables for `<100KB wasm-gc`.
+pub fn Scene::sync_cold_after_reconcile(
+  self : Scene,
+  arena : FrameArena,
+  prev_focus : StableId,
+) -> Unit {
+  let scold = self.ensure_cold()
+  let prev_flags_map : Map[UInt64, UInt32] = Map([])
+  for pk, f in scold.focus_scope_flags {
+    prev_flags_map[pk] = f
+  }
+  scold.focus_scope_flags.clear()
+  scold.focus_group_mode.clear()
+  scold.keymap_start.clear()
+  scold.keymap_len.clear()
+  scold.keymap_chords.clear()
+  scold.keymap_cmds.clear()
+  scold.key_index.clear()
+  scold.dup_key_count = 0
+
+  match arena.cold {
+    Some(ac) =>
+      for i = 0; i < ac.keymap_chords.length(); i = i + 1 {
+        scold.keymap_chords.push(ac.keymap_chords[i])
+        scold.keymap_cmds.push(ac.keymap_cmds[i])
+      }
+    None => ()
+  }
+
+  if arena.root >= 0 && self.is_valid(self.root) {
+    self.sync_cold_walk(
+      arena,
+      arena.cold,
+      scold,
+      prev_flags_map,
+      prev_focus,
+      arena.root,
+      self.root.idx,
+    )
+  }
+
+  // Synchronize P2.8 ordered overlay stack layers, inert_floor & Open->Exiting transitions
+  // BEFORE pruning restore_scopes so Open->Exiting layers transfer their saved focus target
+  // into pending_restore_targets immediately.
+  self.sync_overlay_after_reconcile(arena, scold)
+
+  // Detect unmounted `scope_restore` scopes and enqueue their saved focus targets.
+  let kept_restore : Array[(StableId, StableId)] = []
+  for pair in scold.restore_scopes {
+    let (scope_id, saved_target) = pair
+    if self.is_valid(scope_id) {
+      let cur_f = self.cold_scope_flags(scope_id.idx)
+      if (cur_f & scope_restore) != 0U {
+        kept_restore.push(pair)
+      }
+    } else if saved_target.is_present() {
+      scold.pending_restore_targets.push(saved_target)
+    }
+  }
+  scold.restore_scopes.clear()
+  for pair in kept_restore {
+    scold.restore_scopes.push(pair)
+  }
+
+  // Prune dead roving focus-group memories so stale StableIds never accumulate.
+  let dead_groups : Array[UInt64] = []
+  for gk, last_id in scold.focus_group_last {
+    if !scold.focus_group_mode.contains(gk) || !self.is_valid(last_id) {
+      dead_groups.push(gk)
+    }
+  }
+  for gk in dead_groups {
+    scold.focus_group_last.remove(gk)
+  }
+}
+
+///|
+/// O(1) unique key lookup built by `sync_cold_after_reconcile`; returns `StableId::invalid()`
+/// for missing or duplicate non-zero keys. Falls back to `find_by_key` when cold index was
+/// not synchronized.
+pub fn Scene::find_unique_by_key(self : Scene, key : UInt64) -> StableId {
+  if key == 0UL {
+    return StableId::invalid()
+  }
+  match self.cold {
+    Some(c) =>
+      match c.key_index.get(key) {
+        Some(slot) if slot >= 0 &&
+          slot < self.alive.length() &&
+          self.alive[slot] => { idx: slot, gen: self.slot_gen[slot], }
+        _ => StableId::invalid()
+      }
+    None => self.find_by_key(key)
+  }
+}
+
+///|
+/// Return `true` iff `key` appeared more than once in the live tree on the last `sync_cold_after_reconcile`.
+pub fn Scene::is_key_duplicated(self : Scene, key : UInt64) -> Bool {
+  if key == 0UL {
+    return false
+  }
+  match self.cold {
+    Some(c) => c.key_index.get(key) == Some(-2)
+    None => false
+  }
+}
+
+///|
+/// Return the number of distinct duplicated non-zero keys observed in the live tree.
+pub fn Scene::duplicate_key_count(self : Scene) -> Int32 {
+  match self.cold {
+    Some(c) => c.dup_key_count
+    None => 0
+  }
 }
 
 ///|
@@ -217,8 +561,9 @@ priv struct AcceptedKeymapSnapshot {
 /// Called ONLY by `element::Runtime` immediately after `SubmitResult::Accepted`, keeping
 /// `examples/web_preview`'s `wasm-gc` call graph 100% free of keymap code.
 pub fn Scene::publish_accepted_keymap(self : Scene) -> Unit {
+  let scold = self.ensure_cold()
   let n_slots = self.slot_gen.length()
-  let snap : AcceptedKeymapSnapshot = match self.accepted_keymap {
+  let snap : AcceptedKeymapSnapshot = match scold.accepted_keymap {
     Some(s) => {
       s.nodes.clear()
       s.chords.clear()
@@ -241,12 +586,37 @@ pub fn Scene::publish_accepted_keymap(self : Scene) -> Unit {
         entry_of_slot: Array::make(n_slots, -1),
         gen_of_slot: Array::make(n_slots, 0U),
       }
-      self.accepted_keymap = Some(s)
+      scold.accepted_keymap = Some(s)
       s
     }
   }
   guard self.is_valid(self.root) else { return }
-  self.publish_keymap_dfs(self.root.idx, -1, snap)
+  if scold.has_layer_stack {
+    // Publish stack root shell and ONLY interactive layers (`li >= inert_floor && !exiting`)
+    // so lower modal-inerted layers and exiting layers never leak into L3 keymap bubbling.
+    let root_id = self.root
+    snap.nodes.push({
+      id: root_id,
+      parent_entry: -1,
+      action_scope: -1,
+      action_slot: -1,
+      scope_flags: 0U,
+      bind_start: 0,
+      bind_len: 0,
+    })
+    snap.entry_of_slot[root_id.idx] = 0
+    snap.gen_of_slot[root_id.idx] = root_id.gen
+    for li = 0; li < scold.layers.length(); li = li + 1 {
+      let layer = scold.layers[li]
+      if li >= scold.inert_floor &&
+        (layer.flags & layer_flag_exiting) == 0U &&
+        self.is_valid(layer.id) {
+        self.publish_keymap_dfs(layer.id.idx, 0, scold, snap)
+      }
+    }
+  } else {
+    self.publish_keymap_dfs(self.root.idx, -1, scold, snap)
+  }
 }
 
 ///|
@@ -254,6 +624,7 @@ fn Scene::publish_keymap_dfs(
   self : Scene,
   slot : Int32,
   parent_entry : Int32,
+  scold : SceneColdState,
   snap : AcceptedKeymapSnapshot,
 ) -> Unit {
   if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
@@ -261,26 +632,31 @@ fn Scene::publish_keymap_dfs(
   }
   let ei = snap.nodes.length()
   let is_disabled = (self.control_flags[slot] & ctrl_disabled) != 0U
+  let id : StableId = { idx: slot, gen: self.slot_gen[slot], }
+  let pk = pack_stable_id(id)
   let b_start = snap.chords.length()
   if !is_disabled {
-    let src_start = self.keymap_start[slot]
-    let src_len = self.keymap_len[slot]
-    if src_start >= 0 && src_len > 0 {
-      for i = 0; i < src_len; i = i + 1 {
-        let k = src_start + i
-        if k >= 0 && k < self.keymap_chords.length() {
-          snap.chords.push(self.keymap_chords[k])
-          snap.cmds.push(self.keymap_cmds[k])
+    match (scold.keymap_start.get(pk), scold.keymap_len.get(pk)) {
+      (Some(src_start), Some(src_len)) if src_start >= 0 && src_len > 0 =>
+        for i = 0; i < src_len; i = i + 1 {
+          let k = src_start + i
+          if k >= 0 && k < scold.keymap_chords.length() {
+            snap.chords.push(scold.keymap_chords[k])
+            snap.cmds.push(scold.keymap_cmds[k])
+          }
         }
-      }
+      _ => ()
     }
   }
   let b_len = snap.chords.length() - b_start
-  let id : StableId = { idx: slot, gen: self.slot_gen[slot], }
+  let raw_scope_flags = match scold.focus_scope_flags.get(pk) {
+    Some(f) => f
+    None => 0U
+  }
   let eff_scope_flags = if is_disabled {
-    self.focus_scope_flags[slot] & scope_dismissible.lnot()
+    raw_scope_flags & scope_dismissible.lnot()
   } else {
-    self.focus_scope_flags[slot]
+    raw_scope_flags
   }
   snap.nodes.push({
     id,
@@ -295,7 +671,7 @@ fn Scene::publish_keymap_dfs(
   snap.gen_of_slot[slot] = id.gen
   let mut c = self.first_child[slot]
   while c >= 0 {
-    self.publish_keymap_dfs(c, ei, snap)
+    self.publish_keymap_dfs(c, ei, scold, snap)
     c = self.next_sibling[c]
   }
 }
@@ -341,20 +717,25 @@ pub fn Scene::resolve_keymap_dispatch(
   self : Scene,
   chord : UInt32,
 ) -> KeymapMatch {
-  let snap = match self.accepted_keymap {
-    Some(s) => s
+  let snap = match self.cold {
+    Some(c) =>
+      match c.accepted_keymap {
+        Some(s) => s
+        None => return NoMatch
+      }
     None => return NoMatch
   }
   if chord == 0U || snap.nodes.is_empty() {
     return NoMatch
   }
-  // Active Trap must exist in BOTH accepted snapshot and live Scene.
+  // Active Trap must exist in BOTH accepted snapshot and live Scene (and be interactive in stack).
   let mut last_trap = -1
   for i = 0; i < snap.nodes.length(); i = i + 1 {
     let n = snap.nodes[i]
     if (n.scope_flags & scope_trap) != 0U &&
       self.is_valid(n.id) &&
-      (self.focus_scope_flags[n.id.idx] & scope_trap) != 0U {
+      self.is_node_interactive_in_stack(n.id) &&
+      (self.cold_scope_flags(n.id.idx) & scope_trap) != 0U {
       last_trap = i
     }
   }
@@ -395,9 +776,11 @@ pub fn Scene::resolve_keymap_dispatch(
   let limit = snap.nodes.length()
   while cur >= 0 && cur < limit && steps < limit {
     let node = snap.nodes[cur]
-    let live_ok = self.is_valid(node.id)
+    let live_ok = self.is_valid(node.id) &&
+      self.is_node_interactive_in_stack(node.id)
     let live_enabled = live_ok &&
       (self.control_flags[node.id.idx] & ctrl_disabled) == 0U
+    let live_sf = if live_ok { self.cold_scope_flags(node.id.idx) } else { 0U }
     if live_enabled {
       for bi = 0; bi < node.bind_len; bi = bi + 1 {
         let idx = node.bind_start + bi
@@ -412,17 +795,48 @@ pub fn Scene::resolve_keymap_dispatch(
       }
       if cancel &&
         (node.scope_flags & scope_dismissible) != 0U &&
-        (self.focus_scope_flags[node.id.idx] & scope_dismissible) != 0U {
+        (live_sf & scope_dismissible) != 0U {
         return Dismiss(node.id, node.action_scope, node.action_slot)
       }
     }
     if live_ok &&
       (node.scope_flags & scope_trap) != 0U &&
-      (self.focus_scope_flags[node.id.idx] & scope_trap) != 0U {
+      (live_sf & scope_trap) != 0U {
       break
     }
     cur = node.parent_entry
     steps = steps + 1
+  }
+  // Ordered Overlay stack Cancel fallback (`docs/phase2-batch2-spec.md` §2.3):
+  // When focus is outside a non-modal dismissible overlay (e.g. anchored popover over main),
+  // Cancel (`Esc` / `Cmd+.`) still dismisses strictly the topmost live Open dismissible layer
+  // at or above `inert_floor` (never crossing below an active modal).
+  if cancel {
+    match self.cold {
+      Some(scold) if scold.has_layer_stack => {
+        let min_li = if scold.inert_floor > 1 { scold.inert_floor } else { 1 }
+        let mut i = scold.accepted_layers.length() - 1
+        while i >= 1 {
+          let al = scold.accepted_layers[i]
+          if al.layer_idx < min_li {
+            break
+          }
+          if (al.flags & layer_flag_exiting) == 0U &&
+            self.is_valid(al.id) &&
+            self.is_node_interactive_in_stack(al.id) {
+            let live_sf = self.cold_scope_flags(al.id.idx)
+            if (live_sf & scope_dismissible) != 0U {
+              return Dismiss(al.id, al.action_scope, al.action_slot)
+            }
+            if (al.flags & layer_flag_modal) != 0U {
+              break
+            }
+          }
+          i = i - 1
+        }
+      }
+      _ => ()
+    }
   }
   NoMatch
 }
@@ -430,8 +844,12 @@ pub fn Scene::resolve_keymap_dispatch(
 ///|
 /// Return the number of published `accepted_keymap` nodes (for tests/diagnostics).
 pub fn Scene::accepted_keymap_node_count(self : Scene) -> Int32 {
-  match self.accepted_keymap {
-    Some(s) => s.nodes.length()
+  match self.cold {
+    Some(c) =>
+      match c.accepted_keymap {
+        Some(s) => s.nodes.length()
+        None => 0
+      }
     None => 0
   }
 }
@@ -445,7 +863,7 @@ fn Scene::find_nearest_roving_group(self : Scene, slot : Int32) -> Int32 {
   let mut steps = 0
   let limit = self.alive.length()
   while cur >= 0 && cur < limit && steps < limit {
-    if self.alive[cur] && self.focus_group_mode[cur] != focus_group_none {
+    if self.alive[cur] && self.cold_group_mode(cur) != focus_group_none {
       return cur
     }
     cur = self.parents[cur]
@@ -462,7 +880,8 @@ pub fn Scene::record_roving_focus(self : Scene) -> Unit {
   }
   let g = self.find_nearest_roving_group(self.focused_node.idx)
   if g >= 0 {
-    self.focus_group_last[g] = self.focused_node
+    let scold = self.ensure_cold()
+    scold.focus_group_last[self.slot_pack(g)] = self.focused_node
   }
 }
 
@@ -475,7 +894,8 @@ fn Scene::find_last_trap_dfs(
   if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
     return
   }
-  if (self.focus_scope_flags[slot] & scope_trap) != 0U {
+  if (self.cold_scope_flags(slot) & scope_trap) != 0U &&
+    self.is_slot_interactive_in_stack(slot) {
     best.val = slot
   }
   let mut c = self.first_child[slot]
@@ -542,7 +962,8 @@ fn Scene::collect_visible_focusables_in_subtree(
   }
   self.collect_focusable_slots(self.root.idx, 0.0, 0.0, clip_opt, all_vis)
   for s in all_vis {
-    if self.is_slot_in_subtree(s, sub_root) {
+    if self.is_slot_in_subtree(s, sub_root) &&
+      self.is_slot_interactive_in_stack(s) {
       out.push(s)
     }
   }
@@ -591,11 +1012,15 @@ pub fn Scene::apply_tab_in_scope(
         contains_i32(raw, self.focused_node.idx) {
         chosen = self.focused_node.idx
       } else {
-        let last_id = self.focus_group_last[g]
-        if self.is_valid(last_id) &&
-          self.find_nearest_roving_group(last_id.idx) == g &&
-          contains_i32(raw, last_id.idx) {
-          chosen = last_id.idx
+        let last_opt = match self.cold {
+          Some(c) => c.focus_group_last.get(self.slot_pack(g))
+          None => None
+        }
+        match last_opt {
+          Some(last_id) if self.is_valid(last_id) &&
+            self.find_nearest_roving_group(last_id.idx) == g &&
+            contains_i32(raw, last_id.idx) => chosen = last_id.idx
+          _ => ()
         }
       }
       order.push(chosen)
@@ -654,7 +1079,7 @@ pub fn Scene::apply_roving_arrow(
   if g < 0 {
     return false
   }
-  let mode = self.focus_group_mode[g]
+  let mode = self.cold_group_mode(g)
   let delta = match keycode {
     123U =>
       if mode == focus_group_roving_h || mode == focus_group_roving_both {
@@ -721,7 +1146,8 @@ pub fn Scene::apply_roving_arrow(
     gen: self.slot_gen[target_slot],
   }
   let _ = self.set_focused(target_id, true)
-  self.focus_group_last[g] = target_id
+  let scold = self.ensure_cold()
+  scold.focus_group_last[self.slot_pack(g)] = target_id
   true
 }
 
@@ -734,19 +1160,23 @@ pub fn Scene::settle_focus_scopes(
   viewport_w_pt : Float,
   viewport_h_pt : Float,
 ) -> Bool {
+  let scold = match self.cold {
+    Some(c) => c
+    None => return false
+  }
   let prev_focus = self.focused_node
   let prev_vis = self.focus_visible
-  let auto_list = self.pending_autofocus_scopes.copy()
-  let restore_list = self.pending_restore_targets.copy()
-  self.pending_autofocus_scopes.clear()
-  self.pending_restore_targets.clear()
+  let auto_list = scold.pending_autofocus_scopes.copy()
+  let restore_list = scold.pending_restore_targets.copy()
+  scold.pending_autofocus_scopes.clear()
+  scold.pending_restore_targets.clear()
 
   // 1. AutoFocus takes priority over Restore (newest/innermost mounted scope wins)
   let mut settled = false
   for i = auto_list.length() - 1; i >= 0; i = i - 1 {
     let sc_id = auto_list[i]
     if !self.is_valid(sc_id) ||
-      (self.focus_scope_flags[sc_id.idx] & scope_autofocus) == 0U {
+      (self.cold_scope_flags(sc_id.idx) & scope_autofocus) == 0U {
       continue
     }
     let vis = self.collect_visible_focusables_in_subtree(
@@ -785,7 +1215,8 @@ pub fn Scene::settle_focus_scopes(
     }
   }
 
-  // 3. Enforce active Trap invariant: focus may not stay outside an active Trap
+  // 3. Enforce active Trap & modal inert_floor invariant:
+  //    focus may never stay outside an active Trap or below `inert_floor` / in an `Exiting` layer.
   let trap_slot = self.find_active_trap_slot()
   if trap_slot >= 0 &&
     self.is_valid(self.focused_node) &&
@@ -800,6 +1231,10 @@ pub fn Scene::settle_focus_scopes(
     } else {
       let _ = self.set_focused(StableId::invalid(), false)
     }
+  } else if scold.has_layer_stack &&
+    self.is_valid(self.focused_node) &&
+    !self.is_node_interactive_in_stack(self.focused_node) {
+    let _ = self.set_focused(StableId::invalid(), false)
   }
 
   self.focused_node != prev_focus

@@ -53,6 +53,8 @@ pub fn decode_event_ring(FixedArray[Byte], byte_len? : Int32) -> Array[HostEvent
 
 pub fn decode_packet(FixedArray[Byte]) -> DecodedPacket raise PacketDecodeError
 
+pub fn decode_vl_anchor(Int32, UInt64, UInt64, Double) -> Double
+
 pub let dirty_layout : UInt32
 
 pub let dirty_paint : UInt32
@@ -68,6 +70,8 @@ pub fn editable_visual_lines(String, ShapedParagraph, Float) -> Array[ShapedLine
 pub fn encode_decoded(DecodedPacket) -> FixedArray[Byte]
 
 pub fn encode_event_ring(Array[HostEvent]) -> FixedArray[Byte] raise EventEncodeError
+
+pub fn encode_vl_anchor(Double, Double) -> (Int32, Double)
 
 pub let event_header_bytes : Int32
 
@@ -103,6 +107,18 @@ pub let key_flag_composing_before : UInt32
 
 pub let key_flag_synthetic_ime_only : UInt32
 
+pub let layer_flag_dismiss_outside : UInt32
+
+pub let layer_flag_exiting : UInt32
+
+pub let layer_flag_layer : UInt32
+
+pub let layer_flag_modal : UInt32
+
+pub let layer_flag_stack_root : UInt32
+
+pub let layer_flag_topmost : UInt32
+
 pub let max_clip_depth : Int32
 
 pub let mod_alt : UInt32
@@ -120,6 +136,8 @@ pub fn next_code_point(String, Int32) -> Int32
 pub fn normalize_chord(UInt32, UInt32, String) -> UInt32
 
 pub fn patch() -> PaintPatch
+
+pub fn place(@nativebit.Rect, Float, Float, @nativebit.Rect, Placement, gap_pt? : Float, margin_pt? : Float) -> PlaceResult
 
 pub fn prev_code_point(String, Int32) -> Int32
 
@@ -202,6 +220,8 @@ pub let state_focus_visible : UInt32
 pub let state_hover : UInt32
 
 pub let state_none : UInt32
+
+pub let ui_persist_slice_version : Int32
 
 pub fn visual_line_band(Array[ShapedLine], Int32) -> (Float, Float)
 
@@ -297,6 +317,17 @@ pub(all) enum AlignItems {
   End
   Stretch
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AnchorSpec {
+  anchor_key : UInt64
+  placement : Placement
+  gap_pt : Float
+  margin_pt : Float
+  drag_dx : Float
+  drag_dy : Float
+}
+pub fn AnchorSpec::centered(margin_pt? : Float) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AuditCheck {
@@ -434,6 +465,8 @@ pub fn FrameArena::root_idx(Self) -> Int32
 pub fn FrameArena::set_focus_group(Self, Int32, UInt32) -> Unit
 pub fn FrameArena::set_focus_scope(Self, Int32, UInt32) -> Unit
 pub fn FrameArena::set_keymap_bindings(Self, Int32, Array[(UInt32, UInt32)]) -> Unit
+pub fn FrameArena::set_layer_stack_root(Self, Int32) -> Unit
+pub fn FrameArena::set_overlay_layer(Self, Int32, UInt32, UInt64, AnchorSpec) -> Unit
 pub fn FrameArena::set_root(Self, Int32) -> Unit
 pub fn FrameArena::set_text_target(Self, Int32, Int32) -> Unit
 pub fn FrameArena::set_virtual_list(Self, Int32, Double, Int32, Int32, Double, Int32) -> Unit
@@ -580,6 +613,14 @@ pub(all) enum NodeKindTag {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum OutsideClickResult {
+  PassThrough
+  InsideOverlay
+  BlockedByModal
+  DismissOutside(StableId, Int32, Int32)
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Overflow {
   Visible
   Clip
@@ -657,6 +698,28 @@ pub(all) struct PaintStyle {
 pub fn PaintStyle::default() -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) struct PlaceResult {
+  rect : @nativebit.Rect
+  flipped : Bool
+  max_main : Float
+  max_cross : Float
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Placement {
+  BottomStart
+  BottomEnd
+  TopStart
+  TopEnd
+  RightStart
+  RightEnd
+  LeftStart
+  LeftEnd
+  Center
+  ViewportOffset(Float, Float)
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum PointerButton {
   Primary
   Secondary
@@ -696,6 +759,7 @@ pub fn Scene::apply_scroll_request(Self, StableId, Double, Double) -> Bool
 pub fn Scene::apply_tab_in_scope(Self, Bool, Float, Float) -> Bool
 pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(Self, StableId, TextEditState, TextOverlayStyle, Bool, Bool, Float, Float, T) -> CaretGeometry?
 pub fn Scene::captured_pointer(Self) -> StableId
+pub fn Scene::check_outside_click_accepted(Self, Float, Float) -> OutsideClickResult
 pub fn Scene::children_ids(Self, StableId) -> Array[StableId]
 pub fn Scene::clear_all_text_overlays(Self) -> Unit
 pub fn Scene::clear_dirty(Self, UInt32) -> Unit
@@ -704,19 +768,29 @@ pub fn Scene::collect_virtual_list_ids(Self) -> Array[StableId]
 pub fn Scene::control_flags_of(Self, StableId) -> UInt32
 pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn Scene::dump_tree(Self) -> String
+pub fn Scene::duplicate_key_count(Self) -> Int32
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
+pub fn Scene::export_ui_slice(Self) -> UiPersistSlice
 pub fn Scene::find_by_key(Self, UInt64) -> StableId
+pub fn Scene::find_unique_by_key(Self, UInt64) -> StableId
 pub fn Scene::focused_id(Self) -> StableId
 pub fn Scene::font_epoch(Self) -> UInt32
 pub fn Scene::frame_id(Self) -> UInt32
 pub fn Scene::has_active_scroll_inertia(Self) -> Bool
+pub fn Scene::has_layer_stack(Self) -> Bool
 pub fn Scene::has_pending_scroll_settle(Self) -> Bool
 pub fn Scene::hit_test_accepted(Self, Float, Float, require_action? : Bool) -> StableId
 pub fn Scene::hovered_id(Self) -> StableId
+pub fn Scene::inert_floor(Self) -> Int32
 pub fn Scene::is_focus_visible(Self) -> Bool
+pub fn Scene::is_key_duplicated(Self, UInt64) -> Bool
+pub fn Scene::is_node_interactive_in_stack(Self, StableId) -> Bool
 pub fn Scene::is_stale_since_accept(Self) -> Bool
 pub fn Scene::is_valid(Self, StableId) -> Bool
+pub fn Scene::layer_index_of(Self, StableId) -> Int32
+pub fn Scene::layer_main_root(Self) -> StableId
 pub fn[T : TextLayoutPort] Scene::layout(Self, Float, Float, T) -> Unit
+pub fn[T : TextLayoutPort] Scene::layout_layer_stack(Self, Float, Float, T) -> Unit
 pub fn Scene::layout_rect(Self, StableId) -> LayoutRect?
 pub fn Scene::mark_dirty(Self, UInt32) -> Unit
 pub fn Scene::measure_cache_stats(Self) -> (Int32, Int32)
@@ -724,11 +798,13 @@ pub fn Scene::new() -> Self
 pub fn Scene::next_frame_id(Self) -> UInt32
 pub fn Scene::node_state_mask(Self, StableId) -> StateMask
 pub fn Scene::on_submit_result(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
+pub fn[T : TextLayoutPort] Scene::place_overlay_layers(Self, Float, Float, T) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::publish_accepted_keymap(Self) -> Unit
 pub fn Scene::publish_accepted_snapshot(Self, Float, Float) -> Unit
 pub fn Scene::reconcile(Self, FrameArena) -> Unit
 pub fn Scene::record_roving_focus(Self) -> Unit
 pub fn Scene::refresh_hover(Self) -> Bool
+pub fn Scene::republish_layer_hits(Self, Float, Float) -> Unit
 pub fn Scene::reset_measure_cache_stats(Self) -> Unit
 pub fn Scene::resolve_keymap_dispatch(Self, UInt32) -> KeymapMatch
 pub fn Scene::resolved_paint(Self, StableId) -> PaintProps?
@@ -743,11 +819,14 @@ pub fn Scene::settle_focus_scopes(Self, Float, Float) -> Bool
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
 pub fn Scene::style_table_live_count(Self) -> Int32
+pub fn Scene::sync_cold_after_reconcile(Self, FrameArena, StableId) -> Unit
 pub fn Scene::take_scroll_settled(Self) -> Array[(StableId, Int32, Int32, Float, Float)]
 pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
 pub fn Scene::text_slot_of(Self, StableId) -> StableId
 pub fn Scene::tick_scroll_inertia(Self, UInt64) -> Bool
+pub fn Scene::try_restore_focus(Self, StableId, Float, Float) -> Bool
 pub fn Scene::virtual_list_needs_bucket(Self, StableId) -> Int32?
+pub fn Scene::virtual_list_restore_ready(Self, StableId) -> Double?
 pub fn Scene::virtual_list_state(Self, StableId) -> (Double, Int32, Int32, Double, Int32, Int32)?
 
 #derive(Eq, @debug.Debug)
@@ -781,6 +860,12 @@ pub(all) enum ScriptSubmitSpec {
   Retry
   NeedFull(Int32, Int32, Float)
   NeedReshape
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScrollAnchor {
+  PlainScroll(UInt64, UInt64, UInt64)
+  VirtualListAnchor(UInt64, Int32, UInt64, UInt64)
 }
 
 #derive(Eq, @debug.Debug)
@@ -943,6 +1028,13 @@ pub(all) struct TextStyle {
   wrap : Bool
 }
 pub fn TextStyle::default() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UiPersistSlice {
+  version : Int32
+  focused_key : UInt64
+  scrolls : Array[ScrollAnchor]
+}
 
 // Type aliases
 

@@ -1013,7 +1013,7 @@ fn[State, Msg] Runtime::resolve_ad_target(
   if ad.target_key == 0UL {
     owner_id
   } else {
-    self.scene.find_by_key(ad.target_key)
+    self.scene.find_unique_by_key(ad.target_key)
   }
 }
 
@@ -1171,6 +1171,19 @@ fn[State, Msg, H : HostOutboundPort] Runtime::reconcile_and_check_ime(
   // start from the latest controlled state (including non-composing external overrides).
   work_map.clear()
   list_active_work.clear()
+  // Preserve active marked composition baseline across mid-frame reconciles so a subsequent
+  // same-batch external override still detects the clobbered composition and calls `discard_ime`.
+  if self.ime_owner.is_present() {
+    match self.get_text_input_action(self.ime_owner) {
+      Some(act) => {
+        let cur_v = act.value.normalized()
+        if cur_v.has_marked() {
+          work_map[stable_key(self.ime_owner)] = cur_v
+        }
+      }
+      None => ()
+    }
+  }
 }
 
 ///|
@@ -1408,6 +1421,10 @@ pub fn[
         unmod_chars,
         interps,
       ) => {
+        // Reconcile any prior in-batch state mutation (e.g. an earlier Key's text edit filtering
+        // a Command Palette) so L1a ActiveDescendant, L2.5, L3 keymap, and L4 focus always read
+        // the up-to-date controlled tree while preserving single-Key interps order intact.
+        self.reconcile_and_check_ime(work_map, list_active_work, host)
         // Unified single-owner keyboard arbitration: L0 -> L1a -> L1 -> L2 -> L2.5 -> L3 -> L4
         // (`docs/phase2-batch2-spec.md` §2.2).
         let mut consumed = false

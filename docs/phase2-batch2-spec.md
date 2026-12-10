@@ -124,17 +124,19 @@
   - **硬门禁**：10 万行 `VirtualList` 行锚点与 `sy == 1_999_000.1` 等效位姿序列化往返逐位相等；在不含 `LiveState` 的确定性夹具及相同视口下恢复后 `dump_tree` 完全一致。
 
 ### 2.5 纯 MoonBit `base/` 六类薄受控原语（P2.9）
-- 独立包 `base/`，仅依赖 `element` 与 `engine` 的值类型，加入四后端 `core-check` 矩阵。
-- **CI 护栏**：跳过注释扫描 `base/` 源码，禁止引用 `Runtime` 或调用 `request_scroll`（滚入视口一律经 `ActiveDescendant` 的 `RevealActive`），且 `base/moon.pkg` 零原生选项。
-- **统一纯值形态**：`Model` 零闭包，全量 `derive(Eq, Debug, ToJson, FromJson)`；`update(model, ev) -> (Model, Outcome)` + `view(model, lift, theme)`。
+- 独立包 `base/`，仅依赖根包、`engine`、`element` 与 `moonbitlang/core/json`（`engine`/`element` 严禁引入 `json`，保证 `examples/web_preview.wasm` 零字节增量），加入四后端 `core-check` 矩阵。
+- **CI 护栏**：按 MoonBit 词法（`//` 注释、字符串含 `\{...}` 插值、`#|` 与 `$|` 块字符串）扫描 `base/**/*.mbt`（排除 `*_test.mbt`/`*_wbtest.mbt`），禁止引用 `Runtime` 或调用 `request_scroll`（滚入视口一律经 `ActiveDescendant` 的 `RevealActive`）；`moon.pkg` 导入扫描采用字符串感知的大括号平衡解析，锁死 `base/moon.pkg` 白名单、零 `supported_targets`/原生键、禁引 `platform/macos` 与 `async`。
+- **统一纯值形态（含冻结细化 D1–D3）**：
+  - `Model` 零闭包，全量 `#derive(Eq, Debug, ToJson, FromJson)`；含文本框的 Model 经自有 `EditField` 包装 `@engine.TextEditState`（`ToJson` 仅序列化 `committed_text()`，`FromJson` 重建无 marked 文本、光标归尾状态，满足 `from_json(to_json(m)) == normalize(m)`，**D3**）；`update(model, ev) -> (Model, Outcome)`（禁止原地修改 `Model` 内数组）+ `view(model, lift, theme, ...props)`。
+  - **D2**：`Focus` 与 `Keymap` 不另建 `Model`（避免与引擎侧焦点/Roving 记忆重复状态），仅提供修饰器与纯函数。
 - **六类范围（保持极薄受控）**：
   1. `Focus`（Scope / Roving 修饰器）；
   2. `Keymap`（chord 解析/格式化与作用域挂载修饰器）；
-  3. `Menu / Popover`（子菜单链、AD 导航、Cancel 逐级关闭、锚点翻边）；
-  4. `Command Palette`（输入框 + L1a + modal Overlay + 纯函数子序列模糊匹配，结果 `> 200` 条自动切 `VirtualList`）；
+  3. `Menu / Popover`（子菜单链 `levels`、AD 导航、根层 `dismiss_on_outside=true` / 子层 `false` + `logical_parent_id`、Cancel 逐级关闭、锚点翻边）；
+  4. `Command Palette`（输入框 + L1a + modal `OverlayEntry` + 纯整数子序列模糊匹配仅读 `committed_text()` + 查询变化以 `list_key = hash(palette_id, committed_query)` 复位滚动；**D1**：统一采用 `virtual_list`，`n <= 200` 设 `overscan = n` 全量渲染、`n > 200` 设 `overscan = 8` 虚拟化，跨阈值零重挂）；
   5. `VirtualList`（在 `element::virtual_list` 之上的键盘/选中薄助手）；
-  6. `TextInput`（在 `element::text_input` 之上的样式/错误/清除薄助手）。
-- **旗舰集成验证**：在 `examples/workbench` 接入 `Cmd+K` Command Palette（支持搜索框内不断连中文 IME 组字 + Up/Down/`Ctrl+N/P` 导航）与嵌套菜单，并新增 4 条 `--script` 回放门禁（聚焦/菜单/命令面板/热切换）。
+  6. `TextInput`（在 `element::text_input` 之上的标签/错误/清除薄助手，组字期清除为 no-op 防 `discard_ime`）。
+- **旗舰集成验证**（拆独立提交 P2.9b）：在 `examples/workbench` 接入 `Cmd+K` Command Palette（支持搜索框内不断连中文 IME 组字 + Up/Down/`Ctrl+N/P` 导航）与嵌套菜单，并新增 4 条 `--script` 回放门禁（聚焦/菜单/命令面板/热切换）。
 
 ---
 

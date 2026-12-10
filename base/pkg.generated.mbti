@@ -1,0 +1,253 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/base"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "z23cc/nativebit",
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
+}
+
+// Values
+pub fn[Msg] bind_shortcuts(@element.Element[Msg], Array[Shortcut], (UInt32) -> Msg) -> @element.Element[Msg]
+
+pub fn command_item(UInt32, String, subtitle? : String, shortcut_label? : String) -> CommandItem
+
+pub fn command_palette_update(CommandPaletteModel, CommandPaletteEvent, Array[CommandItem]) -> (CommandPaletteModel, CommandPaletteOutcome)
+
+pub fn[Msg] command_palette_view(CommandPaletteModel, (CommandPaletteEvent) -> Msg, Theme, UInt64, Array[CommandItem], width_pt? : Float, list_h_pt? : Double, placeholder_header? : String) -> @element.OverlayEntry[Msg]?
+
+pub fn filter_commands(Array[CommandItem], String) -> Array[CommandMatch]
+
+pub fn[Msg] focus_scope(@element.Element[Msg], trap? : Bool, restore? : Bool, autofocus? : Bool) -> @element.Element[Msg]
+
+pub fn format_chord(UInt32) -> String
+
+pub fn fuzzy_match_score(String, String) -> Int32?
+
+pub fn menu_action(UInt64, String, UInt32, shortcut_label? : String, disabled? : Bool) -> MenuItem
+
+pub fn menu_item_key(UInt64, UInt64) -> UInt64
+
+pub fn menu_reconcile(MenuModel, (UInt64) -> Array[MenuItem]) -> (MenuModel, MenuOutcome)
+
+pub fn menu_separator(UInt64) -> MenuItem
+
+pub fn menu_submenu(UInt64, String, UInt64, disabled? : Bool) -> MenuItem
+
+pub fn menu_submenu_anchor_key(UInt64, UInt64, UInt64) -> UInt64
+
+pub fn menu_update(MenuModel, MenuEvent, (UInt64) -> Array[MenuItem]) -> (MenuModel, MenuOutcome)
+
+pub fn[Msg] menu_view(MenuModel, (MenuEvent) -> Msg, Theme, UInt64, (UInt64) -> Array[MenuItem], width_pt? : Float, root_placement? : @engine.Placement, topmost? : Bool) -> Array[@element.OverlayEntry[Msg]]
+
+pub fn[Msg] modal_scope(@element.Element[Msg], autofocus? : Bool, restore? : Bool) -> @element.Element[Msg]
+
+pub fn palette_list_key(UInt64, String) -> UInt64
+
+pub fn parse_chord(String) -> UInt32?
+
+pub fn[Msg] roving(@element.Element[Msg], UInt32) -> @element.Element[Msg]
+
+pub fn[Msg] roving_both(@element.Element[Msg]) -> @element.Element[Msg]
+
+pub fn[Msg] roving_horizontal(@element.Element[Msg]) -> @element.Element[Msg]
+
+pub fn[Msg] roving_vertical(@element.Element[Msg]) -> @element.Element[Msg]
+
+pub fn shortcut(String, UInt32, label? : String) -> Shortcut?
+
+pub fn text_input_update(TextInputModel, TextInputEvent) -> (TextInputModel, TextInputOutcome)
+
+pub fn[Msg] text_input_view(TextInputModel, (TextInputEvent) -> Msg, Theme, UInt64, label? : String, error? : String, multiline? : Bool, show_clear? : Bool, disabled? : Bool, width_pt? : Float, input_h_pt? : Float) -> @element.Element[Msg]
+
+pub fn virtual_list_update(VirtualListModel, VirtualListEvent, Int32) -> (VirtualListModel, VirtualListOutcome)
+
+pub fn[Msg] virtual_list_view(VirtualListModel, (VirtualListEvent) -> Msg, Theme, UInt64, Int32, Double, (Int32, Bool, Bool) -> @element.Element[Msg], overscan? : Int32, stride? : Int32, width_pt? : Float) -> @element.Element[Msg]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct CommandItem {
+  id : UInt32
+  title : String
+  subtitle : String
+  shortcut_label : String
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct CommandMatch {
+  index : Int32
+  id : UInt32
+  score : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandPaletteEvent {
+  Open
+  Close
+  Edit(@engine.TextEditState)
+  SetActive(Int32)
+  Activate(Int32)
+  ActivateId(UInt32)
+  SetBucket(Int32)
+  Dismiss(@element.DismissReason)
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct CommandPaletteModel {
+  open : Bool
+  query : EditField
+  active : Int32
+  bucket : Int32
+}
+pub fn CommandPaletteModel::closed() -> Self
+pub fn CommandPaletteModel::normalize_for_persist(Self) -> Self
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum CommandPaletteOutcome {
+  Idle
+  Run(UInt32)
+  Closed
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EditField {
+  edit : @engine.TextEditState
+}
+pub fn EditField::committed_text(Self) -> String
+pub fn EditField::from_state(@engine.TextEditState) -> Self
+pub fn EditField::has_marked(Self) -> Bool
+pub fn EditField::new(text? : String) -> Self
+pub fn EditField::normalize_for_persist(Self) -> Self
+pub impl @json.FromJson for EditField
+pub impl @json.ToJson for EditField
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuEvent {
+  Open(UInt64)
+  SetActive(Int32, Int32)
+  Activate(Int32, Int32)
+  ActivateItem(UInt64, UInt64)
+  OpenSub(Int32)
+  Back(Int32)
+  Dismiss(Int32, @element.DismissReason)
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct MenuItem {
+  id : UInt64
+  label : String
+  shortcut_label : String
+  disabled : Bool
+  kind : MenuItemKind
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum MenuItemKind {
+  Action(UInt32)
+  Submenu(UInt64)
+  Separator
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct MenuLevel {
+  menu_id : UInt64
+  active : Int32
+  parent_item_id : UInt64
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct MenuModel {
+  levels : Array[MenuLevel]
+}
+pub fn MenuModel::closed() -> Self
+pub fn MenuModel::is_open(Self) -> Bool
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum MenuOutcome {
+  Idle
+  Picked(UInt32)
+  Closed
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct Shortcut {
+  chord : UInt32
+  command : UInt32
+  label : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TextInputEvent {
+  Edit(@engine.TextEditState)
+  Clear
+  Submit(String)
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct TextInputModel {
+  edit : EditField
+}
+pub fn TextInputModel::new(text? : String) -> Self
+pub fn TextInputModel::normalize_for_persist(Self) -> Self
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum TextInputOutcome {
+  Idle
+  Changed(String)
+  Submitted(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Theme {
+  bg_surface : @nativebit.Color
+  bg_elevated : @nativebit.Color
+  bg_input : @nativebit.Color
+  bg_hover : @nativebit.Color
+  bg_active : @nativebit.Color
+  bg_selected : @nativebit.Color
+  border : @nativebit.Color
+  border_error : @nativebit.Color
+  focus_ring : @nativebit.Color
+  text_primary : @nativebit.Color
+  text_muted : @nativebit.Color
+  text_disabled : @nativebit.Color
+  text_error : @nativebit.Color
+  accent : @nativebit.Color
+  overlay_style : @engine.TextOverlayStyle
+  font_size_pt : Float
+  label_size_pt : Float
+  row_h_pt : Double
+  radius_pt : Float
+  padding_pt : Float
+}
+pub fn Theme::dark() -> Self
+pub fn Theme::light() -> Self
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum VirtualListEvent {
+  SetBucket(Int32)
+  SetActive(Int32)
+  Activate(Int32)
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct VirtualListModel {
+  active : Int32
+  bucket : Int32
+  selected : Int32
+}
+pub fn VirtualListModel::new(active? : Int32, bucket? : Int32, selected? : Int32) -> Self
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum VirtualListOutcome {
+  Idle
+  Activated(Int32)
+}
+
+// Type aliases
+
+// Traits

@@ -24,7 +24,7 @@ pub fn[Msg] text(String, size_pt? : Float, color? : @nativebit.Color, wrap? : Bo
 
 pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, size_pt? : Float, color? : @nativebit.Color, multiline? : Bool, overlay_style? : @engine.TextOverlayStyle, filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState, on_submit? : (String) -> Msg) -> Element[Msg]
 
-pub fn[Msg] virtual_list(UInt64, Int32, Double, Double, Int32, (Int32) -> Msg, (Int32) -> Element[Msg], overscan? : Int32, stride? : Int32, active_row? : Int32, on_active? : (Int32) -> Msg) -> Element[Msg]
+pub fn[Msg] virtual_list(UInt64, Int32, Double, Double, Int32, (Int32) -> Msg, (Int32) -> Element[Msg], overscan? : Int32, stride? : Int32, active_row? : Int32, on_active? : (Int32) -> Msg, on_activate? : (Int32) -> Msg) -> Element[Msg]
 
 pub fn virtual_list_row_key(UInt64, Int32) -> UInt64
 
@@ -47,7 +47,9 @@ pub(all) struct ActionEntry[Msg] {
   scroll_settled : ((Float, Float) -> Msg)?
   text_input : TextInputAction[Msg]?
   scroll_bucket : ((Int32) -> Msg)?
-  list_nav : VirtualListNavAction[Msg]?
+  active_descendant : ActiveDescendantAction[Msg]?
+  command : ((UInt32) -> Msg)?
+  dismiss : Msg?
 }
 pub fn[Msg] ActionEntry::empty() -> Self[Msg]
 
@@ -55,9 +57,20 @@ pub struct ActionTable[Msg] {
   // private fields
 }
 pub fn[Msg] ActionTable::dispatch_click(Self[Msg], Int32, Int32) -> Msg?
+pub fn[Msg] ActionTable::dispatch_command(Self[Msg], Int32, Int32, UInt32) -> Msg?
+pub fn[Msg] ActionTable::dispatch_dismiss(Self[Msg], Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_scroll_bucket(Self[Msg], Int32, Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_scroll_settled(Self[Msg], Int32, Int32, Float, Float) -> Msg?
 pub fn[Msg] ActionTable::length(Self[Msg]) -> Int32
+
+pub(all) struct ActiveDescendantAction[Msg] {
+  target_key : UInt64
+  active_row : Int32
+  total_rows : Int32
+  row_h : Double
+  on_active : (Int32) -> Msg
+  on_activate : ((Int32) -> Msg)?
+}
 
 pub struct AgentCursor {
   // private fields
@@ -94,6 +107,7 @@ pub struct Element[Msg] {
   // private fields
 }
 pub fn[Msg] Element::active_bg(Self[Msg], @nativebit.Color) -> Self[Msg]
+pub fn[Msg] Element::active_descendant(Self[Msg], UInt64, Int32, Int32, Double, (Int32) -> Msg, on_activate? : (Int32) -> Msg) -> Self[Msg]
 pub fn[Msg] Element::align_items(Self[Msg], @engine.AlignItems) -> Self[Msg]
 pub fn[Msg] Element::bg(Self[Msg], @nativebit.Color) -> Self[Msg]
 pub fn[Msg] Element::border(Self[Msg], Float, @nativebit.Color) -> Self[Msg]
@@ -104,7 +118,9 @@ pub fn[Msg] Element::col(Self[Msg]) -> Self[Msg]
 pub fn[Msg] Element::disabled(Self[Msg], enabled? : Bool) -> Self[Msg]
 pub fn[Msg] Element::flex_grow(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::flex_shrink(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::focus_group(Self[Msg], UInt32) -> Self[Msg]
 pub fn[Msg] Element::focus_outline(Self[Msg], Float, @nativebit.Color, offset_pt? : Float) -> Self[Msg]
+pub fn[Msg] Element::focus_scope(Self[Msg], trap? : Bool, restore? : Bool, autofocus? : Bool) -> Self[Msg]
 pub fn[Msg] Element::focusable(Self[Msg], enabled? : Bool) -> Self[Msg]
 pub fn[Msg] Element::gap(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::h(Self[Msg], @engine.Dim) -> Self[Msg]
@@ -114,9 +130,11 @@ pub fn[Msg] Element::is_sealed(Self[Msg]) -> Bool
 pub fn[Msg] Element::justify_content(Self[Msg], @engine.JustifyContent) -> Self[Msg]
 pub fn[Msg] Element::key(Self[Msg], UInt64) -> Self[Msg]
 pub fn[Msg] Element::key_str(Self[Msg], String) -> Self[Msg]
+pub fn[Msg] Element::keymap(Self[Msg], Array[(UInt32, UInt32)], (UInt32) -> Msg) -> Self[Msg]
 pub fn[Msg, Out] Element::map(Self[Msg], (Msg) -> Out) -> Self[Out]
 pub fn[Msg] Element::margin(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::on_click(Self[Msg], Msg) -> Self[Msg]
+pub fn[Msg] Element::on_dismiss(Self[Msg], Msg) -> Self[Msg]
 pub fn[Msg] Element::on_scroll_settled(Self[Msg], (Float, Float) -> Msg) -> Self[Msg]
 pub fn[Msg] Element::opacity(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::overflow(Self[Msg], @engine.Overflow) -> Self[Msg]
@@ -213,14 +231,6 @@ pub(all) struct TextInputAction[Msg] {
   on_submit : ((String) -> Msg)?
   overlay_style : @engine.TextOverlayStyle
   multiline : Bool
-}
-
-pub(all) struct VirtualListNavAction[Msg] {
-  target_key : UInt64
-  active_row : Int32
-  total_rows : Int32
-  row_h : Double
-  on_active : (Int32) -> Msg
 }
 
 // Type aliases

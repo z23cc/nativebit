@@ -17,6 +17,16 @@ pub fn audit_scene(Scene, FixedArray[Byte]) -> AuditReport
 
 pub fn[T : TextLayoutPort] caret_x_on_visual_line(T, ShapedParagraph, Array[ShapedLine], Int32, Int32) -> Float?
 
+pub fn chord_char(UInt32, Char) -> UInt32
+
+pub fn chord_key(UInt32, UInt32) -> UInt32
+
+pub let chord_tag_char : UInt32
+
+pub let chord_tag_key : UInt32
+
+pub let chord_tag_none : UInt32
+
 pub let clause_style_selected : UInt32
 
 pub let clause_style_unselected : UInt32
@@ -65,6 +75,14 @@ pub let flag_full_clear : UInt32
 
 pub fn fnv1a_64_hex(String) -> String
 
+pub let focus_group_none : UInt32
+
+pub let focus_group_roving_both : UInt32
+
+pub let focus_group_roving_h : UInt32
+
+pub let focus_group_roving_v : UInt32
+
 pub fn format_f32_hex(Float) -> String
 
 pub let frame_header_bytes : Int32
@@ -74,6 +92,8 @@ pub let frame_magic : UInt32
 pub let frame_version : UInt32
 
 pub fn[T : TextLayoutPort] hit_test_visual_text(T, String, ShapedParagraph, Float, Float, Float) -> (Int32, CaretAffinity)?
+
+pub fn is_cancel_chord(UInt32) -> Bool
 
 pub fn is_soft_wrap_boundary(Array[ShapedLine], Int32) -> Bool
 
@@ -97,6 +117,8 @@ pub fn nbfp_to_svg(FixedArray[Byte]) -> String raise PacketDecodeError
 
 pub fn next_code_point(String, Int32) -> Int32
 
+pub fn normalize_chord(UInt32, UInt32, String) -> UInt32
+
 pub fn patch() -> PaintPatch
 
 pub fn prev_code_point(String, Int32) -> Int32
@@ -112,6 +134,14 @@ pub fn resolve_caret_visual_line(Array[ShapedLine], Int32, CaretAffinity) -> (In
 pub fn resolve_paint_props(PaintStyle?, Array[StateDelta], UInt32) -> PaintProps
 
 pub fn sanitize_single_line(String) -> String
+
+pub let scope_autofocus : UInt32
+
+pub let scope_dismissible : UInt32
+
+pub let scope_restore : UInt32
+
+pub let scope_trap : UInt32
 
 pub let sel_cancel_operation : UInt32
 
@@ -247,6 +277,17 @@ pub(all) struct AcceptedHitEntry {
   text_origin_x : Float
   text_origin_y : Float
   inner_clip : @nativebit.Rect
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AcceptedKeymapNode {
+  id : StableId
+  parent_entry : Int32
+  action_scope : Int32
+  action_slot : Int32
+  scope_flags : UInt32
+  bind_start : Int32
+  bind_len : Int32
 }
 
 #derive(Eq, @debug.Debug)
@@ -390,6 +431,9 @@ pub fn FrameArena::node_count(Self) -> Int32
 pub fn FrameArena::push_box(Self, Int32, UInt64, LayoutStyle, PaintStyle?, Int32, Int32, control_flags? : UInt32, state_deltas? : Array[StateDelta]) -> Int32
 pub fn FrameArena::push_text(Self, Int32, UInt64, LayoutStyle, PaintStyle?, String, TextStyle, Int32, Int32, control_flags? : UInt32, state_deltas? : Array[StateDelta]) -> Int32
 pub fn FrameArena::root_idx(Self) -> Int32
+pub fn FrameArena::set_focus_group(Self, Int32, UInt32) -> Unit
+pub fn FrameArena::set_focus_scope(Self, Int32, UInt32) -> Unit
+pub fn FrameArena::set_keymap_bindings(Self, Int32, Array[(UInt32, UInt32)]) -> Unit
 pub fn FrameArena::set_root(Self, Int32) -> Unit
 pub fn FrameArena::set_text_target(Self, Int32, Int32) -> Unit
 pub fn FrameArena::set_virtual_list(Self, Int32, Double, Int32, Int32, Double, Int32) -> Unit
@@ -434,6 +478,13 @@ pub(all) enum KeyPhase {
   Down
   Up
   Repeat
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum KeymapMatch {
+  NoMatch
+  Command(StableId, Int32, Int32, UInt32)
+  Dismiss(StableId, Int32, Int32)
 }
 
 #derive(Eq, @debug.Debug)
@@ -635,11 +686,14 @@ pub struct Scene {
 }
 pub fn Scene::abs_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::accepted_frame_id(Self) -> UInt32
+pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
 pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
+pub fn Scene::apply_roving_arrow(Self, UInt32, Float, Float) -> Bool
 pub fn Scene::apply_scroll(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float) -> Bool
 pub fn Scene::apply_scroll_request(Self, StableId, Double, Double) -> Bool
+pub fn Scene::apply_tab_in_scope(Self, Bool, Float, Float) -> Bool
 pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(Self, StableId, TextEditState, TextOverlayStyle, Bool, Bool, Float, Float, T) -> CaretGeometry?
 pub fn Scene::captured_pointer(Self) -> StableId
 pub fn Scene::children_ids(Self, StableId) -> Array[StableId]
@@ -670,10 +724,13 @@ pub fn Scene::new() -> Self
 pub fn Scene::next_frame_id(Self) -> UInt32
 pub fn Scene::node_state_mask(Self, StableId) -> StateMask
 pub fn Scene::on_submit_result(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
+pub fn Scene::publish_accepted_keymap(Self) -> Unit
 pub fn Scene::publish_accepted_snapshot(Self, Float, Float) -> Unit
 pub fn Scene::reconcile(Self, FrameArena) -> Unit
+pub fn Scene::record_roving_focus(Self) -> Unit
 pub fn Scene::refresh_hover(Self) -> Bool
 pub fn Scene::reset_measure_cache_stats(Self) -> Unit
+pub fn Scene::resolve_keymap_dispatch(Self, UInt32) -> KeymapMatch
 pub fn Scene::resolved_paint(Self, StableId) -> PaintProps?
 pub fn Scene::root_id(Self) -> StableId
 pub fn Scene::scroll_offset(Self, StableId) -> (Float, Float)?
@@ -682,6 +739,7 @@ pub fn Scene::set_captured_pointer(Self, StableId) -> Unit
 pub fn Scene::set_layout_rect(Self, StableId, LayoutRect) -> Unit
 pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit
 pub fn Scene::set_scroll_offset_d(Self, StableId, Double, Double) -> Unit
+pub fn Scene::settle_focus_scopes(Self, Float, Float) -> Bool
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
 pub fn Scene::style_table_live_count(Self) -> Int32

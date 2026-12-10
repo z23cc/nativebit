@@ -26,6 +26,13 @@ pub struct FrameArena {
   priv vl_first_row : Array[Int32]
   priv vl_bucket_h : Array[Double]
   priv vl_rendered_bucket : Array[Int32]
+  // P2.7: Pure-integer focus scope / roving group / keymap sparse columns (R1/R2/R3)
+  priv focus_scope_flags : Array[UInt32]
+  priv focus_group_mode : Array[UInt32]
+  priv keymap_start : Array[Int32]
+  priv keymap_len : Array[Int32]
+  priv keymap_chords : Array[UInt32]
+  priv keymap_cmds : Array[UInt32]
   priv mut root : Int32
 }
 
@@ -55,6 +62,12 @@ pub fn FrameArena::new() -> FrameArena {
     vl_first_row: [],
     vl_bucket_h: [],
     vl_rendered_bucket: [],
+    focus_scope_flags: [],
+    focus_group_mode: [],
+    keymap_start: [],
+    keymap_len: [],
+    keymap_chords: [],
+    keymap_cmds: [],
     root: -1,
   }
 }
@@ -84,6 +97,12 @@ pub fn FrameArena::clear(self : FrameArena) -> Unit {
   self.vl_first_row.clear()
   self.vl_bucket_h.clear()
   self.vl_rendered_bucket.clear()
+  self.focus_scope_flags.clear()
+  self.focus_group_mode.clear()
+  self.keymap_start.clear()
+  self.keymap_len.clear()
+  self.keymap_chords.clear()
+  self.keymap_cmds.clear()
   self.root = -1
 }
 
@@ -196,6 +215,10 @@ pub fn FrameArena::push_box(
   self.vl_first_row.push(0)
   self.vl_bucket_h.push(0.0)
   self.vl_rendered_bucket.push(0)
+  self.focus_scope_flags.push(0U)
+  self.focus_group_mode.push(0U)
+  self.keymap_start.push(-1)
+  self.keymap_len.push(0)
   if parent >= 0 {
     self.link_child(parent, idx)
   }
@@ -252,6 +275,10 @@ pub fn FrameArena::push_text(
   self.vl_first_row.push(0)
   self.vl_bucket_h.push(0.0)
   self.vl_rendered_bucket.push(0)
+  self.focus_scope_flags.push(0U)
+  self.focus_group_mode.push(0U)
+  self.keymap_start.push(-1)
+  self.keymap_len.push(0)
   if parent >= 0 {
     self.link_child(parent, idx)
   }
@@ -376,6 +403,19 @@ pub struct Scene {
   priv vl_first_row : Array[Int32]
   priv vl_bucket_h : Array[Double]
   priv vl_rendered_bucket : Array[Int32]
+  // P2.7: Pure-integer focus scope / roving group / keymap sparse columns & accepted snapshot
+  priv focus_scope_flags : Array[UInt32]
+  priv focus_group_mode : Array[UInt32]
+  priv focus_group_last : Array[StableId]
+  priv scope_restore_target : Array[StableId]
+  priv keymap_start : Array[Int32]
+  priv keymap_len : Array[Int32]
+  priv keymap_chords : Array[UInt32]
+  priv keymap_cmds : Array[UInt32]
+  priv mut reconcile_prev_focus : StableId
+  priv pending_autofocus_scopes : Array[StableId]
+  priv pending_restore_targets : Array[StableId]
+  priv mut accepted_keymap : AcceptedKeymapSnapshot?
   priv style_table : StyleTable
   // 2-slot quantized (1/64 pt) measurement cache per slot
   priv measure_cache : Array[MeasureCache2]
@@ -462,6 +502,18 @@ pub fn Scene::new() -> Scene {
     vl_first_row: [],
     vl_bucket_h: [],
     vl_rendered_bucket: [],
+    focus_scope_flags: [],
+    focus_group_mode: [],
+    focus_group_last: [],
+    scope_restore_target: [],
+    keymap_start: [],
+    keymap_len: [],
+    keymap_chords: [],
+    keymap_cmds: [],
+    reconcile_prev_focus: StableId::invalid(),
+    pending_autofocus_scopes: [],
+    pending_restore_targets: [],
+    accepted_keymap: None,
     style_table: StyleTable::new(),
     measure_cache: [],
     measure_hits: 0,
@@ -859,6 +911,12 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.vl_first_row[idx] = 0
       self.vl_bucket_h[idx] = 0.0
       self.vl_rendered_bucket[idx] = 0
+      self.focus_scope_flags[idx] = 0U
+      self.focus_group_mode[idx] = 0U
+      self.focus_group_last[idx] = StableId::invalid()
+      self.scope_restore_target[idx] = StableId::invalid()
+      self.keymap_start[idx] = -1
+      self.keymap_len[idx] = 0
       self.measure_cache[idx] = MeasureCache2::empty()
       self.shaped[idx] = None
       self.shaped_text[idx] = ""
@@ -898,6 +956,12 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.vl_first_row.push(0)
       self.vl_bucket_h.push(0.0)
       self.vl_rendered_bucket.push(0)
+      self.focus_scope_flags.push(0U)
+      self.focus_group_mode.push(0U)
+      self.focus_group_last.push(StableId::invalid())
+      self.scope_restore_target.push(StableId::invalid())
+      self.keymap_start.push(-1)
+      self.keymap_len.push(0)
       self.measure_cache.push(MeasureCache2::empty())
       self.shaped.push(None)
       self.shaped_text.push("")
@@ -976,6 +1040,16 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
   self.vl_first_row[slot] = 0
   self.vl_bucket_h[slot] = 0.0
   self.vl_rendered_bucket[slot] = 0
+  if (self.focus_scope_flags[slot] & scope_restore) != 0U &&
+    self.scope_restore_target[slot].is_present() {
+    self.pending_restore_targets.push(self.scope_restore_target[slot])
+  }
+  self.focus_scope_flags[slot] = 0U
+  self.focus_group_mode[slot] = 0U
+  self.focus_group_last[slot] = StableId::invalid()
+  self.scope_restore_target[slot] = StableId::invalid()
+  self.keymap_start[slot] = -1
+  self.keymap_len[slot] = 0
   self.measure_cache[slot] = MeasureCache2::empty()
   self.free_slots.push(slot)
 }
@@ -985,6 +1059,15 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
 /// preserving `StableId` across frames by key (when non-zero) or unkeyed ordinal.
 pub fn Scene::reconcile(self : Scene, arena : FrameArena) -> Unit {
   self.mutated_since_accept = true
+  self.reconcile_prev_focus = self.focused_node
+  if !self.keymap_chords.is_empty() {
+    self.keymap_chords.clear()
+    self.keymap_cmds.clear()
+  }
+  for i = 0; i < arena.keymap_chords.length(); i = i + 1 {
+    self.keymap_chords.push(arena.keymap_chords[i])
+    self.keymap_cmds.push(arena.keymap_cmds[i])
+  }
   if arena.root < 0 {
     if self.is_valid(self.root) {
       self.free_subtree(self.root.idx)
@@ -1054,6 +1137,21 @@ fn Scene::write_node_fields(
   self.action_scope[slot] = arena.action_scope[arena_idx]
   self.action_slot[slot] = arena.action_slot[arena_idx]
   self.control_flags[slot] = new_flags
+  let prev_scope_flags = if reused { self.focus_scope_flags[slot] } else { 0U }
+  let new_scope_flags = arena.focus_scope_flags[arena_idx]
+  self.focus_scope_flags[slot] = new_scope_flags
+  self.focus_group_mode[slot] = arena.focus_group_mode[arena_idx]
+  self.keymap_start[slot] = arena.keymap_start[arena_idx]
+  self.keymap_len[slot] = arena.keymap_len[arena_idx]
+  let cur_id : StableId = { idx: slot, gen: self.slot_gen[slot], }
+  if (!reused || (prev_scope_flags & scope_autofocus) == 0U) &&
+    (new_scope_flags & scope_autofocus) != 0U {
+    self.pending_autofocus_scopes.push(cur_id)
+  }
+  if (!reused || (prev_scope_flags & scope_restore) == 0U) &&
+    (new_scope_flags & scope_restore) != 0U {
+    self.scope_restore_target[slot] = self.reconcile_prev_focus
+  }
   // Intern new style deltas BEFORE releasing old style_id so unchanged styles avoid bucket churn.
   let didx = arena.delta_idx[arena_idx]
   let new_style_id = if didx >= 0 {
@@ -1064,7 +1162,6 @@ fn Scene::write_node_fields(
   let old_style_id = self.style_ids[slot]
   self.style_ids[slot] = new_style_id
   self.style_table.release(old_style_id)
-  let cur_id : StableId = { idx: slot, gen: self.slot_gen[slot], }
   if (new_flags & ctrl_disabled) != 0U {
     if self.hovered_node == cur_id {
       let _ = self.set_hovered(StableId::invalid())

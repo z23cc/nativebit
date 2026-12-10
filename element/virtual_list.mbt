@@ -78,6 +78,7 @@ pub fn[Msg] virtual_list(
   stride~ : Int32 = 4,
   active_row~ : Int32 = -1,
   on_active? : (Int32) -> Msg,
+  on_activate? : (Int32) -> Msg,
 ) -> Element[Msg] {
   let safe_row_h = if row_h_pt.is_nan() || row_h_pt.is_inf() || row_h_pt <= 0.0 {
     20.0
@@ -132,14 +133,15 @@ pub fn[Msg] virtual_list(
     kids.push(r)
   }
   let bucket_h = safe_stride.to_double() * safe_row_h
-  let nav_opt : VirtualListNavAction[Msg]? = match on_active {
+  let ad_opt : ActiveDescendantAction[Msg]? = match on_active {
     Some(handler) =>
       Some({
-        target_key: safe_key,
+        target_key: 0UL,
         active_row,
         total_rows: safe_total,
         row_h: safe_row_h,
         on_active: handler,
+        on_activate,
       })
     None => None
   }
@@ -173,11 +175,14 @@ pub fn[Msg] virtual_list(
     action: Some({
       ..ActionEntry::empty(),
       scroll_bucket: Some(on_bucket),
-      list_nav: nav_opt,
+      active_descendant: ad_opt,
     }),
     text_child_index: -1,
     vl_meta: Some(
       (safe_row_h, safe_total, first_row, bucket_h, safe_bucket, safe_vh_f),
     ),
+    focus_scope_flags: 0U,
+    focus_group_mode: @engine.focus_group_none,
+    keymap_bindings: [],
   }
 }

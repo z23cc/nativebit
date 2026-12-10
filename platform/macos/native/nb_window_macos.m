@@ -1034,19 +1034,55 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
       (float)pt.x, (float)pt.y, dx_pt, dy_pt);
 }
 
+static NSString *nb_truncate_unmod_u16(NSString *s) {
+  if (s == nil || s.length == 0U) return @"";
+  if (s.length <= 1024U) return s;
+  NSUInteger ulen = 1024U;
+  unichar last_c = [s characterAtIndex:(ulen - 1U)];
+  if (last_c >= 0xD800 && last_c <= 0xDBFF) {
+    ulen -= 1U;
+  }
+  return [s substringToIndex:ulen];
+}
+
+// P2.7 F3: call charactersByApplyingModifiers: ONCE per real key event, separating wire
+// fallback from Cmd+Q authorization (`docs/phase2-batch2-spec.md` §2.1).
+static NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCommandQ) {
+  if (outTranslatedCommandQ != NULL) {
+    *outTranslatedCommandQ = NO;
+  }
+  if (event == nil) {
+    return @"";
+  }
+  BOOL has_cmd = (mods & 8U) != 0U;
+  NSEventModifierFlags query_mask = has_cmd ? NSEventModifierFlagCommand : 0;
+  NSString *translated = [event charactersByApplyingModifiers:query_mask];
+  if (has_cmd && translated != nil && translated.length == 1U) {
+    unichar ch = [translated characterAtIndex:0];
+    if (ch == 'q' || ch == 'Q') {
+      if (outTranslatedCommandQ != NULL) {
+        *outTranslatedCommandQ = YES;
+      }
+    }
+  }
+  NSString *raw = (translated != nil && translated.length > 0U)
+                      ? translated
+                      : event.charactersIgnoringModifiers;
+  return nb_truncate_unmod_u16(raw);
+}
+
 - (void)keyDown:(NSEvent *)event {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;
   uint16_t mods = nb_modifiers_from_ns(event.modifierFlags);
-  // Cmd+Q (pure Command modifier) routes cleanly through CloseRequested so MoonBit owns teardown.
-  // Match layout 'q' for ASCII/Latin layouts (preserving Dvorak/Colemak), and fall back to
-  // ANSI physical keyCode 12 ('Q') for non-Latin layouts (Cyrillic/Greek/Arabic/etc.).
-  NSString *unmod = event.charactersIgnoringModifiers;
-  unichar first_ch = (unmod != nil && unmod.length > 0) ? [unmod characterAtIndex:0] : 0;
-  BOOL is_quit_key = (unmod != nil && [unmod.lowercaseString isEqualToString:@"q"]) ||
-                     (first_ch >= 0x80 && event.keyCode == 12);
-  if ((mods & 8U) != 0U && (mods & ~8U) == 0U && is_quit_key) {
-    nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), 1U, 0U, 0.0f, 0.0f);
+  BOOL translated_cmd_q = NO;
+  NSString *wire_chars = nb_key_base_chars(event, mods, &translated_cmd_q);
+  // Cmd+Q (exact Command modifier + trusted Command-layer 'q'/'Q') routes through CloseRequested.
+  // Auto-repeat is consumed without re-emitting CloseRequested; nil/unknown layouts never quit.
+  if (mods == 8U && translated_cmd_q) {
+    if (!event.isARepeat) {
+      nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), 1U, 0U, 0.0f, 0.0f);
+    }
     return;
   }
   uint8_t kphase = event.isARepeat ? 2U : 0U;
@@ -1054,8 +1090,7 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   uint8_t kflags = composing_before ? NB_KEY_FLAG_COMPOSING_BEFORE : 0U;
   if (ctx.imeActive || composing_before) {
     uint64_t seq_before = ctx.hostEditSeq;
-    NSUInteger unmod_len = (unmod != nil) ? unmod.length : 0U;
-    if (unmod_len > 1024U) unmod_len = 1024U;
+    NSUInteger unmod_len = wire_chars.length;
     NSUInteger padded_unmod = ((unmod_len * 2U) + 3U) & ~(NSUInteger)3;
     NSUInteger base_bytes = 16U + 24U + padded_unmod;
     ctx.imeCapturedBudgetRemaining =
@@ -1068,7 +1103,7 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
     uint64_t edit_seq = (ctx.hostEditSeq > seq_before) ? ctx.hostEditSeq : 0ULL;
     nb_event_append_key_with_interps(
         ctx.app, ctx.windowId, nb_host_now_ns(), (uint32_t)event.keyCode, mods,
-        kphase, kflags, ctx.imeSessionId, edit_seq, event.charactersIgnoringModifiers,
+        kphase, kflags, ctx.imeSessionId, edit_seq, wire_chars,
         ctx.imeCapturedInterps);
     if (edit_seq > 0ULL) {
       nb_record_pending_edit_watermark(ctx, edit_seq);
@@ -1077,7 +1112,7 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   } else {
     nb_event_append_key_with_interps(
         ctx.app, ctx.windowId, nb_host_now_ns(), (uint32_t)event.keyCode, mods,
-        kphase, 0U, 0U, 0ULL, event.charactersIgnoringModifiers, nil);
+        kphase, 0U, 0U, 0ULL, wire_chars, nil);
   }
 }
 
@@ -1085,9 +1120,10 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;
   uint16_t mods = nb_modifiers_from_ns(event.modifierFlags);
+  NSString *wire_chars = nb_key_base_chars(event, mods, NULL);
   nb_event_append_key(
       ctx.app, ctx.windowId, nb_host_now_ns(), (uint32_t)event.keyCode, mods,
-      1U, [self hasMarkedText] ? 1U : 0U, event.charactersIgnoringModifiers);
+      1U, [self hasMarkedText] ? 1U : 0U, wire_chars);
 }
 
 // --- H1: NSTextInputClient with synchronous UTF-16 mirror & zero re-entrancy ---

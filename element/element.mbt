@@ -11,25 +11,30 @@ pub(all) struct TextInputAction[Msg] {
 }
 
 ///|
-/// Per-node controlled VirtualList keyboard navigation metadata kept strictly in `element`
+/// Per-node controlled ActiveDescendant keyboard navigation metadata kept strictly in `element`
 /// (never stored in `engine::Scene`, upholding R1/R2/R3).
-pub(all) struct VirtualListNavAction[Msg] {
+/// Used both on focused `VirtualList` (`target_key == 0UL`) and on Combobox `text_input`
+/// (`target_key == list_key`, resolved via `Scene::find_by_key`).
+pub(all) struct ActiveDescendantAction[Msg] {
   target_key : UInt64
   active_row : Int32
   total_rows : Int32
   row_h : Double
   on_active : (Int32) -> Msg
+  on_activate : ((Int32) -> Msg)?
 }
 
 ///|
 /// Composable optional-field action entry (eliminates enum product explosion across Click,
-/// ScrollSettled, TextInput, ScrollBucket, and VirtualList navigation callbacks).
+/// ScrollSettled, TextInput, ScrollBucket, ActiveDescendant, Keymap Command, and Dismiss).
 pub(all) struct ActionEntry[Msg] {
   click : Msg?
   scroll_settled : ((Float, Float) -> Msg)?
   text_input : TextInputAction[Msg]?
   scroll_bucket : ((Int32) -> Msg)?
-  list_nav : VirtualListNavAction[Msg]?
+  active_descendant : ActiveDescendantAction[Msg]?
+  command : ((UInt32) -> Msg)?
+  dismiss : Msg?
 }
 
 ///|
@@ -39,7 +44,9 @@ pub fn[Msg] ActionEntry::empty() -> ActionEntry[Msg] {
     scroll_settled: None,
     text_input: None,
     scroll_bucket: None,
-    list_nav: None,
+    active_descendant: None,
+    command: None,
+    dismiss: None,
   }
 }
 
@@ -84,6 +91,10 @@ pub struct Element[Msg] {
   priv text_child_index : Int32
   // Optional P2.3 fixed-row-height VirtualList metadata `(row_h, total_rows, first_row, bucket_h, rendered_bucket, viewport_h_f)`.
   priv vl_meta : (Double, Int32, Int32, Double, Int32, Float)?
+  // P2.7 pure-integer focus scope, roving focus group, and pre-normalized keymap bindings.
+  priv mut focus_scope_flags : UInt32
+  priv mut focus_group_mode : UInt32
+  priv keymap_bindings : Array[(UInt32, UInt32)]
 }
 
 ///|
@@ -126,6 +137,9 @@ pub fn[Msg] div() -> Element[Msg] {
     action: None,
     text_child_index: -1,
     vl_meta: None,
+    focus_scope_flags: 0U,
+    focus_group_mode: @engine.focus_group_none,
+    keymap_bindings: [],
   }
 }
 
@@ -147,6 +161,9 @@ pub fn[Msg] text(
     action: None,
     text_child_index: -1,
     vl_meta: None,
+    focus_scope_flags: 0U,
+    focus_group_mode: @engine.focus_group_none,
+    keymap_bindings: [],
   }
 }
 
@@ -176,6 +193,9 @@ pub fn[Msg] text_input(
     action: None,
     text_child_index: -1,
     vl_meta: None,
+    focus_scope_flags: 0U,
+    focus_group_mode: @engine.focus_group_none,
+    keymap_bindings: [],
   }
   let flags = @engine.ctrl_focusable | @engine.ctrl_text_input
   let act : TextInputAction[Msg] = {
@@ -212,6 +232,9 @@ pub fn[Msg] text_input(
     action: Some({ ..ActionEntry::empty(), text_input: Some(act), }),
     text_child_index: 0,
     vl_meta: None,
+    focus_scope_flags: 0U,
+    focus_group_mode: @engine.focus_group_none,
+    keymap_bindings: [],
   }
 }
 
@@ -585,6 +608,106 @@ pub fn[Msg] Element::on_scroll_settled(
 }
 
 ///|
+/// Configure P2.7 focus scope flags (`trap`, `restore`, `autofocus`) on this container.
+/// Use `.on_dismiss(msg)` to enable `scope_dismissible` with a paired dismiss handler.
+pub fn[Msg] Element::focus_scope(
+  self : Element[Msg],
+  trap~ : Bool = false,
+  restore~ : Bool = false,
+  autofocus~ : Bool = false,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  if trap {
+    self.focus_scope_flags = self.focus_scope_flags | @engine.scope_trap
+  }
+  if restore {
+    self.focus_scope_flags = self.focus_scope_flags | @engine.scope_restore
+  }
+  if autofocus {
+    self.focus_scope_flags = self.focus_scope_flags | @engine.scope_autofocus
+  }
+  self
+}
+
+///|
+/// Mark this container as a Roving Tabindex focus group (`focus_group_roving_h/v/both`).
+pub fn[Msg] Element::focus_group(
+  self : Element[Msg],
+  mode : UInt32,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.focus_group_mode = mode
+  self
+}
+
+///|
+/// Attach pre-normalized `(chord, command_id)` keymap bindings and command handler onto this node.
+/// Keymap-only nodes automatically receive `ctrl_scroll_only` during `lower` so they never
+/// swallow pointer clicks or hover.
+pub fn[Msg] Element::keymap(
+  self : Element[Msg],
+  bindings : Array[(UInt32, UInt32)],
+  on_command : (UInt32) -> Msg,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.keymap_bindings.clear()
+  for b in bindings {
+    self.keymap_bindings.push(b)
+  }
+  self.action = match self.action {
+    Some(a) => Some({ ..a, command: Some(on_command), })
+    None => Some({ ..ActionEntry::empty(), command: Some(on_command), })
+  }
+  self
+}
+
+///|
+/// Mark this node `scope_dismissible` and bind its L3 Cancel (`Esc` / `Cmd+.`) dismiss message.
+pub fn[Msg] Element::on_dismiss(self : Element[Msg], msg : Msg) -> Element[Msg] {
+  self.assert_unsealed()
+  self.focus_scope_flags = self.focus_scope_flags | @engine.scope_dismissible
+  self.action = match self.action {
+    Some(a) => Some({ ..a, dismiss: Some(msg), })
+    None => Some({ ..ActionEntry::empty(), dismiss: Some(msg), })
+  }
+  self
+}
+
+///|
+/// Attach generalized ActiveDescendant navigation (e.g. on a Combobox `text_input` pointing
+/// to a keyed `VirtualList`, or on a focusable container with `target_key == 0UL`).
+pub fn[Msg] Element::active_descendant(
+  self : Element[Msg],
+  target_key : UInt64,
+  total_rows : Int32,
+  active_row : Int32,
+  row_h : Double,
+  on_active : (Int32) -> Msg,
+  on_activate? : (Int32) -> Msg,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  let safe_total = if total_rows > 0 { total_rows } else { 0 }
+  let safe_row_h = if row_h.is_nan() || row_h.is_inf() || row_h <= 0.0 {
+    20.0
+  } else {
+    row_h
+  }
+  let ad : ActiveDescendantAction[Msg] = {
+    target_key,
+    active_row,
+    total_rows: safe_total,
+    row_h: safe_row_h,
+    on_active,
+    on_activate,
+  }
+  self.action = match self.action {
+    Some(a) => Some({ ..a, active_descendant: Some(ad), })
+    None => Some({ ..ActionEntry::empty(), active_descendant: Some(ad), })
+  }
+  self
+}
+
+///|
 /// Transform message type and seal the source subtree (S1).
 /// `LayoutStyle`, `PaintStyle`, and `StateDelta` are pure value structs and can be shared safely.
 pub fn[Msg, Out] Element::map(
@@ -633,15 +756,27 @@ pub fn[Msg, Out] Element::map(
         Some(h) => Some(fn(b) { f(h(b)) })
         None => None
       }
-      let mapped_nav : VirtualListNavAction[Out]? = match a.list_nav {
-        Some(nav) =>
+      let mapped_ad : ActiveDescendantAction[Out]? = match a.active_descendant {
+        Some(ad) =>
           Some({
-            target_key: nav.target_key,
-            active_row: nav.active_row,
-            total_rows: nav.total_rows,
-            row_h: nav.row_h,
-            on_active: fn(row) { f((nav.on_active)(row)) },
+            target_key: ad.target_key,
+            active_row: ad.active_row,
+            total_rows: ad.total_rows,
+            row_h: ad.row_h,
+            on_active: fn(row) { f((ad.on_active)(row)) },
+            on_activate: match ad.on_activate {
+              Some(act_fn) => Some(fn(row) { f(act_fn(row)) })
+              None => None
+            },
           })
+        None => None
+      }
+      let mapped_cmd = match a.command {
+        Some(h) => Some(fn(cmd_id) { f(h(cmd_id)) })
+        None => None
+      }
+      let mapped_dismiss = match a.dismiss {
+        Some(m) => Some(f(m))
         None => None
       }
       Some({
@@ -649,7 +784,9 @@ pub fn[Msg, Out] Element::map(
         scroll_settled: mapped_scroll,
         text_input: mapped_ti,
         scroll_bucket: mapped_bucket,
-        list_nav: mapped_nav,
+        active_descendant: mapped_ad,
+        command: mapped_cmd,
+        dismiss: mapped_dismiss,
       })
     }
     None => None
@@ -665,6 +802,9 @@ pub fn[Msg, Out] Element::map(
     action: mapped_action,
     text_child_index: self.text_child_index,
     vl_meta: self.vl_meta,
+    focus_scope_flags: self.focus_scope_flags,
+    focus_group_mode: self.focus_group_mode,
+    keymap_bindings: self.keymap_bindings.copy(),
   }
 }
 
@@ -738,15 +878,43 @@ pub fn[Msg] ActionTable::dispatch_scroll_bucket(
 }
 
 ///|
-fn[Msg] ActionTable::get_list_nav(
+fn[Msg] ActionTable::get_active_descendant(
   self : ActionTable[Msg],
   scope : Int32,
   slot : Int32,
-) -> VirtualListNavAction[Msg]? {
+) -> ActiveDescendantAction[Msg]? {
   if scope != 0 || slot < 0 || slot >= self.entries.length() {
     return None
   }
-  self.entries[slot].list_nav
+  self.entries[slot].active_descendant
+}
+
+///|
+pub fn[Msg] ActionTable::dispatch_command(
+  self : ActionTable[Msg],
+  scope : Int32,
+  slot : Int32,
+  cmd_id : UInt32,
+) -> Msg? {
+  if scope != 0 || slot < 0 || slot >= self.entries.length() {
+    return None
+  }
+  match self.entries[slot].command {
+    Some(h) => Some(h(cmd_id))
+    None => None
+  }
+}
+
+///|
+pub fn[Msg] ActionTable::dispatch_dismiss(
+  self : ActionTable[Msg],
+  scope : Int32,
+  slot : Int32,
+) -> Msg? {
+  if scope != 0 || slot < 0 || slot >= self.entries.length() {
+    return None
+  }
+  self.entries[slot].dismiss
 }
 
 ///|
@@ -775,13 +943,9 @@ fn[Msg] lower_node(
   let mut flags = el.control_flags
   let (scope, slot) = match el.action {
     Some(act) => {
-      if act.click is None &&
-        act.text_input is None &&
-        (
-          act.scroll_settled is Some(_) ||
-          act.scroll_bucket is Some(_) ||
-          act.list_nav is Some(_)
-        ) {
+      // Any action-bearing node without click/text_input (e.g. scroll, keymap, dismiss, AD)
+      // sets ctrl_scroll_only so it never swallows pointer clicks or hover behind it.
+      if act.click is None && act.text_input is None {
         flags = flags | @engine.ctrl_scroll_only
       }
       let s = entries.length()
@@ -828,6 +992,15 @@ fn[Msg] lower_node(
         control_flags=flags,
         state_deltas=el.state_deltas,
       )
+      if el.focus_scope_flags != 0U {
+        arena.set_focus_scope(idx, el.focus_scope_flags)
+      }
+      if el.focus_group_mode != @engine.focus_group_none {
+        arena.set_focus_group(idx, el.focus_group_mode)
+      }
+      if !el.keymap_bindings.is_empty() {
+        arena.set_keymap_bindings(idx, el.keymap_bindings)
+      }
       match el.vl_meta {
         Some((row_h, total_rows, first_row, bucket_h, rendered_bucket, _)) =>
           arena.set_virtual_list(
@@ -843,8 +1016,8 @@ fn[Msg] lower_node(
       }
       idx
     }
-    Text(content, style) =>
-      arena.push_text(
+    Text(content, style) => {
+      let idx = arena.push_text(
         parent,
         el.key,
         el.layout,
@@ -856,5 +1029,16 @@ fn[Msg] lower_node(
         control_flags=flags,
         state_deltas=el.state_deltas,
       )
+      if el.focus_scope_flags != 0U {
+        arena.set_focus_scope(idx, el.focus_scope_flags)
+      }
+      if el.focus_group_mode != @engine.focus_group_none {
+        arena.set_focus_group(idx, el.focus_group_mode)
+      }
+      if !el.keymap_bindings.is_empty() {
+        arena.set_keymap_bindings(idx, el.keymap_bindings)
+      }
+      idx
+    }
   }
 }

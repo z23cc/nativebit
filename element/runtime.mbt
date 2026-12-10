@@ -868,20 +868,131 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
 }
 
 ///|
-fn[State, Msg] Runtime::get_list_nav_action(
+fn[State, Msg] Runtime::get_active_descendant_action(
   self : Runtime[State, Msg],
   id : @engine.StableId,
-) -> VirtualListNavAction[Msg]? {
+) -> ActiveDescendantAction[Msg]? {
   guard self.scene.is_valid(id) else { return None }
   let flags = self.scene.control_flags_of(id)
-  if (flags & @engine.ctrl_virtual_list) == 0U ||
-    (flags & @engine.ctrl_disabled) != 0U {
+  if (flags & @engine.ctrl_disabled) != 0U {
     return None
   }
   match self.scene.action_ref(id) {
-    Some((scope, slot)) => self.pending_actions.get_list_nav(scope, slot)
+    Some((scope, slot)) =>
+      self.pending_actions.get_active_descendant(scope, slot)
     None => None
   }
+}
+
+///|
+fn[State, Msg] Runtime::resolve_ad_target(
+  self : Runtime[State, Msg],
+  owner_id : @engine.StableId,
+  ad : ActiveDescendantAction[Msg],
+) -> @engine.StableId {
+  if ad.target_key == 0UL {
+    owner_id
+  } else {
+    self.scene.find_by_key(ad.target_key)
+  }
+}
+
+///|
+fn[State, Msg] Runtime::ad_page_step(
+  self : Runtime[State, Msg],
+  owner_id : @engine.StableId,
+  ad : ActiveDescendantAction[Msg],
+) -> Int32 {
+  let target_id = self.resolve_ad_target(owner_id, ad)
+  if target_id.is_present() && ad.row_h > 0.0 {
+    match self.scene.layout_rect(target_id) {
+      Some(lr) if lr.h > 0.0 => {
+        let vis = (lr.h.to_double() / ad.row_h).floor().to_int()
+        if vis > 1 {
+          vis
+        } else {
+          1
+        }
+      }
+      _ => 10
+    }
+  } else {
+    10
+  }
+}
+
+///|
+fn[State, Msg, H : HostOutboundPort] Runtime::apply_ad_step(
+  self : Runtime[State, Msg],
+  owner_id : @engine.StableId,
+  ad : ActiveDescendantAction[Msg],
+  delta : Int32,
+  work_map : Map[UInt64, @engine.TextEditState],
+  list_active_work : Map[UInt64, Int32],
+  host : H,
+) -> Bool {
+  if ad.total_rows <= 0 {
+    return false
+  }
+  let target_id = self.resolve_ad_target(owner_id, ad)
+  let work_key = if target_id.is_present() {
+    stable_key(target_id)
+  } else {
+    stable_key(owner_id)
+  }
+  let cur_row = match list_active_work.get(work_key) {
+    Some(r) => r
+    None => ad.active_row
+  }
+  let next_row = if cur_row < 0 {
+    0
+  } else {
+    (cur_row + delta).clamp(min=0, max=ad.total_rows - 1)
+  }
+  list_active_work[work_key] = next_row
+  if next_row != cur_row {
+    self.dispatch_msg((ad.on_active)(next_row))
+    self.reconcile_and_check_ime(work_map, list_active_work, host)
+  }
+  // Enqueue deferred RevealActive(owner_id) intent; resolved at Step 3.5a AFTER layout
+  // against the final live focus, enabled state, target_id, active_row, row_h, lr.h, and sy.
+  if self.scene.focused_id() == owner_id &&
+    self.get_active_descendant_action(owner_id) is Some(_) {
+    self.pending_scroll_requests.push((RevealActive(owner_id), 0.0, 0.0))
+    self.scene.mark_dirty(@engine.dirty_scroll | @engine.dirty_paint)
+  }
+  true
+}
+
+///|
+fn[State, Msg, H : HostOutboundPort] Runtime::apply_ad_activate(
+  self : Runtime[State, Msg],
+  owner_id : @engine.StableId,
+  ad : ActiveDescendantAction[Msg],
+  work_map : Map[UInt64, @engine.TextEditState],
+  list_active_work : Map[UInt64, Int32],
+  host : H,
+) -> Bool {
+  guard ad.on_activate is Some(act_fn) else { return false }
+  if ad.total_rows <= 0 {
+    return false
+  }
+  let target_id = self.resolve_ad_target(owner_id, ad)
+  let work_key = if target_id.is_present() {
+    stable_key(target_id)
+  } else {
+    stable_key(owner_id)
+  }
+  let cur_row = match list_active_work.get(work_key) {
+    Some(r) => r
+    None => ad.active_row
+  }
+  if cur_row < 0 || cur_row >= ad.total_rows {
+    return false
+  }
+  self.dispatch_msg(act_fn(cur_row))
+  self.reconcile_and_check_ime(work_map, list_active_work, host)
+  true
 }
 
 ///|
@@ -977,6 +1088,7 @@ pub fn[
         if button is Primary {
           match self.scene.apply_pointer(seq_id, phase, x_pt, y_pt) {
             Captured(_, scope, slot) => {
+              self.scene.record_roving_focus()
               self.sync_ime_owner_change(work_map, host)
               self.captured_msg = self.accepted_actions.dispatch_click(
                 scope, slot,
@@ -992,6 +1104,7 @@ pub fn[
             }
             TextInputDown(outer_id, px, py, tox, toy, _clip) => {
               self.captured_msg = None
+              self.scene.record_roving_focus()
               self.sync_ime_owner_change(work_map, host)
               if self.get_text_input_action(outer_id) is Some(act) {
                 let mut prev = match work_map.get(stable_key(outer_id)) {
@@ -1107,6 +1220,7 @@ pub fn[
             Cancelled => self.captured_msg = None
             NoOp => {
               if phase is Down {
+                self.scene.record_roving_focus()
                 self.sync_ime_owner_change(work_map, host)
               }
               if (phase is Down || phase is Up) &&
@@ -1134,18 +1248,23 @@ pub fn[
         unmod_chars,
         interps,
       ) => {
+        // Unified single-owner keyboard arbitration: L0 -> L1a -> L1 -> L2 -> L2.5 -> L3 -> L4
+        // (`docs/phase2-batch2-spec.md` §2.2).
         let mut consumed = false
+        let chord = @engine.normalize_chord(keycode, modifiers, unmod_chars)
         let owner = self.ime_owner
-        if owner.is_present() {
+        let stale_session = ev_session_id != 0U &&
+          ev_session_id != self.ime_session_id
+        // L0: Unfocused window or stale-session IME packets never route to any downstream layer.
+        if !self.window_focused || stale_session {
+          consumed = true
+        }
+        if !consumed && owner.is_present() {
           match self.get_text_input_action(owner) {
             Some(act) => {
-              // Session ownership gate: never route stale-session IME interps to a new owner!
-              let stale_session = ev_session_id != 0U &&
-                ev_session_id != self.ime_session_id
               let dup_seq = ev_edit_seq > 0UL &&
                 ev_edit_seq <= self.ime_confirmed_seq
-              if stale_session || dup_seq {
-                // Stale-session or duplicate-seq keys must never leak to Level 3 focus traversal.
+              if dup_seq {
                 consumed = true
               } else {
                 let mut cur_act = act
@@ -1153,135 +1272,200 @@ pub fn[
                   Some(w) => w
                   None => cur_act.value.normalized()
                 }
-                if !interps.is_empty() {
-                  let mut any_interp_consumed = false
-                  let mut tab_passthrough = false
-                  let mut had_ime_mutation = false
-                  for interp in interps {
-                    match interp {
-                      Selector(code) if code == @engine.sel_insert_newline &&
-                        !cur_act.multiline =>
-                        if composing_before ||
-                          had_ime_mutation ||
-                          cur_w.has_marked() {
-                          // Hardware Return that committed composition in the same Key MUST NEVER
-                          // trigger form on_submit!
-                          any_interp_consumed = true
-                        } else if cur_act.on_submit is Some(sub) {
-                          self.dispatch_msg(sub(cur_w.committed_text()))
-                          any_interp_consumed = true
-                          self.reconcile_and_check_ime(
-                            work_map, list_active_work, host,
+                // L1a: Independent pre-scan before empty/non-empty interps split (preserves
+                // `[Sel(7), InsertText]` trailing-insert order in L1). Routes Combobox
+                // ActiveDescendant navigation (`Up/Down/Ctrl+N/P/PageUp/PageDown/Return`)
+                // strictly when non-composing, non-synthetic, and zero IME mutations exist.
+                let mut pre_has_ime_mutation = false
+                for interp in interps {
+                  match interp {
+                    InsertText(_, _, _)
+                    | SetMarkedText(_, _, _, _, _, _)
+                    | UnmarkText => {
+                      pre_has_ime_mutation = true
+                      break
+                    }
+                    _ => ()
+                  }
+                }
+                if !pre_has_ime_mutation &&
+                  !composing_before &&
+                  !cur_w.has_marked() &&
+                  !synthetic_ime_only &&
+                  (phase is Down || phase is Repeat) {
+                  if self.get_active_descendant_action(owner) is Some(ad) {
+                    if interps.length() == 1 {
+                      match interps[0] {
+                        Selector(c) if c == @engine.sel_move_up =>
+                          consumed = self.apply_ad_step(
+                            owner, ad, -1, work_map, list_active_work, host,
                           )
-                          if self.ime_owner != owner {
-                            break
-                          }
-                          match self.get_text_input_action(owner) {
-                            Some(next_act) => {
-                              cur_act = next_act
-                              cur_w = next_act.value.normalized()
-                            }
-                            None => break
-                          }
-                        }
-                      Selector(code) if (
-                          code == @engine.sel_insert_tab ||
-                          code == @engine.sel_insert_backtab
-                        ) &&
-                        !composing_before &&
-                        !cur_w.has_marked() => tab_passthrough = true
-                      _ => {
-                        match interp {
-                          InsertText(_, _, _)
-                          | SetMarkedText(_, _, _, _, _, _)
-                          | UnmarkText => had_ime_mutation = true
-                          _ => ()
-                        }
-                        let (proposed, did_consume) = self.with_text_shape(
-                          owner,
-                          cur_w.text,
-                          cur_act.multiline,
-                          shaper,
-                          fn(sp_opt, fsz) {
-                            cur_w.apply_key_interp(
-                              interp,
-                              shaper,
-                              sp_opt,
-                              fsz,
-                              multiline=cur_act.multiline,
+                        Selector(c) if c == @engine.sel_move_down =>
+                          consumed = self.apply_ad_step(
+                            owner, ad, 1, work_map, list_active_work, host,
+                          )
+                        Selector(c) if c == @engine.sel_insert_newline &&
+                          !cur_act.multiline &&
+                          phase is Down =>
+                          consumed = self.apply_ad_activate(
+                            owner, ad, work_map, list_active_work, host,
+                          )
+                        _ => ()
+                      }
+                    } else if interps.is_empty() &&
+                      modifiers == 0U &&
+                      (keycode == 116U || keycode == 121U) {
+                      let page = self.ad_page_step(owner, ad)
+                      let delta = if keycode == 116U { -page } else { page }
+                      consumed = self.apply_ad_step(
+                        owner, ad, delta, work_map, list_active_work, host,
+                      )
+                    }
+                    if consumed &&
+                      ev_session_id == self.ime_session_id &&
+                      ev_edit_seq > self.ime_confirmed_seq {
+                      self.ime_confirmed_seq = ev_edit_seq
+                    }
+                  }
+                }
+                // L1 (IME / Cocoa selectors) & L2 (built-in Cmd+A/C/X/V via normalize_chord)
+                if !consumed {
+                  if !interps.is_empty() {
+                    let mut any_interp_consumed = false
+                    let mut had_ime_mutation = false
+                    let mut all_selectors = true
+                    for interp in interps {
+                      if !(interp is Selector(_)) {
+                        all_selectors = false
+                      }
+                      match interp {
+                        Selector(code) if code == @engine.sel_insert_newline &&
+                          !cur_act.multiline =>
+                          if composing_before ||
+                            had_ime_mutation ||
+                            cur_w.has_marked() {
+                            // Hardware Return that committed composition in the same Key MUST NEVER
+                            // trigger form on_submit!
+                            any_interp_consumed = true
+                          } else if cur_act.on_submit is Some(sub) {
+                            self.dispatch_msg(sub(cur_w.committed_text()))
+                            any_interp_consumed = true
+                            self.reconcile_and_check_ime(
+                              work_map, list_active_work, host,
                             )
-                          },
-                        )
-                        if did_consume {
-                          any_interp_consumed = true
-                          // Skip custom filter while composing so TSM mirror never diverges
-                          cur_w = self.commit_text_edit(
+                            if self.ime_owner != owner {
+                              break
+                            }
+                            match self.get_text_input_action(owner) {
+                              Some(next_act) => {
+                                cur_act = next_act
+                                cur_w = next_act.value.normalized()
+                              }
+                              None => break
+                            }
+                          }
+                        Selector(code) if (
+                            code == @engine.sel_insert_tab ||
+                            code == @engine.sel_insert_backtab
+                          ) &&
+                          !composing_before &&
+                          !cur_w.has_marked() => ()
+                        _ => {
+                          match interp {
+                            InsertText(_, _, _)
+                            | SetMarkedText(_, _, _, _, _, _)
+                            | UnmarkText => had_ime_mutation = true
+                            _ => ()
+                          }
+                          let (proposed, did_consume) = self.with_text_shape(
                             owner,
-                            cur_act,
-                            cur_w,
-                            proposed,
-                            proposed.has_marked(),
-                            work_map,
+                            cur_w.text,
+                            cur_act.multiline,
+                            shaper,
+                            fn(sp_opt, fsz) {
+                              cur_w.apply_key_interp(
+                                interp,
+                                shaper,
+                                sp_opt,
+                                fsz,
+                                multiline=cur_act.multiline,
+                              )
+                            },
                           )
+                          if did_consume {
+                            any_interp_consumed = true
+                            // Skip custom filter while composing so TSM mirror never diverges
+                            cur_w = self.commit_text_edit(
+                              owner,
+                              cur_act,
+                              cur_w,
+                              proposed,
+                              proposed.has_marked(),
+                              work_map,
+                            )
+                          }
                         }
                       }
                     }
-                  }
-                  if ev_session_id == self.ime_session_id &&
-                    ev_edit_seq > self.ime_confirmed_seq {
-                    self.ime_confirmed_seq = ev_edit_seq
-                  }
-                  if any_interp_consumed ||
-                    synthetic_ime_only ||
-                    composing_before ||
-                    cur_w.has_marked() ||
-                    !tab_passthrough {
-                    consumed = true
-                  }
-                } else {
-                  if ev_session_id == self.ime_session_id &&
-                    ev_edit_seq > self.ime_confirmed_seq {
-                    self.ime_confirmed_seq = ev_edit_seq
-                  }
-                  if synthetic_ime_only {
-                    consumed = true
-                  } else if composing_before || cur_w.has_marked() {
-                    // During active composition, Escape (53) and Return (36/76) never leak
-                    if keycode == 53U || keycode == 36U || keycode == 76U {
-                      consumed = true
+                    if ev_session_id == self.ime_session_id &&
+                      ev_edit_seq > self.ime_confirmed_seq {
+                      self.ime_confirmed_seq = ev_edit_seq
                     }
-                  } else if phase is Down || phase is Repeat {
-                    // Level 2: Built-in TextInput Cmd+A/C/X/V shortcuts (non-composing only)
-                    if modifiers == @engine.mod_meta {
-                      if unmod_chars == "a" || unmod_chars == "A" {
+                    // F1 bubbling gate: only bubble when EVERY interp is an unconsumed Selector
+                    // with zero IME mutations, non-synthetic, and non-composing before & after.
+                    let may_bubble = all_selectors &&
+                      !any_interp_consumed &&
+                      !had_ime_mutation &&
+                      !synthetic_ime_only &&
+                      !composing_before &&
+                      !cur_w.has_marked()
+                    consumed = !may_bubble
+                  } else {
+                    if ev_session_id == self.ime_session_id &&
+                      ev_edit_seq > self.ime_confirmed_seq {
+                      self.ime_confirmed_seq = ev_edit_seq
+                    }
+                    if synthetic_ime_only ||
+                      composing_before ||
+                      cur_w.has_marked() {
+                      // Composing or synthetic keys MUST NEVER leak to L2/L2.5/L3/L4
+                      // (blocks Cmd+K, Esc, Return, Tab during active IME composition).
+                      consumed = true
+                    } else if phase is Down || phase is Repeat {
+                      // L2: Built-in TextInput Cmd+A/C/X/V via single-source normalize_chord
+                      let chord_a = @engine.chord_char(@engine.mod_meta, 'a')
+                      let chord_c = @engine.chord_char(@engine.mod_meta, 'c')
+                      let chord_x = @engine.chord_char(@engine.mod_meta, 'x')
+                      let chord_v = @engine.chord_char(@engine.mod_meta, 'v')
+                      if chord == chord_a {
                         let proposed = cur_w.apply_select_all()
                         let _ = self.commit_text_edit(
-                          owner, act, cur_w, proposed, true, work_map,
+                          owner, cur_act, cur_w, proposed, true, work_map,
                         )
                         consumed = true
-                      } else if unmod_chars == "c" || unmod_chars == "C" {
+                      } else if chord == chord_c {
                         let sel = cur_w.selected_text()
                         if sel.length() > 0 {
                           let _ = clipboard.set_text(sel)
                         }
                         consumed = true
-                      } else if unmod_chars == "x" || unmod_chars == "X" {
+                      } else if chord == chord_x {
                         let (proposed, cut) = cur_w.apply_cut()
                         if cut.length() > 0 && clipboard.set_text(cut) {
                           let _ = self.commit_text_edit(
-                            owner, act, cur_w, proposed, false, work_map,
+                            owner, cur_act, cur_w, proposed, false, work_map,
                           )
                         }
                         consumed = true
-                      } else if unmod_chars == "v" || unmod_chars == "V" {
+                      } else if chord == chord_v {
                         let pasted = clipboard.get_text()
                         if pasted.length() > 0 {
                           let proposed = cur_w.apply_paste(
                             pasted,
-                            multiline=act.multiline,
+                            multiline=cur_act.multiline,
                           )
                           let _ = self.commit_text_edit(
-                            owner, act, cur_w, proposed, false, work_map,
+                            owner, cur_act, cur_w, proposed, false, work_map,
                           )
                         }
                         consumed = true
@@ -1294,79 +1478,141 @@ pub fn[
             None => ()
           }
         }
-        // Level 2.5: VirtualList Up (126) / Down (125) roving active-row navigation.
-        // Never writes scroll_y directly (uses request_scroll so inertia is interrupted cleanly)
-        // and maintains frame-local `list_active_work` so same-frame Down+Down advances by 2.
+        // L2.5: Focused non-TextInput control navigation:
+        // (1) ActiveDescendant Up/Down/PageUp/PageDown/Return
+        // (2) Roving focus-group arrows / Home / End
+        // (3) Space (49) click activation (Return is left for L3 keymap default button)
         if !consumed &&
           !synthetic_ime_only &&
           !composing_before &&
-          self.window_focused &&
-          !owner.is_present() &&
-          (phase is Down || phase is Repeat) &&
-          modifiers == 0U &&
-          (keycode == 126U || keycode == 125U) {
+          !owner.is_present() {
           let fid = self.scene.focused_id()
-          match self.get_list_nav_action(fid) {
-            Some(nav) if nav.total_rows > 0 => {
-              let fkey = stable_key(fid)
-              let cur_row = match list_active_work.get(fkey) {
-                Some(r) => r
-                None => nav.active_row
-              }
-              let next_row = if keycode == 125U {
-                if cur_row < 0 {
-                  0
-                } else if cur_row + 1 >= nav.total_rows {
-                  nav.total_rows - 1
-                } else {
-                  cur_row + 1
+          if self.scene.is_valid(fid) &&
+            (self.scene.control_flags_of(fid) & @engine.ctrl_disabled) == 0U {
+            if self.get_active_descendant_action(fid) is Some(ad) {
+              if (phase is Down || phase is Repeat) && modifiers == 0U {
+                if keycode == 126U {
+                  consumed = self.apply_ad_step(
+                    fid, ad, -1, work_map, list_active_work, host,
+                  )
+                } else if keycode == 125U {
+                  consumed = self.apply_ad_step(
+                    fid, ad, 1, work_map, list_active_work, host,
+                  )
+                } else if keycode == 116U {
+                  let page = self.ad_page_step(fid, ad)
+                  consumed = self.apply_ad_step(
+                    fid,
+                    ad,
+                    -page,
+                    work_map,
+                    list_active_work,
+                    host,
+                  )
+                } else if keycode == 121U {
+                  let page = self.ad_page_step(fid, ad)
+                  consumed = self.apply_ad_step(
+                    fid, ad, page, work_map, list_active_work, host,
+                  )
                 }
-              } else if cur_row < 0 {
-                0
-              } else if cur_row - 1 < 0 {
-                0
-              } else {
-                cur_row - 1
               }
-              list_active_work[fkey] = next_row
-              if next_row != cur_row {
-                self.dispatch_msg((nav.on_active)(next_row))
-                self.reconcile_and_check_ime(work_map, list_active_work, host)
-              }
-              // Enqueue deferred RevealActive(fid) intent; resolved at Step 3.5a AFTER layout
-              // against the final live focus, enabled state, active_row, row_h, lr.h, and sy.
-              if self.scene.focused_id() == fid &&
-                self.get_list_nav_action(fid) is Some(_) {
-                self.pending_scroll_requests.push((RevealActive(fid), 0.0, 0.0))
-                self.scene.mark_dirty(
-                  @engine.dirty_scroll | @engine.dirty_paint,
+              if !consumed &&
+                phase is Down &&
+                modifiers == 0U &&
+                (keycode == 36U || keycode == 76U) {
+                consumed = self.apply_ad_activate(
+                  fid, ad, work_map, list_active_work, host,
                 )
               }
-              consumed = true
             }
-            _ => ()
+            if !consumed &&
+              (phase is Down || phase is Repeat) &&
+              modifiers == 0U &&
+              (
+                keycode == 115U ||
+                keycode == 119U ||
+                keycode == 123U ||
+                keycode == 124U ||
+                keycode == 125U ||
+                keycode == 126U
+              ) {
+              if self.scene.apply_roving_arrow(
+                  keycode,
+                  self.viewport_w_pt,
+                  self.viewport_h_pt,
+                ) {
+                self.sync_ime_owner_change(work_map, host)
+                consumed = true
+              }
+            }
+            if !consumed && phase is Down && modifiers == 0U && keycode == 49U {
+              match self.scene.action_ref(fid) {
+                Some((scope, slot)) =>
+                  if self.pending_actions.dispatch_click(scope, slot)
+                    is Some(msg) {
+                    self.dispatch_msg(msg)
+                    self.reconcile_and_check_ime(
+                      work_map, list_active_work, host,
+                    )
+                    consumed = true
+                  }
+                None => ()
+              }
+            }
           }
         }
-        // Level 3: Tab / Shift+Tab focus traversal (never for synthetic IME or active composition)
-        if !consumed && !synthetic_ime_only {
-          let active_composing = if owner.is_present() {
-            match work_map.get(stable_key(owner)) {
-              Some(w) => w.has_marked()
-              None =>
-                match self.get_text_input_action(owner) {
-                  Some(a) => a.value.has_marked()
-                  None => false
-                }
-            }
-          } else {
-            false
+        let active_composing = if owner.is_present() {
+          match work_map.get(stable_key(owner)) {
+            Some(w) => w.has_marked()
+            None =>
+              match self.get_text_input_action(owner) {
+                Some(a) => a.value.has_marked()
+                None => false
+              }
           }
-          if self.scene.apply_key(
-              keycode,
-              modifiers,
-              phase,
-              composing_before || active_composing,
-              unmod_chars,
+        } else {
+          false
+        }
+        // L3: Keymap & Cancel/Dismiss bubbling against frozen `accepted_keymap` / `accepted_actions`.
+        // Fires on `phase is Down` only (prevents key-repeat storms on modal dismiss / commands).
+        if !consumed &&
+          !synthetic_ime_only &&
+          !composing_before &&
+          !active_composing &&
+          phase is Down &&
+          chord != 0U {
+          match self.scene.resolve_keymap_dispatch(chord) {
+            Command(_, scope, slot, cmd_id) =>
+              if self.accepted_actions.dispatch_command(scope, slot, cmd_id)
+                is Some(msg) {
+                self.dispatch_msg(msg)
+                self.reconcile_and_check_ime(work_map, list_active_work, host)
+                consumed = true
+              }
+            Dismiss(_, scope, slot) =>
+              if self.accepted_actions.dispatch_dismiss(scope, slot)
+                is Some(msg) {
+                self.dispatch_msg(msg)
+                self.reconcile_and_check_ime(work_map, list_active_work, host)
+                consumed = true
+              }
+            NoMatch => ()
+          }
+        }
+        // L4: Tab / Shift+Tab focus traversal honoring active Trap & Roving single-stop rules.
+        if !consumed &&
+          !synthetic_ime_only &&
+          !composing_before &&
+          !active_composing &&
+          (phase is Down || phase is Repeat) &&
+          (modifiers & (@engine.mod_ctrl | @engine.mod_alt | @engine.mod_meta)) ==
+          0U &&
+          (keycode == 48U || unmod_chars == "\t") {
+          let backwards = (modifiers & @engine.mod_shift) != 0U
+          if self.scene.apply_tab_in_scope(
+              backwards,
+              self.viewport_w_pt,
+              self.viewport_h_pt,
             ) {
             self.sync_ime_owner_change(work_map, host)
           }
@@ -1455,34 +1701,43 @@ pub fn[
         }
         RevealActive(fid) =>
           if self.scene.focused_id() == fid {
-            match self.get_list_nav_action(fid) {
-              Some(fresh_nav) if fresh_nav.total_rows > 0 => {
-                let eff_row = fresh_nav.active_row.clamp(
-                  min=0,
-                  max=fresh_nav.total_rows - 1,
-                )
-                match
-                  (self.scene.scroll_offset_d(fid), self.scene.layout_rect(fid)) {
-                  (Some((_, sy)), Some(lr)) => {
-                    let vh = lr.h.to_double()
-                    let row_top = eff_row.to_double() * fresh_nav.row_h
-                    let row_bot = row_top + fresh_nav.row_h
-                    if row_top < sy {
-                      let _ = self.scene.apply_scroll_request(fid, 0.0, row_top)
-                    } else if vh > 0.0 && row_bot > sy + vh {
-                      let target_y = row_bot - vh
-                      let _ = self.scene.apply_scroll_request(
-                        fid,
-                        0.0,
-                        if target_y > 0.0 {
-                          target_y
-                        } else {
-                          0.0
-                        },
-                      )
+            match self.get_active_descendant_action(fid) {
+              Some(fresh_ad) if fresh_ad.total_rows > 0 &&
+                fresh_ad.active_row >= 0 => {
+                let target_id = self.resolve_ad_target(fid, fresh_ad)
+                if target_id.is_present() {
+                  let eff_row = fresh_ad.active_row.clamp(
+                    min=0,
+                    max=fresh_ad.total_rows - 1,
+                  )
+                  match
+                    (
+                      self.scene.scroll_offset_d(target_id),
+                      self.scene.layout_rect(target_id),
+                    ) {
+                    (Some((_, sy)), Some(lr)) => {
+                      let vh = lr.h.to_double()
+                      let row_top = eff_row.to_double() * fresh_ad.row_h
+                      let row_bot = row_top + fresh_ad.row_h
+                      if row_top < sy {
+                        let _ = self.scene.apply_scroll_request(
+                          target_id, 0.0, row_top,
+                        )
+                      } else if vh > 0.0 && row_bot > sy + vh {
+                        let target_y = row_bot - vh
+                        let _ = self.scene.apply_scroll_request(
+                          target_id,
+                          0.0,
+                          if target_y > 0.0 {
+                            target_y
+                          } else {
+                            0.0
+                          },
+                        )
+                      }
                     }
+                    _ => ()
                   }
-                  _ => ()
                 }
               }
               _ => ()
@@ -1523,6 +1778,21 @@ pub fn[
       self.scene.clear_dirty(@engine.dirty_layout)
       self.layout_runs = self.layout_runs + 1
     }
+  }
+
+  // 3.6 Post-layout focus scope settlement (AutoFocus > Restore > Trap containment)
+  // followed immediately by IME owner synchronization so newly auto-focused TextInputs
+  // publish TSM model & caret geometry in this exact same frame.
+  if self.scene.settle_focus_scopes(self.viewport_w_pt, self.viewport_h_pt) {
+    self.sync_ime_owner_change(work_map, host)
+    self.reconcile_and_check_ime(work_map, list_active_work, host)
+    if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+      self.scene.layout(self.viewport_w_pt, self.viewport_h_pt, shaper)
+      self.scene.clear_dirty(@engine.dirty_layout)
+      self.layout_runs = self.layout_runs + 1
+    }
+    self.publish_ime_model_channel(host)
+    self.sync_cursor(host)
   }
 
   self.scene.clear_all_text_overlays()
@@ -1607,6 +1877,9 @@ pub fn[
     }
   }
   self.scene.on_submit_result(res, self.viewport_w_pt, self.viewport_h_pt)
+  if res is Accepted {
+    self.scene.publish_accepted_keymap()
+  }
   Some(res)
 }
 

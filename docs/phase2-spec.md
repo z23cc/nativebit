@@ -247,8 +247,7 @@ int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
 
 ---
 
-### Phase 2 第二批（P2.5+，详见 `docs/phase2-batch2-spec.md`）
-- 闭式解析弹簧（`now_ns - t0_ns` + 逐属性 ε）
-- `focus_scope` / `focus_group` / `keymap` 稀疏列与有序 Overlay 栈
-- `base/` 6 类薄受控原语与 SF Symbol/Mask 图标 + opt-in 圆角裁剪
-- `--agent-stdio`（6 不变量 `audit()` + `NBFP → SVG`）与 `<100KB wasm-gc` 预览器、Theme 数据热换、`UiState/PersistSlice` 热重启、独立调试通道 UI Inspector、profile 驱动的宿主 ASCII 等宽快路径、触控板橡皮筋回弹
+### Phase 2 第二批（P2.5–P2.11，v2 红队定稿详见 `docs/phase2-batch2-spec.md`）
+- Wave 1（P2.5–P2.6）：`decode_packet`/`encode_decoded`、6 不变量 `audit()`、`NBFP → SVG`、`AgentCursor`/`eval_agent_line` 与 `<100KB wasm-gc` 预览器
+- Wave 2（P2.7–P2.9）：`focus_scope`/`focus_group`/`keymap` 稀疏列、有序 Overlay 栈、Theme 热换/`PersistSlice` 与 `base/` 6 类薄受控原语
+- Wave 3（P2.10–P2.11）：闭式解析弹簧、NBFP v1 协商扩展 `submit_ext`（opt-in 圆角裁剪 + R8 图标图集）与只读 UI Inspector（触控板橡皮筋与 ASCII 快路径列为按需门控项）

@@ -153,9 +153,7 @@ pub fn[Msg] text_input(
     action: None,
     text_child_index: -1,
   }
-  let flags = @engine.ctrl_focusable |
-    @engine.ctrl_text_input |
-    (if multiline { @engine.ctrl_text_multiline } else { 0U })
+  let flags = @engine.ctrl_focusable | @engine.ctrl_text_input
   let act : TextInputAction[Msg] = {
     value: value.normalized(),
     on_edit,
@@ -536,6 +534,8 @@ pub fn[Msg] Element::disabled(
 }
 
 ///|
+/// Primary-button click handler. Note: `text_input` nodes own primary-pointer down/drag
+/// for focus and caret/selection placement, so `on_click` is not dispatched on `text_input`.
 pub fn[Msg] Element::on_click(self : Element[Msg], msg : Msg) -> Element[Msg] {
   self.assert_unsealed()
   self.action = match self.action {

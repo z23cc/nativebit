@@ -33,8 +33,6 @@ pub let ctrl_scroll_only : UInt32
 
 pub let ctrl_text_input : UInt32
 
-pub let ctrl_text_multiline : UInt32
-
 pub fn decode_event_ring(FixedArray[Byte], byte_len? : Int32) -> Array[HostEvent] raise EventDecodeError
 
 pub let dirty_layout : UInt32

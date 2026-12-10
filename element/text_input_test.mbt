@@ -707,4 +707,17 @@ test "Phase 2 P2.2 regression: same-batch non-composing on_host override and on_
   assert_eq(rt.state().submitted, ["RESETb!", "CLEARED:y"])
   assert_eq(rt.state().a.text, "CLEARED:z")
   assert_eq(rt.state().a.focus, 9)
+
+  // Case 3: Stale-session empty-interps Tab key MUST be consumed and NOT move focus away from Input A
+  let focus_before_stale = rt.scene().focused_id()
+  let _ = rt.frame_with_host(
+    [Key(1U, 700UL, 48U, 0U, Down, false, false, 99U, 0UL, "\t", [])],
+    750UL,
+    shaper,
+    host,
+    clip,
+    fn(_) { Accepted },
+  )
+  assert_eq(rt.scene().focused_id(), focus_before_stale)
+  assert_eq(rt.ime_session_id(), sess)
 }

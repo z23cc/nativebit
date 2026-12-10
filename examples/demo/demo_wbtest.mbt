@@ -1371,75 +1371,6 @@ test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underline
 }
 
 ///|
-struct MacosWindowHostAdapter {
-  win : @macos_host.NativeWindow
-  mut model_syncs : Int32
-  mut geom_syncs : Int32
-  mut discards : Int32
-}
-
-///|
-impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_model(
-  self,
-  active,
-  session_id,
-  confirmed_seq,
-  text,
-  sel_start,
-  sel_len,
-  marked_start,
-  marked_len,
-) {
-  self.model_syncs = self.model_syncs + 1
-  self.win.sync_ime_model(
-    active, session_id, confirmed_seq, text, sel_start, sel_len, marked_start, marked_len,
-  )
-}
-
-///|
-impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_geometry(
-  self,
-  session_id,
-  caret_utf16,
-  rect,
-  invalidate_coords,
-) {
-  self.geom_syncs = self.geom_syncs + 1
-  self.win.sync_ime_geometry(session_id, caret_utf16, rect, invalidate_coords~)
-}
-
-///|
-impl @element.HostOutboundPort for MacosWindowHostAdapter with fn discard_ime(
-  self,
-  session_id,
-) {
-  self.discards = self.discards + 1
-  self.win.discard_ime(session_id)
-}
-
-///|
-impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_cursor(
-  self,
-  cursor,
-) {
-  let native_c : @macos_host.CursorKind = match cursor {
-    Arrow => Arrow
-    IBeam => IBeam
-    PointingHand => PointingHand
-  }
-  self.win.set_cursor(native_c)
-}
-
-///|
-impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_drag_rects(
-  self,
-  metrics_gen,
-  rects,
-) {
-  self.win.set_drag_rects(metrics_gen, rects)
-}
-
-///|
 struct MacosTestClipboardAdapter {}
 
 ///|
@@ -1544,6 +1475,27 @@ test "Phase 2 P2.2 end-to-end Runtime::frame_with_host -> real NativeWindow IME 
   )
   assert_eq(rt.state().text, "Hi MacClip🚀")
   assert_true(@macos_host.test_clipboard_set_text(""))
+  // Drain the 3 in-flight GPU slots from the preceding frames before submitting a 4th offscreen frame
+  let _ = target.read_pixel(0, 0)
+
+  // Also verify demo_app(show_ime_panel=true) renders cleanly via frame_with_host
+  let demo_rt = @element.Runtime::new(
+    demo_app(),
+    DemoState::initial(item_count=5, show_ime_panel=true),
+    860.0,
+    720.0,
+    2.0,
+  )
+  let demo_target = @macos_host.OffscreenTarget::new(app, 1720, 1440)
+  assert_eq(
+    demo_rt.frame_with_host([], 4000UL, shaper, host_adapter, clip_adapter, fn(
+      pkt,
+    ) {
+      demo_target.submit_packet(pkt)
+    }),
+    Some(Accepted),
+  )
+  demo_target.destroy()
   target.destroy()
   win.destroy()
   app.destroy()

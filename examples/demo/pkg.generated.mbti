@@ -10,6 +10,10 @@ type DemoMsg
 
 type DemoState
 
+type MacosSystemClipboardAdapter
+
+type MacosWindowHostAdapter
+
 // Type aliases
 
 // Traits

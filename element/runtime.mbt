@@ -729,9 +729,8 @@ pub fn[
               let dup_seq = ev_edit_seq > 0UL &&
                 ev_edit_seq <= self.ime_confirmed_seq
               if stale_session || dup_seq {
-                if synthetic_ime_only || !interps.is_empty() {
-                  consumed = true
-                }
+                // Stale-session or duplicate-seq keys must never leak to Level 3 focus traversal.
+                consumed = true
               } else {
                 let mut cur_act = act
                 let mut cur_w = match work_map.get(stable_key(owner)) {

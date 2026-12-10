@@ -3,6 +3,9 @@ enum DemoMsg {
   SelectCard(Int32)
   ToggleTheme
   ScrollSettled(Float)
+  EditSingle(@engine.TextEditState)
+  SubmitSingle(String)
+  EditMulti(@engine.TextEditState)
   Quit
 }
 
@@ -14,10 +17,17 @@ struct DemoState {
   settled_y : Float
   should_close : Bool
   item_count : Int32
+  show_ime_panel : Bool
+  single_input : @engine.TextEditState
+  multi_input : @engine.TextEditState
+  last_submitted : String
 }
 
 ///|
-fn DemoState::initial(item_count~ : Int32 = 40) -> DemoState {
+fn DemoState::initial(
+  item_count~ : Int32 = 40,
+  show_ime_panel~ : Bool = false,
+) -> DemoState {
   {
     selected: 0,
     clicks: 0,
@@ -25,6 +35,14 @@ fn DemoState::initial(item_count~ : Int32 = 40) -> DemoState {
     settled_y: 0.0,
     should_close: false,
     item_count,
+    show_ime_panel,
+    single_input: @engine.TextEditState::new(
+      text="试试中文拼音输入 🚀",
+    ),
+    multi_input: @engine.TextEditState::new(
+      text="NativeBit 多行编辑器\n支持中文 IME、选区拖拽、Cmd+C/V 与 Tab 切焦",
+    ),
+    last_submitted: "",
   }
 }
 
@@ -34,6 +52,9 @@ fn demo_update(state : DemoState, msg : DemoMsg) -> DemoState {
     SelectCard(idx) => { ..state, selected: idx, clicks: state.clicks + 1, }
     ToggleTheme => { ..state, dark: !state.dark, clicks: state.clicks + 1, }
     ScrollSettled(sy) => { ..state, settled_y: sy, }
+    EditSingle(es) => { ..state, single_input: es, }
+    SubmitSingle(txt) => { ..state, last_submitted: txt, }
+    EditMulti(es) => { ..state, multi_input: es, }
     Quit => { ..state, should_close: true, }
   }
 }
@@ -165,14 +186,22 @@ fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
       .gap(4.0)
       .child(
         @element.text(
-          "NativeBit M1.2 原生自绘 🚀 Metal + CoreText",
+          if state.show_ime_panel {
+            "NativeBit P2.2 原生自绘 🚀 Metal + CoreText + 中文 IME"
+          } else {
+            "NativeBit M1.2 原生自绘 🚀 Metal + CoreText"
+          },
           size_pt=20.0,
           color=title_c,
         ),
       )
       .child(
         @element.text(
-          "Selected #\{state.selected + 1} · Clicks: \{state.clicks} · Scroll: \{state.settled_y.to_int()}pt · Tab 切换焦点环",
+          if state.last_submitted.length() > 0 {
+            "Selected #\{state.selected + 1} · Submitted: \"\{state.last_submitted}\" · Scroll: \{state.settled_y.to_int()}pt"
+          } else {
+            "Selected #\{state.selected + 1} · Clicks: \{state.clicks} · Scroll: \{state.settled_y.to_int()}pt · Tab 切换焦点环"
+          },
           size_pt=12.5,
           color=sub_c,
         ),
@@ -300,15 +329,122 @@ fn demo_view(state : DemoState) -> @element.Element[DemoMsg] {
     .on_scroll_settled(fn(_sx, sy) { ScrollSettled(sy) })
     .children(cards)
 
-  @element.div()
-  .key_str("demo-root")
-  .w(Pct(100.0))
-  .h(Pct(100.0))
-  .padding(20.0)
-  .gap(16.0)
-  .bg(bg_root)
-  .child(header)
-  .child(list)
+  let root = @element.div()
+    .key_str("demo-root")
+    .w(Pct(100.0))
+    .h(Pct(100.0))
+    .padding(20.0)
+    .gap(16.0)
+    .bg(bg_root)
+    .child(header)
+
+  if state.show_ime_panel {
+    let input_bg = if state.dark {
+      @nb.Color::rgba(15, 23, 42, 235)
+    } else {
+      @nb.Color::rgba(248, 250, 252, 255)
+    }
+    let ti_overlay : @engine.TextOverlayStyle = if state.dark {
+      @engine.TextOverlayStyle::default()
+    } else {
+      {
+        ..@engine.TextOverlayStyle::default(),
+        selection_bg: @nb.Color::rgba(59, 130, 246, 80),
+        underline_unselected: @nb.Color::rgba(71, 85, 105, 200),
+        underline_selected: @nb.Color::rgb(37, 99, 235),
+        caret_color: @nb.Color::rgb(15, 23, 42),
+      }
+    }
+    let ime_panel = @element.div()
+      .key_str("ime-panel")
+      .row()
+      .w(Pct(100.0))
+      .h_pt(118.0)
+      .flex_shrink(0.0)
+      .padding(14.0)
+      .gap(14.0)
+      .radius(14.0)
+      .bg(bg_header)
+      .border(1.0, border_c)
+      .shadow(shadow_c, 10.0, offset_y_pt=5.0)
+      .child(
+        @element.div()
+        .flex_grow(1.0)
+        .h(Pct(100.0))
+        .gap(8.0)
+        .child(
+          @element.text(
+            "单行输入 · 中文 IME / Return 提交 / Cmd+A/C/X/V",
+            size_pt=12.0,
+            color=sub_c,
+          ),
+        )
+        .child(
+          @element.text_input(
+            state.single_input,
+            fn(es) { EditSingle(es) },
+            size_pt=14.5,
+            color=title_c,
+            multiline=false,
+            overlay_style=ti_overlay,
+            on_submit=fn(txt) { SubmitSingle(txt) },
+          )
+          .key_str("demo-single-input")
+          .w(Pct(100.0))
+          .h_pt(40.0)
+          .padding(10.0)
+          .radius(9.0)
+          .bg(input_bg)
+          .border(1.0, border_c)
+          .focus_outline(2.0, focus_ring, offset_pt=2.0),
+        )
+        .child(
+          @element.text(
+            if state.last_submitted.length() > 0 {
+              "最近提交：\{state.last_submitted}"
+            } else {
+              "点击输入框或按 Tab 聚焦，切换简体拼音即可实机测试候选取词"
+            },
+            size_pt=11.5,
+            color=sub_c,
+          ),
+        ),
+      )
+      .child(
+        @element.div()
+        .flex_grow(1.0)
+        .h(Pct(100.0))
+        .gap(8.0)
+        .child(
+          @element.text(
+            "多行编辑 · 自动换行 / 拖拽选区 / Option+方向键按词跳转",
+            size_pt=12.0,
+            color=sub_c,
+          ),
+        )
+        .child(
+          @element.text_input(
+            state.multi_input,
+            fn(es) { EditMulti(es) },
+            size_pt=13.5,
+            color=title_c,
+            multiline=true,
+            overlay_style=ti_overlay,
+          )
+          .key_str("demo-multi-input")
+          .w(Pct(100.0))
+          .flex_grow(1.0)
+          .padding(8.0)
+          .radius(9.0)
+          .bg(input_bg)
+          .border(1.0, border_c)
+          .focus_outline(2.0, focus_ring, offset_pt=2.0),
+        ),
+      )
+    root.child(ime_panel).child(list)
+  } else {
+    root.child(list)
+  }
 }
 
 ///|
@@ -352,18 +488,114 @@ fn run_offscreen_snap() -> Unit raise {
 }
 
 ///|
+
+///|
+struct MacosWindowHostAdapter {
+  win : @macos_host.NativeWindow
+  mut model_syncs : Int32
+  mut geom_syncs : Int32
+  mut discards : Int32
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_model(
+  self,
+  active,
+  session_id,
+  confirmed_seq,
+  text,
+  sel_start,
+  sel_len,
+  marked_start,
+  marked_len,
+) {
+  self.model_syncs = self.model_syncs + 1
+  self.win.sync_ime_model(
+    active, session_id, confirmed_seq, text, sel_start, sel_len, marked_start, marked_len,
+  )
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_geometry(
+  self,
+  session_id,
+  caret_utf16,
+  rect,
+  invalidate_coords,
+) {
+  self.geom_syncs = self.geom_syncs + 1
+  self.win.sync_ime_geometry(session_id, caret_utf16, rect, invalidate_coords~)
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn discard_ime(
+  self,
+  session_id,
+) {
+  self.discards = self.discards + 1
+  self.win.discard_ime(session_id)
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_cursor(
+  self,
+  cursor,
+) {
+  let native_c : @macos_host.CursorKind = match cursor {
+    Arrow => Arrow
+    IBeam => IBeam
+    PointingHand => PointingHand
+  }
+  self.win.set_cursor(native_c)
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_drag_rects(
+  self,
+  metrics_gen,
+  rects,
+) {
+  self.win.set_drag_rects(metrics_gen, rects)
+}
+
+///|
+struct MacosSystemClipboardAdapter {}
+
+///|
+impl @element.ClipboardPort for MacosSystemClipboardAdapter with fn get_text(
+  _self,
+) {
+  @macos_host.clipboard_get_text()
+}
+
+///|
+impl @element.ClipboardPort for MacosSystemClipboardAdapter with fn set_text(
+  _self,
+  text,
+) {
+  @macos_host.clipboard_set_text(text)
+}
+
+///|
 fn run_live_window() -> Unit raise {
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
   let win = @macos_host.NativeWindow::new(
-    app, b"NativeBit M1.1 \xe2\x80\x94 Metal + CoreText Demo", 820, 640,
+    app, b"NativeBit P2.2 \xe2\x80\x94 Metal + CoreText + IME Demo", 860, 720,
   )
   win.show()
+  let host_adapter : MacosWindowHostAdapter = {
+    win,
+    model_syncs: 0,
+    geom_syncs: 0,
+    discards: 0,
+  }
+  let clip_adapter = MacosSystemClipboardAdapter::{ }
   let (init_w_px, init_h_px, init_scale) = win.metrics()
   let safe_scale : Float = if init_scale > 0.0 { init_scale } else { 1.0 }
   let rt = @element.Runtime::new(
     demo_app(),
-    DemoState::initial(),
+    DemoState::initial(show_ime_panel=true),
     Float::from_int(init_w_px) / safe_scale,
     Float::from_int(init_h_px) / safe_scale,
     safe_scale,
@@ -375,9 +607,14 @@ fn run_live_window() -> Unit raise {
     let mut retries = 0
     while !rt.state().should_close {
       let now_ns = @macos_host.host_now_ns()
-      let res = rt.frame(step_evs, now_ns, shaper, fn(pkt) {
-        win.submit_packet(pkt)
-      })
+      let res = rt.frame_with_host(
+        step_evs,
+        now_ns,
+        shaper,
+        host_adapter,
+        clip_adapter,
+        fn(pkt) { win.submit_packet(pkt) },
+      )
       step_evs = []
       match res {
         Some(NeedFull) => {

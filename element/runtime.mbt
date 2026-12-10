@@ -89,6 +89,9 @@ pub struct Runtime[State, Msg] {
   priv mut persist_hooks : PersistHooks[State]?
   priv mut pending_persist : PendingPersistRestore?
   priv mut last_restore_report : PersistRestoreReport?
+  // Reusable frame-local working maps (cleared per frame to avoid 2 Map allocations every tick)
+  priv work_map : Map[UInt64, @engine.TextEditState]
+  priv list_active_work : Map[UInt64, Int32]
 }
 
 ///|
@@ -143,6 +146,8 @@ pub fn[State, Msg] Runtime::new(
     persist_hooks: None,
     pending_persist: None,
     last_restore_report: None,
+    work_map: Map([]),
+    list_active_work: Map([]),
   }
 }
 
@@ -743,14 +748,24 @@ fn[State, Msg] Runtime::commit_text_edit(
 }
 
 ///|
-fn clamp_f(v : Float, lo : Float, hi : Float) -> Float {
-  if v < lo {
-    lo
-  } else if v > hi {
-    hi
-  } else {
-    v
-  }
+fn[State, Msg, T : @engine.TextLayoutPort] Runtime::hit_test_text_input(
+  self : Runtime[State, Msg],
+  outer_id : @engine.StableId,
+  work_text : String,
+  multiline : Bool,
+  local_x : Float,
+  local_y : Float,
+  shaper : T,
+) -> (Int32, @engine.CaretAffinity)? {
+  self.with_text_shape(outer_id, work_text, multiline, shaper, fn(sp_opt, fsz) {
+    match sp_opt {
+      Some(sp) =>
+        @engine.hit_test_visual_text(
+          shaper, work_text, sp, fsz, local_x, local_y,
+        )
+      None => None
+    }
+  })
 }
 
 ///|
@@ -1187,6 +1202,275 @@ fn[State, Msg, H : HostOutboundPort] Runtime::reconcile_and_check_ime(
 }
 
 ///|
+fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle_pointer_event(
+  self : Runtime[State, Msg],
+  seq_id : UInt32,
+  phase : @engine.PointerPhase,
+  button : @engine.PointerButton,
+  modifiers : UInt32,
+  x_pt : Float,
+  y_pt : Float,
+  work_map : Map[UInt64, @engine.TextEditState],
+  list_active_work : Map[UInt64, Int32],
+  shaper : T,
+  host : H,
+) -> Unit {
+  // Primary button owns clicks & TextInput selection; Secondary/Aux never clobber capture.
+  guard button is Primary else { return }
+  // Swallow the entire pointer seq started by an OutsideClick / BlockedByModal Down.
+  if self.swallowed_pointer_seq != 0U && seq_id == self.swallowed_pointer_seq {
+    if phase is Up || phase is Cancel {
+      self.swallowed_pointer_seq = 0U
+    }
+    return
+  }
+  if phase is Down && self.scene.has_layer_stack() {
+    match self.scene.check_outside_click_accepted(x_pt, y_pt) {
+      DismissOutside(_, scope, slot) => {
+        self.swallowed_pointer_seq = seq_id
+        self.captured_msg = None
+        if self.accepted_actions.dispatch_overlay_dismiss(
+            scope,
+            slot,
+            OutsideClick,
+          )
+          is Some(msg) {
+          self.dispatch_msg(msg)
+          self.reconcile_and_check_ime(work_map, list_active_work, host)
+        }
+        return
+      }
+      BlockedByModal => {
+        self.swallowed_pointer_seq = seq_id
+        self.captured_msg = None
+        return
+      }
+      InsideOverlay | PassThrough => ()
+    }
+  }
+  match self.scene.apply_pointer(seq_id, phase, x_pt, y_pt) {
+    Captured(cid, scope, slot) =>
+      if self.scene.is_node_interactive_in_stack(cid) {
+        self.scene.record_roving_focus()
+        self.sync_ime_owner_change(work_map, host)
+        self.captured_msg = self.accepted_actions.dispatch_click(scope, slot)
+      } else {
+        self.scene.set_captured_pointer(@engine.StableId::invalid())
+        self.captured_msg = None
+      }
+    ClickCompleted(_, _, _) => {
+      let msg_opt = self.captured_msg
+      self.captured_msg = None
+      if msg_opt is Some(msg) {
+        self.dispatch_msg(msg)
+        self.reconcile_and_check_ime(work_map, list_active_work, host)
+      }
+    }
+    TextInputDown(outer_id, px, py, tox, toy, _clip) => {
+      self.captured_msg = None
+      if !self.scene.is_node_interactive_in_stack(outer_id) {
+        self.scene.set_captured_pointer(@engine.StableId::invalid())
+        return
+      }
+      self.scene.record_roving_focus()
+      self.sync_ime_owner_change(work_map, host)
+      if self.get_text_input_action(outer_id) is Some(act) {
+        let mut prev = match work_map.get(stable_key(outer_id)) {
+          Some(w) => w
+          None => act.value.normalized()
+        }
+        if self.hit_test_text_input(
+            outer_id,
+            prev.text,
+            act.multiline,
+            px - tox,
+            py - toy,
+            shaper,
+          )
+          is Some((off, aff)) {
+          // Clicking outside an active marked range commits composition first (macOS convention)
+          if prev.has_marked() &&
+            (
+              off < prev.marked_start ||
+              off > prev.marked_start + prev.marked_len
+            ) {
+            let committed = prev.apply_unmark_text()
+            prev = self.commit_text_edit(
+              outer_id, act, prev, committed, false, work_map,
+            )
+          }
+          let shift_held = (modifiers & @engine.mod_shift) != 0U
+          let proposed = prev.apply_pointer_caret(
+            off,
+            aff,
+            extend_selection=shift_held,
+          )
+          let _ = self.commit_text_edit(
+            outer_id,
+            act,
+            prev,
+            proposed,
+            proposed.has_marked(),
+            work_map,
+          )
+        }
+      }
+    }
+    TextInputDrag(outer_id, px, py, tox, toy, clip) =>
+      if self.get_text_input_action(outer_id) is Some(act) {
+        let prev = match work_map.get(stable_key(outer_id)) {
+          Some(w) => w
+          None => act.value.normalized()
+        }
+        // Clamp drag coordinates to the frozen content clip when pointer leaves box
+        let cx = if clip.is_empty() {
+          px
+        } else {
+          px.clamp(min=clip.x, max=clip.x + clip.w)
+        }
+        let cy = if clip.is_empty() {
+          py
+        } else {
+          py.clamp(min=clip.y, max=clip.y + clip.h)
+        }
+        if self.hit_test_text_input(
+            outer_id,
+            prev.text,
+            act.multiline,
+            cx - tox,
+            cy - toy,
+            shaper,
+          )
+          is Some((off, aff)) {
+          let proposed = prev.apply_pointer_caret(
+            off,
+            aff,
+            extend_selection=true,
+          )
+          let _ = self.commit_text_edit(
+            outer_id,
+            act,
+            prev,
+            proposed,
+            proposed.has_marked(),
+            work_map,
+          )
+        }
+      }
+    Cancelled => self.captured_msg = None
+    NoOp => {
+      if phase is Down {
+        self.scene.record_roving_focus()
+        self.sync_ime_owner_change(work_map, host)
+      }
+      if (phase is Down || phase is Up) &&
+        !self.scene.captured_pointer().is_present() {
+        self.captured_msg = None
+      }
+    }
+  }
+}
+
+///|
+fn[State, Msg, H : HostOutboundPort] Runtime::handle_signal_event(
+  self : Runtime[State, Msg],
+  sig : @engine.HostSignal,
+  work_map : Map[UInt64, @engine.TextEditState],
+  list_active_work : Map[UInt64, Int32],
+  host : H,
+) -> Unit {
+  match sig {
+    WindowOccluded => self.occluded = true
+    WindowExposed => {
+      self.occluded = false
+      self.scene.mark_dirty(@engine.dirty_paint)
+    }
+    ViewportChanged(w_px, h_px, scale) => {
+      let s : Float = if scale > 0.0 { scale } else { 1.0 }
+      let _ = self.set_viewport(
+        Float::from_int(w_px) / s,
+        Float::from_int(h_px) / s,
+        s,
+      )
+    }
+    WindowFocusChanged(focused) => {
+      self.window_focused = focused
+      self.sync_ime_owner_change(work_map, host)
+    }
+    AppearanceChanged(_) | CloseRequested => ()
+  }
+  if (self.app.on_host)(sig) is Some(msg) {
+    self.dispatch_msg(msg)
+    self.reconcile_and_check_ime(work_map, list_active_work, host)
+  }
+}
+
+///|
+fn[State, Msg] Runtime::flush_pending_scroll_requests(
+  self : Runtime[State, Msg],
+) -> Unit {
+  if self.pending_scroll_requests.is_empty() {
+    return
+  }
+  for req in self.pending_scroll_requests {
+    let (target, tx, ty) = req
+    match target {
+      ByKey(tkey) => {
+        let tid = self.scene.find_unique_by_key(tkey)
+        if tid.is_present() {
+          let _ = self.scene.apply_scroll_request(tid, tx, ty)
+        }
+      }
+      RevealActive(fid) =>
+        if self.scene.focused_id() == fid {
+          match self.get_active_descendant_action(fid) {
+            Some(fresh_ad) if fresh_ad.total_rows > 0 &&
+              fresh_ad.active_row >= 0 => {
+              let target_id = self.resolve_ad_target(fid, fresh_ad)
+              if target_id.is_present() {
+                let eff_row = fresh_ad.active_row.clamp(
+                  min=0,
+                  max=fresh_ad.total_rows - 1,
+                )
+                match
+                  (
+                    self.scene.scroll_offset_d(target_id),
+                    self.scene.layout_rect(target_id),
+                  ) {
+                  (Some((_, sy)), Some(lr)) => {
+                    let vh = lr.h.to_double()
+                    let row_top = eff_row.to_double() * fresh_ad.row_h
+                    let row_bot = row_top + fresh_ad.row_h
+                    if row_top < sy {
+                      let _ = self.scene.apply_scroll_request(
+                        target_id, 0.0, row_top,
+                      )
+                    } else if vh > 0.0 && row_bot > sy + vh {
+                      let target_y = row_bot - vh
+                      let _ = self.scene.apply_scroll_request(
+                        target_id,
+                        0.0,
+                        if target_y > 0.0 {
+                          target_y
+                        } else {
+                          0.0
+                        },
+                      )
+                    }
+                  }
+                  _ => ()
+                }
+              }
+            }
+            _ => ()
+          }
+        }
+    }
+  }
+  self.pending_scroll_requests.clear()
+}
+
+///|
 /// Full Phase 2 frame pipeline with dual-channel `HostOutboundPort` and `ClipboardPort`.
 pub fn[
   State,
@@ -1203,10 +1487,12 @@ pub fn[
   clipboard : C,
   submit : (FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> @engine.SubmitResult? raise @engine.PacketError {
-  // Frame-local working copy maps (keyed by full StableId gen+idx) so multiple edits within the
-  // same frame reduce sequentially instead of colliding on a frozen `view` snapshot.
-  let work_map : Map[UInt64, @engine.TextEditState] = Map([])
-  let list_active_work : Map[UInt64, Int32] = Map([])
+  // Reuse frame-local working copy maps (keyed by full StableId gen+idx) so multiple edits within
+  // the same frame reduce sequentially without allocating two fresh Maps on every tick.
+  let work_map = self.work_map
+  let list_active_work = self.list_active_work
+  work_map.clear()
+  list_active_work.clear()
 
   // 0. If external `dispatch_msg` dirtied the view between frames (e.g. ForceOverrideA / HideA /
   //    DisableA), reconcile authoritative state BEFORE processing incoming events so new edits
@@ -1217,192 +1503,10 @@ pub fn[
   for ev in events {
     match ev {
       Pointer(_, _, seq_id, phase, button, modifiers, x_pt, y_pt) =>
-        // Primary button owns clicks & TextInput selection; Secondary/Aux never clobber capture.
-        if button is Primary {
-          // Swallow the entire pointer seq started by an OutsideClick / BlockedByModal Down.
-          if self.swallowed_pointer_seq != 0U &&
-            seq_id == self.swallowed_pointer_seq {
-            if phase is Up || phase is Cancel {
-              self.swallowed_pointer_seq = 0U
-            }
-            continue
-          }
-          if phase is Down && self.scene.has_layer_stack() {
-            match self.scene.check_outside_click_accepted(x_pt, y_pt) {
-              DismissOutside(_, scope, slot) => {
-                self.swallowed_pointer_seq = seq_id
-                self.captured_msg = None
-                if self.accepted_actions.dispatch_overlay_dismiss(
-                    scope,
-                    slot,
-                    OutsideClick,
-                  )
-                  is Some(msg) {
-                  self.dispatch_msg(msg)
-                  self.reconcile_and_check_ime(work_map, list_active_work, host)
-                }
-                continue
-              }
-              BlockedByModal => {
-                self.swallowed_pointer_seq = seq_id
-                self.captured_msg = None
-                continue
-              }
-              InsideOverlay | PassThrough => ()
-            }
-          }
-          match self.scene.apply_pointer(seq_id, phase, x_pt, y_pt) {
-            Captured(cid, scope, slot) =>
-              if self.scene.is_node_interactive_in_stack(cid) {
-                self.scene.record_roving_focus()
-                self.sync_ime_owner_change(work_map, host)
-                self.captured_msg = self.accepted_actions.dispatch_click(
-                  scope, slot,
-                )
-              } else {
-                self.scene.set_captured_pointer(@engine.StableId::invalid())
-                self.captured_msg = None
-              }
-            ClickCompleted(_, _, _) => {
-              let msg_opt = self.captured_msg
-              self.captured_msg = None
-              if msg_opt is Some(msg) {
-                self.dispatch_msg(msg)
-                self.reconcile_and_check_ime(work_map, list_active_work, host)
-              }
-            }
-            TextInputDown(outer_id, px, py, tox, toy, _clip) => {
-              self.captured_msg = None
-              if !self.scene.is_node_interactive_in_stack(outer_id) {
-                self.scene.set_captured_pointer(@engine.StableId::invalid())
-                continue
-              }
-              self.scene.record_roving_focus()
-              self.sync_ime_owner_change(work_map, host)
-              if self.get_text_input_action(outer_id) is Some(act) {
-                let mut prev = match work_map.get(stable_key(outer_id)) {
-                  Some(w) => w
-                  None => act.value.normalized()
-                }
-                let local_x = px - tox
-                let local_y = py - toy
-                let hit = self.with_text_shape(
-                  outer_id,
-                  prev.text,
-                  act.multiline,
-                  shaper,
-                  fn(sp_opt, fsz) {
-                    match sp_opt {
-                      Some(sp) =>
-                        @engine.hit_test_visual_text(
-                          shaper,
-                          prev.text,
-                          sp,
-                          fsz,
-                          local_x,
-                          local_y,
-                        )
-                      None => None
-                    }
-                  },
-                )
-                if hit is Some((off, aff)) {
-                  // Clicking outside an active marked range commits composition first (macOS convention)
-                  if prev.has_marked() &&
-                    (
-                      off < prev.marked_start ||
-                      off > prev.marked_start + prev.marked_len
-                    ) {
-                    let committed = prev.apply_unmark_text()
-                    prev = self.commit_text_edit(
-                      outer_id, act, prev, committed, false, work_map,
-                    )
-                  }
-                  let shift_held = (modifiers & @engine.mod_shift) != 0U
-                  let proposed = prev.apply_pointer_caret(
-                    off,
-                    aff,
-                    extend_selection=shift_held,
-                  )
-                  let _ = self.commit_text_edit(
-                    outer_id,
-                    act,
-                    prev,
-                    proposed,
-                    proposed.has_marked(),
-                    work_map,
-                  )
-                }
-              }
-            }
-            TextInputDrag(outer_id, px, py, tox, toy, clip) =>
-              if self.get_text_input_action(outer_id) is Some(act) {
-                let prev = match work_map.get(stable_key(outer_id)) {
-                  Some(w) => w
-                  None => act.value.normalized()
-                }
-                // Clamp drag coordinates to the frozen content clip when pointer leaves box
-                let cx = if clip.is_empty() {
-                  px
-                } else {
-                  clamp_f(px, clip.x, clip.x + clip.w)
-                }
-                let cy = if clip.is_empty() {
-                  py
-                } else {
-                  clamp_f(py, clip.y, clip.y + clip.h)
-                }
-                let local_x = cx - tox
-                let local_y = cy - toy
-                let hit = self.with_text_shape(
-                  outer_id,
-                  prev.text,
-                  act.multiline,
-                  shaper,
-                  fn(sp_opt, fsz) {
-                    match sp_opt {
-                      Some(sp) =>
-                        @engine.hit_test_visual_text(
-                          shaper,
-                          prev.text,
-                          sp,
-                          fsz,
-                          local_x,
-                          local_y,
-                        )
-                      None => None
-                    }
-                  },
-                )
-                if hit is Some((off, aff)) {
-                  let proposed = prev.apply_pointer_caret(
-                    off,
-                    aff,
-                    extend_selection=true,
-                  )
-                  let _ = self.commit_text_edit(
-                    outer_id,
-                    act,
-                    prev,
-                    proposed,
-                    proposed.has_marked(),
-                    work_map,
-                  )
-                }
-              }
-            Cancelled => self.captured_msg = None
-            NoOp => {
-              if phase is Down {
-                self.scene.record_roving_focus()
-                self.sync_ime_owner_change(work_map, host)
-              }
-              if (phase is Down || phase is Up) &&
-                !self.scene.captured_pointer().is_present() {
-                self.captured_msg = None
-              }
-            }
-          }
-        }
+        self.handle_pointer_event(
+          seq_id, phase, button, modifiers, x_pt, y_pt, work_map, list_active_work,
+          shaper, host,
+        )
       Scroll(_, ev_ns, phase, momentum, precise, _, x_pt, y_pt, dx_pt, dy_pt) => {
         let _ = self.scene.apply_scroll(
           ev_ns, phase, momentum, precise, x_pt, y_pt, dx_pt, dy_pt,
@@ -1795,32 +1899,8 @@ pub fn[
           }
         }
       }
-      Signal(_, _, sig) => {
-        match sig {
-          WindowOccluded => self.occluded = true
-          WindowExposed => {
-            self.occluded = false
-            self.scene.mark_dirty(@engine.dirty_paint)
-          }
-          ViewportChanged(w_px, h_px, scale) => {
-            let s : Float = if scale > 0.0 { scale } else { 1.0 }
-            let _ = self.set_viewport(
-              Float::from_int(w_px) / s,
-              Float::from_int(h_px) / s,
-              s,
-            )
-          }
-          WindowFocusChanged(focused) => {
-            self.window_focused = focused
-            self.sync_ime_owner_change(work_map, host)
-          }
-          AppearanceChanged(_) | CloseRequested => ()
-        }
-        if (self.app.on_host)(sig) is Some(msg) {
-          self.dispatch_msg(msg)
-          self.reconcile_and_check_ime(work_map, list_active_work, host)
-        }
-      }
+      Signal(_, _, sig) =>
+        self.handle_signal_event(sig, work_map, list_active_work, host)
     }
   }
 
@@ -1865,64 +1945,7 @@ pub fn[
 
   // 3.5a Post-layout PersistSlice restore & ScrollRequest execution (sees fresh total_rows, lr.h & newly mounted nodes)
   self.step_pending_persist_restore(work_map, host)
-  if !self.pending_scroll_requests.is_empty() {
-    for req in self.pending_scroll_requests {
-      let (target, tx, ty) = req
-      match target {
-        ByKey(tkey) => {
-          let tid = self.scene.find_unique_by_key(tkey)
-          if tid.is_present() {
-            let _ = self.scene.apply_scroll_request(tid, tx, ty)
-          }
-        }
-        RevealActive(fid) =>
-          if self.scene.focused_id() == fid {
-            match self.get_active_descendant_action(fid) {
-              Some(fresh_ad) if fresh_ad.total_rows > 0 &&
-                fresh_ad.active_row >= 0 => {
-                let target_id = self.resolve_ad_target(fid, fresh_ad)
-                if target_id.is_present() {
-                  let eff_row = fresh_ad.active_row.clamp(
-                    min=0,
-                    max=fresh_ad.total_rows - 1,
-                  )
-                  match
-                    (
-                      self.scene.scroll_offset_d(target_id),
-                      self.scene.layout_rect(target_id),
-                    ) {
-                    (Some((_, sy)), Some(lr)) => {
-                      let vh = lr.h.to_double()
-                      let row_top = eff_row.to_double() * fresh_ad.row_h
-                      let row_bot = row_top + fresh_ad.row_h
-                      if row_top < sy {
-                        let _ = self.scene.apply_scroll_request(
-                          target_id, 0.0, row_top,
-                        )
-                      } else if vh > 0.0 && row_bot > sy + vh {
-                        let target_y = row_bot - vh
-                        let _ = self.scene.apply_scroll_request(
-                          target_id,
-                          0.0,
-                          if target_y > 0.0 {
-                            target_y
-                          } else {
-                            0.0
-                          },
-                        )
-                      }
-                    }
-                    _ => ()
-                  }
-                }
-              }
-              _ => ()
-            }
-          }
-      }
-    }
-    self.pending_scroll_requests.clear()
-  }
+  self.flush_pending_scroll_requests()
 
   // 3.5b Level-triggered VirtualList window convergence (strictly at most 1 bounded pass,
   // zero while-loop): catches wheel/inertia bucket crosses, programmatic ScrollRequests,

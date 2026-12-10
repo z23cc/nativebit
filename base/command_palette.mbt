@@ -48,7 +48,7 @@ fn is_word_sep_cp(cp : Int32) -> Bool {
 
 ///|
 fn string_to_codepoints(s : String) -> Array[Int32] {
-  let out : Array[Int32] = []
+  let out : Array[Int32] = Array(capacity=s.length())
   for ch in s {
     out.push(ch.to_int())
   }
@@ -56,27 +56,33 @@ fn string_to_codepoints(s : String) -> Array[Int32] {
 }
 
 ///|
-/// Deterministic pure-integer subsequence fuzzy matcher (Unicode codepoint safe; ASCII case-folded).
-/// Returns `Some(score)` when every character of `query` appears in order in `target`, else `None`.
-pub fn fuzzy_match_score(query : String, target : String) -> Int32? {
-  let q = string_to_codepoints(query)
-  if q.is_empty() {
+/// Stream-score `target` against pre-decoded query codepoints with zero heap allocation per item.
+fn fuzzy_match_codepoints(
+  q_raw : Array[Int32],
+  q_folded : Array[Int32],
+  target : String,
+) -> Int32? {
+  let q_len = q_raw.length()
+  if q_len == 0 {
     return Some(0)
   }
-  let t = string_to_codepoints(target)
-  if q.length() > t.length() {
+  // Quick UTF-16 lower-bound reject: target cannot have more codepoints than UTF-16 code units.
+  if target.length() < q_len {
     return None
   }
   let mut qi = 0
+  let mut ti = 0
+  let mut prev_cp = 0
   let mut score = 0
   let mut prev_match = -2
   let mut consecutive = 0
-  for ti = 0; ti < t.length() && qi < q.length(); ti = ti + 1 {
-    if fold_ascii_cp(t[ti]) == fold_ascii_cp(q[qi]) {
+  for ch in target {
+    let cp = ch.to_int()
+    if qi < q_len && fold_ascii_cp(cp) == q_folded[qi] {
       let mut pts = 10
       if ti == 0 {
         pts = pts + 24
-      } else if is_word_sep_cp(t[ti - 1]) {
+      } else if is_word_sep_cp(prev_cp) {
         pts = pts + 16
       }
       if ti == prev_match + 1 {
@@ -86,20 +92,37 @@ pub fn fuzzy_match_score(query : String, target : String) -> Int32? {
         consecutive = 0
       }
       // Small exact-case bonus
-      if t[ti] == q[qi] {
+      if cp == q_raw[qi] {
         pts = pts + 1
       }
       score = score + pts
       prev_match = ti
       qi = qi + 1
     }
+    prev_cp = cp
+    ti = ti + 1
   }
-  if qi < q.length() {
+  if qi < q_len {
     None
   } else {
     // Mild length penalty so tighter matches rank ahead of verbose ones
-    Some(score - t.length())
+    Some(score - ti)
   }
+}
+
+///|
+/// Deterministic pure-integer subsequence fuzzy matcher (Unicode codepoint safe; ASCII case-folded).
+/// Returns `Some(score)` when every character of `query` appears in order in `target`, else `None`.
+pub fn fuzzy_match_score(query : String, target : String) -> Int32? {
+  let q_raw = string_to_codepoints(query)
+  if q_raw.is_empty() {
+    return Some(0)
+  }
+  let q_folded : Array[Int32] = Array(capacity=q_raw.length())
+  for cp in q_raw {
+    q_folded.push(fold_ascii_cp(cp))
+  }
+  fuzzy_match_codepoints(q_raw, q_folded, target)
 }
 
 ///|
@@ -110,18 +133,24 @@ pub fn filter_commands(
   committed_query : String,
 ) -> Array[CommandMatch] {
   let q_trim = trim_ascii_spaces(committed_query)
-  let out : Array[CommandMatch] = []
   if q_trim.length() == 0 {
+    let out : Array[CommandMatch] = Array(capacity=items.length())
     for i = 0; i < items.length(); i = i + 1 {
       out.push({ index: i, id: items[i].id, score: 0, })
     }
     return out
   }
+  let q_raw = string_to_codepoints(q_trim)
+  let q_folded : Array[Int32] = Array(capacity=q_raw.length())
+  for cp in q_raw {
+    q_folded.push(fold_ascii_cp(cp))
+  }
+  let out : Array[CommandMatch] = []
   for i = 0; i < items.length(); i = i + 1 {
     let it = items[i]
-    let title_score = fuzzy_match_score(q_trim, it.title)
+    let title_score = fuzzy_match_codepoints(q_raw, q_folded, it.title)
     let sub_score = if it.subtitle.length() > 0 {
-      fuzzy_match_score(q_trim, it.subtitle)
+      fuzzy_match_codepoints(q_raw, q_folded, it.subtitle)
     } else {
       None
     }
@@ -134,21 +163,20 @@ pub fn filter_commands(
       (None, Some(ss)) => Some(ss)
       (None, None) => None
     }
-    match best {
-      Some(sc) => out.push({ index: i, id: it.id, score: sc, })
-      None => ()
+    if best is Some(sc) {
+      out.push({ index: i, id: it.id, score: sc, })
     }
   }
   out.sort_by(fn(a, b) {
     if a.score != b.score {
-      b.score - a.score
+      b.score.compare(a.score)
     } else {
       let la = items[a.index].title.length()
       let lb = items[b.index].title.length()
       if la != lb {
-        la - lb
+        la.compare(lb)
       } else {
-        a.index - b.index
+        a.index.compare(b.index)
       }
     }
   })

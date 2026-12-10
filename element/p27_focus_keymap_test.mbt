@@ -29,17 +29,24 @@ enum P27AppMsg {
 fn p27_key(
   keycode : UInt32,
   mods : UInt32,
-  phase~ : @engine.KeyPhase = Down,
   composing_before~ : Bool = false,
-  synthetic~ : Bool = false,
   session~ : UInt32 = 0U,
   seq~ : UInt64 = 0UL,
   unmod~ : String = "",
   interps~ : Array[@engine.KeyInterp] = [],
 ) -> @engine.HostEvent {
   Key(
-    1U, 1000UL, keycode, mods, phase, composing_before, synthetic, session, seq,
-    unmod, interps,
+    1U,
+    1000UL,
+    keycode,
+    mods,
+    Down,
+    composing_before,
+    false,
+    session,
+    seq,
+    unmod,
+    interps,
   )
 }
 

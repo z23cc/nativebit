@@ -554,7 +554,7 @@ test "p28: anchored popover tracks scroll, excludes anchor & logical submenu fro
   assert_eq(rt.state().main_clicks, 0)
   assert_eq(
     rt.state().dismiss_log[rt.state().dismiss_log.length() - 1],
-    ("menu", @element.DismissReason::OutsideClick),
+    ("menu", OutsideClick),
   )
 
   // Re-open menu, then remove anchor -> AnchorLost fires ONCE (never duplicates on Retry)!
@@ -565,10 +565,7 @@ test "p28: anchored popover tracks scroll, excludes anchor & logical submenu fro
   let _ = rt.frame_with_host([], 3100UL, shaper, host, clip, fn(_) { Retry })
   let _ = rt.frame_with_host([], 3200UL, shaper, host, clip, fn(_) { Accepted })
   assert_eq(rt.state().dismiss_log.length(), before_lost + 1)
-  assert_eq(
-    rt.state().dismiss_log[before_lost],
-    ("menu", @element.DismissReason::AnchorLost),
-  )
+  assert_eq(rt.state().dismiss_log[before_lost], ("menu", AnchorLost))
 }
 
 ///|

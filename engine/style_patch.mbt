@@ -599,8 +599,9 @@ priv struct StyleTable {
   entries : Array[Array[StateDelta]]
   hashes : Array[UInt64]
   refcounts : Array[Int32]
+  next_in_bucket : Array[Int32]
   free_ids : Array[Int32]
-  buckets : Map[UInt64, Array[Int32]]
+  buckets : Map[UInt64, Int32]
   mut live_entries : Int32
 }
 
@@ -610,6 +611,7 @@ fn StyleTable::new() -> StyleTable {
     entries: [],
     hashes: [],
     refcounts: [],
+    next_in_bucket: [],
     free_ids: [],
     buckets: Map([]),
     live_entries: 0,
@@ -625,37 +627,39 @@ fn StyleTable::intern(self : StyleTable, deltas : Array[StateDelta]) -> Int32 {
   // NaN / +Inf / -0.0 can never poison a shared StyleTable entry.
   let canonical = canonicalize_deltas(deltas)
   let h = hash_state_deltas(canonical)
-  match self.buckets.get(h) {
-    Some(bucket) =>
-      for i = 0; i < bucket.length(); i = i + 1 {
-        let id = bucket[i]
-        if self.refcounts[id] > 0 && deltas_equal(self.entries[id], canonical) {
-          self.refcounts[id] = self.refcounts[id] + 1
-          return id
-        }
-      }
-    None => ()
+  let mut cur = match self.buckets.get(h) {
+    Some(head) => head
+    None => -1
   }
-  let stored = canonical
+  while cur >= 0 {
+    if self.refcounts[cur] > 0 && deltas_equal(self.entries[cur], canonical) {
+      self.refcounts[cur] = self.refcounts[cur] + 1
+      return cur
+    }
+    cur = self.next_in_bucket[cur]
+  }
+  let prev_head = match self.buckets.get(h) {
+    Some(head) => head
+    None => -1
+  }
   let id = match self.free_ids.pop() {
     Some(reused) => {
-      self.entries[reused] = stored
+      self.entries[reused] = canonical
       self.hashes[reused] = h
       self.refcounts[reused] = 1
+      self.next_in_bucket[reused] = prev_head
       reused
     }
     None => {
       let idx = self.entries.length()
-      self.entries.push(stored)
+      self.entries.push(canonical)
       self.hashes.push(h)
       self.refcounts.push(1)
+      self.next_in_bucket.push(prev_head)
       idx
     }
   }
-  match self.buckets.get(h) {
-    Some(bucket) => bucket.push(id)
-    None => self.buckets[h] = [id]
-  }
+  self.buckets[h] = id
   self.live_entries = self.live_entries + 1
   id
 }
@@ -675,28 +679,27 @@ fn StyleTable::release(self : StyleTable, id : Int32) -> Unit {
   }
   self.refcounts[id] = 0
   let h = self.hashes[id]
-  match self.buckets.get(h) {
-    Some(bucket) => {
-      let mut found = -1
-      for i = 0; i < bucket.length(); i = i + 1 {
-        if bucket[i] == id {
-          found = i
+  if self.buckets.get(h) is Some(head) {
+    if head == id {
+      let nxt = self.next_in_bucket[id]
+      if nxt < 0 {
+        self.buckets.remove(h)
+      } else {
+        self.buckets[h] = nxt
+      }
+    } else {
+      let mut prev = head
+      while prev >= 0 {
+        let nxt = self.next_in_bucket[prev]
+        if nxt == id {
+          self.next_in_bucket[prev] = self.next_in_bucket[id]
           break
         }
-      }
-      if found >= 0 {
-        let last = bucket.length() - 1
-        if found != last {
-          bucket[found] = bucket[last]
-        }
-        let _ = bucket.pop()
-      }
-      if bucket.is_empty() {
-        self.buckets.remove(h)
+        prev = nxt
       }
     }
-    None => ()
   }
+  self.next_in_bucket[id] = -1
   self.entries[id] = []
   self.hashes[id] = 0UL
   self.free_ids.push(id)

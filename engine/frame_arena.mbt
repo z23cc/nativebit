@@ -1143,22 +1143,37 @@ fn Scene::reconcile_node(
     return (slot, !can_reuse || layout_changed)
   }
   let old_children : Array[Int32] = []
-  let keyed_buckets : Map[UInt64, Array[Int32]] = Map([])
-  let keyed_cursor : Map[UInt64, Int32] = Map([])
+  let mut has_keyed = false
   if can_reuse {
     let mut oc = self.first_child[slot]
     while oc >= 0 {
-      let pos = old_children.length()
       old_children.push(oc)
-      let k = self.keys[oc]
-      if k != 0UL {
-        match keyed_buckets.get(k) {
-          Some(arr) => arr.push(pos)
-          None => keyed_buckets[k] = [pos]
-        }
+      if self.keys[oc] != 0UL {
+        has_keyed = true
       }
       oc = self.next_sibling[oc]
     }
+  }
+  // Intrusive FIFO chain per key using a single lazy `Map[UInt64, Int32]`:
+  // - unkeyed containers allocate 0 Maps;
+  // - keyed containers (even with duplicate keys) allocate 1 Map + 0 bucket Arrays.
+  let mut keyed_head : Map[UInt64, Int32]? = None
+  let dup_next = if has_keyed {
+    let heads : Map[UInt64, Int32] = Map([])
+    let nexts = FixedArray::make(old_children.length(), -1)
+    for pos = old_children.length() - 1; pos >= 0; pos = pos - 1 {
+      let k = self.keys[old_children[pos]]
+      if k != 0UL {
+        if heads.get(k) is Some(prev) {
+          nexts[pos] = prev
+        }
+        heads[k] = pos
+      }
+    }
+    keyed_head = Some(heads)
+    nexts
+  } else {
+    FixedArray::make(0, -1)
   }
   let used = FixedArray::make(old_children.length(), false)
   let self_layout_changed = self.write_node_fields(
@@ -1175,20 +1190,10 @@ fn Scene::reconcile_node(
     let akey = arena.keys[ac]
     let mut matched = -1
     if akey != 0UL {
-      match keyed_buckets.get(akey) {
-        Some(bucket) => {
-          let start = match keyed_cursor.get(akey) {
-            Some(c) => c
-            None => 0
-          }
-          if start < bucket.length() {
-            let pos = bucket[start]
-            used[pos] = true
-            matched = old_children[pos]
-            keyed_cursor[akey] = start + 1
-          }
-        }
-        None => ()
+      if keyed_head is Some(heads) && heads.get(akey) is Some(pos) && pos >= 0 {
+        used[pos] = true
+        matched = old_children[pos]
+        heads[akey] = dup_next[pos]
       }
     } else {
       while unkeyed_cursor < old_children.length() {

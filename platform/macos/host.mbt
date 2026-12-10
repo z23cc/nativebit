@@ -775,7 +775,7 @@ pub fn OffscreenTarget::read_pixel(
   if self.handle == 0L {
     @nb.Color::transparent()
   } else {
-    @nb.Color(nb_host_offscreen_read_pixel(self.handle, x_px, y_px))
+    Color(nb_host_offscreen_read_pixel(self.handle, x_px, y_px))
   }
 }
 
@@ -1139,7 +1139,7 @@ fn resolve_ime_spill(
   }
   let text = decode_utf16_le_bytes(utf16_buf, ulen)
   match kind {
-    0 => Some(@engine.KeyInterp::InsertText(repl_start, repl_len, text))
+    0 => Some(InsertText(repl_start, repl_len, text))
     2 => {
       let clauses : Array[@engine.MarkedClause] = Array(capacity=cl_count)
       for i = 0; i < cl_count; i = i + 1 {
@@ -1150,9 +1150,7 @@ fn resolve_ime_spill(
         })
       }
       Some(
-        @engine.KeyInterp::SetMarkedText(
-          repl_start, repl_len, sel_start, sel_len, text, clauses,
-        ),
+        SetMarkedText(repl_start, repl_len, sel_start, sel_len, text, clauses),
       )
     }
     _ => None

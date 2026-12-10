@@ -64,14 +64,14 @@ struct WorkbenchState {
 
 ///|
 fn WorkbenchState::initial(
-  w_px~ : Int32 = 2160,
-  h_px~ : Int32 = 1400,
-  scale~ : Float = 2.0,
+  w_px~ : Int32,
+  h_px~ : Int32,
+  scale~ : Float,
   titlebar_h~ : Float = 32.0,
   safe_left~ : Float = 78.0,
   unified_titlebar~ : Bool = true,
-  total_rows~ : Int32 = 100_000,
 ) -> WorkbenchState {
+  let total_rows = 100_000
   {
     w_px,
     h_px,

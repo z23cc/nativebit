@@ -130,7 +130,7 @@ test "Phase 2 P2.2 core-check gate: multi-key ordering, filter, arbitration, cli
   )
   let sess_a = rt.ime_session_id()
   assert_eq(sess_a, 1U)
-  assert_eq(host.last_cursor, @element.CursorKind::IBeam)
+  assert_eq(host.last_cursor, IBeam)
   assert_true(host.geometry_sync_count >= 1)
 
   // 2. Same-frame multi-key "a" + "b" + "c" + Return MUST NOT swallow characters and on_submit sees "abc"
@@ -556,7 +556,7 @@ test "Phase 2 P2.2 core-check gate: multi-key ordering, filter, arbitration, cli
   rt2.dispatch_msg(DisableA)
   let _ = rt2.frame_with_host([], 300UL, shaper, host2, clip, fn(_) { Accepted })
   assert_eq(rt2.ime_session_id(), 2U)
-  assert_eq(host2.last_cursor, @element.CursorKind::Arrow)
+  assert_eq(host2.last_cursor, Arrow)
   assert_true(
     host2.calls[host2.calls.length() - 2]
     is SyncImeModel(false, 2U, 0UL, "", 0, 0, -1, 0),

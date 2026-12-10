@@ -786,44 +786,30 @@ pub fn encode_event_ring(
       }
       Signal(win, now_ns, sig) => {
         ev_push_header(out, 4U, 32, win, now_ns)
-        match sig {
-          AppearanceChanged(dark) => {
-            ev_push_u32_le(out, 0U)
-            ev_push_u32_le(out, if dark { 1U } else { 0U })
-            ev_push_f32_le(out, 0.0)
-            ev_push_f32_le(out, 0.0)
-          }
-          CloseRequested => {
-            ev_push_u32_le(out, 1U)
-            ev_push_u32_le(out, 0U)
-            ev_push_f32_le(out, 0.0)
-            ev_push_f32_le(out, 0.0)
-          }
-          WindowOccluded => {
-            ev_push_u32_le(out, 2U)
-            ev_push_u32_le(out, 0U)
-            ev_push_f32_le(out, 0.0)
-            ev_push_f32_le(out, 0.0)
-          }
-          WindowExposed => {
-            ev_push_u32_le(out, 3U)
-            ev_push_u32_le(out, 0U)
-            ev_push_f32_le(out, 0.0)
-            ev_push_f32_le(out, 0.0)
-          }
-          ViewportChanged(w_px, h_px, scale) => {
-            ev_push_u32_le(out, 4U)
-            ev_push_u32_le(out, w_px.reinterpret_as_uint())
-            ev_push_f32_le(out, Float::from_int(h_px))
-            ev_push_f32_le(out, if scale > 0.0 { scale } else { 1.0 })
-          }
-          WindowFocusChanged(focused) => {
-            ev_push_u32_le(out, 5U)
-            ev_push_u32_le(out, if focused { 1U } else { 0U })
-            ev_push_f32_le(out, 0.0)
-            ev_push_f32_le(out, 0.0)
-          }
+        let (sk, u1, f1, f2) : (UInt32, UInt32, Float, Float) = match sig {
+          AppearanceChanged(dark) =>
+            (0U, if dark { 1U } else { 0U }, (0.0 : Float), (0.0 : Float))
+          CloseRequested => (1U, 0U, (0.0 : Float), (0.0 : Float))
+          WindowOccluded => (2U, 0U, (0.0 : Float), (0.0 : Float))
+          WindowExposed => (3U, 0U, (0.0 : Float), (0.0 : Float))
+          ViewportChanged(w_px, h_px, scale) =>
+            (
+              4U,
+              w_px.reinterpret_as_uint(),
+              Float::from_int(h_px),
+              if scale > 0.0 {
+                scale
+              } else {
+                (1.0 : Float)
+              },
+            )
+          WindowFocusChanged(focused) =>
+            (5U, if focused { 1U } else { 0U }, (0.0 : Float), (0.0 : Float))
         }
+        ev_push_u32_le(out, sk)
+        ev_push_u32_le(out, u1)
+        ev_push_f32_le(out, f1)
+        ev_push_f32_le(out, f2)
       }
     }
   }

@@ -1069,10 +1069,7 @@ test "Phase 2 P2.1 exit gates: NSTextInputClient mirror & KeyInterp wire round-t
         ),
       )
       for s = 1; s <= 23; s = s + 1 {
-        assert_eq(
-          interps[s],
-          @engine.KeyInterp::Selector(s.reinterpret_as_uint()),
-        )
+        assert_eq(interps[s], Selector(s.reinterpret_as_uint()))
       }
     }
     _ => fail("unexpected keys[0]")

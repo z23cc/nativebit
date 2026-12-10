@@ -747,7 +747,7 @@ test "decode_event_ring rejects trailing slack in KeyInterp sub-records and Key 
   try {
     let _ = @engine.decode_event_ring(buf_sub, byte_len=52)
   } catch {
-    @engine.EventDecodeError::InvalidRecordLength(_) => err_sub = true
+    InvalidRecordLength(_) => err_sub = true
     _ => ()
   }
   assert_true(err_sub)
@@ -767,7 +767,7 @@ test "decode_event_ring rejects trailing slack in KeyInterp sub-records and Key 
   try {
     let _ = @engine.decode_event_ring(buf_rec, byte_len=52)
   } catch {
-    @engine.EventDecodeError::InvalidRecordLength(_) => err_rec = true
+    InvalidRecordLength(_) => err_rec = true
     _ => ()
   }
   assert_true(err_rec)

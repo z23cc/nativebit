@@ -19,7 +19,7 @@
    - 当 `insertText:replacementRange:`、`setMarkedText:selectedRange:replacementRange:` 或 `unmarkText` 触发时，宿主在返回前**立即按与核心完全相同的替换规则同步更新本地 UTF-16 镜像、`selectedRange` 与 `markedRange`**，并递增 `hostEditSeq`，确保同一 `interpretKeyEvents:` 内 TSM 的同步查询（`selectedRange` / `markedRange` / `attributedSubstringForProposedRange:`）以及一次 `poll_events` 连续多键输入始终读取一致状态。
    - **双通道下行同步（解耦模型与几何，消除 `Retry` 阻塞）**：
      - **模型通道 `nb_host_window_sync_ime_model`**（每帧 `apply + reconcile` 后**立即调用，不等待 `SubmitResult::Accepted`**）：下发 `(ime_active, ime_session_id, confirmed_edit_seq, text_utf16, sel_start, sel_len, marked_start, marked_len)`。若宿主发现 `confirmed_edit_seq < hostEditSeq`（尚有未确认的新按键在途），**拒绝用旧快照覆盖本地镜像**；仅当 `ime_session_id` 变更（切焦/卸载）或 `confirmed_edit_seq >= hostEditSeq` 时以核心权威状态校正镜像。
-     - **几何通道 `nb_host_window_sync_ime_geometry`**（**仅在 `SubmitResult::Accepted` 后调用**）：下发 `(ime_session_id, caret_x_pt, caret_y_pt, caret_w_pt, caret_h_pt, invalidate_coords)`。仅当 `ime_session_id` 匹配当前活跃会话时更新 `caretRectPt`；若 `invalidate_coords != 0`（滚动/缩放/光标移动），调用 `[[view inputContext] invalidateCharacterCoordinates]`（macOS 14+ 滚动起止配合 `textInputClientWillStartScrollingOrZooming` / `DidEndScrollingOrZooming`），驱动系统候选窗实时跟随且**绝不断开中文组合态**。
+     - **几何通道 `nb_host_window_sync_ime_geometry`**（**仅在 `SubmitResult::Accepted` 后调用**）：下发 `(ime_session_id, caret_utf16, caret_x_pt, caret_y_pt, caret_w_pt, caret_h_pt, invalidate_coords)`。仅当 `ime_session_id` 匹配当前活跃会话时原子更新 `caretRectPt` 与 `caretUtf16`（`caret_utf16 < 0` 或文档缩短越界时显式置 unavailable）；若 `invalidate_coords != 0`（滚动/缩放/光标移动），调用 `[[view inputContext] invalidateCharacterCoordinates]`（macOS 14+ 滚动起止配合 `textInputClientWillStartScrollingOrZooming` / `DidEndScrollingOrZooming`），驱动系统候选窗实时跟随且**绝不断开中文组合态**。
 2. **协议必选查询实现规则**：
    - `validAttributesForMarkedText` 返回 `@[NSMarkedClauseSegmentAttributeName, NSUnderlineStyleAttributeName]`；宿主解析 `NSAttributedString` 时按有效属性区间交集提取相对组合串的 `MarkedClause { start, len, style }`，冻结 `style` 枚举：**`0 = Unselected`（细下划线/默认）、`1 = Selected`（粗下划线/当前选词节）**；普通 `NSString` 生成单条默认 `style = 0`。
    - `attributedSubstringForProposedRange:actualRange:` 读取本地 UTF-16 镜像与请求区间的交集并写入真实绝对 `actualRange`（超出范围返 `nil` 并置 `actualRange = {NSNotFound, 0}`）。
@@ -30,7 +30,7 @@
    - `capturingKey == YES` 时，回调仅追加到当次 `capturedInterps`（严禁同步重入 MoonBit），退出后一次性编码为单一 `kind = 3 Key` 入环。
    - **单条过滤 `noop:`**：仅丢弃 `doCommandBySelector:@selector(noop:)` 这一条（绝不连带丢弃同次 `keyDown:` 内的 `insertText` 等其他回调）；未知 selector 同样单条丢弃，使未绑定 `Cmd+*` 保留原始 `chord` 落到快捷键表。
    - **消除 `keycode = 0` 与 ANSI `'A'`（`kVK_ANSI_A = 0x00`）撞码**：在 `capturingKey == NO` 期间收到外部 IME 回调（如鼠标点击中文候选窗选词），打包为 `kind = 3 Key` 时固定写入 **`keycode = 0xFFFFFFFFU`**，并置 `Key.flags` 的 **`bit1 = 1`（`KEY_FLAG_SYNTHETIC_IME_ONLY`）**，严禁伪造 `keycode = 0`！且 `events.mbt` 解码器保持对 `Selector(u32)` 的裸透传（不加穷尽枚举报错），同时规定 C 端每条 `KeyInterp` 子记录的 `sub_len` 必须紧贴载荷 + 4B 对齐，零尾部空隙。
-   - **超长 `u16` 载荷保护**：事件环单条记录与 `KeyInterp` 子记录均为 `u16 byte_len`（上限 `65,532 B`）。若单次 `insertText` 编码后超过单条上限，**禁止静默截断**——宿主按安全 UTF-16 代理对边界拆分为多条连续 `InsertText` 记录（同一 `imeSessionId`，`repl_start = -1` 顺序追加）或走剪贴板 FFI 直传（`Cmd+V` 粘贴大文本直接由核心调用宿主剪贴板 FFI 读取，不经 64KB 事件环）。
+   - **超长 `u16` 载荷无损传输与会话归属**：事件环单条记录与 `KeyInterp` 子记录均为 `u16 byte_len`（上限 `65,532 B`）。`kind = 3 Key` 固定载荷在 Phase 2 扩展为 24 字节（尾部携带 `ime_session_id : u32` 与 `ime_edit_seq : u64`）；若单次 `InsertText` 或 `SetMarkedText`（含任意数量 `MarkedClause`）超过内联预算，**禁止截断或拆包**——宿主将其完整存入一次性 `NbImeSpillPayload` 并在环内写入 12 字节 `KeyInterp tag = 4`（`SpillRef(u64)`），由 `AppContext::poll_events` 经 `nb_host_ime_spill_info/take` 原子无损还原；切会话时宿主同步清理环内未排空的旧会话 IME 记录及关联 Spill。`Cmd+V` 大文本粘贴则仍直接走剪贴板 FFI。
 4. **组合态内 `mouseDown:`、`discardMarkedText` 与失焦规则**：
    - 组合态活跃（`[self hasMarkedText] == YES`）时，`NbMetalView.mouseDown:` 先调用 `[[self inputContext] handleEvent:event]` 让系统输入法有机会在点击正文/切换焦点前提交或结束候选会话；
    - 失焦/切焦约定采用 **macOS 惯例（提交当前组合串）**；控件卸载或显式放弃组合时，宿主先置重入守卫 `discardingMarkedText = YES`，调用 `[[self inputContext] discardMarkedText]` 并**同步清空本地 `markedRange = {NSNotFound, 0}`**（已由实测与 SDK `NSTextInputContext.h:57-59` 证实客户端必须自清）。
@@ -145,6 +145,7 @@ void nb_host_window_sync_ime_model(
 void nb_host_window_sync_ime_geometry(
     int64_t window_handle,
     uint32_t ime_session_id,
+    int32_t caret_utf16,
     float caret_x_pt,
     float caret_y_pt,
     float caret_w_pt,
@@ -152,6 +153,14 @@ void nb_host_window_sync_ime_geometry(
     int32_t invalidate_coords);
 
 void nb_host_window_discard_ime(int64_t window_handle, uint32_t ime_session_id);
+int32_t nb_host_ime_spill_info(int64_t app_handle, uint64_t spill_id, int32_t *out_meta7);
+int32_t nb_host_ime_spill_take(
+    int64_t app_handle,
+    uint64_t spill_id,
+    uint16_t *out_utf16,
+    int32_t utf16_cap,
+    uint32_t *out_clauses3,
+    int32_t clause_cap);
 void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind);
 uint32_t nb_host_window_metrics_gen(int64_t window_handle);
 void nb_host_window_set_drag_rects(

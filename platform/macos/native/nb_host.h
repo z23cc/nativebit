@@ -136,6 +136,21 @@ int32_t nb_host_shape_read_lines(
 
 void nb_host_release_shape(int64_t app_handle, uint32_t shape_id);
 
+// CoreText caret & horizontal hit-test queries using paragraph-absolute UTF-16 offsets and
+// logical pt coordinates. Returns 1 on success, 0 on stale shape_id / epoch mismatch / OOB.
+int32_t nb_host_shape_caret_x(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    int32_t abs_utf16,
+    float *out_x_pt);
+int32_t nb_host_shape_utf16_for_x(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    float x_pt,
+    int32_t *out_utf16);
+
 // Offscreen Metal BGRA8Unorm_sRGB render target for M1.1 pixel verification & --snap
 int64_t nb_host_offscreen_create(int64_t app_handle, int32_t width_px, int32_t height_px);
 void nb_host_offscreen_destroy(int64_t target_handle);
@@ -204,6 +219,72 @@ int32_t nb_host_poll_events(
 
 // Headless-safe synthetic enqueue helpers for automated C->MoonBit event ring verification.
 int32_t nb_host_test_enqueue_sample_events(int64_t app_handle, uint32_t window_id);
+
+// Phase 2 P2.1: Dual-channel IME synchronization, cursor stability, versioned drag rects, & clipboard.
+// Returns the edit_seq watermark of the latest IME event drained via nb_host_poll_events
+// (strictly <= live hostEditSeq while undrained IME events remain in the ring; also reset/raised
+// on session change or when the ring has no pending IME edits for this window).
+uint64_t nb_host_window_ime_edit_seq(int64_t window_handle);
+void nb_host_window_sync_ime_model(
+    int64_t window_handle,
+    int32_t ime_active,
+    uint32_t ime_session_id,
+    uint64_t confirmed_edit_seq,
+    const uint16_t *text_utf16,
+    int32_t text_u16_len,
+    int32_t sel_start_u16,
+    int32_t sel_len_u16,
+    int32_t marked_start_u16, // -1 = no marked text
+    int32_t marked_len_u16);
+// Geometry channel: called strictly after SubmitResult::Accepted.
+// caret_utf16 is the document UTF-16 offset where caret_rect was measured (-1 = unavailable).
+void nb_host_window_sync_ime_geometry(
+    int64_t window_handle,
+    uint32_t ime_session_id,
+    int32_t caret_utf16,
+    float caret_x_pt,
+    float caret_y_pt,
+    float caret_w_pt,
+    float caret_h_pt,
+    int32_t invalidate_coords);
+void nb_host_window_discard_ime(int64_t window_handle, uint32_t ime_session_id);
+
+// Lossless one-shot spill retrieval for oversized InsertText / SetMarkedText payloads referenced
+// by KeyInterp tag=4 (SpillRef). out_meta7: [kind(0|2), repl_start, repl_len, sel_start, sel_len,
+// utf16_len, clause_count]. Returns 1 on success, 0 if spill_id is unknown.
+int32_t nb_host_ime_spill_info(
+    int64_t app_handle,
+    uint64_t spill_id,
+    int32_t *out_meta7);
+int32_t nb_host_ime_spill_take(
+    int64_t app_handle,
+    uint64_t spill_id,
+    uint16_t *out_utf16,
+    int32_t utf16_cap,
+    uint32_t *out_clauses3,
+    int32_t clause_cap);
+
+// Cursor control (0=Arrow, 1=IBeam, 2=PointingHand) and versioned unified titlebar drag regions.
+void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind);
+uint32_t nb_host_window_metrics_gen(int64_t window_handle);
+void nb_host_window_set_drag_rects(
+    int64_t window_handle,
+    uint32_t metrics_gen,
+    const float *rects_xywh,
+    int32_t rect_count);
+// out_insets: [titlebar_h_pt, traffic_safe_left_pt] (2 x float). Returns 1 on success.
+int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_insets);
+void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled);
+
+// Clipboard UTF-16 read/write on generalPasteboard (bypasses 64KB event ring for large pastes).
+// nb_host_clipboard_get_utf16 returns required UTF-16 code unit count (>= 0), or -1 on error.
+int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len);
+int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
+
+// Headless-safe test-only helpers (private named NSPasteboard + synthetic IME driver).
+int32_t nb_host_test_clipboard_set_utf16(const uint16_t *utf16, int32_t len);
+int32_t nb_host_test_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
+int32_t nb_host_test_simulate_ime_session(int64_t window_handle);
 
 #ifdef __cplusplus
 }

@@ -46,7 +46,9 @@
     _glyphCache = [NSMutableDictionary dictionary];
     _shapeTable = [NSMutableDictionary dictionary];
     _windows = [NSMutableDictionary dictionary];
+    _imeSpills = [NSMutableDictionary dictionary];
     _eventBuffer = [NSMutableData dataWithCapacity:16384];
+    _nextSpillId = 1ULL;
     _nextShapeId = 1;
     _nextWindowId = 1;
     _nextPointerSeqId = 1;

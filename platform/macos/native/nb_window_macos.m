@@ -114,36 +114,18 @@ static void nb_event_append_scroll(
   nb_append_f32_le(buf, dy_pt);
 }
 
-static void nb_event_append_key(
-    NbAppContext *app,
-    uint32_t win_id,
-    uint64_t now_ns,
-    uint32_t keycode,
-    uint16_t modifiers,
-    uint8_t key_phase,
-    uint8_t composing_before,
-    NSString *unmod_chars) {
-  if (app == nil) return;
-  NSUInteger ulen = (unmod_chars != nil) ? unmod_chars.length : 0;
-  if (ulen > 1024U) {
-    ulen = 1024U;
-  }
+static const uint32_t NB_KEY_CODE_SYNTHETIC_IME = 0xFFFFFFFFU;
+static const uint8_t NB_KEY_FLAG_COMPOSING_BEFORE = 1U;
+static const uint8_t NB_KEY_FLAG_SYNTHETIC_IME_ONLY = 2U;
+static const NSUInteger NB_MAX_EVENT_RECORD_BYTES = 65532U;
+
+static void nb_append_utf16_padded(NSMutableData *buf, NSString *s, NSUInteger ulen) {
   NSUInteger utf16_bytes = ulen * 2U;
   NSUInteger padded_bytes = (utf16_bytes + 3U) & ~(NSUInteger)3;
-  uint16_t record_len = (uint16_t)(16U + 12U + padded_bytes);
-
-  NSMutableData *buf = app.eventBuffer;
-  nb_event_append_header(app, 3U, record_len, win_id, now_ns);
-  nb_append_u32_le(buf, keycode);
-  nb_append_u16_le(buf, modifiers);
-  uint8_t kf[2] = {key_phase, composing_before ? 1U : 0U};
-  [buf appendBytes:kf length:2];
-  nb_append_u16_le(buf, (uint16_t)ulen);
-  nb_append_u16_le(buf, 0U); // interp_count = 0 in M1.1 (frozen ABI envelope for M1.2 IME)
   if (ulen > 0) {
     uint16_t *u16 = (uint16_t *)malloc(utf16_bytes);
     if (u16 != NULL) {
-      [unmod_chars getCharacters:u16 range:NSMakeRange(0, ulen)];
+      [s getCharacters:u16 range:NSMakeRange(0, ulen)];
       for (NSUInteger i = 0; i < ulen; i++) {
         nb_append_u16_le(buf, u16[i]);
       }
@@ -158,6 +140,236 @@ static void nb_event_append_key(
     uint8_t zeros[4] = {0};
     [buf appendBytes:zeros length:(padded_bytes - utf16_bytes)];
   }
+}
+
+typedef struct {
+  uint32_t start;
+  uint32_t len;
+  uint32_t style;
+} NbWireClause;
+
+@interface NbImeSpillPayload : NSObject
+@property(nonatomic, assign) int32_t kind; // 0 = InsertText, 2 = SetMarkedText
+@property(nonatomic, assign) uint32_t windowId;
+@property(nonatomic, assign) uint32_t imeSessionId;
+@property(nonatomic, assign) int32_t replStart;
+@property(nonatomic, assign) int32_t replLen;
+@property(nonatomic, assign) int32_t selStart;
+@property(nonatomic, assign) int32_t selLen;
+@property(nonatomic, copy) NSString *text;
+@property(nonatomic, strong) NSData *clausesData; // raw NbWireClause[]
+@end
+
+@implementation NbImeSpillPayload
+@end
+
+static NSData *nb_encode_interp_spill_ref(uint64_t spill_id) {
+  NSMutableData *d = [NSMutableData dataWithCapacity:12U];
+  nb_append_u16_le(d, 4U); // tag = 4 (SpillRef)
+  nb_append_u16_le(d, 12U);
+  nb_append_u64_le(d, spill_id);
+  return d;
+}
+
+static uint64_t nb_store_ime_spill(
+    NbAppContext *app,
+    int32_t kind,
+    uint32_t window_id,
+    uint32_t ime_session_id,
+    int32_t repl_start,
+    int32_t repl_len,
+    int32_t sel_start,
+    int32_t sel_len,
+    NSString *text,
+    NSData *clauses_data) {
+  if (app == nil) return 0ULL;
+  uint64_t sid = app.nextSpillId;
+  app.nextSpillId += 1ULL;
+  NbImeSpillPayload *p = [[NbImeSpillPayload alloc] init];
+  p.kind = kind;
+  p.windowId = window_id;
+  p.imeSessionId = ime_session_id;
+  p.replStart = repl_start;
+  p.replLen = repl_len;
+  p.selStart = sel_start;
+  p.selLen = sel_len;
+  p.text = (text != nil) ? [text copy] : @"";
+  p.clausesData = clauses_data;
+  app.imeSpills[@(sid)] = p;
+  return sid;
+}
+
+static NSData *nb_encode_interp_insert_text(int32_t repl_start, int32_t repl_len, NSString *text) {
+  NSUInteger ulen = (text != nil) ? text.length : 0U;
+  if (ulen > 30000U) {
+    ulen = 30000U;
+  }
+  NSUInteger padded_u16 = ((ulen * 2U) + 3U) & ~(NSUInteger)3;
+  uint16_t sub_len = (uint16_t)(16U + padded_u16);
+  NSMutableData *d = [NSMutableData dataWithCapacity:sub_len];
+  nb_append_u16_le(d, 0U); // tag = 0 (InsertText)
+  nb_append_u16_le(d, sub_len);
+  nb_append_u32_le(d, (uint32_t)repl_start);
+  nb_append_u32_le(d, (uint32_t)repl_len);
+  nb_append_u16_le(d, (uint16_t)ulen);
+  nb_append_u16_le(d, 0U);
+  nb_append_utf16_padded(d, text, ulen);
+  return d;
+}
+
+static NSData *nb_encode_interp_selector(uint32_t selector_id) {
+  NSMutableData *d = [NSMutableData dataWithCapacity:8U];
+  nb_append_u16_le(d, 1U); // tag = 1 (Selector)
+  nb_append_u16_le(d, 8U);
+  nb_append_u32_le(d, selector_id);
+  return d;
+}
+
+static NSData *nb_encode_interp_set_marked(
+    int32_t repl_start,
+    int32_t repl_len,
+    int32_t sel_start,
+    int32_t sel_len,
+    NSString *text,
+    const NbWireClause *clauses,
+    uint32_t clause_count) {
+  NSUInteger ulen = (text != nil) ? text.length : 0U;
+  if (ulen > 28000U) {
+    ulen = 28000U;
+  }
+  if (clause_count > 256U) {
+    clause_count = 256U;
+  }
+  NSUInteger padded_u16 = ((ulen * 2U) + 3U) & ~(NSUInteger)3;
+  uint16_t sub_len = (uint16_t)(24U + padded_u16 + (NSUInteger)clause_count * 12U);
+  NSMutableData *d = [NSMutableData dataWithCapacity:sub_len];
+  nb_append_u16_le(d, 2U); // tag = 2 (SetMarkedText)
+  nb_append_u16_le(d, sub_len);
+  nb_append_u32_le(d, (uint32_t)repl_start);
+  nb_append_u32_le(d, (uint32_t)repl_len);
+  nb_append_u32_le(d, (uint32_t)sel_start);
+  nb_append_u32_le(d, (uint32_t)sel_len);
+  nb_append_u16_le(d, (uint16_t)ulen);
+  nb_append_u16_le(d, (uint16_t)clause_count);
+  nb_append_utf16_padded(d, text, ulen);
+  for (uint32_t i = 0; i < clause_count; i++) {
+    nb_append_u32_le(d, clauses[i].start);
+    nb_append_u32_le(d, clauses[i].len);
+    nb_append_u32_le(d, clauses[i].style);
+  }
+  return d;
+}
+
+static NSData *nb_encode_interp_unmark(void) {
+  NSMutableData *d = [NSMutableData dataWithCapacity:4U];
+  nb_append_u16_le(d, 3U); // tag = 3 (UnmarkText)
+  nb_append_u16_le(d, 4U);
+  return d;
+}
+
+static void nb_event_append_key_with_interps(
+    NbAppContext *app,
+    uint32_t win_id,
+    uint64_t now_ns,
+    uint32_t keycode,
+    uint16_t modifiers,
+    uint8_t key_phase,
+    uint8_t key_flags,
+    uint32_t ime_session_id,
+    uint64_t ime_edit_seq,
+    NSString *unmod_chars,
+    NSArray<NSData *> *interps) {
+  if (app == nil) return;
+  NSUInteger ulen = (unmod_chars != nil) ? unmod_chars.length : 0U;
+  if (ulen > 1024U) {
+    ulen = 1024U;
+    unichar last_c = [unmod_chars characterAtIndex:(ulen - 1U)];
+    if (last_c >= 0xD800 && last_c <= 0xDBFF) {
+      ulen -= 1U;
+    }
+  }
+  NSUInteger padded_unmod = ((ulen * 2U) + 3U) & ~(NSUInteger)3;
+  NSUInteger base_bytes = 16U + 24U + padded_unmod;
+
+  NSUInteger total_interps = (interps != nil) ? interps.count : 0U;
+  if (total_interps == 0U) {
+    uint16_t record_len = (uint16_t)base_bytes;
+    NSMutableData *buf = app.eventBuffer;
+    nb_event_append_header(app, 3U, record_len, win_id, now_ns);
+    nb_append_u32_le(buf, keycode);
+    nb_append_u16_le(buf, modifiers);
+    uint8_t kf[2] = {key_phase, key_flags};
+    [buf appendBytes:kf length:2];
+    nb_append_u16_le(buf, (uint16_t)ulen);
+    nb_append_u16_le(buf, 0U);
+    nb_append_u32_le(buf, ime_session_id);
+    nb_append_u64_le(buf, ime_edit_seq);
+    nb_append_utf16_padded(buf, unmod_chars, ulen);
+    return;
+  }
+
+  // Pack interps into one or more <= 65532B records without ever overflowing uint16 record_len.
+  NSUInteger idx = 0U;
+  BOOL first_chunk = YES;
+  while (idx < total_interps) {
+    uint32_t cur_kc = first_chunk ? keycode : NB_KEY_CODE_SYNTHETIC_IME;
+    uint16_t cur_mods = first_chunk ? modifiers : 0U;
+    uint8_t cur_flags = first_chunk ? key_flags : (key_flags | NB_KEY_FLAG_SYNTHETIC_IME_ONLY);
+    NSString *cur_unmod = first_chunk ? unmod_chars : @"";
+    NSUInteger cur_ulen = first_chunk ? ulen : 0U;
+    NSUInteger cur_padded_unmod = first_chunk ? padded_unmod : 0U;
+    NSUInteger rec_bytes = 16U + 24U + cur_padded_unmod;
+
+    NSUInteger start_idx = idx;
+    while (idx < total_interps) {
+      NSUInteger slen = interps[idx].length;
+      if (idx > start_idx && rec_bytes + slen > NB_MAX_EVENT_RECORD_BYTES) {
+        break;
+      }
+      if (rec_bytes + slen > NB_MAX_EVENT_RECORD_BYTES) {
+        // Oversized single sub-record is always spilled beforehand; skip defensively.
+        idx++;
+        continue;
+      }
+      rec_bytes += slen;
+      idx++;
+    }
+    NSUInteger count = idx - start_idx;
+    if (count == 0U) {
+      break;
+    }
+    BOOL is_last_chunk = (idx >= total_interps);
+    NSMutableData *buf = app.eventBuffer;
+    nb_event_append_header(app, 3U, (uint16_t)rec_bytes, win_id, now_ns);
+    nb_append_u32_le(buf, cur_kc);
+    nb_append_u16_le(buf, cur_mods);
+    uint8_t kf[2] = {key_phase, cur_flags};
+    [buf appendBytes:kf length:2];
+    nb_append_u16_le(buf, (uint16_t)cur_ulen);
+    nb_append_u16_le(buf, (uint16_t)count);
+    nb_append_u32_le(buf, ime_session_id);
+    // Never advertise the final edit_seq on a non-final continuation chunk.
+    nb_append_u64_le(buf, is_last_chunk ? ime_edit_seq : 0ULL);
+    nb_append_utf16_padded(buf, cur_unmod, cur_ulen);
+    for (NSUInteger j = start_idx; j < idx; j++) {
+      [buf appendData:interps[j]];
+    }
+    first_chunk = NO;
+  }
+}
+
+static void nb_event_append_key(
+    NbAppContext *app,
+    uint32_t win_id,
+    uint64_t now_ns,
+    uint32_t keycode,
+    uint16_t modifiers,
+    uint8_t key_phase,
+    uint8_t composing_before,
+    NSString *unmod_chars) {
+  nb_event_append_key_with_interps(
+      app, win_id, now_ns, keycode, modifiers, key_phase,
+      composing_before ? NB_KEY_FLAG_COMPOSING_BEFORE : 0U, 0U, 0ULL, unmod_chars, nil);
 }
 
 static void nb_event_append_signal(
@@ -218,6 +430,14 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @class NbMetalView;
 @class NbWindowDelegate;
 
+@interface NbPendingEditWatermark : NSObject
+@property(nonatomic, assign) NSUInteger endOffset;
+@property(nonatomic, assign) uint64_t editSeq;
+@end
+
+@implementation NbPendingEditWatermark
+@end
+
 @interface NbWindowContext : NSObject
 @property(nonatomic, strong) NbAppContext *app;
 @property(nonatomic, assign) uint32_t windowId;
@@ -230,13 +450,38 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) int32_t widthPx;
 @property(nonatomic, assign) int32_t heightPx;
 @property(nonatomic, assign) float scaleFactor;
+@property(nonatomic, assign) uint32_t metricsGen;
 @property(nonatomic, assign) BOOL inLiveResize;
 @property(nonatomic, assign) BOOL liveResizeDirty;
 @property(nonatomic, assign) int32_t liveResizeLastSubmit;
+// Phase 2 P2.1: Synchronous IME document mirror + drained-watermark edit_seq fencing
+@property(nonatomic, assign) BOOL imeActive;
+@property(nonatomic, assign) uint32_t imeSessionId;
+@property(nonatomic, assign) uint64_t hostEditSeq;
+@property(nonatomic, assign) uint64_t drainedEditSeq;
+@property(nonatomic, strong) NSMutableArray<NbPendingEditWatermark *> *pendingEditSeqs;
+@property(nonatomic, strong) NSMutableString *imeMirrorText;
+@property(nonatomic, assign) NSRange imeSelectedRange;
+@property(nonatomic, assign) NSRange imeMarkedRange;
+@property(nonatomic, assign) NSRect imeCaretRectPt;
+@property(nonatomic, assign) NSUInteger imeCaretUtf16;
+@property(nonatomic, assign) uint32_t imeGeometrySessionId;
+@property(nonatomic, assign) BOOL imeGeometryValid;
+@property(nonatomic, assign) BOOL imeCapturingKey;
+@property(nonatomic, assign) NSUInteger imeCapturedBudgetRemaining;
+@property(nonatomic, assign) BOOL imeDiscardingMarked;
+@property(nonatomic, strong) NSMutableArray<NSData *> *imeCapturedInterps;
+// Phase 2 P2.1: Cursor stability (H3) & versioned titlebar drag regions (H4)
+@property(nonatomic, assign) int32_t desiredCursorKind;
+@property(nonatomic, assign) BOOL pointerInside;
+@property(nonatomic, assign) BOOL swallowingPrimaryGesture;
+@property(nonatomic, assign) uint32_t dragRectsMetricsGen;
+@property(nonatomic, strong) NSMutableArray<NSValue *> *dragRects;
 @end
 
-@interface NbMetalView : NSView
+@interface NbMetalView : NSView <NSTextInputClient>
 @property(nonatomic, weak) NbWindowContext *winCtx;
+@property(nonatomic, strong) NSTrackingArea *trackingArea;
 - (CAMetalLayer *)metalLayer;
 - (void)syncDrawableMetricsAndEmit:(BOOL)emitSignal;
 @end
@@ -250,10 +495,202 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
   self = [super init];
   if (self) {
     _activePointerSeqs = [NSMutableDictionary dictionary];
+    _metricsGen = 1U;
+    _pendingEditSeqs = [NSMutableArray array];
+    _imeMirrorText = [NSMutableString string];
+    _imeSelectedRange = NSMakeRange(0, 0);
+    _imeMarkedRange = NSMakeRange(NSNotFound, 0);
+    _imeCaretRectPt = NSMakeRect(0, 0, 1.5, 16.0);
+    _imeCaretUtf16 = NSNotFound;
+    _imeGeometrySessionId = 0U;
+    _imeGeometryValid = NO;
+    _imeCapturedInterps = [NSMutableArray array];
+    _dragRects = [NSMutableArray array];
   }
   return self;
 }
 @end
+
+static void nb_record_pending_edit_watermark(NbWindowContext *ctx, uint64_t edit_seq) {
+  if (ctx == nil || ctx.app == nil) return;
+  NbPendingEditWatermark *wm = [[NbPendingEditWatermark alloc] init];
+  wm.endOffset = ctx.app.eventBuffer.length;
+  wm.editSeq = edit_seq;
+  [ctx.pendingEditSeqs addObject:wm];
+}
+
+static inline BOOL nb_is_high_surrogate(unichar c) {
+  return c >= 0xD800 && c <= 0xDBFF;
+}
+
+static inline BOOL nb_is_low_surrogate(unichar c) {
+  return c >= 0xDC00 && c <= 0xDFFF;
+}
+
+static NSRange nb_align_surrogate_range(NSString *s, NSUInteger start, NSUInteger end) {
+  NSUInteger len = s.length;
+  if (start > len) start = len;
+  if (end > len) end = len;
+  if (end < start) end = start;
+  if (start > 0 && start < len &&
+      nb_is_low_surrogate([s characterAtIndex:start]) &&
+      nb_is_high_surrogate([s characterAtIndex:start - 1])) {
+    start -= 1;
+  }
+  if (end > 0 && end < len &&
+      nb_is_low_surrogate([s characterAtIndex:end]) &&
+      nb_is_high_surrogate([s characterAtIndex:end - 1])) {
+    end += 1;
+  }
+  return NSMakeRange(start, end - start);
+}
+
+static NSRange nb_resolve_ime_target_range(NbWindowContext *ctx, NSRange replacementRange) {
+  NSUInteger len = ctx.imeMirrorText.length;
+  if (replacementRange.location != NSNotFound) {
+    NSUInteger start = (replacementRange.location > len) ? len : replacementRange.location;
+    NSUInteger end = (replacementRange.length > len - start) ? len : (start + replacementRange.length);
+    return nb_align_surrogate_range(ctx.imeMirrorText, start, end);
+  }
+  if (ctx.imeMarkedRange.location != NSNotFound) {
+    NSUInteger start = (ctx.imeMarkedRange.location > len) ? len : ctx.imeMarkedRange.location;
+    NSUInteger end = (ctx.imeMarkedRange.length > len - start) ? len : (start + ctx.imeMarkedRange.length);
+    return nb_align_surrogate_range(ctx.imeMirrorText, start, end);
+  }
+  NSUInteger start = (ctx.imeSelectedRange.location > len) ? len : ctx.imeSelectedRange.location;
+  NSUInteger end = (ctx.imeSelectedRange.length > len - start) ? len : (start + ctx.imeSelectedRange.length);
+  return nb_align_surrogate_range(ctx.imeMirrorText, start, end);
+}
+
+static uint32_t nb_selector_code_from_sel(SEL selector) {
+  if (selector == NULL || selector == @selector(noop:)) {
+    return 0U;
+  }
+  if (selector == @selector(moveLeft:)) return 1U;
+  if (selector == @selector(moveRight:)) return 2U;
+  if (selector == @selector(moveUp:)) return 3U;
+  if (selector == @selector(moveDown:)) return 4U;
+  if (selector == @selector(deleteBackward:)) return 5U;
+  if (selector == @selector(deleteForward:)) return 6U;
+  if (selector == @selector(insertNewline:) ||
+      selector == @selector(insertNewlineIgnoringFieldEditor:)) return 7U;
+  if (selector == @selector(insertTab:)) return 8U;
+  if (selector == @selector(insertBacktab:)) return 9U;
+  if (selector == @selector(cancelOperation:)) return 10U;
+  if (selector == @selector(moveToBeginningOfLine:) ||
+      selector == @selector(moveToLeftEndOfLine:) ||
+      selector == @selector(moveToBeginningOfParagraph:)) return 11U;
+  if (selector == @selector(moveToEndOfLine:) ||
+      selector == @selector(moveToRightEndOfLine:) ||
+      selector == @selector(moveToEndOfParagraph:)) return 12U;
+  if (selector == @selector(moveLeftAndModifySelection:)) return 13U;
+  if (selector == @selector(moveRightAndModifySelection:)) return 14U;
+  if (selector == @selector(moveUpAndModifySelection:)) return 15U;
+  if (selector == @selector(moveDownAndModifySelection:)) return 16U;
+  if (selector == @selector(deleteWordBackward:)) return 17U;
+  if (selector == @selector(deleteWordForward:)) return 18U;
+  if (selector == @selector(deleteToBeginningOfLine:)) return 19U;
+  if (selector == @selector(moveWordLeft:)) return 20U;
+  if (selector == @selector(moveWordRight:)) return 21U;
+  if (selector == @selector(moveToBeginningOfLineAndModifySelection:) ||
+      selector == @selector(moveToLeftEndOfLineAndModifySelection:)) return 22U;
+  if (selector == @selector(moveToEndOfLineAndModifySelection:) ||
+      selector == @selector(moveToRightEndOfLineAndModifySelection:)) return 23U;
+  return 0U; // Drop unknown selectors so unbound Cmd+* chords fall through to app shortcuts
+}
+
+static NSData *nb_extract_marked_clauses_all(id string, NSUInteger max_u16_len) {
+  if (string == nil || max_u16_len == 0U) {
+    return [NSData data];
+  }
+  NSMutableData *out = [NSMutableData data];
+  if (![string isKindOfClass:[NSAttributedString class]]) {
+    NSString *s = (NSString *)string;
+    NSUInteger len = (s.length < max_u16_len) ? s.length : max_u16_len;
+    if (len == 0U) {
+      return out;
+    }
+    NbWireClause c = {0U, (uint32_t)len, 0U};
+    [out appendBytes:&c length:sizeof(c)];
+    return out;
+  }
+  NSAttributedString *as = (NSAttributedString *)string;
+  NSUInteger len = (as.length < max_u16_len) ? as.length : max_u16_len;
+  if (len == 0U) {
+    return out;
+  }
+  NSInteger prev_seg = -2;
+  uint32_t prev_style = 0xFFFFFFFFU;
+  NSUInteger pos = 0U;
+  while (pos < len) {
+    NSRange rSeg = NSMakeRange(0, 0);
+    NSRange rUnd = NSMakeRange(0, 0);
+    NSNumber *segNum = [as attribute:NSMarkedClauseSegmentAttributeName atIndex:pos effectiveRange:&rSeg];
+    NSNumber *undNum = [as attribute:NSUnderlineStyleAttributeName atIndex:pos effectiveRange:&rUnd];
+    NSUInteger end = len;
+    if (rSeg.length > 0 && NSMaxRange(rSeg) < end) {
+      end = NSMaxRange(rSeg);
+    }
+    if (rUnd.length > 0 && NSMaxRange(rUnd) < end) {
+      end = NSMaxRange(rUnd);
+    }
+    if (end <= pos) {
+      end = pos + 1U;
+    }
+    NSInteger seg = (segNum != nil) ? segNum.integerValue : -1;
+    NSInteger und = (undNum != nil) ? undNum.integerValue : 0;
+    uint32_t style = ((und & 0x0F) >= NSUnderlineStyleThick) ? 1U : 0U;
+    NSUInteger count = out.length / sizeof(NbWireClause);
+    NbWireClause *arr = (count > 0U) ? (NbWireClause *)out.mutableBytes : NULL;
+    if (count > 0U && seg == prev_seg && style == prev_style &&
+        arr[count - 1U].start + arr[count - 1U].len == (uint32_t)pos) {
+      arr[count - 1U].len += (uint32_t)(end - pos);
+    } else {
+      NbWireClause c = {(uint32_t)pos, (uint32_t)(end - pos), style};
+      [out appendBytes:&c length:sizeof(c)];
+      prev_seg = seg;
+      prev_style = style;
+    }
+    pos = end;
+  }
+  return out;
+}
+
+static NSCursor *nb_nscursor_for_kind(int32_t cursor_kind) {
+  switch (cursor_kind) {
+    case 1:
+      return [NSCursor IBeamCursor];
+    case 2:
+      return [NSCursor pointingHandCursor];
+    default:
+      return [NSCursor arrowCursor];
+  }
+}
+
+static BOOL nb_point_in_valid_drag_rects(NbWindowContext *ctx, NSPoint pt) {
+  if (ctx == nil || ctx.dragRects.count == 0 || ctx.dragRectsMetricsGen != ctx.metricsGen) {
+    return NO;
+  }
+  for (NSValue *val in ctx.dragRects) {
+    NSRect r = val.rectValue;
+    if (NSPointInRect(pt, r)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+static void nb_window_discard_ime_internal(NbWindowContext *ctx) {
+  if (ctx == nil) return;
+  BOOL was_discarding = ctx.imeDiscardingMarked;
+  ctx.imeDiscardingMarked = YES;
+  if (ctx.metalView != nil) {
+    [[ctx.metalView inputContext] discardMarkedText];
+  }
+  // SDK NSTextInputContext.h:57-59 explicitly requires the client to clear its own markedRange.
+  ctx.imeMarkedRange = NSMakeRange(NSNotFound, 0);
+  ctx.imeDiscardingMarked = was_discarding;
+}
 
 static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   if (buttonNumber <= 0) return 0U; // Primary
@@ -269,6 +706,64 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
 
 - (BOOL)acceptsFirstResponder {
   return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || event == nil) {
+    return NO;
+  }
+  NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+  return nb_point_in_valid_drag_rects(ctx, pt);
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea != nil) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  NSTrackingAreaOptions opts = NSTrackingActiveInKeyWindow |
+                               NSTrackingCursorUpdate |
+                               NSTrackingMouseMoved |
+                               NSTrackingMouseEnteredAndExited |
+                               NSTrackingInVisibleRect;
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                   options:opts
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)cursorUpdate:(NSEvent *)event {
+  (void)event;
+  // H3: never call [super cursorUpdate:], which immediately resets custom cursors to arrowCursor.
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil) {
+    [nb_nscursor_for_kind(ctx.desiredCursorKind) set];
+  }
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+  (void)event;
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil) {
+    ctx.pointerInside = YES;
+    if (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow) {
+      [nb_nscursor_for_kind(ctx.desiredCursorKind) set];
+    }
+  }
+}
+
+- (void)mouseExited:(NSEvent *)event {
+  (void)event;
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil) {
+    ctx.pointerInside = NO;
+  }
 }
 
 - (CALayer *)makeBackingLayer {
@@ -315,6 +810,12 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   ctx.widthPx = w_px;
   ctx.heightPx = h_px;
   ctx.scaleFactor = (float)scale;
+  if (changed) {
+    ctx.metricsGen += 1U;
+    if (ctx.metricsGen == 0U) {
+      ctx.metricsGen = 1U;
+    }
+  }
 
   if (changed && ctx.inLiveResize) {
     ctx.liveResizeDirty = YES;
@@ -374,14 +875,60 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
 }
 
 - (void)mouseDown:(NSEvent *)event {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil) {
+    ctx.swallowingPrimaryGesture = NO;
+    // Active IME composition: if TSM consumes the click inside marked text, swallow the gesture.
+    if ([self hasMarkedText] && [[self inputContext] handleEvent:event]) {
+      ctx.swallowingPrimaryGesture = YES;
+      return;
+    }
+    // H4: Versioned titlebar drag rects — single left click with zero active pointer captures.
+    if (ctx.activePointerSeqs.count == 0) {
+      NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+      if (nb_point_in_valid_drag_rects(ctx, pt)) {
+        if (event.clickCount == 2) {
+          ctx.swallowingPrimaryGesture = YES;
+          NSString *action =
+              [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleActionOnDoubleClick"];
+          if ([action isEqualToString:@"Minimize"]) {
+            [self.window performMiniaturize:nil];
+          } else if (![action isEqualToString:@"None"]) {
+            [self.window performZoom:nil];
+          }
+          return;
+        }
+        if (event.clickCount == 1) {
+          ctx.swallowingPrimaryGesture = YES;
+          [self.window performWindowDragWithEvent:event];
+          return;
+        }
+      }
+    }
+  }
   [self enqueuePointerFromEvent:event phase:0U buttonNumber:0 useActiveSeq:YES];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil && ctx.swallowingPrimaryGesture) {
+    if ([self hasMarkedText]) {
+      [[self inputContext] handleEvent:event];
+    }
+    return;
+  }
   [self enqueuePointerFromEvent:event phase:1U buttonNumber:0 useActiveSeq:YES];
 }
 
 - (void)mouseUp:(NSEvent *)event {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil && ctx.swallowingPrimaryGesture) {
+    ctx.swallowingPrimaryGesture = NO;
+    if ([self hasMarkedText]) {
+      [[self inputContext] handleEvent:event];
+    }
+    return;
+  }
   [self enqueuePointerFromEvent:event phase:2U buttonNumber:0 useActiveSeq:YES];
 }
 
@@ -449,9 +996,35 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
     return;
   }
   uint8_t kphase = event.isARepeat ? 2U : 0U;
-  nb_event_append_key(
-      ctx.app, ctx.windowId, nb_host_now_ns(), (uint32_t)event.keyCode, mods,
-      kphase, 0U, event.charactersIgnoringModifiers);
+  BOOL composing_before = [self hasMarkedText];
+  uint8_t kflags = composing_before ? NB_KEY_FLAG_COMPOSING_BEFORE : 0U;
+  if (ctx.imeActive || composing_before) {
+    uint64_t seq_before = ctx.hostEditSeq;
+    NSUInteger unmod_len = (unmod != nil) ? unmod.length : 0U;
+    if (unmod_len > 1024U) unmod_len = 1024U;
+    NSUInteger padded_unmod = ((unmod_len * 2U) + 3U) & ~(NSUInteger)3;
+    NSUInteger base_bytes = 16U + 24U + padded_unmod;
+    ctx.imeCapturedBudgetRemaining =
+        (NB_MAX_EVENT_RECORD_BYTES > base_bytes) ? (NB_MAX_EVENT_RECORD_BYTES - base_bytes) : 0U;
+    [ctx.imeCapturedInterps removeAllObjects];
+    ctx.imeCapturingKey = YES;
+    [self interpretKeyEvents:@[event]];
+    ctx.imeCapturingKey = NO;
+    ctx.imeCapturedBudgetRemaining = 0U;
+    uint64_t edit_seq = (ctx.hostEditSeq > seq_before) ? ctx.hostEditSeq : 0ULL;
+    nb_event_append_key_with_interps(
+        ctx.app, ctx.windowId, nb_host_now_ns(), (uint32_t)event.keyCode, mods,
+        kphase, kflags, ctx.imeSessionId, edit_seq, event.charactersIgnoringModifiers,
+        ctx.imeCapturedInterps);
+    if (edit_seq > 0ULL) {
+      nb_record_pending_edit_watermark(ctx, edit_seq);
+    }
+    [ctx.imeCapturedInterps removeAllObjects];
+  } else {
+    nb_event_append_key_with_interps(
+        ctx.app, ctx.windowId, nb_host_now_ns(), (uint32_t)event.keyCode, mods,
+        kphase, 0U, 0U, 0ULL, event.charactersIgnoringModifiers, nil);
+  }
 }
 
 - (void)keyUp:(NSEvent *)event {
@@ -460,7 +1033,258 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   uint16_t mods = nb_modifiers_from_ns(event.modifierFlags);
   nb_event_append_key(
       ctx.app, ctx.windowId, nb_host_now_ns(), (uint32_t)event.keyCode, mods,
-      1U, 0U, event.charactersIgnoringModifiers);
+      1U, [self hasMarkedText] ? 1U : 0U, event.charactersIgnoringModifiers);
+}
+
+// --- H1: NSTextInputClient with synchronous UTF-16 mirror & zero re-entrancy ---
+
+- (void)nb_emit_or_capture_interp:(NSData *)subRec
+                  composingBefore:(BOOL)composingBefore
+                   recordEditSeq:(BOOL)recordEditSeq {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || ctx.app == nil || subRec == nil) return;
+  if (ctx.imeCapturingKey) {
+    if (subRec.length <= ctx.imeCapturedBudgetRemaining) {
+      ctx.imeCapturedBudgetRemaining -= subRec.length;
+    } else {
+      ctx.imeCapturedBudgetRemaining = 0U;
+    }
+    [ctx.imeCapturedInterps addObject:subRec];
+  } else {
+    uint8_t flags = NB_KEY_FLAG_SYNTHETIC_IME_ONLY |
+                    (composingBefore ? NB_KEY_FLAG_COMPOSING_BEFORE : 0U);
+    uint64_t edit_seq = recordEditSeq ? ctx.hostEditSeq : 0ULL;
+    nb_event_append_key_with_interps(
+        ctx.app, ctx.windowId, nb_host_now_ns(), NB_KEY_CODE_SYNTHETIC_IME, 0U,
+        0U, flags, ctx.imeSessionId, edit_seq, @"", @[subRec]);
+    if (recordEditSeq) {
+      nb_record_pending_edit_watermark(ctx, edit_seq);
+    }
+  }
+}
+
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || ctx.imeDiscardingMarked || !ctx.imeActive) return;
+  NSString *str = [string isKindOfClass:[NSAttributedString class]]
+                      ? [(NSAttributedString *)string string]
+                      : (string != nil ? (NSString *)string : @"");
+  if (str.length > (NSUInteger)0x3FFFFFFF) return;
+  BOOL composingBefore = [self hasMarkedText];
+
+  // Normalize replacement range once so host mirror and wire share identical clamped bounds.
+  NSRange target = nb_resolve_ime_target_range(ctx, replacementRange);
+  int32_t wire_repl_start = -1;
+  int32_t wire_repl_len = 0;
+  if (replacementRange.location != NSNotFound) {
+    wire_repl_start = (target.location <= (NSUInteger)INT32_MAX) ? (int32_t)target.location : INT32_MAX;
+    wire_repl_len = (target.length <= (NSUInteger)INT32_MAX) ? (int32_t)target.length : INT32_MAX;
+  }
+
+  // Apply the FULL text atomically to the mirror and advance hostEditSeq ONCE.
+  // Payloads exceeding the inline budget transfer losslessly via a one-shot SpillRef (tag=4).
+  NSUInteger total = str.length;
+  [ctx.imeMirrorText replaceCharactersInRange:target withString:str];
+  ctx.imeMarkedRange = NSMakeRange(NSNotFound, 0);
+  ctx.imeSelectedRange = NSMakeRange(target.location + total, 0);
+  ctx.hostEditSeq += 1ULL;
+
+  NSUInteger padded_u16 = ((total * 2U) + 3U) & ~(NSUInteger)3;
+  NSUInteger inline_sub_len = 16U + padded_u16;
+  BOOL can_inline = (total <= 28000U && inline_sub_len <= 56000U);
+  if (can_inline && ctx.imeCapturingKey) {
+    // Keep 4096B headroom so multiple callbacks in one keyDown: stay in a single atomic Key record.
+    can_inline = (inline_sub_len + 4096U <= ctx.imeCapturedBudgetRemaining);
+  }
+  NSData *sub = nil;
+  if (can_inline) {
+    sub = nb_encode_interp_insert_text(wire_repl_start, wire_repl_len, str);
+  } else {
+    uint64_t sid = nb_store_ime_spill(
+        ctx.app, 0, ctx.windowId, ctx.imeSessionId, wire_repl_start, wire_repl_len, 0, 0, str, nil);
+    sub = nb_encode_interp_spill_ref(sid);
+  }
+  [self nb_emit_or_capture_interp:sub composingBefore:composingBefore recordEditSeq:YES];
+}
+
+- (void)doCommandBySelector:(SEL)selector {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || ctx.imeDiscardingMarked || !ctx.imeActive) return;
+  uint32_t code = nb_selector_code_from_sel(selector);
+  if (code == 0U) {
+    // Drop noop: and unknown selectors individually without discarding sibling interps.
+    return;
+  }
+  NSData *sub = nb_encode_interp_selector(code);
+  [self nb_emit_or_capture_interp:sub composingBefore:[self hasMarkedText] recordEditSeq:NO];
+}
+
+- (void)setMarkedText:(id)string
+        selectedRange:(NSRange)selectedRange
+     replacementRange:(NSRange)replacementRange {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || ctx.imeDiscardingMarked || !ctx.imeActive) return;
+  NSString *str = [string isKindOfClass:[NSAttributedString class]]
+                      ? [(NSAttributedString *)string string]
+                      : (string != nil ? (NSString *)string : @"");
+  if (str.length > (NSUInteger)0x3FFFFFFF) return;
+  BOOL composingBefore = [self hasMarkedText];
+
+  // Normalize replacement & relative selection ranges ONCE and share identically across mirror & wire.
+  NSRange target = nb_resolve_ime_target_range(ctx, replacementRange);
+  int32_t wire_repl_start = -1;
+  int32_t wire_repl_len = 0;
+  if (replacementRange.location != NSNotFound) {
+    wire_repl_start = (target.location <= (NSUInteger)INT32_MAX) ? (int32_t)target.location : INT32_MAX;
+    wire_repl_len = (target.length <= (NSUInteger)INT32_MAX) ? (int32_t)target.length : INT32_MAX;
+  }
+
+  [ctx.imeMirrorText replaceCharactersInRange:target withString:str];
+  int32_t wire_sel_start = 0;
+  int32_t wire_sel_len = 0;
+  if (str.length == 0) {
+    ctx.imeMarkedRange = NSMakeRange(NSNotFound, 0);
+    ctx.imeSelectedRange = NSMakeRange(target.location, 0);
+  } else {
+    ctx.imeMarkedRange = NSMakeRange(target.location, str.length);
+    NSRange aligned_rel;
+    if (selectedRange.location == NSNotFound) {
+      aligned_rel = NSMakeRange(str.length, 0);
+    } else {
+      NSUInteger rel_s = (selectedRange.location > str.length) ? str.length : selectedRange.location;
+      NSUInteger rel_e = (selectedRange.length > str.length - rel_s) ? str.length : (rel_s + selectedRange.length);
+      aligned_rel = nb_align_surrogate_range(str, rel_s, rel_e);
+    }
+    ctx.imeSelectedRange = NSMakeRange(target.location + aligned_rel.location, aligned_rel.length);
+    wire_sel_start = (int32_t)aligned_rel.location;
+    wire_sel_len = (int32_t)aligned_rel.length;
+  }
+  ctx.hostEditSeq += 1ULL;
+
+  // Extract ALL clauses losslessly; spill via one-shot SpillRef (tag=4) when text or clauses
+  // exceed the inline uint16 sub-record budget so neither text nor clause styles are ever lost.
+  NSData *clausesData = nb_extract_marked_clauses_all(string, str.length);
+  NSUInteger clause_count_full = clausesData.length / sizeof(NbWireClause);
+  if (clause_count_full > (NSUInteger)0x1FFFFFFF) {
+    clause_count_full = (NSUInteger)0x1FFFFFFF;
+  }
+  NSUInteger padded_u16 = ((str.length * 2U) + 3U) & ~(NSUInteger)3;
+  NSUInteger inline_sub_len = 24U + padded_u16 + clause_count_full * 12U;
+  BOOL can_inline =
+      (str.length <= 28000U && clause_count_full <= 256U && inline_sub_len <= 56000U);
+  if (can_inline && ctx.imeCapturingKey) {
+    can_inline = (inline_sub_len + 4096U <= ctx.imeCapturedBudgetRemaining);
+  }
+  NSData *sub = nil;
+  if (can_inline) {
+    sub = nb_encode_interp_set_marked(
+        wire_repl_start,
+        wire_repl_len,
+        wire_sel_start,
+        wire_sel_len,
+        str,
+        (const NbWireClause *)clausesData.bytes,
+        (uint32_t)clause_count_full);
+  } else {
+    uint64_t sid = nb_store_ime_spill(
+        ctx.app,
+        2,
+        ctx.windowId,
+        ctx.imeSessionId,
+        wire_repl_start,
+        wire_repl_len,
+        wire_sel_start,
+        wire_sel_len,
+        str,
+        clausesData);
+    sub = nb_encode_interp_spill_ref(sid);
+  }
+  [self nb_emit_or_capture_interp:sub composingBefore:composingBefore recordEditSeq:YES];
+}
+
+- (void)unmarkText {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || ctx.imeDiscardingMarked || !ctx.imeActive) return;
+  BOOL composingBefore = [self hasMarkedText];
+  if (ctx.imeMarkedRange.location != NSNotFound) {
+    NSUInteger end_pos = ctx.imeMarkedRange.location + ctx.imeMarkedRange.length;
+    if (end_pos > ctx.imeMirrorText.length) {
+      end_pos = ctx.imeMirrorText.length;
+    }
+    ctx.imeSelectedRange = NSMakeRange(end_pos, 0);
+  }
+  ctx.imeMarkedRange = NSMakeRange(NSNotFound, 0);
+  ctx.hostEditSeq += 1ULL;
+  NSData *sub = nb_encode_interp_unmark();
+  [self nb_emit_or_capture_interp:sub composingBefore:composingBefore recordEditSeq:YES];
+}
+
+- (NSRange)selectedRange {
+  NbWindowContext *ctx = self.winCtx;
+  return (ctx != nil) ? ctx.imeSelectedRange : NSMakeRange(0, 0);
+}
+
+- (NSRange)markedRange {
+  NbWindowContext *ctx = self.winCtx;
+  return (ctx != nil) ? ctx.imeMarkedRange : NSMakeRange(NSNotFound, 0);
+}
+
+- (BOOL)hasMarkedText {
+  NbWindowContext *ctx = self.winCtx;
+  return (ctx != nil && ctx.imeMarkedRange.location != NSNotFound && ctx.imeMarkedRange.length > 0);
+}
+
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range
+                                                actualRange:(NSRangePointer)actualRange {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || range.location == NSNotFound || ctx.imeMirrorText.length == 0) {
+    if (actualRange != NULL) *actualRange = NSMakeRange(NSNotFound, 0);
+    return nil;
+  }
+  NSUInteger len = ctx.imeMirrorText.length;
+  if (range.location >= len) {
+    if (actualRange != NULL) *actualRange = NSMakeRange(NSNotFound, 0);
+    return nil;
+  }
+  NSUInteger end = (range.length > len - range.location) ? len : (range.location + range.length);
+  NSRange clamped = nb_align_surrogate_range(ctx.imeMirrorText, range.location, end);
+  if (clamped.length == 0) {
+    if (actualRange != NULL) *actualRange = NSMakeRange(NSNotFound, 0);
+    return nil;
+  }
+  if (actualRange != NULL) {
+    *actualRange = clamped;
+  }
+  NSString *sub = [ctx.imeMirrorText substringWithRange:clamped];
+  return [[NSAttributedString alloc] initWithString:sub];
+}
+
+- (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText {
+  return @[NSMarkedClauseSegmentAttributeName, NSUnderlineStyleAttributeName];
+}
+
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
+  (void)range;
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || self.window == nil || !ctx.imeGeometryValid ||
+      ctx.imeGeometrySessionId != ctx.imeSessionId || ctx.imeCaretUtf16 == NSNotFound ||
+      ctx.imeCaretUtf16 > ctx.imeMirrorText.length) {
+    if (actualRange != NULL) {
+      *actualRange = NSMakeRange(NSNotFound, 0);
+    }
+    return NSZeroRect;
+  }
+  if (actualRange != NULL) {
+    // Atomically report the zero-length caret offset matching the published caretRect.
+    *actualRange = NSMakeRange(ctx.imeCaretUtf16, 0);
+  }
+  NSRect winRect = [self convertRect:ctx.imeCaretRectPt toView:nil];
+  return [self.window convertRectToScreen:winRect];
+}
+
+- (NSUInteger)characterIndexForPoint:(NSPoint)point {
+  (void)point;
+  return NSNotFound;
 }
 
 @end
@@ -640,7 +1464,11 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
 - (void)windowDidResignKey:(NSNotification *)notification {
   (void)notification;
   NbWindowContext *ctx = self.winCtx;
-  if (ctx == nil || ctx.app == nil || ctx.activePointerSeqs.count == 0) return;
+  if (ctx == nil) return;
+  // Always clear pointerInside & gesture swallow regardless of activePointerSeqs.count.
+  ctx.pointerInside = NO;
+  ctx.swallowingPrimaryGesture = NO;
+  if (ctx.app == nil || ctx.activePointerSeqs.count == 0) return;
   NSArray<NSNumber *> *keys =
       [ctx.activePointerSeqs.allKeys sortedArrayUsingSelector:@selector(compare:)];
   for (NSNumber *k in keys) {
@@ -763,6 +1591,9 @@ void nb_host_window_show(int64_t window_handle) {
   }
 }
 
+static void nb_purge_stale_session_events(
+    NbAppContext *app, NbWindowContext *ctx, uint32_t new_session_id);
+
 void nb_host_window_destroy(int64_t window_handle) {
   if (window_handle == 0) {
     return;
@@ -771,6 +1602,7 @@ void nb_host_window_destroy(int64_t window_handle) {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     nb_live_resize_end(ctx);
     if (ctx.app != nil) {
+      nb_purge_stale_session_events(ctx.app, ctx, UINT32_MAX);
       [ctx.app.windows removeObjectForKey:@(ctx.windowId)];
     }
     if (ctx.nsWindow != nil) {
@@ -927,6 +1759,10 @@ int32_t nb_host_poll_events(
           copied + (NSUInteger)rec_len > avail) {
         // Corrupted internal queue safety guard: drop remainder
         [app.eventBuffer setLength:0];
+        [app.imeSpills removeAllObjects];
+        for (NbWindowContext *w in app.windows.allValues) {
+          [w.pendingEditSeqs removeAllObjects];
+        }
         return NB_POLL_ERROR;
       }
       if (copied + (NSUInteger)rec_len > (NSUInteger)out_cap) {
@@ -940,6 +1776,23 @@ int32_t nb_host_poll_events(
     if (copied > 0) {
       memcpy(out_buf, src, copied);
       [app.eventBuffer replaceBytesInRange:NSMakeRange(0, copied) withBytes:NULL length:0];
+      // Advance each window's drainedEditSeq watermark strictly for IME records actually drained.
+      for (NbWindowContext *w in app.windows.allValues) {
+        NSUInteger popCount = 0U;
+        for (NbPendingEditWatermark *wm in w.pendingEditSeqs) {
+          if (wm.endOffset <= copied) {
+            if (wm.editSeq > w.drainedEditSeq) {
+              w.drainedEditSeq = wm.editSeq;
+            }
+            popCount += 1U;
+          } else {
+            wm.endOffset -= copied;
+          }
+        }
+        if (popCount > 0U) {
+          [w.pendingEditSeqs removeObjectsInRange:NSMakeRange(0U, popCount)];
+        }
+      }
     }
     return (int32_t)copied;
   }
@@ -956,6 +1809,575 @@ int32_t nb_host_test_enqueue_sample_events(int64_t app_handle, uint32_t window_i
     nb_event_append_scroll(app, window_id, t + 1000ULL, 2U, 0U, 1U, 0U, 120.5f, 44.25f, 0.0f, 28.0f);
     nb_event_append_key(app, window_id, t + 2000ULL, 48U, 8U, 0U, 0U, @"🚀");
     nb_event_append_signal(app, window_id, t + 3000ULL, 4U, 1600U, 1200.0f, 2.0f);
+    return 4;
+  }
+}
+
+uint64_t nb_host_window_ime_edit_seq(int64_t window_handle) {
+  if (window_handle == 0) return 0ULL;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    return ctx.drainedEditSeq;
+  }
+}
+
+static BOOL nb_session_is_stale(uint32_t sess, uint32_t new_session_id) {
+  if (new_session_id == UINT32_MAX) {
+    return YES; // Window teardown drops all IME records and spills for this window.
+  }
+  return (sess > 0U && sess < new_session_id);
+}
+
+static void nb_purge_stale_session_events(
+    NbAppContext *app, NbWindowContext *ctx, uint32_t new_session_id) {
+  if (app == nil || ctx == nil) return;
+  // 1. Remove any spills owned by this window's superseded sessions (exact same predicate as records).
+  if (app.imeSpills.count > 0U) {
+    NSMutableArray<NSNumber *> *deadKeys = [NSMutableArray array];
+    for (NSNumber *k in app.imeSpills) {
+      NbImeSpillPayload *p = app.imeSpills[k];
+      if (p.windowId == ctx.windowId && nb_session_is_stale(p.imeSessionId, new_session_id)) {
+        [deadKeys addObject:k];
+      }
+    }
+    if (deadKeys.count > 0U) {
+      [app.imeSpills removeObjectsForKeys:deadKeys];
+    }
+  }
+  // 2. Compact out undrained stale-session IME Key records for this window while adjusting
+  //    every other window's pendingEditSeqs watermarks in-place (each matches its exact rec_end).
+  NSUInteger avail = app.eventBuffer.length;
+  if (avail == 0U) return;
+  const uint8_t *src = (const uint8_t *)app.eventBuffer.bytes;
+  NSMutableData *compacted = [NSMutableData dataWithCapacity:avail];
+  NSUInteger dropped_bytes = 0U;
+  NSUInteger off = 0U;
+  while (off + sizeof(NbEventHeader) <= avail) {
+    uint16_t kind = (uint16_t)src[off] | ((uint16_t)src[off + 1] << 8);
+    uint16_t rec_len = (uint16_t)src[off + 2] | ((uint16_t)src[off + 3] << 8);
+    if (rec_len < sizeof(NbEventHeader) || (rec_len % 4U) != 0U ||
+        off + (NSUInteger)rec_len > avail) {
+      [compacted appendBytes:(src + off) length:(avail - off)];
+      break;
+    }
+    uint32_t win_id = (uint32_t)src[off + 4] | ((uint32_t)src[off + 5] << 8) |
+                      ((uint32_t)src[off + 6] << 16) | ((uint32_t)src[off + 7] << 24);
+    BOOL drop = NO;
+    if (kind == 3U && win_id == ctx.windowId && rec_len >= 40U) {
+      uint8_t flags = src[off + 16 + 7];
+      uint16_t interp_count =
+          (uint16_t)src[off + 16 + 10] | ((uint16_t)src[off + 16 + 11] << 8);
+      uint32_t rec_sess = (uint32_t)src[off + 16 + 12] | ((uint32_t)src[off + 16 + 13] << 8) |
+                          ((uint32_t)src[off + 16 + 14] << 16) |
+                          ((uint32_t)src[off + 16 + 15] << 24);
+      if (nb_session_is_stale(rec_sess, new_session_id) &&
+          ((flags & NB_KEY_FLAG_SYNTHETIC_IME_ONLY) != 0U || interp_count > 0U)) {
+        drop = YES;
+      }
+    }
+    NSUInteger rec_end = off + (NSUInteger)rec_len;
+    if (drop) {
+      dropped_bytes += (NSUInteger)rec_len;
+    } else {
+      [compacted appendBytes:(src + off) length:(NSUInteger)rec_len];
+      if (dropped_bytes > 0U) {
+        for (NbWindowContext *ow in app.windows.allValues) {
+          if (ow == ctx) continue;
+          for (NbPendingEditWatermark *wm in ow.pendingEditSeqs) {
+            if (wm.endOffset == rec_end) {
+              wm.endOffset -= dropped_bytes;
+            }
+          }
+        }
+      }
+    }
+    off = rec_end;
+  }
+  if (dropped_bytes > 0U) {
+    app.eventBuffer = compacted;
+  }
+}
+
+void nb_host_window_sync_ime_model(
+    int64_t window_handle,
+    int32_t ime_active,
+    uint32_t ime_session_id,
+    uint64_t confirmed_edit_seq,
+    const uint16_t *text_utf16,
+    int32_t text_u16_len,
+    int32_t sel_start_u16,
+    int32_t sel_len_u16,
+    int32_t marked_start_u16,
+    int32_t marked_len_u16) {
+  if (window_handle == 0) return;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    // Monotonic session guard: reject stale older sessions (prevents resurrection e.g. 7 after 8).
+    if (ime_session_id < ctx.imeSessionId) {
+      return;
+    }
+    // Session 0 denotes "no IME session" and can never be active.
+    BOOL effective_active = (ime_session_id > 0U && ime_active != 0);
+    BOOL session_advanced = (ime_session_id > ctx.imeSessionId);
+    if (session_advanced) {
+      if (ctx.imeMarkedRange.location != NSNotFound) {
+        nb_window_discard_ime_internal(ctx);
+      }
+      ctx.imeSessionId = ime_session_id;
+      ctx.imeActive = effective_active;
+      ctx.hostEditSeq = confirmed_edit_seq;
+      ctx.drainedEditSeq = confirmed_edit_seq;
+      ctx.imeGeometryValid = NO;
+      ctx.imeCaretUtf16 = NSNotFound;
+      [ctx.pendingEditSeqs removeAllObjects];
+      nb_purge_stale_session_events(ctx.app, ctx, ime_session_id);
+    } else {
+      // Same session: ALWAYS update imeActive and discard composition/geometry immediately on
+      // deactivation even if mirror update is fenced by newer in-flight edits.
+      ctx.imeActive = effective_active;
+      if (!ctx.imeActive) {
+        if (ctx.imeMarkedRange.location != NSNotFound) {
+          nb_window_discard_ime_internal(ctx);
+        }
+        ctx.imeGeometryValid = NO;
+        ctx.imeCaretUtf16 = NSNotFound;
+      }
+      if (confirmed_edit_seq < ctx.hostEditSeq) {
+        return;
+      }
+      if (confirmed_edit_seq > ctx.hostEditSeq) {
+        ctx.hostEditSeq = confirmed_edit_seq;
+      }
+      if (ctx.pendingEditSeqs.count == 0U && confirmed_edit_seq > ctx.drainedEditSeq) {
+        ctx.drainedEditSeq = confirmed_edit_seq;
+      }
+    }
+    if (text_utf16 != NULL && text_u16_len > 0) {
+      NSString *fresh = [[NSString alloc] initWithCharacters:text_utf16 length:(NSUInteger)text_u16_len];
+      [ctx.imeMirrorText setString:(fresh != nil ? fresh : @"")];
+    } else {
+      [ctx.imeMirrorText setString:@""];
+    }
+    NSUInteger len = ctx.imeMirrorText.length;
+    NSUInteger s0 = (sel_start_u16 > 0) ? (NSUInteger)sel_start_u16 : 0U;
+    if (s0 > len) s0 = len;
+    NSUInteger sl = (sel_len_u16 > 0) ? (NSUInteger)sel_len_u16 : 0U;
+    if (sl > len - s0) sl = len - s0;
+    ctx.imeSelectedRange = nb_align_surrogate_range(ctx.imeMirrorText, s0, s0 + sl);
+
+    if (!ctx.imeActive || marked_start_u16 < 0 || marked_len_u16 <= 0) {
+      ctx.imeMarkedRange = NSMakeRange(NSNotFound, 0);
+    } else {
+      NSUInteger m0 = (NSUInteger)marked_start_u16;
+      if (m0 > len) m0 = len;
+      NSUInteger ml = (NSUInteger)marked_len_u16;
+      if (ml > len - m0) ml = len - m0;
+      NSRange aligned_m = nb_align_surrogate_range(ctx.imeMirrorText, m0, m0 + ml);
+      ctx.imeMarkedRange = (aligned_m.length > 0) ? aligned_m : NSMakeRange(NSNotFound, 0);
+    }
+  }
+}
+
+void nb_host_window_sync_ime_geometry(
+    int64_t window_handle,
+    uint32_t ime_session_id,
+    int32_t caret_utf16,
+    float caret_x_pt,
+    float caret_y_pt,
+    float caret_w_pt,
+    float caret_h_pt,
+    int32_t invalidate_coords) {
+  if (window_handle == 0) return;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ime_session_id != ctx.imeSessionId) {
+      return;
+    }
+    if (caret_utf16 < 0) {
+      ctx.imeGeometryValid = NO;
+      ctx.imeCaretUtf16 = NSNotFound;
+      return;
+    }
+    CGFloat x = isfinite(caret_x_pt) ? (CGFloat)caret_x_pt : 0.0;
+    CGFloat y = isfinite(caret_y_pt) ? (CGFloat)caret_y_pt : 0.0;
+    CGFloat w = (isfinite(caret_w_pt) && caret_w_pt > 0.0f) ? (CGFloat)caret_w_pt : 1.5;
+    CGFloat h = (isfinite(caret_h_pt) && caret_h_pt > 0.0f) ? (CGFloat)caret_h_pt : 16.0;
+    ctx.imeCaretRectPt = NSMakeRect(x, y, w, h);
+    ctx.imeCaretUtf16 = (NSUInteger)caret_utf16;
+    ctx.imeGeometrySessionId = ime_session_id;
+    ctx.imeGeometryValid = YES;
+    if (invalidate_coords != 0 && ctx.metalView != nil) {
+      [[ctx.metalView inputContext] invalidateCharacterCoordinates];
+    }
+  }
+}
+
+int32_t nb_host_ime_spill_info(
+    int64_t app_handle,
+    uint64_t spill_id,
+    int32_t *out_meta7) {
+  if (app_handle == 0 || spill_id == 0ULL || out_meta7 == NULL) return 0;
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbImeSpillPayload *p = app.imeSpills[@(spill_id)];
+    if (p == nil) return 0;
+    NSUInteger ulen = (p.text != nil) ? p.text.length : 0U;
+    NSUInteger cl_count =
+        (p.clausesData != nil) ? (p.clausesData.length / sizeof(NbWireClause)) : 0U;
+    if (ulen > (NSUInteger)0x3FFFFFFF || cl_count > (NSUInteger)0x1FFFFFFF) {
+      return 0;
+    }
+    out_meta7[0] = p.kind;
+    out_meta7[1] = p.replStart;
+    out_meta7[2] = p.replLen;
+    out_meta7[3] = p.selStart;
+    out_meta7[4] = p.selLen;
+    out_meta7[5] = (int32_t)ulen;
+    out_meta7[6] = (int32_t)cl_count;
+    return 1;
+  }
+}
+
+int32_t nb_host_ime_spill_take(
+    int64_t app_handle,
+    uint64_t spill_id,
+    uint16_t *out_utf16,
+    int32_t utf16_cap,
+    uint32_t *out_clauses3,
+    int32_t clause_cap) {
+  if (app_handle == 0 || spill_id == 0ULL || utf16_cap < 0 || clause_cap < 0) return 0;
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbImeSpillPayload *p = app.imeSpills[@(spill_id)];
+    if (p == nil) return 0;
+    NSUInteger ulen = (p.text != nil) ? p.text.length : 0U;
+    NSUInteger cl_count =
+        (p.clausesData != nil) ? (p.clausesData.length / sizeof(NbWireClause)) : 0U;
+    if (ulen > (NSUInteger)utf16_cap || cl_count > (NSUInteger)clause_cap) {
+      return 0;
+    }
+    if (ulen > 0U) {
+      if (out_utf16 == NULL) return 0;
+      [p.text getCharacters:out_utf16 range:NSMakeRange(0, ulen)];
+    }
+    if (cl_count > 0U) {
+      if (out_clauses3 == NULL) return 0;
+      const NbWireClause *cls = (const NbWireClause *)p.clausesData.bytes;
+      for (NSUInteger i = 0U; i < cl_count; i++) {
+        out_clauses3[i * 3U + 0U] = cls[i].start;
+        out_clauses3[i * 3U + 1U] = cls[i].len;
+        out_clauses3[i * 3U + 2U] = cls[i].style;
+      }
+    }
+    [app.imeSpills removeObjectForKey:@(spill_id)];
+    return 1;
+  }
+}
+
+void nb_host_window_discard_ime(int64_t window_handle, uint32_t ime_session_id) {
+  if (window_handle == 0) return;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ime_session_id != 0U && ime_session_id != ctx.imeSessionId) {
+      return;
+    }
+    nb_window_discard_ime_internal(ctx);
+  }
+}
+
+void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
+  if (window_handle == 0) return;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    int32_t clamped = (cursor_kind >= 0 && cursor_kind <= 2) ? cursor_kind : 0;
+    ctx.desiredCursorKind = clamped;
+    // Only call [cursor set] immediately when this window is key and pointer is inside it.
+    if (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow && ctx.pointerInside) {
+      [nb_nscursor_for_kind(clamped) set];
+    }
+  }
+}
+
+uint32_t nb_host_window_metrics_gen(int64_t window_handle) {
+  if (window_handle == 0) return 0U;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    return ctx.metricsGen;
+  }
+}
+
+void nb_host_window_set_drag_rects(
+    int64_t window_handle,
+    uint32_t metrics_gen,
+    const float *rects_xywh,
+    int32_t rect_count) {
+  if (window_handle == 0) return;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (metrics_gen != ctx.metricsGen) {
+      // Stale drag rects from an older resize/backing generation: drop safely.
+      return;
+    }
+    [ctx.dragRects removeAllObjects];
+    ctx.dragRectsMetricsGen = metrics_gen;
+    if (rects_xywh == NULL || rect_count <= 0) {
+      return;
+    }
+    int32_t capped = (rect_count > 256) ? 256 : rect_count;
+    for (int32_t i = 0; i < capped; i++) {
+      float x = rects_xywh[i * 4 + 0];
+      float y = rects_xywh[i * 4 + 1];
+      float w = rects_xywh[i * 4 + 2];
+      float h = rects_xywh[i * 4 + 3];
+      if (isfinite(x) && isfinite(y) && isfinite(w) && isfinite(h) && w > 0.0f && h > 0.0f) {
+        [ctx.dragRects addObject:[NSValue valueWithRect:NSMakeRect(x, y, w, h)]];
+      }
+    }
+  }
+}
+
+int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_insets) {
+  if (window_handle == 0 || out_insets == NULL) return 0;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.nsWindow == nil || ctx.metalView == nil) return 0;
+    NSRect layoutInView = [ctx.metalView convertRect:ctx.nsWindow.contentLayoutRect fromView:nil];
+    float titlebar_h = (layoutInView.origin.y > 0.0) ? (float)layoutInView.origin.y : 0.0f;
+    float safe_left = 0.0f;
+    NSWindowButton btns[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+    for (int i = 0; i < 3; i++) {
+      NSButton *b = [ctx.nsWindow standardWindowButton:btns[i]];
+      if (b != nil && !b.hidden && b.superview != nil) {
+        NSRect br = [ctx.metalView convertRect:b.frame fromView:b.superview];
+        float right = (float)(br.origin.x + br.size.width + 8.0);
+        if (right > safe_left) {
+          safe_left = right;
+        }
+      }
+    }
+    out_insets[0] = titlebar_h;
+    out_insets[1] = safe_left;
+    return 1;
+  }
+}
+
+void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled) {
+  if (window_handle == 0) return;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.nsWindow == nil) return;
+    NSWindowStyleMask mask = ctx.nsWindow.styleMask;
+    if (enabled != 0) {
+      mask |= NSWindowStyleMaskFullSizeContentView;
+      ctx.nsWindow.styleMask = mask;
+      ctx.nsWindow.titlebarAppearsTransparent = YES;
+      ctx.nsWindow.titleVisibility = NSWindowTitleHidden;
+    } else {
+      mask &= ~NSWindowStyleMaskFullSizeContentView;
+      ctx.nsWindow.styleMask = mask;
+      ctx.nsWindow.titlebarAppearsTransparent = NO;
+      ctx.nsWindow.titleVisibility = NSWindowTitleVisible;
+    }
+    if (ctx.metalView != nil) {
+      [ctx.metalView syncDrawableMetricsAndEmit:NO];
+    }
+  }
+}
+
+static int32_t nb_pasteboard_set_utf16(NSPasteboard *pb, const uint16_t *utf16, int32_t len) {
+  if (pb == nil || len < 0) return 0;
+  NSString *s = (utf16 != NULL && len > 0)
+                    ? [[NSString alloc] initWithCharacters:utf16 length:(NSUInteger)len]
+                    : @"";
+  if (s == nil) return 0;
+  [pb clearContents];
+  return [pb setString:s forType:NSPasteboardTypeString] ? 1 : 0;
+}
+
+static int32_t nb_pasteboard_get_utf16(NSPasteboard *pb, uint16_t *out_utf16, int32_t cap_u16) {
+  if (pb == nil) return -1;
+  NSString *s = [pb stringForType:NSPasteboardTypeString];
+  if (s == nil) {
+    return 0;
+  }
+  NSUInteger len = s.length;
+  if (len > (NSUInteger)INT32_MAX) {
+    return -1;
+  }
+  if (out_utf16 != NULL && cap_u16 > 0) {
+    NSUInteger copy_n = (len < (NSUInteger)cap_u16) ? len : (NSUInteger)cap_u16;
+    [s getCharacters:out_utf16 range:NSMakeRange(0, copy_n)];
+  }
+  return (int32_t)len;
+}
+
+int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len) {
+  @autoreleasepool {
+    return nb_pasteboard_set_utf16([NSPasteboard generalPasteboard], utf16, len);
+  }
+}
+
+int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16) {
+  @autoreleasepool {
+    return nb_pasteboard_get_utf16([NSPasteboard generalPasteboard], out_utf16, cap_u16);
+  }
+}
+
+int32_t nb_host_test_clipboard_set_utf16(const uint16_t *utf16, int32_t len) {
+  @autoreleasepool {
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:@"z23cc.nativebit.test.pasteboard"];
+    return nb_pasteboard_set_utf16(pb, utf16, len);
+  }
+}
+
+int32_t nb_host_test_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16) {
+  @autoreleasepool {
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:@"z23cc.nativebit.test.pasteboard"];
+    return nb_pasteboard_get_utf16(pb, out_utf16, cap_u16);
+  }
+}
+
+int32_t nb_host_test_simulate_ime_session(int64_t window_handle) {
+  if (window_handle == 0) return 0;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.metalView == nil || ctx.app == nil) return 0;
+    NbMetalView *v = ctx.metalView;
+
+    // 0a. Before activation (session 0, imeActive=NO), insertText MUST be rejected without
+    //     mutating mirror, hostEditSeq, or eventBuffer.
+    NSUInteger bufBefore = ctx.app.eventBuffer.length;
+    [v insertText:@"X" replacementRange:NSMakeRange(NSNotFound, 0)];
+    if (ctx.hostEditSeq != 0ULL || ctx.imeMirrorText.length != 0 ||
+        ctx.app.eventBuffer.length != bufBefore) {
+      return -9;
+    }
+
+    // 0b. Initialize session 7 via public sync_ime_model and verify stale session 6 is rejected!
+    const uint16_t init_hi[2] = {'H', 'i'};
+    nb_host_window_sync_ime_model(window_handle, 1, 7U, 10ULL, init_hi, 2, 2, 0, -1, 0);
+    const uint16_t stale_s6[1] = {'Z'};
+    nb_host_window_sync_ime_model(window_handle, 1, 6U, 99ULL, stale_s6, 1, 1, 0, -1, 0);
+    if (ctx.imeSessionId != 7U || ![ctx.imeMirrorText isEqualToString:@"Hi"]) {
+      return -10;
+    }
+
+    // 1. Simulate keyDown capture with attributed SetMarkedText (2 clauses) + noop: (dropped) + all 23 selectors
+    NSMutableAttributedString *marked = [[NSMutableAttributedString alloc] initWithString:@"nihao"];
+    [marked addAttribute:NSMarkedClauseSegmentAttributeName value:@(0) range:NSMakeRange(0, 2)];
+    [marked addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:NSMakeRange(0, 2)];
+    [marked addAttribute:NSMarkedClauseSegmentAttributeName value:@(1) range:NSMakeRange(2, 3)];
+    [marked addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleThick) range:NSMakeRange(2, 3)];
+
+    uint64_t seq0 = ctx.hostEditSeq;
+    ctx.imeCapturedBudgetRemaining = NB_MAX_EVENT_RECORD_BYTES - 44U;
+    [ctx.imeCapturedInterps removeAllObjects];
+    ctx.imeCapturingKey = YES;
+    [v setMarkedText:marked selectedRange:NSMakeRange(2, 3) replacementRange:NSMakeRange(NSNotFound, 0)];
+    SEL all_sels[24] = {
+        @selector(moveLeft:),
+        @selector(moveRight:),
+        @selector(moveUp:),
+        @selector(moveDown:),
+        @selector(deleteBackward:),
+        @selector(deleteForward:),
+        @selector(insertNewline:),
+        @selector(insertTab:),
+        @selector(insertBacktab:),
+        @selector(cancelOperation:),
+        @selector(moveToLeftEndOfLine:),
+        @selector(moveToRightEndOfLine:),
+        @selector(noop:), // interleaved noop: MUST be dropped without dropping siblings
+        @selector(moveLeftAndModifySelection:),
+        @selector(moveRightAndModifySelection:),
+        @selector(moveUpAndModifySelection:),
+        @selector(moveDownAndModifySelection:),
+        @selector(deleteWordBackward:),
+        @selector(deleteWordForward:),
+        @selector(deleteToBeginningOfLine:),
+        @selector(moveWordLeft:),
+        @selector(moveWordRight:),
+        @selector(moveToLeftEndOfLineAndModifySelection:),
+        @selector(moveToRightEndOfLineAndModifySelection:),
+    };
+    for (int i = 0; i < 24; i++) {
+      [v doCommandBySelector:all_sels[i]];
+    }
+    ctx.imeCapturingKey = NO;
+    nb_event_append_key_with_interps(
+        ctx.app, ctx.windowId, nb_host_now_ns(), 45U, 0U, 0U, 0U, ctx.imeSessionId,
+        ctx.hostEditSeq, @"n", ctx.imeCapturedInterps);
+    if (ctx.hostEditSeq > seq0) {
+      nb_record_pending_edit_watermark(ctx, ctx.hostEditSeq);
+    }
+    [ctx.imeCapturedInterps removeAllObjects];
+
+    // Verify synchronous mirror, attributedSubstringForProposedRange, and atomic firstRectForCharacterRange!
+    NSRange actual = NSMakeRange(0, 0);
+    NSAttributedString *sub = [v attributedSubstringForProposedRange:NSMakeRange(0, 7) actualRange:&actual];
+    if (sub == nil || ![sub.string isEqualToString:@"Hinihao"] || actual.location != 0 || actual.length != 7) {
+      return -1;
+    }
+    // Before sync_ime_geometry: firstRect MUST report unavailable {NSNotFound, 0} + NSZeroRect
+    NSRange frBefore = NSMakeRange(0, 0);
+    NSRect rectBefore = [v firstRectForCharacterRange:NSMakeRange(0, 5) actualRange:&frBefore];
+    if (frBefore.location != NSNotFound || frBefore.length != 0 || !NSEqualRects(rectBefore, NSZeroRect)) {
+      return -11;
+    }
+    nb_host_window_sync_ime_geometry(window_handle, 7U, 2, 40.0f, 60.0f, 1.5f, 18.0f, 0);
+    NSRange frAfter = NSMakeRange(0, 0);
+    (void)[v firstRectForCharacterRange:NSMakeRange(0, 5) actualRange:&frAfter];
+    if (frAfter.location != 2 || frAfter.length != 0) {
+      return -12;
+    }
+
+    // 2. Burst 2nd edit (external candidate-window mouse commit -> keycode=0xFFFFFFFF, SYNTHETIC_IME_ONLY)
+    //    hostEditSeq goes 10 -> 11 -> 12; verify stale confirmed=10 and 11 are BOTH refused!
+    [v insertText:@"你好" replacementRange:NSMakeRange(NSNotFound, 0)];
+    if (![ctx.imeMirrorText isEqualToString:@"Hi你好"] || [v hasMarkedText] || ctx.hostEditSeq != 12ULL) {
+      return -2;
+    }
+    nb_host_window_sync_ime_model(window_handle, 1, 7U, 10ULL, init_hi, 2, 2, 0, -1, 0);
+    nb_host_window_sync_ime_model(window_handle, 1, 7U, 11ULL, init_hi, 2, 2, 0, -1, 0);
+    if (![ctx.imeMirrorText isEqualToString:@"Hi你好"]) {
+      return -3;
+    }
+    // Equal confirmed_edit_seq (12 == 12) MUST be accepted!
+    const uint16_t ok_sync[3] = {'O', 'k', '!'};
+    nb_host_window_sync_ime_model(window_handle, 1, 7U, 12ULL, ok_sync, 3, 3, 0, -1, 0);
+    if (![ctx.imeMirrorText isEqualToString:@"Ok!"]) {
+      return -4;
+    }
+
+    // 3. Oversized setMarkedText (28000 'a' + '🚀' = 28002 UTF-16) + 300 distinct alternating clauses:
+    //    MUST transfer 100% LOSSLESSLY via SpillRef (zero truncation, zero clause loss!).
+    NSMutableString *hugeStr = [NSMutableString stringWithCapacity:28002];
+    for (int i = 0; i < 28000; i++) {
+      [hugeStr appendString:@"a"];
+    }
+    [hugeStr appendString:@"🚀"];
+    NSMutableAttributedString *hugeAttr = [[NSMutableAttributedString alloc] initWithString:hugeStr];
+    for (int c = 0; c < 300; c++) {
+      NSRange r = (c < 299) ? NSMakeRange((NSUInteger)c, 1U)
+                            : NSMakeRange((NSUInteger)c, hugeStr.length - (NSUInteger)c);
+      [hugeAttr addAttribute:NSMarkedClauseSegmentAttributeName value:@(c) range:r];
+      NSUnderlineStyle st = (c % 2 == 1) ? NSUnderlineStyleThick : NSUnderlineStyleSingle;
+      [hugeAttr addAttribute:NSUnderlineStyleAttributeName value:@(st) range:r];
+    }
+    [v setMarkedText:hugeAttr
+        selectedRange:NSMakeRange(NSNotFound, 0)
+     replacementRange:NSMakeRange(NSNotFound, 0)];
+    if (ctx.imeMarkedRange.length != 28002 || ctx.imeSelectedRange.location != 3 + 28002 ||
+        ![ctx.imeMirrorText hasSuffix:@"🚀"]) {
+      return -5;
+    }
+
+    // 4. External UnmarkText: committed mirror MUST preserve all 28005 UTF-16 units including trailing '🚀'!
+    [v unmarkText];
+    if ([v hasMarkedText] || ctx.hostEditSeq != 14ULL ||
+        ctx.imeMirrorText.length != 28005 || ![ctx.imeMirrorText hasSuffix:@"🚀"]) {
+      return -6;
+    }
     return 4;
   }
 }

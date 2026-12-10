@@ -14,6 +14,93 @@ pub let mod_alt : UInt32 = 4U
 pub let mod_meta : UInt32 = 8U
 
 ///|
+/// Sentinel `keycode` used for synthetic non-hardware IME callbacks (e.g. candidate-window click).
+/// Never collides with real macOS hardware `kVK_ANSI_A` (`0x00`).
+pub let key_code_synthetic_ime : UInt32 = 0xFFFFFFFFU
+
+///|
+pub let key_flag_composing_before : UInt32 = 1U
+
+///|
+pub let key_flag_synthetic_ime_only : UInt32 = 2U
+
+///|
+pub let clause_style_unselected : UInt32 = 0U
+
+///|
+pub let clause_style_selected : UInt32 = 1U
+
+///|
+/// Frozen `KeyInterp::Selector` code table (`docs/phase2-spec.md` §1.1, codes 1..23).
+pub let sel_move_left : UInt32 = 1U
+
+///|
+pub let sel_move_right : UInt32 = 2U
+
+///|
+pub let sel_move_up : UInt32 = 3U
+
+///|
+pub let sel_move_down : UInt32 = 4U
+
+///|
+pub let sel_delete_backward : UInt32 = 5U
+
+///|
+pub let sel_delete_forward : UInt32 = 6U
+
+///|
+pub let sel_insert_newline : UInt32 = 7U
+
+///|
+pub let sel_insert_tab : UInt32 = 8U
+
+///|
+pub let sel_insert_backtab : UInt32 = 9U
+
+///|
+pub let sel_cancel_operation : UInt32 = 10U
+
+///|
+pub let sel_move_to_beginning_of_line : UInt32 = 11U
+
+///|
+pub let sel_move_to_end_of_line : UInt32 = 12U
+
+///|
+pub let sel_move_left_and_modify_selection : UInt32 = 13U
+
+///|
+pub let sel_move_right_and_modify_selection : UInt32 = 14U
+
+///|
+pub let sel_move_up_and_modify_selection : UInt32 = 15U
+
+///|
+pub let sel_move_down_and_modify_selection : UInt32 = 16U
+
+///|
+pub let sel_delete_word_backward : UInt32 = 17U
+
+///|
+pub let sel_delete_word_forward : UInt32 = 18U
+
+///|
+pub let sel_delete_to_beginning_of_line : UInt32 = 19U
+
+///|
+pub let sel_move_word_left : UInt32 = 20U
+
+///|
+pub let sel_move_word_right : UInt32 = 21U
+
+///|
+pub let sel_move_to_beginning_of_line_and_modify_selection : UInt32 = 22U
+
+///|
+pub let sel_move_to_end_of_line_and_modify_selection : UInt32 = 23U
+
+///|
 #derive(Eq, Debug)
 pub(all) enum PointerPhase {
   Down
@@ -73,6 +160,7 @@ pub(all) enum KeyInterp {
   Selector(UInt32)
   SetMarkedText(Int32, Int32, Int32, Int32, String, Array[MarkedClause])
   UnmarkText
+  SpillRef(UInt64)
 }
 
 ///|
@@ -107,6 +195,9 @@ pub(all) enum HostEvent {
     UInt32, // modifiers
     KeyPhase,
     Bool, // composing_before
+    Bool, // synthetic_ime_only
+    UInt32, // ime_session_id
+    UInt64, // ime_edit_seq
     String, // unmod_chars
     Array[KeyInterp],
   )
@@ -296,7 +387,7 @@ pub fn decode_event_ring(
         )
       }
       3U => {
-        ensure_remaining(payload_off, 12, record_end)
+        ensure_remaining(payload_off, 24, record_end)
         let keycode = ev_read_u32_le(buf, payload_off)
         let modifiers = ev_read_u16_le(buf, payload_off + 4)
         let kp_raw = buf[payload_off + 6].to_uint()
@@ -306,10 +397,14 @@ pub fn decode_event_ring(
           2U => Repeat
           _ => raise UnknownEnumTag("KeyPhase", kp_raw)
         }
-        let composing_before = (buf[payload_off + 7].to_uint() & 1U) != 0U
+        let key_flags = buf[payload_off + 7].to_uint()
+        let composing_before = (key_flags & key_flag_composing_before) != 0U
+        let synthetic_ime_only = (key_flags & key_flag_synthetic_ime_only) != 0U
         let unmod_len = ev_read_u16_le(buf, payload_off + 8).reinterpret_as_int()
         let interp_count = ev_read_u16_le(buf, payload_off + 10).reinterpret_as_int()
-        let text_start = payload_off + 12
+        let ime_session_id = ev_read_u32_le(buf, payload_off + 12)
+        let ime_edit_seq = ev_read_u64_le(buf, payload_off + 16)
+        let text_start = payload_off + 24
         let unmod_chars = decode_utf16_le(
           buf, text_start, unmod_len, record_end,
         )
@@ -333,10 +428,18 @@ pub fn decode_event_ring(
               let repl_len = ev_read_u32_le(buf, sub_body + 4).reinterpret_as_int()
               let ulen = ev_read_u16_le(buf, sub_body + 8).reinterpret_as_int()
               let s = decode_utf16_le(buf, sub_body + 12, ulen, sub_end)
+              let consumed_end = advance_aligned4(
+                sub_body + 12,
+                ulen * 2,
+                sub_end,
+              )
+              guard consumed_end == sub_end else {
+                raise InvalidRecordLength(sub_len)
+              }
               interps.push(InsertText(repl_start, repl_len, s))
             }
             1U => {
-              ensure_remaining(sub_body, 4, sub_end)
+              guard sub_len == 8 else { raise InvalidRecordLength(sub_len) }
               interps.push(Selector(ev_read_u32_le(buf, sub_body)))
             }
             2U => {
@@ -360,21 +463,32 @@ pub fn decode_event_ring(
                 })
                 cl_off = cl_off + 12
               }
+              guard cl_off == sub_end else {
+                raise InvalidRecordLength(sub_len)
+              }
               interps.push(
                 SetMarkedText(
                   repl_start, repl_len, sel_start, sel_len, s, clauses,
                 ),
               )
             }
-            3U => interps.push(UnmarkText)
+            3U => {
+              guard sub_len == 4 else { raise InvalidRecordLength(sub_len) }
+              interps.push(UnmarkText)
+            }
+            4U => {
+              guard sub_len == 12 else { raise InvalidRecordLength(sub_len) }
+              interps.push(SpillRef(ev_read_u64_le(buf, sub_body)))
+            }
             _ => raise UnknownEnumTag("KeyInterp", tag)
           }
           cursor = sub_end
         }
+        guard cursor == record_end else { raise InvalidRecordLength(byte_len) }
         events.push(
           Key(
-            window_id, now_ns, keycode, modifiers, kphase, composing_before, unmod_chars,
-            interps,
+            window_id, now_ns, keycode, modifiers, kphase, composing_before, synthetic_ime_only,
+            ime_session_id, ime_edit_seq, unmod_chars, interps,
           ),
         )
       }

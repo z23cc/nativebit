@@ -408,7 +408,9 @@ test "decode_event_ring decodes Pointer, Scroll, composite Key (with IME & Emoji
   key_body.push(b'\x00')
   key_body.push(b'\x01')
   ev_w16(key_body, 1U)
-  ev_w16(key_body, 4U)
+  ev_w16(key_body, 5U)
+  ev_w32(key_body, 9U) // ime_session_id
+  ev_w64(key_body, 42UL) // ime_edit_seq
   ev_write_utf16(key_body, "a")
   ev_pad4(key_body)
 
@@ -440,6 +442,10 @@ test "decode_event_ring decodes Pointer, Scroll, composite Key (with IME & Emoji
   ev_w16(key_body, 3U)
   ev_w16(key_body, 4U)
 
+  ev_w16(key_body, 4U)
+  ev_w16(key_body, 12U)
+  ev_w64(key_body, 777UL)
+
   ev_w16(raw, 3U)
   ev_w16(raw, (16 + key_body.length()).reinterpret_as_uint())
   ev_w32(raw, 7U)
@@ -469,11 +475,12 @@ test "decode_event_ring decodes Pointer, Scroll, composite Key (with IME & Emoji
   )
   assert_eq(
     events[2],
-    Key(7U, 3000UL, 36U, @engine.mod_meta, Down, true, "a", [
+    Key(7U, 3000UL, 36U, @engine.mod_meta, Down, true, false, 9U, 42UL, "a", [
       InsertText(-1, 0, "🚀"),
       Selector(8U),
       SetMarkedText(-1, -1, 0, 2, "你好", [{ start: 0U, len: 2U, style: 1U, }]),
       UnmarkText,
+      SpillRef(777UL),
     ]),
   )
   assert_eq(events[3], Signal(7U, 4000UL, AppearanceChanged(true)))
@@ -696,4 +703,51 @@ test "reconcile preserves unchanged container measure_cache, unwrapped text avoi
   assert_true(
     shaper.calls > after_zero_calls && after_zero_calls > before_cr_calls,
   )
+}
+
+///|
+test "decode_event_ring rejects trailing slack in KeyInterp sub-records and Key records" {
+  // Build a valid Key record (16B hdr + 24B key fixed = 40B) with 1 Selector sub-record, then add 4B trailing slack
+  // Case A: Selector sub_len == 12 (expected 8) -> MUST raise InvalidRecordLength
+  let buf_sub : FixedArray[Byte] = FixedArray::make(52, b'\x00')
+  // Header: kind=3 (Key), len=52, win_id=1, now_ns=100
+  buf_sub[0] = b'\x03'
+  buf_sub[2] = b'\x34' // 52
+  buf_sub[4] = b'\x01'
+  buf_sub[8] = b'\x64'
+  // Key payload @16 (24B): keycode=45, mods=0, phase=0, flags=0, unmod_len=0, interp_count=1, sess=0, seq=0
+  buf_sub[16] = b'\x2d'
+  buf_sub[26] = b'\x01'
+  // Sub-record @40: tag=1 (Selector), sub_len=12 (4 bytes trailing slack!), selector_id=13
+  buf_sub[40] = b'\x01'
+  buf_sub[42] = b'\x0c'
+  buf_sub[44] = b'\x0d'
+  let mut err_sub = false
+  try {
+    let _ = @engine.decode_event_ring(buf_sub, byte_len=52)
+  } catch {
+    @engine.EventDecodeError::InvalidRecordLength(_) => err_sub = true
+    _ => ()
+  }
+  assert_true(err_sub)
+
+  // Case B: valid Selector (sub_len=8), but outer Key record has 4 trailing slack bytes (len=52 vs 48)
+  let buf_rec : FixedArray[Byte] = FixedArray::make(52, b'\x00')
+  buf_rec[0] = b'\x03'
+  buf_rec[2] = b'\x34' // 52 (4 bytes trailing slack after 48B body!)
+  buf_rec[4] = b'\x01'
+  buf_rec[8] = b'\x64'
+  buf_rec[16] = b'\x2d'
+  buf_rec[26] = b'\x01'
+  buf_rec[40] = b'\x01'
+  buf_rec[42] = b'\x08' // exact 8B Selector
+  buf_rec[44] = b'\x0d'
+  let mut err_rec = false
+  try {
+    let _ = @engine.decode_event_ring(buf_rec, byte_len=52)
+  } catch {
+    @engine.EventDecodeError::InvalidRecordLength(_) => err_rec = true
+    _ => ()
+  }
+  assert_true(err_rec)
 }

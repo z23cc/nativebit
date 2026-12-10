@@ -8,9 +8,17 @@ import {
 }
 
 // Values
+pub fn clipboard_get_text() -> String
+
+pub fn clipboard_set_text(String) -> Bool
+
 pub fn host_arc_enabled() -> Bool
 
 pub fn host_now_ns() -> UInt64
+
+pub fn test_clipboard_get_text() -> String
+
+pub fn test_clipboard_set_text(String) -> Bool
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -39,20 +47,39 @@ pub fn AppContext::new() -> Self raise HostError
 pub fn AppContext::poll_events(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> Array[@engine.HostEvent] raise HostError
 pub fn AppContext::test_enqueue_sample_events(Self, UInt32) -> Int32
 
+#derive(Eq, @debug.Debug)
+pub(all) enum CursorKind {
+  Arrow
+  IBeam
+  PointingHand
+}
+
 pub struct MacosTextShaper {
   // private fields
 }
+pub fn MacosTextShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
 pub fn MacosTextShaper::new(AppContext) -> Self
+pub fn MacosTextShaper::utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
 pub impl @engine.TextLayoutPort for MacosTextShaper
 
 pub struct NativeWindow {
   // private fields
 }
 pub fn NativeWindow::destroy(Self) -> Unit
+pub fn NativeWindow::discard_ime(Self, UInt32) -> Unit
+pub fn NativeWindow::ime_edit_seq(Self) -> UInt64
 pub fn NativeWindow::metrics(Self) -> (Int32, Int32, Float)
+pub fn NativeWindow::metrics_gen(Self) -> UInt32
 pub fn NativeWindow::new(AppContext, Bytes, Int32, Int32) -> Self raise HostError
+pub fn NativeWindow::set_cursor(Self, CursorKind) -> Unit
+pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
+pub fn NativeWindow::set_unified_titlebar(Self, Bool) -> Unit
 pub fn NativeWindow::show(Self) -> Unit
 pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
+pub fn NativeWindow::sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect, invalidate_coords? : Bool) -> Unit
+pub fn NativeWindow::sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
+pub fn NativeWindow::test_simulate_ime_session(Self) -> Int32
+pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
 pub fn NativeWindow::window_id(Self) -> UInt32
 
 pub struct OffscreenTarget {

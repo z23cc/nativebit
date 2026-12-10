@@ -165,11 +165,24 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
           ev_ns, phase, momentum, precise, x_pt, y_pt, dx_pt, dy_pt,
         )
       }
-      Key(_, _, keycode, modifiers, phase, composing_before, unmod_chars, _) => {
-        let _ = self.scene.apply_key(
-          keycode, modifiers, phase, composing_before, unmod_chars,
-        )
-      }
+      Key(
+        _,
+        _,
+        keycode,
+        modifiers,
+        phase,
+        composing_before,
+        synthetic_ime_only,
+        _,
+        _,
+        unmod_chars,
+        _,
+      ) =>
+        if !synthetic_ime_only {
+          let _ = self.scene.apply_key(
+            keycode, modifiers, phase, composing_before, unmod_chars,
+          )
+        }
       Signal(_, _, sig) => {
         match sig {
           WindowOccluded => self.occluded = true

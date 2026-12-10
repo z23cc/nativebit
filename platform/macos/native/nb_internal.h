@@ -104,6 +104,7 @@ typedef struct {
 @end
 
 @class NbWindowContext;
+@class NbImeSpillPayload;
 
 @interface NbAppContext : NSObject {
 @public
@@ -120,7 +121,9 @@ typedef struct {
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSValue *> *glyphCache;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbHostShapedParagraph *> *shapeTable;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbWindowContext *> *windows;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbImeSpillPayload *> *imeSpills;
 @property(nonatomic, strong) NSMutableData *eventBuffer;
+@property(nonatomic, assign) uint64_t nextSpillId;
 @property(nonatomic, assign) uint32_t nextShapeId;
 @property(nonatomic, assign) uint32_t nextWindowId;
 @property(nonatomic, assign) uint32_t nextPointerSeqId;

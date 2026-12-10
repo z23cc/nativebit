@@ -786,7 +786,7 @@ test "M1.2 Exit Gate 1: PaintPatch/StateMask zero-view hover/active, Disabled ga
   // 4. Tab traversal consuming HostEvent::Key.chord (skips disabled btn_b; IME composing ignored)
   // composing_before=true MUST NOT steal Tab
   let _ = rt.frame(
-    [Key(1U, 4000UL, 48U, 0U, Down, true, "\t", [])],
+    [Key(1U, 4000UL, 48U, 0U, Down, true, false, 0U, 0UL, "\t", [])],
     4000UL,
     shaper,
     capture_submit,
@@ -797,7 +797,7 @@ test "M1.2 Exit Gate 1: PaintPatch/StateMask zero-view hover/active, Disabled ga
   let before_layout_a = rt.scene().layout_rect(btn_a)
   assert_eq(
     rt.frame(
-      [Key(1U, 4100UL, 48U, 0U, Down, false, "\t", [])],
+      [Key(1U, 4100UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
       4100UL,
       shaper,
       capture_submit,
@@ -836,7 +836,7 @@ test "M1.2 Exit Gate 1: PaintPatch/StateMask zero-view hover/active, Disabled ga
 
   // Tab #2 -> skips disabled btn_b, lands directly on btn_c!
   let _ = rt.frame(
-    [Key(1U, 4300UL, 48U, 0U, Down, false, "\t", [])],
+    [Key(1U, 4300UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
     4300UL,
     shaper,
     capture_submit,
@@ -845,7 +845,21 @@ test "M1.2 Exit Gate 1: PaintPatch/StateMask zero-view hover/active, Disabled ga
 
   // Shift+Tab -> wraps back to btn_a (skipping disabled btn_b)
   let _ = rt.frame(
-    [Key(1U, 4400UL, 48U, @engine.mod_shift, Down, false, "\t", [])],
+    [
+      Key(
+        1U,
+        4400UL,
+        48U,
+        @engine.mod_shift,
+        Down,
+        false,
+        false,
+        0U,
+        0UL,
+        "\t",
+        [],
+      ),
+    ],
     4400UL,
     shaper,
     capture_submit,
@@ -1686,21 +1700,21 @@ test "P2 cleanup regressions: -1 unconstrained text sentinel and Tab visibility 
 
   // Tab #1 -> vis1; Tab #2 -> vis2 (skips zero-w and clipped-btn!); Tab #3 wraps to vis1
   let _ = rt.frame(
-    [Key(1U, 2000UL, 48U, 0U, Down, false, "\t", [])],
+    [Key(1U, 2000UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
     2000UL,
     sh,
     fn(_) { Accepted },
   )
   assert_eq(rt.scene().focused_id(), vis1)
   let _ = rt.frame(
-    [Key(1U, 3000UL, 48U, 0U, Down, false, "\t", [])],
+    [Key(1U, 3000UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
     3000UL,
     sh,
     fn(_) { Accepted },
   )
   assert_eq(rt.scene().focused_id(), vis2)
   let _ = rt.frame(
-    [Key(1U, 4000UL, 48U, 0U, Down, false, "\t", [])],
+    [Key(1U, 4000UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
     4000UL,
     sh,
     fn(_) { Accepted },
@@ -1715,7 +1729,7 @@ test "P2 cleanup regressions: -1 unconstrained text sentinel and Tab visibility 
     fn(_) { Accepted },
   )
   let _ = rt.frame(
-    [Key(1U, 6000UL, 48U, 0U, Down, false, "\t", [])],
+    [Key(1U, 6000UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
     6000UL,
     sh,
     fn(_) { Accepted },

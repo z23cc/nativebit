@@ -550,7 +550,9 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
   assert_true(
     evs[1] is Scroll(7U, _, Changed, None, true, 0U, 120.5, 44.25, 0.0, 28.0),
   )
-  assert_true(evs[2] is Key(7U, _, 48U, 8U, Down, false, "🚀", _))
+  assert_true(
+    evs[2] is Key(7U, _, 48U, 8U, Down, false, false, 0U, 0UL, "🚀", _),
+  )
   assert_true(evs[3] is Signal(7U, _, ViewportChanged(1600, 1200, 2.0)))
   // Queue drained cleanly
   assert_eq(app.poll_events(wait_ms=0).length(), 0)
@@ -1014,5 +1016,240 @@ test "M1.1 Exit Gates 3 & 4: 5,001-node full pipeline regression and Light/Dark 
   let ratio = Float::from_int(light_ink) / Float::from_int(dark_ink)
   assert_true(ratio > (0.65 : Float) && ratio < (1.45 : Float))
 
+  app.destroy()
+}
+
+///|
+test "Phase 2 P2.1 exit gates: NSTextInputClient mirror & KeyInterp wire round-trip, CoreText caret_x/utf16_for_x, cursor/titlebar/clipboard" {
+  let app = @macos_host.AppContext::new()
+  let shaper = @macos_host.MacosTextShaper::new(app)
+
+  // 1. Real NbMetalView <NSTextInputClient> simulation + edit_seq fencing + KeyInterp decode
+  let win = @macos_host.NativeWindow::new(app, b"P2.1 Gate", 480, 320)
+  // Drain any initial bootstrap signals before simulating IME session
+  let _ = app.poll_events(wait_ms=0)
+  assert_eq(win.test_simulate_ime_session(), 4)
+  // All 4 IME records are still undrained in eventBuffer -> drainedEditSeq MUST remain at 10!
+  assert_eq(win.ime_edit_seq(), 10UL)
+
+  let keys : Array[@engine.HostEvent] = []
+  let mut drain_iters = 0
+  while drain_iters < 8 {
+    let batch = app.poll_events(wait_ms=0)
+    if batch.length() == 0 {
+      break
+    }
+    for ev in batch {
+      if ev is Key(_, _, _, _, _, _, _, _, _, _, _) {
+        keys.push(ev)
+      }
+    }
+    drain_iters = drain_iters + 1
+  }
+  // Once all 4 IME records are drained, drainedEditSeq MUST advance to 14!
+  assert_eq(win.ime_edit_seq(), 14UL)
+  assert_eq(keys.length(), 4)
+
+  // Event 0: keyDown capture (session=7, seq=11) with 2 attributed MarkedClauses + all 23 selectors (noop: dropped)
+  match keys[0] {
+    Key(_, _, 45U, 0U, Down, false, false, 7U, 11UL, "n", interps) => {
+      assert_eq(interps.length(), 24)
+      assert_true(
+        interps[0]
+        is SetMarkedText(
+          -1,
+          0,
+          2,
+          3,
+          "nihao",
+          [
+            { start: 0U, len: 2U, style: 0U, },
+            { start: 2U, len: 3U, style: 1U, },
+          ],
+        ),
+      )
+      for s = 1; s <= 23; s = s + 1 {
+        assert_eq(
+          interps[s],
+          @engine.KeyInterp::Selector(s.reinterpret_as_uint()),
+        )
+      }
+    }
+    _ => fail("unexpected keys[0]")
+  }
+  // Event 1: external candidate-window mouse commit (session=7, seq=12, keycode=0xFFFFFFFF, synthetic_ime_only=true)
+  assert_true(
+    keys[1]
+    is Key(
+      _,
+      _,
+      0xFFFFFFFFU,
+      0U,
+      Down,
+      true,
+      true,
+      7U,
+      12UL,
+      "",
+      [InsertText(-1, 0, "你好")],
+    ),
+  )
+  // Event 2: oversized 28,002 UTF-16 setMarkedText (28000 'a' + '🚀') + 300 distinct alternating clauses
+  //          delivered 100% LOSSLESSLY via SpillRef (zero truncation, zero clause merging!)
+  match keys[2] {
+    Key(
+      _,
+      _,
+      0xFFFFFFFFU,
+      0U,
+      Down,
+      false,
+      true,
+      7U,
+      13UL,
+      "",
+      [SetMarkedText(-1, 0, 28002, 0, s, clauses)],
+    ) => {
+      assert_eq(s.length(), 28002)
+      assert_true(s.has_suffix("🚀"))
+      assert_eq(clauses.length(), 300)
+      assert_eq(clauses[0].start, 0U)
+      assert_eq(clauses[0].len, 1U)
+      assert_eq(clauses[0].style, 0U)
+      assert_eq(clauses[298].start, 298U)
+      assert_eq(clauses[298].style, 0U)
+      assert_eq(clauses[299].start, 299U)
+      assert_eq(clauses[299].len, 28002U - 299U)
+      assert_eq(clauses[299].style, 1U)
+    }
+    _ => fail("unexpected keys[2]")
+  }
+  // Event 3: external UnmarkText (session=7, seq=14)
+  assert_true(
+    keys[3]
+    is Key(_, _, 0xFFFFFFFFU, 0U, Down, true, true, 7U, 14UL, "", [UnmarkText]),
+  )
+
+  // Session-advance queue purge check (prevents stale session-7 edits/spills leaking into session 8):
+  let win_purge = @macos_host.NativeWindow::new(app, b"P2.1 Purge", 320, 200)
+  let _ = app.poll_events(wait_ms=0)
+  assert_eq(win_purge.test_simulate_ime_session(), 4)
+  // Without polling session-7 events, advance directly to session 8 -> stale IME events & spills purged!
+  win_purge.sync_ime_model(false, 8U, 0UL, "", 0, 0, -1, 0)
+  assert_eq(win_purge.ime_edit_seq(), 0UL)
+  let post_purge = app.poll_events(wait_ms=0)
+  for ev in post_purge {
+    match ev {
+      Key(wid, _, _, _, _, _, _, _, _, _, _) =>
+        assert_true(wid != win_purge.window_id())
+      _ => ()
+    }
+  }
+  // Stale session 7 sync MUST NOT resurrect session 7 or alter seq!
+  win_purge.sync_ime_model(true, 7U, 999UL, "Hi", 2, 0, -1, 0)
+  assert_eq(win_purge.ime_edit_seq(), 0UL)
+  win_purge.destroy()
+
+  // Geometry channel (with atomic caret_utf16) & explicit discard_ime are headless-safe
+  win.sync_ime_geometry(
+    7U,
+    2,
+    @nb.Rect::new(40.0, 60.0, 1.5, 18.0),
+    invalidate_coords=true,
+  )
+  win.discard_ime(7U)
+
+  // 2. Unified titlebar insets, versioned drag_rects, and cursor control
+  win.set_unified_titlebar(true)
+  let (tb_h, safe_left) = win.titlebar_insets()
+  assert_true(tb_h > 0.0 && safe_left > 50.0)
+  let mgen = win.metrics_gen()
+  assert_true(mgen >= 1U)
+  win.set_drag_rects(mgen, [@nb.Rect::new(safe_left, 0.0, 200.0, tb_h)])
+  win.set_drag_rects(mgen + 99U, []) // stale/mismatched gen ignored safely
+  win.set_cursor(IBeam)
+  win.set_cursor(PointingHand)
+  win.set_cursor(Arrow)
+
+  // 3. CoreText caret_x_for_utf16 & utf16_for_x (multi-line, empty line, surrogate pair, stale shape)
+  let para = @engine.TextLayoutPort::shape_paragraph(
+    shaper, "Hello 🚀\n\nWorld", 16.0, -1.0,
+  )
+  assert_eq(para.lines.length(), 3)
+  let ln0 = para.lines[0]
+  let ln1 = para.lines[1]
+  let ln2 = para.lines[2]
+  assert_eq(ln0.utf16_start, 0)
+  assert_eq(ln0.utf16_len, 8) // "Hello " (6) + "🚀" (2)
+  assert_eq(ln1.utf16_len, 0) // blank middle line
+
+  let x0 = shaper.caret_x_for_utf16(para.shape_id, 0, 0)
+  let x6 = shaper.caret_x_for_utf16(para.shape_id, 0, 6)
+  let x8 = shaper.caret_x_for_utf16(para.shape_id, 0, 8)
+  assert_eq(x0, Some((0.0 : Float)))
+  assert_true(x6 is Some(_))
+  assert_true(x8 is Some(_))
+  assert_true(x8.unwrap() > x6.unwrap() && x6.unwrap() > 10.0)
+  // Round-trip utf16_for_x at start, before emoji, past end, +Inf, and -Inf
+  assert_eq(shaper.utf16_for_x(para.shape_id, 0, 0.0), Some(0))
+  assert_eq(shaper.utf16_for_x(para.shape_id, 0, x6.unwrap()), Some(6))
+  assert_eq(shaper.utf16_for_x(para.shape_id, 0, 1000.0), Some(8))
+  let pos_inf : Float = (1.0 : Float) / (0.0 : Float)
+  let neg_inf : Float = (-1.0 : Float) / (0.0 : Float)
+  assert_eq(shaper.utf16_for_x(para.shape_id, 0, pos_inf), Some(8))
+  assert_eq(shaper.utf16_for_x(para.shape_id, 0, neg_inf), Some(0))
+  // Soft-wrapped paragraph: line 1 has non-zero paragraph-absolute utf16_start and monotonic caret_x
+  let wrapped = @engine.TextLayoutPort::shape_paragraph(
+    shaper, "Hello world soft wrap check", 16.0, 60.0,
+  )
+  assert_true(wrapped.lines.length() >= 2)
+  let wln1 = wrapped.lines[1]
+  assert_true(wln1.utf16_start > 0 && wln1.utf16_len > 0)
+  let wx0 = shaper.caret_x_for_utf16(wrapped.shape_id, 1, wln1.utf16_start)
+  let wx_end = shaper.caret_x_for_utf16(
+    wrapped.shape_id,
+    1,
+    wln1.utf16_start + wln1.utf16_len,
+  )
+  assert_eq(wx0, Some((0.0 : Float)))
+  assert_true(wx_end is Some(_) && wx_end.unwrap() > 10.0)
+  assert_eq(
+    shaper.utf16_for_x(wrapped.shape_id, 1, pos_inf),
+    Some(wln1.utf16_start + wln1.utf16_len),
+  )
+  // Blank line (ct_line == NULL) returns Some(0.0) and Some(ln1.utf16_start)
+  assert_eq(
+    shaper.caret_x_for_utf16(para.shape_id, 1, ln1.utf16_start),
+    Some((0.0 : Float)),
+  )
+  assert_eq(shaper.utf16_for_x(para.shape_id, 1, 50.0), Some(ln1.utf16_start))
+  // Line 2 uses paragraph-absolute UTF-16 offsets
+  assert_eq(
+    shaper.caret_x_for_utf16(para.shape_id, 2, ln2.utf16_start),
+    Some((0.0 : Float)),
+  )
+  let x_world_end = shaper.caret_x_for_utf16(
+    para.shape_id,
+    2,
+    ln2.utf16_start + ln2.utf16_len,
+  )
+  assert_true(x_world_end is Some(_) && x_world_end.unwrap() > 15.0)
+  // OOB / invalid / stale epoch MUST return None (never 0.0!)
+  assert_eq(shaper.caret_x_for_utf16(para.shape_id, 0, 99), None)
+  assert_eq(shaper.caret_x_for_utf16(para.shape_id, 5, 0), None)
+  assert_eq(shaper.caret_x_for_utf16(999999U, 0, 0), None)
+  assert_eq(shaper.utf16_for_x(999999U, 0, 0.0), None)
+  let _ = app.bump_font_epoch()
+  assert_eq(shaper.caret_x_for_utf16(para.shape_id, 0, 0), None)
+  assert_eq(shaper.utf16_for_x(para.shape_id, 0, 0.0), None)
+
+  // 4. Clipboard UTF-16 round-trip on private named pasteboard (never clobbers user's system clipboard!)
+  let sample_clip = "NativeBit 🚀 中文剪贴板"
+  assert_true(@macos_host.test_clipboard_set_text(sample_clip))
+  assert_eq(@macos_host.test_clipboard_get_text(), sample_clip)
+  assert_true(@macos_host.test_clipboard_set_text(""))
+  assert_eq(@macos_host.test_clipboard_get_text(), "")
+
+  win.destroy()
   app.destroy()
 }

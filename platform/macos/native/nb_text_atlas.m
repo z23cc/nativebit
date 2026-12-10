@@ -738,3 +738,98 @@ void nb_host_release_shape(int64_t app_handle, uint32_t shape_id) {
     os_unfair_lock_unlock(&app->_lock);
   }
 }
+
+int32_t nb_host_shape_caret_x(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    int32_t abs_utf16,
+    float *out_x_pt) {
+  if (app_handle == 0 || shape_id == 0 || out_x_pt == NULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    CTLineRef ct_line = NULL;
+    os_unfair_lock_lock(&app->_lock);
+    NbHostShapedParagraph *para = app.shapeTable[@(shape_id)];
+    if (para == nil || para.fontEpoch != app.fontEpoch ||
+        line_idx < 0 || line_idx >= para.lineCount) {
+      os_unfair_lock_unlock(&app->_lock);
+      return 0;
+    }
+    const NbHostShapedLine *ln = &para.lines[line_idx];
+    int32_t lo = ln->utf16_start;
+    int32_t hi = ln->utf16_start + ln->utf16_len;
+    if (abs_utf16 < lo || abs_utf16 > hi) {
+      os_unfair_lock_unlock(&app->_lock);
+      return 0;
+    }
+    if (ln->ct_line == NULL) {
+      os_unfair_lock_unlock(&app->_lock);
+      *out_x_pt = 0.0f;
+      return 1;
+    }
+    ct_line = (CTLineRef)CFRetain(ln->ct_line);
+    os_unfair_lock_unlock(&app->_lock);
+
+    CGFloat off = CTLineGetOffsetForStringIndex(ct_line, (CFIndex)abs_utf16, NULL);
+    CFRelease(ct_line);
+    *out_x_pt = (isfinite(off) && off >= 0.0) ? (float)off : 0.0f;
+    return 1;
+  }
+}
+
+int32_t nb_host_shape_utf16_for_x(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    float x_pt,
+    int32_t *out_utf16) {
+  if (app_handle == 0 || shape_id == 0 || out_utf16 == NULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    CTLineRef ct_line = NULL;
+    int32_t lo = 0;
+    int32_t hi = 0;
+    os_unfair_lock_lock(&app->_lock);
+    NbHostShapedParagraph *para = app.shapeTable[@(shape_id)];
+    if (para == nil || para.fontEpoch != app.fontEpoch ||
+        line_idx < 0 || line_idx >= para.lineCount) {
+      os_unfair_lock_unlock(&app->_lock);
+      return 0;
+    }
+    const NbHostShapedLine *ln = &para.lines[line_idx];
+    lo = ln->utf16_start;
+    hi = ln->utf16_start + ln->utf16_len;
+    if (ln->ct_line == NULL) {
+      os_unfair_lock_unlock(&app->_lock);
+      *out_utf16 = lo;
+      return 1;
+    }
+    ct_line = (CTLineRef)CFRetain(ln->ct_line);
+    os_unfair_lock_unlock(&app->_lock);
+
+    if (isnan(x_pt) || (isinf(x_pt) && x_pt < 0.0f)) {
+      CFRelease(ct_line);
+      *out_utf16 = lo;
+      return 1;
+    }
+    if (isinf(x_pt) && x_pt > 0.0f) {
+      CFRelease(ct_line);
+      *out_utf16 = hi;
+      return 1;
+    }
+    CFIndex idx = CTLineGetStringIndexForPosition(ct_line, CGPointMake((CGFloat)x_pt, 0.0));
+    CFRelease(ct_line);
+    if (idx == kCFNotFound || idx < (CFIndex)lo) {
+      idx = (CFIndex)lo;
+    } else if (idx > (CFIndex)hi) {
+      idx = (CFIndex)hi;
+    }
+    *out_utf16 = (int32_t)idx;
+    return 1;
+  }
+}

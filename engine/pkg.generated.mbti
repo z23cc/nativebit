@@ -7,6 +7,10 @@ import {
 }
 
 // Values
+pub let clause_style_selected : UInt32
+
+pub let clause_style_unselected : UInt32
+
 pub let cmd_stride_bytes : Int32
 
 pub let ctrl_disabled : UInt32
@@ -37,6 +41,12 @@ pub let frame_magic : UInt32
 
 pub let frame_version : UInt32
 
+pub let key_code_synthetic_ime : UInt32
+
+pub let key_flag_composing_before : UInt32
+
+pub let key_flag_synthetic_ime_only : UInt32
+
 pub let max_clip_depth : Int32
 
 pub let mod_alt : UInt32
@@ -56,6 +66,52 @@ pub fn quad_paint_bounds_px(NbQuad) -> @nativebit.Rect
 pub let quad_stride_bytes : Int32
 
 pub fn resolve_paint_props(PaintStyle?, Array[StateDelta], UInt32) -> PaintProps
+
+pub let sel_cancel_operation : UInt32
+
+pub let sel_delete_backward : UInt32
+
+pub let sel_delete_forward : UInt32
+
+pub let sel_delete_to_beginning_of_line : UInt32
+
+pub let sel_delete_word_backward : UInt32
+
+pub let sel_delete_word_forward : UInt32
+
+pub let sel_insert_backtab : UInt32
+
+pub let sel_insert_newline : UInt32
+
+pub let sel_insert_tab : UInt32
+
+pub let sel_move_down : UInt32
+
+pub let sel_move_down_and_modify_selection : UInt32
+
+pub let sel_move_left : UInt32
+
+pub let sel_move_left_and_modify_selection : UInt32
+
+pub let sel_move_right : UInt32
+
+pub let sel_move_right_and_modify_selection : UInt32
+
+pub let sel_move_to_beginning_of_line : UInt32
+
+pub let sel_move_to_beginning_of_line_and_modify_selection : UInt32
+
+pub let sel_move_to_end_of_line : UInt32
+
+pub let sel_move_to_end_of_line_and_modify_selection : UInt32
+
+pub let sel_move_up : UInt32
+
+pub let sel_move_up_and_modify_selection : UInt32
+
+pub let sel_move_word_left : UInt32
+
+pub let sel_move_word_right : UInt32
 
 pub fn snap_edge_px(Float, Float) -> Int32
 
@@ -150,7 +206,7 @@ pub fn FrameArena::set_root(Self, Int32) -> Unit
 pub(all) enum HostEvent {
   Pointer(UInt32, UInt64, UInt32, PointerPhase, PointerButton, UInt32, Float, Float)
   Scroll(UInt32, UInt64, ScrollPhase, MomentumPhase, Bool, UInt32, Float, Float, Float, Float)
-  Key(UInt32, UInt64, UInt32, UInt32, KeyPhase, Bool, String, Array[KeyInterp])
+  Key(UInt32, UInt64, UInt32, UInt32, KeyPhase, Bool, Bool, UInt32, UInt64, String, Array[KeyInterp])
   Signal(UInt32, UInt64, HostSignal)
 }
 
@@ -177,6 +233,7 @@ pub(all) enum KeyInterp {
   Selector(UInt32)
   SetMarkedText(Int32, Int32, Int32, Int32, String, Array[MarkedClause])
   UnmarkText
+  SpillRef(UInt64)
 }
 
 #derive(Eq, @debug.Debug)

@@ -1,5 +1,7 @@
-# NativeBit Phase 2 实施规范（Batch 1：产品证明纵切，v2 定稿）
+# NativeBit Phase 2 实施规范（Batch 1：产品证明纵切，已完成并收官）
 
+> **状态更新**：Phase 2 Batch 1（P2.1 `df7077e` → P2.2 `070bb45` → P2.3 `98506fe` → P2.4 `5711a01`）已全部完成，三平台四路 GitHub Actions CI 全绿（Run `48482321555`）、三模型全票 PASS（0 P0 / 0 P1），且已在 macOS 本机完成 `[manual-foreground]` 前台实窗人工验收（不断连中文 IME 组字滚动、10 万行列表滚到底、高频流并发与融合标题栏拖窗/缩放）。后续能力归入 **Phase 2 Batch 2（P2.5+）**，详见 `docs/phase2-batch2-spec.md`。
+>
 > **本文定位**：承接已通过三平台 CI 与全仓多模型审计的 Phase 1（M1.1 + M1.2，commit `9204598`），结合本机 Apple M5 Max / macOS 27.0.1 实跑完成的 **H1 / H2 / H3 / H4 AppKit 真机实验** 与三路设计红队评审（Codex / Claude Opus / Grok），冻结 Phase 2 第一批“迷你工作台产品证明纵切”的全部协议、宿主同步边界、纯 MoonBit 模型、实施批次拆解与可自动验收门禁。
 >
 > **范围对齐（已同步修订 `docs/architecture.md` §7）**：
@@ -245,7 +247,7 @@ int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
 
 ---
 
-### Phase 2 第二批（P2.5+，严格等待 P2.4 纵切全绿后再立项）
+### Phase 2 第二批（P2.5+，详见 `docs/phase2-batch2-spec.md`）
 - 闭式解析弹簧（`now_ns - t0_ns` + 逐属性 ε）
 - `focus_scope` / `focus_group` / `keymap` 稀疏列与有序 Overlay 栈
 - `base/` 6 类薄受控原语与 SF Symbol/Mask 图标 + opt-in 圆角裁剪

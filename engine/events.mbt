@@ -513,6 +513,7 @@ pub fn decode_event_ring(
                 1.0
               },
             )
+          5U => WindowFocusChanged(arg0 != 0U)
           _ => raise UnknownEnumTag("HostSignal", skind)
         }
         events.push(Signal(window_id, now_ns, sig))

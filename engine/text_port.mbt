@@ -36,6 +36,16 @@ pub(open) trait TextLayoutPort {
   fn font_epoch(Self) -> UInt32
   fn shape_paragraph(Self, String, Float, Float) -> ShapedParagraph
   fn release_shape(Self, UInt32) -> Unit
+  fn caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
+  fn utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
+}
+
+///|
+struct DeterministicShapeEntry {
+  font_epoch : UInt32
+  text : String
+  font_size_pt : Float
+  lines : Array[ShapedLine]
 }
 
 ///|
@@ -49,13 +59,14 @@ pub(open) trait TextLayoutPort {
 pub struct DeterministicMetricsShaper {
   priv mut next_shape_id : UInt32
   priv mut font_epoch : UInt32
+  priv shapes : Map[UInt32, DeterministicShapeEntry]
 }
 
 ///|
 pub fn DeterministicMetricsShaper::new(
   font_epoch~ : UInt32 = 1U,
 ) -> DeterministicMetricsShaper {
-  { next_shape_id: 1U, font_epoch, }
+  { next_shape_id: 1U, font_epoch, shapes: Map([]), }
 }
 
 ///|
@@ -71,6 +82,7 @@ pub fn DeterministicMetricsShaper::bump_font_epoch(
   self : DeterministicMetricsShaper,
 ) -> UInt32 {
   self.font_epoch = self.font_epoch + 1U
+  self.shapes.clear()
   self.font_epoch
 }
 
@@ -194,6 +206,12 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
       max_line_w = line_w
     }
   }
+  self.shapes[shape_id] = {
+    font_epoch: self.font_epoch,
+    text,
+    font_size_pt: size,
+    lines,
+  }
   {
     shape_id,
     font_epoch: self.font_epoch,
@@ -201,6 +219,103 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
     height_pt: Float::from_int(lines.length()) * line_h,
     lines,
   }
+}
+
+///|
+pub fn DeterministicMetricsShaper::release_shape(
+  self : DeterministicMetricsShaper,
+  shape_id : UInt32,
+) -> Unit {
+  self.shapes.remove(shape_id)
+}
+
+///|
+pub fn DeterministicMetricsShaper::caret_x_for_utf16(
+  self : DeterministicMetricsShaper,
+  shape_id : UInt32,
+  line_idx : Int32,
+  abs_utf16 : Int32,
+) -> Float? {
+  guard self.shapes.get(shape_id) is Some(entry) else { return None }
+  if entry.font_epoch != self.font_epoch ||
+    line_idx < 0 ||
+    line_idx >= entry.lines.length() {
+    return None
+  }
+  let ln = entry.lines[line_idx]
+  let lo = ln.utf16_start
+  let hi = lo + ln.utf16_len
+  if abs_utf16 < lo || abs_utf16 > hi {
+    return None
+  }
+  let text = entry.text
+  let mut target = abs_utf16
+  if target > lo && target < hi {
+    if is_low_surrogate(text.code_unit_at(target).to_int()) &&
+      is_high_surrogate(text.code_unit_at(target - 1).to_int()) {
+      target = target - 1
+    }
+  }
+  if target == lo {
+    return Some((0.0 : Float))
+  }
+  let size = entry.font_size_pt
+  let mut i = lo
+  let mut x : Float = 0.0
+  while i < target {
+    let code = text.code_unit_at(i).to_int()
+    let is_pair = is_high_surrogate(code) &&
+      i + 1 < hi &&
+      is_low_surrogate(text.code_unit_at(i + 1).to_int())
+    let step = if is_pair { 2 } else { 1 }
+    let adv = if is_pair { size } else { bmp_code_unit_advance_pt(code, size) }
+    x = x + adv
+    i = i + step
+  }
+  Some(x)
+}
+
+///|
+pub fn DeterministicMetricsShaper::utf16_for_x(
+  self : DeterministicMetricsShaper,
+  shape_id : UInt32,
+  line_idx : Int32,
+  x_pt : Float,
+) -> Int32? {
+  guard self.shapes.get(shape_id) is Some(entry) else { return None }
+  if entry.font_epoch != self.font_epoch ||
+    line_idx < 0 ||
+    line_idx >= entry.lines.length() {
+    return None
+  }
+  let ln = entry.lines[line_idx]
+  let lo = ln.utf16_start
+  let hi = lo + ln.utf16_len
+  if x_pt.is_nan() || (x_pt.is_inf() && x_pt < 0.0) || x_pt <= 0.0 {
+    return Some(lo)
+  }
+  if x_pt.is_inf() && x_pt > 0.0 {
+    return Some(hi)
+  }
+  let text = entry.text
+  let size = entry.font_size_pt
+  let mut i = lo
+  let mut cur_x : Float = 0.0
+  while i < hi {
+    let code = text.code_unit_at(i).to_int()
+    let is_pair = is_high_surrogate(code) &&
+      i + 1 < hi &&
+      is_low_surrogate(text.code_unit_at(i + 1).to_int())
+    let step = if is_pair { 2 } else { 1 }
+    let adv = if is_pair { size } else { bmp_code_unit_advance_pt(code, size) }
+    let mid = cur_x + adv * (0.5 : Float)
+    if x_pt <= mid {
+      return Some(i)
+    }
+    cur_x = cur_x + adv
+    i = i + step
+  }
+  Some(hi)
 }
 
 ///|
@@ -220,8 +335,28 @@ pub impl TextLayoutPort for DeterministicMetricsShaper with fn shape_paragraph(
 
 ///|
 pub impl TextLayoutPort for DeterministicMetricsShaper with fn release_shape(
-  _self,
-  _shape_id,
+  self,
+  shape_id,
 ) {
-  ()
+  self.release_shape(shape_id)
+}
+
+///|
+pub impl TextLayoutPort for DeterministicMetricsShaper with fn caret_x_for_utf16(
+  self,
+  shape_id,
+  line_idx,
+  abs_utf16,
+) {
+  self.caret_x_for_utf16(shape_id, line_idx, abs_utf16)
+}
+
+///|
+pub impl TextLayoutPort for DeterministicMetricsShaper with fn utf16_for_x(
+  self,
+  shape_id,
+  line_idx,
+  x_pt,
+) {
+  self.utf16_for_x(shape_id, line_idx, x_pt)
 }

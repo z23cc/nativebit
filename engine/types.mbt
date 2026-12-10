@@ -269,11 +269,64 @@ pub fn PaintStyle::default() -> PaintStyle {
 pub(all) struct TextStyle {
   font_size_pt : Float
   color : @nb.Color
+  wrap : Bool
 }
 
 ///|
 pub fn TextStyle::default() -> TextStyle {
-  { font_size_pt: 14.0, color: @nb.Color::rgb(255, 255, 255), }
+  { font_size_pt: 14.0, color: @nb.Color::rgb(255, 255, 255), wrap: true, }
+}
+
+///|
+/// Pure-value color/width configuration for `TextOverlay` painting (zero closures, R1/R2/R3).
+#derive(Eq, Debug)
+pub(all) struct TextOverlayStyle {
+  selection_bg : @nb.Color
+  caret_color : @nb.Color
+  underline_unselected : @nb.Color
+  underline_selected : @nb.Color
+  caret_w_pt : Float
+}
+
+///|
+pub fn TextOverlayStyle::default() -> TextOverlayStyle {
+  {
+    selection_bg: @nb.Color::rgba(59, 130, 246, 85),
+    caret_color: @nb.Color::rgb(56, 189, 248),
+    underline_unselected: @nb.Color::rgba(148, 163, 184, 220),
+    underline_selected: @nb.Color::rgb(56, 189, 248),
+    caret_w_pt: 1.5,
+  }
+}
+
+///|
+/// Single overlay rectangle in text-local logical `pt` relative to the text origin.
+#derive(Eq, Debug)
+pub(all) struct OverlayQuad {
+  rect : @nb.Rect
+  color : @nb.Color
+}
+
+///|
+/// Pure-data per-Text-slot overlay encoded in NBFP v1 paint order:
+/// background -> `selection_rects` -> `DrawShape` -> `marked_underlines` -> `caret_rect`.
+#derive(Eq, Debug)
+pub(all) struct TextOverlay {
+  shape_id : UInt32
+  font_epoch : UInt32
+  selection_rects : Array[OverlayQuad]
+  marked_underlines : Array[OverlayQuad]
+  caret_rect : @nb.Rect?
+  caret_color : @nb.Color
+}
+
+///|
+/// Viewport-space caret geometry published strictly on `SubmitResult::Accepted` (single source of truth).
+#derive(Eq, Debug)
+pub(all) struct CaretGeometry {
+  caret_utf16 : Int32
+  rect_pt : @nb.Rect
+  visible : Bool
 }
 
 ///|
@@ -330,6 +383,7 @@ pub(all) enum HostSignal {
   WindowOccluded
   WindowExposed
   ViewportChanged(Int32, Int32, Float)
+  WindowFocusChanged(Bool)
 }
 
 ///|

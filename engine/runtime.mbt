@@ -9,6 +9,8 @@ pub(all) enum PointerOutcome {
   NoOp
   Captured(StableId, Int32, Int32)
   ClickCompleted(StableId, Int32, Int32)
+  TextInputDown(StableId, Float, Float, Float, Float, @nb.Rect)
+  TextInputDrag(StableId, Float, Float, Float, Float, @nb.Rect)
   Cancelled
 }
 
@@ -235,8 +237,8 @@ pub fn Scene::refresh_hover(self : Scene) -> Bool {
 fn Scene::collect_focusable_slots(
   self : Scene,
   slot : Int32,
-  parent_origin_x : Float,
-  parent_origin_y : Float,
+  parent_origin_x : Double,
+  parent_origin_y : Double,
   clip_opt : @nb.Rect?,
   out : Array[Int32],
 ) -> Unit {
@@ -248,8 +250,10 @@ fn Scene::collect_focusable_slots(
     _ => ()
   }
   let r = self.rects[slot]
-  let abs_x = parent_origin_x + r.x
-  let abs_y = parent_origin_y + r.y
+  let abs_x_d = parent_origin_x + r.x.to_double()
+  let abs_y_d = parent_origin_y + r.y.to_double()
+  let abs_x = Float::from_double(abs_x_d)
+  let abs_y = Float::from_double(abs_y_d)
   let node_rect = @nb.Rect::new(abs_x, abs_y, r.w, r.h)
   let visible = match clip_opt {
     Some(c) => node_rect.intersect(c) is Some(_)
@@ -284,8 +288,8 @@ fn Scene::collect_focusable_slots(
     _ => ()
   }
   let (sx, sy) = self.effective_scroll(slot)
-  let child_ox = abs_x - sx
-  let child_oy = abs_y - sy
+  let child_ox = abs_x_d - sx
+  let child_oy = abs_y_d - sy
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.collect_focusable_slots(c, child_ox, child_oy, child_clip_opt, out)
@@ -417,16 +421,18 @@ pub fn Scene::publish_accepted_snapshot(
 fn Scene::publish_node_snapshot(
   self : Scene,
   slot : Int32,
-  parent_origin_x : Float,
-  parent_origin_y : Float,
+  parent_origin_x : Double,
+  parent_origin_y : Double,
   clip : @nb.Rect,
 ) -> Unit {
   if clip.is_empty() {
     return
   }
   let r = self.rects[slot]
-  let abs_x = parent_origin_x + r.x
-  let abs_y = parent_origin_y + r.y
+  let abs_x_d = parent_origin_x + r.x.to_double()
+  let abs_y_d = parent_origin_y + r.y.to_double()
+  let abs_x = Float::from_double(abs_x_d)
+  let abs_y = Float::from_double(abs_y_d)
   let node_rect = @nb.Rect::new(abs_x, abs_y, r.w, r.h)
   let st = self.layouts[slot]
   let flags = self.control_flags[slot]
@@ -434,18 +440,6 @@ fn Scene::publish_node_snapshot(
     (flags & ctrl_scroll_only) == 0U
   let scrollable = st.overflow is Clip &&
     (r.content_w > r.w || r.content_h > r.h)
-  self.accepted_hits.push({
-    id: { idx: slot, gen: self.slot_gen[slot], },
-    rect: node_rect,
-    clip,
-    has_action,
-    action_scope: self.action_scope[slot],
-    action_slot: self.action_slot[slot],
-    scrollable,
-    control_flags: flags,
-    has_style_deltas: self.style_ids[slot] >= 0,
-  })
-
   let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
   let child_clip = if st.overflow is Clip {
     let inner = @nb.Rect::new(
@@ -461,12 +455,49 @@ fn Scene::publish_node_snapshot(
   } else {
     clip
   }
+  let (sx, sy) = self.effective_scroll(slot)
+  let child_ox = abs_x_d - sx
+  let child_oy = abs_y_d - sy
+  // C4: Freeze exact text origin (abs + border + pad - scroll) for ctrl_text_input drag-selection.
+  let mut text_ox = abs_x
+  let mut text_oy = abs_y
+  if (flags & ctrl_text_input) != 0U {
+    let ts = self.text_slot[slot]
+    if ts >= 0 && ts < self.alive.length() && self.alive[ts] {
+      let tr = self.rects[ts]
+      let tst = self.layouts[ts]
+      let tbw = max_f(0.0, @nb.sanitize_float(tst.border_width)).to_double()
+      let tpad_l = max_f(0.0, @nb.sanitize_float(tst.pad_l)).to_double() + tbw
+      let tpad_t = max_f(0.0, @nb.sanitize_float(tst.pad_t)).to_double() + tbw
+      let (tsx, tsy) = self.effective_scroll(ts)
+      text_ox = Float::from_double(child_ox + tr.x.to_double() + tpad_l - tsx)
+      text_oy = Float::from_double(child_oy + tr.y.to_double() + tpad_t - tsy)
+    } else {
+      let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
+        bw.to_double()
+      let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
+        bw.to_double()
+      text_ox = Float::from_double(child_ox + pad_l)
+      text_oy = Float::from_double(child_oy + pad_t)
+    }
+  }
+  self.accepted_hits.push({
+    id: { idx: slot, gen: self.slot_gen[slot], },
+    rect: node_rect,
+    clip,
+    has_action,
+    action_scope: self.action_scope[slot],
+    action_slot: self.action_slot[slot],
+    scrollable,
+    control_flags: flags,
+    has_style_deltas: self.style_ids[slot] >= 0,
+    text_origin_x: text_ox,
+    text_origin_y: text_oy,
+    inner_clip: child_clip,
+  })
   if child_clip.is_empty() {
     return
   }
-  let (sx, sy) = self.effective_scroll(slot)
-  let child_ox = abs_x - sx
-  let child_oy = abs_y - sy
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.publish_node_snapshot(c, child_ox, child_oy, child_clip)
@@ -628,17 +659,35 @@ pub fn Scene::apply_pointer(
           self.captured_clip = e.clip
           self.captured_action_scope = e.action_scope
           self.captured_action_slot = e.action_slot
+          self.captured_control_flags = e.control_flags
+          self.captured_text_origin_x = e.text_origin_x
+          self.captured_text_origin_y = e.text_origin_y
+          self.captured_inner_clip = e.inner_clip
           self.pointer_in_captured = true
           let _ = self.sync_id_and_mark_paint(prev_cap)
           let _ = self.sync_id_and_mark_paint(e.id)
           let _ = self.refresh_hover()
-          Captured(e.id, e.action_scope, e.action_slot)
+          if (e.control_flags & ctrl_text_input) != 0U {
+            TextInputDown(
+              e.id,
+              x,
+              y,
+              e.text_origin_x,
+              e.text_origin_y,
+              e.inner_clip,
+            )
+          } else {
+            Captured(e.id, e.action_scope, e.action_slot)
+          }
         }
         Miss =>
-          // No clickable ancestor; allow pure style-delta target to show visual ACTIVE state
+          // No clickable ancestor; allow ctrl_text_input or pure style-delta target to capture
           match self.hit_test_interactive_accepted(x, y) {
             Some(se) if (se.control_flags & ctrl_disabled) == 0U &&
-              se.has_style_deltas => {
+              (
+                (se.control_flags & ctrl_text_input) != 0U ||
+                se.has_style_deltas
+              ) => {
               let prev_cap = self.captured_pointer
               self.captured_pointer = se.id
               self.captured_seq_id = seq_id
@@ -646,11 +695,26 @@ pub fn Scene::apply_pointer(
               self.captured_clip = se.clip
               self.captured_action_scope = -1
               self.captured_action_slot = -1
+              self.captured_control_flags = se.control_flags
+              self.captured_text_origin_x = se.text_origin_x
+              self.captured_text_origin_y = se.text_origin_y
+              self.captured_inner_clip = se.inner_clip
               self.pointer_in_captured = true
               let _ = self.sync_id_and_mark_paint(prev_cap)
               let _ = self.sync_id_and_mark_paint(se.id)
               let _ = self.refresh_hover()
-              NoOp
+              if (se.control_flags & ctrl_text_input) != 0U {
+                TextInputDown(
+                  se.id,
+                  x,
+                  y,
+                  se.text_origin_x,
+                  se.text_origin_y,
+                  se.inner_clip,
+                )
+              } else {
+                NoOp
+              }
             }
             _ => {
               self.clear_pointer_capture()
@@ -672,6 +736,17 @@ pub fn Scene::apply_pointer(
           self.pointer_in_captured = inside
           let _ = self.sync_id_and_mark_paint(self.captured_pointer)
         }
+        if (self.captured_control_flags & ctrl_text_input) != 0U {
+          let _ = self.refresh_hover()
+          return TextInputDrag(
+            self.captured_pointer,
+            x,
+            y,
+            self.captured_text_origin_x,
+            self.captured_text_origin_y,
+            self.captured_inner_clip,
+          )
+        }
       }
       let _ = self.refresh_hover()
       NoOp
@@ -689,8 +764,12 @@ pub fn Scene::apply_pointer(
       let cap_clip = self.captured_clip
       let cap_scope = self.captured_action_scope
       let cap_slot = self.captured_action_slot
+      let cap_flags = self.captured_control_flags
       self.clear_pointer_capture()
       let _ = self.refresh_hover()
+      if (cap_flags & ctrl_text_input) != 0U {
+        return NoOp
+      }
       guard cap.is_present() && cap_slot >= 0 else { return NoOp }
       if self.is_valid(cap) &&
         (self.control_flags[cap.idx] & ctrl_disabled) != 0U {
@@ -721,6 +800,10 @@ fn Scene::clear_pointer_capture(self : Scene) -> Unit {
   self.captured_clip = @nb.Rect::zero()
   self.captured_action_scope = -1
   self.captured_action_slot = -1
+  self.captured_control_flags = 0U
+  self.captured_text_origin_x = 0.0
+  self.captured_text_origin_y = 0.0
+  self.captured_inner_clip = @nb.Rect::zero()
   self.pointer_in_captured = false
   let _ = self.sync_id_and_mark_paint(prev)
 }
@@ -736,12 +819,18 @@ fn Scene::scroll_slot_by(
     return false
   }
   let r = self.rects[slot]
-  let max_sx = max_f(0.0, r.content_w - r.w)
-  let max_sy = max_f(0.0, r.content_h - r.h)
+  let max_sx = max_f(0.0, r.content_w - r.w).to_double()
+  let max_sy = max_f(0.0, r.content_h - r.h).to_double()
   let old_x = self.scroll_x[slot]
   let old_y = self.scroll_y[slot]
-  let new_x = (old_x + @nb.sanitize_float(dx_pt)).clamp(min=0.0, max=max_sx)
-  let new_y = (old_y + @nb.sanitize_float(dy_pt)).clamp(min=0.0, max=max_sy)
+  let new_x = (old_x + @nb.sanitize_float(dx_pt).to_double()).clamp(
+    min=0.0,
+    max=max_sx,
+  )
+  let new_y = (old_y + @nb.sanitize_float(dy_pt).to_double()).clamp(
+    min=0.0,
+    max=max_sy,
+  )
   if new_x != old_x || new_y != old_y {
     self.scroll_x[slot] = new_x
     self.scroll_y[slot] = new_y
@@ -773,8 +862,8 @@ fn Scene::flush_scroll_settled(self : Scene, slot : Int32) -> Unit {
         { idx: slot, gen: self.slot_gen[slot], },
         act_scope,
         act_slot,
-        self.scroll_x[slot],
-        self.scroll_y[slot],
+        Float::from_double(self.scroll_x[slot]),
+        Float::from_double(self.scroll_y[slot]),
       ),
     )
   }
@@ -1043,6 +1132,7 @@ pub fn Scene::on_submit_result(
       self.font_epoch = 0U
       // Host already invalidated old-epoch shape_ids: clear without calling release_shape!
       self.stale_shape_ids.clear()
+      self.text_overlays.clear()
       for i = 0; i < self.shaped.length(); i = i + 1 {
         self.shaped[i] = None
         self.shaped_wrapped[i] = false
@@ -1057,5 +1147,416 @@ pub fn Scene::on_submit_result(
 fn Scene::invalidate_all_measure_caches(self : Scene) -> Unit {
   for i = 0; i < self.measure_cache.length(); i = i + 1 {
     self.measure_cache[i] = MeasureCache2::empty()
+  }
+}
+
+///|
+pub fn Scene::control_flags_of(self : Scene, id : StableId) -> UInt32 {
+  if self.is_valid(id) {
+    self.control_flags[id.idx]
+  } else {
+    0U
+  }
+}
+
+///|
+pub fn Scene::text_slot_of(self : Scene, outer_id : StableId) -> StableId {
+  guard self.is_valid(outer_id) else { return StableId::invalid() }
+  let ts = self.text_slot[outer_id.idx]
+  if ts >= 0 && ts < self.alive.length() && self.alive[ts] {
+    { idx: ts, gen: self.slot_gen[ts], }
+  } else {
+    StableId::invalid()
+  }
+}
+
+///|
+pub fn Scene::shaped_of(self : Scene, id : StableId) -> ShapedParagraph? {
+  guard self.is_valid(id) else { return None }
+  match self.shaped[id.idx] {
+    Some(sp) if sp.font_epoch == self.font_epoch => Some(sp)
+    _ => None
+  }
+}
+
+///|
+pub fn Scene::text_of(self : Scene, id : StableId) -> (String, TextStyle)? {
+  guard self.is_valid(id) && self.kinds[id.idx] is Text else { return None }
+  Some((self.texts[id.idx], self.text_styles[id.idx]))
+}
+
+///|
+pub fn Scene::find_by_key(self : Scene, key : UInt64) -> StableId {
+  if key == 0UL {
+    return StableId::invalid()
+  }
+  for i = 0; i < self.alive.length(); i = i + 1 {
+    if self.alive[i] && self.keys[i] == key {
+      return { idx: i, gen: self.slot_gen[i], }
+    }
+  }
+  StableId::invalid()
+}
+
+///|
+pub fn Scene::clear_text_overlay(self : Scene, outer_id : StableId) -> Unit {
+  let tid = self.text_slot_of(outer_id)
+  if tid.is_present() {
+    self.text_overlays.remove(tid.idx)
+  }
+}
+
+///|
+pub fn Scene::clear_all_text_overlays(self : Scene) -> Unit {
+  self.text_overlays.clear()
+}
+
+///|
+/// Programmatic one-shot `ScrollRequest` (`docs/phase2-spec.md` §3.2):
+/// clamps `(target_x_pt, target_y_pt)` in `Double` against the latest layout bounds and
+/// interrupts any active inertia or pending settle timer on that container.
+pub fn Scene::apply_scroll_request(
+  self : Scene,
+  id : StableId,
+  target_x_pt : Double,
+  target_y_pt : Double,
+) -> Bool {
+  guard self.is_valid(id) else { return false }
+  let slot = id.idx
+  guard self.layouts[slot].overflow is Clip else { return false }
+  let r = self.rects[slot]
+  let max_sx = max_f(0.0, r.content_w - r.w).to_double()
+  let max_sy = max_f(0.0, r.content_h - r.h).to_double()
+  let new_x = sanitize_double(target_x_pt).clamp(min=0.0, max=max_sx)
+  let new_y = sanitize_double(target_y_pt).clamp(min=0.0, max=max_sy)
+  // Interrupt inertia & pending settle on this container
+  if self.inertia_target == id {
+    self.inertia_vx = 0.0
+    self.inertia_vy = 0.0
+    self.inertia_target = StableId::invalid()
+  }
+  if self.precise_settle_slot == slot {
+    self.precise_settle_slot = -1
+    self.precise_settle_deadline_ns = 0UL
+  }
+  self.scroll_pending_settle[slot] = false
+  self.scroll_pending_scope[slot] = -1
+  self.scroll_pending_slot[slot] = -1
+  if new_x != self.scroll_x[slot] || new_y != self.scroll_y[slot] {
+    self.scroll_x[slot] = new_x
+    self.scroll_y[slot] = new_y
+    self.dirty = self.dirty | dirty_scroll | dirty_paint
+    true
+  } else {
+    false
+  }
+}
+
+///|
+/// Compute the exact Double-precision viewport origin `(tx, ty)` and ancestor-intersected clip
+/// rect for a `Text` node (matching `Scene::encode_node` down to the bit).
+fn Scene::text_viewport_origin_and_clip(
+  self : Scene,
+  text_slot : Int32,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+) -> (Double, Double, @nb.Rect) {
+  // Build ancestor chain from root down to text_slot
+  let chain : Array[Int32] = []
+  let mut cur = text_slot
+  while cur >= 0 {
+    chain.push(cur)
+    cur = self.parents[cur]
+  }
+  let mut ox = 0.0
+  let mut oy = 0.0
+  let mut clip = @nb.Rect::new(
+    0.0,
+    0.0,
+    max_f(0.0, @nb.sanitize_float(viewport_w_pt)),
+    max_f(0.0, @nb.sanitize_float(viewport_h_pt)),
+  )
+  for k = chain.length() - 1; k >= 0; k = k - 1 {
+    let s = chain[k]
+    let r = self.rects[s]
+    let st = self.layouts[s]
+    let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
+    let ax = ox + r.x.to_double()
+    let ay = oy + r.y.to_double()
+    if st.overflow is Clip {
+      let inner = @nb.Rect::new(
+        Float::from_double(ax) + bw,
+        Float::from_double(ay) + bw,
+        max_f(0.0, r.w - bw * 2.0),
+        max_f(0.0, r.h - bw * 2.0),
+      )
+      clip = match clip.intersect(inner) {
+        Some(ic) => ic
+        None => @nb.Rect::zero()
+      }
+    }
+    let (sx, sy) = self.effective_scroll(s)
+    if k == 0 {
+      let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
+        bw.to_double()
+      let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
+        bw.to_double()
+      ox = ax + pad_l - sx
+      oy = ay + pad_t - sy
+    } else {
+      ox = ax - sx
+      oy = ay - sy
+    }
+  }
+  (ox, oy, clip)
+}
+
+///|
+/// Step 3.5 `text_post_layout` (called AFTER `Scene::layout`, BEFORE `Scene::encode`):
+/// Builds pure-data `TextOverlay` (selection rects, marked underlines, caret rect) from the
+/// current shaped paragraph, optionally auto-reveals the caret via `apply_scroll_request`
+/// (ONLY when `auto_reveal == true`, never fighting user scrolling), stores the overlay on
+/// `Scene.text_overlays`, and returns single-source viewport-space `CaretGeometry`.
+pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
+  self : Scene,
+  outer_id : StableId,
+  edit : TextEditState,
+  style : TextOverlayStyle,
+  show_caret : Bool,
+  auto_reveal : Bool,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+  shaper : T,
+) -> CaretGeometry? {
+  guard self.is_valid(outer_id) else { return None }
+  let tid = self.text_slot_of(outer_id)
+  guard tid.is_present() else { return None }
+  let text_slot = tid.idx
+  guard self.shaped_of(tid) is Some(sp) else {
+    self.text_overlays.remove(text_slot)
+    return None
+  }
+  let text = self.texts[text_slot]
+  let font_size_pt = self.text_styles[text_slot].font_size_pt
+  let clean_size = @nb.sanitize_float(font_size_pt)
+  let size : Float = if clean_size > 0.0 { clean_size } else { 14.0 }
+  let lines = editable_visual_lines(text, sp, size)
+  if lines.length() == 0 {
+    self.text_overlays.remove(text_slot)
+    return None
+  }
+
+  let norm = edit.normalized()
+  let (sel_s, sel_e) = norm.selection_range()
+  let newline_w : Float = size * (0.35 : Float)
+
+  // 1. Selection highlight rectangles (per visual line band, discarding 0-width rects)
+  let selection_rects : Array[OverlayQuad] = []
+  if sel_s < sel_e {
+    for li = 0; li < lines.length(); li = li + 1 {
+      let ln = lines[li]
+      let lo = ln.utf16_start
+      let hi = lo + ln.utf16_len
+      let crosses_hard_nl = hi < text.length() &&
+        text.code_unit_at(hi).to_int() == 0x0A &&
+        sel_s <= hi &&
+        sel_e > hi
+      let ov_s = if sel_s > lo { sel_s } else { lo }
+      let ov_e = if sel_e < hi { sel_e } else { hi }
+      if ov_s < ov_e || crosses_hard_nl {
+        let x0 = match
+          caret_x_on_visual_line(
+            shaper,
+            sp,
+            lines,
+            li,
+            if ov_s <= hi {
+              ov_s
+            } else {
+              hi
+            },
+          ) {
+          Some(v) => v
+          None => 0.0
+        }
+        let x1_base = match
+          caret_x_on_visual_line(
+            shaper,
+            sp,
+            lines,
+            li,
+            if ov_e <= hi {
+              ov_e
+            } else {
+              hi
+            },
+          ) {
+          Some(v) => v
+          None => ln.width_pt
+        }
+        let x1 = if crosses_hard_nl { x1_base + newline_w } else { x1_base }
+        let rw = x1 - x0
+        if rw > 0.0 {
+          let (top, bot) = visual_line_band(lines, li)
+          let rh = max_f(1.0, bot - top)
+          selection_rects.push({
+            rect: @nb.Rect::new(x0, top, rw, rh),
+            color: style.selection_bg,
+          })
+        }
+      }
+    }
+  }
+
+  // 2. IME marked underlines (1pt unselected, 2pt selected) per clause across wrapped lines
+  let marked_underlines : Array[OverlayQuad] = []
+  if norm.has_marked() {
+    let ms = norm.marked_start
+    let clauses : Array[MarkedClause] = if norm.marked_clauses.length() > 0 {
+      norm.marked_clauses
+    } else {
+      [
+        {
+          start: 0U,
+          len: norm.marked_len.reinterpret_as_uint(),
+          style: clause_style_unselected,
+        },
+      ]
+    }
+    for cl in clauses {
+      let cs = ms + cl.start.reinterpret_as_int()
+      let ce = cs + cl.len.reinterpret_as_int()
+      if cs >= ce {
+        continue
+      }
+      let is_sel = cl.style == clause_style_selected
+      let u_h : Float = if is_sel { 2.0 } else { 1.0 }
+      let u_col = if is_sel {
+        style.underline_selected
+      } else {
+        style.underline_unselected
+      }
+      for li = 0; li < lines.length(); li = li + 1 {
+        let ln = lines[li]
+        let lo = ln.utf16_start
+        let hi = lo + ln.utf16_len
+        let ov_s = if cs > lo { cs } else { lo }
+        let ov_e = if ce < hi { ce } else { hi }
+        if ov_s < ov_e {
+          let x0 = match caret_x_on_visual_line(shaper, sp, lines, li, ov_s) {
+            Some(v) => v
+            None => 0.0
+          }
+          let x1 = match caret_x_on_visual_line(shaper, sp, lines, li, ov_e) {
+            Some(v) => v
+            None => ln.width_pt
+          }
+          let rw = x1 - x0
+          if rw > 0.0 {
+            let uy = ln.baseline_y_pt +
+              max_f(1.0, ln.descent_pt * (0.5 : Float))
+            marked_underlines.push({
+              rect: @nb.Rect::new(x0, uy, rw, u_h),
+              color: u_col,
+            })
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Caret local rectangle (computed even when text == "")
+  let (caret_line, _) = resolve_caret_visual_line(
+    lines,
+    norm.focus,
+    norm.affinity,
+  )
+  let caret_x = match
+    caret_x_on_visual_line(shaper, sp, lines, caret_line, norm.focus) {
+    Some(v) => v
+    None => {
+      self.text_overlays.remove(text_slot)
+      return None
+    }
+  }
+  let (c_top, c_bot) = visual_line_band(lines, caret_line)
+  let caret_w = max_f(1.0, @nb.sanitize_float(style.caret_w_pt))
+  let caret_h = max_f(1.0, c_bot - c_top)
+  let local_caret = @nb.Rect::new(caret_x, c_top, caret_w, caret_h)
+
+  // 4. Optional one-shot auto-reveal scroll (triggered ONLY when edit_gen changed)
+  if auto_reveal && self.layouts[outer_id.idx].overflow is Clip {
+    let outer_slot = outer_id.idx
+    let or = self.rects[outer_slot]
+    let ost = self.layouts[outer_slot]
+    let obw = max_f(0.0, @nb.sanitize_float(ost.border_width))
+    let (opl, opr, opt, opb, _, _) = box_edges(ost)
+    let tr = self.rects[text_slot]
+    let tst = self.layouts[text_slot]
+    let tbw = max_f(0.0, @nb.sanitize_float(tst.border_width))
+    let tpad_l = max_f(0.0, @nb.sanitize_float(tst.pad_l)) + tbw
+    let tpad_t = max_f(0.0, @nb.sanitize_float(tst.pad_t)) + tbw
+    // Caret in outer container's content coordinates
+    let cx0 = (tr.x + tpad_l + local_caret.x).to_double()
+    let cy0 = (tr.y + tpad_t + local_caret.y).to_double()
+    let cx1 = cx0 + local_caret.w.to_double()
+    let cy1 = cy0 + local_caret.h.to_double()
+    let vis_w = max_f(0.0, or.w - obw * 2.0).to_double()
+    let vis_h = max_f(0.0, or.h - obw * 2.0).to_double()
+    let pad_margin_x = max_f(0.0, max_f(opl, opr) - obw).to_double()
+    let pad_margin_y = max_f(0.0, max_f(opt, opb) - obw).to_double()
+    let mut sx = self.scroll_x[outer_slot]
+    let mut sy = self.scroll_y[outer_slot]
+    let view_x0 = sx + obw.to_double()
+    let view_x1 = sx + obw.to_double() + vis_w
+    if cx0 < view_x0 {
+      sx = max_d(0.0, cx0 - obw.to_double() - pad_margin_x)
+    } else if cx1 > view_x1 {
+      sx = cx1 - obw.to_double() - vis_w + pad_margin_x
+    }
+    let view_y0 = sy + obw.to_double()
+    let view_y1 = sy + obw.to_double() + vis_h
+    if cy0 < view_y0 {
+      sy = max_d(0.0, cy0 - obw.to_double() - pad_margin_y)
+    } else if cy1 > view_y1 {
+      sy = cy1 - obw.to_double() - vis_h + pad_margin_y
+    }
+    let _ = self.apply_scroll_request(outer_id, sx, sy)
+  }
+
+  // 5. Store pure-data TextOverlay for encode_node
+  self.text_overlays[text_slot] = {
+    shape_id: sp.shape_id,
+    font_epoch: sp.font_epoch,
+    selection_rects,
+    marked_underlines,
+    caret_rect: if show_caret {
+      Some(local_caret)
+    } else {
+      None
+    },
+    caret_color: style.caret_color,
+  }
+
+  // 6. Compute viewport-space CaretGeometry from the exact same post-scroll origin
+  let (tx, ty, clip) = self.text_viewport_origin_and_clip(
+    text_slot, viewport_w_pt, viewport_h_pt,
+  )
+  let vp_caret = @nb.Rect::new(
+    Float::from_double(tx + local_caret.x.to_double()),
+    Float::from_double(ty + local_caret.y.to_double()),
+    local_caret.w,
+    local_caret.h,
+  )
+  let visible = vp_caret.intersect(clip) is Some(_)
+  Some({ caret_utf16: norm.focus, rect_pt: vp_caret, visible, })
+}
+
+///|
+fn max_d(a : Double, b : Double) -> Double {
+  if a >= b {
+    a
+  } else {
+    b
   }
 }

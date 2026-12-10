@@ -656,6 +656,26 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn release_shape(
 }
 
 ///|
+pub impl @engine.TextLayoutPort for MacosTextShaper with fn caret_x_for_utf16(
+  self,
+  shape_id,
+  line_idx,
+  abs_utf16,
+) {
+  self.caret_x_for_utf16(shape_id, line_idx, abs_utf16)
+}
+
+///|
+pub impl @engine.TextLayoutPort for MacosTextShaper with fn utf16_for_x(
+  self,
+  shape_id,
+  line_idx,
+  x_pt,
+) {
+  self.utf16_for_x(shape_id, line_idx, x_pt)
+}
+
+///|
 /// Query logical-`pt` horizontal caret offset for paragraph-absolute `abs_utf16` on `line_idx`.
 /// Returns `None` on stale `shape_id`, `font_epoch` mismatch, or out-of-range indices.
 pub fn MacosTextShaper::caret_x_for_utf16(

@@ -69,6 +69,15 @@ pub let ctrl_disabled : UInt32 = 2U
 pub let ctrl_scroll_only : UInt32 = 4U
 
 ///|
+pub let ctrl_text_input : UInt32 = 8U
+
+///|
+pub let ctrl_text_multiline : UInt32 = 16U
+
+///|
+pub let ctrl_editable_text : UInt32 = 32U
+
+///|
 // Field presence bitmask constants for `PaintPatch` (pure scalar value, zero closures).
 let patch_bg : UInt32 = 1U
 

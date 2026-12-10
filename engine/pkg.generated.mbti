@@ -7,6 +7,14 @@ import {
 }
 
 // Values
+pub fn align_utf16_down(String, Int32) -> Int32
+
+pub fn align_utf16_range_outward(String, Int32, Int32) -> (Int32, Int32)
+
+pub fn align_utf16_up(String, Int32) -> Int32
+
+pub fn[T : TextLayoutPort] caret_x_on_visual_line(T, ShapedParagraph, Array[ShapedLine], Int32, Int32) -> Float?
+
 pub let clause_style_selected : UInt32
 
 pub let clause_style_unselected : UInt32
@@ -15,11 +23,17 @@ pub let cmd_stride_bytes : Int32
 
 pub let ctrl_disabled : UInt32
 
+pub let ctrl_editable_text : UInt32
+
 pub let ctrl_focusable : UInt32
 
 pub let ctrl_none : UInt32
 
 pub let ctrl_scroll_only : UInt32
+
+pub let ctrl_text_input : UInt32
+
+pub let ctrl_text_multiline : UInt32
 
 pub fn decode_event_ring(FixedArray[Byte], byte_len? : Int32) -> Array[HostEvent] raise EventDecodeError
 
@@ -31,6 +45,10 @@ pub let dirty_scroll : UInt32
 
 pub let dirty_view : UInt32
 
+pub fn editable_extra_height_pt(String, ShapedParagraph, Float) -> Float
+
+pub fn editable_visual_lines(String, ShapedParagraph, Float) -> Array[ShapedLine]
+
 pub let event_header_bytes : Int32
 
 pub let flag_full_clear : UInt32
@@ -40,6 +58,10 @@ pub let frame_header_bytes : Int32
 pub let frame_magic : UInt32
 
 pub let frame_version : UInt32
+
+pub fn[T : TextLayoutPort] hit_test_visual_text(T, String, ShapedParagraph, Float, Float, Float) -> (Int32, CaretAffinity)?
+
+pub fn is_soft_wrap_boundary(Array[ShapedLine], Int32) -> Bool
 
 pub let key_code_synthetic_ime : UInt32
 
@@ -57,7 +79,11 @@ pub let mod_meta : UInt32
 
 pub let mod_shift : UInt32
 
+pub fn next_code_point(String, Int32) -> Int32
+
 pub fn patch() -> PaintPatch
+
+pub fn prev_code_point(String, Int32) -> Int32
 
 pub fn quad_is_fully_transparent(NbQuad) -> Bool
 
@@ -65,7 +91,11 @@ pub fn quad_paint_bounds_px(NbQuad) -> @nativebit.Rect
 
 pub let quad_stride_bytes : Int32
 
+pub fn resolve_caret_visual_line(Array[ShapedLine], Int32, CaretAffinity) -> (Int32, CaretAffinity)
+
 pub fn resolve_paint_props(PaintStyle?, Array[StateDelta], UInt32) -> PaintProps
+
+pub fn sanitize_single_line(String) -> String
 
 pub let sel_cancel_operation : UInt32
 
@@ -127,6 +157,8 @@ pub let state_hover : UInt32
 
 pub let state_none : UInt32
 
+pub fn visual_line_band(Array[ShapedLine], Int32) -> (Float, Float)
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub suberror EventDecodeError {
@@ -156,6 +188,9 @@ pub(all) struct AcceptedHitEntry {
   scrollable : Bool
   control_flags : UInt32
   has_style_deltas : Bool
+  text_origin_x : Float
+  text_origin_y : Float
+  inner_clip : @nativebit.Rect
 }
 
 #derive(Eq, @debug.Debug)
@@ -166,14 +201,32 @@ pub(all) enum AlignItems {
   Stretch
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum CaretAffinity {
+  Downstream
+  Upstream
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CaretGeometry {
+  caret_utf16 : Int32
+  rect_pt : @nativebit.Rect
+  visible : Bool
+}
+
 pub struct DeterministicMetricsShaper {
   // private fields
 }
 pub fn DeterministicMetricsShaper::bump_font_epoch(Self) -> UInt32
+pub fn DeterministicMetricsShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
 pub fn DeterministicMetricsShaper::current_font_epoch(Self) -> UInt32
 pub fn DeterministicMetricsShaper::new(font_epoch? : UInt32) -> Self
+pub fn DeterministicMetricsShaper::release_shape(Self, UInt32) -> Unit
 pub fn DeterministicMetricsShaper::shape_paragraph(Self, String, Float, Float) -> ShapedParagraph
+pub fn DeterministicMetricsShaper::utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
 pub impl TextLayoutPort for DeterministicMetricsShaper
+
+type DeterministicShapeEntry
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Dim {
@@ -201,6 +254,7 @@ pub fn FrameArena::push_box(Self, Int32, UInt64, LayoutStyle, PaintStyle?, Int32
 pub fn FrameArena::push_text(Self, Int32, UInt64, LayoutStyle, PaintStyle?, String, TextStyle, Int32, Int32, control_flags? : UInt32, state_deltas? : Array[StateDelta]) -> Int32
 pub fn FrameArena::root_idx(Self) -> Int32
 pub fn FrameArena::set_root(Self, Int32) -> Unit
+pub fn FrameArena::set_text_target(Self, Int32, Int32) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) enum HostEvent {
@@ -217,6 +271,7 @@ pub(all) enum HostSignal {
   WindowOccluded
   WindowExposed
   ViewportChanged(Int32, Int32, Float)
+  WindowFocusChanged(Bool)
 }
 
 #derive(Eq, @debug.Debug)
@@ -341,6 +396,12 @@ pub(all) enum Overflow {
   Clip
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct OverlayQuad {
+  rect : @nativebit.Rect
+  color : @nativebit.Color
+}
+
 pub struct PacketEncoder {
   // private fields
 }
@@ -418,6 +479,8 @@ pub(all) enum PointerOutcome {
   NoOp
   Captured(StableId, Int32, Int32)
   ClickCompleted(StableId, Int32, Int32)
+  TextInputDown(StableId, Float, Float, Float, Float, @nativebit.Rect)
+  TextInputDrag(StableId, Float, Float, Float, Float, @nativebit.Rect)
   Cancelled
 }
 
@@ -438,12 +501,18 @@ pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
 pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
 pub fn Scene::apply_scroll(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float) -> Bool
+pub fn Scene::apply_scroll_request(Self, StableId, Double, Double) -> Bool
+pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(Self, StableId, TextEditState, TextOverlayStyle, Bool, Bool, Float, Float, T) -> CaretGeometry?
 pub fn Scene::captured_pointer(Self) -> StableId
 pub fn Scene::children_ids(Self, StableId) -> Array[StableId]
+pub fn Scene::clear_all_text_overlays(Self) -> Unit
 pub fn Scene::clear_dirty(Self, UInt32) -> Unit
+pub fn Scene::clear_text_overlay(Self, StableId) -> Unit
+pub fn Scene::control_flags_of(Self, StableId) -> UInt32
 pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
+pub fn Scene::find_by_key(Self, UInt64) -> StableId
 pub fn Scene::focused_id(Self) -> StableId
 pub fn Scene::font_epoch(Self) -> UInt32
 pub fn Scene::frame_id(Self) -> UInt32
@@ -468,12 +537,17 @@ pub fn Scene::reset_measure_cache_stats(Self) -> Unit
 pub fn Scene::resolved_paint(Self, StableId) -> PaintProps?
 pub fn Scene::root_id(Self) -> StableId
 pub fn Scene::scroll_offset(Self, StableId) -> (Float, Float)?
+pub fn Scene::scroll_offset_d(Self, StableId) -> (Double, Double)?
 pub fn Scene::set_captured_pointer(Self, StableId) -> Unit
 pub fn Scene::set_layout_rect(Self, StableId, LayoutRect) -> Unit
 pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit
+pub fn Scene::set_scroll_offset_d(Self, StableId, Double, Double) -> Unit
+pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
 pub fn Scene::style_table_live_count(Self) -> Int32
 pub fn Scene::take_scroll_settled(Self) -> Array[(StableId, Int32, Int32, Float, Float)]
+pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
+pub fn Scene::text_slot_of(Self, StableId) -> StableId
 pub fn Scene::tick_scroll_inertia(Self, UInt64) -> Bool
 
 #derive(Eq, @debug.Debug)
@@ -542,9 +616,58 @@ pub(all) enum SubmitResult {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct TextEditState {
+  text : String
+  anchor : Int32
+  focus : Int32
+  goal_x_pt : Float
+  affinity : CaretAffinity
+  marked_start : Int32
+  marked_len : Int32
+  marked_clauses : Array[MarkedClause]
+}
+pub fn TextEditState::apply_cut(Self) -> (Self, String)
+pub fn TextEditState::apply_discard_marked(Self) -> Self
+pub fn TextEditState::apply_insert_text(Self, Int32, Int32, String, multiline? : Bool) -> Self
+pub fn[T : TextLayoutPort] TextEditState::apply_key_interp(Self, KeyInterp, T, ShapedParagraph?, Float, multiline? : Bool) -> (Self, Bool)
+pub fn TextEditState::apply_paste(Self, String, multiline? : Bool) -> Self
+pub fn TextEditState::apply_pointer_caret(Self, Int32, CaretAffinity, extend_selection? : Bool) -> Self
+pub fn TextEditState::apply_select_all(Self) -> Self
+pub fn[T : TextLayoutPort] TextEditState::apply_selector(Self, UInt32, T, ShapedParagraph?, Float, multiline? : Bool) -> (Self, Bool)
+pub fn TextEditState::apply_set_marked_text(Self, Int32, Int32, Int32, Int32, String, Array[MarkedClause], multiline? : Bool) -> Self
+pub fn TextEditState::apply_unmark_text(Self) -> Self
+pub fn TextEditState::committed_text(Self) -> String
+pub fn TextEditState::has_marked(Self) -> Bool
+pub fn TextEditState::new(text? : String) -> Self
+pub fn TextEditState::normalized(Self) -> Self
+pub fn TextEditState::selected_text(Self) -> String
+pub fn TextEditState::selection_range(Self) -> (Int32, Int32)
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TextOverlay {
+  shape_id : UInt32
+  font_epoch : UInt32
+  selection_rects : Array[OverlayQuad]
+  marked_underlines : Array[OverlayQuad]
+  caret_rect : @nativebit.Rect?
+  caret_color : @nativebit.Color
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TextOverlayStyle {
+  selection_bg : @nativebit.Color
+  caret_color : @nativebit.Color
+  underline_unselected : @nativebit.Color
+  underline_selected : @nativebit.Color
+  caret_w_pt : Float
+}
+pub fn TextOverlayStyle::default() -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) struct TextStyle {
   font_size_pt : Float
   color : @nativebit.Color
+  wrap : Bool
 }
 pub fn TextStyle::default() -> Self
 
@@ -555,4 +678,6 @@ pub(open) trait TextLayoutPort {
   fn font_epoch(Self) -> UInt32
   fn shape_paragraph(Self, String, Float, Float) -> ShapedParagraph
   fn release_shape(Self, UInt32) -> Unit
+  fn caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
+  fn utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
 }

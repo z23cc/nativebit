@@ -1,9 +1,27 @@
 ///|
-/// Extensible user action enum (M1.1 `Click(Msg)`, M1.2 adds `ScrollSettled`).
-pub(all) enum ActionEntry[Msg] {
-  Click(Msg)
-  ScrollSettled((Float, Float) -> Msg)
-  ClickAndScrollSettled(Msg, (Float, Float) -> Msg)
+/// Per-node controlled TextInput callbacks and rendering configuration kept strictly in `element`
+/// (never stored in `engine::Scene`, upholding R1/R2/R3).
+pub(all) struct TextInputAction[Msg] {
+  value : @engine.TextEditState
+  on_edit : (@engine.TextEditState) -> Msg
+  filter : ((@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState)?
+  on_submit : ((String) -> Msg)?
+  overlay_style : @engine.TextOverlayStyle
+  multiline : Bool
+}
+
+///|
+/// Composable optional-field action entry (eliminates enum product explosion across Click,
+/// ScrollSettled, TextInput, and future P2.3 ScrollBucket callbacks).
+pub(all) struct ActionEntry[Msg] {
+  click : Msg?
+  scroll_settled : ((Float, Float) -> Msg)?
+  text_input : TextInputAction[Msg]?
+}
+
+///|
+pub fn[Msg] ActionEntry::empty() -> ActionEntry[Msg] {
+  { click: None, scroll_settled: None, text_input: None, }
 }
 
 ///|
@@ -43,6 +61,8 @@ pub struct Element[Msg] {
   priv mut control_flags : UInt32
   priv state_deltas : Array[@engine.StateDelta]
   priv mut action : ActionEntry[Msg]?
+  // Index into `Box(kids)` identifying the single inner editable Text leaf for `text_input` (-1 = none).
+  priv text_child_index : Int32
 }
 
 ///|
@@ -83,6 +103,7 @@ pub fn[Msg] div() -> Element[Msg] {
     control_flags: @engine.ctrl_none,
     state_deltas: [],
     action: None,
+    text_child_index: -1,
   }
 }
 
@@ -91,9 +112,10 @@ pub fn[Msg] text(
   content : String,
   size_pt~ : Float = 14.0,
   color~ : @nb.Color = @nb.Color::rgb(255, 255, 255),
+  wrap~ : Bool = true,
 ) -> Element[Msg] {
   {
-    kind: Text(content, { font_size_pt: size_pt, color, }),
+    kind: Text(content, { font_size_pt: size_pt, color, wrap, }),
     is_frozen: false,
     key: 0UL,
     layout: @engine.LayoutStyle::default(),
@@ -101,6 +123,72 @@ pub fn[Msg] text(
     control_flags: @engine.ctrl_none,
     state_deltas: [],
     action: None,
+    text_child_index: -1,
+  }
+}
+
+///|
+/// Controlled scrollable TextInput builder (`docs/phase2-spec.md` §2):
+/// Outer box owns `ctrl_focusable | ctrl_text_input`, scrolling (`Overflow::Clip`), pointer capture,
+/// and `ActionEntry.text_input`; single inner `Text` leaf holds `value.text` + `ctrl_editable_text`
+/// and renders pure-data `TextOverlay` in 4-layer paint order (zero closures in `Scene`).
+pub fn[Msg] text_input(
+  value : @engine.TextEditState,
+  on_edit : (@engine.TextEditState) -> Msg,
+  size_pt~ : Float = 14.0,
+  color~ : @nb.Color = @nb.Color::rgb(241, 245, 249),
+  multiline~ : Bool = false,
+  overlay_style~ : @engine.TextOverlayStyle = @engine.TextOverlayStyle::default(),
+  filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState,
+  on_submit? : (String) -> Msg,
+) -> Element[Msg] {
+  let inner_text : Element[Msg] = {
+    kind: Text(value.text, { font_size_pt: size_pt, color, wrap: multiline, }),
+    is_frozen: true,
+    key: 0UL,
+    layout: { ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
+    paint: None,
+    control_flags: @engine.ctrl_editable_text,
+    state_deltas: [],
+    action: None,
+    text_child_index: -1,
+  }
+  let flags = @engine.ctrl_focusable |
+    @engine.ctrl_text_input |
+    (if multiline { @engine.ctrl_text_multiline } else { 0U })
+  let act : TextInputAction[Msg] = {
+    value: value.normalized(),
+    on_edit,
+    filter,
+    on_submit,
+    overlay_style,
+    multiline,
+  }
+  let outer_layout : @engine.LayoutStyle = if multiline {
+    {
+      ..@engine.LayoutStyle::default(),
+      direction: Column,
+      align_items: Stretch,
+      overflow: Clip,
+    }
+  } else {
+    {
+      ..@engine.LayoutStyle::default(),
+      direction: Row,
+      align_items: Center,
+      overflow: Clip,
+    }
+  }
+  {
+    kind: Box([inner_text]),
+    is_frozen: false,
+    key: 0UL,
+    layout: outer_layout,
+    paint: None,
+    control_flags: flags,
+    state_deltas: [],
+    action: Some({ ..ActionEntry::empty(), text_input: Some(act), }),
+    text_child_index: 0,
   }
 }
 
@@ -451,9 +539,8 @@ pub fn[Msg] Element::disabled(
 pub fn[Msg] Element::on_click(self : Element[Msg], msg : Msg) -> Element[Msg] {
   self.assert_unsealed()
   self.action = match self.action {
-    Some(ScrollSettled(h)) | Some(ClickAndScrollSettled(_, h)) =>
-      Some(ClickAndScrollSettled(msg, h))
-    _ => Some(Click(msg))
+    Some(a) => Some({ ..a, click: Some(msg), })
+    None => Some({ ..ActionEntry::empty(), click: Some(msg), })
   }
   self
 }
@@ -466,9 +553,8 @@ pub fn[Msg] Element::on_scroll_settled(
 ) -> Element[Msg] {
   self.assert_unsealed()
   self.action = match self.action {
-    Some(Click(m)) | Some(ClickAndScrollSettled(m, _)) =>
-      Some(ClickAndScrollSettled(m, handler))
-    _ => Some(ScrollSettled(handler))
+    Some(a) => Some({ ..a, scroll_settled: Some(handler), })
+    None => Some({ ..ActionEntry::empty(), scroll_settled: Some(handler), })
   }
   self
 }
@@ -494,10 +580,36 @@ pub fn[Msg, Out] Element::map(
     Text(s, st) => Text(s, st)
   }
   let mapped_action : ActionEntry[Out]? = match self.action {
-    Some(Click(m)) => Some(Click(f(m)))
-    Some(ScrollSettled(h)) => Some(ScrollSettled(fn(sx, sy) { f(h(sx, sy)) }))
-    Some(ClickAndScrollSettled(m, h)) =>
-      Some(ClickAndScrollSettled(f(m), fn(sx, sy) { f(h(sx, sy)) }))
+    Some(a) => {
+      let mapped_click = match a.click {
+        Some(m) => Some(f(m))
+        None => None
+      }
+      let mapped_scroll = match a.scroll_settled {
+        Some(h) => Some(fn(sx, sy) { f(h(sx, sy)) })
+        None => None
+      }
+      let mapped_ti : TextInputAction[Out]? = match a.text_input {
+        Some(ti) =>
+          Some({
+            value: ti.value,
+            on_edit: fn(es) { f((ti.on_edit)(es)) },
+            filter: ti.filter,
+            on_submit: match ti.on_submit {
+              Some(sub) => Some(fn(s) { f(sub(s)) })
+              None => None
+            },
+            overlay_style: ti.overlay_style,
+            multiline: ti.multiline,
+          })
+        None => None
+      }
+      Some({
+        click: mapped_click,
+        scroll_settled: mapped_scroll,
+        text_input: mapped_ti,
+      })
+    }
     None => None
   }
   {
@@ -509,6 +621,7 @@ pub fn[Msg, Out] Element::map(
     control_flags: self.control_flags,
     state_deltas: self.state_deltas.copy(),
     action: mapped_action,
+    text_child_index: self.text_child_index,
   }
 }
 
@@ -533,10 +646,7 @@ pub fn[Msg] ActionTable::dispatch_click(
   if scope != 0 || slot < 0 || slot >= self.entries.length() {
     return None
   }
-  match self.entries[slot] {
-    Click(msg) | ClickAndScrollSettled(msg, _) => Some(msg)
-    ScrollSettled(_) => None
-  }
+  self.entries[slot].click
 }
 
 ///|
@@ -550,10 +660,22 @@ pub fn[Msg] ActionTable::dispatch_scroll_settled(
   if scope != 0 || slot < 0 || slot >= self.entries.length() {
     return None
   }
-  match self.entries[slot] {
-    ScrollSettled(h) | ClickAndScrollSettled(_, h) => Some(h(sx, sy))
-    Click(_) => None
+  match self.entries[slot].scroll_settled {
+    Some(h) => Some(h(sx, sy))
+    None => None
   }
+}
+
+///|
+fn[Msg] ActionTable::get_text_input(
+  self : ActionTable[Msg],
+  scope : Int32,
+  slot : Int32,
+) -> TextInputAction[Msg]? {
+  if scope != 0 || slot < 0 || slot >= self.entries.length() {
+    return None
+  }
+  self.entries[slot].text_input
 }
 
 ///|
@@ -582,7 +704,9 @@ fn[Msg] lower_node(
   let mut flags = el.control_flags
   let (scope, slot) = match el.action {
     Some(act) => {
-      if act is ScrollSettled(_) {
+      if act.click is None &&
+        act.text_input is None &&
+        act.scroll_settled is Some(_) {
         flags = flags | @engine.ctrl_scroll_only
       }
       let s = entries.length()
@@ -603,8 +727,11 @@ fn[Msg] lower_node(
         control_flags=flags,
         state_deltas=el.state_deltas,
       )
-      for kid in kids {
-        let _ = lower_node(kid, idx, arena, entries)
+      for i = 0; i < kids.length(); i = i + 1 {
+        let child_arena_idx = lower_node(kids[i], idx, arena, entries)
+        if el.text_child_index == i {
+          arena.set_text_target(idx, child_arena_idx)
+        }
       }
       idx
     }

@@ -59,6 +59,7 @@
     _atlasEvictions = 0;
     _appBootstrapped = NO;
     _pumpBlocking = NO;
+    _focusBarrierPending = NO;
     _liveResizeCallback = NULL;
     _liveResizeObserver = NULL;
     _liveResizeRetryTimer = nil;

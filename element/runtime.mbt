@@ -1,6 +1,6 @@
 ///|
-/// Single-pipeline M1.1 UI runtime tying `App[State, Msg]` to `@engine.FrameArena`
-/// and `@engine.Scene` (`docs/phase1-spec.md` §2.4).
+/// Single-pipeline UI runtime tying `App[State, Msg]` to `@engine.FrameArena`
+/// and `@engine.Scene` (`docs/phase1-spec.md` §2.4 & `docs/phase2-spec.md` §2/§5).
 pub struct Runtime[State, Msg] {
   priv app : App[State, Msg]
   priv mut state : State
@@ -16,6 +16,26 @@ pub struct Runtime[State, Msg] {
   priv mut scale_factor : Float
   priv clear_color : @nb.Color
   priv mut occluded : Bool
+  priv mut window_focused : Bool
+  // P2.2: Monotonic per-window IME session & dual-channel outbound sync tracking
+  priv mut ime_owner : @engine.StableId
+  priv mut ime_session_id : UInt32
+  priv mut ime_confirmed_seq : UInt64
+  priv mut ime_edit_gen : UInt64
+  priv mut ime_revealed_gen : UInt64
+  priv mut last_synced_model : (
+    Bool,
+    UInt32,
+    UInt64,
+    String,
+    Int32,
+    Int32,
+    Int32,
+    Int32,
+  )?
+  priv mut last_synced_geom : (UInt32, Int32, @nb.Rect, Bool)?
+  priv mut last_cursor : CursorKind
+  priv pending_scroll_requests : Array[(UInt64, Double, Double)]
   priv mut view_runs : Int32
   priv mut layout_runs : Int32
   priv mut encode_runs : Int32
@@ -48,6 +68,16 @@ pub fn[State, Msg] Runtime::new(
     },
     clear_color,
     occluded: false,
+    window_focused: true,
+    ime_owner: @engine.StableId::invalid(),
+    ime_session_id: 0U,
+    ime_confirmed_seq: 0UL,
+    ime_edit_gen: 0UL,
+    ime_revealed_gen: 0UL,
+    last_synced_model: None,
+    last_synced_geom: None,
+    last_cursor: Arrow,
+    pending_scroll_requests: [],
     view_runs: 0,
     layout_runs: 0,
     encode_runs: 0,
@@ -70,11 +100,26 @@ pub fn[State, Msg] Runtime::is_occluded(self : Runtime[State, Msg]) -> Bool {
 }
 
 ///|
+pub fn[State, Msg] Runtime::ime_session_id(
+  self : Runtime[State, Msg],
+) -> UInt32 {
+  self.ime_session_id
+}
+
+///|
+pub fn[State, Msg] Runtime::ime_confirmed_seq(
+  self : Runtime[State, Msg],
+) -> UInt64 {
+  self.ime_confirmed_seq
+}
+
+///|
 pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
   !self.occluded &&
   (
     self.scene.has_active_scroll_inertia() ||
     self.scene.has_pending_scroll_settle() ||
+    !self.pending_scroll_requests.is_empty() ||
     self.scene.dirty_flags() != 0U
   )
 }
@@ -85,6 +130,20 @@ pub fn[State, Msg] Runtime::stats(
   self : Runtime[State, Msg],
 ) -> (Int32, Int32, Int32) {
   (self.view_runs, self.layout_runs, self.encode_runs)
+}
+
+///|
+/// Enqueue a one-shot programmatic scroll request executed after `layout` and before `encode`.
+pub fn[State, Msg] Runtime::request_scroll(
+  self : Runtime[State, Msg],
+  target_key : UInt64,
+  x_pt : Double,
+  y_pt : Double,
+) -> Unit {
+  if target_key != 0UL {
+    self.pending_scroll_requests.push((target_key, x_pt, y_pt))
+    self.scene.mark_dirty(@engine.dirty_scroll | @engine.dirty_paint)
+  }
 }
 
 ///|
@@ -123,9 +182,262 @@ pub fn[State, Msg] Runtime::dispatch_msg(
 }
 
 ///|
-/// Execute one pass of the single M1.1 frame pipeline (`docs/phase1-spec.md` §2.4):
-/// `apply -> view/lower/reconcile -> layout -> encode -> submit`.
-/// Returns `None` on idle/occluded frames (0 GPU submissions).
+fn[State, Msg] Runtime::get_text_input_action(
+  self : Runtime[State, Msg],
+  id : @engine.StableId,
+) -> TextInputAction[Msg]? {
+  guard self.scene.is_valid(id) else { return None }
+  let flags = self.scene.control_flags_of(id)
+  if (flags & @engine.ctrl_text_input) == 0U ||
+    (flags & @engine.ctrl_disabled) != 0U {
+    return None
+  }
+  match self.scene.action_ref(id) {
+    Some((scope, slot)) => self.pending_actions.get_text_input(scope, slot)
+    None => None
+  }
+}
+
+///|
+fn[State, Msg] Runtime::get_text_input_action_even_if_disabled(
+  self : Runtime[State, Msg],
+  id : @engine.StableId,
+) -> TextInputAction[Msg]? {
+  guard self.scene.is_valid(id) else { return None }
+  let flags = self.scene.control_flags_of(id)
+  if (flags & @engine.ctrl_text_input) == 0U {
+    return None
+  }
+  match self.scene.action_ref(id) {
+    Some((scope, slot)) => self.pending_actions.get_text_input(scope, slot)
+    None => None
+  }
+}
+
+///|
+fn[State, Msg] Runtime::active_ime_candidate(
+  self : Runtime[State, Msg],
+) -> @engine.StableId {
+  if !self.window_focused {
+    return @engine.StableId::invalid()
+  }
+  let fid = self.scene.focused_id()
+  match self.get_text_input_action(fid) {
+    Some(_) => fid
+    None => @engine.StableId::invalid()
+  }
+}
+
+///|
+fn stable_key(id : @engine.StableId) -> UInt64 {
+  (id.gen.to_uint64() << 32) | id.idx.reinterpret_as_uint().to_uint64()
+}
+
+///|
+fn[State, Msg, H : HostOutboundPort] Runtime::sync_ime_owner_change(
+  self : Runtime[State, Msg],
+  work_map : Map[UInt64, @engine.TextEditState],
+  host : H,
+) -> Unit {
+  let next_owner = self.active_ime_candidate()
+  if next_owner == self.ime_owner {
+    return
+  }
+  let old_owner = self.ime_owner
+  if old_owner.is_present() {
+    // Distinguish focus blur / disabled (macOS commit convention) vs unmounted (discard_ime).
+    match self.get_text_input_action_even_if_disabled(old_owner) {
+      Some(old_act) => {
+        let prev_w = match work_map.get(stable_key(old_owner)) {
+          Some(w) => w
+          None => old_act.value.normalized()
+        }
+        if prev_w.has_marked() {
+          let committed_raw = prev_w.apply_unmark_text()
+          let committed = match old_act.filter {
+            Some(f) => f(prev_w, committed_raw).normalized()
+            None => committed_raw.normalized()
+          }
+          work_map[stable_key(old_owner)] = committed
+          if committed != prev_w {
+            self.dispatch_msg((old_act.on_edit)(committed))
+          }
+        }
+      }
+      None => host.discard_ime(self.ime_session_id)
+    }
+  }
+  // Strictly monotonic session id on every effective owner change (A->B, A->inactive, inactive->A)
+  self.ime_session_id = self.ime_session_id + 1U
+  self.ime_owner = next_owner
+  self.ime_confirmed_seq = 0UL
+  self.last_synced_geom = None
+  if next_owner.is_present() {
+    self.ime_edit_gen = self.ime_edit_gen + 1UL
+  }
+  self.scene.mark_dirty(@engine.dirty_paint)
+}
+
+///|
+fn[State, Msg] Runtime::commit_text_edit(
+  self : Runtime[State, Msg],
+  id : @engine.StableId,
+  act : TextInputAction[Msg],
+  prev : @engine.TextEditState,
+  proposed : @engine.TextEditState,
+  skip_filter : Bool,
+  work_map : Map[UInt64, @engine.TextEditState],
+) -> @engine.TextEditState {
+  let next = if skip_filter {
+    proposed.normalized()
+  } else {
+    match act.filter {
+      Some(f) => f(prev, proposed).normalized()
+      None => proposed.normalized()
+    }
+  }
+  work_map[stable_key(id)] = next
+  if next != prev {
+    self.ime_edit_gen = self.ime_edit_gen + 1UL
+    self.dispatch_msg((act.on_edit)(next))
+  }
+  next
+}
+
+///|
+fn clamp_f(v : Float, lo : Float, hi : Float) -> Float {
+  if v < lo {
+    lo
+  } else if v > hi {
+    hi
+  } else {
+    v
+  }
+}
+
+///|
+/// Execute a visual-layout query on `work.text`, using the retained `Scene` shape when
+/// `work.text == scene_text`, or shaping transiently (and releasing immediately) when edited mid-frame.
+fn[State, Msg, T : @engine.TextLayoutPort, R] Runtime::with_text_shape(
+  self : Runtime[State, Msg],
+  outer_id : @engine.StableId,
+  work_text : String,
+  multiline : Bool,
+  shaper : T,
+  f : (@engine.ShapedParagraph?, Float) -> R,
+) -> R {
+  let tid = self.scene.text_slot_of(outer_id)
+  if !tid.is_present() {
+    return f(None, 14.0)
+  }
+  let (scene_text, style) = match self.scene.text_of(tid) {
+    Some(pair) => pair
+    None => return f(None, 14.0)
+  }
+  if work_text == scene_text {
+    match self.scene.shaped_of(tid) {
+      Some(sp) => return f(Some(sp), style.font_size_pt)
+      None => ()
+    }
+  }
+  let max_w : Float = if multiline && style.wrap {
+    match self.scene.layout_rect(tid) {
+      Some(r) => if r.w > 0.0 { r.w } else { -1.0 }
+      None => -1.0
+    }
+  } else {
+    -1.0
+  }
+  let tmp = shaper.shape_paragraph(work_text, style.font_size_pt, max_w)
+  let out = f(Some(tmp), style.font_size_pt)
+  shaper.release_shape(tmp.shape_id)
+  out
+}
+
+///|
+fn[State, Msg, H : HostOutboundPort] Runtime::publish_ime_model_channel(
+  self : Runtime[State, Msg],
+  host : H,
+) -> Unit {
+  if self.ime_owner.is_present() {
+    match self.get_text_input_action(self.ime_owner) {
+      Some(act) => {
+        let v = act.value.normalized()
+        let (sel_s, sel_e) = v.selection_range()
+        let sel_len = sel_e - sel_s
+        let m_s = if v.has_marked() { v.marked_start } else { -1 }
+        let m_l = if v.has_marked() { v.marked_len } else { 0 }
+        let tuple = (
+          true,
+          self.ime_session_id,
+          self.ime_confirmed_seq,
+          v.text,
+          sel_s,
+          sel_len,
+          m_s,
+          m_l,
+        )
+        if self.last_synced_model != Some(tuple) {
+          self.last_synced_model = Some(tuple)
+          host.sync_ime_model(
+            true,
+            self.ime_session_id,
+            self.ime_confirmed_seq,
+            v.text,
+            sel_s,
+            sel_len,
+            m_s,
+            m_l,
+          )
+        }
+        return
+      }
+      None => ()
+    }
+  }
+  let inactive_tuple = (false, self.ime_session_id, 0UL, "", 0, 0, -1, 0)
+  if self.last_synced_model != Some(inactive_tuple) {
+    self.last_synced_model = Some(inactive_tuple)
+    host.sync_ime_model(false, self.ime_session_id, 0UL, "", 0, 0, -1, 0)
+  }
+}
+
+///|
+fn[State, Msg, H : HostOutboundPort] Runtime::sync_cursor(
+  self : Runtime[State, Msg],
+  host : H,
+) -> Unit {
+  let hov = self.scene.hovered_id()
+  let desired : CursorKind = if self.scene.is_valid(hov) {
+    let flags = self.scene.control_flags_of(hov)
+    if (flags & @engine.ctrl_disabled) != 0U {
+      Arrow
+    } else if (flags & @engine.ctrl_text_input) != 0U {
+      IBeam
+    } else {
+      match self.scene.action_ref(hov) {
+        Some((scope, slot)) =>
+          if self.pending_actions.dispatch_click(scope, slot) is Some(_) {
+            PointingHand
+          } else {
+            Arrow
+          }
+        None => Arrow
+      }
+    }
+  } else {
+    Arrow
+  }
+  if desired != self.last_cursor {
+    self.last_cursor = desired
+    host.set_cursor(desired)
+  }
+}
+
+///|
+/// Execute one pass of the single UI frame pipeline (`docs/phase1-spec.md` §2.4):
+/// `apply -> view/lower/reconcile -> layout -> text_post_layout -> encode -> submit`.
+/// Uses no-op outbound/clipboard ports so existing callers remain source-compatible.
 pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
   self : Runtime[State, Msg],
   events : Array[@engine.HostEvent],
@@ -133,31 +445,259 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
   shaper : T,
   submit : (FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> @engine.SubmitResult? raise @engine.PacketError {
-  // 1. Apply events using the frozen last-Accepted hit snapshot and accepted_actions
+  self.frame_with_host(
+    events,
+    now_ns,
+    shaper,
+    NoopHostOutbound::new(),
+    NoopClipboard::new(),
+    submit,
+  )
+}
+
+///|
+fn[State, Msg] Runtime::reconcile_if_dirty_view(
+  self : Runtime[State, Msg],
+) -> Bool {
+  if (self.scene.dirty_flags() & @engine.dirty_view) != 0U {
+    let root = self.app.render(self.state)
+    self.pending_actions = lower(root, self.arena)
+    self.scene.reconcile(self.arena)
+    self.scene.clear_dirty(@engine.dirty_view)
+    self.view_runs = self.view_runs + 1
+    true
+  } else {
+    false
+  }
+}
+
+///|
+/// Reconcile any pending `dirty_view`, sync owner transitions (unmount/disable), and detect
+/// cross-frame or mid-frame external overrides while composing (issuing `discard_ime` + bumping
+/// session so stale pre-override IME callbacks can never corrupt the externally updated text).
+fn[State, Msg, H : HostOutboundPort] Runtime::reconcile_and_check_ime(
+  self : Runtime[State, Msg],
+  work_map : Map[UInt64, @engine.TextEditState],
+  host : H,
+) -> Unit {
+  if !self.reconcile_if_dirty_view() {
+    return
+  }
+  self.sync_ime_owner_change(work_map, host)
+  if self.ime_owner.is_present() {
+    match self.get_text_input_action(self.ime_owner) {
+      Some(act) => {
+        let cur_v = act.value.normalized()
+        let owner_key = stable_key(self.ime_owner)
+        let (exp_has_marked, exp_text, exp_ms, exp_ml, work_changed) = match
+          work_map.get(owner_key) {
+          Some(w) =>
+            (w.has_marked(), w.text, w.marked_start, w.marked_len, cur_v != w)
+          None =>
+            match self.last_synced_model {
+              Some((true, prev_sess, _, prev_text, _, _, prev_ms, prev_ml)) if prev_sess ==
+                self.ime_session_id =>
+                (prev_ml > 0, prev_text, prev_ms, prev_ml, false)
+              _ =>
+                (false, cur_v.text, cur_v.marked_start, cur_v.marked_len, false)
+            }
+        }
+        if exp_has_marked &&
+          (
+            cur_v.text != exp_text ||
+            cur_v.marked_start != exp_ms ||
+            cur_v.marked_len != exp_ml
+          ) {
+          host.discard_ime(self.ime_session_id)
+          self.ime_session_id = self.ime_session_id + 1U
+          self.ime_confirmed_seq = 0UL
+          self.last_synced_geom = None
+          self.ime_edit_gen = self.ime_edit_gen + 1UL
+        } else if work_changed {
+          self.ime_edit_gen = self.ime_edit_gen + 1UL
+        }
+      }
+      None => ()
+    }
+  }
+  let _ = self.reconcile_if_dirty_view()
+  // Every reconcile rebuilds authoritative controlled values in `pending_actions`;
+  // clear frame-local working copies so subsequent events in the same batch always
+  // start from the latest controlled state (including non-composing external overrides).
+  work_map.clear()
+}
+
+///|
+/// Full Phase 2 frame pipeline with dual-channel `HostOutboundPort` and `ClipboardPort`.
+pub fn[
+  State,
+  Msg,
+  T : @engine.TextLayoutPort,
+  H : HostOutboundPort,
+  C : ClipboardPort,
+] Runtime::frame_with_host(
+  self : Runtime[State, Msg],
+  events : Array[@engine.HostEvent],
+  now_ns : UInt64,
+  shaper : T,
+  host : H,
+  clipboard : C,
+  submit : (FixedArray[Byte]) -> @engine.SubmitResult,
+) -> @engine.SubmitResult? raise @engine.PacketError {
+  // Frame-local working copy map (keyed by full StableId gen+idx) so multiple edits within the
+  // same frame reduce sequentially instead of colliding on a frozen `view` snapshot.
+  let work_map : Map[UInt64, @engine.TextEditState] = Map([])
+
+  // 0. If external `dispatch_msg` dirtied the view between frames (e.g. ForceOverrideA / HideA /
+  //    DisableA), reconcile authoritative state BEFORE processing incoming events so new edits
+  //    never clobber external updates and cross-frame composition overrides immediately discard_ime.
+  self.reconcile_and_check_ime(work_map, host)
+
+  // 1. Apply events in strict FIFO order
   for ev in events {
     match ev {
-      Pointer(_, _, seq_id, phase, button, _, x_pt, y_pt) =>
-        // M1.1 on_click semantics bind strictly to Primary button; Secondary/Aux must neither
-        // trigger on_click nor clobber an active Primary capture.
+      Pointer(_, _, seq_id, phase, button, modifiers, x_pt, y_pt) =>
+        // Primary button owns clicks & TextInput selection; Secondary/Aux never clobber capture.
         if button is Primary {
           match self.scene.apply_pointer(seq_id, phase, x_pt, y_pt) {
-            Captured(_, scope, slot) =>
+            Captured(_, scope, slot) => {
+              self.sync_ime_owner_change(work_map, host)
               self.captured_msg = self.accepted_actions.dispatch_click(
                 scope, slot,
               )
+            }
             ClickCompleted(_, _, _) => {
               let msg_opt = self.captured_msg
               self.captured_msg = None
               if msg_opt is Some(msg) {
                 self.dispatch_msg(msg)
+                self.reconcile_and_check_ime(work_map, host)
               }
             }
+            TextInputDown(outer_id, px, py, tox, toy, _clip) => {
+              self.captured_msg = None
+              self.sync_ime_owner_change(work_map, host)
+              if self.get_text_input_action(outer_id) is Some(act) {
+                let mut prev = match work_map.get(stable_key(outer_id)) {
+                  Some(w) => w
+                  None => act.value.normalized()
+                }
+                let local_x = px - tox
+                let local_y = py - toy
+                let hit = self.with_text_shape(
+                  outer_id,
+                  prev.text,
+                  act.multiline,
+                  shaper,
+                  fn(sp_opt, fsz) {
+                    match sp_opt {
+                      Some(sp) =>
+                        @engine.hit_test_visual_text(
+                          shaper,
+                          prev.text,
+                          sp,
+                          fsz,
+                          local_x,
+                          local_y,
+                        )
+                      None => None
+                    }
+                  },
+                )
+                if hit is Some((off, aff)) {
+                  // Clicking outside an active marked range commits composition first (macOS convention)
+                  if prev.has_marked() &&
+                    (
+                      off < prev.marked_start ||
+                      off > prev.marked_start + prev.marked_len
+                    ) {
+                    let committed = prev.apply_unmark_text()
+                    prev = self.commit_text_edit(
+                      outer_id, act, prev, committed, false, work_map,
+                    )
+                  }
+                  let shift_held = (modifiers & @engine.mod_shift) != 0U
+                  let proposed = prev.apply_pointer_caret(
+                    off,
+                    aff,
+                    extend_selection=shift_held,
+                  )
+                  let _ = self.commit_text_edit(
+                    outer_id,
+                    act,
+                    prev,
+                    proposed,
+                    proposed.has_marked(),
+                    work_map,
+                  )
+                }
+              }
+            }
+            TextInputDrag(outer_id, px, py, tox, toy, clip) =>
+              if self.get_text_input_action(outer_id) is Some(act) {
+                let prev = match work_map.get(stable_key(outer_id)) {
+                  Some(w) => w
+                  None => act.value.normalized()
+                }
+                // Clamp drag coordinates to the frozen content clip when pointer leaves box
+                let cx = if clip.is_empty() {
+                  px
+                } else {
+                  clamp_f(px, clip.x, clip.x + clip.w)
+                }
+                let cy = if clip.is_empty() {
+                  py
+                } else {
+                  clamp_f(py, clip.y, clip.y + clip.h)
+                }
+                let local_x = cx - tox
+                let local_y = cy - toy
+                let hit = self.with_text_shape(
+                  outer_id,
+                  prev.text,
+                  act.multiline,
+                  shaper,
+                  fn(sp_opt, fsz) {
+                    match sp_opt {
+                      Some(sp) =>
+                        @engine.hit_test_visual_text(
+                          shaper,
+                          prev.text,
+                          sp,
+                          fsz,
+                          local_x,
+                          local_y,
+                        )
+                      None => None
+                    }
+                  },
+                )
+                if hit is Some((off, aff)) {
+                  let proposed = prev.apply_pointer_caret(
+                    off,
+                    aff,
+                    extend_selection=true,
+                  )
+                  let _ = self.commit_text_edit(
+                    outer_id,
+                    act,
+                    prev,
+                    proposed,
+                    proposed.has_marked(),
+                    work_map,
+                  )
+                }
+              }
             Cancelled => self.captured_msg = None
-            NoOp =>
+            NoOp => {
+              if phase is Down {
+                self.sync_ime_owner_change(work_map, host)
+              }
               if (phase is Down || phase is Up) &&
                 !self.scene.captured_pointer().is_present() {
                 self.captured_msg = None
               }
+            }
           }
         }
       Scroll(_, ev_ns, phase, momentum, precise, _, x_pt, y_pt, dx_pt, dy_pt) => {
@@ -173,16 +713,195 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
         phase,
         composing_before,
         synthetic_ime_only,
-        _,
-        _,
+        ev_session_id,
+        ev_edit_seq,
         unmod_chars,
-        _,
-      ) =>
-        if !synthetic_ime_only {
-          let _ = self.scene.apply_key(
-            keycode, modifiers, phase, composing_before, unmod_chars,
-          )
+        interps,
+      ) => {
+        let mut consumed = false
+        let owner = self.ime_owner
+        if owner.is_present() {
+          match self.get_text_input_action(owner) {
+            Some(act) => {
+              // Session ownership gate: never route stale-session IME interps to a new owner!
+              let stale_session = ev_session_id != 0U &&
+                ev_session_id != self.ime_session_id
+              let dup_seq = ev_edit_seq > 0UL &&
+                ev_edit_seq <= self.ime_confirmed_seq
+              if stale_session || dup_seq {
+                if synthetic_ime_only || !interps.is_empty() {
+                  consumed = true
+                }
+              } else {
+                let mut cur_act = act
+                let mut cur_w = match work_map.get(stable_key(owner)) {
+                  Some(w) => w
+                  None => cur_act.value.normalized()
+                }
+                if !interps.is_empty() {
+                  let mut any_interp_consumed = false
+                  let mut tab_passthrough = false
+                  let mut had_ime_mutation = false
+                  for interp in interps {
+                    match interp {
+                      Selector(code) if code == @engine.sel_insert_newline &&
+                        !cur_act.multiline =>
+                        if composing_before ||
+                          had_ime_mutation ||
+                          cur_w.has_marked() {
+                          // Hardware Return that committed composition in the same Key MUST NEVER
+                          // trigger form on_submit!
+                          any_interp_consumed = true
+                        } else if cur_act.on_submit is Some(sub) {
+                          self.dispatch_msg(sub(cur_w.committed_text()))
+                          any_interp_consumed = true
+                          self.reconcile_and_check_ime(work_map, host)
+                          if self.ime_owner != owner {
+                            break
+                          }
+                          match self.get_text_input_action(owner) {
+                            Some(next_act) => {
+                              cur_act = next_act
+                              cur_w = next_act.value.normalized()
+                            }
+                            None => break
+                          }
+                        }
+                      Selector(code) if (
+                          code == @engine.sel_insert_tab ||
+                          code == @engine.sel_insert_backtab
+                        ) &&
+                        !composing_before &&
+                        !cur_w.has_marked() => tab_passthrough = true
+                      _ => {
+                        match interp {
+                          InsertText(_, _, _)
+                          | SetMarkedText(_, _, _, _, _, _)
+                          | UnmarkText => had_ime_mutation = true
+                          _ => ()
+                        }
+                        let (proposed, did_consume) = self.with_text_shape(
+                          owner,
+                          cur_w.text,
+                          cur_act.multiline,
+                          shaper,
+                          fn(sp_opt, fsz) {
+                            cur_w.apply_key_interp(
+                              interp,
+                              shaper,
+                              sp_opt,
+                              fsz,
+                              multiline=cur_act.multiline,
+                            )
+                          },
+                        )
+                        if did_consume {
+                          any_interp_consumed = true
+                          // Skip custom filter while composing so TSM mirror never diverges
+                          cur_w = self.commit_text_edit(
+                            owner,
+                            cur_act,
+                            cur_w,
+                            proposed,
+                            proposed.has_marked(),
+                            work_map,
+                          )
+                        }
+                      }
+                    }
+                  }
+                  if ev_session_id == self.ime_session_id &&
+                    ev_edit_seq > self.ime_confirmed_seq {
+                    self.ime_confirmed_seq = ev_edit_seq
+                  }
+                  if any_interp_consumed ||
+                    synthetic_ime_only ||
+                    composing_before ||
+                    cur_w.has_marked() ||
+                    !tab_passthrough {
+                    consumed = true
+                  }
+                } else {
+                  if ev_session_id == self.ime_session_id &&
+                    ev_edit_seq > self.ime_confirmed_seq {
+                    self.ime_confirmed_seq = ev_edit_seq
+                  }
+                  if synthetic_ime_only {
+                    consumed = true
+                  } else if composing_before || cur_w.has_marked() {
+                    // During active composition, Escape (53) and Return (36/76) never leak
+                    if keycode == 53U || keycode == 36U || keycode == 76U {
+                      consumed = true
+                    }
+                  } else if phase is Down || phase is Repeat {
+                    // Level 2: Built-in TextInput Cmd+A/C/X/V shortcuts (non-composing only)
+                    if modifiers == @engine.mod_meta {
+                      if unmod_chars == "a" || unmod_chars == "A" {
+                        let proposed = cur_w.apply_select_all()
+                        let _ = self.commit_text_edit(
+                          owner, act, cur_w, proposed, true, work_map,
+                        )
+                        consumed = true
+                      } else if unmod_chars == "c" || unmod_chars == "C" {
+                        let sel = cur_w.selected_text()
+                        if sel.length() > 0 {
+                          let _ = clipboard.set_text(sel)
+                        }
+                        consumed = true
+                      } else if unmod_chars == "x" || unmod_chars == "X" {
+                        let (proposed, cut) = cur_w.apply_cut()
+                        if cut.length() > 0 && clipboard.set_text(cut) {
+                          let _ = self.commit_text_edit(
+                            owner, act, cur_w, proposed, false, work_map,
+                          )
+                        }
+                        consumed = true
+                      } else if unmod_chars == "v" || unmod_chars == "V" {
+                        let pasted = clipboard.get_text()
+                        if pasted.length() > 0 {
+                          let proposed = cur_w.apply_paste(
+                            pasted,
+                            multiline=act.multiline,
+                          )
+                          let _ = self.commit_text_edit(
+                            owner, act, cur_w, proposed, false, work_map,
+                          )
+                        }
+                        consumed = true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            None => ()
+          }
         }
+        // Level 3: Tab / Shift+Tab focus traversal (never for synthetic IME or active composition)
+        if !consumed && !synthetic_ime_only {
+          let active_composing = if owner.is_present() {
+            match work_map.get(stable_key(owner)) {
+              Some(w) => w.has_marked()
+              None =>
+                match self.get_text_input_action(owner) {
+                  Some(a) => a.value.has_marked()
+                  None => false
+                }
+            }
+          } else {
+            false
+          }
+          if self.scene.apply_key(
+              keycode,
+              modifiers,
+              phase,
+              composing_before || active_composing,
+              unmod_chars,
+            ) {
+            self.sync_ime_owner_change(work_map, host)
+          }
+        }
+      }
       Signal(_, _, sig) => {
         match sig {
           WindowOccluded => self.occluded = true
@@ -198,10 +917,15 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
               s,
             )
           }
+          WindowFocusChanged(focused) => {
+            self.window_focused = focused
+            self.sync_ime_owner_change(work_map, host)
+          }
           AppearanceChanged(_) | CloseRequested => ()
         }
         if (self.app.on_host)(sig) is Some(msg) {
           self.dispatch_msg(msg)
+          self.reconcile_and_check_ime(work_map, host)
         }
       }
     }
@@ -219,14 +943,13 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
     }
   }
 
-  // 2. View -> lower -> reconcile (only if DIRTY_VIEW)
-  if (self.scene.dirty_flags() & @engine.dirty_view) != 0U {
-    let root = self.app.render(self.state)
-    self.pending_actions = lower(root, self.arena)
-    self.scene.reconcile(self.arena)
-    self.scene.clear_dirty(@engine.dirty_view)
-    self.view_runs = self.view_runs + 1
-  }
+  // 2. View -> lower -> reconcile (only if DIRTY_VIEW) + post-reconcile IME ownership & override check
+  self.reconcile_and_check_ime(work_map, host)
+
+  // Model channel publishes IMMEDIATELY after apply+reconcile (before occluded/idle early return,
+  // regardless of SubmitResult so Retry never stalls TSM state).
+  self.publish_ime_model_channel(host)
+  self.sync_cursor(host)
 
   // Sync shared host font_epoch BEFORE deciding whether layout is needed:
   // if another window triggered a shared font-table reset, a paint-only wake (e.g. WindowExposed)
@@ -244,6 +967,43 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
     self.scene.layout(self.viewport_w_pt, self.viewport_h_pt, shaper)
     self.scene.clear_dirty(@engine.dirty_layout)
     self.layout_runs = self.layout_runs + 1
+  }
+
+  // 3.5 Post-layout ScrollRequest execution + TextOverlay & CaretGeometry generation.
+  // Runs even on paint/scroll-only frames so trackpad scrolling updates caret geometry accurately.
+  if !self.pending_scroll_requests.is_empty() {
+    for req in self.pending_scroll_requests {
+      let (tkey, tx, ty) = req
+      let tid = self.scene.find_by_key(tkey)
+      if tid.is_present() {
+        let _ = self.scene.apply_scroll_request(tid, tx, ty)
+      }
+    }
+    self.pending_scroll_requests.clear()
+  }
+
+  self.scene.clear_all_text_overlays()
+  let mut geom_candidate : @engine.CaretGeometry? = None
+  if self.ime_owner.is_present() {
+    match self.get_text_input_action(self.ime_owner) {
+      Some(act) => {
+        let auto_reveal = self.ime_edit_gen != self.ime_revealed_gen
+        geom_candidate = self.scene.apply_text_edit_overlay(
+          self.ime_owner,
+          act.value,
+          act.overlay_style,
+          true,
+          auto_reveal,
+          self.viewport_w_pt,
+          self.viewport_h_pt,
+          shaper,
+        )
+        if auto_reveal {
+          self.ime_revealed_gen = self.ime_edit_gen
+        }
+      }
+      None => ()
+    }
   }
 
   // 4. Encode -> submit (only if DIRTY_PAINT || DIRTY_SCROLL and not occluded)
@@ -264,6 +1024,40 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
   let res = submit(pkt)
   if res is Accepted {
     self.accepted_actions = self.pending_actions
+    // Geometry channel publishes STRICTLY after SubmitResult::Accepted!
+    if self.ime_owner.is_present() {
+      match geom_candidate {
+        Some(cg) => {
+          let next_g = (self.ime_session_id, cg.caret_utf16, cg.rect_pt, true)
+          let changed = match self.last_synced_geom {
+            Some((prev_s, prev_u, prev_r, _)) =>
+              prev_s != self.ime_session_id ||
+              prev_u != cg.caret_utf16 ||
+              prev_r != cg.rect_pt
+            None => true
+          }
+          if changed {
+            self.last_synced_geom = Some(next_g)
+            host.sync_ime_geometry(
+              self.ime_session_id,
+              cg.caret_utf16,
+              cg.rect_pt,
+              true,
+            )
+          }
+        }
+        None =>
+          if self.last_synced_geom is Some(_) {
+            self.last_synced_geom = None
+            host.sync_ime_geometry(
+              self.ime_session_id,
+              -1,
+              @nb.Rect::zero(),
+              false,
+            )
+          }
+      }
+    }
   }
   self.scene.on_submit_result(res, self.viewport_w_pt, self.viewport_h_pt)
   Some(res)

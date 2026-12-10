@@ -51,7 +51,8 @@ fn counter_app() -> @element.App[CounterState, CounterMsg] {
         CloseRequested
         | WindowOccluded
         | WindowExposed
-        | ViewportChanged(_, _, _) => None
+        | ViewportChanged(_, _, _)
+        | WindowFocusChanged(_) => None
       }
     },
   }

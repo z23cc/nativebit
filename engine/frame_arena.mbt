@@ -19,6 +19,7 @@ pub struct FrameArena {
   priv control_flags : Array[UInt32]
   priv delta_idx : Array[Int32]
   priv deltas_pool : Array[Array[StateDelta]]
+  priv text_target_idx : Array[Int32]
   priv mut root : Int32
 }
 
@@ -42,6 +43,7 @@ pub fn FrameArena::new() -> FrameArena {
     control_flags: [],
     delta_idx: [],
     deltas_pool: [],
+    text_target_idx: [],
     root: -1,
   }
 }
@@ -65,7 +67,20 @@ pub fn FrameArena::clear(self : FrameArena) -> Unit {
   self.control_flags.clear()
   self.delta_idx.clear()
   self.deltas_pool.clear()
+  self.text_target_idx.clear()
   self.root = -1
+}
+
+///|
+/// Explicitly associate an outer `ctrl_text_input` box with its inner `Text` child index.
+pub fn FrameArena::set_text_target(
+  self : FrameArena,
+  box_idx : Int32,
+  text_idx : Int32,
+) -> Unit {
+  if box_idx >= 0 && box_idx < self.text_target_idx.length() {
+    self.text_target_idx[box_idx] = text_idx
+  }
 }
 
 ///|
@@ -122,6 +137,7 @@ pub fn FrameArena::push_box(
   } else {
     self.delta_idx.push(-1)
   }
+  self.text_target_idx.push(-1)
   if parent >= 0 {
     self.link_child(parent, idx)
   }
@@ -172,6 +188,7 @@ pub fn FrameArena::push_text(
   } else {
     self.delta_idx.push(-1)
   }
+  self.text_target_idx.push(-1)
   if parent >= 0 {
     self.link_child(parent, idx)
   }
@@ -252,6 +269,10 @@ pub(all) struct AcceptedHitEntry {
   scrollable : Bool
   control_flags : UInt32
   has_style_deltas : Bool
+  // Frozen text-origin & content clip for `ctrl_text_input` drag-selection (C4)
+  text_origin_x : Float
+  text_origin_y : Float
+  inner_clip : @nb.Rect
 }
 
 ///|
@@ -271,8 +292,8 @@ pub struct Scene {
   priv texts : Array[String]
   priv text_styles : Array[TextStyle]
   priv rects : Array[LayoutRect]
-  priv scroll_x : Array[Float]
-  priv scroll_y : Array[Float]
+  priv scroll_x : Array[Double]
+  priv scroll_y : Array[Double]
   priv action_scope : Array[Int32]
   priv action_slot : Array[Int32]
   // M1.2 interaction state columns & refcounted structural StyleTable
@@ -283,6 +304,9 @@ pub struct Scene {
   priv scroll_pending_settle : Array[Bool]
   priv scroll_pending_scope : Array[Int32]
   priv scroll_pending_slot : Array[Int32]
+  // P2.2: Outer ctrl_text_input -> inner Text slot link & sparse pure-data TextOverlay map
+  priv text_slot : Array[Int32]
+  priv text_overlays : Map[Int32, TextOverlay]
   priv style_table : StyleTable
   // 2-slot quantized (1/64 pt) measurement cache per slot
   priv measure_cache : Array[MeasureCache2]
@@ -317,6 +341,10 @@ pub struct Scene {
   priv mut captured_clip : @nb.Rect
   priv mut captured_action_scope : Int32
   priv mut captured_action_slot : Int32
+  priv mut captured_control_flags : UInt32
+  priv mut captured_text_origin_x : Float
+  priv mut captured_text_origin_y : Float
+  priv mut captured_inner_clip : @nb.Rect
   priv mut inertia_target : StableId
   priv mut inertia_vx : Float
   priv mut inertia_vy : Float
@@ -355,6 +383,8 @@ pub fn Scene::new() -> Scene {
     scroll_pending_settle: [],
     scroll_pending_scope: [],
     scroll_pending_slot: [],
+    text_slot: [],
+    text_overlays: Map([]),
     style_table: StyleTable::new(),
     measure_cache: [],
     measure_hits: 0,
@@ -385,6 +415,10 @@ pub fn Scene::new() -> Scene {
     captured_clip: @nb.Rect::zero(),
     captured_action_scope: -1,
     captured_action_slot: -1,
+    captured_control_flags: 0U,
+    captured_text_origin_x: 0.0,
+    captured_text_origin_y: 0.0,
+    captured_inner_clip: @nb.Rect::zero(),
     inertia_target: StableId::invalid(),
     inertia_vx: 0.0,
     inertia_vy: 0.0,
@@ -476,21 +510,58 @@ pub fn Scene::layout_rect(self : Scene, id : StableId) -> LayoutRect? {
 }
 
 ///|
+fn sanitize_double(v : Double) -> Double {
+  if v.is_nan() || v.is_inf() {
+    0.0
+  } else {
+    v
+  }
+}
+
+///|
 pub fn Scene::set_scroll_offset(
   self : Scene,
   id : StableId,
   sx : Float,
   sy : Float,
 ) -> Unit {
+  self.set_scroll_offset_d(
+    id,
+    @nb.sanitize_float(sx).to_double(),
+    @nb.sanitize_float(sy).to_double(),
+  )
+}
+
+///|
+pub fn Scene::set_scroll_offset_d(
+  self : Scene,
+  id : StableId,
+  sx : Double,
+  sy : Double,
+) -> Unit {
   if self.is_valid(id) {
-    self.scroll_x[id.idx] = @nb.sanitize_float(sx)
-    self.scroll_y[id.idx] = @nb.sanitize_float(sy)
+    self.scroll_x[id.idx] = sanitize_double(sx)
+    self.scroll_y[id.idx] = sanitize_double(sy)
     self.dirty = self.dirty | dirty_scroll | dirty_paint
   }
 }
 
 ///|
 pub fn Scene::scroll_offset(self : Scene, id : StableId) -> (Float, Float)? {
+  if self.is_valid(id) {
+    Some(
+      (
+        Float::from_double(self.scroll_x[id.idx]),
+        Float::from_double(self.scroll_y[id.idx]),
+      ),
+    )
+  } else {
+    None
+  }
+}
+
+///|
+pub fn Scene::scroll_offset_d(self : Scene, id : StableId) -> (Double, Double)? {
   if self.is_valid(id) {
     Some((self.scroll_x[id.idx], self.scroll_y[id.idx]))
   } else {
@@ -510,7 +581,7 @@ pub fn Scene::action_ref(self : Scene, id : StableId) -> (Int32, Int32)? {
 ///|
 /// Effective scroll offset for `slot`: `Overflow::Visible` ALWAYS yields `(0.0, 0.0)`
 /// so rendering, hit-testing, and `abs_rect` share a single source of truth.
-fn Scene::effective_scroll(self : Scene, slot : Int32) -> (Float, Float) {
+fn Scene::effective_scroll(self : Scene, slot : Int32) -> (Double, Double) {
   if self.layouts[slot].overflow is Clip {
     (self.scroll_x[slot], self.scroll_y[slot])
   } else {
@@ -519,21 +590,22 @@ fn Scene::effective_scroll(self : Scene, slot : Int32) -> (Float, Float) {
 }
 
 ///|
-/// Computes absolute coordinates on demand by walking ancestors and subtracting effective scroll offsets.
+/// Computes absolute coordinates on demand in `Double` precision across ancestors,
+/// narrowing to `Float` only after subtracting effective scroll offsets.
 pub fn Scene::abs_rect(self : Scene, id : StableId) -> @nb.Rect? {
   guard self.is_valid(id) else { return None }
   let r = self.rects[id.idx]
-  let mut ax = r.x
-  let mut ay = r.y
+  let mut ax = r.x.to_double()
+  let mut ay = r.y.to_double()
   let mut cur = self.parents[id.idx]
   while cur >= 0 {
     let pr = self.rects[cur]
     let (sx, sy) = self.effective_scroll(cur)
-    ax = ax + pr.x - sx
-    ay = ay + pr.y - sy
+    ax = ax + pr.x.to_double() - sx
+    ay = ay + pr.y.to_double() - sy
     cur = self.parents[cur]
   }
-  Some(@nb.Rect::new(ax, ay, r.w, r.h))
+  Some(@nb.Rect::new(Float::from_double(ax), Float::from_double(ay), r.w, r.h))
 }
 
 ///|
@@ -554,6 +626,8 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.scroll_pending_settle[idx] = false
       self.scroll_pending_scope[idx] = -1
       self.scroll_pending_slot[idx] = -1
+      self.text_slot[idx] = -1
+      self.text_overlays.remove(idx)
       self.measure_cache[idx] = MeasureCache2::empty()
       self.shaped[idx] = None
       self.shaped_text[idx] = ""
@@ -587,6 +661,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.scroll_pending_settle.push(false)
       self.scroll_pending_scope.push(-1)
       self.scroll_pending_slot.push(-1)
+      self.text_slot.push(-1)
       self.measure_cache.push(MeasureCache2::empty())
       self.shaped.push(None)
       self.shaped_text.push("")
@@ -627,6 +702,8 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
   self.scroll_pending_settle[slot] = false
   self.scroll_pending_scope[slot] = -1
   self.scroll_pending_slot[slot] = -1
+  self.text_slot[slot] = -1
+  self.text_overlays.remove(slot)
   if self.hovered_node.idx == slot {
     self.hovered_node = StableId::invalid()
   }
@@ -695,7 +772,11 @@ fn Scene::write_node_fields(
   } else {
     TextStyle::default()
   }
+  let new_flags = arena.control_flags[arena_idx]
+  let editable_changed = (self.control_flags[slot] & ctrl_editable_text) !=
+    (new_flags & ctrl_editable_text)
   let layout_changed = !reused ||
+    editable_changed ||
     self.layouts[slot] != new_layout ||
     self.texts[slot] != new_text ||
     (tidx >= 0 && self.text_styles[slot] != new_style)
@@ -714,7 +795,6 @@ fn Scene::write_node_fields(
   }
   self.action_scope[slot] = arena.action_scope[arena_idx]
   self.action_slot[slot] = arena.action_slot[arena_idx]
-  let new_flags = arena.control_flags[arena_idx]
   self.control_flags[slot] = new_flags
   // Intern new style deltas BEFORE releasing old style_id so unchanged styles avoid bucket churn.
   let didx = arena.delta_idx[arena_idx]
@@ -773,6 +853,7 @@ fn Scene::reconcile_node(
     let layout_changed = self.write_node_fields(
       arena, arena_idx, slot, parent_slot, can_reuse,
     )
+    self.text_slot[slot] = -1
     self.first_child[slot] = -1
     self.next_sibling[slot] = -1
     return (slot, !can_reuse || layout_changed)
@@ -848,6 +929,8 @@ fn Scene::reconcile_node(
   let mut subtree_changed = !can_reuse ||
     self_layout_changed ||
     old_children.length() != arena_children.length()
+  let target_arena_idx = arena.text_target_idx[arena_idx]
+  self.text_slot[slot] = -1
   let mut prev_child_slot = -1
   for i = 0; i < arena_children.length(); i = i + 1 {
     let (child_slot, child_changed) = self.reconcile_node(
@@ -856,6 +939,9 @@ fn Scene::reconcile_node(
       matched_slots[i],
       slot,
     )
+    if target_arena_idx >= 0 && arena_children[i] == target_arena_idx {
+      self.text_slot[slot] = child_slot
+    }
     if child_changed ||
       (i < old_children.length() && child_slot != old_children[i]) {
       subtree_changed = true

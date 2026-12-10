@@ -1,9 +1,7 @@
 ///|
-/// Edge-consistent physical pixel snapping in Int64 (`docs/phase1-spec.md` §3.1)
-/// so huge coordinates never wrap Int32 during `px1 - px0` subtraction.
-pub fn snap_edge_px_i64(pt : Float, scale : Float) -> Int64 {
-  let prod = @nb.sanitize_float(pt).to_double() *
-    @nb.sanitize_float(scale).to_double()
+/// Edge-consistent physical pixel snapping in Int64 from `Double` logical pt.
+fn snap_edge_px_i64_d(pt : Double, scale : Double) -> Int64 {
+  let prod = sanitize_double(pt) * sanitize_double(scale)
   let rounded = prod.round()
   let max_d = 9_007_199_254_740_991.0
   let clamped = if rounded > max_d {
@@ -14,6 +12,16 @@ pub fn snap_edge_px_i64(pt : Float, scale : Float) -> Int64 {
     rounded
   }
   clamped.to_int64()
+}
+
+///|
+/// Edge-consistent physical pixel snapping in Int64 (`docs/phase1-spec.md` §3.1)
+/// so huge coordinates never wrap Int32 during `px1 - px0` subtraction.
+pub fn snap_edge_px_i64(pt : Float, scale : Float) -> Int64 {
+  snap_edge_px_i64_d(
+    @nb.sanitize_float(pt).to_double(),
+    @nb.sanitize_float(scale).to_double(),
+  )
 }
 
 ///|
@@ -62,6 +70,76 @@ fn rect_intersects_clip_i64(
 }
 
 ///|
+/// Emit a pure flat overlay quad (selection highlight, marked underline, or caret) anchored to
+/// the exact `DrawShape` pixel origin `(tx_px, ty_px)` with independent clip culling.
+fn push_overlay_quad(
+  enc : PacketEncoder,
+  tx_px : Double,
+  ty_px : Double,
+  local_rect : @nb.Rect,
+  scale_d : Double,
+  color : @nb.Color,
+  node_opacity : Float,
+  min_w_px : Int64,
+  min_h_px : Int64,
+  clip_x0 : Int64,
+  clip_y0 : Int64,
+  clip_x1 : Int64,
+  clip_y1 : Int64,
+) -> Unit {
+  if color.a() == 0 || local_rect.w <= 0.0 || local_rect.h <= 0.0 {
+    return
+  }
+  let x0 = (tx_px + local_rect.x.to_double() * scale_d).round()
+  let y0 = (ty_px + local_rect.y.to_double() * scale_d).round()
+  let x1_raw = (tx_px + (local_rect.x + local_rect.w).to_double() * scale_d).round()
+  let y1_raw = (ty_px + (local_rect.y + local_rect.h).to_double() * scale_d).round()
+  let w_px = if x1_raw - x0 < min_w_px.to_double() {
+    min_w_px.to_double()
+  } else {
+    x1_raw - x0
+  }
+  let h_px = if y1_raw - y0 < min_h_px.to_double() {
+    min_h_px.to_double()
+  } else {
+    y1_raw - y0
+  }
+  if w_px <= 0.0 || h_px <= 0.0 {
+    return
+  }
+  if !rect_intersects_clip_i64(
+      x0,
+      y0,
+      x0 + w_px,
+      y0 + h_px,
+      clip_x0,
+      clip_y0,
+      clip_x1,
+      clip_y1,
+    ) {
+    return
+  }
+  let q : NbQuad = {
+    x: Float::from_double(x0),
+    y: Float::from_double(y0),
+    w: Float::from_double(w_px),
+    h: Float::from_double(h_px),
+    r_tl: 0.0,
+    r_tr: 0.0,
+    r_br: 0.0,
+    r_bl: 0.0,
+    fill: color,
+    border: @nb.Color::transparent(),
+    border_width: 0.0,
+    shadow_blur: 0.0,
+    shadow: @nb.Color::transparent(),
+    shadow_offset_y: 0.0,
+    shadow_offset_x: 0.0,
+  }
+  enc.push_quad(q, node_opacity)
+}
+
+///|
 /// Encode the entire `Scene` in strict paint order into an NBFP v1 binary packet.
 /// Increments `scene.frame_id` monotonically on every encode.
 pub fn Scene::encode(
@@ -101,8 +179,8 @@ pub fn Scene::encode(
 fn Scene::encode_node(
   self : Scene,
   slot : Int32,
-  parent_origin_x : Float,
-  parent_origin_y : Float,
+  parent_origin_x : Double,
+  parent_origin_y : Double,
   scale : Float,
   vw_px : Int64,
   vh_px : Int64,
@@ -113,15 +191,19 @@ fn Scene::encode_node(
   enc : PacketEncoder,
 ) -> Unit raise PacketError {
   let r = self.rects[slot]
-  let abs_x = parent_origin_x + r.x
-  let abs_y = parent_origin_y + r.y
+  let abs_x = parent_origin_x + r.x.to_double()
+  let abs_y = parent_origin_y + r.y.to_double()
+  let w_d = r.w.to_double()
+  let h_d = r.h.to_double()
+  let scale_d = scale.to_double()
   let st = self.layouts[slot]
   let bw_pt = max_f(0.0, @nb.sanitize_float(st.border_width))
+  let bw_d = bw_pt.to_double()
 
-  let px0 = snap_edge_px_i64(abs_x, scale)
-  let py0 = snap_edge_px_i64(abs_y, scale)
-  let px1 = snap_edge_px_i64(abs_x + r.w, scale)
-  let py1 = snap_edge_px_i64(abs_y + r.h, scale)
+  let px0 = snap_edge_px_i64_d(abs_x, scale_d)
+  let py0 = snap_edge_px_i64_d(abs_y, scale_d)
+  let px1 = snap_edge_px_i64_d(abs_x + w_d, scale_d)
+  let py1 = snap_edge_px_i64_d(abs_y + h_d, scale_d)
   let pw = if px1 > px0 { px1 - px0 } else { 0L }
   let ph = if py1 > py0 { py1 - py0 } else { 0L }
 
@@ -163,10 +245,11 @@ fn Scene::encode_node(
   if ow_pt > 0.0 && rp.outline_color.a() > 0 && r.w > 0.0 && r.h > 0.0 {
     let ooff_pt = @nb.sanitize_float(rp.outline_offset_pt)
     let expand_pt = ooff_pt + ow_pt
-    let ox0 = snap_edge_px_i64(abs_x - expand_pt, scale)
-    let oy0 = snap_edge_px_i64(abs_y - expand_pt, scale)
-    let ox1 = snap_edge_px_i64(abs_x + r.w + expand_pt, scale)
-    let oy1 = snap_edge_px_i64(abs_y + r.h + expand_pt, scale)
+    let expand_d = expand_pt.to_double()
+    let ox0 = snap_edge_px_i64_d(abs_x - expand_d, scale_d)
+    let oy0 = snap_edge_px_i64_d(abs_y - expand_d, scale_d)
+    let ox1 = snap_edge_px_i64_d(abs_x + w_d + expand_d, scale_d)
+    let oy1 = snap_edge_px_i64_d(abs_y + h_d + expand_d, scale_d)
     let ow_px = if ox1 > ox0 { ox1 - ox0 } else { 0L }
     let oh_px = if oy1 > oy0 { oy1 - oy0 } else { 0L }
     let expand_px = max_f(0.0, expand_pt * scale)
@@ -225,10 +308,10 @@ fn Scene::encode_node(
   let mut child_cx1 = clip_x1
   let mut child_cy1 = clip_y1
   if clipped {
-    let raw_cx0 = snap_edge_px_i64(abs_x + bw_pt, scale)
-    let raw_cy0 = snap_edge_px_i64(abs_y + bw_pt, scale)
-    let raw_cx1 = snap_edge_px_i64(abs_x + r.w - bw_pt, scale)
-    let raw_cy1 = snap_edge_px_i64(abs_y + r.h - bw_pt, scale)
+    let raw_cx0 = snap_edge_px_i64_d(abs_x + bw_d, scale_d)
+    let raw_cy0 = snap_edge_px_i64_d(abs_y + bw_d, scale_d)
+    let raw_cx1 = snap_edge_px_i64_d(abs_x + w_d - bw_d, scale_d)
+    let raw_cy1 = snap_edge_px_i64_d(abs_y + h_d - bw_d, scale_d)
     push_clamped_clip_i64(enc, raw_cx0, raw_cy0, raw_cx1, raw_cy1, vw_px, vh_px)
     let clamped_x0 = clamp_i64(raw_cx0, 0L, vw_px)
     let clamped_y0 = clamp_i64(raw_cy0, 0L, vh_px)
@@ -255,36 +338,62 @@ fn Scene::encode_node(
   if self.kinds[slot] is Text {
     match self.shaped[slot] {
       Some(sp) =>
-        if sp.font_epoch == self.font_epoch && sp.lines.length() > 0 {
-          let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)) + bw_pt
-          let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)) + bw_pt
-          let tx_px = Float::from_double(
-            snap_edge_px_i64(abs_x + pad_l - sx, scale).to_double(),
-          )
-          let ty_px = Float::from_double(
-            snap_edge_px_i64(abs_y + pad_t - sy, scale).to_double(),
-          )
+        if sp.font_epoch == self.font_epoch {
+          let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
+            bw_d
+          let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
+            bw_d
+          let tx_px_d = snap_edge_px_i64_d(abs_x + pad_l - sx, scale_d).to_double()
+          let ty_px_d = snap_edge_px_i64_d(abs_y + pad_t - sy, scale_d).to_double()
+          let tx_px = Float::from_double(tx_px_d)
+          let ty_px = Float::from_double(ty_px_d)
           let color = if rp.has_text_color {
             rp.text_color
           } else {
             self.text_styles[slot].color
           }
-          let scale_d = scale.to_double()
-          // Spec §4.2: M1.1 emits one DrawShape per visible visual line (line_start=i, line_count=1).
-          // Cull using exact shaper-supplied glyph-path ink bounds (including tall combining marks,
-          // Arabic diacritics, overhangs, and Emoji) + 2px raster/snapping gutter.
+          // Validate TextOverlay strictly against current (shape_id, font_epoch) so stale overlays
+          // are never painted across NeedReshape or Retry.
+          let valid_ov : TextOverlay? = match self.text_overlays.get(slot) {
+            Some(ov) if ov.shape_id == sp.shape_id &&
+              ov.font_epoch == sp.font_epoch => Some(ov)
+            _ => None
+          }
+          // Layer 2 (below glyphs): selection highlight quads
+          match valid_ov {
+            Some(ov) =>
+              for sq in ov.selection_rects {
+                push_overlay_quad(
+                  enc,
+                  tx_px_d,
+                  ty_px_d,
+                  sq.rect,
+                  scale_d,
+                  sq.color,
+                  node_opacity,
+                  1L,
+                  1L,
+                  child_cx0,
+                  child_cy0,
+                  child_cx1,
+                  child_cy1,
+                )
+              }
+            None => ()
+          }
+          // Layer 3: DrawShape visual lines (culled independently from overlays)
           for li = 0; li < sp.lines.length(); li = li + 1 {
             let ln = sp.lines[li]
             let has_ink = ln.ink_right_pt > ln.ink_left_pt &&
               ln.ink_bottom_pt > ln.ink_top_pt
             let visible = if has_ink {
-              let baseline_y_px = (ty_px.to_double() +
+              let baseline_y_px = (ty_px_d +
               ln.baseline_y_pt.to_double() * scale_d).round()
               let gutter = 2.0
-              let l_left = tx_px.to_double() +
+              let l_left = tx_px_d +
                 ln.ink_left_pt.to_double() * scale_d -
                 gutter
-              let l_right = tx_px.to_double() +
+              let l_right = tx_px_d +
                 ln.ink_right_pt.to_double() * scale_d +
                 gutter
               let l_top = baseline_y_px +
@@ -312,6 +421,48 @@ fn Scene::encode_node(
                 node_opacity,
               )
             }
+          }
+          // Layer 4 (above glyphs): marked underlines and caret bar (paints even on empty text!)
+          match valid_ov {
+            Some(ov) => {
+              for uq in ov.marked_underlines {
+                push_overlay_quad(
+                  enc,
+                  tx_px_d,
+                  ty_px_d,
+                  uq.rect,
+                  scale_d,
+                  uq.color,
+                  node_opacity,
+                  1L,
+                  1L,
+                  child_cx0,
+                  child_cy0,
+                  child_cx1,
+                  child_cy1,
+                )
+              }
+              match ov.caret_rect {
+                Some(cr) =>
+                  push_overlay_quad(
+                    enc,
+                    tx_px_d,
+                    ty_px_d,
+                    cr,
+                    scale_d,
+                    ov.caret_color,
+                    node_opacity,
+                    1L,
+                    1L,
+                    child_cx0,
+                    child_cy0,
+                    child_cx1,
+                    child_cy1,
+                  )
+                None => ()
+              }
+            }
+            None => ()
           }
         }
       None => ()

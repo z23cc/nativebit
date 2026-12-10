@@ -2,6 +2,7 @@
 package "z23cc/nativebit/element"
 
 import {
+  "moonbitlang/core/debug",
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
 }
@@ -13,16 +14,19 @@ pub fn[Msg] lower(Element[Msg], @engine.FrameArena) -> ActionTable[Msg]
 
 pub fn patch() -> @engine.PaintPatch
 
-pub fn[Msg] text(String, size_pt? : Float, color? : @nativebit.Color) -> Element[Msg]
+pub fn[Msg] text(String, size_pt? : Float, color? : @nativebit.Color, wrap? : Bool) -> Element[Msg]
+
+pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, size_pt? : Float, color? : @nativebit.Color, multiline? : Bool, overlay_style? : @engine.TextOverlayStyle, filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState, on_submit? : (String) -> Msg) -> Element[Msg]
 
 // Errors
 
 // Types and methods
-pub(all) enum ActionEntry[Msg] {
-  Click(Msg)
-  ScrollSettled((Float, Float) -> Msg)
-  ClickAndScrollSettled(Msg, (Float, Float) -> Msg)
+pub(all) struct ActionEntry[Msg] {
+  click : Msg?
+  scroll_settled : ((Float, Float) -> Msg)?
+  text_input : TextInputAction[Msg]?
 }
+pub fn[Msg] ActionEntry::empty() -> Self[Msg]
 
 pub struct ActionTable[Msg] {
   // private fields
@@ -37,6 +41,13 @@ pub(all) struct App[State, Msg] {
   on_host : (@engine.HostSignal) -> Msg?
 }
 pub fn[State, Msg] App::render(Self[State, Msg], State) -> Element[Msg]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CursorKind {
+  Arrow
+  IBeam
+  PointingHand
+}
 
 pub struct Element[Msg] {
   // private fields
@@ -77,20 +88,83 @@ pub fn[Msg] Element::state(Self[Msg], @engine.StateMask, @engine.PaintPatch) -> 
 pub fn[Msg] Element::w(Self[Msg], @engine.Dim) -> Self[Msg]
 pub fn[Msg] Element::w_pt(Self[Msg], Float) -> Self[Msg]
 
+pub(all) struct MemoryClipboard {
+  mut text : String
+}
+pub fn MemoryClipboard::new(initial? : String) -> Self
+pub impl ClipboardPort for MemoryClipboard
+
+pub struct NoopClipboard {
+}
+pub fn NoopClipboard::new() -> Self
+pub impl ClipboardPort for NoopClipboard
+
+pub struct NoopHostOutbound {
+}
+pub fn NoopHostOutbound::new() -> Self
+pub impl HostOutboundPort for NoopHostOutbound
+
+#derive(Eq, @debug.Debug)
+pub(all) enum OutboundCall {
+  SyncImeModel(Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32)
+  SyncImeGeometry(UInt32, Int32, @nativebit.Rect, Bool)
+  DiscardIme(UInt32)
+  SetCursor(CursorKind)
+  SetDragRects(UInt32, Array[@nativebit.Rect])
+}
+
+pub struct RecordingHostOutbound {
+  calls : Array[OutboundCall]
+  mut model_sync_count : Int32
+  mut geometry_sync_count : Int32
+  mut discard_ime_count : Int32
+  mut cursor_change_count : Int32
+  mut last_cursor : CursorKind
+  mut last_geom : (UInt32, Int32, @nativebit.Rect, Bool)?
+}
+pub fn RecordingHostOutbound::clear(Self) -> Unit
+pub fn RecordingHostOutbound::new() -> Self
+pub impl HostOutboundPort for RecordingHostOutbound
+
 pub struct Runtime[State, Msg] {
   // private fields
 }
 pub fn[State, Msg] Runtime::apply_need_full_metrics(Self[State, Msg], Float, Float, Float) -> Unit
 pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
 pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
+pub fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort, C : ClipboardPort] Runtime::frame_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
+pub fn[State, Msg] Runtime::ime_confirmed_seq(Self[State, Msg]) -> UInt64
+pub fn[State, Msg] Runtime::ime_session_id(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::is_occluded(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::needs_tick(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::new(App[State, Msg], State, Float, Float, Float, clear_color? : @nativebit.Color) -> Self[State, Msg]
+pub fn[State, Msg] Runtime::request_scroll(Self[State, Msg], UInt64, Double, Double) -> Unit
 pub fn[State, Msg] Runtime::scene(Self[State, Msg]) -> @engine.Scene
 pub fn[State, Msg] Runtime::set_viewport(Self[State, Msg], Float, Float, Float) -> Bool
 pub fn[State, Msg] Runtime::state(Self[State, Msg]) -> State
 pub fn[State, Msg] Runtime::stats(Self[State, Msg]) -> (Int32, Int32, Int32)
 
+pub(all) struct TextInputAction[Msg] {
+  value : @engine.TextEditState
+  on_edit : (@engine.TextEditState) -> Msg
+  filter : ((@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState)?
+  on_submit : ((String) -> Msg)?
+  overlay_style : @engine.TextOverlayStyle
+  multiline : Bool
+}
+
 // Type aliases
 
 // Traits
+pub(open) trait ClipboardPort {
+  fn get_text(Self) -> String
+  fn set_text(Self, String) -> Bool
+}
+
+pub(open) trait HostOutboundPort {
+  fn sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
+  fn sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect, Bool) -> Unit
+  fn discard_ime(Self, UInt32) -> Unit
+  fn set_cursor(Self, CursorKind) -> Unit
+  fn set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
+}

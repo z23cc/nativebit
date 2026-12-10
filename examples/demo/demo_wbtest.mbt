@@ -485,7 +485,7 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
     { ..@engine.LayoutStyle::default(), margin_t: 120.0, },
     None,
     zalgo,
-    { font_size_pt: 32.0, color: fg, },
+    { font_size_pt: 32.0, color: fg, wrap: true, },
     -1,
     -1,
   )
@@ -1250,6 +1250,301 @@ test "Phase 2 P2.1 exit gates: NSTextInputClient mirror & KeyInterp wire round-t
   assert_true(@macos_host.test_clipboard_set_text(""))
   assert_eq(@macos_host.test_clipboard_get_text(), "")
 
+  win.destroy()
+  app.destroy()
+}
+
+///|
+test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underlines, and caret pixel readback" {
+  let app = @macos_host.AppContext::new()
+  let shaper = @macos_host.MacosTextShaper::new(app)
+  let target = @macos_host.OffscreenTarget::new(app, 640, 160)
+
+  // Distinct high-contrast colors so pixel readback proves all 3 overlay layers painted cleanly
+  let sel_c = @nb.Color::rgb(220, 40, 40) // Red selection highlight (Layer 2, below glyphs)
+  let und_c = @nb.Color::rgb(40, 220, 60) // Green marked underline (Layer 4, above glyphs)
+  let caret_c = @nb.Color::rgb(56, 189, 248) // Cyan caret bar (Layer 4, above glyphs)
+  let ov_style : @engine.TextOverlayStyle = {
+    selection_bg: sel_c,
+    caret_color: caret_c,
+    underline_unselected: und_c,
+    underline_selected: und_c,
+    caret_w_pt: 2.0,
+  }
+  let edit_state : @engine.TextEditState = {
+    text: "Hello 中文世界",
+    anchor: 0,
+    focus: 5,
+    goal_x_pt: -1.0,
+    affinity: Downstream,
+    marked_start: 6,
+    marked_len: 4,
+    marked_clauses: [
+      { start: 0U, len: 2U, style: @engine.clause_style_unselected, },
+      { start: 2U, len: 2U, style: @engine.clause_style_selected, },
+    ],
+  }
+  let ti_app : @element.App[@engine.TextEditState, @engine.TextEditState] = {
+    update: fn(_s, m) { m },
+    view: fn(s) {
+      @element.div()
+      .w_pt(320.0)
+      .h_pt(80.0)
+      .padding(12.0)
+      .bg(@nb.Color::rgb(10, 12, 18))
+      .child(
+        @element.text_input(
+          s,
+          fn(ns) { ns },
+          size_pt=20.0,
+          color=@nb.Color::rgb(245, 248, 255),
+          overlay_style=ov_style,
+        )
+        .key_str("metal_ti")
+        .w_pt(296.0)
+        .h_pt(48.0)
+        .padding(8.0)
+        .bg(@nb.Color::rgb(18, 22, 32)),
+      )
+    },
+    on_host: fn(_) { None },
+  }
+  let rt = @element.Runtime::new(
+    ti_app,
+    edit_state,
+    320.0,
+    80.0,
+    2.0,
+    clear_color=@nb.Color::rgb(10, 12, 18),
+  )
+  let host = @element.RecordingHostOutbound::new()
+  let clip = @element.NoopClipboard::new()
+  // Frame 0: layout & publish snapshot
+  assert_eq(
+    rt.frame_with_host([], 1000UL, shaper, host, clip, fn(pkt) {
+      target.submit_packet(pkt)
+    }),
+    Some(Accepted),
+  )
+  // Frame 1: Tab focuses the TextInput so TextOverlay (selection + underlines + caret) paints!
+  assert_eq(
+    rt.frame_with_host(
+      [Key(1U, 2000UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
+      2100UL,
+      shaper,
+      host,
+      clip,
+      fn(pkt) { target.submit_packet(pkt) },
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.ime_session_id(), 1U)
+  assert_true(host.geometry_sync_count >= 1)
+
+  let rgba = target.read_all_rgba()
+  let mut red_sel_px = 0
+  let mut green_und_px = 0
+  let mut cyan_caret_px = 0
+  let mut white_glyph_px = 0
+  for i = 0; i < rgba.length(); i = i + 4 {
+    let r = rgba[i].to_int()
+    let g = rgba[i + 1].to_int()
+    let b = rgba[i + 2].to_int()
+    if r > 180 && g < 80 && b < 80 {
+      red_sel_px = red_sel_px + 1
+    } else if g > 180 && r < 80 && b < 100 {
+      green_und_px = green_und_px + 1
+    } else if b > 200 && g > 150 && r < 100 {
+      cyan_caret_px = cyan_caret_px + 1
+    } else if r > 200 && g > 200 && b > 200 {
+      white_glyph_px = white_glyph_px + 1
+    }
+  }
+  // Every layer (selection bg, text glyphs, marked underlines, caret bar) MUST render visibly!
+  assert_true(red_sel_px > 200)
+  assert_true(white_glyph_px > 200)
+  assert_true(green_und_px > 80)
+  assert_true(cyan_caret_px > 60)
+
+  target.destroy()
+  app.destroy()
+}
+
+///|
+struct MacosWindowHostAdapter {
+  win : @macos_host.NativeWindow
+  mut model_syncs : Int32
+  mut geom_syncs : Int32
+  mut discards : Int32
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_model(
+  self,
+  active,
+  session_id,
+  confirmed_seq,
+  text,
+  sel_start,
+  sel_len,
+  marked_start,
+  marked_len,
+) {
+  self.model_syncs = self.model_syncs + 1
+  self.win.sync_ime_model(
+    active, session_id, confirmed_seq, text, sel_start, sel_len, marked_start, marked_len,
+  )
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_geometry(
+  self,
+  session_id,
+  caret_utf16,
+  rect,
+  invalidate_coords,
+) {
+  self.geom_syncs = self.geom_syncs + 1
+  self.win.sync_ime_geometry(session_id, caret_utf16, rect, invalidate_coords~)
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn discard_ime(
+  self,
+  session_id,
+) {
+  self.discards = self.discards + 1
+  self.win.discard_ime(session_id)
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_cursor(
+  self,
+  cursor,
+) {
+  let native_c : @macos_host.CursorKind = match cursor {
+    Arrow => Arrow
+    IBeam => IBeam
+    PointingHand => PointingHand
+  }
+  self.win.set_cursor(native_c)
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_drag_rects(
+  self,
+  metrics_gen,
+  rects,
+) {
+  self.win.set_drag_rects(metrics_gen, rects)
+}
+
+///|
+struct MacosTestClipboardAdapter {}
+
+///|
+impl @element.ClipboardPort for MacosTestClipboardAdapter with fn get_text(
+  _self,
+) {
+  @macos_host.test_clipboard_get_text()
+}
+
+///|
+impl @element.ClipboardPort for MacosTestClipboardAdapter with fn set_text(
+  _self,
+  text,
+) {
+  @macos_host.test_clipboard_set_text(text)
+}
+
+///|
+test "Phase 2 P2.2 end-to-end Runtime::frame_with_host -> real NativeWindow IME & private clipboard adapter" {
+  let app = @macos_host.AppContext::new()
+  let shaper = @macos_host.MacosTextShaper::new(app)
+  let win = @macos_host.NativeWindow::new(app, b"P2.2 Real Adapter", 360, 120)
+  let target = @macos_host.OffscreenTarget::new(app, 720, 240)
+  let host_adapter : MacosWindowHostAdapter = {
+    win,
+    model_syncs: 0,
+    geom_syncs: 0,
+    discards: 0,
+  }
+  let clip_adapter = MacosTestClipboardAdapter::{ }
+  assert_true(@macos_host.test_clipboard_set_text("MacClip🚀"))
+  let ti_app : @element.App[@engine.TextEditState, @engine.TextEditState] = {
+    update: fn(_s, m) { m },
+    view: fn(s) {
+      @element.div()
+      .w_pt(360.0)
+      .h_pt(120.0)
+      .padding(10.0)
+      .child(
+        @element.text_input(s, fn(ns) { ns }, size_pt=16.0)
+        .key_str("real_ti")
+        .w_pt(300.0)
+        .h_pt(40.0)
+        .padding(6.0),
+      )
+    },
+    on_host: fn(_) { None },
+  }
+  let rt = @element.Runtime::new(
+    ti_app,
+    @engine.TextEditState::new(text="Hi "),
+    360.0,
+    120.0,
+    2.0,
+  )
+  assert_eq(
+    rt.frame_with_host([], 1000UL, shaper, host_adapter, clip_adapter, fn(pkt) {
+      target.submit_packet(pkt)
+    }),
+    Some(Accepted),
+  )
+  // Tab focuses TextInput -> real NativeWindow sync_ime_model + sync_ime_geometry invoked!
+  assert_eq(
+    rt.frame_with_host(
+      [Key(1U, 2000UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
+      2100UL,
+      shaper,
+      host_adapter,
+      clip_adapter,
+      fn(pkt) { target.submit_packet(pkt) },
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.ime_session_id(), 1U)
+  assert_true(host_adapter.model_syncs >= 2)
+  assert_true(host_adapter.geom_syncs >= 1)
+  // Cmd+V pastes via real private NSPasteboard adapter into Runtime and syncs to NativeWindow!
+  assert_eq(
+    rt.frame_with_host(
+      [
+        Key(
+          1U,
+          3000UL,
+          9U,
+          @engine.mod_meta,
+          Down,
+          false,
+          false,
+          1U,
+          0UL,
+          "v",
+          [],
+        ),
+      ],
+      3100UL,
+      shaper,
+      host_adapter,
+      clip_adapter,
+      fn(pkt) { target.submit_packet(pkt) },
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.state().text, "Hi MacClip🚀")
+  assert_true(@macos_host.test_clipboard_set_text(""))
+  target.destroy()
   win.destroy()
   app.destroy()
 }

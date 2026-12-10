@@ -172,9 +172,13 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   let text = self.texts[slot]
   let style = self.text_styles[slot]
   let size_q = quantize_pt(style.font_size_pt)
-  // Negative or non-finite max_w_pt means unconstrained (-1.0);
+  // C1: Non-wrapping text (single-line TextInput) always shapes unconstrained (-1.0).
+  // Negative or non-finite max_w_pt also means unconstrained (-1.0);
   // >= 0.0 means constrained wrapping (0.0 = narrowest wrap, distinct from unconstrained).
-  let unconstrained = max_w_pt.is_nan() || max_w_pt.is_inf() || max_w_pt < 0.0
+  let unconstrained = !style.wrap ||
+    max_w_pt.is_nan() ||
+    max_w_pt.is_inf() ||
+    max_w_pt < 0.0
   let wrap_w : Float = if unconstrained { -1.0 } else { max_w_pt }
   let max_wq = quantize_pt(wrap_w)
   match self.shaped[slot] {
@@ -356,13 +360,24 @@ fn[T : TextLayoutPort] Scene::measure_node(
         -1.0
       }
       let sp = self.ensure_text_shaped(slot, inner_max_w, shaper)
+      let is_editable = (self.control_flags[slot] & ctrl_editable_text) != 0U
+      let caret_reserve : Float = if is_editable { 2.0 } else { 0.0 }
+      let extra_h : Float = if is_editable {
+        editable_extra_height_pt(
+          self.texts[slot],
+          sp,
+          self.text_styles[slot].font_size_pt,
+        )
+      } else {
+        0.0
+      }
       let w = match explicit_w {
         Some(ew) => ew
-        None => sp.width_pt + pad_h
+        None => sp.width_pt + caret_reserve + pad_h
       }
       let h = match explicit_h {
         Some(eh) => eh
-        None => sp.height_pt + pad_v
+        None => sp.height_pt + extra_h + pad_v
       }
       (w, h)
     }
@@ -640,11 +655,22 @@ fn[T : TextLayoutPort] Scene::layout_box(
 
   if self.kinds[slot] is Text {
     let sp = self.ensure_text_shaped(slot, inner_w, shaper)
-    let content_w = max_f(w, sp.width_pt + pad_h)
-    let content_h = max_f(h, sp.height_pt + pad_v)
+    let is_editable = (self.control_flags[slot] & ctrl_editable_text) != 0U
+    let caret_reserve : Float = if is_editable { 2.0 } else { 0.0 }
+    let extra_h : Float = if is_editable {
+      editable_extra_height_pt(
+        self.texts[slot],
+        sp,
+        self.text_styles[slot].font_size_pt,
+      )
+    } else {
+      0.0
+    }
+    let content_w = max_f(w, sp.width_pt + caret_reserve + pad_h)
+    let content_h = max_f(h, sp.height_pt + extra_h + pad_v)
     self.rects[slot] = { x, y, w, h, content_w, content_h, }.sanitize()
-    let max_sx = max_f(0.0, content_w - w)
-    let max_sy = max_f(0.0, content_h - h)
+    let max_sx = max_f(0.0, content_w - w).to_double()
+    let max_sy = max_f(0.0, content_h - h).to_double()
     self.scroll_x[slot] = self.scroll_x[slot].clamp(min=0.0, max=max_sx)
     self.scroll_y[slot] = self.scroll_y[slot].clamp(min=0.0, max=max_sy)
     return
@@ -834,8 +860,8 @@ fn[T : TextLayoutPort] Scene::layout_box(
   let content_w = max_f(w, max_right + pr)
   let content_h = max_f(h, max_bottom + pb)
   self.rects[slot] = { x, y, w, h, content_w, content_h, }.sanitize()
-  let max_sx = max_f(0.0, content_w - w)
-  let max_sy = max_f(0.0, content_h - h)
+  let max_sx = max_f(0.0, content_w - w).to_double()
+  let max_sy = max_f(0.0, content_h - h).to_double()
   self.scroll_x[slot] = self.scroll_x[slot].clamp(min=0.0, max=max_sx)
   self.scroll_y[slot] = self.scroll_y[slot].clamp(min=0.0, max=max_sy)
 }

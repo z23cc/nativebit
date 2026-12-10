@@ -134,6 +134,7 @@ typedef struct {
 @property(nonatomic, assign) uint32_t atlasEvictions;
 @property(nonatomic, assign) BOOL appBootstrapped;
 @property(nonatomic, assign) BOOL pumpBlocking;
+@property(nonatomic, assign) BOOL focusBarrierPending;
 @property(nonatomic, assign) NbLiveResizeCallback liveResizeCallback;
 @property(nonatomic, assign) CFRunLoopObserverRef liveResizeObserver;
 @property(nonatomic, strong) NSTimer *liveResizeRetryTimer;

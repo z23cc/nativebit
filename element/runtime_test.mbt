@@ -38,9 +38,30 @@ impl @engine.TextLayoutPort for CountingShaper with fn shape_paragraph(
 ///|
 impl @engine.TextLayoutPort for CountingShaper with fn release_shape(
   self,
-  _shape_id,
+  shape_id,
 ) {
   self.release_calls = self.release_calls + 1
+  self.inner.release_shape(shape_id)
+}
+
+///|
+impl @engine.TextLayoutPort for CountingShaper with fn caret_x_for_utf16(
+  self,
+  shape_id,
+  line_idx,
+  abs_utf16,
+) {
+  self.inner.caret_x_for_utf16(shape_id, line_idx, abs_utf16)
+}
+
+///|
+impl @engine.TextLayoutPort for CountingShaper with fn utf16_for_x(
+  self,
+  shape_id,
+  line_idx,
+  x_pt,
+) {
+  self.inner.utf16_for_x(shape_id, line_idx, x_pt)
 }
 
 ///|

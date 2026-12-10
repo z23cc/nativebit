@@ -1461,6 +1461,14 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
   nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), skind, 0U, 0.0f, 0.0f);
 }
 
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+  (void)notification;
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || ctx.app == nil) return;
+  ctx.app.focusBarrierPending = YES;
+  nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), 5U, 1U, 0.0f, 0.0f);
+}
+
 - (void)windowDidResignKey:(NSNotification *)notification {
   (void)notification;
   NbWindowContext *ctx = self.winCtx;
@@ -1468,18 +1476,23 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
   // Always clear pointerInside & gesture swallow regardless of activePointerSeqs.count.
   ctx.pointerInside = NO;
   ctx.swallowingPrimaryGesture = NO;
-  if (ctx.app == nil || ctx.activePointerSeqs.count == 0) return;
-  NSArray<NSNumber *> *keys =
-      [ctx.activePointerSeqs.allKeys sortedArrayUsingSelector:@selector(compare:)];
-  for (NSNumber *k in keys) {
-    uint32_t seq = ctx.activePointerSeqs[k].unsignedIntValue;
-    if (seq != 0U) {
-      uint8_t wire_btn = nb_wire_button_from_number(k.integerValue);
-      nb_event_append_pointer(
-          ctx.app, ctx.windowId, nb_host_now_ns(), seq, 3U, wire_btn, 0U, 0.0f, 0.0f);
+  if (ctx.app == nil) return;
+  if (ctx.activePointerSeqs.count > 0) {
+    NSArray<NSNumber *> *keys =
+        [ctx.activePointerSeqs.allKeys sortedArrayUsingSelector:@selector(compare:)];
+    for (NSNumber *k in keys) {
+      uint32_t seq = ctx.activePointerSeqs[k].unsignedIntValue;
+      if (seq != 0U) {
+        uint8_t wire_btn = nb_wire_button_from_number(k.integerValue);
+        nb_event_append_pointer(
+            ctx.app, ctx.windowId, nb_host_now_ns(), seq, 3U, wire_btn, 0U, 0.0f, 0.0f);
+      }
     }
+    [ctx.activePointerSeqs removeAllObjects];
   }
-  [ctx.activePointerSeqs removeAllObjects];
+  // Always notify Runtime of key-window loss and enforce focus barrier before any later keyDown.
+  ctx.app.focusBarrierPending = YES;
+  nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), 5U, 0U, 0.0f, 0.0f);
 }
 
 @end
@@ -1707,6 +1720,20 @@ void nb_host_clear_live_resize_callback(int64_t app_handle) {
   nb_host_set_live_resize_callback(app_handle, NULL);
 }
 
+static BOOL nb_event_is_focus_barrier(NSEvent *ev) {
+  if (ev == nil) return NO;
+  switch (ev.type) {
+    case NSEventTypeLeftMouseDown:
+    case NSEventTypeRightMouseDown:
+    case NSEventTypeOtherMouseDown:
+      return YES;
+    case NSEventTypeKeyDown:
+      return (ev.keyCode == 48); // Tab / Shift+Tab can shift focus to/from a TextInput
+    default:
+      return NO;
+  }
+}
+
 int32_t nb_host_poll_events(
     int64_t app_handle, int32_t wait_ms, uint8_t *out_buf, int32_t out_cap) {
   if (app_handle == 0 || out_buf == NULL || out_cap < 0) {
@@ -1714,8 +1741,11 @@ int32_t nb_host_poll_events(
   }
   @autoreleasepool {
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-    if (app.appBootstrapped && !g_nb_in_live_resize_tick) {
-      if (app.eventBuffer.length == 0 && wait_ms != 0) {
+    // Only pump AppKit once all previously buffered records (including any focus barrier
+    // mouseDown / Tab / WindowFocusChanged) have been completely drained to MoonBit.
+    if (app.appBootstrapped && !g_nb_in_live_resize_tick && app.eventBuffer.length == 0) {
+      app.focusBarrierPending = NO;
+      if (wait_ms != 0) {
         NSDate *until = (wait_ms < 0)
                             ? [NSDate distantFuture]
                             : [NSDate dateWithTimeIntervalSinceNow:((double)wait_ms / 1000.0)];
@@ -1727,11 +1757,16 @@ int32_t nb_host_poll_events(
         app.pumpBlocking = NO;
         if (ev != nil &&
             !(ev.type == NSEventTypeApplicationDefined && ev.subtype == NB_WAKE_EVENT_SUBTYPE)) {
+          if (nb_event_is_focus_barrier(ev)) {
+            app.focusBarrierPending = YES;
+          }
           [NSApp sendEvent:ev];
         }
       }
-      // Drain all remaining queued AppKit events non-blockingly
-      for (;;) {
+      // Drain remaining queued AppKit events non-blockingly, stopping right after any
+      // focus-changing mouseDown / Tab / WindowFocusChanged so MoonBit can sync_ime_model
+      // before TSM interprets a subsequent keyDown.
+      while (!app.focusBarrierPending) {
         NSEvent *ev = [NSApp nextEventMatchingMask:NSEventMaskAny
                                          untilDate:nil
                                             inMode:NSDefaultRunLoopMode
@@ -1742,7 +1777,13 @@ int32_t nb_host_poll_events(
         if (ev.type == NSEventTypeApplicationDefined && ev.subtype == NB_WAKE_EVENT_SUBTYPE) {
           continue;
         }
+        if (nb_event_is_focus_barrier(ev)) {
+          app.focusBarrierPending = YES;
+        }
         [NSApp sendEvent:ev];
+        if (app.focusBarrierPending) {
+          break;
+        }
       }
       [NSApp updateWindows];
     }
@@ -1990,7 +2031,7 @@ void nb_host_window_sync_ime_geometry(
   if (window_handle == 0) return;
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
-    if (ime_session_id != ctx.imeSessionId) {
+    if (!ctx.imeActive || ime_session_id != ctx.imeSessionId) {
       return;
     }
     if (caret_utf16 < 0) {

@@ -78,7 +78,16 @@ jobs:
         run: moon check --deny-warn
 
       - name: moon test (macOS demo & Phase 1 gates)
-        run: moon test --target native examples/demo
+        run: MTL_DEBUG_LAYER=1 moon test --target native examples/demo
 
       - name: moon build --release (macOS demo)
         run: moon build --target native --release --strip examples/demo
+
+      - name: moon test (macOS Phase 2 workbench gates)
+        run: MTL_DEBUG_LAYER=1 moon test --target native examples/workbench
+
+      - name: moon build --release (macOS Phase 2 workbench)
+        run: moon build --target native --release --strip examples/workbench
+
+      - name: Run workbench --script builtin (headless deterministic replay)
+        run: _build/native/release/build/examples/workbench/workbench.exe --script builtin

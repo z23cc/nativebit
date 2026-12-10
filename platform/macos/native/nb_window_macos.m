@@ -450,7 +450,14 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) int32_t widthPx;
 @property(nonatomic, assign) int32_t heightPx;
 @property(nonatomic, assign) float scaleFactor;
+@property(nonatomic, assign) BOOL unifiedTitlebar;
+@property(nonatomic, assign) float titlebarH;
+@property(nonatomic, assign) float safeLeft;
 @property(nonatomic, assign) uint32_t metricsGen;
+@property(nonatomic, assign) uint32_t lastNotifiedMetricsGen;
+@property(nonatomic, assign) BOOL windowInitialized;
+@property(nonatomic, assign) BOOL titlebarKvoRegistered;
+@property(nonatomic, strong) NSMutableArray<NSButton *> *observedTitlebarButtons;
 @property(nonatomic, assign) BOOL inLiveResize;
 @property(nonatomic, assign) BOOL liveResizeDirty;
 @property(nonatomic, assign) int32_t liveResizeLastSubmit;
@@ -506,10 +513,38 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
     _imeGeometryValid = NO;
     _imeCapturedInterps = [NSMutableArray array];
     _dragRects = [NSMutableArray array];
+    _observedTitlebarButtons = [NSMutableArray array];
   }
   return self;
 }
 @end
+
+static void *kNbTitlebarKVOContext = &kNbTitlebarKVOContext;
+
+static void nb_measure_titlebar_insets(
+    NbWindowContext *ctx, float *out_titlebar_h, float *out_safe_left) {
+  float titlebar_h = 0.0f;
+  float safe_left = 0.0f;
+  if (ctx != nil && ctx.nsWindow != nil && ctx.metalView != nil) {
+    NSRect layoutInView = [ctx.metalView convertRect:ctx.nsWindow.contentLayoutRect fromView:nil];
+    if (layoutInView.origin.y > 0.0) {
+      titlebar_h = (float)layoutInView.origin.y;
+    }
+    NSWindowButton btns[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+    for (int i = 0; i < 3; i++) {
+      NSButton *b = [ctx.nsWindow standardWindowButton:btns[i]];
+      if (b != nil && !b.hidden && b.superview != nil) {
+        NSRect br = [ctx.metalView convertRect:b.frame fromView:b.superview];
+        float right = (float)(br.origin.x + br.size.width + 8.0);
+        if (right > safe_left) {
+          safe_left = right;
+        }
+      }
+    }
+  }
+  if (out_titlebar_h != NULL) *out_titlebar_h = titlebar_h;
+  if (out_safe_left != NULL) *out_safe_left = safe_left;
+}
 
 static void nb_record_pending_edit_watermark(NbWindowContext *ctx, uint64_t edit_seq) {
   if (ctx == nil || ctx.app == nil) return;
@@ -805,11 +840,23 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
     layer.drawableSize = CGSizeMake((CGFloat)w_px, (CGFloat)h_px);
   }
 
+  BOOL unified = (ctx.nsWindow != nil) &&
+                 ((ctx.nsWindow.styleMask & NSWindowStyleMaskFullSizeContentView) != 0);
+  float titlebar_h = 0.0f;
+  float safe_left = 0.0f;
+  nb_measure_titlebar_insets(ctx, &titlebar_h, &safe_left);
+
   BOOL changed = (ctx.widthPx != w_px || ctx.heightPx != h_px ||
-                  fabsf(ctx.scaleFactor - (float)scale) > 1e-4f);
+                  fabsf(ctx.scaleFactor - (float)scale) > 1e-4f ||
+                  ctx.unifiedTitlebar != unified ||
+                  fabsf(ctx.titlebarH - titlebar_h) > 1e-3f ||
+                  fabsf(ctx.safeLeft - safe_left) > 1e-3f);
   ctx.widthPx = w_px;
   ctx.heightPx = h_px;
   ctx.scaleFactor = (float)scale;
+  ctx.unifiedTitlebar = unified;
+  ctx.titlebarH = titlebar_h;
+  ctx.safeLeft = safe_left;
   if (changed) {
     ctx.metricsGen += 1U;
     if (ctx.metricsGen == 0U) {
@@ -821,11 +868,18 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
     ctx.liveResizeDirty = YES;
   }
 
-  if (emitSignal && changed && ctx.app != nil) {
+  if (emitSignal && (changed || ctx.metricsGen != ctx.lastNotifiedMetricsGen) &&
+      ctx.app != nil) {
+    ctx.lastNotifiedMetricsGen = ctx.metricsGen;
     // engine/events.mbt ViewportChanged decodes arg0=u32 width_px, arg1=f32 height_px, arg2=f32 scale
     nb_event_append_signal(
         ctx.app, ctx.windowId, nb_host_now_ns(), 4U, (uint32_t)w_px, (float)h_px, (float)scale);
   }
+}
+
+- (void)layout {
+  [super layout];
+  [self syncDrawableMetricsAndEmit:YES];
 }
 
 - (void)setFrameSize:(NSSize)newSize {
@@ -1495,6 +1549,36 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
   nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), 5U, 0U, 0.0f, 0.0f);
 }
 
+- (void)windowDidEnterFullScreen:(NSNotification *)notification {
+  (void)notification;
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil && ctx.metalView != nil) {
+    [ctx.metalView syncDrawableMetricsAndEmit:YES];
+  }
+}
+
+- (void)windowDidExitFullScreen:(NSNotification *)notification {
+  (void)notification;
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil && ctx.metalView != nil) {
+    [ctx.metalView syncDrawableMetricsAndEmit:YES];
+  }
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
+                       context:(void *)context {
+  if (context == kNbTitlebarKVOContext) {
+    NbWindowContext *ctx = self.winCtx;
+    if (ctx != nil && ctx.metalView != nil && ctx.windowInitialized) {
+      [ctx.metalView syncDrawableMetricsAndEmit:YES];
+    }
+    return;
+  }
+  [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
+
 @end
 
 static void nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
@@ -1582,6 +1666,26 @@ int64_t nb_host_window_create(
     [nsWin setContentView:view];
     [nsWin makeFirstResponder:view];
     [view syncDrawableMetricsAndEmit:NO];
+    ctx.lastNotifiedMetricsGen = ctx.metricsGen;
+    ctx.windowInitialized = YES;
+
+    // Observe contentLayoutRect and standard traffic-light button visibility/geometry so
+    // same-size safe-inset changes immediately bump metricsGen, invalidate dragRects, and notify.
+    [nsWin addObserver:del
+            forKeyPath:@"contentLayoutRect"
+               options:0
+               context:kNbTitlebarKVOContext];
+    NSWindowButton kvoBtns[3] = {
+        NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+    for (int i = 0; i < 3; i++) {
+      NSButton *b = [nsWin standardWindowButton:kvoBtns[i]];
+      if (b != nil) {
+        [b addObserver:del forKeyPath:@"hidden" options:0 context:kNbTitlebarKVOContext];
+        [b addObserver:del forKeyPath:@"frame" options:0 context:kNbTitlebarKVOContext];
+        [ctx.observedTitlebarButtons addObject:b];
+      }
+    }
+    ctx.titlebarKvoRegistered = YES;
 
     app.windows[@(wid)] = ctx;
     return (int64_t)(uintptr_t)CFBridgingRetain(ctx);
@@ -1598,7 +1702,7 @@ void nb_host_window_show(int64_t window_handle) {
       [ctx.nsWindow makeKeyAndOrderFront:nil];
       [NSApp activateIgnoringOtherApps:YES];
       if (ctx.metalView != nil) {
-        [ctx.metalView syncDrawableMetricsAndEmit:NO];
+        [ctx.metalView syncDrawableMetricsAndEmit:ctx.windowInitialized];
       }
     }
   }
@@ -1613,7 +1717,21 @@ void nb_host_window_destroy(int64_t window_handle) {
   }
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    ctx.windowInitialized = NO;
     nb_live_resize_end(ctx);
+    if (ctx.titlebarKvoRegistered && ctx.delegate != nil) {
+      if (ctx.nsWindow != nil) {
+        [ctx.nsWindow removeObserver:ctx.delegate
+                          forKeyPath:@"contentLayoutRect"
+                             context:kNbTitlebarKVOContext];
+      }
+      for (NSButton *b in ctx.observedTitlebarButtons) {
+        [b removeObserver:ctx.delegate forKeyPath:@"hidden" context:kNbTitlebarKVOContext];
+        [b removeObserver:ctx.delegate forKeyPath:@"frame" context:kNbTitlebarKVOContext];
+      }
+      [ctx.observedTitlebarButtons removeAllObjects];
+      ctx.titlebarKvoRegistered = NO;
+    }
     if (ctx.app != nil) {
       nb_purge_stale_session_events(ctx.app, ctx, UINT32_MAX);
       [ctx.app.windows removeObjectForKey:@(ctx.windowId)];
@@ -1652,7 +1770,7 @@ int32_t nb_host_window_get_metrics(
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     if (ctx.metalView != nil) {
-      [ctx.metalView syncDrawableMetricsAndEmit:NO];
+      [ctx.metalView syncDrawableMetricsAndEmit:ctx.windowInitialized];
     }
     out_px_wh[0] = ctx.widthPx;
     out_px_wh[1] = ctx.heightPx;
@@ -2182,22 +2300,9 @@ int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_ins
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     if (ctx.nsWindow == nil || ctx.metalView == nil) return 0;
-    NSRect layoutInView = [ctx.metalView convertRect:ctx.nsWindow.contentLayoutRect fromView:nil];
-    float titlebar_h = (layoutInView.origin.y > 0.0) ? (float)layoutInView.origin.y : 0.0f;
-    float safe_left = 0.0f;
-    NSWindowButton btns[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
-    for (int i = 0; i < 3; i++) {
-      NSButton *b = [ctx.nsWindow standardWindowButton:btns[i]];
-      if (b != nil && !b.hidden && b.superview != nil) {
-        NSRect br = [ctx.metalView convertRect:b.frame fromView:b.superview];
-        float right = (float)(br.origin.x + br.size.width + 8.0);
-        if (right > safe_left) {
-          safe_left = right;
-        }
-      }
-    }
-    out_insets[0] = titlebar_h;
-    out_insets[1] = safe_left;
+    [ctx.metalView syncDrawableMetricsAndEmit:ctx.windowInitialized];
+    out_insets[0] = ctx.titlebarH;
+    out_insets[1] = ctx.safeLeft;
     return 1;
   }
 }
@@ -2207,8 +2312,13 @@ void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled)
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     if (ctx.nsWindow == nil) return;
+    BOOL want = (enabled != 0);
+    BOOL cur = ((ctx.nsWindow.styleMask & NSWindowStyleMaskFullSizeContentView) != 0);
+    if (cur == want && ctx.unifiedTitlebar == want) {
+      return;
+    }
     NSWindowStyleMask mask = ctx.nsWindow.styleMask;
-    if (enabled != 0) {
+    if (want) {
       mask |= NSWindowStyleMaskFullSizeContentView;
       ctx.nsWindow.styleMask = mask;
       ctx.nsWindow.titlebarAppearsTransparent = YES;
@@ -2219,8 +2329,9 @@ void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled)
       ctx.nsWindow.titlebarAppearsTransparent = NO;
       ctx.nsWindow.titleVisibility = NSWindowTitleVisible;
     }
+    [ctx.nsWindow layoutIfNeeded];
     if (ctx.metalView != nil) {
-      [ctx.metalView syncDrawableMetricsAndEmit:NO];
+      [ctx.metalView syncDrawableMetricsAndEmit:YES];
     }
   }
 }

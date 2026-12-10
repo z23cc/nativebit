@@ -52,7 +52,7 @@ flowchart TD
 
 ### 融合 Rune + NSH 且超越 NSH 的 4 根产品级支柱（经红队去伪存真）
 
-1. **交互原语下沉 `engine` + `base/` 极薄受控组件层**：焦点作用域（`focus_scope` / `FocusTrap`）、键盘组导航（`focus_group` / `Roving` / `ActiveDescendant`）与快捷键路由（`keymap`）作为 `engine` 内部 `Frame` 稀疏列由 `scene` 同步执行（避免分层倒置与隐性 Context）；`base/` 保持极薄的纯 MoonBit 受控 `Model`/`update` 助手与原语组合（Phase 2 聚焦焦点、快捷键、菜单弹层、命令面板、虚拟列表、文本输入 6 类深度原语）。
+1. **交互原语下沉 `engine` + `base/` 极薄受控组件层**：焦点作用域（`focus_scope` / `FocusTrap`）、键盘组导航（`focus_group` / `Roving` / `ActiveDescendant`）与快捷键路由（`keymap`）作为 `engine` 内部 `Frame` 稀疏列由 `scene` 同步执行（避免分层倒置与隐性 Context）；`base/` 保持极薄的纯 MoonBit 受控 `Model`/`update` 助手与原语组合（上述 `focus_scope`/`keymap`/菜单弹层/命令面板/图标图集/弹簧/`--agent-stdio`/Inspector 严格归入 §7 Phase 2 第二批，Phase 2 第一批仅交付产品证明纵切）。
 2. **统一 `StyleRecipe` / `Channel(StableId, Prop)` 单写者 + Phase 2 闭式解析弹簧**：表层采用纯值 `.state(StateMask, PaintPatch)` + 3 项薄语法糖（`.hover_bg`/`.active_bg`/`.focus_outline`，零闭包分配且支持 `Theme` 常量共享去重；`StyleTable` 按纯结构哈希 + `Scene` 槽引用计数回收，`engine` 零感知 `Theme`）；运行时由单一解析函数决定目标值（M1.2 为瞬时跳变，Phase 2 接入闭式解析弹簧在 `now_ns - t0_ns` 处求值，绝不按 `dt` 积分，并定义逐属性收敛 ε）。
 3. **三层确定性 Agent/Wasm 验证金字塔（对 NSH 的结构性护城河）**：
    - **Tier 0（纯 MoonBit，跨 OS / `wasm-gc`）**：`dump_tree` 语义树 + Phase 2 实时 `--agent-stdio` 与 6 类物理不变量自动 `audit()`（借纯 MoonBit `DeterministicMetricsShaper` 实现逐 bit 确定性；macOS CoreText 与确定性桩的 `dump_tree` 黄金文件严格隔离，禁止跨引擎逐 bit 比对 rect）。
@@ -70,7 +70,7 @@ flowchart TD
    - 保留层（`Scene`、布局缓存、文本缓存、`TextBuffer`）必须满足 3 条可对照 `.mbti` 机械检查的硬规则：**(a) 无函数类型或 trait object 字段；(b) 无用户泛型参数；(c) 保留对象间的交叉引用一律用整数 ID（杜绝反向指针成环）**。所有用户闭包仅存在于每状态帧整表替换的回调表内。
 2. **单管线按脏位跳过 + 单复用 `FrameArena` 直入单保留 `Scene`**：
    - 废除违背无环 RC 铁律的“窗口帧（保留行构建闭包）”与多余的 `Frame_prev` 双缓冲。
-   - 全系统只有一条帧管线 `frame(events)` 按脏位跳过阶段：`apply → view → lower/reconcile → layout → hit-test 刷新 → encode → submit`。分发过任意 `Msg` 即置 `DIRTY_VIEW` 并级联 `DIRTY_LAYOUT | DIRTY_PAINT`；命中测试基于最近一次 `Accepted` 几何快照；仅 `Accepted` 清本次绘制/滚动脏位，`Retry`/`NeedFull`/`NeedReshape` 均不重跑 `view`。滚动时，有 OS 原生 momentum 的平台（如 macOS 触控板）直接积分 OS 事件、禁止引擎叠加二次模拟惯性，速度归零即停表；Phase 2 虚拟列表 Overscan 换桶直接走标准状态帧（仅当 5,000 节点门禁实测超预算时，才允许采用不捕获变量的 `fn(State, Int, Int) -> Array[Element[Msg]]` 例外）。
+   - 全系统只有一条帧管线 `frame(events)` 按脏位跳过阶段：`apply → view → lower/reconcile → layout → hit-test 刷新 → encode → submit`。分发过任意 `Msg` 即置 `DIRTY_VIEW` 并级联 `DIRTY_LAYOUT | DIRTY_PAINT`；命中测试基于最近一次 `Accepted` 几何快照；仅 `Accepted` 清本次绘制/滚动脏位，`Retry`/`NeedFull`/`NeedReshape` 均不重跑 `view`。滚动时，有 OS 原生 momentum 的平台（如 macOS 触控板）直接积分 OS 事件、禁止引擎叠加二次模拟惯性，速度归零即停表；Phase 2 固定行高虚拟列表采用无垫片 `Double` 虚拟原点与电平窗口收敛（详见 `docs/phase2-spec.md` §3）。
 3. **单一瞬态身份 `StableId(idx, gen)` 与单向事件环**：
    - 全系统所有瞬态状态（Hover / Active / Focus / Scroll / Motion）统一以 Reconciler 产出的带代际 **`StableId(idx, gen)`** 索引，配合内部 `down/up/cancel` 指针捕获，防止后台 AI 流触发状态帧时丢失点击。
    - 宿主回调一律只入队、禁止同步重入；高频后台流（AI Token / PTY / LSP）支持**丢弃过期世代（如旧语法高亮直接覆盖作废）**作为一等语义，避免时间片排队放大尾延迟。
@@ -87,7 +87,7 @@ flowchart TD
 ### 3.1 Host、多窗口、生命周期与融合标题栏
 - **单自绘视图**：每个 `NSWindow` 仅承载一个 `CAMetalLayer`-backed 的自定义 `NSView`（`isFlipped = YES` 统一左上角原点 Y 向下），严禁嵌套系统 UI 控件。
 - **帧调度**：无事件、无滚动惯性且无活跃动画时阻塞休眠或暂停 DisplayLink（CPU/GPU 趋近 0）；获取 drawable 先于进入共享图集临界区（避免被遮挡窗口阻塞其他窗口或快照）；窗口关闭后滞后到达的 CB 完成回调仅按 `fontEpoch` 校验并释放上传槽与图集页 pin，绝不解引用已销毁的 `WindowContext`（Phase 1 `window_id` 严格单调递增不复用）。
-- **融合标题栏（M1.2/Phase 2 按需落地）**：废除单一 `drag_rect`；仅在帧 `Accepted` 时发布同版本 `pt` 可拖区域集合（先扣交互子区与覆层），AppKit 原生红绿灯与四边 resize 优先；依据本机 `NSWindow.h:659` 核实 `performWindowDragWithEvent:` 立即返回且可能不发 `mouseUp`，凡宿主命中的拖窗 `down`/`up` 一律不入核心，绝不以返回推定拖窗结束，`PointerCancel` 仅发给核心已拥有且被打断的序列。
+- **融合标题栏（Phase 2 Batch 1 已于 `examples/workbench` 落地为首个消费者）**：废除单一 `drag_rect`；宿主按 6 元组指标快照 `(wPx, hPx, scale, unified, titlebarH, safeLeft)` 递增 `metricsGen` 并在帧 `Accepted` 后发布同代 `pt` 可拖区域集合（先扣红绿灯、交互子区与窗口边 4pt 安全区），AppKit 原生红绿灯与四边 resize 优先；依据本机 `NSWindow.h:659` 核实 `performWindowDragWithEvent:` 立即返回且可能不发 `mouseUp`，凡宿主命中的拖窗 `down`/`up` 一律不入核心，绝不以返回推定拖窗结束，`PointerCancel` 仅发给核心已拥有且被打断的序列。
 
 ### 3.2 输入与 IME（二进制环形缓冲 + 复合按键信封 + 滚动不断连）
 - **确定性事件环与复合按键信封（M1.1 定死二进制 ABI，根除双派发）**：为根除早期 Phase 0 探针对普通字母同时派发 `insertText` 与原始键的缺陷，C→MoonBit 采用定长 16B 记录头 + 变长载荷的二进制环形缓冲（覆盖 `Key`、`Pointer`、`Scroll`、`HostSignal` 四类信封，含 `seq_id` 与触控板 `precise`/`phase`/`momentum_phase`）。**Phase 1（M1.1/M1.2）冻结完整 `kind=3 Key` 线协议信封与 `engine/events.mbt` 全量 `KeyInterp` 解码器，宿主 `keyDown:` 输出 `interp_count = 0`（供 M1.2 消费 `chord`）；Phase 2 接入 `TextInput` 与 `NSTextInputClient` 时，在宿主 `keyDown:` 内经 `interpretKeyEvents:` 捕获全部回调序列并打包成单一 `Key` 记录（`chord` + `composing_before` + `interpreted`）入环**，由 MoonBit 侧统一仲裁，确保一次按键恰好产生一种结果（`performKeyEquivalent:` 默认返回 NO，遵循系统 `NSMenu` 优先顺序；具体 AppKit 行为列为 Phase 2 前置真机实验 H1/H2 验证）。
@@ -125,22 +125,23 @@ flowchart TD
 ```text
 nativebit/
 ├── moon.mod               # preferred_target = "native"
-├── docs/                  # architecture.md、phase1-spec.md
-├── element/               # 泛型前端：Element[Msg]、sealed 封印位、全标量 LayoutStyle、纯值 PaintPatch、lower[Msg]
-├── engine/                # 零泛型核心：单 FrameArena、单 Scene(StableId)、Flexbox、TextLayoutPort、opcode v1、dump_tree
-├── base/                  # (Phase 2+) 纯 MoonBit 薄受控组件助手（Model / update / 原语组合）
+├── docs/                  # architecture.md、phase1-spec.md、phase2-spec.md
+├── element/               # 泛型前端：Element[Msg]、sealed 封印位、全标量 LayoutStyle、纯值 PaintPatch、lower[Msg]、text_input、virtual_list、replay_script
+├── engine/                # 零泛型核心：单 FrameArena、单 Scene(StableId)、Flexbox、TextLayoutPort、TextEditState、StreamGate、encode/decode_event_ring、compile_script、opcode v1、dump_tree
+├── base/                  # (Phase 2 第二批+) 纯 MoonBit 薄受控组件助手（Model / update / 原语组合）
 ├── platform/
 │   └── macos/
 │       └── native/        # nb_host.h + *.m（经仓库固定构建命令以 -fobjc-arc 编译为 libnb_host_macos.a）
 └── examples/
-    └── demo/              # pkgtype(kind: "executable")，仅此处声明 cc-link-flags 链接 libnb_host_macos.a 与系统 Framework
+    ├── demo/              # pkgtype(kind: "executable")，仅可执行包声明 cc-link-flags 链接 libnb_host_macos.a 与系统 Framework
+    └── workbench/         # pkgtype(kind: "executable")，Phase 2 融合标题栏迷你工作台（10 万行 VirtualList + 中文 IME + StreamGate + --script/--snap）
 ```
 
 > **MRC 陷阱根治规则（Phase 0 实证驱动）**：库包 `moon.pkg` **禁止声明 `native-stub` 与 `link`**；所有 `.m` 文件由独立构建命令显式带 `-fobjc-arc` 编译为 `libnb_host_macos.a`，冒烟测试强制断言 `nb_host_arc() == 1`。
 >
 > **跨平台 CI 双 Job 规范**：`supported_targets = "-all+native"` 仅按编译后端过滤而非按 OS 过滤，因此 `.github/workflows/stable_check.yml` 拆分为两个独立 job（禁止对 Linux/Windows 使用 `continue-on-error`）：
 > 1. `core-check`（`ubuntu-latest` / `macos-latest` / `windows-latest`）：显式指定纯 MoonBit 包跑 `moon fmt` 校验、`moon check --deny-warn --target all` 与 `moon test --target all [--release]`。
-> 2. `macos-host`（仅 `macos-latest`）：构建 `libnb_host_macos.a` 并跑 macOS 宿主与 `examples/demo` 全部门禁（遗留 Phase 0 探针 `platform/macos_probe` 与 `cmd/phase0_probe` 已在 Phase 1 完成后移除）。
+> 2. `macos-host`（仅 `macos-latest`）：构建 `libnb_host_macos.a` 并跑 macOS 宿主、`examples/demo` 与 `examples/workbench` 全部门禁及无头 `--script builtin` 回放验证（遗留 Phase 0 探针 `platform/macos_probe` 与 `cmd/phase0_probe` 已在 Phase 1 完成后移除）。
 
 ---
 
@@ -171,7 +172,7 @@ nativebit/
   - **v1 冻结硬门禁**：同一 `AppContext` 1x/2x 双比例 + 128×128 两页小图集强制驱逐 + 穿插 `--snap` 与在途销毁逐像素（`step=1`）0 差异 + 单目标 `NeedFull` 不动共享 `font_epoch`（另于本机验证真实双 `NSWindow` 关窗与单调 `window_id`）。
 - **Phase 2 第一批（产品证明纵切 — 详见 `docs/phase2-spec.md`，纵切过关前禁止插入新原语扩张）**：
   - **前置 AppKit 真机实验（已完成，macOS 27.0.1 实测固化）**：已验证 `interpretKeyEvents:` 多回调数组/`noop:` 过滤/`discardMarkedText` 客户端自清/`invalidateCharacterCoordinates`（H1）、`performKeyEquivalent:` 默认返回 NO 与 `NSMenu` 分工（H2）、`NSTrackingInVisibleRect` + `cursorUpdate:` 光标稳定（H3）与融合标题栏 `32.0pt` 动态安全区 + `performWindowDragWithEvent:`（H4）。
-  - **迷你工作台纵切（P2.1–P2.4）**：10 万行固定行高 `VirtualList`（`Double` 滚动与坐标精度 + 纯状态帧 Overscan 换桶 + 一次性 `ScrollRequest`）+ 可滚动文本框内**不断连的中文 `NSTextInputClient` IME**（宿主同步 UTF-16 镜像 + 双通道 `edit_seq` 围栏 + `TextOverlay` 零 NBFP 升级绘制）+ 双模式后台流闸门 `StreamGate`（`Replace`/`Append` 过期世代丢弃）+ 二进制事件环驱动的 `--script` 复现。
+  - **迷你工作台纵切（P2.1–P2.4，自动门禁已闭环；`[manual-foreground]` 前台人工实窗体验待验收）**：10 万行固定行高 `VirtualList`（无垫片 `Double` 虚拟原点 + `max_scroll_d`/`child_origin_d` 统一真源 + 电平收敛 + 一次性 `ScrollRequest` + Level 2.5 `Up/Down` 导航）+ 可滚动文本框内**不断连的中文 `NSTextInputClient` IME**（宿主同步 UTF-16 镜像 + 双通道 `edit_seq` 围栏 + `TextOverlay` 零 NBFP 升级绘制）+ 双模式两阶段后台流闸门 `StreamGate`（`Replace`/`Append` 到达序与过期世代丢弃）+ 单写者 `encode_event_ring` 驱动的 `--script` 复现 + `examples/workbench` 融合标题栏工作台。
 - **Phase 2 第二批（P2.5+，严格待第一批纵切全部退出门禁过关后再启动）**：
   - 闭式解析弹簧（`now_ns - t0_ns` 求值 + 逐属性 ε）、`focus_scope`/`focus_group`/`keymap` 稀疏列、有序 Overlay 栈（废除 6 档 `LayerBand`，支持 `modal_inert_below`/`dismiss_on_outside`/`topmost`）+ `Dismiss`/`Drag`、`base/` 6 类薄受控原语、SF Symbol/Mask 图集图标（R8 绕开文本曲线）+ opt-in 圆角裁剪、`--agent-stdio`（6 不变量 `audit()` + `NBFP → SVG`）+ `<100KB wasm-gc` 预览器、Theme 数据热换 + `UiState/PersistSlice` 热重启 + 独立调试通道 UI Inspector、profile 驱动的宿主 ASCII 等宽快路径与触控板橡皮筋回弹。
 - **Phase 3**：真实旗舰工作台与 OS 外壳完备化（多窗口协同、版本化融合标题栏、`NSMenu`、`NSOpenPanel`/`NSSavePanel`、`.app` 打包、按需 `NSAccessibility` 树、宿主离屏表面句柄承载终端/图表、多行编辑与可变行高列表、按重连实测决定是否立项双进程热重载、按 4K/5K 实测决定是否启用离屏脏区缓存）、对标 Electron 与 NSH 的量化报告。

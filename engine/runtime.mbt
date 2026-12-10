@@ -235,25 +235,68 @@ pub fn Scene::refresh_hover(self : Scene) -> Bool {
 fn Scene::collect_focusable_slots(
   self : Scene,
   slot : Int32,
+  parent_origin_x : Float,
+  parent_origin_y : Float,
+  clip_opt : @nb.Rect?,
   out : Array[Int32],
 ) -> Unit {
   if slot < 0 || !self.alive[slot] {
     return
   }
+  match clip_opt {
+    Some(c) if c.is_empty() => return
+    _ => ()
+  }
+  let r = self.rects[slot]
+  let abs_x = parent_origin_x + r.x
+  let abs_y = parent_origin_y + r.y
+  let node_rect = @nb.Rect::new(abs_x, abs_y, r.w, r.h)
+  let visible = match clip_opt {
+    Some(c) => node_rect.intersect(c) is Some(_)
+    None => !node_rect.is_empty()
+  }
   let flags = self.control_flags[slot]
-  if (flags & ctrl_focusable) != 0U && (flags & ctrl_disabled) == 0U {
+  if visible && (flags & ctrl_focusable) != 0U && (flags & ctrl_disabled) == 0U {
     out.push(slot)
   }
+  let st = self.layouts[slot]
+  let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
+  let child_clip_opt : @nb.Rect? = if st.overflow is Clip {
+    let inner = @nb.Rect::new(
+      abs_x + bw,
+      abs_y + bw,
+      max_f(0.0, r.w - bw * 2.0),
+      max_f(0.0, r.h - bw * 2.0),
+    )
+    match clip_opt {
+      Some(c) =>
+        match c.intersect(inner) {
+          Some(ic) => Some(ic)
+          None => Some(@nb.Rect::zero())
+        }
+      None => Some(inner)
+    }
+  } else {
+    clip_opt
+  }
+  match child_clip_opt {
+    Some(c) if c.is_empty() => return
+    _ => ()
+  }
+  let (sx, sy) = self.effective_scroll(slot)
+  let child_ox = abs_x - sx
+  let child_oy = abs_y - sy
   let mut c = self.first_child[slot]
   while c >= 0 {
-    self.collect_focusable_slots(c, out)
+    self.collect_focusable_slots(c, child_ox, child_oy, child_clip_opt, out)
     c = self.next_sibling[c]
   }
 }
 
 ///|
 /// Consume M1.2 keyboard `HostEvent::Key.chord` (`Tab` / `Shift+Tab` focus traversal in tree order).
-/// Strictly respects `composing_before` (IME protection) and skips `DISABLED` nodes.
+/// Strictly respects `composing_before` (IME protection), skips `DISABLED` nodes, and filters out
+/// zero-sized or completely clipped/off-screen nodes.
 /// Returns `true` iff the key chord was consumed; marks `DIRTY_PAINT` only (zero `view` / `layout`).
 pub fn Scene::apply_key(
   self : Scene,
@@ -275,7 +318,25 @@ pub fn Scene::apply_key(
   }
   guard self.is_valid(self.root) else { return false }
   let order : Array[Int32] = []
-  self.collect_focusable_slots(self.root.idx, order)
+  if self.accepted_frame_id != 0U {
+    // Prefer the frozen last-Accepted paint-order snapshot (viewport + ancestor clips already baked).
+    for i = 0; i < self.accepted_hits.length(); i = i + 1 {
+      let e = self.accepted_hits[i]
+      if !self.is_valid(e.id) {
+        continue
+      }
+      let live_flags = self.control_flags[e.id.idx]
+      if (e.control_flags & ctrl_focusable) != 0U &&
+        (e.control_flags & ctrl_disabled) == 0U &&
+        (live_flags & ctrl_focusable) != 0U &&
+        (live_flags & ctrl_disabled) == 0U &&
+        e.rect.intersect(e.clip) is Some(_) {
+        order.push(e.id.idx)
+      }
+    }
+  } else {
+    self.collect_focusable_slots(self.root.idx, 0.0, 0.0, None, order)
+  }
   if order.is_empty() {
     let _ = self.set_focused(StableId::invalid(), false)
     return false

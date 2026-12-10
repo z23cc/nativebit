@@ -270,7 +270,7 @@ test "M1.1 regression: aborted frame never poisons glyphCache, strict NBFP v1 va
   // 1. Aborted frame (valid DrawShape followed by invalid shape_id -> NeedReshape)
   // MUST roll back staged glyphCache entries so subsequent valid frame still renders pixels.
   let shaped = @engine.TextLayoutPort::shape_paragraph(
-    shaper, "Hello World", 20.0, 0.0,
+    shaper, "Hello World", 20.0, -1.0,
   )
   assert_true(shaped.shape_id != 0U)
 
@@ -378,17 +378,24 @@ test "M1.1 regression: aborted frame never poisons glyphCache, strict NBFP v1 va
   patch_u32_le(pkt_bad_res, 96 + 60, 1U)
   assert_eq(target.submit_packet(pkt_bad_res), Retry)
 
-  // 5. CoreText trailing newline parity & trailing whitespace exclusion
-  let s_nl = @engine.TextLayoutPort::shape_paragraph(shaper, "\n", 14.0, 0.0)
+  // 5. CoreText trailing newline parity, unconstrained (-1.0) vs narrowest wrap (0.0), & trailing whitespace exclusion
+  let s_nl = @engine.TextLayoutPort::shape_paragraph(shaper, "\n", 14.0, -1.0)
   assert_eq(s_nl.lines.length(), 1)
-  let s_anl = @engine.TextLayoutPort::shape_paragraph(shaper, "A\n", 14.0, 0.0)
+  let s_anl = @engine.TextLayoutPort::shape_paragraph(shaper, "A\n", 14.0, -1.0)
   assert_eq(s_anl.lines.length(), 1)
   let s_nlnl = @engine.TextLayoutPort::shape_paragraph(
-    shaper, "\n\n", 14.0, 0.0,
+    shaper, "\n\n", 14.0, -1.0,
   )
   assert_eq(s_nlnl.lines.length(), 2)
-  let s_ab = @engine.TextLayoutPort::shape_paragraph(shaper, "A\nB", 14.0, 0.0)
+  let s_ab = @engine.TextLayoutPort::shape_paragraph(shaper, "A\nB", 14.0, -1.0)
   assert_eq(s_ab.lines.length(), 2)
+  let s_zero = @engine.TextLayoutPort::shape_paragraph(shaper, "abc", 14.0, 0.0)
+  assert_eq(s_zero.lines.length(), 3)
+  let s_zero_emoji = @engine.TextLayoutPort::shape_paragraph(
+    shaper, "🚀", 14.0, 0.0,
+  )
+  assert_eq(s_zero_emoji.lines.length(), 1)
+  assert_eq(s_zero_emoji.lines[0].utf16_len, 2)
   let s_wrap = @engine.TextLayoutPort::shape_paragraph(
     shaper, "aaaa bbbb", 14.0, 33.0,
   )
@@ -399,6 +406,8 @@ test "M1.1 regression: aborted frame never poisons glyphCache, strict NBFP v1 va
   @engine.TextLayoutPort::release_shape(shaper, s_anl.shape_id)
   @engine.TextLayoutPort::release_shape(shaper, s_nlnl.shape_id)
   @engine.TextLayoutPort::release_shape(shaper, s_ab.shape_id)
+  @engine.TextLayoutPort::release_shape(shaper, s_zero.shape_id)
+  @engine.TextLayoutPort::release_shape(shaper, s_zero_emoji.shape_id)
   @engine.TextLayoutPort::release_shape(shaper, s_wrap.shape_id)
   target.destroy()
   app.destroy()
@@ -414,7 +423,7 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
   let shaper_warm = @macos_host.MacosTextShaper::new(app_warm)
   let t_warm = @macos_host.OffscreenTarget::new(app_warm, 400, 480)
   let s_warm = @engine.TextLayoutPort::shape_paragraph(
-    shaper_warm, "X", 512.0, 0.0,
+    shaper_warm, "X", 512.0, -1.0,
   )
   let enc_1x = @engine.PacketEncoder::new(1U, 400, 480, 1.0, bg)
   enc_1x.push_shape(s_warm.shape_id, 0U, 1U, 10.0, 10.0, fg, 1.0)
@@ -428,7 +437,7 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
   let shaper_cold = @macos_host.MacosTextShaper::new(app_cold)
   let t_cold = @macos_host.OffscreenTarget::new(app_cold, 400, 480)
   let s_cold = @engine.TextLayoutPort::shape_paragraph(
-    shaper_cold, "X", 512.0, 0.0,
+    shaper_cold, "X", 512.0, -1.0,
   )
   let enc_1007_cold = @engine.PacketEncoder::new(1U, 400, 480, 1.007, bg)
   enc_1007_cold.push_shape(s_cold.shape_id, 0U, 1U, 10.0, 10.0, fg, 1.0)
@@ -448,7 +457,7 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
   // submission-private transient overflow pages and return Accepted (never Retry livelock),
   // AND any finite positive scale (e.g. 17.0x) matching PacketEncoder MUST be accepted.
   let s_huge = @engine.TextLayoutPort::shape_paragraph(
-    shaper_cold, "ABCDEFGHIJKLMN", 1000.0, 0.0,
+    shaper_cold, "ABCDEFGHIJKLMN", 1000.0, -1.0,
   )
   let enc_huge = @engine.PacketEncoder::new(2U, 400, 480, 2.0, bg)
   enc_huge.push_shape(s_huge.shape_id, 0U, 1U, 0.0, -400.0, fg, 1.0)
@@ -496,9 +505,9 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
   }
   assert_true(zalgo_ink > 10)
 
-  // 4. CoreText '\r' / U+2028 break identically for max_w=0 and max_w=200
+  // 4. CoreText '\r' / U+2028 break identically for unconstrained (-1.0) and constrained (200.0)
   let s_cr0 = @engine.TextLayoutPort::shape_paragraph(
-    shaper_cold, "ab\rcd", 14.0, 0.0,
+    shaper_cold, "ab\rcd", 14.0, -1.0,
   )
   let s_cr200 = @engine.TextLayoutPort::shape_paragraph(
     shaper_cold, "ab\rcd", 14.0, 200.0,
@@ -506,7 +515,7 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
   assert_eq(s_cr0.lines.length(), 2)
   assert_eq(s_cr200.lines.length(), 2)
   let s_ls0 = @engine.TextLayoutPort::shape_paragraph(
-    shaper_cold, "ab\u{2028}cd", 14.0, 0.0,
+    shaper_cold, "ab\u{2028}cd", 14.0, -1.0,
   )
   assert_eq(s_ls0.lines.length(), 2)
 

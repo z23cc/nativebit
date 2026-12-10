@@ -160,20 +160,25 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   let text = self.texts[slot]
   let style = self.text_styles[slot]
   let size_q = quantize_pt(style.font_size_pt)
-  let wrap_w : Float = if max_w_pt > 0.0 { max_w_pt } else { 0.0 }
+  // Negative or non-finite max_w_pt means unconstrained (-1.0);
+  // >= 0.0 means constrained wrapping (0.0 = narrowest wrap, distinct from unconstrained).
+  let unconstrained = max_w_pt.is_nan() || max_w_pt.is_inf() || max_w_pt < 0.0
+  let wrap_w : Float = if unconstrained { -1.0 } else { max_w_pt }
   let max_wq = quantize_pt(wrap_w)
   match self.shaped[slot] {
     Some(existing) =>
       if existing.font_epoch == self.font_epoch &&
         self.shaped_text[slot] == text &&
         self.shaped_size_q[slot] == size_q {
-        let fits = existing.width_pt <= wrap_w + (1.0 : Float) / (64.0 : Float)
+        let fits = !unconstrained &&
+          existing.width_pt <= wrap_w + (1.0 : Float) / (64.0 : Float)
         if self.shaped_max_wq[slot] == max_wq ||
-          (!self.shaped_wrapped[slot] && (wrap_w <= 0.0 || fits)) ||
+          (!self.shaped_wrapped[slot] && (unconstrained || fits)) ||
           (
             self.shaped_wrapped[slot] &&
-            wrap_w > 0.0 &&
+            !unconstrained &&
             fits &&
+            self.shaped_max_wq[slot] >= 0 &&
             max_wq <= self.shaped_max_wq[slot]
           ) {
           return existing
@@ -342,7 +347,7 @@ fn[T : TextLayoutPort] Scene::measure_node(
       let inner_max_w : Float = if outer_wrap_w >= 0.0 {
         max_f(0.0, outer_wrap_w - pad_h)
       } else {
-        0.0
+        -1.0
       }
       let sp = self.ensure_text_shaped(slot, inner_max_w, shaper)
       let w = match explicit_w {

@@ -29,13 +29,20 @@ NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor) {
   return [NSString stringWithFormat:@"%@|%u|%08x|%08x", name, (unsigned)traits, pt_bits, sc_bits];
 }
 
-static void nb_purge_glyphs_for_page_locked(NbAppContext *app, int32_t page_index, BOOL is_color) {
+static void nb_purge_glyphs_for_page_locked(
+    NbAppContext *app,
+    int32_t page_index,
+    BOOL is_color,
+    NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs) {
   NSMutableArray<NSString *> *to_remove = [NSMutableArray array];
   for (NSString *key in app.glyphCache) {
     NSValue *val = app.glyphCache[key];
     NbCachedGlyph g;
     [val getValue:&g];
     if (g.is_color == is_color && g.page_index == page_index) {
+      if (evictedGlyphs != nil && evictedGlyphs[key] == nil) {
+        evictedGlyphs[key] = val;
+      }
       [to_remove addObject:key];
     }
   }
@@ -48,6 +55,7 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
     int32_t w,
     int32_t h,
     NSMutableSet<NbAtlasPage *> *pinnedPages,
+    NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs,
     NSMutableArray<NbAtlasPage *> *transientPages,
     int32_t *out_x,
     int32_t *out_y) {
@@ -122,7 +130,7 @@ static NbAtlasPage *nb_alloc_or_evict_page_locked(
     }
   }
   if (victim != nil) {
-    nb_purge_glyphs_for_page_locked(app, victim.pageIndex, is_color);
+    nb_purge_glyphs_for_page_locked(app, victim.pageIndex, is_color, evictedGlyphs);
     app.atlasEvictions += 1;
     victim.cursorX = w;
     victim.cursorY = 0;
@@ -217,6 +225,7 @@ BOOL nb_atlas_lookup_or_rasterize(
     int32_t *pendingBlitCap,
     NSMutableSet<NbAtlasPage *> *pinnedPages,
     NSMutableArray<NSString *> *stagedKeys,
+    NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs,
     NSMutableArray<NbAtlasPage *> *transientMonoPages,
     NSMutableArray<NbAtlasPage *> *transientColorPages,
     NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache,
@@ -340,7 +349,7 @@ BOOL nb_atlas_lookup_or_rasterize(
   NSMutableArray<NbAtlasPage *> *transientPages =
       is_color ? transientColorPages : transientMonoPages;
   NbAtlasPage *page = nb_alloc_or_evict_page_locked(
-      app, is_color, gw, gh, pinnedPages, transientPages, &dst_x, &dst_y);
+      app, is_color, gw, gh, pinnedPages, evictedGlyphs, transientPages, &dst_x, &dst_y);
   if (page == nil) {
     return NO;
   }
@@ -506,7 +515,10 @@ uint32_t nb_host_shape_paragraph(
     if (size_pt > 2048.0f) {
       size_pt = 2048.0f;
     }
-    float wrap_w = (isfinite(max_w_pt) && max_w_pt > 0.0f) ? max_w_pt : 0.0f;
+    // Negative or non-finite max_w_pt means unconstrained (no soft wrap);
+    // max_w_pt >= 0.0f wraps at that width (0.0f = narrowest wrap, 1 cluster per line).
+    BOOL constrained = isfinite(max_w_pt) && max_w_pt >= 0.0f;
+    double suggest_w = constrained ? ((max_w_pt > 0.0f) ? (double)max_w_pt : 1.0e-3) : 1.0e7;
     int32_t len = (utf16 != NULL && utf16_len > 0) ? utf16_len : 0;
 
     CTFontRef base_font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, (CGFloat)size_pt, NULL);
@@ -570,14 +582,20 @@ uint32_t nb_host_shape_paragraph(
         }
 
         CFIndex seg_pos = start;
-        double suggest_w = (wrap_w > 0.0f) ? (double)wrap_w : 1.0e7;
         while (ok && seg_pos < hard_end) {
           CFIndex take = hard_end - seg_pos;
-          // Always query CTTypesetterSuggestLineBreak (using 1e7 when unwrapped) so secondary
-          // Unicode breaks (\r, U+2028/2029, NEL, \v, \f) behave identically for wrap_w==0 and >0.
+          // Always query CTTypesetterSuggestLineBreak (using 1e7 when unconstrained) so secondary
+          // Unicode breaks (\r, U+2028/2029, NEL, \v, \f) behave identically for constrained and unconstrained.
           CFIndex suggested = CTTypesetterSuggestLineBreak(ts, seg_pos, suggest_w);
           if (suggested <= 0) {
-            suggested = 1;
+            // Keep UTF-16 surrogate pairs indivisible even on degenerate zero-width fallback.
+            if (seg_pos + 1 < hard_end &&
+                utf16[seg_pos] >= 0xD800 && utf16[seg_pos] <= 0xDBFF &&
+                utf16[seg_pos + 1] >= 0xDC00 && utf16[seg_pos + 1] <= 0xDFFF) {
+              suggested = 2;
+            } else {
+              suggested = 1;
+            }
           }
           if (suggested < take) {
             take = suggested;

@@ -149,6 +149,13 @@ typedef struct {
 @property(nonatomic, assign) int32_t heightPx;
 @end
 
+typedef struct {
+  int32_t cursorX;
+  int32_t cursorY;
+  int32_t shelfH;
+  uint64_t lastUsedSeq;
+} NbAtlasPageState;
+
 // Internal helpers implemented in nb_text_atlas.m
 NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor);
 
@@ -164,6 +171,7 @@ BOOL nb_atlas_lookup_or_rasterize(
     int32_t *pendingBlitCap,
     NSMutableSet<NbAtlasPage *> *pinnedPages,
     NSMutableArray<NSString *> *stagedKeys,
+    NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs,
     NSMutableArray<NbAtlasPage *> *transientMonoPages,
     NSMutableArray<NbAtlasPage *> *transientColorPages,
     NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache,

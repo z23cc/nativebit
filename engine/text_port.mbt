@@ -106,14 +106,17 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
   self.next_shape_id = self.next_shape_id + 1U
   let clean_size = @nb.sanitize_float(font_size_pt)
   let size = if clean_size > 0.0 { clean_size } else { (14.0 : Float) }
-  let clean_max_w = @nb.sanitize_float(max_w_pt)
+  // Negative or non-finite max_w_pt means unconstrained (no soft wrap);
+  // max_w_pt >= 0.0 wraps at that width (0.0 = narrowest possible wrap, 1 cluster per line).
+  let constrained = !max_w_pt.is_nan() && !max_w_pt.is_inf() && max_w_pt >= 0.0
+  let clean_max_w : Float = if constrained { max_w_pt } else { -1.0 }
   let ascent = size * (0.8 : Float)
   let descent = size * (0.2 : Float)
   let leading = size * (0.2 : Float)
   let line_h = ascent + descent + leading
   let lines : Array[ShapedLine] = []
   let len = text.length()
-  let wrap = clean_max_w > 0.0
+  let wrap = constrained
   let mut line_start = 0
   let mut line_w : Float = 0.0
   let mut max_line_w : Float = 0.0

@@ -579,6 +579,7 @@ int32_t nb_metal_submit_to_texture(
 
     NSMutableSet<NbAtlasPage *> *pinnedPages = [NSMutableSet set];
     NSMutableArray<NSString *> *stagedKeys = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs = [NSMutableDictionary dictionary];
     NSMutableArray<NbAtlasPage *> *transientMonoPages = [NSMutableArray array];
     NSMutableArray<NbAtlasPage *> *transientColorPages = [NSMutableArray array];
     NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache = [NSMutableDictionary dictionary];
@@ -586,6 +587,17 @@ int32_t nb_metal_submit_to_texture(
     NbPendingBlit *pendingBlits = NULL;
     int32_t pendingBlitCount = 0;
     int32_t pendingBlitCap = 0;
+
+    // Transactional atlas snapshot: if this submission aborts (e.g. in-flight contention Retry,
+    // staging/buffer allocation failure, or cb == nil), persistent atlas cursors, page arrays,
+    // evicted cache entries, and eviction counters roll back to exact pre-submission state.
+    BOOL hasAtlasSnapshot = NO;
+    NSUInteger savedMonoCount = 0;
+    NSUInteger savedColorCount = 0;
+    uint64_t savedUseSeq = 0;
+    uint32_t savedEvictions = 0;
+    NbAtlasPageState *savedMonoStates = NULL;
+    NbAtlasPageState *savedColorStates = NULL;
 
     NbGlyphInstance *glyphs = NULL;
     int32_t glyphCount = 0;
@@ -633,6 +645,37 @@ int32_t nb_metal_submit_to_texture(
           break;
         }
       }
+
+      // Capture persistent atlas page cursors & counters before Phase A1 can mutate them.
+      savedMonoCount = app.monoPages.count;
+      savedColorCount = app.colorPages.count;
+      savedUseSeq = app.useSeq;
+      savedEvictions = app.atlasEvictions;
+      if (savedMonoCount > 0) {
+        savedMonoStates = (NbAtlasPageState *)malloc(savedMonoCount * sizeof(NbAtlasPageState));
+        if (savedMonoStates == NULL) {
+          abort_result = NB_SUBMIT_RETRY;
+          break;
+        }
+        for (NSUInteger pi = 0; pi < savedMonoCount; pi++) {
+          NbAtlasPage *p = app.monoPages[pi];
+          savedMonoStates[pi] = (NbAtlasPageState){
+              p.cursorX, p.cursorY, p.shelfH, p.lastUsedSeq};
+        }
+      }
+      if (savedColorCount > 0) {
+        savedColorStates = (NbAtlasPageState *)malloc(savedColorCount * sizeof(NbAtlasPageState));
+        if (savedColorStates == NULL) {
+          abort_result = NB_SUBMIT_RETRY;
+          break;
+        }
+        for (NSUInteger pi = 0; pi < savedColorCount; pi++) {
+          NbAtlasPage *p = app.colorPages[pi];
+          savedColorStates[pi] = (NbAtlasPageState){
+              p.cursorX, p.cursorY, p.shelfH, p.lastUsedSeq};
+        }
+      }
+      hasAtlasSnapshot = YES;
 
     // Phase A1: expand DrawShape lines into glyphs, rasterize & pin atlas pages
     for (uint32_t ci = 0; ci < hdr.cmd_count; ci++) {
@@ -712,6 +755,7 @@ int32_t nb_metal_submit_to_texture(
                     &pendingBlitCap,
                     pinnedPages,
                     stagedKeys,
+                    evictedGlyphs,
                     transientMonoPages,
                     transientColorPages,
                     transientGlyphCache,
@@ -1008,7 +1052,34 @@ int32_t nb_metal_submit_to_texture(
       if (stagedKeys.count > 0) {
         [app.glyphCache removeObjectsForKeys:stagedKeys];
       }
+      if (evictedGlyphs.count > 0) {
+        [app.glyphCache addEntriesFromDictionary:evictedGlyphs];
+      }
       nb_atlas_unpin_pages_locked(app, [pinnedPages allObjects]);
+      if (hasAtlasSnapshot) {
+        while (app.monoPages.count > savedMonoCount) {
+          [app.monoPages removeLastObject];
+        }
+        while (app.colorPages.count > savedColorCount) {
+          [app.colorPages removeLastObject];
+        }
+        for (NSUInteger pi = 0; pi < savedMonoCount; pi++) {
+          NbAtlasPage *p = app.monoPages[pi];
+          p.cursorX = savedMonoStates[pi].cursorX;
+          p.cursorY = savedMonoStates[pi].cursorY;
+          p.shelfH = savedMonoStates[pi].shelfH;
+          p.lastUsedSeq = savedMonoStates[pi].lastUsedSeq;
+        }
+        for (NSUInteger pi = 0; pi < savedColorCount; pi++) {
+          NbAtlasPage *p = app.colorPages[pi];
+          p.cursorX = savedColorStates[pi].cursorX;
+          p.cursorY = savedColorStates[pi].cursorY;
+          p.shelfH = savedColorStates[pi].shelfH;
+          p.lastUsedSeq = savedColorStates[pi].lastUsedSeq;
+        }
+        app.useSeq = savedUseSeq;
+        app.atlasEvictions = savedEvictions;
+      }
       slot.inUse = NO;
     }
     os_unfair_lock_unlock(&app->_lock);
@@ -1018,6 +1089,8 @@ int32_t nb_metal_submit_to_texture(
       [drawable present];
     }
 
+    free(savedMonoStates);
+    free(savedColorStates);
     free(pendingBlits);
     free(glyphs);
     free(cmdSpans);

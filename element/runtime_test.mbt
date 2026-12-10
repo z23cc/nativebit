@@ -1617,3 +1617,121 @@ test "Full-repo audit regressions: padded text no false wrap, Auto-width Pct bas
   assert_true(leaf6_r.content_h <= leaf6_r.h)
   assert_true(mid6_r.h >= leaf6_r.content_h)
 }
+
+///|
+test "P2 cleanup regressions: -1 unconstrained text sentinel and Tab visibility filtering" {
+  // 1. Degenerate width <= padding uses constrained 0.0 (NOT unconstrained -1.0)
+  let sh = @engine.DeterministicMetricsShaper::new()
+  assert_eq(sh.shape_paragraph("abc", 14.0, -1.0).lines.length(), 1)
+  assert_eq(sh.shape_paragraph("abc", 14.0, 0.0).lines.length(), 3)
+  let emoji0 = sh.shape_paragraph("🚀", 14.0, 0.0)
+  assert_eq(emoji0.lines.length(), 1)
+  assert_eq(emoji0.lines[0].utf16_len, 2)
+
+  let csh = CountingShaper::new()
+  let arena = @engine.FrameArena::new()
+  let scene = @engine.Scene::new()
+  let deg_tree : @element.Element[Unit] = @element.div()
+    .w_pt(10.0)
+    .h_pt(200.0)
+    .child(@element.text("abc", size_pt=14.0).padding(8.0))
+  let _ = @element.lower(deg_tree, arena)
+  scene.reconcile(arena)
+  scene.layout(10.0, 200.0, csh)
+  let t_id = scene.children_ids(scene.root_id())[0]
+  let t_sp = scene.shaped_paragraph(t_id).unwrap()
+  let t_r = scene.layout_rect(t_id).unwrap()
+  assert_eq(t_sp.lines.length(), 3)
+  assert_eq(t_r.content_h, t_r.h)
+  // Measure and layout_box agree on max_wq=0 -> exactly 1 shape call, 0 re-shapes
+  assert_eq(csh.shape_calls, 1)
+
+  // 2. Tab visibility filtering: skips 0-sized and off-screen clipped nodes; focuses once scrolled in
+  let tab_app : @element.App[Unit, Unit] = {
+    update: fn(_, _) { () },
+    view: fn(_) {
+      @element.div()
+      .key_str("tab-root")
+      .w_pt(200.0)
+      .h_pt(200.0)
+      .child(@element.div().key_str("vis-1").w_pt(100.0).h_pt(30.0).focusable())
+      .child(@element.div().key_str("zero-w").w_pt(0.0).h_pt(30.0).focusable())
+      .child(
+        @element.div()
+        .key_str("clip-box")
+        .w_pt(100.0)
+        .h_pt(40.0)
+        .overflow(Clip)
+        .child(@element.div().w_pt(80.0).h_pt(120.0).flex_shrink(0.0))
+        .child(
+          @element.div()
+          .key_str("clipped-btn")
+          .w_pt(80.0)
+          .h_pt(30.0)
+          .flex_shrink(0.0)
+          .focusable(),
+        ),
+      )
+      .child(@element.div().key_str("vis-2").w_pt(100.0).h_pt(30.0).focusable())
+    },
+    on_host: fn(_) { None },
+  }
+  let rt = @element.Runtime::new(tab_app, (), 200.0, 200.0, 1.0)
+  assert_eq(rt.frame([], 1000UL, sh, fn(_) { Accepted }), Some(Accepted))
+  let kids = rt.scene().children_ids(rt.scene().root_id())
+  let vis1 = kids[0]
+  let clip_box = kids[2]
+  let clipped_btn = rt.scene().children_ids(clip_box)[1]
+  let vis2 = kids[3]
+
+  // Tab #1 -> vis1; Tab #2 -> vis2 (skips zero-w and clipped-btn!); Tab #3 wraps to vis1
+  let _ = rt.frame(
+    [Key(1U, 2000UL, 48U, 0U, Down, false, "\t", [])],
+    2000UL,
+    sh,
+    fn(_) { Accepted },
+  )
+  assert_eq(rt.scene().focused_id(), vis1)
+  let _ = rt.frame(
+    [Key(1U, 3000UL, 48U, 0U, Down, false, "\t", [])],
+    3000UL,
+    sh,
+    fn(_) { Accepted },
+  )
+  assert_eq(rt.scene().focused_id(), vis2)
+  let _ = rt.frame(
+    [Key(1U, 4000UL, 48U, 0U, Down, false, "\t", [])],
+    4000UL,
+    sh,
+    fn(_) { Accepted },
+  )
+  assert_eq(rt.scene().focused_id(), vis1)
+
+  // Scroll clip_box down by 110pt so clipped_btn enters the clip rect -> Tab now visits it!
+  let _ = rt.frame(
+    [Scroll(1U, 5000UL, None, None, false, 0U, 20.0, 75.0, 0.0, 110.0)],
+    5000UL,
+    sh,
+    fn(_) { Accepted },
+  )
+  let _ = rt.frame(
+    [Key(1U, 6000UL, 48U, 0U, Down, false, "\t", [])],
+    6000UL,
+    sh,
+    fn(_) { Accepted },
+  )
+  assert_eq(rt.scene().focused_id(), clipped_btn)
+
+  // 3. Direct pre-publish Scene::apply_key also filters out 0-sized and clipped-out nodes
+  let arena_pre = @engine.FrameArena::new()
+  let scene_pre = @engine.Scene::new()
+  let pre_root = (tab_app.view)(())
+  let _ = @element.lower(pre_root, arena_pre)
+  scene_pre.reconcile(arena_pre)
+  scene_pre.layout(200.0, 200.0, sh)
+  let pre_kids = scene_pre.children_ids(scene_pre.root_id())
+  assert_true(scene_pre.apply_key(48U, 0U, Down, false, "\t"))
+  assert_eq(scene_pre.focused_id(), pre_kids[0])
+  assert_true(scene_pre.apply_key(48U, 0U, Down, false, "\t"))
+  assert_eq(scene_pre.focused_id(), pre_kids[3])
+}

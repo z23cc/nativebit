@@ -458,9 +458,11 @@ fn[T : TextLayoutPort] Scene::measure_node(
             None => -1.0
           }
 
-          // Zero-allocation fast path for leaf Box containers.
+          // Zero-allocation fast path for leaf Box containers and deterministic-height VirtualLists.
+          // VirtualList containers ignore mounted children during measure (M2) so bucket swaps never
+          // oscillate container size.
           let first = self.first_child[slot]
-          if first < 0 {
+          if first < 0 || self.vl_row_h[slot] > 0.0 {
             let w = match clamped_ew {
               Some(ew) => ew
               None => pad_h
@@ -669,8 +671,7 @@ fn[T : TextLayoutPort] Scene::layout_box(
     let content_w = max_f(w, sp.width_pt + caret_reserve + pad_h)
     let content_h = max_f(h, sp.height_pt + extra_h + pad_v)
     self.rects[slot] = { x, y, w, h, content_w, content_h, }.sanitize()
-    let max_sx = max_f(0.0, content_w - w).to_double()
-    let max_sy = max_f(0.0, content_h - h).to_double()
+    let (max_sx, max_sy) = self.max_scroll_d(slot)
     self.scroll_x[slot] = self.scroll_x[slot].clamp(min=0.0, max=max_sx)
     self.scroll_y[slot] = self.scroll_y[slot].clamp(min=0.0, max=max_sy)
     return
@@ -679,8 +680,9 @@ fn[T : TextLayoutPort] Scene::layout_box(
   let first = self.first_child[slot]
   if first < 0 {
     self.rects[slot] = { x, y, w, h, content_w: w, content_h: h, }.sanitize()
-    self.scroll_x[slot] = 0.0
-    self.scroll_y[slot] = 0.0
+    let (max_sx, max_sy) = self.max_scroll_d(slot)
+    self.scroll_x[slot] = self.scroll_x[slot].clamp(min=0.0, max=max_sx)
+    self.scroll_y[slot] = self.scroll_y[slot].clamp(min=0.0, max=max_sy)
     return
   }
 
@@ -860,8 +862,7 @@ fn[T : TextLayoutPort] Scene::layout_box(
   let content_w = max_f(w, max_right + pr)
   let content_h = max_f(h, max_bottom + pb)
   self.rects[slot] = { x, y, w, h, content_w, content_h, }.sanitize()
-  let max_sx = max_f(0.0, content_w - w).to_double()
-  let max_sy = max_f(0.0, content_h - h).to_double()
+  let (max_sx, max_sy) = self.max_scroll_d(slot)
   self.scroll_x[slot] = self.scroll_x[slot].clamp(min=0.0, max=max_sx)
   self.scroll_y[slot] = self.scroll_y[slot].clamp(min=0.0, max=max_sy)
 }

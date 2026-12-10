@@ -21,6 +21,8 @@ pub let clause_style_unselected : UInt32
 
 pub let cmd_stride_bytes : Int32
 
+pub fn compile_script(String) -> Array[ScriptFrame] raise ScriptParseError
+
 pub let ctrl_disabled : UInt32
 
 pub let ctrl_editable_text : UInt32
@@ -32,6 +34,8 @@ pub let ctrl_none : UInt32
 pub let ctrl_scroll_only : UInt32
 
 pub let ctrl_text_input : UInt32
+
+pub let ctrl_virtual_list : UInt32
 
 pub fn decode_event_ring(FixedArray[Byte], byte_len? : Int32) -> Array[HostEvent] raise EventDecodeError
 
@@ -46,6 +50,8 @@ pub let dirty_view : UInt32
 pub fn editable_extra_height_pt(String, ShapedParagraph, Float) -> Float
 
 pub fn editable_visual_lines(String, ShapedParagraph, Float) -> Array[ShapedLine]
+
+pub fn encode_event_ring(Array[HostEvent]) -> FixedArray[Byte] raise EventEncodeError
 
 pub let event_header_bytes : Int32
 
@@ -168,10 +174,30 @@ pub suberror EventDecodeError {
 }
 
 #derive(Eq, @debug.Debug)
+pub suberror EventEncodeError {
+  RecordTooLarge(Int32)
+  SubrecordTooLarge(Int32)
+  FieldOverflow(String)
+}
+
+#derive(Eq, @debug.Debug)
 pub suberror PacketError {
   ClipStackOverflow(Int32)
   ClipStackUnderflow
   UnclosedClipStack(Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub suberror ScriptParseError {
+  CarriageReturnNotAllowed(Int32)
+  MissingFrameHeader(Int32)
+  UnknownCommand(Int32, String)
+  InvalidSyntax(Int32, String)
+  DuplicateField(Int32, String)
+  OutOfBandAfterInRing(Int32)
+  DuplicatePasteInFrame(Int32)
+  NonMonotonicTimestamp(Int32)
+  RingEncodeFailed(Int32, EventEncodeError)
 }
 
 // Types and methods
@@ -253,6 +279,7 @@ pub fn FrameArena::push_text(Self, Int32, UInt64, LayoutStyle, PaintStyle?, Stri
 pub fn FrameArena::root_idx(Self) -> Int32
 pub fn FrameArena::set_root(Self, Int32) -> Unit
 pub fn FrameArena::set_text_target(Self, Int32, Int32) -> Unit
+pub fn FrameArena::set_virtual_list(Self, Int32, Double, Int32, Int32, Double, Int32) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) enum HostEvent {
@@ -506,6 +533,7 @@ pub fn Scene::children_ids(Self, StableId) -> Array[StableId]
 pub fn Scene::clear_all_text_overlays(Self) -> Unit
 pub fn Scene::clear_dirty(Self, UInt32) -> Unit
 pub fn Scene::clear_text_overlay(Self, StableId) -> Unit
+pub fn Scene::collect_virtual_list_ids(Self) -> Array[StableId]
 pub fn Scene::control_flags_of(Self, StableId) -> UInt32
 pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn Scene::dump_tree(Self) -> String
@@ -547,6 +575,33 @@ pub fn Scene::take_scroll_settled(Self) -> Array[(StableId, Int32, Int32, Float,
 pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
 pub fn Scene::text_slot_of(Self, StableId) -> StableId
 pub fn Scene::tick_scroll_inertia(Self, UInt64) -> Bool
+pub fn Scene::virtual_list_needs_bucket(Self, StableId) -> Int32?
+pub fn Scene::virtual_list_state(Self, StableId) -> (Double, Int32, Int32, Double, Int32, Int32)?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ScriptFrame {
+  now_ns : UInt64
+  submit : ScriptSubmitSpec
+  ops : Array[ScriptOp]
+  ring_bytes : FixedArray[Byte]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScriptOp {
+  Paste(String)
+  ScrollTo(UInt64, Double, Double)
+  StreamReplace(UInt32, UInt64, UInt64, String)
+  StreamAppend(UInt32, UInt64, UInt64, String)
+  StreamCancel(UInt32, UInt64)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScriptSubmitSpec {
+  Accepted
+  Retry
+  NeedFull(Int32, Int32, Float)
+  NeedReshape
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ScrollPhase {
@@ -604,6 +659,46 @@ pub fn StateMask::focus_visible() -> Self
 pub fn StateMask::hover() -> Self
 pub fn StateMask::none() -> Self
 pub fn StateMask::or(Self, Self) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StreamAdmit {
+  Accept(Bool, Bool)
+  DropStale
+  DropDup
+  DropCanceled
+}
+
+pub struct StreamGate {
+  // private fields
+}
+pub fn StreamGate::admit_drain(Self, UInt32, UInt64, UInt64) -> StreamAdmit
+pub fn StreamGate::cancel(Self, UInt32, UInt64) -> Unit
+pub fn StreamGate::close(Self, UInt32) -> Unit
+pub fn StreamGate::mode_of(Self, UInt32) -> StreamMode?
+pub fn StreamGate::new() -> Self
+pub fn StreamGate::open(Self, UInt32, StreamMode) -> Unit
+pub fn StreamGate::pre_admit(Self, UInt32, UInt64, UInt64) -> StreamAdmit
+pub fn StreamGate::record_canceled_drops(Self, UInt32, UInt64) -> Unit
+pub fn StreamGate::record_replace_drop(Self, UInt32) -> Unit
+pub fn StreamGate::record_stale_drops(Self, UInt32, UInt64) -> Unit
+pub fn StreamGate::sorted_stream_ids(Self) -> Array[UInt32]
+pub fn StreamGate::stats(Self, UInt32) -> StreamGateStats?
+pub fn StreamGate::total_stats(Self) -> StreamGateStats
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StreamGateStats {
+  dropped_stale : UInt64
+  dropped_dup : UInt64
+  dropped_canceled : UInt64
+  gap_count : UInt64
+}
+pub fn StreamGateStats::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StreamMode {
+  Replace
+  Append
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SubmitResult {

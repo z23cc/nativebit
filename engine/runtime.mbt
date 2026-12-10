@@ -287,9 +287,7 @@ fn Scene::collect_focusable_slots(
     Some(c) if c.is_empty() => return
     _ => ()
   }
-  let (sx, sy) = self.effective_scroll(slot)
-  let child_ox = abs_x_d - sx
-  let child_oy = abs_y_d - sy
+  let (child_ox, child_oy) = self.child_origin_d(slot, abs_x_d, abs_y_d)
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.collect_focusable_slots(c, child_ox, child_oy, child_clip_opt, out)
@@ -438,8 +436,8 @@ fn Scene::publish_node_snapshot(
   let flags = self.control_flags[slot]
   let has_action = self.action_slot[slot] >= 0 &&
     (flags & ctrl_scroll_only) == 0U
-  let scrollable = st.overflow is Clip &&
-    (r.content_w > r.w || r.content_h > r.h)
+  let (max_sx, max_sy) = self.max_scroll_d(slot)
+  let scrollable = st.overflow is Clip && (max_sx > 0.0 || max_sy > 0.0)
   let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
   let child_clip = if st.overflow is Clip {
     let inner = @nb.Rect::new(
@@ -455,9 +453,7 @@ fn Scene::publish_node_snapshot(
   } else {
     clip
   }
-  let (sx, sy) = self.effective_scroll(slot)
-  let child_ox = abs_x_d - sx
-  let child_oy = abs_y_d - sy
+  let (child_ox, child_oy) = self.child_origin_d(slot, abs_x_d, abs_y_d)
   // C4: Freeze exact text origin (abs + border + pad - scroll) for ctrl_text_input drag-selection.
   let mut text_ox = abs_x
   let mut text_oy = abs_y
@@ -818,9 +814,7 @@ fn Scene::scroll_slot_by(
   if !(self.layouts[slot].overflow is Clip) {
     return false
   }
-  let r = self.rects[slot]
-  let max_sx = max_f(0.0, r.content_w - r.w).to_double()
-  let max_sy = max_f(0.0, r.content_h - r.h).to_double()
+  let (max_sx, max_sy) = self.max_scroll_d(slot)
   let old_x = self.scroll_x[slot]
   let old_y = self.scroll_y[slot]
   let new_x = (old_x + @nb.sanitize_float(dx_pt).to_double()).clamp(
@@ -1224,9 +1218,7 @@ pub fn Scene::apply_scroll_request(
   guard self.is_valid(id) else { return false }
   let slot = id.idx
   guard self.layouts[slot].overflow is Clip else { return false }
-  let r = self.rects[slot]
-  let max_sx = max_f(0.0, r.content_w - r.w).to_double()
-  let max_sy = max_f(0.0, r.content_h - r.h).to_double()
+  let (max_sx, max_sy) = self.max_scroll_d(slot)
   let new_x = sanitize_double(target_x_pt).clamp(min=0.0, max=max_sx)
   let new_y = sanitize_double(target_y_pt).clamp(min=0.0, max=max_sy)
   // Interrupt inertia & pending settle on this container
@@ -1295,8 +1287,8 @@ fn Scene::text_viewport_origin_and_clip(
         None => @nb.Rect::zero()
       }
     }
-    let (sx, sy) = self.effective_scroll(s)
     if k == 0 {
+      let (sx, sy) = self.effective_scroll(s)
       let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
         bw.to_double()
       let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
@@ -1304,8 +1296,9 @@ fn Scene::text_viewport_origin_and_clip(
       ox = ax + pad_l - sx
       oy = ay + pad_t - sy
     } else {
-      ox = ax - sx
-      oy = ay - sy
+      let (cox, coy) = self.child_origin_d(s, ax, ay)
+      ox = cox
+      oy = coy
     }
   }
   (ox, oy, clip)

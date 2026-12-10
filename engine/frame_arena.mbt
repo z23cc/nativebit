@@ -20,6 +20,12 @@ pub struct FrameArena {
   priv delta_idx : Array[Int32]
   priv deltas_pool : Array[Array[StateDelta]]
   priv text_target_idx : Array[Int32]
+  // P2.3: Zero-spacer Double virtual scroll columns (zero closures, R1/R2/R3)
+  priv vl_row_h : Array[Double]
+  priv vl_total_rows : Array[Int32]
+  priv vl_first_row : Array[Int32]
+  priv vl_bucket_h : Array[Double]
+  priv vl_rendered_bucket : Array[Int32]
   priv mut root : Int32
 }
 
@@ -44,6 +50,11 @@ pub fn FrameArena::new() -> FrameArena {
     delta_idx: [],
     deltas_pool: [],
     text_target_idx: [],
+    vl_row_h: [],
+    vl_total_rows: [],
+    vl_first_row: [],
+    vl_bucket_h: [],
+    vl_rendered_bucket: [],
     root: -1,
   }
 }
@@ -68,6 +79,11 @@ pub fn FrameArena::clear(self : FrameArena) -> Unit {
   self.delta_idx.clear()
   self.deltas_pool.clear()
   self.text_target_idx.clear()
+  self.vl_row_h.clear()
+  self.vl_total_rows.clear()
+  self.vl_first_row.clear()
+  self.vl_bucket_h.clear()
+  self.vl_rendered_bucket.clear()
   self.root = -1
 }
 
@@ -80,6 +96,43 @@ pub fn FrameArena::set_text_target(
 ) -> Unit {
   if box_idx >= 0 && box_idx < self.text_target_idx.length() {
     self.text_target_idx[box_idx] = text_idx
+  }
+}
+
+///|
+/// Attach pure-scalar fixed-row-height VirtualList metadata onto a Box node (`docs/phase2-spec.md` §3.1).
+pub fn FrameArena::set_virtual_list(
+  self : FrameArena,
+  box_idx : Int32,
+  row_h : Double,
+  total_rows : Int32,
+  first_row : Int32,
+  bucket_h : Double,
+  rendered_bucket : Int32,
+) -> Unit {
+  if box_idx >= 0 && box_idx < self.vl_row_h.length() {
+    let safe_row_h = if row_h.is_nan() || row_h.is_inf() || row_h <= 0.0 {
+      0.0
+    } else {
+      row_h
+    }
+    self.vl_row_h[box_idx] = safe_row_h
+    self.vl_total_rows[box_idx] = if total_rows > 0 { total_rows } else { 0 }
+    self.vl_first_row[box_idx] = if first_row > 0 { first_row } else { 0 }
+    self.vl_bucket_h[box_idx] = if safe_row_h > 0.0 {
+      if bucket_h.is_nan() || bucket_h.is_inf() || bucket_h <= 0.0 {
+        safe_row_h
+      } else {
+        bucket_h
+      }
+    } else {
+      0.0
+    }
+    self.vl_rendered_bucket[box_idx] = if rendered_bucket > 0 {
+      rendered_bucket
+    } else {
+      0
+    }
   }
 }
 
@@ -138,6 +191,11 @@ pub fn FrameArena::push_box(
     self.delta_idx.push(-1)
   }
   self.text_target_idx.push(-1)
+  self.vl_row_h.push(0.0)
+  self.vl_total_rows.push(0)
+  self.vl_first_row.push(0)
+  self.vl_bucket_h.push(0.0)
+  self.vl_rendered_bucket.push(0)
   if parent >= 0 {
     self.link_child(parent, idx)
   }
@@ -189,6 +247,11 @@ pub fn FrameArena::push_text(
     self.delta_idx.push(-1)
   }
   self.text_target_idx.push(-1)
+  self.vl_row_h.push(0.0)
+  self.vl_total_rows.push(0)
+  self.vl_first_row.push(0)
+  self.vl_bucket_h.push(0.0)
+  self.vl_rendered_bucket.push(0)
   if parent >= 0 {
     self.link_child(parent, idx)
   }
@@ -307,6 +370,12 @@ pub struct Scene {
   // P2.2: Outer ctrl_text_input -> inner Text slot link & sparse pure-data TextOverlay map
   priv text_slot : Array[Int32]
   priv text_overlays : Map[Int32, TextOverlay]
+  // P2.3: Zero-spacer Double virtual scroll columns (cleared on both free_subtree & alloc_slot)
+  priv vl_row_h : Array[Double]
+  priv vl_total_rows : Array[Int32]
+  priv vl_first_row : Array[Int32]
+  priv vl_bucket_h : Array[Double]
+  priv vl_rendered_bucket : Array[Int32]
   priv style_table : StyleTable
   // 2-slot quantized (1/64 pt) measurement cache per slot
   priv measure_cache : Array[MeasureCache2]
@@ -385,6 +454,11 @@ pub fn Scene::new() -> Scene {
     scroll_pending_slot: [],
     text_slot: [],
     text_overlays: Map([]),
+    vl_row_h: [],
+    vl_total_rows: [],
+    vl_first_row: [],
+    vl_bucket_h: [],
+    vl_rendered_bucket: [],
     style_table: StyleTable::new(),
     measure_cache: [],
     measure_hits: 0,
@@ -540,8 +614,17 @@ pub fn Scene::set_scroll_offset_d(
   sy : Double,
 ) -> Unit {
   if self.is_valid(id) {
-    self.scroll_x[id.idx] = sanitize_double(sx)
-    self.scroll_y[id.idx] = sanitize_double(sy)
+    let slot = id.idx
+    let mut nx = sanitize_double(sx)
+    let mut ny = sanitize_double(sy)
+    let r = self.rects[slot]
+    if self.vl_row_h[slot] > 0.0 || r.w > 0.0 || r.h > 0.0 {
+      let (max_sx, max_sy) = self.max_scroll_d(slot)
+      nx = nx.clamp(min=0.0, max=max_sx)
+      ny = ny.clamp(min=0.0, max=max_sy)
+    }
+    self.scroll_x[slot] = nx
+    self.scroll_y[slot] = ny
     self.dirty = self.dirty | dirty_scroll | dirty_paint
   }
 }
@@ -590,8 +673,129 @@ fn Scene::effective_scroll(self : Scene, slot : Int32) -> (Double, Double) {
 }
 
 ///|
+/// Single source of truth for Double scroll upper bounds across all 5 clamp sites and
+/// `scrollable` hit-snapshot checks (`docs/phase2-spec.md` §3.1).
+/// For VirtualList containers (`vl_row_h > 0`), computes `max(0, total_rows * row_h - rect.h)`
+/// purely in Double without touching `LayoutRect.content_h` (and forces horizontal scroll = 0).
+fn Scene::max_scroll_d(self : Scene, slot : Int32) -> (Double, Double) {
+  if !(self.layouts[slot].overflow is Clip) {
+    return (0.0, 0.0)
+  }
+  let r = self.rects[slot]
+  if self.vl_row_h[slot] > 0.0 {
+    let total_h = self.vl_total_rows[slot].to_double() * self.vl_row_h[slot]
+    let max_sy = max_d(0.0, total_h - r.h.to_double())
+    (0.0, max_sy)
+  } else {
+    let max_sx = max_f(0.0, r.content_w - r.w).to_double()
+    let max_sy = max_f(0.0, r.content_h - r.h).to_double()
+    (max_sx, max_sy)
+  }
+}
+
+///|
+/// Single source of truth for parent -> child coordinate origin transform in Double precision
+/// across all 6 accumulation sites (`encode_node`, `abs_rect`, `publish_node_snapshot`,
+/// `collect_focusable_slots`, `text_viewport_origin_and_clip`).
+fn Scene::child_origin_d(
+  self : Scene,
+  slot : Int32,
+  abs_x_d : Double,
+  abs_y_d : Double,
+) -> (Double, Double) {
+  let (sx, sy) = self.effective_scroll(slot)
+  let vy = if self.vl_row_h[slot] > 0.0 {
+    self.vl_first_row[slot].to_double() * self.vl_row_h[slot]
+  } else {
+    0.0
+  }
+  (abs_x_d - sx, abs_y_d + vy - sy)
+}
+
+///|
+/// Read-only VirtualList state `(row_h, total_rows, first_row, bucket_h, rendered_bucket, mounted_count)`.
+pub fn Scene::virtual_list_state(
+  self : Scene,
+  id : StableId,
+) -> (Double, Int32, Int32, Double, Int32, Int32)? {
+  guard self.is_valid(id) else { return None }
+  let slot = id.idx
+  guard self.vl_row_h[slot] > 0.0 else { return None }
+  let mut mounted = 0
+  let mut c = self.first_child[slot]
+  while c >= 0 {
+    mounted = mounted + 1
+    c = self.next_sibling[c]
+  }
+  Some(
+    (
+      self.vl_row_h[slot],
+      self.vl_total_rows[slot],
+      self.vl_first_row[slot],
+      self.vl_bucket_h[slot],
+      self.vl_rendered_bucket[slot],
+      mounted,
+    ),
+  )
+}
+
+///|
+/// Collect all live VirtualList container `StableId`s in deterministic ascending slot order.
+pub fn Scene::collect_virtual_list_ids(self : Scene) -> Array[StableId] {
+  let out : Array[StableId] = []
+  for i = 0; i < self.alive.length(); i = i + 1 {
+    if self.alive[i] && self.vl_row_h[i] > 0.0 {
+      out.push({ idx: i, gen: self.slot_gen[i], })
+    }
+  }
+  out
+}
+
+///|
+/// Level-triggered VirtualList window convergence check (`docs/phase2-spec.md` §3.2):
+/// returns `Some(target_bucket)` iff `floor(scroll_y / bucket_h) != vl_rendered_bucket` OR
+/// any currently visible row in `[0, total_rows)` is uncovered by `[vl_first_row, vl_first_row + mounted)`.
+pub fn Scene::virtual_list_needs_bucket(self : Scene, id : StableId) -> Int32? {
+  guard self.is_valid(id) else { return None }
+  let slot = id.idx
+  let row_h = self.vl_row_h[slot]
+  let bucket_h = self.vl_bucket_h[slot]
+  if row_h <= 0.0 || bucket_h <= 0.0 {
+    return None
+  }
+  let total = self.vl_total_rows[slot]
+  let sy = self.scroll_y[slot]
+  let target_bucket_raw = (sy / bucket_h).floor().to_int()
+  let target_bucket = if target_bucket_raw > 0 { target_bucket_raw } else { 0 }
+  let mut mounted = 0
+  let mut c = self.first_child[slot]
+  while c >= 0 {
+    mounted = mounted + 1
+    c = self.next_sibling[c]
+  }
+  let first_row = self.vl_first_row[slot]
+  let vh = self.rects[slot].h.to_double()
+  let vis_first_raw = (sy / row_h).floor().to_int()
+  let vis_first = vis_first_raw.clamp(min=0, max=total)
+  let vis_end_raw = ((sy + vh) / row_h).ceil().to_int()
+  let vis_end = vis_end_raw.clamp(min=0, max=total)
+  let uncovered = if total == 0 {
+    mounted > 0
+  } else if vis_end > vis_first {
+    vis_first < first_row || vis_end > first_row + mounted
+  } else {
+    false
+  }
+  if target_bucket != self.vl_rendered_bucket[slot] || uncovered {
+    Some(target_bucket)
+  } else {
+    None
+  }
+}
+
+///|
 /// Computes absolute coordinates on demand in `Double` precision across ancestors,
-/// narrowing to `Float` only after subtracting effective scroll offsets.
+/// narrowing to `Float` only after applying `child_origin_d` (virtual origin + scroll).
 pub fn Scene::abs_rect(self : Scene, id : StableId) -> @nb.Rect? {
   guard self.is_valid(id) else { return None }
   let r = self.rects[id.idx]
@@ -600,9 +804,13 @@ pub fn Scene::abs_rect(self : Scene, id : StableId) -> @nb.Rect? {
   let mut cur = self.parents[id.idx]
   while cur >= 0 {
     let pr = self.rects[cur]
-    let (sx, sy) = self.effective_scroll(cur)
-    ax = ax + pr.x.to_double() - sx
-    ay = ay + pr.y.to_double() - sy
+    let (cox, coy) = self.child_origin_d(
+      cur,
+      pr.x.to_double(),
+      pr.y.to_double(),
+    )
+    ax = ax + cox
+    ay = ay + coy
     cur = self.parents[cur]
   }
   Some(@nb.Rect::new(Float::from_double(ax), Float::from_double(ay), r.w, r.h))
@@ -628,6 +836,11 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.scroll_pending_slot[idx] = -1
       self.text_slot[idx] = -1
       self.text_overlays.remove(idx)
+      self.vl_row_h[idx] = 0.0
+      self.vl_total_rows[idx] = 0
+      self.vl_first_row[idx] = 0
+      self.vl_bucket_h[idx] = 0.0
+      self.vl_rendered_bucket[idx] = 0
       self.measure_cache[idx] = MeasureCache2::empty()
       self.shaped[idx] = None
       self.shaped_text[idx] = ""
@@ -662,6 +875,11 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.scroll_pending_scope.push(-1)
       self.scroll_pending_slot.push(-1)
       self.text_slot.push(-1)
+      self.vl_row_h.push(0.0)
+      self.vl_total_rows.push(0)
+      self.vl_first_row.push(0)
+      self.vl_bucket_h.push(0.0)
+      self.vl_rendered_bucket.push(0)
       self.measure_cache.push(MeasureCache2::empty())
       self.shaped.push(None)
       self.shaped_text.push("")
@@ -735,6 +953,11 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
   self.texts[slot] = ""
   self.action_scope[slot] = -1
   self.action_slot[slot] = -1
+  self.vl_row_h[slot] = 0.0
+  self.vl_total_rows[slot] = 0
+  self.vl_first_row[slot] = 0
+  self.vl_bucket_h[slot] = 0.0
+  self.vl_rendered_bucket[slot] = 0
   self.measure_cache[slot] = MeasureCache2::empty()
   self.free_slots.push(slot)
 }
@@ -775,14 +998,30 @@ fn Scene::write_node_fields(
   let new_flags = arena.control_flags[arena_idx]
   let editable_changed = (self.control_flags[slot] & ctrl_editable_text) !=
     (new_flags & ctrl_editable_text)
+  let new_vl_row_h = arena.vl_row_h[arena_idx]
+  let new_vl_total_rows = arena.vl_total_rows[arena_idx]
+  let new_vl_first_row = arena.vl_first_row[arena_idx]
+  let new_vl_bucket_h = arena.vl_bucket_h[arena_idx]
+  let new_vl_rendered_bucket = arena.vl_rendered_bucket[arena_idx]
+  let vl_changed = self.vl_row_h[slot] != new_vl_row_h ||
+    self.vl_total_rows[slot] != new_vl_total_rows ||
+    self.vl_first_row[slot] != new_vl_first_row ||
+    self.vl_bucket_h[slot] != new_vl_bucket_h ||
+    self.vl_rendered_bucket[slot] != new_vl_rendered_bucket
   let layout_changed = !reused ||
     editable_changed ||
+    vl_changed ||
     self.layouts[slot] != new_layout ||
     self.texts[slot] != new_text ||
     (tidx >= 0 && self.text_styles[slot] != new_style)
   if layout_changed {
     self.measure_cache[slot] = MeasureCache2::empty()
   }
+  self.vl_row_h[slot] = new_vl_row_h
+  self.vl_total_rows[slot] = new_vl_total_rows
+  self.vl_first_row[slot] = new_vl_first_row
+  self.vl_bucket_h[slot] = new_vl_bucket_h
+  self.vl_rendered_bucket[slot] = new_vl_rendered_bucket
   self.keys[slot] = arena.keys[arena_idx]
   self.kinds[slot] = arena.kinds[arena_idx]
   self.parents[slot] = parent_slot

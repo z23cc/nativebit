@@ -11,17 +11,36 @@ pub(all) struct TextInputAction[Msg] {
 }
 
 ///|
+/// Per-node controlled VirtualList keyboard navigation metadata kept strictly in `element`
+/// (never stored in `engine::Scene`, upholding R1/R2/R3).
+pub(all) struct VirtualListNavAction[Msg] {
+  target_key : UInt64
+  active_row : Int32
+  total_rows : Int32
+  row_h : Double
+  on_active : (Int32) -> Msg
+}
+
+///|
 /// Composable optional-field action entry (eliminates enum product explosion across Click,
-/// ScrollSettled, TextInput, and future P2.3 ScrollBucket callbacks).
+/// ScrollSettled, TextInput, ScrollBucket, and VirtualList navigation callbacks).
 pub(all) struct ActionEntry[Msg] {
   click : Msg?
   scroll_settled : ((Float, Float) -> Msg)?
   text_input : TextInputAction[Msg]?
+  scroll_bucket : ((Int32) -> Msg)?
+  list_nav : VirtualListNavAction[Msg]?
 }
 
 ///|
 pub fn[Msg] ActionEntry::empty() -> ActionEntry[Msg] {
-  { click: None, scroll_settled: None, text_input: None, }
+  {
+    click: None,
+    scroll_settled: None,
+    text_input: None,
+    scroll_bucket: None,
+    list_nav: None,
+  }
 }
 
 ///|
@@ -63,6 +82,8 @@ pub struct Element[Msg] {
   priv mut action : ActionEntry[Msg]?
   // Index into `Box(kids)` identifying the single inner editable Text leaf for `text_input` (-1 = none).
   priv text_child_index : Int32
+  // Optional P2.3 fixed-row-height VirtualList metadata `(row_h, total_rows, first_row, bucket_h, rendered_bucket, viewport_h_f)`.
+  priv vl_meta : (Double, Int32, Int32, Double, Int32, Float)?
 }
 
 ///|
@@ -104,6 +125,7 @@ pub fn[Msg] div() -> Element[Msg] {
     state_deltas: [],
     action: None,
     text_child_index: -1,
+    vl_meta: None,
   }
 }
 
@@ -124,6 +146,7 @@ pub fn[Msg] text(
     state_deltas: [],
     action: None,
     text_child_index: -1,
+    vl_meta: None,
   }
 }
 
@@ -152,6 +175,7 @@ pub fn[Msg] text_input(
     state_deltas: [],
     action: None,
     text_child_index: -1,
+    vl_meta: None,
   }
   let flags = @engine.ctrl_focusable | @engine.ctrl_text_input
   let act : TextInputAction[Msg] = {
@@ -187,12 +211,13 @@ pub fn[Msg] text_input(
     state_deltas: [],
     action: Some({ ..ActionEntry::empty(), text_input: Some(act), }),
     text_child_index: 0,
+    vl_meta: None,
   }
 }
 
 ///|
 /// Deterministic FNV-1a 64-bit hash over UTF-16 code units; never returns 0 (reserved for unkeyed).
-fn hash_key_str(s : String) -> UInt64 {
+pub fn hash_key_str(s : String) -> UInt64 {
   let mut h : UInt64 = 0xcbf29ce484222325UL
   let prime : UInt64 = 0x100000001b3UL
   for i = 0; i < s.length(); i = i + 1 {
@@ -604,10 +629,27 @@ pub fn[Msg, Out] Element::map(
           })
         None => None
       }
+      let mapped_bucket = match a.scroll_bucket {
+        Some(h) => Some(fn(b) { f(h(b)) })
+        None => None
+      }
+      let mapped_nav : VirtualListNavAction[Out]? = match a.list_nav {
+        Some(nav) =>
+          Some({
+            target_key: nav.target_key,
+            active_row: nav.active_row,
+            total_rows: nav.total_rows,
+            row_h: nav.row_h,
+            on_active: fn(row) { f((nav.on_active)(row)) },
+          })
+        None => None
+      }
       Some({
         click: mapped_click,
         scroll_settled: mapped_scroll,
         text_input: mapped_ti,
+        scroll_bucket: mapped_bucket,
+        list_nav: mapped_nav,
       })
     }
     None => None
@@ -622,6 +664,7 @@ pub fn[Msg, Out] Element::map(
     state_deltas: self.state_deltas.copy(),
     action: mapped_action,
     text_child_index: self.text_child_index,
+    vl_meta: self.vl_meta,
   }
 }
 
@@ -679,6 +722,34 @@ fn[Msg] ActionTable::get_text_input(
 }
 
 ///|
+pub fn[Msg] ActionTable::dispatch_scroll_bucket(
+  self : ActionTable[Msg],
+  scope : Int32,
+  slot : Int32,
+  bucket : Int32,
+) -> Msg? {
+  if scope != 0 || slot < 0 || slot >= self.entries.length() {
+    return None
+  }
+  match self.entries[slot].scroll_bucket {
+    Some(h) => Some(h(bucket))
+    None => None
+  }
+}
+
+///|
+fn[Msg] ActionTable::get_list_nav(
+  self : ActionTable[Msg],
+  scope : Int32,
+  slot : Int32,
+) -> VirtualListNavAction[Msg]? {
+  if scope != 0 || slot < 0 || slot >= self.entries.length() {
+    return None
+  }
+  self.entries[slot].list_nav
+}
+
+///|
 /// Erase `Msg` generic boundary: seals `root`, clears `arena`, lowers the tree
 /// into `@engine.FrameArena` SoA, and returns the frame's `ActionTable[Msg]`.
 pub fn[Msg] lower(
@@ -706,7 +777,11 @@ fn[Msg] lower_node(
     Some(act) => {
       if act.click is None &&
         act.text_input is None &&
-        act.scroll_settled is Some(_) {
+        (
+          act.scroll_settled is Some(_) ||
+          act.scroll_bucket is Some(_) ||
+          act.list_nav is Some(_)
+        ) {
         flags = flags | @engine.ctrl_scroll_only
       }
       let s = entries.length()
@@ -717,16 +792,49 @@ fn[Msg] lower_node(
   }
   match el.kind {
     Box(kids) => {
+      // Enforce strict M1/M2 VirtualList container geometry contract at lowering boundary
+      // so caller styling can never violate `padding=0, border=0, Column, Start, gap=0, Clip`,
+      // and lock container height to `viewport_h_pt` (single source of truth with mounted window).
+      let eff_layout = match el.vl_meta {
+        Some((_, _, _, _, _, vh_f)) => {
+          let base = el.layout
+            .with_h(Pt(vh_f))
+            .with_min_h(Pt(vh_f))
+            .with_max_h(Pt(vh_f))
+          {
+            ..base,
+            direction: Column,
+            justify_content: Start,
+            overflow: Clip,
+            flex_grow: 0.0,
+            flex_shrink: 0.0,
+            gap: 0.0,
+            pad_l: 0.0,
+            pad_r: 0.0,
+            pad_t: 0.0,
+            pad_b: 0.0,
+            border_width: 0.0,
+          }
+        }
+        None => el.layout
+      }
       let idx = arena.push_box(
         parent,
         el.key,
-        el.layout,
+        eff_layout,
         el.paint,
         scope,
         slot,
         control_flags=flags,
         state_deltas=el.state_deltas,
       )
+      match el.vl_meta {
+        Some((row_h, total_rows, first_row, bucket_h, rendered_bucket, _)) =>
+          arena.set_virtual_list(
+            idx, row_h, total_rows, first_row, bucket_h, rendered_bucket,
+          )
+        None => ()
+      }
       for i = 0; i < kids.length(); i = i + 1 {
         let child_arena_idx = lower_node(kids[i], idx, arena, entries)
         if el.text_child_index == i {

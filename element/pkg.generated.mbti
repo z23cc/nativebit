@@ -10,21 +10,42 @@ import {
 // Values
 pub fn[Msg] div() -> Element[Msg]
 
+pub fn hash_key_str(String) -> UInt64
+
 pub fn[Msg] lower(Element[Msg], @engine.FrameArena) -> ActionTable[Msg]
 
 pub fn patch() -> @engine.PaintPatch
+
+pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] replay_script(Runtime[State, Msg], String, @engine.DeterministicMetricsShaper, H, C, replace_mapper? : (UInt32, String) -> Msg?) -> Array[@engine.SubmitResult?] raise ScriptReplayError
 
 pub fn[Msg] text(String, size_pt? : Float, color? : @nativebit.Color, wrap? : Bool) -> Element[Msg]
 
 pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, size_pt? : Float, color? : @nativebit.Color, multiline? : Bool, overlay_style? : @engine.TextOverlayStyle, filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState, on_submit? : (String) -> Msg) -> Element[Msg]
 
+pub fn[Msg] virtual_list(UInt64, Int32, Double, Double, Int32, (Int32) -> Msg, (Int32) -> Element[Msg], overscan? : Int32, stride? : Int32, active_row? : Int32, on_active? : (Int32) -> Msg) -> Element[Msg]
+
+pub fn virtual_list_row_key(UInt64, Int32) -> UInt64
+
+pub fn virtual_list_window(Int32, Int32, Double, Double, overscan? : Int32, stride? : Int32) -> (Int32, Int32)
+
 // Errors
+#derive(Eq, @debug.Debug)
+pub suberror ScriptReplayError {
+  ParseFailed(@engine.ScriptParseError)
+  DecodeFailed(Int32, @engine.EventDecodeError)
+  PacketFailed(Int32, @engine.PacketError)
+  UnconsumedSubmitSpec(Int32, @engine.ScriptSubmitSpec)
+  StreamBackpressured(Int32, UInt32)
+  MissingReplaceMapper(Int32, UInt32)
+}
 
 // Types and methods
 pub(all) struct ActionEntry[Msg] {
   click : Msg?
   scroll_settled : ((Float, Float) -> Msg)?
   text_input : TextInputAction[Msg]?
+  scroll_bucket : ((Int32) -> Msg)?
+  list_nav : VirtualListNavAction[Msg]?
 }
 pub fn[Msg] ActionEntry::empty() -> Self[Msg]
 
@@ -32,6 +53,7 @@ pub struct ActionTable[Msg] {
   // private fields
 }
 pub fn[Msg] ActionTable::dispatch_click(Self[Msg], Int32, Int32) -> Msg?
+pub fn[Msg] ActionTable::dispatch_scroll_bucket(Self[Msg], Int32, Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_scroll_settled(Self[Msg], Int32, Int32, Float, Float) -> Msg?
 pub fn[Msg] ActionTable::length(Self[Msg]) -> Int32
 
@@ -41,6 +63,16 @@ pub(all) struct App[State, Msg] {
   on_host : (@engine.HostSignal) -> Msg?
 }
 pub fn[State, Msg] App::render(Self[State, Msg], State) -> Element[Msg]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AppendBatch {
+  epoch : UInt64
+  text : String
+  first_seq : UInt64
+  last_seq : UInt64
+  reset : Bool
+  missing_before : Bool
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum CursorKind {
@@ -130,19 +162,37 @@ pub struct Runtime[State, Msg] {
   // private fields
 }
 pub fn[State, Msg] Runtime::apply_need_full_metrics(Self[State, Msg], Float, Float, Float) -> Unit
+pub fn[State, Msg] Runtime::cancel_stream(Self[State, Msg], UInt32, UInt64) -> Unit
+pub fn[State, Msg] Runtime::close_stream(Self[State, Msg], UInt32) -> Unit
 pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
 pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
 pub fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort, C : ClipboardPort] Runtime::frame_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
+pub fn[State, Msg] Runtime::has_pending_streams(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::ime_confirmed_seq(Self[State, Msg]) -> UInt64
 pub fn[State, Msg] Runtime::ime_session_id(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::is_occluded(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::needs_tick(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::new(App[State, Msg], State, Float, Float, Float, clear_color? : @nativebit.Color) -> Self[State, Msg]
+pub fn[State, Msg] Runtime::open_append_stream(Self[State, Msg], UInt32, (AppendBatch) -> Msg) -> Unit
+pub fn[State, Msg] Runtime::open_replace_stream(Self[State, Msg], UInt32) -> Unit
+pub fn[State, Msg] Runtime::post_stream_append(Self[State, Msg], UInt32, UInt64, UInt64, String) -> Bool
+pub fn[State, Msg] Runtime::post_stream_append_status(Self[State, Msg], UInt32, UInt64, UInt64, String) -> StreamPostResult
+pub fn[State, Msg] Runtime::post_stream_replace(Self[State, Msg], UInt32, UInt64, UInt64, Msg) -> Bool
 pub fn[State, Msg] Runtime::request_scroll(Self[State, Msg], UInt64, Double, Double) -> Unit
 pub fn[State, Msg] Runtime::scene(Self[State, Msg]) -> @engine.Scene
+pub fn[State, Msg] Runtime::set_max_append_pending_bytes(Self[State, Msg], Int32) -> Unit
 pub fn[State, Msg] Runtime::set_viewport(Self[State, Msg], Float, Float, Float) -> Bool
 pub fn[State, Msg] Runtime::state(Self[State, Msg]) -> State
 pub fn[State, Msg] Runtime::stats(Self[State, Msg]) -> (Int32, Int32, Int32)
+pub fn[State, Msg] Runtime::stream_stats(Self[State, Msg], UInt32) -> @engine.StreamGateStats?
+pub fn[State, Msg] Runtime::stream_total_stats(Self[State, Msg]) -> @engine.StreamGateStats
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StreamPostResult {
+  Accepted
+  Dropped
+  Backpressured
+}
 
 pub(all) struct TextInputAction[Msg] {
   value : @engine.TextEditState
@@ -151,6 +201,14 @@ pub(all) struct TextInputAction[Msg] {
   on_submit : ((String) -> Msg)?
   overlay_style : @engine.TextOverlayStyle
   multiline : Bool
+}
+
+pub(all) struct VirtualListNavAction[Msg] {
+  target_key : UInt64
+  active_row : Int32
+  total_rows : Int32
+  row_h : Double
+  on_active : (Int32) -> Msg
 }
 
 // Type aliases

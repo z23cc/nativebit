@@ -524,3 +524,308 @@ pub fn decode_event_ring(
   }
   events
 }
+
+///|
+#derive(Eq, Debug)
+pub suberror EventEncodeError {
+  RecordTooLarge(Int32)
+  SubrecordTooLarge(Int32)
+  FieldOverflow(String)
+}
+
+///|
+fn ev_push_u16_le(out : Array[Byte], v : UInt32) -> Unit {
+  out.push((v & 0xFFU).to_byte())
+  out.push(((v >> 8) & 0xFFU).to_byte())
+}
+
+///|
+fn ev_push_u32_le(out : Array[Byte], v : UInt32) -> Unit {
+  out.push((v & 0xFFU).to_byte())
+  out.push(((v >> 8) & 0xFFU).to_byte())
+  out.push(((v >> 16) & 0xFFU).to_byte())
+  out.push(((v >> 24) & 0xFFU).to_byte())
+}
+
+///|
+fn ev_push_u64_le(out : Array[Byte], v : UInt64) -> Unit {
+  ev_push_u32_le(out, (v & 0xFFFFFFFFUL).to_uint())
+  ev_push_u32_le(out, ((v >> 32) & 0xFFFFFFFFUL).to_uint())
+}
+
+///|
+fn ev_push_f32_le(out : Array[Byte], v : Float) -> Unit {
+  ev_push_u32_le(out, @nb.sanitize_float(v).reinterpret_as_uint())
+}
+
+///|
+fn ev_pad4_len(raw_bytes : Int32) -> Int32 {
+  let rem = raw_bytes & 3
+  if rem == 0 {
+    raw_bytes
+  } else {
+    raw_bytes + (4 - rem)
+  }
+}
+
+///|
+fn ev_push_utf16_padded4(out : Array[Byte], s : String) -> Unit {
+  let n = s.length()
+  for i = 0; i < n; i = i + 1 {
+    ev_push_u16_le(out, s.code_unit_at(i).to_uint())
+  }
+  let rem = (n * 2) & 3
+  if rem != 0 {
+    for _i = 0; _i < 4 - rem; _i = _i + 1 {
+      out.push(b'\x00')
+    }
+  }
+}
+
+///|
+fn ev_push_header(
+  out : Array[Byte],
+  kind : UInt32,
+  byte_len : Int32,
+  window_id : UInt32,
+  now_ns : UInt64,
+) -> Unit {
+  ev_push_u16_le(out, kind)
+  ev_push_u16_le(out, byte_len.reinterpret_as_uint())
+  ev_push_u32_le(out, window_id)
+  ev_push_u64_le(out, now_ns)
+}
+
+///|
+/// Single-writer binary event ring encoder — exact wire inverse of `decode_event_ring`.
+/// Strictly validates `u16` record/subrecord budgets (`<= 65532 B`) and field widths with
+/// zero silent truncation. Satisfies `decode_event_ring(encode_event_ring(e)) == sanitize(e)`.
+pub fn encode_event_ring(
+  events : Array[HostEvent],
+) -> FixedArray[Byte] raise EventEncodeError {
+  let out : Array[Byte] = []
+  let max_rec_bytes = 65532
+  for ev in events {
+    match ev {
+      Pointer(win, now_ns, seq_id, phase, button, modifiers, x_pt, y_pt) => {
+        if modifiers > 0xFFFFU {
+          raise FieldOverflow("modifiers")
+        }
+        ev_push_header(out, 1U, 32, win, now_ns)
+        ev_push_u32_le(out, seq_id)
+        let ph : Byte = match phase {
+          Down => b'\x00'
+          Move => b'\x01'
+          Up => b'\x02'
+          Cancel => b'\x03'
+        }
+        let bt : Byte = match button {
+          Primary => b'\x00'
+          Secondary => b'\x01'
+          Aux => b'\x02'
+        }
+        out.push(ph)
+        out.push(bt)
+        ev_push_u16_le(out, modifiers)
+        ev_push_f32_le(out, x_pt)
+        ev_push_f32_le(out, y_pt)
+      }
+      Scroll(win, now_ns, sp, mp, precise, modifiers, x_pt, y_pt, dx_pt, dy_pt) => {
+        if modifiers > 0xFFFFU {
+          raise FieldOverflow("modifiers")
+        }
+        ev_push_header(out, 2U, 40, win, now_ns)
+        let sp_b : Byte = match sp {
+          None => b'\x00'
+          Began => b'\x01'
+          Changed => b'\x02'
+          Ended => b'\x03'
+          Cancelled => b'\x04'
+        }
+        let mp_b : Byte = match mp {
+          None => b'\x00'
+          Began => b'\x01'
+          Changed => b'\x02'
+          Ended => b'\x03'
+        }
+        out.push(sp_b)
+        out.push(mp_b)
+        out.push(if precise { b'\x01' } else { b'\x00' })
+        out.push(b'\x00')
+        ev_push_u16_le(out, modifiers)
+        ev_push_u16_le(out, 0U)
+        ev_push_f32_le(out, x_pt)
+        ev_push_f32_le(out, y_pt)
+        ev_push_f32_le(out, dx_pt)
+        ev_push_f32_le(out, dy_pt)
+      }
+      Key(
+        win,
+        now_ns,
+        keycode,
+        modifiers,
+        kphase,
+        composing_before,
+        synthetic_ime_only,
+        ime_session_id,
+        ime_edit_seq,
+        unmod_chars,
+        interps,
+      ) => {
+        if modifiers > 0xFFFFU {
+          raise FieldOverflow("modifiers")
+        }
+        let unmod_len = unmod_chars.length()
+        if unmod_len > 0x7FFF {
+          raise RecordTooLarge(unmod_len * 2)
+        }
+        if interps.length() > 0xFFFF {
+          raise FieldOverflow("interp_count")
+        }
+        let mut total_bytes = 16 + 24 + ev_pad4_len(unmod_len * 2)
+        let sub_lens : Array[Int32] = []
+        for interp in interps {
+          let sl = match interp {
+            InsertText(_, _, s) => {
+              let ulen = s.length()
+              if ulen > 0x7FFF {
+                raise SubrecordTooLarge(ulen * 2)
+              }
+              16 + ev_pad4_len(ulen * 2)
+            }
+            Selector(_) => 8
+            SetMarkedText(_, _, _, _, s, clauses) => {
+              let ulen = s.length()
+              let cl = clauses.length()
+              if ulen > 0x7FFF || cl > 0x1555 {
+                raise SubrecordTooLarge(max_rec_bytes + 4)
+              }
+              24 + ev_pad4_len(ulen * 2) + cl * 12
+            }
+            UnmarkText => 4
+            SpillRef(_) => 12
+          }
+          if sl > max_rec_bytes {
+            raise SubrecordTooLarge(sl)
+          }
+          if sl > max_rec_bytes - total_bytes {
+            raise RecordTooLarge(total_bytes + sl)
+          }
+          total_bytes = total_bytes + sl
+          sub_lens.push(sl)
+        }
+        if total_bytes > max_rec_bytes {
+          raise RecordTooLarge(total_bytes)
+        }
+        ev_push_header(out, 3U, total_bytes, win, now_ns)
+        ev_push_u32_le(out, keycode)
+        ev_push_u16_le(out, modifiers)
+        let kp_b : Byte = match kphase {
+          Down => b'\x00'
+          Up => b'\x01'
+          Repeat => b'\x02'
+        }
+        out.push(kp_b)
+        let mut kflags = 0U
+        if composing_before {
+          kflags = kflags | key_flag_composing_before
+        }
+        if synthetic_ime_only {
+          kflags = kflags | key_flag_synthetic_ime_only
+        }
+        out.push((kflags & 0xFFU).to_byte())
+        ev_push_u16_le(out, unmod_len.reinterpret_as_uint())
+        ev_push_u16_le(out, interps.length().reinterpret_as_uint())
+        ev_push_u32_le(out, ime_session_id)
+        ev_push_u64_le(out, ime_edit_seq)
+        ev_push_utf16_padded4(out, unmod_chars)
+        for i = 0; i < interps.length(); i = i + 1 {
+          let sl = sub_lens[i]
+          match interps[i] {
+            InsertText(repl_start, repl_len, s) => {
+              ev_push_u16_le(out, 0U)
+              ev_push_u16_le(out, sl.reinterpret_as_uint())
+              ev_push_u32_le(out, repl_start.reinterpret_as_uint())
+              ev_push_u32_le(out, repl_len.reinterpret_as_uint())
+              ev_push_u16_le(out, s.length().reinterpret_as_uint())
+              ev_push_u16_le(out, 0U)
+              ev_push_utf16_padded4(out, s)
+            }
+            Selector(code) => {
+              ev_push_u16_le(out, 1U)
+              ev_push_u16_le(out, 8U)
+              ev_push_u32_le(out, code)
+            }
+            SetMarkedText(repl_start, repl_len, sel_start, sel_len, s, clauses) => {
+              ev_push_u16_le(out, 2U)
+              ev_push_u16_le(out, sl.reinterpret_as_uint())
+              ev_push_u32_le(out, repl_start.reinterpret_as_uint())
+              ev_push_u32_le(out, repl_len.reinterpret_as_uint())
+              ev_push_u32_le(out, sel_start.reinterpret_as_uint())
+              ev_push_u32_le(out, sel_len.reinterpret_as_uint())
+              ev_push_u16_le(out, s.length().reinterpret_as_uint())
+              ev_push_u16_le(out, clauses.length().reinterpret_as_uint())
+              ev_push_utf16_padded4(out, s)
+              for cl in clauses {
+                ev_push_u32_le(out, cl.start)
+                ev_push_u32_le(out, cl.len)
+                ev_push_u32_le(out, cl.style)
+              }
+            }
+            UnmarkText => {
+              ev_push_u16_le(out, 3U)
+              ev_push_u16_le(out, 4U)
+            }
+            SpillRef(id) => {
+              ev_push_u16_le(out, 4U)
+              ev_push_u16_le(out, 12U)
+              ev_push_u64_le(out, id)
+            }
+          }
+        }
+      }
+      Signal(win, now_ns, sig) => {
+        ev_push_header(out, 4U, 32, win, now_ns)
+        match sig {
+          AppearanceChanged(dark) => {
+            ev_push_u32_le(out, 0U)
+            ev_push_u32_le(out, if dark { 1U } else { 0U })
+            ev_push_f32_le(out, 0.0)
+            ev_push_f32_le(out, 0.0)
+          }
+          CloseRequested => {
+            ev_push_u32_le(out, 1U)
+            ev_push_u32_le(out, 0U)
+            ev_push_f32_le(out, 0.0)
+            ev_push_f32_le(out, 0.0)
+          }
+          WindowOccluded => {
+            ev_push_u32_le(out, 2U)
+            ev_push_u32_le(out, 0U)
+            ev_push_f32_le(out, 0.0)
+            ev_push_f32_le(out, 0.0)
+          }
+          WindowExposed => {
+            ev_push_u32_le(out, 3U)
+            ev_push_u32_le(out, 0U)
+            ev_push_f32_le(out, 0.0)
+            ev_push_f32_le(out, 0.0)
+          }
+          ViewportChanged(w_px, h_px, scale) => {
+            ev_push_u32_le(out, 4U)
+            ev_push_u32_le(out, w_px.reinterpret_as_uint())
+            ev_push_f32_le(out, Float::from_int(h_px))
+            ev_push_f32_le(out, if scale > 0.0 { scale } else { 1.0 })
+          }
+          WindowFocusChanged(focused) => {
+            ev_push_u32_le(out, 5U)
+            ev_push_u32_le(out, if focused { 1U } else { 0U })
+            ev_push_f32_le(out, 0.0)
+            ev_push_f32_le(out, 0.0)
+          }
+        }
+      }
+    }
+  }
+  FixedArray::from_array(out)
+}

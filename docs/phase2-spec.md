@@ -183,44 +183,52 @@ int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
 
 ---
 
-## 3. 纵切支柱二：10 万行固定行高 `VirtualList`（`Double` 精度 + 纯状态帧换桶 + `ScrollRequest`）
+## 3. 纵切支柱二：10 万行固定行高 `VirtualList`（无垫片 `Double` 虚拟原点 + 电平收敛 + `ScrollRequest`）
 
-### 3.1 消除 10 万行 `f32` 精度抖动（源头根治 `3.2e6 pt` 下 `ULP = 0.25 pt`）
+### 3.1 消除 10 万行 `f32` 精度抖动（源头根治 `2e6–1e7 pt` 下 `Float` ULP 量化）
 - **升级滚动偏移与绝对坐标累加为 `Double`**：
-  - `Scene.scroll_x` / `Scene.scroll_y` 升级为 `Array[Double]`（53 位尾数精度，在 `10,000,000 pt` 处 ULP `< 1e-9 pt`，彻底消除底部慢滚被吞与 2x 屏 1px 抖动）；
-  - `Scene::encode_node`、`Scene::publish_node_snapshot` 与 `Scene::abs_rect` 均以 `Double` 累加 `parent_origin` 并扣除 `scroll_x`/`scroll_y`，仅在坐标回到视口局部范围后再转为 `Float` / 像素整数；
-  - `LayoutRect` 仍保留紧凑 `Float` 相对坐标；`VirtualList` 顶部垫片通过单个容器偏移或 `Double` 虚拟偏移表达，明确支持最大虚拟内容高度 `<= 10_000_000 pt`（如 `100,000 行 × 100 pt`）。
+  - `Scene.scroll_x` / `Scene.scroll_y` 升级为 `Array[Double]`（53 位尾数精度，在 `10,000,000 pt` 处 ULP `= 1.86e-9 pt`，彻底消除底部 `+0.1 pt` 微滚被吞与 2x 屏 1px 抖动）；
+  - **摒弃 `Float` 顶部垫片节点**，在 `Scene` 新增 5 个稀疏纯标量列（经 `FrameArena` 写入，并在 `alloc_slot` 与 `free_subtree` 双清零，零闭包、零 `Msg`，100% 满足 R1/R2/R3）：
+    - `vl_row_h : Array[Double]`（`0.0` 表示非虚拟列表）
+    - `vl_total_rows : Array[Int32]`
+    - `vl_first_row : Array[Int32]`（当前挂载首行号）
+    - `vl_bucket_h : Array[Double]`（`stride * row_h`）
+    - `vl_rendered_bucket : Array[Int32]`（上次 reconcile 真实挂载的桶号）
+  - **严格 VL 几何契约**：虚拟列表容器强制 `padding = 0`、`border_width = 0`、`direction = Column`、`justify = Start`、`gap = 0`、`overflow = Clip`、`max_sx = 0.0` 且须为确定高度（`measure` 忽略已挂载子节点，外框视觉间距/边框由父容器 `div` 提供）；所有挂载行强制等高 `h = min_h = max_h = row_h`、`margin = 0`、`flex_shrink = 0.0` 并从局部 `y = 0` 用紧凑 `Float` 布局（单节点行模型，确保夹具保留节点 `51 <= 80`）。
+  - **收口两个唯一计算真源**：
+    - `Scene::max_scroll_d(slot)`：当 `vl_row_h[slot] > 0.0` 时按纯 `Double` 返回 `(0.0, max(0.0, total_rows * row_h - rect.h))`（不经 `LayoutRect.content_h`），统一替换全部 5 处滚动钳位、`set_scroll_offset_d` 与快照 `scrollable` 判定；
+    - `Scene::child_origin_d(slot, parent_x_d, parent_y_d)`：在扣除 `scroll_y` 前叠加 `first_row * row_h`，统一替换全部 6 处坐标累加（`encode_node`、`abs_rect`、`publish_node_snapshot`、`collect_focusable_slots` 等），确保绘制、命中与光标零偏离，明确支持最大虚拟高度 `<= 10_000_000 pt`。
 
-### 3.2 零保留闭包的引擎跨桶通知与一次性 `ScrollRequest`（严守 R1/R2/R3）
-- **引擎侧纯标量跨桶检测**：
-  - `Scene` 新增稀疏列 `scroll_bucket_h : Array[Float]`（默认 `0.0` 关闭）与 `bucket_crossings : Array[(StableId, Int32, Int32, Int32)]`；
-  - `Scene::apply_scroll` 与 `Scene::tick_scroll_inertia` 在修改 `scroll_y` 时计算 `floor(scroll_y / bucket_h)`，一旦跨桶即推入 `bucket_crossings`（**独立于 `on_scroll_settled` 单所有权通道，触控板 fling 惯性期间同样实时换桶**）；
-  - 回调严格挂载于 `element` 当帧整表替换的 `ActionEntry::ScrollBucket((Int32) -> Msg)`，**严禁进入 `Scene`**；
-  - `Runtime::frame` 在第 1 步（与 `take_scroll_settled` 同处）取出 `bucket_crossings` 并当帧完成 `update → view → layout → encode`，杜绝换桶空白帧；桶内滚动 `view_runs` 与 `layout_runs` 恒为 0 增量。
+### 3.2 电平触发窗口收敛、一次性 `ScrollRequest` 与单 Tab 键盘导航（严守 R1/R2/R3）
+- **电平检测替代边沿队列 + 至多一次有界收敛（零空白帧、无 `while` 循环）**：
+  - 不另设 `bucket_crossings` 边沿队列或 `last_dispatched_bucket` 屏蔽表；每帧在首次 `layout` 与全部 `pending_scroll_requests` 之后，按确定性 `StableId` 顺序检查所有 VL 容器：只要 `target_bucket = floor(scroll_y / bucket_h) != vl_rendered_bucket` **或**当前可见行区间未被 `[vl_first_row, vl_first_row + mounted_count)` 完全覆盖（同时兜住跨桶跳滚、`100k → 3` 缩表回钳与同桶视口变高 `600 → 1200` 露白），即通过 `ActionEntry.scroll_bucket : ((Int32) -> Msg)?` 合并派发一次桶更新，并执行**至多一次**有界 `reconcile_and_check_ime` + 幂等 `publish_ime_model_channel`/`sync_cursor` + `layout`（契约：`scroll_bucket` 回调只更新窗口/桶状态，禁止同步改 `total_rows`/尺寸或再次 `request_scroll`）。
+  - 桶内滚动且可见区间已覆盖时，`view_runs` 与 `layout_runs` 增量恒为 `0`。
 - **一次性程序化 `ScrollRequest`**：
-  - `Runtime` 暴露一次性 `request_scroll(target_key : UInt64, x_pt : Double, y_pt : Double)`，在当帧 `layout` 之后、`encode` 之前执行：按最新 `(content_w - w, content_h - h)` 钳位，并打断活跃惯性与待结算计时器（同时服务 **TextInput 光标自动滚入** 与 **VirtualList 键盘上下行切换**）。
-- **虚拟列表焦点模型**：整个 `VirtualList` 作为单个 Tab 停靠点，列表内部由 App `State` 维护活动行号（roving active row），`Up`/`Down` 键移动活动行并通过 `ScrollRequest` 滚入视口——避免试图让 `Scene::apply_key` 聚焦尚未挂载的未渲染行。
+  - `Runtime` 暴露一次性 `request_scroll(target_key : UInt64, x_pt : Double, y_pt : Double)`，统一在首次 `layout` 之后执行（确保可见同帧扩容后的最新 `total_rows` 与新挂载容器），按最新 `max_scroll_d` 精确钳位，并打断活跃惯性与待结算计时器（同时服务 **TextInput 光标自动滚入** 与 **VirtualList 键盘/程序化跳转**）。
+- **虚拟列表单 Tab 焦点与 Level 2.5 键盘导航**：
+  - 整个 `VirtualList` 作为单个 Tab 停靠点（行本身不可聚焦），活动行号（roving active row）由 App `State` 维护。
+  - 在按键仲裁链 Level 2 与 Level 3 之间设 **Level 2.5**：仅当 `window_focused && !ime_owner.is_present() && focused == enabled VL && !synthetic_ime_only && !composing_before && modifiers == 0 && (phase is Down || Repeat)` 时处理 macOS 虚拟键码 `Up(126)` / `Down(125)`；维护按完整 `StableId` 索引的帧内工作表 `list_active_work`（`reconcile` 时清空，保证同帧 `Down+Down` 连续递增），通过 `on_active` 更新活动行并走 `request_scroll` 滚入视口（禁止在事件循环直写 `scroll_y`，以免被随后的惯性覆盖，也不触碰 `Scene::apply_key`）。
 
 ---
 
 ## 4. 纵切支柱三：双模式后台流闸门 `StreamGate`（`Replace` + `Append`）
 
-针对 AI Token 增量流与 LSP/状态覆盖流的语义差异，在 `engine/stream_gate.mbt` 定义零泛型纯整数状态机 `StreamGate`（外层由 `element/Runtime::post_stream` 托管泛型载荷并按帧归约，严守 R1/R2/R3）：
-- 每条流由 `(stream_id : UInt32, epoch : UInt64, seq : UInt64)` 唯一标识，创建时绑定模式：
-  - **`Replace`（覆盖流：LSP 诊断 / 语法高亮 / 状态指标）**：同一 `(stream_id, epoch)` 仅保留最大 `seq`，其余旧 `seq` 与全部旧 `epoch` 在进入 `update` 前直接 `O(1)` 丢弃并计入 `dropped_stale`。
-  - **`Append`（追加流：AI Token / PTY / 日志）**：保留活跃 `epoch` 内严格递增的增量块，每帧合并为**单次批量 `Msg`** 递交 `update`（绝不丢正文！），自动丢弃重复 `seq`、标记缺号并丢弃全部旧 `epoch` 或已 `cancel_stream(stream_id, epoch)` 的迟到块。
-- **用户优先调度**：`Runtime::frame` 每帧先应用全部宿主用户输入事件（键鼠/滚动/IME），再从 `StreamGate` 收口后台流，保证高频后台突发流绝不拖慢打字与点击响应。
+针对 AI Token 增量流与 LSP/状态覆盖流的语义差异，在 `engine/stream_gate.mbt` 定义零泛型纯整数状态机 `StreamGate`（外层由 `element/Runtime` 托管泛型载荷并按帧归约，严守 R1/R2/R3）：
+- 每条流由 `(stream_id : UInt32, epoch : UInt64, seq : UInt64)` 唯一标识，创建时绑定模式并实行**两阶段判定**：`post` 仅按已提交水位做 `O(1)` 预过滤并入缓冲（**不推进已提交水位**）；`cancel_stream(stream_id, epoch)` 推进 `cancel_through` 并立即清空待发缓冲中 `<= epoch` 的载荷；帧内 `drain` 按**升序 `stream_id` 确定性遍历**并重判当前门状态，确保 `post` 后、`drain` 前发生的取消或升代 100% 丢弃：
+  - **`Replace`（覆盖流：LSP 诊断 / 语法高亮 / 状态指标）**：同一流仅保留字典序 `(epoch, seq)` 最大的一份载荷，每帧至多交付 1 条 `Msg`，其余旧 `seq` 与全部旧 `epoch`（即使其 `seq` 更大）直接 `O(1)` 丢弃并计入 `dropped_stale`。
+  - **`Append`（追加流：AI Token / PTY / 日志）**：采用 `String` 载荷与每流严格**到达序 FIFO**（禁止按 `seq` 排序以免吞掉缺号或重插迟到块）；更高 `epoch` 重置 `next_append_seq = 0`、清空旧代次本帧累计并置 `reset = true`；活跃 `epoch` 内 `seq < next` 记重复/迟到丢弃、`seq == next` 接收、`seq > next` 置 `missing_before = true` 并计 `gap_count` 后接收（不补造正文），每帧合并为**单次 `AppendBatch { epoch, text, first_seq, last_seq, reset, missing_before } -> Msg`** 递交 `update`；`post_stream_append` 采用显式字节预算返回 `Bool` 背压（满则拒收由调用方下帧重试，严禁在 `post` 内偷调 `dispatch_msg`）。
+- **用户优先调度与唤醒**：`Runtime::frame_with_host` 每帧先应用全部宿主用户输入事件（键鼠/滚动/IME/惯性），再按升序 `stream_id` 收口 `StreamGate`，最后进入 `reconcile_and_check_ime`；`Runtime::needs_tick()` 纳入待排空流状态，确保帧间到达的流立即唤醒主循环、drain 后即恢复零空闲。后台流只要不覆写带 `key` 的 `TextInput.value`，绝不打断活跃中文 IME。
 
 ---
 
 ## 5. 纵切支柱四：二进制事件环驱动的 `--script` 回放与可记录出站端口
 
-- **事件环作为唯一回放边界**：`--script` 文本 DSL 经纯 MoonBit 编译器直接降维为真实的二进制事件环帧序列（走 `decode_event_ring`），原生支持：
-  - 单条 `Key` 携带多条 `KeyInterp`（含显式 `repl_start=-1` / `clauses` / `composing_before` / `SYNTHETIC_IME_ONLY`）；
-  - 显式帧边界与逐帧注入 `SubmitResult`（`Accepted` / `Retry` / `NeedFull` / `NeedReshape`）；
-  - 显式 `paste "..."` 剪贴板步骤与 `stream_replace` / `stream_append` / `stream_cancel` 注入；
+- **单写者二进制事件环作为唯一回放边界**：在 `engine/events.mbt` 新增 `encode_event_ring` 作为 `decode_event_ring` 的唯一逆函数（严格校验 `u16` 单条字节预算，超限直接报错，零静默截断，满足 `decode(encode(e)) == sanitize(e)`）。`engine/script.mbt`（零 `Msg`、零闭包）仅做严格行级文本 DSL 解析（仅认 `\n`，拒裸 `\r`、未知指令、重复字段、尾随垃圾；先解析带引号字符串再按 `;;` 切分 `KeyInterp`，校验时间戳单调）并将每帧环内事件经 `encode_event_ring` 编为真实二进制事件环字节，原生支持：
+  - 显式帧边界与逐帧 `SubmitResult` 注入：`frame <now_ns> accepted | retry | need_full <w_px> <h_px> <scale> | need_reshape`（回放器每帧严格调用**一次** `Runtime::frame_with_host`，不隐藏自动重试；若声明了 `retry`/`need_full`/`need_reshape` 但当帧未触发 `submit` 直接报错；`need_full` 同步执行 `apply_need_full_metrics`，`need_reshape` 同步触发 `DeterministicMetricsShaper::bump_font_epoch()`）；
+  - 单条 `Key` 携带多条 `KeyInterp`（显式 `session=<u32>`、`seq=<u64>`、`repl_start=-1` / `clauses` / `composing_before` / `SYNTHETIC_IME_ONLY`）；
+  - 位于该帧首条环内事件之前的环外步骤（严禁与环内事件交错）：每帧至多一条 `paste "..."`、`scroll_to <key_u64> <x_pt> <y_pt>`（精确 `Double`）以及 `stream_replace` / `stream_append` / `stream_cancel` 注入；
   - 固定走 `DeterministicMetricsShaper`（四后端确定性断言）或 macOS CoreText 离屏（`--snap` 视觉核验）。
-- **可记录出站端口 `HostOutboundPort`**：将宿主出站调用（`sync_ime_model`、`sync_ime_geometry`、`discard_ime`、`set_cursor`、`set_drag_rects`）抽象为极窄 trait，无头测试接入 `RecordingHostOutbound`，从而在四后端直接机械断言：**“组合态中途滚动期间 `discard_ime` 调用次数恒为 `0`、`confirmed_edit_seq` 单调递增、`caret_y_pt` 随滚动更新”**。
+- **可记录出站端口 `HostOutboundPort`**：将宿主出站调用（`sync_ime_model`、`sync_ime_geometry`、`discard_ime`、`set_cursor`、`set_drag_rects`）抽象为极窄 trait，无头测试与 `--script` 回放统一接入 `RecordingHostOutbound`，从而在四后端直接机械断言：**“组合态中途滚动期间 `discard_ime` 调用次数恒为 `0`、`Retry` 帧几何通道零发布、`Accepted` 后 `caret_y_pt` 随滚动更新且双跑 `dump_tree` 逐字节一致”**。
 
 ---
 
@@ -230,10 +238,10 @@ int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
 
 | 批次 | 核心交付 | 关键改动文件 | 分层硬退出门禁 |
 | :--- | :--- | :--- | :--- |
-| **P2.1** | **macOS 宿主 IME 镜像 + 光标 + 融合标题栏底座**：`NbMetalView <NSTextInputClient>`（本地 UTF-16 镜像、`edit_seq` 围栏、过滤单条 `noop:`、`0xFFFFFFFF`+`SYNTHETIC_IME_ONLY`、分片防 `u16` 溢出、组合态 `mouseDown:` 先交 `handleEvent:`）、双通道 IME FFI、CoreText `caret_x`/`utf16_for_x`、`cursorUpdate:`、`metricsGen` 版 `drag_rects`、`resignKey` 完整清理、`releasedWhenClosed=NO`、剪贴板 FFI | `platform/macos/native/nb_host.h`、`nb_window_macos.m`、`nb_text_atlas.m`、`platform/macos/host.mbt`、`engine/events.mbt` | - `[macos-host]` `-fobjc-arc -Wall -Wextra -Werror -O2` 零警告；<br>- `[macos-host]` 合成多条 `KeyInterp`（含 `clauses`、`SYNTHETIC_IME_ONLY`、`1..23` selector）经 C 规范紧打包（零尾部空隙）→ `decode_event_ring` 解码后 `HostEvent` 全等；<br>- `[macos-host]` 模拟 `Retry` 期间连打 + 过期 `confirmed_edit_seq` 拒绝覆盖镜像测试通过；<br>- `[macos-host]` `nb_host_shape_caret_x` / `utf16_for_x` 对多行折行、空行、代理对与失效 `shape_id`（返回 `None`）通过；<br>- `[macos-host]` `MTL_DEBUG_LAYER=1` 既有 10/10 + 新增宿主测试全绿。 |
-| **P2.2** | **纯 MoonBit `TextEditState` + `TextOverlay` 零升级渲染 + 可滚动 `TextInput` 闭环**：有向 `anchor`/`focus`、`goal_x_pt`、`affinity`、`marked_clauses`、同帧多键顺序归约、唯一按键仲裁链、鼠标点击与拖选、`Scene` `TextOverlay`（选区下/文字中/下划线与光标上）、`HostOutboundPort` 双通道同步与 `ScrollRequest` 光标自动滚入 | `engine/text_edit.mbt`、`engine/text_port.mbt`、`engine/frame_arena.mbt`、`engine/encode.mbt`、`engine/runtime.mbt`、`element/element.mbt`、`element/runtime.mbt`、`platform/macos/host.mbt` | - `[core-check]` 四后端 debug/`--release` 全绿：代理对编辑、`SetMarkedText("")`/`UnmarkText`、同帧多键 `"ab"` 不丢字、`Shift+Left/Right` 反向扩缩选、组合态 `Esc/Return` 不泄漏、`Tab` 穿透规则、以及通过 `RecordingHostOutbound` 断言组合态滚动期间 `discard_ime == 0` 且 `caret_y_pt` 跟随更新；<br>- `[core-check]` `engine/pkg.generated.mbti` 零 `Msg` 泛型与零闭包字段（R1/R2/R3）；<br>- `[macos-host]` 离屏 Metal 渲染实测选区底色、下划线与光标竖线像素计数均大于预设阈值（`MTL_DEBUG_LAYER=1` 0 报错）。 |
-| **P2.3** | **10 万行 `VirtualList`（`Double` 精度）+ 双模式 `StreamGate` + `--script` 回放引擎**：`Scene.scroll_x/y` 与坐标累加升为 `Double`、`bucket_crossings` + `ActionEntry::ScrollBucket`、`ScrollRequest`、`StreamGate(Replace|Append)`、二进制事件环驱动的 `--script` 解析与回放器 | `engine/frame_arena.mbt`、`engine/encode.mbt`、`engine/runtime.mbt`、`engine/stream_gate.mbt`、`engine/script.mbt`、`element/virtual_list.mbt`、`element/runtime.mbt` | - `[core-check]` 固定夹具（`total_rows=100_000, row_h=20.0, viewport_h=600.0, overscan=8, stride=4`）首帧及滚至 `y=1_999_000.0` 处保留节点数 `<= 80`，桶内滚动 `view_runs` 与 `layout_runs` 增量为 `0`，底部 `+0.1 pt` 微滚不丢失精度；<br>- `[core-check]` `StreamGate` 10,000 条 `Replace` 丢弃 `9,999` 条、1,000 条 `Append` 零丢字且旧 `epoch` 100% 丢弃；<br>- `[core-check]` 内置“组合态中途滚动 + 遇 `Retry` + 继续选词提交” `--script` 在四后端以 `DeterministicMetricsShaper` 跑两次 `dump_tree` 逐字节一致。 |
-| **P2.4** | **迷你工作台集成与纵切总验收**：构建 `examples/workbench`（融合标题栏 `drag_rects` + 左侧 10 万行虚拟日志列表 + 右侧可滚动中文 IME 编辑器 + 模拟高频 `Append`/`Replace` 流开关 + `--script`/`--snap` CLI），三路多模型评审至全员 PASS + 三平台 CI 绿灯 | `examples/workbench/`、`.github/workflows/stable_check.yml`、`docs/architecture.md` | - `[core-check]` + `[macos-host]` 四路 GitHub Actions CI 全绿；<br>- `[manual-foreground]` 本机前台真实窗口人工验收：中文拼音输入法键入组合串 → 触控板滚动文本框 → 候选窗跟随且不断连 → 选词提交成功；10 万行列表滚至第 99,999 行；融合标题栏红绿灯/拖窗/双击与 `IBeam`/`PointingHand`/`Arrow` 光标稳定不闪烁；<br>- 多模型红队评审达到 0 P0 / 0 P1。 |
+| **P2.1** | **macOS 宿主 IME 镜像 + 光标 + 融合标题栏底座**：`NbMetalView <NSTextInputClient>`（本地 UTF-16 镜像、`edit_seq` 围栏、过滤单条 `noop:`、`0xFFFFFFFF`+`SYNTHETIC_IME_ONLY`、Spill 无损防 `u16` 溢出、组合态 `mouseDown:` 先交 `handleEvent:`）、双通道 IME FFI、CoreText `caret_x`/`utf16_for_x`、`cursorUpdate:`、`metricsGen` 版 `drag_rects`、`resignKey` 完整清理、`releasedWhenClosed=NO`、剪贴板 FFI | `platform/macos/native/nb_host.h`、`nb_window_macos.m`、`nb_text_atlas.m`、`platform/macos/host.mbt`、`engine/events.mbt` | - `[macos-host]` `-fobjc-arc -Wall -Wextra -Werror -O2` 零警告；<br>- `[macos-host]` 合成多条 `KeyInterp`（含 `clauses`、`SYNTHETIC_IME_ONLY`、`1..23` selector）经 C 规范紧打包（零尾部空隙）→ `decode_event_ring` 解码后 `HostEvent` 全等；<br>- `[macos-host]` 模拟 `Retry` 期间连打 + 过期 `confirmed_edit_seq` 拒绝覆盖镜像测试通过；<br>- `[macos-host]` `nb_host_shape_caret_x` / `utf16_for_x` 对多行折行、空行、代理对与失效 `shape_id`（返回 `None`）通过；<br>- `[macos-host]` `MTL_DEBUG_LAYER=1` 既有 10/10 + 新增宿主测试全绿。 |
+| **P2.2** | **纯 MoonBit `TextEditState` + `TextOverlay` 零升级渲染 + 可滚动 `TextInput` 闭环**：有向 `anchor`/`focus`、`goal_x_pt`、`affinity`、`marked_clauses`、同帧多键顺序归约、唯一按键仲裁链、鼠标点击与拖选、`Scene` `TextOverlay`（选区下/文字中/下划线与光标上）、`HostOutboundPort` 双通道同步、`Double` 权威滚动升级与 `ScrollRequest` 光标自动滚入 | `engine/text_edit.mbt`、`engine/text_port.mbt`、`engine/frame_arena.mbt`、`engine/encode.mbt`、`engine/runtime.mbt`、`element/element.mbt`、`element/runtime.mbt`、`platform/macos/host.mbt` | - `[core-check]` 四后端 debug/`--release` 全绿：代理对编辑、`SetMarkedText("")`/`UnmarkText`、同帧多键 `"ab"` 不丢字、`Shift+Left/Right` 反向扩缩选、组合态 `Esc/Return` 不泄漏、`Tab` 穿透规则、以及通过 `RecordingHostOutbound` 断言组合态滚动期间 `discard_ime == 0` 且 `caret_y_pt` 跟随更新；<br>- `[core-check]` `engine/pkg.generated.mbti` 零 `Msg` 泛型与零闭包字段（R1/R2/R3）；<br>- `[macos-host]` 离屏 Metal 渲染实测选区底色、下划线与光标竖线像素计数均大于预设阈值（`MTL_DEBUG_LAYER=1` 0 报错）。 |
+| **P2.3** | **10 万行 `VirtualList`（无垫片 `Double` 虚拟原点 + 电平收敛）+ 双模式 `StreamGate` + 单写者 `--script` 回放引擎**：`Scene` 稀疏 `vl_*` 列、`max_scroll_d`/`child_origin_d` 统一真源、单次有界窗口收敛、Level 2.5 `Up/Down` 漫游导航、`StreamGate(Replace|Append)`、`encode_event_ring` 与 `--script` 解析/回放器 | `engine/frame_arena.mbt`、`engine/layout.mbt`、`engine/encode.mbt`、`engine/runtime.mbt`、`engine/events.mbt`、`engine/stream_gate.mbt`、`engine/script.mbt`、`element/virtual_list.mbt`、`element/runtime.mbt` | - `[core-check]` 固定夹具（`total_rows=100_000, row_h=20.0, viewport_h=600.0, overscan=8, stride=4`）首帧及滚至 `y=1_999_000.0` 处保留节点数 `<= 80` 且挂载行精确匹配可见窗 ± overscan，桶内滚动 `view_runs` 与 `layout_runs` 增量为 `0`，跨桶同帧零空白，底部 `1_999_000.1`（及 `10M` 档）`+0.1 pt` 微滚不丢精度，`100k→3` 缩表与 `3→100k + request_scroll` 同帧收敛；<br>- `[core-check]` `StreamGate` 10,000 条 `Replace` 丢弃 `9,999` 条且旧 `epoch` 高 `seq` 必丢，1,000 条 `Append` 拼接长度零丢字、重复/迟到丢弃、缺号显式 `missing_before`、且 `cancel(id, epoch)` 后 100% 丢弃；<br>- `[core-check]` 内置“组合态中途滚动 + 遇 `Retry` + 继续选词提交” `--script` 经 `encode_event_ring → decode_event_ring` 在四后端以 `DeterministicMetricsShaper` 跑两次 `dump_tree` 逐字节一致，且 `discard_ime_count == 0`、`Retry` 帧 `geom_syncs` 不增、下一 `Accepted` 帧 `caret_y` 更新。 |
+| **P2.4** | **迷你工作台集成与纵切总验收**：构建 `examples/workbench`（融合标题栏 `drag_rects` + 补齐宿主 `metricsGen` 同尺寸 inset 通知 + 左侧 10 万行虚拟日志列表 + 右侧可滚动中文 IME 编辑器 + 模拟高频 `Append`/`Replace` 流开关 + `--script`/`--snap` CLI），三路多模型评审至全员 PASS + 三平台 CI 绿灯 | `platform/macos/native/nb_window_macos.m`、`examples/workbench/`、`.github/workflows/stable_check.yml`、`docs/architecture.md` | - `[core-check]` + `[macos-host]` 四路 GitHub Actions CI 全绿；<br>- `[manual-foreground]` 本机前台真实窗口人工验收：中文拼音输入法键入组合串 → 触控板滚动文本框 → 候选窗跟随且不断连 → 选词提交成功；10 万行列表滚至第 99,999 行；融合标题栏红绿灯/拖窗/双击与 `IBeam`/`PointingHand`/`Arrow` 光标稳定不闪烁；<br>- 多模型红队评审达到 0 P0 / 0 P1。 |
 
 ---
 

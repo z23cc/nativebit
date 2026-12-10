@@ -1,6 +1,42 @@
 ///|
+/// Explicit admission status for `post_stream_append_status`, distinguishing legitimate gate
+/// drops (stale/duplicate/canceled) from buffer byte-cap backpressure.
+#derive(Eq, Debug)
+pub(all) enum StreamPostResult {
+  Accepted
+  Dropped
+  Backpressured
+}
+
+///|
+priv enum ScrollTarget {
+  ByKey(UInt64)
+  RevealActive(@engine.StableId)
+}
+
+///|
+let append_chunk_overhead_bytes : Int32 = 16
+
+///|
+fn append_chunk_cost(s : String) -> Int32 {
+  s.length() * 2 + append_chunk_overhead_bytes
+}
+
+///|
+/// Coalesced per-frame batch emitted for an `Append` stream (`docs/phase2-spec.md` §4).
+#derive(Eq, Debug)
+pub(all) struct AppendBatch {
+  epoch : UInt64
+  text : String
+  first_seq : UInt64
+  last_seq : UInt64
+  reset : Bool
+  missing_before : Bool
+}
+
+///|
 /// Single-pipeline UI runtime tying `App[State, Msg]` to `@engine.FrameArena`
-/// and `@engine.Scene` (`docs/phase1-spec.md` §2.4 & `docs/phase2-spec.md` §2/§5).
+/// and `@engine.Scene` (`docs/phase1-spec.md` §2.4 & `docs/phase2-spec.md` §2/§3/§4/§5).
 pub struct Runtime[State, Msg] {
   priv app : App[State, Msg]
   priv mut state : State
@@ -35,7 +71,14 @@ pub struct Runtime[State, Msg] {
   )?
   priv mut last_synced_geom : (UInt32, Int32, @nb.Rect, Bool)?
   priv mut last_cursor : CursorKind
-  priv pending_scroll_requests : Array[(UInt64, Double, Double)]
+  priv pending_scroll_requests : Array[(ScrollTarget, Double, Double)]
+  // P2.3: Dual-mode background StreamGate host (user-first drain in ascending stream_id order)
+  priv stream_gate : @engine.StreamGate
+  priv replace_pending : Map[UInt32, (UInt64, UInt64, Msg)]
+  priv append_handlers : Map[UInt32, (AppendBatch) -> Msg]
+  priv append_pending : Map[UInt32, Array[(UInt64, UInt64, String)]]
+  priv mut append_pending_bytes : Int32
+  priv mut max_append_pending_bytes : Int32
   priv mut view_runs : Int32
   priv mut layout_runs : Int32
   priv mut encode_runs : Int32
@@ -78,6 +121,12 @@ pub fn[State, Msg] Runtime::new(
     last_synced_geom: None,
     last_cursor: Arrow,
     pending_scroll_requests: [],
+    stream_gate: @engine.StreamGate::new(),
+    replace_pending: Map([]),
+    append_handlers: Map([]),
+    append_pending: Map([]),
+    append_pending_bytes: 0,
+    max_append_pending_bytes: 4 * 1024 * 1024,
     view_runs: 0,
     layout_runs: 0,
     encode_runs: 0,
@@ -114,14 +163,315 @@ pub fn[State, Msg] Runtime::ime_confirmed_seq(
 }
 
 ///|
+pub fn[State, Msg] Runtime::has_pending_streams(
+  self : Runtime[State, Msg],
+) -> Bool {
+  !self.replace_pending.is_empty() || !self.append_pending.is_empty()
+}
+
+///|
 pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
   !self.occluded &&
   (
     self.scene.has_active_scroll_inertia() ||
     self.scene.has_pending_scroll_settle() ||
     !self.pending_scroll_requests.is_empty() ||
+    self.has_pending_streams() ||
     self.scene.dirty_flags() != 0U
   )
+}
+
+///|
+pub fn[State, Msg] Runtime::set_max_append_pending_bytes(
+  self : Runtime[State, Msg],
+  max_bytes : Int32,
+) -> Unit {
+  if max_bytes >= 0 {
+    self.max_append_pending_bytes = max_bytes
+  }
+}
+
+///|
+pub fn[State, Msg] Runtime::open_replace_stream(
+  self : Runtime[State, Msg],
+  stream_id : UInt32,
+) -> Unit {
+  self.stream_gate.open(stream_id, Replace)
+  self.append_handlers.remove(stream_id)
+  match self.append_pending.get(stream_id) {
+    Some(arr) => {
+      for item in arr {
+        let (_, _, s) = item
+        self.append_pending_bytes = self.append_pending_bytes -
+          append_chunk_cost(s)
+      }
+      self.append_pending.remove(stream_id)
+    }
+    None => ()
+  }
+}
+
+///|
+pub fn[State, Msg] Runtime::open_append_stream(
+  self : Runtime[State, Msg],
+  stream_id : UInt32,
+  on_batch : (AppendBatch) -> Msg,
+) -> Unit {
+  self.stream_gate.open(stream_id, Append)
+  self.replace_pending.remove(stream_id)
+  self.append_handlers[stream_id] = on_batch
+}
+
+///|
+pub fn[State, Msg] Runtime::close_stream(
+  self : Runtime[State, Msg],
+  stream_id : UInt32,
+) -> Unit {
+  self.stream_gate.close(stream_id)
+  self.replace_pending.remove(stream_id)
+  self.append_handlers.remove(stream_id)
+  match self.append_pending.get(stream_id) {
+    Some(arr) => {
+      for item in arr {
+        let (_, _, s) = item
+        self.append_pending_bytes = self.append_pending_bytes -
+          append_chunk_cost(s)
+      }
+      self.append_pending.remove(stream_id)
+    }
+    None => ()
+  }
+}
+
+///|
+pub fn[State, Msg] Runtime::cancel_stream(
+  self : Runtime[State, Msg],
+  stream_id : UInt32,
+  epoch : UInt64,
+) -> Unit {
+  self.stream_gate.cancel(stream_id, epoch)
+  match self.replace_pending.get(stream_id) {
+    Some((pe, _, _)) if pe <= epoch => {
+      self.replace_pending.remove(stream_id)
+      self.stream_gate.record_canceled_drops(stream_id, 1UL)
+    }
+    _ => ()
+  }
+  match self.append_pending.get(stream_id) {
+    Some(arr) => {
+      let kept : Array[(UInt64, UInt64, String)] = []
+      let mut dropped = 0UL
+      for item in arr {
+        let (ce, _, s) = item
+        if ce <= epoch {
+          self.append_pending_bytes = self.append_pending_bytes -
+            append_chunk_cost(s)
+          dropped = dropped + 1UL
+        } else {
+          kept.push(item)
+        }
+      }
+      if dropped > 0UL {
+        self.stream_gate.record_canceled_drops(stream_id, dropped)
+      }
+      if kept.is_empty() {
+        self.append_pending.remove(stream_id)
+      } else {
+        self.append_pending[stream_id] = kept
+      }
+    }
+    None => ()
+  }
+}
+
+///|
+/// Enqueue a `Replace` stream payload (Phase 1 pre-filter, never advances committed watermark).
+/// Returns `true` iff this payload became the active pending slot for `stream_id`.
+pub fn[State, Msg] Runtime::post_stream_replace(
+  self : Runtime[State, Msg],
+  stream_id : UInt32,
+  epoch : UInt64,
+  seq : UInt64,
+  msg : Msg,
+) -> Bool {
+  match self.stream_gate.mode_of(stream_id) {
+    Some(Replace) => ()
+    _ => return false
+  }
+  match self.stream_gate.pre_admit(stream_id, epoch, seq) {
+    Accept(_, _) =>
+      match self.replace_pending.get(stream_id) {
+        Some((pe, ps, _)) =>
+          if epoch > pe || (epoch == pe && seq > ps) {
+            self.replace_pending[stream_id] = (epoch, seq, msg)
+            self.stream_gate.record_replace_drop(stream_id)
+            true
+          } else {
+            self.stream_gate.record_replace_drop(stream_id)
+            false
+          }
+        None => {
+          self.replace_pending[stream_id] = (epoch, seq, msg)
+          true
+        }
+      }
+    _ => false
+  }
+}
+
+///|
+/// Enqueue an `Append` stream chunk with explicit `StreamPostResult` distinguishing
+/// `Accepted`, gate `Dropped` (stale/dup/canceled), and byte-cap `Backpressured`.
+pub fn[State, Msg] Runtime::post_stream_append_status(
+  self : Runtime[State, Msg],
+  stream_id : UInt32,
+  epoch : UInt64,
+  seq : UInt64,
+  chunk : String,
+) -> StreamPostResult {
+  match self.stream_gate.mode_of(stream_id) {
+    Some(Append) => ()
+    _ => return Dropped
+  }
+  match self.stream_gate.pre_admit(stream_id, epoch, seq) {
+    Accept(_, _) => {
+      let chunk_bytes = append_chunk_cost(chunk)
+      if chunk_bytes > self.max_append_pending_bytes - self.append_pending_bytes {
+        return Backpressured
+      }
+      let arr = match self.append_pending.get(stream_id) {
+        Some(a) => a
+        None => {
+          let fresh : Array[(UInt64, UInt64, String)] = []
+          self.append_pending[stream_id] = fresh
+          fresh
+        }
+      }
+      arr.push((epoch, seq, chunk))
+      self.append_pending_bytes = self.append_pending_bytes + chunk_bytes
+      Accepted
+    }
+    _ => Dropped
+  }
+}
+
+///|
+/// Enqueue an `Append` stream chunk (Phase 1 pre-filter + explicit byte-budget backpressure).
+/// Returns `false` if dropped by gate OR if the pending byte cap would be exceeded (caller retries).
+pub fn[State, Msg] Runtime::post_stream_append(
+  self : Runtime[State, Msg],
+  stream_id : UInt32,
+  epoch : UInt64,
+  seq : UInt64,
+  chunk : String,
+) -> Bool {
+  self.post_stream_append_status(stream_id, epoch, seq, chunk) is Accepted
+}
+
+///|
+pub fn[State, Msg] Runtime::stream_stats(
+  self : Runtime[State, Msg],
+  stream_id : UInt32,
+) -> @engine.StreamGateStats? {
+  self.stream_gate.stats(stream_id)
+}
+
+///|
+pub fn[State, Msg] Runtime::stream_total_stats(
+  self : Runtime[State, Msg],
+) -> @engine.StreamGateStats {
+  self.stream_gate.total_stats()
+}
+
+///|
+/// Drain all pending streams in deterministic ascending `stream_id` order (Phase 2 commit).
+fn[State, Msg] Runtime::drain_streams(self : Runtime[State, Msg]) -> Unit {
+  if !self.has_pending_streams() {
+    return
+  }
+  for sid in self.stream_gate.sorted_stream_ids() {
+    match self.stream_gate.mode_of(sid) {
+      Some(Replace) =>
+        match self.replace_pending.get(sid) {
+          Some((epoch, seq, msg)) => {
+            self.replace_pending.remove(sid)
+            match self.stream_gate.admit_drain(sid, epoch, seq) {
+              Accept(_, _) => self.dispatch_msg(msg)
+              _ => ()
+            }
+          }
+          None => ()
+        }
+      Some(Append) =>
+        match self.append_pending.get(sid) {
+          Some(arr) => {
+            self.append_pending.remove(sid)
+            let mut sb = StringBuilder()
+            let mut accepted_in_epoch = 0UL
+            let mut batch_epoch = 0UL
+            let mut batch_first_seq = 0UL
+            let mut batch_last_seq = 0UL
+            let mut batch_reset = false
+            let mut batch_missing = false
+            for item in arr {
+              let (epoch, seq, chunk) = item
+              self.append_pending_bytes = self.append_pending_bytes -
+                append_chunk_cost(chunk)
+              match self.stream_gate.admit_drain(sid, epoch, seq) {
+                Accept(reset, missing) =>
+                  if reset {
+                    // Higher epoch supersedes earlier-epoch chunks accumulated in this same frame
+                    if accepted_in_epoch > 0UL {
+                      self.stream_gate.record_stale_drops(
+                        sid, accepted_in_epoch,
+                      )
+                    }
+                    sb = StringBuilder()
+                    accepted_in_epoch = 1UL
+                    batch_epoch = epoch
+                    batch_first_seq = seq
+                    batch_last_seq = seq
+                    batch_reset = true
+                    batch_missing = missing
+                    sb.write_string(chunk)
+                  } else {
+                    if accepted_in_epoch == 0UL {
+                      batch_epoch = epoch
+                      batch_first_seq = seq
+                      batch_last_seq = seq
+                      batch_missing = missing
+                    } else {
+                      batch_last_seq = seq
+                      batch_missing = batch_missing || missing
+                    }
+                    accepted_in_epoch = accepted_in_epoch + 1UL
+                    sb.write_string(chunk)
+                  }
+                _ => ()
+              }
+            }
+            if accepted_in_epoch > 0UL {
+              match self.append_handlers.get(sid) {
+                Some(handler) =>
+                  self.dispatch_msg(
+                    handler({
+                      epoch: batch_epoch,
+                      text: sb.to_string(),
+                      first_seq: batch_first_seq,
+                      last_seq: batch_last_seq,
+                      reset: batch_reset,
+                      missing_before: batch_missing,
+                    }),
+                  )
+                None => ()
+              }
+            }
+          }
+          None => ()
+        }
+      None => ()
+    }
+  }
 }
 
 ///|
@@ -141,7 +491,7 @@ pub fn[State, Msg] Runtime::request_scroll(
   y_pt : Double,
 ) -> Unit {
   if target_key != 0UL {
-    self.pending_scroll_requests.push((target_key, x_pt, y_pt))
+    self.pending_scroll_requests.push((ByKey(target_key), x_pt, y_pt))
     self.scene.mark_dirty(@engine.dirty_scroll | @engine.dirty_paint)
   }
 }
@@ -472,12 +822,30 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
 }
 
 ///|
+fn[State, Msg] Runtime::get_list_nav_action(
+  self : Runtime[State, Msg],
+  id : @engine.StableId,
+) -> VirtualListNavAction[Msg]? {
+  guard self.scene.is_valid(id) else { return None }
+  let flags = self.scene.control_flags_of(id)
+  if (flags & @engine.ctrl_virtual_list) == 0U ||
+    (flags & @engine.ctrl_disabled) != 0U {
+    return None
+  }
+  match self.scene.action_ref(id) {
+    Some((scope, slot)) => self.pending_actions.get_list_nav(scope, slot)
+    None => None
+  }
+}
+
+///|
 /// Reconcile any pending `dirty_view`, sync owner transitions (unmount/disable), and detect
 /// cross-frame or mid-frame external overrides while composing (issuing `discard_ime` + bumping
 /// session so stale pre-override IME callbacks can never corrupt the externally updated text).
 fn[State, Msg, H : HostOutboundPort] Runtime::reconcile_and_check_ime(
   self : Runtime[State, Msg],
   work_map : Map[UInt64, @engine.TextEditState],
+  list_active_work : Map[UInt64, Int32],
   host : H,
 ) -> Unit {
   if !self.reconcile_if_dirty_view() {
@@ -525,6 +893,7 @@ fn[State, Msg, H : HostOutboundPort] Runtime::reconcile_and_check_ime(
   // clear frame-local working copies so subsequent events in the same batch always
   // start from the latest controlled state (including non-composing external overrides).
   work_map.clear()
+  list_active_work.clear()
 }
 
 ///|
@@ -544,14 +913,15 @@ pub fn[
   clipboard : C,
   submit : (FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> @engine.SubmitResult? raise @engine.PacketError {
-  // Frame-local working copy map (keyed by full StableId gen+idx) so multiple edits within the
+  // Frame-local working copy maps (keyed by full StableId gen+idx) so multiple edits within the
   // same frame reduce sequentially instead of colliding on a frozen `view` snapshot.
   let work_map : Map[UInt64, @engine.TextEditState] = Map([])
+  let list_active_work : Map[UInt64, Int32] = Map([])
 
   // 0. If external `dispatch_msg` dirtied the view between frames (e.g. ForceOverrideA / HideA /
   //    DisableA), reconcile authoritative state BEFORE processing incoming events so new edits
   //    never clobber external updates and cross-frame composition overrides immediately discard_ime.
-  self.reconcile_and_check_ime(work_map, host)
+  self.reconcile_and_check_ime(work_map, list_active_work, host)
 
   // 1. Apply events in strict FIFO order
   for ev in events {
@@ -571,7 +941,7 @@ pub fn[
               self.captured_msg = None
               if msg_opt is Some(msg) {
                 self.dispatch_msg(msg)
-                self.reconcile_and_check_ime(work_map, host)
+                self.reconcile_and_check_ime(work_map, list_active_work, host)
               }
             }
             TextInputDown(outer_id, px, py, tox, toy, _clip) => {
@@ -754,7 +1124,9 @@ pub fn[
                         } else if cur_act.on_submit is Some(sub) {
                           self.dispatch_msg(sub(cur_w.committed_text()))
                           any_interp_consumed = true
-                          self.reconcile_and_check_ime(work_map, host)
+                          self.reconcile_and_check_ime(
+                            work_map, list_active_work, host,
+                          )
                           if self.ime_owner != owner {
                             break
                           }
@@ -876,6 +1248,59 @@ pub fn[
             None => ()
           }
         }
+        // Level 2.5: VirtualList Up (126) / Down (125) roving active-row navigation.
+        // Never writes scroll_y directly (uses request_scroll so inertia is interrupted cleanly)
+        // and maintains frame-local `list_active_work` so same-frame Down+Down advances by 2.
+        if !consumed &&
+          !synthetic_ime_only &&
+          !composing_before &&
+          self.window_focused &&
+          !owner.is_present() &&
+          (phase is Down || phase is Repeat) &&
+          modifiers == 0U &&
+          (keycode == 126U || keycode == 125U) {
+          let fid = self.scene.focused_id()
+          match self.get_list_nav_action(fid) {
+            Some(nav) if nav.total_rows > 0 => {
+              let fkey = stable_key(fid)
+              let cur_row = match list_active_work.get(fkey) {
+                Some(r) => r
+                None => nav.active_row
+              }
+              let next_row = if keycode == 125U {
+                if cur_row < 0 {
+                  0
+                } else if cur_row + 1 >= nav.total_rows {
+                  nav.total_rows - 1
+                } else {
+                  cur_row + 1
+                }
+              } else if cur_row < 0 {
+                0
+              } else if cur_row - 1 < 0 {
+                0
+              } else {
+                cur_row - 1
+              }
+              list_active_work[fkey] = next_row
+              if next_row != cur_row {
+                self.dispatch_msg((nav.on_active)(next_row))
+                self.reconcile_and_check_ime(work_map, list_active_work, host)
+              }
+              // Enqueue deferred RevealActive(fid) intent; resolved at Step 3.5a AFTER layout
+              // against the final live focus, enabled state, active_row, row_h, lr.h, and sy.
+              if self.scene.focused_id() == fid &&
+                self.get_list_nav_action(fid) is Some(_) {
+                self.pending_scroll_requests.push((RevealActive(fid), 0.0, 0.0))
+                self.scene.mark_dirty(
+                  @engine.dirty_scroll | @engine.dirty_paint,
+                )
+              }
+              consumed = true
+            }
+            _ => ()
+          }
+        }
         // Level 3: Tab / Shift+Tab focus traversal (never for synthetic IME or active composition)
         if !consumed && !synthetic_ime_only {
           let active_composing = if owner.is_present() {
@@ -924,7 +1349,7 @@ pub fn[
         }
         if (self.app.on_host)(sig) is Some(msg) {
           self.dispatch_msg(msg)
-          self.reconcile_and_check_ime(work_map, host)
+          self.reconcile_and_check_ime(work_map, list_active_work, host)
         }
       }
     }
@@ -942,8 +1367,11 @@ pub fn[
     }
   }
 
+  // 1.5 User-first background StreamGate drain (deterministic ascending stream_id order)
+  self.drain_streams()
+
   // 2. View -> lower -> reconcile (only if DIRTY_VIEW) + post-reconcile IME ownership & override check
-  self.reconcile_and_check_ime(work_map, host)
+  self.reconcile_and_check_ime(work_map, list_active_work, host)
 
   // Model channel publishes IMMEDIATELY after apply+reconcile (before occluded/idle early return,
   // regardless of SubmitResult so Retry never stalls TSM state).
@@ -968,17 +1396,87 @@ pub fn[
     self.layout_runs = self.layout_runs + 1
   }
 
-  // 3.5 Post-layout ScrollRequest execution + TextOverlay & CaretGeometry generation.
-  // Runs even on paint/scroll-only frames so trackpad scrolling updates caret geometry accurately.
+  // 3.5a Post-layout ScrollRequest execution (sees fresh total_rows, lr.h & newly mounted nodes)
   if !self.pending_scroll_requests.is_empty() {
     for req in self.pending_scroll_requests {
-      let (tkey, tx, ty) = req
-      let tid = self.scene.find_by_key(tkey)
-      if tid.is_present() {
-        let _ = self.scene.apply_scroll_request(tid, tx, ty)
+      let (target, tx, ty) = req
+      match target {
+        ByKey(tkey) => {
+          let tid = self.scene.find_by_key(tkey)
+          if tid.is_present() {
+            let _ = self.scene.apply_scroll_request(tid, tx, ty)
+          }
+        }
+        RevealActive(fid) =>
+          if self.scene.focused_id() == fid {
+            match self.get_list_nav_action(fid) {
+              Some(fresh_nav) if fresh_nav.total_rows > 0 => {
+                let eff_row = fresh_nav.active_row.clamp(
+                  min=0,
+                  max=fresh_nav.total_rows - 1,
+                )
+                match
+                  (self.scene.scroll_offset_d(fid), self.scene.layout_rect(fid)) {
+                  (Some((_, sy)), Some(lr)) => {
+                    let vh = lr.h.to_double()
+                    let row_top = eff_row.to_double() * fresh_nav.row_h
+                    let row_bot = row_top + fresh_nav.row_h
+                    if row_top < sy {
+                      let _ = self.scene.apply_scroll_request(fid, 0.0, row_top)
+                    } else if vh > 0.0 && row_bot > sy + vh {
+                      let target_y = row_bot - vh
+                      let _ = self.scene.apply_scroll_request(
+                        fid,
+                        0.0,
+                        if target_y > 0.0 {
+                          target_y
+                        } else {
+                          0.0
+                        },
+                      )
+                    }
+                  }
+                  _ => ()
+                }
+              }
+              _ => ()
+            }
+          }
       }
     }
     self.pending_scroll_requests.clear()
+  }
+
+  // 3.5b Level-triggered VirtualList window convergence (strictly at most 1 bounded pass,
+  // zero while-loop): catches wheel/inertia bucket crosses, programmatic ScrollRequests,
+  // total_rows shrinkage clamps, and viewport-height growth within the same frame!
+  let mut vl_converged_any = false
+  for vl_id in self.scene.collect_virtual_list_ids() {
+    match self.scene.virtual_list_needs_bucket(vl_id) {
+      Some(target_bucket) =>
+        match self.scene.action_ref(vl_id) {
+          Some((scope, slot)) =>
+            if self.pending_actions.dispatch_scroll_bucket(
+                scope, slot, target_bucket,
+              )
+              is Some(msg) {
+              self.dispatch_msg(msg)
+              vl_converged_any = true
+            }
+          None => ()
+        }
+      None => ()
+    }
+  }
+  if vl_converged_any {
+    self.reconcile_and_check_ime(work_map, list_active_work, host)
+    self.publish_ime_model_channel(host)
+    self.sync_cursor(host)
+    if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+      self.scene.layout(self.viewport_w_pt, self.viewport_h_pt, shaper)
+      self.scene.clear_dirty(@engine.dirty_layout)
+      self.layout_runs = self.layout_runs + 1
+    }
   }
 
   self.scene.clear_all_text_overlays()

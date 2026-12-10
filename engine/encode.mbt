@@ -473,8 +473,7 @@ fn Scene::encode_node(
     return
   }
 
-  let child_origin_x = abs_x - sx
-  let child_origin_y = abs_y - sy
+  let (child_origin_x, child_origin_y) = self.child_origin_d(slot, abs_x, abs_y)
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.encode_node(

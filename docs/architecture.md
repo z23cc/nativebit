@@ -169,9 +169,10 @@ nativebit/
 - **Phase 1 · M1.2（交互骨架与 v1 冻结门禁，已完成）**：
   - 交付：纯值 `PaintPatch`（`.state` + 3 项薄语法糖）与瞬时 `StateMask` 祖先链 Hover/Active/FocusVisible/Disabled 通道、`focusable` + 单一 `focused` `StableId` + 非布局 `outline` Quad + Tab 读 `Key.chord`、单所有权 `on_scroll_settled`、32B `PushClip` 预留 `clip_idx : u32 = 0`。
   - **v1 冻结硬门禁**：同一 `AppContext` 1x/2x 双比例 + 128×128 两页小图集强制驱逐 + 穿插 `--snap` 与在途销毁逐像素（`step=1`）0 差异 + 单目标 `NeedFull` 不动共享 `font_epoch`（另于本机验证真实双 `NSWindow` 关窗与单调 `window_id`）。
-- **Phase 2 第一批（产品证明纵切 — 纵切过关前禁止插入新原语扩张）**：
-  - **前置 AppKit 真机实验**：验证 `interpretKeyEvents:` 捕获丢弃安全（H1）、`performKeyEquivalent:` 顺序（H2）、`NSTrackingArea/cursorUpdate:` 光标稳定（H3）与融合标题栏拖窗 `mouseUp`/首击序列。
-  - **迷你工作台纵切**：10 万行固定行高 `VirtualList`（纯状态帧 Overscan 换桶）+ 可滚动文本框内**不断连的中文 `NSTextInputClient` IME** + 后台流过期世代丢弃 + `--script` 复现一次组合输入故障。
-  - 配套交付：闭式解析弹簧（`now_ns - t0_ns` 求值 + 逐属性 ε）、`focus_scope`/`focus_group`/`keymap` 稀疏列、有序 Overlay 栈（废除 6 档 `LayerBand`，支持 `modal_inert_below`/`dismiss_on_outside`/`topmost`）+ `Dismiss`/`Drag`（`DragValue` 仅当 M1.1 5k P99 > 2ms 时启用）、`base/` 6 类薄受控原语、SF Symbol/Mask 图集图标（R8 绕开文本曲线）+ opt-in 圆角裁剪、`--agent-stdio`（6 不变量 `audit()` + `NBFP → SVG`）+ `<100KB wasm-gc` 预览器、Theme 数据热换 + `UiState/PersistSlice` 热重启 + 独立调试通道 UI Inspector、profile 驱动的宿主 ASCII 等宽快路径、Live Resize 与触控板橡皮筋回弹。
+- **Phase 2 第一批（产品证明纵切 — 详见 `docs/phase2-spec.md`，纵切过关前禁止插入新原语扩张）**：
+  - **前置 AppKit 真机实验（已完成，macOS 27.0.1 实测固化）**：已验证 `interpretKeyEvents:` 多回调数组/`noop:` 过滤/`discardMarkedText` 客户端自清/`invalidateCharacterCoordinates`（H1）、`performKeyEquivalent:` 默认返回 NO 与 `NSMenu` 分工（H2）、`NSTrackingInVisibleRect` + `cursorUpdate:` 光标稳定（H3）与融合标题栏 `32.0pt` 动态安全区 + `performWindowDragWithEvent:`（H4）。
+  - **迷你工作台纵切（P2.1–P2.4）**：10 万行固定行高 `VirtualList`（`Double` 滚动与坐标精度 + 纯状态帧 Overscan 换桶 + 一次性 `ScrollRequest`）+ 可滚动文本框内**不断连的中文 `NSTextInputClient` IME**（宿主同步 UTF-16 镜像 + 双通道 `edit_seq` 围栏 + `TextOverlay` 零 NBFP 升级绘制）+ 双模式后台流闸门 `StreamGate`（`Replace`/`Append` 过期世代丢弃）+ 二进制事件环驱动的 `--script` 复现。
+- **Phase 2 第二批（P2.5+，严格待第一批纵切全部退出门禁过关后再启动）**：
+  - 闭式解析弹簧（`now_ns - t0_ns` 求值 + 逐属性 ε）、`focus_scope`/`focus_group`/`keymap` 稀疏列、有序 Overlay 栈（废除 6 档 `LayerBand`，支持 `modal_inert_below`/`dismiss_on_outside`/`topmost`）+ `Dismiss`/`Drag`、`base/` 6 类薄受控原语、SF Symbol/Mask 图集图标（R8 绕开文本曲线）+ opt-in 圆角裁剪、`--agent-stdio`（6 不变量 `audit()` + `NBFP → SVG`）+ `<100KB wasm-gc` 预览器、Theme 数据热换 + `UiState/PersistSlice` 热重启 + 独立调试通道 UI Inspector、profile 驱动的宿主 ASCII 等宽快路径与触控板橡皮筋回弹。
 - **Phase 3**：真实旗舰工作台与 OS 外壳完备化（多窗口协同、版本化融合标题栏、`NSMenu`、`NSOpenPanel`/`NSSavePanel`、`.app` 打包、按需 `NSAccessibility` 树、宿主离屏表面句柄承载终端/图表、多行编辑与可变行高列表、按重连实测决定是否立项双进程热重载、按 4K/5K 实测决定是否启用离屏脏区缓存）、对标 Electron 与 NSH 的量化报告。
 - **Phase 4**：多后端拓展（iOS 复用 Metal/CoreText，Windows Win32 + D3D11/12 + DirectWrite，Android 评估 Vulkan/wgpu 与文本整形方案）。

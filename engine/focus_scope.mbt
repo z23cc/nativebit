@@ -67,6 +67,8 @@ priv struct ArenaColdData {
   keymap_cmds : Array[UInt32]
   mut is_layer_stack_root : Bool
   overlay_meta : Map[Int32, ArenaOverlayMeta]
+  // P2.10 cold transform & spring declarations (0 bytes in web_preview.wasm).
+  mut spring_data : ArenaSpringData?
 }
 
 ///|
@@ -80,6 +82,7 @@ fn ArenaColdData::new() -> ArenaColdData {
     keymap_cmds: [],
     is_layer_stack_root: false,
     overlay_meta: Map([]),
+    spring_data: None,
   }
 }
 
@@ -130,6 +133,8 @@ priv struct SceneColdState {
   accepted_layers : Array[AcceptedLayerEntry]
   mut accepted_inert_floor : Int32
   anchor_lost_notified : Map[UInt64, Bool]
+  // P2.10 closed-form springs, presentation transforms, hover latch & exact-once exit tracking.
+  mut springs : SpringState?
 }
 
 ///|
@@ -154,6 +159,7 @@ fn SceneColdState::new() -> SceneColdState {
     accepted_layers: [],
     accepted_inert_floor: 0,
     anchor_lost_notified: Map([]),
+    springs: None,
   }
 }
 

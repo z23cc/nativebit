@@ -199,6 +199,7 @@ test "Phase 2 P2.4 workbench CLI parser and all 4 built-in headless --script sui
   assert_true(run_headless_script("nested-menu") is Ok(_))
   assert_true(run_headless_script("cmd-palette-ime") is Ok(_))
   assert_true(run_headless_script("theme-hotswap") is Ok(_))
+  assert_true(run_headless_script("spring-motion") is Ok(_))
 }
 
 ///|

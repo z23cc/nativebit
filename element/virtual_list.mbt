@@ -186,5 +186,8 @@ pub fn[Msg] virtual_list(
     keymap_bindings: [],
     is_layer_stack_root: false,
     overlay_meta: None,
+    transform: None,
+    transform_deltas: [],
+    springs: [],
   }
 }

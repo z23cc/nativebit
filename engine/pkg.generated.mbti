@@ -35,6 +35,8 @@ pub let cmd_stride_bytes : Int32
 
 pub fn compile_script(String) -> Array[ScriptFrame] raise ScriptParseError
 
+pub fn compose_node_affine(Affine2D, Double, Double, Double, Double, TransformStyle) -> Affine2D
+
 pub let ctrl_disabled : UInt32
 
 pub let ctrl_editable_text : UInt32
@@ -211,6 +213,8 @@ pub fn snap_edge_px(Float, Float) -> Int32
 
 pub fn snap_edge_px_i64(Float, Float) -> Int64
 
+pub fn spring_eval_scalar(Double, Double, Double, SpringConfig, UInt64) -> (Double, Double)
+
 pub let state_active : UInt32
 
 pub let state_disabled : UInt32
@@ -220,6 +224,8 @@ pub let state_focus_visible : UInt32
 pub let state_hover : UInt32
 
 pub let state_none : UInt32
+
+pub fn transform_patch() -> TransformPatch
 
 pub let ui_persist_slice_version : Int32
 
@@ -309,6 +315,19 @@ pub(all) struct AcceptedKeymapNode {
   bind_start : Int32
   bind_len : Int32
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Affine2D {
+  tx : Double
+  ty : Double
+  sx : Double
+  sy : Double
+}
+pub fn Affine2D::identity() -> Self
+pub fn Affine2D::is_identity(Self) -> Bool
+pub fn Affine2D::map_point(Self, Double, Double) -> (Double, Double)
+pub fn Affine2D::map_rect(Self, @nativebit.Rect) -> @nativebit.Rect
+pub fn Affine2D::map_rect_d(Self, Double, Double, Double, Double) -> (Double, Double, Double, Double)
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AlignItems {
@@ -468,7 +487,9 @@ pub fn FrameArena::set_keymap_bindings(Self, Int32, Array[(UInt32, UInt32)]) -> 
 pub fn FrameArena::set_layer_stack_root(Self, Int32) -> Unit
 pub fn FrameArena::set_overlay_layer(Self, Int32, UInt32, UInt64, AnchorSpec) -> Unit
 pub fn FrameArena::set_root(Self, Int32) -> Unit
+pub fn FrameArena::set_springs(Self, Int32, Array[SpringSpec]) -> Unit
 pub fn FrameArena::set_text_target(Self, Int32, Int32) -> Unit
+pub fn FrameArena::set_transform(Self, Int32, TransformStyle, Array[TransformDelta]) -> Unit
 pub fn FrameArena::set_virtual_list(Self, Int32, Double, Int32, Int32, Double, Int32) -> Unit
 
 #derive(Eq, @debug.Debug)
@@ -751,6 +772,7 @@ pub fn Scene::abs_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::accepted_frame_id(Self) -> UInt32
 pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
+pub fn Scene::active_spring_count(Self) -> Int32
 pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
 pub fn Scene::apply_roving_arrow(Self, UInt32, Float, Float) -> Bool
@@ -763,13 +785,18 @@ pub fn Scene::check_outside_click_accepted(Self, Float, Float) -> OutsideClickRe
 pub fn Scene::children_ids(Self, StableId) -> Array[StableId]
 pub fn Scene::clear_all_text_overlays(Self) -> Unit
 pub fn Scene::clear_dirty(Self, UInt32) -> Unit
+pub fn Scene::clear_hover_latch(Self) -> Unit
 pub fn Scene::clear_text_overlay(Self, StableId) -> Unit
 pub fn Scene::collect_virtual_list_ids(Self) -> Array[StableId]
+pub fn Scene::completed_exit_layers(Self) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::control_flags_of(Self, StableId) -> UInt32
 pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
+pub fn Scene::encode_presented(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
+pub fn Scene::evaluate_springs_and_xforms(Self, UInt64) -> Bool
+pub fn Scene::exit_done_dispatched_count(Self) -> Int32
 pub fn Scene::export_ui_slice(Self) -> UiPersistSlice
 pub fn Scene::find_by_key(Self, UInt64) -> StableId
 pub fn Scene::find_unique_by_key(Self, UInt64) -> StableId
@@ -777,6 +804,7 @@ pub fn Scene::focused_id(Self) -> StableId
 pub fn Scene::font_epoch(Self) -> UInt32
 pub fn Scene::frame_id(Self) -> UInt32
 pub fn Scene::has_active_scroll_inertia(Self) -> Bool
+pub fn Scene::has_active_springs(Self) -> Bool
 pub fn Scene::has_layer_stack(Self) -> Bool
 pub fn Scene::has_pending_scroll_settle(Self) -> Bool
 pub fn Scene::hit_test_accepted(Self, Float, Float, require_action? : Bool) -> StableId
@@ -793,17 +821,24 @@ pub fn[T : TextLayoutPort] Scene::layout(Self, Float, Float, T) -> Unit
 pub fn[T : TextLayoutPort] Scene::layout_layer_stack(Self, Float, Float, T) -> Unit
 pub fn Scene::layout_rect(Self, StableId) -> LayoutRect?
 pub fn Scene::mark_dirty(Self, UInt32) -> Unit
+pub fn Scene::mark_exit_done_dispatched(Self, StableId) -> Unit
+pub fn Scene::materialize_presented_caret(Self, StableId, CaretGeometry?, Float, Float) -> CaretGeometry?
 pub fn Scene::measure_cache_stats(Self) -> (Int32, Int32)
+pub fn Scene::needs_presented_encode(Self) -> Bool
 pub fn Scene::new() -> Self
 pub fn Scene::next_frame_id(Self) -> UInt32
 pub fn Scene::node_state_mask(Self, StableId) -> StateMask
 pub fn Scene::on_submit_result(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
+pub fn Scene::on_submit_result_presented(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
 pub fn[T : TextLayoutPort] Scene::place_overlay_layers(Self, Float, Float, T) -> Array[(StableId, Int32, Int32)]
+pub fn Scene::presented_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::publish_accepted_keymap(Self) -> Unit
 pub fn Scene::publish_accepted_snapshot(Self, Float, Float) -> Unit
 pub fn Scene::reconcile(Self, FrameArena) -> Unit
+pub fn Scene::reconcile_with_springs(Self, FrameArena) -> Unit
 pub fn Scene::record_roving_focus(Self) -> Unit
 pub fn Scene::refresh_hover(Self) -> Bool
+pub fn Scene::refresh_hover_presented(Self) -> Bool
 pub fn Scene::republish_layer_hits(Self, Float, Float) -> Unit
 pub fn Scene::reset_measure_cache_stats(Self) -> Unit
 pub fn Scene::resolve_keymap_dispatch(Self, UInt32) -> KeymapMatch
@@ -820,6 +855,9 @@ pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
 pub fn Scene::style_table_live_count(Self) -> Int32
 pub fn Scene::sync_cold_after_reconcile(Self, FrameArena, StableId) -> Unit
+pub fn Scene::sync_hover_latch_after_pointer(Self, PointerPhase, Float, Float, StableId) -> Unit
+pub fn Scene::sync_spring_targets(Self, UInt64) -> Unit
+pub fn Scene::sync_springs_after_reconcile(Self, FrameArena) -> Unit
 pub fn Scene::take_scroll_settled(Self) -> Array[(StableId, Int32, Int32, Float, Float)]
 pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
 pub fn Scene::text_slot_of(Self, StableId) -> StableId
@@ -900,6 +938,54 @@ pub(all) struct ShapedParagraph {
   height_pt : Float
   lines : Array[ShapedLine]
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SpringConfig {
+  stiffness : Double
+  damping : Double
+  mass : Double
+  eps_pos : Double
+  eps_vel : Double
+}
+pub fn SpringConfig::bouncy() -> Self
+pub fn SpringConfig::critical(Double) -> Self
+pub fn SpringConfig::gentle() -> Self
+pub fn SpringConfig::sanitize(Self) -> Self
+pub fn SpringConfig::snappy() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SpringInitial {
+  None
+  Scalar(Double)
+  Color(@nativebit.Color)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SpringProp {
+  Bg
+  BorderColor
+  TextColor
+  OutlineColor
+  ShadowColor
+  Opacity
+  ShadowBlur
+  ShadowOffsetX
+  ShadowOffsetY
+  OutlineWidth
+  OutlineOffset
+  TranslateX
+  TranslateY
+  ScaleX
+  ScaleY
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SpringSpec {
+  prop : SpringProp
+  config : SpringConfig
+  initial : SpringInitial
+}
+pub fn SpringSpec::new(SpringProp, SpringConfig, initial? : SpringInitial) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct StableId {
@@ -1028,6 +1114,38 @@ pub(all) struct TextStyle {
   wrap : Bool
 }
 pub fn TextStyle::default() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TransformDelta {
+  mask : StateMask
+  patch : TransformPatch
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TransformPatch {
+  fields : UInt32
+  translate_x_pt : Float
+  translate_y_pt : Float
+  scale_x : Float
+  scale_y : Float
+}
+pub fn TransformPatch::new() -> Self
+pub fn TransformPatch::scale(Self, Float, Float) -> Self
+pub fn TransformPatch::scale_uniform(Self, Float) -> Self
+pub fn TransformPatch::translate(Self, Float, Float) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TransformStyle {
+  translate_x_pt : Float
+  translate_y_pt : Float
+  scale_x : Float
+  scale_y : Float
+  pivot_x : Float
+  pivot_y : Float
+}
+pub fn TransformStyle::default() -> Self
+pub fn TransformStyle::is_identity(Self) -> Bool
+pub fn TransformStyle::sanitize(Self) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct UiPersistSlice {

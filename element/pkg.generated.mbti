@@ -32,6 +32,8 @@ pub fn[Msg] text(String, size_pt? : Float, color? : @nativebit.Color, wrap? : Bo
 
 pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, size_pt? : Float, color? : @nativebit.Color, multiline? : Bool, overlay_style? : @engine.TextOverlayStyle, filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState, on_submit? : (String) -> Msg) -> Element[Msg]
 
+pub fn transform_patch() -> @engine.TransformPatch
+
 pub fn[Msg] virtual_list(UInt64, Int32, Double, Double, Int32, (Int32) -> Msg, (Int32) -> Element[Msg], overscan? : Int32, stride? : Int32, active_row? : Int32, on_active? : (Int32) -> Msg, on_activate? : (Int32) -> Msg) -> Element[Msg]
 
 pub fn virtual_list_row_key(UInt64, Int32) -> UInt64
@@ -59,6 +61,7 @@ pub(all) struct ActionEntry[Msg] {
   command : ((UInt32) -> Msg)?
   dismiss : Msg?
   overlay_dismiss : ((DismissReason) -> Msg)?
+  overlay_exit_done : Msg?
 }
 pub fn[Msg] ActionEntry::empty() -> Self[Msg]
 
@@ -69,6 +72,7 @@ pub fn[Msg] ActionTable::dispatch_click(Self[Msg], Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_command(Self[Msg], Int32, Int32, UInt32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_dismiss(Self[Msg], Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_overlay_dismiss(Self[Msg], Int32, Int32, DismissReason) -> Msg?
+pub fn[Msg] ActionTable::dispatch_overlay_exit_done(Self[Msg], Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_scroll_bucket(Self[Msg], Int32, Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_scroll_settled(Self[Msg], Int32, Int32, Float, Float) -> Msg?
 pub fn[Msg] ActionTable::length(Self[Msg]) -> Int32
@@ -156,11 +160,17 @@ pub fn[Msg] Element::on_scroll_settled(Self[Msg], (Float, Float) -> Msg) -> Self
 pub fn[Msg] Element::opacity(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::overflow(Self[Msg], @engine.Overflow) -> Self[Msg]
 pub fn[Msg] Element::padding(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::pivot(Self[Msg], Float, Float) -> Self[Msg]
 pub fn[Msg] Element::radius(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::row(Self[Msg]) -> Self[Msg]
+pub fn[Msg] Element::scale(Self[Msg], Float, Float) -> Self[Msg]
+pub fn[Msg] Element::scale_uniform(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::seal(Self[Msg]) -> Unit
 pub fn[Msg] Element::shadow(Self[Msg], @nativebit.Color, Float, offset_x_pt? : Float, offset_y_pt? : Float) -> Self[Msg]
+pub fn[Msg] Element::spring(Self[Msg], @engine.SpringProp, config? : @engine.SpringConfig, initial? : @engine.SpringInitial) -> Self[Msg]
 pub fn[Msg] Element::state(Self[Msg], @engine.StateMask, @engine.PaintPatch) -> Self[Msg]
+pub fn[Msg] Element::state_transform(Self[Msg], @engine.StateMask, @engine.TransformPatch) -> Self[Msg]
+pub fn[Msg] Element::translate(Self[Msg], Float, Float) -> Self[Msg]
 pub fn[Msg] Element::w(Self[Msg], @engine.Dim) -> Self[Msg]
 pub fn[Msg] Element::w_pt(Self[Msg], Float) -> Self[Msg]
 

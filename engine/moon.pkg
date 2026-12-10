@@ -1,4 +1,5 @@
 import {
+  "moonbitlang/core/math",
   "moonbitlang/core/string",
   "z23cc/nativebit" @nb,
 }

@@ -374,7 +374,9 @@ fn Scene::audit_interactive_geometry(
       }
       if a.y0 < b.y1 && b.y0 < a.y1 {
         if !self.is_ancestor_slot(a.id.idx, b.id.idx) &&
-          !self.is_ancestor_slot(b.id.idx, a.id.idx) {
+          !self.is_ancestor_slot(b.id.idx, a.id.idx) &&
+          !self.is_slot_or_ancestor_animating_xform(a.id.idx) &&
+          !self.is_slot_or_ancestor_animating_xform(b.id.idx) {
           status_ref.val = upgrade_status(status_ref.val, Warn)
           issues.push({
             check: InteractiveGeometry,
@@ -601,18 +603,24 @@ fn Scene::audit_focus_validity(
     })
     return Hard
   }
-  match self.abs_rect(self.focused_node) {
-    Some(ar) =>
-      if !rect_has_positive_intersection(ar, vp) {
-        issues.push({
-          check: FocusValidity,
-          severity: Warn,
-          node: Some(self.focused_node),
-          detail: "focused_node layout rect does not intersect viewport",
-        })
-        return Warn
-      }
-    None => ()
+  if !self.is_slot_or_ancestor_animating_xform(slot) {
+    let focus_rect = match self.presented_rect(self.focused_node) {
+      Some(pr) => Some(pr)
+      None => self.abs_rect(self.focused_node)
+    }
+    match focus_rect {
+      Some(ar) =>
+        if !rect_has_positive_intersection(ar, vp) {
+          issues.push({
+            check: FocusValidity,
+            severity: Warn,
+            node: Some(self.focused_node),
+            detail: "focused_node rect does not intersect viewport",
+          })
+          return Warn
+        }
+      None => ()
+    }
   }
   Pass
 }

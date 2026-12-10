@@ -111,6 +111,9 @@ priv struct AcceptedLayerEntry {
   rect : @nb.Rect
   anchor_rect : @nb.Rect
   has_anchor_rect : Bool
+  anchor_presented_rect : @nb.Rect
+  has_anchor_presented : Bool
+  clipped_regions : Array[@nb.Rect]
   action_scope : Int32
   action_slot : Int32
 }
@@ -762,20 +765,31 @@ pub fn Scene::republish_layer_hits(
     let exiting = (layer.flags & layer_flag_exiting) != 0U
     let r = self.rects[layer.id.idx]
     let lrect = @nb.Rect::new(r.x, r.y, r.w, r.h)
+    let hit_start = self.accepted_hits.length()
+    if li >= scold.inert_floor && !exiting {
+      self.publish_node_snapshot(layer.id.idx, 0.0, 0.0, vp)
+    }
+    let hit_end = self.accepted_hits.length()
+    let clipped_regions = self.collect_layer_clipped_regions(hit_start, hit_end)
+    let (anc_log_r, has_anc_log) = self.clipped_logical_anchor_rect(layer, vp)
+    let layer_clipped = match lrect.intersect(vp) {
+      Some(cr) => cr
+      None => @nb.Rect::zero()
+    }
     scold.accepted_layers.push({
       id: layer.id,
       layer_idx: li,
       flags: layer.flags,
       logical_parent_layer: layer.logical_parent_layer,
-      rect: lrect,
-      anchor_rect: layer.anchor_rect,
-      has_anchor_rect: layer.has_anchor_rect,
+      rect: layer_clipped,
+      anchor_rect: anc_log_r,
+      has_anchor_rect: has_anc_log,
+      anchor_presented_rect: @nb.Rect::zero(),
+      has_anchor_presented: false,
+      clipped_regions,
       action_scope: layer.action_scope,
       action_slot: layer.action_slot,
     })
-    if li >= scold.inert_floor && !exiting {
-      self.publish_node_snapshot(layer.id.idx, 0.0, 0.0, vp)
-    }
   }
   let _ = self.refresh_hover()
 }
@@ -811,9 +825,93 @@ fn rect_contains_pt(r : @nb.Rect, x : Float, y : Float) -> Bool {
 }
 
 ///|
+fn Scene::collect_layer_clipped_regions(
+  self : Scene,
+  hit_start : Int32,
+  hit_end : Int32,
+) -> Array[@nb.Rect] {
+  let out : Array[@nb.Rect] = []
+  let mut hi = hit_start
+  let limit = if hit_end < self.accepted_hits.length() {
+    hit_end
+  } else {
+    self.accepted_hits.length()
+  }
+  while hi < limit {
+    let e = self.accepted_hits[hi]
+    match e.rect.intersect(e.clip) {
+      Some(cr) if cr.w > 0.0 && cr.h > 0.0 => out.push(cr)
+      _ => ()
+    }
+    hi = hi + 1
+  }
+  out
+}
+
+///|
+/// Compute the ancestor-clipped visible logical rectangle for an overlay anchor so
+/// overflow-clipped invisible anchor portions never swallow outside-clicks.
+fn Scene::clipped_logical_anchor_rect(
+  self : Scene,
+  layer : LiveLayerEntry,
+  vp : @nb.Rect,
+) -> (@nb.Rect, Bool) {
+  if !layer.has_anchor_rect {
+    return (@nb.Rect::zero(), false)
+  }
+  if layer.anchor.anchor_key != 0UL {
+    let aid = self.find_unique_by_key(layer.anchor.anchor_key)
+    if self.is_valid(aid) {
+      let (ox, oy, _, anc_clip) = self.compose_chain_for_slot(
+        aid.idx,
+        Option::None,
+        vp,
+      )
+      let lr = self.rects[aid.idx]
+      let raw = @nb.Rect::new(
+        Float::from_double(ox),
+        Float::from_double(oy),
+        lr.w,
+        lr.h,
+      )
+      match raw.intersect(anc_clip) {
+        Some(cr) if cr.w > 0.0 && cr.h > 0.0 => return (cr, true)
+        _ => return (@nb.Rect::zero(), false)
+      }
+    }
+  }
+  match layer.anchor_rect.intersect(vp) {
+    Some(cr) if cr.w > 0.0 && cr.h > 0.0 => (cr, true)
+    _ => (@nb.Rect::zero(), false)
+  }
+}
+
+///|
+/// Exact clipped-region union check for an accepted layer (`docs/phase2-p210-spring-spec.md` §4.2):
+/// tests the self-contained frozen clipped regions (`e.rect ∩ e.clip`) captured on `Accepted`,
+/// completely immune to `accepted_hits` compaction when an earlier layer transitions to `Exiting`.
+fn Scene::layer_clipped_union_contains(
+  _self : Scene,
+  al : AcceptedLayerEntry,
+  x_pt : Float,
+  y_pt : Float,
+) -> Bool {
+  if !al.clipped_regions.is_empty() {
+    for cr in al.clipped_regions {
+      if rect_contains_pt(cr, x_pt, y_pt) {
+        return true
+      }
+    }
+    false
+  } else {
+    rect_contains_pt(al.rect, x_pt, y_pt)
+  }
+}
+
+///|
 /// Top-down outside-click check against frozen `accepted_layers`, cross-checked against live
-/// layer validity & `Exiting` state. Excludes the layer's own rect, any logical descendant
-/// layer's rect, and the layer's resolved anchor rect.
+/// layer validity & `Exiting` state. Excludes the layer's exact accepted clipped union, any
+/// open logical descendant layer's accepted clipped union, and the layer's logical/presented anchor rect.
 pub fn Scene::check_outside_click_accepted(
   self : Scene,
   x_pt : Float,
@@ -846,8 +944,8 @@ pub fn Scene::check_outside_click_accepted(
     if live_li < scold.inert_floor || self.is_layer_idx_exiting(live_li) {
       continue
     }
-    // Hit inside self?
-    if rect_contains_pt(al.rect, x_pt, y_pt) {
+    // Hit inside self's exact accepted clipped region union?
+    if self.layer_clipped_union_contains(al, x_pt, y_pt) {
       return InsideOverlay
     }
     // Hit inside any open live-interactive logical descendant layer (e.g. submenu)?
@@ -857,12 +955,16 @@ pub fn Scene::check_outside_click_accepted(
         self.is_valid(desc.id) &&
         self.is_node_interactive_in_stack(desc.id) &&
         is_logical_descendant(layers, j, al.layer_idx) &&
-        rect_contains_pt(desc.rect, x_pt, y_pt) {
+        self.layer_clipped_union_contains(desc, x_pt, y_pt) {
         return InsideOverlay
       }
     }
-    // Hit inside this layer's anchor rect?
-    if al.has_anchor_rect && rect_contains_pt(al.anchor_rect, x_pt, y_pt) {
+    // Hit inside this layer's logical or presented anchor rect?
+    if (al.has_anchor_rect && rect_contains_pt(al.anchor_rect, x_pt, y_pt)) ||
+      (
+        al.has_anchor_presented &&
+        rect_contains_pt(al.anchor_presented_rect, x_pt, y_pt)
+      ) {
       return InsideOverlay
     }
     // Outside! Check dismiss_outside first, then modal block.

@@ -36,6 +36,7 @@ pub(all) struct ActionEntry[Msg] {
   command : ((UInt32) -> Msg)?
   dismiss : Msg?
   overlay_dismiss : ((DismissReason) -> Msg)?
+  overlay_exit_done : Msg?
 }
 
 ///|
@@ -49,6 +50,7 @@ pub fn[Msg] ActionEntry::empty() -> ActionEntry[Msg] {
     command: None,
     dismiss: None,
     overlay_dismiss: None,
+    overlay_exit_done: None,
   }
 }
 
@@ -100,6 +102,10 @@ pub struct Element[Msg] {
   // P2.8 ordered overlay stack root & per-layer pure value metadata.
   priv is_layer_stack_root : Bool
   priv overlay_meta : (UInt32, UInt64, @engine.AnchorSpec)?
+  // P2.10 cold presentation transforms & closed-form spring declarations.
+  priv mut transform : @engine.TransformStyle?
+  priv transform_deltas : Array[@engine.TransformDelta]
+  priv springs : Array[@engine.SpringSpec]
 }
 
 ///|
@@ -147,6 +153,9 @@ pub fn[Msg] div() -> Element[Msg] {
     keymap_bindings: [],
     is_layer_stack_root: false,
     overlay_meta: None,
+    transform: None,
+    transform_deltas: [],
+    springs: [],
   }
 }
 
@@ -173,6 +182,9 @@ pub fn[Msg] text(
     keymap_bindings: [],
     is_layer_stack_root: false,
     overlay_meta: None,
+    transform: None,
+    transform_deltas: [],
+    springs: [],
   }
 }
 
@@ -207,6 +219,9 @@ pub fn[Msg] text_input(
     keymap_bindings: [],
     is_layer_stack_root: false,
     overlay_meta: None,
+    transform: None,
+    transform_deltas: [],
+    springs: [],
   }
   let flags = @engine.ctrl_focusable | @engine.ctrl_text_input
   let act : TextInputAction[Msg] = {
@@ -248,6 +263,9 @@ pub fn[Msg] text_input(
     keymap_bindings: [],
     is_layer_stack_root: false,
     overlay_meta: None,
+    transform: None,
+    transform_deltas: [],
+    springs: [],
   }
 }
 
@@ -517,6 +535,106 @@ pub fn[Msg] Element::opacity(self : Element[Msg], v : Float) -> Element[Msg] {
 /// Ergonomic re-export of `@engine.patch()` for `.state(mask, patch().bg(c))`.
 pub fn patch() -> @engine.PaintPatch {
   @engine.patch()
+}
+
+///|
+/// Ergonomic re-export of `@engine.transform_patch()` for `.state_transform(mask, transform_patch()...)`.
+pub fn transform_patch() -> @engine.TransformPatch {
+  @engine.transform_patch()
+}
+
+///|
+fn[Msg] Element::current_transform(
+  self : Element[Msg],
+) -> @engine.TransformStyle {
+  match self.transform {
+    Some(xf) => xf
+    None => @engine.TransformStyle::default()
+  }
+}
+
+///|
+/// Pure presentation-layer translation (zero relayout; strictly cold in `FrameArena`).
+pub fn[Msg] Element::translate(
+  self : Element[Msg],
+  x : Float,
+  y : Float,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.transform = Some({
+    ..self.current_transform(),
+    translate_x_pt: x,
+    translate_y_pt: y,
+  })
+  self
+}
+
+///|
+/// Pure presentation-layer non-uniform scale around pivot (zero relayout; local floor `>= 0.001`).
+pub fn[Msg] Element::scale(
+  self : Element[Msg],
+  sx : Float,
+  sy : Float,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.transform = Some({
+    ..self.current_transform(),
+    scale_x: sx,
+    scale_y: sy,
+  })
+  self
+}
+
+///|
+/// Pure presentation-layer uniform scale around pivot.
+pub fn[Msg] Element::scale_uniform(
+  self : Element[Msg],
+  s : Float,
+) -> Element[Msg] {
+  self.scale(s, s)
+}
+
+///|
+/// Normalized scale pivot in `[0.0, 1.0]` relative to the node's layout box (default center `0.5, 0.5`).
+pub fn[Msg] Element::pivot(
+  self : Element[Msg],
+  px : Float,
+  py : Float,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.transform = Some({
+    ..self.current_transform(),
+    pivot_x: px,
+    pivot_y: py,
+  })
+  self
+}
+
+///|
+/// Attach a pure-value presentation transform override rule for interaction states (zero closures,
+/// never modifies `PaintStyle` / `PaintPatch`).
+pub fn[Msg] Element::state_transform(
+  self : Element[Msg],
+  mask : @engine.StateMask,
+  patch : @engine.TransformPatch,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.transform_deltas.push({ mask, patch, })
+  self
+}
+
+///|
+/// Opt a visual or transform property on this node into closed-form analytic spring animation (P2.10).
+/// Repeated declarations for the same `prop` on one node follow last-wins semantics.
+pub fn[Msg] Element::spring(
+  self : Element[Msg],
+  prop : @engine.SpringProp,
+  config~ : @engine.SpringConfig = @engine.SpringConfig::snappy(),
+  initial~ : @engine.SpringInitial = @engine.SpringInitial::None,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.springs.push(@engine.SpringSpec::new(prop, config, initial~))
+  self
 }
 
 ///|
@@ -796,6 +914,10 @@ pub fn[Msg, Out] Element::map(
         Some(h) => Some(fn(reason) { f(h(reason)) })
         None => None
       }
+      let mapped_overlay_exit_done = match a.overlay_exit_done {
+        Some(m) => Some(f(m))
+        None => None
+      }
       Some({
         click: mapped_click,
         scroll_settled: mapped_scroll,
@@ -805,6 +927,7 @@ pub fn[Msg, Out] Element::map(
         command: mapped_cmd,
         dismiss: mapped_dismiss,
         overlay_dismiss: mapped_overlay_dismiss,
+        overlay_exit_done: mapped_overlay_exit_done,
       })
     }
     None => None
@@ -825,6 +948,9 @@ pub fn[Msg, Out] Element::map(
     keymap_bindings: self.keymap_bindings.copy(),
     is_layer_stack_root: self.is_layer_stack_root,
     overlay_meta: self.overlay_meta,
+    transform: self.transform,
+    transform_deltas: self.transform_deltas.copy(),
+    springs: self.springs.copy(),
   }
 }
 
@@ -957,6 +1083,18 @@ pub fn[Msg] ActionTable::dispatch_overlay_dismiss(
 }
 
 ///|
+pub fn[Msg] ActionTable::dispatch_overlay_exit_done(
+  self : ActionTable[Msg],
+  scope : Int32,
+  slot : Int32,
+) -> Msg? {
+  if scope != 0 || slot < 0 || slot >= self.entries.length() {
+    return None
+  }
+  self.entries[slot].overlay_exit_done
+}
+
+///|
 /// Erase `Msg` generic boundary: seals `root`, clears `arena`, lowers the tree
 /// into `@engine.FrameArena` SoA, and returns the frame's `ActionTable[Msg]`.
 pub fn[Msg] lower(
@@ -1048,6 +1186,16 @@ fn[Msg] lower_node(
           arena.set_overlay_layer(idx, lflags, lp_key, anchor)
         None => ()
       }
+      if el.transform is Some(_) || !el.transform_deltas.is_empty() {
+        let base_xf = match el.transform {
+          Some(xf) => xf
+          None => @engine.TransformStyle::default()
+        }
+        arena.set_transform(idx, base_xf, el.transform_deltas)
+      }
+      if !el.springs.is_empty() {
+        arena.set_springs(idx, el.springs)
+      }
       match el.vl_meta {
         Some((row_h, total_rows, first_row, bucket_h, rendered_bucket, _)) =>
           arena.set_virtual_list(
@@ -1092,6 +1240,16 @@ fn[Msg] lower_node(
         Some((lflags, lp_key, anchor)) =>
           arena.set_overlay_layer(idx, lflags, lp_key, anchor)
         None => ()
+      }
+      if el.transform is Some(_) || !el.transform_deltas.is_empty() {
+        let base_xf = match el.transform {
+          Some(xf) => xf
+          None => @engine.TransformStyle::default()
+        }
+        arena.set_transform(idx, base_xf, el.transform_deltas)
+      }
+      if !el.springs.is_empty() {
+        arena.set_springs(idx, el.springs)
       }
       idx
     }

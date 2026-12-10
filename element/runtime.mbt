@@ -258,7 +258,8 @@ pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
     !self.pending_scroll_requests.is_empty() ||
     self.has_pending_streams() ||
     self.pending_overlay_recheck ||
-    self.scene.dirty_flags() != 0U
+    self.scene.dirty_flags() != 0U ||
+    self.scene.has_active_springs()
   )
 }
 
@@ -918,6 +919,7 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
     self.pending_actions = lower(root, self.arena)
     self.scene.reconcile(self.arena)
     self.scene.sync_cold_after_reconcile(self.arena, prev_focus)
+    self.scene.sync_springs_after_reconcile(self.arena)
     if self.captured_msg is Some(_) &&
       !self.scene.captured_pointer().is_present() {
       self.captured_msg = None
@@ -1248,7 +1250,10 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
       InsideOverlay | PassThrough => ()
     }
   }
-  match self.scene.apply_pointer(seq_id, phase, x_pt, y_pt) {
+  let prev_hovered = self.scene.hovered_id()
+  let ptr_outcome = self.scene.apply_pointer(seq_id, phase, x_pt, y_pt)
+  self.scene.sync_hover_latch_after_pointer(phase, x_pt, y_pt, prev_hovered)
+  match ptr_outcome {
     Captured(cid, scope, slot) =>
       if self.scene.is_node_interactive_in_stack(cid) {
         self.scene.record_roving_focus()
@@ -1507,11 +1512,12 @@ pub fn[
           seq_id, phase, button, modifiers, x_pt, y_pt, work_map, list_active_work,
           shaper, host,
         )
-      Scroll(_, ev_ns, phase, momentum, precise, _, x_pt, y_pt, dx_pt, dy_pt) => {
-        let _ = self.scene.apply_scroll(
-          ev_ns, phase, momentum, precise, x_pt, y_pt, dx_pt, dy_pt,
-        )
-      }
+      Scroll(_, ev_ns, phase, momentum, precise, _, x_pt, y_pt, dx_pt, dy_pt) =>
+        if self.scene.apply_scroll(
+            ev_ns, phase, momentum, precise, x_pt, y_pt, dx_pt, dy_pt,
+          ) {
+          self.scene.clear_hover_latch()
+        }
       Key(
         _,
         _,
@@ -2019,26 +2025,72 @@ pub fn[
           self.place_overlays_with_anchor_lost(
             work_map, list_active_work, shaper, host,
           )
+          // Re-materialize read-only text overlay if AnchorLost triggered reconcile/layout.
+          if self.ime_owner.is_present() {
+            match self.get_text_input_action(self.ime_owner) {
+              Some(final_act) =>
+                geom_candidate = self.scene.apply_text_edit_overlay(
+                  self.ime_owner,
+                  final_act.value,
+                  final_act.overlay_style,
+                  true,
+                  false,
+                  self.viewport_w_pt,
+                  self.viewport_h_pt,
+                  shaper,
+                )
+              None => geom_candidate = None
+            }
+          } else {
+            geom_candidate = None
+          }
         }
       }
       None => ()
     }
   }
 
-  // 4. Encode -> submit (only if DIRTY_PAINT || DIRTY_SCROLL and not occluded)
+  // 3.7 Synchronize logical spring targets (BEFORE occlusion early-return so messages processed
+  // while occluded start/retarget at `now_ns` and clear stale `TerminalAwaitingAccept` markers).
+  self.scene.sync_spring_targets(now_ns)
+
+  // 4. Encode -> submit (skip when occluded; keep active springs suspended until WindowExposed)
   if self.occluded {
     return None
   }
+
+  // Evaluate closed-form springs & build sparse candidate_paints / candidate_local_xforms
+  // (also marks DIRTY_PAINT whenever any Running or TerminalAwaitingAccept channel exists).
+  let _ = self.scene.evaluate_springs_and_xforms(now_ns)
+
   let dirty = self.scene.dirty_flags()
   if (dirty & (@engine.dirty_paint | @engine.dirty_scroll)) == 0U {
     return None
   }
-  let pkt = self.scene.encode(
+
+  // Pure read-only presented caret materialization (`M(text_anchor) + local_caret.origin`, 1.0x size).
+  geom_candidate = self.scene.materialize_presented_caret(
+    self.ime_owner,
+    geom_candidate,
     self.viewport_w_pt,
     self.viewport_h_pt,
-    self.scale_factor,
-    self.clear_color,
   )
+
+  let pkt = if self.scene.needs_presented_encode() {
+    self.scene.encode_presented(
+      self.viewport_w_pt,
+      self.viewport_h_pt,
+      self.scale_factor,
+      self.clear_color,
+    )
+  } else {
+    self.scene.encode(
+      self.viewport_w_pt,
+      self.viewport_h_pt,
+      self.scale_factor,
+      self.clear_color,
+    )
+  }
   // Keep a private defensive snapshot before handing `pkt` to `submit`, so neither a
   // submit callback retaining/mutating `pkt` nor a getter caller can alias stored bytes.
   let pkt_snapshot = clone_packet_bytes(pkt)
@@ -2047,16 +2099,32 @@ pub fn[
   if res is Accepted {
     self.accepted_actions = self.pending_actions
     self.last_accepted_packet = Some(pkt_snapshot)
-    // Geometry channel publishes STRICTLY after SubmitResult::Accepted!
+  }
+  // Single atomic post-submit settlement: commits springs, publishes accepted hits & layers ONCE
+  // with `accepted_local_xforms`, and refreshes hover ONCE via `refresh_hover_presented()`.
+  self.scene.on_submit_result_presented(
+    res,
+    self.viewport_w_pt,
+    self.viewport_h_pt,
+  )
+  if res is Accepted {
+    self.scene.publish_accepted_keymap()
+    // Geometry channel publishes STRICTLY after SubmitResult::Accepted (including visibility-only changes)!
     if self.ime_owner.is_present() {
       match geom_candidate {
         Some(cg) => {
-          let next_g = (self.ime_session_id, cg.caret_utf16, cg.rect_pt, true)
+          let next_g = (
+            self.ime_session_id,
+            cg.caret_utf16,
+            cg.rect_pt,
+            cg.visible,
+          )
           let changed = match self.last_synced_geom {
-            Some((prev_s, prev_u, prev_r, _)) =>
+            Some((prev_s, prev_u, prev_r, prev_v)) =>
               prev_s != self.ime_session_id ||
               prev_u != cg.caret_utf16 ||
-              prev_r != cg.rect_pt
+              prev_r != cg.rect_pt ||
+              prev_v != cg.visible
             None => true
           }
           if changed {
@@ -2065,7 +2133,7 @@ pub fn[
               self.ime_session_id,
               cg.caret_utf16,
               cg.rect_pt,
-              true,
+              cg.visible,
             )
           }
         }
@@ -2081,13 +2149,17 @@ pub fn[
           }
       }
     }
-  }
-  self.scene.on_submit_result(res, self.viewport_w_pt, self.viewport_h_pt)
-  if res is Accepted {
-    if self.scene.has_layer_stack() {
-      self.scene.republish_layer_hits(self.viewport_w_pt, self.viewport_h_pt)
+    // Exact-once single-dispatch `on_exit_done`: scan completed Exiting layers in stable order,
+    // skipping None callbacks without breaking, and dispatch at most ONE Some(msg) per Accepted frame.
+    for item in self.scene.completed_exit_layers() {
+      let (layer_id, scope, slot) = item
+      if self.accepted_actions.dispatch_overlay_exit_done(scope, slot)
+        is Some(msg) {
+        self.scene.mark_exit_done_dispatched(layer_id)
+        self.dispatch_msg(msg)
+        break
+      }
     }
-    self.scene.publish_accepted_keymap()
   }
   Some(res)
 }
@@ -2101,7 +2173,7 @@ pub fn[State, Msg] Runtime::apply_need_full_metrics(
   new_scale : Float,
 ) -> Unit {
   let pt_changed = self.set_viewport(new_w_pt, new_h_pt, new_scale)
-  self.scene.on_submit_result(
+  self.scene.on_submit_result_presented(
     NeedFull,
     self.viewport_w_pt,
     self.viewport_h_pt,

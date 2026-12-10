@@ -646,6 +646,13 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     .hover_bg(b_hv)
     .active_bg(btn_active)
     .focus_outline(2.0, focus_ring, offset_pt=1.0)
+    .state_transform(
+      @engine.StateMask::active(),
+      @element.transform_patch().scale(0.96, 0.96),
+    )
+    .spring(Bg, config=@engine.SpringConfig::snappy())
+    .spring(ScaleX, config=@engine.SpringConfig::snappy())
+    .spring(ScaleY, config=@engine.SpringConfig::snappy())
     .on_click(msg)
     .child(@element.text(label, size_pt=11.5, color=b_tc, wrap=false))
   }
@@ -1287,6 +1294,27 @@ fn builtin_script_source(name : String) -> String? {
         "frame 6000 accepted\n" +
         "signal appearance 0",
       )
+    "spring-motion" => {
+      let s =
+        #|# P2.10 gate: deterministic millisecond-stepped closed-form spring motion & convergence
+        #|frame 1_000_000_000 accepted
+        #|frame 1_008_000_000 accepted
+        #|# Trigger Theme Bg spring on toolbar buttons + press-scale spring on wb-btn-theme (x=1040, y=18)
+        #|signal appearance 0
+        #|ptr move x=1040 y=18 seq=1 btn=primary
+        #|ptr down x=1040 y=18 seq=1 btn=primary
+        #|frame 1_016_000_000 accepted
+        #|frame 1_024_000_000 accepted
+        #|ptr up x=1040 y=18 seq=1 btn=primary
+        #|frame 1_032_000_000 accepted
+        #|frame 1_048_000_000 accepted
+        #|frame 1_080_000_000 accepted
+        #|frame 1_160_000_000 accepted
+        #|frame 1_320_000_000 accepted
+        #|frame 2_500_000_000 accepted
+        #|frame 2_508_000_000 accepted
+      Some(s)
+    }
     _ => None
   }
 }
@@ -1299,7 +1327,7 @@ fn run_headless_script(name : String) -> Result[String, String] {
     Some(s) => s
     None =>
       return Err(
-        "unknown script '\{name}' (expected: builtin | ime-scroll-retry | vl-100k | stream-flood | focus-keymap | nested-menu | cmd-palette-ime | theme-hotswap)",
+        "unknown script '\{name}' (expected: builtin | ime-scroll-retry | vl-100k | stream-flood | focus-keymap | nested-menu | cmd-palette-ime | theme-hotswap | spring-motion)",
       )
   }
   let run_once = fn() -> Result[
@@ -1469,6 +1497,26 @@ fn run_headless_script(name : String) -> Result[String, String] {
       if layout_runs != 3 {
         return Err(
           "expected 0 layout_runs added by AppearanceChanged Theme swaps (total == 3), got total layout_runs=\{layout_runs}",
+        )
+      }
+    } else if name == "spring-motion" {
+      if rt.scene().active_spring_count() != 0 {
+        return Err(
+          "expected all springs converged at end of spring-motion, got active=\{rt.scene().active_spring_count()}",
+        )
+      }
+      if rt.needs_tick() {
+        return Err("expected needs_tick() == false after spring convergence")
+      }
+      let (_, layout_runs, encode_runs) = rt.stats()
+      if layout_runs != 1 {
+        return Err(
+          "expected 0 extra layout_runs during spring motion (total == 1), got layout_runs=\{layout_runs}",
+        )
+      }
+      if encode_runs < 6 {
+        return Err(
+          "expected spring-only intermediate frames to encode cleanly, got encode_runs=\{encode_runs}",
         )
       }
     }

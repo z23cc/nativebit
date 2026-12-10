@@ -218,8 +218,16 @@ pub fn[Msg] layer_stack(
         scope_flags = scope_flags | @engine.scope_dismissible
       }
     }
-    let act_opt : ActionEntry[Msg]? = if !is_exiting &&
-      (entry.on_dismiss is Some(_) || entry.on_exit_done is Some(_)) {
+    let act_opt : ActionEntry[Msg]? = if is_exiting {
+      match entry.on_exit_done {
+        Some(_) =>
+          Some({
+            ..ActionEntry::empty(),
+            overlay_exit_done: entry.on_exit_done,
+          })
+        None => None
+      }
+    } else if entry.on_dismiss is Some(_) {
       Some({ ..ActionEntry::empty(), overlay_dismiss: entry.on_dismiss, })
     } else {
       None
@@ -248,6 +256,9 @@ pub fn[Msg] layer_stack(
       keymap_bindings: [],
       is_layer_stack_root: false,
       overlay_meta: Some((lflags, entry.logical_parent_id, anchor)),
+      transform: None,
+      transform_deltas: [],
+      springs: [],
     }
     kids.push(wrapper)
   }
@@ -267,5 +278,8 @@ pub fn[Msg] layer_stack(
     keymap_bindings: [],
     is_layer_stack_root: true,
     overlay_meta: None,
+    transform: None,
+    transform_deltas: [],
+    springs: [],
   }
 }

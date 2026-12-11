@@ -1,0 +1,533 @@
+// Headless Lane B test: 64-bit focus barriers over dual logical windows, VK mapping, Retry
+// geometry proof (TSF + UIA, negative origin, 150% DPI), UIA provider / NBAX validation /
+// stale wrappers / action enqueue / 30 s hysteresis, and the silent 0-tick pump.
+// Links nb_win_{ledger,window,tsf,uia}.cpp + test_stubs_lane_b.cpp.
+
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+
+#include "../nb_win_internal.h"
+
+#include <ole2.h>
+#include <uiautomation.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+
+IRawElementProviderFragmentRoot *nb_win_uia_test_root(NbWinWindowContext *win);
+int32_t nb_win_uia_test_notification_count(NbWinWindowContext *win);
+
+namespace {
+
+const HRESULT kElementNotAvailable = static_cast<HRESULT>(0x80040201UL);
+int g_checks = 0;
+
+void check(bool cond, const char *what, int line) {
+  g_checks += 1;
+  if (!cond) {
+    std::fprintf(stderr, "FAIL (line %d): %s\n", line, what);
+    std::fflush(stderr);
+    std::exit(1);
+  }
+}
+#define CHECK(c) check((c), #c, __LINE__)
+
+uint16_t rd16(const uint8_t *p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+uint32_t rd32(const uint8_t *p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+uint64_t rd64(const uint8_t *p) { return static_cast<uint64_t>(rd32(p)) | (static_cast<uint64_t>(rd32(p + 4)) << 32); }
+
+struct Rec {
+  uint16_t kind = 0;
+  uint32_t window_id = 0;
+  // key
+  uint32_t keycode = 0;
+  uint16_t mods = 0;
+  uint8_t phase = 0;
+  uint8_t flags = 0;
+  std::u16string unmod;
+  uint16_t interp_count = 0;
+  uint32_t session = 0;
+  uint64_t edit_seq = 0;
+  std::vector<uint16_t> interp_tags;
+  std::u16string insert_text;
+  // signal
+  uint32_t skind = 0;
+  uint32_t arg0 = 0;
+};
+
+std::vector<Rec> decode(const std::vector<uint8_t> &b) {
+  std::vector<Rec> out;
+  size_t off = 0;
+  while (off + 16 <= b.size()) {
+    const uint8_t *p = b.data() + off;
+    Rec r;
+    r.kind = rd16(p);
+    const uint16_t len = rd16(p + 2);
+    r.window_id = rd32(p + 4);
+    if (r.kind == 3) {
+      r.keycode = rd32(p + 16);
+      r.mods = rd16(p + 20);
+      r.phase = p[22];
+      r.flags = p[23];
+      const uint16_t ulen = rd16(p + 24);
+      r.interp_count = rd16(p + 26);
+      r.session = rd32(p + 28);
+      r.edit_seq = rd64(p + 32);
+      for (uint16_t i = 0; i < ulen; i++) r.unmod.push_back(static_cast<char16_t>(rd16(p + 40 + 2 * i)));
+      size_t q = 40 + ((static_cast<size_t>(ulen) * 2 + 3) & ~static_cast<size_t>(3));
+      for (uint16_t i = 0; i < r.interp_count; i++) {
+        const uint16_t tag = rd16(p + q);
+        const uint16_t sub = rd16(p + q + 2);
+        r.interp_tags.push_back(tag);
+        if (tag == 0) {
+          const uint16_t n = rd16(p + q + 12);
+          for (uint16_t k = 0; k < n; k++) r.insert_text.push_back(static_cast<char16_t>(rd16(p + q + 16 + 2 * k)));
+        }
+        q += sub;
+      }
+    } else if (r.kind == 4) {
+      r.skind = rd32(p + 16);
+      r.arg0 = rd32(p + 20);
+    }
+    out.push_back(r);
+    off += len;
+  }
+  return out;
+}
+
+struct Polled {
+  NbDispatchEntry e;
+  std::vector<Rec> recs;
+};
+
+std::vector<Polled> poll_all(int64_t app, int32_t wait_ms = 0) {
+  std::vector<Polled> out;
+  NbDispatchEntry entries[64];
+  const int32_t n = nb_host_poll_dispatch(app, wait_ms, entries, 64);
+  for (int32_t i = 0; i < n; i++) {
+    Polled p;
+    p.e = entries[i];
+    if (entries[i].channel == NB_DISPATCH_CHAN_EVENT_RING) {
+      std::vector<uint8_t> buf(65536);
+      int32_t need = 0;
+      const int32_t got =
+          nb_host_take_event_group(app, entries[i].payload_handle, buf.data(), static_cast<int32_t>(buf.size()), &need);
+      CHECK(got > 0);
+      buf.resize(static_cast<size_t>(got));
+      p.recs = decode(buf);
+    }
+    out.push_back(p);
+  }
+  return out;
+}
+
+void drain(int64_t app) {
+  for (int i = 0; i < 16; i++) {
+    std::vector<Polled> v = poll_all(app);
+    for (const Polled &p : v) {
+      if (p.e.barrier_serial != 0) nb_host_ack_barrier(app, p.e.barrier_serial);
+      if (p.e.channel == NB_DISPATCH_CHAN_AX_ACTION) {
+        uint32_t meta[3];
+        uint64_t pk = 0;
+        uint8_t buf[256];
+        int32_t n = 0;
+        (void)nb_host_take_ax_action(app, p.e.payload_handle, meta, &pk, buf, 256, &n);
+      }
+    }
+    if (v.empty()) return;
+  }
+}
+
+uint32_t win_id(int64_t w) { return nb_host_window_id(w); }
+NbWinWindowContext *ctx(int64_t w) { return reinterpret_cast<NbWinWindowContext *>(static_cast<uintptr_t>(w)); }
+
+int32_t submit(int64_t w) {
+  static const uint8_t dummy[64] = {};
+  return nb_host_window_submit_ext(w, dummy, 64, nullptr, 0);
+}
+
+// --- NBAX v1 builder ---------------------------------------------------------------------------
+struct AxNodeSpec {
+  uint64_t pk;
+  int32_t parent;
+  uint32_t role;
+  float x, y, w, h;
+  uint32_t flags;
+  std::u16string label;
+  std::u16string value;  // inline when vmode == 1
+  uint32_t vmode;
+  uint32_t total_cu;  // for unchanged / external
+};
+
+std::vector<uint8_t> build_ax(uint32_t rev, int32_t focused_idx, const std::vector<AxNodeSpec> &nodes) {
+  std::vector<uint8_t> pool;
+  std::vector<NbAxNodeRecord> recs;
+  for (const AxNodeSpec &n : nodes) {
+    NbAxNodeRecord r{};
+    r.packed_id = n.pk;
+    r.parent_idx = n.parent;
+    r.role = n.role;
+    r.x = n.x;
+    r.y = n.y;
+    r.w = n.w;
+    r.h = n.h;
+    r.flags = n.flags | (n.vmode << 4);
+    r.label_off = static_cast<uint32_t>(pool.size());
+    r.label_cu = static_cast<uint32_t>(n.label.size());
+    for (char16_t c : n.label) {
+      pool.push_back(static_cast<uint8_t>(c & 0xFF));
+      pool.push_back(static_cast<uint8_t>(c >> 8));
+    }
+    if (n.vmode == 1) {
+      r.value_off = static_cast<uint32_t>(pool.size());
+      r.value_cu = static_cast<uint32_t>(n.value.size());
+      r.value_total_cu = r.value_cu;
+      for (char16_t c : n.value) {
+        pool.push_back(static_cast<uint8_t>(c & 0xFF));
+        pool.push_back(static_cast<uint8_t>(c >> 8));
+      }
+    } else if (n.vmode >= 2) {
+      r.value_total_cu = n.total_cu;
+    }
+    recs.push_back(r);
+  }
+  const uint32_t pool_off = 32U + 72U * static_cast<uint32_t>(recs.size());
+  NbAxHeader h{};
+  h.magic = NB_AX_MAGIC;
+  h.version = NB_AX_VERSION;
+  h.hdr_bytes = NB_AX_HEADER_BYTES;
+  h.focused_idx = focused_idx;
+  h.node_count = static_cast<uint32_t>(recs.size());
+  h.str_pool_off = pool_off;
+  h.total_bytes = pool_off + static_cast<uint32_t>(pool.size());
+  h.rev_flags = rev;
+  std::vector<uint8_t> out(h.total_bytes);
+  std::memcpy(out.data(), &h, sizeof(h));
+  if (!recs.empty()) std::memcpy(out.data() + 32, recs.data(), recs.size() * sizeof(NbAxNodeRecord));
+  if (!pool.empty()) std::memcpy(out.data() + pool_off, pool.data(), pool.size());
+  return out;
+}
+
+int32_t publish(int64_t w, const std::vector<uint8_t> &b) {
+  return nb_host_window_publish_ax_snapshot(w, b.data(), static_cast<int32_t>(b.size()));
+}
+
+// --- (1) dual logical windows + 64-bit focus barrier ---------------------------------------
+void test_focus_barrier(int64_t app) {
+  const int64_t w1 = nb_win_test_create_logical_window(app, 400, 300, 1.0f);
+  const int64_t w2 = nb_win_test_create_logical_window(app, 400, 300, 1.0f);
+  CHECK(w1 != 0 && w2 != 0 && win_id(w1) != win_id(w2));
+  drain(app);
+  const char16_t a = u'a';
+  const char16_t b = u'b';
+  CHECK(nb_win_test_enqueue_key(app, win_id(w1), 'A', 0, 0, 0, reinterpret_cast<const uint16_t *>(&a), 1) == 1);
+  const uint64_t barrier = nb_win_test_enqueue_focus_barrier(app, win_id(w1), win_id(w2));
+  CHECK(barrier != 0);
+  CHECK(nb_win_test_enqueue_key(app, win_id(w2), 'B', 0, 0, 0, reinterpret_cast<const uint16_t *>(&b), 1) == 1);
+  std::vector<Polled> v = poll_all(app);
+  CHECK(v.size() == 3);
+  CHECK(v[0].recs.size() == 1 && v[0].recs[0].kind == 3 && v[0].recs[0].keycode == 0x00U);
+  CHECK(v[0].recs[0].window_id == win_id(w1) && v[0].e.barrier_serial == 0);
+  CHECK(v[1].recs[0].kind == 4 && v[1].recs[0].skind == 5 && v[1].recs[0].arg0 == 0);
+  CHECK(v[2].recs[0].kind == 4 && v[2].recs[0].skind == 5 && v[2].recs[0].arg0 == 1);
+  CHECK(v[2].e.barrier_serial == barrier && v[2].e.window_id == win_id(w2));
+  // K2 stays blocked while the barrier is outstanding.
+  CHECK(nb_win_ledger_has_pending_barrier(ctx(w1)->app));
+  CHECK(poll_all(app).empty());
+  nb_host_ack_barrier(app, barrier);
+  v = poll_all(app);
+  CHECK(v.size() == 1 && v[0].recs[0].keycode == 0x0BU && v[0].recs[0].window_id == win_id(w2));
+
+  // Retire (exact) path + Tab keydown arms its own barrier.
+  const uint64_t barrier2 = nb_win_test_enqueue_focus_barrier(app, win_id(w2), win_id(w1));
+  CHECK(barrier2 > barrier);
+  CHECK(nb_win_test_enqueue_key(app, win_id(w1), VK_TAB, 0, 0, 0, nullptr, 0) == 1);
+  v = poll_all(app);
+  CHECK(v.size() == 2 && v[1].e.barrier_serial == barrier2);
+  nb_host_retire_barrier(app, barrier2);
+  v = poll_all(app);
+  CHECK(v.size() == 1 && v[0].recs[0].keycode == NB_VK_TAB && v[0].e.barrier_serial > barrier2);
+  nb_host_ack_barrier(app, v[0].e.barrier_serial);
+  CHECK(!nb_win_ledger_has_pending_barrier(ctx(w1)->app));
+
+  // Destroying a window drops its undrained payloads and only its own barriers.
+  CHECK(nb_win_test_enqueue_key(app, win_id(w2), 'B', 0, 0, 0, nullptr, 0) == 1);
+  nb_host_window_destroy(w2);
+  CHECK(poll_all(app).empty());
+  nb_host_window_destroy(w1);
+}
+
+// --- (2) VK mapping + Ctrl+C vs Win+C --------------------------------------------------------
+void test_vk_mapping(int64_t app) {
+  CHECK(nb_win_translate_vk(VK_RETURN, 0) == NB_VK_RETURN);
+  CHECK(nb_win_translate_vk(VK_RETURN, 1) == NB_VK_KEYPAD_ENTER);
+  CHECK(nb_win_translate_vk(VK_DELETE, 1) == NB_VK_FORWARD_DELETE);
+  CHECK(nb_win_translate_vk(VK_BACK, 0) == NB_VK_BACKSPACE);
+  CHECK(nb_win_translate_vk(VK_LEFT, 1) == NB_VK_LEFT && nb_win_translate_vk(VK_RIGHT, 1) == NB_VK_RIGHT);
+  CHECK(nb_win_translate_vk(VK_UP, 1) == NB_VK_UP && nb_win_translate_vk(VK_DOWN, 1) == NB_VK_DOWN);
+  CHECK(nb_win_translate_vk(VK_HOME, 1) == NB_VK_HOME && nb_win_translate_vk(VK_END, 1) == NB_VK_END);
+  CHECK(nb_win_translate_vk(VK_PRIOR, 1) == NB_VK_PAGE_UP && nb_win_translate_vk(VK_NEXT, 1) == NB_VK_PAGE_DOWN);
+  CHECK(nb_win_translate_vk(VK_F1, 0) == NB_VK_F1 && nb_win_translate_vk(VK_F12, 0) == NB_VK_F12);
+  CHECK(nb_win_translate_vk(VK_F5, 0) == NB_VK_F5 && nb_win_translate_vk(VK_F10, 0) == NB_VK_F10);
+  CHECK(nb_win_translate_vk(VK_ESCAPE, 0) == NB_VK_ESCAPE && nb_win_translate_vk(VK_SPACE, 0) == NB_VK_SPACE);
+  CHECK(nb_win_translate_vk('A', 0) == 0x00U && nb_win_translate_vk('C', 0) == 0x08U);
+  CHECK(nb_win_translate_vk('Z', 0) == 0x06U && nb_win_translate_vk('Q', 0) == 0x0CU);
+  CHECK(nb_win_translate_vk('0', 0) == 0x1DU && nb_win_translate_vk('9', 0) == 0x19U);
+  CHECK(nb_win_translate_vk(VK_LWIN, 1) == 0x37U && nb_win_translate_vk(VK_RWIN, 1) == 0x36U);
+  CHECK((nb_win_translate_vk(VK_F24, 0) & 0x80000000U) != 0U);
+
+  const int64_t w = nb_win_test_create_logical_window(app, 400, 300, 1.0f);
+  drain(app);
+  const char16_t c = u'c';
+  CHECK(nb_win_test_enqueue_key(app, win_id(w), 'C', 0, NB_MOD_CTRL, 0, reinterpret_cast<const uint16_t *>(&c), 1));
+  CHECK(nb_win_test_enqueue_key(app, win_id(w), 'C', 0, NB_MOD_META, 0, reinterpret_cast<const uint16_t *>(&c), 1));
+  std::vector<Polled> v = poll_all(app);
+  CHECK(v.size() == 2);
+  const Rec &ctrl_c = v[0].recs[0];
+  const Rec &win_c = v[1].recs[0];
+  CHECK(ctrl_c.keycode == 0x08U && ctrl_c.mods == NB_MOD_CTRL && ctrl_c.unmod == u"c" && ctrl_c.interp_count == 0);
+  CHECK(win_c.keycode == 0x08U && win_c.mods == NB_MOD_META && win_c.unmod == u"c" && win_c.interp_count == 0);
+
+  // With an active IME session plain text becomes an InsertText interp (edit_seq advances);
+  // Ctrl chords never carry text.
+  const uint16_t hello[5] = {'h', 'e', 'l', 'l', 'o'};
+  nb_host_window_sync_ime_model(w, 1, 3, 0, hello, 5, 5, 0, -1, 0);
+  const char16_t x = u'x';
+  CHECK(nb_win_test_enqueue_key(app, win_id(w), 'X', 0, 0, 0, reinterpret_cast<const uint16_t *>(&x), 1));
+  CHECK(nb_win_test_enqueue_key(app, win_id(w), 'C', 0, NB_MOD_CTRL, 0, reinterpret_cast<const uint16_t *>(&c), 1));
+  CHECK(nb_win_test_enqueue_key(app, win_id(w), VK_LEFT, 1, NB_MOD_SHIFT, 0, nullptr, 0));
+  v = poll_all(app);
+  CHECK(v.size() == 3);
+  CHECK(v[0].recs[0].session == 3 && v[0].recs[0].edit_seq == 1 && v[0].recs[0].interp_count == 1);
+  CHECK(v[0].recs[0].interp_tags[0] == 0 && v[0].recs[0].insert_text == u"x");
+  CHECK(v[1].recs[0].interp_count == 0);
+  CHECK(v[2].recs[0].interp_count == 1 && v[2].recs[0].interp_tags[0] == 1);
+  CHECK(nb_host_window_ime_edit_seq(w) == 1);
+  nb_host_window_destroy(w);
+}
+
+// --- (3) Retry geometry proof ------------------------------------------------------------------
+void test_retry_geometry(int64_t app) {
+  const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
+  CHECK(nb_win_test_window_set_origin_px(w, 100, 200, 1.0f) == 1);
+  const uint16_t text[5] = {'h', 'e', 'l', 'l', 'o'};
+  nb_host_window_sync_ime_model(w, 1, 7, 0, text, 5, 5, 0, -1, 0);
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  nb_host_window_sync_ime_geometry(w, 7, 5, 10.0f, 20.0f, 2.0f, 16.0f, 1);
+  const std::vector<AxNodeSpec> n1 = {{0x1001, -1, 2, 10, 20, 50, 30, 1 | 4, u"OK", u"", 0, 0}};
+  CHECK(publish(w, build_ax(1, -1, n1)) == 1);
+  int32_t r[4];
+  uint32_t sess = 0;
+  uint64_t seq = 0;
+  uint32_t rev = 0;
+  CHECK(nb_win_test_query_tsf_caret_screen_rect(w, r, &sess, &seq) == 1);
+  CHECK(r[0] == 110 && r[1] == 220 && r[2] == 112 && r[3] == 236 && sess == 7);
+  CHECK(nb_win_test_query_uia_node_screen_rect(w, 0x1001, r, &rev) == 1);
+  CHECK(r[0] == 110 && r[1] == 220 && r[2] == 160 && r[3] == 250 && rev == 1);
+
+  // Monitor hop to a 150% secondary monitor with a NEGATIVE origin; the next frame Retries.
+  CHECK(nb_win_test_window_set_origin_px(w, -1920, -300, 1.5f) == 1);
+  CHECK(nb_win_test_window_set_next_submit_retry(w, 1) == 1);
+  CHECK(submit(w) == NB_SUBMIT_RETRY);
+  nb_host_window_sync_ime_geometry(w, 7, 5, 40.0f, 50.0f, 2.0f, 16.0f, 1);
+  const std::vector<AxNodeSpec> n2 = {{0x1001, -1, 2, 40, 50, 50, 30, 1 | 4, u"OK", u"", 0, 0}};
+  CHECK(publish(w, build_ax(2, -1, n2)) == 1);
+  // TSF GetTextExt and UIA BoundingRectangle BOTH still report the old Accepted frame.
+  CHECK(nb_win_test_query_tsf_caret_screen_rect(w, r, &sess, &seq) == 1);
+  CHECK(r[0] == 110 && r[1] == 220 && r[2] == 112 && r[3] == 236);
+  CHECK(nb_win_test_query_uia_node_screen_rect(w, 0x1001, r, &rev) == 1);
+  CHECK(r[0] == 110 && r[1] == 220 && r[2] == 160 && r[3] == 250 && rev == 1);
+  // The next Accepted frame switches both atomically to the new monitor geometry.
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  CHECK(nb_win_test_query_tsf_caret_screen_rect(w, r, &sess, &seq) == 1);
+  CHECK(r[0] == -1860 && r[1] == -225 && r[2] == -1857 && r[3] == -201);
+  CHECK(nb_win_test_query_uia_node_screen_rect(w, 0x1001, r, &rev) == 1);
+  CHECK(r[0] == -1860 && r[1] == -225 && r[2] == -1785 && r[3] == -180 && rev == 2);
+  drain(app);
+  nb_host_window_destroy(w);
+}
+
+// --- (4) UIA provider / NBAX validation / stale wrappers / actions / hysteresis -----------------
+void test_uia(int64_t app) {
+  const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  CHECK(nb_host_window_ax_is_active(w) == 0);
+  const std::vector<AxNodeSpec> good = {
+      {0x10, -1, 1, 0, 0, 800, 600, 1, u"root", u"", 0, 0},
+      {0x11, 0, 2, 10, 10, 80, 24, 1 | 4, u"Save", u"", 0, 0},
+      {0x12, 0, 3, 10, 40, 200, 24, 1 | 2 | 8, u"Name", u"abc", 1, 0},
+  };
+  // Strict validator rejections (nothing is mutated).
+  std::vector<uint8_t> bad = build_ax(1, 2, good);
+  bad[0] ^= 0xFF;
+  CHECK(publish(w, bad) == 0);
+  std::vector<AxNodeSpec> dup = good;
+  dup[2].pk = 0x11;
+  CHECK(publish(w, build_ax(1, 2, dup)) == 0);
+  std::vector<AxNodeSpec> parent = good;
+  parent[1].parent = 1;
+  CHECK(publish(w, build_ax(1, 2, parent)) == 0);
+  std::vector<AxNodeSpec> role = good;
+  role[1].role = 11;
+  CHECK(publish(w, build_ax(1, 2, role)) == 0);
+  CHECK(publish(w, build_ax(1, -1, good)) == 0);  // focused flag without focused_idx
+  CHECK(publish(w, build_ax(1, 1, good)) == 0);   // focused_idx parity mismatch
+  std::vector<AxNodeSpec> unch = good;
+  unch[2].vmode = 2;
+  unch[2].total_cu = 3;
+  CHECK(publish(w, build_ax(1, 2, unch)) == 0);  // unchanged without baseline
+  CHECK(publish(w, build_ax(1, 2, good)) == 1);
+  CHECK(publish(w, build_ax(1, 2, good)) == 0);  // duplicate / stale revision
+  CHECK(publish(w, build_ax(2, 2, unch)) == 1);  // unchanged against committed baseline
+  // External (chunked) value staging.
+  const uint16_t big[4] = {'w', 'x', 'y', 'z'};
+  CHECK(nb_host_window_ax_stage_value_chunk(w, 3, 0x12, 0, big, 2, 4) == 1);
+  CHECK(nb_host_window_ax_stage_value_chunk(w, 3, 0x12, 3, big + 2, 1, 4) == 0);  // gap
+  CHECK(nb_host_window_ax_stage_value_chunk(w, 3, 0x12, 2, big + 2, 2, 4) == 1);
+  std::vector<AxNodeSpec> ext = good;
+  ext[2].vmode = 3;
+  ext[2].total_cu = 4;
+  CHECK(publish(w, build_ax(3, 2, ext)) == 1);
+
+  IRawElementProviderFragmentRoot *root = nb_win_uia_test_root(ctx(w));
+  CHECK(root != nullptr);
+  IRawElementProviderFragment *focus = nullptr;
+  CHECK(SUCCEEDED(root->GetFocus(&focus)) && focus != nullptr);
+  CHECK(nb_host_window_ax_is_active(w) == 1);
+  IValueProvider *value = nullptr;
+  CHECK(SUCCEEDED(focus->QueryInterface(__uuidof(IValueProvider), reinterpret_cast<void **>(&value))));
+  BSTR bs = nullptr;
+  CHECK(SUCCEEDED(value->get_Value(&bs)) && bs != nullptr && std::wstring(bs) == L"wxyz");
+  SysFreeString(bs);
+  UiaRect rc{};
+  CHECK(SUCCEEDED(focus->get_BoundingRectangle(&rc)) && rc.left == 10.0 && rc.top == 40.0 && rc.width == 200.0);
+  // Navigate root -> first root node -> first child (the Save button) and Invoke it.
+  IRawElementProviderFragment *frag = nullptr;
+  IRawElementProviderFragment *top = nullptr;
+  CHECK(SUCCEEDED(root->QueryInterface(__uuidof(IRawElementProviderFragment), reinterpret_cast<void **>(&frag))));
+  CHECK(SUCCEEDED(frag->Navigate(NavigateDirection_FirstChild, &top)) && top != nullptr);
+  IRawElementProviderFragment *button = nullptr;
+  CHECK(SUCCEEDED(top->Navigate(NavigateDirection_FirstChild, &button)) && button != nullptr);
+  IInvokeProvider *invoke = nullptr;
+  CHECK(SUCCEEDED(button->QueryInterface(__uuidof(IInvokeProvider), reinterpret_cast<void **>(&invoke))));
+  SAFEARRAY *rid = nullptr;
+  CHECK(SUCCEEDED(button->GetRuntimeId(&rid)) && rid != nullptr);
+  SafeArrayDestroy(rid);
+  CHECK(SUCCEEDED(invoke->Invoke()));
+  CHECK(SUCCEEDED(value->SetValue(L"hi")));
+  std::vector<Polled> v = poll_all(app);
+  CHECK(v.size() == 2);
+  CHECK(v[0].e.channel == NB_DISPATCH_CHAN_AX_ACTION && v[0].e.barrier_serial != 0);
+  uint32_t meta[3];
+  uint64_t pk = 0;
+  uint8_t buf[64];
+  int32_t nbytes = 0;
+  CHECK(nb_host_take_ax_action(app, v[0].e.payload_handle, meta, &pk, buf, 64, &nbytes) == 1);
+  CHECK(meta[0] == NB_AX_ACTION_PRESS && pk == 0x11 && meta[1] == win_id(w) && meta[2] == 3);
+  CHECK(nb_host_take_ax_action(app, v[1].e.payload_handle, meta, &pk, buf, 1, &nbytes) == NB_POLL_BUFFER_TOO_SMALL);
+  CHECK(nb_host_take_ax_action(app, v[1].e.payload_handle, meta, &pk, buf, 64, &nbytes) == 1);
+  CHECK(meta[0] == NB_AX_ACTION_SET_VALUE && pk == 0x12 && nbytes == 2 && buf[0] == 'h' && buf[1] == 'i');
+  nb_host_ack_barrier(app, v[1].e.barrier_serial);
+
+  // A newer snapshot without the button turns its wrapper stale.
+  std::vector<AxNodeSpec> fewer = {good[0], good[2]};
+  CHECK(publish(w, build_ax(4, 1, fewer)) == 1);
+  CHECK(invoke->Invoke() == kElementNotAvailable);
+  CHECK(nb_win_uia_test_notification_count(ctx(w)) >= 1);
+
+  // 30 s hysteresis: invalidation only after 30 s without any UIA query.
+  const uint64_t now = nb_host_now_ns();
+  CHECK(nb_host_window_ax_check_inactivity(w, now + 29000000000ULL) == 0);
+  CHECK(nb_host_window_ax_check_inactivity(w, now + 31000000000ULL) == 1);
+  CHECK(nb_host_window_ax_is_active(w) == 0);
+  BSTR bs2 = nullptr;
+  CHECK(value->get_Value(&bs2) == kElementNotAvailable);
+  // The window root survives and re-activates on the next query.
+  IRawElementProviderFragment *f2 = nullptr;
+  CHECK(SUCCEEDED(root->GetFocus(&f2)) && f2 == nullptr);
+  CHECK(nb_host_window_ax_is_active(w) == 1);
+
+  invoke->Release();
+  button->Release();
+  top->Release();
+  frag->Release();
+  value->Release();
+  focus->Release();
+  nb_host_window_destroy(w);
+  // Wrappers outliving their window stay safe.
+  IRawElementProviderFragment *f3 = nullptr;
+  CHECK(root->GetFocus(&f3) == kElementNotAvailable);
+  root->Release();
+  drain(app);
+}
+
+// --- (5) silent pump: 0 ticks, real sleeping, cross-thread wake --------------------------------
+void test_silent_pump(int64_t app) {
+  const int64_t w = nb_win_test_create_logical_window(app, 400, 300, 1.0f);
+  drain(app);
+  // A pending surface-change notification (e.g. UIA activation) intentionally ends one wait early.
+  (void)poll_all(app, 1);
+  const int32_t ticks0 = nb_win_test_idle_pump_count(app);
+  for (int i = 0; i < 3; i++) {
+    const uint64_t t0 = nb_host_now_ns();
+    CHECK(poll_all(app, 30).empty());
+    CHECK(nb_host_now_ns() - t0 >= 20000000ULL);
+  }
+  CHECK(nb_win_test_idle_pump_count(app) == ticks0);
+  NbWinAppContext *a = ctx(w)->app;
+  std::thread waker([a]() {
+    Sleep(30);
+    nb_win_ledger_push_host_cmd(a, NB_HOST_CMD_MENU_COMMAND, 0, 7, 0, 99, 0.0f, 0.0f, nullptr, 0);
+  });
+  const uint64_t t0 = nb_host_now_ns();
+  std::vector<Polled> v = poll_all(app, 5000);
+  waker.join();
+  CHECK(v.size() == 1 && v[0].e.channel == NB_DISPATCH_CHAN_HOST_CMD);
+  CHECK(nb_host_now_ns() - t0 < 2000000000ULL);
+  uint32_t meta4[4];
+  uint64_t u64 = 0;
+  float xy[2];
+  int32_t sb = 0;
+  CHECK(nb_host_take_host_command(app, v[0].e.payload_handle, meta4, &u64, xy, nullptr, 0, &sb) == 1);
+  CHECK(meta4[0] == NB_HOST_CMD_MENU_COMMAND && meta4[2] == 7 && u64 == 99);
+  CHECK(nb_win_test_idle_pump_count(app) == ticks0);
+
+  // Shell odds and ends: dialogs need a physical window; clipboard round-trips.
+  CHECK(nb_host_dialog_begin(app, w, 1, nullptr, 0) == 0);
+  CHECK(nb_host_menu_set(w, nullptr, 0) == 0);
+  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_MULTI_WINDOW) == 0);
+  CHECK(nb_host_primary_mod(app) == NB_MOD_CTRL);
+  uint32_t versions[6] = {};
+  CHECK(nb_host_protocol_versions(versions) == 1 && versions[0] == 1 && versions[5] == 1);
+  const uint16_t clip[3] = {'n', 0x00E9, 'b'};
+  CHECK(nb_host_clipboard_set_utf16(clip, 3) == 1);
+  uint16_t back[8] = {};
+  CHECK(nb_host_clipboard_get_utf16(back, 8) == 3 && back[1] == 0x00E9);
+  nb_host_window_destroy(w);
+}
+
+}  // namespace
+
+int main() {
+  const int64_t app = nb_host_app_create_warp();
+  CHECK(app != 0);
+  test_focus_barrier(app);
+  test_vk_mapping(app);
+  test_retry_geometry(app);
+  test_uia(app);
+  test_silent_pump(app);
+  nb_host_app_destroy(app);
+  std::printf("checks=%d\nWIN_SHELL_TSF_UIA_TEST_PASS\n", g_checks);
+  return 0;
+}

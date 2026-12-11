@@ -1,0 +1,197 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/windows"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
+}
+
+// Values
+pub fn clipboard_get_text() -> String
+
+pub fn clipboard_set_text(String) -> Bool
+
+pub fn double_click_interval_ns() -> UInt64
+
+pub fn host_flush_stdout() -> Unit
+
+pub fn host_now_ns() -> UInt64
+
+pub fn host_protocol_versions() -> (UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)
+
+pub fn host_thread_cpu_ns() -> UInt64
+
+pub fn translate_vk(UInt32, Bool) -> UInt32
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror HostError {
+  AppInitFailed
+  TargetInitFailed
+  WindowInitFailed
+  EventPollFailed
+  CommandPending
+  SavePngFailed
+  DialogBeginFailed
+}
+
+// Types and methods
+pub struct AppContext {
+  // private fields
+}
+pub fn AppContext::ack_barrier(Self, UInt64) -> Unit
+pub fn AppContext::atlas_evictions(Self) -> UInt32
+pub fn AppContext::begin_file_dialog(Self, NativeWindow, @element.FileDialogKind, @element.FileDialogSpec) -> UInt64 raise HostError
+pub fn AppContext::bump_font_epoch(Self) -> UInt32
+pub fn AppContext::bump_icon_epoch(Self) -> UInt32
+pub fn AppContext::cancel_file_dialog(Self, UInt64) -> Bool
+pub fn AppContext::cancel_quit(Self, UInt64) -> Bool
+pub fn AppContext::caps(Self) -> UInt32
+pub fn AppContext::configure_atlas(Self, Int32, Int32) -> Bool
+pub fn AppContext::confirm_quit(Self, UInt64) -> Bool
+pub fn AppContext::d3d11_available(Self) -> Bool
+pub fn AppContext::destroy(Self) -> Unit
+pub fn AppContext::device_gen(Self) -> UInt32
+pub fn AppContext::font_epoch(Self) -> UInt32
+pub fn AppContext::icon_count(Self) -> Int32
+pub fn AppContext::icon_epoch(Self) -> UInt32
+pub fn AppContext::is_alive(Self) -> Bool
+pub fn AppContext::is_warp(Self) -> Bool
+pub fn AppContext::new() -> Self raise HostError
+pub fn AppContext::new_warp() -> Self raise HostError
+pub fn AppContext::poll_dispatch(Self, wait_ms? : Int32) -> @element.DispatchBatch raise HostError
+pub fn AppContext::poll_events(Self, wait_ms? : Int32) -> Array[@engine.HostEvent] raise HostError
+pub fn AppContext::primary_mod(Self) -> UInt32
+pub fn AppContext::shape_count(Self) -> Int32
+pub fn AppContext::shell_caps(Self) -> UInt32
+pub fn AppContext::test_create_logical_window(Self, Int32, Int32, Float) -> NativeWindow raise HostError
+pub fn AppContext::test_enqueue_focus_barrier(Self, UInt32, UInt32) -> UInt64
+pub fn AppContext::test_enqueue_key(Self, UInt32, UInt32, Bool, UInt32, Int32, String) -> Bool
+pub fn AppContext::test_idle_pump_count(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DomainPolicy {
+  MainShared
+  NewIsolated
+}
+
+pub struct NativeWindow {
+  // private fields
+}
+pub fn NativeWindow::ax_check_inactivity(Self, UInt64) -> Bool
+pub fn NativeWindow::ax_is_active(Self) -> Bool
+pub fn NativeWindow::destroy(Self) -> Unit
+pub fn NativeWindow::discard_ime(Self, UInt32) -> Unit
+pub fn NativeWindow::ime_edit_seq(Self) -> UInt64
+pub fn NativeWindow::is_key(Self) -> Bool
+pub fn NativeWindow::metrics(Self) -> (Int32, Int32, Float)
+pub fn NativeWindow::metrics_gen(Self) -> UInt32
+pub fn NativeWindow::new(AppContext, Bytes, Int32, Int32) -> Self raise HostError
+pub fn NativeWindow::open(AppContext, WindowSpec) -> Self raise HostError
+pub fn NativeWindow::publish_ax_packet(Self, @element.AxEncodedPacket) -> Bool
+pub fn NativeWindow::resource_domain_handle(Self) -> Int64
+pub fn NativeWindow::set_cursor(Self, @element.CursorKind) -> Unit
+pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
+pub fn NativeWindow::set_frame_demand(Self, Bool) -> Unit
+pub fn NativeWindow::set_unified_titlebar(Self, Bool) -> Unit
+pub fn NativeWindow::show(Self) -> Unit
+pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
+pub fn NativeWindow::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
+pub fn NativeWindow::sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect, invalidate_coords? : Bool) -> Unit
+pub fn NativeWindow::sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
+pub fn NativeWindow::test_query_tsf_caret_screen_rect(Self) -> (Int32, Int32, Int32, Int32, UInt32, UInt64)?
+pub fn NativeWindow::test_query_uia_node_screen_rect(Self, UInt64) -> (Int32, Int32, Int32, Int32, UInt32)?
+pub fn NativeWindow::test_set_next_submit_retry(Self, Bool) -> Bool
+pub fn NativeWindow::test_set_origin_px(Self, Int32, Int32, Float) -> Bool
+pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
+pub fn NativeWindow::window_id(Self) -> UInt32
+
+pub struct OffscreenTarget {
+  // private fields
+}
+pub fn OffscreenTarget::destroy(Self) -> Unit
+pub fn OffscreenTarget::new(AppContext, Int32, Int32) -> Self raise HostError
+pub fn OffscreenTarget::new_for_window(NativeWindow, Int32, Int32) -> Self raise HostError
+pub fn OffscreenTarget::read_all_rgba(Self) -> FixedArray[Byte]
+pub fn OffscreenTarget::read_pixel(Self, Int32, Int32) -> @nativebit.Color
+pub fn OffscreenTarget::save_png(Self, Bytes) -> Unit raise HostError
+pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
+pub fn OffscreenTarget::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SurfaceStorageMode {
+  Shared
+  Private
+}
+
+pub struct WinDialogPort {
+  // private fields
+}
+pub fn WinDialogPort::new(AppContext) -> Self
+pub fn WinDialogPort::register(Self, NativeWindow) -> Unit
+pub fn WinDialogPort::unregister(Self, UInt32) -> Unit
+pub impl @element.DialogPort for WinDialogPort
+
+pub struct WinIconPort {
+  // private fields
+}
+pub fn WinIconPort::bump_icon_epoch(Self) -> UInt32
+pub fn WinIconPort::for_window(AppContext, NativeWindow) -> Self
+pub fn WinIconPort::icon_count(Self) -> Int32
+pub fn WinIconPort::new(AppContext) -> Self
+pub fn WinIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
+pub fn WinIconPort::shape_count(Self) -> Int32
+pub impl @engine.IconPort for WinIconPort
+
+pub struct WinSurfacePort {
+  // private fields
+}
+pub fn WinSurfacePort::create(Self, Int32, Int32, storage? : SurfaceStorageMode) -> @engine.SurfaceRef
+pub fn WinSurfacePort::debug_state(Self, @engine.SurfaceRef) -> (Int32, Int32, Int32, Int32, Int32, Int32)?
+pub fn WinSurfacePort::gpu_fill_rgba(Self, @engine.SurfaceRef, @nativebit.Color) -> Bool
+pub fn WinSurfacePort::is_alive(Self, @engine.SurfaceRef) -> Bool
+pub fn WinSurfacePort::new(AppContext) -> Self
+pub fn WinSurfacePort::release(Self, @engine.SurfaceRef) -> Unit
+pub fn WinSurfacePort::resize(Self, @engine.SurfaceRef, Int32, Int32) -> Bool
+pub fn WinSurfacePort::revision(Self, @engine.SurfaceRef) -> UInt64
+pub fn WinSurfacePort::size_px(Self, @engine.SurfaceRef) -> (Int32, Int32)?
+pub fn WinSurfacePort::upload_bgra8(Self, @engine.SurfaceRef, FixedArray[Byte], Int32, Int32, Int32) -> Bool
+pub impl @engine.SurfacePort for WinSurfacePort
+
+pub struct WinTextShaper {
+  // private fields
+}
+pub fn WinTextShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
+pub fn WinTextShaper::for_window(AppContext, NativeWindow) -> Self
+pub fn WinTextShaper::glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
+pub fn WinTextShaper::new(AppContext) -> Self
+pub fn WinTextShaper::utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
+pub impl @engine.TextLayoutPort for WinTextShaper
+
+pub struct WindowAxSync {
+  // private fields
+}
+pub fn WindowAxSync::new() -> Self
+pub fn WindowAxSync::next_wait_ms(Self, UInt64, Int32) -> Int32
+pub fn[State, Msg] WindowAxSync::sync(Self, NativeWindow, @element.Runtime[State, Msg], UInt64) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowRole {
+  Peer
+  AuxiliaryNonactivating
+}
+
+pub(all) struct WindowSpec {
+  title_utf8 : Bytes
+  width_pt : Int32
+  height_pt : Int32
+  role : WindowRole
+  domain_policy : DomainPolicy
+  owner_window_id : UInt32
+}
+
+// Type aliases
+
+// Traits

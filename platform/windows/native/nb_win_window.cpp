@@ -1,0 +1,1588 @@
+// Windows x64 host (Lane B): Win32 STA shell. PerMonitorV2 DPI, zero-reentry WndProc,
+// fused titlebar (WM_NCCALCSIZE / WM_NCHITTEST), 0-tick message pump, clipboard,
+// non-blocking IFileDialog (NBDG v1) and the logical (HWND-less) test window hooks.
+
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+
+#include "nb_win_internal.h"
+
+#include <dwmapi.h>
+#include <objbase.h>
+#include <shobjidl.h>
+#include <windowsx.h>
+
+#include <cmath>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+
+// ---------------------------------------------------------------------------
+// Lane B private cross-TU hooks.
+// ---------------------------------------------------------------------------
+void nb_win_ledger_push_pointer(
+    NbWinAppContext *app, uint32_t win_id, uint32_t seq_id, uint8_t phase, uint8_t button,
+    uint16_t modifiers, float x_pt, float y_pt);
+void nb_win_ledger_push_scroll(
+    NbWinAppContext *app, uint32_t win_id, uint8_t scroll_phase, uint8_t momentum_phase,
+    uint8_t precise, uint16_t modifiers, float x_pt, float y_pt, float dx_pt, float dy_pt);
+uint64_t nb_win_ledger_push_signal(
+    NbWinAppContext *app, uint32_t win_id, uint32_t skind, uint32_t arg0, float arg1, float arg2,
+    bool is_barrier);
+void nb_win_ledger_purge_window(NbWinAppContext *app, uint32_t window_id, uint32_t new_session_id);
+bool nb_win_ledger_is_busy(NbWinAppContext *app);
+size_t nb_win_ledger_entry_count(NbWinAppContext *app);
+HANDLE nb_win_ledger_wake_handle(NbWinAppContext *app);
+uint64_t nb_win_ledger_request_quit(NbWinAppContext *app);
+
+void nb_win_tsf_emit_key(
+    NbWinWindowContext *win, uint32_t keycode, uint16_t mods, uint8_t phase,
+    const uint32_t *selectors, size_t selector_count, const uint16_t *text, size_t text_len,
+    const uint16_t *unmod, size_t unmod_len);
+void nb_win_tsf_on_submit_begin(NbWinWindowContext *win);
+void nb_win_tsf_on_window_moved(NbWinWindowContext *win);
+void nb_win_uia_on_submit_begin(NbWinWindowContext *win);
+void nb_win_uia_on_window_moved(NbWinWindowContext *win);
+void nb_win_uia_on_live_sizing_end(NbWinWindowContext *win);
+
+namespace {
+
+constexpr wchar_t kWindowClassName[] = L"NativeBitWin32Window";
+constexpr wchar_t kClipboardClassName[] = L"NativeBitWin32Clipboard";
+
+struct NbBlockedKey {
+  uint32_t window_id = 0U;
+  uint32_t vk = 0U;
+  uint32_t extended = 0U;
+  uint32_t mods = 0U;
+  int32_t phase = 0;
+  std::vector<uint16_t> text;
+};
+
+struct NbDialogRec {
+  uint32_t window_id = 0U;
+  uint32_t kind = 0U;
+  bool pending = true;
+  uint32_t status = 0U;
+  DWORD thread_id = 0U;
+  std::vector<std::string> paths;
+};
+
+// Shared between the UI thread and IFileDialog worker STAs. `app` is nulled on app destroy so
+// late worker completions never touch a freed AppContext. The hub lock is never acquired while
+// holding windows_lock / ledger_lock.
+struct NbDialogHub {
+  SRWLOCK lock = SRWLOCK_INIT;
+  NbWinAppContext *app = nullptr;
+  uint64_t next_req_id = 0ULL;
+  std::map<uint64_t, NbDialogRec> recs;
+};
+
+struct NbShellApp {
+  std::deque<NbBlockedKey> blocked_keys;
+  std::shared_ptr<NbDialogHub> dialogs;
+  std::atomic<uint64_t> surface_serial{0ULL};
+  uint64_t seen_surface_serial = 0ULL;
+};
+
+struct NbWindowExtra {
+  uint32_t active_seq[3] = {0U, 0U, 0U};
+  int32_t cursor_kind = 0;
+  bool tracking_leave = false;
+  bool pointer_inside = false;
+  bool in_dpi_change = false;
+};
+
+SRWLOCK g_shell_lock = SRWLOCK_INIT;
+std::unordered_map<NbWinAppContext *, NbShellApp *> g_shell_apps;
+std::unordered_map<NbWinWindowContext *, NbWindowExtra> g_window_extras;
+
+SRWLOCK g_clip_lock = SRWLOCK_INIT;
+std::vector<uint16_t> g_clip_fallback;
+bool g_clip_fallback_valid = false;
+
+NbShellApp *nb_shell(NbWinAppContext *app) {
+  if (app == nullptr) return nullptr;
+  NbWinSrwWriteGuard g(&g_shell_lock);
+  auto it = g_shell_apps.find(app);
+  if (it != g_shell_apps.end()) return it->second;
+  NbShellApp *s = new NbShellApp();
+  s->dialogs = std::make_shared<NbDialogHub>();
+  s->dialogs->app = app;
+  g_shell_apps[app] = s;
+  return s;
+}
+
+NbWindowExtra &nb_extra(NbWinWindowContext *win) {
+  NbWinSrwWriteGuard g(&g_shell_lock);
+  return g_window_extras[win];
+}
+
+NbWinWindowContext *nb_win_from_handle(int64_t h) {
+  return reinterpret_cast<NbWinWindowContext *>(static_cast<uintptr_t>(h));
+}
+
+NbWinAppContext *nb_app_from_handle(int64_t h) {
+  return reinterpret_cast<NbWinAppContext *>(static_cast<uintptr_t>(h));
+}
+
+void nb_bump_metrics_gen(NbWinWindowContext *win) {
+  uint32_t g = win->metrics_gen.load() + 1U;
+  if (g == 0U) g = 1U;
+  win->metrics_gen.store(g);
+}
+
+void nb_emit_viewport(NbWinWindowContext *win) {
+  nb_win_ledger_push_signal(
+      win->app, win->window_id, 4U, static_cast<uint32_t>(win->width_px),
+      static_cast<float>(win->height_px), win->scale_factor, false);
+}
+
+std::wstring nb_utf8_to_wide(const uint8_t *s, int32_t len) {
+  if (s == nullptr || len <= 0) return std::wstring();
+  const int n = MultiByteToWideChar(CP_UTF8, 0, reinterpret_cast<const char *>(s), len, nullptr, 0);
+  if (n <= 0) return std::wstring();
+  std::wstring w(static_cast<size_t>(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, reinterpret_cast<const char *>(s), len, &w[0], n);
+  return w;
+}
+
+std::string nb_wide_to_utf8(const wchar_t *w) {
+  if (w == nullptr || w[0] == L'\0') return std::string();
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+  if (n <= 1) return std::string();
+  std::string s(static_cast<size_t>(n), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+  s.resize(static_cast<size_t>(n - 1));
+  return s;
+}
+
+uint16_t nb_current_mods() {
+  uint16_t m = 0U;
+  if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) m = static_cast<uint16_t>(m | NB_MOD_SHIFT);
+  if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) m = static_cast<uint16_t>(m | NB_MOD_CTRL);
+  if ((GetKeyState(VK_MENU) & 0x8000) != 0) m = static_cast<uint16_t>(m | NB_MOD_ALT);
+  if ((GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0) {
+    m = static_cast<uint16_t>(m | NB_MOD_META);
+  }
+  return m;
+}
+
+HCURSOR nb_cursor_for_kind(int32_t k) {
+  // IDC_IBEAM / IDC_HAND / IDC_ARROW as explicit wide resources (independent of UNICODE).
+  const WORD id = (k == 1) ? 32513U : ((k == 2) ? 32649U : 32512U);
+  return LoadCursorW(nullptr, MAKEINTRESOURCEW(id));
+}
+
+bool nb_is_modifier_vk(uint32_t vk) {
+  switch (vk) {
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+    case VK_MENU: case VK_LMENU: case VK_RMENU:
+    case VK_LWIN: case VK_RWIN: case VK_CAPITAL:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Maps editing/navigation keys onto the frozen NSStandardKeyBindings selector codes.
+size_t nb_selectors_for_key(uint32_t vk, uint16_t mods, uint32_t *out) {
+  const bool shift = (mods & NB_MOD_SHIFT) != 0U;
+  const bool ctrl = (mods & NB_MOD_CTRL) != 0U;
+  const bool meta = (mods & NB_MOD_META) != 0U;
+  if (meta) return 0U;
+  uint32_t code = 0U;
+  switch (vk) {
+    case VK_LEFT: code = shift ? 13U : (ctrl ? 20U : 1U); break;
+    case VK_RIGHT: code = shift ? 14U : (ctrl ? 21U : 2U); break;
+    case VK_UP: code = shift ? 15U : 3U; break;
+    case VK_DOWN: code = shift ? 16U : 4U; break;
+    case VK_HOME: code = shift ? 22U : 11U; break;
+    case VK_END: code = shift ? 23U : 12U; break;
+    case VK_BACK: code = ctrl ? 17U : 5U; break;
+    case VK_DELETE: code = ctrl ? 18U : 6U; break;
+    case VK_RETURN: code = ctrl ? 0U : 7U; break;
+    case VK_TAB: code = ctrl ? 0U : (shift ? 9U : 8U); break;
+    case VK_ESCAPE: code = 10U; break;
+    default: break;
+  }
+  if (code == 0U) return 0U;
+  out[0] = code;
+  return 1U;
+}
+
+void nb_derive_unmod(uint32_t vk, std::vector<uint16_t> &out) {
+  if (vk >= 'A' && vk <= 'Z') {
+    out.push_back(static_cast<uint16_t>(vk - 'A' + 'a'));
+  } else if (vk >= '0' && vk <= '9') {
+    out.push_back(static_cast<uint16_t>(vk));
+  } else if (vk == VK_SPACE) {
+    out.push_back(0x20U);
+  }
+}
+
+// Single choke point for physical (WndProc) and injected (test) keys.
+void nb_encode_key(
+    NbWinWindowContext *win,
+    uint32_t vk,
+    uint32_t extended,
+    uint16_t mods,
+    uint8_t phase,
+    const uint16_t *chars,
+    size_t nchars,
+    const uint16_t *unmod,
+    size_t nunmod) {
+  const uint32_t keycode = nb_win_translate_vk(vk, extended);
+  uint32_t sels[1] = {0U};
+  size_t nsel = 0U;
+  std::vector<uint16_t> text;
+  if (phase != 1U) {
+    nsel = nb_selectors_for_key(vk, mods, sels);
+    const bool ctrl = (mods & NB_MOD_CTRL) != 0U;
+    const bool alt = (mods & NB_MOD_ALT) != 0U;
+    const bool meta = (mods & NB_MOD_META) != 0U;
+    // AltGr arrives as Ctrl+Alt and legitimately produces text; Ctrl / Win chords never do.
+    const bool text_ok = !meta && (!ctrl || alt);
+    if (text_ok && chars != nullptr) {
+      for (size_t i = 0; i < nchars; i++) {
+        const uint16_t c = chars[i];
+        if (c < 0x20U || c == 0x7FU) continue;
+        text.push_back(c);
+      }
+    }
+  }
+  std::vector<uint16_t> derived;
+  if (unmod == nullptr || nunmod == 0U) {
+    nb_derive_unmod(vk, derived);
+    unmod = derived.data();
+    nunmod = derived.size();
+  }
+  nb_win_tsf_emit_key(
+      win, keycode, mods, phase, sels, nsel, text.data(), text.size(), unmod, nunmod);
+}
+
+NbWinWindowContext *nb_find_window(NbWinAppContext *app, uint32_t window_id) {
+  NbWinSrwReadGuard g(&app->windows_lock);
+  auto it = app->windows.find(window_id);
+  if (it == app->windows.end() || it->second == nullptr || !it->second->alive) return nullptr;
+  return it->second;
+}
+
+void nb_drain_blocked_keys(NbWinAppContext *app) {
+  NbShellApp *sh = nb_shell(app);
+  for (;;) {
+    if (nb_win_ledger_has_pending_barrier(app)) return;
+    NbBlockedKey k;
+    {
+      NbWinSrwWriteGuard g(&g_shell_lock);
+      if (sh->blocked_keys.empty()) return;
+      k = std::move(sh->blocked_keys.front());
+      sh->blocked_keys.pop_front();
+    }
+    NbWinWindowContext *win = nb_find_window(app, k.window_id);
+    if (win == nullptr) continue;
+    nb_encode_key(
+        win, k.vk, k.extended, static_cast<uint16_t>(k.mods & 0xFFFFU),
+        static_cast<uint8_t>(k.phase), k.text.data(), k.text.size(),
+        k.text.empty() ? nullptr : k.text.data(), k.text.size());
+  }
+}
+
+// --- DPI / metrics ---------------------------------------------------------------------------
+
+void nb_ensure_process_dpi_awareness() {
+  static std::atomic<bool> done{false};
+  if (done.exchange(true)) return;
+  HMODULE user32 = GetModuleHandleW(L"user32.dll");
+  if (user32 == nullptr) return;
+  using SetCtxFn = BOOL(WINAPI *)(DPI_AWARENESS_CONTEXT);
+  FARPROC proc = GetProcAddress(user32, "SetProcessDpiAwarenessContext");
+  if (proc == nullptr) return;
+  SetCtxFn fn = nullptr;
+  static_assert(sizeof(fn) == sizeof(proc), "function pointer size");
+  std::memcpy(&fn, &proc, sizeof(fn));
+  (void)fn(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+}
+
+float nb_scale_for_hwnd(HWND hwnd) {
+  const UINT dpi = (hwnd != nullptr) ? GetDpiForWindow(hwnd) : 96U;
+  return (dpi > 0U) ? static_cast<float>(dpi) / 96.0f : 1.0f;
+}
+
+// Re-reads the HWND client metrics; bumps metrics_gen at most once and emits ViewportChanged.
+bool nb_sync_metrics(NbWinWindowContext *win, bool emit) {
+  if (win == nullptr || win->hwnd == nullptr) return false;
+  RECT rc{};
+  GetClientRect(win->hwnd, &rc);
+  int32_t w = static_cast<int32_t>(rc.right - rc.left);
+  int32_t h = static_cast<int32_t>(rc.bottom - rc.top);
+  if (w < 1) w = 1;
+  if (h < 1) h = 1;
+  const float s = nb_scale_for_hwnd(win->hwnd);
+  POINT o{0, 0};
+  ClientToScreen(win->hwnd, &o);
+  const bool moved = (o.x != win->client_origin_x_px || o.y != win->client_origin_y_px);
+  win->client_origin_x_px = static_cast<int32_t>(o.x);
+  win->client_origin_y_px = static_cast<int32_t>(o.y);
+  const bool changed =
+      (w != win->width_px || h != win->height_px || std::fabs(s - win->scale_factor) > 1e-4f);
+  win->width_px = w;
+  win->height_px = h;
+  win->scale_factor = s;
+  if (changed) nb_bump_metrics_gen(win);
+  if (changed && emit) nb_emit_viewport(win);
+  if (moved && !changed) {
+    nb_win_tsf_on_window_moved(win);
+    nb_win_uia_on_window_moved(win);
+  }
+  return changed;
+}
+
+int32_t nb_frame_px(UINT dpi, int metric) {
+  return static_cast<int32_t>(
+      GetSystemMetricsForDpi(metric, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi));
+}
+
+bool nb_is_maximized(HWND hwnd) {
+  WINDOWPLACEMENT wp{};
+  wp.length = sizeof(wp);
+  return GetWindowPlacement(hwnd, &wp) != 0 && wp.showCmd == SW_SHOWMAXIMIZED;
+}
+
+void nb_apply_frame_margins(NbWinWindowContext *win) {
+  if (win->hwnd == nullptr) return;
+  MARGINS m{0, 0, win->unified_titlebar ? 1 : 0, 0};
+  (void)DwmExtendFrameIntoClientArea(win->hwnd, &m);
+}
+
+// --- Pointer ---------------------------------------------------------------------------------
+
+uint32_t nb_alloc_pointer_seq(NbWinAppContext *app) {
+  uint32_t s = app->next_pointer_seq_id.fetch_add(1U);
+  if (s == 0U) s = app->next_pointer_seq_id.fetch_add(1U);
+  return s;
+}
+
+uint16_t nb_mods_from_mk(WPARAM wp) {
+  uint16_t m = 0U;
+  if ((wp & MK_SHIFT) != 0U) m = static_cast<uint16_t>(m | NB_MOD_SHIFT);
+  if ((wp & MK_CONTROL) != 0U) m = static_cast<uint16_t>(m | NB_MOD_CTRL);
+  if ((GetKeyState(VK_MENU) & 0x8000) != 0) m = static_cast<uint16_t>(m | NB_MOD_ALT);
+  if ((GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0) {
+    m = static_cast<uint16_t>(m | NB_MOD_META);
+  }
+  return m;
+}
+
+void nb_pointer_button(NbWinWindowContext *win, int btn, bool down, WPARAM wp, LPARAM lp) {
+  NbWindowExtra &ex = nb_extra(win);
+  const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
+  const float x = static_cast<float>(GET_X_LPARAM(lp)) / s;
+  const float y = static_cast<float>(GET_Y_LPARAM(lp)) / s;
+  uint32_t seq = 0U;
+  const size_t bi = static_cast<size_t>(btn);
+  if (down) {
+    seq = nb_alloc_pointer_seq(win->app);
+    ex.active_seq[bi] = seq;
+    SetCapture(win->hwnd);
+  } else {
+    seq = ex.active_seq[bi];
+    ex.active_seq[bi] = 0U;
+    if (ex.active_seq[0] == 0U && ex.active_seq[1] == 0U && ex.active_seq[2] == 0U &&
+        GetCapture() == win->hwnd) {
+      ReleaseCapture();
+    }
+  }
+  nb_win_ledger_push_pointer(
+      win->app, win->window_id, seq, down ? 0U : 2U, static_cast<uint8_t>(btn), nb_mods_from_mk(wp),
+      x, y);
+}
+
+void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp) {
+  NbWindowExtra &ex = nb_extra(win);
+  if (!ex.tracking_leave) {
+    TRACKMOUSEEVENT tme{};
+    tme.cbSize = sizeof(tme);
+    tme.dwFlags = TME_LEAVE;
+    tme.hwndTrack = win->hwnd;
+    ex.tracking_leave = (TrackMouseEvent(&tme) != 0);
+  }
+  ex.pointer_inside = true;
+  uint32_t seq = 0U;
+  uint8_t btn = 0U;
+  for (uint8_t b = 0U; b < 3U; b++) {
+    if (ex.active_seq[b] != 0U) {
+      seq = ex.active_seq[b];
+      btn = b;
+      break;
+    }
+  }
+  const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
+  nb_win_ledger_push_pointer(
+      win->app, win->window_id, seq, 1U, btn, nb_mods_from_mk(wp),
+      static_cast<float>(GET_X_LPARAM(lp)) / s, static_cast<float>(GET_Y_LPARAM(lp)) / s);
+}
+
+void nb_pointer_cancel_all(NbWinWindowContext *win) {
+  NbWindowExtra &ex = nb_extra(win);
+  for (uint8_t b = 0U; b < 3U; b++) {
+    if (ex.active_seq[b] == 0U) continue;
+    nb_win_ledger_push_pointer(win->app, win->window_id, ex.active_seq[b], 3U, b, 0U, 0.0f, 0.0f);
+    ex.active_seq[b] = 0U;
+  }
+}
+
+void nb_wheel(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool horizontal) {
+  POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+  ScreenToClient(win->hwnd, &pt);
+  const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
+  const int delta = GET_WHEEL_DELTA_WPARAM(wp);
+  UINT lines = 3U;
+  (void)SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+  if (lines == 0U || lines > 100U) lines = 3U;
+  const float notches = static_cast<float>(delta) / static_cast<float>(WHEEL_DELTA);
+  const float amount = notches * static_cast<float>(lines) * 16.0f;
+  const uint8_t precise = (delta % WHEEL_DELTA) != 0 ? 1U : 0U;
+  const float dx = horizontal ? amount : 0.0f;
+  const float dy = horizontal ? 0.0f : -amount;
+  nb_win_ledger_push_scroll(
+      win->app, win->window_id, 0U, 0U, precise, nb_mods_from_mk(GET_KEYSTATE_WPARAM(wp)),
+      static_cast<float>(pt.x) / s, static_cast<float>(pt.y) / s, dx, dy);
+}
+
+// --- Keyboard --------------------------------------------------------------------------------
+
+void nb_key_message(NbWinWindowContext *win, UINT msg, WPARAM wp, LPARAM lp) {
+  const uint32_t vk = static_cast<uint32_t>(wp);
+  const bool down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+  if (nb_is_modifier_vk(vk)) return;
+  const uint32_t ext = (static_cast<uint32_t>(lp) >> 24) & 1U;
+  const uint16_t mods = nb_current_mods();
+  std::vector<uint16_t> chars;
+  if (down) {
+    // TranslateMessage already posted the WM_CHAR / WM_SYSCHAR for this key: fold it into the
+    // SAME Key record so no WM_CHAR is ever delivered twice.
+    MSG m;
+    while (PeekMessageW(&m, win->hwnd, WM_CHAR, WM_DEADCHAR, PM_REMOVE)) {
+      if (m.message == WM_CHAR) chars.push_back(static_cast<uint16_t>(m.wParam));
+    }
+    while (PeekMessageW(&m, win->hwnd, WM_SYSCHAR, WM_SYSDEADCHAR, PM_REMOVE)) {
+      if (m.message == WM_SYSCHAR) chars.push_back(static_cast<uint16_t>(m.wParam));
+    }
+  }
+  BYTE state[256] = {};
+  wchar_t buf[8] = {};
+  const UINT scan = (static_cast<UINT>(lp) >> 16) & 0xFFU;
+  // 0x4: do not mutate the kernel keyboard state (dead keys stay intact).
+  int n = ToUnicodeEx(static_cast<UINT>(vk), scan, state, buf, 8, 0x4U, GetKeyboardLayout(0));
+  std::vector<uint16_t> unmod;
+  if (n < 0) n = 1;
+  for (int i = 0; i < n && i < 8; i++) unmod.push_back(static_cast<uint16_t>(buf[i]));
+  const bool repeat = ((static_cast<uint32_t>(lp) >> 30) & 1U) != 0U;
+  const uint8_t phase = down ? (repeat ? 2U : 0U) : 1U;
+  nb_encode_key(
+      win, vk, ext, mods, phase, chars.data(), chars.size(), unmod.empty() ? nullptr : unmod.data(),
+      unmod.size());
+}
+
+// --- WndProc ---------------------------------------------------------------------------------
+
+LRESULT nb_hit_test(NbWinWindowContext *win, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  LRESULT dwm = 0;
+  if (DwmDefWindowProc(hwnd, msg, wp, lp, &dwm)) return dwm;
+  const LRESULT def = DefWindowProcW(hwnd, msg, wp, lp);
+  if (def != HTCLIENT) return def;
+  POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+  ScreenToClient(hwnd, &pt);
+  const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
+  if (win->unified_titlebar && !nb_is_maximized(hwnd)) {
+    const LONG border = static_cast<LONG>(8.0f * s + 0.5f);
+    if (pt.y >= 0 && pt.y < border) {
+      if (pt.x < border) return HTTOPLEFT;
+      if (pt.x >= static_cast<LONG>(win->width_px) - border) return HTTOPRIGHT;
+      return HTTOP;
+    }
+  }
+  if (win->drag_rects_metrics_gen == win->metrics_gen.load()) {
+    const float x = static_cast<float>(pt.x) / s;
+    const float y = static_cast<float>(pt.y) / s;
+    for (const NbWinDragRect &r : win->drag_rects) {
+      if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return HTCAPTION;
+    }
+  }
+  return HTCLIENT;
+}
+
+LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_NCCREATE) {
+    const CREATESTRUCTW *cs = reinterpret_cast<const CREATESTRUCTW *>(lp);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    return DefWindowProcW(hwnd, msg, wp, lp);
+  }
+  NbWinWindowContext *win =
+      reinterpret_cast<NbWinWindowContext *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (win == nullptr || !win->alive || win->app == nullptr) {
+    return DefWindowProcW(hwnd, msg, wp, lp);
+  }
+  LRESULT r = 0;
+  switch (msg) {
+    case WM_NCCALCSIZE:
+      if (wp == TRUE && win->unified_titlebar) {
+        NCCALCSIZE_PARAMS *p = reinterpret_cast<NCCALCSIZE_PARAMS *>(lp);
+        const UINT dpi = GetDpiForWindow(hwnd);
+        const int32_t fx = nb_frame_px(dpi, SM_CXFRAME);
+        const int32_t fy = nb_frame_px(dpi, SM_CYFRAME);
+        p->rgrc[0].left += fx;
+        p->rgrc[0].right -= fx;
+        p->rgrc[0].bottom -= fy;
+        // Maximized windows overhang the monitor by the frame: inset the top too.
+        if (nb_is_maximized(hwnd)) p->rgrc[0].top += fy;
+        return 0;
+      }
+      break;
+    case WM_NCHITTEST:
+      if (win->unified_titlebar || !win->drag_rects.empty()) return nb_hit_test(win, hwnd, msg, wp, lp);
+      break;
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_PAINT: {
+      PAINTSTRUCT ps;
+      BeginPaint(hwnd, &ps);
+      EndPaint(hwnd, &ps);
+      return 0;
+    }
+    case WM_GETOBJECT:
+      if (nb_win_uia_handle_getobject(win, wp, lp, &r)) return r;
+      break;
+    case WM_SETCURSOR:
+      if (LOWORD(lp) == HTCLIENT) {
+        const int32_t k = nb_extra(win).cursor_kind;
+        SetCursor(nb_cursor_for_kind(k));
+        return TRUE;
+      }
+      break;
+    case WM_SETFOCUS:
+      win->is_key = true;
+      (void)nb_win_ledger_begin_focus_barrier(win->app, win->window_id);
+      nb_win_tsf_on_focus_changed(win, true);
+      return 0;
+    case WM_KILLFOCUS:
+      win->is_key = false;
+      (void)nb_win_ledger_push_signal(win->app, win->window_id, 5U, 0U, 0.0f, 0.0f, false);
+      nb_win_tsf_on_focus_changed(win, false);
+      return 0;
+    case WM_CLOSE:
+      // Never destroy behind MoonBit's back: it handles CloseRequested.
+      (void)nb_win_ledger_push_signal(win->app, win->window_id, 1U, 0U, 0.0f, 0.0f, false);
+      return 0;
+    case WM_ENTERSIZEMOVE:
+      win->in_live_sizing = true;
+      return 0;
+    case WM_EXITSIZEMOVE:
+      win->in_live_sizing = false;
+      (void)nb_sync_metrics(win, true);
+      nb_win_d3d11_window_on_resize(win, win->width_px, win->height_px);
+      nb_win_uia_on_live_sizing_end(win);
+      return 0;
+    case WM_SIZE: {
+      if (wp == SIZE_MINIMIZED) {
+        (void)nb_win_ledger_push_signal(win->app, win->window_id, 2U, 0U, 0.0f, 0.0f, false);
+        return 0;
+      }
+      NbWindowExtra &ex = nb_extra(win);
+      if (ex.in_dpi_change) return 0;  // WM_DPICHANGED emits the single coalesced metrics_gen.
+      const bool changed = nb_sync_metrics(win, true);
+      if (changed && !win->in_live_sizing) {
+        nb_win_d3d11_window_on_resize(win, win->width_px, win->height_px);
+      }
+      if (wp == SIZE_RESTORED || wp == SIZE_MAXIMIZED) {
+        (void)nb_win_ledger_push_signal(win->app, win->window_id, 3U, 0U, 0.0f, 0.0f, false);
+      }
+      return 0;
+    }
+    case WM_MOVE:
+      (void)nb_sync_metrics(win, true);
+      return 0;
+    case WM_DPICHANGED: {
+      NbWindowExtra &ex = nb_extra(win);
+      ex.in_dpi_change = true;
+      const RECT *sug = reinterpret_cast<const RECT *>(lp);
+      SetWindowPos(
+          hwnd, nullptr, sug->left, sug->top, sug->right - sug->left, sug->bottom - sug->top,
+          SWP_NOZORDER | SWP_NOACTIVATE);
+      nb_extra(win).in_dpi_change = false;
+      if (nb_sync_metrics(win, true) && !win->in_live_sizing) {
+        nb_win_d3d11_window_on_resize(win, win->width_px, win->height_px);
+      }
+      return 0;
+    }
+    case WM_SETTINGCHANGE:
+      if (lp != 0 && std::wcscmp(reinterpret_cast<const wchar_t *>(lp), L"ImmersiveColorSet") == 0) {
+        DWORD light = 1U;
+        DWORD sz = sizeof(light);
+        (void)RegGetValueW(
+            HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &sz);
+        (void)nb_win_ledger_push_signal(
+            win->app, win->window_id, 0U, light == 0U ? 1U : 0U, 0.0f, 0.0f, false);
+      }
+      break;
+    case WM_KEYDOWN:
+    case WM_KEYUP:
+      if (wp == VK_PROCESSKEY) return 0;  // TSF / IME owns this keystroke.
+      nb_key_message(win, msg, wp, lp);
+      return 0;
+    case WM_SYSKEYDOWN:
+    case WM_SYSKEYUP:
+      nb_key_message(win, msg, wp, lp);
+      // Keep Alt+F4 (close) and Alt+Space (system menu); swallow menu-bar activation (Alt / F10).
+      if (msg == WM_SYSKEYDOWN && (wp == VK_F4 || wp == VK_SPACE)) break;
+      return 0;
+    case WM_CHAR:
+    case WM_SYSCHAR:
+    case WM_DEADCHAR:
+    case WM_SYSDEADCHAR:
+      return 0;  // Folded into the originating key record (or produced via TSF / IMM).
+    case WM_LBUTTONDOWN: nb_pointer_button(win, 0, true, wp, lp); return 0;
+    case WM_LBUTTONUP: nb_pointer_button(win, 0, false, wp, lp); return 0;
+    case WM_RBUTTONDOWN: nb_pointer_button(win, 1, true, wp, lp); return 0;
+    case WM_RBUTTONUP: nb_pointer_button(win, 1, false, wp, lp); return 0;
+    case WM_MBUTTONDOWN: nb_pointer_button(win, 2, true, wp, lp); return 0;
+    case WM_MBUTTONUP: nb_pointer_button(win, 2, false, wp, lp); return 0;
+    case WM_XBUTTONDOWN: nb_pointer_button(win, 2, true, wp, lp); return TRUE;
+    case WM_XBUTTONUP: nb_pointer_button(win, 2, false, wp, lp); return TRUE;
+    case WM_MOUSEMOVE: nb_pointer_move(win, wp, lp); return 0;
+    case WM_MOUSELEAVE: {
+      NbWindowExtra &ex = nb_extra(win);
+      ex.tracking_leave = false;
+      ex.pointer_inside = false;
+      return 0;
+    }
+    case WM_CAPTURECHANGED:
+      if (reinterpret_cast<HWND>(lp) != hwnd) nb_pointer_cancel_all(win);
+      return 0;
+    case WM_MOUSEWHEEL: nb_wheel(win, wp, lp, false); return 0;
+    case WM_MOUSEHWHEEL: nb_wheel(win, wp, lp, true); return 0;
+    default:
+      if (msg >= WM_IME_SETCONTEXT && msg <= WM_IME_KEYUP) {
+        if (nb_win_tsf_handle_imm_message(win, msg, wp, lp, &r)) return r;
+      } else if (msg == WM_IME_STARTCOMPOSITION || msg == WM_IME_ENDCOMPOSITION ||
+                 msg == WM_IME_COMPOSITION) {
+        if (nb_win_tsf_handle_imm_message(win, msg, wp, lp, &r)) return r;
+      }
+      break;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool nb_register_class() {
+  static std::atomic<bool> ok{false};
+  if (ok.load()) return true;
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = nb_wndproc;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.hCursor = nullptr;
+  wc.lpszClassName = kWindowClassName;
+  wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+  if (RegisterClassExW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+  ok.store(true);
+  return true;
+}
+
+void nb_register_window(NbWinWindowContext *win) {
+  NbWinSrwWriteGuard g(&win->app->windows_lock);
+  win->app->windows[win->window_id] = win;
+}
+
+NbWinWindowContext *nb_new_window_ctx(NbWinAppContext *app) {
+  NbWinWindowContext *win = new NbWinWindowContext();
+  win->app = app;
+  win->window_id = app->next_window_id.fetch_add(1U);
+  win->window_gen = app->next_window_gen.fetch_add(1U);
+  return win;
+}
+
+bool nb_has_physical_window(NbWinAppContext *app) {
+  NbWinSrwReadGuard g(&app->windows_lock);
+  for (const auto &kv : app->windows) {
+    if (kv.second != nullptr && kv.second->alive && !kv.second->is_logical_test) return true;
+  }
+  return false;
+}
+
+// --- Dialogs (NBDG v1) -----------------------------------------------------------------------
+
+bool nb_valid_utf8_no_nul(const uint8_t *s, uint32_t n) {
+  uint32_t i = 0U;
+  while (i < n) {
+    const uint8_t c = s[i];
+    if (c == 0U) return false;
+    if (c < 0x80U) {
+      i += 1U;
+      continue;
+    }
+    uint32_t need = 0U;
+    uint32_t cp = 0U;
+    if ((c & 0xE0U) == 0xC0U) {
+      need = 1U;
+      cp = c & 0x1FU;
+    } else if ((c & 0xF0U) == 0xE0U) {
+      need = 2U;
+      cp = c & 0x0FU;
+    } else if ((c & 0xF8U) == 0xF0U) {
+      need = 3U;
+      cp = c & 0x07U;
+    } else {
+      return false;
+    }
+    if (i + need >= n) return false;
+    for (uint32_t k = 1U; k <= need; k++) {
+      const uint8_t cc = s[i + k];
+      if ((cc & 0xC0U) != 0x80U) return false;
+      cp = (cp << 6) | (cc & 0x3FU);
+    }
+    if ((need == 1U && cp < 0x80U) || (need == 2U && cp < 0x800U) || (need == 3U && cp < 0x10000U) ||
+        cp > 0x10FFFFU || (cp >= 0xD800U && cp <= 0xDFFFU)) {
+      return false;
+    }
+    i += need + 1U;
+  }
+  return true;
+}
+
+uint32_t nb_rd_u32(const uint8_t *p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+bool nb_read_lp_utf8(const uint8_t *buf, size_t total, size_t *off, std::wstring *out) {
+  if (*off + 4U > total) return false;
+  const uint32_t slen = nb_rd_u32(buf + *off);
+  *off += 4U;
+  if (slen > 65536U || *off + slen > total) return false;
+  if (!nb_valid_utf8_no_nul(buf + *off, slen)) return false;
+  *out = nb_utf8_to_wide(buf + *off, static_cast<int32_t>(slen));
+  *off += slen;
+  return true;
+}
+
+struct NbDialogJob {
+  std::shared_ptr<NbDialogHub> hub;
+  uint64_t req_id = 0ULL;
+  uint32_t kind = 0U;
+  bool choose_dirs = false;
+  HWND owner = nullptr;
+  std::wstring title;
+  std::wstring prompt;
+  std::wstring default_name;
+  std::wstring default_dir;
+  std::vector<std::wstring> exts;
+};
+
+void nb_dialog_finalize(
+    const std::shared_ptr<NbDialogHub> &hub, uint64_t req_id, uint32_t status,
+    std::vector<std::string> &&paths) {
+  NbWinSrwWriteGuard g(&hub->lock);
+  auto it = hub->recs.find(req_id);
+  if (it == hub->recs.end() || !it->second.pending) return;
+  it->second.pending = false;
+  it->second.status = status;
+  it->second.paths = std::move(paths);
+  if (hub->app != nullptr) {
+    // App-global (window 0) terminal completion: window teardown can never drop a Selected result.
+    nb_win_ledger_push_host_cmd(
+        hub->app, NB_HOST_CMD_DIALOG_COMPLETED, 0U, 0U, status, req_id, 0.0f, 0.0f, nullptr, 0U);
+  }
+}
+
+BOOL CALLBACK nb_close_thread_window(HWND hwnd, LPARAM) {
+  PostMessageW(hwnd, WM_CLOSE, 0, 0);
+  return TRUE;
+}
+
+std::string nb_item_path(IShellItem *item) {
+  std::string out;
+  PWSTR p = nullptr;
+  if (item != nullptr && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p != nullptr) {
+    out = nb_wide_to_utf8(p);
+    CoTaskMemFree(p);
+  }
+  return out;
+}
+
+DWORD WINAPI nb_dialog_thread(LPVOID param) {
+  std::unique_ptr<NbDialogJob> job(static_cast<NbDialogJob *>(param));
+  const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  uint32_t status = 2U;
+  std::vector<std::string> paths;
+  IFileDialog *dlg = nullptr;
+  const bool save = (job->kind == 3U);
+  HRESULT hr = CoCreateInstance(
+      save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+      save ? __uuidof(IFileSaveDialog) : __uuidof(IFileOpenDialog), reinterpret_cast<void **>(&dlg));
+  if (SUCCEEDED(hr) && dlg != nullptr) {
+    FILEOPENDIALOGOPTIONS opts = 0;
+    (void)dlg->GetOptions(&opts);
+    opts |= FOS_FORCEFILESYSTEM;
+    if (!save) {
+      opts |= FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST;
+      if (job->kind == 2U) opts |= FOS_ALLOWMULTISELECT;
+      // IFileOpenDialog cannot pick files and folders at once: can_choose_dirs selects folders.
+      if (job->choose_dirs) opts |= FOS_PICKFOLDERS;
+    }
+    (void)dlg->SetOptions(opts);
+    if (!job->title.empty()) (void)dlg->SetTitle(job->title.c_str());
+    if (!job->prompt.empty()) (void)dlg->SetOkButtonLabel(job->prompt.c_str());
+    if (!job->default_name.empty()) (void)dlg->SetFileName(job->default_name.c_str());
+    if (!job->default_dir.empty()) {
+      IShellItem *folder = nullptr;
+      if (SUCCEEDED(SHCreateItemFromParsingName(
+              job->default_dir.c_str(), nullptr, __uuidof(IShellItem),
+              reinterpret_cast<void **>(&folder))) &&
+          folder != nullptr) {
+        (void)dlg->SetFolder(folder);
+        folder->Release();
+      }
+    }
+    std::wstring pattern;
+    if (!job->exts.empty() && !job->choose_dirs) {
+      for (const std::wstring &e : job->exts) {
+        if (!pattern.empty()) pattern += L";";
+        pattern += L"*.";
+        pattern += e;
+      }
+      COMDLG_FILTERSPEC spec[1] = {{L"Supported files", pattern.c_str()}};
+      (void)dlg->SetFileTypes(1U, spec);
+      if (save) (void)dlg->SetDefaultExtension(job->exts[0].c_str());
+    }
+    hr = dlg->Show(job->owner);
+    if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+      status = 0U;
+    } else if (SUCCEEDED(hr)) {
+      if (job->kind == 2U) {
+        IFileOpenDialog *od = nullptr;
+        IShellItemArray *arr = nullptr;
+        if (SUCCEEDED(dlg->QueryInterface(__uuidof(IFileOpenDialog), reinterpret_cast<void **>(&od))) &&
+            od != nullptr && SUCCEEDED(od->GetResults(&arr)) && arr != nullptr) {
+          DWORD count = 0U;
+          (void)arr->GetCount(&count);
+          for (DWORD i = 0; i < count; i++) {
+            IShellItem *it = nullptr;
+            if (SUCCEEDED(arr->GetItemAt(i, &it)) && it != nullptr) {
+              std::string p = nb_item_path(it);
+              if (!p.empty()) paths.push_back(std::move(p));
+              it->Release();
+            }
+          }
+          arr->Release();
+        }
+        if (od != nullptr) od->Release();
+      } else {
+        IShellItem *it = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&it)) && it != nullptr) {
+          std::string p = nb_item_path(it);
+          if (!p.empty()) paths.push_back(std::move(p));
+          it->Release();
+        }
+      }
+      status = 1U;
+    } else {
+      paths.push_back("dialog_show_failed");
+    }
+    dlg->Release();
+  } else {
+    paths.push_back("dialog_create_failed");
+  }
+  nb_dialog_finalize(job->hub, job->req_id, status, std::move(paths));
+  if (SUCCEEDED(init)) CoUninitialize();
+  return 0U;
+}
+
+void nb_dialog_cancel_for_window(NbWinAppContext *app, uint32_t window_id) {
+  NbShellApp *sh = nb_shell(app);
+  std::vector<uint64_t> reqs;
+  {
+    NbWinSrwReadGuard g(&sh->dialogs->lock);
+    for (const auto &kv : sh->dialogs->recs) {
+      if (kv.second.window_id == window_id && kv.second.pending) reqs.push_back(kv.first);
+    }
+  }
+  for (uint64_t req : reqs) (void)nb_host_dialog_cancel(static_cast<int64_t>(reinterpret_cast<uintptr_t>(app)), req);
+}
+
+HWND nb_clipboard_owner() {
+  thread_local HWND owner = nullptr;
+  if (owner != nullptr) return owner;
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = DefWindowProcW;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.lpszClassName = kClipboardClassName;
+  (void)RegisterClassExW(&wc);
+  owner = CreateWindowExW(
+      0, kClipboardClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr),
+      nullptr);
+  return owner;
+}
+
+bool nb_open_clipboard() {
+  HWND owner = nb_clipboard_owner();
+  for (int i = 0; i < 10; i++) {
+    if (OpenClipboard(owner)) return true;
+    Sleep(5);
+  }
+  return false;
+}
+
+void nb_destroy_window_internal(NbWinWindowContext *win, bool unregister) {
+  if (win == nullptr) return;
+  NbWinAppContext *app = win->app;
+  win->alive = false;
+  if (app != nullptr) {
+    nb_dialog_cancel_for_window(app, win->window_id);
+    nb_win_ledger_purge_window(app, win->window_id, UINT32_MAX);
+  }
+  nb_win_uia_shutdown_window(win);
+  nb_win_tsf_shutdown_window(win);
+  nb_win_d3d11_window_detach(win);
+  if (app != nullptr && unregister) {
+    NbWinSrwWriteGuard g(&app->windows_lock);
+    app->windows.erase(win->window_id);
+  }
+  if (win->hwnd != nullptr) {
+    HWND h = win->hwnd;
+    win->hwnd = nullptr;
+    SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+    DestroyWindow(h);
+  }
+  {
+    NbWinSrwWriteGuard g(&g_shell_lock);
+    g_window_extras.erase(win);
+  }
+  delete win;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Lane B private helpers exported to ledger / tsf / uia.
+// ---------------------------------------------------------------------------
+
+NbWinWindowContext *nb_win_window_find(NbWinAppContext *app, uint32_t window_id) {
+  if (app == nullptr) return nullptr;
+  return nb_find_window(app, window_id);
+}
+
+int32_t nb_win_window_inject_key(
+    NbWinAppContext *app,
+    uint32_t window_id,
+    uint32_t vk,
+    uint32_t extended_flag,
+    uint32_t mods,
+    int32_t phase,
+    const uint16_t *text_utf16,
+    int32_t text_len) {
+  NbWinWindowContext *win = nb_find_window(app, window_id);
+  if (win == nullptr) return 0;
+  NbShellApp *sh = nb_shell(app);
+  bool queue = nb_win_ledger_has_pending_barrier(app);
+  {
+    NbWinSrwWriteGuard g(&g_shell_lock);
+    queue = queue || !sh->blocked_keys.empty();
+    if (queue) {
+      NbBlockedKey k;
+      k.window_id = window_id;
+      k.vk = vk;
+      k.extended = extended_flag;
+      k.mods = mods;
+      k.phase = phase;
+      if (text_utf16 != nullptr && text_len > 0) k.text.assign(text_utf16, text_utf16 + text_len);
+      sh->blocked_keys.push_back(std::move(k));
+    }
+  }
+  if (queue) return 1;
+  nb_encode_key(
+      win, vk, extended_flag, static_cast<uint16_t>(mods & 0xFFFFU), static_cast<uint8_t>(phase),
+      text_utf16, static_cast<size_t>(text_len > 0 ? text_len : 0),
+      (text_utf16 != nullptr && text_len > 0) ? text_utf16 : nullptr,
+      static_cast<size_t>(text_len > 0 ? text_len : 0));
+  return 1;
+}
+
+void nb_win_window_set_key(NbWinAppContext *app, uint32_t window_id, bool key) {
+  NbWinWindowContext *win = nb_find_window(app, window_id);
+  if (win == nullptr) return;
+  win->is_key = key;
+  nb_win_tsf_on_focus_changed(win, key);
+}
+
+// Single-writer pump. Never dequeues OS input while the ledger holds undrained entries or an
+// unacknowledged focus barrier; sleeps in MsgWaitForMultipleObjectsEx (0 ticks when silent).
+void nb_win_window_pump(NbWinAppContext *app, int32_t wait_ms) {
+  if (app == nullptr) return;
+  NbShellApp *sh = nb_shell(app);
+  HANDLE ev = nb_win_ledger_wake_handle(app);
+  if (ev != nullptr) ResetEvent(ev);
+  const bool ui = (app->ui_thread_id == 0U || GetCurrentThreadId() == app->ui_thread_id);
+  auto pump_os = [&]() {
+    if (!ui) return;
+    bool busy = nb_win_ledger_is_busy(app);
+    MSG msg;
+    for (int i = 0; i < 512; i++) {
+      const UINT filter = busy ? (PM_QS_POSTMESSAGE | PM_QS_PAINT | PM_QS_SENDMESSAGE) : 0U;
+      if (!PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE | filter)) break;
+      if (msg.message == WM_QUIT) {
+        (void)nb_win_ledger_request_quit(app);
+        continue;
+      }
+      if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+      if (!busy && nb_win_ledger_has_pending_barrier(app)) busy = true;
+    }
+  };
+  nb_drain_blocked_keys(app);
+  pump_os();
+  if (nb_win_ledger_entry_count(app) > 0U || wait_ms == 0) return;
+  const uint64_t serial = sh->surface_serial.load();
+  if (serial != sh->seen_surface_serial) {
+    sh->seen_surface_serial = serial;
+    return;
+  }
+  DWORD timeout = (wait_ms < 0) ? INFINITE : static_cast<DWORD>(wait_ms);
+  {
+    NbWinSrwReadGuard g(&app->windows_lock);
+    for (const auto &kv : app->windows) {
+      if (kv.second != nullptr && kv.second->alive && kv.second->frame_demand && timeout > 16U) {
+        timeout = 16U;
+      }
+    }
+  }
+  DWORD res = WAIT_TIMEOUT;
+  if (ui) {
+    const DWORD mask = nb_win_ledger_has_pending_barrier(app)
+                           ? (QS_POSTMESSAGE | QS_PAINT | QS_SENDMESSAGE | QS_TIMER)
+                           : QS_ALLINPUT;
+    res = MsgWaitForMultipleObjectsEx(
+        ev != nullptr ? 1U : 0U, ev != nullptr ? &ev : nullptr, timeout, mask, MWMO_INPUTAVAILABLE);
+  } else if (ev != nullptr) {
+    res = WaitForSingleObject(ev, timeout);
+  }
+  if (res == WAIT_TIMEOUT || res == WAIT_FAILED) return;
+  nb_drain_blocked_keys(app);
+  pump_os();
+  if (nb_win_ledger_entry_count(app) == 0U && sh->surface_serial.load() == sh->seen_surface_serial) {
+    app->idle_pump_ticks.fetch_add(1);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// nb_win_internal.h contract owned by nb_win_window.cpp
+// ---------------------------------------------------------------------------
+
+void nb_win_window_cleanup_all_on_app_destroy(NbWinAppContext *app) {
+  if (app == nullptr) return;
+  std::vector<NbWinWindowContext *> wins;
+  {
+    NbWinSrwWriteGuard g(&app->windows_lock);
+    for (auto &kv : app->windows) {
+      if (kv.second != nullptr) wins.push_back(kv.second);
+    }
+    app->windows.clear();
+  }
+  for (NbWinWindowContext *w : wins) nb_destroy_window_internal(w, false);
+  NbShellApp *sh = nullptr;
+  {
+    NbWinSrwWriteGuard g(&g_shell_lock);
+    auto it = g_shell_apps.find(app);
+    if (it != g_shell_apps.end()) {
+      sh = it->second;
+      g_shell_apps.erase(it);
+    }
+  }
+  if (sh == nullptr) return;
+  std::vector<DWORD> threads;
+  {
+    NbWinSrwWriteGuard g(&sh->dialogs->lock);
+    sh->dialogs->app = nullptr;
+    for (auto &kv : sh->dialogs->recs) {
+      if (kv.second.pending) {
+        kv.second.pending = false;
+        if (kv.second.thread_id != 0U) threads.push_back(kv.second.thread_id);
+      }
+    }
+    sh->dialogs->recs.clear();
+  }
+  for (DWORD t : threads) EnumThreadWindows(t, nb_close_thread_window, 0);
+  delete sh;
+}
+
+void nb_win_window_notify_surface_changed(NbWinAppContext *app) {
+  if (app == nullptr) return;
+  nb_shell(app)->surface_serial.fetch_add(1ULL);
+  nb_win_ledger_wake_ui(app);
+}
+
+// ---------------------------------------------------------------------------
+// Public C ABI
+// ---------------------------------------------------------------------------
+
+extern "C" {
+
+int64_t nb_host_window_create_ex(
+    int64_t app_handle,
+    uint32_t role,
+    uint32_t domain_policy,
+    uint32_t owner_window_id,
+    const uint8_t *title_utf8,
+    int32_t title_len,
+    int32_t width_pt,
+    int32_t height_pt) {
+  (void)owner_window_id;
+  NbWinAppContext *app = nb_app_from_handle(app_handle);
+  if (app == nullptr || role != NB_WINDOW_ROLE_PEER || domain_policy != NB_DOMAIN_MAIN_SHARED) {
+    return 0;
+  }
+  // W1 single-window contract (NB_SHELLCAP_MULTI_WINDOW == 0): reject a second physical window.
+  if (nb_has_physical_window(app)) return 0;
+  nb_ensure_process_dpi_awareness();
+  if (!nb_register_class()) return 0;
+  if (app->ui_thread_id == 0U) app->ui_thread_id = GetCurrentThreadId();
+  (void)nb_shell(app);
+  NbWinWindowContext *win = nb_new_window_ctx(app);
+  const std::wstring title = nb_utf8_to_wide(title_utf8, title_len);
+  const DWORD style = WS_OVERLAPPEDWINDOW;
+  HWND hwnd = CreateWindowExW(
+      WS_EX_APPWINDOW, kWindowClassName, title.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, 800,
+      600, nullptr, nullptr, GetModuleHandleW(nullptr), win);
+  if (hwnd == nullptr) {
+    delete win;
+    return 0;
+  }
+  win->hwnd = hwnd;
+  nb_apply_frame_margins(win);
+  SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+  // Size the client area to width_pt x height_pt at this monitor's DPI.
+  const float s = nb_scale_for_hwnd(hwnd);
+  const int32_t want_w = static_cast<int32_t>(std::lround(static_cast<double>(width_pt > 0 ? width_pt : 800) * s));
+  const int32_t want_h = static_cast<int32_t>(std::lround(static_cast<double>(height_pt > 0 ? height_pt : 600) * s));
+  RECT wr{};
+  RECT cr{};
+  GetWindowRect(hwnd, &wr);
+  GetClientRect(hwnd, &cr);
+  SetWindowPos(
+      hwnd, nullptr, 0, 0, want_w + ((wr.right - wr.left) - (cr.right - cr.left)),
+      want_h + ((wr.bottom - wr.top) - (cr.bottom - cr.top)), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  (void)nb_sync_metrics(win, false);
+  nb_register_window(win);
+  nb_win_tsf_init_window(win);
+  nb_win_uia_init_window(win);
+  if (!nb_win_d3d11_window_attach(win)) {
+    nb_destroy_window_internal(win, true);
+    return 0;
+  }
+  return static_cast<int64_t>(reinterpret_cast<uintptr_t>(win));
+}
+
+int64_t nb_host_window_create(
+    int64_t app_handle, const uint8_t *title_utf8, int32_t title_len, int32_t width_pt,
+    int32_t height_pt) {
+  return nb_host_window_create_ex(
+      app_handle, NB_WINDOW_ROLE_PEER, NB_DOMAIN_MAIN_SHARED, 0U, title_utf8, title_len, width_pt,
+      height_pt);
+}
+
+void nb_host_window_destroy(int64_t window_handle) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr) return;
+  nb_destroy_window_internal(win, true);
+}
+
+void nb_host_window_show(int64_t window_handle) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr) return;
+  if (win->hwnd != nullptr) {
+    ShowWindow(win->hwnd, SW_SHOW);
+    SetForegroundWindow(win->hwnd);
+    (void)nb_sync_metrics(win, false);
+  }
+  nb_emit_viewport(win);
+}
+
+uint32_t nb_host_window_id(int64_t window_handle) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  return (win != nullptr) ? win->window_id : 0U;
+}
+
+int64_t nb_host_window_resource_domain(int64_t window_handle) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  return (win != nullptr) ? static_cast<int64_t>(reinterpret_cast<uintptr_t>(win->app)) : 0;
+}
+
+int32_t nb_host_window_is_key(int64_t window_handle) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  return (win != nullptr && win->is_key) ? 1 : 0;
+}
+
+uint32_t nb_host_window_metrics_gen(int64_t window_handle) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  return (win != nullptr) ? win->metrics_gen.load() : 0U;
+}
+
+int32_t nb_host_window_get_metrics(int64_t window_handle, int32_t *out_px_wh, float *out_scale) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr || out_px_wh == nullptr || out_scale == nullptr) return 0;
+  out_px_wh[0] = win->width_px;
+  out_px_wh[1] = win->height_px;
+  out_scale[0] = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
+  return 1;
+}
+
+int32_t nb_host_window_submit_ext(
+    int64_t window_handle,
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr || !win->alive) return NB_SUBMIT_RETRY;
+  nb_win_tsf_on_submit_begin(win);
+  nb_win_uia_on_submit_begin(win);
+  if (win->force_next_submit_retry) {
+    win->force_next_submit_retry = false;
+    return NB_SUBMIT_RETRY;
+  }
+  return nb_win_d3d11_window_submit_ext(win, base_bytes, base_len, sidecar_bytes, sidecar_len);
+}
+
+int32_t nb_host_window_submit(int64_t window_handle, const uint8_t *packet_bytes, int32_t packet_len) {
+  return nb_host_window_submit_ext(window_handle, packet_bytes, packet_len, nullptr, 0);
+}
+
+void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr) return;
+  const int32_t k = (cursor_kind >= 0 && cursor_kind <= 2) ? cursor_kind : 0;
+  NbWindowExtra &ex = nb_extra(win);
+  ex.cursor_kind = k;
+  if (win->hwnd != nullptr && ex.pointer_inside && win->is_key) {
+    SetCursor(nb_cursor_for_kind(k));
+  }
+}
+
+void nb_host_window_set_frame_demand(int64_t window_handle, int32_t active) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr) return;
+  win->frame_demand = (active != 0);
+  if (win->frame_demand) nb_win_ledger_wake_ui(win->app);
+}
+
+void nb_host_window_set_drag_rects(
+    int64_t window_handle, uint32_t metrics_gen, const float *rects_xywh, int32_t rect_count) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr) return;
+  if (metrics_gen != win->metrics_gen.load()) return;  // Stale generation: drop safely.
+  win->drag_rects.clear();
+  win->drag_rects_metrics_gen = metrics_gen;
+  if (rects_xywh == nullptr || rect_count <= 0) return;
+  const int32_t capped = (rect_count > 256) ? 256 : rect_count;
+  for (int32_t i = 0; i < capped; i++) {
+    const size_t b = static_cast<size_t>(i) * 4U;
+    NbWinDragRect r{rects_xywh[b], rects_xywh[b + 1U], rects_xywh[b + 2U], rects_xywh[b + 3U]};
+    if (std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.w) && std::isfinite(r.h) &&
+        r.w > 0.0f && r.h > 0.0f) {
+      win->drag_rects.push_back(r);
+    }
+  }
+}
+
+int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_insets) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr || out_insets == nullptr || win->hwnd == nullptr) return 0;
+  out_insets[0] = win->unified_titlebar ? win->titlebar_height_pt : 0.0f;
+  out_insets[1] = 0.0f;  // Caption buttons live on the right on Windows.
+  return 1;
+}
+
+void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr) return;
+  const bool want = (enabled != 0);
+  if (win->unified_titlebar == want) return;
+  win->unified_titlebar = want;
+  if (win->hwnd != nullptr) {
+    nb_apply_frame_margins(win);
+    SetWindowPos(
+        win->hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+  }
+  nb_bump_metrics_gen(win);
+  nb_emit_viewport(win);
+}
+
+int32_t nb_host_menu_set(int64_t window_handle, const uint8_t *menu_bytes, int32_t menu_len) {
+  (void)window_handle;
+  (void)menu_bytes;
+  (void)menu_len;
+  return 0;
+}
+
+int32_t nb_host_menu_popup(
+    int64_t window_handle, const uint8_t *menu_bytes, int32_t menu_len, float x_pt, float y_pt,
+    uint32_t trigger_seq_id) {
+  (void)window_handle;
+  (void)menu_bytes;
+  (void)menu_len;
+  (void)x_pt;
+  (void)y_pt;
+  (void)trigger_seq_id;
+  return 0;
+}
+
+uint64_t nb_host_dialog_begin(
+    int64_t app_handle, int64_t window_handle, uint32_t kind, const uint8_t *spec_bytes,
+    int32_t spec_len) {
+  NbWinAppContext *app = nb_app_from_handle(app_handle);
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (app == nullptr || win == nullptr || win->app != app || win->hwnd == nullptr ||
+      spec_bytes == nullptr || spec_len < 16 || kind < 1U || kind > 3U) {
+    return 0ULL;
+  }
+  const size_t total = static_cast<size_t>(spec_len);
+  if (nb_rd_u32(spec_bytes) != 0x4E424447U || nb_rd_u32(spec_bytes + 4) != 1U) return 0ULL;
+  const uint32_t flags = nb_rd_u32(spec_bytes + 8);
+  if ((flags & ~1U) != 0U) return 0ULL;
+  const uint32_t ext_count = nb_rd_u32(spec_bytes + 12);
+  if (ext_count > 128U) return 0ULL;
+  std::unique_ptr<NbDialogJob> job(new NbDialogJob());
+  size_t off = 16U;
+  if (!nb_read_lp_utf8(spec_bytes, total, &off, &job->title) ||
+      !nb_read_lp_utf8(spec_bytes, total, &off, &job->prompt) ||
+      !nb_read_lp_utf8(spec_bytes, total, &off, &job->default_name) ||
+      !nb_read_lp_utf8(spec_bytes, total, &off, &job->default_dir)) {
+    return 0ULL;
+  }
+  for (uint32_t i = 0U; i < ext_count; i++) {
+    std::wstring e;
+    if (!nb_read_lp_utf8(spec_bytes, total, &off, &e)) return 0ULL;
+    if (!e.empty()) job->exts.push_back(std::move(e));
+  }
+  if (off != total) return 0ULL;
+  NbShellApp *sh = nb_shell(app);
+  uint64_t req = 0ULL;
+  {
+    NbWinSrwWriteGuard g(&sh->dialogs->lock);
+    for (const auto &kv : sh->dialogs->recs) {
+      if (kv.second.window_id == win->window_id && kv.second.pending) return 0ULL;
+    }
+    if (sh->dialogs->next_req_id == UINT64_MAX) return 0ULL;
+    req = ++sh->dialogs->next_req_id;
+    NbDialogRec rec;
+    rec.window_id = win->window_id;
+    rec.kind = kind;
+    sh->dialogs->recs[req] = std::move(rec);
+  }
+  job->hub = sh->dialogs;
+  job->req_id = req;
+  job->kind = kind;
+  job->choose_dirs = (flags & 1U) != 0U && kind != 3U;
+  job->owner = win->hwnd;
+  DWORD tid = 0U;
+  NbDialogJob *raw = job.release();
+  HANDLE th = CreateThread(nullptr, 0, nb_dialog_thread, raw, 0, &tid);
+  if (th == nullptr) {
+    delete raw;
+    std::vector<std::string> err{"dialog_thread_failed"};
+    nb_dialog_finalize(sh->dialogs, req, 2U, std::move(err));
+    return req;
+  }
+  CloseHandle(th);
+  {
+    NbWinSrwWriteGuard g(&sh->dialogs->lock);
+    auto it = sh->dialogs->recs.find(req);
+    if (it != sh->dialogs->recs.end()) it->second.thread_id = tid;
+  }
+  return req;
+}
+
+int32_t nb_host_dialog_cancel(int64_t app_handle, uint64_t req_id) {
+  NbWinAppContext *app = nb_app_from_handle(app_handle);
+  if (app == nullptr || req_id == 0ULL) return 0;
+  NbShellApp *sh = nb_shell(app);
+  DWORD tid = 0U;
+  {
+    NbWinSrwReadGuard g(&sh->dialogs->lock);
+    auto it = sh->dialogs->recs.find(req_id);
+    if (it == sh->dialogs->recs.end() || !it->second.pending) return 0;
+    tid = it->second.thread_id;
+  }
+  nb_dialog_finalize(sh->dialogs, req_id, 0U, std::vector<std::string>());
+  if (tid != 0U) EnumThreadWindows(tid, nb_close_thread_window, 0);
+  return 1;
+}
+
+int32_t nb_host_dialog_read(
+    int64_t app_handle, uint64_t req_id, uint32_t *out_status, uint32_t *out_count,
+    uint8_t *out_str_buf, int32_t str_cap, int32_t *out_str_bytes) {
+  if (out_str_bytes != nullptr) *out_str_bytes = 0;
+  if (out_status != nullptr) *out_status = 0U;
+  if (out_count != nullptr) *out_count = 0U;
+  NbWinAppContext *app = nb_app_from_handle(app_handle);
+  if (app == nullptr || req_id == 0ULL || str_cap < 0) return NB_POLL_ERROR;
+  NbShellApp *sh = nb_shell(app);
+  NbWinSrwReadGuard g(&sh->dialogs->lock);
+  auto it = sh->dialogs->recs.find(req_id);
+  if (it == sh->dialogs->recs.end() || it->second.pending) return 0;
+  std::vector<uint8_t> packed;
+  for (const std::string &p : it->second.paths) {
+    const uint32_t n = static_cast<uint32_t>(p.size());
+    packed.push_back(static_cast<uint8_t>(n & 0xFFU));
+    packed.push_back(static_cast<uint8_t>((n >> 8) & 0xFFU));
+    packed.push_back(static_cast<uint8_t>((n >> 16) & 0xFFU));
+    packed.push_back(static_cast<uint8_t>((n >> 24) & 0xFFU));
+    packed.insert(packed.end(), p.begin(), p.end());
+  }
+  if (packed.size() > static_cast<size_t>(INT32_MAX)) return NB_POLL_ERROR;
+  if (out_str_bytes != nullptr) *out_str_bytes = static_cast<int32_t>(packed.size());
+  if (out_status != nullptr) *out_status = it->second.status;
+  if (out_count != nullptr) *out_count = static_cast<uint32_t>(it->second.paths.size());
+  if (packed.size() > static_cast<size_t>(str_cap)) return NB_POLL_BUFFER_TOO_SMALL;
+  if (!packed.empty() && out_str_buf != nullptr) std::memcpy(out_str_buf, packed.data(), packed.size());
+  return 1;
+}
+
+void nb_host_dialog_release(int64_t app_handle, uint64_t req_id) {
+  NbWinAppContext *app = nb_app_from_handle(app_handle);
+  if (app == nullptr || req_id == 0ULL) return;
+  NbShellApp *sh = nb_shell(app);
+  NbWinSrwWriteGuard g(&sh->dialogs->lock);
+  auto it = sh->dialogs->recs.find(req_id);
+  if (it != sh->dialogs->recs.end() && !it->second.pending) sh->dialogs->recs.erase(it);
+}
+
+int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len) {
+  if (len < 0 || (len > 0 && utf16 == nullptr)) return 0;
+  bool ok = false;
+  if (nb_open_clipboard()) {
+    if (EmptyClipboard()) {
+      const size_t bytes = (static_cast<size_t>(len) + 1U) * sizeof(wchar_t);
+      HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+      if (mem != nullptr) {
+        void *dst = GlobalLock(mem);
+        if (dst != nullptr) {
+          if (len > 0) std::memcpy(dst, utf16, static_cast<size_t>(len) * sizeof(wchar_t));
+          static_cast<wchar_t *>(dst)[len] = L'\0';
+          GlobalUnlock(mem);
+          ok = (SetClipboardData(CF_UNICODETEXT, mem) != nullptr);
+        }
+        if (!ok) GlobalFree(mem);
+      }
+    }
+    CloseClipboard();
+  }
+  NbWinSrwWriteGuard g(&g_clip_lock);
+  if (ok) {
+    g_clip_fallback.clear();
+    g_clip_fallback_valid = false;
+  } else {
+    // Headless (no interactive window station) fallback: process-local buffer.
+    g_clip_fallback.assign(utf16, utf16 + len);
+    g_clip_fallback_valid = true;
+  }
+  return 1;
+}
+
+int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16) {
+  {
+    NbWinSrwReadGuard g(&g_clip_lock);
+    if (g_clip_fallback_valid) {
+      const size_t n = g_clip_fallback.size();
+      if (n > static_cast<size_t>(INT32_MAX)) return -1;
+      if (out_utf16 != nullptr && cap_u16 > 0) {
+        const size_t c = (n < static_cast<size_t>(cap_u16)) ? n : static_cast<size_t>(cap_u16);
+        if (c > 0U) std::memcpy(out_utf16, g_clip_fallback.data(), c * sizeof(uint16_t));
+      }
+      return static_cast<int32_t>(n);
+    }
+  }
+  if (!nb_open_clipboard()) return -1;
+  int32_t result = 0;
+  HANDLE h = GetClipboardData(CF_UNICODETEXT);
+  if (h != nullptr) {
+    const wchar_t *src = static_cast<const wchar_t *>(GlobalLock(h));
+    if (src != nullptr) {
+      const size_t max_chars = GlobalSize(h) / sizeof(wchar_t);
+      size_t n = 0U;
+      while (n < max_chars && src[n] != L'\0') n++;
+      if (n > static_cast<size_t>(INT32_MAX)) {
+        result = -1;
+      } else {
+        if (out_utf16 != nullptr && cap_u16 > 0) {
+          const size_t c = (n < static_cast<size_t>(cap_u16)) ? n : static_cast<size_t>(cap_u16);
+          if (c > 0U) std::memcpy(out_utf16, src, c * sizeof(uint16_t));
+        }
+        result = static_cast<int32_t>(n);
+      }
+      GlobalUnlock(h);
+    }
+  }
+  CloseClipboard();
+  return result;
+}
+
+int64_t nb_win_test_create_logical_window(
+    int64_t app_handle, int32_t width_pt, int32_t height_pt, float scale_factor) {
+  NbWinAppContext *app = nb_app_from_handle(app_handle);
+  if (app == nullptr || width_pt <= 0 || height_pt <= 0) return 0;
+  const float s = (std::isfinite(scale_factor) && scale_factor > 0.0f) ? scale_factor : 1.0f;
+  if (app->ui_thread_id == 0U) app->ui_thread_id = GetCurrentThreadId();
+  (void)nb_shell(app);
+  NbWinWindowContext *win = nb_new_window_ctx(app);
+  win->is_logical_test = true;
+  win->scale_factor = s;
+  win->width_px = static_cast<int32_t>(std::lround(static_cast<double>(width_pt) * s));
+  win->height_px = static_cast<int32_t>(std::lround(static_cast<double>(height_pt) * s));
+  nb_register_window(win);
+  nb_win_tsf_init_window(win);
+  nb_win_uia_init_window(win);
+  if (!nb_win_d3d11_window_attach(win)) {
+    nb_destroy_window_internal(win, true);
+    return 0;
+  }
+  return static_cast<int64_t>(reinterpret_cast<uintptr_t>(win));
+}
+
+// Moves the logical client origin / scale WITHOUT touching TSF/UIA Accepted snapshots
+// (simulates a monitor hop whose frame has not been Accepted yet).
+int32_t nb_win_test_window_set_origin_px(
+    int64_t window_handle, int32_t origin_x_px, int32_t origin_y_px, float scale_factor) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr || !std::isfinite(scale_factor) || scale_factor <= 0.0f) return 0;
+  win->client_origin_x_px = origin_x_px;
+  win->client_origin_y_px = origin_y_px;
+  if (std::fabs(scale_factor - win->scale_factor) > 1e-4f) {
+    const float ratio = scale_factor / win->scale_factor;
+    win->scale_factor = scale_factor;
+    win->width_px = static_cast<int32_t>(std::lround(static_cast<double>(win->width_px) * ratio));
+    win->height_px = static_cast<int32_t>(std::lround(static_cast<double>(win->height_px) * ratio));
+    nb_bump_metrics_gen(win);
+    nb_emit_viewport(win);
+  }
+  return 1;
+}
+
+int32_t nb_win_test_window_set_next_submit_retry(int64_t window_handle, int32_t force_retry) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr) return 0;
+  win->force_next_submit_retry = (force_retry != 0);
+  return 1;
+}
+
+}  // extern "C"

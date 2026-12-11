@@ -1,0 +1,12 @@
+// Library package intentionally declares NO `native-stub` and NO `link` flags.
+// The C++17 sources in `native/` are compiled with MSVC (`/W4 /WX /std:c++17 /EHsc /MT`) by
+// `scripts/build_windows_host.py` into `_build/windows/libnb_host_win.lib` and linked only by
+// executable packages (`examples/workbench_win`).
+import {
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/element",
+}
+
+supported_targets = "-all+native"

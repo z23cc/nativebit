@@ -1,0 +1,17 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/workbench_win"
+
+// Values
+
+// Errors
+
+// Types and methods
+type CliMode
+
+type WorkbenchHostAdapter
+
+type WorkbenchSystemClipboard
+
+// Type aliases
+
+// Traits

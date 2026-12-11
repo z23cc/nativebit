@@ -1,0 +1,21 @@
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/env",
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/examples/workbench_app" @wb_app,
+  "z23cc/nativebit/platform/windows" @win_host,
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
+
+options(
+  link: {
+    "native": {
+      "cc-link-flags": "_build/windows/libnb_host_win.lib d3d11.lib d3dcompiler.lib dxgi.lib dwrite.lib d2d1.lib windowscodecs.lib ole32.lib uuid.lib user32.lib gdi32.lib dwmapi.lib shell32.lib shlwapi.lib imm32.lib uiautomationcore.lib oleaut32.lib advapi32.lib",
+    },
+  },
+)

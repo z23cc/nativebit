@@ -719,3 +719,137 @@ test "Phase 2 P2.11 workbench Metal zero-interference Inspector panel and isolat
   assert_true(wb_bytes_eq(sc_a, sc_b))
   assert_true(wb_bytes_eq(rgba_a, rgba_b))
 }
+
+///|
+test "Phase 3 P3.3b workbench variable-height VirtualList CoreText+Metal audit and prepend stability" {
+  let app = @macos_host.AppContext::new()
+  let shaper = @macos_host.MacosTextShaper::new(app)
+  let icon_port = @macos_host.MacosIconPort::new(app)
+  let target = @macos_host.OffscreenTarget::new(app, 2160, 1400)
+  let host = @element.RecordingHostOutbound::new()
+  let clip = @element.MemoryClipboard::new()
+  let rt = @element.Runtime::new(
+    workbench_app(),
+    WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
+    1080.0,
+    700.0,
+    2.0,
+    clear_color=@base.Theme::dark().bg_surface,
+  )
+  rt.set_host_caps(app.caps())
+
+  // Switch to variable-height VirtualList mode and render until converged.
+  rt.dispatch_msg(ToggleVarVlMode)
+  let mut t_ns = 1_000_000UL
+  for _i = 0; _i < 5; _i = _i + 1 {
+    let _ = rt.frame_with_host_ext([], t_ns, shaper, icon_port, host, clip, fn(
+      b,
+      s,
+    ) {
+      target.submit_packet_ext(b, s)
+    })
+    t_ns = t_ns + 16_000_000UL
+    if !rt.needs_tick() {
+      break
+    }
+  }
+  let rep0 = rt.audit_last_accepted()
+  assert_eq(rep0.hard_count(), 0)
+  assert_eq(rep0.warn_count(), 0)
+
+  // Verify real CoreText-wrapped rows have genuinely varied heights (>= 60pt spread).
+  let vl_id = rt.scene().find_unique_by_key(wb_var_vl_key)
+  assert_true(vl_id.is_present())
+  let hs = rt.scene().var_vl_child_heights(vl_id)
+  assert_true(hs.length() >= 8)
+  let mut min_h : Float = 99999.0
+  let mut max_h : Float = 0.0
+  for p in hs {
+    if p.1 < min_h {
+      min_h = p.1
+    }
+    if p.1 > max_h {
+      max_h = p.1
+    }
+  }
+  assert_true(max_h - min_h >= (60.0 : Float))
+
+  // Scroll to y=2000pt, capture first visible row Y, then prepend 20 rows -> 0 px visual drift!
+  rt.request_scroll(wb_var_vl_key, 0.0, 2_000.0)
+  for _i = 0; _i < 6; _i = _i + 1 {
+    let _ = rt.frame_with_host_ext([], t_ns, shaper, icon_port, host, clip, fn(
+      b,
+      s,
+    ) {
+      target.submit_packet_ext(b, s)
+    })
+    t_ns = t_ns + 16_000_000UL
+    if !rt.needs_tick() {
+      break
+    }
+  }
+  let vl_rect = rt.scene().abs_rect(vl_id).unwrap()
+  let kids_before = rt.scene().var_vl_child_heights(vl_id)
+  let ws_before = rt.state().var_vl_win_s
+  let mut anchor_row = -1
+  let mut anchor_y : Float = 0.0
+  for i = 0; i < kids_before.length(); i = i + 1 {
+    let r = rt.scene().abs_rect(kids_before[i].0).unwrap()
+    if r.y >= vl_rect.y && r.y < vl_rect.y + vl_rect.h {
+      anchor_row = ws_before + i
+      anchor_y = r.y
+      break
+    }
+  }
+  assert_true(anchor_row >= 0)
+
+  rt.dispatch_msg(VarVlPrepend(20))
+  for _i = 0; _i < 6; _i = _i + 1 {
+    let _ = rt.frame_with_host_ext([], t_ns, shaper, icon_port, host, clip, fn(
+      b,
+      s,
+    ) {
+      target.submit_packet_ext(b, s)
+    })
+    t_ns = t_ns + 16_000_000UL
+    if !rt.needs_tick() {
+      break
+    }
+  }
+  let kids_after = rt.scene().var_vl_child_heights(vl_id)
+  let rel_after = anchor_row + 20 - rt.state().var_vl_win_s
+  assert_true(rel_after >= 0 && rel_after < kids_after.length())
+  let after_y = rt.scene().abs_rect(kids_after[rel_after].0).unwrap().y
+  let dy = if after_y > anchor_y {
+    after_y - anchor_y
+  } else {
+    anchor_y - after_y
+  }
+  assert_true(dy <= (0.5 : Float))
+
+  // O(1) Append 100,000 rows + jump to bottom -> converges cleanly with 0 Hard / 0 Warn!
+  rt.dispatch_msg(VarVlAppend(100_000))
+  rt.dispatch_msg(VarVlToggleAnchor)
+  rt.request_scroll(wb_var_vl_key, 0.0, 1.0e12)
+  for _i = 0; _i < 8; _i = _i + 1 {
+    let _ = rt.frame_with_host_ext([], t_ns, shaper, icon_port, host, clip, fn(
+      b,
+      s,
+    ) {
+      target.submit_packet_ext(b, s)
+    })
+    t_ns = t_ns + 16_000_000UL
+    if !rt.needs_tick() {
+      break
+    }
+  }
+  assert_eq(rt.state().var_vl_total, 102_020)
+  assert_true(rt.state().var_vl_win_e == 102_020)
+  let rep_end = rt.audit_last_accepted()
+  assert_eq(rep_end.hard_count(), 0)
+  assert_eq(rep_end.warn_count(), 0)
+
+  rt.release_icons(icon_port)
+  target.destroy()
+  app.destroy()
+}

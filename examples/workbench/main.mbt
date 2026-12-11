@@ -2,6 +2,9 @@
 let wb_vl_key : UInt64 = @element.hash_key_str("wb-virtual-list")
 
 ///|
+let wb_var_vl_key : UInt64 = @element.hash_key_str("wb-var-virtual-list")
+
+///|
 let wb_drag_spacer_key : UInt64 = @element.hash_key_str("wb-drag-spacer")
 
 ///|
@@ -71,6 +74,9 @@ let wb_cmd_undo : UInt32 = 110U
 let wb_cmd_redo : UInt32 = 111U
 
 ///|
+let wb_cmd_toggle_var_vl : UInt32 = 112U
+
+///|
 let wb_menu_cmd_undo : UInt32 = 21U
 
 ///|
@@ -107,6 +113,7 @@ fn wb_native_menu_bar(
   dark : Bool,
   can_undo~ : Bool = false,
   can_redo~ : Bool = false,
+  var_vl_mode~ : Bool = false,
 ) -> @element.MenuSnapshot {
   {
     revision: rev,
@@ -213,6 +220,13 @@ fn wb_native_menu_bar(
         "Toggle StreamGate (Shift+Cmd+S)",
         shortcut=@element.MenuShortcut::runtime_only(),
       ),
+      @element.MenuRow::action(
+        wb_cmd_toggle_var_vl,
+        30U,
+        "Variable-Height VirtualList (Shift+Cmd+V)",
+        checked=var_vl_mode,
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
     ],
   }
 }
@@ -246,6 +260,7 @@ fn wb_shortcuts() -> Array[@base.Shortcut] {
     ("cmd+shift+t", wb_cmd_toggle_theme),
     ("cmd+m", wb_cmd_toggle_menu),
     ("cmd+shift+s", wb_cmd_toggle_streams),
+    ("cmd+shift+v", wb_cmd_toggle_var_vl),
   ]
   for pair in specs {
     if @base.shortcut(pair.0, pair.1) is Some(sc) {
@@ -344,6 +359,12 @@ fn wb_command_items() -> Array[@base.CommandItem] {
       "清空搜索框 · Clear Search",
       subtitle="search input clear",
     ),
+    @base.command_item(
+      wb_cmd_toggle_var_vl,
+      "切换可变高 VirtualList / 100k 定高 · Toggle Variable Height VL",
+      subtitle="p33b sparse avl variable height chat",
+      shortcut_label="⇧⌘V",
+    ),
   ]
 }
 
@@ -408,6 +429,14 @@ enum WorkbenchMsg {
   OpenPalette
   ToggleTheme
   ToggleStreams
+  ToggleVarVlMode
+  VarVlSetWindow(Int32, Int32)
+  VarVlSetActive(Int32)
+  VarVlPrepend(Int32)
+  VarVlAppend(Int32)
+  VarVlToggleAnchor
+  VarVlJumpTop
+  VarVlJumpBottom
   RequestCancelStream
   RequestNewEpoch
   ReplaceDiag(String)
@@ -432,6 +461,16 @@ struct WorkbenchState {
   vl : @base.VirtualListModel
   jump_req_gen : Int32
   jump_req_row : Int32
+  var_vl_mode : Bool
+  var_vl_total : Int32
+  var_vl_head_id : Int64
+  var_vl_win_s : Int32
+  var_vl_win_e : Int32
+  var_vl_edit_log : @engine.VarListEditLog
+  var_vl_anchor_mode : @engine.VarListAnchorMode
+  var_vl_active : Int32
+  var_vl_jump_gen : Int32
+  var_vl_jump_y : Double
   search : @base.TextInputModel
   last_search : String
   editor : @base.UndoableEditField
@@ -487,6 +526,16 @@ fn WorkbenchState::initial(
     vl: @base.VirtualListModel::new(active=0, bucket=0, selected=-1),
     jump_req_gen: 0,
     jump_req_row: 0,
+    var_vl_mode: false,
+    var_vl_total: 2_000,
+    var_vl_head_id: 0L,
+    var_vl_win_s: 0,
+    var_vl_win_e: 24,
+    var_vl_edit_log: @engine.VarListEditLog::empty(),
+    var_vl_anchor_mode: TopAnchor,
+    var_vl_active: 0,
+    var_vl_jump_gen: 0,
+    var_vl_jump_y: 0.0,
     search: @base.TextInputModel::new(text="搜索或输入命令 🚀"),
     last_search: "",
     editor: @base.UndoableEditField::new(
@@ -606,6 +655,8 @@ fn wb_execute_command(state : WorkbenchState, cmd : UInt32) -> WorkbenchState {
   } else if cmd == wb_cmd_redo {
     let (next_ed, _) = base_st.editor.redo()
     { ..base_st, editor: next_ed, }
+  } else if cmd == wb_cmd_toggle_var_vl {
+    { ..base_st, var_vl_mode: !base_st.var_vl_mode, }
   } else {
     base_st
   }
@@ -683,6 +734,59 @@ fn workbench_update(
     OpenPalette => wb_execute_command(state, wb_cmd_open_palette)
     ToggleTheme => { ..state, dark: !state.dark, }
     ToggleStreams => { ..state, streams_on: !state.streams_on, }
+    ToggleVarVlMode => { ..state, var_vl_mode: !state.var_vl_mode, }
+    VarVlSetWindow(ws, we) => { ..state, var_vl_win_s: ws, var_vl_win_e: we, }
+    VarVlSetActive(r) => { ..state, var_vl_active: r, }
+    VarVlPrepend(cnt) => {
+      let c = if cnt > 0 { cnt } else { 0 }
+      let next_total = state.var_vl_total + c
+      let next_act = if state.var_vl_active >= 0 {
+        state.var_vl_active + c
+      } else {
+        -1
+      }
+      {
+        ..state,
+        var_vl_total: next_total,
+        var_vl_head_id: state.var_vl_head_id - c.to_int64(),
+        var_vl_active: next_act,
+        var_vl_edit_log: state.var_vl_edit_log.push(Splice(0, 0, c)),
+      }
+    }
+    VarVlAppend(cnt) => {
+      let c = if cnt > 0 { cnt } else { 0 }
+      {
+        ..state,
+        var_vl_total: state.var_vl_total + c,
+        var_vl_edit_log: state.var_vl_edit_log.push(Append(c)),
+      }
+    }
+    VarVlToggleAnchor => {
+      let next_mode : @engine.VarListAnchorMode = match
+        state.var_vl_anchor_mode {
+        TopAnchor => BottomAnchor
+        BottomAnchor => TopAnchor
+      }
+      { ..state, var_vl_anchor_mode: next_mode, }
+    }
+    VarVlJumpTop =>
+      {
+        ..state,
+        var_vl_active: 0,
+        var_vl_jump_gen: state.var_vl_jump_gen + 1,
+        var_vl_jump_y: 0.0,
+      }
+    VarVlJumpBottom =>
+      {
+        ..state,
+        var_vl_active: if state.var_vl_total > 0 {
+          state.var_vl_total - 1
+        } else {
+          0
+        },
+        var_vl_jump_gen: state.var_vl_jump_gen + 1,
+        var_vl_jump_y: 1.0e12,
+      }
     RequestCancelStream =>
       { ..state, cancel_req_gen: state.cancel_req_gen + 1, }
     RequestNewEpoch =>
@@ -827,7 +931,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
   let bar_h = workbench_titlebar_h(state)
   let body_pad : Float = 12.0
   let body_h = wb_max_f(0.0, win_h - bar_h - body_pad * 2.0)
-  let left_hdr_h : Float = 34.0
+  let left_hdr_h : Float = if state.var_vl_mode { 64.0 } else { 34.0 }
   let left_gap : Float = 8.0
   let left_pad : Float = 10.0
   let left_border : Float = 1.0
@@ -930,6 +1034,18 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     )
     .child(mk_btn_s("wb-btn-cancel", "Cancel", RequestCancelStream, false))
     .child(mk_btn_s("wb-btn-epoch", "Epoch+", RequestNewEpoch, false))
+    .child(
+      mk_btn_s(
+        "wb-btn-var-vl",
+        if state.var_vl_mode {
+          "✓ 可变高"
+        } else {
+          "可变高"
+        },
+        ToggleVarVlMode,
+        state.var_vl_mode,
+      ),
+    )
     .child(mk_btn_s("wb-btn-theme", "主题", ToggleTheme, !state.dark)),
   )
 
@@ -968,7 +1084,15 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
       )
       .child(
         @element.text(
-          "NativeBit Workbench · 100k VL (bucket #\{state.vl.bucket} · row #\{state.vl.active}) · ⌘K · IME",
+          if state.var_vl_mode {
+            let mode_s = match state.var_vl_anchor_mode {
+              TopAnchor => "Top"
+              BottomAnchor => "Bottom"
+            }
+            "NativeBit Workbench · 可变高 VL (\{state.var_vl_total} 行 · 窗口 \{state.var_vl_win_s}..\{state.var_vl_win_e} · 锚:\{mode_s}) · ⌘K"
+          } else {
+            "NativeBit Workbench · 100k VL (bucket #\{state.vl.bucket} · row #\{state.vl.active}) · ⌘K · IME"
+          },
           size_pt=12.0,
           color=text_primary,
           wrap=false,
@@ -1030,7 +1154,195 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     width_pt=left_inner_w,
   )
 
-  let left_pane = @element.div()
+  let left_pane = if state.var_vl_mode {
+    let head_id = state.var_vl_head_id
+    let row_key_fn = fn(r : Int32) -> UInt64 {
+      let rid = head_id + r.to_int64()
+      let h = (rid.reinterpret_as_uint64() ^ 0x5033_3362_1122_3344UL) *
+        0x9E37_79B9_7F4A_7C15UL
+      if h == 0UL {
+        1UL
+      } else {
+        h
+      }
+    }
+    let anchor_label = match state.var_vl_anchor_mode {
+      TopAnchor => "锚:顶"
+      BottomAnchor => "锚:底"
+    }
+    let is_bottom_anchor = state.var_vl_anchor_mode is BottomAnchor
+    let var_vl = @element.virtual_list_var(
+        wb_var_vl_key,
+        state.var_vl_total,
+        list_h.to_double(),
+        state.var_vl_win_s,
+        state.var_vl_win_e,
+        fn(ws, we) { VarVlSetWindow(ws, we) },
+        fn(row) {
+          let rid = head_id + row.to_int64()
+          let kind = (rid.reinterpret_as_uint64() % 8UL).to_int()
+          let is_act = row == state.var_vl_active
+          let card_bg = if is_act {
+            row_active_bg
+          } else if row % 2 == 0 {
+            row_even_bg
+          } else {
+            row_odd_bg
+          }
+          let tc = if is_act {
+            @nb.Color::rgb(255, 255, 255)
+          } else {
+            text_primary
+          }
+          let mc = if is_act {
+            @nb.Color::rgb(225, 235, 255)
+          } else {
+            text_muted
+          }
+          let (badge, body) = match kind {
+            0 =>
+              (
+                "[短讯]",
+                "紧凑单行消息 · id=\{rid} · 自然测量高度 ~38pt",
+              )
+            1 =>
+              (
+                "[对话]",
+                "你好 NativeBit 🚀 这是一条双行中英混排消息（id=\{rid}），用于测试 CoreText 自动换行与 1/64-pt 精确前缀和。",
+              )
+            2 =>
+              (
+                "[长文]", "P3.3b 稀疏顺序统计 AVL 索引仅对实测行分配节点，未测行不占内存。\n点击上方「+20顶」会在列表头部插入 20 条不同高度消息，并通过 VarListEditLog::Splice 保持当前视口 0 px 视觉漂移；点击「+10万」则在 O(1) 时间内瞬间追加十万行。",
+              )
+            3 =>
+              ("[系统]", "── 系统分割线 · id=\{rid} · 34pt ──")
+            4 =>
+              (
+                "[代码]",
+                "let idx = VarHeightIndex::new(0, initial_est_pt=72.0)\nidx.push(100_000) // O(1), 0 nodes\nlet _ = idx.set_measured(99_999, 128.0) // O(log M), 1 node\nlet r = idx.row_at_y(scroll_y) // exact 1/64-pt\n// id=\{rid} · 多行代码块示例",
+              )
+            5 =>
+              (
+                "[摘要]",
+                "✨ 摘要卡片（id=\{rid}）：支持 TopAnchor 与 BottomAnchor（4pt 滞回）两种锚定策略。\n在「锚:底」模式下滚到底部后点击「+50尾」会自动贴底跟随；向上回滚离开底部则保持阅读位置不动。",
+              )
+            6 =>
+              (
+                "[报告]",
+                "诊断卡片 #\{row}（稳定内容键 id=\{rid}）\n• 阶段 1：FrameArena 保持 0 新增列，web_preview.wasm 仅 +87 B（484 funcs / 0 imports）\n• 阶段 2：每帧最多 2 轮有界像素超扫收敛，欠收敛自动通过 needs_tick 续跑\n• 阶段 3：支持键盘 Up/Down/PageUp/PageDown/Home/End 按实际可变行高翻页\n• 阶段 4：audit_scene_ext 校验实测行高与索引偏差 ≤ 0.5pt，零硬错误零告警",
+              )
+            _ =>
+              (
+                "[锚点]",
+                "提示（id=\{rid}）：滚到任意位置后反复点「+20顶」，观察本行稳稳停在原处不跳动。",
+              )
+          }
+          let header_line = if is_act {
+            "▸ #\{row} \{badge}  id=\{rid}"
+          } else {
+            "  #\{row} \{badge}  id=\{rid}"
+          }
+          @element.div()
+          .w(Pct(100.0))
+          .padding(3.0)
+          .child(
+            @element.div()
+            .w(Pct(100.0))
+            .padding(7.0)
+            .gap(3.0)
+            .radius(8.0)
+            .bg(card_bg)
+            .border(1.0, border_c)
+            .on_click(VarVlSetActive(row))
+            .child(
+              @element.text(header_line, size_pt=11.0, color=mc, wrap=false).overflow(
+                Clip,
+              ),
+            )
+            .child(@element.text(body, size_pt=12.0, color=tc, wrap=true)),
+          )
+        },
+        edit_log=state.var_vl_edit_log,
+        initial_est_pt=72.0,
+        overscan_pt=280.0,
+        anchor_mode=state.var_vl_anchor_mode,
+        row_key=row_key_fn,
+        active_row=state.var_vl_active,
+        on_active=fn(r) { VarVlSetActive(r) },
+      )
+      .w_pt(left_inner_w)
+      .focus_outline(2.0, focus_ring, offset_pt=1.0)
+    @element.div()
+    .key_str("wb-left-pane")
+    .w_pt(left_w)
+    .h_pt(body_h)
+    .flex_shrink(0.0)
+    .padding(left_pad)
+    .gap(left_gap)
+    .radius(12.0)
+    .clip_rounded()
+    .bg(bg_panel)
+    .border(left_border, border_c)
+    .child(
+      @element.div()
+      .key_str("wb-var-left-header")
+      .w(Pct(100.0))
+      .h_pt(left_hdr_h)
+      .flex_shrink(0.0)
+      .gap(6.0)
+      .child(
+        @element.div()
+        .key_str("wb-var-hdr-title")
+        .row()
+        .w(Pct(100.0))
+        .h_pt(24.0)
+        .align_items(Center)
+        .justify_content(SpaceBetween)
+        .child(
+          @element.text(
+            "可变高列表 (\{state.var_vl_total} 行 · 窗口 \{state.var_vl_win_s}..\{state.var_vl_win_e})",
+            size_pt=12.5,
+            color=text_primary,
+            wrap=false,
+          ).overflow(Clip),
+        )
+        .child(
+          @element.text(
+            "选中 #\{state.var_vl_active}",
+            size_pt=11.5,
+            color=text_muted,
+            wrap=false,
+          ),
+        ),
+      )
+      .child(
+        @element.div()
+        .key_str("wb-var-hdr-actions")
+        .row()
+        .w(Pct(100.0))
+        .h_pt(28.0)
+        .gap(5.0)
+        .align_items(Center)
+        .child(mk_btn_s("wb-var-prepend", "+20顶", VarVlPrepend(20), false))
+        .child(mk_btn_s("wb-var-append50", "+50尾", VarVlAppend(50), false))
+        .child(
+          mk_btn_s("wb-var-append100k", "+10万", VarVlAppend(100_000), false),
+        )
+        .child(
+          mk_btn_s(
+            "wb-var-anchor",
+            anchor_label,
+            VarVlToggleAnchor,
+            is_bottom_anchor,
+          ),
+        )
+        .child(mk_btn_s("wb-var-top", "顶", VarVlJumpTop, false))
+        .child(mk_btn_s("wb-var-bot", "底", VarVlJumpBottom, false)),
+      ),
+    )
+    .child(var_vl)
+  } else {
+    @element.div()
     .key_str("wb-left-pane")
     .w_pt(left_w)
     .h_pt(body_h)
@@ -1077,6 +1389,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
       ),
     )
     .child(vl)
+  }
 
   let search_label = if state.last_search.length() > 0 {
     "单行输入 · Return 提交成功：「\{state.last_search}」"
@@ -2441,6 +2754,7 @@ fn run_live_window() -> Unit raise {
   let mut menu_synced_dark = true
   let mut menu_synced_undo = false
   let mut menu_synced_redo = false
+  let mut menu_synced_var_vl = false
   let mut menu_rev : UInt64 = 1UL
   let mut ctx_menu_rev : UInt64 = 1000UL
   let mut deferred_dialog_kind : @element.FileDialogKind? = None
@@ -2451,9 +2765,11 @@ fn run_live_window() -> Unit raise {
       menu_synced_dark,
       can_undo=menu_synced_undo,
       can_redo=menu_synced_redo,
+      var_vl_mode=menu_synced_var_vl,
     ),
   )
   let mut last_jump_gen = 0
+  let mut last_var_jump_gen = 0
   let mut last_cancel_gen = 0
   let mut last_epoch_gen = 0
   let mut sim_epoch = 1UL
@@ -2573,6 +2889,10 @@ fn run_live_window() -> Unit raise {
           0.0,
           st_after.jump_req_row.to_double() * wb_row_h_pt,
         )
+      }
+      if st_after.var_vl_jump_gen != last_var_jump_gen {
+        last_var_jump_gen = st_after.var_vl_jump_gen
+        rt.request_scroll(wb_var_vl_key, 0.0, st_after.var_vl_jump_y)
       }
       if st_after.cancel_req_gen != last_cancel_gen {
         last_cancel_gen = st_after.cancel_req_gen
@@ -2978,12 +3298,15 @@ fn run_live_window() -> Unit raise {
     //    (tracked independently of render_step's last_dark so liveResize toggles never go stale).
     let cur_can_undo = wb_can_undo_focused(rt)
     let cur_can_redo = wb_can_redo_focused(rt)
+    let cur_var_vl = rt.state().var_vl_mode
     if rt.state().dark != menu_synced_dark ||
       cur_can_undo != menu_synced_undo ||
-      cur_can_redo != menu_synced_redo {
+      cur_can_redo != menu_synced_redo ||
+      cur_var_vl != menu_synced_var_vl {
       menu_synced_dark = rt.state().dark
       menu_synced_undo = cur_can_undo
       menu_synced_redo = cur_can_redo
+      menu_synced_var_vl = cur_var_vl
       menu_rev = menu_rev + 1UL
       let _ = win.set_menu(
         wb_native_menu_bar(
@@ -2991,6 +3314,7 @@ fn run_live_window() -> Unit raise {
           menu_synced_dark,
           can_undo=menu_synced_undo,
           can_redo=menu_synced_redo,
+          var_vl_mode=menu_synced_var_vl,
         ),
       )
     }

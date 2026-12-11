@@ -15,6 +15,7 @@ const roundedClip = 1;
 const iconQuad = 2;
 const surfaceQuad = 3;
 const pageSize = 1024;
+const mayHaveColorEmoji = /[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20e3]/u;
 
 function cssColor(rgba, alpha = (rgba >>> 24) / 255) {
   return `rgba(${rgba & 255}, ${(rgba >>> 8) & 255}, ${(rgba >>> 16) & 255}, ${alpha})`;
@@ -151,8 +152,8 @@ export function createRenderer(canvas, shaper) {
   const ctx = staging.getContext("2d");
   const maskAtlas = createAtlas(2);
   const colorAtlas = createAtlas(4);
-  const iconScratch = makeCanvas(1, 1);
-  const iconCtx = iconScratch.getContext("2d");
+  const tintScratch = makeCanvas(1, 1);
+  const tintCtx = tintScratch.getContext("2d");
   const surfaceScratch = makeCanvas(1, 1);
   const surfaceCtx = surfaceScratch.getContext("2d");
   const icons = new Map();
@@ -204,6 +205,17 @@ export function createRenderer(canvas, shaper) {
     else icons.delete(id);
   }
 
+  function tintMask(w, h, color, drawMask) {
+    if (tintScratch.width !== w) tintScratch.width = w;
+    if (tintScratch.height !== h) tintScratch.height = h;
+    tintCtx.clearRect(0, 0, w, h);
+    drawMask(tintCtx);
+    tintCtx.globalCompositeOperation = "source-in";
+    tintCtx.fillStyle = cssColor(color, 1);
+    tintCtx.fillRect(0, 0, w, h);
+    tintCtx.globalCompositeOperation = "source-over";
+  }
+
   function paintIcon(id, color, opacity, q) {
     if (opacity === 0 || !(color >>> 24)) return;
     const icon = icons.get(id);
@@ -217,20 +229,15 @@ export function createRenderer(canvas, shaper) {
         target.putImageData(image, x, y);
       };
       const mask = maskAtlas.get(id) ?? maskAtlas.insert(id, w, h, writeMask);
-      if (iconScratch.width !== w) iconScratch.width = w;
-      if (iconScratch.height !== h) iconScratch.height = h;
-      iconCtx.clearRect(0, 0, w, h);
-      if (mask) blit(iconCtx, mask, 0, 0);
-      else writeMask(iconCtx, 0, 0);
-      iconCtx.globalCompositeOperation = "source-in";
-      iconCtx.fillStyle = cssColor(color, 1);
-      iconCtx.fillRect(0, 0, w, h);
-      iconCtx.globalCompositeOperation = "source-over";
-      colored = colorAtlas.insert(key, w, h, (target, x, y) => writeClampedImage(target, iconScratch, x, y));
+      tintMask(w, h, color, target => {
+        if (mask) blit(target, mask, 0, 0);
+        else writeMask(target, 0, 0);
+      });
+      colored = colorAtlas.insert(key, w, h, (target, x, y) => writeClampedImage(target, tintScratch, x, y));
     }
     ctx.globalAlpha = opacity * (color >>> 24) / 255;
     if (colored) blit(ctx, colored, q.x, q.y, q.w, q.h);
-    else ctx.drawImage(iconScratch, q.x, q.y, q.w, q.h);
+    else ctx.drawImage(tintScratch, q.x, q.y, q.w, q.h);
     ctx.globalAlpha = 1;
   }
 
@@ -239,9 +246,9 @@ export function createRenderer(canvas, shaper) {
     if (words[7] === 0) return;
     const shape = shaper.get(words[1]);
     const size = shape.size * scale;
-    const color = cssColor(words[6]);
+    const tint = words[6];
+    const opacity = words[7] / 65535;
     const x = Math.round(floats[4]);
-    ctx.globalAlpha = words[7] / 65535;
     for (let i = words[2]; i < words[2] + words[3]; ++i) {
       const line = shape.lines[i];
       if (!(line.right > line.left && line.bottom > line.top)) continue;
@@ -250,16 +257,37 @@ export function createRenderer(canvas, shaper) {
       const top = Math.floor(line.top * scale) - 2;
       const w = Math.ceil(line.right * scale) + 2 - left;
       const h = Math.ceil(line.bottom * scale) + 2 - top;
-      const key = JSON.stringify([shape.epoch, shape.family, size, line.direction, words[6], line.text]);
-      const drawText = (target, px, py) => {
+      const run = JSON.stringify([shape.epoch, shape.family, size, line.direction, line.text]);
+      const drawText = (target, px, py, color) => {
         configureText(target, size, shape.family, line.direction);
         target.fillStyle = color;
         target.fillText(line.text, px, py);
       };
-      const raster = colorAtlas.get(key) ?? colorAtlas.insert(key, w, h,
-        (target, px, py) => drawText(target, px - left, py - top));
+
+      let raster;
+      const hasEmoji = mayHaveColorEmoji.test(line.text);
+      if (hasEmoji) {
+        const key = `emoji:${run}:${tint}`;
+        ctx.globalAlpha = opacity;
+        raster = colorAtlas.get(key) ?? colorAtlas.insert(key, w, h,
+          (target, px, py) => drawText(target, px - left, py - top, cssColor(tint)));
+      } else {
+        const alpha = tint >>> 24;
+        if (!alpha) continue;
+        const key = `text:${run}:${tint & 0xffffff}`;
+        ctx.globalAlpha = opacity * alpha / 255;
+        raster = colorAtlas.get(key);
+        if (!raster) {
+          const mask = maskAtlas.get(run) ?? maskAtlas.insert(run, w, h,
+            (target, px, py) => drawText(target, px - left, py - top, "#000"));
+          if (mask) {
+            tintMask(w, h, tint, target => blit(target, mask, 0, 0));
+            raster = colorAtlas.insert(key, w, h, (target, px, py) => target.drawImage(tintScratch, px, py));
+          }
+        }
+      }
       if (raster) blit(ctx, raster, x + left, y + top);
-      else drawText(ctx, x, y);
+      else drawText(ctx, x, y, cssColor(tint, hasEmoji ? undefined : 1));
     }
     ctx.globalAlpha = 1;
   }

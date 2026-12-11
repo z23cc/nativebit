@@ -112,7 +112,7 @@
    - 双击词边界复用既有 `Opt+Arrow` 分词函数（单源）；三击选硬 `\n` 段落；拖动按 `granularity` 从 `anchor_range` 向前后双向扩展。
 3. **多行 `PageUp`/`PageDown` 与 `tab_inserts` 仲裁修正**：
    - **修正 L2.5 不可达问题**：多行聚焦 `text_input` 是 IME owner，不会进入 `!owner.is_present()` 的 L2.5；因此将多行 `PageUp`/`PageDown` 放在 **L1 空 `interps` / L2 聚焦 owner 分支**（`!composing` 门控，使用该输入框自身视口高度，保持 `goal_x_pt`）。
-   - **解除 `tab_inserts` 键盘陷阱**：`text_input(..., multiline=true, tab_inserts~ = false)`；L1 仅在 `multiline && tab_inserts && (mods & mod_ctrl) == 0U` 时消费 `insert_tab`/`backtab` 做缩进/反缩进；**L4 显式放行 `Ctrl+Tab` / `Ctrl+Shift+Tab`** 作为焦点逃逸（并先跑 §6 `Ctrl+Tab` `interps` 探针确认）。
+   - **解除 `tab_inserts` 键盘陷阱**：`text_input(..., multiline=true, tab_inserts~ = false)`；L1 仅在 `multiline && tab_inserts && (mods & mod_ctrl) == 0U` 时消费 `insert_tab`/`backtab` 做缩进/反缩进（**结合 §6 探针 2 实测**：macOS `Shift+Tab` 在 `interpretKeyEvents:` 中仍产出 `insertTab:` 而非 `insertBacktab:`，故收到 `insert_tab` 且 `(mods & mod_shift) != 0U` 时必须按反缩进处理）；**L4 显式放行 `Ctrl+Tab` / `Ctrl+Shift+Tab`** 作为焦点逃逸（已由 §6 探针 2 证实：AppKit 产出 `selectNextKeyView:` 并被 `nb_selector_code_from_sel` 丢弃为 `interps=[]`，无需改线格式）。
 4. **大文档扩展门控**：P3.3 交付 `10k / 100k / 1M` UTF-16 码元输入/滚动基准；仅当实测越界时才单独立项行索引 `TextDoc`（复用 `VarHeightIndex` + 窗口化 IME 镜像探针）。
 
 ### 3.2 P3.3b — 可变行高 `VirtualList`（`Scene` 独占列 + 双 Fenwick 自适应 + `VarListEditLog`）
@@ -226,9 +226,24 @@ Phase 3 主线**仅落地测量仪器与实测决策文档 `docs/phase3-gate-dec
 
 ---
 
-## 6. 编码前必须先跑通的 4 项轻量真机探针
-在对应批次开工前于 macOS 本机运行一次性探针并回填结论：
-1. **Live Resize 多窗与 App Menu 组字探针（P3.1/P3.2 前）**：验证双 `Peer` 禁用 trampoline 后的拖拽观感，以及活跃中文/日文 `hasMarkedText` 时 `mainMenu::performKeyEquivalent:` 返回 `NO` 是否确切将原键送回 TSM。
-2. **AppKit `Ctrl+Tab` 探针（P3.3 前）**：确认 `interpretKeyEvents:` 对 `Ctrl+Tab` / `Ctrl+Shift+Tab` 的实际 `interps` 输出。
-3. **Metal sRGB 纹理与存储模式拆分探针（P3.4 前）**：在 `MTL_DEBUG_LAYER=1` 下验证 `BGRA8Unorm_sRGB` `Shared`/`Private` 纹理与采样视图合法性及半透明饱和色 1×/2× 输出。
-4. **AX 菜单项角色字符串探针（P3.5 前）**：用 Accessibility Inspector / VoiceOver 实测确认自定义视图内菜单项的精确 `NSAccessibilityRole` 组合。
+## 6. 编码前 4 项 macOS 真机探针实测结论（已于 2026-12-10 完成）
+> **实测环境**：macOS `27.0.1`（`26A434`）、macOS SDK `27.2`、Apple M5 Max（`arm64`，`unifiedMemory=1`），全部探针使用 `-fobjc-arc -Wall -Wextra -Werror -O2` 编译执行。
+
+1. **Live Resize 多窗与 App Menu 组字探针（P3.1/P3.2 前）— PASS（附人工前台边界）**：
+   - 顶层 `NSApp.mainMenu` 子类覆写 `performKeyEquivalent:` 检测 `keyWindow.firstResponder` 的 `hasMarkedText == YES` 并返回 `NO` 后：**1 级子菜单（`File → Save`, `Cmd+S`）与 2 级嵌套子菜单（`File → Sub → Nested`, `Cmd+J`）均被完整阻断**（`saveCount=0`, `nestedCount=0`），`[NSApp sendEvent:]` 将原键直接送达 `view::keyDown:` → `interpretKeyEvents:`；`hasMarkedText == NO` 时菜单正常触发且不落入 `keyDown:`。
+   - 宿窗挂载 Sheet（`beginSheet:completionHandler:`）且宿窗视图 `marked=YES` 时，`NSApp.keyWindow` 切换为 Sheet，顶层检查不会误阻断 Sheet 内快捷键（`pkeBlockedDelta=0`, `saveCount=1`）。
+   - 非模态一次性退出令牌握手实测通过：首次 `Cmd+Q` 返回 `NSTerminateCancel` 并登记 `token`（零模态死锁），二次授权调用 `[app terminate:nil]` 命中 `NSTerminateNow` 并清空令牌。
+   - 双 `Peer` 窗口（`releasedWhenClosed = NO`、`CAMetalLayer` `contentsGravity = kCAGravityResize`）程序化调窗独立触发 `windowDidResize:`；*(未验证边界：物理鼠标拖拽拉伸观感与真实中文输入法候选窗前台交互仍属 `[manual-foreground]`。)*
+2. **AppKit `Ctrl+Tab` / `Shift+Tab` / `PageUp` / `PageDown` 探针（P3.3 前）— PASS（捕获 2 项落地修正）**：
+   - `Ctrl+Tab` 与 `Ctrl+Shift+Tab` 均完整通过 `[NSApp sendEvent:]` 抵达 `keyDown:`（未被 `NSWindow` key-view loop 截胡），`interpretKeyEvents:` 产出 `doCommandBySelector:@selector(selectNextKeyView:)`，恰好被现有 `nb_selector_code_from_sel` 过滤为 `interps = []`，因此无需修改冻结 `HostEvent` 线格式即可在 L4 放行焦点逃逸。
+   - **关键实测发现 #1**：`Shift+Tab`（无论 `\x19` 还是 `\t`）在 `interpretKeyEvents:` 中产出的是 **`insertTab:`** 而非 `insertBacktab:`；P3.3 反缩进必须同时匹配 `insert_backtab` 与 `insert_tab + mod_shift`。
+   - **关键实测发现 #2**：`PageUp/Down`（`scrollPageUp:/Down:`）、`Shift+PageUp/Down`（`pageUp/DownAndModifySelection:`）、`Opt+PageUp/Down`（`pageUp:/Down:`）全部被现行 `nb_selector_code_from_sel` 过滤为 `interps = []`，P3.3 在 L1/L2 聚焦分支直接按 `keycode 116/121 + mods` 处理即可，零线格式变更。
+3. **Metal sRGB 纹理与存储模式拆分探针（P3.4 前）— PASS**：
+   - 在 `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1` 下，`MTLPixelFormatBGRA8Unorm_sRGB` 的 `MTLStorageModeShared`（`ShaderRead`）与 `MTLStorageModePrivate`（`ShaderRead | RenderTarget`）及带 `MTLTextureUsagePixelFormatView` 的线性视图全部零报错/零警告通过。
+   - 半透明饱和橙（线性 `(1.0, 0.2, 0.0)`，`A≈0.5`，`opacity=0.8`）叠底深蓝在 **1× 与 2×** 下读回均与解析线性混合值误差 `<= 1 LSB`（`Shared` straight-alpha 误差 `(0,0,0)`，`Private` GPU premul 误差 `(0,-1,0)`）。
+   - **落地约束**：MSL 常量缓冲中含 `float4` 字段时须按 16B 对齐排布并在 C 侧用 `_Static_assert` 锁定结构体大小。
+4. **AX 菜单项角色字符串探针（P3.5 前）— PASS（捕获 2 项落地修正，附 TCC 边界）**：
+   - 确认全部标准常量：`AXGroup` / `AXButton` / `AXTextField` / `AXTextArea` / `AXStaticText` / `AXList` / `AXRow` / `AXMenu` / `AXMenuItem` / `AXDialog` / `AXSheet` / `AXPopover`；翻转视图（`isFlipped == YES`）经 `convertRect:toView:nil` + `convertRectToScreen:` 坐标换算零误差（实测 `548.0 == 548.0`）。
+   - **关键实测发现 #1**：自定义 `NSAccessibilityElement` 设为 `AXMenuItem` 时 `accessibilityPerformPress` / `accessibilityTitle` / `accessibilityLabel` 均合法且描述为 `"menu item"`；P3.5 的 `NbAxElement` 需同时对 `AXMenuItem`/`AXButton` 提供 `accessibilityTitle` 与 `accessibilityLabel`。
+   - **关键实测发现 #2**：`NSAccessibilityRoleDescription(AXGroup, AXDialog)` 返回 `"group"` 而非 `"dialog"`；P3.5 对 `AxRole::Dialog` 节点须显式覆写 `accessibilityRoleDescription` 返回 `"dialog"`（或对 Sheet 使用 `AXSheet`）。
+   - *(未验证边界：无头终端无 Assistive Access TCC 权限，`AXUIElementCopyAttributeValue` 返回 `-25208 (kAXErrorAPIDisabled)`；真实 VoiceOver 朗读与 Accessibility Inspector 树检留待 P3.5 `[manual-foreground]` 验收。)*

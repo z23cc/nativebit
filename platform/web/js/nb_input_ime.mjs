@@ -1,0 +1,471 @@
+import { keyCode, modifiers } from "./nb_wire.mjs";
+
+const POINTER = "nb_wb_push_pointer";
+const SCROLL = "nb_wb_push_scroll";
+const KEY = "nb_wb_push_key";
+const MARKED = "nb_wb_push_ime_marked";
+const COMMIT = "nb_wb_push_ime_commit";
+const UNMARK = "nb_wb_push_ime_unmark";
+const PASTE = "nb_wb_push_paste";
+const UNKNOWN_KEY = 0x100;
+const TOUCH_SLOP_PT = 8;
+const INPUT_KEY_CODES = {
+  deleteContentBackward: "Backspace",
+  deleteContentForward: "Delete",
+  deleteWordBackward: "Backspace",
+  deleteWordForward: "Delete",
+  insertLineBreak: "Enter",
+  insertParagraph: "Enter",
+  historyUndo: "KeyZ",
+  historyRedo: "KeyZ",
+};
+
+function clamp(value, max) {
+  return Math.max(0, Math.min(value, max));
+}
+
+function buttonOf(button) {
+  return button === 1 || button === 2 ? button : 0;
+}
+
+export function createInput(canvas, push, { forceTextarea = false } = {}) {
+  const document = canvas.ownerDocument;
+  const view = document.defaultView ?? globalThis;
+  const nav = view.navigator;
+  const EditContext = view.EditContext;
+  const mobile = nav?.userAgentData?.mobile || /Android|iPhone|iPad|iPod/.test(nav?.userAgent ?? "") ||
+    (nav?.platform === "MacIntel" && nav.maxTouchPoints > 1);
+  const oldTabIndex = canvas.tabIndex;
+  const oldTouchAction = canvas.style.touchAction;
+  const listeners = [];
+  const contextListeners = [];
+  let editContext = null;
+  let textarea = null;
+  let active = false;
+  let session = 0;
+  let disposed = false;
+  let resetting = false;
+  let geometry = null;
+  let composition = null;
+  let textareaCommit = null;
+  let textareaBaseline = "";
+  let pointer = null;
+  let nextSeq = 0;
+
+  function on(target, type, handler, options, registered = listeners) {
+    target.addEventListener(type, handler, options);
+    registered.push(() => target.removeEventListener(type, handler, options));
+  }
+
+  function point(event) {
+    const rect = canvas.getBoundingClientRect();
+    return [event.clientX - rect.left, event.clientY - rect.top];
+  }
+
+  function focus() {
+    (active && textarea ? textarea : canvas).focus({ preventScroll: true });
+  }
+
+  function sendMarked(text, first, selectionStart, selectionEnd) {
+    const edit = composition;
+    const start = clamp(selectionStart - first, text.length);
+    const end = clamp(selectionEnd - first, text.length);
+    const selected = edit.format;
+    const clauseStart = selected ? clamp(selected.rangeStart - first, text.length) : 0;
+    const clauseEnd = selected ? clamp(selected.rangeEnd - first, text.length) : text.length;
+    const clauseLength = Math.max(0, clauseEnd - clauseStart);
+    const mark = [text, start, Math.max(0, end - start), clauseStart, clauseLength,
+      selected && clauseLength > 0 ? 1 : 0];
+    if (!edit.mark?.every((value, i) => value === mark[i]) && (text || edit.mark)) {
+      edit.mark = mark;
+      push(MARKED, ...mark);
+    }
+  }
+
+  function startComposition() {
+    if (active && !resetting) {
+      textareaCommit = null;
+      composition = { range: null, format: null, mark: null };
+    }
+  }
+
+  function finishComposition(text) {
+    if (!composition || resetting) return;
+    const marked = composition.mark?.[0];
+    composition = null;
+    if (text || marked) push(COMMIT, text);
+    else push(UNMARK);
+  }
+
+  function rect(x, y, width, height) {
+    return new view.DOMRect(x, y, width, height);
+  }
+
+  function caretBounds() {
+    const bounds = canvas.getBoundingClientRect();
+    if (!geometry) return rect(bounds.left, bounds.top, 0, 0);
+    const { x, y, w, h } = geometry;
+    return rect(bounds.left + x, bounds.top + y, w, h);
+  }
+
+  function positionIme() {
+    if (editContext) {
+      const bounds = canvas.getBoundingClientRect();
+      editContext.updateControlBounds(rect(bounds.left, bounds.top, bounds.width, bounds.height));
+      editContext.updateSelectionBounds(caretBounds());
+    } else {
+      const caret = caretBounds();
+      textarea.style.left = `${caret.x}px`;
+      textarea.style.top = `${caret.y + caret.height}px`;
+    }
+  }
+
+  function updateContextMark() {
+    const range = composition.range;
+    if (range) sendMarked(range.text, range.start, range.selectionStart, range.selectionEnd);
+  }
+
+  function attachEditContext() {
+    const context = new EditContext();
+    editContext = context;
+    canvas.editContext = context;
+    const listen = (type, handler) => on(context, type, handler, undefined, contextListeners);
+    listen("compositionstart", startComposition);
+    listen("compositionend", () => finishComposition(composition?.range?.text ?? ""));
+    listen("textupdate", event => {
+      if (!active || resetting) return;
+      const start = event.updateRangeStart;
+      const end = event.updateRangeEnd;
+      if (!composition) {
+        if (event.text || end > start) push(COMMIT, event.text);
+        return;
+      }
+      const previous = composition.range;
+      // A textupdate can replace only part of the composition.
+      const prefix = previous?.text.slice(0, Math.max(0, start - previous.start)) ?? "";
+      const suffix = previous?.text.slice(Math.max(0, end - previous.start)) ?? "";
+      composition.range = {
+        start: previous ? Math.min(start, previous.start) : start,
+        text: prefix + event.text + suffix,
+        selectionStart: event.selectionStart,
+        selectionEnd: event.selectionEnd,
+      };
+      updateContextMark();
+    });
+    listen("textformatupdate", event => {
+      if (!composition || resetting) return;
+      composition.format = event.getTextFormats().find(format => format.underlineThickness === "thick");
+      updateContextMark();
+    });
+    listen("characterboundsupdate", event => {
+      // The ABI publishes a caret rectangle only, so use it for the requested characters.
+      const bounds = caretBounds();
+      const count = event.rangeEnd - event.rangeStart;
+      if (count > 0) context.updateCharacterBounds(event.rangeStart, Array(count).fill(bounds));
+    });
+  }
+
+  function detachEditContext() {
+    for (const remove of contextListeners.splice(0)) remove();
+    canvas.editContext = null;
+    editContext = null;
+  }
+
+  function resetComposition() {
+    textareaCommit = null;
+    if (!composition) return;
+    resetting = true;
+    composition = null;
+    if (editContext) {
+      detachEditContext();
+      attachEditContext();
+    } else if (document.activeElement === textarea) {
+      textarea.blur();
+      focus();
+    }
+    resetting = false;
+  }
+
+  function mirrorModel(text, start, length) {
+    const end = start + length;
+    if (editContext) {
+      if (editContext.text !== text) editContext.updateText(0, editContext.text.length, text);
+      if (editContext.selectionStart !== start || editContext.selectionEnd !== end) {
+        editContext.updateSelection(start, end);
+      }
+    } else {
+      if (textarea.value !== text) textarea.value = text;
+      textareaBaseline = textarea.value;
+      if (textarea.selectionStart !== start || textarea.selectionEnd !== end) {
+        textarea.setSelectionRange(start, end);
+      }
+    }
+  }
+
+  const imports = {
+    sync_ime_model(enabled, sessionId, _confirmedSeq, text, start, length) {
+      const changed = session !== (sessionId >>> 0) || active !== Boolean(enabled);
+      session = sessionId >>> 0;
+      active = Boolean(enabled);
+      if (changed) {
+        geometry = null;
+        resetComposition();
+      }
+      if (!composition) mirrorModel(text, start, length);
+      if (textarea && active && document.activeElement === canvas) focus();
+      if (textarea && !active && document.activeElement === textarea) focus();
+      if (changed) positionIme();
+    },
+    sync_ime_geometry(sessionId, caret, x, y, w, h, visible) {
+      if (!active || session !== (sessionId >>> 0)) return;
+      geometry = visible && caret >= 0 ? { x, y, w, h } : null;
+      positionIme();
+    },
+    discard_ime(sessionId) {
+      if (session !== (sessionId >>> 0)) return;
+      resetComposition();
+      geometry = null;
+      positionIme();
+    },
+    set_cursor(kind) {
+      canvas.style.cursor = ["default", "text", "pointer"][kind] ?? "default";
+    },
+    clipboard_write(text) {
+      nav?.clipboard?.writeText?.(text)?.catch(() => {});
+    },
+  };
+
+  function sendKey(event, phase) {
+    const mods = modifiers(event);
+    const composing = Boolean(composition || event.isComposing || event.keyCode === 229);
+    const vk = keyCode(event.code);
+    let unmodified = typeof event.key === "string" && [...event.key].length === 1 ? event.key : "";
+    if ((mods & 10) && /^Key[A-Z]$/.test(event.code)) {
+      unmodified = event.code.slice(3).toLowerCase();
+    }
+    push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, phase, Number(composing), unmodified, "");
+
+    if (phase === 1 || composing) return;
+    if (event.code === "Tab") {
+      event.preventDefault();
+      return;
+    }
+    const shortcut = (mods & 10) && !event.getModifierState?.("AltGraph");
+    if (shortcut && /^[ackxyz]$/i.test(unmodified)) event.preventDefault();
+    if (vk >= 0 && event.code !== "Space") event.preventDefault();
+    if (!active && event.code === "Space") event.preventDefault();
+  }
+
+  function paste(event) {
+    if (!active) return;
+    event.preventDefault();
+    textareaCommit = null;
+    const clipboard = event.clipboardData;
+    const text = clipboard?.getData("text/plain");
+    if (text || clipboard?.types?.includes("text/plain")) {
+      if (text) push(PASTE, text);
+      return;
+    }
+    const pasteSession = session;
+    nav?.clipboard?.readText?.()?.then(value => {
+      if (!disposed && active && session === pasteSession && value) push(PASTE, value);
+    }).catch(() => {});
+  }
+
+  function inputCommand(event) {
+    const code = INPUT_KEY_CODES[event.inputType];
+    if (!code) return false;
+    const word = event.inputType.startsWith("deleteWord");
+    const history = event.inputType.startsWith("history");
+    const mac = /Mac|iPhone|iPad|iPod/.test(nav?.platform ?? "");
+    const mods = (word ? (mac ? 4 : 2) : 0) |
+      (history ? (mac ? 8 : 2) : 0) | (event.inputType === "historyRedo" ? 1 : 0);
+    const vk = keyCode(code);
+    push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, 0, 0, history ? "z" : "", "");
+    return true;
+  }
+
+  function duplicateTextareaCommit(event) {
+    return event.inputType === "insertFromComposition" ||
+      (textareaCommit !== null && event.data === textareaCommit.text);
+  }
+
+  function beforeInput(event) {
+    if (!active || resetting || composition || event.isComposing || !event.cancelable) return;
+    if (duplicateTextareaCommit(event) || event.inputType === "insertFromPaste" || inputCommand(event)) {
+      event.preventDefault();
+    }
+  }
+
+  function finishTextareaComposition(text) {
+    if (!composition || resetting) return;
+    const commit = { text };
+    textareaCommit = commit;
+    textareaBaseline = textarea.value;
+    setTimeout(() => {
+      if (textareaCommit === commit) textareaCommit = null;
+    }, 0);
+    finishComposition(text);
+  }
+
+  function attachTextarea() {
+    textarea = document.createElement("textarea");
+    textarea.tabIndex = -1;
+    textarea.setAttribute("data-nb-ime", "");
+    textarea.setAttribute("aria-hidden", "true");
+    textarea.autocomplete = "off";
+    textarea.spellcheck = false;
+    Object.assign(textarea.style, {
+      position: "fixed", width: "0", height: "0", padding: "0", border: "0",
+      opacity: "0", pointerEvents: "none", fontSize: "16px",
+    });
+    (canvas.parentNode ?? document.body).appendChild(textarea);
+    on(textarea, "compositionstart", startComposition);
+    on(textarea, "compositionupdate", event => {
+      if (!composition) return;
+      const text = event.data ?? "";
+      sendMarked(text, 0, text.length, text.length);
+    });
+    on(textarea, "compositionend", event => {
+      finishTextareaComposition(event.data ?? composition?.mark?.[0] ?? "");
+    });
+    on(textarea, "input", event => {
+      if (!active || resetting) return;
+      const previous = textareaBaseline;
+      textareaBaseline = textarea.value;
+      if (composition) {
+        const text = event.data ?? composition.mark?.[0] ?? "";
+        // Chromium can deliver a committed insertText without compositionend.
+        if (event.inputType === "insertFromComposition" ||
+            (event.inputType === "insertText" && event.isComposing === false)) {
+          finishTextareaComposition(text);
+        } else {
+          sendMarked(text, 0, text.length, text.length);
+        }
+        return;
+      }
+      if (event.isComposing || duplicateTextareaCommit(event) ||
+          event.inputType === "insertFromPaste" || inputCommand(event)) return;
+      const text = event.data ?? addedText(previous, textarea.value);
+      if (text) push(COMMIT, text);
+    });
+  }
+
+  function addedText(before, after) {
+    let first = 0;
+    let last = 0;
+    while (first < before.length && first < after.length && before[first] === after[first]) first++;
+    while (last < before.length - first && last < after.length - first &&
+        before[before.length - 1 - last] === after[after.length - 1 - last]) last++;
+    return after.slice(first, after.length - last);
+  }
+
+  if (!forceTextarea && !mobile && typeof EditContext === "function") attachEditContext();
+  else attachTextarea();
+  if (canvas.tabIndex < 0) canvas.tabIndex = 0;
+  canvas.style.touchAction = "none";
+  positionIme();
+
+  for (const target of textarea ? [canvas, textarea] : [canvas]) {
+    on(target, "keydown", event => {
+      textareaCommit = null;
+      sendKey(event, event.repeat ? 2 : 0);
+    });
+    on(target, "keyup", event => sendKey(event, 1));
+    on(target, "beforeinput", beforeInput);
+    on(target, "paste", paste);
+  }
+  if (typeof view.addEventListener === "function") {
+    on(view, "resize", positionIme);
+    on(view, "scroll", positionIme, true);
+  }
+
+  on(canvas, "pointerdown", event => {
+    if (pointer || event.isPrimary === false) return;
+    event.preventDefault();
+    const [x, y] = point(event);
+    const touch = event.pointerType === "touch";
+    const button = buttonOf(event.button);
+    nextSeq = ((nextSeq + 1) >>> 0) || 1;
+    pointer = { id: event.pointerId, seq: nextSeq, button, touch,
+      initialX: x, initialY: y, x, y, scrolling: false };
+    if (!touch) focus();
+    if (canvas.hasPointerCapture?.(event.pointerId) !== true) {
+      try { canvas.setPointerCapture?.(event.pointerId); } catch {}
+    }
+    push(POINTER, x, y, 0, button, modifiers(event), pointer.seq);
+  });
+
+  on(canvas, "pointermove", event => {
+    const [x, y] = point(event);
+    const mods = modifiers(event);
+    if (!pointer) {
+      if (event.pointerType !== "touch") push(POINTER, x, y, 1, 0, mods, 0);
+      return;
+    }
+    if (pointer.id !== event.pointerId) return;
+    if (pointer.touch && !pointer.scrolling &&
+        Math.hypot(x - pointer.initialX, y - pointer.initialY) >= TOUCH_SLOP_PT) {
+      pointer.scrolling = true;
+      push(POINTER, x, y, 3, pointer.button, mods, pointer.seq);
+      push(SCROLL, pointer.initialX, pointer.initialY, 0, 0, 1, 2, 0, mods);
+    }
+    if (pointer.scrolling) {
+      push(SCROLL, pointer.initialX, pointer.initialY, pointer.x - x, pointer.y - y, 1, 3, 0, mods);
+    } else {
+      push(POINTER, x, y, 1, pointer.button, mods, pointer.seq);
+    }
+    pointer.x = x;
+    pointer.y = y;
+  });
+
+  function finishPointer(event, cancelled) {
+    if (pointer?.id !== event.pointerId) return;
+    const ended = pointer;
+    pointer = null;
+    const [x, y] = point(event);
+    const mods = modifiers(event);
+    if (ended.scrolling) {
+      push(SCROLL, ended.initialX, ended.initialY, 0, 0, 1, cancelled ? 5 : 4, 0, mods);
+    } else {
+      if (ended.touch && !cancelled) focus();
+      push(POINTER, x, y, cancelled ? 3 : 2, ended.button, mods, ended.seq);
+    }
+    if (ended.touch) push(POINTER, -1, -1, 1, ended.button, mods, ended.seq);
+  }
+
+  on(canvas, "pointerup", event => finishPointer(event, false));
+  on(canvas, "pointercancel", event => finishPointer(event, true));
+  on(canvas, "lostpointercapture", event => finishPointer(event, true));
+  on(canvas, "pointerleave", event => {
+    if (!pointer && event.pointerType !== "touch") {
+      push(POINTER, -1, -1, 1, 0, modifiers(event), 0);
+    }
+  });
+  on(canvas, "wheel", event => {
+    if (event.ctrlKey) return;
+    event.preventDefault();
+    const [x, y] = point(event);
+    const mode = event.deltaMode;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = mode === 1 ? 32 : mode === 2 ? rect.width : 1;
+    const scaleY = mode === 1 ? 32 : mode === 2 ? rect.height : 1;
+    push(SCROLL, x, y, event.deltaX * scaleX, event.deltaY * scaleY, mode === 0 ? 1 : 0,
+      0, 0, modifiers(event));
+  }, { passive: false });
+
+  return {
+    imports,
+    get editContext() { return editContext; },
+    textarea,
+    focus,
+    dispose() {
+      disposed = true;
+      for (const remove of listeners.splice(0)) remove();
+      if (editContext) detachEditContext();
+      if (textarea) textarea.remove();
+      canvas.tabIndex = oldTabIndex;
+      canvas.style.touchAction = oldTouchAction;
+    },
+  };
+}

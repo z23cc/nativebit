@@ -1,0 +1,144 @@
+export function unpackU16Bytes(str, byteLen) {
+  if (!Number.isSafeInteger(byteLen) || byteLen < 0 || str.length !== Math.ceil(byteLen / 2))
+    throw new RangeError("invalid packed byte length");
+  const bytes = new Uint8Array(byteLen);
+  for (let i = 0; i < str.length; i++) {
+    const word = str.charCodeAt(i);
+    bytes[2 * i] = word;
+    if (2 * i + 1 < byteLen) bytes[2 * i + 1] = word >>> 8;
+  }
+  return bytes;
+}
+
+export function packBytesU16(bytes) {
+  const chunks = [];
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    const end = Math.min(bytes.length, offset + 8192);
+    const units = [];
+    for (let i = offset; i < end; i += 2) units.push(bytes[i] | ((bytes[i + 1] ?? 0) << 8));
+    chunks.push(String.fromCharCode(...units));
+  }
+  return chunks.join("");
+}
+
+function check(condition, message, submitResult = 2) {
+  if (!condition) throw Object.assign(new RangeError(message), { submitResult });
+}
+
+function reader(bytes, magic, minLength) {
+  check(bytes.byteLength >= minLength, "truncated packet");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u = at => view.getUint32(at, true);
+  const i = at => view.getInt32(at, true);
+  const f = at => view.getFloat32(at, true);
+  const short = at => view.getUint16(at, true);
+  check(u(0) === magic, "bad packet magic");
+  check(short(4) === 1, "unsupported packet version", 4);
+  return { u, i, f, short };
+}
+
+function words(read, offset, count) {
+  return Array.from({ length: count }, (_, n) => read(offset + 4 * n));
+}
+
+export function decodeFrame(bytes) {
+  const { u, f, short } = reader(bytes, 0x5046424e, 64);
+  const count = u(28), quadCount = u(32), quadOffset = u(40);
+  check(u(36) === 64 && quadOffset === 64 + count * 32 &&
+    u(44) === bytes.length && bytes.length === quadOffset + 64 * quadCount, "invalid NBFP offsets");
+  check(short(6) <= 1 && words(u, 48, 4).every(v => v === 0), "invalid NBFP flags");
+  const width = u(16), height = u(20), scale = f(24);
+  check(width <= 0x7fffffff && height <= 0x7fffffff &&
+    Number.isFinite(scale) && scale > 0, "invalid viewport");
+  const commands = [], quads = [];
+  let depth = 0, nextQuad = 0;
+  for (let n = 0; n < count; n++) {
+    const at = 64 + n * 32, w = words(u, at, 8), floats = words(f, at, 8), tag = w[0];
+    if (tag === 0) check(++depth <= 64 && w.slice(5).every(v => v === 0), "invalid clip");
+    else if (tag === 1) check(--depth >= 0 && w.slice(1).every(v => v === 0), "invalid pop");
+    else if (tag === 2) {
+      check(w[1] === nextQuad && w[2] > 0 && w[1] + w[2] <= quadCount &&
+        w.slice(3).every(v => v === 0), "invalid quad range");
+      nextQuad += w[2];
+    } else check(tag === 3 && Number.isFinite(floats[4]) && Number.isFinite(floats[5]) &&
+      w[7] <= 65535, "invalid draw shape");
+    commands.push({ tag, words: w, floats });
+  }
+  check(depth === 0 && nextQuad === quadCount, "incomplete NBFP stream");
+  for (let at = quadOffset; at < bytes.length; at += 64) {
+    const [x,y,w,h,...radii] = words(f, at, 8);
+    const borderWidth = f(at+40), blur = f(at+44), dy = f(at+52), dx = f(at+56);
+    check([x,y,w,h,...radii,borderWidth,blur,dy,dx].every(Number.isFinite) && !u(at+60), "invalid quad");
+    quads.push({ x,y,w,h,radii,fill:u(at+32),border:u(at+36),borderWidth,blur,shadow:u(at+48),dy,dx });
+  }
+  return { id:u(8), flags:short(6), clear:u(12), width,height,scale,commands,quads };
+}
+
+export function decodeExt(bytes) {
+  const { u, f, short } = reader(bytes, 0x5845424e, 32);
+  const caps = u(12), count = u(20), entries = [];
+  check((caps & ~7) === 0, "unsupported render caps", 4);
+  check(!short(6) && !u(28) && u(24) === bytes.length && bytes.length === 32 + count * 48,
+    "invalid NBEX length or reserved bits");
+  let previous = -1, observed = 0;
+  for (let at = 32; at < bytes.length; at += 48) {
+    const ordinal = u(at), kind = u(at+4), p = words(u, at+8, 10), floats = words(f, at+8, 10);
+    check(ordinal > previous, "invalid NBEX ordinal");
+    previous = ordinal;
+    check(kind >= 1 && kind <= 3, "unsupported NBEX kind", 4);
+    observed |= 1 << (kind - 1);
+    if (kind === 1) {
+      const radii = floats.slice(4, 8);
+      check(floats.slice(0,8).every(Number.isFinite) && floats[2] > 0 && floats[3] > 0 &&
+        radii.every(v => v >= 0) && radii.some(v => v > 0) && !p[8] && !p[9], "invalid rounded clip");
+    }
+    else check(p[0] && (kind !== 3 || (p[1] && !(p[3] & ~0x101))) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : 4).every(v => !v), "invalid extension payload");
+    entries.push({ ordinal, kind, p, f:floats });
+  }
+  check(observed === caps, "required caps disagree with NBEX entries");
+  check(Boolean(caps & 2) === Boolean(u(16)), "invalid icon epoch");
+  return { id:u(8), caps, epoch:u(16), entries };
+}
+
+export function decodeAx(bytes) {
+  const { u, i, f, short } = reader(bytes, 0x5841424e, 32);
+  const count = u(16), pool = u(20), revFlags = u(28), rev = revFlags & 0x3fffffff;
+  check(short(6) === 32 && count <= 174761 && bytes.length <= 16777216 && rev > 0 &&
+    pool === 32 + 72 * count && u(24) === bytes.length && pool <= bytes.length &&
+    !(bytes.length % 2) && bytes.length-pool <= 4194304, "invalid NBAX header");
+  const string = (off, len) => {
+    check(!(off % 2) && pool + off + len * 2 <= bytes.length, "invalid NBAX string");
+    return packBytesU16(bytes.subarray(pool + off, pool + off + len * 2));
+  };
+  const ids = new Set(), nodes = [];
+  const focused = i(12);
+  check(focused >= -1 && focused < count, "invalid focused index");
+  for (let n = 0; n < count; n++) {
+    const at = 32 + 72 * n, lo = u(at), hi = u(at+4), parent = i(at+8), role = u(at+12);
+    const key = hi + ":" + lo;
+    check((lo || hi) && !ids.has(key) && parent >= -1 && parent < n && role >= 1 && role <= 10, "invalid NBAX node");
+    ids.add(key);
+    const [x,y,w,h] = words(f, at+16, 4), flags = u(at+56), mode = (flags >> 4) & 3;
+    check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && flags < 64 &&
+      Boolean(flags & 2) === (focused === n), "invalid NBAX geometry or flags");
+    const labelCU = u(at+36), totalCU = u(at+68), valueCU = u(at+44), valueOff = u(at+40);
+    const selStart = i(at+48), selLen = i(at+52);
+    check(labelCU <= 256 && selStart >= 0 && selLen >= 0 && selStart + selLen <= totalCU, "invalid NBAX selection");
+    if (mode === 1) check(valueCU === totalCU && valueCU <= 32768, "invalid inline value");
+    else check(!valueCU && !valueOff && (mode === 0) === (totalCU === 0), "invalid external value");
+    nodes.push({ lo,hi,parent,role,x,y,w,h,label:string(u(at+32), labelCU),
+      value:mode === 1 ? string(valueOff,valueCU) : "", mode, flags, selStart,selLen,
+      rowIndex:i(at+60),rowCount:i(at+64),totalCU });
+  }
+  return { id:u(8), rev, revFlags, focused, nodes };
+}
+
+const vk = Object.freeze({
+  Enter:36, Tab:48, Space:49, Backspace:51, Escape:53, NumpadEnter:76,
+  F5:96,F6:97,F7:98,F3:99,F8:100,F9:101,F11:103,F10:109,F12:111,
+  Home:115,PageUp:116,Delete:117,F4:118,End:119,F2:120,PageDown:121,F1:122,
+  ArrowLeft:123,ArrowRight:124,ArrowDown:125,ArrowUp:126,
+});
+export const keyCode = code => Object.hasOwn(vk, code) ? vk[code] : -1;
+export const modifiers = e => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) |
+  (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);

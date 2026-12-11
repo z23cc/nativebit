@@ -500,7 +500,7 @@ fn[T : TextLayoutPort] Scene::measure_node(
           // VirtualList containers ignore mounted children during measure (M2) so bucket swaps never
           // oscillate container size.
           let first = self.first_child[slot]
-          if first < 0 || self.vl_row_h[slot] > 0.0 {
+          if first < 0 || (self.control_flags[slot] & ctrl_virtual_list) != 0U {
             let w = match clamped_ew {
               Some(ew) => ew
               None => pad_h

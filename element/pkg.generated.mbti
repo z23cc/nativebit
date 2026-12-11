@@ -60,6 +60,8 @@ pub fn[Msg] virtual_list(UInt64, Int32, Double, Double, Int32, (Int32) -> Msg, (
 
 pub fn virtual_list_row_key(UInt64, Int32) -> UInt64
 
+pub fn[Msg] virtual_list_var(UInt64, Int32, Double, Int32, Int32, (Int32, Int32) -> Msg, (Int32) -> Element[Msg], edit_log? : @engine.VarListEditLog, initial_est_pt? : Double, overscan_pt? : Double, anchor_mode? : @engine.VarListAnchorMode, row_key? : (Int32) -> UInt64, active_row? : Int32, on_active? : (Int32) -> Msg, on_activate? : (Int32) -> Msg) -> Element[Msg]
+
 pub fn virtual_list_window(Int32, Int32, Double, Double, overscan? : Int32, stride? : Int32) -> (Int32, Int32)
 
 // Errors
@@ -99,6 +101,7 @@ pub(all) struct ActionEntry[Msg] {
   scroll_settled : ((Float, Float) -> Msg)?
   text_input : TextInputAction[Msg]?
   scroll_bucket : ((Int32) -> Msg)?
+  var_vl : VarVirtualListAction[Msg]?
   active_descendant : ActiveDescendantAction[Msg]?
   command : ((UInt32) -> Msg)?
   dismiss : Msg?
@@ -458,6 +461,8 @@ pub fn[State, Msg] Runtime::stats(Self[State, Msg]) -> (Int32, Int32, Int32)
 pub fn[State, Msg] Runtime::stream_stats(Self[State, Msg], UInt32) -> @engine.StreamGateStats?
 pub fn[State, Msg] Runtime::stream_total_stats(Self[State, Msg]) -> @engine.StreamGateStats
 pub fn[State, Msg, H : HostOutboundPort] Runtime::sync_ime_outbound(Self[State, Msg], H) -> Unit
+pub fn[State, Msg] Runtime::var_vl_est_pt(Self[State, Msg], UInt64) -> Double?
+pub fn[State, Msg] Runtime::var_vl_measured_count(Self[State, Msg], UInt64) -> Int32?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum StandardEditAction {
@@ -483,6 +488,20 @@ pub(all) struct TextInputAction[Msg] {
   overlay_style : @engine.TextOverlayStyle
   multiline : Bool
   tab_inserts : Bool
+}
+
+pub(all) struct VarVirtualListAction[Msg] {
+  list_key : UInt64
+  total_rows : Int32
+  viewport_h_pt : Double
+  window_start : Int32
+  window_end : Int32
+  on_window : (Int32, Int32) -> Msg
+  edit_log : @engine.VarListEditLog
+  initial_est_pt : Double
+  overscan_pt : Double
+  anchor_mode : @engine.VarListAnchorMode
+  row_key : ((Int32) -> UInt64)?
 }
 
 // Type aliases

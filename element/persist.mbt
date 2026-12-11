@@ -384,6 +384,24 @@ pub fn[State, Msg] Runtime::export_persist_slice(
     None => (0, "")
   }
   let ui_slice = self.scene.export_ui_slice()
+  // P3.3b: Export variable-height VirtualList anchors with `row_h_bits == 0UL` sentinel.
+  for vl_id in self.scene.collect_var_vl_ids() {
+    if self.get_var_vl_action(vl_id) is Some(vact) {
+      let k = vact.list_key
+      if k != 0UL && !self.scene.is_key_duplicated(k) {
+        if self.var_vl_states.get(k) is Some(vst) {
+          let sy = match self.scene.scroll_offset_d(vl_id) {
+            Some((_, s)) => s
+            None => 0.0
+          }
+          let (fr, off) = @engine.encode_vl_anchor_var(sy, vst.index)
+          ui_slice.scrolls.push(
+            VirtualListAnchor(k, fr, off.reinterpret_as_uint64(), 0UL),
+          )
+        }
+      }
+    }
+  }
   encode_persist_bundle(app_ver, app_payload, ui_slice)
 }
 
@@ -530,18 +548,37 @@ fn[State, Msg, H : HostOutboundPort] Runtime::step_pending_persist_restore(
         continue
       }
       let tid = self.scene.find_unique_by_key(vl.key)
-      match self.scene.virtual_list_restore_ready(tid) {
-        Some(cur_h) => {
-          let sy = @engine.decode_vl_anchor(
+      if vl.row_h_bits == 0UL {
+        // Variable-height VirtualList anchor (`row_h_bits == 0UL` sentinel).
+        if self.scene.var_vl_restore_ready(tid) &&
+          self.var_vl_states.get(vl.key) is Some(vst) &&
+          vst.index.len() > 0 {
+          let sy = @engine.decode_vl_anchor_var(
             vl.first_row,
             vl.offset_bits,
-            vl.row_h_bits,
-            cur_h,
+            vst.index,
           )
+          let row = vl.first_row.clamp(min=0, max=vst.index.len() - 1)
+          let raw_off = vl.offset_bits.reinterpret_as_double()
+          let safe_off = if raw_off.is_nan() ||
+            raw_off.is_inf() ||
+            raw_off < 0.0 {
+            0.0
+          } else {
+            raw_off
+          }
+          // Explicit restore takes precedence over automatic BottomAnchor pinning throughout convergence;
+          // compute_var_vl_target_sy clamps `safe_off` against the post-measurement `row_h_pt(row)`.
+          vst.pinned_bottom = false
+          vst.frame_anchor = Some(RestoreRow(row, safe_off))
           let _ = self.scene.apply_scroll_request(tid, 0.0, sy)
           pending.applied_scrolls = pending.applied_scrolls + 1
-        }
-        None => {
+        } else if self.scene.virtual_list_restore_ready(tid) is Some(_) {
+          pending.warnings.push(
+            "VL restore kind mismatch (var anchor on fixed list): " +
+            u64_to_hex(vl.key),
+          )
+        } else {
           vl.wait_frames = vl.wait_frames + 1
           if vl.wait_frames >= pending.max_vl_wait_frames {
             pending.expired_vl_scrolls = pending.expired_vl_scrolls + 1
@@ -551,6 +588,37 @@ fn[State, Msg, H : HostOutboundPort] Runtime::step_pending_persist_restore(
           } else {
             still_pending.push(vl)
           }
+        }
+      } else {
+        // Fixed-height VirtualList anchor (`row_h_bits != 0UL`).
+        match self.scene.virtual_list_restore_ready(tid) {
+          Some(cur_h) => {
+            let sy = @engine.decode_vl_anchor(
+              vl.first_row,
+              vl.offset_bits,
+              vl.row_h_bits,
+              cur_h,
+            )
+            let _ = self.scene.apply_scroll_request(tid, 0.0, sy)
+            pending.applied_scrolls = pending.applied_scrolls + 1
+          }
+          None =>
+            if self.scene.var_vl_restore_ready(tid) {
+              pending.warnings.push(
+                "VL restore kind mismatch (fixed anchor on var list): " +
+                u64_to_hex(vl.key),
+              )
+            } else {
+              vl.wait_frames = vl.wait_frames + 1
+              if vl.wait_frames >= pending.max_vl_wait_frames {
+                pending.expired_vl_scrolls = pending.expired_vl_scrolls + 1
+                pending.warnings.push(
+                  "VL restore expired waiting for data: " + u64_to_hex(vl.key),
+                )
+              } else {
+                still_pending.push(vl)
+              }
+            }
         }
       }
     }

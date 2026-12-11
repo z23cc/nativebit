@@ -27,6 +27,23 @@ pub(all) struct ActiveDescendantAction[Msg] {
 }
 
 ///|
+/// Per-node controlled variable-height VirtualList metadata kept strictly in `element`
+/// (never stored in `engine::Scene`, upholding R1/R2/R3; `docs/phase3-spec.md` §3.2).
+pub(all) struct VarVirtualListAction[Msg] {
+  list_key : UInt64
+  total_rows : Int32
+  viewport_h_pt : Double
+  window_start : Int32
+  window_end : Int32
+  on_window : (Int32, Int32) -> Msg
+  edit_log : @engine.VarListEditLog
+  initial_est_pt : Double
+  overscan_pt : Double
+  anchor_mode : @engine.VarListAnchorMode
+  row_key : ((Int32) -> UInt64)?
+}
+
+///|
 /// Composable optional-field action entry (eliminates enum product explosion across Click,
 /// ScrollSettled, TextInput, ScrollBucket, ActiveDescendant, Keymap Command, and Dismiss).
 pub(all) struct ActionEntry[Msg] {
@@ -34,6 +51,7 @@ pub(all) struct ActionEntry[Msg] {
   scroll_settled : ((Float, Float) -> Msg)?
   text_input : TextInputAction[Msg]?
   scroll_bucket : ((Int32) -> Msg)?
+  var_vl : VarVirtualListAction[Msg]?
   active_descendant : ActiveDescendantAction[Msg]?
   command : ((UInt32) -> Msg)?
   dismiss : Msg?
@@ -49,6 +67,7 @@ pub fn[Msg] ActionEntry::empty() -> ActionEntry[Msg] {
     scroll_settled: None,
     text_input: None,
     scroll_bucket: None,
+    var_vl: None,
     active_descendant: None,
     command: None,
     dismiss: None,
@@ -905,7 +924,7 @@ pub fn[Msg] Element::active_descendant(
 ) -> Element[Msg] {
   self.assert_unsealed()
   let safe_total = if total_rows > 0 { total_rows } else { 0 }
-  let safe_row_h = if row_h.is_nan() || row_h.is_inf() || row_h <= 0.0 {
+  let safe_row_h = if row_h.is_nan() || row_h.is_inf() || row_h < 0.0 {
     20.0
   } else {
     row_h
@@ -979,6 +998,23 @@ pub fn[Msg, Out] Element::map(
         Some(h) => Some(fn(b) { f(h(b)) })
         None => None
       }
+      let mapped_var_vl : VarVirtualListAction[Out]? = match a.var_vl {
+        Some(v) =>
+          Some({
+            list_key: v.list_key,
+            total_rows: v.total_rows,
+            viewport_h_pt: v.viewport_h_pt,
+            window_start: v.window_start,
+            window_end: v.window_end,
+            on_window: fn(s, e) { f((v.on_window)(s, e)) },
+            edit_log: v.edit_log,
+            initial_est_pt: v.initial_est_pt,
+            overscan_pt: v.overscan_pt,
+            anchor_mode: v.anchor_mode,
+            row_key: v.row_key,
+          })
+        None => None
+      }
       let mapped_ad : ActiveDescendantAction[Out]? = match a.active_descendant {
         Some(ad) =>
           Some({
@@ -1019,6 +1055,7 @@ pub fn[Msg, Out] Element::map(
         scroll_settled: mapped_scroll,
         text_input: mapped_ti,
         scroll_bucket: mapped_bucket,
+        var_vl: mapped_var_vl,
         active_descendant: mapped_ad,
         command: mapped_cmd,
         dismiss: mapped_dismiss,
@@ -1058,6 +1095,7 @@ pub fn[Msg, Out] Element::map(
 /// Keeps all `Msg` values outside `engine::Scene` (enforcing R1 & R2).
 pub struct ActionTable[Msg] {
   priv entries : Array[ActionEntry[Msg]]
+  priv has_var_vl : Bool
 }
 
 ///|
@@ -1120,6 +1158,18 @@ pub fn[Msg] ActionTable::dispatch_scroll_bucket(
     Some(h) => Some(h(bucket))
     None => None
   }
+}
+
+///|
+fn[Msg] ActionTable::get_var_vl(
+  self : ActionTable[Msg],
+  scope : Int32,
+  slot : Int32,
+) -> VarVirtualListAction[Msg]? {
+  if scope != 0 || slot < 0 || slot >= self.entries.length() {
+    return None
+  }
+  self.entries[slot].var_vl
 }
 
 ///|
@@ -1223,7 +1273,14 @@ pub fn[Msg] lower(
   let entries : Array[ActionEntry[Msg]] = []
   let root_idx = lower_node(root, -1, arena, entries)
   arena.set_root(root_idx)
-  { entries, }
+  let mut has_var_vl = false
+  for e in entries {
+    if e.var_vl is Some(_) {
+      has_var_vl = true
+      break
+    }
+  }
+  { entries, has_var_vl, }
 }
 
 ///|
@@ -1274,7 +1331,31 @@ fn[Msg] lower_node(
             border_width: 0.0,
           }
         }
-        None => el.layout
+        None =>
+          match el.action {
+            Some({ var_vl: Some(vact), .. }) => {
+              let vh_f = Float::from_double(vact.viewport_h_pt)
+              let base = el.layout
+                .with_h(Pt(vh_f))
+                .with_min_h(Pt(vh_f))
+                .with_max_h(Pt(vh_f))
+              {
+                ..base,
+                direction: Column,
+                justify_content: Start,
+                overflow: Clip,
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+                gap: 0.0,
+                pad_l: 0.0,
+                pad_r: 0.0,
+                pad_t: 0.0,
+                pad_b: 0.0,
+                border_width: 0.0,
+              }
+            }
+            _ => el.layout
+          }
       }
       let idx = arena.push_box(
         parent,

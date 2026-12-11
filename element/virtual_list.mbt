@@ -193,3 +193,220 @@ pub fn[Msg] virtual_list(
     icon_tint: @nb.Color::transparent(),
   }
 }
+
+///|
+/// Namespaced non-zero key combining `list_key` with an application-provided content key
+/// so two variable-height VirtualLists sharing content IDs never collide on the same `Scene`.
+fn var_vl_namespaced_content_key(
+  list_key : UInt64,
+  content_key : UInt64,
+) -> UInt64 {
+  let mut h = (list_key ^ 0x9E3779B97F4A7C15UL) +
+    (content_key ^ 0xBF58476D1CE4E5B9UL) * 0x94D049BB133111EBUL
+  h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9UL
+  h = (h ^ (h >> 27)) * 0x94D049BB133111EBUL
+  h = h ^ (h >> 31)
+  if h == 0UL {
+    1UL
+  } else {
+    h
+  }
+}
+
+///|
+/// Variable-height `VirtualList` builder (`docs/phase3-spec.md` §3.2):
+/// - Leaves `vl_meta = None` (`vl_row_h == 0.0 && vl_bucket_h == 0.0`) so all fixed-height
+///   VL paths automatically skip this container, while `ctrl_virtual_list` routes shared hot
+///   scroll/origin/measure gates to `Scene.vl_origin_d` / `Scene.vl_total_h_d`.
+/// - Wraps every materialized row in a non-focusable row wrapper with forced `flex_shrink = 0.0`
+///   and main-axis `h = Auto` so the fixed viewport height + overscan never squishes rows.
+/// - Contract for `on_window`: MUST only update the derived `(window_start, window_end)` state.
+pub fn[Msg] virtual_list_var(
+  list_key : UInt64,
+  total_rows : Int32,
+  viewport_h_pt : Double,
+  window_start : Int32,
+  window_end : Int32,
+  on_window : (Int32, Int32) -> Msg,
+  render_row : (Int32) -> Element[Msg],
+  edit_log~ : @engine.VarListEditLog = @engine.VarListEditLog::empty(),
+  initial_est_pt~ : Double = 40.0,
+  overscan_pt~ : Double = 240.0,
+  anchor_mode~ : @engine.VarListAnchorMode = TopAnchor,
+  row_key? : (Int32) -> UInt64,
+  active_row~ : Int32 = -1,
+  on_active? : (Int32) -> Msg,
+  on_activate? : (Int32) -> Msg,
+) -> Element[Msg] {
+  let safe_total = if total_rows > 0 { total_rows } else { 0 }
+  let safe_key = if list_key == 0UL {
+    hash_key_str("virtual-list-var-default")
+  } else {
+    list_key
+  }
+  let safe_vh_d = if viewport_h_pt.is_nan() ||
+    viewport_h_pt.is_inf() ||
+    viewport_h_pt < 0.0 {
+    0.0
+  } else {
+    viewport_h_pt
+  }
+  let safe_est = if initial_est_pt.is_nan() ||
+    initial_est_pt.is_inf() ||
+    initial_est_pt <= 0.0 {
+    40.0
+  } else {
+    initial_est_pt
+  }
+  let safe_overscan = if overscan_pt.is_nan() ||
+    overscan_pt.is_inf() ||
+    overscan_pt < 0.0 {
+    0.0
+  } else {
+    overscan_pt
+  }
+  let safe_start = if safe_total == 0 {
+    0
+  } else {
+    window_start.clamp(min=0, max=safe_total)
+  }
+  let safe_end = if safe_total == 0 {
+    0
+  } else {
+    window_end.clamp(min=safe_start, max=safe_total)
+  }
+  let kids : Array[Element[Msg]] = Array(capacity=safe_end - safe_start)
+  let wrapper_layout : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default()
+    .with_w(Pct(100.0))
+    .with_h(Auto)
+    .with_min_h(Auto)
+    .with_max_h(Auto),
+    direction: Column,
+    align_items: Stretch,
+    flex_grow: 0.0,
+    flex_shrink: 0.0,
+    margin_l: 0.0,
+    margin_r: 0.0,
+    margin_t: 0.0,
+    margin_b: 0.0,
+    pad_l: 0.0,
+    pad_r: 0.0,
+    pad_t: 0.0,
+    pad_b: 0.0,
+    border_width: 0.0,
+  }
+  for row = safe_start; row < safe_end; row = row + 1 {
+    let r = render_row(row)
+    r.assert_unsealed()
+    // Preserve row's intrinsic or explicit height, while preventing Flexbox shrinkage and row focus.
+    r.layout = { ..r.layout, flex_shrink: 0.0, }
+    r.control_flags = r.control_flags & @engine.ctrl_focusable.lnot()
+    r.seal()
+    let wkey = match row_key {
+      Some(rk_fn) => {
+        let ck = rk_fn(row)
+        if ck != 0UL {
+          var_vl_namespaced_content_key(safe_key, ck)
+        } else {
+          virtual_list_row_key(safe_key, row)
+        }
+      }
+      None => virtual_list_row_key(safe_key, row)
+    }
+    let wrapper : Element[Msg] = {
+      kind: Box([r]),
+      is_frozen: true,
+      key: wkey,
+      layout: wrapper_layout,
+      paint: None,
+      control_flags: @engine.ctrl_none,
+      state_deltas: [],
+      action: None,
+      text_child_index: -1,
+      vl_meta: None,
+      focus_scope_flags: 0U,
+      focus_group_mode: @engine.focus_group_none,
+      keymap_bindings: [],
+      is_layer_stack_root: false,
+      overlay_meta: None,
+      transform: None,
+      transform_deltas: [],
+      springs: [],
+      icon_source: None,
+      icon_tint: @nb.Color::transparent(),
+    }
+    kids.push(wrapper)
+  }
+  let ad_opt : ActiveDescendantAction[Msg]? = match on_active {
+    Some(handler) =>
+      Some({
+        target_key: 0UL,
+        active_row,
+        total_rows: safe_total,
+        row_h: 0.0,
+        on_active: handler,
+        on_activate,
+      })
+    None => None
+  }
+  let vact : VarVirtualListAction[Msg] = {
+    list_key: safe_key,
+    total_rows: safe_total,
+    viewport_h_pt: safe_vh_d,
+    window_start: safe_start,
+    window_end: safe_end,
+    on_window,
+    edit_log,
+    initial_est_pt: safe_est,
+    overscan_pt: safe_overscan,
+    anchor_mode,
+    row_key,
+  }
+  let safe_vh_f = Float::from_double(safe_vh_d)
+  let base_layout = @engine.LayoutStyle::default()
+    .with_h(Pt(safe_vh_f))
+    .with_min_h(Pt(safe_vh_f))
+    .with_max_h(Pt(safe_vh_f))
+  let layout : @engine.LayoutStyle = {
+    ..base_layout,
+    direction: Column,
+    align_items: Stretch,
+    justify_content: Start,
+    overflow: Clip,
+    flex_grow: 0.0,
+    flex_shrink: 0.0,
+    gap: 0.0,
+    pad_l: 0.0,
+    pad_r: 0.0,
+    pad_t: 0.0,
+    pad_b: 0.0,
+    border_width: 0.0,
+  }
+  {
+    kind: Box(kids),
+    is_frozen: false,
+    key: safe_key,
+    layout,
+    paint: None,
+    control_flags: @engine.ctrl_focusable | @engine.ctrl_virtual_list,
+    state_deltas: [],
+    action: Some({
+      ..ActionEntry::empty(),
+      var_vl: Some(vact),
+      active_descendant: ad_opt,
+    }),
+    text_child_index: -1,
+    vl_meta: None,
+    focus_scope_flags: 0U,
+    focus_group_mode: @engine.focus_group_none,
+    keymap_bindings: [],
+    is_layer_stack_root: false,
+    overlay_meta: None,
+    transform: None,
+    transform_deltas: [],
+    springs: [],
+    icon_source: None,
+    icon_tint: @nb.Color::transparent(),
+  }
+}

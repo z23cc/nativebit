@@ -142,6 +142,8 @@ priv struct SceneColdState {
   mut springs : SpringState?
   // P2.11 negotiated ext state: icons, single-producer rounded clip scissors/chains, value-copied capture/latch.
   mut ext : SceneExtState?
+  // P3.3b variable-height VirtualList mounted-row indexed heights (keyed by packed StableId) for audit_scene_ext.
+  var_vl_indexed_heights : Map[UInt64, Array[Float]]
 }
 
 ///|
@@ -168,6 +170,7 @@ fn SceneColdState::new() -> SceneColdState {
     anchor_lost_notified: Map([]),
     springs: None,
     ext: None,
+    var_vl_indexed_heights: Map([]),
   }
 }
 
@@ -527,6 +530,7 @@ pub fn Scene::sync_cold_after_reconcile(
   for gk in dead_groups {
     scold.focus_group_last.remove(gk)
   }
+  self.prune_var_vl_indexed_heights()
 }
 
 ///|

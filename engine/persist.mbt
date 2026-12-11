@@ -139,7 +139,8 @@ fn Scene::export_scrolls_dfs(
           rh.reinterpret_as_uint64(),
         ),
       )
-    } else if self.layouts[slot].overflow is Clip {
+    } else if (flags & ctrl_virtual_list) == 0U &&
+      self.layouts[slot].overflow is Clip {
       let (max_sx, max_sy) = self.max_scroll_d(slot)
       if max_sx > 0.0 ||
         max_sy > 0.0 ||

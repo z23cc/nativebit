@@ -63,6 +63,8 @@ pub fn decode_sidecar_ext(FixedArray[Byte], FixedArray[Byte], UInt32) -> (Decode
 
 pub fn decode_vl_anchor(Int32, UInt64, UInt64, Double) -> Double
 
+pub fn decode_vl_anchor_var(Int32, UInt64, VarHeightIndex) -> Double
+
 pub let dirty_layout : UInt32
 
 pub let dirty_paint : UInt32
@@ -84,6 +86,8 @@ pub fn encode_decoded(DecodedPacket) -> FixedArray[Byte]
 pub fn encode_event_ring(Array[HostEvent]) -> FixedArray[Byte] raise EventEncodeError
 
 pub fn encode_vl_anchor(Double, Double) -> (Int32, Double)
+
+pub fn encode_vl_anchor_var(Double, VarHeightIndex) -> (Int32, Double)
 
 pub let event_header_bytes : Int32
 
@@ -988,6 +992,7 @@ pub fn Scene::clear_all_text_overlays(Self) -> Unit
 pub fn Scene::clear_dirty(Self, UInt32) -> Unit
 pub fn Scene::clear_hover_latch(Self) -> Unit
 pub fn Scene::clear_text_overlay(Self, StableId) -> Unit
+pub fn Scene::collect_var_vl_ids(Self) -> Array[StableId]
 pub fn Scene::collect_virtual_list_ids(Self) -> Array[StableId]
 pub fn Scene::completed_exit_layers(Self) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::control_flags_of(Self, StableId) -> UInt32
@@ -1041,6 +1046,7 @@ pub fn Scene::on_submit_result(Self, SubmitResult, Float, Float, pt_size_changed
 pub fn Scene::on_submit_result_presented(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
 pub fn[T : TextLayoutPort] Scene::place_overlay_layers(Self, Float, Float, T) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::presented_rect(Self, StableId) -> @nativebit.Rect?
+pub fn Scene::prune_var_vl_indexed_heights(Self) -> Unit
 pub fn Scene::publish_accepted_keymap(Self) -> Unit
 pub fn Scene::publish_accepted_snapshot(Self, Float, Float) -> Unit
 pub fn Scene::reconcile(Self, FrameArena) -> Unit
@@ -1062,6 +1068,8 @@ pub fn Scene::set_layout_rect(Self, StableId, LayoutRect) -> Unit
 pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
 pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit
 pub fn Scene::set_scroll_offset_d(Self, StableId, Double, Double) -> Unit
+pub fn Scene::set_var_vl_indexed_heights(Self, StableId, Array[Float]) -> Unit
+pub fn Scene::set_var_vl_metrics(Self, StableId, Int32, Int32, Double, Double) -> Unit
 pub fn Scene::settle_focus_scopes(Self, Float, Float) -> Bool
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
@@ -1075,6 +1083,9 @@ pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
 pub fn Scene::text_slot_of(Self, StableId) -> StableId
 pub fn Scene::tick_scroll_inertia(Self, UInt64) -> Bool
 pub fn Scene::try_restore_focus(Self, StableId, Float, Float) -> Bool
+pub fn Scene::var_vl_child_heights(Self, StableId) -> Array[(StableId, Float)]
+pub fn Scene::var_vl_restore_ready(Self, StableId) -> Bool
+pub fn Scene::var_vl_state(Self, StableId) -> (Int32, Int32, Double, Double, Int32)?
 pub fn Scene::virtual_list_needs_bucket(Self, StableId) -> Int32?
 pub fn Scene::virtual_list_restore_ready(Self, StableId) -> Double?
 pub fn Scene::virtual_list_state(Self, StableId) -> (Double, Int32, Int32, Double, Int32, Int32)?
@@ -1389,6 +1400,50 @@ pub(all) struct UiPersistSlice {
   focused_key : UInt64
   scrolls : Array[ScrollAnchor]
 }
+
+pub struct VarHeightIndex {
+  // private fields
+}
+pub fn VarHeightIndex::est_pt(Self) -> Double
+pub fn VarHeightIndex::est_q(Self) -> Int64
+pub fn VarHeightIndex::is_measured(Self, Int32) -> Bool
+pub fn VarHeightIndex::len(Self) -> Int32
+pub fn VarHeightIndex::measured_count(Self) -> Int32
+pub fn VarHeightIndex::new(Int32, initial_est_pt? : Double) -> Self
+pub fn VarHeightIndex::prefix_pt(Self, Int32) -> Double
+pub fn VarHeightIndex::prefix_q(Self, Int32) -> Int64
+pub fn VarHeightIndex::push(Self, Int32) -> Unit
+pub fn VarHeightIndex::reset(Self, Int32) -> Unit
+pub fn VarHeightIndex::row_at_y(Self, Double) -> Int32
+pub fn VarHeightIndex::row_at_y_q(Self, Int64) -> Int32
+pub fn VarHeightIndex::row_h_pt(Self, Int32) -> Double
+pub fn VarHeightIndex::row_h_q(Self, Int32) -> Int64
+pub fn VarHeightIndex::set_measured(Self, Int32, Double) -> Bool
+pub fn VarHeightIndex::splice(Self, Int32, Int32, Int32) -> Unit
+pub fn VarHeightIndex::total_h_pt(Self) -> Double
+pub fn VarHeightIndex::total_h_q(Self) -> Int64
+pub fn VarHeightIndex::visible_window(Self, Double, Double, overscan_pt? : Double) -> (Int32, Int32)
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VarListAnchorMode {
+  TopAnchor
+  BottomAnchor
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VarListEdit {
+  Splice(Int32, Int32, Int32)
+  Append(Int32)
+  Reset(Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct VarListEditLog {
+  rev : UInt32
+  edits : Array[VarListEdit]
+}
+pub fn VarListEditLog::empty() -> Self
+pub fn VarListEditLog::push(Self, VarListEdit, max_keep? : Int32) -> Self
 
 // Type aliases
 

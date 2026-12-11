@@ -37,6 +37,31 @@ pub(all) struct AppendBatch {
 ///|
 /// Single-pipeline UI runtime tying `App[State, Msg]` to `@engine.FrameArena`
 /// and `@engine.Scene` (`docs/phase1-spec.md` §2.4 & `docs/phase2-spec.md` §2/§3/§4/§5).
+
+///|
+/// Authoritative per-frame scroll anchor intent for a variable-height VirtualList.
+priv enum VarVlFrameAnchor {
+  RowAnchor(Int32, Double) // Keep row at visual offset `-off` across height measurements/splices
+  PixelAnchor(Double) // Keep explicit absolute scroll_y (keyless gap or explicit request_scroll)
+  RevealRow(Int32, Bool) // Pin ActiveDescendant revealed row to top (`true`) or bottom (`false`)
+  RestoreRow(Int32, Double) // Explicit PersistSlice restore (takes precedence over BottomAnchor)
+}
+
+///|
+/// Per-list Runtime state for variable-height `VirtualList` (`docs/phase3-spec.md` §3.2).
+priv struct VarVlRuntimeState {
+  index : @engine.VarHeightIndex
+  mut last_applied_rev : UInt32
+  mut pinned_bottom : Bool
+  mut last_anchor_row : Int32
+  mut last_anchor_off : Double
+  mut last_anchor_content_key : UInt64
+  mut frame_anchor : VarVlFrameAnchor?
+  mut unconverged : Bool
+  mut last_settled_sy : Double
+}
+
+///|
 pub struct Runtime[State, Msg] {
   priv app : App[State, Msg]
   priv mut state : State
@@ -117,6 +142,9 @@ pub struct Runtime[State, Msg] {
   priv mut click_count : Int32
   priv mut click_granularity : Int32 // 0 = Char, 1 = Word, 2 = Paragraph
   priv mut click_anchor_range : (Int32, Int32)
+  // P3.3b: Variable-height VirtualList adaptive Fenwick states & continuation tick latch.
+  priv var_vl_states : Map[UInt64, VarVlRuntimeState]
+  priv mut var_vl_unconverged : Bool
 }
 
 ///|
@@ -134,8 +162,8 @@ pub fn[State, Msg] Runtime::new(
     state: initial_state,
     arena: @engine.FrameArena::new(),
     scene: @engine.Scene::new(),
-    pending_actions: { entries: [], },
-    accepted_actions: { entries: [], },
+    pending_actions: { entries: [], has_var_vl: false, },
+    accepted_actions: { entries: [], has_var_vl: false, },
     captured_msg: None,
     swallowed_pointer_seq: 0U,
     pending_overlay_recheck: false,
@@ -193,6 +221,8 @@ pub fn[State, Msg] Runtime::new(
     click_count: 0,
     click_granularity: 0,
     click_anchor_range: (0, 0),
+    var_vl_states: Map([]),
+    var_vl_unconverged: false,
   }
 }
 
@@ -464,6 +494,30 @@ pub fn[State, Msg] Runtime::has_pending_streams(
 }
 
 ///|
+/// Read-only diagnostic query: current adaptive mean row estimate (`est_pt`) of a variable-height VL.
+pub fn[State, Msg] Runtime::var_vl_est_pt(
+  self : Runtime[State, Msg],
+  list_key : UInt64,
+) -> Double? {
+  match self.var_vl_states.get(list_key) {
+    Some(vst) => Some(vst.index.est_pt())
+    None => None
+  }
+}
+
+///|
+/// Read-only diagnostic query: number of measured rows in a variable-height VL's Fenwick index.
+pub fn[State, Msg] Runtime::var_vl_measured_count(
+  self : Runtime[State, Msg],
+  list_key : UInt64,
+) -> Int32? {
+  match self.var_vl_states.get(list_key) {
+    Some(vst) => Some(vst.index.measured_count())
+    None => None
+  }
+}
+
+///|
 pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
   !self.disposed &&
   !self.occluded &&
@@ -474,6 +528,7 @@ pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
     !self.pending_scroll_requests.is_empty() ||
     self.has_pending_streams() ||
     self.pending_overlay_recheck ||
+    self.var_vl_unconverged ||
     self.scene.dirty_flags() != 0U ||
     self.scene.has_active_springs()
   )
@@ -1435,16 +1490,56 @@ fn[State, Msg] Runtime::resolve_ad_target(
 }
 
 ///|
+fn[State, Msg] Runtime::get_var_vl_action(
+  self : Runtime[State, Msg],
+  id : @engine.StableId,
+) -> VarVirtualListAction[Msg]? {
+  guard self.scene.is_valid(id) else { return None }
+  match self.scene.action_ref(id) {
+    Some((scope, slot)) => self.pending_actions.get_var_vl(scope, slot)
+    None => None
+  }
+}
+
+///|
 fn[State, Msg] Runtime::ad_page_step(
   self : Runtime[State, Msg],
   owner_id : @engine.StableId,
   ad : ActiveDescendantAction[Msg],
+  direction~ : Int32 = 1,
 ) -> Int32 {
   let target_id = self.resolve_ad_target(owner_id, ad)
-  if target_id.is_present() && ad.row_h > 0.0 {
+  if target_id.is_present() {
     match self.scene.layout_rect(target_id) {
       Some(lr) if lr.h > 0.0 => {
-        let vis = (lr.h.to_double() / ad.row_h).floor().to_int()
+        // Select variable-height geometry by resolved target first (covers external Combobox
+        // `active_descendant(..., row_h=0.0)` regardless of normalized `ad.row_h`).
+        if self.get_var_vl_action(target_id) is Some(vact) {
+          if self.var_vl_states.get(vact.list_key) is Some(vst) &&
+            vst.index.len() > 0 {
+            let cur_row = if ad.active_row < 0 {
+              0
+            } else {
+              ad.active_row.clamp(min=0, max=vst.index.len() - 1)
+            }
+            let vh = lr.h.to_double()
+            let cur_y = vst.index.prefix_pt(cur_row)
+            let target_row = if direction < 0 {
+              let ny = if cur_y > vh { cur_y - vh } else { 0.0 }
+              vst.index.row_at_y(ny)
+            } else {
+              vst.index.row_at_y(cur_y + vh)
+            }
+            let diff = if direction < 0 {
+              cur_row - target_row
+            } else {
+              target_row - cur_row
+            }
+            return if diff > 1 { diff } else { 1 }
+          }
+        }
+        let eff_row_h = if ad.row_h > 0.0 { ad.row_h } else { 20.0 }
+        let vis = (lr.h.to_double() / eff_row_h).floor().to_int()
         if vis > 1 {
           vis
         } else {
@@ -2012,6 +2107,27 @@ fn[State, Msg] Runtime::flush_pending_scroll_requests(
         let tid = self.scene.find_unique_by_key(tkey)
         if tid.is_present() {
           let _ = self.scene.apply_scroll_request(tid, tx, ty)
+          // Explicit programmatic scroll overrides any pre-layout structural anchor and refreshes pin policy.
+          if self.get_var_vl_action(tid) is Some(vact) {
+            if self.var_vl_states.get(vact.list_key) is Some(vst) {
+              let applied_sy = match self.scene.scroll_offset_d(tid) {
+                Some((_, s)) => s
+                None => 0.0
+              }
+              vst.frame_anchor = Some(PixelAnchor(applied_sy))
+              if vact.anchor_mode is BottomAnchor {
+                let total_h = vst.index.total_h_pt()
+                let max_sy = if total_h > vact.viewport_h_pt {
+                  total_h - vact.viewport_h_pt
+                } else {
+                  0.0
+                }
+                vst.pinned_bottom = applied_sy >= max_sy - 4.0
+              } else {
+                vst.pinned_bottom = false
+              }
+            }
+          }
         }
       }
       RevealActive(fid) =>
@@ -2032,23 +2148,55 @@ fn[State, Msg] Runtime::flush_pending_scroll_requests(
                   ) {
                   (Some((_, sy)), Some(lr)) => {
                     let vh = lr.h.to_double()
-                    let row_top = eff_row.to_double() * fresh_ad.row_h
-                    let row_bot = row_top + fresh_ad.row_h
-                    if row_top < sy {
-                      let _ = self.scene.apply_scroll_request(
-                        target_id, 0.0, row_top,
-                      )
-                    } else if vh > 0.0 && row_bot > sy + vh {
-                      let target_y = row_bot - vh
-                      let _ = self.scene.apply_scroll_request(
-                        target_id,
-                        0.0,
-                        if target_y > 0.0 {
-                          target_y
-                        } else {
-                          0.0
-                        },
-                      )
+                    if self.get_var_vl_action(target_id) is Some(vact) {
+                      if self.var_vl_states.get(vact.list_key) is Some(vst) &&
+                        vst.index.len() > 0 {
+                        let vr = eff_row.clamp(min=0, max=vst.index.len() - 1)
+                        let row_top = vst.index.prefix_pt(vr)
+                        let row_bot = row_top + vst.index.row_h_pt(vr)
+                        if row_top < sy {
+                          vst.frame_anchor = Some(RevealRow(vr, true))
+                          let _ = self.scene.apply_scroll_request(
+                            target_id, 0.0, row_top,
+                          )
+                        } else if vh > 0.0 && row_bot > sy + vh {
+                          vst.frame_anchor = Some(RevealRow(vr, false))
+                          let target_y = row_bot - vh
+                          let _ = self.scene.apply_scroll_request(
+                            target_id,
+                            0.0,
+                            if target_y > 0.0 {
+                              target_y
+                            } else {
+                              0.0
+                            },
+                          )
+                        }
+                      }
+                    } else {
+                      let eff_row_h = if fresh_ad.row_h > 0.0 {
+                        fresh_ad.row_h
+                      } else {
+                        20.0
+                      }
+                      let row_top = eff_row.to_double() * eff_row_h
+                      let row_bot = row_top + eff_row_h
+                      if row_top < sy {
+                        let _ = self.scene.apply_scroll_request(
+                          target_id, 0.0, row_top,
+                        )
+                      } else if vh > 0.0 && row_bot > sy + vh {
+                        let target_y = row_bot - vh
+                        let _ = self.scene.apply_scroll_request(
+                          target_id,
+                          0.0,
+                          if target_y > 0.0 {
+                            target_y
+                          } else {
+                            0.0
+                          },
+                        )
+                      }
                     }
                   }
                   _ => ()
@@ -2238,8 +2386,9 @@ fn[
                     } else if interps.is_empty() &&
                       modifiers == 0U &&
                       (keycode == 116U || keycode == 121U) {
-                      let page = self.ad_page_step(owner, ad)
-                      let delta = if keycode == 116U { -page } else { page }
+                      let dir = if keycode == 116U { -1 } else { 1 }
+                      let page = self.ad_page_step(owner, ad, direction=dir)
+                      let delta = if dir < 0 { -page } else { page }
                       consumed = self.apply_ad_step(
                         owner, ad, delta, work_map, list_active_work, host,
                       )
@@ -2660,7 +2809,7 @@ fn[
                     fid, ad, 1, work_map, list_active_work, host,
                   )
                 } else if keycode == 116U {
-                  let page = self.ad_page_step(fid, ad)
+                  let page = self.ad_page_step(fid, ad, direction=-1)
                   consumed = self.apply_ad_step(
                     fid,
                     ad,
@@ -2670,7 +2819,7 @@ fn[
                     host,
                   )
                 } else if keycode == 121U {
-                  let page = self.ad_page_step(fid, ad)
+                  let page = self.ad_page_step(fid, ad, direction=1)
                   consumed = self.apply_ad_step(
                     fid, ad, page, work_map, list_active_work, host,
                   )
@@ -2809,6 +2958,635 @@ fn[
 }
 
 ///|
+fn var_vl_needs_window(
+  index : @engine.VarHeightIndex,
+  cur_sy : Double,
+  vh : Double,
+  overscan_pt : Double,
+  cur_s : Int32,
+  cur_e : Int32,
+  total : Int32,
+) -> (Bool, Int32, Int32) {
+  let (want_s, want_e) = index.visible_window(cur_sy, vh, overscan_pt~)
+  let (inner_s, inner_e) = index.visible_window(
+    cur_sy,
+    vh,
+    overscan_pt=overscan_pt * 0.5,
+  )
+  let (outer_s, outer_e) = index.visible_window(
+    cur_sy,
+    vh,
+    overscan_pt=overscan_pt * 1.5,
+  )
+  let needs = (cur_s != want_s || cur_e != want_e) &&
+    (
+      cur_s > inner_s ||
+      cur_e < inner_e ||
+      cur_s < outer_s ||
+      cur_e > outer_e ||
+      cur_e > total ||
+      cur_s < 0 ||
+      (cur_s == cur_e && want_s < want_e)
+    )
+  (needs, want_s, want_e)
+}
+
+///|
+/// Narrowed under-coverage check for `var_vl_unconverged` continuation frames:
+/// over-mounted/paged superset windows cover the viewport and MUST NOT keep the runtime awake.
+fn var_vl_under_covered(
+  index : @engine.VarHeightIndex,
+  cur_sy : Double,
+  vh : Double,
+  overscan_pt : Double,
+  cur_s : Int32,
+  cur_e : Int32,
+  total : Int32,
+) -> Bool {
+  let (inner_s, inner_e) = index.visible_window(
+    cur_sy,
+    vh,
+    overscan_pt=overscan_pt * 0.5,
+  )
+  cur_s > inner_s ||
+  cur_e < inner_e ||
+  cur_e > total ||
+  cur_s < 0 ||
+  (cur_s == cur_e && inner_s < inner_e)
+}
+
+///|
+fn clamp_row_anchor_off(off : Double, rh : Double) -> Double {
+  if off.is_nan() || off.is_inf() || off <= 0.0 || rh <= 0.0 {
+    return 0.0
+  }
+  if off >= rh {
+    if rh > 0.015625 {
+      rh - 0.015625
+    } else {
+      0.0
+    }
+  } else {
+    off
+  }
+}
+
+///|
+fn compute_var_vl_target_sy(
+  vst : VarVlRuntimeState,
+  anchor_mode : @engine.VarListAnchorMode,
+  vh : Double,
+  cur_sy : Double,
+) -> Double {
+  let total = vst.index.len()
+  match vst.frame_anchor {
+    Some(RestoreRow(rr, ro)) if total > 0 => {
+      let r = rr.clamp(min=0, max=total - 1)
+      let clamped_off = clamp_row_anchor_off(ro, vst.index.row_h_pt(r))
+      vst.index.prefix_pt(r) + clamped_off
+    }
+    Some(RevealRow(rev_r, align_top)) if total > 0 => {
+      let vr = rev_r.clamp(min=0, max=total - 1)
+      let rtop = vst.index.prefix_pt(vr)
+      let rbot = rtop + vst.index.row_h_pt(vr)
+      if align_top {
+        rtop
+      } else if rbot > vh {
+        rbot - vh
+      } else {
+        0.0
+      }
+    }
+    Some(PixelAnchor(px_sy)) =>
+      if anchor_mode is BottomAnchor && vst.pinned_bottom {
+        if vst.index.total_h_pt() > vh {
+          vst.index.total_h_pt() - vh
+        } else {
+          0.0
+        }
+      } else {
+        px_sy
+      }
+    _ =>
+      if anchor_mode is BottomAnchor && vst.pinned_bottom {
+        if vst.index.total_h_pt() > vh {
+          vst.index.total_h_pt() - vh
+        } else {
+          0.0
+        }
+      } else {
+        match vst.frame_anchor {
+          Some(RowAnchor(ar, ao)) if total > 0 => {
+            let r = ar.clamp(min=0, max=total - 1)
+            let clamped_off = clamp_row_anchor_off(ao, vst.index.row_h_pt(r))
+            vst.index.prefix_pt(r) + clamped_off
+          }
+          _ => cur_sy
+        }
+      }
+  }
+}
+
+///|
+/// Pre-layout variable-height VirtualList edit-log consumption and anchor remapping
+/// (`docs/phase3-spec.md` §3.2.3). Runs strictly once per frame BEFORE `run_layout`.
+fn[State, Msg] Runtime::sync_var_vl_edits_before_layout(
+  self : Runtime[State, Msg],
+) -> Unit {
+  if !self.pending_actions.has_var_vl {
+    if !self.var_vl_states.is_empty() {
+      self.var_vl_states.clear()
+      self.var_vl_unconverged = false
+    }
+    self.scene.prune_var_vl_indexed_heights()
+    return
+  }
+  let live_ids = self.scene.collect_var_vl_ids()
+  if live_ids.is_empty() {
+    if !self.var_vl_states.is_empty() {
+      self.var_vl_states.clear()
+      self.var_vl_unconverged = false
+    }
+    self.scene.prune_var_vl_indexed_heights()
+    return
+  }
+  let live_keys : Map[UInt64, Bool] = Map([])
+  for vl_id in live_ids {
+    guard self.get_var_vl_action(vl_id) is Some(vact) else { continue }
+    live_keys[vact.list_key] = true
+    let vh = vact.viewport_h_pt
+    let sy_before = match self.scene.scroll_offset_d(vl_id) {
+      Some((_, sy)) => sy
+      None => 0.0
+    }
+    let (vst, is_new) = match self.var_vl_states.get(vact.list_key) {
+      Some(s) => (s, false)
+      None => {
+        let idx = @engine.VarHeightIndex::new(
+          vact.total_rows,
+          initial_est_pt=vact.initial_est_pt,
+        )
+        let init_max_sy = if idx.total_h_pt() > vh {
+          idx.total_h_pt() - vh
+        } else {
+          0.0
+        }
+        let s : VarVlRuntimeState = {
+          index: idx,
+          last_applied_rev: vact.edit_log.rev,
+          pinned_bottom: vact.anchor_mode is BottomAnchor &&
+          sy_before >= init_max_sy - 4.0,
+          last_anchor_row: 0,
+          last_anchor_off: 0.0,
+          last_anchor_content_key: 0UL,
+          frame_anchor: None,
+          unconverged: false,
+          last_settled_sy: sy_before,
+        }
+        self.var_vl_states[vact.list_key] = s
+        (s, true)
+      }
+    }
+    // Retain per-list anchor across multi-frame convergence unless previous frame already
+    // converged or new user scroll/inertia moved `sy_before` away from `last_settled_sy`.
+    if !vst.unconverged {
+      vst.frame_anchor = None
+    } else {
+      let sy_delta = if sy_before > vst.last_settled_sy {
+        sy_before - vst.last_settled_sy
+      } else {
+        vst.last_settled_sy - sy_before
+      }
+      if sy_delta > 0.0001 {
+        vst.frame_anchor = None
+        vst.unconverged = false
+      }
+    }
+
+    // Update BottomAnchor pin state with 4.0 pt hysteresis against pre-edit total height
+    // (skip while an unconverged non-bottom anchor such as RestoreRow/PixelAnchor is active).
+    let pre_total_h = vst.index.total_h_pt()
+    let pre_max_sy = if pre_total_h > vh { pre_total_h - vh } else { 0.0 }
+    if vact.anchor_mode is BottomAnchor {
+      if !vst.unconverged {
+        if vst.pinned_bottom {
+          if sy_before < pre_max_sy - 4.0 {
+            vst.pinned_bottom = false
+          }
+        } else if sy_before >= pre_max_sy - 4.0 {
+          vst.pinned_bottom = true
+        }
+      }
+    } else {
+      vst.pinned_bottom = false
+    }
+
+    // Capture current pre-edit viewport anchor from `sy_before`.
+    let (cur_anchor_row, cur_anchor_off) = if vst.index.len() > 0 {
+      let r = vst.index.row_at_y(sy_before)
+      let p = vst.index.prefix_pt(r)
+      (r, if sy_before > p { sy_before - p } else { 0.0 })
+    } else {
+      (0, 0.0)
+    }
+
+    let mut did_edit = is_new
+    let mut remapped : VarVlFrameAnchor? = None
+    if !is_new && vact.edit_log.rev != vst.last_applied_rev {
+      let missed_u = vact.edit_log.rev - vst.last_applied_rev
+      let edits_len = vact.edit_log.edits.length()
+      if missed_u > 0U && missed_u <= edits_len.reinterpret_as_uint() {
+        let missed = missed_u.reinterpret_as_int()
+        let start_i = edits_len - missed
+        let mut a_row = cur_anchor_row
+        let mut a_off = cur_anchor_off
+        let mut anchor_valid = vst.index.len() > 0
+        for i = start_i; i < edits_len; i = i + 1 {
+          match vact.edit_log.edits[i] {
+            Append(cnt) => vst.index.push(cnt)
+            Splice(pos, del, ins) => {
+              let old_n = vst.index.len()
+              let p = pos.clamp(min=0, max=old_n)
+              let d = del.clamp(min=0, max=old_n - p)
+              let k = if ins > 0 { ins } else { 0 }
+              if anchor_valid {
+                if a_row < p {
+                  ()
+                } else if a_row >= p + d {
+                  a_row = a_row - d + k
+                } else {
+                  let next_n = old_n - d + k
+                  a_row = if next_n > 0 {
+                    p.clamp(min=0, max=next_n - 1)
+                  } else {
+                    0
+                  }
+                  a_off = 0.0
+                }
+              }
+              vst.index.splice(p, d, k)
+            }
+            Reset(tot) => {
+              vst.index.reset(tot)
+              anchor_valid = false
+            }
+          }
+        }
+        vst.last_applied_rev = vact.edit_log.rev
+        if vst.index.len() != vact.total_rows {
+          vst.index.reset(vact.total_rows)
+          anchor_valid = false
+        }
+        if anchor_valid && vst.index.len() > 0 {
+          remapped = Some(
+            RowAnchor(a_row.clamp(min=0, max=vst.index.len() - 1), a_off),
+          )
+        } else {
+          remapped = Some(PixelAnchor(sy_before))
+        }
+        did_edit = true
+      } else {
+        // Sliding-window gap (rev advanced beyond kept history): rebuild index and
+        // re-anchor by content `row_key` if provided, else preserve exact pixel `sy_before`
+        // (never re-scaling a provisional index row after remeasurement!).
+        let prev_ck = vst.last_anchor_content_key
+        let prev_ar = vst.last_anchor_row
+        let prev_ao = vst.last_anchor_off
+        vst.index.reset(vact.total_rows)
+        vst.last_applied_rev = vact.edit_log.rev
+        if vact.row_key is Some(rk_fn) && prev_ck != 0UL && vact.total_rows > 0 {
+          let mut found = -1
+          let lo = (prev_ar - 2048).clamp(min=0, max=vact.total_rows - 1)
+          let hi = (prev_ar + 2048).clamp(min=0, max=vact.total_rows - 1)
+          for r = lo; r <= hi; r = r + 1 {
+            if rk_fn(r) == prev_ck {
+              found = r
+              break
+            }
+          }
+          if found < 0 {
+            for r = 0; r < vact.total_rows; r = r + 1 {
+              if rk_fn(r) == prev_ck {
+                found = r
+                break
+              }
+            }
+          }
+          if found >= 0 {
+            remapped = Some(RowAnchor(found, prev_ao))
+          } else {
+            remapped = Some(PixelAnchor(sy_before))
+          }
+        } else {
+          remapped = Some(PixelAnchor(sy_before))
+        }
+        did_edit = true
+      }
+    } else if !is_new && vst.index.len() != vact.total_rows {
+      vst.index.reset(vact.total_rows)
+      remapped = Some(PixelAnchor(sy_before))
+      did_edit = true
+    }
+
+    let safe_first = vact.window_start.clamp(min=0, max=vst.index.len())
+    self.scene.set_var_vl_metrics(
+      vl_id,
+      vact.total_rows,
+      safe_first,
+      vst.index.prefix_pt(safe_first),
+      vst.index.total_h_pt(),
+    )
+    if did_edit {
+      vst.unconverged = false
+      if vact.anchor_mode is BottomAnchor && vst.pinned_bottom {
+        vst.frame_anchor = None
+        let new_sy = if vst.index.total_h_pt() > vh {
+          vst.index.total_h_pt() - vh
+        } else {
+          0.0
+        }
+        self.scene.set_scroll_offset_d(vl_id, 0.0, new_sy)
+      } else if remapped is Some(anc) {
+        vst.frame_anchor = Some(anc)
+        let new_sy = compute_var_vl_target_sy(
+          vst,
+          vact.anchor_mode,
+          vh,
+          sy_before,
+        )
+        self.scene.set_scroll_offset_d(vl_id, 0.0, new_sy)
+      }
+    }
+  }
+  // Prune unmounted var-VL runtime states and cold audit entries
+  let dead_keys : Array[UInt64] = []
+  self.var_vl_states.each(fn(k, _) {
+    if live_keys.get(k) is None {
+      dead_keys.push(k)
+    }
+  })
+  for dk in dead_keys {
+    self.var_vl_states.remove(dk)
+  }
+  self.scene.prune_var_vl_indexed_heights()
+}
+
+///|
+/// Bounded `<= 2`-pass variable-height VirtualList measurement, scroll compensation,
+/// and pixel-overscan window convergence (`docs/phase3-spec.md` §3.2.3).
+fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::converge_var_vl_windows(
+  self : Runtime[State, Msg],
+  work_map : Map[UInt64, @engine.TextEditState],
+  list_active_work : Map[UInt64, Int32],
+  shaper : T,
+  host : H,
+) -> Unit {
+  self.var_vl_unconverged = false
+  if !self.pending_actions.has_var_vl {
+    return
+  }
+  let initial_ids = self.scene.collect_var_vl_ids()
+  if initial_ids.is_empty() {
+    return
+  }
+  // Capture pre-measurement viewport anchors before pass 0 so newly measured rows above
+  // the viewport never shift visible content (0 px drift), and refresh BottomAnchor pin
+  // state against post-Step-3.5a scroll offsets (without overriding explicit RestoreRow).
+  for vl_id in initial_ids {
+    guard self.get_var_vl_action(vl_id) is Some(vact) else { continue }
+    guard self.var_vl_states.get(vact.list_key) is Some(vst) else { continue }
+    let sy = match self.scene.scroll_offset_d(vl_id) {
+      Some((_, s)) => s
+      None => 0.0
+    }
+    let vh = vact.viewport_h_pt
+    let pre_total_h = vst.index.total_h_pt()
+    let pre_max_sy = if pre_total_h > vh { pre_total_h - vh } else { 0.0 }
+    if vact.anchor_mode is BottomAnchor && vst.frame_anchor is None {
+      vst.pinned_bottom = sy >= pre_max_sy - 4.0
+    }
+    if vst.frame_anchor is None && vst.index.len() > 0 {
+      let ar = vst.index.row_at_y(sy)
+      let ap = vst.index.prefix_pt(ar)
+      vst.frame_anchor = Some(
+        RowAnchor(ar, if sy > ap { sy - ap } else { 0.0 }),
+      )
+    }
+  }
+
+  let stalled_lists : Map[UInt64, Bool] = Map([])
+  for pass = 0; pass < 2; pass = pass + 1 {
+    let live_ids = self.scene.collect_var_vl_ids()
+    let mut dispatched_any = false
+    let dispatched_before : Map[UInt64, (Int32, Int32, Int32)] = Map([])
+    for vl_id in live_ids {
+      guard self.get_var_vl_action(vl_id) is Some(vact) else { continue }
+      guard self.var_vl_states.get(vact.list_key) is Some(vst) else { continue }
+      let vh = vact.viewport_h_pt
+      let total = vst.index.len()
+      let mounted_first = vact.window_start.clamp(min=0, max=total)
+      let child_hs = self.scene.var_vl_child_heights(vl_id)
+      let mut any_h_changed = false
+      for i = 0; i < child_hs.length(); i = i + 1 {
+        let row = mounted_first + i
+        if row < total {
+          if vst.index.set_measured(row, child_hs[i].1.to_double()) {
+            any_h_changed = true
+          }
+        }
+      }
+
+      // Publish updated origin & total_h before scroll compensation so max_scroll_d is exact.
+      self.scene.set_var_vl_metrics(
+        vl_id,
+        vact.total_rows,
+        mounted_first,
+        vst.index.prefix_pt(mounted_first),
+        vst.index.total_h_pt(),
+      )
+
+      let needs_comp = any_h_changed ||
+        (
+          pass == 0 &&
+          (
+            vst.frame_anchor is Some(RevealRow(_, _)) ||
+            vst.frame_anchor is Some(RestoreRow(_, _)) ||
+            vst.frame_anchor is Some(PixelAnchor(_))
+          )
+        )
+      if needs_comp {
+        let cur_sy = match self.scene.scroll_offset_d(vl_id) {
+          Some((_, s)) => s
+          None => 0.0
+        }
+        let target_sy = compute_var_vl_target_sy(
+          vst,
+          vact.anchor_mode,
+          vh,
+          cur_sy,
+        )
+        self.scene.set_scroll_offset_d(vl_id, 0.0, target_sy)
+      }
+
+      let cur_sy = match self.scene.scroll_offset_d(vl_id) {
+        Some((_, s)) => s
+        None => 0.0
+      }
+      let (needs_window, want_s, want_e) = var_vl_needs_window(
+        vst.index,
+        cur_sy,
+        vh,
+        vact.overscan_pt,
+        vact.window_start,
+        vact.window_end,
+        total,
+      )
+      if needs_window {
+        dispatched_before[vact.list_key] = (
+          vact.window_start,
+          vact.window_end,
+          vact.total_rows,
+        )
+        self.dispatch_msg((vact.on_window)(want_s, want_e))
+        dispatched_any = true
+      }
+    }
+    if dispatched_any {
+      self.reconcile_and_check_ime(work_map, list_active_work, host)
+      self.publish_ime_model_channel(host)
+      self.sync_cursor(host)
+      if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+        self.run_layout(shaper)
+      }
+      // Track no-progress windows (e.g., paged/clamped/no-op apps) so they never spin at display rate.
+      let after_ids = self.scene.collect_var_vl_ids()
+      let mut any_progressed = false
+      for vl_id in after_ids {
+        guard self.get_var_vl_action(vl_id) is Some(vact) else { continue }
+        match dispatched_before.get(vact.list_key) {
+          Some((bs, be, bt)) =>
+            if vact.window_start == bs &&
+              vact.window_end == be &&
+              vact.total_rows == bt {
+              stalled_lists[vact.list_key] = true
+            } else {
+              stalled_lists.remove(vact.list_key)
+              any_progressed = true
+            }
+          None => ()
+        }
+      }
+      if !any_progressed {
+        break
+      }
+    } else {
+      break
+    }
+  }
+
+  // Final pass: measure newly mounted rows, perform final single-shot compensation,
+  // publish exact origin/total_h and indexed row heights for audit_scene_ext, re-verify
+  // under-coverage (retaining per-list `frame_anchor` across multi-frame convergence until
+  // coverage stabilizes), recalculate BottomAnchor pin state, and save next frame's anchor.
+  let mut any_unconverged = false
+  for vl_id in self.scene.collect_var_vl_ids() {
+    guard self.get_var_vl_action(vl_id) is Some(vact) else { continue }
+    guard self.var_vl_states.get(vact.list_key) is Some(vst) else { continue }
+    let vh = vact.viewport_h_pt
+    let total = vst.index.len()
+    let mounted_first = vact.window_start.clamp(min=0, max=total)
+    let child_hs = self.scene.var_vl_child_heights(vl_id)
+    let mut any_h_changed = false
+    for i = 0; i < child_hs.length(); i = i + 1 {
+      let row = mounted_first + i
+      if row < total {
+        if vst.index.set_measured(row, child_hs[i].1.to_double()) {
+          any_h_changed = true
+        }
+      }
+    }
+    self.scene.set_var_vl_metrics(
+      vl_id,
+      vact.total_rows,
+      mounted_first,
+      vst.index.prefix_pt(mounted_first),
+      vst.index.total_h_pt(),
+    )
+    if any_h_changed {
+      let cur_sy = match self.scene.scroll_offset_d(vl_id) {
+        Some((_, s)) => s
+        None => 0.0
+      }
+      let target_sy = compute_var_vl_target_sy(
+        vst,
+        vact.anchor_mode,
+        vh,
+        cur_sy,
+      )
+      self.scene.set_scroll_offset_d(vl_id, 0.0, target_sy)
+    }
+    let idx_hs : Array[Float] = Array(capacity=child_hs.length())
+    for i = 0; i < child_hs.length(); i = i + 1 {
+      let row = mounted_first + i
+      idx_hs.push(Float::from_double(vst.index.row_h_pt(row)))
+    }
+    self.scene.set_var_vl_indexed_heights(vl_id, idx_hs)
+
+    let final_sy = match self.scene.scroll_offset_d(vl_id) {
+      Some((_, s)) => s
+      None => 0.0
+    }
+    vst.last_settled_sy = final_sy
+    let still_needs = !stalled_lists.contains(vact.list_key) &&
+      var_vl_under_covered(
+        vst.index,
+        final_sy,
+        vh,
+        vact.overscan_pt,
+        vact.window_start,
+        vact.window_end,
+        total,
+      )
+    if still_needs {
+      vst.unconverged = true
+      any_unconverged = true
+    } else {
+      vst.unconverged = false
+      vst.frame_anchor = None
+      // Recalculate BottomAnchor pinning from the settled post-convergence offset.
+      if vact.anchor_mode is BottomAnchor {
+        let final_total_h = vst.index.total_h_pt()
+        let final_max_sy = if final_total_h > vh {
+          final_total_h - vh
+        } else {
+          0.0
+        }
+        vst.pinned_bottom = final_sy >= final_max_sy - 4.0
+      } else {
+        vst.pinned_bottom = false
+      }
+    }
+    // Always record the latest post-measurement anchor row/key/offset (including on under-covered
+    // frames) so a sliding-window edit gap arriving mid-convergence re-anchors to the live row.
+    if total > 0 {
+      let ar = vst.index.row_at_y(final_sy)
+      let ap = vst.index.prefix_pt(ar)
+      vst.last_anchor_row = ar
+      vst.last_anchor_off = if final_sy > ap { final_sy - ap } else { 0.0 }
+      vst.last_anchor_content_key = match vact.row_key {
+        Some(rk_fn) => rk_fn(ar)
+        None => 0UL
+      }
+    } else {
+      vst.last_anchor_row = 0
+      vst.last_anchor_off = 0.0
+      vst.last_anchor_content_key = 0UL
+    }
+  }
+  self.var_vl_unconverged = any_unconverged
+}
+
+///|
 /// Full Phase 2 frame pipeline with dual-channel `HostOutboundPort` and `ClipboardPort`.
 fn[
   State,
@@ -2834,6 +3612,8 @@ fn[
   self.apply_events_and_sync_ime(
     events, now_ns, shaper, host, clipboard, work_map, list_active_work,
   )
+  // P3.3b: Consume VarListEditLog diffs & remap anchors strictly BEFORE layout.
+  self.sync_var_vl_edits_before_layout()
 
   // Guard ALL shaping phases of the frame (layout, VL re-layout, constrained overlay placement,
   // focus-settle re-layout, and text-edit overlay) under one bounded epoch-stability loop.
@@ -2900,6 +3680,8 @@ fn[
         self.run_layout(guard_shaper)
       }
     }
+    // P3.3b: Bounded <= 2-pass variable-height VirtualList measurement, compensation & windowing.
+    self.converge_var_vl_windows(work_map, list_active_work, guard_shaper, host)
 
     // 3.5c Post-scroll / post-VL ordered overlay placement (bottom-up, <= 2 passes per layer,
     // runs even on SCROLL/PAINT-only frames so anchored popovers track scroll with zero lag

@@ -765,5 +765,59 @@ pub fn audit_scene_ext(
       }
     }
   }
-  audit_scene(scene, base_packet)
+  let base_rep = audit_scene(scene, base_packet)
+  // P3.3b: Check mounted variable-height VirtualList row heights against indexed heights (> 0.5 pt -> Warn).
+  let issues = base_rep.issues.copy()
+  let mut clip_status = base_rep.clip_status
+  match scene.cold {
+    Some(cold) =>
+      if !cold.var_vl_indexed_heights.is_empty() {
+        for vl_id in scene.collect_var_vl_ids() {
+          match cold.var_vl_indexed_heights.get(pack_stable_id(vl_id)) {
+            Some(idx_hs) => {
+              let child_hs = scene.var_vl_child_heights(vl_id)
+              let n = if child_hs.length() < idx_hs.length() {
+                child_hs.length()
+              } else {
+                idx_hs.length()
+              }
+              if child_hs.length() != idx_hs.length() {
+                issues.push({
+                  check: ClipStack,
+                  severity: Warn,
+                  node: Some(vl_id),
+                  detail: "var-height VL mounted row count (\{child_hs.length()}) != indexed count (\{idx_hs.length()})",
+                })
+                if clip_status is Pass {
+                  clip_status = Warn
+                }
+              }
+              for i = 0; i < n; i = i + 1 {
+                let (cid, actual_h) = child_hs[i]
+                let expected_h = idx_hs[i]
+                let diff = if actual_h > expected_h {
+                  actual_h - expected_h
+                } else {
+                  expected_h - actual_h
+                }
+                if diff > (0.5 : Float) {
+                  issues.push({
+                    check: ClipStack,
+                    severity: Warn,
+                    node: Some(cid),
+                    detail: "var-height VL row height diverged from index by \{diff}pt (> 0.5pt)",
+                  })
+                  if clip_status is Pass {
+                    clip_status = Warn
+                  }
+                }
+              }
+            }
+            None => ()
+          }
+        }
+      }
+    None => ()
+  }
+  { ..base_rep, clip_status, issues, }
 }

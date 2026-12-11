@@ -122,6 +122,13 @@ pub fn FrameArena::set_virtual_list(
       row_h
     }
     self.vl_row_h[box_idx] = safe_row_h
+    if safe_row_h > 0.0 {
+      self.control_flags[box_idx] = self.control_flags[box_idx] |
+        ctrl_virtual_list
+    } else {
+      self.control_flags[box_idx] = self.control_flags[box_idx] &
+        ctrl_virtual_list.lnot()
+    }
     self.vl_total_rows[box_idx] = if total_rows > 0 { total_rows } else { 0 }
     self.vl_first_row[box_idx] = if first_row > 0 { first_row } else { 0 }
     self.vl_bucket_h[box_idx] = if safe_row_h > 0.0 {
@@ -381,6 +388,8 @@ pub struct Scene {
   priv vl_first_row : Array[Int32]
   priv vl_bucket_h : Array[Double]
   priv vl_rendered_bucket : Array[Int32]
+  priv vl_origin_d : Array[Double]
+  priv vl_total_h_d : Array[Double]
   // P2.7/P2.8: Lazy cold state (focus scopes, keymaps, overlay stack, key index).
   // Never touched by hot Scene::new/alloc_slot/free_subtree/reconcile/write_node_fields so
   // examples/web_preview.wasm stays strictly <100KB via wasm-gc DCE.
@@ -471,6 +480,8 @@ pub fn Scene::new() -> Scene {
     vl_first_row: [],
     vl_bucket_h: [],
     vl_rendered_bucket: [],
+    vl_origin_d: [],
+    vl_total_h_d: [],
     cold: None,
     style_table: StyleTable::new(),
     measure_cache: [],
@@ -645,7 +656,9 @@ pub fn Scene::set_scroll_offset_d(
     let mut nx = sanitize_double(sx)
     let mut ny = sanitize_double(sy)
     let r = self.rects[slot]
-    if self.vl_row_h[slot] > 0.0 || r.w > 0.0 || r.h > 0.0 {
+    if (self.control_flags[slot] & ctrl_virtual_list) != 0U ||
+      r.w > 0.0 ||
+      r.h > 0.0 {
       let (max_sx, max_sy) = self.max_scroll_d(slot)
       nx = nx.clamp(min=0.0, max=max_sx)
       ny = ny.clamp(min=0.0, max=max_sy)
@@ -712,9 +725,8 @@ fn Scene::max_scroll_d(self : Scene, slot : Int32) -> (Double, Double) {
     return (0.0, 0.0)
   }
   let r = self.rects[slot]
-  if self.vl_row_h[slot] > 0.0 {
-    let total_h = self.vl_total_rows[slot].to_double() * self.vl_row_h[slot]
-    let max_sy = max_d(0.0, total_h - r.h.to_double())
+  if (self.control_flags[slot] & ctrl_virtual_list) != 0U {
+    let max_sy = max_d(0.0, self.vl_total_h_d[slot] - r.h.to_double())
     (0.0, max_sy)
   } else {
     let max_sx = max_f(0.0, r.content_w - r.w).to_double()
@@ -734,8 +746,8 @@ fn Scene::child_origin_d(
   abs_y_d : Double,
 ) -> (Double, Double) {
   let (sx, sy) = self.effective_scroll(slot)
-  let vy = if self.vl_row_h[slot] > 0.0 {
-    self.vl_first_row[slot].to_double() * self.vl_row_h[slot]
+  let vy = if (self.control_flags[slot] & ctrl_virtual_list) != 0U {
+    self.vl_origin_d[slot]
   } else {
     0.0
   }
@@ -866,12 +878,6 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.scroll_pending_slot[idx] = -1
       self.text_slot[idx] = -1
       self.text_overlays.remove(idx)
-      self.vl_row_h[idx] = 0.0
-      self.vl_total_rows[idx] = 0
-      self.vl_first_row[idx] = 0
-      self.vl_bucket_h[idx] = 0.0
-      self.vl_rendered_bucket[idx] = 0
-      self.measure_cache[idx] = MeasureCache2::empty()
       self.shaped[idx] = None
       self.shaped_text[idx] = ""
       self.shaped_size_q[idx] = 0
@@ -910,6 +916,8 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.vl_first_row.push(0)
       self.vl_bucket_h.push(0.0)
       self.vl_rendered_bucket.push(0)
+      self.vl_origin_d.push(0.0)
+      self.vl_total_h_d.push(0.0)
       self.measure_cache.push(MeasureCache2::empty())
       self.shaped.push(None)
       self.shaped_text.push("")
@@ -988,6 +996,8 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
   self.vl_first_row[slot] = 0
   self.vl_bucket_h[slot] = 0.0
   self.vl_rendered_bucket[slot] = 0
+  self.vl_origin_d[slot] = 0.0
+  self.vl_total_h_d[slot] = 0.0
   self.measure_cache[slot] = MeasureCache2::empty()
   self.free_slots.push(slot)
 }
@@ -1043,11 +1053,23 @@ fn Scene::write_node_fields(
   let new_vl_first_row = arena.vl_first_row[arena_idx]
   let new_vl_bucket_h = arena.vl_bucket_h[arena_idx]
   let new_vl_rendered_bucket = arena.vl_rendered_bucket[arena_idx]
-  let vl_changed = self.vl_row_h[slot] != new_vl_row_h ||
+  let vl_flag_changed = (self.control_flags[slot] & ctrl_virtual_list) !=
+    (new_flags & ctrl_virtual_list)
+  let keep_var_vl = reused &&
+    !vl_flag_changed &&
+    (new_flags & ctrl_virtual_list) != 0U &&
+    new_vl_row_h == 0.0 &&
+    self.vl_row_h[slot] == 0.0
+  let vl_changed = if keep_var_vl {
+    false
+  } else {
+    vl_flag_changed ||
+    self.vl_row_h[slot] != new_vl_row_h ||
     self.vl_total_rows[slot] != new_vl_total_rows ||
     self.vl_first_row[slot] != new_vl_first_row ||
     self.vl_bucket_h[slot] != new_vl_bucket_h ||
     self.vl_rendered_bucket[slot] != new_vl_rendered_bucket
+  }
   let text_layout_changed = tidx >= 0 &&
     (
       self.text_styles[slot].font_size_pt != new_style.font_size_pt ||
@@ -1062,11 +1084,15 @@ fn Scene::write_node_fields(
   if layout_changed {
     self.measure_cache[slot] = MeasureCache2::empty()
   }
-  self.vl_row_h[slot] = new_vl_row_h
-  self.vl_total_rows[slot] = new_vl_total_rows
-  self.vl_first_row[slot] = new_vl_first_row
-  self.vl_bucket_h[slot] = new_vl_bucket_h
-  self.vl_rendered_bucket[slot] = new_vl_rendered_bucket
+  if !keep_var_vl {
+    self.vl_row_h[slot] = new_vl_row_h
+    self.vl_total_rows[slot] = new_vl_total_rows
+    self.vl_first_row[slot] = new_vl_first_row
+    self.vl_bucket_h[slot] = new_vl_bucket_h
+    self.vl_rendered_bucket[slot] = new_vl_rendered_bucket
+    self.vl_origin_d[slot] = new_vl_first_row.to_double() * new_vl_row_h
+    self.vl_total_h_d[slot] = new_vl_total_rows.to_double() * new_vl_row_h
+  }
   self.keys[slot] = arena.keys[arena_idx]
   self.kinds[slot] = arena.kinds[arena_idx]
   self.parents[slot] = parent_slot
@@ -1133,14 +1159,14 @@ fn Scene::reconcile_node(
   // Leaf fast-path: skip temporary Map / Array allocations when neither old nor new has children.
   let has_old_children = can_reuse && self.first_child[slot] >= 0
   let has_new_children = arena.first_child[arena_idx] >= 0
+  let self_layout_changed = self.write_node_fields(
+    arena, arena_idx, slot, parent_slot, can_reuse,
+  )
   if !has_old_children && !has_new_children {
-    let layout_changed = self.write_node_fields(
-      arena, arena_idx, slot, parent_slot, can_reuse,
-    )
     self.text_slot[slot] = -1
     self.first_child[slot] = -1
     self.next_sibling[slot] = -1
-    return (slot, !can_reuse || layout_changed)
+    return (slot, !can_reuse || self_layout_changed)
   }
   let old_children : Array[Int32] = []
   let mut has_keyed = false
@@ -1176,9 +1202,6 @@ fn Scene::reconcile_node(
     FixedArray::make(0, -1)
   }
   let used = FixedArray::make(old_children.length(), false)
-  let self_layout_changed = self.write_node_fields(
-    arena, arena_idx, slot, parent_slot, can_reuse,
-  )
   self.first_child[slot] = -1
   self.next_sibling[slot] = -1
 

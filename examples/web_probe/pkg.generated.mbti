@@ -1,0 +1,19 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/web_probe"
+
+// Values
+pub fn packet_len() -> Int32
+
+pub fn packet_string() -> String
+
+pub fn packet_u32(Int32) -> Int32
+
+pub fn probe_scroll(Int32) -> Int32
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

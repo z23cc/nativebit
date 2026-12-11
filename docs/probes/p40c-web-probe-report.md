@@ -1,0 +1,54 @@
+# P4.0c Web 探针裁决
+
+**P-WEB-1 Go，选甲案 `wasm-gc`。P-WEB-2 Chromium 夹具 Go，生产 Web 晋级暂缓，待 Safari/WebKit 实跑和独立预算获批。**
+
+## P-WEB-1 批量桥
+
+在 macOS 27.0.1 arm64 上，以 Moon 0.1.20261207 和 Node v24.22.2 跑真实 `workbench_app` 100,000 行定高 VirtualList。视口为 1,200 × 800 pt，每测量帧推进 2,000 pt。先用独立实例预热 100 帧，再测 1,000 个连续 Accepted 帧。三路 NBFP v1 全帧逐字节一致，包长最小 11,936 B，中位数、p95 和最大值均为 12,544 B。
+
+| 路径 | Wasm B | gzip B | defined funcs | 二进制 imports / JS 宿主 imports | 每帧取包调用数，最小 / 中位 / p95 / 最大 | 取包 µs，中位 / p95 / 最大 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 基线 `wasm-gc` scalar u32 | 444,500 | 160,701 | 1,909 | 396 / 0 | 2,985 / 3,137 / 3,137 / 3,137 | 19.875 / 24.792 / 115.000 |
+| 甲 `wasm-gc` UTF-16 批量 | 444,500 | 160,701 | 1,909 | 396 / 0 | 1 / 1 / 1 / 1 | 13.958 / 18.625 / 160.291 |
+| 乙 `wasm` 线性内存视图 | 594,537 | 243,678 | 1,560 | 0 / 0 | 1 / 1 / 1 / 1 | 0.334 / 0.959 / 22.625 |
+
+两条 GC 路径共用产物。计时包含甲案的 Wasm UTF-16 打包和 JS 解包，包含乙案的地址和长度解包及视图构造。包校验、布局、编码均在计时区间之外。滚动驱动每帧另有一次 JS → Wasm 调用。
+
+- 甲案通过 `use-js-builtin-string` 启用工具链的 `fromCharCodeArray` 路径。Wasm 一次返回 JS 字符串，JS 按原始 UTF-16 code unit 写回 NBFP 字节。396 项二进制导入包括 390 个字符串常量和 6 个引擎内建函数，启用编译选项后无需 JS 导入对象。单测覆盖零字节、高位和孤立代理项。
+- 乙案的 `export-memory-name = "memory"` 实际导出了线性内存。内联 `extern "wasm"` 取已持有的 `FixedArray[Byte]` 数据地址，以单个 i64 返回地址与长度。读取须在下一次可能替换包或增长内存的 Wasm 调用之前同步完成。测量期间观察到两次 `memory.grow` 使旧 buffer 脱离。直接视图还依赖当前 MoonBit Wasm 数组布局，JS 端必须只读。
+- 两案都符合个位数调用门禁。乙案 p95 少 17.666 µs，冷下载多 150,037 B 原始或 82,977 B gzip。甲案保留这一下载优势，且返回的 JS 字符串可以跨帧持有。建议 `examples/web_workbench/` 的 **Wasm + JS 冷下载上限为 600,000 B 原始、225,000 B gzip**。这是待批上限，以 444,500 B / 160,701 B 的工作台 Wasm 实测作为起点。W0 未实测生产胶水和字体、图标等资产，晋级时应将资产计入独立 CI 预算。
+
+## P-WEB-2 字体、几何与组字
+
+Headless Chrome 158.0.8127.109（CDP 1.3）通过 `WEB_PROBE_PASS`。编辑夹具用同步 Canvas2D `TextLayoutPort` 和真实 `step_window`，以 NBFP `DrawShape`、Accepted 命中和 AX 快照，以及 HostOutbound IME 坐标交叉验证。Chrome AX 树暴露了名为 `Probe editor` 的 `textbox`。
+
+| 步骤 | Accepted generation / NBFP frame | font_epoch / shape_id | 编辑器宽度 pt | IME x pt |
+| --- | ---: | ---: | ---: | ---: |
+| 就绪系统 monospace 首帧 | 0 / 1 | 0 / 1 | 82.2461 | 88.2461 |
+| Arial `loadingdone` 后首个 Accepted | 1 / 3 | 1 / 2 | 105.9414 | 111.9414 |
+| CDP `ni` 进入 MarkedText | 2 / 4 | 1 / 3 | 124.6211 | 130.6211 |
+| Times New Roman 就绪后，组字未结束 | 仍为 2 / 4 | 1 / 3 | 124.6211 | 130.6211 |
+| `UnmarkText` | 3 / 5 | 1 / 3 | 124.6211 | 130.6211 |
+| 下一次非重入 `step` | 4 / 6 | 2 / 4 | 124.9844 | 130.9844 |
+
+首帧即发布真实浏览器字体测量的可编辑几何。Arial 的单次 epoch 更新走 Runtime 的 `NeedReshape` 分支，候选 2 经 `Retry` 后，查询仍读取 generation 0 和原 `shape_id` 的不可变度量。帧 3 同步更新几何、边界命中、DOM ARIA 与 IME bounds。组字期间维持原快照和同一个 IME session，`discard_ime = 0`。两个 `loadingdone` 各生效一次。提交回调内的递归 `step` 均被拒绝。
+
+同一 Chrome 对两个输入路径执行 `Input.imeSetComposition("ni")` 后执行 `Input.insertText("ni")`。
+
+| 路径 | 实测事件序 |
+| --- | --- |
+| EditContext | `compositionstart → textupdate → textformatupdate → textupdate → textformatupdate → compositionend` |
+| 隐藏 textarea | `compositionstart → compositionupdate → beforeinput → input → compositionupdate → beforeinput → input → compositionend` |
+
+textarea 的两对 `beforeinput/input` 均报告 `insertCompositionText` 和 `isComposing=true`。Chrome 为该路径产生的 `compositionend` 报告 `isTrusted=false`，其余采样均为 `true`。夹具没有分发合成 DOM 事件。此次提交文本和组字文本相同，EditContext 路径验证范围再映射到 `SetMarkedText/UnmarkText`，textarea 路径只取样。
+
+Safari/WebKit、真实前台中文 IME、读屏、下载字体、复杂脚本与多行排版均未实跑。生产还需在 WebKit 验证 Wasm JS String Builtins，定义旧 epoch 的 shape 回收时机，并实测 Canvas 消费和网络资产。NBEX 本轮未测。
+
+## 复跑与门禁
+
+- `moon info && moon fmt` 通过。模块默认接口后端为 native，两个探针的接口从 `moon info --target wasm-gc examples/web_probe examples/web_probe/browser` 的生成结果保留。
+- 两个 `moon check --deny-warn --target {wasm-gc,wasm} examples/web_probe` 及 `moon check --deny-warn --target wasm-gc examples/web_probe/browser` 通过。
+- `moon test --target wasm-gc -p z23cc/nativebit/examples/web_probe` 输出 `Total tests: 2, passed: 2, failed: 0.`。
+- `python3 scripts/run_web_probe.py` 输出三路传输数据、Chrome 事件记录和 `WEB_PROBE_PASS`。可用 `CHROME_PATH` 指定 Chrome 可执行文件。
+- `python3 scripts/check_core_semantic_purity.py` 输出 `CORE_SEMANTIC_PURITY_PASS`。
+- `python3 bench/run_bench.py --mode ci --skip-native` 输出 `BENCH_CI_GATE_PASS`。重建的 `web_preview.wasm` 为 **97,412 B / 484 defined funcs / 0 imports**，SHA-256 `25fdd4eaaeeda245d571d43cd7fff54a2524982b33ba7c6e2cb07720bc901079`，与独立重建的 `186297b` 产物一致。

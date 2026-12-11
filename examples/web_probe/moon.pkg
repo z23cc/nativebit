@@ -1,0 +1,21 @@
+import {
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/examples/workbench_app" @wb_app,
+}
+
+supported_targets = "-all+wasm+wasm-gc"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: {
+    "wasm-gc": { "use-js-builtin-string": true },
+    "wasm": { "export-memory-name": "memory" },
+  },
+  targets: {
+    "bridge_gc.mbt": [ "wasm-gc" ],
+    "bridge_gc_wbtest.mbt": [ "wasm-gc" ],
+    "bridge_linear.mbt": [ "wasm" ],
+  },
+)

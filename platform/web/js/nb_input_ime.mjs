@@ -297,6 +297,17 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
     }
   }
 
+  function finishTextareaComposition(text) {
+    if (!composition || resetting) return;
+    const commit = { text };
+    textareaCommit = commit;
+    textareaBaseline = textarea.value;
+    setTimeout(() => {
+      if (textareaCommit === commit) textareaCommit = null;
+    }, 0);
+    finishComposition(text);
+  }
+
   function attachTextarea() {
     textarea = document.createElement("textarea");
     textarea.tabIndex = -1;
@@ -316,15 +327,7 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
       sendMarked(text, 0, text.length, text.length);
     });
     on(textarea, "compositionend", event => {
-      if (!composition || resetting) return;
-      const text = event.data ?? composition.mark?.[0] ?? "";
-      const commit = { text };
-      textareaCommit = commit;
-      textareaBaseline = textarea.value;
-      setTimeout(() => {
-        if (textareaCommit === commit) textareaCommit = null;
-      }, 0);
-      finishComposition(text);
+      finishTextareaComposition(event.data ?? composition?.mark?.[0] ?? "");
     });
     on(textarea, "input", event => {
       if (!active || resetting) return;
@@ -332,7 +335,13 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
       textareaBaseline = textarea.value;
       if (composition) {
         const text = event.data ?? composition.mark?.[0] ?? "";
-        sendMarked(text, 0, text.length, text.length);
+        // Chromium can deliver a committed insertText without compositionend.
+        if (event.inputType === "insertFromComposition" ||
+            (event.inputType === "insertText" && event.isComposing === false)) {
+          finishTextareaComposition(text);
+        } else {
+          sendMarked(text, 0, text.length, text.length);
+        }
         return;
       }
       if (event.isComposing || duplicateTextareaCommit(event) ||

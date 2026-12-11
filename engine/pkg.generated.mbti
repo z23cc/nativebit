@@ -995,6 +995,7 @@ pub fn Scene::reconcile_with_springs(Self, FrameArena) -> Unit
 pub fn Scene::record_roving_focus(Self) -> Unit
 pub fn Scene::refresh_hover(Self) -> Bool
 pub fn Scene::refresh_hover_presented(Self) -> Bool
+pub fn[T : TextLayoutPort] Scene::release_all_shapes(Self, T) -> Unit
 pub fn Scene::republish_layer_hits(Self, Float, Float) -> Unit
 pub fn Scene::reset_measure_cache_stats(Self) -> Unit
 pub fn[P : IconPort] Scene::resolve_icons_with_port(Self, P) -> Unit

@@ -651,42 +651,109 @@ fn run_live_window() -> Unit raise {
     }
   }
 
+  let mut pending_quit_token : UInt64 = 0UL
+  let mut quit_requested = false
+  let mut last_display_tick : UInt64 = 0UL
+  let mut next_frame_due_ns : UInt64 = 0UL
+
+  let process_batch_events = fn(batch : @macos_host.DispatchBatch) -> Bool {
+    let now_ns = @macos_host.host_now_ns()
+    let mut had_input = false
+    for item in batch.items {
+      match item {
+        Events(_, evs) => {
+          had_input = true
+          rt.process_events_with_host(
+            evs, now_ns, shaper, host_adapter, clip_adapter,
+          )
+        }
+        Command(AppQuitRequested(tok)) => {
+          pending_quit_token = tok
+          quit_requested = true
+        }
+        Command(_) => ()
+      }
+    }
+    if batch.max_barrier_serial != 0UL {
+      app.ack_barrier(batch.max_barrier_serial)
+    }
+    had_input
+  }
+
   let on_live_resize = fn() -> Unit {
     try {
-      // Non-blocking drain to empty (NSApp pumping is suppressed during live-resize tick,
-      // so the buffered queue is finite and guaranteed to reach empty without dropping
-      // a trailing ViewportChanged behind a burst of mouseMoved records).
-      let all_evs : Array[@engine.HostEvent] = []
       while true {
-        let batch = app.poll_events(wait_ms=0)
-        if batch.is_empty() {
+        let batch = app.poll_dispatch(wait_ms=0)
+        let empty = batch.items.is_empty()
+        let _ = process_batch_events(batch)
+        if empty {
           break
         }
-        for i = 0; i < batch.length(); i = i + 1 {
-          all_evs.push(batch[i])
-        }
       }
-      render_step(all_evs)
+      // Always attempt one resize frame even on an empty ledger so an 8ms Retry timer tick
+      // re-presents the pending frame instead of clearing liveResizeDirty!
+      if !quit_requested && !rt.state().should_close {
+        render_step([])
+      }
     } catch {
       err => println("live resize frame error: \{@debug.to_string(err)}")
     }
   }
 
   // Initial paint before entering idle-sleeping event loop
-  let mut pending_events : Array[@engine.HostEvent] = []
-  while !rt.state().should_close {
-    render_step(pending_events)
-    pending_events = []
-    if rt.state().should_close {
+  let mut pending_render = false
+  render_step([])
+  while !quit_requested && !rt.state().should_close {
+    let want_tick = pending_render || rt.needs_tick()
+    win.set_frame_demand(want_tick)
+    let fps = win.max_fps()
+    let frame_ns : UInt64 = 1_000_000_000UL /
+      (if fps > 0 { fps } else { 60 }).to_uint64()
+    let now_pre = @macos_host.host_now_ns()
+    let wait_ms : Int32 = if want_tick {
+      if now_pre >= next_frame_due_ns {
+        ((frame_ns + 999_999UL) / 1_000_000UL).to_int().clamp(min=4, max=33)
+      } else {
+        ((next_frame_due_ns - now_pre + 999_999UL) / 1_000_000UL)
+        .to_int()
+        .clamp(min=1, max=33)
+      }
+    } else {
+      -1
+    }
+    let batch = app.poll_dispatch(wait_ms~, on_live_resize~)
+    if process_batch_events(batch) {
+      pending_render = true
+    }
+    if quit_requested || rt.state().should_close {
       break
     }
-    // Zero-idle CPU sleep (-1) when static; 8ms (~120Hz) tick when inertia/retry is active.
-    // During modal window-border drag, AppKit invokes on_live_resize right before CATransaction commit.
-    let wait_ms = if rt.needs_tick() { 8 } else { -1 }
-    pending_events = app.poll_events(wait_ms~, on_live_resize~)
+    // Coalesce render demand strictly to this window's per-screen vblank / fallback deadline
+    // (multiple input batches between vblanks process & ack immediately without double-submitting).
+    let now_ns = @macos_host.host_now_ns()
+    let cur_tick = win.display_tick_serial()
+    let vblank_due = if cur_tick > 0UL {
+      cur_tick != last_display_tick
+    } else {
+      now_ns >= next_frame_due_ns
+    }
+    if (pending_render || rt.needs_tick()) && vblank_due {
+      if cur_tick > 0UL {
+        last_display_tick = cur_tick
+      }
+      next_frame_due_ns = now_ns + frame_ns
+      pending_render = false
+      render_step([])
+    }
   }
 
+  win.set_frame_demand(false)
+  let icon_port = @macos_host.MacosIconPort::new(app)
+  rt.dispose(shaper, icon_port)
   win.destroy()
+  if pending_quit_token != 0UL {
+    let _ = app.confirm_quit(pending_quit_token)
+  }
   app.destroy()
 }
 

@@ -4,6 +4,7 @@ package "z23cc/nativebit/platform/macos"
 import {
   "moonbitlang/core/debug",
   "z23cc/nativebit",
+  "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
 }
 
@@ -28,6 +29,7 @@ pub suberror HostError {
   TargetInitFailed
   WindowInitFailed
   EventPollFailed
+  CommandPending
   SavePngFailed
 }
 
@@ -35,11 +37,15 @@ pub suberror HostError {
 pub struct AppContext {
   // private fields
 }
+pub fn AppContext::ack_barrier(Self, UInt64) -> Unit
+pub fn AppContext::active_display_links(Self) -> Int32
 pub fn AppContext::atlas_evictions(Self) -> UInt32
 pub fn AppContext::bump_font_epoch(Self) -> UInt32
 pub fn AppContext::bump_icon_epoch(Self) -> UInt32
+pub fn AppContext::cancel_quit(Self, UInt64) -> Bool
 pub fn AppContext::caps(Self) -> UInt32
 pub fn AppContext::configure_atlas(Self, Int32, Int32) -> Bool
+pub fn AppContext::confirm_quit(Self, UInt64) -> Bool
 pub fn AppContext::destroy(Self) -> Unit
 pub fn AppContext::font_epoch(Self) -> UInt32
 pub fn AppContext::gpu_is_uma(Self) -> Bool
@@ -48,6 +54,7 @@ pub fn AppContext::icon_epoch(Self) -> UInt32
 pub fn AppContext::is_alive(Self) -> Bool
 pub fn AppContext::metal_available(Self) -> Bool
 pub fn AppContext::new() -> Self raise HostError
+pub fn AppContext::poll_dispatch(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> DispatchBatch raise HostError
 pub fn AppContext::poll_events(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> Array[@engine.HostEvent] raise HostError
 pub fn AppContext::shape_count(Self) -> Int32
 pub fn AppContext::test_enqueue_sample_events(Self, UInt32) -> Int32
@@ -57,6 +64,24 @@ pub(all) enum CursorKind {
   Arrow
   IBeam
   PointingHand
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DispatchBatch {
+  items : Array[DispatchItem]
+  max_barrier_serial : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DispatchItem {
+  Events(UInt32, Array[@engine.HostEvent])
+  Command(@element.HostCommand)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DomainPolicy {
+  MainShared
+  NewIsolated
 }
 
 pub struct MacosIconPort {
@@ -84,15 +109,19 @@ pub struct NativeWindow {
 }
 pub fn NativeWindow::destroy(Self) -> Unit
 pub fn NativeWindow::discard_ime(Self, UInt32) -> Unit
+pub fn NativeWindow::display_tick_serial(Self) -> UInt64
 pub fn NativeWindow::ime_edit_seq(Self) -> UInt64
 pub fn NativeWindow::is_key(Self) -> Bool
+pub fn NativeWindow::max_fps(Self) -> Int32
 pub fn NativeWindow::metrics(Self) -> (Int32, Int32, Float)
 pub fn NativeWindow::metrics_gen(Self) -> UInt32
 pub fn NativeWindow::new(AppContext, Bytes, Int32, Int32) -> Self raise HostError
 pub fn NativeWindow::new_inspector_panel(AppContext, Bytes, Int32, Int32) -> Self raise HostError
+pub fn NativeWindow::open(AppContext, WindowSpec) -> Self raise HostError
 pub fn NativeWindow::resource_domain_handle(Self) -> Int64
 pub fn NativeWindow::set_cursor(Self, CursorKind) -> Unit
 pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
+pub fn NativeWindow::set_frame_demand(Self, Bool) -> Unit
 pub fn NativeWindow::set_unified_titlebar(Self, Bool) -> Unit
 pub fn NativeWindow::show(Self) -> Unit
 pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
@@ -114,6 +143,21 @@ pub fn OffscreenTarget::read_pixel(Self, Int32, Int32) -> @nativebit.Color
 pub fn OffscreenTarget::save_png(Self, Bytes) -> Unit raise HostError
 pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
 pub fn OffscreenTarget::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowRole {
+  Peer
+  AuxiliaryNonactivating
+}
+
+pub(all) struct WindowSpec {
+  title_utf8 : Bytes
+  width_pt : Int32
+  height_pt : Int32
+  role : WindowRole
+  domain_policy : DomainPolicy
+  owner_window_id : UInt32
+}
 
 // Type aliases
 

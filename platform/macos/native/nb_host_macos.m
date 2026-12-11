@@ -74,13 +74,39 @@
     _mainDomain = [[NbResourceDomain alloc] initWithApp:self];
     _windows = [NSMutableDictionary dictionary];
     _imeSpills = [NSMutableDictionary dictionary];
-    _eventBuffer = [NSMutableData dataWithCapacity:16384];
+    _dispatchLedger = [NSMutableData dataWithCapacity:(24U * 64U)];
+    _eventGroups = [NSMutableDictionary dictionary];
+    _hostCommands = [NSMutableDictionary dictionary];
+    _nextGroupHandle = 1ULL;
+    _nextHostCmdHandle = 1ULL;
+    _dispatchSerial = 0ULL;
+    _barrierPendingSerial = 0ULL;
+    _barrierWindowId = 0U;
+    _outstandingBarriers = [NSMutableDictionary dictionary];
+    _pendingDeferredEvent = nil;
     _nextSpillId = 1ULL;
     _nextWindowId = 1;
+    _windowIdExhausted = NO;
     _nextPointerSeqId = 1;
     _appBootstrapped = NO;
+    _ownsForegroundPump = NO;
     _pumpBlocking = NO;
-    _focusBarrierPending = NO;
+    _inMenuTracking = NO;
+    _menuTrackingDepth = 0;
+    _menuBeginObserver = nil;
+    _menuEndObserver = nil;
+    _appDelegate = nil;
+    _defaultMainMenu = nil;
+    _nextQuitToken = 0ULL;
+    _pendingQuitToken = 0ULL;
+    _authorizedQuitToken = 0ULL;
+    _testSuppressTerminateCall = NO;
+    _pendingDisplaySerial = 0ULL;
+    _observedDisplaySerial = 0ULL;
+    _pendingSurfaceSerial = 0ULL;
+    _observedSurfaceSerial = 0ULL;
+    _nextDisplayLinkGen = 0ULL;
+    _displayLinks = [NSMutableDictionary dictionary];
     _liveResizeCallback = NULL;
     _liveResizeObserver = NULL;
     _liveResizeRetryTimer = nil;
@@ -159,6 +185,8 @@ void nb_host_app_destroy(int64_t app_handle) {
     return;
   }
   @autoreleasepool {
+    NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    nb_window_cleanup_app_on_destroy(ctx);
     CFTypeRef ref = (CFTypeRef)(uintptr_t)app_handle;
     CFRelease(ref);
   }

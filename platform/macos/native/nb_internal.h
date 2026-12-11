@@ -133,6 +133,8 @@ typedef struct {
 @class NbAppContext;
 @class NbWindowContext;
 @class NbImeSpillPayload;
+@class NbEventGroup;
+@class NbHostCommandRecord;
 
 // Isolated rendering/shaping/atlas resource domain (main window uses app.mainDomain;
 // non-activating Inspector panel gets its own private NbResourceDomain while sharing
@@ -175,13 +177,39 @@ typedef struct {
 @property(nonatomic, strong) NbResourceDomain *mainDomain;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbWindowContext *> *windows;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbImeSpillPayload *> *imeSpills;
-@property(nonatomic, strong) NSMutableData *eventBuffer;
+@property(nonatomic, strong) NSMutableData *dispatchLedger;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbEventGroup *> *eventGroups;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbHostCommandRecord *> *hostCommands;
+@property(nonatomic, assign) uint64_t nextGroupHandle;
+@property(nonatomic, assign) uint64_t nextHostCmdHandle;
+@property(nonatomic, assign) uint64_t dispatchSerial;
+@property(nonatomic, assign) uint64_t barrierPendingSerial;
+@property(nonatomic, assign) uint32_t barrierWindowId;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *outstandingBarriers;
+@property(nonatomic, strong) id pendingDeferredEvent;
 @property(nonatomic, assign) uint64_t nextSpillId;
 @property(nonatomic, assign) uint32_t nextWindowId;
+@property(nonatomic, assign) BOOL windowIdExhausted;
 @property(nonatomic, assign) uint32_t nextPointerSeqId;
 @property(nonatomic, assign) BOOL appBootstrapped;
+@property(nonatomic, assign) BOOL ownsForegroundPump;
 @property(nonatomic, assign) BOOL pumpBlocking;
-@property(nonatomic, assign) BOOL focusBarrierPending;
+@property(nonatomic, assign) BOOL inMenuTracking;
+@property(nonatomic, assign) int32_t menuTrackingDepth;
+@property(nonatomic, strong) id menuBeginObserver;
+@property(nonatomic, strong) id menuEndObserver;
+@property(nonatomic, strong) id appDelegate;
+@property(nonatomic, strong) id defaultMainMenu;
+@property(nonatomic, assign) uint64_t nextQuitToken;
+@property(nonatomic, assign) uint64_t pendingQuitToken;
+@property(nonatomic, assign) uint64_t authorizedQuitToken;
+@property(nonatomic, assign) BOOL testSuppressTerminateCall;
+@property(nonatomic, assign) uint64_t pendingDisplaySerial;
+@property(nonatomic, assign) uint64_t observedDisplaySerial;
+@property(nonatomic, assign) uint64_t pendingSurfaceSerial;
+@property(nonatomic, assign) uint64_t observedSurfaceSerial;
+@property(nonatomic, assign) uint64_t nextDisplayLinkGen;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *displayLinks;
 @property(nonatomic, assign) NbLiveResizeCallback liveResizeCallback;
 @property(nonatomic, assign) CFRunLoopObserverRef liveResizeObserver;
 @property(nonatomic, strong) NSTimer *liveResizeRetryTimer;
@@ -210,6 +238,9 @@ typedef struct {
 
 // Resolve either NbAppContext* (returns mainDomain) or NbResourceDomain* (returns self).
 NbResourceDomain *nb_resolve_domain(int64_t handle);
+
+// Internal teardown hook implemented in nb_window_macos.m (called by nb_host_app_destroy).
+void nb_window_cleanup_app_on_destroy(NbAppContext *app);
 
 // Internal helpers implemented in nb_text_atlas.m
 NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor);

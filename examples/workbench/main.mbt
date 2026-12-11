@@ -2115,7 +2115,8 @@ fn run_live_window() -> Unit raise {
     match inspector {
       Some(insp) => {
         rt.set_inspector_capture(false)
-        insp.rt.release_icons(insp.icon_port)
+        insp.win.set_frame_demand(false)
+        insp.rt.dispose(insp.shaper, insp.icon_port)
         insp.win.destroy()
         inspector = None
       }
@@ -2485,108 +2486,263 @@ fn run_live_window() -> Unit raise {
     }
   }
 
-  let dispatch_demuxed_events = fn(
-    raw_evs : Array[@engine.HostEvent],
-  ) -> Unit raise {
-    let main_evs : Array[@engine.HostEvent] = []
-    let insp_evs : Array[@engine.HostEvent] = []
-    let mut toggle_inspector = false
-    let mut should_close_insp = false
-    for ev in raw_evs {
-      if is_inspector_toggle_key(ev) {
-        toggle_inspector = !toggle_inspector
-        continue
-      }
-      let wid = wb_event_window_id(ev)
-      if wid == main_win_id {
-        main_evs.push(ev)
-      } else {
-        match inspector {
-          Some(insp) if wid == insp.win_id =>
-            if ev is Signal(_, _, CloseRequested) {
-              should_close_insp = true
-            } else {
-              insp_evs.push(ev)
+  let mut pending_quit_token : UInt64 = 0UL
+  let mut quit_requested = false
+  let mut deferred_toggle_inspector = false
+  let mut deferred_close_inspector = false
+  let mut main_last_display_tick : UInt64 = 0UL
+  let mut main_next_due_ns : UInt64 = 0UL
+  let mut insp_last_display_tick : UInt64 = 0UL
+  let mut insp_next_due_ns : UInt64 = 0UL
+
+  // Ingest one ordered DispatchBatch strictly in arrival order (zero rendering inside!).
+  // When `defer_window_ops` is true (live-resize trampoline), Inspector open/close is deferred
+  // to the outer loop so no window is ever created or destroyed while g_nb_in_live_resize_tick == YES.
+  let process_batch_events = fn(
+    batch : @macos_host.DispatchBatch,
+    defer_window_ops : Bool,
+  ) -> (Bool, Bool) {
+    let now_ns = @macos_host.host_now_ns()
+    let mut main_had_input = false
+    let mut insp_had_input = false
+    for item in batch.items {
+      match item {
+        Command(AppQuitRequested(tok)) => {
+          pending_quit_token = tok
+          quit_requested = true
+        }
+        Command(_) => ()
+        Events(wid, evs) => {
+          let filtered : Array[@engine.HostEvent] = []
+          for ev in evs {
+            if is_inspector_toggle_key(ev) {
+              deferred_toggle_inspector = !deferred_toggle_inspector
+              continue
             }
-          _ => ()
+            let ev_wid = if wid != 0U { wid } else { wb_event_window_id(ev) }
+            if ev_wid == main_win_id {
+              filtered.push(ev)
+            } else {
+              match inspector {
+                Some(insp) if ev_wid == insp.win_id =>
+                  if ev is Signal(_, _, CloseRequested) {
+                    deferred_close_inspector = true
+                  } else {
+                    filtered.push(ev)
+                  }
+                _ => ()
+              }
+            }
+          }
+          if !filtered.is_empty() {
+            if wid == main_win_id ||
+              (wid == 0U && wb_event_window_id(filtered[0]) == main_win_id) {
+              main_had_input = true
+              rt.process_events_with_host(
+                filtered, now_ns, shaper, host_adapter, clip_adapter,
+              )
+            } else {
+              match inspector {
+                Some(insp) if wid == insp.win_id ||
+                  (wid == 0U && wb_event_window_id(filtered[0]) == insp.win_id) => {
+                  insp_had_input = true
+                  insp.rt.process_events_with_host(
+                    filtered,
+                    now_ns,
+                    insp.shaper,
+                    insp_noop_host,
+                    insp_noop_clip,
+                  )
+                }
+                _ => ()
+              }
+            }
+          }
         }
       }
     }
-    if should_close_insp {
+    if batch.max_barrier_serial != 0UL {
+      app.ack_barrier(batch.max_barrier_serial)
+    }
+    if !defer_window_ops && deferred_close_inspector {
+      deferred_close_inspector = false
       close_inspector()
     }
-    if toggle_inspector {
-      if inspector is Some(_) {
-        close_inspector()
-      } else {
-        open_inspector()
-      }
-    }
-    render_step(main_evs)
-    if !rt.state().should_close {
-      render_inspector_step(insp_evs)
-    }
+    (main_had_input, insp_had_input)
   }
 
   let on_live_resize = fn() -> Unit {
     try {
-      let all_evs : Array[@engine.HostEvent] = []
       while true {
-        let batch = app.poll_events(wait_ms=0)
-        if batch.is_empty() {
+        let batch = app.poll_dispatch(wait_ms=0)
+        let empty = batch.items.is_empty()
+        let _ = process_batch_events(batch, true)
+        if empty {
           break
         }
-        for i = 0; i < batch.length(); i = i + 1 {
-          all_evs.push(batch[i])
-        }
       }
-      dispatch_demuxed_events(all_evs)
+      // Always attempt one resize frame even on an empty ledger so an 8ms Retry timer tick
+      // re-presents the pending frame instead of clearing liveResizeDirty!
+      if !quit_requested && !rt.state().should_close {
+        render_step([])
+      }
     } catch {
       err => println("workbench live resize error: \{@debug.to_string(err)}")
     }
   }
 
-  let mut pending_events : Array[@engine.HostEvent] = []
-  while !rt.state().should_close {
-    dispatch_demuxed_events(pending_events)
-    pending_events = []
-    if rt.state().should_close {
-      break
-    }
-    // Zero-idle CPU sleep (-1) when idle & stream simulator OFF; 16ms tick when stream simulator ON.
-    let insp_tick = match inspector {
-      Some(insp) => insp.rt.needs_tick()
-      None => false
-    }
-    let mut wait_ms = if rt.needs_tick() || insp_tick {
-      8
+  let mut main_pending_render = false
+  let mut insp_pending_render = false
+  render_step([])
+  while !quit_requested && !rt.state().should_close {
+    let now_pre = @macos_host.host_now_ns()
+    let main_fps = win.max_fps()
+    let main_frame_ns : UInt64 = 1_000_000_000UL /
+      (if main_fps > 0 { main_fps } else { 60 }).to_uint64()
+    let main_tick = main_pending_render || rt.needs_tick()
+    win.set_frame_demand(main_tick)
+
+    let mut min_wait_ms : Int32 = -1
+    if main_tick {
+      let rem_ms = if now_pre >= main_next_due_ns {
+        ((main_frame_ns + 999_999UL) / 1_000_000UL)
+        .to_int()
+        .clamp(min=4, max=33)
+      } else {
+        ((main_next_due_ns - now_pre + 999_999UL) / 1_000_000UL)
+        .to_int()
+        .clamp(min=1, max=33)
+      }
+      min_wait_ms = rem_ms
     } else if rt.state().streams_on && !rt.is_occluded() {
-      16
-    } else {
-      -1
+      min_wait_ms = 16
     }
+
     match inspector {
-      Some(insp) if insp.pending_snap_push && !insp.rt.is_occluded() => {
-        let now_w = @macos_host.host_now_ns()
-        let rem_ms = if now_w >= insp.next_push_due_ns {
-          1
-        } else {
-          ((insp.next_push_due_ns - now_w + 999_999UL) / 1_000_000UL)
-          .to_int()
-          .clamp(min=1, max=100)
+      Some(insp) => {
+        let insp_tick = insp_pending_render || insp.rt.needs_tick()
+        insp.win.set_frame_demand(insp_tick)
+        if insp_tick {
+          let ifps = insp.win.max_fps()
+          let iframe_ns : UInt64 = 1_000_000_000UL /
+            (if ifps > 0 { ifps } else { 60 }).to_uint64()
+          let irem = if now_pre >= insp_next_due_ns {
+            ((iframe_ns + 999_999UL) / 1_000_000UL)
+            .to_int()
+            .clamp(min=4, max=33)
+          } else {
+            ((insp_next_due_ns - now_pre + 999_999UL) / 1_000_000UL)
+            .to_int()
+            .clamp(min=1, max=33)
+          }
+          if min_wait_ms < 0 || irem < min_wait_ms {
+            min_wait_ms = irem
+          }
         }
-        if wait_ms < 0 || rem_ms < wait_ms {
-          wait_ms = rem_ms
+        if insp.pending_snap_push && !insp.rt.is_occluded() {
+          let rem_ms = if now_pre >= insp.next_push_due_ns {
+            1
+          } else {
+            ((insp.next_push_due_ns - now_pre + 999_999UL) / 1_000_000UL)
+            .to_int()
+            .clamp(min=1, max=100)
+          }
+          if min_wait_ms < 0 || rem_ms < min_wait_ms {
+            min_wait_ms = rem_ms
+          }
         }
       }
-      _ => ()
+      None => ()
     }
-    pending_events = app.poll_events(wait_ms~, on_live_resize~)
+
+    let batch = app.poll_dispatch(wait_ms=min_wait_ms, on_live_resize~)
+    let (main_had_input, insp_had_input) = process_batch_events(batch, false)
+    if main_had_input {
+      main_pending_render = true
+    }
+    if insp_had_input {
+      insp_pending_render = true
+    }
+    if deferred_toggle_inspector {
+      deferred_toggle_inspector = false
+      if inspector is Some(_) {
+        close_inspector()
+        insp_pending_render = false
+      } else {
+        open_inspector()
+        insp_last_display_tick = 0UL
+        insp_next_due_ns = 0UL
+        insp_pending_render = true
+      }
+    }
+    if quit_requested || rt.state().should_close {
+      break
+    }
+
+    // Per-screen display pacing: input is dispatched & acked immediately above, while rendering
+    // coalesces strictly to each window's own per-screen vblank tick (or fallback deadline).
+    let now_post = @macos_host.host_now_ns()
+    let main_cur_tick = win.display_tick_serial()
+    let main_vblank_due = if main_cur_tick > 0UL {
+      main_cur_tick != main_last_display_tick
+    } else {
+      now_post >= main_next_due_ns
+    }
+    let main_stream_due = rt.state().streams_on &&
+      !rt.is_occluded() &&
+      now_post >= main_next_due_ns
+    if main_stream_due {
+      main_pending_render = true
+    }
+    if (main_pending_render || rt.needs_tick()) && main_vblank_due {
+      if main_cur_tick > 0UL {
+        main_last_display_tick = main_cur_tick
+      }
+      main_next_due_ns = now_post + main_frame_ns
+      main_pending_render = false
+      render_step([])
+    }
+
+    if !rt.state().should_close {
+      match inspector {
+        Some(insp) => {
+          let ifps = insp.win.max_fps()
+          let iframe_ns : UInt64 = 1_000_000_000UL /
+            (if ifps > 0 { ifps } else { 60 }).to_uint64()
+          let icur_tick = insp.win.display_tick_serial()
+          let ivblank_due = if icur_tick > 0UL {
+            icur_tick != insp_last_display_tick
+          } else {
+            now_post >= insp_next_due_ns
+          }
+          let snap_due = insp.pending_snap_push &&
+            now_post >= insp.next_push_due_ns
+          let tok_changed = insp.last_pushed_token !=
+            Some(rt.inspector_snapshot_token())
+          if snap_due || tok_changed {
+            insp_pending_render = true
+          }
+          if (insp_pending_render || insp.rt.needs_tick()) && ivblank_due {
+            if icur_tick > 0UL {
+              insp_last_display_tick = icur_tick
+            }
+            insp_next_due_ns = now_post + iframe_ns
+            insp_pending_render = false
+            render_inspector_step([])
+          }
+        }
+        None => ()
+      }
+    }
   }
 
   close_inspector()
-  rt.release_icons(icon_port)
+  win.set_frame_demand(false)
+  rt.dispose(shaper, icon_port)
   win.destroy()
+  if pending_quit_token != 0UL {
+    let _ = app.confirm_quit(pending_quit_token)
+  }
   app.destroy()
 }
 

@@ -103,6 +103,8 @@ pub struct Runtime[State, Msg] {
   priv mut last_accepted_inspector_snapshot : @engine.InspectorSnapshot?
   priv icon_cache : Map[String, @engine.IconMetrics]
   priv mut cached_icon_epoch : UInt32
+  // P3.1: Idempotent teardown latch freezing subsequent allocations after `Runtime::dispose`
+  priv mut disposed : Bool
 }
 
 ///|
@@ -169,6 +171,7 @@ pub fn[State, Msg] Runtime::new(
     last_accepted_inspector_snapshot: None,
     icon_cache: Map([]),
     cached_icon_epoch: 0U,
+    disposed: false,
   }
 }
 
@@ -311,6 +314,30 @@ pub fn[State, Msg, P : @engine.IconPort] Runtime::release_icons(
 }
 
 ///|
+/// Returns `true` once `Runtime::dispose` has permanently torn down this runtime.
+pub fn[State, Msg] Runtime::is_disposed(self : Runtime[State, Msg]) -> Bool {
+  self.disposed
+}
+
+///|
+/// Idempotently release all host shapes and icons owned by this `Runtime` without bumping
+/// any shared resource-domain epoch, and freeze subsequent frame allocations (`docs/phase3-spec.md` §2.1).
+pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::dispose(
+  self : Runtime[State, Msg],
+  shaper : T,
+  icon_port : P,
+) -> Unit {
+  if self.disposed {
+    return
+  }
+  self.disposed = true
+  self.scene.release_all_shapes(shaper)
+  self.release_icons(icon_port)
+  self.last_accepted_inspector_snapshot = None
+  self.pending_scroll_requests.clear()
+}
+
+///|
 /// Run the 6 physical invariant checks against the last `Accepted` packet + sidecar and current `Scene`,
 /// including P2.8 IME owner containment check against active overlay `inert_floor` / `Exiting`.
 pub fn[State, Msg] Runtime::audit_last_accepted(
@@ -397,6 +424,7 @@ pub fn[State, Msg] Runtime::has_pending_streams(
 
 ///|
 pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
+  !self.disposed &&
   !self.occluded &&
   !self.unsupported_feature_halted &&
   (
@@ -1138,6 +1166,69 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::place_
 }
 
 ///|
+
+///|
+/// Zero-allocation-on-steady-state shaper wrapper used solely inside `Runtime::frame_prepare_candidate`
+/// (unreachable from `examples/web_preview.wasm` -> 0 B). Only lazily allocates `post_bump_allocs`
+/// if the host bumps `font_epoch` mid-frame (during layout, constrained overlay placement, or
+/// text-overlay shaping), ensuring every orphaned post-bump shape is released EXACTLY ONCE.
+priv struct LayoutEpochGuardShaper[T] {
+  inner : T
+  ep_before : UInt32
+  mut post_bump_allocs : Map[UInt32, UInt32]?
+}
+
+///|
+impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShaper[
+  T,
+] with fn font_epoch(self) {
+  self.inner.font_epoch()
+}
+
+///|
+impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShaper[
+  T,
+] with fn shape_paragraph(self, text, font_size_pt, max_w_pt) {
+  let sp = self.inner.shape_paragraph(text, font_size_pt, max_w_pt)
+  if sp.shape_id != 0U && sp.font_epoch != self.ep_before {
+    match self.post_bump_allocs {
+      Some(m) => m[sp.shape_id] = sp.font_epoch
+      None => {
+        let m : Map[UInt32, UInt32] = Map([])
+        m[sp.shape_id] = sp.font_epoch
+        self.post_bump_allocs = Some(m)
+      }
+    }
+  }
+  sp
+}
+
+///|
+impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShaper[
+  T,
+] with fn release_shape(self, shape_id) {
+  match self.post_bump_allocs {
+    Some(m) => m.remove(shape_id)
+    None => ()
+  }
+  self.inner.release_shape(shape_id)
+}
+
+///|
+impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShaper[
+  T,
+] with fn caret_x_for_utf16(self, shape_id, line_idx, abs_utf16) {
+  self.inner.caret_x_for_utf16(shape_id, line_idx, abs_utf16)
+}
+
+///|
+impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShaper[
+  T,
+] with fn utf16_for_x(self, shape_id, line_idx, x_pt) {
+  self.inner.utf16_for_x(shape_id, line_idx, x_pt)
+}
+
+///|
 fn[State, Msg, T : @engine.TextLayoutPort] Runtime::run_layout(
   self : Runtime[State, Msg],
   shaper : T,
@@ -1627,30 +1718,76 @@ fn[State, Msg] Runtime::flush_pending_scroll_requests(
 }
 
 ///|
-/// Full Phase 2 frame pipeline with dual-channel `HostOutboundPort` and `ClipboardPort`.
-fn[
+/// Reconcile any pending `dirty_view` changes and immediately publish outbound IME model & cursor
+/// channels without encoding or submitting a frame (P3.1 cross-window / HostCommand focus barrier).
+pub fn[State, Msg, H : HostOutboundPort] Runtime::sync_ime_outbound(
+  self : Runtime[State, Msg],
+  host : H,
+) -> Unit {
+  if self.disposed {
+    return
+  }
+  let work_map = self.work_map
+  let list_active_work = self.list_active_work
+  work_map.clear()
+  list_active_work.clear()
+  self.reconcile_and_check_ime(work_map, list_active_work, host)
+  self.publish_ime_model_channel(host)
+  self.sync_cursor(host)
+}
+
+///|
+/// Ingest a batch of `HostEvent`s, advance state/streams/reconcile, and immediately publish the
+/// outbound IME model & cursor channels WITHOUT layout/encode/submit (`docs/phase3-spec.md` §2.1).
+/// Allows a multi-window coordinator to drain an interleaved `A -> B -> A` ledger in exact arrival
+/// order, sync IME across every focus boundary, acknowledge the barrier, and render each dirty
+/// window at most once per display tick.
+pub fn[
   State,
   Msg,
   T : @engine.TextLayoutPort,
   H : HostOutboundPort,
   C : ClipboardPort,
-] Runtime::frame_prepare_candidate(
+] Runtime::process_events_with_host(
   self : Runtime[State, Msg],
   events : Array[@engine.HostEvent],
   now_ns : UInt64,
   shaper : T,
   host : H,
   clipboard : C,
-) -> (Bool, @engine.CaretGeometry?) {
-  if !events.is_empty() {
-    self.unsupported_feature_halted = false
+) -> Unit {
+  if self.disposed {
+    return
   }
-  // Reuse frame-local working copy maps (keyed by full StableId gen+idx) so multiple edits within
-  // the same frame reduce sequentially without allocating two fresh Maps on every tick.
   let work_map = self.work_map
   let list_active_work = self.list_active_work
   work_map.clear()
   list_active_work.clear()
+  self.apply_events_and_sync_ime(
+    events, now_ns, shaper, host, clipboard, work_map, list_active_work,
+  )
+}
+
+///|
+fn[
+  State,
+  Msg,
+  T : @engine.TextLayoutPort,
+  H : HostOutboundPort,
+  C : ClipboardPort,
+] Runtime::apply_events_and_sync_ime(
+  self : Runtime[State, Msg],
+  events : Array[@engine.HostEvent],
+  now_ns : UInt64,
+  shaper : T,
+  host : H,
+  clipboard : C,
+  work_map : Map[UInt64, @engine.TextEditState],
+  list_active_work : Map[UInt64, Int32],
+) -> Unit {
+  if !events.is_empty() {
+    self.unsupported_feature_halted = false
+  }
 
   // 0. If external `dispatch_msg` dirtied the view between frames (e.g. ForceOverrideA / HideA /
   //    DisableA), reconcile authoritative state BEFORE processing incoming events so new edits
@@ -2085,11 +2222,191 @@ fn[
   // regardless of SubmitResult so Retry never stalls TSM state).
   self.publish_ime_model_channel(host)
   self.sync_cursor(host)
+}
 
-  // Sync shared host font_epoch BEFORE deciding whether layout is needed:
-  // if another window triggered a shared font-table reset, a paint-only wake (e.g. WindowExposed)
-  // MUST invalidate stale shapes and re-layout instead of submitting dead old-epoch shape_ids.
-  if shaper.font_epoch() != self.scene.font_epoch() {
+///|
+/// Full Phase 2 frame pipeline with dual-channel `HostOutboundPort` and `ClipboardPort`.
+fn[
+  State,
+  Msg,
+  T : @engine.TextLayoutPort,
+  H : HostOutboundPort,
+  C : ClipboardPort,
+] Runtime::frame_prepare_candidate(
+  self : Runtime[State, Msg],
+  events : Array[@engine.HostEvent],
+  now_ns : UInt64,
+  shaper : T,
+  host : H,
+  clipboard : C,
+) -> (Bool, @engine.CaretGeometry?) {
+  // Reuse frame-local working copy maps (keyed by full StableId gen+idx) so multiple edits within
+  // the same frame reduce sequentially without allocating two fresh Maps on every tick.
+  let work_map = self.work_map
+  let list_active_work = self.list_active_work
+  work_map.clear()
+  list_active_work.clear()
+
+  self.apply_events_and_sync_ime(
+    events, now_ns, shaper, host, clipboard, work_map, list_active_work,
+  )
+
+  // Guard ALL shaping phases of the frame (layout, VL re-layout, constrained overlay placement,
+  // focus-settle re-layout, and text-edit overlay) under one bounded epoch-stability loop.
+  // On mid-frame epoch drift, release every post-bump shape exactly once and restart cleanly;
+  // if still unstable after 3 attempts, skip submission so the last Accepted frame stays visible.
+  let mut geom_candidate : @engine.CaretGeometry? = None
+  let mut epoch_attempts = 0
+  let mut epoch_stable = false
+  while epoch_attempts < 3 {
+    epoch_attempts = epoch_attempts + 1
+    let ep_before = shaper.font_epoch()
+    let guard_shaper : LayoutEpochGuardShaper[T] = {
+      inner: shaper,
+      ep_before,
+      post_bump_allocs: None,
+    }
+
+    // Sync shared host font_epoch BEFORE deciding whether layout is needed:
+    // if another window triggered a shared font-table reset, a paint-only wake (e.g. WindowExposed)
+    // MUST invalidate stale shapes and re-layout instead of submitting dead old-epoch shape_ids.
+    if ep_before != self.scene.font_epoch() {
+      self.scene.on_submit_result(
+        NeedReshape,
+        self.viewport_w_pt,
+        self.viewport_h_pt,
+      )
+    }
+
+    // 3. Layout (only if DIRTY_LAYOUT)
+    if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+      self.run_layout(guard_shaper)
+    }
+
+    // 3.5a Post-layout PersistSlice restore & ScrollRequest execution (sees fresh total_rows, lr.h & newly mounted nodes)
+    self.step_pending_persist_restore(work_map, host)
+    self.flush_pending_scroll_requests()
+
+    // 3.5b Level-triggered VirtualList window convergence (strictly at most 1 bounded pass,
+    // zero while-loop): catches wheel/inertia bucket crosses, programmatic ScrollRequests,
+    // total_rows shrinkage clamps, and viewport-height growth within the same frame!
+    let mut vl_converged_any = false
+    for vl_id in self.scene.collect_virtual_list_ids() {
+      match self.scene.virtual_list_needs_bucket(vl_id) {
+        Some(target_bucket) =>
+          match self.scene.action_ref(vl_id) {
+            Some((scope, slot)) =>
+              if self.pending_actions.dispatch_scroll_bucket(
+                  scope, slot, target_bucket,
+                )
+                is Some(msg) {
+                self.dispatch_msg(msg)
+                vl_converged_any = true
+              }
+            None => ()
+          }
+        None => ()
+      }
+    }
+    if vl_converged_any {
+      self.reconcile_and_check_ime(work_map, list_active_work, host)
+      self.publish_ime_model_channel(host)
+      self.sync_cursor(host)
+      if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+        self.run_layout(guard_shaper)
+      }
+    }
+
+    // 3.5c Post-scroll / post-VL ordered overlay placement (bottom-up, <= 2 passes per layer,
+    // runs even on SCROLL/PAINT-only frames so anchored popovers track scroll with zero lag
+    // and cascading AnchorLost reaches dependent submenus).
+    self.place_overlays_with_anchor_lost(
+      work_map, list_active_work, guard_shaper, host,
+    )
+
+    // 3.6 Post-layout focus scope settlement (AutoFocus > Restore > Trap containment)
+    // followed immediately by IME owner synchronization so newly auto-focused TextInputs
+    // publish TSM model & caret geometry in this exact same frame.
+    if self.scene.settle_focus_scopes(self.viewport_w_pt, self.viewport_h_pt) {
+      self.sync_ime_owner_change(work_map, host)
+      self.reconcile_and_check_ime(work_map, list_active_work, host)
+      if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+        self.run_layout(guard_shaper)
+      }
+      self.place_overlays_with_anchor_lost(
+        work_map, list_active_work, guard_shaper, host,
+      )
+      self.publish_ime_model_channel(host)
+      self.sync_cursor(host)
+    }
+
+    self.scene.clear_all_text_overlays()
+    geom_candidate = None
+    if self.ime_owner.is_present() {
+      match self.get_text_input_action(self.ime_owner) {
+        Some(act) => {
+          let auto_reveal = self.ime_edit_gen != self.ime_revealed_gen
+          geom_candidate = self.scene.apply_text_edit_overlay(
+            self.ime_owner,
+            act.value,
+            act.overlay_style,
+            true,
+            auto_reveal,
+            self.viewport_w_pt,
+            self.viewport_h_pt,
+            guard_shaper,
+          )
+          if auto_reveal {
+            self.ime_revealed_gen = self.ime_edit_gen
+            self.place_overlays_with_anchor_lost(
+              work_map, list_active_work, guard_shaper, host,
+            )
+            // Re-materialize read-only text overlay if AnchorLost triggered reconcile/layout.
+            if self.ime_owner.is_present() {
+              match self.get_text_input_action(self.ime_owner) {
+                Some(final_act) =>
+                  geom_candidate = self.scene.apply_text_edit_overlay(
+                    self.ime_owner,
+                    final_act.value,
+                    final_act.overlay_style,
+                    true,
+                    false,
+                    self.viewport_w_pt,
+                    self.viewport_h_pt,
+                    guard_shaper,
+                  )
+                None => geom_candidate = None
+              }
+            } else {
+              geom_candidate = None
+            }
+          }
+        }
+        None => ()
+      }
+    }
+
+    let ep_after = shaper.font_epoch()
+    let has_post_bump = match guard_shaper.post_bump_allocs {
+      Some(m) => !m.is_empty()
+      None => false
+    }
+    if ep_after == ep_before && !has_post_bump {
+      epoch_stable = true
+      break
+    }
+    // Route release_all_shapes THROUGH guard_shaper so already-released IDs are removed from
+    // post_bump_allocs and every orphaned shape is released EXACTLY ONCE.
+    self.scene.release_all_shapes(guard_shaper)
+    match guard_shaper.post_bump_allocs {
+      Some(m) =>
+        for sid, ep in m {
+          if ep == ep_after && ep_after != 0U && sid != 0U {
+            shaper.release_shape(sid)
+          }
+        }
+      None => ()
+    }
     self.scene.on_submit_result(
       NeedReshape,
       self.viewport_w_pt,
@@ -2097,115 +2414,16 @@ fn[
     )
   }
 
-  // 3. Layout (only if DIRTY_LAYOUT)
-  if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
-    self.run_layout(shaper)
-  }
-
-  // 3.5a Post-layout PersistSlice restore & ScrollRequest execution (sees fresh total_rows, lr.h & newly mounted nodes)
-  self.step_pending_persist_restore(work_map, host)
-  self.flush_pending_scroll_requests()
-
-  // 3.5b Level-triggered VirtualList window convergence (strictly at most 1 bounded pass,
-  // zero while-loop): catches wheel/inertia bucket crosses, programmatic ScrollRequests,
-  // total_rows shrinkage clamps, and viewport-height growth within the same frame!
-  let mut vl_converged_any = false
-  for vl_id in self.scene.collect_virtual_list_ids() {
-    match self.scene.virtual_list_needs_bucket(vl_id) {
-      Some(target_bucket) =>
-        match self.scene.action_ref(vl_id) {
-          Some((scope, slot)) =>
-            if self.pending_actions.dispatch_scroll_bucket(
-                scope, slot, target_bucket,
-              )
-              is Some(msg) {
-              self.dispatch_msg(msg)
-              vl_converged_any = true
-            }
-          None => ()
-        }
-      None => ()
-    }
-  }
-  if vl_converged_any {
-    self.reconcile_and_check_ime(work_map, list_active_work, host)
-    self.publish_ime_model_channel(host)
-    self.sync_cursor(host)
-    if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
-      self.run_layout(shaper)
-    }
-  }
-
-  // 3.5c Post-scroll / post-VL ordered overlay placement (bottom-up, <= 2 passes per layer,
-  // runs even on SCROLL/PAINT-only frames so anchored popovers track scroll with zero lag
-  // and cascading AnchorLost reaches dependent submenus).
-  self.place_overlays_with_anchor_lost(work_map, list_active_work, shaper, host)
-
-  // 3.6 Post-layout focus scope settlement (AutoFocus > Restore > Trap containment)
-  // followed immediately by IME owner synchronization so newly auto-focused TextInputs
-  // publish TSM model & caret geometry in this exact same frame.
-  if self.scene.settle_focus_scopes(self.viewport_w_pt, self.viewport_h_pt) {
-    self.sync_ime_owner_change(work_map, host)
-    self.reconcile_and_check_ime(work_map, list_active_work, host)
-    if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
-      self.run_layout(shaper)
-    }
-    self.place_overlays_with_anchor_lost(
-      work_map, list_active_work, shaper, host,
-    )
-    self.publish_ime_model_channel(host)
-    self.sync_cursor(host)
-  }
-
-  self.scene.clear_all_text_overlays()
-  let mut geom_candidate : @engine.CaretGeometry? = None
-  if self.ime_owner.is_present() {
-    match self.get_text_input_action(self.ime_owner) {
-      Some(act) => {
-        let auto_reveal = self.ime_edit_gen != self.ime_revealed_gen
-        geom_candidate = self.scene.apply_text_edit_overlay(
-          self.ime_owner,
-          act.value,
-          act.overlay_style,
-          true,
-          auto_reveal,
-          self.viewport_w_pt,
-          self.viewport_h_pt,
-          shaper,
-        )
-        if auto_reveal {
-          self.ime_revealed_gen = self.ime_edit_gen
-          self.place_overlays_with_anchor_lost(
-            work_map, list_active_work, shaper, host,
-          )
-          // Re-materialize read-only text overlay if AnchorLost triggered reconcile/layout.
-          if self.ime_owner.is_present() {
-            match self.get_text_input_action(self.ime_owner) {
-              Some(final_act) =>
-                geom_candidate = self.scene.apply_text_edit_overlay(
-                  self.ime_owner,
-                  final_act.value,
-                  final_act.overlay_style,
-                  true,
-                  false,
-                  self.viewport_w_pt,
-                  self.viewport_h_pt,
-                  shaper,
-                )
-              None => geom_candidate = None
-            }
-          } else {
-            geom_candidate = None
-          }
-        }
-      }
-      None => ()
-    }
-  }
-
   // 3.7 Synchronize logical spring targets (BEFORE occlusion early-return so messages processed
   // while occluded start/retarget at `now_ns` and clear stale `TerminalAwaitingAccept` markers).
   self.scene.sync_spring_targets(now_ns)
+
+  // Skip submission if font_epoch kept drifting across all bounded attempts (keep dirty_layout
+  // set so needs_tick() retries on the next tick and the last Accepted frame stays visible).
+  if !epoch_stable {
+    self.scene.mark_dirty(@engine.dirty_layout)
+    return (false, None)
+  }
 
   // 4. Encode -> submit (skip when occluded or halted; keep active springs suspended until WindowExposed)
   if self.occluded || self.unsupported_feature_halted {
@@ -2399,6 +2617,9 @@ pub fn[
   clipboard : C,
   submit : (FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> @engine.SubmitResult? raise @engine.PacketError {
+  if self.disposed {
+    return None
+  }
   let (should_submit, geom_candidate) = self.frame_prepare_candidate(
     events, now_ns, shaper, host, clipboard,
   )
@@ -2458,6 +2679,9 @@ pub fn[
   clipboard : C,
   submit : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> @engine.SubmitResult? raise @engine.PacketError {
+  if self.disposed {
+    return None
+  }
   let (should_submit, geom_candidate) = self.frame_prepare_candidate(
     events, now_ns, shaper, host, clipboard,
   )

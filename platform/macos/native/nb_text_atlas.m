@@ -1164,19 +1164,32 @@ int32_t nb_host_shape_read_lines(
   }
 }
 
-void nb_host_release_shape(int64_t app_handle, uint32_t shape_id) {
-  if (shape_id == 0) {
+void nb_host_release_shape_epoch(
+    int64_t domain_or_app_handle,
+    uint32_t shape_id,
+    uint32_t expected_font_epoch) {
+  if (shape_id == 0U) {
     return;
   }
   @autoreleasepool {
-    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
     if (domain == nil) {
       return;
     }
     os_unfair_lock_lock(&domain->_lock);
-    [domain.shapeTable removeObjectForKey:@(shape_id)];
+    if (expected_font_epoch == 0U || domain.fontEpoch == expected_font_epoch) {
+      NbHostShapedParagraph *para = domain.shapeTable[@(shape_id)];
+      if (para != nil &&
+          (expected_font_epoch == 0U || para.fontEpoch == expected_font_epoch)) {
+        [domain.shapeTable removeObjectForKey:@(shape_id)];
+      }
+    }
     os_unfair_lock_unlock(&domain->_lock);
   }
+}
+
+void nb_host_release_shape(int64_t app_handle, uint32_t shape_id) {
+  nb_host_release_shape_epoch(app_handle, shape_id, 0U);
 }
 
 int32_t nb_host_shape_caret_x(

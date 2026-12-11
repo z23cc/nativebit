@@ -97,16 +97,6 @@ extern "C" fn nb_host_window_submit_ext(
 ) -> Int32 = "nb_host_window_submit_ext"
 
 ///|
-#borrow(title_utf8)
-extern "C" fn nb_host_panel_create_isolated(
-  app_handle : Int64,
-  title_utf8 : Bytes,
-  title_len : Int32,
-  width_pt : Int32,
-  height_pt : Int32,
-) -> Int64 = "nb_host_panel_create_isolated"
-
-///|
 extern "C" fn nb_host_window_resource_domain(window_handle : Int64) -> Int64 = "nb_host_window_resource_domain"
 
 ///|
@@ -135,7 +125,98 @@ extern "C" fn nb_host_shape_read_lines(
 ) -> Int32 = "nb_host_shape_read_lines"
 
 ///|
-extern "C" fn nb_host_release_shape(app_handle : Int64, shape_id : UInt32) = "nb_host_release_shape"
+extern "C" fn nb_host_release_shape_epoch(
+  domain_or_app_handle : Int64,
+  shape_id : UInt32,
+  expected_font_epoch : UInt32,
+) = "nb_host_release_shape_epoch"
+
+///|
+#borrow(title_utf8)
+extern "C" fn nb_host_window_create_ex(
+  app_handle : Int64,
+  role : UInt32,
+  domain_policy : UInt32,
+  owner_window_id : UInt32,
+  title_utf8 : Bytes,
+  title_len : Int32,
+  width_pt : Int32,
+  height_pt : Int32,
+) -> Int64 = "nb_host_window_create_ex"
+
+///|
+#borrow(out_entries_u64)
+extern "C" fn nb_host_peek_dispatch(
+  app_handle : Int64,
+  wait_ms : Int32,
+  out_entries_u64 : FixedArray[UInt64],
+  max_entries : Int32,
+) -> Int32 = "nb_host_peek_dispatch"
+
+///|
+extern "C" fn nb_host_consume_dispatch_entry(
+  app_handle : Int64,
+  channel : UInt32,
+  payload_handle : UInt64,
+) = "nb_host_consume_dispatch_entry"
+
+///|
+#borrow(out_buf, out_req_bytes)
+extern "C" fn nb_host_take_event_group(
+  app_handle : Int64,
+  group_handle : UInt64,
+  out_buf : FixedArray[Byte],
+  out_cap : Int32,
+  out_req_bytes : FixedArray[Int32],
+) -> Int32 = "nb_host_take_event_group"
+
+///|
+#borrow(out_meta4, out_u64, out_xy2, out_str_buf, out_str_bytes)
+extern "C" fn nb_host_take_host_command(
+  app_handle : Int64,
+  cmd_handle : UInt64,
+  out_meta4 : FixedArray[UInt32],
+  out_u64 : FixedArray[UInt64],
+  out_xy2 : FixedArray[Float],
+  out_str_buf : FixedArray[Byte],
+  str_cap : Int32,
+  out_str_bytes : FixedArray[Int32],
+) -> Int32 = "nb_host_take_host_command"
+
+///|
+extern "C" fn nb_host_ack_barrier(app_handle : Int64, acked_serial : UInt64) = "nb_host_ack_barrier"
+
+///|
+extern "C" fn nb_host_retire_barrier(app_handle : Int64, exact_serial : UInt64) = "nb_host_retire_barrier"
+
+///|
+extern "C" fn nb_host_app_confirm_quit(
+  app_handle : Int64,
+  quit_token : UInt64,
+) -> Int32 = "nb_host_app_confirm_quit"
+
+///|
+extern "C" fn nb_host_app_cancel_quit(
+  app_handle : Int64,
+  quit_token : UInt64,
+) -> Int32 = "nb_host_app_cancel_quit"
+
+///|
+extern "C" fn nb_host_window_set_frame_demand(
+  window_handle : Int64,
+  active : Int32,
+) = "nb_host_window_set_frame_demand"
+
+///|
+extern "C" fn nb_host_window_max_fps(window_handle : Int64) -> Int32 = "nb_host_window_max_fps"
+
+///|
+extern "C" fn nb_host_window_display_tick_serial(
+  window_handle : Int64,
+) -> UInt64 = "nb_host_window_display_tick_serial"
+
+///|
+extern "C" fn nb_host_app_active_display_links(app_handle : Int64) -> Int32 = "nb_host_app_active_display_links"
 
 ///|
 #borrow(out_x_pt)
@@ -200,16 +281,6 @@ extern "C" fn nb_host_offscreen_save_png(
 
 ///|
 extern "C" fn nb_host_now_ns() -> UInt64 = "nb_host_now_ns"
-
-///|
-#borrow(title_utf8)
-extern "C" fn nb_host_window_create(
-  app_handle : Int64,
-  title_utf8 : Bytes,
-  title_len : Int32,
-  width_pt : Int32,
-  height_pt : Int32,
-) -> Int64 = "nb_host_window_create"
 
 ///|
 extern "C" fn nb_host_window_destroy(window_handle : Int64) = "nb_host_window_destroy"
@@ -382,6 +453,7 @@ pub suberror HostError {
   TargetInitFailed
   WindowInitFailed
   EventPollFailed
+  CommandPending
   SavePngFailed
 }
 
@@ -406,12 +478,60 @@ fn nb_live_resize_trampoline(app_handle : Int64) -> Unit {
 }
 
 ///|
+/// Window role for `NativeWindow::open` (`docs/phase3-spec.md` §2.1).
+#derive(Eq, Debug)
+pub(all) enum WindowRole {
+  Peer
+  AuxiliaryNonactivating
+}
+
+///|
+/// Resource domain ownership policy for `NativeWindow::open`.
+#derive(Eq, Debug)
+pub(all) enum DomainPolicy {
+  MainShared
+  NewIsolated
+}
+
+///|
+/// Specification for unified window creation via `NativeWindow::open`.
+pub(all) struct WindowSpec {
+  title_utf8 : Bytes
+  width_pt : Int32
+  height_pt : Int32
+  role : WindowRole
+  domain_policy : DomainPolicy
+  owner_window_id : UInt32
+}
+
+///|
+/// One ordered item drained from the app-level 64-bit sequenced dispatch ledger.
+#derive(Eq, Debug)
+pub(all) enum DispatchItem {
+  Events(UInt32, Array[@engine.HostEvent])
+  Command(@element.HostCommand)
+}
+
+///|
+/// Ordered cross-channel dispatch batch returned by `AppContext::poll_dispatch`.
+/// Callers MUST process all `items` in order, sync IME models across focus boundaries,
+/// and invoke `app.ack_barrier(batch.max_barrier_serial)` when `max_barrier_serial != 0UL`.
+#derive(Eq, Debug)
+pub(all) struct DispatchBatch {
+  items : Array[DispatchItem]
+  max_barrier_serial : UInt64
+}
+
+///|
 /// Opaque handle to a macOS host `AppContext` (zero global singleton).
 pub struct AppContext {
   priv mut handle : Int64
   priv mut poll_buf : FixedArray[Byte]
   priv mut resize_poll_buf : FixedArray[Byte]
+  priv dispatch_buf : FixedArray[UInt64]
+  priv mut cmd_str_buf : FixedArray[Byte]
   priv mut in_poll : Bool
+  priv mut pending_poll_error : Bool
 }
 
 ///|
@@ -429,7 +549,10 @@ pub fn AppContext::new() -> AppContext raise HostError {
     handle,
     poll_buf: FixedArray::make(65536, b'\x00'),
     resize_poll_buf: FixedArray::make(4096, b'\x00'),
+    dispatch_buf: FixedArray::make(128 * 3, 0UL),
+    cmd_str_buf: FixedArray::make(4096, b'\x00'),
     in_poll: false,
+    pending_poll_error: false,
   }
 }
 
@@ -573,6 +696,9 @@ pub fn AppContext::poll_events(
     self.in_poll = false
   }
 
+  if n == -3 {
+    raise CommandPending
+  }
   guard n >= 0 else { raise EventPollFailed }
   if n == 0 {
     return []
@@ -599,6 +725,338 @@ pub fn AppContext::poll_events(
     }
   }
   events
+}
+
+///|
+fn decode_length_prefixed_utf8_strings(
+  buf : FixedArray[Byte],
+  byte_len : Int32,
+  count : Int32,
+) -> Array[String] {
+  let out : Array[String] = []
+  let mut off = 0
+  let limit = if byte_len < buf.length() { byte_len } else { buf.length() }
+  if limit <= 0 {
+    return out
+  }
+  let mut remaining = count
+  while remaining > 0 && off <= limit - 4 {
+    let slen = buf[off].to_int() |
+      (buf[off + 1].to_int() << 8) |
+      (buf[off + 2].to_int() << 16) |
+      (buf[off + 3].to_int() << 24)
+    off = off + 4
+    if slen < 0 || slen > limit - off {
+      break
+    }
+    let slice = Bytes::makei(slen, fn(i) { buf[off + i] })
+    out.push(@utf8.decode_lossy(slice))
+    off = off + slen
+    remaining = remaining - 1
+  }
+  out
+}
+
+///|
+/// Drain the app-level 64-bit sequenced dispatch ledger in strict arrival order, returning both
+/// `HostEvent` groups and out-of-band `HostCommand` items together with the highest 64-bit
+/// focus-barrier serial observed in this batch (`docs/phase3-spec.md` §2.1).
+pub fn AppContext::poll_dispatch(
+  self : AppContext,
+  wait_ms~ : Int32 = 0,
+  on_live_resize? : () -> Unit,
+) -> DispatchBatch raise HostError {
+  if self.handle == 0L {
+    return { items: [], max_barrier_serial: 0UL, }
+  }
+  if self.pending_poll_error {
+    self.pending_poll_error = false
+    raise EventPollFailed
+  }
+  let nested = self.in_poll
+  if !nested {
+    self.in_poll = true
+  }
+  let prev_hook = active_live_resize_hooks.get(self.handle)
+  let hooked = match on_live_resize {
+    Some(cb) => {
+      active_live_resize_hooks[self.handle] = cb
+      nb_host_set_live_resize_callback(self.handle, fn(h) {
+        nb_live_resize_trampoline(h)
+      })
+      true
+    }
+    None => false
+  }
+
+  let max_entries = self.dispatch_buf.length() / 3
+  let count = nb_host_peek_dispatch(
+    self.handle,
+    wait_ms,
+    self.dispatch_buf,
+    max_entries,
+  )
+
+  if hooked {
+    match prev_hook {
+      Some(old) => active_live_resize_hooks[self.handle] = old
+      None => {
+        active_live_resize_hooks.remove(self.handle)
+        nb_host_clear_live_resize_callback(self.handle)
+      }
+    }
+  }
+  if !nested {
+    self.in_poll = false
+  }
+
+  guard count >= 0 else { raise EventPollFailed }
+  if count == 0 {
+    return { items: [], max_barrier_serial: 0UL, }
+  }
+
+  // Entries are peeked non-destructively and consumed one-by-one only AFTER exact-size payload
+  // retrieval succeeds; any failure retains unconsumed entries & barriers for lossless recovery.
+  let items : Array[DispatchItem] = []
+  let mut max_barrier : UInt64 = 0UL
+  let meta4 : FixedArray[UInt32] = FixedArray::make(4, 0U)
+  let u64_out : FixedArray[UInt64] = FixedArray::make(1, 0UL)
+  let xy2 : FixedArray[Float] = FixedArray::make(2, 0.0)
+  let req_bytes_out : FixedArray[Int32] = FixedArray::make(1, 0)
+  let str_bytes_out : FixedArray[Int32] = FixedArray::make(1, 0)
+
+  for i = 0; i < count; i = i + 1 {
+    let barrier_serial = self.dispatch_buf[i * 3 + 0]
+    let chan_win = self.dispatch_buf[i * 3 + 1]
+    let channel = (chan_win & 0xFFFFFFFFUL).to_uint()
+    let win_id = ((chan_win >> 32) & 0xFFFFFFFFUL).to_uint()
+    let payload_handle = self.dispatch_buf[i * 3 + 2]
+    if channel == 1U {
+      // NB_DISPATCH_CHAN_EVENT_RING
+      let mut used_buf = if nested {
+        self.resize_poll_buf
+      } else {
+        self.poll_buf
+      }
+      req_bytes_out[0] = 0
+      let mut n = nb_host_take_event_group(
+        self.handle,
+        payload_handle,
+        used_buf,
+        used_buf.length(),
+        req_bytes_out,
+      )
+      if n == -2 {
+        let needed = req_bytes_out[0]
+        if needed > used_buf.length() && needed <= 67108864 {
+          let grown = FixedArray::make(needed, b'\x00')
+          if nested {
+            self.resize_poll_buf = grown
+          } else {
+            self.poll_buf = grown
+          }
+          used_buf = grown
+          n = nb_host_take_event_group(
+            self.handle,
+            payload_handle,
+            used_buf,
+            used_buf.length(),
+            req_bytes_out,
+          )
+        }
+      }
+      if n < 0 {
+        if !items.is_empty() {
+          break
+        }
+        raise EventPollFailed
+      }
+      if n == 0 {
+        // Purged/tombstoned between peek and take: trim ONLY this handle's tombstone (never consume a live follower!).
+        nb_host_consume_dispatch_entry(self.handle, 1U, payload_handle)
+      } else {
+        let events = try @engine.decode_event_ring(used_buf, byte_len=n) catch {
+          _ => {
+            // Payload was already removed by take_event_group and is irrecoverable:
+            // consume it and retire ONLY its exact barrier (never earlier prefix barriers!).
+            nb_host_consume_dispatch_entry(self.handle, 1U, payload_handle)
+            if barrier_serial != 0UL {
+              nb_host_retire_barrier(self.handle, barrier_serial)
+            }
+            if !items.is_empty() {
+              self.pending_poll_error = true
+              break
+            }
+            raise EventPollFailed
+          }
+        } noraise {
+          evs => evs
+        }
+        let mut spill_ok = true
+        for ev in events {
+          match ev {
+            Key(_, _, _, _, _, _, _, _, _, _, interps) =>
+              for j = 0; j < interps.length(); j = j + 1 {
+                match interps[j] {
+                  SpillRef(spill_id) =>
+                    match resolve_ime_spill(self.handle, spill_id) {
+                      Some(resolved) => interps[j] = resolved
+                      None => {
+                        spill_ok = false
+                        break
+                      }
+                    }
+                  _ => ()
+                }
+              }
+            _ => ()
+          }
+          if !spill_ok {
+            break
+          }
+        }
+        if !spill_ok {
+          // Payload was already removed by take_event_group and references a missing spill:
+          // consume it and retire ONLY its exact barrier; return valid prefix then report error on next poll.
+          nb_host_consume_dispatch_entry(self.handle, 1U, payload_handle)
+          if barrier_serial != 0UL {
+            nb_host_retire_barrier(self.handle, barrier_serial)
+          }
+          if !items.is_empty() {
+            self.pending_poll_error = true
+            break
+          }
+          raise EventPollFailed
+        }
+        nb_host_consume_dispatch_entry(self.handle, 1U, payload_handle)
+        if barrier_serial > max_barrier {
+          max_barrier = barrier_serial
+        }
+        if !events.is_empty() {
+          items.push(Events(win_id, events))
+        }
+      }
+    } else if channel == 2U {
+      // NB_DISPATCH_CHAN_HOST_CMD
+      str_bytes_out[0] = 0
+      let mut ok = nb_host_take_host_command(
+        self.handle,
+        payload_handle,
+        meta4,
+        u64_out,
+        xy2,
+        self.cmd_str_buf,
+        self.cmd_str_buf.length(),
+        str_bytes_out,
+      )
+      if ok == -2 {
+        let needed = str_bytes_out[0]
+        if needed > self.cmd_str_buf.length() && needed <= 67108864 {
+          self.cmd_str_buf = FixedArray::make(needed, b'\x00')
+          ok = nb_host_take_host_command(
+            self.handle,
+            payload_handle,
+            meta4,
+            u64_out,
+            xy2,
+            self.cmd_str_buf,
+            self.cmd_str_buf.length(),
+            str_bytes_out,
+          )
+        }
+      }
+      if ok < 0 {
+        if !items.is_empty() {
+          break
+        }
+        raise EventPollFailed
+      }
+      nb_host_consume_dispatch_entry(self.handle, 2U, payload_handle)
+      if ok == 1 && barrier_serial > max_barrier {
+        max_barrier = barrier_serial
+      }
+      if ok == 1 {
+        let kind = meta4[0]
+        let cw_id = meta4[1]
+        let u32_arg = meta4[2]
+        let status_or_cnt = meta4[3]
+        let packed_len = str_bytes_out[0]
+        if kind == 1U {
+          items.push(Command(AppQuitRequested(u64_out[0])))
+        } else if kind == 2U {
+          items.push(Command(MenuCommand(cw_id, u64_out[0], u32_arg)))
+        } else if kind == 3U {
+          let res : @element.DialogResult = if status_or_cnt == 0U {
+            Cancelled
+          } else if status_or_cnt == 1U {
+            Selected(
+              decode_length_prefixed_utf8_strings(
+                self.cmd_str_buf,
+                packed_len,
+                u32_arg.reinterpret_as_int(),
+              ),
+            )
+          } else {
+            let errs = decode_length_prefixed_utf8_strings(
+              self.cmd_str_buf,
+              packed_len,
+              1,
+            )
+            Failed(if errs.is_empty() { "dialog failed" } else { errs[0] })
+          }
+          items.push(Command(DialogCompleted(u64_out[0], res)))
+        } else if kind == 4U {
+          let paths = decode_length_prefixed_utf8_strings(
+            self.cmd_str_buf,
+            packed_len,
+            status_or_cnt.reinterpret_as_int(),
+          )
+          items.push(Command(FilesDropped(cw_id, xy2[0], xy2[1], paths)))
+        }
+      }
+    } else {
+      nb_host_consume_dispatch_entry(self.handle, channel, payload_handle)
+      if barrier_serial > max_barrier {
+        max_barrier = barrier_serial
+      }
+    }
+  }
+  { items, max_barrier_serial: max_barrier, }
+}
+
+///|
+/// Number of currently active per-screen `CADisplayLink`s on this `AppContext` (0 when idle).
+pub fn AppContext::active_display_links(self : AppContext) -> Int32 {
+  if self.handle == 0L {
+    0
+  } else {
+    nb_host_app_active_display_links(self.handle)
+  }
+}
+
+///|
+/// Explicitly acknowledge a 64-bit focus barrier serial after all preceding events/commands & IME
+/// models have been processed and synced, allowing OS pumping of subsequent keyboard events.
+pub fn AppContext::ack_barrier(self : AppContext, serial : UInt64) -> Unit {
+  if self.handle != 0L && serial != 0UL {
+    nb_host_ack_barrier(self.handle, serial)
+  }
+}
+
+///|
+/// Confirm a pending non-modal quit request identified by `quit_token` (triggers `NSTerminateNow`).
+pub fn AppContext::confirm_quit(self : AppContext, quit_token : UInt64) -> Bool {
+  self.handle != 0L &&
+  quit_token != 0UL &&
+  nb_host_app_confirm_quit(self.handle, quit_token) != 0
+}
+
+///|
+/// Cancel a pending non-modal quit request identified by `quit_token`.
+pub fn AppContext::cancel_quit(self : AppContext, quit_token : UInt64) -> Bool {
+  self.handle != 0L &&
+  quit_token != 0UL &&
+  nb_host_app_cancel_quit(self.handle, quit_token) != 0
 }
 
 ///|
@@ -630,6 +1088,7 @@ pub fn AppContext::destroy(self : AppContext) -> Unit {
 pub struct MacosTextShaper {
   priv app : AppContext
   priv win : NativeWindow?
+  priv mut last_font_epoch : UInt32
   priv meta_buf : FixedArray[UInt32]
   priv size_buf : FixedArray[Float]
   priv mut ints_buf : FixedArray[Int32]
@@ -643,6 +1102,7 @@ pub fn MacosTextShaper::new(app : AppContext) -> MacosTextShaper {
   {
     app,
     win: None,
+    last_font_epoch: 0U,
     meta_buf: FixedArray::make(4, 0U),
     size_buf: FixedArray::make(2, 0.0),
     ints_buf: FixedArray::make(16, 0),
@@ -662,6 +1122,7 @@ pub fn MacosTextShaper::for_window(
   {
     app,
     win: Some(win),
+    last_font_epoch: 0U,
     meta_buf: FixedArray::make(4, 0U),
     size_buf: FixedArray::make(2, 0.0),
     ints_buf: FixedArray::make(16, 0),
@@ -688,7 +1149,11 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn font_epoch(self) {
   if h == 0L {
     0U
   } else {
-    nb_host_app_font_epoch(h)
+    let ep = nb_host_app_font_epoch(h)
+    if ep != 0U {
+      self.last_font_epoch = ep
+    }
+    ep
   }
 }
 
@@ -719,6 +1184,9 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_paragraph(
     self.size_buf,
   )
   let epoch = self.meta_buf[1]
+  if sid != 0U && epoch != 0U {
+    self.last_font_epoch = epoch
+  }
   let line_count = self.meta_buf[2].reinterpret_as_int()
   let lines : Array[@engine.ShapedLine] = Array(
     capacity=if line_count > 0 { line_count } else { 0 },
@@ -773,7 +1241,7 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn release_shape(
 ) {
   let h = self.target_handle()
   if h != 0L && shape_id != 0U {
-    nb_host_release_shape(h, shape_id)
+    nb_host_release_shape_epoch(h, shape_id, self.last_font_epoch)
   }
 }
 
@@ -944,25 +1412,86 @@ pub struct NativeWindow {
 }
 
 ///|
+/// Unified P3.1 window creation supporting `Peer` / `AuxiliaryNonactivating` roles and
+/// `MainShared` / `NewIsolated` resource domains (`docs/phase3-spec.md` §2.1).
+pub fn NativeWindow::open(
+  app : AppContext,
+  spec : WindowSpec,
+) -> NativeWindow raise HostError {
+  guard app.handle != 0L && spec.width_pt > 0 && spec.height_pt > 0 else {
+    raise WindowInitFailed
+  }
+  let role_u32 : UInt32 = match spec.role {
+    Peer => 0U
+    AuxiliaryNonactivating => 1U
+  }
+  let dom_u32 : UInt32 = match spec.domain_policy {
+    MainShared => 0U
+    NewIsolated => 1U
+  }
+  let handle = nb_host_window_create_ex(
+    app.handle,
+    role_u32,
+    dom_u32,
+    spec.owner_window_id,
+    spec.title_utf8,
+    spec.title_utf8.length(),
+    spec.width_pt,
+    spec.height_pt,
+  )
+  guard handle != 0L else { raise WindowInitFailed }
+  let id = nb_host_window_id(handle)
+  { handle, id, }
+}
+
+///|
 pub fn NativeWindow::new(
   app : AppContext,
   title_utf8 : Bytes,
   width_pt : Int32,
   height_pt : Int32,
 ) -> NativeWindow raise HostError {
-  guard app.handle != 0L && width_pt > 0 && height_pt > 0 else {
-    raise WindowInitFailed
-  }
-  let handle = nb_host_window_create(
-    app.handle,
+  NativeWindow::open(app, {
     title_utf8,
-    title_utf8.length(),
     width_pt,
     height_pt,
-  )
-  guard handle != 0L else { raise WindowInitFailed }
-  let id = nb_host_window_id(handle)
-  { handle, id, }
+    role: Peer,
+    domain_policy: MainShared,
+    owner_window_id: 0U,
+  })
+}
+
+///|
+/// Signal whether this window requires display-paced ticks (`!rt.is_occluded() && rt.needs_tick()`).
+/// On macOS 14+, drives a per-screen `CADisplayLink` that pauses immediately at zero demand.
+pub fn NativeWindow::set_frame_demand(
+  self : NativeWindow,
+  active : Bool,
+) -> Unit {
+  if self.handle != 0L {
+    nb_host_window_set_frame_demand(self.handle, if active { 1 } else { 0 })
+  }
+}
+
+///|
+/// Maximum refresh rate (Hz) of the window's current `NSScreen` (fallback 60 Hz).
+pub fn NativeWindow::max_fps(self : NativeWindow) -> Int32 {
+  if self.handle == 0L {
+    60
+  } else {
+    nb_host_window_max_fps(self.handle)
+  }
+}
+
+///|
+/// Monotonic per-screen `CADisplayLink` tick serial for this window's current `NSScreen`
+/// (returns `0UL` when no display link is active for that screen or on macOS < 14).
+pub fn NativeWindow::display_tick_serial(self : NativeWindow) -> UInt64 {
+  if self.handle == 0L {
+    0UL
+  } else {
+    nb_host_window_display_tick_serial(self.handle)
+  }
 }
 
 ///|
@@ -1627,19 +2156,14 @@ pub fn NativeWindow::new_inspector_panel(
   width_pt : Int32,
   height_pt : Int32,
 ) -> NativeWindow raise HostError {
-  guard app.handle != 0L && width_pt > 0 && height_pt > 0 else {
-    raise WindowInitFailed
-  }
-  let handle = nb_host_panel_create_isolated(
-    app.handle,
+  NativeWindow::open(app, {
     title_utf8,
-    title_utf8.length(),
     width_pt,
     height_pt,
-  )
-  guard handle != 0L else { raise WindowInitFailed }
-  let id = nb_host_window_id(handle)
-  { handle, id, }
+    role: AuxiliaryNonactivating,
+    domain_policy: NewIsolated,
+    owner_window_id: 0U,
+  })
 }
 
 ///|

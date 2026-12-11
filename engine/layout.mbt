@@ -131,6 +131,44 @@ fn[T : TextLayoutPort] Scene::flush_stale_shapes(
 }
 
 ///|
+/// Release all pending `stale_shape_ids` and live `shaped[*]` handles belonging to `self`
+/// without bumping the host's shared `font_epoch` (P3.1 shared-domain window teardown).
+/// Only calls `shaper.release_shape` when `shaper.font_epoch() == self.font_epoch`;
+/// unconditionally clears all shape caches and `measure_cache` afterwards.
+/// Cold Runtime-only method (unreachable from `examples/web_preview.wasm` -> 0 B / 0 funcs).
+pub fn[T : TextLayoutPort] Scene::release_all_shapes(
+  self : Scene,
+  shaper : T,
+) -> Unit {
+  let host_epoch = shaper.font_epoch()
+  if host_epoch != 0U && host_epoch == self.font_epoch {
+    for i = 0; i < self.stale_shape_ids.length(); i = i + 1 {
+      let sid = self.stale_shape_ids[i]
+      if sid != 0U {
+        shaper.release_shape(sid)
+      }
+    }
+  }
+  self.stale_shape_ids.clear()
+  for i = 0; i < self.shaped.length(); i = i + 1 {
+    match self.shaped[i] {
+      Some(sp) => {
+        self.shaped[i] = None
+        if host_epoch != 0U && sp.font_epoch == host_epoch && sp.shape_id != 0U {
+          shaper.release_shape(sp.shape_id)
+        }
+      }
+      None => ()
+    }
+    self.shaped_text[i] = ""
+    self.shaped_size_q[i] = 0
+    self.shaped_max_wq[i] = 0
+    self.shaped_wrapped[i] = false
+    self.measure_cache[i] = MeasureCache2::empty()
+  }
+}
+
+///|
 
 ///|
 /// Returns true iff every visual line in `sp` ended at a hard `'\n'` or end-of-string

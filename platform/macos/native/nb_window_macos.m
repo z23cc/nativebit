@@ -1,6 +1,6 @@
 #import "nb_internal.h"
 #import <AppKit/AppKit.h>
-#import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +12,64 @@
 // Main-thread process-wide re-entrancy guard preventing any AppContext from re-entering
 // NSApp event pumping while a live-resize tick callback is executing.
 static BOOL g_nb_in_live_resize_tick = NO;
+
+// Single process-wide foreground AppKit coordinator owner (offscreen-only contexts never claim it).
+static __weak NbAppContext *g_nb_foreground_app = nil;
+
+#define NB_MAX_HOST_COMMANDS 1024U
+
+@interface NbEventGroup : NSObject
+@property(nonatomic, assign) uint64_t handle;
+@property(nonatomic, assign) uint32_t windowId;
+@property(nonatomic, assign) uint32_t imeSessionId;
+@property(nonatomic, assign) uint64_t imeEditSeq;
+@property(nonatomic, assign) uint64_t barrierSerial;
+@property(nonatomic, assign) BOOL isStalePurgeableIme;
+@property(nonatomic, strong) NSMutableData *wireBytes;
+@end
+
+@implementation NbEventGroup
+@end
+
+@interface NbHostCommandRecord : NSObject
+@property(nonatomic, assign) uint64_t handle;
+@property(nonatomic, assign) uint32_t kind;
+@property(nonatomic, assign) uint32_t windowId;
+@property(nonatomic, assign) uint64_t u64Arg0;
+@property(nonatomic, assign) uint32_t u32Arg0;
+@property(nonatomic, assign) float xPt;
+@property(nonatomic, assign) float yPt;
+@property(nonatomic, assign) uint32_t status;
+@property(nonatomic, copy) NSArray<NSString *> *strings;
+@end
+
+@implementation NbHostCommandRecord
+@end
+
+static void nb_post_wake_if_blocking(NbAppContext *app) {
+  if (app == nil) return;
+  BOOL shouldPost = NO;
+  os_unfair_lock_lock(&app->_lock);
+  if (app.pumpBlocking) {
+    app.pumpBlocking = NO;
+    shouldPost = YES;
+  }
+  os_unfair_lock_unlock(&app->_lock);
+  if (shouldPost) {
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                       location:NSZeroPoint
+                                  modifierFlags:0
+                                      timestamp:0
+                                   windowNumber:0
+                                        context:nil
+                                        subtype:NB_WAKE_EVENT_SUBTYPE
+                                          data1:0
+                                          data2:0];
+    if (wake != nil) {
+      [NSApp postEvent:wake atStart:NO];
+    }
+  }
+}
 
 static void nb_append_u16_le(NSMutableData *buf, uint16_t v) {
   uint8_t b[2] = {(uint8_t)(v & 0xFFU), (uint8_t)((v >> 8) & 0xFFU)};
@@ -42,30 +100,125 @@ static void nb_append_f32_le(NSMutableData *buf, float f) {
   nb_append_u32_le(buf, bits);
 }
 
-static void nb_event_append_header(
-    NbAppContext *app, uint16_t kind, uint16_t byte_len, uint32_t win_id, uint64_t now_ns) {
-  NSMutableData *buf = app.eventBuffer;
+static void nb_wire_append_header(
+    NSMutableData *buf, uint16_t kind, uint16_t byte_len, uint32_t win_id, uint64_t now_ns) {
   nb_append_u16_le(buf, kind);
   nb_append_u16_le(buf, byte_len);
   nb_append_u32_le(buf, win_id);
   nb_append_u64_le(buf, now_ns);
-  // Run-loop callbacks (occlusion, appearance, timers) that append records during a blocking
-  // nextEventMatchingMask: call do not wake it on their own; post one dummy wake event.
-  if (app.pumpBlocking) {
-    app.pumpBlocking = NO;
-    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
-                                       location:NSZeroPoint
-                                  modifierFlags:0
-                                      timestamp:0
-                                   windowNumber:0
-                                        context:nil
-                                        subtype:NB_WAKE_EVENT_SUBTYPE
-                                          data1:0
-                                          data2:0];
-    if (wake != nil) {
-      [NSApp postEvent:wake atStart:NO];
+}
+
+static void nb_recompute_barrier_from_outstanding(NbAppContext *app) {
+  if (app == nil) return;
+  uint64_t maxLive = 0ULL;
+  uint32_t maxWin = 0U;
+  for (NSNumber *serialNum in app.outstandingBarriers) {
+    uint64_t s = serialNum.unsignedLongLongValue;
+    if (s > maxLive) {
+      maxLive = s;
+      maxWin = app.outstandingBarriers[serialNum].unsignedIntValue;
     }
   }
+  app.barrierPendingSerial = maxLive;
+  app.barrierWindowId = maxWin;
+}
+
+static uint64_t nb_arm_barrier(NbAppContext *app, uint32_t win_id) {
+  if (app == nil) return 0ULL;
+  app.dispatchSerial += 1ULL;
+  if (app.dispatchSerial == 0ULL) {
+    app.dispatchSerial = 1ULL;
+  }
+  uint64_t serial = app.dispatchSerial;
+  if (app.outstandingBarriers == nil) {
+    app.outstandingBarriers = [NSMutableDictionary dictionary];
+  }
+  app.outstandingBarriers[@(serial)] = @(win_id);
+  nb_recompute_barrier_from_outstanding(app);
+  return serial;
+}
+
+static uint64_t nb_ledger_push_event_group(
+    NbAppContext *app,
+    uint32_t win_id,
+    uint32_t ime_session_id,
+    uint64_t ime_edit_seq,
+    BOOL is_stale_purgeable_ime,
+    BOOL is_barrier,
+    NSMutableData *wire_bytes) {
+  if (app == nil || wire_bytes == nil || wire_bytes.length == 0U) {
+    return 0ULL;
+  }
+  uint64_t handle = app.nextGroupHandle;
+  if (handle == 0ULL) handle = 1ULL;
+  app.nextGroupHandle = handle + 1ULL;
+
+  uint64_t barrier_serial = is_barrier ? nb_arm_barrier(app, win_id) : 0ULL;
+
+  NbEventGroup *grp = [[NbEventGroup alloc] init];
+  grp.handle = handle;
+  grp.windowId = win_id;
+  grp.imeSessionId = ime_session_id;
+  grp.imeEditSeq = ime_edit_seq;
+  grp.barrierSerial = barrier_serial;
+  grp.isStalePurgeableIme = is_stale_purgeable_ime;
+  grp.wireBytes = wire_bytes;
+  app.eventGroups[@(handle)] = grp;
+
+  NbDispatchEntry entry;
+  entry.barrier_serial = barrier_serial;
+  entry.channel = NB_DISPATCH_CHAN_EVENT_RING;
+  entry.window_id = win_id;
+  entry.payload_handle = handle;
+  [app.dispatchLedger appendBytes:&entry length:sizeof(entry)];
+  nb_post_wake_if_blocking(app);
+  return handle;
+}
+
+static uint64_t nb_ledger_push_host_command(
+    NbAppContext *app,
+    uint32_t kind,
+    uint32_t win_id,
+    uint64_t u64_arg0,
+    uint32_t u32_arg0,
+    float x_pt,
+    float y_pt,
+    uint32_t status,
+    NSArray<NSString *> *strings,
+    BOOL is_barrier) {
+  if (app == nil) {
+    return 0ULL;
+  }
+  // Reserve capacity BEFORE arming any barrier so a full queue fails cleanly without locking OS pump.
+  if (app.hostCommands.count >= NB_MAX_HOST_COMMANDS) {
+    return 0ULL;
+  }
+  uint64_t handle = app.nextHostCmdHandle;
+  if (handle == 0ULL) handle = 1ULL;
+  app.nextHostCmdHandle = handle + 1ULL;
+
+  NbHostCommandRecord *rec = [[NbHostCommandRecord alloc] init];
+  rec.handle = handle;
+  rec.kind = kind;
+  rec.windowId = win_id;
+  rec.u64Arg0 = u64_arg0;
+  rec.u32Arg0 = u32_arg0;
+  rec.xPt = isfinite(x_pt) ? x_pt : 0.0f;
+  rec.yPt = isfinite(y_pt) ? y_pt : 0.0f;
+  rec.status = status;
+  rec.strings = (strings != nil) ? [strings copy] : @[];
+  app.hostCommands[@(handle)] = rec;
+
+  uint64_t barrier_serial = is_barrier ? nb_arm_barrier(app, win_id) : 0ULL;
+
+  NbDispatchEntry entry;
+  entry.barrier_serial = barrier_serial;
+  entry.channel = NB_DISPATCH_CHAN_HOST_CMD;
+  entry.window_id = win_id;
+  entry.payload_handle = handle;
+  [app.dispatchLedger appendBytes:&entry length:sizeof(entry)];
+  nb_post_wake_if_blocking(app);
+  return handle;
 }
 
 static void nb_event_append_pointer(
@@ -79,14 +232,16 @@ static void nb_event_append_pointer(
     float x_pt,
     float y_pt) {
   if (app == nil) return;
-  NSMutableData *buf = app.eventBuffer;
-  nb_event_append_header(app, 1U, 32U, win_id, now_ns);
+  NSMutableData *buf = [NSMutableData dataWithCapacity:32U];
+  nb_wire_append_header(buf, 1U, 32U, win_id, now_ns);
   nb_append_u32_le(buf, seq_id);
   uint8_t pb[2] = {phase, button};
   [buf appendBytes:pb length:2];
   nb_append_u16_le(buf, modifiers);
   nb_append_f32_le(buf, x_pt);
   nb_append_f32_le(buf, y_pt);
+  BOOL is_barrier = (phase == 0U); // Pointer Down can shift focus to/from a TextInput
+  (void)nb_ledger_push_event_group(app, win_id, 0U, 0ULL, NO, is_barrier, buf);
 }
 
 static void nb_event_append_scroll(
@@ -102,8 +257,8 @@ static void nb_event_append_scroll(
     float dx_pt,
     float dy_pt) {
   if (app == nil) return;
-  NSMutableData *buf = app.eventBuffer;
-  nb_event_append_header(app, 2U, 40U, win_id, now_ns);
+  NSMutableData *buf = [NSMutableData dataWithCapacity:40U];
+  nb_wire_append_header(buf, 2U, 40U, win_id, now_ns);
   uint8_t flags[4] = {scroll_phase, momentum_phase, precise ? 1U : 0U, 0U};
   [buf appendBytes:flags length:4];
   nb_append_u16_le(buf, modifiers);
@@ -112,6 +267,7 @@ static void nb_event_append_scroll(
   nb_append_f32_le(buf, y_pt);
   nb_append_f32_le(buf, dx_pt);
   nb_append_f32_le(buf, dy_pt);
+  (void)nb_ledger_push_event_group(app, win_id, 0U, 0ULL, NO, NO, buf);
 }
 
 static const uint32_t NB_KEY_CODE_SYNTHETIC_IME = 0xFFFFFFFFU;
@@ -267,7 +423,7 @@ static NSData *nb_encode_interp_unmark(void) {
   return d;
 }
 
-static void nb_event_append_key_with_interps(
+static uint64_t nb_event_append_key_with_interps(
     NbAppContext *app,
     uint32_t win_id,
     uint64_t now_ns,
@@ -279,7 +435,7 @@ static void nb_event_append_key_with_interps(
     uint64_t ime_edit_seq,
     NSString *unmod_chars,
     NSArray<NSData *> *interps) {
-  if (app == nil) return;
+  if (app == nil) return 0ULL;
   NSUInteger ulen = (unmod_chars != nil) ? unmod_chars.length : 0U;
   if (ulen > 1024U) {
     ulen = 1024U;
@@ -290,12 +446,14 @@ static void nb_event_append_key_with_interps(
   }
   NSUInteger padded_unmod = ((ulen * 2U) + 3U) & ~(NSUInteger)3;
   NSUInteger base_bytes = 16U + 24U + padded_unmod;
+  BOOL is_tab_barrier = (key_phase == 0U && keycode == 48U);
 
   NSUInteger total_interps = (interps != nil) ? interps.count : 0U;
+  BOOL is_purgeable_ime = ((key_flags & NB_KEY_FLAG_SYNTHETIC_IME_ONLY) != 0U || total_interps > 0U);
+  NSMutableData *buf = [NSMutableData dataWithCapacity:base_bytes];
   if (total_interps == 0U) {
     uint16_t record_len = (uint16_t)base_bytes;
-    NSMutableData *buf = app.eventBuffer;
-    nb_event_append_header(app, 3U, record_len, win_id, now_ns);
+    nb_wire_append_header(buf, 3U, record_len, win_id, now_ns);
     nb_append_u32_le(buf, keycode);
     nb_append_u16_le(buf, modifiers);
     uint8_t kf[2] = {key_phase, key_flags};
@@ -305,10 +463,12 @@ static void nb_event_append_key_with_interps(
     nb_append_u32_le(buf, ime_session_id);
     nb_append_u64_le(buf, ime_edit_seq);
     nb_append_utf16_padded(buf, unmod_chars, ulen);
-    return;
+    return nb_ledger_push_event_group(
+        app, win_id, ime_session_id, ime_edit_seq, is_purgeable_ime, is_tab_barrier, buf);
   }
 
-  // Pack interps into one or more <= 65532B records without ever overflowing uint16 record_len.
+  // Pack all continuation chunks of one keyDown/IME interaction into a SINGLE atomic NbEventGroup
+  // so no ledger drain or barrier split can ever tear an IME logical group apart.
   NSUInteger idx = 0U;
   BOOL first_chunk = YES;
   while (idx < total_interps) {
@@ -339,8 +499,7 @@ static void nb_event_append_key_with_interps(
       break;
     }
     BOOL is_last_chunk = (idx >= total_interps);
-    NSMutableData *buf = app.eventBuffer;
-    nb_event_append_header(app, 3U, (uint16_t)rec_bytes, win_id, now_ns);
+    nb_wire_append_header(buf, 3U, (uint16_t)rec_bytes, win_id, now_ns);
     nb_append_u32_le(buf, cur_kc);
     nb_append_u16_le(buf, cur_mods);
     uint8_t kf[2] = {key_phase, cur_flags};
@@ -356,6 +515,8 @@ static void nb_event_append_key_with_interps(
     }
     first_chunk = NO;
   }
+  return nb_ledger_push_event_group(
+      app, win_id, ime_session_id, ime_edit_seq, is_purgeable_ime, is_tab_barrier, buf);
 }
 
 static void nb_event_append_key(
@@ -367,9 +528,28 @@ static void nb_event_append_key(
     uint8_t key_phase,
     uint8_t composing_before,
     NSString *unmod_chars) {
-  nb_event_append_key_with_interps(
+  (void)nb_event_append_key_with_interps(
       app, win_id, now_ns, keycode, modifiers, key_phase,
       composing_before ? NB_KEY_FLAG_COMPOSING_BEFORE : 0U, 0U, 0ULL, unmod_chars, nil);
+}
+
+static void nb_event_append_signal_ex(
+    NbAppContext *app,
+    uint32_t win_id,
+    uint64_t now_ns,
+    uint32_t skind,
+    uint32_t arg0,
+    float arg1,
+    float arg2,
+    BOOL is_barrier) {
+  if (app == nil) return;
+  NSMutableData *buf = [NSMutableData dataWithCapacity:32U];
+  nb_wire_append_header(buf, 4U, 32U, win_id, now_ns);
+  nb_append_u32_le(buf, skind);
+  nb_append_u32_le(buf, arg0);
+  nb_append_f32_le(buf, arg1);
+  nb_append_f32_le(buf, arg2);
+  (void)nb_ledger_push_event_group(app, win_id, 0U, 0ULL, NO, is_barrier, buf);
 }
 
 static void nb_event_append_signal(
@@ -380,13 +560,7 @@ static void nb_event_append_signal(
     uint32_t arg0,
     float arg1,
     float arg2) {
-  if (app == nil) return;
-  NSMutableData *buf = app.eventBuffer;
-  nb_event_append_header(app, 4U, 32U, win_id, now_ns);
-  nb_append_u32_le(buf, skind);
-  nb_append_u32_le(buf, arg0);
-  nb_append_f32_le(buf, arg1);
-  nb_append_f32_le(buf, arg2);
+  nb_event_append_signal_ex(app, win_id, now_ns, skind, arg0, arg1, arg2, NO);
 }
 
 static uint16_t nb_modifiers_from_ns(NSEventModifierFlags flags) {
@@ -431,7 +605,7 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @class NbWindowDelegate;
 
 @interface NbPendingEditWatermark : NSObject
-@property(nonatomic, assign) NSUInteger endOffset;
+@property(nonatomic, assign) uint64_t groupHandle;
 @property(nonatomic, assign) uint64_t editSeq;
 @end
 
@@ -441,6 +615,8 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @interface NbWindowContext : NSObject
 @property(nonatomic, strong) NbAppContext *app;
 @property(nonatomic, strong) NbResourceDomain *domain;
+@property(nonatomic, assign) uint32_t role;
+@property(nonatomic, assign) uint32_t ownerWindowId;
 @property(nonatomic, assign) BOOL isInspectorPanel;
 @property(nonatomic, assign) uint32_t windowId;
 @property(nonatomic, strong) NSWindow *nsWindow;
@@ -461,8 +637,10 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) BOOL titlebarKvoRegistered;
 @property(nonatomic, strong) NSMutableArray<NSButton *> *observedTitlebarButtons;
 @property(nonatomic, assign) BOOL inLiveResize;
+@property(nonatomic, assign) BOOL liveResizeTrampolineActive;
 @property(nonatomic, assign) BOOL liveResizeDirty;
 @property(nonatomic, assign) int32_t liveResizeLastSubmit;
+@property(nonatomic, assign) BOOL frameDemandActive;
 // Phase 2 P2.1: Synchronous IME document mirror + drained-watermark edit_seq fencing
 @property(nonatomic, assign) BOOL imeActive;
 @property(nonatomic, assign) uint32_t imeSessionId;
@@ -548,10 +726,11 @@ static void nb_measure_titlebar_insets(
   if (out_safe_left != NULL) *out_safe_left = safe_left;
 }
 
-static void nb_record_pending_edit_watermark(NbWindowContext *ctx, uint64_t edit_seq) {
-  if (ctx == nil || ctx.app == nil) return;
+static void nb_record_pending_edit_watermark(
+    NbWindowContext *ctx, uint64_t group_handle, uint64_t edit_seq) {
+  if (ctx == nil || ctx.app == nil || group_handle == 0ULL || edit_seq == 0ULL) return;
   NbPendingEditWatermark *wm = [[NbPendingEditWatermark alloc] init];
-  wm.endOffset = ctx.app.eventBuffer.length;
+  wm.groupHandle = group_handle;
   wm.editSeq = edit_seq;
   [ctx.pendingEditSeqs addObject:wm];
 }
@@ -1089,14 +1268,9 @@ static NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTrans
   uint16_t mods = nb_modifiers_from_ns(event.modifierFlags);
   BOOL translated_cmd_q = NO;
   NSString *wire_chars = nb_key_base_chars(event, mods, &translated_cmd_q);
-  // Cmd+Q (exact Command modifier + trusted Command-layer 'q'/'Q') routes through CloseRequested.
-  // Auto-repeat is consumed without re-emitting CloseRequested; nil/unknown layouts never quit.
-  if (mods == 8U && translated_cmd_q) {
-    if (!event.isARepeat) {
-      nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), 1U, 0U, 0.0f, 0.0f);
-    }
-    return;
-  }
+  (void)translated_cmd_q;
+  // P3.1: Cmd+Q is routed solely via default NSApplication.mainMenu -> terminate: ->
+  // applicationShouldTerminate: -> HostCommand::AppQuitRequested(token) (zero window-local fallback).
   uint8_t kphase = event.isARepeat ? 2U : 0U;
   BOOL composing_before = [self hasMarkedText];
   uint8_t kflags = composing_before ? NB_KEY_FLAG_COMPOSING_BEFORE : 0U;
@@ -1113,16 +1287,16 @@ static NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTrans
     ctx.imeCapturingKey = NO;
     ctx.imeCapturedBudgetRemaining = 0U;
     uint64_t edit_seq = (ctx.hostEditSeq > seq_before) ? ctx.hostEditSeq : 0ULL;
-    nb_event_append_key_with_interps(
+    uint64_t gh = nb_event_append_key_with_interps(
         ctx.app, ctx.windowId, nb_host_now_ns(), (uint32_t)event.keyCode, mods,
         kphase, kflags, ctx.imeSessionId, edit_seq, wire_chars,
         ctx.imeCapturedInterps);
-    if (edit_seq > 0ULL) {
-      nb_record_pending_edit_watermark(ctx, edit_seq);
+    if (edit_seq > 0ULL && gh != 0ULL) {
+      nb_record_pending_edit_watermark(ctx, gh, edit_seq);
     }
     [ctx.imeCapturedInterps removeAllObjects];
   } else {
-    nb_event_append_key_with_interps(
+    (void)nb_event_append_key_with_interps(
         ctx.app, ctx.windowId, nb_host_now_ns(), (uint32_t)event.keyCode, mods,
         kphase, 0U, 0U, 0ULL, wire_chars, nil);
   }
@@ -1156,11 +1330,11 @@ static NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTrans
     uint8_t flags = NB_KEY_FLAG_SYNTHETIC_IME_ONLY |
                     (composingBefore ? NB_KEY_FLAG_COMPOSING_BEFORE : 0U);
     uint64_t edit_seq = recordEditSeq ? ctx.hostEditSeq : 0ULL;
-    nb_event_append_key_with_interps(
+    uint64_t gh = nb_event_append_key_with_interps(
         ctx.app, ctx.windowId, nb_host_now_ns(), NB_KEY_CODE_SYNTHETIC_IME, 0U,
         0U, flags, ctx.imeSessionId, edit_seq, @"", @[subRec]);
-    if (recordEditSeq) {
-      nb_record_pending_edit_watermark(ctx, edit_seq);
+    if (recordEditSeq && gh != 0ULL) {
+      nb_record_pending_edit_watermark(ctx, gh, edit_seq);
     }
   }
 }
@@ -1391,18 +1565,203 @@ static NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTrans
 
 @end
 
+// --- P3.1: IME-safe MainMenu, Non-modal Quit Delegate, and Per-Screen ProMotion CADisplayLink ---
+
+@interface NbMainMenu : NSMenu
+@end
+
+@implementation NbMainMenu
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+  NSWindow *kw = [NSApp keyWindow];
+  NSResponder *fr = kw.firstResponder;
+  if ([fr conformsToProtocol:@protocol(NSTextInputClient)]) {
+    id<NSTextInputClient> client = (id<NSTextInputClient>)fr;
+    if ([client hasMarkedText]) {
+      return NO;
+    }
+  }
+  return [super performKeyEquivalent:event];
+}
+@end
+
+@interface NbAppDelegate : NSObject <NSApplicationDelegate>
+@property(nonatomic, weak) NbAppContext *app;
+@end
+
+@implementation NbAppDelegate
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+  (void)sender;
+  NbAppContext *app = self.app;
+  if (app == nil) {
+    return NSTerminateNow;
+  }
+  if (app.authorizedQuitToken != 0ULL && app.authorizedQuitToken == app.pendingQuitToken) {
+    app.authorizedQuitToken = 0ULL;
+    app.pendingQuitToken = 0ULL;
+    return NSTerminateNow;
+  }
+  if (app.pendingQuitToken == 0ULL) {
+    uint64_t tok = app.nextQuitToken + 1ULL;
+    if (tok == 0ULL) tok = 1ULL;
+    app.nextQuitToken = tok;
+    uint64_t h = nb_ledger_push_host_command(
+        app, NB_HOST_CMD_APP_QUIT_REQUESTED, 0U, tok, 0U, 0.0f, 0.0f, 0U, nil, YES);
+    if (h != 0ULL) {
+      app.pendingQuitToken = tok;
+    }
+  }
+  // Never return NSTerminateLater (enters NSModalPanelRunLoopMode inside sendEvent: -> deadlock).
+  return NSTerminateCancel;
+}
+@end
+
+@interface NbDisplayLinkEntry : NSObject
+@property(nonatomic, weak) NbAppContext *app;
+@property(nonatomic, assign) uint32_t displayId;
+@property(nonatomic, assign) uint64_t generation;
+@property(nonatomic, assign) uint64_t displayTickSerial;
+@property(nonatomic, strong) id displayLink; // CADisplayLink on macOS 14+
+- (void)onDisplayLink:(id)sender;
+@end
+
+@implementation NbDisplayLinkEntry
+- (void)onDisplayLink:(id)sender {
+  (void)sender;
+  NbAppContext *app = self.app;
+  if (app == nil) return;
+  BOOL shouldWake = NO;
+  os_unfair_lock_lock(&app->_lock);
+  NbDisplayLinkEntry *cur = (NbDisplayLinkEntry *)app.displayLinks[@(self.displayId)];
+  if (cur == self && cur.generation == self.generation) {
+    cur.displayTickSerial += 1ULL;
+    app.pendingDisplaySerial += 1ULL;
+    if (app.pumpBlocking) {
+      app.pumpBlocking = NO;
+      shouldWake = YES;
+    }
+  }
+  os_unfair_lock_unlock(&app->_lock);
+  if (shouldWake) {
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                       location:NSZeroPoint
+                                  modifierFlags:0
+                                      timestamp:0
+                                   windowNumber:0
+                                        context:nil
+                                        subtype:NB_WAKE_EVENT_SUBTYPE
+                                          data1:0
+                                          data2:0];
+    if (wake != nil) {
+      [NSApp postEvent:wake atStart:NO];
+    }
+  }
+}
+@end
+
+static uint32_t nb_screen_display_id(NSScreen *screen) {
+  if (screen == nil) return 0U;
+  NSNumber *num = screen.deviceDescription[@"NSScreenNumber"];
+  return (num != nil) ? num.unsignedIntValue : 0U;
+}
+
+static void nb_invalidate_all_display_links(NbAppContext *app) {
+  if (app == nil) return;
+  NSArray *entries = nil;
+  os_unfair_lock_lock(&app->_lock);
+  entries = [app.displayLinks.allValues copy];
+  [app.displayLinks removeAllObjects];
+  os_unfair_lock_unlock(&app->_lock);
+  for (NbDisplayLinkEntry *entry in entries) {
+    if (@available(macOS 14.0, *)) {
+      CADisplayLink *dl = (CADisplayLink *)entry.displayLink;
+      if (dl != nil) {
+        [dl invalidate];
+      }
+    }
+    entry.displayLink = nil;
+  }
+}
+
+static void nb_reconcile_display_links(NbAppContext *app) {
+  if (app == nil) return;
+  if (@available(macOS 14.0, *)) {
+    NSMutableDictionary<NSNumber *, NSScreen *> *needed = [NSMutableDictionary dictionary];
+    for (NbWindowContext *w in app.windows.allValues) {
+      if (w.frameDemandActive && w.nsWindow != nil) {
+        NSScreen *sc = w.nsWindow.screen ?: [NSScreen mainScreen];
+        uint32_t did = nb_screen_display_id(sc);
+        if (sc != nil && did != 0U) {
+          needed[@(did)] = sc;
+        }
+      }
+    }
+    NSMutableArray<NbDisplayLinkEntry *> *toInvalidate = [NSMutableArray array];
+    os_unfair_lock_lock(&app->_lock);
+    NSArray<NSNumber *> *existingKeys = [app.displayLinks.allKeys copy];
+    for (NSNumber *k in existingKeys) {
+      if (needed[k] == nil) {
+        NbDisplayLinkEntry *e = (NbDisplayLinkEntry *)app.displayLinks[k];
+        if (e != nil) {
+          [toInvalidate addObject:e];
+        }
+        [app.displayLinks removeObjectForKey:k];
+      }
+    }
+    os_unfair_lock_unlock(&app->_lock);
+    for (NbDisplayLinkEntry *e in toInvalidate) {
+      CADisplayLink *dl = (CADisplayLink *)e.displayLink;
+      if (dl != nil) {
+        [dl invalidate];
+      }
+      e.displayLink = nil;
+    }
+    for (NSNumber *k in needed) {
+      os_unfair_lock_lock(&app->_lock);
+      BOOL exists = (app.displayLinks[k] != nil);
+      os_unfair_lock_unlock(&app->_lock);
+      if (exists) {
+        continue;
+      }
+      NSScreen *sc = needed[k];
+      NbDisplayLinkEntry *entry = [[NbDisplayLinkEntry alloc] init];
+      entry.app = app;
+      entry.displayId = k.unsignedIntValue;
+      CADisplayLink *dl = [sc displayLinkWithTarget:entry selector:@selector(onDisplayLink:)];
+      if (dl == nil) {
+        continue;
+      }
+      os_unfair_lock_lock(&app->_lock);
+      app.nextDisplayLinkGen += 1ULL;
+      entry.generation = app.nextDisplayLinkGen;
+      entry.displayLink = dl;
+      app.displayLinks[k] = entry;
+      os_unfair_lock_unlock(&app->_lock);
+      [dl addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
+    }
+  }
+}
+
 static void nb_live_resize_begin(NbWindowContext *ctx) {
   if (ctx == nil || ctx.app == nil || ctx.inLiveResize) {
     return;
   }
+  NbAppContext *app = ctx.app;
   ctx.inLiveResize = YES;
   ctx.liveResizeDirty = YES;
   ctx.liveResizeLastSubmit = -1;
+  // P3.1 deterministic multi-window governance: disable liveResize trampoline whenever
+  // >= 2 windows are alive or native menu tracking is active; Metal stretches the last
+  // Accepted drawable via kCAGravityResize and refreshes immediately on mouse-up.
+  BOOL allowTrampoline = (app.windows.count < 2U) && !app.inMenuTracking;
+  ctx.liveResizeTrampolineActive = allowTrampoline;
   CAMetalLayer *layer = [ctx.metalView metalLayer];
   if (layer != nil) {
-    layer.presentsWithTransaction = YES;
+    layer.presentsWithTransaction = allowTrampoline;
+    layer.contentsGravity = allowTrampoline ? kCAGravityTopLeft : kCAGravityResize;
   }
-  NbAppContext *app = ctx.app;
+  if (!allowTrampoline) {
+    return;
+  }
   app.liveResizeActiveCount += 1;
   if (app.liveResizeObserver == NULL) {
     __weak NbAppContext *weakApp = app;
@@ -1416,12 +1775,13 @@ static void nb_live_resize_begin(NbWindowContext *ctx) {
           (void)activity;
           NbAppContext *strongApp = weakApp;
           if (strongApp == nil || g_nb_in_live_resize_tick ||
-              strongApp.liveResizeCallback == NULL) {
+              strongApp.liveResizeCallback == NULL ||
+              strongApp.windows.count >= 2U || strongApp.inMenuTracking) {
             return;
           }
           NSMutableArray<NbWindowContext *> *dirtyWins = [NSMutableArray array];
           for (NbWindowContext *w in strongApp.windows.allValues) {
-            if (w.inLiveResize && w.liveResizeDirty) {
+            if (w.inLiveResize && w.liveResizeTrampolineActive && w.liveResizeDirty) {
               w.liveResizeLastSubmit = -1;
               [dirtyWins addObject:w];
             }
@@ -1429,12 +1789,12 @@ static void nb_live_resize_begin(NbWindowContext *ctx) {
           if (dirtyWins.count == 0) {
             return;
           }
-          NSUInteger before_ev_len = strongApp.eventBuffer.length;
+          NSUInteger before_ev_len = strongApp.dispatchLedger.length;
           int64_t app_handle = (int64_t)(uintptr_t)(__bridge void *)strongApp;
           g_nb_in_live_resize_tick = YES;
           strongApp.liveResizeCallback(app_handle);
           g_nb_in_live_resize_tick = NO;
-          NSUInteger after_ev_len = strongApp.eventBuffer.length;
+          NSUInteger after_ev_len = strongApp.dispatchLedger.length;
           BOOL has_more_events = (after_ev_len > 0 && after_ev_len < before_ev_len);
 
           BOOL needRetryTimer = NO;
@@ -1451,15 +1811,10 @@ static void nb_live_resize_begin(NbWindowContext *ctx) {
             } else if (w.liveResizeLastSubmit == NB_SUBMIT_RETRY ||
                        w.liveResizeLastSubmit == NB_SUBMIT_NEED_FULL ||
                        w.liveResizeLastSubmit == NB_SUBMIT_NEED_RESHAPE) {
-              // Keep liveResizeDirty=YES and wake NSEventTrackingRunLoopMode after 8ms so a
-              // transient upload-ring stall never drops the final resize frame while holding border.
               needRetryTimer = YES;
             } else if (has_more_events) {
-              // Caller partially drained a large event burst; schedule follow-up tick so a
-              // trailing ViewportChanged behind mouseMoved is never stranded.
               needRetryTimer = YES;
             } else {
-              // MoonBit skipped submission (e.g. occluded / no dirty flags): do not busy-loop.
               w.liveResizeDirty = NO;
             }
           }
@@ -1490,15 +1845,18 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
   if (ctx == nil || !ctx.inLiveResize) {
     return;
   }
+  BOOL wasTrampoline = ctx.liveResizeTrampolineActive;
   ctx.inLiveResize = NO;
+  ctx.liveResizeTrampolineActive = NO;
   ctx.liveResizeDirty = NO;
   ctx.liveResizeLastSubmit = -1;
   CAMetalLayer *layer = [ctx.metalView metalLayer];
   if (layer != nil) {
     layer.presentsWithTransaction = NO;
+    layer.contentsGravity = kCAGravityTopLeft;
   }
   NbAppContext *app = ctx.app;
-  if (app != nil) {
+  if (wasTrampoline && app != nil) {
     if (app.liveResizeActiveCount > 0) {
       app.liveResizeActiveCount -= 1;
     }
@@ -1513,6 +1871,9 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
         app.liveResizeObserver = NULL;
       }
     }
+  }
+  if (!wasTrampoline && ctx.metalView != nil && ctx.windowInitialized) {
+    [ctx.metalView syncDrawableMetricsAndEmit:YES];
   }
 }
 
@@ -1567,8 +1928,7 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
   (void)notification;
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;
-  ctx.app.focusBarrierPending = YES;
-  nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), 5U, 1U, 0.0f, 0.0f);
+  nb_event_append_signal_ex(ctx.app, ctx.windowId, nb_host_now_ns(), 5U, 1U, 0.0f, 0.0f, YES);
 }
 
 - (void)windowDidResignKey:(NSNotification *)notification {
@@ -1593,8 +1953,15 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
     [ctx.activePointerSeqs removeAllObjects];
   }
   // Always notify Runtime of key-window loss and enforce focus barrier before any later keyDown.
-  ctx.app.focusBarrierPending = YES;
-  nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), 5U, 0U, 0.0f, 0.0f);
+  nb_event_append_signal_ex(ctx.app, ctx.windowId, nb_host_now_ns(), 5U, 0U, 0.0f, 0.0f, YES);
+}
+
+- (void)windowDidChangeScreen:(NSNotification *)notification {
+  (void)notification;
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil && ctx.app != nil) {
+    nb_reconcile_display_links(ctx.app);
+  }
 }
 
 - (void)windowDidEnterFullScreen:(NSNotification *)notification {
@@ -1629,41 +1996,155 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
 
 @end
 
-static void nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
-  if (app == nil || app.appBootstrapped) {
-    return;
+static BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
+  if (app == nil) {
+    return NO;
   }
+  // Enforce single foreground AppKit pump owner per process (offscreen contexts never call this).
+  NbAppContext *existingOwner = g_nb_foreground_app;
+  if (existingOwner != nil && existingOwner != app) {
+    return NO;
+  }
+  if (app.appBootstrapped) {
+    return YES;
+  }
+  g_nb_foreground_app = app;
+  app.ownsForegroundPump = YES;
+
   NSApplication *nsapp = [NSApplication sharedApplication];
   [nsapp setActivationPolicy:NSApplicationActivationPolicyRegular];
+
+  NbAppDelegate *del = [[NbAppDelegate alloc] init];
+  del.app = app;
+  app.appDelegate = del;
+  nsapp.delegate = del;
+
+  // Minimal default menu bar with App -> Quit (Cmd+Q -> terminate:) so Cmd+Q routes exclusively
+  // through applicationShouldTerminate: -> non-modal quit-token handshake.
+  NbMainMenu *mainMenu = [[NbMainMenu alloc] initWithTitle:@"MainMenu"];
+  NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"NativeBit" action:nil keyEquivalent:@""];
+  NSMenu *appSub = [[NSMenu alloc] initWithTitle:@"NativeBit"];
+  NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit NativeBit"
+                                                    action:@selector(terminate:)
+                                             keyEquivalent:@"q"];
+  quitItem.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+  [appSub addItem:quitItem];
+  [appItem setSubmenu:appSub];
+  [mainMenu addItem:appItem];
+  app.defaultMainMenu = mainMenu;
+  nsapp.mainMenu = mainMenu;
+
   [nsapp finishLaunching];
+  // Wire AppKit menu tracking notifications so liveResize trampoline deterministically stands down
+  // whenever any native menu (main menu or context menu) is actively tracking.
+  __weak NbAppContext *weakApp = app;
+  NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+  app.menuBeginObserver = [nc addObserverForName:NSMenuDidBeginTrackingNotification
+                                          object:nil
+                                           queue:nil
+                                      usingBlock:^(NSNotification *n) {
+                                        (void)n;
+                                        NbAppContext *a = weakApp;
+                                        if (a != nil) {
+                                          a.menuTrackingDepth += 1;
+                                          a.inMenuTracking = YES;
+                                        }
+                                      }];
+  app.menuEndObserver = [nc addObserverForName:NSMenuDidEndTrackingNotification
+                                        object:nil
+                                         queue:nil
+                                    usingBlock:^(NSNotification *n) {
+                                      (void)n;
+                                      NbAppContext *a = weakApp;
+                                      if (a != nil) {
+                                        if (a.menuTrackingDepth > 0) {
+                                          a.menuTrackingDepth -= 1;
+                                        }
+                                        a.inMenuTracking = (a.menuTrackingDepth > 0);
+                                      }
+                                    }];
   app.appBootstrapped = YES;
+  return YES;
+}
+
+void nb_window_cleanup_app_on_destroy(NbAppContext *app) {
+  if (app == nil) return;
+  nb_invalidate_all_display_links(app);
+  NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+  if (app.menuBeginObserver != nil) {
+    [nc removeObserver:app.menuBeginObserver];
+    app.menuBeginObserver = nil;
+  }
+  if (app.menuEndObserver != nil) {
+    [nc removeObserver:app.menuEndObserver];
+    app.menuEndObserver = nil;
+  }
+  app.menuTrackingDepth = 0;
+  app.inMenuTracking = NO;
+  app.pendingDeferredEvent = nil;
+  [app.outstandingBarriers removeAllObjects];
+  app.barrierPendingSerial = 0ULL;
+  app.barrierWindowId = 0U;
+  if (app.ownsForegroundPump) {
+    if (g_nb_foreground_app == app) {
+      g_nb_foreground_app = nil;
+    }
+    NSApplication *nsapp = [NSApplication sharedApplication];
+    if (app.appDelegate != nil && nsapp.delegate == app.appDelegate) {
+      nsapp.delegate = nil;
+    }
+    if (app.defaultMainMenu != nil && nsapp.mainMenu == app.defaultMainMenu) {
+      nsapp.mainMenu = nil;
+    }
+    app.ownsForegroundPump = NO;
+  }
+  app.appDelegate = nil;
+  app.defaultMainMenu = nil;
 }
 
 uint64_t nb_host_now_ns(void) {
   return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 
-int64_t nb_host_window_create(
+int64_t nb_host_window_create_ex(
     int64_t app_handle,
+    uint32_t role,
+    uint32_t domain_policy,
+    uint32_t owner_window_id,
     const uint8_t *title_utf8,
     int32_t title_len,
     int32_t width_pt,
     int32_t height_pt) {
-  if (app_handle == 0 || width_pt <= 0 || height_pt <= 0) {
+  if (app_handle == 0 || width_pt <= 0 || height_pt <= 0 || g_nb_in_live_resize_tick) {
+    return 0;
+  }
+  if (role != NB_WINDOW_ROLE_PEER && role != NB_WINDOW_ROLE_AUXILIARY_NONACTIVATING) {
+    return 0;
+  }
+  if (domain_policy != NB_DOMAIN_MAIN_SHARED && domain_policy != NB_DOMAIN_NEW_ISOLATED) {
     return 0;
   }
   @autoreleasepool {
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    if (owner_window_id != 0U && app.windows[@(owner_window_id)] == nil) {
+      return 0;
+    }
+    // Monotonic non-zero uint32_t window ID; fail allocation cleanly on exhaustion (never wrap).
+    if (app.windowIdExhausted || app.nextWindowId == 0U) {
+      return 0;
+    }
     os_unfair_lock_lock(&app->_lock);
     BOOL ok = [app ensurePipelinesReady];
     os_unfair_lock_unlock(&app->_lock);
     if (!ok) {
       return 0;
     }
+    if (!nb_bootstrap_nsapp_if_needed(app)) {
+      return 0;
+    }
 
-    nb_bootstrap_nsapp_if_needed(app);
-
-    NSString *title = @"NativeBit";
+    BOOL isAux = (role == NB_WINDOW_ROLE_AUXILIARY_NONACTIVATING);
+    NSString *title = isAux ? @"Inspector" : @"NativeBit";
     if (title_utf8 != NULL && title_len > 0) {
       NSString *decoded = [[NSString alloc] initWithBytes:title_utf8
                                                    length:(NSUInteger)title_len
@@ -1673,32 +2154,70 @@ int64_t nb_host_window_create(
       }
     }
 
-    NSWindowStyleMask style = NSWindowStyleMaskTitled |
-                              NSWindowStyleMaskClosable |
-                              NSWindowStyleMaskMiniaturizable |
-                              NSWindowStyleMaskResizable;
+    NbResourceDomain *domain = nil;
+    if (domain_policy == NB_DOMAIN_NEW_ISOLATED) {
+      domain = [[NbResourceDomain alloc] initWithApp:app];
+      if (domain == nil) {
+        return 0;
+      }
+    } else {
+      domain = app.mainDomain;
+      if (domain == nil) {
+        return 0;
+      }
+    }
+
     NSRect frame = NSMakeRect(0, 0, (CGFloat)width_pt, (CGFloat)height_pt);
-    NSWindow *nsWin = [[NSWindow alloc] initWithContentRect:frame
+    NSWindow *nsWin = nil;
+    if (isAux) {
+      NSWindowStyleMask style = NSWindowStyleMaskNonactivatingPanel |
+                                NSWindowStyleMaskTitled |
+                                NSWindowStyleMaskClosable |
+                                NSWindowStyleMaskResizable;
+      NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
                                                   styleMask:style
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
-    if (nsWin == nil) {
-      return 0;
+      if (panel == nil) {
+        return 0;
+      }
+      panel.becomesKeyOnlyIfNeeded = YES;
+      panel.hidesOnDeactivate = NO;
+      panel.floatingPanel = NO;
+      nsWin = panel;
+    } else {
+      NSWindowStyleMask style = NSWindowStyleMaskTitled |
+                                NSWindowStyleMaskClosable |
+                                NSWindowStyleMaskMiniaturizable |
+                                NSWindowStyleMaskResizable;
+      nsWin = [[NSWindow alloc] initWithContentRect:frame
+                                          styleMask:style
+                                            backing:NSBackingStoreBuffered
+                                              defer:NO];
+      if (nsWin == nil) {
+        return 0;
+      }
     }
     [nsWin setReleasedWhenClosed:NO];
     [nsWin setTitle:title];
     [nsWin setAcceptsMouseMovedEvents:YES];
-    [nsWin center];
+    if (!isAux) {
+      [nsWin center];
+    }
 
-    uint32_t wid = app.nextWindowId++;
-    if (wid == 0U) {
-      wid = app.nextWindowId++;
+    uint32_t wid = app.nextWindowId;
+    if (wid == UINT32_MAX) {
+      app.windowIdExhausted = YES;
+    } else {
+      app.nextWindowId = wid + 1U;
     }
 
     NbWindowContext *ctx = [[NbWindowContext alloc] init];
     ctx.app = app;
-    ctx.domain = app.mainDomain;
-    ctx.isInspectorPanel = NO;
+    ctx.domain = domain;
+    ctx.role = role;
+    ctx.ownerWindowId = owner_window_id;
+    ctx.isInspectorPanel = isAux;
     ctx.windowId = wid;
     ctx.nsWindow = nsWin;
 
@@ -1714,32 +2233,45 @@ int64_t nb_host_window_create(
 
     [nsWin setDelegate:del];
     [nsWin setContentView:view];
-    [nsWin makeFirstResponder:view];
+    if (!isAux) {
+      [nsWin makeFirstResponder:view];
+    }
     [view syncDrawableMetricsAndEmit:NO];
     ctx.lastNotifiedMetricsGen = ctx.metricsGen;
     ctx.windowInitialized = YES;
 
-    // Observe contentLayoutRect and standard traffic-light button visibility/geometry so
-    // same-size safe-inset changes immediately bump metricsGen, invalidate dragRects, and notify.
-    [nsWin addObserver:del
-            forKeyPath:@"contentLayoutRect"
-               options:0
-               context:kNbTitlebarKVOContext];
-    NSWindowButton kvoBtns[3] = {
-        NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
-    for (int i = 0; i < 3; i++) {
-      NSButton *b = [nsWin standardWindowButton:kvoBtns[i]];
-      if (b != nil) {
-        [b addObserver:del forKeyPath:@"hidden" options:0 context:kNbTitlebarKVOContext];
-        [b addObserver:del forKeyPath:@"frame" options:0 context:kNbTitlebarKVOContext];
-        [ctx.observedTitlebarButtons addObject:b];
+    if (!isAux) {
+      [nsWin addObserver:del
+              forKeyPath:@"contentLayoutRect"
+                 options:0
+                 context:kNbTitlebarKVOContext];
+      NSWindowButton kvoBtns[3] = {
+          NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+      for (int i = 0; i < 3; i++) {
+        NSButton *b = [nsWin standardWindowButton:kvoBtns[i]];
+        if (b != nil) {
+          [b addObserver:del forKeyPath:@"hidden" options:0 context:kNbTitlebarKVOContext];
+          [b addObserver:del forKeyPath:@"frame" options:0 context:kNbTitlebarKVOContext];
+          [ctx.observedTitlebarButtons addObject:b];
+        }
       }
+      ctx.titlebarKvoRegistered = YES;
     }
-    ctx.titlebarKvoRegistered = YES;
 
     app.windows[@(wid)] = ctx;
     return (int64_t)(uintptr_t)CFBridgingRetain(ctx);
   }
+}
+
+int64_t nb_host_window_create(
+    int64_t app_handle,
+    const uint8_t *title_utf8,
+    int32_t title_len,
+    int32_t width_pt,
+    int32_t height_pt) {
+  return nb_host_window_create_ex(
+      app_handle, NB_WINDOW_ROLE_PEER, NB_DOMAIN_MAIN_SHARED, 0U,
+      title_utf8, title_len, width_pt, height_pt);
 }
 
 int64_t nb_host_panel_create_isolated(
@@ -1748,85 +2280,9 @@ int64_t nb_host_panel_create_isolated(
     int32_t title_len,
     int32_t width_pt,
     int32_t height_pt) {
-  if (app_handle == 0 || width_pt <= 0 || height_pt <= 0) {
-    return 0;
-  }
-  @autoreleasepool {
-    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-    os_unfair_lock_lock(&app->_lock);
-    BOOL ok = [app ensurePipelinesReady];
-    os_unfair_lock_unlock(&app->_lock);
-    if (!ok) {
-      return 0;
-    }
-
-    nb_bootstrap_nsapp_if_needed(app);
-
-    NSString *title = @"Inspector";
-    if (title_utf8 != NULL && title_len > 0) {
-      NSString *decoded = [[NSString alloc] initWithBytes:title_utf8
-                                                   length:(NSUInteger)title_len
-                                                 encoding:NSUTF8StringEncoding];
-      if (decoded != nil) {
-        title = decoded;
-      }
-    }
-
-    NSWindowStyleMask style = NSWindowStyleMaskNonactivatingPanel |
-                              NSWindowStyleMaskTitled |
-                              NSWindowStyleMaskClosable |
-                              NSWindowStyleMaskResizable;
-    NSRect frame = NSMakeRect(0, 0, (CGFloat)width_pt, (CGFloat)height_pt);
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
-                                                styleMask:style
-                                                  backing:NSBackingStoreBuffered
-                                                    defer:NO];
-    if (panel == nil) {
-      return 0;
-    }
-    [panel setReleasedWhenClosed:NO];
-    [panel setTitle:title];
-    [panel setAcceptsMouseMovedEvents:YES];
-    panel.becomesKeyOnlyIfNeeded = YES;
-    panel.hidesOnDeactivate = NO;
-    panel.floatingPanel = NO;
-
-    uint32_t wid = app.nextWindowId++;
-    if (wid == 0U) {
-      wid = app.nextWindowId++;
-    }
-
-    NbResourceDomain *isoDomain = [[NbResourceDomain alloc] initWithApp:app];
-    if (isoDomain == nil) {
-      return 0;
-    }
-
-    NbWindowContext *ctx = [[NbWindowContext alloc] init];
-    ctx.app = app;
-    ctx.domain = isoDomain;
-    ctx.isInspectorPanel = YES;
-    ctx.windowId = wid;
-    ctx.nsWindow = panel;
-
-    NbMetalView *view = [[NbMetalView alloc] initWithFrame:frame];
-    view.winCtx = ctx;
-    view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
-    view.wantsLayer = YES;
-    ctx.metalView = view;
-
-    NbWindowDelegate *del = [[NbWindowDelegate alloc] init];
-    del.winCtx = ctx;
-    ctx.delegate = del;
-
-    [panel setDelegate:del];
-    [panel setContentView:view];
-    [view syncDrawableMetricsAndEmit:NO];
-    ctx.lastNotifiedMetricsGen = ctx.metricsGen;
-    ctx.windowInitialized = YES;
-
-    app.windows[@(wid)] = ctx;
-    return (int64_t)(uintptr_t)CFBridgingRetain(ctx);
-  }
+  return nb_host_window_create_ex(
+      app_handle, NB_WINDOW_ROLE_AUXILIARY_NONACTIVATING, NB_DOMAIN_NEW_ISOLATED, 0U,
+      title_utf8, title_len, width_pt, height_pt);
 }
 
 int64_t nb_host_window_resource_domain(int64_t window_handle) {
@@ -1897,8 +2353,55 @@ void nb_host_window_destroy(int64_t window_handle) {
       ctx.titlebarKvoRegistered = NO;
     }
     if (ctx.app != nil) {
+      ctx.frameDemandActive = NO;
       nb_purge_stale_session_events(ctx.app, ctx, UINT32_MAX);
+      // Drop ALL queued and already-polled-untaken payloads belonging to the destroyed window.
+      NSMutableArray<NSNumber *> *deadGroups = [NSMutableArray array];
+      for (NSNumber *k in ctx.app.eventGroups) {
+        if (ctx.app.eventGroups[k].windowId == ctx.windowId) {
+          [deadGroups addObject:k];
+        }
+      }
+      if (deadGroups.count > 0U) {
+        [ctx.app.eventGroups removeObjectsForKeys:deadGroups];
+      }
+      NSMutableArray<NSNumber *> *deadCmds = [NSMutableArray array];
+      for (NSNumber *k in ctx.app.hostCommands) {
+        if (ctx.app.hostCommands[k].windowId == ctx.windowId) {
+          [deadCmds addObject:k];
+        }
+      }
+      if (deadCmds.count > 0U) {
+        [ctx.app.hostCommands removeObjectsForKeys:deadCmds];
+      }
+      // Tombstone any remaining ledger entries targeting the destroyed window.
+      NSUInteger total = ctx.app.dispatchLedger.length / sizeof(NbDispatchEntry);
+      NbDispatchEntry *entries = (NbDispatchEntry *)ctx.app.dispatchLedger.mutableBytes;
+      for (NSUInteger i = 0; i < total; i++) {
+        if (entries[i].window_id == ctx.windowId && entries[i].payload_handle != 0ULL) {
+          entries[i].payload_handle = 0ULL;
+        }
+      }
+      // Remove ONLY barriers owned by the destroyed window, preserving unacknowledged barriers
+      // belonging to other still-live windows (even if already polled from dispatchLedger).
+      NSMutableArray<NSNumber *> *deadBarriers = [NSMutableArray array];
+      for (NSNumber *sKey in ctx.app.outstandingBarriers) {
+        if (ctx.app.outstandingBarriers[sKey].unsignedIntValue == ctx.windowId) {
+          [deadBarriers addObject:sKey];
+        }
+      }
+      if (deadBarriers.count > 0U) {
+        [ctx.app.outstandingBarriers removeObjectsForKeys:deadBarriers];
+      }
+      nb_recompute_barrier_from_outstanding(ctx.app);
+      if (ctx.app.pendingDeferredEvent != nil && ctx.nsWindow != nil) {
+        NSEvent *defEv = (NSEvent *)ctx.app.pendingDeferredEvent;
+        if (defEv.windowNumber == ctx.nsWindow.windowNumber) {
+          ctx.app.pendingDeferredEvent = nil;
+        }
+      }
       [ctx.app.windows removeObjectForKey:@(ctx.windowId)];
+      nb_reconcile_display_links(ctx.app);
     }
     if (ctx.nsWindow != nil) {
       [ctx.nsWindow setDelegate:nil];
@@ -2035,6 +2538,472 @@ static BOOL nb_event_is_focus_barrier(NSEvent *ev) {
   }
 }
 
+static void nb_dispatch_single_nsevent(NbAppContext *app, NSEvent *ev) {
+  if (app == nil || ev == nil) return;
+  if (ev.type == NSEventTypeApplicationDefined && ev.subtype == NB_WAKE_EVENT_SUBTYPE) {
+    return;
+  }
+  BOOL preBarrier = nb_event_is_focus_barrier(ev);
+  NSUInteger countBefore = app.dispatchLedger.length / sizeof(NbDispatchEntry);
+  [NSApp sendEvent:ev];
+  if (preBarrier && app.barrierPendingSerial == 0ULL) {
+    NSUInteger countAfter = app.dispatchLedger.length / sizeof(NbDispatchEntry);
+    if (countAfter > countBefore) {
+      // Stamp the final emitted entry with a full 64-bit barrier serial if sendEvent didn't already.
+      NbDispatchEntry *entries = (NbDispatchEntry *)app.dispatchLedger.mutableBytes;
+      NbDispatchEntry *last = &entries[countAfter - 1U];
+      uint64_t serial = nb_arm_barrier(app, last->window_id);
+      last->barrier_serial = serial;
+      if (last->channel == NB_DISPATCH_CHAN_EVENT_RING && last->payload_handle != 0ULL) {
+        NbEventGroup *grp = app.eventGroups[@(last->payload_handle)];
+        if (grp != nil) {
+          grp.barrierSerial = serial;
+        }
+      }
+    }
+  }
+}
+
+static void nb_pump_appkit_events(NbAppContext *app, int32_t wait_ms) {
+  if (app == nil || !app.appBootstrapped || g_nb_in_live_resize_tick) {
+    return;
+  }
+  // Never pump new OS keyboard/input events while an earlier ledger batch or focus barrier is pending.
+  if (app.dispatchLedger.length > 0U || app.barrierPendingSerial != 0ULL) {
+    return;
+  }
+
+  // 1. Replay any real NSEvent that was already dequeued with dequeue:YES before a post-wait barrier.
+  if (app.pendingDeferredEvent != nil) {
+    NSEvent *defEv = (NSEvent *)app.pendingDeferredEvent;
+    app.pendingDeferredEvent = nil;
+    nb_dispatch_single_nsevent(app, defEv);
+    if (app.barrierPendingSerial != 0ULL) {
+      [NSApp updateWindows];
+      return;
+    }
+  }
+
+  // 2. Lock-unified wake check: never sleep if a CADisplayLink or surface wake fired since last check.
+  BOOL hadPendingWake = NO;
+  os_unfair_lock_lock(&app->_lock);
+  if (app.pendingDisplaySerial != app.observedDisplaySerial ||
+      app.pendingSurfaceSerial != app.observedSurfaceSerial) {
+    app.observedDisplaySerial = app.pendingDisplaySerial;
+    app.observedSurfaceSerial = app.pendingSurfaceSerial;
+    hadPendingWake = YES;
+  }
+  os_unfair_lock_unlock(&app->_lock);
+
+  if (wait_ms != 0 && !hadPendingWake && app.dispatchLedger.length == 0U &&
+      app.barrierPendingSerial == 0ULL) {
+    NSDate *until = (wait_ms < 0)
+                        ? [NSDate distantFuture]
+                        : [NSDate dateWithTimeIntervalSinceNow:((double)wait_ms / 1000.0)];
+    BOOL shouldSleep = NO;
+    os_unfair_lock_lock(&app->_lock);
+    if (app.pendingDisplaySerial != app.observedDisplaySerial ||
+        app.pendingSurfaceSerial != app.observedSurfaceSerial) {
+      app.observedDisplaySerial = app.pendingDisplaySerial;
+      app.observedSurfaceSerial = app.pendingSurfaceSerial;
+    } else {
+      app.pumpBlocking = YES;
+      shouldSleep = YES;
+    }
+    os_unfair_lock_unlock(&app->_lock);
+
+    if (shouldSleep) {
+      NSEvent *ev = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                       untilDate:until
+                                          inMode:NSDefaultRunLoopMode
+                                         dequeue:YES];
+      os_unfair_lock_lock(&app->_lock);
+      app.pumpBlocking = NO;
+      app.observedDisplaySerial = app.pendingDisplaySerial;
+      app.observedSurfaceSerial = app.pendingSurfaceSerial;
+      os_unfair_lock_unlock(&app->_lock);
+
+      if (ev != nil &&
+          !(ev.type == NSEventTypeApplicationDefined && ev.subtype == NB_WAKE_EVENT_SUBTYPE)) {
+        // If a barrier was armed during the blocking wait (e.g. timer/delegate/quit/AX),
+        // retain this already-dequeued NSEvent and replay it verbatim after ack_barrier!
+        if (app.barrierPendingSerial != 0ULL) {
+          app.pendingDeferredEvent = ev;
+          [NSApp updateWindows];
+          return;
+        }
+        nb_dispatch_single_nsevent(app, ev);
+      }
+    }
+  }
+
+  // 3. Non-blocking drain stopping immediately once any focus barrier is armed.
+  while (app.barrierPendingSerial == 0ULL) {
+    NSEvent *ev = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                     untilDate:nil
+                                        inMode:NSDefaultRunLoopMode
+                                       dequeue:YES];
+    if (ev == nil) {
+      break;
+    }
+    if (ev.type == NSEventTypeApplicationDefined && ev.subtype == NB_WAKE_EVENT_SUBTYPE) {
+      continue;
+    }
+    // If nextEventMatchingMask: itself invoked a run-loop/AE callback that armed a barrier,
+    // defer this already-dequeued NSEvent for verbatim replay after ack_barrier.
+    if (app.barrierPendingSerial != 0ULL) {
+      app.pendingDeferredEvent = ev;
+      break;
+    }
+    nb_dispatch_single_nsevent(app, ev);
+    if (app.barrierPendingSerial != 0ULL) {
+      break;
+    }
+  }
+  [NSApp updateWindows];
+}
+
+static void nb_advance_edit_watermark_on_group(NbAppContext *app, NbEventGroup *grp) {
+  if (app == nil || grp == nil || grp.imeEditSeq == 0ULL) return;
+  NbWindowContext *w = app.windows[@(grp.windowId)];
+  if (w == nil) return;
+  if (grp.imeEditSeq > w.drainedEditSeq) {
+    w.drainedEditSeq = grp.imeEditSeq;
+  }
+  if (w.pendingEditSeqs.count > 0U) {
+    NSMutableIndexSet *drop = [NSMutableIndexSet indexSet];
+    for (NSUInteger i = 0; i < w.pendingEditSeqs.count; i++) {
+      NbPendingEditWatermark *wm = w.pendingEditSeqs[i];
+      if (wm.groupHandle == grp.handle) {
+        [drop addIndex:i];
+      }
+    }
+    if (drop.count > 0U) {
+      [w.pendingEditSeqs removeObjectsAtIndexes:drop];
+    }
+  }
+}
+
+void nb_host_ack_barrier(int64_t app_handle, uint64_t acked_serial) {
+  if (app_handle == 0 || acked_serial == 0ULL) return;
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    if (app.outstandingBarriers.count > 0U) {
+      NSMutableArray<NSNumber *> *acked = [NSMutableArray array];
+      for (NSNumber *sKey in app.outstandingBarriers) {
+        if (sKey.unsignedLongLongValue <= acked_serial) {
+          [acked addObject:sKey];
+        }
+      }
+      if (acked.count > 0U) {
+        [app.outstandingBarriers removeObjectsForKeys:acked];
+      }
+      nb_recompute_barrier_from_outstanding(app);
+    } else if (app.barrierPendingSerial != 0ULL && acked_serial >= app.barrierPendingSerial) {
+      app.barrierPendingSerial = 0ULL;
+      app.barrierWindowId = 0U;
+    }
+  }
+}
+
+void nb_host_retire_barrier(int64_t app_handle, uint64_t exact_serial) {
+  if (app_handle == 0 || exact_serial == 0ULL) return;
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    if (app.outstandingBarriers[@(exact_serial)] != nil) {
+      [app.outstandingBarriers removeObjectForKey:@(exact_serial)];
+      nb_recompute_barrier_from_outstanding(app);
+    } else if (app.barrierPendingSerial == exact_serial) {
+      app.barrierPendingSerial = 0ULL;
+      app.barrierWindowId = 0U;
+    }
+  }
+}
+
+static BOOL nb_dispatch_entry_is_live(NbAppContext *app, const NbDispatchEntry *e) {
+  if (e->payload_handle == 0ULL) return NO;
+  if (e->channel == NB_DISPATCH_CHAN_EVENT_RING) {
+    return app.eventGroups[@(e->payload_handle)] != nil;
+  }
+  if (e->channel == NB_DISPATCH_CHAN_HOST_CMD) {
+    return app.hostCommands[@(e->payload_handle)] != nil;
+  }
+  return YES;
+}
+
+int32_t nb_host_peek_dispatch(
+    int64_t app_handle,
+    int32_t wait_ms,
+    NbDispatchEntry *out_entries,
+    int32_t max_entries) {
+  if (app_handle == 0 || out_entries == NULL || max_entries <= 0) {
+    return NB_POLL_ERROR;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    // Drop leading tombstones BEFORE pumping so tombstoned-only ledgers do not block OS pump.
+    NSUInteger total = app.dispatchLedger.length / sizeof(NbDispatchEntry);
+    if (total > 0U) {
+      const NbDispatchEntry *src0 = (const NbDispatchEntry *)app.dispatchLedger.bytes;
+      NSUInteger leadDead = 0U;
+      while (leadDead < total && !nb_dispatch_entry_is_live(app, &src0[leadDead])) {
+        leadDead += 1U;
+      }
+      if (leadDead > 0U) {
+        [app.dispatchLedger replaceBytesInRange:NSMakeRange(0U, leadDead * sizeof(NbDispatchEntry))
+                                      withBytes:NULL
+                                         length:0U];
+      }
+    }
+    nb_pump_appkit_events(app, wait_ms);
+
+    total = app.dispatchLedger.length / sizeof(NbDispatchEntry);
+    if (total == 0U) {
+      return 0;
+    }
+    const NbDispatchEntry *src = (const NbDispatchEntry *)app.dispatchLedger.bytes;
+    int32_t written = 0;
+    for (NSUInteger i = 0; i < total && written < max_entries; i++) {
+      if (!nb_dispatch_entry_is_live(app, &src[i])) {
+        continue;
+      }
+      out_entries[written++] = src[i];
+    }
+    return written;
+  }
+}
+
+static void nb_trim_leading_dispatch_tombstones(NbAppContext *app) {
+  if (app == nil) return;
+  NSUInteger total = app.dispatchLedger.length / sizeof(NbDispatchEntry);
+  if (total == 0U) return;
+  const NbDispatchEntry *src = (const NbDispatchEntry *)app.dispatchLedger.bytes;
+  NSUInteger leadDead = 0U;
+  while (leadDead < total && src[leadDead].payload_handle == 0ULL) {
+    leadDead += 1U;
+  }
+  if (leadDead > 0U) {
+    [app.dispatchLedger replaceBytesInRange:NSMakeRange(0U, leadDead * sizeof(NbDispatchEntry))
+                                  withBytes:NULL
+                                     length:0U];
+  }
+}
+
+void nb_host_consume_dispatch_entry(
+    int64_t app_handle, uint32_t channel, uint64_t payload_handle) {
+  if (app_handle == 0) return;
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    if (payload_handle != 0ULL) {
+      NSUInteger total = app.dispatchLedger.length / sizeof(NbDispatchEntry);
+      NbDispatchEntry *entries = (NbDispatchEntry *)app.dispatchLedger.mutableBytes;
+      for (NSUInteger i = 0; i < total; i++) {
+        if (entries[i].channel == channel && entries[i].payload_handle == payload_handle) {
+          entries[i].payload_handle = 0ULL;
+          break;
+        }
+      }
+    }
+    nb_trim_leading_dispatch_tombstones(app);
+  }
+}
+
+int32_t nb_host_poll_dispatch(
+    int64_t app_handle,
+    int32_t wait_ms,
+    NbDispatchEntry *out_entries,
+    int32_t max_entries) {
+  int32_t n = nb_host_peek_dispatch(app_handle, wait_ms, out_entries, max_entries);
+  for (int32_t i = 0; i < n; i++) {
+    nb_host_consume_dispatch_entry(app_handle, out_entries[i].channel, out_entries[i].payload_handle);
+  }
+  return n;
+}
+
+int32_t nb_host_take_event_group(
+    int64_t app_handle,
+    uint64_t group_handle,
+    uint8_t *out_buf,
+    int32_t out_cap,
+    int32_t *out_required_bytes) {
+  if (out_required_bytes != NULL) {
+    *out_required_bytes = 0;
+  }
+  if (app_handle == 0 || out_buf == NULL || out_cap < 0) {
+    return NB_POLL_ERROR;
+  }
+  if (group_handle == 0ULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbEventGroup *grp = app.eventGroups[@(group_handle)];
+    if (grp == nil || grp.wireBytes == nil) {
+      return 0;
+    }
+    NSUInteger len = grp.wireBytes.length;
+    if (len > (NSUInteger)INT32_MAX) {
+      return NB_POLL_ERROR;
+    }
+    if (out_required_bytes != NULL) {
+      *out_required_bytes = (int32_t)len;
+    }
+    if (len > (NSUInteger)out_cap) {
+      return NB_POLL_BUFFER_TOO_SMALL;
+    }
+    if (len > 0U) {
+      memcpy(out_buf, grp.wireBytes.bytes, len);
+    }
+    [app.eventGroups removeObjectForKey:@(group_handle)];
+    nb_advance_edit_watermark_on_group(app, grp);
+    return (int32_t)len;
+  }
+}
+
+int32_t nb_host_take_host_command(
+    int64_t app_handle,
+    uint64_t cmd_handle,
+    uint32_t *out_meta4,
+    uint64_t *out_u64,
+    float *out_xy2,
+    uint8_t *out_str_buf,
+    int32_t str_cap,
+    int32_t *out_str_bytes) {
+  if (out_str_bytes != NULL) {
+    *out_str_bytes = 0;
+  }
+  if (app_handle == 0 || out_meta4 == NULL || out_u64 == NULL || out_xy2 == NULL || str_cap < 0) {
+    return NB_POLL_ERROR;
+  }
+  if (cmd_handle == 0ULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbHostCommandRecord *rec = app.hostCommands[@(cmd_handle)];
+    if (rec == nil) {
+      return 0;
+    }
+    NSMutableData *packed = [NSMutableData data];
+    for (NSString *s in rec.strings) {
+      NSData *u8 = [s dataUsingEncoding:NSUTF8StringEncoding];
+      uint32_t slen = (u8 != nil) ? (uint32_t)u8.length : 0U;
+      nb_append_u32_le(packed, slen);
+      if (slen > 0U) {
+        [packed appendData:u8];
+      }
+    }
+    if (packed.length > (NSUInteger)INT32_MAX) {
+      return NB_POLL_ERROR;
+    }
+    if (out_str_bytes != NULL) {
+      *out_str_bytes = (int32_t)packed.length;
+    }
+    if (packed.length > (NSUInteger)str_cap) {
+      return NB_POLL_BUFFER_TOO_SMALL;
+    }
+    if (packed.length > 0U && out_str_buf != NULL) {
+      memcpy(out_str_buf, packed.bytes, packed.length);
+    }
+    out_meta4[0] = rec.kind;
+    out_meta4[1] = rec.windowId;
+    out_meta4[2] = rec.u32Arg0;
+    out_meta4[3] = (rec.kind == NB_HOST_CMD_FILES_DROPPED)
+                       ? (uint32_t)rec.strings.count
+                       : rec.status;
+    out_u64[0] = rec.u64Arg0;
+    out_xy2[0] = rec.xPt;
+    out_xy2[1] = rec.yPt;
+    [app.hostCommands removeObjectForKey:@(cmd_handle)];
+    return 1;
+  }
+}
+
+int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token) {
+  if (app_handle == 0 || quit_token == 0ULL) return 0;
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    if (app.pendingQuitToken != quit_token) {
+      return 0;
+    }
+    app.authorizedQuitToken = quit_token;
+    if (!app.testSuppressTerminateCall && app.appBootstrapped) {
+      [NSApp terminate:nil];
+    }
+    return 1;
+  }
+}
+
+int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token) {
+  if (app_handle == 0 || quit_token == 0ULL) return 0;
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    if (app.pendingQuitToken != quit_token) {
+      return 0;
+    }
+    app.pendingQuitToken = 0ULL;
+    app.authorizedQuitToken = 0ULL;
+    return 1;
+  }
+}
+
+void nb_host_window_set_frame_demand(int64_t window_handle, int32_t active) {
+  if (window_handle == 0) return;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    BOOL want = (active != 0);
+    if (ctx.frameDemandActive == want) {
+      return;
+    }
+    ctx.frameDemandActive = want;
+    nb_reconcile_display_links(ctx.app);
+  }
+}
+
+int32_t nb_host_window_max_fps(int64_t window_handle) {
+  if (window_handle == 0) return 60;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    NSScreen *sc = (ctx.nsWindow != nil) ? (ctx.nsWindow.screen ?: [NSScreen mainScreen])
+                                         : [NSScreen mainScreen];
+    NSInteger fps = (sc != nil) ? sc.maximumFramesPerSecond : 60;
+    if (fps < 30) fps = 60;
+    if (fps > 240) fps = 240;
+    return (int32_t)fps;
+  }
+}
+
+uint64_t nb_host_window_display_tick_serial(int64_t window_handle) {
+  if (window_handle == 0) return 0ULL;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.app == nil) return 0ULL;
+    NSScreen *sc = (ctx.nsWindow != nil) ? (ctx.nsWindow.screen ?: [NSScreen mainScreen])
+                                         : [NSScreen mainScreen];
+    uint32_t did = nb_screen_display_id(sc);
+    if (did == 0U) return 0ULL;
+    uint64_t tick = 0ULL;
+    os_unfair_lock_lock(&ctx.app->_lock);
+    NbDisplayLinkEntry *entry = (NbDisplayLinkEntry *)ctx.app.displayLinks[@(did)];
+    if (entry != nil) {
+      tick = entry.displayTickSerial;
+    }
+    os_unfair_lock_unlock(&ctx.app->_lock);
+    return tick;
+  }
+}
+
+int32_t nb_host_app_active_display_links(int64_t app_handle) {
+  if (app_handle == 0) return 0;
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    os_unfair_lock_lock(&app->_lock);
+    int32_t cnt = (int32_t)app.displayLinks.count;
+    os_unfair_lock_unlock(&app->_lock);
+    return cnt;
+  }
+}
+
 int32_t nb_host_poll_events(
     int64_t app_handle, int32_t wait_ms, uint8_t *out_buf, int32_t out_cap) {
   if (app_handle == 0 || out_buf == NULL || out_cap < 0) {
@@ -2042,99 +3011,66 @@ int32_t nb_host_poll_events(
   }
   @autoreleasepool {
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-    // Only pump AppKit once all previously buffered records (including any focus barrier
-    // mouseDown / Tab / WindowFocusChanged) have been completely drained to MoonBit.
-    if (app.appBootstrapped && !g_nb_in_live_resize_tick && app.eventBuffer.length == 0) {
-      app.focusBarrierPending = NO;
-      if (wait_ms != 0) {
-        NSDate *until = (wait_ms < 0)
-                            ? [NSDate distantFuture]
-                            : [NSDate dateWithTimeIntervalSinceNow:((double)wait_ms / 1000.0)];
-        app.pumpBlocking = YES;
-        NSEvent *ev = [NSApp nextEventMatchingMask:NSEventMaskAny
-                                         untilDate:until
-                                            inMode:NSDefaultRunLoopMode
-                                           dequeue:YES];
-        app.pumpBlocking = NO;
-        if (ev != nil &&
-            !(ev.type == NSEventTypeApplicationDefined && ev.subtype == NB_WAKE_EVENT_SUBTYPE)) {
-          if (nb_event_is_focus_barrier(ev)) {
-            app.focusBarrierPending = YES;
-          }
-          [NSApp sendEvent:ev];
-        }
-      }
-      // Drain remaining queued AppKit events non-blockingly, stopping right after any
-      // focus-changing mouseDown / Tab / WindowFocusChanged so MoonBit can sync_ime_model
-      // before TSM interprets a subsequent keyDown.
-      while (!app.focusBarrierPending) {
-        NSEvent *ev = [NSApp nextEventMatchingMask:NSEventMaskAny
-                                         untilDate:nil
-                                            inMode:NSDefaultRunLoopMode
-                                           dequeue:YES];
-        if (ev == nil) {
-          break;
-        }
-        if (ev.type == NSEventTypeApplicationDefined && ev.subtype == NB_WAKE_EVENT_SUBTYPE) {
-          continue;
-        }
-        if (nb_event_is_focus_barrier(ev)) {
-          app.focusBarrierPending = YES;
-        }
-        [NSApp sendEvent:ev];
-        if (app.focusBarrierPending) {
-          break;
-        }
-      }
-      [NSApp updateWindows];
-    }
+    nb_pump_appkit_events(app, wait_ms);
 
-    NSUInteger avail = app.eventBuffer.length;
-    if (avail == 0) {
+    NSUInteger total = app.dispatchLedger.length / sizeof(NbDispatchEntry);
+    if (total == 0U) {
       return 0;
     }
-    const uint8_t *src = (const uint8_t *)app.eventBuffer.bytes;
-    NSUInteger copied = 0;
-    while (copied + sizeof(NbEventHeader) <= avail) {
-      uint16_t rec_len = (uint16_t)src[copied + 2] | ((uint16_t)src[copied + 3] << 8);
-      if (rec_len < sizeof(NbEventHeader) || (rec_len % 4U) != 0U ||
-          copied + (NSUInteger)rec_len > avail) {
-        // Corrupted internal queue safety guard: drop remainder
-        [app.eventBuffer setLength:0];
-        [app.imeSpills removeAllObjects];
-        for (NbWindowContext *w in app.windows.allValues) {
-          [w.pendingEditSeqs removeAllObjects];
-        }
-        return NB_POLL_ERROR;
+    const NbDispatchEntry *src = (const NbDispatchEntry *)app.dispatchLedger.bytes;
+    NSUInteger copied = 0U;
+    NSUInteger consumed = 0U;
+    NSMutableArray<NSNumber *> *consumedBarriers = [NSMutableArray array];
+    BOOL hitNonEventCmd = NO;
+
+    while (consumed < total) {
+      NbDispatchEntry e = src[consumed];
+      if (e.payload_handle == 0ULL) {
+        consumed += 1U;
+        continue;
       }
-      if (copied + (NSUInteger)rec_len > (NSUInteger)out_cap) {
-        if (copied == 0) {
+      // Stop before non-EventRing entries so callers never lose HostCommands / AxActions;
+      // if nothing preceded it, signal NB_POLL_COMMAND_PENDING so legacy callers never wedge.
+      if (e.channel != NB_DISPATCH_CHAN_EVENT_RING) {
+        hitNonEventCmd = YES;
+        break;
+      }
+      NbEventGroup *grp = app.eventGroups[@(e.payload_handle)];
+      if (grp == nil || grp.wireBytes == nil) {
+        consumed += 1U;
+        continue;
+      }
+      NSUInteger glen = grp.wireBytes.length;
+      if (copied + glen > (NSUInteger)out_cap) {
+        if (copied == 0U) {
           return NB_POLL_BUFFER_TOO_SMALL;
         }
         break;
       }
-      copied += (NSUInteger)rec_len;
-    }
-    if (copied > 0) {
-      memcpy(out_buf, src, copied);
-      [app.eventBuffer replaceBytesInRange:NSMakeRange(0, copied) withBytes:NULL length:0];
-      // Advance each window's drainedEditSeq watermark strictly for IME records actually drained.
-      for (NbWindowContext *w in app.windows.allValues) {
-        NSUInteger popCount = 0U;
-        for (NbPendingEditWatermark *wm in w.pendingEditSeqs) {
-          if (wm.endOffset <= copied) {
-            if (wm.editSeq > w.drainedEditSeq) {
-              w.drainedEditSeq = wm.editSeq;
-            }
-            popCount += 1U;
-          } else {
-            wm.endOffset -= copied;
-          }
-        }
-        if (popCount > 0U) {
-          [w.pendingEditSeqs removeObjectsInRange:NSMakeRange(0U, popCount)];
-        }
+      if (glen > 0U) {
+        memcpy(out_buf + copied, grp.wireBytes.bytes, glen);
+        copied += glen;
       }
+      [app.eventGroups removeObjectForKey:@(e.payload_handle)];
+      nb_advance_edit_watermark_on_group(app, grp);
+      if (e.barrier_serial != 0ULL) {
+        [consumedBarriers addObject:@(e.barrier_serial)];
+      }
+      consumed += 1U;
+    }
+    if (consumed > 0U) {
+      [app.dispatchLedger replaceBytesInRange:NSMakeRange(0U, consumed * sizeof(NbDispatchEntry))
+                                    withBytes:NULL
+                                       length:0U];
+    }
+    // Retire ONLY the specific barriers actually consumed by this legacy poll call — NEVER
+    // retire an earlier unacknowledged barrier owned by a separate poll_dispatch consumer.
+    if (consumedBarriers.count > 0U) {
+      [app.outstandingBarriers removeObjectsForKeys:consumedBarriers];
+      nb_recompute_barrier_from_outstanding(app);
+    }
+    if (copied == 0U && hitNonEventCmd) {
+      return NB_POLL_COMMAND_PENDING;
     }
     return (int32_t)copied;
   }
@@ -2186,57 +3122,37 @@ static void nb_purge_stale_session_events(
       [app.imeSpills removeObjectsForKeys:deadKeys];
     }
   }
-  // 2. Compact out undrained stale-session IME Key records for this window while adjusting
-  //    every other window's pendingEditSeqs watermarks in-place (each matches its exact rec_end).
-  NSUInteger avail = app.eventBuffer.length;
-  if (avail == 0U) return;
-  const uint8_t *src = (const uint8_t *)app.eventBuffer.bytes;
-  NSMutableData *compacted = [NSMutableData dataWithCapacity:avail];
-  NSUInteger dropped_bytes = 0U;
-  NSUInteger off = 0U;
-  while (off + sizeof(NbEventHeader) <= avail) {
-    uint16_t kind = (uint16_t)src[off] | ((uint16_t)src[off + 1] << 8);
-    uint16_t rec_len = (uint16_t)src[off + 2] | ((uint16_t)src[off + 3] << 8);
-    if (rec_len < sizeof(NbEventHeader) || (rec_len % 4U) != 0U ||
-        off + (NSUInteger)rec_len > avail) {
-      [compacted appendBytes:(src + off) length:(avail - off)];
-      break;
-    }
-    uint32_t win_id = (uint32_t)src[off + 4] | ((uint32_t)src[off + 5] << 8) |
-                      ((uint32_t)src[off + 6] << 16) | ((uint32_t)src[off + 7] << 24);
-    BOOL drop = NO;
-    if (kind == 3U && win_id == ctx.windowId && rec_len >= 40U) {
-      uint8_t flags = src[off + 16 + 7];
-      uint16_t interp_count =
-          (uint16_t)src[off + 16 + 10] | ((uint16_t)src[off + 16 + 11] << 8);
-      uint32_t rec_sess = (uint32_t)src[off + 16 + 12] | ((uint32_t)src[off + 16 + 13] << 8) |
-                          ((uint32_t)src[off + 16 + 14] << 16) |
-                          ((uint32_t)src[off + 16 + 15] << 24);
-      if (nb_session_is_stale(rec_sess, new_session_id) &&
-          ((flags & NB_KEY_FLAG_SYNTHETIC_IME_ONLY) != 0U || interp_count > 0U)) {
-        drop = YES;
+  // 2. Purge ALL stale-session IME event groups (both still-queued AND already-polled-untaken!)
+  //    directly from app.eventGroups by immutable handle, removing any associated barrier serials
+  //    from outstandingBarriers and tombstoning matching ledger slots — zero handle shifting.
+  NSMutableSet<NSNumber *> *purgedHandles = [NSMutableSet set];
+  NSMutableArray<NSNumber *> *purgedBarriers = [NSMutableArray array];
+  for (NSNumber *hKey in app.eventGroups) {
+    NbEventGroup *grp = app.eventGroups[hKey];
+    if (grp.windowId == ctx.windowId && grp.isStalePurgeableIme &&
+        nb_session_is_stale(grp.imeSessionId, new_session_id)) {
+      [purgedHandles addObject:hKey];
+      if (grp.barrierSerial != 0ULL) {
+        [purgedBarriers addObject:@(grp.barrierSerial)];
       }
     }
-    NSUInteger rec_end = off + (NSUInteger)rec_len;
-    if (drop) {
-      dropped_bytes += (NSUInteger)rec_len;
-    } else {
-      [compacted appendBytes:(src + off) length:(NSUInteger)rec_len];
-      if (dropped_bytes > 0U) {
-        for (NbWindowContext *ow in app.windows.allValues) {
-          if (ow == ctx) continue;
-          for (NbPendingEditWatermark *wm in ow.pendingEditSeqs) {
-            if (wm.endOffset == rec_end) {
-              wm.endOffset -= dropped_bytes;
-            }
-          }
-        }
-      }
-    }
-    off = rec_end;
   }
-  if (dropped_bytes > 0U) {
-    app.eventBuffer = compacted;
+  if (purgedHandles.count > 0U) {
+    [app.eventGroups removeObjectsForKeys:purgedHandles.allObjects];
+  }
+  if (purgedBarriers.count > 0U) {
+    [app.outstandingBarriers removeObjectsForKeys:purgedBarriers];
+    nb_recompute_barrier_from_outstanding(app);
+  }
+  NSUInteger total = app.dispatchLedger.length / sizeof(NbDispatchEntry);
+  if (total > 0U && purgedHandles.count > 0U) {
+    NbDispatchEntry *entries = (NbDispatchEntry *)app.dispatchLedger.mutableBytes;
+    for (NSUInteger i = 0; i < total; i++) {
+      if (entries[i].channel == NB_DISPATCH_CHAN_EVENT_RING && entries[i].payload_handle != 0ULL &&
+          [purgedHandles containsObject:@(entries[i].payload_handle)]) {
+        entries[i].payload_handle = 0ULL;
+      }
+    }
   }
 }
 
@@ -2580,11 +3496,11 @@ int32_t nb_host_test_simulate_ime_session(int64_t window_handle) {
     NbMetalView *v = ctx.metalView;
 
     // 0a. Before activation (session 0, imeActive=NO), insertText MUST be rejected without
-    //     mutating mirror, hostEditSeq, or eventBuffer.
-    NSUInteger bufBefore = ctx.app.eventBuffer.length;
+    //     mutating mirror, hostEditSeq, or dispatchLedger.
+    NSUInteger bufBefore = ctx.app.dispatchLedger.length;
     [v insertText:@"X" replacementRange:NSMakeRange(NSNotFound, 0)];
     if (ctx.hostEditSeq != 0ULL || ctx.imeMirrorText.length != 0 ||
-        ctx.app.eventBuffer.length != bufBefore) {
+        ctx.app.dispatchLedger.length != bufBefore) {
       return -9;
     }
 
@@ -2639,11 +3555,11 @@ int32_t nb_host_test_simulate_ime_session(int64_t window_handle) {
       [v doCommandBySelector:all_sels[i]];
     }
     ctx.imeCapturingKey = NO;
-    nb_event_append_key_with_interps(
+    uint64_t gh = nb_event_append_key_with_interps(
         ctx.app, ctx.windowId, nb_host_now_ns(), 45U, 0U, 0U, 0U, ctx.imeSessionId,
         ctx.hostEditSeq, @"n", ctx.imeCapturedInterps);
-    if (ctx.hostEditSeq > seq0) {
-      nb_record_pending_edit_watermark(ctx, ctx.hostEditSeq);
+    if (ctx.hostEditSeq > seq0 && gh != 0ULL) {
+      nb_record_pending_edit_watermark(ctx, gh, ctx.hostEditSeq);
     }
     [ctx.imeCapturedInterps removeAllObjects];
 

@@ -170,6 +170,12 @@ int32_t nb_host_shape_read_lines(
     int32_t capacity);
 
 void nb_host_release_shape(int64_t app_handle, uint32_t shape_id);
+// Atomic (shape_id, expected_font_epoch) release under domain->_lock (P3.1 shared-domain teardown).
+// Passing expected_font_epoch == 0 releases unconditionally if present.
+void nb_host_release_shape_epoch(
+    int64_t domain_or_app_handle,
+    uint32_t shape_id,
+    uint32_t expected_font_epoch);
 
 // CoreText caret & horizontal hit-test queries using paragraph-absolute UTF-16 offsets and
 // logical pt coordinates. Returns 1 on success, 0 on stale shape_id / epoch mismatch / OOB.
@@ -230,6 +236,7 @@ int32_t nb_host_window_submit(
 enum {
   NB_POLL_ERROR = -1,
   NB_POLL_BUFFER_TOO_SMALL = -2,
+  NB_POLL_COMMAND_PENDING = -3,
 };
 
 // Optional main-thread frame tick invoked strictly while AppKit's modal live-resize
@@ -368,6 +375,116 @@ int64_t nb_host_panel_create_isolated(
     int32_t height_pt);
 int64_t nb_host_window_resource_domain(int64_t window_handle);
 int32_t nb_host_window_is_key(int64_t window_handle);
+
+// Phase 3 P3.1: Multi-window coordinator, 64-bit sequenced dispatch ledger, non-modal quit
+// handshake, and multi-screen ProMotion frame pacing (`docs/phase3-spec.md` §2.1).
+enum {
+  NB_WINDOW_ROLE_PEER = 0U,
+  NB_WINDOW_ROLE_AUXILIARY_NONACTIVATING = 1U,
+};
+
+enum {
+  NB_DOMAIN_MAIN_SHARED = 0U,
+  NB_DOMAIN_NEW_ISOLATED = 1U,
+};
+
+enum {
+  NB_DISPATCH_CHAN_EVENT_RING = 1U,
+  NB_DISPATCH_CHAN_HOST_CMD = 2U,
+  NB_DISPATCH_CHAN_AX_ACTION = 3U,
+};
+
+enum {
+  NB_HOST_CMD_APP_QUIT_REQUESTED = 1U,
+  NB_HOST_CMD_MENU_COMMAND = 2U,
+  NB_HOST_CMD_DIALOG_COMPLETED = 3U,
+  NB_HOST_CMD_FILES_DROPPED = 4U,
+};
+
+// Fixed 24-byte sequenced dispatch ledger entry (full 64-bit barrier serial & stable handle).
+typedef struct {
+  uint64_t barrier_serial; // 0 = non-barrier; non-zero = full 64-bit barrier serial
+  uint32_t channel;        // NB_DISPATCH_CHAN_*
+  uint32_t window_id;      // target window (0 for app-global commands)
+  uint64_t payload_handle; // stable monotonic uint64_t handle into channel payload store
+} NbDispatchEntry;
+
+_Static_assert(sizeof(NbDispatchEntry) == 24, "NbDispatchEntry must be 24 bytes");
+
+int64_t nb_host_window_create_ex(
+    int64_t app_handle,
+    uint32_t role,
+    uint32_t domain_policy,
+    uint32_t owner_window_id,
+    const uint8_t *title_utf8,
+    int32_t title_len,
+    int32_t width_pt,
+    int32_t height_pt);
+
+// Non-destructive peek of up to max_entries live 24B dispatch entries in strict arrival order
+// (tombstoned prefix entries are skipped; live entries remain in ledger until nb_host_consume_dispatch).
+int32_t nb_host_peek_dispatch(
+    int64_t app_handle,
+    int32_t wait_ms,
+    NbDispatchEntry *out_entries,
+    int32_t max_entries);
+
+// Tombstone and trim ONLY the specific peeked entry identified by immutable (channel, payload_handle)
+// (if already tombstoned by stale-session purge or window destroy, trims leading tombstones without
+// ever consuming a following live entry).
+void nb_host_consume_dispatch_entry(
+    int64_t app_handle,
+    uint32_t channel,
+    uint64_t payload_handle);
+
+// Convenience peek+consume drain of up to max_entries live 24B dispatch entries.
+int32_t nb_host_poll_dispatch(
+    int64_t app_handle,
+    int32_t wait_ms,
+    NbDispatchEntry *out_entries,
+    int32_t max_entries);
+
+// Take the complete 4B-aligned HostEvent wire bytes for one EventRing group handle.
+// Always writes required byte length into out_required_bytes (if non-NULL), even on
+// NB_POLL_BUFFER_TOO_SMALL (-2), keeping the group intact for an exact-size retry.
+int32_t nb_host_take_event_group(
+    int64_t app_handle,
+    uint64_t group_handle,
+    uint8_t *out_buf,
+    int32_t out_cap,
+    int32_t *out_required_bytes);
+
+// Take one HostCommand payload by stable handle.
+// Always writes required packed string bytes into out_str_bytes (if non-NULL), even on
+// NB_POLL_BUFFER_TOO_SMALL (-2), keeping the command intact for an exact-size retry.
+int32_t nb_host_take_host_command(
+    int64_t app_handle,
+    uint64_t cmd_handle,
+    uint32_t *out_meta4,
+    uint64_t *out_u64,
+    float *out_xy2,
+    uint8_t *out_str_buf,
+    int32_t str_cap,
+    int32_t *out_str_bytes);
+
+// Explicitly acknowledge a 64-bit focus barrier after all preceding events/commands & IME models
+// have been processed and synced, allowing OS pumping of subsequent keyboard events.
+void nb_host_ack_barrier(int64_t app_handle, uint64_t acked_serial);
+// Retire ONLY the exact barrier serial `exact_serial` (for irrecoverable single-entry errors
+// without affecting any earlier unacknowledged barrier).
+void nb_host_retire_barrier(int64_t app_handle, uint64_t exact_serial);
+
+// Non-modal one-shot quit-token handshake (returns 1 if token matched, 0 if stale/invalid).
+int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token);
+int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token);
+
+// Multi-screen ProMotion frame demand (macOS 14+ CADisplayLink; 0 demand pauses immediately).
+void nb_host_window_set_frame_demand(int64_t window_handle, int32_t active);
+int32_t nb_host_window_max_fps(int64_t window_handle);
+// Per-screen monotonic CADisplayLink tick counter for the window's current NSScreen (0 if paused/unsupported).
+uint64_t nb_host_window_display_tick_serial(int64_t window_handle);
+// Number of currently active per-screen CADisplayLinks on this AppContext (0 when idle).
+int32_t nb_host_app_active_display_links(int64_t app_handle);
 
 #ifdef __cplusplus
 }

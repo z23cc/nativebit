@@ -120,6 +120,13 @@ pub(all) enum CursorKind {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum DialogResult {
+  Selected(Array[String])
+  Cancelled
+  Failed(String)
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum DismissReason {
   Cancel
   OutsideClick
@@ -176,6 +183,14 @@ pub fn[Msg] Element::state_transform(Self[Msg], @engine.StateMask, @engine.Trans
 pub fn[Msg] Element::translate(Self[Msg], Float, Float) -> Self[Msg]
 pub fn[Msg] Element::w(Self[Msg], @engine.Dim) -> Self[Msg]
 pub fn[Msg] Element::w_pt(Self[Msg], Float) -> Self[Msg]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HostCommand {
+  AppQuitRequested(UInt64)
+  MenuCommand(UInt32, UInt64, UInt32)
+  DialogCompleted(UInt64, DialogResult)
+  FilesDropped(UInt32, Float, Float, Array[String])
+}
 
 pub(all) struct MemoryClipboard {
   mut text : String
@@ -270,6 +285,7 @@ pub fn[State, Msg] Runtime::cancel_stream(Self[State, Msg], UInt32, UInt64) -> U
 pub fn[State, Msg] Runtime::capture_inspector_snapshot(Self[State, Msg]) -> @engine.InspectorSnapshot?
 pub fn[State, Msg] Runtime::close_stream(Self[State, Msg], UInt32) -> Unit
 pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
+pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::dispose(Self[State, Msg], T, P) -> Unit
 pub fn[State, Msg] Runtime::effective_caps(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::export_persist_slice(Self[State, Msg]) -> String
 pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
@@ -279,6 +295,7 @@ pub fn[State, Msg] Runtime::has_pending_streams(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::ime_confirmed_seq(Self[State, Msg]) -> UInt64
 pub fn[State, Msg] Runtime::ime_session_id(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::inspector_snapshot_token(Self[State, Msg]) -> (UInt32, Bool)
+pub fn[State, Msg] Runtime::is_disposed(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::is_occluded(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::last_accepted_packet(Self[State, Msg]) -> FixedArray[Byte]?
 pub fn[State, Msg] Runtime::last_accepted_sidecar(Self[State, Msg]) -> FixedArray[Byte]
@@ -292,6 +309,7 @@ pub fn[State, Msg] Runtime::open_replace_stream(Self[State, Msg], UInt32) -> Uni
 pub fn[State, Msg] Runtime::post_stream_append(Self[State, Msg], UInt32, UInt64, UInt64, String) -> Bool
 pub fn[State, Msg] Runtime::post_stream_append_status(Self[State, Msg], UInt32, UInt64, UInt64, String) -> StreamPostResult
 pub fn[State, Msg] Runtime::post_stream_replace(Self[State, Msg], UInt32, UInt64, UInt64, Msg) -> Bool
+pub fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort, C : ClipboardPort] Runtime::process_events_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C) -> Unit
 pub fn[State, Msg, P : @engine.IconPort] Runtime::release_icons(Self[State, Msg], P) -> Unit
 pub fn[State, Msg] Runtime::request_scroll(Self[State, Msg], UInt64, Double, Double) -> Unit
 pub fn[State, Msg] Runtime::restore_persist_slice(Self[State, Msg], String, max_vl_wait_frames? : Int32) -> PersistRestoreReport
@@ -306,6 +324,7 @@ pub fn[State, Msg] Runtime::state(Self[State, Msg]) -> State
 pub fn[State, Msg] Runtime::stats(Self[State, Msg]) -> (Int32, Int32, Int32)
 pub fn[State, Msg] Runtime::stream_stats(Self[State, Msg], UInt32) -> @engine.StreamGateStats?
 pub fn[State, Msg] Runtime::stream_total_stats(Self[State, Msg]) -> @engine.StreamGateStats
+pub fn[State, Msg, H : HostOutboundPort] Runtime::sync_ime_outbound(Self[State, Msg], H) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) enum StreamPostResult {

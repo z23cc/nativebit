@@ -2,8 +2,10 @@
 // Objective-C sources in `native/` are compiled explicitly with `-fobjc-arc`
 // into `_build/macos/libnb_host_macos.a` and linked only by executable packages.
 import {
+  "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/element",
 }
 
 supported_targets = "-all+native"

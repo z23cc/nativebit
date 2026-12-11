@@ -2,7 +2,7 @@
 
 High-performance, lightweight self-drawn native UI framework for MoonBit — built as a single-process, low-overhead alternative to Electron.
 
-NativeBit keeps its entire layout engine, retained scene graph, input/IME state machine, overlay stack, accessibility tree, verification pyramid, and controlled UI primitives in **pure MoonBit** compiling across all four backends (`wasm`, `wasm-gc`, `js`, `native`), paired with a thin `-fobjc-arc` macOS host (`AppKit` + `Metal` + `CoreText`).
+NativeBit keeps its entire layout engine, retained scene graph, input/IME state machine, overlay stack, accessibility tree, verification pyramid, controlled UI primitives, and shared workbench app logic in **pure MoonBit** compiling across all four backends (`wasm`, `wasm-gc`, `js`, `native`), paired with a zero-AppKit Apple shared native layer (`platform/apple/native/`), a thin `-fobjc-arc` macOS host (`AppKit` + `Metal` + `CoreText`), and verified Phase 4 multi-platform probes across Windows (MSVC/D3D11 WARP), Web (`wasm-gc`/Chrome), iOS (dual-slice/Simulator), and Android (NDK/Vulkan 1.1/Android 14).
 
 ## Benchmark Highlights (NativeBit vs Electron 35.0.0)
 
@@ -32,22 +32,34 @@ Measured side-by-side on fixed hardware (`Apple M5 Max`, `128 GiB`, `macOS 27.0.
 - Phase 3 Hardware Benchmark Report (`W0`–`W7` NativeBit vs Electron 35 & CI gates): [docs/phase3-benchmark-report.md](docs/phase3-benchmark-report.md)
 - Phase 3 Gate-Driven Optimization Decisions (Opt-1..4 telemetry & NO-GO verdicts): [docs/phase3-gate-decisions.md](docs/phase3-gate-decisions.md)
 - Phase 4 spec (W0 de-macOS-ification & probes, Windows D3D11/DirectWrite/TSF/UIA, Apple shared layer, gated Web/iOS, Android Spike): [docs/phase4-spec.md](docs/phase4-spec.md)
+- Phase 4 Probe & Spike Reports:
+  - Web batch bridge & font-epoch probe (W-P2): [docs/probes/p40c-web-probe-report.md](docs/probes/p40c-web-probe-report.md)
+  - iOS MoonBit dual-slice & Simulator probe (I-P1): [docs/probes/p40c-ios-probe-report.md](docs/probes/p40c-ios-probe-report.md)
+  - Android NDK dual-ABI + thin Vulkan 1.1 Spike (P4.5A): [docs/probes/p45-android-vulkan-spike-report.md](docs/probes/p45-android-vulkan-spike-report.md)
+  - Android text route Spike (`StaticLayout` vs HarfBuzz/FreeType, P4.5B): [docs/probes/p45-android-text-route-report.md](docs/probes/p45-android-text-route-report.md)
 
 ## Package Layout
 
-| Package | Targets | Responsibility |
+| Package / Directory | Targets | Responsibility |
 |---|---|---|
 | `z23cc/nativebit` (root) | `wasm`, `wasm-gc`, `js`, `native` | Pure `Color`, `Rect`, and math primitives |
-| `engine` | `wasm`, `wasm-gc`, `js`, `native` | Zero-`Msg` retained `Scene`, Flex/Box layout, `Double`-precision fixed & variable-height virtualized scrolling (dual Fenwick index + `VarListEditLog`), NBFP v1 + `NBEX` v1 sidecar encoder/strict validator (rounded SDF clip, `IconPort`, `SurfacePort` / `SurfaceQuad`), closed-form analytic springs & `Affine2D` transforms, deterministic SVG export (`nbfp_to_svg` / `nbfp_to_svg_ext`), 6-invariant `audit_scene` / `audit_scene_ext`, pure-value `InspectorSnapshot`, event ring codec, multiline `TextEditState` (`Undo`/`Redo`, IME/grapheme), focus scopes & keymap tables, overlay placement, `StreamGate`, and `--script` parser |
-| `element` | `wasm`, `wasm-gc`, `js`, `native` | Declarative `Element[Msg]` DSL (`.spring`, `.clip_rounded`, `icon`, `surface_quad`, `.ax_*`), Elm-style `Runtime[State, Msg]` (`frame_with_host` & capability-negotiated `frame_with_host_ext`, `poll_surfaces`, `dispose`), unified L0–L4 keyboard arbitration, fixed & variable-height `virtual_list`, ordered `layer_stack` overlays, `PersistSlice`, on-demand `NBAX` v1 accessibility snapshots & action dispatch, frozen `InspectorSnapshot` capture, headless `--script` replay, and `AgentCursor` line protocol |
+| `engine` | `wasm`, `wasm-gc`, `js`, `native` | Zero-`Msg` retained `Scene`, Flex/Box layout, `Double`-precision fixed & variable-height virtualized scrolling (dual Fenwick index + `VarListEditLog`), NBFP v1 + `NBEX` v1 sidecar encoder/strict validator (rounded SDF clip, `IconPort`, `SurfacePort` / `SurfaceQuad`), closed-form analytic springs & `Affine2D` transforms, deterministic SVG export (`nbfp_to_svg` / `nbfp_to_svg_ext`), 6-invariant `audit_scene` / `audit_scene_ext`, pure-value `InspectorSnapshot`, NB Virtual Key Table v1 (`vk_*`), event ring codec, multiline `TextEditState` (`Undo`/`Redo`, IME/grapheme), focus scopes & keymap tables, overlay placement, `StreamGate`, and `--script` parser |
+| `element` | `wasm`, `wasm-gc`, `js`, `native` | Declarative `Element[Msg]` DSL (`.spring`, `.clip_rounded`, `icon`, `surface_quad`, `.ax_*`), Elm-style `Runtime[State, Msg]` (`frame_with_host`, `frame_with_host_ext`, non-blocking `step_window`, `poll_surfaces`, `dispose`), `primary_mod` & Group-2 shell-cap arbitration, mobile/Web `HostCommand` extensions (`metrics_gen`), fixed & variable-height `virtual_list`, ordered `layer_stack` overlays, `PersistSlice`, on-demand `NBAX` v1 accessibility snapshots & action dispatch, frozen `InspectorSnapshot` capture, headless `--script` replay, and `AgentCursor` line protocol |
 | `base` | `wasm`, `wasm-gc`, `js`, `native` | Pure controlled primitives (`Focus`, `Keymap`, `TextInput`, `EditField`, `UndoableEditField`, `VirtualList`, `Menu / Popover`, `Command Palette`, `InspectorPanel`) plus `Theme` (`#derive(Eq, Debug, ToJson, FromJson)`, zero closures in models, zero `Runtime`/`request_scroll`) |
-| `platform/macos` | `native` (macOS) | Thin `-fobjc-arc` host static library: multi-window `AppKit` shell (`Peer` & non-activating `NSPanel`, fused titlebar, 64-bit sequenced dispatch ledger + `ack_barrier`, per-screen `CADisplayLink`), native `NSMenu` (`NBMN` v1) + context menus + async `NSOpenPanel`/`NSSavePanel`, `NSTextInputClient` IME, on-demand `NSAccessibility` (`NBAX` v1), isolated `NbResourceDomain` per panel, `Metal` NBFP v1/`NBEX` v1 renderer (rounded SDF clip, linear `iconPSO`, 3-slot strong-lease `surfacePSO`), `CoreText` + SF Symbol/R8 icon atlas, and thread-CPU/GPU/hardware-presentation telemetry |
+| `examples/workbench_app` | `wasm`, `wasm-gc`, `js`, `native` | OS-agnostic flagship workbench logic (`WorkbenchState` / `WorkbenchMsg` / `view` / `update` / all 13 deterministic `--script` gates), shared across macOS and Phase 4 platform probes |
+| `platform/common/` | C99 / C++17 headers | Cross-platform 3-tier C ABI headers: pure wire protocol (`nb_wire.h`) and minimal shared host contract (`nb_host_core.h`), guarded across 3 OSes by `scripts/check_wire_abi_parity.py` |
+| `platform/apple/native/` | macOS + iOS (`-fobjc-arc`) | Zero-AppKit Apple shared native layer: Metal NBFP v1/`NBEX` v1 renderer, CoreText dual-atlas (`R8` + `BGRA8`), `ImageIO` PNG encoder, lock-free `NbGpuSubmitGate` background GPU submission barrier, and resource domains; CI-locked by zero-AppKit scan + `iphonesimulator -Werror` |
+| `platform/macos` | `native` (macOS) | Thin `-fobjc-arc` macOS shell layered over `platform/apple/native/`: multi-window `AppKit` shell (`Peer` & non-activating `NSPanel`, fused titlebar, 64-bit sequenced dispatch ledger + `ack_barrier`, per-screen `CADisplayLink`), native `NSMenu` (`NBMN` v1) + context menus + async `NSOpenPanel`/`NSSavePanel`, `NSTextInputClient` IME, on-demand `NSAccessibility` (`NBAX` v1), and macOS SF Symbol hooks |
 
-### Examples & Benchmarks
+### Examples, Probes & Benchmarks
 
 - `examples/demo` — macOS Metal/CoreText interactive demo with IME text input, live resize, and Metal/SF Symbol/NSPanel validation tests.
-- `examples/workbench` — Flagship fused-titlebar macOS workbench with a second live `Peer` window (variable-height stream + shared Metal `SurfaceQuad`), 100k-row fixed & variable-height `VirtualList`, multiline Chinese IME editor (`Undo`/`Redo`, double/triple-click selection, Tab indent, PageUp/PageDown), real-time Metal `SurfaceQuad` canvases, stale-epoch-safe background streaming, `Cmd+K` Command Palette, native `NSMenu` + context menus + async Open/Save panels, closed-form spring motion, `Cmd+Option+I` non-activating read-only UI Inspector, on-demand `NSAccessibility` (`NBAX` v1), 13 deterministic `--script` replay gates, `--bench-live W0..W7`, and reproducible `NativeBit.app` packaging.
-- `examples/web_preview` — Zero-import `<100KB` `wasm-gc` browser previewer (`97,412` bytes uncompressed, `484` defined functions, `0` imports; Canvas 2D NBFP v1 consumer).
+- `examples/workbench` — Thin macOS executable shell hosting `examples/workbench_app` with a second live `Peer` window (variable-height stream + shared Metal `SurfaceQuad`), native `NSMenu` + context menus + async Open/Save panels, `Cmd+Option+I` non-activating read-only UI Inspector, on-demand `NSAccessibility` (`NBAX` v1), 13 deterministic `--script` replay gates, `--bench-live W0..W7`, and reproducible `NativeBit.app` packaging.
+- `examples/web_preview` — Permanently frozen zero-import `<100KB` `wasm-gc` browser previewer & DCE watchdog (`97,412` bytes uncompressed, `484` defined functions, `0` imports; Canvas 2D NBFP v1 consumer).
+- `examples/win_warp_probe` + `platform/windows/native/` — Phase 4 W-P1 Windows x64 MSVC + headless D3D11 WARP NBFP v1 offscreen probe (`scripts/build_win_warp_probe.py`, enforced on `windows-latest` CI).
+- `examples/web_probe` — Phase 4 W-P2 Web batch packet bridge benchmark (`wasm-gc` UTF-16 vs linear `wasm` vs scalar) and headless Chrome `font_epoch`/`EditContext`/`textarea` fixture (`scripts/run_web_probe.py`).
+- `examples/ios_probe` + `platform/ios_probe/` — Phase 4 I-P1 dual-slice (`IOS` + `IOSSIMULATOR`) MoonBit runtime + `platform/apple/native/` UIKit `.app` & `.xcframework` probe (`scripts/build_ios_probe.py`).
+- `examples/android_spike` + `platform/android_spike/` + `platform/android_text_spike/` — Phase 4 P4.5 Android NDK dual-ABI (`arm64-v8a` + `x86_64`) thin Vulkan 1.1 APK & `StaticLayout` vs `ASystemFontIterator`/HarfBuzz text route benchmark (`scripts/build_android_spike.py`, `scripts/build_android_text_spike.py`).
 - `bench/` — Deterministic PR CI gate + live hardware `W0`–`W7` process-tree runner (`bench/run_bench.py`, `bench/test_run_bench.py`) and peer Electron 35 baseline app (`bench/electron-baseline/`).
 
 ## Implementation Status
@@ -69,7 +81,15 @@ Measured side-by-side on fixed hardware (`Apple M5 Max`, `128 GiB`, `macOS 27.0.
   - **P3.4** (`935ac49` / `2a604a6`) — Done: Static-generic `SurfacePort` + `MockSurfacePort`, `NBEX` kind-3 `SurfaceQuad` + `surfacePSO` + strong-lease Metal 3-slot texture ring + per-consumer `Runtime::poll_surfaces` dirtying + interactive workbench demo.
   - **P3.5** (`1696478`) — Done: Pure `element/` on-demand `NSAccessibility` (`NBAX` v1 72B wire codec, immutable host value store, chunked external staging, monotonic 30-bit revisions, 30s inactivity hysteresis, zero-reentrancy ledger actions with frozen accepted bindings + live inherited `.ax_hidden()` revalidation, 4-backend `ax-tree`, and `test_ax_bridge.m` 13/13; 0 B wasm delta).
   - **P3.6** (`4c19927`) — Done: Second live `Peer` workbench window (variable-height stream + shared Metal `SurfaceQuad`), Opt-2 (`CLOCK_THREAD_CPUTIME_ID` + wall `nb_host_domain_shape_stats`) & Opt-3 (`nb_host_domain_gpu_stats` / `OffscreenTarget::wait_timing` / `MTLDrawable.presentedTime > 0` ring) telemetry, all 13 deterministic `--script` gates, `--bench-live W0..W7` + `bench/run_bench.py` (`ProcessTreeTracker`) + `bench/test_run_bench.py` + `bench/electron-baseline/`, fixed-hardware NativeBit vs Electron 35.0.0 benchmark report, and Opt-1..4 NO-GO decision record (`web_preview.wasm` locked at `97,412 B` / `484` funcs / `0` imports).
-- **Next (Phase 4 — spec frozen in [docs/phase4-spec.md](docs/phase4-spec.md))** — Wave 0 protocol de-macOS-ification & 5-day parallel probes → Wave 1 Windows x64 single-window workbench (D3D11 + DirectWrite + TSF + UIA + WARP CI) & Apple zero-AppKit shared layer → gated Wave 2/3 production Web (`platform/web/`) and iOS/iPadOS → Android bounded Spike (production deferred to Phase 5).
+- **Phase 4 (In Progress — spec & verified evidence in [docs/phase4-spec.md](docs/phase4-spec.md))**:
+  - **Wave 0 · P4.0a + P4.0b** (`842f469`) — Done: De-macOS-ified pure packages (NB Virtual Key Table v1 `vk_*`, host-declared `primary_mod` & Group-2 shell caps, `0 B` mobile/Web `HostCommand` extensions with `metrics_gen`, non-blocking `step_window`, 4-target `examples/workbench_app`), 3-tier C headers (`nb_wire.h` / `nb_host_core.h` / `nb_host_macos.h`) + protocol version handshake, `core-semantic-purity` and 3-OS `wire-abi-parity` (incl. Windows MSVC `cl.exe`).
+  - **Wave 0 · P4.0c Parallel Probes** — Done (all 3 lanes verified in real CI / hardware):
+    - **Windows MSVC + D3D11 WARP (`W-P1`, `526a1a5` / `4945867`)** — Done: GitHub `windows-latest` (`MSVC 14.52.37025`, `SDK 10.0.26100.0`) builds & links `nb_warp_probe.lib` with MoonBit native COFF, renders `160×120` NBFP v1 via headless D3D11 WARP (`9/9` reference pixels at 0 LSB error, byte-identical double run `fnv1a64=5d0653d7dec553f4`).
+    - **Web Batch Bridge & Font-Epoch (`W-P2`, `c96d39e` / `801c14d`)** — Done (Chromium verified; Safari/WebKit pending for P4.3): real 100k `VirtualList` 1,000-frame bench selected Option A `wasm-gc` UTF-16 bulk bridge (`1` crossing/frame, `160.7 KB` gzip vs `243.7 KB` linear `wasm`, p95 `16.7 µs` M5 Max / `44.95 µs` `ubuntu-latest`); headless Chrome `WEB_PROBE_PASS` (`EditContext` + `<textarea>`, deferred `font_epoch` during active `MarkedText`, `discard_ime = 0`). `examples/web_preview.wasm` unchanged at `97,412 B / 484 funcs / 0 imports`.
+    - **iOS Dual-Slice & Simulator (`I-P1`, `04f2cf8` / `9f23a64` / `801c14d`)** — Done (admission gates 1 & 2 verified; signed physical device pending for P4.4): real `workbench_app` + `platform/apple/native/` packaged into `IOS` (`890 KB` stripped) & `IOSSIMULATOR` (`881 KB` stripped) UIKit `.app` & `.xcframework` (`11/11` objects tagged, `0 MACOS`, `0 AppKit`, SHA-256-locked isolated `env.c` patch); verified on GitHub `macos-latest` (`iPhone 17 Pro / iOS 26.5`, `MTLCreateSystemDefaultDevice()` = `Apple_iOS_simulator_GPU`, 2 `Accepted` frames + 8s UIKit launch).
+  - **Wave 1 · P4.2 Apple Zero-AppKit Shared Layer** (`6160492` / `219202e` / `4945867`) — Done: Extracted `platform/apple/native/` with `ImageIO` PNG encoding, lock-free `NbGpuSubmitGate`, `scripts/build_macos_host.sh`, and CI `apple-shared-purity` (`0 AppKit` + `iphonesimulator -Werror`).
+  - **P4.5 Android Bounded Spike** (`b334ec3` / `06926dc` / `840ea71`) — Done (Android 14 `arm64-v8a` emulator verified; physical Adreno/Mali GPU & IME/TalkBack deferred to Phase 5): API 28 zero-patch MoonBit NDK `27.2` dual-ABI build (16 KB page-aligned, `893 KB` dual-ABI / `~445 KB` single-ABI Debug APK), thin Vulkan 1.1 + `glslc` SPIR-V (`9/9` reference pixels at 0 LSB error), `Activity`/`SurfaceView`/`Choreographer`/`InputConnection`, and Route A (`StaticLayout` + `DirectByteBuffer` + `AndroidBitmap_lockPixels`: 0 ART GCs across 1,200 live edits, p95 `< 0.66 ms`, 356/356 exact caret hits) selected over Route B (Android 14 main `NotoColorEmoji.ttf` is COLRv1; NDK `ASystemFontIterator` requires API 29+).
+  - **Next**: **Wave 1 Mainline (`P4.1`)** Windows x64 single-window flagship workbench (`platform/windows/` Win32 + D3D11 + DirectWrite + TSF + UIA + WARP CI + pre-release dual-monitor/second-HWND focus check) → gated **Wave 2/3** production Web (`P4.3`) & iOS/iPadOS (`P4.4`) → Phase 5 Android production.
 
 ## Quick Example
 
@@ -91,12 +111,14 @@ test "basic color and geometry primitives" {
 
 ## Commands
 
-### Pure MoonBit Packages (All 4 Backends)
+### Pure MoonBit Packages (All 4 Backends) & Phase 4 Guardrails
 
 ```sh
-moon check --deny-warn --target all nativebit.mbt cmd/main engine element base
-moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base
-moon test --target all --release -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base
+moon check --deny-warn --target all nativebit.mbt cmd/main engine element base examples/workbench_app
+moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app
+moon test --target all --release -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app
+python3 scripts/check_core_semantic_purity.py
+python3 scripts/check_wire_abi_parity.py
 ```
 
 ### `<100KB wasm-gc` Browser Previewer
@@ -131,4 +153,21 @@ python3 bench/run_bench.py --mode live --out-json _build/bench/phase3_live_resul
 ./scripts/package_macos_app.sh --verify-reproducible
 moon run --target native --release examples/workbench
 moon run --target native --release examples/demo
+```
+
+### Phase 4 Multi-Platform Probes & Android Spike
+
+```sh
+# Windows x64 MSVC + headless D3D11 WARP probe (run in x64 VS developer shell on Windows; type-checks on macOS/Linux)
+python3 scripts/build_win_warp_probe.py
+
+# Web W-P2 batch bridge benchmark (Node 24) + headless Chrome font-epoch / EditContext fixture
+python3 scripts/run_web_probe.py
+
+# iOS I-P1 dual-slice (IOS + IOSSIMULATOR) UIKit .app & .xcframework probe (add --run-sim when Simulator runtime is installed)
+python3 scripts/build_ios_probe.py --build-only
+
+# Android P4.5 NDK dual-ABI thin Vulkan 1.1 APK & text route benchmark APK (add --run-emu with a booted emulator/device)
+python3 scripts/build_android_spike.py --build-only
+python3 scripts/build_android_text_spike.py --build-only
 ```

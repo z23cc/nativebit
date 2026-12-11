@@ -93,6 +93,12 @@
 - **裁剪栈**：深度上限 64，每次 push 与父矩形求交，pop 时恢复父矩形。
 - **读回**：渲染结束时 render pass 把附件转为 `TRANSFER_SRC_OPTIMAL`，`vkCmdCopyImageToBuffer` 拷到 host-visible 缓冲（优先 `HOST_CACHED`，非 coherent 时做 invalidate），再加 `TRANSFER→HOST` buffer barrier，等待 fence（超时 10 s）后 map，紧密拷出 RGBA8（BGRA 格式时交换通道）。
 - **包校验**：与 WARP 的 `validate_packet` 逐条同构：magic/version/flags、viewport 不超过设备 `maxImageDimension2D`、偏移与总长精确、cmd padding 为 0、aux 为 0、clip 栈平衡、quad range 连续、所有 float 有限。严格模式下 `DrawShape` 返回 `UnsupportedFeature`。
+  - 已对照编码器 `engine/packet.mbt` 逐字核对（本机代码审读，非运行期证据）：
+    - 基础包里 `PushClip` 唯一的产生点 `packet.mbt:262` 写 `clip_idx=0U`，圆角裁剪只走 NBEX，因此 w5–w7 恒为 0；
+    - `PopClip` w1–w7、`DrawQuadRange` w3–w7、`quad.reserved`（`off+60`）都写 0；
+    - header flags 只有 `flag_full_clear`；引擎的 `max_clip_depth = 64`。
+
+    C++ 校验器的拒绝条件与引擎自带的 `decode_packet` 一致，所以 caps=0 的 WorkbenchApp 帧不会因保留字被误判为 `Retry`。
   - WorkbenchApp 帧走 `skip_shapes`：`DrawShape` 照常校验并计数后跳过，NBEX sidecar 忽略（因为 caps=0），其余 quad 照常渲染，用于测量离屏首帧耗时。自测还交叉比对 MoonBit `decode_packet` 与 C++ 校验器对同一帧的 cmd 数和 quad 数，两者必须相等。
 
 ## 6. APK 骨架（`platform/android_spike/apk/`）

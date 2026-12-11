@@ -8,9 +8,19 @@ import {
 }
 
 // Values
+pub fn decode_menu_snapshot(FixedArray[Byte]) -> MenuSnapshot raise MenuCodecError
+
 pub fn decode_persist_bundle(String) -> (Int32, String, @engine.UiPersistSlice)?
 
+pub let dialog_spec_magic : UInt32
+
+pub let dialog_spec_version : UInt32
+
 pub fn[Msg] div() -> Element[Msg]
+
+pub fn encode_file_dialog_spec(FileDialogSpec) -> FixedArray[Byte]
+
+pub fn encode_menu_snapshot(MenuSnapshot) -> FixedArray[Byte] raise MenuCodecError
 
 pub fn encode_persist_bundle(Int32, String, @engine.UiPersistSlice) -> String
 
@@ -23,6 +33,16 @@ pub fn[Msg] icon(@engine.IconSource, size_pt? : Float, color? : @nativebit.Color
 pub fn[Msg] layer_stack(Element[Msg], Array[OverlayEntry[Msg]]) -> Element[Msg]
 
 pub fn[Msg] lower(Element[Msg], @engine.FrameArena) -> ActionTable[Msg]
+
+pub let menu_max_items : Int32
+
+pub let menu_max_key_utf8_bytes : Int32
+
+pub let menu_max_title_utf8_bytes : Int32
+
+pub let menu_wire_magic : UInt32
+
+pub let menu_wire_version : UInt32
 
 pub fn[Msg] overlay_entry(UInt64, Element[Msg], phase? : OverlayPhase, modal? : Bool, topmost? : Bool, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, logical_parent_id? : UInt64, anchor_key? : UInt64, placement? : @engine.Placement, gap_pt? : Float, margin_pt? : Float, drag_dx? : Float, drag_dy? : Float, on_dismiss? : (DismissReason) -> Msg, on_exit_done? : Msg) -> OverlayEntry[Msg]
 
@@ -44,6 +64,26 @@ pub fn virtual_list_window(Int32, Int32, Double, Double, overscan? : Int32, stri
 
 // Errors
 #derive(Eq, @debug.Debug)
+pub suberror MenuCodecError {
+  TruncatedHeader
+  BadMagic(UInt32)
+  UnsupportedVersion(UInt32)
+  NonZeroReservedFlags(UInt32)
+  TooManyItems(Int32)
+  TruncatedPayload
+  TrailingBytes(Int32)
+  InvalidItemId(Int32, UInt32)
+  DuplicateItemId(Int32, UInt32)
+  InvalidParentId(Int32, UInt32)
+  InvalidItemKind(Int32, UInt32)
+  InvalidItemFlags(Int32, UInt32)
+  InvalidUtf8(Int32)
+  InvalidShortcut(Int32, String)
+  DuplicateSystemShortcut(Int32, String)
+  TitleTooLong(Int32, Int32)
+}
+
+#derive(Eq, @debug.Debug)
 pub suberror ScriptReplayError {
   ParseFailed(@engine.ScriptParseError)
   DecodeFailed(Int32, @engine.EventDecodeError)
@@ -64,6 +104,7 @@ pub(all) struct ActionEntry[Msg] {
   dismiss : Msg?
   overlay_dismiss : ((DismissReason) -> Msg)?
   overlay_exit_done : Msg?
+  context_menu : ((Float, Float, UInt32) -> Msg)?
 }
 pub fn[Msg] ActionEntry::empty() -> Self[Msg]
 
@@ -72,6 +113,7 @@ pub struct ActionTable[Msg] {
 }
 pub fn[Msg] ActionTable::dispatch_click(Self[Msg], Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_command(Self[Msg], Int32, Int32, UInt32) -> Msg?
+pub fn[Msg] ActionTable::dispatch_context_menu(Self[Msg], Int32, Int32, Float, Float, UInt32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_dismiss(Self[Msg], Int32, Int32) -> Msg?
 pub fn[Msg] ActionTable::dispatch_overlay_dismiss(Self[Msg], Int32, Int32, DismissReason) -> Msg?
 pub fn[Msg] ActionTable::dispatch_overlay_exit_done(Self[Msg], Int32, Int32) -> Msg?
@@ -119,6 +161,23 @@ pub(all) enum CursorKind {
   PointingHand
 }
 
+pub struct DeterministicDialogPort {
+  // private fields
+}
+pub fn DeterministicDialogPort::active_request_for_window(Self, UInt32) -> UInt64?
+pub fn DeterministicDialogPort::begin_file_dialog(Self, UInt32, FileDialogKind, FileDialogSpec) -> Result[UInt64, String]
+pub fn DeterministicDialogPort::cancel_file_dialog(Self, UInt64) -> Bool
+pub fn DeterministicDialogPort::complete_cancelled(Self, UInt64) -> Bool
+pub fn DeterministicDialogPort::complete_failed(Self, UInt64, String) -> Bool
+pub fn DeterministicDialogPort::complete_selected(Self, UInt64, Array[String]) -> Bool
+pub fn DeterministicDialogPort::drain_commands(Self) -> Array[HostCommand]
+pub fn DeterministicDialogPort::is_pending(Self, UInt64) -> Bool
+pub fn DeterministicDialogPort::new() -> Self
+pub fn DeterministicDialogPort::on_window_closed(Self, UInt32) -> Bool
+pub fn DeterministicDialogPort::result_of(Self, UInt64) -> DialogResult?
+pub fn DeterministicDialogPort::spec_of(Self, UInt64) -> (FileDialogKind, FileDialogSpec)?
+pub impl DialogPort for DeterministicDialogPort
+
 #derive(Eq, @debug.Debug)
 pub(all) enum DialogResult {
   Selected(Array[String])
@@ -165,6 +224,7 @@ pub fn[Msg] Element::keymap(Self[Msg], Array[(UInt32, UInt32)], (UInt32) -> Msg)
 pub fn[Msg, Out] Element::map(Self[Msg], (Msg) -> Out) -> Self[Out]
 pub fn[Msg] Element::margin(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::on_click(Self[Msg], Msg) -> Self[Msg]
+pub fn[Msg] Element::on_context_menu(Self[Msg], (Float, Float, UInt32) -> Msg) -> Self[Msg]
 pub fn[Msg] Element::on_dismiss(Self[Msg], Msg) -> Self[Msg]
 pub fn[Msg] Element::on_scroll_settled(Self[Msg], (Float, Float) -> Msg) -> Self[Msg]
 pub fn[Msg] Element::opacity(Self[Msg], Float) -> Self[Msg]
@@ -185,6 +245,25 @@ pub fn[Msg] Element::w(Self[Msg], @engine.Dim) -> Self[Msg]
 pub fn[Msg] Element::w_pt(Self[Msg], Float) -> Self[Msg]
 
 #derive(Eq, @debug.Debug)
+pub(all) enum FileDialogKind {
+  OpenOne
+  OpenMany
+  Save
+}
+pub fn FileDialogKind::to_wire_u32(Self) -> UInt32
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FileDialogSpec {
+  title : String
+  prompt : String
+  default_name : String
+  default_dir : String
+  allowed_extensions : Array[String]
+  can_choose_directories : Bool
+}
+pub fn FileDialogSpec::new(title? : String, prompt? : String, default_name? : String, default_dir? : String, allowed_extensions? : Array[String], can_choose_directories? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) enum HostCommand {
   AppQuitRequested(UInt64)
   MenuCommand(UInt32, UInt64, UInt32)
@@ -197,6 +276,57 @@ pub(all) struct MemoryClipboard {
 }
 pub fn MemoryClipboard::new(initial? : String) -> Self
 pub impl ClipboardPort for MemoryClipboard
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuItemKind {
+  Action
+  Submenu
+  Separator
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuKeyOwner {
+  System
+  Runtime
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuRole {
+  Normal
+  AppQuit
+  AppHide
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MenuRow {
+  id : UInt32
+  parent_id : UInt32
+  kind : MenuItemKind
+  title : String
+  enabled : Bool
+  checked : Bool
+  shortcut : MenuShortcut?
+  role : MenuRole
+}
+pub fn MenuRow::action(UInt32, UInt32, String, enabled? : Bool, checked? : Bool, shortcut? : MenuShortcut, role? : MenuRole) -> Self
+pub fn MenuRow::separator(UInt32, id? : UInt32) -> Self
+pub fn MenuRow::submenu(UInt32, UInt32, String, enabled? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MenuShortcut {
+  key : String
+  modifiers : UInt32
+  owner : MenuKeyOwner
+}
+pub fn MenuShortcut::runtime_only() -> Self
+pub fn MenuShortcut::system(String, UInt32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MenuSnapshot {
+  revision : UInt64
+  items : Array[MenuRow]
+}
+pub fn MenuSnapshot::empty() -> Self
 
 pub struct NoopClipboard {
 }
@@ -280,7 +410,9 @@ pub struct Runtime[State, Msg] {
   // private fields
 }
 pub fn[State, Msg] Runtime::apply_need_full_metrics(Self[State, Msg], Float, Float, Float) -> Unit
+pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] Runtime::apply_standard_edit(Self[State, Msg], StandardEditAction, H, C) -> Bool
 pub fn[State, Msg] Runtime::audit_last_accepted(Self[State, Msg]) -> @engine.AuditReport
+pub fn[State, Msg] Runtime::cancel_pointer_capture(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::cancel_stream(Self[State, Msg], UInt32, UInt64) -> Unit
 pub fn[State, Msg] Runtime::capture_inspector_snapshot(Self[State, Msg]) -> @engine.InspectorSnapshot?
 pub fn[State, Msg] Runtime::close_stream(Self[State, Msg], UInt32) -> Unit
@@ -327,6 +459,14 @@ pub fn[State, Msg] Runtime::stream_total_stats(Self[State, Msg]) -> @engine.Stre
 pub fn[State, Msg, H : HostOutboundPort] Runtime::sync_ime_outbound(Self[State, Msg], H) -> Unit
 
 #derive(Eq, @debug.Debug)
+pub(all) enum StandardEditAction {
+  Cut
+  Copy
+  Paste
+  SelectAll
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum StreamPostResult {
   Accepted
   Dropped
@@ -348,6 +488,11 @@ pub(all) struct TextInputAction[Msg] {
 pub(open) trait ClipboardPort {
   fn get_text(Self) -> String
   fn set_text(Self, String) -> Bool
+}
+
+pub(open) trait DialogPort {
+  fn begin_file_dialog(Self, UInt32, FileDialogKind, FileDialogSpec) -> Result[UInt64, String]
+  fn cancel_file_dialog(Self, UInt64) -> Bool
 }
 
 pub(open) trait HostOutboundPort {

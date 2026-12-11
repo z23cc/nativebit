@@ -434,7 +434,7 @@ jobs:
           /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -I. \
             platform/macos/native/tests/test_f3_key_norm.m \
             _build/macos/nb_host_macos.o _build/macos/nb_text_atlas.o _build/macos/nb_metal_renderer.o \
-            -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics \
+            -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework UniformTypeIdentifiers \
             -o _build/macos/test_f3_key_norm
           _build/macos/test_f3_key_norm
 

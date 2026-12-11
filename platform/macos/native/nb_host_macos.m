@@ -97,6 +97,13 @@
     _menuEndObserver = nil;
     _appDelegate = nil;
     _defaultMainMenu = nil;
+    _menuTarget = nil;
+    _lastKeyPeerWindowId = 0U;
+    _dialogs = [NSMutableDictionary dictionary];
+    _nextDialogReqId = 0ULL;
+    _dialogReqIdExhausted = NO;
+    _reservedDialogSlots = 0U;
+    _testSuppressSheetPresentation = NO;
     _nextQuitToken = 0ULL;
     _pendingQuitToken = 0ULL;
     _authorizedQuitToken = 0ULL;

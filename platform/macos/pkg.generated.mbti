@@ -31,6 +31,7 @@ pub suberror HostError {
   EventPollFailed
   CommandPending
   SavePngFailed
+  DialogBeginFailed
 }
 
 // Types and methods
@@ -40,8 +41,10 @@ pub struct AppContext {
 pub fn AppContext::ack_barrier(Self, UInt64) -> Unit
 pub fn AppContext::active_display_links(Self) -> Int32
 pub fn AppContext::atlas_evictions(Self) -> UInt32
+pub fn AppContext::begin_file_dialog(Self, NativeWindow, @element.FileDialogKind, @element.FileDialogSpec) -> UInt64 raise HostError
 pub fn AppContext::bump_font_epoch(Self) -> UInt32
 pub fn AppContext::bump_icon_epoch(Self) -> UInt32
+pub fn AppContext::cancel_file_dialog(Self, UInt64) -> Bool
 pub fn AppContext::cancel_quit(Self, UInt64) -> Bool
 pub fn AppContext::caps(Self) -> UInt32
 pub fn AppContext::configure_atlas(Self, Int32, Int32) -> Bool
@@ -118,10 +121,13 @@ pub fn NativeWindow::metrics_gen(Self) -> UInt32
 pub fn NativeWindow::new(AppContext, Bytes, Int32, Int32) -> Self raise HostError
 pub fn NativeWindow::new_inspector_panel(AppContext, Bytes, Int32, Int32) -> Self raise HostError
 pub fn NativeWindow::open(AppContext, WindowSpec) -> Self raise HostError
+pub fn NativeWindow::popup_context_menu(Self, @element.MenuSnapshot, Float, Float, UInt32) -> Bool
 pub fn NativeWindow::resource_domain_handle(Self) -> Int64
 pub fn NativeWindow::set_cursor(Self, CursorKind) -> Unit
 pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
 pub fn NativeWindow::set_frame_demand(Self, Bool) -> Unit
+pub fn NativeWindow::set_menu(Self, @element.MenuSnapshot) -> Bool
+pub fn NativeWindow::set_menu_raw(Self, FixedArray[Byte]) -> Bool
 pub fn NativeWindow::set_unified_titlebar(Self, Bool) -> Unit
 pub fn NativeWindow::show(Self) -> Unit
 pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult

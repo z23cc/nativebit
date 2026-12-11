@@ -2325,3 +2325,89 @@ fn Scene::encode_node_ext(
     enc.pop_clip()
   }
 }
+
+///|
+/// Atomically cancel any active pointer capture (including captured rounded-clip snapshot)
+/// and clear hover / hover-latch state before presenting a synchronous native context menu
+/// (`docs/phase3-spec.md` §2.2.1). Returns the previously captured `seq_id` (or `0U`).
+/// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
+pub fn Scene::cancel_active_pointer_and_hover(self : Scene) -> UInt32 {
+  let prev_seq = self.captured_seq_id
+  self.clear_pointer_capture()
+  self.clear_captured_rclip()
+  self.has_pointer_pos = false
+  let _ = self.set_hovered(StableId::invalid())
+  self.clear_hover_latch()
+  prev_seq
+}
+
+///|
+/// Select the single topmost visual `accepted_hits` target at `(x_pt, y_pt)` (respecting
+/// rounded-clip SDF `hit_admits_ext` and overlay interactivity) and bubble strictly along its
+/// ancestor chain within the same layer — never leaking through covered siblings or across
+/// non-modal overlays.
+/// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
+pub fn Scene::hit_test_context_menu_candidates_ext(
+  self : Scene,
+  x_pt : Float,
+  y_pt : Float,
+) -> Array[(StableId, Int32, Int32)] {
+  let x = @nb.sanitize_float(x_pt)
+  let y = @nb.sanitize_float(y_pt)
+  let out : Array[(StableId, Int32, Int32)] = []
+  let has_stack = self.has_layer_stack()
+  let mut top_entry : AcceptedHitEntry? = None
+  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
+    let e = self.accepted_hits[i]
+    if !self.hit_admits_ext(e, x, y) {
+      continue
+    }
+    if has_stack && !self.is_node_interactive_in_stack(e.id) {
+      continue
+    }
+    top_entry = Some(e)
+    break
+  }
+  guard top_entry is Some(hit) else { return out }
+  let top_layer = if has_stack { self.layer_index_of(hit.id) } else { 0 }
+  // Build lookup of accepted entries by StableId so ancestor bubbling strictly uses the
+  // frozen accepted action slots & flags (never reading unaccepted candidate slots).
+  let accepted_by_id : Map[UInt64, AcceptedHitEntry] = Map([])
+  for e in self.accepted_hits {
+    accepted_by_id[pack_stable_id(e.id)] = e
+  }
+  if !self.is_valid(hit.id) {
+    if hit.action_scope >= 0 &&
+      hit.action_slot >= 0 &&
+      (hit.control_flags & ctrl_disabled) == 0U {
+      out.push((hit.id, hit.action_scope, hit.action_slot))
+    }
+    return out
+  }
+  let mut cur = hit.id.idx
+  let mut guard_steps = 0
+  let max_steps = self.alive.length()
+  while cur >= 0 &&
+        cur < self.alive.length() &&
+        self.alive[cur] &&
+        guard_steps < max_steps {
+    let cur_id : StableId = { idx: cur, gen: self.slot_gen[cur], }
+    if has_stack && top_layer > 0 && self.layer_index_of(cur_id) != top_layer {
+      // Never bubble out of a non-modal/modal overlay layer into the stack root or main layer.
+      break
+    }
+    match accepted_by_id.get(pack_stable_id(cur_id)) {
+      Some(ae) =>
+        if ae.action_scope >= 0 &&
+          ae.action_slot >= 0 &&
+          (ae.control_flags & ctrl_disabled) == 0U &&
+          (!has_stack || self.is_node_interactive_in_stack(ae.id)) {
+          out.push((ae.id, ae.action_scope, ae.action_slot))
+        }
+      None => ()
+    }
+    cur = self.parents[cur]
+    guard_steps = guard_steps + 1
+  }
+  out
+}

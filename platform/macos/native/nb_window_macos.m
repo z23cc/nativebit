@@ -1,6 +1,7 @@
 #import "nb_internal.h"
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -175,7 +176,7 @@ static uint64_t nb_ledger_push_event_group(
   return handle;
 }
 
-static uint64_t nb_ledger_push_host_command(
+static uint64_t nb_ledger_push_host_command_ex(
     NbAppContext *app,
     uint32_t kind,
     uint32_t win_id,
@@ -185,13 +186,24 @@ static uint64_t nb_ledger_push_host_command(
     float y_pt,
     uint32_t status,
     NSArray<NSString *> *strings,
-    BOOL is_barrier) {
+    BOOL is_barrier,
+    BOOL consume_dialog_reservation) {
   if (app == nil) {
     return 0ULL;
   }
-  // Reserve capacity BEFORE arming any barrier so a full queue fails cleanly without locking OS pump.
-  if (app.hostCommands.count >= NB_MAX_HOST_COMMANDS) {
-    return 0ULL;
+  if (consume_dialog_reservation) {
+    if (app.reservedDialogSlots > 0U) {
+      app.reservedDialogSlots -= 1U;
+    }
+    if (app.hostCommands.count >= NB_MAX_HOST_COMMANDS) {
+      return 0ULL;
+    }
+  } else {
+    // Reserve capacity BEFORE arming any barrier so a full queue fails cleanly without locking OS pump,
+    // and never encroach on slots pre-reserved for active Pending dialogs.
+    if (app.hostCommands.count + app.reservedDialogSlots >= NB_MAX_HOST_COMMANDS) {
+      return 0ULL;
+    }
   }
   uint64_t handle = app.nextHostCmdHandle;
   if (handle == 0ULL) handle = 1ULL;
@@ -219,6 +231,21 @@ static uint64_t nb_ledger_push_host_command(
   [app.dispatchLedger appendBytes:&entry length:sizeof(entry)];
   nb_post_wake_if_blocking(app);
   return handle;
+}
+
+static uint64_t nb_ledger_push_host_command(
+    NbAppContext *app,
+    uint32_t kind,
+    uint32_t win_id,
+    uint64_t u64_arg0,
+    uint32_t u32_arg0,
+    float x_pt,
+    float y_pt,
+    uint32_t status,
+    NSArray<NSString *> *strings,
+    BOOL is_barrier) {
+  return nb_ledger_push_host_command_ex(
+      app, kind, win_id, u64_arg0, u32_arg0, x_pt, y_pt, status, strings, is_barrier, NO);
 }
 
 static void nb_event_append_pointer(
@@ -664,6 +691,14 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) BOOL swallowingPrimaryGesture;
 @property(nonatomic, assign) uint32_t dragRectsMetricsGen;
 @property(nonatomic, strong) NSMutableArray<NSValue *> *dragRects;
+// Phase 3 P3.2: Per-Peer cached NSMenu bar, active context popup, late-Up suppression, & sheet dialog.
+@property(nonatomic, assign) uint64_t cachedMenuRevision;
+@property(nonatomic, strong) NSMenu *cachedMainMenu;
+@property(nonatomic, assign) uint64_t pendingMenuRevision;
+@property(nonatomic, strong) NSMenu *pendingMainMenu;
+@property(nonatomic, strong) NSMenu *activeContextMenu;
+@property(nonatomic, assign) uint32_t suppressedSecondarySeqId;
+@property(nonatomic, assign) uint64_t activeDialogReqId;
 @end
 
 @interface NbMetalView : NSView <NSTextInputClient>
@@ -1104,6 +1139,22 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   uint8_t wire_btn = nb_wire_button_from_number(buttonNumber);
   NSNumber *key = @(buttonNumber);
   uint32_t seq_id = 0U;
+  if (buttonNumber == 1) {
+    if (phase == 0U) {
+      // Fresh Secondary Down always clears any prior popup late-Up suppression (never swallows next click).
+      ctx.suppressedSecondarySeqId = 0U;
+    } else if (phase == 1U) {
+      if (ctx.activePointerSeqs[key] == nil && ctx.suppressedSecondarySeqId != 0U) {
+        return;
+      }
+    } else if (phase == 2U) {
+      if (ctx.activePointerSeqs[key] == nil && ctx.suppressedSecondarySeqId != 0U) {
+        // Suppress strictly this one late Secondary Up from the popup-triggering press.
+        ctx.suppressedSecondarySeqId = 0U;
+        return;
+      }
+    }
+  }
   if (phase == 0U) { // Down
     seq_id = ctx.app.nextPointerSeqId++;
     if (seq_id == 0U) seq_id = ctx.app.nextPointerSeqId++;
@@ -1877,6 +1928,8 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
   }
 }
 
+static void nb_install_main_menu_for_window(NbWindowContext *ctx);
+
 @implementation NbWindowDelegate
 
 - (void)windowWillStartLiveResize:(NSNotification *)notification {
@@ -1928,7 +1981,20 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
   (void)notification;
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;
+  if (!ctx.isInspectorPanel) {
+    ctx.app.lastKeyPeerWindowId = ctx.windowId;
+    nb_install_main_menu_for_window(ctx);
+  }
   nb_event_append_signal_ex(ctx.app, ctx.windowId, nb_host_now_ns(), 5U, 1U, 0.0f, 0.0f, YES);
+}
+
+- (void)windowWillClose:(NSNotification *)notification {
+  (void)notification;
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx != nil && ctx.activeContextMenu != nil) {
+    [ctx.activeContextMenu cancelTracking];
+    ctx.activeContextMenu = nil;
+  }
 }
 
 - (void)windowDidResignKey:(NSNotification *)notification {
@@ -1996,6 +2062,43 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
 
 @end
 
+static void nb_flush_pending_menus_after_tracking(NbAppContext *app);
+static void nb_dialog_cancel_for_window_destroy(NbAppContext *app, NbWindowContext *ctx);
+static void nb_dialog_cleanup_all_on_app_destroy(NbAppContext *app);
+
+@interface NbMenuItemMeta : NSObject
+@property(nonatomic, assign) uint32_t windowId;
+@property(nonatomic, assign) uint64_t menuRevision;
+@property(nonatomic, assign) uint32_t itemId;
+@property(nonatomic, assign) BOOL isContextMenu;
+@end
+
+@implementation NbMenuItemMeta
+@end
+
+@interface NbMenuTarget : NSObject
+@property(nonatomic, weak) NbAppContext *app;
+- (void)onMenuItem:(id)sender;
+@end
+
+@implementation NbMenuTarget
+- (void)onMenuItem:(id)sender {
+  NbAppContext *app = self.app;
+  if (app == nil || ![sender isKindOfClass:[NSMenuItem class]]) return;
+  NSMenuItem *item = (NSMenuItem *)sender;
+  id rep = item.representedObject;
+  if (![rep isKindOfClass:[NbMenuItemMeta class]]) return;
+  NbMenuItemMeta *meta = (NbMenuItemMeta *)rep;
+  if (meta.windowId != 0U && app.windows[@(meta.windowId)] == nil) {
+    return;
+  }
+  // Enqueue into the 64-bit sequenced dispatch ledger with focus barrier (never call MoonBit synchronously).
+  (void)nb_ledger_push_host_command(
+      app, NB_HOST_CMD_MENU_COMMAND, meta.windowId, meta.menuRevision, meta.itemId,
+      0.0f, 0.0f, 0U, nil, YES);
+}
+@end
+
 static BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
   if (app == nil) {
     return NO;
@@ -2019,11 +2122,17 @@ static BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
   app.appDelegate = del;
   nsapp.delegate = del;
 
+  NbMenuTarget *mTarget = [[NbMenuTarget alloc] init];
+  mTarget.app = app;
+  app.menuTarget = mTarget;
+
   // Minimal default menu bar with App -> Quit (Cmd+Q -> terminate:) so Cmd+Q routes exclusively
   // through applicationShouldTerminate: -> non-modal quit-token handshake.
   NbMainMenu *mainMenu = [[NbMainMenu alloc] initWithTitle:@"MainMenu"];
+  mainMenu.autoenablesItems = NO;
   NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"NativeBit" action:nil keyEquivalent:@""];
   NSMenu *appSub = [[NSMenu alloc] initWithTitle:@"NativeBit"];
+  appSub.autoenablesItems = NO;
   NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit NativeBit"
                                                     action:@selector(terminate:)
                                              keyEquivalent:@"q"];
@@ -2061,6 +2170,9 @@ static BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
                                           a.menuTrackingDepth -= 1;
                                         }
                                         a.inMenuTracking = (a.menuTrackingDepth > 0);
+                                        if (!a.inMenuTracking) {
+                                          nb_flush_pending_menus_after_tracking(a);
+                                        }
                                       }
                                     }];
   app.appBootstrapped = YES;
@@ -2070,6 +2182,7 @@ static BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
 void nb_window_cleanup_app_on_destroy(NbAppContext *app) {
   if (app == nil) return;
   nb_invalidate_all_display_links(app);
+  nb_dialog_cleanup_all_on_app_destroy(app);
   NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
   if (app.menuBeginObserver != nil) {
     [nc removeObserver:app.menuBeginObserver];
@@ -2093,13 +2206,23 @@ void nb_window_cleanup_app_on_destroy(NbAppContext *app) {
     if (app.appDelegate != nil && nsapp.delegate == app.appDelegate) {
       nsapp.delegate = nil;
     }
-    if (app.defaultMainMenu != nil && nsapp.mainMenu == app.defaultMainMenu) {
+    BOOL ownsMainMenu = (app.defaultMainMenu != nil && nsapp.mainMenu == app.defaultMainMenu);
+    if (!ownsMainMenu) {
+      for (NbWindowContext *w in app.windows.allValues) {
+        if (w.cachedMainMenu != nil && nsapp.mainMenu == w.cachedMainMenu) {
+          ownsMainMenu = YES;
+          break;
+        }
+      }
+    }
+    if (ownsMainMenu) {
       nsapp.mainMenu = nil;
     }
     app.ownsForegroundPump = NO;
   }
   app.appDelegate = nil;
   app.defaultMainMenu = nil;
+  app.menuTarget = nil;
 }
 
 uint64_t nb_host_now_ns(void) {
@@ -2339,6 +2462,23 @@ void nb_host_window_destroy(int64_t window_handle) {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     ctx.windowInitialized = NO;
     nb_live_resize_end(ctx);
+    if (ctx.activeContextMenu != nil) {
+      [ctx.activeContextMenu cancelTracking];
+      ctx.activeContextMenu = nil;
+    }
+    if (ctx.app != nil) {
+      // Cancel ONLY a Pending file dialog sheet on this window; NEVER overwrite finalized Selected!
+      nb_dialog_cancel_for_window_destroy(ctx.app, ctx);
+      if (ctx.app.lastKeyPeerWindowId == ctx.windowId) {
+        ctx.app.lastKeyPeerWindowId = 0U;
+      }
+      if (ctx.cachedMainMenu != nil &&
+          [NSApplication sharedApplication].mainMenu == ctx.cachedMainMenu) {
+        [NSApplication sharedApplication].mainMenu = (NSMenu *)ctx.app.defaultMainMenu;
+      }
+      ctx.cachedMainMenu = nil;
+      ctx.pendingMainMenu = nil;
+    }
     if (ctx.titlebarKvoRegistered && ctx.delegate != nil) {
       if (ctx.nsWindow != nil) {
         [ctx.nsWindow removeObserver:ctx.delegate
@@ -2367,7 +2507,8 @@ void nb_host_window_destroy(int64_t window_handle) {
       }
       NSMutableArray<NSNumber *> *deadCmds = [NSMutableArray array];
       for (NSNumber *k in ctx.app.hostCommands) {
-        if (ctx.app.hostCommands[k].windowId == ctx.windowId) {
+        NbHostCommandRecord *crec = ctx.app.hostCommands[k];
+        if (crec.windowId == ctx.windowId && crec.kind != NB_HOST_CMD_DIALOG_COMPLETED) {
           [deadCmds addObject:k];
         }
       }
@@ -3630,5 +3771,777 @@ int32_t nb_host_test_simulate_ime_session(int64_t window_handle) {
       return -6;
     }
     return 4;
+  }
+}
+
+// ============================================================================
+// Phase 3 P3.2: Native NSMenu (app menu bar + context popup) & Non-Blocking File Panels
+// (`docs/phase3-spec.md` §2.2)
+// ============================================================================
+
+static const uint32_t NB_MENU_WIRE_MAGIC = 0x4E424D4EU; // "NBMN"
+static const uint32_t NB_MENU_WIRE_VERSION = 1U;
+static const uint32_t NB_MENU_MAX_ITEMS = 4096U;
+static const uint32_t NB_MENU_MAX_TITLE_UTF8 = 1024U;
+static const uint32_t NB_MENU_MAX_KEY_UTF8 = 16U;
+
+static const uint32_t NB_DIALOG_SPEC_MAGIC = 0x4E424447U; // "NBDG"
+static const uint32_t NB_DIALOG_SPEC_VERSION = 1U;
+static const uint32_t NB_DIALOG_KIND_OPEN_ONE = 1U;
+static const uint32_t NB_DIALOG_KIND_OPEN_MANY = 2U;
+static const uint32_t NB_DIALOG_KIND_SAVE = 3U;
+static const uint32_t NB_DIALOG_STATE_PENDING = 0U;
+static const uint32_t NB_DIALOG_STATE_FINALIZED = 1U;
+static const uint32_t NB_DIALOG_STATUS_CANCELLED = 0U;
+static const uint32_t NB_DIALOG_STATUS_SELECTED = 1U;
+static const uint32_t NB_DIALOG_STATUS_FAILED = 2U;
+
+static inline uint16_t nb_rd_u16_le(const uint8_t *p) {
+  return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static inline uint32_t nb_rd_u32_le(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline uint64_t nb_rd_u64_le(const uint8_t *p) {
+  return (uint64_t)nb_rd_u32_le(p) | ((uint64_t)nb_rd_u32_le(p + 4) << 32);
+}
+
+static BOOL nb_valid_utf8_no_nul(const uint8_t *buf, NSUInteger len) {
+  NSUInteger i = 0U;
+  while (i < len) {
+    uint8_t b0 = buf[i];
+    if (b0 == 0U) {
+      return NO;
+    } else if (b0 < 0x80U) {
+      i += 1U;
+    } else if (b0 >= 0xC2U && b0 <= 0xDFU) {
+      if (i + 1U >= len) return NO;
+      if ((buf[i + 1U] & 0xC0U) != 0x80U) return NO;
+      i += 2U;
+    } else if (b0 >= 0xE0U && b0 <= 0xEFU) {
+      if (i + 2U >= len) return NO;
+      uint8_t b1 = buf[i + 1U];
+      uint8_t b2 = buf[i + 2U];
+      if ((b1 & 0xC0U) != 0x80U || (b2 & 0xC0U) != 0x80U) return NO;
+      if ((b0 == 0xE0U && b1 < 0xA0U) || (b0 == 0xEDU && b1 >= 0xA0U)) return NO;
+      i += 3U;
+    } else if (b0 >= 0xF0U && b0 <= 0xF4U) {
+      if (i + 3U >= len) return NO;
+      uint8_t b1 = buf[i + 1U];
+      uint8_t b2 = buf[i + 2U];
+      uint8_t b3 = buf[i + 3U];
+      if ((b1 & 0xC0U) != 0x80U || (b2 & 0xC0U) != 0x80U || (b3 & 0xC0U) != 0x80U) return NO;
+      if ((b0 == 0xF0U && b1 < 0x90U) || (b0 == 0xF4U && b1 >= 0x90U)) return NO;
+      i += 4U;
+    } else {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+static NSEventModifierFlags nb_ns_mods_from_wire(uint16_t m) {
+  NSEventModifierFlags f = 0;
+  if (m & 1U) f |= NSEventModifierFlagShift;
+  if (m & 2U) f |= NSEventModifierFlagControl;
+  if (m & 4U) f |= NSEventModifierFlagOption;
+  if (m & 8U) f |= NSEventModifierFlagCommand;
+  return f;
+}
+
+static NSMenu *nb_validate_and_build_menu(
+    NbAppContext *app,
+    uint32_t win_id,
+    BOOL is_main_menu,
+    const uint8_t *bytes,
+    int32_t len,
+    uint64_t *out_revision) {
+  if (app == nil || bytes == NULL || len < 24) {
+    return nil;
+  }
+  NSUInteger totalLen = (NSUInteger)len;
+  uint32_t magic = nb_rd_u32_le(bytes + 0);
+  uint32_t ver = nb_rd_u32_le(bytes + 4);
+  uint32_t hdr_flags = nb_rd_u32_le(bytes + 8);
+  uint64_t revision = nb_rd_u64_le(bytes + 12);
+  uint32_t count = nb_rd_u32_le(bytes + 20);
+  if (magic != NB_MENU_WIRE_MAGIC || ver != NB_MENU_WIRE_VERSION ||
+      hdr_flags != 0U || count > NB_MENU_MAX_ITEMS) {
+    return nil;
+  }
+  NSMenu *root = is_main_menu ? [[NbMainMenu alloc] initWithTitle:@"MainMenu"]
+                              : [[NSMenu alloc] initWithTitle:@"ContextMenu"];
+  root.autoenablesItems = NO;
+
+  NSMutableSet<NSNumber *> *seenIds = [NSMutableSet setWithCapacity:count];
+  NSMutableDictionary<NSNumber *, NSMenu *> *submenus =
+      [NSMutableDictionary dictionaryWithCapacity:16];
+  NSMutableSet<NSString *> *seenSysShortcuts = [NSMutableSet set];
+
+  NSUInteger off = 24U;
+  for (uint32_t i = 0U; i < count; i++) {
+    if (off + 16U > totalLen) {
+      return nil;
+    }
+    uint32_t item_id = nb_rd_u32_le(bytes + off + 0);
+    uint32_t parent_id = nb_rd_u32_le(bytes + off + 4);
+    uint8_t kind = bytes[off + 8];
+    uint8_t flags = bytes[off + 9];
+    uint16_t key_mods = nb_rd_u16_le(bytes + off + 10);
+    uint16_t title_len = nb_rd_u16_le(bytes + off + 12);
+    uint16_t key_len = nb_rd_u16_le(bytes + off + 14);
+    off += 16U;
+    if (off + (NSUInteger)title_len + (NSUInteger)key_len > totalLen) {
+      return nil;
+    }
+    if (kind > 2U || (flags & 0xC0U) != 0U) {
+      return nil;
+    }
+    uint32_t role = (uint32_t)((flags >> 4) & 3U);
+    if (role > 2U) {
+      return nil;
+    }
+    NSMenu *parentMenu = nil;
+    if (parent_id == 0U) {
+      parentMenu = root;
+    } else {
+      parentMenu = submenus[@(parent_id)];
+      if (parentMenu == nil) {
+        return nil; // Parent-before-child violation
+      }
+    }
+    if (kind != 2U && item_id == 0U) {
+      return nil;
+    }
+    if (item_id != 0U) {
+      if ([seenIds containsObject:@(item_id)]) {
+        return nil; // Duplicate non-zero ID
+      }
+      [seenIds addObject:@(item_id)];
+    }
+    BOOL enabled = (flags & 1U) != 0U;
+    BOOL checked = (flags & 2U) != 0U;
+    BOOL has_sc = (flags & 4U) != 0U;
+    BOOL sc_sys = (flags & 8U) != 0U;
+    if (kind != 0U && (role != 0U || checked || has_sc || sc_sys)) {
+      return nil;
+    }
+    if (kind == 2U && (enabled || title_len != 0U || key_len != 0U)) {
+      return nil;
+    }
+    if (is_main_menu && parent_id == 0U && kind != 1U) {
+      return nil; // Top-level macOS menu bar items must be Submenus
+    }
+    if (title_len > NB_MENU_MAX_TITLE_UTF8 || key_len > NB_MENU_MAX_KEY_UTF8) {
+      return nil;
+    }
+    const uint8_t *title_ptr = bytes + off;
+    if (!nb_valid_utf8_no_nul(title_ptr, title_len)) {
+      return nil;
+    }
+    NSString *title = @"";
+    if (title_len > 0U) {
+      title = [[NSString alloc] initWithBytes:title_ptr
+                                       length:title_len
+                                     encoding:NSUTF8StringEncoding];
+      if (title == nil) {
+        return nil;
+      }
+    }
+    off += title_len;
+
+    const uint8_t *key_ptr = bytes + off;
+    if (!nb_valid_utf8_no_nul(key_ptr, key_len)) {
+      return nil;
+    }
+    NSString *keyEq = @"";
+    if (key_len > 0U) {
+      keyEq = [[NSString alloc] initWithBytes:key_ptr
+                                       length:key_len
+                                     encoding:NSUTF8StringEncoding];
+      if (keyEq == nil) {
+        return nil;
+      }
+    }
+    off += key_len;
+
+    if (!has_sc) {
+      if (sc_sys || key_mods != 0U || key_len != 0U) {
+        return nil;
+      }
+    } else if (sc_sys) {
+      // Enforce §2.2.1 H2 single-owner whitelist identically to element/menu.mbt:
+      // Cmd-only (key_mods == 8) single ASCII letter in {q, w, h, o, s}; Cmd+M forbidden!
+      if (key_mods != 8U || key_len != 1U) {
+        return nil;
+      }
+      uint8_t kb = key_ptr[0];
+      if (kb >= 'A' && kb <= 'Z') {
+        kb = (uint8_t)(kb + 32U);
+      }
+      if (kb != 'q' && kb != 'w' && kb != 'h' && kb != 'o' && kb != 's') {
+        return nil;
+      }
+      NSString *normKey = [NSString stringWithFormat:@"%c", (char)kb];
+      if ([seenSysShortcuts containsObject:normKey]) {
+        return nil; // H2 duplicate System shortcut rejected
+      }
+      [seenSysShortcuts addObject:normKey];
+      keyEq = normKey;
+    } else {
+      // Runtime-owned shortcut MUST carry empty native keyEquivalent & zero mods.
+      if (key_mods != 0U || key_len != 0U) {
+        return nil;
+      }
+    }
+
+    if (kind == 2U) {
+      [parentMenu addItem:[NSMenuItem separatorItem]];
+    } else if (kind == 1U) {
+      NSMenuItem *subItem = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+      subItem.enabled = enabled;
+      NSMenu *subMenu = [[NSMenu alloc] initWithTitle:title];
+      subMenu.autoenablesItems = NO;
+      [subItem setSubmenu:subMenu];
+      [parentMenu addItem:subItem];
+      submenus[@(item_id)] = subMenu;
+    } else {
+      NSString *effKey = (has_sc && sc_sys) ? keyEq : @"";
+      SEL act = @selector(onMenuItem:);
+      id target = app.menuTarget;
+      if (role == 1U) {
+        act = @selector(terminate:);
+        target = [NSApplication sharedApplication];
+      } else if (role == 2U) {
+        act = @selector(hide:);
+        target = [NSApplication sharedApplication];
+      }
+      NSMenuItem *mi = [[NSMenuItem alloc] initWithTitle:title action:act keyEquivalent:effKey];
+      mi.target = target;
+      mi.enabled = enabled;
+      mi.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
+      if (has_sc && sc_sys) {
+        mi.keyEquivalentModifierMask = nb_ns_mods_from_wire(key_mods);
+      } else {
+        mi.keyEquivalentModifierMask = 0;
+      }
+      if (role == 0U) {
+        NbMenuItemMeta *meta = [[NbMenuItemMeta alloc] init];
+        meta.windowId = win_id;
+        meta.menuRevision = revision;
+        meta.itemId = item_id;
+        meta.isContextMenu = !is_main_menu;
+        mi.representedObject = meta;
+      }
+      [parentMenu addItem:mi];
+    }
+  }
+  if (off != totalLen) {
+    return nil; // Trailing bytes rejected
+  }
+  if (out_revision != NULL) {
+    *out_revision = revision;
+  }
+  return root;
+}
+
+static void nb_install_main_menu_for_window(NbWindowContext *ctx) {
+  if (ctx == nil || ctx.app == nil || ctx.isInspectorPanel || ctx.app.inMenuTracking ||
+      !ctx.app.ownsForegroundPump) {
+    return;
+  }
+  NSMenu *targetMenu = (ctx.cachedMainMenu != nil) ? ctx.cachedMainMenu
+                                                   : (NSMenu *)ctx.app.defaultMainMenu;
+  if (targetMenu != nil && [NSApplication sharedApplication].mainMenu != targetMenu) {
+    [NSApplication sharedApplication].mainMenu = targetMenu;
+  }
+}
+
+static void nb_flush_pending_menus_after_tracking(NbAppContext *app) {
+  if (app == nil || app.inMenuTracking) return;
+  for (NbWindowContext *w in app.windows.allValues) {
+    if (w.pendingMainMenu != nil) {
+      w.cachedMainMenu = w.pendingMainMenu;
+      w.cachedMenuRevision = w.pendingMenuRevision;
+      w.pendingMainMenu = nil;
+      w.pendingMenuRevision = 0ULL;
+    }
+  }
+  NbWindowContext *activePeer = nil;
+  NSWindow *keyWin = [NSApplication sharedApplication].keyWindow;
+  if (keyWin != nil) {
+    for (NbWindowContext *w in app.windows.allValues) {
+      if (!w.isInspectorPanel && w.nsWindow == keyWin) {
+        activePeer = w;
+        break;
+      }
+    }
+  }
+  if (activePeer == nil && app.lastKeyPeerWindowId != 0U) {
+    NbWindowContext *cand = app.windows[@(app.lastKeyPeerWindowId)];
+    if (cand != nil && !cand.isInspectorPanel) {
+      activePeer = cand;
+    }
+  }
+  if (activePeer != nil) {
+    // Always install activePeer.cachedMainMenu ?: app.defaultMainMenu so a Peer without a custom
+    // menu never inherits another Peer's menu after menu tracking ends.
+    nb_install_main_menu_for_window(activePeer);
+  }
+}
+
+int32_t nb_host_menu_set(
+    int64_t window_handle,
+    const uint8_t *menu_bytes,
+    int32_t menu_len) {
+  if (window_handle == 0 || menu_bytes == NULL || menu_len < 24 || g_nb_in_live_resize_tick) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.app == nil || ctx.isInspectorPanel) {
+      return 0;
+    }
+    NbAppContext *app = ctx.app;
+    if (app.menuTarget == nil) {
+      NbMenuTarget *mTarget = [[NbMenuTarget alloc] init];
+      mTarget.app = app;
+      app.menuTarget = mTarget;
+    }
+    uint64_t revision = 0ULL;
+    NSMenu *built = nb_validate_and_build_menu(
+        app, ctx.windowId, YES, menu_bytes, menu_len, &revision);
+    if (built == nil) {
+      // Strict validation failed: retain previous valid menu untouched.
+      return 0;
+    }
+    if (app.inMenuTracking) {
+      // Freeze live NSApp.mainMenu while tracking; apply atomically on NSMenuDidEndTrackingNotification.
+      ctx.pendingMainMenu = built;
+      ctx.pendingMenuRevision = revision;
+      return 1;
+    }
+    ctx.cachedMainMenu = built;
+    ctx.cachedMenuRevision = revision;
+    ctx.pendingMainMenu = nil;
+    ctx.pendingMenuRevision = 0ULL;
+    BOOL shouldInstall = (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow);
+    if (!shouldInstall) {
+      // If no Peer is currently key (e.g., initial setup before show), install if this is the sole Peer.
+      NSUInteger peerCount = 0U;
+      for (NbWindowContext *w in app.windows.allValues) {
+        if (!w.isInspectorPanel) peerCount += 1U;
+      }
+      if (peerCount == 1U) {
+        shouldInstall = YES;
+      }
+    }
+    if (shouldInstall && app.ownsForegroundPump) {
+      [NSApplication sharedApplication].mainMenu = built;
+    }
+    return 1;
+  }
+}
+
+static void nb_prepare_context_menu_popup_state(NbWindowContext *ctx, uint32_t trigger_seq_id) {
+  if (ctx == nil) return;
+  // Arm strict late-Up suppression ONLY if the triggering Secondary press has not yet received Up.
+  NSNumber *activeSec = ctx.activePointerSeqs[@(1)];
+  if (trigger_seq_id != 0U && activeSec != nil && activeSec.unsignedIntValue == trigger_seq_id) {
+    ctx.suppressedSecondarySeqId = trigger_seq_id;
+  } else {
+    ctx.suppressedSecondarySeqId = 0U;
+  }
+  // Clear all active pointer sequences AFTER MoonBit outer Runtime::cancel_pointer_capture().
+  [ctx.activePointerSeqs removeAllObjects];
+  ctx.swallowingPrimaryGesture = NO;
+}
+
+int32_t nb_host_menu_popup(
+    int64_t window_handle,
+    const uint8_t *menu_bytes,
+    int32_t menu_len,
+    float x_pt,
+    float y_pt,
+    uint32_t trigger_seq_id) {
+  if (window_handle == 0 || menu_bytes == NULL || menu_len < 24 || g_nb_in_live_resize_tick) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.app == nil || ctx.nsWindow == nil || ctx.metalView == nil) {
+      return 0;
+    }
+    NbAppContext *app = ctx.app;
+    if (app.menuTarget == nil) {
+      NbMenuTarget *mTarget = [[NbMenuTarget alloc] init];
+      mTarget.app = app;
+      app.menuTarget = mTarget;
+    }
+    uint64_t revision = 0ULL;
+    NSMenu *popup = nb_validate_and_build_menu(
+        app, ctx.windowId, NO, menu_bytes, menu_len, &revision);
+    if (popup == nil) {
+      return 0;
+    }
+    nb_prepare_context_menu_popup_state(ctx, trigger_seq_id);
+
+    float sx = isfinite(x_pt) ? x_pt : 0.0f;
+    float sy = isfinite(y_pt) ? y_pt : 0.0f;
+    ctx.activeContextMenu = popup;
+    app.menuTrackingDepth += 1;
+    app.inMenuTracking = YES;
+    (void)[popup popUpMenuPositioningItem:nil
+                               atLocation:NSMakePoint((CGFloat)sx, (CGFloat)sy)
+                                   inView:ctx.metalView];
+    if (ctx.activeContextMenu == popup) {
+      ctx.activeContextMenu = nil;
+    }
+    if (app.menuTrackingDepth > 0) {
+      app.menuTrackingDepth -= 1;
+    }
+    app.inMenuTracking = (app.menuTrackingDepth > 0);
+    if (!app.inMenuTracking) {
+      nb_flush_pending_menus_after_tracking(app);
+    }
+    return 1;
+  }
+}
+
+// --- Non-Blocking NSOpenPanel / NSSavePanel Sheets (AppContext-owned results) ---
+
+@interface NbDialogRecord : NSObject
+@property(nonatomic, assign) uint64_t reqId;
+@property(nonatomic, assign) uint32_t windowId;
+@property(nonatomic, assign) uint32_t kind;
+@property(nonatomic, assign) uint32_t state;  // NB_DIALOG_STATE_*
+@property(nonatomic, assign) uint32_t status; // NB_DIALOG_STATUS_*
+@property(nonatomic, assign) uint64_t completionToken;
+@property(nonatomic, copy) NSArray<NSString *> *paths;
+@property(nonatomic, strong) NSSavePanel *panel;
+@end
+
+@implementation NbDialogRecord
+@end
+
+static BOOL nb_dialog_finalize_internal(
+    NbAppContext *app,
+    NbDialogRecord *rec,
+    uint32_t status,
+    NSArray<NSString *> *paths,
+    BOOL end_sheet_if_attached) {
+  if (app == nil || rec == nil || rec.state != NB_DIALOG_STATE_PENDING) {
+    return NO;
+  }
+  rec.state = NB_DIALOG_STATE_FINALIZED;
+  rec.status = status;
+  rec.paths = (paths != nil) ? [paths copy] : @[];
+  rec.completionToken += 1ULL;
+  NSSavePanel *panel = rec.panel;
+  rec.panel = nil;
+  NbWindowContext *hostWin = app.windows[@(rec.windowId)];
+  if (hostWin != nil) {
+    if (hostWin.activeDialogReqId == rec.reqId) {
+      hostWin.activeDialogReqId = 0ULL;
+    }
+    if (end_sheet_if_attached && panel != nil && hostWin.nsWindow != nil) {
+      [hostWin.nsWindow endSheet:panel returnCode:NSModalResponseCancel];
+    }
+  }
+  // Enqueue app-global (win_id=0) terminal DialogCompleted using the pre-reserved ledger slot,
+  // so host window destruction can NEVER drop or overwrite a finalized Selected result!
+  (void)nb_ledger_push_host_command_ex(
+      app, NB_HOST_CMD_DIALOG_COMPLETED, 0U, rec.reqId, 0U, 0.0f, 0.0f,
+      status, nil, YES, YES);
+  return YES;
+}
+
+static void nb_dialog_cancel_for_window_destroy(NbAppContext *app, NbWindowContext *ctx) {
+  if (app == nil || ctx == nil || ctx.activeDialogReqId == 0ULL) return;
+  uint64_t reqId = ctx.activeDialogReqId;
+  ctx.activeDialogReqId = 0ULL;
+  NbDialogRecord *rec = (NbDialogRecord *)app.dialogs[@(reqId)];
+  if (rec != nil && rec.state == NB_DIALOG_STATE_PENDING) {
+    (void)nb_dialog_finalize_internal(app, rec, NB_DIALOG_STATUS_CANCELLED, nil, YES);
+  }
+}
+
+static void nb_dialog_cleanup_all_on_app_destroy(NbAppContext *app) {
+  if (app == nil) return;
+  for (NSNumber *k in app.dialogs.allKeys) {
+    NbDialogRecord *rec = (NbDialogRecord *)app.dialogs[k];
+    if (rec != nil && rec.state == NB_DIALOG_STATE_PENDING) {
+      rec.completionToken += 1ULL;
+      rec.state = NB_DIALOG_STATE_FINALIZED;
+      NbWindowContext *hostWin = app.windows[@(rec.windowId)];
+      if (hostWin != nil && hostWin.nsWindow != nil && rec.panel != nil) {
+        [hostWin.nsWindow endSheet:rec.panel returnCode:NSModalResponseCancel];
+      }
+      rec.panel = nil;
+    }
+  }
+  [app.dialogs removeAllObjects];
+  app.reservedDialogSlots = 0U;
+}
+
+static BOOL nb_read_len_prefixed_utf8(
+    const uint8_t *buf, NSUInteger totalLen, NSUInteger *ioOff, NSString **outStr) {
+  if (*ioOff + 4U > totalLen) return NO;
+  uint32_t slen = nb_rd_u32_le(buf + *ioOff);
+  *ioOff += 4U;
+  if (slen > 65536U || *ioOff + (NSUInteger)slen > totalLen) return NO;
+  if (!nb_valid_utf8_no_nul(buf + *ioOff, slen)) return NO;
+  NSString *s = @"";
+  if (slen > 0U) {
+    s = [[NSString alloc] initWithBytes:(buf + *ioOff)
+                                 length:slen
+                               encoding:NSUTF8StringEncoding];
+    if (s == nil) return NO;
+  }
+  *ioOff += slen;
+  if (outStr != NULL) *outStr = s;
+  return YES;
+}
+
+uint64_t nb_host_dialog_begin(
+    int64_t app_handle,
+    int64_t window_handle,
+    uint32_t kind,
+    const uint8_t *spec_bytes,
+    int32_t spec_len) {
+  if (app_handle == 0 || window_handle == 0 || spec_bytes == NULL || spec_len < 16 ||
+      g_nb_in_live_resize_tick) {
+    return 0ULL;
+  }
+  if (kind != NB_DIALOG_KIND_OPEN_ONE && kind != NB_DIALOG_KIND_OPEN_MANY &&
+      kind != NB_DIALOG_KIND_SAVE) {
+    return 0ULL;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.app != app || ctx.nsWindow == nil || ctx.isInspectorPanel) {
+      return 0ULL;
+    }
+    // Enforce at most 1 active sheet per host window and pre-reserve an undroppable terminal slot.
+    if (ctx.activeDialogReqId != 0ULL) {
+      return 0ULL;
+    }
+    if (app.hostCommands.count + app.reservedDialogSlots >= NB_MAX_HOST_COMMANDS) {
+      return 0ULL;
+    }
+
+    NSUInteger totalLen = (NSUInteger)spec_len;
+    if (nb_rd_u32_le(spec_bytes + 0) != NB_DIALOG_SPEC_MAGIC ||
+        nb_rd_u32_le(spec_bytes + 4) != NB_DIALOG_SPEC_VERSION) {
+      return 0ULL;
+    }
+    uint32_t flags = nb_rd_u32_le(spec_bytes + 8);
+    if ((flags & ~1U) != 0U) {
+      return 0ULL;
+    }
+    BOOL canChooseDirs = (flags & 1U) != 0U;
+    uint32_t extCount = nb_rd_u32_le(spec_bytes + 12);
+    if (extCount > 128U) {
+      return 0ULL;
+    }
+    NSUInteger off = 16U;
+    NSString *title = nil;
+    NSString *prompt = nil;
+    NSString *defaultName = nil;
+    NSString *defaultDir = nil;
+    if (!nb_read_len_prefixed_utf8(spec_bytes, totalLen, &off, &title) ||
+        !nb_read_len_prefixed_utf8(spec_bytes, totalLen, &off, &prompt) ||
+        !nb_read_len_prefixed_utf8(spec_bytes, totalLen, &off, &defaultName) ||
+        !nb_read_len_prefixed_utf8(spec_bytes, totalLen, &off, &defaultDir)) {
+      return 0ULL;
+    }
+    NSMutableArray<NSString *> *exts = [NSMutableArray arrayWithCapacity:extCount];
+    for (uint32_t i = 0U; i < extCount; i++) {
+      NSString *ext = nil;
+      if (!nb_read_len_prefixed_utf8(spec_bytes, totalLen, &off, &ext)) {
+        return 0ULL;
+      }
+      if (ext.length > 0U) {
+        [exts addObject:ext];
+      }
+    }
+    if (off != totalLen) {
+      return 0ULL;
+    }
+
+    if (app.dialogReqIdExhausted || app.nextDialogReqId == UINT64_MAX) {
+      app.dialogReqIdExhausted = YES;
+      return 0ULL;
+    }
+    uint64_t reqId = app.nextDialogReqId + 1ULL;
+    app.nextDialogReqId = reqId;
+    if (reqId == UINT64_MAX) {
+      app.dialogReqIdExhausted = YES;
+    }
+    app.reservedDialogSlots += 1U;
+
+    NbDialogRecord *rec = [[NbDialogRecord alloc] init];
+    rec.reqId = reqId;
+    rec.windowId = ctx.windowId;
+    rec.kind = kind;
+    rec.state = NB_DIALOG_STATE_PENDING;
+    rec.status = NB_DIALOG_STATUS_CANCELLED;
+    rec.completionToken = 1ULL;
+    rec.paths = @[];
+    app.dialogs[@(reqId)] = rec;
+    ctx.activeDialogReqId = reqId;
+
+    if (app.testSuppressSheetPresentation) {
+      // Headless unit test mode: keeps full Pending record & reservation without spawning GUI sheet.
+      return reqId;
+    }
+
+    NSSavePanel *panel = nil;
+    if (kind == NB_DIALOG_KIND_SAVE) {
+      panel = [NSSavePanel savePanel];
+    } else {
+      NSOpenPanel *op = [NSOpenPanel openPanel];
+      op.canChooseFiles = YES;
+      op.canChooseDirectories = canChooseDirs;
+      op.allowsMultipleSelection = (kind == NB_DIALOG_KIND_OPEN_MANY);
+      panel = op;
+    }
+    if (panel == nil) {
+      (void)nb_dialog_finalize_internal(app, rec, NB_DIALOG_STATUS_FAILED, @[@"panel_alloc_failed"], NO);
+      return reqId;
+    }
+    if (title.length > 0U) panel.title = title;
+    if (prompt.length > 0U) panel.prompt = prompt;
+    if (defaultName.length > 0U) panel.nameFieldStringValue = defaultName;
+    if (defaultDir.length > 0U) {
+      panel.directoryURL = [NSURL fileURLWithPath:defaultDir isDirectory:YES];
+    }
+    if (exts.count > 0U) {
+      NSMutableArray<UTType *> *utTypes = [NSMutableArray arrayWithCapacity:exts.count];
+      for (NSString *ext in exts) {
+        UTType *ut = [UTType typeWithFilenameExtension:ext];
+        if (ut != nil) {
+          [utTypes addObject:ut];
+        }
+      }
+      if (utTypes.count > 0U) {
+        panel.allowedContentTypes = utTypes;
+      }
+    }
+    rec.panel = panel;
+
+    __weak NbAppContext *weakApp = app;
+    uint64_t expectedToken = rec.completionToken;
+    [panel beginSheetModalForWindow:ctx.nsWindow
+                  completionHandler:^(NSModalResponse resp) {
+                    NbAppContext *strongApp = weakApp;
+                    if (strongApp == nil) return;
+                    NbDialogRecord *r = (NbDialogRecord *)strongApp.dialogs[@(reqId)];
+                    if (r == nil || r.state != NB_DIALOG_STATE_PENDING ||
+                        r.completionToken != expectedToken) {
+                      return; // Discard stale/superseded AppKit callback
+                    }
+                    if (resp == NSModalResponseOK) {
+                      NSMutableArray<NSString *> *selected = [NSMutableArray array];
+                      if (r.kind == NB_DIALOG_KIND_SAVE) {
+                        if (panel.URL != nil && panel.URL.path != nil) {
+                          [selected addObject:panel.URL.path];
+                        }
+                      } else {
+                        NSOpenPanel *op = (NSOpenPanel *)panel;
+                        for (NSURL *u in op.URLs) {
+                          if (u.path != nil) {
+                            [selected addObject:u.path];
+                          }
+                        }
+                      }
+                      (void)nb_dialog_finalize_internal(
+                          strongApp, r, NB_DIALOG_STATUS_SELECTED, selected, NO);
+                    } else {
+                      (void)nb_dialog_finalize_internal(
+                          strongApp, r, NB_DIALOG_STATUS_CANCELLED, nil, NO);
+                    }
+                  }];
+    return reqId;
+  }
+}
+
+int32_t nb_host_dialog_cancel(int64_t app_handle, uint64_t req_id) {
+  if (app_handle == 0 || req_id == 0ULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbDialogRecord *rec = (NbDialogRecord *)app.dialogs[@(req_id)];
+    if (rec == nil || rec.state != NB_DIALOG_STATE_PENDING) {
+      // Never overwrite an already-finalized Selected/Failed result!
+      return 0;
+    }
+    return nb_dialog_finalize_internal(app, rec, NB_DIALOG_STATUS_CANCELLED, nil, YES) ? 1 : 0;
+  }
+}
+
+int32_t nb_host_dialog_read(
+    int64_t app_handle,
+    uint64_t req_id,
+    uint32_t *out_status,
+    uint32_t *out_count,
+    uint8_t *out_str_buf,
+    int32_t str_cap,
+    int32_t *out_str_bytes) {
+  if (out_str_bytes != NULL) *out_str_bytes = 0;
+  if (out_status != NULL) *out_status = 0U;
+  if (out_count != NULL) *out_count = 0U;
+  if (app_handle == 0 || req_id == 0ULL || str_cap < 0) {
+    return NB_POLL_ERROR;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbDialogRecord *rec = (NbDialogRecord *)app.dialogs[@(req_id)];
+    if (rec == nil || rec.state != NB_DIALOG_STATE_FINALIZED) {
+      return 0;
+    }
+    NSMutableData *packed = [NSMutableData data];
+    for (NSString *s in rec.paths) {
+      NSData *u8 = [s dataUsingEncoding:NSUTF8StringEncoding];
+      uint32_t slen = (u8 != nil) ? (uint32_t)u8.length : 0U;
+      nb_append_u32_le(packed, slen);
+      if (slen > 0U) {
+        [packed appendData:u8];
+      }
+    }
+    if (packed.length > (NSUInteger)INT32_MAX) {
+      return NB_POLL_ERROR;
+    }
+    if (out_str_bytes != NULL) {
+      *out_str_bytes = (int32_t)packed.length;
+    }
+    if (out_status != NULL) {
+      *out_status = rec.status;
+    }
+    if (out_count != NULL) {
+      *out_count = (uint32_t)rec.paths.count;
+    }
+    if (packed.length > (NSUInteger)str_cap) {
+      return NB_POLL_BUFFER_TOO_SMALL;
+    }
+    if (packed.length > 0U && out_str_buf != NULL) {
+      memcpy(out_str_buf, packed.bytes, packed.length);
+    }
+    return 1;
+  }
+}
+
+void nb_host_dialog_release(int64_t app_handle, uint64_t req_id) {
+  if (app_handle == 0 || req_id == 0ULL) return;
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbDialogRecord *rec = (NbDialogRecord *)app.dialogs[@(req_id)];
+    if (rec != nil && rec.state == NB_DIALOG_STATE_FINALIZED) {
+      [app.dialogs removeObjectForKey:@(req_id)];
+    }
   }
 }

@@ -200,6 +200,13 @@ typedef struct {
 @property(nonatomic, strong) id menuEndObserver;
 @property(nonatomic, strong) id appDelegate;
 @property(nonatomic, strong) id defaultMainMenu;
+@property(nonatomic, strong) id menuTarget;
+@property(nonatomic, assign) uint32_t lastKeyPeerWindowId;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *dialogs;
+@property(nonatomic, assign) uint64_t nextDialogReqId;
+@property(nonatomic, assign) BOOL dialogReqIdExhausted;
+@property(nonatomic, assign) NSUInteger reservedDialogSlots;
+@property(nonatomic, assign) BOOL testSuppressSheetPresentation;
 @property(nonatomic, assign) uint64_t nextQuitToken;
 @property(nonatomic, assign) uint64_t pendingQuitToken;
 @property(nonatomic, assign) uint64_t authorizedQuitToken;

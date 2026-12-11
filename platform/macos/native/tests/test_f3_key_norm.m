@@ -956,7 +956,380 @@ int main(void) {
       assert(app.barrierPendingSerial == 0ULL);
     }
 
-    printf("F3_AND_P31_HOST_TEST_PASS (22/22)\n");
+    // 23. P3.2: NSMenu binary validation (retain old on error), H2 single-owner / Cmd+M dedup,
+    //     IME hasMarkedText guard, single MenuCommand delivery, and tracking-time freeze.
+    {
+      NbAppContext *app = make_test_app();
+      app.ownsForegroundPump = YES;
+      NbWindowContext *ctx = make_test_window_ctx(app);
+      ctx.windowId = 1U;
+      ctx.nsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                                 styleMask:NSWindowStyleMaskTitled
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+      ctx.nsWindow.releasedWhenClosed = NO;
+      app.windows[@(1U)] = ctx;
+      int64_t appH = (int64_t)(uintptr_t)(__bridge void *)app;
+      int64_t winH = (int64_t)(uintptr_t)(__bridge void *)ctx;
+
+      // Helper builder for valid NBMN v1 menu bar
+      NSMutableData *good = [NSMutableData data];
+      nb_append_u32_le(good, NB_MENU_WIRE_MAGIC);
+      nb_append_u32_le(good, NB_MENU_WIRE_VERSION);
+      nb_append_u32_le(good, 0U);
+      nb_append_u64_le(good, 10ULL); // revision = 10
+      nb_append_u32_le(good, 7U);    // 7 rows
+      // Row 0: Submenu 1 "NativeBit"
+      nb_append_u32_le(good, 1U); nb_append_u32_le(good, 0U);
+      { uint8_t kf[2] = {1U, 1U}; [good appendBytes:kf length:2]; }
+      nb_append_u16_le(good, 0U); nb_append_u16_le(good, 9U); nb_append_u16_le(good, 0U);
+      [good appendBytes:"NativeBit" length:9];
+      // Row 1: Action 2 "Quit" (role=AppQuit(1<<4), enabled=1, has_sc=4, sys=8 => 0x1D), Cmd+q
+      nb_append_u32_le(good, 2U); nb_append_u32_le(good, 1U);
+      { uint8_t kf[2] = {0U, 0x1DU}; [good appendBytes:kf length:2]; }
+      nb_append_u16_le(good, 8U); nb_append_u16_le(good, 4U); nb_append_u16_le(good, 1U);
+      [good appendBytes:"Quit" length:4]; [good appendBytes:"q" length:1];
+      // Row 2: Submenu 10 "File"
+      nb_append_u32_le(good, 10U); nb_append_u32_le(good, 0U);
+      { uint8_t kf[2] = {1U, 1U}; [good appendBytes:kf length:2]; }
+      nb_append_u16_le(good, 0U); nb_append_u16_le(good, 4U); nb_append_u16_le(good, 0U);
+      [good appendBytes:"File" length:4];
+      // Row 3: Action 11 "Open" (enabled=1, has_sc=4, sys=8 => 0x0D), Cmd+o
+      nb_append_u32_le(good, 11U); nb_append_u32_le(good, 10U);
+      { uint8_t kf[2] = {0U, 0x0DU}; [good appendBytes:kf length:2]; }
+      nb_append_u16_le(good, 8U); nb_append_u16_le(good, 4U); nb_append_u16_le(good, 1U);
+      [good appendBytes:"Open" length:4]; [good appendBytes:"o" length:1];
+      // Row 4: Separator under 10
+      nb_append_u32_le(good, 0U); nb_append_u32_le(good, 10U);
+      { uint8_t kf[2] = {2U, 0U}; [good appendBytes:kf length:2]; }
+      nb_append_u16_le(good, 0U); nb_append_u16_le(good, 0U); nb_append_u16_le(good, 0U);
+      // Row 5: Action 12 "Toggle Menu" (Runtime shortcut: enabled=1, has_sc=4, sys=0 => 0x05, empty key)
+      nb_append_u32_le(good, 12U); nb_append_u32_le(good, 10U);
+      { uint8_t kf[2] = {0U, 0x05U}; [good appendBytes:kf length:2]; }
+      nb_append_u16_le(good, 0U); nb_append_u16_le(good, 11U); nb_append_u16_le(good, 0U);
+      [good appendBytes:"Toggle Menu" length:11];
+      // Row 6: Action 13 "Disabled" (enabled=0, checked=2 => 0x02)
+      nb_append_u32_le(good, 13U); nb_append_u32_le(good, 10U);
+      { uint8_t kf[2] = {0U, 0x02U}; [good appendBytes:kf length:2]; }
+      nb_append_u16_le(good, 0U); nb_append_u16_le(good, 8U); nb_append_u16_le(good, 0U);
+      [good appendBytes:"Disabled" length:8];
+
+      assert(nb_host_menu_set(winH, (const uint8_t *)good.bytes, (int32_t)good.length) == 1);
+      NSMenu *installed = ctx.cachedMainMenu;
+      assert(installed != nil && [installed isKindOfClass:[NbMainMenu class]]);
+      assert(ctx.cachedMenuRevision == 10ULL);
+      assert(installed.autoenablesItems == NO);
+      assert(installed.itemArray.count == 2);
+      NSMenu *fileSub = installed.itemArray[1].submenu;
+      assert(fileSub != nil && fileSub.autoenablesItems == NO && fileSub.itemArray.count == 4);
+      NSMenuItem *openItem = fileSub.itemArray[0];
+      assert([openItem.keyEquivalent isEqualToString:@"o"]);
+      assert(openItem.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+      assert(fileSub.itemArray[1].isSeparatorItem);
+      NSMenuItem *rtItem = fileSub.itemArray[2];
+      assert([rtItem.keyEquivalent isEqualToString:@""] && rtItem.keyEquivalentModifierMask == 0);
+      NSMenuItem *disItem = fileSub.itemArray[3];
+      assert(disItem.enabled == NO && disItem.state == NSControlStateValueOn);
+
+      // Corrupt bytes (trailing byte) MUST fail and retain previous valid menu untouched!
+      NSMutableData *bad = [good mutableCopy];
+      uint8_t zero = 0;
+      [bad appendBytes:&zero length:1];
+      assert(nb_host_menu_set(winH, (const uint8_t *)bad.bytes, (int32_t)bad.length) == 0);
+      assert(ctx.cachedMainMenu == installed && ctx.cachedMenuRevision == 10ULL);
+
+      // Invoke Open item target -> enqueues SINGLE MenuCommand(win=1, rev=10, item=11) with barrier!
+      [(NbMenuTarget *)app.menuTarget onMenuItem:openItem];
+      NbDispatchEntry entries[4];
+      assert(nb_host_peek_dispatch(appH, 0, entries, 4) == 1);
+      assert(entries[0].channel == NB_DISPATCH_CHAN_HOST_CMD && entries[0].barrier_serial != 0ULL);
+      uint32_t m4[4] = {0}; uint64_t u64v = 0ULL; float xy2[2] = {0}; uint8_t sb[64]; int32_t sbl = 0;
+      assert(nb_host_take_host_command(appH, entries[0].payload_handle, m4, &u64v, xy2, sb, 64, &sbl) == 1);
+      assert(m4[0] == NB_HOST_CMD_MENU_COMMAND && m4[1] == 1U && m4[2] == 11U && u64v == 10ULL);
+      nb_host_consume_dispatch_entry(appH, entries[0].channel, entries[0].payload_handle);
+      nb_host_ack_barrier(appH, entries[0].barrier_serial);
+
+      // Tracking-time freeze: while inMenuTracking==YES, new revision 11 stages into pendingMainMenu!
+      NSMutableData *rev11 = [good mutableCopy];
+      uint64_t r11 = 11ULL;
+      [rev11 replaceBytesInRange:NSMakeRange(12, 8) withBytes:&r11];
+      app.inMenuTracking = YES;
+      app.menuTrackingDepth = 1;
+      assert(nb_host_menu_set(winH, (const uint8_t *)rev11.bytes, (int32_t)rev11.length) == 1);
+      assert(ctx.cachedMenuRevision == 10ULL && ctx.pendingMenuRevision == 11ULL);
+      app.menuTrackingDepth = 0;
+      app.inMenuTracking = NO;
+      nb_flush_pending_menus_after_tracking(app);
+      assert(ctx.cachedMenuRevision == 11ULL && ctx.pendingMainMenu == nil);
+      ctx.nsWindow = nil;
+    }
+
+    // 24. P3.2: Context menu activePointerSeqs clear + strict (window, Secondary, trigger_seq_id)
+    //     late-Up suppression never swallows the next right-click or left-click.
+    {
+      NbAppContext *app = make_test_app();
+      NbWindowContext *ctx = make_test_window_ctx(app);
+      ctx.windowId = 1U;
+      NbMetalView *view = [[NbMetalView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+      view.winCtx = ctx;
+      ctx.metalView = view;
+      app.windows[@(1U)] = ctx;
+
+      // Hold left mouse (seq=1), press right mouse (seq=2)
+      NSEvent *ld = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                       location:NSMakePoint(10, 10)
+                                  modifierFlags:0 timestamp:1.0 windowNumber:0 context:nil
+                                    eventNumber:1 clickCount:1 pressure:1.0];
+      NSEvent *rd = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown
+                                       location:NSMakePoint(20, 20)
+                                  modifierFlags:0 timestamp:1.1 windowNumber:0 context:nil
+                                    eventNumber:2 clickCount:1 pressure:1.0];
+      NSEvent *rdrag = [NSEvent mouseEventWithType:NSEventTypeRightMouseDragged
+                                          location:NSMakePoint(22, 22)
+                                     modifierFlags:0 timestamp:1.2 windowNumber:0 context:nil
+                                       eventNumber:3 clickCount:1 pressure:1.0];
+      NSEvent *ru = [NSEvent mouseEventWithType:NSEventTypeRightMouseUp
+                                       location:NSMakePoint(22, 22)
+                                  modifierFlags:0 timestamp:1.3 windowNumber:0 context:nil
+                                    eventNumber:4 clickCount:1 pressure:0.0];
+      [view enqueuePointerFromEvent:ld phase:0U buttonNumber:0 useActiveSeq:YES];
+      [view enqueuePointerFromEvent:rd phase:0U buttonNumber:1 useActiveSeq:YES];
+      uint32_t secSeq = ctx.activePointerSeqs[@(1)].unsignedIntValue;
+      assert(ctx.activePointerSeqs.count == 2 && secSeq != 0U);
+
+      // Simulate outer Runtime::cancel_pointer_capture() followed by native popup preparation
+      nb_prepare_context_menu_popup_state(ctx, secSeq);
+      assert(ctx.activePointerSeqs.count == 0);
+      assert(ctx.suppressedSecondarySeqId == secSeq);
+
+      NSUInteger ledgerBefore = app.dispatchLedger.length;
+      // Late Secondary Drag + Up MUST be suppressed!
+      [view enqueuePointerFromEvent:rdrag phase:1U buttonNumber:1 useActiveSeq:YES];
+      [view enqueuePointerFromEvent:ru phase:2U buttonNumber:1 useActiveSeq:YES];
+      assert(app.dispatchLedger.length == ledgerBefore);
+      assert(ctx.suppressedSecondarySeqId == 0U);
+
+      // Next fresh right-click Down + Up MUST NOT be swallowed!
+      [view enqueuePointerFromEvent:rd phase:0U buttonNumber:1 useActiveSeq:YES];
+      [view enqueuePointerFromEvent:ru phase:2U buttonNumber:1 useActiveSeq:YES];
+      assert(app.dispatchLedger.length == ledgerBefore + 2U * sizeof(NbDispatchEntry));
+
+      // Case B: AppKit swallowed the old rightMouseUp internally -> fresh rightMouseDown clears
+      // suppression and delivers BOTH the new Down and its matching Up!
+      ctx.suppressedSecondarySeqId = 99U;
+      NSUInteger ledgerB = app.dispatchLedger.length;
+      [view enqueuePointerFromEvent:rd phase:0U buttonNumber:1 useActiveSeq:YES];
+      assert(ctx.suppressedSecondarySeqId == 0U);
+      [view enqueuePointerFromEvent:ru phase:2U buttonNumber:1 useActiveSeq:YES];
+      assert(app.dispatchLedger.length == ledgerB + 2U * sizeof(NbDispatchEntry));
+    }
+
+    // 25. P3.2: Non-blocking file dialogs — single active sheet/window, reserved terminal slot,
+    //     window destroy cancels ONLY Pending (preserves finalized Selected!), stale callback ignored,
+    //     and nb_host_dialog_read (-2 exact retry) + nb_host_dialog_release lifecycle.
+    {
+      NbAppContext *app = make_test_app();
+      app.testSuppressSheetPresentation = YES;
+      int64_t appH = (int64_t)(uintptr_t)(__bridge void *)app;
+
+      NbWindowContext *winA = make_test_window_ctx(app);
+      winA.windowId = 1U;
+      winA.nsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 120)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+      winA.nsWindow.releasedWhenClosed = NO;
+      app.windows[@(1U)] = winA;
+
+      NbWindowContext *winB = make_test_window_ctx(app);
+      winB.windowId = 2U;
+      winB.nsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 120)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+      winB.nsWindow.releasedWhenClosed = NO;
+      app.windows[@(2U)] = winB;
+
+      // Build valid NBDG v1 spec
+      NSMutableData *spec = [NSMutableData data];
+      nb_append_u32_le(spec, NB_DIALOG_SPEC_MAGIC);
+      nb_append_u32_le(spec, NB_DIALOG_SPEC_VERSION);
+      nb_append_u32_le(spec, 0U); // flags
+      nb_append_u32_le(spec, 1U); // 1 ext
+      nb_append_u32_le(spec, 4U); [spec appendBytes:"Open" length:4];
+      nb_append_u32_le(spec, 0U);
+      nb_append_u32_le(spec, 0U);
+      nb_append_u32_le(spec, 0U);
+      nb_append_u32_le(spec, 3U); [spec appendBytes:"mbt" length:3];
+
+      int64_t winAH = (int64_t)(uintptr_t)CFBridgingRetain(winA);
+      int64_t winBH = (int64_t)(uintptr_t)CFBridgingRetain(winB);
+
+      uint64_t req1 = nb_host_dialog_begin(
+          appH, winAH, NB_DIALOG_KIND_OPEN_ONE, (const uint8_t *)spec.bytes, (int32_t)spec.length);
+      assert(req1 == 1ULL && app.reservedDialogSlots == 1U);
+      // Second concurrent sheet on same window MUST be rejected!
+      assert(nb_host_dialog_begin(
+                 appH, winAH, NB_DIALOG_KIND_SAVE, (const uint8_t *)spec.bytes, (int32_t)spec.length) == 0ULL);
+      // Independent window B succeeds with monotonic req2
+      uint64_t req2 = nb_host_dialog_begin(
+          appH, winBH, NB_DIALOG_KIND_SAVE, (const uint8_t *)spec.bytes, (int32_t)spec.length);
+      assert(req2 == 2ULL && app.reservedDialogSlots == 2U);
+
+      // Finalize req1 as Selected with UTF-8 paths, THEN destroy winA -> MUST preserve Selected!
+      NbDialogRecord *rec1 = (NbDialogRecord *)app.dialogs[@(req1)];
+      assert(rec1 != nil);
+      assert(nb_dialog_finalize_internal(
+                 app, rec1, NB_DIALOG_STATUS_SELECTED, @[@"/tmp/hello.mbt", @"/tmp/世界.md"], NO));
+      assert(app.reservedDialogSlots == 1U);
+      assert(nb_host_dialog_cancel(appH, req1) == 0); // cannot cancel finalized!
+
+      nb_host_window_destroy(winAH);
+      // Destroy winB while req2 is STILL Pending -> cancels Pending and consumes its reserved slot!
+      nb_host_window_destroy(winBH);
+      assert(app.reservedDialogSlots == 0U);
+      // Stale completion on req2 after cancel MUST be ignored!
+      NbDialogRecord *rec2 = (NbDialogRecord *)app.dialogs[@(req2)];
+      assert(rec2 != nil && rec2.status == NB_DIALOG_STATUS_CANCELLED);
+      assert(!nb_dialog_finalize_internal(app, rec2, NB_DIALOG_STATUS_SELECTED, @[@"/tmp/stale"], NO));
+
+      // Both DialogCompleted entries MUST survive window destruction in dispatchLedger!
+      NbDispatchEntry dentries[4];
+      assert(nb_host_peek_dispatch(appH, 0, dentries, 4) == 2);
+      uint32_t m4[4] = {0}; uint64_t u64v = 0ULL; float xy2[2] = {0}; uint8_t sb[64]; int32_t sbl = 0;
+      assert(nb_host_take_host_command(appH, dentries[0].payload_handle, m4, &u64v, xy2, sb, 64, &sbl) == 1);
+      assert(m4[0] == NB_HOST_CMD_DIALOG_COMPLETED && u64v == req1);
+      nb_host_consume_dispatch_entry(appH, dentries[0].channel, dentries[0].payload_handle);
+
+      // nb_host_dialog_read exact-size retry (-2 -> exact) + release
+      uint32_t dStat = 0U, dCnt = 0U;
+      uint8_t tinyD[4];
+      int32_t dNeed = 0;
+      assert(nb_host_dialog_read(appH, req1, &dStat, &dCnt, tinyD, 4, &dNeed) == NB_POLL_BUFFER_TOO_SMALL);
+      assert(dStat == NB_DIALOG_STATUS_SELECTED && dCnt == 2U && dNeed > 20);
+      uint8_t *dBuf = (uint8_t *)malloc((size_t)dNeed);
+      int32_t dGot = 0;
+      assert(nb_host_dialog_read(appH, req1, &dStat, &dCnt, dBuf, dNeed, &dGot) == 1);
+      assert(dGot == dNeed && dStat == NB_DIALOG_STATUS_SELECTED && dCnt == 2U);
+      free(dBuf);
+      nb_host_dialog_release(appH, req1);
+      assert(app.dialogs[@(req1)] == nil);
+
+      // Read & release req2 (Cancelled)
+      assert(nb_host_take_host_command(appH, dentries[1].payload_handle, m4, &u64v, xy2, sb, 64, &sbl) == 1);
+      assert(m4[0] == NB_HOST_CMD_DIALOG_COMPLETED && u64v == req2);
+      nb_host_consume_dispatch_entry(appH, dentries[1].channel, dentries[1].payload_handle);
+      assert(nb_host_dialog_read(appH, req2, &dStat, &dCnt, tinyD, 4, &dGot) == 1);
+      assert(dStat == NB_DIALOG_STATUS_CANCELLED && dCnt == 0U && dGot == 0);
+      nb_host_dialog_release(appH, req2);
+      assert(app.dialogs[@(req2)] == nil);
+      nb_host_ack_barrier(appH, dentries[1].barrier_serial);
+      assert(app.barrierPendingSerial == 0ULL);
+    }
+
+    // 26. P3.2 Review fixes:
+    //     (a) Native NBMN validator rejects System Cmd+M and non-ASCII shortcuts (1:1 H2 parity);
+    //     (b) Peer B (no custom menu) becoming key during tracking installs defaultMainMenu on end;
+    //     (c) Dialog request_id exhaustion fails cleanly without wrapping to 1.
+    {
+      NbAppContext *app = make_test_app();
+      app.ownsForegroundPump = YES;
+      NbMainMenu *defMenu = [[NbMainMenu alloc] initWithTitle:@"Default"];
+      app.defaultMainMenu = defMenu;
+      [NSApplication sharedApplication].mainMenu = defMenu;
+
+      NbWindowContext *winA = make_test_window_ctx(app);
+      winA.windowId = 1U;
+      winA.nsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 120)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+      winA.nsWindow.releasedWhenClosed = NO;
+      NbWindowDelegate *delA = [[NbWindowDelegate alloc] init];
+      delA.winCtx = winA;
+      winA.delegate = delA;
+      app.windows[@(1U)] = winA;
+
+      NbWindowContext *winB = make_test_window_ctx(app);
+      winB.windowId = 2U;
+      winB.nsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 120)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+      winB.nsWindow.releasedWhenClosed = NO;
+      NbWindowDelegate *delB = [[NbWindowDelegate alloc] init];
+      delB.winCtx = winB;
+      winB.delegate = delB;
+      app.windows[@(2U)] = winB;
+
+      int64_t appH = (int64_t)(uintptr_t)(__bridge void *)app;
+      int64_t winAH = (int64_t)(uintptr_t)(__bridge void *)winA;
+
+      // (a) Reject System Cmd+M
+      NSMutableData *badM = [NSMutableData data];
+      nb_append_u32_le(badM, NB_MENU_WIRE_MAGIC);
+      nb_append_u32_le(badM, NB_MENU_WIRE_VERSION);
+      nb_append_u32_le(badM, 0U);
+      nb_append_u64_le(badM, 1ULL);
+      nb_append_u32_le(badM, 2U);
+      nb_append_u32_le(badM, 1U); nb_append_u32_le(badM, 0U);
+      { uint8_t kf[2] = {1U, 1U}; [badM appendBytes:kf length:2]; }
+      nb_append_u16_le(badM, 0U); nb_append_u16_le(badM, 3U); nb_append_u16_le(badM, 0U);
+      [badM appendBytes:"Win" length:3];
+      nb_append_u32_le(badM, 2U); nb_append_u32_le(badM, 1U);
+      { uint8_t kf[2] = {0U, 0x0DU}; [badM appendBytes:kf length:2]; }
+      nb_append_u16_le(badM, 8U); nb_append_u16_le(badM, 3U); nb_append_u16_le(badM, 1U);
+      [badM appendBytes:"Min" length:3]; [badM appendBytes:"m" length:1];
+      assert(nb_host_menu_set(winAH, (const uint8_t *)badM.bytes, (int32_t)badM.length) == 0);
+
+      // (b) Install custom menu on Peer A, switch key to Peer B (no cached menu) during tracking ->
+      //     when tracking ends, NSApp.mainMenu MUST switch to defaultMainMenu (not stay on A!).
+      NSMutableData *goodA = [NSMutableData data];
+      nb_append_u32_le(goodA, NB_MENU_WIRE_MAGIC);
+      nb_append_u32_le(goodA, NB_MENU_WIRE_VERSION);
+      nb_append_u32_le(goodA, 0U);
+      nb_append_u64_le(goodA, 2ULL);
+      nb_append_u32_le(goodA, 2U);
+      nb_append_u32_le(goodA, 1U); nb_append_u32_le(goodA, 0U);
+      { uint8_t kf[2] = {1U, 1U}; [goodA appendBytes:kf length:2]; }
+      nb_append_u16_le(goodA, 0U); nb_append_u16_le(goodA, 4U); nb_append_u16_le(goodA, 0U);
+      [goodA appendBytes:"File" length:4];
+      nb_append_u32_le(goodA, 2U); nb_append_u32_le(goodA, 1U);
+      { uint8_t kf[2] = {0U, 0x0DU}; [goodA appendBytes:kf length:2]; }
+      nb_append_u16_le(goodA, 8U); nb_append_u16_le(goodA, 4U); nb_append_u16_le(goodA, 1U);
+      [goodA appendBytes:"Save" length:4]; [goodA appendBytes:"s" length:1];
+      assert(nb_host_menu_set(winAH, (const uint8_t *)goodA.bytes, (int32_t)goodA.length) == 1);
+      [delA windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:winA.nsWindow]];
+      assert([NSApplication sharedApplication].mainMenu == winA.cachedMainMenu);
+
+      app.menuTrackingDepth = 1;
+      app.inMenuTracking = YES;
+      [delB windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:winB.nsWindow]];
+      // Still frozen during tracking!
+      assert([NSApplication sharedApplication].mainMenu == winA.cachedMainMenu);
+      app.menuTrackingDepth = 0;
+      app.inMenuTracking = NO;
+      nb_flush_pending_menus_after_tracking(app);
+      assert([NSApplication sharedApplication].mainMenu == defMenu);
+
+      // (c) Dialog request_id exhaustion fails cleanly instead of wrapping to 1!
+      app.testSuppressSheetPresentation = YES;
+      app.nextDialogReqId = UINT64_MAX;
+      NSMutableData *spec = [NSMutableData data];
+      nb_append_u32_le(spec, NB_DIALOG_SPEC_MAGIC);
+      nb_append_u32_le(spec, NB_DIALOG_SPEC_VERSION);
+      nb_append_u32_le(spec, 0U);
+      nb_append_u32_le(spec, 0U);
+      nb_append_u32_le(spec, 0U); nb_append_u32_le(spec, 0U);
+      nb_append_u32_le(spec, 0U); nb_append_u32_le(spec, 0U);
+      assert(nb_host_dialog_begin(
+                 appH, winAH, NB_DIALOG_KIND_OPEN_ONE, (const uint8_t *)spec.bytes, (int32_t)spec.length) == 0ULL);
+      assert(app.dialogReqIdExhausted == YES);
+      winA.nsWindow = nil;
+      winB.nsWindow = nil;
+    }
+
+    printf("F3_AND_P32_HOST_TEST_PASS (26/26)\n");
     return 0;
   }
 }

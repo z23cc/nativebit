@@ -1459,7 +1459,44 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
   shaper : T,
   host : H,
 ) -> Unit {
-  // Primary button owns clicks & TextInput selection; Secondary/Aux never clobber capture.
+  // Secondary button Down triggers declarative `on_context_menu` hit against `accepted_hits`
+  // without clobbering active Primary capture (capture is cancelled explicitly at the outer
+  // safe point via `Runtime::cancel_pointer_capture()` right before `popUpMenuPositioningItem:`).
+  if button is Secondary {
+    guard phase is Down else { return }
+    if self.scene.has_layer_stack() {
+      match self.scene.check_outside_click_accepted(x_pt, y_pt) {
+        DismissOutside(_, scope, slot) => {
+          if self.accepted_actions.dispatch_overlay_dismiss(
+              scope,
+              slot,
+              OutsideClick,
+            )
+            is Some(msg) {
+            self.dispatch_msg(msg)
+            self.reconcile_and_check_ime(work_map, list_active_work, host)
+          }
+          return
+        }
+        BlockedByModal => return
+        InsideOverlay | PassThrough => ()
+      }
+    }
+    let cands = self.scene.hit_test_context_menu_candidates_ext(x_pt, y_pt)
+    for cand in cands {
+      let (_id, scope, slot) = cand
+      if self.accepted_actions.dispatch_context_menu(
+          scope, slot, x_pt, y_pt, seq_id,
+        )
+        is Some(msg) {
+        self.dispatch_msg(msg)
+        self.reconcile_and_check_ime(work_map, list_active_work, host)
+        return
+      }
+    }
+    return
+  }
+  // Primary button owns clicks & TextInput selection; Aux never clobber capture.
   guard button is Primary else { return }
   // Swallow the entire pointer seq started by an OutsideClick / BlockedByModal Down.
   if self.swallowed_pointer_seq != 0U && seq_id == self.swallowed_pointer_seq {
@@ -2805,4 +2842,105 @@ pub fn[State, Msg] Runtime::apply_need_full_metrics(
     self.viewport_h_pt,
     pt_size_changed=pt_changed,
   )
+}
+
+///|
+/// Synchronously cancel any active pointer capture (`Scene.captured_pointer`,
+/// `captured_seq_id`, `captured_msg`, `swallowed_pointer_seq`, and `hovered` / hover-latch)
+/// at an outer safe point BEFORE clearing native `activePointerSeqs` and presenting a
+/// synchronous `NSMenu` popup (`docs/phase3-spec.md` §2.2.1).
+/// Returns the previously captured pointer `seq_id` (or `0U` if none).
+pub fn[State, Msg] Runtime::cancel_pointer_capture(
+  self : Runtime[State, Msg],
+) -> UInt32 {
+  let prev_seq = self.scene.cancel_active_pointer_and_hover()
+  self.captured_msg = None
+  self.swallowed_pointer_seq = 0U
+  prev_seq
+}
+
+///|
+/// Standard Edit menu commands dispatched to the currently focused `text_input` while keeping
+/// keyboard shortcuts (`Cmd+A/C/X/V`) strictly Runtime-owned (`docs/phase3-spec.md` §2.2.1).
+#derive(Eq, Debug)
+pub(all) enum StandardEditAction {
+  Cut
+  Copy
+  Paste
+  SelectAll
+}
+
+///|
+/// Apply a native Edit menu command (`Cut`, `Copy`, `Paste`, `SelectAll`) to the currently
+/// focused non-composing `text_input`, sharing the exact filter/clipboard/IME-sync path as L2.
+pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] Runtime::apply_standard_edit(
+  self : Runtime[State, Msg],
+  action : StandardEditAction,
+  host : H,
+  clipboard : C,
+) -> Bool {
+  if self.disposed {
+    return false
+  }
+  let work_map = self.work_map
+  let list_active_work = self.list_active_work
+  work_map.clear()
+  list_active_work.clear()
+  self.reconcile_and_check_ime(work_map, list_active_work, host)
+  let owner = self.ime_owner
+  if !owner.is_present() || !self.scene.is_node_interactive_in_stack(owner) {
+    return false
+  }
+  guard self.get_text_input_action(owner) is Some(cur_act) else { return false }
+  let cur_w = cur_act.value.normalized()
+  if cur_w.has_marked() {
+    return false
+  }
+  let did_act = match action {
+    SelectAll => {
+      let proposed = cur_w.apply_select_all()
+      let _ = self.commit_text_edit(
+        owner, cur_act, cur_w, proposed, true, work_map,
+      )
+      true
+    }
+    Copy => {
+      let sel = cur_w.selected_text()
+      if sel.length() > 0 {
+        let _ = clipboard.set_text(sel)
+        true
+      } else {
+        false
+      }
+    }
+    Cut => {
+      let (proposed, cut) = cur_w.apply_cut()
+      if cut.length() > 0 && clipboard.set_text(cut) {
+        let _ = self.commit_text_edit(
+          owner, cur_act, cur_w, proposed, false, work_map,
+        )
+        true
+      } else {
+        false
+      }
+    }
+    Paste => {
+      let pasted = clipboard.get_text()
+      if pasted.length() > 0 {
+        let proposed = cur_w.apply_paste(pasted, multiline=cur_act.multiline)
+        let _ = self.commit_text_edit(
+          owner, cur_act, cur_w, proposed, false, work_map,
+        )
+        true
+      } else {
+        false
+      }
+    }
+  }
+  if did_act {
+    self.reconcile_and_check_ime(work_map, list_active_work, host)
+    self.publish_ime_model_channel(host)
+    self.sync_cursor(host)
+  }
+  did_act
 }

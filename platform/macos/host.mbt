@@ -455,7 +455,58 @@ pub suberror HostError {
   EventPollFailed
   CommandPending
   SavePngFailed
+  DialogBeginFailed
 }
+
+///|
+#borrow(menu_bytes)
+extern "C" fn nb_host_menu_set(
+  window_handle : Int64,
+  menu_bytes : FixedArray[Byte],
+  menu_len : Int32,
+) -> Int32 = "nb_host_menu_set"
+
+///|
+#borrow(menu_bytes)
+extern "C" fn nb_host_menu_popup(
+  window_handle : Int64,
+  menu_bytes : FixedArray[Byte],
+  menu_len : Int32,
+  x_pt : Float,
+  y_pt : Float,
+  trigger_seq_id : UInt32,
+) -> Int32 = "nb_host_menu_popup"
+
+///|
+#borrow(spec_bytes)
+extern "C" fn nb_host_dialog_begin(
+  app_handle : Int64,
+  window_handle : Int64,
+  kind : UInt32,
+  spec_bytes : FixedArray[Byte],
+  spec_len : Int32,
+) -> UInt64 = "nb_host_dialog_begin"
+
+///|
+extern "C" fn nb_host_dialog_cancel(
+  app_handle : Int64,
+  req_id : UInt64,
+) -> Int32 = "nb_host_dialog_cancel"
+
+///|
+#borrow(out_status, out_count, out_str_buf, out_str_bytes)
+extern "C" fn nb_host_dialog_read(
+  app_handle : Int64,
+  req_id : UInt64,
+  out_status : FixedArray[UInt32],
+  out_count : FixedArray[UInt32],
+  out_str_buf : FixedArray[Byte],
+  str_cap : Int32,
+  out_str_bytes : FixedArray[Int32],
+) -> Int32 = "nb_host_dialog_read"
+
+///|
+extern "C" fn nb_host_dialog_release(app_handle : Int64, req_id : UInt64) = "nb_host_dialog_release"
 
 ///|
 extern "C" fn nb_host_set_live_resize_callback(
@@ -916,6 +967,21 @@ pub fn AppContext::poll_dispatch(
           }
         }
         if !spill_ok {
+          // Discard any remaining unread SpillRefs owned by this abandoned group.
+          for ev in events {
+            match ev {
+              Key(_, _, _, _, _, _, _, _, _, _, interps) =>
+                for j = 0; j < interps.length(); j = j + 1 {
+                  match interps[j] {
+                    SpillRef(rem_sid) => {
+                      let _ = resolve_ime_spill(self.handle, rem_sid)
+                    }
+                    _ => ()
+                  }
+                }
+              _ => ()
+            }
+          }
           // Payload was already removed by take_event_group and references a missing spill:
           // consume it and retire ONLY its exact barrier; return valid prefix then report error on next poll.
           nb_host_consume_dispatch_entry(self.handle, 1U, payload_handle)
@@ -986,7 +1052,60 @@ pub fn AppContext::poll_dispatch(
         } else if kind == 2U {
           items.push(Command(MenuCommand(cw_id, u64_out[0], u32_arg)))
         } else if kind == 3U {
-          let res : @element.DialogResult = if status_or_cnt == 0U {
+          let req_id = u64_out[0]
+          let d_status : FixedArray[UInt32] = FixedArray::make(1, 0U)
+          let d_count : FixedArray[UInt32] = FixedArray::make(1, 0U)
+          let d_bytes : FixedArray[Int32] = FixedArray::make(1, 0)
+          let mut rd = nb_host_dialog_read(
+            self.handle,
+            req_id,
+            d_status,
+            d_count,
+            self.cmd_str_buf,
+            self.cmd_str_buf.length(),
+            d_bytes,
+          )
+          if rd == -2 {
+            let needed = d_bytes[0]
+            if needed > self.cmd_str_buf.length() && needed <= 67108864 {
+              self.cmd_str_buf = FixedArray::make(needed, b'\x00')
+              rd = nb_host_dialog_read(
+                self.handle,
+                req_id,
+                d_status,
+                d_count,
+                self.cmd_str_buf,
+                self.cmd_str_buf.length(),
+                d_bytes,
+              )
+            }
+          }
+          let res : @element.DialogResult = if rd == 1 {
+            nb_host_dialog_release(self.handle, req_id)
+            if d_status[0] == 0U {
+              Cancelled
+            } else if d_status[0] == 1U {
+              Selected(
+                decode_length_prefixed_utf8_strings(
+                  self.cmd_str_buf,
+                  d_bytes[0],
+                  d_count[0].reinterpret_as_int(),
+                ),
+              )
+            } else {
+              let errs = decode_length_prefixed_utf8_strings(
+                self.cmd_str_buf,
+                d_bytes[0],
+                1,
+              )
+              Failed(if errs.is_empty() { "dialog failed" } else { errs[0] })
+            }
+          } else if rd < 0 {
+            // Finalized native dialog record exceeded the 64 MiB read buffer cap or errored:
+            // ALWAYS release the native record and surface explicit Failed (never empty Selected([])!).
+            nb_host_dialog_release(self.handle, req_id)
+            Failed("dialog result exceeds 64 MiB buffer limit")
+          } else if status_or_cnt == 0U {
             Cancelled
           } else if status_or_cnt == 1U {
             Selected(
@@ -1004,7 +1123,7 @@ pub fn AppContext::poll_dispatch(
             )
             Failed(if errs.is_empty() { "dialog failed" } else { errs[0] })
           }
-          items.push(Command(DialogCompleted(u64_out[0], res)))
+          items.push(Command(DialogCompleted(req_id, res)))
         } else if kind == 4U {
           let paths = decode_length_prefixed_utf8_strings(
             self.cmd_str_buf,
@@ -1409,6 +1528,7 @@ pub fn OffscreenTarget::destroy(self : OffscreenTarget) -> Unit {
 pub struct NativeWindow {
   priv mut handle : Int64
   priv id : UInt32
+  priv mut last_menu_revision : UInt64
 }
 
 ///|
@@ -1441,7 +1561,7 @@ pub fn NativeWindow::open(
   )
   guard handle != 0L else { raise WindowInitFailed }
   let id = nb_host_window_id(handle)
-  { handle, id, }
+  { handle, id, last_menu_revision: 0UL, }
 }
 
 ///|
@@ -2198,4 +2318,102 @@ pub fn NativeWindow::submit_packet_ext(
       sidecar_bytes.length(),
     ),
   )
+}
+
+///|
+/// Install or update this `Peer` window's native `NSMenu` bar from a pure `MenuSnapshot`.
+/// Strict wire validation retains the previous valid menu on any error. Frozen while a menu is
+/// actively tracking and applied atomically upon tracking end (`docs/phase3-spec.md` §2.2.1).
+pub fn NativeWindow::set_menu(
+  self : NativeWindow,
+  snap : @element.MenuSnapshot,
+) -> Bool {
+  if self.handle == 0L {
+    return false
+  }
+  if snap.revision != 0UL && snap.revision == self.last_menu_revision {
+    return true
+  }
+  let wire = @element.encode_menu_snapshot(snap) catch { _ => return false }
+  if nb_host_menu_set(self.handle, wire, wire.length()) == 1 {
+    self.last_menu_revision = snap.revision
+    true
+  } else {
+    false
+  }
+}
+
+///|
+/// Low-level `NBMN` v1 menu install (for wire-validation and regression testing).
+pub fn NativeWindow::set_menu_raw(
+  self : NativeWindow,
+  menu_bytes : FixedArray[Byte],
+) -> Bool {
+  if self.handle == 0L {
+    return false
+  }
+  nb_host_menu_set(self.handle, menu_bytes, menu_bytes.length()) == 1
+}
+
+///|
+/// Present a synchronous native `NSMenu` context popup at `(x_pt, y_pt)` in logical view points.
+/// Callers MUST invoke `Runtime::cancel_pointer_capture()` at the outer safe point BEFORE calling
+/// this method (`docs/phase3-spec.md` §2.2.1). Selections enqueue `HostCommand::MenuCommand` into
+/// the sequenced dispatch ledger; late Secondary `Up` is suppressed strictly for `trigger_seq_id`.
+pub fn NativeWindow::popup_context_menu(
+  self : NativeWindow,
+  snap : @element.MenuSnapshot,
+  x_pt : Float,
+  y_pt : Float,
+  trigger_seq_id : UInt32,
+) -> Bool {
+  if self.handle == 0L {
+    return false
+  }
+  let wire = @element.encode_menu_snapshot(snap) catch { _ => return false }
+  nb_host_menu_popup(
+    self.handle,
+    wire,
+    wire.length(),
+    x_pt,
+    y_pt,
+    trigger_seq_id,
+  ) ==
+  1
+}
+
+///|
+/// Begin a non-blocking native `NSOpenPanel` / `NSSavePanel` sheet attached to `win`
+/// (NEVER `runModal`). Enforces at most 1 active sheet per host window and pre-reserves an
+/// undroppable terminal `DialogCompleted` ledger slot (`docs/phase3-spec.md` §2.2.2).
+pub fn AppContext::begin_file_dialog(
+  self : AppContext,
+  win : NativeWindow,
+  kind : @element.FileDialogKind,
+  spec : @element.FileDialogSpec,
+) -> UInt64 raise HostError {
+  guard self.handle != 0L && win.handle != 0L else { raise DialogBeginFailed }
+  let wire = @element.encode_file_dialog_spec(spec)
+  let req_id = nb_host_dialog_begin(
+    self.handle,
+    win.handle,
+    kind.to_wire_u32(),
+    wire,
+    wire.length(),
+  )
+  guard req_id != 0UL else { raise DialogBeginFailed }
+  req_id
+}
+
+///|
+/// Cancel a `Pending` file dialog sheet by `request_id`. Never overwrites an already-finalized
+/// `Selected` or `Failed` result.
+pub fn AppContext::cancel_file_dialog(
+  self : AppContext,
+  req_id : UInt64,
+) -> Bool {
+  if self.handle == 0L || req_id == 0UL {
+    return false
+  }
+  nb_host_dialog_cancel(self.handle, req_id) == 1
 }

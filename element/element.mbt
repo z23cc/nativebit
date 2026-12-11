@@ -37,6 +37,7 @@ pub(all) struct ActionEntry[Msg] {
   dismiss : Msg?
   overlay_dismiss : ((DismissReason) -> Msg)?
   overlay_exit_done : Msg?
+  context_menu : ((Float, Float, UInt32) -> Msg)?
 }
 
 ///|
@@ -51,6 +52,7 @@ pub fn[Msg] ActionEntry::empty() -> ActionEntry[Msg] {
     dismiss: None,
     overlay_dismiss: None,
     overlay_exit_done: None,
+    context_menu: None,
   }
 }
 
@@ -787,6 +789,23 @@ pub fn[Msg] Element::on_click(self : Element[Msg], msg : Msg) -> Element[Msg] {
 }
 
 ///|
+/// Secondary-button context-menu trigger handler (`docs/phase3-spec.md` §2.2.1).
+/// Receives `(x_pt, y_pt, trigger_seq_id)` in logical window points on `Pointer(Down, Secondary)`
+/// hit against `accepted_hits`. Context-menu-only nodes automatically receive `ctrl_scroll_only`
+/// during `lower` so they never swallow primary clicks or hover.
+pub fn[Msg] Element::on_context_menu(
+  self : Element[Msg],
+  handler : (Float, Float, UInt32) -> Msg,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.action = match self.action {
+    Some(a) => Some({ ..a, context_menu: Some(handler), })
+    None => Some({ ..ActionEntry::empty(), context_menu: Some(handler), })
+  }
+  self
+}
+
+///|
 /// Optional M1.2 callback invoked once uncontrolled scrolling settles to rest `(scroll_x_pt, scroll_y_pt)`.
 pub fn[Msg] Element::on_scroll_settled(
   self : Element[Msg],
@@ -980,6 +999,10 @@ pub fn[Msg, Out] Element::map(
         Some(m) => Some(f(m))
         None => None
       }
+      let mapped_context_menu = match a.context_menu {
+        Some(h) => Some(fn(x, y, seq_id) { f(h(x, y, seq_id)) })
+        None => None
+      }
       Some({
         click: mapped_click,
         scroll_settled: mapped_scroll,
@@ -990,6 +1013,7 @@ pub fn[Msg, Out] Element::map(
         dismiss: mapped_dismiss,
         overlay_dismiss: mapped_overlay_dismiss,
         overlay_exit_done: mapped_overlay_exit_done,
+        context_menu: mapped_context_menu,
       })
     }
     None => None
@@ -1156,6 +1180,24 @@ pub fn[Msg] ActionTable::dispatch_overlay_exit_done(
     return None
   }
   self.entries[slot].overlay_exit_done
+}
+
+///|
+pub fn[Msg] ActionTable::dispatch_context_menu(
+  self : ActionTable[Msg],
+  scope : Int32,
+  slot : Int32,
+  x_pt : Float,
+  y_pt : Float,
+  seq_id : UInt32,
+) -> Msg? {
+  if scope != 0 || slot < 0 || slot >= self.entries.length() {
+    return None
+  }
+  match self.entries[slot].context_menu {
+    Some(h) => Some(h(x_pt, y_pt, seq_id))
+    None => None
+  }
 }
 
 ///|

@@ -928,6 +928,7 @@ pub fn Scene::apply_scroll_ext(Self, UInt64, ScrollPhase, MomentumPhase, Bool, F
 pub fn Scene::apply_scroll_request(Self, StableId, Double, Double) -> Bool
 pub fn Scene::apply_tab_in_scope(Self, Bool, Float, Float) -> Bool
 pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(Self, StableId, TextEditState, TextOverlayStyle, Bool, Bool, Float, Float, T) -> CaretGeometry?
+pub fn Scene::cancel_active_pointer_and_hover(Self) -> UInt32
 pub fn Scene::capture_inspector_snapshot(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> InspectorSnapshot
 pub fn Scene::captured_pointer(Self) -> StableId
 pub fn Scene::check_outside_click_accepted(Self, Float, Float) -> OutsideClickResult
@@ -961,6 +962,7 @@ pub fn Scene::has_pending_scroll_settle(Self) -> Bool
 pub fn Scene::hit_admits_ext(Self, AcceptedHitEntry, Float, Float) -> Bool
 pub fn Scene::hit_test_accepted(Self, Float, Float, require_action? : Bool) -> StableId
 pub fn Scene::hit_test_accepted_ext(Self, Float, Float, require_action? : Bool) -> StableId
+pub fn Scene::hit_test_context_menu_candidates_ext(Self, Float, Float) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::hovered_id(Self) -> StableId
 pub fn Scene::inert_floor(Self) -> Int32
 pub fn Scene::is_focus_visible(Self) -> Bool

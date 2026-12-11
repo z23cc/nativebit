@@ -65,6 +65,155 @@ let wb_cmd_jump_bot : UInt32 = 108U
 let wb_cmd_clear_search : UInt32 = 109U
 
 ///|
+let wb_menu_cmd_cut : UInt32 = 22U
+
+///|
+let wb_menu_cmd_copy : UInt32 = 23U
+
+///|
+let wb_menu_cmd_paste : UInt32 = 24U
+
+///|
+let wb_menu_cmd_select_all : UInt32 = 25U
+
+///|
+let wb_menu_cmd_open_file : UInt32 = 201U
+
+///|
+let wb_menu_cmd_save_file : UInt32 = 202U
+
+///|
+let wb_menu_cmd_close_win : UInt32 = 203U
+
+///|
+/// Build the native macOS `NSMenu` bar for the workbench `Peer` window (`docs/phase3-spec.md` §2.2.1).
+/// Enforces H2 single shortcut ownership:
+/// - System `keyEquivalent`: Quit (`Cmd+Q`), Hide (`Cmd+H`), Open (`Cmd+O`), Save (`Cmd+S`), Close (`Cmd+W`).
+/// - Runtime-only (`keyEquivalent = ""`): `Cmd+K`, `Cmd+M` (NO Minimize `Cmd+M`!), `Cmd+A/C/X/V/Z`, `Cmd+Shift+T/S`.
+fn wb_native_menu_bar(rev : UInt64, dark : Bool) -> @element.MenuSnapshot {
+  {
+    revision: rev,
+    items: [
+      @element.MenuRow::submenu(1U, 0U, "NativeBit"),
+      @element.MenuRow::action(
+        2U,
+        1U,
+        "Hide NativeBit",
+        shortcut=@element.MenuShortcut::system("h", @engine.mod_meta),
+        role=AppHide,
+      ),
+      @element.MenuRow::separator(1U),
+      @element.MenuRow::action(
+        3U,
+        1U,
+        "Quit NativeBit",
+        shortcut=@element.MenuShortcut::system("q", @engine.mod_meta),
+        role=AppQuit,
+      ),
+      @element.MenuRow::submenu(10U, 0U, "File"),
+      @element.MenuRow::action(
+        wb_menu_cmd_open_file,
+        10U,
+        "Open File...",
+        shortcut=@element.MenuShortcut::system("o", @engine.mod_meta),
+      ),
+      @element.MenuRow::action(
+        wb_menu_cmd_save_file,
+        10U,
+        "Save File...",
+        shortcut=@element.MenuShortcut::system("s", @engine.mod_meta),
+      ),
+      @element.MenuRow::separator(10U),
+      @element.MenuRow::action(
+        wb_menu_cmd_close_win,
+        10U,
+        "Close Window",
+        shortcut=@element.MenuShortcut::system("w", @engine.mod_meta),
+      ),
+      @element.MenuRow::submenu(20U, 0U, "Edit"),
+      @element.MenuRow::action(
+        21U,
+        20U,
+        "Undo (Cmd+Z)",
+        enabled=false,
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+      @element.MenuRow::action(
+        wb_menu_cmd_cut,
+        20U,
+        "Cut (Cmd+X)",
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+      @element.MenuRow::action(
+        wb_menu_cmd_copy,
+        20U,
+        "Copy (Cmd+C)",
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+      @element.MenuRow::action(
+        wb_menu_cmd_paste,
+        20U,
+        "Paste (Cmd+V)",
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+      @element.MenuRow::action(
+        wb_menu_cmd_select_all,
+        20U,
+        "Select All (Cmd+A)",
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+      @element.MenuRow::submenu(30U, 0U, "View"),
+      @element.MenuRow::action(
+        wb_cmd_toggle_theme,
+        30U,
+        "Dark Theme (Shift+Cmd+T)",
+        checked=dark,
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+      @element.MenuRow::action(
+        wb_cmd_toggle_menu,
+        30U,
+        "Toggle Workbench Menu (Cmd+M)",
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+      @element.MenuRow::action(
+        wb_cmd_open_palette,
+        30U,
+        "Command Palette (Cmd+K)",
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+      @element.MenuRow::action(
+        wb_cmd_toggle_streams,
+        30U,
+        "Toggle StreamGate (Shift+Cmd+S)",
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+    ],
+  }
+}
+
+///|
+fn wb_context_menu_snapshot(rev : UInt64, dark : Bool) -> @element.MenuSnapshot {
+  {
+    revision: rev,
+    items: [
+      @element.MenuRow::action(
+        wb_cmd_toggle_theme,
+        0U,
+        "Dark Theme",
+        checked=dark,
+      ),
+      @element.MenuRow::action(wb_cmd_jump_top, 0U, "Jump Top (#0)"),
+      @element.MenuRow::action(wb_cmd_jump_mid, 0U, "Jump Mid (#50,000)"),
+      @element.MenuRow::action(wb_cmd_jump_bot, 0U, "Jump Bottom (#99,999)"),
+      @element.MenuRow::separator(0U),
+      @element.MenuRow::action(wb_menu_cmd_open_file, 0U, "Open File..."),
+      @element.MenuRow::action(wb_menu_cmd_save_file, 0U, "Save File..."),
+    ],
+  }
+}
+
+///|
 fn wb_shortcuts() -> Array[@base.Shortcut] {
   let out : Array[@base.Shortcut] = []
   let specs : Array[(String, UInt32)] = [
@@ -199,6 +348,9 @@ enum WorkbenchMsg {
   RequestNewEpoch
   ReplaceDiag(String)
   AppendLog(@element.AppendBatch)
+  ContextMenuRequested(Float, Float, UInt32)
+  ClearContextMenuRequest
+  DialogStatusUpdated(String)
   Quit
 }
 
@@ -232,6 +384,7 @@ struct WorkbenchState {
   append_saw_gap : Bool
   cancel_req_gen : Int32
   new_epoch_req_gen : Int32
+  pending_ctx_menu : (Float, Float, UInt32)?
 }
 
 ///|
@@ -288,6 +441,7 @@ fn WorkbenchState::initial(
     append_saw_gap: false,
     cancel_req_gen: 0,
     new_epoch_req_gen: 0,
+    pending_ctx_menu: None,
   }
 }
 
@@ -484,6 +638,10 @@ fn workbench_update(
         append_saw_gap: state.append_saw_gap || batch.missing_before,
       }
     }
+    ContextMenuRequested(x_pt, y_pt, seq_id) =>
+      { ..state, pending_ctx_menu: Some((x_pt, y_pt, seq_id)), }
+    ClearContextMenuRequest => { ..state, pending_ctx_menu: None, }
+    DialogStatusUpdated(s) => { ..state, replace_status: s, }
     Quit => { ..state, should_close: true, }
   }
 }
@@ -986,7 +1144,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     ),
     wb_shortcuts(),
     fn(cmd) { RunCommand(cmd) },
-  )
+  ).on_context_menu(fn(x, y, seq) { ContextMenuRequested(x, y, seq) })
 
   // Permanent ordered overlay stack: nested Menu + modal Cmd+K Command Palette
   let layers : Array[@element.OverlayEntry[WorkbenchMsg]] = @base.menu_view(
@@ -2202,6 +2360,11 @@ fn run_live_window() -> Unit raise {
 
   let mut last_published_drag : (UInt32, Array[@nb.Rect])? = None
   let mut last_dark = true
+  let mut menu_synced_dark = true
+  let mut menu_rev : UInt64 = 1UL
+  let mut ctx_menu_rev : UInt64 = 1000UL
+  let mut deferred_dialog_kind : @element.FileDialogKind? = None
+  let _ = win.set_menu(wb_native_menu_bar(menu_rev, menu_synced_dark))
   let mut last_jump_gen = 0
   let mut last_cancel_gen = 0
   let mut last_epoch_gen = 0
@@ -2511,6 +2674,42 @@ fn run_live_window() -> Unit raise {
           pending_quit_token = tok
           quit_requested = true
         }
+        Command(MenuCommand(cw_id, _rev, item_id)) =>
+          if cw_id == main_win_id || cw_id == 0U {
+            main_had_input = true
+            if item_id == wb_menu_cmd_close_win {
+              rt.dispatch_msg(Quit)
+            } else if item_id == wb_menu_cmd_open_file {
+              deferred_dialog_kind = Some(OpenOne)
+            } else if item_id == wb_menu_cmd_save_file {
+              deferred_dialog_kind = Some(Save)
+            } else if item_id == wb_menu_cmd_cut {
+              let _ = rt.apply_standard_edit(Cut, host_adapter, clip_adapter)
+            } else if item_id == wb_menu_cmd_copy {
+              let _ = rt.apply_standard_edit(Copy, host_adapter, clip_adapter)
+            } else if item_id == wb_menu_cmd_paste {
+              let _ = rt.apply_standard_edit(Paste, host_adapter, clip_adapter)
+            } else if item_id == wb_menu_cmd_select_all {
+              let _ = rt.apply_standard_edit(
+                SelectAll,
+                host_adapter,
+                clip_adapter,
+              )
+            } else if item_id >= 100U && item_id < 200U {
+              rt.dispatch_msg(RunCommand(item_id))
+            }
+          }
+        Command(DialogCompleted(req_id, res)) => {
+          main_had_input = true
+          let desc = match res {
+            Selected(paths) =>
+              "dialog#\{req_id} selected (\{paths.length()}): " +
+              (if paths.is_empty() { "" } else { paths[0] })
+            Cancelled => "dialog#\{req_id} cancelled"
+            Failed(msg) => "dialog#\{req_id} failed: \{msg}"
+          }
+          rt.dispatch_msg(DialogStatusUpdated(desc))
+        }
         Command(_) => ()
         Events(wid, evs) => {
           let filtered : Array[@engine.HostEvent] = []
@@ -2677,6 +2876,49 @@ fn run_live_window() -> Unit raise {
     }
     if quit_requested || rt.state().should_close {
       break
+    }
+    // Outer safe-point P3.2 host operations (never inside liveResize trampoline or AppKit callback):
+    // 1. Keep native NSMenu bar checked-state in sync with theme via revision-deduped set_menu
+    //    (tracked independently of render_step's last_dark so liveResize toggles never go stale).
+    if rt.state().dark != menu_synced_dark {
+      menu_synced_dark = rt.state().dark
+      menu_rev = menu_rev + 1UL
+      let _ = win.set_menu(wb_native_menu_bar(menu_rev, menu_synced_dark))
+    }
+    // 2. Open deferred non-blocking NSOpenPanel / NSSavePanel sheet.
+    match deferred_dialog_kind {
+      Some(dkind) => {
+        deferred_dialog_kind = None
+        let dspec = match dkind {
+          Save =>
+            @element.FileDialogSpec::new(
+              title="Save NativeBit Note",
+              default_name="nativebit-note.txt",
+            )
+          _ =>
+            @element.FileDialogSpec::new(title="Open File in NativeBit", allowed_extensions=[
+              "mbt", "md", "txt",
+            ])
+        }
+        let _ = app.begin_file_dialog(win, dkind, dspec) catch { _ => 0UL }
+      }
+      None => ()
+    }
+    // 3. Present synchronous context menu AFTER cancelling active pointer capture in MoonBit first!
+    match rt.state().pending_ctx_menu {
+      Some((cx, cy, trigger_seq)) => {
+        rt.dispatch_msg(ClearContextMenuRequest)
+        let _ = rt.cancel_pointer_capture()
+        ctx_menu_rev = ctx_menu_rev + 1UL
+        let _ = win.popup_context_menu(
+          wb_context_menu_snapshot(ctx_menu_rev, rt.state().dark),
+          cx,
+          cy,
+          trigger_seq,
+        )
+        main_pending_render = true
+      }
+      None => ()
     }
 
     // Per-screen display pacing: input is dispatched & acked immediately above, while rendering

@@ -486,6 +486,63 @@ uint64_t nb_host_window_display_tick_serial(int64_t window_handle);
 // Number of currently active per-screen CADisplayLinks on this AppContext (0 when idle).
 int32_t nb_host_app_active_display_links(int64_t app_handle);
 
+// Phase 3 P3.2: Native NSMenu (app menu bar + context popup) and non-blocking file dialogs
+// (`docs/phase3-spec.md` §2.2).
+
+// Install or update the per-Peer main menu bar from strict NBMN v1 binary bytes.
+// Validates length, parent-before-child DAG, unique non-zero IDs, valid UTF-8, empty native
+// keyEquivalent for Runtime shortcuts, and single-owner System shortcuts.
+// Returns 1 on success, 0 on failure (previous valid menu retained untouched).
+// Frozen during active menu tracking (staged to pendingMainMenu and applied on end tracking).
+int32_t nb_host_menu_set(
+    int64_t window_handle,
+    const uint8_t *menu_bytes,
+    int32_t menu_len);
+
+// Clear activePointerSeqs (after MoonBit outer Runtime::cancel_pointer_capture()), arm
+// strict late-Up suppression scoped ONLY to (window_id, Secondary, trigger_seq_id), and
+// present a synchronous NSMenu popup at (x_pt, y_pt) in logical view points.
+// Selections enqueue HostCommand::MenuCommand into the sequenced dispatch ledger (no callbacks).
+// Returns 1 if popup was presented, 0 if rejected (invalid bytes, liveResize tick, or dead window).
+int32_t nb_host_menu_popup(
+    int64_t window_handle,
+    const uint8_t *menu_bytes,
+    int32_t menu_len,
+    float x_pt,
+    float y_pt,
+    uint32_t trigger_seq_id);
+
+// Non-blocking NSOpenPanel / NSSavePanel sheet attached to window_handle (NEVER runModal).
+// kind: 1=OpenOne, 2=OpenMany, 3=Save. spec_bytes: NBDG v1 binary spec.
+// At most 1 active sheet per host window; reserves an undroppable terminal ledger slot.
+// Returns non-zero monotonic uint64_t request_id on success, 0 on failure/busy.
+uint64_t nb_host_dialog_begin(
+    int64_t app_handle,
+    int64_t window_handle,
+    uint32_t kind,
+    const uint8_t *spec_bytes,
+    int32_t spec_len);
+
+// Cancel a Pending dialog sheet by request_id. Never overwrites already-finalized Selected/Failed.
+// Returns 1 if Pending was cancelled, 0 if unknown or already finalized.
+int32_t nb_host_dialog_cancel(int64_t app_handle, uint64_t req_id);
+
+// Read a finalized dialog result owned by AppContext until nb_host_dialog_release().
+// out_status: 0=Cancelled, 1=Selected, 2=Failed.
+// out_str_buf receives packed [u32 len + utf8 bytes]*; out_str_bytes receives required length.
+// Returns 1 on success, 0 if not found/not finalized, NB_POLL_BUFFER_TOO_SMALL (-2) if buf too small.
+int32_t nb_host_dialog_read(
+    int64_t app_handle,
+    uint64_t req_id,
+    uint32_t *out_status,
+    uint32_t *out_count,
+    uint8_t *out_str_buf,
+    int32_t str_cap,
+    int32_t *out_str_bytes);
+
+// Explicitly release the AppContext-owned dialog record after MoonBit has consumed its result.
+void nb_host_dialog_release(int64_t app_handle, uint64_t req_id);
+
 #ifdef __cplusplus
 }
 #endif

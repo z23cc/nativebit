@@ -864,6 +864,55 @@ pub fn[T : TextLayoutPort] hit_test_visual_text(
 }
 
 ///|
+/// Maps text-local `(local_x_pt, local_y_pt)` to the starting UTF-16 scalar offset of the
+/// glyph/cluster directly under the pointer (for double-click word and triple-click paragraph
+/// selection), rather than snapping to the nearest caret boundary on the right half of a glyph.
+pub fn[T : TextLayoutPort] hit_test_glyph_visual_text(
+  shaper : T,
+  text : String,
+  sp : ShapedParagraph,
+  font_size_pt : Float,
+  local_x_pt : Float,
+  local_y_pt : Float,
+) -> Int32? {
+  let lines = editable_visual_lines(text, sp, font_size_pt)
+  let n = lines.length()
+  if n == 0 {
+    return Some(0)
+  }
+  let y = @nb.sanitize_float(local_y_pt)
+  let x = @nb.sanitize_float(local_x_pt)
+  let mut target_line = n - 1
+  for i = 0; i < n; i = i + 1 {
+    let (top, bot) = visual_line_band(lines, i)
+    if i == 0 && y < top {
+      target_line = 0
+      break
+    }
+    if y < bot || i == n - 1 {
+      target_line = i
+      break
+    }
+  }
+  let ln = lines[target_line]
+  let lo = ln.utf16_start
+  let hi = lo + ln.utf16_len
+  if target_line >= sp.lines.length() || lo >= hi {
+    return Some(lo)
+  }
+  match shaper.glyph_utf16_for_x(sp.shape_id, target_line, x) {
+    None => None
+    Some(raw_off) => {
+      let mut off = align_utf16_down(text, clamp_i32(raw_off, lo, hi))
+      if off == hi && hi > lo {
+        off = prev_code_point(text, hi)
+      }
+      Some(off)
+    }
+  }
+}
+
+///|
 fn TextEditState::move_caret_to(
   self : TextEditState,
   target : Int32,
@@ -1167,4 +1216,496 @@ pub fn[T : TextLayoutPort] TextEditState::apply_key_interp(
       }
     SpillRef(_) => (self, false)
   }
+}
+
+///|
+/// Single-source word range at UTF-16 offset `pos`, reusing `char_word_class` from `Opt+Arrow`
+/// (`docs/phase3-spec.md` §3.1.2). Never splits surrogate pairs and never crosses hard `\n`.
+pub fn word_range_at(text : String, pos : Int32) -> (Int32, Int32) {
+  let len = text.length()
+  if len == 0 {
+    return (0, 0)
+  }
+  let mut p = align_utf16_down(text, pos)
+  if p >= len {
+    p = prev_code_point(text, len)
+  }
+  // If clicked right on a hard newline, select the newline itself.
+  if text.code_unit_at(p).to_int() == 0x0A {
+    return (p, p + 1)
+  }
+  let cls = char_word_class(text, p)
+  if cls == 2 {
+    // CJK / Emoji: single scalar word unit (matches Opt+Arrow tokenizer).
+    return (p, next_code_point(text, p))
+  }
+  let mut start = p
+  while start > 0 {
+    let prev = prev_code_point(text, start)
+    if text.code_unit_at(prev).to_int() == 0x0A {
+      break
+    }
+    if char_word_class(text, prev) == cls {
+      start = prev
+    } else {
+      break
+    }
+  }
+  let mut end = next_code_point(text, p)
+  while end < len {
+    if text.code_unit_at(end).to_int() == 0x0A {
+      break
+    }
+    if char_word_class(text, end) == cls {
+      end = next_code_point(text, end)
+    } else {
+      break
+    }
+  }
+  (start, end)
+}
+
+///|
+/// Hard-paragraph range (`\n`-delimited, including trailing `\n` when present) at UTF-16 offset `pos`
+/// for triple-click and paragraph-granularity drag selection (`docs/phase3-spec.md` §3.1.2).
+pub fn paragraph_range_at(text : String, pos : Int32) -> (Int32, Int32) {
+  let len = text.length()
+  if len == 0 {
+    return (0, 0)
+  }
+  let p = align_utf16_down(text, pos)
+  let mut start = if p == len &&
+    p > 0 &&
+    text.code_unit_at(p - 1).to_int() == 0x0A {
+    p
+  } else {
+    p
+  }
+  while start > 0 {
+    if text.code_unit_at(start - 1).to_int() == 0x0A {
+      break
+    }
+    start = prev_code_point(text, start)
+  }
+  let mut end = p
+  while end < len {
+    let cu = text.code_unit_at(end).to_int()
+    end = next_code_point(text, end)
+    if cu == 0x0A {
+      break
+    }
+  }
+  (start, end)
+}
+
+///|
+/// Extend or set selection at word/paragraph granularity bidirectionally from `anchor_range`
+/// toward `hit_range` (`docs/phase3-spec.md` §3.1.2).
+pub fn TextEditState::apply_pointer_range(
+  self : TextEditState,
+  anchor_range : (Int32, Int32),
+  hit_range : (Int32, Int32),
+) -> TextEditState {
+  let (a0, a1) = align_utf16_range_outward(
+    self.text,
+    anchor_range.0,
+    anchor_range.1,
+  )
+  let (h0, h1) = align_utf16_range_outward(self.text, hit_range.0, hit_range.1)
+  let (next_anchor, next_focus) = if h0 < a0 {
+    (a1, h0)
+  } else if h1 > a1 {
+    (a0, h1)
+  } else {
+    (a0, a1)
+  }
+  {
+    ..self,
+    anchor: next_anchor,
+    focus: next_focus,
+    goal_x_pt: -1.0,
+    affinity: Downstream,
+  }.normalized()
+}
+
+///|
+/// Multiline `PageUp` (`direction < 0`) / `PageDown` (`direction > 0`) moving by the editor's
+/// own viewport height while preserving sticky `goal_x_pt` (`docs/phase3-spec.md` §3.1.3).
+pub fn[T : TextLayoutPort] TextEditState::apply_page_move(
+  self : TextEditState,
+  direction : Int32,
+  viewport_h_pt : Float,
+  expand : Bool,
+  shaper : T,
+  sp_opt : ShapedParagraph?,
+  font_size_pt : Float,
+) -> TextEditState {
+  if self.has_marked() {
+    return self
+  }
+  let len = self.text.length()
+  let cur = align_utf16_down(self.text, clamp_i32(self.focus, 0, len))
+  guard sp_opt is Some(sp) else {
+    let target = if direction < 0 { 0 } else { len }
+    return self.move_caret_to(target, expand, Downstream, -1.0)
+  }
+  let lines = editable_visual_lines(self.text, sp, font_size_pt)
+  let n = lines.length()
+  if n == 0 {
+    return self
+  }
+  let (cur_line, _eff_aff) = resolve_caret_visual_line(
+    lines,
+    cur,
+    self.affinity,
+  )
+  let gx : Float = if self.goal_x_pt >= 0.0 &&
+    !self.goal_x_pt.is_nan() &&
+    !self.goal_x_pt.is_inf() {
+    self.goal_x_pt
+  } else {
+    match caret_x_on_visual_line(shaper, sp, lines, cur_line, cur) {
+      Some(x) => x
+      None => 0.0
+    }
+  }
+  let (band_top, band_bot) = visual_line_band(lines, cur_line)
+  let line_h = if band_bot > band_top {
+    band_bot - band_top
+  } else if font_size_pt > 0.0 {
+    font_size_pt * 1.25
+  } else {
+    16.0
+  }
+  let safe_vh = if viewport_h_pt.is_nan() ||
+    viewport_h_pt.is_inf() ||
+    viewport_h_pt <= 0.0 {
+    line_h
+  } else {
+    viewport_h_pt
+  }
+  let raw_step = (safe_vh / line_h).to_int() - 1
+  let step = if raw_step >= 1 { raw_step } else { 1 }
+  if direction < 0 {
+    if cur_line <= 0 {
+      return self.move_caret_to(0, expand, Downstream, gx)
+    }
+    let dst_line = if cur_line > step { cur_line - step } else { 0 }
+    let dst_ln = lines[dst_line]
+    let raw_off = if dst_line >= sp.lines.length() {
+      Some(dst_ln.utf16_start)
+    } else {
+      shaper.utf16_for_x(sp.shape_id, dst_line, gx)
+    }
+    match raw_off {
+      Some(off) => {
+        let aligned = align_utf16_down(self.text, off)
+        let hi = dst_ln.utf16_start + dst_ln.utf16_len
+        let aff : CaretAffinity = if aligned == hi &&
+          is_soft_wrap_boundary(lines, dst_line) {
+          Upstream
+        } else {
+          Downstream
+        }
+        self.move_caret_to(aligned, expand, aff, gx)
+      }
+      None => self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx)
+    }
+  } else {
+    if cur_line + 1 >= n {
+      return self.move_caret_to(len, expand, Downstream, gx)
+    }
+    let dst_line = if cur_line + step < n { cur_line + step } else { n - 1 }
+    let dst_ln = lines[dst_line]
+    let raw_off = if dst_line >= sp.lines.length() {
+      Some(dst_ln.utf16_start)
+    } else {
+      shaper.utf16_for_x(sp.shape_id, dst_line, gx)
+    }
+    match raw_off {
+      Some(off) => {
+        let aligned = align_utf16_down(self.text, off)
+        let hi = dst_ln.utf16_start + dst_ln.utf16_len
+        let aff : CaretAffinity = if aligned == hi &&
+          is_soft_wrap_boundary(lines, dst_line) {
+          Upstream
+        } else {
+          Downstream
+        }
+        self.move_caret_to(aligned, expand, aff, gx)
+      }
+      None => self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx)
+    }
+  }
+}
+
+///|
+fn find_hard_line_start(text : String, pos : Int32) -> Int32 {
+  let mut p = align_utf16_down(text, clamp_i32(pos, 0, text.length()))
+  while p > 0 {
+    if text.code_unit_at(p - 1).to_int() == 0x0A {
+      break
+    }
+    p = prev_code_point(text, p)
+  }
+  p
+}
+
+///|
+/// Trim unchanged scalar-aligned prefix and suffix between `old_text[start..old_end]` and `repl`
+/// so returned `(edit_start, trim_old_end, trim_new_end)` bounds cover only the modified slice.
+fn trim_edit_bounds(
+  old_text : String,
+  start : Int32,
+  old_end : Int32,
+  repl : String,
+) -> (Int32, Int32, Int32) {
+  let old_len = old_end - start
+  let new_len = repl.length()
+  let mut pref = 0
+  while pref < old_len &&
+        pref < new_len &&
+        old_text.code_unit_at(start + pref) == repl.code_unit_at(pref) {
+    pref = pref + 1
+  }
+  if pref > 0 &&
+    pref < old_len &&
+    is_low_surrogate(old_text.code_unit_at(start + pref).to_int()) &&
+    is_high_surrogate(old_text.code_unit_at(start + pref - 1).to_int()) {
+    pref = pref - 1
+  }
+  let mut suf = 0
+  while suf < old_len - pref &&
+        suf < new_len - pref &&
+        old_text.code_unit_at(old_end - 1 - suf) ==
+        repl.code_unit_at(new_len - 1 - suf) {
+    suf = suf + 1
+  }
+  if suf > 0 {
+    let old_suf_idx = old_end - suf
+    if old_suf_idx > start + pref &&
+      old_suf_idx < old_end &&
+      is_low_surrogate(old_text.code_unit_at(old_suf_idx).to_int()) &&
+      is_high_surrogate(old_text.code_unit_at(old_suf_idx - 1).to_int()) {
+      suf = suf - 1
+    }
+  }
+  (start + pref, old_end - suf, start + new_len - suf)
+}
+
+///|
+/// Multiline `Tab` indentation when `tab_inserts == true` (`docs/phase3-spec.md` §3.1.3).
+/// Collapsed caret inserts `indent_str`; non-empty selection indents every touched hard line.
+/// Returns `(next_state, (edit_start, old_end, new_end))` for O(delta) `EditOp` construction.
+pub fn TextEditState::apply_indent(
+  self : TextEditState,
+  indent_str~ : String = "\t",
+) -> (TextEditState, (Int32, Int32, Int32)) {
+  let cur = self.normalized()
+  let (sel_s, sel_e) = cur.selection_range()
+  let ind_len = indent_str.length()
+  if sel_s == sel_e {
+    let next_text = replace_utf16_range(cur.text, sel_s, sel_s, indent_str)
+    let next_pos = sel_s + ind_len
+    let next = TextEditState::{
+      ..cur,
+      text: next_text,
+      anchor: next_pos,
+      focus: next_pos,
+      goal_x_pt: -1.0,
+      affinity: Downstream,
+    }.normalized()
+    return (next, (sel_s, sel_s, next_pos))
+  }
+  let block_start = find_hard_line_start(cur.text, sel_s)
+  // Exclude trailing empty line if selection ends right after a newline.
+  let eff_end = if sel_e > sel_s &&
+    cur.text.code_unit_at(sel_e - 1).to_int() == 0x0A {
+    sel_e - 1
+  } else {
+    sel_e
+  }
+  // Only characters up to the start of the last touched hard line need rewriting;
+  // the last touched line's body is untouched and never copied into the EditOp.
+  let block_end = find_hard_line_start(cur.text, eff_end)
+  let sb = StringBuilder()
+  let mut lines_indented = 0
+  let mut i = block_start
+  let mut at_line_start = true
+  while i < block_end {
+    if at_line_start {
+      sb.write_string(indent_str)
+      lines_indented = lines_indented + 1
+      at_line_start = false
+    }
+    let cu = cur.text.code_unit_at(i).to_int()
+    if i + 1 < block_end &&
+      is_high_surrogate(cu) &&
+      is_low_surrogate(cur.text.code_unit_at(i + 1).to_int()) {
+      let lo = cur.text.code_unit_at(i + 1).to_int()
+      let cp = 0x10000 + ((cu - 0xD800) << 10) + (lo - 0xDC00)
+      sb.write_char(Int32::unsafe_to_char(cp))
+      i = i + 2
+    } else {
+      sb.write_char(Int32::unsafe_to_char(cu))
+      if cu == 0x0A {
+        at_line_start = true
+      }
+      i = i + 1
+    }
+  }
+  if at_line_start {
+    sb.write_string(indent_str)
+    lines_indented = lines_indented + 1
+  }
+  let repl = sb.to_string()
+  let next_text = replace_utf16_range(cur.text, block_start, block_end, repl)
+  let delta_total = lines_indented * ind_len
+  let next_a = if cur.anchor <= cur.focus {
+    cur.anchor + ind_len
+  } else {
+    cur.anchor + delta_total
+  }
+  let next_f = if cur.anchor <= cur.focus {
+    cur.focus + delta_total
+  } else {
+    cur.focus + ind_len
+  }
+  let next = TextEditState::{
+    ..cur,
+    text: next_text,
+    anchor: next_a,
+    focus: next_f,
+    goal_x_pt: -1.0,
+    affinity: Downstream,
+  }.normalized()
+  (next, trim_edit_bounds(cur.text, block_start, block_end, repl))
+}
+
+///|
+/// Multiline `Shift+Tab` dedentation when `tab_inserts == true` (`docs/phase3-spec.md` §3.1.3).
+/// Strips one leading `\t` or up to `spaces_per_tab` leading ASCII spaces from each touched hard line.
+/// Returns `None` when no touched line has removable leading whitespace.
+pub fn TextEditState::apply_dedent(
+  self : TextEditState,
+  spaces_per_tab~ : Int32 = 2,
+) -> (TextEditState, (Int32, Int32, Int32))? {
+  let cur = self.normalized()
+  let (sel_s, sel_e) = cur.selection_range()
+  let block_start = find_hard_line_start(cur.text, sel_s)
+  let eff_end = if sel_e > sel_s &&
+    cur.text.code_unit_at(sel_e - 1).to_int() == 0x0A {
+    sel_e - 1
+  } else {
+    sel_e
+  }
+  // Stop right after the removable leading whitespace of the last touched line so an
+  // untouched tail (e.g. a 500k-CU single line) is never scanned or copied into the EditOp.
+  let last_line_start = find_hard_line_start(cur.text, eff_end)
+  let tlen = cur.text.length()
+  let mut block_end = last_line_start
+  if block_end < tlen {
+    if cur.text.code_unit_at(block_end).to_int() == 0x09 {
+      block_end = block_end + 1
+    } else {
+      let mut sp = 0
+      while sp < spaces_per_tab &&
+            block_end < tlen &&
+            cur.text.code_unit_at(block_end).to_int() == 0x20 {
+        block_end = block_end + 1
+        sp = sp + 1
+      }
+    }
+  }
+  let sb = StringBuilder()
+  let mut total_removed = 0
+  let mut first_line_removed = 0
+  let mut last_line_new_start = block_start
+  let mut out_len = 0
+  let mut line_idx = 0
+  let mut i = block_start
+  let mut at_line_start = true
+  while i < block_end {
+    if at_line_start {
+      last_line_new_start = block_start + out_len
+      let mut stripped = 0
+      if cur.text.code_unit_at(i).to_int() == 0x09 {
+        stripped = 1
+      } else {
+        while stripped < spaces_per_tab &&
+              i + stripped < block_end &&
+              cur.text.code_unit_at(i + stripped).to_int() == 0x20 {
+          stripped = stripped + 1
+        }
+      }
+      if line_idx == 0 {
+        first_line_removed = stripped
+      }
+      total_removed = total_removed + stripped
+      i = i + stripped
+      line_idx = line_idx + 1
+      at_line_start = false
+      if i >= block_end {
+        break
+      }
+    }
+    let cu = cur.text.code_unit_at(i).to_int()
+    if i + 1 < block_end &&
+      is_high_surrogate(cu) &&
+      is_low_surrogate(cur.text.code_unit_at(i + 1).to_int()) {
+      let lo = cur.text.code_unit_at(i + 1).to_int()
+      let cp = 0x10000 + ((cu - 0xD800) << 10) + (lo - 0xDC00)
+      sb.write_char(Int32::unsafe_to_char(cp))
+      out_len = out_len + 2
+      i = i + 2
+    } else {
+      sb.write_char(Int32::unsafe_to_char(cu))
+      out_len = out_len + 1
+      if cu == 0x0A {
+        at_line_start = true
+      }
+      i = i + 1
+    }
+  }
+  if at_line_start {
+    last_line_new_start = block_start + out_len
+  }
+  if total_removed == 0 {
+    return None
+  }
+  let repl = sb.to_string()
+  let next_text = replace_utf16_range(cur.text, block_start, block_end, repl)
+  let adj_first = fn(pos : Int32) -> Int32 {
+    let rel = pos - block_start
+    if rel <= first_line_removed {
+      block_start
+    } else {
+      pos - first_line_removed
+    }
+  }
+  let adj_last = fn(pos : Int32) -> Int32 {
+    let raw = pos - total_removed
+    if raw < last_line_new_start {
+      last_line_new_start
+    } else {
+      raw
+    }
+  }
+  let (next_a, next_f) = if sel_s == sel_e {
+    let p = adj_first(sel_s)
+    (p, p)
+  } else if cur.anchor <= cur.focus {
+    (adj_first(cur.anchor), adj_last(cur.focus))
+  } else {
+    (adj_last(cur.anchor), adj_first(cur.focus))
+  }
+  let next = TextEditState::{
+    ..cur,
+    text: next_text,
+    anchor: next_a,
+    focus: next_f,
+    goal_x_pt: -1.0,
+    affinity: Downstream,
+  }.normalized()
+  Some((next, trim_edit_bounds(cur.text, block_start, block_end, repl)))
 }

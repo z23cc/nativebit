@@ -52,7 +52,7 @@ pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] replay_script(Runtim
 
 pub fn[Msg] text(String, size_pt? : Float, color? : @nativebit.Color, wrap? : Bool) -> Element[Msg]
 
-pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, size_pt? : Float, color? : @nativebit.Color, multiline? : Bool, overlay_style? : @engine.TextOverlayStyle, filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState, on_submit? : (String) -> Msg) -> Element[Msg]
+pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, size_pt? : Float, color? : @nativebit.Color, multiline? : Bool, tab_inserts? : Bool, overlay_style? : @engine.TextOverlayStyle, filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState, on_submit? : (String) -> Msg, on_edit_op? : (@engine.TextEditState, @engine.EditOp) -> Msg) -> Element[Msg]
 
 pub fn transform_patch() -> @engine.TransformPatch
 
@@ -447,6 +447,7 @@ pub fn[State, Msg] Runtime::request_scroll(Self[State, Msg], UInt64, Double, Dou
 pub fn[State, Msg] Runtime::restore_persist_slice(Self[State, Msg], String, max_vl_wait_frames? : Int32) -> PersistRestoreReport
 pub fn[State, Msg] Runtime::scene(Self[State, Msg]) -> @engine.Scene
 pub fn[State, Msg] Runtime::set_clear_color(Self[State, Msg], @nativebit.Color) -> Unit
+pub fn[State, Msg] Runtime::set_double_click_interval_ns(Self[State, Msg], UInt64) -> Unit
 pub fn[State, Msg] Runtime::set_host_caps(Self[State, Msg], UInt32) -> Unit
 pub fn[State, Msg] Runtime::set_inspector_capture(Self[State, Msg], Bool) -> Unit
 pub fn[State, Msg] Runtime::set_max_append_pending_bytes(Self[State, Msg], Int32) -> Unit
@@ -476,10 +477,12 @@ pub(all) enum StreamPostResult {
 pub(all) struct TextInputAction[Msg] {
   value : @engine.TextEditState
   on_edit : (@engine.TextEditState) -> Msg
+  on_edit_op : ((@engine.TextEditState, @engine.EditOp) -> Msg)?
   filter : ((@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState)?
   on_submit : ((String) -> Msg)?
   overlay_style : @engine.TextOverlayStyle
   multiline : Bool
+  tab_inserts : Bool
 }
 
 // Type aliases

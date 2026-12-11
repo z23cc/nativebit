@@ -13,6 +13,8 @@ pub fn clipboard_get_text() -> String
 
 pub fn clipboard_set_text(String) -> Bool
 
+pub fn double_click_interval_ns() -> UInt64
+
 pub fn host_arc_enabled() -> Bool
 
 pub fn host_now_ns() -> UInt64
@@ -103,6 +105,7 @@ pub struct MacosTextShaper {
 }
 pub fn MacosTextShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
 pub fn MacosTextShaper::for_window(AppContext, NativeWindow) -> Self
+pub fn MacosTextShaper::glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
 pub fn MacosTextShaper::new(AppContext) -> Self
 pub fn MacosTextShaper::utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
 pub impl @engine.TextLayoutPort for MacosTextShaper

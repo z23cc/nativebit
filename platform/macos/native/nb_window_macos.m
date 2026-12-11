@@ -4545,3 +4545,15 @@ void nb_host_dialog_release(int64_t app_handle, uint64_t req_id) {
     }
   }
 }
+
+uint64_t nb_host_double_click_interval_ns(void) {
+  @autoreleasepool {
+    NSTimeInterval sec = [NSEvent doubleClickInterval];
+    if (!isfinite(sec) || sec < 0.15) {
+      sec = 0.5;
+    } else if (sec > 2.0) {
+      sec = 2.0;
+    }
+    return (uint64_t)(sec * 1000000000.0);
+  }
+}

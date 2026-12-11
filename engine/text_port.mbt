@@ -38,6 +38,16 @@ pub(open) trait TextLayoutPort {
   fn release_shape(Self, UInt32) -> Unit
   fn caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
   fn utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
+  fn glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32? = _
+}
+
+///|
+/// Default fallback delegates to nearest-caret `utf16_for_x`.
+/// Concrete shapers and wrapper shapers (e.g. `LayoutEpochGuardShaper`, test wrappers)
+/// MUST implement/forward `glyph_utf16_for_x` so word/paragraph hit-testing resolves the
+/// visual glyph/cluster directly under `x_pt` (including RTL and BiDi runs).
+impl TextLayoutPort with fn glyph_utf16_for_x(self, shape_id, line_idx, x_pt) {
+  self.utf16_for_x(shape_id, line_idx, x_pt)
 }
 
 ///|
@@ -319,6 +329,49 @@ pub fn DeterministicMetricsShaper::utf16_for_x(
 }
 
 ///|
+/// Returns the starting UTF-16 offset of the glyph/scalar whose horizontal visual box
+/// `[x0, x0 + adv)` contains `x_pt` (anchoring margins to the first/last glyph on `line_idx`).
+pub fn DeterministicMetricsShaper::glyph_utf16_for_x(
+  self : DeterministicMetricsShaper,
+  shape_id : UInt32,
+  line_idx : Int32,
+  x_pt : Float,
+) -> Int32? {
+  guard self.shapes.get(shape_id) is Some(entry) else { return None }
+  if entry.font_epoch != self.font_epoch ||
+    line_idx < 0 ||
+    line_idx >= entry.lines.length() {
+    return None
+  }
+  let ln = entry.lines[line_idx]
+  let lo = ln.utf16_start
+  let hi = lo + ln.utf16_len
+  if lo >= hi || x_pt.is_nan() || (x_pt.is_inf() && x_pt < 0.0) || x_pt <= 0.0 {
+    return Some(lo)
+  }
+  let text = entry.text
+  let size = entry.font_size_pt
+  let mut i = lo
+  let mut last_i = lo
+  let mut cur_x : Float = 0.0
+  while i < hi {
+    last_i = i
+    let code = text.code_unit_at(i).to_int()
+    let is_pair = is_high_surrogate(code) &&
+      i + 1 < hi &&
+      is_low_surrogate(text.code_unit_at(i + 1).to_int())
+    let step = if is_pair { 2 } else { 1 }
+    let adv = if is_pair { size } else { bmp_code_unit_advance_pt(code, size) }
+    cur_x = cur_x + adv
+    if x_pt < cur_x {
+      return Some(i)
+    }
+    i = i + step
+  }
+  Some(last_i)
+}
+
+///|
 pub impl TextLayoutPort for DeterministicMetricsShaper with fn font_epoch(self) {
   self.font_epoch
 }
@@ -359,4 +412,14 @@ pub impl TextLayoutPort for DeterministicMetricsShaper with fn utf16_for_x(
   x_pt,
 ) {
   self.utf16_for_x(shape_id, line_idx, x_pt)
+}
+
+///|
+pub impl TextLayoutPort for DeterministicMetricsShaper with fn glyph_utf16_for_x(
+  self,
+  shape_id,
+  line_idx,
+  x_pt,
+) {
+  self.glyph_utf16_for_x(shape_id, line_idx, x_pt)
 }

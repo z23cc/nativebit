@@ -239,6 +239,16 @@ extern "C" fn nb_host_shape_utf16_for_x(
 ) -> Int32 = "nb_host_shape_utf16_for_x"
 
 ///|
+#borrow(out_utf16)
+extern "C" fn nb_host_shape_glyph_utf16_for_x(
+  app_handle : Int64,
+  shape_id : UInt32,
+  line_idx : Int32,
+  x_pt : Float,
+  out_utf16 : FixedArray[Int32],
+) -> Int32 = "nb_host_shape_glyph_utf16_for_x"
+
+///|
 extern "C" fn nb_host_offscreen_create(
   app_handle : Int64,
   width_px : Int32,
@@ -507,6 +517,9 @@ extern "C" fn nb_host_dialog_read(
 
 ///|
 extern "C" fn nb_host_dialog_release(app_handle : Int64, req_id : UInt64) = "nb_host_dialog_release"
+
+///|
+extern "C" fn nb_host_double_click_interval_ns() -> UInt64 = "nb_host_double_click_interval_ns"
 
 ///|
 extern "C" fn nb_host_set_live_resize_callback(
@@ -1385,6 +1398,16 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn utf16_for_x(
 }
 
 ///|
+pub impl @engine.TextLayoutPort for MacosTextShaper with fn glyph_utf16_for_x(
+  self,
+  shape_id,
+  line_idx,
+  x_pt,
+) {
+  self.glyph_utf16_for_x(shape_id, line_idx, x_pt)
+}
+
+///|
 /// Query logical-`pt` horizontal caret offset for paragraph-absolute `abs_utf16` on `line_idx`.
 /// Returns `None` on stale `shape_id`, `font_epoch` mismatch, or out-of-range indices.
 pub fn MacosTextShaper::caret_x_for_utf16(
@@ -1419,6 +1442,33 @@ pub fn MacosTextShaper::utf16_for_x(
     return None
   }
   if nb_host_shape_utf16_for_x(h, shape_id, line_idx, x_pt, self.utf16_idx_buf) !=
+    0 {
+    Some(self.utf16_idx_buf[0])
+  } else {
+    None
+  }
+}
+
+///|
+/// Query paragraph-absolute UTF-16 offset of the visual glyph/cluster directly under `x_pt`
+/// on `line_idx` using CoreText `CTRun` positions and advances (exact for LTR, RTL, and BiDi).
+pub fn MacosTextShaper::glyph_utf16_for_x(
+  self : MacosTextShaper,
+  shape_id : UInt32,
+  line_idx : Int32,
+  x_pt : Float,
+) -> Int32? {
+  let h = self.target_handle()
+  if h == 0L || shape_id == 0U {
+    return None
+  }
+  if nb_host_shape_glyph_utf16_for_x(
+      h,
+      shape_id,
+      line_idx,
+      x_pt,
+      self.utf16_idx_buf,
+    ) !=
     0 {
     Some(self.utf16_idx_buf[0])
   } else {
@@ -2416,4 +2466,11 @@ pub fn AppContext::cancel_file_dialog(
     return false
   }
   nb_host_dialog_cancel(self.handle, req_id) == 1
+}
+
+///|
+/// Query macOS system double-click threshold in nanoseconds (`NSEvent.doubleClickInterval`),
+/// clamped to `[150ms, 2000ms]` for `element::Runtime::set_double_click_interval_ns`.
+pub fn double_click_interval_ns() -> UInt64 {
+  nb_host_double_click_interval_ns()
 }

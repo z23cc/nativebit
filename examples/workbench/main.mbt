@@ -65,6 +65,15 @@ let wb_cmd_jump_bot : UInt32 = 108U
 let wb_cmd_clear_search : UInt32 = 109U
 
 ///|
+let wb_cmd_undo : UInt32 = 110U
+
+///|
+let wb_cmd_redo : UInt32 = 111U
+
+///|
+let wb_menu_cmd_undo : UInt32 = 21U
+
+///|
 let wb_menu_cmd_cut : UInt32 = 22U
 
 ///|
@@ -75,6 +84,9 @@ let wb_menu_cmd_paste : UInt32 = 24U
 
 ///|
 let wb_menu_cmd_select_all : UInt32 = 25U
+
+///|
+let wb_menu_cmd_redo : UInt32 = 26U
 
 ///|
 let wb_menu_cmd_open_file : UInt32 = 201U
@@ -90,7 +102,12 @@ let wb_menu_cmd_close_win : UInt32 = 203U
 /// Enforces H2 single shortcut ownership:
 /// - System `keyEquivalent`: Quit (`Cmd+Q`), Hide (`Cmd+H`), Open (`Cmd+O`), Save (`Cmd+S`), Close (`Cmd+W`).
 /// - Runtime-only (`keyEquivalent = ""`): `Cmd+K`, `Cmd+M` (NO Minimize `Cmd+M`!), `Cmd+A/C/X/V/Z`, `Cmd+Shift+T/S`.
-fn wb_native_menu_bar(rev : UInt64, dark : Bool) -> @element.MenuSnapshot {
+fn wb_native_menu_bar(
+  rev : UInt64,
+  dark : Bool,
+  can_undo~ : Bool = false,
+  can_redo~ : Bool = false,
+) -> @element.MenuSnapshot {
   {
     revision: rev,
     items: [
@@ -132,12 +149,20 @@ fn wb_native_menu_bar(rev : UInt64, dark : Bool) -> @element.MenuSnapshot {
       ),
       @element.MenuRow::submenu(20U, 0U, "Edit"),
       @element.MenuRow::action(
-        21U,
+        wb_menu_cmd_undo,
         20U,
         "Undo (Cmd+Z)",
-        enabled=false,
+        enabled=can_undo,
         shortcut=@element.MenuShortcut::runtime_only(),
       ),
+      @element.MenuRow::action(
+        wb_menu_cmd_redo,
+        20U,
+        "Redo (Shift+Cmd+Z)",
+        enabled=can_redo,
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+      @element.MenuRow::separator(20U),
       @element.MenuRow::action(
         wb_menu_cmd_cut,
         20U,
@@ -228,6 +253,44 @@ fn wb_shortcuts() -> Array[@base.Shortcut] {
     }
   }
   out
+}
+
+///|
+fn wb_editor_shortcuts() -> Array[@base.Shortcut] {
+  let out : Array[@base.Shortcut] = []
+  let specs : Array[(String, UInt32)] = [
+    ("cmd+z", wb_cmd_undo),
+    ("cmd+shift+z", wb_cmd_redo),
+  ]
+  for pair in specs {
+    if @base.shortcut(pair.0, pair.1) is Some(sc) {
+      out.push(sc)
+    }
+  }
+  out
+}
+
+///|
+fn wb_is_editor_focused(
+  rt : @element.Runtime[WorkbenchState, WorkbenchMsg],
+) -> Bool {
+  let fid = rt.scene().focused_id()
+  let ed_id = rt.scene().find_unique_by_key(wb_editor_key)
+  fid.is_present() && ed_id.is_present() && fid == ed_id
+}
+
+///|
+fn wb_can_undo_focused(
+  rt : @element.Runtime[WorkbenchState, WorkbenchMsg],
+) -> Bool {
+  wb_is_editor_focused(rt) && rt.state().editor.can_undo()
+}
+
+///|
+fn wb_can_redo_focused(
+  rt : @element.Runtime[WorkbenchState, WorkbenchMsg],
+) -> Bool {
+  wb_is_editor_focused(rt) && rt.state().editor.can_redo()
 }
 
 ///|
@@ -337,6 +400,7 @@ enum WorkbenchMsg {
   JumpToRow(Int32)
   SearchEv(@base.TextInputEvent)
   EditEditor(@engine.TextEditState)
+  EditEditorOp(@engine.TextEditState, @engine.EditOp)
   PaletteEv(@base.CommandPaletteEvent)
   MenuEv(@base.MenuEvent)
   RunCommand(UInt32)
@@ -370,7 +434,7 @@ struct WorkbenchState {
   jump_req_row : Int32
   search : @base.TextInputModel
   last_search : String
-  editor_input : @engine.TextEditState
+  editor : @base.UndoableEditField
   palette : @base.CommandPaletteModel
   menu : @base.MenuModel
   last_command : UInt32
@@ -425,7 +489,7 @@ fn WorkbenchState::initial(
     jump_req_row: 0,
     search: @base.TextInputModel::new(text="搜索或输入命令 🚀"),
     last_search: "",
-    editor_input: @engine.TextEditState::new(
+    editor: @base.UndoableEditField::new(
       text="NativeBit Phase 2 迷你工作台 🚀\n支持不断连中文 IME 组合输入与触控板滚动\nLine 03: 10 万行 VirtualList + Double 虚拟原点\nLine 04: StreamGate Replace / Append 过期世代丢弃\nLine 05: 试试开启右上角「启动流」并在本框内打中文拼音\nLine 06: 候选窗应实时跟随光标且零断连\nLine 07: Cmd+A / Cmd+C / Cmd+X / Cmd+V 剪贴板联调\nLine 08: 拖动窗口顶部融合标题栏空白区可拖窗 / 双击缩放\nLine 09: 左侧 100,000 行列表支持滚轮、惯性与 Up/Down 导航\nLine 10: 点击 Top / #50k / Bottom 按钮一步跳转\nLine 11: 底部 +0.1pt 微滚保持 IEEE-754 Double 精度\nLine 12: 桶内滚动 view_runs 与 layout_runs 增量为 0\nLine 13: 跨桶滚动当帧收敛零空白帧\nLine 14: TextOverlay 四层绘制：选区下 / 字形中 / 下划线与光标上\nLine 15: 单行搜索框支持 Return 提交状态回显\nLine 16: 流开关关闭时主循环进入 wait_ms=-1 零 CPU 休眠\nLine 17: 流开关开启时按 16ms 时间步进避免打字加速灌流\nLine 18: Replace 覆盖流仅保留字典序最新 (epoch, seq)\nLine 19: Append 追加流严格到达序合并并显式标记缺号\nLine 20: Cancel 立即丢弃旧世代待发载荷与迟到块\nLine 21: Epoch+ 切代重置流上下文\nLine 22: 按 Cmd+K 打开命令面板（支持中文 IME 不断连过滤）\nLine 23: 按 Cmd+M 或点击「菜单 ▾」体验嵌套子菜单与翻边\nLine 24: 按 Cmd+Shift+T 或系统深浅色切换零布局热换 Theme\nLine 25: 鼠标悬停文本框自动切 IBeam，移出恢复 Arrow\nLine 26: 组合态期间触控板上下滚动，候选窗实时跟随\nLine 27: 点击候选窗选词或按空格提交，零重复派发\nLine 28: 在这里继续输入中文、英文与 Emoji ✨",
     ),
     palette: @base.CommandPaletteModel::closed(),
@@ -536,6 +600,12 @@ fn wb_execute_command(state : WorkbenchState, cmd : UInt32) -> WorkbenchState {
   } else if cmd == wb_cmd_clear_search {
     let (next_search, _) = @base.text_input_update(base_st.search, Clear)
     { ..base_st, search: next_search, last_search: "", }
+  } else if cmd == wb_cmd_undo {
+    let (next_ed, _) = base_st.editor.undo()
+    { ..base_st, editor: next_ed, }
+  } else if cmd == wb_cmd_redo {
+    let (next_ed, _) = base_st.editor.redo()
+    { ..base_st, editor: next_ed, }
   } else {
     base_st
   }
@@ -581,7 +651,9 @@ fn workbench_update(
       }
       { ..state, search: next_search, last_search: next_last, }
     }
-    EditEditor(es) => { ..state, editor_input: es, }
+    EditEditor(es) => { ..state, editor: state.editor.apply_edit(es), }
+    EditEditorOp(es, op) =>
+      { ..state, editor: state.editor.apply_edit_op(es, op), }
     PaletteEv(ev) => {
       let (next_pal, outcome) = @base.command_palette_update(
         state.palette,
@@ -1064,22 +1136,28 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
         .overflow(Clip),
       )
       .child(
-        @element.text_input(
-          state.editor_input,
-          fn(es) { EditEditor(es) },
-          size_pt=14.0,
-          color=text_primary,
-          multiline=true,
-          overlay_style=ti_overlay,
-        )
-        .key(wb_editor_key)
-        .w(Pct(100.0))
-        .flex_grow(1.0)
-        .padding(8.0)
-        .radius(8.0)
-        .bg(bg_input)
-        .border(1.0, border_c)
-        .focus_outline(2.0, focus_ring, offset_pt=2.0),
+        @base.bind_shortcuts(
+          @element.text_input(
+            state.editor.edit.edit,
+            fn(es) { EditEditor(es) },
+            size_pt=14.0,
+            color=text_primary,
+            multiline=true,
+            tab_inserts=true,
+            overlay_style=ti_overlay,
+            on_edit_op=fn(es, op) { EditEditorOp(es, op) },
+          )
+          .key(wb_editor_key)
+          .w(Pct(100.0))
+          .flex_grow(1.0)
+          .padding(8.0)
+          .radius(8.0)
+          .bg(bg_input)
+          .border(1.0, border_c)
+          .focus_outline(2.0, focus_ring, offset_pt=2.0),
+          wb_editor_shortcuts(),
+          fn(cmd) { RunCommand(cmd) },
+        ),
       ),
     )
     .child(
@@ -1923,9 +2001,9 @@ fn run_headless_script(name : String) -> Result[String, String] {
       if host.discard_ime_count != 0 {
         return Err("discard_ime_count must be 0 during composition scroll")
       }
-      if !rt.state().editor_input.text.contains("你好🚀") {
+      if !rt.state().editor.edit.edit.text.contains("你好🚀") {
         return Err(
-          "expected editor to contain '你好🚀', got '\{rt.state().editor_input.text}'",
+          "expected editor to contain '你好🚀', got '\{rt.state().editor.edit.edit.text}'",
         )
       }
       if rt.state().replace_status != "diag-2" ||
@@ -2033,7 +2111,7 @@ fn run_headless_script(name : String) -> Result[String, String] {
       if host.discard_ime_count != 0 {
         return Err("expected discard_ime_count == 0 across Theme hot-swaps")
       }
-      if !rt.state().editor_input.has_marked() {
+      if !rt.state().editor.has_marked() {
         return Err(
           "expected editor IME composition to remain active after Theme swap",
         )
@@ -2361,10 +2439,20 @@ fn run_live_window() -> Unit raise {
   let mut last_published_drag : (UInt32, Array[@nb.Rect])? = None
   let mut last_dark = true
   let mut menu_synced_dark = true
+  let mut menu_synced_undo = false
+  let mut menu_synced_redo = false
   let mut menu_rev : UInt64 = 1UL
   let mut ctx_menu_rev : UInt64 = 1000UL
   let mut deferred_dialog_kind : @element.FileDialogKind? = None
-  let _ = win.set_menu(wb_native_menu_bar(menu_rev, menu_synced_dark))
+  rt.set_double_click_interval_ns(@macos_host.double_click_interval_ns())
+  let _ = win.set_menu(
+    wb_native_menu_bar(
+      menu_rev,
+      menu_synced_dark,
+      can_undo=menu_synced_undo,
+      can_redo=menu_synced_redo,
+    ),
+  )
   let mut last_jump_gen = 0
   let mut last_cancel_gen = 0
   let mut last_epoch_gen = 0
@@ -2683,6 +2771,14 @@ fn run_live_window() -> Unit raise {
               deferred_dialog_kind = Some(OpenOne)
             } else if item_id == wb_menu_cmd_save_file {
               deferred_dialog_kind = Some(Save)
+            } else if item_id == wb_menu_cmd_undo {
+              if wb_is_editor_focused(rt) {
+                rt.dispatch_msg(RunCommand(wb_cmd_undo))
+              }
+            } else if item_id == wb_menu_cmd_redo {
+              if wb_is_editor_focused(rt) {
+                rt.dispatch_msg(RunCommand(wb_cmd_redo))
+              }
             } else if item_id == wb_menu_cmd_cut {
               let _ = rt.apply_standard_edit(Cut, host_adapter, clip_adapter)
             } else if item_id == wb_menu_cmd_copy {
@@ -2878,12 +2974,25 @@ fn run_live_window() -> Unit raise {
       break
     }
     // Outer safe-point P3.2 host operations (never inside liveResize trampoline or AppKit callback):
-    // 1. Keep native NSMenu bar checked-state in sync with theme via revision-deduped set_menu
+    // 1. Keep native NSMenu bar checked/enabled states in sync via revision-deduped set_menu
     //    (tracked independently of render_step's last_dark so liveResize toggles never go stale).
-    if rt.state().dark != menu_synced_dark {
+    let cur_can_undo = wb_can_undo_focused(rt)
+    let cur_can_redo = wb_can_redo_focused(rt)
+    if rt.state().dark != menu_synced_dark ||
+      cur_can_undo != menu_synced_undo ||
+      cur_can_redo != menu_synced_redo {
       menu_synced_dark = rt.state().dark
+      menu_synced_undo = cur_can_undo
+      menu_synced_redo = cur_can_redo
       menu_rev = menu_rev + 1UL
-      let _ = win.set_menu(wb_native_menu_bar(menu_rev, menu_synced_dark))
+      let _ = win.set_menu(
+        wb_native_menu_bar(
+          menu_rev,
+          menu_synced_dark,
+          can_undo=menu_synced_undo,
+          can_redo=menu_synced_redo,
+        ),
+      )
     }
     // 2. Open deferred non-blocking NSOpenPanel / NSSavePanel sheet.
     match deferred_dialog_kind {

@@ -4,10 +4,12 @@
 pub(all) struct TextInputAction[Msg] {
   value : @engine.TextEditState
   on_edit : (@engine.TextEditState) -> Msg
+  on_edit_op : ((@engine.TextEditState, @engine.EditOp) -> Msg)?
   filter : ((@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState)?
   on_submit : ((String) -> Msg)?
   overlay_style : @engine.TextOverlayStyle
   multiline : Bool
+  tab_inserts : Bool
 }
 
 ///|
@@ -259,9 +261,11 @@ pub fn[Msg] text_input(
   size_pt~ : Float = 14.0,
   color~ : @nb.Color = @nb.Color::rgb(241, 245, 249),
   multiline~ : Bool = false,
+  tab_inserts~ : Bool = false,
   overlay_style~ : @engine.TextOverlayStyle = @engine.TextOverlayStyle::default(),
   filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState,
   on_submit? : (String) -> Msg,
+  on_edit_op? : (@engine.TextEditState, @engine.EditOp) -> Msg,
 ) -> Element[Msg] {
   let inner_text : Element[Msg] = {
     kind: Text(value.text, { font_size_pt: size_pt, color, wrap: multiline, }),
@@ -289,10 +293,12 @@ pub fn[Msg] text_input(
   let act : TextInputAction[Msg] = {
     value: value.normalized(),
     on_edit,
+    on_edit_op,
     filter,
     on_submit,
     overlay_style,
     multiline,
+    tab_inserts,
   }
   let outer_layout : @engine.LayoutStyle = if multiline {
     {
@@ -954,6 +960,10 @@ pub fn[Msg, Out] Element::map(
           Some({
             value: ti.value,
             on_edit: fn(es) { f((ti.on_edit)(es)) },
+            on_edit_op: match ti.on_edit_op {
+              Some(h) => Some(fn(es, op) { f(h(es, op)) })
+              None => None
+            },
             filter: ti.filter,
             on_submit: match ti.on_submit {
               Some(sub) => Some(fn(s) { f(sub(s)) })
@@ -961,6 +971,7 @@ pub fn[Msg, Out] Element::map(
             },
             overlay_style: ti.overlay_style,
             multiline: ti.multiline,
+            tab_inserts: ti.tab_inserts,
           })
         None => None
       }

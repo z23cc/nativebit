@@ -191,6 +191,12 @@ int32_t nb_host_shape_utf16_for_x(
     int32_t line_idx,
     float x_pt,
     int32_t *out_utf16);
+int32_t nb_host_shape_glyph_utf16_for_x(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    float x_pt,
+    int32_t *out_utf16);
 
 // Offscreen Metal BGRA8Unorm_sRGB render target for M1.1 pixel verification & --snap
 int64_t nb_host_offscreen_create(int64_t app_handle, int32_t width_px, int32_t height_px);
@@ -542,6 +548,10 @@ int32_t nb_host_dialog_read(
 
 // Explicitly release the AppContext-owned dialog record after MoonBit has consumed its result.
 void nb_host_dialog_release(int64_t app_handle, uint64_t req_id);
+
+// Phase 3 P3.3a: Query OS double-click interval in nanoseconds (`NSEvent.doubleClickInterval`),
+// clamped to [150ms, 2000ms] (fallback 500ms) for `element::Runtime` ClickTracker.
+uint64_t nb_host_double_click_interval_ns(void);
 
 #ifdef __cplusplus
 }

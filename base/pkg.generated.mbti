@@ -246,6 +246,26 @@ pub(all) struct Theme {
 pub fn Theme::dark() -> Self
 pub fn Theme::light() -> Self
 
+#derive(Eq, @debug.Debug)
+pub(all) struct UndoableEditField {
+  edit : EditField
+  history : @engine.EditHistory
+}
+pub fn UndoableEditField::apply_clear(Self) -> Self
+pub fn UndoableEditField::apply_edit(Self, @engine.TextEditState) -> Self
+pub fn UndoableEditField::apply_edit_op(Self, @engine.TextEditState, @engine.EditOp) -> Self
+pub fn UndoableEditField::apply_external_override(Self, String) -> Self
+pub fn UndoableEditField::can_redo(Self) -> Bool
+pub fn UndoableEditField::can_undo(Self) -> Bool
+pub fn UndoableEditField::committed_text(Self) -> String
+pub fn UndoableEditField::has_marked(Self) -> Bool
+pub fn UndoableEditField::new(text? : String) -> Self
+pub fn UndoableEditField::normalize_for_persist(Self) -> Self
+pub fn UndoableEditField::redo(Self) -> (Self, Bool)
+pub fn UndoableEditField::undo(Self) -> (Self, Bool)
+pub impl @json.FromJson for UndoableEditField
+pub impl @json.ToJson for UndoableEditField
+
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) enum VirtualListEvent {
   SetBucket(Int32)

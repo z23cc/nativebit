@@ -1292,3 +1292,149 @@ int32_t nb_host_shape_utf16_for_x(
     return 1;
   }
 }
+
+int32_t nb_host_shape_glyph_utf16_for_x(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    float x_pt,
+    int32_t *out_utf16) {
+  if (shape_id == 0 || out_utf16 == NULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    CTLineRef ct_line = NULL;
+    int32_t lo = 0;
+    int32_t hi = 0;
+    os_unfair_lock_lock(&domain->_lock);
+    NbHostShapedParagraph *para = domain.shapeTable[@(shape_id)];
+    if (para == nil || para.fontEpoch != domain.fontEpoch ||
+        line_idx < 0 || line_idx >= para.lineCount) {
+      os_unfair_lock_unlock(&domain->_lock);
+      return 0;
+    }
+    const NbHostShapedLine *ln = &para.lines[line_idx];
+    lo = ln->utf16_start;
+    hi = ln->utf16_start + ln->utf16_len;
+    if (ln->ct_line == NULL || lo >= hi) {
+      os_unfair_lock_unlock(&domain->_lock);
+      *out_utf16 = lo;
+      return 1;
+    }
+    ct_line = (CTLineRef)CFRetain(ln->ct_line);
+    os_unfair_lock_unlock(&domain->_lock);
+
+    if (isnan(x_pt)) {
+      CFRelease(ct_line);
+      *out_utf16 = lo;
+      return 1;
+    }
+    double x = isinf(x_pt) ? (x_pt < 0.0f ? -1.0e30 : 1.0e30) : (double)x_pt;
+
+    CFArrayRef runs = CTLineGetGlyphRuns(ct_line);
+    CFIndex run_count = runs != NULL ? CFArrayGetCount(runs) : 0;
+    int have_best = 0;
+    double best_dist = 0.0;
+    int32_t best_idx = lo;
+    int have_any = 0;
+    int32_t any_idx = lo;
+    int found_exact = 0;
+
+    for (CFIndex r = 0; r < run_count && !found_exact; r++) {
+      CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
+      CFIndex gc = CTRunGetGlyphCount(run);
+      if (gc <= 0) {
+        continue;
+      }
+      CGPoint pos_stack[64];
+      CGSize adv_stack[64];
+      CFIndex idx_stack[64];
+      CGPoint *pos_heap = NULL;
+      CGSize *adv_heap = NULL;
+      CFIndex *idx_heap = NULL;
+
+      const CGPoint *positions = CTRunGetPositionsPtr(run);
+      if (positions == NULL) {
+        if (gc <= 64) {
+          CTRunGetPositions(run, CFRangeMake(0, gc), pos_stack);
+          positions = pos_stack;
+        } else {
+          pos_heap = (CGPoint *)malloc((size_t)gc * sizeof(CGPoint));
+          if (pos_heap != NULL) {
+            CTRunGetPositions(run, CFRangeMake(0, gc), pos_heap);
+            positions = pos_heap;
+          }
+        }
+      }
+      const CGSize *advances = CTRunGetAdvancesPtr(run);
+      if (advances == NULL) {
+        if (gc <= 64) {
+          CTRunGetAdvances(run, CFRangeMake(0, gc), adv_stack);
+          advances = adv_stack;
+        } else {
+          adv_heap = (CGSize *)malloc((size_t)gc * sizeof(CGSize));
+          if (adv_heap != NULL) {
+            CTRunGetAdvances(run, CFRangeMake(0, gc), adv_heap);
+            advances = adv_heap;
+          }
+        }
+      }
+      const CFIndex *indices = CTRunGetStringIndicesPtr(run);
+      if (indices == NULL) {
+        if (gc <= 64) {
+          CTRunGetStringIndices(run, CFRangeMake(0, gc), idx_stack);
+          indices = idx_stack;
+        } else {
+          idx_heap = (CFIndex *)malloc((size_t)gc * sizeof(CFIndex));
+          if (idx_heap != NULL) {
+            CTRunGetStringIndices(run, CFRangeMake(0, gc), idx_heap);
+            indices = idx_heap;
+          }
+        }
+      }
+
+      if (positions != NULL && advances != NULL && indices != NULL) {
+        for (CFIndex g = 0; g < gc; g++) {
+          CFIndex si = indices[g];
+          if (si < (CFIndex)lo || si >= (CFIndex)hi) {
+            continue;
+          }
+          if (!have_any) {
+            have_any = 1;
+            any_idx = (int32_t)si;
+          }
+          double w = (double)advances[g].width;
+          double gx0 = (double)positions[g].x;
+          if (!isfinite(w) || !isfinite(gx0) || w <= 0.0) {
+            continue;
+          }
+          double gx1 = gx0 + w;
+          if (x >= gx0 && x < gx1) {
+            best_idx = (int32_t)si;
+            have_best = 1;
+            found_exact = 1;
+            break;
+          }
+          double dist = (x < gx0) ? (gx0 - x) : (x - gx1);
+          if (!have_best || dist < best_dist) {
+            have_best = 1;
+            best_dist = dist;
+            best_idx = (int32_t)si;
+          }
+        }
+      }
+
+      free(pos_heap);
+      free(adv_heap);
+      free(idx_heap);
+    }
+
+    CFRelease(ct_line);
+    *out_utf16 = have_best ? best_idx : (have_any ? any_idx : lo);
+    return 1;
+  }
+}

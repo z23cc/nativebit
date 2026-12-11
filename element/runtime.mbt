@@ -105,6 +105,18 @@ pub struct Runtime[State, Msg] {
   priv mut cached_icon_epoch : UInt32
   // P3.1: Idempotent teardown latch freezing subsequent allocations after `Runtime::dispose`
   priv mut disposed : Bool
+  // P3.3a: IME composition entry baseline keyed by `(stable_key(owner), ime_session_id)` for
+  // single-record `ImeCommit` emission across all commit/cancel/blur-commit exit paths.
+  priv mut ime_base : (UInt64, UInt32, @engine.TextEditState)?
+  // P3.3a: Built-in multi-click & granularity drag tracker (zero `Pointer` wire changes).
+  priv mut double_click_interval_ns : UInt64
+  priv mut click_last_ns : UInt64
+  priv mut click_last_x : Float
+  priv mut click_last_y : Float
+  priv mut click_last_target : @engine.StableId
+  priv mut click_count : Int32
+  priv mut click_granularity : Int32 // 0 = Char, 1 = Word, 2 = Paragraph
+  priv mut click_anchor_range : (Int32, Int32)
 }
 
 ///|
@@ -172,7 +184,36 @@ pub fn[State, Msg] Runtime::new(
     icon_cache: Map([]),
     cached_icon_epoch: 0U,
     disposed: false,
+    ime_base: None,
+    double_click_interval_ns: 500_000_000UL,
+    click_last_ns: 0UL,
+    click_last_x: 0.0,
+    click_last_y: 0.0,
+    click_last_target: @engine.StableId::invalid(),
+    click_count: 0,
+    click_granularity: 0,
+    click_anchor_range: (0, 0),
   }
+}
+
+///|
+/// Configure the double/triple-click time window in nanoseconds (e.g. from macOS
+/// `NSEvent.doubleClickInterval`, or a fixed value in deterministic headless tests).
+pub fn[State, Msg] Runtime::set_double_click_interval_ns(
+  self : Runtime[State, Msg],
+  interval_ns : UInt64,
+) -> Unit {
+  if interval_ns > 0UL {
+    self.double_click_interval_ns = interval_ns
+  }
+}
+
+///|
+fn[State, Msg] Runtime::reset_click_tracker(self : Runtime[State, Msg]) -> Unit {
+  self.click_count = 0
+  self.click_granularity = 0
+  self.click_last_target = @engine.StableId::invalid()
+  self.click_anchor_range = (0, 0)
 }
 
 ///|
@@ -876,21 +917,25 @@ fn[State, Msg, H : HostOutboundPort] Runtime::sync_ime_owner_change(
           None => old_act.value.normalized()
         }
         if prev_w.has_marked() {
+          // Route blur-commit through the single `commit_text_edit` choke point BEFORE
+          // incrementing `ime_session_id` so `ime_base` emits a single `ImeCommit` EditOp.
           let committed_raw = prev_w.apply_unmark_text()
-          let committed = match old_act.filter {
-            Some(f) => f(prev_w, committed_raw).normalized()
-            None => committed_raw.normalized()
-          }
-          work_map[stable_key(old_owner)] = committed
-          if committed != prev_w {
-            self.dispatch_msg((old_act.on_edit)(committed))
-          }
+          let _ = self.commit_text_edit(
+            old_owner,
+            old_act,
+            prev_w,
+            committed_raw,
+            false,
+            work_map,
+            op_kind=Some(ImeCommit),
+          )
         }
       }
       None => host.discard_ime(self.ime_session_id)
     }
   }
   // Strictly monotonic session id on every effective owner change (A->B, A->inactive, inactive->A)
+  self.ime_base = None
   self.ime_session_id = self.ime_session_id + 1U
   self.ime_owner = next_owner
   self.ime_confirmed_seq = 0UL
@@ -910,21 +955,127 @@ fn[State, Msg] Runtime::commit_text_edit(
   proposed : @engine.TextEditState,
   skip_filter : Bool,
   work_map : Map[UInt64, @engine.TextEditState],
+  op_kind~ : @engine.EditOpKind? = None,
+  edit_bounds~ : (Int32, Int32, Int32)? = None,
 ) -> @engine.TextEditState {
+  let proposed_norm = proposed.normalized()
   let next = if skip_filter {
-    proposed.normalized()
+    proposed_norm
   } else {
     match act.filter {
-      Some(f) => f(prev, proposed).normalized()
-      None => proposed.normalized()
+      Some(f) => f(prev, proposed_norm).normalized()
+      None => proposed_norm
     }
   }
-  work_map[stable_key(id)] = next
-  if next != prev {
+  let id_key = stable_key(id)
+  work_map[id_key] = next
+
+  // Track IME composition entry/exit baseline keyed by `(owner, ime_session_id)`.
+  let prev_marked = prev.has_marked()
+  let next_marked = next.has_marked()
+  let mut emitted_op : @engine.EditOp? = None
+  if !prev_marked && next_marked {
+    // Entering composition: snapshot pre-composition state (including any replaced selection).
+    self.ime_base = Some((id_key, self.ime_session_id, prev))
+  } else if prev_marked && !next_marked {
+    // Exiting composition (InsertText, UnmarkText, empty SetMarkedText, Esc/discard, blur-commit):
+    // emit ONE `ImeCommit` record from `ime_base` to `next` (omitted if text is unchanged).
+    let base = match self.ime_base {
+      Some((bk, bs, bstate)) if bk == id_key && bs == self.ime_session_id =>
+        bstate
+      _ => prev
+    }
+    self.ime_base = None
+    if act.on_edit_op is Some(_) {
+      emitted_op = @engine.EditOp::from_diff(
+        ImeCommit,
+        base.text,
+        (base.anchor, base.focus),
+        next.text,
+        (next.anchor, next.focus),
+      )
+    }
+  } else if !prev_marked && !next_marked && prev.text != next.text {
+    if act.on_edit_op is Some(_) {
+      let raw_kind : @engine.EditOpKind = match op_kind {
+        Some(k) => k
+        None => Replace
+      }
+      let filter_altered = next.text != proposed_norm.text
+      emitted_op = match edit_bounds {
+        Some((s, oe, ne)) if !filter_altered =>
+          @engine.EditOp::from_bounds(
+            raw_kind,
+            prev.text,
+            (prev.anchor, prev.focus),
+            next.text,
+            (next.anchor, next.focus),
+            s,
+            oe,
+            ne,
+          )
+        _ =>
+          match
+            @engine.EditOp::from_diff(
+              raw_kind,
+              prev.text,
+              (prev.anchor, prev.focus),
+              next.text,
+              (next.anchor, next.focus),
+            ) {
+            Some(op) => {
+              let final_kind : @engine.EditOpKind = if filter_altered {
+                match raw_kind {
+                  Insert | Delete | Replace =>
+                    if op.removed.is_empty() && !op.inserted.is_empty() {
+                      Insert
+                    } else if !op.removed.is_empty() && op.inserted.is_empty() {
+                      Delete
+                    } else {
+                      Replace
+                    }
+                  _ => raw_kind
+                }
+              } else {
+                raw_kind
+              }
+              Some({ ..op, kind: final_kind, })
+            }
+            None => None
+          }
+      }
+    }
+  }
+
+  if next != prev || emitted_op is Some(_) {
     self.ime_edit_gen = self.ime_edit_gen + 1UL
-    self.dispatch_msg((act.on_edit)(next))
+    match (act.on_edit_op, emitted_op) {
+      (Some(op_fn), Some(op)) => self.dispatch_msg(op_fn(next, op))
+      _ => if next != prev { self.dispatch_msg((act.on_edit)(next)) }
+    }
   }
   next
+}
+
+///|
+fn[State, Msg, T : @engine.TextLayoutPort] Runtime::hit_test_text_input_glyph(
+  self : Runtime[State, Msg],
+  outer_id : @engine.StableId,
+  work_text : String,
+  multiline : Bool,
+  local_x : Float,
+  local_y : Float,
+  shaper : T,
+) -> Int32? {
+  self.with_text_shape(outer_id, work_text, multiline, shaper, fn(sp_opt, fsz) {
+    match sp_opt {
+      Some(sp) =>
+        @engine.hit_test_glyph_visual_text(
+          shaper, work_text, sp, fsz, local_x, local_y,
+        )
+      None => None
+    }
+  })
 }
 
 ///|
@@ -1229,6 +1380,13 @@ impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShap
 }
 
 ///|
+impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShaper[
+  T,
+] with fn glyph_utf16_for_x(self, shape_id, line_idx, x_pt) {
+  self.inner.glyph_utf16_for_x(shape_id, line_idx, x_pt)
+}
+
+///|
 fn[State, Msg, T : @engine.TextLayoutPort] Runtime::run_layout(
   self : Runtime[State, Msg],
   shaper : T,
@@ -1413,6 +1571,7 @@ fn[State, Msg, H : HostOutboundPort] Runtime::reconcile_and_check_ime(
             cur_v.marked_len != exp_ml
           ) {
           host.discard_ime(self.ime_session_id)
+          self.ime_base = None
           self.ime_session_id = self.ime_session_id + 1U
           self.ime_confirmed_seq = 0UL
           self.last_synced_geom = None
@@ -1448,6 +1607,7 @@ fn[State, Msg, H : HostOutboundPort] Runtime::reconcile_and_check_ime(
 ///|
 fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle_pointer_event(
   self : Runtime[State, Msg],
+  ev_now_ns : UInt64,
   seq_id : UInt32,
   phase : @engine.PointerPhase,
   button : @engine.PointerButton,
@@ -1459,11 +1619,15 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
   shaper : T,
   host : H,
 ) -> Unit {
+  if phase is Cancel {
+    self.reset_click_tracker()
+  }
   // Secondary button Down triggers declarative `on_context_menu` hit against `accepted_hits`
   // without clobbering active Primary capture (capture is cancelled explicitly at the outer
   // safe point via `Runtime::cancel_pointer_capture()` right before `popUpMenuPositioningItem:`).
   if button is Secondary {
     guard phase is Down else { return }
+    self.reset_click_tracker()
     if self.scene.has_layer_stack() {
       match self.scene.check_outside_click_accepted(x_pt, y_pt) {
         DismissOutside(_, scope, slot) => {
@@ -1497,7 +1661,12 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
     return
   }
   // Primary button owns clicks & TextInput selection; Aux never clobber capture.
-  guard button is Primary else { return }
+  guard button is Primary else {
+    if phase is Down {
+      self.reset_click_tracker()
+    }
+    return
+  }
   // Swallow the entire pointer seq started by an OutsideClick / BlockedByModal Down.
   if self.swallowed_pointer_seq != 0U && seq_id == self.swallowed_pointer_seq {
     if phase is Up || phase is Cancel {
@@ -1508,6 +1677,7 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
   if phase is Down && self.scene.has_layer_stack() {
     match self.scene.check_outside_click_accepted(x_pt, y_pt) {
       DismissOutside(_, scope, slot) => {
+        self.reset_click_tracker()
         self.swallowed_pointer_seq = seq_id
         self.captured_msg = None
         if self.accepted_actions.dispatch_overlay_dismiss(
@@ -1522,6 +1692,7 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
         return
       }
       BlockedByModal => {
+        self.reset_click_tracker()
         self.swallowed_pointer_seq = seq_id
         self.captured_msg = None
         return
@@ -1533,7 +1704,8 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
   let ptr_outcome = self.scene.apply_pointer_ext(seq_id, phase, x_pt, y_pt)
   self.scene.sync_hover_latch_after_pointer(phase, x_pt, y_pt, prev_hovered)
   match ptr_outcome {
-    Captured(cid, scope, slot) =>
+    Captured(cid, scope, slot) => {
+      self.reset_click_tracker()
       if self.scene.is_node_interactive_in_stack(cid) {
         self.scene.record_roving_focus()
         self.sync_ime_owner_change(work_map, host)
@@ -1542,6 +1714,7 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
         self.scene.set_captured_pointer(@engine.StableId::invalid())
         self.captured_msg = None
       }
+    }
     ClickCompleted(_, _, _) => {
       let msg_opt = self.captured_msg
       self.captured_msg = None
@@ -1553,45 +1726,142 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
     TextInputDown(outer_id, px, py, tox, toy, _clip) => {
       self.captured_msg = None
       if !self.scene.is_node_interactive_in_stack(outer_id) {
+        self.reset_click_tracker()
         self.scene.set_captured_pointer(@engine.StableId::invalid())
         return
       }
       self.scene.record_roving_focus()
       self.sync_ime_owner_change(work_map, host)
-      if self.get_text_input_action(outer_id) is Some(act) {
+      self.reconcile_and_check_ime(work_map, list_active_work, host)
+      if self.get_text_input_action(outer_id) is Some(init_act) {
+        let mut cur_act = init_act
         let mut prev = match work_map.get(stable_key(outer_id)) {
           Some(w) => w
-          None => act.value.normalized()
+          None => cur_act.value.normalized()
         }
         if self.hit_test_text_input(
             outer_id,
             prev.text,
-            act.multiline,
+            cur_act.multiline,
             px - tox,
             py - toy,
             shaper,
           )
           is Some((off, aff)) {
-          // Clicking outside an active marked range commits composition first (macOS convention)
+          // Clicking outside an active marked range commits composition first (macOS convention).
+          // Reconcile immediately afterwards so an app override or owner/session change during
+          // the ImeCommit callback is never overwritten by a stale second caret callback.
           if prev.has_marked() &&
             (
               off < prev.marked_start ||
               off > prev.marked_start + prev.marked_len
             ) {
             let committed = prev.apply_unmark_text()
-            prev = self.commit_text_edit(
-              outer_id, act, prev, committed, false, work_map,
+            let sess_before = self.ime_session_id
+            let post_commit = self.commit_text_edit(
+              outer_id,
+              cur_act,
+              prev,
+              committed,
+              false,
+              work_map,
+              op_kind=Some(ImeCommit),
             )
+            self.reconcile_and_check_ime(work_map, list_active_work, host)
+            if self.ime_owner != outer_id || self.ime_session_id != sess_before {
+              self.reset_click_tracker()
+              return
+            }
+            match self.get_text_input_action(outer_id) {
+              Some(next_act) => {
+                let auth_v = match work_map.get(stable_key(outer_id)) {
+                  Some(w) => w
+                  None => next_act.value.normalized()
+                }
+                if auth_v != post_commit {
+                  self.reset_click_tracker()
+                  return
+                }
+                cur_act = next_act
+                prev = auth_v
+              }
+              None => {
+                self.reset_click_tracker()
+                return
+              }
+            }
           }
           let shift_held = (modifiers & @engine.mod_shift) != 0U
-          let proposed = prev.apply_pointer_caret(
-            off,
-            aff,
-            extend_selection=shift_held,
-          )
+          let proposed = if shift_held || prev.has_marked() {
+            self.reset_click_tracker()
+            prev.apply_pointer_caret(off, aff, extend_selection=shift_held)
+          } else {
+            let dx = px - self.click_last_x
+            let dy = py - self.click_last_y
+            let near = (if dx < 0.0 { -dx } else { dx }) <= 4.0 &&
+              (if dy < 0.0 { -dy } else { dy }) <= 4.0
+            let within_dt = ev_now_ns >= self.click_last_ns &&
+              ev_now_ns - self.click_last_ns <= self.double_click_interval_ns
+            let next_count = if self.click_count > 0 &&
+              self.click_last_target == outer_id &&
+              near &&
+              within_dt {
+              if self.click_count >= 3 {
+                1
+              } else {
+                self.click_count + 1
+              }
+            } else {
+              1
+            }
+            self.click_count = next_count
+            self.click_last_ns = ev_now_ns
+            self.click_last_x = px
+            self.click_last_y = py
+            self.click_last_target = outer_id
+            if next_count == 2 {
+              self.click_granularity = 1
+              let glyph_off = match
+                self.hit_test_text_input_glyph(
+                  outer_id,
+                  prev.text,
+                  cur_act.multiline,
+                  px - tox,
+                  py - toy,
+                  shaper,
+                ) {
+                Some(g) => g
+                None => off
+              }
+              let wr = @engine.word_range_at(prev.text, glyph_off)
+              self.click_anchor_range = wr
+              prev.apply_pointer_range(wr, wr)
+            } else if next_count == 3 {
+              self.click_granularity = 2
+              let glyph_off = match
+                self.hit_test_text_input_glyph(
+                  outer_id,
+                  prev.text,
+                  cur_act.multiline,
+                  px - tox,
+                  py - toy,
+                  shaper,
+                ) {
+                Some(g) => g
+                None => off
+              }
+              let pr = @engine.paragraph_range_at(prev.text, glyph_off)
+              self.click_anchor_range = pr
+              prev.apply_pointer_range(pr, pr)
+            } else {
+              self.click_granularity = 0
+              self.click_anchor_range = (off, off)
+              prev.apply_pointer_caret(off, aff, extend_selection=false)
+            }
+          }
           let _ = self.commit_text_edit(
             outer_id,
-            act,
+            cur_act,
             prev,
             proposed,
             proposed.has_marked(),
@@ -1626,11 +1896,43 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
             shaper,
           )
           is Some((off, aff)) {
-          let proposed = prev.apply_pointer_caret(
-            off,
-            aff,
-            extend_selection=true,
-          )
+          let proposed = if !prev.has_marked() &&
+            self.click_last_target == outer_id &&
+            self.click_granularity == 1 {
+            let glyph_off = match
+              self.hit_test_text_input_glyph(
+                outer_id,
+                prev.text,
+                act.multiline,
+                cx - tox,
+                cy - toy,
+                shaper,
+              ) {
+              Some(g) => g
+              None => off
+            }
+            let hr = @engine.word_range_at(prev.text, glyph_off)
+            prev.apply_pointer_range(self.click_anchor_range, hr)
+          } else if !prev.has_marked() &&
+            self.click_last_target == outer_id &&
+            self.click_granularity == 2 {
+            let glyph_off = match
+              self.hit_test_text_input_glyph(
+                outer_id,
+                prev.text,
+                act.multiline,
+                cx - tox,
+                cy - toy,
+                shaper,
+              ) {
+              Some(g) => g
+              None => off
+            }
+            let hr = @engine.paragraph_range_at(prev.text, glyph_off)
+            prev.apply_pointer_range(self.click_anchor_range, hr)
+          } else {
+            prev.apply_pointer_caret(off, aff, extend_selection=true)
+          }
           let _ = self.commit_text_edit(
             outer_id,
             act,
@@ -1641,9 +1943,13 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
           )
         }
       }
-    Cancelled => self.captured_msg = None
+    Cancelled => {
+      self.reset_click_tracker()
+      self.captured_msg = None
+    }
     NoOp => {
       if phase is Down {
+        self.reset_click_tracker()
         self.scene.record_roving_focus()
         self.sync_ime_owner_change(work_map, host)
       }
@@ -1679,6 +1985,9 @@ fn[State, Msg, H : HostOutboundPort] Runtime::handle_signal_event(
     }
     WindowFocusChanged(focused) => {
       self.window_focused = focused
+      if !focused {
+        self.reset_click_tracker()
+      }
       self.sync_ime_owner_change(work_map, host)
     }
     AppearanceChanged(_) | CloseRequested => ()
@@ -1834,9 +2143,9 @@ fn[
   // 1. Apply events in strict FIFO order
   for ev in events {
     match ev {
-      Pointer(_, _, seq_id, phase, button, modifiers, x_pt, y_pt) =>
+      Pointer(_, ev_now_ns, seq_id, phase, button, modifiers, x_pt, y_pt) =>
         self.handle_pointer_event(
-          seq_id, phase, button, modifiers, x_pt, y_pt, work_map, list_active_work,
+          ev_now_ns, seq_id, phase, button, modifiers, x_pt, y_pt, work_map, list_active_work,
           shaper, host,
         )
       Scroll(_, ev_ns, phase, momentum, precise, _, x_pt, y_pt, dx_pt, dy_pt) =>
@@ -1983,7 +2292,104 @@ fn[
                             code == @engine.sel_insert_backtab
                           ) &&
                           !composing_before &&
-                          !cur_w.has_marked() => ()
+                          !cur_w.has_marked() =>
+                          if cur_act.multiline &&
+                            cur_act.tab_inserts &&
+                            (modifiers & @engine.mod_ctrl) == 0U {
+                            // Probe 2 empirical catch: macOS Shift+Tab emits `insertTab:` with
+                            // `mod_shift` set rather than `insertBacktab:`.
+                            let is_dedent = code == @engine.sel_insert_backtab ||
+                              (modifiers & @engine.mod_shift) != 0U
+                            if is_dedent {
+                              match cur_w.apply_dedent() {
+                                Some((proposed, bounds)) => {
+                                  let (sel_s, sel_e) = cur_w.selection_range()
+                                  let kind : @engine.EditOpKind = if sel_s ==
+                                    sel_e {
+                                    Delete
+                                  } else {
+                                    Replace
+                                  }
+                                  cur_w = self.commit_text_edit(
+                                    owner,
+                                    cur_act,
+                                    cur_w,
+                                    proposed,
+                                    false,
+                                    work_map,
+                                    op_kind=Some(kind),
+                                    edit_bounds=Some(bounds),
+                                  )
+                                  let sess_before = self.ime_session_id
+                                  self.reconcile_and_check_ime(
+                                    work_map, list_active_work, host,
+                                  )
+                                  if self.ime_owner != owner ||
+                                    self.ime_session_id != sess_before {
+                                    any_interp_consumed = true
+                                    break
+                                  }
+                                  match self.get_text_input_action(owner) {
+                                    Some(next_act) => {
+                                      cur_act = next_act
+                                      cur_w = match
+                                        work_map.get(stable_key(owner)) {
+                                        Some(w) => w
+                                        None => next_act.value.normalized()
+                                      }
+                                    }
+                                    None => {
+                                      any_interp_consumed = true
+                                      break
+                                    }
+                                  }
+                                }
+                                None => ()
+                              }
+                            } else {
+                              let (sel_s, sel_e) = cur_w.selection_range()
+                              let (proposed, bounds) = cur_w.apply_indent()
+                              let kind : @engine.EditOpKind = if sel_s == sel_e {
+                                Insert
+                              } else {
+                                Replace
+                              }
+                              cur_w = self.commit_text_edit(
+                                owner,
+                                cur_act,
+                                cur_w,
+                                proposed,
+                                false,
+                                work_map,
+                                op_kind=Some(kind),
+                                edit_bounds=Some(bounds),
+                              )
+                              let sess_before = self.ime_session_id
+                              self.reconcile_and_check_ime(
+                                work_map, list_active_work, host,
+                              )
+                              if self.ime_owner != owner ||
+                                self.ime_session_id != sess_before {
+                                any_interp_consumed = true
+                                break
+                              }
+                              match self.get_text_input_action(owner) {
+                                Some(next_act) => {
+                                  cur_act = next_act
+                                  cur_w = match
+                                    work_map.get(stable_key(owner)) {
+                                    Some(w) => w
+                                    None => next_act.value.normalized()
+                                  }
+                                }
+                                None => {
+                                  any_interp_consumed = true
+                                  break
+                                }
+                              }
+                            }
+                            any_interp_consumed = true
+                          }
                         _ => {
                           match interp {
                             InsertText(_, _, _)
@@ -2008,6 +2414,74 @@ fn[
                           )
                           if did_consume {
                             any_interp_consumed = true
+                            // Derive O(delta) EditOpKind & UTF-16 edit bounds for non-composing edits
+                            // so 1M-CU documents never pay O(n) scans per keystroke.
+                            let (op_k, op_b) : (
+                              @engine.EditOpKind?,
+                              (Int32, Int32, Int32)?,
+                            ) = if !cur_w.has_marked() && !proposed.has_marked() {
+                              let (sel_s, sel_e) = cur_w.selection_range()
+                              match interp {
+                                InsertText(repl_s, repl_l, _s) => {
+                                  let (rs, re) = if repl_s >= 0 {
+                                    @engine.align_utf16_range_outward(
+                                      cur_w.text,
+                                      repl_s,
+                                      repl_s +
+                                      (if repl_l > 0 { repl_l } else { 0 }),
+                                    )
+                                  } else {
+                                    (sel_s, sel_e)
+                                  }
+                                  let new_e = rs +
+                                    (
+                                      proposed.text.length() -
+                                      cur_w.text.length() +
+                                      (re - rs)
+                                    )
+                                  let k : @engine.EditOpKind = if rs == re {
+                                    Insert
+                                  } else if new_e == rs {
+                                    Delete
+                                  } else {
+                                    Replace
+                                  }
+                                  (Some(k), Some((rs, re, new_e)))
+                                }
+                                Selector(code) =>
+                                  if code == @engine.sel_insert_newline {
+                                    let k : @engine.EditOpKind = if sel_s ==
+                                      sel_e {
+                                      Insert
+                                    } else {
+                                      Replace
+                                    }
+                                    (Some(k), Some((sel_s, sel_e, sel_s + 1)))
+                                  } else if code == @engine.sel_delete_backward ||
+                                    code == @engine.sel_delete_forward ||
+                                    code == @engine.sel_delete_word_backward ||
+                                    code == @engine.sel_delete_word_forward ||
+                                    code ==
+                                    @engine.sel_delete_to_beginning_of_line {
+                                    let delta = cur_w.text.length() -
+                                      proposed.text.length()
+                                    if delta > 0 {
+                                      let del_s = proposed.focus
+                                      (
+                                        Some(Delete),
+                                        Some((del_s, del_s + delta, del_s)),
+                                      )
+                                    } else {
+                                      (None, None)
+                                    }
+                                  } else {
+                                    (None, None)
+                                  }
+                                _ => (None, None)
+                              }
+                            } else {
+                              (None, None)
+                            }
                             // Skip custom filter while composing so TSM mirror never diverges
                             cur_w = self.commit_text_edit(
                               owner,
@@ -2016,7 +2490,30 @@ fn[
                               proposed,
                               proposed.has_marked(),
                               work_map,
+                              op_kind=op_k,
+                              edit_bounds=op_b,
                             )
+                            // Reconcile controlled state between interps so an app override or
+                            // owner/session change during an earlier interp is immediately observed
+                            // and abandons remaining stale interps in the same Key event.
+                            let sess_before = self.ime_session_id
+                            self.reconcile_and_check_ime(
+                              work_map, list_active_work, host,
+                            )
+                            if self.ime_owner != owner ||
+                              self.ime_session_id != sess_before {
+                              break
+                            }
+                            match self.get_text_input_action(owner) {
+                              Some(next_act) => {
+                                cur_act = next_act
+                                cur_w = match work_map.get(stable_key(owner)) {
+                                  Some(w) => w
+                                  None => next_act.value.normalized()
+                                }
+                              }
+                              None => break
+                            }
                           }
                         }
                       }
@@ -2064,14 +2561,23 @@ fn[
                         }
                         consumed = true
                       } else if chord == chord_x {
+                        let (sel_s, sel_e) = cur_w.selection_range()
                         let (proposed, cut) = cur_w.apply_cut()
                         if cut.length() > 0 && clipboard.set_text(cut) {
                           let _ = self.commit_text_edit(
-                            owner, cur_act, cur_w, proposed, false, work_map,
+                            owner,
+                            cur_act,
+                            cur_w,
+                            proposed,
+                            false,
+                            work_map,
+                            op_kind=Some(Cut),
+                            edit_bounds=Some((sel_s, sel_e, sel_s)),
                           )
                         }
                         consumed = true
                       } else if chord == chord_v {
+                        let (sel_s, sel_e) = cur_w.selection_range()
                         let pasted = clipboard.get_text()
                         if pasted.length() > 0 {
                           let proposed = cur_w.apply_paste(
@@ -2079,9 +2585,49 @@ fn[
                             multiline=cur_act.multiline,
                           )
                           let _ = self.commit_text_edit(
-                            owner, cur_act, cur_w, proposed, false, work_map,
+                            owner,
+                            cur_act,
+                            cur_w,
+                            proposed,
+                            false,
+                            work_map,
+                            op_kind=Some(Paste),
+                            edit_bounds=Some((sel_s, sel_e, proposed.focus)),
                           )
                         }
+                        consumed = true
+                      } else if cur_act.multiline &&
+                        (keycode == 116U || keycode == 121U) &&
+                        (modifiers & (@engine.mod_ctrl | @engine.mod_meta)) ==
+                        0U {
+                        // L1/L2 multiline PageUp (116) / PageDown (121) using editor's own
+                        // viewport height and preserving sticky `goal_x_pt` (§3.1.3 & Probe 2).
+                        let vh : Float = match self.scene.layout_rect(owner) {
+                          Some(r) if r.h > 0.0 =>
+                            if self.viewport_h_pt > 0.0 &&
+                              r.h > self.viewport_h_pt {
+                              self.viewport_h_pt
+                            } else {
+                              r.h
+                            }
+                          _ => self.viewport_h_pt
+                        }
+                        let dir = if keycode == 116U { -1 } else { 1 }
+                        let expand = (modifiers & @engine.mod_shift) != 0U
+                        let proposed = self.with_text_shape(
+                          owner,
+                          cur_w.text,
+                          true,
+                          shaper,
+                          fn(sp_opt, fsz) {
+                            cur_w.apply_page_move(
+                              dir, vh, expand, shaper, sp_opt, fsz,
+                            )
+                          },
+                        )
+                        let _ = self.commit_text_edit(
+                          owner, cur_act, cur_w, proposed, true, work_map,
+                        )
                         consumed = true
                       }
                     }
@@ -2213,14 +2759,15 @@ fn[
             NoMatch => ()
           }
         }
-        // L4: Tab / Shift+Tab focus traversal honoring active Trap & Roving single-stop rules.
+        // L4: Tab / Shift+Tab focus traversal honoring active Trap & Roving single-stop rules,
+        // plus Ctrl+Tab / Ctrl+Shift+Tab focus escape from `tab_inserts=true` multiline editors
+        // (`docs/phase3-spec.md` §3.1.3 & §6 Probe 2).
         if !consumed &&
           !synthetic_ime_only &&
           !composing_before &&
           !active_composing &&
           (phase is Down || phase is Repeat) &&
-          (modifiers & (@engine.mod_ctrl | @engine.mod_alt | @engine.mod_meta)) ==
-          0U &&
+          (modifiers & (@engine.mod_alt | @engine.mod_meta)) == 0U &&
           (keycode == 48U || unmod_chars == "\t") {
           let backwards = (modifiers & @engine.mod_shift) != 0U
           if self.scene.apply_tab_in_scope(
@@ -2853,6 +3400,7 @@ pub fn[State, Msg] Runtime::apply_need_full_metrics(
 pub fn[State, Msg] Runtime::cancel_pointer_capture(
   self : Runtime[State, Msg],
 ) -> UInt32 {
+  self.reset_click_tracker()
   let prev_seq = self.scene.cancel_active_pointer_and_hover()
   self.captured_msg = None
   self.swallowed_pointer_seq = 0U
@@ -2914,10 +3462,18 @@ pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] Runtime::apply_stand
       }
     }
     Cut => {
+      let (sel_s, sel_e) = cur_w.selection_range()
       let (proposed, cut) = cur_w.apply_cut()
       if cut.length() > 0 && clipboard.set_text(cut) {
         let _ = self.commit_text_edit(
-          owner, cur_act, cur_w, proposed, false, work_map,
+          owner,
+          cur_act,
+          cur_w,
+          proposed,
+          false,
+          work_map,
+          op_kind=Some(Cut),
+          edit_bounds=Some((sel_s, sel_e, sel_s)),
         )
         true
       } else {
@@ -2925,11 +3481,19 @@ pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] Runtime::apply_stand
       }
     }
     Paste => {
+      let (sel_s, sel_e) = cur_w.selection_range()
       let pasted = clipboard.get_text()
       if pasted.length() > 0 {
         let proposed = cur_w.apply_paste(pasted, multiline=cur_act.multiline)
         let _ = self.commit_text_edit(
-          owner, cur_act, cur_w, proposed, false, work_map,
+          owner,
+          cur_act,
+          cur_w,
+          proposed,
+          false,
+          work_map,
+          op_kind=Some(Paste),
+          edit_bounds=Some((sel_s, sel_e, proposed.focus)),
         )
         true
       } else {

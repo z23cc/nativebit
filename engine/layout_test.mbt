@@ -577,6 +577,16 @@ impl @engine.TextLayoutPort for CountingShaper with fn utf16_for_x(
 }
 
 ///|
+impl @engine.TextLayoutPort for CountingShaper with fn glyph_utf16_for_x(
+  self,
+  shape_id,
+  line_idx,
+  x_pt,
+) {
+  self.inner.glyph_utf16_for_x(shape_id, line_idx, x_pt)
+}
+
+///|
 test "reconcile preserves unchanged container measure_cache, unwrapped text avoids reshape thrash, and encode culls offscreen items" {
   let shaper : CountingShaper = {
     inner: @engine.DeterministicMetricsShaper::new(),

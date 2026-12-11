@@ -71,6 +71,10 @@ pub let dirty_scroll : UInt32
 
 pub let dirty_view : UInt32
 
+pub let edit_history_max_entries : Int32
+
+pub let edit_history_max_total_cu : Int32
+
 pub fn editable_extra_height_pt(String, ShapedParagraph, Float) -> Float
 
 pub fn editable_visual_lines(String, ShapedParagraph, Float) -> Array[ShapedLine]
@@ -106,6 +110,8 @@ pub let frame_header_bytes : Int32
 pub let frame_magic : UInt32
 
 pub let frame_version : UInt32
+
+pub fn[T : TextLayoutPort] hit_test_glyph_visual_text(T, String, ShapedParagraph, Float, Float, Float) -> Int32?
 
 pub fn[T : TextLayoutPort] hit_test_visual_text(T, String, ShapedParagraph, Float, Float, Float) -> (Int32, CaretAffinity)?
 
@@ -160,6 +166,8 @@ pub fn nbfp_to_svg_ext(FixedArray[Byte], FixedArray[Byte], UInt32) -> String rai
 pub fn next_code_point(String, Int32) -> Int32
 
 pub fn normalize_chord(UInt32, UInt32, String) -> UInt32
+
+pub fn paragraph_range_at(String, Int32) -> (Int32, Int32)
 
 pub fn patch() -> PaintPatch
 
@@ -266,6 +274,8 @@ pub fn truncate_utf16_codepoint_safe(String, Int32) -> String
 pub let ui_persist_slice_version : Int32
 
 pub fn visual_line_band(Array[ShapedLine], Int32) -> (Float, Float)
+
+pub fn word_range_at(String, Int32) -> (Int32, Int32)
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -535,6 +545,7 @@ pub struct DeterministicMetricsShaper {
 pub fn DeterministicMetricsShaper::bump_font_epoch(Self) -> UInt32
 pub fn DeterministicMetricsShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
 pub fn DeterministicMetricsShaper::current_font_epoch(Self) -> UInt32
+pub fn DeterministicMetricsShaper::glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
 pub fn DeterministicMetricsShaper::new(font_epoch? : UInt32) -> Self
 pub fn DeterministicMetricsShaper::release_shape(Self, UInt32) -> Unit
 pub fn DeterministicMetricsShaper::shape_paragraph(Self, String, Float, Float) -> ShapedParagraph
@@ -548,6 +559,46 @@ pub(all) enum Dim {
   Auto
   Pt(Float)
   Pct(Float)
+}
+
+#derive(Eq, @debug.Debug)
+pub struct EditHistory {
+  // private fields
+}
+pub fn EditHistory::can_redo(Self) -> Bool
+pub fn EditHistory::can_undo(Self) -> Bool
+pub fn EditHistory::clear(Self) -> Self
+pub fn EditHistory::empty() -> Self
+pub fn EditHistory::push(Self, EditOp) -> Self
+pub fn EditHistory::redo(Self, TextEditState) -> (TextEditState, Self, Bool)
+pub fn EditHistory::redo_len(Self) -> Int32
+pub fn EditHistory::total_cu(Self) -> Int32
+pub fn EditHistory::undo(Self, TextEditState) -> (TextEditState, Self, Bool)
+pub fn EditHistory::undo_len(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EditOp {
+  kind : EditOpKind
+  start_u16 : Int32
+  removed : String
+  inserted : String
+  sel_before : (Int32, Int32)
+  sel_after : (Int32, Int32)
+}
+pub fn EditOp::cost_cu(Self) -> Int32
+pub fn EditOp::from_bounds(EditOpKind, String, (Int32, Int32), String, (Int32, Int32), Int32, Int32, Int32) -> Self?
+pub fn EditOp::from_diff(EditOpKind, String, (Int32, Int32), String, (Int32, Int32)) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EditOpKind {
+  Insert
+  Delete
+  Replace
+  Paste
+  Cut
+  ImeCommit
+  AxSetValue
+  ProgrammaticClear
 }
 
 #derive(Eq, @debug.Debug)
@@ -1252,11 +1303,15 @@ pub(all) struct TextEditState {
   marked_clauses : Array[MarkedClause]
 }
 pub fn TextEditState::apply_cut(Self) -> (Self, String)
+pub fn TextEditState::apply_dedent(Self, spaces_per_tab? : Int32) -> (Self, (Int32, Int32, Int32))?
 pub fn TextEditState::apply_discard_marked(Self) -> Self
+pub fn TextEditState::apply_indent(Self, indent_str? : String) -> (Self, (Int32, Int32, Int32))
 pub fn TextEditState::apply_insert_text(Self, Int32, Int32, String, multiline? : Bool) -> Self
 pub fn[T : TextLayoutPort] TextEditState::apply_key_interp(Self, KeyInterp, T, ShapedParagraph?, Float, multiline? : Bool) -> (Self, Bool)
+pub fn[T : TextLayoutPort] TextEditState::apply_page_move(Self, Int32, Float, Bool, T, ShapedParagraph?, Float) -> Self
 pub fn TextEditState::apply_paste(Self, String, multiline? : Bool) -> Self
 pub fn TextEditState::apply_pointer_caret(Self, Int32, CaretAffinity, extend_selection? : Bool) -> Self
+pub fn TextEditState::apply_pointer_range(Self, (Int32, Int32), (Int32, Int32)) -> Self
 pub fn TextEditState::apply_select_all(Self) -> Self
 pub fn[T : TextLayoutPort] TextEditState::apply_selector(Self, UInt32, T, ShapedParagraph?, Float, multiline? : Bool) -> (Self, Bool)
 pub fn TextEditState::apply_set_marked_text(Self, Int32, Int32, Int32, Int32, String, Array[MarkedClause], multiline? : Bool) -> Self
@@ -1350,4 +1405,5 @@ pub(open) trait TextLayoutPort {
   fn release_shape(Self, UInt32) -> Unit
   fn caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
   fn utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
+  fn glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32? = _
 }

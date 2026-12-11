@@ -128,6 +128,82 @@ static NbWindowContext *make_test_window_ctx(NbAppContext *app) {
   return ctx;
 }
 
+static dispatch_semaphore_t g_test27_gen2_entered = nil;
+static dispatch_semaphore_t g_test27_gen2_release = nil;
+
+static void nb_test27_resize_hook(uint64_t backing_gen) {
+  if (backing_gen == 2ULL) {
+    dispatch_semaphore_signal(g_test27_gen2_entered);
+    dispatch_semaphore_wait(g_test27_gen2_release, DISPATCH_TIME_FOREVER);
+  }
+}
+
+static void nb_build_surface_ext_packet(
+    uint32_t frame_id,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    NSMutableData *outBase,
+    NSMutableData *outSidecar) {
+  // Minimal valid NBFP v1 packet: 1 DrawQuadRange(0, 1) + 1 NbQuad (64 bytes)
+  NbFrameHeader hdr;
+  memset(&hdr, 0, sizeof(hdr));
+  hdr.magic = NB_FRAME_MAGIC;
+  hdr.version = NB_FRAME_VERSION;
+  hdr.flags = 1U; // clear
+  hdr.frame_id = frame_id;
+  hdr.clear_rgba = 0xFF000000U;
+  hdr.viewport_w_px = 16U;
+  hdr.viewport_h_px = 16U;
+  hdr.scale_factor = 1.0f;
+  hdr.cmd_count = 1U;
+  hdr.quad_count = 1U;
+  hdr.cmd_offset = (uint32_t)sizeof(NbFrameHeader);
+  hdr.quad_offset = hdr.cmd_offset + (uint32_t)sizeof(NbCmdWire);
+  hdr.total_bytes = hdr.quad_offset + (uint32_t)sizeof(NbQuad);
+  hdr.aux_offset = 0U;
+  hdr.aux_bytes = 0U;
+
+  NbCmdWire cmd;
+  memset(&cmd, 0, sizeof(cmd));
+  cmd.tag = NB_CMD_DRAW_QUAD_RANGE;
+  cmd.w1 = 0U;
+  cmd.w2 = 1U;
+
+  NbQuad q;
+  memset(&q, 0, sizeof(q));
+  q.x = 0.0f;
+  q.y = 0.0f;
+  q.w = 8.0f;
+  q.h = 8.0f;
+  q.fill_rgba = 0x00000000U;
+
+  [outBase appendBytes:&hdr length:sizeof(hdr)];
+  [outBase appendBytes:&cmd length:sizeof(cmd)];
+  [outBase appendBytes:&q length:sizeof(q)];
+
+  NbSidecarHeader sh;
+  memset(&sh, 0, sizeof(sh));
+  sh.magic = NB_SIDECAR_MAGIC;
+  sh.version = NB_SIDECAR_VERSION;
+  sh.frame_id = frame_id;
+  sh.required_caps = NB_CAP_OFFSCREEN_SURFACE;
+  sh.icon_epoch = 0U;
+  sh.entry_count = 1U;
+  sh.total_bytes = (uint32_t)sizeof(NbSidecarHeader) + (uint32_t)sizeof(NbSidecarEntry);
+
+  NbSidecarEntry ent;
+  memset(&ent, 0, sizeof(ent));
+  ent.cmd_ordinal = 0U;
+  ent.kind = NB_EXT_SURFACE_QUAD;
+  ent.p[0] = surface_id;
+  ent.p[1] = surface_gen;
+  ent.p[2] = 65535U;
+  ent.p[3] = 1U; // TopLeft1to1, premul
+
+  [outSidecar appendBytes:&sh length:sizeof(sh)];
+  [outSidecar appendBytes:&ent length:sizeof(ent)];
+}
+
 int main(void) {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -1329,7 +1405,140 @@ int main(void) {
       winB.nsWindow = nil;
     }
 
-    printf("F3_AND_P32_HOST_TEST_PASS (26/26)\n");
+    // 27. P3.4 native surface concurrency, ID exhaustion, GPU-fenced in-flight pinning, and post-pin abort
+    {
+      int64_t appH = nb_host_app_create();
+      assert(appH != 0);
+      NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)appH;
+      assert(app != nil && app.device != nil && app.commandQueue != nil);
+
+      // (27a) Concurrent resize generation monotonicity: pause gen-2 (8x8), let gen-3 (16x16) install,
+      // then resume gen-2 -> gen-2 MUST be rejected (return 0) and gen-3 (16x16) remains installed!
+      uint32_t sref[2] = {0U, 0U};
+      assert(nb_host_surface_create(appH, 4, 4, NB_SURFACE_STORAGE_SHARED, sref) == 1);
+      uint32_t sref_id = sref[0];
+      uint32_t sref_gen = sref[1];
+      g_test27_gen2_entered = dispatch_semaphore_create(0);
+      g_test27_gen2_release = dispatch_semaphore_create(0);
+      g_nb_test_surface_resize_alloc_hook = nb_test27_resize_hook;
+
+      __block int32_t res_gen2 = -1;
+      dispatch_semaphore_t gen2_done = dispatch_semaphore_create(0);
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        res_gen2 = nb_host_surface_resize(appH, sref_id, sref_gen, 8, 8);
+        dispatch_semaphore_signal(gen2_done);
+      });
+      // Wait until gen-2 finished allocation and is paused before re-acquiring surf->_lock
+      dispatch_semaphore_wait(g_test27_gen2_entered, DISPATCH_TIME_FOREVER);
+      // Perform gen-3 (16x16) resize concurrently -> installs immediately
+      assert(nb_host_surface_resize(appH, sref[0], sref[1], 16, 16) == 1);
+      // Resume gen-2 -> MUST return 0 and NOT roll backing back to 8x8 / gen-2!
+      dispatch_semaphore_signal(g_test27_gen2_release);
+      dispatch_semaphore_wait(gen2_done, DISPATCH_TIME_FOREVER);
+      g_nb_test_surface_resize_alloc_hook = NULL;
+      assert(res_gen2 == 0);
+      int32_t wh[2] = {0, 0};
+      assert(nb_host_surface_size_px(appH, sref[0], sref[1], wh) == 1);
+      assert(wh[0] == 16 && wh[1] == 16);
+      int32_t dbg[6] = {0};
+      assert(nb_host_surface_debug_state(appH, sref[0], sref[1], dbg) == 1);
+      assert(dbg[5] == 3); // backingGen stayed at 3!
+
+      // (27b) Monotonic surface ID exhaustion refuses wraparound instead of colliding with destroyed (1,1)
+      uint32_t first_id = sref[0];
+      uint32_t first_gen = sref[1];
+      nb_host_surface_destroy(appH, first_id, first_gen);
+      assert(nb_host_surface_is_alive(appH, first_id, first_gen) == 0);
+      os_unfair_lock_lock(&app->_lock);
+      uint32_t saved_id = app.nextSurfaceId;
+      uint32_t saved_gen = app.nextSurfaceGen;
+      app.nextSurfaceId = UINT32_MAX;
+      app.nextSurfaceGen = UINT32_MAX;
+      os_unfair_lock_unlock(&app->_lock);
+      uint32_t max_ref[2] = {0U, 0U};
+      assert(nb_host_surface_create(appH, 4, 4, NB_SURFACE_STORAGE_SHARED, max_ref) == 1);
+      assert(max_ref[0] == UINT32_MAX && max_ref[1] == UINT32_MAX);
+      uint32_t exhausted_ref[2] = {0U, 0U};
+      assert(nb_host_surface_create(appH, 4, 4, NB_SURFACE_STORAGE_SHARED, exhausted_ref) == 0);
+      assert(nb_host_surface_is_alive(appH, first_id, first_gen) == 0);
+      nb_host_surface_destroy(appH, max_ref[0], max_ref[1]);
+      os_unfair_lock_lock(&app->_lock);
+      app.nextSurfaceId = saved_id;
+      app.nextSurfaceGen = saved_gen;
+      os_unfair_lock_unlock(&app->_lock);
+
+      // (27c) Deterministic GPU-fenced in-flight pin + free-slot upload + completion unpin
+      int64_t targetH = nb_host_offscreen_create(appH, 16, 16);
+      assert(targetH != 0);
+      uint32_t pin_ref[2] = {0U, 0U};
+      assert(nb_host_surface_create(appH, 8, 8, NB_SURFACE_STORAGE_SHARED, pin_ref) == 1);
+      uint8_t px8[8 * 8 * 4];
+      memset(px8, 0xFF, sizeof(px8));
+      assert(nb_host_surface_upload_bgra8(appH, pin_ref[0], pin_ref[1], px8, (int32_t)sizeof(px8), 8, 8, 32) == 1);
+      assert(nb_host_surface_debug_state(appH, pin_ref[0], pin_ref[1], dbg) == 1);
+      int32_t first_pub = dbg[0];
+      assert(first_pub >= 0 && first_pub < 3);
+
+      NSMutableData *basePkt = [NSMutableData data];
+      NSMutableData *scPkt = [NSMutableData data];
+      nb_build_surface_ext_packet(1U, pin_ref[0], pin_ref[1], basePkt, scPkt);
+
+      id<MTLSharedEvent> fence = [app.device newSharedEvent];
+      assert(fence != nil);
+      id<MTLCommandBuffer> blocker = [app.commandQueue commandBuffer];
+      assert(blocker != nil);
+      [blocker encodeWaitForEvent:fence value:1ULL];
+      [blocker commit];
+
+      // Submit while blocker stalls app.commandQueue -> inFlight[first_pub] MUST be observably 1!
+      int32_t sub_res = nb_host_offscreen_submit_ext(
+          targetH,
+          (const uint8_t *)basePkt.bytes,
+          (int32_t)basePkt.length,
+          (const uint8_t *)scPkt.bytes,
+          (int32_t)scPkt.length);
+      assert(sub_res == NB_SUBMIT_ACCEPTED);
+      assert(nb_host_surface_debug_state(appH, pin_ref[0], pin_ref[1], dbg) == 1);
+      assert(dbg[2 + first_pub] == 1); // actively pinned on GPU!
+
+      // Upload a new frame while first_pub is pinned -> MUST choose a different slot and keep first_pub pinned!
+      assert(nb_host_surface_upload_bgra8(appH, pin_ref[0], pin_ref[1], px8, (int32_t)sizeof(px8), 8, 8, 32) == 1);
+      assert(nb_host_surface_debug_state(appH, pin_ref[0], pin_ref[1], dbg) == 1);
+      assert(dbg[0] != first_pub);
+      assert(dbg[2 + first_pub] == 1);
+
+      // Signal fence and wait for completion via read_pixel -> ALL 3 inFlight counts drop to 0!
+      fence.signaledValue = 1ULL;
+      (void)nb_host_offscreen_read_pixel(targetH, 2, 2);
+      // Spin briefly until async completion handler executes
+      for (int spin = 0; spin < 200; spin++) {
+        assert(nb_host_surface_debug_state(appH, pin_ref[0], pin_ref[1], dbg) == 1);
+        if (dbg[2] == 0 && dbg[3] == 0 && dbg[4] == 0) {
+          break;
+        }
+        usleep(1000);
+      }
+      assert(dbg[2] == 0 && dbg[3] == 0 && dbg[4] == 0);
+
+      // (27d) Post-pin Phase-A abort: force Retry right AFTER Phase A1c pins the slot -> 0 pin leak!
+      g_nb_test_force_post_pin_retry = YES;
+      int32_t abort_res = nb_host_offscreen_submit_ext(
+          targetH,
+          (const uint8_t *)basePkt.bytes,
+          (int32_t)basePkt.length,
+          (const uint8_t *)scPkt.bytes,
+          (int32_t)scPkt.length);
+      g_nb_test_force_post_pin_retry = NO;
+      assert(abort_res == NB_SUBMIT_RETRY);
+      assert(nb_host_surface_debug_state(appH, pin_ref[0], pin_ref[1], dbg) == 1);
+      assert(dbg[2] == 0 && dbg[3] == 0 && dbg[4] == 0);
+
+      nb_host_surface_destroy(appH, pin_ref[0], pin_ref[1]);
+      nb_host_offscreen_destroy(targetH);
+      nb_host_app_destroy(appH);
+    }
+
+    printf("F3_AND_P32_HOST_TEST_PASS (27/27)\n");
     return 0;
   }
 }

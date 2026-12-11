@@ -135,6 +135,40 @@ typedef struct {
 @class NbImeSpillPayload;
 @class NbEventGroup;
 @class NbHostCommandRecord;
+@class NbSurfaceBacking;
+@class NbOffscreenSurface;
+
+// Immutable 3-slot Metal texture backing generation for one (widthPx, heightPx, storageMode).
+// Strongly retained by active producer leases and consumer GPU completion handlers so resize/destroy
+// never races in-flight CPU uploads or GPU reads.
+@interface NbSurfaceBacking : NSObject {
+@public
+  int32_t inFlight[3];
+}
+@property(nonatomic, assign) uint64_t backingGen;
+@property(nonatomic, assign) int32_t widthPx;
+@property(nonatomic, assign) int32_t heightPx;
+@property(nonatomic, assign) uint32_t storageMode;
+@property(nonatomic, strong) NSArray<id<MTLTexture>> *slots;
+@property(nonatomic, assign) int32_t publishedSlot;
+@property(nonatomic, assign) int32_t producerLeasedSlot;
+@property(nonatomic, assign) uint64_t leaseToken;
+@end
+
+// Controlled host offscreen surface owning a strong-lease 3-slot BGRA8Unorm_sRGB ring.
+// Lock hierarchy: domain->_lock -> app->_lock -> surface->_lock (leaf lock).
+@interface NbOffscreenSurface : NSObject {
+@public
+  os_unfair_lock _lock;
+}
+@property(nonatomic, weak) NbAppContext *app;
+@property(nonatomic, assign) uint32_t surfaceId;
+@property(nonatomic, assign) uint32_t surfaceGen;
+@property(nonatomic, assign) BOOL alive;
+@property(nonatomic, assign) uint64_t revision;
+@property(nonatomic, assign) uint64_t nextBackingGen;
+@property(nonatomic, strong) NbSurfaceBacking *backing;
+@end
 
 // Isolated rendering/shaping/atlas resource domain (main window uses app.mainDomain;
 // non-activating Inspector panel gets its own private NbResourceDomain while sharing
@@ -172,8 +206,15 @@ typedef struct {
 @property(nonatomic, strong) id<MTLRenderPipelineState> quadPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> iconPSO;
+@property(nonatomic, strong) id<MTLRenderPipelineState> surfacePSO;
 @property(nonatomic, strong) id<MTLSamplerState> glyphSampler;
 @property(nonatomic, strong) id<MTLSamplerState> iconSampler;
+@property(nonatomic, assign) BOOL pipelinesAttempted;
+@property(nonatomic, assign) BOOL corePipelinesReady;
+@property(nonatomic, assign) uint32_t supportedCaps;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbOffscreenSurface *> *surfaces;
+@property(nonatomic, assign) uint32_t nextSurfaceId;
+@property(nonatomic, assign) uint32_t nextSurfaceGen;
 @property(nonatomic, strong) NbResourceDomain *mainDomain;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbWindowContext *> *windows;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbImeSpillPayload *> *imeSpills;
@@ -246,8 +287,9 @@ typedef struct {
 // Resolve either NbAppContext* (returns mainDomain) or NbResourceDomain* (returns self).
 NbResourceDomain *nb_resolve_domain(int64_t handle);
 
-// Internal teardown hook implemented in nb_window_macos.m (called by nb_host_app_destroy).
+// Internal teardown & wake hooks implemented in nb_window_macos.m
 void nb_window_cleanup_app_on_destroy(NbAppContext *app);
+void nb_window_notify_surface_changed(NbAppContext *app);
 
 // Internal helpers implemented in nb_text_atlas.m
 NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor);
@@ -315,5 +357,9 @@ int32_t nb_metal_submit_ext_to_texture(
     const uint8_t *sidecar_bytes,
     int32_t sidecar_len,
     NbOffscreenTarget *offscreen_target);
+
+// Optional whitebox test hooks (NULL / NO in production).
+extern void (*g_nb_test_surface_resize_alloc_hook)(uint64_t backing_gen);
+extern BOOL g_nb_test_force_post_pin_retry;
 
 #endif // NATIVEBIT_INTERNAL_H

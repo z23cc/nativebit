@@ -92,6 +92,8 @@ fn format_rect_compact(r : @nb.Rect) -> String {
 fn format_node_kind(n : @engine.InspectorNode) -> String {
   if n.has_icon {
     "Icon"
+  } else if n.has_surface {
+    "Surface"
   } else {
     match n.kind {
       Box => "Box"

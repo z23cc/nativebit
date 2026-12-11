@@ -72,6 +72,14 @@ static void nb_post_wake_if_blocking(NbAppContext *app) {
   }
 }
 
+void nb_window_notify_surface_changed(NbAppContext *app) {
+  if (app == nil) return;
+  os_unfair_lock_lock(&app->_lock);
+  app.pendingSurfaceSerial += 1ULL;
+  os_unfair_lock_unlock(&app->_lock);
+  nb_post_wake_if_blocking(app);
+}
+
 static void nb_append_u16_le(NSMutableData *buf, uint16_t v) {
   uint8_t b[2] = {(uint8_t)(v & 0xFFU), (uint8_t)((v >> 8) & 0xFFU)};
   [buf appendBytes:b length:2];
@@ -2619,8 +2627,8 @@ int32_t nb_host_window_submit_ext(
     }
     os_unfair_lock_lock(&ctx.app->_lock);
     BOOL pipes_ok = [ctx.app ensurePipelinesReady];
+    uint32_t host_caps = pipes_ok ? ctx.app.supportedCaps : NB_CAP_NONE;
     os_unfair_lock_unlock(&ctx.app->_lock);
-    uint32_t host_caps = pipes_ok ? NB_CAP_ALL : NB_CAP_NONE;
 
     // Validate base + sidecar structure, caps, viewport, scale, and FULL_CLEAR BEFORE nextDrawable.
     int32_t precheck = nb_metal_precheck_window_packet_ext(

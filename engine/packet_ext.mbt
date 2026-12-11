@@ -11,7 +11,10 @@ pub let host_cap_rounded_clip : UInt32 = 1U
 pub let host_cap_r8_icon_atlas : UInt32 = 2U
 
 ///|
-pub let host_cap_all : UInt32 = 3U
+pub let host_cap_offscreen_surface : UInt32 = 4U
+
+///|
+pub let host_cap_all : UInt32 = 7U
 
 ///|
 /// Little-endian `"NBEX"` magic (`0x5845424EU`).
@@ -31,6 +34,9 @@ pub let ext_kind_rounded_clip : UInt32 = 1U
 
 ///|
 pub let ext_kind_icon_quad : UInt32 = 2U
+
+///|
+pub let ext_kind_surface_quad : UInt32 = 3U
 
 ///|
 pub let max_rounded_clip_depth : Int32 = 8
@@ -55,6 +61,13 @@ pub(all) enum SidecarEntry {
     @nb.Color, // tint_rgba
     UInt32,
   ) // opacity_u16 (0..65535)
+  SurfaceQuad(
+    UInt32, // cmd_ordinal -> NB_CMD_DRAW_QUAD_RANGE(first, 1)
+    UInt32, // surface_id (> 0)
+    UInt32, // surface_gen (> 0)
+    UInt32, // opacity_u16 (0..65535)
+    UInt32,
+  ) // p3: fit (0=Stretch, 1=TopLeft1to1) | (straight_alpha << 8)
 }
 
 ///|
@@ -203,6 +216,24 @@ pub fn SidecarEncoder::push_icon_quad(
 }
 
 ///|
+pub fn SidecarEncoder::push_surface_quad(
+  self : SidecarEncoder,
+  cmd_ordinal : UInt32,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+  opacity_u16 : UInt32,
+  fit : SurfaceFit,
+  straight_alpha~ : Bool = false,
+) -> Unit {
+  self.req_caps = self.req_caps | host_cap_offscreen_surface
+  let op = opacity_u16 & 0xFFFFU
+  let flags = fit.to_wire() | (if straight_alpha { 0x100U } else { 0U })
+  self.entries.push(
+    SurfaceQuad(cmd_ordinal, surface_id, surface_gen, op, flags),
+  )
+}
+
+///|
 /// Serialize the `NBEX` v1 sidecar. Returns an empty 0-byte array when no extension entries exist.
 pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
   let count = self.entries.length()
@@ -250,6 +281,15 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
         buf.unsafe_write_uint32_le(off + 12, tint.to_uint())
         buf.unsafe_write_uint32_le(off + 16, op_u16 & 0xFFFFU)
         // p3..p9 remain zero
+      }
+      SurfaceQuad(ord, sid, sgen, op_u16, flags_u32) => {
+        buf.unsafe_write_uint32_le(off + 0, ord)
+        buf.unsafe_write_uint32_le(off + 4, ext_kind_surface_quad)
+        buf.unsafe_write_uint32_le(off + 8, sid)
+        buf.unsafe_write_uint32_le(off + 12, sgen)
+        buf.unsafe_write_uint32_le(off + 16, op_u16 & 0xFFFFU)
+        buf.unsafe_write_uint32_le(off + 20, flags_u32)
+        // p4..p9 remain zero
       }
     }
   }
@@ -569,6 +609,36 @@ pub fn decode_sidecar_ext(
       }
       ci = ord_i + 1
       entries.push(IconQuad(ord, icon_id, tint, op_word))
+    } else if kind == ext_kind_surface_quad {
+      seen_caps = seen_caps | host_cap_offscreen_surface
+      match base.cmds[ord_i] {
+        DrawQuadRange(first, count) if count == 1U => {
+          let q = base.quads[first.reinterpret_as_int()]
+          if !(q.w > 0.0 && q.h > 0.0) {
+            raise InvalidEntryPayload(ei)
+          }
+        }
+        _ => raise InvalidEntryTarget(ei, ord)
+      }
+      let surface_id = pkt_read_u32_le(sidecar_bytes, off + 8)
+      let surface_gen = pkt_read_u32_le(sidecar_bytes, off + 12)
+      let op_word = pkt_read_u32_le(sidecar_bytes, off + 16)
+      let flags_word = pkt_read_u32_le(sidecar_bytes, off + 20)
+      if surface_id == 0U ||
+        surface_gen == 0U ||
+        op_word >> 16 != 0U ||
+        (flags_word & 0x101U.lnot()) != 0U {
+        raise InvalidEntryPayload(ei)
+      }
+      for pi = 4; pi < 10; pi = pi + 1 {
+        if pkt_read_u32_le(sidecar_bytes, off + 8 + pi * 4) != 0U {
+          raise InvalidEntryPayload(ei)
+        }
+      }
+      ci = ord_i + 1
+      entries.push(
+        SurfaceQuad(ord, surface_id, surface_gen, op_word, flags_word),
+      )
     } else {
       raise UnknownEntryKind(ei, kind)
     }
@@ -619,6 +689,7 @@ priv struct SceneExtState {
   icon_sources : Map[UInt64, IconSource]
   resolved_icons : Map[UInt64, UInt32]
   mut resolved_icon_epoch : UInt32
+  surface_specs : Map[UInt64, SurfaceSpec]
   mut ext_node_count : Int32
   mut candidate_frame_id : UInt32
   mut candidate_caps_used : UInt32
@@ -639,6 +710,7 @@ fn SceneExtState::new() -> SceneExtState {
     icon_sources: Map([]),
     resolved_icons: Map([]),
     resolved_icon_epoch: 0U,
+    surface_specs: Map([]),
     ext_node_count: 0,
     candidate_frame_id: 0U,
     candidate_caps_used: 0U,
@@ -691,6 +763,46 @@ pub fn FrameArena::set_icon(
 }
 
 ///|
+/// Attach a declarative `SurfaceSpec` onto a `Box` node in `FrameArena` (`docs/phase3-spec.md` §3.3.1).
+/// Stored strictly in cold metadata (`ArenaColdData`) so `push_box`/`web_preview.wasm` stay untouched.
+pub fn FrameArena::set_surface(
+  self : FrameArena,
+  node_idx : Int32,
+  spec : SurfaceSpec,
+) -> Unit {
+  if node_idx < 0 || node_idx >= self.kinds.length() {
+    return
+  }
+  let ac = self.ensure_cold()
+  match ac.surface_specs {
+    Some(m) => m[node_idx] = spec
+    None => {
+      let m : Map[Int32, SurfaceSpec] = Map([])
+      m[node_idx] = spec
+      ac.surface_specs = Some(m)
+    }
+  }
+}
+
+///|
+fn Scene::slot_has_surface(self : Scene, slot : Int32) -> Bool {
+  if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
+    return false
+  }
+  match self.cold {
+    Some(scold) =>
+      match scold.ext {
+        Some(ext) =>
+          ext.surface_specs.contains(
+            pack_stable_id({ idx: slot, gen: self.slot_gen[slot], }),
+          )
+        None => false
+      }
+    None => false
+  }
+}
+
+///|
 fn Scene::slot_has_icon(self : Scene, slot : Int32) -> Bool {
   if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
     return false
@@ -733,6 +845,13 @@ fn Scene::sync_ext_walk(
       }
     None => ()
   }
+  match ac.surface_specs {
+    Some(specs) =>
+      if specs.get(arena_idx) is Some(spec) {
+        ext.surface_specs[pk] = spec
+      }
+    None => ()
+  }
   let mut ac_child = arena.first_child[arena_idx]
   let mut sc_child = self.first_child[slot]
   while ac_child >= 0 && sc_child >= 0 {
@@ -754,19 +873,28 @@ fn Scene::sync_ext_after_reconcile(self : Scene, arena : FrameArena) -> Unit {
       }
     None => false
   }
+  let has_arena_surfaces = match arena.cold {
+    Some(ac) =>
+      match ac.surface_specs {
+        Some(specs) => !specs.is_empty()
+        None => false
+      }
+    None => false
+  }
   let mut rounded_count = 0
   for s = 0; s < self.alive.length(); s = s + 1 {
     if self.alive[s] && (self.control_flags[s] & ctrl_clip_rounded) != 0U {
       rounded_count = rounded_count + 1
     }
   }
-  if !has_arena_icons && rounded_count == 0 {
+  if !has_arena_icons && !has_arena_surfaces && rounded_count == 0 {
     match self.cold {
       Some(scold) =>
         match scold.ext {
           Some(ext) => {
             ext.icon_sources.clear()
             ext.resolved_icons.clear()
+            ext.surface_specs.clear()
             ext.ext_node_count = 0
           }
           None => ()
@@ -778,7 +906,10 @@ fn Scene::sync_ext_after_reconcile(self : Scene, arena : FrameArena) -> Unit {
 
   let ext = self.ensure_cold().ensure_ext()
   ext.icon_sources.clear()
-  if has_arena_icons && arena.root >= 0 && self.is_valid(self.root) {
+  ext.surface_specs.clear()
+  if (has_arena_icons || has_arena_surfaces) &&
+    arena.root >= 0 &&
+    self.is_valid(self.root) {
     match arena.cold {
       Some(ac) => self.sync_ext_walk(arena, ac, ext, arena.root, self.root.idx)
       None => ()
@@ -789,6 +920,14 @@ fn Scene::sync_ext_after_reconcile(self : Scene, arena : FrameArena) -> Unit {
     let id = unpack_stable_id(pk)
     if self.is_valid(id) &&
       (self.control_flags[id.idx] & ctrl_clip_rounded) == 0U {
+      ext_total = ext_total + 1
+    }
+  }
+  for pk, _ in ext.surface_specs {
+    let id = unpack_stable_id(pk)
+    if self.is_valid(id) &&
+      (self.control_flags[id.idx] & ctrl_clip_rounded) == 0U &&
+      !ext.icon_sources.contains(pk) {
       ext_total = ext_total + 1
     }
   }
@@ -826,6 +965,30 @@ pub fn Scene::negotiated_caps(self : Scene) -> UInt32 {
       }
     None => 0U
   }
+}
+
+///|
+/// Enumerate all currently alive surface nodes `(StableId, SurfaceRef)` for per-consumer
+/// `Runtime::poll_surfaces` revision invalidation (`docs/phase3-spec.md` §3.3.3).
+pub fn Scene::active_surface_refs(
+  self : Scene,
+) -> Array[(StableId, SurfaceRef)] {
+  let out : Array[(StableId, SurfaceRef)] = []
+  match self.cold {
+    Some(scold) =>
+      match scold.ext {
+        Some(ext) =>
+          for pk, spec in ext.surface_specs {
+            let id = unpack_stable_id(pk)
+            if self.is_valid(id) {
+              out.push((id, spec.surface))
+            }
+          }
+        None => ()
+      }
+    None => ()
+  }
+  out
 }
 
 ///|
@@ -1877,7 +2040,12 @@ fn Scene::encode_node_ext(
       (total_rclips.reinterpret_as_uint() & 0xFU)
   }
 
-  if rp.has_quad {
+  let surface_opt : SurfaceSpec? = if ext.surface_specs.is_empty() {
+    None
+  } else {
+    ext.surface_specs.get(pk)
+  }
+  if rp.has_quad && surface_opt is None {
     let quad : NbQuad = {
       x: Float::from_double(px0.to_double()),
       y: Float::from_double(py0.to_double()),
@@ -1904,6 +2072,61 @@ fn Scene::encode_node_ext(
         enc.push_quad(quad, eff_opacity)
       }
     }
+  }
+
+  // Controlled host offscreen surface quad (`docs/phase3-spec.md` §3.3.1):
+  // NEVER culled because placeholder `bg` is transparent; carries presented radii for `surfacePSO`.
+  match surface_opt {
+    Some(spec) if pw > 0L && ph > 0L => {
+      let sx0 = px0.to_double()
+      let sy0 = py0.to_double()
+      let sx1 = (px0 + pw).to_double()
+      let sy1 = (py0 + ph).to_double()
+      if rect_intersects_clip_i64(
+          sx0, sy0, sx1, sy1, clip_x0, clip_y0, clip_x1, clip_y1,
+        ) {
+        let squad : NbQuad = {
+          x: Float::from_double(sx0),
+          y: Float::from_double(sy0),
+          w: Float::from_double(pw.to_double()),
+          h: Float::from_double(ph.to_double()),
+          r_tl: rp.radius.tl * min_ms_f * scale,
+          r_tr: rp.radius.tr * min_ms_f * scale,
+          r_br: rp.radius.br * min_ms_f * scale,
+          r_bl: rp.radius.bl * min_ms_f * scale,
+          fill: rp.bg,
+          border: @nb.Color::transparent(),
+          border_width: 0.0,
+          shadow_blur: 0.0,
+          shadow: @nb.Color::transparent(),
+          shadow_offset_y: 0.0,
+          shadow_offset_x: 0.0,
+        }
+        let cap_surface_on = (effective_caps & host_cap_offscreen_surface) != 0U
+        if cap_surface_on && spec.surface.is_valid() {
+          let ord = enc.push_surface_quad(squad, eff_opacity)
+          if ord >= 0 {
+            let op_u16 = (eff_opacity.clamp(min=0.0, max=1.0) *
+              (65535.0 : Float))
+              .round()
+              .to_int()
+              .clamp(min=0, max=65535)
+              .reinterpret_as_uint()
+            sidecar.push_surface_quad(
+              ord.reinterpret_as_uint(),
+              spec.surface.id,
+              spec.surface.gen,
+              op_u16,
+              spec.fit,
+              straight_alpha=spec.straight_alpha,
+            )
+          }
+        } else {
+          enc.push_quad(squad, eff_opacity)
+        }
+      }
+    }
+    _ => ()
   }
 
   // Declarative R8 icon box (`docs/phase2-p211-inspector-spec.md` §4.1)

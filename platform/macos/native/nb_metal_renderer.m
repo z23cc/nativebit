@@ -268,7 +268,171 @@ fragment float4 nb_icon_fragment(
   float out_a = cov * in.color_srgb.a * in.opacity * clip_mask;
   return float4(lin_rgb * out_a, out_a);
 }
+
+struct NbSurfaceUniform {
+  float4 rect;          // x, y, w, h (physical px)
+  float4 radii;         // r_tl, r_tr, r_br, r_bl (physical px)
+  float2 tex_size;      // source texture width, height (physical px)
+  uint fill_rgba;       // placeholder bg (already scaled by eff_opacity in base NbQuad)
+  float opacity;        // p2 / 65535.0
+  uint fit;             // 0 = Stretch, 1 = TopLeft1to1
+  uint straight_alpha;  // 0 = premultiplied linear-sRGB, 1 = straight alpha sRGB
+  uint pad0;
+  uint pad1;
+};
+
+struct SurfaceVarying {
+  float4 position [[position]];
+  float2 px_pos;
+};
+
+vertex SurfaceVarying nb_surface_vertex(
+    uint vid [[vertex_id]],
+    constant NbSurfaceUniform &su [[buffer(0)]],
+    constant float2 &viewport [[buffer(1)]]) {
+  SurfaceVarying out;
+  if (!(su.rect.z > 0.0f && su.rect.w > 0.0f)) {
+    out.position = float4(-2.0f, -2.0f, 0.0f, 1.0f);
+    out.px_pos = float2(0.0f);
+    return out;
+  }
+  float2 box_min = su.rect.xy - 1.0f;
+  float2 box_max = su.rect.xy + su.rect.zw + 1.0f;
+  float2 corner = float2((vid & 1u) ? box_max.x : box_min.x,
+                         (vid & 2u) ? box_max.y : box_min.y);
+  float2 ndc = float2((corner.x / viewport.x) * 2.0f - 1.0f,
+                      1.0f - (corner.y / viewport.y) * 2.0f);
+  out.position = float4(ndc, 0.0f, 1.0f);
+  out.px_pos = corner;
+  return out;
+}
+
+static inline float4 sample_surface_premul_linear(
+    texture2d<float> tex,
+    sampler samp,
+    float2 uv,
+    float2 tex_size,
+    uint straight_alpha) {
+  if (straight_alpha == 0u) {
+    // Texture already stores premultiplied linear-sRGB; hardware linear filter is exact.
+    return tex.sample(samp, uv);
+  }
+  // Straight-alpha: hardware linear filtering would blend straight RGB before multiplying
+  // by alpha, leaking hidden RGB from transparent texels across edges. Fetch the 4 bilinear
+  // taps (BGRA8Unorm_sRGB hardware-decodes each tap to linear), premultiply each tap, then filter.
+  int2 dim = int2(int(tex.get_width()), int(tex.get_height()));
+  int2 max_c = max(dim - int2(1, 1), int2(0, 0));
+  float2 p = uv * tex_size - float2(0.5f, 0.5f);
+  float2 fl = floor(p);
+  float2 f = p - fl;
+  int2 c0 = int2(fl);
+  int2 c00 = clamp(c0, int2(0, 0), max_c);
+  int2 c10 = clamp(c0 + int2(1, 0), int2(0, 0), max_c);
+  int2 c01 = clamp(c0 + int2(0, 1), int2(0, 0), max_c);
+  int2 c11 = clamp(c0 + int2(1, 1), int2(0, 0), max_c);
+  float4 t00 = tex.read(uint2(c00));
+  float4 t10 = tex.read(uint2(c10));
+  float4 t01 = tex.read(uint2(c01));
+  float4 t11 = tex.read(uint2(c11));
+  float4 p00 = float4(t00.rgb * t00.a, t00.a);
+  float4 p10 = float4(t10.rgb * t10.a, t10.a);
+  float4 p01 = float4(t01.rgb * t01.a, t01.a);
+  float4 p11 = float4(t11.rgb * t11.a, t11.a);
+  float4 top = mix(p00, p10, f.x);
+  float4 bot = mix(p01, p11, f.x);
+  return mix(top, bot, f.y);
+}
+
+fragment float4 nb_surface_fragment(
+    SurfaceVarying in [[stage_in]],
+    constant NbSurfaceUniform &su [[buffer(0)]],
+    texture2d<float> surfaceTex [[texture(0)]],
+    sampler surfaceSampler [[sampler(0)]],
+    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+  float clip_mask = eval_rounded_clip_mask(in.px_pos, clipUniform);
+  if (clip_mask <= 0.0f) {
+    discard_fragment();
+  }
+  float2 half_size = su.rect.zw * 0.5f;
+  float2 center = su.rect.xy + half_size;
+  float sd_body = sd_rounded_box(in.px_pos - center, half_size, su.radii);
+  float body_cov = clamp(0.5f - sd_body, 0.0f, 1.0f);
+  if (body_cov <= 0.0f) {
+    discard_fragment();
+  }
+
+  float4 fill = unpack_rgba8(su.fill_rgba);
+  float3 bg_lin = srgb_to_linear(fill.rgb);
+  float2 local = in.px_pos - su.rect.xy;
+
+  float2 uv;
+  if (su.fit == 1u) {
+    // TopLeft1to1: intersect source texture with destination quad in physical pixels;
+    // uncovered area falls back strictly to placeholder background.
+    if (local.x < 0.0f || local.y < 0.0f ||
+        local.x >= su.tex_size.x || local.y >= su.tex_size.y) {
+      float bg_a = fill.a * body_cov * clip_mask;
+      return float4(bg_lin * bg_a, bg_a);
+    }
+    uv = local / su.tex_size;
+  } else {
+    uv = clamp(local / su.rect.zw, 0.0f, 1.0f);
+  }
+  float4 surf_premul =
+      sample_surface_premul_linear(surfaceTex, surfaceSampler, uv, su.tex_size, su.straight_alpha);
+  float3 surf_lin_premul = surf_premul.rgb;
+  float surf_a = surf_premul.a;
+  float bg_a_raw = (fill.a > 0.0f && su.opacity > 1e-5f)
+                       ? clamp(fill.a / su.opacity, 0.0f, 1.0f)
+                       : 0.0f;
+  float3 comp_rgb = surf_lin_premul + bg_lin * bg_a_raw * (1.0f - surf_a);
+  float comp_a = surf_a + bg_a_raw * (1.0f - surf_a);
+  float eff = su.opacity * body_cov * clip_mask;
+  return float4(comp_rgb * eff, comp_a * eff);
+}
 )";
+
+typedef struct {
+  float rect[4];
+  float radii[4];
+  float tex_size[2];
+  uint32_t fill_rgba;
+  float opacity;
+  uint32_t fit;
+  uint32_t straight_alpha;
+  uint32_t pad0;
+  uint32_t pad1;
+} NbSurfaceUniform;
+
+_Static_assert(sizeof(NbSurfaceUniform) == 64, "NbSurfaceUniform must be 64 bytes");
+
+@implementation NbSurfaceBacking
+@end
+
+@implementation NbOffscreenSurface
+- (instancetype)init {
+  self = [super init];
+  if (self != nil) {
+    _lock = OS_UNFAIR_LOCK_INIT;
+  }
+  return self;
+}
+@end
+
+@interface NbPinnedSurfaceSlot : NSObject
+@property(nonatomic, strong) NbOffscreenSurface *surface;
+@property(nonatomic, strong) NbSurfaceBacking *backing;
+@property(nonatomic, assign) int32_t slotIndex;
+@property(nonatomic, strong) id<MTLTexture> texture;
+@property(nonatomic, assign) int32_t texWidthPx;
+@property(nonatomic, assign) int32_t texHeightPx;
+@property(nonatomic, assign) float opacity;
+@property(nonatomic, assign) uint32_t fit;
+@property(nonatomic, assign) uint32_t straightAlpha;
+@end
+
+@implementation NbPinnedSurfaceSlot
+@end
 
 static double nb_srgb_u8_to_linear(uint8_t ch) {
   double c = (double)ch / 255.0;
@@ -309,6 +473,9 @@ static id<MTLBuffer> nb_ensure_shared_buffer(
 }
 
 BOOL nb_metal_init_pipelines(NbAppContext *app) {
+  app.pipelinesAttempted = YES;
+  app.corePipelinesReady = NO;
+  app.supportedCaps = NB_CAP_NONE;
   NSError *err = nil;
   id<MTLLibrary> lib = [app.device newLibraryWithSource:kNbMetalShaders options:nil error:&err];
   if (lib == nil) {
@@ -347,22 +514,6 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     return NO;
   }
 
-  MTLRenderPipelineDescriptor *idesc = [[MTLRenderPipelineDescriptor alloc] init];
-  idesc.vertexFunction = [lib newFunctionWithName:@"nb_glyph_vertex"];
-  idesc.fragmentFunction = [lib newFunctionWithName:@"nb_icon_fragment"];
-  idesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
-  idesc.colorAttachments[0].blendingEnabled = YES;
-  idesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
-  idesc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-  idesc.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
-  idesc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
-  idesc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-  idesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
-  app.iconPSO = [app.device newRenderPipelineStateWithDescriptor:idesc error:&err];
-  if (app.iconPSO == nil) {
-    return NO;
-  }
-
   MTLSamplerDescriptor *sdesc = [[MTLSamplerDescriptor alloc] init];
   sdesc.minFilter = MTLSamplerMinMagFilterNearest;
   sdesc.magFilter = MTLSamplerMinMagFilterNearest;
@@ -373,13 +524,53 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     return NO;
   }
 
+  // Core pipelines ready -> base rendering & rounded-clip SDF always work even if optional PSOs fail.
+  app.corePipelinesReady = YES;
+  uint32_t caps = NB_CAP_ROUNDED_CLIP;
+
   MTLSamplerDescriptor *isdesc = [[MTLSamplerDescriptor alloc] init];
   isdesc.minFilter = MTLSamplerMinMagFilterLinear;
   isdesc.magFilter = MTLSamplerMinMagFilterLinear;
   isdesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
   isdesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
   app.iconSampler = [app.device newSamplerStateWithDescriptor:isdesc];
-  return (app.iconSampler != nil);
+
+  if (app.iconSampler != nil) {
+    MTLRenderPipelineDescriptor *idesc = [[MTLRenderPipelineDescriptor alloc] init];
+    idesc.vertexFunction = [lib newFunctionWithName:@"nb_glyph_vertex"];
+    idesc.fragmentFunction = [lib newFunctionWithName:@"nb_icon_fragment"];
+    idesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+    idesc.colorAttachments[0].blendingEnabled = YES;
+    idesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
+    idesc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    idesc.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
+    idesc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+    idesc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    idesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
+    app.iconPSO = [app.device newRenderPipelineStateWithDescriptor:idesc error:&err];
+    if (app.iconPSO != nil) {
+      caps |= NB_CAP_R8_ICON_ATLAS;
+    }
+
+    MTLRenderPipelineDescriptor *sfdesc = [[MTLRenderPipelineDescriptor alloc] init];
+    sfdesc.vertexFunction = [lib newFunctionWithName:@"nb_surface_vertex"];
+    sfdesc.fragmentFunction = [lib newFunctionWithName:@"nb_surface_fragment"];
+    sfdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+    sfdesc.colorAttachments[0].blendingEnabled = YES;
+    sfdesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
+    sfdesc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    sfdesc.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
+    sfdesc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+    sfdesc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    sfdesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
+    app.surfacePSO = [app.device newRenderPipelineStateWithDescriptor:sfdesc error:&err];
+    if (app.surfacePSO != nil) {
+      caps |= NB_CAP_OFFSCREEN_SURFACE;
+    }
+  }
+
+  app.supportedCaps = caps;
+  return YES;
 }
 
 typedef struct {
@@ -653,6 +844,26 @@ static int32_t nb_validate_ext_packet(
         }
       }
       ci = ent.cmd_ordinal + 1U;
+    } else if (ent.kind == NB_EXT_SURFACE_QUAD) {
+      seen_caps |= NB_CAP_OFFSCREEN_SURFACE;
+      if (target.tag != NB_CMD_DRAW_QUAD_RANGE || target.w2 != 1U) {
+        return NB_SUBMIT_RETRY;
+      }
+      NbQuad sq;
+      memcpy(&sq, quad_base + (size_t)target.w1 * sizeof(NbQuad), sizeof(NbQuad));
+      if (!(sq.w > 0.0f && sq.h > 0.0f)) {
+        return NB_SUBMIT_RETRY;
+      }
+      if (ent.p[0] == 0U || ent.p[1] == 0U || (ent.p[2] >> 16) != 0U ||
+          (ent.p[3] & ~0x101U) != 0U) {
+        return NB_SUBMIT_RETRY;
+      }
+      for (int k = 4; k < 10; k++) {
+        if (ent.p[k] != 0U) {
+          return NB_SUBMIT_RETRY;
+        }
+      }
+      ci = ent.cmd_ordinal + 1U;
     } else {
       return NB_SUBMIT_UNSUPPORTED_FEATURE;
     }
@@ -821,8 +1032,8 @@ int32_t nb_metal_submit_ext_to_texture(
 
   os_unfair_lock_lock(&app->_lock);
   BOOL pipes_ok = [app ensurePipelinesReady];
+  uint32_t host_caps = pipes_ok ? app.supportedCaps : NB_CAP_NONE;
   os_unfair_lock_unlock(&app->_lock);
-  uint32_t host_caps = pipes_ok ? NB_CAP_ALL : NB_CAP_NONE;
 
   NbFrameHeader hdr;
   NbSidecarHeader sc_hdr;
@@ -908,6 +1119,9 @@ int32_t nb_metal_submit_ext_to_texture(
   }
 
   NSMutableSet<NbAtlasPage *> *pinnedPages = [NSMutableSet set];
+  NSMutableArray<NbPinnedSurfaceSlot *> *pinnedSurfaces = [NSMutableArray array];
+  NSMutableDictionary<NSNumber *, NbPinnedSurfaceSlot *> *surfaceDraws =
+      [NSMutableDictionary dictionary];
   NSMutableDictionary<NSString *, NSNumber *> *stagedTokens = [NSMutableDictionary dictionary];
   NSMutableDictionary<NSString *, NSValue *> *evictedGlyphs = [NSMutableDictionary dictionary];
   NSMutableArray<NbAtlasPage *> *transientMonoPages = [NSMutableArray array];
@@ -1179,6 +1393,55 @@ int32_t nb_metal_submit_ext_to_texture(
       break;
     }
 
+    // Phase A1c: pin published slots of NB_EXT_SURFACE_QUAD entries strictly inside Phase A
+    // (never during P4 preflight). Destroyed/unpublished surfaces gracefully fall back to base NbQuad.
+    if (has_sidecar && (sc_hdr.required_caps & NB_CAP_OFFSCREEN_SURFACE) != 0U) {
+      for (uint32_t ei = 0; ei < sc_hdr.entry_count; ei++) {
+        NbSidecarEntry ent;
+        memcpy(&ent, entry_base + (size_t)ei * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
+        if (ent.kind != NB_EXT_SURFACE_QUAD) {
+          continue;
+        }
+        NbOffscreenSurface *surf = nil;
+        os_unfair_lock_lock(&app->_lock);
+        NbOffscreenSurface *cand = app.surfaces[@(ent.p[0])];
+        if (cand != nil && cand.surfaceGen == ent.p[1]) {
+          surf = cand;
+        }
+        os_unfair_lock_unlock(&app->_lock);
+        if (surf == nil) {
+          continue;
+        }
+        os_unfair_lock_lock(&surf->_lock);
+        NbSurfaceBacking *b = surf.backing;
+        if (surf.alive && b != nil && b.publishedSlot >= 0 && b.publishedSlot < 3) {
+          int32_t pslot = b.publishedSlot;
+          id<MTLTexture> tex = b.slots[(NSUInteger)pslot];
+          if (tex != nil) {
+            b->inFlight[pslot] += 1;
+            NbPinnedSurfaceSlot *ps = [[NbPinnedSurfaceSlot alloc] init];
+            ps.surface = surf;
+            ps.backing = b;
+            ps.slotIndex = pslot;
+            ps.texture = tex;
+            ps.texWidthPx = b.widthPx;
+            ps.texHeightPx = b.heightPx;
+            ps.opacity = (float)(ent.p[2] & 0xFFFFU) / 65535.0f;
+            ps.fit = ent.p[3] & 0xFFU;
+            ps.straightAlpha = (ent.p[3] >> 8) & 1U;
+            [pinnedSurfaces addObject:ps];
+            surfaceDraws[@(ent.cmd_ordinal)] = ps;
+          }
+        }
+        os_unfair_lock_unlock(&surf->_lock);
+      }
+    }
+
+    if (g_nb_test_force_post_pin_retry) {
+      abort_result = NB_SUBMIT_RETRY;
+      break;
+    }
+
     // Upload Quads, Glyphs/Icons, and Staging pixels into this slot's MTLBuffers
     if (hdr.quad_count > 0) {
       NSUInteger qbytes = (NSUInteger)hdr.quad_count * sizeof(NbQuad);
@@ -1355,17 +1618,18 @@ int32_t nb_metal_submit_ext_to_texture(
           }
         }
       } else if (cmd.tag == NB_CMD_DRAW_QUAD_RANGE) {
-        BOOL matched_icon = NO;
+        uint32_t matched_kind = 0U;
         if (has_sidecar && sidecarIdx < sc_hdr.entry_count) {
           NbSidecarEntry ent;
           memcpy(&ent, entry_base + (size_t)sidecarIdx * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
-          if (ent.cmd_ordinal == ci && ent.kind == NB_EXT_ICON_QUAD) {
+          if (ent.cmd_ordinal == ci &&
+              (ent.kind == NB_EXT_ICON_QUAD || ent.kind == NB_EXT_SURFACE_QUAD)) {
             sidecarIdx++;
-            matched_icon = YES;
+            matched_kind = ent.kind;
           }
         }
         if (emptyClipDepth == 0 && cmd.w2 > 0) {
-          if (matched_icon && cmdSpans != NULL && cmdSpans[ci].is_icon != 0U &&
+          if (matched_kind == NB_EXT_ICON_QUAD && cmdSpans != NULL && cmdSpans[ci].is_icon != 0U &&
               cmdSpans[ci].glyph_count == 1) {
             int32_t g_idx = cmdSpans[ci].glyph_start;
             id<MTLTexture> atlasTex = nb_resolve_atlas_texture(
@@ -1387,6 +1651,37 @@ int32_t nb_metal_submit_ext_to_texture(
                       vertexCount:4
                     instanceCount:1];
             }
+          } else if (matched_kind == NB_EXT_SURFACE_QUAD && surfaceDraws[@(ci)] != nil &&
+                     app.surfacePSO != nil && app.iconSampler != nil) {
+            NbPinnedSurfaceSlot *ps = surfaceDraws[@(ci)];
+            NbQuad sq;
+            memcpy(&sq, quad_base + (size_t)cmd.w1 * sizeof(NbQuad), sizeof(NbQuad));
+            NbSurfaceUniform su;
+            memset(&su, 0, sizeof(su));
+            su.rect[0] = sq.x;
+            su.rect[1] = sq.y;
+            su.rect[2] = sq.w;
+            su.rect[3] = sq.h;
+            su.radii[0] = sq.r_tl;
+            su.radii[1] = sq.r_tr;
+            su.radii[2] = sq.r_br;
+            su.radii[3] = sq.r_bl;
+            su.tex_size[0] = (float)ps.texWidthPx;
+            su.tex_size[1] = (float)ps.texHeightPx;
+            su.fill_rgba = sq.fill_rgba;
+            su.opacity = ps.opacity;
+            su.fit = ps.fit;
+            su.straight_alpha = ps.straightAlpha;
+            [enc setRenderPipelineState:app.surfacePSO];
+            [enc setVertexBytes:&su length:sizeof(su) atIndex:0];
+            [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
+            [enc setFragmentBytes:&su length:sizeof(su) atIndex:0];
+            [enc setFragmentTexture:ps.texture atIndex:0];
+            [enc setFragmentSamplerState:app.iconSampler atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                    vertexStart:0
+                    vertexCount:4
+                  instanceCount:1];
           } else {
             [enc setRenderPipelineState:app.quadPSO];
             [enc setVertexBuffer:slot.quadBuffer
@@ -1444,6 +1739,7 @@ int32_t nb_metal_submit_ext_to_texture(
 
     NSArray<NbAtlasPage *> *pinnedArray = [pinnedPages allObjects];
     NSDictionary<NSString *, NSNumber *> *stagedTokensCopy = [stagedTokens copy];
+    NSArray<NbPinnedSurfaceSlot *> *pinnedSurfacesCopy = [pinnedSurfaces copy];
     [cb addCompletedHandler:^(id<MTLCommandBuffer> completedCB) {
       os_unfair_lock_lock(&domain->_lock);
       if (completedCB.status != MTLCommandBufferStatusCompleted &&
@@ -1462,6 +1758,13 @@ int32_t nb_metal_submit_ext_to_texture(
       nb_atlas_unpin_pages_locked(domain, pinnedArray);
       slot.inUse = NO;
       os_unfair_lock_unlock(&domain->_lock);
+      for (NbPinnedSurfaceSlot *ps in pinnedSurfacesCopy) {
+        os_unfair_lock_lock(&ps.surface->_lock);
+        if (ps.slotIndex >= 0 && ps.slotIndex < 3 && ps.backing->inFlight[ps.slotIndex] > 0) {
+          ps.backing->inFlight[ps.slotIndex] -= 1;
+        }
+        os_unfair_lock_unlock(&ps.surface->_lock);
+      }
     }];
 
     if (drawable != nil && !present_with_transaction) {
@@ -1521,6 +1824,16 @@ int32_t nb_metal_submit_ext_to_texture(
     slot.inUse = NO;
   }
   os_unfair_lock_unlock(&domain->_lock);
+
+  if (!submitted && pinnedSurfaces.count > 0) {
+    for (NbPinnedSurfaceSlot *ps in pinnedSurfaces) {
+      os_unfair_lock_lock(&ps.surface->_lock);
+      if (ps.slotIndex >= 0 && ps.slotIndex < 3 && ps.backing->inFlight[ps.slotIndex] > 0) {
+        ps.backing->inFlight[ps.slotIndex] -= 1;
+      }
+      os_unfair_lock_unlock(&ps.surface->_lock);
+    }
+  }
 
   if (submitted && drawable != nil && present_with_transaction && submittedCB != nil) {
     [submittedCB waitUntilScheduled];
@@ -1750,5 +2063,482 @@ int32_t nb_host_offscreen_save_png(
       return 0;
     }
     return [png writeToFile:path atomically:YES] ? 1 : 0;
+  }
+}
+
+// ============================================================================
+// Phase 3 P3.4: Controlled host offscreen surface 3-slot Metal ring
+// ============================================================================
+
+void (*g_nb_test_surface_resize_alloc_hook)(uint64_t backing_gen) = NULL;
+BOOL g_nb_test_force_post_pin_retry = NO;
+
+static NbSurfaceBacking *nb_surface_alloc_backing(
+    id<MTLDevice> device,
+    uint64_t backing_gen,
+    int32_t width_px,
+    int32_t height_px,
+    uint32_t storage_mode) {
+  if (device == nil || width_px <= 0 || height_px <= 0 ||
+      width_px > 16384 || height_px > 16384 ||
+      (storage_mode != NB_SURFACE_STORAGE_SHARED &&
+       storage_mode != NB_SURFACE_STORAGE_PRIVATE)) {
+    return nil;
+  }
+  MTLTextureDescriptor *tdesc = [MTLTextureDescriptor
+      texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB
+                                   width:(NSUInteger)width_px
+                                  height:(NSUInteger)height_px
+                               mipmapped:NO];
+  if (storage_mode == NB_SURFACE_STORAGE_PRIVATE) {
+    tdesc.storageMode = MTLStorageModePrivate;
+    tdesc.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+  } else {
+    tdesc.storageMode = MTLStorageModeShared;
+    tdesc.usage = MTLTextureUsageShaderRead;
+  }
+  NSMutableArray<id<MTLTexture>> *slots = [NSMutableArray arrayWithCapacity:3];
+  for (int i = 0; i < 3; i++) {
+    id<MTLTexture> tex = [device newTextureWithDescriptor:tdesc];
+    if (tex == nil) {
+      return nil;
+    }
+    [slots addObject:tex];
+  }
+  NbSurfaceBacking *b = [[NbSurfaceBacking alloc] init];
+  b.backingGen = backing_gen;
+  b.widthPx = width_px;
+  b.heightPx = height_px;
+  b.storageMode = storage_mode;
+  b.slots = [slots copy];
+  b.publishedSlot = -1;
+  b.producerLeasedSlot = -1;
+  b.leaseToken = 0ULL;
+  b->inFlight[0] = 0;
+  b->inFlight[1] = 0;
+  b->inFlight[2] = 0;
+  return b;
+}
+
+static NbOffscreenSurface *nb_lookup_surface(
+    NbAppContext *app, uint32_t surface_id, uint32_t surface_gen) {
+  if (app == nil || surface_id == 0U || surface_gen == 0U) {
+    return nil;
+  }
+  os_unfair_lock_lock(&app->_lock);
+  NbOffscreenSurface *cand = app.surfaces[@(surface_id)];
+  NbOffscreenSurface *out = (cand != nil && cand.surfaceGen == surface_gen) ? cand : nil;
+  os_unfair_lock_unlock(&app->_lock);
+  return out;
+}
+
+static int32_t nb_backing_pick_free_slot_locked(NbSurfaceBacking *b) {
+  if (b == nil || b.producerLeasedSlot >= 0) {
+    return -1;
+  }
+  for (int32_t i = 0; i < 3; i++) {
+    if (i != b.publishedSlot && i != b.producerLeasedSlot && b->inFlight[i] == 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+int32_t nb_host_surface_create(
+    int64_t app_handle,
+    int32_t width_px,
+    int32_t height_px,
+    uint32_t storage_mode,
+    uint32_t *out_ref2) {
+  if (app_handle == 0 || out_ref2 == NULL || width_px <= 0 || height_px <= 0 ||
+      (storage_mode != NB_SURFACE_STORAGE_SHARED &&
+       storage_mode != NB_SURFACE_STORAGE_PRIVATE)) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    if (app == nil || app.device == nil || app.commandQueue == nil) {
+      return 0;
+    }
+    NbSurfaceBacking *backing =
+        nb_surface_alloc_backing(app.device, 1ULL, width_px, height_px, storage_mode);
+    if (backing == nil) {
+      return 0;
+    }
+    NbOffscreenSurface *surf = [[NbOffscreenSurface alloc] init];
+    surf.app = app;
+    surf.alive = YES;
+    surf.revision = 1ULL;
+    surf.nextBackingGen = 2ULL;
+    surf.backing = backing;
+
+    os_unfair_lock_lock(&app->_lock);
+    if (app.nextSurfaceId == 0U) {
+      os_unfair_lock_unlock(&app->_lock);
+      return 0;
+    }
+    uint32_t sid = app.nextSurfaceId;
+    uint32_t sgen = app.nextSurfaceGen;
+    // Monotonic non-wrapping surfaceId (UINT32_MAX -> 0U exhausted sentinel) prevents
+    // (surfaceId, surfaceGen) ABA collision with any previously destroyed handle.
+    app.nextSurfaceId = (sid == UINT32_MAX) ? 0U : (sid + 1U);
+    app.nextSurfaceGen = (sgen == UINT32_MAX) ? 1U : (sgen + 1U);
+    if (app.surfaces[@(sid)] != nil) {
+      os_unfair_lock_unlock(&app->_lock);
+      return 0;
+    }
+    surf.surfaceId = sid;
+    surf.surfaceGen = sgen;
+    app.surfaces[@(sid)] = surf;
+    os_unfair_lock_unlock(&app->_lock);
+
+    out_ref2[0] = sid;
+    out_ref2[1] = sgen;
+    return 1;
+  }
+}
+
+void nb_host_surface_destroy(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen) {
+  if (app_handle == 0 || surface_id == 0U || surface_gen == 0U) {
+    return;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    if (app == nil) {
+      return;
+    }
+    NbOffscreenSurface *removed = nil;
+    os_unfair_lock_lock(&app->_lock);
+    NbOffscreenSurface *cand = app.surfaces[@(surface_id)];
+    if (cand != nil && cand.surfaceGen == surface_gen) {
+      removed = cand;
+      [app.surfaces removeObjectForKey:@(surface_id)];
+    }
+    os_unfair_lock_unlock(&app->_lock);
+    if (removed == nil) {
+      return;
+    }
+    os_unfair_lock_lock(&removed->_lock);
+    removed.alive = NO;
+    removed.revision = 0ULL;
+    removed.backing = nil;
+    os_unfair_lock_unlock(&removed->_lock);
+    nb_window_notify_surface_changed(app);
+  }
+}
+
+int32_t nb_host_surface_is_alive(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen) {
+  if (app_handle == 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbOffscreenSurface *surf = nb_lookup_surface(app, surface_id, surface_gen);
+    if (surf == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&surf->_lock);
+    BOOL alive = surf.alive;
+    os_unfair_lock_unlock(&surf->_lock);
+    return alive ? 1 : 0;
+  }
+}
+
+int32_t nb_host_surface_size_px(
+    int64_t app_handle, uint32_t surface_id, uint32_t surface_gen, int32_t *out_wh2) {
+  if (app_handle == 0 || out_wh2 == NULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbOffscreenSurface *surf = nb_lookup_surface(app, surface_id, surface_gen);
+    if (surf == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&surf->_lock);
+    BOOL ok = (surf.alive && surf.backing != nil);
+    int32_t w = ok ? surf.backing.widthPx : 0;
+    int32_t h = ok ? surf.backing.heightPx : 0;
+    os_unfair_lock_unlock(&surf->_lock);
+    if (!ok) {
+      return 0;
+    }
+    out_wh2[0] = w;
+    out_wh2[1] = h;
+    return 1;
+  }
+}
+
+uint64_t nb_host_surface_revision(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen) {
+  if (app_handle == 0) {
+    return 0ULL;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbOffscreenSurface *surf = nb_lookup_surface(app, surface_id, surface_gen);
+    if (surf == nil) {
+      return 0ULL;
+    }
+    os_unfair_lock_lock(&surf->_lock);
+    uint64_t rev = surf.alive ? surf.revision : 0ULL;
+    os_unfair_lock_unlock(&surf->_lock);
+    return rev;
+  }
+}
+
+int32_t nb_host_surface_resize(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    int32_t new_width_px,
+    int32_t new_height_px) {
+  if (app_handle == 0 || new_width_px <= 0 || new_height_px <= 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbOffscreenSurface *surf = nb_lookup_surface(app, surface_id, surface_gen);
+    if (surf == nil || app.device == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&surf->_lock);
+    if (!surf.alive || surf.backing == nil) {
+      os_unfair_lock_unlock(&surf->_lock);
+      return 0;
+    }
+    uint32_t smode = surf.backing.storageMode;
+    uint64_t next_bgen = surf.nextBackingGen;
+    surf.nextBackingGen += 1ULL;
+    os_unfair_lock_unlock(&surf->_lock);
+
+    NbSurfaceBacking *fresh =
+        nb_surface_alloc_backing(app.device, next_bgen, new_width_px, new_height_px, smode);
+    if (fresh == nil) {
+      return 0;
+    }
+    if (g_nb_test_surface_resize_alloc_hook != NULL) {
+      g_nb_test_surface_resize_alloc_hook(next_bgen);
+    }
+
+    os_unfair_lock_lock(&surf->_lock);
+    if (!surf.alive || surf.backing == nil || next_bgen <= surf.backing.backingGen) {
+      os_unfair_lock_unlock(&surf->_lock);
+      return 0;
+    }
+    surf.backing = fresh;
+    surf.revision += 1ULL;
+    if (surf.revision == 0ULL) {
+      surf.revision = 1ULL;
+    }
+    os_unfair_lock_unlock(&surf->_lock);
+    nb_window_notify_surface_changed(app);
+    return 1;
+  }
+}
+
+int32_t nb_host_surface_upload_bgra8(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    const uint8_t *bgra_bytes,
+    int32_t byte_len,
+    int32_t src_w_px,
+    int32_t src_h_px,
+    int32_t src_bytes_per_row) {
+  if (app_handle == 0 || bgra_bytes == NULL || byte_len <= 0 ||
+      src_w_px <= 0 || src_h_px <= 0 || src_bytes_per_row <= 0) {
+    return 0;
+  }
+  uint64_t min_row = (uint64_t)(uint32_t)src_w_px * 4ULL;
+  if ((uint64_t)(uint32_t)src_bytes_per_row < min_row) {
+    return 0;
+  }
+  uint64_t needed =
+      (uint64_t)(uint32_t)src_bytes_per_row * (uint64_t)(uint32_t)(src_h_px - 1) + min_row;
+  if (needed > (uint64_t)(uint32_t)byte_len) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbOffscreenSurface *surf = nb_lookup_surface(app, surface_id, surface_gen);
+    if (surf == nil) {
+      return 0;
+    }
+
+    NbSurfaceBacking *leasedBacking = nil;
+    id<MTLTexture> leasedTex = nil;
+    int32_t leasedSlot = -1;
+    uint64_t leaseTok = 0ULL;
+    uint64_t leasedGen = 0ULL;
+
+    os_unfair_lock_lock(&surf->_lock);
+    NbSurfaceBacking *b = surf.backing;
+    if (surf.alive && b != nil && b.storageMode == NB_SURFACE_STORAGE_SHARED &&
+        b.widthPx == src_w_px && b.heightPx == src_h_px) {
+      int32_t s = nb_backing_pick_free_slot_locked(b);
+      if (s >= 0) {
+        b.producerLeasedSlot = s;
+        b.leaseToken += 1ULL;
+        leaseTok = b.leaseToken;
+        leasedBacking = b;
+        leasedGen = b.backingGen;
+        leasedSlot = s;
+        leasedTex = b.slots[(NSUInteger)s];
+      }
+    }
+    os_unfair_lock_unlock(&surf->_lock);
+
+    if (leasedBacking == nil || leasedTex == nil || leasedSlot < 0) {
+      return 0;
+    }
+
+    // Perform CPU texture upload OUTSIDE lock while holding a strong ref to immutable backing generation.
+    MTLRegion region = MTLRegionMake2D(0, 0, (NSUInteger)src_w_px, (NSUInteger)src_h_px);
+    [leasedTex replaceRegion:region
+                 mipmapLevel:0
+                   withBytes:bgra_bytes
+                 bytesPerRow:(NSUInteger)src_bytes_per_row];
+
+    BOOL published = NO;
+    os_unfair_lock_lock(&surf->_lock);
+    if (leasedBacking.leaseToken == leaseTok && leasedBacking.producerLeasedSlot == leasedSlot) {
+      leasedBacking.producerLeasedSlot = -1;
+    }
+    if (surf.alive && surf.backing == leasedBacking && leasedBacking.backingGen == leasedGen) {
+      leasedBacking.publishedSlot = leasedSlot;
+      surf.revision += 1ULL;
+      if (surf.revision == 0ULL) {
+        surf.revision = 1ULL;
+      }
+      published = YES;
+    }
+    os_unfair_lock_unlock(&surf->_lock);
+
+    if (published) {
+      nb_window_notify_surface_changed(app);
+      return 1;
+    }
+    return 0;
+  }
+}
+
+int32_t nb_host_surface_gpu_fill_rgba(
+    int64_t app_handle, uint32_t surface_id, uint32_t surface_gen, uint32_t rgba8) {
+  if (app_handle == 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbOffscreenSurface *surf = nb_lookup_surface(app, surface_id, surface_gen);
+    if (surf == nil || app.commandQueue == nil) {
+      return 0;
+    }
+
+    NbSurfaceBacking *leasedBacking = nil;
+    id<MTLTexture> leasedTex = nil;
+    int32_t leasedSlot = -1;
+    uint64_t leaseTok = 0ULL;
+    uint64_t leasedGen = 0ULL;
+
+    os_unfair_lock_lock(&surf->_lock);
+    NbSurfaceBacking *b = surf.backing;
+    if (surf.alive && b != nil && b.storageMode == NB_SURFACE_STORAGE_PRIVATE) {
+      int32_t s = nb_backing_pick_free_slot_locked(b);
+      if (s >= 0) {
+        b.producerLeasedSlot = s;
+        b.leaseToken += 1ULL;
+        leaseTok = b.leaseToken;
+        leasedBacking = b;
+        leasedGen = b.backingGen;
+        leasedSlot = s;
+        leasedTex = b.slots[(NSUInteger)s];
+      }
+    }
+    os_unfair_lock_unlock(&surf->_lock);
+
+    if (leasedBacking == nil || leasedTex == nil || leasedSlot < 0) {
+      return 0;
+    }
+
+    BOOL encoded_ok = NO;
+    id<MTLCommandBuffer> cb = [app.commandQueue commandBuffer];
+    if (cb != nil) {
+      MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.colorAttachments[0].texture = leasedTex;
+      rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+      double a = (double)((rgba8 >> 24) & 0xFFU) / 255.0;
+      double r = nb_srgb_u8_to_linear((uint8_t)(rgba8 & 0xFFU)) * a;
+      double g = nb_srgb_u8_to_linear((uint8_t)((rgba8 >> 8) & 0xFFU)) * a;
+      double bl = nb_srgb_u8_to_linear((uint8_t)((rgba8 >> 16) & 0xFFU)) * a;
+      rp.colorAttachments[0].clearColor = MTLClearColorMake(r, g, bl, a);
+      id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+      if (enc != nil) {
+        [enc endEncoding];
+        os_unfair_lock_lock(&surf->_lock);
+        leasedBacking->inFlight[leasedSlot] += 1;
+        os_unfair_lock_unlock(&surf->_lock);
+        [cb addCompletedHandler:^(__unused id<MTLCommandBuffer> completedCB) {
+          os_unfair_lock_lock(&surf->_lock);
+          if (leasedBacking->inFlight[leasedSlot] > 0) {
+            leasedBacking->inFlight[leasedSlot] -= 1;
+          }
+          os_unfair_lock_unlock(&surf->_lock);
+        }];
+        // Commit on app.commandQueue strictly BEFORE publishing so subsequent consumer CBs serialize after it.
+        [cb commit];
+        encoded_ok = YES;
+      }
+    }
+
+    BOOL published = NO;
+    os_unfair_lock_lock(&surf->_lock);
+    if (leasedBacking.leaseToken == leaseTok && leasedBacking.producerLeasedSlot == leasedSlot) {
+      leasedBacking.producerLeasedSlot = -1;
+    }
+    if (encoded_ok && surf.alive && surf.backing == leasedBacking &&
+        leasedBacking.backingGen == leasedGen) {
+      leasedBacking.publishedSlot = leasedSlot;
+      surf.revision += 1ULL;
+      if (surf.revision == 0ULL) {
+        surf.revision = 1ULL;
+      }
+      published = YES;
+    }
+    os_unfair_lock_unlock(&surf->_lock);
+
+    if (published) {
+      nb_window_notify_surface_changed(app);
+      return 1;
+    }
+    return 0;
+  }
+}
+
+int32_t nb_host_surface_debug_state(
+    int64_t app_handle, uint32_t surface_id, uint32_t surface_gen, int32_t *out_stats6) {
+  if (app_handle == 0 || out_stats6 == NULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbOffscreenSurface *surf = nb_lookup_surface(app, surface_id, surface_gen);
+    if (surf == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&surf->_lock);
+    NbSurfaceBacking *b = surf.backing;
+    if (!surf.alive || b == nil) {
+      os_unfair_lock_unlock(&surf->_lock);
+      return 0;
+    }
+    out_stats6[0] = b.publishedSlot;
+    out_stats6[1] = b.producerLeasedSlot;
+    out_stats6[2] = b->inFlight[0];
+    out_stats6[3] = b->inFlight[1];
+    out_stats6[4] = b->inFlight[2];
+    out_stats6[5] = (int32_t)(b.backingGen & 0x7FFFFFFFULL);
+    os_unfair_lock_unlock(&surf->_lock);
+    return 1;
   }
 }

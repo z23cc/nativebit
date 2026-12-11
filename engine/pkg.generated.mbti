@@ -95,6 +95,8 @@ pub let ext_kind_icon_quad : UInt32
 
 pub let ext_kind_rounded_clip : UInt32
 
+pub let ext_kind_surface_quad : UInt32
+
 pub let flag_full_clear : UInt32
 
 pub fn fnv1a_64_hex(String) -> String
@@ -122,6 +124,8 @@ pub fn[T : TextLayoutPort] hit_test_visual_text(T, String, ShapedParagraph, Floa
 pub let host_cap_all : UInt32
 
 pub let host_cap_none : UInt32
+
+pub let host_cap_offscreen_surface : UInt32
 
 pub let host_cap_r8_icon_atlas : UInt32
 
@@ -631,6 +635,7 @@ pub fn FrameArena::set_layer_stack_root(Self, Int32) -> Unit
 pub fn FrameArena::set_overlay_layer(Self, Int32, UInt32, UInt64, AnchorSpec) -> Unit
 pub fn FrameArena::set_root(Self, Int32) -> Unit
 pub fn FrameArena::set_springs(Self, Int32, Array[SpringSpec]) -> Unit
+pub fn FrameArena::set_surface(Self, Int32, SurfaceSpec) -> Unit
 pub fn FrameArena::set_text_target(Self, Int32, Int32) -> Unit
 pub fn FrameArena::set_transform(Self, Int32, TransformStyle, Array[TransformDelta]) -> Unit
 pub fn FrameArena::set_virtual_list(Self, Int32, Double, Int32, Int32, Double, Int32) -> Unit
@@ -678,6 +683,7 @@ pub(all) struct InspectorNode {
   inert : Bool
   kind : NodeKindTag
   has_icon : Bool
+  has_surface : Bool
   rounded_clip : Bool
   layout_rect : @nativebit.Rect
   presented_rect : @nativebit.Rect
@@ -798,6 +804,21 @@ pub(all) struct MarkedClause {
   style : UInt32
 }
 
+pub struct MockSurfacePort {
+  // private fields
+}
+pub fn MockSurfacePort::create(Self, Int32, Int32) -> SurfaceRef
+pub fn MockSurfacePort::destroy(Self, SurfaceRef) -> Bool
+pub fn MockSurfacePort::is_alive(Self, SurfaceRef) -> Bool
+pub fn MockSurfacePort::new() -> Self
+pub fn MockSurfacePort::publish(Self, SurfaceRef) -> Bool
+pub fn MockSurfacePort::release(Self, SurfaceRef) -> Unit
+pub fn MockSurfacePort::release_count(Self) -> Int32
+pub fn MockSurfacePort::resize(Self, SurfaceRef, Int32, Int32) -> Bool
+pub fn MockSurfacePort::revision(Self, SurfaceRef) -> UInt64
+pub fn MockSurfacePort::size_px(Self, SurfaceRef) -> (Int32, Int32)?
+pub impl SurfacePort for MockSurfacePort
+
 #derive(Eq, @debug.Debug)
 pub(all) enum MomentumPhase {
   None
@@ -862,6 +883,7 @@ pub fn PacketEncoder::push_clip(Self, Int32, Int32, Int32, Int32) -> Unit raise 
 pub fn PacketEncoder::push_icon_quad(Self, NbQuad, Float) -> Int32
 pub fn PacketEncoder::push_quad(Self, NbQuad, Float) -> Unit
 pub fn PacketEncoder::push_shape(Self, UInt32, UInt32, UInt32, Float, Float, @nativebit.Color, Float) -> Unit
+pub fn PacketEncoder::push_surface_quad(Self, NbQuad, Float) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) struct PaintPatch {
@@ -974,6 +996,7 @@ pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
 pub fn Scene::active_icon_sources(Self) -> Array[(StableId, IconSource)]
 pub fn Scene::active_spring_count(Self) -> Int32
+pub fn Scene::active_surface_refs(Self) -> Array[(StableId, SurfaceRef)]
 pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
 pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
@@ -1172,12 +1195,14 @@ pub fn SidecarEncoder::is_empty(Self) -> Bool
 pub fn SidecarEncoder::new(UInt32, UInt32) -> Self
 pub fn SidecarEncoder::push_icon_quad(Self, UInt32, UInt32, @nativebit.Color, UInt32) -> Unit
 pub fn SidecarEncoder::push_rounded_clip(Self, UInt32, Float, Float, Float, Float, Float, Float, Float, Float) -> Unit
+pub fn SidecarEncoder::push_surface_quad(Self, UInt32, UInt32, UInt32, UInt32, SurfaceFit, straight_alpha? : Bool) -> Unit
 pub fn SidecarEncoder::required_caps(Self) -> UInt32
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SidecarEntry {
   RoundedClip(UInt32, Float, Float, Float, Float, Float, Float, Float, Float)
   IconQuad(UInt32, UInt32, @nativebit.Color, UInt32)
+  SurfaceQuad(UInt32, UInt32, UInt32, UInt32, UInt32)
 }
 
 #derive(Eq, @debug.Debug)
@@ -1301,6 +1326,31 @@ pub(all) enum SubmitResult {
   UnsupportedFeature
   NeedIconRefresh
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SurfaceFit {
+  Stretch
+  TopLeft1to1
+}
+pub fn SurfaceFit::from_wire(UInt32) -> Self?
+pub fn SurfaceFit::to_wire(Self) -> UInt32
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SurfaceRef {
+  id : UInt32
+  gen : UInt32
+}
+pub fn SurfaceRef::invalid() -> Self
+pub fn SurfaceRef::is_valid(Self) -> Bool
+pub fn SurfaceRef::pack(Self) -> UInt64
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SurfaceSpec {
+  surface : SurfaceRef
+  fit : SurfaceFit
+  straight_alpha : Bool
+}
+pub fn SurfaceSpec::wire_flags(Self) -> UInt32
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TextEditState {
@@ -1452,6 +1502,13 @@ pub(open) trait IconPort {
   fn icon_epoch(Self) -> UInt32
   fn resolve_icon(Self, IconSource) -> IconMetrics?
   fn release_icon(Self, UInt32, UInt32) -> Unit
+}
+
+pub(open) trait SurfacePort {
+  fn is_alive(Self, SurfaceRef) -> Bool
+  fn size_px(Self, SurfaceRef) -> (Int32, Int32)?
+  fn revision(Self, SurfaceRef) -> UInt64
+  fn release(Self, SurfaceRef) -> Unit
 }
 
 pub(open) trait TextLayoutPort {

@@ -128,6 +128,8 @@ pub struct Runtime[State, Msg] {
   priv mut last_accepted_inspector_snapshot : @engine.InspectorSnapshot?
   priv icon_cache : Map[String, @engine.IconMetrics]
   priv mut cached_icon_epoch : UInt32
+  // P3.4: Per-consumer observed offscreen surface revisions (`SurfaceRef::pack() -> rev`)
+  priv last_seen_surface_rev : Map[UInt64, UInt64]
   // P3.1: Idempotent teardown latch freezing subsequent allocations after `Runtime::dispose`
   priv mut disposed : Bool
   // P3.3a: IME composition entry baseline keyed by `(stable_key(owner), ime_session_id)` for
@@ -211,6 +213,7 @@ pub fn[State, Msg] Runtime::new(
     last_accepted_inspector_snapshot: None,
     icon_cache: Map([]),
     cached_icon_epoch: 0U,
+    last_seen_surface_rev: Map([]),
     disposed: false,
     ime_base: None,
     double_click_interval_ns: 500_000_000UL,
@@ -405,7 +408,64 @@ pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::di
   self.scene.release_all_shapes(shaper)
   self.release_icons(icon_port)
   self.last_accepted_inspector_snapshot = None
+  self.last_seen_surface_rev.clear()
   self.pending_scroll_requests.clear()
+}
+
+///|
+/// Poll all mounted offscreen surfaces against this `Runtime`'s private observed revision map
+/// (`docs/phase3-spec.md` §3.3.3). Call BEFORE `needs_tick()` / `frame_with_host_ext` on every
+/// active window so multiple windows sharing one `SurfaceRef` independently mark `dirty_paint`
+/// (zero layout!) on publish, resize, or destroy.
+pub fn[State, Msg, S : @engine.SurfacePort] Runtime::poll_surfaces(
+  self : Runtime[State, Msg],
+  surface_port : S,
+) -> Bool {
+  if self.disposed {
+    return false
+  }
+  let active = self.scene.active_surface_refs()
+  if active.is_empty() {
+    if !self.last_seen_surface_rev.is_empty() {
+      self.last_seen_surface_rev.clear()
+    }
+    return false
+  }
+  let live_pks : Map[UInt64, Bool] = Map([])
+  let mut changed = false
+  for pair in active {
+    let (_, sref) = pair
+    if !sref.is_valid() {
+      continue
+    }
+    let pk = sref.pack()
+    if live_pks.contains(pk) {
+      continue
+    }
+    live_pks[pk] = true
+    let rev = surface_port.revision(sref)
+    match self.last_seen_surface_rev.get(pk) {
+      Some(prev) if prev == rev => ()
+      _ => {
+        self.last_seen_surface_rev[pk] = rev
+        changed = true
+      }
+    }
+  }
+  let dead : Array[UInt64] = []
+  for pk, _ in self.last_seen_surface_rev {
+    if !live_pks.contains(pk) {
+      dead.push(pk)
+    }
+  }
+  for dk in dead {
+    self.last_seen_surface_rev.remove(dk)
+  }
+  if changed && (self.effective_caps & @engine.host_cap_offscreen_surface) != 0U {
+    self.scene.mark_dirty(@engine.dirty_paint)
+    return true
+  }
+  false
 }
 
 ///|

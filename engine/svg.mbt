@@ -520,6 +520,7 @@ pub fn nbfp_to_svg_ext(
       RoundedClip(ord, _, _, _, _, _, _, _, _) =>
         entry_by_ord[ord.reinterpret_as_int()] = e
       IconQuad(ord, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
+      SurfaceQuad(ord, _, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
     }
   }
 
@@ -581,6 +582,32 @@ pub fn nbfp_to_svg_ext(
             )
             write_color_hex(tint, buf)
             buf.write_string("\" data-opacity=\"\{op_u16}\" x=\"")
+            write_f32_px_fixed(q.x, buf)
+            buf.write_string("\" y=\"")
+            write_f32_px_fixed(q.y, buf)
+            buf.write_string("\" width=\"")
+            write_f32_px_fixed(q.w, buf)
+            buf.write_string("\" height=\"")
+            write_f32_px_fixed(q.h, buf)
+            buf.write_char('"')
+            write_quad_bits_attr(q, buf)
+            buf.write_string("/>")
+          }
+          Some(SurfaceQuad(_, surface_id, surface_gen, op_u16, flags_u32)) => {
+            let qi = first.reinterpret_as_int()
+            let q = decoded.quads[qi]
+            let fit_str = if (flags_u32 & 0xFFU) == 1U {
+              "top_left_1to1"
+            } else {
+              "stretch"
+            }
+            buf.write_string(
+              "<rect data-q=\"\{qi}\" data-surface-id=\"\{surface_id}\" data-surface-gen=\"\{surface_gen}\" data-fit=\"\{fit_str}\" data-opacity=\"\{op_u16}\"",
+            )
+            if (flags_u32 & 0x100U) != 0U {
+              buf.write_string(" data-straight-alpha=\"1\"")
+            }
+            buf.write_string(" x=\"")
             write_f32_px_fixed(q.x, buf)
             buf.write_string("\" y=\"")
             write_f32_px_fixed(q.y, buf)

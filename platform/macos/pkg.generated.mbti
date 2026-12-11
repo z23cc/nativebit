@@ -100,6 +100,21 @@ pub fn MacosIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
 pub fn MacosIconPort::shape_count(Self) -> Int32
 pub impl @engine.IconPort for MacosIconPort
 
+pub struct MacosSurfacePort {
+  // private fields
+}
+pub fn MacosSurfacePort::create(Self, Int32, Int32, storage? : SurfaceStorageMode) -> @engine.SurfaceRef
+pub fn MacosSurfacePort::debug_state(Self, @engine.SurfaceRef) -> (Int32, Int32, Int32, Int32, Int32, Int32)?
+pub fn MacosSurfacePort::gpu_fill_rgba(Self, @engine.SurfaceRef, @nativebit.Color) -> Bool
+pub fn MacosSurfacePort::is_alive(Self, @engine.SurfaceRef) -> Bool
+pub fn MacosSurfacePort::new(AppContext) -> Self
+pub fn MacosSurfacePort::release(Self, @engine.SurfaceRef) -> Unit
+pub fn MacosSurfacePort::resize(Self, @engine.SurfaceRef, Int32, Int32) -> Bool
+pub fn MacosSurfacePort::revision(Self, @engine.SurfaceRef) -> UInt64
+pub fn MacosSurfacePort::size_px(Self, @engine.SurfaceRef) -> (Int32, Int32)?
+pub fn MacosSurfacePort::upload_bgra8(Self, @engine.SurfaceRef, FixedArray[Byte], Int32, Int32, Int32) -> Bool
+pub impl @engine.SurfacePort for MacosSurfacePort
+
 pub struct MacosTextShaper {
   // private fields
 }
@@ -152,6 +167,12 @@ pub fn OffscreenTarget::read_pixel(Self, Int32, Int32) -> @nativebit.Color
 pub fn OffscreenTarget::save_png(Self, Bytes) -> Unit raise HostError
 pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
 pub fn OffscreenTarget::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SurfaceStorageMode {
+  Shared
+  Private
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WindowRole {

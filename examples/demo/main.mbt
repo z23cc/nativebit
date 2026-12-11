@@ -693,6 +693,7 @@ fn run_live_window() -> Unit raise {
       // Always attempt one resize frame even on an empty ledger so an 8ms Retry timer tick
       // re-presents the pending frame instead of clearing liveResizeDirty!
       if !quit_requested && !rt.state().should_close {
+        let _ = rt.poll_surfaces(@macos_host.MacosSurfacePort::new(app))
         render_step([])
       }
     } catch {
@@ -702,8 +703,12 @@ fn run_live_window() -> Unit raise {
 
   // Initial paint before entering idle-sleeping event loop
   let mut pending_render = false
+  let surface_port = @macos_host.MacosSurfacePort::new(app)
   render_step([])
   while !quit_requested && !rt.state().should_close {
+    if rt.poll_surfaces(surface_port) {
+      pending_render = true
+    }
     let want_tick = pending_render || rt.needs_tick()
     win.set_frame_demand(want_tick)
     let fps = win.max_fps()
@@ -730,6 +735,9 @@ fn run_live_window() -> Unit raise {
     }
     // Coalesce render demand strictly to this window's per-screen vblank / fallback deadline
     // (multiple input batches between vblanks process & ack immediately without double-submitting).
+    if rt.poll_surfaces(surface_port) {
+      pending_render = true
+    }
     let now_ns = @macos_host.host_now_ns()
     let cur_tick = win.display_tick_serial()
     let vblank_due = if cur_tick > 0UL {

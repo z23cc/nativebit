@@ -261,6 +261,7 @@ pub fn[Msg] layer_stack(
       springs: [],
       icon_source: None,
       icon_tint: @nb.Color::transparent(),
+      surface_spec: None,
     }
     kids.push(wrapper)
   }
@@ -285,5 +286,6 @@ pub fn[Msg] layer_stack(
     springs: [],
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
+    surface_spec: None,
   }
 }

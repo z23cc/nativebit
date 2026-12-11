@@ -13,6 +13,7 @@ pub(all) struct InspectorNode {
   inert : Bool
   kind : NodeKindTag
   has_icon : Bool
+  has_surface : Bool
   rounded_clip : Bool
   layout_rect : @nb.Rect
   presented_rect : @nb.Rect
@@ -182,6 +183,7 @@ fn Scene::collect_inspector_nodes_walk(
     inert,
     kind,
     has_icon: self.slot_has_icon(slot),
+    has_surface: self.slot_has_surface(slot),
     rounded_clip: (flags & ctrl_clip_rounded) != 0U,
     layout_rect,
     presented_rect,

@@ -191,6 +191,7 @@ pub fn[Msg] virtual_list(
     springs: [],
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
+    surface_spec: None,
   }
 }
 
@@ -335,6 +336,7 @@ pub fn[Msg] virtual_list_var(
       springs: [],
       icon_source: None,
       icon_tint: @nb.Color::transparent(),
+      surface_spec: None,
     }
     kids.push(wrapper)
   }
@@ -408,5 +410,6 @@ pub fn[Msg] virtual_list_var(
     springs: [],
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
+    surface_spec: None,
   }
 }

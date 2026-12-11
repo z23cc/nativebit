@@ -82,7 +82,10 @@ test "p211_nbex_roundtrip_and_strict_parity_validation" {
     Some(s) => s
     None => fail("expected Some(DecodedSidecar)")
   }
-  assert_eq(sc.header.required_caps, @engine.host_cap_all)
+  assert_eq(
+    sc.header.required_caps,
+    @engine.host_cap_rounded_clip | @engine.host_cap_r8_icon_atlas,
+  )
   assert_eq(sc.header.icon_epoch, 3U)
   assert_eq(sc.entries.length(), 2)
 
@@ -824,7 +827,10 @@ test "p211_icon_encode_svg_audit_need_icon_refresh_and_inspector_snapshot" {
     @nb.Color::rgb(0, 0, 0),
     @engine.host_cap_all,
   )
-  assert_eq(req_caps, @engine.host_cap_all)
+  assert_eq(
+    req_caps,
+    @engine.host_cap_rounded_clip | @engine.host_cap_r8_icon_atlas,
+  )
   scene.on_submit_result_presented(Accepted, 200.0, 100.0)
 
   // SVG ext output contains rounded <path> clipPath and data-icon-id rect

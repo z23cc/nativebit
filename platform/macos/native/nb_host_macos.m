@@ -112,6 +112,12 @@
     _observedDisplaySerial = 0ULL;
     _pendingSurfaceSerial = 0ULL;
     _observedSurfaceSerial = 0ULL;
+    _pipelinesAttempted = NO;
+    _corePipelinesReady = NO;
+    _supportedCaps = NB_CAP_NONE;
+    _surfaces = [NSMutableDictionary dictionary];
+    _nextSurfaceId = 1U;
+    _nextSurfaceGen = 1U;
     _nextDisplayLinkGen = 0ULL;
     _displayLinks = [NSMutableDictionary dictionary];
     _liveResizeCallback = NULL;
@@ -138,9 +144,8 @@
   if (_device == nil || _commandQueue == nil) {
     return NO;
   }
-  if (_quadPSO != nil && _glyphPSO != nil && _iconPSO != nil &&
-      _glyphSampler != nil && _iconSampler != nil) {
-    return YES;
+  if (_pipelinesAttempted) {
+    return _corePipelinesReady;
   }
   return nb_metal_init_pipelines(self);
 }
@@ -194,6 +199,17 @@ void nb_host_app_destroy(int64_t app_handle) {
   @autoreleasepool {
     NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
     nb_window_cleanup_app_on_destroy(ctx);
+    os_unfair_lock_lock(&ctx->_lock);
+    NSArray<NbOffscreenSurface *> *allSurfs = [ctx.surfaces allValues];
+    [ctx.surfaces removeAllObjects];
+    os_unfair_lock_unlock(&ctx->_lock);
+    for (NbOffscreenSurface *s in allSurfs) {
+      os_unfair_lock_lock(&s->_lock);
+      s.alive = NO;
+      s.revision = 0ULL;
+      s.backing = nil;
+      os_unfair_lock_unlock(&s->_lock);
+    }
     CFTypeRef ref = (CFTypeRef)(uintptr_t)app_handle;
     CFRelease(ref);
   }
@@ -230,8 +246,9 @@ uint32_t nb_host_app_caps(int64_t app_handle) {
     NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
     os_unfair_lock_lock(&ctx->_lock);
     BOOL ok = [ctx ensurePipelinesReady];
+    uint32_t caps = ok ? ctx.supportedCaps : NB_CAP_NONE;
     os_unfair_lock_unlock(&ctx->_lock);
-    return ok ? NB_CAP_ALL : NB_CAP_NONE;
+    return caps;
   }
 }
 

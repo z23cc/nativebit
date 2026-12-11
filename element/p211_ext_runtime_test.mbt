@@ -231,7 +231,10 @@ test "p211_ext_runtime_unsupported_feature_single_transaction_and_halt" {
   assert_eq(calls_in_frame, 2)
   // Only RoundedClip was used in the rejected sidecar, so sticky downgrade strips ONLY
   // host_cap_rounded_clip while preserving host_cap_r8_icon_atlas.
-  assert_eq(rt.effective_caps(), @engine.host_cap_r8_icon_atlas)
+  assert_eq(
+    rt.effective_caps(),
+    @engine.host_cap_all & @engine.host_cap_rounded_clip.lnot(),
+  )
   // Because settlement runs ONCE on the final fallback Accepted, submitted_terminal_keys was preserved
   // and on_exit_done fired!
   assert_eq(rt.state().1, 1)
@@ -666,7 +669,9 @@ test "p211_review_downgrade_cause_isolation_halt_wake_and_mismatched_icon_releas
   }
   let cross_port = @engine.DeterministicIconPort::new()
   let rt_c = @element.Runtime::new(app_cross, false, 120.0, 60.0, 1.0)
-  rt_c.set_host_caps(@engine.host_cap_all)
+  rt_c.set_host_caps(
+    @engine.host_cap_rounded_clip | @engine.host_cap_r8_icon_atlas,
+  )
   // Step A: icon-only frame gets NeedIconRefresh twice -> strips icon cap -> effective_caps == 1 (rounded only)
   let r_ca = rt_c.frame_with_host_ext(
     [],

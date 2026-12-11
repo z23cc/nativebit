@@ -17,10 +17,14 @@ extern "C" {
 #define NB_CAP_NONE 0U
 #define NB_CAP_ROUNDED_CLIP (1U << 0)
 #define NB_CAP_R8_ICON_ATLAS (1U << 1)
-#define NB_CAP_ALL (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS)
+#define NB_CAP_OFFSCREEN_SURFACE (1U << 2)
+#define NB_CAP_ALL (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE)
 #define NB_EXT_ROUNDED_CLIP 1U
 #define NB_EXT_ICON_QUAD 2U
+#define NB_EXT_SURFACE_QUAD 3U
 #define NB_MAX_ROUNDED_CLIP_DEPTH 8
+#define NB_SURFACE_STORAGE_SHARED 0U
+#define NB_SURFACE_STORAGE_PRIVATE 1U
 
 // SubmitResult codes matching engine::SubmitResult
 enum {
@@ -552,6 +556,56 @@ void nb_host_dialog_release(int64_t app_handle, uint64_t req_id);
 // Phase 3 P3.3a: Query OS double-click interval in nanoseconds (`NSEvent.doubleClickInterval`),
 // clamped to [150ms, 2000ms] (fallback 500ms) for `element::Runtime` ClickTracker.
 uint64_t nb_host_double_click_interval_ns(void);
+
+// Phase 3 P3.4: Controlled host offscreen surface 3-slot Metal ring (`NBEX` kind=3).
+// Creates a 3-slot BGRA8Unorm_sRGB surface owned by app_handle.
+// storage_mode: NB_SURFACE_STORAGE_SHARED (0, CPU upload) or NB_SURFACE_STORAGE_PRIVATE (1, GPU).
+// Writes [surface_id, surface_gen] to out_ref2. Returns 1 on success, 0 on failure.
+int32_t nb_host_surface_create(
+    int64_t app_handle,
+    int32_t width_px,
+    int32_t height_px,
+    uint32_t storage_mode,
+    uint32_t *out_ref2);
+void nb_host_surface_destroy(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen);
+int32_t nb_host_surface_is_alive(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen);
+int32_t nb_host_surface_size_px(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    int32_t *out_wh2);
+uint64_t nb_host_surface_revision(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen);
+int32_t nb_host_surface_resize(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    int32_t new_width_px,
+    int32_t new_height_px);
+// CPU upload into a free ring slot of a Shared surface; publishes atomically after upload completes.
+// Returns 1 if published, 0 if busy/invalid/stale.
+int32_t nb_host_surface_upload_bgra8(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    const uint8_t *bgra_bytes,
+    int32_t byte_len,
+    int32_t src_w_px,
+    int32_t src_h_px,
+    int32_t src_bytes_per_row);
+// Same-queue GPU solid clear pass into a free ring slot of a Private surface (sRGB RGBA8).
+// Commits on app.commandQueue BEFORE publishing so consumer draws see exact GPU ordering.
+int32_t nb_host_surface_gpu_fill_rgba(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    uint32_t rgba8);
+// Diagnostic/test inspection: out_stats6 = [published_slot, producer_leased_slot,
+// in_flight_0, in_flight_1, in_flight_2, backing_gen_lo]. Returns 1 if alive, 0 otherwise.
+int32_t nb_host_surface_debug_state(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    int32_t *out_stats6);
 
 #ifdef __cplusplus
 }

@@ -50,6 +50,8 @@ pub fn patch() -> @engine.PaintPatch
 
 pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] replay_script(Runtime[State, Msg], String, @engine.DeterministicMetricsShaper, H, C, replace_mapper? : (UInt32, String) -> Msg?) -> Array[@engine.SubmitResult?] raise ScriptReplayError
 
+pub fn[Msg] surface(@engine.SurfaceRef, Float, Float, fit? : @engine.SurfaceFit, straight_alpha? : Bool, bg? : @nativebit.Color) -> Element[Msg]
+
 pub fn[Msg] text(String, size_pt? : Float, color? : @nativebit.Color, wrap? : Bool) -> Element[Msg]
 
 pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, size_pt? : Float, color? : @nativebit.Color, multiline? : Bool, tab_inserts? : Bool, overlay_style? : @engine.TextOverlayStyle, filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState, on_submit? : (String) -> Msg, on_edit_op? : (@engine.TextEditState, @engine.EditOp) -> Msg) -> Element[Msg]
@@ -441,6 +443,7 @@ pub fn[State, Msg] Runtime::needs_tick(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::new(App[State, Msg], State, Float, Float, Float, clear_color? : @nativebit.Color) -> Self[State, Msg]
 pub fn[State, Msg] Runtime::open_append_stream(Self[State, Msg], UInt32, (AppendBatch) -> Msg) -> Unit
 pub fn[State, Msg] Runtime::open_replace_stream(Self[State, Msg], UInt32) -> Unit
+pub fn[State, Msg, S : @engine.SurfacePort] Runtime::poll_surfaces(Self[State, Msg], S) -> Bool
 pub fn[State, Msg] Runtime::post_stream_append(Self[State, Msg], UInt32, UInt64, UInt64, String) -> Bool
 pub fn[State, Msg] Runtime::post_stream_append_status(Self[State, Msg], UInt32, UInt64, UInt64, String) -> StreamPostResult
 pub fn[State, Msg] Runtime::post_stream_replace(Self[State, Msg], UInt32, UInt64, UInt64, Msg) -> Bool

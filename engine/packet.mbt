@@ -331,6 +331,60 @@ pub fn PacketEncoder::push_icon_quad(
 }
 
 ///|
+/// Emit an isolated single-quad `DrawQuadRange(q, 1)` placeholder for an `NB_EXT_SURFACE_QUAD`
+/// (`docs/phase3-spec.md` §3.3.1).
+/// Unlike `push_quad` / `push_icon_quad`, NEVER culls a surface because its placeholder `fill`
+/// is transparent: only `empty_clip_depth > 0`, `w <= 0 || h <= 0`, or `node_opacity <= 0.0` culls.
+pub fn PacketEncoder::push_surface_quad(
+  self : PacketEncoder,
+  q : NbQuad,
+  node_opacity : Float,
+) -> Int32 {
+  if self.empty_clip_depth > 0 {
+    return -1
+  }
+  let clean_op = if node_opacity != node_opacity {
+    (0.0 : Float)
+  } else {
+    node_opacity.clamp(min=0.0, max=1.0)
+  }
+  if clean_op <= 0.0 {
+    return -1
+  }
+  let scaled = sanitize_quad(q, clean_op)
+  if scaled.w <= 0.0 || scaled.h <= 0.0 {
+    return -1
+  }
+  let clip_len = self.clip_stack.length()
+  if clip_len > 0 {
+    let (cx, cy, cw, ch) = self.clip_stack[clip_len - 1]
+    let qx0 = scaled.x.to_double()
+    let qy0 = scaled.y.to_double()
+    let qx1 = qx0 + scaled.w.to_double()
+    let qy1 = qy0 + scaled.h.to_double()
+    let cx0 = cx.to_double()
+    let cy0 = cy.to_double()
+    let cx1 = (cx.to_int64() + cw.to_int64()).to_double()
+    let cy1 = (cy.to_int64() + ch.to_int64()).to_double()
+    if qx1 <= cx0 || qx0 >= cx1 || qy1 <= cy0 || qy0 >= cy1 {
+      return -1
+    }
+  }
+  self.flush_quad_range()
+  let q_before = self.quads.length()
+  if self.pending_quad_count == 0 {
+    self.pending_quad_start = q_before
+  }
+  self.quads.push(scaled)
+  self.pending_quad_count = self.pending_quad_count + 1
+  if self.quads.length() != q_before + 1 {
+    return -1
+  }
+  self.flush_quad_range()
+  self.cmds.length() - 1
+}
+
+///|
 pub fn PacketEncoder::push_shape(
   self : PacketEncoder,
   shape_id : UInt32,

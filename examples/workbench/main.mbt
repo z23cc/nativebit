@@ -2240,7 +2240,11 @@ fn run_inspector_ext_script() -> Result[String, String] {
     }
     if r_uf != Some(Accepted) ||
       uf_attempts != 2 ||
-      rt.effective_caps() != @engine.host_cap_none {
+      (
+        rt.effective_caps() &
+        (@engine.host_cap_rounded_clip | @engine.host_cap_r8_icon_atlas)
+      ) !=
+      0U {
       return Err("UnsupportedFeature sticky downgrade mismatch")
     }
 
@@ -3199,6 +3203,7 @@ fn run_live_window() -> Unit raise {
       // Always attempt one resize frame even on an empty ledger so an 8ms Retry timer tick
       // re-presents the pending frame instead of clearing liveResizeDirty!
       if !quit_requested && !rt.state().should_close {
+        let _ = rt.poll_surfaces(@macos_host.MacosSurfacePort::new(app))
         render_step([])
       }
     } catch {
@@ -3208,8 +3213,22 @@ fn run_live_window() -> Unit raise {
 
   let mut main_pending_render = false
   let mut insp_pending_render = false
+  let surface_port = @macos_host.MacosSurfacePort::new(app)
+  let poll_all_surfaces = fn() -> Unit {
+    if rt.poll_surfaces(surface_port) {
+      main_pending_render = true
+    }
+    match inspector {
+      Some(insp) =>
+        if insp.rt.poll_surfaces(surface_port) {
+          insp_pending_render = true
+        }
+      None => ()
+    }
+  }
   render_step([])
   while !quit_requested && !rt.state().should_close {
+    poll_all_surfaces()
     let now_pre = @macos_host.host_now_ns()
     let main_fps = win.max_fps()
     let main_frame_ns : UInt64 = 1_000_000_000UL /
@@ -3356,6 +3375,7 @@ fn run_live_window() -> Unit raise {
 
     // Per-screen display pacing: input is dispatched & acked immediately above, while rendering
     // coalesces strictly to each window's own per-screen vblank tick (or fallback deadline).
+    poll_all_surfaces()
     let now_post = @macos_host.host_now_ns()
     let main_cur_tick = win.display_tick_serial()
     let main_vblank_due = if main_cur_tick > 0UL {

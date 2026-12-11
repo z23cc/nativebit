@@ -522,6 +522,85 @@ extern "C" fn nb_host_dialog_release(app_handle : Int64, req_id : UInt64) = "nb_
 extern "C" fn nb_host_double_click_interval_ns() -> UInt64 = "nb_host_double_click_interval_ns"
 
 ///|
+#borrow(out_ref2)
+extern "C" fn nb_host_surface_create(
+  app_handle : Int64,
+  width_px : Int32,
+  height_px : Int32,
+  storage_mode : UInt32,
+  out_ref2 : FixedArray[UInt32],
+) -> Int32 = "nb_host_surface_create"
+
+///|
+extern "C" fn nb_host_surface_destroy(
+  app_handle : Int64,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+) = "nb_host_surface_destroy"
+
+///|
+extern "C" fn nb_host_surface_is_alive(
+  app_handle : Int64,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+) -> Int32 = "nb_host_surface_is_alive"
+
+///|
+#borrow(out_wh2)
+extern "C" fn nb_host_surface_size_px(
+  app_handle : Int64,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+  out_wh2 : FixedArray[Int32],
+) -> Int32 = "nb_host_surface_size_px"
+
+///|
+extern "C" fn nb_host_surface_revision(
+  app_handle : Int64,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+) -> UInt64 = "nb_host_surface_revision"
+
+///|
+extern "C" fn nb_host_surface_resize(
+  app_handle : Int64,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+  new_width_px : Int32,
+  new_height_px : Int32,
+) -> Int32 = "nb_host_surface_resize"
+
+///|
+#borrow(bgra_bytes)
+extern "C" fn nb_host_surface_upload_bgra8(
+  app_handle : Int64,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+  bgra_bytes : FixedArray[Byte],
+  byte_len : Int32,
+  src_w_px : Int32,
+  src_h_px : Int32,
+  src_bytes_per_row : Int32,
+) -> Int32 = "nb_host_surface_upload_bgra8"
+
+///|
+extern "C" fn nb_host_surface_gpu_fill_rgba(
+  app_handle : Int64,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+  rgba8 : UInt32,
+) -> Int32 = "nb_host_surface_gpu_fill_rgba"
+
+///|
+#borrow(out_stats6)
+extern "C" fn nb_host_surface_debug_state(
+  app_handle : Int64,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+  out_stats6 : FixedArray[Int32],
+) -> Int32 = "nb_host_surface_debug_state"
+
+///|
 extern "C" fn nb_host_set_live_resize_callback(
   app_handle : Int64,
   cb : FuncRef[(Int64) -> Unit],
@@ -2473,4 +2552,217 @@ pub fn AppContext::cancel_file_dialog(
 /// clamped to `[150ms, 2000ms]` for `element::Runtime::set_double_click_interval_ns`.
 pub fn double_click_interval_ns() -> UInt64 {
   nb_host_double_click_interval_ns()
+}
+
+///|
+/// Storage policy for macOS Metal 3-slot offscreen surfaces (`docs/phase3-spec.md` §3.3.3).
+#derive(Eq, Debug)
+pub(all) enum SurfaceStorageMode {
+  Shared // CPU upload via upload_bgra8 (`MTLStorageModeShared`)
+  Private // Same-queue GPU producer (`MTLStorageModePrivate`)
+}
+
+///|
+fn SurfaceStorageMode::to_wire(self : SurfaceStorageMode) -> UInt32 {
+  match self {
+    Shared => 0U
+    Private => 1U
+  }
+}
+
+///|
+/// Controlled host offscreen surface port backed by macOS Metal 3-slot `BGRA8Unorm_sRGB` rings.
+/// Resolves `app.handle` dynamically on every call so destroying `AppContext` never dereferences
+/// a stale native pointer.
+pub struct MacosSurfacePort {
+  priv app : AppContext
+  priv ref_buf : FixedArray[UInt32]
+  priv wh_buf : FixedArray[Int32]
+  priv stats_buf : FixedArray[Int32]
+}
+
+///|
+pub fn MacosSurfacePort::new(app : AppContext) -> MacosSurfacePort {
+  {
+    app,
+    ref_buf: FixedArray::make(2, 0U),
+    wh_buf: FixedArray::make(2, 0),
+    stats_buf: FixedArray::make(6, 0),
+  }
+}
+
+///|
+pub fn MacosSurfacePort::create(
+  self : MacosSurfacePort,
+  width_px : Int32,
+  height_px : Int32,
+  storage~ : SurfaceStorageMode = Shared,
+) -> @engine.SurfaceRef {
+  let h = self.app.handle
+  if h == 0L || width_px <= 0 || height_px <= 0 {
+    return @engine.SurfaceRef::invalid()
+  }
+  if nb_host_surface_create(
+      h,
+      width_px,
+      height_px,
+      storage.to_wire(),
+      self.ref_buf,
+    ) !=
+    0 {
+    { id: self.ref_buf[0], gen: self.ref_buf[1], }
+  } else {
+    @engine.SurfaceRef::invalid()
+  }
+}
+
+///|
+pub fn MacosSurfacePort::resize(
+  self : MacosSurfacePort,
+  ref_ : @engine.SurfaceRef,
+  new_width_px : Int32,
+  new_height_px : Int32,
+) -> Bool {
+  let h = self.app.handle
+  if h == 0L || !ref_.is_valid() || new_width_px <= 0 || new_height_px <= 0 {
+    return false
+  }
+  nb_host_surface_resize(h, ref_.id, ref_.gen, new_width_px, new_height_px) != 0
+}
+
+///|
+pub fn MacosSurfacePort::upload_bgra8(
+  self : MacosSurfacePort,
+  ref_ : @engine.SurfaceRef,
+  bgra_bytes : FixedArray[Byte],
+  width_px : Int32,
+  height_px : Int32,
+  bytes_per_row : Int32,
+) -> Bool {
+  let h = self.app.handle
+  if h == 0L || !ref_.is_valid() {
+    return false
+  }
+  nb_host_surface_upload_bgra8(
+    h,
+    ref_.id,
+    ref_.gen,
+    bgra_bytes,
+    bgra_bytes.length(),
+    width_px,
+    height_px,
+    bytes_per_row,
+  ) !=
+  0
+}
+
+///|
+pub fn MacosSurfacePort::gpu_fill_rgba(
+  self : MacosSurfacePort,
+  ref_ : @engine.SurfaceRef,
+  color : @nb.Color,
+) -> Bool {
+  let h = self.app.handle
+  if h == 0L || !ref_.is_valid() {
+    return false
+  }
+  nb_host_surface_gpu_fill_rgba(h, ref_.id, ref_.gen, color.to_uint()) != 0
+}
+
+///|
+/// Diagnostic ring inspection `(published_slot, producer_leased_slot, in_flight_0, in_flight_1, in_flight_2, backing_gen_lo)`.
+pub fn MacosSurfacePort::debug_state(
+  self : MacosSurfacePort,
+  ref_ : @engine.SurfaceRef,
+) -> (Int32, Int32, Int32, Int32, Int32, Int32)? {
+  let h = self.app.handle
+  if h == 0L || !ref_.is_valid() {
+    return None
+  }
+  if nb_host_surface_debug_state(h, ref_.id, ref_.gen, self.stats_buf) != 0 {
+    Some(
+      (
+        self.stats_buf[0],
+        self.stats_buf[1],
+        self.stats_buf[2],
+        self.stats_buf[3],
+        self.stats_buf[4],
+        self.stats_buf[5],
+      ),
+    )
+  } else {
+    None
+  }
+}
+
+///|
+pub fn MacosSurfacePort::is_alive(
+  self : MacosSurfacePort,
+  ref_ : @engine.SurfaceRef,
+) -> Bool {
+  let h = self.app.handle
+  if h == 0L || !ref_.is_valid() {
+    return false
+  }
+  nb_host_surface_is_alive(h, ref_.id, ref_.gen) != 0
+}
+
+///|
+pub fn MacosSurfacePort::size_px(
+  self : MacosSurfacePort,
+  ref_ : @engine.SurfaceRef,
+) -> (Int32, Int32)? {
+  let h = self.app.handle
+  if h == 0L || !ref_.is_valid() {
+    return None
+  }
+  if nb_host_surface_size_px(h, ref_.id, ref_.gen, self.wh_buf) != 0 {
+    Some((self.wh_buf[0], self.wh_buf[1]))
+  } else {
+    None
+  }
+}
+
+///|
+pub fn MacosSurfacePort::revision(
+  self : MacosSurfacePort,
+  ref_ : @engine.SurfaceRef,
+) -> UInt64 {
+  let h = self.app.handle
+  if h == 0L || !ref_.is_valid() {
+    return 0UL
+  }
+  nb_host_surface_revision(h, ref_.id, ref_.gen)
+}
+
+///|
+pub fn MacosSurfacePort::release(
+  self : MacosSurfacePort,
+  ref_ : @engine.SurfaceRef,
+) -> Unit {
+  let h = self.app.handle
+  if h == 0L || !ref_.is_valid() {
+    return
+  }
+  nb_host_surface_destroy(h, ref_.id, ref_.gen)
+}
+
+///|
+pub impl @engine.SurfacePort for MacosSurfacePort with fn is_alive(self, ref_) {
+  self.is_alive(ref_)
+}
+
+///|
+pub impl @engine.SurfacePort for MacosSurfacePort with fn size_px(self, ref_) {
+  self.size_px(ref_)
+}
+
+///|
+pub impl @engine.SurfacePort for MacosSurfacePort with fn revision(self, ref_) {
+  self.revision(ref_)
+}
+
+///|
+pub impl @engine.SurfacePort for MacosSurfacePort with fn release(self, ref_) {
+  self.release(ref_)
 }

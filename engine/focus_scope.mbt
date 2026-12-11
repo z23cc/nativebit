@@ -72,6 +72,8 @@ priv struct ArenaColdData {
   // P2.11 cold icon declarations (reuses existing Map[Int32, UInt32] for tint; 0 bytes in web_preview.wasm).
   icon_tints : Map[Int32, UInt32]
   mut icon_sources : Map[Int32, IconSource]?
+  // P3.4 cold offscreen surface declarations (0 bytes in web_preview.wasm).
+  mut surface_specs : Map[Int32, SurfaceSpec]?
 }
 
 ///|
@@ -88,6 +90,7 @@ fn ArenaColdData::new() -> ArenaColdData {
     spring_data: None,
     icon_tints: Map([]),
     icon_sources: None,
+    surface_specs: None,
   }
 }
 

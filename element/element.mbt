@@ -132,6 +132,7 @@ pub struct Element[Msg] {
   // P2.11 cold declarative R8 icon source & tint.
   priv icon_source : @engine.IconSource?
   priv icon_tint : @nb.Color
+  priv surface_spec : @engine.SurfaceSpec?
 }
 
 ///|
@@ -184,6 +185,7 @@ pub fn[Msg] div() -> Element[Msg] {
     springs: [],
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
+    surface_spec: None,
   }
 }
 
@@ -224,6 +226,60 @@ pub fn[Msg] icon(
     springs: [],
     icon_source: Some(source),
     icon_tint: color,
+    surface_spec: None,
+  }
+}
+
+///|
+/// Declarative controlled host offscreen surface element (`docs/phase3-spec.md` §3.3.1).
+/// Enforces `border = 0` and `shadow = none`; placeholder `bg` defaults to transparent
+/// (never culled by `PacketEncoder::push_surface_quad`) and serves as fallback when the
+/// surface is destroyed, unpublished, or uncovered under `TopLeft1to1`.
+pub fn[Msg] surface(
+  ref_ : @engine.SurfaceRef,
+  w_pt : Float,
+  h_pt : Float,
+  fit~ : @engine.SurfaceFit = TopLeft1to1,
+  straight_alpha~ : Bool = false,
+  bg~ : @nb.Color = @nb.Color::transparent(),
+) -> Element[Msg] {
+  let clean_w = @nb.sanitize_float(w_pt)
+  let clean_h = @nb.sanitize_float(h_pt)
+  let w : Float = if clean_w > 0.0 { clean_w } else { 0.0 }
+  let h : Float = if clean_h > 0.0 { clean_h } else { 0.0 }
+  let paint : @engine.PaintStyle? = if bg.a() != 0 {
+    Some({ ..@engine.PaintStyle::default(), bg, })
+  } else {
+    None
+  }
+  {
+    kind: Box([]),
+    is_frozen: false,
+    key: 0UL,
+    layout: {
+      ..@engine.LayoutStyle::default()
+      .with_w(@engine.Dim::Pt(w))
+      .with_h(@engine.Dim::Pt(h)),
+      flex_shrink: 0.0,
+      border_width: 0.0,
+    },
+    paint,
+    control_flags: @engine.ctrl_none,
+    state_deltas: [],
+    action: None,
+    text_child_index: -1,
+    vl_meta: None,
+    focus_scope_flags: 0U,
+    focus_group_mode: @engine.focus_group_none,
+    keymap_bindings: [],
+    is_layer_stack_root: false,
+    overlay_meta: None,
+    transform: None,
+    transform_deltas: [],
+    springs: [],
+    icon_source: None,
+    icon_tint: @nb.Color::transparent(),
+    surface_spec: Some({ surface: ref_, fit, straight_alpha, }),
   }
 }
 
@@ -266,6 +322,7 @@ pub fn[Msg] text(
     springs: [],
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
+    surface_spec: None,
   }
 }
 
@@ -307,6 +364,7 @@ pub fn[Msg] text_input(
     springs: [],
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
+    surface_spec: None,
   }
   let flags = @engine.ctrl_focusable | @engine.ctrl_text_input
   let act : TextInputAction[Msg] = {
@@ -355,6 +413,7 @@ pub fn[Msg] text_input(
     springs: [],
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
+    surface_spec: None,
   }
 }
 
@@ -1087,6 +1146,7 @@ pub fn[Msg, Out] Element::map(
     springs: self.springs.copy(),
     icon_source: self.icon_source,
     icon_tint: self.icon_tint,
+    surface_spec: self.surface_spec,
   }
 }
 
@@ -1357,11 +1417,28 @@ fn[Msg] lower_node(
             _ => el.layout
           }
       }
+      let eff_layout = if el.surface_spec is Some(_) {
+        { ..eff_layout, border_width: 0.0, }
+      } else {
+        eff_layout
+      }
+      let eff_paint = match (el.surface_spec, el.paint) {
+        (Some(_), Some(p)) =>
+          Some({
+            ..p,
+            border_color: @nb.Color::transparent(),
+            shadow_blur_pt: 0.0,
+            shadow_color: @nb.Color::transparent(),
+            shadow_offset_x_pt: 0.0,
+            shadow_offset_y_pt: 0.0,
+          })
+        _ => el.paint
+      }
       let idx = arena.push_box(
         parent,
         el.key,
         eff_layout,
-        el.paint,
+        eff_paint,
         scope,
         slot,
         control_flags=flags,
@@ -1396,6 +1473,10 @@ fn[Msg] lower_node(
       }
       match el.icon_source {
         Some(src) => arena.set_icon(idx, src, el.icon_tint)
+        None => ()
+      }
+      match el.surface_spec {
+        Some(spec) => arena.set_surface(idx, spec)
         None => ()
       }
       match el.vl_meta {
@@ -1455,6 +1536,10 @@ fn[Msg] lower_node(
       }
       match el.icon_source {
         Some(src) => arena.set_icon(idx, src, el.icon_tint)
+        None => ()
+      }
+      match el.surface_spec {
+        Some(spec) => arena.set_surface(idx, spec)
         None => ()
       }
       idx

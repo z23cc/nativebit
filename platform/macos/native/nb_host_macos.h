@@ -2,30 +2,14 @@
 #define NATIVEBIT_HOST_MACOS_H
 
 // macOS-specific host extensions (`docs/phase4-spec.md` §2.2).
-// Keeps Apple/AppKit/Metal/telemetry/test hooks out of `platform/common/nb_host_core.h`.
+// Keeps AppKit window/menu/dialog shell APIs out of `platform/common/nb_host_core.h`; Metal/surface/
+// telemetry APIs shared with iOS live in `platform/apple/native/nb_host_apple.h`.
 
-#include "../../common/nb_host_core.h"
+#include "../../apple/native/nb_host_apple.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-// ARC gate: MUST return 1 (enforced at compile time in every .m file)
-int32_t nb_host_arc(void);
-
-// Metal device queries
-int32_t nb_host_app_metal_available(int64_t app_handle);
-int32_t nb_host_app_gpu_is_uma(int64_t app_handle);
-
-// Apple SF Symbols registration (NB_SHELLCAP_SF_SYMBOLS)
-uint32_t nb_host_register_sf_symbol(
-    int64_t domain_or_app_handle,
-    const uint8_t *name_utf8,
-    int32_t name_len,
-    float point_size,
-    int32_t weight,
-    float *out_size_pt2,
-    uint32_t *out_epoch);
 
 // Non-activating Inspector NSPanel & macOS fused titlebar drag regions
 int64_t nb_host_panel_create_isolated(
@@ -84,55 +68,7 @@ int32_t nb_host_dialog_read(
     int32_t *out_str_bytes);
 void nb_host_dialog_release(int64_t app_handle, uint64_t req_id);
 
-// Controlled host offscreen surface 3-slot Metal ring (`NBEX` kind=3)
-int32_t nb_host_surface_create(
-    int64_t app_handle,
-    int32_t width_px,
-    int32_t height_px,
-    uint32_t storage_mode,
-    uint32_t *out_ref2);
-void nb_host_surface_destroy(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen);
-int32_t nb_host_surface_is_alive(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen);
-int32_t nb_host_surface_size_px(
-    int64_t app_handle,
-    uint32_t surface_id,
-    uint32_t surface_gen,
-    int32_t *out_wh2);
-uint64_t nb_host_surface_revision(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen);
-int32_t nb_host_surface_resize(
-    int64_t app_handle,
-    uint32_t surface_id,
-    uint32_t surface_gen,
-    int32_t new_width_px,
-    int32_t new_height_px);
-int32_t nb_host_surface_upload_bgra8(
-    int64_t app_handle,
-    uint32_t surface_id,
-    uint32_t surface_gen,
-    const uint8_t *bgra_bytes,
-    int32_t byte_len,
-    int32_t src_w_px,
-    int32_t src_h_px,
-    int32_t src_bytes_per_row);
-int32_t nb_host_surface_gpu_fill_rgba(
-    int64_t app_handle,
-    uint32_t surface_id,
-    uint32_t surface_gen,
-    uint32_t rgba8);
-int32_t nb_host_surface_debug_state(
-    int64_t app_handle,
-    uint32_t surface_id,
-    uint32_t surface_gen,
-    int32_t *out_stats6);
-
-// Gate-driven instrumentation (Opt-2 shaping & Opt-3 Metal GPU/present timing)
-uint64_t nb_host_thread_cpu_ns(void);
-int32_t nb_host_domain_shape_stats(int64_t domain_or_app_handle, uint64_t *out4);
-uint64_t nb_host_domain_shape_wall_ns(int64_t domain_or_app_handle);
-void nb_host_domain_shape_stats_reset(int64_t domain_or_app_handle);
-int32_t nb_host_domain_gpu_stats(int64_t domain_or_app_handle, uint64_t *out7);
-void nb_host_domain_gpu_stats_reset(int64_t domain_or_app_handle);
-int32_t nb_host_offscreen_wait_timing(int64_t target_handle, uint64_t *out2);
+// Window present-timing instrumentation (Opt-3)
 int32_t nb_host_window_present_timestamps(
     int64_t window_handle,
     uint64_t *out_ns,

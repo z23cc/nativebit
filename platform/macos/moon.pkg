@@ -1,6 +1,7 @@
 // Library package intentionally declares NO `native-stub` and NO `link` flags.
-// Objective-C sources in `native/` are compiled explicitly with `-fobjc-arc`
-// into `_build/macos/libnb_host_macos.a` and linked only by executable packages.
+// Objective-C sources in `native/` and `platform/apple/native/` are compiled explicitly with
+// `-fobjc-arc` by `scripts/build_macos_host.sh` into `_build/macos/libnb_host_macos.a` and linked
+// only by executable packages.
 import {
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,

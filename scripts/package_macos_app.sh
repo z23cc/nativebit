@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproducible macOS .app bundle packaging pipeline for NativeBit (`docs/phase3-spec.md` §2.2.3).
 # Frozen order:
-#   1. Build -fobjc-arc -Wall -Wextra -Werror -O2 static lib & release stripped MoonBit binary
+#   1. Build the -fobjc-arc -Wall -Wextra -Werror -O2 static lib via scripts/build_macos_host.sh & release stripped MoonBit binary
 #      (or merge real arm64+x86_64 binaries via lipo when --universal is supplied).
 #   2. Copy binary into NativeBit.app/Contents/MacOS/NativeBit and run `/usr/bin/strip -S`
 #      to strip embedded absolute build paths from libruntime.a(runtime-backtrace.o).
@@ -77,17 +77,7 @@ build_native_in_root() {
     export MACOSX_DEPLOYMENT_TARGET="${MIN_MACOS}"
     rm -rf _build/native/release
     mkdir -p _build/macos
-    local flags=(-fobjc-arc -Wall -Wextra -Werror -O2 "-mmacosx-version-min=${MIN_MACOS}")
-    /usr/bin/clang "${flags[@]}" -c platform/macos/native/nb_host_macos.m -o _build/macos/nb_host_macos.o
-    /usr/bin/clang "${flags[@]}" -c platform/macos/native/nb_text_atlas.m -o _build/macos/nb_text_atlas.o
-    /usr/bin/clang "${flags[@]}" -c platform/macos/native/nb_metal_renderer.m -o _build/macos/nb_metal_renderer.o
-    /usr/bin/clang "${flags[@]}" -c platform/macos/native/nb_window_macos.m -o _build/macos/nb_window_macos.o
-    rm -f _build/macos/libnb_host_macos.a
-    /usr/bin/libtool -static -D -o _build/macos/libnb_host_macos.a \
-      _build/macos/nb_host_macos.o \
-      _build/macos/nb_text_atlas.o \
-      _build/macos/nb_metal_renderer.o \
-      _build/macos/nb_window_macos.o
+    ./scripts/build_macos_host.sh --root "$root" --min-macos "${MIN_MACOS}"
     moon build --target native --release --strip examples/workbench >/dev/null
   )
 }

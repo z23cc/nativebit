@@ -116,7 +116,7 @@ static void nb_ax_mark_queried(NbWindowContext *ctx) {
   if (!ctx.axActive) {
     ctx.axActive = YES;
     if (ctx.app != nil) {
-      nb_window_notify_surface_changed(ctx.app);
+      nb_apple_notify_surface_changed(ctx.app);
     }
   }
 }

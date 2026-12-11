@@ -111,37 +111,18 @@ wc -c _build/wasm-gc/release/build/examples/web_preview/web_preview.wasm
 ### macOS Host Library, Tests & Interactive Apps
 
 ```sh
-# 1. Build macOS ARC host static library
-mkdir -p _build/macos
-for src in nb_host_macos nb_text_atlas nb_metal_renderer nb_window_macos; do
-  /usr/bin/clang -c -fobjc-arc -Wall -Wextra -Werror -O2 "platform/macos/native/${src}.m" -o "_build/macos/${src}.o"
-done
-rm -f _build/macos/libnb_host_macos.a
-/usr/bin/libtool -static -o _build/macos/libnb_host_macos.a \
-  _build/macos/nb_host_macos.o \
-  _build/macos/nb_text_atlas.o \
-  _build/macos/nb_metal_renderer.o \
-  _build/macos/nb_window_macos.o
+# 1. Build the ARC host static library (Apple-shared platform/apple/native + macOS shell) and run
+#    the Objective-C suites: Apple-shared smoke, F3 key norm (27/27), AX bridge (13/13)
+./scripts/build_macos_host.sh --run-tests
 
-# 2. Run macOS host Objective-C tests (F3 key norm + AX bridge), benchmark harness tests, & Metal-validated native tests
-/usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -I. \
-  platform/macos/native/tests/test_f3_key_norm.m \
-  _build/macos/nb_host_macos.o _build/macos/nb_text_atlas.o _build/macos/nb_metal_renderer.o \
-  -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework UniformTypeIdentifiers \
-  -o _build/macos/test_f3_key_norm
-_build/macos/test_f3_key_norm
+# 2. Apple-shared purity gate: zero AppKit under platform/apple/native + iOS simulator -Werror build
+python3 scripts/check_apple_shared_purity.py --build-iossim
 
-/usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -I. \
-  platform/macos/native/tests/test_ax_bridge.m \
-  _build/macos/nb_host_macos.o _build/macos/nb_text_atlas.o _build/macos/nb_metal_renderer.o \
-  -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework UniformTypeIdentifiers \
-  -o _build/macos/test_ax_bridge
-_build/macos/test_ax_bridge
-
+# 3. Benchmark harness tests & Metal-validated native tests
 python3 -m unittest -v bench/test_run_bench.py
 MTL_DEBUG_LAYER=1 moon test --target native -p z23cc/nativebit/examples/demo -p z23cc/nativebit/examples/workbench
 
-# 3. Headless deterministic workbench script replay (all 13 gates), live hardware benchmarks, & reproducible .app packaging
+# 4. Headless deterministic workbench script replay (all 13 gates), live hardware benchmarks, & reproducible .app packaging
 moon build --target native --release --strip examples/workbench
 python3 bench/run_bench.py --mode ci
 # Optional fixed-hardware W0..W7 measurement (with Electron 35 peer comparison when installed in bench/electron-baseline):

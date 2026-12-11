@@ -1,4 +1,5 @@
-#import "nb_internal.h"
+#import "nb_apple_internal.h"
+#include <time.h>
 
 @implementation NbHostShapedParagraph
 - (void)dealloc {
@@ -22,6 +23,17 @@
 @end
 
 @implementation NbUploadSlot
+@end
+
+@implementation NbGpuSubmitGate
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    atomic_init(&_allowed, true);
+    atomic_init(&_inFlight, 0);
+  }
+  return self;
+}
 @end
 
 @implementation NbCommandTiming
@@ -132,6 +144,7 @@
   self = [super init];
   if (self) {
     _lock = OS_UNFAIR_LOCK_INIT;
+    _gpuGate = [[NbGpuSubmitGate alloc] init];
     _device = MTLCreateSystemDefaultDevice();
     if (_device != nil) {
       _commandQueue = [_device newCommandQueue];
@@ -265,7 +278,7 @@ void nb_host_app_destroy(int64_t app_handle) {
   }
   @autoreleasepool {
     NbAppContext *ctx = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-    nb_window_cleanup_app_on_destroy(ctx);
+    nb_apple_cleanup_app_on_destroy(ctx);
     os_unfair_lock_lock(&ctx->_lock);
     NSArray<NbOffscreenSurface *> *allSurfs = [ctx.surfaces allValues];
     [ctx.surfaces removeAllObjects];
@@ -549,19 +562,10 @@ int32_t nb_host_protocol_versions(uint32_t *out6) {
   return 1;
 }
 
-uint32_t nb_host_shell_caps(int64_t app_handle) {
-  (void)app_handle;
-  return NB_SHELLCAP_MULTI_WINDOW |
-         NB_SHELLCAP_NATIVE_MENUBAR |
-         NB_SHELLCAP_AUX_PANEL |
-         NB_SHELLCAP_SYSTEM_FILE_DIALOG |
-         NB_SHELLCAP_HOVER_POINTER |
-         NB_SHELLCAP_SF_SYMBOLS |
-         NB_SHELLCAP_SYNC_CLIPBOARD |
-         NB_SHELLCAP_RELIABLE_AX_DETECTION;
+uint64_t nb_host_now_ns(void) {
+  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 
-uint32_t nb_host_primary_mod(int64_t app_handle) {
-  (void)app_handle;
-  return NB_MOD_META;
+uint64_t nb_host_thread_cpu_ns(void) {
+  return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
 }

@@ -187,17 +187,20 @@ float4 surface_tap(int2 xy, int2 limit) {
   return float4(c.rgb * c.a, c.a);
 }
 float4 sample_surface(float2 uv, Instance q) {
+  float4 result = float4(0.0, 0.0, 0.0, 0.0);
   if ((q.mode & 256u) == 0u) {
-    return image.SampleLevel(linear_clamp, uv, 0.0);
+    result = image.SampleLevel(linear_clamp, uv, 0.0);
+  } else {
+    float2 p = uv * q.tex_size - 0.5;
+    int2 base = int2(floor(p));
+    int2 limit = int2(q.tex_size) - 1;
+    float2 fraction = frac(p);
+    float4 a = lerp(surface_tap(base, limit), surface_tap(base + int2(1, 0), limit), fraction.x);
+    float4 b = lerp(surface_tap(base + int2(0, 1), limit),
+                    surface_tap(base + int2(1, 1), limit), fraction.x);
+    result = lerp(a, b, fraction.y);
   }
-  float2 p = uv * q.tex_size - 0.5;
-  int2 base = int2(floor(p));
-  int2 limit = int2(q.tex_size) - 1;
-  float2 fraction = frac(p);
-  float4 a = lerp(surface_tap(base, limit), surface_tap(base + int2(1, 0), limit), fraction.x);
-  float4 b = lerp(surface_tap(base + int2(0, 1), limit),
-                  surface_tap(base + int2(1, 1), limit), fraction.x);
-  return lerp(a, b, fraction.y);
+  return result;
 }
 float4 ps_surface(Varying input) : SV_Target {
   Instance q = instances[input.index];
@@ -206,16 +209,24 @@ float4 ps_surface(Varying input) : SV_Target {
   float2 local = p - q.rect.xy;
   float4 fill = unpack_rgba(q.fill);
   float2 uv = saturate(local / q.rect.zw);
+  bool clip_out = false;
   if ((q.mode & 1u) != 0u) {
     if (any(local < 0.0) || any(local >= q.tex_size)) {
-      return premul(fill, coverage);
+      clip_out = true;
+    } else {
+      uv = local / q.tex_size;
     }
-    uv = local / q.tex_size;
   }
-  float4 c = sample_surface(uv, q);
-  float background_alpha = q.opacity > 1e-5 ? saturate(fill.a / q.opacity) : 0.0;
-  fill.a = background_alpha;
-  return (c + premul(fill, 1.0 - c.a)) * (q.opacity * coverage);
+  float4 result = float4(0.0, 0.0, 0.0, 0.0);
+  if (clip_out) {
+    result = premul(fill, coverage);
+  } else {
+    float4 c = sample_surface(uv, q);
+    float background_alpha = q.opacity > 1e-5 ? saturate(fill.a / q.opacity) : 0.0;
+    fill.a = background_alpha;
+    result = (c + premul(fill, 1.0 - c.a)) * (q.opacity * coverage);
+  }
+  return result;
 }
 )hlsl";
 

@@ -278,15 +278,48 @@ pub fn wb_context_menu_snapshot(
 }
 
 ///|
-pub fn wb_shortcuts() -> Array[@base.Shortcut] {
+fn wb_primary_prefix(primary_mod : UInt32) -> String {
+  if primary_mod == @engine.mod_ctrl {
+    "ctrl+"
+  } else {
+    "cmd+"
+  }
+}
+
+///|
+pub fn wb_shortcuts_for_mod(primary_mod : UInt32) -> Array[@base.Shortcut] {
+  let p = wb_primary_prefix(primary_mod)
   let out : Array[@base.Shortcut] = []
   let specs : Array[(String, UInt32)] = [
-    ("cmd+k", wb_cmd_open_palette),
-    ("cmd+shift+t", wb_cmd_toggle_theme),
-    ("cmd+m", wb_cmd_toggle_menu),
-    ("cmd+shift+s", wb_cmd_toggle_streams),
-    ("cmd+shift+v", wb_cmd_toggle_var_vl),
-    ("cmd+shift+g", wb_cmd_toggle_surface_demo),
+    (p + "k", wb_cmd_open_palette),
+    (p + "shift+t", wb_cmd_toggle_theme),
+    (p + "m", wb_cmd_toggle_menu),
+    (p + "shift+s", wb_cmd_toggle_streams),
+    (p + "shift+v", wb_cmd_toggle_var_vl),
+    (p + "shift+g", wb_cmd_toggle_surface_demo),
+  ]
+  for pair in specs {
+    if @base.shortcut(pair.0, pair.1) is Some(sc) {
+      out.push(sc)
+    }
+  }
+  out
+}
+
+///|
+pub fn wb_shortcuts() -> Array[@base.Shortcut] {
+  wb_shortcuts_for_mod(@engine.mod_meta)
+}
+
+///|
+pub fn wb_editor_shortcuts_for_mod(
+  primary_mod : UInt32,
+) -> Array[@base.Shortcut] {
+  let p = wb_primary_prefix(primary_mod)
+  let out : Array[@base.Shortcut] = []
+  let specs : Array[(String, UInt32)] = [
+    (p + "z", wb_cmd_undo),
+    (p + "shift+z", wb_cmd_redo),
   ]
   for pair in specs {
     if @base.shortcut(pair.0, pair.1) is Some(sc) {
@@ -298,17 +331,7 @@ pub fn wb_shortcuts() -> Array[@base.Shortcut] {
 
 ///|
 pub fn wb_editor_shortcuts() -> Array[@base.Shortcut] {
-  let out : Array[@base.Shortcut] = []
-  let specs : Array[(String, UInt32)] = [
-    ("cmd+z", wb_cmd_undo),
-    ("cmd+shift+z", wb_cmd_redo),
-  ]
-  for pair in specs {
-    if @base.shortcut(pair.0, pair.1) is Some(sc) {
-      out.push(sc)
-    }
-  }
-  out
+  wb_editor_shortcuts_for_mod(@engine.mod_meta)
 }
 
 ///|
@@ -539,6 +562,7 @@ pub(all) struct WorkbenchState {
   cancel_req_gen : Int32
   new_epoch_req_gen : Int32
   pending_ctx_menu : (Float, Float, UInt32)?
+  primary_mod : UInt32
 }
 
 ///|
@@ -558,6 +582,7 @@ pub fn WorkbenchState::initial(
   titlebar_h~ : Float = 32.0,
   safe_left~ : Float = 78.0,
   unified_titlebar~ : Bool = true,
+  primary_mod~ : UInt32 = @engine.mod_meta,
 ) -> WorkbenchState {
   let total_rows = 100_000
   {
@@ -617,6 +642,7 @@ pub fn WorkbenchState::initial(
     cancel_req_gen: 0,
     new_epoch_req_gen: 0,
     pending_ctx_menu: None,
+    primary_mod,
   }
 }
 
@@ -1251,7 +1277,6 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
       )
       .w(Pct(100.0))
       .padding(3.0)
-      .overflow(Clip)
       .bg(r_bg)
     },
     overscan=8,
@@ -1802,7 +1827,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
           .bg(bg_input)
           .border(1.0, border_c)
           .focus_outline(2.0, focus_ring, offset_pt=2.0),
-          wb_editor_shortcuts(),
+          wb_editor_shortcuts_for_mod(state.primary_mod),
           fn(cmd) { RunCommand(cmd) },
         ),
       ),
@@ -1868,7 +1893,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
       .child(titlebar)
       .child(body),
     ),
-    wb_shortcuts(),
+    wb_shortcuts_for_mod(state.primary_mod),
     fn(cmd) { RunCommand(cmd) },
   ).on_context_menu(fn(x, y, seq) { ContextMenuRequested(x, y, seq) })
 

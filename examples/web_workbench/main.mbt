@@ -138,6 +138,7 @@ pub fn nb_wb_init(
     scale~,
     safe_left=0.0,
     unified_titlebar=false,
+    primary_mod=primary_mod.reinterpret_as_uint(),
   )
   if demo_surface_id > 0 {
     state = {
@@ -671,8 +672,5 @@ pub fn nb_wb_debug_last_clipboard() -> String {
 ///|
 #export_name("nb_wb_run_script")
 pub fn nb_wb_run_script(name : String) -> String {
-  match @wb_app.run_headless_script(name) {
-    Ok(summary) => summary
-    Err(message) => message
-  }
+  "disabled in browser production bundle (\{name}); run via examples/workbench_app tests"
 }

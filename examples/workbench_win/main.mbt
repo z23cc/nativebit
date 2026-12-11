@@ -194,7 +194,12 @@ fn ci_smoke_body(app : @win_host.AppContext) -> Result[String, String] {
   let clip = @element.MemoryClipboard::new()
   let rt = @element.Runtime::new(
     workbench_app(),
-    WorkbenchState::initial(w_px=1080, h_px=700, scale=1.0),
+    WorkbenchState::initial(
+      w_px=1080,
+      h_px=700,
+      scale=1.0,
+      primary_mod=app.primary_mod(),
+    ),
     1080.0,
     700.0,
     1.0,
@@ -375,6 +380,7 @@ fn run_live_window() -> Unit raise {
       scale=sc0,
       titlebar_h=tb0,
       safe_left=sl0,
+      primary_mod=app.primary_mod(),
       unified_titlebar=true,
     ),
     Float::from_int(w_px0) / sc0,

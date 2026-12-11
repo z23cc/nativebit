@@ -79,6 +79,8 @@ pub let wb_editor_key : UInt64
 
 pub fn wb_editor_shortcuts() -> Array[@base.Shortcut]
 
+pub fn wb_editor_shortcuts_for_mod(UInt32) -> Array[@base.Shortcut]
+
 pub fn wb_event_window_id(@engine.HostEvent) -> UInt32
 
 pub fn wb_execute_command(WorkbenchState, UInt32) -> WorkbenchState
@@ -132,6 +134,8 @@ pub let wb_row_h_pt : Double
 pub let wb_search_key : UInt64
 
 pub fn wb_shortcuts() -> Array[@base.Shortcut]
+
+pub fn wb_shortcuts_for_mod(UInt32) -> Array[@base.Shortcut]
 
 pub let wb_stream_append_id : UInt32
 
@@ -251,8 +255,9 @@ pub(all) struct WorkbenchState {
   cancel_req_gen : Int32
   new_epoch_req_gen : Int32
   pending_ctx_menu : (Float, Float, UInt32)?
+  primary_mod : UInt32
 }
-pub fn WorkbenchState::initial(w_px~ : Int32, h_px~ : Int32, scale~ : Float, titlebar_h? : Float, safe_left? : Float, unified_titlebar? : Bool) -> Self
+pub fn WorkbenchState::initial(w_px~ : Int32, h_px~ : Int32, scale~ : Float, titlebar_h? : Float, safe_left? : Float, unified_titlebar? : Bool, primary_mod? : UInt32) -> Self
 pub fn WorkbenchState::theme(Self) -> @base.Theme
 
 // Type aliases

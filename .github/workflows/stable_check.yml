@@ -505,3 +505,31 @@ jobs:
 
       - name: Build libnb_host_win.lib, run D3D11/DirectWrite/Shell/TSF/UIA tests & workbench_win gates
         run: python scripts/build_windows_host.py
+
+  # Phase 4 P4.3 production Web host (`platform/web/` + `examples/web_workbench/`, `docs/phase4-spec.md` §4.1).
+  web-workbench:
+    name: web-workbench (ubuntu-latest, Chrome + Node 24)
+    runs-on: ubuntu-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon update
+        run: moon update
+
+      - name: moon check (platform/web & examples/web_workbench, wasm-gc)
+        run: moon check --deny-warn --target wasm-gc platform/web examples/web_workbench
+
+      - name: Build web_workbench, enforce cold-download budget & run headless Chrome E2E
+        run: |
+          CHROME_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
+          echo "Using Chrome: ${CHROME_BIN}"
+          CHROME_PATH="${CHROME_BIN}" python3 scripts/build_web_workbench.py

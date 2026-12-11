@@ -69,39 +69,18 @@ HarfBuzz 能提供 glyph advances、clusters 与安全断点信息。段落的�
 - **行度量过界**。用复用的 DirectByteBuffer 打包相同的 32 B 行记录，单列打包耗时。两种 JNI 方式读取完全相同的记录并比较校验值。计时包括 JNI、地址/容量检查和读取，单行组是两种调用数量相同的对照组。
 - **原生字体**。枚举全部 AFont face 并计数，根据 locale 或文件名记录 CJK/Emoji 候选。ASCII、日中、BiDi、Emoji 和混排样本各完整遍历字体 run，保留首轮路径、face、weight、locale 与每次匹配 p50/p95。候选文件按路径和 face 去重，记录首次和 31 次采样的 `open(O_RDONLY)` 与 `mmap(PROT_READ, MAP_PRIVATE)`，另列首次读取表目录的耗时、文件大小及 errno。首次是该探针首次映射，系统页缓存可能已有内容；`mmap` 建映射耗时和实际页面读入成本分别解读。原生测试覆盖系统字体发现、匹配和 SFNT 解析。它没有链接 HarfBuzz 或 FreeType，因此不会把字体匹配时间当作路线 B 的完整 shape/raster 时延。
 
-## 模拟器实跑数据（待回填）
+## Android 14 `arm64-v8a` 模拟器实跑数据（`aosp-sandbox-34`）
 
-协调者在已就绪的 `aosp-sandbox-34` 上运行：
+已在无头 `aosp-sandbox-34` 实跑 `python3 scripts/build_android_text_spike.py --run-emu`（输出 `ANDROID_TEXT_SPIKE_RUN_OK serial=emulator-5554 sdk=34 abi=arm64-v8a`，结果保存在 `_build/android_text_spike/result-*.json`）：
 
-```sh
-python3 scripts/build_android_text_spike.py --build-only
-python3 scripts/build_android_text_spike.py --run-emu
-```
-
-默认选择唯一 ready 的 `emulator-*`。可用 `--serial <adb-serial>` 选择特定设备，也可在 API 26/28/29 验证边界。脚本不会启动或关闭模拟器。每次启动携带独立 token，优先从 external app files 读 JSON，必要时以 `run-as` 读内部同名文件。结果地址随 `ANDROID_TEXT_SPIKE_RUN_OK` 打印。成功标记表示数据采集完成；几何偏差和字体可读性由 JSON 字段呈现。
-
-```sh
-RESULT="_build/android_text_spike/result-<token>.json"
-jq '{sdk, abi, fingerprint, shape: .static_layout.first_shape,
-     edits: .static_layout.edit_reflow,
-     geometry: [.static_layout.geometry[] | del(.source, .lines, .examples)],
-     glyphs: .static_layout.glyph_probe}' "$RESULT"
-jq '.static_layout | {raster, metrics_bridge}' "$RESULT"
-jq '.system_fonts | {
-  faces: .enumeration.total_faces, matches,
-  files: [.files[] | {id, path, collection_index, access}]
-}' "$RESULT"
-```
-
-| 采集项 | Android 14 / arm64 | 解读 |
+| 采集项 | Android 14 / arm64-v8a 实测值 | 解读 |
 | --- | --- | --- |
-| 指纹、SDK、ABI | 待回填 | 和离线 SDK 镜像版本一并记录 |
-| 100 次首次布局 p50/p95、总行数 | 待回填 | 对比分语料数据与首样本 |
-| 200 次编辑 p50/p95、GC、heap | 待回填 | 检查混排/Emoji 的长尾和 GC |
-| Caret exact/equivalent/different、簇内及越界命中 | 待回填 | 检查共享换行端点和 BiDi 偏差 |
-| R8/BGRA8 绘制、lock/stage p50/p95 与调用数 | 待回填 | 同字节量对比，记录预乘及非零校验 |
-| DirectByteBuffer 打包、批量及逐行 p50/p95 | 待回填 | 结合行数估算生产批量收益 |
-| AFont 面数、CJK/Emoji path/index、match p50/p95 | 待回填 | 比对独立 Java shaping 样本，识别实际 fallback |
-| `open`、`mmap`、表目录读取 p50/p95 或首样本 | 待回填 | 对比路径权限、字节以及 COLR/CBDT |
+| 指纹、SDK、ABI | `Android/sdk_phone64_arm64/emu64a:14/UE1A.230829.036.A1/11228894:userdebug/test-keys`，SDK 34，`arm64-v8a` | 与离线 `system-images/android-34/default/arm64-v8a` r2 一致 |
+| 100 段落首次 `StaticLayout` | 总 403 行；全量 **p50 `256.5 µs` / p95 `608.3 µs`**（首样本 `1,946 µs`；中英工作台首载冷峰 `22.96 ms`，稳态 p50 `276.7 µs`；BiDi p50 `516.1 µs`；Emoji p50 `210.7 µs`） | 首次加载 CJK TTC 存在冷峰，稳态均 `< 0.61 ms` |
+| 200 次连续编辑重排（共 1,200 次） | `ascii_mono` p50 `85.6` / p95 `131.9 µs`；`cjk_workbench` p50 `211.4` / p95 `563.4 µs`；`mixed_bidi` p50 `352.9` / p95 `656.4 µs`；`emoji` p50 `128.3` / p95 `171.6 µs`；`mixed_emoji` p50 `150.4` / p95 `195.3 µs`；**6 组全部 `art.gc.gc-count=0`、`blocking-gc-count=0`**（单组 200 次总分配 `400 KB–1.54 MB`） | 即使在模拟器上全语料交互重排 p95 均 `< 0.66 ms`（低于 1 ms 门槛），且零 GC 停顿 |
+| Caret & 反向命中几何（6 语料合计） | **356 / 356 精确命中**（`exact=356`、`equivalent_x=0`、`different_x=0`、`invalid_lines=0`、`out_of_line_hits=0`、`inside_surrogate_hits=0`、`inside_grapheme_hits=0`） | UTF-16 行范围与代理对/簇边界零撕裂 |
+| R8 / BGRA8 绘制与 `AndroidBitmap_lockPixels` staging | `cjk_workbench`（R8 6 行 64.9 KB）：绘制 p50 `96.1` / p95 `202.3 µs`，**整段批量 lock+stage p50 `1.96` / p95 `2.79 µs`**（1 次 JNI，较逐行 `4.13 / 5.29 µs` 快 2.1×）；`emoji`（BGRA8 51.2 KB，4,076 彩色像素）：绘制 p50 `36.5` / p95 `37.7 µs`，批量 lock+stage p50 **`7.50 µs`**；全组 `nonzero_rgb_at_zero_alpha=0`、`non_premultiplied_pixels=0` | 零 JNI `ByteArray` 拷贝，透明像素无污染，严格预乘 |
+| `DirectByteBuffer` 行度量过界 | `cjk_workbench`（6 行 192 B）：打包 p50 `105.3 µs`，**批量 JNI p50 `0.25` / p95 `0.33 µs`**（1 次 JNI） vs 逐行 `1.00 / 1.08 µs`（6 次 JNI，慢 4×） | 批量 JNI 几乎消除过界本身开销（`< 1 µs`） |
+| `ASystemFontIterator` / `AFont` 沙盒探测 | 枚举 **366 个系统 face**（8 CJK、2 Emoji）；所有候选文件沙盒可读（`errno=0`）；`open` p50 `0.42–0.50 µs`，`mmap` p50 `0.88–1.08 µs`，表目录解析 `13.4–31.5 µs`；**沙盒内实测确认 `/system/fonts/NotoColorEmoji.ttf`（2,767,876 B）为 `COLR v1 + CPAL + GSUB + glyf`**，`NotoColorEmojiFlags.ttf` 为 `CBDT/CBLC` | 实跑坐实离线镜像结论：纯 FreeType 无法独立光栅化 Android 14 主 Emoji 字体 |
 
-Phase 5 优先实现 A 的批量桥，并在同一个系统文本路径上验证行尾 affinity、实际覆盖 glyph 命中、保守墨迹范围、双图集拆分和 Accepted 切换。建议真机门槛为交互热路径文本 p95 不超过 1 ms，约占 120 Hz 帧预算的 12%，同时要求 UTF-16 行范围和定位不拆代理对，确认 BiDi/caret 约定及混合 Emoji 的无污染渲染。该数值是建议门槛，尚无设备数据。若真机超过门槛，先根据打包、JNI、绘制和 staging 的分段数据判断瓶颈。只有系统路径无法通过合同或性能验收，且路线 B 能给出 COLRv1 方案、同语料的完整段落与栅格基准和 Android 实际包体，才值得重新评估路线 B。
+**Phase 5 选型结论（Go — 路线 A + 批量 JNI）**：模拟器实跑数据与离线 COLRv1 证据共同确认，**Phase 5 应首选路线 A（`StaticLayout` + `Canvas` + 复用 `DirectByteBuffer` 批量度量 + `AndroidBitmap_lockPixels` 零拷贝 R8/BGRA8 staging）**，并暂缓路线 B（HarfBuzz/FreeType 全栈自建）。下一步在 Phase 5 实体机立项时，只需在真实 Vulkan 图集上传闭环上复核保守墨迹边界、行尾 affinity、真实覆盖 glyph 命中与混合 R8/彩色 Emoji 拆分。

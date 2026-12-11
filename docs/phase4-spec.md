@@ -217,10 +217,14 @@
 5. **P-IOS-1 工具链与 Simulator 部分（准入证据 (1)(2) 已实证 Go，commit `04f2cf8` + `9f23a64` + `801c14d`，本机 Xcode 27.2 + GitHub `macos-latest` Run `48821558544` / Job `150111487942`，详见 `docs/probes/p40c-ios-probe-report.md`）**：
    - 真实 `workbench_app`（`@engine`+`@element`+`@base`+`@wb_app`）生成 C + `MOONBIT_ALLOCATOR_SYSTEM` + 纯 C 标量 `utf.c` + SHA-256 锁定隔离修补的 `env.c`（4 处替换，`getentropy` → `SecRandomCopyBytes`，不动 `~/.moon/`）+ `platform/apple/native/` 成功构建双 slice 静态库、`.xcframework` 与最小 UIKit `.app`：11/11 对象分别标 `IOS` / `IOSSIMULATOR`（0 `MACOS`），`strip -x` 后可执行体 **`890 KB`（device）/ `881 KB`（simulator）**，`otool -L` 零 AppKit。
    - GitHub `macos-latest`（Xcode 26.6 / `iPhone 17 Pro / iOS 26.5` Simulator）实跑 `--run-sim --require-sim` 通过：`MTLCreateSystemDefaultDevice()` 返回 `Apple_iOS_simulator_GPU`（`metal_available=1`），`--selftest` 跑通 CoreText、两帧 `Accepted`（`2388×1668` 离屏渲染 `ink=454243`、`rgba_fnv=9af9d1354663d526`）、SF Symbol 正立光栅化与后台 GPU 闸门，UIKit App `simctl launch` 8 秒存活校验通过。
+6. **P-AND-1（P4.5 Android 有界 Spike，模拟器实证 Go — 详见 `docs/probes/p45-android-vulkan-spike-report.md` 与 `docs/probes/p45-android-text-route-report.md`）**：
+   - **最低 API 与零补丁实证**：NDK `27.2.12479018` 在 **API 28** 下原样零补丁、0 告警编译 MoonBit 生成 C + 全部 4 个 runtime 源文件（`runtime.c`/`utf.c`/`backtrace.c`/`env.c`，SHA-256 锁定）；API 26 因 `getentropy` 缺失编译失败。双 ABI `.so` 满足 16 KB 页对齐（`LOAD align 0x4000`）、0 `libc++_shared`、仅 7 导出符号；含真实 `workbench_app` + 薄 Vulkan 1.1（`glslc` SPIR-V）的双 ABI Debug APK 仅 **`893 KB`**（单 ABI 约 445 KB）。
+   - **薄 Vulkan 1.1 离屏实跑（`aosp-sandbox-34` Android 14 `arm64-v8a` / SwiftShader Vulkan 1.3）**：`160×120` 样张 9 处参考像素与 Windows WARP / macOS Metal **全部 0 LSB 偏差**（CLI/APK 一致 `fnv1a64=64ad9c79742a5217`），`moonbit_init` `0.007–0.010 ms`，真实 `WorkbenchApp`（100k 行 `2160×1440`）两帧跑通，`SpikeActivity`（`Activity`+`SurfaceView`+`Choreographer`+`InputConnection`）30 帧与自测后存活通过。
+   - **文本选型裁决（路线 A + 批量 JNI 胜出，路线 B 暂缓）**：实跑确认 Android 14 主 `/system/fonts/NotoColorEmoji.ttf`（2.77 MB）为 **COLRv1**（纯 FreeType 无法独立绘制）且 NDK `ASystemFontIterator`/`AFontMatcher` 需 API 29+；路线 A（`StaticLayout` + `Canvas` + 复用 `DirectByteBuffer` 批量度量 + `AndroidBitmap_lockPixels` 零拷贝 R8/BGRA8）在 100 段落首次 shape p50 `256 µs` / p95 `608 µs`，1,200 次交互编辑重排 **0 次 ART GC**、p95 均 `< 0.66 ms`，356/356 caret 精确命中、0 代理对撕裂，独立 JNI 桥仅 2.4 KB 压缩体积。
 
 ### 6.2 仍待后续阶段实测的未验证项（未验证前不得宣称完成）
 
 - **P-WIN-W1（Wave 1 发布前实体机门禁）**：双屏混合 DPI 实体 GPU + 最小第二 `HWND` 夹具验证真实 `K1 → 跨窗切焦 → K2`、微软拼音连续改词/组字期滚动、Narrator 朗读与动作、DXGI 呈现统计及同机 Electron 对照。
 - **P-WEB-2 剩余项（生产 Web 晋级门禁）**：Safari/WebKit（含 Wasm JS String Builtins 兼容与隐藏 `<textarea>` 完整闭环）、前台真实中文 IME 与读屏、复杂多行排版、NBEX 渲染以及独立冷下载预算（含字体/图标等资产）获批并锁 CI。
 - **P-IOS-1 剩余项（准入证据 (3) · 真机门禁）**：签名真机安装、`UITextInput` 滚动期中文拼音不断连与 120Hz `CADisplayLink` 实测；以及 iOS 生产直接渲染到 drawable（非回读拷贝）与系统 malloc vs mimalloc 性能评估。
-- **P-AND-1（P4.5 Android Spike）**：Android NDK 交叉编译、薄 Vulkan 1.1 离屏首帧以及 JNI `StaticLayout` vs HarfBuzz/FreeType 真机对比。
+- **P-AND-1 剩余项（Phase 5 真机立项门禁）**：实体 Adreno/Mali GPU 帧耗时与 `VkSwapchainKHR` 旋转/后台重建、真实软键盘中文 `InputConnection` 组字与 TalkBack 无障碍，以及路线 A 生产级保守墨迹边界与 Vulkan 图集上传闭环。

@@ -2,10 +2,11 @@
 
 > 对应 `docs/phase4-spec.md` §4.3（P4.5）、§1.1、§2.2、§6.2 P-AND-1。
 > 本线覆盖工具链、MoonBit 真实核心交叉编译、薄 Vulkan 1.1 离屏 NBFP v1 渲染器与最小 APK 骨架。文本方案对比（`StaticLayout` vs HarfBuzz/FreeType）不在本线范围。
-> 实测环境（仅构建侧）：Apple M5 Max 本机；`moon 0.1.20261207 (454d7df)` / `moonc v1.0.0-rc2+ca74ebe6d`；Android NDK `27.2.12479018`（r27c，clang 18.0.3）；NDK `glslc`（shaderc v2022.3）；SDK `build-tools 35.0.0`、`platforms/android-35`；OpenJDK `21.0.13`。
-> **本报告中的所有运行期数据（Vulkan 设备、像素、FNV、帧耗时、APK 启动）都还没有实测**。按协调约定，Lane A 与 Lane B 合入 `main` 后，由协调者在 `aosp-sandbox-34`（Android 14 arm64-v8a）模拟器上用 `--run-emu` 统一实跑并回填。
+> 实测环境：Apple M5 Max 本机；`moon 0.1.20261207 (454d7df)` / `moonc v1.0.0-rc2+ca74ebe6d`；Android NDK `27.2.12479018`（r27c，clang 18.0.3）；NDK `glslc`（shaderc v2022.3）；SDK `build-tools 35.0.0`、`platforms/android-35`；OpenJDK `21.0.13`；运行期已在本地无头 **`aosp-sandbox-34`**（`Android/sdk_phone64_arm64/emu64a:14/UE1A.230829.036.A1/11228894:userdebug/test-keys`，API 34 `arm64-v8a`，SwiftShader Vulkan 1.3）上实跑 `--run-emu` 通过。**尚未在实体 Adreno/Mali GPU 真机上验证**。
 
 ## 结论
+
+**Phase 5 工具链与薄 Vulkan 1.1 路线：Go（模拟器实证通过，真机 GPU 与生产呈现留待 Phase 5）。**
 
 | 项 | 结果 | 证据级别 |
 |---|---|---|
@@ -17,8 +18,9 @@
 | GLSL 450 → SPIR-V（构建期 `glslc --target-env=vulkan1.1 -Werror`） | 通过：vert 2,512 B / frag 7,776 B，嵌入二进制；push constant 偏移与 C++ `QuadConstants`（80 B）逐项一致 | 本机构建实测 |
 | 签名 Debug APK `NativeBitAndroidSpike.apk` | 通过：893,293 B；`zipalign -c -p 4` 与 `apksigner verify` 通过（v3 签名）；`aapt2 dump badging` 校验 minSdk 28 / targetSdk 35 / debuggable / launcher / `native-code: 'arm64-v8a' 'x86_64'` | 本机构建实测 |
 | 构建可复现 | 两次构建得到的 `.so` 与 APK SHA-256 逐字节一致（APK 一致的前提是同一把 `_build` debug keystore） | 本机构建实测 |
-| Vulkan 1.1 设备、9 点像素（≤ 2 LSB）、FNV-1a64、WorkbenchApp 两帧在 Android 上的运行 | **未验证**（本机无 Android 设备，也不装 MoltenVK） | 待协调者 `--run-emu` |
-| APK 安装、`SpikeActivity` 启动、Choreographer/Surface/IME 骨架 | **未验证** | 待协调者 `--run-emu` |
+| Vulkan 1.1 离屏 9 点像素、FNV-1a64、WorkbenchApp 两帧（100k 行） | **通过**：`SwiftShader Device (LLVM 10.0.0)` `vk_api=1.3.0` `R8G8B8A8_SRGB`，**9 点全部 0 LSB 偏差**（`fnv1a64=64ad9c79742a5217`），`moonbit_init` `0.007–0.010 ms`，`WorkbenchApp` `2160×1440` 两帧（52 quad / 5 层 clip）CLI 与 APK 读回哈希逐字节一致 | Android 14 `arm64-v8a` 模拟器实跑 |
+| APK 安装、`SpikeActivity` 启动、`Choreographer` / `SurfaceView` / `InputConnection` | **通过**：`ANDROID_APK_SELFTEST_OK`、`choreographer_frames=30`、`surface=1240x1453`、`ime_editor=true`、自测后进程存活 | Android 14 `arm64-v8a` 模拟器实跑 |
+| 实体 GPU（Adreno/Mali）性能与 `VkSwapchainKHR` 在屏呈现 | **未验证**（模拟器为软件 SwiftShader） | 留待 Phase 5 真机 |
 
 ## 1. 最低 API 级别：API 28
 
@@ -114,17 +116,24 @@
   输出的结果行格式为 `ANDROID_APK_SELFTEST_OK|FAIL choreographer_frames=… surface=WxH ime_editor=true native_code=… native_ms=… <native 摘要>`，同时写到三处：logcat（tag `NativeBitSpike`）、`getExternalFilesDir(null)/selftest.txt`、`getFilesDir()/selftest.txt`。最后把 Surface 涂成绿色（OK）或红色（FAIL）。
 - **native 摘要字段**：`abi`、`min_api`、`sdk`、`device`、`gpu`、`type`、`vk_api`、`vk_instance`、`driver`、`vendor`、`format`、`versions=1,1,1,1,1,1`、`u64=fedcba9876543210`、`fixture`、`size`、`packet_bytes`、9 点像素、`fnv1a64`、`fx_vk_ms`、`wb=0`、`wb_frames=2/2`、`wb_rows=100000`、`wb_dark_after=0`、`wb_caps`/`wb_shell`/`wb_mod`，以及每帧的 `wb_f<i>=WxH/bytes/cmds/quads/drawn/shapes_skipped/clip_depth/sidecar/vk_ms/rgba_fnv`。CLI 以 `ANDROID_VULKAN_CLI_OK` / `_FAIL` 为前缀输出同一份摘要。
 
-## 7. `--run-emu` 流程（已实现，未实跑）
+## 7. `--run-emu` 在 Android 14 `arm64-v8a` 模拟器上的实跑证据
 
-1. 要求恰好一台 `adb devices` 处于 `device` 状态（多台时用 `--serial` 指定）；没有设备时打印明确的 FAIL 后退出。脚本**从不启动或关闭模拟器**（本机已确认没有设备时的退出路径）。
-2. 等待 `sys.boot_completed=1`，记录设备属性（model/release/sdk/abi/`ro.hardware.vulkan`）。按 `ro.product.cpu.abi` 选择对应 ABI 的 CLI，`adb push` 到 `/data/local/tmp/`，运行并断言 `ANDROID_VULKAN_CLI_OK`，结束后删除。
-3. `adb install -r`、`am force-stop`，清除旧的 `selftest.txt` 与 logcat，然后 `am start -W -n dev.nativebit.androidspike/.SpikeActivity`。在 120 s 内轮询三个来源：logcat、`run-as … cat files/selftest.txt`（APK 为 debuggable）、`/sdcard/Android/data/…/selftest.txt`。断言拿到 `ANDROID_APK_SELFTEST_OK` 且 `pidof` 显示进程仍在；失败时打印 crash buffer。
-4. 收尾：`am force-stop` + `adb uninstall`。成功时输出 `ANDROID_SPIKE_EMU_OK`，并写入 `_build/android_spike/emu_summary.json`。
+在合入 `main` 后，于本机无头启动 `aosp-sandbox-34`（`-no-window -no-audio -no-boot-anim -gpu swiftshader_indirect`）实跑 `python3 scripts/build_android_spike.py --run-emu`，CLI 与 APK 两条路径全部一次通过：
 
-## 8. 未验证项与风险
+- **模拟器属性**：`Android/sdk_phone64_arm64/emu64a:14/UE1A.230829.036.A1/11228894:userdebug/test-keys`，`sdk=34`，`abi=arm64-v8a`，`ro.hardware.vulkan=ranchu`。
+- **Vulkan 设备**：`SwiftShader Device (LLVM 10.0.0)`（`type=cpu`，`vk_api=1.3.0`，`vk_instance=1.3`，格式 `R8G8B8A8_SRGB`）。
+- **160×120 NBFP v1 样张 9 点像素读回（与 Windows D3D11 WARP 与 macOS Metal 全部 0 LSB 偏差）**：
+  - `clear=(34,54,78,255)`、`body=(220,88,40,255)`、`corner=(34,54,78,255)`、`blend=(162,120,178,255)`、`soft=(29,47,69,255)`、`sharp=(29,46,68,255)`、`clip_in=(40,180,100,255)`、`clip_out=(34,54,78,255)`、`pop=(200,170,30,255)`
+  - `versions=1,1,1,1,1,1`，`u64=fedcba9876543210`，CLI 与 APK 的 `fnv1a64` 逐字节一致为 `64ad9c79742a5217`（与 WARP 的 `5d0653d7dec553f4` 仅在非采样边缘亚像素存在软件光栅化舍入差异）。
+  - 样张软件 Vulkan 渲染耗时：CLI `fx_vk_ms=43.121 ms` / APK `fx_vk_ms=45.523 ms`（SwiftShader CPU 路径，不代表真机 GPU）。
+- **真实 `WorkbenchApp`（100,000 行 `VirtualList` + `ToggleTheme`）**：
+  - `moonbit_init_ms=0.007 ms`（APK）/ `0.010 ms`（CLI）；`wb_frames=2/2`，`wb_rows=100000`，`wb_dark_after=0`。
+  - Frame 0 & Frame 1（`2160×1440`，`11,008 B`，238 cmds / 52 quads / 72 `DrawShape` 跳过 / 5 层 clip）在 CLI 与 APK 中均产出逐字节一致的读回哈希：`rgba_fnv=418cba166ce729d1` 与 `2e2673155cd717cd`；SwiftShader CPU 渲染耗时 `21.9–40.9 ms`（不代表真机 GPU）。
+- **APK 宿主骨架**：`ANDROID_APK_SELFTEST_OK choreographer_frames=30 surface=1240x1453 ime_editor=true native_code=0 native_ms=171`，`APK process alive after self-test: 1`，`ANDROID_SPIKE_EMU_OK`。
 
-- **全部运行期数据未实测**，包括：Vulkan 设备与驱动、9 点像素是否在 2 LSB 内、Vulkan FNV-1a64 是否等于 WARP 的 `5d0653d7dec553f4`（预期可能因驱动的浮点实现不同而不等，判据以 9 点容差为准）、离屏首帧耗时、APK 启动、Choreographer 计帧、IME 骨架。由协调者合入后在 `aosp-sandbox-34` 上用 `--run-emu` 补齐。
-- 模拟器的 Vulkan 实现（gfxstream 宿主 GPU 转译或 SwiftShader）不代表真机 GPU；真机数据与性能（首帧/滚动耗时、GC 抖动）仍属 P-AND-1 待办。
-- 本线没有 MoonBit 单元测试：`foreign_library` 的 extern 只能在 Android 上解析，任何主机上的 native `moon test` 都会链接失败（`examples/ios_probe` 同样如此，CI 不对这类包跑 `moon test`）。夹具与已由 `win_warp_probe_wbtest.mbt` 覆盖的 WARP 夹具逐行一致；真正的验证是 `--run-emu` 的端到端断言。
+## 8. 剩余未验证项与风险
+
+- **实体 GPU 与在屏呈现**：模拟器 Vulkan 运行在软件 `SwiftShader` 上，耗时不可当作真机性能；真机 Adreno/Mali GPU 帧耗时、`VkSwapchainKHR` 生命周期（旋转/后台/表面丢失重建）与真实中文 IME/TalkBack 均留待 Phase 5。
+- 本线没有 MoonBit 单元测试：`foreign_library` 的 extern 只能在 Android 上解析，任何主机上的 native `moon test` 都会链接失败（`examples/ios_probe` 同样如此，CI 不对这类包跑 `moon test`）。夹具与已由 `win_warp_probe_wbtest.mbt` 覆盖的 WARP 夹具逐行一致，并已通过 Android 14 `--run-emu` 端到端断言。
 - `.so` 体积由 MoonBit 整程序代码主导（`.text` 约 0.9 MB）。若 Phase 5 要压缩体积，需要评估 MoonBit 侧的 DCE / `-Os` / LTO，这属于 Phase 5 的工作。
 - APK 只做 debug 签名（v3）。生产签名、Play 上架所需的 AAB、`extractNativeLibs=false` + 16 KB 对齐的未压缩存储方案都未评估。

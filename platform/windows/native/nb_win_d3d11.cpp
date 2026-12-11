@@ -125,7 +125,7 @@ float4 unpack_rgba(uint c) {
                 float((c >> 16) & 255u), float(c >> 24)) / 255.0;
 }
 float linear_ch(float c) {
-  return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+  return c <= 0.04045 ? c / 12.92 : pow(max((c + 0.055) / 1.055, 0.0), 2.4);
 }
 float3 linear_rgb(float3 c) {
   return float3(linear_ch(c.r), linear_ch(c.g), linear_ch(c.b));
@@ -173,7 +173,7 @@ float4 ps_glyph(Varying input) : SV_Target {
   float4 fg = unpack_rgba(q.fill);
   float3 rgb = linear_rgb(fg.rgb);
   float gamma = lerp(0.46, 1.0, smoothstep(0.0, 0.5, dot(rgb, float3(0.2126, 0.7152, 0.0722))));
-  float a = pow(texel.r, gamma) * fg.a * opacity;
+  float a = pow(max(texel.r, 0.0), gamma) * fg.a * opacity;
   return float4(rgb * a, a);
 }
 float4 ps_icon(Varying input) : SV_Target {

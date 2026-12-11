@@ -438,30 +438,11 @@ jobs:
       - name: moon update
         run: moon update
 
-      - name: Build libnb_host_macos.a (-fobjc-arc)
-        run: |
-          mkdir -p _build/macos
-          /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -c platform/macos/native/nb_host_macos.m -o _build/macos/nb_host_macos.o
-          /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -c platform/macos/native/nb_text_atlas.m -o _build/macos/nb_text_atlas.o
-          /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -c platform/macos/native/nb_metal_renderer.m -o _build/macos/nb_metal_renderer.o
-          /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -c platform/macos/native/nb_window_macos.m -o _build/macos/nb_window_macos.o
-          rm -f _build/macos/libnb_host_macos.a
-          /usr/bin/libtool -static -o _build/macos/libnb_host_macos.a _build/macos/nb_host_macos.o _build/macos/nb_text_atlas.o _build/macos/nb_metal_renderer.o _build/macos/nb_window_macos.o
+      - name: Build libnb_host_macos.a + run Apple-shared smoke, F3 key norm & AX bridge tests (-fobjc-arc)
+        run: ./scripts/build_macos_host.sh --run-tests
 
-      - name: Run macOS host F3 key normalization & P3.5 AX bridge tests (-fobjc-arc)
-        run: |
-          /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -I. \
-            platform/macos/native/tests/test_f3_key_norm.m \
-            _build/macos/nb_host_macos.o _build/macos/nb_text_atlas.o _build/macos/nb_metal_renderer.o \
-            -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework UniformTypeIdentifiers \
-            -o _build/macos/test_f3_key_norm
-          _build/macos/test_f3_key_norm
-          /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -O2 -I. \
-            platform/macos/native/tests/test_ax_bridge.m \
-            _build/macos/nb_host_macos.o _build/macos/nb_text_atlas.o _build/macos/nb_metal_renderer.o \
-            -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework UniformTypeIdentifiers \
-            -o _build/macos/test_ax_bridge
-          _build/macos/test_ax_bridge
+      - name: Phase 4 P4.2 apple-shared-purity gate (zero AppKit + iphonesimulator -Werror)
+        run: python3 scripts/check_apple_shared_purity.py --build-iossim
 
       - name: moon check (full macOS workspace)
         run: moon check --deny-warn
@@ -480,3 +461,25 @@ jobs:
 
       - name: Run Phase 3 PR CI deterministic benchmark & all 13 --script gates
         run: python3 bench/run_bench.py --mode ci --skip-wasm
+
+  # Phase 4 P4.0c Windows x64 MSVC + headless D3D11 WARP probe (`docs/phase4-spec.md` §2.3 W-P1).
+  windows-warp-probe:
+    name: windows-warp-probe (windows-latest)
+    runs-on: windows-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: Setup x64 MSVC dev env
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: moon update
+        run: moon update
+
+      - name: Build & run headless D3D11 WARP probe (MSVC cl.exe + deterministic double-run)
+        run: python scripts/build_win_warp_probe.py --compiler cl

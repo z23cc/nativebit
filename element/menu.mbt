@@ -364,9 +364,10 @@ pub fn encode_menu_snapshot(
         }
         match sc.owner {
           System => {
-            if sc.modifiers != @engine.mod_meta {
+            if sc.modifiers != @engine.mod_meta &&
+              sc.modifiers != @engine.mod_ctrl {
               raise InvalidShortcut(
-                i, "system shortcut must use Cmd-only modifier",
+                i, "system shortcut must use single primary modifier (Meta or Ctrl)",
               )
             }
             let kb = @utf8.encode(sc.key)
@@ -526,8 +527,10 @@ pub fn decode_menu_snapshot(
       }
       None
     } else if sc_sys {
-      if key_mods != @engine.mod_meta {
-        raise InvalidShortcut(i, "system shortcut must use Cmd-only modifier")
+      if key_mods != @engine.mod_meta && key_mods != @engine.mod_ctrl {
+        raise InvalidShortcut(
+          i, "system shortcut must use single primary modifier (Meta or Ctrl)",
+        )
       }
       let kb = @utf8.encode(key_str)
       let norm_b = match normalize_system_shortcut_key_byte(kb) {

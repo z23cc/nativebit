@@ -52,6 +52,8 @@ pub fn palette_list_key(UInt64, String) -> UInt64
 
 pub fn parse_chord(String) -> UInt32?
 
+pub fn parse_chord_with_primary(String, UInt32) -> UInt32?
+
 pub fn[Msg] roving(@element.Element[Msg], UInt32) -> @element.Element[Msg]
 
 pub fn[Msg] roving_both(@element.Element[Msg]) -> @element.Element[Msg]

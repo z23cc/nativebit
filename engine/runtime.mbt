@@ -317,8 +317,8 @@ pub fn Scene::apply_key(
   if (modifiers & (mod_ctrl | mod_alt | mod_meta)) != 0U {
     return false
   }
-  // Tab chord: macOS virtual keycode 48 or logical "\t"
-  if keycode != 48U && unmod_chars != "\t" {
+  // Tab chord: NB virtual key `vk_tab` or logical "\t"
+  if keycode != vk_tab && unmod_chars != "\t" {
     return false
   }
   guard self.is_valid(self.root) else { return false }

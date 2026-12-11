@@ -541,12 +541,7 @@ impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_cursor(
   self,
   cursor,
 ) {
-  let native_c : @macos_host.CursorKind = match cursor {
-    Arrow => Arrow
-    IBeam => IBeam
-    PointingHand => PointingHand
-  }
-  self.win.set_cursor(native_c)
+  self.win.set_cursor(cursor)
 }
 
 ///|
@@ -656,7 +651,7 @@ fn run_live_window() -> Unit raise {
   let mut last_display_tick : UInt64 = 0UL
   let mut next_frame_due_ns : UInt64 = 0UL
 
-  let process_batch_events = fn(batch : @macos_host.DispatchBatch) -> Bool {
+  let process_batch_events = fn(batch : @element.DispatchBatch) -> Bool {
     let now_ns = @macos_host.host_now_ns()
     let mut had_input = false
     for item in batch.items {

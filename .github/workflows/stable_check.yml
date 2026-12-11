@@ -19,8 +19,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     continue-on-error: false
     env:
-      PURE_CHECK_PATHS: nativebit.mbt cmd/main engine element base
-      PURE_TEST_PKGS: -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base
+      PURE_CHECK_PATHS: nativebit.mbt cmd/main engine element base examples/workbench_app
+      PURE_TEST_PKGS: -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app
     steps:
       - uses: actions/checkout@v4
 
@@ -89,6 +89,7 @@ jobs:
               "element/moon.pkg",
               "base/moon.pkg",
               "examples/web_preview/moon.pkg",
+              "examples/workbench_app/moon.pkg",
           ]
 
           for path in pure_manifests:
@@ -402,6 +403,23 @@ jobs:
           console.log("wasm-gc Node smoke PASS:", { n0, c0: c0.toString(16), c1: c1.toString(16), ticks, n2 });
           JS
           python3 bench/run_bench.py --mode ci --skip-native
+
+      - name: Phase 4 W0 core-semantic-purity gate
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 scripts/check_core_semantic_purity.py
+
+      - name: Setup MSVC dev env for Windows wire-abi-parity
+        if: matrix.os == 'windows-latest'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Phase 4 W0 wire-abi-parity gate (C11 _Static_assert + offsetof + MoonBit constants)
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            python scripts/check_wire_abi_parity.py
+          else
+            python3 scripts/check_wire_abi_parity.py
+          fi
+        shell: bash
 
   # macOS native host static library (-fobjc-arc) and demo gates.
   macos-host:

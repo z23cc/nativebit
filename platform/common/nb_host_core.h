@@ -1,0 +1,257 @@
+#ifndef NATIVEBIT_HOST_CORE_H
+#define NATIVEBIT_HOST_CORE_H
+
+// Minimal cross-platform C host boundary (`docs/phase4-spec.md` §2.2).
+// Only declares APIs verified or required across native hosts (macOS, Windows, iOS).
+// Borrowed packet/string buffers passed from MoonBit are valid strictly for the duration of the call.
+
+#include "nb_wire.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Startup protocol version handshake (`docs/phase4-spec.md` §2.2).
+// Writes out6 = [NB_FRAME_VERSION, NB_SIDECAR_VERSION, NB_EVENT_RING_VERSION,
+//                NB_DISPATCH_LEDGER_VERSION, NB_AX_VERSION, NB_WIRE_ABI_VERSION].
+// Returns 1 on success, 0 on NULL argument.
+int32_t nb_host_protocol_versions(uint32_t *out6);
+
+// Opaque AppContext lifecycle, render caps (Group 1), shell caps (Group 2), & primary modifier.
+int64_t nb_host_app_create(void);
+void nb_host_app_destroy(int64_t app_handle);
+uint32_t nb_host_app_caps(int64_t app_handle);
+uint32_t nb_host_shell_caps(int64_t app_handle);
+uint32_t nb_host_primary_mod(int64_t app_handle);
+
+uint32_t nb_host_app_font_epoch(int64_t app_handle);
+uint32_t nb_host_app_bump_font_epoch(int64_t app_handle);
+uint32_t nb_host_app_icon_epoch(int64_t domain_or_app_handle);
+uint32_t nb_host_app_bump_icon_epoch(int64_t domain_or_app_handle);
+int32_t nb_host_app_configure_atlas(int64_t app_handle, int32_t atlas_dim, int32_t max_pages);
+uint32_t nb_host_app_atlas_evictions(int64_t app_handle);
+int32_t nb_host_app_shape_count(int64_t domain_or_app_handle);
+int32_t nb_host_app_icon_count(int64_t domain_or_app_handle);
+
+// Scale-independent logical `pt` whole-paragraph shaper (zero UVs exported)
+uint32_t nb_host_shape_paragraph(
+    int64_t app_handle,
+    const uint16_t *utf16,
+    int32_t utf16_len,
+    float font_size_pt,
+    float max_w_pt,
+    uint32_t *out_meta,
+    float *out_size);
+int32_t nb_host_shape_read_lines(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t *out_ints,
+    float *out_floats,
+    int32_t capacity);
+void nb_host_release_shape(int64_t app_handle, uint32_t shape_id);
+void nb_host_release_shape_epoch(
+    int64_t domain_or_app_handle,
+    uint32_t shape_id,
+    uint32_t expected_font_epoch);
+int32_t nb_host_shape_caret_x(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    int32_t abs_utf16,
+    float *out_x_pt);
+int32_t nb_host_shape_utf16_for_x(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    float x_pt,
+    int32_t *out_utf16);
+int32_t nb_host_shape_glyph_utf16_for_x(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    float x_pt,
+    int32_t *out_utf16);
+
+// Platform-independent R8 icon atlas registration & atomic epoch-checked release
+uint32_t nb_host_register_r8_icon(
+    int64_t domain_or_app_handle,
+    int32_t width_px,
+    int32_t height_px,
+    const uint8_t *alpha_bytes,
+    int32_t alpha_len,
+    uint32_t *out_epoch);
+void nb_host_release_icon(
+    int64_t domain_or_app_handle,
+    uint32_t icon_id,
+    uint32_t expected_epoch);
+
+// Offscreen sRGB render target for headless CI pixel verification & `--snap`
+int64_t nb_host_offscreen_create(int64_t app_handle, int32_t width_px, int32_t height_px);
+void nb_host_offscreen_destroy(int64_t target_handle);
+int32_t nb_host_offscreen_submit(
+    int64_t target_handle,
+    const uint8_t *packet_bytes,
+    int32_t packet_len);
+int32_t nb_host_offscreen_submit_ext(
+    int64_t target_handle,
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len);
+uint32_t nb_host_offscreen_read_pixel(int64_t target_handle, int32_t x_px, int32_t y_px);
+int32_t nb_host_offscreen_read_rgba(int64_t target_handle, uint8_t *out_rgba, int32_t out_cap);
+int32_t nb_host_offscreen_save_png(
+    int64_t target_handle,
+    const uint8_t *path_utf8,
+    int32_t path_len);
+
+// Monotonic host clocks & stdout flush
+uint64_t nb_host_now_ns(void);
+uint64_t nb_host_double_click_interval_ns(void);
+void nb_host_flush_stdout(void);
+
+// Core window lifecycle, metrics, & frame submission
+int64_t nb_host_window_create(
+    int64_t app_handle,
+    const uint8_t *title_utf8,
+    int32_t title_len,
+    int32_t width_pt,
+    int32_t height_pt);
+int64_t nb_host_window_create_ex(
+    int64_t app_handle,
+    uint32_t role,
+    uint32_t domain_policy,
+    uint32_t owner_window_id,
+    const uint8_t *title_utf8,
+    int32_t title_len,
+    int32_t width_pt,
+    int32_t height_pt);
+void nb_host_window_destroy(int64_t window_handle);
+void nb_host_window_show(int64_t window_handle);
+uint32_t nb_host_window_id(int64_t window_handle);
+int64_t nb_host_window_resource_domain(int64_t window_handle);
+int32_t nb_host_window_is_key(int64_t window_handle);
+uint32_t nb_host_window_metrics_gen(int64_t window_handle);
+int32_t nb_host_window_get_metrics(
+    int64_t window_handle,
+    int32_t *out_px_wh,
+    float *out_scale);
+int32_t nb_host_window_submit(
+    int64_t window_handle,
+    const uint8_t *packet_bytes,
+    int32_t packet_len);
+int32_t nb_host_window_submit_ext(
+    int64_t window_handle,
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len);
+void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind);
+void nb_host_window_set_frame_demand(int64_t window_handle, int32_t active);
+
+// Sequenced 64-bit dispatch ledger & explicit focus-barrier acknowledgment
+int32_t nb_host_poll_events(
+    int64_t app_handle,
+    int32_t wait_ms,
+    uint8_t *out_buf,
+    int32_t out_cap);
+int32_t nb_host_peek_dispatch(
+    int64_t app_handle,
+    int32_t wait_ms,
+    NbDispatchEntry *out_entries,
+    int32_t max_entries);
+void nb_host_consume_dispatch_entry(
+    int64_t app_handle,
+    uint32_t channel,
+    uint64_t payload_handle);
+int32_t nb_host_poll_dispatch(
+    int64_t app_handle,
+    int32_t wait_ms,
+    NbDispatchEntry *out_entries,
+    int32_t max_entries);
+int32_t nb_host_take_event_group(
+    int64_t app_handle,
+    uint64_t group_handle,
+    uint8_t *out_buf,
+    int32_t out_cap,
+    int32_t *out_required_bytes);
+int32_t nb_host_take_host_command(
+    int64_t app_handle,
+    uint64_t cmd_handle,
+    uint32_t *out_meta4,
+    uint64_t *out_u64,
+    float *out_xy2,
+    uint8_t *out_str_buf,
+    int32_t str_cap,
+    int32_t *out_str_bytes);
+void nb_host_ack_barrier(int64_t app_handle, uint64_t acked_serial);
+void nb_host_retire_barrier(int64_t app_handle, uint64_t exact_serial);
+
+// Dual-channel IME synchronization & spill retrieval
+uint64_t nb_host_window_ime_edit_seq(int64_t window_handle);
+void nb_host_window_sync_ime_model(
+    int64_t window_handle,
+    int32_t ime_active,
+    uint32_t ime_session_id,
+    uint64_t confirmed_edit_seq,
+    const uint16_t *text_utf16,
+    int32_t text_u16_len,
+    int32_t sel_start_u16,
+    int32_t sel_len_u16,
+    int32_t marked_start_u16,
+    int32_t marked_len_u16);
+void nb_host_window_sync_ime_geometry(
+    int64_t window_handle,
+    uint32_t ime_session_id,
+    int32_t caret_utf16,
+    float caret_x_pt,
+    float caret_y_pt,
+    float caret_w_pt,
+    float caret_h_pt,
+    int32_t invalidate_coords);
+void nb_host_window_discard_ime(int64_t window_handle, uint32_t ime_session_id);
+int32_t nb_host_ime_spill_info(
+    int64_t app_handle,
+    uint64_t spill_id,
+    int32_t *out_meta7);
+int32_t nb_host_ime_spill_take(
+    int64_t app_handle,
+    uint64_t spill_id,
+    uint16_t *out_utf16,
+    int32_t utf16_cap,
+    uint32_t *out_clauses3,
+    int32_t clause_cap);
+
+// Synchronous UTF-16 clipboard (active when NB_SHELLCAP_SYNC_CLIPBOARD is set)
+int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len);
+int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
+
+// On-demand NBAX v1 accessibility bridge
+int32_t nb_host_window_ax_is_active(int64_t window_handle);
+int32_t nb_host_window_ax_check_inactivity(int64_t window_handle, uint64_t now_ns);
+int32_t nb_host_window_ax_stage_value_chunk(
+    int64_t window_handle,
+    uint32_t rev,
+    uint64_t packed_id,
+    uint32_t offset_cu,
+    const uint16_t *utf16_ptr,
+    uint32_t len_cu,
+    uint32_t total_cu);
+int32_t nb_host_window_publish_ax_snapshot(
+    int64_t window_handle,
+    const uint8_t *bytes,
+    int32_t byte_len);
+int32_t nb_host_take_ax_action(
+    int64_t app_handle,
+    uint64_t action_handle,
+    uint32_t *out_meta3,
+    uint64_t *out_packed_id,
+    uint8_t *out_utf8_buf,
+    int32_t utf8_cap,
+    int32_t *out_utf8_bytes);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // NATIVEBIT_HOST_CORE_H

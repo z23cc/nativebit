@@ -235,35 +235,32 @@ fn Scene::cold_group_mode(self : Scene, slot : Int32) -> UInt32 {
 ///|
 /// Function keys always classified under `chord_tag_key` regardless of `unmod_chars`.
 fn is_function_keycode(kc : UInt32) -> Bool {
-  match kc {
-    36U
-    | 48U
-    | 51U
-    | 53U
-    | 76U
-    | 96U
-    | 97U
-    | 98U
-    | 99U
-    | 100U
-    | 101U
-    | 103U
-    | 109U
-    | 111U
-    | 115U
-    | 116U
-    | 117U
-    | 118U
-    | 119U
-    | 120U
-    | 121U
-    | 122U
-    | 123U
-    | 124U
-    | 125U
-    | 126U => true
-    _ => false
-  }
+  kc == vk_return ||
+  kc == vk_tab ||
+  kc == vk_backspace ||
+  kc == vk_escape ||
+  kc == vk_keypad_enter ||
+  kc == vk_f5 ||
+  kc == vk_f6 ||
+  kc == vk_f7 ||
+  kc == vk_f3 ||
+  kc == vk_f8 ||
+  kc == vk_f9 ||
+  kc == vk_f11 ||
+  kc == vk_f10 ||
+  kc == vk_f12 ||
+  kc == vk_home ||
+  kc == vk_page_up ||
+  kc == vk_forward_delete ||
+  kc == vk_f4 ||
+  kc == vk_end ||
+  kc == vk_f2 ||
+  kc == vk_page_down ||
+  kc == vk_f1 ||
+  kc == vk_left ||
+  kc == vk_right ||
+  kc == vk_down ||
+  kc == vk_up
 }
 
 ///|
@@ -281,7 +278,7 @@ pub fn normalize_chord(
   }
   let m = mods & 0xFU
   if is_function_keycode(keycode) {
-    let nk = if keycode == 76U { 36U } else { keycode }
+    let nk = if keycode == vk_keypad_enter { vk_return } else { keycode }
     return m | (chord_tag_key << 4) | (nk << 8)
   }
   if unmod_chars.length() == 1 {
@@ -308,20 +305,24 @@ pub fn chord_char(mods : UInt32, ch : Char) -> UInt32 {
 }
 
 ///|
-/// Construct a normalized keycode binding (rejects Tab `48U` and synthetic `0xFFFFFFFFU`).
+/// Construct a normalized keycode binding (rejects Tab `vk_tab` and synthetic `0xFFFFFFFFU`).
 pub fn chord_key(mods : UInt32, keycode : UInt32) -> UInt32 {
-  if keycode == 48U || keycode == key_code_synthetic_ime {
+  if keycode == vk_tab || keycode == key_code_synthetic_ime {
     return 0U
   }
-  let nk = if keycode == 76U { 36U } else { keycode & 0x00FFFFFFU }
+  let nk = if keycode == vk_keypad_enter {
+    vk_return
+  } else {
+    keycode & 0x00FFFFFFU
+  }
   (mods & 0xFU) | (chord_tag_key << 4) | (nk << 8)
 }
 
 ///|
-/// Unified Cancel chord: strictly unmodified Esc (`KEY(53)`) or exact `meta + '.'` (`CHAR('.')`).
+/// Unified Cancel chord: strictly unmodified Esc (`vk_escape`) or exact `meta + '.'` (`CHAR('.')`).
 /// Never matches `Cmd+Shift+.` or `Shift+Esc`.
 pub fn is_cancel_chord(chord : UInt32) -> Bool {
-  let esc_chord = (chord_tag_key << 4) | (53U << 8)
+  let esc_chord = (chord_tag_key << 4) | (vk_escape << 8)
   let cmd_dot_chord = mod_meta | (chord_tag_char << 4) | (46U << 8)
   chord == esc_chord || chord == cmd_dot_chord
 }
@@ -363,7 +364,7 @@ pub fn FrameArena::set_keymap_bindings(
   if idx < 0 || idx >= self.kinds.length() || bindings.is_empty() {
     return
   }
-  let tab_base = (chord_tag_key << 4) | (48U << 8)
+  let tab_base = (chord_tag_key << 4) | (vk_tab << 8)
   let cold = self.ensure_cold()
   let start = cold.keymap_chords.length()
   let mut count = 0
@@ -1139,34 +1140,36 @@ pub fn Scene::apply_roving_arrow(
     return false
   }
   let mode = self.cold_group_mode(g)
-  let delta = match keycode {
-    123U =>
-      if mode == focus_group_roving_h || mode == focus_group_roving_both {
-        -1
-      } else {
-        0
-      }
-    124U =>
-      if mode == focus_group_roving_h || mode == focus_group_roving_both {
-        1
-      } else {
-        0
-      }
-    126U =>
-      if mode == focus_group_roving_v || mode == focus_group_roving_both {
-        -1
-      } else {
-        0
-      }
-    125U =>
-      if mode == focus_group_roving_v || mode == focus_group_roving_both {
-        1
-      } else {
-        0
-      }
-    115U => -2 // Home
-    119U => 2 // End
-    _ => 0
+  let delta = if keycode == vk_left {
+    if mode == focus_group_roving_h || mode == focus_group_roving_both {
+      -1
+    } else {
+      0
+    }
+  } else if keycode == vk_right {
+    if mode == focus_group_roving_h || mode == focus_group_roving_both {
+      1
+    } else {
+      0
+    }
+  } else if keycode == vk_up {
+    if mode == focus_group_roving_v || mode == focus_group_roving_both {
+      -1
+    } else {
+      0
+    }
+  } else if keycode == vk_down {
+    if mode == focus_group_roving_v || mode == focus_group_roving_both {
+      1
+    } else {
+      0
+    }
+  } else if keycode == vk_home {
+    -2
+  } else if keycode == vk_end {
+    2
+  } else {
+    0
   }
   if delta == 0 {
     return false

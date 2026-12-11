@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Phase 4 Wave 0 CI Gate: `wire-abi-parity` (`docs/phase4-spec.md` §2.2).
+
+1. Compiles `platform/common/nb_wire.h` using the host C compiler (`clang`, `gcc`, or MSVC `cl`)
+   verifying all `NB_STATIC_ASSERT` sizes and critical `offsetof` field layouts.
+2. Parses C constants from `platform/common/nb_wire.h` and cross-checks exact numeric parity
+   against MoonBit `pub let` constants in `engine/` and `element/`.
+"""
+
+from __future__ import annotations
+
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+WIRE_H = REPO_ROOT / "platform" / "common" / "nb_wire.h"
+
+C_PROBE_SOURCE = r'''
+#include <stddef.h>
+#include <stdio.h>
+#include "platform/common/nb_wire.h"
+
+NB_STATIC_ASSERT(offsetof(NbFrameHeader, magic) == 0, "FrameHeader.magic");
+NB_STATIC_ASSERT(offsetof(NbFrameHeader, scale_factor) == 24, "FrameHeader.scale_factor");
+NB_STATIC_ASSERT(offsetof(NbFrameHeader, total_bytes) == 44, "FrameHeader.total_bytes");
+NB_STATIC_ASSERT(offsetof(NbQuad, fill_rgba) == 32, "NbQuad.fill_rgba");
+NB_STATIC_ASSERT(offsetof(NbQuad, shadow_offset_y) == 52, "NbQuad.shadow_offset_y");
+NB_STATIC_ASSERT(offsetof(NbQuad, shadow_offset_x) == 56, "NbQuad.shadow_offset_x");
+NB_STATIC_ASSERT(offsetof(NbQuad, reserved) == 60, "NbQuad.reserved");
+NB_STATIC_ASSERT(offsetof(NbEventHeader, now_ns) == 8, "NbEventHeader.now_ns");
+NB_STATIC_ASSERT(offsetof(NbSidecarHeader, required_caps) == 12, "NbSidecarHeader.required_caps");
+NB_STATIC_ASSERT(offsetof(NbSidecarEntry, p) == 8, "NbSidecarEntry.p");
+NB_STATIC_ASSERT(offsetof(NbDispatchEntry, channel) == 8, "NbDispatchEntry.channel");
+NB_STATIC_ASSERT(offsetof(NbDispatchEntry, payload_handle) == 16, "NbDispatchEntry.payload_handle");
+NB_STATIC_ASSERT(offsetof(NbAxHeader, rev_flags) == 28, "NbAxHeader.rev_flags");
+NB_STATIC_ASSERT(offsetof(NbAxNodeRecord, flags) == 56, "NbAxNodeRecord.flags");
+NB_STATIC_ASSERT(offsetof(NbAxNodeRecord, value_total_cu) == 68, "NbAxNodeRecord.value_total_cu");
+
+int main(void) {
+  printf("NB_WIRE_ABI_OK\n");
+  return 0;
+}
+'''
+
+
+def eval_c_uint(expr: str) -> int | None:
+    expr = expr.split("//")[0].strip()
+    expr = re.sub(r"\b(\d+|0x[0-9a-fA-F]+)[uUlL]+\b", r"\1", expr)
+    if re.fullmatch(r"[0-9xXa-fA-F\s()<>|&+\-]+", expr):
+        try:
+            return int(eval(expr, {"__builtins__": {}}, {}))
+        except Exception:
+            return None
+    return None
+
+
+def parse_c_macros(path: pathlib.Path) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^\s*#define\s+(NB_[A-Z0-9_]+)\s+(.+)$", line)
+        if m:
+            val = eval_c_uint(m.group(2))
+            if val is not None:
+                out[m.group(1)] = val
+    return out
+
+
+def parse_mbt_uint_lets(paths: list[pathlib.Path]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for p in paths:
+        for line in p.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^\s*pub\s+let\s+([a-z0-9_]+)\s*:\s*(?:UInt32|Int32)\s*=\s*(.+)$", line)
+            if m:
+                val = eval_c_uint(m.group(2))
+                if val is not None:
+                    out[m.group(1)] = val
+    return out
+
+
+def compile_and_run_c_probe() -> str:
+    with tempfile.TemporaryDirectory() as td:
+        td_path = pathlib.Path(td)
+        src = td_path / "wire_probe.c"
+        exe = td_path / ("wire_probe.exe" if os.name == "nt" else "wire_probe")
+        src.write_text(C_PROBE_SOURCE, encoding="utf-8")
+
+        if os.name == "nt":
+            cl = shutil.which("cl")
+            clang_cl = shutil.which("clang-cl")
+            gcc = shutil.which("gcc")
+            clang = shutil.which("clang")
+            if cl:
+                cmd = [
+                    cl,
+                    "/nologo",
+                    "/std:c11",
+                    "/W4",
+                    "/WX",
+                    f"/I{REPO_ROOT}",
+                    f"/Fo:{td_path}{os.sep}",
+                    str(src),
+                    f"/Fe:{exe}",
+                ]
+                compiler = "msvc-cl"
+            elif clang_cl:
+                cmd = [
+                    clang_cl,
+                    "/nologo",
+                    "/std:c11",
+                    "/W4",
+                    "/WX",
+                    f"/I{REPO_ROOT}",
+                    f"/Fo:{td_path}{os.sep}",
+                    str(src),
+                    f"/Fe:{exe}",
+                ]
+                compiler = "clang-cl"
+            elif clang:
+                cmd = [clang, "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{REPO_ROOT}", str(src), "-o", str(exe)]
+                compiler = "clang"
+            elif gcc:
+                cmd = [gcc, "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{REPO_ROOT}", str(src), "-o", str(exe)]
+                compiler = "gcc"
+            else:
+                raise RuntimeError("No C11 compiler (cl/clang-cl/clang/gcc) found on Windows PATH")
+        else:
+            cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+            if not cc:
+                raise RuntimeError("No C11 compiler (clang/gcc/cc) found on PATH")
+            cmd = [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{REPO_ROOT}", str(src), "-o", str(exe)]
+            compiler = pathlib.Path(cc).name
+
+        res = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"C11 compile failed ({compiler}):\n{res.stdout}\n{res.stderr}")
+        run_res = subprocess.run([str(exe)], cwd=REPO_ROOT, capture_output=True, text=True)
+        if run_res.returncode != 0 or "NB_WIRE_ABI_OK" not in run_res.stdout:
+            raise RuntimeError(f"C11 probe execution failed: {run_res.stdout}\n{run_res.stderr}")
+        return compiler
+
+
+def main() -> int:
+    compiler = compile_and_run_c_probe()
+    c_vals = parse_c_macros(WIRE_H)
+    mbt_vals = parse_mbt_uint_lets(
+        [
+            REPO_ROOT / "engine" / "events.mbt",
+            REPO_ROOT / "engine" / "packet_ext.mbt",
+            REPO_ROOT / "element" / "host_command.mbt",
+            REPO_ROOT / "element" / "ax_packet.mbt",
+        ]
+    )
+
+    parity_pairs = [
+        # Modifiers
+        ("NB_MOD_SHIFT", "mod_shift"),
+        ("NB_MOD_CTRL", "mod_ctrl"),
+        ("NB_MOD_ALT", "mod_alt"),
+        ("NB_MOD_META", "mod_meta"),
+        # NB Virtual Key Table v1
+        ("NB_VK_RETURN", "vk_return"),
+        ("NB_VK_TAB", "vk_tab"),
+        ("NB_VK_SPACE", "vk_space"),
+        ("NB_VK_BACKSPACE", "vk_backspace"),
+        ("NB_VK_ESCAPE", "vk_escape"),
+        ("NB_VK_KEYPAD_ENTER", "vk_keypad_enter"),
+        ("NB_VK_F1", "vk_f1"),
+        ("NB_VK_F2", "vk_f2"),
+        ("NB_VK_F3", "vk_f3"),
+        ("NB_VK_F4", "vk_f4"),
+        ("NB_VK_F5", "vk_f5"),
+        ("NB_VK_F6", "vk_f6"),
+        ("NB_VK_F7", "vk_f7"),
+        ("NB_VK_F8", "vk_f8"),
+        ("NB_VK_F9", "vk_f9"),
+        ("NB_VK_F10", "vk_f10"),
+        ("NB_VK_F11", "vk_f11"),
+        ("NB_VK_F12", "vk_f12"),
+        ("NB_VK_HOME", "vk_home"),
+        ("NB_VK_PAGE_UP", "vk_page_up"),
+        ("NB_VK_FORWARD_DELETE", "vk_forward_delete"),
+        ("NB_VK_END", "vk_end"),
+        ("NB_VK_PAGE_DOWN", "vk_page_down"),
+        ("NB_VK_LEFT", "vk_left"),
+        ("NB_VK_RIGHT", "vk_right"),
+        ("NB_VK_DOWN", "vk_down"),
+        ("NB_VK_UP", "vk_up"),
+        ("NB_KEY_CODE_SYNTHETIC_IME", "key_code_synthetic_ime"),
+        # Group 1 NBEX render caps
+        ("NB_CAP_NONE", "host_cap_none"),
+        ("NB_CAP_ROUNDED_CLIP", "host_cap_rounded_clip"),
+        ("NB_CAP_R8_ICON_ATLAS", "host_cap_r8_icon_atlas"),
+        ("NB_CAP_OFFSCREEN_SURFACE", "host_cap_offscreen_surface"),
+        # Group 2 Shell caps
+        ("NB_SHELLCAP_NONE", "shell_cap_none"),
+        ("NB_SHELLCAP_MULTI_WINDOW", "shell_cap_multi_window"),
+        ("NB_SHELLCAP_NATIVE_MENUBAR", "shell_cap_native_menubar"),
+        ("NB_SHELLCAP_AUX_PANEL", "shell_cap_aux_panel"),
+        ("NB_SHELLCAP_SYSTEM_FILE_DIALOG", "shell_cap_system_file_dialog"),
+        ("NB_SHELLCAP_HOVER_POINTER", "shell_cap_hover_pointer"),
+        ("NB_SHELLCAP_TOUCH_DIRECT", "shell_cap_touch_direct"),
+        ("NB_SHELLCAP_SOFT_KEYBOARD", "shell_cap_soft_keyboard"),
+        ("NB_SHELLCAP_SAFE_AREA_INSETS", "shell_cap_safe_area_insets"),
+        ("NB_SHELLCAP_SF_SYMBOLS", "shell_cap_sf_symbols"),
+        ("NB_SHELLCAP_SYNC_CLIPBOARD", "shell_cap_sync_clipboard"),
+        ("NB_SHELLCAP_RELIABLE_AX_DETECTION", "shell_cap_reliable_ax_detection"),
+    ]
+
+    mismatches: list[str] = []
+    for c_name, mbt_name in parity_pairs:
+        cv = c_vals.get(c_name)
+        mv = mbt_vals.get(mbt_name)
+        if cv is None:
+            mismatches.append(f"missing C macro {c_name} in nb_wire.h")
+        elif mv is None:
+            mismatches.append(f"missing MoonBit pub let {mbt_name}")
+        elif cv != mv:
+            mismatches.append(f"mismatch {c_name}={cv} vs {mbt_name}={mv}")
+
+    if mismatches:
+        print("WIRE_ABI_PARITY_FAIL:")
+        for m in mismatches:
+            print(f"  - {m}")
+        return 1
+
+    print(
+        f"WIRE_ABI_PARITY_PASS (compiler={compiler}, structs=9 _Static_assert + 15 offsetof, {len(parity_pairs)} C/MoonBit constants matched)"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

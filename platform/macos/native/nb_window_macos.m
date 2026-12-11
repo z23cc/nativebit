@@ -305,7 +305,6 @@ static void nb_event_append_scroll(
   (void)nb_ledger_push_event_group(app, win_id, 0U, 0ULL, NO, NO, buf);
 }
 
-static const uint32_t NB_KEY_CODE_SYNTHETIC_IME = 0xFFFFFFFFU;
 static const uint8_t NB_KEY_FLAG_COMPOSING_BEFORE = 1U;
 static const uint8_t NB_KEY_FLAG_SYNTHETIC_IME_ONLY = 2U;
 static const NSUInteger NB_MAX_EVENT_RECORD_BYTES = 65532U;

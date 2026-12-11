@@ -120,6 +120,9 @@ pub struct Runtime[State, Msg] {
   // P2.11 capability negotiation, bounded fallback, icon cache, and frozen Inspector snapshot
   priv mut host_caps : UInt32
   priv mut effective_caps : UInt32
+  // P4.0 shell/input capability negotiation & host primary editing modifier (kept distinct from NBEX render caps)
+  priv mut shell_caps : UInt32
+  priv mut primary_mod : UInt32
   priv mut icon_cap_downgraded_by_refresh : Bool
   priv mut unsupported_feature_halted : Bool
   priv mut last_submit_rejected : Bool
@@ -213,6 +216,8 @@ pub fn[State, Msg] Runtime::new(
     list_active_work: Map([]),
     host_caps: @engine.host_cap_none,
     effective_caps: @engine.host_cap_none,
+    shell_caps: shell_cap_macos_default,
+    primary_mod: @engine.mod_meta,
     icon_cap_downgraded_by_refresh: false,
     unsupported_feature_halted: false,
     last_submit_rejected: false,
@@ -327,6 +332,42 @@ pub fn[State, Msg] Runtime::effective_caps(
   self : Runtime[State, Msg],
 ) -> UInt32 {
   self.effective_caps
+}
+
+///|
+/// Configure host-declared shell & input capabilities (`shell_cap_*`, `docs/phase4-spec.md` §1.3).
+pub fn[State, Msg] Runtime::set_shell_caps(
+  self : Runtime[State, Msg],
+  caps : UInt32,
+) -> Unit {
+  if self.shell_caps != caps {
+    self.shell_caps = caps
+    self.scene.mark_dirty(@engine.dirty_view)
+  }
+}
+
+///|
+pub fn[State, Msg] Runtime::shell_caps(self : Runtime[State, Msg]) -> UInt32 {
+  self.shell_caps
+}
+
+///|
+/// Configure the host's primary editing modifier (`@engine.mod_meta` on macOS, `@engine.mod_ctrl` on Windows).
+/// Invalid values fall back to `@engine.mod_meta`.
+pub fn[State, Msg] Runtime::set_primary_mod(
+  self : Runtime[State, Msg],
+  mod_bit : UInt32,
+) -> Unit {
+  self.primary_mod = if mod_bit == @engine.mod_ctrl {
+    @engine.mod_ctrl
+  } else {
+    @engine.mod_meta
+  }
+}
+
+///|
+pub fn[State, Msg] Runtime::primary_mod(self : Runtime[State, Msg]) -> UInt32 {
+  self.primary_mod
 }
 
 ///|
@@ -2484,8 +2525,15 @@ fn[
                       }
                     } else if interps.is_empty() &&
                       modifiers == 0U &&
-                      (keycode == 116U || keycode == 121U) {
-                      let dir = if keycode == 116U { -1 } else { 1 }
+                      (
+                        keycode == @engine.vk_page_up ||
+                        keycode == @engine.vk_page_down
+                      ) {
+                      let dir = if keycode == @engine.vk_page_up {
+                        -1
+                      } else {
+                        1
+                      }
                       let page = self.ad_page_step(owner, ad, direction=dir)
                       let delta = if dir < 0 { -page } else { page }
                       consumed = self.apply_ad_step(
@@ -2791,11 +2839,12 @@ fn[
                       // (blocks Cmd+K, Esc, Return, Tab during active IME composition).
                       consumed = true
                     } else if phase is Down || phase is Repeat {
-                      // L2: Built-in TextInput Cmd+A/C/X/V via single-source normalize_chord
-                      let chord_a = @engine.chord_char(@engine.mod_meta, 'a')
-                      let chord_c = @engine.chord_char(@engine.mod_meta, 'c')
-                      let chord_x = @engine.chord_char(@engine.mod_meta, 'x')
-                      let chord_v = @engine.chord_char(@engine.mod_meta, 'v')
+                      // L2: Built-in TextInput primary-mod A/C/X/V via single-source normalize_chord
+                      let pmod = self.primary_mod
+                      let chord_a = @engine.chord_char(pmod, 'a')
+                      let chord_c = @engine.chord_char(pmod, 'c')
+                      let chord_x = @engine.chord_char(pmod, 'x')
+                      let chord_v = @engine.chord_char(pmod, 'v')
                       if chord == chord_a {
                         let proposed = cur_w.apply_select_all()
                         let _ = self.commit_text_edit(
@@ -2825,30 +2874,35 @@ fn[
                         }
                         consumed = true
                       } else if chord == chord_v {
-                        let (sel_s, sel_e) = cur_w.selection_range()
-                        let pasted = clipboard.get_text()
-                        if pasted.length() > 0 {
-                          let proposed = cur_w.apply_paste(
-                            pasted,
-                            multiline=cur_act.multiline,
-                          )
-                          let _ = self.commit_text_edit(
-                            owner,
-                            cur_act,
-                            cur_w,
-                            proposed,
-                            false,
-                            work_map,
-                            op_kind=Some(Paste),
-                            edit_bounds=Some((sel_s, sel_e, proposed.focus)),
-                          )
+                        if (self.shell_caps & shell_cap_sync_clipboard) != 0U {
+                          let (sel_s, sel_e) = cur_w.selection_range()
+                          let pasted = clipboard.get_text()
+                          if pasted.length() > 0 {
+                            let proposed = cur_w.apply_paste(
+                              pasted,
+                              multiline=cur_act.multiline,
+                            )
+                            let _ = self.commit_text_edit(
+                              owner,
+                              cur_act,
+                              cur_w,
+                              proposed,
+                              false,
+                              work_map,
+                              op_kind=Some(Paste),
+                              edit_bounds=Some((sel_s, sel_e, proposed.focus)),
+                            )
+                          }
                         }
                         consumed = true
                       } else if cur_act.multiline &&
-                        (keycode == 116U || keycode == 121U) &&
+                        (
+                          keycode == @engine.vk_page_up ||
+                          keycode == @engine.vk_page_down
+                        ) &&
                         (modifiers & (@engine.mod_ctrl | @engine.mod_meta)) ==
                         0U {
-                        // L1/L2 multiline PageUp (116) / PageDown (121) using editor's own
+                        // L1/L2 multiline PageUp / PageDown using editor's own
                         // viewport height and preserving sticky `goal_x_pt` (§3.1.3 & Probe 2).
                         let vh : Float = match self.scene.layout_rect(owner) {
                           Some(r) if r.h > 0.0 =>
@@ -2860,7 +2914,11 @@ fn[
                             }
                           _ => self.viewport_h_pt
                         }
-                        let dir = if keycode == 116U { -1 } else { 1 }
+                        let dir = if keycode == @engine.vk_page_up {
+                          -1
+                        } else {
+                          1
+                        }
                         let expand = (modifiers & @engine.mod_shift) != 0U
                         let proposed = self.with_text_shape(
                           owner,
@@ -2899,15 +2957,15 @@ fn[
             (self.scene.control_flags_of(fid) & @engine.ctrl_disabled) == 0U {
             if self.get_active_descendant_action(fid) is Some(ad) {
               if (phase is Down || phase is Repeat) && modifiers == 0U {
-                if keycode == 126U {
+                if keycode == @engine.vk_up {
                   consumed = self.apply_ad_step(
                     fid, ad, -1, work_map, list_active_work, host,
                   )
-                } else if keycode == 125U {
+                } else if keycode == @engine.vk_down {
                   consumed = self.apply_ad_step(
                     fid, ad, 1, work_map, list_active_work, host,
                   )
-                } else if keycode == 116U {
+                } else if keycode == @engine.vk_page_up {
                   let page = self.ad_page_step(fid, ad, direction=-1)
                   consumed = self.apply_ad_step(
                     fid,
@@ -2917,7 +2975,7 @@ fn[
                     list_active_work,
                     host,
                   )
-                } else if keycode == 121U {
+                } else if keycode == @engine.vk_page_down {
                   let page = self.ad_page_step(fid, ad, direction=1)
                   consumed = self.apply_ad_step(
                     fid, ad, page, work_map, list_active_work, host,
@@ -2927,7 +2985,10 @@ fn[
               if !consumed &&
                 phase is Down &&
                 modifiers == 0U &&
-                (keycode == 36U || keycode == 76U) {
+                (
+                  keycode == @engine.vk_return ||
+                  keycode == @engine.vk_keypad_enter
+                ) {
                 consumed = self.apply_ad_activate(
                   fid, ad, work_map, list_active_work, host,
                 )
@@ -2937,12 +2998,12 @@ fn[
               (phase is Down || phase is Repeat) &&
               modifiers == 0U &&
               (
-                keycode == 115U ||
-                keycode == 119U ||
-                keycode == 123U ||
-                keycode == 124U ||
-                keycode == 125U ||
-                keycode == 126U
+                keycode == @engine.vk_home ||
+                keycode == @engine.vk_end ||
+                keycode == @engine.vk_left ||
+                keycode == @engine.vk_right ||
+                keycode == @engine.vk_down ||
+                keycode == @engine.vk_up
               ) {
               if self.scene.apply_roving_arrow(
                   keycode,
@@ -2953,7 +3014,10 @@ fn[
                 consumed = true
               }
             }
-            if !consumed && phase is Down && modifiers == 0U && keycode == 49U {
+            if !consumed &&
+              phase is Down &&
+              modifiers == 0U &&
+              keycode == @engine.vk_space {
               match self.scene.action_ref(fid) {
                 Some((scope, slot)) =>
                   if self.pending_actions.dispatch_click(scope, slot)
@@ -3016,7 +3080,7 @@ fn[
           !active_composing &&
           (phase is Down || phase is Repeat) &&
           (modifiers & (@engine.mod_alt | @engine.mod_meta)) == 0U &&
-          (keycode == 48U || unmod_chars == "\t") {
+          (keycode == @engine.vk_tab || unmod_chars == "\t") {
           let backwards = (modifiers & @engine.mod_shift) != 0U
           if self.scene.apply_tab_in_scope(
               backwards,

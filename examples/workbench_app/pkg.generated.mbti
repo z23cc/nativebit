@@ -1,0 +1,260 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/workbench_app"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/base",
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
+}
+
+// Values
+pub fn builtin_script_source(String) -> String?
+
+pub fn compute_safe_drag_rects(@engine.Scene, WorkbenchState) -> Array[@nativebit.Rect]
+
+pub fn find_var_vl_anchor_from_bundle(String, UInt64) -> (Int32, Double)?
+
+pub fn is_inspector_toggle_key(@engine.HostEvent) -> Bool
+
+pub fn is_peer2_toggle_key(@engine.HostEvent) -> Bool
+
+pub fn rec_last_ime_session(@element.RecordingHostOutbound) -> UInt32
+
+pub fn run_ax_tree_script() -> Result[String, String]
+
+pub fn run_editor_varlist_script() -> Result[String, String]
+
+pub fn run_headless_script(String) -> Result[String, String]
+
+pub fn run_inspector_ext_script() -> Result[String, String]
+
+pub fn run_multi_window_shell_script() -> Result[String, String]
+
+pub fn run_surface_ext_script() -> Result[String, String]
+
+pub fn utf8_bytes(String) -> Bytes
+
+pub fn wb_bytes_eq(FixedArray[Byte], FixedArray[Byte]) -> Bool
+
+pub fn wb_can_redo_focused(@element.Runtime[WorkbenchState, WorkbenchMsg]) -> Bool
+
+pub fn wb_can_undo_focused(@element.Runtime[WorkbenchState, WorkbenchMsg]) -> Bool
+
+pub let wb_cmd_cancel_stream : UInt32
+
+pub let wb_cmd_clear_search : UInt32
+
+pub let wb_cmd_jump_bot : UInt32
+
+pub let wb_cmd_jump_mid : UInt32
+
+pub let wb_cmd_jump_top : UInt32
+
+pub let wb_cmd_next_epoch : UInt32
+
+pub let wb_cmd_open_palette : UInt32
+
+pub let wb_cmd_redo : UInt32
+
+pub let wb_cmd_toggle_menu : UInt32
+
+pub let wb_cmd_toggle_streams : UInt32
+
+pub let wb_cmd_toggle_surface_demo : UInt32
+
+pub let wb_cmd_toggle_theme : UInt32
+
+pub let wb_cmd_toggle_var_vl : UInt32
+
+pub let wb_cmd_undo : UInt32
+
+pub fn wb_command_items() -> Array[@base.CommandItem]
+
+pub fn wb_context_menu_snapshot(UInt64, Bool) -> @element.MenuSnapshot
+
+pub let wb_drag_spacer_key : UInt64
+
+pub let wb_editor_key : UInt64
+
+pub fn wb_editor_shortcuts() -> Array[@base.Shortcut]
+
+pub fn wb_event_window_id(@engine.HostEvent) -> UInt32
+
+pub fn wb_execute_command(WorkbenchState, UInt32) -> WorkbenchState
+
+pub fn wb_is_editor_focused(@element.Runtime[WorkbenchState, WorkbenchMsg]) -> Bool
+
+pub fn wb_jump_to_row(WorkbenchState, Int32) -> WorkbenchState
+
+pub fn wb_max_f(Float, Float) -> Float
+
+pub let wb_menu_anchor_key : UInt64
+
+pub let wb_menu_cmd_close_win : UInt32
+
+pub let wb_menu_cmd_copy : UInt32
+
+pub let wb_menu_cmd_cut : UInt32
+
+pub let wb_menu_cmd_open_file : UInt32
+
+pub let wb_menu_cmd_paste : UInt32
+
+pub let wb_menu_cmd_redo : UInt32
+
+pub let wb_menu_cmd_save_file : UInt32
+
+pub let wb_menu_cmd_select_all : UInt32
+
+pub let wb_menu_cmd_toggle_peer2 : UInt32
+
+pub let wb_menu_cmd_undo : UInt32
+
+pub fn wb_menu_items(UInt64) -> Array[@base.MenuItem]
+
+pub let wb_menu_nav_id : UInt64
+
+pub let wb_menu_root_id : UInt64
+
+pub let wb_menu_stream_id : UInt64
+
+pub fn wb_min_f(Float, Float) -> Float
+
+pub fn wb_native_menu_bar(UInt64, Bool, can_undo? : Bool, can_redo? : Bool, var_vl_mode? : Bool, surface_demo_mode? : Bool, peer2_open? : Bool) -> @element.MenuSnapshot
+
+pub let wb_palette_id : UInt64
+
+pub fn wb_parse_i32_simple(String) -> Int32?
+
+pub let wb_row_h_pt : Double
+
+pub let wb_search_key : UInt64
+
+pub fn wb_shortcuts() -> Array[@base.Shortcut]
+
+pub let wb_stream_append_id : UInt32
+
+pub let wb_stream_replace_id : UInt32
+
+pub fn wb_trim_log_tail(String, Int32) -> String
+
+pub let wb_var_vl_key : UInt64
+
+pub let wb_vl_key : UInt64
+
+pub fn workbench_app() -> @element.App[WorkbenchState, WorkbenchMsg]
+
+pub fn workbench_on_host(@engine.HostSignal) -> WorkbenchMsg?
+
+pub fn workbench_persist_hooks() -> @element.PersistHooks[WorkbenchState]
+
+pub fn workbench_titlebar_h(WorkbenchState) -> Float
+
+pub fn workbench_update(WorkbenchState, WorkbenchMsg) -> WorkbenchState
+
+pub fn workbench_view(WorkbenchState) -> @element.Element[WorkbenchMsg]
+
+// Errors
+
+// Types and methods
+pub(all) enum WorkbenchMsg {
+  SetWinMetrics(Int32, Int32, Float, Float, Float)
+  SetViewportOnly(Int32, Int32, Float)
+  SetDark(Bool)
+  VlEv(@base.VirtualListEvent)
+  JumpToRow(Int32)
+  SearchEv(@base.TextInputEvent)
+  EditEditor(@engine.TextEditState)
+  EditEditorOp(@engine.TextEditState, @engine.EditOp)
+  PaletteEv(@base.CommandPaletteEvent)
+  MenuEv(@base.MenuEvent)
+  RunCommand(UInt32)
+  ToggleMenu
+  OpenPalette
+  ToggleTheme
+  ToggleStreams
+  ToggleVarVlMode
+  ToggleSurfaceDemo
+  SetSurfaceRefs(@engine.SurfaceRef, @engine.SurfaceRef)
+  SurfaceTogglePlay
+  SurfaceToggleFit
+  SurfaceToggleTranslucent
+  SurfaceRequestResize(Int32, Int32)
+  SurfaceRequestDestroy
+  SurfaceRequestRecreate
+  VarVlSetWindow(Int32, Int32)
+  VarVlSetActive(Int32)
+  VarVlPrepend(Int32)
+  VarVlAppend(Int32)
+  VarVlToggleAnchor
+  VarVlJumpTop
+  VarVlJumpBottom
+  RequestCancelStream
+  RequestNewEpoch
+  ReplaceDiag(String)
+  AppendLog(@element.AppendBatch)
+  ContextMenuRequested(Float, Float, UInt32)
+  ClearContextMenuRequest
+  DialogStatusUpdated(String)
+  Quit
+}
+
+pub(all) struct WorkbenchState {
+  w_px : Int32
+  h_px : Int32
+  scale : Float
+  titlebar_h : Float
+  safe_left : Float
+  unified_titlebar : Bool
+  dark : Bool
+  should_close : Bool
+  total_rows : Int32
+  vl : @base.VirtualListModel
+  jump_req_gen : Int32
+  jump_req_row : Int32
+  var_vl_mode : Bool
+  var_vl_total : Int32
+  var_vl_head_id : Int64
+  var_vl_win_s : Int32
+  var_vl_win_e : Int32
+  var_vl_edit_log : @engine.VarListEditLog
+  var_vl_anchor_mode : @engine.VarListAnchorMode
+  var_vl_active : Int32
+  var_vl_jump_gen : Int32
+  var_vl_jump_y : Double
+  surface_demo_mode : Bool
+  surface_shared_ref : @engine.SurfaceRef
+  surface_priv_ref : @engine.SurfaceRef
+  surface_demo_playing : Bool
+  surface_demo_fit : @engine.SurfaceFit
+  surface_demo_translucent : Bool
+  surface_shared_w_px : Int32
+  surface_shared_h_px : Int32
+  surface_resize_req_gen : Int32
+  surface_destroy_req_gen : Int32
+  surface_recreate_req_gen : Int32
+  search : @base.TextInputModel
+  last_search : String
+  editor : @base.UndoableEditField
+  palette : @base.CommandPaletteModel
+  menu : @base.MenuModel
+  last_command : UInt32
+  streams_on : Bool
+  replace_status : String
+  replace_count : Int32
+  append_log : String
+  append_epoch : UInt64
+  append_batches : Int32
+  append_total_chars : Int32
+  append_saw_gap : Bool
+  cancel_req_gen : Int32
+  new_epoch_req_gen : Int32
+  pending_ctx_menu : (Float, Float, UInt32)?
+}
+pub fn WorkbenchState::initial(w_px~ : Int32, h_px~ : Int32, scale~ : Float, titlebar_h? : Float, safe_left? : Float, unified_titlebar? : Bool) -> Self
+pub fn WorkbenchState::theme(Self) -> @base.Theme
+
+// Type aliases
+
+// Traits

@@ -535,3 +535,33 @@ void nb_host_domain_gpu_stats_reset(int64_t domain_or_app_handle) {
 void nb_host_flush_stdout(void) {
   fflush(stdout);
 }
+
+int32_t nb_host_protocol_versions(uint32_t *out6) {
+  if (out6 == NULL) {
+    return 0;
+  }
+  out6[0] = NB_FRAME_VERSION;
+  out6[1] = NB_SIDECAR_VERSION;
+  out6[2] = NB_EVENT_RING_VERSION;
+  out6[3] = NB_DISPATCH_LEDGER_VERSION;
+  out6[4] = NB_AX_VERSION;
+  out6[5] = NB_WIRE_ABI_VERSION;
+  return 1;
+}
+
+uint32_t nb_host_shell_caps(int64_t app_handle) {
+  (void)app_handle;
+  return NB_SHELLCAP_MULTI_WINDOW |
+         NB_SHELLCAP_NATIVE_MENUBAR |
+         NB_SHELLCAP_AUX_PANEL |
+         NB_SHELLCAP_SYSTEM_FILE_DIALOG |
+         NB_SHELLCAP_HOVER_POINTER |
+         NB_SHELLCAP_SF_SYMBOLS |
+         NB_SHELLCAP_SYNC_CLIPBOARD |
+         NB_SHELLCAP_RELIABLE_AX_DETECTION;
+}
+
+uint32_t nb_host_primary_mod(int64_t app_handle) {
+  (void)app_handle;
+  return NB_MOD_META;
+}

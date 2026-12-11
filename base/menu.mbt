@@ -469,8 +469,8 @@ pub fn[Msg] menu_view(
     return out
   }
   let row_h_f = Float::from_double(theme.row_h_pt)
-  let right_chord = @engine.chord_key(0U, 124U)
-  let left_chord = @engine.chord_key(0U, 123U)
+  let right_chord = @engine.chord_key(0U, @engine.vk_right)
+  let left_chord = @engine.chord_key(0U, @engine.vk_left)
   let root_nav_bindings : Array[(UInt32, UInt32)] = [
     (right_chord, menu_cmd_right),
   ]

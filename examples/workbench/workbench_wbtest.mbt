@@ -1,4 +1,13 @@
 ///|
+using @wb_app {
+  wb_menu_anchor_key,
+  wb_menu_root_id,
+  wb_menu_nav_id,
+  wb_parse_i32_simple,
+  wb_bytes_eq,
+}
+
+///|
 test "Phase 2 P2.4 host unified titlebar 6-tuple metricsGen bump, idempotency, and ViewportChanged wake" {
   assert_true(@macos_host.host_arc_enabled())
   let app = @macos_host.AppContext::new()

@@ -10,10 +10,6 @@ type CliMode
 
 type WorkbenchHostAdapter
 
-type WorkbenchMsg
-
-type WorkbenchState
-
 type WorkbenchSystemClipboard
 
 // Type aliases

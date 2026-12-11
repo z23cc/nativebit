@@ -106,6 +106,34 @@ pub fn patch() -> @engine.PaintPatch
 
 pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] replay_script(Runtime[State, Msg], String, @engine.DeterministicMetricsShaper, H, C, replace_mapper? : (UInt32, String) -> Msg?) -> Array[@engine.SubmitResult?] raise ScriptReplayError
 
+pub let shell_cap_aux_panel : UInt32
+
+pub let shell_cap_hover_pointer : UInt32
+
+pub let shell_cap_macos_default : UInt32
+
+pub let shell_cap_multi_window : UInt32
+
+pub let shell_cap_native_menubar : UInt32
+
+pub let shell_cap_none : UInt32
+
+pub let shell_cap_reliable_ax_detection : UInt32
+
+pub let shell_cap_safe_area_insets : UInt32
+
+pub let shell_cap_sf_symbols : UInt32
+
+pub let shell_cap_soft_keyboard : UInt32
+
+pub let shell_cap_sync_clipboard : UInt32
+
+pub let shell_cap_system_file_dialog : UInt32
+
+pub let shell_cap_touch_direct : UInt32
+
+pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : HostOutboundPort, C : ClipboardPort] step_window(Runtime[State, Msg], UInt32, DispatchBatch, UInt64, T, P, H, C, (HostCommand) -> Unit, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult, render_due? : Bool) -> FrameDemand raise @engine.PacketError
+
 pub fn[Msg] surface(@engine.SurfaceRef, Float, Float, fit? : @engine.SurfaceFit, straight_alpha? : Bool, bg? : @nativebit.Color) -> Element[Msg]
 
 pub fn[Msg] text(String, size_pt? : Float, color? : @nativebit.Color, wrap? : Bool) -> Element[Msg]
@@ -206,6 +234,14 @@ pub(all) struct App[State, Msg] {
   on_host : (@engine.HostSignal) -> Msg?
 }
 pub fn[State, Msg] App::render(Self[State, Msg], State) -> Element[Msg]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AppLifecycleState {
+  Active
+  Inactive
+  Background
+  MemoryPressure
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct AppendBatch {
@@ -350,6 +386,19 @@ pub(all) enum DismissReason {
   AnchorLost
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct DispatchBatch {
+  items : Array[DispatchItem]
+  max_barrier_serial : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DispatchItem {
+  Events(UInt32, Array[@engine.HostEvent])
+  Command(HostCommand)
+  AxAction(UInt32, AxAction)
+}
+
 pub struct Element[Msg] {
   // private fields
 }
@@ -425,11 +474,21 @@ pub(all) struct FileDialogSpec {
 pub fn FileDialogSpec::new(title? : String, prompt? : String, default_name? : String, default_dir? : String, allowed_extensions? : Array[String], can_choose_directories? : Bool) -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) struct FrameDemand {
+  needs_frame : Bool
+  max_ack_serial : UInt64
+  submitted : @engine.SubmitResult?
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum HostCommand {
   AppQuitRequested(UInt64)
   MenuCommand(UInt32, UInt64, UInt32)
   DialogCompleted(UInt64, DialogResult)
   FilesDropped(UInt32, Float, Float, Array[String])
+  SafeAreaInsetsChanged(UInt32, UInt32, Float, Float, Float, Float)
+  KeyboardFrameChanged(UInt32, UInt32, Float, Float, Float, Float, UInt32, Bool)
+  AppLifecycleChanged(AppLifecycleState)
 }
 
 pub(all) struct MemoryClipboard {
@@ -610,6 +669,7 @@ pub fn[State, Msg, S : @engine.SurfacePort] Runtime::poll_surfaces(Self[State, M
 pub fn[State, Msg] Runtime::post_stream_append(Self[State, Msg], UInt32, UInt64, UInt64, String) -> Bool
 pub fn[State, Msg] Runtime::post_stream_append_status(Self[State, Msg], UInt32, UInt64, UInt64, String) -> StreamPostResult
 pub fn[State, Msg] Runtime::post_stream_replace(Self[State, Msg], UInt32, UInt64, UInt64, Msg) -> Bool
+pub fn[State, Msg] Runtime::primary_mod(Self[State, Msg]) -> UInt32
 pub fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort, C : ClipboardPort] Runtime::process_events_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C) -> Unit
 pub fn[State, Msg, P : @engine.IconPort] Runtime::release_icons(Self[State, Msg], P) -> Unit
 pub fn[State, Msg] Runtime::request_scroll(Self[State, Msg], UInt64, Double, Double) -> Unit
@@ -623,7 +683,10 @@ pub fn[State, Msg] Runtime::set_host_caps(Self[State, Msg], UInt32) -> Unit
 pub fn[State, Msg] Runtime::set_inspector_capture(Self[State, Msg], Bool) -> Unit
 pub fn[State, Msg] Runtime::set_max_append_pending_bytes(Self[State, Msg], Int32) -> Unit
 pub fn[State, Msg] Runtime::set_persist_hooks(Self[State, Msg], PersistHooks[State]) -> Unit
+pub fn[State, Msg] Runtime::set_primary_mod(Self[State, Msg], UInt32) -> Unit
+pub fn[State, Msg] Runtime::set_shell_caps(Self[State, Msg], UInt32) -> Unit
 pub fn[State, Msg] Runtime::set_viewport(Self[State, Msg], Float, Float, Float) -> Bool
+pub fn[State, Msg] Runtime::shell_caps(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::state(Self[State, Msg]) -> State
 pub fn[State, Msg] Runtime::stats(Self[State, Msg]) -> (Int32, Int32, Int32)
 pub fn[State, Msg] Runtime::stream_stats(Self[State, Msg], UInt32) -> @engine.StreamGateStats?

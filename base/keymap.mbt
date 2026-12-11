@@ -54,6 +54,13 @@ fn trim_ascii_spaces(s : String) -> String {
 /// - `"tab"` (reserved for L4 focus traversal);
 /// - Non-ASCII or control characters.
 pub fn parse_chord(spec : String) -> UInt32? {
+  parse_chord_with_primary(spec, @engine.mod_meta)
+}
+
+///|
+/// Parse a normalized chord string resolving `"mod"` / `"primary"` against the
+/// host-declared `primary_mod` (`@engine.mod_meta` on macOS, `@engine.mod_ctrl` on Windows).
+pub fn parse_chord_with_primary(spec : String, primary_mod : UInt32) -> UInt32? {
   let trimmed = trim_ascii_spaces(spec)
   if trimmed.length() == 0 {
     return None
@@ -99,6 +106,12 @@ pub fn parse_chord(spec : String) -> UInt32? {
       "ctrl" | "control" => @engine.mod_ctrl
       "alt" | "opt" | "option" => @engine.mod_alt
       "meta" | "cmd" | "command" => @engine.mod_meta
+      "mod" | "primary" =>
+        if primary_mod == @engine.mod_ctrl || primary_mod == @engine.mod_meta {
+          primary_mod
+        } else {
+          @engine.mod_meta
+        }
       _ => return None
     }
     if (mods & bit) != 0U {
@@ -114,31 +127,32 @@ pub fn parse_chord(spec : String) -> UInt32? {
   let key_low = ascii_lower_str(raw_key)
   let chord = match key_low {
     "tab" => return None
-    "return" | "enter" => @engine.chord_key(mods, 36U)
-    "space" => @engine.chord_key(mods, 49U)
-    "backspace" | "delete" => @engine.chord_key(mods, 51U)
-    "esc" | "escape" => @engine.chord_key(mods, 53U)
-    "fwddelete" | "forwarddelete" => @engine.chord_key(mods, 117U)
-    "left" => @engine.chord_key(mods, 123U)
-    "right" => @engine.chord_key(mods, 124U)
-    "down" => @engine.chord_key(mods, 125U)
-    "up" => @engine.chord_key(mods, 126U)
-    "home" => @engine.chord_key(mods, 115U)
-    "end" => @engine.chord_key(mods, 119U)
-    "pageup" => @engine.chord_key(mods, 116U)
-    "pagedown" => @engine.chord_key(mods, 121U)
-    "f1" => @engine.chord_key(mods, 122U)
-    "f2" => @engine.chord_key(mods, 120U)
-    "f3" => @engine.chord_key(mods, 99U)
-    "f4" => @engine.chord_key(mods, 118U)
-    "f5" => @engine.chord_key(mods, 96U)
-    "f6" => @engine.chord_key(mods, 97U)
-    "f7" => @engine.chord_key(mods, 98U)
-    "f8" => @engine.chord_key(mods, 100U)
-    "f9" => @engine.chord_key(mods, 101U)
-    "f10" => @engine.chord_key(mods, 109U)
-    "f11" => @engine.chord_key(mods, 103U)
-    "f12" => @engine.chord_key(mods, 111U)
+    "return" | "enter" => @engine.chord_key(mods, @engine.vk_return)
+    "space" => @engine.chord_key(mods, @engine.vk_space)
+    "backspace" | "delete" => @engine.chord_key(mods, @engine.vk_backspace)
+    "esc" | "escape" => @engine.chord_key(mods, @engine.vk_escape)
+    "fwddelete" | "forwarddelete" =>
+      @engine.chord_key(mods, @engine.vk_forward_delete)
+    "left" => @engine.chord_key(mods, @engine.vk_left)
+    "right" => @engine.chord_key(mods, @engine.vk_right)
+    "down" => @engine.chord_key(mods, @engine.vk_down)
+    "up" => @engine.chord_key(mods, @engine.vk_up)
+    "home" => @engine.chord_key(mods, @engine.vk_home)
+    "end" => @engine.chord_key(mods, @engine.vk_end)
+    "pageup" => @engine.chord_key(mods, @engine.vk_page_up)
+    "pagedown" => @engine.chord_key(mods, @engine.vk_page_down)
+    "f1" => @engine.chord_key(mods, @engine.vk_f1)
+    "f2" => @engine.chord_key(mods, @engine.vk_f2)
+    "f3" => @engine.chord_key(mods, @engine.vk_f3)
+    "f4" => @engine.chord_key(mods, @engine.vk_f4)
+    "f5" => @engine.chord_key(mods, @engine.vk_f5)
+    "f6" => @engine.chord_key(mods, @engine.vk_f6)
+    "f7" => @engine.chord_key(mods, @engine.vk_f7)
+    "f8" => @engine.chord_key(mods, @engine.vk_f8)
+    "f9" => @engine.chord_key(mods, @engine.vk_f9)
+    "f10" => @engine.chord_key(mods, @engine.vk_f10)
+    "f11" => @engine.chord_key(mods, @engine.vk_f11)
+    "f12" => @engine.chord_key(mods, @engine.vk_f12)
     "plus" => @engine.chord_char(mods, '+')
     _ => {
       if raw_key.length() != 1 {
@@ -188,34 +202,61 @@ pub fn format_chord(chord : UInt32) -> String {
       sb.write_char(cp.unsafe_to_char())
     }
   } else if tag == @engine.chord_tag_key {
-    let name = match payload {
-      36U | 76U => "↩"
-      48U => "⇥"
-      49U => "␣"
-      51U => "⌫"
-      53U => "⎋"
-      115U => "↖"
-      116U => "⇞"
-      117U => "⌦"
-      119U => "↘"
-      121U => "⇟"
-      123U => "←"
-      124U => "→"
-      125U => "↓"
-      126U => "↑"
-      122U => "F1"
-      120U => "F2"
-      99U => "F3"
-      118U => "F4"
-      96U => "F5"
-      97U => "F6"
-      98U => "F7"
-      100U => "F8"
-      101U => "F9"
-      109U => "F10"
-      103U => "F11"
-      111U => "F12"
-      _ => "Key(\{payload})"
+    let name = if payload == @engine.vk_return ||
+      payload == @engine.vk_keypad_enter {
+      "↩"
+    } else if payload == @engine.vk_tab {
+      "⇥"
+    } else if payload == @engine.vk_space {
+      "␣"
+    } else if payload == @engine.vk_backspace {
+      "⌫"
+    } else if payload == @engine.vk_escape {
+      "⎋"
+    } else if payload == @engine.vk_home {
+      "↖"
+    } else if payload == @engine.vk_page_up {
+      "⇞"
+    } else if payload == @engine.vk_forward_delete {
+      "⌦"
+    } else if payload == @engine.vk_end {
+      "↘"
+    } else if payload == @engine.vk_page_down {
+      "⇟"
+    } else if payload == @engine.vk_left {
+      "←"
+    } else if payload == @engine.vk_right {
+      "→"
+    } else if payload == @engine.vk_down {
+      "↓"
+    } else if payload == @engine.vk_up {
+      "↑"
+    } else if payload == @engine.vk_f1 {
+      "F1"
+    } else if payload == @engine.vk_f2 {
+      "F2"
+    } else if payload == @engine.vk_f3 {
+      "F3"
+    } else if payload == @engine.vk_f4 {
+      "F4"
+    } else if payload == @engine.vk_f5 {
+      "F5"
+    } else if payload == @engine.vk_f6 {
+      "F6"
+    } else if payload == @engine.vk_f7 {
+      "F7"
+    } else if payload == @engine.vk_f8 {
+      "F8"
+    } else if payload == @engine.vk_f9 {
+      "F9"
+    } else if payload == @engine.vk_f10 {
+      "F10"
+    } else if payload == @engine.vk_f11 {
+      "F11"
+    } else if payload == @engine.vk_f12 {
+      "F12"
+    } else {
+      "Key(\{payload})"
     }
     sb.write_string(name)
   }

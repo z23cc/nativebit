@@ -5,6 +5,7 @@ import {
   "z23cc/nativebit/base",
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/examples/workbench_app" @wb_app,
   "z23cc/nativebit/platform/macos" @macos_host,
 }
 

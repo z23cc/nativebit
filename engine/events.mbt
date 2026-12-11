@@ -14,6 +14,91 @@ pub let mod_alt : UInt32 = 4U
 pub let mod_meta : UInt32 = 8U
 
 ///|
+/// NB Virtual Key Table v1 (`docs/phase4-spec.md` §2.1).
+/// Numeric values are frozen for wire compatibility across NBFP/event-ring v1;
+/// every platform host translates its OS keycodes (macOS kVK, Windows VK_*,
+/// iOS UIKeyboardHIDUsage, Web KeyboardEvent.code) into this table at ingress.
+pub let vk_return : UInt32 = 36U
+
+///|
+pub let vk_tab : UInt32 = 48U
+
+///|
+pub let vk_space : UInt32 = 49U
+
+///|
+pub let vk_backspace : UInt32 = 51U
+
+///|
+pub let vk_escape : UInt32 = 53U
+
+///|
+pub let vk_keypad_enter : UInt32 = 76U
+
+///|
+pub let vk_f5 : UInt32 = 96U
+
+///|
+pub let vk_f6 : UInt32 = 97U
+
+///|
+pub let vk_f7 : UInt32 = 98U
+
+///|
+pub let vk_f3 : UInt32 = 99U
+
+///|
+pub let vk_f8 : UInt32 = 100U
+
+///|
+pub let vk_f9 : UInt32 = 101U
+
+///|
+pub let vk_f11 : UInt32 = 103U
+
+///|
+pub let vk_f10 : UInt32 = 109U
+
+///|
+pub let vk_f12 : UInt32 = 111U
+
+///|
+pub let vk_home : UInt32 = 115U
+
+///|
+pub let vk_page_up : UInt32 = 116U
+
+///|
+pub let vk_forward_delete : UInt32 = 117U
+
+///|
+pub let vk_f4 : UInt32 = 118U
+
+///|
+pub let vk_end : UInt32 = 119U
+
+///|
+pub let vk_f2 : UInt32 = 120U
+
+///|
+pub let vk_page_down : UInt32 = 121U
+
+///|
+pub let vk_f1 : UInt32 = 122U
+
+///|
+pub let vk_left : UInt32 = 123U
+
+///|
+pub let vk_right : UInt32 = 124U
+
+///|
+pub let vk_down : UInt32 = 125U
+
+///|
+pub let vk_up : UInt32 = 126U
+
+///|
 /// Sentinel `keycode` used for synthetic non-hardware IME callbacks (e.g. candidate-window click).
 /// Never collides with real macOS hardware `kVK_ANSI_A` (`0x00`).
 pub let key_code_synthetic_ime : UInt32 = 0xFFFFFFFFU

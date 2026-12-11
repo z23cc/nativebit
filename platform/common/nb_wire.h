@@ -1,0 +1,302 @@
+#ifndef NATIVEBIT_WIRE_H
+#define NATIVEBIT_WIRE_H
+
+// Pure cross-platform binary wire protocol definitions for NativeBit
+// (`docs/phase4-spec.md` §1.3 & §2.2).
+// Zero OS headers, zero function prototypes, fixed-width little-endian types only.
+
+#include <stdint.h>
+
+#if defined(__cplusplus)
+#define NB_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
+#else
+#define NB_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
+#endif
+
+// Protocol version handshake indices (`nb_host_protocol_versions(uint32_t out6[6])`)
+#define NB_PROTO_VERSION_COUNT 6U
+#define NB_WIRE_ABI_VERSION 1U
+#define NB_EVENT_RING_VERSION 1U
+#define NB_DISPATCH_LEDGER_VERSION 1U
+
+// Magic: "NBFP" in little-endian wire bytes (0x5046424E)
+#define NB_FRAME_MAGIC 0x5046424EU
+#define NB_FRAME_VERSION 1U
+
+// NBEX v1 sidecar magic ("NBEX" in little-endian wire bytes) & Group 1 render capability bits
+#define NB_SIDECAR_MAGIC 0x5845424EU
+#define NB_SIDECAR_VERSION 1U
+#define NB_CAP_NONE 0U
+#define NB_CAP_ROUNDED_CLIP (1U << 0)
+#define NB_CAP_R8_ICON_ATLAS (1U << 1)
+#define NB_CAP_OFFSCREEN_SURFACE (1U << 2)
+#define NB_CAP_ALL (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE)
+#define NB_EXT_ROUNDED_CLIP 1U
+#define NB_EXT_ICON_QUAD 2U
+#define NB_EXT_SURFACE_QUAD 3U
+#define NB_MAX_ROUNDED_CLIP_DEPTH 8
+#define NB_SURFACE_STORAGE_SHARED 0U
+#define NB_SURFACE_STORAGE_PRIVATE 1U
+
+// Group 2: Host shell & input capability bits (`docs/phase4-spec.md` §1.3),
+// kept strictly separate from Group 1 NBEX render capabilities.
+#define NB_SHELLCAP_NONE 0U
+#define NB_SHELLCAP_MULTI_WINDOW (1U << 0)
+#define NB_SHELLCAP_NATIVE_MENUBAR (1U << 1)
+#define NB_SHELLCAP_AUX_PANEL (1U << 2)
+#define NB_SHELLCAP_SYSTEM_FILE_DIALOG (1U << 3)
+#define NB_SHELLCAP_HOVER_POINTER (1U << 4)
+#define NB_SHELLCAP_TOUCH_DIRECT (1U << 5)
+#define NB_SHELLCAP_SOFT_KEYBOARD (1U << 6)
+#define NB_SHELLCAP_SAFE_AREA_INSETS (1U << 7)
+#define NB_SHELLCAP_SF_SYMBOLS (1U << 8)
+#define NB_SHELLCAP_SYNC_CLIPBOARD (1U << 9)
+#define NB_SHELLCAP_RELIABLE_AX_DETECTION (1U << 10)
+
+// Modifier bitmask matching `engine/events.mbt`
+#define NB_MOD_SHIFT (1U << 0)
+#define NB_MOD_CTRL (1U << 1)
+#define NB_MOD_ALT (1U << 2)
+#define NB_MOD_META (1U << 3)
+
+// NB Virtual Key Table v1 (`docs/phase4-spec.md` §2.1, matching `engine/events.mbt` `vk_*`)
+#define NB_VK_RETURN 36U
+#define NB_VK_TAB 48U
+#define NB_VK_SPACE 49U
+#define NB_VK_BACKSPACE 51U
+#define NB_VK_ESCAPE 53U
+#define NB_VK_KEYPAD_ENTER 76U
+#define NB_VK_F5 96U
+#define NB_VK_F6 97U
+#define NB_VK_F7 98U
+#define NB_VK_F3 99U
+#define NB_VK_F8 100U
+#define NB_VK_F9 101U
+#define NB_VK_F11 103U
+#define NB_VK_F10 109U
+#define NB_VK_F12 111U
+#define NB_VK_HOME 115U
+#define NB_VK_PAGE_UP 116U
+#define NB_VK_FORWARD_DELETE 117U
+#define NB_VK_F4 118U
+#define NB_VK_END 119U
+#define NB_VK_F2 120U
+#define NB_VK_PAGE_DOWN 121U
+#define NB_VK_F1 122U
+#define NB_VK_LEFT 123U
+#define NB_VK_RIGHT 124U
+#define NB_VK_DOWN 125U
+#define NB_VK_UP 126U
+#define NB_KEY_CODE_SYNTHETIC_IME 0xFFFFFFFFU
+
+// SubmitResult codes matching `engine::SubmitResult`
+enum {
+  NB_SUBMIT_ACCEPTED = 0,
+  NB_SUBMIT_RETRY = 1,
+  NB_SUBMIT_NEED_FULL = 2,
+  NB_SUBMIT_NEED_RESHAPE = 3,
+  NB_SUBMIT_UNSUPPORTED_FEATURE = 4,
+  NB_SUBMIT_NEED_ICON_REFRESH = 5,
+};
+
+// NBFP v1 opcode tags
+enum {
+  NB_CMD_PUSH_CLIP = 0,
+  NB_CMD_POP_CLIP = 1,
+  NB_CMD_DRAW_QUAD_RANGE = 2,
+  NB_CMD_DRAW_SHAPE = 3,
+};
+
+// Return codes for event/dispatch polling
+enum {
+  NB_POLL_ERROR = -1,
+  NB_POLL_BUFFER_TOO_SMALL = -2,
+  NB_POLL_COMMAND_PENDING = -3,
+};
+
+// Window role, resource domain policy, dispatch channel, and HostCommand tags
+enum {
+  NB_WINDOW_ROLE_PEER = 0U,
+  NB_WINDOW_ROLE_AUXILIARY_NONACTIVATING = 1U,
+};
+
+enum {
+  NB_DOMAIN_MAIN_SHARED = 0U,
+  NB_DOMAIN_NEW_ISOLATED = 1U,
+};
+
+enum {
+  NB_DISPATCH_CHAN_EVENT_RING = 1U,
+  NB_DISPATCH_CHAN_HOST_CMD = 2U,
+  NB_DISPATCH_CHAN_AX_ACTION = 3U,
+};
+
+enum {
+  NB_HOST_CMD_APP_QUIT_REQUESTED = 1U,
+  NB_HOST_CMD_MENU_COMMAND = 2U,
+  NB_HOST_CMD_DIALOG_COMPLETED = 3U,
+  NB_HOST_CMD_FILES_DROPPED = 4U,
+  NB_HOST_CMD_SAFE_AREA_INSETS_CHANGED = 5U,
+  NB_HOST_CMD_KEYBOARD_FRAME_CHANGED = 6U,
+  NB_HOST_CMD_APP_LIFECYCLE_CHANGED = 7U,
+};
+
+// Fixed 64-byte FrameHeader (Little-Endian, Version 1; 4-byte naturally aligned).
+typedef struct {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t flags;
+  uint32_t frame_id;
+  uint32_t clear_rgba;
+  uint32_t viewport_w_px;
+  uint32_t viewport_h_px;
+  float scale_factor;
+  uint32_t cmd_count;
+  uint32_t quad_count;
+  uint32_t cmd_offset;
+  uint32_t quad_offset;
+  uint32_t total_bytes;
+  uint32_t aux_offset;
+  uint32_t aux_bytes;
+  uint8_t reserved[8];
+} NbFrameHeader;
+
+// Fixed 32-byte ordered opcode wire record (Little-Endian, Version 1)
+typedef struct {
+  uint32_t tag;
+  uint32_t w1;
+  uint32_t w2;
+  uint32_t w3;
+  uint32_t w4;
+  uint32_t w5;
+  uint32_t w6;
+  uint32_t w7;
+} NbCmdWire;
+
+// Fixed 64-byte NbQuad (body rect never mutated; dy@52, dx@56, reserved@60=0)
+typedef struct {
+  float x;
+  float y;
+  float w;
+  float h;
+  float r_tl;
+  float r_tr;
+  float r_br;
+  float r_bl;
+  uint32_t fill_rgba;
+  uint32_t border_rgba;
+  float border_width;
+  float shadow_blur;
+  uint32_t shadow_rgba;
+  float shadow_offset_y;
+  float shadow_offset_x;
+  uint32_t reserved;
+} NbQuad;
+
+// Fixed 16-byte ring-buffer event record header (Little-Endian)
+typedef struct {
+  uint16_t kind;
+  uint16_t byte_len;
+  uint32_t window_id;
+  uint64_t now_ns;
+} NbEventHeader;
+
+// Fixed 32-byte NBEX v1 SidecarHeader (Little-Endian)
+typedef struct {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t flags;
+  uint32_t frame_id;
+  uint32_t required_caps;
+  uint32_t icon_epoch;
+  uint32_t entry_count;
+  uint32_t total_bytes;
+  uint32_t reserved;
+} NbSidecarHeader;
+
+// Fixed 48-byte NBEX v1 SidecarEntry (Little-Endian)
+typedef struct {
+  uint32_t cmd_ordinal;
+  uint32_t kind;
+  uint32_t p[10];
+} NbSidecarEntry;
+
+// Fixed 24-byte sequenced dispatch ledger entry (full 64-bit barrier serial & stable handle).
+typedef struct {
+  uint64_t barrier_serial; // 0 = non-barrier; non-zero = full 64-bit barrier serial
+  uint32_t channel;        // NB_DISPATCH_CHAN_*
+  uint32_t window_id;      // target window (0 for app-global commands)
+  uint64_t payload_handle; // stable monotonic uint64_t handle into channel payload store
+} NbDispatchEntry;
+
+// Frozen 72B NBAX v1 on-demand accessibility wire constants & records (`docs/phase3-spec.md` §4.1).
+#define NB_AX_MAGIC 0x5841424EU
+#define NB_AX_VERSION 1U
+#define NB_AX_HEADER_BYTES 32U
+#define NB_AX_RECORD_BYTES 72U
+#define NB_AX_MAX_NODES 174761U
+#define NB_AX_STR_POOL_MAX_BYTES 4194304U
+#define NB_AX_MAX_LABEL_CU 256U
+#define NB_AX_MAX_INLINE_VALUE_BYTES 65536U
+#define NB_AX_MAX_TOTAL_BYTES 16777216U
+#define NB_AX_REV_FLAG_TREE_TRUNCATED 0x80000000U
+#define NB_AX_REV_FLAG_STR_TRUNCATED 0x40000000U
+#define NB_AX_REV_MASK 0x3FFFFFFFU
+
+#define NB_AX_NODE_FLAG_ENABLED (1U << 0)
+#define NB_AX_NODE_FLAG_FOCUSED (1U << 1)
+#define NB_AX_NODE_FLAG_PRESS (1U << 2)
+#define NB_AX_NODE_FLAG_SETTABLE (1U << 3)
+#define NB_AX_VALUE_MODE_EMPTY 0U
+#define NB_AX_VALUE_MODE_INLINE 1U
+#define NB_AX_VALUE_MODE_UNCHANGED 2U
+#define NB_AX_VALUE_MODE_EXTERNAL 3U
+
+#define NB_AX_ACTION_PRESS 1U
+#define NB_AX_ACTION_FOCUS 2U
+#define NB_AX_ACTION_SET_VALUE 3U
+
+typedef struct {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t hdr_bytes;
+  uint32_t frame_id;
+  int32_t focused_idx;
+  uint32_t node_count;
+  uint32_t str_pool_off;
+  uint32_t total_bytes;
+  uint32_t rev_flags;
+} NbAxHeader;
+
+typedef struct {
+  uint64_t packed_id;
+  int32_t parent_idx;
+  uint32_t role;
+  float x;
+  float y;
+  float w;
+  float h;
+  uint32_t label_off;
+  uint32_t label_cu;
+  uint32_t value_off;
+  uint32_t value_cu;
+  int32_t sel_start;
+  int32_t sel_len;
+  uint32_t flags;
+  int32_t row_index;
+  int32_t row_count;
+  uint32_t value_total_cu;
+} NbAxNodeRecord;
+
+// Compile-time ABI size assertions (enforced across clang, MSVC, and GCC in `wire-abi-parity` CI)
+NB_STATIC_ASSERT(sizeof(NbFrameHeader) == 64, "NbFrameHeader must be 64 bytes");
+NB_STATIC_ASSERT(sizeof(NbCmdWire) == 32, "NbCmdWire must be 32 bytes");
+NB_STATIC_ASSERT(sizeof(NbQuad) == 64, "NbQuad must be 64 bytes");
+NB_STATIC_ASSERT(sizeof(NbEventHeader) == 16, "NbEventHeader must be 16 bytes");
+NB_STATIC_ASSERT(sizeof(NbSidecarHeader) == 32, "NbSidecarHeader must be 32 bytes");
+NB_STATIC_ASSERT(sizeof(NbSidecarEntry) == 48, "NbSidecarEntry must be 48 bytes");
+NB_STATIC_ASSERT(sizeof(NbDispatchEntry) == 24, "NbDispatchEntry must be 24 bytes");
+NB_STATIC_ASSERT(sizeof(NbAxHeader) == 32, "NbAxHeader must be 32 bytes");
+NB_STATIC_ASSERT(sizeof(NbAxNodeRecord) == 72, "NbAxNodeRecord must be 72 bytes");
+
+#endif // NATIVEBIT_WIRE_H

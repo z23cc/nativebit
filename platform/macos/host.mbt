@@ -2,6 +2,16 @@
 extern "C" fn nb_host_arc() -> Int32 = "nb_host_arc"
 
 ///|
+#borrow(out6)
+extern "C" fn nb_host_protocol_versions(out6 : FixedArray[UInt32]) -> Int32 = "nb_host_protocol_versions"
+
+///|
+extern "C" fn nb_host_shell_caps(app_handle : Int64) -> UInt32 = "nb_host_shell_caps"
+
+///|
+extern "C" fn nb_host_primary_mod(app_handle : Int64) -> UInt32 = "nb_host_primary_mod"
+
+///|
 extern "C" fn nb_host_app_create() -> Int64 = "nb_host_app_create"
 
 ///|
@@ -447,15 +457,6 @@ extern "C" fn nb_host_test_clipboard_get_utf16(
 extern "C" fn nb_host_test_simulate_ime_session(window_handle : Int64) -> Int32 = "nb_host_test_simulate_ime_session"
 
 ///|
-/// Native macOS cursor shapes controlled via `NSTrackingArea` + `cursorUpdate:` (H3).
-#derive(Eq, Debug)
-pub(all) enum CursorKind {
-  Arrow
-  IBeam
-  PointingHand
-}
-
-///|
 #derive(Eq, Debug)
 pub suberror HostError {
   ArcDisabled
@@ -686,25 +687,6 @@ pub(all) struct WindowSpec {
   role : WindowRole
   domain_policy : DomainPolicy
   owner_window_id : UInt32
-}
-
-///|
-/// One ordered item drained from the app-level 64-bit sequenced dispatch ledger.
-#derive(Eq, Debug)
-pub(all) enum DispatchItem {
-  Events(UInt32, Array[@engine.HostEvent])
-  Command(@element.HostCommand)
-  AxAction(UInt32, @element.AxAction)
-}
-
-///|
-/// Ordered cross-channel dispatch batch returned by `AppContext::poll_dispatch`.
-/// Callers MUST process all `items` in order, sync IME models across focus boundaries,
-/// and invoke `app.ack_barrier(batch.max_barrier_serial)` when `max_barrier_serial != 0UL`.
-#derive(Eq, Debug)
-pub(all) struct DispatchBatch {
-  items : Array[DispatchItem]
-  max_barrier_serial : UInt64
 }
 
 ///|
@@ -950,7 +932,7 @@ pub fn AppContext::poll_dispatch(
   self : AppContext,
   wait_ms~ : Int32 = 0,
   on_live_resize? : () -> Unit,
-) -> DispatchBatch raise HostError {
+) -> @element.DispatchBatch raise HostError {
   if self.handle == 0L {
     return { items: [], max_barrier_serial: 0UL, }
   }
@@ -1002,7 +984,7 @@ pub fn AppContext::poll_dispatch(
 
   // Entries are peeked non-destructively and consumed one-by-one only AFTER exact-size payload
   // retrieval succeeds; any failure retains unconsumed entries & barriers for lossless recovery.
-  let items : Array[DispatchItem] = []
+  let items : Array[@element.DispatchItem] = []
   let mut max_barrier : UInt64 = 0UL
   let meta4 : FixedArray[UInt32] = FixedArray::make(4, 0U)
   let u64_out : FixedArray[UInt64] = FixedArray::make(1, 0UL)
@@ -1982,7 +1964,10 @@ pub fn NativeWindow::discard_ime(
 }
 
 ///|
-pub fn NativeWindow::set_cursor(self : NativeWindow, kind : CursorKind) -> Unit {
+pub fn NativeWindow::set_cursor(
+  self : NativeWindow,
+  kind : @element.CursorKind,
+) -> Unit {
   if self.handle == 0L {
     return
   }
@@ -2245,6 +2230,46 @@ pub fn AppContext::caps(self : AppContext) -> UInt32 {
     @engine.host_cap_none
   } else {
     nb_host_app_caps(self.handle)
+  }
+}
+
+///|
+/// Startup wire protocol version handshake (`docs/phase4-spec.md` §2.2).
+/// Returns `(nbfp, nbex, event_ring, dispatch_ledger, nbax, wire_abi)`.
+pub fn host_protocol_versions() -> (
+  UInt32,
+  UInt32,
+  UInt32,
+  UInt32,
+  UInt32,
+  UInt32,
+) {
+  let out6 : FixedArray[UInt32] = FixedArray::make(6, 0U)
+  let ok = nb_host_protocol_versions(out6)
+  if ok == 1 {
+    (out6[0], out6[1], out6[2], out6[3], out6[4], out6[5])
+  } else {
+    (0U, 0U, 0U, 0U, 0U, 0U)
+  }
+}
+
+///|
+/// Group 2 host shell & input capabilities (`@element.shell_cap_*`).
+pub fn AppContext::shell_caps(self : AppContext) -> UInt32 {
+  if self.handle == 0L {
+    @element.shell_cap_none
+  } else {
+    nb_host_shell_caps(self.handle)
+  }
+}
+
+///|
+/// Host primary editing modifier (`@engine.mod_meta` on macOS).
+pub fn AppContext::primary_mod(self : AppContext) -> UInt32 {
+  if self.handle == 0L {
+    @engine.mod_meta
+  } else {
+    nb_host_primary_mod(self.handle)
   }
 }
 

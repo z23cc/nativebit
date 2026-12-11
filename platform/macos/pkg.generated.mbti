@@ -21,6 +21,8 @@ pub fn host_flush_stdout() -> Unit
 
 pub fn host_now_ns() -> UInt64
 
+pub fn host_protocol_versions() -> (UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)
+
 pub fn host_thread_cpu_ns() -> UInt64
 
 pub fn test_clipboard_get_text() -> String
@@ -64,34 +66,16 @@ pub fn AppContext::icon_epoch(Self) -> UInt32
 pub fn AppContext::is_alive(Self) -> Bool
 pub fn AppContext::metal_available(Self) -> Bool
 pub fn AppContext::new() -> Self raise HostError
-pub fn AppContext::poll_dispatch(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> DispatchBatch raise HostError
+pub fn AppContext::poll_dispatch(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> @element.DispatchBatch raise HostError
 pub fn AppContext::poll_events(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> Array[@engine.HostEvent] raise HostError
+pub fn AppContext::primary_mod(Self) -> UInt32
 pub fn AppContext::reset_gpu_stats(Self) -> Unit
 pub fn AppContext::reset_shape_stats(Self) -> Unit
 pub fn AppContext::shape_count(Self) -> Int32
 pub fn AppContext::shape_stats(Self) -> DomainShapeStats
 pub fn AppContext::shape_wall_ns(Self) -> UInt64
+pub fn AppContext::shell_caps(Self) -> UInt32
 pub fn AppContext::test_enqueue_sample_events(Self, UInt32) -> Int32
-
-#derive(Eq, @debug.Debug)
-pub(all) enum CursorKind {
-  Arrow
-  IBeam
-  PointingHand
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) struct DispatchBatch {
-  items : Array[DispatchItem]
-  max_barrier_serial : UInt64
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) enum DispatchItem {
-  Events(UInt32, Array[@engine.HostEvent])
-  Command(@element.HostCommand)
-  AxAction(UInt32, @element.AxAction)
-}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DomainGpuStats {
@@ -179,7 +163,7 @@ pub fn NativeWindow::reset_gpu_stats(Self) -> Unit
 pub fn NativeWindow::reset_present_timestamps(Self) -> Unit
 pub fn NativeWindow::reset_shape_stats(Self) -> Unit
 pub fn NativeWindow::resource_domain_handle(Self) -> Int64
-pub fn NativeWindow::set_cursor(Self, CursorKind) -> Unit
+pub fn NativeWindow::set_cursor(Self, @element.CursorKind) -> Unit
 pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
 pub fn NativeWindow::set_frame_demand(Self, Bool) -> Unit
 pub fn NativeWindow::set_menu(Self, @element.MenuSnapshot) -> Bool

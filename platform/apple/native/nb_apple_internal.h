@@ -136,6 +136,15 @@ typedef struct {
 @property(nonatomic, assign) BOOL inUse;
 @end
 
+// Lock-free background GPU submission gate. Owned by NbAppContext; CB completion handlers retain
+// only this object (never the app), so app teardown never moves to Metal's completion thread.
+@interface NbGpuSubmitGate : NSObject {
+@public
+  _Atomic bool _allowed;
+  _Atomic int32_t _inFlight;
+}
+@end
+
 @class NbAppContext;
 @class NbWindowContext;
 @class NbImeSpillPayload;
@@ -221,12 +230,10 @@ typedef struct {
 @interface NbAppContext : NSObject {
 @public
   os_unfair_lock _lock;
-  // Background GPU submission gate: lock-free, never touched under domain->_lock waits.
-  _Atomic bool _gpuSubmissionAllowed;
-  _Atomic int32_t _inFlightCommandBuffers;
 }
 @property(nonatomic, strong, readonly) id<MTLDevice> device;
 @property(nonatomic, strong, readonly) id<MTLCommandQueue> commandQueue;
+@property(nonatomic, strong, readonly) NbGpuSubmitGate *gpuGate;
 @property(nonatomic, strong) id<MTLRenderPipelineState> quadPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> iconPSO;
@@ -366,9 +373,9 @@ BOOL nb_apple_rasterize_sf_symbol_rgba(
 // Reserve one in-flight command buffer slot. Increment-then-check (seq_cst) so that once
 // nb_apple_app_set_gpu_submission_allowed(app, 0) returns, every CB that can still commit is
 // already visible in nb_apple_app_in_flight_cb_count(). Returns NO (nothing reserved) when blocked.
-BOOL nb_apple_gpu_submit_begin(NbAppContext *app);
+BOOL nb_apple_gpu_submit_begin(NbGpuSubmitGate *gate);
 // Release a reservation: from the CB completion handler, or on any path that never committed.
-void nb_apple_gpu_submit_end(NbAppContext *app);
+void nb_apple_gpu_submit_end(NbGpuSubmitGate *gate);
 
 // Internal helpers implemented in nb_apple_text_atlas.m
 NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor);

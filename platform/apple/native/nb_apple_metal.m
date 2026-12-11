@@ -985,49 +985,49 @@ static id<MTLTexture> nb_resolve_atlas_texture(
 // Phase 4 P4.2: lock-free background GPU submission gate
 // ============================================================================
 
-BOOL nb_apple_gpu_submit_begin(NbAppContext *app) {
-  if (app == nil) {
+BOOL nb_apple_gpu_submit_begin(NbGpuSubmitGate *gate) {
+  if (gate == nil) {
     return NO;
   }
   // Increment-then-check: a concurrent set_allowed(0) either observes this reservation in
-  // _inFlightCommandBuffers or we observe the cleared flag and back out. Never blocks.
-  atomic_fetch_add_explicit(&app->_inFlightCommandBuffers, 1, memory_order_seq_cst);
-  if (!atomic_load_explicit(&app->_gpuSubmissionAllowed, memory_order_seq_cst)) {
-    atomic_fetch_sub_explicit(&app->_inFlightCommandBuffers, 1, memory_order_seq_cst);
+  // _inFlight or we observe the cleared flag and back out. Never blocks.
+  atomic_fetch_add_explicit(&gate->_inFlight, 1, memory_order_seq_cst);
+  if (!atomic_load_explicit(&gate->_allowed, memory_order_seq_cst)) {
+    atomic_fetch_sub_explicit(&gate->_inFlight, 1, memory_order_seq_cst);
     return NO;
   }
   return YES;
 }
 
-void nb_apple_gpu_submit_end(NbAppContext *app) {
-  if (app == nil) {
+void nb_apple_gpu_submit_end(NbGpuSubmitGate *gate) {
+  if (gate == nil) {
     return;
   }
-  atomic_fetch_sub_explicit(&app->_inFlightCommandBuffers, 1, memory_order_seq_cst);
+  atomic_fetch_sub_explicit(&gate->_inFlight, 1, memory_order_seq_cst);
 }
 
 void nb_apple_app_set_gpu_submission_allowed(int64_t app_handle, int32_t allowed) {
   if (app_handle == 0) {
     return;
   }
-  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-  atomic_store_explicit(&app->_gpuSubmissionAllowed, allowed != 0, memory_order_seq_cst);
+  NbGpuSubmitGate *gate = ((__bridge NbAppContext *)(void *)(uintptr_t)app_handle).gpuGate;
+  atomic_store_explicit(&gate->_allowed, allowed != 0, memory_order_seq_cst);
 }
 
 int32_t nb_apple_app_gpu_submission_allowed(int64_t app_handle) {
   if (app_handle == 0) {
     return 0;
   }
-  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-  return atomic_load_explicit(&app->_gpuSubmissionAllowed, memory_order_seq_cst) ? 1 : 0;
+  NbGpuSubmitGate *gate = ((__bridge NbAppContext *)(void *)(uintptr_t)app_handle).gpuGate;
+  return atomic_load_explicit(&gate->_allowed, memory_order_seq_cst) ? 1 : 0;
 }
 
 int32_t nb_apple_app_in_flight_cb_count(int64_t app_handle) {
   if (app_handle == 0) {
     return 0;
   }
-  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
-  return atomic_load_explicit(&app->_inFlightCommandBuffers, memory_order_seq_cst);
+  NbGpuSubmitGate *gate = ((__bridge NbAppContext *)(void *)(uintptr_t)app_handle).gpuGate;
+  return atomic_load_explicit(&gate->_inFlight, memory_order_seq_cst);
 }
 
 int32_t nb_metal_precheck_window_packet_ext(
@@ -1797,6 +1797,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     NSDictionary<NSString *, NSNumber *> *stagedTokensCopy = [stagedTokens copy];
     NSArray<NbPinnedSurfaceSlot *> *pinnedSurfacesCopy = [pinnedSurfaces copy];
     NbCommandTiming *cmdTiming = [[NbCommandTiming alloc] init];
+    NbGpuSubmitGate *gpuGate = app.gpuGate;
     [cb addCompletedHandler:^(id<MTLCommandBuffer> completedCB) {
       uint64_t completeEndNs = nb_host_now_ns();
       uint64_t startNs = cmdTiming.commitStartNs;
@@ -1846,7 +1847,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         }
         os_unfair_lock_unlock(&ps.surface->_lock);
       }
-      nb_apple_gpu_submit_end(app);
+      nb_apple_gpu_submit_end(gpuGate);
     }];
 
     submittedCB = cb;
@@ -1977,7 +1978,8 @@ int32_t nb_metal_submit_ext_to_texture(
     int32_t sidecar_len,
     NbOffscreenTarget *offscreen_target,
     NbPresentTracker *present_tracker) {
-  if (!nb_apple_gpu_submit_begin(app)) {
+  NbGpuSubmitGate *gate = app.gpuGate;
+  if (!nb_apple_gpu_submit_begin(gate)) {
     return NB_SUBMIT_RETRY;
   }
   BOOL committed = NO;
@@ -1986,7 +1988,7 @@ int32_t nb_metal_submit_ext_to_texture(
       present_with_transaction, base_bytes, base_len, sidecar_bytes, sidecar_len,
       offscreen_target, present_tracker, &committed);
   if (!committed) {
-    nb_apple_gpu_submit_end(app);
+    nb_apple_gpu_submit_end(gate);
   }
   return res;
 }
@@ -2097,17 +2099,18 @@ static BOOL nb_sync_offscreen_readback(NbOffscreenTarget *target) {
       return NO;
     }
   }
-  if (!nb_apple_gpu_submit_begin(app)) {
+  NbGpuSubmitGate *gate = app.gpuGate;
+  if (!nb_apple_gpu_submit_begin(gate)) {
     return NO;
   }
   id<MTLCommandBuffer> rb_cb = [app.commandQueue commandBuffer];
   if (rb_cb == nil) {
-    nb_apple_gpu_submit_end(app);
+    nb_apple_gpu_submit_end(gate);
     return NO;
   }
   id<MTLBlitCommandEncoder> blit = [rb_cb blitCommandEncoder];
   if (blit == nil) {
-    nb_apple_gpu_submit_end(app);
+    nb_apple_gpu_submit_end(gate);
     return NO;
   }
   NSUInteger row_bytes = (NSUInteger)target.widthPx * 4U;
@@ -2122,7 +2125,7 @@ static BOOL nb_sync_offscreen_readback(NbOffscreenTarget *target) {
     destinationBytesPerImage:(row_bytes * (NSUInteger)target.heightPx)];
   [blit endEncoding];
   [rb_cb addCompletedHandler:^(__unused id<MTLCommandBuffer> completedCB) {
-    nb_apple_gpu_submit_end(app);
+    nb_apple_gpu_submit_end(gate);
   }];
   [rb_cb commit];
   [rb_cb waitUntilCompleted];
@@ -2638,7 +2641,8 @@ int32_t nb_host_surface_gpu_fill_rgba(
       return 0;
     }
     // Reserve the GPU gate BEFORE leasing a producer slot so a blocked submit leaks no lease.
-    if (!nb_apple_gpu_submit_begin(app)) {
+    NbGpuSubmitGate *gate = app.gpuGate;
+    if (!nb_apple_gpu_submit_begin(gate)) {
       return 0;
     }
 
@@ -2665,7 +2669,7 @@ int32_t nb_host_surface_gpu_fill_rgba(
     os_unfair_lock_unlock(&surf->_lock);
 
     if (leasedBacking == nil || leasedTex == nil || leasedSlot < 0) {
-      nb_apple_gpu_submit_end(app);
+      nb_apple_gpu_submit_end(gate);
       return 0;
     }
 
@@ -2693,7 +2697,7 @@ int32_t nb_host_surface_gpu_fill_rgba(
             leasedBacking->inFlight[leasedSlot] -= 1;
           }
           os_unfair_lock_unlock(&surf->_lock);
-          nb_apple_gpu_submit_end(app);
+          nb_apple_gpu_submit_end(gate);
         }];
         // Commit on app.commandQueue strictly BEFORE publishing so subsequent consumer CBs serialize after it.
         [cb commit];
@@ -2701,7 +2705,7 @@ int32_t nb_host_surface_gpu_fill_rgba(
       }
     }
     if (!encoded_ok) {
-      nb_apple_gpu_submit_end(app);
+      nb_apple_gpu_submit_end(gate);
     }
 
     BOOL published = NO;

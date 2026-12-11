@@ -25,6 +25,17 @@
 @implementation NbUploadSlot
 @end
 
+@implementation NbGpuSubmitGate
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    atomic_init(&_allowed, true);
+    atomic_init(&_inFlight, 0);
+  }
+  return self;
+}
+@end
+
 @implementation NbCommandTiming
 - (instancetype)init {
   self = [super init];
@@ -133,8 +144,7 @@
   self = [super init];
   if (self) {
     _lock = OS_UNFAIR_LOCK_INIT;
-    atomic_init(&_gpuSubmissionAllowed, true);
-    atomic_init(&_inFlightCommandBuffers, 0);
+    _gpuGate = [[NbGpuSubmitGate alloc] init];
     _device = MTLCreateSystemDefaultDevice();
     if (_device != nil) {
       _commandQueue = [_device newCommandQueue];

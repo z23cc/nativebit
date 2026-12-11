@@ -1,0 +1,41 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/ios_probe"
+
+// Values
+pub const IOS_PROBE_ABI_VERSION : Int32 = 1
+
+pub const STAT_COUNT : Int32 = 10
+
+pub const STAT_DARK_AFTER : Int32 = 4
+
+pub const STAT_EFFECTIVE_CAPS : Int32 = 7
+
+pub const STAT_FRAMES_ACCEPTED : Int32 = 1
+
+pub const STAT_FRAMES_SUBMITTED : Int32 = 0
+
+pub const STAT_ICONS : Int32 = 3
+
+pub const STAT_LAST_RESULT : Int32 = 6
+
+pub const STAT_PRIMARY_MOD : Int32 = 9
+
+pub const STAT_SHAPES : Int32 = 2
+
+pub const STAT_SHELL_CAPS : Int32 = 8
+
+pub const STAT_TOTAL_ROWS : Int32 = 5
+
+pub fn nb_ios_probe_abi_version() -> Int32
+
+pub fn nb_ios_probe_run_workbench(Int64, Float, Float, Float, UInt64) -> Int32
+
+pub fn nb_ios_probe_stat(Int32) -> Int32
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

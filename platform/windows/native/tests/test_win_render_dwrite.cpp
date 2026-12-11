@@ -1,0 +1,429 @@
+#include "../nb_win_internal.h"
+
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <initializer_list>
+
+extern int32_t nb_win_test_tsf_accepts;
+extern int32_t nb_win_test_uia_accepts;
+extern int32_t nb_win_test_surface_changes;
+
+namespace {
+
+constexpr int32_t kWidth = 160;
+constexpr int32_t kHeight = 120;
+
+void require(bool value, const char *condition, int line) {
+  if (!value) {
+    std::fprintf(stderr, "WIN_RENDER_DWRITE_TEST_FAIL line=%d %s\n", line, condition);
+    std::exit(EXIT_FAILURE);
+  }
+}
+
+#define CHECK(condition) require((condition), #condition, __LINE__)
+
+constexpr uint32_t rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a = 255) {
+  return r | (g << 8U) | (b << 16U) | (a << 24U);
+}
+
+uint32_t bits(float f) {
+  uint32_t result;
+  std::memcpy(&result, &f, sizeof(result));
+  return result;
+}
+
+void pixel(int64_t target, int32_t x, int32_t y, uint32_t expected) {
+  uint32_t actual = nb_host_offscreen_read_pixel(target, x, y);
+  if (actual == expected) {
+    return;
+  }
+  uint32_t reference = expected;
+  for (int i = 0; i < 4; ++i) {
+    const int delta = static_cast<int>(actual & 255U) - static_cast<int>(reference & 255U);
+    if (std::abs(delta) > 2) {
+      std::fprintf(stderr, "pixel (%d,%d) got %08X expected %08X\n", x, y,
+                   static_cast<unsigned>(nb_host_offscreen_read_pixel(target, x, y)),
+                   static_cast<unsigned>(expected));
+      CHECK(std::abs(delta) <= 2);
+    }
+    actual >>= 8U;
+    reference >>= 8U;
+  }
+}
+
+template <typename T> void append(std::vector<uint8_t> &out, const T &value) {
+  const size_t offset = out.size();
+  out.resize(offset + sizeof(value));
+  std::memcpy(out.data() + offset, &value, sizeof(value));
+}
+
+std::vector<uint8_t> base_packet(uint32_t clear, std::initializer_list<NbCmdWire> commands,
+                                 std::initializer_list<NbQuad> quads) {
+  NbFrameHeader h{};
+  h.magic = NB_FRAME_MAGIC;
+  h.version = NB_FRAME_VERSION;
+  h.flags = 1;
+  h.frame_id = 42;
+  h.clear_rgba = clear;
+  h.viewport_w_px = kWidth;
+  h.viewport_h_px = kHeight;
+  h.scale_factor = 1.0f;
+  h.cmd_count = static_cast<uint32_t>(commands.size());
+  h.quad_count = static_cast<uint32_t>(quads.size());
+  h.cmd_offset = static_cast<uint32_t>(sizeof(h));
+  h.quad_offset = h.cmd_offset + h.cmd_count * static_cast<uint32_t>(sizeof(NbCmdWire));
+  h.total_bytes = h.quad_offset + h.quad_count * static_cast<uint32_t>(sizeof(NbQuad));
+  std::vector<uint8_t> packet;
+  append(packet, h);
+  for (const auto &cmd : commands) {
+    append(packet, cmd);
+  }
+  for (const auto &quad : quads) {
+    append(packet, quad);
+  }
+  return packet;
+}
+
+std::vector<uint8_t> sidecar(uint32_t caps, uint32_t epoch,
+                             std::initializer_list<NbSidecarEntry> entries) {
+  NbSidecarHeader h{};
+  h.magic = NB_SIDECAR_MAGIC;
+  h.version = NB_SIDECAR_VERSION;
+  h.frame_id = 42;
+  h.required_caps = caps;
+  h.icon_epoch = epoch;
+  h.entry_count = static_cast<uint32_t>(entries.size());
+  h.total_bytes = static_cast<uint32_t>(sizeof(h) + entries.size() * sizeof(NbSidecarEntry));
+  std::vector<uint8_t> extra;
+  append(extra, h);
+  for (const auto &entry : entries) {
+    append(extra, entry);
+  }
+  return extra;
+}
+
+int32_t length(const std::vector<uint8_t> &bytes) { return static_cast<int32_t>(bytes.size()); }
+
+int32_t submit(int64_t target, const std::vector<uint8_t> &bytes) {
+  return nb_host_offscreen_submit(target, bytes.data(), length(bytes));
+}
+
+int32_t submit(int64_t target, const std::vector<uint8_t> &bytes,
+               const std::vector<uint8_t> &extra) {
+  return nb_host_offscreen_submit_ext(target, bytes.data(), length(bytes), extra.data(),
+                                      length(extra));
+}
+
+NbQuad quad(float x, float y, float w, float h, uint32_t color, float radius = 0.0f) {
+  NbQuad q{};
+  q.x = x;
+  q.y = y;
+  q.w = w;
+  q.h = h;
+  q.fill_rgba = color;
+  q.r_tl = q.r_tr = q.r_br = q.r_bl = radius;
+  return q;
+}
+
+NbCmdWire draw_quads(uint32_t start, uint32_t count = 1) {
+  return {NB_CMD_DRAW_QUAD_RANGE, start, count, 0, 0, 0, 0, 0};
+}
+
+NbCmdWire push_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+  return {NB_CMD_PUSH_CLIP, x, y, w, h, 0, 0, 0};
+}
+
+NbCmdWire pop_clip() { return {NB_CMD_POP_CLIP, 0, 0, 0, 0, 0, 0, 0}; }
+
+std::vector<uint8_t> fixture() {
+  auto rounded = quad(16, 16, 64, 40, rgba(220, 88, 40), 12);
+  rounded.shadow_rgba = rgba(0, 0, 0, 128);
+  rounded.shadow_blur = 4;
+  rounded.shadow_offset_x = 6;
+  auto blend = quad(48, 36, 48, 32, rgba(16, 144, 240, 128));
+  blend.shadow_rgba = rgba(0, 0, 0, 128);
+  blend.shadow_offset_y = 4.5f;
+  return base_packet(
+      rgba(34, 54, 78),
+      {draw_quads(0, 2), push_clip(16, 80, 36, 20), draw_quads(2), pop_clip(), draw_quads(3)},
+      {rounded, blend, quad(16, 80, 60, 20, rgba(40, 180, 100)),
+       quad(16, 104, 16, 12, rgba(200, 170, 30))});
+}
+
+void test_nbfp(int64_t target) {
+  const auto bytes = fixture();
+  CHECK(submit(target, bytes) == NB_SUBMIT_ACCEPTED);
+  pixel(target, 150, 110, rgba(34, 54, 78));
+  pixel(target, 32, 30, rgba(220, 88, 40));
+  pixel(target, 16, 16, rgba(34, 54, 78));
+  pixel(target, 56, 44, rgba(162, 120, 178));
+  pixel(target, 86, 30, rgba(29, 47, 69));
+  pixel(target, 95, 72, rgba(29, 46, 68));
+  pixel(target, 51, 88, rgba(40, 180, 100));
+  pixel(target, 52, 88, rgba(34, 54, 78));
+  pixel(target, 20, 108, rgba(200, 170, 30));
+
+  auto malformed = bytes;
+  malformed[offsetof(NbFrameHeader, reserved)] = 1;
+  CHECK(submit(target, malformed) == NB_SUBMIT_RETRY);
+  pixel(target, 32, 30, rgba(220, 88, 40));
+
+  const auto edge =
+      base_packet(0, {draw_quads(0)}, {quad(24.5f, 24, 20, 20, rgba(255, 0, 0, 128))});
+  CHECK(submit(target, edge) == NB_SUBMIT_ACCEPTED);
+  pixel(target, 23, 30, 0);
+  pixel(target, 24, 30, rgba(137, 0, 0, 64));
+  pixel(target, 25, 30, rgba(188, 0, 0, 128));
+}
+
+void test_png(int64_t target) {
+  wchar_t directory[MAX_PATH]{};
+  wchar_t filename[MAX_PATH]{};
+  const DWORD size = GetTempPathW(MAX_PATH, directory);
+  CHECK(size != 0 && size < MAX_PATH);
+  CHECK(GetTempFileNameW(directory, L"nbw", 0, filename) != 0);
+  std::array<char, MAX_PATH * 4> path{};
+  const int chars = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, filename, -1, path.data(),
+                                        static_cast<int>(path.size()), nullptr, nullptr);
+  const int32_t saved =
+      chars > 1 ? nb_host_offscreen_save_png(target, reinterpret_cast<const uint8_t *>(path.data()),
+                                             chars - 1)
+                : 0;
+  const HANDLE file = CreateFileW(filename, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+  std::array<uint8_t, 8> signature{};
+  DWORD read = 0;
+  if (file != INVALID_HANDLE_VALUE) {
+    ReadFile(file, signature.data(), static_cast<DWORD>(signature.size()), &read, nullptr);
+    CloseHandle(file);
+  }
+  DeleteFileW(filename);
+  constexpr std::array<uint8_t, 8> png{137, 'P', 'N', 'G', 13, 10, 26, 10};
+  CHECK(saved == 1 && read == signature.size() && signature == png);
+}
+
+void test_icon(int64_t app, int64_t target) {
+  std::array<uint8_t, 36 * 36> coverage;
+  coverage.fill(128);
+  uint32_t epoch = 0;
+  const uint32_t icon = nb_host_register_r8_icon(app, 36, 36, coverage.data(),
+                                                 static_cast<int32_t>(coverage.size()), &epoch);
+  const uint32_t second = nb_host_register_r8_icon(app, 36, 36, coverage.data(),
+                                                   static_cast<int32_t>(coverage.size()), nullptr);
+  CHECK(icon != 0 && second != 0 && epoch == nb_host_app_icon_epoch(app));
+  const auto bytes =
+      base_packet(0, {push_clip(20, 20, 32, 32), draw_quads(0), pop_clip(), draw_quads(1)},
+                  {quad(20, 20, 32, 32, 0), quad(66, 20, 32, 32, 0)});
+  const NbSidecarEntry clip{
+      0,
+      NB_EXT_ROUNDED_CLIP,
+      {bits(20), bits(20), bits(32), bits(32), bits(12), bits(12), bits(12), bits(12), 0, 0}};
+  const NbSidecarEntry first_draw{1, NB_EXT_ICON_QUAD, {icon, rgba(0, 255, 0), 65535}};
+  const NbSidecarEntry second_draw{3, NB_EXT_ICON_QUAD, {second, rgba(255, 0, 0), 65535}};
+  const auto extra =
+      sidecar(NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS, epoch, {clip, first_draw, second_draw});
+  const auto evictions = nb_host_app_atlas_evictions(app);
+  CHECK(submit(target, bytes, extra) == NB_SUBMIT_ACCEPTED);
+  CHECK(nb_host_app_atlas_evictions(app) > evictions);
+  pixel(target, 20, 20, 0);
+  pixel(target, 32, 32, rgba(0, 188, 0, 128));
+  pixel(target, 78, 32, rgba(188, 0, 0, 128));
+
+  auto unsupported = extra;
+  unsupported[offsetof(NbSidecarHeader, version)] = 2;
+  CHECK(submit(target, bytes, unsupported) == NB_SUBMIT_UNSUPPORTED_FEATURE);
+  auto invalid = sidecar(NB_CAP_R8_ICON_ATLAS, epoch, {first_draw, first_draw});
+  CHECK(submit(target, bytes, invalid) == NB_SUBMIT_RETRY);
+  CHECK(nb_host_app_bump_icon_epoch(app) != epoch);
+  CHECK(submit(target, bytes, extra) == NB_SUBMIT_NEED_ICON_REFRESH);
+  pixel(target, 32, 32, rgba(0, 188, 0, 128));
+}
+
+void test_surface(int64_t app, int64_t target, uint32_t (&ref)[2]) {
+  CHECK(nb_host_surface_create(app, 2, 1, NB_SURFACE_STORAGE_SHARED, ref) == 1);
+  const std::array<uint8_t, 8> red_edge{0, 0, 255, 255, 0, 255, 0, 0};
+  const auto changes = nb_win_test_surface_changes;
+  CHECK(nb_host_surface_upload_bgra8(app, ref[0], ref[1], red_edge.data(), 8, 2, 1, 8) == 1);
+  CHECK(nb_win_test_surface_changes == changes + 1);
+  const auto bytes = base_packet(0, {draw_quads(0)}, {quad(16, 16, 17, 16, 0)});
+  const NbSidecarEntry draw{0, NB_EXT_SURFACE_QUAD, {ref[0], ref[1], 65535, 0x100}};
+  const auto extra = sidecar(NB_CAP_OFFSCREEN_SURFACE, 0, {draw});
+  CHECK(submit(target, bytes, extra) == NB_SUBMIT_ACCEPTED);
+  pixel(target, 17, 24, rgba(255, 0, 0));
+  pixel(target, 24, 24, rgba(188, 0, 0, 128));
+  pixel(target, 32, 24, 0);
+  pixel(target, 33, 24, 0);
+
+  int32_t before[6]{};
+  CHECK(nb_host_surface_debug_state(app, ref[0], ref[1], before) == 1);
+  CHECK(before[0] >= 0 && before[0] < 3 && before[1] == -1);
+  const auto revision = nb_host_surface_revision(app, ref[0], ref[1]);
+  nb_win_test_set_force_surface_busy(app, ref[0], ref[1], 7);
+  CHECK(nb_host_surface_upload_bgra8(app, ref[0], ref[1], red_edge.data(), 8, 2, 1, 8) == 0);
+  CHECK(nb_host_surface_revision(app, ref[0], ref[1]) == revision);
+  CHECK(nb_win_test_surface_changes == changes + 1);
+  int32_t after[6]{};
+  CHECK(nb_host_surface_debug_state(app, ref[0], ref[1], after) == 1);
+  CHECK(after[0] == before[0] && after[1] == -1 && after[5] == before[5]);
+  CHECK(submit(target, bytes, extra) == NB_SUBMIT_ACCEPTED);
+  pixel(target, 24, 24, rgba(188, 0, 0, 128));
+  nb_win_test_set_force_surface_busy(app, ref[0], ref[1], 0);
+  CHECK(nb_host_surface_upload_bgra8(app, ref[0], ref[1], red_edge.data(), 8, 2, 1, 8) == 1);
+  CHECK(nb_host_surface_debug_state(app, ref[0], ref[1], after) == 1 && after[0] != before[0]);
+}
+
+template <size_t N>
+uint32_t shape(int64_t app, const uint16_t (&text)[N], float size, uint32_t &lines) {
+  uint32_t meta[4]{};
+  float bounds[2]{};
+  const auto id =
+      nb_host_shape_paragraph(app, text, static_cast<int32_t>(N), size, -1.0f, meta, bounds);
+  CHECK(id != 0 && id == meta[0] && meta[1] == nb_host_app_font_epoch(app));
+  CHECK(bounds[0] > 0.0f && bounds[1] > 0.0f);
+  lines = meta[2];
+  return id;
+}
+
+float caret(int64_t app, uint32_t id, int32_t line, int32_t cu) {
+  float x = -1.0f;
+  CHECK(nb_host_shape_caret_x(app, id, line, cu, &x) == 1);
+  return x;
+}
+
+NbCmdWire draw_shape(uint32_t id, uint32_t lines, float x, float y) {
+  return {NB_CMD_DRAW_SHAPE, id, 0, lines, bits(x), bits(y), rgba(255, 255, 255), 65535};
+}
+
+void test_dwrite(int64_t app, int64_t target) {
+  constexpr uint16_t paragraph[]{'A',  0x4E2D, ' ',    0xD83D, 0xDE00,
+                                 '\n', 0x0633, 0x0644, 0x0627, 0x0645};
+  uint32_t lines = 0;
+  const auto id = shape(app, paragraph, 24.0f, lines);
+  CHECK(lines == 2);
+  int32_t ranges[4]{};
+  float measures[18]{};
+  CHECK(nb_host_shape_read_lines(app, id, ranges, measures, 2) == 2);
+  CHECK(ranges[0] == 0 && ranges[1] == 5 && ranges[2] == 6 && ranges[3] == 4);
+  CHECK(measures[0] > 0.0f && measures[1] > 0.0f && measures[4] > 0.0f);
+  CHECK(measures[4] < measures[13] && measures[5] < measures[7] && measures[6] < measures[8]);
+
+  const float left = caret(app, id, 0, 3);
+  const float right = caret(app, id, 0, 5);
+  CHECK(left < right);
+  int32_t hit = -1;
+  CHECK(nb_host_shape_utf16_for_x(app, id, 0, left + (right - left) * 0.25f, &hit) == 1 &&
+        hit == 3);
+  CHECK(nb_host_shape_utf16_for_x(app, id, 0, left + (right - left) * 0.75f, &hit) == 1 &&
+        hit == 5);
+  CHECK(nb_host_shape_glyph_utf16_for_x(app, id, 0, left + (right - left) * 0.75f, &hit) == 1 &&
+        hit == 3);
+
+  const float rtl_start = caret(app, id, 1, 6);
+  const float rtl_after = caret(app, id, 1, 7);
+  const float rtl_end = caret(app, id, 1, 10);
+  CHECK(rtl_start > rtl_after && rtl_after >= rtl_end);
+  CHECK(nb_host_shape_glyph_utf16_for_x(app, id, 1, (rtl_start + rtl_after) * 0.5f, &hit) == 1 &&
+        hit == 6);
+
+  const auto bytes = base_packet(0, {draw_shape(id, lines, 8, 8)}, {});
+  CHECK(submit(target, bytes) == NB_SUBMIT_ACCEPTED);
+  std::array<uint8_t, static_cast<size_t>(kWidth * kHeight * 4)> pixels{};
+  CHECK(nb_host_offscreen_read_rgba(target, pixels.data(), static_cast<int32_t>(pixels.size())) ==
+        static_cast<int32_t>(pixels.size()));
+  size_t gray = 0;
+  size_t antialiased = 0;
+  size_t color = 0;
+  for (size_t i = 0; i < pixels.size(); i += 4) {
+    if (pixels[i + 3] == 0) {
+      continue;
+    }
+    if (pixels[i] == pixels[i + 1] && pixels[i] == pixels[i + 2]) {
+      ++gray;
+      if (pixels[i + 3] < 255) {
+        ++antialiased;
+      }
+    } else {
+      ++color;
+    }
+  }
+  CHECK(gray > 20 && antialiased > 10 && color > 20);
+  const uint32_t epoch = nb_host_app_font_epoch(app);
+  nb_host_release_shape_epoch(app, id, epoch + 1U);
+  CHECK(nb_host_app_shape_count(app) == 1);
+  CHECK(nb_host_app_bump_font_epoch(app) != epoch);
+  CHECK(submit(target, bytes) == NB_SUBMIT_NEED_RESHAPE);
+}
+
+void test_logical_window(int64_t app) {
+  NbWinWindowContext win;
+  win.app = reinterpret_cast<NbWinAppContext *>(static_cast<intptr_t>(app));
+  win.is_logical_test = true;
+  win.width_px = kWidth;
+  win.height_px = kHeight;
+  CHECK(nb_win_d3d11_window_attach(&win));
+  const auto bytes = fixture();
+  win.force_next_submit_retry = true;
+  CHECK(nb_win_d3d11_window_submit_ext(&win, bytes.data(), length(bytes), nullptr, 0) ==
+        NB_SUBMIT_RETRY);
+  CHECK(nb_win_test_tsf_accepts == 0 && nb_win_test_uia_accepts == 0);
+  CHECK(nb_win_d3d11_window_submit_ext(&win, bytes.data(), length(bytes), nullptr, 0) ==
+        NB_SUBMIT_ACCEPTED);
+  CHECK(nb_win_test_tsf_accepts == 1 && nb_win_test_uia_accepts == 1);
+  nb_win_d3d11_window_detach(&win);
+}
+
+void test_recover(int64_t app, int64_t stale, const uint32_t (&ref)[2]) {
+  const uint32_t generation = nb_host_app_device_gen(app);
+  const uint32_t font_epoch = nb_host_app_font_epoch(app);
+  const uint32_t icon_epoch = nb_host_app_icon_epoch(app);
+  CHECK(nb_host_app_simulate_device_lost(app) == 1);
+  CHECK(nb_host_app_caps(app) == NB_CAP_NONE);
+  CHECK(nb_host_app_recover_device(app) == 1);
+  CHECK(nb_host_app_device_gen(app) == generation + 1U);
+  CHECK(nb_host_app_font_epoch(app) == font_epoch + 1U);
+  CHECK(nb_host_app_icon_epoch(app) == icon_epoch + 1U);
+  CHECK(nb_host_app_is_warp(app) == 1 && nb_host_app_caps(app) == NB_CAP_ALL);
+  CHECK(nb_host_surface_is_alive(app, ref[0], ref[1]) == 0);
+  const std::array<uint8_t, 8> bytes{};
+  CHECK(nb_host_surface_upload_bgra8(app, ref[0], ref[1], bytes.data(), 8, 2, 1, 8) == 0);
+  CHECK(submit(stale, fixture()) == NB_SUBMIT_RETRY);
+  uint32_t fresh[2]{};
+  CHECK(nb_host_surface_create(app, 2, 1, NB_SURFACE_STORAGE_PRIVATE, fresh) == 1);
+  CHECK(fresh[1] != ref[1]);
+  CHECK(nb_host_surface_gpu_fill_rgba(app, fresh[0], fresh[1], rgba(0, 0, 255, 128)) == 1);
+  const int64_t target = nb_host_offscreen_create(app, kWidth, kHeight);
+  CHECK(target != 0);
+  CHECK(submit(target, fixture()) == NB_SUBMIT_ACCEPTED);
+  const auto frame = base_packet(0, {draw_quads(0)}, {quad(16, 16, 17, 16, 0)});
+  const NbSidecarEntry draw{0, NB_EXT_SURFACE_QUAD, {fresh[0], fresh[1], 65535, 0}};
+  CHECK(submit(target, frame, sidecar(NB_CAP_OFFSCREEN_SURFACE, 0, {draw})) == NB_SUBMIT_ACCEPTED);
+  pixel(target, 24, 24, rgba(0, 0, 188, 128));
+  nb_host_offscreen_destroy(target);
+  nb_host_surface_destroy(app, fresh[0], fresh[1]);
+}
+
+} // namespace
+
+int main() {
+  const int64_t app = nb_host_app_create_warp();
+  CHECK(app != 0 && nb_host_app_is_warp(app) == 1 && nb_host_app_d3d11_available(app) == 1);
+  CHECK(nb_host_app_caps(app) == NB_CAP_ALL);
+  CHECK(nb_host_app_configure_atlas(app, 64, 1) == 1);
+  const int64_t target = nb_host_offscreen_create(app, kWidth, kHeight);
+  CHECK(target != 0);
+  test_nbfp(target);
+  test_png(target);
+  test_icon(app, target);
+  uint32_t surface[2]{};
+  test_surface(app, target, surface);
+  test_dwrite(app, target);
+  test_logical_window(app);
+  test_recover(app, target, surface);
+  nb_host_offscreen_destroy(target);
+  nb_host_app_destroy(app);
+  std::puts("WIN_RENDER_DWRITE_TEST_PASS");
+  return EXIT_SUCCESS;
+}

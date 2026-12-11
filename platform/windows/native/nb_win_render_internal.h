@@ -1,0 +1,25 @@
+#ifndef NATIVEBIT_WIN_RENDER_INTERNAL_H
+#define NATIVEBIT_WIN_RENDER_INTERNAL_H
+
+#include "nb_win_internal.h"
+
+#include <d3d11.h>
+#include <wrl/client.h>
+
+struct NbWinAtlasQuad {
+  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+  float rect[4]{};
+  float uv[4]{};
+  bool color = false;
+};
+
+// The caller holds render_lock throughout preflight and atlas resolution.
+int32_t nb_win_dwrite_check_shape(const NbWinAppContext *app, const NbCmdWire &cmd);
+int32_t nb_win_dwrite_check_icon(const NbWinAppContext *app, uint32_t id, uint32_t epoch);
+bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,
+                               ID3D11DeviceContext *context, const NbCmdWire &cmd, float scale,
+                               std::vector<NbWinAtlasQuad> &out);
+bool nb_win_dwrite_icon_quad(NbWinAppContext *app, ID3D11Device *device,
+                             ID3D11DeviceContext *context, uint32_t id, NbWinAtlasQuad &out);
+
+#endif

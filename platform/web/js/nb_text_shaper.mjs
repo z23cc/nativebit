@@ -128,7 +128,7 @@ export function createShaper() {
         const m = ctx.measureText(line);
         const ascent = m.fontBoundingBoxAscent ?? size * 0.8;
         const descent = m.fontBoundingBoxDescent ?? size * 0.2;
-        const leading = Math.max(0, size * 1.2 - ascent - descent);
+        const leading = 0;
         const baseline = height + ascent;
         lines.push(Object.freeze({ text: line, start, direction, width: m.width,
           ascent, descent, leading, baseline,

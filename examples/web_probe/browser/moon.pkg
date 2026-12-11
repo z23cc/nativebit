@@ -1,0 +1,12 @@
+import {
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
+}
+
+supported_targets = "wasm-gc"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "wasm-gc": { "use-js-builtin-string": true } },
+)

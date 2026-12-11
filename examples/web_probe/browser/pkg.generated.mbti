@@ -1,0 +1,21 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/web_probe/browser"
+
+// Values
+pub fn accepted_ax_frame() -> Int32
+
+pub fn accepted_hit(Float, Float) -> Bool
+
+pub fn font_init() -> Unit
+
+pub fn font_ready() -> Unit
+
+pub fn font_step(Int32, String, Bool) -> Int32
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

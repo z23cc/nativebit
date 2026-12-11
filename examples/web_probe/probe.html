@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>NativeBit Web probe</title>
+<style>
+  body { margin: 0; }
+  #surface, #surface canvas { width: 640px; height: 160px; }
+  #surface canvas { display: block; }
+  #mirror, #fallback { position: absolute; opacity: 0; }
+  #mirror { pointer-events: none; }
+  #fallback { width: 0; height: 0; padding: 0; border: 0; }
+</style>
+<div id="surface" tabindex="0"><canvas width="640" height="160"></canvas></div>
+<div id="mirror" role="textbox" aria-label="Probe editor" hidden></div>
+<textarea id="fallback" aria-label="Textarea input probe" tabindex="-1"></textarea>
+<script type="module" src="./font_probe.mjs"></script>
+</html>

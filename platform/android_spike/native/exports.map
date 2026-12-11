@@ -1,0 +1,8 @@
+{
+  global:
+    JNI_OnLoad;
+    Java_dev_nativebit_androidspike_SpikeActivity_*;
+    nb_android_spike_*;
+  local:
+    *;
+};

@@ -1,0 +1,19 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/android_spike"
+
+// Values
+pub fn nb_android_spike_abi_version() -> Int32
+
+pub fn nb_android_spike_run_fixture() -> Int32
+
+pub fn nb_android_spike_run_workbench(Float, Float, Float, UInt64) -> Int32
+
+pub fn nb_android_spike_stat(Int32) -> Int32
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

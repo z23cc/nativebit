@@ -1,0 +1,130 @@
+# P4.5 Android Spike（Lane A）报告：NDK 双 ABI JNI `.so` + 薄 Vulkan 1.1 离屏渲染 + 最小 APK
+
+> 对应 `docs/phase4-spec.md` §4.3（P4.5）、§1.1、§2.2、§6.2 P-AND-1。
+> 本线覆盖工具链、MoonBit 真实核心交叉编译、薄 Vulkan 1.1 离屏 NBFP v1 渲染器与最小 APK 骨架。文本方案对比（`StaticLayout` vs HarfBuzz/FreeType）不在本线范围。
+> 实测环境（仅构建侧）：Apple M5 Max 本机；`moon 0.1.20261207 (454d7df)` / `moonc v1.0.0-rc2+ca74ebe6d`；Android NDK `27.2.12479018`（r27c，clang 18.0.3）；NDK `glslc`（shaderc v2022.3）；SDK `build-tools 35.0.0`、`platforms/android-35`；OpenJDK `21.0.13`。
+> **本报告中的所有运行期数据（Vulkan 设备、像素、FNV、帧耗时、APK 启动）都还没有实测**。按协调约定，Lane A 与 Lane B 合入 `main` 后，由协调者在 `aosp-sandbox-34`（Android 14 arm64-v8a）模拟器上用 `--run-emu` 统一实跑并回填。
+
+## 结论
+
+| 项 | 结果 | 证据级别 |
+|---|---|---|
+| MoonBit 真实核心（`@engine`+`@element`+`@base`+`@wb_app`）→ NDK 生成 C 编译 | 通过：arm64-v8a 与 x86_64 均 **0 警告** | 本机构建实测 |
+| MoonBit runtime（`runtime.c`/`utf.c`/`backtrace.c`/`env.c`）@ API 28 | 通过：**0 处补丁**，4 个源文件 SHA-256 锁定 | 本机构建实测 |
+| 同一 runtime @ API 26 | 失败：`env.c:260/291` 调用的 `getentropy` 在 API 26 未声明（2 个 error） | 本机构建实测 |
+| 双 ABI `libnb_android_spike.so`（JNI） | 通过：`llvm-readelf` 校验架构为 `AArch64` / `Advanced Micro Devices X86-64`、类型 `DYN`、LOAD 段 16 KB 对齐、无 TEXTREL；`DT_NEEDED` 只有 `liblog.so libdl.so libm.so libc.so`；动态导出只有 7 个符号 | 本机构建实测 |
+| 双 ABI CLI `nb_android_spike_cli`（PIE） | 通过：`DT_NEEDED` 只有 `libdl.so libm.so libc.so` | 本机构建实测 |
+| GLSL 450 → SPIR-V（构建期 `glslc --target-env=vulkan1.1 -Werror`） | 通过：vert 2,512 B / frag 7,776 B，嵌入二进制；push constant 偏移与 C++ `QuadConstants`（80 B）逐项一致 | 本机构建实测 |
+| 签名 Debug APK `NativeBitAndroidSpike.apk` | 通过：893,293 B；`zipalign -c -p 4` 与 `apksigner verify` 通过（v3 签名）；`aapt2 dump badging` 校验 minSdk 28 / targetSdk 35 / debuggable / launcher / `native-code: 'arm64-v8a' 'x86_64'` | 本机构建实测 |
+| 构建可复现 | 两次构建得到的 `.so` 与 APK SHA-256 逐字节一致（APK 一致的前提是同一把 `_build` debug keystore） | 本机构建实测 |
+| Vulkan 1.1 设备、9 点像素（≤ 2 LSB）、FNV-1a64、WorkbenchApp 两帧在 Android 上的运行 | **未验证**（本机无 Android 设备，也不装 MoltenVK） | 待协调者 `--run-emu` |
+| APK 安装、`SpikeActivity` 启动、Choreographer/Surface/IME 骨架 | **未验证** | 待协调者 `--run-emu` |
+
+## 1. 最低 API 级别：API 28
+
+| 能力 | API 26 | API 28 | 本 spike 的取舍 |
+|---|---|---|---|
+| MoonBit runtime `env.c` 的 `getentropy` | **编译失败**（Bionic 从 API 28 起才声明 `getentropy`，实测 2 个 `-Wimplicit-function-declaration` error） | 原样编译通过，0 补丁 | 选 API 28，不在 `_build` 副本里打 `getrandom` / `/dev/urandom` 补丁 |
+| Vulkan 1.1 | 平台 loader 只有 1.0（`vkEnumerateInstanceVersion` 不存在） | Android 9 平台起支持 Vulkan 1.1 | 渲染器运行时检查实例版本 ≥ 1.1 和物理设备 `apiVersion` ≥ 1.1，不满足时明确报错 |
+| Choreographer | Java `android.view.Choreographer`（API 16）可用；NDK `AChoreographer_postFrameCallback` 从 API 24 起 | 同左；`postFrameCallback64` 要 API 29 | 帧回调用 Java Choreographer，对 API 无额外要求 |
+| Bionic `backtrace()`（`<execinfo.h>`） | API 33 才有 | API 33 才有 | 不涉及：runtime 的 `backtrace.c` 只用 `<unwind.h>` 的 `_Unwind_Backtrace`，`llvm-nm -u` 中没有 `backtrace` |
+| 16 KB 页 | — | — | 链接时加 `-z max-page-size=16384`，readelf 确认每个 LOAD 段对齐 `0x4000`，满足 Android 15+ 16 KB 页设备的要求 |
+
+结论：**API 28 是 MoonBit runtime 零补丁与 Vulkan 1.1 同时成立的最低版本**。降到 API 26 要同时付出两项代价：给 `env.c` 打随机数补丁，以及为只有 Vulkan 1.0 loader 的设备保留降级路径。Phase 5 如果要覆盖 Android 8.x，需要单独立项评估。
+
+## 2. 构建方式（`scripts/build_android_spike.py`）
+
+1. **工具链检查**：`moon version` 必须与 `runtime_patch.json` 锁定的版本一致；NDK 的 `source.properties` 必须是 `Pkg.Revision = 27.2.12479018`；还要求 `build-tools 35.0.0`（`aapt2`/`d8`/`zipalign`/`apksigner`）、`android-35/android.jar`、JDK 的 `javac`/`keytool` 都在。SDK 路径依次取 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、常见默认目录；NDK 可用 `ANDROID_NDK_HOME` 覆盖。
+2. **取 MoonBit 生成 C**：`examples/android_spike` 是 `foreign_library`。从 `moon build --target native --release --deny-warn --output-json` 的输出中取整程序 C 文件 `android_spike.c`（10,278,512 B / 220,117 行），断言 5 个导出都存在。moon 自带的 `.a`（macOS mimalloc + simdutf）不使用。
+3. **runtime 锁定**（`platform/android_spike/runtime_patch.json`）：先校验 4 个源文件的 SHA-256，再复制到 `_build/android_spike/runtime/`，然后按 `replacements` 打补丁（当前为空）。`~/.moon` 不动。
+
+   | 源 | SHA-256 |
+   |---|---|
+   | `lib/runtime/runtime.c` | `c6ec36ffce8c22bfa990d065207db291c1fc1675c89b792d7032b4471ed9189c` |
+   | `lib/runtime/utf.c`（纯 C 标量，不开 `MOONBIT_USE_SIMDUTF`） | `b5a564f1439c2d242188b4a84bbb1f97f47cb201b7dc2022fa5f067d2c1e3b50` |
+   | `lib/runtime/backtrace.c` | `8d2fa5b7a2f968fa17a121546f93d9688ddc481adcb6437eee8a6b06159e6d0d` |
+   | `lib/runtime/env.c` | `eaabe51dac5ce47e78c8f2196f172560f1ae701e13037ba87ff94e0ca5ff342e` |
+
+4. **编译参数**：生成 C 与 runtime C 沿用 moon 自身的 `-fwrapv -fno-strict-aliasing -ffp-contract=off -Wno-unused-value -O2`，加 `-DMOONBIT_ALLOCATOR=MOONBIT_ALLOCATOR_SYSTEM -fPIC -ffunction-sections -fdata-sections`；目标三元组为 `aarch64-linux-android28` / `x86_64-linux-android28`。C++17 宿主代码用 `-Wall -Wextra -Werror -Wshadow -Wconversion -fno-exceptions -fno-rtti -fvisibility=hidden`。
+5. **链接**：`-Wl,--no-undefined`（API 28 sysroot 下缺符号会在构建期失败，不会拖到设备上 `dlopen` 才暴露）、`-z max-page-size=16384`、`--gc-sections`、`--build-id=sha1`、`-static-libstdc++`（避免引入 `libc++_shared.so`）。`.so` 另用 `exports.map` 版本脚本，只导出 `JNI_OnLoad`、`Java_dev_nativebit_androidspike_SpikeActivity_*` 和 MoonBit 的 `nb_android_spike_*`。
+6. **ELF 校验**（`llvm-readelf -h -d -lW --dyn-syms`）：校验 Machine 与 Type；`DT_NEEDED ⊆ {libvulkan, libandroid, liblog, libc, libm, libdl}.so`；无 TEXTREL；LOAD 段对齐 ≥ `0x4000`；JNI 与 MoonBit 导出齐全；动态符号表里不得出现 `_M0*`（MoonBit 内部符号）或 `_Z*`（C++ 符号）。
+7. **APK**：`javac -source 8 -target 8 -bootclasspath android.jar -Xlint:all -Werror` → `d8 --min-api 28` → `aapt2 link --debug-mode`（minSdk 28、targetSdk 35）→ Python `zipfile` 写入 `classes.dex` 与 `lib/<abi>/libnb_android_spike.so`（deflate 压缩，Manifest 声明 `extractNativeLibs="true"`，条目时间固定）→ `zipalign -f -p 4`，再 `zipalign -c` 复核 → `apksigner sign`，使用 `_build/android_spike/debug.keystore`（缺失时用 `keytool` 生成，不提交）→ `apksigner verify --print-certs` → `aapt2 dump badging` 断言。全程不用 Gradle、不联网。
+   - 注：`--min-sdk-version 28` 时 apksigner 只产生 **v3** 签名（API 28 起能识别 v3），因此 `verify` 报告 v2=false、v3=true。脚本的要求是 v2 或 v3 至少一个为 true。
+
+## 3. 双 ABI 体积
+
+| | arm64-v8a | x86_64 |
+|---|---|---|
+| `libnb_android_spike.so`（未 strip） | 1,359,168 B | 1,292,616 B |
+| `libnb_android_spike.so`（`llvm-strip --strip-unneeded`，进 APK） | **1,103,160 B** | **1,104,608 B** |
+| APK 内 deflate 后 | 430,951 B | 449,733 B |
+| `nb_android_spike_cli`（未 strip / `--strip-all`） | 1,358,216 / **1,101,912 B** | 1,291,616 / **1,103,264 B** |
+| 对象：MoonBit 生成 C | 1,559,688 B | 1,488,472 B |
+| 对象：runtime C（4 个） | 85,088 B | 81,736 B |
+| 对象：Vulkan 渲染器 + 宿主 | 71,064 B | 76,976 B |
+| 对象：JNI | 2,488 B | 2,280 B |
+| `DT_NEEDED`（`.so`） | `liblog.so libdl.so libm.so libc.so` | 同左 |
+| 编译耗时（并行） | 5.4 s | 5.4 s |
+
+- arm64 `.so` 的段构成：`.text` 912,444 B、`.eh_frame` 67,372 B、`.rodata` 51,556 B。体积主要来自 MoonBit 整程序代码，Vulkan 渲染器与宿主合计约 70 KB 对象。
+- APK 总计 **893,293 B**：两个 ABI 的 `.so` 压缩后约 880 KB，`classes.dex` 7,772 B（压缩后 4,039 B），Manifest 905 B，`resources.arsc` 40 B。只打包单个 ABI 时约为 440 KB。
+- SPIR-V：vert 2,512 B、frag 7,776 B，以 `uint32_t[]` 嵌入二进制，运行期不依赖 shaderc。
+
+## 4. MoonBit 核心（`examples/android_spike`）
+
+- `pkgtype(kind: "foreign_library")`，只支持 native；C ABI 只用标量，在 `platform/android_spike/native/nb_android_spike.h` 中镜像。宿主每个进程调用一次 `moonbit_init()`，由 `std::call_once` 保证。
+- **样张**：`fixture.mbt` 与 `examples/win_warp_probe/main.mbt` 的 160×120 夹具逐行同构，包括圆角 + 4pt 软阴影、半透明线性混合 + 硬阴影、裁剪栈 push/pop、clear `(34,54,78)`。9 个采样点和期望值也与 WARP 完全一致：clear / body / corner / blend / soft / sharp / clip_in / clip_out / pop。`nb_android_spike_run_fixture()` 的执行顺序：
+  1. `nb_android_spike_protocol_versions` 六项版本握手，再做高位 `UInt64` `0xfedcba9876543210` 往返；
+  2. 编码 NBFP v1，经 `extern "C" nb_android_vk_render_nbfp` 交给 Vulkan 离屏渲染并读回 RGBA8；
+  3. 在 MoonBit 内按 2 LSB 容差断言 9 点，计算 FNV-1a64，把打包后的像素和哈希的高低 32 位写入 stat。
+- **真实 WorkbenchApp**：`nb_android_spike_run_workbench(1080, 720, 2.0, now)` 先出首帧，再 `ToggleTheme`，再出第二帧（2160×1440 px）。每帧先在 MoonBit 内用 `@engine.decode_packet` 统计包字节、cmd 数、quad 数和 sidecar 字节，然后交给 `nb_android_spike_host_submit`。
+  - 能力协商：`set_host_caps(host_cap_none)`。薄渲染器只消费 NBFP v1，不声明任何 NBEX 渲染能力。
+  - 外壳能力：Android 的 `nb_host_shell_caps = TOUCH_DIRECT | SOFT_KEYBOARD | SAFE_AREA_INSETS | SYNC_CLIPBOARD | RELIABLE_AX_DETECTION`（`0x6E0`），`nb_host_primary_mod = NB_MOD_CTRL`。
+  - 文本：使用 `DeterministicMetricsShaper` / `DeterministicIconPort`，文本方案留给 Lane B。
+
+## 5. 薄 Vulkan 1.1 离屏渲染器（`platform/android_spike/native/nb_android_vk.cpp`）
+
+- **加载**：运行时 `dlopen("libvulkan.so")` + `dlsym("vkGetInstanceProcAddr")`，其余入口全部经 `vkGetInstanceProcAddr` / `vkGetDeviceProcAddr` 解析（`VK_NO_PROTOTYPES`），因此 `.so` 不对 `libvulkan.so` 产生 `DT_NEEDED`。实例版本须 ≥ 1.1；`VkApplicationInfo.apiVersion = 1.1`。不开 layer，也不开扩展。
+- **设备选择**：在 `apiVersion ≥ 1.1`、有 graphics 队列、且 `R8G8B8A8_SRGB`（优先，读回不需要交换通道）或 `B8G8R8A8_SRGB` 的 optimal tiling 同时支持 `COLOR_ATTACHMENT | COLOR_ATTACHMENT_BLEND | TRANSFER_SRC` 的设备中，按 discrete > integrated > virtual > cpu 选取。
+- **着色器**：`shaders/nb_quad.glsl` 是 WARP HLSL 的逐行移植，同一文件由 `glslc` 分别以 `-fshader-stage=vert -DNB_VERTEX` 和 `-fshader-stage=frag` 编译两次。内容包括圆角 SDF（`radii` 顺序 tl/tr/br/bl）、软阴影（erf 近似）与硬阴影（`smoothstep`）、sRGB→linear 预乘。
+  - NDC：Vulkan 的 +Y 向下，与 NBFP 像素行方向一致，`ndc.y = 2*y/h - 1`，不翻转。
+  - `gl_FragCoord` 原点在左上、像素中心为 `.5`，与 D3D 的 `SV_Position` 同义。
+- **状态**：push constant 80 B（`NbQuad` 64 B + viewport 8 B + padding 8 B），`glslc -S` 输出的成员偏移 0/16/32/…/60/64 与 `nb_wire.h` 一致。混合 `ONE / ONE_MINUS_SRC_ALPHA`（color 与 alpha 相同），附件为 sRGB 格式，因此混合在线性空间进行。clear 值按 linear 预乘写入（与 WARP 一致）。三角带 4 顶点，无顶点缓冲。viewport/scissor 为动态状态。
+- **裁剪栈**：深度上限 64，每次 push 与父矩形求交，pop 时恢复父矩形。
+- **读回**：渲染结束时 render pass 把附件转为 `TRANSFER_SRC_OPTIMAL`，`vkCmdCopyImageToBuffer` 拷到 host-visible 缓冲（优先 `HOST_CACHED`，非 coherent 时做 invalidate），再加 `TRANSFER→HOST` buffer barrier，等待 fence（超时 10 s）后 map，紧密拷出 RGBA8（BGRA 格式时交换通道）。
+- **包校验**：与 WARP 的 `validate_packet` 逐条同构：magic/version/flags、viewport 不超过设备 `maxImageDimension2D`、偏移与总长精确、cmd padding 为 0、aux 为 0、clip 栈平衡、quad range 连续、所有 float 有限。严格模式下 `DrawShape` 返回 `UnsupportedFeature`。
+  - 已对照编码器 `engine/packet.mbt` 逐字核对（本机代码审读，非运行期证据）：
+    - 基础包里 `PushClip` 唯一的产生点 `packet.mbt:262` 写 `clip_idx=0U`，圆角裁剪只走 NBEX，因此 w5–w7 恒为 0；
+    - `PopClip` w1–w7、`DrawQuadRange` w3–w7、`quad.reserved`（`off+60`）都写 0；
+    - header flags 只有 `flag_full_clear`；引擎的 `max_clip_depth = 64`。
+
+    C++ 校验器的拒绝条件与引擎自带的 `decode_packet` 一致，所以 caps=0 的 WorkbenchApp 帧不会因保留字被误判为 `Retry`。
+  - WorkbenchApp 帧走 `skip_shapes`：`DrawShape` 照常校验并计数后跳过，NBEX sidecar 忽略（因为 caps=0），其余 quad 照常渲染，用于测量离屏首帧耗时。自测还交叉比对 MoonBit `decode_packet` 与 C++ 校验器对同一帧的 cmd 数和 quad 数，两者必须相等。
+
+## 6. APK 骨架（`platform/android_spike/apk/`）
+
+- `SpikeActivity extends Activity`，不使用 `GameActivity`。
+  - `SpikeView extends SurfaceView`，可获得焦点；`onCheckIsTextEditor()=true`，`onCreateInputConnection` 返回 `BaseInputConnection`（`TYPE_CLASS_TEXT`，`IME_FLAG_NO_FULLSCREEN`）。
+  - Manifest 中 `android:exported="true"`（targetSdk 35 必需），并声明 `uses-feature android.hardware.vulkan.version=0x401000`。
+- **自测时序**：后台线程依次执行 `System.loadLibrary` 与 `nativeSelfTest()` / `nativeSummary()`（JNI，结果缓存）。主线程上的 `Choreographer.FrameCallback` 持续计帧。满足以下全部条件后输出一行结果，超时 20 s 判 FAIL：
+  - native 自测完成；
+  - Surface 已创建；
+  - 已累计 ≥ 30 帧。
+
+  输出的结果行格式为 `ANDROID_APK_SELFTEST_OK|FAIL choreographer_frames=… surface=WxH ime_editor=true native_code=… native_ms=… <native 摘要>`，同时写到三处：logcat（tag `NativeBitSpike`）、`getExternalFilesDir(null)/selftest.txt`、`getFilesDir()/selftest.txt`。最后把 Surface 涂成绿色（OK）或红色（FAIL）。
+- **native 摘要字段**：`abi`、`min_api`、`sdk`、`device`、`gpu`、`type`、`vk_api`、`vk_instance`、`driver`、`vendor`、`format`、`versions=1,1,1,1,1,1`、`u64=fedcba9876543210`、`fixture`、`size`、`packet_bytes`、9 点像素、`fnv1a64`、`fx_vk_ms`、`wb=0`、`wb_frames=2/2`、`wb_rows=100000`、`wb_dark_after=0`、`wb_caps`/`wb_shell`/`wb_mod`，以及每帧的 `wb_f<i>=WxH/bytes/cmds/quads/drawn/shapes_skipped/clip_depth/sidecar/vk_ms/rgba_fnv`。CLI 以 `ANDROID_VULKAN_CLI_OK` / `_FAIL` 为前缀输出同一份摘要。
+
+## 7. `--run-emu` 流程（已实现，未实跑）
+
+1. 要求恰好一台 `adb devices` 处于 `device` 状态（多台时用 `--serial` 指定）；没有设备时打印明确的 FAIL 后退出。脚本**从不启动或关闭模拟器**（本机已确认没有设备时的退出路径）。
+2. 等待 `sys.boot_completed=1`，记录设备属性（model/release/sdk/abi/`ro.hardware.vulkan`）。按 `ro.product.cpu.abi` 选择对应 ABI 的 CLI，`adb push` 到 `/data/local/tmp/`，运行并断言 `ANDROID_VULKAN_CLI_OK`，结束后删除。
+3. `adb install -r`、`am force-stop`，清除旧的 `selftest.txt` 与 logcat，然后 `am start -W -n dev.nativebit.androidspike/.SpikeActivity`。在 120 s 内轮询三个来源：logcat、`run-as … cat files/selftest.txt`（APK 为 debuggable）、`/sdcard/Android/data/…/selftest.txt`。断言拿到 `ANDROID_APK_SELFTEST_OK` 且 `pidof` 显示进程仍在；失败时打印 crash buffer。
+4. 收尾：`am force-stop` + `adb uninstall`。成功时输出 `ANDROID_SPIKE_EMU_OK`，并写入 `_build/android_spike/emu_summary.json`。
+
+## 8. 未验证项与风险
+
+- **全部运行期数据未实测**，包括：Vulkan 设备与驱动、9 点像素是否在 2 LSB 内、Vulkan FNV-1a64 是否等于 WARP 的 `5d0653d7dec553f4`（预期可能因驱动的浮点实现不同而不等，判据以 9 点容差为准）、离屏首帧耗时、APK 启动、Choreographer 计帧、IME 骨架。由协调者合入后在 `aosp-sandbox-34` 上用 `--run-emu` 补齐。
+- 模拟器的 Vulkan 实现（gfxstream 宿主 GPU 转译或 SwiftShader）不代表真机 GPU；真机数据与性能（首帧/滚动耗时、GC 抖动）仍属 P-AND-1 待办。
+- 本线没有 MoonBit 单元测试：`foreign_library` 的 extern 只能在 Android 上解析，任何主机上的 native `moon test` 都会链接失败（`examples/ios_probe` 同样如此，CI 不对这类包跑 `moon test`）。夹具与已由 `win_warp_probe_wbtest.mbt` 覆盖的 WARP 夹具逐行一致；真正的验证是 `--run-emu` 的端到端断言。
+- `.so` 体积由 MoonBit 整程序代码主导（`.text` 约 0.9 MB）。若 Phase 5 要压缩体积，需要评估 MoonBit 侧的 DCE / `-Os` / LTO，这属于 Phase 5 的工作。
+- APK 只做 debug 签名（v3）。生产签名、Play 上架所需的 AAB、`extractNativeLibs=false` + 16 KB 对齐的未压缩存储方案都未评估。

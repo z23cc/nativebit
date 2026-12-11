@@ -720,6 +720,8 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *axStagedValues;
 @property(nonatomic, assign) uint64_t axStagedTotalBytes;
 @property(nonatomic, strong) NSMutableArray *axPendingNotifications;
+// Phase 3 P3.6: Per-window hardware presentation timestamp ring (independent of shared domain).
+@property(nonatomic, strong) NbPresentTracker *presentTracker;
 @end
 
 static void nb_ax_invalidate_window(NbWindowContext *ctx);
@@ -2254,6 +2256,79 @@ uint64_t nb_host_now_ns(void) {
   return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 
+uint64_t nb_host_thread_cpu_ns(void) {
+  return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+}
+
+int32_t nb_host_window_present_timestamps(
+    int64_t window_handle,
+    uint64_t *out_ns,
+    int32_t cap,
+    uint64_t *out_meta3) {
+  if (window_handle == 0 || out_meta3 == NULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    NbPresentTracker *tr = (ctx != nil) ? ctx.presentTracker : nil;
+    if (tr == nil) {
+      out_meta3[0] = 0ULL;
+      out_meta3[1] = 0ULL;
+      out_meta3[2] = 0ULL;
+      return 0;
+    }
+    os_unfair_lock_lock(&tr->_lock);
+    uint64_t total = tr.presentCount;
+    out_meta3[0] = total;
+    out_meta3[1] = tr.skippedCount;
+    out_meta3[2] = tr.firstPresentNs;
+    int32_t avail = (total < (uint64_t)NB_PRESENT_RING_CAP)
+                        ? (int32_t)total
+                        : NB_PRESENT_RING_CAP;
+    int32_t take = (out_ns != NULL && cap > 0) ? ((avail < cap) ? avail : cap) : 0;
+    if (take > 0) {
+      uint64_t start_idx = total - (uint64_t)take;
+      for (int32_t i = 0; i < take; i++) {
+        out_ns[i] = tr->_ringNs[(start_idx + (uint64_t)i) % NB_PRESENT_RING_CAP];
+      }
+    }
+    os_unfair_lock_unlock(&tr->_lock);
+    return take;
+  }
+}
+
+void nb_host_window_present_reset(int64_t window_handle) {
+  if (window_handle == 0) {
+    return;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx != nil && ctx.presentTracker != nil) {
+      [ctx.presentTracker reset];
+    }
+  }
+}
+
+int32_t nb_host_window_display_hz(int64_t window_handle) {
+  if (window_handle == 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx == nil || ctx.nsWindow == nil) {
+      return 0;
+    }
+    NSScreen *sc = ctx.nsWindow.screen;
+    if (sc == nil) {
+      sc = [NSScreen mainScreen];
+    }
+    if (sc == nil) {
+      return 0;
+    }
+    return (int32_t)[sc maximumFramesPerSecond];
+  }
+}
+
 int64_t nb_host_window_create_ex(
     int64_t app_handle,
     uint32_t role,
@@ -2363,6 +2438,7 @@ int64_t nb_host_window_create_ex(
     NbWindowContext *ctx = [[NbWindowContext alloc] init];
     ctx.app = app;
     ctx.domain = domain;
+    ctx.presentTracker = [[NbPresentTracker alloc] init];
     ctx.role = role;
     ctx.ownerWindowId = owner_window_id;
     ctx.isInspectorPanel = isAux;
@@ -2666,7 +2742,8 @@ int32_t nb_host_window_submit_ext(
     BOOL present_with_tx = ctx.inLiveResize && layer.presentsWithTransaction;
     int32_t res = nb_metal_submit_ext_to_texture(
         ctx.app, ctx.domain, drawable.texture, drawable, dw, dh, expected_scale,
-        present_with_tx, base_bytes, base_len, sidecar_bytes, sidecar_len, nil);
+        present_with_tx, base_bytes, base_len, sidecar_bytes, sidecar_len, nil,
+        ctx.presentTracker);
     ctx.liveResizeLastSubmit = res;
     return res;
   }

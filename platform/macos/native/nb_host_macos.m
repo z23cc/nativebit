@@ -24,6 +24,59 @@
 @implementation NbUploadSlot
 @end
 
+@implementation NbCommandTiming
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _doneSem = dispatch_semaphore_create(0);
+    _commitStartNs = 0ULL;
+    _gpuNs = 0ULL;
+    _commitCompleteNs = 0ULL;
+    _ok = NO;
+  }
+  return self;
+}
+@end
+
+@implementation NbPresentTracker
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _lock = OS_UNFAIR_LOCK_INIT;
+    _firstPresentNs = 0ULL;
+    _presentCount = 0ULL;
+    _skippedCount = 0ULL;
+  }
+  return self;
+}
+
+- (void)recordPresentedTime:(CFTimeInterval)presentedTime {
+  // Apple Metal SDK contract: presentedTime == 0.0 indicates a skipped/unpresented drawable.
+  if (!(presentedTime > 0.0 && isfinite(presentedTime))) {
+    os_unfair_lock_lock(&_lock);
+    _skippedCount += 1ULL;
+    os_unfair_lock_unlock(&_lock);
+    return;
+  }
+  uint64_t pns = (uint64_t)(presentedTime * 1.0e9);
+  os_unfair_lock_lock(&_lock);
+  if (_firstPresentNs == 0ULL) {
+    _firstPresentNs = pns;
+  }
+  _ringNs[_presentCount % NB_PRESENT_RING_CAP] = pns;
+  _presentCount += 1ULL;
+  os_unfair_lock_unlock(&_lock);
+}
+
+- (void)reset {
+  os_unfair_lock_lock(&_lock);
+  _firstPresentNs = 0ULL;
+  _presentCount = 0ULL;
+  _skippedCount = 0ULL;
+  os_unfair_lock_unlock(&_lock);
+}
+@end
+
 @implementation NbOffscreenTarget
 @end
 
@@ -57,6 +110,18 @@
     _atlasDim = NB_ATLAS_DIM;
     _atlasMaxPages = NB_ATLAS_MAX_PAGES;
     _atlasEvictions = 0;
+    _shapeCalls = 0ULL;
+    _shapeTotalNs = 0ULL;
+    _shapeWallNs = 0ULL;
+    _glyphCacheHits = 0ULL;
+    _glyphCacheMisses = 0ULL;
+    _gpuSampleCount = 0ULL;
+    _gpuLastNs = 0ULL;
+    _gpuTotalNs = 0ULL;
+    _commitLastNs = 0ULL;
+    _commitTotalNs = 0ULL;
+    _firstPresentNs = 0ULL;
+    _presentCount = 0ULL;
   }
   return self;
 }
@@ -377,4 +442,96 @@ uint32_t nb_host_app_atlas_evictions(int64_t app_handle) {
     os_unfair_lock_unlock(&domain->_lock);
     return ev;
   }
+}
+
+int32_t nb_host_domain_shape_stats(int64_t domain_or_app_handle, uint64_t *out4) {
+  if (out4 == NULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    out4[0] = domain.shapeCalls;
+    out4[1] = domain.shapeTotalNs;
+    out4[2] = domain.glyphCacheHits;
+    out4[3] = domain.glyphCacheMisses;
+    os_unfair_lock_unlock(&domain->_lock);
+    return 1;
+  }
+}
+
+uint64_t nb_host_domain_shape_wall_ns(int64_t domain_or_app_handle) {
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return 0ULL;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    uint64_t w = domain.shapeWallNs;
+    os_unfair_lock_unlock(&domain->_lock);
+    return w;
+  }
+}
+
+void nb_host_domain_shape_stats_reset(int64_t domain_or_app_handle) {
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    domain.shapeCalls = 0ULL;
+    domain.shapeTotalNs = 0ULL;
+    domain.shapeWallNs = 0ULL;
+    domain.glyphCacheHits = 0ULL;
+    domain.glyphCacheMisses = 0ULL;
+    os_unfair_lock_unlock(&domain->_lock);
+  }
+}
+
+int32_t nb_host_domain_gpu_stats(int64_t domain_or_app_handle, uint64_t *out7) {
+  if (out7 == NULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return 0;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    out7[0] = domain.gpuSampleCount;
+    out7[1] = domain.gpuLastNs;
+    out7[2] = domain.gpuTotalNs;
+    out7[3] = domain.commitLastNs;
+    out7[4] = domain.commitTotalNs;
+    out7[5] = domain.firstPresentNs;
+    out7[6] = domain.presentCount;
+    os_unfair_lock_unlock(&domain->_lock);
+    return 1;
+  }
+}
+
+void nb_host_domain_gpu_stats_reset(int64_t domain_or_app_handle) {
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) {
+      return;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    domain.gpuSampleCount = 0ULL;
+    domain.gpuLastNs = 0ULL;
+    domain.gpuTotalNs = 0ULL;
+    domain.commitLastNs = 0ULL;
+    domain.commitTotalNs = 0ULL;
+    domain.firstPresentNs = 0ULL;
+    domain.presentCount = 0ULL;
+    os_unfair_lock_unlock(&domain->_lock);
+  }
+}
+
+void nb_host_flush_stdout(void) {
+  fflush(stdout);
 }

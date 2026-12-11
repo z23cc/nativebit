@@ -1024,7 +1024,8 @@ int32_t nb_metal_submit_ext_to_texture(
     int32_t base_len,
     const uint8_t *sidecar_bytes,
     int32_t sidecar_len,
-    NbOffscreenTarget *offscreen_target) {
+    NbOffscreenTarget *offscreen_target,
+    NbPresentTracker *present_tracker) {
   if (app == nil || domain == nil || app.device == nil || app.commandQueue == nil ||
       colorTexture == nil || width_px <= 0 || height_px <= 0) {
     return NB_SUBMIT_RETRY;
@@ -1146,6 +1147,7 @@ int32_t nb_metal_submit_ext_to_texture(
 
   NbCmdSpan *cmdSpans = NULL;
   id<MTLCommandBuffer> submittedCB = nil;
+  NbCommandTiming *submittedTiming = nil;
   int32_t abort_result = NB_SUBMIT_ACCEPTED;
   BOOL submitted = NO;
 
@@ -1740,10 +1742,35 @@ int32_t nb_metal_submit_ext_to_texture(
     NSArray<NbAtlasPage *> *pinnedArray = [pinnedPages allObjects];
     NSDictionary<NSString *, NSNumber *> *stagedTokensCopy = [stagedTokens copy];
     NSArray<NbPinnedSurfaceSlot *> *pinnedSurfacesCopy = [pinnedSurfaces copy];
+    NbCommandTiming *cmdTiming = [[NbCommandTiming alloc] init];
     [cb addCompletedHandler:^(id<MTLCommandBuffer> completedCB) {
+      uint64_t completeEndNs = nb_host_now_ns();
+      uint64_t startNs = cmdTiming.commitStartNs;
+      uint64_t commitNs = (startNs > 0ULL && completeEndNs >= startNs)
+                              ? (completeEndNs - startNs)
+                              : 0ULL;
+      uint64_t gpuNs = 0ULL;
+      BOOL isOk = (completedCB.status == MTLCommandBufferStatusCompleted);
+      if (isOk) {
+        CFTimeInterval gs = completedCB.GPUStartTime;
+        CFTimeInterval ge = completedCB.GPUEndTime;
+        if (ge > gs && isfinite(gs) && isfinite(ge)) {
+          gpuNs = (uint64_t)((ge - gs) * 1.0e9);
+        }
+      }
+      cmdTiming.gpuNs = gpuNs;
+      cmdTiming.commitCompleteNs = commitNs;
+      cmdTiming.ok = isOk;
+      dispatch_semaphore_signal(cmdTiming->_doneSem);
+
       os_unfair_lock_lock(&domain->_lock);
-      if (completedCB.status != MTLCommandBufferStatusCompleted &&
-          stagedTokensCopy.count > 0) {
+      if (isOk) {
+        domain.gpuSampleCount += 1ULL;
+        domain.gpuLastNs = gpuNs;
+        domain.gpuTotalNs += gpuNs;
+        domain.commitLastNs = commitNs;
+        domain.commitTotalNs += commitNs;
+      } else if (stagedTokensCopy.count > 0) {
         for (NSString *key in stagedTokensCopy) {
           NSValue *curVal = domain.glyphCache[key];
           if (curVal != nil) {
@@ -1767,16 +1794,8 @@ int32_t nb_metal_submit_ext_to_texture(
       }
     }];
 
-    if (drawable != nil && !present_with_transaction) {
-      [cb presentDrawable:drawable];
-    }
-    [cb enqueue];
-    if (offscreen_target != nil) {
-      offscreen_target.lastCB = cb;
-      offscreen_target.lastRenderFailed = NO;
-    }
-    [cb commit];
     submittedCB = cb;
+    submittedTiming = cmdTiming;
     submitted = YES;
   } while (0);
 
@@ -1835,9 +1854,43 @@ int32_t nb_metal_submit_ext_to_texture(
     }
   }
 
-  if (submitted && drawable != nil && present_with_transaction && submittedCB != nil) {
-    [submittedCB waitUntilScheduled];
-    [drawable present];
+  // Register presentation handler and commit AFTER releasing domain->_lock to prevent
+  // AB-BA lock-order inversion with QuartzCore's CAMetalDrawable callback lock.
+  if (submitted && submittedCB != nil) {
+    if (drawable != nil) {
+      NbPresentTracker *trackerRef = present_tracker;
+      [drawable addPresentedHandler:^(id<MTLDrawable> presentedDrawable) {
+        CFTimeInterval pt = presentedDrawable.presentedTime;
+        if (trackerRef != nil) {
+          [trackerRef recordPresentedTime:pt];
+        }
+        if (pt > 0.0 && isfinite(pt)) {
+          uint64_t pns = (uint64_t)(pt * 1.0e9);
+          os_unfair_lock_lock(&domain->_lock);
+          if (domain.firstPresentNs == 0ULL) {
+            domain.firstPresentNs = pns;
+          }
+          domain.presentCount += 1ULL;
+          os_unfair_lock_unlock(&domain->_lock);
+        }
+      }];
+      if (!present_with_transaction) {
+        [submittedCB presentDrawable:drawable];
+      }
+    }
+    [submittedCB enqueue];
+    if (offscreen_target != nil) {
+      offscreen_target.lastCB = submittedCB;
+      offscreen_target.lastTiming = submittedTiming;
+      offscreen_target.lastRenderFailed = NO;
+    }
+    // Timestamp immediately before commit so completion handler measures exact commit-to-complete.
+    submittedTiming.commitStartNs = nb_host_now_ns();
+    [submittedCB commit];
+    if (drawable != nil && present_with_transaction) {
+      [submittedCB waitUntilScheduled];
+      [drawable present];
+    }
   }
 
   free(savedMonoStates);
@@ -1873,13 +1926,55 @@ int32_t nb_host_offscreen_submit_ext(
         base_len,
         sidecar_bytes,
         sidecar_len,
-        target);
+        target,
+        nil);
   }
 }
 
 int32_t nb_host_offscreen_submit(
     int64_t target_handle, const uint8_t *packet_bytes, int32_t packet_len) {
   return nb_host_offscreen_submit_ext(target_handle, packet_bytes, packet_len, NULL, 0);
+}
+
+int32_t nb_host_offscreen_wait_timing(int64_t target_handle, uint64_t *out2) {
+  if (target_handle == 0 || out2 == NULL) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbOffscreenTarget *target =
+        (__bridge NbOffscreenTarget *)(void *)(uintptr_t)target_handle;
+    if (target == nil || target.domain == nil) {
+      return 0;
+    }
+    NbResourceDomain *domain = target.domain;
+    os_unfair_lock_lock(&domain->_lock);
+    id<MTLCommandBuffer> cb = target.lastCB;
+    NbCommandTiming *timing = target.lastTiming;
+    os_unfair_lock_unlock(&domain->_lock);
+    if (cb == nil || timing == nil) {
+      return 0;
+    }
+    [cb waitUntilCompleted];
+    dispatch_semaphore_wait(timing->_doneSem, DISPATCH_TIME_FOREVER);
+    BOOL ok = timing.ok;
+    uint64_t gpuNs = timing.gpuNs;
+    uint64_t wallNs = timing.commitCompleteNs;
+    os_unfair_lock_lock(&domain->_lock);
+    if (target.lastCB == cb) {
+      target.lastCB = nil;
+      target.lastTiming = nil;
+      if (!ok) {
+        target.lastRenderFailed = YES;
+      }
+    }
+    os_unfair_lock_unlock(&domain->_lock);
+    if (!ok) {
+      return 0;
+    }
+    out2[0] = gpuNs;
+    out2[1] = wallNs;
+    return 1;
+  }
 }
 
 static BOOL nb_sync_offscreen_readback(NbOffscreenTarget *target) {

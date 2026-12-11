@@ -701,6 +701,34 @@ int32_t nb_host_take_ax_action(
     int32_t utf8_cap,
     int32_t *out_utf8_bytes);
 
+// Phase 3 P3.6: Gate-driven instrumentation (Opt-2 shaping & Opt-3 Metal GPU/present timing).
+// Exact thread CPU clock (CLOCK_THREAD_CPUTIME_ID) in nanoseconds (excludes lock waits/descheduling).
+uint64_t nb_host_thread_cpu_ns(void);
+// out4 = [shape_calls, shape_thread_cpu_ns, glyph_cache_hits, glyph_cache_misses]. Returns 1 on success.
+int32_t nb_host_domain_shape_stats(int64_t domain_or_app_handle, uint64_t *out4);
+// Wall-clock elapsed nanoseconds spent in CoreText paragraph shaping (separate from thread CPU).
+uint64_t nb_host_domain_shape_wall_ns(int64_t domain_or_app_handle);
+void nb_host_domain_shape_stats_reset(int64_t domain_or_app_handle);
+// out7 = [sample_count, last_gpu_ns, total_gpu_ns, last_commit_complete_ns,
+//         total_commit_complete_ns, first_present_ns, present_count]. Returns 1 on success.
+int32_t nb_host_domain_gpu_stats(int64_t domain_or_app_handle, uint64_t *out7);
+void nb_host_domain_gpu_stats_reset(int64_t domain_or_app_handle);
+// Wait for the offscreen target's last committed GPU command buffer to finish (without CPU readback)
+// and write out2 = [gpu_ns, commit_to_complete_ns] captured directly in the completion handler.
+int32_t nb_host_offscreen_wait_timing(int64_t target_handle, uint64_t *out2);
+// Per-window hardware presentation timestamps (from MTLDrawable.presentedTime > 0.0, CLOCK_UPTIME_RAW ns).
+// Writes up to `cap` most-recent chronological timestamps into `out_ns` and writes
+// out_meta3 = [total_presented, skipped_present_count, first_present_ns]. Returns written count.
+int32_t nb_host_window_present_timestamps(
+    int64_t window_handle,
+    uint64_t *out_ns,
+    int32_t cap,
+    uint64_t *out_meta3);
+void nb_host_window_present_reset(int64_t window_handle);
+// Query maximum refresh rate (Hz) of the NSScreen hosting `window_handle` (0 if unavailable).
+int32_t nb_host_window_display_hz(int64_t window_handle);
+void nb_host_flush_stdout(void);
+
 #ifdef __cplusplus
 }
 #endif

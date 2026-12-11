@@ -17,7 +17,11 @@ pub fn double_click_interval_ns() -> UInt64
 
 pub fn host_arc_enabled() -> Bool
 
+pub fn host_flush_stdout() -> Unit
+
 pub fn host_now_ns() -> UInt64
+
+pub fn host_thread_cpu_ns() -> UInt64
 
 pub fn test_clipboard_get_text() -> String
 
@@ -54,6 +58,7 @@ pub fn AppContext::confirm_quit(Self, UInt64) -> Bool
 pub fn AppContext::destroy(Self) -> Unit
 pub fn AppContext::font_epoch(Self) -> UInt32
 pub fn AppContext::gpu_is_uma(Self) -> Bool
+pub fn AppContext::gpu_stats(Self) -> DomainGpuStats
 pub fn AppContext::icon_count(Self) -> Int32
 pub fn AppContext::icon_epoch(Self) -> UInt32
 pub fn AppContext::is_alive(Self) -> Bool
@@ -61,7 +66,11 @@ pub fn AppContext::metal_available(Self) -> Bool
 pub fn AppContext::new() -> Self raise HostError
 pub fn AppContext::poll_dispatch(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> DispatchBatch raise HostError
 pub fn AppContext::poll_events(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> Array[@engine.HostEvent] raise HostError
+pub fn AppContext::reset_gpu_stats(Self) -> Unit
+pub fn AppContext::reset_shape_stats(Self) -> Unit
 pub fn AppContext::shape_count(Self) -> Int32
+pub fn AppContext::shape_stats(Self) -> DomainShapeStats
+pub fn AppContext::shape_wall_ns(Self) -> UInt64
 pub fn AppContext::test_enqueue_sample_events(Self, UInt32) -> Int32
 
 #derive(Eq, @debug.Debug)
@@ -85,9 +94,28 @@ pub(all) enum DispatchItem {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct DomainGpuStats {
+  sample_count : UInt64
+  last_gpu_ns : UInt64
+  total_gpu_ns : UInt64
+  last_commit_complete_ns : UInt64
+  total_commit_complete_ns : UInt64
+  first_present_ns : UInt64
+  present_count : UInt64
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum DomainPolicy {
   MainShared
   NewIsolated
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DomainShapeStats {
+  shape_calls : UInt64
+  shape_total_ns : UInt64
+  glyph_cache_hits : UInt64
+  glyph_cache_misses : UInt64
 }
 
 pub struct MacosIconPort {
@@ -133,7 +161,9 @@ pub fn NativeWindow::ax_check_inactivity(Self, UInt64) -> Bool
 pub fn NativeWindow::ax_is_active(Self) -> Bool
 pub fn NativeWindow::destroy(Self) -> Unit
 pub fn NativeWindow::discard_ime(Self, UInt32) -> Unit
+pub fn NativeWindow::display_hz(Self) -> Int32
 pub fn NativeWindow::display_tick_serial(Self) -> UInt64
+pub fn NativeWindow::gpu_stats(Self) -> DomainGpuStats
 pub fn NativeWindow::ime_edit_seq(Self) -> UInt64
 pub fn NativeWindow::is_key(Self) -> Bool
 pub fn NativeWindow::max_fps(Self) -> Int32
@@ -143,7 +173,11 @@ pub fn NativeWindow::new(AppContext, Bytes, Int32, Int32) -> Self raise HostErro
 pub fn NativeWindow::new_inspector_panel(AppContext, Bytes, Int32, Int32) -> Self raise HostError
 pub fn NativeWindow::open(AppContext, WindowSpec) -> Self raise HostError
 pub fn NativeWindow::popup_context_menu(Self, @element.MenuSnapshot, Float, Float, UInt32) -> Bool
+pub fn NativeWindow::present_timestamps(Self) -> WindowPresentTimeline
 pub fn NativeWindow::publish_ax_packet(Self, @element.AxEncodedPacket) -> Bool
+pub fn NativeWindow::reset_gpu_stats(Self) -> Unit
+pub fn NativeWindow::reset_present_timestamps(Self) -> Unit
+pub fn NativeWindow::reset_shape_stats(Self) -> Unit
 pub fn NativeWindow::resource_domain_handle(Self) -> Int64
 pub fn NativeWindow::set_cursor(Self, CursorKind) -> Unit
 pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
@@ -151,6 +185,7 @@ pub fn NativeWindow::set_frame_demand(Self, Bool) -> Unit
 pub fn NativeWindow::set_menu(Self, @element.MenuSnapshot) -> Bool
 pub fn NativeWindow::set_menu_raw(Self, FixedArray[Byte]) -> Bool
 pub fn NativeWindow::set_unified_titlebar(Self, Bool) -> Unit
+pub fn NativeWindow::shape_stats(Self) -> DomainShapeStats
 pub fn NativeWindow::show(Self) -> Unit
 pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
 pub fn NativeWindow::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
@@ -171,6 +206,7 @@ pub fn OffscreenTarget::read_pixel(Self, Int32, Int32) -> @nativebit.Color
 pub fn OffscreenTarget::save_png(Self, Bytes) -> Unit raise HostError
 pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
 pub fn OffscreenTarget::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
+pub fn OffscreenTarget::wait_timing(Self) -> (UInt64, UInt64)?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SurfaceStorageMode {
@@ -184,6 +220,14 @@ pub struct WindowAxSync {
 pub fn WindowAxSync::new() -> Self
 pub fn WindowAxSync::next_wait_ms(Self, UInt64, Int32) -> Int32
 pub fn[State, Msg] WindowAxSync::sync(Self, NativeWindow, @element.Runtime[State, Msg], UInt64) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WindowPresentTimeline {
+  timestamps_ns : Array[UInt64]
+  total_presented : UInt64
+  skipped_count : UInt64
+  first_present_ns : UInt64
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WindowRole {

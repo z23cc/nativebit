@@ -193,6 +193,19 @@ typedef struct {
 @property(nonatomic, assign) int32_t atlasDim;
 @property(nonatomic, assign) int32_t atlasMaxPages;
 @property(nonatomic, assign) uint32_t atlasEvictions;
+// Phase 3 P3.6: Opt-2 shaping & Opt-3 GPU/present timing counters (protected by _lock)
+@property(nonatomic, assign) uint64_t shapeCalls;
+@property(nonatomic, assign) uint64_t shapeTotalNs; // CLOCK_THREAD_CPUTIME_ID ns
+@property(nonatomic, assign) uint64_t shapeWallNs;  // CLOCK_UPTIME_RAW elapsed ns
+@property(nonatomic, assign) uint64_t glyphCacheHits;
+@property(nonatomic, assign) uint64_t glyphCacheMisses;
+@property(nonatomic, assign) uint64_t gpuSampleCount;
+@property(nonatomic, assign) uint64_t gpuLastNs;
+@property(nonatomic, assign) uint64_t gpuTotalNs;
+@property(nonatomic, assign) uint64_t commitLastNs;
+@property(nonatomic, assign) uint64_t commitTotalNs;
+@property(nonatomic, assign) uint64_t firstPresentNs;
+@property(nonatomic, assign) uint64_t presentCount;
 
 - (instancetype)initWithApp:(NbAppContext *)app;
 @end
@@ -268,12 +281,40 @@ typedef struct {
 - (BOOL)ensurePipelinesReady;
 @end
 
+#define NB_PRESENT_RING_CAP 512
+
+// Per-command immutable timing box populated directly in MTLCommandBuffer addCompletedHandler:
+// so wait_timing() is completely independent of caller wait/polling latency.
+@interface NbCommandTiming : NSObject {
+@public
+  dispatch_semaphore_t _doneSem;
+}
+@property(nonatomic, assign) uint64_t commitStartNs;
+@property(nonatomic, assign) uint64_t gpuNs;
+@property(nonatomic, assign) uint64_t commitCompleteNs;
+@property(nonatomic, assign) BOOL ok;
+@end
+
+// Per-window hardware presentation ring populated strictly from MTLDrawable.presentedTime > 0.0.
+@interface NbPresentTracker : NSObject {
+@public
+  os_unfair_lock _lock;
+  uint64_t _ringNs[NB_PRESENT_RING_CAP];
+}
+@property(nonatomic, assign) uint64_t firstPresentNs;
+@property(nonatomic, assign) uint64_t presentCount;
+@property(nonatomic, assign) uint64_t skippedCount;
+- (void)recordPresentedTime:(CFTimeInterval)presentedTime;
+- (void)reset;
+@end
+
 @interface NbOffscreenTarget : NSObject
 @property(nonatomic, strong) NbAppContext *app;
 @property(nonatomic, strong) NbResourceDomain *domain;
 @property(nonatomic, strong) id<MTLTexture> colorTexture;
 @property(nonatomic, strong) id<MTLBuffer> readbackBuffer;
 @property(nonatomic, strong) id<MTLCommandBuffer> lastCB;
+@property(nonatomic, strong) NbCommandTiming *lastTiming;
 @property(nonatomic, assign) BOOL lastRenderFailed;
 @property(nonatomic, assign) int32_t widthPx;
 @property(nonatomic, assign) int32_t heightPx;
@@ -358,7 +399,8 @@ int32_t nb_metal_submit_ext_to_texture(
     int32_t base_len,
     const uint8_t *sidecar_bytes,
     int32_t sidecar_len,
-    NbOffscreenTarget *offscreen_target);
+    NbOffscreenTarget *offscreen_target,
+    NbPresentTracker *present_tracker);
 
 // Optional whitebox test hooks (NULL / NO in production).
 extern void (*g_nb_test_surface_resize_alloc_hook)(uint64_t backing_gen);

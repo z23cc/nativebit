@@ -401,6 +401,7 @@ jobs:
           if (n2 < 64) throw new Error("Post-interaction packet invalid");
           console.log("wasm-gc Node smoke PASS:", { n0, c0: c0.toString(16), c1: c1.toString(16), ticks, n2 });
           JS
+          python3 bench/run_bench.py --mode ci --skip-native
 
   # macOS native host static library (-fobjc-arc) and demo gates.
   macos-host:
@@ -459,8 +460,5 @@ jobs:
       - name: moon build --release (macOS Phase 2 workbench)
         run: moon build --target native --release --strip examples/workbench
 
-      - name: Run workbench --script headless deterministic replay suites (P2.4 + P2.9b + P2.10 + P2.11 + P3.5)
-        run: |
-          for s in builtin vl-100k stream-flood focus-keymap nested-menu cmd-palette-ime theme-hotswap spring-motion inspector-ext ax-tree; do
-            _build/native/release/build/examples/workbench/workbench.exe --script "$s"
-          done
+      - name: Run Phase 3 PR CI deterministic benchmark & all 13 --script gates
+        run: python3 bench/run_bench.py --mode ci --skip-wasm

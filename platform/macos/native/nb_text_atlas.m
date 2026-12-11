@@ -270,6 +270,7 @@ BOOL nb_atlas_lookup_or_rasterize(
   NSString *key = [NSString stringWithFormat:@"FONT|%@|%u", font_prefix, (unsigned)glyph];
   NSValue *cachedVal = domain.glyphCache[key];
   if (cachedVal != nil) {
+    domain.glyphCacheHits += 1ULL;
     NbCachedGlyph g;
     [cachedVal getValue:&g];
     if (g.tex_w > 0 && g.tex_h > 0) {
@@ -289,12 +290,14 @@ BOOL nb_atlas_lookup_or_rasterize(
   if (transientGlyphCache != nil) {
     NSValue *tVal = transientGlyphCache[key];
     if (tVal != nil) {
+      domain.glyphCacheHits += 1ULL;
       NbCachedGlyph g;
       [tVal getValue:&g];
       *outGlyph = g;
       return YES;
     }
   }
+  domain.glyphCacheMisses += 1ULL;
 
   CTFontSymbolicTraits traits = CTFontGetSymbolicTraits(ct_font);
   BOOL is_color = (traits & kCTFontTraitColorGlyphs) != 0;
@@ -523,12 +526,14 @@ BOOL nb_atlas_lookup_or_rasterize_icon(
   if (transientGlyphCache != nil) {
     NSValue *tVal = transientGlyphCache[key];
     if (tVal != nil) {
+      domain.glyphCacheHits += 1ULL;
       NbCachedGlyph g;
       [tVal getValue:&g];
       *outGlyph = g;
       return YES;
     }
   }
+  domain.glyphCacheMisses += 1ULL;
 
   int32_t atlas_dim = domain.atlasDim;
   int32_t max_inner = atlas_dim - 2;
@@ -953,6 +958,8 @@ uint32_t nb_host_shape_paragraph(
     if (domain == nil) {
       return 0;
     }
+    uint64_t shape_cpu_t0_ns = nb_host_thread_cpu_ns();
+    uint64_t shape_wall_t0_ns = nb_host_now_ns();
     float size_pt = (isfinite(font_size_pt) && font_size_pt > 0.0f) ? font_size_pt : 14.0f;
     if (size_pt > 2048.0f) {
       size_pt = 2048.0f;
@@ -1112,6 +1119,15 @@ uint32_t nb_host_shape_paragraph(
     para.lineCount = count;
     para.lines = lines;
     domain.shapeTable[@(sid)] = para;
+    uint64_t shape_cpu_t1_ns = nb_host_thread_cpu_ns();
+    uint64_t shape_wall_t1_ns = nb_host_now_ns();
+    domain.shapeCalls += 1ULL;
+    if (shape_cpu_t1_ns >= shape_cpu_t0_ns) {
+      domain.shapeTotalNs += (shape_cpu_t1_ns - shape_cpu_t0_ns);
+    }
+    if (shape_wall_t1_ns >= shape_wall_t0_ns) {
+      domain.shapeWallNs += (shape_wall_t1_ns - shape_wall_t0_ns);
+    }
     os_unfair_lock_unlock(&domain->_lock);
 
     out_meta[0] = sid;

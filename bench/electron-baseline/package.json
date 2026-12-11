@@ -1,0 +1,20 @@
+{
+  "name": "nativebit-electron-baseline",
+  "version": "0.3.2",
+  "private": true,
+  "description": "Peer Electron/Chromium baseline harness for NativeBit Phase 3 W0-W7 benchmarks",
+  "main": "main.js",
+  "scripts": {
+    "bench:w0": "electron . --workload W0",
+    "bench:w1": "electron . --workload W1",
+    "bench:w2": "electron . --workload W2",
+    "bench:w3": "electron . --workload W3",
+    "bench:w4": "electron . --workload W4",
+    "bench:w5": "electron . --workload W5",
+    "bench:w6": "electron . --workload W6",
+    "bench:w7": "electron . --workload W7"
+  },
+  "devDependencies": {
+    "electron": "35.0.0"
+  }
+}

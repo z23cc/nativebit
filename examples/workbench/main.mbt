@@ -107,6 +107,9 @@ let wb_menu_cmd_save_file : UInt32 = 202U
 let wb_menu_cmd_close_win : UInt32 = 203U
 
 ///|
+let wb_menu_cmd_toggle_peer2 : UInt32 = 204U
+
+///|
 /// Build the native macOS `NSMenu` bar for the workbench `Peer` window (`docs/phase3-spec.md` §2.2.1).
 /// Enforces H2 single shortcut ownership:
 /// - System `keyEquivalent`: Quit (`Cmd+Q`), Hide (`Cmd+H`), Open (`Cmd+O`), Save (`Cmd+S`), Close (`Cmd+W`).
@@ -118,6 +121,7 @@ fn wb_native_menu_bar(
   can_redo~ : Bool = false,
   var_vl_mode~ : Bool = false,
   surface_demo_mode~ : Bool = false,
+  peer2_open~ : Bool = false,
 ) -> @element.MenuSnapshot {
   {
     revision: rev,
@@ -236,6 +240,13 @@ fn wb_native_menu_bar(
         30U,
         "Metal SurfaceQuad Demo (Shift+Cmd+G)",
         checked=surface_demo_mode,
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
+      @element.MenuRow::action(
+        wb_menu_cmd_toggle_peer2,
+        30U,
+        "Second Peer Window: VarVL + Surface (Shift+Cmd+P)",
+        checked=peer2_open,
         shortcut=@element.MenuShortcut::runtime_only(),
       ),
     ],
@@ -2218,6 +2229,32 @@ fn wb_event_window_id(ev : @engine.HostEvent) -> UInt32 {
 }
 
 ///|
+fn is_peer2_toggle_key(ev : @engine.HostEvent) -> Bool {
+  match ev {
+    Key(
+      _,
+      _,
+      keycode,
+      modifiers,
+      Down,
+      composing_before,
+      synthetic_ime_only,
+      _,
+      _,
+      unmod_chars,
+      _,
+    ) =>
+      !composing_before &&
+      !synthetic_ime_only &&
+      (modifiers & @engine.mod_meta) != 0U &&
+      (modifiers & @engine.mod_shift) != 0U &&
+      (modifiers & (@engine.mod_ctrl | @engine.mod_alt)) == 0U &&
+      (keycode == 35U || unmod_chars == "p" || unmod_chars == "P")
+    _ => false
+  }
+}
+
+///|
 fn is_inspector_toggle_key(ev : @engine.HostEvent) -> Bool {
   match ev {
     Key(
@@ -2772,11 +2809,20 @@ fn run_headless_script(name : String) -> Result[String, String] {
   if name == "ax-tree" {
     return run_ax_tree_script()
   }
+  if name == "multi-window-shell" {
+    return run_multi_window_shell_script()
+  }
+  if name == "editor-varlist" {
+    return run_editor_varlist_script()
+  }
+  if name == "surface-ext" {
+    return run_surface_ext_script()
+  }
   let src = match builtin_script_source(name) {
     Some(s) => s
     None =>
       return Err(
-        "unknown script '\{name}' (expected: builtin | ime-scroll-retry | vl-100k | stream-flood | focus-keymap | nested-menu | cmd-palette-ime | theme-hotswap | spring-motion | inspector-ext | ax-tree)",
+        "unknown script '\{name}' (expected: builtin | ime-scroll-retry | vl-100k | stream-flood | focus-keymap | nested-menu | cmd-palette-ime | theme-hotswap | spring-motion | inspector-ext | multi-window-shell | editor-varlist | surface-ext | ax-tree)",
       )
   }
   let run_once = fn() -> Result[
@@ -3118,6 +3164,17 @@ priv struct LiveInspectorState {
 }
 
 ///|
+/// Second live `Peer` window hosting variable-height stream + live `SurfaceQuad` Metal canvas
+/// under the single foreground `AppContext` coordinator (`docs/phase3-spec.md` §4.3.1).
+priv struct LiveSecondPeerState {
+  win : @macos_host.NativeWindow
+  win_id : UInt32
+  rt : @element.Runtime[WorkbenchState, WorkbenchMsg]
+  host_adapter : WorkbenchHostAdapter
+  ax_sync : @macos_host.WindowAxSync
+}
+
+///|
 
 ///|
 fn wb_tri_u8(v : Int32) -> Int32 {
@@ -3246,8 +3303,21 @@ fn run_live_window() -> Unit raise {
   rt.set_persist_hooks(workbench_persist_hooks())
 
   let mut inspector : LiveInspectorState? = None
+  let mut peer2 : LiveSecondPeerState? = None
   let insp_noop_host = @element.NoopHostOutbound::new()
   let insp_noop_clip = @element.NoopClipboard::new()
+
+  let close_peer2 = fn() -> Unit {
+    match peer2 {
+      Some(p2) => {
+        p2.win.set_frame_demand(false)
+        p2.rt.dispose(shaper, icon_port)
+        p2.win.destroy()
+        peer2 = None
+      }
+      None => ()
+    }
+  }
 
   let close_inspector = fn() -> Unit {
     match inspector {
@@ -3346,6 +3416,7 @@ fn run_live_window() -> Unit raise {
   let mut menu_synced_redo = false
   let mut menu_synced_var_vl = false
   let mut menu_synced_surface_demo = false
+  let mut menu_synced_peer2_open = false
   let mut menu_rev : UInt64 = 1UL
   let mut ctx_menu_rev : UInt64 = 1000UL
   let mut deferred_dialog_kind : @element.FileDialogKind? = None
@@ -3653,20 +3724,69 @@ fn run_live_window() -> Unit raise {
   let mut quit_requested = false
   let mut deferred_toggle_inspector = false
   let mut deferred_close_inspector = false
+  let mut deferred_toggle_peer2 = false
+  let mut deferred_close_peer2 = false
   let mut main_last_display_tick : UInt64 = 0UL
   let mut main_next_due_ns : UInt64 = 0UL
+  let mut peer2_last_display_tick : UInt64 = 0UL
+  let mut peer2_next_due_ns : UInt64 = 0UL
   let mut insp_last_display_tick : UInt64 = 0UL
   let mut insp_next_due_ns : UInt64 = 0UL
 
+  let render_peer2_step = fn(p2_evs : Array[@engine.HostEvent]) -> Unit raise {
+    match peer2 {
+      None => ()
+      Some(p2) => {
+        let (pw_px, ph_px, p_sc0) = p2.win.metrics()
+        let p_sc : Float = if p_sc0 > 0.0 { p_sc0 } else { 1.0 }
+        if pw_px > 0 && ph_px > 0 {
+          let pw_pt = Float::from_int(pw_px) / p_sc
+          let ph_pt = Float::from_int(ph_px) / p_sc
+          let st2 = p2.rt.state()
+          if st2.w_px != pw_px || st2.h_px != ph_px || st2.scale != p_sc {
+            p2.rt.dispatch_msg(SetViewportOnly(pw_px, ph_px, p_sc))
+            let _ = p2.rt.set_viewport(pw_pt, ph_pt, p_sc)
+          }
+        }
+        let mut step_evs = p2_evs
+        let mut retries = 0
+        while retries <= 2 {
+          let res = p2.rt.frame_with_host_ext(
+            step_evs,
+            @macos_host.host_now_ns(),
+            shaper,
+            icon_port,
+            p2.host_adapter,
+            clip_adapter,
+            fn(base, sidecar) { p2.win.submit_packet_ext(base, sidecar) },
+          )
+          step_evs = []
+          match res {
+            Some(Accepted) => break
+            Some(NeedFull) | Some(NeedReshape) | Some(NeedIconRefresh) =>
+              if retries < 2 {
+                retries = retries + 1
+                continue
+              } else {
+                break
+              }
+            _ => break
+          }
+        }
+      }
+    }
+  }
+
   // Ingest one ordered DispatchBatch strictly in arrival order (zero rendering inside!).
-  // When `defer_window_ops` is true (live-resize trampoline), Inspector open/close is deferred
+  // When `defer_window_ops` is true (live-resize trampoline), Inspector/Peer2 open/close is deferred
   // to the outer loop so no window is ever created or destroyed while g_nb_in_live_resize_tick == YES.
   let process_batch_events = fn(
     batch : @macos_host.DispatchBatch,
     defer_window_ops : Bool,
-  ) -> (Bool, Bool) {
+  ) -> (Bool, Bool, Bool) {
     let now_ns = @macos_host.host_now_ns()
     let mut main_had_input = false
+    let mut peer2_had_input = false
     let mut insp_had_input = false
     for item in batch.items {
       match item {
@@ -3675,7 +3795,49 @@ fn run_live_window() -> Unit raise {
           quit_requested = true
         }
         Command(MenuCommand(cw_id, _rev, item_id)) =>
-          if cw_id == main_win_id || cw_id == 0U {
+          if item_id == wb_menu_cmd_toggle_peer2 {
+            deferred_toggle_peer2 = !deferred_toggle_peer2
+            main_had_input = true
+          } else if peer2 is Some(p2) && cw_id == p2.win_id {
+            peer2_had_input = true
+            if item_id == wb_menu_cmd_close_win {
+              deferred_close_peer2 = true
+            } else if item_id == wb_menu_cmd_undo {
+              if wb_is_editor_focused(p2.rt) {
+                p2.rt.dispatch_msg(RunCommand(wb_cmd_undo))
+              }
+            } else if item_id == wb_menu_cmd_redo {
+              if wb_is_editor_focused(p2.rt) {
+                p2.rt.dispatch_msg(RunCommand(wb_cmd_redo))
+              }
+            } else if item_id == wb_menu_cmd_cut {
+              let _ = p2.rt.apply_standard_edit(
+                Cut,
+                p2.host_adapter,
+                clip_adapter,
+              )
+            } else if item_id == wb_menu_cmd_copy {
+              let _ = p2.rt.apply_standard_edit(
+                Copy,
+                p2.host_adapter,
+                clip_adapter,
+              )
+            } else if item_id == wb_menu_cmd_paste {
+              let _ = p2.rt.apply_standard_edit(
+                Paste,
+                p2.host_adapter,
+                clip_adapter,
+              )
+            } else if item_id == wb_menu_cmd_select_all {
+              let _ = p2.rt.apply_standard_edit(
+                SelectAll,
+                p2.host_adapter,
+                clip_adapter,
+              )
+            } else if item_id >= 100U && item_id < 200U {
+              p2.rt.dispatch_msg(RunCommand(item_id))
+            }
+          } else if cw_id == main_win_id || cw_id == 0U {
             main_had_input = true
             if item_id == wb_menu_cmd_close_win {
               rt.dispatch_msg(Quit)
@@ -3724,6 +3886,10 @@ fn run_live_window() -> Unit raise {
             if rt.apply_ax_action_with_host(ax_act, host_adapter) {
               main_had_input = true
             }
+          } else if peer2 is Some(p2) && wid == p2.win_id {
+            if p2.rt.apply_ax_action_with_host(ax_act, p2.host_adapter) {
+              peer2_had_input = true
+            }
           } else {
             match inspector {
               Some(insp) if wid == insp.win_id =>
@@ -3743,9 +3909,19 @@ fn run_live_window() -> Unit raise {
               deferred_toggle_inspector = !deferred_toggle_inspector
               continue
             }
+            if is_peer2_toggle_key(ev) {
+              deferred_toggle_peer2 = !deferred_toggle_peer2
+              continue
+            }
             let ev_wid = if wid != 0U { wid } else { wb_event_window_id(ev) }
             if ev_wid == main_win_id {
               filtered.push(ev)
+            } else if peer2 is Some(p2) && ev_wid == p2.win_id {
+              if ev is Signal(_, _, CloseRequested) {
+                deferred_close_peer2 = true
+              } else {
+                filtered.push(ev)
+              }
             } else {
               match inspector {
                 Some(insp) if ev_wid == insp.win_id =>
@@ -3759,16 +3935,28 @@ fn run_live_window() -> Unit raise {
             }
           }
           if !filtered.is_empty() {
-            if wid == main_win_id ||
-              (wid == 0U && wb_event_window_id(filtered[0]) == main_win_id) {
+            let target_wid = if wid != 0U {
+              wid
+            } else {
+              wb_event_window_id(filtered[0])
+            }
+            if target_wid == main_win_id {
               main_had_input = true
               rt.process_events_with_host(
                 filtered, now_ns, shaper, host_adapter, clip_adapter,
               )
+            } else if peer2 is Some(p2) && target_wid == p2.win_id {
+              peer2_had_input = true
+              p2.rt.process_events_with_host(
+                filtered,
+                now_ns,
+                shaper,
+                p2.host_adapter,
+                clip_adapter,
+              )
             } else {
               match inspector {
-                Some(insp) if wid == insp.win_id ||
-                  (wid == 0U && wb_event_window_id(filtered[0]) == insp.win_id) => {
+                Some(insp) if target_wid == insp.win_id => {
                   insp_had_input = true
                   insp.rt.process_events_with_host(
                     filtered,
@@ -3792,7 +3980,11 @@ fn run_live_window() -> Unit raise {
       deferred_close_inspector = false
       close_inspector()
     }
-    (main_had_input, insp_had_input)
+    if !defer_window_ops && deferred_close_peer2 {
+      deferred_close_peer2 = false
+      close_peer2()
+    }
+    (main_had_input, peer2_had_input, insp_had_input)
   }
 
   let on_live_resize = fn() -> Unit {
@@ -3808,8 +4000,13 @@ fn run_live_window() -> Unit raise {
       // Always attempt one resize frame even on an empty ledger so an 8ms Retry timer tick
       // re-presents the pending frame instead of clearing liveResizeDirty!
       if !quit_requested && !rt.state().should_close {
-        let _ = rt.poll_surfaces(@macos_host.MacosSurfacePort::new(app))
+        let sp = @macos_host.MacosSurfacePort::new(app)
+        let _ = rt.poll_surfaces(sp)
         render_step([])
+        if peer2 is Some(p2) {
+          let _ = p2.rt.poll_surfaces(sp)
+          render_peer2_step([])
+        }
       }
     } catch {
       err => println("workbench live resize error: \{@debug.to_string(err)}")
@@ -3817,6 +4014,7 @@ fn run_live_window() -> Unit raise {
   }
 
   let mut main_pending_render = false
+  let mut peer2_pending_render = false
   let mut insp_pending_render = false
   let surface_port = @macos_host.MacosSurfacePort::new(app)
   let mut demo_surf_shared = @engine.SurfaceRef::invalid()
@@ -3837,6 +4035,13 @@ fn run_live_window() -> Unit raise {
   let sync_ax_for_all = fn(now_ns : UInt64) -> Unit {
     if main_ax.sync(win, rt, now_ns) {
       main_pending_render = true
+    }
+    match peer2 {
+      Some(p2) =>
+        if p2.ax_sync.sync(p2.win, p2.rt, now_ns) {
+          peer2_pending_render = true
+        }
+      None => ()
     }
     match inspector {
       Some(insp) =>
@@ -3884,11 +4089,65 @@ fn run_live_window() -> Unit raise {
       wb_cycle_priv_color(demo_surf_tick),
     )
     rt.dispatch_msg(SetSurfaceRefs(demo_surf_shared, demo_surf_priv))
+    if peer2 is Some(p2) {
+      p2.rt.dispatch_msg(SetSurfaceRefs(demo_surf_shared, demo_surf_priv))
+      peer2_pending_render = true
+    }
     main_pending_render = true
+  }
+  let open_peer2 = fn() -> Unit raise {
+    if peer2 is Some(_) {
+      return
+    }
+    ensure_demo_surfaces(false)
+    let p2win = @macos_host.NativeWindow::open(app, {
+      title_utf8: b"NativeBit Peer 2 · VarVL + SurfaceQuad",
+      width_pt: 860,
+      height_pt: 560,
+      role: Peer,
+      domain_policy: MainShared,
+      owner_window_id: 0U,
+    })
+    p2win.show()
+    let (w2_px0, h2_px0, sc2_0) = p2win.metrics()
+    let sc2 : Float = if sc2_0 > 0.0 { sc2_0 } else { 1.0 }
+    let w2_px = if w2_px0 > 0 { w2_px0 } else { 860 }
+    let h2_px = if h2_px0 > 0 { h2_px0 } else { 560 }
+    let p2_rt = @element.Runtime::new(
+      workbench_app(),
+      {
+        ..WorkbenchState::initial(w_px=w2_px, h_px=h2_px, scale=sc2),
+        dark: rt.state().dark,
+        var_vl_mode: true,
+        surface_demo_mode: true,
+        surface_shared_ref: demo_surf_shared,
+        surface_priv_ref: demo_surf_priv,
+      },
+      Float::from_int(w2_px) / sc2,
+      Float::from_int(h2_px) / sc2,
+      sc2,
+      clear_color=rt.state().theme().bg_surface,
+    )
+    p2_rt.set_host_caps(app.caps())
+    p2_rt.set_double_click_interval_ns(@macos_host.double_click_interval_ns())
+    peer2 = Some({
+      win: p2win,
+      win_id: p2win.window_id(),
+      rt: p2_rt,
+      host_adapter: { win: p2win, model_syncs: 0, geom_syncs: 0, discards: 0, },
+      ax_sync: @macos_host.WindowAxSync::new(),
+    })
   }
   let poll_all_surfaces = fn() -> Unit {
     if rt.poll_surfaces(surface_port) {
       main_pending_render = true
+    }
+    match peer2 {
+      Some(p2) =>
+        if p2.rt.poll_surfaces(surface_port) {
+          peer2_pending_render = true
+        }
+      None => ()
     }
     match inspector {
       Some(insp) =>
@@ -3931,6 +4190,36 @@ fn run_live_window() -> Unit raise {
     // P3.5: bounded wake for trailing-edge AX push, failure backoff, or 30s inactivity check.
     min_wait_ms = main_ax.next_wait_ms(now_pre, min_wait_ms)
 
+    match peer2 {
+      Some(p2) => {
+        let p2_tick = peer2_pending_render || p2.rt.needs_tick()
+        p2.win.set_frame_demand(p2_tick)
+        if p2_tick {
+          let p2fps = p2.win.max_fps()
+          let p2frame_ns : UInt64 = 1_000_000_000UL /
+            (if p2fps > 0 { p2fps } else { 60 }).to_uint64()
+          let p2rem = if now_pre >= peer2_next_due_ns {
+            ((p2frame_ns + 999_999UL) / 1_000_000UL)
+            .to_int()
+            .clamp(min=4, max=33)
+          } else {
+            ((peer2_next_due_ns - now_pre + 999_999UL) / 1_000_000UL)
+            .to_int()
+            .clamp(min=1, max=33)
+          }
+          if min_wait_ms < 0 || p2rem < min_wait_ms {
+            min_wait_ms = p2rem
+          }
+        } else if p2.rt.state().surface_demo_playing && !p2.rt.is_occluded() {
+          if min_wait_ms < 0 || 16 < min_wait_ms {
+            min_wait_ms = 16
+          }
+        }
+        min_wait_ms = p2.ax_sync.next_wait_ms(now_pre, min_wait_ms)
+      }
+      None => ()
+    }
+
     match inspector {
       Some(insp) => {
         let insp_tick = insp_pending_render || insp.rt.needs_tick()
@@ -3970,12 +4259,29 @@ fn run_live_window() -> Unit raise {
     }
 
     let batch = app.poll_dispatch(wait_ms=min_wait_ms, on_live_resize~)
-    let (main_had_input, insp_had_input) = process_batch_events(batch, false)
+    let (main_had_input, peer2_had_input, insp_had_input) = process_batch_events(
+      batch, false,
+    )
     if main_had_input {
       main_pending_render = true
     }
+    if peer2_had_input {
+      peer2_pending_render = true
+    }
     if insp_had_input {
       insp_pending_render = true
+    }
+    if deferred_toggle_peer2 {
+      deferred_toggle_peer2 = false
+      if peer2 is Some(_) {
+        close_peer2()
+        peer2_pending_render = false
+      } else {
+        open_peer2()
+        peer2_last_display_tick = 0UL
+        peer2_next_due_ns = 0UL
+        peer2_pending_render = true
+      }
     }
     if deferred_toggle_inspector {
       deferred_toggle_inspector = false
@@ -3999,16 +4305,19 @@ fn run_live_window() -> Unit raise {
     let cur_can_redo = wb_can_redo_focused(rt)
     let cur_var_vl = rt.state().var_vl_mode
     let cur_surface_demo = rt.state().surface_demo_mode
+    let cur_peer2_open = peer2 is Some(_)
     if rt.state().dark != menu_synced_dark ||
       cur_can_undo != menu_synced_undo ||
       cur_can_redo != menu_synced_redo ||
       cur_var_vl != menu_synced_var_vl ||
-      cur_surface_demo != menu_synced_surface_demo {
+      cur_surface_demo != menu_synced_surface_demo ||
+      cur_peer2_open != menu_synced_peer2_open {
       menu_synced_dark = rt.state().dark
       menu_synced_undo = cur_can_undo
       menu_synced_redo = cur_can_redo
       menu_synced_var_vl = cur_var_vl
       menu_synced_surface_demo = cur_surface_demo
+      menu_synced_peer2_open = cur_peer2_open
       menu_rev = menu_rev + 1UL
       let _ = win.set_menu(
         wb_native_menu_bar(
@@ -4018,11 +4327,17 @@ fn run_live_window() -> Unit raise {
           can_redo=menu_synced_redo,
           var_vl_mode=menu_synced_var_vl,
           surface_demo_mode=menu_synced_surface_demo,
+          peer2_open=menu_synced_peer2_open,
         ),
       )
     }
-    // 1b. Live Metal SurfaceQuad demo lifecycle (lazy create, resize, destroy, recreate, 60Hz tick).
-    if rt.state().surface_demo_mode {
+    // 1b. Live Metal SurfaceQuad demo lifecycle (active when either Peer 1 or Peer 2 shows surfaces).
+    let surface_active_any = rt.state().surface_demo_mode ||
+      (match peer2 {
+        Some(p2) => p2.rt.state().surface_demo_mode
+        None => false
+      })
+    if surface_active_any {
       ensure_demo_surfaces(false)
       let st_sf = rt.state()
       if st_sf.surface_recreate_req_gen != last_surf_recreate_gen {
@@ -4064,8 +4379,11 @@ fn run_live_window() -> Unit raise {
         }
       }
       let now_sf = @macos_host.host_now_ns()
-      if st_sf.surface_demo_playing &&
-        !rt.is_occluded() &&
+      let peer2_playing = match peer2 {
+        Some(p2) => p2.rt.state().surface_demo_playing && !p2.rt.is_occluded()
+        None => false
+      }
+      if ((st_sf.surface_demo_playing && !rt.is_occluded()) || peer2_playing) &&
         now_sf >= demo_surf_next_ns {
         demo_surf_next_ns = now_sf + 16_000_000UL
         demo_surf_tick = demo_surf_tick + 1
@@ -4152,6 +4470,31 @@ fn run_live_window() -> Unit raise {
     sync_ax_for_all(@macos_host.host_now_ns())
 
     if !rt.state().should_close {
+      match peer2 {
+        Some(p2) => {
+          let p2fps = p2.win.max_fps()
+          let p2frame_ns : UInt64 = 1_000_000_000UL /
+            (if p2fps > 0 { p2fps } else { 60 }).to_uint64()
+          let p2_cur_tick = p2.win.display_tick_serial()
+          let p2_vblank_due = if p2_cur_tick > 0UL {
+            p2_cur_tick != peer2_last_display_tick
+          } else {
+            now_post >= peer2_next_due_ns
+          }
+          if (peer2_pending_render || p2.rt.needs_tick()) && p2_vblank_due {
+            if p2_cur_tick > 0UL {
+              peer2_last_display_tick = p2_cur_tick
+            }
+            peer2_next_due_ns = now_post + p2frame_ns
+            peer2_pending_render = false
+            render_peer2_step([])
+          }
+          if p2.ax_sync.sync(p2.win, p2.rt, @macos_host.host_now_ns()) {
+            peer2_pending_render = true
+          }
+        }
+        None => ()
+      }
       match inspector {
         Some(insp) => {
           let ifps = insp.win.max_fps()
@@ -4187,6 +4530,7 @@ fn run_live_window() -> Unit raise {
     }
   }
 
+  close_peer2()
   close_inspector()
   if demo_surf_shared.is_valid() {
     surface_port.release(demo_surf_shared)
@@ -4208,12 +4552,16 @@ enum CliMode {
   LiveWindow
   OffscreenSnap(String)
   HeadlessScript(String)
+  LiveBench(String, UInt64?, UInt64)
 }
 
 ///|
 fn parse_cli_args(args : Array[String]) -> Result[CliMode, String] {
   let mut snap_path : String? = None
   let mut script_name : String? = None
+  let mut bench_workload : String? = None
+  let mut spawn_ns : UInt64? = None
+  let mut idle_ms : UInt64 = 10_000UL
   let mut i = 1
   while i < args.length() {
     let a = args[i]
@@ -4238,20 +4586,68 @@ fn parse_cli_args(args : Array[String]) -> Result[CliMode, String] {
       } else {
         return Err("--script requires a script name (e.g. builtin)")
       }
+    } else if a == "--bench-live" {
+      if bench_workload is Some(_) {
+        return Err("duplicate --bench-live flag")
+      }
+      if i + 1 < args.length() && !args[i + 1].has_prefix("--") {
+        bench_workload = Some(args[i + 1])
+        i = i + 2
+      } else {
+        return Err("--bench-live requires a workload (W0..W7)")
+      }
+    } else if a == "--spawn-ns" {
+      if i + 1 < args.length() {
+        match bench_parse_u64(args[i + 1]) {
+          Some(v) => {
+            spawn_ns = Some(v)
+            i = i + 2
+          }
+          None => return Err("invalid --spawn-ns integer")
+        }
+      } else {
+        return Err("--spawn-ns requires an integer value")
+      }
+    } else if a == "--idle-ms" {
+      if i + 1 < args.length() {
+        match bench_parse_u64(args[i + 1]) {
+          Some(v) => {
+            idle_ms = v
+            i = i + 2
+          }
+          None => return Err("invalid --idle-ms integer")
+        }
+      } else {
+        return Err("--idle-ms requires an integer value")
+      }
     } else {
       return Err("unknown argument: \{a}")
     }
   }
-  match (snap_path, script_name) {
-    (Some(_), Some(_)) => Err("--snap and --script are mutually exclusive")
-    (Some(p), None) => Ok(OffscreenSnap(p))
-    (None, Some(n)) => Ok(HeadlessScript(n))
-    (None, None) => Ok(LiveWindow)
+  let mut mode_count = 0
+  if snap_path is Some(_) {
+    mode_count = mode_count + 1
+  }
+  if script_name is Some(_) {
+    mode_count = mode_count + 1
+  }
+  if bench_workload is Some(_) {
+    mode_count = mode_count + 1
+  }
+  if mode_count > 1 {
+    return Err("--snap, --script, and --bench-live are mutually exclusive")
+  }
+  match (snap_path, script_name, bench_workload) {
+    (Some(p), _, _) => Ok(OffscreenSnap(p))
+    (_, Some(n), _) => Ok(HeadlessScript(n))
+    (_, _, Some(w)) => Ok(LiveBench(w, spawn_ns, idle_ms))
+    (None, None, None) => Ok(LiveWindow)
   }
 }
 
 ///|
 fn main {
+  let entry_ns = @macos_host.host_now_ns()
   match parse_cli_args(@env.args()) {
     Err(msg) => {
       println("workbench CLI error: \{msg}")
@@ -4269,6 +4665,13 @@ fn main {
       run_offscreen_snap(path) catch {
         err => {
           println("workbench --snap failed: \{@debug.to_string(err)}")
+          @env.exit(1)
+        }
+      }
+    Ok(LiveBench(workload, spawn_ns, idle_ms)) =>
+      run_live_bench(workload, entry_ns, spawn_ns, idle_ms) catch {
+        err => {
+          println("workbench --bench-live failed: \{@debug.to_string(err)}")
           @env.exit(1)
         }
       }

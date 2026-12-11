@@ -12,6 +12,9 @@ NativeBit keeps its entire layout, retained scene graph, input/IME state machine
 - Phase 2 Batch 2 overview spec (Verification pyramid, `<100KB wasm-gc`, Focus/Keymap, Overlays, `base/`, Springs, `submit_ext`): [docs/phase2-batch2-spec.md](docs/phase2-batch2-spec.md)
 - Phase 2 · P2.10 spec (Closed-form analytic springs & `Affine2D` presentation transforms): [docs/phase2-p210-spring-spec.md](docs/phase2-p210-spring-spec.md)
 - Phase 2 · P2.11 spec (`submit_ext` / `NBEX` v1, rounded SDF clip, R8 icon atlas, & read-only Inspector): [docs/phase2-p211-inspector-spec.md](docs/phase2-p211-inspector-spec.md)
+- Phase 3 spec (Multi-window shell, `NSMenu`/Dialogs/`.app`, multiline editor & variable-height `VirtualList`, `SurfaceQuad`, `NSAccessibility`/`NBAX` v1, benchmarks): [docs/phase3-spec.md](docs/phase3-spec.md)
+- Phase 3 Gate-Driven Optimization Decisions (Opt-1..4 telemetry & NO-GO verdicts): [docs/phase3-gate-decisions.md](docs/phase3-gate-decisions.md)
+- Phase 3 Hardware Benchmark Report (`W0`–`W7` process-tree measurements & CI gates): [docs/phase3-benchmark-report.md](docs/phase3-benchmark-report.md)
 
 ## Package Layout
 
@@ -26,8 +29,8 @@ NativeBit keeps its entire layout, retained scene graph, input/IME state machine
 ### Examples
 
 - `examples/demo` — macOS Metal/CoreText interactive demo with IME text input, live resize, and P2.11 Metal/SF Symbol/NSPanel validation tests.
-- `examples/workbench` — Fused-titlebar macOS mini-workbench with a 100k-row `VirtualList`, stale-epoch-safe background streaming, `Cmd+K` Command Palette with continuous Chinese IME filtering, nested menus, closed-form spring motion, `Cmd+Option+I` non-activating read-only UI Inspector, and 9 deterministic `--script` replay gates.
-- `examples/web_preview` — Zero-import `<100KB` `wasm-gc` browser previewer (`97,212` bytes uncompressed, `484` defined functions, `0` imports; Canvas 2D NBFP v1 consumer).
+- `examples/workbench` — Flagship fused-titlebar macOS workbench with a 100k-row fixed & variable-height `VirtualList`, multiline Chinese IME editor (`Undo`/`Redo`, word/paragraph selection, Tab indent, PageUp/PageDown), real-time Metal `SurfaceQuad` canvases, stale-epoch-safe background streaming, `Cmd+K` Command Palette, native `NSMenu` + context menus + async Open/Save panels, closed-form spring motion, `Cmd+Option+I` non-activating read-only UI Inspector, on-demand `NSAccessibility` (`NBAX` v1), 13 deterministic `--script` replay gates, `--bench-live W0..W7`, and reproducible `NativeBit.app` packaging.
+- `examples/web_preview` — Zero-import `<100KB` `wasm-gc` browser previewer (`97,412` bytes uncompressed, `484` defined functions, `0` imports; Canvas 2D NBFP v1 consumer).
 
 ## Implementation Status
 
@@ -41,7 +44,14 @@ NativeBit keeps its entire layout, retained scene graph, input/IME state machine
   - **P2.9 (P2.9a + P2.9b)** — Done: Pure MoonBit `base/` controlled primitives + 4-target CI guardrails + `examples/workbench` integration (`Cmd+K` Command Palette with continuous Chinese IME filtering, nested menus, `Theme` hot-swap, `PersistSlice`, and 4 `--script` gates).
   - **P2.10** (`41d83a2`) — Done: Closed-form analytic springs (exact underdamped/critical/overdamped `Double` solver, C¹ velocity-preserving retargeting, `Affine2D` presentation transforms, dual-ε `pending_terminal_accept`, exiting overlay `on_exit_done`, and `--script spring-motion`).
   - **P2.11** (`d198b23`) — Done: Capability-negotiated `submit_ext` (`NBEX` v1 sidecar + bijective C/MoonBit strict validator), 4-way single-source opt-in rounded SDF clip, R8 icon atlas & SF Symbols (`NbResourceDomain` isolation + atomic `(icon_id, epoch)` lifecycle), non-activating `NSPanel` read-only UI Inspector (`base/inspector_panel.mbt`, `Cmd+Option+I`, `--script inspector-ext`), and CI wasm function-count lock (`<= 484`).
-- **Next (Phase 3)** — Flagship workbench & OS shell completion (multi-window coordination, `NSMenu`, `NSOpenPanel`/`NSSavePanel`, `.app` packaging, on-demand `NSAccessibility`, host offscreen surface escape hatch for terminal/charts, variable-height lists, and Electron/NSH benchmarks; gate-driven optional items: Opt-1 elastic overscroll, Opt-2 profile-driven ASCII fast path).
+- **Phase 3 (P3.1–P3.6)** — Done (see [docs/phase3-spec.md](docs/phase3-spec.md), [docs/phase3-gate-decisions.md](docs/phase3-gate-decisions.md), [docs/phase3-benchmark-report.md](docs/phase3-benchmark-report.md)):
+  - **P3.1** (`ef3443b`) — Done: Multi-window shell (`NativeWindow::open`, Peer & AuxiliaryNonactivating roles, shared/isolated resource domains), 64-bit sequenced dispatch ledger + `ack_barrier`, non-modal quit handshake, `Runtime::dispose`, and per-screen ProMotion `CADisplayLink` pacing.
+  - **P3.2** (`10676ab`) — Done: Native `NSMenu` bar (`NBMN` v1, IME-safe `performKeyEquivalent:`, H2 `Cmd+M` ownership) + context menus with capture cancellation, non-blocking `NSOpenPanel`/`NSSavePanel` + `DeterministicDialogPort`, and byte-reproducible `scripts/package_macos_app.sh` (`strip -S`, `codesign --verify --strict`, `vtool` minos 14.0, system-only `otool -L`).
+  - **P3.3 (P3.3a `59f8769` + P3.3b `f3c7e5d` / `3e7c09d`)** — Done: Multiline editor (`EditOp`/`EditHistory`/`UndoableEditField`, `ClickTracker` double/triple-click, `Tab`/`Shift+Tab`, `PageUp`/`PageDown`, `Ctrl+Tab` focus escape) and variable-height `VirtualList` (dual Fenwick adaptive index, `VarListEditLog`, 0 px prepend anchor stability, `encode/decode_vl_anchor_var`).
+  - **P3.4** (`935ac49` / `2a604a6`) — Done: Static-generic `SurfacePort` + `MockSurfacePort`, `NBEX` kind-3 `SurfaceQuad` + `surfacePSO` + strong-lease Metal 3-slot texture ring + per-consumer `Runtime::poll_surfaces` dirtying + interactive workbench demo.
+  - **P3.5** (`1696478`) — Done: Pure `element/` on-demand `NSAccessibility` (`NBAX` v1 72B wire codec, immutable host value store, chunked external staging, monotonic 30-bit revisions, 30s inactivity hysteresis, zero-reentrancy ledger actions with frozen accepted bindings + live inherited `.ax_hidden()` revalidation, 4-backend `ax-tree`, and `test_ax_bridge.m` 13/13; 0 B wasm delta).
+  - **P3.6** — Done: Opt-2 (`nb_host_domain_shape_stats`) & Opt-3 (`nb_host_domain_gpu_stats` / `OffscreenTarget::wait_timing`) telemetry, all 13 deterministic `--script` gates, `--bench-live W0..W7` + `bench/run_bench.py` + `bench/electron-baseline/`, hardware benchmark report (`W1` `0.0126%` idle CPU / `42.92 MiB` single-process footprint; `W0` `156.9 ms` cold start), and Opt-1..4 NO-GO decision record (`web_preview.wasm` locked at `97,412 B` / `484` funcs / `0` imports).
+- **Next (Phase 4)** — Multi-backend expansion (iOS Metal/CoreText, Windows Win32 + D3D11/12 + DirectWrite, Android Vulkan/wgpu evaluation).
 
 ## Quick Example
 
@@ -105,11 +115,13 @@ _build/macos/test_f3_key_norm
 
 MTL_DEBUG_LAYER=1 moon test --target native -p z23cc/nativebit/examples/demo -p z23cc/nativebit/examples/workbench
 
-# 3. Headless deterministic workbench script replay (all 9 gates) or interactive launch (Cmd+Opt+I toggles Inspector)
+# 3. Headless deterministic workbench script replay (all 13 gates), live hardware benchmarks, & reproducible .app packaging
 moon build --target native --release --strip examples/workbench
-for s in builtin vl-100k stream-flood focus-keymap nested-menu cmd-palette-ime theme-hotswap spring-motion inspector-ext; do
-  _build/native/release/build/examples/workbench/workbench.exe --script "$s"
-done
+python3 bench/run_bench.py --mode ci
+# Optional fixed-hardware W0..W7 measurement (MTL_DEBUG_LAYER=0):
+python3 bench/run_bench.py --mode live --out-json _build/bench/phase3_live_results.json
+# Reproducible signed macOS NativeBit.app bundle:
+./scripts/package_macos_app.sh --verify-reproducible
 moon run --target native --release examples/workbench
 moon run --target native --release examples/demo
 ```

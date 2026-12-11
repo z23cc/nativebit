@@ -1,0 +1,338 @@
+// Apple-shared layer smoke suite (`docs/phase4-spec.md` §3.2).
+// Links ONLY platform/apple/native/*.m + nb_apple_test_stubs.m, so it builds and runs unchanged on
+// macOS and the iOS simulator: NBFP/NBEX offscreen rendering, CoreText paragraphs + R8/BGRA8 dual
+// atlas, ImageIO PNG round-trip, and the lock-free background GPU submission gate.
+
+#import <Foundation/Foundation.h>
+#import <ImageIO/ImageIO.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#import "platform/apple/native/nb_apple_internal.h"
+
+extern int32_t g_nb_test_stub_surface_notifications;
+extern int32_t g_nb_test_stub_cleanup_calls;
+
+static int g_checks = 0;
+
+#define CHECK(cond)                                                                   \
+  do {                                                                                \
+    if (!(cond)) {                                                                    \
+      fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                \
+      exit(1);                                                                        \
+    }                                                                                 \
+    g_checks++;                                                                       \
+  } while (0)
+
+#define VIEW_W 96U
+#define VIEW_H 48U
+
+typedef struct {
+  NbCmdWire cmds[8];
+  uint32_t cmd_count;
+  NbQuad quads[8];
+  uint32_t quad_count;
+} NbTestFrame;
+
+static void frame_add_quad(NbTestFrame *f, float x, float y, float w, float h, uint32_t rgba) {
+  NbQuad q;
+  memset(&q, 0, sizeof(q));
+  q.x = x;
+  q.y = y;
+  q.w = w;
+  q.h = h;
+  q.fill_rgba = rgba;
+  NbCmdWire c;
+  memset(&c, 0, sizeof(c));
+  c.tag = NB_CMD_DRAW_QUAD_RANGE;
+  c.w1 = f->quad_count;
+  c.w2 = 1U;
+  f->quads[f->quad_count++] = q;
+  f->cmds[f->cmd_count++] = c;
+}
+
+static void frame_add_shape(
+    NbTestFrame *f, uint32_t shape_id, uint32_t line_count, float ox, float oy, uint32_t rgba) {
+  NbCmdWire c;
+  memset(&c, 0, sizeof(c));
+  c.tag = NB_CMD_DRAW_SHAPE;
+  c.w1 = shape_id;
+  c.w2 = 0U;
+  c.w3 = line_count;
+  memcpy(&c.w4, &ox, sizeof(float));
+  memcpy(&c.w5, &oy, sizeof(float));
+  c.w6 = rgba;
+  c.w7 = 65535U;
+  f->cmds[f->cmd_count++] = c;
+}
+
+static NSData *frame_encode(const NbTestFrame *f, uint32_t frame_id, uint32_t clear_rgba) {
+  NbFrameHeader hdr;
+  memset(&hdr, 0, sizeof(hdr));
+  hdr.magic = NB_FRAME_MAGIC;
+  hdr.version = NB_FRAME_VERSION;
+  hdr.flags = 1U;
+  hdr.frame_id = frame_id;
+  hdr.clear_rgba = clear_rgba;
+  hdr.viewport_w_px = VIEW_W;
+  hdr.viewport_h_px = VIEW_H;
+  hdr.scale_factor = 1.0f;
+  hdr.cmd_count = f->cmd_count;
+  hdr.quad_count = f->quad_count;
+  hdr.cmd_offset = (uint32_t)sizeof(NbFrameHeader);
+  hdr.quad_offset = hdr.cmd_offset + f->cmd_count * (uint32_t)sizeof(NbCmdWire);
+  hdr.total_bytes = hdr.quad_offset + f->quad_count * (uint32_t)sizeof(NbQuad);
+  NSMutableData *out = [NSMutableData dataWithBytes:&hdr length:sizeof(hdr)];
+  [out appendBytes:f->cmds length:f->cmd_count * sizeof(NbCmdWire)];
+  [out appendBytes:f->quads length:f->quad_count * sizeof(NbQuad)];
+  return out;
+}
+
+static int32_t submit(int64_t target, NSData *base, NSData *sidecar) {
+  return nb_host_offscreen_submit_ext(
+      target,
+      (const uint8_t *)base.bytes,
+      (int32_t)base.length,
+      sidecar != nil ? (const uint8_t *)sidecar.bytes : NULL,
+      sidecar != nil ? (int32_t)sidecar.length : 0);
+}
+
+static const uint8_t *px_at(const uint8_t *rgba, uint32_t x, uint32_t y) {
+  return rgba + ((size_t)y * VIEW_W + x) * 4U;
+}
+
+static BOOL near_u8(uint8_t v, int want, int tol) {
+  int d = (int)v - want;
+  return d >= -tol && d <= tol;
+}
+
+static NSData *simple_quad_frame(uint32_t frame_id) {
+  NbTestFrame f;
+  memset(&f, 0, sizeof(f));
+  frame_add_quad(&f, 0.0f, 0.0f, 16.0f, 16.0f, 0xFF0000FFU);
+  return frame_encode(&f, frame_id, 0xFFFFFFFFU);
+}
+
+static BOOL wait_in_flight_zero(int64_t appH) {
+  for (int spin = 0; spin < 2000; spin++) {
+    if (nb_apple_app_in_flight_cb_count(appH) == 0) {
+      return YES;
+    }
+    usleep(1000);
+  }
+  return NO;
+}
+
+int main(void) {
+  @autoreleasepool {
+    CHECK(nb_host_arc() == 1);
+    uint32_t versions[6] = {0};
+    CHECK(nb_host_protocol_versions(versions) == 1);
+    CHECK(versions[0] == NB_FRAME_VERSION && versions[5] == NB_WIRE_ABI_VERSION);
+
+    int64_t appH = nb_host_app_create();
+    CHECK(appH != 0);
+    CHECK(nb_host_app_metal_available(appH) == 1);
+    CHECK((nb_host_app_caps(appH) & NB_CAP_ALL) == NB_CAP_ALL);
+    CHECK(nb_apple_app_gpu_submission_allowed(appH) == 1);
+    CHECK(nb_apple_app_in_flight_cb_count(appH) == 0);
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)appH;
+    NbResourceDomain *domain = nb_resolve_domain(appH);
+    CHECK(domain != nil);
+
+    int64_t target = nb_host_offscreen_create(appH, (int32_t)VIEW_W, (int32_t)VIEW_H);
+    CHECK(target != 0);
+    uint8_t *rgba = (uint8_t *)malloc(VIEW_W * VIEW_H * 4U);
+    CHECK(rgba != NULL);
+    const int32_t rgba_cap = (int32_t)(VIEW_W * VIEW_H * 4U);
+
+    // (1) NBFP v1: opaque red quad over white clear.
+    CHECK(submit(target, simple_quad_frame(1U), nil) == NB_SUBMIT_ACCEPTED);
+    CHECK(nb_host_offscreen_read_rgba(target, rgba, rgba_cap) == rgba_cap);
+    CHECK(near_u8(px_at(rgba, 4, 4)[0], 255, 1) && near_u8(px_at(rgba, 4, 4)[1], 0, 1));
+    CHECK(near_u8(px_at(rgba, 60, 30)[0], 255, 1) && near_u8(px_at(rgba, 60, 30)[2], 255, 1));
+
+    // (2) CoreText paragraph (wrapping, CJK + emoji) through the R8 mono + BGRA8 color atlases.
+    NSString *text = @"Hello 世界 wrap 😀 shared";
+    NSUInteger n = text.length;
+    unichar *u16 = (unichar *)calloc(n, sizeof(unichar));
+    CHECK(u16 != NULL);
+    [text getCharacters:u16 range:NSMakeRange(0, n)];
+    uint32_t meta[4] = {0};
+    float size2[2] = {0.0f, 0.0f};
+    uint32_t sid = nb_host_shape_paragraph(appH, u16, (int32_t)n, 13.0f, 70.0f, meta, size2);
+    free(u16);
+    CHECK(sid != 0U && meta[0] == sid);
+    CHECK(meta[2] >= 2U);  // wrapped into multiple lines at 70pt
+    CHECK(size2[0] > 0.0f && size2[0] <= 70.5f && size2[1] > 0.0f);
+    CHECK(nb_host_app_shape_count(appH) == 1);
+    float caret = -1.0f;
+    CHECK(nb_host_shape_caret_x(appH, sid, 0, 1, &caret) == 1 && caret > 0.0f);
+
+    NbTestFrame tf;
+    memset(&tf, 0, sizeof(tf));
+    frame_add_shape(&tf, sid, meta[2], 2.0f, 2.0f, 0xFF000000U);
+    CHECK(submit(target, frame_encode(&tf, 2U, 0xFFFFFFFFU), nil) == NB_SUBMIT_ACCEPTED);
+    CHECK(nb_host_offscreen_read_rgba(target, rgba, rgba_cap) == rgba_cap);
+    int ink = 0;
+    for (uint32_t i = 0; i < VIEW_W * VIEW_H; i++) {
+      if (rgba[i * 4U + 1U] < 128U) {
+        ink++;
+      }
+    }
+    CHECK(ink > 40);
+    os_unfair_lock_lock(&domain->_lock);
+    NSUInteger mono_pages = domain.monoPages.count;
+    NSUInteger color_pages = domain.colorPages.count;
+    os_unfair_lock_unlock(&domain->_lock);
+    CHECK(mono_pages >= 1U);
+    CHECK(color_pages >= 1U);
+
+    // (3) NBEX: R8 icon quad + SF Symbol hook wiring (stub reports "no such symbol").
+    uint8_t alpha[8 * 8];
+    memset(alpha, 0xFF, sizeof(alpha));
+    uint32_t icon_epoch = 0U;
+    uint32_t icon_id =
+        nb_host_register_r8_icon(appH, 8, 8, alpha, (int32_t)sizeof(alpha), &icon_epoch);
+    CHECK(icon_id != 0U && icon_epoch != 0U);
+    const uint8_t sf_name[] = "star.fill";
+    float sf_size[2] = {0.0f, 0.0f};
+    CHECK(nb_host_register_sf_symbol(appH, sf_name, 9, 16.0f, 0, sf_size, NULL) == 0U);
+
+    NbTestFrame ef;
+    memset(&ef, 0, sizeof(ef));
+    frame_add_quad(&ef, 40.0f, 8.0f, 16.0f, 16.0f, 0x00000000U);
+    NSData *ext_base = frame_encode(&ef, 3U, 0xFFFFFFFFU);
+    NbSidecarHeader sh;
+    memset(&sh, 0, sizeof(sh));
+    sh.magic = NB_SIDECAR_MAGIC;
+    sh.version = NB_SIDECAR_VERSION;
+    sh.frame_id = 3U;
+    sh.required_caps = NB_CAP_R8_ICON_ATLAS;
+    sh.icon_epoch = icon_epoch;
+    sh.entry_count = 1U;
+    sh.total_bytes = (uint32_t)(sizeof(NbSidecarHeader) + sizeof(NbSidecarEntry));
+    NbSidecarEntry ent;
+    memset(&ent, 0, sizeof(ent));
+    ent.cmd_ordinal = 0U;
+    ent.kind = NB_EXT_ICON_QUAD;
+    ent.p[0] = icon_id;
+    ent.p[1] = 0xFFFF0000U;  // opaque blue
+    ent.p[2] = 65535U;
+    NSMutableData *ext_sc = [NSMutableData dataWithBytes:&sh length:sizeof(sh)];
+    [ext_sc appendBytes:&ent length:sizeof(ent)];
+    CHECK(submit(target, ext_base, ext_sc) == NB_SUBMIT_ACCEPTED);
+    CHECK(nb_host_offscreen_read_rgba(target, rgba, rgba_cap) == rgba_cap);
+    const uint8_t *ip = px_at(rgba, 48, 16);
+    CHECK(near_u8(ip[0], 0, 2) && near_u8(ip[1], 0, 2) && near_u8(ip[2], 255, 2));
+    // Stale icon epoch -> NEED_ICON_REFRESH without touching the GPU gate accounting.
+    sh.icon_epoch = icon_epoch + 1U;
+    NSMutableData *stale_sc = [NSMutableData dataWithBytes:&sh length:sizeof(sh)];
+    [stale_sc appendBytes:&ent length:sizeof(ent)];
+    CHECK(submit(target, ext_base, stale_sc) == NB_SUBMIT_NEED_ICON_REFRESH);
+    CHECK(wait_in_flight_zero(appH));
+
+    // (4) ImageIO PNG: opaque red | 50% green | fully transparent, decoded back via CGImageSource.
+    NbTestFrame pf;
+    memset(&pf, 0, sizeof(pf));
+    frame_add_quad(&pf, 0.0f, 0.0f, 32.0f, (float)VIEW_H, 0xFF0000FFU);
+    frame_add_quad(&pf, 32.0f, 0.0f, 32.0f, (float)VIEW_H, 0x8000FF00U);
+    CHECK(submit(target, frame_encode(&pf, 4U, 0x00000000U), nil) == NB_SUBMIT_ACCEPTED);
+    NSString *png_path = [NSTemporaryDirectory()
+        stringByAppendingPathComponent:[NSString stringWithFormat:@"nb_apple_smoke_%d.png", getpid()]];
+    const char *png_c = png_path.fileSystemRepresentation;
+    CHECK(nb_host_offscreen_save_png(target, (const uint8_t *)png_c, (int32_t)strlen(png_c)) == 1);
+    NSData *png = [NSData dataWithContentsOfFile:png_path];
+    CHECK(png != nil && png.length > 8U);
+    CHECK(memcmp(png.bytes, "\x89PNG", 4) == 0);
+    CGImageSourceRef isrc = CGImageSourceCreateWithData((__bridge CFDataRef)png, NULL);
+    CHECK(isrc != NULL);
+    CGImageRef img = CGImageSourceCreateImageAtIndex(isrc, 0, NULL);
+    CFRelease(isrc);
+    CHECK(img != NULL);
+    CHECK(CGImageGetWidth(img) == VIEW_W && CGImageGetHeight(img) == VIEW_H);
+    CHECK(CGImageGetBitsPerComponent(img) == 8U && CGImageGetBitsPerPixel(img) == 32U);
+    CGImageAlphaInfo ai = CGImageGetAlphaInfo(img);
+    CHECK(ai == kCGImageAlphaLast);
+    CFDataRef raw = CGDataProviderCopyData(CGImageGetDataProvider(img));
+    CHECK(raw != NULL);
+    const uint8_t *pb = CFDataGetBytePtr(raw);
+    size_t bpr = CGImageGetBytesPerRow(img);
+    const uint8_t *p_red = pb + 10U * bpr + 8U * 4U;
+    const uint8_t *p_half = pb + 10U * bpr + 48U * 4U;
+    const uint8_t *p_clear = pb + 10U * bpr + 80U * 4U;
+    CHECK(near_u8(p_red[0], 255, 1) && near_u8(p_red[1], 0, 1) && p_red[3] == 255U);
+    CHECK(near_u8(p_half[1], 255, 3) && near_u8(p_half[0], 0, 3) && near_u8(p_half[3], 128, 1));
+    CHECK(p_clear[0] == 0U && p_clear[1] == 0U && p_clear[2] == 0U && p_clear[3] == 0U);
+    CFRelease(raw);
+    CGImageRelease(img);
+    [[NSFileManager defaultManager] removeItemAtPath:png_path error:nil];
+
+    // (5) Background GPU submission gate.
+    CHECK(wait_in_flight_zero(appH));
+    // 5a: drain tracking - stall the queue behind a shared event so an accepted CB stays in flight.
+    id<MTLSharedEvent> fence = [app.device newSharedEvent];
+    CHECK(fence != nil);
+    id<MTLCommandBuffer> blocker = [app.commandQueue commandBuffer];
+    CHECK(blocker != nil);
+    [blocker encodeWaitForEvent:fence value:1ULL];
+    [blocker commit];
+    CHECK(submit(target, simple_quad_frame(5U), nil) == NB_SUBMIT_ACCEPTED);
+    CHECK(nb_apple_app_in_flight_cb_count(appH) == 1);
+
+    // 5b: entering background blocks every new CB immediately; the in-flight one is still counted.
+    nb_apple_app_set_gpu_submission_allowed(appH, 0);
+    CHECK(nb_apple_app_gpu_submission_allowed(appH) == 0);
+    CHECK(submit(target, simple_quad_frame(6U), nil) == NB_SUBMIT_RETRY);
+    CHECK(nb_apple_app_in_flight_cb_count(appH) == 1);
+    uint32_t sref[2] = {0U, 0U};
+    CHECK(nb_host_surface_create(appH, 8, 8, NB_SURFACE_STORAGE_PRIVATE, sref) == 1);
+    int32_t dbg[6] = {0};
+    CHECK(nb_host_surface_debug_state(appH, sref[0], sref[1], dbg) == 1);
+    int32_t pub_before = dbg[0];
+    CHECK(nb_host_surface_gpu_fill_rgba(appH, sref[0], sref[1], 0xFF00FF00U) == 0);
+    CHECK(nb_host_surface_debug_state(appH, sref[0], sref[1], dbg) == 1);
+    CHECK(dbg[0] == pub_before && dbg[1] == -1);  // no publish, no leaked producer lease
+    CHECK(nb_apple_app_in_flight_cb_count(appH) == 1);
+
+    // 5c: the stalled CB completes -> in-flight drains to 0 lock-free.
+    fence.signaledValue = 1ULL;
+    CHECK(wait_in_flight_zero(appH));
+    // Readback is gated too while in background.
+    CHECK(nb_host_offscreen_read_rgba(target, rgba, rgba_cap) == 0);
+    CHECK(nb_apple_app_in_flight_cb_count(appH) == 0);
+
+    // 5d: back to foreground -> submissions resume; more frames than upload-ring slots proves no leak.
+    nb_apple_app_set_gpu_submission_allowed(appH, 1);
+    CHECK(nb_apple_app_gpu_submission_allowed(appH) == 1);
+    for (uint32_t i = 0; i < 2U * NB_UPLOAD_RING_SLOTS; i++) {
+      CHECK(submit(target, simple_quad_frame(10U + i), nil) == NB_SUBMIT_ACCEPTED);
+      CHECK(nb_host_offscreen_read_rgba(target, rgba, rgba_cap) == rgba_cap);
+    }
+    CHECK(near_u8(px_at(rgba, 4, 4)[0], 255, 1) && near_u8(px_at(rgba, 4, 4)[1], 0, 1));
+    int32_t notes_before = g_nb_test_stub_surface_notifications;
+    CHECK(nb_host_surface_gpu_fill_rgba(appH, sref[0], sref[1], 0xFF00FF00U) == 1);
+    CHECK(g_nb_test_stub_surface_notifications == notes_before + 1);
+    CHECK(wait_in_flight_zero(appH));
+    os_unfair_lock_lock(&domain->_lock);
+    BOOL ring_free = YES;
+    for (NbUploadSlot *slot in domain.uploadRing) {
+      if (slot.inUse) {
+        ring_free = NO;
+      }
+    }
+    os_unfair_lock_unlock(&domain->_lock);
+    CHECK(ring_free);
+
+    nb_host_surface_destroy(appH, sref[0], sref[1]);
+    nb_host_offscreen_destroy(target);
+    free(rgba);
+    int32_t cleanup_before = g_nb_test_stub_cleanup_calls;
+    nb_host_app_destroy(appH);
+    CHECK(g_nb_test_stub_cleanup_calls == cleanup_before + 1);
+
+    printf("APPLE_SHARED_SMOKE_PASS (%d checks)\n", g_checks);
+    return 0;
+  }
+}

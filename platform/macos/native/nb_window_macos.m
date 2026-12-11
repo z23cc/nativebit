@@ -72,7 +72,7 @@ static void nb_post_wake_if_blocking(NbAppContext *app) {
   }
 }
 
-void nb_window_notify_surface_changed(NbAppContext *app) {
+void nb_apple_notify_surface_changed(NbAppContext *app) {
   if (app == nil) return;
   os_unfair_lock_lock(&app->_lock);
   app.pendingSurfaceSerial += 1ULL;
@@ -2205,7 +2205,7 @@ static BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
   return YES;
 }
 
-void nb_window_cleanup_app_on_destroy(NbAppContext *app) {
+void nb_apple_cleanup_app_on_destroy(NbAppContext *app) {
   if (app == nil) return;
   nb_invalidate_all_display_links(app);
   nb_dialog_cleanup_all_on_app_destroy(app);
@@ -2249,14 +2249,6 @@ void nb_window_cleanup_app_on_destroy(NbAppContext *app) {
   app.appDelegate = nil;
   app.defaultMainMenu = nil;
   app.menuTarget = nil;
-}
-
-uint64_t nb_host_now_ns(void) {
-  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-}
-
-uint64_t nb_host_thread_cpu_ns(void) {
-  return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
 }
 
 int32_t nb_host_window_present_timestamps(

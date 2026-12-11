@@ -733,7 +733,7 @@ int main(void) {
       g_nb_foreground_app = app1;
       app1.ownsForegroundPump = YES;
       assert(nb_bootstrap_nsapp_if_needed(app2) == NO);
-      nb_window_cleanup_app_on_destroy(app1);
+      nb_apple_cleanup_app_on_destroy(app1);
       assert(g_nb_foreground_app == nil);
     }
 

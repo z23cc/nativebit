@@ -1,5 +1,6 @@
-#import "nb_internal.h"
-#import <AppKit/AppKit.h>
+#import "nb_apple_internal.h"
+#import <ImageIO/ImageIO.h>
+#include <TargetConditionals.h>
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -980,6 +981,55 @@ static id<MTLTexture> nb_resolve_atlas_texture(
   return nil;
 }
 
+// ============================================================================
+// Phase 4 P4.2: lock-free background GPU submission gate
+// ============================================================================
+
+BOOL nb_apple_gpu_submit_begin(NbAppContext *app) {
+  if (app == nil) {
+    return NO;
+  }
+  // Increment-then-check: a concurrent set_allowed(0) either observes this reservation in
+  // _inFlightCommandBuffers or we observe the cleared flag and back out. Never blocks.
+  atomic_fetch_add_explicit(&app->_inFlightCommandBuffers, 1, memory_order_seq_cst);
+  if (!atomic_load_explicit(&app->_gpuSubmissionAllowed, memory_order_seq_cst)) {
+    atomic_fetch_sub_explicit(&app->_inFlightCommandBuffers, 1, memory_order_seq_cst);
+    return NO;
+  }
+  return YES;
+}
+
+void nb_apple_gpu_submit_end(NbAppContext *app) {
+  if (app == nil) {
+    return;
+  }
+  atomic_fetch_sub_explicit(&app->_inFlightCommandBuffers, 1, memory_order_seq_cst);
+}
+
+void nb_apple_app_set_gpu_submission_allowed(int64_t app_handle, int32_t allowed) {
+  if (app_handle == 0) {
+    return;
+  }
+  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+  atomic_store_explicit(&app->_gpuSubmissionAllowed, allowed != 0, memory_order_seq_cst);
+}
+
+int32_t nb_apple_app_gpu_submission_allowed(int64_t app_handle) {
+  if (app_handle == 0) {
+    return 0;
+  }
+  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+  return atomic_load_explicit(&app->_gpuSubmissionAllowed, memory_order_seq_cst) ? 1 : 0;
+}
+
+int32_t nb_apple_app_in_flight_cb_count(int64_t app_handle) {
+  if (app_handle == 0) {
+    return 0;
+  }
+  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+  return atomic_load_explicit(&app->_inFlightCommandBuffers, memory_order_seq_cst);
+}
+
 int32_t nb_metal_precheck_window_packet_ext(
     const uint8_t *base_bytes,
     int32_t base_len,
@@ -1011,7 +1061,9 @@ int32_t nb_metal_precheck_window_packet_ext(
   return NB_SUBMIT_ACCEPTED;
 }
 
-int32_t nb_metal_submit_ext_to_texture(
+// Inner body: must only be called while holding one GPU gate reservation. Sets *out_committed = YES
+// exactly when it committed a CB whose completion handler releases that reservation.
+static int32_t nb_metal_submit_ext_to_texture_gated(
     NbAppContext *app,
     NbResourceDomain *domain,
     id<MTLTexture> colorTexture,
@@ -1025,7 +1077,9 @@ int32_t nb_metal_submit_ext_to_texture(
     const uint8_t *sidecar_bytes,
     int32_t sidecar_len,
     NbOffscreenTarget *offscreen_target,
-    NbPresentTracker *present_tracker) {
+    NbPresentTracker *present_tracker,
+    BOOL *out_committed) {
+  *out_committed = NO;
   if (app == nil || domain == nil || app.device == nil || app.commandQueue == nil ||
       colorTexture == nil || width_px <= 0 || height_px <= 0) {
     return NB_SUBMIT_RETRY;
@@ -1792,6 +1846,7 @@ int32_t nb_metal_submit_ext_to_texture(
         }
         os_unfair_lock_unlock(&ps.surface->_lock);
       }
+      nb_apple_gpu_submit_end(app);
     }];
 
     submittedCB = cb;
@@ -1858,6 +1913,10 @@ int32_t nb_metal_submit_ext_to_texture(
   // AB-BA lock-order inversion with QuartzCore's CAMetalDrawable callback lock.
   if (submitted && submittedCB != nil) {
     if (drawable != nil) {
+#if TARGET_OS_SIMULATOR
+      // The iOS simulator SDK has no MTLDrawable presented-time APIs; present timing stays empty there.
+      (void)present_tracker;
+#else
       NbPresentTracker *trackerRef = present_tracker;
       [drawable addPresentedHandler:^(id<MTLDrawable> presentedDrawable) {
         CFTimeInterval pt = presentedDrawable.presentedTime;
@@ -1874,6 +1933,7 @@ int32_t nb_metal_submit_ext_to_texture(
           os_unfair_lock_unlock(&domain->_lock);
         }
       }];
+#endif
       if (!present_with_transaction) {
         [submittedCB presentDrawable:drawable];
       }
@@ -1887,6 +1947,7 @@ int32_t nb_metal_submit_ext_to_texture(
     // Timestamp immediately before commit so completion handler measures exact commit-to-complete.
     submittedTiming.commitStartNs = nb_host_now_ns();
     [submittedCB commit];
+    *out_committed = YES;
     if (drawable != nil && present_with_transaction) {
       [submittedCB waitUntilScheduled];
       [drawable present];
@@ -1899,6 +1960,35 @@ int32_t nb_metal_submit_ext_to_texture(
   free(glyphs);
   free(cmdSpans);
   return submitted ? NB_SUBMIT_ACCEPTED : abort_result;
+}
+
+int32_t nb_metal_submit_ext_to_texture(
+    NbAppContext *app,
+    NbResourceDomain *domain,
+    id<MTLTexture> colorTexture,
+    id<CAMetalDrawable> drawable,
+    int32_t width_px,
+    int32_t height_px,
+    float expected_scale,
+    BOOL present_with_transaction,
+    const uint8_t *base_bytes,
+    int32_t base_len,
+    const uint8_t *sidecar_bytes,
+    int32_t sidecar_len,
+    NbOffscreenTarget *offscreen_target,
+    NbPresentTracker *present_tracker) {
+  if (!nb_apple_gpu_submit_begin(app)) {
+    return NB_SUBMIT_RETRY;
+  }
+  BOOL committed = NO;
+  int32_t res = nb_metal_submit_ext_to_texture_gated(
+      app, domain, colorTexture, drawable, width_px, height_px, expected_scale,
+      present_with_transaction, base_bytes, base_len, sidecar_bytes, sidecar_len,
+      offscreen_target, present_tracker, &committed);
+  if (!committed) {
+    nb_apple_gpu_submit_end(app);
+  }
+  return res;
 }
 
 int32_t nb_host_offscreen_submit_ext(
@@ -2007,12 +2097,17 @@ static BOOL nb_sync_offscreen_readback(NbOffscreenTarget *target) {
       return NO;
     }
   }
+  if (!nb_apple_gpu_submit_begin(app)) {
+    return NO;
+  }
   id<MTLCommandBuffer> rb_cb = [app.commandQueue commandBuffer];
   if (rb_cb == nil) {
+    nb_apple_gpu_submit_end(app);
     return NO;
   }
   id<MTLBlitCommandEncoder> blit = [rb_cb blitCommandEncoder];
   if (blit == nil) {
+    nb_apple_gpu_submit_end(app);
     return NO;
   }
   NSUInteger row_bytes = (NSUInteger)target.widthPx * 4U;
@@ -2026,6 +2121,9 @@ static BOOL nb_sync_offscreen_readback(NbOffscreenTarget *target) {
       destinationBytesPerRow:row_bytes
     destinationBytesPerImage:(row_bytes * (NSUInteger)target.heightPx)];
   [blit endEncoding];
+  [rb_cb addCompletedHandler:^(__unused id<MTLCommandBuffer> completedCB) {
+    nb_apple_gpu_submit_end(app);
+  }];
   [rb_cb commit];
   [rb_cb waitUntilCompleted];
   return (rb_cb.status == MTLCommandBufferStatusCompleted);
@@ -2105,26 +2203,16 @@ int32_t nb_host_offscreen_save_png(
     if (path == nil) {
       return 0;
     }
-    NSInteger w = target.widthPx;
-    NSInteger h = target.heightPx;
-    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
-        initWithBitmapDataPlanes:NULL
-                      pixelsWide:w
-                      pixelsHigh:h
-                   bitsPerSample:8
-                 samplesPerPixel:4
-                        hasAlpha:YES
-                        isPlanar:NO
-                  colorSpaceName:NSCalibratedRGBColorSpace
-                    bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
-                     bytesPerRow:(w * 4)
-                    bitsPerPixel:32];
-    if (rep == nil) {
+    size_t w = (size_t)target.widthPx;
+    size_t h = (size_t)target.heightPx;
+    size_t row_bytes = w * 4U;
+    NSMutableData *rgba = [NSMutableData dataWithLength:row_bytes * h];
+    if (rgba == nil) {
       return 0;
     }
     const uint8_t *src = (const uint8_t *)target.readbackBuffer.contents;
-    uint8_t *dst = rep.bitmapData;
-    size_t total = (size_t)w * (size_t)h;
+    uint8_t *dst = (uint8_t *)rgba.mutableBytes;
+    size_t total = w * h;
     for (size_t i = 0; i < total; i++) {
       uint8_t b = src[i * 4 + 0];
       uint8_t g = src[i * 4 + 1];
@@ -2148,16 +2236,37 @@ int32_t nb_host_offscreen_save_png(
         dst[i * 4 + 3] = a;
       }
     }
-    NSBitmapImageRep *srgbRep =
-        [rep bitmapImageRepByRetaggingWithColorSpace:[NSColorSpace sRGBColorSpace]];
-    if (srgbRep == nil) {
+    // Straight-alpha sRGB RGBA8 encoded via ImageIO (shared by macOS and iOS).
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
+    if (provider == NULL) {
       return 0;
     }
-    NSData *png = [srgbRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-    if (png == nil) {
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = NULL;
+    if (cs != NULL) {
+      image = CGImageCreate(
+          w, h, 8, 32, row_bytes, cs,
+          (CGBitmapInfo)kCGImageAlphaLast | kCGBitmapByteOrderDefault,
+          provider, NULL, false, kCGRenderingIntentDefault);
+      CGColorSpaceRelease(cs);
+    }
+    CGDataProviderRelease(provider);
+    if (image == NULL) {
       return 0;
     }
-    return [png writeToFile:path atomically:YES] ? 1 : 0;
+    NSURL *url = [NSURL fileURLWithPath:path];
+    CGImageDestinationRef dest = (url != nil)
+        ? CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, NULL)
+        : NULL;
+    if (dest == NULL) {
+      CGImageRelease(image);
+      return 0;
+    }
+    CGImageDestinationAddImage(dest, image, NULL);
+    BOOL ok = CGImageDestinationFinalize(dest);
+    CFRelease(dest);
+    CGImageRelease(image);
+    return ok ? 1 : 0;
   }
 }
 
@@ -2318,7 +2427,7 @@ void nb_host_surface_destroy(int64_t app_handle, uint32_t surface_id, uint32_t s
     removed.revision = 0ULL;
     removed.backing = nil;
     os_unfair_lock_unlock(&removed->_lock);
-    nb_window_notify_surface_changed(app);
+    nb_apple_notify_surface_changed(app);
   }
 }
 
@@ -2426,7 +2535,7 @@ int32_t nb_host_surface_resize(
       surf.revision = 1ULL;
     }
     os_unfair_lock_unlock(&surf->_lock);
-    nb_window_notify_surface_changed(app);
+    nb_apple_notify_surface_changed(app);
     return 1;
   }
 }
@@ -2510,7 +2619,7 @@ int32_t nb_host_surface_upload_bgra8(
     os_unfair_lock_unlock(&surf->_lock);
 
     if (published) {
-      nb_window_notify_surface_changed(app);
+      nb_apple_notify_surface_changed(app);
       return 1;
     }
     return 0;
@@ -2526,6 +2635,10 @@ int32_t nb_host_surface_gpu_fill_rgba(
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
     NbOffscreenSurface *surf = nb_lookup_surface(app, surface_id, surface_gen);
     if (surf == nil || app.commandQueue == nil) {
+      return 0;
+    }
+    // Reserve the GPU gate BEFORE leasing a producer slot so a blocked submit leaks no lease.
+    if (!nb_apple_gpu_submit_begin(app)) {
       return 0;
     }
 
@@ -2552,6 +2665,7 @@ int32_t nb_host_surface_gpu_fill_rgba(
     os_unfair_lock_unlock(&surf->_lock);
 
     if (leasedBacking == nil || leasedTex == nil || leasedSlot < 0) {
+      nb_apple_gpu_submit_end(app);
       return 0;
     }
 
@@ -2579,11 +2693,15 @@ int32_t nb_host_surface_gpu_fill_rgba(
             leasedBacking->inFlight[leasedSlot] -= 1;
           }
           os_unfair_lock_unlock(&surf->_lock);
+          nb_apple_gpu_submit_end(app);
         }];
         // Commit on app.commandQueue strictly BEFORE publishing so subsequent consumer CBs serialize after it.
         [cb commit];
         encoded_ok = YES;
       }
+    }
+    if (!encoded_ok) {
+      nb_apple_gpu_submit_end(app);
     }
 
     BOOL published = NO;
@@ -2603,7 +2721,7 @@ int32_t nb_host_surface_gpu_fill_rgba(
     os_unfair_lock_unlock(&surf->_lock);
 
     if (published) {
-      nb_window_notify_surface_changed(app);
+      nb_apple_notify_surface_changed(app);
       return 1;
     }
     return 0;

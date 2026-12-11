@@ -1,5 +1,4 @@
-#import "nb_internal.h"
-#import <AppKit/AppKit.h>
+#import "nb_apple_internal.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,19 +10,6 @@ static uint32_t nb_float_bits_canonical(float v) {
   uint32_t bits = 0;
   memcpy(&bits, &v, sizeof(uint32_t));
   return bits;
-}
-
-static NSFontWeight nb_font_weight_for_index(int32_t weight) {
-  switch (weight) {
-    case 1:
-      return NSFontWeightMedium;
-    case 2:
-      return NSFontWeightSemibold;
-    case 3:
-      return NSFontWeightBold;
-    default:
-      return NSFontWeightRegular;
-  }
 }
 
 NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor) {
@@ -546,21 +532,14 @@ BOOL nb_atlas_lookup_or_rasterize_icon(
   uint8_t *alpha_src = NULL; // owned temporary buffer of size iw * ih
 
   if (icon.isSfSymbol) {
-    NSImage *baseImg = [NSImage imageWithSystemSymbolName:icon.symbolName
-                                 accessibilityDescription:nil];
-    if (baseImg == nil) {
+    double meas_w = 0.0;
+    double meas_h = 0.0;
+    if (!nb_apple_measure_sf_symbol(
+            icon.symbolName, icon.pointSizePt, icon.weight, &meas_w, &meas_h)) {
       return NO;
     }
-    NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration
-        configurationWithPointSize:(CGFloat)icon.pointSizePt
-                            weight:nb_font_weight_for_index(icon.weight)];
-    NSImage *img = (cfg != nil) ? [baseImg imageWithSymbolConfiguration:cfg] : baseImg;
-    if (img == nil) {
-      img = baseImg;
-    }
-    NSSize imgSize = img.size;
-    double w_pt = (imgSize.width > 0.0) ? (double)imgSize.width : (double)icon.pointSizePt;
-    double h_pt = (imgSize.height > 0.0) ? (double)imgSize.height : (double)icon.pointSizePt;
+    double w_pt = (meas_w > 0.0) ? meas_w : (double)icon.pointSizePt;
+    double h_pt = (meas_h > 0.0) ? meas_h : (double)icon.pointSizePt;
     double sc = (isfinite(scale_factor) && scale_factor > 0.0f) ? (double)scale_factor : 1.0;
     double raw_w = round(w_pt * sc);
     double raw_h = round(h_pt * sc);
@@ -597,17 +576,15 @@ BOOL nb_atlas_lookup_or_rasterize_icon(
     double fit_s = fmin((double)iw / w_pt, (double)ih / h_pt);
     double dw = w_pt * fit_s;
     double dh = h_pt * fit_s;
-    NSRect dstRect = NSMakeRect(
+    CGRect dstRect = CGRectMake(
         ((double)iw - dw) * 0.5, ((double)ih - dh) * 0.5, dw, dh);
-    NSGraphicsContext *ngc = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:NO];
-    [NSGraphicsContext saveGraphicsState];
-    [NSGraphicsContext setCurrentContext:ngc];
-    [img drawInRect:dstRect
-           fromRect:NSZeroRect
-          operation:NSCompositingOperationCopy
-           fraction:1.0];
-    [NSGraphicsContext restoreGraphicsState];
+    BOOL drawn = nb_apple_rasterize_sf_symbol_rgba(
+        icon.symbolName, icon.pointSizePt, icon.weight, cg, dstRect);
     CGContextRelease(cg);
+    if (!drawn) {
+      free(rgba_buf);
+      return NO;
+    }
 
     alpha_src = (uint8_t *)malloc((size_t)iw * (size_t)ih);
     if (alpha_src == NULL) {
@@ -766,20 +743,13 @@ uint32_t nb_host_register_sf_symbol(
     }
     float clamped_pt = (point_size > 2048.0f) ? 2048.0f : point_size;
     int32_t w_idx = (weight < 0) ? 0 : ((weight > 3) ? 3 : weight);
-    NSImage *baseImg = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
-    if (baseImg == nil) {
+    double meas_w = 0.0;
+    double meas_h = 0.0;
+    if (!nb_apple_measure_sf_symbol(name, clamped_pt, w_idx, &meas_w, &meas_h)) {
       return 0;
     }
-    NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration
-        configurationWithPointSize:(CGFloat)clamped_pt
-                            weight:nb_font_weight_for_index(w_idx)];
-    NSImage *img = (cfg != nil) ? [baseImg imageWithSymbolConfiguration:cfg] : baseImg;
-    if (img == nil) {
-      img = baseImg;
-    }
-    NSSize sz = img.size;
-    float w_pt = (sz.width > 0.0) ? (float)sz.width : clamped_pt;
-    float h_pt = (sz.height > 0.0) ? (float)sz.height : clamped_pt;
+    float w_pt = (meas_w > 0.0) ? (float)meas_w : clamped_pt;
+    float h_pt = (meas_h > 0.0) ? (float)meas_h : clamped_pt;
 
     os_unfair_lock_lock(&domain->_lock);
     uint32_t iid = 0;

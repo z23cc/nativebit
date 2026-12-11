@@ -1,0 +1,75 @@
+name: phase4-probes
+
+# Bounded Wave 0 probes (W-P2 Web batch/font probe + I-P1 iOS dual-slice & Simulator probe).
+# Kept in a separate workflow from `stable_check.yml` per `docs/phase4-spec.md` §2.3 & §5 so
+# upstream toolchain drift (e.g. `env.c` SHA-256 lock on moon upgrade) never blocks Wave 1 PRs.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "examples/web_probe/**"
+      - "examples/ios_probe/**"
+      - "platform/ios_probe/**"
+      - "platform/apple/**"
+      - "scripts/run_web_probe.py"
+      - "scripts/build_ios_probe.py"
+      - ".github/workflows/phase4_probes.yml"
+
+jobs:
+  web-probe:
+    name: web-probe (ubuntu-latest, Chrome + Node 24)
+    runs-on: ubuntu-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon update
+        run: moon update
+
+      - name: moon check & unit tests (examples/web_probe)
+        run: |
+          moon check --deny-warn --target wasm-gc examples/web_probe
+          moon check --deny-warn --target wasm examples/web_probe
+          moon check --deny-warn --target wasm-gc examples/web_probe/browser
+          moon test --target wasm-gc -p z23cc/nativebit/examples/web_probe
+
+      - name: Run W-P2 Web batch bridge & headless Chrome font-epoch probe
+        run: |
+          CHROME_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
+          echo "Using Chrome: ${CHROME_BIN}"
+          CHROME_PATH="${CHROME_BIN}" python3 scripts/run_web_probe.py
+
+  ios-probe:
+    name: ios-probe (macos-latest, dual-slice + iOS Simulator)
+    runs-on: macos-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version & Xcode/Simulator inventory
+        run: |
+          moon version --all
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: moon update
+        run: moon update
+
+      - name: moon check (examples/ios_probe)
+        run: moon check --deny-warn --target native examples/ios_probe
+
+      - name: Build dual-slice iOS probe & run on real iOS Simulator (--run-sim --require-sim)
+        run: python3 scripts/build_ios_probe.py --run-sim --require-sim

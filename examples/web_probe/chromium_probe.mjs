@@ -9,7 +9,9 @@ const [binary, url] = process.argv.slice(2);
 const profile = await mkdtemp(join(tmpdir(), "nativebit-chrome-"));
 const chrome = spawn(binary, [
   "--headless", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
-  `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank",
+  `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+  ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+  "about:blank",
 ], { stdio: ["ignore", "ignore", "pipe"] });
 let stderr = "";
 chrome.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-8000); });

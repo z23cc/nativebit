@@ -163,14 +163,15 @@ function step(kind = 0, text = "", retry = false) {
   return result;
 }
 
-function requestFont(epoch, name) {
-  const face = new FontFace(families[epoch], `local("${name}")`);
+function requestFont(epoch, names) {
+  const src = names.map(name => `local("${name}")`).join(", ");
+  const face = new FontFace(families[epoch], src);
   const loadingDone = new Promise(resolve => {
     function loadingDoneForFace(event) {
       if (!event.fontfaces.includes(face)) return;
       document.fonts.removeEventListener("loadingdone", loadingDoneForFace);
       check(face.status === "loaded", "FontFaceSet reported an unloaded face");
-      fonts.push({ epoch, name, event: event.type });
+      fonts.push({ epoch, name: names[0], event: event.type });
       wasm.font_ready();
       resolve();
     }
@@ -203,7 +204,7 @@ async function boot() {
     "first shape must use ready system fallback");
 
   const oldShape = JSON.stringify(shapes.get(first.id));
-  await requestFont(1, "Arial");
+  await requestFont(1, ["Arial", "Liberation Sans", "DejaVu Sans", "Noto Sans"]);
   same(query().accepted, first, "loadingdone published before step");
   hitPoint = [first.box[0] + first.box[2] + 1, first.box[1] + 4];
   const before = query();
@@ -232,7 +233,7 @@ async function duringComposition() {
   check(accepted.marked && accepted.epoch === 1 && accepted.value === "WWWWini",
     "runtime did not retain active MarkedText");
   const before = query();
-  await requestFont(2, "Times New Roman");
+  await requestFont(2, ["Times New Roman", "Liberation Serif", "DejaVu Serif", "Noto Serif"]);
   same(step(), 0, "active MarkedText must defer a font-only frame");
   same(query(), before, "font change leaked during active composition");
   same(epochBumps, [1], "epoch changed during active composition");

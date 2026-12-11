@@ -483,3 +483,25 @@ jobs:
 
       - name: Build & run headless D3D11 WARP probe (MSVC cl.exe + deterministic double-run)
         run: python scripts/build_win_warp_probe.py --compiler cl
+
+  # Phase 4 P4.1 Windows x64 single-window flagship host & workbench (`docs/phase4-spec.md` §3.1).
+  windows-host:
+    name: windows-host (windows-latest)
+    runs-on: windows-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: Setup x64 MSVC dev env
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: moon update
+        run: moon update
+
+      - name: Build libnb_host_win.lib, run D3D11/DirectWrite/Shell/TSF/UIA tests & workbench_win gates
+        run: python scripts/build_windows_host.py

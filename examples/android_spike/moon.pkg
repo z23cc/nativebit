@@ -1,0 +1,11 @@
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/base",
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/examples/workbench_app" @wb_app,
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "foreign_library")

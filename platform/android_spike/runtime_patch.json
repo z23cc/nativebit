@@ -1,0 +1,16 @@
+{
+  "purpose": "Lock for the MoonBit native runtime sources compiled into the Android spike (docs/phase4-spec.md §4.3, P-AND-1). At the API 28 baseline Bionic declares getentropy (<sys/random.h>, introduced in API 28) and backtrace.c only uses <unwind.h>, so NDK 27.2 clang compiles all four sources unmodified for arm64-v8a and x86_64: replacements is empty. The build copies the sources to _build/android_spike/runtime/ and applies replacements there; ~/.moon is never modified.",
+  "moon_version": "moon 0.1.20261207 (454d7df 2026-12-07)",
+  "moonc_version": "moonc v1.0.0-rc2+ca74ebe6d (2026-12-04)",
+  "ndk_version": "27.2.12479018",
+  "min_api": 28,
+  "sources": {
+    "lib/runtime/runtime.c": "c6ec36ffce8c22bfa990d065207db291c1fc1675c89b792d7032b4471ed9189c",
+    "lib/runtime/utf.c": "b5a564f1439c2d242188b4a84bbb1f97f47cb201b7dc2022fa5f067d2c1e3b50",
+    "lib/runtime/backtrace.c": "8d2fa5b7a2f968fa17a121546f93d9688ddc481adcb6437eee8a6b06159e6d0d",
+    "lib/runtime/env.c": "eaabe51dac5ce47e78c8f2196f172560f1ae701e13037ba87ff94e0ca5ff342e"
+  },
+  "replacements": [],
+  "api_26_evidence": "With --target=aarch64-linux-android26 env.c fails: lines 260 and 291 call getentropy, which Bionic only declares from API 28 (-Wimplicit-function-declaration error). Supporting API 26 would need a getrandom(2) syscall or /dev/urandom replacement for those two call sites; the spike keeps API 28 instead.",
+  "retirement": "Re-check on every moon upgrade (this lock fails loudly on any version or SHA-256 drift). If a later runtime needs Bionic edits, add them to replacements with exact anchors and counts, as platform/ios_probe/env_c_patch.json does. Owner: Android lane (Phase 5) maintainer."
+}

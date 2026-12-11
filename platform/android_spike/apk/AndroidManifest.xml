@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P4.5 Android spike shell: plain Activity + SurfaceView + Choreographer, no GameActivity. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.nativebit.androidspike"
+    android:versionCode="1"
+    android:versionName="0.1-spike">
+
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
+
+    <!-- Vulkan 1.1 (0x00401000); informational for side-loading, a filter for store delivery. -->
+    <uses-feature
+        android:name="android.hardware.vulkan.version"
+        android:version="0x401000"
+        android:required="true" />
+
+    <application
+        android:label="NativeBit Spike"
+        android:extractNativeLibs="true"
+        android:allowBackup="false">
+        <activity
+            android:name=".SpikeActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

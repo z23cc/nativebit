@@ -77,6 +77,9 @@ let wb_cmd_redo : UInt32 = 111U
 let wb_cmd_toggle_var_vl : UInt32 = 112U
 
 ///|
+let wb_cmd_toggle_surface_demo : UInt32 = 113U
+
+///|
 let wb_menu_cmd_undo : UInt32 = 21U
 
 ///|
@@ -114,6 +117,7 @@ fn wb_native_menu_bar(
   can_undo~ : Bool = false,
   can_redo~ : Bool = false,
   var_vl_mode~ : Bool = false,
+  surface_demo_mode~ : Bool = false,
 ) -> @element.MenuSnapshot {
   {
     revision: rev,
@@ -227,6 +231,13 @@ fn wb_native_menu_bar(
         checked=var_vl_mode,
         shortcut=@element.MenuShortcut::runtime_only(),
       ),
+      @element.MenuRow::action(
+        wb_cmd_toggle_surface_demo,
+        30U,
+        "Metal SurfaceQuad Demo (Shift+Cmd+G)",
+        checked=surface_demo_mode,
+        shortcut=@element.MenuShortcut::runtime_only(),
+      ),
     ],
   }
 }
@@ -261,6 +272,7 @@ fn wb_shortcuts() -> Array[@base.Shortcut] {
     ("cmd+m", wb_cmd_toggle_menu),
     ("cmd+shift+s", wb_cmd_toggle_streams),
     ("cmd+shift+v", wb_cmd_toggle_var_vl),
+    ("cmd+shift+g", wb_cmd_toggle_surface_demo),
   ]
   for pair in specs {
     if @base.shortcut(pair.0, pair.1) is Some(sc) {
@@ -365,6 +377,12 @@ fn wb_command_items() -> Array[@base.CommandItem] {
       subtitle="p33b sparse avl variable height chat",
       shortcut_label="⇧⌘V",
     ),
+    @base.command_item(
+      wb_cmd_toggle_surface_demo,
+      "切换实时 Metal SurfaceQuad 演示 · Toggle GPU Surface Demo",
+      subtitle="p34 metal 3-slot offscreen surface shared private",
+      shortcut_label="⇧⌘G",
+    ),
   ]
 }
 
@@ -430,6 +448,14 @@ enum WorkbenchMsg {
   ToggleTheme
   ToggleStreams
   ToggleVarVlMode
+  ToggleSurfaceDemo
+  SetSurfaceRefs(@engine.SurfaceRef, @engine.SurfaceRef)
+  SurfaceTogglePlay
+  SurfaceToggleFit
+  SurfaceToggleTranslucent
+  SurfaceRequestResize(Int32, Int32)
+  SurfaceRequestDestroy
+  SurfaceRequestRecreate
   VarVlSetWindow(Int32, Int32)
   VarVlSetActive(Int32)
   VarVlPrepend(Int32)
@@ -471,6 +497,17 @@ struct WorkbenchState {
   var_vl_active : Int32
   var_vl_jump_gen : Int32
   var_vl_jump_y : Double
+  surface_demo_mode : Bool
+  surface_shared_ref : @engine.SurfaceRef
+  surface_priv_ref : @engine.SurfaceRef
+  surface_demo_playing : Bool
+  surface_demo_fit : @engine.SurfaceFit
+  surface_demo_translucent : Bool
+  surface_shared_w_px : Int32
+  surface_shared_h_px : Int32
+  surface_resize_req_gen : Int32
+  surface_destroy_req_gen : Int32
+  surface_recreate_req_gen : Int32
   search : @base.TextInputModel
   last_search : String
   editor : @base.UndoableEditField
@@ -536,6 +573,17 @@ fn WorkbenchState::initial(
     var_vl_active: 0,
     var_vl_jump_gen: 0,
     var_vl_jump_y: 0.0,
+    surface_demo_mode: false,
+    surface_shared_ref: @engine.SurfaceRef::invalid(),
+    surface_priv_ref: @engine.SurfaceRef::invalid(),
+    surface_demo_playing: true,
+    surface_demo_fit: TopLeft1to1,
+    surface_demo_translucent: false,
+    surface_shared_w_px: 320,
+    surface_shared_h_px: 180,
+    surface_resize_req_gen: 0,
+    surface_destroy_req_gen: 0,
+    surface_recreate_req_gen: 0,
     search: @base.TextInputModel::new(text="搜索或输入命令 🚀"),
     last_search: "",
     editor: @base.UndoableEditField::new(
@@ -657,6 +705,8 @@ fn wb_execute_command(state : WorkbenchState, cmd : UInt32) -> WorkbenchState {
     { ..base_st, editor: next_ed, }
   } else if cmd == wb_cmd_toggle_var_vl {
     { ..base_st, var_vl_mode: !base_st.var_vl_mode, }
+  } else if cmd == wb_cmd_toggle_surface_demo {
+    { ..base_st, surface_demo_mode: !base_st.surface_demo_mode, }
   } else {
     base_st
   }
@@ -735,6 +785,32 @@ fn workbench_update(
     ToggleTheme => { ..state, dark: !state.dark, }
     ToggleStreams => { ..state, streams_on: !state.streams_on, }
     ToggleVarVlMode => { ..state, var_vl_mode: !state.var_vl_mode, }
+    ToggleSurfaceDemo =>
+      { ..state, surface_demo_mode: !state.surface_demo_mode, }
+    SetSurfaceRefs(sh_ref, pr_ref) =>
+      { ..state, surface_shared_ref: sh_ref, surface_priv_ref: pr_ref, }
+    SurfaceTogglePlay =>
+      { ..state, surface_demo_playing: !state.surface_demo_playing, }
+    SurfaceToggleFit => {
+      let next_fit : @engine.SurfaceFit = match state.surface_demo_fit {
+        TopLeft1to1 => Stretch
+        Stretch => TopLeft1to1
+      }
+      { ..state, surface_demo_fit: next_fit, }
+    }
+    SurfaceToggleTranslucent =>
+      { ..state, surface_demo_translucent: !state.surface_demo_translucent, }
+    SurfaceRequestResize(w, h) =>
+      {
+        ..state,
+        surface_shared_w_px: w,
+        surface_shared_h_px: h,
+        surface_resize_req_gen: state.surface_resize_req_gen + 1,
+      }
+    SurfaceRequestDestroy =>
+      { ..state, surface_destroy_req_gen: state.surface_destroy_req_gen + 1, }
+    SurfaceRequestRecreate =>
+      { ..state, surface_recreate_req_gen: state.surface_recreate_req_gen + 1, }
     VarVlSetWindow(ws, we) => { ..state, var_vl_win_s: ws, var_vl_win_e: we, }
     VarVlSetActive(r) => { ..state, var_vl_active: r, }
     VarVlPrepend(cnt) => {
@@ -1044,6 +1120,18 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
         },
         ToggleVarVlMode,
         state.var_vl_mode,
+      ),
+    )
+    .child(
+      mk_btn_s(
+        "wb-btn-surface-demo",
+        if state.surface_demo_mode {
+          "✓ GPU表面"
+        } else {
+          "GPU表面"
+        },
+        ToggleSurfaceDemo,
+        state.surface_demo_mode,
       ),
     )
     .child(mk_btn_s("wb-btn-theme", "主题", ToggleTheme, !state.dark)),
@@ -1397,8 +1485,237 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
     "单行输入 · 中文 IME / Return 提交 / ⌘K 命令面板"
   }
 
-  // Right pane: base::text_input_view + scrollable Chinese IME editor + fixed-height Clip stream monitor
-  let right_pane = @element.div()
+  // Right pane: either P3.4 Live Metal SurfaceQuad Studio or default search + IME editor + StreamGate
+  let right_pane = if state.surface_demo_mode {
+    let fit_lbl = match state.surface_demo_fit {
+      TopLeft1to1 => "Fit: 1:1"
+      Stretch => "Fit: Stretch"
+    }
+    let surf_w = wb_max_f(180.0, right_card_inner_w - 20.0)
+    let shared_card_base = @element.div()
+      .key_str("wb-surface-shared-box")
+      .w(Pct(100.0))
+      .h_pt(236.0)
+      .flex_shrink(0.0)
+      .padding(8.0)
+      .radius(16.0)
+      .clip_rounded()
+      .bg(bg_input)
+      .border(1.0, border_c)
+      .child(
+        @element.surface(
+          state.surface_shared_ref,
+          surf_w,
+          218.0,
+          fit=state.surface_demo_fit,
+          straight_alpha=true,
+          bg=@nb.Color::rgb(20, 32, 54),
+        )
+        .key_str("wb-surface-shared")
+        .radius(12.0),
+      )
+    let shared_card = if state.surface_demo_translucent {
+      shared_card_base.opacity(0.75)
+    } else {
+      shared_card_base
+    }
+    let priv_card_base = @element.div()
+      .key_str("wb-surface-priv-box")
+      .w(Pct(100.0))
+      .h_pt(126.0)
+      .flex_shrink(0.0)
+      .padding(8.0)
+      .radius(16.0)
+      .clip_rounded()
+      .bg(bg_input)
+      .border(1.0, border_c)
+      .child(
+        @element.surface(
+          state.surface_priv_ref,
+          surf_w,
+          108.0,
+          fit=Stretch,
+          straight_alpha=false,
+          bg=@nb.Color::rgb(42, 24, 52),
+        )
+        .key_str("wb-surface-priv")
+        .radius(12.0),
+      )
+    let priv_card = if state.surface_demo_translucent {
+      priv_card_base.opacity(0.75)
+    } else {
+      priv_card_base
+    }
+    @element.div()
+    .key_str("wb-right-pane")
+    .flex_grow(1.0)
+    .h_pt(body_h)
+    .padding(12.0)
+    .gap(10.0)
+    .radius(12.0)
+    .clip_rounded()
+    .bg(bg_panel)
+    .border(1.0, border_c)
+    .child(
+      @element.div()
+      .key_str("wb-surface-hdr")
+      .row()
+      .w(Pct(100.0))
+      .h_pt(24.0)
+      .flex_shrink(0.0)
+      .align_items(Center)
+      .justify_content(SpaceBetween)
+      .child(
+        @element.text(
+          "P3.4 实时 Metal SurfaceQuad 演示 (NBEX kind=3 · 3-Slot 强租约环)",
+          size_pt=13.0,
+          color=text_primary,
+          wrap=false,
+        ).overflow(Clip),
+      )
+      .child(
+        @element.text(
+          "⌘⇧G 退出",
+          size_pt=11.5,
+          color=text_muted,
+          wrap=false,
+        ),
+      ),
+    )
+    .child(
+      @element.div()
+      .key_str("wb-surface-toolbar-1")
+      .row()
+      .w(Pct(100.0))
+      .h_pt(26.0)
+      .flex_shrink(0.0)
+      .gap(6.0)
+      .align_items(Center)
+      .child(
+        mk_btn_s(
+          "wb-surf-play",
+          if state.surface_demo_playing {
+            "⏸ 暂停 60Hz"
+          } else {
+            "▶ 播放 60Hz"
+          },
+          SurfaceTogglePlay,
+          state.surface_demo_playing,
+        ),
+      )
+      .child(
+        mk_btn_s(
+          "wb-surf-fit",
+          fit_lbl,
+          SurfaceToggleFit,
+          state.surface_demo_fit == Stretch,
+        ),
+      )
+      .child(
+        mk_btn_s(
+          "wb-surf-alpha",
+          if state.surface_demo_translucent {
+            "✓ 75%透明+圆角"
+          } else {
+            "75%透明+圆角"
+          },
+          SurfaceToggleTranslucent,
+          state.surface_demo_translucent,
+        ),
+      )
+      .child(
+        mk_btn_s(
+          "wb-surf-destroy",
+          "销毁回退",
+          SurfaceRequestDestroy,
+          false,
+        ),
+      )
+      .child(
+        mk_btn_s(
+          "wb-surf-recreate",
+          "重建表面",
+          SurfaceRequestRecreate,
+          false,
+        ),
+      ),
+    )
+    .child(
+      @element.div()
+      .key_str("wb-surface-toolbar-2")
+      .row()
+      .w(Pct(100.0))
+      .h_pt(26.0)
+      .flex_shrink(0.0)
+      .gap(6.0)
+      .align_items(Center)
+      .child(
+        @element.text(
+          "Resize Shared:",
+          size_pt=11.5,
+          color=text_muted,
+          wrap=false,
+        ),
+      )
+      .child(
+        mk_btn_s(
+          "wb-surf-sz-sm",
+          "160×90",
+          SurfaceRequestResize(160, 90),
+          state.surface_shared_w_px == 160,
+        ),
+      )
+      .child(
+        mk_btn_s(
+          "wb-surf-sz-md",
+          "320×180",
+          SurfaceRequestResize(320, 180),
+          state.surface_shared_w_px == 320,
+        ),
+      )
+      .child(
+        mk_btn_s(
+          "wb-surf-sz-lg",
+          "480×270",
+          SurfaceRequestResize(480, 270),
+          state.surface_shared_w_px == 480,
+        ),
+      ),
+    )
+    .child(
+      @element.text(
+        "Surface A (Shared CPU 3-Slot · straight_alpha · #\{state.surface_shared_ref.id}/g\{state.surface_shared_ref.gen} · \{state.surface_shared_w_px}×\{state.surface_shared_h_px} px)",
+        size_pt=11.5,
+        color=text_muted,
+        wrap=false,
+      )
+      .flex_shrink(0.0)
+      .overflow(Clip),
+    )
+    .child(shared_card)
+    .child(
+      @element.text(
+        "Surface B (Private GPU 同队列零拷贝 · #\{state.surface_priv_ref.id}/g\{state.surface_priv_ref.gen} · 240×120 px)",
+        size_pt=11.5,
+        color=text_muted,
+        wrap=false,
+      )
+      .flex_shrink(0.0)
+      .overflow(Clip),
+    )
+    .child(priv_card)
+    .child(
+      @element.text(
+        "60Hz 动画仅调用 upload_bgra8 / gpu_fill_rgba + poll_surfaces -> 0 view / 0 layout 仅重绘；1:1 模式下未覆盖区显示深蓝占位背景；点「销毁回退」验证优雅占位回退零崩溃。",
+        size_pt=11.5,
+        color=text_muted,
+        wrap=true,
+      )
+      .flex_grow(1.0)
+      .overflow(Clip),
+    )
+  } else {
+    @element.div()
     .key_str("wb-right-pane")
     .flex_grow(1.0)
     .h_pt(body_h)
@@ -1510,6 +1827,7 @@ fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
         .overflow(Clip),
       ),
     )
+  }
 
   let body = @element.div()
     .key_str("wb-body")
@@ -2620,6 +2938,93 @@ priv struct LiveInspectorState {
 }
 
 ///|
+
+///|
+fn wb_tri_u8(v : Int32) -> Int32 {
+  let m = v & 511
+  if m < 256 {
+    m
+  } else {
+    511 - m
+  }
+}
+
+///|
+/// Render an animated straight-alpha BGRA8 plasma + moving glowing orb into `buf` (size >= w*h*4).
+/// Outer 6px border is fully transparent with hidden RGB=(255,0,0,0) so `Stretch` visibly proves
+/// premultiplied-linear filtering has zero edge bleed!
+fn wb_render_surface_plasma_bgra(
+  buf : FixedArray[Byte],
+  w : Int32,
+  h : Int32,
+  tick : Int32,
+) -> Unit {
+  if w <= 0 || h <= 0 || buf.length() < w * h * 4 {
+    return
+  }
+  let cx = w / 2 + (wb_tri_u8(tick * 3) - 128) * w / 360
+  let cy = h / 2 + (wb_tri_u8(tick * 5 + 90) - 128) * h / 360
+  let rad2 : Int32 = 34 * 34
+  let halo2 : Int32 = 54 * 54
+  let t2 = tick * 2
+  let t3 = tick * 3
+  for y = 0; y < h; y = y + 1 {
+    let dy = y - cy
+    let dy2 = dy * dy
+    let row_off = y * w * 4
+    let y_edge = y < 6 || y >= h - 6
+    for x = 0; x < w; x = x + 1 {
+      let off = row_off + x * 4
+      if y_edge || x < 6 || x >= w - 6 {
+        // Transparent margin with deliberate hidden red RGB to visually verify zero straight-alpha bleed!
+        buf[off + 0] = b'\x00'
+        buf[off + 1] = b'\x00'
+        buf[off + 2] = b'\xFF'
+        buf[off + 3] = b'\x00'
+        continue
+      }
+      let dx = x - cx
+      let d2 = dx * dx + dy2
+      let mut r = wb_tri_u8(x * 2 + y + t3)
+      let mut g = wb_tri_u8(x + y * 3 - t2 + 170)
+      let mut b = wb_tri_u8(x * 3 - y * 2 + t2 + 340)
+      let mut a : Int32 = 235
+      if d2 < rad2 {
+        // Warm glowing core orb
+        r = 255
+        g = 240 - d2 * 80 / rad2
+        b = 120 + d2 * 100 / rad2
+        a = 255
+      } else if d2 < halo2 {
+        let blend = (halo2 - d2) * 160 / (halo2 - rad2)
+        r = (r + blend).clamp(min=0, max=255)
+        g = (g + blend / 2).clamp(min=0, max=255)
+        b = (b + blend).clamp(min=0, max=255)
+        a = 245
+      }
+      // Subtle grid lines every 32px so 1:1 vs Stretch sharpness is unmistakable
+      if (x & 31) == 0 || (y & 31) == 0 {
+        r = (r + 48).clamp(min=0, max=255)
+        g = (g + 48).clamp(min=0, max=255)
+        b = (b + 48).clamp(min=0, max=255)
+      }
+      buf[off + 0] = b.to_byte()
+      buf[off + 1] = g.to_byte()
+      buf[off + 2] = r.to_byte()
+      buf[off + 3] = a.to_byte()
+    }
+  }
+}
+
+///|
+fn wb_cycle_priv_color(tick : Int32) -> @nb.Color {
+  let r = 40 + wb_tri_u8(tick * 2) * 180 / 255
+  let g = 40 + wb_tri_u8(tick * 2 + 170) * 180 / 255
+  let b = 60 + wb_tri_u8(tick * 2 + 340) * 190 / 255
+  @nb.Color::rgb(r, g, b)
+}
+
+///|
 fn run_live_window() -> Unit raise {
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
@@ -2759,6 +3164,7 @@ fn run_live_window() -> Unit raise {
   let mut menu_synced_undo = false
   let mut menu_synced_redo = false
   let mut menu_synced_var_vl = false
+  let mut menu_synced_surface_demo = false
   let mut menu_rev : UInt64 = 1UL
   let mut ctx_menu_rev : UInt64 = 1000UL
   let mut deferred_dialog_kind : @element.FileDialogKind? = None
@@ -2770,6 +3176,7 @@ fn run_live_window() -> Unit raise {
       can_undo=menu_synced_undo,
       can_redo=menu_synced_redo,
       var_vl_mode=menu_synced_var_vl,
+      surface_demo_mode=menu_synced_surface_demo,
     ),
   )
   let mut last_jump_gen = 0
@@ -3214,6 +3621,60 @@ fn run_live_window() -> Unit raise {
   let mut main_pending_render = false
   let mut insp_pending_render = false
   let surface_port = @macos_host.MacosSurfacePort::new(app)
+  let mut demo_surf_shared = @engine.SurfaceRef::invalid()
+  let mut demo_surf_priv = @engine.SurfaceRef::invalid()
+  let mut demo_surf_inited = false
+  let mut demo_surf_w : Int32 = 320
+  let mut demo_surf_h : Int32 = 180
+  let mut demo_surf_buf : FixedArray[Byte] = FixedArray::make(
+    320 * 180 * 4,
+    b'\x00',
+  )
+  let mut demo_surf_tick : Int32 = 0
+  let mut demo_surf_next_ns : UInt64 = 0UL
+  let mut last_surf_resize_gen : Int32 = 0
+  let mut last_surf_destroy_gen : Int32 = 0
+  let mut last_surf_recreate_gen : Int32 = 0
+  let ensure_demo_surfaces = fn(force_recreate : Bool) -> Unit {
+    if !force_recreate && demo_surf_inited {
+      return
+    }
+    if demo_surf_shared.is_valid() {
+      surface_port.release(demo_surf_shared)
+    }
+    if demo_surf_priv.is_valid() {
+      surface_port.release(demo_surf_priv)
+    }
+    let st = rt.state()
+    demo_surf_w = st.surface_shared_w_px
+    demo_surf_h = st.surface_shared_h_px
+    if demo_surf_buf.length() < demo_surf_w * demo_surf_h * 4 {
+      demo_surf_buf = FixedArray::make(demo_surf_w * demo_surf_h * 4, b'\x00')
+    }
+    demo_surf_shared = surface_port.create(
+      demo_surf_w,
+      demo_surf_h,
+      storage=Shared,
+    )
+    demo_surf_priv = surface_port.create(240, 120, storage=Private)
+    demo_surf_inited = true
+    wb_render_surface_plasma_bgra(
+      demo_surf_buf, demo_surf_w, demo_surf_h, demo_surf_tick,
+    )
+    let _ = surface_port.upload_bgra8(
+      demo_surf_shared,
+      demo_surf_buf,
+      demo_surf_w,
+      demo_surf_h,
+      demo_surf_w * 4,
+    )
+    let _ = surface_port.gpu_fill_rgba(
+      demo_surf_priv,
+      wb_cycle_priv_color(demo_surf_tick),
+    )
+    rt.dispatch_msg(SetSurfaceRefs(demo_surf_shared, demo_surf_priv))
+    main_pending_render = true
+  }
   let poll_all_surfaces = fn() -> Unit {
     if rt.poll_surfaces(surface_port) {
       main_pending_render = true
@@ -3248,7 +3709,11 @@ fn run_live_window() -> Unit raise {
         .clamp(min=1, max=33)
       }
       min_wait_ms = rem_ms
-    } else if rt.state().streams_on && !rt.is_occluded() {
+    } else if (
+        rt.state().streams_on ||
+        (rt.state().surface_demo_mode && rt.state().surface_demo_playing)
+      ) &&
+      !rt.is_occluded() {
       min_wait_ms = 16
     }
 
@@ -3318,14 +3783,17 @@ fn run_live_window() -> Unit raise {
     let cur_can_undo = wb_can_undo_focused(rt)
     let cur_can_redo = wb_can_redo_focused(rt)
     let cur_var_vl = rt.state().var_vl_mode
+    let cur_surface_demo = rt.state().surface_demo_mode
     if rt.state().dark != menu_synced_dark ||
       cur_can_undo != menu_synced_undo ||
       cur_can_redo != menu_synced_redo ||
-      cur_var_vl != menu_synced_var_vl {
+      cur_var_vl != menu_synced_var_vl ||
+      cur_surface_demo != menu_synced_surface_demo {
       menu_synced_dark = rt.state().dark
       menu_synced_undo = cur_can_undo
       menu_synced_redo = cur_can_redo
       menu_synced_var_vl = cur_var_vl
+      menu_synced_surface_demo = cur_surface_demo
       menu_rev = menu_rev + 1UL
       let _ = win.set_menu(
         wb_native_menu_bar(
@@ -3334,8 +3802,77 @@ fn run_live_window() -> Unit raise {
           can_undo=menu_synced_undo,
           can_redo=menu_synced_redo,
           var_vl_mode=menu_synced_var_vl,
+          surface_demo_mode=menu_synced_surface_demo,
         ),
       )
+    }
+    // 1b. Live Metal SurfaceQuad demo lifecycle (lazy create, resize, destroy, recreate, 60Hz tick).
+    if rt.state().surface_demo_mode {
+      ensure_demo_surfaces(false)
+      let st_sf = rt.state()
+      if st_sf.surface_recreate_req_gen != last_surf_recreate_gen {
+        last_surf_recreate_gen = st_sf.surface_recreate_req_gen
+        ensure_demo_surfaces(true)
+      }
+      if st_sf.surface_destroy_req_gen != last_surf_destroy_gen {
+        last_surf_destroy_gen = st_sf.surface_destroy_req_gen
+        // Intentionally destroy native surfaces WITHOUT clearing WorkbenchState refs
+        // so Metal immediately demonstrates graceful placeholder fallback (Accepted, 0 crash).
+        if demo_surf_shared.is_valid() {
+          surface_port.release(demo_surf_shared)
+        }
+        if demo_surf_priv.is_valid() {
+          surface_port.release(demo_surf_priv)
+        }
+      }
+      if st_sf.surface_resize_req_gen != last_surf_resize_gen {
+        last_surf_resize_gen = st_sf.surface_resize_req_gen
+        demo_surf_w = st_sf.surface_shared_w_px
+        demo_surf_h = st_sf.surface_shared_h_px
+        if demo_surf_buf.length() < demo_surf_w * demo_surf_h * 4 {
+          demo_surf_buf = FixedArray::make(
+            demo_surf_w * demo_surf_h * 4,
+            b'\x00',
+          )
+        }
+        if surface_port.resize(demo_surf_shared, demo_surf_w, demo_surf_h) {
+          wb_render_surface_plasma_bgra(
+            demo_surf_buf, demo_surf_w, demo_surf_h, demo_surf_tick,
+          )
+          let _ = surface_port.upload_bgra8(
+            demo_surf_shared,
+            demo_surf_buf,
+            demo_surf_w,
+            demo_surf_h,
+            demo_surf_w * 4,
+          )
+        }
+      }
+      let now_sf = @macos_host.host_now_ns()
+      if st_sf.surface_demo_playing &&
+        !rt.is_occluded() &&
+        now_sf >= demo_surf_next_ns {
+        demo_surf_next_ns = now_sf + 16_000_000UL
+        demo_surf_tick = demo_surf_tick + 1
+        if surface_port.is_alive(demo_surf_shared) {
+          wb_render_surface_plasma_bgra(
+            demo_surf_buf, demo_surf_w, demo_surf_h, demo_surf_tick,
+          )
+          let _ = surface_port.upload_bgra8(
+            demo_surf_shared,
+            demo_surf_buf,
+            demo_surf_w,
+            demo_surf_h,
+            demo_surf_w * 4,
+          )
+        }
+        if surface_port.is_alive(demo_surf_priv) {
+          let _ = surface_port.gpu_fill_rgba(
+            demo_surf_priv,
+            wb_cycle_priv_color(demo_surf_tick),
+          )
+        }
+      }
     }
     // 2. Open deferred non-blocking NSOpenPanel / NSSavePanel sheet.
     match deferred_dialog_kind {
@@ -3432,6 +3969,12 @@ fn run_live_window() -> Unit raise {
   }
 
   close_inspector()
+  if demo_surf_shared.is_valid() {
+    surface_port.release(demo_surf_shared)
+  }
+  if demo_surf_priv.is_valid() {
+    surface_port.release(demo_surf_priv)
+  }
   win.set_frame_demand(false)
   rt.dispose(shaper, icon_port)
   win.destroy()

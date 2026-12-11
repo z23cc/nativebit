@@ -1,0 +1,45 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/web_workbench"
+
+// Values
+pub fn nb_wb_debug_last_clipboard() -> String
+
+pub fn nb_wb_debug_stat(Int32) -> Int32
+
+pub fn nb_wb_font_ready() -> Unit
+
+pub fn nb_wb_init(Float, Float, Float, Int32, Int32, Int32, Int32) -> Int32
+
+pub fn nb_wb_needs_frame() -> Int32
+
+pub fn nb_wb_protocol_version(Int32) -> Int32
+
+pub fn nb_wb_push_ax_action(Int32, Int32, Int32, Int32, String) -> Unit
+
+pub fn nb_wb_push_ime_commit(String) -> Unit
+
+pub fn nb_wb_push_ime_marked(String, Int32, Int32, Int32, Int32, Int32) -> Unit
+
+pub fn nb_wb_push_ime_unmark() -> Unit
+
+pub fn nb_wb_push_key(Int32, Int32, Int32, Int32, String, String) -> Unit
+
+pub fn nb_wb_push_paste(String) -> Unit
+
+pub fn nb_wb_push_pointer(Float, Float, Int32, Int32, Int32, Int32) -> Unit
+
+pub fn nb_wb_push_scroll(Float, Float, Float, Float, Int32, Int32, Int32, Int32) -> Unit
+
+pub fn nb_wb_run_script(String) -> String
+
+pub fn nb_wb_step(Double, Float, Float, Float) -> Int32
+
+pub fn nb_wb_surface_dirty() -> Unit
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

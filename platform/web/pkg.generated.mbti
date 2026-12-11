@@ -1,0 +1,75 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/web"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
+}
+
+// Values
+pub fn pack_bytes_u16(FixedArray[Byte]) -> String
+
+pub fn pack_bytes_view_u16(BytesView) -> String
+
+pub fn protocol_version(Int32) -> Int32
+
+pub fn submit_frame(FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
+
+pub let web_host_caps : UInt32
+
+// Errors
+
+// Types and methods
+pub struct WebAxBridge {
+  mut rev : UInt32
+  mut node_count : Int32
+  mut packet_bytes : Int32
+  // private fields
+}
+pub fn WebAxBridge::new() -> Self
+pub fn[State, Msg] WebAxBridge::publish_accepted(Self, @element.Runtime[State, Msg]) -> Unit
+
+pub struct WebClipboardPort {
+  // private fields
+}
+pub fn WebClipboardPort::last_written(Self) -> String
+pub fn WebClipboardPort::new() -> Self
+pub impl @element.ClipboardPort for WebClipboardPort
+
+pub struct WebHostOutbound {
+  // private fields
+}
+pub fn WebHostOutbound::discard_ime_count(Self) -> Int32
+pub fn WebHostOutbound::has_marked(Self) -> Bool
+pub fn WebHostOutbound::new() -> Self
+pub impl @element.HostOutboundPort for WebHostOutbound
+
+pub struct WebIconPort {
+  // private fields
+}
+pub fn WebIconPort::new() -> Self
+pub fn WebIconPort::refresh(Self) -> Unit
+pub fn WebIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
+pub impl @engine.IconPort for WebIconPort
+
+pub struct WebSurfacePort {
+}
+pub fn WebSurfacePort::new() -> Self
+pub impl @engine.SurfacePort for WebSurfacePort
+
+pub struct WebTextShaper {
+  // private fields
+}
+pub fn WebTextShaper::apply_pending_font_bump(Self, Bool) -> Bool
+pub fn WebTextShaper::current_font_epoch(Self) -> UInt32
+pub fn WebTextShaper::font_ready(Self) -> Unit
+pub fn WebTextShaper::needs_font_bump(Self, Bool) -> Bool
+pub fn WebTextShaper::new() -> Self
+pub fn WebTextShaper::request_reshape(Self) -> Unit
+pub fn WebTextShaper::retire_old_shapes(Self) -> Unit
+pub impl @engine.TextLayoutPort for WebTextShaper
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,1197 @@
+#include "nb_win_render_internal.h"
+
+#include <d2d1_3.h>
+#include <dwrite_3.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <string>
+
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+struct PositionedGlyph {
+  ComPtr<IDWriteFontFace> font;
+  float em;
+  D2D1_POINT_2F origin;
+  uint16_t index;
+};
+
+struct Line {
+  int32_t start = 0;
+  int32_t length = 0;
+  float top = 0.0f;
+  float height = 0.0f;
+  float metrics[9]{};
+  bool has_ink = false;
+  std::vector<PositionedGlyph> glyphs;
+};
+
+struct Shape {
+  ComPtr<IDWriteTextLayout> layout;
+  uint32_t epoch = 0;
+  std::vector<Line> lines;
+  std::vector<int32_t> cluster_starts;
+};
+
+struct Icon {
+  UINT width;
+  UINT height;
+  std::vector<uint8_t> pixels;
+};
+
+struct Raster {
+  std::vector<uint8_t> pixels;
+  float left = 0.0f;
+  float top = 0.0f;
+  UINT width = 0;
+  UINT height = 0;
+  bool color = false;
+};
+
+struct GlyphKey {
+  IDWriteFontFace *face;
+  float em;
+  uint16_t index;
+
+  bool operator==(const GlyphKey &other) const {
+    return face == other.face && em == other.em && index == other.index;
+  }
+};
+
+struct GlyphHash {
+  size_t operator()(const GlyphKey &key) const {
+    const auto face = std::hash<IDWriteFontFace *>{}(key.face);
+    const auto em = std::hash<float>{}(key.em);
+    return face ^ (em << 1U) ^ (static_cast<size_t>(key.index) << 5U);
+  }
+};
+
+struct CachedGlyph {
+  ComPtr<IDWriteFontFace> face;
+  NbWinAtlasQuad quad;
+};
+
+struct AtlasPage {
+  ComPtr<ID3D11Texture2D> texture;
+  ComPtr<ID3D11ShaderResourceView> view;
+  UINT x = 0;
+  UINT y = 0;
+  UINT row_height = 0;
+  uint64_t used = 0;
+  std::unordered_map<GlyphKey, CachedGlyph, GlyphHash> glyphs;
+  std::unordered_map<uint32_t, NbWinAtlasQuad> icons;
+};
+
+NbWinAppContext *app_from(int64_t handle) {
+  return reinterpret_cast<NbWinAppContext *>(static_cast<intptr_t>(handle));
+}
+
+void next_epoch(uint32_t &epoch) {
+  if (++epoch == 0) {
+    epoch = 1;
+  }
+}
+
+void union_ink(Line &line, float l, float t, float r, float b) {
+  if (!line.has_ink) {
+    line.metrics[5] = l;
+    line.metrics[6] = t;
+    line.metrics[7] = r;
+    line.metrics[8] = b;
+    line.has_ink = true;
+  } else {
+    line.metrics[5] = std::min(line.metrics[5], l);
+    line.metrics[6] = std::min(line.metrics[6], t);
+    line.metrics[7] = std::max(line.metrics[7], r);
+    line.metrics[8] = std::max(line.metrics[8], b);
+  }
+}
+
+class LayoutRenderer final : public IDWriteTextRenderer {
+public:
+  LayoutRenderer(Shape &shape, IDWriteFactory4 *factory) : shape_(shape), factory_(factory) {}
+
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
+    if (!out) {
+      return E_POINTER;
+    }
+    *out = nullptr;
+    if (iid == __uuidof(IUnknown) || iid == __uuidof(IDWriteTextRenderer) ||
+        iid == __uuidof(IDWritePixelSnapping)) {
+      *out = static_cast<IDWriteTextRenderer *>(this);
+      AddRef();
+      return S_OK;
+    }
+    return E_NOINTERFACE;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+
+  ULONG STDMETHODCALLTYPE Release() override {
+    const ULONG remaining = --references_;
+    if (remaining == 0) {
+      delete this;
+    }
+    return remaining;
+  }
+
+  HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void *, BOOL *disabled) override {
+    *disabled = TRUE;
+    return S_OK;
+  }
+
+  HRESULT STDMETHODCALLTYPE GetCurrentTransform(void *, DWRITE_MATRIX *matrix) override {
+    *matrix = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    return S_OK;
+  }
+
+  HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void *, FLOAT *pixels) override {
+    *pixels = 1.0f;
+    return S_OK;
+  }
+
+  HRESULT STDMETHODCALLTYPE DrawGlyphRun(void *, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE mode,
+                                         const DWRITE_GLYPH_RUN *run,
+                                         const DWRITE_GLYPH_RUN_DESCRIPTION *desc,
+                                         IUnknown *) override {
+    if (run->glyphCount == 0) {
+      return S_OK;
+    }
+    try {
+      return capture(x, y, mode, *run, desc);
+    } catch (const std::bad_alloc &) {
+      return E_OUTOFMEMORY;
+    }
+  }
+
+  HRESULT STDMETHODCALLTYPE DrawUnderline(void *, FLOAT, FLOAT, const DWRITE_UNDERLINE *,
+                                          IUnknown *) override {
+    return S_OK;
+  }
+
+  HRESULT STDMETHODCALLTYPE DrawStrikethrough(void *, FLOAT, FLOAT, const DWRITE_STRIKETHROUGH *,
+                                              IUnknown *) override {
+    return S_OK;
+  }
+
+  HRESULT STDMETHODCALLTYPE DrawInlineObject(void *, FLOAT, FLOAT, IDWriteInlineObject *, BOOL,
+                                             BOOL, IUnknown *) override {
+    return S_OK;
+  }
+
+private:
+  HRESULT capture(float x, float y, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN &run,
+                  const DWRITE_GLYPH_RUN_DESCRIPTION *desc) {
+    auto &lines = shape_.lines;
+    const auto it =
+        desc ? std::upper_bound(lines.begin(), lines.end(), desc->textPosition,
+                                [](uint32_t pos, const Line &line) {
+                                  return pos < static_cast<uint32_t>(line.start);
+                                })
+             : std::upper_bound(lines.begin(), lines.end(), y,
+                                [](float pos, const Line &line) { return pos < line.top; });
+    if (it == lines.begin()) {
+      return E_FAIL;
+    }
+    auto &line = *(it - 1);
+    const UINT count = run.glyphCount;
+    std::vector<DWRITE_GLYPH_METRICS> metrics(count);
+    HRESULT hr = run.fontFace->GetDesignGlyphMetrics(run.glyphIndices, count, metrics.data(),
+                                                     run.isSideways);
+    if (FAILED(hr)) {
+      return hr;
+    }
+    std::vector<D2D1_POINT_2F> origins(count);
+    if (factory_) {
+      hr = factory_->ComputeGlyphOrigins(&run, mode, {x, y}, nullptr, origins.data());
+      if (FAILED(hr)) {
+        return hr;
+      }
+    } else {
+      const bool rtl = (run.bidiLevel & 1U) != 0;
+      for (UINT i = 0; i < count; ++i) {
+        const float advance = run.glyphAdvances[i];
+        const auto offset = run.glyphOffsets ? run.glyphOffsets[i] : DWRITE_GLYPH_OFFSET{};
+        origins[i] = {rtl ? x - advance - offset.advanceOffset : x + offset.advanceOffset,
+                      y - offset.ascenderOffset};
+        x += rtl ? -advance : advance;
+      }
+    }
+    DWRITE_FONT_METRICS font_metrics{};
+    run.fontFace->GetMetrics(&font_metrics);
+    const float unit = run.fontEmSize / static_cast<float>(font_metrics.designUnitsPerEm);
+    ComPtr<IDWriteFontFace> font(run.fontFace);
+    ComPtr<IDWriteFontFace2> color_font;
+    const bool color = SUCCEEDED(font.As(&color_font)) && color_font->IsColorFont();
+    for (UINT i = 0; i < count; ++i) {
+      const auto &m = metrics[i];
+      const float l = static_cast<float>(m.leftSideBearing) * unit;
+      const float r =
+          (static_cast<float>(m.advanceWidth) - static_cast<float>(m.rightSideBearing)) * unit;
+      const float t =
+          (static_cast<float>(m.topSideBearing) - static_cast<float>(m.verticalOriginY)) * unit;
+      const float b =
+          (static_cast<float>(m.advanceHeight) - static_cast<float>(m.bottomSideBearing) -
+           static_cast<float>(m.verticalOriginY)) *
+          unit;
+      if ((l < r && t < b) || color) {
+        const auto origin = origins[i];
+        const float relative_y = origin.y - line.metrics[4];
+        const float pad = color ? run.fontEmSize * 0.25f + 1.0f : 1.0f;
+        union_ink(line, origin.x + l - pad, relative_y + t - pad, origin.x + r + pad,
+                  relative_y + b + pad);
+        line.glyphs.push_back({font, run.fontEmSize, origin, run.glyphIndices[i]});
+      }
+    }
+    return S_OK;
+  }
+
+  std::atomic<ULONG> references_{1};
+  Shape &shape_;
+  IDWriteFactory4 *factory_;
+};
+
+bool line_metrics(Shape &shape, const DWRITE_TEXT_METRICS &text) {
+  std::vector<DWRITE_LINE_METRICS> basic(text.lineCount);
+  UINT actual = 0;
+  if (FAILED(shape.layout->GetLineMetrics(basic.data(), text.lineCount, &actual)) ||
+      actual != text.lineCount) {
+    return false;
+  }
+  ComPtr<IDWriteTextLayout3> layout3;
+  std::vector<DWRITE_LINE_METRICS1> extended;
+  if (SUCCEEDED(shape.layout.As(&layout3))) {
+    extended.resize(text.lineCount);
+    if (FAILED(layout3->GetLineMetrics(extended.data(), text.lineCount, &actual)) ||
+        actual != text.lineCount) {
+      return false;
+    }
+  }
+  DWRITE_HIT_TEST_METRICS hit{};
+  float top = 0.0f;
+  uint32_t start = 0;
+  shape.lines.resize(text.lineCount);
+  for (size_t i = 0; i < shape.lines.size(); ++i) {
+    const auto &m = basic[i];
+    auto &line = shape.lines[i];
+    const uint32_t visible = m.length - m.trailingWhitespaceLength;
+    line.start = static_cast<int32_t>(start);
+    line.length = static_cast<int32_t>(m.length - m.newlineLength);
+    line.top = top;
+    line.height = m.height;
+    const float lead_before = extended.empty() ? 0.0f : extended[i].leadingBefore;
+    const float lead_after = extended.empty() ? 0.0f : extended[i].leadingAfter;
+    line.metrics[1] = m.baseline - lead_before;
+    line.metrics[2] = m.height - m.baseline - lead_after;
+    line.metrics[3] = lead_before + lead_after;
+    line.metrics[4] = top + m.baseline;
+    if (visible != 0) {
+      UINT span_count = 0;
+      const HRESULT hr =
+          shape.layout->HitTestTextRange(start, visible, 0.0f, 0.0f, &hit, 1, &span_count);
+      if (hr == E_NOT_SUFFICIENT_BUFFER) {
+        std::vector<DWRITE_HIT_TEST_METRICS> spans(span_count);
+        if (FAILED(shape.layout->HitTestTextRange(start, visible, 0.0f, 0.0f, spans.data(),
+                                                  span_count, &span_count))) {
+          return false;
+        }
+        for (const auto &span : spans) {
+          line.metrics[0] += span.width;
+        }
+      } else if (SUCCEEDED(hr)) {
+        line.metrics[0] = hit.width;
+      } else {
+        return false;
+      }
+    }
+    start += m.length;
+    top += m.height;
+  }
+  return true;
+}
+
+bool capture_clusters(Shape &shape, size_t length) {
+  if (length == 0) {
+    return true;
+  }
+  UINT count = 0;
+  if (shape.layout->GetClusterMetrics(nullptr, 0, &count) != E_NOT_SUFFICIENT_BUFFER) {
+    return false;
+  }
+  std::vector<DWRITE_CLUSTER_METRICS> clusters(count);
+  if (FAILED(shape.layout->GetClusterMetrics(clusters.data(), count, &count))) {
+    return false;
+  }
+  shape.cluster_starts.reserve(count);
+  int32_t start = 0;
+  for (const auto &cluster : clusters) {
+    shape.cluster_starts.push_back(start);
+    start += cluster.length;
+  }
+  return static_cast<size_t>(start) == length;
+}
+
+int32_t cluster_start(const Shape &shape, int32_t position) {
+  const auto &starts = shape.cluster_starts;
+  const auto next = std::upper_bound(starts.begin(), starts.end(), position);
+  return next == starts.begin() ? position : *(next - 1);
+}
+
+bool make_page(ID3D11Device *device, UINT dim, bool color, AtlasPage &page) {
+  D3D11_TEXTURE2D_DESC desc{};
+  desc.Width = dim;
+  desc.Height = dim;
+  desc.MipLevels = 1;
+  desc.ArraySize = 1;
+  desc.Format = color ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_R8_UNORM;
+  desc.SampleDesc.Count = 1;
+  desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  return SUCCEEDED(device->CreateTexture2D(&desc, nullptr, page.texture.GetAddressOf())) &&
+         SUCCEEDED(device->CreateShaderResourceView(page.texture.Get(), nullptr,
+                                                    page.view.GetAddressOf()));
+}
+
+bool pack(AtlasPage &page, UINT dim, UINT w, UINT h, UINT &x, UINT &y) {
+  const bool new_row = page.x + w > dim;
+  const UINT top = new_row ? page.y + page.row_height : page.y;
+  if (top + h > dim) {
+    return false;
+  }
+  x = new_row ? 0U : page.x;
+  y = top;
+  page.x = x + w;
+  page.y = y;
+  page.row_height = new_row ? h : std::max(page.row_height, h);
+  return true;
+}
+
+uint8_t linear_premul_srgb(uint8_t premul_srgb, uint8_t alpha) {
+  if (alpha == 0 || alpha == 255) {
+    return alpha == 0 ? uint8_t{0} : premul_srgb;
+  }
+  const float srgb = std::min(1.0f, static_cast<float>(premul_srgb) / static_cast<float>(alpha));
+  const float linear = srgb <= 0.04045f ? srgb / 12.92f : std::pow((srgb + 0.055f) / 1.055f, 2.4f);
+  const float premul = linear * static_cast<float>(alpha) / 255.0f;
+  const float encoded =
+      premul <= 0.0031308f ? 12.92f * premul : 1.055f * std::pow(premul, 1.0f / 2.4f) - 0.055f;
+  return static_cast<uint8_t>(std::lround(encoded * 255.0f));
+}
+
+bool raster_bounds(float l, float t, float r, float b, Raster &raster) {
+  if (!std::isfinite(l) || !std::isfinite(t) || !std::isfinite(r) || !std::isfinite(b) ||
+      r - l > 16382.0f || b - t > 16382.0f) {
+    return false;
+  }
+  if (r > l && b > t) {
+    raster.left = l;
+    raster.top = t;
+    raster.width = static_cast<UINT>(r - l);
+    raster.height = static_cast<UINT>(b - t);
+  }
+  return true;
+}
+
+struct ColorLayer {
+  ComPtr<IDWriteFontFace> face;
+  std::vector<uint16_t> indices;
+  std::vector<float> advances;
+  std::vector<DWRITE_GLYPH_OFFSET> offsets;
+  float em = 0.0f;
+  uint32_t bidi = 0;
+  BOOL sideways = FALSE;
+  D2D1_POINT_2F origin{};
+  D2D1_COLOR_F color{};
+  DWRITE_GLYPH_IMAGE_FORMATS format = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+  DWRITE_MEASURING_MODE measuring = DWRITE_MEASURING_MODE_NATURAL;
+
+  DWRITE_GLYPH_RUN run() const {
+    return {face.Get(),
+            em,
+            static_cast<UINT>(indices.size()),
+            indices.data(),
+            advances.empty() ? nullptr : advances.data(),
+            offsets.empty() ? nullptr : offsets.data(),
+            sideways,
+            bidi};
+  }
+};
+
+const auto kColorFormats = static_cast<DWRITE_GLYPH_IMAGE_FORMATS>(
+    DWRITE_GLYPH_IMAGE_FORMATS_COLR | DWRITE_GLYPH_IMAGE_FORMATS_PNG |
+    DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF);
+
+HRESULT translate_color(IDWriteFactory4 *factory, const DWRITE_GLYPH_RUN &run,
+                        std::vector<ColorLayer> &layers) {
+  ComPtr<IDWriteColorGlyphRunEnumerator1> enumerator;
+  HRESULT hr = factory->TranslateColorGlyphRun({0.0f, 0.0f}, &run, nullptr, kColorFormats,
+                                               DWRITE_MEASURING_MODE_NATURAL, nullptr, 0,
+                                               enumerator.GetAddressOf());
+  if (FAILED(hr)) {
+    return hr;
+  }
+  BOOL more = FALSE;
+  while (SUCCEEDED(hr = enumerator->MoveNext(&more)) && more) {
+    const DWRITE_COLOR_GLYPH_RUN1 *current = nullptr;
+    hr = enumerator->GetCurrentRun(&current);
+    if (FAILED(hr)) {
+      return hr;
+    }
+    const auto &glyph = current->glyphRun;
+    ColorLayer layer;
+    layer.face = glyph.fontFace;
+    layer.indices.assign(glyph.glyphIndices, glyph.glyphIndices + glyph.glyphCount);
+    if (glyph.glyphAdvances) {
+      layer.advances.assign(glyph.glyphAdvances, glyph.glyphAdvances + glyph.glyphCount);
+    }
+    if (glyph.glyphOffsets) {
+      layer.offsets.assign(glyph.glyphOffsets, glyph.glyphOffsets + glyph.glyphCount);
+    }
+    layer.em = glyph.fontEmSize;
+    layer.bidi = glyph.bidiLevel;
+    layer.sideways = glyph.isSideways;
+    layer.origin = {current->baselineOriginX, current->baselineOriginY};
+    const auto color = current->runColor;
+    layer.color = current->paletteIndex == 0xFFFFU
+                      ? D2D1_COLOR_F{0.0f, 0.0f, 0.0f, 1.0f}
+                      : D2D1_COLOR_F{color.r, color.g, color.b, color.a};
+    layer.format = current->glyphImageFormat;
+    layer.measuring = current->measuringMode;
+    layers.push_back(std::move(layer));
+  }
+  return hr;
+}
+
+} // namespace
+
+struct NbWinDWriteState {
+  ComPtr<IDWriteFactory> factory;
+  ComPtr<IDWriteFactory2> factory2;
+  ComPtr<IDWriteFactory4> factory4;
+  ComPtr<ID2D1DeviceContext> d2d;
+  ComPtr<ID2D1DeviceContext4> d2d4;
+  std::unordered_map<uint32_t, Shape> shapes;
+  std::unordered_map<uint32_t, Icon> icons;
+  std::vector<AtlasPage> mono;
+  std::vector<AtlasPage> color;
+  uint32_t font_epoch = 1;
+  uint32_t icon_epoch = 1;
+  uint32_t next_shape = 1;
+  uint32_t next_icon = 1;
+  uint32_t evictions = 0;
+  UINT atlas_dim = 1024;
+  size_t max_pages = 8;
+  uint64_t use = 0;
+};
+
+namespace {
+
+const Shape *find_shape(const NbWinDWriteState &d, uint32_t id) {
+  const auto it = d.shapes.find(id);
+  return it != d.shapes.end() && it->second.epoch == d.font_epoch ? &it->second : nullptr;
+}
+
+const Line *find_line(const Shape *shape, int32_t line) {
+  if (!shape || line < 0 || static_cast<size_t>(line) >= shape->lines.size()) {
+    return nullptr;
+  }
+  return &shape->lines[static_cast<size_t>(line)];
+}
+
+bool ensure_d2d(NbWinDWriteState &d, ID3D11Device *device) {
+  if (d.d2d) {
+    return true;
+  }
+  ComPtr<IDXGIDevice> dxgi;
+  ComPtr<ID2D1Factory1> factory;
+  ComPtr<ID2D1Device> d2d;
+  if (FAILED(device->QueryInterface(IID_PPV_ARGS(dxgi.GetAddressOf()))) ||
+      FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, __uuidof(ID2D1Factory1), nullptr,
+                               reinterpret_cast<void **>(factory.GetAddressOf()))) ||
+      FAILED(factory->CreateDevice(dxgi.Get(), d2d.GetAddressOf())) ||
+      FAILED(d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, d.d2d.GetAddressOf()))) {
+    return false;
+  }
+  d.d2d->SetDpi(96.0f, 96.0f);
+  d.d2d->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+  d.d2d.As(&d.d2d4);
+  return true;
+}
+
+bool d2d_bounds(NbWinDWriteState &d, const ColorLayer &layer, D2D1_RECT_F &bounds) {
+  const auto run = layer.run();
+  if (layer.format != DWRITE_GLYPH_IMAGE_FORMATS_PNG) {
+    return SUCCEEDED(d.d2d->GetGlyphRunWorldBounds(layer.origin, &run, layer.measuring, &bounds));
+  }
+  if (!d.d2d4 || run.glyphCount != 1) {
+    return false;
+  }
+  const auto identity = D2D1::Matrix3x2F::Identity();
+  D2D1_MATRIX_3X2_F transform{};
+  ComPtr<ID2D1Image> image;
+  if (FAILED(d.d2d4->GetColorBitmapGlyphImage(
+          layer.format, layer.origin, run.fontFace, run.fontEmSize, run.glyphIndices[0],
+          run.isSideways, &identity, 96.0f, 96.0f, &transform, image.GetAddressOf())) ||
+      FAILED(d.d2d->GetImageLocalBounds(image.Get(), &bounds))) {
+    return false;
+  }
+  const auto matrix = D2D1::Matrix3x2F(transform._11, transform._12, transform._21, transform._22,
+                                       transform._31, transform._32);
+  const auto a = matrix.TransformPoint({bounds.left, bounds.top});
+  const auto b = matrix.TransformPoint({bounds.right, bounds.top});
+  const auto c = matrix.TransformPoint({bounds.left, bounds.bottom});
+  const auto e = matrix.TransformPoint({bounds.right, bounds.bottom});
+  bounds = {std::min({a.x, b.x, c.x, e.x}), std::min({a.y, b.y, c.y, e.y}),
+            std::max({a.x, b.x, c.x, e.x}), std::max({a.y, b.y, c.y, e.y})};
+  return true;
+}
+
+bool raster_d2d(NbWinDWriteState &d, ID3D11Device *device, const std::vector<ColorLayer> &layers,
+                Raster &raster) {
+  if (!ensure_d2d(d, device)) {
+    return false;
+  }
+  D2D1_RECT_F bounds{};
+  bool found = false;
+  for (const auto &layer : layers) {
+    D2D1_RECT_F next{};
+    if (!d2d_bounds(d, layer, next)) {
+      return false;
+    }
+    if (next.left >= next.right || next.top >= next.bottom) {
+      continue;
+    }
+    bounds = found ? D2D1_RECT_F{std::min(bounds.left, next.left), std::min(bounds.top, next.top),
+                                 std::max(bounds.right, next.right),
+                                 std::max(bounds.bottom, next.bottom)}
+                   : next;
+    found = true;
+  }
+  if (!found) {
+    return true;
+  }
+  if (!raster_bounds(std::floor(bounds.left) - 1.0f, std::floor(bounds.top) - 1.0f,
+                     std::ceil(bounds.right) + 1.0f, std::ceil(bounds.bottom) + 1.0f, raster)) {
+    return false;
+  }
+  const auto size = D2D1::SizeU(raster.width, raster.height);
+  const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
+  const auto target_props =
+      D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, format, 96.0f, 96.0f);
+  const auto cpu_opts = static_cast<D2D1_BITMAP_OPTIONS>(D2D1_BITMAP_OPTIONS_CPU_READ |
+                                                         D2D1_BITMAP_OPTIONS_CANNOT_DRAW);
+  const auto cpu_props = D2D1::BitmapProperties1(cpu_opts, format, 96.0f, 96.0f);
+  ComPtr<ID2D1Bitmap1> target;
+  ComPtr<ID2D1Bitmap1> cpu;
+  ComPtr<ID2D1SolidColorBrush> brush;
+  if (FAILED(d.d2d->CreateBitmap(size, nullptr, 0, &target_props, target.GetAddressOf())) ||
+      FAILED(d.d2d->CreateBitmap(size, nullptr, 0, &cpu_props, cpu.GetAddressOf())) ||
+      FAILED(d.d2d->CreateSolidColorBrush(D2D1_COLOR_F{}, brush.GetAddressOf()))) {
+    return false;
+  }
+
+  const UINT channels = raster.color ? 4U : 1U;
+  raster.pixels.resize(static_cast<size_t>(raster.width) * raster.height * channels);
+  d.d2d->SetTarget(target.Get());
+  d.d2d->BeginDraw();
+  const D2D1_COLOR_F clear{};
+  d.d2d->Clear(&clear);
+  for (const auto &layer : layers) {
+    const auto origin = D2D1::Point2F(layer.origin.x - raster.left, layer.origin.y - raster.top);
+    const auto run = layer.run();
+    if (layer.format == DWRITE_GLYPH_IMAGE_FORMATS_PNG) {
+      d.d2d4->DrawColorBitmapGlyphRun(layer.format, origin, &run, layer.measuring,
+                                      D2D1_COLOR_BITMAP_GLYPH_SNAP_OPTION_DISABLE);
+    } else {
+      brush->SetColor(layer.color);
+      d.d2d->DrawGlyphRun(origin, &run, brush.Get(), layer.measuring);
+    }
+  }
+  const HRESULT hr = d.d2d->EndDraw();
+  d.d2d->SetTarget(nullptr);
+  if (FAILED(hr) || FAILED(cpu->CopyFromBitmap(nullptr, target.Get(), nullptr))) {
+    return false;
+  }
+  D2D1_MAPPED_RECT map{};
+  if (FAILED(cpu->Map(D2D1_MAP_OPTIONS_READ, &map))) {
+    return false;
+  }
+  for (size_t y = 0; y < raster.height; ++y) {
+    const auto *src = map.bits + y * map.pitch;
+    auto *dst = raster.pixels.data() + y * raster.width * channels;
+    for (size_t x = 0; x < raster.width; ++x) {
+      const uint8_t alpha = src[x * 4 + 3];
+      if (raster.color) {
+        for (size_t c = 0; c < 3; ++c) {
+          dst[x * 4 + c] = linear_premul_srgb(src[x * 4 + c], alpha);
+        }
+        dst[x * 4 + 3] = alpha;
+      } else {
+        dst[x] = alpha;
+      }
+    }
+  }
+  return SUCCEEDED(cpu->Unmap());
+}
+
+bool raster_glyph(NbWinDWriteState &d, ID3D11Device *device, const GlyphKey &glyph,
+                  Raster &raster) {
+  const float advance = 0.0f;
+  const DWRITE_GLYPH_RUN run{glyph.face, glyph.em, 1, &glyph.index, &advance, nullptr, FALSE, 0};
+  if (d.factory4) {
+    std::vector<ColorLayer> layers;
+    const HRESULT hr = translate_color(d.factory4.Get(), run, layers);
+    if (SUCCEEDED(hr)) {
+      raster.color = true;
+      return raster_d2d(d, device, layers, raster);
+    }
+    if (hr != DWRITE_E_NOCOLOR) {
+      return false;
+    }
+  }
+  if (d.factory2) {
+    ComPtr<IDWriteGlyphRunAnalysis> analysis;
+    RECT bounds{};
+    if (SUCCEEDED(d.factory2->CreateGlyphRunAnalysis(
+            &run, nullptr, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0.0f, 0.0f,
+            analysis.GetAddressOf())) &&
+        SUCCEEDED(analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &bounds)) &&
+        bounds.right > bounds.left && bounds.bottom > bounds.top &&
+        raster_bounds(static_cast<float>(bounds.left), static_cast<float>(bounds.top),
+                      static_cast<float>(bounds.right), static_cast<float>(bounds.bottom),
+                      raster)) {
+      raster.pixels.resize(static_cast<size_t>(raster.width) * raster.height);
+      if (SUCCEEDED(analysis->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &bounds,
+                                                 raster.pixels.data(),
+                                                 static_cast<UINT>(raster.pixels.size())))) {
+        return true;
+      }
+      raster = {};
+    }
+  }
+  ColorLayer mono;
+  mono.face = glyph.face;
+  mono.em = glyph.em;
+  mono.indices.push_back(glyph.index);
+  mono.advances.push_back(0.0f);
+  mono.color = {1.0f, 1.0f, 1.0f, 1.0f};
+  return raster_d2d(d, device, {std::move(mono)}, raster);
+}
+
+AtlasPage *reserve_atlas(NbWinDWriteState &d, ID3D11Device *device, bool color, UINT w, UINT h,
+                         UINT &x, UINT &y) {
+  auto &pages = color ? d.color : d.mono;
+  for (auto &page : pages) {
+    if (pack(page, d.atlas_dim, w, h, x, y)) {
+      page.used = ++d.use;
+      return &page;
+    }
+  }
+
+  AtlasPage page;
+  if (!make_page(device, d.atlas_dim, color, page) || !pack(page, d.atlas_dim, w, h, x, y)) {
+    return nullptr;
+  }
+  page.used = ++d.use;
+  if (pages.size() < d.max_pages) {
+    pages.push_back(std::move(page));
+    return &pages.back();
+  }
+  const auto lru =
+      std::min_element(pages.begin(), pages.end(),
+                       [](const AtlasPage &a, const AtlasPage &b) { return a.used < b.used; });
+  // Queued batches own their SRVs. Replacing the page leaves old atlas coordinates valid.
+  *lru = std::move(page);
+  ++d.evictions;
+  return &*lru;
+}
+
+bool upload_raster(NbWinDWriteState &d, ID3D11Device *device, ID3D11DeviceContext *context,
+                   const Raster &r, NbWinAtlasQuad &out, AtlasPage *&page) {
+  out.rect[0] = r.left;
+  out.rect[1] = r.top;
+  out.rect[2] = static_cast<float>(r.width);
+  out.rect[3] = static_cast<float>(r.height);
+  out.color = r.color;
+
+  if (r.width == 0 || r.height == 0) {
+    return true;
+  }
+  const UINT padded_w = r.width + 2U;
+  const UINT padded_h = r.height + 2U;
+  const UINT channels = r.color ? 4U : 1U;
+  UINT atlas_size = d.atlas_dim;
+  UINT x = 0;
+  UINT y = 0;
+  AtlasPage standalone;
+  AtlasPage *allocation = nullptr;
+  if (padded_w <= atlas_size && padded_h <= atlas_size) {
+    page = reserve_atlas(d, device, r.color, padded_w, padded_h, x, y);
+    allocation = page;
+  } else {
+    atlas_size = std::max(padded_w, padded_h);
+    if (atlas_size <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION &&
+        make_page(device, atlas_size, r.color, standalone)) {
+      allocation = &standalone;
+    }
+  }
+  if (!allocation) {
+    return false;
+  }
+  // The zero gutter keeps linear sampling from reaching adjacent atlas entries.
+  const UINT pitch = padded_w * channels;
+  std::vector<uint8_t> staging(static_cast<size_t>(pitch) * padded_h, 0);
+  const size_t row = static_cast<size_t>(r.width) * channels;
+  for (size_t i = 0; i < r.height; ++i) {
+    std::memcpy(staging.data() + (i + 1U) * pitch + channels, r.pixels.data() + i * row, row);
+  }
+  const D3D11_BOX box{x, y, 0, x + padded_w, y + padded_h, 1};
+  context->UpdateSubresource(allocation->texture.Get(), 0, &box, staging.data(), pitch, 0);
+
+  out.view = allocation->view;
+  const float inverse = 1.0f / static_cast<float>(atlas_size);
+  out.uv[0] = static_cast<float>(x + 1U) * inverse;
+  out.uv[1] = static_cast<float>(y + 1U) * inverse;
+  out.uv[2] = static_cast<float>(x + 1U + r.width) * inverse;
+  out.uv[3] = static_cast<float>(y + 1U + r.height) * inverse;
+  return true;
+}
+
+bool atlas_glyph(NbWinDWriteState &d, ID3D11Device *device, ID3D11DeviceContext *context,
+                 const PositionedGlyph &glyph, float scale, NbWinAtlasQuad &out) {
+  const GlyphKey key{glyph.font.Get(), std::clamp(glyph.em * scale, 0.01f, 4096.0f), glyph.index};
+  for (auto *pages : {&d.mono, &d.color}) {
+    for (auto &page : *pages) {
+      const auto it = page.glyphs.find(key);
+      if (it != page.glyphs.end()) {
+        page.used = ++d.use;
+        out = it->second.quad;
+        return true;
+      }
+    }
+  }
+
+  Raster raster;
+  AtlasPage *page = nullptr;
+  if (!raster_glyph(d, device, key, raster) ||
+      !upload_raster(d, device, context, raster, out, page)) {
+    return false;
+  }
+  if (page) {
+    page->glyphs.emplace(key, CachedGlyph{glyph.font, out});
+  }
+  return true;
+}
+
+int32_t hit_for_x(int64_t handle, uint32_t id, int32_t line_index, float x, int32_t *out,
+                  bool glyph) {
+  auto *app = app_from(handle);
+  if (!app || !out) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  const auto *shape = find_shape(*app->dwrite, id);
+  const auto *line = find_line(shape, line_index);
+  if (!line) {
+    return 0;
+  }
+  const auto end = line->start + line->length;
+  if (line->length == 0 || std::isnan(x)) {
+    *out = line->start;
+    return 1;
+  }
+  BOOL trailing = FALSE;
+  BOOL inside = FALSE;
+  DWRITE_HIT_TEST_METRICS metrics{};
+  x = std::clamp(x, -1.0e8f, 1.0e8f);
+  if (FAILED(shape->layout->HitTestPoint(x, line->top + 0.5f * line->height, &trailing, &inside,
+                                         &metrics))) {
+    return 0;
+  }
+  const auto start = static_cast<int32_t>(metrics.textPosition);
+  if (glyph) {
+    if (start >= end) {
+      FLOAT px = 0.0f;
+      FLOAT py = 0.0f;
+      if (FAILED(shape->layout->HitTestTextPosition(static_cast<uint32_t>(end - 1), FALSE, &px, &py,
+                                                    &metrics))) {
+        return 0;
+      }
+    }
+    const auto position =
+        std::clamp(static_cast<int32_t>(metrics.textPosition), line->start, end - 1);
+    *out = std::max(line->start, cluster_start(*shape, position));
+  } else {
+    const auto length = static_cast<int32_t>(metrics.length);
+    *out = std::clamp(start + (trailing ? length : 0), line->start, end);
+  }
+  return 1;
+}
+
+} // namespace
+
+bool nb_win_dwrite_init(NbWinAppContext *app) {
+  auto d = std::make_unique<NbWinDWriteState>();
+  IUnknown *factory = nullptr;
+  HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory4), &factory);
+  if (SUCCEEDED(hr)) {
+    d->factory4.Attach(static_cast<IDWriteFactory4 *>(factory));
+    d->factory = d->factory4;
+  } else {
+    hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &factory);
+    if (FAILED(hr)) {
+      return false;
+    }
+    d->factory.Attach(static_cast<IDWriteFactory *>(factory));
+  }
+  d->factory.As(&d->factory2);
+  app->dwrite = d.release();
+  return true;
+}
+
+void nb_win_dwrite_shutdown(NbWinAppContext *app) {
+  delete app->dwrite;
+  app->dwrite = nullptr;
+}
+
+void nb_win_dwrite_on_device_reset(NbWinAppContext *app) {
+  if (auto *d = app->dwrite) {
+    next_epoch(d->font_epoch);
+    next_epoch(d->icon_epoch);
+    d->shapes.clear();
+    d->icons.clear();
+    d->mono.clear();
+    d->color.clear();
+    d->d2d4.Reset();
+    d->d2d.Reset();
+  }
+}
+
+uint32_t nb_host_app_font_epoch(int64_t handle) {
+  auto *app = app_from(handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  return app->dwrite->font_epoch;
+}
+
+uint32_t nb_host_app_bump_font_epoch(int64_t handle) {
+  auto *app = app_from(handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  auto &d = *app->dwrite;
+  next_epoch(d.font_epoch);
+  d.shapes.clear();
+  for (auto &page : d.mono) {
+    page.glyphs.clear();
+  }
+  d.color.clear();
+  return d.font_epoch;
+}
+
+uint32_t nb_host_app_icon_epoch(int64_t handle) {
+  auto *app = app_from(handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  return app->dwrite->icon_epoch;
+}
+
+uint32_t nb_host_app_bump_icon_epoch(int64_t handle) {
+  auto *app = app_from(handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  auto &d = *app->dwrite;
+  next_epoch(d.icon_epoch);
+  d.icons.clear();
+  for (auto &page : d.mono) {
+    page.icons.clear();
+  }
+  return d.icon_epoch;
+}
+
+int32_t nb_host_app_configure_atlas(int64_t handle, int32_t dim, int32_t pages) {
+  auto *app = app_from(handle);
+  if (!app || dim < 64 || dim > 4096 || pages < 1 || pages > 64) {
+    return 0;
+  }
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  auto &d = *app->dwrite;
+  if (!d.mono.empty() || !d.color.empty()) {
+    return 0;
+  }
+  d.atlas_dim = static_cast<UINT>(dim);
+  d.max_pages = static_cast<size_t>(pages);
+  return 1;
+}
+
+uint32_t nb_host_app_atlas_evictions(int64_t handle) {
+  auto *app = app_from(handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  return app->dwrite->evictions;
+}
+
+int32_t nb_host_app_shape_count(int64_t handle) {
+  auto *app = app_from(handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  return static_cast<int32_t>(std::min(app->dwrite->shapes.size(), static_cast<size_t>(INT32_MAX)));
+}
+
+int32_t nb_host_app_icon_count(int64_t handle) {
+  auto *app = app_from(handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  return static_cast<int32_t>(std::min(app->dwrite->icons.size(), static_cast<size_t>(INT32_MAX)));
+}
+
+uint32_t nb_host_shape_paragraph(int64_t handle, const uint16_t *utf16, int32_t len, float size,
+                                 float max_w, uint32_t *meta, float *out_size) {
+  auto *app = app_from(handle);
+  if (!app || !meta || !out_size) {
+    return 0;
+  }
+  size = std::isfinite(size) && size > 0.0f ? std::min(size, 2048.0f) : 14.0f;
+  const bool constrained = std::isfinite(max_w) && max_w >= 0.0f;
+  const float width = constrained ? std::max(max_w, 1.0e-3f) : 1.0e7f;
+  std::wstring text;
+  if (utf16 && len > 0) {
+    text.resize(static_cast<size_t>(len));
+    static_assert(sizeof(wchar_t) == sizeof(uint16_t));
+    std::memcpy(text.data(), utf16, text.size() * sizeof(wchar_t));
+  }
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  auto &d = *app->dwrite;
+  if (d.next_shape == 0) {
+    return 0;
+  }
+  ComPtr<IDWriteTextFormat> format;
+  if (FAILED(d.factory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                                         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size,
+                                         L"", format.GetAddressOf())) ||
+      FAILED(format->SetWordWrapping(constrained ? DWRITE_WORD_WRAPPING_WRAP
+                                                 : DWRITE_WORD_WRAPPING_NO_WRAP))) {
+    return 0;
+  }
+  Shape shape;
+  if (FAILED(d.factory->CreateTextLayout(text.c_str(), static_cast<UINT>(text.size()), format.Get(),
+                                         width, 1.0e7f, shape.layout.GetAddressOf()))) {
+    return 0;
+  }
+  DWRITE_TEXT_METRICS metrics{};
+  if (FAILED(shape.layout->GetMetrics(&metrics)) || metrics.lineCount == 0 ||
+      !line_metrics(shape, metrics) || !capture_clusters(shape, text.size())) {
+    return 0;
+  }
+  ComPtr<IDWriteTextRenderer> renderer;
+  renderer.Attach(new LayoutRenderer(shape, d.factory4.Get()));
+  if (FAILED(shape.layout->Draw(nullptr, renderer.Get(), 0.0f, 0.0f))) {
+    return 0;
+  }
+  const uint32_t id = d.next_shape++;
+  shape.epoch = d.font_epoch;
+  d.shapes.emplace(id, std::move(shape));
+  meta[0] = id;
+  meta[1] = d.font_epoch;
+  meta[2] = metrics.lineCount;
+  meta[3] = 0;
+  out_size[0] = metrics.width;
+  out_size[1] = metrics.height;
+  return id;
+}
+
+int32_t nb_host_shape_read_lines(int64_t handle, uint32_t id, int32_t *ints, float *floats,
+                                 int32_t capacity) {
+  auto *app = app_from(handle);
+  if (!app || !ints || !floats || capacity < 0) {
+    return -1;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  const auto *shape = find_shape(*app->dwrite, id);
+  if (!shape) {
+    return -1;
+  }
+  const size_t count = std::min(shape->lines.size(), static_cast<size_t>(capacity));
+  for (size_t i = 0; i < count; ++i) {
+    const auto &line = shape->lines[i];
+    ints[i * 2] = line.start;
+    ints[i * 2 + 1] = line.length;
+    std::copy_n(line.metrics, 9, floats + i * 9);
+  }
+  return static_cast<int32_t>(count);
+}
+
+void nb_host_release_shape_epoch(int64_t handle, uint32_t id, uint32_t expected_epoch) {
+  auto *app = app_from(handle);
+  if (app) {
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    auto &d = *app->dwrite;
+    if (expected_epoch == 0 || expected_epoch == d.font_epoch) {
+      d.shapes.erase(id);
+    }
+  }
+}
+
+void nb_host_release_shape(int64_t handle, uint32_t id) {
+  nb_host_release_shape_epoch(handle, id, 0);
+}
+
+int32_t nb_host_shape_caret_x(int64_t handle, uint32_t id, int32_t line_index, int32_t abs_utf16,
+                              float *out_x) {
+  auto *app = app_from(handle);
+  if (!app || !out_x) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  const auto *shape = find_shape(*app->dwrite, id);
+  const auto *line = find_line(shape, line_index);
+  if (!line || abs_utf16 < line->start || abs_utf16 > line->start + line->length) {
+    return 0;
+  }
+  if (line->length == 0) {
+    *out_x = 0.0f;
+    return 1;
+  }
+  const bool trailing = abs_utf16 == line->start + line->length;
+  const auto position = static_cast<UINT>(abs_utf16 - (trailing ? 1 : 0));
+  DWRITE_HIT_TEST_METRICS metrics{};
+  float y = 0.0f;
+  return SUCCEEDED(shape->layout->HitTestTextPosition(position, trailing ? TRUE : FALSE, out_x, &y,
+                                                      &metrics))
+             ? 1
+             : 0;
+}
+
+int32_t nb_host_shape_utf16_for_x(int64_t handle, uint32_t id, int32_t line, float x,
+                                  int32_t *out) {
+  return hit_for_x(handle, id, line, x, out, false);
+}
+
+int32_t nb_host_shape_glyph_utf16_for_x(int64_t handle, uint32_t id, int32_t line, float x,
+                                        int32_t *out) {
+  return hit_for_x(handle, id, line, x, out, true);
+}
+
+uint32_t nb_host_register_r8_icon(int64_t handle, int32_t w, int32_t h, const uint8_t *pixels,
+                                  int32_t len, uint32_t *out_epoch) {
+  auto *app = app_from(handle);
+  if (!app || !pixels || w <= 0 || h <= 0 || int64_t{w} * h != len ||
+      w > static_cast<int32_t>(D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION - 2U) ||
+      h > static_cast<int32_t>(D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION - 2U)) {
+    return 0;
+  }
+  Icon icon{static_cast<UINT>(w), static_cast<UINT>(h), {pixels, pixels + len}};
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  auto &d = *app->dwrite;
+  if (d.next_icon == 0) {
+    return 0;
+  }
+  const auto id = d.next_icon++;
+  d.icons.emplace(id, std::move(icon));
+  if (out_epoch) {
+    *out_epoch = d.icon_epoch;
+  }
+  return id;
+}
+
+void nb_host_release_icon(int64_t handle, uint32_t id, uint32_t epoch) {
+  auto *app = app_from(handle);
+  if (app) {
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    auto &d = *app->dwrite;
+    if (epoch == d.icon_epoch && d.icons.erase(id) != 0) {
+      for (auto &page : d.mono) {
+        page.icons.erase(id);
+      }
+    }
+  }
+}
+
+int32_t nb_win_dwrite_check_shape(const NbWinAppContext *app, const NbCmdWire &cmd) {
+  const auto *shape = find_shape(*app->dwrite, cmd.w1);
+  if (!shape) {
+    return NB_SUBMIT_NEED_RESHAPE;
+  }
+  return static_cast<uint64_t>(cmd.w2) + cmd.w3 <= shape->lines.size() ? NB_SUBMIT_ACCEPTED
+                                                                       : NB_SUBMIT_RETRY;
+}
+
+int32_t nb_win_dwrite_check_icon(const NbWinAppContext *app, uint32_t id, uint32_t epoch) {
+  const auto &d = *app->dwrite;
+  return epoch == d.icon_epoch && d.icons.find(id) != d.icons.end() ? NB_SUBMIT_ACCEPTED
+                                                                    : NB_SUBMIT_NEED_ICON_REFRESH;
+}
+
+bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,
+                               ID3D11DeviceContext *context, const NbCmdWire &cmd, float scale,
+                               std::vector<NbWinAtlasQuad> &out) {
+  auto &d = *app->dwrite;
+  const auto &shape = d.shapes.at(cmd.w1);
+  float x = 0.0f;
+  float y = 0.0f;
+  std::memcpy(&x, &cmd.w4, sizeof(x));
+  std::memcpy(&y, &cmd.w5, sizeof(y));
+  for (uint32_t i = cmd.w2; i < cmd.w2 + cmd.w3; ++i) {
+    const auto &line = shape.lines[i];
+    const float baseline = std::round(y + line.metrics[4] * scale);
+    for (const auto &glyph : line.glyphs) {
+      NbWinAtlasQuad quad;
+      if (!atlas_glyph(d, device, context, glyph, scale, quad)) {
+        return false;
+      }
+      if (quad.view) {
+        const float factor = std::max(1.0f, glyph.em * scale / 4096.0f);
+        quad.rect[0] = std::round(x + glyph.origin.x * scale) + quad.rect[0] * factor;
+        quad.rect[1] = baseline + std::round((glyph.origin.y - line.metrics[4]) * scale) +
+                       quad.rect[1] * factor;
+        quad.rect[2] *= factor;
+        quad.rect[3] *= factor;
+        out.push_back(std::move(quad));
+      }
+    }
+  }
+  return true;
+}
+
+bool nb_win_dwrite_icon_quad(NbWinAppContext *app, ID3D11Device *device,
+                             ID3D11DeviceContext *context, uint32_t id, NbWinAtlasQuad &out) {
+  auto &d = *app->dwrite;
+  for (auto &page : d.mono) {
+    const auto it = page.icons.find(id);
+    if (it != page.icons.end()) {
+      page.used = ++d.use;
+      out = it->second;
+      return true;
+    }
+  }
+  const auto &icon = d.icons.at(id);
+  Raster r;
+  r.width = icon.width;
+  r.height = icon.height;
+  r.pixels = icon.pixels;
+  AtlasPage *page = nullptr;
+  if (!upload_raster(d, device, context, r, out, page)) {
+    return false;
+  }
+  if (page) {
+    page->icons.emplace(id, out);
+  }
+  return true;
+}

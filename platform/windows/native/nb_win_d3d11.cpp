@@ -1,0 +1,1724 @@
+#include "nb_win_render_internal.h"
+
+#include <d3dcompiler.h>
+#include <dxgi1_2.h>
+#include <wincodec.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
+
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+constexpr uint32_t kMaxTexture = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+constexpr size_t kMaxClipDepth = 64;
+constexpr DXGI_FORMAT kColor = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+
+enum Pipeline : unsigned { Quad, Glyph, Icon, Surface, PipelineCount };
+
+struct ClipUniform {
+  uint32_t count = 0;
+  uint32_t pad[3]{};
+  float rect[NB_MAX_ROUNDED_CLIP_DEPTH][4]{};
+  float radii[NB_MAX_ROUNDED_CLIP_DEPTH][4]{};
+};
+
+struct DrawInstance {
+  NbQuad quad{};
+  float uv[4]{};
+  float opacity = 0.0f;
+  uint32_t mode = 0;
+  float texture_size[2]{};
+};
+
+struct DrawUniform {
+  float width;
+  float height;
+  uint32_t first;
+  uint32_t pipeline;
+};
+
+static_assert(sizeof(ClipUniform) == 272);
+static_assert(sizeof(DrawInstance) == 96);
+static_assert(sizeof(DrawUniform) == 16);
+
+constexpr char kShaders[] = R"hlsl(
+struct Instance {
+  float4 rect;
+  float4 radii;
+  uint fill;
+  uint border;
+  float border_width;
+  float shadow_blur;
+  uint shadow;
+  float shadow_dy;
+  float shadow_dx;
+  uint reserved;
+  float4 uv;
+  float opacity;
+  uint mode;
+  float2 tex_size;
+};
+StructuredBuffer<Instance> instances : register(t0);
+Texture2D<float4> image : register(t1);
+SamplerState linear_clamp : register(s0);
+cbuffer DrawUniform : register(b0) {
+  float2 viewport;
+  uint first;
+  uint pipeline;
+};
+cbuffer ClipUniform : register(b1) {
+  uint clip_count;
+  uint3 padding;
+  float4 clip_rect[8];
+  float4 clip_radii[8];
+};
+
+struct Varying {
+  float4 pos : SV_Position;
+  nointerpolation uint index : TEXCOORD0;
+};
+
+Varying vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+  Varying output;
+  output.index = first + iid;
+  Instance q = instances[output.index];
+  float pad = (pipeline == 0u || pipeline == 3u) ? 1.0 : 0.0;
+  float2 lo = q.rect.xy - pad;
+  float2 hi = q.rect.xy + q.rect.zw + pad;
+  if (pipeline == 0u && (q.shadow >> 24) != 0u) {
+    float spread = ceil(3.0 * max(q.shadow_blur, 0.0)) + 1.0;
+    float2 shifted = q.rect.xy + float2(q.shadow_dx, q.shadow_dy);
+    lo = min(lo, shifted - spread);
+    hi = max(hi, shifted + q.rect.zw + spread);
+  }
+  float2 p = float2((vid & 1u) != 0u ? hi.x : lo.x, (vid & 2u) != 0u ? hi.y : lo.y);
+  output.pos = float4(2.0 * p.x / viewport.x - 1.0, 1.0 - 2.0 * p.y / viewport.y, 0.0, 1.0);
+  return output;
+}
+
+float sdf(float2 p, float2 half_size, float4 radii) {
+  float2 pair = p.x > 0.0 ? radii.yz : radii.xw;
+  float radius = clamp(p.y > 0.0 ? pair.y : pair.x, 0.0, min(half_size.x, half_size.y));
+  float2 q = abs(p) - half_size + radius;
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
+}
+float distance_to_rect(float2 p, float4 rect, float4 radii) {
+  float2 half_size = rect.zw * 0.5;
+  return sdf(p - (rect.xy + half_size), half_size, radii);
+}
+float clip_mask(float2 p) {
+  float mask = 1.0;
+  for (uint i = 0u; i < clip_count; ++i) {
+    mask *= saturate(0.5 - distance_to_rect(p, clip_rect[i], clip_radii[i]));
+  }
+  return mask;
+}
+float4 unpack_rgba(uint c) {
+  return float4(float(c & 255u), float((c >> 8) & 255u),
+                float((c >> 16) & 255u), float(c >> 24)) / 255.0;
+}
+float linear_ch(float c) {
+  return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+float3 linear_rgb(float3 c) {
+  return float3(linear_ch(c.r), linear_ch(c.g), linear_ch(c.b));
+}
+float4 premul(float4 c, float coverage) {
+  float a = c.a * coverage;
+  return float4(linear_rgb(c.rgb) * a, a);
+}
+float shadow_erf(float x) {
+  float ax = abs(x);
+  float t = 1.0 / (1.0 + 0.3275911 * ax);
+  float y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
+                   - 0.284496736) * t + 0.254829592) * t * exp(-ax * ax);
+  return x < 0.0 ? -y : y;
+}
+float4 ps_quad(Varying input) : SV_Target {
+  Instance q = instances[input.index];
+  float2 p = input.pos.xy;
+  float sd = distance_to_rect(p, q.rect, q.radii);
+  float body = saturate(0.5 - sd);
+  float inner = saturate(0.5 - sd - max(q.border_width, 0.0));
+  float4 c = premul(unpack_rgba(q.fill), inner) +
+             premul(unpack_rgba(q.border), max(0.0, body - inner));
+  if ((q.shadow >> 24) != 0u && body < 1.0) {
+    float sh = distance_to_rect(p - float2(q.shadow_dx, q.shadow_dy), q.rect, q.radii);
+    float cov = 1.0 - smoothstep(-0.5, 0.5, sh);
+    if (q.shadow_blur > 0.0) {
+      cov = saturate(0.5 * (1.0 - shadow_erf(sh / (1.41421356 * q.shadow_blur))));
+    }
+    c += premul(unpack_rgba(q.shadow), cov * (1.0 - body));
+  }
+  return c * clip_mask(p);
+}
+float2 atlas_uv(float2 p, Instance q) {
+  return lerp(q.uv.xy, q.uv.zw, saturate((p - q.rect.xy) / q.rect.zw));
+}
+float4 ps_glyph(Varying input) : SV_Target {
+  Instance q = instances[input.index];
+  float2 p = input.pos.xy;
+  float4 texel = image.Sample(linear_clamp, atlas_uv(p, q));
+  float opacity = q.opacity * clip_mask(p);
+  if (q.mode != 0u) {
+    return texel * opacity;
+  }
+  float4 fg = unpack_rgba(q.fill);
+  float3 rgb = linear_rgb(fg.rgb);
+  float gamma = lerp(0.46, 1.0, smoothstep(0.0, 0.5, dot(rgb, float3(0.2126, 0.7152, 0.0722))));
+  float a = pow(texel.r, gamma) * fg.a * opacity;
+  return float4(rgb * a, a);
+}
+float4 ps_icon(Varying input) : SV_Target {
+  Instance q = instances[input.index];
+  float2 p = input.pos.xy;
+  float coverage = image.Sample(linear_clamp, atlas_uv(p, q)).r;
+  return premul(unpack_rgba(q.fill), coverage * q.opacity * clip_mask(p));
+}
+float4 surface_tap(int2 xy, int2 limit) {
+  float4 c = image.Load(int3(clamp(xy, int2(0, 0), limit), 0));
+  return float4(c.rgb * c.a, c.a);
+}
+float4 sample_surface(float2 uv, Instance q) {
+  if ((q.mode & 256u) == 0u) {
+    return image.SampleLevel(linear_clamp, uv, 0.0);
+  }
+  float2 p = uv * q.tex_size - 0.5;
+  int2 base = int2(floor(p));
+  int2 limit = int2(q.tex_size) - 1;
+  float2 fraction = frac(p);
+  float4 a = lerp(surface_tap(base, limit), surface_tap(base + int2(1, 0), limit), fraction.x);
+  float4 b = lerp(surface_tap(base + int2(0, 1), limit),
+                  surface_tap(base + int2(1, 1), limit), fraction.x);
+  return lerp(a, b, fraction.y);
+}
+float4 ps_surface(Varying input) : SV_Target {
+  Instance q = instances[input.index];
+  float2 p = input.pos.xy;
+  float coverage = saturate(0.5 - distance_to_rect(p, q.rect, q.radii)) * clip_mask(p);
+  float2 local = p - q.rect.xy;
+  float4 fill = unpack_rgba(q.fill);
+  float2 uv = saturate(local / q.rect.zw);
+  if ((q.mode & 1u) != 0u) {
+    if (any(local < 0.0) || any(local >= q.tex_size)) {
+      return premul(fill, coverage);
+    }
+    uv = local / q.tex_size;
+  }
+  float4 c = sample_surface(uv, q);
+  float background_alpha = q.opacity > 1e-5 ? saturate(fill.a / q.opacity) : 0.0;
+  fill.a = background_alpha;
+  return (c + premul(fill, 1.0 - c.a)) * (q.opacity * coverage);
+}
+)hlsl";
+
+struct Target {
+  ComPtr<ID3D11Texture2D> texture;
+  ComPtr<ID3D11RenderTargetView> rtv;
+  uint32_t width = 0;
+  uint32_t height = 0;
+};
+
+struct Offscreen {
+  NbWinAppContext *app;
+  uint32_t generation;
+  Target target;
+  ComPtr<ID3D11Texture2D> staging;
+  bool accepted = false;
+};
+
+struct SurfaceSlot {
+  Target target;
+  ComPtr<ID3D11ShaderResourceView> srv;
+  ComPtr<ID3D11Query> completion;
+  bool in_flight = false;
+};
+
+struct SurfaceRing {
+  std::array<SurfaceSlot, 3> slots;
+  uint32_t storage = 0;
+  uint32_t backing = 1;
+  uint64_t revision = 1;
+  int32_t published = -1;
+  int32_t leased = -1;
+  uint32_t force_busy = 0;
+};
+
+struct Packet {
+  NbFrameHeader header{};
+  NbSidecarHeader sidecar{};
+  const uint8_t *commands = nullptr;
+  const uint8_t *quads = nullptr;
+  const uint8_t *entries = nullptr;
+};
+
+struct Batch {
+  ComPtr<ID3D11ShaderResourceView> view;
+  D3D11_RECT scissor{};
+  ClipUniform clip{};
+  uint32_t first = 0;
+  uint32_t count = 0;
+  Pipeline pipeline = Quad;
+};
+
+template <typename T> T read_wire(const void *bytes) {
+  T value;
+  std::memcpy(&value, bytes, sizeof(value));
+  return value;
+}
+
+template <typename T> T record(const uint8_t *bytes, uint32_t index) {
+  return read_wire<T>(bytes + static_cast<size_t>(index) * sizeof(T));
+}
+
+bool good_dimensions(uint32_t w, uint32_t h) {
+  return w > 0 && h > 0 && w <= kMaxTexture && h <= kMaxTexture;
+}
+
+bool valid_quad(const NbQuad &q) {
+  return q.reserved == 0 && std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.w) &&
+         std::isfinite(q.h) && std::isfinite(q.r_tl) && std::isfinite(q.r_tr) &&
+         std::isfinite(q.r_br) && std::isfinite(q.r_bl) && std::isfinite(q.border_width) &&
+         std::isfinite(q.shadow_blur) && std::isfinite(q.shadow_offset_x) &&
+         std::isfinite(q.shadow_offset_y);
+}
+
+int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, int32_t extra_len,
+                 Packet &packet) {
+  if (!base || base_len < static_cast<int32_t>(sizeof(NbFrameHeader))) {
+    return NB_SUBMIT_RETRY;
+  }
+  const auto h = read_wire<NbFrameHeader>(base);
+  const uint64_t cmd_end = sizeof(h) + uint64_t{h.cmd_count} * sizeof(NbCmdWire);
+  const uint64_t quad_offset = (cmd_end + 15U) & ~uint64_t{15};
+  const uint64_t total = quad_offset + uint64_t{h.quad_count} * sizeof(NbQuad);
+  if (h.magic != NB_FRAME_MAGIC || h.version != NB_FRAME_VERSION || (h.flags & ~1U) != 0 ||
+      !std::isfinite(h.scale_factor) || h.scale_factor <= 0.0f || h.cmd_offset != sizeof(h) ||
+      h.quad_offset != quad_offset || h.total_bytes != total ||
+      total != static_cast<uint64_t>(base_len) || h.aux_offset != 0 || h.aux_bytes != 0 ||
+      read_wire<uint64_t>(h.reserved) != 0) {
+    return NB_SUBMIT_RETRY;
+  }
+  for (size_t i = static_cast<size_t>(cmd_end); i < h.quad_offset; ++i) {
+    if (base[i] != 0) {
+      return NB_SUBMIT_RETRY;
+    }
+  }
+  packet.header = h;
+  packet.commands = base + h.cmd_offset;
+  packet.quads = base + h.quad_offset;
+  size_t depth = 0;
+  for (uint32_t i = 0; i < h.cmd_count; ++i) {
+    const auto cmd = record<NbCmdWire>(packet.commands, i);
+    switch (cmd.tag) {
+    case NB_CMD_PUSH_CLIP:
+      if ((cmd.w5 | cmd.w6 | cmd.w7) != 0 || depth == kMaxClipDepth) {
+        return NB_SUBMIT_RETRY;
+      }
+      ++depth;
+      break;
+    case NB_CMD_POP_CLIP:
+      if ((cmd.w1 | cmd.w2 | cmd.w3 | cmd.w4 | cmd.w5 | cmd.w6 | cmd.w7) != 0 || depth == 0) {
+        return NB_SUBMIT_RETRY;
+      }
+      --depth;
+      break;
+    case NB_CMD_DRAW_QUAD_RANGE:
+      if ((cmd.w3 | cmd.w4 | cmd.w5 | cmd.w6 | cmd.w7) != 0 ||
+          uint64_t{cmd.w1} + cmd.w2 > h.quad_count) {
+        return NB_SUBMIT_RETRY;
+      }
+      break;
+    case NB_CMD_DRAW_SHAPE:
+      if ((cmd.w7 >> 16) != 0 || !std::isfinite(read_wire<float>(&cmd.w4)) ||
+          !std::isfinite(read_wire<float>(&cmd.w5))) {
+        return NB_SUBMIT_RETRY;
+      }
+      break;
+    default:
+      return NB_SUBMIT_RETRY;
+    }
+  }
+  if (depth != 0) {
+    return NB_SUBMIT_RETRY;
+  }
+  for (uint32_t i = 0; i < h.quad_count; ++i) {
+    if (record<NbQuad>(packet.quads, i).reserved != 0) {
+      return NB_SUBMIT_RETRY;
+    }
+  }
+  if (extra_len != 0) {
+    if (!extra || extra_len < static_cast<int32_t>(sizeof(NbSidecarHeader))) {
+      return NB_SUBMIT_RETRY;
+    }
+    const auto sh = read_wire<NbSidecarHeader>(extra);
+    if (sh.magic != NB_SIDECAR_MAGIC) {
+      return NB_SUBMIT_RETRY;
+    }
+    if (sh.version != NB_SIDECAR_VERSION) {
+      return NB_SUBMIT_UNSUPPORTED_FEATURE;
+    }
+    const uint64_t bytes = sizeof(sh) + uint64_t{sh.entry_count} * sizeof(NbSidecarEntry);
+    if (sh.flags != 0 || sh.reserved != 0 || sh.frame_id != h.frame_id ||
+        sh.entry_count > h.cmd_count || sh.total_bytes != bytes ||
+        bytes != static_cast<uint64_t>(extra_len)) {
+      return NB_SUBMIT_RETRY;
+    }
+    if ((sh.required_caps & ~NB_CAP_ALL) != 0) {
+      return NB_SUBMIT_UNSUPPORTED_FEATURE;
+    }
+    packet.sidecar = sh;
+    packet.entries = extra + sizeof(sh);
+  }
+
+  if (!good_dimensions(h.viewport_w_px, h.viewport_h_px)) {
+    return NB_SUBMIT_RETRY;
+  }
+  for (uint32_t i = 0; i < h.quad_count; ++i) {
+    if (!valid_quad(record<NbQuad>(packet.quads, i))) {
+      return NB_SUBMIT_RETRY;
+    }
+  }
+  uint32_t entry_index = 0;
+  uint32_t caps = 0;
+  uint32_t rounded = 0;
+  bool clip_is_rounded[kMaxClipDepth]{};
+  uint64_t next_quad = 0;
+  const auto count = packet.sidecar.entry_count;
+  auto entry = count ? record<NbSidecarEntry>(packet.entries, 0) : NbSidecarEntry{};
+  for (uint32_t i = 0; i < h.cmd_count; ++i) {
+    const auto cmd = record<NbCmdWire>(packet.commands, i);
+    if (cmd.tag == NB_CMD_DRAW_QUAD_RANGE) {
+      if (cmd.w2 == 0 || cmd.w1 != next_quad) {
+        return NB_SUBMIT_RETRY;
+      }
+      next_quad += cmd.w2;
+    }
+    const bool has_entry = entry_index < count && entry.cmd_ordinal == i;
+    if (cmd.tag == NB_CMD_PUSH_CLIP) {
+      clip_is_rounded[depth++] = has_entry && entry.kind == NB_EXT_ROUNDED_CLIP;
+    } else if (cmd.tag == NB_CMD_POP_CLIP && clip_is_rounded[--depth]) {
+      --rounded;
+    }
+    if (!has_entry) {
+      continue;
+    }
+    switch (entry.kind) {
+    case NB_EXT_ROUNDED_CLIP: {
+      caps |= NB_CAP_ROUNDED_CLIP;
+      float p[8];
+      std::memcpy(p, entry.p, sizeof(p));
+      if (cmd.tag != NB_CMD_PUSH_CLIP || (entry.p[8] | entry.p[9]) != 0 ||
+          !std::all_of(p, p + 8, [](float x) { return std::isfinite(x); }) || p[2] <= 0.0f ||
+          p[3] <= 0.0f || *std::min_element(p + 4, p + 8) < 0.0f ||
+          *std::max_element(p + 4, p + 8) <= 0.0f) {
+        return NB_SUBMIT_RETRY;
+      }
+      if (++rounded > NB_MAX_ROUNDED_CLIP_DEPTH) {
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      }
+      break;
+    }
+    case NB_EXT_ICON_QUAD:
+    case NB_EXT_SURFACE_QUAD: {
+      const bool icon = entry.kind == NB_EXT_ICON_QUAD;
+      caps |= icon ? NB_CAP_R8_ICON_ATLAS : NB_CAP_OFFSCREEN_SURFACE;
+      if (cmd.tag != NB_CMD_DRAW_QUAD_RANGE || cmd.w2 != 1 || entry.p[0] == 0 ||
+          (entry.p[2] >> 16) != 0 || (!icon && (entry.p[1] == 0 || (entry.p[3] & ~0x101U) != 0))) {
+        return NB_SUBMIT_RETRY;
+      }
+      const auto q = record<NbQuad>(packet.quads, cmd.w1);
+      if (q.w <= 0.0f || q.h <= 0.0f ||
+          std::any_of(entry.p + (icon ? 3 : 4), entry.p + 10, [](uint32_t v) { return v != 0; })) {
+        return NB_SUBMIT_RETRY;
+      }
+      break;
+    }
+    default:
+      return NB_SUBMIT_UNSUPPORTED_FEATURE;
+    }
+    if (++entry_index < count) {
+      entry = record<NbSidecarEntry>(packet.entries, entry_index);
+      if (entry.cmd_ordinal <= i) {
+        return NB_SUBMIT_RETRY;
+      }
+    }
+  }
+  const bool icons = (caps & NB_CAP_R8_ICON_ATLAS) != 0;
+  return next_quad == h.quad_count && entry_index == count &&
+                 caps == packet.sidecar.required_caps && icons == (packet.sidecar.icon_epoch != 0)
+             ? NB_SUBMIT_ACCEPTED
+             : NB_SUBMIT_RETRY;
+}
+
+D3D11_RECT intersect_scissor(const D3D11_RECT &parent, const NbCmdWire &cmd) {
+  const auto x = read_wire<int32_t>(&cmd.w1);
+  const auto y = read_wire<int32_t>(&cmd.w2);
+  const auto w = read_wire<int32_t>(&cmd.w3);
+  const auto h = read_wire<int32_t>(&cmd.w4);
+  return {
+      static_cast<LONG>(std::clamp<int64_t>(x, parent.left, parent.right)),
+      static_cast<LONG>(std::clamp<int64_t>(y, parent.top, parent.bottom)),
+      static_cast<LONG>(
+          std::clamp<int64_t>(int64_t{x} + std::max(w, 0), parent.left, parent.right)),
+      static_cast<LONG>(
+          std::clamp<int64_t>(int64_t{y} + std::max(h, 0), parent.top, parent.bottom)),
+  };
+}
+
+float channel(uint32_t rgba, unsigned shift) {
+  return static_cast<float>((rgba >> shift) & 255U) / 255.0f;
+}
+
+float linear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
+
+void clear_color(ID3D11DeviceContext *context, ID3D11RenderTargetView *rtv, uint32_t rgba) {
+  const float a = channel(rgba, 24);
+  const float color[] = {
+      linear(channel(rgba, 0)) * a,
+      linear(channel(rgba, 8)) * a,
+      linear(channel(rgba, 16)) * a,
+      a,
+  };
+  context->ClearRenderTargetView(rtv, color);
+}
+
+bool compile(const char *entry, const char *target, ComPtr<ID3DBlob> &blob) {
+  ComPtr<ID3DBlob> errors;
+  const HRESULT hr =
+      D3DCompile(kShaders, sizeof(kShaders) - 1, "NativeBit D3D11", nullptr, nullptr, entry, target,
+                 D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS, 0,
+                 blob.GetAddressOf(), errors.GetAddressOf());
+  if (FAILED(hr) && errors) {
+    std::fputs(static_cast<const char *>(errors->GetBufferPointer()), stderr);
+  }
+  return SUCCEEDED(hr);
+}
+
+D3D11_TEXTURE2D_DESC texture_desc(uint32_t w, uint32_t h) {
+  D3D11_TEXTURE2D_DESC desc{};
+  desc.Width = w;
+  desc.Height = h;
+  desc.MipLevels = 1;
+  desc.ArraySize = 1;
+  desc.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
+  desc.SampleDesc.Count = 1;
+  return desc;
+}
+
+HRESULT make_rtv(ID3D11Device *device, Target &target) {
+  D3D11_RENDER_TARGET_VIEW_DESC desc{};
+  desc.Format = kColor;
+  desc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+  return device->CreateRenderTargetView(target.texture.Get(), &desc, target.rtv.GetAddressOf());
+}
+
+HRESULT make_target(ID3D11Device *device, uint32_t w, uint32_t h, UINT bind, Target &target) {
+  auto desc = texture_desc(w, h);
+  desc.BindFlags = bind | D3D11_BIND_RENDER_TARGET;
+  HRESULT hr = device->CreateTexture2D(&desc, nullptr, target.texture.GetAddressOf());
+  if (SUCCEEDED(hr)) {
+    hr = make_rtv(device, target);
+  }
+  if (SUCCEEDED(hr)) {
+    target.width = w;
+    target.height = h;
+  }
+  return hr;
+}
+
+NbWinAppContext *app_from(int64_t handle) {
+  return reinterpret_cast<NbWinAppContext *>(static_cast<intptr_t>(handle));
+}
+
+Offscreen *offscreen_from(int64_t handle) {
+  return reinterpret_cast<Offscreen *>(static_cast<intptr_t>(handle));
+}
+
+} // namespace
+
+struct NbWinD3D11State {
+  ComPtr<ID3D11Device> device;
+  ComPtr<ID3D11DeviceContext> context;
+  ComPtr<ID3D11VertexShader> vertex;
+  std::array<ComPtr<ID3D11PixelShader>, PipelineCount> pixels;
+  ComPtr<ID3D11SamplerState> sampler;
+  ComPtr<ID3D11BlendState> blend;
+  ComPtr<ID3D11RasterizerState> rasterizer;
+  ComPtr<ID3D11Buffer> draw_uniform;
+  ComPtr<ID3D11Buffer> clip_uniform;
+  ComPtr<ID3D11Buffer> instance_buffer;
+  ComPtr<ID3D11ShaderResourceView> instance_view;
+  UINT instance_capacity = 0;
+  std::unordered_map<uint32_t, SurfaceRing> surfaces;
+  uint32_t next_surface_id = 1;
+  bool warp = false;
+  bool lost = false;
+};
+
+struct NbWinSwapchainState {
+  ComPtr<IDXGISwapChain1> swap;
+  Target target;
+  uint32_t generation = 0;
+  bool resize = false;
+};
+
+namespace {
+
+bool make_pipelines(NbWinD3D11State &d) {
+  ComPtr<ID3DBlob> code;
+  if (!compile("vs_main", "vs_5_0", code) ||
+      FAILED(d.device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
+                                          d.vertex.GetAddressOf()))) {
+    return false;
+  }
+  const char *const entries[] = {"ps_quad", "ps_glyph", "ps_icon", "ps_surface"};
+  for (unsigned i = 0; i < PipelineCount; ++i) {
+    code.Reset();
+    if (!compile(entries[i], "ps_5_0", code) ||
+        FAILED(d.device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
+                                           d.pixels[i].GetAddressOf()))) {
+      return false;
+    }
+  }
+  D3D11_BLEND_DESC blend{};
+  auto &rt = blend.RenderTarget[0];
+  rt.BlendEnable = TRUE;
+  rt.SrcBlend = D3D11_BLEND_ONE;
+  rt.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+  rt.BlendOp = D3D11_BLEND_OP_ADD;
+  rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+  rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+  rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+  rt.RenderTargetWriteMask = static_cast<UINT8>(D3D11_COLOR_WRITE_ENABLE_ALL);
+  D3D11_RASTERIZER_DESC raster{};
+  raster.FillMode = D3D11_FILL_SOLID;
+  raster.CullMode = D3D11_CULL_NONE;
+  raster.DepthClipEnable = TRUE;
+  raster.ScissorEnable = TRUE;
+  D3D11_SAMPLER_DESC sampler{};
+  sampler.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+  sampler.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+  sampler.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+  sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+  sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
+  sampler.MaxAnisotropy = 1;
+  sampler.MaxLOD = D3D11_FLOAT32_MAX;
+  D3D11_BUFFER_DESC constant{};
+  constant.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+  constant.ByteWidth = static_cast<UINT>(sizeof(DrawUniform));
+  if (FAILED(d.device->CreateBlendState(&blend, d.blend.GetAddressOf())) ||
+      FAILED(d.device->CreateRasterizerState(&raster, d.rasterizer.GetAddressOf())) ||
+      FAILED(d.device->CreateSamplerState(&sampler, d.sampler.GetAddressOf())) ||
+      FAILED(d.device->CreateBuffer(&constant, nullptr, d.draw_uniform.GetAddressOf()))) {
+    return false;
+  }
+  constant.ByteWidth = static_cast<UINT>(sizeof(ClipUniform));
+  return SUCCEEDED(d.device->CreateBuffer(&constant, nullptr, d.clip_uniform.GetAddressOf()));
+}
+
+bool make_device(NbWinD3D11State &state, bool warp) {
+  const auto driver = warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE;
+  constexpr auto level = D3D_FEATURE_LEVEL_11_0;
+  state.warp = warp;
+  return SUCCEEDED(D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                     &level, 1, D3D11_SDK_VERSION, state.device.GetAddressOf(),
+                                     nullptr, state.context.GetAddressOf()));
+}
+
+bool mark_device_result(NbWinAppContext *app, HRESULT hr) {
+  auto &d = *app->d3d;
+  if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
+      FAILED(d.device->GetDeviceRemovedReason())) {
+    if (!d.lost) {
+      d.lost = true;
+      ++app->device_gen;
+      d.context->ClearState();
+      d.surfaces.clear();
+      nb_win_dwrite_on_device_reset(app);
+    }
+    return false;
+  }
+  return SUCCEEDED(hr) && !d.lost;
+}
+
+SurfaceRing *find_surface(NbWinAppContext *app, uint32_t id, uint32_t gen) {
+  if (!app->d3d || app->d3d->lost || gen != app->device_gen.load()) {
+    return nullptr;
+  }
+  const auto it = app->d3d->surfaces.find(id);
+  return it == app->d3d->surfaces.end() ? nullptr : &it->second;
+}
+
+HRESULT make_surface_ring(ID3D11Device *device, uint32_t w, uint32_t h, SurfaceRing &ring) {
+  D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+  srv.Format = kColor;
+  srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+  srv.Texture2D.MipLevels = 1;
+  const D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0};
+  for (auto &slot : ring.slots) {
+    HRESULT hr = make_target(device, w, h, D3D11_BIND_SHADER_RESOURCE, slot.target);
+    if (SUCCEEDED(hr)) {
+      hr = device->CreateShaderResourceView(slot.target.texture.Get(), &srv,
+                                            slot.srv.GetAddressOf());
+    }
+    if (SUCCEEDED(hr)) {
+      hr = device->CreateQuery(&query, slot.completion.GetAddressOf());
+    }
+    if (FAILED(hr)) {
+      return hr;
+    }
+  }
+  return S_OK;
+}
+
+void end_slot(ID3D11DeviceContext *context, SurfaceSlot &slot) {
+  context->End(slot.completion.Get());
+  slot.in_flight = true;
+}
+
+bool slot_busy(ID3D11DeviceContext *context, SurfaceSlot &slot) {
+  if (slot.in_flight &&
+      context->GetData(slot.completion.Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
+    slot.in_flight = false;
+  }
+  return slot.in_flight;
+}
+
+int32_t lease_slot(ID3D11DeviceContext *context, SurfaceRing &ring) {
+  for (int32_t i = 0; i < static_cast<int32_t>(ring.slots.size()); ++i) {
+    if (i != ring.published && i != ring.leased &&
+        (ring.force_busy & (1U << static_cast<unsigned>(i))) == 0 &&
+        !slot_busy(context, ring.slots[static_cast<size_t>(i)])) {
+      ring.leased = i;
+      return i;
+    }
+  }
+  // Keep DONOTFLUSH polling live even when no window is presenting.
+  context->Flush();
+  return -1;
+}
+
+float opacity(uint32_t value) { return static_cast<float>(value) / 65535.0f; }
+
+void append_atlas(std::vector<DrawInstance> &draws, const NbWinAtlasQuad &atlas, uint32_t color,
+                  float alpha, const NbQuad *icon_rect) {
+  DrawInstance draw{};
+  if (icon_rect) {
+    draw.quad = *icon_rect;
+  } else {
+    draw.quad.x = atlas.rect[0];
+    draw.quad.y = atlas.rect[1];
+    draw.quad.w = atlas.rect[2];
+    draw.quad.h = atlas.rect[3];
+  }
+  draw.quad.fill_rgba = color;
+  draw.opacity = alpha;
+  draw.mode = atlas.color ? 1U : 0U;
+  std::copy_n(atlas.uv, 4, draw.uv);
+  draws.push_back(draw);
+}
+
+int32_t preflight(NbWinAppContext *app, const Packet &p) {
+  for (uint32_t i = 0; i < p.header.cmd_count; ++i) {
+    const auto cmd = record<NbCmdWire>(p.commands, i);
+    if (cmd.tag == NB_CMD_DRAW_SHAPE) {
+      const auto status = nb_win_dwrite_check_shape(app, cmd);
+      if (status != NB_SUBMIT_ACCEPTED) {
+        return status;
+      }
+    }
+  }
+  for (uint32_t i = 0; i < p.sidecar.entry_count; ++i) {
+    const auto e = record<NbSidecarEntry>(p.entries, i);
+    if (e.kind == NB_EXT_ICON_QUAD) {
+      const auto status = nb_win_dwrite_check_icon(app, e.p[0], p.sidecar.icon_epoch);
+      if (status != NB_SUBMIT_ACCEPTED) {
+        return status;
+      }
+    }
+  }
+  return NB_SUBMIT_ACCEPTED;
+}
+
+struct FrameDraws {
+  std::vector<DrawInstance> instances;
+  std::vector<Batch> batches;
+  std::vector<SurfaceSlot *> sampled_slots;
+};
+
+void batch_draw(FrameDraws &frame, size_t first, Pipeline pipeline,
+                const ComPtr<ID3D11ShaderResourceView> &view, const D3D11_RECT &scissor,
+                const ClipUniform &clip) {
+  if (frame.instances.size() == first) {
+    return;
+  }
+  const auto count = static_cast<uint32_t>(frame.instances.size() - first);
+  if (!frame.batches.empty()) {
+    auto &last = frame.batches.back();
+    const auto clip_bytes = 16U + static_cast<size_t>(clip.count) * sizeof(clip.rect[0]);
+    if (last.pipeline == pipeline && last.view.Get() == view.Get() &&
+        std::memcmp(&last.scissor, &scissor, sizeof(scissor)) == 0 &&
+        std::memcmp(&last.clip, &clip, clip_bytes) == 0 &&
+        std::memcmp(last.clip.radii, clip.radii, clip_bytes - 16U) == 0) {
+      last.count += count;
+      return;
+    }
+  }
+  frame.batches.push_back({view, scissor, clip, static_cast<uint32_t>(first), count, pipeline});
+}
+
+bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame) {
+  auto &d = *app->d3d;
+  D3D11_RECT scissors[kMaxClipDepth + 1]{
+      {0, 0, static_cast<LONG>(p.header.viewport_w_px), static_cast<LONG>(p.header.viewport_h_px)}};
+  uint32_t rounded_at_depth[kMaxClipDepth + 1]{};
+  size_t depth = 0;
+  ClipUniform clip{};
+  uint32_t ei = 0;
+  std::vector<NbWinAtlasQuad> glyphs;
+  for (uint32_t i = 0; i < p.header.cmd_count; ++i) {
+    const auto cmd = record<NbCmdWire>(p.commands, i);
+    NbSidecarEntry e{};
+    if (ei < p.sidecar.entry_count) {
+      const auto next = record<NbSidecarEntry>(p.entries, ei);
+      if (next.cmd_ordinal == i) {
+        e = next;
+        ++ei;
+      }
+    }
+    if (cmd.tag == NB_CMD_PUSH_CLIP) {
+      scissors[depth + 1] = intersect_scissor(scissors[depth], cmd);
+      if (e.kind == NB_EXT_ROUNDED_CLIP) {
+        std::memcpy(clip.rect[clip.count], e.p, sizeof(clip.rect[0]));
+        std::memcpy(clip.radii[clip.count], e.p + 4, sizeof(clip.radii[0]));
+        ++clip.count;
+      }
+      rounded_at_depth[++depth] = clip.count;
+      continue;
+    }
+    if (cmd.tag == NB_CMD_POP_CLIP) {
+      clip.count = rounded_at_depth[--depth];
+      continue;
+    }
+    const auto &scissor = scissors[depth];
+    if (scissor.left == scissor.right || scissor.top == scissor.bottom) {
+      continue;
+    }
+    const size_t first = frame.instances.size();
+    if (cmd.tag == NB_CMD_DRAW_SHAPE) {
+      glyphs.clear();
+      if (!nb_win_dwrite_shape_quads(app, d.device.Get(), d.context.Get(), cmd,
+                                     p.header.scale_factor, glyphs)) {
+        return false;
+      }
+      for (const auto &g : glyphs) {
+        const size_t position = frame.instances.size();
+        append_atlas(frame.instances, g, cmd.w6, opacity(cmd.w7), nullptr);
+        batch_draw(frame, position, Glyph, g.view, scissor, clip);
+      }
+      continue;
+    }
+    if (e.kind == NB_EXT_ICON_QUAD) {
+      NbWinAtlasQuad atlas;
+      if (!nb_win_dwrite_icon_quad(app, d.device.Get(), d.context.Get(), e.p[0], atlas)) {
+        return false;
+      }
+      const auto q = record<NbQuad>(p.quads, cmd.w1);
+      append_atlas(frame.instances, atlas, e.p[1], opacity(e.p[2]), &q);
+      batch_draw(frame, first, Icon, atlas.view, scissor, clip);
+      continue;
+    }
+    if (e.kind == NB_EXT_SURFACE_QUAD) {
+      auto *ring = find_surface(app, e.p[0], e.p[1]);
+      if (ring && ring->published >= 0) {
+        auto &slot = ring->slots[static_cast<size_t>(ring->published)];
+        DrawInstance draw{};
+        draw.quad = record<NbQuad>(p.quads, cmd.w1);
+        draw.texture_size[0] = static_cast<float>(slot.target.width);
+        draw.texture_size[1] = static_cast<float>(slot.target.height);
+        draw.opacity = opacity(e.p[2]);
+        draw.mode = e.p[3];
+        frame.instances.push_back(draw);
+        batch_draw(frame, first, Surface, slot.srv, scissor, clip);
+        frame.sampled_slots.push_back(&slot);
+        continue;
+      }
+    }
+    for (uint32_t q = cmd.w1; q < cmd.w1 + cmd.w2; ++q) {
+      DrawInstance draw{};
+      draw.quad = record<NbQuad>(p.quads, q);
+      if (draw.quad.w > 0.0f && draw.quad.h > 0.0f) {
+        frame.instances.push_back(draw);
+      }
+    }
+    batch_draw(frame, first, Quad, {}, scissor, clip);
+  }
+  return true;
+}
+
+HRESULT upload_instances(NbWinD3D11State &d, const std::vector<DrawInstance> &instances) {
+  if (instances.empty()) {
+    return S_OK;
+  }
+  constexpr UINT stride = static_cast<UINT>(sizeof(DrawInstance));
+  constexpr UINT max_capacity = (1U << 27U) / stride;
+  if (instances.size() > max_capacity) {
+    return E_OUTOFMEMORY;
+  }
+  const UINT count = static_cast<UINT>(instances.size());
+  if (d.instance_capacity < count) {
+    const UINT capacity =
+        std::max(count, std::max(256U, std::min(d.instance_capacity * 2U, max_capacity)));
+    D3D11_BUFFER_DESC buffer{};
+    buffer.ByteWidth = capacity * stride;
+    buffer.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    buffer.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    buffer.StructureByteStride = stride;
+    ComPtr<ID3D11Buffer> next;
+    HRESULT hr = d.device->CreateBuffer(&buffer, nullptr, next.GetAddressOf());
+    if (FAILED(hr)) {
+      return hr;
+    }
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+    srv.Buffer.NumElements = capacity;
+    ComPtr<ID3D11ShaderResourceView> view;
+    hr = d.device->CreateShaderResourceView(next.Get(), &srv, view.GetAddressOf());
+    if (FAILED(hr)) {
+      return hr;
+    }
+    d.instance_buffer = std::move(next);
+    d.instance_view = std::move(view);
+    d.instance_capacity = capacity;
+  }
+  D3D11_BOX box{0, 0, 0, count * stride, 1, 1};
+  d.context->UpdateSubresource(d.instance_buffer.Get(), 0, &box, instances.data(), 0, 0);
+  return S_OK;
+}
+
+int32_t render(NbWinAppContext *app, const Target &target, const Packet &p) {
+  auto &d = *app->d3d;
+  const int32_t status = preflight(app, p);
+  if (status != NB_SUBMIT_ACCEPTED) {
+    return status;
+  }
+  FrameDraws frame;
+  if (!prepare_draws(app, p, frame)) {
+    mark_device_result(app, E_FAIL);
+    return NB_SUBMIT_RETRY;
+  }
+  if (!mark_device_result(app, upload_instances(d, frame.instances))) {
+    return NB_SUBMIT_RETRY;
+  }
+  auto *ctx = d.context.Get();
+  auto *rtv = target.rtv.Get();
+  clear_color(ctx, rtv, p.header.clear_rgba);
+  if (!frame.batches.empty()) {
+    const float w = static_cast<float>(target.width);
+    const float h = static_cast<float>(target.height);
+    const D3D11_VIEWPORT viewport{0.0f, 0.0f, w, h, 0.0f, 1.0f};
+    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    ctx->OMSetBlendState(d.blend.Get(), nullptr, UINT_MAX);
+    ctx->RSSetState(d.rasterizer.Get());
+    ctx->RSSetViewports(1, &viewport);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ctx->VSSetShader(d.vertex.Get(), nullptr, 0);
+    auto *sampler = d.sampler.Get();
+    ctx->PSSetSamplers(0, 1, &sampler);
+    ID3D11Buffer *const buffers[]{d.draw_uniform.Get(), d.clip_uniform.Get()};
+    ctx->VSSetConstantBuffers(0, 1, buffers);
+    ctx->PSSetConstantBuffers(0, 2, buffers);
+    auto *instance_view = d.instance_view.Get();
+    ctx->VSSetShaderResources(0, 1, &instance_view);
+    for (const auto &batch : frame.batches) {
+      const DrawUniform u{w, h, batch.first, batch.pipeline};
+      ctx->UpdateSubresource(d.draw_uniform.Get(), 0, nullptr, &u, 0, 0);
+      ctx->UpdateSubresource(d.clip_uniform.Get(), 0, nullptr, &batch.clip, 0, 0);
+      ctx->RSSetScissorRects(1, &batch.scissor);
+      ctx->PSSetShader(d.pixels[batch.pipeline].Get(), nullptr, 0);
+      ID3D11ShaderResourceView *const views[]{instance_view, batch.view.Get()};
+      ctx->PSSetShaderResources(0, 2, views);
+      ctx->DrawInstanced(4, batch.count, 0, 0);
+    }
+    ID3D11ShaderResourceView *const no_views[]{nullptr, nullptr};
+    ctx->PSSetShaderResources(0, 2, no_views);
+    ctx->VSSetShaderResources(0, 1, no_views);
+    ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    std::sort(frame.sampled_slots.begin(), frame.sampled_slots.end(), std::less<SurfaceSlot *>{});
+    const auto end = std::unique(frame.sampled_slots.begin(), frame.sampled_slots.end());
+    for (auto it = frame.sampled_slots.begin(); it != end; ++it) {
+      end_slot(ctx, **it);
+    }
+  }
+  return mark_device_result(app, S_OK) ? NB_SUBMIT_ACCEPTED : NB_SUBMIT_RETRY;
+}
+
+int64_t create_app(bool warp) {
+  auto app = std::make_unique<NbWinAppContext>();
+  app->ui_thread_id = GetCurrentThreadId();
+  app->force_warp = warp;
+  if (!nb_win_d3d11_init(app.get(), warp)) {
+    return 0;
+  }
+  if (!nb_win_dwrite_init(app.get())) {
+    nb_win_d3d11_shutdown(app.get());
+    return 0;
+  }
+  nb_win_ledger_init(app.get());
+  return static_cast<int64_t>(reinterpret_cast<intptr_t>(app.release()));
+}
+
+bool offscreen_valid(const Offscreen &off) {
+  return off.app->d3d && !off.app->d3d->lost && off.generation == off.app->device_gen.load();
+}
+
+bool map_offscreen(Offscreen &off, D3D11_MAPPED_SUBRESOURCE &mapped) {
+  if (!offscreen_valid(off) || !off.accepted) {
+    return false;
+  }
+  auto &d = *off.app->d3d;
+  d.context->CopyResource(off.staging.Get(), off.target.texture.Get());
+  const HRESULT hr = d.context->Map(off.staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+  if (FAILED(hr)) {
+    mark_device_result(off.app, hr);
+    return false;
+  }
+  return true;
+}
+
+uint8_t straight_channel(uint8_t color, uint8_t alpha) {
+  if (alpha == 0 || alpha == 255) {
+    return alpha == 0 ? uint8_t{0} : color;
+  }
+  const float linear_straight = std::min(1.0f, linear(static_cast<float>(color) / 255.0f) * 255.0f /
+                                                   static_cast<float>(alpha));
+  const float srgb = linear_straight <= 0.0031308f
+                         ? linear_straight * 12.92f
+                         : 1.055f * std::pow(linear_straight, 1.0f / 2.4f) - 0.055f;
+  return static_cast<uint8_t>(std::lround(srgb * 255.0f));
+}
+
+struct ComApartment {
+  HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  ~ComApartment() {
+    if (SUCCEEDED(result)) {
+      CoUninitialize();
+    }
+  }
+};
+
+HRESULT swap_target(ID3D11Device *device, NbWinSwapchainState &state, uint32_t w, uint32_t h) {
+  if (!state.target.rtv) {
+    Target next{};
+    HRESULT hr = state.swap->GetBuffer(0, IID_PPV_ARGS(next.texture.GetAddressOf()));
+    if (SUCCEEDED(hr)) {
+      hr = make_rtv(device, next);
+    }
+    if (FAILED(hr)) {
+      return hr;
+    }
+    next.width = w;
+    next.height = h;
+    state.target = std::move(next);
+  }
+  return S_OK;
+}
+
+HRESULT make_swapchain(ID3D11Device *device, HWND hwnd, uint32_t w, uint32_t h,
+                       ComPtr<IDXGISwapChain1> &swap) {
+  ComPtr<IDXGIDevice> dxgi;
+  HRESULT hr = device->QueryInterface(IID_PPV_ARGS(dxgi.GetAddressOf()));
+  ComPtr<IDXGIAdapter> adapter;
+  if (SUCCEEDED(hr)) {
+    hr = dxgi->GetAdapter(adapter.GetAddressOf());
+  }
+  ComPtr<IDXGIFactory2> factory;
+  if (SUCCEEDED(hr)) {
+    hr = adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf()));
+  }
+  if (FAILED(hr)) {
+    return hr;
+  }
+  DXGI_SWAP_CHAIN_DESC1 desc{};
+  desc.Width = w;
+  desc.Height = h;
+  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  desc.SampleDesc.Count = 1;
+  desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+  desc.BufferCount = 2;
+  desc.Scaling = DXGI_SCALING_STRETCH;
+  desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+  desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+  hr = factory->CreateSwapChainForHwnd(device, hwnd, &desc, nullptr, nullptr, swap.GetAddressOf());
+  if (SUCCEEDED(hr)) {
+    hr = factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+  }
+  return hr;
+}
+
+// The STA owns window lifetime. DXGI can enter the window procedure during swapchain creation.
+bool ensure_swapchain(NbWinWindowContext *win, uint32_t w, uint32_t h) {
+  auto *app = win->app;
+  auto &state = *win->swapchain;
+  ComPtr<ID3D11Device> device;
+  uint32_t gen = 0;
+  {
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    if (!app->d3d || app->d3d->lost) {
+      return false;
+    }
+    gen = app->device_gen.load();
+    if (state.generation != gen) {
+      ComPtr<ID3D11Device> stale_device;
+      if (state.swap) {
+        state.swap->GetDevice(IID_PPV_ARGS(stale_device.GetAddressOf()));
+      }
+      state = {};
+      state.generation = gen;
+      if (stale_device) {
+        // Flip-model destruction can be deferred until the owning context flushes.
+        ComPtr<ID3D11DeviceContext> stale_context;
+        stale_device->GetImmediateContext(stale_context.GetAddressOf());
+        stale_context->Flush();
+      }
+    }
+    if (win->is_logical_test || state.swap) {
+      return true;
+    }
+    device = app->d3d->device;
+  }
+  if (!win->hwnd) {
+    return false;
+  }
+  ComPtr<IDXGISwapChain1> swap;
+  const HRESULT hr = make_swapchain(device.Get(), win->hwnd, w, h, swap);
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  if (gen != app->device_gen.load() || !mark_device_result(app, hr)) {
+    return false;
+  }
+  state.swap = std::move(swap);
+  return true;
+}
+
+} // namespace
+
+bool nb_win_d3d11_init(NbWinAppContext *app, bool force_warp) {
+  auto state = std::make_unique<NbWinD3D11State>();
+  if (!force_warp && !make_device(*state, false)) {
+    state = std::make_unique<NbWinD3D11State>();
+    force_warp = true;
+  }
+  if ((force_warp && !make_device(*state, true)) || !make_pipelines(*state)) {
+    return false;
+  }
+  app->d3d = state.release();
+  return true;
+}
+
+void nb_win_d3d11_shutdown(NbWinAppContext *app) {
+  if (app->d3d) {
+    app->d3d->context->ClearState();
+    app->d3d->context->Flush();
+    delete app->d3d;
+    app->d3d = nullptr;
+  }
+}
+
+int64_t nb_host_app_create(void) { return create_app(false); }
+
+int64_t nb_host_app_create_warp(void) { return create_app(true); }
+
+void nb_host_app_destroy(int64_t app_handle) {
+  auto *app = app_from(app_handle);
+  if (app) {
+    nb_win_window_cleanup_all_on_app_destroy(app);
+    nb_win_ledger_shutdown(app);
+    nb_win_dwrite_shutdown(app);
+    nb_win_d3d11_shutdown(app);
+    delete app;
+  }
+}
+
+uint32_t nb_host_app_caps(int64_t app_handle) {
+  auto *app = app_from(app_handle);
+  if (!app) {
+    return NB_CAP_NONE;
+  }
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  return app->d3d && mark_device_result(app, S_OK) ? NB_CAP_ALL : NB_CAP_NONE;
+}
+
+int32_t nb_host_app_d3d11_available(int64_t app_handle) {
+  return nb_host_app_caps(app_handle) == NB_CAP_ALL ? 1 : 0;
+}
+
+int32_t nb_host_app_is_warp(int64_t app_handle) {
+  auto *app = app_from(app_handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  return app->d3d && app->d3d->warp ? 1 : 0;
+}
+
+uint32_t nb_host_app_device_gen(int64_t app_handle) {
+  auto *app = app_from(app_handle);
+  return app ? app->device_gen.load() : 0U;
+}
+
+int32_t nb_host_app_simulate_device_lost(int64_t app_handle) {
+  auto *app = app_from(app_handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  if (!app->d3d) {
+    return 0;
+  }
+  mark_device_result(app, DXGI_ERROR_DEVICE_REMOVED);
+  return 1;
+}
+
+int32_t nb_host_app_recover_device(int64_t app_handle) {
+  auto *app = app_from(app_handle);
+  if (!app) {
+    return 0;
+  }
+  {
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    if (app->d3d && mark_device_result(app, S_OK)) {
+      return 1;
+    }
+    std::unique_ptr<NbWinD3D11State> old(app->d3d);
+    app->d3d = nullptr;
+    if (!nb_win_d3d11_init(app, app->force_warp)) {
+      app->d3d = old.release();
+      return 0;
+    }
+    if (old) {
+      app->d3d->next_surface_id = old->next_surface_id;
+    }
+  }
+  nb_win_window_notify_surface_changed(app);
+  return 1;
+}
+
+int64_t nb_host_offscreen_create(int64_t app_handle, int32_t w, int32_t h) {
+  auto *app = app_from(app_handle);
+  if (!app || w <= 0 || h <= 0 ||
+      !good_dimensions(static_cast<uint32_t>(w), static_cast<uint32_t>(h))) {
+    return 0;
+  }
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  if (!app->d3d || !mark_device_result(app, S_OK)) {
+    return 0;
+  }
+  auto off = std::make_unique<Offscreen>();
+  off->app = app;
+  off->generation = app->device_gen.load();
+  const auto width = static_cast<uint32_t>(w);
+  const auto height = static_cast<uint32_t>(h);
+  auto *device = app->d3d->device.Get();
+  if (!mark_device_result(app, make_target(device, width, height, 0, off->target))) {
+    return 0;
+  }
+  auto desc = texture_desc(width, height);
+  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  desc.Usage = D3D11_USAGE_STAGING;
+  desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  if (!mark_device_result(app,
+                          device->CreateTexture2D(&desc, nullptr, off->staging.GetAddressOf()))) {
+    return 0;
+  }
+  return static_cast<int64_t>(reinterpret_cast<intptr_t>(off.release()));
+}
+
+void nb_host_offscreen_destroy(int64_t target_handle) { delete offscreen_from(target_handle); }
+
+int32_t nb_host_offscreen_submit_ext(int64_t target_handle, const uint8_t *base, int32_t base_len,
+                                     const uint8_t *extra, int32_t extra_len) {
+  auto *off = offscreen_from(target_handle);
+  if (!off) {
+    return NB_SUBMIT_RETRY;
+  }
+  Packet p{};
+  const auto status = validate(base, base_len, extra, extra_len, p);
+  if (status != NB_SUBMIT_ACCEPTED) {
+    return status;
+  }
+  NbWinSrwWriteGuard lock(&off->app->render_lock);
+  if (!offscreen_valid(*off)) {
+    return NB_SUBMIT_RETRY;
+  }
+  if (p.header.viewport_w_px != off->target.width || p.header.viewport_h_px != off->target.height) {
+    return NB_SUBMIT_NEED_FULL;
+  }
+  const auto result = render(off->app, off->target, p);
+  if (result == NB_SUBMIT_ACCEPTED) {
+    off->accepted = true;
+  }
+  return result;
+}
+
+int32_t nb_host_offscreen_submit(int64_t target_handle, const uint8_t *base, int32_t base_len) {
+  return nb_host_offscreen_submit_ext(target_handle, base, base_len, nullptr, 0);
+}
+
+uint32_t nb_host_offscreen_read_pixel(int64_t target_handle, int32_t x, int32_t y) {
+  auto *off = offscreen_from(target_handle);
+  if (!off || x < 0 || y < 0 || static_cast<uint32_t>(x) >= off->target.width ||
+      static_cast<uint32_t>(y) >= off->target.height) {
+    return 0;
+  }
+  NbWinSrwWriteGuard lock(&off->app->render_lock);
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  if (!map_offscreen(*off, mapped)) {
+    return 0;
+  }
+  const auto *p = static_cast<const uint8_t *>(mapped.pData) +
+                  static_cast<size_t>(y) * mapped.RowPitch + static_cast<size_t>(x) * 4U;
+  const uint32_t rgba =
+      uint32_t{p[2]} | (uint32_t{p[1]} << 8U) | (uint32_t{p[0]} << 16U) | (uint32_t{p[3]} << 24U);
+  off->app->d3d->context->Unmap(off->staging.Get(), 0);
+  return rgba;
+}
+
+int32_t nb_host_offscreen_read_rgba(int64_t target_handle, uint8_t *out, int32_t capacity) {
+  auto *off = offscreen_from(target_handle);
+  if (!off || !out || capacity <= 0) {
+    return 0;
+  }
+  const size_t stride = static_cast<size_t>(off->target.width) * 4U;
+  const size_t total = stride * off->target.height;
+  if (total > static_cast<size_t>(capacity)) {
+    return 0;
+  }
+  NbWinSrwWriteGuard lock(&off->app->render_lock);
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  if (!map_offscreen(*off, mapped)) {
+    return 0;
+  }
+  for (size_t y = 0; y < off->target.height; ++y) {
+    const auto *row = static_cast<const uint8_t *>(mapped.pData) + y * mapped.RowPitch;
+    for (size_t x = 0; x < stride; x += 4) {
+      auto *p = out + y * stride + x;
+      p[0] = row[x + 2];
+      p[1] = row[x + 1];
+      p[2] = row[x];
+      p[3] = row[x + 3];
+    }
+  }
+  off->app->d3d->context->Unmap(off->staging.Get(), 0);
+  return static_cast<int32_t>(total);
+}
+
+int32_t nb_host_offscreen_save_png(int64_t target_handle, const uint8_t *path, int32_t path_len) {
+  auto *off = offscreen_from(target_handle);
+  if (!off || !path || path_len <= 0 || std::memchr(path, 0, static_cast<size_t>(path_len))) {
+    return 0;
+  }
+  const auto *utf8 = reinterpret_cast<const char *>(path);
+  const int chars = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, path_len, nullptr, 0);
+  if (chars <= 0) {
+    return 0;
+  }
+  std::wstring filename(static_cast<size_t>(chars), L'\0');
+  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, path_len, filename.data(), chars) !=
+      chars) {
+    return 0;
+  }
+  const UINT stride = off->target.width * 4U;
+  const UINT bytes = stride * off->target.height;
+  std::vector<uint8_t> pixels(bytes);
+  if (nb_host_offscreen_read_rgba(target_handle, pixels.data(), static_cast<int32_t>(bytes)) == 0) {
+    return 0;
+  }
+  for (size_t i = 0; i < pixels.size(); i += 4) {
+    for (size_t c = 0; c < 3; ++c) {
+      pixels[i + c] = straight_channel(pixels[i + c], pixels[i + 3]);
+    }
+    std::swap(pixels[i], pixels[i + 2]);
+  }
+
+  ComApartment apartment;
+  if (FAILED(apartment.result) && apartment.result != RPC_E_CHANGED_MODE) {
+    return 0;
+  }
+  ComPtr<IWICImagingFactory> factory;
+  ComPtr<IWICStream> stream;
+  ComPtr<IWICBitmapEncoder> encoder;
+  ComPtr<IWICBitmapFrameEncode> frame;
+  ComPtr<IWICMetadataQueryWriter> metadata;
+  GUID format = GUID_WICPixelFormat32bppBGRA;
+  PROPVARIANT intent{};
+  intent.vt = VT_UI1;
+  intent.bVal = 0;
+  if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(factory.GetAddressOf()))) ||
+      FAILED(factory->CreateStream(stream.GetAddressOf())) ||
+      FAILED(stream->InitializeFromFilename(filename.c_str(), GENERIC_WRITE)) ||
+      FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.GetAddressOf())) ||
+      FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
+      FAILED(encoder->CreateNewFrame(frame.GetAddressOf(), nullptr)) ||
+      FAILED(frame->Initialize(nullptr)) ||
+      FAILED(frame->SetSize(off->target.width, off->target.height)) ||
+      FAILED(frame->SetPixelFormat(&format)) ||
+      !IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA) ||
+      FAILED(frame->GetMetadataQueryWriter(metadata.GetAddressOf())) ||
+      FAILED(metadata->SetMetadataByName(L"/sRGB/RenderingIntent", &intent)) ||
+      FAILED(frame->WritePixels(off->target.height, stride, bytes, pixels.data())) ||
+      FAILED(frame->Commit()) || FAILED(encoder->Commit())) {
+    return 0;
+  }
+  return 1;
+}
+
+int32_t nb_host_surface_create(int64_t app_handle, int32_t w, int32_t h, uint32_t storage,
+                               uint32_t *ref) {
+  auto *app = app_from(app_handle);
+  if (!app || !ref || w <= 0 || h <= 0 ||
+      !good_dimensions(static_cast<uint32_t>(w), static_cast<uint32_t>(h)) ||
+      (storage != NB_SURFACE_STORAGE_SHARED && storage != NB_SURFACE_STORAGE_PRIVATE)) {
+    return 0;
+  }
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  if (!app->d3d || !mark_device_result(app, S_OK) || app->d3d->next_surface_id == 0) {
+    return 0;
+  }
+  auto &d = *app->d3d;
+  SurfaceRing ring{};
+  const HRESULT hr =
+      make_surface_ring(d.device.Get(), static_cast<uint32_t>(w), static_cast<uint32_t>(h), ring);
+  if (!mark_device_result(app, hr)) {
+    return 0;
+  }
+  const uint32_t id = d.next_surface_id++;
+  ring.storage = storage;
+  d.surfaces.emplace(id, std::move(ring));
+  ref[0] = id;
+  ref[1] = app->device_gen.load();
+  return 1;
+}
+
+void nb_host_surface_destroy(int64_t app_handle, uint32_t id, uint32_t gen) {
+  auto *app = app_from(app_handle);
+  if (!app) {
+    return;
+  }
+  bool removed = false;
+  {
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    if (find_surface(app, id, gen)) {
+      app->d3d->surfaces.erase(id);
+      removed = true;
+    }
+  }
+  if (removed) {
+    nb_win_window_notify_surface_changed(app);
+  }
+}
+
+int32_t nb_host_surface_is_alive(int64_t app_handle, uint32_t id, uint32_t gen) {
+  auto *app = app_from(app_handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  return find_surface(app, id, gen) ? 1 : 0;
+}
+
+int32_t nb_host_surface_size_px(int64_t app_handle, uint32_t id, uint32_t gen, int32_t *wh) {
+  auto *app = app_from(app_handle);
+  if (!app || !wh) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  const auto *ring = find_surface(app, id, gen);
+  if (!ring) {
+    return 0;
+  }
+  wh[0] = static_cast<int32_t>(ring->slots[0].target.width);
+  wh[1] = static_cast<int32_t>(ring->slots[0].target.height);
+  return 1;
+}
+
+uint64_t nb_host_surface_revision(int64_t app_handle, uint32_t id, uint32_t gen) {
+  auto *app = app_from(app_handle);
+  if (!app) {
+    return 0;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  const auto *ring = find_surface(app, id, gen);
+  return ring ? ring->revision : 0;
+}
+
+int32_t nb_host_surface_resize(int64_t app_handle, uint32_t id, uint32_t gen, int32_t w,
+                               int32_t h) {
+  auto *app = app_from(app_handle);
+  if (!app || w <= 0 || h <= 0 ||
+      !good_dimensions(static_cast<uint32_t>(w), static_cast<uint32_t>(h))) {
+    return 0;
+  }
+  {
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    auto *ring = find_surface(app, id, gen);
+    if (!ring) {
+      return 0;
+    }
+    SurfaceRing next{};
+    const HRESULT hr = make_surface_ring(app->d3d->device.Get(), static_cast<uint32_t>(w),
+                                         static_cast<uint32_t>(h), next);
+    if (!mark_device_result(app, hr)) {
+      return 0;
+    }
+    next.backing = ring->backing + 1U;
+    next.revision = ring->revision + 1U;
+    next.storage = ring->storage;
+    *ring = std::move(next);
+  }
+  nb_win_window_notify_surface_changed(app);
+  return 1;
+}
+
+namespace {
+
+template <typename WriteSlot>
+int32_t write_surface(NbWinAppContext *app, uint32_t id, uint32_t gen, uint32_t storage,
+                      WriteSlot write_slot) {
+  if (!app) {
+    return 0;
+  }
+  {
+    // The lease and all D3D commands are serialized by the immediate-context lock.
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    auto *ring = find_surface(app, id, gen);
+    if (!ring || ring->storage != storage || !mark_device_result(app, S_OK)) {
+      return 0;
+    }
+    auto *context = app->d3d->context.Get();
+    const int32_t lease = lease_slot(context, *ring);
+    if (lease < 0) {
+      mark_device_result(app, S_OK);
+      return 0;
+    }
+    auto &slot = ring->slots[static_cast<size_t>(lease)];
+    const bool written = write_slot(context, slot.target);
+    ring->leased = -1;
+    if (!written) {
+      return 0;
+    }
+    end_slot(context, slot);
+    if (!mark_device_result(app, S_OK)) {
+      return 0;
+    }
+    ring->published = lease;
+    ++ring->revision;
+  }
+  nb_win_window_notify_surface_changed(app);
+  return 1;
+}
+
+} // namespace
+
+int32_t nb_host_surface_upload_bgra8(int64_t app_handle, uint32_t id, uint32_t gen,
+                                     const uint8_t *data, int32_t len, int32_t w, int32_t h,
+                                     int32_t pitch) {
+  if (!data || len <= 0 || w <= 0 || h <= 0 || pitch <= 0 || int64_t{w} * 4 > pitch ||
+      int64_t{h - 1} * pitch + int64_t{w} * 4 > len) {
+    return 0;
+  }
+  return write_surface(
+      app_from(app_handle), id, gen, NB_SURFACE_STORAGE_SHARED,
+      [&](ID3D11DeviceContext *ctx, const Target &target) {
+        if (target.width != static_cast<uint32_t>(w) || target.height != static_cast<uint32_t>(h)) {
+          return false;
+        }
+        ctx->UpdateSubresource(target.texture.Get(), 0, nullptr, data, static_cast<UINT>(pitch), 0);
+        return true;
+      });
+}
+
+int32_t nb_host_surface_gpu_fill_rgba(int64_t app_handle, uint32_t id, uint32_t gen,
+                                      uint32_t rgba) {
+  return write_surface(app_from(app_handle), id, gen, NB_SURFACE_STORAGE_PRIVATE,
+                       [rgba](ID3D11DeviceContext *ctx, const Target &target) {
+                         clear_color(ctx, target.rtv.Get(), rgba);
+                         return true;
+                       });
+}
+
+int32_t nb_host_surface_debug_state(int64_t app_handle, uint32_t id, uint32_t gen, int32_t *stats) {
+  auto *app = app_from(app_handle);
+  if (!app || !stats) {
+    return 0;
+  }
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  auto *ring = find_surface(app, id, gen);
+  if (!ring) {
+    return 0;
+  }
+  stats[0] = ring->published;
+  stats[1] = ring->leased;
+  for (size_t i = 0; i < ring->slots.size(); ++i) {
+    stats[i + 2] = slot_busy(app->d3d->context.Get(), ring->slots[i]) ? 1 : 0;
+  }
+  stats[5] = static_cast<int32_t>(ring->backing & 0x7FFFFFFFU);
+  return 1;
+}
+
+void nb_win_test_set_force_surface_busy(int64_t app_handle, uint32_t id, uint32_t gen,
+                                        int32_t mask) {
+  auto *app = app_from(app_handle);
+  if (app) {
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    auto *ring = find_surface(app, id, gen);
+    if (ring) {
+      ring->force_busy = static_cast<uint32_t>(mask) & 7U;
+    }
+  }
+}
+
+bool nb_win_d3d11_window_attach(NbWinWindowContext *win) {
+  if (!win || !win->app) {
+    return false;
+  }
+  if (!win->swapchain) {
+    win->swapchain = new NbWinSwapchainState();
+  }
+  const auto w = static_cast<uint32_t>(std::max(win->width_px, 1));
+  const auto h = static_cast<uint32_t>(std::max(win->height_px, 1));
+  if (good_dimensions(w, h) && ensure_swapchain(win, w, h)) {
+    return true;
+  }
+  nb_win_d3d11_window_detach(win);
+  return false;
+}
+
+void nb_win_d3d11_window_detach(NbWinWindowContext *win) {
+  if (win && win->swapchain) {
+    NbWinSrwWriteGuard lock(&win->app->render_lock);
+    delete win->swapchain;
+    win->swapchain = nullptr;
+    if (win->app->d3d) {
+      win->app->d3d->context->Flush();
+    }
+  }
+}
+
+void nb_win_d3d11_window_on_resize(NbWinWindowContext *win, int32_t w, int32_t h) {
+  if (win && win->swapchain && w > 0 && h > 0 && !win->in_live_sizing) {
+    win->swapchain->resize = true;
+  }
+}
+
+int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *base,
+                                       int32_t base_len, const uint8_t *extra, int32_t extra_len) {
+  if (!win || !win->alive || !win->app) {
+    return NB_SUBMIT_RETRY;
+  }
+  if (win->force_next_submit_retry) {
+    win->force_next_submit_retry = false;
+    return NB_SUBMIT_RETRY;
+  }
+  if (win->in_live_sizing || win->width_px <= 0 || win->height_px <= 0) {
+    return NB_SUBMIT_RETRY;
+  }
+  Packet p{};
+  const auto status = validate(base, base_len, extra, extra_len, p);
+  if (status != NB_SUBMIT_ACCEPTED) {
+    return status;
+  }
+  const auto w = static_cast<uint32_t>(win->width_px);
+  const auto h = static_cast<uint32_t>(win->height_px);
+  if (w != p.header.viewport_w_px || h != p.header.viewport_h_px ||
+      std::fabs(win->scale_factor - p.header.scale_factor) > 1e-4f ||
+      (!win->is_logical_test && (p.header.flags & 1U) == 0)) {
+    return NB_SUBMIT_NEED_FULL;
+  }
+  if (!win->swapchain) {
+    win->swapchain = new NbWinSwapchainState();
+  }
+  const uint32_t metrics = win->metrics_gen.load();
+  if (!ensure_swapchain(win, w, h) || metrics != win->metrics_gen.load() || win->in_live_sizing ||
+      !win->alive) {
+    return NB_SUBMIT_RETRY;
+  }
+  auto *app = win->app;
+  auto &state = *win->swapchain;
+  const uint32_t gen = state.generation;
+  {
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    if (gen != app->device_gen.load() || !mark_device_result(app, S_OK)) {
+      return NB_SUBMIT_RETRY;
+    }
+    const int32_t resources = preflight(app, p);
+    if (resources != NB_SUBMIT_ACCEPTED) {
+      return resources;
+    }
+  }
+  if (state.swap && state.target.rtv && (state.target.width != w || state.target.height != h)) {
+    state.resize = true;
+  }
+  if (state.swap && state.resize) {
+    state.target = {};
+    // DXGI may synchronously enter the window procedure.
+    const HRESULT hr = state.swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    if (gen != app->device_gen.load() || !mark_device_result(app, hr)) {
+      return NB_SUBMIT_RETRY;
+    }
+    state.resize = false;
+    if (metrics != win->metrics_gen.load() || win->in_live_sizing || !win->alive) {
+      return NB_SUBMIT_RETRY;
+    }
+  }
+  ComPtr<IDXGISwapChain1> present;
+  {
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    if (gen != app->device_gen.load() || !mark_device_result(app, S_OK)) {
+      return NB_SUBMIT_RETRY;
+    }
+    auto *device = app->d3d->device.Get();
+    HRESULT hr = S_OK;
+    if (win->is_logical_test) {
+      if (state.resize || !state.target.rtv || state.target.width != w ||
+          state.target.height != h) {
+        Target next{};
+        hr = make_target(device, w, h, 0, next);
+        if (SUCCEEDED(hr)) {
+          state.target = std::move(next);
+          state.resize = false;
+        }
+      }
+    } else {
+      hr = swap_target(device, state, w, h);
+    }
+    if (!mark_device_result(app, hr)) {
+      return NB_SUBMIT_RETRY;
+    }
+    const int32_t result = render(app, state.target, p);
+    if (result != NB_SUBMIT_ACCEPTED) {
+      return result;
+    }
+    present = state.swap;
+  }
+  if (present) {
+    const HRESULT hr = present->Present(1, 0);
+    NbWinSrwWriteGuard lock(&app->render_lock);
+    if (gen != app->device_gen.load() || !mark_device_result(app, hr) || hr != S_OK ||
+        metrics != win->metrics_gen.load() || !win->alive) {
+      return NB_SUBMIT_RETRY;
+    }
+  }
+  nb_win_tsf_on_frame_accepted(win);
+  nb_win_uia_on_frame_accepted(win);
+  return NB_SUBMIT_ACCEPTED;
+}

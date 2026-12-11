@@ -250,17 +250,21 @@ int nb_ios_probe_selftest_main(void) {
     }
 
     // (2) Metal device (honest nil report on virtualized runners) + Apple-shared app context.
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-    NSString *device_name = device != nil ? [device.name stringByReplacingOccurrencesOfString:@" "
-                                                                                  withString:@"_"]
-                                          : @"nil";
+    // NB_IOS_PROBE_FORCE_NO_METAL=1 (test only) drives the nil-device branch on a Metal machine:
+    // no offscreen target, so every submit is RETRY. The shared context itself still has a device.
+    const char *force_env = getenv("NB_IOS_PROBE_FORCE_NO_METAL");
+    BOOL force_no_metal = force_env != NULL && strcmp(force_env, "1") == 0;
+    id<MTLDevice> device = force_no_metal ? nil : MTLCreateSystemDefaultDevice();
+    NSString *device_name =
+        device != nil ? [device.name stringByReplacingOccurrencesOfString:@" " withString:@"_"]
+                      : (force_no_metal ? @"nil(forced)" : @"nil");
     printf("IOS_PROBE_INFO platform=%s METAL_DEVICE=%s\n", platform, device_name.UTF8String);
     fflush(stdout);
     app = nb_host_app_create();
     if (app == 0) {
       NB_PROBE_FAIL("stage=app_create");
     }
-    int32_t metal = nb_host_app_metal_available(app);
+    int32_t metal = force_no_metal ? 0 : nb_host_app_metal_available(app);
     uint32_t shell_caps = nb_host_shell_caps(app);
     uint32_t primary_mod = nb_host_primary_mod(app);
 
@@ -332,7 +336,8 @@ int nb_ios_probe_selftest_main(void) {
     // and a rasterized `arrow.up` must come out upright.
     int32_t sf_ink = 0;
     int32_t sf_widest_row = nb_probe_sf_symbol_widest_row(&sf_ink);
-    if (icons < 1 || sf_widest_row < 0 || sf_widest_row >= 32 || sf_ink < 64) {
+    // Without Metal pipelines render caps are 0, so the runtime never asks for icons.
+    if ((metal == 1 && icons < 1) || sf_widest_row < 0 || sf_widest_row >= 32 || sf_ink < 64) {
       NB_PROBE_FAIL("stage=sf_symbol icons=%d arrow_widest_row=%d arrow_ink=%d", icons,
                     sf_widest_row, sf_ink);
     }

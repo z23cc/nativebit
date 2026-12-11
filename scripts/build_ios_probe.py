@@ -373,7 +373,7 @@ def build_xcframework(results: list[dict]) -> dict:
     return {"path": rel(xcf), "slices": [f"{p}-{v}-{a}" for p, v, a in seen]}
 
 
-def host_smoke(generated: pathlib.Path, env_c: pathlib.Path) -> str:
+def host_smoke(generated: pathlib.Path, env_c: pathlib.Path) -> list[str]:
     """Mac Catalyst build of the identical library sources (real UIKit SF Symbol hooks) + run."""
     arch = run(["uname", "-m"]).stdout.strip()
     s_out = OUT / "host_smoke"
@@ -394,15 +394,20 @@ def host_smoke(generated: pathlib.Path, env_c: pathlib.Path) -> str:
     if build_platforms(exe) != ["MACCATALYST"]:
         raise SystemExit(f"FAIL: {rel(exe)} is not a Mac Catalyst binary")
     snap = s_out / "workbench_host_smoke.png"
-    env = dict(os.environ, NB_IOS_PROBE_SNAPSHOT=str(snap))
-    proc = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=120, env=env)
-    sys.stdout.write("  " + proc.stdout.replace("\n", "\n  ").rstrip() + "\n")
-    ok = [ln for ln in proc.stdout.splitlines() if ln.startswith("IOS_PROBE_SELFTEST_OK")]
-    if proc.returncode != 0 or not ok:
-        sys.stderr.write(proc.stderr)
-        raise SystemExit(f"FAIL: Mac Catalyst host smoke (exit {proc.returncode})")
+    lines = []
+    for extra, want in (({"NB_IOS_PROBE_SNAPSHOT": str(snap)}, "accepted=2"),
+                        ({"NB_IOS_PROBE_FORCE_NO_METAL": "1"}, "METAL_DEVICE=nil(forced)")):
+        env = dict(os.environ, **extra)
+        proc = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=120,
+                              env=env)
+        sys.stdout.write("  " + proc.stdout.replace("\n", "\n  ").rstrip() + "\n")
+        ok = [ln for ln in proc.stdout.splitlines() if ln.startswith("IOS_PROBE_SELFTEST_OK")]
+        if proc.returncode != 0 or not ok or want not in ok[0]:
+            sys.stderr.write(proc.stderr)
+            raise SystemExit(f"FAIL: Mac Catalyst host smoke {extra} (exit {proc.returncode})")
+        lines.append(ok[0])
     print(f"  snapshot: {rel(snap)}")
-    return ok[0]
+    return lines
 
 
 def find_simulator() -> tuple[str, str, bool] | None:

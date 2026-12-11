@@ -50,7 +50,7 @@
 | | iphoneos (`IOS`) | iphonesimulator (`IOSSIMULATOR`) |
 |---|---|---|
 | `libnb_ios_probe.a` 成员 | 11（vtool 11/11 `IOS`，0 `MACOS`；`otool -l` 均含 `LC_BUILD_VERSION`、无 `LC_VERSION_MIN_MACOSX`） | 11（11/11 `IOSSIMULATOR`，0 `MACOS`） |
-| 静态库大小 | 1,425,448 B | 1,419,696 B |
+| 静态库大小 | 1,425,744 B | 1,419,992 B |
 | 对象体积：MoonBit 生成 C | 1,064,288 B | 1,060,464 B |
 | 对象体积：runtime C（4 个） | 47,912 B | 48,536 B |
 | 对象体积：`platform/apple/native`（3 个） | 276,392 B | 274,000 B |
@@ -89,6 +89,18 @@ sf_raster=upright(widest_row=27/64,ink=700) rows=100000 dark_after=0 moonbit_ms=
 offscreen=2388x1668 ink=453850 rgba_fnv=90e270468cc2d24f gate_blocked=RETRY gate_resumed=ACCEPTED in_flight=0
 ```
 
+**nil Metal 分支**（同一个 Catalyst 二进制，设置测试专用环境变量 `NB_IOS_PROBE_FORCE_NO_METAL=1`）：
+
+```
+IOS_PROBE_SELFTEST_OK platform=maccatalyst-host-smoke METAL_DEVICE=nil(forced) metal_available=0 abi=1
+proto=1,1,1,1,1,1 render_caps=0x7 shell_caps=0x7E0 primary_mod=0x8 coretext_lines=3 frames=2 accepted=0
+nbfp_bytes=12224 quads=57 cmds=266 nbex_bytes=224 shapes=68 sf_symbols=1
+sf_raster=upright(widest_row=27/64,ink=700) rows=100000 dark_after=0 moonbit_ms=31.94
+offscreen=skipped(METAL_DEVICE=nil) last_submit=1
+```
+
+强制模式只去掉了离屏目标，因此每次提交都返回 `RETRY`，`Runtime` 走 Retry 路径，但仍然产出两帧有效的 NBFP v1 包。共享上下文本身仍持有真实 device，所以这里 `render_caps=0x7`。按代码阅读，真正 device 为 nil 时：`NbAppContext` 和 `NbResourceDomain` 照常创建（`nb_apple_context.m:148-152`），CoreText 排版与 SF Symbol 注册只依赖 domain、不依赖 device，因此照常工作；`nb_host_app_caps` 返回 `NB_CAP_NONE`。自测已把 render caps 往返、`sf_symbols ≥ 1`、NBEX 非空这三项断言限定为仅在 `metal == 1` 时检查。构建脚本每次都会把上面两个模式各跑一遍。
+
 截图保存在 `_build/ios_probe/host_smoke/workbench_host_smoke.png`。已人工核对：浅色主题工作台、100k 行 VirtualList、中文多行编辑器、标题栏 `sparkles` 图标方向正确。
 
 ## 5. `--run-sim`（交给 CI）
@@ -99,7 +111,7 @@ offscreen=2388x1668 ink=453850 rgba_fnv=90e270468cc2d24f gate_blocked=RETRY gate
 
 ## 6. 未验证项与风险
 
-- **Simulator 未实跑**：`--selftest` 与 UIKit 启动在 iOS Simulator 上的行为、`macos-latest` 虚拟化环境下 `MTLCreateSystemDefaultDevice()` 是否为 nil，都要等 CI。为 nil 时自测会走 `offscreen=skipped(METAL_DEVICE=nil)` 分支，仍输出 OK，但不会有像素证据。
+- **Simulator 未实跑**：`--selftest` 与 UIKit 启动在 iOS Simulator 上的行为、`macos-latest` 虚拟化环境下 `MTLCreateSystemDefaultDevice()` 是否为 nil，都要等 CI。为 nil 时自测会走 `offscreen=skipped(METAL_DEVICE=nil)` 分支，仍输出 OK，但不会有像素证据。该分支已在本机用强制模式跑过（见 §4）；真正 device 为 nil 的情形只经过代码阅读核对。
 - **UI 模式未运行**：`UIWindowScene` → `CAMetalLayer` 路径只验证了编译和链接。该路径是一次性离屏渲染 → RGBA 回读 → `replaceRegion` 写入 drawable，用于验证宿主拼装，不是 P4.4 的生产呈现路径；P4.4 需要直接渲染到 drawable，并接上 `CADisplayLink`。
 - **真机**：没有签名身份和描述文件，device `.app` 只做了 ad-hoc 签名，不可安装。`UITextInput` 组字和 120Hz 属于准入证据 (3)，本探针不覆盖。
 - **分配器偏差**：iOS 用系统 malloc，没有用 mimalloc，性能与 macOS 不可直接比较。若 P4.4 要用 mimalloc，需要上游提供源码或 iOS 对象。

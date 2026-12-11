@@ -1,0 +1,457 @@
+import { decodeExt, decodeFrame, unpackU16Bytes } from "./nb_wire.mjs";
+import { configureText, makeCanvas } from "./nb_text_shaper.mjs";
+
+const accepted = 0;
+const retry = 1;
+const needFull = 2;
+const needReshape = 3;
+const unsupportedFeature = 4;
+const needIconRefresh = 5;
+const pushClip = 0;
+const popClip = 1;
+const drawQuadRange = 2;
+const drawShape = 3;
+const roundedClip = 1;
+const iconQuad = 2;
+const surfaceQuad = 3;
+const pageSize = 1024;
+
+function cssColor(rgba, alpha = (rgba >>> 24) / 255) {
+  return `rgba(${rgba & 255}, ${(rgba >>> 8) & 255}, ${(rgba >>> 16) & 255}, ${alpha})`;
+}
+
+function createAtlas(pageLimit) {
+  const entries = new Map();
+  const pages = [];
+  let clock = 0;
+
+  function reserve(page, width, height) {
+    const w = width + 2;
+    const h = height + 2;
+    let { x, y, rowHeight } = page;
+    if (x + w > pageSize) {
+      x = 0;
+      y += rowHeight;
+      rowHeight = 0;
+    }
+    if (y + h > pageSize) return null;
+    Object.assign(page, { x: x + w, y, rowHeight: Math.max(h, rowHeight), used: ++clock });
+    return { page, x: x + 1, y: y + 1, w: width, h: height };
+  }
+
+  function insert(key, width, height, paint) {
+    if (width + 2 > pageSize || height + 2 > pageSize) return null;
+    let entry;
+    for (const page of pages) {
+      entry = reserve(page, width, height);
+      if (entry) break;
+    }
+    if (!entry) {
+      let page;
+      if (pages.length < pageLimit) {
+        const canvas = makeCanvas(pageSize, pageSize);
+        page = { canvas, ctx: canvas.getContext("2d"), keys: [] };
+        pages.push(page);
+      } else {
+        page = pages.reduce((oldest, item) => item.used < oldest.used ? item : oldest);
+        for (const oldKey of page.keys) entries.delete(oldKey);
+        page.keys.length = 0;
+        page.ctx.clearRect(0, 0, pageSize, pageSize);
+      }
+      Object.assign(page, { x: 0, y: 0, rowHeight: 0 });
+      entry = reserve(page, width, height);
+    }
+    paint(entry.page.ctx, entry.x, entry.y);
+    entry.page.keys.push(key);
+    entries.set(key, entry);
+    return entry;
+  }
+
+  function get(key) {
+    const entry = entries.get(key);
+    if (entry) entry.page.used = ++clock;
+    return entry;
+  }
+
+  return { get, insert };
+}
+
+function blit(ctx, entry, x, y, w = entry.w, h = entry.h) {
+  ctx.drawImage(entry.page.canvas, entry.x, entry.y, entry.w, entry.h, x, y, w, h);
+}
+
+function writeClampedImage(ctx, canvas, x, y) {
+  const { width, height } = canvas;
+  ctx.drawImage(canvas, x, y);
+  // Canvas interpolates against neighboring atlas pixels when it scales a crop.
+  // Duplicate the edge texels to preserve clamp-to-edge sampling.
+  for (const [sx, dx] of [[0, x - 1], [width - 1, x + width]]) {
+    ctx.drawImage(canvas, sx, 0, 1, height, dx, y, 1, height);
+    ctx.drawImage(canvas, sx, 0, 1, 1, dx, y - 1, 1, 1);
+    ctx.drawImage(canvas, sx, height - 1, 1, 1, dx, y + height, 1, 1);
+  }
+  ctx.drawImage(canvas, 0, 0, width, 1, x, y - 1, width, 1);
+  ctx.drawImage(canvas, 0, height - 1, width, 1, x, y + height, width, 1);
+}
+
+function pathFor(x, y, w, h, radii) {
+  const path = new Path2D();
+  if (w > 0 && h > 0) {
+    if (radii.some(radius => radius > 0)) {
+      path.roundRect(x, y, w, h, radii.map(radius => Math.max(0, radius)));
+    } else {
+      path.rect(x, y, w, h);
+    }
+  }
+  return path;
+}
+
+function drawQuad(ctx, q) {
+  const { x, y, w, h, radii, fill, border, shadow, dx, dy, blur } = q;
+  if (w <= 0 || h <= 0) return;
+  const body = pathFor(x, y, w, h, radii);
+  if (shadow >>> 24) {
+    ctx.save();
+    const exterior = new Path2D(body);
+    exterior.rect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.clip(exterior, "evenodd");
+    ctx.fillStyle = cssColor(shadow);
+    if (blur > 0) {
+      // Offset the opaque caster beyond the clip so only its shadow can land in it.
+      const offset = ctx.canvas.width + Math.abs(x) + w;
+      ctx.shadowColor = cssColor(shadow);
+      ctx.shadowOffsetX = dx - offset;
+      ctx.shadowOffsetY = dy;
+      ctx.shadowBlur = 2 * blur;
+      ctx.fillStyle = "#000";
+      ctx.fill(pathFor(x + offset, y, w, h, radii));
+    } else {
+      ctx.fill(pathFor(x + dx, y + dy, w, h, radii));
+    }
+    ctx.restore();
+  }
+  const inset = Math.max(0, q.borderWidth);
+  const inner = inset === 0 ? body : pathFor(x + inset, y + inset, w - 2 * inset, h - 2 * inset,
+    radii.map(radius => Math.max(0, radius - inset)));
+  if (inset > 0 && border >>> 24) {
+    const ring = new Path2D(body);
+    ring.addPath(inner);
+    ctx.fillStyle = cssColor(border);
+    ctx.fill(ring, "evenodd");
+  }
+  if (fill >>> 24) {
+    ctx.fillStyle = cssColor(fill);
+    ctx.fill(inner);
+  }
+}
+
+export function createRenderer(canvas, shaper) {
+  const output = canvas.getContext("2d");
+  const staging = makeCanvas(1, 1);
+  const ctx = staging.getContext("2d");
+  const maskAtlas = createAtlas(2);
+  const colorAtlas = createAtlas(4);
+  const iconScratch = makeCanvas(1, 1);
+  const iconCtx = iconScratch.getContext("2d");
+  const surfaceScratch = makeCanvas(1, 1);
+  const surfaceCtx = surfaceScratch.getContext("2d");
+  const icons = new Map();
+  const surfaces = new Map();
+  const releasedIcons = new Set();
+  let nextIconId = 1;
+  let iconEpoch = 0;
+  let acceptedIcons = new Set();
+  let acceptedSurfaceRect = null;
+  const timings = new Float64Array(120);
+  let timingIndex = 0;
+  let timingCount = 0;
+
+  function registerSurface(id, gen, source, rev) {
+    id >>>= 0;
+    gen >>>= 0;
+    rev >>>= 0;
+    const previous = surfaces.get(id);
+    if (previous && (gen < previous.gen || (gen === previous.gen && rev < previous.rev))) return;
+    surfaces.set(id, { gen, canvas: source, rev });
+  }
+
+  function surfaceFor(id, gen) {
+    const surface = surfaces.get(id >>> 0);
+    return surface?.gen === (gen >>> 0) ? surface : null;
+  }
+
+  function register_r8_icon(w, h, packed, length, epoch) {
+    epoch >>>= 0;
+    if (w <= 0 || h <= 0 || w * h !== length || epoch === 0 ||
+        epoch < iconEpoch || nextIconId > 0xffffffff) return 0;
+    let alpha;
+    try {
+      alpha = unpackU16Bytes(packed, length);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return 0;
+    }
+    const id = nextIconId++;
+    icons.set(id, { w, h, alpha, epoch });
+    iconEpoch = epoch;
+    return id;
+  }
+
+  function release_icon(id, epoch) {
+    id >>>= 0;
+    if (icons.get(id)?.epoch !== (epoch >>> 0)) return;
+    if (acceptedIcons.has(id)) releasedIcons.add(id);
+    else icons.delete(id);
+  }
+
+  function paintIcon(id, color, opacity, q) {
+    if (opacity === 0 || !(color >>> 24)) return;
+    const icon = icons.get(id);
+    const { w, h } = icon;
+    const key = `icon:${id}:${color & 0xffffff}`;
+    let colored = colorAtlas.get(key);
+    if (!colored) {
+      const writeMask = (target, x, y) => {
+        const image = target.createImageData(w, h);
+        for (let i = 0; i < icon.alpha.length; ++i) image.data[i * 4 + 3] = icon.alpha[i];
+        target.putImageData(image, x, y);
+      };
+      const mask = maskAtlas.get(id) ?? maskAtlas.insert(id, w, h, writeMask);
+      if (iconScratch.width !== w) iconScratch.width = w;
+      if (iconScratch.height !== h) iconScratch.height = h;
+      iconCtx.clearRect(0, 0, w, h);
+      if (mask) blit(iconCtx, mask, 0, 0);
+      else writeMask(iconCtx, 0, 0);
+      iconCtx.globalCompositeOperation = "source-in";
+      iconCtx.fillStyle = cssColor(color, 1);
+      iconCtx.fillRect(0, 0, w, h);
+      iconCtx.globalCompositeOperation = "source-over";
+      colored = colorAtlas.insert(key, w, h, (target, x, y) => writeClampedImage(target, iconScratch, x, y));
+    }
+    ctx.globalAlpha = opacity * (color >>> 24) / 255;
+    if (colored) blit(ctx, colored, q.x, q.y, q.w, q.h);
+    else ctx.drawImage(iconScratch, q.x, q.y, q.w, q.h);
+    ctx.globalAlpha = 1;
+  }
+
+  function paintShape(command, scale) {
+    const { words, floats } = command;
+    if (words[7] === 0) return;
+    const shape = shaper.get(words[1]);
+    const size = shape.size * scale;
+    const color = cssColor(words[6]);
+    const x = Math.round(floats[4]);
+    ctx.globalAlpha = words[7] / 65535;
+    for (let i = words[2]; i < words[2] + words[3]; ++i) {
+      const line = shape.lines[i];
+      if (!(line.right > line.left && line.bottom > line.top)) continue;
+      const y = Math.round(floats[5] + line.baseline * scale);
+      const left = Math.floor(line.left * scale) - 2;
+      const top = Math.floor(line.top * scale) - 2;
+      const w = Math.ceil(line.right * scale) + 2 - left;
+      const h = Math.ceil(line.bottom * scale) + 2 - top;
+      const key = JSON.stringify([shape.epoch, shape.family, size, line.direction, words[6], line.text]);
+      const drawText = (target, px, py) => {
+        configureText(target, size, shape.family, line.direction);
+        target.fillStyle = color;
+        target.fillText(line.text, px, py);
+      };
+      const raster = colorAtlas.get(key) ?? colorAtlas.insert(key, w, h,
+        (target, px, py) => drawText(target, px - left, py - top));
+      if (raster) blit(ctx, raster, x + left, y + top);
+      else drawText(ctx, x, y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function paintSurface(q, entry) {
+    const [id, gen, alpha, fit] = entry.p;
+    const source = surfaceFor(id, gen)?.canvas;
+    if (!source?.width || !source.height) {
+      drawQuad(ctx, q);
+      return false;
+    }
+    if (alpha === 0) return false;
+    const { x, y, w, h, fill } = q;
+    const stretch = (fit & 1) === 0;
+    const width = stretch ? w : Math.min(w, source.width);
+    const height = stretch ? h : Math.min(h, source.height);
+    const srcWidth = stretch ? source.width : width;
+    const srcHeight = stretch ? source.height : height;
+    const opacity = alpha / 65535;
+    ctx.save();
+    ctx.clip(pathFor(x, y, w, h, q.radii));
+    if (fill >>> 24) {
+      ctx.fillStyle = cssColor(fill);
+      if (width < w) ctx.fillRect(x + width, y, w - width, h);
+      if (height < h) ctx.fillRect(x, y + height, width, h - height);
+
+      const backingW = Math.ceil(width);
+      const backingH = Math.ceil(height);
+      if (surfaceScratch.width !== backingW) surfaceScratch.width = backingW;
+      if (surfaceScratch.height !== backingH) surfaceScratch.height = backingH;
+      surfaceCtx.clearRect(0, 0, backingW, backingH);
+      surfaceCtx.fillStyle = cssColor(fill, Math.min(1, (fill >>> 24) / 255 / opacity));
+      surfaceCtx.fillRect(0, 0, backingW, backingH);
+      surfaceCtx.drawImage(source, 0, 0, srcWidth, srcHeight, 0, 0, backingW, backingH);
+      ctx.globalAlpha = opacity;
+      ctx.drawImage(surfaceScratch, x, y, width, height);
+    } else {
+      ctx.globalAlpha = opacity;
+      ctx.drawImage(source, 0, 0, srcWidth, srcHeight, x, y, width, height);
+    }
+    ctx.restore();
+    return true;
+  }
+
+  function validateExtensions(frame, ext) {
+    if (!ext) return accepted;
+    if (ext.id !== frame.id) return retry;
+    const clips = [];
+    let roundedDepth = 0;
+    let entryIndex = 0;
+    for (let i = 0; i < frame.commands.length; ++i) {
+      const { tag, words } = frame.commands[i];
+      const entry = ext.entries[entryIndex]?.ordinal === i ? ext.entries[entryIndex++] : null;
+      if (tag === pushClip) {
+        const rounded = entry?.kind === roundedClip;
+        clips.push(rounded);
+        if (rounded && ++roundedDepth > 8) return unsupportedFeature;
+      } else if (tag === popClip && clips.pop()) {
+        roundedDepth--;
+      }
+      if (!entry) continue;
+      if (entry.kind === roundedClip) {
+        if (tag !== pushClip) return retry;
+      } else {
+        const q = frame.quads[words[1]];
+        if (tag !== drawQuadRange || words[2] !== 1 || q.w <= 0 || q.h <= 0) return retry;
+      }
+    }
+    return entryIndex === ext.entries.length ? accepted : retry;
+  }
+
+  function preflight(frame, ext, shapeIds, iconIds) {
+    for (const { tag, words } of frame.commands) {
+      if (tag !== drawShape) continue;
+      const shape = shaper.get(words[1]);
+      if (!shape || shape.epoch !== shaper.epoch) return needReshape;
+      if (words[2] + words[3] > shape.lines.length) return retry;
+      shapeIds.add(words[1]);
+    }
+    for (const { kind, p } of ext?.entries ?? []) {
+      if (kind !== iconQuad) continue;
+      if (ext.epoch !== iconEpoch || icons.get(p[0])?.epoch !== ext.epoch) return needIconRefresh;
+      iconIds.add(p[0]);
+    }
+    return accepted;
+  }
+
+  function render(frame, entries) {
+    const { width, height, scale, quads, commands } = frame;
+    if (staging.width !== width) staging.width = width;
+    if (staging.height !== height) staging.height = height;
+    if (typeof ctx.reset === "function") ctx.reset();
+    else staging.width = width;
+    ctx.fillStyle = cssColor(frame.clear);
+    ctx.fillRect(0, 0, width, height);
+    let surfaceRect = null;
+    let entryIndex = 0;
+    for (let i = 0; i < commands.length; ++i) {
+      const command = commands[i];
+      const { tag, words } = command;
+      const entry = entries[entryIndex]?.ordinal === i ? entries[entryIndex++] : null;
+      if (tag === pushClip) {
+        ctx.save();
+        if (entry?.kind === roundedClip) {
+          // Canvas Path2D rounds and antialiases the edge differently from the native SDF.
+          const [x, y, w, h, ...radii] = entry.f.slice(0, 8);
+          ctx.clip(pathFor(x, y, w, h, radii));
+        }
+        ctx.clip(pathFor(words[1] | 0, words[2] | 0, words[3] | 0, words[4] | 0, []));
+      } else if (tag === popClip) {
+        ctx.restore();
+      } else if (tag === drawShape) {
+        paintShape(command, scale);
+      } else if (tag === drawQuadRange) {
+        const q = quads[words[1]];
+        if (entry?.kind === iconQuad) {
+          const [id, color, alpha] = entry.p;
+          paintIcon(id, color, alpha / 65535, q);
+        } else if (entry?.kind === surfaceQuad) {
+          if (paintSurface(q, entry) && surfaceRect === null) {
+            surfaceRect = Object.freeze({ x: q.x / scale, y: q.y / scale, w: q.w / scale, h: q.h / scale });
+          }
+        } else {
+          for (let j = words[1]; j < words[1] + words[2]; ++j) drawQuad(ctx, quads[j]);
+        }
+      }
+    }
+    return surfaceRect;
+  }
+
+  function submit_frame_ext(basePacked, baseLength, extPacked, extLength) {
+    const start = performance.now();
+    let frame;
+    let ext;
+    try {
+      frame = decodeFrame(unpackU16Bytes(basePacked, baseLength));
+      ext = extLength === 0 ? null : decodeExt(unpackU16Bytes(extPacked, extLength));
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return error.submitResult ?? retry;
+    }
+    if (frame.flags !== 1 || frame.width === 0 || frame.height === 0) return needFull;
+    const extensionStatus = validateExtensions(frame, ext);
+    if (extensionStatus !== accepted) return extensionStatus;
+    const shapeIds = new Set();
+    const iconIds = new Set();
+    const status = preflight(frame, ext, shapeIds, iconIds);
+    if (status !== accepted) return status;
+
+    let nextSurfaceRect;
+    try {
+      nextSurfaceRect = render(frame, ext?.entries ?? []);
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error;
+      return retry;
+    }
+    if (ctx.isContextLost?.() || output.isContextLost?.()) return retry;
+    if (canvas.width !== frame.width) canvas.width = frame.width;
+    if (canvas.height !== frame.height) canvas.height = frame.height;
+    output.save();
+    output.globalCompositeOperation = "copy";
+    output.drawImage(staging, 0, 0);
+    output.restore();
+    acceptedSurfaceRect = nextSurfaceRect;
+    shaper.accept(shapeIds);
+    acceptedIcons = iconIds;
+    for (const id of releasedIcons) {
+      if (acceptedIcons.has(id)) continue;
+      icons.delete(id);
+      releasedIcons.delete(id);
+    }
+    timings[timingIndex] = performance.now() - start;
+    timingIndex = (timingIndex + 1) % timings.length;
+    timingCount = Math.min(timingCount + 1, timings.length);
+    return accepted;
+  }
+
+  return {
+    imports: {
+      register_r8_icon,
+      release_icon,
+      surface_is_alive: (id, gen) => surfaceFor(id, gen)?.canvas ? 1 : 0,
+      surface_size_w: (id, gen) => surfaceFor(id, gen)?.canvas?.width ?? 0,
+      surface_size_h: (id, gen) => surfaceFor(id, gen)?.canvas?.height ?? 0,
+      surface_revision: (id, gen) => surfaceFor(id, gen)?.rev ?? 0,
+      submit_frame_ext,
+    },
+    registerSurface,
+    p95() {
+      if (timingCount === 0) return 0;
+      return timings.slice(0, timingCount).sort()[Math.ceil(timingCount * 0.95) - 1];
+    },
+    get surfaceRect() { return acceptedSurfaceRect; },
+  };
+}

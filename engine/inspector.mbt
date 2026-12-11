@@ -130,7 +130,7 @@ fn Scene::collect_inspector_nodes_walk(
   let pk = pack_stable_id(id)
   let li = if has_stack { self.layer_index_of(id) } else { 0 }
   let exiting = has_stack && li >= 0 && self.is_layer_idx_exiting(li)
-  let inert = has_stack && li < accepted_inert_floor
+  let inert = has_stack && li >= 0 && li < accepted_inert_floor
   let layout_rect = match self.abs_rect(id) {
     Some(ar) => ar
     None => @nb.Rect::zero()
@@ -314,4 +314,234 @@ pub fn Scene::capture_inspector_snapshot(
     nodes,
     rclip_floats,
   }
+}
+
+///|
+fn Scene::stable_ids_walk(
+  self : Scene,
+  arena : FrameArena,
+  arena_idx : Int32,
+  slot : Int32,
+  out : Array[StableId],
+) -> Unit {
+  if arena_idx < 0 ||
+    arena_idx >= out.length() ||
+    slot < 0 ||
+    slot >= self.alive.length() ||
+    !self.alive[slot] {
+    return
+  }
+  out[arena_idx] = { idx: slot, gen: self.slot_gen[slot], }
+  let mut ac_child = arena.first_child[arena_idx]
+  let mut sc_child = self.first_child[slot]
+  while ac_child >= 0 && sc_child >= 0 {
+    self.stable_ids_walk(arena, ac_child, sc_child, out)
+    ac_child = arena.next_sibling[ac_child]
+    sc_child = self.next_sibling[sc_child]
+  }
+}
+
+///|
+/// Return the reconciled `StableId` indexed by `arena_idx` for every node in `arena`
+/// (`docs/phase3-spec.md` §4.1.1). Mirrors `sync_ext_walk` traversal order; Runtime-only
+/// cold helper unreachable from `examples/web_preview.wasm` (0 B / 0 funcs).
+pub fn Scene::stable_ids_in_arena_order(
+  self : Scene,
+  arena : FrameArena,
+) -> Array[StableId] {
+  let n = arena.kinds.length()
+  let out = Array::make(n, StableId::invalid())
+  if n > 0 && arena.root >= 0 && self.is_valid(self.root) {
+    self.stable_ids_walk(arena, arena.root, self.root.idx, out)
+  }
+  out
+}
+
+///|
+/// Pure read-only accepted scene node view consumed by `element/` AX tree materialization
+/// (`docs/phase3-spec.md` §4.1.1). Completely unreachable from `examples/web_preview.wasm`.
+pub(all) struct AxSceneNode {
+  id : StableId
+  parent_idx : Int32
+  kind : NodeKindTag
+  exiting : Bool
+  inert : Bool
+  control_flags : UInt32
+  action_scope : Int32
+  action_slot : Int32
+  presented_rect : @nb.Rect
+  text : String
+  vl_first_row : Int32
+  vl_total_rows : Int32
+}
+
+///|
+fn Scene::collect_ax_scene_nodes_walk(
+  self : Scene,
+  slot : Int32,
+  parent_idx : Int32,
+  has_stack : Bool,
+  accepted_inert_floor : Int32,
+  hit_by_pk : Map[UInt64, AcceptedHitEntry],
+  extra_pres_opt : Map[UInt64, @nb.Rect]?,
+  out : Array[AxSceneNode],
+) -> Unit {
+  if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
+    return
+  }
+  let id : StableId = { idx: slot, gen: self.slot_gen[slot], }
+  let pk = pack_stable_id(id)
+  let li = if has_stack { self.layer_index_of(id) } else { 0 }
+  let exiting = has_stack && li >= 0 && self.is_layer_idx_exiting(li)
+  let inert = has_stack && li >= 0 && li < accepted_inert_floor
+  let layout_rect = match self.abs_rect(id) {
+    Some(ar) => ar
+    None => @nb.Rect::zero()
+  }
+  let presented_rect = match hit_by_pk.get(pk) {
+    Some(e) => e.rect
+    None =>
+      match extra_pres_opt {
+        Some(m) =>
+          match m.get(pk) {
+            Some(r) => r
+            None => layout_rect
+          }
+        None => layout_rect
+      }
+  }
+  let kind = self.kinds[slot]
+  let text = if kind is Text { self.texts[slot] } else { "" }
+  let my_idx = out.length()
+  out.push({
+    id,
+    parent_idx,
+    kind,
+    exiting,
+    inert,
+    control_flags: self.control_flags[slot],
+    action_scope: self.action_scope[slot],
+    action_slot: self.action_slot[slot],
+    presented_rect,
+    text,
+    vl_first_row: self.vl_first_row[slot],
+    vl_total_rows: self.vl_total_rows[slot],
+  })
+  let mut c = self.first_child[slot]
+  while c >= 0 {
+    self.collect_ax_scene_nodes_walk(
+      c, my_idx, has_stack, accepted_inert_floor, hit_by_pk, extra_pres_opt, out,
+    )
+    c = self.next_sibling[c]
+  }
+}
+
+///|
+/// Read-only accepted DFS snapshot of scene nodes for `element/` AX tree building.
+/// Never mutates `Scene` and never allocates `SceneColdState`.
+pub fn Scene::collect_ax_scene_nodes(self : Scene) -> Array[AxSceneNode] {
+  let hit_by_pk : Map[UInt64, AcceptedHitEntry] = Map([])
+  for e in self.accepted_hits {
+    hit_by_pk[pack_stable_id(e.id)] = e
+  }
+  let mut has_stack = false
+  let mut accepted_inert_floor = 0
+  let mut extra_pres_opt : Map[UInt64, @nb.Rect]? = None
+  match self.cold {
+    Some(scold) => {
+      has_stack = scold.has_layer_stack
+      accepted_inert_floor = scold.accepted_inert_floor
+      match scold.springs {
+        Some(st) => extra_pres_opt = Some(st.accepted_extra_presented_rects)
+        None => ()
+      }
+    }
+    None => ()
+  }
+  let out : Array[AxSceneNode] = []
+  if self.is_valid(self.root) {
+    self.collect_ax_scene_nodes_walk(
+      self.root.idx,
+      -1,
+      has_stack,
+      accepted_inert_floor,
+      hit_by_pk,
+      extra_pres_opt,
+      out,
+    )
+  }
+  out
+}
+
+///|
+/// Read-only live semantic check for `element::Runtime::apply_ax_action` (`docs/phase3-spec.md` §4.1.4).
+/// Returns `(is_accessible_live, control_flags, action_scope, action_slot)`, rejecting dead,
+/// `Exiting`, or inert (`layer_idx < accepted_inert_floor`) targets. Unreachable from `web_preview.wasm`.
+pub fn Scene::ax_live_node_check(
+  self : Scene,
+  id : StableId,
+) -> (Bool, UInt32, Int32, Int32) {
+  if !self.is_valid(id) {
+    return (false, 0U, -1, -1)
+  }
+  match self.cold {
+    Some(scold) =>
+      if scold.has_layer_stack {
+        let li = self.layer_index_of(id)
+        if li >= 0 &&
+          (li < scold.accepted_inert_floor || self.is_layer_idx_exiting(li)) {
+          return (false, 0U, -1, -1)
+        }
+      }
+    None => ()
+  }
+  let s = id.idx
+  (true, self.control_flags[s], self.action_scope[s], self.action_slot[s])
+}
+
+///|
+/// Walk `id` and its live ancestor chain in `Scene`, returning `true` if `is_hidden(packed_id)`
+/// matches `id` or any live ancestor (or an internal `ctrl_editable_text` directly under
+/// `ctrl_text_input`), matching AX snapshot visibility rules.
+/// Unreachable from `examples/web_preview.wasm`.
+pub fn Scene::ax_live_is_hidden(
+  self : Scene,
+  id : StableId,
+  is_hidden : (UInt64) -> Bool,
+) -> Bool {
+  if !self.is_valid(id) {
+    return true
+  }
+  let mut cur = id.idx
+  let mut steps = 0
+  let limit = self.alive.length()
+  while cur >= 0 && cur < limit && self.alive[cur] && steps <= limit {
+    let cur_id : StableId = { idx: cur, gen: self.slot_gen[cur], }
+    if is_hidden(pack_stable_id(cur_id)) {
+      return true
+    }
+    let p = self.parents[cur]
+    if p >= 0 &&
+      p < limit &&
+      self.alive[p] &&
+      (self.control_flags[p] & ctrl_text_input) != 0U &&
+      (self.control_flags[cur] & ctrl_editable_text) != 0U {
+      return true
+    }
+    cur = p
+    steps = steps + 1
+  }
+  false
+}
+
+///|
+/// Programmatically move focus to `id` with `focus_visible = true` for an accepted AX `Focus` action.
+/// Unreachable from `examples/web_preview.wasm`.
+pub fn Scene::ax_set_focused(self : Scene, id : StableId) -> Bool {
+  let (ok, flags, _, _) = self.ax_live_node_check(id)
+  if !ok || (flags & ctrl_disabled) != 0U || (flags & ctrl_focusable) == 0U {
+    return false
+  }
+  let _ = self.set_focused(id, true)
+  true
 }

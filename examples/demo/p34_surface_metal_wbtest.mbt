@@ -643,7 +643,9 @@ test "p34_metal_end_to_end_runtime_poll_surfaces_with_macos_port" {
   assert_eq(g0, 60)
   assert_eq(b0, 90)
 
-  // Seed poll_surfaces and settle to idle
+  // Seed poll_surfaces and settle to idle (sync both offscreen targets before submitting more frames
+  // on the shared 3-slot upload ring so GPU completion never races under MTL_DEBUG_LAYER=1).
+  let _ = target_b.read_pixel(10, 10)
   assert_true(rt_a.poll_surfaces(surfaces))
   assert_true(rt_b.poll_surfaces(surfaces))
   let _ = rt_a.frame_with_host_ext([], 2_000UL, shaper, icons, host_out, clip, fn(
@@ -652,12 +654,14 @@ test "p34_metal_end_to_end_runtime_poll_surfaces_with_macos_port" {
   ) {
     target_a.submit_packet_ext(b, sc)
   })
+  let _ = target_a.read_pixel(10, 10)
   let _ = rt_b.frame_with_host_ext([], 2_000UL, shaper, icons, host_out, clip, fn(
     b,
     sc,
   ) {
     target_b.submit_packet_ext(b, sc)
   })
+  let _ = target_b.read_pixel(10, 10)
   assert_true(!rt_a.needs_tick())
   assert_true(!rt_b.needs_tick())
 

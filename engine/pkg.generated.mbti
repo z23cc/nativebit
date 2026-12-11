@@ -474,6 +474,21 @@ pub(all) enum AuditStatus {
   NotApplicable(String)
 }
 
+pub(all) struct AxSceneNode {
+  id : StableId
+  parent_idx : Int32
+  kind : NodeKindTag
+  exiting : Bool
+  inert : Bool
+  control_flags : UInt32
+  action_scope : Int32
+  action_slot : Int32
+  presented_rect : @nativebit.Rect
+  text : String
+  vl_first_row : Int32
+  vl_total_rows : Int32
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum CaretAffinity {
   Downstream
@@ -1006,6 +1021,9 @@ pub fn Scene::apply_scroll_ext(Self, UInt64, ScrollPhase, MomentumPhase, Bool, F
 pub fn Scene::apply_scroll_request(Self, StableId, Double, Double) -> Bool
 pub fn Scene::apply_tab_in_scope(Self, Bool, Float, Float) -> Bool
 pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(Self, StableId, TextEditState, TextOverlayStyle, Bool, Bool, Float, Float, T) -> CaretGeometry?
+pub fn Scene::ax_live_is_hidden(Self, StableId, (UInt64) -> Bool) -> Bool
+pub fn Scene::ax_live_node_check(Self, StableId) -> (Bool, UInt32, Int32, Int32)
+pub fn Scene::ax_set_focused(Self, StableId) -> Bool
 pub fn Scene::cancel_active_pointer_and_hover(Self) -> UInt32
 pub fn Scene::capture_inspector_snapshot(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> InspectorSnapshot
 pub fn Scene::captured_pointer(Self) -> StableId
@@ -1015,6 +1033,7 @@ pub fn Scene::clear_all_text_overlays(Self) -> Unit
 pub fn Scene::clear_dirty(Self, UInt32) -> Unit
 pub fn Scene::clear_hover_latch(Self) -> Unit
 pub fn Scene::clear_text_overlay(Self, StableId) -> Unit
+pub fn Scene::collect_ax_scene_nodes(Self) -> Array[AxSceneNode]
 pub fn Scene::collect_var_vl_ids(Self) -> Array[StableId]
 pub fn Scene::collect_virtual_list_ids(Self) -> Array[StableId]
 pub fn Scene::completed_exit_layers(Self) -> Array[(StableId, Int32, Int32)]
@@ -1096,6 +1115,7 @@ pub fn Scene::set_var_vl_metrics(Self, StableId, Int32, Int32, Double, Double) -
 pub fn Scene::settle_focus_scopes(Self, Float, Float) -> Bool
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
+pub fn Scene::stable_ids_in_arena_order(Self, FrameArena) -> Array[StableId]
 pub fn Scene::style_table_live_count(Self) -> Int32
 pub fn Scene::sync_cold_after_reconcile(Self, FrameArena, StableId) -> Unit
 pub fn Scene::sync_hover_latch_after_pointer(Self, PointerPhase, Float, Float, StableId) -> Unit

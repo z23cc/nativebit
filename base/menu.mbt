@@ -552,6 +552,7 @@ pub fn[Msg] menu_view(
         }
         let mut row_el = @element.div()
           .key(row_k)
+          .ax(role=MenuItem, label=item.label)
           .row()
           .w(Pct(100.0))
           .h_pt(row_h_f)
@@ -577,6 +578,7 @@ pub fn[Msg] menu_view(
     let list_h = Float::from_double(items.length().to_double() * theme.row_h_pt)
     let panel = @element.div()
       .key(lvl.menu_id ^ 0x4D454E555F424F58UL)
+      .ax(role=Menu)
       .col()
       .w_pt(width_pt)
       .h_pt(list_h + 10.0)

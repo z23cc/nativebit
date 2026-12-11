@@ -1,0 +1,551 @@
+// Standalone macOS P3.5 NSAccessibility & NBAX v1 bridge regression suite (`docs/phase3-spec.md` §4.1 & §5).
+// Compiled with `-fobjc-arc -Wall -Wextra -Werror -O2` and executed in CI.
+
+#import <Cocoa/Cocoa.h>
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "platform/macos/native/nb_host.h"
+#include "platform/macos/native/nb_window_macos.m"
+
+// Helper: build a valid NBAX v1 packet from an array of NbAxNodeRecord + raw UTF-16LE pool.
+static NSMutableData *nb_test_build_nbax(
+    uint32_t frame_id,
+    int32_t focused_idx,
+    uint32_t rev_flags,
+    const NbAxNodeRecord *recs,
+    uint32_t node_count,
+    NSData *pool) {
+  uint32_t str_pool_off = NB_AX_HEADER_BYTES + node_count * NB_AX_RECORD_BYTES;
+  uint32_t pool_len = (pool != nil) ? (uint32_t)pool.length : 0U;
+  NbAxHeader hdr;
+  memset(&hdr, 0, sizeof(hdr));
+  hdr.magic = NB_AX_MAGIC;
+  hdr.version = NB_AX_VERSION;
+  hdr.hdr_bytes = NB_AX_HEADER_BYTES;
+  hdr.frame_id = frame_id;
+  hdr.focused_idx = focused_idx;
+  hdr.node_count = node_count;
+  hdr.str_pool_off = str_pool_off;
+  hdr.total_bytes = str_pool_off + pool_len;
+  hdr.rev_flags = rev_flags;
+
+  NSMutableData *out = [NSMutableData dataWithCapacity:hdr.total_bytes];
+  [out appendBytes:&hdr length:sizeof(hdr)];
+  if (node_count > 0U && recs != NULL) {
+    [out appendBytes:recs length:(size_t)node_count * sizeof(NbAxNodeRecord)];
+  }
+  if (pool_len > 0U) {
+    [out appendData:pool];
+  }
+  return out;
+}
+
+static uint32_t nb_test_pool_append_str(NSMutableData *pool, NSString *s, uint32_t *out_cu) {
+  uint32_t off = (uint32_t)pool.length;
+  NSData *d = [s dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
+  if (d != nil && d.length > 0U) {
+    [pool appendData:d];
+    *out_cu = (uint32_t)(d.length / 2U);
+  } else {
+    *out_cu = 0U;
+  }
+  return off;
+}
+
+static NbAxNodeRecord nb_test_make_rec(
+    uint64_t pk,
+    int32_t parent_idx,
+    uint32_t role,
+    float x,
+    float y,
+    float w,
+    float h,
+    uint32_t flags) {
+  NbAxNodeRecord r;
+  memset(&r, 0, sizeof(r));
+  r.packed_id = pk;
+  r.parent_idx = parent_idx;
+  r.role = role;
+  r.x = x;
+  r.y = y;
+  r.w = w;
+  r.h = h;
+  r.flags = flags;
+  r.row_index = -1;
+  r.row_count = 0;
+  return r;
+}
+
+int main(void) {
+  @autoreleasepool {
+    [NSApplication sharedApplication];
+    g_nb_test_force_voiceover_off = YES;
+    g_nb_test_suppress_ax_notifications = YES;
+
+    int64_t appH = nb_host_app_create();
+    assert(appH != 0);
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)appH;
+    assert(app != nil);
+
+    // Create a headless borderless window positioned at a negative-origin multi-monitor coordinate!
+    NbWindowContext *ctx = [[NbWindowContext alloc] init];
+    ctx.app = app;
+    ctx.domain = app.mainDomain;
+    ctx.windowId = 1U;
+    ctx.windowInitialized = YES;
+    NSRect winFrame = NSMakeRect(-1400.0, -300.0, 400.0, 200.0);
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:winFrame
+                                                styleMask:NSWindowStyleMaskBorderless
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    [win setReleasedWhenClosed:NO];
+    [win setFrameOrigin:winFrame.origin];
+    NbMetalView *view = [[NbMetalView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 400.0, 200.0)];
+    view.winCtx = ctx;
+    [win setContentView:view];
+    ctx.nsWindow = win;
+    ctx.metalView = view;
+    app.windows[@(1U)] = ctx;
+    int64_t winH = (int64_t)(uintptr_t)(__bridge_retained void *)ctx;
+
+    // 1. Idle activation: first accessibilityChildren query activates axActive & bumps wake serial!
+    assert(nb_host_window_ax_is_active(winH) == 0);
+    uint64_t wakeBefore = app.pendingSurfaceSerial;
+    NSArray *initKids = [view accessibilityChildren];
+    assert(initKids.count == 0U);
+    assert(nb_host_window_ax_is_active(winH) == 1);
+    assert(app.pendingSurfaceSerial > wakeBefore);
+
+    // 2. Publish valid initial snapshot: Root Group + Button + MenuItem + Dialog + 2 TextFields (A & B)
+    NSMutableData *pool1 = [NSMutableData data];
+    NbAxNodeRecord recs1[6];
+    recs1[0] = nb_test_make_rec(10ULL, -1, 1U, 0.0f, 0.0f, 400.0f, 200.0f, NB_AX_NODE_FLAG_ENABLED);
+    recs1[1] = nb_test_make_rec(
+        11ULL, 0, 2U, 20.0f, 30.0f, 100.0f, 40.0f, NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_PRESS);
+    recs1[1].label_off = nb_test_pool_append_str(pool1, @"SaveBtn", &recs1[1].label_cu);
+    recs1[2] = nb_test_make_rec(
+        12ULL, 0, 9U, 20.0f, 80.0f, 120.0f, 24.0f, NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_PRESS);
+    recs1[2].label_off = nb_test_pool_append_str(pool1, @"OpenItem", &recs1[2].label_cu);
+    recs1[3] = nb_test_make_rec(13ULL, 0, 10U, 50.0f, 50.0f, 200.0f, 100.0f, NB_AX_NODE_FLAG_ENABLED);
+    recs1[3].label_off = nb_test_pool_append_str(pool1, @"ConfirmDlg", &recs1[3].label_cu);
+    recs1[4] = nb_test_make_rec(
+        14ULL,
+        0,
+        3U,
+        150.0f,
+        20.0f,
+        120.0f,
+        24.0f,
+        NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_FOCUSED | NB_AX_NODE_FLAG_SETTABLE |
+            (NB_AX_VALUE_MODE_INLINE << 4));
+    recs1[4].label_off = nb_test_pool_append_str(pool1, @"FieldA", &recs1[4].label_cu);
+    recs1[4].value_off = nb_test_pool_append_str(pool1, @"Alpha", &recs1[4].value_cu);
+    recs1[4].value_total_cu = recs1[4].value_cu;
+    recs1[4].sel_start = 1;
+    recs1[4].sel_len = 3;
+    recs1[5] = nb_test_make_rec(
+        15ULL,
+        0,
+        3U,
+        150.0f,
+        60.0f,
+        120.0f,
+        24.0f,
+        NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_SETTABLE | (NB_AX_VALUE_MODE_INLINE << 4));
+    recs1[5].label_off = nb_test_pool_append_str(pool1, @"FieldB", &recs1[5].label_cu);
+    recs1[5].value_off = nb_test_pool_append_str(pool1, @"BetaKeep", &recs1[5].value_cu);
+    recs1[5].value_total_cu = recs1[5].value_cu;
+
+    NSMutableData *pkt1 = nb_test_build_nbax(1U, 4, 1U, recs1, 6U, pool1);
+    assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt1.bytes, (int32_t)pkt1.length) == 1);
+
+    // Check roles, §6 probe #4 Title+Label on Button/MenuItem & "dialog" roleDescription on Dialog!
+    NSArray *roots = [view accessibilityChildren];
+    assert(roots.count == 1U);
+    NbAxElement *rootEl = roots[0];
+    NSArray *kids = [rootEl accessibilityChildren];
+    assert(kids.count == 5U);
+    NbAxElement *btnEl = kids[0];
+    NbAxElement *menuItemEl = kids[1];
+    NbAxElement *dlgEl = kids[2];
+    NbAxElement *tfAEl = kids[3];
+    NbAxElement *tfBEl = kids[4];
+    assert([[btnEl accessibilityRole] isEqualToString:NSAccessibilityButtonRole]);
+    assert([[btnEl accessibilityTitle] isEqualToString:@"SaveBtn"]);
+    assert([[btnEl accessibilityLabel] isEqualToString:@"SaveBtn"]);
+    assert([[menuItemEl accessibilityRole] isEqualToString:NSAccessibilityMenuItemRole]);
+    assert([[menuItemEl accessibilityTitle] isEqualToString:@"OpenItem"]);
+    assert([[menuItemEl accessibilityLabel] isEqualToString:@"OpenItem"]);
+    assert([[dlgEl accessibilityRole] isEqualToString:NSAccessibilityGroupRole]);
+    assert([[dlgEl accessibilitySubrole] isEqualToString:NSAccessibilityDialogSubrole]);
+    assert([[dlgEl accessibilityRoleDescription] isEqualToString:@"dialog"]);
+    assert([view accessibilityFocusedUIElement] == tfAEl);
+    assert([[tfAEl accessibilityValue] isEqualToString:@"Alpha"]);
+    assert([[tfAEl accessibilityStringForRange:NSMakeRange(1, 3)] isEqualToString:@"lph"]);
+    assert([[tfBEl accessibilityValue] isEqualToString:@"BetaKeep"]);
+
+    // 3. Negative-origin multi-monitor flipped-view coordinate conversion check!
+    // view is flipped (top-left origin), height 200; win origin is (-1400, -300).
+    // btnEl viewRect = (20, 30, 100, 40) -> bottom in flipped view is y=70 -> screen y = -300 + (200 - 70) = -170!
+    NSRect expectedWinRect = [view convertRect:NSMakeRect(20.0, 30.0, 100.0, 40.0) toView:nil];
+    NSRect expectedScreenRect = [win convertRectToScreen:expectedWinRect];
+    NSRect gotScreenRect = [btnEl accessibilityFrame];
+    assert(fabs(gotScreenRect.origin.x - expectedScreenRect.origin.x) < 0.01);
+    assert(fabs(gotScreenRect.origin.y - expectedScreenRect.origin.y) < 0.01);
+    assert(fabs(gotScreenRect.size.width - 100.0) < 0.01);
+    assert(fabs(gotScreenRect.size.height - 40.0) < 0.01);
+    assert(gotScreenRect.origin.x < 0.0 && gotScreenRect.origin.y < 0.0);
+
+    // 4. Unchanged non-focused FieldB stays visible across unrelated frame; surviving wrappers reused!
+    NSMutableData *pool2 = [NSMutableData data];
+    NbAxNodeRecord recs2[6];
+    memcpy(recs2, recs1, sizeof(recs1));
+    recs2[1].label_off = nb_test_pool_append_str(pool2, @"SaveBtn", &recs2[1].label_cu);
+    recs2[2].label_off = nb_test_pool_append_str(pool2, @"OpenItem", &recs2[2].label_cu);
+    recs2[3].label_off = nb_test_pool_append_str(pool2, @"ConfirmDlg", &recs2[3].label_cu);
+    recs2[4].label_off = nb_test_pool_append_str(pool2, @"FieldA", &recs2[4].label_cu);
+    recs2[4].value_off = nb_test_pool_append_str(pool2, @"Bravo", &recs2[4].value_cu);
+    recs2[4].value_cu = 5U;
+    recs2[4].value_total_cu = 5U;
+    // FieldB uses value_mode = UNCHANGED (2) with value_off=0, value_cu=0, value_total_cu=8!
+    recs2[5].label_off = nb_test_pool_append_str(pool2, @"FieldB", &recs2[5].label_cu);
+    recs2[5].flags = NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_SETTABLE | (NB_AX_VALUE_MODE_UNCHANGED << 4);
+    recs2[5].value_off = 0U;
+    recs2[5].value_cu = 0U;
+    recs2[5].value_total_cu = 8U;
+
+    NSMutableData *pkt2 = nb_test_build_nbax(2U, 4, 2U, recs2, 6U, pool2);
+    assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt2.bytes, (int32_t)pkt2.length) == 1);
+    // Surviving wrapper identity preserved!
+    assert([rootEl accessibilityChildren][0] == btnEl);
+    assert([rootEl accessibilityChildren][4] == tfBEl);
+    assert([[tfAEl accessibilityValue] isEqualToString:@"Bravo"]);
+    assert([[tfBEl accessibilityValue] isEqualToString:@"BetaKeep"]);
+    assert([[tfBEl accessibilityStringForRange:NSMakeRange(4, 4)] isEqualToString:@"Keep"]);
+
+    // 5. Bad packets strictly rejected while keeping committed tree & values 100% untouched!
+    {
+      // (a) Bad magic
+      NSMutableData *bad = [pkt2 mutableCopy];
+      ((uint8_t *)bad.mutableBytes)[0] ^= 0xFFU;
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)bad.bytes, (int32_t)bad.length) == 0);
+      // (b) Duplicate packed_id
+      NbAxNodeRecord dupRecs[2] = {recs2[0], recs2[0]};
+      dupRecs[1].parent_idx = 0;
+      NSMutableData *badDup = nb_test_build_nbax(3U, -1, 3U, dupRecs, 2U, [NSMutableData data]);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)badDup.bytes, (int32_t)badDup.length) == 0);
+      // (c) DAG cycle / parent_idx >= own_idx
+      NbAxNodeRecord dagRecs[2] = {
+          nb_test_make_rec(100ULL, 1, 1U, 0, 0, 10, 10, NB_AX_NODE_FLAG_ENABLED),
+          nb_test_make_rec(101ULL, 0, 1U, 0, 0, 10, 10, NB_AX_NODE_FLAG_ENABLED)};
+      NSMutableData *badDag = nb_test_build_nbax(3U, -1, 3U, dagRecs, 2U, [NSMutableData data]);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)badDag.bytes, (int32_t)badDag.length) == 0);
+      // (d) NaN rect
+      NbAxNodeRecord nanRec = nb_test_make_rec(200ULL, -1, 1U, NAN, 0, 10, 10, NB_AX_NODE_FLAG_ENABLED);
+      NSMutableData *badNan = nb_test_build_nbax(3U, -1, 3U, &nanRec, 1U, [NSMutableData data]);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)badNan.bytes, (int32_t)badNan.length) == 0);
+      // (e) Unchanged referencing missing packed_id 999
+      NbAxNodeRecord missUnc = nb_test_make_rec(
+          999ULL, -1, 3U, 0, 0, 10, 10, NB_AX_NODE_FLAG_ENABLED | (NB_AX_VALUE_MODE_UNCHANGED << 4));
+      missUnc.value_total_cu = 4U;
+      NSMutableData *badUnc = nb_test_build_nbax(3U, -1, 3U, &missUnc, 1U, [NSMutableData data]);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)badUnc.bytes, (int32_t)badUnc.length) == 0);
+      // (f) ExternalStore missing staged value
+      NbAxNodeRecord missExt = nb_test_make_rec(
+          998ULL, -1, 3U, 0, 0, 10, 10, NB_AX_NODE_FLAG_ENABLED | (NB_AX_VALUE_MODE_EXTERNAL << 4));
+      missExt.value_total_cu = 100U;
+      NSMutableData *badExt = nb_test_build_nbax(3U, -1, 3U, &missExt, 1U, [NSMutableData data]);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)badExt.bytes, (int32_t)badExt.length) == 0);
+      // Committed values & elements remained 100% intact!
+      assert([[tfAEl accessibilityValue] isEqualToString:@"Bravo"]);
+      assert([[tfBEl accessibilityValue] isEqualToString:@"BetaKeep"]);
+    }
+
+    // 6. 256 × 64 KiB ExternalStore chunked upload & readback (< 16 MiB packet)!
+    {
+      uint32_t extRev = 10U;
+      uint32_t fieldCu = 32768U; // 64 KiB UTF-16LE
+      uint16_t *chunkBuf = (uint16_t *)malloc((size_t)16384U * sizeof(uint16_t));
+      assert(chunkBuf != NULL);
+      NbAxNodeRecord *extRecs = (NbAxNodeRecord *)calloc(257U, sizeof(NbAxNodeRecord));
+      assert(extRecs != NULL);
+      extRecs[0] = nb_test_make_rec(1000ULL, -1, 1U, 0, 0, 400, 200, NB_AX_NODE_FLAG_ENABLED);
+      for (uint32_t i = 0U; i < 256U; i++) {
+        uint64_t pk = 2000ULL + (uint64_t)i;
+        uint16_t ch = (uint16_t)('A' + (i % 26U));
+        for (uint32_t j = 0U; j < 16384U; j++) {
+          chunkBuf[j] = ch;
+        }
+        // Stage in 2 contiguous 16,384-CU chunks
+        assert(nb_host_window_ax_stage_value_chunk(winH, extRev, pk, 0U, chunkBuf, 16384U, fieldCu) == 1);
+        assert(nb_host_window_ax_stage_value_chunk(winH, extRev, pk, 16384U, chunkBuf, 16384U, fieldCu) == 1);
+        extRecs[1U + i] = nb_test_make_rec(
+            pk,
+            0,
+            4U,
+            0,
+            (float)i,
+            200,
+            10,
+            NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_SETTABLE | (NB_AX_VALUE_MODE_EXTERNAL << 4));
+        extRecs[1U + i].value_total_cu = fieldCu;
+      }
+      NSMutableData *extPkt = nb_test_build_nbax(10U, -1, extRev, extRecs, 257U, [NSMutableData data]);
+      assert(extPkt.length < NB_AX_MAX_TOTAL_BYTES);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)extPkt.bytes, (int32_t)extPkt.length) == 1);
+      // Old wrappers evicted & invalidated!
+      assert(btnEl.invalidated == YES);
+      assert([btnEl isAccessibilityElement] == NO);
+      assert([btnEl accessibilityPerformPress] == NO);
+      // Read back full 64 KiB field #255 via accessibilityValue & accessibilityStringForRange:
+      NbAxElement *extRoot = [view accessibilityChildren][0];
+      NbAxElement *lastField = [extRoot accessibilityChildren][255];
+      assert([lastField accessibilityNumberOfCharacters] == 32768);
+      NSString *tailSlice = [lastField accessibilityStringForRange:NSMakeRange(32760, 8)];
+      assert(tailSlice.length == 8U);
+      assert([tailSlice characterAtIndex:0] == (unichar)('A' + (255U % 26U)));
+      free(extRecs);
+      free(chunkBuf);
+    }
+
+    // 7. 9,000 × 256-CU labels fixture with 2 MiB label sub-budget & str_truncated flag
+    {
+      uint32_t lblRev = 11U;
+      NSMutableData *lblPool = [NSMutableData dataWithCapacity:2097152U];
+      NbAxNodeRecord *lblRecs = (NbAxNodeRecord *)calloc(9001U, sizeof(NbAxNodeRecord));
+      assert(lblRecs != NULL);
+      lblRecs[0] = nb_test_make_rec(50000ULL, -1, 1U, 0, 0, 400, 200, NB_AX_NODE_FLAG_ENABLED);
+      uint16_t raw256[256];
+      for (int k = 0; k < 256; k++) raw256[k] = (uint16_t)'Z';
+      for (uint32_t i = 0U; i < 9000U; i++) {
+        lblRecs[1U + i] = nb_test_make_rec(
+            50001ULL + (uint64_t)i,
+            0,
+            2U,
+            0,
+            0,
+            10,
+            10,
+            NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_PRESS);
+        if (lblPool.length + 512U <= 2097152U) {
+          lblRecs[1U + i].label_off = (uint32_t)lblPool.length;
+          lblRecs[1U + i].label_cu = 256U;
+          [lblPool appendBytes:raw256 length:512U];
+        }
+      }
+      NSMutableData *lblPkt = nb_test_build_nbax(
+          11U, -1, lblRev | NB_AX_REV_FLAG_STR_TRUNCATED, lblRecs, 9001U, lblPool);
+      assert(lblPkt.length <= NB_AX_MAX_TOTAL_BYTES);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)lblPkt.bytes, (int32_t)lblPkt.length) == 1);
+      free(lblRecs);
+    }
+
+    // 8. Live-resize notification deferral & flush on nb_live_resize_end, plus zero-reentrancy AX actions!
+    NSMutableData *pkt1_r12 = nb_test_build_nbax(12U, 4, 12U, recs1, 6U, pool1);
+    assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt1_r12.bytes, (int32_t)pkt1_r12.length) == 1);
+    NbAxElement *freshRoot = [view accessibilityChildren][0];
+    NbAxElement *freshBtn = [freshRoot accessibilityChildren][0];
+    NbAxElement *freshTfA = [freshRoot accessibilityChildren][3];
+    // Re-created wrapper after eviction MUST have strictly newer generation!
+    assert(freshBtn != btnEl);
+    assert(freshBtn.generation > btnEl.generation);
+
+    int32_t notifsBefore = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    NSMutableData *pkt2_r13 = nb_test_build_nbax(13U, 4, 13U, recs2, 6U, pool2);
+    assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt2_r13.bytes, (int32_t)pkt2_r13.length) == 1);
+    assert(g_nb_test_ax_notifications_posted == notifsBefore); // deferred during liveResize!
+    assert(ctx.axPendingNotifications.count > 0U);
+    nb_live_resize_end(ctx);
+    assert(g_nb_test_ax_notifications_posted > notifsBefore); // flushed after liveResize!
+    // Clear any WindowResized event emitted by nb_live_resize_end before testing AX action ledger order.
+    [app.dispatchLedger setLength:0U];
+    [app.eventGroups removeAllObjects];
+
+    // Enqueue Press + Focus + SetValue -> strictly queued on NB_DISPATCH_CHAN_AX_ACTION with barrier!
+    assert([freshBtn accessibilityPerformPress] == YES);
+    [freshTfA setAccessibilityFocused:YES];
+    [freshTfA setAccessibilityValue:@"VoiceOverText"];
+    assert(app.barrierPendingSerial != 0ULL);
+
+    NbDispatchEntry entries[8];
+    int32_t nEnt = nb_host_peek_dispatch(appH, 0, entries, 8);
+    assert(nEnt == 3);
+    assert(entries[0].channel == NB_DISPATCH_CHAN_AX_ACTION);
+    assert(entries[1].channel == NB_DISPATCH_CHAN_AX_ACTION);
+    assert(entries[2].channel == NB_DISPATCH_CHAN_AX_ACTION);
+
+    uint32_t meta3[3] = {0};
+    uint64_t pkOut = 0ULL;
+    uint8_t utf8Buf[64];
+    int32_t utf8Len = 0;
+    assert(nb_host_take_ax_action(appH, entries[0].payload_handle, meta3, &pkOut, utf8Buf, 64, &utf8Len) == 1);
+    assert(meta3[0] == NB_AX_ACTION_PRESS && meta3[1] == 1U && pkOut == 11ULL);
+    nb_host_consume_dispatch_entry(appH, NB_DISPATCH_CHAN_AX_ACTION, entries[0].payload_handle);
+
+    assert(nb_host_take_ax_action(appH, entries[1].payload_handle, meta3, &pkOut, utf8Buf, 64, &utf8Len) == 1);
+    assert(meta3[0] == NB_AX_ACTION_FOCUS && pkOut == 14ULL);
+    nb_host_consume_dispatch_entry(appH, NB_DISPATCH_CHAN_AX_ACTION, entries[1].payload_handle);
+
+    // Verify buffer-too-small (-2) is non-destructive on SetValue!
+    assert(nb_host_take_ax_action(appH, entries[2].payload_handle, meta3, &pkOut, utf8Buf, 4, &utf8Len) == NB_POLL_BUFFER_TOO_SMALL);
+    assert(utf8Len == 13);
+    assert(nb_host_take_ax_action(appH, entries[2].payload_handle, meta3, &pkOut, utf8Buf, 64, &utf8Len) == 1);
+    assert(meta3[0] == NB_AX_ACTION_SET_VALUE && pkOut == 14ULL && utf8Len == 13);
+    assert(memcmp(utf8Buf, "VoiceOverText", 13) == 0);
+    nb_host_consume_dispatch_entry(appH, NB_DISPATCH_CHAN_AX_ACTION, entries[2].payload_handle);
+    nb_host_ack_barrier(appH, entries[2].barrier_serial);
+    assert(app.barrierPendingSerial == 0ULL);
+
+    // 9. 30-second inactivity hysteresis deactivates, retires pending AX action barriers (zero strand!),
+    //    clears cache, and refreshes axLastQueryNs on title/role/children wrapper reads!
+    // Verify wrapper title query refreshes axLastQueryNs:
+    ctx.axLastQueryNs = 1ULL;
+    assert([[freshBtn accessibilityTitle] isEqualToString:@"SaveBtn"]);
+    assert(ctx.axLastQueryNs > 1ULL);
+
+    // Enqueue a Press action, then expire 30s inactivity BEFORE taking -> barrier MUST be retired cleanly!
+    assert([freshBtn accessibilityPerformPress] == YES);
+    assert(app.barrierPendingSerial != 0ULL);
+    assert(app.outstandingBarriers.count == 1U);
+    uint64_t tQuery = ctx.axLastQueryNs;
+    assert(nb_host_window_ax_check_inactivity(winH, tQuery + 29000000000ULL) == 0);
+    assert(nb_host_window_ax_is_active(winH) == 1);
+    assert(nb_host_window_ax_check_inactivity(winH, tQuery + 30000000000ULL) == 1);
+    assert(nb_host_window_ax_is_active(winH) == 0);
+    assert(app.axActions.count == 0U);
+    assert(app.barrierPendingSerial == 0ULL);
+    assert(app.outstandingBarriers.count == 0U);
+    assert(nb_host_peek_dispatch(appH, 0, entries, 8) == 0);
+    assert(freshBtn.invalidated == YES);
+    assert(freshTfA.invalidated == YES);
+    assert(ctx.axCommittedValues.count == 0U);
+    // Publishing pkt2 (which expects Unchanged FieldB) MUST now be rejected until full baseline resent!
+    assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt2.bytes, (int32_t)pkt2.length) == 0);
+    // Resending full baseline pkt1 succeeds cleanly (axSnapshotRev was reset to 0 on inactivity)!
+    assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt1.bytes, (int32_t)pkt1.length) == 1);
+
+    // 10. Monotonic snapshot & staging revisions (Codex P1-4): reject stale rev 1 after rev 3,
+    //     reject stale rev 6 staging during rev 7 staging, and accept 30-bit wrap (0x3FFFFFFF -> 1)!
+    {
+      NSMutableData *pkt_r3 = nb_test_build_nbax(30U, 4, 3U, recs2, 6U, pool2);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt_r3.bytes, (int32_t)pkt_r3.length) == 1);
+      // Stale rev 1 after rev 3 MUST fail and keep rev 3 ("Bravo")!
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt1.bytes, (int32_t)pkt1.length) == 0);
+      assert(ctx.axSnapshotRev == 3U);
+      NbAxElement *curTfA = [[view accessibilityChildren][0] accessibilityChildren][3];
+      assert([[curTfA accessibilityValue] isEqualToString:@"Bravo"]);
+
+      // Staging rev 7 chunk 1/2 -> stale rev 6 staging rejected -> valid older publish rev 6
+      // preserves rev 7 staging (Codex Round-2 P1-4) -> rev 7 chunk 2/2 & publish rev 7 succeed!
+      uint16_t u_part[2] = {(uint16_t)'O', (uint16_t)'K'};
+      assert(nb_host_window_ax_stage_value_chunk(winH, 7U, 14ULL, 0U, &u_part[0], 1U, 2U) == 1);
+      assert(nb_host_window_ax_stage_value_chunk(winH, 6U, 14ULL, 0U, &u_part[0], 1U, 2U) == 0);
+      NSMutableData *pkt_r6 = nb_test_build_nbax(30U, 4, 6U, recs2, 6U, pool2);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt_r6.bytes, (int32_t)pkt_r6.length) == 1);
+      assert(ctx.axSnapshotRev == 6U);
+      assert(ctx.axStagedRev == 7U);
+      assert(nb_host_window_ax_stage_value_chunk(winH, 7U, 14ULL, 1U, &u_part[1], 1U, 2U) == 1);
+      NbAxNodeRecord recs7[6];
+      memcpy(recs7, recs2, sizeof(recs2));
+      recs7[4].flags = NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_FOCUSED | NB_AX_NODE_FLAG_SETTABLE |
+                       (NB_AX_VALUE_MODE_EXTERNAL << 4);
+      recs7[4].value_off = 0U;
+      recs7[4].value_cu = 0U;
+      recs7[4].value_total_cu = 2U;
+      recs7[4].sel_start = 2;
+      recs7[4].sel_len = 0;
+      NSMutableData *pkt_r7 = nb_test_build_nbax(30U, 4, 7U, recs7, 6U, pool2);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt_r7.bytes, (int32_t)pkt_r7.length) == 1);
+      assert(ctx.axSnapshotRev == 7U);
+      assert(ctx.axStagedRev == 0U);
+      assert([[curTfA accessibilityValue] isEqualToString:@"OK"]);
+
+      // Commit 3 -> 0x20000000 -> 0x3FFFFFFF -> 1 (each step strictly < 0x20000000 forward in 30-bit mod space)!
+      NSMutableData *pkt_mid = nb_test_build_nbax(31U, 4, 0x20000000U, recs2, 6U, pool2);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt_mid.bytes, (int32_t)pkt_mid.length) == 1);
+      NSMutableData *pkt_max = nb_test_build_nbax(32U, 4, 0x3FFFFFFFU, recs2, 6U, pool2);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt_max.bytes, (int32_t)pkt_max.length) == 1);
+      NSMutableData *pkt_wrap = nb_test_build_nbax(33U, 4, 1U, recs2, 6U, pool2);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt_wrap.bytes, (int32_t)pkt_wrap.length) == 1);
+      assert(ctx.axSnapshotRev == 1U);
+    }
+
+    // 11. Semantic notifications (Codex P1-5): title change, selection-only change, and sibling reorder!
+    {
+      // (a) Title-only change: SaveBtn -> ZaveBtn
+      NSMutableData *poolT = [NSMutableData data];
+      NbAxNodeRecord recsT[6];
+      memcpy(recsT, recs2, sizeof(recs2));
+      recsT[1].label_off = nb_test_pool_append_str(poolT, @"ZaveBtn", &recsT[1].label_cu);
+      recsT[2].label_off = nb_test_pool_append_str(poolT, @"OpenItem", &recsT[2].label_cu);
+      recsT[3].label_off = nb_test_pool_append_str(poolT, @"ConfirmDlg", &recsT[3].label_cu);
+      recsT[4].label_off = nb_test_pool_append_str(poolT, @"FieldA", &recsT[4].label_cu);
+      recsT[4].flags = NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_FOCUSED | NB_AX_NODE_FLAG_SETTABLE |
+                       (NB_AX_VALUE_MODE_UNCHANGED << 4);
+      recsT[4].value_off = 0U;
+      recsT[4].value_cu = 0U;
+      recsT[4].value_total_cu = 5U;
+      recsT[5].label_off = nb_test_pool_append_str(poolT, @"FieldB", &recsT[5].label_cu);
+      int32_t n0 = g_nb_test_ax_notifications_posted;
+      NSMutableData *pktT = nb_test_build_nbax(33U, 4, 2U, recsT, 6U, poolT);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pktT.bytes, (int32_t)pktT.length) == 1);
+      assert(g_nb_test_ax_notifications_posted == n0 + 1); // TitleChanged posted!
+
+      // (b) Selection-only change on FieldA (sel_start 1 -> 2)
+      recsT[4].sel_start = 2;
+      int32_t n1 = g_nb_test_ax_notifications_posted;
+      NSMutableData *pktS = nb_test_build_nbax(34U, 4, 3U, recsT, 6U, poolT);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pktS.bytes, (int32_t)pktS.length) == 1);
+      assert(g_nb_test_ax_notifications_posted == n1 + 1); // SelectedTextChanged posted!
+
+      // (c) Sibling reorder (swap recsT[1] and recsT[2])
+      NbAxNodeRecord tmp = recsT[1];
+      recsT[1] = recsT[2];
+      recsT[2] = tmp;
+      int32_t n2 = g_nb_test_ax_notifications_posted;
+      NSMutableData *pktR = nb_test_build_nbax(35U, 4, 4U, recsT, 6U, poolT);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pktR.bytes, (int32_t)pktR.length) == 1);
+      assert(g_nb_test_ax_notifications_posted == n2 + 1); // LayoutChanged posted!
+    }
+
+    // 12. Strict focus-flag consistency & lone UTF-16 surrogate -> U+FFFD parity (Codex P2-2 & P2-3)
+    {
+      // Header focused_idx = 5 while node 4 has NB_AX_NODE_FLAG_FOCUSED -> MUST be rejected!
+      NSMutableData *badFoc = nb_test_build_nbax(36U, 5, 5U, recs1, 6U, pool1);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)badFoc.bytes, (int32_t)badFoc.length) == 0);
+
+      // Isolated high surrogate 0xD83D in label MUST decode to U+FFFD (matching MoonBit)!
+      uint16_t lone[2] = {0xD83DU, (uint16_t)'!'};
+      NSMutableData *lonePool = [NSMutableData dataWithBytes:lone length:4U];
+      NbAxNodeRecord loneRec = nb_test_make_rec(700ULL, -1, 2U, 0, 0, 20, 20, NB_AX_NODE_FLAG_ENABLED);
+      loneRec.label_off = 0U;
+      loneRec.label_cu = 2U;
+      NSMutableData *lonePkt = nb_test_build_nbax(37U, -1, 6U, &loneRec, 1U, lonePool);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)lonePkt.bytes, (int32_t)lonePkt.length) == 1);
+      NbAxElement *loneEl = [view accessibilityChildren][0];
+      assert([[loneEl accessibilityTitle] characterAtIndex:0] == 0xFFFDU);
+      assert([[loneEl accessibilityTitle] characterAtIndex:1] == (unichar)'!');
+    }
+
+    // 13. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
+    NSMutableData *pktFinal = nb_test_build_nbax(38U, 4, 7U, recs1, 6U, pool1);
+    assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pktFinal.bytes, (int32_t)pktFinal.length) == 1);
+    NbAxElement *finalBtn = [[view accessibilityChildren][0] accessibilityChildren][0];
+    assert([finalBtn accessibilityPerformPress] == YES);
+    assert(app.axActions.count == 1U);
+    nb_host_window_destroy(winH);
+    assert(finalBtn.invalidated == YES);
+    assert([finalBtn isAccessibilityElement] == NO);
+    assert(NSIsEmptyRect([finalBtn accessibilityFrame]));
+    assert([finalBtn accessibilityPerformPress] == NO);
+    assert(app.axActions.count == 0U);
+    assert(app.barrierPendingSerial == 0ULL);
+
+    nb_host_app_destroy(appH);
+    printf("P35_AX_BRIDGE_TEST_PASS (13/13)\n");
+    return 0;
+  }
+}

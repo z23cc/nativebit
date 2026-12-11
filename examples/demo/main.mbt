@@ -672,6 +672,10 @@ fn run_live_window() -> Unit raise {
           quit_requested = true
         }
         Command(_) => ()
+        AxAction(_, ax_act) =>
+          if rt.apply_ax_action_with_host(ax_act, host_adapter) {
+            had_input = true
+          }
       }
     }
     if batch.max_barrier_serial != 0UL {
@@ -704,9 +708,14 @@ fn run_live_window() -> Unit raise {
   // Initial paint before entering idle-sleeping event loop
   let mut pending_render = false
   let surface_port = @macos_host.MacosSurfacePort::new(app)
+  let demo_ax = @macos_host.WindowAxSync::new()
   render_step([])
   while !quit_requested && !rt.state().should_close {
     if rt.poll_surfaces(surface_port) {
+      pending_render = true
+    }
+    let now_pre = @macos_host.host_now_ns()
+    if demo_ax.sync(win, rt, now_pre) {
       pending_render = true
     }
     let want_tick = pending_render || rt.needs_tick()
@@ -714,8 +723,7 @@ fn run_live_window() -> Unit raise {
     let fps = win.max_fps()
     let frame_ns : UInt64 = 1_000_000_000UL /
       (if fps > 0 { fps } else { 60 }).to_uint64()
-    let now_pre = @macos_host.host_now_ns()
-    let wait_ms : Int32 = if want_tick {
+    let raw_wait_ms : Int32 = if want_tick {
       if now_pre >= next_frame_due_ns {
         ((frame_ns + 999_999UL) / 1_000_000UL).to_int().clamp(min=4, max=33)
       } else {
@@ -726,6 +734,7 @@ fn run_live_window() -> Unit raise {
     } else {
       -1
     }
+    let wait_ms = demo_ax.next_wait_ms(now_pre, raw_wait_ms)
     let batch = app.poll_dispatch(wait_ms~, on_live_resize~)
     if process_batch_events(batch) {
       pending_render = true
@@ -752,6 +761,9 @@ fn run_live_window() -> Unit raise {
       next_frame_due_ns = now_ns + frame_ns
       pending_render = false
       render_step([])
+    }
+    if demo_ax.sync(win, rt, @macos_host.host_now_ns()) {
+      pending_render = true
     }
   }
 

@@ -223,6 +223,8 @@ typedef struct {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbHostCommandRecord *> *hostCommands;
 @property(nonatomic, assign) uint64_t nextGroupHandle;
 @property(nonatomic, assign) uint64_t nextHostCmdHandle;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *axActions;
+@property(nonatomic, assign) uint64_t nextAxActionHandle;
 @property(nonatomic, assign) uint64_t dispatchSerial;
 @property(nonatomic, assign) uint64_t barrierPendingSerial;
 @property(nonatomic, assign) uint32_t barrierWindowId;
@@ -361,5 +363,8 @@ int32_t nb_metal_submit_ext_to_texture(
 // Optional whitebox test hooks (NULL / NO in production).
 extern void (*g_nb_test_surface_resize_alloc_hook)(uint64_t backing_gen);
 extern BOOL g_nb_test_force_post_pin_retry;
+extern BOOL g_nb_test_force_voiceover_off;
+extern BOOL g_nb_test_suppress_ax_notifications;
+extern int32_t g_nb_test_ax_notifications_posted;
 
 #endif // NATIVEBIT_INTERNAL_H

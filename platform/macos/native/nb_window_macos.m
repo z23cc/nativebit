@@ -707,7 +707,23 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, strong) NSMenu *activeContextMenu;
 @property(nonatomic, assign) uint32_t suppressedSecondarySeqId;
 @property(nonatomic, assign) uint64_t activeDialogReqId;
+// Phase 3 P3.5: Per-window on-demand NSAccessibility cache & immutable value store.
+@property(nonatomic, assign) BOOL axActive;
+@property(nonatomic, assign) uint64_t axLastQueryNs;
+@property(nonatomic, assign) uint32_t axSnapshotRev;
+@property(nonatomic, assign) uint32_t axWrapperGen;
+@property(nonatomic, assign) int32_t axFocusedIndex;
+@property(nonatomic, strong) NSArray *axRootElements;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *axElementsById;
+@property(nonatomic, strong) NSDictionary<NSNumber *, NSString *> *axCommittedValues;
+@property(nonatomic, assign) uint32_t axStagedRev;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *axStagedValues;
+@property(nonatomic, assign) uint64_t axStagedTotalBytes;
+@property(nonatomic, strong) NSMutableArray *axPendingNotifications;
 @end
+
+static void nb_ax_invalidate_window(NbWindowContext *ctx);
+static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx);
 
 @interface NbMetalView : NSView <NSTextInputClient>
 @property(nonatomic, weak) NbWindowContext *winCtx;
@@ -1934,6 +1950,7 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
   if (!wasTrampoline && ctx.metalView != nil && ctx.windowInitialized) {
     [ctx.metalView syncDrawableMetricsAndEmit:YES];
   }
+  nb_ax_flush_deferred_notifications(ctx);
 }
 
 static void nb_install_main_menu_for_window(NbWindowContext *ctx);
@@ -2469,6 +2486,7 @@ void nb_host_window_destroy(int64_t window_handle) {
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     ctx.windowInitialized = NO;
+    nb_ax_invalidate_window(ctx);
     nb_live_resize_end(ctx);
     if (ctx.activeContextMenu != nil) {
       [ctx.activeContextMenu cancelTracking];
@@ -2876,6 +2894,9 @@ static BOOL nb_dispatch_entry_is_live(NbAppContext *app, const NbDispatchEntry *
   }
   if (e->channel == NB_DISPATCH_CHAN_HOST_CMD) {
     return app.hostCommands[@(e->payload_handle)] != nil;
+  }
+  if (e->channel == NB_DISPATCH_CHAN_AX_ACTION) {
+    return app.axActions[@(e->payload_handle)] != nil;
   }
   return YES;
 }
@@ -4565,3 +4586,5 @@ uint64_t nb_host_double_click_interval_ns(void) {
     return (uint64_t)(sec * 1000000000.0);
   }
 }
+
+#include "nb_ax_macos.inc.m"

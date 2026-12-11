@@ -133,6 +133,9 @@ pub struct Element[Msg] {
   priv icon_source : @engine.IconSource?
   priv icon_tint : @nb.Color
   priv surface_spec : @engine.SurfaceSpec?
+  // P3.5 pure `element/` AX metadata (never stored in engine::FrameArena or ActionTable).
+  priv mut ax_role_flags : UInt32
+  priv mut ax_label : String
 }
 
 ///|
@@ -186,6 +189,8 @@ pub fn[Msg] div() -> Element[Msg] {
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
     surface_spec: None,
+    ax_role_flags: 0U,
+    ax_label: "",
   }
 }
 
@@ -227,6 +232,8 @@ pub fn[Msg] icon(
     icon_source: Some(source),
     icon_tint: color,
     surface_spec: None,
+    ax_role_flags: 0U,
+    ax_label: "",
   }
 }
 
@@ -280,7 +287,46 @@ pub fn[Msg] surface(
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
     surface_spec: Some({ surface: ref_, fit, straight_alpha, }),
+    ax_role_flags: 0U,
+    ax_label: "",
   }
+}
+
+///|
+/// Declare explicit accessibility role and optional label (`docs/phase3-spec.md` §4.1.1).
+pub fn[Msg] Element::ax(
+  self : Element[Msg],
+  role~ : AxRole = None,
+  label~ : String = "",
+) -> Element[Msg] {
+  self.assert_unsealed()
+  if !(role is None) {
+    let keep_hidden = self.ax_role_flags & ax_flag_hidden
+    self.ax_role_flags = keep_hidden | (role.to_u32() & 0xFFFFU)
+  }
+  if label.length() > 0 {
+    self.ax_label = label
+  }
+  self
+}
+
+///|
+/// Set explicit accessibility label on this element (`docs/phase3-spec.md` §4.1.1).
+pub fn[Msg] Element::ax_label(
+  self : Element[Msg],
+  label : String,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.ax_label = label
+  self
+}
+
+///|
+/// Exclude this element and its subtree from the exported accessibility tree.
+pub fn[Msg] Element::ax_hidden(self : Element[Msg]) -> Element[Msg] {
+  self.assert_unsealed()
+  self.ax_role_flags = self.ax_role_flags | ax_flag_hidden
+  self
 }
 
 ///|
@@ -323,6 +369,8 @@ pub fn[Msg] text(
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
     surface_spec: None,
+    ax_role_flags: 0U,
+    ax_label: "",
   }
 }
 
@@ -365,6 +413,8 @@ pub fn[Msg] text_input(
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
     surface_spec: None,
+    ax_role_flags: 0U,
+    ax_label: "",
   }
   let flags = @engine.ctrl_focusable | @engine.ctrl_text_input
   let act : TextInputAction[Msg] = {
@@ -414,6 +464,8 @@ pub fn[Msg] text_input(
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
     surface_spec: None,
+    ax_role_flags: 0U,
+    ax_label: "",
   }
 }
 
@@ -1147,6 +1199,8 @@ pub fn[Msg, Out] Element::map(
     icon_source: self.icon_source,
     icon_tint: self.icon_tint,
     surface_spec: self.surface_spec,
+    ax_role_flags: self.ax_role_flags,
+    ax_label: self.ax_label,
   }
 }
 
@@ -1328,10 +1382,23 @@ pub fn[Msg] lower(
   root : Element[Msg],
   arena : @engine.FrameArena,
 ) -> ActionTable[Msg] {
+  let (actions, _) = lower_with_ax(root, arena)
+  actions
+}
+
+///|
+/// Lower `root` into `@engine.FrameArena` SoA and also return a temporary `arena_idx -> AxMeta`
+/// map strictly inside `element/` (`docs/phase3-spec.md` §4.1.1 — never stored in `ActionTable`
+/// or `FrameArena`).
+pub fn[Msg] lower_with_ax(
+  root : Element[Msg],
+  arena : @engine.FrameArena,
+) -> (ActionTable[Msg], Map[Int32, AxMeta]) {
   root.seal()
   arena.clear()
   let entries : Array[ActionEntry[Msg]] = []
-  let root_idx = lower_node(root, -1, arena, entries)
+  let ax_map : Map[Int32, AxMeta] = Map([])
+  let root_idx = lower_node(root, -1, arena, entries, ax_map)
   arena.set_root(root_idx)
   let mut has_var_vl = false
   for e in entries {
@@ -1340,7 +1407,7 @@ pub fn[Msg] lower(
       break
     }
   }
-  { entries, has_var_vl, }
+  ({ entries, has_var_vl, }, ax_map)
 }
 
 ///|
@@ -1349,6 +1416,7 @@ fn[Msg] lower_node(
   parent : Int32,
   arena : @engine.FrameArena,
   entries : Array[ActionEntry[Msg]],
+  ax_map : Map[Int32, AxMeta],
 ) -> Int32 {
   el.seal()
   let mut flags = el.control_flags
@@ -1487,10 +1555,13 @@ fn[Msg] lower_node(
         None => ()
       }
       for i = 0; i < kids.length(); i = i + 1 {
-        let child_arena_idx = lower_node(kids[i], idx, arena, entries)
+        let child_arena_idx = lower_node(kids[i], idx, arena, entries, ax_map)
         if el.text_child_index == i {
           arena.set_text_target(idx, child_arena_idx)
         }
+      }
+      if el.ax_role_flags != 0U || el.ax_label.length() > 0 {
+        ax_map[idx] = { role_flags: el.ax_role_flags, label: el.ax_label, }
       }
       idx
     }
@@ -1541,6 +1612,9 @@ fn[Msg] lower_node(
       match el.surface_spec {
         Some(spec) => arena.set_surface(idx, spec)
         None => ()
+      }
+      if el.ax_role_flags != 0U || el.ax_label.length() > 0 {
+        ax_map[idx] = { role_flags: el.ax_role_flags, label: el.ax_label, }
       }
       idx
     }

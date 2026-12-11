@@ -1,0 +1,1062 @@
+// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1 strict validator,
+// immutable host value store, 30s hysteresis, and zero-reentrancy ledger actions.
+// Included by `nb_window_macos.m` (compiled with -fobjc-arc -Wall -Wextra -Werror -O2).
+
+BOOL g_nb_test_force_voiceover_off = NO;
+BOOL g_nb_test_suppress_ax_notifications = NO;
+int32_t g_nb_test_ax_notifications_posted = 0;
+
+static const NSUInteger NB_MAX_AX_ACTIONS = 256U;
+static const uint64_t NB_AX_INACTIVITY_NS = 30000000000ULL; // 30s hysteresis
+static const uint64_t NB_AX_MAX_STAGED_VALUE_BYTES = 16777216ULL; // 16 MiB per single field
+static const uint64_t NB_AX_MAX_STAGED_WINDOW_BYTES = 67108864ULL; // 64 MiB per window
+static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incoming SetValue
+
+@interface NbAxActionRecord : NSObject
+@property(nonatomic, assign) uint64_t handle;
+@property(nonatomic, assign) uint32_t kind; // NB_AX_ACTION_*
+@property(nonatomic, assign) uint32_t windowId;
+@property(nonatomic, assign) uint64_t packedId;
+@property(nonatomic, assign) uint64_t barrierSerial;
+@property(nonatomic, copy) NSString *valueText;
+@end
+
+@implementation NbAxActionRecord
+@end
+
+@interface NbAxStagedValue : NSObject
+@property(nonatomic, assign) uint32_t totalCu;
+@property(nonatomic, assign) uint32_t receivedCu;
+@property(nonatomic, strong) NSMutableData *utf16Data;
+@end
+
+@implementation NbAxStagedValue
+@end
+
+@interface NbAxElement : NSAccessibilityElement
+@property(nonatomic, weak) NbWindowContext *winCtx;
+@property(nonatomic, weak) id axParent;
+@property(nonatomic, assign) uint32_t windowId;
+@property(nonatomic, assign) uint64_t packedId;
+@property(nonatomic, assign) uint32_t generation;
+@property(nonatomic, assign) BOOL invalidated;
+@property(nonatomic, assign) uint32_t axRole;
+@property(nonatomic, assign) NSRect viewRectPt;
+@property(nonatomic, copy) NSString *axLabel;
+@property(nonatomic, assign) int32_t selStart;
+@property(nonatomic, assign) int32_t selLen;
+@property(nonatomic, assign) uint32_t axFlags;
+@property(nonatomic, assign) int32_t rowIndex;
+@property(nonatomic, assign) int32_t rowCount;
+@property(nonatomic, assign) uint32_t valueTotalCu;
+@property(nonatomic, strong) NSArray<NbAxElement *> *axChildren;
+@end
+
+// Modular 30-bit forward freshness check (`1..0x3FFFFFFF`).
+// `current == 0U` (initial / after inactivity reset) accepts any valid non-zero `candidate`.
+static BOOL nb_ax_rev_is_newer(uint32_t candidate, uint32_t current) {
+  uint32_t c = candidate & NB_AX_REV_MASK;
+  if (c == 0U) {
+    return NO;
+  }
+  uint32_t cur = current & NB_AX_REV_MASK;
+  if (cur == 0U) {
+    return YES;
+  }
+  uint32_t diff = (c - cur) & NB_AX_REV_MASK;
+  return (diff != 0U && diff < 0x20000000U);
+}
+
+static void nb_ax_purge_window_actions(NbAppContext *app, uint32_t window_id) {
+  if (app == nil || app.axActions.count == 0U) {
+    return;
+  }
+  NSMutableArray<NSNumber *> *deadKeys = [NSMutableArray array];
+  NSMutableSet<NSNumber *> *deadHandles = [NSMutableSet set];
+  BOOL retiredBarrier = NO;
+  for (NSNumber *k in app.axActions) {
+    NbAxActionRecord *rec = (NbAxActionRecord *)app.axActions[k];
+    if (rec.windowId == window_id) {
+      [deadKeys addObject:k];
+      [deadHandles addObject:@(rec.handle)];
+      if (rec.barrierSerial != 0ULL) {
+        if (app.outstandingBarriers[@(rec.barrierSerial)] != nil) {
+          [app.outstandingBarriers removeObjectForKey:@(rec.barrierSerial)];
+          retiredBarrier = YES;
+        } else if (app.barrierPendingSerial == rec.barrierSerial) {
+          app.barrierPendingSerial = 0ULL;
+          app.barrierWindowId = 0U;
+          retiredBarrier = YES;
+        }
+      }
+    }
+  }
+  if (deadKeys.count > 0U) {
+    [app.axActions removeObjectsForKeys:deadKeys];
+    NSUInteger total = app.dispatchLedger.length / sizeof(NbDispatchEntry);
+    NbDispatchEntry *entries = (NbDispatchEntry *)app.dispatchLedger.mutableBytes;
+    for (NSUInteger i = 0; i < total; i++) {
+      if (entries[i].channel == NB_DISPATCH_CHAN_AX_ACTION &&
+          [deadHandles containsObject:@(entries[i].payload_handle)]) {
+        entries[i].payload_handle = 0ULL;
+      }
+    }
+    nb_trim_leading_dispatch_tombstones(app);
+  }
+  if (retiredBarrier) {
+    nb_recompute_barrier_from_outstanding(app);
+  }
+}
+
+static void nb_ax_mark_queried(NbWindowContext *ctx) {
+  if (ctx == nil || !ctx.windowInitialized) {
+    return;
+  }
+  ctx.axLastQueryNs = nb_host_now_ns();
+  if (!ctx.axActive) {
+    ctx.axActive = YES;
+    if (ctx.app != nil) {
+      nb_window_notify_surface_changed(ctx.app);
+    }
+  }
+}
+
+static BOOL nb_ax_enqueue_action(
+    NbWindowContext *ctx, uint32_t kind, uint64_t packed_id, NSString *value_text) {
+  if (ctx == nil || !ctx.windowInitialized || ctx.app == nil || packed_id == 0ULL) {
+    return NO;
+  }
+  NbAppContext *app = ctx.app;
+  if (app.axActions.count >= NB_MAX_AX_ACTIONS) {
+    return NO;
+  }
+  if (value_text != nil) {
+    NSUInteger utf8Len = [value_text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    if (utf8Len > NB_AX_MAX_SET_VALUE_UTF8) {
+      return NO;
+    }
+  }
+  uint64_t handle = app.nextAxActionHandle;
+  if (handle == 0ULL) handle = 1ULL;
+  app.nextAxActionHandle = handle + 1ULL;
+
+  // Every AX action can mutate focus, IME owner, or controlled TextInput value -> arm focus barrier.
+  uint64_t barrier_serial = nb_arm_barrier(app, ctx.windowId);
+
+  NbAxActionRecord *rec = [[NbAxActionRecord alloc] init];
+  rec.handle = handle;
+  rec.kind = kind;
+  rec.windowId = ctx.windowId;
+  rec.packedId = packed_id;
+  rec.barrierSerial = barrier_serial;
+  rec.valueText = (value_text != nil) ? [value_text copy] : @"";
+  app.axActions[@(handle)] = rec;
+
+  NbDispatchEntry entry;
+  entry.barrier_serial = barrier_serial;
+  entry.channel = NB_DISPATCH_CHAN_AX_ACTION;
+  entry.window_id = ctx.windowId;
+  entry.payload_handle = handle;
+  [app.dispatchLedger appendBytes:&entry length:sizeof(entry)];
+  nb_post_wake_if_blocking(app);
+  return YES;
+}
+
+static void nb_ax_invalidate_window(NbWindowContext *ctx) {
+  if (ctx == nil) {
+    return;
+  }
+  if (ctx.app != nil) {
+    nb_ax_purge_window_actions(ctx.app, ctx.windowId);
+  }
+  if (ctx.axElementsById != nil) {
+    for (NSNumber *k in ctx.axElementsById) {
+      NbAxElement *el = (NbAxElement *)ctx.axElementsById[k];
+      el.invalidated = YES;
+      el.axParent = nil;
+      el.axChildren = @[];
+    }
+    [ctx.axElementsById removeAllObjects];
+  }
+  ctx.axRootElements = @[];
+  ctx.axCommittedValues = @{};
+  ctx.axFocusedIndex = -1;
+  ctx.axSnapshotRev = 0U;
+  ctx.axStagedRev = 0U;
+  if (ctx.axStagedValues != nil) {
+    [ctx.axStagedValues removeAllObjects];
+  }
+  ctx.axStagedTotalBytes = 0ULL;
+  if (ctx.axPendingNotifications != nil) {
+    [ctx.axPendingNotifications removeAllObjects];
+  }
+  ctx.axActive = NO;
+  ctx.axWrapperGen += 1U;
+}
+
+static void nb_ax_post_or_defer_notification(
+    NbWindowContext *ctx, id target, NSAccessibilityNotificationName notif) {
+  if (ctx == nil || notif == nil) {
+    return;
+  }
+  id effTarget = (target != nil) ? target : ctx.metalView;
+  if (effTarget == nil) {
+    return;
+  }
+  if (ctx.inLiveResize) {
+    if (ctx.axPendingNotifications == nil) {
+      ctx.axPendingNotifications = [NSMutableArray array];
+    }
+    for (NSArray *pair in ctx.axPendingNotifications) {
+      if (pair.count == 2U && pair[0] == effTarget && [(NSString *)pair[1] isEqualToString:notif]) {
+        return;
+      }
+    }
+    [ctx.axPendingNotifications addObject:@[effTarget, notif]];
+    return;
+  }
+  g_nb_test_ax_notifications_posted += 1;
+  if (!g_nb_test_suppress_ax_notifications) {
+    NSAccessibilityPostNotification(effTarget, notif);
+  }
+}
+
+static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx) {
+  if (ctx == nil || ctx.inLiveResize || ctx.axPendingNotifications.count == 0U ||
+      ctx.metalView == nil) {
+    return;
+  }
+  NSArray *pending = [ctx.axPendingNotifications copy];
+  [ctx.axPendingNotifications removeAllObjects];
+  for (NSArray *pair in pending) {
+    if (pair.count != 2U) continue;
+    id target = pair[0];
+    if ([target isKindOfClass:[NbAxElement class]] && ((NbAxElement *)target).invalidated) {
+      continue;
+    }
+    NSAccessibilityNotificationName notif = (NSAccessibilityNotificationName)pair[1];
+    g_nb_test_ax_notifications_posted += 1;
+    if (!g_nb_test_suppress_ax_notifications) {
+      NSAccessibilityPostNotification(target, notif);
+    }
+  }
+}
+
+static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
+  switch (role) {
+    case 1U: return NSAccessibilityGroupRole;
+    case 2U: return NSAccessibilityButtonRole;
+    case 3U: return NSAccessibilityTextFieldRole;
+    case 4U: return NSAccessibilityTextAreaRole;
+    case 5U: return NSAccessibilityStaticTextRole;
+    case 6U: return NSAccessibilityListRole;
+    case 7U: return NSAccessibilityRowRole;
+    case 8U: return NSAccessibilityMenuRole;
+    case 9U: return NSAccessibilityMenuItemRole;
+    case 10U: return NSAccessibilityGroupRole; // Dialog uses Group + AXDialog subrole + "dialog" desc
+    default: return NSAccessibilityGroupRole;
+  }
+}
+
+@implementation NbAxElement
+
+- (void)nbTouchQueried {
+  if (!self.invalidated) {
+    NbWindowContext *ctx = self.winCtx;
+    if (ctx != nil) {
+      nb_ax_mark_queried(ctx);
+    }
+  }
+}
+
+- (BOOL)isAccessibilityElement {
+  return !self.invalidated;
+}
+
+- (id)accessibilityParent {
+  if (self.invalidated) return nil;
+  [self nbTouchQueried];
+  return self.axParent;
+}
+
+- (NSArray *)accessibilityChildren {
+  if (self.invalidated) return @[];
+  [self nbTouchQueried];
+  return (self.axChildren != nil) ? self.axChildren : @[];
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+  if (self.invalidated) return NSAccessibilityUnknownRole;
+  [self nbTouchQueried];
+  return nb_ax_role_from_wire(self.axRole);
+}
+
+- (NSAccessibilitySubrole)accessibilitySubrole {
+  if (self.invalidated) return nil;
+  [self nbTouchQueried];
+  if (self.axRole == 10U) {
+    return NSAccessibilityDialogSubrole;
+  }
+  return nil;
+}
+
+- (NSString *)accessibilityRoleDescription {
+  if (self.invalidated) return @"";
+  [self nbTouchQueried];
+  // Spec §6 probe #4: NSAccessibilityRoleDescription(AXGroup, AXDialog) returns "group" on macOS.
+  if (self.axRole == 10U) {
+    return @"dialog";
+  }
+  return NSAccessibilityRoleDescription([self accessibilityRole], [self accessibilitySubrole]);
+}
+
+- (NSString *)accessibilityTitle {
+  if (self.invalidated) return @"";
+  [self nbTouchQueried];
+  return (self.axLabel != nil) ? self.axLabel : @"";
+}
+
+- (NSString *)accessibilityLabel {
+  if (self.invalidated) return @"";
+  [self nbTouchQueried];
+  return (self.axLabel != nil) ? self.axLabel : @"";
+}
+
+- (BOOL)isAccessibilityEnabled {
+  if (self.invalidated) return NO;
+  [self nbTouchQueried];
+  return (self.axFlags & NB_AX_NODE_FLAG_ENABLED) != 0U;
+}
+
+- (BOOL)isAccessibilityFocused {
+  if (self.invalidated) return NO;
+  [self nbTouchQueried];
+  return (self.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U;
+}
+
+- (NSInteger)accessibilityIndex {
+  if (self.invalidated || self.rowIndex < 0) {
+    return NSNotFound;
+  }
+  [self nbTouchQueried];
+  return (NSInteger)self.rowIndex;
+}
+
+- (NSString *)nbCurrentCommittedString {
+  NbWindowContext *ctx = self.winCtx;
+  if (self.invalidated || ctx == nil) {
+    return nil;
+  }
+  nb_ax_mark_queried(ctx);
+  NSDictionary<NSNumber *, NSString *> *vals = ctx.axCommittedValues;
+  NSString *v = (vals != nil) ? vals[@(self.packedId)] : nil;
+  if (v != nil) {
+    return v;
+  }
+  if (self.axRole == 5U) {
+    // StaticText falls back to its label so VoiceOver reads AXValue without string-pool duplication.
+    return (self.axLabel != nil) ? self.axLabel : @"";
+  }
+  if (self.axRole == 3U || self.axRole == 4U) {
+    return @"";
+  }
+  return nil;
+}
+
+- (id)accessibilityValue {
+  return [self nbCurrentCommittedString];
+}
+
+- (NSInteger)accessibilityNumberOfCharacters {
+  NSString *s = [self nbCurrentCommittedString];
+  return (s != nil) ? (NSInteger)s.length : 0;
+}
+
+- (NSRange)accessibilitySelectedTextRange {
+  NSString *s = [self nbCurrentCommittedString];
+  NSUInteger total = (s != nil) ? s.length : 0U;
+  NSUInteger start = (self.selStart > 0) ? (NSUInteger)self.selStart : 0U;
+  if (start > total) start = total;
+  NSUInteger len = (self.selLen > 0) ? (NSUInteger)self.selLen : 0U;
+  if (start + len > total) len = total - start;
+  return NSMakeRange(start, len);
+}
+
+- (NSString *)accessibilityStringForRange:(NSRange)range {
+  NSString *s = [self nbCurrentCommittedString];
+  if (s == nil || range.location >= s.length || range.length == 0U) {
+    return @"";
+  }
+  NSUInteger maxLen = s.length - range.location;
+  NSUInteger clampedLen = (range.length <= maxLen) ? range.length : maxLen;
+  return [s substringWithRange:NSMakeRange(range.location, clampedLen)];
+}
+
+- (NSRect)accessibilityFrame {
+  NbWindowContext *ctx = self.winCtx;
+  if (self.invalidated || ctx == nil || ctx.metalView == nil || ctx.nsWindow == nil) {
+    return NSZeroRect;
+  }
+  nb_ax_mark_queried(ctx);
+  NSRect winRect = [ctx.metalView convertRect:self.viewRectPt toView:nil];
+  return [ctx.nsWindow convertRectToScreen:winRect];
+}
+
+- (BOOL)accessibilityPerformPress {
+  NbWindowContext *ctx = self.winCtx;
+  if (self.invalidated || ctx == nil) {
+    return NO;
+  }
+  nb_ax_mark_queried(ctx);
+  if ((self.axFlags & NB_AX_NODE_FLAG_ENABLED) == 0U ||
+      (self.axFlags & NB_AX_NODE_FLAG_PRESS) == 0U) {
+    return NO;
+  }
+  return nb_ax_enqueue_action(ctx, NB_AX_ACTION_PRESS, self.packedId, nil);
+}
+
+- (void)setAccessibilityFocused:(BOOL)focused {
+  NbWindowContext *ctx = self.winCtx;
+  if (!focused || self.invalidated || ctx == nil) {
+    return;
+  }
+  nb_ax_mark_queried(ctx);
+  if ((self.axFlags & NB_AX_NODE_FLAG_ENABLED) == 0U) {
+    return;
+  }
+  (void)nb_ax_enqueue_action(ctx, NB_AX_ACTION_FOCUS, self.packedId, nil);
+}
+
+- (void)setAccessibilityValue:(id)value {
+  NbWindowContext *ctx = self.winCtx;
+  if (self.invalidated || ctx == nil || ![value isKindOfClass:[NSString class]]) {
+    return;
+  }
+  nb_ax_mark_queried(ctx);
+  if ((self.axFlags & NB_AX_NODE_FLAG_ENABLED) == 0U ||
+      (self.axFlags & NB_AX_NODE_FLAG_SETTABLE) == 0U) {
+    return;
+  }
+  (void)nb_ax_enqueue_action(ctx, NB_AX_ACTION_SET_VALUE, self.packedId, (NSString *)value);
+}
+
+- (NbAxElement *)nbHitTestViewPoint:(NSPoint)viewPt {
+  if (self.invalidated) {
+    return nil;
+  }
+  if (self.axChildren != nil) {
+    for (NSInteger i = (NSInteger)self.axChildren.count - 1; i >= 0; i--) {
+      NbAxElement *hit = [self.axChildren[(NSUInteger)i] nbHitTestViewPoint:viewPt];
+      if (hit != nil) {
+        return hit;
+      }
+    }
+  }
+  if (self.viewRectPt.size.width > 0.0 && self.viewRectPt.size.height > 0.0 &&
+      NSPointInRect(viewPt, self.viewRectPt)) {
+    return self;
+  }
+  return nil;
+}
+
+@end
+
+@implementation NbMetalView (NbAccessibility)
+
+- (BOOL)isAccessibilityElement {
+  return NO;
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+  return NSAccessibilityGroupRole;
+}
+
+- (NSArray *)accessibilityChildren {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || !ctx.windowInitialized) {
+    return @[];
+  }
+  nb_ax_mark_queried(ctx);
+  return (ctx.axRootElements != nil) ? ctx.axRootElements : @[];
+}
+
+- (id)accessibilityFocusedUIElement {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || !ctx.windowInitialized) {
+    return self;
+  }
+  nb_ax_mark_queried(ctx);
+  if (ctx.axFocusedIndex >= 0 && ctx.axElementsById != nil) {
+    for (NSNumber *k in ctx.axElementsById) {
+      NbAxElement *el = (NbAxElement *)ctx.axElementsById[k];
+      if (!el.invalidated && (el.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
+        return el;
+      }
+    }
+  }
+  return self;
+}
+
+- (id)accessibilityHitTest:(NSPoint)point {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || !ctx.windowInitialized || ctx.nsWindow == nil) {
+    return self;
+  }
+  nb_ax_mark_queried(ctx);
+  NSPoint winPt = [ctx.nsWindow convertPointFromScreen:point];
+  NSPoint viewPt = [self convertPoint:winPt fromView:nil];
+  NSArray *roots = ctx.axRootElements;
+  if (roots != nil) {
+    for (NSInteger i = (NSInteger)roots.count - 1; i >= 0; i--) {
+      NbAxElement *rootEl = (NbAxElement *)roots[(NSUInteger)i];
+      NbAxElement *hit = [rootEl nbHitTestViewPoint:viewPt];
+      if (hit != nil) {
+        return hit;
+      }
+    }
+  }
+  return self;
+}
+
+@end
+
+int32_t nb_host_window_ax_is_active(int64_t window_handle) {
+  if (window_handle == 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    return (ctx != nil && ctx.windowInitialized && ctx.axActive) ? 1 : 0;
+  }
+}
+
+int32_t nb_host_window_ax_check_inactivity(int64_t window_handle, uint64_t now_ns) {
+  if (window_handle == 0) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx == nil || !ctx.windowInitialized || !ctx.axActive) {
+      return 0;
+    }
+    BOOL voEnabled = g_nb_test_force_voiceover_off
+                         ? NO
+                         : [[NSWorkspace sharedWorkspace] isVoiceOverEnabled];
+    if (voEnabled) {
+      return 0;
+    }
+    if (now_ns >= ctx.axLastQueryNs && (now_ns - ctx.axLastQueryNs) >= NB_AX_INACTIVITY_NS) {
+      nb_ax_invalidate_window(ctx);
+      return 1;
+    }
+    return 0;
+  }
+}
+
+int32_t nb_host_window_ax_stage_value_chunk(
+    int64_t window_handle,
+    uint32_t rev,
+    uint64_t packed_id,
+    uint32_t offset_cu,
+    const uint16_t *utf16_ptr,
+    uint32_t len_cu,
+    uint32_t total_cu) {
+  uint32_t clean_rev = rev & NB_AX_REV_MASK;
+  if (window_handle == 0 || clean_rev == 0U || packed_id == 0ULL || total_cu == 0U ||
+      (len_cu > 0U && utf16_ptr == NULL)) {
+    return 0;
+  }
+  uint64_t end_cu = (uint64_t)offset_cu + (uint64_t)len_cu;
+  if (end_cu > (uint64_t)total_cu) {
+    return 0;
+  }
+  uint64_t total_bytes = (uint64_t)total_cu * 2ULL;
+  if (total_bytes > NB_AX_MAX_STAGED_VALUE_BYTES) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx == nil || !ctx.windowInitialized) {
+      return 0;
+    }
+    // Reject stale staging revisions before mutating any in-progress newer staging!
+    if (!nb_ax_rev_is_newer(clean_rev, ctx.axSnapshotRev)) {
+      return 0;
+    }
+    if (ctx.axStagedValues == nil) {
+      ctx.axStagedValues = [NSMutableDictionary dictionary];
+    }
+    if (ctx.axStagedRev != 0U && clean_rev != ctx.axStagedRev) {
+      if (!nb_ax_rev_is_newer(clean_rev, ctx.axStagedRev)) {
+        return 0;
+      }
+      [ctx.axStagedValues removeAllObjects];
+      ctx.axStagedTotalBytes = 0ULL;
+      ctx.axStagedRev = clean_rev;
+    } else if (ctx.axStagedRev == 0U) {
+      ctx.axStagedRev = clean_rev;
+    }
+    NbAxStagedValue *sv = (NbAxStagedValue *)ctx.axStagedValues[@(packed_id)];
+    if (offset_cu == 0U) {
+      if (sv != nil) {
+        return 0; // Duplicate start chunk for same rev/id
+      }
+      if (ctx.axStagedTotalBytes + total_bytes > NB_AX_MAX_STAGED_WINDOW_BYTES) {
+        return 0;
+      }
+      sv = [[NbAxStagedValue alloc] init];
+      sv.totalCu = total_cu;
+      sv.receivedCu = 0U;
+      sv.utf16Data = [NSMutableData dataWithCapacity:(NSUInteger)total_bytes];
+      ctx.axStagedValues[@(packed_id)] = sv;
+      ctx.axStagedTotalBytes += total_bytes;
+    } else {
+      if (sv == nil || sv.totalCu != total_cu || sv.receivedCu != offset_cu) {
+        return 0; // Non-contiguous or mismatched total_cu
+      }
+    }
+    if (len_cu > 0U) {
+      [sv.utf16Data appendBytes:utf16_ptr length:(NSUInteger)len_cu * 2U];
+      sv.receivedCu += len_cu;
+    }
+    return 1;
+  }
+}
+
+// Decode UTF-16LE bytes with strict lone-surrogate -> U+FFFD replacement (bijective with MoonBit).
+static NSString *nb_ax_decode_utf16_sanitized(const uint8_t *raw_bytes, uint32_t cu_len) {
+  if (cu_len == 0U || raw_bytes == NULL) {
+    return @"";
+  }
+  BOOL needsSanitize = NO;
+  for (uint32_t i = 0U; i < cu_len; i++) {
+    uint16_t u0 = (uint16_t)raw_bytes[i * 2U] | ((uint16_t)raw_bytes[i * 2U + 1U] << 8);
+    if (u0 >= 0xD800U && u0 <= 0xDBFFU) {
+      if (i + 1U < cu_len) {
+        uint16_t u1 =
+            (uint16_t)raw_bytes[(i + 1U) * 2U] | ((uint16_t)raw_bytes[(i + 1U) * 2U + 1U] << 8);
+        if (u1 >= 0xDC00U && u1 <= 0xDFFFU) {
+          i += 1U;
+          continue;
+        }
+      }
+      needsSanitize = YES;
+      break;
+    } else if (u0 >= 0xDC00U && u0 <= 0xDFFFU) {
+      needsSanitize = YES;
+      break;
+    }
+  }
+  if (!needsSanitize) {
+    NSString *s = [[NSString alloc] initWithBytes:raw_bytes
+                                           length:(NSUInteger)cu_len * 2U
+                                         encoding:NSUTF16LittleEndianStringEncoding];
+    return (s != nil) ? s : @"";
+  }
+  NSMutableData *clean = [NSMutableData dataWithLength:(NSUInteger)cu_len * 2U];
+  uint16_t *dst = (uint16_t *)clean.mutableBytes;
+  for (uint32_t i = 0U; i < cu_len; i++) {
+    uint16_t u0 = (uint16_t)raw_bytes[i * 2U] | ((uint16_t)raw_bytes[i * 2U + 1U] << 8);
+    if (u0 >= 0xD800U && u0 <= 0xDBFFU) {
+      if (i + 1U < cu_len) {
+        uint16_t u1 =
+            (uint16_t)raw_bytes[(i + 1U) * 2U] | ((uint16_t)raw_bytes[(i + 1U) * 2U + 1U] << 8);
+        if (u1 >= 0xDC00U && u1 <= 0xDFFFU) {
+          dst[i] = u0;
+          dst[i + 1U] = u1;
+          i += 1U;
+          continue;
+        }
+      }
+      dst[i] = 0xFFFDU;
+    } else if (u0 >= 0xDC00U && u0 <= 0xDFFFU) {
+      dst[i] = 0xFFFDU;
+    } else {
+      dst[i] = u0;
+    }
+  }
+  NSString *s = [[NSString alloc] initWithBytes:dst
+                                         length:(NSUInteger)cu_len * 2U
+                                       encoding:NSUTF16LittleEndianStringEncoding];
+  return (s != nil) ? s : @"";
+}
+
+static NSString *nb_ax_decode_utf16_slice(
+    const uint8_t *pool_base, uint32_t byte_off, uint32_t cu_len) {
+  if (cu_len == 0U) {
+    return @"";
+  }
+  return nb_ax_decode_utf16_sanitized(pool_base + byte_off, cu_len);
+}
+
+int32_t nb_host_window_publish_ax_snapshot(
+    int64_t window_handle, const uint8_t *bytes, int32_t byte_len) {
+  if (window_handle == 0 || bytes == NULL ||
+      byte_len < (int32_t)NB_AX_HEADER_BYTES ||
+      byte_len > (int32_t)NB_AX_MAX_TOTAL_BYTES) {
+    return 0;
+  }
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx == nil || !ctx.windowInitialized) {
+      return 0;
+    }
+
+    NbAxHeader hdr;
+    memcpy(&hdr, bytes, sizeof(NbAxHeader));
+    if (hdr.magic != NB_AX_MAGIC ||
+        hdr.version != NB_AX_VERSION ||
+        hdr.hdr_bytes != NB_AX_HEADER_BYTES ||
+        hdr.node_count > NB_AX_MAX_NODES) {
+      return 0;
+    }
+    uint64_t expected_pool_off =
+        (uint64_t)NB_AX_HEADER_BYTES + (uint64_t)hdr.node_count * (uint64_t)NB_AX_RECORD_BYTES;
+    if ((uint64_t)hdr.str_pool_off != expected_pool_off || (hdr.str_pool_off & 7U) != 0U) {
+      return 0;
+    }
+    if ((uint64_t)hdr.total_bytes != (uint64_t)(uint32_t)byte_len ||
+        hdr.total_bytes < hdr.str_pool_off) {
+      return 0;
+    }
+    uint32_t pool_bytes = hdr.total_bytes - hdr.str_pool_off;
+    if (pool_bytes > NB_AX_STR_POOL_MAX_BYTES || (pool_bytes & 1U) != 0U) {
+      return 0;
+    }
+    if (hdr.focused_idx < -1 || hdr.focused_idx >= (int32_t)hdr.node_count) {
+      return 0;
+    }
+    uint32_t rev = hdr.rev_flags & NB_AX_REV_MASK;
+    if (!nb_ax_rev_is_newer(rev, ctx.axSnapshotRev)) {
+      return 0; // Stale or duplicate revision rejected before mutation!
+    }
+
+    const uint8_t *rec_base = bytes + NB_AX_HEADER_BYTES;
+    const uint8_t *pool_base = bytes + hdr.str_pool_off;
+    NSDictionary<NSNumber *, NSString *> *oldValues =
+        (ctx.axCommittedValues != nil) ? ctx.axCommittedValues : @{};
+    NSMutableSet<NSNumber *> *seenIds = [NSMutableSet setWithCapacity:hdr.node_count];
+    NSMutableDictionary<NSNumber *, NSString *> *nextValues = [NSMutableDictionary dictionary];
+    NSMutableArray<NSString *> *decodedLabels = [NSMutableArray arrayWithCapacity:hdr.node_count];
+    int32_t focusedFlagCount = 0;
+    int32_t focusedFlagIdx = -1;
+
+    // Pass 1: strict full-packet validation before mutating ANY live window AX state.
+    for (uint32_t i = 0U; i < hdr.node_count; i++) {
+      NbAxNodeRecord rec;
+      memcpy(&rec, rec_base + (size_t)i * sizeof(NbAxNodeRecord), sizeof(NbAxNodeRecord));
+      if (rec.packed_id == 0ULL) {
+        return 0;
+      }
+      NSNumber *pkNum = @(rec.packed_id);
+      if ([seenIds containsObject:pkNum]) {
+        return 0; // Duplicate packed_id
+      }
+      [seenIds addObject:pkNum];
+
+      if (rec.parent_idx < -1 || rec.parent_idx >= (int32_t)i) {
+        return 0; // Violates strict parent_idx < own_idx DAG order
+      }
+      if (rec.role < 1U || rec.role > 10U) {
+        return 0;
+      }
+      if (!isfinite(rec.x) || !isfinite(rec.y) || !isfinite(rec.w) || !isfinite(rec.h) ||
+          rec.w < 0.0f || rec.h < 0.0f) {
+        return 0;
+      }
+      if ((rec.flags & 0xFFFFFFC0U) != 0U) {
+        return 0;
+      }
+      if ((rec.flags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
+        focusedFlagCount += 1;
+        focusedFlagIdx = (int32_t)i;
+      }
+      if (rec.label_cu > NB_AX_MAX_LABEL_CU || (rec.label_off & 1U) != 0U ||
+          (uint64_t)rec.label_off + (uint64_t)rec.label_cu * 2ULL > (uint64_t)pool_bytes) {
+        return 0;
+      }
+
+      uint32_t vmode = (rec.flags >> 4) & 3U;
+      if (vmode == NB_AX_VALUE_MODE_EMPTY) {
+        if (rec.value_off != 0U || rec.value_cu != 0U || rec.value_total_cu != 0U) {
+          return 0;
+        }
+      } else if (vmode == NB_AX_VALUE_MODE_INLINE) {
+        if ((rec.value_off & 1U) != 0U ||
+            rec.value_cu != rec.value_total_cu ||
+            (uint64_t)rec.value_cu * 2ULL > (uint64_t)NB_AX_MAX_INLINE_VALUE_BYTES ||
+            (uint64_t)rec.value_off + (uint64_t)rec.value_cu * 2ULL > (uint64_t)pool_bytes) {
+          return 0;
+        }
+        nextValues[pkNum] = nb_ax_decode_utf16_slice(pool_base, rec.value_off, rec.value_cu);
+      } else if (vmode == NB_AX_VALUE_MODE_UNCHANGED) {
+        if (rec.value_off != 0U || rec.value_cu != 0U || rec.value_total_cu == 0U) {
+          return 0;
+        }
+        NSString *existing = oldValues[pkNum];
+        if (existing == nil || existing.length != (NSUInteger)rec.value_total_cu) {
+          return 0; // Unchanged references missing or mismatched host baseline!
+        }
+        nextValues[pkNum] = existing;
+      } else {
+        // NB_AX_VALUE_MODE_EXTERNAL
+        if (rec.value_off != 0U || rec.value_cu != 0U || rec.value_total_cu == 0U) {
+          return 0;
+        }
+        if (ctx.axStagedRev != rev || ctx.axStagedValues == nil) {
+          return 0;
+        }
+        NbAxStagedValue *sv = (NbAxStagedValue *)ctx.axStagedValues[pkNum];
+        if (sv == nil || sv.totalCu != rec.value_total_cu || sv.receivedCu != sv.totalCu) {
+          return 0;
+        }
+        NSString *extStr = nb_ax_decode_utf16_sanitized(
+            (const uint8_t *)sv.utf16Data.bytes, sv.totalCu);
+        nextValues[pkNum] = extStr;
+      }
+
+      if (rec.sel_start < 0 || rec.sel_len < 0 ||
+          (uint64_t)rec.sel_start + (uint64_t)rec.sel_len > (uint64_t)rec.value_total_cu) {
+        return 0;
+      }
+      [decodedLabels addObject:nb_ax_decode_utf16_slice(pool_base, rec.label_off, rec.label_cu)];
+    }
+
+    // Strict focused_idx <-> NB_AX_NODE_FLAG_FOCUSED parity check.
+    if (hdr.focused_idx == -1) {
+      if (focusedFlagCount != 0) {
+        return 0;
+      }
+    } else if (focusedFlagCount != 1 || focusedFlagIdx != hdr.focused_idx) {
+      return 0;
+    }
+
+    // Pass 2: snapshot previous semantic fields & relationships BEFORE mutating surviving wrappers.
+    NSMutableDictionary<NSNumber *, id> *oldEls =
+        (ctx.axElementsById != nil) ? ctx.axElementsById : [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *oldChildOrder =
+        [NSMutableDictionary dictionaryWithCapacity:oldEls.count];
+    NSMutableDictionary<NSNumber *, NSNumber *> *oldParentPkMap =
+        [NSMutableDictionary dictionaryWithCapacity:oldEls.count];
+    NSMutableArray<NSNumber *> *oldRootOrder = [NSMutableArray array];
+    if (ctx.axRootElements != nil) {
+      for (NbAxElement *rel in ctx.axRootElements) {
+        [oldRootOrder addObject:@(rel.packedId)];
+      }
+    }
+    uint64_t prevFocusedPk = 0ULL;
+    for (NSNumber *k in oldEls) {
+      NbAxElement *el = (NbAxElement *)oldEls[k];
+      if (!el.invalidated && (el.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
+        prevFocusedPk = el.packedId;
+      }
+      if ([el.axParent isKindOfClass:[NbAxElement class]]) {
+        oldParentPkMap[k] = @(((NbAxElement *)el.axParent).packedId);
+      } else {
+        oldParentPkMap[k] = @(0ULL);
+      }
+      NSMutableArray<NSNumber *> *cPks = [NSMutableArray arrayWithCapacity:el.axChildren.count];
+      for (NbAxElement *ch in el.axChildren) {
+        [cPks addObject:@(ch.packedId)];
+      }
+      oldChildOrder[k] = cPks;
+    }
+
+    NSMutableDictionary<NSNumber *, id> *newEls =
+        [NSMutableDictionary dictionaryWithCapacity:hdr.node_count];
+    NSMutableArray<NbAxElement *> *flatEls = [NSMutableArray arrayWithCapacity:hdr.node_count];
+    NSMutableArray<NSMutableArray<NbAxElement *> *> *childLists =
+        [NSMutableArray arrayWithCapacity:hdr.node_count];
+    NSMutableArray<NbAxElement *> *roots = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *newRootOrder = [NSMutableArray array];
+
+    NSMutableArray<NbAxElement *> *titleChangedEls = [NSMutableArray array];
+    NSMutableArray<NbAxElement *> *valueChangedEls = [NSMutableArray array];
+    NSMutableArray<NbAxElement *> *selectionChangedEls = [NSMutableArray array];
+    uint64_t nextFocusedPk = 0ULL;
+    BOOL structureChanged = (oldEls.count != hdr.node_count);
+
+    for (uint32_t i = 0U; i < hdr.node_count; i++) {
+      NbAxNodeRecord rec;
+      memcpy(&rec, rec_base + (size_t)i * sizeof(NbAxNodeRecord), sizeof(NbAxNodeRecord));
+      NSNumber *pkNum = @(rec.packed_id);
+      NbAxElement *el = (NbAxElement *)oldEls[pkNum];
+      BOOL isNew = (el == nil || el.invalidated);
+      if (isNew) {
+        el = [[NbAxElement alloc] init];
+        ctx.axWrapperGen += 1U;
+        el.generation = ctx.axWrapperGen;
+        el.windowId = ctx.windowId;
+        el.packedId = rec.packed_id;
+        structureChanged = YES;
+      } else {
+        NSString *oldLbl = (el.axLabel != nil) ? el.axLabel : @"";
+        NSString *newLbl = decodedLabels[i];
+        if (![oldLbl isEqualToString:newLbl]) {
+          [titleChangedEls addObject:el];
+        }
+        if (el.axRole != rec.role) {
+          structureChanged = YES;
+        }
+        if (el.selStart != rec.sel_start || el.selLen != rec.sel_len) {
+          [selectionChangedEls addObject:el];
+        }
+        NSString *oldV = oldValues[pkNum];
+        NSString *newV = nextValues[pkNum];
+        if ((oldV == nil && newV != nil) || (oldV != nil && newV == nil) ||
+            (oldV != nil && newV != nil && ![oldV isEqualToString:newV])) {
+          [valueChangedEls addObject:el];
+        }
+      }
+
+      el.winCtx = ctx;
+      el.invalidated = NO;
+      el.axRole = rec.role;
+      el.viewRectPt = NSMakeRect((CGFloat)rec.x, (CGFloat)rec.y, (CGFloat)rec.w, (CGFloat)rec.h);
+      el.axLabel = decodedLabels[i];
+      el.selStart = rec.sel_start;
+      el.selLen = rec.sel_len;
+      el.axFlags = rec.flags;
+      el.rowIndex = rec.row_index;
+      el.rowCount = rec.row_count;
+      el.valueTotalCu = rec.value_total_cu;
+
+      if ((rec.flags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
+        nextFocusedPk = rec.packed_id;
+      }
+
+      newEls[pkNum] = el;
+      [flatEls addObject:el];
+      [childLists addObject:[NSMutableArray array]];
+    }
+
+    for (uint32_t i = 0U; i < hdr.node_count; i++) {
+      NbAxNodeRecord rec;
+      memcpy(&rec, rec_base + (size_t)i * sizeof(NbAxNodeRecord), sizeof(NbAxNodeRecord));
+      NbAxElement *el = flatEls[i];
+      uint64_t newParPk = 0ULL;
+      if (rec.parent_idx < 0) {
+        el.axParent = ctx.metalView;
+        [roots addObject:el];
+        [newRootOrder addObject:@(el.packedId)];
+      } else {
+        NbAxElement *par = flatEls[(NSUInteger)rec.parent_idx];
+        el.axParent = par;
+        newParPk = par.packedId;
+        [childLists[(NSUInteger)rec.parent_idx] addObject:el];
+      }
+      NSNumber *oldParNum = oldParentPkMap[@(el.packedId)];
+      if (oldParNum != nil && oldParNum.unsignedLongLongValue != newParPk) {
+        structureChanged = YES;
+      }
+    }
+    if (![oldRootOrder isEqualToArray:newRootOrder]) {
+      structureChanged = YES;
+    }
+    for (uint32_t i = 0U; i < hdr.node_count; i++) {
+      NbAxElement *el = flatEls[i];
+      el.axChildren = [childLists[i] copy];
+      NSArray<NSNumber *> *prevC = oldChildOrder[@(el.packedId)];
+      if (prevC != nil) {
+        if (prevC.count != el.axChildren.count) {
+          structureChanged = YES;
+        } else {
+          for (NSUInteger ci = 0U; ci < prevC.count; ci++) {
+            if (prevC[ci].unsignedLongLongValue != el.axChildren[ci].packedId) {
+              structureChanged = YES;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Invalidate evicted wrappers so stale AppKit references immediately turn inert.
+    for (NSNumber *k in oldEls) {
+      if (newEls[k] == nil) {
+        NbAxElement *deadEl = (NbAxElement *)oldEls[k];
+        deadEl.invalidated = YES;
+        deadEl.axParent = nil;
+        deadEl.axChildren = @[];
+        structureChanged = YES;
+      }
+    }
+
+    // Atomic commit of {tree, immutable committed_values}. Only clear staging when it belongs to
+    // this or an older revision; preserve staged chunks already queued for a newer revision.
+    ctx.axElementsById = newEls;
+    ctx.axRootElements = [roots copy];
+    ctx.axCommittedValues = [nextValues copy]; // immutable NSDictionary!
+    ctx.axFocusedIndex = hdr.focused_idx;
+    ctx.axSnapshotRev = rev;
+    if (ctx.axStagedRev != 0U && !nb_ax_rev_is_newer(ctx.axStagedRev, rev)) {
+      ctx.axStagedRev = 0U;
+      if (ctx.axStagedValues != nil) {
+        [ctx.axStagedValues removeAllObjects];
+      }
+      ctx.axStagedTotalBytes = 0ULL;
+    }
+
+    // Coalesced / liveResize-deferred notifications posted strictly AFTER atomic commit.
+    if (nextFocusedPk != prevFocusedPk) {
+      nb_ax_post_or_defer_notification(
+          ctx, ctx.metalView, NSAccessibilityFocusedUIElementChangedNotification);
+    }
+    for (NbAxElement *el in titleChangedEls) {
+      nb_ax_post_or_defer_notification(ctx, el, NSAccessibilityTitleChangedNotification);
+    }
+    for (NbAxElement *el in valueChangedEls) {
+      nb_ax_post_or_defer_notification(ctx, el, NSAccessibilityValueChangedNotification);
+    }
+    for (NbAxElement *el in selectionChangedEls) {
+      nb_ax_post_or_defer_notification(ctx, el, NSAccessibilitySelectedTextChangedNotification);
+    }
+    if (structureChanged) {
+      nb_ax_post_or_defer_notification(
+          ctx, ctx.metalView, NSAccessibilityLayoutChangedNotification);
+    }
+    return 1;
+  }
+}
+
+int32_t nb_host_take_ax_action(
+    int64_t app_handle,
+    uint64_t action_handle,
+    uint32_t *out_meta3,
+    uint64_t *out_packed_id,
+    uint8_t *out_utf8_buf,
+    int32_t utf8_cap,
+    int32_t *out_utf8_bytes) {
+  if (app_handle == 0 || action_handle == 0ULL || out_meta3 == NULL ||
+      out_packed_id == NULL || out_utf8_bytes == NULL) {
+    return NB_POLL_ERROR;
+  }
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+    NbAxActionRecord *rec = (NbAxActionRecord *)app.axActions[@(action_handle)];
+    if (rec == nil) {
+      *out_utf8_bytes = 0;
+      return 0;
+    }
+    NSData *utf8Data = (rec.valueText != nil && rec.valueText.length > 0U)
+                           ? [rec.valueText dataUsingEncoding:NSUTF8StringEncoding]
+                           : [NSData data];
+    if (utf8Data.length > (NSUInteger)INT32_MAX) {
+      return NB_POLL_ERROR;
+    }
+    *out_utf8_bytes = (int32_t)utf8Data.length;
+    if ((int32_t)utf8Data.length > utf8_cap) {
+      // Non-destructive on buffer-too-small so MoonBit can grow buffer and retry!
+      return NB_POLL_BUFFER_TOO_SMALL;
+    }
+    out_meta3[0] = rec.kind;
+    out_meta3[1] = rec.windowId;
+    out_meta3[2] = 0U;
+    *out_packed_id = rec.packedId;
+    if (utf8Data.length > 0U && out_utf8_buf != NULL) {
+      memcpy(out_utf8_buf, utf8Data.bytes, utf8Data.length);
+    }
+    [app.axActions removeObjectForKey:@(action_handle)];
+    return 1;
+  }
+}

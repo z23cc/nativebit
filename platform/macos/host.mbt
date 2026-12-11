@@ -601,6 +601,47 @@ extern "C" fn nb_host_surface_debug_state(
 ) -> Int32 = "nb_host_surface_debug_state"
 
 ///|
+extern "C" fn nb_host_window_ax_is_active(window_handle : Int64) -> Int32 = "nb_host_window_ax_is_active"
+
+///|
+extern "C" fn nb_host_window_ax_check_inactivity(
+  window_handle : Int64,
+  now_ns : UInt64,
+) -> Int32 = "nb_host_window_ax_check_inactivity"
+
+///|
+#borrow(utf16_ptr)
+extern "C" fn nb_host_window_ax_stage_value_chunk(
+  window_handle : Int64,
+  rev : UInt32,
+  packed_id : UInt64,
+  offset_cu : UInt32,
+  utf16_ptr : FixedArray[UInt16],
+  len_cu : UInt32,
+  total_cu : UInt32,
+) -> Int32 = "nb_host_window_ax_stage_value_chunk"
+
+///|
+#borrow(bytes)
+extern "C" fn nb_host_window_publish_ax_snapshot(
+  window_handle : Int64,
+  bytes : FixedArray[Byte],
+  byte_len : Int32,
+) -> Int32 = "nb_host_window_publish_ax_snapshot"
+
+///|
+#borrow(out_meta3, out_packed_id, out_utf8_buf, out_utf8_bytes)
+extern "C" fn nb_host_take_ax_action(
+  app_handle : Int64,
+  action_handle : UInt64,
+  out_meta3 : FixedArray[UInt32],
+  out_packed_id : FixedArray[UInt64],
+  out_utf8_buf : FixedArray[Byte],
+  utf8_cap : Int32,
+  out_utf8_bytes : FixedArray[Int32],
+) -> Int32 = "nb_host_take_ax_action"
+
+///|
 extern "C" fn nb_host_set_live_resize_callback(
   app_handle : Int64,
   cb : FuncRef[(Int64) -> Unit],
@@ -653,6 +694,7 @@ pub(all) struct WindowSpec {
 pub(all) enum DispatchItem {
   Events(UInt32, Array[@engine.HostEvent])
   Command(@element.HostCommand)
+  AxAction(UInt32, @element.AxAction)
 }
 
 ///|
@@ -1223,6 +1265,64 @@ pub fn AppContext::poll_dispatch(
             status_or_cnt.reinterpret_as_int(),
           )
           items.push(Command(FilesDropped(cw_id, xy2[0], xy2[1], paths)))
+        }
+      }
+    } else if channel == 3U {
+      // NB_DISPATCH_CHAN_AX_ACTION
+      let ax_meta3 : FixedArray[UInt32] = FixedArray::make(3, 0U)
+      let ax_pk : FixedArray[UInt64] = FixedArray::make(1, 0UL)
+      let ax_len : FixedArray[Int32] = FixedArray::make(1, 0)
+      let mut ok = nb_host_take_ax_action(
+        self.handle,
+        payload_handle,
+        ax_meta3,
+        ax_pk,
+        self.cmd_str_buf,
+        self.cmd_str_buf.length(),
+        ax_len,
+      )
+      if ok == -2 {
+        let needed = ax_len[0]
+        if needed > self.cmd_str_buf.length() && needed <= 67108864 {
+          self.cmd_str_buf = FixedArray::make(needed, b'\x00')
+          ok = nb_host_take_ax_action(
+            self.handle,
+            payload_handle,
+            ax_meta3,
+            ax_pk,
+            self.cmd_str_buf,
+            self.cmd_str_buf.length(),
+            ax_len,
+          )
+        }
+      }
+      if ok < 0 {
+        if !items.is_empty() {
+          break
+        }
+        raise EventPollFailed
+      }
+      nb_host_consume_dispatch_entry(self.handle, 3U, payload_handle)
+      if ok == 1 && barrier_serial > max_barrier {
+        max_barrier = barrier_serial
+      }
+      if ok == 1 {
+        let akind = ax_meta3[0]
+        let awin = ax_meta3[1]
+        let apk = ax_pk[0]
+        if akind == 1U {
+          items.push(AxAction(awin, Press(apk)))
+        } else if akind == 2U {
+          items.push(AxAction(awin, Focus(apk)))
+        } else if akind == 3U {
+          let blen = ax_len[0]
+          let txt = if blen > 0 {
+            let slice = Bytes::makei(blen, fn(idx) { self.cmd_str_buf[idx] })
+            @utf8.decode_lossy(slice)
+          } else {
+            ""
+          }
+          items.push(AxAction(awin, SetValue(apk, txt)))
         }
       }
     } else {
@@ -2765,4 +2865,219 @@ pub impl @engine.SurfacePort for MacosSurfacePort with fn revision(self, ref_) {
 ///|
 pub impl @engine.SurfacePort for MacosSurfacePort with fn release(self, ref_) {
   self.release(ref_)
+}
+
+///|
+/// Return `true` iff AppKit accessibility clients have activated AX serving on this window.
+pub fn NativeWindow::ax_is_active(self : NativeWindow) -> Bool {
+  self.handle != 0L && nb_host_window_ax_is_active(self.handle) != 0
+}
+
+///|
+/// Check 30-second AX inactivity hysteresis (`docs/phase3-spec.md` §4.1.2).
+/// Returns `true` if the host deactivated AX and cleared its cached tree/value store
+/// (caller MUST then call `rt.set_ax_capture(false)` / `rt.reset_ax_publish_baseline()`).
+pub fn NativeWindow::ax_check_inactivity(
+  self : NativeWindow,
+  now_ns : UInt64,
+) -> Bool {
+  self.handle != 0L &&
+  nb_host_window_ax_check_inactivity(self.handle, now_ns) != 0
+}
+
+///|
+/// Stage any out-of-band external values in 32,768-CU (64 KiB) contiguous UTF-16LE chunks
+/// and atomically publish `pkt` (`NBAX` v1) to the window's native `NSAccessibility` cache.
+/// Returns `true` iff ALL chunks and `publish_ax_snapshot` succeeded.
+pub fn NativeWindow::publish_ax_packet(
+  self : NativeWindow,
+  pkt : @element.AxEncodedPacket,
+) -> Bool {
+  if self.handle == 0L {
+    return false
+  }
+  if !pkt.external_values.is_empty() {
+    let chunk_cap : Int32 = 32_768
+    let chunk_buf = FixedArray::make(chunk_cap, (0 : UInt16))
+    for pair in pkt.external_values {
+      let (pk, val) = pair
+      let total_cu = val.length()
+      if total_cu <= 0 {
+        continue
+      }
+      let mut off : Int32 = 0
+      while off < total_cu {
+        let rem = total_cu - off
+        let n = if rem > chunk_cap { chunk_cap } else { rem }
+        for i = 0; i < n; i = i + 1 {
+          chunk_buf[i] = val.code_unit_at(off + i)
+        }
+        if nb_host_window_ax_stage_value_chunk(
+            self.handle,
+            pkt.rev,
+            pk,
+            off.reinterpret_as_uint(),
+            chunk_buf,
+            n.reinterpret_as_uint(),
+            total_cu.reinterpret_as_uint(),
+          ) ==
+          0 {
+          return false
+        }
+        off = off + n
+      }
+    }
+  }
+  nb_host_window_publish_ax_snapshot(self.handle, pkt.bytes, pkt.bytes.length()) !=
+  0
+}
+
+///|
+/// Shared per-window on-demand accessibility lifecycle coordinator (`docs/phase3-spec.md` §4.1.2):
+/// handles idle zero-submit activation, `<= 10 Hz` throttle with immediate focus push, trailing-edge
+/// deadline wake, failure backoff (never tight-looping on failed publish), and 30s inactivity reset.
+pub struct WindowAxSync {
+  priv mut was_active : Bool
+  priv mut last_push_ns : UInt64
+  priv mut next_push_due_ns : UInt64
+  priv mut retry_not_before_ns : UInt64
+  priv mut pending_push : Bool
+  priv mut last_pushed_fid : UInt32
+  priv mut last_pushed_focus : UInt64
+}
+
+///|
+pub fn WindowAxSync::new() -> WindowAxSync {
+  {
+    was_active: false,
+    last_push_ns: 0UL,
+    next_push_due_ns: 0UL,
+    retry_not_before_ns: 0UL,
+    pending_push: false,
+    last_pushed_fid: 0U,
+    last_pushed_focus: 0UL,
+  }
+}
+
+///|
+/// Synchronize `win`'s native `NSAccessibility` cache with `rt` at `now_ns`.
+/// Returns `true` iff a pre-first-frame activation requires scheduling one capture render.
+pub fn[State, Msg] WindowAxSync::sync(
+  self : WindowAxSync,
+  win : NativeWindow,
+  rt : @element.Runtime[State, Msg],
+  now_ns : UInt64,
+) -> Bool {
+  if win.ax_check_inactivity(now_ns) {
+    self.was_active = false
+    self.pending_push = false
+    self.retry_not_before_ns = 0UL
+    self.last_pushed_fid = 0U
+    self.last_pushed_focus = 0UL
+    rt.set_ax_capture(false)
+    rt.reset_ax_publish_baseline()
+    return false
+  }
+  let active = win.ax_is_active()
+  if !active {
+    if self.was_active {
+      self.was_active = false
+      self.pending_push = false
+      self.retry_not_before_ns = 0UL
+      rt.set_ax_capture(false)
+      rt.reset_ax_publish_baseline()
+    }
+    return false
+  }
+  let just_activated = !self.was_active
+  if just_activated {
+    self.was_active = true
+    self.last_pushed_fid = 0U
+    self.last_pushed_focus = 0UL
+    self.retry_not_before_ns = 0UL
+    rt.set_ax_capture(true)
+    rt.reset_ax_publish_baseline()
+  }
+  // Honor failure backoff even across focus/frame updates so failed publishes never spin.
+  if self.retry_not_before_ns > 0UL && now_ns < self.retry_not_before_ns {
+    self.pending_push = true
+    self.next_push_due_ns = self.retry_not_before_ns
+    return false
+  }
+  let (acc_fid, fpk, is_stale) = rt.ax_snapshot_token()
+  let focus_changed = fpk != self.last_pushed_focus
+  let frame_changed = acc_fid != self.last_pushed_fid
+  if !just_activated && !focus_changed && !frame_changed && !self.pending_push {
+    return false
+  }
+  let throttle_ns : UInt64 = 100_000_000UL
+  if is_stale {
+    self.pending_push = true
+    self.next_push_due_ns = now_ns + throttle_ns
+    return false
+  }
+  let due_now = just_activated ||
+    focus_changed ||
+    self.last_push_ns == 0UL ||
+    now_ns >= self.last_push_ns + throttle_ns
+  if !due_now {
+    self.pending_push = true
+    self.next_push_due_ns = self.last_push_ns + throttle_ns
+    return false
+  }
+  match rt.capture_ax_snapshot() {
+    Some(snap) => {
+      let pkt = rt.encode_next_ax_packet(snap)
+      if win.publish_ax_packet(pkt) {
+        rt.commit_ax_publish_success(pkt.next_published_values)
+        self.last_push_ns = now_ns
+        self.last_pushed_fid = snap.frame_id
+        self.last_pushed_focus = fpk
+        self.pending_push = false
+        self.retry_not_before_ns = 0UL
+      } else {
+        rt.reset_ax_publish_baseline()
+        self.pending_push = true
+        self.retry_not_before_ns = now_ns + 500_000_000UL
+        self.next_push_due_ns = self.retry_not_before_ns
+      }
+      false
+    }
+    None => {
+      self.pending_push = true
+      self.next_push_due_ns = now_ns + throttle_ns
+      true
+    }
+  }
+}
+
+///|
+/// Clamp `cur_wait_ms` (`-1` = infinite) to respect trailing-edge push, backoff, or 30s check.
+pub fn WindowAxSync::next_wait_ms(
+  self : WindowAxSync,
+  now_ns : UInt64,
+  cur_wait_ms : Int32,
+) -> Int32 {
+  if self.pending_push {
+    let rem_ms = if now_ns >= self.next_push_due_ns {
+      1
+    } else {
+      ((self.next_push_due_ns - now_ns + 999_999UL) / 1_000_000UL)
+      .to_int()
+      .clamp(min=1, max=500)
+    }
+    if cur_wait_ms < 0 || rem_ms < cur_wait_ms {
+      rem_ms
+    } else {
+      cur_wait_ms
+    }
+  } else if self.was_active {
+    if cur_wait_ms < 0 || 5000 < cur_wait_ms {
+      5000
+    } else {
+      cur_wait_ms
+    }
+  } else {
+    cur_wait_ms
+  }
 }

@@ -79,6 +79,8 @@
     _hostCommands = [NSMutableDictionary dictionary];
     _nextGroupHandle = 1ULL;
     _nextHostCmdHandle = 1ULL;
+    _axActions = [NSMutableDictionary dictionary];
+    _nextAxActionHandle = 1ULL;
     _dispatchSerial = 0ULL;
     _barrierPendingSerial = 0ULL;
     _barrierWindowId = 0U;

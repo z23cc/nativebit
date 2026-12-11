@@ -2587,17 +2587,196 @@ fn run_inspector_ext_script() -> Result[String, String] {
 }
 
 ///|
+/// Deterministic headless P3.5 `--script ax-tree` gate (`docs/phase3-spec.md` §4.1 & §5).
+/// Runs twice on fresh Runtimes and verifies byte-identical `NBAX` v1 packets, idle zero-submit
+/// first-frame materialization, role inference (Button/TextField/TextArea/List/Row/Dialog),
+/// inert-background hiding when Cmd+K opens, and double-verified `Press`/`Focus`/`SetValue`.
+fn run_ax_tree_script() -> Result[String, String] {
+  let run_once = fn() -> Result[(Int32, Int32, Int32, UInt32), String] {
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    let icon_port = @engine.DeterministicIconPort::new()
+    let host = @element.NoopHostOutbound::new()
+    let clip = @element.MemoryClipboard::new()
+    let rt = @element.Runtime::new(
+      workbench_app(),
+      WorkbenchState::initial(w_px=1080, h_px=700, scale=1.0),
+      1080.0,
+      700.0,
+      1.0,
+    )
+    rt.set_host_caps(@engine.host_cap_all)
+
+    // 1. Initial Accepted frame with AX still inactive (zero AX allocation cost).
+    let r1 = rt.frame_with_host_ext(
+      [],
+      1_000_000UL,
+      shaper,
+      icon_port,
+      host,
+      clip,
+      fn(_, _) { Accepted },
+    ) catch {
+      err => return Err("ax-tree frame 1 failed: \{@debug.to_string(err)}")
+    }
+    if r1 != Some(Accepted) {
+      return Err("expected frame 1 Accepted")
+    }
+    let (_, _, enc_before) = rt.stats()
+
+    // 2. Idle activation: capture first AxSnapshot with ZERO extra submission!
+    rt.set_ax_capture(true)
+    let snap1 = match rt.capture_ax_snapshot() {
+      Some(s) => s
+      None => return Err("expected zero-submit idle AxSnapshot on activation")
+    }
+    let (_, _, enc_after) = rt.stats()
+    if enc_after != enc_before {
+      return Err("idle AX activation must not submit an extra frame")
+    }
+    let pkt1 = rt.encode_next_ax_packet(snap1)
+    let dec1 = match @element.decode_nbax_v1(pkt1.bytes) {
+      Ok(d) => d
+      Err(e) => return Err("decode_nbax_v1 frame 1 failed: \{e}")
+    }
+    rt.commit_ax_publish_success(pkt1.next_published_values)
+
+    let mut saw_list = false
+    let mut saw_row = false
+    let mut saw_tf = false
+    let mut saw_ta = false
+    let mut theme_btn_pk : UInt64 = 0UL
+    let mut search_pk : UInt64 = 0UL
+    for nd in dec1.nodes {
+      match nd.role {
+        List => if nd.row_count == 100_000 { saw_list = true }
+        Row =>
+          if nd.row_index >= 0 && nd.row_count == 100_000 {
+            saw_row = true
+          }
+        TextField => {
+          saw_tf = true
+          if search_pk == 0UL {
+            search_pk = nd.packed_id
+          }
+        }
+        TextArea => saw_ta = true
+        Button => if nd.label == "主题" { theme_btn_pk = nd.packed_id }
+        _ => ()
+      }
+    }
+    if !saw_list ||
+      !saw_row ||
+      !saw_tf ||
+      !saw_ta ||
+      theme_btn_pk == 0UL ||
+      search_pk == 0UL {
+      return Err(
+        "ax-tree missing expected roles (List/Row/TextField/TextArea/ThemeButton)",
+      )
+    }
+
+    // 3. Double-verified AX actions: Press theme button, Focus + SetValue search box!
+    let dark_before = rt.state().dark
+    if !rt.apply_ax_action(Press(theme_btn_pk)) {
+      return Err("Press on theme button was rejected")
+    }
+    if rt.state().dark == dark_before {
+      return Err("Press on theme button did not toggle dark theme")
+    }
+    if !rt.apply_ax_action(Focus(search_pk)) {
+      return Err("Focus on search TextField was rejected")
+    }
+    if !rt.apply_ax_action(SetValue(search_pk, "AX_QUERY")) {
+      return Err("SetValue on search TextField was rejected")
+    }
+    if rt.state().search.edit.edit.text != "AX_QUERY" {
+      return Err("SetValue did not update controlled search state")
+    }
+
+    // 4. Open modal Cmd+K Command Palette -> Dialog exposed, background inert nodes hidden!
+    rt.dispatch_msg(OpenPalette)
+    let r2 = rt.frame_with_host_ext(
+      [],
+      2_000_000UL,
+      shaper,
+      icon_port,
+      host,
+      clip,
+      fn(_, _) { Accepted },
+    ) catch {
+      err =>
+        return Err("ax-tree palette frame failed: \{@debug.to_string(err)}")
+    }
+    if r2 != Some(Accepted) {
+      return Err("expected palette frame Accepted")
+    }
+    let snap2 = match rt.capture_ax_snapshot() {
+      Some(s) => s
+      None => return Err("expected AxSnapshot after palette open")
+    }
+    let pkt2 = rt.encode_next_ax_packet(snap2)
+    let dec2 = match @element.decode_nbax_v1(pkt2.bytes) {
+      Ok(d) => d
+      Err(e) => return Err("decode_nbax_v1 frame 2 failed: \{e}")
+    }
+    rt.commit_ax_publish_success(pkt2.next_published_values)
+    let mut saw_dialog = false
+    let mut saw_inert_theme_btn = false
+    for nd in dec2.nodes {
+      if nd.role is Dialog {
+        saw_dialog = true
+      }
+      if nd.packed_id == theme_btn_pk {
+        saw_inert_theme_btn = true
+      }
+    }
+    if !saw_dialog || saw_inert_theme_btn {
+      return Err("modal Dialog must be exposed and inert background hidden")
+    }
+    // Stale action against now-inert background theme button MUST be rejected!
+    if rt.apply_ax_action(Press(theme_btn_pk)) {
+      return Err("AX Press on inert background button must be rejected")
+    }
+    if rt.audit_last_accepted().hard_count() != 0 {
+      return Err("ax-tree audit hard_count != 0")
+    }
+
+    rt.dispose(shaper, icon_port)
+    Ok(
+      (dec1.nodes.length(), dec2.nodes.length(), pkt1.bytes.length(), pkt2.rev),
+    )
+  }
+  let a = match run_once() {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let b = match run_once() {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  if a != b {
+    return Err("non-deterministic ax-tree run")
+  }
+  Ok(
+    "NativeBit workbench --script ax-tree: PASS (nodes=\{a.0} modal_nodes=\{a.1} nbax_bytes=\{a.2} rev=\{a.3})",
+  )
+}
+
+///|
 /// Run a built-in workbench script headlessly twice on brand-new Runtimes and assert
 /// byte-identical `dump_tree` + hard Phase 2 invariants. Returns `Ok(summary)` or `Err(msg)`.
 fn run_headless_script(name : String) -> Result[String, String] {
   if name == "inspector-ext" {
     return run_inspector_ext_script()
   }
+  if name == "ax-tree" {
+    return run_ax_tree_script()
+  }
   let src = match builtin_script_source(name) {
     Some(s) => s
     None =>
       return Err(
-        "unknown script '\{name}' (expected: builtin | ime-scroll-retry | vl-100k | stream-flood | focus-keymap | nested-menu | cmd-palette-ime | theme-hotswap | spring-motion | inspector-ext)",
+        "unknown script '\{name}' (expected: builtin | ime-scroll-retry | vl-100k | stream-flood | focus-keymap | nested-menu | cmd-palette-ime | theme-hotswap | spring-motion | inspector-ext | ax-tree)",
       )
   }
   let run_once = fn() -> Result[
@@ -2935,6 +3114,7 @@ priv struct LiveInspectorState {
   mut last_pushed_token : (UInt32, Bool)?
   mut pending_snap_push : Bool
   mut next_push_due_ns : UInt64
+  ax_sync : @macos_host.WindowAxSync
 }
 
 ///|
@@ -3155,6 +3335,7 @@ fn run_live_window() -> Unit raise {
       last_pushed_token: Some(rt.inspector_snapshot_token()),
       pending_snap_push: false,
       next_push_due_ns: 0UL,
+      ax_sync: @macos_host.WindowAxSync::new(),
     })
   }
 
@@ -3538,6 +3719,23 @@ fn run_live_window() -> Unit raise {
           rt.dispatch_msg(DialogStatusUpdated(desc))
         }
         Command(_) => ()
+        AxAction(wid, ax_act) =>
+          if wid == main_win_id {
+            if rt.apply_ax_action_with_host(ax_act, host_adapter) {
+              main_had_input = true
+            }
+          } else {
+            match inspector {
+              Some(insp) if wid == insp.win_id =>
+                if insp.rt.apply_ax_action_with_host(
+                    ax_act,
+                    @element.NoopHostOutbound::new(),
+                  ) {
+                  insp_had_input = true
+                }
+              _ => ()
+            }
+          }
         Events(wid, evs) => {
           let filtered : Array[@engine.HostEvent] = []
           for ev in evs {
@@ -3635,6 +3833,19 @@ fn run_live_window() -> Unit raise {
   let mut last_surf_resize_gen : Int32 = 0
   let mut last_surf_destroy_gen : Int32 = 0
   let mut last_surf_recreate_gen : Int32 = 0
+  let main_ax = @macos_host.WindowAxSync::new()
+  let sync_ax_for_all = fn(now_ns : UInt64) -> Unit {
+    if main_ax.sync(win, rt, now_ns) {
+      main_pending_render = true
+    }
+    match inspector {
+      Some(insp) =>
+        if insp.ax_sync.sync(insp.win, insp.rt, now_ns) {
+          insp_pending_render = true
+        }
+      None => ()
+    }
+  }
   let ensure_demo_surfaces = fn(force_recreate : Bool) -> Unit {
     if !force_recreate && demo_surf_inited {
       return
@@ -3691,6 +3902,7 @@ fn run_live_window() -> Unit raise {
   while !quit_requested && !rt.state().should_close {
     poll_all_surfaces()
     let now_pre = @macos_host.host_now_ns()
+    sync_ax_for_all(now_pre)
     let main_fps = win.max_fps()
     let main_frame_ns : UInt64 = 1_000_000_000UL /
       (if main_fps > 0 { main_fps } else { 60 }).to_uint64()
@@ -3716,6 +3928,8 @@ fn run_live_window() -> Unit raise {
       !rt.is_occluded() {
       min_wait_ms = 16
     }
+    // P3.5: bounded wake for trailing-edge AX push, failure backoff, or 30s inactivity check.
+    min_wait_ms = main_ax.next_wait_ms(now_pre, min_wait_ms)
 
     match inspector {
       Some(insp) => {
@@ -3750,6 +3964,7 @@ fn run_live_window() -> Unit raise {
             min_wait_ms = rem_ms
           }
         }
+        min_wait_ms = insp.ax_sync.next_wait_ms(now_pre, min_wait_ms)
       }
       None => ()
     }
@@ -3934,6 +4149,7 @@ fn run_live_window() -> Unit raise {
       main_pending_render = false
       render_step([])
     }
+    sync_ax_for_all(@macos_host.host_now_ns())
 
     if !rt.state().should_close {
       match inspector {
@@ -3961,6 +4177,9 @@ fn run_live_window() -> Unit raise {
             insp_next_due_ns = now_post + iframe_ns
             insp_pending_render = false
             render_inspector_step([])
+          }
+          if insp.ax_sync.sync(insp.win, insp.rt, @macos_host.host_now_ns()) {
+            insp_pending_render = true
           }
         }
         None => ()

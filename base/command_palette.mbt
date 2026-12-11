@@ -464,6 +464,7 @@ pub fn[Msg] command_palette_view(
     26.0
   let panel = @element.div()
     .key(palette_id ^ 0x50414C5F424F4459UL)
+    .ax(role=Dialog, label=placeholder_header)
     .col()
     .w_pt(width_pt)
     .h_pt(body_h)

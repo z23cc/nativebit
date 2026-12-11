@@ -81,6 +81,7 @@ pub(all) struct DispatchBatch {
 pub(all) enum DispatchItem {
   Events(UInt32, Array[@engine.HostEvent])
   Command(@element.HostCommand)
+  AxAction(UInt32, @element.AxAction)
 }
 
 #derive(Eq, @debug.Debug)
@@ -128,6 +129,8 @@ pub impl @engine.TextLayoutPort for MacosTextShaper
 pub struct NativeWindow {
   // private fields
 }
+pub fn NativeWindow::ax_check_inactivity(Self, UInt64) -> Bool
+pub fn NativeWindow::ax_is_active(Self) -> Bool
 pub fn NativeWindow::destroy(Self) -> Unit
 pub fn NativeWindow::discard_ime(Self, UInt32) -> Unit
 pub fn NativeWindow::display_tick_serial(Self) -> UInt64
@@ -140,6 +143,7 @@ pub fn NativeWindow::new(AppContext, Bytes, Int32, Int32) -> Self raise HostErro
 pub fn NativeWindow::new_inspector_panel(AppContext, Bytes, Int32, Int32) -> Self raise HostError
 pub fn NativeWindow::open(AppContext, WindowSpec) -> Self raise HostError
 pub fn NativeWindow::popup_context_menu(Self, @element.MenuSnapshot, Float, Float, UInt32) -> Bool
+pub fn NativeWindow::publish_ax_packet(Self, @element.AxEncodedPacket) -> Bool
 pub fn NativeWindow::resource_domain_handle(Self) -> Int64
 pub fn NativeWindow::set_cursor(Self, CursorKind) -> Unit
 pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
@@ -173,6 +177,13 @@ pub(all) enum SurfaceStorageMode {
   Shared
   Private
 }
+
+pub struct WindowAxSync {
+  // private fields
+}
+pub fn WindowAxSync::new() -> Self
+pub fn WindowAxSync::next_wait_ms(Self, UInt64, Int32) -> Int32
+pub fn[State, Msg] WindowAxSync::sync(Self, NativeWindow, @element.Runtime[State, Msg], UInt64) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WindowRole {

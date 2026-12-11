@@ -8,7 +8,29 @@ import {
 }
 
 // Values
+pub let ax_flag_hidden : UInt32
+
+pub let ax_node_flag_enabled : UInt32
+
+pub let ax_node_flag_focused : UInt32
+
+pub let ax_node_flag_press : UInt32
+
+pub let ax_node_flag_settable : UInt32
+
+pub fn ax_truncate_utf16(String, Int32) -> (String, Bool)
+
+pub let ax_value_mode_empty : UInt32
+
+pub let ax_value_mode_external : UInt32
+
+pub let ax_value_mode_inline : UInt32
+
+pub let ax_value_mode_unchanged : UInt32
+
 pub fn decode_menu_snapshot(FixedArray[Byte]) -> MenuSnapshot raise MenuCodecError
+
+pub fn decode_nbax_v1(FixedArray[Byte]) -> Result[DecodedNbax, String]
 
 pub fn decode_persist_bundle(String) -> (Int32, String, @engine.UiPersistSlice)?
 
@@ -22,6 +44,8 @@ pub fn encode_file_dialog_spec(FileDialogSpec) -> FixedArray[Byte]
 
 pub fn encode_menu_snapshot(MenuSnapshot) -> FixedArray[Byte] raise MenuCodecError
 
+pub fn encode_nbax_v1(AxSnapshot, UInt32, Map[UInt64, String], label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
+
 pub fn encode_persist_bundle(Int32, String, @engine.UiPersistSlice) -> String
 
 pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] eval_agent_line(Runtime[State, Msg], AgentCursor, String, @engine.DeterministicMetricsShaper, H, C, replace_mapper? : (UInt32, String) -> Msg?) -> String
@@ -34,6 +58,8 @@ pub fn[Msg] layer_stack(Element[Msg], Array[OverlayEntry[Msg]]) -> Element[Msg]
 
 pub fn[Msg] lower(Element[Msg], @engine.FrameArena) -> ActionTable[Msg]
 
+pub fn[Msg] lower_with_ax(Element[Msg], @engine.FrameArena) -> (ActionTable[Msg], Map[Int32, AxMeta])
+
 pub let menu_max_items : Int32
 
 pub let menu_max_key_utf8_bytes : Int32
@@ -43,6 +69,36 @@ pub let menu_max_title_utf8_bytes : Int32
 pub let menu_wire_magic : UInt32
 
 pub let menu_wire_version : UInt32
+
+pub let nbax_header_bytes : Int32
+
+pub let nbax_label_subbudget_bytes : Int32
+
+pub let nbax_magic : UInt32
+
+pub let nbax_max_external_value_cu : Int32
+
+pub let nbax_max_external_window_cu : Int32
+
+pub let nbax_max_inline_value_bytes : Int32
+
+pub let nbax_max_label_cu : Int32
+
+pub let nbax_max_nodes : Int32
+
+pub let nbax_max_total_bytes : Int32
+
+pub let nbax_record_bytes : Int32
+
+pub let nbax_rev_flag_str_truncated : UInt32
+
+pub let nbax_rev_flag_tree_truncated : UInt32
+
+pub let nbax_rev_mask : UInt32
+
+pub let nbax_str_pool_max_bytes : Int32
+
+pub let nbax_version : UInt16
 
 pub fn[Msg] overlay_entry(UInt64, Element[Msg], phase? : OverlayPhase, modal? : Bool, topmost? : Bool, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, logical_parent_id? : UInt64, anchor_key? : UInt64, placement? : @engine.Placement, gap_pt? : Float, margin_pt? : Float, drag_dx? : Float, drag_dy? : Float, on_dismiss? : (DismissReason) -> Msg, on_exit_done? : Msg) -> OverlayEntry[Msg]
 
@@ -57,6 +113,8 @@ pub fn[Msg] text(String, size_pt? : Float, color? : @nativebit.Color, wrap? : Bo
 pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, size_pt? : Float, color? : @nativebit.Color, multiline? : Bool, tab_inserts? : Bool, overlay_style? : @engine.TextOverlayStyle, filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState, on_submit? : (String) -> Msg, on_edit_op? : (@engine.TextEditState, @engine.EditOp) -> Msg) -> Element[Msg]
 
 pub fn transform_patch() -> @engine.TransformPatch
+
+pub fn truncate_ax_snapshot_nodes(AxSnapshot, max_nodes? : Int32) -> AxSnapshot
 
 pub fn[Msg] virtual_list(UInt64, Int32, Double, Double, Int32, (Int32) -> Msg, (Int32) -> Element[Msg], overscan? : Int32, stride? : Int32, active_row? : Int32, on_active? : (Int32) -> Msg, on_activate? : (Int32) -> Msg) -> Element[Msg]
 
@@ -160,10 +218,105 @@ pub(all) struct AppendBatch {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum AxAction {
+  Press(UInt64)
+  Focus(UInt64)
+  SetValue(UInt64, String)
+}
+
+pub(all) struct AxEncodedPacket {
+  bytes : FixedArray[Byte]
+  rev : UInt32
+  external_values : Array[(UInt64, String)]
+  next_published_values : Map[UInt64, String]
+  tree_truncated : Bool
+  str_truncated : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxMeta {
+  role_flags : UInt32
+  label : String
+}
+pub fn AxMeta::is_hidden(Self) -> Bool
+pub fn AxMeta::role(Self) -> AxRole
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AxRole {
+  None
+  Group
+  Button
+  TextField
+  TextArea
+  StaticText
+  List
+  Row
+  Menu
+  MenuItem
+  Dialog
+}
+pub fn AxRole::from_u32(UInt32) -> Self?
+pub fn AxRole::to_u32(Self) -> UInt32
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxSnapshot {
+  frame_id : UInt32
+  focused_idx : Int32
+  nodes : Array[AxSnapshotNode]
+  tree_truncated : Bool
+}
+pub fn AxSnapshot::clone(Self) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxSnapshotNode {
+  packed_id : UInt64
+  parent_idx : Int32
+  role : AxRole
+  rect : @nativebit.Rect
+  label : String
+  value : String
+  sel_start : Int32
+  sel_len : Int32
+  enabled : Bool
+  focused : Bool
+  pressable : Bool
+  settable : Bool
+  row_index : Int32
+  row_count : Int32
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum CursorKind {
   Arrow
   IBeam
   PointingHand
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecodedNbax {
+  frame_id : UInt32
+  focused_idx : Int32
+  rev : UInt32
+  tree_truncated : Bool
+  str_truncated : Bool
+  nodes : Array[DecodedNbaxNode]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecodedNbaxNode {
+  packed_id : UInt64
+  parent_idx : Int32
+  role : AxRole
+  rect : @nativebit.Rect
+  label : String
+  value_mode : UInt32
+  inline_value : String
+  value_total_cu : UInt32
+  sel_start : Int32
+  sel_len : Int32
+  flags : UInt32
+  row_index : Int32
+  row_count : Int32
 }
 
 pub struct DeterministicDialogPort {
@@ -203,6 +356,9 @@ pub struct Element[Msg] {
 pub fn[Msg] Element::active_bg(Self[Msg], @nativebit.Color) -> Self[Msg]
 pub fn[Msg] Element::active_descendant(Self[Msg], UInt64, Int32, Int32, Double, (Int32) -> Msg, on_activate? : (Int32) -> Msg) -> Self[Msg]
 pub fn[Msg] Element::align_items(Self[Msg], @engine.AlignItems) -> Self[Msg]
+pub fn[Msg] Element::ax(Self[Msg], role? : AxRole, label? : String) -> Self[Msg]
+pub fn[Msg] Element::ax_hidden(Self[Msg]) -> Self[Msg]
+pub fn[Msg] Element::ax_label(Self[Msg], String) -> Self[Msg]
 pub fn[Msg] Element::bg(Self[Msg], @nativebit.Color) -> Self[Msg]
 pub fn[Msg] Element::border(Self[Msg], Float, @nativebit.Color) -> Self[Msg]
 pub fn[Msg] Element::child(Self[Msg], Self[Msg]) -> Self[Msg]
@@ -414,16 +570,22 @@ pub impl HostOutboundPort for RecordingHostOutbound
 pub struct Runtime[State, Msg] {
   // private fields
 }
+pub fn[State, Msg] Runtime::apply_ax_action(Self[State, Msg], AxAction) -> Bool
+pub fn[State, Msg, H : HostOutboundPort] Runtime::apply_ax_action_with_host(Self[State, Msg], AxAction, H) -> Bool
 pub fn[State, Msg] Runtime::apply_need_full_metrics(Self[State, Msg], Float, Float, Float) -> Unit
 pub fn[State, Msg, H : HostOutboundPort, C : ClipboardPort] Runtime::apply_standard_edit(Self[State, Msg], StandardEditAction, H, C) -> Bool
 pub fn[State, Msg] Runtime::audit_last_accepted(Self[State, Msg]) -> @engine.AuditReport
+pub fn[State, Msg] Runtime::ax_snapshot_token(Self[State, Msg]) -> (UInt32, UInt64, Bool)
 pub fn[State, Msg] Runtime::cancel_pointer_capture(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::cancel_stream(Self[State, Msg], UInt32, UInt64) -> Unit
+pub fn[State, Msg] Runtime::capture_ax_snapshot(Self[State, Msg]) -> AxSnapshot?
 pub fn[State, Msg] Runtime::capture_inspector_snapshot(Self[State, Msg]) -> @engine.InspectorSnapshot?
 pub fn[State, Msg] Runtime::close_stream(Self[State, Msg], UInt32) -> Unit
+pub fn[State, Msg] Runtime::commit_ax_publish_success(Self[State, Msg], Map[UInt64, String]) -> Unit
 pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
 pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::dispose(Self[State, Msg], T, P) -> Unit
 pub fn[State, Msg] Runtime::effective_caps(Self[State, Msg]) -> UInt32
+pub fn[State, Msg] Runtime::encode_next_ax_packet(Self[State, Msg], AxSnapshot) -> AxEncodedPacket
 pub fn[State, Msg] Runtime::export_persist_slice(Self[State, Msg]) -> String
 pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
 pub fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort, C : ClipboardPort] Runtime::frame_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
@@ -432,6 +594,7 @@ pub fn[State, Msg] Runtime::has_pending_streams(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::ime_confirmed_seq(Self[State, Msg]) -> UInt64
 pub fn[State, Msg] Runtime::ime_session_id(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::inspector_snapshot_token(Self[State, Msg]) -> (UInt32, Bool)
+pub fn[State, Msg] Runtime::is_ax_capture(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::is_disposed(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::is_occluded(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::last_accepted_packet(Self[State, Msg]) -> FixedArray[Byte]?
@@ -450,8 +613,10 @@ pub fn[State, Msg] Runtime::post_stream_replace(Self[State, Msg], UInt32, UInt64
 pub fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort, C : ClipboardPort] Runtime::process_events_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C) -> Unit
 pub fn[State, Msg, P : @engine.IconPort] Runtime::release_icons(Self[State, Msg], P) -> Unit
 pub fn[State, Msg] Runtime::request_scroll(Self[State, Msg], UInt64, Double, Double) -> Unit
+pub fn[State, Msg] Runtime::reset_ax_publish_baseline(Self[State, Msg]) -> Unit
 pub fn[State, Msg] Runtime::restore_persist_slice(Self[State, Msg], String, max_vl_wait_frames? : Int32) -> PersistRestoreReport
 pub fn[State, Msg] Runtime::scene(Self[State, Msg]) -> @engine.Scene
+pub fn[State, Msg] Runtime::set_ax_capture(Self[State, Msg], Bool) -> Unit
 pub fn[State, Msg] Runtime::set_clear_color(Self[State, Msg], @nativebit.Color) -> Unit
 pub fn[State, Msg] Runtime::set_double_click_interval_ns(Self[State, Msg], UInt64) -> Unit
 pub fn[State, Msg] Runtime::set_host_caps(Self[State, Msg], UInt32) -> Unit

@@ -147,6 +147,14 @@ pub struct Runtime[State, Msg] {
   // P3.3b: Variable-height VirtualList adaptive Fenwick states & continuation tick latch.
   priv var_vl_states : Map[UInt64, VarVlRuntimeState]
   priv mut var_vl_unconverged : Bool
+  // P3.5: On-demand NSAccessibility metadata, frozen snapshot, and committed host value baseline.
+  priv mut pending_ax_by_pk : Map[UInt64, AxMeta]
+  priv mut accepted_ax_by_pk : Map[UInt64, AxMeta]
+  priv mut ax_capture : Bool
+  priv mut last_accepted_ax_snapshot : AxSnapshot?
+  priv mut accepted_ax_bindings : Map[UInt64, (Int32, Int32, UInt32)]
+  priv mut last_published_ax_values : Map[UInt64, String]
+  priv mut ax_rev_counter : UInt32
 }
 
 ///|
@@ -226,6 +234,13 @@ pub fn[State, Msg] Runtime::new(
     click_anchor_range: (0, 0),
     var_vl_states: Map([]),
     var_vl_unconverged: false,
+    pending_ax_by_pk: Map([]),
+    accepted_ax_by_pk: Map([]),
+    ax_capture: false,
+    last_accepted_ax_snapshot: None,
+    accepted_ax_bindings: Map([]),
+    last_published_ax_values: Map([]),
+    ax_rev_counter: 0U,
   }
 }
 
@@ -410,6 +425,12 @@ pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::di
   self.last_accepted_inspector_snapshot = None
   self.last_seen_surface_rev.clear()
   self.pending_scroll_requests.clear()
+  self.pending_ax_by_pk.clear()
+  self.accepted_ax_by_pk.clear()
+  self.ax_capture = false
+  self.last_accepted_ax_snapshot = None
+  self.accepted_ax_bindings.clear()
+  self.last_published_ax_values.clear()
 }
 
 ///|
@@ -1093,8 +1114,9 @@ fn[State, Msg] Runtime::commit_text_edit(
     // Entering composition: snapshot pre-composition state (including any replaced selection).
     self.ime_base = Some((id_key, self.ime_session_id, prev))
   } else if prev_marked && !next_marked {
-    // Exiting composition (InsertText, UnmarkText, empty SetMarkedText, Esc/discard, blur-commit):
-    // emit ONE `ImeCommit` record from `ime_base` to `next` (omitted if text is unchanged).
+    // Exiting composition (InsertText, UnmarkText, empty SetMarkedText, Esc/discard, blur-commit,
+    // or AX SetValue): emit ONE record from `ime_base` to `next` (omitted if text is unchanged).
+    // Only explicit `AxSetValue` overrides the exit kind; all normal IME exit paths emit `ImeCommit`.
     let base = match self.ime_base {
       Some((bk, bs, bstate)) if bk == id_key && bs == self.ime_session_id =>
         bstate
@@ -1102,8 +1124,12 @@ fn[State, Msg] Runtime::commit_text_edit(
     }
     self.ime_base = None
     if act.on_edit_op is Some(_) {
+      let exit_kind : @engine.EditOpKind = match op_kind {
+        Some(AxSetValue) => AxSetValue
+        _ => ImeCommit
+      }
       emitted_op = @engine.EditOp::from_diff(
-        ImeCommit,
+        exit_kind,
         base.text,
         (base.anchor, base.focus),
         next.text,
@@ -1361,10 +1387,22 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
   if (self.scene.dirty_flags() & @engine.dirty_view) != 0U {
     let prev_focus = self.scene.focused_id()
     let root = self.app.render(self.state)
-    self.pending_actions = lower(root, self.arena)
+    let (next_actions, ax_arena_map) = lower_with_ax(root, self.arena)
+    self.pending_actions = next_actions
     self.scene.reconcile(self.arena)
     self.scene.sync_cold_after_reconcile(self.arena, prev_focus)
     self.scene.sync_springs_after_reconcile(self.arena)
+    self.pending_ax_by_pk = Map([])
+    if !ax_arena_map.is_empty() {
+      let ids = self.scene.stable_ids_in_arena_order(self.arena)
+      for arena_idx, meta in ax_arena_map {
+        if arena_idx >= 0 &&
+          arena_idx < ids.length() &&
+          ids[arena_idx].is_present() {
+          self.pending_ax_by_pk[stable_key(ids[arena_idx])] = meta
+        }
+      }
+    }
     if self.captured_msg is Some(_) &&
       !self.scene.captured_pointer().is_present() {
       self.captured_msg = None
@@ -2286,6 +2324,7 @@ pub fn[State, Msg, H : HostOutboundPort] Runtime::sync_ime_outbound(
   work_map.clear()
   list_active_work.clear()
   self.reconcile_and_check_ime(work_map, list_active_work, host)
+  self.sync_ime_owner_change(work_map, host)
   self.publish_ime_model_channel(host)
   self.sync_cursor(host)
 }
@@ -3887,6 +3926,7 @@ fn[State, Msg, H : HostOutboundPort] Runtime::frame_settle_final_result(
   self.last_submit_rejected = !(res is Accepted)
   if res is Accepted {
     self.accepted_actions = self.pending_actions
+    self.accepted_ax_by_pk = self.pending_ax_by_pk
     self.last_accepted_packet = Some(base_snapshot)
     self.last_accepted_sidecar = sidecar_snapshot
   }
@@ -3909,6 +3949,11 @@ fn[State, Msg, H : HostOutboundPort] Runtime::frame_settle_final_result(
           stale=false,
         ),
       )
+    }
+    if self.ax_capture {
+      let (ax_snap, ax_binds) = self.build_ax_snapshot_with_bindings()
+      self.last_accepted_ax_snapshot = Some(ax_snap)
+      self.accepted_ax_bindings = ax_binds
     }
     // Geometry channel publishes STRICTLY after SubmitResult::Accepted (including visibility-only changes)!
     if self.ime_owner.is_present() {

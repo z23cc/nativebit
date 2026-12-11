@@ -607,6 +607,100 @@ int32_t nb_host_surface_debug_state(
     uint32_t surface_gen,
     int32_t *out_stats6);
 
+// Phase 3 P3.5: Frozen 72B NBAX v1 on-demand NSAccessibility bridge (`docs/phase3-spec.md` §4.1).
+#define NB_AX_MAGIC 0x5841424EU
+#define NB_AX_VERSION 1U
+#define NB_AX_HEADER_BYTES 32U
+#define NB_AX_RECORD_BYTES 72U
+#define NB_AX_MAX_NODES 174761U
+#define NB_AX_STR_POOL_MAX_BYTES 4194304U
+#define NB_AX_MAX_LABEL_CU 256U
+#define NB_AX_MAX_INLINE_VALUE_BYTES 65536U
+#define NB_AX_MAX_TOTAL_BYTES 16777216U
+#define NB_AX_REV_FLAG_TREE_TRUNCATED 0x80000000U
+#define NB_AX_REV_FLAG_STR_TRUNCATED 0x40000000U
+#define NB_AX_REV_MASK 0x3FFFFFFFU
+
+#define NB_AX_NODE_FLAG_ENABLED (1U << 0)
+#define NB_AX_NODE_FLAG_FOCUSED (1U << 1)
+#define NB_AX_NODE_FLAG_PRESS (1U << 2)
+#define NB_AX_NODE_FLAG_SETTABLE (1U << 3)
+#define NB_AX_VALUE_MODE_EMPTY 0U
+#define NB_AX_VALUE_MODE_INLINE 1U
+#define NB_AX_VALUE_MODE_UNCHANGED 2U
+#define NB_AX_VALUE_MODE_EXTERNAL 3U
+
+#define NB_AX_ACTION_PRESS 1U
+#define NB_AX_ACTION_FOCUS 2U
+#define NB_AX_ACTION_SET_VALUE 3U
+
+typedef struct {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t hdr_bytes;
+  uint32_t frame_id;
+  int32_t focused_idx;
+  uint32_t node_count;
+  uint32_t str_pool_off;
+  uint32_t total_bytes;
+  uint32_t rev_flags;
+} NbAxHeader;
+
+typedef struct {
+  uint64_t packed_id;
+  int32_t parent_idx;
+  uint32_t role;
+  float x;
+  float y;
+  float w;
+  float h;
+  uint32_t label_off;
+  uint32_t label_cu;
+  uint32_t value_off;
+  uint32_t value_cu;
+  int32_t sel_start;
+  int32_t sel_len;
+  uint32_t flags;
+  int32_t row_index;
+  int32_t row_count;
+  uint32_t value_total_cu;
+} NbAxNodeRecord;
+
+_Static_assert(sizeof(NbAxHeader) == 32, "NbAxHeader must be 32 bytes");
+_Static_assert(sizeof(NbAxNodeRecord) == 72, "NbAxNodeRecord must be 72 bytes");
+
+// Query whether AppKit accessibility clients have activated AX serving on this window.
+int32_t nb_host_window_ax_is_active(int64_t window_handle);
+// Check 30s inactivity hysteresis (returns 1 if deactivated & host AX cache cleared, 0 otherwise).
+int32_t nb_host_window_ax_check_inactivity(int64_t window_handle, uint64_t now_ns);
+// Stage contiguous UTF-16LE chunks for an ExternalStore value before publish_ax_snapshot.
+// Returns 1 on success, 0 on rejection.
+int32_t nb_host_window_ax_stage_value_chunk(
+    int64_t window_handle,
+    uint32_t rev,
+    uint64_t packed_id,
+    uint32_t offset_cu,
+    const uint16_t *utf16_ptr,
+    uint32_t len_cu,
+    uint32_t total_cu);
+// Strictly validate and atomically commit {tree, committed_values} from NBAX v1 bytes.
+// Returns 1 on success, 0 on failure (previous committed tree & values retained untouched).
+int32_t nb_host_window_publish_ax_snapshot(
+    int64_t window_handle,
+    const uint8_t *bytes,
+    int32_t byte_len);
+// Pop one out-of-band AX action payload referenced by NB_DISPATCH_CHAN_AX_ACTION.
+// out_meta3 = [action_kind, window_id, reserved]; out_packed_id = target packed StableId.
+// Returns 1 on success, 0 if missing/purged, NB_POLL_BUFFER_TOO_SMALL (-2) if utf8_cap too small.
+int32_t nb_host_take_ax_action(
+    int64_t app_handle,
+    uint64_t action_handle,
+    uint32_t *out_meta3,
+    uint64_t *out_packed_id,
+    uint8_t *out_utf8_buf,
+    int32_t utf8_cap,
+    int32_t *out_utf8_bytes);
+
 #ifdef __cplusplus
 }
 #endif

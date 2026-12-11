@@ -262,6 +262,8 @@ pub fn[Msg] layer_stack(
       icon_source: None,
       icon_tint: @nb.Color::transparent(),
       surface_spec: None,
+      ax_role_flags: 0U,
+      ax_label: "",
     }
     kids.push(wrapper)
   }
@@ -287,5 +289,7 @@ pub fn[Msg] layer_stack(
     icon_source: None,
     icon_tint: @nb.Color::transparent(),
     surface_spec: None,
+    ax_role_flags: 0U,
+    ax_label: "",
   }
 }

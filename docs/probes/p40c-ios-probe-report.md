@@ -1,20 +1,21 @@
 # P4.0c iOS-P1 探针报告：MoonBit Runtime 双 Slice 封装 + 最小 UIKit App
 
-> 对应 `docs/phase4-spec.md` §2.3 第 3 条（iOS-P1）、§4.2 准入门禁 (1)(2)、§6.1 第 4 条、§6.2 P-IOS-1。
-> 分支 `feat/p40c-ios-probe`。本机：Apple M5 Max，Xcode 27.2 (27B52)，Apple clang 21.0.0，
-> `iPhoneOS27.2.sdk` / `iPhoneSimulator27.2.sdk`。**本机无 iOS Simulator runtime，无真机**。
+> 对应 `docs/phase4-spec.md` §2.3 第 3 条（iOS-P1）、§4.2 准入门禁 (1)(2)、§6.1、§6.2。
+> 实测环境：
+> - **本机**：Apple M5 Max，Xcode 27.2 (27B52)，Apple clang 21.0.0，`iPhoneOS27.2.sdk` / `iPhoneSimulator27.2.sdk`（本机无 Simulator runtime）。
+> - **GitHub Actions `macos-latest`**（Run `48821558544` / Job `150111487942`，`.github/workflows/phase4_probes.yml`）：Xcode 26.6 (17F113)，Apple clang 21.0.0，`iPhoneOS26.5.sdk` / `iPhoneSimulator26.5.sdk`，`iPhone 17 Pro / iOS 26.5` Simulator。**尚无签名真机实测**。
 
 ## 结论
 
-**准入证据 (1) Go：双 slice 真实链接已在本机跑通。** (2) Simulator 启动与 Metal 可用性**仍待 CI 实跑**，脚本已就绪。(3) 真机 `UITextInput` / 120Hz 本探针不覆盖。
+**准入证据 (1) 与 (2) 均已 Go**：双 slice 真实链接已在本机与 `macos-latest` 跑通；固定 CI runner 上的真实 iOS Simulator 启动、`--selftest`、`MTLCreateSystemDefaultDevice()`（`Apple_iOS_simulator_GPU`）与 UIKit App 8s 保活已获实跑证据。(3) 真机 `UITextInput` / 120Hz 本探针不覆盖。
 
 | 项 | 结果 | 证据级别 |
 |---|---|---|
-| MoonBit 真实核心（`@engine`+`@element`+`@base`+`@wb_app`）→ iOS device / simulator 静态库 | 通过：11/11 对象分别标 `IOS` / `IOSSIMULATOR`，0 个 `MACOS` | 本机实测 |
-| `.xcframework`（`ios-arm64` + `ios-arm64-simulator`） | 通过，内含归档与已验证 slice 逐字节一致 | 本机实测 |
-| 最小 UIKit + `CAMetalLayer` `.app`（device + simulator） | 链接通过；`minos 17.0 / sdk 27.2`；`otool -L` 仅含 iOS 系统框架，0 AppKit | 本机实测 |
-| 端到端链路（WorkbenchApp → CoreText → 共享 Metal 离屏 → `Accepted` → 像素） | 通过 | **Mac Catalyst 宿主冒烟**（真实 UIKit，跑在 macOS 上，不等于 iOS） |
-| iOS Simulator 启动 + `--selftest` + `MTLCreateSystemDefaultDevice()` | 未验证（本机无 runtime） | 待 `macos-latest` 跑 `--run-sim --require-sim` |
+| MoonBit 真实核心（`@engine`+`@element`+`@base`+`@wb_app`）→ iOS device / simulator 静态库 | 通过：11/11 对象分别标 `IOS` / `IOSSIMULATOR`，0 个 `MACOS` | 本机实测 + `macos-latest` CI 实测 |
+| `.xcframework`（`ios-arm64` + `ios-arm64-simulator`） | 通过，内含归档与已验证 slice 逐字节一致 | 本机实测 + `macos-latest` CI 实测 |
+| 最小 UIKit + `CAMetalLayer` `.app`（device + simulator） | 链接通过；`minos 17.0`；`otool -L` 仅含 iOS 系统框架，0 AppKit | 本机实测 + `macos-latest` CI 实测 |
+| 端到端链路（Mac Catalyst 正常 + 强制 `METAL_DEVICE=nil` 降级） | 通过 | Mac Catalyst 宿主冒烟（本机 M5 Max + `macos-latest`） |
+| iOS Simulator 启动 + `--selftest` + `MTLCreateSystemDefaultDevice()` + UIKit 保活 | **通过**：`iPhone 17 Pro / iOS 26.5`，`METAL_DEVICE=Apple_iOS_simulator_GPU`，2 帧 `Accepted`（`2388x1668`，`ink=454243`），后台 GPU 闸门 `RETRY → ACCEPTED`（`in_flight=0`），`simctl launch` 8s 存活 | **GitHub `macos-latest` CI 实跑**（Run `48821558544` / Job `150111487942`） |
 | 真机安装 / 运行 | 未验证（无签名身份与设备，device `.app` 只做了 ad-hoc 签名） | — |
 
 ## 1. 构建方式（`scripts/build_ios_probe.py`）
@@ -103,17 +104,33 @@ offscreen=skipped(METAL_DEVICE=nil) last_submit=1
 
 截图保存在 `_build/ios_probe/host_smoke/workbench_host_smoke.png`。已人工核对：浅色主题工作台、100k 行 VirtualList、中文多行编辑器、标题栏 `sparkles` 图标方向正确。
 
-## 5. `--run-sim`（交给 CI）
+## 5. `--run-sim` 与 GitHub Actions `macos-latest` 实跑证据
 
-- `python3 scripts/build_ios_probe.py --run-sim`：本机输出 `IOS_PROBE_SIM_SKIPPED reason="no available iOS simulator runtime/iPhone device ..."`，退出码 0。加上 `--require-sim` 后退出码 1（已实测）。
-- 有 runtime 时的流程：选一台已启动或最新 runtime 上的 iPhone → `simctl boot` + `bootstatus -b` → `simctl install` → `get_app_container` → `simctl spawn <udid> <exe> --selftest`，要求输出 `IOS_PROBE_SELFTEST_OK` 并记录真实的 `METAL_DEVICE`。之后执行 `simctl launch` 启动 UIKit App，8 秒后检查进程仍存活并截图到 `_build/ios_probe/iphonesimulator/ui_launch.png`。
-- CI 接入（本线未改 `stable_check.yml`）：`macos-latest` 上执行 `python3 scripts/build_ios_probe.py --run-sim --require-sim`。**前提**：CI 的 moon 必须锁定为 `0.1.20261207`，否则 `env.c` 哈希锁会失败。这是有意为之。
+- **本机无 runtime 回退**：`python3 scripts/build_ios_probe.py --run-sim` 输出 `IOS_PROBE_SIM_SKIPPED reason="no available iOS simulator runtime/iPhone device ..."`，退出码 0；加 `--require-sim` 退出码 1（均已实测）。
+- **CI 独立接入**：已在 `.github/workflows/phase4_probes.yml` 的 `ios-probe` 任务接入 `python3 scripts/build_ios_probe.py --run-sim --require-sim`（独立于主线 `stable_check.yml`，避免上游 `moon` 升级触发 `env.c` 哈希锁时误伤 Wave 1 PR）。
+- **GitHub Actions `macos-latest` 实跑输出**（Run `48821558544` / Job `150111487942`，commit `801c14d`，耗时 8m33s）：
+  - 工具链：`moon 0.1.20261207 (454d7df 2026-12-07)`、`Xcode 26.6 (17F113)`、`iPhoneOS26.5.sdk` / `iPhoneSimulator26.5.sdk`。
+  - 双 slice 产物：`iphoneos` 11/11 `IOS`（0 `MACOS`，`lib 1,429,328 B`，`app exe 1,018,512 B`，`strip -x 890,560 B`）；`iphonesimulator` 11/11 `IOSSIMULATOR`（0 `MACOS`，`lib 1,423,928 B`，`app exe 1,009,504 B`，`strip -x 881,160 B`）。
+  - 真实 iOS Simulator（`iPhone 17 Pro / iOS 26.5`）自测与 UIKit 启动输出：
+
+```
+Simulator: iPhone 17 Pro / iOS 26.5 (EDC6EEC2-B004-4673-96EA-C5EA1FF59B25)
+IOS_PROBE_INFO platform=iossimulator METAL_DEVICE=Apple_iOS_simulator_GPU
+IOS_PROBE_SELFTEST_OK platform=iossimulator METAL_DEVICE=Apple_iOS_simulator_GPU metal_available=1 abi=1
+proto=1,1,1,1,1,1 render_caps=0x7 shell_caps=0x7E0 primary_mod=0x8 coretext_lines=3 frames=2 accepted=2
+nbfp_bytes=12224 quads=57 cmds=266 nbex_bytes=224 shapes=68 sf_symbols=1
+sf_raster=upright(widest_row=26/64,ink=682) rows=100000 dark_after=0 moonbit_ms=1623.99
+offscreen=2388x1668 ink=454243 rgba_fnv=9af9d1354663d526 gate_blocked=RETRY gate_resumed=ACCEPTED in_flight=0
+IOS_PROBE_SIM_UI launch="dev.nativebit.iosprobe: 8543" running_after_8s=1 screenshot=_build/ios_probe/iphonesimulator/ui_launch.png
+```
+
+  - `MTLCreateSystemDefaultDevice()` 在 GitHub 托管 `macos-latest` 虚拟化 runner 上返回 `Apple_iOS_simulator_GPU`（`metal_available=1`），完整跑通 CoreText、真实 `WorkbenchApp` 两帧 `Accepted` 离屏 Metal 渲染、`sparkles`/`arrow.up` SF Symbol 正立光栅化、后台 GPU 提交闸门与 UIKit App 8 秒存活校验。
 
 ## 6. 未验证项与风险
 
-- **Simulator 未实跑**：`--selftest` 与 UIKit 启动在 iOS Simulator 上的行为、`macos-latest` 虚拟化环境下 `MTLCreateSystemDefaultDevice()` 是否为 nil，都要等 CI。为 nil 时自测会走 `offscreen=skipped(METAL_DEVICE=nil)` 分支，仍输出 OK，但不会有像素证据。该分支已在本机用强制模式跑过（见 §4）；真正 device 为 nil 的情形只经过代码阅读核对。
-- **UI 模式未运行**：`UIWindowScene` → `CAMetalLayer` 路径只验证了编译和链接。该路径是一次性离屏渲染 → RGBA 回读 → `replaceRegion` 写入 drawable，用于验证宿主拼装，不是 P4.4 的生产呈现路径；P4.4 需要直接渲染到 drawable，并接上 `CADisplayLink`。
-- **真机**：没有签名身份和描述文件，device `.app` 只做了 ad-hoc 签名，不可安装。`UITextInput` 组字和 120Hz 属于准入证据 (3)，本探针不覆盖。
-- **分配器偏差**：iOS 用系统 malloc，没有用 mimalloc，性能与 macOS 不可直接比较。若 P4.4 要用 mimalloc，需要上游提供源码或 iOS 对象。
+- **真实 `METAL_DEVICE=nil` 路径**：在 `macos-latest` 上模拟器 GPU 可用（`Apple_iOS_simulator_GPU`），未自然触发 `nil` 分支；该分支通过 `NB_IOS_PROBE_FORCE_NO_METAL=1` 在本机与 `macos-latest` 的 Mac Catalyst 冒烟中实跑通过（见 §4），真正 device 为 `nil` 时的 `NbAppContext`/`nb_host_app_caps` 行为经代码核对确认。
+- **UI 呈现路径**：`UIWindowScene` → `CAMetalLayer` 已在真实 iOS Simulator 上通过 `simctl launch` 8 秒存活与截图验证，但当前是一次性离屏渲染 → RGBA 回读 → `replaceRegion` 写入 drawable 的探针路径，不是 P4.4 的生产呈现路径；P4.4 需要直接渲染到 drawable 并接上 `CADisplayLink`。
+- **真机（准入证据 3）**：没有签名身份和描述文件，device `.app` 只做了 ad-hoc 签名，不可安装。真机上的 `UITextInput` 滚动期中文组字不断连与 120Hz `CADisplayLink` 属于准入证据 (3)，本探针不覆盖。
+- **分配器偏差**：iOS 用系统 malloc（`MOONBIT_ALLOCATOR_SYSTEM`），没有用 mimalloc，且 Simulator 跑在虚拟化环境中（`moonbit_ms=1623.99` 含软件/虚拟化开销），性能与 macOS 不可直接比较。若 P4.4 要用 mimalloc，需要上游提供源码或 iOS 对象。
 - **代码复用**：`examples/ios_probe/ports.mbt` 中的 shaper / icon port 与 `platform/macos/host.mbt` 同构，有重复。P4.4 应把它们抽成 Apple 共享 MoonBit 包，而不是继续复制。
 - `platform/apple/native/` **未改动**，零 AppKit 门禁仍为绿。

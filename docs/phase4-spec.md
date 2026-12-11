@@ -196,21 +196,31 @@
 
 ---
 
-## 6. 本轮实证事实与待 Wave 0 验证探针清单
+## 6. 已实证事实与仍待验证清单（截至 `main@801c14d`，Wave 0 + P4.2 + 三线探针收口）
 
-### 6.1 已在本机 / GitHub CI 实测确认的事实（`main@186297b`）
+### 6.1 已在本机 / GitHub CI 实测确认的事实
 
-1. **纯包隐性 macOS 耦合位置**：`engine/focus_scope.mbt:237-316`、`engine/runtime.mbt:321`、`element/runtime.mbt:2487,2795-2798,2848-2945` 存在硬编码 `kVK_*` 与 `mod_meta`；`element/menu.mbt` 限定 System 快捷键为 `Cmd` 并含 `AppHide`；`CursorKind` 在 `element/host_port.mbt:3` 与 `platform/macos/host.mbt:452` 重复声明；`examples/workbench/main.mbt` 引用 `@macos_host` 46 次。
-2. **`wasm-gc` 体积与零增量实测**：基线 `97,412 B / 484 函数 / 0 imports`（余量 `788 B / 0 函数`）；临时 worktree 实测将裸 `kVK` 改为 `@engine.vk_*` 常量增量为 **`+0 B / +0 函数`**；`engine` 新增 3 个 `HostSignal` kind 为 `+291 B / +0 函数`，改走 `HostCommand` 在 `element/` 解码后为 **`+0 B / +0 函数`**；`web_preview` 编 `--target wasm` 产出 `118,139 B / 0 imports` 且无线性内存导出。
-3. **Apple 原生层代码复用率**：`platform/macos/native/` 总计 11,509 行中约 **5,250 行**零 AppKit 可复用（`nb_metal_renderer.m` 0 处 `MTLStorageModeManaged`，仅 ~50 行 `NSBitmapImageRep` 需换 `ImageIO`；`nb_text_atlas.m` 仅 ~70 行 SF Symbol 需抽 2 个钩子）。
-4. **MoonBit iOS 交叉编译实测**：默认 `foreign_library` 切换 Xcode iOS SDK 27.2 时，归档夹带 `MACOS` 平台的 `runtime-backtrace.o` 与 `moonbit_simdutf.o` 导致链接被拒；改用 SDK `clang` 直接编译生成 C + `runtime.c` + 纯 C 标量 `utf.c`（不启 `MOONBIT_USE_SIMDUTF`）+ `backtrace.c` + 临时 `env.c`（两处 `getentropy` 换 `SecRandomCopyBytes`）后，已成功链接 `IOS` 与 `IOSSIMULATOR` 双 slice 最小 C 消费者（`vtool` 验证平台标记通过；尚未在 Simulator 运行或链接 UIKit/Workbench）。
-5. **Windows CI 现状**：`windows-latest` 纯包四目标 CI 全绿（run `48783343764`），其中 native 目标 `146 passed / 3 unsupported`。
+1. **P4.0a / P4.0b（Wave 0 底座，commit `842f469`，Run `48800079742` 全绿）**：
+   - 纯包隐性 macOS 耦合已清除：NB 虚拟键表 v1（`@engine.vk_*`）落地、`element/` 改按宿主 `primary_mod` 解析编辑快捷键、`CursorKind` 合并为单源、`DispatchBatch` 与非阻塞 `step_window` 下沉 `element/`、共享业务拆入四目标纯包 `examples/workbench_app/`。
+   - 三层头 `platform/common/nb_wire.h` / `nb_host_core.h` / `platform/macos/native/nb_host_macos.h` 落地；`scripts/check_core_semantic_purity.py` 与 `scripts/check_wire_abi_parity.py`（Ubuntu clang / macOS clang / Windows MSVC `cl.exe` 三平台 `9 _Static_assert + 15 offsetof + 48 constants`）持续绿灯。
+   - `examples/web_preview.wasm` 保持精确 **`97,412 B / 484 defined funcs / 0 imports`**（SHA-256 与基线 `186297b` 逐字节一致），13/13 `--script` 门禁逐字节一致。
+2. **P4.2 Apple 共享层抽离（commit `4945867`，Run `48810295799` / `48821558750` 全绿）**：
+   - `platform/apple/native/`（`nb_apple_context.m` / `nb_apple_metal.m` / `nb_apple_text_atlas.m` / `nb_host_apple.h` / `nb_apple_internal.h`）实现零 AppKit 抽离，`nb_host_offscreen_save_png` 切至 `ImageIO`，新增基于独立 `NbGpuSubmitGate` 的无锁后台 GPU 提交闸门（`seq_cst` 先增后检，completion handler 不持有 `NbAppContext`）。
+   - `scripts/check_apple_shared_purity.py --build-iossim` 持续通过（7 文件 0 AppKit，`arm64-apple-ios17.0-simulator -fobjc-arc -Werror` 0 告警）；`scripts/build_macos_host.sh --run-tests` 82/27/13 项 ObjC 回归、34/34 `MTL_DEBUG_LAYER=1` 测试与可重现 `.app` 打包全绿。（`nb_apple_ax_store.m` 顺延至 iOS 无障碍切片。）
+3. **P-WIN-1 & P-WIN-2（已实证 Go，commit `526a1a5` + `4945867`，GitHub `windows-latest` Run `48810295799` / Job `150071575588` & Run `48821558750` / Job `150111489040`）**：
+   - 确认 `windows-latest` 实跑工具链为 **`MSVC 14.52.37025 (x64 cl.exe)` + `Windows SDK 10.0.26100.0` + `moon 0.1.20261207`**；`cl.exe /W4 /WX /std:c++17 /MT` 静态 `.lib` 与 MoonBit native COFF 产物直接混链通过，高位 `u64=fedcba9876543210` 往返通过。
+   - 历史 `core-check (windows-latest)` 的 3 项 `unsupported` 已定位为 `element/element_test.mbt:114/121/127` 三个 `panic test`（MoonBit native 后端行为，非平台缺陷）。
+   - 无 `HWND` D3D11 Feature Level `11_0` WARP 离屏渲染 `NBFP v1` 样张（`160×120`）9 处参考像素 **0 LSB 偏差**，两轮独立构建运行 76,800 B RGBA 逐字节一致（`fnv1a64=5d0653d7dec553f4`）。
+4. **P-WEB-1 & P-WEB-2 Chromium 部分（已实证 Go，commit `c96d39e` + `801c14d`，本机 M5 Max + GitHub `ubuntu-latest` Run `48821558544` / Job `150111487232`，详见 `docs/probes/p40c-web-probe-report.md`）**：
+   - 真实 `workbench_app` 100k `VirtualList` 1,000 帧对比拍板 **甲案 `wasm-gc` UTF-16 批量桥（`use-js-builtin-string`）**：1 次跨界/帧、`444,500 B / 160,701 B gzip`（比乙案 `--target wasm` 线性视图省 **82,977 B gzip** 且无 `memory.grow` 视图脱离风险；乙案实测发生 2 次脱离）、0 JS 宿主导入，每帧取包 p95 本机 `16.7–18.6 µs`、`ubuntu-latest` `44.95 µs`。
+   - 无头 Chrome（本机 `158.0.8127.109` / `ubuntu-latest` `158.0.8127.88`）实跑通过 `WEB_PROBE_PASS`：同步回退首帧、`FontFaceSet.loadingdone` 单次 `font_epoch` + `Retry` 隔离 + 旧 `shape_id` 不可变、`Accepted` 原子切换几何/命中/ARIA/IME bounds、活跃 CDP `MarkedText` 期延迟切换（`discard_ime = 0`）、Chrome AX 树暴露 `textbox` 及 `EditContext`/隐藏 `<textarea>` 双路径真实事件序采样。
+5. **P-IOS-1 工具链与 Simulator 部分（准入证据 (1)(2) 已实证 Go，commit `04f2cf8` + `9f23a64` + `801c14d`，本机 Xcode 27.2 + GitHub `macos-latest` Run `48821558544` / Job `150111487942`，详见 `docs/probes/p40c-ios-probe-report.md`）**：
+   - 真实 `workbench_app`（`@engine`+`@element`+`@base`+`@wb_app`）生成 C + `MOONBIT_ALLOCATOR_SYSTEM` + 纯 C 标量 `utf.c` + SHA-256 锁定隔离修补的 `env.c`（4 处替换，`getentropy` → `SecRandomCopyBytes`，不动 `~/.moon/`）+ `platform/apple/native/` 成功构建双 slice 静态库、`.xcframework` 与最小 UIKit `.app`：11/11 对象分别标 `IOS` / `IOSSIMULATOR`（0 `MACOS`），`strip -x` 后可执行体 **`890 KB`（device）/ `881 KB`（simulator）**，`otool -L` 零 AppKit。
+   - GitHub `macos-latest`（Xcode 26.6 / `iPhone 17 Pro / iOS 26.5` Simulator）实跑 `--run-sim --require-sim` 通过：`MTLCreateSystemDefaultDevice()` 返回 `Apple_iOS_simulator_GPU`（`metal_available=1`），`--selftest` 跑通 CoreText、两帧 `Accepted`（`2388×1668` 离屏渲染 `ink=454243`、`rgba_fnv=9af9d1354663d526`）、SF Symbol 正立光栅化与后台 GPU 闸门，UIKit App `simctl launch` 8 秒存活校验通过。
 
-### 6.2 待 Wave 0 探针实测的未知项（未验证前不得宣称完成）
+### 6.2 仍待后续阶段实测的未验证项（未验证前不得宣称完成）
 
-- **P-WIN-1**：`windows-latest` 实际 C 编译器、3 项 unsupported native 测试的身份，以及 MoonBit native 产物与 MSVC（或 `clang-cl`）`.lib` 混链的 CRT/符号一致性。
-- **P-WIN-2**：GitHub `windows-latest` 上无 HWND D3D11 WARP 离屏渲染的可重复像素读回。
-- **P-WEB-1**：100k 列表滚动包长下，Web 批量传包桥（`wasm-gc` 批量导出 vs 线性内存 `wasm`）的实测跨界耗时与下载体积。
-- **P-WEB-2**：真实 Chromium + Safari/WebKit 上，同步回退排版 → `font_epoch` 单次 `NeedReshape` → `EditContext`/隐藏 `textarea` 组字不断连的实测行为。
-- **P-IOS-1**：双 slice 链接完整 UIKit App、GitHub `macos-latest` runner 上的 iOS Simulator 稳定启动与 Metal 设备可用性，以及真机 `UITextInput` 滚动组字探针。
-- **P-AND-1**：Android NDK 交叉编译、薄 Vulkan 1.1 离屏首帧以及 JNI `StaticLayout` vs HarfBuzz/FreeType 真机对比（归 P4.5 Spike）。
+- **P-WIN-W1（Wave 1 发布前实体机门禁）**：双屏混合 DPI 实体 GPU + 最小第二 `HWND` 夹具验证真实 `K1 → 跨窗切焦 → K2`、微软拼音连续改词/组字期滚动、Narrator 朗读与动作、DXGI 呈现统计及同机 Electron 对照。
+- **P-WEB-2 剩余项（生产 Web 晋级门禁）**：Safari/WebKit（含 Wasm JS String Builtins 兼容与隐藏 `<textarea>` 完整闭环）、前台真实中文 IME 与读屏、复杂多行排版、NBEX 渲染以及独立冷下载预算（含字体/图标等资产）获批并锁 CI。
+- **P-IOS-1 剩余项（准入证据 (3) · 真机门禁）**：签名真机安装、`UITextInput` 滚动期中文拼音不断连与 120Hz `CADisplayLink` 实测；以及 iOS 生产直接渲染到 drawable（非回读拷贝）与系统 malloc vs mimalloc 性能评估。
+- **P-AND-1（P4.5 Android Spike）**：Android NDK 交叉编译、薄 Vulkan 1.1 离屏首帧以及 JNI `StaticLayout` vs HarfBuzz/FreeType 真机对比。

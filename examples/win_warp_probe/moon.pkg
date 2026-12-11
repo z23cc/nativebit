@@ -1,0 +1,17 @@
+import {
+  "moonbitlang/core/env",
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
+
+options(
+  link: {
+    "native": {
+      "cc-link-flags": "_build/windows/nb_warp_probe.lib d3d11.lib dxgi.lib d3dcompiler.lib",
+    },
+  },
+)

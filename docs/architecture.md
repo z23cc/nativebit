@@ -112,11 +112,11 @@ flowchart TD
 
 | 平台 | Host / Window / IME | Frame Sink（渲染） | Text Engine（文本） | 备注 |
 | :--- | :--- | :--- | :--- | :--- |
-| **macOS（首发）** | AppKit (`NSWindow` + `NSTextInputClient`) | 纯 Metal（Direct-to-Drawable） | CoreText + CoreGraphics | 独立 `.a` 开启 `-fobjc-arc`，零三方库 |
-| **iOS** | UIKit (`UIWindowScene` + `UITextInput`) | 复用 Metal 后端 | 复用 CoreText 引擎 | 独立 `.m`，同一 `nb_host.h` |
-| **Windows** | Win32 (`HWND` + `TSF/IMM32`) | 纯 D3D11 / D3D12 | DirectWrite（原生 UTF-16） | NDC Y 翻转留在 HLSL 内 |
-| **Android** | `GameActivity` / JNI + `InputConnection` | 后续实测评估 Vulkan vs wgpu | HarfBuzz + FreeType 或 NDK/JNI | UTF-16 边界转码留在宿主 |
-| **Web** | DOM Events + EditContext / `<textarea>` | WebGPU / Canvas2D（Phase 2 预览） | Canvas2D 或确定性桩 | 核心层 M1.1 起直编 `wasm-gc` |
+| **macOS（首发）** | AppKit (`NSWindow` + `NSTextInputClient`) | 纯 Metal（Direct-to-Drawable，W1 抽入 `platform/apple/native/`） | CoreText + CoreGraphics（共享） | 独立 `.a` 开启 `-fobjc-arc`，零三方库 |
+| **Windows（P4 Wave 1）** | Win32 STA (`HWND` + `TSF` + `UIA`) | 纯 D3D11（Flip sRGB + WARP 无头 CI；D3D12 门控） | DirectWrite（原生 UTF-16） | NDC Y 翻转留在 HLSL 内；W1 交付单窗工作台 |
+| **Web（P4 门控候选）** | DOM + `EditContext`/隐藏 `<textarea>` + 常驻轻量 ARIA | Canvas2D 双图集先行（WebGPU 按瓶颈触发） | 浏览器同步排版 + `font_epoch` 切换 | 独立 `platform/web` 预算；`web_preview` 永锁 `<=98.2KB` |
+| **iOS（P4 门控候选）** | UIKit (`UIWindowScene` + `UITextInput` + `UIAccessibility`) | 复用 `platform/apple/native/` Metal（加后台 GPU 闸门） | 复用 CoreText 引擎 | 双 slice 工具链 + Simulator + 真机三证晋级 |
+| **Android（P4 Spike / P5）** | 标准 `Activity` + `SurfaceView` + `InputConnection`（拒 `GameActivity`） | 薄原生 Vulkan 1.1（拒 `wgpu`） | Spike 实测对比 JNI `StaticLayout` vs HarfBuzz/FreeType | Phase 4 仅做有界 Spike，生产交付移入 Phase 5 |
 
 ---
 
@@ -125,7 +125,7 @@ flowchart TD
 ```text
 nativebit/
 ├── moon.mod               # preferred_target = "native"
-├── docs/                  # architecture.md、phase1-spec.md、phase2-spec.md、phase2-batch2-spec.md
+├── docs/                  # architecture.md、phase1-spec.md、phase2-*.md、phase3-*.md、phase4-spec.md
 ├── element/               # 泛型前端：Element[Msg]、sealed 封印位、全标量 LayoutStyle、纯值 PaintPatch、lower[Msg]、text_input、virtual_list、replay_script
 ├── engine/                # 零泛型核心：单 FrameArena、单 Scene(StableId)、Flexbox、TextLayoutPort、TextEditState、StreamGate、encode/decode_event_ring、compile_script、opcode v1、dump_tree
 ├── base/                  # (Phase 2 第二批+) 纯 MoonBit 薄受控组件助手（Model / update / 原语组合）
@@ -180,5 +180,9 @@ nativebit/
 - **Phase 3（P3.1–P3.6，已完成并收官 — 详见 `docs/phase3-spec.md`、`docs/phase3-gate-decisions.md` 与 `docs/phase3-benchmark-report.md`）**：
   - Wave 1（P3.1 `ef3443b` + P3.2 `10676ab`）：单前台泵多窗协同（`NativeWindow::open`、`Peer`/`AuxiliaryNonactivating`、共享/隔离 `NbResourceDomain`）、64 位统一有序调度账本 + `ack_barrier`、非模态退出令牌、`Runtime::dispose`、多屏 ProMotion `CADisplayLink`；原生 `NSMenu`（H2 `Cmd+M` 归属、组字保护与右键菜单捕获取消）、非阻塞 `NSOpenPanel`/`NSSavePanel` + `DeterministicDialogPort`、`strip -S` 前置可重现 `scripts/package_macos_app.sh`；
   - Wave 2（P3.3 `59f8769`/`f3c7e5d` + P3.4 `935ac49`）：多行编辑器进阶（`EditOp`/`EditHistory`/`UndoableEditField`、双击选词/三击选段、Tab 缩进、PageUp/PageDown、`Ctrl+Tab`）与可变行高 `VirtualList`（双 Fenwick 树、`VarListEditLog`、前插 0 px 锚点漂移、`encode/decode_vl_anchor_var`）；静态泛型 `SurfacePort`、`NBEX` kind-3 `SurfaceQuad`、`surfacePSO` 与强租约 Metal 3 槽环 + `Runtime::poll_surfaces`；
-  - Wave 3（P3.5 `1696478` + P3.6）：纯 `element/` 按需 `NSAccessibility` 树与 72B `NBAX` v1 协议（不可变宿主值仓库、分块暂存、30-bit 单调版本、30s 滞回与屏障退休、零重入双重校验动作，0 B wasm 增量）；Opt-2/Opt-3 硬件仪器、13 条确定性 `--script` 门禁、`bench/run_bench.py` + `bench/electron-baseline/`、M5 Max `W0`–`W7` 进程树实测报告（`W1` `0.0126%` 空闲 CPU / `42.92 MiB` 净占用，Opt-1..4 全部基于实测裁定 NO-GO，`web_preview.wasm` 终态锁定 `97,412 B` / `484` 函数 / `0` imports）。
-- **Phase 4**：多后端拓展（iOS 复用 Metal/CoreText，Windows Win32 + D3D11/12 + DirectWrite，Android 评估 Vulkan/wgpu 与文本整形方案）。
+  - Wave 3（P3.5 `1696478` + P3.6 `4c19927`）：纯 `element/` 按需 `NSAccessibility` 树与 72B `NBAX` v1 协议（不可变宿主值仓库、分块暂存、30-bit 单调版本、30s 滞回与屏障退休、零重入双重校验动作，0 B wasm 增量）；第二活 `Peer` 窗口、Opt-2/Opt-3 硬件仪器、13 条确定性 `--script` 门禁、`bench/run_bench.py` + `bench/electron-baseline/`、M5 Max 上与 `Electron 35.0.0` 的 `W0`–`W7` 同机进程树实测报告（NativeBit 体积小 `91.4×`、冷启快 `1.73×`、`W1` 空闲 CPU `0.0606%` 低 `85×`、5K `W5` GPU p95 `1.767 ms`，Opt-1..4 全部基于实测裁定 NO-GO，`web_preview.wasm` 终态锁定 `97,412 B` / `484` 函数 / `0` imports）。
+- **Phase 4（规划已定稿，详见 `docs/phase4-spec.md`）**：
+  - Wave 0（P4.0，5 工作日上限）：纯包语义去 macOS 化（NB 虚拟键表 v1 0 B/0 函数、`primary_mod`、`CursorKind` 去重、`HostSession::step()` + `workbench_app`、`HostCommand` 移动扩展）、C ABI 三层拆分（`nb_wire.h` / 极简 `nb_host_core.h` / `nb_host_<os>.h` + 版本握手）、`core-semantic-purity`/`wire-abi-parity` CI 及三线独立并行探针（Windows MSVC+WARP / Web 批量桥+同代夹具 / iOS 双 slice 运行时+Simulator）；
+  - Wave 1（P4.1–P4.2，Phase 4 唯一必达首发主线）：Windows x64 单窗旗舰工作台（Win32 STA + Per-Monitor V2 DPI + D3D11/WARP + DirectWrite + TSF + UIA，含发布前实体双屏最小第二 HWND 验焦）+ Apple 纯 ObjC 共享层（`platform/apple/native/` ~5,250 行零 AppKit，含 `ImageIO` 与无锁后台 GPU 闸门，`grep` + `iphonesimulator -Werror` 双锁）；
+  - Wave 2/3（P4.3–P4.4，双门控候选按晋级证据排序）：独立预算的生产 Web 宿主（Canvas2D 双图集先行 + 条件 WebGPU + 同步 `TextLayoutPort`/`font_epoch` + `EditContext`/隐藏 `textarea` + 常驻轻量 ARIA）与 iOS/iPadOS 单窗宿主（UIKit + `UITextInput` + `UIAccessibilityContainer`）；
+  - Android Spike（P4.5，生产明确延后 Phase 5）：有界验证薄 Vulkan 1.1 + 标准 `Activity`/`SurfaceView`/`InputConnection` + 真机实测对比 JNI `StaticLayout` vs HarfBuzz/FreeType。

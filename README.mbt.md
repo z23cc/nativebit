@@ -31,6 +31,7 @@ Measured side-by-side on fixed hardware (`Apple M5 Max`, `128 GiB`, `macOS 27.0.
 - Phase 3 spec (Multi-window shell, `NSMenu`/Dialogs/`.app`, multiline editor & variable-height `VirtualList`, `SurfaceQuad`, `NSAccessibility`/`NBAX` v1, benchmarks): [docs/phase3-spec.md](docs/phase3-spec.md)
 - Phase 3 Hardware Benchmark Report (`W0`–`W7` NativeBit vs Electron 35 & CI gates): [docs/phase3-benchmark-report.md](docs/phase3-benchmark-report.md)
 - Phase 3 Gate-Driven Optimization Decisions (Opt-1..4 telemetry & NO-GO verdicts): [docs/phase3-gate-decisions.md](docs/phase3-gate-decisions.md)
+- Phase 4 spec (W0 de-macOS-ification & probes, Windows D3D11/DirectWrite/TSF/UIA, Apple shared layer, gated Web/iOS, Android Spike): [docs/phase4-spec.md](docs/phase4-spec.md)
 
 ## Package Layout
 
@@ -68,7 +69,7 @@ Measured side-by-side on fixed hardware (`Apple M5 Max`, `128 GiB`, `macOS 27.0.
   - **P3.4** (`935ac49` / `2a604a6`) — Done: Static-generic `SurfacePort` + `MockSurfacePort`, `NBEX` kind-3 `SurfaceQuad` + `surfacePSO` + strong-lease Metal 3-slot texture ring + per-consumer `Runtime::poll_surfaces` dirtying + interactive workbench demo.
   - **P3.5** (`1696478`) — Done: Pure `element/` on-demand `NSAccessibility` (`NBAX` v1 72B wire codec, immutable host value store, chunked external staging, monotonic 30-bit revisions, 30s inactivity hysteresis, zero-reentrancy ledger actions with frozen accepted bindings + live inherited `.ax_hidden()` revalidation, 4-backend `ax-tree`, and `test_ax_bridge.m` 13/13; 0 B wasm delta).
   - **P3.6** (`4c19927`) — Done: Second live `Peer` workbench window (variable-height stream + shared Metal `SurfaceQuad`), Opt-2 (`CLOCK_THREAD_CPUTIME_ID` + wall `nb_host_domain_shape_stats`) & Opt-3 (`nb_host_domain_gpu_stats` / `OffscreenTarget::wait_timing` / `MTLDrawable.presentedTime > 0` ring) telemetry, all 13 deterministic `--script` gates, `--bench-live W0..W7` + `bench/run_bench.py` (`ProcessTreeTracker`) + `bench/test_run_bench.py` + `bench/electron-baseline/`, fixed-hardware NativeBit vs Electron 35.0.0 benchmark report, and Opt-1..4 NO-GO decision record (`web_preview.wasm` locked at `97,412 B` / `484` funcs / `0` imports).
-- **Next (Phase 4)** — Multi-backend expansion (iOS Metal/CoreText, Windows Win32 + D3D11/12 + DirectWrite, Android Vulkan/wgpu evaluation).
+- **Next (Phase 4 — spec frozen in [docs/phase4-spec.md](docs/phase4-spec.md))** — Wave 0 protocol de-macOS-ification & 5-day parallel probes → Wave 1 Windows x64 single-window workbench (D3D11 + DirectWrite + TSF + UIA + WARP CI) & Apple zero-AppKit shared layer → gated Wave 2/3 production Web (`platform/web/`) and iOS/iPadOS → Android bounded Spike (production deferred to Phase 5).
 
 ## Quick Example
 

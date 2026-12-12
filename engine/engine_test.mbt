@@ -309,3 +309,154 @@ test "PacketEncoder writes 64B header, 32B opcodes, 64B quads, empty clip, and s
   let pkt_z = enc_z.finish()
   assert_eq(read_u32_le(pkt_z, 32), 0U)
 }
+
+///|
+test "reconcile matches the suffix by key occurrence and unkeyed ordinal" {
+  let scene = @engine.Scene::new()
+  let arena = @engine.FrameArena::new()
+  let layout = @engine.LayoutStyle::default()
+  fn update(
+    keys : Array[UInt64],
+    text_index : Int32,
+  ) -> Array[@engine.StableId] {
+    arena.clear()
+    let root = arena.push_box(-1, 1UL, layout, None, -1, -1)
+    arena.set_root(root)
+    for i, key in keys {
+      if i == text_index {
+        let t = arena.push_text(
+          root,
+          key,
+          layout,
+          None,
+          "t",
+          @engine.TextStyle::default(),
+          0,
+          i,
+        )
+        arena.set_text_target(root, t)
+      } else {
+        let _ = arena.push_box(root, key, layout, None, 0, i)
+      }
+    }
+    scene.clear_dirty(@engine.dirty_layout)
+    scene.reconcile(arena)
+    scene.children_ids(scene.root_id())
+  }
+  let ids = update([7, 0, 7, 9, 0, 7], 3)
+  assert_eq(update([7, 0, 7, 9, 0, 7], 3), ids)
+  assert_eq(scene.dirty_flags() & @engine.dirty_layout, 0U)
+  let moved = update([7, 0, 9, 7, 7, 0], 2)
+  assert_eq(moved, [ids[0], ids[1], ids[3], ids[2], ids[5], ids[4]])
+  assert_eq(scene.text_slot_of(scene.root_id()), ids[3])
+  assert_eq(scene.dirty_flags() & @engine.dirty_layout, @engine.dirty_layout)
+  let trimmed = update([7, 0, 9], 2)
+  assert_eq(trimmed, [ids[0], ids[1], ids[3]])
+  assert_false(scene.is_valid(ids[2]))
+  assert_false(scene.is_valid(ids[4]))
+  assert_false(scene.is_valid(ids[5]))
+  let grown = update([7, 0, 9, 7], 1)
+  assert_eq(grown[0], ids[0])
+  assert_false(scene.is_valid(ids[1]))
+  assert_false(scene.is_valid(ids[3]))
+  assert_eq(scene.text_slot_of(scene.root_id()), grown[1])
+  assert_eq(update([], -1), [])
+  assert_false(scene.text_slot_of(scene.root_id()).is_present())
+}
+
+///|
+test "scene encoders agree on post-opacity shadow culling and quad batching" {
+  let scene = @engine.Scene::new()
+  let arena = @engine.FrameArena::new()
+  let layout = @engine.LayoutStyle::default()
+  let root = arena.push_box(-1, 1UL, layout, None, -1, -1)
+  arena.set_root(root)
+  for alpha in [200, 0, 100] {
+    let paint = @engine.PaintStyle::{
+      ..@engine.PaintStyle::default(),
+      bg: @nb.Color::rgb(100, 120, 130),
+      shadow_color: @nb.Color::rgba(10, 20, 30, alpha),
+      shadow_offset_x_pt: -30.0,
+      opacity: 0.5,
+    }
+    let _ = arena.push_box(root, 0UL, layout, Some(paint), -1, -1)
+  }
+  scene.reconcile(arena)
+  for id in scene.children_ids(scene.root_id()) {
+    scene.set_layout_rect(id, {
+      ..@engine.LayoutRect::zero(),
+      x: 40.0,
+      w: 8.0,
+      h: 8.0,
+    })
+  }
+  let clear = @nb.Color::transparent()
+  let base = scene.encode(32.0, 32.0, 1.0, clear)
+  let presented = scene.encode_presented(32.0, 32.0, 1.0, clear)
+  let (ext, _, _) = scene.encode_ext(32.0, 32.0, 1.0, clear, 0U)
+  for packet in [base, presented, ext] {
+    let frame = @engine.decode_packet(packet)
+    assert_eq(frame.header.cmd_count, 1U)
+    assert_eq(frame.quads.length(), 2)
+    assert_eq(frame.quads[0].fill.a(), 128)
+    assert_eq(frame.quads[0].shadow.a(), 100)
+    assert_eq(frame.quads[1].shadow.a(), 50)
+  }
+}
+
+///|
+test "nested scissors cull children and restore the parent clip for siblings" {
+  let scene = @engine.Scene::new()
+  let arena = @engine.FrameArena::new()
+  let layout = @engine.LayoutStyle::default()
+  let clipped = { ..layout, overflow: Clip, }
+  let paint = @engine.PaintStyle::{
+    ..@engine.PaintStyle::default(),
+    bg: @nb.Color::rgb(10, 20, 30),
+  }
+  let root = arena.push_box(-1, 1UL, clipped, None, -1, -1)
+  let inner = arena.push_box(root, 2UL, clipped, None, -1, -1)
+  let _ = arena.push_box(inner, 3UL, layout, Some(paint), -1, -1)
+  let _ = arena.push_box(root, 4UL, layout, Some(paint), -1, -1)
+  arena.set_root(root)
+  scene.reconcile(arena)
+  let children = scene.children_ids(scene.root_id())
+  let leaf = scene.children_ids(children[0])[0]
+  let rect = @engine.LayoutRect::zero()
+  scene.set_layout_rect(scene.root_id(), {
+    ..rect,
+    x: 5.0,
+    y: 4.0,
+    w: 30.0,
+    h: 10.0,
+  })
+  scene.set_layout_rect(children[0], {
+    ..rect,
+    x: 5.0,
+    y: -3.0,
+    w: 12.0,
+    h: 20.0,
+  })
+  scene.set_layout_rect(leaf, { ..rect, x: 15.0, y: 4.0, w: 4.0, h: 4.0, })
+  scene.set_layout_rect(children[1], {
+    ..rect,
+    x: 20.0,
+    y: 1.0,
+    w: 4.0,
+    h: 4.0,
+  })
+  let clear = @nb.Color::transparent()
+  let base = scene.encode(32.0, 32.0, 1.0, clear)
+  let presented = scene.encode_presented(32.0, 32.0, 1.0, clear)
+  let (ext, _, _) = scene.encode_ext(32.0, 32.0, 1.0, clear, 0U)
+  for packet in [base, presented, ext] {
+    let frame = @engine.decode_packet(packet)
+    assert_eq(frame.cmds, [
+      PushClip(5, 4, 27, 10, 0U),
+      PushClip(10, 4, 12, 10, 0U),
+      PopClip,
+      DrawQuadRange(0U, 1U),
+      PopClip,
+    ])
+  }
+}

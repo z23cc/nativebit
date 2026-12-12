@@ -158,7 +158,7 @@
 
 Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 上通过。Playwright WebKit 和 Chromium 的桌面输入回退检查已在本机与 `macos-host` 通过。前台人工验收仍待完成，见 §6。
 
-- W0 在 Chromium 上验证了 Wasm-GC UTF-16 批量桥与字体/几何同代夹具。`web-workbench` 对 E2E 服务提供的 Wasm、生产 JS 和入口 HTML 统一计量，上限为 `600,000 B` 原始体积和 `225,000 B` gzip。后续新增部署资产应纳入总预算。`examples/web_preview.wasm` 继续由 `bench/run_bench.py --mode ci` 检查，实测保持 `97,412 B / 484 funcs / 0 imports`。[构建脚本](../scripts/build_web_workbench.py) · [批量桥契约](../platform/web/WEB_ABI.md)
+- W0 在 Chromium 上验证了 Wasm-GC UTF-16 批量桥与字体/几何同代夹具。`web-workbench` 对 E2E 服务提供的 Wasm、生产 JS 和入口 HTML 统一计量，上限为 `600,000 B` 原始体积和 `225,000 B` gzip。后续新增部署资产应纳入总预算。`examples/web_preview.wasm` 继续由 `bench/run_bench.py --mode ci` 检查，本轮实测 `96,602 B / 484 funcs / 0 imports`。[构建脚本](../scripts/build_web_workbench.py) · [批量桥契约](../platform/web/WEB_ABI.md)
 - **渲染**：**Canvas2D 双图集先行**（`OffscreenCanvas` R8/BGRA8 页、`NBEX` kind 1 用 `Path2D` 圆角近似并备案锯齿差异、kind 2 复用 R8 图集、kind 3 `SurfaceQuad` 降级为 `surface_id+gen+rev` 外部 canvas 查表且绝不伪造三槽强租约）。**WebGPU 严格按条件触发**：仅当工作台实测 Canvas2D 在 Chromium 上帧耗时超 120Hz 预算一半（`> 4.16 ms`）或高 DPI 下 `drawImage` 成为瓶颈时，才移植三条 WGSL 管线并保留 Canvas2D 作永久回退。
 - **文本（统一同步 `TextLayoutPort` 合同）**：废除任何异步原地替换 `shape_id` 方案。冷载期仅允许使用已就绪系统回退字体完成同步排版（确定性桩永不发布可编辑几何）；收到 `FontFaceSet.loading` 后等待本批 `fonts.ready`，对新加载成功的字体去重并触发单次 `font_epoch` bump 走标准 `NeedReshape` 产生新 `shape_id`，并在首个 `Accepted` 原子切换几何/命中/ARIA/IME bounds；若当前处于活跃组字期，则推迟 `font_epoch` 生效至 `UnmarkText` 后的首个非重入 `step()`。
 - **输入、IME、剪贴板与无障碍**：
@@ -262,6 +262,11 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
 15. **Android 窗口呈现与 Phase 5 准入**
     - [Android 14 与 16 模拟器](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) 各通过 10 轮旋转、回到桌面、Surface 销毁和恢复。每次按实际像素尺寸生成两帧工作台，确认 `vkQueuePresentKHR` 返回成功或次优状态，并由 `PixelCopy` 取样。当前仅绘制矩形与裁剪，使用 llvmpipe 软件 Vulkan。
     - 运行 `python3 scripts/build_android_spike.py --run-emu --serial <设备序列号> --lifecycle 10`。同一进程和 Activity 内逐次确认窗口代数推进，旋转后取样变化，恢复后同尺寸取样一致。实体 GPU 门禁仍开放。
+
+16. **MoonBit 引擎更新与绘制指令编码**
+    - 在 Apple M5 Max、macOS 27.0.1、MoonBit `0.1.20261207` 上，将同一份 [128 行基准](../engine/frame_bench_test.mbt) 分别编译到 `d166935` 与优化版。运行 `moon bench --target native --release engine/frame_bench_test.mbt` 可复测当前版本。两版交替先后顺序，各运行五轮，取各轮均值的中位数。
+    - 子节点顺序不变时，场景更新从 24.74 µs 降至 14.88 µs。窗口每次平移一行时，从 25.34 µs 降至 17.85 µs。128 个可见矩形的 NBFP 编码从 9.22 µs 降至 6.79 µs。计时不含视图构造、布局、宿主提交或 GPU 渲染。
+    - 对同一组点击、滚动、键盘、窗口尺寸与缩放变化，Web 预览前后 600 帧 NBFP 输出逐字节一致。预览从 97,412 B 降至 96,602 B，仍为 484 个定义函数、零导入。Web 工作台生产资源共 528,944 B，gzip 后 188,264 B。
 
 #### Canvas2D 固定滚动基准
 

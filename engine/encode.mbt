@@ -18,55 +18,14 @@ fn snap_edge_px_i64_d(pt : Double, scale : Double) -> Int64 {
 /// Edge-consistent physical pixel snapping in Int64 (`docs/phase1-spec.md` §3.1)
 /// so huge coordinates never wrap Int32 during `px1 - px0` subtraction.
 pub fn snap_edge_px_i64(pt : Float, scale : Float) -> Int64 {
-  snap_edge_px_i64_d(
-    @nb.sanitize_float(pt).to_double(),
-    @nb.sanitize_float(scale).to_double(),
-  )
+  snap_edge_px_i64_d(pt.to_double(), scale.to_double())
 }
 
 ///|
 /// Edge-consistent physical pixel snapping narrowed to Int32 (clamped to viewport/Int32 range).
 pub fn snap_edge_px(pt : Float, scale : Float) -> Int32 {
-  let v = snap_edge_px_i64(pt, scale)
+  let v = snap_edge_px_i64_d(pt.to_double(), scale.to_double())
   clamp_i64(v, -2_147_483_648L, 2_147_483_647L).to_int()
-}
-
-///|
-fn push_clamped_clip_i64(
-  enc : PacketEncoder,
-  x0 : Int64,
-  y0 : Int64,
-  x1 : Int64,
-  y1 : Int64,
-  vw : Int64,
-  vh : Int64,
-) -> Unit raise PacketError {
-  let cx0 = clamp_i64(x0, 0L, vw)
-  let cy0 = clamp_i64(y0, 0L, vh)
-  let cx1 = clamp_i64(x1, 0L, vw)
-  let cy1 = clamp_i64(y1, 0L, vh)
-  let cw = if cx1 > cx0 { (cx1 - cx0).to_int() } else { 0 }
-  let ch = if cy1 > cy0 { (cy1 - cy0).to_int() } else { 0 }
-  enc.push_clip(cx0.to_int(), cy0.to_int(), cw, ch)
-}
-
-///|
-fn rect_intersects_clip_i64(
-  x0 : Double,
-  y0 : Double,
-  x1 : Double,
-  y1 : Double,
-  clip_x0 : Int64,
-  clip_y0 : Int64,
-  clip_x1 : Int64,
-  clip_y1 : Int64,
-) -> Bool {
-  clip_x1 > clip_x0 &&
-  clip_y1 > clip_y0 &&
-  x1 > clip_x0.to_double() &&
-  x0 < clip_x1.to_double() &&
-  y1 > clip_y0.to_double() &&
-  y0 < clip_y1.to_double()
 }
 
 ///|
@@ -82,10 +41,7 @@ fn push_overlay_quad(
   node_opacity : Float,
   min_w_px : Int64,
   min_h_px : Int64,
-  clip_x0 : Int64,
-  clip_y0 : Int64,
-  clip_x1 : Int64,
-  clip_y1 : Int64,
+  clip : PixelClip,
 ) -> Unit {
   if color.a() == 0 || local_rect.w <= 0.0 || local_rect.h <= 0.0 {
     return
@@ -107,16 +63,7 @@ fn push_overlay_quad(
   if w_px <= 0.0 || h_px <= 0.0 {
     return
   }
-  if !rect_intersects_clip_i64(
-      x0,
-      y0,
-      x0 + w_px,
-      y0 + h_px,
-      clip_x0,
-      clip_y0,
-      clip_x1,
-      clip_y1,
-    ) {
+  if !clip.intersects(x0, y0, x0 + w_px, y0 + h_px) {
     return
   }
   let q : NbQuad = {
@@ -163,12 +110,7 @@ pub fn Scene::encode(
       0.0,
       0.0,
       scale,
-      vw_i64,
-      vh_i64,
-      0L,
-      0L,
-      vw_i64,
-      vh_i64,
+      { x0: 0L, y0: 0L, x1: vw_i64, y1: vh_i64, },
       enc,
     )
   }
@@ -182,12 +124,7 @@ fn Scene::encode_node(
   parent_origin_x : Double,
   parent_origin_y : Double,
   scale : Float,
-  vw_px : Int64,
-  vh_px : Int64,
-  clip_x0 : Int64,
-  clip_y0 : Int64,
-  clip_x1 : Int64,
-  clip_y1 : Int64,
+  clip : PixelClip,
   enc : PacketEncoder,
 ) -> Unit raise PacketError {
   let r = self.rects[slot]
@@ -200,16 +137,15 @@ fn Scene::encode_node(
   let bw_pt = max_f(0.0, @nb.sanitize_float(st.border_width))
   let bw_d = bw_pt.to_double()
 
-  let px0 = snap_edge_px_i64_d(abs_x, scale_d)
-  let py0 = snap_edge_px_i64_d(abs_y, scale_d)
-  let px1 = snap_edge_px_i64_d(abs_x + w_d, scale_d)
-  let py1 = snap_edge_px_i64_d(abs_y + h_d, scale_d)
-  let pw = if px1 > px0 { px1 - px0 } else { 0L }
-  let ph = if py1 > py0 { py1 - py0 } else { 0L }
-
   let rp = self.resolved_paints[slot]
   let node_opacity : Float = rp.opacity
   if rp.has_quad {
+    let px0 = snap_edge_px_i64_d(abs_x, scale_d)
+    let py0 = snap_edge_px_i64_d(abs_y, scale_d)
+    let px1 = snap_edge_px_i64_d(abs_x + w_d, scale_d)
+    let py1 = snap_edge_px_i64_d(abs_y + h_d, scale_d)
+    let pw = if px1 > px0 { px1 - px0 } else { 0L }
+    let ph = if py1 > py0 { py1 - py0 } else { 0L }
     let quad : NbQuad = {
       x: Float::from_double(px0.to_double()),
       y: Float::from_double(py0.to_double()),
@@ -227,17 +163,7 @@ fn Scene::encode_node(
       shadow_offset_y: rp.shadow_offset_y_pt * scale,
       shadow_offset_x: rp.shadow_offset_x_pt * scale,
     }
-    // Apply node_opacity BEFORE computing 64-bit Double min/max paint extents so shadows
-    // quantized to alpha=0 do not distort extents and Float x0+w cancellation cannot drop quads.
-    let scaled = sanitize_quad(quad, node_opacity)
-    if scaled.w > 0.0 && scaled.h > 0.0 && !quad_is_fully_transparent(scaled) {
-      let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(scaled)
-      if rect_intersects_clip_i64(
-          qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
-        ) {
-        enc.push_quad(quad, node_opacity)
-      }
-    }
+    enc.push_clipped_quad(quad, node_opacity, clip)
   }
   // M1.2 non-layout focus outline Quad: expands outward by outline_offset + outline_width,
   // draws as a pure stroked Quad (fill.a == 0 && shadow.a == 0), subject to parent clip stack.
@@ -290,46 +216,18 @@ fn Scene::encode_node(
       shadow_offset_y: 0.0,
       shadow_offset_x: 0.0,
     }
-    let oscaled = sanitize_quad(oquad, node_opacity)
-    if oscaled.w > 0.0 && oscaled.h > 0.0 && !quad_is_fully_transparent(oscaled) {
-      let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(oscaled)
-      if rect_intersects_clip_i64(
-          qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
-        ) {
-        enc.push_quad(oquad, node_opacity)
-      }
-    }
+    enc.push_clipped_quad(oquad, node_opacity, clip)
   }
 
-  let (sx, sy) = self.effective_scroll(slot)
   let clipped = st.overflow is Clip
-  let mut child_cx0 = clip_x0
-  let mut child_cy0 = clip_y0
-  let mut child_cx1 = clip_x1
-  let mut child_cy1 = clip_y1
+  let mut child_clip = clip
   if clipped {
     let raw_cx0 = snap_edge_px_i64_d(abs_x + bw_d, scale_d)
     let raw_cy0 = snap_edge_px_i64_d(abs_y + bw_d, scale_d)
     let raw_cx1 = snap_edge_px_i64_d(abs_x + w_d - bw_d, scale_d)
     let raw_cy1 = snap_edge_px_i64_d(abs_y + h_d - bw_d, scale_d)
-    push_clamped_clip_i64(enc, raw_cx0, raw_cy0, raw_cx1, raw_cy1, vw_px, vh_px)
-    let clamped_x0 = clamp_i64(raw_cx0, 0L, vw_px)
-    let clamped_y0 = clamp_i64(raw_cy0, 0L, vh_px)
-    let clamped_x1 = clamp_i64(raw_cx1, 0L, vw_px)
-    let clamped_y1 = clamp_i64(raw_cy1, 0L, vh_px)
-    if clamped_x0 > child_cx0 {
-      child_cx0 = clamped_x0
-    }
-    if clamped_y0 > child_cy0 {
-      child_cy0 = clamped_y0
-    }
-    if clamped_x1 < child_cx1 {
-      child_cx1 = clamped_x1
-    }
-    if clamped_y1 < child_cy1 {
-      child_cy1 = clamped_y1
-    }
-    if child_cx1 <= child_cx0 || child_cy1 <= child_cy0 {
+    child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
+    if child_clip.is_empty() {
       enc.pop_clip()
       return
     }
@@ -339,6 +237,7 @@ fn Scene::encode_node(
     match self.shaped[slot] {
       Some(sp) =>
         if sp.font_epoch == self.font_epoch {
+          let (sx, sy) = self.effective_scroll(slot)
           let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
             bw_d
           let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
@@ -373,10 +272,7 @@ fn Scene::encode_node(
                   node_opacity,
                   1L,
                   1L,
-                  child_cx0,
-                  child_cy0,
-                  child_cx1,
-                  child_cy1,
+                  child_clip,
                 )
               }
             None => ()
@@ -402,13 +298,11 @@ fn Scene::encode_node(
               let l_bot = baseline_y_px +
                 ln.ink_bottom_pt.to_double() * scale_d +
                 gutter
-              rect_intersects_clip_i64(
-                l_left, l_top, l_right, l_bot, child_cx0, child_cy0, child_cx1, child_cy1,
-              )
+              child_clip.intersects(l_left, l_top, l_right, l_bot)
             } else {
               // Empty/whitespace lines have zero ink; if a custom shaper omitted ink bounds
               // for non-empty text, keep conservatively without culling.
-              ln.utf16_len > 0 && child_cx1 > child_cx0 && child_cy1 > child_cy0
+              ln.utf16_len > 0 && !child_clip.is_empty()
             }
             if visible {
               enc.push_shape(
@@ -436,10 +330,7 @@ fn Scene::encode_node(
                   node_opacity,
                   1L,
                   1L,
-                  child_cx0,
-                  child_cy0,
-                  child_cx1,
-                  child_cy1,
+                  child_clip,
                 )
               }
               match ov.caret_rect {
@@ -454,10 +345,7 @@ fn Scene::encode_node(
                     node_opacity,
                     1L,
                     1L,
-                    child_cx0,
-                    child_cy0,
-                    child_cx1,
-                    child_cy1,
+                    child_clip,
                   )
                 None => ()
               }
@@ -476,10 +364,7 @@ fn Scene::encode_node(
   let (child_origin_x, child_origin_y) = self.child_origin_d(slot, abs_x, abs_y)
   let mut c = self.first_child[slot]
   while c >= 0 {
-    self.encode_node(
-      c, child_origin_x, child_origin_y, scale, vw_px, vh_px, child_cx0, child_cy0,
-      child_cx1, child_cy1, enc,
-    )
+    self.encode_node(c, child_origin_x, child_origin_y, scale, child_clip, enc)
     c = self.next_sibling[c]
   }
   if clipped {

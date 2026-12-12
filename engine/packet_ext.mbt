@@ -1889,12 +1889,7 @@ pub fn Scene::encode_ext(
       ext,
       effective_caps,
       scale,
-      vw_i64,
-      vh_i64,
-      0L,
-      0L,
-      vw_i64,
-      vh_i64,
+      { x0: 0L, y0: 0L, x1: vw_i64, y1: vh_i64, },
       active_rclips,
       enc,
       sidecar,
@@ -1920,12 +1915,7 @@ fn Scene::encode_node_ext(
   ext : SceneExtState,
   effective_caps : UInt32,
   scale : Float,
-  vw_px : Int64,
-  vh_px : Int64,
-  clip_x0 : Int64,
-  clip_y0 : Int64,
-  clip_x1 : Int64,
-  clip_y1 : Int64,
+  clip : PixelClip,
   active_rclips : Array[Float],
   enc : PacketEncoder,
   sidecar : SidecarEncoder,
@@ -2063,15 +2053,7 @@ fn Scene::encode_node_ext(
       shadow_offset_y: rp.shadow_offset_y_pt * msy_f * scale,
       shadow_offset_x: rp.shadow_offset_x_pt * msx_f * scale,
     }
-    let scaled = sanitize_quad(quad, eff_opacity)
-    if scaled.w > 0.0 && scaled.h > 0.0 && !quad_is_fully_transparent(scaled) {
-      let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(scaled)
-      if rect_intersects_clip_i64(
-          qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
-        ) {
-        enc.push_quad(quad, eff_opacity)
-      }
-    }
+    enc.push_clipped_quad(quad, eff_opacity, clip)
   }
 
   // Controlled host offscreen surface quad (`docs/phase3-spec.md` §3.3.1):
@@ -2082,9 +2064,7 @@ fn Scene::encode_node_ext(
       let sy0 = py0.to_double()
       let sx1 = (px0 + pw).to_double()
       let sy1 = (py0 + ph).to_double()
-      if rect_intersects_clip_i64(
-          sx0, sy0, sx1, sy1, clip_x0, clip_y0, clip_x1, clip_y1,
-        ) {
+      if clip.intersects(sx0, sy0, sx1, sy1) {
         let squad : NbQuad = {
           x: Float::from_double(sx0),
           y: Float::from_double(sy0),
@@ -2156,31 +2136,27 @@ fn Scene::encode_node_ext(
     let iscaled = sanitize_quad(iquad, eff_opacity)
     if iscaled.w > 0.0 && iscaled.h > 0.0 && !quad_is_fully_transparent(iscaled) {
       let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(iscaled)
-      if rect_intersects_clip_i64(
-          qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
-        ) {
+      if clip.intersects(qx0, qy0, qx1, qy1) {
         let cap_icon_on = (effective_caps & host_cap_r8_icon_atlas) != 0U
         match ext.resolved_icons.get(pk) {
           Some(icon_id) if cap_icon_on &&
             icon_id > 0U &&
             ext.resolved_icon_epoch > 0U => {
-            let ord = enc.push_icon_quad(iquad, eff_opacity)
-            if ord >= 0 {
-              let op_u16 = (eff_opacity.clamp(min=0.0, max=1.0) *
-                (65535.0 : Float))
-                .round()
-                .to_int()
-                .clamp(min=0, max=65535)
-                .reinterpret_as_uint()
-              sidecar.push_icon_quad(
-                ord.reinterpret_as_uint(),
-                icon_id,
-                tint,
-                op_u16,
-              )
-            }
+            let ord = enc.push_isolated_quad(iscaled)
+            let op_u16 = (eff_opacity.clamp(min=0.0, max=1.0) *
+              (65535.0 : Float))
+              .round()
+              .to_int()
+              .clamp(min=0, max=65535)
+              .reinterpret_as_uint()
+            sidecar.push_icon_quad(
+              ord.reinterpret_as_uint(),
+              icon_id,
+              tint,
+              op_u16,
+            )
           }
-          _ => enc.push_quad(iquad, eff_opacity)
+          _ => enc.quads.push(iscaled)
         }
       }
     }
@@ -2241,23 +2217,11 @@ fn Scene::encode_node_ext(
       shadow_offset_y: 0.0,
       shadow_offset_x: 0.0,
     }
-    let oscaled = sanitize_quad(oquad, eff_opacity)
-    if oscaled.w > 0.0 && oscaled.h > 0.0 && !quad_is_fully_transparent(oscaled) {
-      let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(oscaled)
-      if rect_intersects_clip_i64(
-          qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
-        ) {
-        enc.push_quad(oquad, eff_opacity)
-      }
-    }
+    enc.push_clipped_quad(oquad, eff_opacity, clip)
   }
 
-  let (sx, sy) = self.effective_scroll(slot)
   let clipped = st.overflow is Clip
-  let mut child_cx0 = clip_x0
-  let mut child_cy0 = clip_y0
-  let mut child_cx1 = clip_x1
-  let mut child_cy1 = clip_y1
+  let mut child_clip = clip
   let mut pushed_rclip = false
 
   if clipped {
@@ -2282,36 +2246,22 @@ fn Scene::encode_node_ext(
       let raw_cy0 = iy.floor().to_int64()
       let raw_cx1 = (ix + iw).ceil().to_int64()
       let raw_cy1 = (iy + ih).ceil().to_int64()
-      push_clamped_clip_i64(
-        enc, raw_cx0, raw_cy0, raw_cx1, raw_cy1, vw_px, vh_px,
-      )
-      let clamped_x0 = clamp_i64(raw_cx0, 0L, vw_px)
-      let clamped_y0 = clamp_i64(raw_cy0, 0L, vh_px)
-      let clamped_x1 = clamp_i64(raw_cx1, 0L, vw_px)
-      let clamped_y1 = clamp_i64(raw_cy1, 0L, vh_px)
-      if clamped_x0 > child_cx0 {
-        child_cx0 = clamped_x0
-      }
-      if clamped_y0 > child_cy0 {
-        child_cy0 = clamped_y0
-      }
-      if clamped_x1 < child_cx1 {
-        child_cx1 = clamped_x1
-      }
-      if clamped_y1 < child_cy1 {
-        child_cy1 = clamped_y1
-      }
-      if child_cx1 <= child_cx0 || child_cy1 <= child_cy0 {
+      child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
+      if child_clip.is_empty() {
         ext.candidate_rclip_child_scissor[pk] = @nb.Rect::zero()
         enc.pop_clip()
         return
       }
       // Freeze the actual intersected hardware scissor for descendants (preserving self e.clip = inherited_clip).
       ext.candidate_rclip_child_scissor[pk] = @nb.Rect::new(
-        Float::from_double(child_cx0.to_double() / scale_d),
-        Float::from_double(child_cy0.to_double() / scale_d),
-        Float::from_double((child_cx1 - child_cx0).to_double() / scale_d),
-        Float::from_double((child_cy1 - child_cy0).to_double() / scale_d),
+        Float::from_double(child_clip.x0.to_double() / scale_d),
+        Float::from_double(child_clip.y0.to_double() / scale_d),
+        Float::from_double(
+          (child_clip.x1 - child_clip.x0).to_double() / scale_d,
+        ),
+        Float::from_double(
+          (child_clip.y1 - child_clip.y0).to_double() / scale_d,
+        ),
       )
       let half_min_px = (if iw < ih { iw } else { ih }) * 0.5
       let ir_tl = clamp_d_ext(
@@ -2371,26 +2321,8 @@ fn Scene::encode_node_ext(
       let raw_cy0 = snap_edge_px_i64_d(icy_pt, scale_d)
       let raw_cx1 = snap_edge_px_i64_d(icx_pt + icw_pt, scale_d)
       let raw_cy1 = snap_edge_px_i64_d(icy_pt + ich_pt, scale_d)
-      push_clamped_clip_i64(
-        enc, raw_cx0, raw_cy0, raw_cx1, raw_cy1, vw_px, vh_px,
-      )
-      let clamped_x0 = clamp_i64(raw_cx0, 0L, vw_px)
-      let clamped_y0 = clamp_i64(raw_cy0, 0L, vh_px)
-      let clamped_x1 = clamp_i64(raw_cx1, 0L, vw_px)
-      let clamped_y1 = clamp_i64(raw_cy1, 0L, vh_px)
-      if clamped_x0 > child_cx0 {
-        child_cx0 = clamped_x0
-      }
-      if clamped_y0 > child_cy0 {
-        child_cy0 = clamped_y0
-      }
-      if clamped_x1 < child_cx1 {
-        child_cx1 = clamped_x1
-      }
-      if clamped_y1 < child_cy1 {
-        child_cy1 = clamped_y1
-      }
-      if child_cx1 <= child_cx0 || child_cy1 <= child_cy0 {
+      child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
+      if child_clip.is_empty() {
         enc.pop_clip()
         return
       }
@@ -2401,6 +2333,7 @@ fn Scene::encode_node_ext(
     match self.shaped[slot] {
       Some(sp) =>
         if sp.font_epoch == self.font_epoch {
+          let (sx, sy) = self.effective_scroll(slot)
           let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
             bw_d
           let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
@@ -2436,10 +2369,7 @@ fn Scene::encode_node_ext(
                   eff_opacity,
                   1L,
                   1L,
-                  child_cx0,
-                  child_cy0,
-                  child_cx1,
-                  child_cy1,
+                  child_clip,
                 )
               }
             None => ()
@@ -2464,11 +2394,9 @@ fn Scene::encode_node_ext(
               let l_bot = baseline_y_px +
                 ln.ink_bottom_pt.to_double() * scale_d +
                 gutter
-              rect_intersects_clip_i64(
-                l_left, l_top, l_right, l_bot, child_cx0, child_cy0, child_cx1, child_cy1,
-              )
+              child_clip.intersects(l_left, l_top, l_right, l_bot)
             } else {
-              ln.utf16_len > 0 && child_cx1 > child_cx0 && child_cy1 > child_cy0
+              ln.utf16_len > 0 && !child_clip.is_empty()
             }
             if visible {
               enc.push_shape(
@@ -2495,10 +2423,7 @@ fn Scene::encode_node_ext(
                   eff_opacity,
                   1L,
                   1L,
-                  child_cx0,
-                  child_cy0,
-                  child_cx1,
-                  child_cy1,
+                  child_clip,
                 )
               }
               match ov.caret_rect {
@@ -2513,10 +2438,7 @@ fn Scene::encode_node_ext(
                     eff_opacity,
                     1L,
                     1L,
-                    child_cx0,
-                    child_cy0,
-                    child_cx1,
-                    child_cy1,
+                    child_clip,
                   )
                 None => ()
               }
@@ -2533,8 +2455,7 @@ fn Scene::encode_node_ext(
   while c >= 0 {
     self.encode_node_ext(
       c, child_ox, child_oy, m, eff_opacity, st_opt, ext, effective_caps, scale,
-      vw_px, vh_px, child_cx0, child_cy0, child_cx1, child_cy1, active_rclips, enc,
-      sidecar,
+      child_clip, active_rclips, enc, sidecar,
     )
     c = self.next_sibling[c]
   }

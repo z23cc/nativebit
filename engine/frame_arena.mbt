@@ -1137,6 +1137,50 @@ fn Scene::write_node_fields(
 }
 
 ///|
+/// Key zero is also a FIFO, matching unkeyed siblings by ordinal.
+fn Scene::match_child_suffix(
+  self : Scene,
+  arena : FrameArena,
+  first_old : Int32,
+  first_new : Int32,
+) -> Array[Int32] {
+  let old : Array[Int32] = []
+  let mut child = first_old
+  while child >= 0 {
+    old.push(child)
+    child = self.next_sibling[child]
+  }
+  let heads : Map[UInt64, Int32] = Map([], capacity=old.length())
+  let next = FixedArray::make(old.length(), -1)
+  for i = old.length() - 1; i >= 0; i = i - 1 {
+    let key = self.keys[old[i]]
+    if heads.get(key) is Some(pos) {
+      next[i] = pos
+    }
+    heads[key] = i
+  }
+  let matched : Array[Int32] = []
+  let mut ac = first_new
+  while ac >= 0 {
+    let key = arena.keys[ac]
+    if heads.get(key) is Some(pos) && pos >= 0 {
+      matched.push(old[pos])
+      old[pos] = -1
+      heads[key] = next[pos]
+    } else {
+      matched.push(-1)
+    }
+    ac = arena.next_sibling[ac]
+  }
+  for slot in old {
+    if slot >= 0 {
+      self.free_subtree(slot)
+    }
+  }
+  matched
+}
+
+///|
 fn Scene::reconcile_node(
   self : Scene,
   arena : FrameArena,
@@ -1156,106 +1200,67 @@ fn Scene::reconcile_node(
     }
     self.alloc_slot().idx
   }
-  // Leaf fast-path: skip temporary Map / Array allocations when neither old nor new has children.
-  let has_old_children = can_reuse && self.first_child[slot] >= 0
-  let has_new_children = arena.first_child[arena_idx] >= 0
   let self_layout_changed = self.write_node_fields(
     arena, arena_idx, slot, parent_slot, can_reuse,
   )
-  if !has_old_children && !has_new_children {
-    self.text_slot[slot] = -1
-    self.first_child[slot] = -1
-    self.next_sibling[slot] = -1
-    return (slot, !can_reuse || self_layout_changed)
-  }
-  let old_children : Array[Int32] = []
-  let mut has_keyed = false
-  if can_reuse {
-    let mut oc = self.first_child[slot]
-    while oc >= 0 {
-      old_children.push(oc)
-      if self.keys[oc] != 0UL {
-        has_keyed = true
-      }
-      oc = self.next_sibling[oc]
-    }
-  }
-  // Intrusive FIFO chain per key using a single lazy `Map[UInt64, Int32]`:
-  // - unkeyed containers allocate 0 Maps;
-  // - keyed containers (even with duplicate keys) allocate 1 Map + 0 bucket Arrays.
-  let mut keyed_head : Map[UInt64, Int32]? = None
-  let dup_next = if has_keyed {
-    let heads : Map[UInt64, Int32] = Map([])
-    let nexts = FixedArray::make(old_children.length(), -1)
-    for pos = old_children.length() - 1; pos >= 0; pos = pos - 1 {
-      let k = self.keys[old_children[pos]]
-      if k != 0UL {
-        if heads.get(k) is Some(prev) {
-          nexts[pos] = prev
-        }
-        heads[k] = pos
-      }
-    }
-    keyed_head = Some(heads)
-    nexts
-  } else {
-    FixedArray::make(0, -1)
-  }
-  let used = FixedArray::make(old_children.length(), false)
+  let first_old = self.first_child[slot]
+  let first_new = arena.first_child[arena_idx]
   self.first_child[slot] = -1
   self.next_sibling[slot] = -1
-
-  let arena_children : Array[Int32] = []
-  let matched_slots : Array[Int32] = []
-  let mut unkeyed_cursor = 0
-  let mut ac = arena.first_child[arena_idx]
-  while ac >= 0 {
-    let akey = arena.keys[ac]
-    let mut matched = -1
-    if akey != 0UL {
-      if keyed_head is Some(heads) && heads.get(akey) is Some(pos) && pos >= 0 {
-        used[pos] = true
-        matched = old_children[pos]
-        heads[akey] = dup_next[pos]
-      }
-    } else {
-      while unkeyed_cursor < old_children.length() {
-        let i = unkeyed_cursor
-        unkeyed_cursor = unkeyed_cursor + 1
-        if !used[i] && self.keys[old_children[i]] == 0UL {
-          used[i] = true
-          matched = old_children[i]
-          break
-        }
-      }
-    }
-    arena_children.push(ac)
-    matched_slots.push(matched)
-    ac = arena.next_sibling[ac]
-  }
-  for i = 0; i < old_children.length(); i = i + 1 {
-    if !used[i] {
-      self.free_subtree(old_children[i])
-    }
-  }
-  let mut subtree_changed = !can_reuse ||
-    self_layout_changed ||
-    old_children.length() != arena_children.length()
-  let target_arena_idx = arena.text_target_idx[arena_idx]
   self.text_slot[slot] = -1
+  if first_old < 0 && first_new < 0 {
+    return (slot, self_layout_changed)
+  }
+
+  // Equal keys in the common prefix consume the same FIFO entries as a full match.
+  // Free unmatched siblings before descending to preserve slot reuse order.
+  let mut old_tail = first_old
+  let mut new_tail = first_new
+  while old_tail >= 0 &&
+        new_tail >= 0 &&
+        self.keys[old_tail] == arena.keys[new_tail] {
+    old_tail = self.next_sibling[old_tail]
+    new_tail = arena.next_sibling[new_tail]
+  }
+  let mut subtree_changed = self_layout_changed ||
+    old_tail >= 0 ||
+    new_tail >= 0
+  let matches = if old_tail >= 0 && new_tail >= 0 {
+    Some(self.match_child_suffix(arena, old_tail, new_tail))
+  } else {
+    let mut drop = old_tail
+    while drop >= 0 {
+      let next = self.next_sibling[drop]
+      self.free_subtree(drop)
+      drop = next
+    }
+    None
+  }
+
+  let target_arena_idx = arena.text_target_idx[arena_idx]
+  let mut old = first_old
+  let mut ac = first_new
+  let mut suffix_pos = 0
   let mut prev_child_slot = -1
-  for i = 0; i < arena_children.length(); i = i + 1 {
+  while ac >= 0 {
+    let matched = if old != old_tail {
+      let current = old
+      old = self.next_sibling[old]
+      current
+    } else if matches is Some(slots) {
+      let current = slots[suffix_pos]
+      suffix_pos += 1
+      current
+    } else {
+      -1
+    }
     let (child_slot, child_changed) = self.reconcile_node(
-      arena,
-      arena_children[i],
-      matched_slots[i],
-      slot,
+      arena, ac, matched, slot,
     )
-    if target_arena_idx >= 0 && arena_children[i] == target_arena_idx {
+    if ac == target_arena_idx {
       self.text_slot[slot] = child_slot
     }
-    if child_changed ||
-      (i < old_children.length() && child_slot != old_children[i]) {
+    if child_changed {
       subtree_changed = true
     }
     if prev_child_slot < 0 {
@@ -1264,8 +1269,9 @@ fn Scene::reconcile_node(
       self.next_sibling[prev_child_slot] = child_slot
     }
     prev_child_slot = child_slot
+    ac = arena.next_sibling[ac]
   }
-  if subtree_changed {
+  if subtree_changed && !self_layout_changed {
     self.measure_cache[slot] = MeasureCache2::empty()
   }
   (slot, subtree_changed)

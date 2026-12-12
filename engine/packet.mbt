@@ -137,6 +137,34 @@ enum EncodedCmd {
 }
 
 ///|
+priv struct PixelClip {
+  x0 : Int64
+  y0 : Int64
+  x1 : Int64
+  y1 : Int64
+}
+
+///|
+fn PixelClip::is_empty(self : PixelClip) -> Bool {
+  self.x1 <= self.x0 || self.y1 <= self.y0
+}
+
+///|
+fn PixelClip::intersects(
+  self : PixelClip,
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+) -> Bool {
+  !self.is_empty() &&
+  x1 > self.x0.to_double() &&
+  x0 < self.x1.to_double() &&
+  y1 > self.y0.to_double() &&
+  y0 < self.y1.to_double()
+}
+
+///|
 /// Paint-order v1 binary command stream encoder (`docs/phase1-spec.md` §4.2).
 /// Enforces empty clip-stack semantics (empty intersection pushes an empty entry
 /// and skips draws until matching `PopClip`) and explicit stack depth/balance errors.
@@ -148,10 +176,9 @@ pub struct PacketEncoder {
   priv clear_color : @nb.Color
   priv cmds : Array[EncodedCmd]
   priv quads : Array[NbQuad]
-  priv clip_stack : Array[(Int32, Int32, Int32, Int32)]
+  priv clip_stack : Array[PixelClip]
   priv mut empty_clip_depth : Int32
   priv mut pending_quad_start : Int32
-  priv mut pending_quad_count : Int32
 }
 
 ///|
@@ -180,22 +207,34 @@ pub fn PacketEncoder::new(
     clip_stack: [],
     empty_clip_depth: 0,
     pending_quad_start: 0,
-    pending_quad_count: 0,
   }
 }
 
 ///|
 fn PacketEncoder::flush_quad_range(self : PacketEncoder) -> Unit {
-  if self.pending_quad_count > 0 {
+  let end = self.quads.length()
+  let count = end - self.pending_quad_start
+  if count > 0 {
     self.cmds.push(
       DrawQuadRange(
         self.pending_quad_start.reinterpret_as_uint(),
-        self.pending_quad_count.reinterpret_as_uint(),
+        count.reinterpret_as_uint(),
       ),
     )
-    self.pending_quad_start = self.quads.length()
-    self.pending_quad_count = 0
+    self.pending_quad_start = end
   }
+}
+
+///|
+/// Icons and surfaces must each own a single command ordinal in the sidecar.
+fn PacketEncoder::push_isolated_quad(
+  self : PacketEncoder,
+  scaled : NbQuad,
+) -> Int32 {
+  self.flush_quad_range()
+  self.quads.push(scaled)
+  self.flush_quad_range()
+  self.cmds.length() - 1
 }
 
 ///|
@@ -217,57 +256,82 @@ pub fn PacketEncoder::push_clip(
   w_px : Int32,
   h_px : Int32,
 ) -> Unit raise PacketError {
+  let x = x_px.to_int64()
+  let y = y_px.to_int64()
+  let _ = self.push_clip_edges(x, y, x + w_px.to_int64(), y + h_px.to_int64())
+}
+
+///|
+/// Use the exact scissor submitted to the host for all descendant culling.
+/// Keep the edges wide until the viewport clamp, even for a collapsed axis.
+fn PacketEncoder::push_clip_edges(
+  self : PacketEncoder,
+  x0 : Int64,
+  y0 : Int64,
+  x1 : Int64,
+  y1 : Int64,
+) -> PixelClip raise PacketError {
   guard self.clip_stack.length() < max_clip_depth else {
     raise ClipStackOverflow(max_clip_depth)
   }
   self.flush_quad_range()
   let vw = self.viewport_w_px.to_int64()
   let vh = self.viewport_h_px.to_int64()
-  let x0_raw = x_px.to_int64()
-  let y0_raw = y_px.to_int64()
-  let x1_raw = if w_px <= 0 { x0_raw } else { x0_raw + w_px.to_int64() }
-  let y1_raw = if h_px <= 0 { y0_raw } else { y0_raw + h_px.to_int64() }
-  let mut rx0 = clamp_i64(x0_raw, 0L, vw)
-  let mut ry0 = clamp_i64(y0_raw, 0L, vh)
-  let mut rx1 = clamp_i64(x1_raw, 0L, vw)
-  let mut ry1 = clamp_i64(y1_raw, 0L, vh)
+  let mut left = clamp_i64(x0, 0L, vw)
+  let mut top = clamp_i64(y0, 0L, vh)
+  let mut right = clamp_i64(x1, 0L, vw)
+  let mut bottom = clamp_i64(y1, 0L, vh)
   if self.clip_stack.length() > 0 {
-    let (px, py, pw, ph) = self.clip_stack[self.clip_stack.length() - 1]
-    let px0 = px.to_int64()
-    let py0 = py.to_int64()
-    let px1 = px0 + pw.to_int64()
-    let py1 = py0 + ph.to_int64()
-    if px0 > rx0 {
-      rx0 = px0
+    let parent = self.clip_stack[self.clip_stack.length() - 1]
+    if parent.x0 > left {
+      left = parent.x0
     }
-    if py0 > ry0 {
-      ry0 = py0
+    if parent.y0 > top {
+      top = parent.y0
     }
-    if px1 < rx1 {
-      rx1 = px1
+    if parent.x1 < right {
+      right = parent.x1
     }
-    if py1 < ry1 {
-      ry1 = py1
+    if parent.y1 < bottom {
+      bottom = parent.y1
     }
   }
-  let rw = if rx1 > rx0 { (rx1 - rx0).to_int() } else { 0 }
-  let rh = if ry1 > ry0 { (ry1 - ry0).to_int() } else { 0 }
-  let ix = rx0.to_int()
-  let iy = ry0.to_int()
-  self.clip_stack.push((ix, iy, rw, rh))
-  if rw <= 0 || rh <= 0 {
-    self.empty_clip_depth = self.empty_clip_depth + 1
+  let clip : PixelClip = {
+    x0: left,
+    y0: top,
+    x1: if right > left {
+      right
+    } else {
+      left
+    },
+    y1: if bottom > top {
+      bottom
+    } else {
+      top
+    },
   }
-  // Always emit PushClip (clip_idx = 0 in v1) so Push/Pop remain strictly balanced.
-  self.cmds.push(PushClip(ix, iy, rw, rh, 0U))
+  self.clip_stack.push(clip)
+  if clip.is_empty() {
+    self.empty_clip_depth += 1
+  }
+  self.cmds.push(
+    PushClip(
+      left.to_int(),
+      top.to_int(),
+      (clip.x1 - left).to_int(),
+      (clip.y1 - top).to_int(),
+      0U,
+    ),
+  )
+  clip
 }
 
 ///|
 pub fn PacketEncoder::pop_clip(self : PacketEncoder) -> Unit raise PacketError {
   self.flush_quad_range()
   match self.clip_stack.pop() {
-    Some((_, _, w, h)) => {
-      if w <= 0 || h <= 0 {
+    Some(clip) => {
+      if clip.is_empty() {
         self.empty_clip_depth = self.empty_clip_depth - 1
       }
       self.cmds.push(PopClip)
@@ -289,11 +353,25 @@ pub fn PacketEncoder::push_quad(
   if scaled.w <= 0.0 || scaled.h <= 0.0 || quad_is_fully_transparent(scaled) {
     return
   }
-  if self.pending_quad_count == 0 {
-    self.pending_quad_start = self.quads.length()
-  }
   self.quads.push(scaled)
-  self.pending_quad_count = self.pending_quad_count + 1
+}
+
+///|
+/// Cull after opacity quantization so zero-alpha shadows cannot expand the bounds.
+fn PacketEncoder::push_clipped_quad(
+  self : PacketEncoder,
+  q : NbQuad,
+  opacity : Float,
+  clip : PixelClip,
+) -> Unit {
+  let scaled = sanitize_quad(q, opacity)
+  if scaled.w <= 0.0 || scaled.h <= 0.0 || quad_is_fully_transparent(scaled) {
+    return
+  }
+  let (x0, y0, x1, y1) = quad_paint_extents_px_d(scaled)
+  if clip.intersects(x0, y0, x1, y1) {
+    self.quads.push(scaled)
+  }
 }
 
 ///|
@@ -320,14 +398,7 @@ pub fn PacketEncoder::push_icon_quad(
   if scaled.w <= 0.0 || scaled.h <= 0.0 || quad_is_fully_transparent(scaled) {
     return -1
   }
-  self.flush_quad_range()
-  let q_before = self.quads.length()
-  self.push_quad(q, node_opacity)
-  if self.quads.length() != q_before + 1 {
-    return -1
-  }
-  self.flush_quad_range()
-  self.cmds.length() - 1
+  self.push_isolated_quad(scaled)
 }
 
 ///|
@@ -357,31 +428,19 @@ pub fn PacketEncoder::push_surface_quad(
   }
   let clip_len = self.clip_stack.length()
   if clip_len > 0 {
-    let (cx, cy, cw, ch) = self.clip_stack[clip_len - 1]
-    let qx0 = scaled.x.to_double()
-    let qy0 = scaled.y.to_double()
-    let qx1 = qx0 + scaled.w.to_double()
-    let qy1 = qy0 + scaled.h.to_double()
-    let cx0 = cx.to_double()
-    let cy0 = cy.to_double()
-    let cx1 = (cx.to_int64() + cw.to_int64()).to_double()
-    let cy1 = (cy.to_int64() + ch.to_int64()).to_double()
-    if qx1 <= cx0 || qx0 >= cx1 || qy1 <= cy0 || qy0 >= cy1 {
+    let clip = self.clip_stack[clip_len - 1]
+    let x = scaled.x.to_double()
+    let y = scaled.y.to_double()
+    if !clip.intersects(
+        x,
+        y,
+        x + scaled.w.to_double(),
+        y + scaled.h.to_double(),
+      ) {
       return -1
     }
   }
-  self.flush_quad_range()
-  let q_before = self.quads.length()
-  if self.pending_quad_count == 0 {
-    self.pending_quad_start = q_before
-  }
-  self.quads.push(scaled)
-  self.pending_quad_count = self.pending_quad_count + 1
-  if self.quads.length() != q_before + 1 {
-    return -1
-  }
-  self.flush_quad_range()
-  self.cmds.length() - 1
+  self.push_isolated_quad(scaled)
 }
 
 ///|

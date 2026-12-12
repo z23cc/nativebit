@@ -3,3 +3,7 @@ import {
   "moonbitlang/core/string",
   "z23cc/nativebit" @nb,
 }
+
+import {
+  "moonbitlang/core/bench",
+} for "test"

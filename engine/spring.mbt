@@ -1831,12 +1831,7 @@ pub fn Scene::encode_presented(
       1.0,
       st_opt,
       scale,
-      vw_i64,
-      vh_i64,
-      0L,
-      0L,
-      vw_i64,
-      vh_i64,
+      { x0: 0L, y0: 0L, x1: vw_i64, y1: vh_i64, },
       enc,
     )
   }
@@ -1853,12 +1848,7 @@ fn Scene::encode_node_presented(
   parent_opacity : Float,
   st_opt : SpringState?,
   scale : Float,
-  vw_px : Int64,
-  vh_px : Int64,
-  clip_x0 : Int64,
-  clip_y0 : Int64,
-  clip_x1 : Int64,
-  clip_y1 : Int64,
+  clip : PixelClip,
   enc : PacketEncoder,
 ) -> Unit raise PacketError {
   let r = self.rects[slot]
@@ -1890,15 +1880,14 @@ fn Scene::encode_node_presented(
   let msx_f = Float::from_double(m.sx)
   let msy_f = Float::from_double(m.sy)
 
-  let (px0_pt, py0_pt, pw_pt, ph_pt) = m.map_rect_d(abs_x, abs_y, w_d, h_d)
-  let px0 = snap_edge_px_i64_d(px0_pt, scale_d)
-  let py0 = snap_edge_px_i64_d(py0_pt, scale_d)
-  let px1 = snap_edge_px_i64_d(px0_pt + pw_pt, scale_d)
-  let py1 = snap_edge_px_i64_d(py0_pt + ph_pt, scale_d)
-  let pw = if px1 > px0 { px1 - px0 } else { 0L }
-  let ph = if py1 > py0 { py1 - py0 } else { 0L }
-
   if rp.has_quad {
+    let (px0_pt, py0_pt, pw_pt, ph_pt) = m.map_rect_d(abs_x, abs_y, w_d, h_d)
+    let px0 = snap_edge_px_i64_d(px0_pt, scale_d)
+    let py0 = snap_edge_px_i64_d(py0_pt, scale_d)
+    let px1 = snap_edge_px_i64_d(px0_pt + pw_pt, scale_d)
+    let py1 = snap_edge_px_i64_d(py0_pt + ph_pt, scale_d)
+    let pw = if px1 > px0 { px1 - px0 } else { 0L }
+    let ph = if py1 > py0 { py1 - py0 } else { 0L }
     let quad : NbQuad = {
       x: Float::from_double(px0.to_double()),
       y: Float::from_double(py0.to_double()),
@@ -1916,15 +1905,7 @@ fn Scene::encode_node_presented(
       shadow_offset_y: rp.shadow_offset_y_pt * msy_f * scale,
       shadow_offset_x: rp.shadow_offset_x_pt * msx_f * scale,
     }
-    let scaled = sanitize_quad(quad, eff_opacity)
-    if scaled.w > 0.0 && scaled.h > 0.0 && !quad_is_fully_transparent(scaled) {
-      let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(scaled)
-      if rect_intersects_clip_i64(
-          qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
-        ) {
-        enc.push_quad(quad, eff_opacity)
-      }
-    }
+    enc.push_clipped_quad(quad, eff_opacity, clip)
   }
 
   let ow_pt = max_f(0.0, @nb.sanitize_float(rp.outline_width_pt))
@@ -1982,23 +1963,11 @@ fn Scene::encode_node_presented(
       shadow_offset_y: 0.0,
       shadow_offset_x: 0.0,
     }
-    let oscaled = sanitize_quad(oquad, eff_opacity)
-    if oscaled.w > 0.0 && oscaled.h > 0.0 && !quad_is_fully_transparent(oscaled) {
-      let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(oscaled)
-      if rect_intersects_clip_i64(
-          qx0, qy0, qx1, qy1, clip_x0, clip_y0, clip_x1, clip_y1,
-        ) {
-        enc.push_quad(oquad, eff_opacity)
-      }
-    }
+    enc.push_clipped_quad(oquad, eff_opacity, clip)
   }
 
-  let (sx, sy) = self.effective_scroll(slot)
   let clipped = st.overflow is Clip
-  let mut child_cx0 = clip_x0
-  let mut child_cy0 = clip_y0
-  let mut child_cx1 = clip_x1
-  let mut child_cy1 = clip_y1
+  let mut child_clip = clip
   if clipped {
     let (icx_pt, icy_pt, icw_pt, ich_pt) = m.map_rect_d(
       abs_x + bw_d,
@@ -2010,24 +1979,8 @@ fn Scene::encode_node_presented(
     let raw_cy0 = snap_edge_px_i64_d(icy_pt, scale_d)
     let raw_cx1 = snap_edge_px_i64_d(icx_pt + icw_pt, scale_d)
     let raw_cy1 = snap_edge_px_i64_d(icy_pt + ich_pt, scale_d)
-    push_clamped_clip_i64(enc, raw_cx0, raw_cy0, raw_cx1, raw_cy1, vw_px, vh_px)
-    let clamped_x0 = clamp_i64(raw_cx0, 0L, vw_px)
-    let clamped_y0 = clamp_i64(raw_cy0, 0L, vh_px)
-    let clamped_x1 = clamp_i64(raw_cx1, 0L, vw_px)
-    let clamped_y1 = clamp_i64(raw_cy1, 0L, vh_px)
-    if clamped_x0 > child_cx0 {
-      child_cx0 = clamped_x0
-    }
-    if clamped_y0 > child_cy0 {
-      child_cy0 = clamped_y0
-    }
-    if clamped_x1 < child_cx1 {
-      child_cx1 = clamped_x1
-    }
-    if clamped_y1 < child_cy1 {
-      child_cy1 = clamped_y1
-    }
-    if child_cx1 <= child_cx0 || child_cy1 <= child_cy0 {
+    child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
+    if child_clip.is_empty() {
       enc.pop_clip()
       return
     }
@@ -2037,6 +1990,7 @@ fn Scene::encode_node_presented(
     match self.shaped[slot] {
       Some(sp) =>
         if sp.font_epoch == self.font_epoch {
+          let (sx, sy) = self.effective_scroll(slot)
           let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
             bw_d
           let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
@@ -2073,10 +2027,7 @@ fn Scene::encode_node_presented(
                   eff_opacity,
                   1L,
                   1L,
-                  child_cx0,
-                  child_cy0,
-                  child_cx1,
-                  child_cy1,
+                  child_clip,
                 )
               }
             None => ()
@@ -2101,11 +2052,9 @@ fn Scene::encode_node_presented(
               let l_bot = baseline_y_px +
                 ln.ink_bottom_pt.to_double() * scale_d +
                 gutter
-              rect_intersects_clip_i64(
-                l_left, l_top, l_right, l_bot, child_cx0, child_cy0, child_cx1, child_cy1,
-              )
+              child_clip.intersects(l_left, l_top, l_right, l_bot)
             } else {
-              ln.utf16_len > 0 && child_cx1 > child_cx0 && child_cy1 > child_cy0
+              ln.utf16_len > 0 && !child_clip.is_empty()
             }
             if visible {
               enc.push_shape(
@@ -2132,10 +2081,7 @@ fn Scene::encode_node_presented(
                   eff_opacity,
                   1L,
                   1L,
-                  child_cx0,
-                  child_cy0,
-                  child_cx1,
-                  child_cy1,
+                  child_clip,
                 )
               }
               match ov.caret_rect {
@@ -2150,10 +2096,7 @@ fn Scene::encode_node_presented(
                     eff_opacity,
                     1L,
                     1L,
-                    child_cx0,
-                    child_cy0,
-                    child_cx1,
-                    child_cy1,
+                    child_clip,
                   )
                 None => ()
               }
@@ -2169,8 +2112,7 @@ fn Scene::encode_node_presented(
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.encode_node_presented(
-      c, child_ox, child_oy, m, eff_opacity, st_opt, scale, vw_px, vh_px, child_cx0,
-      child_cy0, child_cx1, child_cy1, enc,
+      c, child_ox, child_oy, m, eff_opacity, st_opt, scale, child_clip, enc,
     )
     c = self.next_sibling[c]
   }

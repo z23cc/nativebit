@@ -1,11 +1,13 @@
 # P4.0c iOS-P1 探针报告：MoonBit Runtime 双 Slice 封装 + 最小 UIKit App
 
 > 对应 `docs/phase4-spec.md` §2.3 第 3 条（iOS-P1）、§4.2 准入门禁 (1)(2)、§6.1、§6.2。
-> 实测环境：
+> 以下环境与 §1–5 记录最初的离屏验证。直接渲染与真机要求见 [§6](#6-直接渲染探针与未验证项)。
 > - **本机**：Apple M5 Max，Xcode 27.2 (27B52)，Apple clang 21.0.0，`iPhoneOS27.2.sdk` / `iPhoneSimulator27.2.sdk`（本机无 Simulator runtime）。
 > - **GitHub Actions `macos-latest`**（Run `48821558544` / Job `150111487942`，`.github/workflows/phase4_probes.yml`）：Xcode 26.6 (17F113)，Apple clang 21.0.0，`iPhoneOS26.5.sdk` / `iPhoneSimulator26.5.sdk`，`iPhone 17 Pro / iOS 26.5` Simulator。**尚无签名真机实测**。
 
 ## 结论
+
+[`94f6598` 的 Simulator CI](https://github.com/z23cc/nativebit/actions/runs/48994700840/job/150697061757) 通过 `python3 scripts/build_ios_probe.py --run-sim --require-sim`。设备和模拟器各 11 个对象平台正确。UIKit 应用在模拟器启动 8 秒后仍在运行，并输出 `IOS_PROBE_SIM_DRAWABLE_OK`。真机包只验证了构建。签名、滚动组字与 120 Hz 回调的验证步骤见 [Phase 4 §6.3](../phase4-spec.md#63-下一轮验证顺序)。
 
 **准入证据 (1) 与 (2) 均已 Go**：双 slice 真实链接已在本机与 `macos-latest` 跑通；固定 CI runner 上的真实 iOS Simulator 启动、`--selftest`、`MTLCreateSystemDefaultDevice()`（`Apple_iOS_simulator_GPU`）与 UIKit App 8s 保活已获实跑证据。(3) 真机 `UITextInput` / 120Hz 已有采样页，尚无设备实测。
 

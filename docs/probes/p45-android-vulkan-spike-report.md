@@ -1,7 +1,7 @@
 # P4.5 Android Spike（Lane A）报告：NDK 双 ABI JNI `.so` + Vulkan 1.1 离屏与窗口呈现
 
 > 对应 `docs/phase4-spec.md` §4.3（P4.5）、§1.1、§2.2、§6.2 P-AND-1。
-> 本线覆盖工具链、MoonBit 真实核心交叉编译、薄 Vulkan 1.1 离屏 NBFP v1 渲染器与最小 APK 骨架。文本方案对比（`StaticLayout` vs HarfBuzz/FreeType）不在本线范围。
+> 本线覆盖 MoonBit 核心交叉编译、Vulkan 1.1 离屏渲染、交换链呈现与 Surface 重建。系统排版和 JNI 另见[文本路线报告](p45-android-text-route-report.md)。
 > 实测环境：Apple M5 Max 本机；`moon 0.1.20261207 (454d7df)` / `moonc v1.0.0-rc2+ca74ebe6d`；Android NDK `27.2.12479018`（r27c，clang 18.0.3）；NDK `glslc`（shaderc v2022.3）；SDK `build-tools 35.0.0`、`platforms/android-35`；OpenJDK `21.0.13`；运行期已在本地无头 **`aosp-sandbox-34`**（`Android/sdk_phone64_arm64/emu64a:14/UE1A.230829.036.A1/11228894:userdebug/test-keys`，API 34 `arm64-v8a`，SwiftShader Vulkan 1.3）上实跑 `--run-emu` 通过。**尚未在实体 Adreno/Mali GPU 真机上验证**。
 
 ## 结论
@@ -37,6 +37,19 @@
 结论：**API 28 是 MoonBit runtime 零补丁与 Vulkan 1.1 同时成立的最低版本**。降到 API 26 要同时付出两项代价：给 `env.c` 打随机数补丁，以及为只有 Vulkan 1.0 loader 的设备保留降级路径。Phase 5 如果要覆盖 Android 8.x，需要单独立项评估。
 
 ## 2. 构建方式（`scripts/build_android_spike.py`）
+
+[`94f6598` 的手动 CI](https://github.com/z23cc/nativebit/actions/runs/48994697150) 在 Ubuntu 使用 JDK 21、SDK 35 和 Build Tools 35.0.0，窗口及文本 APK 均构建通过。[工作流](../../.github/workflows/android_spike.yml) 从 [runtime_patch.json](../../platform/android_spike/runtime_patch.json) 读取 `ndk_version`，安装对应版本后为两个脚本设置 `ANDROID_NDK_HOME`，避免选中 runner 预设的其他 NDK。该运行只构建 APK。
+
+在 macOS 或 Linux 上安装上述工具链和 `jq`。将 `JAVA_HOME` 指向 JDK 21、`ANDROID_HOME` 指向 SDK，从仓库根目录复跑。
+
+```sh
+ndk_version=$(jq -er '.ndk_version' platform/android_spike/runtime_patch.json)
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ndk_version"
+python3 scripts/build_android_spike.py --build-only
+python3 scripts/build_android_text_spike.py --build-only
+```
+
+CI 的窗口调试 APK 为 **901,485 B**，剥离后的 arm64-v8a 与 x86_64 动态库分别为 1,108,136 B 和 1,110,504 B。§8 的哈希和设备采样属于当时的本地构建。
 
 1. **工具链检查**：`moon version` 必须与 `runtime_patch.json` 锁定的版本一致；NDK 的 `source.properties` 必须是 `Pkg.Revision = 27.2.12479018`；还要求 `build-tools 35.0.0`（`aapt2`/`d8`/`zipalign`/`apksigner`）、`android-35/android.jar`、JDK 的 `javac`/`keytool` 都在。SDK 路径依次取 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、常见默认目录；NDK 可用 `ANDROID_NDK_HOME` 覆盖。
 2. **取 MoonBit 生成 C**：`examples/android_spike` 是 `foreign_library`。从 `moon build --target native --release --deny-warn --output-json` 的输出中取整程序 C 文件 `android_spike.c`，断言 5 个导出都存在。moon 自带的 `.a`（macOS mimalloc + simdutf）不使用。
@@ -98,7 +111,7 @@
 - **读回**：渲染结束时 render pass 把附件转为 `TRANSFER_SRC_OPTIMAL`，`vkCmdCopyImageToBuffer` 拷到 host-visible 缓冲（优先 `HOST_CACHED`，非 coherent 时做 invalidate），再加 `TRANSFER→HOST` buffer barrier，等待 fence（超时 10 s）后 map，紧密拷出 RGBA8（BGRA 格式时交换通道）。
 - **包校验**：与 WARP 的 `validate_packet` 逐条同构：magic/version/flags、viewport 不超过设备 `maxImageDimension2D`、偏移与总长精确、cmd padding 为 0、aux 为 0、clip 栈平衡、quad range 连续、所有 float 有限。严格模式下 `DrawShape` 返回 `UnsupportedFeature`。
   - 已对照编码器 `engine/packet.mbt` 逐字核对（本机代码审读，非运行期证据）：
-    - 基础包里 `PushClip` 唯一的产生点 `packet.mbt:262` 写 `clip_idx=0U`，圆角裁剪只走 NBEX，因此 w5–w7 恒为 0；
+    - 基础包里 `PushClip` 的编码路径 [`PacketEncoder::push_clip_edges`](../../engine/packet.mbt) 写 `clip_idx=0U`，圆角裁剪只走 NBEX，因此 w5–w7 恒为 0；
     - `PopClip` w1–w7、`DrawQuadRange` w3–w7、`quad.reserved`（`off+60`）都写 0；
     - header flags 只有 `flag_full_clear`；引擎的 `max_clip_depth = 64`。
 
@@ -148,9 +161,9 @@ python3 scripts/build_android_spike.py --run-emu --serial emulator-5554 --lifecy
 
 [运行脚本](../../scripts/build_android_spike.py) 记录首次呈现和每轮的四个检查点。先转到另一方向再转回，回到桌面等待 Surface 销毁，再打开原 Activity。检查进程号、Activity 会话、单调递增的窗口代数和呈现计数。每个可见检查点都要求两帧呈现成功，再由 Android 的 `PixelCopy` 读取 64 × 64 图像。RGB 三通道之和的极差须至少为 64，旋转前后样本哈希须变化，同次运行相同尺寸的样本须一致。每次失败都计入累计错误数。后台检查要求已释放窗口，尺寸和呈现计数归零。原始事件写入 `_build/android_spike/emu_summary.json` 的 `window_events`。
 
-### 实测结果
+### 本地模拟器实测结果
 
-两次独立构建复用同一调试签名，双 ABI APK 均为 **901,485 B**，SHA-256 均为 `013d1ae83ee8dc5ab8c776edd1f6398a128c88098fe7bcaafc6ccd9434d6fd5e`。APK 内的 arm64-v8a 和 x86_64 动态库分别为 1,108,944 B 和 1,112,128 B，均有 9 个动态导出，新增依赖 `libandroid.so`。两个架构都通过编译和 16 KB ELF 对齐检查，实际运行只覆盖 arm64-v8a。
+以下样本对应窗口改动 `7890a3a`，采集于引擎优化之前。两次独立构建复用同一调试签名，双 ABI APK 均为 **901,485 B**，SHA-256 均为 `013d1ae83ee8dc5ab8c776edd1f6398a128c88098fe7bcaafc6ccd9434d6fd5e`。APK 内的 arm64-v8a 和 x86_64 动态库分别为 1,108,944 B 和 1,112,128 B，均有 9 个动态导出，新增依赖 `libandroid.so`。两个架构都通过编译和 16 KB ELF 对齐检查，实际运行只覆盖 arm64-v8a。
 
 | 模拟器 | 竖屏像素与取样哈希 | 横屏像素与取样哈希 | 旋转与后台恢复 |
 |---|---|---|---|

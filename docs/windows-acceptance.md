@@ -1,10 +1,30 @@
 # Windows x64 工作台验收
 
-在 Windows 实体机解压 `NativeBit-windows-x64-acceptance.zip`，进入含 `NativeBit.exe` 的目录。此包仅供测试，`focus_probe.exe` 是独立的系统编辑框夹具。工作台本身保持单窗口。直接运行工作台无需 MoonBit 或 Visual Studio，以下命令使用 PowerShell 和 Python 3.10+。仅 Electron 对照需要 Node.js 和 npm。
+[`94f6598` 的 Windows CI](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030969) 已通过 MSVC 构建、两个 C++ 套件、WARP 两帧冒烟、14 条脚本回放和解压后的 W2/W5 检查。WARP 只确认滚动与编辑生效。下面的双屏、输入法、读屏、DXGI 与计时项目仍需实体机验收。
 
-文件名含 `zig-preview` 的试验包在 macOS 上用 Zig 和系统分配器交叉编译，尚未通过 Windows 运行验证。可先运行 `.\NativeBit.exe --bench-smoke` 检查 WARP，成功会打印 `WIN_BENCH_SMOKE_PASS`。正式采样使用通过 Windows 检查的 MSVC 构建。
+## 获取并运行工作台
 
-从源码构建时，在 x64 Visual Studio 开发者终端运行 `python scripts/build_windows_host.py --package`。构建流程运行宿主测试和脚本回放，把 ZIP 写至 `_build/dist/`，再在临时目录解压运行 `--bench-smoke`。GitHub Actions 的 `windows-host` 任务配置为上传该 ZIP。包内 `SHA256SUMS` 供核对文件内容。相同输入字节使用固定的归档顺序和时间戳。
+在 [GitHub Actions 运行页](https://github.com/z23cc/nativebit/actions/runs/48994692913)的 Artifacts 中下载 `NativeBit-windows-x64-acceptance`。用浏览器下载时先解压外层归档，得到同名 ZIP。也可以在空目录用已登录的 GitHub CLI 下载，以下命令使用 PowerShell。
+
+```powershell
+gh run download 48994692913 --repo z23cc/nativebit --name NativeBit-windows-x64-acceptance
+```
+
+以下 SHA-256 仅适用于这次运行的内层 ZIP（916,329 B）。在 ZIP 所在目录校验并解压。
+
+```powershell
+$zip = "NativeBit-windows-x64-acceptance.zip"
+$expected = "3707e3564c9f82a0d079b555b4c0d72a600bedb85dcf9822be22495816884c4d"
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw "Unexpected kit SHA-256" }
+Expand-Archive -LiteralPath $zip -DestinationPath .\nativebit-test
+Set-Location .\nativebit-test
+.\NativeBit.exe --bench-smoke
+.\NativeBit.exe
+```
+
+冒烟成功打印 `WIN_BENCH_SMOKE_PASS`。直接运行工作台无需安装 MoonBit 或 Visual Studio。关闭工作台后，在含 `NativeBit.exe` 的目录继续。自动化脚本需要 Python 3.10+。仅 Electron 对照需要 Node.js 和 npm。
+
+如果产物已过期或需要测试其他提交，在源码根目录的 x64 Visual Studio 开发者终端运行 `python scripts/build_windows_host.py --package`。脚本执行宿主测试、回放与解压冒烟，将 ZIP 写到 `_build/dist/`。自行构建的包使用包内 `SHA256SUMS` 核对文件，记录对应提交号。正式采样用 MSVC 构建，避免混入 `zig-preview` 交叉编译产物。
 
 ## 双屏、中文输入与读屏
 
@@ -12,7 +32,7 @@
 python scripts/windows_acceptance.py --focus-probe
 ```
 
-1. 在 100% 和 150% 缩放的两块显示器间拖动工作台。核对输出的 `workbench_dpi`、`edit_dpi` 与各窗口所在屏幕一致，预期为 96 和 144。0 表示没有找到窗口。
+1. 工作台保持单窗，第二个窗口来自独立的系统编辑框夹具 `focus_probe.exe`。在 100% 和 150% 缩放的两块显示器间拖动工作台。核对输出的 `workbench_dpi`、`edit_dpi` 与各窗口所在屏幕一致，预期为 96 和 144。0 表示没有找到窗口。
 2. 在工作台编辑器输入 K1，切到独立窗口输入 K2，再切回工作台。检查无串写。用微软拼音连续改词、翻页，保留候选窗滚动并切焦，检查候选位置与最终文本。
 3. 用 Narrator 定位编辑器、朗读文本并激活主题按钮。记录实际朗读、焦点和颜色变化，关闭两个窗口。
 

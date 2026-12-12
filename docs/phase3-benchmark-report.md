@@ -71,8 +71,13 @@
 
 ## 4. 复现命令
 
+从仓库根目录构建 macOS 工作台和 Web 预览器。实时基准会读取这两个产物。以下命令在当前工作树重新采样，表中历史数据对应 §1 记录的版本与设备。Windows 使用[独立的同机验收流程](windows-acceptance.md#同机基准)。
+
 ```bash
-cd bench/electron-baseline && npm install --no-package-lock && cd ../..
+./scripts/build_macos_host.sh
+moon build --target native --release --strip examples/workbench
+moon build --target wasm-gc --release --strip examples/web_preview
+npm install --prefix bench/electron-baseline --include=dev --no-package-lock --no-audit --no-fund
 python3 bench/run_bench.py --mode live --w0-runs 10 --idle-ms 10000 --out-json _build/bench/phase3_live_results.json
 ```
 - **NSH**：本机无可运行 NSH 对等构建，本报告明确标注 **`NSH: not measured`**，不做任何推算或外推。

@@ -1,6 +1,8 @@
 # P4.5 Android 文本路线报告
 
-**Phase 5 Go 候选为系统排版和栅格化加批量 JNI。纯 HarfBuzz/FreeType 路线暂缓。** Android 14 arm64 SDK 镜像提供了一个明确的阻断条件。主 Emoji 字体使用 COLRv1，FreeType 单独无法完整绘制。批量 JNI 保留 Android 的字体回退和颜色渲染，能在同一 APK 内测量逐行过界的实际成本。发布决定仍依赖 Android 14 实跑、真机帧耗时和编辑命中合同。
+**Phase 5 首选系统排版、栅格化与批量 JNI。** Android 14 arm64 模拟器已验证 `StaticLayout` 重排、光标命中和 R8/BGRA8 像素搬运。主 Emoji 字体使用 COLRv1，纯 HarfBuzz/FreeType 方案暂缓。该方案只探测了字体访问与格式限制，尚无两套完整文本实现的真机计时对照。
+
+[`94f6598` 的 Android CI](https://github.com/z23cc/nativebit/actions/runs/48994697150) 复核了双 ABI 文本 APK 构建，大小为 193,070 B。下文计时来自本地 Android 14 模拟器。文本 APK 与 [Vulkan 窗口 APK](p45-android-vulkan-spike-report.md#8-phase-5-准入验证) 相互独立。图集上传、真实软键盘和 TalkBack 仍待集成验证。
 
 ## 构建与 API 边界
 
@@ -83,4 +85,4 @@ HarfBuzz 能提供 glyph advances、clusters 与安全断点信息。段落的�
 | `DirectByteBuffer` 行度量过界 | `cjk_workbench`（6 行 192 B）：打包 p50 `105.3 µs`，**批量 JNI p50 `0.25` / p95 `0.33 µs`**（1 次 JNI） vs 逐行 `1.00 / 1.08 µs`（6 次 JNI，慢 4×） | 批量 JNI 几乎消除过界本身开销（`< 1 µs`） |
 | `ASystemFontIterator` / `AFont` 沙盒探测 | 枚举 **366 个系统 face**（8 CJK、2 Emoji）；所有候选文件沙盒可读（`errno=0`）；`open` p50 `0.42–0.50 µs`，`mmap` p50 `0.88–1.08 µs`，表目录解析 `13.4–31.5 µs`；**沙盒内实测确认 `/system/fonts/NotoColorEmoji.ttf`（2,767,876 B）为 `COLR v1 + CPAL + GSUB + glyf`**，`NotoColorEmojiFlags.ttf` 为 `CBDT/CBLC` | 实跑坐实离线镜像结论：纯 FreeType 无法独立光栅化 Android 14 主 Emoji 字体 |
 
-**Phase 5 选型结论（Go — 路线 A + 批量 JNI）**：模拟器实跑数据与离线 COLRv1 证据共同确认，**Phase 5 应首选路线 A（`StaticLayout` + `Canvas` + 复用 `DirectByteBuffer` 批量度量 + `AndroidBitmap_lockPixels` 零拷贝 R8/BGRA8 staging）**，并暂缓路线 B（HarfBuzz/FreeType 全栈自建）。下一步在 Phase 5 实体机立项时，只需在真实 Vulkan 图集上传闭环上复核保守墨迹边界、行尾 affinity、真实覆盖 glyph 命中与混合 R8/彩色 Emoji 拆分。
+**Phase 5 选型结论（Go — 路线 A + 批量 JNI）**：模拟器实跑数据与离线 COLRv1 证据共同确认，**Phase 5 应首选路线 A（`StaticLayout` + `Canvas` + 复用 `DirectByteBuffer` 批量度量 + `AndroidBitmap_lockPixels` 零拷贝 R8/BGRA8 staging）**，并暂缓路线 B（HarfBuzz/FreeType 全栈自建）。Phase 5 仍需在实体机接通 Vulkan 图集上传，并复核保守墨迹边界、行尾 affinity、真实覆盖 glyph 命中与混合 R8/彩色 Emoji 拆分。

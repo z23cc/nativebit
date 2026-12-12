@@ -1,16 +1,32 @@
-# NativeBit Electron Baseline Harness (`W0`–`W7`)
+# NativeBit Electron 35.0.0 baseline
 
-Minimal peer Electron/Chromium application for fair process-tree comparison against `examples/workbench` (`docs/phase3-spec.md` §4.3.2).
+This app provides the Electron workloads for two runners. The [macOS runner](../run_bench.py) collects W0–W7 and samples process trees. The [Windows runner](../../scripts/windows_acceptance.py) pairs W0, W2 and W5 with the Windows workbench on the same PC.
 
-## Methodology Alignment
-- **W0 (Cold Startup)**: Measures `posix_spawn` → first post-paint `requestAnimationFrame` + compositor commit (`bench-first-paint`), explicitly **not** `ready-to-show`.
-- **W1 (10s Idle)**: Measures whole-process-tree memory (`phys_footprint` across Main + Renderer + GPU + Helper processes) and `proc_pid_rusage` CPU% after initial settle.
-- **W2–W5, W7**: Mirrors 100k VirtualList scroll, stream/typing latency, spring transform animation, 5K single-field typing, and dual-window + inspector concurrency.
+## macOS
 
-## Setup (optional, for fixed-hardware comparison)
-```bash
-cd bench/electron-baseline
-npm install
-cd ../..
-python3 bench/run_bench.py --mode live
+Run from the repository root with Xcode, MoonBit, Python 3, Node.js and npm. The live runner reads both the native executable and the stripped preview Wasm. Installing Electron enables the peer comparison.
+
+```sh
+./scripts/build_macos_host.sh
+moon build --target native --release --strip examples/workbench
+moon build --target wasm-gc --release --strip examples/web_preview
+npm install --prefix bench/electron-baseline --include=dev --no-package-lock --no-audit --no-fund
+python3 bench/run_bench.py --mode live --out-json _build/bench/phase3_live_results.json
 ```
+
+- **W0** measures from process launch to the first result line for Electron. The renderer signals after its second `requestAnimationFrame` callback. This is a startup proxy. NativeBit uses a Metal presentation timestamp.
+- **W1** measures idle CPU and memory over 10 seconds by default. The runner includes descendant processes such as the renderer and GPU process.
+- **W2–W7** cover list scrolling, streaming while typing, animation, 5K typing, scrolling during composition and concurrent windows. Browser frame intervals include display pacing. Compare total CPU and memory separately from rendering time.
+
+Record the refresh rate and power source with the results. The [Phase 3 report](../../docs/phase3-benchmark-report.md) describes the original 60 Hz and 120 Hz display setup.
+
+## Windows x64
+
+Use the [Windows acceptance kit](../../docs/windows-acceptance.md) on a physical PC. From the directory containing `NativeBit.exe`, install the peer and replace the display description with the actual configuration.
+
+```powershell
+npm install --prefix bench/electron-baseline --include=dev --no-audit --no-fund
+python scripts/windows_acceptance.py --bench W0 W2 W5 --display "GPU model, monitor, 120 Hz"
+```
+
+The runner alternates launch order over ten pairs per workload by default. W0 times both processes until the first result line. W2 and W5 measure through the return of the NativeBit frame call including Present, or the next Electron animation frame callback. These measurements do not establish input-to-display latency. The WARP smoke test runs without publishing benchmark timings.

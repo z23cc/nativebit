@@ -1,6 +1,8 @@
 # P4.0c Web 探针裁决
 
-**P-WEB-1 Go，选甲案 `wasm-gc`。P-WEB-2 Chromium 夹具 Go，生产 Web 晋级暂缓，待 Safari/WebKit 实跑和独立预算获批。**
+Wave 0 选择了 Wasm-GC UTF-16 批量桥，完成 Chromium 字体与组字夹具验证。下文记录选型时的样本，包括仅计 Wasm 的体积和当时预览器的哈希。
+
+**后续验证** · `94f6598` 的[桥接探针](https://github.com/z23cc/nativebit/actions/runs/48994700840/job/150697062038)、[Chrome 工作台](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030872)与 [WebKit 和 Chromium 回归](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030978)均通过。工作台按 Wasm、生产 JS 和入口 HTML 计量，共 528,944 B，gzip 后 188,264 B。零导入预览器单独计量。参见 [Web ABI](../../platform/web/WEB_ABI.md) 和 [Safari、中文 IME 与读屏验收](../phase4-spec.md#63-下一轮验证顺序)。
 
 ## P-WEB-1 批量桥
 
@@ -16,7 +18,7 @@
 
 - 甲案通过 `use-js-builtin-string` 启用工具链的 `fromCharCodeArray` 路径。Wasm 一次返回 JS 字符串，JS 按原始 UTF-16 code unit 写回 NBFP 字节。396 项二进制导入包括 390 个字符串常量和 6 个引擎内建函数，启用编译选项后无需 JS 导入对象。单测覆盖零字节、高位和孤立代理项。
 - 乙案的 `export-memory-name = "memory"` 实际导出了线性内存。内联 `extern "wasm"` 取已持有的 `FixedArray[Byte]` 数据地址，以单个 i64 返回地址与长度。读取须在下一次可能替换包或增长内存的 Wasm 调用之前同步完成。测量期间观察到两次 `memory.grow` 使旧 buffer 脱离。直接视图还依赖当前 MoonBit Wasm 数组布局，JS 端必须只读。
-- 两案都符合个位数调用门禁。乙案 p95 少 17.666 µs，冷下载多 150,037 B 原始或 82,977 B gzip。甲案保留这一下载优势，且返回的 JS 字符串可以跨帧持有。建议 `examples/web_workbench/` 的 **Wasm + JS 冷下载上限为 600,000 B 原始、225,000 B gzip**。这是待批上限，以 444,500 B / 160,701 B 的工作台 Wasm 实测作为起点。W0 未实测生产胶水和字体、图标等资产，晋级时应将资产计入独立 CI 预算。
+- 两案都符合个位数调用门禁。乙案 p95 少 17.666 µs，冷下载多 150,037 B 原始或 82,977 B gzip。甲案保留这一下载优势，且返回的 JS 字符串可以跨帧持有。当时根据 444,500 B / 160,701 B 的 Wasm 样本建议将冷下载预算定为 **600,000 B 原始、225,000 B gzip**。后续[工作台脚本](../../scripts/build_web_workbench.py)已对整套部署资源执行这两个上限。
 
 ## P-WEB-2 字体、几何与组字
 
@@ -42,7 +44,7 @@ Headless Chrome 158.0.8127.109（CDP 1.3）通过 `WEB_PROBE_PASS`。编辑夹�
 
 textarea 的两对 `beforeinput/input` 均报告 `insertCompositionText` 和 `isComposing=true`。Chrome 为该路径产生的 `compositionend` 报告 `isTrusted=false`，其余采样均为 `true`。夹具没有分发合成 DOM 事件。此次提交文本和组字文本相同，EditContext 路径验证范围再映射到 `SetMarkedText/UnmarkText`，textarea 路径只取样。
 
-Safari/WebKit、真实前台中文 IME、读屏、下载字体、复杂脚本与多行排版均未实跑。生产还需在 WebKit 验证 Wasm JS String Builtins，定义旧 epoch 的 shape 回收时机，并实测 Canvas 消费和网络资产。NBEX 本轮未测。
+该轮仅覆盖 Chrome 夹具。后续工作台回归已在 WebKit 与 Chromium 覆盖字体切换、模拟组字、触控滚动、多行输入和 NBEX 绘制。正式版 Safari、系统输入法候选窗与读屏操作仍需独立验收。
 
 ## 复跑与门禁
 
@@ -51,4 +53,4 @@ Safari/WebKit、真实前台中文 IME、读屏、下载字体、复杂脚本与
 - `moon test --target wasm-gc -p z23cc/nativebit/examples/web_probe` 输出 `Total tests: 2, passed: 2, failed: 0.`。
 - `python3 scripts/run_web_probe.py` 输出三路传输数据、Chrome 事件记录和 `WEB_PROBE_PASS`。可用 `CHROME_PATH` 指定 Chrome 可执行文件。
 - `python3 scripts/check_core_semantic_purity.py` 输出 `CORE_SEMANTIC_PURITY_PASS`。
-- `python3 bench/run_bench.py --mode ci --skip-native` 输出 `BENCH_CI_GATE_PASS`。重建的 `web_preview.wasm` 为 **97,412 B / 484 defined funcs / 0 imports**，SHA-256 `25fdd4eaaeeda245d571d43cd7fff54a2524982b33ba7c6e2cb07720bc901079`，与独立重建的 `186297b` 产物一致。
+- Wave 0 当时的 `python3 bench/run_bench.py --mode ci --skip-native` 输出 `BENCH_CI_GATE_PASS`。重建的 `web_preview.wasm` 为 **97,412 B / 484 defined funcs / 0 imports**，SHA-256 `25fdd4eaaeeda245d571d43cd7fff54a2524982b33ba7c6e2cb07720bc901079`，与独立重建的 `186297b` 产物一致。

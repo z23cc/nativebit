@@ -1,8 +1,16 @@
-# NativeBit Phase 4 实施规范（多平台后端扩展：W0 协议去平台化、Windows 首发、Apple 共享层、Web/iOS 双门控与 Android Spike，v1 · 五席跨家族辩论终审定稿）
+# NativeBit Phase 4 实施规范与多平台验收
 
-> **基线与评审收敛状态**：承接已完成并合入 `main`（`186297b`，GitHub Actions 全绿）的 **Phase 1（M1.1–M1.6）**、**Phase 2（P2.1–P2.11）** 与 **Phase 3（P3.1–P3.6，含 `Apple M5 Max` 上与 `Electron 35.0.0` 的 `W0–W7` 同机实测对比）**。本规范由 5 席跨模型家族架构师（Claude `opus` / Codex `gpt-6.2-astra` / Antigravity `gemini-4-neon` / Muse `muse-wonder-full-1.0` / Codex `gpt-6.2-sol`）经源码审计、本机实测与点对点交叉质询终审收敛定稿。
->
-> **诚实边界**：文中已在本机或 GitHub CI 实测确认的事实与待 Wave 0 探针验证的假设（§6）严格分离，严禁将未实跑平台或模拟渲染器数据冒充生产真机结论。
+## 验证记录
+
+截至 2026-12-12，[主线 `94f6598`](https://github.com/z23cc/nativebit/commit/94f659879abae63935e86313468a7ba4a8cac326) 已通过下面三次运行。Windows 和 Web 工作台进入人工验收，iOS 仍需签名真机准入，Android 正在为 Phase 5 验证窗口和文本方案。
+
+| 工作流 | 本次触发 | 通过 | 实际覆盖 |
+|---|---|---|---|
+| [check](https://github.com/z23cc/nativebit/actions/runs/48994692913) | 推送到 main | 7/7 | 三系统四后端核心包、macOS 宿主、Windows WARP 探针与 MSVC 验收包、Chrome 工作台、WebKit 和 Chromium 回归 |
+| [phase4-probes](https://github.com/z23cc/nativebit/actions/runs/48994700840) | 手动 | 2/2 | Web 批量桥和字体探针、iOS 双目标构建和 Simulator 直接渲染 |
+| [android-spike](https://github.com/z23cc/nativebit/actions/runs/48994697150) | 手动 | 1/1 | Ubuntu 上构建窗口与文本两个双 ABI APK，未启动模拟器 |
+
+§1–5 说明设计约束和验收要求。§6.1 按迭代保留实测环境与历史数据，其中第 14–16 项记录 Windows 验收包、Android 窗口和引擎优化。发布前尚缺的证据及复测步骤见 [§6.3](#63-下一轮验证顺序)。
 
 ---
 
@@ -17,14 +25,14 @@
    - 保留层（`Scene`、布局缓存、文本缓存、`TextBuffer`）零闭包、零 `&Trait` 对象字段、零用户 `Msg` 泛型、交叉引用只用整数 ID（由 `.mbti` 持续守卫）。
    - 每帧跨语言边界维持单次 `#borrow` 整包提交；禁止引入运行时多态 `PlatformShell` 或热路径 `if platform` 分发，全部宿主能力经编译期静态泛型单态化 + 启动期能力位协商完成。
 3. **`examples/web_preview.wasm` 永久硬锁（永不放宽）**：
-   - 当前终态（`186297b`）：**`97,412 B`**、**`484` 定义函数**、**`0` imports**（`bench/run_bench.py --mode ci` 锁定 `<= 98,200 B`、`<= 484` 定义函数、`0` imports；外层 workflow 锁定 `< 102,400 B`）。
-   - **W0 硬规则**：`engine/` 中 `web_preview` 可达路径的累计增量不得超过 `788 B` 且**严格 `0` 新增函数**（W0 退出门禁要求与改前逐字节一致 `97,412 B`）；凡可能增加可达函数的新能力（如移动端安全区/软键盘/生命周期解码）一律移至 `element/`，绝不通过放宽 `484` 或 `98,200 B` 来交差。
+   - Wave 0 基线 `186297b` 为 97,412 B。引擎优化后，`94f6598` 的预览为 **96,602 B、484 个定义函数、零导入**。`python3 bench/run_bench.py --mode ci --skip-native` 要求不超过 98,200 B、484 个定义函数且零导入。外层工作流另检验体积小于 102,400 B。
+   - **W0 验收条件**以改造前的 97,412 B 为参照。该轮仅余 788 B 空间，退出时要求逐字节不变。移动端和 Web 特有逻辑应放在预览不可达的代码路径，后续优化沿用同一组 CI 上限。
    - **Web 生产宿主必须双产物双预算**：`examples/web_preview` 永久冻结为 `<100KB` DCE 看门狗；生产 Web 宿主另建独立包 `platform/web/` 与 `examples/web_workbench/` 并单独核算冷下载总预算。
 4. **v1 线协议向后兼容 + 启动期版本握手**：
    - 冻结 `NBFP v1`（64B Header + 32B Cmd + 64B Quad）、`NBEX v1`（32B Header + 48B Entry）、`NBMN v1`、`NBDG v1`、`NBAX v1`（32B Header + 72B Record）及 16B `NbEventHeader` / 24B `NbDispatchEntry` 的既有字节布局；Y 轴翻转留各后端着色器（HLSL/WGSL/GLSL）。
    - 为补齐 16B 事件环与 24B 调度账本缺失的协议版本标识，新增一次性启动握手 `nb_host_protocol_versions(out)`，不改逐条帧/事件字节格式。
 5. **非阻塞步进入口与单一权威几何快照**：
-   - 纯包侧以静态泛型非阻塞 **`HostSession::step(batch, now_ns) -> (FrameDemand, max_ack_serial)`** 作为全平台统一入口：桌面宿主（macOS / Windows）在各平台 ~25–50 行 `executable` 叶子包保留 `poll/wait` 循环并在同步调用栈外执行 `ack_barrier`；事件驱动宿主（iOS `UIApplicationMain`/`CADisplayLink`、Web `requestAnimationFrame`）在系统回调中直接推入 `step()`。
+   - 纯包提供非阻塞的 [`@element.step_window`](../element/host_command.mbt)。Windows 工作台用它驱动单窗。事件循环、系统回调和屏障确认留在宿主。macOS 多窗、Web 和移动探针各自安排调度。
    - 所有同步 OS 查询（Win32 `WndProc`/TSF/UIA、`UITextInput`、Web ARIA）一律只读已提交镜像，变更只入队禁止同步重入；`Retry` 帧绝不提前发布候选几何。
 
 ### 1.2 核心源头架构裁决表
@@ -65,16 +73,16 @@
 
 > **时间盒与范围**：建议上限 **5 个工作日**，**不交付任何新宿主产品**；目标是为全平台清除隐性 macOS 耦合，并用真实工具链与离屏探针消除高风险未知数。
 
-### 2.1 P4.0a — 纯包语义去 macOS 化与统一 `HostSession::step()` 入口
+### 2.1 P4.0a — 纯包语义去 macOS 化与单窗入口
 
 1. **NB 虚拟键表 v1（0 B / 0 函数实证方案）**：
-   - 将当前散落在 `engine/focus_scope.mbt:237-316`、`engine/runtime.mbt:321`、`element/runtime.mbt:2487,2848-2945` 的裸数字（`36/48/51/53/76/96..126` 等）正式定名为 `@engine.vk_*` 常量并镜像至 `nb_wire.h`（**只定名、不改数值**，本轮已在临时 worktree 实测对 `web_preview.wasm` 为 **`+0 B / +0 函数`**）。各平台宿主在入环边界做 O(1) 映射（Windows `VK_*`、iOS `UIKeyboardHIDUsage`、Web `KeyboardEvent.code`）。
+   - 纯包采用 `@engine.vk_*` 常量，对应值镜像至 [nb_wire.h](../platform/common/nb_wire.h)。宿主负责把物理键映射为统一键值。Wave 0 保持键值不变，预览器体积和函数数目均未增加。
 2. **主修饰键与菜单角色去 macOS 化**：
-   - 移除 `element/runtime.mbt:2795-2798` 对 `mod_meta` 的硬编码，改为依据宿主声明的 `primary_mod` 匹配标准编辑快捷键（`A/C/X/V/Z`）；移除 `element/menu.mbt:29-44,200-201,369,530` 对 System 快捷键必为 `Cmd` 与 macOS 专属 `AppHide` 的强约束（菜单系统角色按平台能力声明）。
-   - 合并重复声明的 `CursorKind`（`element/host_port.mbt:3` 与 `platform/macos/host.mbt:452`），保留纯包单源定义。
-3. **统一非阻塞入口 `HostSession::step()` 与共享工作台逻辑**：
-   - 将 `DispatchBatch` / `DispatchItem` 从 `platform/macos/host.mbt` 下沉为 `element/` 纯数据类型（零 FFI），`element/` 暴露静态泛型非阻塞 `HostSession::step(batch, now_ns) -> (FrameDemand, max_ack_serial)`（零虚表、兼容拉取泵与 OS 回调推入；`ack_barrier` 始终在同步调用栈之外执行）。
-   - 将 `examples/workbench/main.mbt` 中的纯业务逻辑（`WorkbenchState` / `WorkbenchMsg` / `view` / `update` / 13 条确定性脚本）拆入纯 MoonBit 包 `examples/workbench_app/`（四目标可编，含 `wasm-gc`）；`examples/workbench` 收缩为约 50 行的 macOS 叶子可执行包。
+   - `element/` 依据宿主声明的 `primary_mod` 匹配标准编辑快捷键（`A/C/X/V/Z`），系统菜单角色由平台能力决定。
+   - `CursorKind` 在纯包中统一定义，各宿主复用。
+3. **非阻塞入口 `step_window` 与共享工作台逻辑**
+   - `DispatchBatch` 和 `DispatchItem` 是 `element/` 中的纯数据类型。`step_window` 接收运行时、窗口 ID、批次、时间及宿主端口，返回 `FrameDemand`，其中包含 `needs_frame`、`max_ack_serial` 和可选的 `submitted`。`render_due=false` 时仍处理事件，跳过该次绘制。
+   - [共享工作台](../examples/workbench_app/) 提供 `WorkbenchState`、`WorkbenchMsg`、`workbench_view`、`workbench_update` 与脚本，四个后端均可编译。窗口和系统集成留在各平台的可执行包。
 4. **移动端/Web 扩展预备通道（`web_preview` 0 B）**：
    - 在 `element/host_command.mbt`（经 `NB_DISPATCH_CHAN_HOST_CMD`）预留三类扩展命令并**强制携带与 `ViewportChanged`/`drag_rects` 同源的单调 `metrics_gen`**：`SafeAreaInsetsChanged(win_id, metrics_gen, top, right, bottom, left)`、`KeyboardFrameChanged(win_id, metrics_gen, x, y, w, h, anim_ms, visible)`、`AppLifecycleChanged(Active | Inactive | Background | MemoryPressure)`。因仅在 `element/` 解码，对 `web_preview.wasm` 严格 **0 B / 0 函数**。
    - 触屏防粘滞 `:hover` 统一采用 0 B 约定：触屏宿主在 `Up`/`Cancel` 同一事件组内紧跟补发 `Move(-1.0, -1.0)` 同帧清 hover（仅当后续真机探针暴露冲突或正式立项 Apple Pencil 悬停时再启用空闲位编码 `PointerKind`）。
@@ -95,7 +103,7 @@
 1. **Windows 工具链与 WARP 探针（W-P1，阻塞 Wave 1）**：
    - 在 GitHub `windows-latest` 实跑最小 MoonBit `native` 程序链接 MSVC `cl.exe` 编译的 `extern "C"` COFF `.lib`（核实 CRT、64 位返回、链接标志；若 MSVC 阻断则用同 ABI `clang-cl` 复验）。
    - 用无 HWND D3D11 WARP 离屏渲染目标读取已知 NBFP v1 样张，断言精确 sRGB 像素与圆角/阴影容差。
-   - 查明当前 `windows-latest` `moon test --target native` 日志中 `146 passed / 3 unsupported` 的具体用例与实际 C 编译器。
+   - 三系统核心包验证会分别报告通过、失败和不支持的用例。见 §6.1 第 3 项。
 2. **Web 两项硬探针（Web-P1，仅 2 项硬卡，不阻塞 Wave 1）**：
    - **批量传包桥 PoC**：在 100k 列表滚动包长下对比“甲案：`wasm-gc` 批量导出读取”与“乙案：线性内存 `--target wasm` 视图”（已知原样 `web_preview` 编 `--target wasm` 得 `118,139 B` 但无 memory 导出，须实证），测定每帧跨界次数与拷贝耗时。
    - **字体/几何同代夹具**：验证首帧就绪回退字体同步排版 + `FontFaceSet.loadingdone` 触发单次 `font_epoch` bump 走 `NeedReshape` + `Accepted` 一次性切换几何/命中/ARIA（组字期延后至 `UnmarkText` 后）。
@@ -171,7 +179,7 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
 
 - **准入门禁（三证缺一不可）**：(1) 基于纯 C 标量 UTF + `env.c` `SecRandomCopyBytes` 适配，跑通 **device + simulator 双 slice** 最小 UIKit Xcode App 真实链接（同时登记 `moon` 固定版本与本地补丁淘汰责任人，待上游官方 iOS slice 发布后移除）；(2) 在选定 CI runner 上验证 Simulator 稳定启动（并明确 `MTLCreateSystemDefaultDevice()` 在虚拟化环境是否可用）；(3) 真机前置探针验证 `UITextInput` 滚动期中文组字不断连与 `CADisplayLink` 120Hz 生效。
 - **薄 UIKit 壳层（约 1,800–2,400 行，复用 `platform/apple/native/` ~5,250 行）**：
-  - `UIWindowScene` + `CAMetalLayer`-backed `UIView` + `CADisplayLink`（推入 `HostSession::step()`，静止 0 提交，iPhone Pro `Info.plist` 声明 `CADisableMinimumFrameDurationOnPhone = YES`，发布包支持预编译 `.metallib`）。
+  - `UIWindowScene` + `CAMetalLayer`-backed `UIView` + `CADisplayLink`（计划接入 `step_window`，静止 0 提交，iPhone Pro `Info.plist` 声明 `CADisableMinimumFrameDurationOnPhone = YES`，发布包支持预编译 `.metallib`）。
   - 自绘 `UIView` 直接实现 `UITextInput`（严禁偷懒套隐藏 `UITextField`），以宿主 UTF-16 镜像 + `edit_seq` 双通道围栏服务同步 `textInRange:`/`tokenizer` 查询，软键盘回调走既有 `key_code_synthetic_ime = 0xFFFFFFFFU` + `key_flag_synthetic_ime_only = 2U`。
   - 触屏滚动由宿主识别 touch-slop + 原生衰减参数，越阈值发 `Pointer(Cancel)` + 标准 `Scroll(precise=true)`；抬手/取消同组补发 `Move(-1,-1)` 零粘滞 hover；安全区/软键盘/前后台/内存压力经 `HostCommand`（带 `metrics_gen`）下发，`MemoryPressure` 主动驱逐未 pin 图集页。
   - `UIAccessibilityContainer` 直接读取 `nb_apple_ax_store.m` 的 72B `NBAX v1` 快照，VoiceOver 动作走既有零重入账本。
@@ -179,12 +187,11 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
 
 ### 4.3 P4.5 — Android Phase 4 有界 Spike（生产交付明确延后 Phase 5）
 
-- **定位**：五席全票决定 Android 不进 Phase 4 生产主线，仅执行时间盒技术 Spike（不阻塞任何 PR CI，以 `workflow_dispatch` 触发），为 Phase 5 提供立项裁决数据。
-- **选型方向**：
-  - 渲染：评估**薄原生 Vulkan 1.1**（拒绝 `wgpu`，避免引入 Rust 工具链与数 MB 体积膨胀）。
-  - 宿主壳：评估标准 **`Activity` + `SurfaceView` + `Choreographer` + `View.onCreateInputConnection`**（拒绝 `GameActivity`，规避独立 native 线程在 CJK `InputConnection` 与 TalkBack 上的历史顽疾）。
-  - 文本：Android NDK 无原生段落排版 API，Spike 必须真机实测对比 **路线 A（JNI `android.text.StaticLayout` + 位图入 Vulkan 图集，零三方体积）** 与 **路线 B（HarfBuzz + FreeType + BiDi + `ASystemFontIterator`）** 的帧耗时、GC 抖动与 APK 体积。
-- **Spike 产出物**：可复跑的 NDK `arm64-v8a`/`x86_64` JNI `.so` + Gradle APK 验证记录，以及含最低 API、包体、首帧/滚动耗时与文本方案 Go/No-Go 结论的裁决文档。
+Android 分成两个独立 APK，使用 NDK 和 Android SDK 命令行工具直接构建。两者都覆盖 `arm64-v8a` 与 `x86_64`。CI 从 [runtime_patch.json](../platform/android_spike/runtime_patch.json) 读取 NDK 版本，窗口探针还校验 MoonBit 版本与运行时源文件哈希。
+
+- [窗口与渲染](probes/p45-android-vulkan-spike-report.md) 使用 API 28、`Activity`、`SurfaceView` 和 Vulkan 1.1。已验证离屏参考像素、交换链呈现、旋转和前后台恢复。窗口路径绘制矩形与裁剪，跳过 `DrawShape`。
+- [文本](probes/p45-android-text-route-report.md) 使用 API 26，优先验证 `StaticLayout`、Canvas 与批量 JNI。Android 14 模拟器已测编辑重排、命中和像素搬运。HarfBuzz/FreeType 方案只评估了字体访问和格式限制，仍缺两套完整实现的真机对照。
+- Phase 5 准入仍需实体 GPU 和输入、无障碍证据。当前两套探针还没有把文字图集上传与窗口呈现接通。
 
 ---
 
@@ -192,11 +199,11 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
 
 | 波次 | 范围 | 必达硬退出门禁 | 独立止损 / 顺延规则 |
 |---|---|---|---|
-| **Wave 0 (P4.0)** | 纯包去 macOS 化 + 三层头 + 版本握手 + `HostSession::step()` + `workbench_app` + 5 天三线探针 | `web_preview.wasm` **逐字节不变（97,412 B / 484 / 0）**；macOS 13/13 `--script` 逐字节一致；`core-semantic-purity` & `wire-abi-parity` 绿灯；`workbench_app` 四目标可编；Windows `windows-latest` 两次复跑 WARP 样张 | Web/iOS 探针超期未达标自动顺延、不阻塞 W1；Windows 若 MSVC 失败先验 `clang-cl`，仍阻断则停在探针重排 |
+| **Wave 0 (P4.0)** | 纯包去 macOS 化 + 三层头 + 版本握手 + `step_window` + `workbench_app` + 5 天三线探针 | `web_preview.wasm` **逐字节不变（97,412 B / 484 / 0）**；macOS 13/13 `--script` 逐字节一致；`core-semantic-purity` & `wire-abi-parity` 绿灯；`workbench_app` 四目标可编；Windows `windows-latest` 两次复跑 WARP 样张 | Web/iOS 探针超期未达标自动顺延、不阻塞 W1；Windows 若 MSVC 失败先验 `clang-cl`，仍阻断则停在探针重排 |
 | **Wave 1 (P4.1–P4.2)** | **Windows x64 单窗旗舰工作台** + **Apple `platform/apple/native/` 共享抽离** | CI 已通过 `windows-host` 和 Apple 共享层检查。发布前待验收双屏混合 DPI、最小第二 HWND 焦点切换、微软拼音、Narrator、DXGI 呈现及同机 Electron 对照 | W1 严守单窗（`multiWindow=false`），物理双工作台延后 W1.5 |
 | **Wave 2/3 · A (P4.3)** | **生产 Web 宿主**（`platform/web/` + `examples/web_workbench/`） | CI 已通过 Chromium E2E、独立冷下载门禁与 `web_preview` 检查。固定版本双浏览器桌面测试已通过 CI。待验正式版 Safari、前台真实 CJK IME（`discard_ime=0`）与读屏签字 | 双浏览器 CI 与人工验收完成前维持实验状态 |
 | **Wave 2/3 · B (P4.4)** | **iOS / iPadOS 单窗宿主**（`platform/ios/`） | 双 slice Xcode App + 固定 runner Simulator + 真机（10s 0 提交、后台切回 100 次并发 Surface 0 崩、滚动拼音不断连、0 粘滞 hover、`MemoryPressure` 回收、VoiceOver） | 三项准入证据缺一不可；明确 `env.c` 补丁版本锁与上游淘汰归属 |
-| **Spike (P4.5)** | **Android 有界 Spike**（生产移 Phase 5） | 产出含最低 API、APK 体积、Vulkan 离屏首帧与 `StaticLayout` vs HarfBuzz/FreeType 真机数据的 Go/No-Go 报告 | 不进 PR CI；未具备稳定 APK 链、真机与维护归属前不立生产波 |
+| **Spike (P4.5)** | **Android 窗口与文本探针** | 已有双 ABI 构建、离屏与窗口模拟器结果和系统文本路线实测。实体机对照仍缺 | 仅手动触发构建。真机证据与维护归属明确后再决定生产立项 |
 
 ---
 
@@ -213,7 +220,7 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
    - `scripts/check_apple_shared_purity.py --build-iossim` 持续通过（7 文件 0 AppKit，`arm64-apple-ios17.0-simulator -fobjc-arc -Werror` 0 告警）；`scripts/build_macos_host.sh --run-tests` 82/27/13 项 ObjC 回归、34/34 `MTL_DEBUG_LAYER=1` 测试与可重现 `.app` 打包全绿。（`nb_apple_ax_store.m` 顺延至 iOS 无障碍切片。）
 3. **P-WIN-1 & P-WIN-2（已实证 Go，commit `526a1a5` + `4945867`，GitHub `windows-latest` Run `48810295799` / Job `150071575588` & Run `48821558750` / Job `150111489040`）**：
    - 确认 `windows-latest` 实跑工具链为 **`MSVC 14.52.37025 (x64 cl.exe)` + `Windows SDK 10.0.26100.0` + `moon 0.1.20261207`**；`cl.exe /W4 /WX /std:c++17 /MT` 静态 `.lib` 与 MoonBit native COFF 产物直接混链通过，高位 `u64=fedcba9876543210` 往返通过。
-   - 历史 `core-check (windows-latest)` 的 3 项 `unsupported` 已定位为 `element/element_test.mbt:114/121/127` 三个 `panic test`（MoonBit native 后端行为，非平台缺陷）。
+   - `94f6598` 的三系统 Debug 与 Release 测试结果一致。每次 wasm、wasm-gc、js 各通过 156 项。native 通过 153 项，另有 [3 项 panic 测试](../element/element_test.mbt) 标记为 `unsupported`，覆盖已封存节点的修改和自引用。
    - 无 `HWND` D3D11 Feature Level `11_0` WARP 离屏渲染 `NBFP v1` 样张（`160×120`）9 处参考像素 **0 LSB 偏差**，两轮独立构建运行 76,800 B RGBA 逐字节一致（`fnv1a64=5d0653d7dec553f4`）。
 4. **P-WEB-1 & P-WEB-2 Chromium 部分（已实证 Go，commit `c96d39e` + `801c14d`，本机 M5 Max + GitHub `ubuntu-latest` Run `48821558544` / Job `150111487232`，详见 `docs/probes/p40c-web-probe-report.md`）**：
    - 真实 `workbench_app` 100k `VirtualList` 1,000 帧对比拍板 **甲案 `wasm-gc` UTF-16 批量桥（`use-js-builtin-string`）**：1 次跨界/帧、`444,500 B / 160,701 B gzip`（比乙案 `--target wasm` 线性视图省 **82,977 B gzip** 且无 `memory.grow` 视图脱离风险；乙案实测发生 2 次脱离）、0 JS 宿主导入，每帧取包 p95 本机 `16.7–18.6 µs`、`ubuntu-latest` `44.95 µs`。
@@ -224,7 +231,7 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
 6. **P-AND-1（P4.5 Android 有界 Spike，模拟器实证 Go — 详见 `docs/probes/p45-android-vulkan-spike-report.md` 与 `docs/probes/p45-android-text-route-report.md`）**：
    - **最低 API 与零补丁实证**：NDK `27.2.12479018` 在 **API 28** 下原样零补丁、0 告警编译 MoonBit 生成 C + 全部 4 个 runtime 源文件（`runtime.c`/`utf.c`/`backtrace.c`/`env.c`，SHA-256 锁定）；API 26 因 `getentropy` 缺失编译失败。双 ABI `.so` 满足 16 KB 页对齐（`LOAD align 0x4000`）、0 `libc++_shared`、仅 7 导出符号；含真实 `workbench_app` + 薄 Vulkan 1.1（`glslc` SPIR-V）的双 ABI Debug APK 仅 **`893 KB`**（单 ABI 约 445 KB）。
    - **薄 Vulkan 1.1 离屏实跑（`aosp-sandbox-34` Android 14 `arm64-v8a` / SwiftShader Vulkan 1.3）**：`160×120` 样张 9 处参考像素与 Windows WARP / macOS Metal **全部 0 LSB 偏差**（CLI/APK 一致 `fnv1a64=64ad9c79742a5217`），`moonbit_init` `0.007–0.010 ms`，真实 `WorkbenchApp`（100k 行 `2160×1440`）两帧跑通，`SpikeActivity`（`Activity`+`SurfaceView`+`Choreographer`+`InputConnection`）30 帧与自测后存活通过。
-   - **文本选型裁决（路线 A + 批量 JNI 胜出，路线 B 暂缓）**：实跑确认 Android 14 主 `/system/fonts/NotoColorEmoji.ttf`（2.77 MB）为 **COLRv1**（纯 FreeType 无法独立绘制）且 NDK `ASystemFontIterator`/`AFontMatcher` 需 API 29+；路线 A（`StaticLayout` + `Canvas` + 复用 `DirectByteBuffer` 批量度量 + `AndroidBitmap_lockPixels` 零拷贝 R8/BGRA8）在 100 段落首次 shape p50 `256 µs` / p95 `608 µs`，1,200 次交互编辑重排 **0 次 ART GC**、p95 均 `< 0.66 ms`，356/356 caret 精确命中、0 代理对撕裂，独立 JNI 桥仅 2.4 KB 压缩体积。
+   - **文本选型（优先验证路线 A + 批量 JNI，路线 B 暂缓）**。实跑确认 Android 14 主 `/system/fonts/NotoColorEmoji.ttf`（2.77 MB）为 **COLRv1**（纯 FreeType 无法独立绘制）且 NDK `ASystemFontIterator`/`AFontMatcher` 需 API 29+；路线 A（`StaticLayout` + `Canvas` + 复用 `DirectByteBuffer` 批量度量 + `AndroidBitmap_lockPixels` 零拷贝 R8/BGRA8）在 100 段落首次 shape p50 `256 µs` / p95 `608 µs`，1,200 次交互编辑重排 **0 次 ART GC**、p95 均 `< 0.66 ms`，356/356 caret 精确命中、0 代理对撕裂，独立 JNI 桥仅 2.4 KB 压缩体积。
 7. **P4.1 Windows x64 单窗工作台（`85270f6`）**
    - `windows-latest` 上以 MSVC 14.52.37025、Windows SDK 10.0.26100.0 和 `/W4 /WX` 通过原生宿主与 C++ 测试构建。D3D11/DirectWrite 和 Win32/TSF/UIA 两套无头测试通过，覆盖 WARP 9 点像素、透明边、三槽表面饥饿、设备丢失重建、DirectWrite cluster/命中、双逻辑窗焦点屏障、负屏幕坐标与 150% DPI 下 `Retry` 保留旧 `Accepted` 几何，以及空闲 0 tick。
    - `workbench_win.exe --ci-smoke` 在 WARP 离屏提交 2 帧，`Ctrl+C` 复制 `NativeBit`，`Win+C` 无复制动作。14 条 `--script` 全部通过，`builtin` 双跑逐字节一致（155 B）。[GitHub Actions 48846489660（6/6）](https://github.com/z23cc/nativebit/actions/runs/48846489660/job/150200197568)
@@ -256,15 +263,17 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
     - iOS 工作台探针改为直接向 `CAMetalDrawable` 提交，离屏读回仅供自测。Xcode 27.2 的两套构建、Mac Catalyst 直接提交及 [Simulator UIKit 路径](https://github.com/z23cc/nativebit/actions/runs/48951411555/job/150559295223) 均通过。[证据与边界](probes/p40c-ios-probe-report.md#6-直接渲染探针与未验证项)
 
 14. **Windows x64 验收包与同机基准**
-    - `python scripts/build_windows_host.py --package` 打包单窗工作台、验焦夹具、DXGI 采集、[同机对照脚本](../scripts/windows_acceptance.py) 和 Electron 35 示例源码。Windows CI 配置为解压后用 WARP 执行缩短的滚动与编辑检查，禁止输出计时记录。本机用 Zig 0.17.1 和系统分配器将 MoonBit 工作台及 6 个 C++ 宿主模块交叉链接为 Windows x64 PE，另行链接验焦夹具。新增流程仍待 Windows 上的 MSVC 构建和实跑。
+    - `f6dbbf9` 新增验收包。[主线 Windows CI](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030969) 使用 MSVC 构建并运行了两个 C++ 测试套件、WARP 两帧冒烟和 14 条脚本回放。随后解压 `NativeBit-windows-x64-acceptance.zip`，对包内工作台执行 `--bench-smoke` 并得到 `WIN_BENCH_SMOKE_PASS`。这只检查滚动与编辑进度，不采集硬件计时。
     - [验收说明](windows-acceptance.md) 列出 W0 启动、W2 滚动和 W5 输入的样本要求及计时终点。仅实际 5120 × 2880 像素、200% 缩放的 W5 可标记 5K。NativeBit 的帧调用和 Electron 的 rAF 终点不同，不推导 GPU 耗时或屏幕显示延迟。
 
 15. **Android 窗口呈现与 Phase 5 准入**
-    - [Android 14 与 16 模拟器](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) 各通过 10 轮旋转、回到桌面、Surface 销毁和恢复。每次按实际像素尺寸生成两帧工作台，确认 `vkQueuePresentKHR` 返回成功或次优状态，并由 `PixelCopy` 取样。当前仅绘制矩形与裁剪，使用 llvmpipe 软件 Vulkan。
+    - `94f6598` 让 [Android CI](../.github/workflows/android_spike.yml) 从锁文件读取 `ndk_version`，在两次构建前统一设置 `ANDROID_NDK_HOME`。窗口与文本调试 APK 分别为 901,485 B 和 193,070 B。
+    - `7890a3a` 对应的本地 [Android 14 与 16 模拟器](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) 各通过 10 轮旋转、回到桌面、Surface 销毁和恢复。每次按实际像素尺寸生成两帧工作台，确认 `vkQueuePresentKHR` 返回成功或次优状态，并由 `PixelCopy` 取样。当前仅绘制矩形与裁剪，使用 llvmpipe 软件 Vulkan。
     - 运行 `python3 scripts/build_android_spike.py --run-emu --serial <设备序列号> --lifecycle 10`。同一进程和 Activity 内逐次确认窗口代数推进，旋转后取样变化，恢复后同尺寸取样一致。实体 GPU 门禁仍开放。
 
 16. **MoonBit 引擎更新与绘制指令编码**
-    - 在 Apple M5 Max、macOS 27.0.1、MoonBit `0.1.20261207` 上，将同一份 [128 行基准](../engine/frame_bench_test.mbt) 分别编译到 `d166935` 与优化版。运行 `moon bench --target native --release engine/frame_bench_test.mbt` 可复测当前版本。两版交替先后顺序，各运行五轮，取各轮均值的中位数。
+    - 在 Apple M5 Max、macOS 27.0.1、MoonBit `0.1.20261207` 上，将同一份 [128 行基准](../engine/frame_bench_test.mbt) 分别编译到 `d166935` 与 `1fd6a37`。运行 `moon bench --target native --release engine/frame_bench_test.mbt` 可复测当前版本。两版交替先后顺序，各运行五轮，取各轮均值的中位数。
+    - [场景更新](../engine/frame_arena.mbt) 先匹配同序前缀，出现差异后才为后缀建立查找表。[指令编码](../engine/packet.mbt) 复用相交后的裁剪边界，矩形批次共用透明度处理。
     - 子节点顺序不变时，场景更新从 24.74 µs 降至 14.88 µs。窗口每次平移一行时，从 25.34 µs 降至 17.85 µs。128 个可见矩形的 NBFP 编码从 9.22 µs 降至 6.79 µs。计时不含视图构造、布局、宿主提交或 GPU 渲染。
     - 对同一组点击、滚动、键盘、窗口尺寸与缩放变化，Web 预览前后 600 帧 NBFP 输出逐字节一致。预览从 97,412 B 降至 96,602 B，仍为 484 个定义函数、零导入。Web 工作台生产资源共 528,944 B，gzip 后 188,264 B。
 
@@ -306,3 +315,4 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
 2. **Windows 双屏**。使用[验收包](windows-acceptance.md)中的脚本，或在源码目录的 x64 VS 开发者终端运行 `python scripts/build_windows_host.py --focus-probe`。在 100% 与 150% 屏幕间拖动工作台，切焦后核对 `workbench_dpi` 和 `edit_dpi`（96 / 144，其中 0 表示未找到窗口）。工作台输入 K1，切换至独立编辑框输入 K2，再切回，核对两处内容无串写。用微软拼音重复并检查候选框、翻页、组字期间滚动。需人工记录结果，关闭两个窗口即可结束。另测 Narrator 和同机 W0/W2/W5。
    - **单屏呈现**。另在单屏环境运行 `python scripts/build_windows_host.py --present-probe`，连续滚动、打字后关窗。检查 `_build/windows/dxgi-*.log` 中每帧的 HRESULT、最近提交编号、呈现计数、刷新计数与 QPC。脚本拒绝 WARP，只有设备代数和窗口指标代数均稳定、查询成功且正计数继续增长才记录为有效进展。日志用于确认采集链路，不能据此推算单帧延迟。[微软文档](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-getframestatistics) 指出多显示器场景统计可能不可靠，因此与双屏验焦分开。
 3. **iOS 真机准入**。构建脚本生成的设备包仅有临时签名，需使用匹配的开发签名和描述文件安装。在支持 120 Hz 的设备进入 `IME / Hz`，点首行输入拼音，保留候选窗并向上快速滑动。对照候选窗和最终选词，记录 `IOS_INPUT_PROBE` 的滚动距离、组字状态、平均回调频率及短间隔数。`absent at start`、无位移或无有效间隔的样本不能作为通过证据。该页面只建立系统 `UITextView` 基线，后续自绘 `UIView<UITextInput>` 仍需独立复测。
+4. **Android 实体 GPU**。按[窗口探针步骤](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)在 Adreno 和 Mali 设备各运行 10 轮。每台设备单独保存 `_build/android_spike/emu_summary.json`、系统版本和 GPU 型号。核对旋转及前后台的采样和会话。另行采集 GPU 耗时，接入[文字图集](probes/p45-android-text-route-report.md)后再验收中文输入与 TalkBack。

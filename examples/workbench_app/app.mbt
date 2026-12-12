@@ -1080,13 +1080,25 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
   let bar_h = workbench_titlebar_h(state)
   let body_pad : Float = 12.0
   let body_h = wb_max_f(0.0, win_h - bar_h - body_pad * 2.0)
+  let compact = win_w < 640.0
+  let pane_gap : Float = 12.0
+  let left_h = if compact {
+    wb_min_f(body_h * 0.4, wb_max_f(0.0, body_h - pane_gap - 240.0))
+  } else {
+    body_h
+  }
+  let right_h = if compact {
+    wb_max_f(0.0, body_h - pane_gap - left_h)
+  } else {
+    body_h
+  }
   let left_hdr_h : Float = if state.var_vl_mode { 64.0 } else { 34.0 }
   let left_gap : Float = 8.0
   let left_pad : Float = 10.0
   let left_border : Float = 1.0
   let list_h = wb_max_f(
     0.0,
-    body_h - left_hdr_h - left_gap - (left_pad + left_border) * 2.0,
+    left_h - left_hdr_h - left_gap - (left_pad + left_border) * 2.0,
   )
 
   let bg_root = theme.bg_surface
@@ -1156,8 +1168,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
   }
 
   // Fused titlebar: traffic-light spacer | draggable title spacer | roving interactive toolbar
-  let titlebar_actions = @base.roving_horizontal(
-    @element.div()
+  let actions = @element.div()
     .key_str("wb-titlebar-actions")
     .row()
     .h(Pct(100.0))
@@ -1171,6 +1182,23 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
     .child(
       mk_btn_s("wb-btn-palette", palette_key, OpenPalette, state.palette.open),
     )
+  let actions = if compact {
+    actions.child_opt(
+      if state.surface_demo_mode {
+        Some(
+          mk_btn_s(
+            "wb-btn-surface-demo",
+            "退出演示",
+            ToggleSurfaceDemo,
+            true,
+          ),
+        )
+      } else {
+        None
+      },
+    )
+  } else {
+    actions
     .child(
       mk_btn_s(
         "wb-btn-stream",
@@ -1209,7 +1237,9 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
         state.surface_demo_mode,
       ),
     )
-    .child(mk_btn_s("wb-btn-theme", "主题", ToggleTheme, !state.dark)),
+  }
+  let titlebar_actions = @base.roving_horizontal(
+    actions.child(mk_btn_s("wb-btn-theme", "主题", ToggleTheme, !state.dark)),
   )
 
   let titlebar = @element.div()
@@ -1247,7 +1277,9 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
       )
       .child(
         @element.text(
-          if state.var_vl_mode {
+          if win_w < 900.0 {
+            "NativeBit Workbench"
+          } else if state.var_vl_mode {
             let mode_s = match state.var_vl_anchor_mode {
               TopAnchor => "Top"
               BottomAnchor => "Bottom"
@@ -1264,9 +1296,14 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
     )
     .child(titlebar_actions)
 
-  let left_w = wb_max_f(280.0, (win_w - body_pad * 2.0 - 12.0) * (0.48 : Float))
+  let inner_w = wb_max_f(0.0, win_w - body_pad * 2.0)
+  let left_w = if compact {
+    inner_w
+  } else {
+    wb_max_f(280.0, (inner_w - pane_gap) * (0.48 : Float))
+  }
   let left_inner_w = wb_max_f(100.0, left_w - (left_pad + left_border) * 2.0)
-  let right_w = wb_max_f(220.0, win_w - body_pad * 2.0 - 12.0 - left_w)
+  let right_w = if compact { inner_w } else { inner_w - pane_gap - left_w }
   let right_card_inner_w = wb_max_f(180.0, right_w - 22.0)
 
   // Left pane: 100,000-row fixed-row-height VirtualList via pure `base::virtual_list_view`
@@ -1437,7 +1474,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
     @element.div()
     .key_str("wb-left-pane")
     .w_pt(left_w)
-    .h_pt(body_h)
+    .h_pt(left_h)
     .flex_shrink(0.0)
     .padding(left_pad)
     .gap(left_gap)
@@ -1507,7 +1544,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
     @element.div()
     .key_str("wb-left-pane")
     .w_pt(left_w)
-    .h_pt(body_h)
+    .h_pt(left_h)
     .flex_shrink(0.0)
     .padding(left_pad)
     .gap(left_gap)
@@ -1623,7 +1660,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
     @element.div()
     .key_str("wb-right-pane")
     .flex_grow(1.0)
-    .h_pt(body_h)
+    .h_pt(right_h)
     .padding(12.0)
     .gap(10.0)
     .radius(12.0)
@@ -1792,7 +1829,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
     @element.div()
     .key_str("wb-right-pane")
     .flex_grow(1.0)
-    .h_pt(body_h)
+    .h_pt(right_h)
     .gap(10.0)
     .overflow(Clip)
     .child(
@@ -1831,7 +1868,11 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
       .border(1.0, border_c)
       .child(
         @element.text(
-          "多行中文 IME 编辑器 · 组字中触控板滚动不断连 · 流运行期零位移",
+          if right_card_inner_w < 360.0 {
+            "多行中文 IME 编辑器 · 组字时可滚动"
+          } else {
+            "多行中文 IME 编辑器 · 组字中触控板滚动不断连 · 流运行期零位移"
+          },
           size_pt=11.5,
           color=text_muted,
           wrap=false,
@@ -1852,6 +1893,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
             on_edit_op=fn(es, op) { EditEditorOp(es, op) },
           )
           .key(wb_editor_key)
+          .ax_label("多行中文 IME 编辑器")
           .w(Pct(100.0))
           .flex_grow(1.0)
           .padding(8.0)
@@ -1864,55 +1906,64 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
         ),
       ),
     )
-    .child(
-      // Fixed-height Clip stream status card strictly BELOW both editors so live stream ticks
-      // NEVER shift TextInput geometry or bounce the Chinese IME candidate window.
-      @element.div()
-      .key_str("wb-stream-card")
-      .w(Pct(100.0))
-      .h_pt(126.0)
-      .flex_shrink(0.0)
-      .padding(10.0)
-      .gap(6.0)
-      .radius(12.0)
-      .clip_rounded()
-      .bg(bg_panel)
-      .border(1.0, border_c)
-      .child(
-        @element.text(
-          "StreamGate · Replace: \{state.replace_status} (#\{state.replace_count}) · Append: epoch \{state.append_epoch} · batches \{state.append_batches} · chars \{state.append_total_chars}",
-          size_pt=11.5,
-          color=text_primary,
-          wrap=false,
+    .child_opt(
+      if compact || body_h < 390.0 {
+        None
+      } else {
+        // Fixed-height Clip stream status card strictly BELOW both editors so live stream ticks
+        // NEVER shift TextInput geometry or bounce the Chinese IME candidate window.
+        Some(
+          @element.div()
+          .key_str("wb-stream-card")
+          .w(Pct(100.0))
+          .h_pt(126.0)
+          .flex_shrink(0.0)
+          .padding(10.0)
+          .gap(6.0)
+          .radius(12.0)
+          .clip_rounded()
+          .bg(bg_panel)
+          .border(1.0, border_c)
+          .child(
+            @element.text(
+              "StreamGate · Replace: \{state.replace_status} (#\{state.replace_count}) · Append: epoch \{state.append_epoch} · batches \{state.append_batches} · chars \{state.append_total_chars}",
+              size_pt=11.5,
+              color=text_primary,
+              wrap=false,
+            )
+            .key_str("wb-stream-header")
+            .flex_shrink(0.0)
+            .overflow(Clip),
+          )
+          .child(
+            @element.text(
+              state.append_log,
+              size_pt=11.5,
+              color=text_muted,
+              wrap=true,
+            )
+            .key_str("wb-stream-body")
+            .flex_grow(1.0)
+            .overflow(Clip),
+          ),
         )
-        .key_str("wb-stream-header")
-        .flex_shrink(0.0)
-        .overflow(Clip),
-      )
-      .child(
-        @element.text(
-          state.append_log,
-          size_pt=11.5,
-          color=text_muted,
-          wrap=true,
-        )
-        .key_str("wb-stream-body")
-        .flex_grow(1.0)
-        .overflow(Clip),
-      ),
+      },
     )
   }
 
+  let right_pane = right_pane.w_pt(right_w)
   let body = @element.div()
     .key_str("wb-body")
-    .row()
     .w(Pct(100.0))
     .h_pt(body_h + body_pad * 2.0)
     .padding(body_pad)
-    .gap(12.0)
+    .gap(pane_gap)
     .overflow(Clip)
-    .child(left_pane)
-    .child(right_pane)
+  let body = if compact {
+    body.col().child(right_pane).child(left_pane)
+  } else {
+    body.row().child(left_pane).child(right_pane)
+  }
 
   let main_root = @base.bind_shortcuts(
     @base.focus_scope(
@@ -1945,7 +1996,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
       theme,
       wb_palette_id,
       wb_commands_with_shortcuts(shortcuts),
-      width_pt=460.0,
+      width_pt=wb_min_f(460.0, inner_w),
       list_h_pt=220.0,
       placeholder_header="NativeBit 命令面板",
     )

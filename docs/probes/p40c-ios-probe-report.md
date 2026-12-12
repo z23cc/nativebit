@@ -7,7 +7,7 @@
 
 ## 结论
 
-**准入证据 (1) 与 (2) 均已 Go**：双 slice 真实链接已在本机与 `macos-latest` 跑通；固定 CI runner 上的真实 iOS Simulator 启动、`--selftest`、`MTLCreateSystemDefaultDevice()`（`Apple_iOS_simulator_GPU`）与 UIKit App 8s 保活已获实跑证据。(3) 真机 `UITextInput` / 120Hz 本探针不覆盖。
+**准入证据 (1) 与 (2) 均已 Go**：双 slice 真实链接已在本机与 `macos-latest` 跑通；固定 CI runner 上的真实 iOS Simulator 启动、`--selftest`、`MTLCreateSystemDefaultDevice()`（`Apple_iOS_simulator_GPU`）与 UIKit App 8s 保活已获实跑证据。(3) 真机 `UITextInput` / 120Hz 已有采样页，尚无设备实测。
 
 | 项 | 结果 | 证据级别 |
 |---|---|---|
@@ -29,7 +29,7 @@
 ### 运行时初始化与 C ABI
 
 - 生成 C 定义了 `void moonbit_init(void)`（内部调用 `moonbit_runtime_init(0, 0)` 并初始化全局量），没有构造函数，也没有 `main`。宿主在第一次调用导出函数前，通过 `dispatch_once` 调用它一次。
-- 导出函数只用标量（`Int64`/`Float`/`UInt64`/`Int32`）：`nb_ios_probe_abi_version`、`nb_ios_probe_run_workbench`、`nb_ios_probe_stat`。帧字节反向走 `#borrow` extern `nb_ios_probe_host_submit(frame_index, base, len, sidecar, len)`，ObjC 侧复制后调用 `nb_host_offscreen_submit_ext`，把真实的 `NB_SUBMIT_*` 返回给 `Runtime`。
+- 导出函数只用标量（`Int64`/`Float`/`UInt64`/`Int32`）：`nb_ios_probe_abi_version`、`nb_ios_probe_run_workbench`、`nb_ios_probe_stat`。帧字节反向走 `#borrow` extern `nb_ios_probe_host_submit(frame_index, base, len, sidecar, len)`，ObjC 在回调内同步提交，返回真实的 `NB_SUBMIT_*`。离屏自测调用 `nb_host_offscreen_submit_ext` 并留存包副本，界面直接提交到 drawable。
 - `examples/ios_probe` 内含 iOS 用的 `TextLayoutPort` / `IconPort`（直接调用 `nb_host_shape_*` / `nb_host_register_sf_symbol`，与 macOS shaper 同一合同）。因此包内的 `shape_id` / `icon_id` 能在同一个 app handle 的 Metal 图集中解析，提交结果是 `Accepted`，不会退化成 `NeedReshape`。
 - 启动期能力协商：`rt.set_host_caps(nb_host_app_caps)`、`set_shell_caps(nb_host_shell_caps)`、`set_primary_mod(nb_host_primary_mod)`。iOS 外壳能力位 `0x7E0` = TOUCH_DIRECT | SOFT_KEYBOARD | SAFE_AREA_INSETS | SF_SYMBOLS | SYNC_CLIPBOARD | RELIABLE_AX_DETECTION；`primary_mod = NB_MOD_META`。不协商 render caps 时，SF Symbol 会退化成实心方块（实测确认过），所以这一步是必需的。
 
@@ -126,11 +126,17 @@ IOS_PROBE_SIM_UI launch="dev.nativebit.iosprobe: 8543" running_after_8s=1 screen
 
   - `MTLCreateSystemDefaultDevice()` 在 GitHub 托管 `macos-latest` 虚拟化 runner 上返回 `Apple_iOS_simulator_GPU`（`metal_available=1`），完整跑通 CoreText、真实 `WorkbenchApp` 两帧 `Accepted` 离屏 Metal 渲染、`sparkles`/`arrow.up` SF Symbol 正立光栅化、后台 GPU 提交闸门与 UIKit App 8 秒存活校验。
 
-## 6. 未验证项与风险
+## 6. 直接渲染探针与未验证项
+
+[UIKit 探针](../../platform/ios_probe/nb_ios_probe_app.m) 在布局尺寸或比例变化、重新进入前台时运行两帧工作台。使用共享设备、主资源域和 `BGRA8Unorm_sRGB`，先校验 NBFP/NBEX，再获取 drawable，调用带 GPU 提交闸门的 `nb_metal_submit_ext_to_texture`。移除了界面路径中的离屏回读、CPU 红蓝通道交换、`replaceRegion` 和第二条命令队列。离屏像素自测保持独立。
+
+- Xcode 27.2 构建通过。设备与模拟器各 11/11 对象平台正确，剥离后分别为 892,552 B 和 883,144 B。
+- Mac Catalyst 上独立 `CAMetalLayer`（390 × 664 pt，2×）在关闸时拒绝运行，开闸后输出 `IOS_PROBE_DRAWABLE_OK accepted=2 in_flight=0`。开启 `MTL_DEBUG_LAYER=1` 也通过。该结果证明提交和在途计数归零，无法证明屏幕实际显示时刻或 120 Hz。
+- 上节的 Simulator 记录对应旧的回读路径。新版 `--run-sim` 在有 Metal 时还要求 UIKit 进程输出正尺寸、`status=0` 的提交记录。本机没有 Simulator runtime，尚待远端验证。
 
 - **真实 `METAL_DEVICE=nil` 路径**：在 `macos-latest` 上模拟器 GPU 可用（`Apple_iOS_simulator_GPU`），未自然触发 `nil` 分支；该分支通过 `NB_IOS_PROBE_FORCE_NO_METAL=1` 在本机与 `macos-latest` 的 Mac Catalyst 冒烟中实跑通过（见 §4），真正 device 为 `nil` 时的 `NbAppContext`/`nb_host_app_caps` 行为经代码核对确认。
-- **UI 呈现路径**：`UIWindowScene` → `CAMetalLayer` 已在真实 iOS Simulator 上通过 `simctl launch` 8 秒存活与截图验证，但当前是一次性离屏渲染 → RGBA 回读 → `replaceRegion` 写入 drawable 的探针路径，不是 P4.4 的生产呈现路径；P4.4 需要直接渲染到 drawable 并接上 `CADisplayLink`。
-- **真机（准入证据 3）**：没有签名身份和描述文件，device `.app` 只做了 ad-hoc 签名，不可安装。真机上的 `UITextInput` 滚动期中文组字不断连与 120Hz `CADisplayLink` 属于准入证据 (3)，本探针不覆盖。
+- 正式宿主仍需接入按需 `CADisplayLink` 调度，在真机验证前后台切换与呈现。
+- **真机（准入证据 3）**：没有签名身份和描述文件，device `.app` 只做了 ad-hoc 签名，不可安装。`IME / Hz` 页面只采集系统 `UITextView` 滚动期间的组字与刷新回调。仍需真机确认候选窗和最终选词，后续自绘输入也须独立验证。
 - **分配器偏差**：iOS 用系统 malloc（`MOONBIT_ALLOCATOR_SYSTEM`），没有用 mimalloc，且 Simulator 跑在虚拟化环境中（`moonbit_ms=1623.99` 含软件/虚拟化开销），性能与 macOS 不可直接比较。若 P4.4 要用 mimalloc，需要上游提供源码或 iOS 对象。
 - **代码复用**：`examples/ios_probe/ports.mbt` 中的 shaper / icon port 与 `platform/macos/host.mbt` 同构，有重复。P4.4 应把它们抽成 Apple 共享 MoonBit 包，而不是继续复制。
 - `platform/apple/native/` **未改动**，零 AppKit 门禁仍为绿。

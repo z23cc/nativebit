@@ -8,6 +8,10 @@
 
 #include <stdint.h>
 
+#ifdef __OBJC__
+@class CAMetalLayer;
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -37,8 +41,7 @@ int32_t nb_ios_probe_run_workbench(
     int64_t app_handle, float w_pt, float h_pt, float scale, uint64_t now_ns);
 
 // --- Implemented by the host (`nb_ios_probe_selftest.m`), called by MoonBit per frame. ---
-// Copies the NBFP v1 base packet and NBEX v1 sidecar (borrowed for the call only) and submits them
-// to the current offscreen target. Returns the NB_SUBMIT_* code (NB_SUBMIT_RETRY with no target).
+// Packets are borrowed until return. Only the offscreen self-test keeps copies.
 int32_t nb_ios_probe_host_submit(
     int32_t frame_index,
     const uint8_t *base_bytes,
@@ -52,11 +55,11 @@ int nb_ios_probe_selftest_requested(int argc, char **argv);
 // End-to-end chain; prints one `IOS_PROBE_SELFTEST_OK ...` or `IOS_PROBE_SELFTEST_FAIL ...` line.
 // Returns the process exit code (0 on success).
 int nb_ios_probe_selftest_main(void);
-// Renders the workbench at (w_pt x h_pt @ scale) offscreen and reads back sRGB RGBA8 rows into
-// out_rgba (capacity out_cap bytes, row-major, w_px = round(w_pt*scale)). Returns bytes written,
-// 0 when no Metal device is available, or -1 on failure.
-int32_t nb_ios_probe_render_rgba(
-    int64_t app_handle, float w_pt, float h_pt, float scale, uint8_t *out_rgba, int32_t out_cap);
+#ifdef __OBJC__
+// Main thread only. Returns 0 when the shared renderer accepts both drawable submissions.
+int32_t nb_ios_probe_present(
+    int64_t app_handle, CAMetalLayer *layer, float w_pt, float h_pt, float scale);
+#endif
 
 #ifdef __cplusplus
 }

@@ -280,6 +280,21 @@ function testTouch() {
     assert(scroll.every(event => event[5] === 1), "touch phases must be precise");
     assert(scroll.some(event => event[4] > 0), "upward touch drag must scroll down");
     assert.deepEqual(events.at(-1).slice(0, 4), ["pointer", -1, -1, 1]);
+
+    input.imports.sync_ime_model(1, 1, 0, "seed", 4, 0, -1, 0);
+    events.length = 0;
+    touch(canvas, "pointerdown", 48, 90);
+    touch(canvas, "pointermove", 48, 87);
+    assert.equal(events.length, 0, "an undecided touch must not transfer edit focus");
+    touch(canvas, "pointerup", 48, 87);
+    assert.deepEqual(events.map(e => e[3]), [0, 2, 1]);
+    assert.equal(events[0][6], events[1][6]);
+    assertHoverClear(events, 2);
+
+    events.length = 0;
+    touch(canvas, "pointerdown", 48, 90);
+    touch(canvas, "pointercancel", 48, 90);
+    assert.deepEqual(events.map(e => e.slice(0, 4)), [["pointer", -1, -1, 1]]);
   } finally {
     input.dispose();
   }

@@ -111,6 +111,9 @@ pub fn[Msg] text_input_view(
     .bg(theme.bg_input)
     .border(1.0, border_c)
     .focus_outline(2.0, theme.focus_ring, offset_pt=2.0)
+  if label.length() > 0 {
+    field = field.ax_label(label)
+  }
   if disabled {
     field = field.disabled()
   }

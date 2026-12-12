@@ -1,17 +1,17 @@
 // Minimal UIKit + CAMetalLayer shell for the iOS-P1 probe (`docs/phase4-spec.md` §2.3 & §4.2).
 // `--selftest` (or NB_IOS_PROBE_SELFTEST=1) runs the end-to-end chain before UIApplicationMain and
 // exits, so `xcrun simctl spawn <udid> <exe> --selftest` is a deterministic CI check. Otherwise the
-// real WorkbenchApp frame is rendered offscreen by the shared Metal renderer and presented.
+// real WorkbenchApp frame is submitted directly to CAMetalLayer by the shared Metal renderer.
 
 #import "platform/ios_probe/nb_ios_probe.h"
 #import "platform/apple/native/nb_host_apple.h"
-#import <Metal/Metal.h>
+#include <stdio.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <UIKit/UIKit.h>
 
 @interface NbProbeMetalView : UIView
 @property(nonatomic, assign) int64_t appHandle;
-@property(nonatomic, strong) id<MTLCommandQueue> queue;
+@property(nonatomic, assign) float renderedScale;
 @property(nonatomic, assign) CGSize renderedSize;
 @end
 
@@ -24,58 +24,21 @@
 - (void)layoutSubviews {
   [super layoutSubviews];
   CGSize size = self.bounds.size;
-  if (self.appHandle == 0 || size.width < 1.0 || size.height < 1.0 ||
-      CGSizeEqualToSize(size, self.renderedSize)) {
-    return;
-  }
-  self.renderedSize = size;
-  CAMetalLayer *layer = (CAMetalLayer *)self.layer;
-  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-  if (device == nil) {
-    NSLog(@"IOS_PROBE_UI METAL_DEVICE=nil");
-    return;
-  }
   float scale = (float)self.traitCollection.displayScale;
-  if (scale <= 0.0f) {
-    scale = 2.0f;
-  }
-  int32_t w_px = (int32_t)((float)size.width * scale);
-  int32_t h_px = (int32_t)((float)size.height * scale);
-  int32_t cap = w_px * h_px * 4;
-  NSMutableData *rgba = [NSMutableData dataWithLength:(NSUInteger)cap];
-  int32_t got = nb_ios_probe_render_rgba(
-      self.appHandle, (float)size.width, (float)size.height, scale, rgba.mutableBytes, cap);
-  if (got != cap) {
-    NSLog(@"IOS_PROBE_UI render failed (%d)", got);
+  if (self.appHandle == 0 || size.width < 1.0 || size.height < 1.0 || scale <= 0 ||
+      (CGSizeEqualToSize(size, self.renderedSize) && self.renderedScale == scale)) {
     return;
   }
-  // Offscreen readback is sRGB-encoded RGBA8; the drawable is BGRA8Unorm, so swizzle and copy.
-  uint8_t *p = rgba.mutableBytes;
-  for (int32_t i = 0; i < w_px * h_px; i++) {
-    uint8_t r = p[i * 4];
-    p[i * 4] = p[i * 4 + 2];
-    p[i * 4 + 2] = r;
+  CAMetalLayer *layer = (CAMetalLayer *)self.layer;
+  int32_t status = nb_ios_probe_present(
+      self.appHandle, layer, (float)size.width, (float)size.height, scale);
+  if (status == 0) {
+    self.renderedSize = size;
+    self.renderedScale = scale;
   }
-  layer.device = device;
-  layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-  layer.framebufferOnly = NO;
-  layer.contentsScale = scale;
-  layer.drawableSize = CGSizeMake(w_px, h_px);
-  if (self.queue == nil) {
-    self.queue = [device newCommandQueue];
-  }
-  id<CAMetalDrawable> drawable = [layer nextDrawable];
-  if (drawable == nil) {
-    return;
-  }
-  [drawable.texture replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)w_px, (NSUInteger)h_px)
-                      mipmapLevel:0
-                        withBytes:p
-                      bytesPerRow:(NSUInteger)w_px * 4U];
-  id<MTLCommandBuffer> cb = [self.queue commandBuffer];
-  [cb presentDrawable:drawable];
-  [cb commit];
-  NSLog(@"IOS_PROBE_UI presented %dx%d", w_px, h_px);
+  printf("IOS_PROBE_UI drawable=%.0fx%.0f status=%d\n",
+         layer.drawableSize.width, layer.drawableSize.height, status);
+  fflush(stdout);
 }
 
 @end
@@ -268,6 +231,9 @@
 - (void)sceneDidDisconnect:(UIScene *)scene {
   (void)scene;
   if (self.appHandle != 0) {
+    NbProbeMetalView *view = (NbProbeMetalView *)self.window.rootViewController.viewIfLoaded;
+    view.appHandle = 0;
+    self.window = nil;
     nb_host_app_destroy(self.appHandle);
     self.appHandle = 0;
   }
@@ -281,6 +247,9 @@
 - (void)sceneWillEnterForeground:(UIScene *)scene {
   (void)scene;
   nb_apple_app_set_gpu_submission_allowed(self.appHandle, 1);
+  NbProbeMetalView *view = (NbProbeMetalView *)self.window.rootViewController.viewIfLoaded;
+  view.renderedSize = CGSizeZero;
+  [view setNeedsLayout];
 }
 
 @end

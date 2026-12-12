@@ -14,6 +14,8 @@
 
 #define NB_PROBE_MAX_FRAMES 8
 
+// Installed for one synchronous run of the scalar-only MoonBit probe.
+static int32_t (^g_present)(const uint8_t *, int32_t, const uint8_t *, int32_t);
 static int64_t g_target = 0;
 static int64_t g_gate_app = 0;  // non-zero: exercise the GPU gate on frame 1 while shapes are live
 static int32_t g_gate_blocked = -1;
@@ -42,6 +44,9 @@ int32_t nb_ios_probe_host_submit(
     int32_t base_len,
     const uint8_t *sidecar_bytes,
     int32_t sidecar_len) {
+  if (g_present) {
+    return g_present(base_bytes, base_len, sidecar_bytes, sidecar_len);
+  }
   int32_t code = NB_SUBMIT_RETRY;
   if (g_target != 0) {
     if (frame_index == 1 && g_gate_app != 0) {
@@ -79,31 +84,38 @@ static int32_t nb_probe_px(float pt, float scale) {
   return (int32_t)(pt * scale);
 }
 
-int32_t nb_ios_probe_render_rgba(
-    int64_t app_handle, float w_pt, float h_pt, float scale, uint8_t *out_rgba, int32_t out_cap) {
-  if (app_handle == 0 || out_rgba == NULL) {
+int32_t nb_ios_probe_present(
+    int64_t app_handle, CAMetalLayer *layer, float w_pt, float h_pt, float scale) {
+  if (!NSThread.isMainThread || g_present || g_target || !app_handle || !layer ||
+      !nb_apple_app_gpu_submission_allowed(app_handle)) {
     return -1;
   }
-  if (nb_host_app_metal_available(app_handle) != 1) {
-    return 0;
-  }
+  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+  int32_t w = nb_probe_px(w_pt, scale), h = nb_probe_px(h_pt, scale);
+  if (app.device == nil || w <= 0 || h <= 0) return -1;
   nb_probe_moonbit_init_once();
-  int32_t w_px = nb_probe_px(w_pt, scale);
-  int32_t h_px = nb_probe_px(h_pt, scale);
-  int32_t need = w_px * h_px * 4;
-  if (w_px <= 0 || h_px <= 0 || out_cap < need) {
-    return -1;
-  }
-  nb_probe_reset_frames();
-  g_target = nb_host_offscreen_create(app_handle, w_px, h_px);
-  if (g_target == 0) {
-    return -1;
-  }
+  layer.device = app.device;
+  layer.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+  layer.framebufferOnly = YES;
+  layer.contentsScale = scale;
+  layer.drawableSize = CGSizeMake(w, h);
+  uint32_t caps = nb_host_app_caps(app_handle);
+  g_present = ^int32_t(const uint8_t *base, int32_t len, const uint8_t *extra, int32_t extra_len) {
+    @autoreleasepool {
+      int32_t check = nb_metal_precheck_window_packet_ext(
+          base, len, extra, extra_len, caps, w, h, scale);
+      if (check != NB_SUBMIT_ACCEPTED) return check;
+      id<CAMetalDrawable> drawable = [layer nextDrawable];
+      id<MTLTexture> texture = drawable.texture;
+      if (!texture) return NB_SUBMIT_RETRY;
+      return nb_metal_submit_ext_to_texture(
+          app, app.mainDomain, texture, drawable, (int32_t)texture.width, (int32_t)texture.height,
+          scale, NO, base, len, extra, extra_len, nil, nil);
+    }
+  };
   int32_t status = nb_ios_probe_run_workbench(app_handle, w_pt, h_pt, scale, nb_host_now_ns());
-  int32_t got = (status == 0) ? nb_host_offscreen_read_rgba(g_target, out_rgba, out_cap) : -1;
-  nb_host_offscreen_destroy(g_target);
-  g_target = 0;
-  return got == need ? need : -1;
+  g_present = nil;
+  return status;
 }
 
 typedef struct {
@@ -406,6 +418,20 @@ int nb_ios_probe_selftest_main(void) {
       nb_host_offscreen_destroy(g_target);
       g_target = 0;
     }
+#if TARGET_OS_MACCATALYST
+    if (metal == 1) {
+      CAMetalLayer *layer = [CAMetalLayer layer];
+      nb_apple_app_set_gpu_submission_allowed(app, 0);
+      int32_t blocked = nb_ios_probe_present(app, layer, 390, 664, 2);
+      nb_apple_app_set_gpu_submission_allowed(app, 1);
+      int32_t direct = nb_ios_probe_present(app, layer, 390, 664, 2);
+      int32_t frames = nb_ios_probe_stat(NB_IOS_PROBE_STAT_FRAMES_ACCEPTED);
+      if (blocked == 0 || direct != 0 || frames != 2 || !nb_probe_wait_in_flight_zero(app)) {
+        NB_PROBE_FAIL("stage=drawable blocked=%d status=%d frames=%d", blocked, direct, frames);
+      }
+      printf("IOS_PROBE_DRAWABLE_OK accepted=%d in_flight=0\n", frames);
+    }
+#endif
     nb_host_app_destroy(app);
 
     printf(

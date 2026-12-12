@@ -386,13 +386,15 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
     const touch = event.pointerType === "touch";
     const button = buttonOf(event.button);
     nextSeq = ((nextSeq + 1) >>> 0) || 1;
-    pointer = { id: event.pointerId, seq: nextSeq, button, touch,
+    // Down can transfer editor focus before a later Cancel. While editing, only
+    // a confirmed tap may move the caret or end the current IME session.
+    pointer = { id: event.pointerId, seq: nextSeq, button, touch, deferDown: touch && active,
       initialX: x, initialY: y, x, y, scrolling: false };
     if (!touch) focus();
     if (canvas.hasPointerCapture?.(event.pointerId) !== true) {
       try { canvas.setPointerCapture?.(event.pointerId); } catch {}
     }
-    push(POINTER, x, y, 0, button, modifiers(event), pointer.seq);
+    if (!pointer.deferDown) push(POINTER, x, y, 0, button, modifiers(event), pointer.seq);
   });
 
   on(canvas, "pointermove", event => {
@@ -406,12 +408,12 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
     if (pointer.touch && !pointer.scrolling &&
         Math.hypot(x - pointer.initialX, y - pointer.initialY) >= TOUCH_SLOP_PT) {
       pointer.scrolling = true;
-      push(POINTER, x, y, 3, pointer.button, mods, pointer.seq);
+      if (!pointer.deferDown) push(POINTER, x, y, 3, pointer.button, mods, pointer.seq);
       push(SCROLL, pointer.initialX, pointer.initialY, 0, 0, 1, 2, 0, mods);
     }
     if (pointer.scrolling) {
       push(SCROLL, pointer.initialX, pointer.initialY, pointer.x - x, pointer.y - y, 1, 3, 0, mods);
-    } else {
+    } else if (!pointer.deferDown) {
       push(POINTER, x, y, 1, pointer.button, mods, pointer.seq);
     }
     pointer.x = x;
@@ -426,8 +428,9 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
     const mods = modifiers(event);
     if (ended.scrolling) {
       push(SCROLL, ended.initialX, ended.initialY, 0, 0, 1, cancelled ? 5 : 4, 0, mods);
-    } else {
+    } else if (!ended.deferDown || !cancelled) {
       if (ended.touch && !cancelled) focus();
+      if (ended.deferDown) push(POINTER, ended.initialX, ended.initialY, 0, ended.button, mods, ended.seq);
       push(POINTER, x, y, cancelled ? 3 : 2, ended.button, mods, ended.seq);
     }
     if (ended.touch) push(POINTER, -1, -1, 1, ended.button, mods, ended.seq);

@@ -579,6 +579,7 @@ struct NbWinSwapchainState {
   Target target;
   uint32_t generation = 0;
   bool resize = false;
+  bool trace_present = false;
 };
 
 namespace {
@@ -1075,6 +1076,25 @@ HRESULT make_swapchain(ID3D11Device *device, HWND hwnd, uint32_t w, uint32_t h,
   return hr;
 }
 
+// Query outside render_lock. Statistics can lag Present, so retain both IDs and HRESULTs.
+void trace_present(IDXGISwapChain1 *swap, const NbFrameHeader &frame, uint32_t gen,
+                   uint32_t metrics, bool warp, HRESULT presented) {
+  DXGI_FRAME_STATISTICS stats{};
+  UINT last = 0;
+  const HRESULT last_hr = swap->GetLastPresentCount(&last);
+  const HRESULT stats_hr = swap->GetFrameStatistics(&stats);
+  LARGE_INTEGER frequency{};
+  QueryPerformanceFrequency(&frequency);
+  std::printf("NB_DXGI frame=%u gen=%u metrics=%u width=%u height=%u scale=%.3f warp=%d "
+              "present=%08lX last_hr=%08lX last=%u stats_hr=%08lX count=%u refresh=%u "
+              "sync_refresh=%u sync_qpc=%lld qpc_hz=%lld\n",
+              frame.frame_id, gen, metrics, frame.viewport_w_px, frame.viewport_h_px,
+              static_cast<double>(frame.scale_factor), static_cast<int>(warp),
+              static_cast<unsigned long>(presented), static_cast<unsigned long>(last_hr), last,
+              static_cast<unsigned long>(stats_hr), stats.PresentCount, stats.PresentRefreshCount,
+              stats.SyncRefreshCount, stats.SyncQPCTime.QuadPart, frequency.QuadPart);
+}
+
 // The STA owns window lifetime. DXGI can enter the window procedure during swapchain creation.
 bool ensure_swapchain(NbWinWindowContext *win, uint32_t w, uint32_t h) {
   auto *app = win->app;
@@ -1115,6 +1135,9 @@ bool ensure_swapchain(NbWinWindowContext *win, uint32_t w, uint32_t h) {
   if (gen != app->device_gen.load() || !mark_device_result(app, hr)) {
     return false;
   }
+  wchar_t flag[2]{};
+  state.trace_present = GetEnvironmentVariableW(L"NB_WIN_PRESENT_STATS", flag, 2) == 1 &&
+                        flag[0] == L'1';
   state.swap = std::move(swap);
   return true;
 }
@@ -1692,6 +1715,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     }
   }
   ComPtr<IDXGISwapChain1> present;
+  bool warp = false;
   {
     NbWinSrwWriteGuard lock(&app->render_lock);
     if (gen != app->device_gen.load() || !mark_device_result(app, S_OK)) {
@@ -1720,9 +1744,14 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
       return result;
     }
     present = state.swap;
+    warp = app->d3d->warp;
   }
   if (present) {
+    const bool trace = state.trace_present;
     const HRESULT hr = present->Present(1, 0);
+    if (trace) {
+      trace_present(present.Get(), p.header, gen, metrics, warp, hr);
+    }
     NbWinSrwWriteGuard lock(&app->render_lock);
     if (gen != app->device_gen.load() || !mark_device_result(app, hr) || hr != S_OK ||
         metrics != win->metrics_gen.load() || !win->alive) {

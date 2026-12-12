@@ -19,6 +19,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 NATIVE = Path("platform/windows/native")
@@ -160,12 +161,42 @@ def verify_example(exe: Path) -> None:
             print(f"--script {script} is byte-identical across two runs ({len(out)} bytes)")
 
 
+def present_probe(exe: Path) -> None:
+    with tempfile.NamedTemporaryFile(dir=ROOT / OUT, prefix="dxgi-", suffix=".log",
+                                     delete=False) as log:
+        print(f"Scroll and type on one display, then close the window. Trace: {log.name}", flush=True)
+        run(str(exe), env=dict(os.environ, NB_WIN_PRESENT_STATS="1"), stdout=log)
+    previous = None
+    samples = changes = 0
+    with open(log.name, encoding="ascii", errors="replace") as trace:
+        for line in trace:
+            if not line.startswith("NB_DXGI "):
+                continue
+            row = dict(pair.split("=", 1) for pair in line.split()[1:])
+            if row["warp"] != "0":
+                raise RuntimeError("WARP session: no physical GPU evidence")
+            if any(row[key] != "00000000" for key in ("present", "last_hr", "stats_hr")):
+                previous = None
+                continue
+            samples += 1
+            key = (row["gen"], row["metrics"])
+            count = int(row["count"])
+            if previous and key == previous[0] and count > previous[1] > 0:
+                changes += 1
+            previous = key, count
+    print(f"DXGI successful queries={samples} advancing counts={changes}")
+    if not changes:
+        raise RuntimeError("No advancing DXGI samples at stable metrics. Inspect the trace.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--build-only", action="store_true",
                       help="Only build _build/windows/libnb_host_win.lib")
+    mode.add_argument("--present-probe", action="store_true",
+                      help="Record DXGI frame statistics on one physical Windows display")
     mode.add_argument("--focus-probe", action="store_true",
                       help="Open the workbench and a second HWND for manual mixed-DPI IME checks")
     args = parser.parse_args()
@@ -175,8 +206,8 @@ def main() -> int:
         compile(source.read_text(encoding="utf-8"), str(source), "exec")
         run("moon", "version")
         if sys.platform != "win32":
-            if args.focus_probe:
-                raise RuntimeError("--focus-probe requires an interactive Windows x64 desktop")
+            if args.focus_probe or args.present_probe:
+                raise RuntimeError("Window probes require an interactive Windows x64 desktop")
             run("moon", "check", "--deny-warn", "--target", "native", *MOON_PACKAGES)
             print("MoonBit type check passed. MSVC, D3D11 WARP, TSF and UIA require Windows x64.")
             return 0
@@ -185,6 +216,9 @@ def main() -> int:
         cc, librarian, linker = toolchain()
         objs = build_library(cc, librarian)
         if args.build_only:
+            return 0
+        if args.present_probe:
+            present_probe(build_example(dict(os.environ, MOON_CC=cc)))
             return 0
         probe = OUT / "focus_probe.exe"
         obj = compile_obj(cc, TESTS / "focus_probe.cpp")

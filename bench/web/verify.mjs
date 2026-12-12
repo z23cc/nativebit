@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { chromium, webkit } from "playwright";
+import { chromium, devices, webkit } from "playwright";
 import { pasteDuringFocusChange } from "./paste.mjs";
+import { checkRender } from "./render.mjs";
 
 const url = process.argv[2];
 const editor = '#mirror [role="textbox"][aria-multiline="true"]';
@@ -11,6 +12,12 @@ async function center(page, selector) {
   const box = await page.locator(selector).boundingBox();
   assert(box?.width && box.height, selector);
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+function compose(textarea, type, data) {
+  return textarea.evaluate((node, args) => {
+    node.dispatchEvent(new CompositionEvent(args.type, { data: args.data, bubbles: true }));
+  }, { type, data });
 }
 
 async function check(page, engine) {
@@ -37,11 +44,8 @@ async function check(page, engine) {
   await page.waitForFunction(selector => document.querySelector(selector).textContent.includes("Test"), editor);
   const before = await page.evaluate(() => [__nbWebHost.stat(1), __nbWebHost.stat(8), __nbWebHost.stat(12)]);
   // Synthetic composition events check the fallback bridge without an OS input method.
-  const compose = (type, data) => textarea.evaluate((node, args) => {
-    node.dispatchEvent(new CompositionEvent(args.type, { data: args.data, bubbles: true }));
-  }, { type, data });
-  await compose("compositionstart", "");
-  await compose("compositionupdate", "ni");
+  await compose(textarea, "compositionstart", "");
+  await compose(textarea, "compositionupdate", "ni");
   await page.waitForFunction(() => __nbWebHost.stat(5) === 1);
   await page.evaluate(async () => {
     const face = new FontFace("WorkbenchProbe", 'local("Times New Roman"),local("Liberation Serif"),local("DejaVu Serif")');
@@ -79,7 +83,7 @@ async function check(page, engine) {
   assert.deepEqual(attributes, [], "wheel rewrote editor attributes during composition");
   assert.deepEqual(await page.evaluate(() => [1, 2, 5, 12].map(k => __nbWebHost.stat(k))),
     [before[0], 0, 1, before[2]]);
-  await compose("compositionend", "你好");
+  await compose(textarea, "compositionend", "你好");
   await page.waitForFunction(epoch => __nbWebHost.stat(1) === epoch + 1 && !__nbWebHost.stat(5), before[0]);
   const committed = await page.locator(editor).textContent();
   assert(committed.includes("你好") && committed.length === initial.length + "Test你好".length);
@@ -106,6 +110,74 @@ async function check(page, engine) {
   assert.equal(await page.evaluate(() => __nbWebHost.stat(1)), before[0] + 1);
 }
 
+async function checkTouch(page) {
+  await page.goto(url);
+  await page.locator(editor).waitFor({ state: "attached" });
+  const textarea = page.locator("textarea[data-nb-ime]");
+  assert.equal(await textarea.count(), 1);
+  assert.equal(await page.evaluate(() => __nbWebHost.stat(13) & 64), 64);
+  const field = await page.locator(editor).boundingBox();
+  const rows = await page.locator(list).boundingBox();
+  const { width, height } = page.viewportSize();
+  assert.equal(await page.getByRole("textbox", { name: "多行中文 IME 编辑器" }).count(), 1);
+  for (const box of [field, rows]) {
+    assert(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height);
+  }
+  assert(field.width >= 280 && field.height >= 100, "phone editor must fit a usable line");
+  assert(rows.height > 80 && rows.y >= field.y + field.height);
+  const at = await center(page, editor);
+  await page.touchscreen.tap(at.x, at.y);
+  await page.waitForFunction(() => document.activeElement.matches("textarea[data-nb-ime]"));
+  const initial = await page.locator(editor).textContent();
+  const before = await page.evaluate(() => [2, 8, 12].map(k => __nbWebHost.stat(k)));
+  await compose(textarea, "compositionstart", "");
+  await compose(textarea, "compositionupdate", "ni");
+  await page.waitForFunction(() => __nbWebHost.stat(5) === 1);
+  // Separate frames expose premature focus changes on touch-down before the scroll threshold.
+  const swipe = async selector => page.evaluate(async ({ x, y }) => {
+    const canvas = document.querySelector("#workbench");
+    for (const [type, dy] of [["pointerdown", 0], ["pointermove", 48], ["pointerup", 48]]) {
+      canvas.dispatchEvent(new PointerEvent(type, {
+        pointerId: 42, pointerType: "touch", isPrimary: true, button: 0,
+        clientX: x, clientY: y - dy, cancelable: true,
+      }));
+      await new Promise(requestAnimationFrame);
+    }
+  }, await center(page, selector));
+  await swipe(list);
+  assert(await page.evaluate(() => __nbWebHost.stat(8)) > before[1]);
+  const caret = () => textarea.evaluate(node => parseFloat(node.style.top));
+  const top = await caret();
+  await swipe(editor);
+  const moved = await caret();
+  assert(top > field.y && moved >= field.y && moved < top, `IME anchor did not follow editor scroll: ${top} → ${moved}`);
+  for (const size of [{ width: 844, height: 390 }, { width: 640, height: 520 }, { width, height }]) {
+    await page.setViewportSize(size);
+    await page.waitForFunction(({ width, height }) => {
+      const canvas = document.querySelector("#workbench");
+      return canvas.width === width * devicePixelRatio && canvas.height === height * devicePixelRatio;
+    }, size);
+    const current = await page.locator(editor).boundingBox();
+    assert(current.x + current.width <= size.width && current.height > 80,
+      `editor at width ${size.width}: ${JSON.stringify(current)}`);
+    assert.deepEqual(await page.evaluate(() => [2, 5, 12].map(k => __nbWebHost.stat(k))),
+      [before[0], 1, before[2]]);
+  }
+  await compose(textarea, "compositionend", "你好");
+  await page.waitForFunction(() => !__nbWebHost.stat(5));
+  const value = await page.locator(editor).textContent();
+  assert.equal(value.replace("你好", ""), initial);
+  const next = await center(page, search);
+  await page.touchscreen.tap(next.x, next.y);
+  await page.waitForFunction(session => __nbWebHost.stat(12) !== session, before[2]);
+  await page.keyboard.insertText("mobile");
+  await page.waitForFunction(selector => document.querySelector(selector).textContent.includes("mobile"), search);
+  assert.equal(await page.locator(editor).textContent(), value);
+  const dark = await page.evaluate(() => __nbWebHost.stat(6));
+  await page.getByRole("button", { name: "主题", exact: true }).evaluate(node => node.click());
+  await page.waitForFunction(old => __nbWebHost.stat(6) !== old, dark);
+}
+
 for (const engine of [webkit, chromium]) {
   const browser = await engine.launch();
   try {
@@ -116,6 +188,8 @@ for (const engine of [webkit, chromium]) {
     page.on("pageerror", error => errors.push(error.message));
     try {
       await check(page, engine);
+      for (const scale of [1, 2]) await page.evaluate(checkRender, scale);
+      console.log("WEB_RENDER_PASS", engine.name());
     } catch (error) {
       console.error(await page.evaluate(() => ({
         stats: [0, 1, 2, 5, 8, 12].map(k => window.__nbWebHost?.stat(k)),
@@ -125,6 +199,12 @@ for (const engine of [webkit, chromium]) {
     }
     assert.deepEqual(errors, []);
     console.log("WEB_FALLBACK_PASS", engine.name());
+    const phone = await browser.newPage(devices["iPhone 13"]);
+    phone.setDefaultTimeout(12000);
+    phone.on("pageerror", error => errors.push(error.message));
+    await checkTouch(phone);
+    assert.deepEqual(errors, []);
+    console.log("WEB_TOUCH_PASS", engine.name());
   } finally {
     await browser.close();
   }

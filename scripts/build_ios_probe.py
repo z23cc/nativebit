@@ -456,7 +456,10 @@ def run_sim(app: pathlib.Path, require: bool) -> str | None:
     if proc.returncode != 0 or not ok:
         raise SystemExit(f"FAIL: simulator --selftest (exit {proc.returncode})")
     # UIKit bring-up: launch the real app, give it time to present, capture a screenshot.
-    launch = run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, BUNDLE_ID])
+    ui_log = OUT / "iphonesimulator" / "ui_launch.log"
+    ui_log.unlink(missing_ok=True)
+    launch = run(["xcrun", "simctl", "launch", "--terminate-running-process",
+                  f"--stdout={ui_log}", udid, BUNDLE_ID])
     time.sleep(8)
     shot = OUT / "iphonesimulator" / "ui_launch.png"
     shot_proc = subprocess.run(["xcrun", "simctl", "io", udid, "screenshot", str(shot)],
@@ -469,6 +472,11 @@ def run_sim(app: pathlib.Path, require: bool) -> str | None:
           f"screenshot={rel(shot) if shot_proc.returncode == 0 else 'failed'}")
     if not running:
         raise SystemExit("FAIL: UIKit app did not stay running 8s after simctl launch")
+    if "metal_available=1" in ok[0]:
+        log = ui_log.read_text(errors="replace") if ui_log.exists() else ""
+        if not re.search(r"^IOS_PROBE_UI drawable=[1-9]\d*x[1-9]\d* status=0$", log, re.MULTILINE):
+            raise SystemExit(f"FAIL: no accepted UIKit drawable submission in {rel(ui_log)}: {log[-512:]}")
+        print("IOS_PROBE_SIM_DRAWABLE_OK")
     return ok[0]
 
 

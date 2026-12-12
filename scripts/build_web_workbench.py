@@ -43,10 +43,18 @@ def browser_test(wasm, assets, runner):
         shutil.copyfile(ROOT / wasm, root / APP / "web_workbench.wasm")
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            url = f"http://127.0.0.1:{server.server_port}/{APP}/index.html"
+            if runner is None:
+                print(f"Workbench ready for manual checks (Ctrl+C to stop): {url}", flush=True)
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    pass
+                return
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:
-                run("node", runner, f"http://127.0.0.1:{server.server_port}/{APP}/index.html")
+                run("node", runner, url)
             finally:
                 server.shutdown()
                 thread.join()
@@ -58,6 +66,8 @@ def main():
     mode.add_argument("--check-js-only", action="store_true")
     mode.add_argument("--cross-browser", action="store_true",
                       help="Run the pinned Chromium and WebKit checks from bench/web")
+    mode.add_argument("--serve", action="store_true",
+                      help="Serve release assets on localhost for Safari, IME and screen reader checks")
     mode.add_argument("--bench", action="store_true",
                       help="Measure fixed scrolling in foreground Chromium at DPR 1 and 2")
     args = parser.parse_args()
@@ -75,8 +85,8 @@ def main():
     assets = [*modules, APP / "index.html"]
     budget([wasm, *assets])
     run("moon", "test", "platform/web", "--target", "wasm-gc")
-    if args.bench:
-        browser_test(wasm, assets, "bench/web/scroll.mjs")
+    if args.bench or args.serve:
+        browser_test(wasm, assets, None if args.serve else "bench/web/scroll.mjs")
         return
     runner = "bench/web/verify.mjs" if args.cross_browser else APP / "e2e_chrome.mjs"
     browser_test(wasm, assets, runner)

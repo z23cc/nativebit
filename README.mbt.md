@@ -2,7 +2,7 @@
 
 High-performance, lightweight self-drawn native UI framework for MoonBit — built as a single-process, low-overhead alternative to Electron.
 
-NativeBit keeps its layout engine, retained scene graph, input/IME state machine, accessibility tree, UI primitives, and shared workbench logic in **pure MoonBit** across four targets (`wasm`, `wasm-gc`, `js`, `native`). The workbench runs on macOS (AppKit/Metal/CoreText), Windows x64 (Win32/D3D11/DirectWrite/TSF/UIA), and Chromium (Wasm-GC/Canvas2D). The Windows and Chromium hosts have passed CI. The same Web build also passed local Playwright WebKit tests. Physical Windows hardware, Safari, and screen readers still need verification. iOS and Android have verified probes.
+NativeBit keeps its layout engine, retained scene graph, input/IME state machine, accessibility tree, UI primitives, and shared workbench logic in **pure MoonBit** across four targets (`wasm`, `wasm-gc`, `js`, `native`). The workbench runs on macOS (AppKit/Metal/CoreText), Windows x64 (Win32/D3D11/DirectWrite/TSF/UIA), and Chromium (Wasm-GC/Canvas2D). The Windows and Chromium hosts have passed CI. The WebKit and Chromium input fallback tests passed on macOS CI. Physical Windows hardware, Safari, and screen readers still need verification. iOS and Android have verified probes.
 
 ## Benchmark Highlights (NativeBit vs Electron 35.0.0)
 
@@ -92,10 +92,10 @@ Measured side-by-side on fixed hardware (`Apple M5 Max`, `128 GiB`, `macOS 27.0.
     - **Windows MSVC + D3D11 WARP (`W-P1`, `526a1a5` / `4945867`)** — Done: GitHub `windows-latest` (`MSVC 14.52.37025`, `SDK 10.0.26100.0`) builds & links `nb_warp_probe.lib` with MoonBit native COFF, renders `160×120` NBFP v1 via headless D3D11 WARP (`9/9` reference pixels at 0 LSB error, byte-identical double run `fnv1a64=5d0653d7dec553f4`).
     - **Web Batch Bridge & Font-Epoch (`W-P2`, `c96d39e` / `801c14d`)** — The Chromium probe selected the Wasm-GC UTF-16 bulk bridge after a 1,000-frame, 100k-row `VirtualList` benchmark. The Wasm-GC probe was `160.7 KB` gzip versus `243.7 KB` for linear Wasm. Packet retrieval took one crossing per frame, with p95 of `16.7 µs` on M5 Max and `44.95 µs` on `ubuntu-latest`. The font-epoch fixture passed both IME paths with `discard_ime = 0`.
     - **iOS Dual-Slice & Simulator (`I-P1`, `04f2cf8` / `9f23a64` / `801c14d`)** — Done (admission gates 1 & 2 verified; signed physical device pending for P4.4): real `workbench_app` + `platform/apple/native/` packaged into `IOS` (`890 KB` stripped) & `IOSSIMULATOR` (`881 KB` stripped) UIKit `.app` & `.xcframework` (`11/11` objects tagged, `0 MACOS`, `0 AppKit`, SHA-256-locked isolated `env.c` patch); verified on GitHub `macos-latest` (`iPhone 17 Pro / iOS 26.5`, `MTLCreateSystemDefaultDevice()` = `Apple_iOS_simulator_GPU`, 2 `Accepted` frames + 8s UIKit launch).
-  - **Wave 1 · P4.1 Windows x64** (`85270f6`) — Merged and CI verified. MSVC built the host, both C++ suites passed, and `workbench_win` passed two-frame WARP smoke and 14 replay scripts. The optional `--focus-probe` opens a separate native edit window for mixed-DPI and Microsoft Pinyin checks. Physical dual-monitor testing, Narrator, DXGI presentation, and a same-machine Electron comparison are pending. [Windows CI (6/6 jobs)](https://github.com/z23cc/nativebit/actions/runs/48846489660)
+  - **Wave 1 · P4.1 Windows x64** (`85270f6`) — Merged and CI verified. MSVC built the host, both C++ suites passed, and `workbench_win` passed two-frame WARP smoke and 14 replay scripts. The optional `--focus-probe` opens a separate native edit window for mixed-DPI and Microsoft Pinyin checks. Run `--present-probe` separately on a single display to record DXGI counters. Physical dual-monitor testing, Narrator, DXGI presentation, and a same-machine Electron comparison are pending. [Windows CI (6/6 jobs)](https://github.com/z23cc/nativebit/actions/runs/48846489660)
   - **Wave 1 · P4.2 Apple Zero-AppKit Shared Layer** (`6160492` / `219202e` / `4945867`) — Done: Extracted `platform/apple/native/` with `ImageIO` PNG encoding, lock-free `NbGpuSubmitGate`, `scripts/build_macos_host.sh`, and CI `apple-shared-purity` (`0 AppKit` + `iphonesimulator -Werror`).
-  - **P4.3 Web workbench** — Chrome covers `EditContext` and the accessibility tree. Playwright WebKit and Chromium both passed local `textarea` tests for composition during scroll, deferred font changes, paste across focus changes, and idle frames. The release assets total **529,644 B raw / 188,540 B gzip** against **600,000 B / 225,000 B** limits. The preview remains **97,412 B / 484 functions / 0 imports**. [Foreground scroll measurements](docs/phase4-spec.md#canvas2d-固定滚动基准) support keeping Canvas2D. Safari, live CJK input, and screen reader checks remain open. [Initial integration CI at `c5ec2fd`](https://github.com/z23cc/nativebit/actions/runs/48855816068)
-  - **P4.4 iOS/iPadOS** — The new `IME / Hz` screen builds for device and Simulator. It measures marked text and display-link intervals while scrolling a visible UIKit editor. Signed-device testing is still required before starting the custom input host.
+  - **P4.3 Web workbench** — Chrome covers `EditContext` and the accessibility tree. [WebKit and Chromium CI](https://github.com/z23cc/nativebit/actions/runs/48935140916/job/150506547983) passed the desktop `textarea` checks at `5bd4c40`. Local tests also cover touch scrolling and viewport rotation during simulated composition, named textboxes, and Canvas2D pixels at DPR 1 and 2. Below 640 pt the workbench puts the editor above the list. The release assets total **530,747 B raw / 188,882 B gzip** against **600,000 B / 225,000 B** limits. The preview remains **97,412 B / 484 functions / 0 imports**. [Foreground scroll measurements](docs/phase4-spec.md#canvas2d-固定滚动基准) support keeping Canvas2D. Safari, live CJK input, and screen reader checks remain open. [Initial integration CI at `c5ec2fd`](https://github.com/z23cc/nativebit/actions/runs/48855816068)
+  - **P4.4 iOS/iPadOS** — The probe now renders directly to Metal drawables. Device and Simulator builds passed, and Mac Catalyst accepted both direct submissions. The updated UIKit path awaits a Simulator run. The `IME / Hz` screen uses a visible UIKit editor. It measures marked text and display-link intervals during scrolling. Signed-device testing is still required before starting the custom input host.
   - **P4.5 Android Bounded Spike** (`b334ec3` / `06926dc` / `840ea71`) — Done (Android 14 `arm64-v8a` emulator verified; physical Adreno/Mali GPU & IME/TalkBack deferred to Phase 5): API 28 zero-patch MoonBit NDK `27.2` dual-ABI build (16 KB page-aligned, `893 KB` dual-ABI / `~445 KB` single-ABI Debug APK), thin Vulkan 1.1 + `glslc` SPIR-V (`9/9` reference pixels at 0 LSB error), `Activity`/`SurfaceView`/`Choreographer`/`InputConnection`, and Route A (`StaticLayout` + `DirectByteBuffer` + `AndroidBitmap_lockPixels`: 0 ART GCs across 1,200 live edits, p95 `< 0.66 ms`, 356/356 exact caret hits) selected over Route B (Android 14 main `NotoColorEmoji.ttf` is COLRv1; NDK `ASystemFontIterator` requires API 29+).
 
 ## Quick Example
@@ -173,6 +173,10 @@ python scripts/build_windows_host.py
 # Optional manual check with two monitors and Microsoft Pinyin
 python scripts/build_windows_host.py --focus-probe
 
+# Separate single-display run. Scroll and type, then close the workbench.
+# Raw DXGI counters go to _build/windows/dxgi-*.log.
+python scripts/build_windows_host.py --present-probe
+
 # Node 24 and Chrome or Chromium on PATH (or set CHROME_PATH)
 python3 scripts/build_web_workbench.py
 
@@ -180,6 +184,9 @@ python3 scripts/build_web_workbench.py
 npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
 PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
 python3 scripts/build_web_workbench.py --cross-browser
+
+# Open the printed localhost URL in Safari for manual IME and VoiceOver checks.
+python3 scripts/build_web_workbench.py --serve
 
 # Keep hardware-accelerated Chromium in front. Timings are in ms.
 # stepAvg and stepP95 cover the host callback. attributes counts mirror mutations.

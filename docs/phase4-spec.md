@@ -156,7 +156,7 @@
 
 ### 4.1 候选 A（P4.3）— 生产 Web 宿主（`platform/web/` + `examples/web_workbench/`）
 
-Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 上通过。Playwright WebKit 和 Chromium 的输入回退检查已在本机通过，已加入 `macos-host`。远端双浏览器结果和人工验收待补，见 §6。
+Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 上通过。Playwright WebKit 和 Chromium 的桌面输入回退检查已在本机与 `macos-host` 通过。前台人工验收仍待完成，见 §6。
 
 - W0 在 Chromium 上验证了 Wasm-GC UTF-16 批量桥与字体/几何同代夹具。`web-workbench` 对 E2E 服务提供的 Wasm、生产 JS 和入口 HTML 统一计量，上限为 `600,000 B` 原始体积和 `225,000 B` gzip。后续新增部署资产应纳入总预算。`examples/web_preview.wasm` 继续由 `bench/run_bench.py --mode ci` 检查，实测保持 `97,412 B / 484 funcs / 0 imports`。[构建脚本](../scripts/build_web_workbench.py) · [批量桥契约](../platform/web/WEB_ABI.md)
 - **渲染**：**Canvas2D 双图集先行**（`OffscreenCanvas` R8/BGRA8 页、`NBEX` kind 1 用 `Path2D` 圆角近似并备案锯齿差异、kind 2 复用 R8 图集、kind 3 `SurfaceQuad` 降级为 `surface_id+gen+rev` 外部 canvas 查表且绝不伪造三槽强租约）。**WebGPU 严格按条件触发**：仅当工作台实测 Canvas2D 在 Chromium 上帧耗时超 120Hz 预算一半（`> 4.16 ms`）或高 DPI 下 `drawImage` 成为瓶颈时，才移植三条 WGSL 管线并保留 Canvas2D 作永久回退。
@@ -194,7 +194,7 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
 |---|---|---|---|
 | **Wave 0 (P4.0)** | 纯包去 macOS 化 + 三层头 + 版本握手 + `HostSession::step()` + `workbench_app` + 5 天三线探针 | `web_preview.wasm` **逐字节不变（97,412 B / 484 / 0）**；macOS 13/13 `--script` 逐字节一致；`core-semantic-purity` & `wire-abi-parity` 绿灯；`workbench_app` 四目标可编；Windows `windows-latest` 两次复跑 WARP 样张 | Web/iOS 探针超期未达标自动顺延、不阻塞 W1；Windows 若 MSVC 失败先验 `clang-cl`，仍阻断则停在探针重排 |
 | **Wave 1 (P4.1–P4.2)** | **Windows x64 单窗旗舰工作台** + **Apple `platform/apple/native/` 共享抽离** | CI 已通过 `windows-host` 和 Apple 共享层检查。发布前待验收双屏混合 DPI、最小第二 HWND 焦点切换、微软拼音、Narrator、DXGI 呈现及同机 Electron 对照 | W1 严守单窗（`multiWindow=false`），物理双工作台延后 W1.5 |
-| **Wave 2/3 · A (P4.3)** | **生产 Web 宿主**（`platform/web/` + `examples/web_workbench/`） | CI 已通过 Chromium E2E、独立冷下载门禁与 `web_preview` 检查。本机已通过 Playwright 双浏览器自动化。待远端复跑及前台真实 CJK IME（`discard_ime=0`）与读屏签字 | 双浏览器 CI 与人工验收完成前维持实验状态 |
+| **Wave 2/3 · A (P4.3)** | **生产 Web 宿主**（`platform/web/` + `examples/web_workbench/`） | CI 已通过 Chromium E2E、独立冷下载门禁与 `web_preview` 检查。固定版本双浏览器桌面测试已通过 CI。待验正式版 Safari、前台真实 CJK IME（`discard_ime=0`）与读屏签字 | 双浏览器 CI 与人工验收完成前维持实验状态 |
 | **Wave 2/3 · B (P4.4)** | **iOS / iPadOS 单窗宿主**（`platform/ios/`） | 双 slice Xcode App + 固定 runner Simulator + 真机（10s 0 提交、后台切回 100 次并发 Surface 0 崩、滚动拼音不断连、0 粘滞 hover、`MemoryPressure` 回收、VoiceOver） | 三项准入证据缺一不可；明确 `env.c` 补丁版本锁与上游淘汰归属 |
 | **Spike (P4.5)** | **Android 有界 Spike**（生产移 Phase 5） | 产出含最低 API、APK 体积、Vulkan 离屏首帧与 `StaticLayout` vs HarfBuzz/FreeType 真机数据的 Go/No-Go 报告 | 不进 PR CI；未具备稳定 APK 链、真机与维护归属前不立生产波 |
 
@@ -242,8 +242,18 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
     - Playwright `1.62.0` 的 WebKit `26.5` 默认路径和 Chromium `151.0.7922.34` 强制 `textarea` 路径在本机连续三轮通过。覆盖生产 Wasm-GC 加载、DPR 2 缩放及画布像素、10 万行列表的 ARIA 角色、输入焦点、命令面板开关、跨焦点异步粘贴和空闲 350 ms 内零 rAF、零提交。[测试用例](../bench/web/verify.mjs)
     - WebKit 实测字体已加载且 `fonts.ready` 已解决，仍未收到 `loadingdone`。宿主改为监听 `loading` 后等待 `ready`，每批新字体仅通知一次。两个引擎中，合成组字事件期间加载字体并滚动，`discard_ime=0`，会话保持，结束后“你好”只插入一次，`font_epoch` 恰好增加 1。独立的 Chrome CDP 用例继续验证 `EditContext` 和 `textarea`。
 11. **P4.1 与 P4.4 人工验收工具**
-    - [第二窗口](../platform/windows/native/tests/focus_probe.cpp) 由测试脚本单独构建。它使用系统编辑控件，激活、失活或 DPI 变化时打印两个窗口的 DPI，按进程号识别工作台。产品仍然单窗。本机通过 Zig 的 Windows x64 交叉编译与 PE 链接、Windows MoonBit 包类型检查。新增夹具的 MSVC 和桌面交互尚待验证。
+    - [第二窗口](../platform/windows/native/tests/focus_probe.cpp) 由测试脚本单独构建。它使用系统编辑控件，激活、失活或 DPI 变化时打印两个窗口的 DPI，按进程号识别工作台。产品仍然单窗。本机通过 Zig 的 Windows x64 交叉编译与 PE 链接、Windows MoonBit 包类型检查。[Windows CI](https://github.com/z23cc/nativebit/actions/runs/48935140916/job/150506547938) 在 `5bd4c40` 通过了含验焦夹具的 MSVC 构建，桌面交互待验证。
     - [iOS 探针](../platform/ios_probe/nb_ios_probe_app.m) 新增可见的 UIKit 编辑器，在拖动和减速期间采样组字状态与 `CADisplayLink.timestamp`。Xcode 27.2 双 slice 各 11/11 对象平台正确，设备和模拟器可执行文件剥离后分别为 892,200 B、882,792 B。Mac Catalyst 共享链路通过有 Metal 和强制无 Metal 两条自测。自测不操作新增界面。
+
+12. **P4.3 触屏编辑、无障碍与渲染**
+    - `5bd4c40` 的 [macos-host](https://github.com/z23cc/nativebit/actions/runs/48935140916/job/150506547983) 已通过第 10 项桌面回退检查。以下新增用例在本机复测，随原有 `--cross-browser` 入口运行。
+    - 390 × 664 pt 视口原先把编辑器放在 x=315 pt，中心超出屏幕。共享工作台在宽度小于 640 pt 时将编辑区置于列表上方，工具栏保留菜单、命令面板和主题，流状态卡在窄窗或正文不足 390 pt 高时隐藏。复测编辑器 x=23 pt、宽 344 pt。双栏下显式设置右栏宽度，修复了 640 pt 宽时编辑器超出视口约 23 pt 的问题。
+    - 原先触摸列表的首帧就把编辑会话从 1 切到 2，下一帧触发滚动取消时组字已丢失。现在编辑期间暂存触点，确认为点按才派发按下和抬起。WebKit 26.5、Chromium 151 的手机模拟均通过列表与编辑器滑动、横竖屏切换、组字会话保持、隐藏输入框锚点随滚动移动、单次提交和点按切焦。[测试](../bench/web/verify.mjs) 使用合成组字和滑动事件。Chrome AX 树能按名称识别搜索框和多行编辑器，双浏览器的 ARIA 按钮动作实际切换了主题。
+    - [渲染测试](../bench/web/render.mjs) 经生产 `submit_frame_ext` 提交 NBFP/NBEX。两引擎在 DPR 1 和 2 均通过非对称圆角裁剪、边框、透明中心、硬阴影与模糊阴影、R8 着色、圆角外部画布及图集重放像素检查。文本覆盖中文软换行、空行、组合音标、ZWJ Emoji、独立 RTL 行和行首尾 UTF-16 命中。此检查未覆盖混合双向文本逐字命中或跨平台字形一致性。
+    - 本机生产包合计 **530,747 B / 188,882 B gzip**，预览仍为 **97,412 B / 484 函数 / 0 导入**。
+13. **Windows 呈现与 iOS 直接渲染探针**
+    - Windows 新增 `--present-probe`，默认运行时关闭统计。Zig 0.17.1 已将渲染器编译为 Windows x64 对象。7 组模拟日志覆盖正常递增、空数据、重复、零起点、跨 DPI、查询失败和 WARP。实际 DXGI 数据及本次改动的 MSVC 构建待验证。
+    - iOS 工作台探针改为直接向 `CAMetalDrawable` 提交，离屏读回仅供自测。Xcode 27.2 的两套构建和 Mac Catalyst 直接提交测试通过。[证据与边界](probes/p40c-ios-probe-report.md#6-直接渲染探针与未验证项)
 
 #### Canvas2D 固定滚动基准
 
@@ -273,12 +283,13 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
 ### 6.2 仍待后续阶段实测的未验证项（未验证前不得宣称完成）
 
 - **P-WIN-W1（Wave 1 发布前实体机门禁）**：双屏混合 DPI 实体 GPU + 最小第二 `HWND` 夹具验证真实 `K1 → 跨窗切焦 → K2`、微软拼音连续改词/组字期滚动、Narrator 朗读与动作、DXGI 呈现统计及同机 Electron 对照。
-- **P4.3 剩余项（Web 硬退出门禁）**：正式版 Safari 及新增的固定版本双浏览器 CI 远端结果；桌面与移动端前台真实中文输入法的候选框定位，以及至少一种真实读屏的交互。复杂多行排版与 Canvas2D 圆角、阴影等 NBEX 效果仍缺专项视觉验收。
-- **P-IOS-1 剩余项（准入证据 (3) · 真机门禁）**：签名真机安装、`UITextInput` 滚动期中文拼音不断连与 120Hz `CADisplayLink` 实测；以及 iOS 生产直接渲染到 drawable（非回读拷贝）与系统 malloc vs mimalloc 性能评估。
+- **P4.3 剩余项（Web 硬退出门禁）**：正式版 Safari、桌面与移动端真实中文输入法的候选框定位和至少一种真实读屏交互。需人工检查多行字形、圆角和阴影的视觉质量。
+- **P-IOS-1 剩余项（准入证据 (3) · 真机门禁）**：签名真机安装、`UITextInput` 滚动期中文拼音不断连与 120Hz `CADisplayLink` 实测；新版直接渲染探针还需在 Simulator 和设备上运行。生产宿主逐帧调度与系统 malloc vs mimalloc 性能评估仍未完成。
 - **P-AND-1 剩余项（Phase 5 真机立项门禁）**：实体 Adreno/Mali GPU 帧耗时与 `VkSwapchainKHR` 旋转/后台重建、真实软键盘中文 `InputConnection` 组字与 TalkBack 无障碍，以及路线 A 生产级保守墨迹边界与 Vulkan 图集上传闭环。
 
 ### 6.3 下一轮验证顺序
 
-1. **Web 发布验收**。先在 CI 复跑双浏览器用例，再在正式版 Safari 和移动浏览器前台核对中文候选窗随光标移动、滚动期间组字不中断。用真实读屏定位编辑器并激活一个按钮。若目标机型固定负载超过 §4.1 阈值，再评估 WebGPU。
-2. **Windows 双屏**。在 x64 VS 开发者终端运行 `python scripts/build_windows_host.py --focus-probe`。在 100% 与 150% 屏幕间拖动工作台，切焦后核对 `workbench_dpi` 和 `edit_dpi`（96 / 144，其中 0 表示未找到窗口）。工作台输入 K1，切换至独立编辑框输入 K2，再切回，核对两处内容无串写。用微软拼音重复并检查候选框、翻页、组字期间滚动。需人工记录结果，关闭两个窗口即可结束。另测 Narrator、DXGI 和同机 W0/W2/W5。
+1. **Web 发布验收**。运行 `python3 scripts/build_web_workbench.py --serve`，用正式版 Safari 打开输出的本机地址。点按多行编辑器中部，输入拼音，保留候选窗，依次滚动列表和编辑器。核对候选窗跟随光标、未断连、选词只提交一次。用 VoiceOver 定位“多行中文 IME 编辑器”并激活“主题”，确认朗读和颜色变化。移动端用部署到测试设备可访问位置的同版资源复测。若目标机型固定负载超过 §4.1 阈值，再评估 WebGPU。
+2. **Windows 双屏**。在 x64 VS 开发者终端运行 `python scripts/build_windows_host.py --focus-probe`。在 100% 与 150% 屏幕间拖动工作台，切焦后核对 `workbench_dpi` 和 `edit_dpi`（96 / 144，其中 0 表示未找到窗口）。工作台输入 K1，切换至独立编辑框输入 K2，再切回，核对两处内容无串写。用微软拼音重复并检查候选框、翻页、组字期间滚动。需人工记录结果，关闭两个窗口即可结束。另测 Narrator 和同机 W0/W2/W5。
+   - **单屏呈现**。另在单屏环境运行 `python scripts/build_windows_host.py --present-probe`，连续滚动、打字后关窗。检查 `_build/windows/dxgi-*.log` 中每帧的 HRESULT、最近提交编号、呈现计数、刷新计数与 QPC。脚本拒绝 WARP，只有设备代数和窗口指标代数均稳定、查询成功且正计数继续增长才记录为有效进展。日志用于确认采集链路，不能据此推算单帧延迟。[微软文档](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-getframestatistics) 指出多显示器场景统计可能不可靠，因此与双屏验焦分开。
 3. **iOS 真机准入**。构建脚本生成的设备包仅有临时签名，需使用匹配的开发签名和描述文件安装。在支持 120 Hz 的设备进入 `IME / Hz`，点首行输入拼音，保留候选窗并向上快速滑动。对照候选窗和最终选词，记录 `IOS_INPUT_PROBE` 的滚动距离、组字状态、平均回调频率及短间隔数。`absent at start`、无位移或无有效间隔的样本不能作为通过证据。该页面只建立系统 `UITextView` 基线，后续自绘 `UIView<UITextInput>` 仍需独立复测。

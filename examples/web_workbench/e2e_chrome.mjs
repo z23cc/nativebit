@@ -204,7 +204,8 @@ async function exercise(call) {
     const has = (role, name) => nodes.some(node => !node.ignored &&
       node.role?.value === role && (!name || node.name?.value?.includes(name)));
     assert(has("button", "GPU表面"), "Surface Demo button exposed to Chrome AX");
-    assert(has("textbox") && has("listbox") && has("option"), "workbench editor and virtual list exposed to Chrome AX");
+    assert(has("textbox", "多行中文 IME 编辑器") && has("textbox", "单行输入"), "named editor and search field in Chrome AX");
+    assert(has("listbox") && has("option"), "virtual list exposed to Chrome AX");
   }
 
   async function toggleSurface() {

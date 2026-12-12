@@ -200,6 +200,7 @@ fn run_portable_ax_tree_once() -> (FixedArray[Byte], FixedArray[Byte], Int32) ra
       theme_pk = nd.packed_id
     }
     if nd.role is TextField {
+      assert_eq(nd.label, "Search")
       search_pk = nd.packed_id
     }
     if nd.role is List && nd.row_count == 100_000 {

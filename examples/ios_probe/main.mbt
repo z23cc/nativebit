@@ -1,7 +1,7 @@
 ///|
 /// iOS-P1 runtime probe (`docs/phase4-spec.md` §2.3 & §6.2 P-IOS-1): runs the real
 /// `examples/workbench_app` through `@element.Runtime` and hands every NBFP v1 + NBEX v1 frame to
-/// the UIKit host, which forwards it to `nb_host_offscreen_submit_ext` and returns the real
+/// the shared Metal renderer (offscreen self-test or UIKit drawable) and receives the real
 /// `NB_SUBMIT_*` code. The C ABI is scalar-only: the host must call `moonbit_init()` once first.
 #borrow(base_bytes, sidecar_bytes)
 extern "C" fn nb_ios_probe_host_submit(
@@ -125,6 +125,8 @@ pub fn nb_ios_probe_run_workbench(
       w_px=(w_pt * scale).to_int(),
       h_px=(h_pt * scale).to_int(),
       scale~,
+      safe_left=0.0,
+      unified_titlebar=false,
     ),
     w_pt,
     h_pt,

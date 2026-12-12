@@ -57,8 +57,7 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
     registered.push(() => target.removeEventListener(type, handler, options));
   }
 
-  function point(event) {
-    const rect = canvas.getBoundingClientRect();
+  function point(event, rect = canvas.getBoundingClientRect()) {
     return [event.clientX - rect.left, event.clientY - rect.top];
   }
 
@@ -445,9 +444,9 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
   on(canvas, "wheel", event => {
     if (event.ctrlKey) return;
     event.preventDefault();
-    const [x, y] = point(event);
-    const mode = event.deltaMode;
     const rect = canvas.getBoundingClientRect();
+    const [x, y] = point(event, rect);
+    const mode = event.deltaMode;
     const scaleX = mode === 1 ? 32 : mode === 2 ? rect.width : 1;
     const scaleY = mode === 1 ? 32 : mode === 2 ? rect.height : 1;
     push(SCROLL, x, y, event.deltaX * scaleX, event.deltaY * scaleY, mode === 0 ? 1 : 0,

@@ -39,6 +39,32 @@ const search = '#mirror [role="textbox"][aria-multiline="false"]';
 const list = '#mirror [role="listbox"]';
 const surfaceButton = '#mirror [role="button"][aria-label*="GPU表面"]';
 const textarea = "textarea[data-nb-ime]";
+
+function trackSurfacePaints() {
+  const probe = globalThis.__e2eSurface = { paints: 0, presented: [] };
+  const labels = new WeakMap();
+  let compositedLabel = null;
+  for (const context of [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype]) {
+    const { fillText, drawImage } = context;
+    context.fillText = function (text, ...args) {
+      fillText.call(this, text, ...args);
+      if (!this.canvas.isConnected && /^Frame \d+$/.test(text)) {
+        labels.set(this.canvas, text);
+        probe.paints++;
+      }
+    };
+    context.drawImage = function (source, ...args) {
+      drawImage.call(this, source, ...args);
+      if (labels.has(source)) compositedLabel = labels.get(source);
+      if (this.canvas.id === "workbench") {
+        // Capture the label at presentation so a later paint cannot satisfy an earlier frame.
+        probe.presented.push(compositedLabel);
+        compositedLabel = null;
+      }
+    };
+  }
+}
+
 const status = `(() => {
   const h = __nbWebHost;
   return {
@@ -46,6 +72,7 @@ const status = `(() => {
     axRev: h.stat(3), axNodes: h.stat(4), marked: h.stat(5), palette: h.stat(7),
     scroll: h.stat(8), session: h.stat(12), caps: h.stat(13), primary: h.stat(14),
     raf: h.rafCount, copyCount: h.copyCount, axActions: h.axActionCount,
+    surface: Boolean(h.surfaceRect), surfacePaints: __e2eSurface.paints,
   };
 })()`;
 
@@ -124,6 +151,13 @@ async function exercise(call) {
     await call("Input.dispatchMouseEvent", { type: "mouseWheel", deltaX: 0, deltaY, ...at });
   }
 
+  async function scrollFrame() {
+    const before = await read();
+    await scrollList(120);
+    return waitForState("Accepted after list input",
+      state => state.frames > before.frames && state.scroll !== before.scroll);
+  }
+
   async function sampleCanvas(surface) {
     const result = await evaluate(`(() => {
       const canvas = document.getElementById("workbench");
@@ -174,9 +208,18 @@ async function exercise(call) {
   }
 
   async function toggleSurface() {
-    const { axActions } = await read();
-    await evaluate(`document.querySelector(${JSON.stringify(surfaceButton)}).click()`);
-    await waitForState("ARIA Invoke enqueued", state => state.axActions > axActions);
+    const before = await evaluate(`(() => {
+      const before = ${status};
+      document.querySelector(${JSON.stringify(surfaceButton)}).click();
+      return before;
+    })()`);
+    await waitForState("ARIA Invoke enqueued", state => state.axActions > before.axActions);
+    return before;
+  }
+
+  async function assertSurfaceFrame(frame) {
+    const label = await evaluate(`__e2eSurface.presented[${frame - 1}]`);
+    assert.equal(label, `Frame ${frame}`, "the Accepted frame must composite the freshly painted SurfaceQuad");
   }
 
   async function loadFont(family, localNames) {
@@ -268,6 +311,8 @@ async function exercise(call) {
     assert.equal((await values())[1].length, initial[1].length + marker.length);
   }
 
+  await call("Page.enable");
+  await call("Page.addScriptToEvaluateOnNewDocument", { source: `(${trackSurfacePaints})()` });
   await viewport(1160, 760, 1);
   const initial = await load(false);
   await sampleCanvas(false);
@@ -276,13 +321,24 @@ async function exercise(call) {
     '#mirror [role="listbox"][aria-setsize="100000"], #mirror [role="listbox"] [role="option"][aria-setsize="100000"]'
   ))`), "ARIA identifies the 100,000-row virtual list");
 
-  await toggleSurface();
-  await eventually(() => evaluate("Boolean(__nbWebHost.surfaceRect)"), "Accepted SurfaceQuad");
+  const hidden = await scrollFrame();
+  assert.equal(hidden.surface, false, "Surface Demo starts closed");
+  assert.equal(hidden.surfacePaints, 0, "closed Surface Demo must not paint during startup or list input");
+
+  const opening = await toggleSurface();
+  await waitForState("Accepted SurfaceQuad", state => state.frames > opening.frames && state.surface);
+  await assertSurfaceFrame(opening.frames + 1);
   await sampleCanvas(true);
-  await toggleSurface();
-  await eventually(() => evaluate("!__nbWebHost.surfaceRect"), "Surface Demo closed");
+
+  const visible = await scrollFrame();
+  await assertSurfaceFrame(visible.frames);
+
+  const closing = await toggleSurface();
+  const closed = await waitForState("Surface Demo closed", state => state.frames > closing.frames && !state.surface);
+  assert.equal(closed.surfacePaints, closing.surfacePaints, "closing Surface Demo must not paint its canvas");
 
   await checkResize(1280, 820, 1);
+  assert.equal((await read()).surfacePaints, closing.surfacePaints, "closed Surface Demo must not paint after resize");
   await checkResize(1280, 820, 2);
   const beforeScroll = await read();
   const wheelPoint = await point(list);

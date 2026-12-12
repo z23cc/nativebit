@@ -38,7 +38,9 @@ function reader(bytes, magic, minLength) {
 }
 
 function words(read, offset, count) {
-  return Array.from({ length: count }, (_, n) => read(offset + 4 * n));
+  const values = new Array(count);
+  for (let n = 0; n < count; ++n) values[n] = read(offset + 4 * n);
+  return values;
 }
 
 export function decodeFrame(bytes) {

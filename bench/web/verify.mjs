@@ -51,8 +51,32 @@ async function check(page, engine) {
   });
   const row = await center(page, list);
   await page.mouse.move(row.x, row.y);
+  const wheelProbe = await page.evaluateHandle(({ editor, list }) => {
+    const field = document.querySelector(editor);
+    const positions = () => Array.from(document.querySelectorAll(`${list} [aria-posinset]`),
+      option => option.getAttribute("aria-posinset")).join(",");
+    const mutations = [];
+    const observer = new MutationObserver(records => mutations.push(...records));
+    observer.observe(field, { attributes: true });
+    return { field, positions, before: positions(), mutations, observer };
+  }, { editor, list });
   await page.mouse.wheel(0, 240);
   await page.waitForFunction(scroll => __nbWebHost.stat(8) !== scroll, before[1]);
+  await page.waitForFunction(({ positions, before }) => {
+    const after = positions();
+    return Boolean(before && after && before !== after);
+  }, wheelProbe);
+  const { sameEditor, attributes } = await wheelProbe.evaluate(({ field, mutations, observer }, selector) => {
+    mutations.push(...observer.takeRecords());
+    observer.disconnect();
+    return {
+      sameEditor: document.querySelector(selector) === field,
+      attributes: mutations.map(record => record.attributeName),
+    };
+  }, editor);
+  await wheelProbe.dispose();
+  assert(sameEditor, "wheel replaced the editor element during composition");
+  assert.deepEqual(attributes, [], "wheel rewrote editor attributes during composition");
   assert.deepEqual(await page.evaluate(() => [1, 2, 5, 12].map(k => __nbWebHost.stat(k))),
     [before[0], 0, 1, before[2]]);
   await compose("compositionend", "你好");

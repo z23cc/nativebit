@@ -45,31 +45,46 @@ export function createMirror(container, push) {
       const following = previous ? previous.nextElementSibling : root.firstElementChild;
       if (following !== el) root.insertBefore(el, following);
       previousSibling.set(root, el);
-      el.dataset.nbId = key;
-      el.tabIndex = -1;
-      if (roles[n.role]) el.setAttribute("role", roles[n.role]);
-      else el.removeAttribute("role");
-      el.style.cssText = `position:absolute;left:${n.x-(parent?.x ?? 0)}px;top:${n.y-(parent?.y ?? 0)}px;width:${n.w}px;height:${n.h}px`;
-      if (n.label) el.setAttribute("aria-label", n.label);
-      else el.removeAttribute("aria-label");
-      el.setAttribute("aria-disabled", String(!(n.flags & 1)));
-      if (n.role === 3 || n.role === 4) {
-        el.contentEditable = n.flags & 8 ? "plaintext-only" : "false";
-        el.setAttribute("aria-multiline", String(n.role === 4));
-      } else {
-        el.removeAttribute("contenteditable");
-        el.removeAttribute("aria-multiline");
+      if (!old) {
+        el.dataset.nbId = key;
+        el.tabIndex = -1;
       }
-      if (n.role === 7 && n.rowIndex >= 0 && n.rowCount > 0) {
-        el.setAttribute("aria-posinset", n.rowIndex + 1);
-        el.setAttribute("aria-setsize", n.rowCount);
-      } else {
+      if (!old || old.role !== n.role) {
+        if (roles[n.role]) el.setAttribute("role", roles[n.role]);
+        else el.removeAttribute("role");
+      }
+      const left = n.x - (parent?.x ?? 0), top = n.y - (parent?.y ?? 0);
+      if (!old || old.left !== left || old.top !== top || old.w !== n.w || old.h !== n.h) {
+        el.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${n.w}px;height:${n.h}px`;
+      }
+      if (!old || old.label !== n.label) {
+        if (n.label) el.setAttribute("aria-label", n.label);
+        else el.removeAttribute("aria-label");
+      }
+      if (!old || (old.flags & 1) !== (n.flags & 1)) {
+        el.setAttribute("aria-disabled", String(!(n.flags & 1)));
+      }
+      const editable = n.role === 3 || n.role === 4;
+      if (!old || old.role !== n.role || (old.flags & 8) !== (n.flags & 8)) {
+        if (editable) {
+          el.contentEditable = n.flags & 8 ? "plaintext-only" : "false";
+          el.setAttribute("aria-multiline", String(n.role === 4));
+        } else {
+          el.removeAttribute("contenteditable");
+          el.removeAttribute("aria-multiline");
+        }
+      }
+      const listed = n.role === 7 && n.rowIndex >= 0 && n.rowCount > 0;
+      if (listed) {
+        if (!old?.listed || old.rowIndex !== n.rowIndex) el.setAttribute("aria-posinset", n.rowIndex + 1);
+        if (!old?.listed || old.rowCount !== n.rowCount) el.setAttribute("aria-setsize", n.rowCount);
+      } else if (old?.listed) {
         el.removeAttribute("aria-posinset");
         el.removeAttribute("aria-setsize");
       }
       const content = value || (n.role === 5 ? n.label : "");
       if (text.data !== content) text.data = content;
-      const record = { ...n, el, text, value };
+      const record = { ...n, el, text, value, left, top, listed };
       next.set(key, record);
       parents.push(record);
     }

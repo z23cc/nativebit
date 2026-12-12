@@ -4,8 +4,8 @@
 On Windows (x64 Visual Studio developer shell):
   1. cl.exe /W4 /WX /EHsc /std:c++17 /MT every nb_win_*.cpp -> _build/windows/libnb_host_win.lib
   2. build + run test_win_render_dwrite.exe (Lane A) and test_win_shell_tsf_uia.exe (Lane B)
-  3. build examples/workbench_win, run --ci-smoke (WARP), run every --script once and the
-     core `builtin` script twice requiring byte-identical output.
+  3. build examples/workbench_win, run --ci-smoke (WARP), then run each script once
+     except `builtin`, which must produce byte-identical output in two runs.
 
 Elsewhere: MoonBit type check of the Windows packages plus a syntax compile of this script.
 """
@@ -50,12 +50,12 @@ TEST_TARGETS = (
      ("test_stubs_lane_b.cpp", "test_win_shell_tsf_uia.cpp"), "WIN_SHELL_TSF_UIA_TEST_PASS"),
 )
 
+CORE_SCRIPT = "builtin"
 SCRIPTS = (
-    "builtin", "ime-scroll-retry", "vl-100k", "stream-flood", "focus-keymap", "nested-menu",
+    CORE_SCRIPT, "ime-scroll-retry", "vl-100k", "stream-flood", "focus-keymap", "nested-menu",
     "cmd-palette-ime", "theme-hotswap", "spring-motion", "inspector-ext", "multi-window-shell",
     "editor-varlist", "surface-ext", "ax-tree",
 )
-CORE_SCRIPT = "builtin"
 CI_SMOKE_MARKER = "WIN_WORKBENCH_CI_SMOKE_PASS"
 
 CL_FLAGS = ("/nologo", "/c", "/W4", "/WX", "/EHsc", "/std:c++17", "/MT")
@@ -154,11 +154,10 @@ def verify_example(exe: Path) -> None:
     for script in SCRIPTS:
         out = run_example(exe, "--script", script)
         print(f"--script {script}: {len(out)} bytes", flush=True)
-    first = run_example(exe, "--script", CORE_SCRIPT)
-    second = run_example(exe, "--script", CORE_SCRIPT)
-    if first != second:
-        raise RuntimeError(f"--script {CORE_SCRIPT} output differs between two runs")
-    print(f"--script {CORE_SCRIPT} is byte-identical across two runs ({len(first)} bytes)")
+        if script == CORE_SCRIPT:
+            if run_example(exe, "--script", script) != out:
+                raise RuntimeError(f"--script {script} output differs between two runs")
+            print(f"--script {script} is byte-identical across two runs ({len(out)} bytes)")
 
 
 def main() -> int:

@@ -285,6 +285,37 @@ function testTouch() {
   }
 }
 
+function testWheel() {
+  const { canvas, events, input } = inputFixture();
+  let rectReads = 0;
+  canvas.getBoundingClientRect = () => {
+    rectReads++;
+    return { left: 30, top: 40, width: 320, height: 240 };
+  };
+  try {
+    const wheel = { clientX: 50, clientY: 80, deltaX: 0.5, deltaY: -1.25 };
+    assert.equal(dispatch(canvas, "wheel", { ...wheel, deltaMode: 0, ctrlKey: true }), true);
+    assert.deepEqual(events, []);
+    assert.equal(rectReads, 0);
+
+    const cases = [
+      [0, 0.5, -1.25, 1],
+      [1, 16, -40, 0],
+      [2, 160, -300, 0],
+    ];
+    const readsPerEvent = [];
+    for (const [deltaMode, dx, dy, precise] of cases) {
+      rectReads = 0;
+      assert.equal(dispatch(canvas, "wheel", { ...wheel, deltaMode }), false);
+      assert.deepEqual(events.splice(0), [["scroll", 20, 40, dx, dy, precise, 0, 0, 0]]);
+      readsPerEvent.push(rectReads);
+    }
+    assert.deepEqual(readsPerEvent, [1, 1, 1], "each wheel event reads the canvas rect once");
+  } finally {
+    input.dispose();
+  }
+}
+
 function testImeRoutes() {
   const routes = [
     { options: {}, useEditContext: true },
@@ -350,4 +381,5 @@ testAccessibility();
 testKeys();
 testTouch();
 testImeRoutes();
+testWheel();
 console.log("WEB_JS_UNIT_PASS");

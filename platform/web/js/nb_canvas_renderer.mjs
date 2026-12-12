@@ -110,6 +110,17 @@ function pathFor(x, y, w, h, radii) {
 function drawQuad(ctx, q) {
   const { x, y, w, h, radii, fill, border, shadow, dx, dy, blur } = q;
   if (w <= 0 || h <= 0) return;
+  const inset = Math.max(0, q.borderWidth);
+  if (!(shadow >>> 24) && inset === 0) {
+    if (!(fill >>> 24)) return;
+    // Keep subpixel edges on the original antialiased path.
+    if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(w) && Number.isInteger(h) &&
+        !radii.some(radius => radius > 0)) {
+      ctx.fillStyle = cssColor(fill);
+      ctx.fillRect(x, y, w, h);
+      return;
+    }
+  }
   const body = pathFor(x, y, w, h, radii);
   if (shadow >>> 24) {
     ctx.save();
@@ -131,7 +142,6 @@ function drawQuad(ctx, q) {
     }
     ctx.restore();
   }
-  const inset = Math.max(0, q.borderWidth);
   const inner = inset === 0 ? body : pathFor(x + inset, y + inset, w - 2 * inset, h - 2 * inset,
     radii.map(radius => Math.max(0, radius - inset)));
   if (inset > 0 && border >>> 24) {
@@ -167,13 +177,13 @@ export function createRenderer(canvas, shaper) {
   let timingIndex = 0;
   let timingCount = 0;
 
-  function registerSurface(id, gen, source, rev) {
+  function registerSurface(id, gen, source, rev, prepare) {
     id >>>= 0;
     gen >>>= 0;
     rev >>>= 0;
     const previous = surfaces.get(id);
     if (previous && (gen < previous.gen || (gen === previous.gen && rev < previous.rev))) return;
-    surfaces.set(id, { gen, canvas: source, rev });
+    surfaces.set(id, { gen, canvas: source, rev, prepare });
   }
 
   function surfaceFor(id, gen) {
@@ -294,12 +304,18 @@ export function createRenderer(canvas, shaper) {
 
   function paintSurface(q, entry) {
     const [id, gen, alpha, fit] = entry.p;
-    const source = surfaceFor(id, gen)?.canvas;
+    const surface = surfaceFor(id, gen);
+    const source = surface?.canvas;
     if (!source?.width || !source.height) {
       drawQuad(ctx, q);
       return false;
     }
     if (alpha === 0) return false;
+    // Multiple quads can sample one revision. Metadata queries never need its pixels.
+    if (surface.prepare) {
+      surface.prepare();
+      surface.prepare = null;
+    }
     const { x, y, w, h, fill } = q;
     const stretch = (fit & 1) === 0;
     const width = stretch ? w : Math.min(w, source.width);

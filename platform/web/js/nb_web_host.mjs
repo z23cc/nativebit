@@ -32,11 +32,10 @@ export async function startWorkbench(canvas, mirror, wasmURL, { forceTextarea = 
   const surface = document.createElement("canvas");
   surface.width = 256;
   surface.height = 96;
-  const surfaceContext = surface.getContext("2d");
+  const prepareSurface = () => paintSurface(surface.getContext("2d"), accepted + 1);
   let revision = 0;
   function updateSurface() {
-    paintSurface(surfaceContext, accepted + 1);
-    renderer.registerSurface(1, 1, surface, ++revision);
+    renderer.registerSurface(1, 1, surface, ++revision, prepareSurface);
   }
   const host = {
     ...shaper.imports, ...renderer.imports, ...input.imports, ...createMirror(mirror, push),

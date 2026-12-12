@@ -111,8 +111,10 @@
 
 ### 3.1 P4.1 — Windows x64 单窗旗舰工作台（`platform/windows/` + `examples/workbench_win/`）
 
+宿主已合入 `main`，`windows-host` 已通过 MSVC 构建、WARP 离屏测试和工作台脚本回归。发布前实体机验收待完成，实测记录见 §6。
+
 1. **范围锁死为单窗产品（`NB_SHELLCAP_MULTI_WINDOW = 0`）**：
-   - 对外交付单窗 `examples/workbench_app`（不改一行共享业务代码），覆盖 100k 定高与可变行高 `VirtualList`、多行中英文 IME 编辑器（`Undo`/`Redo`、双击/三击选区、Tab 缩进）、`StreamGate`、`Cmd+K` 命令面板、Overlay 菜单、`SurfaceQuad`、主题热切换与 UIA 无障碍。物理多工作台窗口留待 W1.5，避免拖延首版 Windows 交付。
+   - 单窗 `examples/workbench_win` 复用 `examples/workbench_app`，覆盖 100k 定高与可变行高 `VirtualList`、多行中英文 IME 编辑器（`Undo`/`Redo`、双击/三击选区、Tab 缩进）、`StreamGate`、`Ctrl+K` 命令面板、Overlay 菜单、`SurfaceQuad`、主题热切换与 UIA 无障碍。共享工作台按宿主声明的 `primary_mod` 匹配快捷键。物理多工作台窗口留待 W1.5。
 2. **Win32 STA 消息泵、焦点围栏与零重入契约**：
    - 单一 UI STA 线程拥有消息泵与 `HWND`；`WndProc`、TSF 与 UIA 的同步回调**一律只读宿主镜像**，任何状态变更深拷贝载荷（绝不缓存含临时指针的 Win32 消息），附 `(window_gen, stable_group_handle, uint64_t serial)` 入账并合并唤醒。
    - 外泵在 `TranslateMessage` / TSF keystroke 之前暂存受焦点围栏阻挡的键，放行时只翻译一次；先消费旧组并同步 IME 模型，再在栈外 `ack_barrier(serial)`；过期组按 `exact_serial` 精确 retire。系统 sizing 或嵌套菜单泵期间仅允许 Win32 同步应答，禁止重入 MoonBit 更新。
@@ -154,7 +156,9 @@
 
 ### 4.1 候选 A（P4.3）— 生产 Web 宿主（`platform/web/` + `examples/web_workbench/`）
 
-- **准入门禁（须在 W0/准入探针中通过）**：(1) 批量传包桥实测达标（每帧个位数跨界调用，按实测拍板 wasm-gc 批量导出 vs 线性内存 wasm）；(2) 字体/几何同代夹具跑通；(3) 独立冷下载总预算（wasm + JS 胶水 + 资产）获批并纳入 `bench/run_bench.py --mode ci`；(4) `examples/web_preview.wasm` 继续保持 `97,412 B / 484 / 0` 纹丝不动。
+Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 上通过。Safari/WebKit 与人工验收待完成，实测记录见 §6。
+
+- W0 在 Chromium 上验证了 Wasm-GC UTF-16 批量桥与字体/几何同代夹具。`web-workbench` 通过构建脚本检查生产包的 Wasm 与 JS，上限为 `600,000 B` 原始体积和 `225,000 B` gzip。后续新增部署资产应纳入总预算。`examples/web_preview.wasm` 继续由 `bench/run_bench.py --mode ci` 检查，实测保持 `97,412 B / 484 funcs / 0 imports`。[构建脚本](../scripts/build_web_workbench.py) · [批量桥契约](../platform/web/WEB_ABI.md)
 - **渲染**：**Canvas2D 双图集先行**（`OffscreenCanvas` R8/BGRA8 页、`NBEX` kind 1 用 `Path2D` 圆角近似并备案锯齿差异、kind 2 复用 R8 图集、kind 3 `SurfaceQuad` 降级为 `surface_id+gen+rev` 外部 canvas 查表且绝不伪造三槽强租约）。**WebGPU 严格按条件触发**：仅当工作台实测 Canvas2D 在 Chromium 上帧耗时超 120Hz 预算一半（`> 4.16 ms`）或高 DPI 下 `drawImage` 成为瓶颈时，才移植三条 WGSL 管线并保留 Canvas2D 作永久回退。
 - **文本（统一同步 `TextLayoutPort` 合同）**：废除任何异步原地替换 `shape_id` 方案。冷载期仅允许使用已就绪系统回退字体完成同步排版（确定性桩永不发布可编辑几何）；`FontFaceSet.loadingdone` 后触发单次 `font_epoch` bump 走标准 `NeedReshape` 产生新 `shape_id`，并在首个 `Accepted` 原子切换几何/命中/ARIA/IME bounds；若当前处于活跃组字期，则推迟 `font_epoch` 生效至 `UnmarkText` 后的首个非重入 `step()`。
 - **输入、IME、剪贴板与无障碍**：
@@ -189,14 +193,14 @@
 | 波次 | 范围 | 必达硬退出门禁 | 独立止损 / 顺延规则 |
 |---|---|---|---|
 | **Wave 0 (P4.0)** | 纯包去 macOS 化 + 三层头 + 版本握手 + `HostSession::step()` + `workbench_app` + 5 天三线探针 | `web_preview.wasm` **逐字节不变（97,412 B / 484 / 0）**；macOS 13/13 `--script` 逐字节一致；`core-semantic-purity` & `wire-abi-parity` 绿灯；`workbench_app` 四目标可编；Windows `windows-latest` 两次复跑 WARP 样张 | Web/iOS 探针超期未达标自动顺延、不阻塞 W1；Windows 若 MSVC 失败先验 `clang-cl`，仍阻断则停在探针重排 |
-| **Wave 1 (P4.1–P4.2)** | **Windows x64 单窗旗舰工作台** + **Apple `platform/apple/native/` 共享抽离** | PR CI：`windows-host`（WARP 像素、双逻辑窗账本、`Retry` 几何反证、核心 `--script`、0-tick）与 `apple`（零 AppKit grep + `iphonesimulator -Werror`）全绿；**发布验收**：双屏混合 DPI + 最小第二 HWND 夹具验微软拼音转焦、Narrator、DXGI 呈现与同机 Electron 对照 | W1 严守单窗（`multiWindow=false`），物理双工作台延后 W1.5 |
-| **Wave 2/3 · A (P4.3)** | **生产 Web 宿主**（`platform/web/` + `examples/web_workbench/`） | `web_preview` 0 变动；独立冷下载预算锁定 CI；Playwright 双浏览器自动化 + 前台真实 CJK IME（`discard_ime=0`）与读屏签字 | W0 批量桥/同代夹具未过或双浏览器 fallback 不闭环时维持实验状态 |
+| **Wave 1 (P4.1–P4.2)** | **Windows x64 单窗旗舰工作台** + **Apple `platform/apple/native/` 共享抽离** | CI 已通过 `windows-host` 和 Apple 共享层检查。发布前待验收双屏混合 DPI、最小第二 HWND 焦点切换、微软拼音、Narrator、DXGI 呈现及同机 Electron 对照 | W1 严守单窗（`multiWindow=false`），物理双工作台延后 W1.5 |
+| **Wave 2/3 · A (P4.3)** | **生产 Web 宿主**（`platform/web/` + `examples/web_workbench/`） | CI 已通过 Chromium E2E、独立冷下载门禁与 `web_preview` 检查。待完成 Playwright 双浏览器自动化及前台真实 CJK IME（`discard_ime=0`）与读屏签字 | 双浏览器 fallback 闭环前维持实验状态 |
 | **Wave 2/3 · B (P4.4)** | **iOS / iPadOS 单窗宿主**（`platform/ios/`） | 双 slice Xcode App + 固定 runner Simulator + 真机（10s 0 提交、后台切回 100 次并发 Surface 0 崩、滚动拼音不断连、0 粘滞 hover、`MemoryPressure` 回收、VoiceOver） | 三项准入证据缺一不可；明确 `env.c` 补丁版本锁与上游淘汰归属 |
 | **Spike (P4.5)** | **Android 有界 Spike**（生产移 Phase 5） | 产出含最低 API、APK 体积、Vulkan 离屏首帧与 `StaticLayout` vs HarfBuzz/FreeType 真机数据的 Go/No-Go 报告 | 不进 PR CI；未具备稳定 APK 链、真机与维护归属前不立生产波 |
 
 ---
 
-## 6. 已实证事实与仍待验证清单（截至 `main@801c14d`，Wave 0 + P4.2 + 三线探针收口）
+## 6. 实测结果与待验证项（截至 `main@c5ec2fd`）
 
 ### 6.1 已在本机 / GitHub CI 实测确认的事实
 
@@ -221,10 +225,17 @@
    - **最低 API 与零补丁实证**：NDK `27.2.12479018` 在 **API 28** 下原样零补丁、0 告警编译 MoonBit 生成 C + 全部 4 个 runtime 源文件（`runtime.c`/`utf.c`/`backtrace.c`/`env.c`，SHA-256 锁定）；API 26 因 `getentropy` 缺失编译失败。双 ABI `.so` 满足 16 KB 页对齐（`LOAD align 0x4000`）、0 `libc++_shared`、仅 7 导出符号；含真实 `workbench_app` + 薄 Vulkan 1.1（`glslc` SPIR-V）的双 ABI Debug APK 仅 **`893 KB`**（单 ABI 约 445 KB）。
    - **薄 Vulkan 1.1 离屏实跑（`aosp-sandbox-34` Android 14 `arm64-v8a` / SwiftShader Vulkan 1.3）**：`160×120` 样张 9 处参考像素与 Windows WARP / macOS Metal **全部 0 LSB 偏差**（CLI/APK 一致 `fnv1a64=64ad9c79742a5217`），`moonbit_init` `0.007–0.010 ms`，真实 `WorkbenchApp`（100k 行 `2160×1440`）两帧跑通，`SpikeActivity`（`Activity`+`SurfaceView`+`Choreographer`+`InputConnection`）30 帧与自测后存活通过。
    - **文本选型裁决（路线 A + 批量 JNI 胜出，路线 B 暂缓）**：实跑确认 Android 14 主 `/system/fonts/NotoColorEmoji.ttf`（2.77 MB）为 **COLRv1**（纯 FreeType 无法独立绘制）且 NDK `ASystemFontIterator`/`AFontMatcher` 需 API 29+；路线 A（`StaticLayout` + `Canvas` + 复用 `DirectByteBuffer` 批量度量 + `AndroidBitmap_lockPixels` 零拷贝 R8/BGRA8）在 100 段落首次 shape p50 `256 µs` / p95 `608 µs`，1,200 次交互编辑重排 **0 次 ART GC**、p95 均 `< 0.66 ms`，356/356 caret 精确命中、0 代理对撕裂，独立 JNI 桥仅 2.4 KB 压缩体积。
+7. **P4.1 Windows x64 单窗工作台（`85270f6`）**
+   - `windows-latest` 上以 MSVC 14.52.37025、Windows SDK 10.0.26100.0 和 `/W4 /WX` 通过原生宿主与 C++ 测试构建。D3D11/DirectWrite 和 Win32/TSF/UIA 两套无头测试通过，覆盖 WARP 9 点像素、透明边、三槽表面饥饿、设备丢失重建、DirectWrite cluster/命中、双逻辑窗焦点屏障、负屏幕坐标与 150% DPI 下 `Retry` 保留旧 `Accepted` 几何，以及空闲 0 tick。
+   - `workbench_win.exe --ci-smoke` 在 WARP 离屏提交 2 帧，`Ctrl+C` 复制 `NativeBit`，`Win+C` 无复制动作。14 条 `--script` 全部通过，`builtin` 双跑逐字节一致（155 B）。[GitHub Actions 48846489660（6/6）](https://github.com/z23cc/nativebit/actions/runs/48846489660/job/150200197568)
+8. **P4.3 Web 工作台（`c5ec2fd`）**
+   - 本机 macOS 和 GitHub `ubuntu-latest` 的无头 Chrome E2E 均通过。覆盖 `EditContext` 与强制 `textarea` 回退、DPR/resize、macOS `Cmd+K` 与 Linux `Ctrl+K`、100k 行滚动、空闲 0 提交、模拟组字期滚动 `discard_ime=0`、`font_epoch` 延迟切换、Chrome AX 树与外部 Canvas `SurfaceQuad`。[GitHub Actions 48855816068（7/7）](https://github.com/z23cc/nativebit/actions/runs/48855816068/job/150233164788)
+   - 冷下载门禁实测 `web_workbench.wasm` 为 **470,494 B 原始体积 / 169,646 B gzip**。Wasm 加门禁统计的 `.mjs`（含 JS 单测模块）共 **543,905 B / 193,093 B gzip**，低于双上限。独立的 `web_preview.wasm` 保持 **97,412 B / 484 个定义函数 / 0 imports**。
+   - 无头 Chrome 中，Canvas2D 提交函数计时 p95 为 **4.50 ms**（macOS 集成时）、**5.30 ms**（macOS 文档更新时复测）和 **31.90 ms**（Linux CI 软件渲染）。两次 macOS 样本均超过 §4.1 的 **4.16 ms** WebGPU 评估阈值。当前交付使用 Canvas2D。
 
 ### 6.2 仍待后续阶段实测的未验证项（未验证前不得宣称完成）
 
 - **P-WIN-W1（Wave 1 发布前实体机门禁）**：双屏混合 DPI 实体 GPU + 最小第二 `HWND` 夹具验证真实 `K1 → 跨窗切焦 → K2`、微软拼音连续改词/组字期滚动、Narrator 朗读与动作、DXGI 呈现统计及同机 Electron 对照。
-- **P-WEB-2 剩余项（生产 Web 晋级门禁）**：Safari/WebKit（含 Wasm JS String Builtins 兼容与隐藏 `<textarea>` 完整闭环）、前台真实中文 IME 与读屏、复杂多行排版、NBEX 渲染以及独立冷下载预算（含字体/图标等资产）获批并锁 CI。
+- **P4.3 剩余项（Web 硬退出门禁）**：Safari/WebKit（含 Wasm JS String Builtins 与 `<textarea>` 回退）及固定版本双浏览器 CI；桌面与移动端前台真实中文输入法的候选框定位，以及至少一种真实读屏的交互。复杂多行排版与 Canvas2D 圆角、阴影等 NBEX 效果仍缺专项视觉验收。
 - **P-IOS-1 剩余项（准入证据 (3) · 真机门禁）**：签名真机安装、`UITextInput` 滚动期中文拼音不断连与 120Hz `CADisplayLink` 实测；以及 iOS 生产直接渲染到 drawable（非回读拷贝）与系统 malloc vs mimalloc 性能评估。
 - **P-AND-1 剩余项（Phase 5 真机立项门禁）**：实体 Adreno/Mali GPU 帧耗时与 `VkSwapchainKHR` 旋转/后台重建、真实软键盘中文 `InputConnection` 组字与 TalkBack 无障碍，以及路线 A 生产级保守墨迹边界与 Vulkan 图集上传闭环。

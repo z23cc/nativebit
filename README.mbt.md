@@ -2,7 +2,7 @@
 
 High-performance, lightweight self-drawn native UI framework for MoonBit — built as a single-process, low-overhead alternative to Electron.
 
-NativeBit keeps its entire layout engine, retained scene graph, input/IME state machine, overlay stack, accessibility tree, verification pyramid, controlled UI primitives, and shared workbench app logic in **pure MoonBit** compiling across all four backends (`wasm`, `wasm-gc`, `js`, `native`), paired with a zero-AppKit Apple shared native layer (`platform/apple/native/`), a thin `-fobjc-arc` macOS host (`AppKit` + `Metal` + `CoreText`), and verified Phase 4 multi-platform probes across Windows (MSVC/D3D11 WARP), Web (`wasm-gc`/Chrome), iOS (dual-slice/Simulator), and Android (NDK/Vulkan 1.1/Android 14).
+NativeBit keeps its layout engine, retained scene graph, input/IME state machine, accessibility tree, UI primitives, and shared workbench logic in **pure MoonBit** across four targets (`wasm`, `wasm-gc`, `js`, `native`). The workbench runs on macOS (AppKit/Metal/CoreText), Windows x64 (Win32/D3D11/DirectWrite/TSF/UIA), and Chromium (Wasm-GC/Canvas2D). The Windows and Web hosts are merged and pass CI. Tests on physical Windows hardware, Safari/WebKit, and screen readers are still pending. iOS and Android have verified probes.
 
 ## Benchmark Highlights (NativeBit vs Electron 35.0.0)
 
@@ -10,7 +10,7 @@ Measured side-by-side on fixed hardware (`Apple M5 Max`, `128 GiB`, `macOS 27.0.
 
 | Metric / Workload | NativeBit (single process) | Electron 35.0.0 / Chromium 134 (multi-process) | Comparison |
 |---|---|---|---|
-| **Binary / Runtime Footprint** | **`2.66 MiB`** (`workbench.exe`, zero external runtime) | **`243.59 MiB`** (`Electron.app`) | **`91.4×` smaller** |
+| **Binary / Runtime Footprint** | **`2.66 MiB`** (macOS `workbench.exe`, zero external runtime) | **`243.59 MiB`** (`Electron.app`) | **`91.4×` smaller** |
 | **W0 · Cold Startup (`N=10`)** | **`228.7 ms`** p50 (10/10 hardware `presentedTime > 0`) | **`396.7 ms`** p50 (double-`rAF` first paint) | **`1.73×` faster** (`-168 ms`) |
 | **W1 · 10s Real-Window Idle** | **`0.0606%` CPU** (`0` ticks / `0` submits), `1` proc, `RSS 110.6 MiB` (`phys 358.0 MiB`*) | **`5.1501%` CPU**, `5` procs, `RSS 450.5 MiB` (`phys 480.4 MiB`) | **`85×` lower idle CPU**, `4.07×` lower RSS |
 | **W2 · 100k List Scroll (240f)** | CPU `p95 = 2.67 ms`, GPU `p95 = 0.94 ms`, total CPU **`688 ms`**, `RSS 52.9 MiB` | `rAF p95 = 9.20 ms`, total CPU **`1,170 ms`**, `5` procs, `RSS 494.2 MiB` | **`41.2%` less CPU**, `9.35×` lower RSS |
@@ -32,6 +32,7 @@ Measured side-by-side on fixed hardware (`Apple M5 Max`, `128 GiB`, `macOS 27.0.
 - Phase 3 Hardware Benchmark Report (`W0`–`W7` NativeBit vs Electron 35 & CI gates): [docs/phase3-benchmark-report.md](docs/phase3-benchmark-report.md)
 - Phase 3 Gate-Driven Optimization Decisions (Opt-1..4 telemetry & NO-GO verdicts): [docs/phase3-gate-decisions.md](docs/phase3-gate-decisions.md)
 - Phase 4 spec (W0 de-macOS-ification & probes, Windows D3D11/DirectWrite/TSF/UIA, Apple shared layer, gated Web/iOS, Android Spike): [docs/phase4-spec.md](docs/phase4-spec.md)
+- Wasm-GC ↔ JS bulk packet contract for the Web workbench ([WEB_ABI.md](platform/web/WEB_ABI.md))
 - Phase 4 Probe & Spike Reports:
   - Web batch bridge & font-epoch probe (W-P2): [docs/probes/p40c-web-probe-report.md](docs/probes/p40c-web-probe-report.md)
   - iOS MoonBit dual-slice & Simulator probe (I-P1): [docs/probes/p40c-ios-probe-report.md](docs/probes/p40c-ios-probe-report.md)
@@ -46,15 +47,19 @@ Measured side-by-side on fixed hardware (`Apple M5 Max`, `128 GiB`, `macOS 27.0.
 | `engine` | `wasm`, `wasm-gc`, `js`, `native` | Zero-`Msg` retained `Scene`, Flex/Box layout, `Double`-precision fixed & variable-height virtualized scrolling (dual Fenwick index + `VarListEditLog`), NBFP v1 + `NBEX` v1 sidecar encoder/strict validator (rounded SDF clip, `IconPort`, `SurfacePort` / `SurfaceQuad`), closed-form analytic springs & `Affine2D` transforms, deterministic SVG export (`nbfp_to_svg` / `nbfp_to_svg_ext`), 6-invariant `audit_scene` / `audit_scene_ext`, pure-value `InspectorSnapshot`, NB Virtual Key Table v1 (`vk_*`), event ring codec, multiline `TextEditState` (`Undo`/`Redo`, IME/grapheme), focus scopes & keymap tables, overlay placement, `StreamGate`, and `--script` parser |
 | `element` | `wasm`, `wasm-gc`, `js`, `native` | Declarative `Element[Msg]` DSL (`.spring`, `.clip_rounded`, `icon`, `surface_quad`, `.ax_*`), Elm-style `Runtime[State, Msg]` (`frame_with_host`, `frame_with_host_ext`, non-blocking `step_window`, `poll_surfaces`, `dispose`), `primary_mod` & Group-2 shell-cap arbitration, mobile/Web `HostCommand` extensions (`metrics_gen`), fixed & variable-height `virtual_list`, ordered `layer_stack` overlays, `PersistSlice`, on-demand `NBAX` v1 accessibility snapshots & action dispatch, frozen `InspectorSnapshot` capture, headless `--script` replay, and `AgentCursor` line protocol |
 | `base` | `wasm`, `wasm-gc`, `js`, `native` | Pure controlled primitives (`Focus`, `Keymap`, `TextInput`, `EditField`, `UndoableEditField`, `VirtualList`, `Menu / Popover`, `Command Palette`, `InspectorPanel`) plus `Theme` (`#derive(Eq, Debug, ToJson, FromJson)`, zero closures in models, zero `Runtime`/`request_scroll`) |
-| `examples/workbench_app` | `wasm`, `wasm-gc`, `js`, `native` | OS-agnostic flagship workbench logic (`WorkbenchState` / `WorkbenchMsg` / `view` / `update` / all 13 deterministic `--script` gates), shared across macOS and Phase 4 platform probes |
+| `examples/workbench_app` | `wasm`, `wasm-gc`, `js`, `native` | Shared workbench state, view, and update logic for macOS, Windows, Web, and platform probes |
 | `platform/common/` | C99 / C++17 headers | Cross-platform 3-tier C ABI headers: pure wire protocol (`nb_wire.h`) and minimal shared host contract (`nb_host_core.h`), guarded across 3 OSes by `scripts/check_wire_abi_parity.py` |
 | `platform/apple/native/` | macOS + iOS (`-fobjc-arc`) | Zero-AppKit Apple shared native layer: Metal NBFP v1/`NBEX` v1 renderer, CoreText dual-atlas (`R8` + `BGRA8`), `ImageIO` PNG encoder, lock-free `NbGpuSubmitGate` background GPU submission barrier, and resource domains; CI-locked by zero-AppKit scan + `iphonesimulator -Werror` |
 | `platform/macos` | `native` (macOS) | Thin `-fobjc-arc` macOS shell layered over `platform/apple/native/`: multi-window `AppKit` shell (`Peer` & non-activating `NSPanel`, fused titlebar, 64-bit sequenced dispatch ledger + `ack_barrier`, per-screen `CADisplayLink`), native `NSMenu` (`NBMN` v1) + context menus + async `NSOpenPanel`/`NSSavePanel`, `NSTextInputClient` IME, on-demand `NSAccessibility` (`NBAX` v1), and macOS SF Symbol hooks |
+| `platform/windows` | `native` (Windows x64) | Single-window Win32 host with Per-Monitor V2 DPI, D3D11 and WARP rendering, DirectWrite dual atlases, TSF IME, and UI Automation |
+| `platform/web` | `wasm-gc` (Chromium verified) | UTF-16 bulk bridge to a dependency-free ES module host with Canvas2D dual atlases, `EditContext` and `textarea` IME paths, and an ARIA mirror |
 
 ### Examples, Probes & Benchmarks
 
 - `examples/demo` — macOS Metal/CoreText interactive demo with IME text input, live resize, and Metal/SF Symbol/NSPanel validation tests.
 - `examples/workbench` — Thin macOS executable shell hosting `examples/workbench_app` with a second live `Peer` window (variable-height stream + shared Metal `SurfaceQuad`), native `NSMenu` + context menus + async Open/Save panels, `Cmd+Option+I` non-activating read-only UI Inspector, on-demand `NSAccessibility` (`NBAX` v1), 13 deterministic `--script` replay gates, `--bench-live W0..W7`, and reproducible `NativeBit.app` packaging.
+- `examples/workbench_win` — Windows x64 single-window workbench with `Ctrl+K`, a WARP smoke test, and 14 deterministic `--script` replays.
+- `examples/web_workbench` — Canvas2D workbench with 100k-row scrolling, browser IME, ARIA, and external Canvas `SurfaceQuad` composition.
 - `examples/web_preview` — Permanently frozen zero-import `<100KB` `wasm-gc` browser previewer & DCE watchdog (`97,412` bytes uncompressed, `484` defined functions, `0` imports; Canvas 2D NBFP v1 consumer).
 - `examples/win_warp_probe` + `platform/windows/native/` — Phase 4 W-P1 Windows x64 MSVC + headless D3D11 WARP NBFP v1 offscreen probe (`scripts/build_win_warp_probe.py`, enforced on `windows-latest` CI).
 - `examples/web_probe` — Phase 4 W-P2 Web batch packet bridge benchmark (`wasm-gc` UTF-16 vs linear `wasm` vs scalar) and headless Chrome `font_epoch`/`EditContext`/`textarea` fixture (`scripts/run_web_probe.py`).
@@ -85,11 +90,13 @@ Measured side-by-side on fixed hardware (`Apple M5 Max`, `128 GiB`, `macOS 27.0.
   - **Wave 0 · P4.0a + P4.0b** (`842f469`) — Done: De-macOS-ified pure packages (NB Virtual Key Table v1 `vk_*`, host-declared `primary_mod` & Group-2 shell caps, `0 B` mobile/Web `HostCommand` extensions with `metrics_gen`, non-blocking `step_window`, 4-target `examples/workbench_app`), 3-tier C headers (`nb_wire.h` / `nb_host_core.h` / `nb_host_macos.h`) + protocol version handshake, `core-semantic-purity` and 3-OS `wire-abi-parity` (incl. Windows MSVC `cl.exe`).
   - **Wave 0 · P4.0c Parallel Probes** — Done (all 3 lanes verified in real CI / hardware):
     - **Windows MSVC + D3D11 WARP (`W-P1`, `526a1a5` / `4945867`)** — Done: GitHub `windows-latest` (`MSVC 14.52.37025`, `SDK 10.0.26100.0`) builds & links `nb_warp_probe.lib` with MoonBit native COFF, renders `160×120` NBFP v1 via headless D3D11 WARP (`9/9` reference pixels at 0 LSB error, byte-identical double run `fnv1a64=5d0653d7dec553f4`).
-    - **Web Batch Bridge & Font-Epoch (`W-P2`, `c96d39e` / `801c14d`)** — Done (Chromium verified; Safari/WebKit pending for P4.3): real 100k `VirtualList` 1,000-frame bench selected Option A `wasm-gc` UTF-16 bulk bridge (`1` crossing/frame, `160.7 KB` gzip vs `243.7 KB` linear `wasm`, p95 `16.7 µs` M5 Max / `44.95 µs` `ubuntu-latest`); headless Chrome `WEB_PROBE_PASS` (`EditContext` + `<textarea>`, deferred `font_epoch` during active `MarkedText`, `discard_ime = 0`). `examples/web_preview.wasm` unchanged at `97,412 B / 484 funcs / 0 imports`.
+    - **Web Batch Bridge & Font-Epoch (`W-P2`, `c96d39e` / `801c14d`)** — The Chromium probe selected the Wasm-GC UTF-16 bulk bridge after a 1,000-frame, 100k-row `VirtualList` benchmark. The Wasm-GC probe was `160.7 KB` gzip versus `243.7 KB` for linear Wasm. Packet retrieval took one crossing per frame, with p95 of `16.7 µs` on M5 Max and `44.95 µs` on `ubuntu-latest`. The font-epoch fixture passed both IME paths with `discard_ime = 0`.
     - **iOS Dual-Slice & Simulator (`I-P1`, `04f2cf8` / `9f23a64` / `801c14d`)** — Done (admission gates 1 & 2 verified; signed physical device pending for P4.4): real `workbench_app` + `platform/apple/native/` packaged into `IOS` (`890 KB` stripped) & `IOSSIMULATOR` (`881 KB` stripped) UIKit `.app` & `.xcframework` (`11/11` objects tagged, `0 MACOS`, `0 AppKit`, SHA-256-locked isolated `env.c` patch); verified on GitHub `macos-latest` (`iPhone 17 Pro / iOS 26.5`, `MTLCreateSystemDefaultDevice()` = `Apple_iOS_simulator_GPU`, 2 `Accepted` frames + 8s UIKit launch).
+  - **Wave 1 · P4.1 Windows x64** (`85270f6`) — Merged and CI verified. MSVC built the host, both C++ suites passed, and `workbench_win` passed two-frame WARP smoke and 14 replay scripts. Release validation on a dual-monitor Windows machine still covers mixed DPI, second-HWND focus, Microsoft Pinyin, Narrator, DXGI presentation, and a same-machine Electron comparison. [Windows CI (6/6 jobs)](https://github.com/z23cc/nativebit/actions/runs/48846489660)
   - **Wave 1 · P4.2 Apple Zero-AppKit Shared Layer** (`6160492` / `219202e` / `4945867`) — Done: Extracted `platform/apple/native/` with `ImageIO` PNG encoding, lock-free `NbGpuSubmitGate`, `scripts/build_macos_host.sh`, and CI `apple-shared-purity` (`0 AppKit` + `iphonesimulator -Werror`).
+  - **P4.3 Web workbench** (`c5ec2fd`) — Merged and verified in headless Chrome on macOS and Linux. E2E covers both IME paths, font-epoch deferral, idle with zero submissions, and the Chrome AX tree. Wasm and measured JS total **543,905 B raw / 193,093 B gzip** against **600,000 B / 225,000 B** limits. The separate preview remains **97,412 B / 484 functions / 0 imports**. Safari/WebKit and foreground CJK IME and screen reader acceptance are pending. [Integrated CI (7/7 jobs)](https://github.com/z23cc/nativebit/actions/runs/48855816068)
+  - **P4.4 iOS/iPadOS** — The dual-slice build and Simulator probe passed. Production host admission still requires signed-device validation of Chinese IME during scroll and 120 Hz display pacing.
   - **P4.5 Android Bounded Spike** (`b334ec3` / `06926dc` / `840ea71`) — Done (Android 14 `arm64-v8a` emulator verified; physical Adreno/Mali GPU & IME/TalkBack deferred to Phase 5): API 28 zero-patch MoonBit NDK `27.2` dual-ABI build (16 KB page-aligned, `893 KB` dual-ABI / `~445 KB` single-ABI Debug APK), thin Vulkan 1.1 + `glslc` SPIR-V (`9/9` reference pixels at 0 LSB error), `Activity`/`SurfaceView`/`Choreographer`/`InputConnection`, and Route A (`StaticLayout` + `DirectByteBuffer` + `AndroidBitmap_lockPixels`: 0 ART GCs across 1,200 live edits, p95 `< 0.66 ms`, 356/356 exact caret hits) selected over Route B (Android 14 main `NotoColorEmoji.ttf` is COLRv1; NDK `ASystemFontIterator` requires API 29+).
-  - **Next**: **Wave 1 Mainline (`P4.1`)** Windows x64 single-window flagship workbench (`platform/windows/` Win32 + D3D11 + DirectWrite + TSF + UIA + WARP CI + pre-release dual-monitor/second-HWND focus check) → gated **Wave 2/3** production Web (`P4.3`) & iOS/iPadOS (`P4.4`) → Phase 5 Android production.
 
 ## Quick Example
 
@@ -153,6 +160,16 @@ python3 bench/run_bench.py --mode live --out-json _build/bench/phase3_live_resul
 ./scripts/package_macos_app.sh --verify-reproducible
 moon run --target native --release examples/workbench
 moon run --target native --release examples/demo
+```
+
+### Windows and Web Workbench Verification
+
+```sh
+# Windows x64 Visual Studio developer shell with MSVC and the Windows SDK
+python scripts/build_windows_host.py
+
+# Node 24 and Chrome or Chromium on PATH (or set CHROME_PATH)
+python3 scripts/build_web_workbench.py
 ```
 
 ### Phase 4 Multi-Platform Probes & Android Spike

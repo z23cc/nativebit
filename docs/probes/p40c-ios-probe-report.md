@@ -132,7 +132,7 @@ IOS_PROBE_SIM_UI launch="dev.nativebit.iosprobe: 8543" running_after_8s=1 screen
 
 - Xcode 27.2 构建通过。设备与模拟器各 11/11 对象平台正确，剥离后分别为 892,552 B 和 883,144 B。
 - Mac Catalyst 上独立 `CAMetalLayer`（390 × 664 pt，2×）在关闸时拒绝运行，开闸后输出 `IOS_PROBE_DRAWABLE_OK accepted=2 in_flight=0`。开启 `MTL_DEBUG_LAYER=1` 也通过。该结果证明提交和在途计数归零，无法证明屏幕实际显示时刻或 120 Hz。
-- 上节的 Simulator 记录对应旧的回读路径。新版 `--run-sim` 在有 Metal 时还要求 UIKit 进程输出正尺寸、`status=0` 的提交记录。本机没有 Simulator runtime，尚待远端验证。
+- [新版 Simulator CI](https://github.com/z23cc/nativebit/actions/runs/48951411555/job/150559295223) 在 `d166935` 上通过。iPhone 17 Pro / iOS 26.5 的 UIKit 进程启动 8 秒后仍在运行，输出 `IOS_PROBE_SIM_DRAWABLE_OK`。该检查要求有 Metal 时出现正尺寸、`status=0` 的直接提交记录。上节旧的离屏回读记录单独保留。
 
 - **真实 `METAL_DEVICE=nil` 路径**：在 `macos-latest` 上模拟器 GPU 可用（`Apple_iOS_simulator_GPU`），未自然触发 `nil` 分支；该分支通过 `NB_IOS_PROBE_FORCE_NO_METAL=1` 在本机与 `macos-latest` 的 Mac Catalyst 冒烟中实跑通过（见 §4），真正 device 为 `nil` 时的 `NbAppContext`/`nb_host_app_caps` 行为经代码核对确认。
 - 正式宿主仍需接入按需 `CADisplayLink` 调度，在真机验证前后台切换与呈现。

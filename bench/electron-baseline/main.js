@@ -10,6 +10,7 @@ function getArg(flag, fallback) {
 }
 
 const workload = getArg("--workload", "W0");
+const windowsBench = process.argv.includes("--windows-bench");
 const idleMs = Number(getArg("--idle-ms", "10000"));
 const entryHrNs = process.hrtime.bigint();
 
@@ -17,6 +18,7 @@ function createWindow(width, height, role) {
   const win = new BrowserWindow({
     width,
     height,
+    ...(windowsBench && { frame: false, useContentSize: true }),
     show: true,
     backgroundColor: "#0d111a",
     webPreferences: {
@@ -26,15 +28,24 @@ function createWindow(width, height, role) {
     },
   });
   win.loadFile(path.join(__dirname, "index.html"), {
-    query: { workload, role },
+    query: { workload, role, ...(windowsBench && { windowsBench: "1" }) },
   });
   return win;
+}
+
+function windowsInfo() {
+  if (!windowsBench) return {};
+  return {
+    electron_version: process.versions.electron,
+    chromium_version: process.versions.chrome,
+    gpu_compositing: app.getGPUFeatureStatus().gpu_compositing,
+  };
 }
 
 app.whenReady().then(() => {
   if (workload === "W0") {
     const win = createWindow(1080, 700, "peer-a");
-    // Measure first post-paint rAF + compositor commit (explicitly NOT `ready-to-show`).
+    // The second rAF is a renderer milestone. It cannot confirm scanout.
     ipcMain.once("bench-first-paint", (_ev, payload) => {
       const doneHrNs = process.hrtime.bigint();
       const entryMs = Number(doneHrNs - entryHrNs) / 1e6;
@@ -47,6 +58,7 @@ app.whenReady().then(() => {
           chromium_version: process.versions.chrome,
           entry_to_first_paint_ms: Number(entryMs.toFixed(3)),
           renderer_raf_ms: payload.raf_ms,
+          ...(windowsBench && { ...windowsInfo(), ...payload.viewport }),
         }) +
         "\n";
       process.stdout.write(line, () => {
@@ -108,16 +120,11 @@ app.whenReady().then(() => {
   const dims = workload === "W5" ? [2560, 1440] : [1080, 700];
   const win = createWindow(dims[0], dims[1], "peer-a");
   ipcMain.once("bench-result", (_ev, data) => {
-    console.log(
-      "BENCH_JSON:" +
-        JSON.stringify({
-          workload,
-          engine: "electron",
-          ...data,
-        })
-    );
-    win.close();
-    app.quit();
+    const result = { workload, engine: "electron", ...windowsInfo(), ...data };
+    process.stdout.write("BENCH_JSON:" + JSON.stringify(result) + "\n", () => {
+      win.close();
+      app.quit();
+    });
   });
 });
 

@@ -6,6 +6,7 @@ On Windows (x64 Visual Studio developer shell):
   2. build + run test_win_render_dwrite.exe (Lane A) and test_win_shell_tsf_uia.exe (Lane B)
   3. build examples/workbench_win, run --ci-smoke (WARP), then run each script once
      except `builtin`, which must produce byte-identical output in two runs.
+  4. check W2/W5 mutations on WARP, running from the extracted kit with --package.
 
 Elsewhere: MoonBit type check of the Windows packages plus a syntax compile of this script.
 """
@@ -13,6 +14,7 @@ Elsewhere: MoonBit type check of the Windows packages plus a syntax compile of t
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,6 +22,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
+
+from windows_acceptance import focus_probe, present_probe
 
 ROOT = Path(__file__).resolve().parent.parent
 NATIVE = Path("platform/windows/native")
@@ -161,32 +166,29 @@ def verify_example(exe: Path) -> None:
             print(f"--script {script} is byte-identical across two runs ({len(out)} bytes)")
 
 
-def present_probe(exe: Path) -> None:
-    with tempfile.NamedTemporaryFile(dir=ROOT / OUT, prefix="dxgi-", suffix=".log",
-                                     delete=False) as log:
-        print(f"Scroll and type on one display, then close the window. Trace: {log.name}", flush=True)
-        run(str(exe), env=dict(os.environ, NB_WIN_PRESENT_STATS="1"), stdout=log)
-    previous = None
-    samples = changes = 0
-    with open(log.name, encoding="ascii", errors="replace") as trace:
-        for line in trace:
-            if not line.startswith("NB_DXGI "):
-                continue
-            row = dict(pair.split("=", 1) for pair in line.split()[1:])
-            if row["warp"] != "0":
-                raise RuntimeError("WARP session: no physical GPU evidence")
-            if any(row[key] != "00000000" for key in ("present", "last_hr", "stats_hr")):
-                previous = None
-                continue
-            samples += 1
-            key = (row["gen"], row["metrics"])
-            count = int(row["count"])
-            if previous and key == previous[0] and count > previous[1] > 0:
-                changes += 1
-            previous = key, count
-    print(f"DXGI successful queries={samples} advancing counts={changes}")
-    if not changes:
-        raise RuntimeError("No advancing DXGI samples at stable metrics. Inspect the trace.")
+def package_kit(exe: Path, probe: Path, output: Path) -> None:
+    files = {"NativeBit.exe": exe, "focus_probe.exe": probe}
+    for name in ("LICENSE", "docs/windows-acceptance.md", "scripts/windows_acceptance.py",
+                 "bench/electron-baseline/package.json", "bench/electron-baseline/main.js",
+                 "bench/electron-baseline/preload.js", "bench/electron-baseline/renderer.js",
+                 "bench/electron-baseline/index.html"):
+        files[name] = ROOT / name
+    output.parent.mkdir(parents=True, exist_ok=True)
+    sums = []
+    with zipfile.ZipFile(output, "w") as archive:
+        for name, source in sorted(files.items()):
+            data = source.read_bytes()
+            sums.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
+            archive.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+        archive.writestr(zipfile.ZipInfo("SHA256SUMS"), "".join(sums))
+
+
+def verify_workloads(exe: Path) -> None:
+    smoke = subprocess.run([exe, "--bench-smoke"], cwd=exe.parent, check=True,
+                           stdout=subprocess.PIPE, timeout=90).stdout
+    if b"WIN_BENCH_SMOKE_PASS" not in smoke or b"BENCH_JSON:" in smoke:
+        raise RuntimeError("WARP must complete W2/W5 without publishing live timings")
+    print(smoke.decode("utf-8", "replace"), end="", flush=True)
 
 
 def main() -> int:
@@ -195,6 +197,8 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--build-only", action="store_true",
                       help="Only build _build/windows/libnb_host_win.lib")
+    mode.add_argument("--package", action="store_true",
+                      help="Build and check the standalone Windows x64 acceptance ZIP")
     mode.add_argument("--present-probe", action="store_true",
                       help="Record DXGI frame statistics on one physical Windows display")
     mode.add_argument("--focus-probe", action="store_true",
@@ -206,8 +210,8 @@ def main() -> int:
         compile(source.read_text(encoding="utf-8"), str(source), "exec")
         run("moon", "version")
         if sys.platform != "win32":
-            if args.focus_probe or args.present_probe:
-                raise RuntimeError("Window probes require an interactive Windows x64 desktop")
+            if args.focus_probe or args.present_probe or args.package:
+                raise RuntimeError("Windows probes and packaging require Windows x64")
             run("moon", "check", "--deny-warn", "--target", "native", *MOON_PACKAGES)
             print("MoonBit type check passed. MSVC, D3D11 WARP, TSF and UIA require Windows x64.")
             return 0
@@ -218,25 +222,32 @@ def main() -> int:
         if args.build_only:
             return 0
         if args.present_probe:
-            present_probe(build_example(dict(os.environ, MOON_CC=cc)))
+            present_probe(build_example(dict(os.environ, MOON_CC=cc)), ROOT / OUT)
             return 0
         probe = OUT / "focus_probe.exe"
         obj = compile_obj(cc, TESTS / "focus_probe.cpp")
         run(linker, "/nologo", "/SUBSYSTEM:CONSOLE", f"/OUT:{probe}", str(obj), "user32.lib")
         if args.focus_probe:
             exe = build_example(dict(os.environ, MOON_CC=cc))
-            print("Type K1 in Workbench, switch to the probe and type K2. "
-                  "Check both fields and close both windows.", flush=True)
-            with subprocess.Popen([str(exe)], cwd=ROOT) as workbench:
-                run(str(ROOT / probe), str(workbench.pid))
-                return workbench.wait()
+            return focus_probe(exe, ROOT / probe)
         build_and_run_tests(cc, linker, objs)
         exe = build_example(dict(os.environ, MOON_CC=cc))
         verify_example(exe)
+        if args.package:
+            output = ROOT / "_build/dist/NativeBit-windows-x64-acceptance.zip"
+            package_kit(exe, ROOT / probe, output)
+            with tempfile.TemporaryDirectory() as staging:
+                with zipfile.ZipFile(output) as archive:
+                    archive.extractall(staging)
+                verify_workloads(Path(staging) / "NativeBit.exe")
+                run(sys.executable, str(Path(staging) / "scripts/windows_acceptance.py"), "--help")
+            print(f"Acceptance kit: {output}")
+        else:
+            verify_workloads(exe.resolve())
         print("Windows host build and verification passed.")
         return 0
     except (OSError, RuntimeError, ValueError, SyntaxError,
-            subprocess.CalledProcessError) as error:
+            subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         if isinstance(error, subprocess.CalledProcessError) and error.stdout:
             out = error.stdout
             print(out.decode("utf-8", "replace") if isinstance(out, bytes) else out,

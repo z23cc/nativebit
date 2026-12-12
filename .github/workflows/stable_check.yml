@@ -513,8 +513,18 @@ jobs:
       - name: moon update
         run: moon update
 
-      - name: Build libnb_host_win.lib, run D3D11/DirectWrite/Shell/TSF/UIA tests & workbench_win gates
-        run: python scripts/build_windows_host.py
+      - name: Check desktop benchmark and acceptance kit invariants
+        run: python scripts/test_windows_acceptance.py
+
+      - name: Build Windows host, test D3D11/DirectWrite/Shell/TSF/UIA and smoke the extracted kit
+        run: python scripts/build_windows_host.py --package
+
+      - name: Upload Windows x64 acceptance kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeBit-windows-x64-acceptance
+          path: _build/dist/NativeBit-windows-x64-acceptance.zip
+          if-no-files-found: error
 
   # Phase 4 P4.3 production Web host (`platform/web/` + `examples/web_workbench/`, `docs/phase4-spec.md` §4.1).
   web-workbench:

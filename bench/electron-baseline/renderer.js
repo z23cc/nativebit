@@ -1,6 +1,7 @@
 const params = new URLSearchParams(window.location.search);
 const workload = params.get("workload") || "W0";
 const role = params.get("role") || "peer-a";
+const windowsBench = params.has("windowsBench");
 
 const TOTAL_ROWS = 100000;
 const ROW_H = 22;
@@ -33,15 +34,35 @@ function pct(arr, p) {
   return Number(s[idx].toFixed(3));
 }
 
+function viewport(progress, samples_ms) {
+  return {
+    width_px: Math.round(innerWidth * devicePixelRatio),
+    height_px: Math.round(innerHeight * devicePixelRatio),
+    scale: devicePixelRatio,
+    progress,
+    samples_ms,
+  };
+}
+
 renderWindow(0);
 
-// Double-rAF guarantees layout + paint + compositor submission for first frame.
+// Keep the existing double-rAF startup marker for both harnesses.
 const t0 = performance.now();
-requestAnimationFrame(() => {
+function firstFrame(callback) {
+  if (windowsBench && !document.hasFocus()) {
+    window.addEventListener("focus", () => requestAnimationFrame(callback), { once: true });
+  } else {
+    requestAnimationFrame(callback);
+  }
+}
+firstFrame(() => {
   requestAnimationFrame(() => {
     const rafMs = Number((performance.now() - t0).toFixed(3));
     if (workload === "W0" || workload === "W1") {
-      window.nbBench.reportFirstPaint({ raf_ms: rafMs });
+      window.nbBench.reportFirstPaint({
+        raf_ms: rafMs,
+        ...(windowsBench && { viewport: viewport(0, []) }),
+      });
       return;
     }
 
@@ -49,6 +70,7 @@ requestAnimationFrame(() => {
       const frames = workload === "W7" ? 120 : 240;
       const samples = [];
       let i = 0;
+      let scrolled = true;
       function step() {
         const s0 = performance.now();
         const sy = 4000 + i * 420;
@@ -56,6 +78,9 @@ requestAnimationFrame(() => {
         renderWindow(sy);
         requestAnimationFrame(() => {
           samples.push(performance.now() - s0);
+          if (windowsBench && (!document.hasFocus() || Math.abs(vl.scrollTop - sy) > 1)) {
+            scrolled = false;
+          }
           i++;
           if (i < frames) {
             step();
@@ -63,6 +88,7 @@ requestAnimationFrame(() => {
             window.nbBench.reportResult({
               role,
               frames,
+              ...(windowsBench && viewport(scrolled ? sy : -1, samples)),
               p50_ms: pct(samples, 50),
               p95_ms: pct(samples, 95),
               p99_ms: pct(samples, 99),
@@ -189,12 +215,18 @@ requestAnimationFrame(() => {
       const frames = 60;
       const samples = [];
       const alpha = ["e", "t", "a", "o", "i", "n", "s", "r"];
+      if (windowsBench) search.focus();
+      const before = search.value;
+      let edited = true;
       let i = 0;
       function step() {
         const s0 = performance.now();
         search.value += alpha[i % alpha.length];
         requestAnimationFrame(() => {
           samples.push(performance.now() - s0);
+          if (windowsBench && (!document.hasFocus() || search.value.length !== before.length + i + 1)) {
+            edited = false;
+          }
           i++;
           if (i < frames) {
             step();
@@ -202,6 +234,7 @@ requestAnimationFrame(() => {
             window.nbBench.reportResult({
               role,
               frames,
+              ...(windowsBench && viewport(edited ? search.value.length - before.length : -1, samples)),
               p50_ms: pct(samples, 50),
               p95_ms: pct(samples, 95),
               p99_ms: pct(samples, 99),

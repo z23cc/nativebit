@@ -505,10 +505,18 @@ enum CliMode {
   OffscreenSnap(String)
   HeadlessScript(String)
   CiSmoke
+  Bench(String)
+  BenchSmoke
 }
 
 ///|
 fn parse_cli_args(args : Array[String]) -> Result[CliMode, String] {
+  match args {
+    [_, "--bench-live", name] if name == "W0" || name == "W2" || name == "W5" =>
+      return Ok(Bench(name))
+    [_, "--bench-smoke"] => return Ok(BenchSmoke)
+    _ => ()
+  }
   let mut snap_path : String? = None
   let mut script_name : String? = None
   let mut ci_smoke = false
@@ -579,6 +587,27 @@ fn main {
           @env.exit(1)
         }
       }
+    Ok(Bench(name)) =>
+      run_windows_bench(name, smoke=false) catch {
+        err => {
+          println("workbench_win \{name} failed: \{@debug.to_string(err)}")
+          @env.exit(1)
+        }
+      }
+    Ok(BenchSmoke) => {
+      for name in ["W2", "W5"] {
+        run_windows_bench(name, smoke=true) catch {
+          err => {
+            println(
+              "workbench_win --bench-smoke \{name} failed: \{@debug.to_string(err)}",
+            )
+            @env.exit(1)
+          }
+        }
+      }
+      println("WIN_BENCH_SMOKE_PASS")
+      @win_host.host_flush_stdout()
+    }
     Ok(CiSmoke) =>
       match run_ci_smoke() {
         Ok(line) => {

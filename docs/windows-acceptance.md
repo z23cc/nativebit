@@ -1,0 +1,44 @@
+# Windows x64 工作台验收
+
+在 Windows 实体机解压 `NativeBit-windows-x64-acceptance.zip`，进入含 `NativeBit.exe` 的目录。此包仅供测试，`focus_probe.exe` 是独立的系统编辑框夹具。工作台本身保持单窗口。直接运行工作台无需 MoonBit 或 Visual Studio，以下命令使用 PowerShell 和 Python 3.10+。仅 Electron 对照需要 Node.js 和 npm。
+
+文件名含 `zig-preview` 的试验包在 macOS 上用 Zig 和系统分配器交叉编译，尚未通过 Windows 运行验证。可先运行 `.\NativeBit.exe --bench-smoke` 检查 WARP，成功会打印 `WIN_BENCH_SMOKE_PASS`。正式采样使用通过 Windows 检查的 MSVC 构建。
+
+从源码构建时，在 x64 Visual Studio 开发者终端运行 `python scripts/build_windows_host.py --package`。构建流程运行宿主测试和脚本回放，把 ZIP 写至 `_build/dist/`，再在临时目录解压运行 `--bench-smoke`。GitHub Actions 的 `windows-host` 任务配置为上传该 ZIP。包内 `SHA256SUMS` 供核对文件内容。相同输入字节使用固定的归档顺序和时间戳。
+
+## 双屏、中文输入与读屏
+
+```powershell
+python scripts/windows_acceptance.py --focus-probe
+```
+
+1. 在 100% 和 150% 缩放的两块显示器间拖动工作台。核对输出的 `workbench_dpi`、`edit_dpi` 与各窗口所在屏幕一致，预期为 96 和 144。0 表示没有找到窗口。
+2. 在工作台编辑器输入 K1，切到独立窗口输入 K2，再切回工作台。检查无串写。用微软拼音连续改词、翻页，保留候选窗滚动并切焦，检查候选位置与最终文本。
+3. 用 Narrator 定位编辑器、朗读文本并激活主题按钮。记录实际朗读、焦点和颜色变化，关闭两个窗口。
+
+## 单屏呈现
+
+```powershell
+python scripts/windows_acceptance.py --present-probe
+```
+
+仅连接一台显示器，持续滚动和输入后关窗。保留当前目录的 `dxgi-*.log`。脚本要求同一设备代数和窗口指标代数内，成功查询的正呈现计数继续增加。不能由此推导单帧延迟。
+
+## 同机基准
+
+固定电源模式、显示器、缩放和刷新率，保持前台，运行中不要操作窗口。用实机配置替换示例中的显示信息。只需短测时加 `--pairs 1`。
+
+```powershell
+npm install --prefix bench/electron-baseline --include=dev --no-audit --no-fund
+python scripts/windows_acceptance.py --bench W0 W2 W5 --display "GPU model, monitor, 120 Hz"
+```
+
+默认每项 10 对，逐对交换 NativeBit 与 Electron 35.0.0 的启动顺序。每项完成后在当前目录写入或覆盖 `windows-W0.json`、`windows-W2.json`、`windows-W5.json`。每份保留运行顺序、原始样本、系统和显示信息、程序 SHA-256，以及各引擎合并样本的最近秩 p50、p95、p99。以本次命令成功输出的路径为准。
+
+- **W0** 使用 1080 × 700 DIP。从父进程创建子进程前计时，收到首个结果行时停止。NativeBit 在首帧提交成功后输出，Electron 在第二次 rAF 回调后输出。含进程启动与消息传递，排除退出耗时，不清理系统缓存。
+- **W2** 使用同尺寸的 10 万行列表，240 次滚动从 4000 开始，每步 420，最后到 104380。两端逐帧检查偏移。
+- **W5** 使用 2560 × 1440 DIP，聚焦搜索框后按相同顺序插入 60 个 ASCII 字符。NativeBit 注入文本编辑事件，Electron 写入输入框值。两端均须验证编辑进度。仅实际 5120 × 2880 像素、缩放 200% 时标记 `w5_5k=true`。若桌面限制窗口尺寸，单独运行 `--bench W0 W2`，换合适的显示器再运行 W5。
+
+W2 和 W5 的 NativeBit 样本从变更开始计至含 D3D11 Present 的帧调用返回，Electron 样本计至下一次 rAF。两端工作台布局和渲染路径有差异，分列报告，不能据此计算 GPU 加速倍数或输入到屏幕显示的延迟。WARP、Electron 未启用 GPU 合成、窗口尺寸不符、跨轮缩放变化、缺帧或操作未生效会中止对照。CI 仅用 WARP 验证滚动和编辑，不输出性能结论。
+
+验收时一起保留提交号、显卡与驱动、显示器配置、上述输出文件以及手工观察记录。桌面验收仍需人工确认输入法、读屏和显示效果。

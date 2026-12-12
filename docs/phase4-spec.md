@@ -246,14 +246,18 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
     - [iOS 探针](../platform/ios_probe/nb_ios_probe_app.m) 新增可见的 UIKit 编辑器，在拖动和减速期间采样组字状态与 `CADisplayLink.timestamp`。Xcode 27.2 双 slice 各 11/11 对象平台正确，设备和模拟器可执行文件剥离后分别为 892,200 B、882,792 B。Mac Catalyst 共享链路通过有 Metal 和强制无 Metal 两条自测。自测不操作新增界面。
 
 12. **P4.3 触屏编辑、无障碍与渲染**
-    - `5bd4c40` 的 [macos-host](https://github.com/z23cc/nativebit/actions/runs/48935140916/job/150506547983) 已通过第 10 项桌面回退检查。以下新增用例在本机复测，随原有 `--cross-browser` 入口运行。
+    - `5bd4c40` 的 [macos-host](https://github.com/z23cc/nativebit/actions/runs/48935140916/job/150506547983) 已通过第 10 项桌面回退检查。以下新增用例在本机及 [`d166935` 的 macos-host](https://github.com/z23cc/nativebit/actions/runs/48951411567/job/150559295395) 通过，沿用 `--cross-browser` 入口。
     - 390 × 664 pt 视口原先把编辑器放在 x=315 pt，中心超出屏幕。共享工作台在宽度小于 640 pt 时将编辑区置于列表上方，工具栏保留菜单、命令面板和主题，流状态卡在窄窗或正文不足 390 pt 高时隐藏。复测编辑器 x=23 pt、宽 344 pt。双栏下显式设置右栏宽度，修复了 640 pt 宽时编辑器超出视口约 23 pt 的问题。
     - 原先触摸列表的首帧就把编辑会话从 1 切到 2，下一帧触发滚动取消时组字已丢失。现在编辑期间暂存触点，确认为点按才派发按下和抬起。WebKit 26.5、Chromium 151 的手机模拟均通过列表与编辑器滑动、横竖屏切换、组字会话保持、隐藏输入框锚点随滚动移动、单次提交和点按切焦。[测试](../bench/web/verify.mjs) 使用合成组字和滑动事件。Chrome AX 树能按名称识别搜索框和多行编辑器，双浏览器的 ARIA 按钮动作实际切换了主题。
     - [渲染测试](../bench/web/render.mjs) 经生产 `submit_frame_ext` 提交 NBFP/NBEX。两引擎在 DPR 1 和 2 均通过非对称圆角裁剪、边框、透明中心、硬阴影与模糊阴影、R8 着色、圆角外部画布及图集重放像素检查。文本覆盖中文软换行、空行、组合音标、ZWJ Emoji、独立 RTL 行和行首尾 UTF-16 命中。此检查未覆盖混合双向文本逐字命中或跨平台字形一致性。
     - 本机生产包合计 **530,747 B / 188,882 B gzip**，预览仍为 **97,412 B / 484 函数 / 0 导入**。
 13. **Windows 呈现与 iOS 直接渲染探针**
-    - Windows 新增 `--present-probe`，默认运行时关闭统计。Zig 0.17.1 已将渲染器编译为 Windows x64 对象。7 组模拟日志覆盖正常递增、空数据、重复、零起点、跨 DPI、查询失败和 WARP。实际 DXGI 数据及本次改动的 MSVC 构建待验证。
-    - iOS 工作台探针改为直接向 `CAMetalDrawable` 提交，离屏读回仅供自测。Xcode 27.2 的两套构建和 Mac Catalyst 直接提交测试通过。[证据与边界](probes/p40c-ios-probe-report.md#6-直接渲染探针与未验证项)
+    - Windows 新增 `--present-probe`，默认运行时关闭统计。Zig 0.17.1 已将渲染器编译为 Windows x64 对象。7 组模拟日志覆盖正常递增、空数据、重复、零起点、跨 DPI、查询失败和 WARP。[`d166935` 的 MSVC 构建及 WARP 回归](https://github.com/z23cc/nativebit/actions/runs/48951411567/job/150559295443) 通过。实际 DXGI 数据待采集。
+    - iOS 工作台探针改为直接向 `CAMetalDrawable` 提交，离屏读回仅供自测。Xcode 27.2 的两套构建、Mac Catalyst 直接提交及 [Simulator UIKit 路径](https://github.com/z23cc/nativebit/actions/runs/48951411555/job/150559295223) 均通过。[证据与边界](probes/p40c-ios-probe-report.md#6-直接渲染探针与未验证项)
+
+14. **Windows x64 验收包与同机基准**
+    - `python scripts/build_windows_host.py --package` 打包单窗工作台、验焦夹具、DXGI 采集、[同机对照脚本](../scripts/windows_acceptance.py) 和 Electron 35 示例源码。Windows CI 配置为解压后用 WARP 执行缩短的滚动与编辑检查，禁止输出计时记录。本机用 Zig 0.17.1 和系统分配器将 MoonBit 工作台及 6 个 C++ 宿主模块交叉链接为 Windows x64 PE，另行链接验焦夹具。新增流程仍待 Windows 上的 MSVC 构建和实跑。
+    - [验收说明](windows-acceptance.md) 列出 W0 启动、W2 滚动和 W5 输入的样本要求及计时终点。仅实际 5120 × 2880 像素、200% 缩放的 W5 可标记 5K。NativeBit 的帧调用和 Electron 的 rAF 终点不同，不推导 GPU 耗时或屏幕显示延迟。
 
 #### Canvas2D 固定滚动基准
 
@@ -284,12 +288,12 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
 
 - **P-WIN-W1（Wave 1 发布前实体机门禁）**：双屏混合 DPI 实体 GPU + 最小第二 `HWND` 夹具验证真实 `K1 → 跨窗切焦 → K2`、微软拼音连续改词/组字期滚动、Narrator 朗读与动作、DXGI 呈现统计及同机 Electron 对照。
 - **P4.3 剩余项（Web 硬退出门禁）**：正式版 Safari、桌面与移动端真实中文输入法的候选框定位和至少一种真实读屏交互。需人工检查多行字形、圆角和阴影的视觉质量。
-- **P-IOS-1 剩余项（准入证据 (3) · 真机门禁）**：签名真机安装、`UITextInput` 滚动期中文拼音不断连与 120Hz `CADisplayLink` 实测；新版直接渲染探针还需在 Simulator 和设备上运行。生产宿主逐帧调度与系统 malloc vs mimalloc 性能评估仍未完成。
+- **P-IOS-1 剩余项（准入证据 (3) · 真机门禁）**：签名真机安装、`UITextInput` 滚动期中文拼音不断连与 120Hz `CADisplayLink` 实测；新版直接渲染探针已通过 Simulator，设备路径仍需验证。生产宿主逐帧调度与系统 malloc vs mimalloc 性能评估仍未完成。
 - **P-AND-1 剩余项（Phase 5 真机立项门禁）**：实体 Adreno/Mali GPU 帧耗时与 `VkSwapchainKHR` 旋转/后台重建、真实软键盘中文 `InputConnection` 组字与 TalkBack 无障碍，以及路线 A 生产级保守墨迹边界与 Vulkan 图集上传闭环。
 
 ### 6.3 下一轮验证顺序
 
 1. **Web 发布验收**。运行 `python3 scripts/build_web_workbench.py --serve`，用正式版 Safari 打开输出的本机地址。点按多行编辑器中部，输入拼音，保留候选窗，依次滚动列表和编辑器。核对候选窗跟随光标、未断连、选词只提交一次。用 VoiceOver 定位“多行中文 IME 编辑器”并激活“主题”，确认朗读和颜色变化。移动端用部署到测试设备可访问位置的同版资源复测。若目标机型固定负载超过 §4.1 阈值，再评估 WebGPU。
-2. **Windows 双屏**。在 x64 VS 开发者终端运行 `python scripts/build_windows_host.py --focus-probe`。在 100% 与 150% 屏幕间拖动工作台，切焦后核对 `workbench_dpi` 和 `edit_dpi`（96 / 144，其中 0 表示未找到窗口）。工作台输入 K1，切换至独立编辑框输入 K2，再切回，核对两处内容无串写。用微软拼音重复并检查候选框、翻页、组字期间滚动。需人工记录结果，关闭两个窗口即可结束。另测 Narrator 和同机 W0/W2/W5。
+2. **Windows 双屏**。使用[验收包](windows-acceptance.md)中的脚本，或在源码目录的 x64 VS 开发者终端运行 `python scripts/build_windows_host.py --focus-probe`。在 100% 与 150% 屏幕间拖动工作台，切焦后核对 `workbench_dpi` 和 `edit_dpi`（96 / 144，其中 0 表示未找到窗口）。工作台输入 K1，切换至独立编辑框输入 K2，再切回，核对两处内容无串写。用微软拼音重复并检查候选框、翻页、组字期间滚动。需人工记录结果，关闭两个窗口即可结束。另测 Narrator 和同机 W0/W2/W5。
    - **单屏呈现**。另在单屏环境运行 `python scripts/build_windows_host.py --present-probe`，连续滚动、打字后关窗。检查 `_build/windows/dxgi-*.log` 中每帧的 HRESULT、最近提交编号、呈现计数、刷新计数与 QPC。脚本拒绝 WARP，只有设备代数和窗口指标代数均稳定、查询成功且正计数继续增长才记录为有效进展。日志用于确认采集链路，不能据此推算单帧延迟。[微软文档](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-getframestatistics) 指出多显示器场景统计可能不可靠，因此与双屏验焦分开。
 3. **iOS 真机准入**。构建脚本生成的设备包仅有临时签名，需使用匹配的开发签名和描述文件安装。在支持 120 Hz 的设备进入 `IME / Hz`，点首行输入拼音，保留候选窗并向上快速滑动。对照候选窗和最终选词，记录 `IOS_INPUT_PROBE` 的滚动距离、组字状态、平均回调频率及短间隔数。`absent at start`、无位移或无有效间隔的样本不能作为通过证据。该页面只建立系统 `UITextView` 基线，后续自绘 `UIView<UITextInput>` 仍需独立复测。

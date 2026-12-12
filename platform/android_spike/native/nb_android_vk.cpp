@@ -1,15 +1,17 @@
-// Thin Vulkan 1.1 offscreen NBFP v1 renderer for the P4.5 Android spike
+// Thin Vulkan 1.1 NBFP v1 renderer for the P4.5 Android spike
 // (`docs/phase4-spec.md` §4.3). Loads libvulkan.so at run time and resolves every entry point
 // through vkGetInstanceProcAddr / vkGetDeviceProcAddr; shaders are SPIR-V compiled at build time
 // by NDK glslc. Mirrors the D3D11 WARP probe: linear premultiplied blending into an sRGB target,
 // rounded-rect SDF with soft/hard outer shadows, and a 64-deep scissor clip stack.
 
+#define VK_USE_PLATFORM_ANDROID_KHR
 #define VK_NO_PROTOTYPES
 #include "nb_android_vk.h"
 #include "nb_android_spike.h"
 
 #include <vulkan/vulkan.h>
 
+#include <android/native_window.h>
 #include <dlfcn.h>
 
 #include <algorithm>
@@ -18,6 +20,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 
 namespace nb_android {
@@ -103,12 +106,32 @@ static_assert(sizeof(QuadConstants) == 80, "Must match the GLSL push_constant bl
   X(vkCmdCopyImageToBuffer)                                                                        \
   X(vkCmdPipelineBarrier)
 
+#define NB_VK_SURFACE_FNS(X)                                                                      \
+  X(vkCreateAndroidSurfaceKHR)                                                                    \
+  X(vkDestroySurfaceKHR)                                                                          \
+  X(vkGetPhysicalDeviceSurfaceSupportKHR)                                                         \
+  X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)                                                    \
+  X(vkGetPhysicalDeviceSurfaceFormatsKHR)
+
+#define NB_VK_SWAPCHAIN_FNS(X)                                                                    \
+  X(vkCreateSwapchainKHR)                                                                         \
+  X(vkDestroySwapchainKHR)                                                                        \
+  X(vkGetSwapchainImagesKHR)                                                                      \
+  X(vkAcquireNextImageKHR)                                                                        \
+  X(vkQueuePresentKHR)                                                                            \
+  X(vkQueueWaitIdle)                                                                              \
+  X(vkCreateSemaphore)                                                                            \
+  X(vkDestroySemaphore)                                                                           \
+  X(vkCmdCopyImage)
+
 struct Context {
 #define NB_VK_DECLARE(name) PFN_##name name = nullptr;
   PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
   NB_VK_GLOBAL_FNS(NB_VK_DECLARE)
   NB_VK_INSTANCE_FNS(NB_VK_DECLARE)
   NB_VK_DEVICE_FNS(NB_VK_DECLARE)
+  NB_VK_SURFACE_FNS(NB_VK_DECLARE)
+  NB_VK_SWAPCHAIN_FNS(NB_VK_DECLARE)
 #undef NB_VK_DECLARE
 
   void *library = nullptr;
@@ -130,6 +153,7 @@ struct Context {
   VkDeviceInfo info;
   RenderStats last;
   std::string error;
+  bool window_enabled = false;
   bool attempted = false;
   bool ready = false;
 };
@@ -241,6 +265,11 @@ bool create_instance(Context &c) {
   VkInstanceCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.pApplicationInfo = &app;
+  const char *extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+  if (c.window_enabled) {
+    info.enabledExtensionCount = 2;
+    info.ppEnabledExtensionNames = extensions;
+  }
   if (!vk_ok(c.vkCreateInstance(&info, nullptr, &c.instance), "vkCreateInstance")) {
     return false;
   }
@@ -250,6 +279,9 @@ bool create_instance(Context &c) {
     return fail("vkGetInstanceProcAddr(%s) returned null", #name);                                 \
   }
   NB_VK_INSTANCE_FNS(NB_VK_LOAD)
+  if (c.window_enabled) {
+    NB_VK_SURFACE_FNS(NB_VK_LOAD)
+  }
 #undef NB_VK_LOAD
   return true;
 }
@@ -340,6 +372,11 @@ bool create_device(Context &c) {
   info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
   info.queueCreateInfoCount = 1;
   info.pQueueCreateInfos = &queue;
+  const char *extension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+  if (c.window_enabled) {
+    info.enabledExtensionCount = 1;
+    info.ppEnabledExtensionNames = &extension;
+  }
   if (!vk_ok(c.vkCreateDevice(c.physical, &info, nullptr, &c.device), "vkCreateDevice")) {
     return false;
   }
@@ -349,6 +386,9 @@ bool create_device(Context &c) {
     return fail("vkGetDeviceProcAddr(%s) returned null", #name);                                   \
   }
   NB_VK_DEVICE_FNS(NB_VK_LOAD)
+  if (c.window_enabled) {
+    NB_VK_SWAPCHAIN_FNS(NB_VK_LOAD)
+  }
 #undef NB_VK_LOAD
   c.vkGetDeviceQueue(c.device, c.queue_family, 0, &c.queue);
 
@@ -674,7 +714,7 @@ struct Frame {
   }
 };
 
-bool create_frame(Frame &f, uint32_t width, uint32_t height) {
+bool create_frame(Frame &f, uint32_t width, uint32_t height, bool readback) {
   Context &c = f.c;
   VkImageCreateInfo image{};
   image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -731,6 +771,17 @@ bool create_frame(Frame &f, uint32_t width, uint32_t height) {
     return false;
   }
 
+  VkCommandBufferAllocateInfo cmd{};
+  cmd.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+  cmd.commandPool = c.pool;
+  cmd.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  cmd.commandBufferCount = 1;
+  if (!vk_ok(c.vkAllocateCommandBuffers(c.device, &cmd, &f.cmd), "vkAllocateCommandBuffers")) {
+    return false;
+  }
+  if (!readback) {
+    return true;
+  }
   VkBufferCreateInfo buffer{};
   buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   buffer.size = static_cast<VkDeviceSize>(width) * height * 4U;
@@ -753,13 +804,7 @@ bool create_frame(Frame &f, uint32_t width, uint32_t height) {
              "vkBindBufferMemory")) {
     return false;
   }
-
-  VkCommandBufferAllocateInfo cmd{};
-  cmd.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  cmd.commandPool = c.pool;
-  cmd.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  cmd.commandBufferCount = 1;
-  return vk_ok(c.vkAllocateCommandBuffers(c.device, &cmd, &f.cmd), "vkAllocateCommandBuffers");
+  return true;
 }
 
 void record_frame(Frame &f, const uint8_t *bytes, const NbFrameHeader &header,
@@ -814,7 +859,10 @@ void record_frame(Frame &f, const uint8_t *bytes, const NbFrameHeader &header,
     }
   }
   c.vkCmdEndRenderPass(f.cmd);
+}
 
+void record_readback(Frame &f, uint32_t width, uint32_t height) {
+  Context &c = f.c;
   VkBufferImageCopy copy{};
   copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   copy.imageExtent = {width, height, 1};
@@ -877,6 +925,176 @@ bool submit_and_read(Frame &f, uint32_t width, uint32_t height, std::vector<uint
   return true;
 }
 
+} // namespace
+
+// Each app window generation owns a presentation connection. Destroying the swapchain
+// immediately after the second present can discard the producer's last queued buffer.
+struct WindowBurst {
+  Context &c;
+  ANativeWindow *native;
+  VkSurfaceKHR surface = VK_NULL_HANDLE;
+  VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+  VkExtent2D extent{};
+  std::vector<VkImage> images;
+  uint32_t presented = 0;
+  bool failed = false;
+
+  WindowBurst(Context &context, ANativeWindow *window) : c(context), native(window) {
+    ANativeWindow_acquire(native);
+  }
+  WindowBurst(const WindowBurst &) = delete;
+  WindowBurst &operator=(const WindowBurst &) = delete;
+  ~WindowBurst() {
+    if (swapchain) c.vkDestroySwapchainKHR(c.device, swapchain, nullptr);
+    if (surface) c.vkDestroySurfaceKHR(c.instance, surface, nullptr);
+    ANativeWindow_release(native);
+  }
+
+  bool open(uint32_t width, uint32_t height) {
+    VkAndroidSurfaceCreateInfoKHR android{};
+    android.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
+    android.window = native;
+    VkBool32 supported = VK_FALSE;
+    VkSurfaceCapabilitiesKHR caps{};
+    uint32_t count = 0;
+    if (!vk_ok(c.vkCreateAndroidSurfaceKHR(c.instance, &android, nullptr, &surface),
+               "vkCreateAndroidSurfaceKHR") ||
+        !vk_ok(c.vkGetPhysicalDeviceSurfaceSupportKHR(c.physical, c.queue_family, surface,
+                                                      &supported), "surface support") ||
+        !vk_ok(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(c.physical, surface, &caps),
+               "surface capabilities") ||
+        !vk_ok(c.vkGetPhysicalDeviceSurfaceFormatsKHR(c.physical, surface, &count, nullptr),
+               "surface format count")) {
+      return false;
+    }
+    if (!supported || !(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        !(caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) {
+      return fail("surface requires unsupported queue, usage or transform");
+    }
+    if (width < caps.minImageExtent.width || width > caps.maxImageExtent.width ||
+        height < caps.minImageExtent.height || height > caps.maxImageExtent.height) {
+      return fail("surface extent %ux%u outside swapchain limits", width, height);
+    }
+    std::vector<VkSurfaceFormatKHR> formats(count);
+    if (!vk_ok(c.vkGetPhysicalDeviceSurfaceFormatsKHR(c.physical, surface, &count,
+                                                      formats.data()), "surface formats")) {
+      return false;
+    }
+    // Copy bytes from the sRGB attachment. UNORM is also valid with the same channel
+    // order and SRGB_NONLINEAR presentation. A blit could linearize them a second time.
+    const VkFormat unorm = c.bgra ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
+    VkSwapchainCreateInfoKHR info{};
+    info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+    info.surface = surface;
+    for (const auto &f : formats) {
+      if (f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR &&
+          (f.format == c.format || f.format == unorm)) {
+        info.imageFormat = f.format;
+        info.imageColorSpace = f.colorSpace;
+        break;
+      }
+    }
+    if (info.imageFormat == VK_FORMAT_UNDEFINED) return fail("no matching sRGB surface format");
+    info.minImageCount = caps.minImageCount;
+    if (!caps.maxImageCount || info.minImageCount < caps.maxImageCount) ++info.minImageCount;
+    extent = {width, height};
+    info.imageExtent = extent;
+    info.imageArrayLayers = 1;
+    info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    info.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
+                              ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+                              : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+    if (!(caps.supportedCompositeAlpha & info.compositeAlpha)) return fail("surface alpha mode");
+    info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    info.clipped = VK_TRUE;
+    if (!vk_ok(c.vkCreateSwapchainKHR(c.device, &info, nullptr, &swapchain),
+               "vkCreateSwapchainKHR") ||
+        !vk_ok(c.vkGetSwapchainImagesKHR(c.device, swapchain, &count, nullptr),
+               "swapchain image count")) {
+      return false;
+    }
+    images.resize(count);
+    return vk_ok(c.vkGetSwapchainImagesKHR(c.device, swapchain, &count, images.data()),
+                 "vkGetSwapchainImagesKHR");
+  }
+
+  bool present(Frame &f) {
+    VkSemaphoreCreateInfo sem{};
+    sem.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    VkSemaphore available = VK_NULL_HANDLE;
+    VkSemaphore finished = VK_NULL_HANDLE;
+    const bool ok = vk_ok(c.vkCreateSemaphore(c.device, &sem, nullptr, &available),
+                          "acquire semaphore") &&
+                    vk_ok(c.vkCreateSemaphore(c.device, &sem, nullptr, &finished),
+                          "present semaphore") &&
+                    transfer(f, available, finished);
+    const bool idle = vk_ok(c.vkQueueWaitIdle(c.queue), "vkQueueWaitIdle");
+    if (finished) c.vkDestroySemaphore(c.device, finished, nullptr);
+    if (available) c.vkDestroySemaphore(c.device, available, nullptr);
+    failed = !ok || !idle;
+    if (!failed) ++presented;
+    return !failed;
+  }
+
+  bool transfer(Frame &f, VkSemaphore available, VkSemaphore finished) {
+    uint32_t index = 0;
+    const VkResult acquire = c.vkAcquireNextImageKHR(c.device, swapchain, 500000000ULL,
+                                                      available, VK_NULL_HANDLE, &index);
+    if (acquire != VK_SUBOPTIMAL_KHR && !vk_ok(acquire, "vkAcquireNextImageKHR")) return false;
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = images[index];
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    const VkPipelineStageFlags wait = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    c.vkCmdPipelineBarrier(f.cmd, wait, wait, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.extent = {extent.width, extent.height, 1};
+    c.vkCmdCopyImage(f.cmd, f.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, images[index],
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = 0;
+    c.vkCmdPipelineBarrier(f.cmd, wait, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr,
+                           0, nullptr, 1, &barrier);
+    VkSubmitInfo submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.waitSemaphoreCount = 1;
+    submit.pWaitSemaphores = &available;
+    submit.pWaitDstStageMask = &wait;
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &f.cmd;
+    submit.signalSemaphoreCount = 1;
+    submit.pSignalSemaphores = &finished;
+    if (!vk_ok(c.vkEndCommandBuffer(f.cmd), "end present buffer") ||
+        !vk_ok(c.vkQueueSubmit(c.queue, 1, &submit, VK_NULL_HANDLE), "submit present buffer")) {
+      return false;
+    }
+    VkPresentInfoKHR info{};
+    info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    info.waitSemaphoreCount = 1;
+    info.pWaitSemaphores = &finished;
+    info.swapchainCount = 1;
+    info.pSwapchains = &swapchain;
+    info.pImageIndices = &index;
+    const VkResult result = c.vkQueuePresentKHR(c.queue, &info);
+    return result == VK_SUBOPTIMAL_KHR || vk_ok(result, "vkQueuePresentKHR");
+  }
+};
+
+namespace {
+
+// The scalar MoonBit probe calls its host submit sink synchronously on this worker.
+thread_local WindowBurst *active_window = nullptr;
+
 bool ensure_context() {
   Context &c = ctx();
   if (!c.attempted) {
@@ -888,10 +1106,38 @@ bool ensure_context() {
 
 } // namespace
 
-bool vk_ready() {
+bool vk_ready(bool enable_window) {
   std::lock_guard<std::mutex> lock(ctx_mutex());
+  if (!ctx().attempted) {
+    ctx().window_enabled = enable_window;
+  }
   return ensure_context();
 }
+
+WindowBurst *vk_present_workbench(ANativeWindow *window, uint32_t width, uint32_t height,
+                                  uint64_t now_ns, uint32_t &presented) {
+  Context &c = ctx();
+  if (!c.ready || !c.window_enabled || active_window) {
+    fail("window context unavailable");
+    return nullptr;
+  }
+  c.error.clear();
+  auto target = std::make_unique<WindowBurst>(c, window);
+  if (!target->open(width, height)) return nullptr;
+  active_window = target.get();
+  // Keep the probe's fixed 2x scale, including half-point extents for odd pixel sizes.
+  const int32_t result = nb_android_spike_run_workbench(
+      static_cast<float>(width) / 2.0f, static_cast<float>(height) / 2.0f, 2.0f, now_ns);
+  active_window = nullptr;
+  presented = target->presented;
+  if (result != 0 || presented != NB_ANDROID_WB_TRACKED_FRAMES) {
+    if (c.error.empty()) fail("workbench result=%d presented=%u", result, presented);
+    return nullptr;
+  }
+  return target.release();
+}
+
+void vk_release_window(WindowBurst *target) { delete target; }
 
 const VkDeviceInfo &vk_device_info() { return ctx().info; }
 
@@ -917,7 +1163,12 @@ int32_t vk_render_packet(const uint8_t *bytes, int32_t len, bool skip_shapes,
   }
   const auto start = std::chrono::steady_clock::now();
   Frame frame(c);
-  if (!create_frame(frame, header.viewport_w_px, header.viewport_h_px)) {
+  WindowBurst *target = active_window;
+  if (target && (target->failed || target->extent.width != header.viewport_w_px ||
+                 target->extent.height != header.viewport_h_px)) {
+    return NB_SUBMIT_RETRY;
+  }
+  if (!create_frame(frame, header.viewport_w_px, header.viewport_h_px, !target)) {
     return NB_SUBMIT_RETRY;
   }
   VkCommandBufferBeginInfo begin{};
@@ -927,6 +1178,10 @@ int32_t vk_render_packet(const uint8_t *bytes, int32_t len, bool skip_shapes,
     return NB_SUBMIT_RETRY;
   }
   record_frame(frame, bytes, header, stats);
+  if (target) {
+    return target->present(frame) ? NB_SUBMIT_ACCEPTED : NB_SUBMIT_RETRY;
+  }
+  record_readback(frame, header.viewport_w_px, header.viewport_h_px);
   if (!vk_ok(c.vkEndCommandBuffer(frame.cmd), "vkEndCommandBuffer") ||
       !submit_and_read(frame, header.viewport_w_px, header.viewport_h_px, rgba)) {
     return NB_SUBMIT_RETRY;

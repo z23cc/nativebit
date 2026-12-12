@@ -1,13 +1,15 @@
 #ifndef NATIVEBIT_ANDROID_VK_H
 #define NATIVEBIT_ANDROID_VK_H
 
-// Internal C++ surface of the thin Vulkan 1.1 offscreen NBFP v1 renderer (nb_android_vk.cpp).
+// Internal C++ surface of the thin Vulkan 1.1 NBFP v1 renderer (nb_android_vk.cpp).
 
 #include "../../common/nb_wire.h"
 
 #include <cstdint>
 #include <string>
 #include <vector>
+
+struct ANativeWindow;
 
 namespace nb_android {
 
@@ -35,13 +37,19 @@ struct RenderStats {
 
 // Creates the process-wide Vulkan 1.1 context on first use. Returns false (with error()) when no
 // Vulkan 1.1 loader/device is usable.
-bool vk_ready();
+bool vk_ready(bool enable_window = false);
+// A burst owns one swapchain, two real WorkbenchApp packets and no CPU readback buffer.
+// Keep it connected until the corresponding SurfaceView generation retires.
+struct WindowBurst;
+WindowBurst *vk_present_workbench(ANativeWindow *window, uint32_t width, uint32_t height,
+                                  uint64_t now_ns, uint32_t &presented);
+void vk_release_window(WindowBurst *target);
 const VkDeviceInfo &vk_device_info();
 const std::string &vk_error();
 // Stats of the most recent Accepted render.
 RenderStats vk_last_stats();
 
-// Validates and renders one NBFP v1 packet offscreen into top-down sRGB RGBA8. With skip_shapes,
+// Validates and renders one NBFP v1 packet into top-down sRGB RGBA8 or the active window. With skip_shapes,
 // DrawShape commands are validated, counted and skipped; otherwise they make the packet
 // NB_SUBMIT_UNSUPPORTED_FEATURE. Returns an NB_SUBMIT_* code.
 int32_t vk_render_packet(const uint8_t *bytes, int32_t len, bool skip_shapes,

@@ -259,6 +259,10 @@ Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 
     - `python scripts/build_windows_host.py --package` 打包单窗工作台、验焦夹具、DXGI 采集、[同机对照脚本](../scripts/windows_acceptance.py) 和 Electron 35 示例源码。Windows CI 配置为解压后用 WARP 执行缩短的滚动与编辑检查，禁止输出计时记录。本机用 Zig 0.17.1 和系统分配器将 MoonBit 工作台及 6 个 C++ 宿主模块交叉链接为 Windows x64 PE，另行链接验焦夹具。新增流程仍待 Windows 上的 MSVC 构建和实跑。
     - [验收说明](windows-acceptance.md) 列出 W0 启动、W2 滚动和 W5 输入的样本要求及计时终点。仅实际 5120 × 2880 像素、200% 缩放的 W5 可标记 5K。NativeBit 的帧调用和 Electron 的 rAF 终点不同，不推导 GPU 耗时或屏幕显示延迟。
 
+15. **Android 窗口呈现与 Phase 5 准入**
+    - [Android 14 与 16 模拟器](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) 各通过 10 轮旋转、回到桌面、Surface 销毁和恢复。每次按实际像素尺寸生成两帧工作台，确认 `vkQueuePresentKHR` 返回成功或次优状态，并由 `PixelCopy` 取样。当前仅绘制矩形与裁剪，使用 llvmpipe 软件 Vulkan。
+    - 运行 `python3 scripts/build_android_spike.py --run-emu --serial <设备序列号> --lifecycle 10`。同一进程和 Activity 内逐次确认窗口代数推进，旋转后取样变化，恢复后同尺寸取样一致。实体 GPU 门禁仍开放。
+
 #### Canvas2D 固定滚动基准
 
 在 Apple M5 Max 上用前台 Chromium `151.0.7922.34` 运行 [scroll.mjs](../bench/web/scroll.mjs)，启动时检查硬件 Canvas2D 和 GPU 合成。固定 1180 × 760 CSS 像素，每个 rAF 向 10 万行列表发送一次 20 px 滚轮事件，预热 30 帧、记录 120 帧，核对每步一次提交且共滚动 3,000 pt。每种 DPR 另开一轮统计 `drawImage` 调用，避免计时开销干扰提交数据。

@@ -2,29 +2,36 @@ package dev.nativebit.androidspike;
 
 import android.app.Activity;
 import android.content.Context;
-import android.graphics.Canvas;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Paint;
 import android.os.Bundle;
 import android.text.InputType;
 import android.util.Log;
 import android.view.Choreographer;
+import android.view.PixelCopy;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import android.widget.FrameLayout;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * P4.5 Android spike shell (docs/phase4-spec.md §4.3): standard Activity + SurfaceView +
  * Choreographer + View.onCreateInputConnection. The native self-test (MoonBit core + Vulkan 1.1
  * offscreen NBFP v1 render + real WorkbenchApp frames) runs on a background thread; once it is
- * done and the shell has ticked MIN_FRAMES Choreographer frames with a live surface, one
+ * done, check two window submissions, a PixelCopy sample and MIN_FRAMES callbacks. One
  * ANDROID_APK_SELFTEST_OK / _FAIL line goes to logcat and to selftest.txt in
  * getExternalFilesDir(null) and getFilesDir().
  */
@@ -34,6 +41,16 @@ public final class SpikeActivity extends Activity
     private static final int MIN_FRAMES = 30;
     private static final long MAX_WAIT_NS = 20_000_000_000L;
 
+    private static final ExecutorService RENDER = Executors.newSingleThreadExecutor();
+    private final Object windowLock = new Object();
+    private final long[] windowHandle = new long[1];
+    private int generation;
+    private int presented;
+    private int sampleHash;
+    private int windowFailures;
+    private boolean started;
+    private boolean windowChecked;
+    private boolean windowOK;
     private SpikeView view;
     private long startNs;
     private int frames;
@@ -50,21 +67,30 @@ public final class SpikeActivity extends Activity
 
     static native String nativeSummary();
 
+    static native int nativePresent(Surface surface, int width, int height, long[] handle);
+
+    static native void nativeRelease(long handle);
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         view = new SpikeView(this);
         view.getHolder().addCallback(this);
-        setContentView(view);
+        // Resize the actual Surface, since padding inside a SurfaceView does not change
+        // the Vulkan framebuffer or keep it clear of Android's system bars.
+        FrameLayout content = new FrameLayout(this);
+        content.setFitsSystemWindows(true);
+        content.addView(view);
+        setContentView(content);
         view.requestFocus();
         startNs = System.nanoTime();
         // Anonymous classes, not lambdas: android.jar has no LambdaMetafactory for javac.
-        new Thread(new Runnable() {
+        RENDER.execute(new Runnable() {
             @Override
             public void run() {
                 runNative();
             }
-        }, "nb-selftest").start();
+        });
         Choreographer.getInstance().postFrameCallback(this);
     }
 
@@ -90,6 +116,7 @@ public final class SpikeActivity extends Activity
                 nativeCode = finalCode;
                 nativeSummary = finalSummary;
                 nativeMs = elapsedMs;
+                requestWindow();
             }
         });
     }
@@ -101,7 +128,7 @@ public final class SpikeActivity extends Activity
         }
         frames++;
         boolean timedOut = System.nanoTime() - startNs > MAX_WAIT_NS;
-        if (nativeDone && ((surfaceLive && frames >= MIN_FRAMES) || timedOut)) {
+        if (nativeDone && (nativeCode != 0 || (windowChecked && frames >= MIN_FRAMES) || timedOut)) {
             report();
         } else if (timedOut && !nativeDone) {
             nativeSummary = "native_timeout";
@@ -113,10 +140,12 @@ public final class SpikeActivity extends Activity
 
     private void report() {
         reported = true;
-        boolean ok = nativeDone && nativeCode == 0 && surfaceLive && frames >= MIN_FRAMES;
+        boolean ok = nativeDone && nativeCode == 0 && surfaceLive && frames >= MIN_FRAMES
+                && windowChecked && windowOK && windowFailures == 0;
         String line = (ok ? "ANDROID_APK_SELFTEST_OK" : "ANDROID_APK_SELFTEST_FAIL")
-                + " choreographer_frames=" + frames
+                + " session=" + startNs + " choreographer_frames=" + frames
                 + " surface=" + surfaceW + "x" + surfaceH
+                + " presented=" + presented + " sample=" + Integer.toHexString(sampleHash)
                 + " ime_editor=" + view.onCheckIsTextEditor()
                 + " native_code=" + nativeCode
                 + " native_ms=" + nativeMs
@@ -126,16 +155,15 @@ public final class SpikeActivity extends Activity
         } else {
             Log.e(TAG, line);
         }
-        writeResult(getExternalFilesDir(null), line);
-        writeResult(getFilesDir(), line);
-        paintStatus(ok);
+        writeResult(getExternalFilesDir(null), "selftest.txt", line);
+        writeResult(getFilesDir(), "selftest.txt", line);
     }
 
-    private static void writeResult(File dir, String line) {
+    private static void writeResult(File dir, String name, String line) {
         if (dir == null) {
             return;
         }
-        File out = new File(dir, "selftest.txt");
+        File out = new File(dir, name);
         try (FileOutputStream stream = new FileOutputStream(out)) {
             stream.write((line + "\n").getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
@@ -143,22 +171,123 @@ public final class SpikeActivity extends Activity
         }
     }
 
-    private void paintStatus(boolean ok) {
-        if (!surfaceLive) {
+    // Crossing this lock on destruction waits for a current two-frame burst to release
+    // its ANativeWindow. A queued burst never starts against a later surface generation.
+    private void invalidateWindow() {
+        synchronized (windowLock) {
+            generation++;
+            if (windowHandle[0] != 0) {
+                nativeRelease(windowHandle[0]);
+                windowHandle[0] = 0;
+            }
+        }
+        windowChecked = false;
+        windowOK = false;
+        presented = 0;
+        sampleHash = 0;
+    }
+
+    private void requestWindow() {
+        invalidateWindow();
+        if (!started || !surfaceLive || !nativeDone || nativeCode != 0
+                || surfaceW <= 0 || surfaceH <= 0) {
             return;
         }
-        SurfaceHolder holder = view.getHolder();
-        Canvas canvas = holder.lockCanvas();
-        if (canvas == null) {
-            return;
+        final int epoch = generation;
+        final int width = surfaceW;
+        final int height = surfaceH;
+        final Surface surface = view.getHolder().getSurface();
+        RENDER.execute(new Runnable() {
+            @Override
+            public void run() {
+                final int count;
+                synchronized (windowLock) {
+                    if (generation != epoch) return;
+                    count = nativePresent(surface, width, height, windowHandle);
+                }
+                view.postOnAnimation(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (generation != epoch) return;
+                        presented = count;
+                        if (count != 2) {
+                            windowResult(false, "present");
+                            return;
+                        }
+                        verifyPixels(epoch);
+                    }
+                });
+            }
+        });
+    }
+
+    private void verifyPixels(final int epoch) {
+        final Bitmap sample = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+        PixelCopy.request(view, sample, new PixelCopy.OnPixelCopyFinishedListener() {
+            @Override
+            public void onPixelCopyFinished(int result) {
+                if (generation != epoch) return;
+                if (result != PixelCopy.SUCCESS) {
+                    windowResult(false, "pixelcopy_" + result);
+                    return;
+                }
+                int[] pixels = new int[64 * 64];
+                sample.getPixels(pixels, 0, 64, 0, 0, 64, 64);
+                int min = 765;
+                int max = 0;
+                for (int pixel : pixels) {
+                    int sum = Color.red(pixel) + Color.green(pixel) + Color.blue(pixel);
+                    min = Math.min(min, sum);
+                    max = Math.max(max, sum);
+                }
+                sampleHash = Arrays.hashCode(pixels);
+                windowResult(max - min >= 64, "rgb_range_" + (max - min));
+            }
+        }, view.getHandler());
+    }
+
+    private void windowResult(boolean ok, String detail) {
+        if (!ok) windowFailures++;
+        String event = windowEvent(ok ? "OK" : "FAIL") + " detail=" + detail;
+        if (ok) Log.i(TAG, event);
+        else Log.e(TAG, event);
+        writeResult(getFilesDir(), "window.txt", event);
+        windowChecked = true;
+        windowOK = ok;
+    }
+
+    private String windowEvent(String status) {
+        return "ANDROID_WINDOW_" + status + " session=" + startNs + " generation=" + generation
+                + " surface=" + surfaceW + "x" + surfaceH + " presented=" + presented
+                + " sample=" + Integer.toHexString(sampleHash) + " failures=" + windowFailures;
+    }
+
+    // A rotation intent may pause/resume the Activity before the new surface size arrives.
+    // Bind to visibility and SurfaceHolder changes, so focus alone cannot redraw the old size.
+    @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        requestWindow();
+    }
+
+    @Override
+    protected void onStop() {
+        started = false;
+        invalidateWindow();
+        super.onStop();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // The harness rotates this Activity only, leaving system rotation settings untouched.
+        String orientation = intent.getStringExtra("probe_orientation");
+        if ("landscape".equals(orientation)) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        } else if ("portrait".equals(orientation)) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         }
-        canvas.drawColor(ok ? Color.rgb(24, 96, 48) : Color.rgb(128, 24, 24));
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setColor(Color.WHITE);
-        paint.setTextSize(48f);
-        canvas.drawText(ok ? "ANDROID_APK_SELFTEST_OK" : "ANDROID_APK_SELFTEST_FAIL", 48f, 160f,
-                paint);
-        holder.unlockCanvasAndPost(canvas);
     }
 
     @Override
@@ -170,11 +299,23 @@ public final class SpikeActivity extends Activity
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         surfaceW = width;
         surfaceH = height;
+        requestWindow();
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceLive = false;
+        invalidateWindow();
+        surfaceW = surfaceH = 0;
+        String event = windowEvent("DESTROYED");
+        Log.i(TAG, event);
+        writeResult(getFilesDir(), "window.txt", event);
+    }
+
+    @Override
+    protected void onDestroy() {
+        Choreographer.getInstance().removeFrameCallback(this);
+        super.onDestroy();
     }
 
     /** Editor surface: the IME attaches through onCreateInputConnection, not a hidden EditText. */

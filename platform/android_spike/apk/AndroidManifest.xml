@@ -19,6 +19,7 @@
         android:allowBackup="false">
         <activity
             android:name=".SpikeActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden"
             android:windowSoftInputMode="adjustResize">

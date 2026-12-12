@@ -1,10 +1,12 @@
-# P4.5 Android Spike（Lane A）报告：NDK 双 ABI JNI `.so` + 薄 Vulkan 1.1 离屏渲染 + 最小 APK
+# P4.5 Android Spike（Lane A）报告：NDK 双 ABI JNI `.so` + Vulkan 1.1 离屏与窗口呈现
 
 > 对应 `docs/phase4-spec.md` §4.3（P4.5）、§1.1、§2.2、§6.2 P-AND-1。
 > 本线覆盖工具链、MoonBit 真实核心交叉编译、薄 Vulkan 1.1 离屏 NBFP v1 渲染器与最小 APK 骨架。文本方案对比（`StaticLayout` vs HarfBuzz/FreeType）不在本线范围。
 > 实测环境：Apple M5 Max 本机；`moon 0.1.20261207 (454d7df)` / `moonc v1.0.0-rc2+ca74ebe6d`；Android NDK `27.2.12479018`（r27c，clang 18.0.3）；NDK `glslc`（shaderc v2022.3）；SDK `build-tools 35.0.0`、`platforms/android-35`；OpenJDK `21.0.13`；运行期已在本地无头 **`aosp-sandbox-34`**（`Android/sdk_phone64_arm64/emu64a:14/UE1A.230829.036.A1/11228894:userdebug/test-keys`，API 34 `arm64-v8a`，SwiftShader Vulkan 1.3）上实跑 `--run-emu` 通过。**尚未在实体 Adreno/Mali GPU 真机上验证**。
 
 ## 结论
+
+新增的 [Phase 5 准入验证](#8-phase-5-准入验证) 覆盖交换链、旋转及前后台切换。下表、§3 及 §7 保留 P4.5 的离屏基线，当前 APK 体积与模拟器结果见 §8。
 
 **Phase 5 工具链与薄 Vulkan 1.1 路线：Go（模拟器实证通过，真机 GPU 与生产呈现留待 Phase 5）。**
 
@@ -37,7 +39,7 @@
 ## 2. 构建方式（`scripts/build_android_spike.py`）
 
 1. **工具链检查**：`moon version` 必须与 `runtime_patch.json` 锁定的版本一致；NDK 的 `source.properties` 必须是 `Pkg.Revision = 27.2.12479018`；还要求 `build-tools 35.0.0`（`aapt2`/`d8`/`zipalign`/`apksigner`）、`android-35/android.jar`、JDK 的 `javac`/`keytool` 都在。SDK 路径依次取 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、常见默认目录；NDK 可用 `ANDROID_NDK_HOME` 覆盖。
-2. **取 MoonBit 生成 C**：`examples/android_spike` 是 `foreign_library`。从 `moon build --target native --release --deny-warn --output-json` 的输出中取整程序 C 文件 `android_spike.c`（10,278,512 B / 220,117 行），断言 5 个导出都存在。moon 自带的 `.a`（macOS mimalloc + simdutf）不使用。
+2. **取 MoonBit 生成 C**：`examples/android_spike` 是 `foreign_library`。从 `moon build --target native --release --deny-warn --output-json` 的输出中取整程序 C 文件 `android_spike.c`，断言 5 个导出都存在。moon 自带的 `.a`（macOS mimalloc + simdutf）不使用。
 3. **runtime 锁定**（`platform/android_spike/runtime_patch.json`）：先校验 4 个源文件的 SHA-256，再复制到 `_build/android_spike/runtime/`，然后按 `replacements` 打补丁（当前为空）。`~/.moon` 不动。
 
    | 源 | SHA-256 |
@@ -86,7 +88,7 @@
 
 ## 5. 薄 Vulkan 1.1 离屏渲染器（`platform/android_spike/native/nb_android_vk.cpp`）
 
-- **加载**：运行时 `dlopen("libvulkan.so")` + `dlsym("vkGetInstanceProcAddr")`，其余入口全部经 `vkGetInstanceProcAddr` / `vkGetDeviceProcAddr` 解析（`VK_NO_PROTOTYPES`），因此 `.so` 不对 `libvulkan.so` 产生 `DT_NEEDED`。实例版本须 ≥ 1.1；`VkApplicationInfo.apiVersion = 1.1`。不开 layer，也不开扩展。
+- **加载**：运行时 `dlopen("libvulkan.so")` + `dlsym("vkGetInstanceProcAddr")`，其余入口全部经 `vkGetInstanceProcAddr` / `vkGetDeviceProcAddr` 解析（`VK_NO_PROTOTYPES`），因此 `.so` 不对 `libvulkan.so` 产生 `DT_NEEDED`。实例版本须 ≥ 1.1；`VkApplicationInfo.apiVersion = 1.1`。CLI 关闭窗口扩展。APK 启用 `VK_KHR_surface`、`VK_KHR_android_surface` 与 `VK_KHR_swapchain`。
 - **设备选择**：在 `apiVersion ≥ 1.1`、有 graphics 队列、且 `R8G8B8A8_SRGB`（优先，读回不需要交换通道）或 `B8G8R8A8_SRGB` 的 optimal tiling 同时支持 `COLOR_ATTACHMENT | COLOR_ATTACHMENT_BLEND | TRANSFER_SRC` 的设备中，按 discrete > integrated > virtual > cpu 选取。
 - **着色器**：`shaders/nb_quad.glsl` 是 WARP HLSL 的逐行移植，同一文件由 `glslc` 分别以 `-fshader-stage=vert -DNB_VERTEX` 和 `-fshader-stage=frag` 编译两次。内容包括圆角 SDF（`radii` 顺序 tl/tr/br/bl）、软阴影（erf 近似）与硬阴影（`smoothstep`）、sRGB→linear 预乘。
   - NDC：Vulkan 的 +Y 向下，与 NBFP 像素行方向一致，`ndc.y = 2*y/h - 1`，不翻转。
@@ -110,10 +112,10 @@
   - Manifest 中 `android:exported="true"`（targetSdk 35 必需），并声明 `uses-feature android.hardware.vulkan.version=0x401000`。
 - **自测时序**：后台线程依次执行 `System.loadLibrary` 与 `nativeSelfTest()` / `nativeSummary()`（JNI，结果缓存）。主线程上的 `Choreographer.FrameCallback` 持续计帧。满足以下全部条件后输出一行结果，超时 20 s 判 FAIL：
   - native 自测完成；
-  - Surface 已创建；
-  - 已累计 ≥ 30 帧。
+  - 当前 Surface 已呈现两帧，取样通过，累计窗口错误为零。
+  - 已累计至少 30 次 Choreographer 回调。
 
-  输出的结果行格式为 `ANDROID_APK_SELFTEST_OK|FAIL choreographer_frames=… surface=WxH ime_editor=true native_code=… native_ms=… <native 摘要>`，同时写到三处：logcat（tag `NativeBitSpike`）、`getExternalFilesDir(null)/selftest.txt`、`getFilesDir()/selftest.txt`。最后把 Surface 涂成绿色（OK）或红色（FAIL）。
+  输出的结果行格式为 `ANDROID_APK_SELFTEST_OK|FAIL session=… choreographer_frames=… surface=WxH presented=… sample=… ime_editor=true native_code=… native_ms=… <native 摘要>`，同时写到三处：logcat（tag `NativeBitSpike`）、`getExternalFilesDir(null)/selftest.txt`、`getFilesDir()/selftest.txt`。Surface 保留工作台画面。
 - **native 摘要字段**：`abi`、`min_api`、`sdk`、`device`、`gpu`、`type`、`vk_api`、`vk_instance`、`driver`、`vendor`、`format`、`versions=1,1,1,1,1,1`、`u64=fedcba9876543210`、`fixture`、`size`、`packet_bytes`、9 点像素、`fnv1a64`、`fx_vk_ms`、`wb=0`、`wb_frames=2/2`、`wb_rows=100000`、`wb_dark_after=0`、`wb_caps`/`wb_shell`/`wb_mod`，以及每帧的 `wb_f<i>=WxH/bytes/cmds/quads/drawn/shapes_skipped/clip_depth/sidecar/vk_ms/rgba_fnv`。CLI 以 `ANDROID_VULKAN_CLI_OK` / `_FAIL` 为前缀输出同一份摘要。
 
 ## 7. `--run-emu` 在 Android 14 `arm64-v8a` 模拟器上的实跑证据
@@ -131,9 +133,35 @@
   - Frame 0 & Frame 1（`2160×1440`，`11,008 B`，238 cmds / 52 quads / 72 `DrawShape` 跳过 / 5 层 clip）在 CLI 与 APK 中均产出逐字节一致的读回哈希：`rgba_fnv=418cba166ce729d1` 与 `2e2673155cd717cd`；SwiftShader CPU 渲染耗时 `21.9–40.9 ms`（不代表真机 GPU）。
 - **APK 宿主骨架**：`ANDROID_APK_SELFTEST_OK choreographer_frames=30 surface=1240x1453 ime_editor=true native_code=0 native_ms=171`，`APK process alive after self-test: 1`，`ANDROID_SPIKE_EMU_OK`。
 
-## 8. 剩余未验证项与风险
+## 8. Phase 5 准入验证
 
-- **实体 GPU 与在屏呈现**：模拟器 Vulkan 运行在软件 `SwiftShader` 上，耗时不可当作真机性能；真机 Adreno/Mali GPU 帧耗时、`VkSwapchainKHR` 生命周期（旋转/后台/表面丢失重建）与真实中文 IME/TalkBack 均留待 Phase 5。
+在解锁的专用测试设备或模拟器运行以下命令。连接多台设备时用 `--serial` 指定 adb 序列号。脚本需要调试包的 `run-as` 权限，发现已安装同包名应用会停止。脚本只卸载自己安装的 APK，保留设备日志和系统旋转设置。
+
+```sh
+python3 scripts/test_android_lifecycle.py
+python3 scripts/build_android_spike.py --run-emu --serial emulator-5554 --lifecycle 10
+```
+
+[APK](../../platform/android_spike/apk/java/dev/nativebit/androidspike/SpikeActivity.java) 先跑原有离屏测试。新窗口按 Surface 像素尺寸和固定 2× 比例生成两帧真实工作台，第二帧切换到浅色主题。[渲染器](../../platform/android_spike/native/nb_android_vk.cpp) 校验 NBFP，将 sRGB 附件通过 `vkCmdCopyImage` 复制到同通道顺序的交换链图像，使用 FIFO 呈现。此路径不分配 CPU 读回缓冲。探针要求图形队列可呈现、交换链允许传输写入、支持恒等变换和兼容的 sRGB 色彩空间。它仍跳过 `DrawShape`，屏幕上只有工作台布局、矩形与裁剪，没有字形和编辑交互。
+
+首轮测试中，提交后立即销毁交换链导致 `PixelCopy` 找不到图像。后来旋转到第八轮时，`onResume` 在竖屏尺寸到达前重绘了旧横屏窗口，取样为纯色。现在按可见性和 `SurfaceHolder` 回调管理窗口。工作线程串行提交，保留交换链至尺寸变化、停止或销毁。旧代任务与取样回调无法发布新结果。无系统标题栏的容器为系统栏留出空间，避免遮住工作台顶部。
+
+[运行脚本](../../scripts/build_android_spike.py) 记录首次呈现和每轮的四个检查点。先转到另一方向再转回，回到桌面等待 Surface 销毁，再打开原 Activity。检查进程号、Activity 会话、单调递增的窗口代数和呈现计数。每个可见检查点都要求两帧呈现成功，再由 Android 的 `PixelCopy` 读取 64 × 64 图像。RGB 三通道之和的极差须至少为 64，旋转前后样本哈希须变化，同次运行相同尺寸的样本须一致。每次失败都计入累计错误数。后台检查要求已释放窗口，尺寸和呈现计数归零。原始事件写入 `_build/android_spike/emu_summary.json` 的 `window_events`。
+
+### 实测结果
+
+两次独立构建复用同一调试签名，双 ABI APK 均为 **901,485 B**，SHA-256 均为 `013d1ae83ee8dc5ab8c776edd1f6398a128c88098fe7bcaafc6ccd9434d6fd5e`。APK 内的 arm64-v8a 和 x86_64 动态库分别为 1,108,944 B 和 1,112,128 B，均有 9 个动态导出，新增依赖 `libandroid.so`。两个架构都通过编译和 16 KB ELF 对齐检查，实际运行只覆盖 arm64-v8a。
+
+| 模拟器 | 竖屏像素与取样哈希 | 横屏像素与取样哈希 | 旋转与后台恢复 |
+|---|---|---|---|
+| Android 14 / API 34 | 1240 × 2493 / `1041343d` | 2493 × 1161 / `98351f0c` | 10/10 |
+| Android 16 / API 36 | 1240 × 2506 / `d3ce68de` | 2616 × 974 / `b9171094` | 10/10 |
+
+两个模拟器使用 llvmpipe（LLVM 21.1.4）软件 Vulkan。各自的 41 个检查点包括 31 个前台画面与 10 次后台销毁。同一轮测试内的进程号及 Activity 会话保持一致，重新呈现后的采样与相同尺寸的初次采样一致。离屏 9 个参考像素检查通过，CLI 与 APK 的样张哈希均为 `96196c3895c78222`。采样比较不覆盖每个像素，也不能确认物理屏幕显示时刻。
+
+## 9. 剩余未验证项与风险
+
+- **实体 GPU 与在屏呈现**：探针每帧同步等待队列空闲，尚未验证持续渲染、意外表面丢失时的自动恢复或生产帧调度。实体 Adreno/Mali 上的 GPU 帧耗时、旋转与后台恢复，文字图集、真实中文 IME 及 TalkBack 仍需验证。
 - 本线没有 MoonBit 单元测试：`foreign_library` 的 extern 只能在 Android 上解析，任何主机上的 native `moon test` 都会链接失败（`examples/ios_probe` 同样如此，CI 不对这类包跑 `moon test`）。夹具与已由 `win_warp_probe_wbtest.mbt` 覆盖的 WARP 夹具逐行一致，并已通过 Android 14 `--run-emu` 端到端断言。
 - `.so` 体积由 MoonBit 整程序代码主导（`.text` 约 0.9 MB）。若 Phase 5 要压缩体积，需要评估 MoonBit 侧的 DCE / `-Os` / LTO，这属于 Phase 5 的工作。
 - APK 只做 debug 签名（v3）。生产签名、Play 上架所需的 AAB、`extractNativeLibs=false` + 16 KB 对齐的未压缩存储方案都未评估。

@@ -21,6 +21,7 @@ NDK clang only, for arm64-v8a and x86_64 at a minimum API level of 28:
 --build-only (default) prints ANDROID_SPIKE_BUILD_OK. --run-emu additionally needs one booted adb
 device or emulator: it runs the CLI (expects ANDROID_VULKAN_CLI_OK), installs and launches the APK
 (expects ANDROID_APK_SELFTEST_OK with the process still alive), then removes what it installed.
+Add --lifecycle N to rotate, return, go Home and resume N times in the same Activity.
 """
 
 from __future__ import annotations
@@ -61,7 +62,9 @@ LOG_TAG = "NativeBitSpike"
 MOON_EXPORTS = ("moonbit_init", "nb_android_spike_abi_version", "nb_android_spike_stat",
                 "nb_android_spike_run_fixture", "nb_android_spike_run_workbench")
 JNI_EXPORTS = ("JNI_OnLoad", "Java_dev_nativebit_androidspike_SpikeActivity_nativeSelfTest",
-               "Java_dev_nativebit_androidspike_SpikeActivity_nativeSummary")
+               "Java_dev_nativebit_androidspike_SpikeActivity_nativeSummary",
+               "Java_dev_nativebit_androidspike_SpikeActivity_nativePresent",
+               "Java_dev_nativebit_androidspike_SpikeActivity_nativeRelease")
 ALLOWED_NEEDED = {"libvulkan.so", "libandroid.so", "liblog.so", "libc.so", "libm.so", "libdl.so"}
 PAGE_ALIGN = 0x4000
 
@@ -174,7 +177,10 @@ def check_toolchain(lock: dict) -> tuple[Tools, dict[str, str]]:
     if not props.is_file():
         raise SystemExit(f"FAIL: NDK {NDK_VERSION} not found at {ndk} "
                          f"(sdkmanager 'ndk;{NDK_VERSION}')")
-    revision = re.search(r"Pkg\.Revision\s*=\s*(\S+)", props.read_text()).group(1)
+    match = re.search(r"Pkg\.Revision\s*=\s*(\S+)", props.read_text())
+    if not match:
+        raise SystemExit(f"FAIL: missing Pkg.Revision in {props}")
+    revision = match.group(1)
     if revision != NDK_VERSION:
         raise SystemExit(f"FAIL: NDK revision {revision} != locked {NDK_VERSION}")
     host = {"Darwin": "darwin-x86_64", "Linux": "linux-x86_64"}.get(platform.system())
@@ -306,8 +312,12 @@ def readelf(tools: Tools, path: pathlib.Path, *flags: str) -> str:
 
 def verify_elf(tools: Tools, path: pathlib.Path, abi: Abi, exports: tuple[str, ...]) -> dict:
     header = readelf(tools, path, "-h")
-    machine = re.search(r"Machine:\s+(.+)", header).group(1).strip()
-    elf_type = re.search(r"Type:\s+(\S+)", header).group(1)
+    machine_field = re.search(r"Machine:\s+(.+)", header)
+    type_field = re.search(r"Type:\s+(\S+)", header)
+    if not machine_field or not type_field:
+        raise SystemExit(f"FAIL: incomplete ELF header for {rel(path)}")
+    machine = machine_field.group(1).strip()
+    elf_type = type_field.group(1)
     if machine != abi.machine or elf_type != "DYN":
         raise SystemExit(f"FAIL: {rel(path)} is {elf_type}/{machine}, expected DYN/{abi.machine}")
     dynamic = readelf(tools, path, "-d")
@@ -358,7 +368,7 @@ def build_abi(tools: Tools, abi: Abi, generated: pathlib.Path,
     lib = a_out / LIB_NAME
     run([*tools.clang(abi, True), "-shared", f"-Wl,-soname,{LIB_NAME}", *LINK_FLAGS,
          f"-Wl,--version-script={NATIVE_DIR / 'exports.map'}", "-o", str(lib), *core,
-         str(jni.obj), "-llog", "-ldl", "-lm"], strict=True)
+         str(jni.obj), "-landroid", "-llog", "-ldl", "-lm"], strict=True)
     exe = a_out / CLI_NAME
     run([*tools.clang(abi, True), "-pie", *LINK_FLAGS, "-o", str(exe), *core, str(cli.obj),
          "-ldl", "-lm"], strict=True)
@@ -523,7 +533,75 @@ def pick_device(adb: str, serial: str | None) -> str:
     return ready[0]
 
 
-def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None) -> dict:
+def run_lifecycle(sh, cycles: int, session: str) -> list[dict]:
+    """Require fresh SurfaceView generations in the original process and Activity."""
+    events: list[dict] = []
+    samples: dict[str, str] = {}
+    pid = sh("pidof", APP_ID).stdout.strip()
+
+    def wait_for(stage: str, landscape: bool | None = None) -> bool:
+        deadline = time.monotonic() + 25
+        previous = events[-1]["generation"] if events else 0
+        last = ""
+        while time.monotonic() < deadline:
+            line = sh("run-as", APP_ID, "cat", "files/window.txt", check=False).stdout
+            if not line.endswith("\n"):
+                time.sleep(0.15)
+                continue
+            last = line.strip()
+            status, *pairs = last.split()
+            fields = dict(item.split("=", 1) for item in pairs)
+            generation = int(fields["generation"])
+            width, height = map(int, fields["surface"].split("x"))
+            frames = int(fields["presented"])
+            if fields["session"] != session:
+                raise SystemExit(f"FAIL: Activity restarted at {stage}: {last}")
+            if status == "ANDROID_WINDOW_FAIL" or fields["failures"] != "0":
+                raise SystemExit(f"FAIL: {stage}: {last}")
+            destroyed = stage == "background"
+            expected = "ANDROID_WINDOW_DESTROYED" if destroyed else "ANDROID_WINDOW_OK"
+            if (generation <= previous or status != expected or
+                    (landscape is not None and (width > height) != landscape)):
+                time.sleep(0.15)
+                continue
+            if destroyed:
+                valid = width == height == frames == 0
+            else:
+                valid = (min(width, height) > 0 and frames == 2 and
+                         fields.get("detail", "").startswith("rgb_range_") and
+                         int(fields["detail"].split("_")[-1]) >= 64)
+                # The final light-theme frame is deterministic for a given size on this device.
+                sample = fields["sample"]
+                if samples.setdefault(fields["surface"], sample) != sample:
+                    raise SystemExit(f"FAIL: different pixels at the same size during {stage}: {last}")
+                if stage in ("landscape", "portrait") and events[-1]["sample"] == sample:
+                    raise SystemExit(f"FAIL: unchanged pixels after rotation: {last}")
+            if not valid or sh("pidof", APP_ID, check=False).stdout.strip() != pid:
+                raise SystemExit(f"FAIL: invalid {stage} or process restarted: {last}")
+            print(f"{stage}: {last}", flush=True)
+            events.append(dict(fields, stage=stage, generation=generation, pid=pid))
+            return width > height
+        raise SystemExit(f"FAIL: timed out during {stage}, last event: {last}")
+
+    def launch(*extras: str) -> None:
+        sh("am", "start", "-W", "--activity-single-top", "-n", ACTIVITY, *extras)
+
+    initial = wait_for("initial")
+    for _ in range(cycles):
+        for landscape in (not initial, initial):
+            orientation = "landscape" if landscape else "portrait"
+            launch("--es", "probe_orientation", orientation)
+            wait_for(orientation, landscape)
+        sh("am", "start", "-W", "-a", "android.intent.action.MAIN",
+           "-c", "android.intent.category.HOME")
+        wait_for("background")
+        launch()
+        wait_for("restored", initial)
+    return events
+
+
+def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
+            cycles: int = 0) -> dict:
     adb = adb_path(tools)
     device = pick_device(adb, serial)
 
@@ -544,8 +622,11 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None) -> di
     if abi is None:
         raise SystemExit(f"FAIL: --run-emu: device ABI {props['ro.product.cpu.abi']} not built")
 
+    if sh("pm", "path", APP_ID, check=False).stdout.strip():
+        raise SystemExit(f"FAIL: {APP_ID} already installed on {device}, use a clean test device")
+
     # 1. Native CLI over adb shell.
-    remote = f"/data/local/tmp/{CLI_NAME}"
+    remote = f"/data/local/tmp/{CLI_NAME}-{os.getpid()}"
     run([adb, "-s", device, "push", str(ROOT / abi["cli"]), remote], timeout=120)
     try:
         sh("chmod", "755", remote)
@@ -560,43 +641,35 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None) -> di
         raise SystemExit(f"FAIL: {CLI_NAME} on {device} (exit {proc.returncode})")
 
     # 2. APK: install, launch SpikeActivity, wait for the self-test line, check liveness.
-    run([adb, "-s", device, "install", "-r", str(ROOT / apk["path"])], timeout=300)
-    apk_line = None
-    alive = False
+    run([adb, "-s", device, "install", str(ROOT / apk["path"])], timeout=300)
     try:
-        sh("am", "force-stop", APP_ID, check=False)
-        sh("run-as", APP_ID, "rm", "-f", "files/selftest.txt", check=False)
-        ext_file = f"/sdcard/Android/data/{APP_ID}/files/selftest.txt"
-        sh("rm", "-f", ext_file, check=False)
-        run([adb, "-s", device, "logcat", "-c"], check=False)
         start = sh("am", "start", "-W", "-n", ACTIVITY, timeout=120)
         print("am start: " + " ".join(start.stdout.split()))
-        deadline = time.monotonic() + 120
-        while apk_line is None and time.monotonic() < deadline:
-            time.sleep(2)
-            sources = (
-                run([adb, "-s", device, "logcat", "-d", "-s", f"{LOG_TAG}:*"], check=False).stdout,
-                sh("run-as", APP_ID, "cat", "files/selftest.txt", check=False).stdout,
-                sh("cat", ext_file, check=False).stdout,
-            )
-            for text in sources:
-                m = re.search(r"(ANDROID_APK_SELFTEST_(?:OK|FAIL)\b.*)", text)
-                if m:
-                    apk_line = m.group(1).strip()
-                    break
+        deadline = time.monotonic() + 45
+        apk_line = ""
+        while time.monotonic() < deadline:
+            line = sh("run-as", APP_ID, "cat", "files/selftest.txt", check=False).stdout
+            if line.startswith("ANDROID_APK_SELFTEST_") and line.endswith("\n"):
+                apk_line = line.strip()
+                break
+            time.sleep(0.25)
+        print(apk_line or "APK self-test did not finish")
         alive = bool(sh("pidof", APP_ID, check=False).stdout.strip())
-        if apk_line is None or not alive:
-            crash = run([adb, "-s", device, "logcat", "-d", "-b", "crash"], check=False).stdout
-            sys.stderr.write(crash[-4000:])
+        if not alive or not apk_line.startswith("ANDROID_APK_SELFTEST_OK "):
+            logs = run([adb, "-s", device, "logcat", "-d", "-s", LOG_TAG], check=False)
+            sys.stderr.write(logs.stdout[-4000:])
+            raise SystemExit("FAIL: APK self-test failed or process exited")
+        session = re.search(r"\bsession=(\d+)", apk_line)
+        if not session:
+            raise SystemExit("FAIL: missing APK session")
+        events = run_lifecycle(sh, cycles, session.group(1))
     finally:
         sh("am", "force-stop", APP_ID, check=False)
         run([adb, "-s", device, "uninstall", APP_ID], check=False, timeout=120)
-    print(apk_line or "ANDROID_APK_SELFTEST line not found")
-    print(f"APK process alive after self-test: {int(alive)}")
-    if apk_line is None or not apk_line.startswith("ANDROID_APK_SELFTEST_OK") or not alive:
-        raise SystemExit("FAIL: APK self-test did not report ANDROID_APK_SELFTEST_OK with a live "
-                         "process")
-    return {"device": device, "props": props, "cli": cli_line, "apk": apk_line, "alive": alive}
+    return {"device": device, "props": props, "cli": cli_line, "apk": apk_line, "alive": alive,
+            "apk_sha256": apk["sha256"], "lifecycle_cycles": cycles,
+            "window_events": events}
+
 
 
 def main() -> int:
@@ -607,7 +680,11 @@ def main() -> int:
     mode.add_argument("--run-emu", action="store_true",
                       help="also run the CLI and the APK on a booted adb device/emulator")
     ap.add_argument("--serial", help="with --run-emu: adb serial when several devices are attached")
+    ap.add_argument("--lifecycle", type=int, metavar="N", default=0,
+                    help="with --run-emu: require N rotation and background/restore cycles")
     args = ap.parse_args()
+    if args.lifecycle < 0 or (args.lifecycle and not args.run_emu):
+        ap.error("--lifecycle needs --run-emu and a nonnegative cycle count")
     if args.serial and not args.run_emu:
         ap.error("--serial needs --run-emu")
 
@@ -639,7 +716,7 @@ def main() -> int:
         + f" summary={rel(OUT / 'summary.json')}")
 
     if args.run_emu:
-        emu = run_emu(tools, abis, apk, args.serial)
+        emu = run_emu(tools, abis, apk, args.serial, args.lifecycle)
         (OUT / "emu_summary.json").write_text(json.dumps(emu, indent=2) + "\n", encoding="utf-8")
         print(f"ANDROID_SPIKE_EMU_OK device={emu['device']} summary={rel(OUT / 'emu_summary.json')}")
     return 0

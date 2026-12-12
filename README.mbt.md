@@ -97,6 +97,7 @@ Measured side-by-side on fixed hardware (`Apple M5 Max`, `128 GiB`, `macOS 27.0.
   - **P4.3 Web workbench** — Chrome covers `EditContext` and the accessibility tree. [WebKit and Chromium CI](https://github.com/z23cc/nativebit/actions/runs/48951411567/job/150559295395) passed at `d166935`. Coverage includes desktop `textarea` fallback, touch scrolling and viewport rotation during simulated composition, named textboxes, and Canvas2D pixels at DPR 1 and 2. Below 640 pt the workbench puts the editor above the list. The release assets total **530,747 B raw / 188,882 B gzip** against **600,000 B / 225,000 B** limits. The preview remains **97,412 B / 484 functions / 0 imports**. [Foreground scroll measurements](docs/phase4-spec.md#canvas2d-固定滚动基准) support keeping Canvas2D. Safari, live CJK input, and screen reader checks remain open. [Initial integration CI at `c5ec2fd`](https://github.com/z23cc/nativebit/actions/runs/48855816068)
   - **P4.4 iOS/iPadOS** — The probe now renders directly to Metal drawables. Device and Simulator builds passed, and Mac Catalyst accepted both direct submissions. [UIKit Simulator CI](https://github.com/z23cc/nativebit/actions/runs/48951411555/job/150559295223) also passed direct submissions at `d166935`. The `IME / Hz` screen uses a visible UIKit editor. It measures marked text and display-link intervals during scrolling. Signed-device testing is still required before starting the custom input host.
   - **P4.5 Android Bounded Spike** (`b334ec3` / `06926dc` / `840ea71`) — Done (Android 14 `arm64-v8a` emulator verified; physical Adreno/Mali GPU & IME/TalkBack deferred to Phase 5): API 28 zero-patch MoonBit NDK `27.2` dual-ABI build (16 KB page-aligned, `893 KB` dual-ABI / `~445 KB` single-ABI Debug APK), thin Vulkan 1.1 + `glslc` SPIR-V (`9/9` reference pixels at 0 LSB error), `Activity`/`SurfaceView`/`Choreographer`/`InputConnection`, and Route A (`StaticLayout` + `DirectByteBuffer` + `AndroidBitmap_lockPixels`: 0 ART GCs across 1,200 live edits, p95 `< 0.66 ms`, 356/356 exact caret hits) selected over Route B (Android 14 main `NotoColorEmoji.ttf` is COLRv1; NDK `ASystemFontIterator` requires API 29+).
+  - **Android window probe for Phase 5** — [Android 14 and 16 emulators](docs/probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) each passed 10 rotation and background recovery cycles. The 901,485 B debug APK presents two workbench frames per window size and checks the surface via PixelCopy. The probe draws quads and clips only. Text rendering, physical GPU timing, live IME and TalkBack remain open.
 
 ## Quick Example
 
@@ -211,4 +212,8 @@ python3 scripts/build_ios_probe.py --build-only
 # Android P4.5 NDK dual-ABI thin Vulkan 1.1 APK & text route benchmark APK (add --run-emu with a booted emulator/device)
 python3 scripts/build_android_spike.py --build-only
 python3 scripts/build_android_text_spike.py --build-only
+
+# Dedicated unlocked test device with the debug probe absent. Use --serial for multiple devices.
+python3 scripts/test_android_lifecycle.py
+python3 scripts/build_android_spike.py --run-emu --lifecycle 10
 ```

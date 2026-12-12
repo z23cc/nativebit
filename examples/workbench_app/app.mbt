@@ -278,32 +278,51 @@ pub fn wb_context_menu_snapshot(
 }
 
 ///|
-fn wb_primary_prefix(primary_mod : UInt32) -> String {
-  if primary_mod == @engine.mod_ctrl {
-    "ctrl+"
+fn wb_shortcut(
+  primary_mod : UInt32,
+  key : Char,
+  command : UInt32,
+  shift~ : Bool = false,
+) -> @base.Shortcut {
+  let ctrl = primary_mod == @engine.mod_ctrl
+  let primary = if ctrl { @engine.mod_ctrl } else { @engine.mod_meta }
+  let mods = if shift { primary | @engine.mod_shift } else { primary }
+  let chord = @engine.chord_char(mods, key)
+  let label = if ctrl {
+    if shift {
+      "Ctrl+Shift+\{key}"
+    } else {
+      "Ctrl+\{key}"
+    }
   } else {
-    "cmd+"
+    @base.format_chord(chord)
   }
+  { chord, command, label, }
+}
+
+///|
+fn wb_shortcut_label(
+  shortcuts : Array[@base.Shortcut],
+  command : UInt32,
+) -> String {
+  for shortcut in shortcuts {
+    if shortcut.command == command {
+      return shortcut.label
+    }
+  }
+  ""
 }
 
 ///|
 pub fn wb_shortcuts_for_mod(primary_mod : UInt32) -> Array[@base.Shortcut] {
-  let p = wb_primary_prefix(primary_mod)
-  let out : Array[@base.Shortcut] = []
-  let specs : Array[(String, UInt32)] = [
-    (p + "k", wb_cmd_open_palette),
-    (p + "shift+t", wb_cmd_toggle_theme),
-    (p + "m", wb_cmd_toggle_menu),
-    (p + "shift+s", wb_cmd_toggle_streams),
-    (p + "shift+v", wb_cmd_toggle_var_vl),
-    (p + "shift+g", wb_cmd_toggle_surface_demo),
+  [
+    wb_shortcut(primary_mod, 'K', wb_cmd_open_palette),
+    wb_shortcut(primary_mod, 'T', wb_cmd_toggle_theme, shift=true),
+    wb_shortcut(primary_mod, 'M', wb_cmd_toggle_menu),
+    wb_shortcut(primary_mod, 'S', wb_cmd_toggle_streams, shift=true),
+    wb_shortcut(primary_mod, 'V', wb_cmd_toggle_var_vl, shift=true),
+    wb_shortcut(primary_mod, 'G', wb_cmd_toggle_surface_demo, shift=true),
   ]
-  for pair in specs {
-    if @base.shortcut(pair.0, pair.1) is Some(sc) {
-      out.push(sc)
-    }
-  }
-  out
 }
 
 ///|
@@ -315,18 +334,10 @@ pub fn wb_shortcuts() -> Array[@base.Shortcut] {
 pub fn wb_editor_shortcuts_for_mod(
   primary_mod : UInt32,
 ) -> Array[@base.Shortcut] {
-  let p = wb_primary_prefix(primary_mod)
-  let out : Array[@base.Shortcut] = []
-  let specs : Array[(String, UInt32)] = [
-    (p + "z", wb_cmd_undo),
-    (p + "shift+z", wb_cmd_redo),
+  [
+    wb_shortcut(primary_mod, 'Z', wb_cmd_undo),
+    wb_shortcut(primary_mod, 'Z', wb_cmd_redo, shift=true),
   ]
-  for pair in specs {
-    if @base.shortcut(pair.0, pair.1) is Some(sc) {
-      out.push(sc)
-    }
-  }
-  out
 }
 
 ///|
@@ -359,12 +370,19 @@ pub fn wb_can_redo_focused(
 
 ///|
 pub fn wb_command_items() -> Array[@base.CommandItem] {
+  wb_commands_with_shortcuts(wb_shortcuts())
+}
+
+///|
+fn wb_commands_with_shortcuts(
+  shortcuts : Array[@base.Shortcut],
+) -> Array[@base.CommandItem] {
   [
     @base.command_item(
       wb_cmd_toggle_theme,
       "切换深浅色主题 · Toggle Theme",
       subtitle="dark light appearance",
-      shortcut_label="⇧⌘T",
+      shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_toggle_theme),
     ),
     @base.command_item(
       wb_cmd_jump_top,
@@ -385,7 +403,7 @@ pub fn wb_command_items() -> Array[@base.CommandItem] {
       wb_cmd_toggle_streams,
       "启动/暂停后台流 · Toggle StreamGate",
       subtitle="stream replace append",
-      shortcut_label="⇧⌘S",
+      shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_toggle_streams),
     ),
     @base.command_item(
       wb_cmd_cancel_stream,
@@ -401,7 +419,7 @@ pub fn wb_command_items() -> Array[@base.CommandItem] {
       wb_cmd_toggle_menu,
       "打开工作台菜单 · Open Menu",
       subtitle="nested menu popover",
-      shortcut_label="⌘M",
+      shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_toggle_menu),
     ),
     @base.command_item(
       wb_cmd_clear_search,
@@ -412,26 +430,34 @@ pub fn wb_command_items() -> Array[@base.CommandItem] {
       wb_cmd_toggle_var_vl,
       "切换可变高 VirtualList / 100k 定高 · Toggle Variable Height VL",
       subtitle="p33b sparse avl variable height chat",
-      shortcut_label="⇧⌘V",
+      shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_toggle_var_vl),
     ),
     @base.command_item(
       wb_cmd_toggle_surface_demo,
       "切换实时 Metal SurfaceQuad 演示 · Toggle GPU Surface Demo",
       subtitle="p34 metal 3-slot offscreen surface shared private",
-      shortcut_label="⇧⌘G",
+      shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_toggle_surface_demo),
     ),
   ]
 }
 
 ///|
 pub fn wb_menu_items(menu_id : UInt64) -> Array[@base.MenuItem] {
+  wb_menu_with_shortcuts(menu_id, wb_shortcuts())
+}
+
+///|
+fn wb_menu_with_shortcuts(
+  menu_id : UInt64,
+  shortcuts : Array[@base.Shortcut],
+) -> Array[@base.MenuItem] {
   if menu_id == wb_menu_root_id {
     [
       @base.menu_action(
         1UL,
         "命令面板…",
         wb_cmd_open_palette,
-        shortcut_label="⌘K",
+        shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_open_palette),
       ),
       @base.menu_submenu(2UL, "导航跳转", wb_menu_nav_id),
       @base.menu_separator(3UL),
@@ -441,7 +467,7 @@ pub fn wb_menu_items(menu_id : UInt64) -> Array[@base.MenuItem] {
         6UL,
         "切换深浅色主题",
         wb_cmd_toggle_theme,
-        shortcut_label="⇧⌘T",
+        shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_toggle_theme),
       ),
       @base.menu_action(7UL, "禁用占位项", 999U, disabled=true),
     ]
@@ -457,7 +483,7 @@ pub fn wb_menu_items(menu_id : UInt64) -> Array[@base.MenuItem] {
         21UL,
         "切换后台流",
         wb_cmd_toggle_streams,
-        shortcut_label="⇧⌘S",
+        shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_toggle_streams),
       ),
       @base.menu_action(22UL, "取消当前世代", wb_cmd_cancel_stream),
       @base.menu_action(23UL, "递增世代 Epoch+", wb_cmd_next_epoch),
@@ -585,6 +611,7 @@ pub fn WorkbenchState::initial(
   primary_mod~ : UInt32 = @engine.mod_meta,
 ) -> WorkbenchState {
   let total_rows = 100_000
+  let primary = if primary_mod == @engine.mod_ctrl { "Ctrl" } else { "Cmd" }
   {
     w_px,
     h_px,
@@ -626,7 +653,7 @@ pub fn WorkbenchState::initial(
     search: @base.TextInputModel::new(text="搜索或输入命令 🚀"),
     last_search: "",
     editor: @base.UndoableEditField::new(
-      text="NativeBit Phase 2 迷你工作台 🚀\n支持不断连中文 IME 组合输入与触控板滚动\nLine 03: 10 万行 VirtualList + Double 虚拟原点\nLine 04: StreamGate Replace / Append 过期世代丢弃\nLine 05: 试试开启右上角「启动流」并在本框内打中文拼音\nLine 06: 候选窗应实时跟随光标且零断连\nLine 07: Cmd+A / Cmd+C / Cmd+X / Cmd+V 剪贴板联调\nLine 08: 拖动窗口顶部融合标题栏空白区可拖窗 / 双击缩放\nLine 09: 左侧 100,000 行列表支持滚轮、惯性与 Up/Down 导航\nLine 10: 点击 Top / #50k / Bottom 按钮一步跳转\nLine 11: 底部 +0.1pt 微滚保持 IEEE-754 Double 精度\nLine 12: 桶内滚动 view_runs 与 layout_runs 增量为 0\nLine 13: 跨桶滚动当帧收敛零空白帧\nLine 14: TextOverlay 四层绘制：选区下 / 字形中 / 下划线与光标上\nLine 15: 单行搜索框支持 Return 提交状态回显\nLine 16: 流开关关闭时主循环进入 wait_ms=-1 零 CPU 休眠\nLine 17: 流开关开启时按 16ms 时间步进避免打字加速灌流\nLine 18: Replace 覆盖流仅保留字典序最新 (epoch, seq)\nLine 19: Append 追加流严格到达序合并并显式标记缺号\nLine 20: Cancel 立即丢弃旧世代待发载荷与迟到块\nLine 21: Epoch+ 切代重置流上下文\nLine 22: 按 Cmd+K 打开命令面板（支持中文 IME 不断连过滤）\nLine 23: 按 Cmd+M 或点击「菜单 ▾」体验嵌套子菜单与翻边\nLine 24: 按 Cmd+Shift+T 或系统深浅色切换零布局热换 Theme\nLine 25: 鼠标悬停文本框自动切 IBeam，移出恢复 Arrow\nLine 26: 组合态期间触控板上下滚动，候选窗实时跟随\nLine 27: 点击候选窗选词或按空格提交，零重复派发\nLine 28: 在这里继续输入中文、英文与 Emoji ✨",
+      text="NativeBit Phase 2 迷你工作台 🚀\n支持不断连中文 IME 组合输入与触控板滚动\nLine 03: 10 万行 VirtualList + Double 虚拟原点\nLine 04: StreamGate Replace / Append 过期世代丢弃\nLine 05: 试试开启右上角「启动流」并在本框内打中文拼音\nLine 06: 候选窗应实时跟随光标且零断连\nLine 07: \{primary}+A / \{primary}+C / \{primary}+X / \{primary}+V 剪贴板联调\nLine 08: 拖动窗口顶部融合标题栏空白区可拖窗 / 双击缩放\nLine 09: 左侧 100,000 行列表支持滚轮、惯性与 Up/Down 导航\nLine 10: 点击 Top / #50k / Bottom 按钮一步跳转\nLine 11: 底部 +0.1pt 微滚保持 IEEE-754 Double 精度\nLine 12: 桶内滚动 view_runs 与 layout_runs 增量为 0\nLine 13: 跨桶滚动当帧收敛零空白帧\nLine 14: TextOverlay 四层绘制：选区下 / 字形中 / 下划线与光标上\nLine 15: 单行搜索框支持 Return 提交状态回显\nLine 16: 流开关关闭时主循环进入 wait_ms=-1 零 CPU 休眠\nLine 17: 流开关开启时按 16ms 时间步进避免打字加速灌流\nLine 18: Replace 覆盖流仅保留字典序最新 (epoch, seq)\nLine 19: Append 追加流严格到达序合并并显式标记缺号\nLine 20: Cancel 立即丢弃旧世代待发载荷与迟到块\nLine 21: Epoch+ 切代重置流上下文\nLine 22: 按 \{primary}+K 打开命令面板（支持中文 IME 不断连过滤）\nLine 23: 按 \{primary}+M 或点击「菜单 ▾」体验嵌套子菜单与翻边\nLine 24: 按 \{primary}+Shift+T 或系统深浅色切换零布局热换 Theme\nLine 25: 鼠标悬停文本框自动切 IBeam，移出恢复 Arrow\nLine 26: 组合态期间触控板上下滚动，候选窗实时跟随\nLine 27: 点击候选窗选词或按空格提交，零重复派发\nLine 28: 在这里继续输入中文、英文与 Emoji ✨",
     ),
     palette: @base.CommandPaletteModel::closed(),
     menu: @base.MenuModel::closed(),
@@ -1044,6 +1071,9 @@ pub fn workbench_titlebar_h(state : WorkbenchState) -> Float {
 ///|
 pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] {
   let theme = state.theme()
+  let shortcuts = wb_shortcuts_for_mod(state.primary_mod)
+  let palette_key = wb_shortcut_label(shortcuts, wb_cmd_open_palette)
+  let surface_key = wb_shortcut_label(shortcuts, wb_cmd_toggle_surface_demo)
   let safe_s : Float = if state.scale > 0.0 { state.scale } else { 1.0 }
   let win_w : Float = Float::from_int(state.w_px) / safe_s
   let win_h : Float = Float::from_int(state.h_px) / safe_s
@@ -1138,7 +1168,9 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
     .child(
       mk_btn(wb_menu_anchor_key, "菜单 ▾", ToggleMenu, state.menu.is_open()),
     )
-    .child(mk_btn_s("wb-btn-palette", "⌘K", OpenPalette, state.palette.open))
+    .child(
+      mk_btn_s("wb-btn-palette", palette_key, OpenPalette, state.palette.open),
+    )
     .child(
       mk_btn_s(
         "wb-btn-stream",
@@ -1220,9 +1252,9 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
               TopAnchor => "Top"
               BottomAnchor => "Bottom"
             }
-            "NativeBit Workbench · 可变高 VL (\{state.var_vl_total} 行 · 窗口 \{state.var_vl_win_s}..\{state.var_vl_win_e} · 锚:\{mode_s}) · ⌘K"
+            "NativeBit Workbench · 可变高 VL (\{state.var_vl_total} 行 · 窗口 \{state.var_vl_win_s}..\{state.var_vl_win_e} · 锚:\{mode_s}) · \{palette_key}"
           } else {
-            "NativeBit Workbench · 100k VL (bucket #\{state.vl.bucket} · row #\{state.vl.active}) · ⌘K · IME"
+            "NativeBit Workbench · 100k VL (bucket #\{state.vl.bucket} · row #\{state.vl.active}) · \{palette_key} · IME"
           },
           size_pt=12.0,
           color=text_primary,
@@ -1524,7 +1556,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
   let search_label = if state.last_search.length() > 0 {
     "单行输入 · Return 提交成功：「\{state.last_search}」"
   } else {
-    "单行输入 · 中文 IME / Return 提交 / ⌘K 命令面板"
+    "单行输入 · 中文 IME / Return 提交 / \{palette_key} 命令面板"
   }
 
   // Right pane: either P3.4 Live Metal SurfaceQuad Studio or default search + IME editor + StreamGate
@@ -1617,7 +1649,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
       )
       .child(
         @element.text(
-          "⌘⇧G 退出",
+          "\{surface_key} 退出",
           size_pt=11.5,
           color=text_muted,
           wrap=false,
@@ -1893,7 +1925,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
       .child(titlebar)
       .child(body),
     ),
-    wb_shortcuts_for_mod(state.primary_mod),
+    shortcuts,
     fn(cmd) { RunCommand(cmd) },
   ).on_context_menu(fn(x, y, seq) { ContextMenuRequested(x, y, seq) })
 
@@ -1903,7 +1935,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
     fn(ev) { MenuEv(ev) },
     theme,
     wb_menu_anchor_key,
-    wb_menu_items,
+    fn(id) { wb_menu_with_shortcuts(id, shortcuts) },
     width_pt=220.0,
     root_placement=BottomEnd,
   )
@@ -1912,7 +1944,7 @@ pub fn workbench_view(state : WorkbenchState) -> @element.Element[WorkbenchMsg] 
       fn(ev) { PaletteEv(ev) },
       theme,
       wb_palette_id,
-      wb_command_items(),
+      wb_commands_with_shortcuts(shortcuts),
       width_pt=460.0,
       list_h_pt=220.0,
       placeholder_header="NativeBit 命令面板",

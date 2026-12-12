@@ -14,6 +14,7 @@ on:
       - "platform/ios_probe/**"
       - "platform/apple/**"
       - "scripts/run_web_probe.py"
+      - "scripts/chrome_page.mjs"
       - "scripts/build_ios_probe.py"
       - ".github/workflows/phase4_probes.yml"
 

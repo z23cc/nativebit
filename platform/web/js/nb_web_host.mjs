@@ -89,10 +89,21 @@ export async function startWorkbench(canvas, mirror, wasmURL, { forceTextarea = 
     query.addEventListener("change", () => { watchScale(); resize(); }, { once: true });
   }
   watchScale();
-  document.fonts.addEventListener("loadingdone", event => {
-    const family = event.fontfaces.find(face => face.status === "loaded")?.family;
-    if (family) shaper.setFontFamily(wasm.nb_wb_debug_stat(1) + 1, family);
-    push("nb_wb_font_ready");
+  // Retain the FontFaceSet. WebKit can resolve ready without firing loadingdone.
+  const fonts = document.fonts;
+  const loaded = new WeakSet(Array.from(fonts).filter(face => face.status === "loaded"));
+  fonts.addEventListener("loading", async () => {
+    await fonts.ready;
+    let family;
+    for (const face of fonts) {
+      if (face.status !== "loaded" || loaded.has(face)) continue;
+      loaded.add(face);
+      family ??= face.family;
+    }
+    if (family) {
+      shaper.setFontFamily(wasm.nb_wb_debug_stat(1) + 1, family);
+      push("nb_wb_font_ready");
+    }
   });
   const debug = Object.freeze({
     stat: kind => wasm.nb_wb_debug_stat(kind),

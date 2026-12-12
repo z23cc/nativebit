@@ -462,6 +462,16 @@ jobs:
       - name: Run Phase 3 PR CI deterministic benchmark & all 13 --script gates
         run: python3 bench/run_bench.py --mode ci --skip-wasm
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Verify WebKit and Chromium textarea fallback with pinned Playwright
+        run: |
+          npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+          PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
+          python3 scripts/build_web_workbench.py --cross-browser
+
   # Phase 4 P4.0c Windows x64 MSVC + headless D3D11 WARP probe (`docs/phase4-spec.md` §2.3 W-P1).
   windows-warp-probe:
     name: windows-warp-probe (windows-latest)

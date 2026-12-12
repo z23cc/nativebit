@@ -18,7 +18,7 @@ fn host_sync_ime_geometry(
   y : Float,
   w : Float,
   h : Float,
-  invalidate : Int32,
+  visible : Int32,
 ) -> Unit = "host" "sync_ime_geometry"
 
 ///|
@@ -101,7 +101,7 @@ pub impl @element.HostOutboundPort for WebHostOutbound with fn sync_ime_geometry
   session,
   caret,
   rect,
-  invalidate,
+  visible,
 ) {
   host_sync_ime_geometry(
     session,
@@ -110,7 +110,7 @@ pub impl @element.HostOutboundPort for WebHostOutbound with fn sync_ime_geometry
     rect.y,
     rect.w,
     rect.h,
-    invalidate.to_int(),
+    visible.to_int(),
   )
 }
 

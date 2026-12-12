@@ -1,10 +1,10 @@
+import { pasteDuringFocusChange } from "../../bench/web/paste.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { withChromePage } from "../../scripts/chrome_page.mjs";
 
 const [url] = process.argv.slice(2);
 assert(url, "Usage: node examples/web_workbench/e2e_chrome.mjs <workbench-url>");
@@ -34,54 +34,8 @@ async function eventually(read, name) {
   throw new Error(`Timed out waiting for ${name}`);
 }
 
-async function openSocket(endpoint) {
-  const socket = new WebSocket(endpoint);
-  try {
-    await new Promise((resolve, reject) => {
-      const complete = (error) => {
-        clearTimeout(timer);
-        if (error) reject(error);
-        else resolve();
-      };
-      const timer = setTimeout(() => complete(new Error("CDP socket connection timed out")), 5000);
-      socket.addEventListener("open", () => complete(), { once: true });
-      socket.addEventListener("error", () => complete(new Error("CDP socket failed to connect")), { once: true });
-      socket.addEventListener("close", () => complete(new Error("CDP socket closed during connect")), { once: true });
-    });
-  } catch (error) {
-    socket.close();
-    throw error;
-  }
-  return socket;
-}
-
-function cdp(socket) {
-  let nextId = 0;
-  const pending = new Map();
-  socket.addEventListener("message", ({ data }) => {
-    const response = JSON.parse(data);
-    pending.get(response.id)?.(response);
-  });
-  return function call(method, params = {}) {
-    assert.equal(socket.readyState, WebSocket.OPEN, `CDP disconnected before ${method}`);
-    return new Promise((resolve, reject) => {
-      const id = ++nextId;
-      const timeout = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error(`${method} timed out`));
-      }, 10_000);
-      pending.set(id, response => {
-        pending.delete(id);
-        clearTimeout(timeout);
-        if (response.error) reject(new Error(`${method}: ${response.error.message}`));
-        else resolve(response.result);
-      });
-      socket.send(JSON.stringify({ id, method, params }));
-    });
-  };
-}
-
 const editor = '#mirror [role="textbox"][aria-multiline="true"]';
+const search = '#mirror [role="textbox"][aria-multiline="false"]';
 const list = '#mirror [role="listbox"]';
 const surfaceButton = '#mirror [role="button"][aria-label*="GPU表面"]';
 const textarea = "textarea[data-nb-ime]";
@@ -292,6 +246,28 @@ async function exercise(call) {
     assert.equal((await read()).fontEpoch, before.fontEpoch + 1, "font epoch advances exactly once");
   }
 
+  async function checkPasteAcrossFocus() {
+    const before = await read();
+    const at = await point(search);
+    const marker = "late-paste";
+    const values = () => evaluate(`[${JSON.stringify(editor)}, ${JSON.stringify(search)}]
+      .map(selector => document.querySelector(selector).textContent)`);
+    const initial = await values();
+    await evaluate(`(${pasteDuringFocusChange})(${JSON.stringify({ ...at, marker })})`);
+    await waitForState("search field focused after editor paste",
+      state => state.frames > before.frames && state.session !== before.session);
+    const [editorText, searchText] = await values();
+    assert.equal(searchText, initial[1], "a delayed paste must stay out of the next field");
+    assert.equal(editorText, initial[0], "inactive editor must ignore a delayed paste");
+    await evaluate(`(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", ${JSON.stringify(marker)});
+      document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, cancelable: true }));
+    })()`);
+    await eventually(async () => (await values())[1].includes(marker), "paste into the current field");
+    assert.equal((await values())[1].length, initial[1].length + marker.length);
+  }
+
   await viewport(1160, 760, 1);
   const initial = await load(false);
   await sampleCanvas(false);
@@ -335,10 +311,14 @@ async function exercise(call) {
   assert.equal(bumped.fontEpoch, beforeFont.fontEpoch + 1);
 
   await checkComposition(false, "你好");
+  await checkPasteAcrossFocus();
 
   const expectedPrimary = await evaluate('/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 8 : 2');
   assert.equal(initial.primary, expectedPrimary, "platform primary modifier");
   const cdpPrimary = expectedPrimary === 8 ? 4 : 2;
+  const paletteKey = expectedPrimary === 8 ? "⌘K" : "Ctrl+K";
+  assert(await evaluate(`Boolean(document.querySelector('#mirror [role="button"][aria-label="${paletteKey}"]'))`),
+    "command palette button shows the host shortcut");
   await focusEditor(false);
   await key("k", "KeyK", 75, cdpPrimary);
   await waitForState("command palette opened by primary+K", state => state.palette === 1);
@@ -358,46 +338,8 @@ async function exercise(call) {
 
   await load(true);
   await checkComposition(true, "您好");
+  await checkPasteAcrossFocus();
 }
 
-const binary = await chromeExecutable();
-const profile = await mkdtemp(join(tmpdir(), "nativebit-workbench-chrome-"));
-const chrome = spawn(binary, [
-  "--headless", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
-  `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
-  ...(process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank",
-], { stdio: ["ignore", "ignore", "pipe"] });
-let stderr = "";
-chrome.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-8000); });
-const closed = new Promise(resolve => {
-  chrome.once("exit", resolve);
-  chrome.once("error", error => { stderr += error.message; resolve(); });
-});
-
-let socket;
-try {
-  const port = await eventually(async () => {
-    assert.equal(chrome.exitCode, null, "Chrome exited before opening its debugging port");
-    const file = await readFile(join(profile, "DevToolsActivePort"), "utf8")
-      .catch(error => { if (error.code !== "ENOENT") throw error; });
-    return file?.split("\n")[0];
-  }, "Chrome debugging port");
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, {
-    signal: AbortSignal.timeout(3000),
-  })).json();
-  const page = targets.find(target => target.type === "page");
-  assert(page, "Chrome opened no page target");
-  socket = await openSocket(page.webSocketDebuggerUrl);
-  await exercise(cdp(socket));
-  console.log("WEB_WORKBENCH_E2E_PASS");
-} catch (error) {
-  if (stderr) console.error(stderr);
-  throw error;
-} finally {
-  socket?.close();
-  chrome.kill();
-  const force = setTimeout(() => chrome.kill("SIGKILL"), 3000);
-  await closed;
-  clearTimeout(force);
-  await rm(profile, { force: true, recursive: true, maxRetries: 3 });
-}
+await withChromePage(await chromeExecutable(), exercise);
+console.log("WEB_WORKBENCH_E2E_PASS");

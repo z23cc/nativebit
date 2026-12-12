@@ -10,8 +10,7 @@ const WINDOW_ID : UInt32 = 1U
 ///|
 priv enum Input {
   Event(HostEvent)
-  Ime(KeyInterp)
-  Paste(String)
+  Ime(UInt32, KeyInterp)
   Ax(UInt32, @element.AxAction)
 }
 
@@ -42,6 +41,14 @@ let in_step : Ref[Bool] = Ref(false)
 fn enqueue(input : Input) -> Unit {
   if current.val is Some(wb) {
     wb.queue.push(input)
+  }
+}
+
+///|
+fn enqueue_ime(interp : KeyInterp) -> Unit {
+  // Earlier pointer events can switch the owner before this batch drains.
+  if current.val is Some(wb) {
+    wb.queue.push(Ime(wb.rt.ime_session_id(), interp))
   }
 }
 
@@ -211,6 +218,7 @@ fn Workbench::process_events(
 fn Workbench::apply_ime(
   self : Workbench,
   now : UInt64,
+  session : UInt32,
   interp : KeyInterp,
 ) -> Unit {
   self.ime_seq = self.ime_seq + 1UL
@@ -224,7 +232,7 @@ fn Workbench::apply_ime(
         Down,
         self.host.has_marked(),
         true,
-        self.rt.ime_session_id(),
+        session,
         self.ime_seq,
         "",
         [interp],
@@ -255,9 +263,7 @@ fn Workbench::drain(self : Workbench, now : UInt64) -> Bool {
           events.clear()
         }
         match input {
-          Ime(interp) => self.apply_ime(now, interp)
-          Paste(text) if !text.is_empty() =>
-            self.apply_ime(now, InsertText(-1, 0, text))
+          Ime(session, interp) => self.apply_ime(now, session, interp)
           Ax(rev, action) if rev != 0U && rev == self.ax.rev => {
             let _ = self.rt.apply_ax_action_with_host(action, self.host)
           }
@@ -567,25 +573,27 @@ pub fn nb_wb_push_ime_marked(
   } else {
     []
   }
-  enqueue(Ime(SetMarkedText(-1, 0, sel_start, sel_len, text, clauses)))
+  enqueue_ime(SetMarkedText(-1, 0, sel_start, sel_len, text, clauses))
 }
 
 ///|
 #export_name("nb_wb_push_ime_commit")
 pub fn nb_wb_push_ime_commit(text : String) -> Unit {
-  enqueue(Ime(InsertText(-1, 0, text)))
+  enqueue_ime(InsertText(-1, 0, text))
 }
 
 ///|
 #export_name("nb_wb_push_ime_unmark")
 pub fn nb_wb_push_ime_unmark() -> Unit {
-  enqueue(Ime(UnmarkText))
+  enqueue_ime(UnmarkText)
 }
 
 ///|
 #export_name("nb_wb_push_paste")
 pub fn nb_wb_push_paste(text : String) -> Unit {
-  enqueue(Paste(text))
+  if !text.is_empty() {
+    enqueue_ime(InsertText(-1, 0, text))
+  }
 }
 
 ///|

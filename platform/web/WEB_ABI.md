@@ -44,7 +44,7 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
   Returns `NB_SUBMIT_*` (`0=Accepted`, `1=Retry`, `2=NeedFull`, `3=NeedReshape`, `4=UnsupportedFeature`, `5=NeedIconRefresh`).
   JS renders NBFP v1 + NBEX v1 on Canvas2D (if `Retry` is returned, JS MUST NOT commit candidate geometry/ARIA/IME bounds).
 - `host.sync_ime_model(active: Int32, session_id: UInt32, confirmed_seq: Int32, text: String, sel_start: Int32, sel_len: Int32, marked_start: Int32, marked_len: Int32) -> Unit`
-- `host.sync_ime_geometry(session_id: UInt32, caret_utf16: Int32, x_pt: Float, y_pt: Float, w_pt: Float, h_pt: Float, invalidate: Int32) -> Unit`
+- `host.sync_ime_geometry(session_id: UInt32, caret_utf16: Int32, x_pt: Float, y_pt: Float, w_pt: Float, h_pt: Float, visible: Int32) -> Unit`
 - `host.discard_ime(session_id: UInt32) -> Unit`
 - `host.set_cursor(cursor_kind: Int32) -> Unit`
 - `host.clipboard_write(text: String) -> Unit` (async fire-and-forget `navigator.clipboard.writeText`; `NB_SHELLCAP_SYNC_CLIPBOARD == 0`).
@@ -72,11 +72,11 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 - `nb_wb_push_ime_unmark() -> Unit`
   Enqueues synthetic IME `Key` (`UnmarkText`).
 - `nb_wb_push_paste(text: String) -> Unit`
-  Async clipboard paste injection (`NB_SHELLCAP_SYNC_CLIPBOARD == 0`): enqueues synthetic `InsertText` into the focused editable control without blocking.
+  JS checks the session when an asynchronous clipboard read resolves. Wasm captures the current IME session when it queues a paste, marked text, commit, or unmark. If an earlier event in the same frame transfers focus, the runtime discards stale input before editing the new field.
 - `nb_wb_push_ax_action(action_kind: Int32, ax_rev: Int32, packed_id_lo: Int32, packed_id_hi: Int32, value_text: String) -> Unit`
   (`action_kind`: `1=Invoke, 2=SetFocus, 3=SetValue`).
 - `nb_wb_font_ready() -> Unit`
-  Marks pending `font_epoch` bump (deferred automatically while `MarkedText` composition is active; applied on next non-reentrant `nb_wb_step` after `UnmarkText`!).
+  The JS host waits for `document.fonts.ready` after each `loading` event and reports newly loaded faces once per batch. A pending `font_epoch` change waits for the next non-reentrant `nb_wb_step` after `UnmarkText` if composition is active.
 - `nb_wb_surface_dirty() -> Unit`
   Notifies Wasm that an external canvas surface updated its revision.
 - `nb_wb_debug_stat(kind: Int32) -> Int32`

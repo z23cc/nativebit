@@ -164,8 +164,11 @@ def verify_example(exe: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--build-only", action="store_true",
-                        help="Only build _build/windows/libnb_host_win.lib")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--build-only", action="store_true",
+                      help="Only build _build/windows/libnb_host_win.lib")
+    mode.add_argument("--focus-probe", action="store_true",
+                      help="Open the workbench and a second HWND for manual mixed-DPI IME checks")
     args = parser.parse_args()
 
     try:
@@ -173,6 +176,8 @@ def main() -> int:
         compile(source.read_text(encoding="utf-8"), str(source), "exec")
         run("moon", "version")
         if sys.platform != "win32":
+            if args.focus_probe:
+                raise RuntimeError("--focus-probe requires an interactive Windows x64 desktop")
             run("moon", "check", "--deny-warn", "--target", "native", *MOON_PACKAGES)
             print("MoonBit type check passed. MSVC, D3D11 WARP, TSF and UIA require Windows x64.")
             return 0
@@ -182,6 +187,16 @@ def main() -> int:
         objs = build_library(cc, librarian)
         if args.build_only:
             return 0
+        probe = OUT / "focus_probe.exe"
+        obj = compile_obj(cc, TESTS / "focus_probe.cpp")
+        run(linker, "/nologo", "/SUBSYSTEM:CONSOLE", f"/OUT:{probe}", str(obj), "user32.lib")
+        if args.focus_probe:
+            exe = build_example(dict(os.environ, MOON_CC=cc))
+            print("Type K1 in Workbench, switch to the probe and type K2. "
+                  "Check both fields and close both windows.", flush=True)
+            with subprocess.Popen([str(exe)], cwd=ROOT) as workbench:
+                run(str(ROOT / probe), str(workbench.pid))
+                return workbench.wait()
         build_and_run_tests(cc, linker, objs)
         exe = build_example(dict(os.environ, MOON_CC=cc))
         verify_example(exe)

@@ -80,6 +80,137 @@
 
 @end
 
+// Measure UIKit's own input and display cadence separately from Metal rendering.
+@interface NbInputProbeController : UIViewController <UITextViewDelegate>
+@end
+
+@implementation NbInputProbeController {
+  UITextView *_editor;
+  UILabel *_result;
+  CADisplayLink *_link;
+  CGFloat _startY, _distance;
+  BOOL _startedMarked, _lostMark;
+  NSInteger _maximumHz, _intervals, _fastIntervals;
+  CFTimeInterval _first, _last;
+}
+
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  self.view.backgroundColor = UIColor.systemBackgroundColor;
+  UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+  [close setTitle:@"Return to workbench" forState:UIControlStateNormal];
+  [close addTarget:self action:@selector(closeProbe) forControlEvents:UIControlEventTouchUpInside];
+  _result = [[UILabel alloc] init];
+  _result.numberOfLines = 0;
+  _result.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+  _result.text = @"Type Pinyin, leave the candidates open, then flick up in the editor.";
+  _editor = [[UITextView alloc] init];
+  _editor.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+  _editor.keyboardDismissMode = UIScrollViewKeyboardDismissModeNone;
+  NSMutableString *rows = [NSMutableString stringWithString:@"\n"];
+  for (int i = 1; i <= 200; ++i) {
+    [rows appendFormat:@"NativeBit · UIKit input probe · %d\n", i];
+  }
+  _editor.text = rows;
+  _editor.selectedRange = NSMakeRange(0, 0);
+  _editor.delegate = self;
+  UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[close, _result, _editor]];
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.translatesAutoresizingMaskIntoConstraints = NO;
+  [self.view addSubview:stack];
+  UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+  [NSLayoutConstraint activateConstraints:@[
+    [stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
+    [stack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
+    [stack.topAnchor constraintEqualToAnchor:safe.topAnchor],
+    [stack.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+  ]];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(cancelSample:)
+      name:UIApplicationWillResignActiveNotification object:nil];
+}
+
+- (void)closeProbe {
+  [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)cancelSample:(NSNotification *)notification {
+  (void)notification;
+  [_link invalidate];
+  _link = nil;
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+  [super viewWillDisappear:animated];
+  [self cancelSample:nil];
+}
+
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scroll {
+  [self cancelSample:nil];
+  _startedMarked = _editor.isFirstResponder && _editor.markedTextRange != nil;
+  _lostMark = NO;
+  _startY = scroll.contentOffset.y;
+  _distance = 0;
+  _first = _last = 0;
+  _intervals = _fastIntervals = 0;
+  _maximumHz = self.view.window.windowScene.screen.maximumFramesPerSecond;
+  float rate = MIN(120, _maximumHz);
+  _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+  _link.preferredFrameRateRange = CAFrameRateRangeMake(MIN(60.0f, rate), rate, rate);
+  [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (void)observeInput {
+  if (_link && _startedMarked && (!_editor.isFirstResponder || !_editor.markedTextRange)) {
+    _lostMark = YES;
+  }
+}
+
+- (void)textViewDidChange:(UITextView *)textView {
+  (void)textView;
+  [self observeInput];
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scroll {
+  if (!_link) return;
+  _distance = MAX(_distance, fabs(scroll.contentOffset.y - _startY));
+  [self observeInput];
+}
+
+- (void)tick:(CADisplayLink *)link {
+  [self observeInput];
+  if (_last == 0) {
+    _first = link.timestamp;
+  } else {
+    ++_intervals;
+    if (link.timestamp - _last <= 1.0 / 110.0) ++_fastIntervals;
+  }
+  _last = link.timestamp;
+}
+
+- (void)finishSample {
+  if (!_link) return;
+  [self observeInput];
+  [self cancelSample:nil];
+  double hz = _last > _first ? _intervals / (_last - _first) : 0;
+  NSString *mark = !_startedMarked ? @"absent at start" : _lostMark ? @"lost" : @"observed";
+  _result.text = [NSString stringWithFormat:
+      @"Scroll %.0f pt · marked %@\nDisplayLink %.1f Hz (screen %ld Hz) · ≤9.1 ms %ld/%ld",
+      _distance, mark, hz, (long)_maximumHz, (long)_fastIntervals, (long)_intervals];
+  NSLog(@"IOS_INPUT_PROBE %@", _result.text);
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scroll willDecelerate:(BOOL)decelerate {
+  (void)scroll;
+  if (!decelerate) [self finishSample];
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scroll {
+  (void)scroll;
+  [self finishSample];
+}
+
+@end
+
 @interface NbProbeViewController : UIViewController
 @property(nonatomic, assign) int64_t appHandle;
 @end
@@ -91,6 +222,22 @@
   view.appHandle = self.appHandle;
   view.backgroundColor = UIColor.blackColor;
   self.view = view;
+  UIButton *probe = [UIButton buttonWithConfiguration:UIButtonConfiguration.filledButtonConfiguration
+                                        primaryAction:nil];
+  [probe setTitle:@"IME / Hz" forState:UIControlStateNormal];
+  [probe addTarget:self action:@selector(showInputProbe) forControlEvents:UIControlEventTouchUpInside];
+  probe.translatesAutoresizingMaskIntoConstraints = NO;
+  [view addSubview:probe];
+  [NSLayoutConstraint activateConstraints:@[
+    [probe.topAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.topAnchor constant:8],
+    [probe.trailingAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.trailingAnchor constant:-8],
+  ]];
+}
+
+- (void)showInputProbe {
+  NbInputProbeController *probe = [[NbInputProbeController alloc] init];
+  probe.modalPresentationStyle = UIModalPresentationFullScreen;
+  [self presentViewController:probe animated:YES completion:nil];
 }
 
 @end

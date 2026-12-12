@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the production wasm-gc workbench and exercise the shipped modules in Chrome."""
+"""Build and verify the production wasm-gc workbench in Chrome or Playwright."""
 import argparse
 import functools
 import gzip
@@ -33,10 +33,10 @@ def budget(files):
         raise SystemExit("Web workbench download budget exceeded")
 
 
-def chrome_test(wasm, modules):
+def browser_test(wasm, assets, runner):
     with tempfile.TemporaryDirectory(prefix="nativebit-workbench-") as directory:
         root = Path(directory)
-        for path in [*modules, APP / "index.html"]:
+        for path in assets:
             dest = root / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / path, dest)
@@ -46,8 +46,7 @@ def chrome_test(wasm, modules):
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:
-                run("node", APP / "e2e_chrome.mjs",
-                    f"http://127.0.0.1:{server.server_port}/{APP}/index.html")
+                run("node", runner, f"http://127.0.0.1:{server.server_port}/{APP}/index.html")
             finally:
                 server.shutdown()
                 thread.join()
@@ -55,9 +54,15 @@ def chrome_test(wasm, modules):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check-js-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-js-only", action="store_true")
+    mode.add_argument("--cross-browser", action="store_true",
+                      help="Run the pinned Chromium and WebKit checks from bench/web")
+    mode.add_argument("--bench", action="store_true",
+                      help="Measure fixed scrolling in foreground Chromium at DPR 1 and 2")
     args = parser.parse_args()
-    modules = sorted(path.relative_to(ROOT) for path in (ROOT / JS).glob("*.mjs"))
+    modules = sorted(path.relative_to(ROOT) for path in (ROOT / JS).glob("*.mjs")
+                     if not path.name.startswith("test_"))
     modules.append(APP / "app.mjs")
     for path in [*modules, APP / "e2e_chrome.mjs"]:
         run("node", "--check", path)
@@ -67,9 +72,14 @@ def main():
         return
     run("moon", "build", "--target", "wasm-gc", "--release", "--strip", APP)
     wasm = Path("_build/wasm-gc/release/build") / APP / "web_workbench.wasm"
-    budget([wasm, *modules])
+    assets = [*modules, APP / "index.html"]
+    budget([wasm, *assets])
     run("moon", "test", "platform/web", "--target", "wasm-gc")
-    chrome_test(wasm, modules)
+    if args.bench:
+        browser_test(wasm, assets, "bench/web/scroll.mjs")
+        return
+    runner = "bench/web/verify.mjs" if args.cross_browser else APP / "e2e_chrome.mjs"
+    browser_test(wasm, assets, runner)
     print("WEB_WORKBENCH_GATE_PASS")
 
 

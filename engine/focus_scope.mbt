@@ -1003,6 +1003,7 @@ fn Scene::collect_visible_focusables_in_subtree(
   sub_root : Int32,
   viewport_w_pt : Float,
   viewport_h_pt : Float,
+  keyboard~ : Bool = false,
 ) -> Array[Int32] {
   let out : Array[Int32] = []
   if !self.is_valid(self.root) || sub_root < 0 || !self.alive[sub_root] {
@@ -1020,7 +1021,22 @@ fn Scene::collect_visible_focusables_in_subtree(
   } else {
     None
   }
-  self.collect_focusable_slots(self.root.idx, 0.0, 0.0, clip_opt, all_vis)
+  let accepted_gens = if keyboard &&
+    (self.dirty & dirty_layout) != 0U &&
+    self.cold is Some(c) &&
+    c.accepted_keymap is Some(snapshot) {
+    Some(snapshot.gen_of_slot)
+  } else {
+    None
+  }
+  self.collect_focusable_slots(
+    self.root.idx,
+    0.0,
+    0.0,
+    clip_opt,
+    all_vis,
+    accepted_gens,
+  )
   for s in all_vis {
     if self.is_slot_in_subtree(s, sub_root) &&
       self.is_slot_interactive_in_stack(s) {
@@ -1055,35 +1071,43 @@ pub fn Scene::apply_tab_in_scope(
   let trap_slot = self.find_active_trap_slot()
   let sub_root = if trap_slot >= 0 { trap_slot } else { self.root.idx }
   let raw = self.collect_visible_focusables_in_subtree(
-    sub_root, viewport_w_pt, viewport_h_pt,
+    sub_root,
+    viewport_w_pt,
+    viewport_h_pt,
+    keyboard=true,
   )
-  // Collapse each Roving group to 1 Tab stop: currently focused member > focus_group_last > first member
+  // Keep one stop in the group's original position. Focus wins while
+  // leaving. On entry, choices use selection, ordinary groups use focus history.
   let order : Array[Int32] = []
-  let seen_groups : Array[Int32] = []
+  let group_index : Map[Int32, Int32] = Map([])
+  let focused = if self.is_valid(self.focused_node) {
+    self.focused_node.idx
+  } else {
+    -1
+  }
   for s in raw {
     let g = self.find_nearest_roving_group(s)
     if g < 0 || !self.is_slot_in_subtree(g, sub_root) {
       order.push(s)
-    } else if !contains_i32(seen_groups, g) {
-      seen_groups.push(g)
-      let mut chosen = s
-      if self.is_valid(self.focused_node) &&
-        self.find_nearest_roving_group(self.focused_node.idx) == g &&
-        contains_i32(raw, self.focused_node.idx) {
-        chosen = self.focused_node.idx
-      } else {
-        let last_opt = match self.cold {
-          Some(c) => c.focus_group_last.get(self.slot_pack(g))
-          None => None
-        }
-        match last_opt {
-          Some(last_id) if self.is_valid(last_id) &&
-            self.find_nearest_roving_group(last_id.idx) == g &&
-            contains_i32(raw, last_id.idx) => chosen = last_id.idx
-          _ => ()
-        }
-      }
-      order.push(chosen)
+      continue
+    }
+    guard group_index.get(g) is Some(i) else {
+      group_index[g] = order.length()
+      order.push(s)
+      continue
+    }
+    let chosen = order[i]
+    if chosen == focused {
+      continue
+    }
+    if s == focused || (self.control_flags[s] & ctrl_roving_selected) != 0U {
+      order[i] = s
+    } else if (self.control_flags[chosen] & ctrl_roving_choice) == 0U &&
+      self.cold is Some(c) &&
+      c.focus_group_last.get(self.slot_pack(g)) is Some(last) &&
+      last.idx == s &&
+      self.is_valid(last) {
+      order[i] = s
     }
   }
   if order.is_empty() {
@@ -1175,7 +1199,10 @@ pub fn Scene::apply_roving_arrow(
     return false
   }
   let raw = self.collect_visible_focusables_in_subtree(
-    g, viewport_w_pt, viewport_h_pt,
+    g,
+    viewport_w_pt,
+    viewport_h_pt,
+    keyboard=true,
   )
   let members : Array[Int32] = []
   for s in raw {

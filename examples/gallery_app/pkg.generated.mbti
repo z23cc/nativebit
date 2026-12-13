@@ -18,6 +18,11 @@ pub fn resize(State, Int32, Int32, Float) -> Msg?
 // Types and methods
 pub enum Msg {
   ToggleTheme
+  TogglePage
+  ToggleAlerts
+  ToggleEmail
+  ToggleDesktop
+  SetDelivery(UInt64)
   Add
   Reset
   Input(@base.TextInputEvent)

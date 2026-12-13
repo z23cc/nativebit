@@ -42,7 +42,14 @@ pub fn[Msg] divider(
 }
 
 ///|
-let button_min_h_pt : Float = 34.0
+fn control_row_height(theme : Theme) -> Float {
+  let row_h = Float::from_double(theme.row_h_pt)
+  if row_h > 34.0 {
+    row_h
+  } else {
+    34.0
+  }
+}
 
 ///|
 let button_enter_cmd : UInt32 = 1U
@@ -78,8 +85,6 @@ pub fn[Msg] button(
   disabled~ : Bool = false,
   primary~ : Bool = false,
 ) -> @element.Element[Msg] {
-  let row_h = Float::from_double(theme.row_h_pt)
-  let h = if row_h > button_min_h_pt { row_h } else { button_min_h_pt }
   let (bg, fg, border) = if disabled {
     (theme.bg_input, theme.text_disabled, theme.border)
   } else if primary {
@@ -91,7 +96,7 @@ pub fn[Msg] button(
     .key(key)
     .ax(role=Button, label~)
     .row()
-    .h_pt(h)
+    .h_pt(control_row_height(theme))
     .flex_shrink(0.0)
     .padding_xy(theme.padding_pt * 1.5, 0.0)
     .align_items(Center)

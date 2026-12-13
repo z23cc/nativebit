@@ -64,12 +64,15 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 - Press Tab to move focus. Activate **Add one** with Space or Enter. **Reset** becomes available when the count is positive.
 - Edit **Display name** and press Enter. The disabled field shows the last submitted value.
 - Open **Sort**, use the arrow keys to skip the disabled item, then press Enter or Escape. Pick a color in the virtual list and switch themes. The selection follows the color when the order changes. Use **Sort → Disable list** to try navigating past a disabled list.
+- Open **Choices**. Press Space to toggle **Email alerts**. Tab enters **Delivery** once. Arrow keys move the selection between **Daily** and **Instant**, skipping **Hourly**. Turn **Enable alerts** off and back on to see the previous choices restored.
+
+The Gallery template enables [NBAX v2](docs/phase5-spec.md#51b1-可勾选角色的协议准入) on all three hosts. The counter stays on v1. To use [checkboxes, radio groups and switches](base/checkable.mbt) in an existing project, pass `nbax_v2=true` to each desktop `@host.run` and the Web `WebDriver::new`. The Web entry must export the version returned by `driver.protocol_version(index)`.
 
 ## Implementation Status
 
-**Phase 5.1A shipped the component gallery on main.** All seven [CI jobs for `62d84c1`](https://github.com/z23cc/nativebit/actions/runs/49064137030) passed. Phase 4 device checks are still in progress. At `94f6598`, manual runs of [phase4-probes](https://github.com/z23cc/nativebit/actions/runs/48994700840) (2/2) and [android-spike](https://github.com/z23cc/nativebit/actions/runs/48994697150) (1/1) also passed.
+**Phase 5.1B1 is on main.** All seven [CI jobs for `7a91ed4`](https://github.com/z23cc/nativebit/actions/runs/49067359546) passed, including the Windows UI Automation tests for NBAX v2. Phase 4 device checks are still in progress. At `94f6598`, manual runs of [phase4-probes](https://github.com/z23cc/nativebit/actions/runs/48994700840) (2/2) and [android-spike](https://github.com/z23cc/nativebit/actions/runs/48994697150) (1/1) also passed.
 
-**Phase 5.1B is in development.** [NBAX v2](docs/phase5-spec.md#51b1-可勾选角色的协议准入) adds opt-in accessibility semantics for checkboxes, radio groups, radio buttons and switches. Counter and Gallery still use v1. The new roles are available for integration tests while Windows UI Automation runtime validation and the reusable controls remain open.
+**Phase 5.1B2 adds controlled choices.** The application owns the checked state and selected key. The [Gallery](examples/gallery_app/gallery.mbt) demonstrates keyboard navigation, disabled controls and accessibility actions. Windows validation of this Gallery revision and screen reader testing remain open. Select, Tabs and overlays are planned separately.
 
 | Platform | Verified scope | Remaining checks |
 |---|---|---|
@@ -172,14 +175,14 @@ moon bench --target native --release engine/frame_bench_test.mbt
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Release output at `94f6598` | Measured | CI limit |
+| Local Phase 5.1B2 release output | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 96,602 B | 98,200 B |
+| Preview Wasm, uncompressed | 96,978 B | 98,200 B |
 | Preview defined functions / imports | 484 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 528,944 B | 600,000 B |
-| Workbench assets, gzip | 188,264 B | 225,000 B |
+| Workbench Wasm, JS and HTML | 538,438 B | 600,000 B |
+| Workbench assets, gzip | 191,664 B | 225,000 B |
 
-The Phase 5.1A standalone gallery measured 485,341 B raw and 175,427 B gzip for the complete site. The counter measured 456,790 B raw and 164,580 B gzip. See the [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录) for measurements and platform limits.
+The Phase 5.1B2 standalone gallery measured 493,741 B raw and 178,908 B gzip for the complete site. The counter measured 462,176 B raw and 166,659 B gzip. See the [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录) for measurements and platform limits.
 
 ## Package Layout
 
@@ -190,7 +193,7 @@ The root, `engine`, `element`, `base`, `examples/workbench_app` and `examples/ga
 | [Root](nativebit.mbt) | Color, rectangles and math primitives |
 | [engine](engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
 | [element](element/) | Declarative elements, application runtime, host commands, accessibility snapshots, inspection and script replay |
-| [base](base/) | Layout helpers, buttons, controlled inputs, menus, command palette, lists, inspector and themes |
+| [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, text inputs, menus, command palette, lists, inspector and themes |
 | [examples/gallery_app](examples/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
 | [examples/workbench_app](examples/workbench_app/) | Shared state, messages, view and update logic |
 | [templates/counter](templates/counter/) | A standalone application with shared logic and macOS, Windows and Web entries |
@@ -205,7 +208,7 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-Local Phase 5.1B1 debug and release runs each passed 189 tests on Wasm, Wasm-GC and JS. Native passed 186 and reported three [panic tests](element/element_test.mbt) as unsupported.
+Local Phase 5.1B2 debug and release runs each passed 207 tests on Wasm, Wasm-GC and JS. Native passed 204 and reported three [panic tests](element/element_test.mbt) as unsupported.
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app
@@ -269,7 +272,7 @@ python3 scripts/build_web_workbench.py
 npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
 PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
 python3 scripts/build_web_workbench.py --cross-browser
-NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter -v
+NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery NativeBitTests.test_web_nbax -v
 ```
 
 For the [fixed scroll benchmark](docs/phase4-spec.md#canvas2d-固定滚动基准), run `python3 scripts/build_web_workbench.py --bench` with hardware-accelerated Chromium in the foreground. For the separate [batch and font probe](docs/probes/p40c-web-probe-report.md), run `python3 scripts/run_web_probe.py`.

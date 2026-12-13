@@ -90,6 +90,9 @@ class NativeBitTests(unittest.TestCase):
         )
         interface = self.project / "app" / "pkg.generated.mbti"
         interface.write_bytes(b"// existing interface\n")
+        for entry in ("macos/main.mbt", "windows/main.mbt", "web/main.mbt"):
+            source = (self.project / entry).read_text(encoding="utf-8")
+            self.assertNotRegex(source, r"\bnbax_v2\s*=\s*true\b", entry)
         self.invoke("check")
         self.assertEqual(interface.read_bytes(), b"// existing interface\n")
 
@@ -122,6 +125,9 @@ class NativeBitTests(unittest.TestCase):
         self.assertRegex(module, r'(?m)^\s*name\s*=\s*"outside/gallery"\s*$')
         for path in sorted(files):
             self.assertNotIn(b"@@NB_", (self.project / path).read_bytes(), str(path))
+        for entry in ("macos/main.mbt", "windows/main.mbt", "web/main.mbt"):
+            source = (self.project / entry).read_text(encoding="utf-8")
+            self.assertRegex(source, r"\bnbax_v2\s*=\s*true\b", entry)
 
         self.invoke("check")
 

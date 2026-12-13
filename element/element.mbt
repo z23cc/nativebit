@@ -1001,6 +1001,25 @@ pub fn[Msg] Element::focus_group(
 }
 
 ///|
+/// Within a focus group, activate this member when an arrow, Home or End
+/// moves focus to it. Tab prefers the selected member without activating it.
+/// Set focusability and the click message separately.
+pub fn[Msg] Element::roving_choice(
+  self : Element[Msg],
+  selected : Bool,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.control_flags = self.control_flags | @engine.ctrl_roving_choice
+  if selected {
+    self.control_flags = self.control_flags | @engine.ctrl_roving_selected
+  } else {
+    self.control_flags = self.control_flags &
+      @engine.ctrl_roving_selected.lnot()
+  }
+  self
+}
+
+///|
 /// Attach pre-normalized `(chord, command_id)` keymap bindings and command handler onto this node.
 /// Keymap-only nodes automatically receive `ctrl_scroll_only` during `lower` so they never
 /// swallow pointer clicks or hover.

@@ -14,6 +14,8 @@ pub fn[Msg] bind_shortcuts(@element.Element[Msg], Array[Shortcut], (UInt32) -> M
 
 pub fn[Msg] button(String, Msg, Theme, UInt64, disabled? : Bool, primary? : Bool) -> @element.Element[Msg]
 
+pub fn[Msg] checkbox(String, Bool, Msg, Theme, UInt64, disabled? : Bool) -> @element.Element[Msg]
+
 pub fn[Msg] column(Array[@element.Element[Msg]], gap? : Float) -> @element.Element[Msg]
 
 pub fn command_item(UInt32, String, subtitle? : String, shortcut_label? : String) -> CommandItem
@@ -60,6 +62,8 @@ pub fn parse_chord(String) -> UInt32?
 
 pub fn parse_chord_with_primary(String, UInt32) -> UInt32?
 
+pub fn[Msg] radio_group(String, Array[RadioOption[Msg]], UInt64, Theme, UInt64, disabled? : Bool) -> @element.Element[Msg]
+
 pub fn[Msg] roving(@element.Element[Msg], UInt32) -> @element.Element[Msg]
 
 pub fn[Msg] roving_both(@element.Element[Msg]) -> @element.Element[Msg]
@@ -77,6 +81,8 @@ pub fn[Msg] spacer() -> @element.Element[Msg]
 pub fn text_input_update(TextInputModel, TextInputEvent) -> (TextInputModel, TextInputOutcome)
 
 pub fn[Msg] text_input_view(TextInputModel, (TextInputEvent) -> Msg, Theme, UInt64, label? : String, error? : String, multiline? : Bool, show_clear? : Bool, disabled? : Bool, width_pt? : Float, input_h_pt? : Float) -> @element.Element[Msg]
+
+pub fn[Msg] toggle_switch(String, Bool, Msg, Theme, UInt64, disabled? : Bool) -> @element.Element[Msg]
 
 pub fn virtual_list_update(VirtualListModel, VirtualListEvent, Int32) -> (VirtualListModel, VirtualListOutcome)
 
@@ -203,6 +209,14 @@ pub(all) enum MenuOutcome {
   Picked(UInt32)
   Closed
 }
+
+pub struct RadioOption[Msg] {
+  key : UInt64
+  label : String
+  msg : Msg
+  disabled : Bool
+}
+pub fn[Msg] RadioOption::new(UInt64, String, Msg, disabled? : Bool) -> Self[Msg]
 
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) struct Shortcut {

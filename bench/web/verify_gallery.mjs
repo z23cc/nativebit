@@ -52,9 +52,9 @@ async function verifyNarrowKeyboard(page, height) {
 
   await current("Iris").waitFor({ state: "attached" });
   await page.locator("#app").focus();
-  // Tab through Theme, Add one and Display name to Sort. Opening the menu
+  // Tab through Theme, Choices, Add one and Display name to Sort. Opening the menu
   // proves Sort received focus; Escape restores it before the next Tab.
-  for (let tab = 0; tab < 4; tab++) {
+  for (let tab = 0; tab < 5; tab++) {
     await press("Tab");
     await assertSettled(page);
   }
@@ -65,7 +65,6 @@ async function verifyNarrowKeyboard(page, height) {
   await press("Tab");
   await assertSettled(page);
 
-  // NBAX v1 publishes row positions, without an active-descendant attribute.
   // From the initial Iris row, each Down must reveal the next row without changing the selection.
   for (let position = 2; position <= 24; position++) {
     await press("ArrowDown");
@@ -81,6 +80,146 @@ async function verifyNarrowKeyboard(page, height) {
   await current("Iris").waitFor({ state: "attached" });
   await press("Enter");
   await current("Slate").waitFor({ state: "attached" });
+}
+
+async function verifyChoices(page, shot) {
+  const mirror = page.locator("#mirror");
+  const role = (kind, name) => mirror.getByRole(kind, { name, exact: true });
+  const choices = role("button", "Choices");
+  const basics = role("button", "Basics");
+  const master = role("switch", "Enable alerts");
+  const sound = role("switch", "Sound");
+  const email = role("checkbox", "Email alerts");
+  const desktop = role("checkbox", "Desktop alerts");
+  const delivery = role("radiogroup", "Delivery");
+  const radios = ["Instant", "Hourly", "Daily"].map(name =>
+    delivery.getByRole("radio", { name, exact: true }));
+  const [instant, hourly] = radios;
+  const dependents = [email, desktop, ...radios];
+  const checked = async (target, value) => {
+    assert.equal(await target.getAttribute("aria-checked"), String(value), String(target));
+  };
+  const enabled = async (target, value) => {
+    assert.equal(await target.getAttribute("aria-disabled"), String(!value), String(target));
+  };
+  const selected = async index => {
+    for (const [i, radio] of radios.entries()) await checked(radio, i === index);
+  };
+  const press = async (...keys) => {
+    for (const key of keys) {
+      await page.keyboard.press(key);
+      await assertSettled(page);
+    }
+  };
+  const axPress = async (target, handled) => {
+    const count = () => page.evaluate(() => window.__nbWebHost.axActionCount);
+    const before = await count();
+    await target.evaluate(node => node.click());
+    await assertSettled(page);
+    assert.equal(await count(), before + Number(handled), String(target));
+  };
+  const checkDependents = async (alerts, wantsEmail, wantsDesktop, radio) => {
+    await checked(master, alerts);
+    for (const target of dependents) await enabled(target, alerts && target !== hourly);
+    await checked(email, wantsEmail);
+    await checked(desktop, wantsDesktop);
+    await selected(radio);
+  };
+
+  // The preceding narrow replay ends on the list. Tab wraps to Theme, then Choices.
+  const toggleBox = await choices.boundingBox();
+  await press("Tab", "Tab", "Enter");
+  await delivery.waitFor({ state: "attached" });
+  const basicsBox = await basics.boundingBox();
+  assert.deepEqual([basicsBox.x, basicsBox.y], [toggleBox.x, toggleBox.y]);
+  assert.equal(await delivery.getAttribute("aria-checked"), null);
+  assert.deepEqual(await delivery.locator(":scope > [role=radio]").evaluateAll(nodes =>
+    nodes.map(node => node.getAttribute("aria-label"))), ["Instant", "Hourly", "Daily"]);
+  const { width, height } = page.viewportSize();
+  for (const target of [basics, master, sound, delivery, ...dependents]) {
+    const b = await target.boundingBox();
+    assert(b?.width > 0 && b.height > 0 && b.x >= 0 && b.y >= 0 &&
+      b.x + b.width <= width && b.y + b.height <= height, `${width}×${height}: ${target} is clipped`);
+  }
+  await checkDependents(true, true, false, 2);
+  await enabled(sound, false);
+  await checked(sound, false);
+  await shot("choices-light");
+
+  await press("Tab", "Space");
+  await checkDependents(false, true, false, 2);
+  await axPress(email, false);
+  await axPress(sound, false);
+  const light = await canvasBrightness(page);
+  await press("Tab", "Space");
+  await role("button", "Light theme").waitFor({ state: "attached" });
+  assert((await canvasBrightness(page)) < light, "Choices canvas did not darken");
+  await press("Tab", "Space");
+  await delivery.waitFor({ state: "detached" });
+  await mirror.locator('[aria-label="Current: Slate"]').waitFor({ state: "attached" });
+  await pointerClick(page, choices);
+  await assertSettled(page);
+  await checkDependents(false, true, false, 2);
+  await press("Tab", "Space");
+  await checkDependents(true, true, false, 2);
+  await shot("choices-dark");
+
+  await press("Tab", "Space");
+  await checked(email, false);
+  await press("Tab", "Space");
+  await checked(desktop, true);
+  await press("Tab", "Space");
+  await selected(2);
+  for (const [key, index] of [["ArrowRight", 0], ["ArrowDown", 2], ["ArrowLeft", 0], ["ArrowUp", 2]]) {
+    await press(key);
+    await selected(index);
+  }
+  await press("Tab", "Space");
+  await role("button", "Dark theme").waitFor({ state: "attached" });
+  await pointerClick(page, instant);
+  await assertSettled(page);
+  await selected(0);
+  await axPress(radios[2], true);
+  await selected(2);
+  await axPress(instant, true);
+
+  await pointerClick(page, master);
+  await assertSettled(page);
+  await checkDependents(false, false, true, 0);
+  await pointerClick(page, email);
+  await assertSettled(page);
+  await checked(email, false);
+  await pointerClick(page, basics);
+  await delivery.waitFor({ state: "detached" });
+  await pointerClick(page, choices);
+  await assertSettled(page);
+  await checkDependents(false, false, true, 0);
+  await press("Tab", "Space");
+  await checkDependents(true, false, true, 0);
+
+  const wide = { width: 960, height: 720 };
+  await page.setViewportSize(wide);
+  await page.waitForFunction(({ width, height }) => {
+    const canvas = document.querySelector("#app");
+    return canvas.width === width * devicePixelRatio && canvas.height === height * devicePixelRatio;
+  }, wide);
+  await assertSettled(page);
+  await checkDependents(true, false, true, 0);
+  const left = await master.boundingBox();
+  const right = await delivery.boundingBox();
+  assert(
+    left && right && left.x + left.width < right.x &&
+      left.y < right.y + right.height && right.y < left.y + left.height,
+    "desktop Choices cards should sit side by side",
+  );
+
+  await pointerClick(page, instant);
+  await assertSettled(page);
+  await press("End");
+  await selected(2);
+  await press("Home");
+  await selected(0);
+  await shot("choices-wide");
 }
 
 async function verify(page, engine) {
@@ -111,6 +250,7 @@ async function verify(page, engine) {
   const shot = mode => screenshots && page.screenshot({ path: join(screenshots, `${engine}-${mode}.png`) });
 
   await button("Dark theme").waitFor({ state: "attached" });
+  assert.equal(await page.evaluate(() => window.__nbWebHost.exports.nb_wb_protocol_version(4)), 2);
   await count(0);
   await current("Iris");
   assert.equal(await reset.getAttribute("aria-disabled"), "true");
@@ -133,6 +273,8 @@ async function verify(page, engine) {
   await button("Light theme").waitFor({ state: "attached" });
   assert((await canvasBrightness(page)) < light, "theme switch did not darken the canvas");
   await shot("dark");
+  await press("Tab");
+  await assertSettled(page);
   await press("Tab");
   await assertSettled(page);
   await press("Tab");
@@ -216,6 +358,7 @@ async function verify(page, engine) {
   await shot("narrow");
 
   for (const height of [844, 600]) await verifyNarrowKeyboard(page, height);
+  await verifyChoices(page, shot);
   assert.deepEqual(errors, []);
 }
 

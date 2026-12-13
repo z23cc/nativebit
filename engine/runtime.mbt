@@ -202,6 +202,15 @@ fn Scene::set_hovered(self : Scene, next : StableId) -> Bool {
 
 ///|
 fn Scene::set_focused(self : Scene, next : StableId, visible : Bool) -> Bool {
+  // An accepted pointer hit can predate a disable in the same event batch.
+  if next.is_present() &&
+    (
+      !self.is_valid(next) ||
+      (self.control_flags[next.idx] & (ctrl_disabled | ctrl_focusable)) !=
+      ctrl_focusable
+    ) {
+    return false
+  }
   if self.focused_node == next && self.focus_visible == visible {
     return false
   }
@@ -244,6 +253,7 @@ fn Scene::collect_focusable_slots(
   parent_origin_y : Double,
   clip_opt : @nb.Rect?,
   out : Array[Int32],
+  accepted_gens : Array[UInt32]?,
 ) -> Unit {
   if slot < 0 || !self.alive[slot] {
     return
@@ -263,10 +273,23 @@ fn Scene::collect_focusable_slots(
     None => !node_rect.is_empty()
   }
   let flags = self.control_flags[slot]
-  if visible && (flags & ctrl_focusable) != 0U && (flags & ctrl_disabled) == 0U {
-    out.push(slot)
-  }
   let st = self.layouts[slot]
+  if (flags & (ctrl_focusable | ctrl_disabled)) == ctrl_focusable {
+    // New rows have no bounds between reconciliation and the next layout.
+    // Only keyboard navigation can use declared size in that interval.
+    if visible ||
+      (
+        r.w == 0.0 &&
+        r.h == 0.0 &&
+        accepted_gens is Some(gens) &&
+        (slot >= gens.length() || gens[slot] != self.slot_gen[slot]) &&
+        st.h() is Pt(h) &&
+        h > 0.0 &&
+        (st.w() is Auto || st.w_val > 0.0)
+      ) {
+      out.push(slot)
+    }
+  }
   let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
   let child_clip_opt : @nb.Rect? = if st.overflow is Clip {
     let inner = @nb.Rect::new(
@@ -293,7 +316,9 @@ fn Scene::collect_focusable_slots(
   let (child_ox, child_oy) = self.child_origin_d(slot, abs_x_d, abs_y_d)
   let mut c = self.first_child[slot]
   while c >= 0 {
-    self.collect_focusable_slots(c, child_ox, child_oy, child_clip_opt, out)
+    self.collect_focusable_slots(
+      c, child_ox, child_oy, child_clip_opt, out, accepted_gens,
+    )
     c = self.next_sibling[c]
   }
 }
@@ -340,7 +365,7 @@ pub fn Scene::apply_key(
       }
     }
   } else {
-    self.collect_focusable_slots(self.root.idx, 0.0, 0.0, None, order)
+    self.collect_focusable_slots(self.root.idx, 0.0, 0.0, None, order, None)
   }
   if order.is_empty() {
     let _ = self.set_focused(StableId::invalid(), false)

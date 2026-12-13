@@ -81,6 +81,14 @@ pub let ctrl_virtual_list : UInt32 = 32U
 pub let ctrl_clip_rounded : UInt32 = 64U
 
 ///|
+/// A roving member that activates on keyboard navigation.
+pub let ctrl_roving_choice : UInt32 = 128U
+
+///|
+/// The controlled choice used when Tab enters a roving group.
+pub let ctrl_roving_selected : UInt32 = 256U
+
+///|
 // Field presence bitmask constants for `PaintPatch` (pure scalar value, zero closures).
 let patch_bg : UInt32 = 1U
 

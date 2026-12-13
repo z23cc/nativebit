@@ -1,6 +1,11 @@
 ///|
 pub struct State {
   priv dark : Bool
+  priv choices : Bool
+  priv alerts : Bool
+  priv email : Bool
+  priv desktop : Bool
+  priv delivery : UInt64
   priv compact : Bool
   priv visible_rows : Int32
   priv count : Int32
@@ -15,6 +20,11 @@ pub struct State {
 ///|
 pub enum Msg {
   ToggleTheme
+  TogglePage
+  ToggleAlerts
+  ToggleEmail
+  ToggleDesktop
+  SetDelivery(UInt64)
   Add
   Reset
   Input(@base.TextInputEvent)
@@ -76,6 +86,11 @@ pub fn initial_state(width~ : Float = 960.0, height~ : Float = 720.0) -> State {
   let compact = width < breakpoint
   {
     dark: false,
+    choices: false,
+    alerts: true,
+    email: true,
+    desktop: false,
+    delivery: 23UL,
     compact,
     visible_rows: visible_rows(compact, height),
     count: 0,
@@ -183,6 +198,21 @@ fn swatch(row : Int32, reversed : Bool) -> (String, @nb.Color, String) {
 fn update(state : State, msg : Msg) -> State {
   match msg {
     ToggleTheme => { ..state, dark: !state.dark, }
+    TogglePage =>
+      {
+        ..state,
+        choices: !state.choices,
+        menu: @base.MenuModel::closed(),
+        // The remounted palette starts at scroll offset zero. Keep the color only.
+        list: @base.VirtualListModel::new(
+          active=0,
+          selected=state.list.selected,
+        ),
+      }
+    ToggleAlerts => { ..state, alerts: !state.alerts, }
+    ToggleEmail => { ..state, email: !state.email, }
+    ToggleDesktop => { ..state, desktop: !state.desktop, }
+    SetDelivery(delivery) => { ..state, delivery, }
     Add => { ..state, count: state.count + 1, }
     Reset => { ..state, count: 0, }
     Resize(compact, visible_rows) => { ..state, compact, visible_rows, }
@@ -412,6 +442,120 @@ fn color_list(
 }
 
 ///|
+fn choice_panels(
+  state : State,
+  t : @base.Theme,
+) -> (@element.Element[Msg], @element.Element[Msg]) {
+  let disabled = !state.alerts
+  let channels = card(
+    [
+      label("Notifications", 20.0, t.text_primary),
+      @base.toggle_switch("Enable alerts", state.alerts, ToggleAlerts, t, 11UL),
+      @base.divider(t),
+      @base.column(
+        [
+          @base.checkbox(
+            "Email alerts",
+            state.email,
+            ToggleEmail,
+            t,
+            12UL,
+            disabled~,
+          ),
+          @base.checkbox(
+            "Desktop alerts",
+            state.desktop,
+            ToggleDesktop,
+            t,
+            13UL,
+            disabled~,
+          ),
+          @base.toggle_switch(
+            "Sound",
+            false,
+            ToggleAlerts,
+            t,
+            14UL,
+            disabled=true,
+          ),
+        ],
+        gap=if state.compact { 2.0 } else { 8.0 },
+      ),
+    ],
+    t,
+    state.compact,
+    if state.compact {
+      218.0
+    } else {
+      326.0
+    },
+  )
+  let summary = if disabled {
+    "Alerts paused"
+  } else if !state.email && !state.desktop {
+    "Choose a notification channel"
+  } else {
+    let frequency = if state.delivery == 21UL { "Instant" } else { "Daily" }
+    let channel = if state.email && state.desktop {
+      "Email and desktop"
+    } else if state.email {
+      "Email"
+    } else {
+      "Desktop"
+    }
+    frequency + " · " + channel
+  }
+  let delivery = card(
+    [
+      label("Delivery", 20.0, t.text_primary).ax_hidden(),
+      @base.radio_group(
+        "Delivery",
+        [
+          @base.RadioOption::new(21UL, "Instant", SetDelivery(21UL)),
+          @base.RadioOption::new(
+            22UL,
+            "Hourly",
+            SetDelivery(22UL),
+            disabled=true,
+          ),
+          @base.RadioOption::new(23UL, "Daily", SetDelivery(23UL)),
+        ],
+        state.delivery,
+        t,
+        20UL,
+        disabled~,
+      ),
+      @base.divider(t),
+      @base.row(
+        [
+          @element.div()
+          .w_pt(10.0)
+          .h_pt(10.0)
+          .radius(5.0)
+          .bg(
+            if disabled || (!state.email && !state.desktop) {
+              t.text_disabled
+            } else {
+              t.accent
+            },
+          ),
+          label(summary, 14.0, t.text_primary),
+        ],
+        gap=8.0,
+      ).align_items(Center),
+    ],
+    t,
+    state.compact,
+    if state.compact {
+      202.0
+    } else {
+      326.0
+    },
+  )
+  (channels, delivery)
+}
+
+///|
 fn heading(state : State, t : @base.Theme) -> @element.Element[Msg] {
   let mark = @base.row(
       [(16.0 : Float), 30.0, 22.0].map(fn(h) {
@@ -428,7 +572,15 @@ fn heading(state : State, t : @base.Theme) -> @element.Element[Msg] {
       @base.column(
         [
           label("NATIVEBIT", 12.0, t.text_muted),
-          label("Component gallery", size, t.text_primary),
+          label(
+            if state.compact {
+              "Gallery"
+            } else {
+              "Component gallery"
+            },
+            size,
+            t.text_primary,
+          ),
         ],
         gap=4.0,
       ),
@@ -443,6 +595,17 @@ fn heading(state : State, t : @base.Theme) -> @element.Element[Msg] {
         t,
         1UL,
       ),
+      @base.button(
+        if state.choices {
+          "Basics"
+        } else {
+          "Choices"
+        },
+        TogglePage,
+        t,
+        10UL,
+        primary=true,
+      ).w_pt(86.0),
     ],
     gap=if state.compact { 8.0 } else { 16.0 },
   )
@@ -508,22 +671,34 @@ fn view(state : State) -> @element.Element[Msg] {
     row_h_pt: sizes.row.to_double(),
   }
   let gap : Float = if state.compact { sizes.gap } else { 18.0 }
-  let left = @base.column(
-    [buttons(state, t, sizes), fields(state, t, sizes)],
-    gap~,
-  )
-  let right = color_list(state, t, sizes)
+  let (left, right) = if state.choices {
+    choice_panels(state, t)
+  } else {
+    (
+      @base.column([buttons(state, t, sizes), fields(state, t, sizes)], gap~),
+      color_list(state, t, sizes),
+    )
+  }
   let panels = if state.compact {
     @base.column([left.w(Pct(100.0)), right.w(Pct(100.0))], gap~)
   } else {
     @base.row([left.w(Pct(50.0)), right.w(Pct(50.0))], gap=20.0)
   }
-  let keys = [
-    hint("Tab", "Move focus", t),
-    hint("Space / Enter", "Activate", t),
-    hint("↑ ↓", "Navigate", t),
-    hint("Esc", "Close menu", t),
-  ]
+  let keys = if state.choices {
+    [
+      hint("Tab", "Move focus", t),
+      hint("Space", "Toggle", t),
+      hint("↑ ↓", "Select", t),
+      hint("Home / End", "First / last", t),
+    ]
+  } else {
+    [
+      hint("Tab", "Move focus", t),
+      hint("Space / Enter", "Activate", t),
+      hint("↑ ↓", "Navigate", t),
+      hint("Esc", "Close menu", t),
+    ]
+  }
   let shortcuts = if state.compact {
     @base.column(
       [

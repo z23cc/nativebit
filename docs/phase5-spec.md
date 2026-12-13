@@ -165,7 +165,16 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 - **桌面**保留六项 v1 握手，旧客户端仍可连接新宿主。新宿主通过 shell 能力位 `1 << 11` 声明支持 v2。显式调用 `@host.run(..., nbax_v2=true)` 时，创建上下文后、开窗前检查该位，缺失时抛出 `ProtocolMismatch("NBAX", 2, 1)`。未启用的单窗应用在首次接受带 v2 角色的视图时报告错误，无需等待读屏器查询。
 - **Web** 在 `WebDriver::new(nbax_v2=true)` 上启用，入口通过 `driver.protocol_version(index)` 声明要求。只有索引 4 变成 2。JS 在启动前检查版本，Wasm 在创建 Runtime 前复核能力位。错配的驱动不得提交无障碍树。详见 [Web ABI](../platform/web/WEB_ABI.md#4-nbax-versions-and-aria-mirror)。
 - **编码**保留 v1 角色 1–10 和标志掩码 `0x3f`。v2 允许角色 1–14 和掩码 `0x27f`。`CHECKED`（`0x40`）只对 11、13、14 合法，未置位表示未勾选。`FOCUSABLE`（`0x200`）只对启用的 11–14 合法。它独立于 `PRESS`，Windows UIA 据此报告键盘聚焦能力并校验 `SetFocus`。第 7、8 位保留。未知版本、越界角色和未分配位均拒绝。空树仍检查版本。自定义宿主需要先协商再选择编码器，直接把 v2 角色交给底层 `encode_nbax_v1` 会中止程序。
-- **后续准入**先验证 Windows UIA 运行时，再接入受控控件与 Gallery。Select 的展开和收起需分别传达目标态，重复展开不得反向关闭。Tabs 和选项的 `selected`、Select 的 `expanded` 及新角色仍须单独协商，当前解码器拒绝这些保留位。
+- **后续准入**。Select 的展开和收起需分别传达目标态，重复展开不得反向关闭。Tabs 和选项的 `selected`、Select 的 `expanded` 及新角色仍须单独协商，当前解码器拒绝这些保留位。
+
+### 5.1B2 受控选择组件
+
+[组件实现](../base/checkable.mbt)沿用 `view(state) -> Element[Msg]`。应用持有勾选值和选中键，在 `update` 中处理消息。Gallery 的两个桌面入口和 Web 驱动均启用 NBAX v2，Counter 保持 v1。
+
+- `@base.checkbox` 与 `@base.toggle_switch` 接收标签、布尔值、消息、主题和稳定键。可点击整行，Space 在聚焦时激活，Enter 留给上层快捷键。禁用时仍显示当前值，阻止点击、聚焦和辅助操作。装饰与行内文字从辅助树隐藏，控件本身提供名称。
+- `@base.radio_group` 接收组名、选项数组、选中键、主题和组键。通过 `@base.RadioOption::new` 提供非零且唯一的稳定键、标签和选中消息。再次选择同一项也会发送消息，应用应将选中键设为该项。单项及整组都支持 `disabled=true`。
+- Tab 和 Shift+Tab 将单选组视为一个停靠点。进入时优先聚焦已选且可用的项，否则聚焦首个可用项。进入本身不发送消息。四个方向键跳过禁用项并循环，Home 和 End 选首尾可用项，焦点实际移动时才发出目标项的消息。普通焦点组继续保留上次焦点。
+- 同一批输入可能先切页再按 Tab。键盘遍历在布局前按最近一次提交的节点代次识别新挂载的定高行。已布局节点仍按可见区域过滤。指针命中取最近提交的几何信息，设置焦点前复核当前节点是否可聚焦。切回 Basics 时列表从首行重新导航，保留用户已确认的颜色。
 
 ## 6. 真实应用验证
 
@@ -307,5 +316,22 @@ Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，
 - 七个共享包的 Debug、Release 结果相同。Wasm、Wasm-GC、JS 各通过 189 项，native 通过 186 项，原有 3 项 panic 测试不支持。[ABI 校验](../scripts/check_wire_abi_parity.py)比对了 72 个常量、9 个结构体大小和 15 个字段偏移。回归覆盖错误版本、非法标志、空树、文本叶子名称、只可点击和只可聚焦的控件。
 - macOS 使用 `./scripts/build_macos_host.sh --run-tests` 通过 19 项 AX 桥接测试。独立项目的 Metal 真窗通过进程内 NSAccessibility 操作，7 次 Accepted 与发布的快照逐帧对应，覆盖复选、单选互斥与重复选择、开关、禁用与恢复，关窗后正常返回。新旧宿主库与 v1 入口交叉链接均通过探针，v2 入口配旧库在开窗前报协议错并返回 1。
 - Web 在安装锁定的浏览器依赖后运行 `NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_nativebit.py NativeBitTests.test_web_nbax -v`。Chromium 和 WebKit 均通过[版本拒绝、角色、状态和反向动作回放](../bench/web/verify_nbax.mjs)。两个 v1 模板、只读源码包断网复建、Chrome 工作台和 13 项桌面工作台脚本通过。Web 工作台合计 535,338 B，gzip 191,141 B，预算分别为 600,000 B 和 225,000 B。
-- Windows 的 [UIA 测试](../platform/windows/native/tests/test_win_shell_tsf_uia.cpp)已用 Zig 交叉编译并链接为 x64 可执行文件。新增用例覆盖连续选择、禁用、焦点能力、角色变化及清空树后访问已缓存的接口。仍需在 Windows x64 MSVC 环境运行 `python scripts/build_windows_host.py`。真实 VoiceOver、Narrator 和浏览器读屏体验尚未验收。
+- 合入 `7a91ed4` 后，[远端 check](https://github.com/z23cc/nativebit/actions/runs/49067359546) 7 项通过。Windows x64 MSVC 运行了 [UIA 测试](../platform/windows/native/tests/test_win_shell_tsf_uia.cpp)，输出 `WIN_SHELL_TSF_UIA_TEST_PASS`。覆盖连续选择、禁用、焦点能力、角色变化及清空树后访问已缓存的接口。真实 VoiceOver、Narrator 和浏览器读屏体验尚未验收。
 - 既有 Windows 动作队列未校验已发布快照的修订号。若在发布节流期间用同一节点标识替换角色，旧的 Press 可能落入新回调。无头回放已复现此行为，Windows 真机路径待核对。应用在不同角色间应使用不同的稳定键。
+
+### 5.1B2 选择组件与 Gallery 验收
+
+基于 `7a91ed4` 的本地工作区，macOS arm64，moon 0.1.20261207。通过 [Gallery 模板](../README.mbt.md#component-gallery)生成独立项目，打开 **Choices** 查看通知开关、复选框和单选组。关闭总开关时保留选择并禁用从属控件，重新开启后恢复。
+
+- [14 项组件测试](../base/p51b2_checkable_test.mbt)覆盖整行点击、焦点环、组字保护、键盘、禁用、消息映射与 NBAX v2。七个共享包的 Debug 和 Release 均在 Wasm、Wasm-GC、JS 各通过 207 项，native 通过 204 项，3 项既有 panic 测试不支持。纯度和 ABI 检查通过。
+- [Gallery 回放](../examples/gallery_app/gallery_wbtest.mbt)复现并验证了三项修复。切页返回后按 Enter 操作首个可见色样，同批 Enter → Tab → Space 与分帧输入得到相同的开关状态，刚禁用的复选框不会因上一帧的命中结果取得焦点。
+- macOS 独立项目在真实 Metal 窗口中通过进程内 AppKit 事件与 NSAccessibility Press 驱动。逐次核对 11 次 Accepted 与对应的 v2 快照，验证了切换主题、切页、Email 勾选变化、从 Daily 跳过禁用的 Hourly 到 Instant，以及关窗、清理和正常返回。
+- WebKit 和 Chromium 均通过 [Gallery 回放](../bench/web/verify_gallery.mjs)的明暗主题、390×600 窄屏、960×720 宽屏、辅助动作与键盘选择。Counter、v2 接入及缺少显式启用时的拒绝路径也通过。复现命令见 [README](../README.mbt.md#web-workbench)。源码包四项测试通过，含只读目录断网复建。
+- 原生示例测试 34 项、工作台 13 条脚本、Chrome 端到端及双引擎工作台回放通过。预览器 96,978 B、484 个定义函数、零导入。Web 工作台 538,438 B、gzip 191,664 B。体积和函数数预算保持不变。
+
+| 独立模板 | macOS Release strip | Web 原始 | Web gzip |
+|---|---:|---:|---:|
+| Counter | 1,380,680 B | 462,176 B | 166,659 B |
+| Gallery | 1,461,736 B | 493,741 B | 178,908 B |
+
+沿用 5.1A 的九文件计量方式。5.1B2 只在 macOS 对 Windows 模板入口完成 MoonBit 检查，仍需在 Windows x64 上验证构建、交互和 UIA。VoiceOver、Narrator、浏览器读屏与真实中文输入法仍待人工验收。

@@ -3013,6 +3013,7 @@ fn[
                 )
               }
             }
+            let mut activate = @engine.StableId::invalid()
             if !consumed &&
               (phase is Down || phase is Repeat) &&
               modifiers == 0U &&
@@ -3031,13 +3032,25 @@ fn[
                 ) {
                 self.sync_ime_owner_change(work_map, host)
                 consumed = true
+                let target = self.scene.focused_id()
+                if target != fid &&
+                  (
+                    self.scene.control_flags_of(target) &
+                    @engine.ctrl_roving_choice
+                  ) !=
+                  0U {
+                  activate = target
+                }
               }
             }
             if !consumed &&
               phase is Down &&
               modifiers == 0U &&
               keycode == @engine.vk_space {
-              match self.scene.action_ref(fid) {
+              activate = fid
+            }
+            if activate.is_present() {
+              match self.scene.action_ref(activate) {
                 Some((scope, slot)) =>
                   if self.pending_actions.dispatch_click(scope, slot)
                     is Some(msg) {

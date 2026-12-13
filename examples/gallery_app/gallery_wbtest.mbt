@@ -128,6 +128,8 @@ test "Gallery replays layout, theme, controls and accessibility together" {
   assert_true(rt.scene().resolved_paint(divider).unwrap().bg != light_divider)
 
   replay.key(@engine.vk_tab)
+  assert_true(replay.node(Button, "Choices").focused)
+  replay.key(@engine.vk_tab)
   assert_true(replay.node(Button, "Add one").focused)
   replay.key(@engine.vk_tab)
   assert_true(replay.node(TextField, "Display name").focused)
@@ -236,4 +238,188 @@ test "Gallery replays layout, theme, controls and accessibility together" {
   assert_true(rt.state().dark)
   assert_false(rt.state().reversed)
   assert_eq(rt.audit_last_accepted().hard_count(), 0)
+}
+
+///|
+test "Gallery choices retain keyboard focus and expose checked and disabled states" {
+  let rt = @element.Runtime::new(
+    gallery_app(),
+    initial_state(),
+    960.0,
+    720.0,
+    1.0,
+  )
+  rt.set_host_caps(@engine.host_cap_all)
+  rt.set_ax_capture(true)
+  let replay : GalleryReplay = {
+    rt,
+    shaper: @engine.DeterministicMetricsShaper::new(),
+    now: 0UL,
+  }
+  replay.frame([])
+  replay.key(@engine.vk_tab)
+  replay.key(@engine.vk_tab)
+  replay.key(@engine.vk_return)
+  assert_true(replay.node(Button, "Basics").focused)
+  replay.key(@engine.vk_tab)
+  assert_true(replay.node(Switch(true), "Enable alerts").focused)
+  replay.key(@engine.vk_space)
+  assert_true(replay.node(Switch(false), "Enable alerts").focused)
+
+  let choices : Array[(@element.AxRole, String)] = [
+    (CheckBox(true), "Email alerts"),
+    (CheckBox(false), "Desktop alerts"),
+    (RadioButton(false), "Instant"),
+    (RadioButton(false), "Hourly"),
+    (RadioButton(true), "Daily"),
+  ]
+  for choice in choices {
+    let node = replay.node(choice.0, choice.1)
+    assert_false(node.enabled || node.pressable)
+    assert_false(rt.apply_ax_action(Press(node.packed_id)))
+  }
+  let desktop = replay.node(CheckBox(false), "Desktop alerts")
+  replay.click(desktop)
+  assert_false(replay.node(CheckBox(false), "Desktop alerts").enabled)
+  let sound = replay.node(Switch(false), "Sound")
+  assert_false(sound.enabled || sound.pressable)
+  replay.click(replay.node(Switch(false), "Enable alerts"))
+  for choice in choices {
+    let node = replay.node(choice.0, choice.1)
+    assert_eq(node.enabled, choice.1 != "Hourly")
+    assert_eq(node.pressable, node.enabled)
+  }
+
+  replay.key(@engine.vk_tab)
+  assert_true(replay.node(CheckBox(true), "Email alerts").focused)
+  replay.key(@engine.vk_tab)
+  assert_true(replay.node(CheckBox(false), "Desktop alerts").focused)
+  replay.key(@engine.vk_tab)
+  let daily = replay.node(RadioButton(true), "Daily")
+  assert_true(daily.focused && daily.parent_idx >= 0)
+  let snapshot = rt.capture_ax_snapshot().unwrap()
+  assert_eq(
+    snapshot.nodes[daily.parent_idx],
+    replay.node(RadioGroup, "Delivery"),
+  )
+  replay.key(@engine.vk_left)
+  assert_true(replay.node(RadioButton(true), "Instant").focused)
+  replay.key(@engine.vk_space)
+  assert_true(replay.node(RadioButton(true), "Instant").focused)
+  replay.key(@engine.vk_tab)
+  assert_true(replay.node(Button, "Dark theme").focused)
+  replay.key(@engine.vk_tab)
+  replay.key(@engine.vk_space)
+  assert_true(replay.node(Button, "Choices").focused)
+  replay.key(@engine.vk_return)
+  assert_true(replay.node(Button, "Basics").focused)
+  assert_true(replay.node(RadioButton(true), "Instant").enabled)
+}
+
+///|
+fn gallery_replay_at_choices_button() -> GalleryReplay raise {
+  let rt = @element.Runtime::new(
+    gallery_app(),
+    initial_state(),
+    960.0,
+    720.0,
+    1.0,
+  )
+  rt.set_host_caps(@engine.host_cap_all)
+  rt.set_ax_capture(true)
+  let replay : GalleryReplay = {
+    rt,
+    shaper: @engine.DeterministicMetricsShaper::new(),
+    now: 0UL,
+  }
+  replay.frame([])
+  replay.key(@engine.vk_tab)
+  replay.key(@engine.vk_tab)
+  assert_true(replay.node(Button, "Choices").focused)
+  replay
+}
+
+///|
+fn GalleryReplay::key_down(
+  self : GalleryReplay,
+  code : UInt32,
+  offset : UInt64,
+) -> @engine.HostEvent {
+  Key(1U, self.now + offset, code, 0U, Down, false, false, 0U, 0UL, "", [])
+}
+
+///|
+test "Gallery restores palette navigation to the first visible row after a page round trip" {
+  let replay = gallery_replay_at_choices_button()
+  replay.click(replay.node(Row, "Ocean"))
+  replay.click(replay.node(Button, "Sort"))
+  replay.key(@engine.vk_escape)
+  replay.key(@engine.vk_tab)
+  assert_true(replay.node(List, "Accent colors").focused)
+  assert_eq(replay.rt.state().list.active, 1)
+  for _ in 1..<23 {
+    replay.key(@engine.vk_down)
+  }
+  assert_eq(replay.rt.state().list.active, 23)
+  assert_eq(replay.rt.state().list.selected, 1)
+  replay.click(replay.node(Button, "Choices"))
+  replay.click(replay.node(Button, "Basics"))
+  for _ in 0..<4 {
+    replay.key(@engine.vk_tab)
+  }
+  let palette = replay.node(List, "Accent colors")
+  assert_true(palette.focused)
+  let first = replay.node(Row, "Iris")
+  assert_true(
+    first.rect.h > 0.0 &&
+    first.rect.y >= palette.rect.y &&
+    first.rect.y + first.rect.h <= palette.rect.y + palette.rect.h,
+  )
+  assert_eq(replay.rt.state().list.active, first.row_index)
+  assert_eq(replay.rt.state().list.selected, 1)
+  replay.key(@engine.vk_return)
+  assert_eq(replay.rt.state().list.selected, first.row_index)
+  let _ = replay.node(StaticText, "Current: Iris")
+}
+
+///|
+test "Gallery processes page switch, Tab and Space in order within one frame" {
+  let split = gallery_replay_at_choices_button()
+  let keys = [@engine.vk_return, @engine.vk_tab, @engine.vk_space]
+  for code in keys {
+    split.frame([split.key_down(code, 0UL)])
+  }
+  let batched = gallery_replay_at_choices_button()
+  batched.frame([
+    batched.key_down(keys[0], 0UL),
+    batched.key_down(keys[1], 1UL),
+    batched.key_down(keys[2], 2UL),
+  ])
+  for replay in [split, batched] {
+    assert_true(replay.node(Switch(false), "Enable alerts").focused)
+    assert_false(replay.rt.state().dark)
+  }
+}
+
+///|
+test "Gallery rejects a click on a checkbox disabled earlier in the same frame" {
+  let replay = gallery_replay_at_choices_button()
+  replay.key(@engine.vk_return)
+  replay.key(@engine.vk_tab)
+  assert_true(replay.node(Switch(true), "Enable alerts").focused)
+  let email = replay.node(CheckBox(true), "Email alerts")
+  assert_true(email.enabled && email.pressable)
+  let { x, y, w, h, } = email.rect
+  assert_true(w > 0.0 && h > 0.0)
+  let x = x + w / 2.0
+  let y = y + h / 2.0
+  replay.frame([
+    replay.key_down(@engine.vk_space, 0UL),
+    Pointer(1U, replay.now + 1UL, 1U, Down, Primary, 0U, x, y),
+    Pointer(1U, replay.now + 2UL, 1U, Up, Primary, 0U, x, y),
+  ])
+  let _ = replay.node(Switch(false), "Enable alerts")
+  let email = replay.node(CheckBox(true), "Email alerts")
+  assert_false(email.enabled || email.pressable || email.focused)
+  assert_eq(replay.rt.audit_last_accepted().hard_count(), 0)
 }

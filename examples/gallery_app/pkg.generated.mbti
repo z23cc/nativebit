@@ -19,6 +19,11 @@ pub fn resize(State, Int32, Int32, Float) -> Msg?
 pub enum Msg {
   ToggleTheme
   ShowSection(UInt64)
+  Review
+  CloseDialog
+  Save
+  ShowToast
+  DismissToast
   Zone(@base.SelectEvent)
   ToggleAlerts
   ToggleEmail

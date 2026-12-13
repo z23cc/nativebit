@@ -67,14 +67,15 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 - Tab to **Basics**, then use the Left and Right arrow keys to switch sections. **History** is disabled. Home and End select the first and last available tabs.
 - In **Choices**, press Space to toggle **Email alerts**. Tab enters **Delivery** once. Arrow keys move the selection between **Daily** and **Instant**, skipping **Hourly**. Turn **Enable alerts** off and back on to see the previous choices restored.
 - In **Schedule**, open **Time zone** with Space or Enter. Press Down to move from London to Tokyo, skipping Paris. The preview keeps London until you confirm with Enter or Space. Escape, Tab and clicking outside cancel the change.
+- In **Layers**, hover over or focus **Review changes** to see its tooltip. Press Escape to hide the tip, then open the dialog. Tab and Shift+Tab cycle between **Cancel** and **Save**. Escape returns focus to **Review changes**. Save shows a status message. Try **Show toast** twice, then **Dismiss toast**.
 
-The Gallery template enables [NBAX v3](docs/phase5-spec.md#51b3-标签页与下拉选择) on all three hosts. To use [Tabs](base/tabs.mbt) or [Select](base/select.mbt) in an existing project, pass `nbax_v3=true` to both desktop `@host.run` calls and the Web `WebDriver::new`. Export `driver.protocol_version(index)` from the Web entry. This also covers [checkboxes, radio groups and switches](base/checkable.mbt). Projects using only those choice controls can keep `nbax_v2=true`. The counter stays on v1.
+The Gallery template enables [NBAX v4](docs/phase5-spec.md#51b4-对话框提示与通知) on all three hosts. To use [Dialog, Tooltip or Toast](base/overlays.mbt) in an existing project, pass `nbax_v4=true` to both desktop `@host.run` calls and the Web `WebDriver::new`. Export `driver.protocol_version(index)` from the Web entry. Each version includes the earlier roles. [Tabs](base/tabs.mbt) and [Select](base/select.mbt) require at least v3, and [checkboxes, radio groups and switches](base/checkable.mbt) require at least v2. The counter stays on v1.
 
 ## Implementation Status
 
-**Phase 5.1B2 is on main.** All seven [CI jobs for `32e19f3`](https://github.com/z23cc/nativebit/actions/runs/49069978944) passed. Phase 4 device checks are still in progress. At `94f6598`, manual runs of [phase4-probes](https://github.com/z23cc/nativebit/actions/runs/48994700840) (2/2) and [android-spike](https://github.com/z23cc/nativebit/actions/runs/48994697150) (1/1) also passed.
+**Phase 5.1B3 is on main.** All seven [CI jobs for `b6ade5e`](https://github.com/z23cc/nativebit/actions/runs/49075543283) passed. Phase 4 device checks are still in progress. At `94f6598`, manual runs of [phase4-probes](https://github.com/z23cc/nativebit/actions/runs/48994700840) (2/2) and [android-spike](https://github.com/z23cc/nativebit/actions/runs/48994697150) (1/1) also passed.
 
-**Phase 5.1B3 adds Tabs and Select.** The [Gallery](examples/gallery_app/gallery.mbt) passed local macOS window and Chromium/WebKit tests. The Windows UI Automation test executable cross-compiled and linked for x64. Windows execution and screen reader checks remain open. Dialog, Tooltip and Toast are next.
+**Phase 5.1B4 adds Dialog, Tooltip and Toast.** The [Gallery](examples/gallery_app/gallery.mbt) passed local macOS window and Chromium/WebKit tests. The Windows UI Automation test executable cross-compiled and linked for x64. Windows execution and screen reader checks for these controls remain open.
 
 | Platform | Verified scope | Remaining checks |
 |---|---|---|
@@ -177,14 +178,14 @@ moon bench --target native --release engine/frame_bench_test.mbt
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Local Phase 5.1B3 release output | Measured | CI limit |
+| Local Phase 5.1B4 release output | Measured | CI limit |
 |---|---:|---:|
 | Preview Wasm, uncompressed | 96,978 B | 98,200 B |
 | Preview defined functions / imports | 484 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 548,433 B | 600,000 B |
-| Workbench assets, gzip | 195,491 B | 225,000 B |
+| Workbench Wasm, JS and HTML | 555,964 B | 600,000 B |
+| Workbench assets, gzip | 197,902 B | 225,000 B |
 
-The Phase 5.1B3 standalone gallery measured 512,011 B raw and 186,418 B gzip for the complete site. The counter measured 472,491 B raw and 170,320 B gzip. See the [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录) for measurements and platform limits.
+The Phase 5.1B4 standalone gallery measured 521,659 B raw and 190,108 B gzip for the complete site. The counter measured 478,718 B raw and 172,814 B gzip. See the [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录) for measurements and platform limits.
 
 ## Package Layout
 
@@ -195,7 +196,7 @@ The root, `engine`, `element`, `base`, `examples/workbench_app` and `examples/ga
 | [Root](nativebit.mbt) | Color, rectangles and math primitives |
 | [engine](engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
 | [element](element/) | Declarative elements, application runtime, host commands, accessibility snapshots, inspection and script replay |
-| [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, text inputs, menus, command palette, lists, inspector and themes |
+| [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, dialogs, tooltips, toasts, text inputs, menus, command palette, lists, inspector and themes |
 | [examples/gallery_app](examples/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
 | [examples/workbench_app](examples/workbench_app/) | Shared state, messages, view and update logic |
 | [templates/counter](templates/counter/) | A standalone application with shared logic and macOS, Windows and Web entries |
@@ -210,7 +211,7 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-Local Phase 5.1B3 debug and release runs each passed 263 tests on Wasm, Wasm-GC and JS. Native passed 258. Its runner reports five panic tests as unsupported, three for [element construction](element/element_test.mbt) and two for [rejecting v3 roles in older encoders](element/p51b3_nbax_v3_packet_test.mbt).
+Local Phase 5.1B4 debug and release runs each passed 304 tests on Wasm, Wasm-GC and JS. Native passed 287. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app

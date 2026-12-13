@@ -38,11 +38,15 @@ pub let ax_node_mask_v2 : UInt32
 
 pub let ax_node_mask_v3 : UInt32
 
+pub let ax_node_mask_v4 : UInt32
+
 pub let ax_role_max_v1 : UInt32
 
 pub let ax_role_max_v2 : UInt32
 
 pub let ax_role_max_v3 : UInt32
+
+pub let ax_role_max_v4 : UInt32
 
 pub fn ax_truncate_utf16(String, Int32) -> (String, Bool)
 
@@ -60,6 +64,8 @@ pub fn check_nbax_v2(UInt32) -> Unit raise HostProtocolError
 
 pub fn check_nbax_v3(UInt32) -> Unit raise HostProtocolError
 
+pub fn check_nbax_v4(UInt32) -> Unit raise HostProtocolError
+
 pub fn decode_menu_snapshot(FixedArray[Byte]) -> MenuSnapshot raise MenuCodecError
 
 pub fn decode_nbax_v1(FixedArray[Byte]) -> Result[DecodedNbax, String]
@@ -67,6 +73,8 @@ pub fn decode_nbax_v1(FixedArray[Byte]) -> Result[DecodedNbax, String]
 pub fn decode_nbax_v2(FixedArray[Byte]) -> Result[DecodedNbax, String]
 
 pub fn decode_nbax_v3(FixedArray[Byte]) -> Result[DecodedNbax, String]
+
+pub fn decode_nbax_v4(FixedArray[Byte]) -> Result[DecodedNbax, String]
 
 pub fn decode_persist_bundle(String) -> (Int32, String, @engine.UiPersistSlice)?
 
@@ -85,6 +93,8 @@ pub fn encode_nbax_v1(AxSnapshot, UInt32, Map[UInt64, String], label_subbudget_b
 pub fn encode_nbax_v2(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
 
 pub fn encode_nbax_v3(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
+
+pub fn encode_nbax_v4(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
 
 pub fn encode_persist_bundle(Int32, String, @engine.UiPersistSlice) -> String
 
@@ -146,6 +156,8 @@ pub let nbax_version_v2 : UInt16
 
 pub let nbax_version_v3 : UInt16
 
+pub let nbax_version_v4 : UInt16
+
 pub fn[Msg] overlay_entry(UInt64, Element[Msg], phase? : OverlayPhase, modal? : Bool, topmost? : Bool, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, logical_parent_id? : UInt64, anchor_key? : UInt64, placement? : @engine.Placement, gap_pt? : Float, margin_pt? : Float, drag_dx? : Float, drag_dy? : Float, on_dismiss? : (DismissReason) -> Msg, on_exit_done? : Msg) -> OverlayEntry[Msg]
 
 pub fn patch() -> @engine.PaintPatch
@@ -165,6 +177,8 @@ pub let shell_cap_native_menubar : UInt32
 pub let shell_cap_nbax_v2 : UInt32
 
 pub let shell_cap_nbax_v3 : UInt32
+
+pub let shell_cap_nbax_v4 : UInt32
 
 pub let shell_cap_none : UInt32
 
@@ -366,6 +380,9 @@ pub(all) enum AxRole {
   ComboBox(Bool)
   ListBox
   ListOption(Bool, Bool)
+  Tooltip
+  Status
+  ModalDialog
 }
 pub fn AxRole::checked(Self) -> Bool?
 pub fn AxRole::from_u32(UInt32) -> Self?
@@ -724,7 +741,7 @@ pub fn[State, Msg] Runtime::commit_ax_publish_success(Self[State, Msg], Map[UInt
 pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
 pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::dispose(Self[State, Msg], T, P) -> Unit
 pub fn[State, Msg] Runtime::effective_caps(Self[State, Msg]) -> UInt32
-pub fn[State, Msg] Runtime::encode_next_ax_packet(Self[State, Msg], AxSnapshot, nbax_v2? : Bool, nbax_v3? : Bool) -> AxEncodedPacket
+pub fn[State, Msg] Runtime::encode_next_ax_packet(Self[State, Msg], AxSnapshot, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> AxEncodedPacket
 pub fn[State, Msg] Runtime::export_persist_slice(Self[State, Msg]) -> String
 pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
 pub fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort, C : ClipboardPort] Runtime::frame_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
@@ -755,6 +772,7 @@ pub fn[State, Msg, P : @engine.IconPort] Runtime::release_icons(Self[State, Msg]
 pub fn[State, Msg] Runtime::request_scroll(Self[State, Msg], UInt64, Double, Double) -> Unit
 pub fn[State, Msg] Runtime::requires_nbax_v2(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::requires_nbax_v3(Self[State, Msg]) -> Bool
+pub fn[State, Msg] Runtime::requires_nbax_v4(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::reset_ax_publish_baseline(Self[State, Msg]) -> Unit
 pub fn[State, Msg] Runtime::restore_persist_slice(Self[State, Msg], String, max_vl_wait_frames? : Int32) -> PersistRestoreReport
 pub fn[State, Msg] Runtime::scene(Self[State, Msg]) -> @engine.Scene

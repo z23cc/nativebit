@@ -129,6 +129,8 @@ fn run_wait_ms(
 /// `ProtocolMismatch("NBAX", 2, 1)` before any window opens if the host lacks it.
 /// `nbax_v3=true` publishes `NBAX` v3 (tabs, select and list box roles), wins over `nbax_v2`, and
 /// is checked the same way before any window opens.
+/// `nbax_v4=true` publishes `NBAX` v4 (tooltip, status and modal dialog roles), wins over both,
+/// and is checked the same way before any window opens.
 ///
 /// The Win32 modal sizing loop blocks the pump while the user drags a border: the window is
 /// redrawn at its final size after the drag ends, not during it.
@@ -140,12 +142,15 @@ pub fn[S, M] run(
   height~ : Int32,
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
+  nbax_v4~ : Bool = false,
 ) -> Unit raise {
   @element.validate_window_size(width, height)
   @element.check_host_protocol(host_protocol_versions())
   let ctx = AppContext::new()
   defer ctx.destroy()
-  if nbax_v3 {
+  if nbax_v4 {
+    @element.check_nbax_v4(ctx.shell_caps())
+  } else if nbax_v3 {
     @element.check_nbax_v3(ctx.shell_caps())
   } else if nbax_v2 {
     @element.check_nbax_v2(ctx.shell_caps())
@@ -175,8 +180,12 @@ pub fn[S, M] run(
   defer rt.dispose(shaper, icons)
   defer win.set_frame_demand(false)
   rt.set_host_caps(ctx.caps())
-  // The runtime sees NBAX bits only when this window opted in; v3 implies v2.
-  let nbax_cap = if nbax_v3 {
+  // The runtime sees NBAX bits only when this window opted in; each version implies the lower ones.
+  let nbax_cap = if nbax_v4 {
+    @element.shell_cap_nbax_v2 |
+    @element.shell_cap_nbax_v3 |
+    @element.shell_cap_nbax_v4
+  } else if nbax_v3 {
     @element.shell_cap_nbax_v2 | @element.shell_cap_nbax_v3
   } else if nbax_v2 {
     @element.shell_cap_nbax_v2
@@ -213,7 +222,7 @@ pub fn[S, M] run(
     attempt_gen = generation
     let _ = session.render(now, shaper, icons, host, clipboard, submit, metrics)
   }
-  let ax = WindowAxSync::new(nbax_v2~, nbax_v3~)
+  let ax = WindowAxSync::new(nbax_v2~, nbax_v3~, nbax_v4~)
   render()
   while !session.exit_requested() {
     let now_ns = host_now_ns()

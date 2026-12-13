@@ -54,20 +54,20 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 ## 3. Wasm Exports
 
 Every Web entry package (a `wasm-gc` `foreign_library`) owns one `@web.WebDriver[State, Msg]` and forwards these exports to it. `#export_name` is only accepted in the entry package, so each entry declares the one-line wrappers itself. The `nb_wb_` prefix is kept from the workbench ABI.
-All entries export `nb_wb_protocol_version`, `nb_wb_init`, `nb_wb_step`, `nb_wb_needs_frame`, `nb_wb_dispose`, `nb_wb_push_*`, `nb_wb_font_ready` and `nb_wb_debug_stat` (kinds `0–5` and `9–16`).
+All entries export `nb_wb_protocol_version`, `nb_wb_init`, `nb_wb_step`, `nb_wb_needs_frame`, `nb_wb_dispose`, `nb_wb_push_*`, `nb_wb_font_ready` and `nb_wb_debug_stat` (kinds `0–5` and `9–17`).
 Workbench only: the two demo surface arguments of `nb_wb_init`, `nb_wb_surface_dirty`, `nb_wb_debug_stat` kinds `6–8`, `nb_wb_debug_last_clipboard` and `nb_wb_run_script`. See `templates/counter/web/main.mbt.in` for a minimal entry.
 
 JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initArgs, setup, debugGlobal })` from `js/nb_web_host.mjs`. It resolves after the first `Accepted` frame with a frozen handle (`exports`, `disposed`, `stat`, `rafCount`, `pendingFrame`, `acceptedFrames`, `copyCount`, `axActionCount`, `p95`, `pixel`, `dispose`).
 `dispose()` is idempotent. It cancels the pending rAF, the ResizeObserver, the DPR media query and the font listener, calls `nb_wb_dispose`, disposes input and the ARIA mirror, and removes `debugGlobal`. After disposal, late input such as an asynchronous paste is dropped. A failed start disposes before it rejects.
 
 - `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[NBFP, NBEX, event ring, dispatch ledger, NBAX, wire ABI]`; others `0`).
-  Legacy entries forward `@web.protocol_version(idx)` (all `1`). An entry built with `WebDriver::new(nbax_v2=true)` or `WebDriver::new(nbax_v3=true)` forwards `driver.protocol_version(idx)`, which reports `2` or `3` at index `4` only (`nbax_v3` wins when both are set). The same flag selects the NBAX packet version. JS rejects any other value before `nb_wb_init`.
+  Legacy entries forward `@web.protocol_version(idx)` (all `1`). An entry built with `WebDriver::new(nbax_v2=true)`, `nbax_v3=true` or `nbax_v4=true` forwards `driver.protocol_version(idx)`, which reports `2`, `3` or `4` at index `4` only (the highest opt-in wins). The same flag selects the NBAX packet version. JS rejects any other value before `nb_wb_init`.
 - `nb_wb_init(vw_pt: Float, vh_pt: Float, dpr: Float, primary_mod: Int32, shell_caps: Int32, ...) -> Int32`
-  Creates the entry's `Runtime` (`set_host_caps(NB_CAP_ALL)`, `set_shell_caps(shell_caps)`, `set_primary_mod(primary_mod)`), disposes any previous session, renders the first frame synchronously via `host.submit_frame_ext`, and returns `NB_SUBMIT_*` (`-1` if reentered). JS sets `NB_SHELLCAP_NBAX_V2` (`1 << 11`) in `shell_caps` only when index `4` reported `2` or `3`, and also `NB_SHELLCAP_NBAX_V3` (`1 << 12`) only when it reported `3`. A v2 or v3 driver returns `4` (`UnsupportedFeature`) without creating a `Runtime` when a bit it needs is missing. A driver whose first accepted view needs a newer NBAX version than it negotiated (roles `11..14` need v2, roles `15..20` need v3; `Runtime::requires_nbax_v2()` / `requires_nbax_v3()`) publishes no NBAX and also returns `4`, with debug stats `15` and `16` describing the refusal. The workbench appends `demo_surface_id: Int32, demo_surface_gen: Int32` and builds `WorkbenchState`.
+  Creates the entry's `Runtime` (`set_host_caps(NB_CAP_ALL)`, `set_shell_caps(shell_caps)`, `set_primary_mod(primary_mod)`), disposes any previous session, renders the first frame synchronously via `host.submit_frame_ext`, and returns `NB_SUBMIT_*` (`-1` if reentered). JS sets `NB_SHELLCAP_NBAX_V2` (`1 << 11`) in `shell_caps` only when index `4` reported `2`, `3` or `4`, `NB_SHELLCAP_NBAX_V3` (`1 << 12`) only when it reported `3` or `4`, and `NB_SHELLCAP_NBAX_V4` (`1 << 13`) only when it reported `4`. A v2, v3 or v4 driver returns `4` (`UnsupportedFeature`) without creating a `Runtime` when a bit it needs is missing. Roles `11..14` require v2, roles `15..20` require v3, and roles `21..23` require v4. If the first accepted view exceeds the negotiated version, the driver withholds the packet and returns `4`. Stats `15`–`17` identify the missing version. The workbench appends `demo_surface_id: Int32, demo_surface_gen: Int32` and builds `WorkbenchState`.
 - `nb_wb_dispose() -> Int32`
   Releases the session's shapes and icons through the host and drops queued input. Repeated calls return `0`. A call made during a step returns `-1`.
 - `nb_wb_step(now_ms: Double, vw_pt: Float, vh_pt: Float, dpr: Float) -> Int32`
-  Drains queued input, IME, AX and paste events, updates scrolling and springs, then calls `frame_with_host_ext`. After an accepted frame the driver publishes NBAX at the negotiated version. The return value is `0` when idle and `1` to request another animation frame. A reentrant call returns `-1`. If the accepted view requires a newer NBAX version than the driver negotiated, the driver withholds the packet and returns `-2` (v2 required) or `-3` (v3 required, also from a v1 driver). The JS host disposes the session and throws `NBAX v2 roles used without nbax_v2 opt-in` or `NBAX v3 roles used without nbax_v3 opt-in`; `nb_wb_init` refusals produce the same messages from stats `15`/`16`.
+  Drains queued input, IME, AX and paste events, updates scrolling and springs, then calls `frame_with_host_ext`. After an accepted frame the driver publishes NBAX at the negotiated version. The return value is `0` when idle and `1` to request another animation frame. A reentrant call returns `-1`. If the accepted view requires a newer NBAX version than the driver negotiated, the driver withholds the packet and returns `-2` (v2 required), `-3` (v3 required) or `-4` (v4 required). The JS host disposes the session and throws `NBAX v<N> roles used without nbax_v<N> opt-in` for the required version `N`. Refusals during `nb_wb_init` produce the same messages from stats `15`–`17`.
 - `nb_wb_needs_frame() -> Int32` (`0` or `1`).
 - `nb_wb_push_pointer(x_pt: Float, y_pt: Float, phase: Int32, btn: Int32, mods: Int32, seq_id: Int32) -> Unit`
   (`phase`: `0=Down, 1=Move, 2=Up, 3=Cancel`; `btn`: `0=Primary, 1=Aux, 2=Secondary`).
@@ -91,7 +91,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
   Notifies Wasm that an external canvas surface updated its revision.
 - `nb_wb_debug_stat(kind: Int32) -> Int32`
   Inspection counters for E2E & telemetry:
-  `0=accepted_frames, 1=font_epoch, 2=discard_ime_count, 3=ax_rev, 4=ax_node_count, 5=active_ime_marked(0/1), 6=dark_theme(0/1), 7=palette_open(0/1), 8=vl_scroll_y_x10, 9=last_nbfp_bytes, 10=last_nbex_bytes, 11=last_nbax_bytes, 12=ime_session_id, 13=shell_caps, 14=primary_mod, 15=nbax_refused(0/1), 16=nbax_v3_required(0/1)`. Kind `15` is set while the driver withholds NBAX because the accepted view needs a newer version than negotiated; kind `16` is additionally set when that version is v3 (roles `15..20`).
+  `0=accepted_frames, 1=font_epoch, 2=discard_ime_count, 3=ax_rev, 4=ax_node_count, 5=active_ime_marked(0/1), 6=dark_theme(0/1), 7=palette_open(0/1), 8=vl_scroll_y_x10, 9=last_nbfp_bytes, 10=last_nbex_bytes, 11=last_nbax_bytes, 12=ime_session_id, 13=shell_caps, 14=primary_mod, 15=nbax_refused(0/1), 16=nbax_v3_required(0/1), 17=nbax_v4_required(0/1)`. Kind `15` is set while the driver withholds NBAX because the accepted view needs a newer version than negotiated. Kind `16` indicates a v3 requirement and kind `17` a v4 requirement.
 - `nb_wb_debug_last_clipboard() -> String` (returns last text passed to `clipboard_write` for E2E assertions).
 - `nb_wb_run_script(name: String) -> String` (placeholder in the browser production bundle so headless SVG/audit script harnesses do not inflate cold download; all 13 `--script` gates run via `examples/workbench_app` / desktop hosts).
 
@@ -129,5 +129,21 @@ Each mirror assigns a unique DOM `id` to each node. The following attributes lin
 The mirror removes obsolete attributes when a node changes role, state or relations. The bridge compares accepted focusable IDs as well as snapshot nodes because `FOCUSABLE` comes from the runtime bindings. For roles 15–20, `focusin` sends `SetFocus` only when the node can receive focus. Disabled nodes send no actions.
 
 Clicking an enabled node with `PRESS` sends `Press`. A ComboBox instead requests the explicit target state through `Expand` or `Collapse`. Repeated clicks against one snapshot request the same state. With DOM focus on the ComboBox, ArrowDown opens the popup. Escape and Alt+ArrowUp close it. The mirror forwards navigation and confirmation keys to the same runtime bindings as the canvas. Tab closes the popup and leaves browser focus traversal intact. Composition events do not operate the popup.
+
+### Modal dialogs, tooltips and status messages in v4
+
+Version 4 keeps the v3 flag mask and all rules for roles `1..20`. Roles `21..23` allow only the `ENABLED` flag. They carry their text in the label and have no actions.
+
+| Role | ARIA role | Mirror behavior |
+| --- | --- | --- |
+| 21 Tooltip | `tooltip` | The trigger gets `aria-describedby` while the tip is visible. |
+| 22 Status | — | The live region announces the label. |
+| 23 ModalDialog | `dialog` | The container sets `aria-modal="true"`. Legacy Dialog (role 10) keeps its existing semantics. |
+
+A Tooltip's `row_index` points to an earlier node with role `1..20`, or is `-1` for no relation. `decodeAx` exposes this index as `relation` and returns `rowIndex` of `-1`. When several tips name the same trigger, the first supplies its description.
+
+When DOM focus is inside a mirrored modal, the mirror forwards Tab, Shift+Tab and Escape to the runtime. It also forwards Enter and Space on pressable controls. During composition it leaves these keys to the IME. For users already focused in the mirror, DOM focus follows the accepted focus through modal entry, traversal and restoration. Canvas users keep their input path.
+
+Each v4 session keeps one visually hidden live region with `role="status"`, `aria-live="polite"` and `aria-atomic="true"`. After each accepted snapshot the mirror compares the first Status node with the last announcement. A nonempty label is announced when the packed ID or the text changes. Alternating a trailing U+00A0 ensures that repeated text under a new ID causes a DOM mutation. Hiding the status clears the live region and retains the last announced pair. Announcements use no timers and leave focus unchanged.
 
 If the accepted view requires a newer NBAX version, the driver withholds the packet and reports an error through `nb_wb_init` or `nb_wb_step` as described in §3.

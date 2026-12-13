@@ -1,4 +1,4 @@
-// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1/v2/v3 strict validator,
+// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1/v2/v3/v4 strict validator,
 // immutable host value store, 30s hysteresis, and zero-reentrancy ledger actions.
 // Included by `nb_window_macos.m` (compiled with -fobjc-arc -Wall -Wextra -Werror -O2).
 
@@ -7,6 +7,7 @@
 BOOL g_nb_test_force_voiceover_off = NO;
 BOOL g_nb_test_suppress_ax_notifications = NO;
 int32_t g_nb_test_ax_notifications_posted = 0;
+NSDictionary *g_nb_test_last_ax_announcement = nil;
 
 static const NSUInteger NB_MAX_AX_ACTIONS = 256U;
 static const uint64_t NB_AX_INACTIVITY_NS = 30000000000ULL; // 30s hysteresis
@@ -56,6 +57,9 @@ static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incomi
 @property(nonatomic, weak) NbAxElement *axRelTarget;
 // Inverse of axRelTarget: panels of a Tab, popups of a ComboBox.
 @property(nonatomic, copy) NSArray<NbAxElement *> *axRelSources;
+// The NBAX v4 Tooltip describing this element; kept apart from axRelSources so it never shows up
+// among a Tab's panels or a ComboBox's popups.
+@property(nonatomic, weak) NbAxElement *axTooltip;
 @end
 
 // Modular 30-bit forward freshness check (`1..0x3FFFFFFF`).
@@ -183,6 +187,7 @@ static void nb_ax_invalidate_window(NbWindowContext *ctx) {
       el.axChildren = @[];
       el.axRelTarget = nil;
       el.axRelSources = @[];
+      el.axTooltip = nil;
     }
     [ctx.axElementsById removeAllObjects];
   }
@@ -190,6 +195,8 @@ static void nb_ax_invalidate_window(NbWindowContext *ctx) {
   ctx.axCommittedValues = @{};
   ctx.axFocusedIndex = -1;
   ctx.axSnapshotRev = 0U;
+  ctx.axStatusCurrentId = 0ULL;
+  ctx.axStatusCurrentText = nil;
   ctx.axStagedRev = 0U;
   if (ctx.axStagedValues != nil) {
     [ctx.axStagedValues removeAllObjects];
@@ -229,25 +236,57 @@ static void nb_ax_post_or_defer_notification(
   }
 }
 
-static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx) {
-  if (ctx == nil || ctx.inLiveResize || ctx.axPendingNotifications.count == 0U ||
-      ctx.metalView == nil) {
+// Announces the latest committed Status unless it is the one last actually announced. Nothing is
+// queued during a live resize: the flush decides again, so a status replaced, emptied or hidden
+// in the meantime is never announced stale.
+static void nb_ax_announce_current_status(NbWindowContext *ctx) {
+  NSString *text = ctx.axStatusCurrentText;
+  if (ctx.inLiveResize || ctx.axStatusCurrentId == 0ULL || text.length == 0U) {
     return;
   }
-  NSArray *pending = [ctx.axPendingNotifications copy];
-  [ctx.axPendingNotifications removeAllObjects];
-  for (NSArray *pair in pending) {
-    if (pair.count != 2U) continue;
-    id target = pair[0];
-    if ([target isKindOfClass:[NbAxElement class]] && ((NbAxElement *)target).invalidated) {
-      continue;
-    }
-    NSAccessibilityNotificationName notif = (NSAccessibilityNotificationName)pair[1];
-    g_nb_test_ax_notifications_posted += 1;
-    if (!g_nb_test_suppress_ax_notifications) {
-      NSAccessibilityPostNotification(target, notif);
+  NSString *lastText = (ctx.axStatusAnnouncedText != nil) ? ctx.axStatusAnnouncedText : @"";
+  if (ctx.axStatusCurrentId == ctx.axStatusAnnouncedId && [text isEqualToString:lastText]) {
+    return;
+  }
+  id target = (ctx.nsWindow != nil) ? (id)ctx.nsWindow : (id)ctx.metalView;
+  if (target == nil) {
+    return;
+  }
+  ctx.axStatusAnnouncedId = ctx.axStatusCurrentId;
+  ctx.axStatusAnnouncedText = text;
+  NSDictionary *info = @{
+    NSAccessibilityAnnouncementKey : text,
+    NSAccessibilityPriorityKey : @(NSAccessibilityPriorityMedium),
+  };
+  g_nb_test_ax_notifications_posted += 1;
+  g_nb_test_last_ax_announcement = info;
+  if (!g_nb_test_suppress_ax_notifications) {
+    NSAccessibilityPostNotificationWithUserInfo(
+        target, NSAccessibilityAnnouncementRequestedNotification, info);
+  }
+}
+
+static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx) {
+  if (ctx == nil || ctx.inLiveResize || ctx.metalView == nil) {
+    return;
+  }
+  if (ctx.axPendingNotifications.count > 0U) {
+    NSArray *pending = [ctx.axPendingNotifications copy];
+    [ctx.axPendingNotifications removeAllObjects];
+    for (NSArray *pair in pending) {
+      if (pair.count != 2U) continue;
+      id target = pair[0];
+      if ([target isKindOfClass:[NbAxElement class]] && ((NbAxElement *)target).invalidated) {
+        continue;
+      }
+      NSAccessibilityNotificationName notif = (NSAccessibilityNotificationName)pair[1];
+      g_nb_test_ax_notifications_posted += 1;
+      if (!g_nb_test_suppress_ax_notifications) {
+        NSAccessibilityPostNotification(target, notif);
+      }
     }
   }
+  nb_ax_announce_current_status(ctx);
 }
 
 static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
@@ -274,6 +313,10 @@ static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
     case NB_AX_ROLE_LIST_BOX: return NSAccessibilityListRole;
     // AppKit has no list option control; web engines expose listbox options as text.
     case NB_AX_ROLE_LIST_OPTION: return NSAccessibilityStaticTextRole;
+    // Tooltip, Status and ModalDialog are groups, as WebKit exposes their ARIA roles.
+    case NB_AX_ROLE_TOOLTIP: return NSAccessibilityGroupRole;
+    case NB_AX_ROLE_STATUS: return NSAccessibilityGroupRole;
+    case NB_AX_ROLE_MODAL_DIALOG: return NSAccessibilityGroupRole;
     default: return NSAccessibilityGroupRole;
   }
 }
@@ -285,6 +328,11 @@ static BOOL nb_ax_role_is_checkable(uint32_t role) {
 
 static BOOL nb_ax_role_has_relation(uint32_t role) {
   return role == NB_AX_ROLE_TAB_PANEL || role == NB_AX_ROLE_LIST_BOX;
+}
+
+// Roles whose row_index names a related node rather than a position.
+static BOOL nb_ax_role_row_is_link(uint32_t role) {
+  return nb_ax_role_has_relation(role) || role == NB_AX_ROLE_TOOLTIP;
 }
 
 static void nb_ax_add_unique(NSMutableArray *list, id obj) {
@@ -338,6 +386,15 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (self.axRole == NB_AX_ROLE_TAB) {
     return NSAccessibilityTabButtonSubrole;
   }
+  if (self.axRole == NB_AX_ROLE_MODAL_DIALOG) {
+    return NSAccessibilityDialogSubrole;
+  }
+  if (self.axRole == NB_AX_ROLE_TOOLTIP) {
+    return @"AXUserInterfaceTooltip";
+  }
+  if (self.axRole == NB_AX_ROLE_STATUS) {
+    return @"AXApplicationStatus";
+  }
   return nil;
 }
 
@@ -345,8 +402,14 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (self.invalidated) return @"";
   [self nbTouchQueried];
   // Spec §6 probe #4: NSAccessibilityRoleDescription(AXGroup, AXDialog) returns "group" on macOS.
-  if (self.axRole == 10U) {
+  if (self.axRole == 10U || self.axRole == NB_AX_ROLE_MODAL_DIALOG) {
     return @"dialog";
+  }
+  if (self.axRole == NB_AX_ROLE_TOOLTIP) {
+    return @"tooltip";
+  }
+  if (self.axRole == NB_AX_ROLE_STATUS) {
+    return @"status";
   }
   return NSAccessibilityRoleDescription([self accessibilityRole], [self accessibilitySubrole]);
 }
@@ -376,8 +439,8 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 - (NSInteger)accessibilityIndex {
-  // TabPanel and ListBox reuse row_index as a relationship index, not a position.
-  if (self.invalidated || self.rowIndex < 0 || nb_ax_role_has_relation(self.axRole)) {
+  // TabPanel, ListBox and Tooltip reuse row_index as a relationship index, not a position.
+  if (self.invalidated || self.rowIndex < 0 || nb_ax_role_row_is_link(self.axRole)) {
     return NSNotFound;
   }
   [self nbTouchQueried];
@@ -486,7 +549,34 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (selector == @selector(accessibilityTitleUIElement)) {
     return role == NB_AX_ROLE_TAB_PANEL;
   }
+  // Role 10 Dialog never asserts modality; only v4 ModalDialog does.
+  if (selector == @selector(isAccessibilityModal)) {
+    return role == NB_AX_ROLE_MODAL_DIALOG;
+  }
+  if (selector == @selector(accessibilityHelp) && [self nbTooltipText] != nil) {
+    return YES;
+  }
   return [super isAccessibilitySelectorAllowed:selector];
+}
+
+- (NSString *)nbTooltipText {
+  NbAxElement *tip = self.axTooltip;
+  if (self.invalidated || tip == nil || tip.invalidated) return nil;
+  return (tip.axLabel != nil) ? tip.axLabel : @"";
+}
+
+- (BOOL)isAccessibilityModal {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_MODAL_DIALOG) return NO;
+  [self nbTouchQueried];
+  return YES;
+}
+
+// The owner of a v4 Tooltip is described by the tooltip text, as AppKit reports a view's toolTip.
+- (NSString *)accessibilityHelp {
+  NSString *tip = [self nbTooltipText];
+  if (tip == nil) return nil;
+  [self nbTouchQueried];
+  return tip;
 }
 
 - (BOOL)isAccessibilityExpanded {
@@ -939,6 +1029,7 @@ int32_t nb_host_window_publish_ax_snapshot(
     NSMutableArray<NSString *> *decodedLabels = [NSMutableArray arrayWithCapacity:hdr.node_count];
     int32_t focusedFlagCount = 0;
     int32_t focusedFlagIdx = -1;
+    int32_t statusIdx = -1;
 
     // Pass 1: strict full-packet validation before mutating ANY live window AX state.
     for (uint32_t i = 0U; i < hdr.node_count; i++) {
@@ -970,6 +1061,10 @@ int32_t nb_host_window_publish_ax_snapshot(
       }
       if (!nb_ax_valid_relation(rec.role, rec.row_index, i, relRole, relFlags)) {
         return 0;
+      }
+      // Like the other decoders, extra statuses are accepted; only the first one is announced.
+      if (rec.role == NB_AX_ROLE_STATUS && statusIdx < 0) {
+        statusIdx = (int32_t)i;
       }
       if (!isfinite(rec.x) || !isfinite(rec.y) || !isfinite(rec.w) || !isfinite(rec.h) ||
           rec.w < 0.0f || rec.h < 0.0f) {
@@ -1180,10 +1275,21 @@ int32_t nb_host_window_publish_ax_snapshot(
     // Relationships: validated above to point at an earlier selected Tab or expanded ComboBox.
     NSMutableDictionary<NSNumber *, NSMutableArray<NbAxElement *> *> *relSources =
         [NSMutableDictionary dictionary];
+    // A tooltip appearing or leaving changes the tree and posts LayoutChanged; AppKit has no
+    // notification for AXHelp itself.
+    for (uint32_t i = 0U; i < hdr.node_count; i++) {
+      flatEls[i].axTooltip = nil;
+    }
     for (uint32_t i = 0U; i < hdr.node_count; i++) {
       NbAxElement *el = flatEls[i];
       NbAxElement *target = nil;
-      if (nb_ax_role_has_relation(el.axRole) && el.rowIndex >= 0) {
+      if (el.axRole == NB_AX_ROLE_TOOLTIP && el.rowIndex >= 0) {
+        target = flatEls[(NSUInteger)el.rowIndex];
+        // Duplicate tooltips are accepted; the owner's AXHelp keeps the first in packet order.
+        if (target.axTooltip == nil) {
+          target.axTooltip = el;
+        }
+      } else if (nb_ax_role_has_relation(el.axRole) && el.rowIndex >= 0) {
         target = flatEls[(NSUInteger)el.rowIndex];
         NSNumber *key = @(el.rowIndex);
         if (relSources[key] == nil) {
@@ -1253,6 +1359,7 @@ int32_t nb_host_window_publish_ax_snapshot(
         deadEl.axChildren = @[];
         deadEl.axRelTarget = nil;
         deadEl.axRelSources = @[];
+        deadEl.axTooltip = nil;
         structureChanged = YES;
       }
     }
@@ -1294,6 +1401,13 @@ int32_t nb_host_window_publish_ax_snapshot(
     for (NbAxElement *el in selectedChildrenChangedEls) {
       nb_ax_post_or_defer_notification(ctx, el, NSAccessibilitySelectedChildrenChangedNotification);
     }
+    // A polite toast that never moves focus. A hidden or empty status leaves nothing to announce
+    // and keeps the last announcement, so it stays silent if it comes back unchanged.
+    NSString *statusText = (statusIdx >= 0) ? decodedLabels[(NSUInteger)statusIdx] : @"";
+    BOOL hasStatus = statusText.length > 0U;
+    ctx.axStatusCurrentId = hasStatus ? flatEls[(NSUInteger)statusIdx].packedId : 0ULL;
+    ctx.axStatusCurrentText = hasStatus ? statusText : nil;
+    nb_ax_announce_current_status(ctx);
     if (structureChanged) {
       nb_ax_post_or_defer_notification(
           ctx, ctx.metalView, NSAccessibilityLayoutChangedNotification);

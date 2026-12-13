@@ -24,6 +24,7 @@
 
 IRawElementProviderFragmentRoot *nb_win_uia_test_root(NbWinWindowContext *win);
 int32_t nb_win_uia_test_notification_count(NbWinWindowContext *win);
+void nb_win_uia_on_live_sizing_end(NbWinWindowContext *win);
 
 namespace {
 
@@ -1237,7 +1238,273 @@ void test_uia_v3(int64_t app) {
   drain(app);
 }
 
-// --- (7) silent pump: 0 ticks, real sleeping, cross-thread wake --------------------------------
+void check_uia_v4_validation(int64_t w, uint32_t rev, const AxNodeSpec &owner) {
+  constexpr uint16_t versions[] = {NB_AX_VERSION, NB_AX_VERSION_V2, NB_AX_VERSION_V3};
+  constexpr uint32_t roles[] = {NB_AX_ROLE_TOOLTIP, NB_AX_ROLE_STATUS, NB_AX_ROLE_MODAL_DIALOG};
+  constexpr uint32_t flags[] = {
+      NB_AX_NODE_FLAG_FOCUSED, NB_AX_NODE_FLAG_PRESS, NB_AX_NODE_FLAG_SETTABLE, NB_AX_NODE_FLAG_FOCUSABLE,
+      NB_AX_NODE_FLAG_CHECKED, NB_AX_NODE_FLAG_SELECTED, NB_AX_NODE_FLAG_EXPANDED, NB_AX_NODE_FLAG_ACTIVE,
+  };
+  const auto rejects_v4 = [&](const std::vector<AxNodeSpec> &nodes, int32_t focused_idx = -1) {
+    CHECK(publish(w, build_ax(rev, focused_idx, nodes, NB_AX_VERSION_V4)) == 0);
+  };
+
+  // The committed owner has a one-unit value, so all three nonempty value modes
+  // have valid backing data even when the candidate changes its role.
+  const uint16_t value[] = {'x'};
+  CHECK(nb_host_window_ax_stage_value_chunk(w, rev, owner.pk, 0, value, 1, 1) == 1);
+  for (const uint32_t role : roles) {
+    AxNodeSpec node = owner;
+    node.role = role;
+    node.row_index = -1;
+    node.vmode = NB_AX_VALUE_MODE_EMPTY;
+    for (const uint16_t version : versions) {
+      CHECK(publish(w, build_ax(rev, -1, {node}, version)) == 0);
+    }
+    for (const uint32_t flag : flags) {
+      node.flags = NB_AX_NODE_FLAG_ENABLED | flag;
+      rejects_v4({node}, flag == NB_AX_NODE_FLAG_FOCUSED ? 0 : -1);
+    }
+    node.flags = NB_AX_NODE_FLAG_ENABLED;
+    node.total_cu = 1;
+    for (const uint32_t mode : {NB_AX_VALUE_MODE_INLINE, NB_AX_VALUE_MODE_UNCHANGED, NB_AX_VALUE_MODE_EXTERNAL}) {
+      node.vmode = mode;
+      rejects_v4({node});
+    }
+  }
+  AxNodeSpec unknown = owner;
+  unknown.role = 24U;
+  unknown.vmode = NB_AX_VALUE_MODE_EMPTY;
+  rejects_v4({unknown});
+
+  AxNodeSpec tooltip = {0x70, -1, NB_AX_ROLE_TOOLTIP, 0, 0, 80, 24, 0, u"Tip", u"", 0, 0, 1};
+  rejects_v4({tooltip, owner});
+  rejects_v4({owner, tooltip});
+  tooltip.row_index = 0;
+  for (const uint32_t role : roles) {
+    AxNodeSpec invalid_owner = tooltip;
+    invalid_owner.pk = owner.pk;
+    invalid_owner.role = role;
+    invalid_owner.row_index = -1;
+    rejects_v4({invalid_owner, tooltip});
+  }
+}
+
+// --- (7) NBAX v4 overlay providers and live region notifications -------------------------------
+void test_uia_v4(int64_t app) {
+  constexpr uint32_t caps = NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3 | NB_SHELLCAP_NBAX_V4;
+  CHECK((nb_host_shell_caps(app) & caps) == caps);
+  uint32_t versions[NB_PROTO_VERSION_COUNT] = {};
+  CHECK(nb_host_protocol_versions(versions) == 1 && versions[4] == 1U);
+  const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
+  CHECK(w != 0);
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+
+  constexpr uint32_t enabled = NB_AX_NODE_FLAG_ENABLED;
+  const AxNodeSpec owner = {0x61, -1, 3U, 0, 0, 80, 24, enabled, u"Field", u"x", NB_AX_VALUE_MODE_INLINE, 0};
+  const AxNodeSpec legacy_dialog = {0x62, -1, 10U, 0, 24, 80, 24, enabled, u"Dialog", u"", 0, 0};
+  const AxNodeSpec modal = {0x63, -1, NB_AX_ROLE_MODAL_DIALOG, 0, 48, 80, 24, enabled, u"Modal", u"", 0, 0};
+  const AxNodeSpec tooltip = {0x100000064ULL, -1, NB_AX_ROLE_TOOLTIP, 0, 72, 80, 24, enabled, u"Hint", u"", 0, 0, 0};
+  const AxNodeSpec status = {0x65, -1, NB_AX_ROLE_STATUS, 0, 96, 80, 24, enabled, u"Saved", u"", 0, 0};
+  auto *root = nb_win_uia_test_root(ctx(w));
+  CHECK(root != nullptr);
+  auto *root_fragment = uia_interface<IRawElementProviderFragment>(root);
+  uint32_t rev = 0;
+  const auto notifications = [&] { return nb_win_uia_test_notification_count(ctx(w)); };
+  // The counter includes structure, state and focus events as well as live region events.
+  const auto commit = [&](const std::vector<AxNodeSpec> &nodes, int32_t structure_events, int32_t live_events = 0) {
+    const int32_t before = notifications();
+    CHECK(publish(w, build_ax(++rev, -1, nodes, NB_AX_VERSION_V4)) == 1);
+    CHECK(notifications() - before == structure_events + live_events);
+    IRawElementProviderFragment *focus = nullptr;
+    CHECK(root->GetFocus(&focus) == S_OK && focus == nullptr);
+  };
+
+  commit({owner, legacy_dialog}, 1);
+  const int32_t before_rejections = notifications();
+  check_uia_v4_validation(w, rev + 1, owner);
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  CHECK(notifications() == before_rejections);
+  auto *owner_fragment = uia_navigate(root_fragment, NavigateDirection_FirstChild);
+  CHECK(owner_fragment != nullptr);
+  check_uia_packed_id(owner_fragment, owner.pk);
+  auto *legacy_fragment = uia_navigate(owner_fragment, NavigateDirection_NextSibling);
+  CHECK(legacy_fragment != nullptr);
+  check_uia_packed_id(legacy_fragment, legacy_dialog.pk);
+  CHECK(uia_navigate(legacy_fragment, NavigateDirection_NextSibling) == nullptr);
+  auto *owner_provider = uia_interface<IRawElementProviderSimple>(owner_fragment);
+  auto *legacy_provider = uia_interface<IRawElementProviderSimple>(legacy_fragment);
+  auto *owner_value = uia_pattern<IValueProvider>(owner_provider, UIA_ValuePatternId);
+  BSTR text = nullptr;
+  CHECK(owner_value->get_Value(&text) == S_OK && text != nullptr && std::wstring(text) == L"x");
+  SysFreeString(text);
+  owner_value->Release();
+
+  std::vector<AxNodeSpec> nodes = {owner, legacy_dialog, modal, tooltip};
+  commit(nodes, 1);
+  auto *modal_fragment = uia_navigate(legacy_fragment, NavigateDirection_NextSibling);
+  CHECK(modal_fragment != nullptr);
+  auto *tooltip_fragment = uia_navigate(modal_fragment, NavigateDirection_NextSibling);
+  CHECK(tooltip_fragment != nullptr);
+  auto *modal_provider = uia_interface<IRawElementProviderSimple>(modal_fragment);
+  auto *tooltip_provider = uia_interface<IRawElementProviderSimple>(tooltip_fragment);
+  check_uia_control_type(modal_provider, UIA_PaneControlTypeId);
+  check_uia_control_type(tooltip_provider, UIA_ToolTipControlTypeId);
+  const auto check_text = [](IRawElementProviderSimple *provider, PROPERTYID id, const wchar_t *expected) {
+    VARIANT value{};
+    CHECK(provider->GetPropertyValue(id, &value) == S_OK);
+    if (expected) {
+      CHECK(value.vt == VT_BSTR && value.bstrVal != nullptr &&
+            std::wstring(value.bstrVal, SysStringLen(value.bstrVal)) == expected);
+    } else {
+      CHECK(value.vt == VT_EMPTY);
+    }
+    CHECK(VariantClear(&value) == S_OK);
+  };
+  check_text(tooltip_provider, UIA_NamePropertyId, L"Hint");
+  VARIANT is_dialog{};
+  CHECK(modal_provider->GetPropertyValue(UIA_IsDialogPropertyId, &is_dialog) == S_OK);
+  CHECK(is_dialog.vt == VT_BOOL && is_dialog.boolVal == VARIANT_TRUE);
+  CHECK(VariantClear(&is_dialog) == S_OK);
+  CHECK(legacy_provider->GetPropertyValue(UIA_IsDialogPropertyId, &is_dialog) == S_OK);
+  CHECK(is_dialog.vt == VT_EMPTY);
+  CHECK(VariantClear(&is_dialog) == S_OK);
+  const auto check_description = [&](bool linked) {
+    VARIANT described_by{};
+    CHECK(owner_provider->GetPropertyValue(UIA_DescribedByPropertyId, &described_by) == S_OK);
+    if (linked) {
+      CHECK(described_by.vt == (VT_UNKNOWN | VT_ARRAY));
+      check_uia_provider_array(described_by.parray, tooltip.pk);
+    } else {
+      CHECK(described_by.vt == VT_EMPTY);
+    }
+    CHECK(VariantClear(&described_by) == S_OK);
+    check_text(owner_provider, UIA_HelpTextPropertyId, linked ? L"Hint" : nullptr);
+  };
+  check_description(true);
+
+  AxNodeSpec duplicate_tip = tooltip;
+  duplicate_tip.pk++;
+  duplicate_tip.label = u"Second hint";
+  nodes.push_back(duplicate_tip);
+  commit(nodes, 1);
+  check_description(true);
+  nodes.pop_back();
+  commit(nodes, 1);
+  check_description(true);
+  nodes.pop_back();
+  commit(nodes, 1);
+  check_description(false);
+  nodes.push_back(tooltip);
+  commit(nodes, 1);
+  check_description(true);
+  nodes.back().row_index = -1;
+  commit(nodes, 0);
+  check_description(false);
+  check_text(tooltip_provider, UIA_NamePropertyId, L"Hint");
+
+  nodes.push_back(status);
+  commit(nodes, 1, 1);
+  commit(nodes, 0);
+  auto *status_fragment = uia_navigate(tooltip_fragment, NavigateDirection_NextSibling);
+  CHECK(status_fragment != nullptr);
+  auto *status_provider = uia_interface<IRawElementProviderSimple>(status_fragment);
+  check_uia_control_type(status_provider, UIA_StatusBarControlTypeId);
+  VARIANT live_setting{};
+  CHECK(status_provider->GetPropertyValue(UIA_LiveSettingPropertyId, &live_setting) == S_OK);
+  CHECK(live_setting.vt == VT_I4 && live_setting.lVal == Polite);
+  CHECK(VariantClear(&live_setting) == S_OK);
+
+  constexpr PATTERNID patterns[] = {UIA_InvokePatternId, UIA_TogglePatternId, UIA_ValuePatternId,
+                                    UIA_SelectionPatternId, UIA_SelectionItemPatternId, UIA_ExpandCollapsePatternId};
+  constexpr PROPERTYID focus_properties[] = {UIA_IsKeyboardFocusablePropertyId, UIA_HasKeyboardFocusPropertyId};
+  drain(app);
+  const int32_t before_actions = notifications();
+  for (auto *fragment : {tooltip_fragment, status_fragment, modal_fragment}) {
+    auto *provider = uia_interface<IRawElementProviderSimple>(fragment);
+    for (const PATTERNID id : patterns) {
+      IUnknown *pattern = nullptr;
+      CHECK(provider->GetPatternProvider(id, &pattern) == S_OK && pattern == nullptr);
+    }
+    for (const PROPERTYID id : focus_properties) {
+      VARIANT value{};
+      CHECK(provider->GetPropertyValue(id, &value) == S_OK);
+      CHECK(value.vt == VT_BOOL && value.boolVal == VARIANT_FALSE);
+      CHECK(VariantClear(&value) == S_OK);
+    }
+    CHECK(fragment->SetFocus() == static_cast<HRESULT>(0x80040204UL));
+    provider->Release();
+  }
+  CHECK(poll_all(app).empty());
+  CHECK(notifications() == before_actions);
+
+  for (size_t i = 2; i < nodes.size(); ++i) nodes[i].flags = 0;
+  commit(nodes, 0);
+  for (auto *provider : {tooltip_provider, status_provider, modal_provider}) {
+    VARIANT value{};
+    CHECK(provider->GetPropertyValue(UIA_IsEnabledPropertyId, &value) == S_OK);
+    CHECK(value.vt == VT_BOOL && value.boolVal == VARIANT_FALSE);
+    CHECK(VariantClear(&value) == S_OK);
+  }
+  const AxNodeSpec hidden_status = nodes.back();
+  nodes.pop_back();
+  commit(nodes, 1);
+  nodes.push_back(hidden_status);
+  commit(nodes, 1);
+  nodes.back().label = u"Updated";
+  commit(nodes, 0, 1);
+  nodes.back().pk++;
+  commit(nodes, 1, 1);
+  nodes.back().label.clear();
+  commit(nodes, 0);
+  nodes.back().label = u"Updated";
+  commit(nodes, 0);
+
+  AxNodeSpec duplicate_status = status;
+  duplicate_status.pk += 2;
+  duplicate_status.label = u"Second status";
+  nodes.push_back(duplicate_status);
+  commit(nodes, 1);
+  nodes.back().label = u"Changed second status";
+  commit(nodes, 0);
+  nodes.pop_back();
+  commit(nodes, 1);
+
+  ctx(w)->in_live_sizing = true;
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  nodes.back().label = u"Resizing";
+  commit(nodes, 0);
+  nodes.back().label = u"Resized";
+  commit(nodes, 0);
+  const int32_t before_sizing_end = notifications();
+  ctx(w)->in_live_sizing = false;
+  nb_win_uia_on_live_sizing_end(ctx(w));
+  CHECK(notifications() - before_sizing_end == 1);
+  commit(nodes, 0);
+
+  CHECK(nb_host_window_ax_is_active(w) == 1);
+  CHECK(nb_host_window_ax_check_inactivity(w, nb_host_now_ns() + 31000000000ULL) == 1);
+  CHECK(nb_host_window_ax_is_active(w) == 0);
+  CHECK(uia_navigate(root_fragment, NavigateDirection_FirstChild) == nullptr);
+  commit(nodes, 1);
+
+  status_provider->Release();
+  status_fragment->Release();
+  tooltip_provider->Release();
+  tooltip_fragment->Release();
+  modal_provider->Release();
+  modal_fragment->Release();
+  legacy_provider->Release();
+  legacy_fragment->Release();
+  owner_provider->Release();
+  owner_fragment->Release();
+  root_fragment->Release();
+  root->Release();
+  nb_host_window_destroy(w);
+  drain(app);
+}
+
+// --- (8) silent pump: 0 ticks, real sleeping, cross-thread wake --------------------------------
 void test_silent_pump(int64_t app) {
   const int64_t w = nb_win_test_create_logical_window(app, 400, 300, 1.0f);
   drain(app);
@@ -1293,6 +1560,7 @@ int main() {
   test_uia(app);
   test_uia_v2(app);
   test_uia_v3(app);
+  test_uia_v4(app);
   test_silent_pump(app);
   nb_host_app_destroy(app);
   std::printf("checks=%d\nWIN_SHELL_TSF_UIA_TEST_PASS\n", g_checks);

@@ -1,4 +1,4 @@
-// Windows x64 host (Lane B): on-demand UI Automation bridge for NBAX v1/v2/v3 snapshots.
+// Windows x64 host (Lane B): on-demand UI Automation bridge for NBAX v1/v2/v3/v4 snapshots.
 // WM_GETOBJECT -> IRawElementProviderFragmentRoot; strict NBAX validation into an immutable
 // snapshot; publish stages a candidate that is committed only once its frame is Accepted;
 // wrappers are bound to (window_gen, epoch, packed_id) and turn stale with
@@ -58,6 +58,8 @@ struct NbAxNode {
   std::vector<uint16_t> label;
   std::shared_ptr<const std::vector<uint16_t>> value;
   std::vector<int32_t> children;
+  // Index of the Tooltip whose relation names this node, or -1.
+  int32_t tooltip = -1;
 };
 
 struct NbAxSnapshot {
@@ -66,6 +68,7 @@ struct NbAxSnapshot {
   // What UIA reports as focused: the active option of the focused, expanded ComboBox's popup,
   // else focused_idx. Keyboard focus stays on the ComboBox.
   int32_t effective_focus_idx = -1;
+  int32_t status_idx = -1;
   std::vector<NbAxNode> nodes;
   std::vector<int32_t> roots;
   std::unordered_map<uint64_t, int32_t> index;
@@ -107,6 +110,11 @@ struct NbAxShared {
   // Committed snapshot before the first commit deferred by live sizing; diffed when sizing ends.
   bool pending_state_armed = false;
   NbSnapPtr pending_state_base;
+  // Last announced Status for this window. Kept while the Status is hidden and across AX
+  // invalidation so a reshown or republished toast is not announced twice; the label is
+  // bounded by NB_AX_MAX_LABEL_CU.
+  uint64_t last_status_pk = 0ULL;
+  std::vector<uint16_t> last_status_label;
   int32_t notifications_raised = 0;
 };
 
@@ -205,6 +213,11 @@ long nb_control_type(uint32_t role) {
     case NB_AX_ROLE_COMBO_BOX: return UIA_ComboBoxControlTypeId;
     case NB_AX_ROLE_LIST_BOX: return UIA_ListControlTypeId;
     case NB_AX_ROLE_LIST_OPTION: return UIA_ListItemControlTypeId;
+    case NB_AX_ROLE_TOOLTIP: return UIA_ToolTipControlTypeId;
+    // Core-AAM maps ARIA status to StatusBar with a polite LiveSetting.
+    case NB_AX_ROLE_STATUS: return UIA_StatusBarControlTypeId;
+    // Core-AAM maps ARIA dialog to Pane with IsDialog; only role 23 asserts IsDialog.
+    case NB_AX_ROLE_MODAL_DIALOG: return UIA_PaneControlTypeId;
     default: return UIA_GroupControlTypeId;
   }
 }
@@ -256,8 +269,8 @@ int32_t nb_selection_container_of(const NbAxSnapshot &snap, int32_t idx) {
   return g;
 }
 
-// Every v2/v3 role (11..20) states focusability and enablement through its own bits, including
-// TabPanel, which has no choice pattern.
+// Every v2..v4 role (11..23) states focusability and enablement through its own bits, including
+// TabPanel, which has no choice pattern. Roles 21..23 never carry FOCUSABLE.
 bool nb_uses_focusable_bit(uint32_t role) { return role > NB_AX_ROLE_MAX_V1; }
 
 // TabPanel and ListBox reuse row_index as the index of their selected Tab / expanded ComboBox.
@@ -420,6 +433,31 @@ class NbUiaProvider final : public IRawElementProviderSimple,
         break;
       case UIA_ControllerForPropertyId:
         if (n.role == NB_AX_ROLE_TAB || n.role == NB_AX_ROLE_COMBO_BOX) return ControllerFor(*snap, pRetVal);
+        break;
+      // The owner of a Tooltip is described by it; both clear once the Tooltip or its relation goes.
+      case UIA_DescribedByPropertyId:
+        if (n.tooltip >= 0) {
+          SAFEARRAY *sa = nullptr;
+          const HRESULT ahr = ProviderArray({snap->nodes[static_cast<size_t>(n.tooltip)].packed_id}, &sa);
+          if (FAILED(ahr)) return ahr;
+          pRetVal->vt = VT_UNKNOWN | VT_ARRAY;
+          pRetVal->parray = sa;
+        }
+        break;
+      case UIA_HelpTextPropertyId:
+        if (n.tooltip >= 0) {
+          const NbAxNode &tip = snap->nodes[static_cast<size_t>(n.tooltip)];
+          SetBstr(pRetVal, reinterpret_cast<const wchar_t *>(tip.label.data()), static_cast<UINT>(tip.label.size()));
+        }
+        break;
+      case UIA_LiveSettingPropertyId:
+        if (n.role == NB_AX_ROLE_STATUS) {
+          pRetVal->vt = VT_I4;
+          pRetVal->lVal = Polite;
+        }
+        break;
+      case UIA_IsDialogPropertyId:
+        if (n.role == NB_AX_ROLE_MODAL_DIALOG) SetBool(pRetVal, true);
         break;
       default:
         break;
@@ -853,7 +891,20 @@ struct NbNotify {
   bool structure = false;
   std::vector<NbStateChange> states;
   std::vector<NbValueChange> values;
+  // Status to announce through LiveRegionChanged, or 0.
+  uint64_t status_pk = 0ULL;
 };
+
+// Announce the committed Status when its packed ID or label differs from the last one announced
+// for this window. A missing or truncated label preserves the last announcement.
+void nb_take_status_locked(NbAxShared *sh, NbNotify *out) {
+  if (!sh->committed || sh->committed->status_idx < 0) return;
+  const NbAxNode &s = sh->committed->nodes[static_cast<size_t>(sh->committed->status_idx)];
+  if (s.label.empty() || (s.packed_id == sh->last_status_pk && s.label == sh->last_status_label)) return;
+  sh->last_status_pk = s.packed_id;
+  sh->last_status_label = s.label;
+  out->status_pk = s.packed_id;
+}
 
 bool nb_same_value(const std::shared_ptr<const std::vector<uint16_t>> &a,
                    const std::shared_ptr<const std::vector<uint16_t>> &b) {
@@ -939,6 +990,7 @@ void nb_commit_locked(NbAxShared *sh, NbNotify *out) {
   out->focus = focus;
   out->structure = structure;
   nb_diff_states(prev.get(), *next, out);
+  nb_take_status_locked(sh, out);
 }
 
 BSTR nb_value_bstr(const std::shared_ptr<const std::vector<uint16_t>> &v) {
@@ -947,14 +999,14 @@ BSTR nb_value_bstr(const std::shared_ptr<const std::vector<uint16_t>> &v) {
 }
 
 void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const NbNotify &n) {
-  if (!n.focus && !n.structure && n.states.empty() && n.values.empty()) return;
+  if (!n.focus && !n.structure && n.states.empty() && n.values.empty() && n.status_pk == 0ULL) return;
   HWND hwnd = nullptr;
   uint64_t focus_pk = 0ULL;
   uint32_t epoch = 0U;
   {
     NbWinSrwWriteGuard g(&sh->lock);
-    sh->notifications_raised +=
-        (n.focus ? 1 : 0) + (n.structure ? 1 : 0) + static_cast<int32_t>(n.states.size() + n.values.size());
+    sh->notifications_raised += (n.focus ? 1 : 0) + (n.structure ? 1 : 0) + (n.status_pk != 0ULL ? 1 : 0) +
+                                static_cast<int32_t>(n.states.size() + n.values.size());
     hwnd = sh->hwnd;
     epoch = sh->epoch;
     if (sh->committed && sh->committed->effective_focus_idx >= 0) {
@@ -1008,6 +1060,11 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
     (void)VariantClear(&after);
     p->Release();
   }
+  if (n.status_pk != 0ULL) {
+    NbUiaProvider *p = new NbUiaProvider(sh, epoch, n.status_pk);
+    (void)UiaRaiseAutomationEvent(static_cast<IRawElementProviderSimple *>(p), UIA_LiveRegionChangedEventId);
+    p->Release();
+  }
   if (n.focus && focus_pk != 0ULL) {
     NbUiaProvider *p = new NbUiaProvider(sh, epoch, focus_pk);
     (void)UiaRaiseAutomationEvent(static_cast<IRawElementProviderSimple *>(p), UIA_AutomationFocusChangedEventId);
@@ -1030,7 +1087,7 @@ int32_t nb_effective_focus(const NbAxSnapshot &snap) {
   return focused;
 }
 
-// Full NBAX v1/v2/v3 validation before any live state mutation. Returns nullptr on reject.
+// Full NBAX v1..v4 validation before any live state mutation. Returns nullptr on reject.
 NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
   if (bytes == nullptr || byte_len < static_cast<int32_t>(NB_AX_HEADER_BYTES) ||
       byte_len > static_cast<int32_t>(NB_AX_MAX_TOTAL_BYTES)) {
@@ -1077,6 +1134,13 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
                               target ? target->flags : 0U)) {
       return nullptr;
     }
+    // One Tooltip per owner and one current Status per window: like every host decoder, keep
+    // the first and leave later duplicates as plain, unrelated nodes.
+    if (rec.role == NB_AX_ROLE_TOOLTIP && rec.row_index >= 0) {
+      NbAxNode &owner = snap->nodes[static_cast<size_t>(rec.row_index)];
+      if (owner.tooltip < 0) owner.tooltip = static_cast<int32_t>(i);
+    }
+    if (rec.role == NB_AX_ROLE_STATUS && snap->status_idx < 0) snap->status_idx = static_cast<int32_t>(i);
     if (!std::isfinite(rec.x) || !std::isfinite(rec.y) || !std::isfinite(rec.w) || !std::isfinite(rec.h) ||
         rec.w < 0.0f || rec.h < 0.0f) {
       return nullptr;
@@ -1203,6 +1267,8 @@ void nb_win_uia_on_live_sizing_end(NbWinWindowContext *win) {
     }
     sh->pending_state_armed = false;
     sh->pending_state_base.reset();
+    // Commits deferred by live sizing announce only the Status that is current when it ends.
+    nb_take_status_locked(sh, &n);
   }
   nb_raise(win->uia->shared, win->uia->root, n);
 }

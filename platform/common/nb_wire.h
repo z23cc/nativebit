@@ -54,6 +54,7 @@
 #define NB_SHELLCAP_RELIABLE_AX_DETECTION (1U << 10)
 #define NB_SHELLCAP_NBAX_V2 (1U << 11)
 #define NB_SHELLCAP_NBAX_V3 (1U << 12)
+#define NB_SHELLCAP_NBAX_V4 (1U << 13)
 
 // Modifier bitmask matching `engine/events.mbt`
 #define NB_MOD_SHIFT (1U << 0)
@@ -232,11 +233,12 @@ typedef struct {
 } NbDispatchEntry;
 
 // NBAX shares the 32B header and 72B record across versions. The legacy
-// six-field handshake always reports NB_AX_VERSION, even on a v2 host.
+// six-field handshake always reports NB_AX_VERSION, even on newer hosts.
 #define NB_AX_MAGIC 0x5841424EU
 #define NB_AX_VERSION 1U
 #define NB_AX_VERSION_V2 2U
 #define NB_AX_VERSION_V3 3U
+#define NB_AX_VERSION_V4 4U
 #define NB_AX_ROLE_MAX_V1 10U
 #define NB_AX_ROLE_CHECK_BOX 11U
 #define NB_AX_ROLE_RADIO_GROUP 12U
@@ -250,6 +252,10 @@ typedef struct {
 #define NB_AX_ROLE_LIST_BOX 19U
 #define NB_AX_ROLE_LIST_OPTION 20U
 #define NB_AX_ROLE_MAX_V3 20U
+#define NB_AX_ROLE_TOOLTIP 21U
+#define NB_AX_ROLE_STATUS 22U
+#define NB_AX_ROLE_MODAL_DIALOG 23U
+#define NB_AX_ROLE_MAX_V4 23U
 #define NB_AX_HEADER_BYTES 32U
 #define NB_AX_RECORD_BYTES 72U
 #define NB_AX_MAX_NODES 174761U
@@ -275,6 +281,7 @@ typedef struct {
 #define NB_AX_NODE_MASK_V1 0x3FU
 #define NB_AX_NODE_MASK_V2 0x27FU
 #define NB_AX_NODE_MASK_V3 0x7FFU
+#define NB_AX_NODE_MASK_V4 0x7FFU
 #define NB_AX_VALUE_MODE_EMPTY 0U
 #define NB_AX_VALUE_MODE_INLINE 1U
 #define NB_AX_VALUE_MODE_UNCHANGED 2U

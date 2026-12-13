@@ -137,7 +137,7 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 把可复用交互放在现有 `base` 与 `element`，默认样式读取 [Theme](../base/theme.mbt)。已有输入、焦点、快捷键、菜单、列表和检查器优先复用。应用持有受控值，组件只发消息。样式、业务值、交互状态分离。禁用态应统一阻止指针、键盘和辅助动作。
 
-[NBAX v1](../element/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。复选、单选和开关的专用角色及状态从 v2 开始引入。标签页与下拉选择从 v3 开始支持。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
+[NBAX v1](../element/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。v2 增加复选、单选和开关，v3 增加标签页与下拉选择，v4 增加模态对话框、提示关联与状态播报。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
 
 | 批次 | 范围 | 退出依据 |
 |---|---|---|
@@ -169,7 +169,7 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 
 ### 5.1B2 受控选择组件
 
-[组件实现](../base/checkable.mbt)沿用 `view(state) -> Element[Msg]`。应用持有勾选值和选中键，在 `update` 中处理消息。5.1B2 的 Gallery 启用 NBAX v2，5.1B3 起统一启用包含这些角色的 v3。Counter 保持 v1。
+[组件实现](../base/checkable.mbt)沿用 `view(state) -> Element[Msg]`。应用持有勾选值和选中键，在 `update` 中处理消息。Gallery 在 5.1B2 启用 NBAX v2，在 5.1B3 升到 v3，在 5.1B4 升到 v4。Counter 保持 v1。
 
 - `@base.checkbox` 与 `@base.toggle_switch` 接收标签、布尔值、消息、主题和稳定键。可点击整行，Space 在聚焦时激活，Enter 留给上层快捷键。禁用时仍显示当前值，阻止点击、聚焦和辅助操作。装饰与行内文字从辅助树隐藏，控件本身提供名称。
 - `@base.radio_group` 接收组名、选项数组、选中键、主题和组键。通过 `@base.RadioOption::new` 提供非零且唯一的稳定键、标签和选中消息。再次选择同一项也会发送消息，应用应将选中键设为该项。单项及整组都支持 `disabled=true`。
@@ -200,7 +200,23 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 
 `Expand`（4）和 `Collapse`（5）表达目标状态。同一快照上连续展开两次仍保持展开。宿主基于已接受的树发出通知。macOS 比较容器实际报告的子项身份，Windows 将辅助焦点投影到活动选项并独立报告值变化，[Web](../platform/web/WEB_ABI.md#4-nbax-versions-and-aria-mirror) 用 `aria-controls`、`aria-labelledby` 和 `aria-activedescendant` 关联节点。镜像去重同步比较已提交的聚焦能力。
 
-**5.1B4 下一批**将复用浮层推进 Dialog、Tooltip 和 Toast，分别验收模态焦点与恢复、提示和触发器的关联、通知播报。各自的辅助语义和宿主证据单独记录。
+### 5.1B4 对话框、提示与通知
+
+[浮层组件](../base/overlays.mbt)返回 `OverlayEntry`，使用独立的稳定键。应用把它们交给常驻的根 `@element.layer_stack`。在 [Gallery](../examples/gallery_app/gallery.mbt) 的标签栏按 End 进入 Layers。
+
+- `@base.dialog` 接收标题、内容和关闭消息。应用提供可聚焦的按钮并控制浮层的增删。打开后背景立即停止接收键盘输入，布局完成后焦点移入弹窗。Tab 和 Shift+Tab 在弹窗内循环。Enter 作用于聚焦按钮。Esc 和外部点击发出关闭消息，可用 `dismiss_on_outside=false` 关闭外部点击行为。移除弹窗后焦点回到打开它的控件。示例中 Cancel 先获焦，只有 Save 会保存并显示 Changes saved。
+- `@base.tooltip` 的 `anchor_key` 指向触发器。声明提示后，[运行时](../element/tooltip.mbt)按悬停和焦点决定显隐，悬停优先，每次只显示一个。Esc 单独抑制当前提示，直到该触发器同时失去悬停和焦点。提示不参与键盘遍历。
+- `@base.toast` 在右下角显示状态文本，应用决定何时撤下。Show toast 反复使用相同文案，每次换键以请求再次播报。Dismiss toast 清除通知。通知不获取焦点，也不启动定时器。
+
+桌面 `run` 和 Web 的 `WebDriver::new` 传入 `nbax_v4=true`，同时启用多个版本时以最高版本为准。桌面保留六项基线握手，在建窗前检查 v2、v3 和 v4 能力位。Web 的 `driver.protocol_version(4)` 返回 4，初始化要求 `1 << 11`、`1 << 12`、`1 << 13` 三位齐全。缺位时返回 4，保留原会话。运行中出现未协商的 v4 角色时停止发布快照，Web 返回 -4，诊断见 [Web ABI](../platform/web/WEB_ABI.md#4-nbax-versions-and-aria-mirror)。
+
+| 编号 | 角色 | macOS | Windows UIA | Web |
+|---|---|---|---|---|
+| 21 | Tooltip | 触发器的 AXHelp | ToolTip，触发器的 DescribedBy 和 HelpText | tooltip，触发器的 aria-describedby |
+| 22 | Status | AnnouncementRequested，优先级 Medium | StatusBar，Polite 和 LiveRegionChanged | 常驻的 status 实时区域，polite 和 atomic |
+| 23 | ModalDialog | AXGroup / AXDialog，AXModal | Pane，IsDialog | dialog，aria-modal=true |
+
+[NBAX v4](../platform/common/nb_ax_wire.h) 沿用 32 字节头、72 字节节点和 v3 掩码。新角色仅允许标志 0 或 1，名称放在 label，交互由子控件或触发器承担。原角色 10 的语义保持不变。Tooltip 的 `row_index` 取 -1 或指向同一快照中更早的角色 1–20，截断丢失目标时回写 -1。每个触发器取首个提示，每个窗口取首个 Status。只有已接受的非空状态与最近一次实际播报的节点 ID 或文本不同时才发出通知。隐藏、空文本和拒绝的帧均保留上次播报记录。桌面实时缩放结束时仅处理最新已提交状态。
 
 ## 6. 真实应用验证
 
@@ -381,3 +397,23 @@ Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，
 | 工作台 | 2,869,088 B | 548,433 B | 195,491 B |
 
 外部项目沿用 5.1A 的九文件口径。工作台 13 条桌面脚本和 Web 回归均通过。预览器 96,978 B、484 个定义函数、零导入，定义函数已达上限。Windows 模板在 macOS 上通过 MoonBit 检查，[UIA 桥测试](../platform/windows/native/tests/test_win_shell_tsf_uia.cpp)通过 Zig x64 交叉编译和链接。仍需 Windows MSVC 构建与执行、真实读屏器和中文输入法验收。
+
+5.1B3 合入 `71e0c62` 后，Windows 的 MSVC 测试编译报告协议版本号窄化。补丁 `b6ade5e` 让测试数组使用与包头一致的 `uint16_t`，保留严格告警和全部断言。[远端 check](https://github.com/z23cc/nativebit/actions/runs/49075543283) 七项通过，包括 Windows MSVC 和 WARP。
+
+### 5.1B4 浮层与辅助技术验收
+
+基于 `b6ade5e` 的本地工作区，macOS arm64，moon 0.1.20261207。
+
+- 七个共享包的 Debug 和 Release 结果一致。Wasm、Wasm-GC、JS 各 304 项通过，native 通过 287 项，运行器不支持 17 项 panic 用例。其中 12 项在 [v4 编码测试](../element/p51b4_nbax_v4_packet_test.mbt)中。[ABI 校验](../scripts/check_wire_abi_parity.py)核对 94 个常量、9 个结构体大小和 15 个字段偏移。
+- [浮层测试](../base/p51b4_overlays_test.mbt) 12 项、[运行时测试](../element/p51b4_runtime_test.mbt) 4 项、[Gallery 回放](../examples/gallery_app/gallery_wbtest.mbt) 16 项。覆盖同批打开再关闭、组字期间切换焦点和丢弃旧会话输入、双触发器分别按 Esc、按住按钮再移焦后释放，以及辅助操作打开弹窗时恢复到实际触发器。
+- macOS 共享层 82 项、原生宿主 27 项、[AX 桥](../platform/macos/native/tests/test_ax_bridge.m) 36 项通过。独立生成 Gallery，在 960×720 和 320×480 的 AppKit / Metal 真窗核对已接受帧、AXHelp、弹窗焦点循环、取消与保存、重复通知和关窗清理。两次运行均收到 3 次播报请求。缩放时替换或撤回通知由桥接测试覆盖。
+- 交叉链接 `71e0c62` 的 macOS 宿主和 v4 Gallery，建窗前返回 `ProtocolMismatch("NBAX", 4, 3)`。旧 Counter 链接新宿主，探针返回 `NATIVEBIT_PROBE_OK count=1`。
+- WebKit 和 Chromium 均通过[独立项目回放](../bench/web/verify_gallery.mjs)，包含 v1 Counter、v2 选择控件、v2 下启动 Gallery 的拒绝、v3 下进入 Layers 的拒绝、v4 正常交互和缺少 v4 能力时保留原会话。DOM 聚焦 Cancel 后，用 Tab、Shift+Tab、Esc 和 Enter 检查按钮切换、弹窗关闭和焦点恢复。独立 CLI 通过 14 项，本机跳过 Windows WARP 1 项。源码包校验、只读解包和离线复建通过 4 项。
+
+| 项目 | macOS Release strip | Web 原始 | Web gzip |
+|---|---:|---:|---:|
+| Counter | 1,419,320 B | 478,718 B | 172,814 B |
+| Gallery | 1,537,672 B | 521,659 B | 190,108 B |
+| 工作台 | 2,906,304 B | 555,964 B | 197,902 B |
+
+外部项目沿用 5.1A 的九文件口径。工作台 13 条桌面脚本和 Web 回归均通过。预览器 96,978 B、484 个定义函数、零导入，定义函数已达上限。Windows 两个模板通过 MoonBit 检查，[UIA 桥测试](../platform/windows/native/tests/test_win_shell_tsf_uia.cpp)通过 Zig x64 交叉编译和链接。5.1B4 仍需在 Windows 上编译并执行 MSVC 测试，人工核对 VoiceOver、Narrator、浏览器读屏和真实中文输入法。

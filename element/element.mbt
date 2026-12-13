@@ -298,7 +298,8 @@ pub fn[Msg] surface(
 
 ///|
 /// Declare explicit accessibility role and optional label (`docs/phase3-spec.md` §4.1.1).
-/// In NBAX v3, owner_key links a panel or popup to its tab or trigger.
+/// owner_key links panels, popups and tooltips to their tab or trigger.
+/// Tooltip, Status and ModalDialog are passive. Put actions on their controls.
 /// A non-editable combo box exposes the current selection via value.
 pub fn[Msg] Element::ax(
   self : Element[Msg],
@@ -1490,8 +1491,15 @@ fn[Msg] lower_node(
 ) -> Int32 {
   el.seal()
   let mut flags = el.control_flags
+  let role = el.ax_role_flags & 0xFFFFU
+  let passive = role == ax_role_tooltip ||
+    role == ax_role_status ||
+    role == ax_role_modal_dialog
+  if passive {
+    flags = flags & (@engine.ctrl_focusable | @engine.ctrl_text_input).lnot()
+  }
   let (scope, slot) = match el.action {
-    Some(act) => {
+    Some(act) if !passive => {
       // Any action-bearing node without click/text_input (e.g. scroll, keymap, dismiss, AD)
       // sets ctrl_scroll_only so it never swallows pointer clicks or hover behind it.
       if act.click is None && act.text_input is None {
@@ -1501,7 +1509,7 @@ fn[Msg] lower_node(
       entries.push(act)
       (0, s)
     }
-    None => (-1, -1)
+    _ => (-1, -1)
   }
   let idx = match el.kind {
     Box(kids) => {
@@ -1679,8 +1687,7 @@ fn[Msg] lower_node(
   }
   // A ComboBox changes its Esc/Tab bindings as it opens and closes. Resolve
   // these from the live control at L2.5, never twice against the frozen map.
-  if !el.keymap_bindings.is_empty() &&
-    (el.ax_role_flags & 0xFFFFU) != ax_role_combo_box {
+  if !passive && !el.keymap_bindings.is_empty() && role != ax_role_combo_box {
     arena.set_keymap_bindings(idx, el.keymap_bindings)
   }
   if el.ax_role_flags != 0U || !el.ax_label.is_empty() {

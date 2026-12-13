@@ -188,13 +188,14 @@ pub struct WebAxBridge {
 }
 
 ///|
-/// Publishes NBAX packets at v3 when `nbax_v3` is set, else v2 when `nbax_v2` is set,
-/// else v1.
+/// Publishes NBAX packets at the highest opted-in version (`nbax_v4`, `nbax_v3`,
+/// `nbax_v2`), else v1.
 pub fn WebAxBridge::new(
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
+  nbax_v4~ : Bool = false,
 ) -> WebAxBridge {
-  let version = if nbax_v3 { 3 } else if nbax_v2 { 2 } else { 1 }
+  let version = nbax_version(nbax_v2, nbax_v3, nbax_v4)
   {
     last_snapshot: None,
     last_focusable: [],
@@ -227,6 +228,7 @@ pub fn[State, Msg] WebAxBridge::publish_accepted(
     snap,
     nbax_v2=self.version == 2,
     nbax_v3=self.version == 3,
+    nbax_v4=self.version == 4,
   )
   for (packed_id, value) in pkt.external_values {
     host_ax_stage_value(

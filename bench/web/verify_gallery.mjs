@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { chromium, webkit } from "playwright";
 
 const url = process.argv[2];
-assert(url, "usage: node bench/web/verify_gallery.mjs <url> [--expect-rejection]");
-const expectRejection = process.argv[3] === "--expect-rejection";
+assert(url, "usage: node bench/web/verify_gallery.mjs <url> [--expect-rejection | --expect-v4-rejection]");
+const rejection = process.argv[3];
 const screenshots = process.env.GALLERY_SCREENSHOTS;
 if (screenshots) await mkdir(screenshots, { recursive: true });
 
@@ -19,14 +19,38 @@ async function verifyRejection(page) {
   assert.equal(await page.locator("#mirror").evaluate(node => node.childNodes.length), 0);
 }
 
-async function pointerClick(page, target) {
+async function verifyV4Rejection(page) {
+  assert((await page.goto(url))?.ok(), "Gallery page did not load");
+  await page.waitForFunction(() => window.__nbWebHost?.acceptedFrames > 0);
+  const mirror = page.locator("#mirror");
+  await assertTabPanel(mirror, "Basics");
+  assert.equal(await page.evaluate(() => window.__nbWebHost.exports.nb_wb_protocol_version(4)), 3);
+  await pointerClick(page, mirror.getByRole("tab", { name: "Layers", exact: true }));
+  await assertSettled(page);
+  await assertTabPanel(mirror, "Layers");
+  const review = mirror.getByRole("button", { name: "Review changes", exact: true });
+  const [error] = await Promise.all([
+    page.waitForEvent("pageerror"),
+    pointerClick(page, review),
+  ]);
+  assert.equal(error.message, "NBAX v4 roles used without nbax_v4 opt-in");
+  assert.equal(await page.evaluate(() => Object.hasOwn(window, "__nbWebHost")), false);
+  assert.equal(await mirror.evaluate(node => node.childNodes.length), 0);
+}
+
+async function canvasPoint(page, target) {
   const box = await target.boundingBox();
   assert(box?.width > 0 && box.height > 0, "missing canvas hit target");
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const onCanvas = await page.evaluate(({ x, y }) =>
     document.elementFromPoint(x, y) === document.querySelector("#app"), point);
   assert(onCanvas, "pointer must hit the canvas");
-  await page.mouse.click(point.x, point.y);
+  return point;
+}
+
+async function pointerClick(page, target) {
+  const { x, y } = await canvasPoint(page, target);
+  await page.mouse.click(x, y);
 }
 
 async function assertSettled(page) {
@@ -101,7 +125,7 @@ async function assertAriaReference(source, attribute, target) {
 
 async function assertTabPanel(mirror, selected) {
   const tabs = mirror.getByRole("tablist", { name: "Sections", exact: true });
-  const labels = ["Basics", "Choices", "History", "Schedule"];
+  const labels = ["Basics", "Choices", "History", "Schedule", "Layers"];
   assert.deepEqual(await tabs.locator(":scope > [role=tab]").evaluateAll(nodes =>
     nodes.map(node => node.getAttribute("aria-label"))), labels);
   assert.equal(await mirror.getByRole("tabpanel").count(), 1);
@@ -394,13 +418,15 @@ async function verifySchedule(page, shot) {
   await assertSettled(page);
   await shot("schedule-wide");
 
-  const rejected = await page.evaluate(() => {
-    const host = window.__nbWebHost;
-    const result = host.exports.nb_wb_init(800, 600, 1, 2, 2048);
-    return { result, sameHandle: window.__nbWebHost === host };
-  });
-  assert.deepEqual(rejected, { result: 4, sameHandle: true });
-  await checkCombo("Tokyo");
+  for (const caps of [1 << 11, (1 << 11) | (1 << 12)]) {
+    const rejected = await page.evaluate(caps => {
+      const host = window.__nbWebHost;
+      const result = host.exports.nb_wb_init(800, 600, 1, 2, caps);
+      return { result, sameHandle: window.__nbWebHost === host };
+    }, caps);
+    assert.deepEqual(rejected, { result: 4, sameHandle: true });
+    await checkCombo("Tokyo");
+  }
   await axClicks(combo, 1);
   await checkCombo("Tokyo", "Tokyo");
   await axClicks(option("Sydney"), 1);
@@ -440,6 +466,176 @@ async function verifySchedule(page, shot) {
   await shot("schedule-small");
 }
 
+async function verifyLayers(page, viewport, shot) {
+  await page.setViewportSize(viewport);
+  assert((await page.goto(url))?.ok(), "Gallery page did not load");
+  await page.waitForFunction(() => window.__nbWebHost?.acceptedFrames > 0);
+  const { width, height } = viewport;
+  const mirror = page.locator("#mirror");
+  const role = (kind, name) => mirror.getByRole(kind, { name, exact: true });
+  const button = name => role("button", name);
+  const layers = role("tab", "Layers");
+  const review = button("Review changes");
+  const show = button("Show toast");
+  const dismiss = button("Dismiss toast");
+  const tooltip = role("tooltip", "Preview before saving");
+  const dialog = role("dialog", "Save changes?");
+  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  const live = mirror.locator(':scope > [role="status"][aria-live="polite"]:not([data-nb-id])');
+  const toast = label => mirror.locator(`[data-nb-id][aria-label="${label}"]`);
+  const liveText = async () => (await live.textContent()).trim();
+  const press = async (...keys) => {
+    for (const key of keys) {
+      await page.keyboard.press(key);
+      await assertSettled(page);
+    }
+  };
+  const click = async target => {
+    await pointerClick(page, target);
+    await assertSettled(page);
+  };
+  const move = async (x, y) => {
+    await page.mouse.move(x, y);
+    await assertSettled(page);
+  };
+  const checkTip = async visible => {
+    assert.equal(await tooltip.count(), Number(visible));
+    if (visible) {
+      await assertAriaReference(review, "aria-describedby", tooltip);
+      assert.equal(await tooltip.getAttribute("aria-posinset"), null);
+    } else {
+      assert.equal(await review.getAttribute("aria-describedby"), null);
+    }
+  };
+  const checkFocus = async target => {
+    assert.equal(await target.evaluate(node => node.ownerDocument.activeElement === node),
+      true, String(target));
+  };
+  const checkFits = async targets => {
+    for (const target of targets) {
+      const b = await target.boundingBox();
+      assert(b?.width > 0 && b.height > 0 && b.x >= 0 && b.y >= 0 &&
+        b.x + b.width <= width && b.y + b.height <= height,
+        `${width}×${height}: ${target} is clipped`);
+    }
+  };
+  const tag = `layers-${width}x${height}`;
+
+  await click(layers);
+  await assertTabPanel(mirror, "Layers");
+  await checkFits([layers, review, show, dismiss]);
+  assert.equal(await dismiss.getAttribute("aria-disabled"), "true");
+  assert.equal(await live.getAttribute("aria-atomic"), "true");
+  await checkTip(false);
+
+  const point = await canvasPoint(page, review);
+  await press("Tab");
+  await checkTip(true);
+  await checkFits([tooltip]);
+  await shot(`${tag}-tooltip`);
+  await move(point.x, point.y);
+  await press("Escape");
+  await checkTip(false);
+  await move(1, 1);
+  await move(point.x, point.y);
+  await checkTip(false);
+  await press("Tab");
+  await checkTip(false);
+  await move(1, 1);
+  await move(point.x, point.y);
+  await checkTip(true);
+  await move(1, 1);
+  await checkTip(false);
+
+  await press("Shift+Tab", "Space");
+  assert.equal(await dialog.getAttribute("aria-modal"), "true");
+  assert.equal(await tooltip.count(), 0);
+  assert.equal(await review.count(), 0);
+  assert.equal(await liveText(), "");
+  await checkFits([dialog, cancel, save]);
+  await shot(`${tag}-dialog`);
+  await press("Escape");
+  assert.equal(await dialog.count(), 0);
+  await press("Enter");
+  await dialog.waitFor({ state: "attached" });
+  await press("Enter");
+  assert.equal(await dialog.count(), 0, "Enter should activate the initially focused Cancel");
+  assert.equal(await liveText(), "");
+  await click(review);
+  await dialog.waitFor({ state: "attached" });
+  await page.mouse.click(1, 1);
+  await assertSettled(page);
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await liveText(), "");
+
+  await press("Enter", "Shift+Tab", "Enter");
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await liveText(), "Changes saved", "Shift+Tab should wrap from Cancel to Save");
+  await checkTip(false);
+  await checkFits([toast("Changes saved")]);
+  assert.equal(await dismiss.getAttribute("aria-disabled"), "false");
+  await click(show);
+  assert.equal(await toast("Changes saved").count(), 0);
+  assert.equal(await liveText(), "Preview ready");
+  const preview = toast("Preview ready");
+  const firstId = await preview.getAttribute("data-nb-id");
+  const firstText = await live.textContent();
+  await press("Enter");
+  assert.notEqual(await preview.getAttribute("data-nb-id"), firstId);
+  const repeatedText = await live.textContent();
+  assert.notEqual(repeatedText, firstText, "Repeat should update the live region");
+  assert.equal(await liveText(), "Preview ready");
+  await checkTip(false);
+  await checkFits([preview]);
+  await shot(`${tag}-status`);
+  await button("Dark theme").evaluate(node => node.click());
+  await button("Light theme").waitFor({ state: "attached" });
+  assert.equal(await live.textContent(), repeatedText, "Unchanged status should not be reannounced");
+  await press("Tab", "Space");
+  assert.equal(await preview.count(), 0);
+  assert.equal(await liveText(), "");
+  assert.equal(await dismiss.getAttribute("aria-disabled"), "true");
+  await click(show);
+  const actions = () => page.evaluate(() => window.__nbWebHost.axActionCount);
+  const beforeReview = await actions();
+  await review.evaluate(node => node.click());
+  await dialog.waitFor({ state: "attached" });
+  assert.equal(await actions(), beforeReview + 1);
+  assert.equal(await preview.count(), 0);
+  assert.equal(await liveText(), "");
+  await cancel.focus();
+  await assertSettled(page);
+  await checkFocus(cancel);
+  await press("Tab");
+  await checkFocus(save);
+  await press("Shift+Tab");
+  await checkFocus(cancel);
+  await press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await checkFocus(review);
+  await checkTip(true);
+
+  await review.evaluate(node => node.click());
+  await dialog.waitFor({ state: "attached" });
+  await cancel.focus();
+  await assertSettled(page);
+  await checkFocus(cancel);
+  await press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await checkFocus(review);
+  await checkTip(true);
+  assert.equal(await liveText(), "");
+
+  await click(review);
+  await click(cancel);
+  await click(show);
+  await click(role("tab", "Schedule"));
+  await assertTabPanel(mirror, "Schedule");
+  assert.equal(await preview.count(), 0);
+  assert.equal(await liveText(), "");
+}
+
 async function verify(page, engine) {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -468,7 +664,9 @@ async function verify(page, engine) {
   const shot = mode => screenshots && page.screenshot({ path: join(screenshots, `${engine}-${mode}.png`) });
 
   await button("Dark theme").waitFor({ state: "attached" });
-  assert.equal(await page.evaluate(() => window.__nbWebHost.exports.nb_wb_protocol_version(4)), 3);
+  const versions = await page.evaluate(() => Array.from({ length: 6 }, (_, index) =>
+    window.__nbWebHost.exports.nb_wb_protocol_version(index)));
+  assert.deepEqual(versions, [1, 1, 1, 1, 4, 1]);
   await assertTabPanel(mirror, "Basics");
   await count(0);
   await current("Iris");
@@ -582,6 +780,9 @@ async function verify(page, engine) {
   }
   await verifyChoices(page, shot);
   await verifySchedule(page, shot);
+  for (const viewport of [{ width: 320, height: 480 }, { width: 960, height: 720 }]) {
+    await verifyLayers(page, viewport, shot);
+  }
   assert.deepEqual(errors, []);
 }
 
@@ -590,9 +791,14 @@ for (const engine of [webkit, chromium]) {
   try {
     const page = await browser.newPage({ viewport: { width: 960, height: 720 } });
     page.setDefaultTimeout(12000);
-    if (expectRejection) {
+    if (rejection === "--expect-rejection") {
       await verifyRejection(page);
       console.log("WEB_GALLERY_REJECTION_PASS", engine.name());
+      continue;
+    }
+    if (rejection === "--expect-v4-rejection") {
+      await verifyV4Rejection(page);
+      console.log("WEB_GALLERY_V4_REJECTION_PASS", engine.name());
       continue;
     }
     await verify(page, engine.name());

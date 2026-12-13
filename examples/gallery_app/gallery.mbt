@@ -2,6 +2,9 @@
 pub struct State {
   priv dark : Bool
   priv section : UInt64
+  priv dialog_open : Bool
+  priv notice : String?
+  priv notice_key : UInt64
   priv zone : UInt64
   priv picker : @base.SelectModel
   priv alerts : Bool
@@ -24,6 +27,11 @@ pub struct State {
 pub enum Msg {
   ToggleTheme
   ShowSection(UInt64)
+  Review
+  CloseDialog
+  Save
+  ShowToast
+  DismissToast
   Zone(@base.SelectEvent)
   ToggleAlerts
   ToggleEmail
@@ -45,6 +53,9 @@ let choices : UInt64 = 102UL
 
 ///|
 let schedule : UInt64 = 104UL
+
+///|
+let layers : UInt64 = 105UL
 
 ///|
 let zones : Array[@base.SelectOption] = [
@@ -144,6 +155,9 @@ pub fn initial_state(width~ : Float = 960.0, height~ : Float = 720.0) -> State {
   {
     dark: false,
     section: basics,
+    dialog_open: false,
+    notice: None,
+    notice_key: 5000UL,
     zone: 31UL,
     picker: @base.SelectModel::closed(),
     alerts: true,
@@ -259,6 +273,22 @@ fn swatch(row : Int32, reversed : Bool) -> (String, @nb.Color, String) {
 fn update(state : State, msg : Msg) -> State {
   match msg {
     ToggleTheme => { ..state, dark: !state.dark, }
+    Review => { ..state, dialog_open: true, notice: None, }
+    CloseDialog => { ..state, dialog_open: false, }
+    Save | ShowToast =>
+      {
+        ..state,
+        dialog_open: false,
+        notice: Some(
+          if msg is Save {
+            "Changes saved"
+          } else {
+            "Preview ready"
+          },
+        ),
+        notice_key: state.notice_key + 1UL,
+      }
+    DismissToast => { ..state, notice: None, }
     Zone(ev) => {
       let (picker, outcome) = @base.select_update(
         state.picker,
@@ -279,6 +309,8 @@ fn update(state : State, msg : Msg) -> State {
       {
         ..state,
         section,
+        dialog_open: false,
+        notice: None,
         picker: @base.SelectModel::closed(),
         menu: @base.MenuModel::closed(),
         // The remounted palette starts at scroll offset zero. Keep the color only.
@@ -787,6 +819,84 @@ fn hint(
 }
 
 ///|
+fn layer_panels(
+  state : State,
+  t : @base.Theme,
+  overlays : Array[@element.OverlayEntry[Msg]],
+) -> (@element.Element[Msg], @element.Element[Msg]) {
+  if state.dialog_open {
+    let body = @base.column(
+      [
+        label("Apply your notification settings?", 14.0, t.text_muted),
+        @base.row(
+          [
+            @base.spacer(),
+            @base.button("Cancel", CloseDialog, t, 54UL),
+            @base.button("Save", Save, t, 55UL, primary=true),
+          ],
+          gap=10.0,
+        ),
+      ],
+      gap=20.0,
+    )
+    overlays.push(
+      @base.dialog(
+        "Save changes?",
+        body,
+        _ => CloseDialog,
+        t,
+        56UL,
+        width_pt=if state.compact { 280.0 } else { 352.0 },
+      ),
+    )
+  } else if state.notice is Some(text) {
+    overlays.push(@base.toast(text, t, state.notice_key))
+  } else {
+    overlays.push(@base.tooltip("Preview before saving", t, 57UL, 51UL))
+  }
+  let h : Float = if state.short {
+    132.0
+  } else if state.compact {
+    158.0
+  } else {
+    216.0
+  }
+  let review = card(
+    [
+      label("Confirmation", 20.0, t.text_primary),
+      label("Review notification settings.", 14.0, t.text_muted),
+      @base.button("Review changes", Review, t, 51UL, primary=true),
+    ],
+    t,
+    state,
+    h,
+  )
+  let feedback = card(
+    [
+      label("Notifications", 20.0, t.text_primary),
+      label("Show a message without moving focus.", 14.0, t.text_muted),
+      @base.row(
+        [
+          @base.button("Show toast", ShowToast, t, 52UL).flex_grow(1.0),
+          @base.button(
+            "Dismiss toast",
+            DismissToast,
+            t,
+            53UL,
+            disabled=state.notice is None,
+          ).flex_grow(1.0),
+        ],
+        gap=8.0,
+      ),
+    ],
+    t,
+    state,
+    h,
+  )
+  (review, feedback)
+}
+
+///|
 fn view(state : State) -> @element.Element[Msg] {
   let (_, color, _) = swatch(state.list.selected, state.reversed)
   // Primary buttons use the surface color for text. Lighten the fill for dark surfaces.
@@ -839,7 +949,9 @@ fn view(state : State) -> @element.Element[Msg] {
     root_placement=BottomEnd,
     width_pt=188.0,
   )
-  let (left, right) = if state.section == schedule {
+  let (left, right) = if state.section == layers {
+    layer_panels(state, t, overlays)
+  } else if state.section == schedule {
     schedule_panels(state, t, overlays)
   } else if state.section == choices {
     choice_panels(state, t)
@@ -857,7 +969,14 @@ fn view(state : State) -> @element.Element[Msg] {
       gap=20.0,
     )
   }
-  let keys = if state.section == schedule {
+  let keys = if state.section == layers {
+    [
+      hint("← →", "Change tab", t),
+      hint("Tab", "Move focus", t),
+      hint("Esc", "Dismiss", t),
+      hint("Enter", "Activate", t),
+    ]
+  } else if state.section == schedule {
     [
       hint("← →", "Change tab", t),
       hint("↑ ↓", "Browse", t),
@@ -901,11 +1020,12 @@ fn view(state : State) -> @element.Element[Msg] {
         @base.TabItem::new(choices, "Choices", ShowSection(choices)),
         @base.TabItem::new(103UL, "History", ShowSection(103UL), disabled=true),
         @base.TabItem::new(schedule, "Schedule", ShowSection(schedule)),
+        @base.TabItem::new(layers, "Layers", ShowSection(layers)),
       ],
       state.section,
       panels.flex_shrink(0.0),
       if state.compact {
-        { ..t, padding_pt: 4.0, font_size_pt: 13.0, }
+        { ..t, padding_pt: 2.0, font_size_pt: 12.0, }
       } else {
         t
       },
@@ -924,6 +1044,9 @@ fn view(state : State) -> @element.Element[Msg] {
     .padding(sizes.edge)
     .bg(t.bg_surface)
     .overflow(Clip)
+  if state.dialog_open {
+    ignore(page.opacity(0.45))
+  }
   @element.layer_stack(@base.focus_scope(page), overlays)
 }
 

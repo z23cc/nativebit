@@ -783,7 +783,7 @@ uint32_t nb_host_shell_caps(int64_t app_handle) {
   (void)app_handle;
   // W1 single-window contract: MULTI_WINDOW / NATIVE_MENUBAR / AUX_PANEL / SF_SYMBOLS = 0.
   return NB_SHELLCAP_SYSTEM_FILE_DIALOG | NB_SHELLCAP_HOVER_POINTER | NB_SHELLCAP_SYNC_CLIPBOARD |
-         NB_SHELLCAP_RELIABLE_AX_DETECTION | NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3;
+         NB_SHELLCAP_RELIABLE_AX_DETECTION | NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3 | NB_SHELLCAP_NBAX_V4;
 }
 
 uint32_t nb_host_primary_mod(int64_t app_handle) {

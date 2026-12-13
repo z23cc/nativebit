@@ -80,6 +80,9 @@ pub struct Runtime[State, Msg] {
   priv mut clear_color : @nb.Color
   priv mut occluded : Bool
   priv mut window_focused : Bool
+  priv tooltip_keys : Array[UInt64]
+  priv mut tooltip_visible : UInt64
+  priv tooltip_suppressed : Array[UInt64]
   // P2.2: Monotonic per-window IME session & dual-channel outbound sync tracking
   priv mut ime_owner : @engine.StableId
   priv mut ime_session_id : UInt32
@@ -192,6 +195,9 @@ pub fn[State, Msg] Runtime::new(
     clear_color,
     occluded: false,
     window_focused: true,
+    tooltip_keys: [],
+    tooltip_visible: 0UL,
+    tooltip_suppressed: [],
     ime_owner: @engine.StableId::invalid(),
     ime_session_id: 0U,
     ime_confirmed_seq: 0UL,
@@ -365,11 +371,18 @@ pub fn[State, Msg] Runtime::requires_nbax_v2(
 }
 
 ///|
-/// True only when the last accepted view needs Tab or Select semantics.
+/// True when the last accepted view uses a v3 or newer role.
 pub fn[State, Msg] Runtime::requires_nbax_v3(
   self : Runtime[State, Msg],
 ) -> Bool {
   self.accepted_ax_max_role > ax_role_max_v2
+}
+
+///|
+pub fn[State, Msg] Runtime::requires_nbax_v4(
+  self : Runtime[State, Msg],
+) -> Bool {
+  self.accepted_ax_max_role > ax_role_max_v3
 }
 
 ///|
@@ -491,6 +504,9 @@ pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::di
   self.accepted_ax_by_pk.clear()
   self.pending_ax_max_role = 0U
   self.accepted_ax_max_role = 0U
+  self.tooltip_keys.clear()
+  self.tooltip_visible = 0UL
+  self.tooltip_suppressed.clear()
   self.ax_capture = false
   self.last_accepted_ax_snapshot = None
   self.accepted_ax_bindings.clear()
@@ -1447,10 +1463,18 @@ pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(
 ///|
 fn[State, Msg] Runtime::reconcile_if_dirty_view(
   self : Runtime[State, Msg],
+  opener~ : @engine.StableId = @engine.StableId::invalid(),
 ) -> Bool {
   if (self.scene.dirty_flags() & @engine.dirty_view) != 0U {
-    let prev_focus = self.scene.focused_id()
-    let root = self.app.render(self.state)
+    // AX Press and a held pointer can open a dialog while focus is elsewhere.
+    // Save the activating control without moving focus for an ordinary click.
+    let prev_focus = if self.scene.is_valid(opener) &&
+      (self.scene.control_flags_of(opener) & @engine.ctrl_focusable) != 0U {
+      opener
+    } else {
+      self.scene.focused_id()
+    }
+    let root = self.filter_tooltips(self.app.render(self.state))
     let (next_actions, ax_arena_map) = lower_with_ax_data(root, self.arena)
     self.pending_actions = next_actions
     self.scene.reconcile(self.arena)
@@ -1803,8 +1827,9 @@ fn[State, Msg, H : HostOutboundPort] Runtime::reconcile_and_check_ime(
   work_map : Map[UInt64, @engine.TextEditState],
   list_active_work : Map[UInt64, Int32],
   host : H,
+  opener~ : @engine.StableId = @engine.StableId::invalid(),
 ) -> Unit {
-  if !self.reconcile_if_dirty_view() {
+  if !self.reconcile_if_dirty_view(opener~) {
     return
   }
   self.sync_ime_owner_change(work_map, host)
@@ -2009,12 +2034,12 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
         self.captured_msg = None
       }
     }
-    ClickCompleted(_, _, _) => {
+    ClickCompleted(opener, _, _) => {
       let msg_opt = self.captured_msg
       self.captured_msg = None
       if msg_opt is Some(msg) {
         self.dispatch_msg(msg)
-        self.reconcile_and_check_ime(work_map, list_active_work, host)
+        self.reconcile_and_check_ime(work_map, list_active_work, host, opener~)
       }
     }
     TextInputDown(outer_id, px, py, tox, toy, _clip) => {
@@ -2488,6 +2513,9 @@ fn[
   //    never clobber external updates and cross-frame composition overrides immediately discard_ime.
   self.reconcile_and_check_ime(work_map, list_active_work, host)
 
+  if self.sync_tooltip() {
+    self.reconcile_and_check_ime(work_map, list_active_work, host)
+  }
   // 1. Apply events in strict FIFO order
   for ev in events {
     match ev {
@@ -2523,11 +2551,22 @@ fn[
         // (`docs/phase2-batch2-spec.md` §2.2).
         let mut consumed = false
         let chord = @engine.normalize_chord(keycode, modifiers, unmod_chars)
-        let owner = self.ime_owner
+        // Modal autofocus settles after layout. Block input to the old owner
+        // immediately, without publishing an extra inactive IME session.
+        let fid = self.scene.focused_id()
+        let inert = fid.is_present() &&
+          !self.scene.is_node_interactive_in_stack(fid)
+        let owner = if inert {
+          @engine.StableId::invalid()
+        } else {
+          self.ime_owner
+        }
         let stale_session = ev_session_id != 0U &&
           ev_session_id != self.ime_session_id
         // L0: Unfocused window or stale-session IME packets never route to any downstream layer.
-        if !self.window_focused || stale_session {
+        if !self.window_focused ||
+          stale_session ||
+          (inert && !@engine.is_cancel_chord(chord)) {
           consumed = true
         }
         if !consumed && owner.is_present() {
@@ -3011,6 +3050,7 @@ fn[
         if !consumed &&
           !synthetic_ime_only &&
           !composing_before &&
+          !inert &&
           !owner.is_present() {
           let fid = self.scene.focused_id()
           if self.scene.is_valid(fid) &&
@@ -3149,22 +3189,33 @@ fn[
           !active_composing &&
           phase is Down &&
           chord != 0U {
-          match self.scene.resolve_keymap_dispatch(chord) {
-            Command(_, scope, slot, cmd_id) =>
-              if self.accepted_actions.dispatch_command(scope, slot, cmd_id)
-                is Some(msg) {
-                self.dispatch_msg(msg)
-                self.reconcile_and_check_ime(work_map, list_active_work, host)
-                consumed = true
-              }
-            Dismiss(_, scope, slot) =>
-              if self.accepted_actions.dispatch_dismiss(scope, slot)
-                is Some(msg) {
-                self.dispatch_msg(msg)
-                self.reconcile_and_check_ime(work_map, list_active_work, host)
-                consumed = true
-              }
-            NoMatch => ()
+          if @engine.is_cancel_chord(chord) && self.tooltip_visible != 0UL {
+            self.tooltip_suppressed.push(self.tooltip_visible)
+            consumed = true
+          } else if @engine.is_cancel_chord(chord) &&
+            self.scene.unpublished_modal_dismiss() is Some((scope, slot)) &&
+            self.pending_actions.dispatch_dismiss(scope, slot) is Some(msg) {
+            self.dispatch_msg(msg)
+            self.reconcile_and_check_ime(work_map, list_active_work, host)
+            consumed = true
+          } else {
+            match self.scene.resolve_keymap_dispatch(chord) {
+              Command(_, scope, slot, cmd_id) =>
+                if self.accepted_actions.dispatch_command(scope, slot, cmd_id)
+                  is Some(msg) {
+                  self.dispatch_msg(msg)
+                  self.reconcile_and_check_ime(work_map, list_active_work, host)
+                  consumed = true
+                }
+              Dismiss(_, scope, slot) =>
+                if self.accepted_actions.dispatch_dismiss(scope, slot)
+                  is Some(msg) {
+                  self.dispatch_msg(msg)
+                  self.reconcile_and_check_ime(work_map, list_active_work, host)
+                  consumed = true
+                }
+              NoMatch => ()
+            }
           }
         }
         // L4: Tab / Shift+Tab focus traversal honoring active Trap & Roving single-stop rules,
@@ -3205,6 +3256,9 @@ fn[
       }
       Signal(_, _, sig) =>
         self.handle_signal_event(sig, work_map, list_active_work, host)
+    }
+    if self.sync_tooltip() {
+      self.reconcile_and_check_ime(work_map, list_active_work, host)
     }
   }
 
@@ -3969,6 +4023,7 @@ fn[
     // followed immediately by IME owner synchronization so newly auto-focused TextInputs
     // publish TSM model & caret geometry in this exact same frame.
     if self.scene.settle_focus_scopes(self.viewport_w_pt, self.viewport_h_pt) {
+      ignore(self.sync_tooltip())
       self.sync_ime_owner_change(work_map, host)
       self.reconcile_and_check_ime(work_map, list_active_work, host)
       if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
@@ -4116,6 +4171,7 @@ fn[State, Msg, H : HostOutboundPort] Runtime::frame_settle_final_result(
   )
   if res is Accepted {
     self.scene.publish_accepted_keymap()
+    ignore(self.sync_tooltip())
     // Freeze immutable InspectorSnapshot at the clean Accepted boundary BEFORE on_exit_done can dirty view.
     if self.inspector_capture {
       self.last_accepted_inspector_snapshot = Some(

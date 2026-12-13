@@ -92,7 +92,7 @@ class NativeBitTests(unittest.TestCase):
         interface.write_bytes(b"// existing interface\n")
         for entry in ("macos/main.mbt", "windows/main.mbt", "web/main.mbt"):
             source = (self.project / entry).read_text(encoding="utf-8")
-            self.assertNotRegex(source, r"\bnbax_v[23]\s*=\s*true\b", entry)
+            self.assertNotRegex(source, r"\bnbax_v[234]\s*=\s*true\b", entry)
         self.invoke("check")
         self.assertEqual(interface.read_bytes(), b"// existing interface\n")
 
@@ -127,8 +127,8 @@ class NativeBitTests(unittest.TestCase):
             self.assertNotIn(b"@@NB_", (self.project / path).read_bytes(), str(path))
         for entry in ("macos/main.mbt", "windows/main.mbt", "web/main.mbt"):
             source = (self.project / entry).read_text(encoding="utf-8")
-            self.assertRegex(source, r"\bnbax_v3\s*=\s*true\b", entry)
-            self.assertNotRegex(source, r"\bnbax_v2\s*=\s*true\b", entry)
+            self.assertRegex(source, r"\bnbax_v4\s*=\s*true\b", entry)
+            self.assertNotRegex(source, r"\bnbax_v[23]\s*=\s*true\b", entry)
 
         self.invoke("check")
 
@@ -284,11 +284,15 @@ class NativeBitTests(unittest.TestCase):
 
         entry = self.project / "web" / "main.mbt"
         source = entry.read_text(encoding="utf-8")
-        opt_in = "nbax_v3=true"
-        self.assertEqual(source.count(opt_in), 1, "Expected one NBAX v3 opt-in")
-        entry.write_text(source.replace(opt_in, "nbax_v2=true"), encoding="utf-8")
+        opt_in = "nbax_v4=true"
+        self.assertEqual(source.count(opt_in), 1, "Expected one NBAX v4 opt-in")
         try:
-            self.verify_web_project("gallery", private_app_paths, "--expect-rejection")
+            for version, flag in (
+                (2, "--expect-rejection"),
+                (3, "--expect-v4-rejection"),
+            ):
+                entry.write_text(source.replace(opt_in, f"nbax_v{version}=true"), encoding="utf-8")
+                self.verify_web_project("gallery", private_app_paths, flag)
         finally:
             entry.write_text(source, encoding="utf-8")
         self.verify_web_project("gallery", private_app_paths)

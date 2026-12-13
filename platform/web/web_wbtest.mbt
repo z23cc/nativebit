@@ -104,3 +104,19 @@ test "WebDriver negotiates NBAX v3 with or without the v2 opt-in" {
   assert_eq(both.protocol_version(-1), 0)
   assert_eq(both.protocol_version(6), 0)
 }
+
+///|
+test "WebDriver negotiates NBAX v4 with any earlier opt-ins" {
+  for (v2, v3) in [(false, false), (true, false), (false, true), (true, true)] {
+    let driver : WebDriver[Unit, Unit] = WebDriver::new(
+      nbax_v2=v2,
+      nbax_v3=v3,
+      nbax_v4=true,
+    )
+    for i in 0..<6 {
+      assert_eq(driver.protocol_version(i), if i == 4 { 4 } else { 1 })
+    }
+    assert_eq(driver.protocol_version(-1), 0)
+    assert_eq(driver.protocol_version(6), 0)
+  }
+}

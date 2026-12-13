@@ -2614,19 +2614,24 @@ pub struct WindowAxSync {
   priv mut last_pushed_focus : UInt64
   priv nbax_v2 : Bool
   priv nbax_v3 : Bool
+  priv nbax_v4 : Bool
 }
 
 ///|
 /// `nbax_v2=true` publishes `NBAX` v2; only valid after `@element.check_nbax_v2` succeeded.
 /// `nbax_v3=true` publishes `NBAX` v3 and wins over `nbax_v2`; only valid after
 /// `@element.check_nbax_v3` succeeded.
+/// `nbax_v4=true` publishes `NBAX` v4 and wins over both; only valid after
+/// `@element.check_nbax_v4` succeeded.
 pub fn WindowAxSync::new(
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
+  nbax_v4~ : Bool = false,
 ) -> WindowAxSync {
   {
     nbax_v2,
     nbax_v3,
+    nbax_v4,
     was_active: false,
     last_push_ns: 0UL,
     next_push_due_ns: 0UL,
@@ -2709,6 +2714,7 @@ pub fn[State, Msg] WindowAxSync::sync(
         snap,
         nbax_v2=self.nbax_v2,
         nbax_v3=self.nbax_v3,
+        nbax_v4=self.nbax_v4,
       )
       if win.publish_ax_packet(pkt) {
         rt.commit_ax_publish_success(pkt.next_published_values)

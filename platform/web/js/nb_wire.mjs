@@ -105,13 +105,15 @@ export function decodeExt(bytes) {
 const flagRoles = { 0x40: [11, 13, 14], 0x80: [16, 20], 0x100: [18], 0x400: [20] };
 const focusableRoles = [11, 12, 13, 14, 16, 18];
 // Roles 17 and 19 carry a relation in row_index: the selected Tab and the expanded ComboBox.
-const relationTarget = { 17: [16, 0x80], 19: [18, 0x100] };
+// A v4 Tooltip (21) names its trigger, any earlier node of roles 1..20, whatever its flags.
+const relationTarget = { 17: [16, 0x80], 19: [18, 0x100], 21: [0, 0] };
 
 // FOCUSABLE (0x200) is independent of PRESS and valid only on enabled v2/v3 control roles.
+// v4 roles 21..23 (Tooltip, Status, ModalDialog) carry only ENABLED.
 export function decodeAx(bytes, version = 1) {
-  check(version >= 1 && version <= 3, "unsupported NBAX version", 4);
+  check(version >= 1 && version <= 4, "unsupported NBAX version", 4);
   const { u, i, f, short } = reader(bytes, 0x5841424e, 32, version);
-  const maxRole = [10, 14, 20][version - 1], flagMask = [0x3f, 0x27f, 0x7ff][version - 1];
+  const maxRole = [10, 14, 20, 23][version - 1], flagMask = [0x3f, 0x27f, 0x7ff, 0x7ff][version - 1];
   const count = u(16), pool = u(20), revFlags = u(28), rev = revFlags & 0x3fffffff;
   check(short(6) === 32 && count <= 174761 && bytes.length <= 16777216 && rev > 0 &&
     pool === 32 + 72 * count && u(24) === bytes.length && pool <= bytes.length &&
@@ -133,12 +135,14 @@ export function decodeAx(bytes, version = 1) {
       (!(flags & 0x200) || (focusableRoles.includes(role) && (flags & 1))) &&
       Object.entries(flagRoles).every(([bit, allowed]) => !(flags & bit) || allowed.includes(role)) &&
       (!(flags & 0x400) || (flags & 1)) &&
+      (role <= 20 || !(flags & ~1)) &&
       Boolean(flags & 2) === (focused === n), "invalid NBAX geometry or flags");
     const target = relationTarget[role], rowIndex = i(at+60);
     if (target) {
       const related = nodes[rowIndex];
-      check(rowIndex === -1 || (rowIndex >= 0 && rowIndex < n &&
-        related.role === target[0] && (related.flags & target[1])), "invalid NBAX relation");
+      check(rowIndex === -1 || (rowIndex >= 0 && rowIndex < n && (target[0] ?
+        related.role === target[0] && (related.flags & target[1]) : related.role <= 20)),
+        "invalid NBAX relation");
     }
     const labelCU = u(at+36), totalCU = u(at+68), valueCU = u(at+44), valueOff = u(at+40);
     const selStart = i(at+48), selLen = i(at+52);

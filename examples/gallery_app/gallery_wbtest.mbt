@@ -354,6 +354,11 @@ fn gallery_replay(
     1.0,
   )
   rt.set_host_caps(@engine.host_cap_all)
+  rt.set_shell_caps(
+    @element.shell_cap_nbax_v2 |
+    @element.shell_cap_nbax_v3 |
+    @element.shell_cap_nbax_v4,
+  )
   rt.set_ax_capture(true)
   let replay : GalleryReplay = {
     rt,
@@ -636,6 +641,10 @@ test "Gallery tabs skip History and relate the selected tab to its panel" {
   assert_true(replay.selected_tab("Choices").focused)
   replay.key(@engine.vk_right)
   assert_true(replay.selected_tab("Schedule").focused)
+  replay.key(@engine.vk_right)
+  assert_true(replay.selected_tab("Layers").focused)
+  replay.key(@engine.vk_left)
+  assert_true(replay.selected_tab("Schedule").focused)
   replay.key(@engine.vk_left)
   assert_true(replay.selected_tab("Choices").focused)
   let basics = replay.node(Tab(false), "Basics")
@@ -721,4 +730,200 @@ test "Gallery Select keeps combo focus and distinguishes active from selected" {
   let _ = replay.selected_tab("Schedule")
   let _ = replay.time_zone("Tokyo")
   assert_eq(replay.rt.audit_last_accepted().hard_count(), 0)
+}
+
+///|
+fn GalleryReplay::check_layer_roles(
+  self : GalleryReplay,
+  tooltip~ : Bool = false,
+  dialog~ : Bool = false,
+  status~ : Bool = false,
+) -> Unit raise {
+  let nodes = self.rt.capture_ax_snapshot().unwrap().nodes
+  let roles : Array[(@element.AxRole, Bool)] = [
+    (Tooltip, tooltip),
+    (ModalDialog, dialog),
+    (Status, status),
+  ]
+  for (role, expected) in roles {
+    let matches = nodes.filter(node => node.role == role)
+    assert_eq(matches.length(), if expected { 1 } else { 0 })
+    for node in matches {
+      assert_false(node.focused || node.pressable || node.settable)
+      assert_false(self.rt.apply_ax_action(Press(node.packed_id)))
+      assert_false(self.rt.apply_ax_action(Focus(node.packed_id)))
+    }
+  }
+}
+
+///|
+fn GalleryReplay::move_mouse(
+  self : GalleryReplay,
+  x : Float,
+  y : Float,
+) -> Unit raise {
+  self.frame([Pointer(1U, self.now, 0U, Move, Primary, 0U, x, y)])
+}
+
+///|
+test "Gallery tooltip describes its opener and Escape suppresses both activation paths" {
+  let replay = gallery_replay_at_sections()
+  assert_true(replay.rt.requires_nbax_v3())
+  assert_false(replay.rt.requires_nbax_v4())
+  replay.click(replay.node(Tab(false), "Layers"))
+  replay.check_layer_roles()
+  assert_false(replay.rt.requires_nbax_v4())
+  let review = replay.node(Button, "Review changes")
+  let { x, y, w, h, } = review.rect
+  let x = x + w / 2.0
+  let y = y + h / 2.0
+
+  replay.key(@engine.vk_tab)
+  replay.check_layer_roles(tooltip=true)
+  let tip = replay.node(Tooltip, "Preview before saving")
+  let nodes = replay.rt.capture_ax_snapshot().unwrap().nodes
+  assert_eq(nodes[tip.row_index], replay.node(Button, "Review changes"))
+  assert_true(replay.rt.requires_nbax_v4())
+  replay.move_mouse(x, y)
+  replay.key(@engine.vk_escape)
+  replay.check_layer_roles()
+  assert_true(replay.node(Button, "Review changes").focused)
+
+  replay.move_mouse(1.0, 1.0)
+  replay.move_mouse(x, y)
+  replay.check_layer_roles()
+  replay.key(@engine.vk_tab)
+  assert_true(replay.node(Button, "Show toast").focused)
+  replay.check_layer_roles()
+  replay.move_mouse(1.0, 1.0)
+  replay.move_mouse(x, y)
+  replay.check_layer_roles(tooltip=true)
+  assert_true(replay.node(Button, "Show toast").focused)
+  replay.move_mouse(1.0, 1.0)
+  replay.check_layer_roles()
+}
+
+///|
+test "Gallery modal traps focus and toasts can be dismissed and sent again" {
+  let viewports : Array[(Float, Float)] = [(320.0, 480.0), (960.0, 720.0)]
+  for (width, height) in viewports {
+    let replay = gallery_replay(width~, height~)
+    replay.click(replay.node(Tab(false), "Layers"))
+    let review = replay.node(Button, "Review changes")
+    let dismiss = replay.node(Button, "Dismiss toast")
+    assert_false(dismiss.enabled || dismiss.pressable)
+    assert_false(replay.rt.apply_ax_action(Press(dismiss.packed_id)))
+
+    replay.key(@engine.vk_tab)
+    replay.key(@engine.vk_space)
+    replay.check_layer_roles(dialog=true)
+    let dialog = replay.node(ModalDialog, "Save changes?")
+    let cancel = replay.node(Button, "Cancel")
+    let save = replay.node(Button, "Save")
+    for node in [dialog, cancel, save] {
+      let { x, y, w, h, } = node.rect
+      assert_true(w > 0.0 && h > 0.0 && x >= 0.0 && y >= 0.0)
+      assert_true(x + w <= width && y + h <= height)
+    }
+    let nodes = replay.rt.capture_ax_snapshot().unwrap().nodes
+    assert_false(nodes.any(node => node.packed_id == review.packed_id))
+    assert_false(replay.rt.apply_ax_action(Press(review.packed_id)))
+    assert_true(cancel.focused)
+    replay.key(@engine.vk_tab, modifiers=@engine.mod_shift)
+    assert_true(replay.node(Button, "Save").focused)
+    replay.key(@engine.vk_tab)
+    assert_true(replay.node(Button, "Cancel").focused)
+    replay.key(@engine.vk_escape)
+    assert_true(replay.node(Button, "Review changes").focused)
+    replay.check_layer_roles(tooltip=true)
+
+    replay.key(@engine.vk_return)
+    assert_true(replay.node(Button, "Cancel").focused)
+    replay.key(@engine.vk_return)
+    assert_true(replay.node(Button, "Review changes").focused)
+    replay.check_layer_roles(tooltip=true)
+
+    replay.click(replay.node(Button, "Review changes"))
+    replay.check_layer_roles(dialog=true)
+    let seq = (replay.now / 16_000_000UL).to_uint()
+    replay.frame([
+      Pointer(1U, replay.now, seq, Down, Primary, 0U, 1.0, 1.0),
+      Pointer(1U, replay.now + 1UL, seq, Up, Primary, 0U, 1.0, 1.0),
+    ])
+    assert_true(replay.node(Button, "Review changes").focused)
+    replay.check_layer_roles(tooltip=true)
+
+    replay.key(@engine.vk_return)
+    replay.click(replay.node(Button, "Save"))
+    assert_true(replay.node(Button, "Review changes").focused)
+    replay.check_layer_roles(status=true)
+    let _ = replay.node(Status, "Changes saved")
+    assert_true(replay.node(Button, "Dismiss toast").enabled)
+
+    replay.click(replay.node(Button, "Show toast"))
+    replay.check_layer_roles(status=true)
+    let first = replay.node(Status, "Preview ready")
+    let { x, y, w, h, } = first.rect
+    assert_true(w > 0.0 && h > 0.0 && x >= 0.0 && y >= 0.0)
+    assert_true(x + w <= width && y + h <= height)
+    assert_true(replay.node(Button, "Show toast").focused)
+    replay.key(@engine.vk_space)
+    replay.check_layer_roles(status=true)
+    let second = replay.node(Status, "Preview ready")
+    assert_true(first.packed_id != second.packed_id)
+    assert_true(replay.node(Button, "Show toast").focused)
+    replay.click(replay.node(Button, "Dismiss toast"))
+    replay.check_layer_roles()
+    assert_false(replay.node(Button, "Dismiss toast").enabled)
+
+    replay.click(replay.node(Button, "Show toast"))
+    replay.click(replay.node(Button, "Review changes"))
+    replay.check_layer_roles(dialog=true)
+    replay.click(replay.node(Button, "Cancel"))
+    replay.check_layer_roles(tooltip=true)
+    replay.click(replay.node(Button, "Show toast"))
+    replay.click(replay.node(Tab(false), "Schedule"))
+    replay.check_layer_roles()
+    replay.click(replay.node(Tab(false), "Layers"))
+    replay.check_layer_roles()
+    assert_false(replay.node(Button, "Dismiss toast").enabled)
+    assert_eq(replay.rt.audit_last_accepted().hard_count(), 0)
+  }
+}
+
+///|
+test "Gallery restores Review focus after opening by AX Press from Show toast" {
+  let replay = gallery_replay()
+  replay.click(replay.node(Tab(false), "Layers"))
+  replay.click(replay.node(Button, "Show toast"))
+  assert_true(replay.node(Button, "Show toast").focused)
+  replay.check_layer_roles(status=true)
+  let review = replay.node(Button, "Review changes")
+  assert_true(replay.rt.apply_ax_action(Press(review.packed_id)))
+  replay.frame([])
+  replay.check_layer_roles(dialog=true)
+  assert_true(replay.node(Button, "Cancel").focused)
+  replay.key(@engine.vk_escape)
+  assert_true(replay.node(Button, "Review changes").focused)
+  replay.check_layer_roles(tooltip=true)
+}
+
+///|
+test "Gallery restores Review focus after opening on release with focus moved" {
+  let replay = gallery_replay()
+  replay.click(replay.node(Tab(false), "Layers"))
+  let { x, y, w, h, } = replay.node(Button, "Review changes").rect
+  let x = x + w / 2.0
+  let y = y + h / 2.0
+  let seq = 7U
+  replay.frame([Pointer(1U, replay.now, seq, Down, Primary, 0U, x, y)])
+  assert_true(replay.node(Button, "Review changes").focused)
+  replay.key(@engine.vk_tab)
+  assert_true(replay.node(Button, "Show toast").focused)
+  replay.frame([Pointer(1U, replay.now, seq, Up, Primary, 0U, x, y)])
+  replay.check_layer_roles(dialog=true)
+  assert_true(replay.node(Button, "Cancel").focused)
+  replay.key(@engine.vk_escape)
+  assert_true(replay.node(Button, "Review changes").focused)
+  replay.check_layer_roles(tooltip=true)
 }

@@ -113,17 +113,25 @@ pub fn[State, Msg] Runtime::ax_focusable_ids(
 /// Encode `snap` into frozen 72B `NBAX` records against the last successfully published host
 /// value baseline (`last_published_ax_values`). Does NOT update the baseline until the host
 /// confirms publication via `commit_ax_publish_success`. Enable a newer format only after
-/// checking the corresponding host capability. v3 takes precedence over v2.
+/// checking the corresponding host capability. The highest enabled version wins.
 pub fn[State, Msg] Runtime::encode_next_ax_packet(
   self : Runtime[State, Msg],
   snap : AxSnapshot,
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
+  nbax_v4~ : Bool = false,
 ) -> AxEncodedPacket {
   let next_rev = (self.ax_rev_counter + 1U) & nbax_rev_mask
   self.ax_rev_counter = if next_rev == 0U { 1U } else { next_rev }
   let is_focusable = fn(pk : UInt64) { self.ax_is_focusable(pk) }
-  if nbax_v3 {
+  if nbax_v4 {
+    encode_nbax_v4(
+      snap,
+      self.ax_rev_counter,
+      self.last_published_ax_values,
+      is_focusable~,
+    )
+  } else if nbax_v3 {
     encode_nbax_v3(
       snap,
       self.ax_rev_counter,
@@ -402,7 +410,22 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
             nodes.length()
           }
         }
-        let (row_index, row_count) = if role is TabPanel || role is ListBox {
+        let (row_index, row_count) = if role is Tooltip {
+          // An inferred button or text node may have no explicit AxData.
+          let owner = match meta_opt {
+            Some(data) if data.owner_key != 0UL => {
+              let id = self.scene.find_unique_by_key(data.owner_key)
+              let pk = stable_key(id)
+              nodes
+              .search_by(n => {
+                n.packed_id == pk && n.role.to_u32() <= ax_role_max_v3
+              })
+              .unwrap_or(-1)
+            }
+            _ => -1
+          }
+          (owner, 0)
+        } else if role is TabPanel || role is ListBox {
           let idx = match meta_opt {
             Some(data) => owners.get(data.owner_key).unwrap_or(-1)
             None => -1
@@ -575,7 +598,12 @@ pub fn[State, Msg, H : HostOutboundPort] Runtime::apply_ax_action_with_host(
       match click {
         Some(msg) => {
           self.dispatch_msg(msg)
-          self.reconcile_and_check_ime(work_map, list_active_work, host)
+          self.reconcile_and_check_ime(
+            work_map,
+            list_active_work,
+            host,
+            opener=id,
+          )
           self.sync_ime_owner_change(work_map, host)
           self.publish_ime_model_channel(host)
           self.sync_cursor(host)

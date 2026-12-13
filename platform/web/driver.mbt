@@ -44,8 +44,8 @@ pub struct WebDriver[State, Msg] {
 ///|
 /// `on_viewport` receives the new pixel size and scale on every step before input
 /// is drained. `after_input` runs after input and surface polling, before rendering.
-/// `nbax_v2` or `nbax_v3` declares that NBAX version through `protocol_version` and
-/// publishes packets of that version; `nbax_v3` wins when both are set.
+/// `nbax_v2`, `nbax_v3` or `nbax_v4` declares that NBAX version through
+/// `protocol_version` and publishes packets of that version; the highest opt-in wins.
 pub fn[State, Msg] WebDriver::new(
   on_viewport~ : (@element.Runtime[State, Msg], Int32, Int32, Float) -> Unit = (
     _,
@@ -56,14 +56,28 @@ pub fn[State, Msg] WebDriver::new(
   after_input~ : (@element.Runtime[State, Msg]) -> Unit = _ => (),
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
+  nbax_v4~ : Bool = false,
 ) -> WebDriver[State, Msg] {
-  let nbax = if nbax_v3 { 3 } else if nbax_v2 { 2 } else { 1 }
+  let nbax = nbax_version(nbax_v2, nbax_v3, nbax_v4)
   { on_viewport, after_input, current: None, in_step: false, nbax, }
 }
 
 ///|
+fn nbax_version(v2 : Bool, v3 : Bool, v4 : Bool) -> Int32 {
+  if v4 {
+    4
+  } else if v3 {
+    3
+  } else if v2 {
+    2
+  } else {
+    1
+  }
+}
+
+///|
 /// Handshake value for `nb_wb_protocol_version`; index 4 (NBAX) reports the
-/// negotiated NBAX version (1, 2 or 3).
+/// negotiated NBAX version (1 to 4).
 pub fn[State, Msg] WebDriver::protocol_version(
   self : WebDriver[State, Msg],
   index : Int32,
@@ -138,13 +152,11 @@ fn[State, Msg] WebSession::render(
       self.accepted_frames = self.accepted_frames + 1
       self.shaper.retire_old_shapes()
       // Older encoders abort on newer roles; refuse instead and let the caller report it.
-      let required = if self.rt.requires_nbax_v3() {
-        3
-      } else if self.rt.requires_nbax_v2() {
-        2
-      } else {
-        1
-      }
+      let required = nbax_version(
+        self.rt.requires_nbax_v2(),
+        self.rt.requires_nbax_v3(),
+        self.rt.requires_nbax_v4(),
+      )
       self.nbax_refused = if required > self.ax.version { required } else { 0 }
       if self.nbax_refused == 0 {
         self.ax.publish_accepted(self.rt)
@@ -266,8 +278,13 @@ pub fn[State, Msg] WebDriver::init(
       _ => return 4
     }
   }
-  if self.nbax == 3 {
+  if self.nbax >= 3 {
     @element.check_nbax_v3(caps) catch {
+      _ => return 4
+    }
+  }
+  if self.nbax == 4 {
+    @element.check_nbax_v4(caps) catch {
       _ => return 4
     }
   }
@@ -287,7 +304,11 @@ pub fn[State, Msg] WebDriver::init(
     surfaces: WebSurfacePort::new(),
     host: WebHostOutbound::new(),
     clipboard: WebClipboardPort::new(),
-    ax: WebAxBridge::new(nbax_v2=self.nbax == 2, nbax_v3=self.nbax == 3),
+    ax: WebAxBridge::new(
+      nbax_v2=self.nbax == 2,
+      nbax_v3=self.nbax == 3,
+      nbax_v4=self.nbax == 4,
+    ),
     queue: [],
     surface_dirty: false,
     ime_seq: 0UL,
@@ -307,8 +328,8 @@ pub fn[State, Msg] WebDriver::init(
 }
 
 ///|
-/// Non-reentrant frame step: returns -1 when reentered, -2 or -3 when the accepted
-/// view needs NBAX v2 or v3 beyond the negotiated version, otherwise 1 while another
+/// Non-reentrant frame step: returns -1 when reentered, -2, -3 or -4 when the accepted
+/// view needs NBAX v2, v3 or v4 beyond the negotiated version, otherwise 1 while another
 /// animation frame is needed and 0 when idle.
 pub fn[State, Msg] WebDriver::step(
   self : WebDriver[State, Msg],
@@ -739,6 +760,7 @@ pub fn[State, Msg] WebDriver::stat(
     14 => session.rt.primary_mod().reinterpret_as_int()
     15 => (session.nbax_refused != 0).to_int()
     16 => (session.nbax_refused == 3).to_int()
+    17 => (session.nbax_refused == 4).to_int()
     _ => 0
   }
 }

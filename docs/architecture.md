@@ -69,7 +69,7 @@ Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) �
 
 事件环使用 16 B 记录头与变长载荷。按键信封将物理按键与系统解释结果关联，防止同一按键重复插入。应用根据宿主提供的 `primary_mod` 解释快捷键。
 
-`NSTextInputClient` 依据 UTF-16 文本镜像和最新滚动偏移定位中文候选窗。无障碍桥按需从已接受的帧生成 NBAX 快照，系统动作通过事件路径回到运行时。Counter 使用 v1。复选、单选和开关从 v2 开始支持，Gallery 通过 [v3](phase5-spec.md#51b3-标签页与下拉选择) 传递标签页和面板的关联，以及下拉框的展开、活动和选中状态。编辑器、焦点和无障碍的验证条件见 [Phase 3](phase3-spec.md)。
+`NSTextInputClient` 依据 UTF-16 文本镜像和最新滚动偏移定位中文候选窗。无障碍桥按需从已接受的帧生成 NBAX 快照，系统动作通过事件路径回到运行时。Counter 使用 v1。v2 支持复选、单选和开关。[v3](phase5-spec.md#51b3-标签页与下拉选择) 传递标签页和面板的关联，以及下拉框的展开、活动和选中状态。Gallery 使用 [v4](phase5-spec.md#51b4-对话框提示与通知)，增加模态对话框、触发器的提示文本和状态播报。每个窗口只记录最近一次实际播报的节点和文本。编辑器、焦点和无障碍的验证条件见 [Phase 3](phase3-spec.md)。
 
 ### 3.3 Metal 与文本
 
@@ -125,7 +125,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 2 第一批](phase2-spec.md)及[第二批](phase2-batch2-spec.md) · 已完成 | 中文输入、10 万行列表、受控组件、脚本与预览、弹簧、NBEX 与检查器 |
 | [Phase 3](phase3-spec.md) · 已完成 | 多窗口、编辑器、可变行高、外部表面、无障碍和 [Electron 同机对照](phase3-benchmark-report.md) |
 | [Phase 4](phase4-spec.md) · 进行中 | 共享工作台和平台接口已落地。Windows 与 Web 待人工验收，iOS 待签名真机验证 |
-| [Phase 5](phase5-spec.md) · 开发者预览 | 外部单窗 SDK 已在 macOS 和 Web 实测。Windows 入口已通过 5.1B2 的 MSVC 和 WARP 检查，v3 运行和桌面交互待验。Gallery 已有标签页和下拉框，后续接入浮层组件与日志查看器。移动端单独准入 |
+| [Phase 5](phase5-spec.md) · 开发者预览 | 外部单窗 SDK 已在 macOS 和 Web 实测。Windows 入口已通过 5.1B3 的 MSVC 和 WARP 检查，v4 运行和桌面交互待验。Gallery 已有标签页、下拉框和浮层组件。后续用只读日志查看器验证应用开发流程。移动端单独准入 |
 
 Phase 5 复用 `@element.App`。[外部计数器](../templates/counter/app/counter.mbt.in)只定义状态、视图与更新逻辑。macOS 和 Windows 通过 [WindowSession](../element/single_window.mbt) 共享事件处理、关闭与重试策略，各自负责窗口、时钟和系统端口。浏览器入口通过 [WebDriver](../platform/web/driver.mbt) 连接同一份应用与 [JS 宿主](../platform/web/js/nb_web_host.mjs)。[构建工具](../scripts/nativebit.py)在消费者的临时工作区链接静态库或生成 Web 站点。
 

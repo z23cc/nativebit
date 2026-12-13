@@ -1033,3 +1033,19 @@ pub fn Scene::check_outside_click_accepted(
   }
   PassThrough
 }
+
+///|
+/// Escape can follow the opening input before the modal has an accepted keymap.
+/// Only its live dismiss binding is eligible during that interval.
+pub fn Scene::unpublished_modal_dismiss(self : Scene) -> (Int32, Int32)? {
+  guard self.cold is Some(cold) && cold.has_layer_stack && cold.inert_floor > 0 else {
+    return None
+  }
+  let modal = cold.layers[cold.inert_floor]
+  for layer in cold.accepted_layers {
+    if layer.id == modal.id && (layer.flags & layer_flag_modal) != 0U {
+      return None
+    }
+  }
+  self.action_ref(modal.id)
+}

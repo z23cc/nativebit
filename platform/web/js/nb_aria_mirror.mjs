@@ -1,14 +1,16 @@
-import { decodeAx, keyCode, unpackU16Bytes } from "./nb_wire.mjs";
+import { decodeAx, keyCode, modifiers, unpackU16Bytes } from "./nb_wire.mjs";
 
 const roles = [null, "group", "button", "textbox", "textbox", null,
   "listbox", "option", "menu", "menuitem", "dialog",
   "checkbox", "radiogroup", "radio", "switch",
-  "tablist", "tab", "tabpanel", "combobox", "listbox", "option"];
+  "tablist", "tab", "tabpanel", "combobox", "listbox", "option",
+  // Status (22) has no role here: its text is announced through the mirror's own live region.
+  "tooltip", null, "dialog"];
 const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
 const flagState = (flags, bit) => String(Boolean(flags & bit));
 // Every attribute the mirror derives from role, state flags and relations.
-const ariaNames = ["aria-checked", "aria-selected", "aria-expanded",
-  "aria-controls", "aria-labelledby", "aria-activedescendant"];
+const ariaNames = ["aria-checked", "aria-selected", "aria-expanded", "aria-modal",
+  "aria-controls", "aria-labelledby", "aria-activedescendant", "aria-describedby"];
 let mirrorCount = 0;
 
 function stateAttributes({ role, flags }) {
@@ -16,15 +18,19 @@ function stateAttributes({ role, flags }) {
   if (role === 11 || role === 13 || role === 14) aria["aria-checked"] = flagState(flags, 0x40);
   if (role === 16 || role === 20) aria["aria-selected"] = flagState(flags, 0x80);
   if (role === 18) aria["aria-expanded"] = flagState(flags, 0x100);
+  if (role === 23) aria["aria-modal"] = "true";
   return aria;
 }
 
-// Relations name owners by snapshot index: a TabPanel's selected Tab, a ListBox's ComboBox.
+// Relations name owners by snapshot index: a TabPanel's selected Tab, a ListBox's ComboBox,
+// a Tooltip's trigger.
 function linkRelations(list) {
   const append = (aria, name, id) => { aria[name] = aria[name] ? aria[name] + " " + id : id; };
   for (const record of list) {
     const owner = list[record.relation];
-    if (owner) {
+    if (owner && record.role === 21) {
+      owner.aria["aria-describedby"] ??= record.el.id;
+    } else if (owner) {
       append(owner.aria, "aria-controls", record.el.id);
       record.aria["aria-labelledby"] = owner.el.id;
     }
@@ -37,11 +43,13 @@ function linkRelations(list) {
 }
 
 export function createMirror(container, push) {
-  let records = new Map(), rev = 0, version = 1;
+  let records = new Map(), rev = 0, version = 1, live = null, announced = null;
+  let syncingFocus = false;
   const staged = new Map(), idPrefix = "nb-ax" + ++mirrorCount + "-";
 
   // Kinds: 1 Press, 2 SetFocus, 3 SetValue, 4 Expand, 5 Collapse.
   function action(event, kind) {
+    if (kind === 2 && syncingFocus) return false;
     const el = event.target.closest("[data-nb-id]");
     const record = records.get(el?.dataset.nbId);
     if (!record || !(record.flags & 1)) return false;
@@ -57,9 +65,18 @@ export function createMirror(container, push) {
     push("nb_wb_push_ax_action", kind, rev, record.lo, record.hi, value);
     return true;
   }
-  function popupKey(event) {
+  function mirrorKey(event) {
     const record = records.get(event.target.closest("[data-nb-id]")?.dataset.nbId);
-    if (record?.role !== 18 || (record.flags & 5) !== 5 || event.isComposing) return;
+    if (!record || event.isComposing) return;
+    const code = event.key === " " ? "Space" : event.key;
+    if (record.inModal && !event.ctrlKey && !event.altKey && !event.metaKey &&
+        (code === "Tab" || code === "Escape" ||
+          (record.flags & 4) && (code === "Enter" || code === "Space"))) {
+      push("nb_wb_push_key", keyCode(code), modifiers(event), event.repeat ? 2 : 0, 0, "", "");
+      event.preventDefault();
+      return;
+    }
+    if (record.role !== 18 || (record.flags & 5) !== 5) return;
     const expanded = Boolean(record.flags & 0x100);
     if (event.key === "Tab") {
       if (expanded) action(event, 5);
@@ -75,7 +92,6 @@ export function createMirror(container, push) {
     // DOM focus is on the mirror, outside the canvas key listener. Use the
     // same runtime bindings for navigation, disabled options and confirmation.
     if (event.altKey || !(record.flags & 0x200)) return;
-    const code = event.key === " " ? "Space" : event.key;
     if (!["ArrowDown", "ArrowUp", "Home", "End", "Enter", "Space"].includes(code)) return;
     push("nb_wb_push_key", keyCode(code), 0, event.repeat ? 2 : 0, 0, "", "");
     event.preventDefault();
@@ -85,11 +101,13 @@ export function createMirror(container, push) {
     container.addEventListener(type, listener);
     return [type, listener];
   });
-  container.addEventListener("keydown", popupKey);
-  listeners.push(["keydown", popupKey]);
+  container.addEventListener("keydown", mirrorKey);
+  listeners.push(["keydown", mirrorKey]);
 
   function publish(packed, len) {
     const snapshot = decodeAx(unpackU16Bytes(packed, len), version);
+    const active = container.ownerDocument?.activeElement;
+    const previousFocus = records.get(active?.dataset?.nbId);
     const next = new Map(), parents = [], previousSibling = new Map();
     const values = snapshot.nodes.map(n => {
       const key = identity(n.lo, n.hi);
@@ -148,9 +166,10 @@ export function createMirror(container, push) {
         el.removeAttribute("aria-posinset");
         el.removeAttribute("aria-setsize");
       }
-      const content = value || (n.role === 5 ? n.label : "");
+      const content = value || (n.role === 5 || n.role === 21 || n.role === 22 ? n.label : "");
       if (text.data !== content) text.data = content;
-      const record = { ...n, el, text, value, left, top, listed, aria: stateAttributes(n), old };
+      const inModal = n.role === 23 || Boolean(parent?.inModal);
+      const record = { ...n, el, text, value, left, top, listed, inModal, aria: stateAttributes(n), old };
       next.set(key, record);
       parents.push(record);
     }
@@ -169,12 +188,48 @@ export function createMirror(container, push) {
     records = next;
     rev = snapshot.rev;
     staged.clear();
+    if (live) announce(snapshot.nodes.find(n => n.role === 22));
+    // Only follow modal traversal and restoration for users already in this mirror.
+    const focused = parents[snapshot.focused];
+    if (previousFocus && previousFocus.el === active && focused &&
+        (previousFocus.inModal || focused.inModal) && focused.el !== container.ownerDocument.activeElement) {
+      syncingFocus = true;
+      try { focused.el.focus({ preventScroll: true }); }
+      finally { syncingFocus = false; }
+    }
+  }
+
+  // v4 Status: one resident polite region per mirror speaks each new status once. The last
+  // announced ID and text survive while the status is hidden, so its return stays silent.
+  // Only the first Status counts; one whose label the encoder budget emptied says nothing.
+  function announce(status) {
+    if (!status?.label) {
+      live.text.data = "";
+      return;
+    }
+    const key = identity(status.lo, status.hi);
+    if (announced?.key === key && announced.text === status.label) return;
+    announced = { key, text: status.label };
+    // Alternate a trailing no-break space so a repeated label under a new ID still mutates.
+    live.parity = !live.parity;
+    live.text.data = status.label + (live.parity ? "" : "\u00a0");
+  }
+  function createLiveRegion() {
+    const el = document.createElement("div");
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
+    el.setAttribute("aria-atomic", "true");
+    el.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap";
+    const text = el.appendChild(document.createTextNode(""));
+    container.insertBefore(el, null);
+    return { el, text, parity: false };
   }
   return {
     /** Sets the NBAX version negotiated with the Wasm entry; packets must match it. */
     negotiate(next) {
-      if (next !== 1 && next !== 2 && next !== 3) throw new Error("unsupported NBAX version " + next);
+      if (next !== 1 && next !== 2 && next !== 3 && next !== 4) throw new Error("unsupported NBAX version " + next);
       version = next;
+      if (version === 4) live ??= createLiveRegion();
     },
     publish_ax_snapshot: publish,
     ax_stage_value(revision, lo, hi, value) {
@@ -185,6 +240,8 @@ export function createMirror(container, push) {
       for (const record of records.values()) record.el.remove();
       records.clear();
       staged.clear();
+      live?.el.remove();
+      live = announced = null;
       rev = 0;
     },
   };

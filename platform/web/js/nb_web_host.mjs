@@ -58,7 +58,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     stepping = true;
     try {
       const demand = wasm.nb_wb_step(now, ...lastSize);
-      if (demand === -2 || demand === -3) {
+      if (demand <= -2 && demand >= -4) {
         handle.dispose();
         throw new Error(missingNbaxOptIn(-demand));
       }
@@ -158,12 +158,12 @@ export async function startApp(canvas, mirror, wasmURL, {
       },
     };
     wasm = (await WebAssembly.instantiate(module, { host })).exports;
-    // Index 4 is NBAX: a v2 entry gets NB_SHELLCAP_NBAX_V2 (1 << 11) at init, and a v3
-    // entry gets both that and NB_SHELLCAP_NBAX_V3 (1 << 12).
+    // Index 4 is NBAX: a v2 entry gets NB_SHELLCAP_NBAX_V2 (1 << 11) at init, a v3 entry
+    // also NB_SHELLCAP_NBAX_V3 (1 << 12), and a v4 entry also NB_SHELLCAP_NBAX_V4 (1 << 13).
     let nbax = 1;
     for (let i = 0; i < 6; i++) {
       const version = wasm.nb_wb_protocol_version(i);
-      if (version !== 1 && !(i === 4 && (version === 2 || version === 3))) throw new Error("unsupported protocol " + i);
+      if (version !== 1 && !(i === 4 && version >= 2 && version <= 4)) throw new Error("unsupported protocol " + i);
       if (i === 4) nbax = version;
     }
     mirrorHost.negotiate(nbax);
@@ -173,10 +173,12 @@ export async function startApp(canvas, mirror, wasmURL, {
     const touch = view.navigator.maxTouchPoints > 0;
     const mobile = /Android|iPhone|iPad|iPod/.test(view.navigator.userAgent) || (apple && touch);
     const caps = (view.matchMedia("(any-hover:hover)").matches ? 16 : 0) |
-      (touch ? 32 : 0) | (mobile ? 64 : 0) | (nbax >= 2 ? 2048 : 0) | (nbax === 3 ? 4096 : 0);
+      (touch ? 32 : 0) | (mobile ? 64 : 0) | (nbax >= 2 ? 2048 : 0) |
+      (nbax >= 3 ? 4096 : 0) | (nbax === 4 ? 8192 : 0);
     const result = wasm.nb_wb_init(...lastSize, apple ? 8 : 2, caps, ...initArgs);
     if (result === 4 && wasm.nb_wb_debug_stat?.(15) === 1) {
-      throw new Error(missingNbaxOptIn(wasm.nb_wb_debug_stat(16) === 1 ? 3 : 2));
+      const required = wasm.nb_wb_debug_stat(17) === 1 ? 4 : wasm.nb_wb_debug_stat(16) === 1 ? 3 : 2;
+      throw new Error(missingNbaxOptIn(required));
     }
     if (result !== 0) throw new Error("initial submit returned " + result);
     observer = new view.ResizeObserver(resize);

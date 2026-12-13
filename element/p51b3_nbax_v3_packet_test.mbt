@@ -146,12 +146,19 @@ test "p51b3 NBAX rejects mismatched and unknown versions" {
   assert_true(@element.decode_nbax_v1(v3) is Err(_))
   assert_true(@element.decode_nbax_v2(v3) is Err(_))
   assert_true(@element.decode_nbax_v3(v2) is Err(_))
+  assert_true(@element.decode_nbax_v4(v3) is Err(_))
+
+  let v4 = v3.copy()
+  v4[4] = b'\x04'
+  assert_true(@element.decode_nbax_v4(v4) is Ok(_))
+  assert_true(@element.decode_nbax_v3(v4) is Err(_))
 
   let unknown = v3.copy()
-  unknown[4] = b'\x04'
+  unknown[4] = b'\x05'
   assert_true(@element.decode_nbax_v1(unknown) is Err(_))
   assert_true(@element.decode_nbax_v2(unknown) is Err(_))
   assert_true(@element.decode_nbax_v3(unknown) is Err(_))
+  assert_true(@element.decode_nbax_v4(unknown) is Err(_))
 }
 
 ///|
@@ -161,9 +168,10 @@ test "p51b3 empty NBAX packets belong to exactly one version" {
     @element.encode_nbax_v1(snap, 1U, Map([])).bytes,
     @element.encode_nbax_v2(snap, 1U, Map([])).bytes,
     @element.encode_nbax_v3(snap, 1U, Map([])).bytes,
+    @element.encode_nbax_v4(snap, 1U, Map([])).bytes,
   ]
   let decoders = [
-    @element.decode_nbax_v1, @element.decode_nbax_v2, @element.decode_nbax_v3,
+    @element.decode_nbax_v1, @element.decode_nbax_v2, @element.decode_nbax_v3, @element.decode_nbax_v4,
   ]
   for version, bytes in packets {
     assert_eq(bytes.length(), 32)

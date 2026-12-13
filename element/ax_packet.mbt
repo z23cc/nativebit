@@ -16,6 +16,12 @@ pub let nbax_version_v2 : UInt16 = (2 : UInt16)
 pub let nbax_version_v3 : UInt16 = (3 : UInt16)
 
 ///|
+/// `NBAX` v4 adds the non-interactive roles 21..23 (`Tooltip`, `Status`, `ModalDialog`), which
+/// carry only the enabled bit, and the `Tooltip` row_index owner relationship; record layout is
+/// unchanged.
+pub let nbax_version_v4 : UInt16 = (4 : UInt16)
+
+///|
 pub let ax_role_max_v1 : UInt32 = 10U
 
 ///|
@@ -25,6 +31,9 @@ pub let ax_role_max_v2 : UInt32 = 14U
 pub let ax_role_max_v3 : UInt32 = 20U
 
 ///|
+pub let ax_role_max_v4 : UInt32 = 23U
+
+///|
 pub let ax_node_mask_v1 : UInt32 = 63U
 
 ///|
@@ -32,6 +41,9 @@ pub let ax_node_mask_v2 : UInt32 = 0x27FU
 
 ///|
 pub let ax_node_mask_v3 : UInt32 = 0x7FFU
+
+///|
+pub let ax_node_mask_v4 : UInt32 = 0x7FFU
 
 ///|
 pub let ax_node_flag_focusable : UInt32 = 1U << 9
@@ -87,6 +99,15 @@ let ax_role_list_box : UInt32 = 19U
 
 ///|
 let ax_role_list_option : UInt32 = 20U
+
+///|
+let ax_role_tooltip : UInt32 = 21U
+
+///|
+let ax_role_status : UInt32 = 22U
+
+///|
+let ax_role_modal_dialog : UInt32 = 23U
 
 ///|
 /// Element-side role states stored next to the role code in `AxMeta::role_flags`; never on the wire.
@@ -198,6 +219,9 @@ pub(all) enum AxRole {
   ListBox
   /// Selected, active.
   ListOption(Bool, Bool)
+  Tooltip
+  Status
+  ModalDialog
 }
 
 ///|
@@ -224,6 +248,9 @@ pub fn AxRole::to_u32(self : AxRole) -> UInt32 {
     ComboBox(_) => ax_role_combo_box
     ListBox => ax_role_list_box
     ListOption(_, _) => ax_role_list_option
+    Tooltip => ax_role_tooltip
+    Status => ax_role_status
+    ModalDialog => ax_role_modal_dialog
   }
 }
 
@@ -298,6 +325,9 @@ pub fn AxRole::from_u32(v : UInt32) -> AxRole? {
     18U => Some(ComboBox(false))
     19U => Some(ListBox)
     20U => Some(ListOption(false, false))
+    21U => Some(Tooltip)
+    22U => Some(Status)
+    23U => Some(ModalDialog)
     _ => None
   }
 }
@@ -370,7 +400,8 @@ pub(all) enum AxAction {
 fn nbax_valid_version(version : UInt16) -> Bool {
   version == nbax_version ||
   version == nbax_version_v2 ||
-  version == nbax_version_v3
+  version == nbax_version_v3 ||
+  version == nbax_version_v4
 }
 
 ///|
@@ -390,7 +421,11 @@ fn nbax_valid_role_flags(
     if role > ax_role_max_v2 || (flags & ax_node_mask_v2.lnot()) != 0U {
       return false
     }
-  } else if version == nbax_version_v3 {
+  } else if version == nbax_version_v3 || version == nbax_version_v4 {
+    if version == nbax_version_v4 && role > ax_role_max_v3 {
+      return role <= ax_role_max_v4 &&
+        (flags & ax_node_flag_enabled.lnot()) == 0U
+    }
     if role > ax_role_max_v3 || (flags & ax_node_mask_v3.lnot()) != 0U {
       return false
     }
@@ -427,8 +462,9 @@ fn nbax_valid_role_flags(
 
 ///|
 /// Mirrors `nb_ax_valid_relation` in `platform/common/nb_ax_wire.h`: on `TabPanel`/`ListBox`
-/// `row_index` is -1 or an earlier selected `Tab` / expanded `ComboBox`. Callers pass 0/0 for
-/// the target unless `0 <= idx < current`.
+/// `row_index` is -1 or an earlier selected `Tab` / expanded `ComboBox`; on a v4 `Tooltip` it is
+/// -1 or any earlier node of role 1..20. Callers pass 0/0 for the target unless
+/// `0 <= idx < current`.
 fn nbax_valid_relation(
   role : UInt32,
   idx : Int32,
@@ -436,7 +472,9 @@ fn nbax_valid_relation(
   target_role : UInt32,
   target_flags : UInt32,
 ) -> Bool {
-  if role != ax_role_tab_panel && role != ax_role_list_box {
+  if role != ax_role_tab_panel &&
+    role != ax_role_list_box &&
+    role != ax_role_tooltip {
     return true
   }
   if idx == -1 {
@@ -444,6 +482,9 @@ fn nbax_valid_relation(
   }
   if idx < 0 || idx >= current {
     return false
+  }
+  if role == ax_role_tooltip {
+    return target_role > 0U && target_role <= ax_role_max_v3
   }
   if role == ax_role_tab_panel {
     target_role == ax_role_tab && (target_flags & ax_node_flag_selected) != 0U
@@ -714,10 +755,10 @@ pub fn truncate_ax_snapshot_nodes(
     } else {
       -1
     }
-    // `TabPanel`/`ListBox` reuse row_index as an earlier-node relationship; a dropped target
-    // degrades to -1 (no relationship).
+    // `TabPanel`/`ListBox`/`Tooltip` reuse row_index as an earlier-node relationship; a dropped
+    // target degrades to -1 (no relationship).
     let row_index = match old.role {
-      TabPanel | ListBox =>
+      TabPanel | ListBox | Tooltip =>
         if old.row_index >= 0 && old.row_index < i {
           remap[old.row_index]
         } else {
@@ -816,6 +857,39 @@ pub fn encode_nbax_v3(
     max_inline_value_bytes,
     is_focusable~,
   )
+}
+
+///|
+/// Encode an `AxSnapshot` into `NBAX` v4 wire bytes: v3 plus the non-interactive roles
+/// `Tooltip`, `Status` and `ModalDialog`, and the `Tooltip` row_index owner relationship (any
+/// earlier node of role 1..20, else -1). Only for hosts that advertise `shell_cap_nbax_v4`.
+/// Roles 21..23 are published with the enabled bit only: their value, press and settable
+/// fields are dropped. Aborts if such a node is focused.
+pub fn encode_nbax_v4(
+  snap : AxSnapshot,
+  rev : UInt32,
+  last_published_values : Map[UInt64, String],
+  is_focusable~ : (UInt64) -> Bool = _ => false,
+  label_subbudget_bytes~ : Int32 = nbax_label_subbudget_bytes,
+  str_pool_max_bytes~ : Int32 = nbax_str_pool_max_bytes,
+  max_inline_value_bytes~ : Int32 = nbax_max_inline_value_bytes,
+) -> AxEncodedPacket {
+  encode_nbax(
+    snap,
+    rev,
+    last_published_values,
+    nbax_version_v4,
+    label_subbudget_bytes,
+    str_pool_max_bytes,
+    max_inline_value_bytes,
+    is_focusable~,
+  )
+}
+
+///|
+/// v4 roles 21..23 are passive: only the enabled bit may be published.
+fn ax_role_is_passive(role : UInt32) -> Bool {
+  role > ax_role_max_v3 && role <= ax_role_max_v4
 }
 
 ///|
@@ -918,7 +992,7 @@ fn encode_nbax(
   for i = 0; i < n; i = i + 1 {
     let nd = capped.nodes[i]
     let raw_vlen = nd.value.length()
-    if raw_vlen == 0 {
+    if raw_vlen == 0 || ax_role_is_passive(nd.role.to_u32()) {
       val_modes[i] = ax_value_mode_empty
       val_totals[i] = 0U
       continue
@@ -1052,10 +1126,11 @@ fn encode_nbax(
     if nd.focused {
       flags = flags | ax_node_flag_focused
     }
-    if nd.pressable {
+    let passive = ax_role_is_passive(role_u32)
+    if nd.pressable && !passive {
       flags = flags | ax_node_flag_press
     }
-    if nd.settable {
+    if nd.settable && !passive {
       flags = flags | ax_node_flag_settable
     }
     let mut state = nd.role.wire_state_flags()
@@ -1071,10 +1146,12 @@ fn encode_nbax(
         "nbax: role \{role_u32} with flags \{flags} is not valid for NBAX v\{version}",
       )
     }
-    // `TabPanel`/`ListBox` carry a relationship, never a positional row index; an invalid
-    // target (dropped, later, or no longer selected/expanded) is published as -1.
+    // `TabPanel`/`ListBox`/`Tooltip` carry a relationship, never a positional row index; an
+    // invalid target (dropped, later, wrong role, or no longer selected/expanded) is published
+    // as -1.
     let row_index = if role_u32 == ax_role_tab_panel ||
-      role_u32 == ax_role_list_box {
+      role_u32 == ax_role_list_box ||
+      role_u32 == ax_role_tooltip {
       let idx = nd.row_index
       let (target_role, target_flags) = if idx >= 0 && idx < i {
         (wire_roles[idx], wire_flags[idx])
@@ -1144,6 +1221,13 @@ pub fn decode_nbax_v2(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
 /// earlier selected `Tab` / expanded `ComboBox` (`nb_ax_valid_relation`).
 pub fn decode_nbax_v3(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
   decode_nbax(bytes, nbax_version_v3)
+}
+
+///|
+/// Strict `NBAX` v4 decoder: v3 rules plus roles 21..23 with node flags 0 or 1 only, and every
+/// `Tooltip` row_index -1 or an earlier node of role 1..20 (`nb_ax_valid_relation`).
+pub fn decode_nbax_v4(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
+  decode_nbax(bytes, nbax_version_v4)
 }
 
 ///|

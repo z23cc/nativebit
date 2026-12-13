@@ -24,6 +24,8 @@ pub fn command_palette_update(CommandPaletteModel, CommandPaletteEvent, Array[Co
 
 pub fn[Msg] command_palette_view(CommandPaletteModel, (CommandPaletteEvent) -> Msg, Theme, UInt64, Array[CommandItem], width_pt? : Float, list_h_pt? : Double, placeholder_header? : String) -> @element.OverlayEntry[Msg]?
 
+pub fn[Msg] dialog(String, @element.Element[Msg], (@element.DismissReason) -> Msg, Theme, UInt64, width_pt? : Float, dismiss_on_outside? : Bool) -> @element.OverlayEntry[Msg]
+
 pub fn[Msg] divider(Theme, vertical? : Bool) -> @element.Element[Msg]
 
 pub fn filter_commands(Array[CommandItem], String) -> Array[CommandMatch]
@@ -88,7 +90,11 @@ pub fn text_input_update(TextInputModel, TextInputEvent) -> (TextInputModel, Tex
 
 pub fn[Msg] text_input_view(TextInputModel, (TextInputEvent) -> Msg, Theme, UInt64, label? : String, error? : String, multiline? : Bool, show_clear? : Bool, disabled? : Bool, width_pt? : Float, input_h_pt? : Float) -> @element.Element[Msg]
 
+pub fn[Msg] toast(String, Theme, UInt64, width_pt? : Float) -> @element.OverlayEntry[Msg]
+
 pub fn[Msg] toggle_switch(String, Bool, Msg, Theme, UInt64, disabled? : Bool) -> @element.Element[Msg]
+
+pub fn[Msg] tooltip(String, Theme, UInt64, UInt64, width_pt? : Float) -> @element.OverlayEntry[Msg]
 
 pub fn virtual_list_update(VirtualListModel, VirtualListEvent, Int32) -> (VirtualListModel, VirtualListOutcome)
 

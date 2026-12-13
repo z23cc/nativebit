@@ -22,7 +22,7 @@ SDK = Path(__file__).resolve().parents[1]
 # The counter template holds the platform entry points shared by every template.
 TEMPLATE = SDK / "templates/counter"
 GALLERY_WEB_DRIVER = """
-  nbax_v3=true,
+  nbax_v4=true,
   on_viewport=(rt, w_px, h_px, scale) => {
     if @app.resize(rt.state(), w_px, h_px, scale) is Some(msg) {
       rt.dispatch_msg(msg)
@@ -66,7 +66,7 @@ TEMPLATES = {
             "INITIAL": "@app.initial_state()",
             "WEB_INITIAL": "@app.initial_state(width=vw, height=vh)",
             "WEB_DRIVER": GALLERY_WEB_DRIVER,
-            "DESKTOP_OPTIONS": ", nbax_v3=true",
+            "DESKTOP_OPTIONS": ", nbax_v4=true",
             "TITLE": "NativeBit Gallery",
             "WIDTH": "960",
             "HEIGHT": "720",

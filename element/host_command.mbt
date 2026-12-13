@@ -115,6 +115,10 @@ pub let shell_cap_nbax_v2 : UInt32 = 2048U
 pub let shell_cap_nbax_v3 : UInt32 = 4096U
 
 ///|
+/// Host supports NBAX v4 tooltips, polite status announcements and modal dialogs.
+pub let shell_cap_nbax_v4 : UInt32 = 8192U
+
+///|
 /// Default desktop macOS shell capability mask (`0x071FU`).
 pub let shell_cap_macos_default : UInt32 = shell_cap_multi_window |
   shell_cap_native_menubar |

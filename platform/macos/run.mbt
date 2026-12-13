@@ -122,9 +122,9 @@ fn run_wait_ms(
 /// quit (Cmd+Q), then release every host resource and return. The process is never terminated here;
 /// the caller owns the exit code. Raises `@element.WindowRunError` for an invalid size, a stalled or
 /// aborted renderer, `@element.HostProtocolError` for a mismatched host library, and host or packet
-/// errors unchanged. `nbax_v2` and `nbax_v3` opt into NBAX v2 or v3 accessibility packets (v3 wins
-/// when both are set) and raise `@element.HostProtocolError` before opening the window when the host
-/// lacks them.
+/// errors unchanged. `nbax_v2`, `nbax_v3` and `nbax_v4` opt into NBAX v2, v3 or v4 accessibility
+/// packets (the highest set wins) and raise `@element.HostProtocolError` before opening the window
+/// when the host lacks them.
 pub fn[S, M] run(
   app : @element.App[S, M],
   init : S,
@@ -133,12 +133,15 @@ pub fn[S, M] run(
   height~ : Int32,
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
+  nbax_v4~ : Bool = false,
 ) -> Unit raise {
   @element.validate_window_size(width, height)
   @element.check_host_protocol(host_protocol_versions())
   let ctx = AppContext::new()
   defer ctx.destroy()
-  if nbax_v3 {
+  if nbax_v4 {
+    @element.check_nbax_v4(ctx.shell_caps())
+  } else if nbax_v3 {
     @element.check_nbax_v3(ctx.shell_caps())
   } else if nbax_v2 {
     @element.check_nbax_v2(ctx.shell_caps())
@@ -159,7 +162,11 @@ pub fn[S, M] run(
   defer rt.dispose(shaper, icons)
   defer win.set_frame_demand(false)
   rt.set_host_caps(ctx.caps())
-  let nbax_cap = if nbax_v3 {
+  let nbax_cap = if nbax_v4 {
+    @element.shell_cap_nbax_v2 |
+    @element.shell_cap_nbax_v3 |
+    @element.shell_cap_nbax_v4
+  } else if nbax_v3 {
     @element.shell_cap_nbax_v2 | @element.shell_cap_nbax_v3
   } else if nbax_v2 {
     @element.shell_cap_nbax_v2
@@ -235,7 +242,7 @@ pub fn[S, M] run(
       err => resize_error.val = Some(err)
     }
   }
-  let ax = WindowAxSync::new(nbax_v2~, nbax_v3~)
+  let ax = WindowAxSync::new(nbax_v2~, nbax_v3~, nbax_v4~)
   render(false)
   while !session.exit_requested() {
     let now_ns = host_now_ns()

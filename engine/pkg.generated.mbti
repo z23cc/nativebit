@@ -1185,6 +1185,7 @@ pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
 pub fn Scene::text_slot_of(Self, StableId) -> StableId
 pub fn Scene::tick_scroll_inertia(Self, UInt64) -> Bool
 pub fn Scene::try_restore_focus(Self, StableId, Float, Float) -> Bool
+pub fn Scene::unpublished_modal_dismiss(Self) -> (Int32, Int32)?
 pub fn Scene::var_vl_child_heights(Self, StableId) -> Array[(StableId, Float)]
 pub fn Scene::var_vl_restore_ready(Self, StableId) -> Bool
 pub fn Scene::var_vl_state(Self, StableId) -> (Int32, Int32, Double, Double, Int32)?

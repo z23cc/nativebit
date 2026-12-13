@@ -58,7 +58,7 @@ pub fn[State, Msg] WebDriver::push_paste(Self[State, Msg], String) -> Unit
 pub fn[State, Msg] WebDriver::push_pointer(Self[State, Msg], Float, Float, Int32, Int32, Int32, Int32) -> Unit
 pub fn[State, Msg] WebDriver::push_scroll(Self[State, Msg], Float, Float, Float, Float, Int32, Int32, Int32, Int32) -> Unit
 pub fn[State, Msg] WebDriver::runtime(Self[State, Msg]) -> @element.Runtime[State, Msg]?
-pub fn[State, Msg] WebDriver::runtime_with_commands(Self[State, Msg], @element.App[State, Msg], State, Float, Float, Float, @element.CommandBindings[State, Msg]) -> @element.Runtime[State, Msg]
+pub fn[State, Msg] WebDriver::runtime_with_commands(Self[State, Msg], @element.App[State, Msg], State, Float, Float, Float, @element.CommandBindings[State, Msg], frame_task? : (State) -> Msg?) -> @element.Runtime[State, Msg]
 pub fn[State, Msg] WebDriver::stat(Self[State, Msg], Int32) -> Int32
 pub fn[State, Msg] WebDriver::step(Self[State, Msg], Double, Float, Float, Float) -> Int32
 pub fn[State, Msg] WebDriver::surface_dirty(Self[State, Msg]) -> Unit

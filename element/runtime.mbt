@@ -65,6 +65,7 @@ priv struct VarVlRuntimeState {
 ///|
 pub struct Runtime[State, Msg] {
   priv app : App[State, Msg]
+  priv frame_task : ((State) -> Msg?)?
   priv mut state : State
   priv arena : @engine.FrameArena
   priv scene : @engine.Scene
@@ -174,6 +175,9 @@ pub struct Runtime[State, Msg] {
 }
 
 ///|
+/// `frame_task` selects at most one message per render, after input. The selector
+/// must be pure and cheap because `needs_tick` also queries it. Do bounded work
+/// in `update` and return None from the selector when cancelled or complete.
 pub fn[State, Msg] Runtime::new(
   app : App[State, Msg],
   initial_state : State,
@@ -181,10 +185,12 @@ pub fn[State, Msg] Runtime::new(
   viewport_h_pt : Float,
   scale_factor : Float,
   clear_color~ : @nb.Color = @nb.Color::rgb(16, 18, 24),
+  frame_task? : (State) -> Msg?,
 ) -> Runtime[State, Msg] {
   let clean_scale = @nb.sanitize_float(scale_factor)
   {
     app,
+    frame_task,
     state: initial_state,
     arena: @engine.FrameArena::new(),
     scene: @engine.Scene::new(),
@@ -704,7 +710,8 @@ pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
     self.pending_overlay_recheck ||
     self.var_vl_unconverged ||
     self.scene.dirty_flags() != 0U ||
-    self.scene.has_active_springs()
+    self.scene.has_active_springs() ||
+    (self.frame_task is Some(select) && select(self.state) is Some(_))
   )
 }
 
@@ -979,17 +986,18 @@ fn[State, Msg] Runtime::drain_streams(self : Runtime[State, Msg]) -> Unit {
             }
             if accepted_in_epoch > 0UL {
               match self.append_handlers.get(sid) {
-                Some(handler) =>
-                  self.dispatch_msg(
-                    handler({
-                      epoch: batch_epoch,
-                      text: sb.to_string(),
-                      first_seq: batch_first_seq,
-                      last_seq: batch_last_seq,
-                      reset: batch_reset,
-                      missing_before: batch_missing,
-                    }),
-                  )
+                Some(handler) => {
+                  let msg = handler({
+                    epoch: batch_epoch,
+                    text: sb.to_string(),
+                    first_seq: batch_first_seq,
+                    last_seq: batch_last_seq,
+                    reset: batch_reset,
+                    missing_before: batch_missing,
+                  })
+                  guard !self.disposed else { return }
+                  self.dispatch_msg(msg)
+                }
                 None => ()
               }
             }
@@ -2544,8 +2552,25 @@ pub fn[
   work_map.clear()
   list_active_work.clear()
   self.apply_events_and_sync_ime(
-    events, now_ns, shaper, host, clipboard, work_map, list_active_work,
+    events,
+    now_ns,
+    shaper,
+    host,
+    clipboard,
+    work_map,
+    list_active_work,
+    rendering=false,
   )
+}
+
+///|
+/// Run commands first so an accepted Append arrives in the same batch.
+/// Either a clipboard callback or an append handler can dispose the runtime.
+fn[State, Msg] Runtime::finish_batch(self : Runtime[State, Msg]) -> Bool {
+  self.drive_commands()
+  guard !self.disposed else { return false }
+  self.drain_streams()
+  !self.disposed
 }
 
 ///|
@@ -2564,6 +2589,7 @@ fn[
   clipboard : C,
   work_map : Map[UInt64, @engine.TextEditState],
   list_active_work : Map[UInt64, Int32],
+  rendering~ : Bool,
 ) -> Unit {
   if !events.is_empty() {
     self.unsupported_feature_halted = false
@@ -3341,15 +3367,18 @@ fn[
     }
   }
 
-  // 1.4 Consume application commands queued by this batch or by external messages, before the
-  //     drain so a newly accepted Append lands in this same pass.
-  self.drive_commands()
-  if self.disposed {
-    return
-  }
+  guard self.finish_batch() else { return }
 
-  // 1.5 User-first background StreamGate drain (deterministic ascending stream_id order)
-  self.drain_streams()
+  // A task is one final batch per render, outside layout and submission retries.
+  // Input, command replies and posted streams can all have replaced the task.
+  if rendering &&
+    !self.occluded &&
+    !self.unsupported_feature_halted &&
+    self.frame_task is Some(select) &&
+    select(self.state) is Some(msg) {
+    self.dispatch_msg(msg)
+    guard self.finish_batch() else { return }
+  }
 
   // 2. View -> lower -> reconcile (only if DIRTY_VIEW) + post-reconcile IME ownership & override check
   self.reconcile_and_check_ime(work_map, list_active_work, host)
@@ -4013,7 +4042,14 @@ fn[
   list_active_work.clear()
 
   self.apply_events_and_sync_ime(
-    events, now_ns, shaper, host, clipboard, work_map, list_active_work,
+    events,
+    now_ns,
+    shaper,
+    host,
+    clipboard,
+    work_map,
+    list_active_work,
+    rendering=true,
   )
   // A command callback may have disposed the runtime: no layout, shaping or submit after that.
   if self.disposed {

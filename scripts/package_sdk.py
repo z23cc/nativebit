@@ -66,6 +66,7 @@ REQUIRED = {
     "templates/logviewer/web/commands.mbt.in",
     "examples/explorer_app/moon.pkg",
     "examples/explorer_app/explorer.mbt",
+    "examples/explorer_app/search.mbt",
     "examples/explorer_app/view.mbt",
     "examples/explorer_app/explorer_wbtest.mbt",
     "templates/explorer/macos/moon.pkg.in",

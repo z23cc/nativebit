@@ -128,6 +128,7 @@ fn run_wait_ms(
 pub fn[S, M] run(
   app : @element.App[S, M],
   init : S,
+  frame_task? : (S) -> M?,
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -139,6 +140,7 @@ pub fn[S, M] run(
     app,
     init,
     None,
+    frame_task?,
     title~,
     width~,
     height~,
@@ -154,6 +156,7 @@ pub fn[S, M] run_with_commands(
   app : @element.App[S, M],
   init : S,
   commands : @element.CommandBindings[S, M],
+  frame_task? : (S) -> M?,
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -165,6 +168,7 @@ pub fn[S, M] run_with_commands(
     app,
     init,
     Some(commands),
+    frame_task?,
     title~,
     width~,
     height~,
@@ -179,6 +183,7 @@ fn[S, M] run_session(
   app : @element.App[S, M],
   init : S,
   commands : @element.CommandBindings[S, M]?,
+  frame_task? : (S) -> M?,
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -211,7 +216,7 @@ fn[S, M] run_session(
       (Float::from_int(w_px) / s, Float::from_int(h_px) / s, s)
     None => (Float::from_int(width), Float::from_int(height), 1.0)
   }
-  let rt = @element.Runtime::new(app, init, w_pt, h_pt, scale)
+  let rt = @element.Runtime::new(app, init, w_pt, h_pt, scale, frame_task?)
   defer rt.dispose(shaper, icons)
   defer win.set_frame_demand(false)
   rt.set_host_caps(ctx.caps())

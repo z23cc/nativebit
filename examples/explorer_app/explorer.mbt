@@ -11,6 +11,22 @@ priv struct ImportBatch {
 }
 
 ///|
+priv enum CopyStatus {
+  Idle
+  Writing(UInt64)
+  Finished(@element.CommandResult)
+}
+
+///|
+fn CopyStatus::clear_result(self : CopyStatus) -> CopyStatus {
+  if self is Finished(_) {
+    Idle
+  } else {
+    self
+  }
+}
+
+///|
 #derive(Eq)
 pub enum Page {
   File
@@ -32,6 +48,8 @@ pub struct State {
   priv page : Page
   priv input : @base.TextInputModel
   priv query : String
+  priv search : SearchJob?
+  priv table_generation : UInt64
   priv grid : @base.DataGridModel
   priv rows : Array[Int32]
   priv cursor : Int32
@@ -42,7 +60,7 @@ pub struct State {
   priv height : Float
   priv pending : Array[@element.AppCommand]
   priv last_id : UInt64
-  priv copying : UInt64?
+  priv copy_status : CopyStatus
   priv notice : String
 }
 
@@ -61,6 +79,8 @@ pub enum Msg {
   NextFile
   Input(@base.TextInputEvent)
   Search
+  AdvanceSearch
+  CancelSearch
   Clear
   Table(@base.DataGridEvent)
   Edge(Bool)
@@ -172,30 +192,35 @@ fn reveal(s : State) -> State {
 
 ///|
 fn show(s : State, page : Page, current : Int32) -> State {
-  let rows = []
-  match page {
+  let rows = match page {
     File =>
-      for i = 0; i < s.docs[current].lines.length(); i = i + 1 {
-        rows.push(current * stride + i)
-      }
-    Matches =>
-      if s.query != "" {
-        for d, doc in s.docs {
-          for i, line in doc.lines {
-            if line.contains(s.query) {
-              rows.push(d * stride + i)
-            }
-          }
-        }
-      }
-    Settings => ()
+      Array::makei(s.docs[current].lines.length(), i => current * stride + i)
+    Matches => return start_search(s, s.query)
+    Settings => []
   }
+  commit_rows(s, page, current, rows)
+}
+
+///|
+fn commit_rows(
+  s : State,
+  page : Page,
+  current : Int32,
+  rows : Array[Int32],
+) -> State {
   let key = if rows.is_empty() { None } else { Some((rows[0] + 1).to_uint64()) }
   let next = {
     ..s,
     current,
     page,
     rows,
+    search: None,
+    copy_status: if s.search is Some(_) {
+      s.copy_status
+    } else {
+      s.copy_status.clear_result()
+    },
+    table_generation: s.table_generation + 1UL,
     cursor: 0,
     grid: @base.DataGridModel::new(active_key=key, selected_key=key),
     menu: @base.MenuModel::closed(),
@@ -240,6 +265,8 @@ pub fn initial_state(width~ : Float = 1100.0, height~ : Float = 740.0) -> State 
       page: File,
       input: @base.TextInputModel::new(),
       query: "",
+      search: None,
+      table_generation: 0x54424C0000000000UL,
       grid: @base.DataGridModel::new(),
       rows: [],
       cursor: 0,
@@ -250,7 +277,7 @@ pub fn initial_state(width~ : Float = 1100.0, height~ : Float = 740.0) -> State 
       height,
       pending: [],
       last_id: 0UL,
-      copying: None,
+      copy_status: Idle,
       notice: "",
     },
     File,
@@ -277,7 +304,7 @@ fn replace_docs(s : State, docs : Array[Document]) -> State {
       expanded: true,
       input: @base.TextInputModel::new(),
       query: "",
-      copying: None,
+      copy_status: Idle,
     },
     File,
     0,
@@ -350,7 +377,7 @@ fn update(s : State, msg : Msg) -> State {
   match msg {
     Begin(ticket, count) => {
       guard ticket > s.ticket else { return s }
-      let next = { ..s, ticket, batch: None, notice: "", }
+      let next = { ..s, ticket, batch: None, search: None, notice: "", }
       if count < 1 || count > 8 {
         with_error(next, "Choose 1 to 8 files")
       } else {
@@ -426,7 +453,14 @@ fn update(s : State, msg : Msg) -> State {
         File,
         (s.current + 1) % s.docs.length(),
       )
-    Navigate(page) => if s.page == page { s } else { show(s, page, s.current) }
+    // The committed query still belongs to the old table during a scan.
+    Navigate(Matches) if s.search is Some(_) => s
+    Navigate(page) =>
+      if s.page == page {
+        { ..s, search: None, }
+      } else {
+        show(s, page, s.current)
+      }
     Input(event) => {
       let (input, outcome) = @base.text_input_update(s.input, event)
       let next = { ..s, input, }
@@ -440,7 +474,14 @@ fn update(s : State, msg : Msg) -> State {
       if s.input.edit.has_marked() {
         s
       } else {
-        show({ ..s, query: s.input.edit.committed_text(), }, Matches, s.current)
+        start_search(s, s.input.edit.committed_text())
+      }
+    AdvanceSearch => advance_search(s)
+    CancelSearch =>
+      if s.search is Some(_) {
+        { ..s, search: None, notice: "Search cancelled", }
+      } else {
+        s
       }
     Clear =>
       if s.input.edit.has_marked() {
@@ -474,7 +515,14 @@ fn update(s : State, msg : Msg) -> State {
           }
           reveal({ ..s, rows, grid, cursor, })
         }
-        Activated(_, i) => { ..s, grid, cursor: i, notice: "", }
+        Activated(_, i) =>
+          {
+            ..s,
+            grid,
+            cursor: i,
+            copy_status: s.copy_status.clear_result(),
+            notice: "",
+          }
         Idle =>
           match event {
             SetActive(i) if i >= 0 && i < s.rows.length() =>
@@ -483,6 +531,7 @@ fn update(s : State, msg : Msg) -> State {
                 grid: { ..grid, selected_key: grid.active_key, },
                 cursor: i,
                 pending: without_jump(s),
+                copy_status: s.copy_status.clear_result(),
                 notice: "",
               }
             _ => { ..s, grid, }
@@ -508,17 +557,12 @@ fn update(s : State, msg : Msg) -> State {
       let id = s.last_id + 1UL
       let pending = s.pending.copy()
       pending.push({ id, effect: Copy(source(s, k.to_int() - 1)), })
-      { ..s, pending, last_id: id, copying: Some(id), notice: "Copying…", }
+      { ..s, pending, last_id: id, copy_status: Writing(id), notice: "", }
     }
     Ack(id, result) => {
       let pending = s.pending.filter(c => c.id != id)
-      if s.copying == Some(id) && s.notice == "Copying…" {
-        let notice = match result {
-          Done => "Copied"
-          Denied => "Copy denied"
-          _ => "Copy unavailable"
-        }
-        { ..s, pending, notice, copying: None, }
+      if s.copy_status is Writing(active) && active == id {
+        { ..s, pending, copy_status: Finished(result), }
       } else {
         { ..s, pending, }
       }

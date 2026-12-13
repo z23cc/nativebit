@@ -106,7 +106,7 @@ TEMPLATES = {
             "WEB_FACTORY": "driver.runtime_with_commands",
             "WEB_ELEMENT_IMPORT": "",
             "RUN": "run_with_commands",
-            "COMMANDS": ", @app.commands()",
+            "COMMANDS": ", @app.commands(), frame_task=@app.frame_task",
             "DESKTOP_OPTIONS": ", nbax_v4=true",
             "TITLE": "NativeBit Explorer",
             "WIDTH": "1100",

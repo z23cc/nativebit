@@ -13,6 +13,8 @@ pub fn commands() -> @element.CommandBindings[State, Msg]
 
 pub fn explorer_app() -> @element.App[State, Msg]
 
+pub fn frame_task(State) -> Msg?
+
 pub fn import_error(Int32, String) -> Msg
 
 pub fn import_file(Int32, String, String) -> Msg
@@ -48,6 +50,8 @@ pub enum Msg {
   NextFile
   Input(@base.TextInputEvent)
   Search
+  AdvanceSearch
+  CancelSearch
   Clear
   Table(@base.DataGridEvent)
   Edge(Bool)

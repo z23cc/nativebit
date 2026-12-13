@@ -213,16 +213,26 @@ fn records(
     }
     None => "No selection"
   }
-  let footer = @base.row(
-      [
-        label(position, 13.0, t.text_primary).w_pt(0.0).flex_grow(1.0),
-        @base.button("Copy line", Copy, t, 303UL, disabled=n == 0),
-      ],
-      gap=8.0,
-    )
-    .align_items(Center)
-    .h_pt(46.0)
-  @base.column([heading, table, @base.divider(t), footer]).w_pt(width)
+  let footer_items = [
+    label(position, 13.0, t.text_primary).w_pt(0.0).flex_grow(1.0),
+  ]
+  let feedback = match s.copy_status {
+    Idle => None
+    Writing(_) => Some("Copying…")
+    Finished(Done) => Some("Copied")
+    Finished(Denied) => Some("Copy denied")
+    Finished(_) => Some("Copy unavailable")
+  }
+  if feedback is Some(text) {
+    footer_items.push(label(text, 12.0, t.text_primary))
+  }
+  footer_items.push(@base.button("Copy line", Copy, t, 303UL, disabled=n == 0))
+  let footer = @base.row(footer_items, gap=8.0).align_items(Center).h_pt(46.0)
+  // A held Copy press belongs to the visible results, even if the final
+  // search slice replaces the table before pointer-up.
+  @base.column([heading, table, @base.divider(t), footer])
+  .key(s.table_generation)
+  .w_pt(width)
 }
 
 ///|
@@ -245,7 +255,14 @@ fn view(s : State) -> @element.Element[Msg] {
         )
         .w_pt(0.0)
         .flex_grow(1.0),
-        @base.button("Search", Search, t, 22UL, primary=true),
+        @base.button(
+          "Search",
+          Search,
+          t,
+          22UL,
+          primary=true,
+          disabled=s.batch is Some(_),
+        ),
         @base.button("Clear", Clear, t, 23UL),
       ],
       gap=8.0,
@@ -316,15 +333,26 @@ fn view(s : State) -> @element.Element[Msg] {
       handle_pt=18.0,
     ).h_pt(body_h)
   }
-  let status = match s.batch {
-    Some(batch) =>
+  let status = match (s.batch, s.search) {
+    (Some(batch), _) =>
       @base.progress(
         "Opening files",
         Float::from_int(batch.docs.length()) / Float::from_int(batch.count),
         t,
         500UL,
       ).w_pt(w)
-    None => {
+    (None, Some(job)) =>
+      @base.row(
+        [
+          label("Searching…", 12.0, t.text_muted),
+          @base.progress("Searching", search_progress(s, job), t, 502UL)
+          .w_pt(0.0)
+          .flex_grow(1.0),
+          @base.button("Cancel search", CancelSearch, t, 503UL),
+        ],
+        gap=12.0,
+      ).align_items(Center)
+    (None, None) => {
       let info = if s.notice == "" {
         if s.docs.length() == 1 {
           "1 file  /  UTF-8"
@@ -375,15 +403,15 @@ fn view(s : State) -> @element.Element[Msg] {
         (@engine.chord_key(0U, @engine.vk_f2), 1U),
         (@engine.chord_key(0U, @engine.vk_f3), 2U),
         (@engine.chord_key(0U, @engine.vk_f4), 3U),
+        (@engine.chord_key(0U, @engine.vk_escape), 4U),
       ],
       id => {
-        Navigate(
-          match id {
-            1U => File
-            2U => Matches
-            _ => Settings
-          },
-        )
+        match id {
+          1U => Navigate(File)
+          2U => Navigate(Matches)
+          3U => Navigate(Settings)
+          _ => CancelSearch
+        }
       },
     )
   @element.layer_stack(

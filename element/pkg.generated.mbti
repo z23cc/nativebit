@@ -803,7 +803,7 @@ pub fn[State, Msg] Runtime::last_accepted_svg(Self[State, Msg]) -> String? raise
 pub fn[State, Msg] Runtime::last_accepted_svg_ext(Self[State, Msg]) -> String? raise @engine.SidecarDecodeError
 pub fn[State, Msg] Runtime::last_restore_report(Self[State, Msg]) -> PersistRestoreReport?
 pub fn[State, Msg] Runtime::needs_tick(Self[State, Msg]) -> Bool
-pub fn[State, Msg] Runtime::new(App[State, Msg], State, Float, Float, Float, clear_color? : @nativebit.Color) -> Self[State, Msg]
+pub fn[State, Msg] Runtime::new(App[State, Msg], State, Float, Float, Float, clear_color? : @nativebit.Color, frame_task? : (State) -> Msg?) -> Self[State, Msg]
 pub fn[State, Msg] Runtime::open_append_stream(Self[State, Msg], UInt32, (AppendBatch) -> Msg) -> Unit
 pub fn[State, Msg] Runtime::open_replace_stream(Self[State, Msg], UInt32) -> Unit
 pub fn[State, Msg, S : @engine.SurfacePort] Runtime::poll_surfaces(Self[State, Msg], S) -> Bool

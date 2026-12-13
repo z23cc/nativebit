@@ -125,18 +125,29 @@ priv struct ExplorerReplay {
 }
 
 ///|
-fn ExplorerReplay::frame(
+fn ExplorerReplay::step(
   self : ExplorerReplay,
   events : Array[@engine.HostEvent],
 ) -> Unit raise {
   self.now += 16_000_000UL
   let _ = self.rt.frame(events, self.now, self.shaper, _ => Accepted)
+}
+
+///|
+fn ExplorerReplay::frame(
+  self : ExplorerReplay,
+  events : Array[@engine.HostEvent],
+  settle~ : Bool = true,
+) -> Unit raise {
+  self.step(events)
+  if !settle {
+    return
+  }
   for _ in 0..<8 {
     if !self.rt.needs_tick() {
       break
     }
-    self.now += 16_000_000UL
-    let _ = self.rt.frame([], self.now, self.shaper, _ => Accepted)
+    self.step([])
   }
   assert_false(self.rt.needs_tick(), msg="Explorer did not settle")
 }
@@ -152,6 +163,7 @@ fn explorer_replay(
     state.width,
     state.height,
     1.0,
+    frame_task~,
   )
   rt.set_host_caps(@engine.host_cap_all)
   rt.set_primary_mod(@engine.mod_ctrl)
@@ -193,16 +205,20 @@ fn ExplorerReplay::click(
   self : ExplorerReplay,
   node : @element.AxSnapshotNode,
   button~ : @engine.PointerButton = Primary,
+  settle~ : Bool = true,
 ) -> Unit raise {
   let { x, y, w, h, } = node.rect
   assert_true(w > 0.0 && h > 0.0, msg="empty hit box for \{node.label}")
   let px = x + w / 2.0
   let py = y + h / 2.0
   let seq = (self.now / 16_000_000UL).to_uint()
-  self.frame([
-    Pointer(1U, self.now, seq, Down, button, 0U, px, py),
-    Pointer(1U, self.now + 1UL, seq, Up, button, 0U, px, py),
-  ])
+  self.frame(
+    [
+      Pointer(1U, self.now, seq, Down, button, 0U, px, py),
+      Pointer(1U, self.now + 1UL, seq, Up, button, 0U, px, py),
+    ],
+    settle~,
+  )
 }
 
 ///|
@@ -212,46 +228,67 @@ fn ExplorerReplay::key(
   modifiers~ : UInt32 = 0U,
   chars~ : String = "",
   interps~ : Array[@engine.KeyInterp] = [],
+  settle~ : Bool = true,
 ) -> Unit raise {
   let session = self.rt.ime_session_id()
   let seq = self.now / 16_000_000UL + 1UL
-  self.frame([
-    Key(
-      1U,
-      self.now,
-      code,
-      modifiers,
-      Down,
-      false,
-      false,
-      session,
-      seq,
-      chars,
-      interps,
-    ),
-    Key(
-      1U,
-      self.now + 1UL,
-      code,
-      modifiers,
-      Up,
-      false,
-      false,
-      session,
-      0UL,
-      "",
-      [],
-    ),
-  ])
+  self.frame(
+    [
+      Key(
+        1U,
+        self.now,
+        code,
+        modifiers,
+        Down,
+        false,
+        false,
+        session,
+        seq,
+        chars,
+        interps,
+      ),
+      Key(
+        1U,
+        self.now + 1UL,
+        code,
+        modifiers,
+        Up,
+        false,
+        false,
+        session,
+        0UL,
+        "",
+        [],
+      ),
+    ],
+    settle~,
+  )
 }
 
 ///|
-fn ExplorerReplay::search(self : ExplorerReplay, text : String) -> Unit raise {
-  self.click(self.node(TextField, "Search files"))
-  self.key(0U, modifiers=@engine.mod_ctrl, chars="a")
-  self.key(@engine.key_code_synthetic_ime, interps=[InsertText(-1, 0, text)])
+fn ExplorerReplay::edit_search(
+  self : ExplorerReplay,
+  text : String,
+  settle~ : Bool = true,
+) -> Unit raise {
+  self.click(self.node(TextField, "Search files"), settle~)
+  self.key(0U, modifiers=@engine.mod_ctrl, chars="a", settle~)
+  self.key(
+    @engine.key_code_synthetic_ime,
+    interps=[InsertText(-1, 0, text)],
+    settle~,
+  )
   assert_eq(self.node(TextField, "Search files").value, text)
-  self.click(self.node(Button, "Search"))
+}
+
+///|
+fn ExplorerReplay::search(
+  self : ExplorerReplay,
+  text : String,
+  settle~ : Bool = true,
+) -> Unit raise {
+  self.edit_search(text)
+  self.click(self.node(Button, "Search"), settle~)
 }
 
 ///|
@@ -629,5 +666,275 @@ test "a release after import must not act on a replacement document" {
     h.frame([Pointer(1U, h.now, 73U, Up, Primary, 0U, x, y)])
     assert_eq(copies, [])
     assert_eq(h.rt.state().grid.selected_key, Some(1UL))
+  }
+}
+
+///|
+fn assert_committed_view(actual : State, committed : State) -> Unit raise {
+  assert_true(actual.page == committed.page)
+  assert_eq(actual.rows, committed.rows)
+  assert_eq(actual.query, committed.query)
+  assert_eq(actual.grid.selected_key, committed.grid.selected_key)
+}
+
+///|
+fn ExplorerReplay::finish_search(
+  self : ExplorerReplay,
+  committed : State,
+) -> Int32 raise {
+  for frames in 0..<40 {
+    let state = self.rt.state()
+    if state.search is None {
+      return frames
+    }
+    assert_committed_view(state, committed)
+    assert_true(self.rt.needs_tick())
+    self.step([])
+  }
+  fail("Explorer search did not finish within 40 frames")
+}
+
+///|
+test "Runtime replaces pending search and commits the 100006-line scan only once" {
+  let replay = explorer_replay(initial_state())
+  replay.click(replay.visible_row(0))
+  replay.key(@engine.vk_end)
+  let _ = replay.visible_row(99_999)
+  let before = replay.rt.state()
+  let before = { ..before, rows: before.rows.copy(), }
+  assert_eq(before.docs.map(doc => doc.lines.length()), [100_000, 3, 3])
+
+  replay.search("INFO", settle=false)
+  assert_true(replay.rt.state().search is Some(_))
+  assert_committed_view(replay.rt.state(), before)
+  replay.step([])
+  assert_true(replay.rt.state().search is Some(_))
+  assert_committed_view(replay.rt.state(), before)
+  let _ = replay.visible_row(99_999)
+
+  replay.edit_search("Snapshot saved", settle=false)
+  replay.key(
+    @engine.vk_return,
+    interps=[Selector(@engine.sel_insert_newline)],
+    settle=false,
+  )
+  assert_true(
+    replay.rt.state().search is Some(job) && job.query == "Snapshot saved",
+  )
+  let frames = replay.finish_search(before)
+  assert_true(frames >= 24, msg="search scanned more than 4096 rows per frame")
+  let done = replay.rt.state()
+  assert_true(done.page is Matches)
+  assert_eq(done.query, "Snapshot saved")
+  assert_eq(done.rows, Array::makei(16_667, i => 3 + 6 * i))
+  assert_eq(done.grid.selected_key, Some(4UL))
+  replay.frame([])
+  let _ = replay.node(StaticText, "16667 matches")
+  let first = replay.visible_row(0, at_top=true)
+  assert_eq(
+    first.label,
+    "Selected · session.log · 4 · INFO    Snapshot saved",
+  )
+  replay.step([])
+  assert_true(replay.rt.state().search is None)
+  assert_committed_view(replay.rt.state(), done)
+  assert_false(replay.rt.needs_tick())
+}
+
+///|
+test "Runtime Cancel search and Escape keep the last committed results" {
+  let replay = explorer_replay(initial_state())
+  let before = replay.rt.state()
+  replay.search("Cache expired", settle=false)
+  let _ = replay.finish_search(before)
+  replay.frame([])
+  let committed = replay.rt.state()
+  let committed = { ..committed, rows: committed.rows.copy(), }
+  assert_eq(committed.rows, [stride + 1])
+
+  for escape in [false, true] {
+    replay.search("INFO", settle=false)
+    let cancel = replay.node(Button, "Cancel search")
+    assert_true(replay.rt.state().search is Some(_))
+    assert_committed_view(replay.rt.state(), committed)
+    let _ = replay.node(StaticText, "1 match")
+    if escape {
+      replay.key(@engine.vk_escape)
+    } else {
+      replay.click(cancel)
+    }
+    assert_true(replay.rt.state().search is None)
+    assert_committed_view(replay.rt.state(), committed)
+    let _ = replay.node(Button, "Search")
+  }
+}
+
+///|
+test "Runtime Clear, import Begin and page navigation abandon pending search" {
+  let replay = explorer_replay(initial_state())
+  replay.search("INFO", settle=false)
+  assert_true(replay.rt.state().search is Some(_))
+  replay.click(replay.node(Button, "Clear"))
+  assert_true(replay.rt.state().search is None)
+  assert_true(replay.rt.state().page is File)
+  assert_eq(replay.rt.state().query, "")
+  assert_eq(replay.node(TextField, "Search files").value, "")
+
+  replay.search("INFO", settle=false)
+  assert_true(replay.rt.state().search is Some(_))
+  replay.rt.dispatch_msg(begin_import(1, 2))
+  replay.frame([])
+  let importing = replay.rt.state()
+  assert_true(importing.search is None)
+  assert_true(importing.batch is Some(_))
+  assert_true(importing.page is File)
+  assert_eq(importing.rows.length(), 100_000)
+  assert_eq(importing.query, "")
+  replay.rt.dispatch_msg(import_error(1, "Cancelled"))
+  replay.frame([])
+
+  replay.search("INFO", settle=false)
+  assert_true(replay.rt.state().search is Some(_))
+  replay.click(replay.node(Tab(false), "Settings"))
+  assert_true(replay.rt.state().search is None)
+  assert_true(replay.rt.state().page is Settings)
+  assert_true(replay.rt.state().rows.is_empty())
+  assert_eq(replay.rt.state().query, "")
+}
+
+///|
+test "Runtime matches Unicode across the UTF-16 frame budget and finishes short searches in one step" {
+  // The first slice ends between the surrogate halves of the matching rocket.
+  let long = "🚀".repeat(65_535) + "x🚀段 tail"
+  let replay = explorer_replay(
+    with_files(initial_state(), [
+      ("unicode.log", long + "\n🛸段\n🚀段\n🚀單"),
+    ]),
+  )
+  let before = replay.rt.state()
+  replay.search("🚀段", settle=false)
+  assert_true(replay.rt.state().search is Some(_))
+  let _ = replay.finish_search(before)
+  assert_eq(replay.rt.state().query, "🚀段")
+  assert_eq(replay.rt.state().rows, [0, 2])
+  replay.frame([])
+
+  replay.rt.dispatch_msg(begin_import(1, 1))
+  replay.rt.dispatch_msg(import_file(1, "short.log", "alpha\n段🚀\nbeta"))
+  replay.frame([])
+  replay.search("段🚀", settle=false)
+  let done = replay.rt.state()
+  assert_true(done.search is None)
+  assert_true(done.page is Matches)
+  assert_eq(done.rows, [1])
+  assert_eq(done.query, "段🚀")
+}
+
+///|
+test "Runtime ignores a held Copy line release after search replaces the results" {
+  let copies : Array[String] = []
+  let replay = explorer_replay(initial_state(), copy=(_, text) => {
+    copies.push(text)
+    Some(Done)
+  })
+  let before = replay.rt.state()
+  replay.search("Cache expired", settle=false)
+  let _ = replay.finish_search(before)
+  let committed = replay.rt.state()
+  assert_eq(committed.rows, [stride + 1])
+
+  replay.search("Build completed", settle=false)
+  assert_true(replay.rt.state().search is Some(_))
+  let { x, y, w, h, } = replay.node(Button, "Copy line").rect
+  let px = x + w / 2.0
+  let py = y + h / 2.0
+  let seq = 73U
+  replay.step([Pointer(1U, replay.now, seq, Down, Primary, 0U, px, py)])
+  assert_true(replay.rt.scene().is_valid(replay.rt.scene().captured_pointer()))
+  assert_true(replay.rt.state().search is Some(_))
+
+  let _ = replay.finish_search(committed)
+  assert_eq(replay.rt.state().rows, [stride + 2])
+  let copy = replay.node(Button, "Copy line")
+  let { x, y, w, h, } = copy.rect
+  assert_true(px >= x && px < x + w && py >= y && py < y + h)
+  replay.frame([Pointer(1U, replay.now, seq, Up, Primary, 0U, px, py)])
+  assert_eq(copies, [])
+
+  replay.click(copy)
+  assert_eq(copies, ["INFO    Build completed"])
+}
+
+///|
+test "Explorer KMP agrees with String.contains per line across adjacent files" {
+  let initial = with_files(initial_state(), [
+    ("first.log", "abababac\nabab\nac\nababac ababac\nabab"),
+    ("second.log", "ac\nzzababac"),
+  ])
+  let query = "ababac"
+  let expected = []
+  for file, doc in initial.docs {
+    for row, line in doc.lines {
+      if line.contains(query) {
+        expected.push(file * stride + row)
+      }
+    }
+  }
+  let done = advance_search(start_search(initial, query))
+  assert_true(done.search is None)
+  assert_eq(done.rows, expected)
+}
+
+///|
+test "Runtime shows synchronous Copy denied during search and after results commit" {
+  let copies : Array[String] = []
+  let replay = explorer_replay(initial_state(), copy=(_, text) => {
+    copies.push(text)
+    Some(Denied)
+  })
+  let before = replay.rt.state()
+  replay.search("Snapshot saved", settle=false)
+  replay.click(replay.node(Button, "Copy line"), settle=false)
+  assert_true(replay.rt.state().search is Some(_))
+  let _ = replay.node(StaticText, "Copy denied")
+
+  let _ = replay.finish_search(before)
+  replay.frame([])
+  assert_eq(replay.rt.state().query, "Snapshot saved")
+  let _ = replay.node(StaticText, "Copy denied")
+  assert_eq(copies, ["INFO    Connected to the local workspace"])
+}
+
+///|
+test "Runtime accepts a late Copy denial after search completes or Escape cancels" {
+  for escape in [false, true] {
+    let copies : Array[(UInt64, String)] = []
+    let replay = explorer_replay(initial_state(), copy=(id, text) => {
+      copies.push((id, text))
+      None
+    })
+    let before = replay.rt.state()
+    replay.search("Snapshot saved", settle=false)
+    replay.click(replay.node(Button, "Copy line"), settle=false)
+    assert_true(replay.rt.state().search is Some(_))
+    let _ = replay.node(StaticText, "Copying…")
+    assert_eq(copies.length(), 1)
+    assert_eq(copies[0].1, "INFO    Connected to the local workspace")
+
+    if escape {
+      replay.key(@engine.vk_escape)
+      assert_committed_view(replay.rt.state(), before)
+    } else {
+      let _ = replay.finish_search(before)
+      replay.frame([])
+      assert_eq(replay.rt.state().query, "Snapshot saved")
+    }
+    assert_true(replay.rt.state().search is None)
+    let _ = replay.node(StaticText, "Copying…")
+
+    replay.rt.finish_copy(copies[0].0, Denied)
+    replay.frame([])
+    let _ = replay.node(StaticText, "Copy denied")
+    assert_eq(copies.length(), 1)
   }
 }

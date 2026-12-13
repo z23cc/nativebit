@@ -878,8 +878,9 @@ pub fn[State, Msg] WebDriver::runtime_with_commands(
   vh : Float,
   scale : Float,
   commands : @element.CommandBindings[State, Msg],
+  frame_task? : (State) -> Msg?,
 ) -> @element.Runtime[State, Msg] {
-  let rt = @element.Runtime::new(app, init, vw, vh, scale)
+  let rt = @element.Runtime::new(app, init, vw, vh, scale, frame_task?)
   // A new session can reuse command IDs while a previous write is still pending.
   let generation = self.generation
   rt.enable_commands(commands, copy=(id, text) => {

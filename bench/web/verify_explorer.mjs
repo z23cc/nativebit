@@ -145,6 +145,56 @@ async function verify(page, engine, pickerPaths, droppedPath) {
   await detached(button("Next file"));
   await shot("initial");
 
+  const runSampleSearch = (cancelAfter = null) => button("Search").evaluate(async (start, cancelAfter) => {
+    const mirror = start.closest("#mirror");
+    const host = window.__nbWebHost;
+    const before = host.rafCount;
+    const deadline = performance.now() + 10000;
+    start.click();
+    // Observe and press Cancel in the same rAF callback, without a Playwright round trip.
+    while (performance.now() < deadline) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const frames = host.rafCount - before;
+      const cancel = mirror.querySelector('[role="button"][aria-label="Cancel search"]');
+      if (!cancel) {
+        if (cancelAfter !== null) throw new Error(`Cancel search disappeared after ${frames} frames`);
+        return frames;
+      }
+      if (!mirror.querySelector('[aria-label^="Searching"]')) {
+        throw new Error("Explorer did not show the Searching status");
+      }
+      if (!mirror.querySelector('[role="tab"][aria-label="File"][aria-selected="true"]')) {
+        throw new Error("Explorer left File while search was in progress");
+      }
+      if (cancelAfter !== null && frames >= cancelAfter) {
+        cancel.click();
+        return frames;
+      }
+      if (!host.pendingFrame) throw new Error("Explorer stopped scheduling frames during search");
+    }
+    throw new Error("Explorer sample search did not finish within 10 seconds");
+  }, cancelAfter);
+
+  await click(field);
+  await page.keyboard.insertText("retry scheduled");
+  await settled();
+  await runSampleSearch(12);
+  await waitText("Search cancelled");
+  await settled();
+  await checkSelectedTab("File");
+  await waitText("100000 lines");
+  await detached(button("Cancel search"));
+
+  const searchFrames = await runSampleSearch();
+  assert(searchFrames >= 25, `Explorer scanned the sample in ${searchFrames} frames, expected at least 25`);
+  await checkSelectedTab("Matches");
+  await waitText("16666 matches");
+  await attached(rowAt(1, /session\.log · 5 · ERROR\s+Sync timed out · retry scheduled/u));
+  await click(button("Clear"));
+  await checkSelectedTab("File");
+  await waitText("100000 lines");
+  assert.equal(await field.textContent(), "");
+
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
     page.getByRole("button", { name: "Open files", exact: true }).click(),

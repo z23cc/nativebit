@@ -503,5 +503,5 @@ python3 -B bench/mac_logviewer.py --sdk . --modes idle,scroll,windows --minutes 
 **验证记录**
 
 - 预览器在相同编译器下由 `77e924c` 的 97,005 B、484 个函数降到 94,227 B、463 个函数，仍为零导入。上限保持 98,200 B 和 484 个函数。引擎减少空映射构造和数组扩容代码，裁剪栈首次使用时分配 64 槽。独立回放对照了 357 帧的 NBFP 字节及调度结果。
-- [Windows 工作流](../.github/workflows/stable_check.yml)保留 Counter 的 CLI WARP 测试，另对注册表中的所有模板执行独立 x64 MSVC Release 链接，并对 Release Counter 执行离屏冒烟。本轮未在 Windows 主机执行新增步骤。WARP 无法覆盖实体桌面的焦点、混合 DPI、输入法和 Narrator。
+- [Windows 工作流](../.github/workflows/stable_check.yml)保留 Counter 的 CLI WARP 测试，另对注册表中的所有模板执行独立 x64 MSVC Release 链接，并对 Release Counter 执行离屏冒烟。[5.5–6.2 的 Windows CI](https://github.com/z23cc/nativebit/actions/runs/49101978558/job/151041961369) 在 `8d5d369` 上通过了上述步骤。WARP 无法覆盖实体桌面的焦点、混合 DPI、输入法和 Narrator。
 - [设备手册](device-evidence.md)列出 Windows 和 Safari 的逐项检查，以及实体 Adreno、Mali 和签名 iOS 会话的采集命令。`python3 scripts/check_device_evidence.py` 对缺失记录返回 1。模拟器数据、重复的窗口代次和缺失的 GPU 计时均无法作为通过证据。即使三个移动输入都通过，也须单独完成人工检查。

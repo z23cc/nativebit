@@ -101,7 +101,9 @@ python3 scripts/nativebit.py run "../Explorer" --open README.mbt.md --open LICEN
 python3 scripts/nativebit.py run "../Explorer" --target web
 ```
 
-Search across files and sort matches by **File**, **Line** or **Text**. Right-click a row to copy the complete line. Use F2, F3 and F4 to switch between File, Matches and Settings. Drag the sidebar divider or change text size in Settings. Narrow windows offer **Next file** in place of the sidebar.
+Press Enter in **Search files** to search across all open files. [Large searches run in slices](docs/phase6.md#63-可取消的分帧搜索). You can keep reading and copying from the current table until the full result is ready. Choose **Cancel search** or press Esc to keep the current table. Submit another query to replace a running search.
+
+Sort matches by **File**, **Line** or **Text**. Right-click a row to copy the complete line. Use F2, F3 and F4 to switch between File, Matches and Settings. Drag the sidebar divider or change text size in Settings. Narrow windows offer **Next file** in place of the sidebar.
 
 The Web app reads files locally. **Cancel import** and failed reads preserve the previous documents. Only the theme and sidebar width are saved in browser storage. See [Explorer and the new controls](docs/phase6.md) for keyboard behavior and current limits.
 
@@ -230,10 +232,10 @@ The two Web builds serve different purposes. The [preview](examples/web_preview/
 |---|---:|---:|
 | Preview Wasm, uncompressed | 94,227 B | 98,200 B |
 | Preview defined functions / imports | 463 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 560,999 B | 600,000 B |
-| Workbench assets, gzip | 199,620 B | 225,000 B |
+| Workbench Wasm, JS and HTML | 561,273 B | 600,000 B |
+| Workbench assets, gzip | 199,858 B | 225,000 B |
 
-The complete Explorer site measured 566,025 B raw and 205,759 B gzip across ten files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
+The complete Explorer site measured 571,676 B raw and 207,244 B gzip across ten files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
 
 ## Package Layout
 
@@ -261,7 +263,7 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-Local Debug and Release runs each passed 408 tests on Wasm, Wasm-GC and JS. Native passed 391. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+Local Debug and Release runs each passed 420 tests on Wasm, Wasm-GC and JS. Native passed 403. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app

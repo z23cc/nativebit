@@ -70,9 +70,9 @@ python3 -B scripts/package_app.py "../Explorer" --target web --out-dir "../Explo
 
 ## 6.4 排序和导入也可取消
 
-[排序](../examples/explorer_app/sort.mbt)期间可以滚动、选行、复制。点同一列反向，点另一列换排序条件。**Cancel sort** 或 Esc 保留原顺序。完成后表头和行序一起更新，定位到最后选择的原行。相同值按文件和原行号打破平局。新搜索、清空、切换文件、进入设置或开始导入都会终止排序。对旧表发起排序也会终止未完成的搜索。
+[排序](../examples/explorer_app/sort.mbt)期间可以滚动、选行、复制。点同一列反向，点另一列换排序条件。重复选中当前标签会继续排序。**Cancel sort** 或 Esc 保留原顺序。完成后表头和行序一起更新，定位到最后选择的原行。相同值按文件和原行号打破平局。新搜索、清空、切换文件、进入设置或开始导入都会终止排序。对旧表发起排序也会终止未完成的搜索。
 
-[分行](../examples/explorer_app/import_files.mbt)按传入顺序处理文件。跨切片的 CRLF 和 UTF-16 代理对会保留到整行完成。等待读取时没有待处理文本就停止请求帧。浏览器读取期间用工具栏的 **Cancel import** 中止读取。全部文本到达后，可用进度条旁的 **Cancel import** 或 Esc 放弃剩余的分行。旧文件一直可读，整批成功才切换。导入期间暂停发起搜索和排序。
+[分行](../examples/explorer_app/import_files.mbt)按传入顺序处理文件。跨切片的 CRLF 和 UTF-16 代理对会保留到整行完成。等待读取时没有待处理文本就停止请求帧。浏览器读取期间用工具栏的 **Cancel import** 中止读取。选择文件后焦点回到画布。全部文本到达后，可用进度条旁的 **Cancel import** 或 Esc 放弃剩余的分行。旧文件一直可读，整批成功才切换。按住取消按钮时换入新批次，松开不会取消新批次。导入期间暂停发起搜索和排序。
 
 [调度](../examples/explorer_app/tasks.mbt)仍在应用线程执行。每帧只派发一条推进消息，在切片之间读单调时钟，到达时间或片数上限就让出控制权。
 
@@ -95,7 +95,7 @@ python3 -B scripts/package_app.py "../Explorer" --target web --out-dir "../Explo
 | Counter | 1,438,920 B | 485,061 B | 174,724 B |
 | Gallery | 1,557,544 B | 526,419 B | 191,888 B |
 | Logviewer | 1,499,512 B | 511,256 B | 184,880 B |
-| Explorer | 1,643,544 B | 577,053 B | 209,327 B |
+| Explorer | 1,643,656 B | 576,595 B | 209,487 B |
 
 macOS 的 Explorer 应用包分别用示例和两份本地文件启动。首帧接受时分别有 200、86 个存活节点，关闭时在途提交均为零。
 

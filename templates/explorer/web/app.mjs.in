@@ -2,6 +2,7 @@ import { startApp } from "./js/nb_web_host.mjs";
 import { connectFileInputs, createImporter, createPreferences } from "./files.mjs";
 
 const main = document.querySelector("main");
+const canvas = document.querySelector("#app");
 let wake = () => {}, preferences = null;
 // Reading localStorage itself throws where storage is blocked.
 const storage = (() => {
@@ -13,7 +14,7 @@ const storage = (() => {
 })();
 
 try {
-  const handle = await startApp(document.querySelector("#app"), document.querySelector("#mirror"),
+  const handle = await startApp(canvas, document.querySelector("#mirror"),
     new URL("./web.wasm", import.meta.url), {
       debugGlobal: "__nbWebHost",
       setup(context) {
@@ -51,7 +52,12 @@ try {
   } });
   cancel.addEventListener("click", () => importer.cancel());
   const button = document.querySelector("#open-files");
-  connectFileInputs(importer, { view: window, button, input: document.querySelector("#files"), dropTarget: main });
+  const input = document.querySelector("#files");
+  // Return keyboard control to Explorer so Escape can stop line splitting.
+  input.addEventListener("change", () => {
+    if (input.files?.length) canvas.focus({ preventScroll: true });
+  });
+  connectFileInputs(importer, { view: window, button, input, dropTarget: main });
   button.disabled = false;
 
   document.addEventListener("visibilitychange", () => {

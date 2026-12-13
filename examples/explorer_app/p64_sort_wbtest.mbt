@@ -230,3 +230,101 @@ test "Runtime cancels large sort with the button and Esc, then reveals the selec
   let _ = replay.node(Button, "Text, sorted ascending")
   assert_false(replay.rt.needs_tick())
 }
+
+///|
+test "Runtime Escape cancels a Text sort started in the same input batch" {
+  let replay = explorer_replay(initial_state())
+  let before = replay.rt.state()
+  let committed = { ..before, rows: before.rows.copy(), }
+  let { x, y, w, h, } = replay.node(Button, "Text").rect
+  assert_true(w > 0.0 && h > 0.0)
+  let px = x + w / 2.0
+  let py = y + h / 2.0
+  let now = replay.now
+  let session = replay.rt.ime_session_id()
+  let seq = now / 16_000_000UL
+  replay.step([
+    Pointer(1U, now, seq.to_uint(), Down, Primary, 0U, px, py),
+    Pointer(1U, now + 1UL, seq.to_uint(), Up, Primary, 0U, px, py),
+    Key(
+      1U,
+      now + 2UL,
+      @engine.vk_escape,
+      0U,
+      Down,
+      false,
+      false,
+      session,
+      seq + 1UL,
+      "",
+      [],
+    ),
+    Key(
+      1U,
+      now + 3UL,
+      @engine.vk_escape,
+      0U,
+      Up,
+      false,
+      false,
+      session,
+      0UL,
+      "",
+      [],
+    ),
+  ])
+
+  let cancelled = replay.rt.state()
+  assert_true(
+    cancelled.sort is None,
+    msg="same-frame Escape left a sort pending",
+  )
+  assert_true(frame_task(cancelled) is None)
+  p64_assert_committed_order(cancelled, committed)
+  replay.frame([])
+  assert_false(replay.rt.needs_tick())
+  p64_assert_committed_order(replay.rt.state(), committed)
+}
+
+///|
+test "Runtime keeps sorting when File is clicked again or F3 reopens Matches" {
+  let content = "hit zebra\nhit yak\n" +
+    "hit alpha\n".repeat(19_997) +
+    "hit alpha"
+  let initial = with_files(initial_state(), [("large.log", content)])
+  for matches in [false, true] {
+    let replay = explorer_replay(initial)
+    if matches {
+      replay.search("hit", settle=false)
+      let _ = replay.finish_search(initial)
+      replay.frame([])
+      let _ = replay.node(Tab(true), "Matches")
+    }
+    let before = replay.rt.state()
+    assert_eq(before.rows.length(), 20_000)
+    let committed = { ..before, rows: before.rows.copy(), }
+    let order : @base.DataGridSort = { column: 3UL, dir: Ascending, }
+
+    replay.click(replay.node(Button, "Text"), settle=false)
+    assert_true(replay.rt.state().sort is Some(_))
+    p64_assert_committed_order(replay.rt.state(), committed)
+    let action = if matches {
+      replay.key(@engine.vk_f3, settle=false)
+      "F3 on Matches"
+    } else {
+      replay.click(replay.node(Tab(true), "File"), settle=false)
+      "another click on File"
+    }
+
+    let after = replay.rt.state()
+    assert_true(after.page == committed.page, msg=action)
+    assert_true(
+      after.sort is Some(_) || after.grid.sort == Some(order),
+      msg="\{action} dropped the Text sort",
+    )
+    p64_run_sort_frames(replay, committed)
+    p64_assert_sorted(replay.rt.state(), committed, order)
+    let _ = replay.node(Button, "Text, sorted ascending")
+    assert_false(replay.rt.needs_tick())
+  }
+}

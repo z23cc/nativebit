@@ -346,12 +346,14 @@ fn view(s : State) -> @element.Element[Msg] {
         t,
         500UL,
       )
-      if batch.docs.length() + batch.queue.length() == batch.count {
+      if batch.all_received() {
         // The browser owns cancellation until the last read is delivered.
+        // A held press must not cancel a replacement batch on release.
+        let cancel_key = 0x494D500000000000UL + s.ticket.to_uint64()
         @base.row(
           [
             progress.w_pt(0.0).flex_grow(1.0),
-            @base.button("Cancel import", CancelImport, t, 506UL),
+            @base.button("Cancel import", CancelImport, t, cancel_key),
           ],
           gap=12.0,
         ).align_items(Center)
@@ -435,15 +437,7 @@ fn view(s : State) -> @element.Element[Msg] {
           1U => Navigate(File)
           2U => Navigate(Matches)
           3U => Navigate(Settings)
-          _ =>
-            if s.sort is Some(_) {
-              CancelSort
-            } else if s.batch is Some(batch) &&
-              batch.docs.length() + batch.queue.length() == batch.count {
-              CancelImport
-            } else {
-              CancelSearch
-            }
+          _ => CancelTask
         }
       },
     )

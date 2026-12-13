@@ -438,6 +438,43 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths) {
   await attached(firstSampleRow);
   for (const { name } of batchFiles) await detached(treeItem(name));
 
+  const openFiles = page.getByRole("button", { name: "Open files", exact: true });
+  await openFiles.focus();
+  assert(await openFiles.evaluate(node => node === document.activeElement),
+    "Open files must have focus before Enter");
+  await mirror.evaluate(node => {
+    const observer = new MutationObserver(() => {
+      const cancel = node.querySelector('[role="button"][aria-label="Cancel import"][aria-disabled="false"]');
+      if (!cancel) return;
+      observer.disconnect();
+      const opening = Boolean(node.querySelector('[aria-label^="Opening files"]'));
+      const readsFinished = document.querySelector("#cancel-import").hidden;
+      const target = document.activeElement;
+      const escape = { key: "Escape", code: "Escape", bubbles: true, cancelable: true };
+      target?.dispatchEvent(new KeyboardEvent("keydown", escape));
+      target?.dispatchEvent(new KeyboardEvent("keyup", escape));
+      window.__explorerBatchEscape = { opening, readsFinished, focused: target?.id };
+    });
+    observer.observe(node, { subtree: true, childList: true, attributes: true });
+  });
+  const [keyboardChooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.keyboard.press("Enter"),
+  ]);
+  assert(keyboardChooser.isMultiple(), "Explorer picker must accept multiple files");
+  await keyboardChooser.setFiles(batchPaths);
+  const escapePhase = await page.waitForFunction(() => window.__explorerBatchEscape);
+  assert.deepEqual(await escapePhase.jsonValue(), { opening: true, readsFinished: true, focused: "app" },
+    "Explorer must restore canvas focus for Escape during splitting");
+  await waitText("Import cancelled.");
+  await detached(appCancel);
+  await settled();
+  await checkSelectedTab("File");
+  await waitText("100000 lines");
+  for (const name of ["session.log", "build.log", "notes.txt"]) await attached(treeItem(name));
+  await attached(firstSampleRow);
+  for (const { name } of batchFiles) await detached(treeItem(name));
+
   await openPicker(batchPaths);
   await checkSelectedTab("File");
   for (const { name } of batchFiles) await attached(treeItem(name));

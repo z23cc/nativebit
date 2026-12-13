@@ -74,6 +74,7 @@ pub enum Msg {
   NextFile
   Input(@base.TextInputEvent)
   Search
+  CancelTask
   AdvanceSearch
   CancelSearch
   AdvanceSort
@@ -474,7 +475,7 @@ fn update(s : State, msg : Msg) -> State {
     Navigate(Matches) if s.search is Some(_) => s
     Navigate(page) =>
       if s.page == page {
-        { ..s, search: None, sort: None, }
+        { ..s, search: None, }
       } else {
         show(s, page, s.current)
       }
@@ -492,6 +493,15 @@ fn update(s : State, msg : Msg) -> State {
         s
       } else {
         start_search(s, s.input.edit.committed_text())
+      }
+    // The keymap belongs to the displayed frame. An earlier input in this
+    // batch may already have replaced the task that Escape should cancel.
+    CancelTask =>
+      match (s.batch, s.search, s.sort) {
+        (Some(batch), _, _) if batch.all_received() => update(s, CancelImport)
+        (_, Some(_), _) => update(s, CancelSearch)
+        (_, _, Some(_)) => update(s, CancelSort)
+        _ => s
       }
     AdvanceSort => advance_sort(s)
     CancelSort =>

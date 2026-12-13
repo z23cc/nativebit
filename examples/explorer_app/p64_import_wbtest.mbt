@@ -167,3 +167,38 @@ test "a newer Begin drops pending slices and ignores superseded host results" {
   assert_eq(done.docs.map(doc => doc.name), ["fresh.log"])
   assert_eq(done.rows.length(), 24_001)
 }
+
+///|
+test "Runtime ignores a held Cancel import release after a new batch begins" {
+  let original = p64_import_original()
+  let replay = explorer_replay(original)
+  let text = "line\n".repeat(24_000)
+  replay.rt.dispatch_msg(begin_import(1, 1))
+  replay.rt.dispatch_msg(import_file(1, "old-batch.log", text))
+  replay.step([])
+  let { x, y, w, h, } = replay.node(Button, "Cancel import").rect
+  let px = x + w / 2.0
+  let py = y + h / 2.0
+  let seq = 73U
+  replay.step([Pointer(1U, replay.now, seq, Down, Primary, 0U, px, py)])
+  assert_true(replay.rt.scene().is_valid(replay.rt.scene().captured_pointer()))
+
+  replay.rt.dispatch_msg(begin_import(2, 1))
+  replay.rt.dispatch_msg(import_file(2, "new-batch.log", text))
+  replay.step([])
+  let cancel = replay.node(Button, "Cancel import")
+  let { x, y, w, h, } = cancel.rect
+  assert_true(px >= x && px < x + w && py >= y && py < y + h)
+  replay.step([Pointer(1U, replay.now, seq, Up, Primary, 0U, px, py)])
+  let importing = replay.rt.state()
+  assert_eq(importing.ticket, 2)
+  assert_true(importing.batch is Some(_))
+  assert_true(frame_task(importing) is Some(_))
+  assert_p64_import_view(importing, original)
+
+  replay.click(replay.node(Button, "Cancel import"))
+  let cancelled = replay.rt.state()
+  assert_true(cancelled.batch is None)
+  assert_true(frame_task(cancelled) is None)
+  assert_p64_import_view(cancelled, original)
+}

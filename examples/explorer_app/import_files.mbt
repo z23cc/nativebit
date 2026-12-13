@@ -20,6 +20,11 @@ fn import_batch(
 }
 
 ///|
+fn ImportBatch::all_received(self : ImportBatch) -> Bool {
+  self.docs.length() + self.queue.length() == self.count
+}
+
+///|
 fn import_progress(batch : ImportBatch) -> Float {
   let fraction = if batch.queue.is_empty() {
     0.0F

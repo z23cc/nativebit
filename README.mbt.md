@@ -237,7 +237,7 @@ The two Web builds serve different purposes. The [preview](examples/web_preview/
 | Workbench Wasm, JS and HTML | 561,323 B | 600,000 B |
 | Workbench assets, gzip | 199,885 B | 225,000 B |
 
-The complete Explorer site measured 577,053 B raw and 209,327 B gzip across ten files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
+The complete Explorer site measured 576,595 B raw and 209,487 B gzip across ten files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
 
 ## Package Layout
 

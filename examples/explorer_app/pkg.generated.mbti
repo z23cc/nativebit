@@ -50,6 +50,7 @@ pub enum Msg {
   NextFile
   Input(@base.TextInputEvent)
   Search
+  CancelTask
   AdvanceSearch
   CancelSearch
   AdvanceSort

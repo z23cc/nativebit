@@ -10,21 +10,24 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 Run commands from the repository root with MoonBit (tested with `0.1.20261207`) and Python 3. Start with `moon update` on a fresh checkout.
 
-**Standalone counter** · Choose a directory that does not exist. Use Python 3.9+, Node.js for the JS test and a C compiler for the native test. The macOS commands also require Xcode.
+**Standalone counter** · Choose a directory that does not exist. Use Python 3.9+, Node.js for the JS test and a C compiler for the native test. Desktop builds require Xcode on macOS or an x64 Visual Studio developer shell with the Windows SDK on Windows. Use `python` in place of `python3` on Windows.
 
 ```sh
 python3 scripts/nativebit.py new "../Counter Example"
 python3 scripts/nativebit.py check "../Counter Example"
-# macOS
+# macOS or Windows x64
 python3 scripts/nativebit.py probe "../Counter Example"
 python3 scripts/nativebit.py run "../Counter Example"
+# Web
+python3 scripts/nativebit.py run "../Counter Example" --target web
 ```
 
-Edit `app/counter.mbt` in the generated project. The `check` command tests a click on Wasm, Wasm-GC, JS and native. The `probe` command verifies ARC and six protocol versions and prints `NATIVEBIT_PROBE_OK count=1` without opening a window.
+Edit `app/counter.mbt` in the generated project. The `check` command tests a click on Wasm, Wasm-GC, JS and native. The desktop `probe` checks six protocol versions and ARC on macOS, then prints `NATIVEBIT_PROBE_OK count=1` without opening a window.
 
-On macOS, `run` opens the [single-window app](templates/counter/macos/main.mbt.in). Click the counter to increment it. Use the close button or Cmd+Q to return to the shell. The CLI uses this local SDK, creates a temporary workspace under the project's `_build/` and rebuilds the native library for each launch. It leaves existing `moon.work` files alone.
+- Desktop `run` selects the system host and rebuilds its native library. Click the counter to increment it. Close the window to return to the shell. The macOS entry also handles Cmd+Q. The Windows SDK entry is experimental pending x64 MSVC and desktop validation. Use `python scripts/nativebit.py probe "../Counter Example" --warp` on Windows to test offscreen drawing and a synthetic click.
+- Web `run` prints a local URL. Open it in a browser with Wasm-GC support. Press Ctrl+C in the terminal to stop the server. Only the generated site is served.
 
-The project file `nativebit.json` identifies the launcher format. If you have an earlier probe-only counter, create a fresh project with `new` and copy your `app/` sources into it. Keep the new platform entry point.
+The CLI uses this checkout as its SDK. It creates a temporary workspace under the project's `_build/` and leaves existing `moon.work` files alone. If your counter predates `nativebit.json` or lacks a platform entry, create a fresh project with `new` and copy your `app/` sources into it. Keep the new platform entries.
 
 **Web** · With Node.js 24 installed, run the following command and open the printed localhost URL in Chrome. Stop the server with Ctrl+C.
 
@@ -154,6 +157,8 @@ The two Web builds serve different purposes. The [preview](examples/web_preview/
 | Workbench Wasm, JS and HTML | 528,944 B | 600,000 B |
 | Workbench assets, gzip | 188,264 B | 225,000 B |
 
+The first Phase 5 standalone counter measured 456,341 B raw and 164,469 B gzip for the complete site. The shared Web driver also runs the workbench. See the [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录) for measurements and platform limits.
+
 ## Package Layout
 
 The root, `engine`, `element`, `base` and `examples/workbench_app` target `wasm`, `wasm-gc`, `js` and `native`.
@@ -165,6 +170,7 @@ The root, `engine`, `element`, `base` and `examples/workbench_app` target `wasm`
 | [element](element/) | Declarative elements, application runtime, host commands, accessibility snapshots, inspection and script replay |
 | [base](base/) | Controlled inputs, menus, command palette, lists, inspector and themes |
 | [examples/workbench_app](examples/workbench_app/) | Shared state, messages, view and update logic |
+| [templates/counter](templates/counter/) | A standalone application with shared logic and macOS, Windows and Web entries |
 | [platform/common](platform/common/) | Wire format and shared host ABI headers |
 | [platform/apple/native](platform/apple/native/) | Shared Metal renderer, CoreText, glyph atlases and GPU submission control |
 | [platform/macos](platform/macos/), [platform/windows](platform/windows/), [platform/web](platform/web/) | Window, input, text, graphics and accessibility integrations |
@@ -186,6 +192,18 @@ python3 scripts/check_core_semantic_purity.py
 python3 scripts/check_wire_abi_parity.py
 python3 scripts/test_nativebit.py -v
 ```
+
+### Local Source SDK
+
+The [packager](scripts/package_sdk.py) builds a source ZIP in `_build/dist/`. Its `nativebit-sdk.json` records the module version, target entries and SHA-256 digests. Use the path printed by the build. Verification checks consistency, and provides no publisher authentication.
+
+```sh
+python3 -B scripts/package_sdk.py
+python3 -B scripts/package_sdk.py --verify _build/dist/nativebit-sdk-0.1.0.zip
+python3 -B scripts/test_package_sdk.py -v
+```
+
+Extract the archive and run the quick start from its root with an external project path. Install the same toolchains as for a checkout. On macOS with `sandbox-exec`, the rebuild test blocks network access for the consumer commands. The ZIP is a local development build. Registry installation and signing remain unverified.
 
 ### Browser Preview
 
@@ -228,6 +246,7 @@ python3 scripts/build_web_workbench.py
 npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
 PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
 python3 scripts/build_web_workbench.py --cross-browser
+NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter -v
 ```
 
 For the [fixed scroll benchmark](docs/phase4-spec.md#canvas2d-固定滚动基准), run `python3 scripts/build_web_workbench.py --bench` with hardware-accelerated Chromium in the foreground. For the separate [batch and font probe](docs/probes/p40c-web-probe-report.md), run `python3 scripts/run_web_probe.py`.

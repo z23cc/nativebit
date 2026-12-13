@@ -61,6 +61,11 @@ int32_t nb_host_surface_debug_state(
     uint32_t surface_gen,
     int32_t *out_stats6);
 
+// Standard system caption, with width and height specifying the client area.
+int64_t nb_win_window_create_standard(
+    int64_t app_handle, const uint8_t *title_utf8, int32_t title_len, int32_t width_pt,
+    int32_t height_pt);
+
 // Fused titlebar drag regions & insets (WM_NCCALCSIZE / WM_NCHITTEST)
 void nb_host_window_set_drag_rects(
     int64_t window_handle,

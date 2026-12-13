@@ -32,7 +32,7 @@
 
 ### 2.1 入口与职责
 
-macOS 入口已通过外部项目验证，参见[示例](../templates/counter/macos/main.mbt.in)和[驱动](../platform/macos/run.mbt)。Windows 与 Web 是目标调用形状，须以对应包的 `.mbti` 和外部项目编译结果确认。
+[macOS](../templates/counter/macos/main.mbt.in) 和 [Windows](../templates/counter/windows/main.mbt.in) 使用相同的单窗调用。[Web](../templates/counter/web/main.mbt.in) 通过 Wasm 导出连接同一份应用。各平台的已验证范围见 §11。
 
 ```text
 app/        counter_app() -> @element.App[Int32, Msg]
@@ -94,7 +94,7 @@ AX 同步请求捕获而常规 step 无绘制需求时，显式协调一次 `fra
 2. 工具在 W 先写入 `members = []` 的 `moon.work`，再从 W 执行 `moon work use "$P" "$S"`。路径按参数数组传递。禁止在 S 或 P 根生成、更新工作区。检查传入 `--no-mbti`，避免覆盖项目已有的接口文件。禁止对消费者整个工作区运行无路径的 `moon info` 或 `moon fmt`。
 3. 5.0A 的 `python3 scripts/nativebit.py check <项目目录>` 从 W 显式选包运行 `moon check --frozen --no-mbti --deny-warn --target all "$P/app"` 和 `moon test --frozen --target all "$P/app"`，至少验证一次真实动作分发。三系统 CI 物化模板并检查纯度，拒绝零测试、工作台和平台包依赖。
 4. macOS 从 A 起复用 [ARC 构建脚本](../scripts/build_macos_host.sh) 的源码清单，输出到 W 下的 `_build/macos/`。Windows 从 C 起仅复用 [MSVC 库构建](../scripts/build_windows_host.py)，不启动工作台。叶子包独占 `cc-link-flags`。首次接入始终重建，后续评估缓存前须覆盖编译器、架构、SDK、参数、源码和头文件。
-5. 从 W 执行 `moon build --frozen --deny-warn --output-json --target native "$P/macos"`。仅在退出成功后取唯一匹配包名和后端的 artifact，确认路径在 W 内且文件存在。应用在 P 启动并传播进程退出码。缺库、错误版本、错误产物、构建失败均在启动前失败，报出具体阶段。
+5. 从 W 执行 `moon build --frozen --deny-warn --output-json --target native "$P/macos"`。Windows 用 x64 MSVC 编译，指定 `"$P/windows"`。Web 用 `--target wasm-gc --release --strip "$P/web"`。仅在退出成功后取唯一匹配包名和后端的 artifact，确认路径在 W 内且文件存在。原生应用在 P 启动并传播进程退出码。缺库、错误版本、错误产物、构建失败均在启动前失败，报出具体阶段。
 6. A 的 `python3 scripts/nativebit.py probe <项目目录>` 验证 ARC 和六项版本握手，B 的 `python3 scripts/nativebit.py run <项目目录>` 选择本机宿主并打开窗口。C 扩展 Windows 和显式 Web。未知系统须明确拒绝，不能把类型检查标为原生运行成功。
 
 - Web 复用 [Web ABI](../platform/web/WEB_ABI.md) 的传输、文字、输入和 AX 约定，抽离与应用无关的队列与帧驱动。保留工作台专属调试计数器在示例内。使用独立发布目录，仅复制实际用到的 Wasm、JS、HTML 与静态资源，回环地址服务。宿主、输入和 ARIA 镜像提供幂等的 `dispose()`，取消 rAF、Observer、DPR 和字体监听，释放镜像和调试挂载。脚本在同页挂载、发起异步粘贴、失焦、销毁两次并重建，再完成旧请求，验证新会话无旧输入且点按只触发一次。
@@ -108,13 +108,16 @@ AX 同步请求捕获而常规 step 无绘制需求时，显式协调一次 `fra
 ```bash
 python3 scripts/nativebit.py new "../Counter 示例"
 python3 scripts/nativebit.py check "../Counter 示例"
-# 5.0A macOS
+# macOS 或 Windows x64，Windows 开发者终端中用 python 替换 python3
 python3 scripts/nativebit.py probe "../Counter 示例"
-# 5.0B macOS
 python3 scripts/nativebit.py run "../Counter 示例"
+# Windows x64 独立验证离屏首帧、合成点击与第二帧
+python scripts/nativebit.py probe "../Counter 示例" --warp
+# Web 在浏览器打开打印的地址，在终端按 Ctrl+C 退出
+python3 scripts/nativebit.py run "../Counter 示例" --target web
 ```
 
-`check` 的成功条件包括 wasm、wasm-gc、js、native 各有至少一个实际通过的测试。不能仅凭命令退出码判定成功。
+`check` 的成功条件包括 wasm、wasm-gc、js、native 各有至少一个实际通过的测试。不能仅凭命令退出码判定成功。5.0B 模板中没有 Windows 与 Web 入口，升级时新建项目并迁移 `app/`。外部项目的叶子包与宿主包同名，须显式给宿主指定别名 `@host`，避免与 MoonBit 的黑盒测试隐式导入冲突。
 
 | 情形 | 必须看到 | 失败判定 |
 |---|---|---|
@@ -183,7 +186,7 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 
 ## 9. 交付与回退
 
-每批先通过对应包的检查和定向测试，再推进依赖项。5.0A 起在三系统四后端 CI 物化外部模板。[共享包清单](../scripts/check_core_semantic_purity.py)统一驱动核心检查、测试与语义纯度验证。共享包禁止导入平台包、指定原生桩或硬编码编辑修饰键。macOS CI 对 SDK 自身执行 `moon info` 和接口差异检查。无头验证状态更新与包结构，真实宿主验证加载与输入。发布时保存提交号、编译器、设备、命令、原始结果、跳过项和人工说明。
+每批先通过对应包的检查和定向测试，再推进依赖项。5.0A 起在三系统四后端 CI 物化外部模板。[共享包清单](../scripts/check_core_semantic_purity.py)统一驱动核心检查、测试与语义纯度验证。共享包禁止导入平台包、指定原生桩或硬编码编辑修饰键。macOS CI 对 SDK 自身执行 `moon info` 和接口差异检查。默认后端 native 会跳过纯 Web 包，Linux CI 另执行 `moon info --target wasm-gc platform/web examples/web_workbench`，比对 `_build/wasm-gc/debug/check/` 下的两份实际产物与仓库接口。无头验证状态更新与包结构，真实宿主验证加载与输入。发布时保存提交号、编译器、设备、命令、原始结果、跳过项和人工说明。
 
 - 核心验证沿用 [README 命令](../README.mbt.md#commands)，仅在 SDK 自身开发工作区执行 `moon info && moon fmt` 并审查 `.mbti`。基线 native 有三项 panic 测试不支持，不得增加无说明跳过。
 - 平台验证保留 [check](../.github/workflows/stable_check.yml) 的全部原有任务，移动探针按需单独运行。不因新增测试放宽旧预算。
@@ -230,3 +233,33 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 - 新增非法尺寸与旧模板拦截测试后，外部项目 8 项回归全部通过。核心包 Debug 与 Release 在 Wasm、Wasm-GC、JS 上各通过 167 项，native 各通过 164 项、3 项既有不支持。macOS demo 与工作台共通过 34 项。
 - 在临时 60 Hz 宿主中，原先 8 ms 的 tracking 回调可提前耗尽 120 次预算。共享重试截止时间后，同样 1 秒的连续故障可以恢复。另在真实 AppKit 跟踪循环中注入四次 Retry，按模拟的 60 Hz 预算核对相邻尝试间隔均不低于 16.66 ms，后续成功呈现新尺寸并正常退出。
 - 已知边界为独立模拟宿主可持续返回无效的零尺寸快照。当前 AppKit 原生端把尺寸限制在至少 1 px，若其他宿主允许 0 px，则必须在进入共享提交逻辑前暂停绘制并等待有效尺寸。
+
+### 5.0C 共享应用与平台适配
+
+同一份 [counter](../templates/counter/app/counter.mbt.in) 由三个独立入口消费。外部路径包含空格和中文。三份入口均通过对应后端的 `moon check --frozen --no-mbti --deny-warn` 和按包格式检查。开启 `NATIVEBIT_TEST_WEB=1` 后，外部项目套件在 macOS 通过 9 项，跳过 Windows WARP 一项。
+
+**Windows 已实现，待目标机验证**。[Windows 驱动](../platform/windows/run.mbt)只新增与 macOS 同签名的公开 `run`。第一版不支持拖动窗口边框期间连续重绘，松手后按新尺寸绘制。普通窗口在创建 HWND 前选择标准标题栏，工作台继续使用自绘模式。修改后的建窗单元通过 Zig 0.17.1 的 x86_64-windows-gnu 交叉编译，产物为 AMD64 COFF，入口对象引用了新建窗符号。外部构建脚本模拟测试 7 项、既有验收脚本测试 8 项通过，包括中文路径和 cp1252 重定向输出。
+
+- x64 开发者终端下运行 §3.3 的 `probe` 和 `probe --warp`。分别要求实际链接和六项握手通过，以及 WARP 逻辑窗口两次 Accepted 并输出 `NATIVEBIT_SMOKE_OK warp=true count=1`。还须在交互桌面运行 `run`，确认 480×320 逻辑内容区、系统标题栏、跨 DPI、缩放后命中、空闲、关闭和 Alt+F4。以上 Windows 实机和远程 CI 均未执行。
+- 最小化事件可暂停绘制。若锁屏或显示器切换时 DXGI 返回非 S_OK 而没有发出遮挡事件，当前实现会计入重试预算。需在 Windows 上验证该情形及恢复，列为预览发布前的检查项。
+
+**Web 本地验收通过**。[WebDriver](../platform/web/driver.mbt) 负责通用输入、帧调度和销毁，工作台保留表面与专属统计。当前工具链要求 `#export_name` 位于 foreign_library，两个入口保留薄转发函数。公开接口增加 WebDriver 及其方法和工作台的 `nb_wb_dispose`，已有 Wasm 调用签名保持不变。JS 使用 [startApp](../platform/web/WEB_ABI.md) 接入。
+
+- 按 README 的 Web 测试步骤安装固定版本的 Playwright，运行 `NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter -v`。Chromium、WebKit 实测画布有内容，按钮读数 0→1，视口从 800×600 调整到 640×480 后点击增至 2，稳定后 10 秒无新增 rAF 请求。两次销毁清除镜像、输入和调试属性，同页重挂从 0 开始，点击一次只增至 1。服务只提供站点文件，SIGINT 后退出 0，原工作区和已有构建文件保持不变。
+- Chrome 工作台实测异步粘贴未完成时失焦、销毁两次和重建，再完成旧粘贴，新会话两个字段均未改变。双引擎渲染、输入回退和触摸回归通过。同步聚焦中卸载现延迟到 Wasm 退出当前帧后释放，调试全局属性冲突在创建会话前拒绝。Node 桩和真实 Wasm 配合模拟 DOM 的复现均已验证修复。
+- 首次外部计数器整站 456,341 B，逐文件 gzip 合计 164,469 B。生命周期修复后为 456,790 B 和 164,580 B。工作台为 533,740 B 和 189,665 B，未超出 §7 预算。Safari、系统中文输入法、辅助技术未验收。
+- Web 仍沿用工作台的提交重试策略。持续丢失绘图上下文时可能持续调度 rAF，尚无桌面入口的 120 轮中止保证。仅 DOM 失焦且没有会话切换时，异步粘贴仍可能写入原字段。与已验证的销毁重建场景分开跟踪。
+
+### 5.0D 本地源码包
+
+在 SDK 根目录运行以下命令。当前版本为 0.1.0，使用构建命令实际输出的路径。
+
+```sh
+python3 -B scripts/package_sdk.py
+python3 -B scripts/package_sdk.py --verify _build/dist/nativebit-sdk-0.1.0.zip
+python3 -B scripts/test_package_sdk.py -v
+```
+
+[打包工具](../scripts/package_sdk.py)基于全新目录中的 `moon package --frozen` 输出，检查许可证、宿主和模板，附加 `nativebit-sdk.json` 后复验。清单记录模块名、版本、目标入口及其余文件相对路径和 SHA-256。摘要用于发现内容变化，不提供发布者身份验证。目标列表只表示包含相应入口。
+
+[四项测试](../scripts/test_package_sdk.py)在 macOS 通过。可检出文件篡改、资源缺失及更新摘要后仍然错误的模板依赖。在独立目录将 SDK 解压并设为只读，通过 `sandbox-exec` 禁止消费命令及其子进程联网，使用已安装工具链从解包脚本运行 new、四后端 check 和 macOS probe。消费后 SDK 文件树和摘要未变。未上传、签名或发布到注册表。Windows 的 MSVC、WARP 与桌面验收完成前，跨平台预览仍未放行。

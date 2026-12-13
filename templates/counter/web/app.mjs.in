@@ -1,0 +1,11 @@
+import { startApp } from "./js/nb_web_host.mjs";
+
+try {
+  await startApp(document.querySelector("#app"), document.querySelector("#mirror"),
+    new URL("./web.wasm", import.meta.url), { debugGlobal: "__nbWebHost" });
+} catch (error) {
+  const output = document.querySelector("#failure");
+  output.hidden = false;
+  output.textContent = "NativeBit failed to start. " + error.message;
+  throw error;
+}

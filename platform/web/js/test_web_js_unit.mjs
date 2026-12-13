@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createInput } from "./nb_input_ime.mjs";
+import { startApp } from "./nb_web_host.mjs";
 import { decodeAx, decodeExt, decodeFrame, keyCode, modifiers, packBytesU16, unpackU16Bytes } from "./nb_wire.mjs";
 
 function packet(length, magic) {
@@ -389,6 +390,360 @@ function testImeRoutes() {
   }
 }
 
+class HostTarget extends InputTarget {
+  listeners = new Map();
+
+  addEventListener(type, listener, options) {
+    super.addEventListener(type, listener, options);
+    const listeners = this.listeners.get(type) ?? new Set();
+    listeners.add(listener);
+    this.listeners.set(type, listeners);
+  }
+
+  removeEventListener(type, listener, options) {
+    super.removeEventListener(type, listener, options);
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  listenerCount(type) {
+    return this.listeners.get(type)?.size ?? 0;
+  }
+}
+
+function axButtonSnapshot() {
+  const { bytes, u16, u32 } = packet(104, "NBAX");
+  u16(6, 32);
+  u32(12, -1);
+  u32(16, 1);
+  u32(20, bytes.length);
+  u32(24, bytes.length);
+  u32(28, 1);
+  u32(32, 1);
+  u32(40, -1);
+  u32(44, 2);
+  u32(88, 5);
+  return [packBytesU16(bytes), bytes.length];
+}
+
+async function withWebHostFixture(test, { initResult = 0, protocolVersion = 1 } = {}) {
+  const canvas = Object.assign(new HostTarget(), { tabIndex: -1, getContext: () => ({}) });
+  Object.assign(canvas.style, { touchAction: "pan-y", cursor: "crosshair" });
+  const mirror = Object.assign(new HostTarget(), {
+    firstElementChild: null,
+    insertBefore(node, before) {
+      assert.equal(before, null);
+      this.firstElementChild = node;
+    },
+  });
+  const fonts = new HostTarget(), faces = [];
+  fonts[Symbol.iterator] = () => faces.values();
+  const { promise: fontReady, resolve: finishFonts } = Promise.withResolvers();
+  fonts.ready = fontReady;
+
+  const view = new HostTarget(), frames = new Map(), cancelled = [], observers = [], queries = [];
+  let nextFrame = 0;
+  Object.assign(view, {
+    devicePixelRatio: 2,
+    EditContext: TestEditContext,
+    DOMRect: class {
+      constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }); }
+    },
+    navigator: { platform: "MacIntel", userAgent: "Macintosh", clipboard: {} },
+    fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) }),
+    requestAnimationFrame(callback) {
+      const id = ++nextFrame;
+      frames.set(id, callback);
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      cancelled.push(id);
+      frames.delete(id);
+    },
+    ResizeObserver: class {
+      observe(target) {
+        assert.equal(target, canvas);
+        this.disconnects = 0;
+        observers.push(this);
+      }
+      disconnect() { this.disconnects++; }
+    },
+    matchMedia(query) {
+      const target = Object.assign(new HostTarget(), { query, matches: false });
+      queries.push(target);
+      return target;
+    },
+  });
+  const document = {
+    defaultView: view,
+    fonts,
+    createElement(tag) {
+      if (tag === "canvas") return { getContext: () => ({}) };
+      assert.equal(tag, "div");
+      return Object.assign(new InputTarget(), {
+        appendChild: child => child,
+        closest: () => mirror.firstElementChild,
+        remove() { mirror.firstElementChild = null; },
+      });
+    },
+    createTextNode: data => ({ data }),
+  };
+  canvas.ownerDocument = document;
+
+  const sessions = [], handles = [], setFontFamilyCalls = [];
+  const { compile, instantiate } = WebAssembly;
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  globalThis.document = document;
+  WebAssembly.compile = async () => ({});
+  WebAssembly.instantiate = async (_module, { host }) => {
+    const calls = [];
+    const record = name => (...args) => calls.push([name, ...args]);
+    sessions.push({ host, calls });
+    return {
+      exports: {
+        nb_wb_protocol_version: () => protocolVersion,
+        nb_wb_init() {
+          host.set_cursor(1);
+          host.publish_ax_snapshot(...axButtonSnapshot());
+          return initResult;
+        },
+        nb_wb_needs_frame: () => 1,
+        nb_wb_step(now) { calls.push(["step", now]); return 0; },
+        nb_wb_dispose: record("dispose"),
+        nb_wb_push_ax_action: record("ax_action"),
+        nb_wb_push_paste: record("paste"),
+        nb_wb_font_ready: record("font_ready"),
+        nb_wb_debug_stat: () => 0,
+      },
+    };
+  };
+  async function start() {
+    const handle = await startApp(canvas, mirror, "workbench.wasm", {
+      debugGlobal: "__testHost",
+      setup({ shaper }) {
+        const { setFontFamily } = shaper;
+        shaper.setFontFamily = (...args) => {
+          setFontFamilyCalls.push(args);
+          setFontFamily(...args);
+        };
+      },
+    });
+    handles.push(handle);
+    return handle;
+  }
+  try {
+    await test({
+      start, sessions, canvas, document, mirror, view, frames, cancelled, observers, queries,
+      fonts, faces, finishFonts, setFontFamilyCalls,
+    });
+  } finally {
+    for (const handle of handles) handle.dispose();
+    Object.assign(WebAssembly, { compile, instantiate });
+    if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
+    else delete globalThis.document;
+  }
+}
+
+function assertInputRestored(canvas, view) {
+  assert.equal(canvas.editContext, null);
+  assert.equal(canvas.tabIndex, -1);
+  assert.equal(canvas.style.touchAction, "pan-y");
+  assert.equal(canvas.style.cursor, "crosshair");
+  assert.equal(canvas.listenerCount("paste"), 0);
+  assert.equal(view.listenerCount("resize"), 0);
+  assert.equal(view.listenerCount("scroll"), 0);
+}
+
+function assertMirrorDisposed(mirror) {
+  assert.equal(mirror.firstElementChild, null);
+  for (const type of ["click", "focusin", "input"]) assert.equal(mirror.listenerCount(type), 0);
+}
+
+function clickAx(mirror, button) {
+  const click = new Event("click");
+  Object.defineProperty(click, "target", { value: button });
+  mirror.dispatchEvent(click);
+}
+
+async function testWebHostDisposeAndRestart() {
+  await withWebHostFixture(async fixture => {
+    const { start, sessions, canvas, mirror, view, frames, cancelled, observers, queries,
+      fonts, faces, finishFonts, setFontFamilyCalls } = fixture;
+    const old = await start();
+    assert.equal(view.__testHost, old);
+    assert.equal(old.pendingFrame, true);
+    assert(canvas.editContext instanceof TestEditContext);
+    assert.deepEqual([canvas.tabIndex, canvas.style.touchAction, canvas.style.cursor], [0, "none", "text"]);
+    const oldButton = mirror.firstElementChild;
+    assert(oldButton);
+    assert.equal(observers.length, 1);
+    const scale = queries.find(target => target.query === "(resolution: 2dppx)");
+    assert.equal(scale.listenerCount("change"), 1);
+    assert.equal(fonts.listenerCount("loading"), 1);
+    assert.equal(frames.size, 1);
+    const [[id, callback]] = frames;
+    faces.push({ status: "loaded", family: "LateFont" });
+    dispatch(fonts, "loading");
+
+    old.dispose();
+    old.dispose();
+    assert.equal(old.disposed, true);
+    assert.equal(old.pendingFrame, false);
+    assert.deepEqual(cancelled, [id]);
+    assert.equal(frames.size, 0);
+    callback(16);
+    assert.equal(observers[0].disconnects, 1);
+    assert.equal(scale.listenerCount("change"), 0);
+    assert.equal(fonts.listenerCount("loading"), 0);
+    assert.equal(Object.hasOwn(view, "__testHost"), false);
+    assertInputRestored(canvas, view);
+    assertMirrorDisposed(mirror);
+    clickAx(mirror, oldButton);
+    finishFonts();
+    await fonts.ready;
+    assert.deepEqual(setFontFamilyCalls, []);
+    assert.deepEqual(sessions[0].calls, [["dispose"]], "no late step, font notification, or AX action");
+    assert.equal(frames.size, 0);
+
+    const current = await start();
+    assert.notEqual(current, old);
+    assert.equal(view.__testHost, current);
+    assert.notEqual(mirror.firstElementChild, oldButton);
+    clickAx(mirror, mirror.firstElementChild);
+    assert.equal(current.axActionCount, 1);
+    assert.deepEqual(sessions[1].calls, [["ax_action", 1, 1, 1, 0, ""]]);
+
+    const foreign = {};
+    Object.defineProperty(view, "__testHost", { value: foreign });
+    current.dispose();
+    assert.equal(view.__testHost, foreign, "dispose preserves a global owned by someone else");
+  });
+}
+
+async function testPasteAcrossWebHostRestart() {
+  await withWebHostFixture(async ({ start, sessions, canvas, document, view }) => {
+    const { promise, resolve } = Promise.withResolvers();
+    let reads = 0;
+    view.navigator.clipboard.readText = () => { reads++; return promise; };
+    const old = await start();
+    sessions[0].host.sync_ime_model(1, 1, 0, "", 0, 0);
+    canvas.focus();
+    assert.equal(dispatch(canvas, "paste"), false, "the active editor handled the paste event");
+    assert.equal(reads, 1);
+    canvas.blur();
+    assert.equal(document.activeElement, null);
+    old.dispose();
+    old.dispose();
+
+    await start();
+    sessions[1].host.sync_ime_model(1, 1, 0, "", 0, 0);
+    canvas.focus();
+    resolve("old clipboard text");
+    await promise;
+    assert.deepEqual(sessions.map(({ calls }) => calls.filter(([name]) => name === "paste")), [[], []]);
+  });
+}
+
+async function testWebHostStartupFailureCleanup() {
+  const failures = [
+    [{ initResult: 1 }, /initial submit returned 1/],
+    [{ protocolVersion: 2 }, /unsupported protocol 0/],
+  ];
+  for (const [options, message] of failures) {
+    await withWebHostFixture(async ({ start, sessions, canvas, mirror, view, frames, fonts, observers, queries }) => {
+      await assert.rejects(start(), message);
+      assert.deepEqual(sessions[0].calls, [["dispose"]]);
+      assert.equal(Object.hasOwn(view, "__testHost"), false);
+      assert.equal(frames.size, 0);
+      assert.equal(observers.length, 0);
+      assert.equal(queries.some(query => query.listenerCount("change") > 0), false);
+      assert.equal(fonts.listenerCount("loading"), 0);
+      assertInputRestored(canvas, view);
+      assertMirrorDisposed(mirror);
+    }, options);
+  }
+}
+
+async function testWebHostDisposeDuringStep() {
+  await withWebHostFixture(async ({ start, sessions, canvas, mirror, view, frames }) => {
+    const old = await start();
+    const oldButton = mirror.firstElementChild;
+    assert(oldButton);
+    const { calls } = sessions[0];
+    let stepping = false;
+    let duringStep;
+    old.exports.nb_wb_dispose = () => {
+      calls.push(["dispose", stepping]);
+      return stepping ? -1 : 0;
+    };
+    old.exports.nb_wb_step = now => {
+      stepping = true;
+      try {
+        calls.push(["step", now]);
+        old.dispose();
+        const disposedImmediately = old.disposed;
+        old.dispose();
+        clickAx(mirror, oldButton);
+        duringStep = {
+          disposedImmediately,
+          mirrorIntact: mirror.firstElementChild === oldButton,
+          pendingFrame: old.pendingFrame,
+          queuedFrames: frames.size,
+          calls: [...calls],
+        };
+        return 1;
+      } finally {
+        stepping = false;
+      }
+    };
+
+    const [[id, callback]] = frames;
+    frames.delete(id);
+    callback(16);
+    assert.deepEqual(duringStep, {
+      disposedImmediately: true,
+      mirrorIntact: true,
+      pendingFrame: false,
+      queuedFrames: 0,
+      calls: [["step", 16]],
+    }, "dispose stops input and frames immediately but leaves teardown until Wasm returns");
+    assert.deepEqual(calls, [["step", 16], ["dispose", false]]);
+    assert.equal(old.pendingFrame, false);
+    assert.equal(frames.size, 0, "a disposed step cannot schedule another frame even if Wasm requests one");
+    assert.equal(Object.hasOwn(view, "__testHost"), false);
+    assertInputRestored(canvas, view);
+    assertMirrorDisposed(mirror);
+
+    const current = await start();
+    assert.equal(view.__testHost, current);
+    assert.notEqual(current, old);
+    clickAx(mirror, mirror.firstElementChild);
+    assert.equal(current.axActionCount, 1);
+  });
+}
+
+async function testWebHostDebugGlobalCollisionCleanup() {
+  await withWebHostFixture(async ({ start, sessions, canvas, mirror, view, frames, fonts, observers, queries }) => {
+    canvas.editContext = null;
+    const descriptor = { value: {}, configurable: false, enumerable: true, writable: false };
+    Object.defineProperty(view, "__testHost", descriptor);
+
+    await assert.rejects(start());
+    assert.deepEqual(Object.getOwnPropertyDescriptor(view, "__testHost"), descriptor);
+    for (const { calls } of sessions) {
+      assert.deepEqual(calls, [["dispose"]], "a failed start must release any Wasm instance it created");
+    }
+    assert.equal(frames.size, 0);
+    for (const observer of observers) assert.equal(observer.disconnects, 1);
+    assertInputRestored(canvas, view);
+    assertMirrorDisposed(mirror);
+    for (const target of [canvas, mirror, view, fonts, ...queries]) {
+      for (const [type, listeners] of target.listeners) {
+        assert.equal(listeners.size, 0, `a failed start left a ${type} listener`);
+      }
+    }
+  });
+}
+
 testPacking();
 testFrame();
 testExtensions();
@@ -397,4 +752,9 @@ testKeys();
 testTouch();
 testImeRoutes();
 testWheel();
+await testWebHostDisposeAndRestart();
+await testPasteAcrossWebHostRestart();
+await testWebHostStartupFailureCleanup();
+await testWebHostDisposeDuringStep();
+await testWebHostDebugGlobalCollisionCleanup();
 console.log("WEB_JS_UNIT_PASS");

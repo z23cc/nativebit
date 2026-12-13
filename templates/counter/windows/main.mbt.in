@@ -1,0 +1,112 @@
+///|
+fn fail(msg : String) -> Unit {
+  println(msg)
+  @host.host_flush_stdout()
+  @env.exit(1)
+}
+
+///|
+fn probe(app : @element.App[Int32, @app.Msg]) -> Unit {
+  @element.check_host_protocol(@host.host_protocol_versions()) catch {
+    err => {
+      fail(@debug.to_string(err))
+      return
+    }
+  }
+  let count = (app.update)(0, @app.Increment)
+  println("NATIVEBIT_PROBE_OK count=\{count}")
+  @host.host_flush_stdout()
+}
+
+///|
+#derive(Debug)
+suberror SmokeError {
+  /// Frame number and its submit result.
+  FrameNotAccepted(Int32, @engine.SubmitResult?)
+  /// Count expected from `app.update` and the count after the click.
+  CountMismatch(Int32, Int32)
+}
+
+///|
+/// WARP software device and an offscreen logical window: two frames and one click at the
+/// center, through the same session policy `run` uses. No HWND, swap chain or OS input.
+fn smoke(app : @element.App[Int32, @app.Msg]) -> Unit raise {
+  @element.check_host_protocol(@host.host_protocol_versions())
+  let ctx = @host.AppContext::new_warp()
+  defer ctx.destroy()
+  let win = ctx.test_create_logical_window(480, 320, 1.0)
+  defer win.destroy()
+  let shaper = @host.WinTextShaper::for_window(ctx, win)
+  let icons = @host.WinIconPort::for_window(ctx, win)
+  let host = @element.NoopHostOutbound::new()
+  let clipboard = @element.MemoryClipboard::new()
+  let rt = @element.Runtime::new(app, 0, 480.0, 320.0, 1.0)
+  defer rt.dispose(shaper, icons)
+  rt.set_host_caps(ctx.caps())
+  rt.set_shell_caps(ctx.shell_caps())
+  rt.set_primary_mod(ctx.primary_mod())
+  let wid = win.window_id()
+  let session = @element.WindowSession::new(rt, wid)
+  let submit = fn(base, sidecar) { win.submit_packet_ext(base, sidecar) }
+  let metrics = fn() { Some(win.metrics()) }
+  let first = session.render(
+    @host.host_now_ns(),
+    shaper,
+    icons,
+    host,
+    clipboard,
+    submit,
+    metrics,
+  )
+  guard first is Some(Accepted) else { raise FrameNotAccepted(1, first) }
+  let t0 = @host.host_now_ns()
+  let click : @element.DispatchBatch = {
+    items: [
+      Events(wid, [
+        Pointer(wid, t0, 1U, Down, Primary, 0U, 240.0, 160.0),
+        Pointer(wid, t0 + 10_000UL, 1U, Up, Primary, 0U, 240.0, 160.0),
+      ]),
+    ],
+    max_barrier_serial: 0UL,
+  }
+  let _ = session.process(click, t0 + 10_000UL, shaper, icons, host, clipboard)
+  let second = session.render(
+    @host.host_now_ns(),
+    shaper,
+    icons,
+    host,
+    clipboard,
+    submit,
+    metrics,
+  )
+  guard second is Some(Accepted) else { raise FrameNotAccepted(2, second) }
+  // Pressing alone repaints the button, so an accepted frame does not prove the click landed.
+  let expected = (app.update)(0, @app.Increment)
+  guard rt.state() == expected else {
+    raise CountMismatch(expected, rt.state())
+  }
+  println("NATIVEBIT_SMOKE_OK warp=\{ctx.is_warp()} count=\{rt.state()}")
+  @host.host_flush_stdout()
+}
+
+///|
+fn main {
+  let app = @app.counter_app()
+  let args = @env.args()
+  if args.contains("--probe") {
+    probe(app)
+  } else if args.contains("--smoke") {
+    smoke(app) catch {
+      err => fail("NATIVEBIT_SMOKE_FAILED \{@debug.to_string(err)}")
+    }
+  } else {
+    @host.run(app, 0, title="NativeBit Counter", width=480, height=320) catch {
+      err => {
+        fail(@debug.to_string(err))
+        return
+      }
+    }
+    println("NATIVEBIT_WINDOW_CLOSED")
+    @host.host_flush_stdout()
+  }
+}

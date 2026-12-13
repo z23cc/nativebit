@@ -37,6 +37,28 @@ pub fn WebClipboardPort::last_written(Self) -> String
 pub fn WebClipboardPort::new() -> Self
 pub impl @element.ClipboardPort for WebClipboardPort
 
+pub struct WebDriver[State, Msg] {
+  // private fields
+}
+pub fn[State, Msg] WebDriver::dispose(Self[State, Msg]) -> Int32
+pub fn[State, Msg] WebDriver::font_ready(Self[State, Msg]) -> Unit
+pub fn[State, Msg] WebDriver::init(Self[State, Msg], Float, Int32, Int32, (Float) -> @element.Runtime[State, Msg]) -> Int32
+pub fn[State, Msg] WebDriver::last_clipboard(Self[State, Msg]) -> String
+pub fn[State, Msg] WebDriver::needs_frame(Self[State, Msg]) -> Int32
+pub fn[State, Msg] WebDriver::new(on_viewport? : (@element.Runtime[State, Msg], Int32, Int32, Float) -> Unit, after_input? : (@element.Runtime[State, Msg]) -> Unit) -> Self[State, Msg]
+pub fn[State, Msg] WebDriver::push_ax_action(Self[State, Msg], Int32, Int32, Int32, Int32, String) -> Unit
+pub fn[State, Msg] WebDriver::push_ime_commit(Self[State, Msg], String) -> Unit
+pub fn[State, Msg] WebDriver::push_ime_marked(Self[State, Msg], String, Int32, Int32, Int32, Int32, Int32) -> Unit
+pub fn[State, Msg] WebDriver::push_ime_unmark(Self[State, Msg]) -> Unit
+pub fn[State, Msg] WebDriver::push_key(Self[State, Msg], Int32, Int32, Int32, Int32, String, String) -> Unit
+pub fn[State, Msg] WebDriver::push_paste(Self[State, Msg], String) -> Unit
+pub fn[State, Msg] WebDriver::push_pointer(Self[State, Msg], Float, Float, Int32, Int32, Int32, Int32) -> Unit
+pub fn[State, Msg] WebDriver::push_scroll(Self[State, Msg], Float, Float, Float, Float, Int32, Int32, Int32, Int32) -> Unit
+pub fn[State, Msg] WebDriver::runtime(Self[State, Msg]) -> @element.Runtime[State, Msg]?
+pub fn[State, Msg] WebDriver::stat(Self[State, Msg], Int32) -> Int32
+pub fn[State, Msg] WebDriver::step(Self[State, Msg], Double, Float, Float, Float) -> Int32
+pub fn[State, Msg] WebDriver::surface_dirty(Self[State, Msg]) -> Unit
+
 pub struct WebHostOutbound {
   // private fields
 }

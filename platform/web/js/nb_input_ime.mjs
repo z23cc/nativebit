@@ -37,6 +37,7 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
     (nav?.platform === "MacIntel" && nav.maxTouchPoints > 1);
   const oldTabIndex = canvas.tabIndex;
   const oldTouchAction = canvas.style.touchAction;
+  const oldCursor = canvas.style.cursor;
   const listeners = [];
   const contextListeners = [];
   let editContext = null;
@@ -462,12 +463,16 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
     textarea,
     focus,
     dispose() {
+      if (disposed) return;
       disposed = true;
+      composition = null;
+      textareaCommit = null;
       for (const remove of listeners.splice(0)) remove();
       if (editContext) detachEditContext();
       if (textarea) textarea.remove();
       canvas.tabIndex = oldTabIndex;
       canvas.style.touchAction = oldTouchAction;
+      canvas.style.cursor = oldCursor;
     },
   };
 }

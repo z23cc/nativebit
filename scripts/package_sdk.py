@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Build or verify the local NativeBit source SDK archive. No publishing."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path, PurePosixPath
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
+
+from nativebit import SDK, consumer_module, field
+
+MANIFEST = "nativebit-sdk.json"
+TARGETS = ["macos", "windows-x64", "web"]
+REQUIRED = {
+    "LICENSE",
+    "moon.mod",
+    "scripts/nativebit.py",
+    "scripts/package_sdk.py",
+    "scripts/build_macos_host.sh",
+    "scripts/build_windows_host.py",
+    "templates/counter/moon.mod.in",
+    "templates/counter/nativebit.json.in",
+    "templates/counter/app/counter.mbt.in",
+    "templates/counter/app/counter_wbtest.mbt.in",
+    "templates/counter/web/index.html.in",
+    "templates/counter/web/app.mjs.in",
+    "platform/macos/run.mbt",
+    "platform/windows/run.mbt",
+    "platform/web/driver.mbt",
+    *(
+        f"platform/web/js/nb_{module}.mjs"
+        for module in (
+            "web_host",
+            "input_ime",
+            "aria_mirror",
+            "canvas_renderer",
+            "text_shaper",
+            "wire",
+        )
+    ),
+    *(f"templates/counter/{leaf}/moon.pkg.in" for leaf in ("app", "macos", "windows", "web")),
+    *(f"templates/counter/{leaf}/main.mbt.in" for leaf in ("macos", "windows", "web")),
+}
+
+
+def describe(archive: ZipFile) -> dict:
+    names = set(archive.namelist())
+    if len(names) != len(archive.infolist()):
+        raise ValueError("duplicate SDK archive entry")
+    if missing := REQUIRED - names:
+        raise ValueError(f"missing SDK files: {sorted(missing)}")
+    sdk = archive.read("moon.mod").decode()
+    consumer_module(archive.read("templates/counter/moon.mod.in").decode(), sdk)
+    hashes = {}
+    for name in sorted(names - {MANIFEST}):
+        path = PurePosixPath(name)
+        if (
+            path.is_absolute()
+            or ".." in path.parts
+            or "\\" in name
+            or ":" in name
+            or path.as_posix() != name
+        ):
+            raise ValueError(f"expected a relative SDK file path: {name}")
+        if path.name == "moon.work" or {"_build", "node_modules", ".mooncakes"} & set(path.parts):
+            raise ValueError(f"unexpected local workspace file: {name}")
+        hashes[name] = hashlib.sha256(archive.read(name)).hexdigest()
+    return {
+        "format": 1,
+        "module": field(sdk, "name"),
+        "version": field(sdk, "version"),
+        "targets": TARGETS,
+        "sha256": hashes,
+    }
+
+
+def verify(path: Path) -> None:
+    with ZipFile(path) as archive:
+        if MANIFEST not in archive.namelist():
+            raise ValueError(f"missing {MANIFEST}")
+        if json.loads(archive.read(MANIFEST)) != describe(archive):
+            raise ValueError(
+                "SDK manifest mismatch: check module, version, targets and file digests"
+            )
+
+
+def build() -> Path:
+    dist = SDK / "_build/dist"
+    dist.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dist) as staging:
+        subprocess.run(
+            ["moon", "package", "--frozen", "--target-dir", staging], cwd=SDK, check=True
+        )
+        (package,) = (Path(staging) / "publish").glob("*.zip")
+        with ZipFile(package, "a") as archive:
+            if MANIFEST in archive.namelist():
+                raise ValueError(f"unexpected pre-existing {MANIFEST}")
+            manifest = describe(archive)
+            payload = json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+            archive.writestr(ZipInfo(MANIFEST), payload, compress_type=ZIP_DEFLATED)
+        verify(package)
+        return package.replace(dist / f"nativebit-sdk-{manifest['version']}.zip")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify", metavar="ZIP", type=Path, help="verify an existing ZIP only")
+    args = parser.parse_args()
+    if args.verify:
+        verify(args.verify)
+        print(f"Verified {args.verify}")
+    else:
+        print(build())
+
+
+if __name__ == "__main__":
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    try:
+        main()
+    except (OSError, BadZipFile, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"package_sdk: {exc}", file=sys.stderr)
+        raise SystemExit(1)

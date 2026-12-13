@@ -1,6 +1,6 @@
 # NativeBit Web Production Host ABI (`platform/web/WEB_ABI.md`)
 
-Frozen Wasm-GC ↔ JS contract for `platform/web` and `examples/web_workbench` (`docs/phase4-spec.md` §4.1 & `docs/probes/p40c-web-probe-report.md`).
+Frozen Wasm-GC ↔ JS contract for `platform/web`, `examples/web_workbench` and generated `web/` entries (`docs/phase4-spec.md` §4.1 & `docs/probes/p40c-web-probe-report.md`).
 Both `platform/web` and `examples/web_workbench` compile with `supported_targets = "wasm-gc"` and `link: { "wasm-gc": { "use-js-builtin-string": true } }`.
 JS compiles the module with:
 ```js
@@ -51,11 +51,20 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 - `host.publish_ax_snapshot(nbax_u16: String, nbax_len: Int32) -> Unit` (materializes/updates lightweight sibling ARIA mirror on `Accepted`).
 - `host.ax_stage_value(rev: UInt32, packed_id_lo: UInt32, packed_id_hi: UInt32, value: String) -> Unit` (stages >64KB external value string before `publish_ax_snapshot`).
 
-## 3. Wasm Exports (`examples/web_workbench`)
+## 3. Wasm Exports
+
+Every Web entry package (a `wasm-gc` `foreign_library`) owns one `@web.WebDriver[State, Msg]` and forwards these exports to it. `#export_name` is only accepted in the entry package, so each entry declares the one-line wrappers itself. The `nb_wb_` prefix is kept from the workbench ABI.
+Shared by all entries: `nb_wb_protocol_version`, `nb_wb_init`, `nb_wb_step`, `nb_wb_needs_frame`, `nb_wb_dispose`, `nb_wb_push_*`, `nb_wb_font_ready` and `nb_wb_debug_stat` (kinds `0–5` and `9–14`).
+Workbench only: the two demo surface arguments of `nb_wb_init`, `nb_wb_surface_dirty`, `nb_wb_debug_stat` kinds `6–8`, `nb_wb_debug_last_clipboard` and `nb_wb_run_script`. See `templates/counter/web/main.mbt.in` for a minimal entry.
+
+JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initArgs, setup, debugGlobal })` from `js/nb_web_host.mjs`. It resolves after the first `Accepted` frame with a frozen handle (`exports`, `disposed`, `stat`, `rafCount`, `pendingFrame`, `acceptedFrames`, `copyCount`, `axActionCount`, `p95`, `pixel`, `dispose`).
+`dispose()` is idempotent. It cancels the pending rAF, the ResizeObserver, the DPR media query and the font listener, calls `nb_wb_dispose`, disposes input and the ARIA mirror, and removes `debugGlobal`. After disposal, late input such as an asynchronous paste is dropped. A failed start disposes before it rejects.
 
 - `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[1, 1, 1, 1, 1, 1]`; others `0`).
-- `nb_wb_init(vw_pt: Float, vh_pt: Float, dpr: Float, primary_mod: Int32, shell_caps: Int32, demo_surface_id: Int32, demo_surface_gen: Int32) -> Int32`
-  Initializes `WorkbenchState` + `Runtime` (`set_host_caps(NB_CAP_ALL)`, `set_shell_caps(shell_caps)`, `set_primary_mod(primary_mod)`), renders first frame synchronously via `host.submit_frame_ext`, returns `NB_SUBMIT_*`.
+- `nb_wb_init(vw_pt: Float, vh_pt: Float, dpr: Float, primary_mod: Int32, shell_caps: Int32, ...) -> Int32`
+  Creates the entry's `Runtime` (`set_host_caps(NB_CAP_ALL)`, `set_shell_caps(shell_caps)`, `set_primary_mod(primary_mod)`), disposes any previous session, renders the first frame synchronously via `host.submit_frame_ext`, and returns `NB_SUBMIT_*` (`-1` if reentered). The workbench appends `demo_surface_id: Int32, demo_surface_gen: Int32` and builds `WorkbenchState`.
+- `nb_wb_dispose() -> Int32`
+  Releases the session's shapes and icons through the host and drops queued input. Repeated calls return `0`. A call made during a step returns `-1`.
 - `nb_wb_step(now_ms: Double, vw_pt: Float, vh_pt: Float, dpr: Float) -> Int32`
   Non-reentrant single step: returns `-1` on reentrant call; otherwise drains queued inputs/IME/AX/paste events, ticks scroll/springs, runs `frame_with_host_ext` + `NBAX v1` publish (always-on after first `Accepted`), and returns `needs_frame` (`0` = idle, `1` = request next `rAF`).
 - `nb_wb_needs_frame() -> Int32` (`0` or `1`).

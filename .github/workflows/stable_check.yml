@@ -458,6 +458,12 @@ jobs:
           moon info
           git diff --exit-code -- '*.mbti'
 
+      - name: Verify the source SDK and rebuild from a read-only copy
+        run: python3 -B scripts/test_package_sdk.py -v
+
+      - name: Test Windows library build isolation
+        run: python3 -B scripts/test_build_windows_host.py -v
+
       - name: moon test (macOS demo & Phase 1 gates)
         run: MTL_DEBUG_LAYER=1 moon test --target native examples/demo
 
@@ -482,6 +488,11 @@ jobs:
           npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
           PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
           python3 scripts/build_web_workbench.py --cross-browser
+
+      - name: Test the standalone Web counter in Chromium and WebKit
+        env:
+          NATIVEBIT_TEST_WEB: "1"
+        run: python3 scripts/test_nativebit.py NativeBitTests.test_web_counter -v
 
   # Phase 4 P4.0c Windows x64 MSVC + headless D3D11 WARP probe (`docs/phase4-spec.md` §2.3 W-P1).
   windows-warp-probe:
@@ -527,6 +538,12 @@ jobs:
       - name: Check desktop benchmark and acceptance kit invariants
         run: python scripts/test_windows_acceptance.py
 
+      - name: Build and probe the standalone counter with x64 MSVC
+        run: |
+          Get-Command cl.exe -ErrorAction Stop
+          if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw "Expected x64 MSVC" }
+          python scripts/test_nativebit.py -v NativeBitTests.test_probe_uses_current_source NativeBitTests.test_run_rejects_invalid_size NativeBitTests.test_windows_warp_counter
+
       - name: Build Windows host, test D3D11/DirectWrite/Shell/TSF/UIA and smoke the extracted kit
         run: python scripts/build_windows_host.py --package
 
@@ -557,7 +574,13 @@ jobs:
         run: moon update
 
       - name: moon check (platform/web & examples/web_workbench, wasm-gc)
-        run: moon check --deny-warn --target wasm-gc platform/web examples/web_workbench
+        run: |
+          moon check --deny-warn --target wasm-gc platform/web examples/web_workbench
+          # Native is the canonical backend. Compare Wasm-GC's generated interfaces explicitly.
+          moon info --target wasm-gc platform/web examples/web_workbench
+          for pkg in platform/web examples/web_workbench; do
+            diff -u "$pkg/pkg.generated.mbti" "_build/wasm-gc/debug/check/$pkg/${pkg##*/}.mbti"
+          done
 
       - name: Build web_workbench, enforce cold-download budget & run headless Chrome E2E
         run: |

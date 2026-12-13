@@ -1131,26 +1131,15 @@ void nb_win_window_notify_surface_changed(NbWinAppContext *app) {
   nb_win_ledger_wake_ui(app);
 }
 
-// ---------------------------------------------------------------------------
-// Public C ABI
-// ---------------------------------------------------------------------------
-
-extern "C" {
-
-int64_t nb_host_window_create_ex(
+static int64_t nb_create_peer_window(
     int64_t app_handle,
-    uint32_t role,
-    uint32_t domain_policy,
-    uint32_t owner_window_id,
     const uint8_t *title_utf8,
     int32_t title_len,
     int32_t width_pt,
-    int32_t height_pt) {
-  (void)owner_window_id;
+    int32_t height_pt,
+    bool unified_titlebar) {
   NbWinAppContext *app = nb_app_from_handle(app_handle);
-  if (app == nullptr || role != NB_WINDOW_ROLE_PEER || domain_policy != NB_DOMAIN_MAIN_SHARED) {
-    return 0;
-  }
+  if (app == nullptr) return 0;
   // W1 single-window contract (NB_SHELLCAP_MULTI_WINDOW == 0): reject a second physical window.
   if (nb_has_physical_window(app)) return 0;
   nb_ensure_process_dpi_awareness();
@@ -1158,6 +1147,8 @@ int64_t nb_host_window_create_ex(
   if (app->ui_thread_id == 0U) app->ui_thread_id = GetCurrentThreadId();
   (void)nb_shell(app);
   NbWinWindowContext *win = nb_new_window_ctx(app);
+  // WM_NCCALCSIZE runs during CreateWindowExW, before the client area is measured.
+  win->unified_titlebar = unified_titlebar;
   const std::wstring title = nb_utf8_to_wide(title_utf8, title_len);
   const DWORD style = WS_OVERLAPPEDWINDOW;
   HWND hwnd = CreateWindowExW(
@@ -1190,6 +1181,26 @@ int64_t nb_host_window_create_ex(
     return 0;
   }
   return static_cast<int64_t>(reinterpret_cast<uintptr_t>(win));
+}
+
+// ---------------------------------------------------------------------------
+// Public C ABI
+// ---------------------------------------------------------------------------
+
+extern "C" {
+
+int64_t nb_win_window_create_standard(
+    int64_t app_handle, const uint8_t *title_utf8, int32_t title_len, int32_t width_pt,
+    int32_t height_pt) {
+  return nb_create_peer_window(app_handle, title_utf8, title_len, width_pt, height_pt, false);
+}
+
+int64_t nb_host_window_create_ex(
+    int64_t app_handle, uint32_t role, uint32_t domain_policy, uint32_t owner_window_id,
+    const uint8_t *title_utf8, int32_t title_len, int32_t width_pt, int32_t height_pt) {
+  (void)owner_window_id;
+  if (role != NB_WINDOW_ROLE_PEER || domain_policy != NB_DOMAIN_MAIN_SHARED) return 0;
+  return nb_create_peer_window(app_handle, title_utf8, title_len, width_pt, height_pt, true);
 }
 
 int64_t nb_host_window_create(

@@ -8,7 +8,11 @@ On Windows (x64 Visual Studio developer shell):
      except `builtin`, which must produce byte-identical output in two runs.
   4. check W2/W5 mutations on WARP, running from the extracted kit with --package.
 
+`--build-only --build-root W` compiles only the host library sources into
+W/_build/windows/libnb_host_win.lib and writes nothing into this checkout.
+
 Elsewhere: MoonBit type check of the Windows packages plus a syntax compile of this script.
+`--build-only` and the probes fail outside Windows.
 """
 
 from __future__ import annotations
@@ -23,8 +27,6 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-
-from windows_acceptance import focus_probe, present_probe
 
 ROOT = Path(__file__).resolve().parent.parent
 NATIVE = Path("platform/windows/native")
@@ -72,10 +74,11 @@ def run(*args: str, **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(args, cwd=ROOT, check=True, **kwargs)
 
 
-def require_sources() -> None:
+def require_sources(library_only: bool = False) -> None:
     missing = [str(NATIVE / s) for s in HOST_SOURCES if not (ROOT / NATIVE / s).is_file()]
-    missing += [str(TESTS / s) for _, _, extra, _ in TEST_TARGETS for s in extra
-                if not (ROOT / TESTS / s).is_file()]
+    if not library_only:
+        missing += [str(TESTS / s) for _, _, extra, _ in TEST_TARGETS for s in extra
+                    if not (ROOT / TESTS / s).is_file()]
     if missing:
         raise RuntimeError(
             "Missing Windows host sources (merge Lane A d3d11/dwrite and Lane B shell first):\n  "
@@ -98,10 +101,39 @@ def toolchain() -> tuple[str, str, str]:
         path = Path(sdk_root) / "Include" / sdk_version / "um" / header
         if not path.is_file():
             raise RuntimeError(f"Windows SDK header not found: {path}")
-    print(f"Windows SDK {sdk_version} ({sdk_root})", flush=True)
+    print(f"Windows SDK {sdk_version}", flush=True)
     if msvc_version := os.environ.get("VCToolsVersion"):
         print(f"MSVC toolset {msvc_version}", flush=True)
     return cc, librarian, linker
+
+
+def require_x64() -> None:
+    arch = os.environ.get("VSCMD_ARG_TGT_ARCH") or os.environ.get("Platform") or ""
+    if arch.lower() != "x64":
+        raise RuntimeError(
+            f"MSVC targets {arch or 'an unknown architecture'}; open an x64 developer shell "
+            "(vcvars64.bat or VsDevCmd.bat -arch=x64)."
+        )
+
+
+def build_library_into(cc: str, librarian: str, build_root: Path) -> Path:
+    """Build only the host library under build_root, with absolute paths and cwd=build_root."""
+    out = build_root / OUT
+    (out / "obj").mkdir(parents=True, exist_ok=True)
+    objs = []
+    for name in HOST_SOURCES:
+        obj = out / "obj" / (Path(name).stem + ".obj")
+        source = ROOT / NATIVE / name
+        print(f"+ cl.exe {NATIVE / name}", flush=True)
+        subprocess.run([cc, *CL_FLAGS, f"/I{ROOT / NATIVE}", f"/Fo{obj}", str(source)],
+                       cwd=build_root, check=True)
+        objs.append(obj)
+    lib = out / LIB.name
+    lib.unlink(missing_ok=True)
+    subprocess.run([librarian, "/nologo", f"/OUT:{lib}", *map(str, objs)],
+                   cwd=build_root, check=True)
+    print(f"Built {LIB}", flush=True)
+    return lib
 
 
 def compile_obj(cc: str, source: Path) -> Path:
@@ -197,6 +229,9 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--build-only", action="store_true",
                       help="Only build _build/windows/libnb_host_win.lib")
+    parser.add_argument("--build-root", type=Path,
+                        help="With --build-only: existing directory that receives _build/windows "
+                             "(nothing is written into this checkout)")
     mode.add_argument("--package", action="store_true",
                       help="Build and check the standalone Windows x64 acceptance ZIP")
     mode.add_argument("--present-probe", action="store_true",
@@ -204,14 +239,29 @@ def main() -> int:
     mode.add_argument("--focus-probe", action="store_true",
                       help="Open the workbench and a second HWND for manual mixed-DPI IME checks")
     args = parser.parse_args()
+    if args.build_root is not None and not args.build_only:
+        parser.error("--build-root requires --build-only")
 
     try:
         source = Path(__file__).resolve()
         compile(source.read_text(encoding="utf-8"), str(source), "exec")
-        run("moon", "version")
         if sys.platform != "win32":
+            if args.build_only:
+                raise RuntimeError("--build-only requires Windows x64 with MSVC")
             if args.focus_probe or args.present_probe or args.package:
                 raise RuntimeError("Windows probes and packaging require Windows x64")
+        if args.build_root is not None:
+            # Library only: no MoonBit, examples or tests, and no process runs in this checkout.
+            build_root = args.build_root.resolve()
+            if not build_root.is_dir():
+                raise RuntimeError(f"--build-root is not an existing directory: {build_root}")
+            require_sources(library_only=True)
+            cc, librarian, _ = toolchain()
+            require_x64()
+            build_library_into(cc, librarian, build_root)
+            return 0
+        run("moon", "version")
+        if sys.platform != "win32":
             run("moon", "check", "--deny-warn", "--target", "native", *MOON_PACKAGES)
             print("MoonBit type check passed. MSVC, D3D11 WARP, TSF and UIA require Windows x64.")
             return 0
@@ -222,12 +272,14 @@ def main() -> int:
         if args.build_only:
             return 0
         if args.present_probe:
+            from windows_acceptance import present_probe
             present_probe(build_example(dict(os.environ, MOON_CC=cc)), ROOT / OUT)
             return 0
         probe = OUT / "focus_probe.exe"
         obj = compile_obj(cc, TESTS / "focus_probe.cpp")
         run(linker, "/nologo", "/SUBSYSTEM:CONSOLE", f"/OUT:{probe}", str(obj), "user32.lib")
         if args.focus_probe:
+            from windows_acceptance import focus_probe
             exe = build_example(dict(os.environ, MOON_CC=cc))
             return focus_probe(exe, ROOT / probe)
         build_and_run_tests(cc, linker, objs)

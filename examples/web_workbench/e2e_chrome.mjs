@@ -312,6 +312,64 @@ async function exercise(call) {
     assert.equal((await values())[1].length, initial[1].length + marker.length);
   }
 
+  async function checkPasteAcrossWorkbenchRestart() {
+    const beforeFocus = await read();
+    await focusEditor(true);
+    await waitForState("editor session before restart", state => state.session !== beforeFocus.session);
+
+    const retired = await evaluate(`(async () => {
+      const canvas = document.querySelector("#workbench");
+      const mirror = document.querySelector("#mirror");
+      const target = document.activeElement;
+      const clipboard = navigator.clipboard;
+      const readText = Object.getOwnPropertyDescriptor(clipboard, "readText");
+      const pending = Promise.withResolvers();
+      let reads = 0;
+      try {
+        Object.defineProperty(clipboard, "readText", {
+          configurable: true, value: () => { reads++; return pending.promise; },
+        });
+        target.dispatchEvent(new ClipboardEvent("paste", { cancelable: true }));
+      } finally {
+        if (readText) Object.defineProperty(clipboard, "readText", readText);
+        else delete clipboard.readText;
+      }
+
+      target.blur();
+      const blurred = document.activeElement !== target;
+      const old = __nbWebHost;
+      old.dispose();
+      old.dispose();
+      const cleaned = old.disposed && !Object.hasOwn(window, "__nbWebHost") &&
+        mirror.childElementCount === 0 && !target.isConnected;
+
+      const { startWorkbench } = await import("./app.mjs");
+      const wasm = new URL("./web_workbench.wasm", location.href);
+      const current = await startWorkbench(canvas, mirror, wasm, { forceTextarea: true });
+      window.__e2eFinishRetiredPaste = pending.resolve;
+      return { reads, blurred, cleaned, restarted: current !== old && __nbWebHost === current };
+    })()`);
+    assert.deepEqual(retired, { reads: 1, blurred: true, cleaned: true, restarted: true });
+
+    await focusEditor(true);
+    const values = () => evaluate(`[${JSON.stringify(editor)}, ${JSON.stringify(search)}]
+      .map(selector => document.querySelector(selector).textContent)`);
+    const freshValues = await values();
+    const marker = "retired-workbench-paste";
+    assert(freshValues.every(value => !value.includes(marker)));
+    await evaluate(`(async () => {
+      window.__e2eFinishRetiredPaste(${JSON.stringify(marker)});
+      delete window.__e2eFinishRetiredPaste;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()`);
+    assert.deepEqual(await values(), freshValues, "a stale paste cannot edit either field in the remounted workbench");
+
+    const beforeAction = await toggleSurface();
+    const afterAction = await waitForState("Accepted SurfaceQuad after restart",
+      state => state.frames > beforeAction.frames && state.surface);
+    assert.equal(afterAction.axActions, beforeAction.axActions + 1, "one click queues one ARIA action after restart");
+  }
+
   await call("Page.enable");
   await call("Page.addScriptToEvaluateOnNewDocument", { source: `(${trackSurfacePaints})()` });
   await viewport(1160, 760, 1);
@@ -396,6 +454,7 @@ async function exercise(call) {
   await load(true);
   await checkComposition(true, "您好");
   await checkPasteAcrossFocus();
+  await checkPasteAcrossWorkbenchRestart();
 }
 
 await withChromePage(await chromeExecutable(), exercise);

@@ -1,0 +1,171 @@
+"""Verify an SDK ZIP and rebuild a consumer from its read-only contents."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGER = ROOT / "scripts" / "package_sdk.py"
+MANIFEST = "nativebit-sdk.json"
+TEMPLATE = "templates/counter/moon.mod.in"
+RESOURCE = "templates/counter/app/counter.mbt.in"
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def invoke(script, *args, cwd, prefix=()):
+    return subprocess.run(
+        [*prefix, sys.executable, "-B", str(script), *args],
+        cwd=cwd,
+        env={**os.environ, "PYTHONUTF8": "1"},
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=180,
+    )
+
+
+def snapshot(root):
+    return {
+        path.relative_to(root): digest(path.read_bytes()) if path.is_file() else None
+        for path in root.rglob("*")
+    }
+
+
+class PackageSdkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        result = invoke(PACKAGER, cwd=ROOT)
+        if result.returncode or not result.stdout.strip():
+            raise AssertionError(result.stdout + result.stderr)
+        cls.built = Path(result.stdout.strip().splitlines()[-1])
+        if not cls.built.is_absolute():
+            raise AssertionError(f"packager did not print an absolute path: {result.stdout}")
+        cls.bundle = Path(directory.name) / cls.built.name
+        shutil.copyfile(cls.built, cls.bundle)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.scratch = Path(directory.name) / "外部 消费"
+        self.scratch.mkdir()
+
+    def assert_success(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def variant(self, name, changes):
+        folder = self.scratch / name
+        folder.mkdir()
+        path = folder / self.bundle.name
+        with ZipFile(self.bundle) as original, ZipFile(path, "w") as modified:
+            for entry in original.infolist():
+                data = (
+                    changes[entry.filename] if entry.filename in changes else original.read(entry)
+                )
+                if data is not None:
+                    modified.writestr(entry, data)
+        return path
+
+    def test_valid_package(self):
+        version = re.search(
+            r'(?m)^[ \t]*version\s*=\s*"([^"]+)"',
+            (ROOT / "moon.mod").read_text(encoding="utf-8"),
+        )
+        if version is None:
+            self.fail("SDK moon.mod has no version")
+        self.assertEqual(
+            self.built.resolve(),
+            ROOT / "_build" / "dist" / f"nativebit-sdk-{version[1]}.zip",
+        )
+        with ZipFile(self.bundle) as archive:
+            manifest = json.loads(archive.read(MANIFEST))
+            self.assertEqual(manifest["format"], 1)
+            self.assertEqual(manifest["module"], "z23cc/nativebit")
+            self.assertEqual(manifest["version"], version[1])
+            self.assertCountEqual(manifest["targets"], ["macos", "windows-x64", "web"])
+            entries = [entry for entry in archive.infolist() if not entry.is_dir()]
+            names = {entry.filename for entry in entries}
+            self.assertEqual(len(entries), len(names))
+            self.assertTrue({"LICENSE", "moon.mod", TEMPLATE, RESOURCE}.issubset(names))
+            hashes = {
+                entry.filename: digest(archive.read(entry))
+                for entry in entries
+                if entry.filename != MANIFEST
+            }
+            self.assertEqual(manifest["sha256"], hashes)
+
+        before = self.bundle.read_bytes()
+        modified_at = self.bundle.stat().st_mtime_ns
+        self.assert_success(invoke(PACKAGER, "--verify", str(self.bundle), cwd=self.scratch))
+        self.assertEqual(self.bundle.read_bytes(), before)
+        self.assertEqual(self.bundle.stat().st_mtime_ns, modified_at)
+
+    def test_verify_rejects_tampered_or_missing_resource(self):
+        with ZipFile(self.bundle) as archive:
+            resource = archive.read(RESOURCE)
+        for name, changed in (("tampered", resource + b"\n// changed\n"), ("missing", None)):
+            with self.subTest(name=name):
+                path = self.variant(name, {RESOURCE: changed})
+                result = invoke(PACKAGER, "--verify", str(path), cwd=self.scratch)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_verify_rejects_template_version_mismatch_with_valid_hash(self):
+        with ZipFile(self.bundle) as archive:
+            manifest = json.loads(archive.read(MANIFEST))
+            template = archive.read(TEMPLATE)
+        dependency = f'"{manifest["module"]}@{manifest["version"]}"'.encode()
+        self.assertEqual(template.count(dependency), 1)
+        other_version = "999.0.0" if manifest["version"] != "999.0.0" else "998.0.0"
+        changed = template.replace(dependency, f'"{manifest["module"]}@{other_version}"'.encode())
+        manifest["sha256"][TEMPLATE] = digest(changed)
+        path = self.variant(
+            "wrong-version", {TEMPLATE: changed, MANIFEST: json.dumps(manifest).encode()}
+        )
+
+        result = invoke(PACKAGER, "--verify", str(path), cwd=self.scratch)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_rebuild_from_unpacked_read_only_sdk(self):
+        sdk = self.scratch / "SDK 解包"
+        with ZipFile(self.bundle) as archive:
+            archive.extractall(sdk)
+        before = snapshot(sdk)
+        for path in [sdk, *sdk.rglob("*")]:
+            mode = stat.S_IMODE(path.stat().st_mode)
+            self.addCleanup(path.chmod, mode)
+            path.chmod(mode & ~0o222)
+
+        prefix = []
+        sandbox = shutil.which("sandbox-exec") if sys.platform == "darwin" else None
+        if sandbox:
+            prefix = [sandbox, "-p", "(version 1)(allow default)(deny network*)"]
+        else:
+            print("SDK consumer rebuild: offline mode is not enforced", flush=True)
+
+        cli = sdk / "scripts" / "nativebit.py"
+        project = self.scratch / "Counter 示例"
+        self.assert_success(invoke(cli, "new", str(project), cwd=self.scratch, prefix=prefix))
+        self.assert_success(invoke(cli, "check", str(project), cwd=self.scratch, prefix=prefix))
+        if sys.platform == "darwin":
+            result = invoke(cli, "probe", str(project), cwd=self.scratch, prefix=prefix)
+            self.assert_success(result)
+            self.assertRegex(result.stdout, r"\bNATIVEBIT_PROBE_OK count=1\b")
+        self.assertEqual(snapshot(sdk), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -125,6 +125,8 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 2 第一批](phase2-spec.md)及[第二批](phase2-batch2-spec.md) · 已完成 | 中文输入、10 万行列表、受控组件、脚本与预览、弹簧、NBEX 与检查器 |
 | [Phase 3](phase3-spec.md) · 已完成 | 多窗口、编辑器、可变行高、外部表面、无障碍和 [Electron 同机对照](phase3-benchmark-report.md) |
 | [Phase 4](phase4-spec.md) · 进行中 | 共享工作台和平台接口已落地。Windows 与 Web 待人工验收，iOS 待签名真机验证 |
-| [Phase 5](phase5-spec.md) · 开发者预览计划 | 先用外部模块验证单窗 SDK，再接入组件库、Gallery 和日志查看器。移动端按平台单独准入 |
+| [Phase 5](phase5-spec.md) · 开发者预览 | 外部单窗 SDK 已在 macOS 和 Web 实测，Windows 入口待 MSVC 和桌面验证。组件、Gallery 和日志查看器按批次接入，移动端单独准入 |
 
-Phase 5 复用 `@element.App`。共享应用只定义状态、视图与更新逻辑。窗口入口按宿主单独编译，构建工具负责静态库和资源。平台成熟度与 SDK 接入进度分别记录，桌面与 Web 继续执行 [Phase 4 的发布验收](phase4-spec.md#63-下一轮验证顺序)。Android 现有证据见[窗口恢复](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)和[系统文本](probes/p45-android-text-route-report.md)。
+Phase 5 复用 `@element.App`。[外部计数器](../templates/counter/app/counter.mbt.in)只定义状态、视图与更新逻辑。macOS 和 Windows 通过 [WindowSession](../element/single_window.mbt) 共享事件处理、关闭与重试策略，各自负责窗口、时钟和系统端口。浏览器入口通过 [WebDriver](../platform/web/driver.mbt) 连接同一份应用与 [JS 宿主](../platform/web/js/nb_web_host.mjs)。[构建工具](../scripts/nativebit.py)在消费者的临时工作区链接静态库或生成 Web 站点。
+
+平台成熟度与 SDK 接入进度分别记录，桌面与 Web 继续执行 [Phase 4 的发布验收](phase4-spec.md#63-下一轮验证顺序)。Android 现有证据见[窗口恢复](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)和[系统文本](probes/p45-android-text-route-report.md)。

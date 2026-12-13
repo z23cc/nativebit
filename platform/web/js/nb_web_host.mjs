@@ -3,96 +3,82 @@ import { createShaper } from "./nb_text_shaper.mjs";
 import { createInput } from "./nb_input_ime.mjs";
 import { createMirror } from "./nb_aria_mirror.mjs";
 
-function paintSurface(ctx, frame) {
-  const { width, height } = ctx.canvas;
-  const gradient = ctx.createLinearGradient(0, 0, width, height);
-  gradient.addColorStop(0, "#173d60");
-  gradient.addColorStop(1, "#249988");
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = "white";
-  ctx.font = "18px system-ui";
-  ctx.fillText("Frame " + frame, 12, height / 2 + 6);
-}
-
-export async function startWorkbench(canvas, mirror, wasmURL, { forceTextarea = false } = {}) {
-  const response = await fetch(wasmURL);
+/**
+ * Load a NativeBit Web entry module (WEB_ABI.md §3) and drive it on `canvas`, mirroring
+ * accessibility nodes into `mirror`. Resolves after the first Accepted frame with a handle
+ * whose idempotent `dispose()` stops frames and listeners, releases the Wasm session,
+ * input and mirror, and unmounts `debugGlobal`. A failed start cleans up before rejecting.
+ *
+ * Options: `forceTextarea` selects the textarea IME route; `initArgs` are appended to
+ * `nb_wb_init`; `setup(context)` may return `{ beforeStep, debug }`, where `beforeStep`
+ * runs before the first frame and every step and `debug` holds extra handle properties;
+ * `debugGlobal` names a window property that exposes the handle until disposal.
+ */
+export async function startApp(canvas, mirror, wasmURL, {
+  forceTextarea = false, initArgs = [], setup, debugGlobal,
+} = {}) {
+  const view = canvas.ownerDocument.defaultView;
+  if (debugGlobal && Object.getOwnPropertyDescriptor(view, debugGlobal)?.configurable === false) {
+    throw new TypeError("Cannot redefine property: " + debugGlobal);
+  }
+  const response = await view.fetch(wasmURL);
   if (!response.ok) throw new Error("Wasm download failed (" + response.status + ")");
   const module = await WebAssembly.compile(await response.arrayBuffer(), {
     builtins: ["js-string"], importedStringConstants: "_",
   });
   let wasm, pending = 0, rafCount = 0, copyCount = 0, axActionCount = 0, accepted = 0;
+  let disposed = false, stepping = false, observer = null, scaleQuery = null, mirrorHost = null, hooks = {};
   const push = (name, ...args) => {
+    if (disposed) return;
     wasm[name](...args);
     if (name === "nb_wb_push_ax_action") axActionCount++;
     wake();
   };
+  const fonts = canvas.ownerDocument.fonts;
   const shaper = createShaper(), renderer = createRenderer(canvas, shaper);
   const input = createInput(canvas, push, { forceTextarea });
-  const surface = document.createElement("canvas");
-  surface.width = 256;
-  surface.height = 96;
-  const prepareSurface = () => paintSurface(surface.getContext("2d"), accepted + 1);
-  let revision = 0;
-  function updateSurface() {
-    renderer.registerSurface(1, 1, surface, ++revision, prepareSurface);
-  }
-  const host = {
-    ...shaper.imports, ...renderer.imports, ...input.imports, ...createMirror(mirror, push),
-    clipboard_write(text) {
-      copyCount++;
-      input.imports.clipboard_write(text);
-    },
-    submit_frame_ext(...args) {
-      const result = renderer.imports.submit_frame_ext(...args);
-      if (result === 0) accepted++;
-      return result;
-    },
-  };
-  wasm = (await WebAssembly.instantiate(module, { host })).exports;
-  for (let i = 0; i < 6; i++) {
-    if (wasm.nb_wb_protocol_version(i) !== 1) throw new Error("unsupported protocol " + i);
-  }
+
   function size() {
     const rect = canvas.getBoundingClientRect();
-    return [Math.max(1, rect.width), Math.max(1, rect.height), devicePixelRatio || 1];
+    return [Math.max(1, rect.width), Math.max(1, rect.height), view.devicePixelRatio || 1];
   }
   let lastSize = size();
   function wake() {
-    if (!pending) pending = requestAnimationFrame(step);
+    if (!pending && !disposed) pending = view.requestAnimationFrame(step);
   }
   function step(now) {
     pending = 0;
+    if (disposed) return;
     rafCount++;
     lastSize = size();
-    updateSurface();
-    const demand = wasm.nb_wb_step(now, ...lastSize);
-    if (demand < 0) throw new Error("reentrant workbench step");
-    if (demand) wake();
+    hooks.beforeStep?.();
+    if (disposed) return;
+    stepping = true;
+    try {
+      const demand = wasm.nb_wb_step(now, ...lastSize);
+      if (demand < 0) throw new Error("reentrant NativeBit step");
+      if (demand) wake();
+    } finally {
+      stepping = false;
+      if (disposed) release();
+    }
   }
-  const platform = navigator.userAgentData?.platform || navigator.platform;
-  const apple = /Mac|iPhone|iPad|iPod/i.test(platform);
-  const touch = navigator.maxTouchPoints > 0;
-  const mobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (apple && touch);
-  const caps = (matchMedia("(any-hover:hover)").matches ? 16 : 0) |
-    (touch ? 32 : 0) | (mobile ? 64 : 0);
-  updateSurface();
-  const result = wasm.nb_wb_init(...lastSize, apple ? 8 : 2, caps, 1, 1);
-  if (result !== 0) throw new Error("initial submit returned " + result);
   const resize = () => {
     if (size().some((v, i) => v !== lastSize[i])) wake();
   };
-  new ResizeObserver(resize).observe(canvas);
-  function watchScale() {
-    const query = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
-    query.addEventListener("change", () => { watchScale(); resize(); }, { once: true });
+  function onScale() {
+    watchScale();
+    resize();
   }
-  watchScale();
+  function watchScale() {
+    scaleQuery = view.matchMedia(`(resolution: ${view.devicePixelRatio}dppx)`);
+    scaleQuery.addEventListener("change", onScale, { once: true });
+  }
   // Retain the FontFaceSet. WebKit can resolve ready without firing loadingdone.
-  const fonts = document.fonts;
   const loaded = new WeakSet(Array.from(fonts).filter(face => face.status === "loaded"));
-  fonts.addEventListener("loading", async () => {
+  async function onFontsLoading() {
     await fonts.ready;
+    if (disposed) return;
     let family;
     for (const face of fonts) {
       if (face.status !== "loaded" || loaded.has(face)) continue;
@@ -103,22 +89,91 @@ export async function startWorkbench(canvas, mirror, wasmURL, { forceTextarea = 
       shaper.setFontFamily(wasm.nb_wb_debug_stat(1) + 1, family);
       push("nb_wb_font_ready");
     }
-  });
-  const debug = Object.freeze({
+  }
+
+  function release() {
+    try {
+      wasm?.nb_wb_dispose?.();
+    } finally {
+      input.dispose();
+      mirrorHost?.dispose();
+      if (debugGlobal && Object.getOwnPropertyDescriptor(view, debugGlobal)?.value === handle) {
+        delete view[debugGlobal];
+      }
+    }
+  }
+
+  const handle = {
+    get exports() { return wasm; },
+    get disposed() { return disposed; },
     stat: kind => wasm.nb_wb_debug_stat(kind),
-    clipboard: () => wasm.nb_wb_debug_last_clipboard(),
     get rafCount() { return rafCount; },
     get pendingFrame() { return Boolean(pending); },
-    get surfaceRect() { return renderer.surfaceRect && { ...renderer.surfaceRect }; },
-    get p95() { return renderer.p95(); },
-    get evaluateWebGPU() { return renderer.p95() > 4.16; },
+    get acceptedFrames() { return accepted; },
     get copyCount() { return copyCount; },
     get axActionCount() { return axActionCount; },
+    get p95() { return renderer.p95(); },
     pixel(x, y) {
       return Array.from(canvas.getContext("2d").getImageData(x, y, 1, 1).data);
     },
-  });
-  Object.defineProperty(window, "__nbWebHost", { value: debug });
-  if (wasm.nb_wb_needs_frame()) wake();
-  return debug;
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (pending) view.cancelAnimationFrame(pending);
+      pending = 0;
+      observer?.disconnect();
+      scaleQuery?.removeEventListener("change", onScale);
+      fonts.removeEventListener("loading", onFontsLoading);
+      // A synchronous focus listener can unmount while Wasm is still publishing the frame.
+      if (!stepping) release();
+    },
+  };
+
+  try {
+    mirrorHost = createMirror(mirror, push);
+    hooks = setup?.({
+      canvas, renderer, shaper, input, wake,
+      get exports() { return wasm; },
+      get acceptedFrames() { return accepted; },
+    }) ?? {};
+    if (hooks.debug) Object.defineProperties(handle, Object.getOwnPropertyDescriptors(hooks.debug));
+    const host = {
+      ...shaper.imports, ...renderer.imports, ...input.imports,
+      publish_ax_snapshot: mirrorHost.publish_ax_snapshot,
+      ax_stage_value: mirrorHost.ax_stage_value,
+      clipboard_write(text) {
+        copyCount++;
+        input.imports.clipboard_write(text);
+      },
+      submit_frame_ext(...args) {
+        const result = renderer.imports.submit_frame_ext(...args);
+        if (result === 0) accepted++;
+        return result;
+      },
+    };
+    wasm = (await WebAssembly.instantiate(module, { host })).exports;
+    for (let i = 0; i < 6; i++) {
+      if (wasm.nb_wb_protocol_version(i) !== 1) throw new Error("unsupported protocol " + i);
+    }
+    hooks.beforeStep?.();
+    const platform = view.navigator.userAgentData?.platform || view.navigator.platform;
+    const apple = /Mac|iPhone|iPad|iPod/i.test(platform);
+    const touch = view.navigator.maxTouchPoints > 0;
+    const mobile = /Android|iPhone|iPad|iPod/.test(view.navigator.userAgent) || (apple && touch);
+    const caps = (view.matchMedia("(any-hover:hover)").matches ? 16 : 0) |
+      (touch ? 32 : 0) | (mobile ? 64 : 0);
+    const result = wasm.nb_wb_init(...lastSize, apple ? 8 : 2, caps, ...initArgs);
+    if (result !== 0) throw new Error("initial submit returned " + result);
+    observer = new view.ResizeObserver(resize);
+    observer.observe(canvas);
+    watchScale();
+    fonts.addEventListener("loading", onFontsLoading);
+    Object.freeze(handle);
+    if (debugGlobal) Object.defineProperty(view, debugGlobal, { value: handle, configurable: true });
+    if (wasm.nb_wb_needs_frame()) wake();
+    return handle;
+  } catch (error) {
+    handle.dispose();
+    throw error;
+  }
 }

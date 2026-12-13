@@ -20,8 +20,11 @@ export function createMirror(container, push) {
     }
     push("nb_wb_push_ax_action", kind, rev, record.lo, record.hi, value);
   }
-  for (const [type, kind] of [["click", 1], ["focusin", 2], ["input", 3]])
-    container.addEventListener(type, event => action(event, kind));
+  const listeners = [["click", 1], ["focusin", 2], ["input", 3]].map(([type, kind]) => {
+    const listener = event => action(event, kind);
+    container.addEventListener(type, listener);
+    return [type, listener];
+  });
 
   function publish(packed, len) {
     const snapshot = decodeAx(unpackU16Bytes(packed, len));
@@ -97,6 +100,13 @@ export function createMirror(container, push) {
     publish_ax_snapshot: publish,
     ax_stage_value(revision, lo, hi, value) {
       staged.set((revision >>> 0) + "/" + identity(lo, hi), value);
+    },
+    dispose() {
+      for (const [type, listener] of listeners.splice(0)) container.removeEventListener(type, listener);
+      for (const record of records.values()) record.el.remove();
+      records.clear();
+      staged.clear();
+      rev = 0;
     },
   };
 }

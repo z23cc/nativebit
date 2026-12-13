@@ -2,15 +2,34 @@
 
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from contextlib import suppress
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 CLI = Path(__file__).resolve().with_name("nativebit.py")
 WORKSPACE = b"members = []\n\n"
 PROBE_OK = "NATIVEBIT_PROBE_OK"
+
+
+def stop_web_process(process):
+    if process.poll() is None:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGINT)
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=5)
+            raise
 
 
 class NativeBitTests(unittest.TestCase):
@@ -21,10 +40,10 @@ class NativeBitTests(unittest.TestCase):
         self.cwd.mkdir()
         self.project = self.cwd / "Counter 示例"
 
-    def invoke(self, command, *, ok=True):
+    def invoke(self, command, *args, ok=True):
         workspace = self.project / "moon.work"
         result = subprocess.run(
-            [sys.executable, str(CLI), command, self.project.name],
+            [sys.executable, str(CLI), command, self.project.name, *args],
             cwd=self.cwd,
             env={**os.environ, "PYTHONUTF8": "1"},
             check=False,
@@ -47,6 +66,13 @@ class NativeBitTests(unittest.TestCase):
         self.invoke("new")
         self.assertFalse((self.project / "moon.work").exists())
         (self.project / "moon.work").write_bytes(WORKSPACE)
+
+    def require_native_toolchain(self):
+        if sys.platform == "win32":
+            cl = shutil.which("cl.exe")
+            arch = os.environ.get("VSCMD_ARG_TGT_ARCH") or (Path(cl).parent.name if cl else "")
+            if not cl or arch.lower() not in {"x64", "amd64"}:
+                self.skipTest("requires x64 MSVC cl.exe (run in an x64 developer shell)")
 
     def test_new_and_check_from_external_directory(self):
         self.new_project()
@@ -113,8 +139,9 @@ class NativeBitTests(unittest.TestCase):
         self.assertFalse((self.project / "app" / "pkg.generated.mbti").exists())
 
     def test_probe_uses_current_source(self):
+        self.require_native_toolchain()
         self.new_project()
-        if sys.platform != "darwin":
+        if sys.platform not in {"darwin", "win32"}:
             result = self.invoke("probe", ok=False)
             self.assertNotIn(PROBE_OK, result.stdout)
             return
@@ -135,6 +162,14 @@ class NativeBitTests(unittest.TestCase):
         result = self.invoke("probe", ok=False)
         self.assertNotIn(PROBE_OK, result.stdout)
 
+    @unittest.skipUnless(sys.platform == "win32", "WARP probe requires Windows")
+    def test_windows_warp_counter(self):
+        self.require_native_toolchain()
+        self.new_project()
+
+        result = self.invoke("probe", "--warp")
+        self.assertRegex(result.stdout, r"\bNATIVEBIT_SMOKE_OK warp=true count=1\b")
+
     def test_run_rejects_legacy_project_without_marker(self):
         self.new_project()
         (self.project / "nativebit.json").unlink()
@@ -145,20 +180,90 @@ class NativeBitTests(unittest.TestCase):
         self.assertNotIn(PROBE_OK, output)
 
     def test_run_rejects_invalid_size(self):
+        self.require_native_toolchain()
         self.new_project()
-        if sys.platform == "darwin":
-            entry = self.project / "macos" / "main.mbt"
+        platform = {"darwin": "macos", "win32": "windows"}.get(sys.platform)
+        if platform:
+            entry = self.project / platform / "main.mbt"
             source = entry.read_text(encoding="utf-8")
             self.assertEqual(source.count("width=480"), 1)
             entry.write_text(source.replace("width=480", "width=0"), encoding="utf-8")
-            expected = "InvalidWindowSize(0, 320)"
-        else:
-            expected = "run requires macOS"
 
         result = self.invoke("run", ok=False)
         output = result.stdout + result.stderr
-        self.assertIn(expected, output)
+        if platform:
+            self.assertIn("InvalidWindowSize(0, 320)", output)
+        else:
+            self.assertRegex(output, r"(?i)unsupported|not supported|requires (?:macOS|Windows)")
         self.assertNotIn("NATIVEBIT_WINDOW_CLOSED", output)
+
+    @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")
+    @unittest.skipUnless(os.name == "posix", "Web CLI shutdown test requires POSIX SIGINT")
+    def test_web_counter(self):
+        self.new_project()
+        parent_workspace = self.cwd / "moon.work"
+        parent_contents = b"members = []\n"
+        parent_workspace.write_bytes(parent_contents)
+        build = self.project / "_build"
+        build.mkdir()
+        sentinel = build / "existing.txt"
+        sentinel.touch()
+        stdout_path = self.cwd / "web.stdout"
+        with (
+            stdout_path.open("wb") as stdout,
+            subprocess.Popen(
+                [sys.executable, "-B", str(CLI), "run", self.project.name, "--target", "web"],
+                cwd=self.cwd,
+                env={**os.environ, "PYTHONUTF8": "1"},
+                stdout=stdout,
+                start_new_session=True,
+            ) as server,
+        ):
+            try:
+                deadline = time.monotonic() + 90
+                while True:
+                    output = stdout_path.read_text(encoding="utf-8", errors="replace")
+                    match = re.search(r"(?m)^http://127\.0\.0\.1:[1-9]\d*/$", output)
+                    if match:
+                        break
+                    self.assertIsNone(server.poll(), output)
+                    if time.monotonic() >= deadline:
+                        self.fail(f"Web CLI did not announce a URL\n{output}")
+                    time.sleep(0.05)
+                url = match[0]
+                private_paths = (
+                    "moon.mod",
+                    "app/counter.mbt",
+                    "app/counter_wbtest.mbt",
+                    "platform/web/moon.pkg",
+                    "js/test_web_js_unit.mjs",
+                    "scripts/nativebit.py",
+                )
+                for path in private_paths:
+                    with self.assertRaises(HTTPError, msg=path) as error:
+                        urlopen(url + path, timeout=5).close()
+                    error.exception.close()
+                    self.assertIn(error.exception.code, (403, 404), path)
+
+                verify = CLI.parents[1] / "bench" / "web" / "verify_counter.mjs"
+                with subprocess.Popen(
+                    ["node", str(verify), url], cwd=self.cwd, start_new_session=True
+                ) as browser:
+                    try:
+                        self.assertEqual(
+                            browser.wait(timeout=120), 0, "Counter browser check failed"
+                        )
+                    finally:
+                        stop_web_process(browser)
+                self.assertIsNone(server.poll(), "Web CLI exited before SIGINT")
+            finally:
+                stop_web_process(server)
+        self.assertEqual(
+            server.returncode, 0, stdout_path.read_text(encoding="utf-8", errors="replace")
+        )
+        self.assertEqual(list(build.iterdir()), [sentinel])
+        self.assertEqual(parent_workspace.read_bytes(), parent_contents)
+        self.assertEqual((self.project / "moon.work").read_bytes(), WORKSPACE)
 
 
 if __name__ == "__main__":

@@ -219,7 +219,7 @@ def verify_workloads(exe: Path) -> None:
     smoke = subprocess.run([exe, "--bench-smoke"], cwd=exe.parent, check=True,
                            stdout=subprocess.PIPE, timeout=90).stdout
     if b"WIN_BENCH_SMOKE_PASS" not in smoke or b"BENCH_JSON:" in smoke:
-        raise RuntimeError("WARP must complete W2/W5 without publishing live timings")
+        raise RuntimeError("WARP must complete W1/W2/W5 without publishing live timings")
     print(smoke.decode("utf-8", "replace"), end="", flush=True)
 
 

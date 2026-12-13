@@ -1126,13 +1126,16 @@ pub fn Scene::is_focus_visible(Self) -> Bool
 pub fn Scene::is_key_duplicated(Self, UInt64) -> Bool
 pub fn Scene::is_mutated_since_accept(Self) -> Bool
 pub fn Scene::is_node_interactive_in_stack(Self, StableId) -> Bool
+pub fn Scene::is_scroll_container(Self, StableId) -> Bool
 pub fn Scene::is_stale_since_accept(Self) -> Bool
 pub fn Scene::is_valid(Self, StableId) -> Bool
 pub fn Scene::layer_index_of(Self, StableId) -> Int32
 pub fn Scene::layer_main_root(Self) -> StableId
 pub fn[T : TextLayoutPort] Scene::layout(Self, Float, Float, T) -> Unit
+pub fn Scene::layout_count(Self) -> Int32
 pub fn[T : TextLayoutPort] Scene::layout_layer_stack(Self, Float, Float, T) -> Unit
 pub fn Scene::layout_rect(Self, StableId) -> LayoutRect?
+pub fn Scene::live_node_count(Self) -> Int32
 pub fn Scene::mark_dirty(Self, UInt32) -> Unit
 pub fn Scene::mark_exit_done_dispatched(Self, StableId) -> Unit
 pub fn Scene::materialize_presented_caret(Self, StableId, CaretGeometry?, Float, Float) -> CaretGeometry?

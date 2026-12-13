@@ -50,12 +50,16 @@ REQUIRED = {
     *(f"templates/counter/{leaf}/main.mbt.in" for leaf in ("macos", "windows", "web")),
     *(
         f"templates/{name}/{leaf}/probe.mbt.in"
-        for name in ("counter", "gallery")
+        for name in ("counter", "gallery", "logviewer")
         for leaf in ("macos", "windows")
     ),
     "examples/gallery_app/moon.pkg",
     "examples/gallery_app/gallery.mbt",
     "examples/gallery_app/gallery_wbtest.mbt",
+    "examples/logviewer_app/moon.pkg",
+    "examples/logviewer_app/logviewer.mbt",
+    "examples/logviewer_app/logviewer_wbtest.mbt",
+    "templates/logviewer/web/commands.mbt.in",
 }
 
 

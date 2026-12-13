@@ -101,6 +101,7 @@ class PackageSdkTests(unittest.TestCase):
             names = {entry.filename for entry in entries}
             self.assertEqual(len(entries), len(names))
             self.assertTrue({"LICENSE", "moon.mod", TEMPLATE, RESOURCE}.issubset(names))
+            self.assertIn("templates/logviewer/web/commands.mbt.in", names)
             hashes = {
                 entry.filename: digest(archive.read(entry))
                 for entry in entries
@@ -176,6 +177,20 @@ class PackageSdkTests(unittest.TestCase):
         for path in app_files:
             self.assertTrue(path.stat().st_mode & stat.S_IWUSR, str(path))
         self.assert_success(invoke(cli, "check", str(gallery), cwd=self.scratch, prefix=prefix))
+
+        logviewer = self.scratch / "LogViewer 示例"
+        self.assert_success(
+            invoke(
+                cli,
+                "new",
+                str(logviewer),
+                "--template",
+                "logviewer",
+                cwd=self.scratch,
+                prefix=prefix,
+            )
+        )
+        self.assert_success(invoke(cli, "check", str(logviewer), cwd=self.scratch, prefix=prefix))
         self.assertEqual(snapshot(sdk), before)
 
 

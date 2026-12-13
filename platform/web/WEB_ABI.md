@@ -48,16 +48,19 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 - `host.discard_ime(session_id: UInt32) -> Unit`
 - `host.set_cursor(cursor_kind: Int32) -> Unit`
 - `host.clipboard_write(text: String) -> Unit` (async fire-and-forget `navigator.clipboard.writeText`; `NB_SHELLCAP_SYNC_CLIPBOARD == 0`).
+- `host.command_copy(id_lo: Int32, id_hi: Int32, text: String, generation: Int32) -> Int32`
+  Copies the text of an app `Copy` command `id` (UInt64 split into two 32-bit halves). Only entries built with `driver.runtime_with_commands(...)` call it. The JS host always provides it, so entries that do not import it keep working. It returns `-1` while `navigator.clipboard.writeText` is pending and later calls `nb_wb_finish_copy(id_lo, id_hi, result, generation)` exactly once. Then it requests a frame. A fulfilled write reports `0` (Done), a `NotAllowedError` reports `1` (Denied) and any other failure reports `2` (Unavailable). It returns `2` immediately when `writeText` or the `nb_wb_finish_copy` export is missing or the session is disposed, and `1` or `2` when `writeText` throws synchronously. After disposal a late result is dropped, so a remounted instance never receives it. Edit-shortcut copies keep using `clipboard_write`.
 - `host.publish_ax_snapshot(nbax_u16: String, nbax_len: Int32) -> Unit` (materializes/updates lightweight sibling ARIA mirror on `Accepted`; see §4).
 - `host.ax_stage_value(rev: UInt32, packed_id_lo: UInt32, packed_id_hi: UInt32, value: String) -> Unit` (stages >64KB external value string before `publish_ax_snapshot`).
 
 ## 3. Wasm Exports
 
 Every Web entry package (a `wasm-gc` `foreign_library`) owns one `@web.WebDriver[State, Msg]` and forwards these exports to it. `#export_name` is only accepted in the entry package, so each entry declares the one-line wrappers itself. The `nb_wb_` prefix is kept from the workbench ABI.
-All entries export `nb_wb_protocol_version`, `nb_wb_init`, `nb_wb_step`, `nb_wb_needs_frame`, `nb_wb_dispose`, `nb_wb_push_*`, `nb_wb_font_ready` and `nb_wb_debug_stat` (kinds `0–5` and `9–17`).
+All entries export `nb_wb_protocol_version`, `nb_wb_init`, `nb_wb_step`, `nb_wb_needs_frame`, `nb_wb_dispose`, `nb_wb_push_*`, `nb_wb_font_ready` and `nb_wb_debug_stat` (kinds `0–5` and `9–20`).
+Entries built with `driver.runtime_with_commands(...)` also export `nb_wb_finish_copy`. Other entries need no new export.
 Workbench only: the two demo surface arguments of `nb_wb_init`, `nb_wb_surface_dirty`, `nb_wb_debug_stat` kinds `6–8`, `nb_wb_debug_last_clipboard` and `nb_wb_run_script`. See `templates/counter/web/main.mbt.in` for a minimal entry.
 
-JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initArgs, setup, debugGlobal })` from `js/nb_web_host.mjs`. It resolves after the first `Accepted` frame with a frozen handle (`exports`, `disposed`, `stat`, `rafCount`, `pendingFrame`, `acceptedFrames`, `copyCount`, `axActionCount`, `p95`, `pixel`, `dispose`).
+JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initArgs, setup, debugGlobal })` from `js/nb_web_host.mjs`. It resolves after the first `Accepted` frame with a frozen handle (`exports`, `disposed`, `stat`, `rafCount`, `pendingFrame`, `acceptedFrames`, `copyCount`, `commandCopyCount`, `axActionCount`, `p95`, `pixel`, `dispose`). `copyCount` counts `clipboard_write` calls and `commandCopyCount` counts `command_copy` calls. The host retains no copy of the text.
 `dispose()` is idempotent. It cancels the pending rAF, the ResizeObserver, the DPR media query and the font listener, calls `nb_wb_dispose`, disposes input and the ARIA mirror, and removes `debugGlobal`. After disposal, late input such as an asynchronous paste is dropped. A failed start disposes before it rejects.
 
 - `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[NBFP, NBEX, event ring, dispatch ledger, NBAX, wire ABI]`; others `0`).
@@ -87,11 +90,13 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
   (`action_kind`: `1=Press, 2=SetFocus, 3=SetValue, 4=Expand, 5=Collapse`; `4`/`5` carry empty `value_text` and map to `AxAction::Expand` / `Collapse` on the explicit target).
 - `nb_wb_font_ready() -> Unit`
   The JS host waits for `document.fonts.ready` after each `loading` event and reports newly loaded faces once per batch. A pending `font_epoch` change waits for the next non-reentrant `nb_wb_step` after `UnmarkText` if composition is active.
+- `nb_wb_finish_copy(id_lo: Int32, id_hi: Int32, result: Int32, generation: Int32) -> Unit` (command entries only)
+  Completes a copy that `host.command_copy` left pending (`0=Done, 1=Denied, 2=Unavailable`; other codes are ignored). The result is queued with input and reaches the runtime at the next `nb_wb_step`, which renders. The driver checks the echoed generation so a late write cannot confirm a reused ID after reinitialization. The runtime ignores unknown, repeated or already completed IDs. With no session the call does nothing.
 - `nb_wb_surface_dirty() -> Unit`
   Notifies Wasm that an external canvas surface updated its revision.
 - `nb_wb_debug_stat(kind: Int32) -> Int32`
   Inspection counters for E2E & telemetry:
-  `0=accepted_frames, 1=font_epoch, 2=discard_ime_count, 3=ax_rev, 4=ax_node_count, 5=active_ime_marked(0/1), 6=dark_theme(0/1), 7=palette_open(0/1), 8=vl_scroll_y_x10, 9=last_nbfp_bytes, 10=last_nbex_bytes, 11=last_nbax_bytes, 12=ime_session_id, 13=shell_caps, 14=primary_mod, 15=nbax_refused(0/1), 16=nbax_v3_required(0/1), 17=nbax_v4_required(0/1)`. Kind `15` is set while the driver withholds NBAX because the accepted view needs a newer version than negotiated. Kind `16` indicates a v3 requirement and kind `17` a v4 requirement.
+  `0=accepted_frames, 1=font_epoch, 2=discard_ime_count, 3=ax_rev, 4=ax_node_count, 5=active_ime_marked(0/1), 6=dark_theme(0/1), 7=palette_open(0/1), 8=vl_scroll_y_x10, 9=last_nbfp_bytes, 10=last_nbex_bytes, 11=last_nbax_bytes, 12=ime_session_id, 13=shell_caps, 14=primary_mod, 15=nbax_refused(0/1), 16=nbax_v3_required(0/1), 17=nbax_v4_required(0/1), 18=scene_live_nodes, 19=layout_count, 20=render_attempts`. Kind `18` is the Scene's live node count, kind `19` the Scene's cumulative layout count and kind `20` the number of frame attempts of the session (`nb_wb_init` included, whatever the submit result). Kind `15` is set while the driver withholds NBAX because the accepted view needs a newer version than negotiated. Kind `16` indicates a v3 requirement and kind `17` a v4 requirement.
 - `nb_wb_debug_last_clipboard() -> String` (returns last text passed to `clipboard_write` for E2E assertions).
 - `nb_wb_run_script(name: String) -> String` (placeholder in the browser production bundle so headless SVG/audit script harnesses do not inflate cold download; all 13 `--script` gates run via `examples/workbench_app` / desktop hosts).
 

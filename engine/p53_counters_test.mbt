@@ -1,0 +1,47 @@
+///|
+test "Scene counters track living nodes and cumulative layout across reconciliation" {
+  let arena = @engine.FrameArena::new()
+  let scene = @engine.Scene::new()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let style = @engine.LayoutStyle::default()
+  assert_eq(scene.live_node_count(), 0)
+  assert_eq(scene.layout_count(), 0)
+
+  let root = arena.push_box(-1, 1UL, style, None, -1, -1)
+  let branch = arena.push_box(root, 2UL, style, None, -1, -1)
+  let _ = arena.push_box(branch, 3UL, style, None, -1, -1)
+  let _ = arena.push_box(root, 4UL, style, None, -1, -1)
+  arena.set_root(root)
+  scene.reconcile(arena)
+  let removed = scene.find_by_key(3UL)
+  assert_true(scene.is_valid(removed))
+  assert_eq(scene.live_node_count(), 4)
+  assert_eq(scene.layout_count(), 0)
+
+  scene.layout(320.0, 200.0, shaper)
+  assert_eq(scene.layout_count(), 1)
+  scene.layout(320.0, 200.0, shaper)
+  assert_eq(scene.layout_count(), 2)
+  assert_eq(scene.live_node_count(), 4)
+
+  arena.clear()
+  let root = arena.push_box(-1, 1UL, style, None, -1, -1)
+  let _ = arena.push_box(root, 4UL, style, None, -1, -1)
+  arena.set_root(root)
+  scene.reconcile(arena)
+  scene.reconcile(arena)
+  assert_false(scene.is_valid(removed))
+  assert_eq(scene.live_node_count(), 2)
+  assert_eq(scene.layout_count(), 2)
+
+  let _ = arena.push_box(root, 5UL, style, None, -1, -1)
+  scene.reconcile(arena)
+  assert_eq(scene.live_node_count(), 3)
+  scene.layout(640.0, 480.0, shaper)
+  assert_eq(scene.layout_count(), 3)
+
+  arena.clear()
+  scene.reconcile(arena)
+  assert_eq(scene.live_node_count(), 0)
+  assert_eq(scene.layout_count(), 3)
+}

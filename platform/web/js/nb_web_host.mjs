@@ -4,6 +4,8 @@ import { createInput } from "./nb_input_ime.mjs";
 import { createMirror } from "./nb_aria_mirror.mjs";
 
 const missingNbaxOptIn = version => `NBAX v${version} roles used without nbax_v${version} opt-in`;
+// nb_wb_finish_copy result: a permission refusal is Denied (1), anything else Unavailable (2).
+const copyFailure = error => error?.name === "NotAllowedError" ? 1 : 2;
 
 /**
  * Load a NativeBit Web entry module (WEB_ABI.md §3) and drive it on `canvas`, mirroring
@@ -29,6 +31,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     builtins: ["js-string"], importedStringConstants: "_",
   });
   let wasm, pending = 0, rafCount = 0, copyCount = 0, axActionCount = 0, accepted = 0;
+  let commandCopyCount = 0;
   let disposed = false, stepping = false, observer = null, scaleQuery = null, mirrorHost = null, hooks = {};
   const push = (name, ...args) => {
     if (disposed) return;
@@ -117,6 +120,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     get pendingFrame() { return Boolean(pending); },
     get acceptedFrames() { return accepted; },
     get copyCount() { return copyCount; },
+    get commandCopyCount() { return commandCopyCount; },
     get axActionCount() { return axActionCount; },
     get p95() { return renderer.p95(); },
     pixel(x, y) {
@@ -150,6 +154,27 @@ export async function startApp(canvas, mirror, wasmURL, {
       clipboard_write(text) {
         copyCount++;
         input.imports.clipboard_write(text);
+      },
+      // Returns -1 and later calls nb_wb_finish_copy exactly once, or a final code now:
+      // 2 (Unavailable) without writeText or the export, 1/2 if writeText throws.
+      command_copy(lo, hi, text, generation) {
+        commandCopyCount++;
+        const finish = wasm?.nb_wb_finish_copy;
+        if (disposed || !finish) return 2;
+        let written;
+        try {
+          const clipboard = view.navigator.clipboard;
+          if (!clipboard?.writeText) return 2;
+          written = Promise.resolve(clipboard.writeText(text));
+        } catch (error) {
+          return copyFailure(error);
+        }
+        written.then(() => 0, copyFailure).then(code => {
+          if (disposed) return;
+          finish(lo, hi, code, generation);
+          wake();
+        });
+        return -1;
       },
       submit_frame_ext(...args) {
         const result = renderer.imports.submit_frame_ext(...args);

@@ -935,6 +935,13 @@ int32_t nb_host_app_configure_atlas(int64_t handle, int32_t dim, int32_t pages) 
   return 1;
 }
 
+void nb_win_dwrite_atlas_counts(NbWinAppContext *app, uint32_t out3[3]) {
+  const auto &d = *app->dwrite;
+  out3[0] = static_cast<uint32_t>(d.mono.size());
+  out3[1] = static_cast<uint32_t>(d.color.size());
+  out3[2] = d.evictions;
+}
+
 uint32_t nb_host_app_atlas_evictions(int64_t handle) {
   auto *app = app_from(handle);
   if (!app) {

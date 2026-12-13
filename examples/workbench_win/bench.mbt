@@ -1,7 +1,13 @@
 ///|
 /// The WARP gate reuses the live workload with a small logical window and never
 /// publishes timing data. The live path stops the clock on return from Present.
-fn run_windows_bench(name : String, smoke~ : Bool) -> Unit raise {
+/// W1 settles for one second, prints `BENCH_IDLE_READY` for the external CPU and Working Set
+/// sampler, then blocks in `poll_dispatch` for `idle_ms` and reports ticks, submits and counters.
+fn run_windows_bench(
+  name : String,
+  smoke~ : Bool,
+  idle_ms~ : Int32 = 10000,
+) -> Unit raise {
   let app = if smoke {
     @win_host.AppContext::new_warp()
   } else {
@@ -70,6 +76,81 @@ fn run_windows_bench(name : String, smoke~ : Bool) -> Unit raise {
     }
   }
   frame([], @win_host.host_now_ns())
+  if name == "W1" {
+    fn idle(ms : Int32) -> (Int32, Int32) raise {
+      let mut ticks = 0
+      let mut submits = 0
+      let end = @win_host.host_now_ns() + ms.to_uint64() * 1_000_000UL
+      while @win_host.host_now_ns() < end {
+        let rem = ((end - @win_host.host_now_ns()) / 1_000_000UL).to_int()
+        let (batch, close) = filter_batch(
+          app.poll_dispatch(wait_ms=if rem > 1 { rem } else { 1 }),
+          wid,
+        )
+        if batch.max_barrier_serial != 0UL {
+          app.ack_barrier(batch.max_barrier_serial)
+        }
+        guard !close else { fail("window closed during idle") }
+        if rt.needs_tick() {
+          ticks += 1
+          let _ = rt.frame_with_host_ext(
+            [],
+            @win_host.host_now_ns(),
+            shaper,
+            icons,
+            host,
+            clip,
+            fn(b, s) {
+              submits += 1
+              win.submit_packet_ext(b, s)
+            },
+          )
+        }
+      }
+      (ticks, submits)
+    }
+
+    let _ = idle(if smoke { 50 } else { 1000 })
+    let before = app.resource_counts()
+    let (_, _, encodes0) = rt.stats()
+    if !smoke {
+      println("BENCH_IDLE_READY")
+      @win_host.host_flush_stdout()
+    }
+    let t0 = @win_host.host_now_ns()
+    let (ticks, submits) = idle(if smoke { 200 } else { idle_ms })
+    let elapsed_ms = (@win_host.host_now_ns() - t0).to_double() / 1.0e6
+    let (_, _, encodes1) = rt.stats()
+    guard before is Some(before) &&
+      app.resource_counts() is Some(after) &&
+      after.atlas_mono_pages > 0U &&
+      after.submits_accepted > 0U else {
+      fail("host resource counters unavailable")
+    }
+    guard app.device_gen() == device && win.metrics_gen() == gen else {
+      fail("device or window metrics changed")
+    }
+    if !smoke {
+      guard !app.is_warp() else { fail("switched to WARP") }
+      let report : Json = {
+        "engine": "nativebit",
+        "workload": "W1",
+        "warp": false,
+        "width_px": w,
+        "height_px": h,
+        "scale": scale,
+        "idle_ms": elapsed_ms,
+        "idle_ticks": ticks,
+        "idle_submits": submits,
+        "encodes_delta": encodes1 - encodes0,
+        "counts_before": before,
+        "counts_after": after,
+      }
+      println("BENCH_JSON:\{report.stringify()}")
+      @win_host.host_flush_stdout()
+    }
+    return
+  }
   if name == "W5" {
     let key = rt.scene().find_unique_by_key(@wb_app.wb_search_key)
     guard rt.scene().abs_rect(key) is Some(r) else {

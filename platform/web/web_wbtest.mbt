@@ -120,3 +120,60 @@ test "WebDriver negotiates NBAX v4 with any earlier opt-ins" {
     assert_eq(driver.protocol_version(6), 0)
   }
 }
+
+///|
+test "copy_result decodes only final clipboard result codes" {
+  assert_true(copy_result(0) is Some(Done))
+  assert_true(copy_result(1) is Some(Denied))
+  assert_true(copy_result(2) is Some(Unavailable))
+  assert_true(copy_result(-1) is None)
+  assert_true(copy_result(3) is None)
+}
+
+///|
+test "WebDriver ignores copy completions and reports zero scene stats without a session" {
+  let driver : WebDriver[Unit, Unit] = WebDriver::new()
+  for code in 0..<3 {
+    driver.finish_copy(-1, 1, code, 0)
+  }
+  assert_true(driver.runtime() is None)
+  assert_eq(driver.needs_frame(), 0)
+  for kind in 18..<=20 {
+    assert_eq(driver.stat(kind), 0)
+  }
+}
+
+///|
+test "WebDriver ignores invalid copy results and late replies for a reused ID" {
+  let app : @element.App[Unit, Unit] = {
+    update: fn(_, _) { () },
+    view: fn(_) { @element.div() },
+    on_host: fn(_) { None },
+  }
+  // Build a session directly so the test can inspect its queue without invoking host imports.
+  let session : WebSession[Unit, Unit] = {
+    rt: @element.Runtime::new(app, (), 160.0, 100.0, 1.0),
+    shaper: WebTextShaper::new(),
+    icons: WebIconPort::new(),
+    surfaces: WebSurfacePort::new(),
+    host: WebHostOutbound::new(),
+    clipboard: WebClipboardPort::new(),
+    ax: WebAxBridge::new(),
+    queue: [],
+    surface_dirty: false,
+    ime_seq: 0UL,
+    accepted_frames: 0,
+    last_base_bytes: 0,
+    last_ext_bytes: 0,
+    render_attempts: 0,
+    nbax_refused: 0,
+  }
+  let driver : WebDriver[Unit, Unit] = WebDriver::new()
+  driver.current = Some(session)
+  driver.generation = 2
+  driver.finish_copy(-1, 1, 0, 1)
+  driver.finish_copy(-1, 1, -1, 2)
+  driver.finish_copy(-1, 1, 3, 2)
+  driver.finish_copy(-1, 1, 1, 2)
+  assert_true(session.queue is [Copied(0x1FFFFFFFFUL, Denied)])
+}

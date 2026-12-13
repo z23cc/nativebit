@@ -682,6 +682,7 @@ pub fn[T : TextLayoutPort] Scene::layout(
   self.sync_font_epoch(shaper)
   self.flush_stale_shapes(shaper)
   guard self.is_valid(self.root) else { return }
+  self.layout_passes += 1
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   self.layout_sized_root(self.root.idx, vw, vh, shaper)

@@ -314,6 +314,20 @@ pub(all) struct App[State, Msg] {
 pub fn[State, Msg] App::render(Self[State, Msg], State) -> Element[Msg]
 
 #derive(Eq, @debug.Debug)
+pub(all) struct AppCommand {
+  id : UInt64
+  effect : AppEffect
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AppEffect {
+  Copy(String)
+  ScrollTo(UInt64, Double)
+  Append(UInt64, UInt64, String)
+  CancelThrough(UInt64)
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum AppLifecycleState {
   Active
   Inactive
@@ -413,6 +427,22 @@ pub(all) struct AxSnapshotNode {
   settable : Bool
   row_index : Int32
   row_count : Int32
+}
+
+pub(all) struct CommandBindings[S, M] {
+  pending : (S) -> Array[AppCommand]
+  on_result : (UInt64, CommandResult) -> M
+  append : (UInt32, (AppendBatch) -> M)?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandResult {
+  Done
+  Denied
+  Unavailable
+  MissingTarget
+  Dropped
+  Backpressured
 }
 
 #derive(Eq, @debug.Debug)
@@ -741,8 +771,10 @@ pub fn[State, Msg] Runtime::commit_ax_publish_success(Self[State, Msg], Map[UInt
 pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
 pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::dispose(Self[State, Msg], T, P) -> Unit
 pub fn[State, Msg] Runtime::effective_caps(Self[State, Msg]) -> UInt32
+pub fn[S, M] Runtime::enable_commands(Self[S, M], CommandBindings[S, M], copy~ : (UInt64, String) -> CommandResult?) -> Unit
 pub fn[State, Msg] Runtime::encode_next_ax_packet(Self[State, Msg], AxSnapshot, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> AxEncodedPacket
 pub fn[State, Msg] Runtime::export_persist_slice(Self[State, Msg]) -> String
+pub fn[S, M] Runtime::finish_copy(Self[S, M], UInt64, CommandResult) -> Unit
 pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
 pub fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort, C : ClipboardPort] Runtime::frame_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
 pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : HostOutboundPort, C : ClipboardPort] Runtime::frame_with_host_ext(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, P, H, C, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError

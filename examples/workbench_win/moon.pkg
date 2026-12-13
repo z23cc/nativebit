@@ -1,6 +1,7 @@
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/env",
+  "moonbitlang/core/string",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",

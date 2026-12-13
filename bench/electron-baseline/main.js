@@ -71,7 +71,7 @@ app.whenReady().then(() => {
 
   if (workload === "W1") {
     const win = createWindow(1080, 700, "peer-a");
-    ipcMain.once("bench-first-paint", () => {
+    ipcMain.once("bench-first-paint", (_ev, payload) => {
       setTimeout(() => {
         console.log("BENCH_IDLE_READY");
         setTimeout(() => {
@@ -81,6 +81,7 @@ app.whenReady().then(() => {
                 workload: "W1",
                 engine: "electron",
                 idle_ms: idleMs,
+                ...(windowsBench && { ...windowsInfo(), ...payload.viewport }),
               })
           );
           win.close();

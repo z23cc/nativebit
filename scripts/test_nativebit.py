@@ -132,6 +132,26 @@ class NativeBitTests(unittest.TestCase):
 
         self.invoke("check")
 
+    def test_new_and_check_logviewer(self):
+        self.project = self.cwd / "LogViewer 示例"
+        self.new_project("--template", "logviewer")
+        module = (self.project / "moon.mod").read_text(encoding="utf-8")
+        self.assertRegex(module, r'(?m)^\s*name\s*=\s*"outside/logviewer"\s*$')
+
+        for entry in ("macos/main.mbt", "windows/main.mbt", "web/main.mbt"):
+            source = (self.project / entry).read_text(encoding="utf-8")
+            self.assertNotRegex(source, r"\bnbax_v[234]\s*=\s*true\b", entry)
+            if entry == "web/main.mbt":
+                self.assertIn("driver.runtime_with_commands(", source, entry)
+                self.assertIn("@app.commands()", source, entry)
+            else:
+                self.assertRegex(source, r"@host\.run_with_commands\s*\(", entry)
+                self.assertIn("@app.commands()", source, entry)
+        commands = (self.project / "web" / "commands.mbt").read_text(encoding="utf-8")
+        self.assertIn('#export_name("nb_wb_finish_copy")', commands)
+
+        self.invoke("check")
+
     def test_template_argument_validation(self):
         result = self.invoke("new", "--template", "unknown", ok=False)
         self.assertEqual(result.returncode, 2)
@@ -296,6 +316,16 @@ class NativeBitTests(unittest.TestCase):
         finally:
             entry.write_text(source, encoding="utf-8")
         self.verify_web_project("gallery", private_app_paths)
+
+    @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")
+    @unittest.skipUnless(os.name == "posix", "Web CLI shutdown test requires POSIX SIGINT")
+    def test_web_logviewer(self):
+        self.project = self.cwd / "LogViewer 示例"
+        self.new_project("--template", "logviewer")
+        private_app_paths = tuple(
+            f"app/{path.name}" for path in sorted((self.project / "app").iterdir()) if path.is_file()
+        )
+        self.verify_web_project("logviewer", private_app_paths)
 
     @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")
     @unittest.skipUnless(os.name == "posix", "Web CLI shutdown test requires POSIX SIGINT")

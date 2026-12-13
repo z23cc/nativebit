@@ -1,0 +1,42 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/logviewer_app"
+
+import {
+  "z23cc/nativebit/base",
+  "z23cc/nativebit/element",
+}
+
+// Values
+pub fn commands() -> @element.CommandBindings[State, Msg]
+
+pub fn initial_state(width? : Float, height? : Float) -> State
+
+pub fn logviewer_app() -> @element.App[State, Msg]
+
+pub fn resize(State, Int32, Int32, Float) -> Msg?
+
+// Errors
+
+// Types and methods
+pub enum Msg {
+  Input(@base.TextInputEvent)
+  Search
+  Next
+  Clear
+  List(@base.VirtualListEvent)
+  Edge(Bool)
+  CopyLine
+  ToggleTheme
+  Resize(Bool, Double)
+  AppendMore
+  Lines(@element.AppendBatch)
+  Ack(UInt64, @element.CommandResult)
+}
+
+pub struct State {
+  // private fields
+}
+
+// Type aliases
+
+// Traits

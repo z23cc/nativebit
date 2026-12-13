@@ -1,7 +1,6 @@
 import {
   "@@NB_MODULE@@/app",
-  "z23cc/nativebit/element",
-  "z23cc/nativebit/platform/web" @host,
+@@NB_WEB_ELEMENT_IMPORT@@  "z23cc/nativebit/platform/web" @host,
 }
 
 supported_targets = "wasm-gc"

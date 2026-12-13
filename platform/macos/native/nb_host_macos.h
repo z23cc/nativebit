@@ -77,6 +77,12 @@ int32_t nb_host_window_present_timestamps(
 void nb_host_window_present_reset(int64_t window_handle);
 int32_t nb_host_window_display_hz(int64_t window_handle);
 
+// Phase 5.3 read-only soak counters and opt-in bench drivers (see nb_window_macos.m)
+int32_t nb_host_bench_domain_counts(int64_t domain_or_app_handle, int32_t *out6);
+void nb_host_bench_process_counts(int64_t app_handle, int32_t *out7);
+int32_t nb_host_bench_enqueue_scroll(int64_t window_handle, float dy_pt);
+int32_t nb_host_bench_request_close(int64_t window_handle);
+
 // Headless-safe test-only helpers (private named NSPasteboard + synthetic IME/event drivers)
 int32_t nb_host_test_enqueue_sample_events(int64_t app_handle, uint32_t window_id);
 int32_t nb_host_test_clipboard_set_utf16(const uint16_t *utf16, int32_t len);

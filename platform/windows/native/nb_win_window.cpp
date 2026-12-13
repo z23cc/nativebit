@@ -1478,7 +1478,7 @@ void nb_host_dialog_release(int64_t app_handle, uint64_t req_id) {
   if (it != sh->dialogs->recs.end() && !it->second.pending) sh->dialogs->recs.erase(it);
 }
 
-int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len) {
+static int32_t nb_write_clipboard(const uint16_t *utf16, int32_t len, bool allow_fallback) {
   if (len < 0 || (len > 0 && utf16 == nullptr)) return 0;
   bool ok = false;
   if (nb_open_clipboard()) {
@@ -1502,12 +1502,21 @@ int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len) {
   if (ok) {
     g_clip_fallback.clear();
     g_clip_fallback_valid = false;
-  } else {
+  } else if (allow_fallback) {
     // Headless (no interactive window station) fallback: process-local buffer.
-    g_clip_fallback.assign(utf16, utf16 + len);
+    g_clip_fallback.clear();
+    if (len > 0) g_clip_fallback.assign(utf16, utf16 + len);
     g_clip_fallback_valid = true;
   }
-  return 1;
+  return ok || allow_fallback ? 1 : 0;
+}
+
+int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len) {
+  return nb_write_clipboard(utf16, len, true);
+}
+
+int32_t nb_host_clipboard_write_system_utf16(const uint16_t *utf16, int32_t len) {
+  return nb_write_clipboard(utf16, len, false);
 }
 
 int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16) {

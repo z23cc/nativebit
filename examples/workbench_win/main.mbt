@@ -505,15 +505,22 @@ enum CliMode {
   OffscreenSnap(String)
   HeadlessScript(String)
   CiSmoke
-  Bench(String)
+  Bench(String, Int32)
   BenchSmoke
 }
 
 ///|
 fn parse_cli_args(args : Array[String]) -> Result[CliMode, String] {
   match args {
-    [_, "--bench-live", name] if name == "W0" || name == "W2" || name == "W5" =>
-      return Ok(Bench(name))
+    [_, "--bench-live", name] if name is ("W0" | "W1" | "W2" | "W5") =>
+      return Ok(Bench(name, 10000))
+    [_, "--bench-live", "W1", "--idle-ms", ms] => {
+      let idle_ms = @string.parse_int(ms) catch {
+        _ => return Err("invalid --idle-ms integer")
+      }
+      guard idle_ms > 0 else { return Err("--idle-ms must be positive") }
+      return Ok(Bench("W1", idle_ms))
+    }
     [_, "--bench-smoke"] => return Ok(BenchSmoke)
     _ => ()
   }
@@ -587,15 +594,15 @@ fn main {
           @env.exit(1)
         }
       }
-    Ok(Bench(name)) =>
-      run_windows_bench(name, smoke=false) catch {
+    Ok(Bench(name, idle_ms)) =>
+      run_windows_bench(name, smoke=false, idle_ms~) catch {
         err => {
           println("workbench_win \{name} failed: \{@debug.to_string(err)}")
           @env.exit(1)
         }
       }
     Ok(BenchSmoke) => {
-      for name in ["W2", "W5"] {
+      for name in ["W1", "W2", "W5"] {
         run_windows_bench(name, smoke=true) catch {
           err => {
             println(

@@ -16,7 +16,7 @@ fn main {
       err => fail("NATIVEBIT_SMOKE_FAILED \{@debug.to_string(err)}")
     }
   } else {
-    @host.run(app, @@NB_INITIAL@@, title="@@NB_TITLE@@", width=@@NB_WIDTH@@, height=@@NB_HEIGHT@@@@NB_DESKTOP_OPTIONS@@) catch {
+    @host.@@NB_RUN@@(app, @@NB_INITIAL@@@@NB_COMMANDS@@, title="@@NB_TITLE@@", width=@@NB_WIDTH@@, height=@@NB_HEIGHT@@@@NB_DESKTOP_OPTIONS@@) catch {
       err => {
         fail(@debug.to_string(err))
         return

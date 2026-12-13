@@ -397,6 +397,7 @@ pub struct Scene {
   priv style_table : StyleTable
   // 2-slot quantized (1/64 pt) measurement cache per slot
   priv measure_cache : Array[MeasureCache2]
+  priv mut layout_passes : Int32
   priv mut measure_hits : Int32
   priv mut measure_misses : Int32
   // Cached whole-paragraph shaping per text slot
@@ -485,6 +486,7 @@ pub fn Scene::new() -> Scene {
     cold: None,
     style_table: StyleTable::new(),
     measure_cache: [],
+    layout_passes: 0,
     measure_hits: 0,
     measure_misses: 0,
     shaped: [],
@@ -1349,4 +1351,22 @@ fn Scene::dump_node(
     self.dump_node(c, depth + 1, buf)
     c = self.next_sibling[c]
   }
+}
+
+///|
+/// Occupied retained slots, excluding the free list. Reading this does not build a snapshot.
+pub fn Scene::live_node_count(self : Scene) -> Int32 {
+  self.alive.length() - self.free_slots.length()
+}
+
+///|
+/// Cumulative full-scene layout passes (including virtual-list convergence).
+pub fn Scene::layout_count(self : Scene) -> Int32 {
+  self.layout_passes
+}
+
+///|
+/// True for a live Clip container even when its current content needs no scrolling.
+pub fn Scene::is_scroll_container(self : Scene, id : StableId) -> Bool {
+  self.is_valid(id) && self.layouts[id.idx].overflow is Clip
 }

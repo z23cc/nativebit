@@ -144,6 +144,57 @@ pub fn[S, M] run(
   nbax_v3~ : Bool = false,
   nbax_v4~ : Bool = false,
 ) -> Unit raise {
+  run_session(
+    app,
+    init,
+    None,
+    title~,
+    width~,
+    height~,
+    nbax_v2~,
+    nbax_v3~,
+    nbax_v4~,
+  )
+}
+
+///|
+/// Open a window with application commands and acknowledged clipboard writes.
+pub fn[S, M] run_with_commands(
+  app : @element.App[S, M],
+  init : S,
+  commands : @element.CommandBindings[S, M],
+  title~ : String,
+  width~ : Int32,
+  height~ : Int32,
+  nbax_v2~ : Bool = false,
+  nbax_v3~ : Bool = false,
+  nbax_v4~ : Bool = false,
+) -> Unit raise {
+  run_session(
+    app,
+    init,
+    Some(commands),
+    title~,
+    width~,
+    height~,
+    nbax_v2~,
+    nbax_v3~,
+    nbax_v4~,
+  )
+}
+
+///|
+fn[S, M] run_session(
+  app : @element.App[S, M],
+  init : S,
+  commands : @element.CommandBindings[S, M]?,
+  title~ : String,
+  width~ : Int32,
+  height~ : Int32,
+  nbax_v2~ : Bool,
+  nbax_v3~ : Bool,
+  nbax_v4~ : Bool,
+) -> Unit raise {
   @element.validate_window_size(width, height)
   @element.check_host_protocol(host_protocol_versions())
   let ctx = AppContext::new()
@@ -193,6 +244,18 @@ pub fn[S, M] run(
     0U
   }
   rt.set_shell_caps(ctx.shell_caps() & (run_shell_caps | nbax_cap))
+  if commands is Some(bindings) {
+    let available = (ctx.shell_caps() & @element.shell_cap_sync_clipboard) != 0U
+    rt.enable_commands(bindings, copy=(_, text) => {
+      if !available {
+        Some(Unavailable)
+      } else if nb_host_clipboard_write_system_utf16(text, text.length()) != 0 {
+        Some(Done)
+      } else {
+        Some(Denied)
+      }
+    })
+  }
   rt.set_primary_mod(ctx.primary_mod())
   rt.set_double_click_interval_ns(double_click_interval_ns())
   let session = @element.WindowSession::new(rt, win.window_id())

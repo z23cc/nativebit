@@ -3,6 +3,7 @@ package "z23cc/nativebit/platform/windows"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
   "z23cc/nativebit",
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
@@ -24,6 +25,8 @@ pub fn host_protocol_versions() -> (UInt32, UInt32, UInt32, UInt32, UInt32, UInt
 pub fn host_thread_cpu_ns() -> UInt64
 
 pub fn[S, M] run(@element.App[S, M], S, title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
+
+pub fn[S, M] run_with_commands(@element.App[S, M], S, @element.CommandBindings[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
 
 pub fn translate_vk(UInt32, Bool) -> UInt32
 
@@ -66,6 +69,7 @@ pub fn AppContext::new_warp() -> Self raise HostError
 pub fn AppContext::poll_dispatch(Self, wait_ms? : Int32) -> @element.DispatchBatch raise HostError
 pub fn AppContext::poll_events(Self, wait_ms? : Int32) -> Array[@engine.HostEvent] raise HostError
 pub fn AppContext::primary_mod(Self) -> UInt32
+pub fn AppContext::resource_counts(Self) -> WinResourceCounts?
 pub fn AppContext::shape_count(Self) -> Int32
 pub fn AppContext::shell_caps(Self) -> UInt32
 pub fn AppContext::test_create_logical_window(Self, Int32, Int32, Float) -> NativeWindow raise HostError
@@ -146,6 +150,15 @@ pub fn WinIconPort::new(AppContext) -> Self
 pub fn WinIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
 pub fn WinIconPort::shape_count(Self) -> Int32
 pub impl @engine.IconPort for WinIconPort
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct WinResourceCounts {
+  atlas_mono_pages : UInt32
+  atlas_color_pages : UInt32
+  atlas_evictions : UInt32
+  surface_slots_in_flight : UInt32
+  submits_accepted : UInt32
+}
 
 pub struct WinSurfacePort {
   // private fields

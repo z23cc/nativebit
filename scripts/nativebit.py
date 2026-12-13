@@ -21,8 +21,7 @@ from typing import NamedTuple
 SDK = Path(__file__).resolve().parents[1]
 # The counter template holds the platform entry points shared by every template.
 TEMPLATE = SDK / "templates/counter"
-GALLERY_WEB_DRIVER = """
-  nbax_v4=true,
+WEB_VIEWPORT = """\
   on_viewport=(rt, w_px, h_px, scale) => {
     if @app.resize(rt.state(), w_px, h_px, scale) is Some(msg) {
       rt.dispatch_msg(msg)
@@ -33,14 +32,14 @@ GALLERY_WEB_DRIVER = """
 
 class Starter(NamedTuple):
     app: Path  # moon.pkg and *.mbt sources copied verbatim into app/
-    probes: Path  # holds macos/ and windows/ probe.mbt.in
+    templates: Path  # platform templates supplementing or overriding shared files
     values: dict[str, str]  # @@NB_<KEY>@@ placeholder values
 
 
 TEMPLATES = {
     "counter": Starter(
         app=TEMPLATE / "app",
-        probes=TEMPLATE,
+        templates=TEMPLATE,
         values={
             "MODULE": "outside/counter",
             "APP": "counter_app",
@@ -58,17 +57,38 @@ TEMPLATES = {
     ),
     "gallery": Starter(
         app=SDK / "examples/gallery_app",
-        probes=SDK / "templates/gallery",
+        templates=SDK / "templates/gallery",
         values={
             "MODULE": "outside/gallery",
             "APP": "gallery_app",
             "STATE": "@app.State",
             "INITIAL": "@app.initial_state()",
             "WEB_INITIAL": "@app.initial_state(width=vw, height=vh)",
-            "WEB_DRIVER": GALLERY_WEB_DRIVER,
+            "WEB_DRIVER": "\n  nbax_v4=true,\n" + WEB_VIEWPORT,
             "DESKTOP_OPTIONS": ", nbax_v4=true",
             "TITLE": "NativeBit Gallery",
             "WIDTH": "960",
+            "HEIGHT": "720",
+            "WINDOWS_PROBE_IMPORTS": "",
+        },
+    ),
+    "logviewer": Starter(
+        app=SDK / "examples/logviewer_app",
+        templates=SDK / "templates/logviewer",
+        values={
+            "MODULE": "outside/logviewer",
+            "APP": "logviewer_app",
+            "STATE": "@app.State",
+            "INITIAL": "@app.initial_state(width=1060.0, height=720.0)",
+            "WEB_INITIAL": "@app.initial_state(width=vw, height=vh)",
+            "WEB_DRIVER": "\n" + WEB_VIEWPORT,
+            "WEB_FACTORY": "driver.runtime_with_commands",
+            "WEB_ELEMENT_IMPORT": "",
+            "RUN": "run_with_commands",
+            "COMMANDS": ", @app.commands()",
+            "DESKTOP_OPTIONS": "",
+            "TITLE": "NativeBit Logs",
+            "WIDTH": "1060",
             "HEIGHT": "720",
             "WINDOWS_PROBE_IMPORTS": "",
         },
@@ -103,7 +123,12 @@ def module_name(manifest: Path) -> str:
 
 def template_files(name: str) -> dict[Path, bytes]:
     starter = TEMPLATES[name]
-    values = starter.values
+    values = {
+        "RUN": "run",
+        "COMMANDS": "",
+        "WEB_FACTORY": "@element.Runtime::new",
+        "WEB_ELEMENT_IMPORT": '  "z23cc/nativebit/element",\n',
+    } | starter.values
     used = set()
 
     def render(source: Path) -> bytes:
@@ -118,10 +143,13 @@ def template_files(name: str) -> dict[Path, bytes]:
     files = {}
     for source in sorted(TEMPLATE.rglob("*.in")):
         relative = source.relative_to(TEMPLATE)
-        if relative.parts[0] != "app" and source.name != "probe.mbt.in":
+        if relative.parts[0] != "app" and (
+            starter.templates == TEMPLATE or source.name != "probe.mbt.in"
+        ):
             files[relative.with_suffix("")] = render(source)
-    for source in sorted(starter.probes.rglob("probe.mbt.in")):
-        files[source.relative_to(starter.probes).with_suffix("")] = render(source)
+    if starter.templates != TEMPLATE:
+        for source in sorted(starter.templates.rglob("*.in")):
+            files[source.relative_to(starter.templates).with_suffix("")] = render(source)
     if unused := set(values) - used:
         raise ValueError(f"unused template values: {sorted(unused)}")
     # App sources are copied verbatim: moon.pkg and every .mbt file, tests included.

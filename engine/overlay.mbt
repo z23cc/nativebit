@@ -584,6 +584,7 @@ pub fn[T : TextLayoutPort] Scene::layout_layer_stack(
   self.sync_font_epoch(shaper)
   self.flush_stale_shapes(shaper)
   guard self.is_valid(self.root) else { return }
+  self.layout_passes += 1
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   let root = self.root.idx

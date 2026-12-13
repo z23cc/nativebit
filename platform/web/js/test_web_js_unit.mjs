@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setImmediate as nextTick } from "node:timers/promises";
 import { createMirror } from "./nb_aria_mirror.mjs";
 import { createInput } from "./nb_input_ime.mjs";
 import { startApp } from "./nb_web_host.mjs";
@@ -671,6 +672,7 @@ function publishAx(host, bytes) {
 
 async function withWebHostFixture(test, {
   initResult = 0, protocolVersions = [1, 1, 1, 1, 1, 1], initialAx = axSnapshot(), debugStats = {},
+  clipboard = {}, hasFinishCopy = false, needsFrame = true,
 } = {}) {
   const canvas = Object.assign(new HostTarget(), { tabIndex: -1, getContext: () => ({}) });
   Object.assign(canvas.style, { touchAction: "pan-y", cursor: "crosshair" });
@@ -688,7 +690,7 @@ async function withWebHostFixture(test, {
     DOMRect: class {
       constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }); }
     },
-    navigator: { platform: "MacIntel", userAgent: "Macintosh", clipboard: {} },
+    navigator: { platform: "MacIntel", userAgent: "Macintosh", clipboard },
     fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) }),
     requestAnimationFrame(callback) {
       const id = ++nextFrame;
@@ -750,13 +752,14 @@ async function withWebHostFixture(test, {
           publishAx(host, initialAx);
           return initResult;
         },
-        nb_wb_needs_frame: () => 1,
+        nb_wb_needs_frame: () => Number(needsFrame),
         nb_wb_step(now) { calls.push(["step", now]); return 0; },
         nb_wb_dispose: record("dispose"),
         nb_wb_push_ax_action: record("ax_action"),
         nb_wb_push_key: record("key"),
         nb_wb_push_paste: record("paste"),
         nb_wb_font_ready: record("font_ready"),
+        ...(hasFinishCopy ? { nb_wb_finish_copy: record("finish_copy") } : {}),
         nb_wb_debug_stat: kind => debugStats[kind] ?? 0,
       },
     };
@@ -1294,6 +1297,159 @@ async function testPasteAcrossWebHostRestart() {
   });
 }
 
+function deferredClipboard() {
+  const writes = [];
+  const clipboard = {
+    writeText(text) {
+      const write = Promise.withResolvers();
+      writes.push({ text, ...write });
+      return write.promise;
+    },
+  };
+  return { clipboard, writes };
+}
+
+async function testWebHostCommandCopyCompletion() {
+  for (const [error, code] of [
+    [null, 0],
+    [new DOMException("Denied", "NotAllowedError"), 1],
+    [new Error("Clipboard failed"), 2],
+  ]) {
+    const { clipboard, writes } = deferredClipboard();
+    await withWebHostFixture(async ({ start, sessions, view, frames }) => {
+      const handle = await start();
+      const [{ host, calls }] = sessions;
+      const callsAtFrameRequest = [];
+      const requestFrame = view.requestAnimationFrame.bind(view);
+      view.requestAnimationFrame = callback => {
+        callsAtFrameRequest.push(calls.slice());
+        return requestFrame(callback);
+      };
+
+      // The ABI passes 0x1ffffffff as two signed i32 values.
+      assert.equal(host.command_copy(-1, 1, "copy me", 4), -1);
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].text, "copy me");
+      await nextTick();
+      assert.deepEqual(calls, []);
+      assert.deepEqual(callsAtFrameRequest, []);
+      assert.equal(handle.pendingFrame, false);
+
+      if (error) writes[0].reject(error);
+      else writes[0].resolve();
+      await nextTick();
+      const finish = ["finish_copy", -1, 1, code, 4];
+      assert.deepEqual(calls, [finish]);
+      assert.deepEqual(callsAtFrameRequest, [[finish]]);
+      assert.equal(handle.pendingFrame, true);
+      assert.equal(frames.size, 1);
+      const [[id, callback]] = frames;
+      frames.delete(id);
+      callback(16);
+      assert.deepEqual(calls, [finish, ["step", 16]]);
+      assert.equal(handle.rafCount, 1);
+      assert.equal(handle.pendingFrame, false);
+    }, { clipboard, hasFinishCopy: true, needsFrame: false });
+  }
+}
+
+async function testWebHostCommandCopySyncFailure() {
+  const clipboard = {};
+  await withWebHostFixture(async ({ start, sessions, frames }) => {
+    const handle = await start();
+    const [{ host, calls }] = sessions;
+    assert.equal(host.command_copy(1, 0, "writeText missing"), 2);
+
+    const writes = [];
+    for (const [error, code] of [
+      [new DOMException("Denied", "NotAllowedError"), 1],
+      [new Error("Clipboard failed"), 2],
+    ]) {
+      clipboard.writeText = text => {
+        writes.push(text);
+        throw error;
+      };
+      assert.equal(host.command_copy(2, 0, "writeText throws"), code);
+    }
+    assert.deepEqual(writes, ["writeText throws", "writeText throws"]);
+    assert.equal(handle.commandCopyCount, 3);
+    await nextTick();
+    assert.deepEqual(calls, []);
+    assert.equal(frames.size, 0);
+  }, { clipboard, hasFinishCopy: true, needsFrame: false });
+}
+
+async function testWebHostCommandCopyLegacyEntry() {
+  const { clipboard, writes } = deferredClipboard();
+  await withWebHostFixture(async ({ start, sessions, frames }) => {
+    const handle = await start();
+    const [{ host, calls, initCaps }] = sessions;
+    assert.equal(handle.disposed, false);
+    assert.equal(initCaps.length, 1);
+    assert.equal(handle.exports.nb_wb_finish_copy, undefined);
+    assert.equal(typeof host.command_copy, "function");
+    assert.equal(host.command_copy(1, 0, "no finish export"), 2);
+    assert.deepEqual(writes, []);
+    assert.equal(handle.commandCopyCount, 1);
+    await nextTick();
+    assert.deepEqual(calls, []);
+    assert.equal(frames.size, 0);
+  }, { clipboard, needsFrame: false });
+}
+
+async function testWebHostCommandCopyAfterDispose() {
+  for (const remount of [false, true]) {
+    const { clipboard, writes } = deferredClipboard();
+    await withWebHostFixture(async ({ start, sessions, frames }) => {
+      const handle = await start();
+      const [{ host, calls }] = sessions;
+      assert.equal(host.command_copy(-1, 1, "old session"), -1);
+      assert.equal(writes.length, 1);
+      handle.dispose();
+      assert.equal(host.command_copy(2, 0, "disposed session"), 2);
+      assert.equal(writes.length, 1);
+      assert.equal(handle.commandCopyCount, 2);
+
+      if (remount) await start();
+      writes[0].resolve();
+      await nextTick();
+      assert.deepEqual(calls, [["dispose"]]);
+      if (remount) assert.deepEqual(sessions[1].calls, []);
+      assert.equal(frames.size, 0);
+    }, { clipboard, hasFinishCopy: true, needsFrame: false });
+  }
+}
+
+async function testWebHostCommandCopiesOutOfOrder() {
+  const { clipboard, writes } = deferredClipboard();
+  await withWebHostFixture(async ({ start, sessions }) => {
+    const handle = await start();
+    const [{ host, calls }] = sessions;
+    assert.equal(handle.commandCopyCount, 0);
+    assert.equal(host.command_copy(-1, 1, "first command", 1), -1);
+    assert.equal(handle.commandCopyCount, 1);
+    assert.equal(host.command_copy(7, 2, "second command", 2), -1);
+    assert.equal(handle.commandCopyCount, 2);
+    assert.equal(handle.copyCount, 0);
+
+    host.clipboard_write("edit shortcut");
+    assert.equal(handle.copyCount, 1);
+    assert.equal(handle.commandCopyCount, 2);
+    assert.deepEqual(writes.map(({ text }) => text), ["first command", "second command", "edit shortcut"]);
+
+    writes[2].resolve();
+    writes[1].resolve();
+    await nextTick();
+    assert.deepEqual(calls, [["finish_copy", 7, 2, 0, 2]]);
+
+    writes[0].reject(new DOMException("Denied", "NotAllowedError"));
+    await nextTick();
+    assert.deepEqual(calls, [["finish_copy", 7, 2, 0, 2], ["finish_copy", -1, 1, 1, 1]]);
+    assert.equal(handle.copyCount, 1);
+    assert.equal(handle.commandCopyCount, 2);
+  }, { clipboard, hasFinishCopy: true, needsFrame: false });
+}
+
 async function testWebHostStartupFailureCleanup() {
   const failures = [
     [{ initResult: 1 }, /initial submit returned 1/],
@@ -1432,6 +1588,11 @@ await testWebHostLegacyFocus();
 await testWebHostNbaxStepRefusal();
 await testWebHostDisposeAndRestart();
 await testPasteAcrossWebHostRestart();
+await testWebHostCommandCopyCompletion();
+await testWebHostCommandCopySyncFailure();
+await testWebHostCommandCopyLegacyEntry();
+await testWebHostCommandCopyAfterDispose();
+await testWebHostCommandCopiesOutOfOrder();
 await testWebHostStartupFailureCleanup();
 await testWebHostDisposeDuringStep();
 await testWebHostDebugGlobalCollisionCleanup();

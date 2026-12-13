@@ -135,8 +135,61 @@ pub fn[S, M] run(
   nbax_v3~ : Bool = false,
   nbax_v4~ : Bool = false,
 ) -> Unit raise {
+  run_session(
+    app,
+    init,
+    None,
+    title~,
+    width~,
+    height~,
+    nbax_v2~,
+    nbax_v3~,
+    nbax_v4~,
+  )
+}
+
+///|
+/// Open a window with application commands and acknowledged clipboard writes.
+pub fn[S, M] run_with_commands(
+  app : @element.App[S, M],
+  init : S,
+  commands : @element.CommandBindings[S, M],
+  title~ : String,
+  width~ : Int32,
+  height~ : Int32,
+  nbax_v2~ : Bool = false,
+  nbax_v3~ : Bool = false,
+  nbax_v4~ : Bool = false,
+) -> Unit raise {
+  run_session(
+    app,
+    init,
+    Some(commands),
+    title~,
+    width~,
+    height~,
+    nbax_v2~,
+    nbax_v3~,
+    nbax_v4~,
+  )
+}
+
+///|
+fn[S, M] run_session(
+  app : @element.App[S, M],
+  init : S,
+  commands : @element.CommandBindings[S, M]?,
+  title~ : String,
+  width~ : Int32,
+  height~ : Int32,
+  nbax_v2~ : Bool,
+  nbax_v3~ : Bool,
+  nbax_v4~ : Bool,
+) -> Unit raise {
   @element.validate_window_size(width, height)
   @element.check_host_protocol(host_protocol_versions())
+  let bench = RunBench::from_env(host_now_ns())
+  defer bench.emit_exit()
   let ctx = AppContext::new()
   defer ctx.destroy()
   if nbax_v4 {
@@ -174,6 +227,18 @@ pub fn[S, M] run(
     0U
   }
   rt.set_shell_caps(ctx.shell_caps() & (run_shell_caps | nbax_cap))
+  if commands is Some(bindings) {
+    let available = (ctx.shell_caps() & @element.shell_cap_sync_clipboard) != 0U
+    rt.enable_commands(bindings, copy=(_, text) => {
+      if !available {
+        Some(Unavailable)
+      } else if clipboard_set_text(text) {
+        Some(Done)
+      } else {
+        Some(Denied)
+      }
+    })
+  }
   rt.set_primary_mod(ctx.primary_mod())
   rt.set_double_click_interval_ns(double_click_interval_ns())
   let session = @element.WindowSession::new(rt, win.window_id())
@@ -185,7 +250,9 @@ pub fn[S, M] run(
     }
   }
   let submit = fn(base : FixedArray[Byte], sidecar : FixedArray[Byte]) {
-    win.submit_packet_ext(base, sidecar)
+    let result = win.submit_packet_ext(base, sidecar)
+    bench.on_submit(result)
+    result
   }
   let metrics = fn() { read_run_metrics(win) }
   let clock : RunClock = {
@@ -244,16 +311,23 @@ pub fn[S, M] run(
   }
   let ax = WindowAxSync::new(nbax_v2~, nbax_v3~, nbax_v4~)
   render(false)
+  bench.emit_live("start", ctx, win, rt)
+  defer bench.emit_live("stop", ctx, win, rt)
   while !session.exit_requested() {
     let now_ns = host_now_ns()
+    bench.sample(ctx, win, rt, now_ns)
+    bench.drive(win, now_ns, clock.frame_ns)
     if ax.sync(win, rt, now_ns) {
       session.request_frame()
     }
     let wants = session.wants_frame()
     win.set_frame_demand(wants)
-    let wait_ms = ax.next_wait_ms(
+    let wait_ms = bench.cap_wait_ms(
       now_ns,
-      run_wait_ms(wants, now_ns, clock.next_due_ns, clock.frame_ns),
+      ax.next_wait_ms(
+        now_ns,
+        run_wait_ms(wants, now_ns, clock.next_due_ns, clock.frame_ns),
+      ),
     )
     let batch = ctx.poll_dispatch(wait_ms~, on_live_resize~)
     if resize_error.val is Some(err) {

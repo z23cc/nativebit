@@ -30,7 +30,7 @@
 
 // Symbol ownership map (strictly disjoint across Lane A and Lane B; zero duplicate symbols):
 //   - nb_win_d3d11.cpp  (Lane A): app_create/create_warp/destroy/caps/d3d11_available/is_warp/
-//                                 device_gen/simulate_device_lost/recover_device;
+//                                 device_gen/simulate_device_lost/recover_device/resource_counts;
 //                                 offscreen_*; surface_*; nb_win_test_set_force_surface_busy;
 //                                 nb_win_d3d11_*.
 //   - nb_win_dwrite.cpp (Lane A): font_epoch/icon_epoch/configure_atlas/atlas_evictions/
@@ -99,6 +99,7 @@ struct NbWinAppContext {
   std::atomic<uint32_t> next_window_gen{1};
   std::atomic<uint32_t> next_pointer_seq_id{1};
   std::atomic<int32_t> idle_pump_ticks{0};
+  std::atomic<uint32_t> submits_accepted{0};
   DWORD ui_thread_id = 0;
 
   NbWinD3D11State *d3d = nullptr;
@@ -161,6 +162,8 @@ int32_t nb_win_d3d11_window_submit_ext(
 bool nb_win_dwrite_init(NbWinAppContext *app);
 void nb_win_dwrite_shutdown(NbWinAppContext *app);
 void nb_win_dwrite_on_device_reset(NbWinAppContext *app);
+// Caller holds render_lock. Writes mono pages, color pages and LRU evictions.
+void nb_win_dwrite_atlas_counts(NbWinAppContext *app, uint32_t out3[3]);
 
 // Implemented in `nb_win_ledger.cpp` (Lane B)
 void nb_win_ledger_init(NbWinAppContext *app);

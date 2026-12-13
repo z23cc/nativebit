@@ -481,6 +481,9 @@ jobs:
       - name: moon build --release (macOS Phase 2 workbench)
         run: moon build --target native --release --strip examples/workbench
 
+      - name: Check macOS benchmark recording and lifecycle rules
+        run: python3 -B -m unittest bench.test_mac_logviewer bench.test_run_bench
+
       - name: Run Phase 3 PR CI deterministic benchmark & all 13 --script gates
         run: python3 bench/run_bench.py --mode ci --skip-wasm
 
@@ -494,12 +497,12 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
           python3 scripts/build_web_workbench.py --cross-browser
 
-      - name: Test the counter, gallery and NBAX v1–v4 in Chromium and WebKit
+      - name: Test the counter, gallery, log viewer and NBAX v1–v4 in Chromium and WebKit
         env:
           NATIVEBIT_TEST_WEB: "1"
         run: >-
           python3 scripts/test_nativebit.py NativeBitTests.test_web_counter
-          NativeBitTests.test_web_gallery NativeBitTests.test_web_nbax -v
+          NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer NativeBitTests.test_web_nbax -v
 
   # Phase 4 P4.0c Windows x64 MSVC + headless D3D11 WARP probe (`docs/phase4-spec.md` §2.3 W-P1).
   windows-warp-probe:

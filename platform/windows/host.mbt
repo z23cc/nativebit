@@ -31,6 +31,13 @@ extern "C" fn nb_host_app_configure_atlas(
 extern "C" fn nb_host_app_atlas_evictions(app_handle : Int64) -> UInt32 = "nb_host_app_atlas_evictions"
 
 ///|
+#borrow(out5)
+extern "C" fn nb_host_app_resource_counts(
+  app_handle : Int64,
+  out5 : FixedArray[UInt32],
+) -> Int32 = "nb_host_app_resource_counts"
+
+///|
 extern "C" fn nb_host_app_caps(app_handle : Int64) -> UInt32 = "nb_host_app_caps"
 
 ///|
@@ -395,6 +402,13 @@ extern "C" fn nb_host_window_set_unified_titlebar(
 extern "C" fn nb_host_clipboard_set_utf16(text : String, len : Int32) -> Int32 = "nb_host_clipboard_set_utf16"
 
 ///|
+#borrow(text)
+extern "C" fn nb_host_clipboard_write_system_utf16(
+  text : String,
+  len : Int32,
+) -> Int32 = "nb_host_clipboard_write_system_utf16"
+
+///|
 #borrow(out_bytes)
 extern "C" fn nb_host_clipboard_get_utf16(
   out_bytes : FixedArray[Byte],
@@ -676,6 +690,34 @@ pub fn AppContext::atlas_evictions(self : AppContext) -> UInt32 {
   } else {
     nb_host_app_atlas_evictions(self.handle)
   }
+}
+
+///|
+/// Host resource counters for benchmarks (`docs/phase5-spec.md` §7). Reading them never takes an
+/// Inspector snapshot. `surface_slots_in_flight` counts offscreen surface slots whose GPU
+/// completion query has not signalled; swapchain presents are not tracked.
+#derive(Eq, Debug, ToJson)
+pub(all) struct WinResourceCounts {
+  atlas_mono_pages : UInt32
+  atlas_color_pages : UInt32
+  atlas_evictions : UInt32
+  surface_slots_in_flight : UInt32
+  submits_accepted : UInt32
+}
+
+///|
+pub fn AppContext::resource_counts(self : AppContext) -> WinResourceCounts? {
+  let out = FixedArray::make(5, 0U)
+  guard self.handle != 0L && nb_host_app_resource_counts(self.handle, out) != 0 else {
+    return None
+  }
+  Some({
+    atlas_mono_pages: out[0],
+    atlas_color_pages: out[1],
+    atlas_evictions: out[2],
+    surface_slots_in_flight: out[3],
+    submits_accepted: out[4],
+  })
 }
 
 ///|

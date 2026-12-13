@@ -1546,6 +1546,13 @@ void test_silent_pump(int64_t app) {
   CHECK(nb_host_clipboard_set_utf16(clip, 3) == 1);
   uint16_t back[8] = {};
   CHECK(nb_host_clipboard_get_utf16(back, 8) == 3 && back[1] == 0x00E9);
+  if (OpenClipboard(nullptr)) {
+    int32_t written = -1;
+    std::thread writer([&] { written = nb_host_clipboard_write_system_utf16(clip, 3); });
+    writer.join();
+    CHECK(CloseClipboard());
+    CHECK(written == 0);
+  }
   nb_host_window_destroy(w);
 }
 

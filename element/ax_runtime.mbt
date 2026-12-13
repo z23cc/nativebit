@@ -598,6 +598,10 @@ pub fn[State, Msg, H : HostOutboundPort] Runtime::apply_ax_action_with_host(
       match click {
         Some(msg) => {
           self.dispatch_msg(msg)
+          self.drive_commands()
+          if self.disposed {
+            return true
+          }
           self.reconcile_and_check_ime(
             work_map,
             list_active_work,
@@ -665,6 +669,10 @@ pub fn[State, Msg, H : HostOutboundPort] Runtime::apply_ax_action_with_host(
             self.ime_base = None
             self.last_synced_model = None
             self.last_synced_geom = None
+          }
+          self.drive_commands()
+          if self.disposed {
+            return true
           }
           self.reconcile_and_check_ime(work_map, list_active_work, host)
           self.sync_ime_owner_change(work_map, host)

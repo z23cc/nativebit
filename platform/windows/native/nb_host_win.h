@@ -19,6 +19,8 @@ int32_t nb_host_app_is_warp(int64_t app_handle);
 uint32_t nb_host_app_device_gen(int64_t app_handle);
 int32_t nb_host_app_simulate_device_lost(int64_t app_handle);
 int32_t nb_host_app_recover_device(int64_t app_handle);
+// Command acknowledgements require a successful system write, even on a headless station.
+int32_t nb_host_clipboard_write_system_utf16(const uint16_t *utf16, int32_t len);
 
 // Controlled host offscreen surface 3-slot D3D11 ring (`NBEX` kind=3, D3D11_QUERY_EVENT)
 int32_t nb_host_surface_create(
@@ -60,6 +62,11 @@ int32_t nb_host_surface_debug_state(
     uint32_t surface_id,
     uint32_t surface_gen,
     int32_t *out_stats6);
+
+// Read-only benchmark counters (`docs/phase5-spec.md` §7); never snapshots Inspector state.
+// out5: mono atlas pages, color atlas pages, atlas evictions, surface slots awaiting GPU
+// completion, and window plus offscreen submits accepted since the AppContext was created.
+int32_t nb_host_app_resource_counts(int64_t app_handle, uint32_t *out5);
 
 // Standard system caption, with width and height specifying the client area.
 int64_t nb_win_window_create_standard(

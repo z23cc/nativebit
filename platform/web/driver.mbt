@@ -9,6 +9,39 @@ priv enum WebInput {
   Event(HostEvent)
   Ime(UInt32, KeyInterp)
   Ax(UInt32, @element.AxAction)
+  Copied(UInt64, @element.CommandResult)
+}
+
+///|
+/// `command_copy` and `nb_wb_finish_copy` result codes (`WEB_ABI.md` §2.3): `-1` is
+/// pending, `0` Done, `1` Denied, `2` Unavailable; other codes are invalid.
+fn copy_result(code : Int32) -> @element.CommandResult? {
+  match code {
+    0 => Some(Done)
+    1 => Some(Denied)
+    2 => Some(Unavailable)
+    _ => None
+  }
+}
+
+///|
+fn web_command_copy(
+  id : UInt64,
+  text : String,
+  generation : Int32,
+) -> @element.CommandResult? {
+  let code = host_command_copy(
+    id.to_uint().reinterpret_as_int(),
+    (id >> 32).to_uint().reinterpret_as_int(),
+    text,
+    generation,
+  )
+  if code == -1 {
+    None
+  } else {
+    // A host that cannot acknowledge later must not leave the copy pending.
+    Some(copy_result(code).unwrap_or(Unavailable))
+  }
 }
 
 ///|
@@ -26,6 +59,7 @@ priv struct WebSession[State, Msg] {
   mut accepted_frames : Int32
   mut last_base_bytes : Int32
   mut last_ext_bytes : Int32
+  mut render_attempts : Int32
   // NBAX version the accepted view requires when it exceeds the negotiated one, else 0.
   mut nbax_refused : Int32
 }
@@ -37,6 +71,7 @@ pub struct WebDriver[State, Msg] {
   priv on_viewport : (@element.Runtime[State, Msg], Int32, Int32, Float) -> Unit
   priv after_input : (@element.Runtime[State, Msg]) -> Unit
   priv mut current : WebSession[State, Msg]?
+  priv mut generation : Int32
   priv mut in_step : Bool
   priv nbax : Int32
 }
@@ -59,7 +94,14 @@ pub fn[State, Msg] WebDriver::new(
   nbax_v4~ : Bool = false,
 ) -> WebDriver[State, Msg] {
   let nbax = nbax_version(nbax_v2, nbax_v3, nbax_v4)
-  { on_viewport, after_input, current: None, in_step: false, nbax, }
+  {
+    on_viewport,
+    after_input,
+    current: None,
+    generation: 0,
+    in_step: false,
+    nbax,
+  }
 }
 
 ///|
@@ -124,6 +166,7 @@ fn[State, Msg] WebSession::render(
   self : WebSession[State, Msg],
   now : UInt64,
 ) -> @engine.SubmitResult? {
+  self.render_attempts = self.render_attempts + 1
   let result = self.rt.frame_with_host_ext(
     [],
     now,
@@ -247,6 +290,7 @@ fn[State, Msg] WebSession::drain(
           Ax(rev, action) if rev != 0U && rev == self.ax.rev => {
             let _ = self.rt.apply_ax_action_with_host(action, self.host)
           }
+          Copied(id, result) => self.rt.finish_copy(id, result)
           _ => ()
         }
         marked_during_input = marked_during_input || self.host.has_marked()
@@ -289,6 +333,7 @@ pub fn[State, Msg] WebDriver::init(
     }
   }
   self.in_step = true
+  self.generation += 1
   let rt = create(dpr_or_one(dpr))
   rt.set_host_caps(web_host_caps)
   rt.set_shell_caps(shell_caps.reinterpret_as_uint())
@@ -315,6 +360,7 @@ pub fn[State, Msg] WebDriver::init(
     accepted_frames: 0,
     last_base_bytes: 0,
     last_ext_bytes: 0,
+    render_attempts: 0,
     nbax_refused: 0,
   }
   self.current = Some(session)
@@ -722,6 +768,24 @@ pub fn[State, Msg] WebDriver::push_ax_action(
 }
 
 ///|
+/// Completes an asynchronous copy that `command_copy` left pending. The result is
+/// queued with input so it reaches the runtime at the next step, never inside one.
+/// Invalid codes, a missing session and stale or repeated IDs are ignored.
+pub fn[State, Msg] WebDriver::finish_copy(
+  self : WebDriver[State, Msg],
+  id_lo : Int32,
+  id_hi : Int32,
+  result : Int32,
+  generation : Int32,
+) -> Unit {
+  guard generation == self.generation else { return }
+  guard copy_result(result) is Some(result) else { return }
+  let id = (id_hi.reinterpret_as_uint().to_uint64() << 32) |
+    id_lo.reinterpret_as_uint().to_uint64()
+  self.enqueue(Copied(id, result))
+}
+
+///|
 pub fn[State, Msg] WebDriver::font_ready(self : WebDriver[State, Msg]) -> Unit {
   if self.current is Some(session) {
     session.shaper.font_ready()
@@ -761,6 +825,9 @@ pub fn[State, Msg] WebDriver::stat(
     15 => (session.nbax_refused != 0).to_int()
     16 => (session.nbax_refused == 3).to_int()
     17 => (session.nbax_refused == 4).to_int()
+    18 => session.rt.scene().live_node_count()
+    19 => session.rt.scene().layout_count()
+    20 => session.render_attempts
     _ => 0
   }
 }
@@ -773,4 +840,25 @@ pub fn[State, Msg] WebDriver::last_clipboard(
     Some(session) => session.clipboard.last_written()
     None => ""
   }
+}
+
+///|
+/// Use in the WebDriver::init factory for entries exporting nb_wb_finish_copy.
+/// Keeping this apart from init lets existing entries omit the command_copy import.
+pub fn[State, Msg] WebDriver::runtime_with_commands(
+  self : WebDriver[State, Msg],
+  app : @element.App[State, Msg],
+  init : State,
+  vw : Float,
+  vh : Float,
+  scale : Float,
+  commands : @element.CommandBindings[State, Msg],
+) -> @element.Runtime[State, Msg] {
+  let rt = @element.Runtime::new(app, init, vw, vh, scale)
+  // A new session can reuse command IDs while a previous write is still pending.
+  let generation = self.generation
+  rt.enable_commands(commands, copy=(id, text) => {
+    web_command_copy(id, text, generation)
+  })
+  rt
 }

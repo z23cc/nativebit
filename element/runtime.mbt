@@ -12,6 +12,7 @@ pub(all) enum StreamPostResult {
 priv enum ScrollTarget {
   ByKey(UInt64)
   RevealActive(@engine.StableId)
+  ByCommand(UInt64, UInt64) // (command id, target key)
 }
 
 ///|
@@ -163,6 +164,12 @@ pub struct Runtime[State, Msg] {
   priv mut accepted_ax_bindings : Map[UInt64, (Int32, Int32, UInt32)]
   priv mut last_published_ax_values : Map[UInt64, String]
   priv mut ax_rev_counter : UInt32
+  // P5.2: Optional application command driver installed by `enable_commands`. The drive
+  // function receives the runtime and state as arguments so neither forms a reference cycle.
+  priv mut commands : (
+    CommandDriver,
+    (Runtime[State, Msg], CommandDriver) -> Unit,
+  )?
 }
 
 ///|
@@ -256,6 +263,7 @@ pub fn[State, Msg] Runtime::new(
     accepted_ax_bindings: Map([]),
     last_published_ax_values: Map([]),
     ax_rev_counter: 0U,
+    commands: None,
   }
 }
 
@@ -495,6 +503,7 @@ pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::di
     return
   }
   self.disposed = true
+  self.disable_commands()
   self.scene.release_all_shapes(shaper)
   self.release_icons(icon_port)
   self.last_accepted_inspector_snapshot = None
@@ -688,6 +697,7 @@ pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
     self.scene.has_pending_scroll_settle() ||
     !self.pending_scroll_requests.is_empty() ||
     self.has_pending_streams() ||
+    self.commands_due() ||
     self.pending_overlay_recheck ||
     self.var_vl_unconverged ||
     self.scene.dirty_flags() != 0U ||
@@ -1059,6 +1069,9 @@ pub fn[State, Msg] Runtime::dispatch_msg(
   self.state = (self.app.update)(self.state, msg)
   self.unsupported_feature_halted = false
   self.scene.mark_dirty(@engine.dirty_view)
+  if self.commands is Some((d, _)) {
+    d.scan_due = true
+  }
 }
 
 ///|
@@ -2318,6 +2331,37 @@ fn[State, Msg, H : HostOutboundPort] Runtime::handle_signal_event(
 }
 
 ///|
+fn[State, Msg] Runtime::apply_keyed_scroll(
+  self : Runtime[State, Msg],
+  tid : @engine.StableId,
+  tx : Double,
+  ty : Double,
+) -> Unit {
+  let _ = self.scene.apply_scroll_request(tid, tx, ty)
+  // Explicit programmatic scroll overrides any pre-layout structural anchor and refreshes pin policy.
+  if self.get_var_vl_action(tid) is Some(vact) {
+    if self.var_vl_states.get(vact.list_key) is Some(vst) {
+      let applied_sy = match self.scene.scroll_offset_d(tid) {
+        Some((_, s)) => s
+        None => 0.0
+      }
+      vst.frame_anchor = Some(PixelAnchor(applied_sy))
+      if vact.anchor_mode is BottomAnchor {
+        let total_h = vst.index.total_h_pt()
+        let max_sy = if total_h > vact.viewport_h_pt {
+          total_h - vact.viewport_h_pt
+        } else {
+          0.0
+        }
+        vst.pinned_bottom = applied_sy >= max_sy - 4.0
+      } else {
+        vst.pinned_bottom = false
+      }
+    }
+  }
+}
+
+///|
 fn[State, Msg] Runtime::flush_pending_scroll_requests(
   self : Runtime[State, Msg],
 ) -> Unit {
@@ -2330,29 +2374,20 @@ fn[State, Msg] Runtime::flush_pending_scroll_requests(
       ByKey(tkey) => {
         let tid = self.scene.find_unique_by_key(tkey)
         if tid.is_present() {
-          let _ = self.scene.apply_scroll_request(tid, tx, ty)
-          // Explicit programmatic scroll overrides any pre-layout structural anchor and refreshes pin policy.
-          if self.get_var_vl_action(tid) is Some(vact) {
-            if self.var_vl_states.get(vact.list_key) is Some(vst) {
-              let applied_sy = match self.scene.scroll_offset_d(tid) {
-                Some((_, s)) => s
-                None => 0.0
-              }
-              vst.frame_anchor = Some(PixelAnchor(applied_sy))
-              if vact.anchor_mode is BottomAnchor {
-                let total_h = vst.index.total_h_pt()
-                let max_sy = if total_h > vact.viewport_h_pt {
-                  total_h - vact.viewport_h_pt
-                } else {
-                  0.0
-                }
-                vst.pinned_bottom = applied_sy >= max_sy - 4.0
-              } else {
-                vst.pinned_bottom = false
-              }
-            }
-          }
+          self.apply_keyed_scroll(tid, tx, ty)
         }
+      }
+      ByCommand(cid, tkey) => {
+        let tid = self.scene.find_unique_by_key(tkey)
+        let found = self.scene.is_scroll_container(tid)
+        if found {
+          let cur_x = match self.scene.scroll_offset_d(tid) {
+            Some((sx, _)) => sx
+            None => 0.0
+          }
+          self.apply_keyed_scroll(tid, cur_x, ty)
+        }
+        self.finish_command(cid, if found { Done } else { MissingTarget })
       }
       RevealActive(fid) =>
         if self.scene.focused_id() == fid {
@@ -3274,6 +3309,13 @@ fn[
     }
   }
 
+  // 1.4 Consume application commands queued by this batch or by external messages, before the
+  //     drain so a newly accepted Append lands in this same pass.
+  self.drive_commands()
+  if self.disposed {
+    return
+  }
+
   // 1.5 User-first background StreamGate drain (deterministic ascending stream_id order)
   self.drain_streams()
 
@@ -3941,6 +3983,10 @@ fn[
   self.apply_events_and_sync_ime(
     events, now_ns, shaper, host, clipboard, work_map, list_active_work,
   )
+  // A command callback may have disposed the runtime: no layout, shaping or submit after that.
+  if self.disposed {
+    return (false, None)
+  }
   // P3.3b: Consume VarListEditLog diffs & remap anchors strictly BEFORE layout.
   self.sync_var_vl_edits_before_layout()
 

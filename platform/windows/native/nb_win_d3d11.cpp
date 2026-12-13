@@ -1298,6 +1298,7 @@ int32_t nb_host_offscreen_submit_ext(int64_t target_handle, const uint8_t *base,
   const auto result = render(off->app, off->target, p);
   if (result == NB_SUBMIT_ACCEPTED) {
     off->accepted = true;
+    ++off->app->submits_accepted;
   }
   return result;
 }
@@ -1608,6 +1609,26 @@ int32_t nb_host_surface_debug_state(int64_t app_handle, uint32_t id, uint32_t ge
   return 1;
 }
 
+int32_t nb_host_app_resource_counts(int64_t app_handle, uint32_t *out5) {
+  auto *app = app_from(app_handle);
+  if (!app || !out5 || !app->d3d || !app->dwrite) {
+    return 0;
+  }
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  nb_win_dwrite_atlas_counts(app, out5);
+  uint32_t busy = 0;
+  if (!app->d3d->lost) {
+    for (auto &entry : app->d3d->surfaces) {
+      for (auto &slot : entry.second.slots) {
+        busy += slot_busy(app->d3d->context.Get(), slot) ? 1U : 0U;
+      }
+    }
+  }
+  out5[3] = busy;
+  out5[4] = app->submits_accepted.load();
+  return 1;
+}
+
 void nb_win_test_set_force_surface_busy(int64_t app_handle, uint32_t id, uint32_t gen,
                                         int32_t mask) {
   auto *app = app_from(app_handle);
@@ -1758,6 +1779,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
       return NB_SUBMIT_RETRY;
     }
   }
+  ++app->submits_accepted;
   nb_win_tsf_on_frame_accepted(win);
   nb_win_uia_on_frame_accepted(win);
   return NB_SUBMIT_ACCEPTED;

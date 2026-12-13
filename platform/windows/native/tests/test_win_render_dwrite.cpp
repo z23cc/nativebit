@@ -329,7 +329,12 @@ void test_dwrite(int64_t app, int64_t target) {
         hit == 6);
 
   const auto bytes = base_packet(0, {draw_shape(id, lines, 8, 8)}, {});
+  uint32_t counts[5]{};
+  CHECK(nb_host_app_resource_counts(app, counts) == 1);
+  const uint32_t submits_before = counts[4];
   CHECK(submit(target, bytes) == NB_SUBMIT_ACCEPTED);
+  CHECK(nb_host_app_resource_counts(app, counts) == 1);
+  CHECK(counts[0] >= 1 && counts[4] == submits_before + 1);
   std::array<uint8_t, static_cast<size_t>(kWidth * kHeight * 4)> pixels{};
   CHECK(nb_host_offscreen_read_rgba(target, pixels.data(), static_cast<int32_t>(pixels.size())) ==
         static_cast<int32_t>(pixels.size()));
@@ -350,11 +355,24 @@ void test_dwrite(int64_t app, int64_t target) {
     }
   }
   CHECK(gray > 20 && antialiased > 10 && color > 20);
+
+  CHECK(nb_host_offscreen_submit_ext(target, nullptr, 0, nullptr, 0) == NB_SUBMIT_RETRY);
+  CHECK(nb_host_app_resource_counts(app, counts) == 1 && counts[4] == submits_before + 1);
+  auto wrong_viewport = bytes;
+  constexpr uint32_t narrower = kWidth - 1;
+  std::memcpy(wrong_viewport.data() + offsetof(NbFrameHeader, viewport_w_px), &narrower,
+              sizeof(narrower));
+  CHECK(submit(target, wrong_viewport) == NB_SUBMIT_NEED_FULL);
+  CHECK(nb_host_app_resource_counts(app, counts) == 1 && counts[4] == submits_before + 1);
+  CHECK(submit(target, bytes) == NB_SUBMIT_ACCEPTED);
+  CHECK(nb_host_app_resource_counts(app, counts) == 1 && counts[4] == submits_before + 2);
+
   const uint32_t epoch = nb_host_app_font_epoch(app);
   nb_host_release_shape_epoch(app, id, epoch + 1U);
   CHECK(nb_host_app_shape_count(app) == 1);
   CHECK(nb_host_app_bump_font_epoch(app) != epoch);
   CHECK(submit(target, bytes) == NB_SUBMIT_NEED_RESHAPE);
+  CHECK(nb_host_app_resource_counts(app, counts) == 1 && counts[4] == submits_before + 2);
 }
 
 void test_logical_window(int64_t app) {
@@ -411,6 +429,10 @@ int main() {
   const int64_t app = nb_host_app_create_warp();
   CHECK(app != 0 && nb_host_app_is_warp(app) == 1 && nb_host_app_d3d11_available(app) == 1);
   CHECK(nb_host_app_caps(app) == NB_CAP_ALL);
+  uint32_t counts[5]{};
+  CHECK(nb_host_app_resource_counts(0, counts) == 0);
+  CHECK(nb_host_app_resource_counts(app, nullptr) == 0);
+  CHECK(nb_host_app_resource_counts(app, counts) == 1 && counts[4] == 0);
   CHECK(nb_host_app_configure_atlas(app, 64, 1) == 1);
   const int64_t target = nb_host_offscreen_create(app, kWidth, kHeight);
   CHECK(target != 0);

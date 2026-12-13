@@ -2322,6 +2322,26 @@ int32_t nb_host_window_display_hz(int64_t window_handle) {
   }
 }
 
+// Phase 5.3 soak telemetry: weak, main-thread-only registries of every context and AppKit object
+// a window ever created, so a sampler can count how many outlived their destroy call.
+static NSHashTable *g_nb_bench_live[5];
+static NSHashTable<NbGpuSubmitGate *> *g_nb_bench_gates;
+
+static void nb_bench_track(NbAppContext *app, NbWindowContext *ctx) {
+  if (g_nb_bench_live[0] == nil) {
+    g_nb_bench_gates = [NSHashTable weakObjectsHashTable];
+    for (int i = 0; i < 5; i++) {
+      g_nb_bench_live[i] = [NSHashTable weakObjectsHashTable];
+    }
+  }
+  [g_nb_bench_live[0] addObject:app];
+  [g_nb_bench_gates addObject:app.gpuGate];
+  [g_nb_bench_live[1] addObject:ctx];
+  if (ctx.domain != nil) [g_nb_bench_live[2] addObject:ctx.domain];
+  if (ctx.nsWindow != nil) [g_nb_bench_live[3] addObject:ctx.nsWindow];
+  if (ctx.metalView != nil) [g_nb_bench_live[4] addObject:ctx.metalView];
+}
+
 int64_t nb_host_window_create_ex(
     int64_t app_handle,
     uint32_t role,
@@ -2476,6 +2496,7 @@ int64_t nb_host_window_create_ex(
     }
 
     app.windows[@(wid)] = ctx;
+    nb_bench_track(app, ctx);
     return (int64_t)(uintptr_t)CFBridgingRetain(ctx);
   }
 }
@@ -4658,6 +4679,72 @@ uint64_t nb_host_double_click_interval_ns(void) {
       sec = 2.0;
     }
     return (uint64_t)(sec * 1000000000.0);
+  }
+}
+
+// Phase 5.3 read-only soak counters: `[mono_pages, color_pages, glyph_cache, shapes, icons,
+// atlas_evictions]` for a window resource domain or an app's main domain. Returns 0 when unresolved.
+int32_t nb_host_bench_domain_counts(int64_t domain_or_app_handle, int32_t *out6) {
+  if (out6 == NULL) return 0;
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(domain_or_app_handle);
+    if (domain == nil) return 0;
+    os_unfair_lock_lock(&domain->_lock);
+    out6[0] = (int32_t)domain.monoPages.count;
+    out6[1] = (int32_t)domain.colorPages.count;
+    out6[2] = (int32_t)domain.glyphCache.count;
+    out6[3] = (int32_t)domain.shapeTable.count;
+    out6[4] = (int32_t)domain.iconTable.count;
+    out6[5] = (int32_t)domain.atlasEvictions;
+    os_unfair_lock_unlock(&domain->_lock);
+    return 1;
+  }
+}
+
+// `[app_windows, in_flight_cbs, live_apps, live_windows, live_domains, live_nswindows,
+// live_views]`. After teardown, Metal may still retain gates without retaining their apps.
+void nb_host_bench_process_counts(int64_t app_handle, int32_t *out7) {
+  if (out7 == NULL) return;
+  @autoreleasepool {
+    out7[0] = 0;
+    out7[1] = 0;
+    if (app_handle != 0) {
+      NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
+      out7[0] = (int32_t)app.windows.count;
+      out7[1] = nb_apple_app_in_flight_cb_count(app_handle);
+    } else {
+      for (NbGpuSubmitGate *gate in g_nb_bench_gates.allObjects) {
+        out7[1] += atomic_load_explicit(&gate->_inFlight, memory_order_seq_cst);
+      }
+    }
+    for (int i = 0; i < 5; i++) {
+      out7[2 + i] = g_nb_bench_live[i] == nil ? 0 : (int32_t)g_nb_bench_live[i].allObjects.count;
+    }
+  }
+}
+
+// Queue one synthetic precise wheel event at the content center through the real dispatch path.
+int32_t nb_host_bench_enqueue_scroll(int64_t window_handle, float dy_pt) {
+  if (window_handle == 0) return 0;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.app == nil || !ctx.windowInitialized || ctx.metalView == nil) return 0;
+    NSRect b = ctx.metalView.bounds;
+    nb_event_append_scroll(
+        ctx.app, ctx.windowId, nb_host_now_ns(), 0U, 0U, 1U, 0U,
+        (float)NSMidX(b), (float)NSMidY(b), 0.0f, dy_pt);
+    return 1;
+  }
+}
+
+// Press the standard close button, which reaches MoonBit as a real CloseRequested signal.
+int32_t nb_host_bench_request_close(int64_t window_handle) {
+  if (window_handle == 0) return 0;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.nsWindow == nil || !ctx.windowInitialized) return 0;
+    [ctx.nsWindow performClose:nil];
+    return 1;
   }
 }
 

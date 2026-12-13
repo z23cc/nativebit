@@ -31,6 +31,14 @@ fn host_set_cursor(kind : Int32) -> Unit = "host" "set_cursor"
 fn host_clipboard_write(text : String) -> Unit = "host" "clipboard_write"
 
 ///|
+fn host_command_copy(
+  id_lo : Int32,
+  id_hi : Int32,
+  text : String,
+  generation : Int32,
+) -> Int32 = "host" "command_copy"
+
+///|
 fn host_ax_stage_value(
   rev : UInt32,
   id_lo : UInt32,

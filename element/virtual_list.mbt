@@ -194,6 +194,7 @@ pub fn[Msg] virtual_list(
     surface_spec: None,
     ax_role_flags: 0U,
     ax_label: "",
+    ax_extra: None,
   }
 }
 
@@ -341,6 +342,7 @@ pub fn[Msg] virtual_list_var(
       surface_spec: None,
       ax_role_flags: 0U,
       ax_label: "",
+      ax_extra: None,
     }
     kids.push(wrapper)
   }
@@ -417,5 +419,6 @@ pub fn[Msg] virtual_list_var(
     surface_spec: None,
     ax_role_flags: 0U,
     ax_label: "",
+    ax_extra: None,
   }
 }

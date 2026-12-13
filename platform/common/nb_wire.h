@@ -53,6 +53,7 @@
 #define NB_SHELLCAP_SYNC_CLIPBOARD (1U << 9)
 #define NB_SHELLCAP_RELIABLE_AX_DETECTION (1U << 10)
 #define NB_SHELLCAP_NBAX_V2 (1U << 11)
+#define NB_SHELLCAP_NBAX_V3 (1U << 12)
 
 // Modifier bitmask matching `engine/events.mbt`
 #define NB_MOD_SHIFT (1U << 0)
@@ -235,12 +236,20 @@ typedef struct {
 #define NB_AX_MAGIC 0x5841424EU
 #define NB_AX_VERSION 1U
 #define NB_AX_VERSION_V2 2U
+#define NB_AX_VERSION_V3 3U
 #define NB_AX_ROLE_MAX_V1 10U
 #define NB_AX_ROLE_CHECK_BOX 11U
 #define NB_AX_ROLE_RADIO_GROUP 12U
 #define NB_AX_ROLE_RADIO_BUTTON 13U
 #define NB_AX_ROLE_SWITCH 14U
 #define NB_AX_ROLE_MAX_V2 14U
+#define NB_AX_ROLE_TAB_LIST 15U
+#define NB_AX_ROLE_TAB 16U
+#define NB_AX_ROLE_TAB_PANEL 17U
+#define NB_AX_ROLE_COMBO_BOX 18U
+#define NB_AX_ROLE_LIST_BOX 19U
+#define NB_AX_ROLE_LIST_OPTION 20U
+#define NB_AX_ROLE_MAX_V3 20U
 #define NB_AX_HEADER_BYTES 32U
 #define NB_AX_RECORD_BYTES 72U
 #define NB_AX_MAX_NODES 174761U
@@ -258,10 +267,14 @@ typedef struct {
 #define NB_AX_NODE_FLAG_SETTABLE (1U << 3)
 // Bits 4 and 5 encode the value mode in both versions.
 #define NB_AX_NODE_FLAG_CHECKED (1U << 6)
+#define NB_AX_NODE_FLAG_SELECTED (1U << 7)
+#define NB_AX_NODE_FLAG_EXPANDED (1U << 8)
 // Independent of PRESS. Bits 7 and 8 remain reserved for selection and expansion.
 #define NB_AX_NODE_FLAG_FOCUSABLE (1U << 9)
+#define NB_AX_NODE_FLAG_ACTIVE (1U << 10)
 #define NB_AX_NODE_MASK_V1 0x3FU
 #define NB_AX_NODE_MASK_V2 0x27FU
+#define NB_AX_NODE_MASK_V3 0x7FFU
 #define NB_AX_VALUE_MODE_EMPTY 0U
 #define NB_AX_VALUE_MODE_INLINE 1U
 #define NB_AX_VALUE_MODE_UNCHANGED 2U
@@ -270,6 +283,8 @@ typedef struct {
 #define NB_AX_ACTION_PRESS 1U
 #define NB_AX_ACTION_FOCUS 2U
 #define NB_AX_ACTION_SET_VALUE 3U
+#define NB_AX_ACTION_EXPAND 4U
+#define NB_AX_ACTION_COLLAPSE 5U
 
 typedef struct {
   uint32_t magic;

@@ -1,32 +1,92 @@
-import { decodeAx, unpackU16Bytes } from "./nb_wire.mjs";
+import { decodeAx, keyCode, unpackU16Bytes } from "./nb_wire.mjs";
 
 const roles = [null, "group", "button", "textbox", "textbox", null,
   "listbox", "option", "menu", "menuitem", "dialog",
-  "checkbox", "radiogroup", "radio", "switch"];
-const checkable = role => role === 11 || role === 13 || role === 14;
+  "checkbox", "radiogroup", "radio", "switch",
+  "tablist", "tab", "tabpanel", "combobox", "listbox", "option"];
 const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
+const flagState = (flags, bit) => String(Boolean(flags & bit));
+// Every attribute the mirror derives from role, state flags and relations.
+const ariaNames = ["aria-checked", "aria-selected", "aria-expanded",
+  "aria-controls", "aria-labelledby", "aria-activedescendant"];
+let mirrorCount = 0;
+
+function stateAttributes({ role, flags }) {
+  const aria = {};
+  if (role === 11 || role === 13 || role === 14) aria["aria-checked"] = flagState(flags, 0x40);
+  if (role === 16 || role === 20) aria["aria-selected"] = flagState(flags, 0x80);
+  if (role === 18) aria["aria-expanded"] = flagState(flags, 0x100);
+  return aria;
+}
+
+// Relations name owners by snapshot index: a TabPanel's selected Tab, a ListBox's ComboBox.
+function linkRelations(list) {
+  const append = (aria, name, id) => { aria[name] = aria[name] ? aria[name] + " " + id : id; };
+  for (const record of list) {
+    const owner = list[record.relation];
+    if (owner) {
+      append(owner.aria, "aria-controls", record.el.id);
+      record.aria["aria-labelledby"] = owner.el.id;
+    }
+    const popup = list[record.parent];
+    if (record.role === 20 && (record.flags & 0x400) && popup?.role === 19) {
+      const combo = list[popup.relation];
+      if (combo) combo.aria["aria-activedescendant"] = record.el.id;
+    }
+  }
+}
 
 export function createMirror(container, push) {
   let records = new Map(), rev = 0, version = 1;
-  const staged = new Map();
+  const staged = new Map(), idPrefix = "nb-ax" + ++mirrorCount + "-";
 
+  // Kinds: 1 Press, 2 SetFocus, 3 SetValue, 4 Expand, 5 Collapse.
   function action(event, kind) {
     const el = event.target.closest("[data-nb-id]");
     const record = records.get(el?.dataset.nbId);
-    if (!record || !(record.flags & 1)) return;
-    if ((kind === 1 && !(record.flags & 4)) || (kind === 3 && !(record.flags & 8))) return;
+    if (!record || !(record.flags & 1)) return false;
+    // A ComboBox click names the target state, so clicks against one snapshot all agree.
+    if (kind === 1 && record.role === 18) kind = record.flags & 0x100 ? 5 : 4;
+    if (kind === 2 && record.role >= 15 && !(record.flags & 0x200)) return false;
+    if (kind === 3 ? !(record.flags & 8) : kind !== 2 && !(record.flags & 4)) return false;
     const value = kind === 3 ? el.textContent : "";
     if (kind === 3) {
       el.replaceChildren(record.text);
       record.text.data = record.value;
     }
     push("nb_wb_push_ax_action", kind, rev, record.lo, record.hi, value);
+    return true;
+  }
+  function popupKey(event) {
+    const record = records.get(event.target.closest("[data-nb-id]")?.dataset.nbId);
+    if (record?.role !== 18 || (record.flags & 5) !== 5 || event.isComposing) return;
+    const expanded = Boolean(record.flags & 0x100);
+    if (event.key === "Tab") {
+      if (expanded) action(event, 5);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const kind = !expanded && event.key === "ArrowDown" ? 4 :
+      expanded && (event.key === "Escape" || (event.altKey && event.key === "ArrowUp")) ? 5 : 0;
+    if (kind) {
+      if (action(event, kind)) event.preventDefault();
+      return;
+    }
+    // DOM focus is on the mirror, outside the canvas key listener. Use the
+    // same runtime bindings for navigation, disabled options and confirmation.
+    if (event.altKey || !(record.flags & 0x200)) return;
+    const code = event.key === " " ? "Space" : event.key;
+    if (!["ArrowDown", "ArrowUp", "Home", "End", "Enter", "Space"].includes(code)) return;
+    push("nb_wb_push_key", keyCode(code), 0, event.repeat ? 2 : 0, 0, "", "");
+    event.preventDefault();
   }
   const listeners = [["click", 1], ["focusin", 2], ["input", 3]].map(([type, kind]) => {
     const listener = event => action(event, kind);
     container.addEventListener(type, listener);
     return [type, listener];
   });
+  container.addEventListener("keydown", popupKey);
+  listeners.push(["keydown", popupKey]);
 
   function publish(packed, len) {
     const snapshot = decodeAx(unpackU16Bytes(packed, len), version);
@@ -52,6 +112,7 @@ export function createMirror(container, push) {
       previousSibling.set(root, el);
       if (!old) {
         el.dataset.nbId = key;
+        el.id = idPrefix + key.replace(":", "-");
         el.tabIndex = -1;
       }
       if (!old || old.role !== n.role) {
@@ -79,11 +140,6 @@ export function createMirror(container, push) {
           el.removeAttribute("aria-multiline");
         }
       }
-      const checked = checkable(n.role) ? String(Boolean(n.flags & 64)) : null;
-      if (old?.checked !== checked) {
-        if (checked) el.setAttribute("aria-checked", checked);
-        else el.removeAttribute("aria-checked");
-      }
       const listed = n.role === 7 && n.rowIndex >= 0 && n.rowCount > 0;
       if (listed) {
         if (!old?.listed || old.rowIndex !== n.rowIndex) el.setAttribute("aria-posinset", n.rowIndex + 1);
@@ -94,9 +150,20 @@ export function createMirror(container, push) {
       }
       const content = value || (n.role === 5 ? n.label : "");
       if (text.data !== content) text.data = content;
-      const record = { ...n, el, text, value, left, top, listed, checked };
+      const record = { ...n, el, text, value, left, top, listed, aria: stateAttributes(n), old };
       next.set(key, record);
       parents.push(record);
+    }
+    linkRelations(parents);
+    for (const record of parents) {
+      const { el, aria, old } = record;
+      for (const name of ariaNames) {
+        const value = aria[name] ?? null;
+        if ((old?.aria[name] ?? null) === value) continue;
+        if (value === null) el.removeAttribute(name);
+        else el.setAttribute(name, value);
+      }
+      delete record.old;
     }
     for (const [key, record] of records) if (!next.has(key)) record.el.remove();
     records = next;
@@ -106,7 +173,7 @@ export function createMirror(container, push) {
   return {
     /** Sets the NBAX version negotiated with the Wasm entry; packets must match it. */
     negotiate(next) {
-      if (next !== 1 && next !== 2) throw new Error("unsupported NBAX version " + next);
+      if (next !== 1 && next !== 2 && next !== 3) throw new Error("unsupported NBAX version " + next);
       version = next;
     },
     publish_ax_snapshot: publish,

@@ -264,6 +264,7 @@ pub fn[Msg] layer_stack(
       surface_spec: None,
       ax_role_flags: 0U,
       ax_label: "",
+      ax_extra: None,
     }
     kids.push(wrapper)
   }
@@ -291,5 +292,6 @@ pub fn[Msg] layer_stack(
     surface_spec: None,
     ax_role_flags: 0U,
     ax_label: "",
+    ax_extra: None,
   }
 }

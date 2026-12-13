@@ -92,7 +92,7 @@ class NativeBitTests(unittest.TestCase):
         interface.write_bytes(b"// existing interface\n")
         for entry in ("macos/main.mbt", "windows/main.mbt", "web/main.mbt"):
             source = (self.project / entry).read_text(encoding="utf-8")
-            self.assertNotRegex(source, r"\bnbax_v2\s*=\s*true\b", entry)
+            self.assertNotRegex(source, r"\bnbax_v[23]\s*=\s*true\b", entry)
         self.invoke("check")
         self.assertEqual(interface.read_bytes(), b"// existing interface\n")
 
@@ -127,7 +127,8 @@ class NativeBitTests(unittest.TestCase):
             self.assertNotIn(b"@@NB_", (self.project / path).read_bytes(), str(path))
         for entry in ("macos/main.mbt", "windows/main.mbt", "web/main.mbt"):
             source = (self.project / entry).read_text(encoding="utf-8")
-            self.assertRegex(source, r"\bnbax_v2\s*=\s*true\b", entry)
+            self.assertRegex(source, r"\bnbax_v3\s*=\s*true\b", entry)
+            self.assertNotRegex(source, r"\bnbax_v2\s*=\s*true\b", entry)
 
         self.invoke("check")
 
@@ -280,6 +281,16 @@ class NativeBitTests(unittest.TestCase):
         self.new_project("--template", "gallery")
         tests = sorted((self.project / "app").glob("*_wbtest.mbt"))
         private_app_paths = ("app/gallery.mbt", *(f"app/{path.name}" for path in tests))
+
+        entry = self.project / "web" / "main.mbt"
+        source = entry.read_text(encoding="utf-8")
+        opt_in = "nbax_v3=true"
+        self.assertEqual(source.count(opt_in), 1, "Expected one NBAX v3 opt-in")
+        entry.write_text(source.replace(opt_in, "nbax_v2=true"), encoding="utf-8")
+        try:
+            self.verify_web_project("gallery", private_app_paths, "--expect-rejection")
+        finally:
+            entry.write_text(source, encoding="utf-8")
         self.verify_web_project("gallery", private_app_paths)
 
     @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")

@@ -27,7 +27,7 @@ pub struct WebAxBridge {
   mut packet_bytes : Int32
   // private fields
 }
-pub fn WebAxBridge::new(nbax_v2? : Bool) -> Self
+pub fn WebAxBridge::new(nbax_v2? : Bool, nbax_v3? : Bool) -> Self
 pub fn[State, Msg] WebAxBridge::publish_accepted(Self, @element.Runtime[State, Msg]) -> Unit
 
 pub struct WebClipboardPort {
@@ -45,7 +45,7 @@ pub fn[State, Msg] WebDriver::font_ready(Self[State, Msg]) -> Unit
 pub fn[State, Msg] WebDriver::init(Self[State, Msg], Float, Int32, Int32, (Float) -> @element.Runtime[State, Msg]) -> Int32
 pub fn[State, Msg] WebDriver::last_clipboard(Self[State, Msg]) -> String
 pub fn[State, Msg] WebDriver::needs_frame(Self[State, Msg]) -> Int32
-pub fn[State, Msg] WebDriver::new(on_viewport? : (@element.Runtime[State, Msg], Int32, Int32, Float) -> Unit, after_input? : (@element.Runtime[State, Msg]) -> Unit, nbax_v2? : Bool) -> Self[State, Msg]
+pub fn[State, Msg] WebDriver::new(on_viewport? : (@element.Runtime[State, Msg], Int32, Int32, Float) -> Unit, after_input? : (@element.Runtime[State, Msg]) -> Unit, nbax_v2? : Bool, nbax_v3? : Bool) -> Self[State, Msg]
 pub fn[State, Msg] WebDriver::protocol_version(Self[State, Msg], Int32) -> Int32
 pub fn[State, Msg] WebDriver::push_ax_action(Self[State, Msg], Int32, Int32, Int32, Int32, String) -> Unit
 pub fn[State, Msg] WebDriver::push_ime_commit(Self[State, Msg], String) -> Unit

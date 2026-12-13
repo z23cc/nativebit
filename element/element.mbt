@@ -136,6 +136,7 @@ pub struct Element[Msg] {
   // P3.5 pure `element/` AX metadata (never stored in engine::FrameArena or ActionTable).
   priv mut ax_role_flags : UInt32
   priv mut ax_label : String
+  priv mut ax_extra : (UInt64, String)?
 }
 
 ///|
@@ -191,6 +192,7 @@ pub fn[Msg] div() -> Element[Msg] {
     surface_spec: None,
     ax_role_flags: 0U,
     ax_label: "",
+    ax_extra: None,
   }
 }
 
@@ -234,6 +236,7 @@ pub fn[Msg] icon(
     surface_spec: None,
     ax_role_flags: 0U,
     ax_label: "",
+    ax_extra: None,
   }
 }
 
@@ -289,20 +292,29 @@ pub fn[Msg] surface(
     surface_spec: Some({ surface: ref_, fit, straight_alpha, }),
     ax_role_flags: 0U,
     ax_label: "",
+    ax_extra: None,
   }
 }
 
 ///|
 /// Declare explicit accessibility role and optional label (`docs/phase3-spec.md` §4.1.1).
+/// In NBAX v3, owner_key links a panel or popup to its tab or trigger.
+/// A non-editable combo box exposes the current selection via value.
 pub fn[Msg] Element::ax(
   self : Element[Msg],
   role~ : AxRole = None,
+  owner_key~ : UInt64 = 0UL,
+  value~ : String = "",
   label~ : String = "",
 ) -> Element[Msg] {
   self.assert_unsealed()
   if !(role is None) {
     let keep_hidden = self.ax_role_flags & ax_flag_hidden
     self.ax_role_flags = keep_hidden | role.meta_bits()
+    self.ax_extra = None
+  }
+  if owner_key != 0UL || !value.is_empty() {
+    self.ax_extra = Some((owner_key, value))
   }
   if label.length() > 0 {
     self.ax_label = label
@@ -371,6 +383,7 @@ pub fn[Msg] text(
     surface_spec: None,
     ax_role_flags: 0U,
     ax_label: "",
+    ax_extra: None,
   }
 }
 
@@ -415,6 +428,7 @@ pub fn[Msg] text_input(
     surface_spec: None,
     ax_role_flags: 0U,
     ax_label: "",
+    ax_extra: None,
   }
   let flags = @engine.ctrl_focusable | @engine.ctrl_text_input
   let act : TextInputAction[Msg] = {
@@ -466,6 +480,7 @@ pub fn[Msg] text_input(
     surface_spec: None,
     ax_role_flags: 0U,
     ax_label: "",
+    ax_extra: None,
   }
 }
 
@@ -1232,6 +1247,7 @@ pub fn[Msg, Out] Element::map(
     surface_spec: self.surface_spec,
     ax_role_flags: self.ax_role_flags,
     ax_label: self.ax_label,
+    ax_extra: self.ax_extra,
   }
 }
 
@@ -1413,7 +1429,7 @@ pub fn[Msg] lower(
   root : Element[Msg],
   arena : @engine.FrameArena,
 ) -> ActionTable[Msg] {
-  let (actions, _) = lower_with_ax(root, arena)
+  let (actions, _) = lower_with_ax_data(root, arena)
   actions
 }
 
@@ -1425,10 +1441,33 @@ pub fn[Msg] lower_with_ax(
   root : Element[Msg],
   arena : @engine.FrameArena,
 ) -> (ActionTable[Msg], Map[Int32, AxMeta]) {
+  let (actions, data) = lower_with_ax_data(root, arena)
+  let metas : Map[Int32, AxMeta] = Map([])
+  for i, entry in data {
+    metas[i] = entry.meta
+  }
+  (actions, metas)
+}
+
+///|
+/// Keep runtime-only ownership and live key bindings out of the public AxMeta record.
+priv struct AxData {
+  meta : AxMeta
+  key : UInt64
+  owner_key : UInt64
+  value : String
+  bindings : Array[(UInt32, UInt32)]
+}
+
+///|
+fn[Msg] lower_with_ax_data(
+  root : Element[Msg],
+  arena : @engine.FrameArena,
+) -> (ActionTable[Msg], Map[Int32, AxData]) {
   root.seal()
   arena.clear()
   let entries : Array[ActionEntry[Msg]] = []
-  let ax_map : Map[Int32, AxMeta] = Map([])
+  let ax_map : Map[Int32, AxData] = Map([])
   let root_idx = lower_node(root, -1, arena, entries, ax_map)
   arena.set_root(root_idx)
   let mut has_var_vl = false
@@ -1447,7 +1486,7 @@ fn[Msg] lower_node(
   parent : Int32,
   arena : @engine.FrameArena,
   entries : Array[ActionEntry[Msg]],
-  ax_map : Map[Int32, AxMeta],
+  ax_map : Map[Int32, AxData],
 ) -> Int32 {
   el.seal()
   let mut flags = el.control_flags
@@ -1464,7 +1503,7 @@ fn[Msg] lower_node(
     }
     None => (-1, -1)
   }
-  match el.kind {
+  let idx = match el.kind {
     Box(kids) => {
       // Enforce strict M1/M2 VirtualList container geometry contract at lowering boundary
       // so caller styling can never violate `padding=0, border=0, Column, Start, gap=0, Clip`,
@@ -1549,9 +1588,6 @@ fn[Msg] lower_node(
       if el.focus_group_mode != @engine.focus_group_none {
         arena.set_focus_group(idx, el.focus_group_mode)
       }
-      if !el.keymap_bindings.is_empty() {
-        arena.set_keymap_bindings(idx, el.keymap_bindings)
-      }
       if el.is_layer_stack_root {
         arena.set_layer_stack_root(idx)
       }
@@ -1591,9 +1627,6 @@ fn[Msg] lower_node(
           arena.set_text_target(idx, child_arena_idx)
         }
       }
-      if el.ax_role_flags != 0U || el.ax_label.length() > 0 {
-        ax_map[idx] = { role_flags: el.ax_role_flags, label: el.ax_label, }
-      }
       idx
     }
     Text(content, style) => {
@@ -1614,9 +1647,6 @@ fn[Msg] lower_node(
       }
       if el.focus_group_mode != @engine.focus_group_none {
         arena.set_focus_group(idx, el.focus_group_mode)
-      }
-      if !el.keymap_bindings.is_empty() {
-        arena.set_keymap_bindings(idx, el.keymap_bindings)
       }
       if el.is_layer_stack_root {
         arena.set_layer_stack_root(idx)
@@ -1644,10 +1674,24 @@ fn[Msg] lower_node(
         Some(spec) => arena.set_surface(idx, spec)
         None => ()
       }
-      if el.ax_role_flags != 0U || el.ax_label.length() > 0 {
-        ax_map[idx] = { role_flags: el.ax_role_flags, label: el.ax_label, }
-      }
       idx
     }
   }
+  // A ComboBox changes its Esc/Tab bindings as it opens and closes. Resolve
+  // these from the live control at L2.5, never twice against the frozen map.
+  if !el.keymap_bindings.is_empty() &&
+    (el.ax_role_flags & 0xFFFFU) != ax_role_combo_box {
+    arena.set_keymap_bindings(idx, el.keymap_bindings)
+  }
+  if el.ax_role_flags != 0U || !el.ax_label.is_empty() {
+    let (owner_key, value) = el.ax_extra.unwrap_or((0UL, ""))
+    ax_map[idx] = {
+      meta: { role_flags: el.ax_role_flags, label: el.ax_label, },
+      key: el.key,
+      owner_key,
+      value,
+      bindings: el.keymap_bindings,
+    }
+  }
+  idx
 }

@@ -74,9 +74,15 @@ pub fn[Msg] roving_vertical(@element.Element[Msg]) -> @element.Element[Msg]
 
 pub fn[Msg] row(Array[@element.Element[Msg]], gap? : Float) -> @element.Element[Msg]
 
+pub fn select_update(SelectModel, SelectEvent, Array[SelectOption], UInt64, visible_rows? : Int32) -> (SelectModel, SelectOutcome)
+
+pub fn[Msg] select_view(SelectModel, (SelectEvent) -> Msg, String, Array[SelectOption], UInt64, Theme, UInt64, placeholder? : String, disabled? : Bool, visible_rows? : Int32, width_pt? : Float) -> (@element.Element[Msg], @element.OverlayEntry[Msg]?)
+
 pub fn shortcut(String, UInt32, label? : String) -> Shortcut?
 
 pub fn[Msg] spacer() -> @element.Element[Msg]
+
+pub fn[Msg] tabs(String, Array[TabItem[Msg]], UInt64, @element.Element[Msg], Theme, UInt64, disabled? : Bool, gap? : Float) -> @element.Element[Msg]
 
 pub fn text_input_update(TextInputModel, TextInputEvent) -> (TextInputModel, TextInputOutcome)
 
@@ -218,12 +224,55 @@ pub struct RadioOption[Msg] {
 }
 pub fn[Msg] RadioOption::new(UInt64, String, Msg, disabled? : Bool) -> Self[Msg]
 
+#derive(Eq, @debug.Debug)
+pub(all) enum SelectEvent {
+  Open
+  Close
+  Confirm
+  Step(Int32)
+  Edge(Bool)
+  Page(Int32)
+  Pick(UInt64)
+  Dismiss(@element.DismissReason)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SelectModel {
+  open : Bool
+  active : Int32
+  top : Int32
+}
+pub fn SelectModel::closed() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SelectOption {
+  key : UInt64
+  label : String
+  disabled : Bool
+}
+pub fn SelectOption::new(UInt64, String, disabled? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SelectOutcome {
+  Idle
+  Picked(UInt64)
+  Closed
+}
+
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) struct Shortcut {
   chord : UInt32
   command : UInt32
   label : String
 }
+
+pub struct TabItem[Msg] {
+  key : UInt64
+  label : String
+  msg : Msg
+  disabled : Bool
+}
+pub fn[Msg] TabItem::new(UInt64, String, Msg, disabled? : Bool) -> Self[Msg]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TextInputEvent {

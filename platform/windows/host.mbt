@@ -1142,6 +1142,10 @@ pub fn AppContext::poll_dispatch(
           items.push(AxAction(awin, Press(apk)))
         } else if akind == 2U {
           items.push(AxAction(awin, Focus(apk)))
+        } else if akind == 4U {
+          items.push(AxAction(awin, Expand(apk)))
+        } else if akind == 5U {
+          items.push(AxAction(awin, Collapse(apk)))
         } else if akind == 3U {
           let blen = ax_len[0]
           let txt = if blen > 0 {
@@ -2551,7 +2555,7 @@ pub fn NativeWindow::ax_check_inactivity(
 
 ///|
 /// Stage any out-of-band external values in 32,768-CU (64 KiB) contiguous UTF-16LE chunks
-/// and atomically publish `pkt` (`NBAX` v1) to the window's UI Automation provider.
+/// and atomically publish `pkt` (any negotiated `NBAX` version) to the window's UI Automation provider.
 /// Returns `true` iff ALL chunks and `publish_ax_snapshot` succeeded.
 pub fn NativeWindow::publish_ax_packet(
   self : NativeWindow,
@@ -2609,13 +2613,20 @@ pub struct WindowAxSync {
   priv mut last_pushed_fid : UInt32
   priv mut last_pushed_focus : UInt64
   priv nbax_v2 : Bool
+  priv nbax_v3 : Bool
 }
 
 ///|
 /// `nbax_v2=true` publishes `NBAX` v2; only valid after `@element.check_nbax_v2` succeeded.
-pub fn WindowAxSync::new(nbax_v2~ : Bool = false) -> WindowAxSync {
+/// `nbax_v3=true` publishes `NBAX` v3 and wins over `nbax_v2`; only valid after
+/// `@element.check_nbax_v3` succeeded.
+pub fn WindowAxSync::new(
+  nbax_v2~ : Bool = false,
+  nbax_v3~ : Bool = false,
+) -> WindowAxSync {
   {
     nbax_v2,
+    nbax_v3,
     was_active: false,
     last_push_ns: 0UL,
     next_push_due_ns: 0UL,
@@ -2694,7 +2705,11 @@ pub fn[State, Msg] WindowAxSync::sync(
   }
   match rt.capture_ax_snapshot() {
     Some(snap) => {
-      let pkt = rt.encode_next_ax_packet(snap, nbax_v2=self.nbax_v2)
+      let pkt = rt.encode_next_ax_packet(
+        snap,
+        nbax_v2=self.nbax_v2,
+        nbax_v3=self.nbax_v3,
+      )
       if win.publish_ax_packet(pkt) {
         rt.commit_ax_publish_success(pkt.next_published_values)
         self.last_push_ns = now_ns

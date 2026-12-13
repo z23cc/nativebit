@@ -1535,6 +1535,7 @@ pub fn Scene::apply_pointer_ext(
   phase : PointerPhase,
   x_pt : Float,
   y_pt : Float,
+  preserve_focus~ : Bool = false,
 ) -> PointerOutcome {
   let x = @nb.sanitize_float(x_pt)
   let y = @nb.sanitize_float(y_pt)
@@ -1543,14 +1544,16 @@ pub fn Scene::apply_pointer_ext(
       self.last_pointer_x = x
       self.last_pointer_y = y
       self.has_pointer_pos = true
-      match self.hit_test_focus_accepted_ext(x, y) {
-        Hit(fe) =>
-          if self.is_valid(fe.id) {
-            let _ = self.set_focused(fe.id, false)
+      if !preserve_focus {
+        match self.hit_test_focus_accepted_ext(x, y) {
+          Hit(fe) =>
+            if self.is_valid(fe.id) {
+              let _ = self.set_focused(fe.id, false)
+            }
+          BlockedDisabled => ()
+          Miss => {
+            let _ = self.set_focused(StableId::invalid(), false)
           }
-        BlockedDisabled => ()
-        Miss => {
-          let _ = self.set_focused(StableId::invalid(), false)
         }
       }
       match self.hit_test_click_accepted_ext(x, y) {

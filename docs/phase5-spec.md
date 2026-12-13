@@ -137,7 +137,7 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 把可复用交互放在现有 `base` 与 `element`，默认样式读取 [Theme](../base/theme.mbt)。已有输入、焦点、快捷键、菜单、列表和检查器优先复用。应用持有受控值，组件只发消息。样式、业务值、交互状态分离。禁用态应统一阻止指针、键盘和辅助动作。
 
-[NBAX v1](../element/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。复选、单选和开关的专用角色及状态从 v2 开始引入。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
+[NBAX v1](../element/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。复选、单选和开关的专用角色及状态从 v2 开始引入。标签页与下拉选择从 v3 开始支持。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
 
 | 批次 | 范围 | 退出依据 |
 |---|---|---|
@@ -147,7 +147,7 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 键盘规则按角色分派。Tab 跳过禁用项。按钮的 Space 由已有的焦点激活路径处理，Enter 在快捷键层指向当前按钮，消费后禁止再触发 Dialog 的默认操作。复选框、单选和开关只用 Space 激活，单选组另支持方向键。输入法组字期间 Enter 先交给输入法。测试分别计数指针、键盘、辅助动作与禁用时的消息。
 
-5.1B 按批次协商 NBAX 版本，计划逐步引入 checked、selected、expanded 状态，不向仅支持 v1 的解码器写入保留位。v1 继续支持原角色集，新语义缺失时显式拒绝启动相关示例。同步变更三端编解码和 [ABI 校验](../scripts/check_wire_abi_parity.py) 的角色上限、标志掩码及版本。验证 macOS 原生角色和值、Windows UIA Toggle 和 SelectionItem、Web ARIA 状态和反向动作。旧版宿主、新旧包交叉、未知位拒绝和空树更新均须有测试。
+5.1B 按批次协商 NBAX 版本，分别通过 v2、v3 引入 checked、selected、expanded 状态，不向仅支持 v1 的解码器写入保留位。v1 继续支持原角色集，新语义缺失时显式拒绝启动相关示例。同步变更三端编解码和 [ABI 校验](../scripts/check_wire_abi_parity.py) 的角色上限、标志掩码及版本。验证 macOS 原生角色和值、Windows UIA Toggle 和 SelectionItem、Web ARIA 状态和反向动作。旧版宿主、新旧包交叉、未知位拒绝和空树更新均须有测试。
 
 Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组件展示默认、禁用、键盘操作与深浅主题，至少一条可回放操作和一条语义断言。发布前逐一验证 NBAX 与宿主角色映射，不能以外观近似冒充完整语义。
 
@@ -165,16 +165,42 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 - **桌面**保留六项 v1 握手，旧客户端仍可连接新宿主。新宿主通过 shell 能力位 `1 << 11` 声明支持 v2。显式调用 `@host.run(..., nbax_v2=true)` 时，创建上下文后、开窗前检查该位，缺失时抛出 `ProtocolMismatch("NBAX", 2, 1)`。未启用的单窗应用在首次接受带 v2 角色的视图时报告错误，无需等待读屏器查询。
 - **Web** 在 `WebDriver::new(nbax_v2=true)` 上启用，入口通过 `driver.protocol_version(index)` 声明要求。只有索引 4 变成 2。JS 在启动前检查版本，Wasm 在创建 Runtime 前复核能力位。错配的驱动不得提交无障碍树。详见 [Web ABI](../platform/web/WEB_ABI.md#4-nbax-versions-and-aria-mirror)。
 - **编码**保留 v1 角色 1–10 和标志掩码 `0x3f`。v2 允许角色 1–14 和掩码 `0x27f`。`CHECKED`（`0x40`）只对 11、13、14 合法，未置位表示未勾选。`FOCUSABLE`（`0x200`）只对启用的 11–14 合法。它独立于 `PRESS`，Windows UIA 据此报告键盘聚焦能力并校验 `SetFocus`。第 7、8 位保留。未知版本、越界角色和未分配位均拒绝。空树仍检查版本。自定义宿主需要先协商再选择编码器，直接把 v2 角色交给底层 `encode_nbax_v1` 会中止程序。
-- **后续准入**。Select 的展开和收起需分别传达目标态，重复展开不得反向关闭。Tabs 和选项的 `selected`、Select 的 `expanded` 及新角色仍须单独协商，当前解码器拒绝这些保留位。
+- **版本隔离**。v2 解码器继续拒绝 v3 新增的角色和保留位。
 
 ### 5.1B2 受控选择组件
 
-[组件实现](../base/checkable.mbt)沿用 `view(state) -> Element[Msg]`。应用持有勾选值和选中键，在 `update` 中处理消息。Gallery 的两个桌面入口和 Web 驱动均启用 NBAX v2，Counter 保持 v1。
+[组件实现](../base/checkable.mbt)沿用 `view(state) -> Element[Msg]`。应用持有勾选值和选中键，在 `update` 中处理消息。5.1B2 的 Gallery 启用 NBAX v2，5.1B3 起统一启用包含这些角色的 v3。Counter 保持 v1。
 
 - `@base.checkbox` 与 `@base.toggle_switch` 接收标签、布尔值、消息、主题和稳定键。可点击整行，Space 在聚焦时激活，Enter 留给上层快捷键。禁用时仍显示当前值，阻止点击、聚焦和辅助操作。装饰与行内文字从辅助树隐藏，控件本身提供名称。
 - `@base.radio_group` 接收组名、选项数组、选中键、主题和组键。通过 `@base.RadioOption::new` 提供非零且唯一的稳定键、标签和选中消息。再次选择同一项也会发送消息，应用应将选中键设为该项。单项及整组都支持 `disabled=true`。
 - Tab 和 Shift+Tab 将单选组视为一个停靠点。进入时优先聚焦已选且可用的项，否则聚焦首个可用项。进入本身不发送消息。四个方向键跳过禁用项并循环，Home 和 End 选首尾可用项，焦点实际移动时才发出目标项的消息。普通焦点组继续保留上次焦点。
 - 同一批输入可能先切页再按 Tab。键盘遍历在布局前按最近一次提交的节点代次识别新挂载的定高行。已布局节点仍按可见区域过滤。指针命中取最近提交的几何信息，设置焦点前复核当前节点是否可聚焦。切回 Basics 时列表从首行重新导航，保留用户已确认的颜色。
+
+### 5.1B3 标签页与下拉选择
+
+[Gallery](../examples/gallery_app/gallery.mbt) 通过 `@base.tabs` 展示 Basics、Choices 和 Schedule。History 用于验证禁用项。Schedule 的 Time zone 演示可选择的下拉框，Language 演示禁用状态。控件只发消息，应用在 `update` 中写入选中键。
+
+- [标签页](../base/tabs.mbt)用 `TabItem::new` 声明稳定键、名称、选中消息和可选的禁用状态。整个标签栏占一个 Tab 停靠点。进入时优先定位可用的选中项。左右键、Home 和 End 移动焦点并选择，跳过禁用项。Space 激活当前项。应用传入活动面板，面板的 `owner_key` 指向选中标签。
+- [下拉选择](../base/select.mbt)将 `SelectModel::closed()` 与已确认的选项键分开保存。`select_view` 返回触发器和可选浮层。将触发器放进布局，把浮层交给常驻的 `layer_stack`。每次 `select_update` 返回新模型和结果，只有 `Picked(key)` 改变应用的选择。两处传入相同选项和 `visible_rows`，默认最多显示 8 项。
+- 展开后焦点留在触发器。上下键、Home 和 End 移动活动项，Enter 或 Space 确认。翻页按钮按整页移动，末页与尾项对齐。整页禁用时没有活动项，确认无效。选项点击按键值提交。Esc、外部点击和 Tab 导航取消本次选择。Tab、Shift+Tab、Ctrl+Tab 在遍历前收起列表并取消尚未释放的指针捕获。输入法组字期间不激活触发器。
+- 指针位置取最近一次 `Accepted` 的几何信息，操作前校验弹层实例仍然存在。同一批次内取消再展开时，新弹层没有已提交的命中区域，外部按下会关闭它并消费整段点击。键盘和辅助操作按当前展开状态决定行为。
+
+**版本协商**。桌面单窗入口和 Web 驱动传入 `nbax_v3=true`。桌面六项基线握手不变，创建窗口前检查能力位 `1 << 12`。Web 入口在索引 4 声明 3，宿主传入 v2 和 v3 两个能力位。缺位时拒绝初始化，保留已有会话。v3 优先于 v2。已有项目可继续选择 v1 或 v2。扩展了 `AxRole` 和 `AxAction` 枚举，使用穷尽匹配的调用方需补齐分支。
+
+| 编号 | 角色 | macOS | Windows UIA | Web |
+|---|---|---|---|---|
+| 15 | TabList | AXTabGroup | Tab + Selection | tablist |
+| 16 | Tab | AXRadioButton / AXTabButton | TabItem + SelectionItem | tab |
+| 17 | TabPanel | AXGroup | Pane | tabpanel |
+| 18 | ComboBox | AXPopUpButton | ComboBox + ExpandCollapse + 只读 Value | combobox |
+| 19 | ListBox | AXList | List + Selection | listbox |
+| 20 | ListOption | AXStaticText | ListItem + SelectionItem | option |
+
+[线协议](../platform/common/nb_ax_wire.h)沿用 32 字节头和 72 字节节点。v3 掩码为 `0x7ff`。`SELECTED`（0x80）仅用于 16、20，`EXPANDED`（0x100）仅用于 18，`ACTIVE`（0x400）仅用于启用的 20。`FOCUSABLE` 在 v2 基础上允许启用的 16、18 使用。17、19 的 `row_index` 表示同一快照中排在前面的所有者索引，分别指向选中标签和展开的触发器。没有关联时填 -1。截断后重新映射索引，丢失目标时清除关联。解码器拒绝非法目标、未知角色、版本及标志组合。
+
+`Expand`（4）和 `Collapse`（5）表达目标状态。同一快照上连续展开两次仍保持展开。宿主基于已接受的树发出通知。macOS 比较容器实际报告的子项身份，Windows 将辅助焦点投影到活动选项并独立报告值变化，[Web](../platform/web/WEB_ABI.md#4-nbax-versions-and-aria-mirror) 用 `aria-controls`、`aria-labelledby` 和 `aria-activedescendant` 关联节点。镜像去重同步比较已提交的聚焦能力。
+
+**5.1B4 下一批**将复用浮层推进 Dialog、Tooltip 和 Toast，分别验收模态焦点与恢复、提示和触发器的关联、通知播报。各自的辅助语义和宿主证据单独记录。
 
 ## 6. 真实应用验证
 
@@ -335,3 +361,23 @@ Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，
 | Gallery | 1,461,736 B | 493,741 B | 178,908 B |
 
 沿用 5.1A 的九文件计量方式。5.1B2 只在 macOS 对 Windows 模板入口完成 MoonBit 检查，仍需在 Windows x64 上验证构建、交互和 UIA。VoiceOver、Narrator、浏览器读屏与真实中文输入法仍待人工验收。
+
+5.1B2 合入 `32e19f3` 后，[远端 check](https://github.com/z23cc/nativebit/actions/runs/49069978944) 七项通过。交互式桌面和人工读屏仍需单独验收。
+
+### 5.1B3 选择与标签页验收
+
+基于 `32e19f3` 的本地工作区，macOS arm64，moon 0.1.20261207。先独立评审事件顺序和协议关系，再按控件、宿主和应用分组复核。
+
+- 七个共享包 Debug 和 Release 结果一致。Wasm、Wasm-GC、JS 各 263 项通过，native 通过 258 项，另有 5 项 panic 测试不受支持，含 2 项旧编码器拒绝 v3 角色的测试。[ABI 校验](../scripts/check_wire_abi_parity.py)核对 87 个常量、9 个结构体大小和 15 个字段偏移。
+- [标签页](../base/p51b3_tabs_test.mbt) 4 项、[下拉选择](../base/p51b3_select_test.mbt) 17 项、[辅助动作](../base/p51b3_ax_test.mbt) 10 项。包含 24 项每页 8 项的分页、禁用页、键盘和组合输入。[Gallery 回放](../examples/gallery_app/gallery_wbtest.mbt) 12 项覆盖同批 Esc → Enter → 外点、按住触发器后 Tab 移焦、Ctrl+Tab 取消、短窗活动行和窄屏弹层。
+- macOS 共享层 82 项、原生宿主 27 项、[AX 桥](../platform/macos/native/tests/test_ax_bridge.m) 29 项通过。生成独立项目后，在 AppKit / Metal 真窗中从 Basics 切换至 Choices 和 Schedule。通过 AXPress 展开 Time zone，跳过 Paris 移至 Tokyo，确认前回读 London，确认后回读 Tokyo。各步核对已接受帧、AX 修订和焦点，关窗后入口正常返回。
+- 交叉链接 `32e19f3` 的 macOS 宿主和本版 Gallery，启动在建窗前以 `ProtocolMismatch("NBAX", 3, 2)` 退出。旧版 Counter 与新宿主链接，`--probe` 返回 `NATIVEBIT_PROBE_OK count=1`。
+- WebKit、Chromium 均通过 [Web 验收](../bench/web/verify_gallery.mjs)。覆盖 v1 Counter、v2 独立应用、v3 Gallery、旧协议拒绝、同一快照的重复展开与收起、DOM 聚焦后的键盘选择和缺能力位时原会话保留。390×480、390×600、390×844 均可用键盘走完 24 行，320×480 可操作 Schedule 和时区浮层。独立 CLI 14 项通过，跳过 Windows WARP 1 项。源码包校验、只读解包和离线复建 4 项通过。
+
+| 项目 | macOS Release strip | Web 原始 | Web gzip |
+|---|---:|---:|---:|
+| Counter | 1,400,184 B | 472,491 B | 170,320 B |
+| Gallery | 1,500,312 B | 512,011 B | 186,418 B |
+| 工作台 | 2,869,088 B | 548,433 B | 195,491 B |
+
+外部项目沿用 5.1A 的九文件口径。工作台 13 条桌面脚本和 Web 回归均通过。预览器 96,978 B、484 个定义函数、零导入，定义函数已达上限。Windows 模板在 macOS 上通过 MoonBit 检查，[UIA 桥测试](../platform/windows/native/tests/test_win_shell_tsf_uia.cpp)通过 Zig x64 交叉编译和链接。仍需 Windows MSVC 构建与执行、真实读屏器和中文输入法验收。

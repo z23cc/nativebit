@@ -157,7 +157,7 @@ int32_t submit(int64_t w) {
   return nb_host_window_submit_ext(w, dummy, 64, nullptr, 0);
 }
 
-// --- NBAX v1 builder ---------------------------------------------------------------------------
+// --- NBAX builder ------------------------------------------------------------------------------
 struct AxNodeSpec {
   uint64_t pk;
   int32_t parent;
@@ -168,6 +168,7 @@ struct AxNodeSpec {
   std::u16string value;  // inline when vmode == 1
   uint32_t vmode;
   uint32_t total_cu;  // for unchanged / external
+  int32_t row_index = 0;
 };
 
 std::vector<uint8_t> build_ax(
@@ -184,6 +185,7 @@ std::vector<uint8_t> build_ax(
     r.w = n.w;
     r.h = n.h;
     r.flags = n.flags | (n.vmode << 4);
+    r.row_index = n.row_index;
     r.label_off = static_cast<uint32_t>(pool.size());
     r.label_cu = static_cast<uint32_t>(n.label.size());
     for (char16_t c : n.label) {
@@ -520,7 +522,7 @@ void check_uia_packed_id(IUnknown *provider, uint64_t expected) {
   fragment->Release();
 }
 
-void check_uia_press(int64_t app, int64_t w, uint32_t rev, uint64_t expected_pk) {
+void check_uia_action(int64_t app, int64_t w, uint32_t rev, uint64_t expected_pk, uint32_t kind) {
   const auto entries = poll_all(app);
   CHECK(entries.size() == 1U);
   const NbDispatchEntry &entry = entries[0].e;
@@ -529,9 +531,13 @@ void check_uia_press(int64_t app, int64_t w, uint32_t rev, uint64_t expected_pk)
   uint64_t pk = 0;
   int32_t nbytes = 0;
   CHECK(nb_host_take_ax_action(app, entry.payload_handle, meta, &pk, nullptr, 0, &nbytes) == 1);
-  CHECK(meta[0] == NB_AX_ACTION_PRESS && meta[1] == win_id(w) && meta[2] == rev);
+  CHECK(meta[0] == kind && meta[1] == win_id(w) && meta[2] == rev);
   CHECK(pk == expected_pk && nbytes == 0);
   nb_host_ack_barrier(app, entry.barrier_serial);
+}
+
+void check_uia_press(int64_t app, int64_t w, uint32_t rev, uint64_t expected_pk) {
+  check_uia_action(app, w, rev, expected_pk, NB_AX_ACTION_PRESS);
 }
 
 // --- (5) NBAX v2 validation and checkable UIA providers ----------------------------------------
@@ -578,7 +584,7 @@ void test_uia_v2(int64_t app) {
   bad.flags = press | focusable;
   CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
   CHECK(publish(w, build_ax(1, -1, {button}, 0)) == 0);
-  CHECK(publish(w, build_ax(1, -1, {button}, 3)) == 0);
+  CHECK(publish(w, build_ax(1, -1, {button}, 4)) == 0);
 
   CHECK(publish(w, build_ax(1, -1, {button})) == 1);
   auto *root = nb_win_uia_test_root(ctx(w));
@@ -783,7 +789,454 @@ void test_uia_v2(int64_t app) {
   drain(app);
 }
 
-// --- (6) silent pump: 0 ticks, real sleeping, cross-thread wake --------------------------------
+void check_uia_v3_validation(int64_t w) {
+  constexpr uint32_t enabled = NB_AX_NODE_FLAG_ENABLED;
+  constexpr uint32_t selected = NB_AX_NODE_FLAG_SELECTED;
+  constexpr uint32_t expanded = NB_AX_NODE_FLAG_EXPANDED;
+  constexpr uint32_t active = NB_AX_NODE_FLAG_ACTIVE;
+  AxNodeSpec node = {0x40, -1, 2U, 0, 0, 80, 24, enabled, u"Control", u"", 0, 0, -1};
+  for (const uint16_t version : {NB_AX_VERSION, NB_AX_VERSION_V2}) {
+    for (uint32_t role = NB_AX_ROLE_TAB_LIST; role <= NB_AX_ROLE_MAX_V3; ++role) {
+      node.role = role;
+      CHECK(publish(w, build_ax(1, -1, {node}, version)) == 0);
+    }
+    node.role = 2U;
+    for (const uint32_t flag : {selected, expanded, active}) {
+      node.flags = enabled | flag;
+      CHECK(publish(w, build_ax(1, -1, {node}, version)) == 0);
+    }
+    node.flags = enabled;
+  }
+
+  const auto rejects_v3 = [&](const std::vector<AxNodeSpec> &nodes) {
+    CHECK(publish(w, build_ax(1, -1, nodes, NB_AX_VERSION_V3)) == 0);
+  };
+  for (uint32_t role = 1; role <= NB_AX_ROLE_MAX_V3; ++role) {
+    node.role = role;
+    if (role != NB_AX_ROLE_TAB && role != NB_AX_ROLE_LIST_OPTION) {
+      node.flags = enabled | selected;
+      rejects_v3({node});
+    }
+    if (role != NB_AX_ROLE_COMBO_BOX) {
+      node.flags = enabled | expanded;
+      rejects_v3({node});
+    }
+    if (role != NB_AX_ROLE_LIST_OPTION) {
+      node.flags = enabled | active;
+      rejects_v3({node});
+    }
+    if (role >= NB_AX_ROLE_TAB_LIST) {
+      node.flags = enabled | NB_AX_NODE_FLAG_CHECKED;
+      rejects_v3({node});
+    }
+  }
+  node.role = NB_AX_ROLE_LIST_OPTION;
+  node.flags = active;
+  rejects_v3({node});
+  for (const uint32_t role : {NB_AX_ROLE_TAB_LIST, NB_AX_ROLE_TAB_PANEL, NB_AX_ROLE_LIST_BOX, NB_AX_ROLE_LIST_OPTION}) {
+    node.role = role;
+    node.flags = enabled | NB_AX_NODE_FLAG_FOCUSABLE;
+    rejects_v3({node});
+  }
+  node.role = 21U;
+  node.flags = enabled;
+  rejects_v3({node});
+  node.role = 2U;
+  node.flags = enabled | 0x800U;
+  rejects_v3({node});
+
+  for (const uint32_t dependent_role : {NB_AX_ROLE_TAB_PANEL, NB_AX_ROLE_LIST_BOX}) {
+    const bool panel = dependent_role == NB_AX_ROLE_TAB_PANEL;
+    AxNodeSpec owner = node;
+    owner.role = panel ? NB_AX_ROLE_TAB : NB_AX_ROLE_COMBO_BOX;
+    owner.flags = enabled | (panel ? selected : expanded);
+    AxNodeSpec dependent = node;
+    dependent.pk++;
+    dependent.role = dependent_role;
+    dependent.flags = enabled;
+    dependent.row_index = 0;
+    AxNodeSpec wrong_owner = owner;
+    wrong_owner.role = panel ? NB_AX_ROLE_LIST_OPTION : NB_AX_ROLE_TAB;
+    wrong_owner.flags = enabled | selected;
+    rejects_v3({wrong_owner, dependent});
+    AxNodeSpec owner_without_state = owner;
+    owner_without_state.flags = enabled;
+    rejects_v3({owner_without_state, dependent});
+
+    AxNodeSpec later_owner = owner;
+    later_owner.pk += 2;
+    for (const int32_t invalid_index : {-2, 1, 2, 3}) {
+      dependent.row_index = invalid_index;
+      rejects_v3({owner, dependent, later_owner});
+    }
+  }
+}
+
+void check_uia_provider_array(SAFEARRAY *items, uint64_t expected_pk) {
+  CHECK(items != nullptr && SafeArrayGetDim(items) == 1U);
+  VARTYPE type = VT_EMPTY;
+  CHECK(SafeArrayGetVartype(items, &type) == S_OK && type == VT_UNKNOWN);
+  LONG lower = 0;
+  LONG upper = -1;
+  CHECK(SafeArrayGetLBound(items, 1U, &lower) == S_OK);
+  CHECK(SafeArrayGetUBound(items, 1U, &upper) == S_OK && upper == lower);
+  IUnknown *item = nullptr;
+  CHECK(SafeArrayGetElement(items, &lower, &item) == S_OK && item != nullptr);
+  check_uia_packed_id(item, expected_pk);
+  item->Release();
+}
+
+// --- (6) NBAX v3 validation and choice providers -------------------------------------------------
+void test_uia_v3(int64_t app) {
+  const HRESULT not_enabled = static_cast<HRESULT>(0x80040200UL);
+  const HRESULT not_supported = static_cast<HRESULT>(0x80040204UL);
+  constexpr uint32_t enabled = NB_AX_NODE_FLAG_ENABLED;
+  constexpr uint32_t press = NB_AX_NODE_FLAG_PRESS;
+  constexpr uint32_t focused = NB_AX_NODE_FLAG_FOCUSED;
+  constexpr uint32_t focusable = NB_AX_NODE_FLAG_FOCUSABLE;
+  constexpr uint32_t selected = NB_AX_NODE_FLAG_SELECTED;
+  constexpr uint32_t expanded = NB_AX_NODE_FLAG_EXPANDED;
+  constexpr uint32_t active = NB_AX_NODE_FLAG_ACTIVE;
+  constexpr uint32_t settable = NB_AX_NODE_FLAG_SETTABLE;
+  constexpr uint32_t caps = NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3;
+  CHECK((nb_host_shell_caps(app) & caps) == caps);
+  uint32_t versions[NB_PROTO_VERSION_COUNT] = {};
+  CHECK(nb_host_protocol_versions(versions) == 1 && versions[4] == 1U);
+  const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
+  CHECK(w != 0);
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  check_uia_v3_validation(w);
+
+  enum NodeIndex {
+    tab_list, tab, other_tab, tab_group, nested_tab, option_under_tabs, panel, combo,
+    list, option, other_option, list_group, nested_option, tab_under_options,
+  };
+  // Selected descendants and selected children of the wrong role exercise both filters.
+  std::vector<AxNodeSpec> nodes = {
+      {0x40, -1, NB_AX_ROLE_TAB_LIST, 0, 0, 80, 24, enabled, u"Tabs", u"", 0, 0, 999},
+      {0x100000041ULL, tab_list, NB_AX_ROLE_TAB, 0, 0, 40, 24, enabled | press | selected, u"First", u"", 0, 0, -2},
+      {0x42, tab_list, NB_AX_ROLE_TAB, 40, 0, 40, 24, enabled | press, u"Second", u"", 0, 0},
+      {0x43, tab_list, 1U, 0, 24, 80, 24, enabled, u"Group", u"", 0, 0, -2},
+      {0x44, tab_group, NB_AX_ROLE_TAB, 0, 24, 40, 24, enabled | selected, u"Nested tab", u"", 0, 0},
+      {0x45, tab_list, NB_AX_ROLE_LIST_OPTION, 40, 24, 40, 24, enabled | selected, u"Wrong role", u"", 0, 0},
+      {0x46, -1, NB_AX_ROLE_TAB_PANEL, 0, 48, 80, 24, enabled | press, u"Panel", u"", 0, 0, tab},
+      {0x47, -1, NB_AX_ROLE_COMBO_BOX, 0, 72, 80, 24, enabled | press | focused | focusable | expanded,
+       u"Color", u"", 0, 0, -200},
+      {0x48, -1, NB_AX_ROLE_LIST_BOX, 0, 96, 80, 96, enabled, u"Colors", u"", 0, 0, combo},
+      {0x100000049ULL, list, NB_AX_ROLE_LIST_OPTION, 0, 96, 80, 24, enabled | press | selected | active,
+       u"Blue", u"", 0, 0, 999},
+      {0x4a, list, NB_AX_ROLE_LIST_OPTION, 0, 120, 80, 24, enabled | press, u"Red", u"", 0, 0},
+      {0x4b, list, 1U, 0, 144, 80, 24, enabled, u"Group", u"", 0, 0},
+      {0x4c, list_group, NB_AX_ROLE_LIST_OPTION, 0, 144, 80, 24, enabled | selected, u"Nested option", u"", 0, 0},
+      {0x4d, list, NB_AX_ROLE_TAB, 0, 168, 80, 24, enabled | selected, u"Wrong role", u"", 0, 0},
+  };
+  uint32_t rev = 0;
+  const auto publish_nodes = [&](int32_t focused_idx) {
+    CHECK(publish(w, build_ax(++rev, focused_idx, nodes, NB_AX_VERSION_V3)) == 1);
+  };
+  publish_nodes(combo);
+  auto *root = nb_win_uia_test_root(ctx(w));
+  CHECK(root != nullptr);
+  auto *root_fragment = uia_interface<IRawElementProviderFragment>(root);
+  std::vector<IRawElementProviderFragment *> fragments;
+  std::vector<IRawElementProviderSimple *> providers;
+  std::vector<IRawElementProviderFragment *> last_child(nodes.size() + 1U, nullptr);
+  for (const AxNodeSpec &node : nodes) {
+    auto *parent = node.parent < 0 ? root_fragment : fragments[node.parent];
+    auto *&previous = last_child[node.parent + 1];
+    auto *fragment = previous ? uia_navigate(previous, NavigateDirection_NextSibling)
+                              : uia_navigate(parent, NavigateDirection_FirstChild);
+    CHECK(fragment != nullptr);
+    check_uia_packed_id(fragment, node.pk);
+    previous = fragment;
+    fragments.push_back(fragment);
+    providers.push_back(uia_interface<IRawElementProviderSimple>(fragment));
+  }
+
+  check_uia_control_type(providers[tab_list], UIA_TabControlTypeId);
+  check_uia_control_type(providers[tab], UIA_TabItemControlTypeId);
+  check_uia_control_type(providers[panel], UIA_PaneControlTypeId);
+  check_uia_control_type(providers[combo], UIA_ComboBoxControlTypeId);
+  check_uia_control_type(providers[list], UIA_ListControlTypeId);
+  check_uia_control_type(providers[option], UIA_ListItemControlTypeId);
+  for (const auto i : {tab, combo, option}) {
+    IUnknown *invoke = nullptr;
+    CHECK(providers[i]->GetPatternProvider(UIA_InvokePatternId, &invoke) == S_OK && invoke == nullptr);
+  }
+
+  const auto check_selection = [&](NodeIndex container, NodeIndex item, BOOL required) {
+    auto *selection = uia_pattern<ISelectionProvider>(providers[container], UIA_SelectionPatternId);
+    BOOL multiple = TRUE;
+    CHECK(selection->get_CanSelectMultiple(&multiple) == S_OK && multiple == FALSE);
+    BOOL actual_required = !required;
+    CHECK(selection->get_IsSelectionRequired(&actual_required) == S_OK && actual_required == required);
+    SAFEARRAY *items = nullptr;
+    CHECK(selection->GetSelection(&items) == S_OK);
+    check_uia_provider_array(items, nodes[item].pk);
+    CHECK(SafeArrayDestroy(items) == S_OK);
+    selection->Release();
+  };
+  check_selection(tab_list, tab, TRUE);
+  check_selection(list, option, FALSE);
+  const auto check_selected = [](ISelectionItemProvider *item, BOOL expected) {
+    BOOL actual = !expected;
+    CHECK(item->get_IsSelected(&actual) == S_OK && actual == expected);
+  };
+  const auto selection_item = [&](NodeIndex i, BOOL expected, uint64_t parent_pk) {
+    auto *item = uia_pattern<ISelectionItemProvider>(providers[i], UIA_SelectionItemPatternId);
+    check_selected(item, expected);
+    IRawElementProviderSimple *container = nullptr;
+    CHECK(item->get_SelectionContainer(&container) == S_OK);
+    if (parent_pk != 0) {
+      CHECK(container != nullptr);
+      check_uia_packed_id(container, parent_pk);
+      container->Release();
+    } else {
+      CHECK(container == nullptr);
+    }
+    return item;
+  };
+  auto *tab_item = selection_item(tab, TRUE, nodes[tab_list].pk);
+  auto *list_item = selection_item(option, TRUE, nodes[list].pk);
+  auto *other_tab_item = selection_item(other_tab, FALSE, nodes[tab_list].pk);
+  auto *other_list_item = selection_item(other_option, FALSE, nodes[list].pk);
+  for (const auto i : {nested_tab, nested_option, tab_under_options, option_under_tabs}) {
+    selection_item(i, TRUE, 0)->Release();
+  }
+  drain(app);
+  CHECK(other_tab_item->Select() == S_OK);
+  check_uia_press(app, w, rev, nodes[other_tab].pk);
+  other_tab_item->Release();
+  CHECK(other_list_item->Select() == S_OK);
+  check_uia_press(app, w, rev, nodes[other_option].pk);
+  other_list_item->Release();
+  for (int repeat = 0; repeat < 2; ++repeat) {
+    CHECK(tab_item->Select() == S_OK);
+    check_uia_press(app, w, rev, nodes[tab].pk);
+    CHECK(list_item->Select() == S_OK);
+    check_uia_press(app, w, rev, nodes[option].pk);
+  }
+
+  auto *expand = uia_pattern<IExpandCollapseProvider>(providers[combo], UIA_ExpandCollapsePatternId);
+  const auto check_expanded = [&](ExpandCollapseState expected) {
+    ExpandCollapseState state = ExpandCollapseState_PartiallyExpanded;
+    CHECK(expand->get_ExpandCollapseState(&state) == S_OK && state == expected);
+  };
+  check_expanded(ExpandCollapseState_Expanded);
+  CHECK(expand->Expand() == S_OK);
+  check_uia_action(app, w, rev, nodes[combo].pk, NB_AX_ACTION_EXPAND);
+  CHECK(expand->Collapse() == S_OK);
+  check_uia_action(app, w, rev, nodes[combo].pk, NB_AX_ACTION_COLLAPSE);
+  VARIANT name{};
+  CHECK(providers[combo]->GetPropertyValue(UIA_NamePropertyId, &name) == S_OK);
+  CHECK(name.vt == VT_BSTR && name.bstrVal != nullptr &&
+        std::wstring(name.bstrVal, SysStringLen(name.bstrVal)) == L"Color");
+  CHECK(VariantClear(&name) == S_OK);
+  const auto check_read_only_value = [&](const wchar_t *expected) {
+    auto *value = uia_pattern<IValueProvider>(providers[combo], UIA_ValuePatternId);
+    BSTR text = nullptr;
+    CHECK(value->get_Value(&text) == S_OK && text != nullptr);
+    CHECK(std::wstring(text, SysStringLen(text)) == expected);
+    SysFreeString(text);
+    BOOL read_only = FALSE;
+    CHECK(value->get_IsReadOnly(&read_only) == S_OK && read_only == TRUE);
+    CHECK(value->SetValue(L"Green") == not_supported);
+    CHECK(poll_all(app).empty());
+    value->Release();
+  };
+  check_read_only_value(L"");
+  const auto check_bool_property = [&](NodeIndex i, PROPERTYID id, bool expected) {
+    VARIANT value{};
+    CHECK(providers[i]->GetPropertyValue(id, &value) == S_OK);
+    CHECK(value.vt == VT_BOOL && value.boolVal == (expected ? VARIANT_TRUE : VARIANT_FALSE));
+    CHECK(VariantClear(&value) == S_OK);
+  };
+  check_bool_property(combo, UIA_IsKeyboardFocusablePropertyId, true);
+  CHECK(fragments[combo]->SetFocus() == S_OK);
+  check_uia_action(app, w, rev, nodes[combo].pk, NB_AX_ACTION_FOCUS);
+
+  const auto check_relation = [&](NodeIndex dependent, NodeIndex owner, bool linked) {
+    VARIANT labeled_by{};
+    VARIANT controller_for{};
+    CHECK(providers[dependent]->GetPropertyValue(UIA_LabeledByPropertyId, &labeled_by) == S_OK);
+    CHECK(providers[owner]->GetPropertyValue(UIA_ControllerForPropertyId, &controller_for) == S_OK);
+    if (linked) {
+      CHECK(labeled_by.vt == VT_UNKNOWN && labeled_by.punkVal != nullptr);
+      check_uia_packed_id(labeled_by.punkVal, nodes[owner].pk);
+      CHECK(controller_for.vt == (VT_UNKNOWN | VT_ARRAY));
+      check_uia_provider_array(controller_for.parray, nodes[dependent].pk);
+    } else {
+      CHECK(labeled_by.vt == VT_EMPTY);
+      CHECK(controller_for.vt == VT_EMPTY);
+    }
+    CHECK(VariantClear(&labeled_by) == S_OK);
+    CHECK(VariantClear(&controller_for) == S_OK);
+  };
+  check_relation(panel, tab, true);
+  check_relation(list, combo, true);
+
+  const auto check_focus = [&](NodeIndex expected) {
+    IRawElementProviderFragment *actual = nullptr;
+    CHECK(root->GetFocus(&actual) == S_OK && actual != nullptr);
+    check_uia_packed_id(actual, nodes[expected].pk);
+    actual->Release();
+    for (const auto i : {combo, option, other_option, nested_option, tab}) {
+      check_bool_property(i, UIA_HasKeyboardFocusPropertyId, i == expected);
+    }
+  };
+  const auto notifications = [&] { return nb_win_uia_test_notification_count(ctx(w)); };
+  check_focus(option);
+  const int32_t before_active = notifications();
+  nodes[option].flags &= ~active;
+  nodes[other_option].flags |= active;
+  publish_nodes(combo);
+  check_focus(other_option);
+  CHECK(notifications() > before_active);
+
+  nodes[combo].flags &= ~focused;
+  nodes[tab].flags |= focused;
+  publish_nodes(tab);
+  check_focus(tab);
+  nodes[tab].flags &= ~focused;
+  nodes[combo].flags |= focused;
+  nodes[panel].row_index = -1;
+  nodes[list].row_index = -1;
+  publish_nodes(combo);
+  check_focus(combo);
+  check_relation(panel, tab, false);
+  check_relation(list, combo, false);
+
+  nodes[list].row_index = combo;
+  nodes[other_option].flags &= ~active;
+  publish_nodes(combo);
+  check_focus(combo);
+  nodes[nested_option].flags |= active;
+  publish_nodes(combo);
+  check_focus(combo);
+
+  nodes[nested_option].flags &= ~active;
+  nodes[other_option].flags |= active;
+  nodes[list].row_index = -1;
+  publish_nodes(combo);
+  const int32_t before_collapse = notifications();
+  nodes[combo].flags &= ~expanded;
+  publish_nodes(combo);
+  CHECK(notifications() > before_collapse);
+  check_focus(combo);
+  check_expanded(ExpandCollapseState_Collapsed);
+  CHECK(expand->Collapse() == S_OK);
+  check_uia_action(app, w, rev, nodes[combo].pk, NB_AX_ACTION_COLLAPSE);
+  CHECK(expand->Expand() == S_OK);
+  check_uia_action(app, w, rev, nodes[combo].pk, NB_AX_ACTION_EXPAND);
+
+  nodes[combo].flags &= ~focusable;
+  // ComboBox Value remains read-only even if the wire record carries SETTABLE.
+  nodes[combo].flags |= settable;
+  nodes[combo].value = u"Blue";
+  nodes[combo].vmode = NB_AX_VALUE_MODE_INLINE;
+  publish_nodes(combo);
+  check_read_only_value(L"Blue");
+  check_bool_property(combo, UIA_IsKeyboardFocusablePropertyId, false);
+  CHECK(fragments[combo]->SetFocus() == not_supported);
+  CHECK(poll_all(app).empty());
+  nodes[combo].flags = press;
+  publish_nodes(-1);
+  CHECK(expand->Expand() == not_enabled);
+  CHECK(expand->Collapse() == not_enabled);
+  CHECK(poll_all(app).empty());
+  nodes[combo].flags = enabled | focusable;
+  publish_nodes(-1);
+  CHECK(expand->Expand() == not_supported);
+  CHECK(expand->Collapse() == not_supported);
+  CHECK(poll_all(app).empty());
+  check_bool_property(combo, UIA_IsKeyboardFocusablePropertyId, true);
+  CHECK(fragments[combo]->SetFocus() == S_OK);
+  check_uia_action(app, w, rev, nodes[combo].pk, NB_AX_ACTION_FOCUS);
+
+  const int32_t before_tab = notifications();
+  nodes[tab].flags &= ~selected;
+  publish_nodes(-1);
+  CHECK(notifications() > before_tab);
+  check_selected(tab_item, FALSE);
+
+  CHECK(nb_win_test_window_set_next_submit_retry(w, 1) == 1);
+  CHECK(submit(w) == NB_SUBMIT_RETRY);
+  const int32_t before_retry = notifications();
+  nodes[option].flags &= ~selected;
+  publish_nodes(-1);
+  CHECK(notifications() == before_retry);
+  check_selected(list_item, TRUE);
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  CHECK(notifications() > before_retry);
+  check_selected(list_item, FALSE);
+
+  const int32_t before_value = notifications();
+  nodes[combo].value = u"Red";
+  publish_nodes(-1);
+  CHECK(notifications() > before_value);
+  check_read_only_value(L"Red");
+  const int32_t after_value = notifications();
+  publish_nodes(-1);
+  CHECK(notifications() == after_value);
+
+  nodes[combo].value = u"Blue";
+  publish_nodes(-1);
+  const int32_t before_value_retry = notifications();
+  CHECK(nb_win_test_window_set_next_submit_retry(w, 1) == 1);
+  CHECK(submit(w) == NB_SUBMIT_RETRY);
+  nodes[combo].value = u"Red";
+  publish_nodes(-1);
+  CHECK(notifications() == before_value_retry);
+  check_read_only_value(L"Blue");
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  CHECK(notifications() > before_value_retry);
+  check_read_only_value(L"Red");
+
+  check_bool_property(panel, UIA_IsKeyboardFocusablePropertyId, false);
+  CHECK(fragments[panel]->SetFocus() == not_supported);
+  CHECK(poll_all(app).empty());
+  nodes[panel].flags = press;
+  publish_nodes(-1);
+  CHECK(fragments[panel]->SetFocus() == not_enabled);
+  CHECK(poll_all(app).empty());
+
+  const auto check_stale_patterns = [&](HRESULT expected) {
+    ExpandCollapseState state = ExpandCollapseState_Collapsed;
+    CHECK(expand->get_ExpandCollapseState(&state) == expected);
+    CHECK(expand->Expand() == expected);
+    CHECK(expand->Collapse() == expected);
+    for (auto *item : {tab_item, list_item}) {
+      BOOL is_selected = FALSE;
+      IRawElementProviderSimple *container = nullptr;
+      CHECK(item->get_IsSelected(&is_selected) == expected);
+      CHECK(item->get_SelectionContainer(&container) == expected && container == nullptr);
+      CHECK(item->Select() == expected);
+      CHECK(item->AddToSelection() == expected);
+      CHECK(item->RemoveFromSelection() == expected);
+    }
+    CHECK(poll_all(app).empty());
+  };
+  for (const auto i : {tab, combo, option}) {
+    nodes[i].role = 2U;
+    nodes[i].flags = enabled | press;
+  }
+  publish_nodes(-1);
+  check_stale_patterns(not_supported);
+  CHECK(publish(w, build_ax(++rev, -1, {}, NB_AX_VERSION_V3)) == 1);
+  check_stale_patterns(kElementNotAvailable);
+
+  expand->Release();
+  list_item->Release();
+  tab_item->Release();
+  for (auto *provider : providers) provider->Release();
+  for (auto *fragment : fragments) fragment->Release();
+  root_fragment->Release();
+  root->Release();
+  nb_host_window_destroy(w);
+  drain(app);
+}
+
+// --- (7) silent pump: 0 ticks, real sleeping, cross-thread wake --------------------------------
 void test_silent_pump(int64_t app) {
   const int64_t w = nb_win_test_create_logical_window(app, 400, 300, 1.0f);
   drain(app);
@@ -838,6 +1291,7 @@ int main() {
   test_retry_geometry(app);
   test_uia(app);
   test_uia_v2(app);
+  test_uia_v3(app);
   test_silent_pump(app);
   nb_host_app_destroy(app);
   std::printf("checks=%d\nWIN_SHELL_TSF_UIA_TEST_PASS\n", g_checks);

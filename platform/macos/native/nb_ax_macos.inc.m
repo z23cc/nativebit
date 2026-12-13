@@ -1,4 +1,4 @@
-// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1/v2 strict validator,
+// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1/v2/v3 strict validator,
 // immutable host value store, 30s hysteresis, and zero-reentrancy ledger actions.
 // Included by `nb_window_macos.m` (compiled with -fobjc-arc -Wall -Wextra -Werror -O2).
 
@@ -52,6 +52,10 @@ static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incomi
 @property(nonatomic, assign) int32_t rowCount;
 @property(nonatomic, assign) uint32_t valueTotalCu;
 @property(nonatomic, strong) NSArray<NbAxElement *> *axChildren;
+// TabPanel -> selected Tab, ListBox -> expanded ComboBox, from the NBAX v3 relationship index.
+@property(nonatomic, weak) NbAxElement *axRelTarget;
+// Inverse of axRelTarget: panels of a Tab, popups of a ComboBox.
+@property(nonatomic, copy) NSArray<NbAxElement *> *axRelSources;
 @end
 
 // Modular 30-bit forward freshness check (`1..0x3FFFFFFF`).
@@ -177,6 +181,8 @@ static void nb_ax_invalidate_window(NbWindowContext *ctx) {
       el.invalidated = YES;
       el.axParent = nil;
       el.axChildren = @[];
+      el.axRelTarget = nil;
+      el.axRelSources = @[];
     }
     [ctx.axElementsById removeAllObjects];
   }
@@ -260,6 +266,14 @@ static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
     case NB_AX_ROLE_RADIO_GROUP: return NSAccessibilityRadioGroupRole;
     case NB_AX_ROLE_RADIO_BUTTON: return NSAccessibilityRadioButtonRole;
     case NB_AX_ROLE_SWITCH: return NSAccessibilityButtonRole; // Matches NSSwitch: Button + AXSwitch
+    case NB_AX_ROLE_TAB_LIST: return NSAccessibilityTabGroupRole; // Matches NSTabView
+    case NB_AX_ROLE_TAB: return NSAccessibilityRadioButtonRole; // NSTabView tab: + AXTabButton
+    case NB_AX_ROLE_TAB_PANEL: return NSAccessibilityGroupRole;
+    // A non-editable Select matches NSPopUpButton; AXComboBox implies an editable field.
+    case NB_AX_ROLE_COMBO_BOX: return NSAccessibilityPopUpButtonRole;
+    case NB_AX_ROLE_LIST_BOX: return NSAccessibilityListRole;
+    // AppKit has no list option control; web engines expose listbox options as text.
+    case NB_AX_ROLE_LIST_OPTION: return NSAccessibilityStaticTextRole;
     default: return NSAccessibilityGroupRole;
   }
 }
@@ -267,6 +281,16 @@ static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
 static BOOL nb_ax_role_is_checkable(uint32_t role) {
   return role == NB_AX_ROLE_CHECK_BOX || role == NB_AX_ROLE_RADIO_BUTTON ||
          role == NB_AX_ROLE_SWITCH;
+}
+
+static BOOL nb_ax_role_has_relation(uint32_t role) {
+  return role == NB_AX_ROLE_TAB_PANEL || role == NB_AX_ROLE_LIST_BOX;
+}
+
+static void nb_ax_add_unique(NSMutableArray *list, id obj) {
+  if (obj != nil && [list indexOfObjectIdenticalTo:obj] == NSNotFound) {
+    [list addObject:obj];
+  }
 }
 
 @implementation NbAxElement
@@ -311,6 +335,9 @@ static BOOL nb_ax_role_is_checkable(uint32_t role) {
   if (self.axRole == NB_AX_ROLE_SWITCH) {
     return NSAccessibilitySwitchSubrole;
   }
+  if (self.axRole == NB_AX_ROLE_TAB) {
+    return NSAccessibilityTabButtonSubrole;
+  }
   return nil;
 }
 
@@ -349,7 +376,8 @@ static BOOL nb_ax_role_is_checkable(uint32_t role) {
 }
 
 - (NSInteger)accessibilityIndex {
-  if (self.invalidated || self.rowIndex < 0) {
+  // TabPanel and ListBox reuse row_index as a relationship index, not a position.
+  if (self.invalidated || self.rowIndex < 0 || nb_ax_role_has_relation(self.axRole)) {
     return NSNotFound;
   }
   [self nbTouchQueried];
@@ -367,14 +395,52 @@ static BOOL nb_ax_role_is_checkable(uint32_t role) {
   if (v != nil) {
     return v;
   }
-  if (self.axRole == 5U) {
+  if (self.axRole == 5U || self.axRole == NB_AX_ROLE_LIST_OPTION) {
     // StaticText falls back to its label so VoiceOver reads AXValue without string-pool duplication.
     return (self.axLabel != nil) ? self.axLabel : @"";
   }
-  if (self.axRole == 3U || self.axRole == 4U) {
+  if (self.axRole == 3U || self.axRole == 4U || self.axRole == NB_AX_ROLE_COMBO_BOX) {
     return @"";
   }
   return nil;
+}
+
+- (NSArray<NbAxElement *> *)nbChildrenWithRole:(uint32_t)role flag:(uint32_t)flag {
+  NSMutableArray<NbAxElement *> *out = [NSMutableArray array];
+  for (NbAxElement *ch in self.axChildren) {
+    if (ch.axRole == role && (flag == 0U || (ch.axFlags & flag) != 0U)) {
+      [out addObject:ch];
+    }
+  }
+  return out;
+}
+
+// The items a container reports: TabList AXValue (its selected tab) and ListBox
+// AXSelectedChildren. The active option leads while it exists so VoiceOver follows it with focus
+// left on the ComboBox; otherwise the committed selection is reported. Publishing compares this
+// before and after commit, so accessors and notifications cannot disagree.
+- (NSArray<NbAxElement *> *)nbReportedItems {
+  if (self.axRole == NB_AX_ROLE_TAB_LIST) {
+    NbAxElement *tab = [self nbChildrenWithRole:NB_AX_ROLE_TAB flag:NB_AX_NODE_FLAG_SELECTED].firstObject;
+    return (tab != nil) ? @[tab] : @[];
+  }
+  if (self.axRole == NB_AX_ROLE_LIST_BOX) {
+    NbAxElement *active =
+        [self nbChildrenWithRole:NB_AX_ROLE_LIST_OPTION flag:NB_AX_NODE_FLAG_ACTIVE].firstObject;
+    if (active != nil) {
+      return @[active];
+    }
+    return [self nbChildrenWithRole:NB_AX_ROLE_LIST_OPTION flag:NB_AX_NODE_FLAG_SELECTED];
+  }
+  return @[];
+}
+
+- (NSArray<NSNumber *> *)nbReportedItemIds {
+  NSMutableArray<NSNumber *> *ids = [NSMutableArray array];
+  for (NbAxElement *item in [self nbReportedItems]) {
+    [ids addObject:@(item.packedId)];
+  }
+  return ids;
 }
 
 - (id)accessibilityValue {
@@ -382,7 +448,91 @@ static BOOL nb_ax_role_is_checkable(uint32_t role) {
     [self nbTouchQueried];
     return @((self.axFlags & NB_AX_NODE_FLAG_CHECKED) != 0U ? 1 : 0);
   }
+  if (!self.invalidated && self.axRole == NB_AX_ROLE_TAB) {
+    [self nbTouchQueried];
+    return @((self.axFlags & NB_AX_NODE_FLAG_SELECTED) != 0U ? 1 : 0);
+  }
+  if (!self.invalidated && self.axRole == NB_AX_ROLE_TAB_LIST) {
+    // NSTabView reports the selected tab element as its value.
+    [self nbTouchQueried];
+    return [self nbReportedItems].firstObject;
+  }
   return [self nbCurrentCommittedString];
+}
+
+// AppKit advertises an attribute or action whenever its selector is implemented, so v3 state
+// stays hidden on roles that do not carry it (v1/v2 elements keep their previous surface).
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+  uint32_t role = self.axRole;
+  if (selector == @selector(isAccessibilityExpanded)) {
+    return role == NB_AX_ROLE_COMBO_BOX;
+  }
+  if (selector == @selector(setAccessibilityExpanded:) ||
+      selector == @selector(accessibilityPerformShowMenu)) {
+    return [self nbCanRequestExpanded];
+  }
+  if (selector == @selector(isAccessibilitySelected)) {
+    return role == NB_AX_ROLE_LIST_OPTION;
+  }
+  if (selector == @selector(accessibilitySelectedChildren)) {
+    return role == NB_AX_ROLE_LIST_BOX;
+  }
+  if (selector == @selector(accessibilityTabs) || selector == @selector(accessibilityContents)) {
+    return role == NB_AX_ROLE_TAB_LIST;
+  }
+  if (selector == @selector(accessibilityLinkedUIElements)) {
+    return role == NB_AX_ROLE_TAB || role == NB_AX_ROLE_COMBO_BOX;
+  }
+  if (selector == @selector(accessibilityTitleUIElement)) {
+    return role == NB_AX_ROLE_TAB_PANEL;
+  }
+  return [super isAccessibilitySelectorAllowed:selector];
+}
+
+- (BOOL)isAccessibilityExpanded {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_COMBO_BOX) return NO;
+  [self nbTouchQueried];
+  return (self.axFlags & NB_AX_NODE_FLAG_EXPANDED) != 0U;
+}
+
+- (BOOL)isAccessibilitySelected {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_LIST_OPTION) return NO;
+  [self nbTouchQueried];
+  return (self.axFlags & NB_AX_NODE_FLAG_SELECTED) != 0U;
+}
+
+- (NSArray *)accessibilitySelectedChildren {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_LIST_BOX) return @[];
+  [self nbTouchQueried];
+  return [self nbReportedItems];
+}
+
+- (NSArray *)accessibilityTabs {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_TAB_LIST) return @[];
+  [self nbTouchQueried];
+  return [self nbChildrenWithRole:NB_AX_ROLE_TAB flag:0U];
+}
+
+- (NSArray *)accessibilityContents {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_TAB_LIST) return @[];
+  [self nbTouchQueried];
+  NSMutableArray<NbAxElement *> *panels = [NSMutableArray array];
+  for (NbAxElement *tab in [self nbChildrenWithRole:NB_AX_ROLE_TAB flag:0U]) {
+    [panels addObjectsFromArray:tab.axRelSources];
+  }
+  return panels;
+}
+
+- (NSArray *)accessibilityLinkedUIElements {
+  if (self.invalidated) return @[];
+  [self nbTouchQueried];
+  return (self.axRelSources != nil) ? self.axRelSources : @[];
+}
+
+- (id)accessibilityTitleUIElement {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_TAB_PANEL) return nil;
+  [self nbTouchQueried];
+  return self.axRelTarget;
 }
 
 - (NSInteger)accessibilityNumberOfCharacters {
@@ -431,6 +581,37 @@ static BOOL nb_ax_role_is_checkable(uint32_t role) {
     return NO;
   }
   return nb_ax_enqueue_action(ctx, NB_AX_ACTION_PRESS, self.packedId, nil);
+}
+
+// Expand and collapse carry the target state and never consult the published EXPANDED flag,
+// so a request against a stale snapshot cannot toggle the popup the wrong way.
+// Shared by the selector gate and the actions, so a request is advertised exactly when it runs.
+- (BOOL)nbCanRequestExpanded {
+  uint32_t needed = NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_PRESS;
+  return !self.invalidated && self.axRole == NB_AX_ROLE_COMBO_BOX &&
+         (self.axFlags & needed) == needed;
+}
+
+- (BOOL)nbRequestExpanded:(BOOL)expanded {
+  NbWindowContext *ctx = self.winCtx;
+  if (self.invalidated || ctx == nil) {
+    return NO;
+  }
+  nb_ax_mark_queried(ctx);
+  if (![self nbCanRequestExpanded]) {
+    return NO;
+  }
+  return nb_ax_enqueue_action(
+      ctx, expanded ? NB_AX_ACTION_EXPAND : NB_AX_ACTION_COLLAPSE, self.packedId, nil);
+}
+
+- (void)setAccessibilityExpanded:(BOOL)expanded {
+  (void)[self nbRequestExpanded:expanded];
+}
+
+// NSPopUpButton's AXShowMenu opens its menu.
+- (BOOL)accessibilityPerformShowMenu {
+  return [self nbRequestExpanded:YES];
 }
 
 - (void)setAccessibilityFocused:(BOOL)focused {
@@ -778,6 +959,18 @@ int32_t nb_host_window_publish_ax_snapshot(
       if (!nb_ax_valid_role_flags(hdr.version, rec.role, rec.flags)) {
         return 0;
       }
+      uint32_t relRole = 0U;
+      uint32_t relFlags = 0U;
+      if (rec.row_index >= 0 && (uint32_t)rec.row_index < i) {
+        NbAxNodeRecord target;
+        memcpy(&target, rec_base + (size_t)rec.row_index * sizeof(NbAxNodeRecord),
+               sizeof(NbAxNodeRecord));
+        relRole = target.role;
+        relFlags = target.flags;
+      }
+      if (!nb_ax_valid_relation(rec.role, rec.row_index, i, relRole, relFlags)) {
+        return 0;
+      }
       if (!isfinite(rec.x) || !isfinite(rec.y) || !isfinite(rec.w) || !isfinite(rec.h) ||
           rec.w < 0.0f || rec.h < 0.0f) {
         return 0;
@@ -860,10 +1053,16 @@ int32_t nb_host_window_publish_ax_snapshot(
       }
     }
     uint64_t prevFocusedPk = 0ULL;
+    NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *oldReportedIds =
+        [NSMutableDictionary dictionary];
     for (NSNumber *k in oldEls) {
       NbAxElement *el = (NbAxElement *)oldEls[k];
       if (!el.invalidated && (el.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
         prevFocusedPk = el.packedId;
+      }
+      if (!el.invalidated &&
+          (el.axRole == NB_AX_ROLE_TAB_LIST || el.axRole == NB_AX_ROLE_LIST_BOX)) {
+        oldReportedIds[k] = [el nbReportedItemIds];
       }
       if ([el.axParent isKindOfClass:[NbAxElement class]]) {
         oldParentPkMap[k] = @(((NbAxElement *)el.axParent).packedId);
@@ -888,6 +1087,8 @@ int32_t nb_host_window_publish_ax_snapshot(
     NSMutableArray<NbAxElement *> *titleChangedEls = [NSMutableArray array];
     NSMutableArray<NbAxElement *> *valueChangedEls = [NSMutableArray array];
     NSMutableArray<NbAxElement *> *selectionChangedEls = [NSMutableArray array];
+    NSMutableArray<NbAxElement *> *expandedChangedEls = [NSMutableArray array];
+    NSMutableArray<NbAxElement *> *selectedChildrenChangedEls = [NSMutableArray array];
     uint64_t nextFocusedPk = 0ULL;
     BOOL structureChanged = (oldEls.count != hdr.node_count);
 
@@ -918,12 +1119,16 @@ int32_t nb_host_window_publish_ax_snapshot(
         }
         NSString *oldV = oldValues[pkNum];
         NSString *newV = nextValues[pkNum];
+        uint32_t flipped = el.axFlags ^ rec.flags;
         BOOL checkedChanged =
-            ((el.axFlags ^ rec.flags) & NB_AX_NODE_FLAG_CHECKED) != 0U &&
-            nb_ax_role_is_checkable(rec.role);
+            ((flipped & NB_AX_NODE_FLAG_CHECKED) != 0U && nb_ax_role_is_checkable(rec.role)) ||
+            ((flipped & NB_AX_NODE_FLAG_SELECTED) != 0U && rec.role == NB_AX_ROLE_TAB);
         if (checkedChanged || (oldV == nil && newV != nil) || (oldV != nil && newV == nil) ||
             (oldV != nil && newV != nil && ![oldV isEqualToString:newV])) {
           [valueChangedEls addObject:el];
+        }
+        if ((flipped & NB_AX_NODE_FLAG_EXPANDED) != 0U && rec.role == NB_AX_ROLE_COMBO_BOX) {
+          [expandedChangedEls addObject:el];
         }
       }
 
@@ -971,6 +1176,31 @@ int32_t nb_host_window_publish_ax_snapshot(
     if (![oldRootOrder isEqualToArray:newRootOrder]) {
       structureChanged = YES;
     }
+
+    // Relationships: validated above to point at an earlier selected Tab or expanded ComboBox.
+    NSMutableDictionary<NSNumber *, NSMutableArray<NbAxElement *> *> *relSources =
+        [NSMutableDictionary dictionary];
+    for (uint32_t i = 0U; i < hdr.node_count; i++) {
+      NbAxElement *el = flatEls[i];
+      NbAxElement *target = nil;
+      if (nb_ax_role_has_relation(el.axRole) && el.rowIndex >= 0) {
+        target = flatEls[(NSUInteger)el.rowIndex];
+        NSNumber *key = @(el.rowIndex);
+        if (relSources[key] == nil) {
+          relSources[key] = [NSMutableArray array];
+        }
+        [relSources[key] addObject:el];
+      }
+      if (el.axRelTarget != target) {
+        structureChanged = YES;
+      }
+      el.axRelTarget = target;
+    }
+    for (uint32_t i = 0U; i < hdr.node_count; i++) {
+      NSArray<NbAxElement *> *sources = relSources[@(i)];
+      flatEls[i].axRelSources = (sources != nil) ? [sources copy] : @[];
+    }
+
     for (uint32_t i = 0U; i < hdr.node_count; i++) {
       NbAxElement *el = flatEls[i];
       el.axChildren = [childLists[i] copy];
@@ -989,6 +1219,31 @@ int32_t nb_host_window_publish_ax_snapshot(
       }
     }
 
+    // Containers notify when the items they report change, however that happened: a state flip,
+    // an item replaced under a new id, or a removed active option. A new TabList is covered by
+    // LayoutChanged like other new elements; a new ListBox is a popup opening, so it announces
+    // its current item.
+    for (NbAxElement *el in flatEls) {
+      if (el.axRole != NB_AX_ROLE_TAB_LIST && el.axRole != NB_AX_ROLE_LIST_BOX) {
+        continue;
+      }
+      NSArray<NSNumber *> *before = oldReportedIds[@(el.packedId)];
+      if (before == nil) {
+        if (el.axRole == NB_AX_ROLE_TAB_LIST) {
+          continue;
+        }
+        before = @[];
+      }
+      if ([before isEqualToArray:[el nbReportedItemIds]]) {
+        continue;
+      }
+      if (el.axRole == NB_AX_ROLE_TAB_LIST) {
+        nb_ax_add_unique(valueChangedEls, el);
+      } else {
+        [selectedChildrenChangedEls addObject:el];
+      }
+    }
+
     // Invalidate evicted wrappers so stale AppKit references immediately turn inert.
     for (NSNumber *k in oldEls) {
       if (newEls[k] == nil) {
@@ -996,6 +1251,8 @@ int32_t nb_host_window_publish_ax_snapshot(
         deadEl.invalidated = YES;
         deadEl.axParent = nil;
         deadEl.axChildren = @[];
+        deadEl.axRelTarget = nil;
+        deadEl.axRelSources = @[];
         structureChanged = YES;
       }
     }
@@ -1028,6 +1285,14 @@ int32_t nb_host_window_publish_ax_snapshot(
     }
     for (NbAxElement *el in selectionChangedEls) {
       nb_ax_post_or_defer_notification(ctx, el, NSAccessibilitySelectedTextChangedNotification);
+    }
+    for (NbAxElement *el in expandedChangedEls) {
+      // AppKit has no public name; HIServices AXWebConstants.h defines it for custom engines.
+      nb_ax_post_or_defer_notification(
+          ctx, el, (__bridge NSAccessibilityNotificationName)kAXExpandedChangedNotification);
+    }
+    for (NbAxElement *el in selectedChildrenChangedEls) {
+      nb_ax_post_or_defer_notification(ctx, el, NSAccessibilitySelectedChildrenChangedNotification);
     }
     if (structureChanged) {
       nb_ax_post_or_defer_notification(

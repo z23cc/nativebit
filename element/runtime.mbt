@@ -151,10 +151,10 @@ pub struct Runtime[State, Msg] {
   priv var_vl_states : Map[UInt64, VarVlRuntimeState]
   priv mut var_vl_unconverged : Bool
   // P3.5: On-demand NSAccessibility metadata, frozen snapshot, and committed host value baseline.
-  priv mut pending_ax_by_pk : Map[UInt64, AxMeta]
-  priv mut accepted_ax_by_pk : Map[UInt64, AxMeta]
-  priv mut pending_ax_v2 : Bool
-  priv mut accepted_ax_v2 : Bool
+  priv mut pending_ax_by_pk : Map[UInt64, AxData]
+  priv mut accepted_ax_by_pk : Map[UInt64, AxData]
+  priv mut pending_ax_max_role : UInt32
+  priv mut accepted_ax_max_role : UInt32
   priv mut ax_capture : Bool
   priv mut last_accepted_ax_snapshot : AxSnapshot?
   priv mut accepted_ax_bindings : Map[UInt64, (Int32, Int32, UInt32)]
@@ -243,8 +243,8 @@ pub fn[State, Msg] Runtime::new(
     var_vl_unconverged: false,
     pending_ax_by_pk: Map([]),
     accepted_ax_by_pk: Map([]),
-    pending_ax_v2: false,
-    accepted_ax_v2: false,
+    pending_ax_max_role: 0U,
+    accepted_ax_max_role: 0U,
     ax_capture: false,
     last_accepted_ax_snapshot: None,
     accepted_ax_bindings: Map([]),
@@ -356,12 +356,20 @@ pub fn[State, Msg] Runtime::shell_caps(self : Runtime[State, Msg]) -> UInt32 {
 }
 
 ///|
-/// Whether the last accepted view uses a v2-only role. This is independent of
+/// Whether the last accepted view uses a v2 or newer role. This is independent of
 /// on-demand AX capture and ignores candidate frames rejected by the host.
 pub fn[State, Msg] Runtime::requires_nbax_v2(
   self : Runtime[State, Msg],
 ) -> Bool {
-  self.accepted_ax_v2
+  self.accepted_ax_max_role > ax_role_max_v1
+}
+
+///|
+/// True only when the last accepted view needs Tab or Select semantics.
+pub fn[State, Msg] Runtime::requires_nbax_v3(
+  self : Runtime[State, Msg],
+) -> Bool {
+  self.accepted_ax_max_role > ax_role_max_v2
 }
 
 ///|
@@ -481,8 +489,8 @@ pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::di
   self.pending_scroll_requests.clear()
   self.pending_ax_by_pk.clear()
   self.accepted_ax_by_pk.clear()
-  self.pending_ax_v2 = false
-  self.accepted_ax_v2 = false
+  self.pending_ax_max_role = 0U
+  self.accepted_ax_max_role = 0U
   self.ax_capture = false
   self.last_accepted_ax_snapshot = None
   self.accepted_ax_bindings.clear()
@@ -1443,22 +1451,23 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
   if (self.scene.dirty_flags() & @engine.dirty_view) != 0U {
     let prev_focus = self.scene.focused_id()
     let root = self.app.render(self.state)
-    let (next_actions, ax_arena_map) = lower_with_ax(root, self.arena)
+    let (next_actions, ax_arena_map) = lower_with_ax_data(root, self.arena)
     self.pending_actions = next_actions
     self.scene.reconcile(self.arena)
     self.scene.sync_cold_after_reconcile(self.arena, prev_focus)
     self.scene.sync_springs_after_reconcile(self.arena)
     self.pending_ax_by_pk = Map([])
-    self.pending_ax_v2 = false
+    self.pending_ax_max_role = 0U
     if !ax_arena_map.is_empty() {
       let ids = self.scene.stable_ids_in_arena_order(self.arena)
-      for arena_idx, meta in ax_arena_map {
+      for arena_idx, data in ax_arena_map {
         if arena_idx >= 0 &&
           arena_idx < ids.length() &&
           ids[arena_idx].is_present() {
-          self.pending_ax_by_pk[stable_key(ids[arena_idx])] = meta
-          if (meta.role_flags & 0xFFFFU) > ax_role_max_v1 {
-            self.pending_ax_v2 = true
+          self.pending_ax_by_pk[stable_key(ids[arena_idx])] = data
+          let role = data.meta.role_flags & 0xFFFFU
+          if role > self.pending_ax_max_role {
+            self.pending_ax_max_role = role
           }
         }
       }
@@ -1927,7 +1936,25 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
     }
     return
   }
+  let mut preserve_focus = false
   if phase is Down && self.scene.has_layer_stack() {
+    let fid = self.scene.focused_id()
+    let pk = stable_key(fid)
+    let open_combo = self.pending_ax_by_pk.get(pk) is Some(data) &&
+      data.meta.role() is ComboBox(true)
+    if open_combo && !self.scene.has_accepted_popup_for(fid) {
+      // The new popup has no accepted bounds yet. A second click cancels it
+      // without letting this sequence activate the content underneath.
+      self.reset_click_tracker()
+      self.swallowed_pointer_seq = seq_id
+      self.captured_msg = None
+      if self.scene.action_ref(fid) is Some((scope, slot)) &&
+        self.pending_actions.dispatch_click(scope, slot) is Some(msg) {
+        self.dispatch_msg(msg)
+        self.reconcile_and_check_ime(work_map, list_active_work, host)
+      }
+      return
+    }
     match self.scene.check_outside_click_accepted(x_pt, y_pt) {
       DismissOutside(_, scope, slot) => {
         self.reset_click_tracker()
@@ -1950,11 +1977,18 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
         self.captured_msg = None
         return
       }
-      InsideOverlay | PassThrough => ()
+      InsideOverlay => preserve_focus = open_combo
+      PassThrough => ()
     }
   }
   let prev_hovered = self.scene.hovered_id()
-  let ptr_outcome = self.scene.apply_pointer_ext(seq_id, phase, x_pt, y_pt)
+  let ptr_outcome = self.scene.apply_pointer_ext(
+    seq_id,
+    phase,
+    x_pt,
+    y_pt,
+    preserve_focus~,
+  )
   self.scene.sync_hover_latch_after_pointer(phase, x_pt, y_pt, prev_hovered)
   match ptr_outcome {
     Captured(cid, scope, slot) => {
@@ -1962,7 +1996,14 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
       if self.scene.is_node_interactive_in_stack(cid) {
         self.scene.record_roving_focus()
         self.sync_ime_owner_change(work_map, host)
-        self.captured_msg = self.accepted_actions.dispatch_click(scope, slot)
+        self.captured_msg = if self.pending_ax_by_pk.get(stable_key(cid))
+          is Some(data) &&
+          data.meta.role() is ComboBox(_) &&
+          self.scene.action_ref(cid) is Some((live_scope, live_slot)) {
+          self.pending_actions.dispatch_click(live_scope, live_slot)
+        } else {
+          self.accepted_actions.dispatch_click(scope, slot)
+        }
       } else {
         self.scene.set_captured_pointer(@engine.StableId::invalid())
         self.captured_msg = None
@@ -2974,7 +3015,30 @@ fn[
           let fid = self.scene.focused_id()
           if self.scene.is_valid(fid) &&
             (self.scene.control_flags_of(fid) & @engine.ctrl_disabled) == 0U {
-            if self.get_active_descendant_action(fid) is Some(ad) {
+            // Select handles Space before generic activation.
+            if (
+                phase is Down ||
+                (
+                  phase is Repeat &&
+                  (keycode == @engine.vk_up || keycode == @engine.vk_down)
+                )
+              ) &&
+              self.pending_ax_by_pk.get(stable_key(fid)) is Some(data) &&
+              data.meta.role() is ComboBox(_) &&
+              self.scene.action_ref(fid) is Some((scope, slot)) {
+              for binding in data.bindings {
+                let (key, cmd) = binding
+                if chord == key &&
+                  self.pending_actions.dispatch_command(scope, slot, cmd)
+                  is Some(msg) {
+                  self.dispatch_msg(msg)
+                  self.reconcile_and_check_ime(work_map, list_active_work, host)
+                  consumed = true
+                  break
+                }
+              }
+            }
+            if !consumed && self.get_active_descendant_action(fid) is Some(ad) {
               if (phase is Down || phase is Repeat) && modifiers == 0U {
                 if keycode == @engine.vk_up {
                   consumed = self.apply_ad_step(
@@ -3113,6 +3177,22 @@ fn[
           (phase is Down || phase is Repeat) &&
           (modifiers & (@engine.mod_alt | @engine.mod_meta)) == 0U &&
           (keycode == @engine.vk_tab || unmod_chars == "\t") {
+          // Cancel before traversing, including Ctrl+Tab. A held trigger must
+          // not reopen its popup on pointer-up after focus has moved.
+          let fid = self.scene.focused_id()
+          if fid.is_present() &&
+            self.pending_ax_by_pk.get(stable_key(fid)) is Some(data) &&
+            data.meta.role() is ComboBox(open) {
+            if self.scene.captured_pointer().is_present() {
+              let _ = self.cancel_pointer_capture()
+            }
+            if open &&
+              self.scene.action_ref(fid) is Some((scope, slot)) &&
+              self.pending_actions.dispatch_click(scope, slot) is Some(close) {
+              self.dispatch_msg(close)
+              self.reconcile_and_check_ime(work_map, list_active_work, host)
+            }
+          }
           let backwards = (modifiers & @engine.mod_shift) != 0U
           if self.scene.apply_tab_in_scope(
               backwards,
@@ -4023,7 +4103,7 @@ fn[State, Msg, H : HostOutboundPort] Runtime::frame_settle_final_result(
   if res is Accepted {
     self.accepted_actions = self.pending_actions
     self.accepted_ax_by_pk = self.pending_ax_by_pk
-    self.accepted_ax_v2 = self.pending_ax_v2
+    self.accepted_ax_max_role = self.pending_ax_max_role
     self.last_accepted_packet = Some(base_snapshot)
     self.last_accepted_sidecar = sidecar_snapshot
   }

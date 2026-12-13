@@ -83,22 +83,60 @@ pub fn[State, Msg] Runtime::capture_ax_snapshot(
 }
 
 ///|
-/// Encode `snap` into frozen 72B `NBAX` v1 bytes against the last successfully published host
+fn[State, Msg] Runtime::ax_is_focusable(
+  self : Runtime[State, Msg],
+  pk : UInt64,
+) -> Bool {
+  self.accepted_ax_bindings.get(pk) is Some((_, _, flags)) &&
+  (flags & @engine.ctrl_focusable) != 0U
+}
+
+///|
+/// The v2/v3 FOCUSABLE bit comes from accepted bindings, outside AxSnapshotNode.
+/// Hosts deduplicating snapshots must also compare these IDs in snapshot order.
+pub fn[State, Msg] Runtime::ax_focusable_ids(
+  self : Runtime[State, Msg],
+  snap : AxSnapshot,
+) -> Array[UInt64] {
+  let ids = []
+  for node in snap.nodes {
+    if node.enabled &&
+      ax_can_report_focus(node.role.to_u32()) &&
+      self.ax_is_focusable(node.packed_id) {
+      ids.push(node.packed_id)
+    }
+  }
+  ids
+}
+
+///|
+/// Encode `snap` into frozen 72B `NBAX` records against the last successfully published host
 /// value baseline (`last_published_ax_values`). Does NOT update the baseline until the host
-/// confirms publication via `commit_ax_publish_success`. `nbax_v2=true` emits `NBAX` v2 and is
-/// only valid after `check_nbax_v2` succeeded for the host.
+/// confirms publication via `commit_ax_publish_success`. Enable a newer format only after
+/// checking the corresponding host capability. v3 takes precedence over v2.
 pub fn[State, Msg] Runtime::encode_next_ax_packet(
   self : Runtime[State, Msg],
   snap : AxSnapshot,
   nbax_v2~ : Bool = false,
+  nbax_v3~ : Bool = false,
 ) -> AxEncodedPacket {
   let next_rev = (self.ax_rev_counter + 1U) & nbax_rev_mask
   self.ax_rev_counter = if next_rev == 0U { 1U } else { next_rev }
-  if nbax_v2 {
-    encode_nbax_v2(snap, self.ax_rev_counter, self.last_published_ax_values, is_focusable=pk => {
-      self.accepted_ax_bindings.get(pk) is Some((_, _, flags)) &&
-      (flags & @engine.ctrl_focusable) != 0U
-    })
+  let is_focusable = fn(pk : UInt64) { self.ax_is_focusable(pk) }
+  if nbax_v3 {
+    encode_nbax_v3(
+      snap,
+      self.ax_rev_counter,
+      self.last_published_ax_values,
+      is_focusable~,
+    )
+  } else if nbax_v2 {
+    encode_nbax_v2(
+      snap,
+      self.ax_rev_counter,
+      self.last_published_ax_values,
+      is_focusable~,
+    )
   } else {
     encode_nbax_v1(snap, self.ax_rev_counter, self.last_published_ax_values)
   }
@@ -175,7 +213,7 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
     }
     if !is_hid {
       match self.accepted_ax_by_pk.get(pk) {
-        Some(meta) if meta.is_hidden() => is_hid = true
+        Some(data) if data.meta.is_hidden() => is_hid = true
         _ => ()
       }
     }
@@ -226,7 +264,7 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
       continue
     }
     let self_txt = match self.accepted_ax_by_pk.get(pks[i]) {
-      Some(meta) if meta.label.length() > 0 => meta.label
+      Some(data) if data.meta.label.length() > 0 => data.meta.label
       _ => if raw[i].kind is Text { raw[i].text } else { desc_text[i] }
     }
     let p = raw[i].parent_idx
@@ -245,6 +283,8 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
   let export_idx_of = FixedArray::make(m, -1)
   let nodes : Array[AxSnapshotNode] = []
   let mut exported_focused_idx = -1
+  // Wire relations are local to this exported tree, never raw scene indices.
+  let owners : Map[UInt64, Int32] = Map([])
 
   for i = 0; i < m; i = i + 1 {
     if hidden[i] {
@@ -257,11 +297,11 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
 
     let meta_opt = self.accepted_ax_by_pk.get(pk)
     let explicit_role : AxRole = match meta_opt {
-      Some(meta) => meta.role()
+      Some(data) => data.meta.role()
       None => None
     }
     let explicit_label = match meta_opt {
-      Some(meta) => meta.label
+      Some(data) => data.meta.label
       None => ""
     }
     let is_disabled = (nd.control_flags & @engine.ctrl_disabled) != 0U
@@ -326,6 +366,8 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
         } else if role is Button ||
           role is MenuItem ||
           role is Row ||
+          role is Tab(_) ||
+          role is ListOption(_, _) ||
           role.checked() is Some(_) {
           if nd.kind is Text {
             nd.text
@@ -344,10 +386,37 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
             let sl = se - ss
             (st.text, ss, sl, enabled)
           }
-          None => ("", 0, 0, false)
+          None =>
+            match meta_opt {
+              Some(data) if role is ComboBox(_) => (data.value, 0, 0, false)
+              _ => ("", 0, 0, false)
+            }
         }
         let pressable = enabled && has_click
-        let (row_index, row_count) = if is_vl {
+        if (role is Tab(true) || role is ComboBox(true)) &&
+          meta_opt is Some(data) &&
+          data.key != 0UL {
+          owners[data.key] = if owners.contains(data.key) {
+            -1
+          } else {
+            nodes.length()
+          }
+        }
+        let (row_index, row_count) = if role is TabPanel || role is ListBox {
+          let idx = match meta_opt {
+            Some(data) => owners.get(data.owner_key).unwrap_or(-1)
+            None => -1
+          }
+          if idx >= 0 &&
+            (
+              (role is TabPanel && nodes[idx].role is Tab(true)) ||
+              (role is ListBox && nodes[idx].role is ComboBox(true))
+            ) {
+            (idx, 0)
+          } else {
+            (-1, 0)
+          }
+        } else if is_vl {
           (-1, nd.vl_total_rows)
         } else if is_vl_row {
           (vl_row_idx[i], vl_row_cnt[i])
@@ -410,7 +479,7 @@ pub fn[State, Msg, H : HostOutboundPort] Runtime::apply_ax_action_with_host(
     None => return false
   }
   let target_pk = match action {
-    Press(pk) => pk
+    Press(pk) | Expand(pk) | Collapse(pk) => pk
     Focus(pk) => pk
     SetValue(pk, _) => pk
   }
@@ -434,6 +503,10 @@ pub fn[State, Msg, H : HostOutboundPort] Runtime::apply_ax_action_with_host(
   }
   match action {
     Press(_) => if !exported.pressable { return false }
+    Expand(_) | Collapse(_) =>
+      if !exported.pressable || !(exported.role is ComboBox(_)) {
+        return false
+      }
     SetValue(_, _) => if !exported.settable { return false }
     Focus(_) => ()
   }
@@ -454,7 +527,7 @@ pub fn[State, Msg, H : HostOutboundPort] Runtime::apply_ax_action_with_host(
   }
   if self.scene.ax_live_is_hidden(id, fn(pk) {
       match self.pending_ax_by_pk.get(pk) {
-        Some(meta) => meta.is_hidden()
+        Some(data) => data.meta.is_hidden()
         None => false
       }
     }) {
@@ -466,11 +539,40 @@ pub fn[State, Msg, H : HostOutboundPort] Runtime::apply_ax_action_with_host(
   list_active_work.clear()
 
   match action {
-    Press(_) => {
-      if self.pending_actions.dispatch_click(live_scope, live_slot) is None {
+    Press(_) | Expand(_) | Collapse(_) => {
+      guard self.pending_actions.dispatch_click(live_scope, live_slot)
+        is Some(live_msg) else {
         return false
       }
-      match self.accepted_actions.dispatch_click(acc_scope, acc_slot) {
+      // A second AX request can arrive before the next publish. Match the live
+      // role and target state instead of replaying the old toggle callback.
+      let current = match self.pending_ax_by_pk.get(target_pk) {
+        Some(data) => data.meta.role()
+        None => AxRole::None
+      }
+      if (
+          current.to_u32() > ax_role_max_v2 ||
+          exported.role.to_u32() > ax_role_max_v2
+        ) &&
+        current.to_u32() != exported.role.to_u32() {
+        return false
+      }
+      if current is ComboBox(open) {
+        if (action is Expand(_) && open) || (action is Collapse(_) && !open) {
+          return true
+        }
+        if !open &&
+          (live_flags & @engine.ctrl_focusable) != 0U &&
+          !self.scene.ax_set_focused(id) {
+          return false
+        }
+      }
+      let click = if current is ComboBox(_) {
+        Some(live_msg)
+      } else {
+        self.accepted_actions.dispatch_click(acc_scope, acc_slot)
+      }
+      match click {
         Some(msg) => {
           self.dispatch_msg(msg)
           self.reconcile_and_check_ime(work_map, list_active_work, host)

@@ -1,10 +1,10 @@
-// Windows x64 host (Lane B): on-demand UI Automation bridge for NBAX v1/v2 snapshots.
-// WM_GETOBJECT -> IRawElementProviderFragmentRoot; strict NBAX v1/v2 validation into an immutable
+// Windows x64 host (Lane B): on-demand UI Automation bridge for NBAX v1/v2/v3 snapshots.
+// WM_GETOBJECT -> IRawElementProviderFragmentRoot; strict NBAX validation into an immutable
 // snapshot; publish stages a candidate that is committed only once its frame is Accepted;
 // wrappers are bound to (window_gen, epoch, packed_id) and turn stale with
-// UIA_E_ELEMENTNOTAVAILABLE; Invoke / Toggle / Select / SetValue / SetFocus only enqueue ledger
-// AX actions (Toggle and Select are Press); UIA notifications are raised outside every lock;
-// 30 s inactivity hysteresis.
+// UIA_E_ELEMENTNOTAVAILABLE; Invoke / Toggle / Select / Expand / Collapse / SetValue / SetFocus
+// only enqueue ledger AX actions (Toggle and Select are Press); UIA notifications are raised
+// outside every lock; 30 s inactivity hysteresis.
 
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
@@ -63,6 +63,9 @@ struct NbAxNode {
 struct NbAxSnapshot {
   uint32_t rev = 0U;
   int32_t focused_idx = -1;
+  // What UIA reports as focused: the active option of the focused, expanded ComboBox's popup,
+  // else focused_idx. Keyboard focus stays on the ComboBox.
+  int32_t effective_focus_idx = -1;
   std::vector<NbAxNode> nodes;
   std::vector<int32_t> roots;
   std::unordered_map<uint64_t, int32_t> index;
@@ -102,8 +105,8 @@ struct NbAxShared {
   bool pending_focus = false;
   bool pending_structure = false;
   // Committed snapshot before the first commit deferred by live sizing; diffed when sizing ends.
-  bool pending_checked_armed = false;
-  NbSnapPtr pending_checked_base;
+  bool pending_state_armed = false;
+  NbSnapPtr pending_state_base;
   int32_t notifications_raised = 0;
 };
 
@@ -196,29 +199,69 @@ long nb_control_type(uint32_t role) {
     case NB_AX_ROLE_RADIO_BUTTON: return UIA_RadioButtonControlTypeId;
     // A switch is a Button with the Toggle pattern, like the WinUI ToggleSwitch.
     case NB_AX_ROLE_SWITCH: return UIA_ButtonControlTypeId;
+    case NB_AX_ROLE_TAB_LIST: return UIA_TabControlTypeId;
+    case NB_AX_ROLE_TAB: return UIA_TabItemControlTypeId;
+    case NB_AX_ROLE_TAB_PANEL: return UIA_PaneControlTypeId;
+    case NB_AX_ROLE_COMBO_BOX: return UIA_ComboBoxControlTypeId;
+    case NB_AX_ROLE_LIST_BOX: return UIA_ListControlTypeId;
+    case NB_AX_ROLE_LIST_OPTION: return UIA_ListItemControlTypeId;
     default: return UIA_GroupControlTypeId;
   }
 }
 
 bool nb_is_toggle_role(uint32_t role) { return role == NB_AX_ROLE_CHECK_BOX || role == NB_AX_ROLE_SWITCH; }
 
+bool nb_is_selection_item_role(uint32_t role) {
+  return role == NB_AX_ROLE_RADIO_BUTTON || role == NB_AX_ROLE_TAB || role == NB_AX_ROLE_LIST_OPTION;
+}
+
 PATTERNID nb_choice_pattern(uint32_t role) {
   if (nb_is_toggle_role(role)) return UIA_TogglePatternId;
-  if (role == NB_AX_ROLE_RADIO_GROUP) return UIA_SelectionPatternId;
-  if (role == NB_AX_ROLE_RADIO_BUTTON) return UIA_SelectionItemPatternId;
+  if (role == NB_AX_ROLE_RADIO_GROUP || role == NB_AX_ROLE_TAB_LIST || role == NB_AX_ROLE_LIST_BOX) {
+    return UIA_SelectionPatternId;
+  }
+  if (nb_is_selection_item_role(role)) return UIA_SelectionItemPatternId;
+  if (role == NB_AX_ROLE_COMBO_BOX) return UIA_ExpandCollapsePatternId;
   return 0;
 }
 
 bool nb_is_checked(const NbAxNode &n) { return (n.flags & NB_AX_NODE_FLAG_CHECKED) != 0U; }
 
-// Nearest radio-group ancestor of node `idx`, or -1.
-int32_t nb_radio_group_of(const NbAxSnapshot &snap, int32_t idx) {
-  int32_t p = snap.nodes[static_cast<size_t>(idx)].parent;
-  while (p >= 0 && snap.nodes[static_cast<size_t>(p)].role != NB_AX_ROLE_RADIO_GROUP) {
-    p = snap.nodes[static_cast<size_t>(p)].parent;
-  }
-  return p;
+// The v3 ComboBox is a non-editable select: its value is read-only even if SETTABLE arrives.
+bool nb_is_settable(const NbAxNode &n) {
+  return (n.flags & NB_AX_NODE_FLAG_SETTABLE) != 0U && n.role != NB_AX_ROLE_COMBO_BOX;
 }
+
+bool nb_is_expanded(const NbAxNode &n) { return (n.flags & NB_AX_NODE_FLAG_EXPANDED) != 0U; }
+
+// Radios report selection through CHECKED (v2); tabs and options through SELECTED (v3).
+bool nb_is_selected(const NbAxNode &n) {
+  return (n.flags & (n.role == NB_AX_ROLE_RADIO_BUTTON ? NB_AX_NODE_FLAG_CHECKED : NB_AX_NODE_FLAG_SELECTED)) != 0U;
+}
+
+// Selection container of item `idx`: the nearest radio group for a radio, the direct TabList
+// parent for a tab, the direct ListBox parent for an option; -1 when there is none.
+int32_t nb_selection_container_of(const NbAxSnapshot &snap, int32_t idx) {
+  const NbAxNode &item = snap.nodes[static_cast<size_t>(idx)];
+  const int32_t p = item.parent;
+  if (p < 0) return -1;
+  const uint32_t parent_role = snap.nodes[static_cast<size_t>(p)].role;
+  if (item.role == NB_AX_ROLE_TAB) return parent_role == NB_AX_ROLE_TAB_LIST ? p : -1;
+  if (item.role == NB_AX_ROLE_LIST_OPTION) return parent_role == NB_AX_ROLE_LIST_BOX ? p : -1;
+  if (item.role != NB_AX_ROLE_RADIO_BUTTON) return -1;
+  int32_t g = p;
+  while (g >= 0 && snap.nodes[static_cast<size_t>(g)].role != NB_AX_ROLE_RADIO_GROUP) {
+    g = snap.nodes[static_cast<size_t>(g)].parent;
+  }
+  return g;
+}
+
+// Every v2/v3 role (11..20) states focusability and enablement through its own bits, including
+// TabPanel, which has no choice pattern.
+bool nb_uses_focusable_bit(uint32_t role) { return role > NB_AX_ROLE_MAX_V1; }
+
+// TabPanel and ListBox reuse row_index as the index of their selected Tab / expanded ComboBox.
+bool nb_has_relation_role(uint32_t role) { return role == NB_AX_ROLE_TAB_PANEL || role == NB_AX_ROLE_LIST_BOX; }
 
 std::string nb_wide_to_utf8(const wchar_t *w) {
   if (w == nullptr || w[0] == L'\0') return std::string();
@@ -238,7 +281,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
                             public IValueProvider,
                             public IToggleProvider,
                             public ISelectionProvider,
-                            public ISelectionItemProvider {
+                            public ISelectionItemProvider,
+                            public IExpandCollapseProvider {
  public:
   NbUiaProvider(std::shared_ptr<NbAxShared> sh, uint32_t epoch, uint64_t packed_id)
       : sh_(std::move(sh)), window_gen_(sh_->window_gen), epoch_(epoch), packed_id_(packed_id) {}
@@ -265,6 +309,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       *ppv = static_cast<ISelectionProvider *>(this);
     } else if (!is_root() && IsEqualIID(riid, __uuidof(ISelectionItemProvider))) {
       *ppv = static_cast<ISelectionItemProvider *>(this);
+    } else if (!is_root() && IsEqualIID(riid, __uuidof(IExpandCollapseProvider))) {
+      *ppv = static_cast<IExpandCollapseProvider *>(this);
     } else {
       return E_NOINTERFACE;
     }
@@ -292,7 +338,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
     if (is_root()) return S_OK;
-    // Checkable roles act through Toggle / SelectionItem instead of Invoke.
+    // Choice roles act through Toggle / SelectionItem / ExpandCollapse instead of Invoke.
     const PATTERNID choice = nb_choice_pattern(n.role);
     if (patternId == UIA_TogglePatternId && choice == patternId) {
       *pRetVal = static_cast<IToggleProvider *>(this);
@@ -303,12 +349,15 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     } else if (patternId == UIA_SelectionPatternId && choice == patternId) {
       *pRetVal = static_cast<ISelectionProvider *>(this);
       AddRef();
+    } else if (patternId == UIA_ExpandCollapsePatternId && choice == patternId) {
+      *pRetVal = static_cast<IExpandCollapseProvider *>(this);
+      AddRef();
     } else if (patternId == UIA_InvokePatternId && choice == 0 && (n.flags & NB_AX_NODE_FLAG_PRESS) != 0U) {
       *pRetVal = static_cast<IInvokeProvider *>(this);
       AddRef();
     } else if (patternId == UIA_ValuePatternId &&
                ((n.flags & NB_AX_NODE_FLAG_SETTABLE) != 0U || n.role == 3U || n.role == 4U ||
-                (n.value && !n.value->empty()))) {
+                n.role == NB_AX_ROLE_COMBO_BOX || (n.value && !n.value->empty()))) {
       *pRetVal = static_cast<IValueProvider *>(this);
       AddRef();
     }
@@ -346,10 +395,11 @@ class NbUiaProvider final : public IRawElementProviderSimple,
         SetBool(pRetVal, (n.flags & NB_AX_NODE_FLAG_ENABLED) != 0U);
         break;
       case UIA_HasKeyboardFocusPropertyId:
-        SetBool(pRetVal, (n.flags & NB_AX_NODE_FLAG_FOCUSED) != 0U);
+        SetBool(pRetVal, snap->effective_focus_idx >= 0 &&
+                             snap->nodes[static_cast<size_t>(snap->effective_focus_idx)].packed_id == packed_id_);
         break;
       case UIA_IsKeyboardFocusablePropertyId:
-        if (nb_choice_pattern(n.role) != 0) {
+        if (nb_uses_focusable_bit(n.role)) {
           SetBool(pRetVal, (n.flags & NB_AX_NODE_FLAG_FOCUSABLE) != 0U);
         } else {
           SetBool(pRetVal, n.role == 2U || n.role == 3U || n.role == 4U || n.role == 7U || n.role == 9U ||
@@ -359,6 +409,17 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       case UIA_IsControlElementPropertyId:
       case UIA_IsContentElementPropertyId:
         SetBool(pRetVal, true);
+        break;
+      case UIA_LabeledByPropertyId:
+        // A TabPanel is labelled by its selected Tab, a ListBox by its expanded ComboBox.
+        if (nb_has_relation_role(n.role) && n.row_index >= 0) {
+          pRetVal->vt = VT_UNKNOWN;
+          pRetVal->punkVal = static_cast<IRawElementProviderSimple *>(new NbUiaProvider(
+              sh_, resolved_epoch_, snap->nodes[static_cast<size_t>(n.row_index)].packed_id));
+        }
+        break;
+      case UIA_ControllerForPropertyId:
+        if (n.role == NB_AX_ROLE_TAB || n.role == NB_AX_ROLE_COMBO_BOX) return ControllerFor(*snap, pRetVal);
         break;
       default:
         break;
@@ -502,8 +563,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
-    if (snap && snap->focused_idx >= 0) {
-      const uint64_t pk = snap->nodes[static_cast<size_t>(snap->focused_idx)].packed_id;
+    if (snap && snap->effective_focus_idx >= 0) {
+      const uint64_t pk = snap->nodes[static_cast<size_t>(snap->effective_focus_idx)].packed_id;
       *pRetVal = static_cast<IRawElementProviderFragment *>(new NbUiaProvider(sh_, resolved_epoch_, pk));
     }
     return S_OK;
@@ -518,7 +579,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
-    if ((n.flags & NB_AX_NODE_FLAG_SETTABLE) == 0U) return kNotSupported;
+    if (!nb_is_settable(n)) return kNotSupported;
     const std::string utf8 = nb_wide_to_utf8(val);
     if (utf8.size() > kAxMaxSetValueUtf8) return E_INVALIDARG;
     return Enqueue(NB_AX_ACTION_SET_VALUE, &utf8);
@@ -544,7 +605,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
-    *pRetVal = ((n.flags & NB_AX_NODE_FLAG_SETTABLE) != 0U) ? FALSE : TRUE;
+    *pRetVal = nb_is_settable(n) ? FALSE : TRUE;
     return S_OK;
   }
 
@@ -574,20 +635,12 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     std::vector<uint64_t> picked;
     for (size_t i = 0; i < snap->nodes.size(); i++) {
       const NbAxNode &c = snap->nodes[i];
-      if (c.role == NB_AX_ROLE_RADIO_BUTTON && nb_is_checked(c) &&
-          nb_radio_group_of(*snap, static_cast<int32_t>(i)) == self) {
+      if (nb_is_selection_item_role(c.role) && nb_is_selected(c) &&
+          nb_selection_container_of(*snap, static_cast<int32_t>(i)) == self) {
         picked.push_back(c.packed_id);
       }
     }
-    SAFEARRAY *sa = SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(picked.size()));
-    if (sa == nullptr) return E_OUTOFMEMORY;
-    for (LONG i = 0; i < static_cast<LONG>(picked.size()); i++) {
-      NbUiaProvider *p = new NbUiaProvider(sh_, resolved_epoch_, picked[static_cast<size_t>(i)]);
-      (void)SafeArrayPutElement(sa, &i, static_cast<IUnknown *>(static_cast<IRawElementProviderSimple *>(p)));
-      p->Release();  // SafeArrayPutElement holds its own reference.
-    }
-    *pRetVal = sa;
-    return S_OK;
+    return ProviderArray(picked, pRetVal);
   }
   STDMETHODIMP get_CanSelectMultiple(BOOL *pRetVal) override {
     if (pRetVal == nullptr) return E_INVALIDARG;
@@ -601,10 +654,14 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     *pRetVal = FALSE;
     NbAxNode n;
     NbSnapPtr snap;
-    return Resolve(&snap, &n, UIA_SelectionPatternId);
+    const HRESULT hr = Resolve(&snap, &n, UIA_SelectionPatternId);
+    if (FAILED(hr)) return hr;
+    *pRetVal = (n.role == NB_AX_ROLE_TAB_LIST) ? TRUE : FALSE;
+    return S_OK;
   }
 
-  // ISelectionItemProvider (radio button). Select is an idempotent Press; nothing unchecks a radio.
+  // ISelectionItemProvider (radio button, tab, list option). Select is an idempotent Press;
+  // nothing deselects an item.
   STDMETHODIMP Select() override {
     // The published selection can predate a queued Select on a sibling.
     return Enqueue(NB_AX_ACTION_PRESS, nullptr, UIA_SelectionItemPatternId);
@@ -614,14 +671,14 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n, UIA_SelectionItemPatternId);
     if (FAILED(hr)) return hr;
-    return nb_is_checked(n) ? S_OK : kInvalidOperation;
+    return nb_is_selected(n) ? S_OK : kInvalidOperation;
   }
   STDMETHODIMP RemoveFromSelection() override {
     NbAxNode n;
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n, UIA_SelectionItemPatternId);
     if (FAILED(hr)) return hr;
-    return !nb_is_checked(n) ? S_OK : kInvalidOperation;
+    return !nb_is_selected(n) ? S_OK : kInvalidOperation;
   }
   STDMETHODIMP get_IsSelected(BOOL *pRetVal) override {
     if (pRetVal == nullptr) return E_INVALIDARG;
@@ -629,7 +686,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n, UIA_SelectionItemPatternId);
     if (FAILED(hr)) return hr;
-    *pRetVal = nb_is_checked(n) ? TRUE : FALSE;
+    *pRetVal = nb_is_selected(n) ? TRUE : FALSE;
     return S_OK;
   }
   STDMETHODIMP get_SelectionContainer(IRawElementProviderSimple **pRetVal) override {
@@ -639,11 +696,29 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n, UIA_SelectionItemPatternId);
     if (FAILED(hr)) return hr;
-    const int32_t group = nb_radio_group_of(*snap, snap->index.at(packed_id_));
+    const int32_t group = nb_selection_container_of(*snap, snap->index.at(packed_id_));
     if (group >= 0) {
       *pRetVal = static_cast<IRawElementProviderSimple *>(
           new NbUiaProvider(sh_, resolved_epoch_, snap->nodes[static_cast<size_t>(group)].packed_id));
     }
+    return S_OK;
+  }
+
+  // IExpandCollapseProvider (combo box). Each call asks for its target state, so a repeated
+  // Expand never closes the popup, even when the published state predates a queued action.
+  STDMETHODIMP Expand() override {
+    return Enqueue(NB_AX_ACTION_EXPAND, nullptr, UIA_ExpandCollapsePatternId);
+  }
+  STDMETHODIMP Collapse() override {
+    return Enqueue(NB_AX_ACTION_COLLAPSE, nullptr, UIA_ExpandCollapsePatternId);
+  }
+  STDMETHODIMP get_ExpandCollapseState(ExpandCollapseState *pRetVal) override {
+    if (pRetVal == nullptr) return E_INVALIDARG;
+    NbAxNode n;
+    NbSnapPtr snap;
+    const HRESULT hr = Resolve(&snap, &n, UIA_ExpandCollapsePatternId);
+    if (FAILED(hr)) return hr;
+    *pRetVal = nb_is_expanded(n) ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
     return S_OK;
   }
 
@@ -657,6 +732,34 @@ class NbUiaProvider final : public IRawElementProviderSimple,
   static void SetBool(VARIANT *v, bool b) {
     v->vt = VT_BOOL;
     v->boolVal = b ? VARIANT_TRUE : VARIANT_FALSE;
+  }
+
+  HRESULT ProviderArray(const std::vector<uint64_t> &pks, SAFEARRAY **out) {
+    SAFEARRAY *sa = SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(pks.size()));
+    if (sa == nullptr) return E_OUTOFMEMORY;
+    for (LONG i = 0; i < static_cast<LONG>(pks.size()); i++) {
+      NbUiaProvider *p = new NbUiaProvider(sh_, resolved_epoch_, pks[static_cast<size_t>(i)]);
+      (void)SafeArrayPutElement(sa, &i, static_cast<IUnknown *>(static_cast<IRawElementProviderSimple *>(p)));
+      p->Release();  // SafeArrayPutElement holds its own reference.
+    }
+    *out = sa;
+    return S_OK;
+  }
+
+  // The panels or popups whose relation names this Tab / ComboBox.
+  HRESULT ControllerFor(const NbAxSnapshot &snap, VARIANT *out) {
+    const int32_t self = snap.index.at(packed_id_);
+    std::vector<uint64_t> targets;
+    for (const NbAxNode &c : snap.nodes) {
+      if (nb_has_relation_role(c.role) && c.row_index == self) targets.push_back(c.packed_id);
+    }
+    if (targets.empty()) return S_OK;
+    SAFEARRAY *sa = nullptr;
+    const HRESULT hr = ProviderArray(targets, &sa);
+    if (FAILED(hr)) return hr;
+    out->vt = VT_UNKNOWN | VT_ARRAY;
+    out->parray = sa;
+    return S_OK;
   }
 
   // Binds this wrapper to the COMMITTED snapshot; any mismatch => kElementNotAvailable.
@@ -696,11 +799,13 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n, required);
     if (FAILED(hr)) return hr;
-    if (nb_choice_pattern(n.role) != 0) {
+    if (nb_uses_focusable_bit(n.role)) {
       if ((n.flags & NB_AX_NODE_FLAG_ENABLED) == 0U) return kNotEnabled;
       if (kind == NB_AX_ACTION_FOCUS && (n.flags & NB_AX_NODE_FLAG_FOCUSABLE) == 0U) return kNotSupported;
     }
-    if (kind == NB_AX_ACTION_PRESS && (n.flags & NB_AX_NODE_FLAG_PRESS) == 0U) return kNotSupported;
+    const bool needs_press =
+        kind == NB_AX_ACTION_PRESS || kind == NB_AX_ACTION_EXPAND || kind == NB_AX_ACTION_COLLAPSE;
+    if (needs_press && (n.flags & NB_AX_NODE_FLAG_PRESS) == 0U) return kNotSupported;
     NbWinAppContext *app = nullptr;
     uint32_t window_id = 0U;
     {
@@ -729,28 +834,65 @@ NbWinUiaState *nb_uia_of(int64_t window_handle) {
   return (win != nullptr && win->alive) ? win->uia : nullptr;
 }
 
-struct NbCheckedChange {
+// A Toggle, SelectionItem or ExpandCollapse state flip; `pattern` names which.
+struct NbStateChange {
   uint64_t packed_id;
-  uint32_t role;
-  bool checked;
+  PATTERNID pattern;
+  bool on;
+};
+
+// A ComboBox whose value text changed under the same packed ID, e.g. while collapsed.
+struct NbValueChange {
+  uint64_t packed_id;
+  std::shared_ptr<const std::vector<uint16_t>> before;
+  std::shared_ptr<const std::vector<uint16_t>> after;
 };
 
 struct NbNotify {
   bool focus = false;
   bool structure = false;
-  std::vector<NbCheckedChange> checked;
+  std::vector<NbStateChange> states;
+  std::vector<NbValueChange> values;
 };
 
-// Checkable nodes present in both snapshots with the same role whose checked state flipped.
-void nb_diff_checked(const NbAxSnapshot *prev, const NbAxSnapshot &next, std::vector<NbCheckedChange> *out) {
+bool nb_same_value(const std::shared_ptr<const std::vector<uint16_t>> &a,
+                   const std::shared_ptr<const std::vector<uint16_t>> &b) {
+  const size_t na = a ? a->size() : 0U;
+  const size_t nb = b ? b->size() : 0U;
+  return na == nb && (na == 0U || a == b || *a == *b);
+}
+
+bool nb_state_on(const NbAxNode &n, PATTERNID pattern) {
+  if (pattern == UIA_TogglePatternId) return nb_is_checked(n);
+  if (pattern == UIA_SelectionItemPatternId) return nb_is_selected(n);
+  return nb_is_expanded(n);
+}
+
+// Choice nodes present in both snapshots with the same role whose pattern state flipped, and
+// ComboBoxes whose value text changed.
+void nb_diff_states(const NbAxSnapshot *prev, const NbAxSnapshot &next, NbNotify *out) {
   if (prev == nullptr) return;
   for (const NbAxNode &b : next.nodes) {
-    if (!nb_is_toggle_role(b.role) && b.role != NB_AX_ROLE_RADIO_BUTTON) continue;
+    if (b.role == NB_AX_ROLE_COMBO_BOX) {
+      auto it = prev->index.find(b.packed_id);
+      if (it != prev->index.end()) {
+        const NbAxNode &a = prev->nodes[static_cast<size_t>(it->second)];
+        if (a.role == b.role && !nb_same_value(a.value, b.value)) {
+          out->values.push_back(NbValueChange{b.packed_id, a.value, b.value});
+        }
+      }
+    }
+    const PATTERNID pattern = nb_choice_pattern(b.role);
+    if (pattern != UIA_TogglePatternId && pattern != UIA_SelectionItemPatternId &&
+        pattern != UIA_ExpandCollapsePatternId) {
+      continue;
+    }
     auto it = prev->index.find(b.packed_id);
     if (it == prev->index.end()) continue;
     const NbAxNode &a = prev->nodes[static_cast<size_t>(it->second)];
-    if (a.role == b.role && nb_is_checked(a) != nb_is_checked(b)) {
-      out->push_back(NbCheckedChange{b.packed_id, b.role, nb_is_checked(b)});
+    const bool on = nb_state_on(b, pattern);
+    if (a.role == b.role && nb_state_on(a, pattern) != on) {
+      out->states.push_back(NbStateChange{b.packed_id, pattern, on});
     }
   }
 }
@@ -767,10 +909,12 @@ void nb_commit_locked(NbAxShared *sh, NbNotify *out) {
     sh->staged.clear();
     sh->staged_bytes = 0ULL;
   }
-  const uint64_t prev_focus =
-      (prev && prev->focused_idx >= 0) ? prev->nodes[static_cast<size_t>(prev->focused_idx)].packed_id : 0ULL;
-  const uint64_t next_focus =
-      (next->focused_idx >= 0) ? next->nodes[static_cast<size_t>(next->focused_idx)].packed_id : 0ULL;
+  const uint64_t prev_focus = (prev && prev->effective_focus_idx >= 0)
+                                  ? prev->nodes[static_cast<size_t>(prev->effective_focus_idx)].packed_id
+                                  : 0ULL;
+  const uint64_t next_focus = (next->effective_focus_idx >= 0)
+                                  ? next->nodes[static_cast<size_t>(next->effective_focus_idx)].packed_id
+                                  : 0ULL;
   bool structure = !prev || prev->nodes.size() != next->nodes.size();
   if (!structure) {
     for (size_t i = 0; i < next->nodes.size(); i++) {
@@ -786,30 +930,35 @@ void nb_commit_locked(NbAxShared *sh, NbNotify *out) {
   if (sh->in_live_sizing) {
     sh->pending_focus = sh->pending_focus || focus;
     sh->pending_structure = sh->pending_structure || structure;
-    if (!sh->pending_checked_armed) {
-      sh->pending_checked_armed = true;
-      sh->pending_checked_base = prev;
+    if (!sh->pending_state_armed) {
+      sh->pending_state_armed = true;
+      sh->pending_state_base = prev;
     }
     return;
   }
   out->focus = focus;
   out->structure = structure;
-  nb_diff_checked(prev.get(), *next, &out->checked);
+  nb_diff_states(prev.get(), *next, out);
+}
+
+BSTR nb_value_bstr(const std::shared_ptr<const std::vector<uint16_t>> &v) {
+  if (!v || v->empty()) return SysAllocString(L"");
+  return SysAllocStringLen(reinterpret_cast<const OLECHAR *>(v->data()), static_cast<UINT>(v->size()));
 }
 
 void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const NbNotify &n) {
-  if (!n.focus && !n.structure && n.checked.empty()) return;
+  if (!n.focus && !n.structure && n.states.empty() && n.values.empty()) return;
   HWND hwnd = nullptr;
   uint64_t focus_pk = 0ULL;
   uint32_t epoch = 0U;
   {
     NbWinSrwWriteGuard g(&sh->lock);
     sh->notifications_raised +=
-        (n.focus ? 1 : 0) + (n.structure ? 1 : 0) + static_cast<int32_t>(n.checked.size());
+        (n.focus ? 1 : 0) + (n.structure ? 1 : 0) + static_cast<int32_t>(n.states.size() + n.values.size());
     hwnd = sh->hwnd;
     epoch = sh->epoch;
-    if (sh->committed && sh->committed->focused_idx >= 0) {
-      focus_pk = sh->committed->nodes[static_cast<size_t>(sh->committed->focused_idx)].packed_id;
+    if (sh->committed && sh->committed->effective_focus_idx >= 0) {
+      focus_pk = sh->committed->nodes[static_cast<size_t>(sh->committed->effective_focus_idx)].packed_id;
     }
   }
   if (hwnd == nullptr || root == nullptr || !UiaClientsAreListening()) return;
@@ -817,25 +966,46 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
     (void)UiaRaiseStructureChangedEvent(
         static_cast<IRawElementProviderSimple *>(root), StructureChangeType_ChildrenInvalidated, nullptr, 0);
   }
-  for (const NbCheckedChange &c : n.checked) {
+  for (const NbStateChange &c : n.states) {
     NbUiaProvider *p = new NbUiaProvider(sh, epoch, c.packed_id);
     IRawElementProviderSimple *simple = static_cast<IRawElementProviderSimple *>(p);
     VARIANT before;
     VARIANT after;
     VariantInit(&before);
     VariantInit(&after);
-    if (c.role == NB_AX_ROLE_RADIO_BUTTON) {
+    if (c.pattern == UIA_SelectionItemPatternId) {
       before.vt = after.vt = VT_BOOL;
-      before.boolVal = c.checked ? VARIANT_FALSE : VARIANT_TRUE;
-      after.boolVal = c.checked ? VARIANT_TRUE : VARIANT_FALSE;
+      before.boolVal = c.on ? VARIANT_FALSE : VARIANT_TRUE;
+      after.boolVal = c.on ? VARIANT_TRUE : VARIANT_FALSE;
       (void)UiaRaiseAutomationPropertyChangedEvent(simple, UIA_SelectionItemIsSelectedPropertyId, before, after);
-      if (c.checked) (void)UiaRaiseAutomationEvent(simple, UIA_SelectionItem_ElementSelectedEventId);
+      if (c.on) (void)UiaRaiseAutomationEvent(simple, UIA_SelectionItem_ElementSelectedEventId);
+    } else if (c.pattern == UIA_TogglePatternId) {
+      before.vt = after.vt = VT_I4;
+      before.lVal = c.on ? ToggleState_Off : ToggleState_On;
+      after.lVal = c.on ? ToggleState_On : ToggleState_Off;
+      (void)UiaRaiseAutomationPropertyChangedEvent(simple, UIA_ToggleToggleStatePropertyId, before, after);
     } else {
       before.vt = after.vt = VT_I4;
-      before.lVal = c.checked ? ToggleState_Off : ToggleState_On;
-      after.lVal = c.checked ? ToggleState_On : ToggleState_Off;
-      (void)UiaRaiseAutomationPropertyChangedEvent(simple, UIA_ToggleToggleStatePropertyId, before, after);
+      before.lVal = c.on ? ExpandCollapseState_Collapsed : ExpandCollapseState_Expanded;
+      after.lVal = c.on ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+      (void)UiaRaiseAutomationPropertyChangedEvent(
+          simple, UIA_ExpandCollapseExpandCollapseStatePropertyId, before, after);
     }
+    p->Release();
+  }
+  for (const NbValueChange &c : n.values) {
+    NbUiaProvider *p = new NbUiaProvider(sh, epoch, c.packed_id);
+    VARIANT before;
+    VARIANT after;
+    VariantInit(&before);
+    VariantInit(&after);
+    before.vt = after.vt = VT_BSTR;
+    before.bstrVal = nb_value_bstr(c.before);
+    after.bstrVal = nb_value_bstr(c.after);
+    (void)UiaRaiseAutomationPropertyChangedEvent(
+        static_cast<IRawElementProviderSimple *>(p), UIA_ValueValuePropertyId, before, after);
+    (void)VariantClear(&before);
+    (void)VariantClear(&after);
     p->Release();
   }
   if (n.focus && focus_pk != 0ULL) {
@@ -845,7 +1015,22 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
   }
 }
 
-// Full NBAX v1/v2 validation before any live state mutation. Returns nullptr on reject.
+// The first active option whose ListBox popup belongs to the focused, expanded ComboBox.
+int32_t nb_effective_focus(const NbAxSnapshot &snap) {
+  const int32_t focused = snap.focused_idx;
+  if (focused < 0) return focused;
+  const NbAxNode &trigger = snap.nodes[static_cast<size_t>(focused)];
+  if (trigger.role != NB_AX_ROLE_COMBO_BOX || !nb_is_expanded(trigger)) return focused;
+  for (size_t i = 0; i < snap.nodes.size(); i++) {
+    const NbAxNode &opt = snap.nodes[i];
+    if (opt.role != NB_AX_ROLE_LIST_OPTION || (opt.flags & NB_AX_NODE_FLAG_ACTIVE) == 0U) continue;
+    const int32_t list = nb_selection_container_of(snap, static_cast<int32_t>(i));
+    if (list >= 0 && snap.nodes[static_cast<size_t>(list)].row_index == focused) return static_cast<int32_t>(i);
+  }
+  return focused;
+}
+
+// Full NBAX v1/v2/v3 validation before any live state mutation. Returns nullptr on reject.
 NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
   if (bytes == nullptr || byte_len < static_cast<int32_t>(NB_AX_HEADER_BYTES) ||
       byte_len > static_cast<int32_t>(NB_AX_MAX_TOTAL_BYTES)) {
@@ -886,6 +1071,12 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
     if (!snap->index.emplace(rec.packed_id, static_cast<int32_t>(i)).second) return nullptr;
     if (rec.parent_idx < -1 || rec.parent_idx >= static_cast<int32_t>(i)) return nullptr;
     if (!nb_ax_valid_role_flags(hdr.version, rec.role, rec.flags)) return nullptr;
+    const bool has_target = rec.row_index >= 0 && rec.row_index < static_cast<int32_t>(i);
+    const NbAxNode *target = has_target ? &snap->nodes[static_cast<size_t>(rec.row_index)] : nullptr;
+    if (!nb_ax_valid_relation(rec.role, rec.row_index, i, target ? target->role : 0U,
+                              target ? target->flags : 0U)) {
+      return nullptr;
+    }
     if (!std::isfinite(rec.x) || !std::isfinite(rec.y) || !std::isfinite(rec.w) || !std::isfinite(rec.h) ||
         rec.w < 0.0f || rec.h < 0.0f) {
       return nullptr;
@@ -956,6 +1147,7 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
   } else if (focused_count != 1 || focused_at != hdr.focused_idx) {
     return nullptr;
   }
+  snap->effective_focus_idx = nb_effective_focus(*snap);
   return snap;
 }
 
@@ -967,8 +1159,8 @@ void nb_invalidate_locked(NbAxShared *sh) {
   sh->staged_bytes = 0ULL;
   sh->pending_focus = false;
   sh->pending_structure = false;
-  sh->pending_checked_armed = false;
-  sh->pending_checked_base.reset();
+  sh->pending_state_armed = false;
+  sh->pending_state_base.reset();
   sh->active = false;
   sh->epoch += 1U;
   if (sh->epoch == 0U) sh->epoch = 1U;
@@ -1006,11 +1198,11 @@ void nb_win_uia_on_live_sizing_end(NbWinWindowContext *win) {
     n.structure = sh->pending_structure;
     sh->pending_focus = false;
     sh->pending_structure = false;
-    if (sh->pending_checked_armed && sh->committed) {
-      nb_diff_checked(sh->pending_checked_base.get(), *sh->committed, &n.checked);
+    if (sh->pending_state_armed && sh->committed) {
+      nb_diff_states(sh->pending_state_base.get(), *sh->committed, &n);
     }
-    sh->pending_checked_armed = false;
-    sh->pending_checked_base.reset();
+    sh->pending_state_armed = false;
+    sh->pending_state_base.reset();
   }
   nb_raise(win->uia->shared, win->uia->root, n);
 }

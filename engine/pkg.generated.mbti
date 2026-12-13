@@ -1072,7 +1072,7 @@ pub fn Scene::active_spring_count(Self) -> Int32
 pub fn Scene::active_surface_refs(Self) -> Array[(StableId, SurfaceRef)]
 pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
-pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
+pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float, preserve_focus? : Bool) -> PointerOutcome
 pub fn Scene::apply_roving_arrow(Self, UInt32, Float, Float) -> Bool
 pub fn Scene::apply_scroll(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float) -> Bool
 pub fn Scene::apply_scroll_ext(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float) -> Bool
@@ -1111,6 +1111,7 @@ pub fn Scene::find_unique_by_key(Self, UInt64) -> StableId
 pub fn Scene::focused_id(Self) -> StableId
 pub fn Scene::font_epoch(Self) -> UInt32
 pub fn Scene::frame_id(Self) -> UInt32
+pub fn Scene::has_accepted_popup_for(Self, StableId) -> Bool
 pub fn Scene::has_active_scroll_inertia(Self) -> Bool
 pub fn Scene::has_active_springs(Self) -> Bool
 pub fn Scene::has_layer_stack(Self) -> Bool

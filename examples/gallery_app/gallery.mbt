@@ -1,12 +1,15 @@
 ///|
 pub struct State {
   priv dark : Bool
-  priv choices : Bool
+  priv section : UInt64
+  priv zone : UInt64
+  priv picker : @base.SelectModel
   priv alerts : Bool
   priv email : Bool
   priv desktop : Bool
   priv delivery : UInt64
   priv compact : Bool
+  priv short : Bool
   priv visible_rows : Int32
   priv count : Int32
   priv input : @base.TextInputModel
@@ -20,7 +23,8 @@ pub struct State {
 ///|
 pub enum Msg {
   ToggleTheme
-  TogglePage
+  ShowSection(UInt64)
+  Zone(@base.SelectEvent)
   ToggleAlerts
   ToggleEmail
   ToggleDesktop
@@ -30,8 +34,25 @@ pub enum Msg {
   Input(@base.TextInputEvent)
   Menu(@base.MenuEvent)
   Palette(@base.VirtualListEvent)
-  Resize(Bool, Int32)
+  Resize(Bool, Bool, Int32)
 }
+
+///|
+let basics : UInt64 = 101UL
+
+///|
+let choices : UInt64 = 102UL
+
+///|
+let schedule : UInt64 = 104UL
+
+///|
+let zones : Array[@base.SelectOption] = [
+  @base.SelectOption::new(31UL, "London"),
+  @base.SelectOption::new(32UL, "Paris", disabled=true),
+  @base.SelectOption::new(33UL, "Tokyo"),
+  @base.SelectOption::new(34UL, "Sydney"),
+]
 
 ///|
 let breakpoint : Float = 760.0
@@ -54,11 +75,21 @@ priv struct Sizes {
 let stacked : Sizes = {
   edge: 12.0,
   heading: 44.0,
-  gap: 12.0,
+  gap: 10.0,
   buttons: 130.0,
   fields: 148.0,
   list_frame: 114.0,
   row: 34.0,
+}
+
+///|
+let short_stack : Sizes = {
+  ..stacked,
+  edge: 8.0,
+  heading: 36.0,
+  gap: 6.0,
+  buttons: 98.0,
+  fields: 118.0,
 }
 
 ///|
@@ -74,25 +105,54 @@ let wide : Sizes = {
 
 ///|
 /// Keyboard navigation scrolls the list itself. Keep its viewport inside the page.
-fn visible_rows(compact : Bool, height : Float) -> Int32 {
-  let s = if compact { stacked } else { wide }
+fn available_rows(s : Sizes, compact : Bool, height : Float) -> Int32 {
   let above = if compact { s.buttons + s.fields + 2.0 * s.gap } else { 0.0 }
-  let room = height - 2.0 * s.edge - s.heading - s.gap - above - s.list_frame
-  (room / s.row).to_int().clamp(min=1, max=7)
+  let tabs = s.row + 1.0 + s.gap
+  let room = height -
+    tabs -
+    2.0 * s.edge -
+    s.heading -
+    s.gap -
+    above -
+    s.list_frame
+  (room / s.row).to_int()
+}
+
+///|
+fn layout(width : Float, height : Float) -> (Bool, Bool, Int32) {
+  let compact = width < breakpoint
+  let rows = available_rows(
+    if compact {
+      stacked
+    } else {
+      wide
+    },
+    compact,
+    height,
+  )
+  // Drop secondary copy before the last focusable row would be clipped.
+  if compact && rows < 1 {
+    (true, true, available_rows(short_stack, true, height).clamp(min=1, max=7))
+  } else {
+    (compact, false, rows.clamp(min=1, max=7))
+  }
 }
 
 ///|
 pub fn initial_state(width~ : Float = 960.0, height~ : Float = 720.0) -> State {
-  let compact = width < breakpoint
+  let (compact, short, visible_rows) = layout(width, height)
   {
     dark: false,
-    choices: false,
+    section: basics,
+    zone: 31UL,
+    picker: @base.SelectModel::closed(),
     alerts: true,
     email: true,
     desktop: false,
     delivery: 23UL,
     compact,
-    visible_rows: visible_rows(compact, height),
+    short,
+    visible_rows,
     count: 0,
     input: @base.TextInputModel::new(text="Ada"),
     submitted: "",
@@ -104,10 +164,9 @@ pub fn initial_state(width~ : Float = 960.0, height~ : Float = 720.0) -> State {
 }
 
 ///|
-fn dimensions(w : Int32, h : Int32, scale : Float) -> (Bool, Int32) {
+fn dimensions(w : Int32, h : Int32, scale : Float) -> (Bool, Bool, Int32) {
   let ratio = if scale > 0.0 { scale } else { 1.0 }
-  let compact = Float::from_int(w) < breakpoint * ratio
-  (compact, visible_rows(compact, Float::from_int(h) / ratio))
+  layout(Float::from_int(w) / ratio, Float::from_int(h) / ratio)
 }
 
 ///|
@@ -118,11 +177,13 @@ pub fn resize(
   height_px : Int32,
   scale : Float,
 ) -> Msg? {
-  let (compact, rows) = dimensions(width_px, height_px, scale)
-  if state.compact == compact && state.visible_rows == rows {
+  let (compact, short, rows) = dimensions(width_px, height_px, scale)
+  if state.compact == compact &&
+    state.short == short &&
+    state.visible_rows == rows {
     None
   } else {
-    Some(Resize(compact, rows))
+    Some(Resize(compact, short, rows))
   }
 }
 
@@ -130,8 +191,8 @@ pub fn resize(
 fn on_host(signal : @engine.HostSignal) -> Msg? {
   match signal {
     ViewportChanged(w, h, scale) => {
-      let (compact, rows) = dimensions(w, h, scale)
-      Some(Resize(compact, rows))
+      let (compact, short, rows) = dimensions(w, h, scale)
+      Some(Resize(compact, short, rows))
     }
     _ => None
   }
@@ -198,10 +259,27 @@ fn swatch(row : Int32, reversed : Bool) -> (String, @nb.Color, String) {
 fn update(state : State, msg : Msg) -> State {
   match msg {
     ToggleTheme => { ..state, dark: !state.dark, }
-    TogglePage =>
+    Zone(ev) => {
+      let (picker, outcome) = @base.select_update(
+        state.picker,
+        ev,
+        zones,
+        state.zone,
+      )
+      let zone = match outcome {
+        Picked(key) => key
+        _ => state.zone
+      }
+      { ..state, picker, zone, }
+    }
+    ShowSection(section) => {
+      if state.section == section {
+        return state
+      }
       {
         ..state,
-        choices: !state.choices,
+        section,
+        picker: @base.SelectModel::closed(),
         menu: @base.MenuModel::closed(),
         // The remounted palette starts at scroll offset zero. Keep the color only.
         list: @base.VirtualListModel::new(
@@ -209,13 +287,15 @@ fn update(state : State, msg : Msg) -> State {
           selected=state.list.selected,
         ),
       }
+    }
     ToggleAlerts => { ..state, alerts: !state.alerts, }
     ToggleEmail => { ..state, email: !state.email, }
     ToggleDesktop => { ..state, desktop: !state.desktop, }
     SetDelivery(delivery) => { ..state, delivery, }
     Add => { ..state, count: state.count + 1, }
     Reset => { ..state, count: 0, }
-    Resize(compact, visible_rows) => { ..state, compact, visible_rows, }
+    Resize(compact, short, visible_rows) =>
+      { ..state, compact, short, visible_rows, }
     Input(ev) => {
       let (input, outcome) = @base.text_input_update(state.input, ev)
       let submitted = match outcome {
@@ -259,13 +339,16 @@ fn label(
 fn card(
   content : Array[@element.Element[Msg]],
   t : @base.Theme,
-  compact : Bool,
+  state : State,
   height : Float,
 ) -> @element.Element[Msg] {
-  @base.column(content, gap=if compact { 8.0 } else { 14.0 })
+  @base.column(
+    content,
+    gap=if state.short { 4.0 } else if state.compact { 8.0 } else { 14.0 },
+  )
   .h_pt(height)
   .justify_content(SpaceBetween)
-  .padding(if compact { 12.0 } else { 20.0 })
+  .padding(if state.short { 9.0 } else if state.compact { 12.0 } else { 20.0 })
   .border(1.0, t.border)
   .bg(t.bg_elevated)
   .radius(16.0)
@@ -279,35 +362,33 @@ fn buttons(
   sizes : Sizes,
 ) -> @element.Element[Msg] {
   let count = "Count: \{state.count}"
-  card(
-    [
-      @base.row([
-        label("Buttons", 20.0, t.text_primary),
-        @base.spacer(),
-        @element.div()
-        .padding(6.0)
-        .radius(7.0)
-        .bg(t.bg_selected)
-        .child(
-          label(count, 13.0, t.text_primary).ax(role=StaticText, label=count),
-        ),
-      ]).align_items(Center),
-      @base.row(
-        [
-          @base.button("Add one", Add, t, 2UL, primary=true).flex_grow(1.0),
-          @base.button("Reset", Reset, t, 3UL, disabled=state.count == 0).flex_grow(
-            1.0,
-          ),
-          @base.button("Disabled", Add, t, 4UL, disabled=true).flex_grow(1.0),
-        ],
-        gap=10.0,
+  let content = [
+    @base.row([
+      label("Buttons", 20.0, t.text_primary),
+      @base.spacer(),
+      @element.div()
+      .padding(6.0)
+      .radius(7.0)
+      .bg(t.bg_selected)
+      .child(
+        label(count, 13.0, t.text_primary).ax(role=StaticText, label=count),
       ),
-      label("Add one to enable Reset.", 13.0, t.text_muted),
-    ],
-    t,
-    state.compact,
-    sizes.buttons,
-  )
+    ]).align_items(Center),
+    @base.row(
+      [
+        @base.button("Add one", Add, t, 2UL, primary=true).flex_grow(1.0),
+        @base.button("Reset", Reset, t, 3UL, disabled=state.count == 0).flex_grow(
+          1.0,
+        ),
+        @base.button("Disabled", Add, t, 4UL, disabled=true).flex_grow(1.0),
+      ],
+      gap=10.0,
+    ),
+  ]
+  if !state.short {
+    content.push(label("Add one to enable Reset.", 13.0, t.text_muted))
+  }
+  card(content, t, state, sizes.buttons)
 }
 
 ///|
@@ -335,20 +416,18 @@ fn fields(
     disabled=true,
   )
   let pair = if state.compact {
-    @base.row([input.w(Pct(50.0)), output.w(Pct(50.0))], gap=12.0)
+    @base.row(
+      [input.w_pt(0.0).flex_grow(1.0), output.w_pt(0.0).flex_grow(1.0)],
+      gap=12.0,
+    )
   } else {
-    @base.column([input.w(Pct(100.0)), output.w(Pct(100.0))], gap=18.0)
+    @base.column([input.w(Auto), output.w(Auto)], gap=18.0)
   }
-  card(
-    [
-      label("Text input", 20.0, t.text_primary),
-      pair.w(Pct(100.0)),
-      label("Press Enter to submit the name.", 13.0, t.text_muted),
-    ],
-    t,
-    state.compact,
-    sizes.fields,
-  )
+  let content = [label("Text input", 20.0, t.text_primary), pair]
+  if !state.short {
+    content.push(label("Press Enter to submit the name.", 13.0, t.text_muted))
+  }
+  card(content, t, state, sizes.fields)
 }
 
 ///|
@@ -403,7 +482,7 @@ fn color_list(
         .disabled(enabled=state.list_disabled)
       },
     )
-    .w(Pct(100.0))
+    .w(Auto)
     .ax(role=List, label="Accent colors")
     .disabled(enabled=state.list_disabled)
     .opacity(if state.list_disabled { 0.52 } else { 1.0 })
@@ -436,7 +515,7 @@ fn color_list(
       ).align_items(Center),
     ],
     t,
-    state.compact,
+    state,
     Float::from_double(list_h) + sizes.list_frame,
   )
 }
@@ -483,8 +562,10 @@ fn choice_panels(
       ),
     ],
     t,
-    state.compact,
-    if state.compact {
+    state,
+    if state.short {
+      198.0
+    } else if state.compact {
       218.0
     } else {
       326.0
@@ -545,14 +626,97 @@ fn choice_panels(
       ).align_items(Center),
     ],
     t,
-    state.compact,
-    if state.compact {
+    state,
+    if state.short {
+      176.0
+    } else if state.compact {
       202.0
     } else {
       326.0
     },
   )
   (channels, delivery)
+}
+
+///|
+fn schedule_panels(
+  state : State,
+  t : @base.Theme,
+  overlays : Array[@element.OverlayEntry[Msg]],
+) -> (@element.Element[Msg], @element.Element[Msg]) {
+  let width_pt : Float = if state.compact { 264.0 } else { 272.0 }
+  let (zone, popup) = @base.select_view(
+    state.picker,
+    ev => Zone(ev),
+    "Time zone",
+    zones,
+    state.zone,
+    t,
+    30UL,
+    width_pt~,
+  )
+  if popup is Some(entry) {
+    overlays.push(entry)
+  }
+  let (language, _) = @base.select_view(
+    @base.SelectModel::closed(),
+    ev => Zone(ev),
+    "Language",
+    [@base.SelectOption::new(41UL, "English")],
+    41UL,
+    t,
+    40UL,
+    disabled=true,
+    width_pt~,
+  )
+  let settings = card(
+    [
+      label("Preferences", 20.0, t.text_primary),
+      @base.column(
+        [label("Time zone", 14.0, t.text_muted).ax_hidden(), zone],
+        gap=6.0,
+      ),
+      @base.column(
+        [label("Language", 14.0, t.text_muted).ax_hidden(), language],
+        gap=6.0,
+      ),
+    ],
+    t,
+    state,
+    if state.short {
+      196.0
+    } else if state.compact {
+      208.0
+    } else {
+      272.0
+    },
+  )
+  let city = match zones.search_by(opt => opt.key == state.zone) {
+    Some(i) => zones[i].label
+    None => ""
+  }
+  let preview = card(
+    [
+      label("Daily digest", 20.0, t.text_primary),
+      @base.column(
+        [
+          label("09:00", 42.0, t.accent),
+          label(city + " local time", 16.0, t.text_primary),
+        ],
+        gap=4.0,
+      ),
+      @base.divider(t),
+      label("Every weekday · English", 14.0, t.text_muted),
+    ],
+    t,
+    state,
+    if state.compact {
+      180.0
+    } else {
+      272.0
+    },
+  )
+  (settings, preview)
 }
 
 ///|
@@ -595,17 +759,6 @@ fn heading(state : State, t : @base.Theme) -> @element.Element[Msg] {
         t,
         1UL,
       ),
-      @base.button(
-        if state.choices {
-          "Basics"
-        } else {
-          "Choices"
-        },
-        TogglePage,
-        t,
-        10UL,
-        primary=true,
-      ).w_pt(86.0),
     ],
     gap=if state.compact { 8.0 } else { 16.0 },
   )
@@ -648,7 +801,13 @@ fn view(state : State) -> @element.Element[Msg] {
   } else {
     @base.Theme::light()
   }
-  let sizes = if state.compact { stacked } else { wide }
+  let sizes = if state.short {
+    short_stack
+  } else if state.compact {
+    stacked
+  } else {
+    wide
+  }
   let t : @base.Theme = {
     ..defaults,
     accent,
@@ -671,7 +830,18 @@ fn view(state : State) -> @element.Element[Msg] {
     row_h_pt: sizes.row.to_double(),
   }
   let gap : Float = if state.compact { sizes.gap } else { 18.0 }
-  let (left, right) = if state.choices {
+  let overlays = @base.menu_view(
+    state.menu,
+    ev => Menu(ev),
+    t,
+    sort_key,
+    _ => sort_items(state.list_disabled),
+    root_placement=BottomEnd,
+    width_pt=188.0,
+  )
+  let (left, right) = if state.section == schedule {
+    schedule_panels(state, t, overlays)
+  } else if state.section == choices {
     choice_panels(state, t)
   } else {
     (
@@ -680,11 +850,21 @@ fn view(state : State) -> @element.Element[Msg] {
     )
   }
   let panels = if state.compact {
-    @base.column([left.w(Pct(100.0)), right.w(Pct(100.0))], gap~)
+    @base.column([left, right], gap~)
   } else {
-    @base.row([left.w(Pct(50.0)), right.w(Pct(50.0))], gap=20.0)
+    @base.row(
+      [left.w_pt(0.0).flex_grow(1.0), right.w_pt(0.0).flex_grow(1.0)],
+      gap=20.0,
+    )
   }
-  let keys = if state.choices {
+  let keys = if state.section == schedule {
+    [
+      hint("← →", "Change tab", t),
+      hint("↑ ↓", "Browse", t),
+      hint("Enter", "Choose", t),
+      hint("Esc", "Cancel", t),
+    ]
+  } else if state.section == choices {
     [
       hint("Tab", "Move focus", t),
       hint("Space", "Toggle", t),
@@ -699,7 +879,9 @@ fn view(state : State) -> @element.Element[Msg] {
       hint("Esc", "Close menu", t),
     ]
   }
-  let shortcuts = if state.compact {
+  let shortcuts = if state.compact && state.section != schedule {
+    @base.row([keys[1], @base.spacer(), keys[2]])
+  } else if state.compact {
     @base.column(
       [
         @base.row([keys[0], @base.spacer(), keys[1]]),
@@ -710,29 +892,39 @@ fn view(state : State) -> @element.Element[Msg] {
   } else {
     @base.row(keys, gap=26.0).align_items(Center)
   }
-  let page = @base.column(
+  let sections = [
+    heading(state, t).h_pt(sizes.heading),
+    @base.tabs(
+      "Sections",
       [
-        heading(state, t).h_pt(sizes.heading),
-        panels.w(Pct(100.0)).flex_shrink(0.0),
-        shortcuts.flex_shrink(0.0),
+        @base.TabItem::new(basics, "Basics", ShowSection(basics)),
+        @base.TabItem::new(choices, "Choices", ShowSection(choices)),
+        @base.TabItem::new(103UL, "History", ShowSection(103UL), disabled=true),
+        @base.TabItem::new(schedule, "Schedule", ShowSection(schedule)),
       ],
+      state.section,
+      panels.flex_shrink(0.0),
+      if state.compact {
+        { ..t, padding_pt: 4.0, font_size_pt: 13.0, }
+      } else {
+        t
+      },
+      10UL,
       gap=sizes.gap,
     )
+    .w(Pct(100.0))
+    .flex_shrink(0.0),
+  ]
+  if !state.short {
+    sections.push(shortcuts.flex_shrink(0.0))
+  }
+  let page = @base.column(sections, gap=sizes.gap)
     .w(Pct(100.0))
     .h(Pct(100.0))
     .padding(sizes.edge)
     .bg(t.bg_surface)
     .overflow(Clip)
-  let menu = @base.menu_view(
-    state.menu,
-    ev => Menu(ev),
-    t,
-    sort_key,
-    _ => sort_items(state.list_disabled),
-    root_placement=BottomEnd,
-    width_pt=188.0,
-  )
-  @element.layer_stack(@base.focus_scope(page), menu)
+  @element.layer_stack(@base.focus_scope(page), overlays)
 }
 
 ///|

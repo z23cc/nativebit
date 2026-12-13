@@ -494,7 +494,7 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
           python3 scripts/build_web_workbench.py --cross-browser
 
-      - name: Test the standalone counter, gallery and NBAX v2 in Chromium and WebKit
+      - name: Test the counter, gallery and NBAX v1–v3 in Chromium and WebKit
         env:
           NATIVEBIT_TEST_WEB: "1"
         run: >-

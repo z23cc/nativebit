@@ -1305,6 +1305,10 @@ pub fn AppContext::poll_dispatch(
             ""
           }
           items.push(AxAction(awin, SetValue(apk, txt)))
+        } else if akind == 4U {
+          items.push(AxAction(awin, Expand(apk)))
+        } else if akind == 5U {
+          items.push(AxAction(awin, Collapse(apk)))
         }
       }
     } else {
@@ -2970,13 +2974,19 @@ pub struct WindowAxSync {
   priv mut last_pushed_fid : UInt32
   priv mut last_pushed_focus : UInt64
   priv nbax_v2 : Bool
+  priv nbax_v3 : Bool
 }
 
 ///|
-/// `nbax_v2` publishes NBAX v2 packets; callers must first pass `@element.check_nbax_v2`.
-pub fn WindowAxSync::new(nbax_v2~ : Bool = false) -> WindowAxSync {
+/// `nbax_v2` and `nbax_v3` publish NBAX v2 or v3 packets (v3 wins when both are set); callers must
+/// first pass `@element.check_nbax_v2` or `@element.check_nbax_v3`.
+pub fn WindowAxSync::new(
+  nbax_v2~ : Bool = false,
+  nbax_v3~ : Bool = false,
+) -> WindowAxSync {
   {
     nbax_v2,
+    nbax_v3,
     was_active: false,
     last_push_ns: 0UL,
     next_push_due_ns: 0UL,
@@ -3055,7 +3065,11 @@ pub fn[State, Msg] WindowAxSync::sync(
   }
   match rt.capture_ax_snapshot() {
     Some(snap) => {
-      let pkt = rt.encode_next_ax_packet(snap, nbax_v2=self.nbax_v2)
+      let pkt = rt.encode_next_ax_packet(
+        snap,
+        nbax_v2=self.nbax_v2,
+        nbax_v3=self.nbax_v3,
+      )
       if win.publish_ax_packet(pkt) {
         rt.commit_ax_publish_success(pkt.next_published_values)
         self.last_push_ns = now_ns

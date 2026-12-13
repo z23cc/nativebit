@@ -23,7 +23,7 @@ pub fn host_protocol_versions() -> (UInt32, UInt32, UInt32, UInt32, UInt32, UInt
 
 pub fn host_thread_cpu_ns() -> UInt64
 
-pub fn[S, M] run(@element.App[S, M], S, title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool) -> Unit raise
+pub fn[S, M] run(@element.App[S, M], S, title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool) -> Unit raise
 
 pub fn translate_vk(UInt32, Bool) -> UInt32
 
@@ -175,7 +175,7 @@ pub impl @engine.TextLayoutPort for WinTextShaper
 pub struct WindowAxSync {
   // private fields
 }
-pub fn WindowAxSync::new(nbax_v2? : Bool) -> Self
+pub fn WindowAxSync::new(nbax_v2? : Bool, nbax_v3? : Bool) -> Self
 pub fn WindowAxSync::next_wait_ms(Self, UInt64, Int32) -> Int32
 pub fn[State, Msg] WindowAxSync::sync(Self, NativeWindow, @element.Runtime[State, Msg], UInt64) -> Bool
 

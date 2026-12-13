@@ -26,7 +26,8 @@ priv struct WebSession[State, Msg] {
   mut accepted_frames : Int32
   mut last_base_bytes : Int32
   mut last_ext_bytes : Int32
-  mut nbax_refused : Bool
+  // NBAX version the accepted view requires when it exceeds the negotiated one, else 0.
+  mut nbax_refused : Int32
 }
 
 ///|
@@ -37,13 +38,14 @@ pub struct WebDriver[State, Msg] {
   priv after_input : (@element.Runtime[State, Msg]) -> Unit
   priv mut current : WebSession[State, Msg]?
   priv mut in_step : Bool
-  priv nbax_v2 : Bool
+  priv nbax : Int32
 }
 
 ///|
 /// `on_viewport` receives the new pixel size and scale on every step before input
 /// is drained. `after_input` runs after input and surface polling, before rendering.
-/// `nbax_v2` declares NBAX v2 through `protocol_version` and publishes v2 packets.
+/// `nbax_v2` or `nbax_v3` declares that NBAX version through `protocol_version` and
+/// publishes packets of that version; `nbax_v3` wins when both are set.
 pub fn[State, Msg] WebDriver::new(
   on_viewport~ : (@element.Runtime[State, Msg], Int32, Int32, Float) -> Unit = (
     _,
@@ -53,19 +55,21 @@ pub fn[State, Msg] WebDriver::new(
   ) => (),
   after_input~ : (@element.Runtime[State, Msg]) -> Unit = _ => (),
   nbax_v2~ : Bool = false,
+  nbax_v3~ : Bool = false,
 ) -> WebDriver[State, Msg] {
-  { on_viewport, after_input, current: None, in_step: false, nbax_v2, }
+  let nbax = if nbax_v3 { 3 } else if nbax_v2 { 2 } else { 1 }
+  { on_viewport, after_input, current: None, in_step: false, nbax, }
 }
 
 ///|
-/// Handshake value for `nb_wb_protocol_version`; index 4 (NBAX) is 2 when the
-/// driver was created with `nbax_v2=true`.
+/// Handshake value for `nb_wb_protocol_version`; index 4 (NBAX) reports the
+/// negotiated NBAX version (1, 2 or 3).
 pub fn[State, Msg] WebDriver::protocol_version(
   self : WebDriver[State, Msg],
   index : Int32,
 ) -> Int32 {
-  if index == 4 && self.nbax_v2 {
-    2
+  if index == 4 {
+    self.nbax
   } else {
     protocol_version(index)
   }
@@ -133,9 +137,16 @@ fn[State, Msg] WebSession::render(
     Some(Accepted) => {
       self.accepted_frames = self.accepted_frames + 1
       self.shaper.retire_old_shapes()
-      // The v1 encoder aborts on v2 roles; refuse instead and let the caller report it.
-      self.nbax_refused = !self.ax.nbax_v2 && self.rt.requires_nbax_v2()
-      if !self.nbax_refused {
+      // Older encoders abort on newer roles; refuse instead and let the caller report it.
+      let required = if self.rt.requires_nbax_v3() {
+        3
+      } else if self.rt.requires_nbax_v2() {
+        2
+      } else {
+        1
+      }
+      self.nbax_refused = if required > self.ax.version { required } else { 0 }
+      if self.nbax_refused == 0 {
         self.ax.publish_accepted(self.rt)
       }
     }
@@ -238,9 +249,9 @@ fn[State, Msg] WebSession::drain(
 
 ///|
 /// Install a new session and synchronously submit its first frame. `create` receives
-/// the sanitized device pixel ratio. Returns the `NB_SUBMIT_*` code (4 when NBAX v2 is
-/// required but not negotiated, before or after `create`), or -1 when called
-/// from inside a step.
+/// the sanitized device pixel ratio. Returns the `NB_SUBMIT_*` code (4 when a newer
+/// NBAX version is required than the shell caps or the driver negotiated, before or
+/// after `create`), or -1 when called from inside a step.
 pub fn[State, Msg] WebDriver::init(
   self : WebDriver[State, Msg],
   dpr : Float,
@@ -249,8 +260,14 @@ pub fn[State, Msg] WebDriver::init(
   create : (Float) -> @element.Runtime[State, Msg],
 ) -> Int32 {
   guard !self.in_step else { return -1 }
-  if self.nbax_v2 {
-    @element.check_nbax_v2(shell_caps.reinterpret_as_uint()) catch {
+  let caps = shell_caps.reinterpret_as_uint()
+  if self.nbax >= 2 {
+    @element.check_nbax_v2(caps) catch {
+      _ => return 4
+    }
+  }
+  if self.nbax == 3 {
+    @element.check_nbax_v3(caps) catch {
       _ => return 4
     }
   }
@@ -270,19 +287,19 @@ pub fn[State, Msg] WebDriver::init(
     surfaces: WebSurfacePort::new(),
     host: WebHostOutbound::new(),
     clipboard: WebClipboardPort::new(),
-    ax: WebAxBridge::new(nbax_v2=self.nbax_v2),
+    ax: WebAxBridge::new(nbax_v2=self.nbax == 2, nbax_v3=self.nbax == 3),
     queue: [],
     surface_dirty: false,
     ime_seq: 0UL,
     accepted_frames: 0,
     last_base_bytes: 0,
     last_ext_bytes: 0,
-    nbax_refused: false,
+    nbax_refused: 0,
   }
   self.current = Some(session)
   let result = session.render(0UL)
   self.in_step = false
-  if session.nbax_refused {
+  if session.nbax_refused != 0 {
     4
   } else {
     submit_code(result)
@@ -290,9 +307,9 @@ pub fn[State, Msg] WebDriver::init(
 }
 
 ///|
-/// Non-reentrant frame step: returns -1 when reentered, -2 when the accepted view
-/// needs NBAX v2 but the driver is v1, otherwise 1 while another animation frame is
-/// needed and 0 when idle.
+/// Non-reentrant frame step: returns -1 when reentered, -2 or -3 when the accepted
+/// view needs NBAX v2 or v3 beyond the negotiated version, otherwise 1 while another
+/// animation frame is needed and 0 when idle.
 pub fn[State, Msg] WebDriver::step(
   self : WebDriver[State, Msg],
   now_ms : Double,
@@ -325,8 +342,8 @@ pub fn[State, Msg] WebDriver::step(
     let _ = session.render(now)
   }
   self.in_step = false
-  if session.nbax_refused {
-    -2
+  if session.nbax_refused != 0 {
+    -session.nbax_refused
   } else {
     session.wants_frame().to_int()
   }
@@ -676,6 +693,8 @@ pub fn[State, Msg] WebDriver::push_ax_action(
     1 => Press(packed_id)
     2 => Focus(packed_id)
     3 => SetValue(packed_id, value)
+    4 => Expand(packed_id)
+    5 => Collapse(packed_id)
     _ => return
   }
   self.enqueue(Ax(ax_rev.reinterpret_as_uint(), action))
@@ -718,7 +737,8 @@ pub fn[State, Msg] WebDriver::stat(
     12 => session.rt.ime_session_id().reinterpret_as_int()
     13 => session.rt.shell_caps().reinterpret_as_int()
     14 => session.rt.primary_mod().reinterpret_as_int()
-    15 => session.nbax_refused.to_int()
+    15 => (session.nbax_refused != 0).to_int()
+    16 => (session.nbax_refused == 3).to_int()
     _ => 0
   }
 }

@@ -11,10 +11,18 @@ pub let nbax_version : UInt16 = (1 : UInt16)
 pub let nbax_version_v2 : UInt16 = (2 : UInt16)
 
 ///|
+/// `NBAX` v3 adds tab and list-box roles 15..20, the selected/expanded/active bits and
+/// row_index relationships on `TabPanel`/`ListBox`; record layout is unchanged.
+pub let nbax_version_v3 : UInt16 = (3 : UInt16)
+
+///|
 pub let ax_role_max_v1 : UInt32 = 10U
 
 ///|
 pub let ax_role_max_v2 : UInt32 = 14U
+
+///|
+pub let ax_role_max_v3 : UInt32 = 20U
 
 ///|
 pub let ax_node_mask_v1 : UInt32 = 63U
@@ -23,11 +31,32 @@ pub let ax_node_mask_v1 : UInt32 = 63U
 pub let ax_node_mask_v2 : UInt32 = 0x27FU
 
 ///|
+pub let ax_node_mask_v3 : UInt32 = 0x7FFU
+
+///|
 pub let ax_node_flag_focusable : UInt32 = 1U << 9
 
 ///|
 /// v2 only; valid solely on `CheckBox`, `RadioButton` and `Switch` records.
 pub let ax_node_flag_checked : UInt32 = 64U
+
+///|
+/// v3 only; valid solely on `Tab` and `ListOption` records.
+pub let ax_node_flag_selected : UInt32 = 1U << 7
+
+///|
+/// v3 only; valid solely on `ComboBox` records.
+pub let ax_node_flag_expanded : UInt32 = 1U << 8
+
+///|
+/// v3 only; valid solely on enabled `ListOption` records.
+pub let ax_node_flag_active : UInt32 = 1U << 10
+
+///|
+pub let ax_action_expand : UInt32 = 4U
+
+///|
+pub let ax_action_collapse : UInt32 = 5U
 
 ///|
 let ax_role_check_box : UInt32 = 11U
@@ -42,8 +71,35 @@ let ax_role_radio_button : UInt32 = 13U
 let ax_role_switch : UInt32 = 14U
 
 ///|
-/// Element-side checked state stored next to the role code in `AxMeta::role_flags`; never on the wire.
+let ax_role_tab_list : UInt32 = 15U
+
+///|
+let ax_role_tab : UInt32 = 16U
+
+///|
+let ax_role_tab_panel : UInt32 = 17U
+
+///|
+let ax_role_combo_box : UInt32 = 18U
+
+///|
+let ax_role_list_box : UInt32 = 19U
+
+///|
+let ax_role_list_option : UInt32 = 20U
+
+///|
+/// Element-side role states stored next to the role code in `AxMeta::role_flags`; never on the wire.
 let ax_flag_checked_state : UInt32 = 1U << 17
+
+///|
+let ax_flag_selected_state : UInt32 = 1U << 18
+
+///|
+let ax_flag_expanded_state : UInt32 = 1U << 19
+
+///|
+let ax_flag_active_state : UInt32 = 1U << 20
 
 ///|
 pub let nbax_header_bytes : Int32 = 32
@@ -133,6 +189,15 @@ pub(all) enum AxRole {
   RadioGroup
   RadioButton(Bool)
   Switch(Bool)
+  TabList
+  /// Selected.
+  Tab(Bool)
+  TabPanel
+  /// Expanded.
+  ComboBox(Bool)
+  ListBox
+  /// Selected, active.
+  ListOption(Bool, Bool)
 }
 
 ///|
@@ -153,6 +218,12 @@ pub fn AxRole::to_u32(self : AxRole) -> UInt32 {
     RadioGroup => ax_role_radio_group
     RadioButton(_) => ax_role_radio_button
     Switch(_) => ax_role_switch
+    TabList => ax_role_tab_list
+    Tab(_) => ax_role_tab
+    TabPanel => ax_role_tab_panel
+    ComboBox(_) => ax_role_combo_box
+    ListBox => ax_role_list_box
+    ListOption(_, _) => ax_role_list_option
   }
 }
 
@@ -166,12 +237,40 @@ pub fn AxRole::checked(self : AxRole) -> Bool? {
 }
 
 ///|
-fn AxRole::with_checked(self : AxRole, checked : Bool) -> AxRole {
+/// Rebuilds the role payload from state bits laid out either as wire node flags
+/// (`ax_node_flag_*`) or as `AxMeta` side bits (`ax_flag_*_state`).
+fn AxRole::with_states(
+  self : AxRole,
+  bits : UInt32,
+  checked_bit : UInt32,
+  selected_bit : UInt32,
+  expanded_bit : UInt32,
+  active_bit : UInt32,
+) -> AxRole {
+  let checked = (bits & checked_bit) != 0U
+  let selected = (bits & selected_bit) != 0U
   match self {
     CheckBox(_) => CheckBox(checked)
     RadioButton(_) => RadioButton(checked)
     Switch(_) => Switch(checked)
+    Tab(_) => Tab(selected)
+    ComboBox(_) => ComboBox((bits & expanded_bit) != 0U)
+    ListOption(_, _) => ListOption(selected, (bits & active_bit) != 0U)
     r => r
+  }
+}
+
+///|
+/// Role state as wire node flags, before the encoder's enabled/version gating.
+fn AxRole::wire_state_flags(self : AxRole) -> UInt32 {
+  match self {
+    CheckBox(true) | RadioButton(true) | Switch(true) => ax_node_flag_checked
+    Tab(true) => ax_node_flag_selected
+    ComboBox(true) => ax_node_flag_expanded
+    ListOption(selected, active) =>
+      (if selected { ax_node_flag_selected } else { 0U }) |
+      (if active { ax_node_flag_active } else { 0U })
+    _ => 0U
   }
 }
 
@@ -193,6 +292,12 @@ pub fn AxRole::from_u32(v : UInt32) -> AxRole? {
     12U => Some(RadioGroup)
     13U => Some(RadioButton(false))
     14U => Some(Switch(false))
+    15U => Some(TabList)
+    16U => Some(Tab(false))
+    17U => Some(TabPanel)
+    18U => Some(ComboBox(false))
+    19U => Some(ListBox)
+    20U => Some(ListOption(false, false))
     _ => None
   }
 }
@@ -209,20 +314,36 @@ pub(all) struct AxMeta {
 ///|
 pub fn AxMeta::role(self : AxMeta) -> AxRole {
   match AxRole::from_u32(self.role_flags & 0xFFFFU) {
-    Some(r) => r.with_checked((self.role_flags & ax_flag_checked_state) != 0U)
+    Some(r) =>
+      r.with_states(
+        self.role_flags,
+        ax_flag_checked_state,
+        ax_flag_selected_state,
+        ax_flag_expanded_state,
+        ax_flag_active_state,
+      )
     None => None
   }
 }
 
 ///|
-/// Role code plus the element-side checked state bit, as stored in `AxMeta::role_flags`.
+/// Role code plus the element-side state bits, as stored in `AxMeta::role_flags`.
 fn AxRole::meta_bits(self : AxRole) -> UInt32 {
-  let code = self.to_u32() & 0xFFFFU
-  if self.checked() is Some(true) {
-    code | ax_flag_checked_state
-  } else {
-    code
+  let state = self.wire_state_flags()
+  let mut bits = self.to_u32() & 0xFFFFU
+  if (state & ax_node_flag_checked) != 0U {
+    bits = bits | ax_flag_checked_state
   }
+  if (state & ax_node_flag_selected) != 0U {
+    bits = bits | ax_flag_selected_state
+  }
+  if (state & ax_node_flag_expanded) != 0U {
+    bits = bits | ax_flag_expanded_state
+  }
+  if (state & ax_node_flag_active) != 0U {
+    bits = bits | ax_flag_active_state
+  }
+  bits
 }
 
 ///|
@@ -238,6 +359,98 @@ pub(all) enum AxAction {
   Press(UInt64)
   Focus(UInt64)
   SetValue(UInt64, String)
+  /// v3 `ax_action_expand`; always targets the explicit packed ID, with empty text.
+  Expand(UInt64)
+  /// v3 `ax_action_collapse`; always targets the explicit packed ID, with empty text.
+  Collapse(UInt64)
+}
+
+///|
+/// Mirrors `nb_ax_valid_version` in `platform/common/nb_ax_wire.h`.
+fn nbax_valid_version(version : UInt16) -> Bool {
+  version == nbax_version ||
+  version == nbax_version_v2 ||
+  version == nbax_version_v3
+}
+
+///|
+/// Mirrors `nb_ax_valid_role_flags` in `platform/common/nb_ax_wire.h`.
+fn nbax_valid_role_flags(
+  version : UInt16,
+  role : UInt32,
+  flags : UInt32,
+) -> Bool {
+  if role == 0U {
+    return false
+  }
+  if version == nbax_version {
+    return role <= ax_role_max_v1 && (flags & ax_node_mask_v1.lnot()) == 0U
+  }
+  if version == nbax_version_v2 {
+    if role > ax_role_max_v2 || (flags & ax_node_mask_v2.lnot()) != 0U {
+      return false
+    }
+  } else if version == nbax_version_v3 {
+    if role > ax_role_max_v3 || (flags & ax_node_mask_v3.lnot()) != 0U {
+      return false
+    }
+    if (flags & ax_node_flag_selected) != 0U &&
+      role != ax_role_tab &&
+      role != ax_role_list_option {
+      return false
+    }
+    if (flags & ax_node_flag_expanded) != 0U && role != ax_role_combo_box {
+      return false
+    }
+    if (flags & ax_node_flag_active) != 0U &&
+      (role != ax_role_list_option || (flags & ax_node_flag_enabled) == 0U) {
+      return false
+    }
+    if (flags & ax_node_flag_focusable) != 0U &&
+      role > ax_role_max_v2 &&
+      role != ax_role_tab &&
+      role != ax_role_combo_box {
+      return false
+    }
+  } else {
+    return false
+  }
+  if (flags & ax_node_flag_focusable) != 0U &&
+    (role <= ax_role_max_v1 || (flags & ax_node_flag_enabled) == 0U) {
+    return false
+  }
+  (flags & ax_node_flag_checked) == 0U ||
+  role == ax_role_check_box ||
+  role == ax_role_radio_button ||
+  role == ax_role_switch
+}
+
+///|
+/// Mirrors `nb_ax_valid_relation` in `platform/common/nb_ax_wire.h`: on `TabPanel`/`ListBox`
+/// `row_index` is -1 or an earlier selected `Tab` / expanded `ComboBox`. Callers pass 0/0 for
+/// the target unless `0 <= idx < current`.
+fn nbax_valid_relation(
+  role : UInt32,
+  idx : Int32,
+  current : Int32,
+  target_role : UInt32,
+  target_flags : UInt32,
+) -> Bool {
+  if role != ax_role_tab_panel && role != ax_role_list_box {
+    return true
+  }
+  if idx == -1 {
+    return true
+  }
+  if idx < 0 || idx >= current {
+    return false
+  }
+  if role == ax_role_tab_panel {
+    target_role == ax_role_tab && (target_flags & ax_node_flag_selected) != 0U
+  } else {
+    target_role == ax_role_combo_box &&
+    (target_flags & ax_node_flag_expanded) != 0U
+  }
 }
 
 ///|
@@ -501,8 +714,19 @@ pub fn truncate_ax_snapshot_nodes(
     } else {
       -1
     }
+    // `TabPanel`/`ListBox` reuse row_index as an earlier-node relationship; a dropped target
+    // degrades to -1 (no relationship).
+    let row_index = match old.role {
+      TabPanel | ListBox =>
+        if old.row_index >= 0 && old.row_index < i {
+          remap[old.row_index]
+        } else {
+          -1
+        }
+      _ => old.row_index
+    }
     remap[i] = out.length()
-    out.push({ ..old, parent_idx: new_parent, })
+    out.push({ ..old, parent_idx: new_parent, row_index, })
   }
   let new_focused = if snap.focused_idx >= 0 && snap.focused_idx < n {
     remap[snap.focused_idx]
@@ -536,7 +760,7 @@ pub fn encode_nbax_v1(
   max_inline_value_bytes~ : Int32 = nbax_max_inline_value_bytes,
 ) -> AxEncodedPacket {
   encode_nbax(
-    snap, rev, last_published_values, false, label_subbudget_bytes, str_pool_max_bytes,
+    snap, rev, last_published_values, nbax_version, label_subbudget_bytes, str_pool_max_bytes,
     max_inline_value_bytes,
   )
 }
@@ -545,6 +769,7 @@ pub fn encode_nbax_v1(
 /// Encode an `AxSnapshot` into `NBAX` v2 wire bytes: v1 layout plus checkable roles 11..14 and
 /// `ax_node_flag_checked`. Only for hosts that advertise `shell_cap_nbax_v2`.
 /// `is_focusable` supplies the accepted control flags by packed ID, independently of Press.
+/// Aborts if an emitted node holds a v3-only role (15..20).
 pub fn encode_nbax_v2(
   snap : AxSnapshot,
   rev : UInt32,
@@ -558,7 +783,7 @@ pub fn encode_nbax_v2(
     snap,
     rev,
     last_published_values,
-    true,
+    nbax_version_v2,
     label_subbudget_bytes,
     str_pool_max_bytes,
     max_inline_value_bytes,
@@ -567,11 +792,45 @@ pub fn encode_nbax_v2(
 }
 
 ///|
+/// Encode an `AxSnapshot` into `NBAX` v3 wire bytes: v2 plus roles 15..20, the
+/// selected/expanded/active bits, and `TabPanel`/`ListBox` row_index relationships (an
+/// earlier selected `Tab` / expanded `ComboBox`, else -1). Only for hosts that advertise
+/// `shell_cap_nbax_v3`. `ax_node_flag_focusable` is emitted only on enabled roles 11..14, 16, 18
+/// and `ax_node_flag_active` only on enabled `ListOption`s.
+pub fn encode_nbax_v3(
+  snap : AxSnapshot,
+  rev : UInt32,
+  last_published_values : Map[UInt64, String],
+  is_focusable~ : (UInt64) -> Bool = _ => false,
+  label_subbudget_bytes~ : Int32 = nbax_label_subbudget_bytes,
+  str_pool_max_bytes~ : Int32 = nbax_str_pool_max_bytes,
+  max_inline_value_bytes~ : Int32 = nbax_max_inline_value_bytes,
+) -> AxEncodedPacket {
+  encode_nbax(
+    snap,
+    rev,
+    last_published_values,
+    nbax_version_v3,
+    label_subbudget_bytes,
+    str_pool_max_bytes,
+    max_inline_value_bytes,
+    is_focusable~,
+  )
+}
+
+///|
+fn ax_can_report_focus(role : UInt32) -> Bool {
+  (role > ax_role_max_v1 && role <= ax_role_max_v2) ||
+  role == ax_role_tab ||
+  role == ax_role_combo_box
+}
+
+///|
 fn encode_nbax(
   snap : AxSnapshot,
   rev : UInt32,
   last_published_values : Map[UInt64, String],
-  v2 : Bool,
+  version : UInt16,
   label_subbudget_bytes : Int32,
   str_pool_max_bytes : Int32,
   max_inline_value_bytes : Int32,
@@ -737,7 +996,7 @@ fn encode_nbax(
 
   // 32B Header (LE)
   nbax_write_u32_le(out, 0, nbax_magic)
-  nbax_write_u16_le(out, 4, if v2 { nbax_version_v2 } else { nbax_version })
+  nbax_write_u16_le(out, 4, version)
   nbax_write_u16_le(out, 6, nbax_header_bytes.to_uint16())
   nbax_write_u32_le(out, 8, capped.frame_id)
   nbax_write_i32_le(out, 12, capped.focused_idx)
@@ -754,15 +1013,14 @@ fn encode_nbax(
   nbax_write_u32_le(out, 28, rev_flags)
 
   // N x 72B Node Records (LE)
+  let wire_roles = FixedArray::make(n, 0U)
+  let wire_flags = FixedArray::make(n, 0U)
   for i = 0; i < n; i = i + 1 {
     let nd = capped.nodes[i]
     let base = nbax_header_bytes + i * nbax_record_bytes
     let role_u32 = match nd.role {
       None => AxRole::Group.to_u32()
       r => r.to_u32()
-    }
-    if !v2 && role_u32 > ax_role_max_v1 {
-      abort("nbax: v2 role \{role_u32} requires nbax_v2 opt-in")
     }
     let rx = @nb.sanitize_float(nd.rect.x)
     let ry = @nb.sanitize_float(nd.rect.y)
@@ -800,12 +1058,39 @@ fn encode_nbax(
     if nd.settable {
       flags = flags | ax_node_flag_settable
     }
-    if nd.role.checked() is Some(true) {
-      flags = flags | ax_node_flag_checked
+    let mut state = nd.role.wire_state_flags()
+    if !nd.enabled {
+      state = state & ax_node_flag_active.lnot()
     }
-    if role_u32 > ax_role_max_v1 && nd.enabled && is_focusable(nd.packed_id) {
+    flags = flags | state
+    if ax_can_report_focus(role_u32) && nd.enabled && is_focusable(nd.packed_id) {
       flags = flags | ax_node_flag_focusable
     }
+    if !nbax_valid_role_flags(version, role_u32, flags) {
+      abort(
+        "nbax: role \{role_u32} with flags \{flags} is not valid for NBAX v\{version}",
+      )
+    }
+    // `TabPanel`/`ListBox` carry a relationship, never a positional row index; an invalid
+    // target (dropped, later, or no longer selected/expanded) is published as -1.
+    let row_index = if role_u32 == ax_role_tab_panel ||
+      role_u32 == ax_role_list_box {
+      let idx = nd.row_index
+      let (target_role, target_flags) = if idx >= 0 && idx < i {
+        (wire_roles[idx], wire_flags[idx])
+      } else {
+        (0U, 0U)
+      }
+      if nbax_valid_relation(role_u32, idx, i, target_role, target_flags) {
+        idx
+      } else {
+        -1
+      }
+    } else {
+      nd.row_index
+    }
+    wire_roles[i] = role_u32
+    wire_flags[i] = flags
 
     nbax_write_u64_le(out, base + 0, nd.packed_id)
     nbax_write_i32_le(out, base + 8, nd.parent_idx)
@@ -821,7 +1106,7 @@ fn encode_nbax(
     nbax_write_i32_le(out, base + 48, safe_sel_s)
     nbax_write_i32_le(out, base + 52, safe_sel_l)
     nbax_write_u32_le(out, base + 56, flags)
-    nbax_write_i32_le(out, base + 60, nd.row_index)
+    nbax_write_i32_le(out, base + 60, row_index)
     nbax_write_i32_le(out, base + 64, nd.row_count)
     nbax_write_u32_le(out, base + 68, val_totals[i])
   }
@@ -854,14 +1139,20 @@ pub fn decode_nbax_v2(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
 }
 
 ///|
+/// Strict `NBAX` v3 decoder: accepts only version 3, roles 1..20 and node flags matching
+/// `nb_ax_valid_role_flags`, and requires every `TabPanel`/`ListBox` row_index to be -1 or an
+/// earlier selected `Tab` / expanded `ComboBox` (`nb_ax_valid_relation`).
+pub fn decode_nbax_v3(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
+  decode_nbax(bytes, nbax_version_v3)
+}
+
+///|
 fn decode_nbax(
   bytes : FixedArray[Byte],
   expected_version : UInt16,
 ) -> Result[DecodedNbax, String] {
-  let (role_max, node_mask) = if expected_version == nbax_version_v2 {
-    (ax_role_max_v2, ax_node_mask_v2)
-  } else {
-    (ax_role_max_v1, ax_node_mask_v1)
+  if !nbax_valid_version(expected_version) {
+    abort("nbax: unknown expected version \{expected_version}")
   }
   let len = bytes.length()
   if len < nbax_header_bytes || len > nbax_max_total_bytes {
@@ -929,13 +1220,6 @@ fn decode_nbax(
       return Err("nbax: parent_idx violates DAG order")
     }
     let role_u = nbax_read_u32_le(bytes, base + 12)
-    if role_u == 0U || role_u > role_max {
-      return Err("nbax: invalid role")
-    }
-    let role = match AxRole::from_u32(role_u) {
-      Some(r) => r
-      None => return Err("nbax: invalid role")
-    }
     let x = nbax_read_f32_le(bytes, base + 16)
     let y = nbax_read_f32_le(bytes, base + 20)
     let w = nbax_read_f32_le(bytes, base + 24)
@@ -963,18 +1247,25 @@ fn decode_nbax(
     let row_count = nbax_read_i32_le(bytes, base + 64)
     let value_total_cu = nbax_read_u32_le(bytes, base + 68)
 
-    if (flags & node_mask.lnot()) != 0U {
-      return Err("nbax: reserved node flag bits set")
+    if !nbax_valid_role_flags(expected_version, role_u, flags) {
+      return Err("nbax: invalid role or node flags")
     }
-    let checked = (flags & ax_node_flag_checked) != 0U
-    if (flags & ax_node_flag_focusable) != 0U &&
-      (role_u <= ax_role_max_v1 || (flags & ax_node_flag_enabled) == 0U) {
-      return Err("nbax: invalid focusable flag")
+    let role = match AxRole::from_u32(role_u) {
+      Some(r) =>
+        r.with_states(
+          flags, ax_node_flag_checked, ax_node_flag_selected, ax_node_flag_expanded,
+          ax_node_flag_active,
+        )
+      None => return Err("nbax: invalid role")
     }
-    if checked && role.checked() is None {
-      return Err("nbax: checked flag on non-checkable role")
+    let (target_role, target_flags) = if row_index >= 0 && row_index < i {
+      (nodes[row_index].role.to_u32(), nodes[row_index].flags)
+    } else {
+      (0U, 0U)
     }
-    let role = role.with_checked(checked)
+    if !nbax_valid_relation(role_u, row_index, i, target_role, target_flags) {
+      return Err("nbax: invalid row_index relationship")
+    }
     if (flags & ax_node_flag_focused) != 0U {
       focused_flag_count = focused_flag_count + 1
       focused_flag_idx = i

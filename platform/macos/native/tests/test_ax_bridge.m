@@ -1,4 +1,4 @@
-// Standalone macOS P3.5 NSAccessibility & NBAX v1/v2 bridge regression suite (`docs/phase3-spec.md` §4.1 & §5).
+// Standalone macOS NSAccessibility & NBAX v1/v2/v3 bridge regression suite.
 // Compiled with `-fobjc-arc -Wall -Wextra -Werror -O2` and executed in CI.
 
 #import <Cocoa/Cocoa.h>
@@ -86,6 +86,51 @@ static NbAxNodeRecord nb_test_make_rec(
   r.row_index = -1;
   r.row_count = 0;
   return r;
+}
+
+static int32_t nb_test_publish_nbax_v3(
+    int64_t winH, uint32_t serial, const NbAxNodeRecord *recs, uint32_t count, NSData *pool) {
+  NSData *pkt = nb_test_build_nbax_version(3U, serial, -1, serial, recs, count, pool);
+  return nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt.bytes, (int32_t)pkt.length);
+}
+
+static void nb_test_assert_v3_selectors(NbAxElement *el, uint32_t role, BOOL canRequestExpanded) {
+  assert([el isAccessibilitySelectorAllowed:@selector(isAccessibilityExpanded)] == (role == NB_AX_ROLE_COMBO_BOX));
+  assert([el isAccessibilitySelectorAllowed:@selector(setAccessibilityExpanded:)] == canRequestExpanded);
+  assert([el isAccessibilitySelectorAllowed:@selector(accessibilityPerformShowMenu)] == canRequestExpanded);
+  assert([el isAccessibilitySelectorAllowed:@selector(isAccessibilitySelected)] == (role == NB_AX_ROLE_LIST_OPTION));
+  assert([el isAccessibilitySelectorAllowed:@selector(accessibilitySelectedChildren)] == (role == NB_AX_ROLE_LIST_BOX));
+  assert([el isAccessibilitySelectorAllowed:@selector(accessibilityTabs)] == (role == NB_AX_ROLE_TAB_LIST));
+  assert([el isAccessibilitySelectorAllowed:@selector(accessibilityContents)] == (role == NB_AX_ROLE_TAB_LIST));
+  assert([el isAccessibilitySelectorAllowed:@selector(accessibilityLinkedUIElements)] ==
+         (role == NB_AX_ROLE_TAB || role == NB_AX_ROLE_COMBO_BOX));
+  assert([el isAccessibilitySelectorAllowed:@selector(accessibilityTitleUIElement)] == (role == NB_AX_ROLE_TAB_PANEL));
+}
+
+static void nb_test_expect_ax_notifications(NbWindowContext *ctx, int32_t posted, NSArray *expected) {
+  assert(g_nb_test_ax_notifications_posted == posted);
+  assert(ctx.axPendingNotifications.count == expected.count);
+  for (NSArray *pair in expected) {
+    assert([ctx.axPendingNotifications containsObject:pair]);
+  }
+  ctx.inLiveResize = NO;
+  nb_ax_flush_deferred_notifications(ctx);
+  assert(g_nb_test_ax_notifications_posted == posted + (int32_t)expected.count);
+  assert(ctx.axPendingNotifications.count == 0U);
+}
+
+static void nb_test_expect_ax_action(int64_t appH, uint32_t kind, uint64_t packedId) {
+  NbDispatchEntry entries[2];
+  assert(nb_host_peek_dispatch(appH, 0, entries, 2) == 1);
+  NbDispatchEntry entry = entries[0];
+  assert(entry.channel == NB_DISPATCH_CHAN_AX_ACTION);
+  uint32_t meta[3];
+  uint64_t receivedId;
+  int32_t utf8Len;
+  assert(nb_host_take_ax_action(appH, entry.payload_handle, meta, &receivedId, NULL, 0, &utf8Len) == 1);
+  assert(meta[0] == kind && receivedId == packedId && utf8Len == 0);
+  nb_host_consume_dispatch_entry(appH, NB_DISPATCH_CHAN_AX_ACTION, entry.payload_handle);
+  nb_host_ack_barrier(appH, entry.barrier_serial);
 }
 
 int main(void) {
@@ -183,6 +228,7 @@ int main(void) {
     NbAxElement *tfAEl = kids[3];
     NbAxElement *tfBEl = kids[4];
     assert([[btnEl accessibilityRole] isEqualToString:NSAccessibilityButtonRole]);
+    nb_test_assert_v3_selectors(btnEl, 2U, NO);
     assert([[btnEl accessibilityTitle] isEqualToString:@"SaveBtn"]);
     assert([[btnEl accessibilityLabel] isEqualToString:@"SaveBtn"]);
     assert([[menuItemEl accessibilityRole] isEqualToString:NSAccessibilityMenuItemRole]);
@@ -550,18 +596,31 @@ int main(void) {
       } invalid[] = {
           {1U, 11U, 0U, 1U},
           {1U, 2U, 0x40U, 1U},
+          {1U, 2U, 0x80U, 1U},
           {2U, 12U, 0x40U, 1U},
           {2U, 2U, 0x40U, 1U},
           {2U, 11U, 0x80U, 1U},
           {2U, 15U, 0U, 1U},
           {2U, 0U, 0U, 1U},
-          {3U, 0U, 0U, 0U},
+          {3U, 21U, 0U, 1U},
+          {3U, NB_AX_ROLE_TAB_LIST, NB_AX_NODE_FLAG_SELECTED, 1U},
+          {3U, NB_AX_ROLE_TAB, NB_AX_NODE_FLAG_EXPANDED, 1U},
+          {3U, NB_AX_ROLE_COMBO_BOX, NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_ACTIVE, 1U},
+          {3U, NB_AX_ROLE_LIST_OPTION, NB_AX_NODE_FLAG_ACTIVE, 1U},
+          {3U, NB_AX_ROLE_TAB_LIST, NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_FOCUSABLE, 1U},
+          {3U, NB_AX_ROLE_TAB_PANEL, NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_FOCUSABLE, 1U},
+          {3U, NB_AX_ROLE_LIST_BOX, NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_FOCUSABLE, 1U},
+          {3U, NB_AX_ROLE_LIST_OPTION, NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_FOCUSABLE, 1U},
+          {3U, NB_AX_ROLE_TAB, NB_AX_NODE_FLAG_CHECKED, 1U},
+          {3U, NB_AX_ROLE_TAB_LIST, 0x800U, 1U},
+          {4U, 0U, 0U, 0U},
           {0U, 0U, 0U, 0U},
       };
       NSArray *publishedRoots = [view accessibilityChildren];
       NbAxElement *publishedEl = publishedRoots[0];
       NSDictionary *publishedValues = ctx.axCommittedValues;
       int32_t posted = g_nb_test_ax_notifications_posted;
+      ctx.inLiveResize = YES;
       for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
         NbAxNodeRecord rec = nb_test_make_rec(700ULL, -1, invalid[i].role, 0, 0, 20, 20, invalid[i].flags);
         NSData *pkt = nb_test_build_nbax_version(invalid[i].version, 38U, -1, 7U, &rec, invalid[i].count, nil);
@@ -571,7 +630,9 @@ int main(void) {
         assert(ctx.axCommittedValues == publishedValues);
         assert(!publishedEl.invalidated && [[publishedEl accessibilityTitle] isEqualToString:@"\uFFFD!"]);
         assert(g_nb_test_ax_notifications_posted == posted);
+        assert(ctx.axPendingNotifications.count == 0U);
       }
+      ctx.inLiveResize = NO;
     }
 
     // 14. Compare NBAX v2 roles, subroles, and numeric values with AppKit controls.
@@ -588,6 +649,7 @@ int main(void) {
     NSArray *checkRoots = [view accessibilityChildren];
     assert(checkRoots.count == 3U);
     NbAxElement *checkboxEl = checkRoots[0];
+    nb_test_assert_v3_selectors(checkboxEl, NB_AX_ROLE_CHECK_BOX, NO);
     NbAxElement *radioGroupEl = checkRoots[1];
     NbAxElement *switchEl = checkRoots[2];
     assert([[radioGroupEl accessibilityRole] isEqualToString:NSAccessibilityRadioGroupRole]);
@@ -671,24 +733,354 @@ int main(void) {
       assert(app.axActions.count == 0U);
     }
 
-    // 17. Both NBAX versions accept empty trees.
-    NSData *emptyV2 = nb_test_build_nbax_version(2U, 43U, -1, 12U, NULL, 0U, nil);
+    // 17. NBAX v3 roles, state, and relationships match the AppKit accessibility surface.
+    enum { TAB_LIST, TAB_A, TAB_B, PANEL, COMBO, EMPTY_COMBO, LIST_BOX, OPTION_A, OPTION_B, OPTION_C };
+    const uint32_t enabled = NB_AX_NODE_FLAG_ENABLED;
+    const uint32_t selected = NB_AX_NODE_FLAG_SELECTED;
+    const uint32_t expanded = NB_AX_NODE_FLAG_EXPANDED;
+    const uint32_t active = NB_AX_NODE_FLAG_ACTIVE;
+    const uint32_t focusablePress = pressFlags | NB_AX_NODE_FLAG_FOCUSABLE;
+    NbAxNodeRecord controls[] = {
+        [TAB_LIST] = nb_test_make_rec(901ULL, -1, NB_AX_ROLE_TAB_LIST, 0, 0, 60, 20, enabled),
+        [TAB_A] = nb_test_make_rec(902ULL, TAB_LIST, NB_AX_ROLE_TAB, 0, 0, 30, 20, focusablePress | selected),
+        [TAB_B] = nb_test_make_rec(903ULL, TAB_LIST, NB_AX_ROLE_TAB, 30, 0, 30, 20, focusablePress),
+        [PANEL] = nb_test_make_rec(904ULL, -1, NB_AX_ROLE_TAB_PANEL, 0, 20, 60, 40, enabled),
+        [COMBO] = nb_test_make_rec(905ULL, -1, NB_AX_ROLE_COMBO_BOX, 0, 60, 60, 20, focusablePress | expanded),
+        [EMPTY_COMBO] = nb_test_make_rec(906ULL, -1, NB_AX_ROLE_COMBO_BOX, 60, 60, 60, 20, pressFlags),
+        [LIST_BOX] = nb_test_make_rec(907ULL, -1, NB_AX_ROLE_LIST_BOX, 0, 80, 60, 60, enabled),
+        [OPTION_A] = nb_test_make_rec(908ULL, LIST_BOX, NB_AX_ROLE_LIST_OPTION, 0, 80, 60, 20, pressFlags | selected),
+        [OPTION_B] = nb_test_make_rec(909ULL, LIST_BOX, NB_AX_ROLE_LIST_OPTION, 0, 100, 60, 20, pressFlags),
+        [OPTION_C] = nb_test_make_rec(910ULL, LIST_BOX, NB_AX_ROLE_LIST_OPTION, 0, 120, 60, 20, pressFlags | active),
+    };
+    uint32_t controlCount = OPTION_C;
+    controls[PANEL].row_index = TAB_A;
+    controls[LIST_BOX].row_index = COMBO;
+    NSMutableData *controlPool = [NSMutableData data];
+    controls[COMBO].label_off = nb_test_pool_append_str(controlPool, @"Color", &controls[COMBO].label_cu);
+    controls[COMBO].value_off = nb_test_pool_append_str(controlPool, @"Red", &controls[COMBO].value_cu);
+    controls[COMBO].value_total_cu = controls[COMBO].value_cu;
+    controls[COMBO].flags |= NB_AX_VALUE_MODE_INLINE << 4;
+    controls[OPTION_A].label_off = nb_test_pool_append_str(controlPool, @"Red", &controls[OPTION_A].label_cu);
+    controls[OPTION_B].label_off = nb_test_pool_append_str(controlPool, @"Blue", &controls[OPTION_B].label_cu);
+    controls[OPTION_B].value_off = nb_test_pool_append_str(controlPool, @"Azure", &controls[OPTION_B].value_cu);
+    controls[OPTION_B].value_total_cu = controls[OPTION_B].value_cu;
+    controls[OPTION_B].flags |= NB_AX_VALUE_MODE_INLINE << 4;
+
+    uint32_t axSerial = 43U;
+    int32_t posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    NSArray *controlRoots = [view accessibilityChildren];
+    assert(controlRoots.count == 5U);
+    NbAxElement *tabListEl = controlRoots[0];
+    NbAxElement *panelEl = controlRoots[1];
+    NbAxElement *comboEl = controlRoots[2];
+    NbAxElement *emptyComboEl = controlRoots[3];
+    NbAxElement *listBoxEl = controlRoots[4];
+    NSArray *tabChildren = [tabListEl accessibilityChildren];
+    NSArray *optionChildren = [listBoxEl accessibilityChildren];
+    assert(tabChildren.count == 2U && optionChildren.count == 2U);
+    NbAxElement *tabAEl = tabChildren[0];
+    NbAxElement *tabBEl = tabChildren[1];
+    NbAxElement *optionAEl = optionChildren[0];
+    NbAxElement *optionBEl = optionChildren[1];
+    nb_test_expect_ax_notifications(ctx, posted, @[
+        @[view, NSAccessibilityLayoutChangedNotification],
+        @[listBoxEl, NSAccessibilitySelectedChildrenChangedNotification],
+    ]);
+
+    NSTabView *nativeTabView = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 120, 80)];
+    for (NSString *label in @[@"First", @"Second"]) {
+      NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:label];
+      item.label = label;
+      [nativeTabView addTabViewItem:item];
+    }
+    [nativeTabView selectTabViewItemAtIndex:0];
+    NSArray *nativeTabs = [nativeTabView accessibilityTabs];
+    assert(nativeTabs.count == 2U && [nativeTabView accessibilityValue] == nativeTabs[0]);
+    assert([[tabListEl accessibilityRole] isEqualToString:NSAccessibilityTabGroupRole]);
+    assert([[tabListEl accessibilityRole] isEqualToString:[nativeTabView accessibilityRole]]);
+    for (NSUInteger i = 0; i < nativeTabs.count; i++) {
+      NbAxElement *tab = tabChildren[i];
+      id nativeTab = nativeTabs[i];
+      // NSTabViewItem exposes its AX attributes through AppKit's informal protocol.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+      assert([[tab accessibilityRole] isEqualToString:[nativeTab accessibilityAttributeValue:NSAccessibilityRoleAttribute]]);
+      assert([[tab accessibilitySubrole] isEqualToString:[nativeTab accessibilityAttributeValue:NSAccessibilitySubroleAttribute]]);
+      assert([[tab accessibilityValue] isEqual:[nativeTab accessibilityAttributeValue:NSAccessibilityValueAttribute]]);
+#pragma clang diagnostic pop
+      assert([[tab accessibilityRole] isEqualToString:NSAccessibilityRadioButtonRole]);
+      assert([[tab accessibilitySubrole] isEqualToString:NSAccessibilityTabButtonSubrole]);
+      assert([[tab accessibilityValue] isEqualToNumber:@(i == 0U ? 1 : 0)]);
+    }
+    NSPopUpButton *nativePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 60, 20) pullsDown:NO];
+    assert([[comboEl accessibilityRole] isEqualToString:NSAccessibilityPopUpButtonRole]);
+    assert([[comboEl accessibilityRole] isEqualToString:[(id)nativePopup.cell accessibilityRole]]);
+    assert([[panelEl accessibilityRole] isEqualToString:NSAccessibilityGroupRole]);
+    assert([[listBoxEl accessibilityRole] isEqualToString:NSAccessibilityListRole]);
+    assert([[optionAEl accessibilityRole] isEqualToString:NSAccessibilityStaticTextRole]);
+    assert([[comboEl accessibilityTitle] isEqualToString:@"Color"]);
+    assert([[comboEl accessibilityValue] isEqualToString:@"Red"]);
+    assert([[emptyComboEl accessibilityValue] isEqualToString:@""]);
+    assert([comboEl isAccessibilityExpanded] && ![emptyComboEl isAccessibilityExpanded]);
+    assert([[optionAEl accessibilityValue] isEqualToString:@"Red"]);
+    assert([[optionBEl accessibilityValue] isEqualToString:@"Azure"]);
+    assert([optionAEl isAccessibilitySelected] && ![optionBEl isAccessibilitySelected]);
+    assert([[listBoxEl accessibilitySelectedChildren] isEqualToArray:@[optionAEl]]);
+    assert([tabListEl accessibilityValue] == tabAEl);
+    assert([[tabListEl accessibilityTabs] isEqualToArray:tabChildren]);
+    assert([[tabListEl accessibilityContents] isEqualToArray:@[panelEl]]);
+    assert([[tabAEl accessibilityLinkedUIElements] isEqualToArray:@[panelEl]]);
+    assert([tabBEl accessibilityLinkedUIElements].count == 0U);
+    assert([panelEl accessibilityTitleUIElement] == tabAEl);
+    assert([[comboEl accessibilityLinkedUIElements] isEqualToArray:@[listBoxEl]]);
+    assert([panelEl accessibilityIndex] == NSNotFound && [listBoxEl accessibilityIndex] == NSNotFound);
+
+    // 18. Bad v3 relationships leave the committed tree and notification queue untouched.
+    {
+      const struct {
+        uint32_t source;
+        int32_t target;
+      } badLinks[] = {
+          {PANEL, -2}, {PANEL, PANEL}, {PANEL, COMBO}, {PANEL, TAB_LIST}, {PANEL, TAB_B},
+          {LIST_BOX, -2}, {LIST_BOX, LIST_BOX}, {LIST_BOX, OPTION_A}, {LIST_BOX, TAB_A}, {LIST_BOX, EMPTY_COMBO},
+      };
+      NSDictionary *publishedValues = ctx.axCommittedValues;
+      posted = g_nb_test_ax_notifications_posted;
+      ctx.inLiveResize = YES;
+      for (size_t i = 0; i < sizeof(badLinks) / sizeof(badLinks[0]); i++) {
+        NbAxNodeRecord badControls[sizeof(controls) / sizeof(controls[0])];
+        memcpy(badControls, controls, sizeof(controls));
+        badControls[badLinks[i].source].row_index = badLinks[i].target;
+        assert(nb_test_publish_nbax_v3(winH, axSerial, badControls, controlCount, controlPool) == 0);
+        assert(ctx.axSnapshotRev == axSerial - 1U);
+        assert([view accessibilityChildren] == controlRoots && ctx.axCommittedValues == publishedValues);
+        assert(!panelEl.invalidated && [panelEl accessibilityTitleUIElement] == tabAEl);
+        assert(!listBoxEl.invalidated && [[comboEl accessibilityLinkedUIElements] isEqualToArray:@[listBoxEl]]);
+        assert(ctx.axPendingNotifications.count == 0U && g_nb_test_ax_notifications_posted == posted);
+      }
+      ctx.inLiveResize = NO;
+    }
+
+    // 19. Each v3 role advertises its own selectors, including actions on writable ComboBoxes.
+    NSArray<NbAxElement *> *controlEls = @[tabListEl, tabAEl, tabBEl, panelEl, comboEl, emptyComboEl, listBoxEl, optionAEl, optionBEl];
+    assert(controlEls.count == controlCount);
+    for (NSUInteger i = 0; i < controlEls.count; i++) {
+      nb_test_assert_v3_selectors(controlEls[i], controls[i].role, i == COMBO || i == EMPTY_COMBO);
+    }
+
+    // 20. Both surviving tabs and their TabList notify once. Relinking also changes layout.
+    posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    controls[TAB_A].flags &= ~selected;
+    controls[TAB_B].flags |= selected;
+    controls[PANEL].row_index = TAB_B;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert([tabListEl accessibilityValue] == tabBEl && [panelEl accessibilityTitleUIElement] == tabBEl);
+    assert([tabAEl accessibilityLinkedUIElements].count == 0U);
+    assert([[tabBEl accessibilityLinkedUIElements] isEqualToArray:@[panelEl]]);
+    nb_test_expect_ax_notifications(ctx, posted, @[
+        @[tabAEl, NSAccessibilityValueChangedNotification],
+        @[tabBEl, NSAccessibilityValueChangedNotification],
+        @[tabListEl, NSAccessibilityValueChangedNotification],
+        @[view, NSAccessibilityLayoutChangedNotification],
+    ]);
+
+    posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    controls[PANEL].row_index = -1;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert([panelEl accessibilityTitleUIElement] == nil && [tabListEl accessibilityContents].count == 0U);
+    nb_test_expect_ax_notifications(ctx, posted, @[@[view, NSAccessibilityLayoutChangedNotification]]);
+
+    posted = g_nb_test_ax_notifications_posted;
+    controls[TAB_B].flags &= ~selected;
+    controls[TAB_A].flags |= selected;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert(g_nb_test_ax_notifications_posted == posted + 3);
+
+    // 21. A relation-only change posts LayoutChanged. Each EXPANDED flip posts AXExpandedChanged.
+    posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    controls[LIST_BOX].row_index = -1;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert([comboEl accessibilityLinkedUIElements].count == 0U);
+    nb_test_expect_ax_notifications(ctx, posted, @[@[view, NSAccessibilityLayoutChangedNotification]]);
+    for (NSInteger state = 0; state <= 1; state++) {
+      posted = g_nb_test_ax_notifications_posted;
+      ctx.inLiveResize = YES;
+      controls[COMBO].flags ^= expanded;
+      assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+      assert([comboEl isAccessibilityExpanded] == (state == 1));
+      nb_test_expect_ax_notifications(ctx, posted, @[@[comboEl, @"AXExpandedChanged"]]);
+    }
+
+    // 22. A change to the reported option IDs notifies the ListBox once per frame.
+    posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    controls[OPTION_A].flags &= ~selected;
+    controls[OPTION_B].flags |= selected;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert([[listBoxEl accessibilitySelectedChildren] isEqualToArray:@[optionBEl]]);
+    nb_test_expect_ax_notifications(ctx, posted, @[@[listBoxEl, NSAccessibilitySelectedChildrenChangedNotification]]);
+
+    posted = g_nb_test_ax_notifications_posted;
+    controls[OPTION_B].flags &= ~selected;
+    controls[OPTION_A].flags |= selected;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert([[listBoxEl accessibilitySelectedChildren] isEqualToArray:@[optionAEl]]);
+    assert(g_nb_test_ax_notifications_posted == posted + 1);
+
+    posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    controls[OPTION_B].flags |= active;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert([optionAEl isAccessibilitySelected] && ![optionBEl isAccessibilitySelected]);
+    assert([[listBoxEl accessibilitySelectedChildren] isEqualToArray:@[optionBEl]]);
+    nb_test_expect_ax_notifications(ctx, posted, @[@[listBoxEl, NSAccessibilitySelectedChildrenChangedNotification]]);
+
+    posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    controls[OPTION_B].flags &= ~active;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert([[listBoxEl accessibilitySelectedChildren] isEqualToArray:@[optionAEl]]);
+    nb_test_expect_ax_notifications(ctx, posted, @[@[listBoxEl, NSAccessibilitySelectedChildrenChangedNotification]]);
+
+    posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    controlCount++;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    NbAxElement *optionCEl = [listBoxEl accessibilityChildren][2];
+    assert([[listBoxEl accessibilitySelectedChildren] isEqualToArray:@[optionCEl]]);
+    nb_test_expect_ax_notifications(ctx, posted, @[
+        @[listBoxEl, NSAccessibilitySelectedChildrenChangedNotification],
+        @[view, NSAccessibilityLayoutChangedNotification],
+    ]);
+
+    posted = g_nb_test_ax_notifications_posted;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert(g_nb_test_ax_notifications_posted == posted);
+
+    // 23. Reverse actions carry explicit target state and reject ineligible elements.
+    assert([comboEl isAccessibilityExpanded]);
+    [comboEl setAccessibilityExpanded:YES];
+    nb_test_expect_ax_action(appH, 4U, controls[COMBO].packed_id);
+    [comboEl setAccessibilityExpanded:NO];
+    nb_test_expect_ax_action(appH, 5U, controls[COMBO].packed_id);
+    assert([comboEl accessibilityPerformShowMenu] == YES);
+    nb_test_expect_ax_action(appH, 4U, controls[COMBO].packed_id);
+    assert(![emptyComboEl isAccessibilityExpanded]);
+    [emptyComboEl setAccessibilityExpanded:NO];
+    nb_test_expect_ax_action(appH, 5U, controls[EMPTY_COMBO].packed_id);
+
+    assert([tabAEl accessibilityPerformPress] == YES);
+    nb_test_expect_ax_action(appH, NB_AX_ACTION_PRESS, controls[TAB_A].packed_id);
+    assert([comboEl accessibilityPerformPress] == YES);
+    nb_test_expect_ax_action(appH, NB_AX_ACTION_PRESS, controls[COMBO].packed_id);
+    assert([optionAEl accessibilityPerformPress] == YES);
+    nb_test_expect_ax_action(appH, NB_AX_ACTION_PRESS, controls[OPTION_A].packed_id);
+
+    [tabAEl setAccessibilityExpanded:YES];
+    [tabAEl setAccessibilityExpanded:NO];
+    assert([tabAEl accessibilityPerformShowMenu] == NO);
+    assert(nb_host_peek_dispatch(appH, 0, entries, 8) == 0 && app.axActions.count == 0U);
+
+    const uint32_t readOnlyFlags = controls[COMBO].flags & ~(pressFlags | NB_AX_NODE_FLAG_FOCUSABLE);
+    const uint32_t ineligibleActionFlags[] = {enabled, NB_AX_NODE_FLAG_PRESS, 0U};
+    for (size_t i = 0; i < sizeof(ineligibleActionFlags) / sizeof(ineligibleActionFlags[0]); i++) {
+      controls[COMBO].flags = readOnlyFlags | ineligibleActionFlags[i];
+      assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+      nb_test_assert_v3_selectors(comboEl, NB_AX_ROLE_COMBO_BOX, NO);
+      assert([comboEl isAccessibilityExpanded]);
+      [comboEl setAccessibilityExpanded:YES];
+      [comboEl setAccessibilityExpanded:NO];
+      assert([comboEl accessibilityPerformShowMenu] == NO);
+      assert(nb_host_peek_dispatch(appH, 0, entries, 8) == 0 && app.axActions.count == 0U);
+    }
+
+    // 24. Replacing the selected Tab changes the surviving TabList's reported value.
+    posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    assert([tabListEl accessibilityValue] == tabAEl);
+    controls[TAB_A].packed_id = 911ULL;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert([view accessibilityChildren][0] == tabListEl && tabAEl.invalidated);
+    NbAxElement *replacementTabEl = [tabListEl accessibilityChildren][0];
+    assert(replacementTabEl.packedId == 911ULL && [tabListEl accessibilityValue] == replacementTabEl);
+    nb_test_expect_ax_notifications(ctx, posted, @[
+        @[tabListEl, NSAccessibilityValueChangedNotification],
+        @[view, NSAccessibilityLayoutChangedNotification],
+    ]);
+
+    // 25. Removing the active option reports the surviving selection. Giving that same
+    // option ACTIVE preserves the reported ID across the flag change and the next frame.
+    posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    assert([[listBoxEl accessibilitySelectedChildren] isEqualToArray:@[optionCEl]]);
+    controlCount--;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert(optionCEl.invalidated && [[listBoxEl accessibilitySelectedChildren] isEqualToArray:@[optionAEl]]);
+    nb_test_expect_ax_notifications(ctx, posted, @[
+        @[listBoxEl, NSAccessibilitySelectedChildrenChangedNotification],
+        @[view, NSAccessibilityLayoutChangedNotification],
+    ]);
+
+    posted = g_nb_test_ax_notifications_posted;
+    controls[OPTION_A].flags |= active;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert([[listBoxEl accessibilitySelectedChildren] isEqualToArray:@[optionAEl]]);
+    assert(g_nb_test_ax_notifications_posted == posted);
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    assert(g_nb_test_ax_notifications_posted == posted);
+
+    // 26. A new ListBox announces its active option; a new TabList relies on layout.
+    posted = g_nb_test_ax_notifications_posted;
+    ctx.inLiveResize = YES;
+    controls[TAB_LIST].packed_id = 912ULL;
+    controls[TAB_A].packed_id = 913ULL;
+    controls[LIST_BOX].packed_id = 914ULL;
+    controls[OPTION_A].flags &= ~active;
+    controlCount++;
+    assert(nb_test_publish_nbax_v3(winH, axSerial++, controls, controlCount, controlPool) == 1);
+    NSArray *newControlRoots = [view accessibilityChildren];
+    NbAxElement *newTabListEl = newControlRoots[0];
+    NbAxElement *newListBoxEl = newControlRoots[4];
+    assert(tabListEl.invalidated && listBoxEl.invalidated);
+    assert([newTabListEl accessibilityValue] == [newTabListEl accessibilityChildren][0]);
+    NbAxElement *activeOnlyEl = [newListBoxEl accessibilityChildren][2];
+    assert(![activeOnlyEl isAccessibilitySelected]);
+    assert([[newListBoxEl accessibilitySelectedChildren] isEqualToArray:@[activeOnlyEl]]);
+    nb_test_expect_ax_notifications(ctx, posted, @[
+        @[newListBoxEl, NSAccessibilitySelectedChildrenChangedNotification],
+        @[view, NSAccessibilityLayoutChangedNotification],
+    ]);
+
+    // 27. All three NBAX versions accept empty trees.
+    uint32_t emptySerial = axSerial++;
+    assert(nb_test_publish_nbax_v3(winH, emptySerial, NULL, 0U, nil) == 1);
+    assert([view accessibilityChildren].count == 0U);
+    emptySerial = axSerial++;
+    NSData *emptyV2 = nb_test_build_nbax_version(2U, emptySerial, -1, emptySerial, NULL, 0U, nil);
     assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)emptyV2.bytes, (int32_t)emptyV2.length) == 1);
     assert([view accessibilityChildren].count == 0U);
-    NSData *emptyV1 = nb_test_build_nbax(44U, -1, 13U, NULL, 0U, nil);
+    emptySerial = axSerial++;
+    NSData *emptyV1 = nb_test_build_nbax(emptySerial, -1, emptySerial, NULL, 0U, nil);
     assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)emptyV1.bytes, (int32_t)emptyV1.length) == 1);
     assert([view accessibilityChildren].count == 0U);
 
-    // 18. NBAX v2 is advertised through shell capabilities with the v1 protocol handshake.
-    assert((nb_host_shell_caps(appH) & NB_SHELLCAP_NBAX_V2) != 0U);
+    // 28. NBAX v2 and v3 are advertised through shell capabilities with the v1 protocol handshake.
+    assert(NB_SHELLCAP_NBAX_V3 == 4096U);
+    uint32_t axCaps = NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3;
+    assert((nb_host_shell_caps(appH) & axCaps) == axCaps);
     uint32_t versions[6] = {0};
     assert(nb_host_protocol_versions(versions) == 1);
     for (size_t i = 0; i < sizeof(versions) / sizeof(versions[0]); i++) {
       assert(versions[i] == 1U);
     }
 
-    // 19. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
-    NSMutableData *pktFinal = nb_test_build_nbax(45U, 4, 14U, recs1, 6U, pool1);
+    // 29. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
+    NSMutableData *pktFinal = nb_test_build_nbax(axSerial, 4, axSerial, recs1, 6U, pool1);
     assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pktFinal.bytes, (int32_t)pktFinal.length) == 1);
     NbAxElement *finalBtn = [[view accessibilityChildren][0] accessibilityChildren][0];
     assert([finalBtn accessibilityPerformPress] == YES);
@@ -702,7 +1094,7 @@ int main(void) {
     assert(app.barrierPendingSerial == 0ULL);
 
     nb_host_app_destroy(appH);
-    printf("P35_AX_BRIDGE_TEST_PASS (19/19)\n");
+    printf("P35_AX_BRIDGE_TEST_PASS (29/29)\n");
     return 0;
   }
 }

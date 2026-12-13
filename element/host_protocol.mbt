@@ -49,3 +49,19 @@ pub fn check_nbax_v2(shell_caps : UInt32) -> Unit raise HostProtocolError {
     )
   }
 }
+
+///|
+pub fn check_nbax_v3(shell_caps : UInt32) -> Unit raise HostProtocolError {
+  if (shell_caps & shell_cap_nbax_v3) == 0U {
+    let available = if (shell_caps & shell_cap_nbax_v2) != 0U {
+      nbax_version_v2
+    } else {
+      nbax_version
+    }
+    raise ProtocolMismatch(
+      "NBAX",
+      nbax_version_v3.to_uint(),
+      available.to_uint(),
+    )
+  }
+}

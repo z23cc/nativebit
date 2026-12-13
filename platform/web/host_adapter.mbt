@@ -180,15 +180,29 @@ pub impl @element.ClipboardPort for WebClipboardPort with fn set_text(
 ///|
 pub struct WebAxBridge {
   priv mut last_snapshot : @element.AxSnapshot?
+  priv mut last_focusable : Array[UInt64]
   mut rev : UInt32
   mut node_count : Int32
   mut packet_bytes : Int32
-  priv nbax_v2 : Bool
+  priv version : Int32
 }
 
 ///|
-pub fn WebAxBridge::new(nbax_v2~ : Bool = false) -> WebAxBridge {
-  { last_snapshot: None, rev: 0U, node_count: 0, packet_bytes: 0, nbax_v2, }
+/// Publishes NBAX packets at v3 when `nbax_v3` is set, else v2 when `nbax_v2` is set,
+/// else v1.
+pub fn WebAxBridge::new(
+  nbax_v2~ : Bool = false,
+  nbax_v3~ : Bool = false,
+) -> WebAxBridge {
+  let version = if nbax_v3 { 3 } else if nbax_v2 { 2 } else { 1 }
+  {
+    last_snapshot: None,
+    last_focusable: [],
+    rev: 0U,
+    node_count: 0,
+    packet_bytes: 0,
+    version,
+  }
 }
 
 ///|
@@ -197,13 +211,23 @@ pub fn[State, Msg] WebAxBridge::publish_accepted(
   rt : @element.Runtime[State, Msg],
 ) -> Unit {
   guard rt.capture_ax_snapshot() is Some(snap) else { return }
+  let focusable = if self.version == 1 {
+    self.last_focusable
+  } else {
+    rt.ax_focusable_ids(snap)
+  }
   if self.last_snapshot is Some(prev) &&
     prev.focused_idx == snap.focused_idx &&
     prev.tree_truncated == snap.tree_truncated &&
+    self.last_focusable == focusable &&
     prev.nodes == snap.nodes {
     return
   }
-  let pkt = rt.encode_next_ax_packet(snap, nbax_v2=self.nbax_v2)
+  let pkt = rt.encode_next_ax_packet(
+    snap,
+    nbax_v2=self.version == 2,
+    nbax_v3=self.version == 3,
+  )
   for (packed_id, value) in pkt.external_values {
     host_ax_stage_value(
       pkt.rev,
@@ -215,6 +239,7 @@ pub fn[State, Msg] WebAxBridge::publish_accepted(
   host_publish_ax_snapshot(pack_bytes_u16(pkt.bytes), pkt.bytes.length())
   rt.commit_ax_publish_success(pkt.next_published_values)
   self.last_snapshot = Some(snap)
+  self.last_focusable = focusable
   self.rev = pkt.rev
   self.node_count = snap.nodes.length()
   self.packet_bytes = pkt.bytes.length()

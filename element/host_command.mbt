@@ -111,6 +111,10 @@ pub let shell_cap_reliable_ax_detection : UInt32 = 1024U
 pub let shell_cap_nbax_v2 : UInt32 = 2048U
 
 ///|
+/// Host supports NBAX v3 tabs, list options and explicit expand/collapse.
+pub let shell_cap_nbax_v3 : UInt32 = 4096U
+
+///|
 /// Default desktop macOS shell capability mask (`0x071FU`).
 pub let shell_cap_macos_default : UInt32 = shell_cap_multi_window |
   shell_cap_native_menubar |

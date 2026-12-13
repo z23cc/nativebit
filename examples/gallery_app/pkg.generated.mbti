@@ -18,7 +18,8 @@ pub fn resize(State, Int32, Int32, Float) -> Msg?
 // Types and methods
 pub enum Msg {
   ToggleTheme
-  TogglePage
+  ShowSection(UInt64)
+  Zone(@base.SelectEvent)
   ToggleAlerts
   ToggleEmail
   ToggleDesktop
@@ -28,7 +29,7 @@ pub enum Msg {
   Input(@base.TextInputEvent)
   Menu(@base.MenuEvent)
   Palette(@base.VirtualListEvent)
-  Resize(Bool, Int32)
+  Resize(Bool, Bool, Int32)
 }
 
 pub struct State {

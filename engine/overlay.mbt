@@ -938,6 +938,20 @@ fn Scene::layer_clipped_union_contains(
 }
 
 ///|
+/// An anchor can outlive a popup that closes and reopens within a batch.
+pub fn Scene::has_accepted_popup_for(self : Scene, anchor : StableId) -> Bool {
+  guard self.cold is Some(cold) && cold.has_layer_stack else { return false }
+  for layer in cold.accepted_layers {
+    if layer.anchor_id == anchor &&
+      self.is_valid(layer.id) &&
+      self.is_node_interactive_in_stack(layer.id) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// Top-down outside-click check against frozen `accepted_layers`, cross-checked against live
 /// layer validity & `Exiting` state. Excludes the layer's exact accepted clipped union, any
 /// open logical descendant layer's accepted clipped union, and the layer's logical/presented anchor rect.

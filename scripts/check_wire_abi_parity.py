@@ -45,13 +45,28 @@ NB_STATIC_ASSERT(NB_AX_ROLE_CHECK_BOX == 11U, "NBAX checkbox role");
 NB_STATIC_ASSERT(NB_AX_ROLE_RADIO_GROUP == 12U, "NBAX radio group role");
 NB_STATIC_ASSERT(NB_AX_ROLE_RADIO_BUTTON == 13U, "NBAX radio button role");
 NB_STATIC_ASSERT(NB_AX_ROLE_SWITCH == 14U, "NBAX switch role");
+NB_STATIC_ASSERT(NB_AX_ROLE_TAB_LIST == 15U, "NBAX tab list role");
+NB_STATIC_ASSERT(NB_AX_ROLE_TAB == 16U, "NBAX tab role");
+NB_STATIC_ASSERT(NB_AX_ROLE_TAB_PANEL == 17U, "NBAX tab panel role");
+NB_STATIC_ASSERT(NB_AX_ROLE_COMBO_BOX == 18U, "NBAX combo box role");
+NB_STATIC_ASSERT(NB_AX_ROLE_LIST_BOX == 19U, "NBAX list box role");
+NB_STATIC_ASSERT(NB_AX_ROLE_LIST_OPTION == 20U, "NBAX list option role");
+NB_STATIC_ASSERT(NB_AX_VERSION_V3 == 3U, "NBAX v3 version");
+NB_STATIC_ASSERT(NB_AX_ROLE_MAX_V3 == 20U, "NBAX v3 role maximum");
+NB_STATIC_ASSERT(NB_AX_NODE_MASK_V3 == 0x7FFU, "NBAX v3 flag mask");
+NB_STATIC_ASSERT(NB_AX_NODE_FLAG_SELECTED == 0x080U, "NBAX selected flag");
+NB_STATIC_ASSERT(NB_AX_NODE_FLAG_EXPANDED == 0x100U, "NBAX expanded flag");
+NB_STATIC_ASSERT(NB_AX_NODE_FLAG_ACTIVE == 0x400U, "NBAX active flag");
+NB_STATIC_ASSERT(NB_AX_ACTION_EXPAND == 4U, "NBAX expand action");
+NB_STATIC_ASSERT(NB_AX_ACTION_COLLAPSE == 5U, "NBAX collapse action");
+NB_STATIC_ASSERT(NB_SHELLCAP_NBAX_V3 == 4096U, "NBAX v3 shell capability");
 
 static int check_nbax_validators(void) {
   static const struct {
     uint16_t version;
     int valid;
   } empty_tree_cases[] = {
-    {0U, 0}, {1U, 1}, {2U, 1}, {3U, 0}, {65535U, 0},
+    {0U, 0}, {1U, 1}, {2U, 1}, {3U, 1}, {4U, 0}, {65535U, 0},
   };
   static const struct {
     uint16_t version;
@@ -68,7 +83,44 @@ static int check_nbax_validators(void) {
     {2U, 11U, 0x201U, 1}, {2U, 13U, 0x200U, 0}, {2U, 10U, 0x201U, 0},
     {1U, 10U, 0x40U, 0}, {2U, 10U, 0x40U, 0}, {2U, 12U, 0x40U, 0},
     {1U, 1U, 0x80U, 0},  {2U, 11U, 0xC0U, 0}, {2U, 14U, 0x80000000U, 0},
-    {0U, 1U, 0U, 0},     {3U, 1U, 0U, 0},     {3U, 11U, 0x40U, 0},
+    {0U, 1U, 0U, 0},     {4U, 1U, 0U, 0},     {4U, 11U, 0x40U, 0},
+    {2U, 14U, 0x100U, 0}, {2U, 14U, 0x400U, 0}, {2U, 20U, 0U, 0},
+    {3U, 0U, 0U, 0},     {3U, 21U, 0U, 0},    {3U, 10U, 0x3FU, 1},
+    {3U, 11U, 0x241U, 1}, {3U, 12U, 0x201U, 1}, {3U, 12U, 0x40U, 0},
+    {3U, 13U, 0x241U, 1}, {3U, 14U, 0x241U, 1}, {3U, 10U, 0x201U, 0},
+    {3U, 15U, 0U, 1},     {3U, 15U, 0x81U, 0},
+    {3U, 16U, 0U, 1},     {3U, 16U, 0x281U, 1}, {3U, 16U, 0x200U, 0},
+    {3U, 16U, 0x40U, 0},  {3U, 16U, 0x101U, 0}, {3U, 16U, 0x401U, 0},
+    {3U, 17U, 0U, 1},     {3U, 17U, 0x81U, 0},
+    {3U, 18U, 0U, 1},     {3U, 18U, 0x301U, 1}, {3U, 18U, 0x200U, 0},
+    {3U, 18U, 0x81U, 0},  {3U, 19U, 0U, 1},     {3U, 19U, 0x101U, 0},
+    {3U, 20U, 0U, 1},     {3U, 20U, 0x80U, 1},  {3U, 20U, 0x401U, 1},
+    {3U, 20U, 0x481U, 1}, {3U, 20U, 0x400U, 0}, {3U, 20U, 0x201U, 0},
+    {3U, 20U, 0x801U, 0}, {3U, 20U, 0x80000001U, 0},
+  };
+  static const struct {
+    uint32_t role;
+    int32_t index;
+    uint32_t current;
+    uint32_t target_role;
+    uint32_t target_flags;
+    int valid;
+  } relation_cases[] = {
+    {17U, -1, 0U, 0U, 0U, 1},
+    {17U, -2, 0U, 0U, 0U, 0},
+    {17U, 0, 0U, 0U, 0U, 0},
+    {17U, 2, 1U, 0U, 0U, 0},
+    {17U, 0, 1U, 16U, 0x81U, 1},
+    {17U, 0, 1U, 16U, 0x01U, 0},
+    {17U, 0, 1U, 20U, 0x81U, 0},
+    {19U, -1, 0U, 0U, 0U, 1},
+    {19U, -2, 0U, 0U, 0U, 0},
+    {19U, 1, 1U, 0U, 0U, 0},
+    {19U, 2, 1U, 0U, 0U, 0},
+    {19U, 0, 1U, 18U, 0x101U, 1},
+    {19U, 0, 1U, 18U, 0x01U, 0},
+    {19U, 0, 1U, 16U, 0x81U, 0},
+    {20U, 42, 1U, 0U, 0U, 1},
   };
 
   NbAxHeader header = {
@@ -93,6 +145,17 @@ static int check_nbax_validators(void) {
     if (nb_ax_valid_role_flags(version, role, flags) != node_cases[i].valid) {
       fprintf(stderr, "NBAX node: version=%u role=%u flags=0x%X expected valid=%d\n",
               (unsigned)version, (unsigned)role, (unsigned)flags, node_cases[i].valid);
+      return 0;
+    }
+  }
+  for (size_t i = 0; i < sizeof(relation_cases) / sizeof(relation_cases[0]); ++i) {
+    if (nb_ax_valid_relation(relation_cases[i].role, relation_cases[i].index,
+                             relation_cases[i].current, relation_cases[i].target_role,
+                             relation_cases[i].target_flags) != relation_cases[i].valid) {
+      fprintf(stderr, "NBAX relation: role=%u index=%d current=%u target=%u flags=0x%X expected valid=%d\n",
+              (unsigned)relation_cases[i].role, (int)relation_cases[i].index,
+              (unsigned)relation_cases[i].current, (unsigned)relation_cases[i].target_role,
+              (unsigned)relation_cases[i].target_flags, relation_cases[i].valid);
       return 0;
     }
   }
@@ -227,8 +290,9 @@ def main() -> int:
         ("NB_DISPATCH_LEDGER_VERSION", "dispatch_ledger_version"),
         ("NB_AX_VERSION", "nbax_version"),
         ("NB_WIRE_ABI_VERSION", "wire_abi_version"),
-        # NBAX v2 is negotiated separately from the v1 baseline handshake.
+        # NBAX v2 and later are negotiated separately from the v1 baseline handshake.
         ("NB_AX_VERSION_V2", "nbax_version_v2"),
+        ("NB_AX_VERSION_V3", "nbax_version_v3"),
         ("NB_AX_HEADER_BYTES", "nbax_header_bytes"),
         ("NB_AX_RECORD_BYTES", "nbax_record_bytes"),
         ("NB_AX_ROLE_MAX_V1", "ax_role_max_v1"),
@@ -237,14 +301,27 @@ def main() -> int:
         ("NB_AX_ROLE_RADIO_BUTTON", "ax_role_radio_button"),
         ("NB_AX_ROLE_SWITCH", "ax_role_switch"),
         ("NB_AX_ROLE_MAX_V2", "ax_role_max_v2"),
+        ("NB_AX_ROLE_TAB_LIST", "ax_role_tab_list"),
+        ("NB_AX_ROLE_TAB", "ax_role_tab"),
+        ("NB_AX_ROLE_TAB_PANEL", "ax_role_tab_panel"),
+        ("NB_AX_ROLE_COMBO_BOX", "ax_role_combo_box"),
+        ("NB_AX_ROLE_LIST_BOX", "ax_role_list_box"),
+        ("NB_AX_ROLE_LIST_OPTION", "ax_role_list_option"),
+        ("NB_AX_ROLE_MAX_V3", "ax_role_max_v3"),
         ("NB_AX_NODE_MASK_V1", "ax_node_mask_v1"),
         ("NB_AX_NODE_MASK_V2", "ax_node_mask_v2"),
+        ("NB_AX_NODE_MASK_V3", "ax_node_mask_v3"),
         ("NB_AX_NODE_FLAG_ENABLED", "ax_node_flag_enabled"),
         ("NB_AX_NODE_FLAG_FOCUSED", "ax_node_flag_focused"),
         ("NB_AX_NODE_FLAG_PRESS", "ax_node_flag_press"),
         ("NB_AX_NODE_FLAG_SETTABLE", "ax_node_flag_settable"),
         ("NB_AX_NODE_FLAG_CHECKED", "ax_node_flag_checked"),
+        ("NB_AX_NODE_FLAG_SELECTED", "ax_node_flag_selected"),
+        ("NB_AX_NODE_FLAG_EXPANDED", "ax_node_flag_expanded"),
         ("NB_AX_NODE_FLAG_FOCUSABLE", "ax_node_flag_focusable"),
+        ("NB_AX_ACTION_EXPAND", "ax_action_expand"),
+        ("NB_AX_ACTION_COLLAPSE", "ax_action_collapse"),
+        ("NB_AX_NODE_FLAG_ACTIVE", "ax_node_flag_active"),
         # Modifiers
         ("NB_MOD_SHIFT", "mod_shift"),
         ("NB_MOD_CTRL", "mod_ctrl"),
@@ -298,6 +375,7 @@ def main() -> int:
         ("NB_SHELLCAP_SYNC_CLIPBOARD", "shell_cap_sync_clipboard"),
         ("NB_SHELLCAP_RELIABLE_AX_DETECTION", "shell_cap_reliable_ax_detection"),
         ("NB_SHELLCAP_NBAX_V2", "shell_cap_nbax_v2"),
+        ("NB_SHELLCAP_NBAX_V3", "shell_cap_nbax_v3"),
     ]
 
     mismatches: list[str] = []

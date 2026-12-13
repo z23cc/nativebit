@@ -4,9 +4,20 @@ import { join } from "node:path";
 import { chromium, webkit } from "playwright";
 
 const url = process.argv[2];
-assert(url, "usage: node bench/web/verify_gallery.mjs <url>");
+assert(url, "usage: node bench/web/verify_gallery.mjs <url> [--expect-rejection]");
+const expectRejection = process.argv[3] === "--expect-rejection";
 const screenshots = process.env.GALLERY_SCREENSHOTS;
 if (screenshots) await mkdir(screenshots, { recursive: true });
+
+async function verifyRejection(page) {
+  assert((await page.goto(url))?.ok(), "Gallery page did not load");
+  const failure = page.locator("#failure");
+  await failure.waitFor({ state: "visible" });
+  assert.equal(await failure.textContent(),
+    "NativeBit failed to start. NBAX v3 roles used without nbax_v3 opt-in");
+  assert.equal(await page.evaluate(() => Object.hasOwn(window, "__nbWebHost")), false);
+  assert.equal(await page.locator("#mirror").evaluate(node => node.childNodes.length), 0);
+}
 
 async function pointerClick(page, target) {
   const box = await target.boundingBox();
@@ -52,7 +63,7 @@ async function verifyNarrowKeyboard(page, height) {
 
   await current("Iris").waitFor({ state: "attached" });
   await page.locator("#app").focus();
-  // Tab through Theme, Choices, Add one and Display name to Sort. Opening the menu
+  // Tab through Theme, Sections, Add one and Display name to Sort. Opening the menu
   // proves Sort received focus; Escape restores it before the next Tab.
   for (let tab = 0; tab < 5; tab++) {
     await press("Tab");
@@ -82,11 +93,37 @@ async function verifyNarrowKeyboard(page, height) {
   await current("Slate").waitFor({ state: "attached" });
 }
 
+async function assertAriaReference(source, attribute, target) {
+  const id = await target.getAttribute("id");
+  assert(id, `${target} must have an id for ${attribute}`);
+  assert.equal(await source.getAttribute(attribute), id, String(source));
+}
+
+async function assertTabPanel(mirror, selected) {
+  const tabs = mirror.getByRole("tablist", { name: "Sections", exact: true });
+  const labels = ["Basics", "Choices", "History", "Schedule"];
+  assert.deepEqual(await tabs.locator(":scope > [role=tab]").evaluateAll(nodes =>
+    nodes.map(node => node.getAttribute("aria-label"))), labels);
+  assert.equal(await mirror.getByRole("tabpanel").count(), 1);
+  const panel = mirror.getByRole("tabpanel", { name: selected, exact: true });
+  for (const name of labels) {
+    const tab = tabs.getByRole("tab", { name, exact: true });
+    assert.equal(await tab.getAttribute("aria-selected"), String(name === selected));
+    assert.equal(await tab.getAttribute("aria-disabled"), String(name === "History"));
+    if (name === selected) {
+      await assertAriaReference(tab, "aria-controls", panel);
+      await assertAriaReference(panel, "aria-labelledby", tab);
+    } else {
+      assert.equal(await tab.getAttribute("aria-controls"), null);
+    }
+  }
+}
+
 async function verifyChoices(page, shot) {
   const mirror = page.locator("#mirror");
   const role = (kind, name) => mirror.getByRole(kind, { name, exact: true });
-  const choices = role("button", "Choices");
-  const basics = role("button", "Basics");
+  const choices = role("tab", "Choices");
+  const basics = role("tab", "Basics");
   const master = role("switch", "Enable alerts");
   const sound = role("switch", "Sound");
   const email = role("checkbox", "Email alerts");
@@ -126,17 +163,20 @@ async function verifyChoices(page, shot) {
     await selected(radio);
   };
 
-  // The preceding narrow replay ends on the list. Tab wraps to Theme, then Choices.
-  const toggleBox = await choices.boundingBox();
-  await press("Tab", "Tab", "Enter");
+  // The preceding narrow replay ends on the list. Tab wraps to Theme, then Sections.
+  const headings = await Promise.all([basics.boundingBox(), choices.boundingBox()]);
+  await press("Tab", "Tab", "ArrowRight");
   await delivery.waitFor({ state: "attached" });
-  const basicsBox = await basics.boundingBox();
-  assert.deepEqual([basicsBox.x, basicsBox.y], [toggleBox.x, toggleBox.y]);
+  await assertTabPanel(mirror, "Choices");
+  for (const [i, tab] of [basics, choices].entries()) {
+    const box = await tab.boundingBox();
+    assert.deepEqual([box.x, box.y], [headings[i].x, headings[i].y]);
+  }
   assert.equal(await delivery.getAttribute("aria-checked"), null);
   assert.deepEqual(await delivery.locator(":scope > [role=radio]").evaluateAll(nodes =>
     nodes.map(node => node.getAttribute("aria-label"))), ["Instant", "Hourly", "Daily"]);
   const { width, height } = page.viewportSize();
-  for (const target of [basics, master, sound, delivery, ...dependents]) {
+  for (const target of [basics, choices, master, sound, delivery, ...dependents]) {
     const b = await target.boundingBox();
     assert(b?.width > 0 && b.height > 0 && b.x >= 0 && b.y >= 0 &&
       b.x + b.width <= width && b.y + b.height <= height, `${width}×${height}: ${target} is clipped`);
@@ -154,8 +194,9 @@ async function verifyChoices(page, shot) {
   await press("Tab", "Space");
   await role("button", "Light theme").waitFor({ state: "attached" });
   assert((await canvasBrightness(page)) < light, "Choices canvas did not darken");
-  await press("Tab", "Space");
+  await press("Tab", "ArrowLeft");
   await delivery.waitFor({ state: "detached" });
+  await assertTabPanel(mirror, "Basics");
   await mirror.locator('[aria-label="Current: Slate"]').waitFor({ state: "attached" });
   await pointerClick(page, choices);
   await assertSettled(page);
@@ -191,6 +232,7 @@ async function verifyChoices(page, shot) {
   await checked(email, false);
   await pointerClick(page, basics);
   await delivery.waitFor({ state: "detached" });
+  await assertTabPanel(mirror, "Basics");
   await pointerClick(page, choices);
   await assertSettled(page);
   await checkDependents(false, false, true, 0);
@@ -222,6 +264,182 @@ async function verifyChoices(page, shot) {
   await shot("choices-wide");
 }
 
+async function verifySchedule(page, shot) {
+  const mirror = page.locator("#mirror");
+  const role = (kind, name) => mirror.getByRole(kind, { name, exact: true });
+  const schedule = role("tab", "Schedule");
+  const combo = role("combobox", "Time zone");
+  const language = role("combobox", "Language");
+  const list = mirror.getByRole("listbox");
+  const option = name => list.getByRole("option", { name, exact: true });
+  const labels = ["London", "Paris", "Tokyo", "Sydney"];
+  const actions = () => page.evaluate(() => window.__nbWebHost.axActionCount);
+  const press = async (...keys) => {
+    for (const key of keys) {
+      await page.keyboard.press(key);
+      await assertSettled(page);
+    }
+  };
+  const axClicks = async (target, times, accepted = times) => {
+    const before = await actions();
+    await target.evaluate((node, times) => {
+      // The mirror sees the same snapshot for both clicks in one task.
+      for (let i = 0; i < times; i++) node.click();
+    }, times);
+    await assertSettled(page);
+    assert.equal(await actions(), before + accepted, String(target));
+  };
+  const checkCombo = async (value, active) => {
+    assert.equal(await combo.textContent(), value);
+    assert.equal(await combo.getAttribute("aria-expanded"), String(Boolean(active)));
+    assert.equal(await list.count(), Number(Boolean(active)));
+    if (!active) {
+      assert.equal(await combo.getAttribute("aria-controls"), null);
+      assert.equal(await combo.getAttribute("aria-activedescendant"), null);
+      return;
+    }
+    await assertAriaReference(combo, "aria-controls", list);
+    await assertAriaReference(combo, "aria-activedescendant", option(active));
+    assert.deepEqual(await list.locator(":scope > [role=option]").evaluateAll(nodes =>
+      nodes.map(node => node.getAttribute("aria-label"))), labels);
+    for (const name of labels) {
+      const item = option(name);
+      assert.equal(await item.getAttribute("aria-selected"), String(name === value));
+      assert.equal(await item.getAttribute("aria-disabled"), String(name === "Paris"));
+    }
+  };
+
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector("#app");
+    return canvas.width === 390 * devicePixelRatio && canvas.height === 600 * devicePixelRatio;
+  });
+  await assertSettled(page);
+  await axClicks(role("tab", "History"), 1, 0);
+  await assertTabPanel(mirror, "Choices");
+  await pointerClick(page, schedule);
+  await assertSettled(page);
+  await assertTabPanel(mirror, "Schedule");
+  await checkCombo("London");
+  assert.equal(await combo.getAttribute("contenteditable"), null);
+  assert.equal(await language.textContent(), "English");
+  assert.equal(await language.getAttribute("aria-disabled"), "true");
+  assert.equal(await language.getAttribute("aria-expanded"), "false");
+  await axClicks(language, 1, 0);
+  await pointerClick(page, language);
+  await assertSettled(page);
+  await checkCombo("London");
+  await shot("schedule-light");
+
+  await pointerClick(page, schedule);
+  await assertSettled(page);
+  await press("Tab", "Space");
+  await checkCombo("London", "London");
+  await press("ArrowDown");
+  await checkCombo("London", "Tokyo");
+  await axClicks(option("Paris"), 1, 0);
+  await checkCombo("London", "Tokyo");
+  await press("Escape");
+  await checkCombo("London");
+  await press("Enter", "ArrowDown", "ArrowUp");
+  await checkCombo("London", "London");
+  await press("ArrowDown", "Enter");
+  await checkCombo("Tokyo");
+  await press("Enter", "ArrowDown", "Tab");
+  await checkCombo("Tokyo");
+  await press("Space");
+  await role("button", "Light theme").waitFor({ state: "attached" });
+  await shot("schedule-dark");
+
+  await axClicks(combo, 2);
+  await checkCombo("Tokyo", "Tokyo");
+  for (const target of [combo, language, ...labels.map(option)]) {
+    const b = await target.boundingBox();
+    assert(b?.width > 0 && b.height > 0 && b.x >= 0 && b.y >= 0 &&
+      b.x + b.width <= 390 && b.y + b.height <= 600, `390×600: ${target} is clipped`);
+  }
+  await shot("schedule-open");
+  await axClicks(combo, 2);
+  await checkCombo("Tokyo");
+  await axClicks(combo, 1);
+  await checkCombo("Tokyo", "Tokyo");
+  await axClicks(option("Sydney"), 1);
+  await checkCombo("Sydney");
+
+  await pointerClick(page, combo);
+  await assertSettled(page);
+  await checkCombo("Sydney", "Sydney");
+  await pointerClick(page, option("Tokyo"));
+  await assertSettled(page);
+  await checkCombo("Tokyo");
+  await pointerClick(page, combo);
+  await assertSettled(page);
+  await press("ArrowDown");
+  await checkCombo("Tokyo", "Sydney");
+  await page.mouse.click(1, 1);
+  await assertSettled(page);
+  await checkCombo("Tokyo");
+
+  await axClicks(role("tab", "Choices"), 1);
+  await assertTabPanel(mirror, "Choices");
+  await combo.waitFor({ state: "detached" });
+  await axClicks(schedule, 1);
+  await assertTabPanel(mirror, "Schedule");
+  await checkCombo("Tokyo");
+  await page.setViewportSize({ width: 960, height: 720 });
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector("#app");
+    return canvas.width === 960 * devicePixelRatio && canvas.height === 720 * devicePixelRatio;
+  });
+  await assertSettled(page);
+  await shot("schedule-wide");
+
+  const rejected = await page.evaluate(() => {
+    const host = window.__nbWebHost;
+    const result = host.exports.nb_wb_init(800, 600, 1, 2, 2048);
+    return { result, sameHandle: window.__nbWebHost === host };
+  });
+  assert.deepEqual(rejected, { result: 4, sameHandle: true });
+  await checkCombo("Tokyo");
+  await axClicks(combo, 1);
+  await checkCombo("Tokyo", "Tokyo");
+  await axClicks(option("Sydney"), 1);
+  await checkCombo("Sydney");
+
+  const checkFocusedCombo = async (value, active) => {
+    assert.equal(await combo.evaluate(node => node.ownerDocument.activeElement === node), true);
+    await checkCombo(value, active);
+  };
+  await combo.focus();
+  await assertSettled(page);
+  await checkFocusedCombo("Sydney");
+  await press("ArrowDown");
+  await checkFocusedCombo("Sydney", "Sydney");
+  await press("ArrowUp");
+  await checkFocusedCombo("Sydney", "Tokyo");
+  await press("Enter");
+  await checkFocusedCombo("Tokyo");
+  await press("ArrowDown");
+  await checkFocusedCombo("Tokyo", "Tokyo");
+  await press("Home");
+  await checkFocusedCombo("Tokyo", "London");
+  await press("Space");
+  await checkFocusedCombo("London");
+
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.waitForFunction(() => document.querySelector("#app").width === 320 * devicePixelRatio);
+  await assertSettled(page);
+  await pointerClick(page, combo);
+  await assertSettled(page);
+  await checkCombo("London", "London");
+  for (const target of [schedule, combo, language, ...labels.map(option)]) {
+    const b = await target.boundingBox();
+    assert(b?.width > 0 && b.height > 0 && b.x >= 0 && b.y >= 0 &&
+      b.x + b.width <= 320 && b.y + b.height <= 480, `320×480: ${target} is clipped`);
+  }
+  await shot("schedule-small");
+}
+
 async function verify(page, engine) {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -250,7 +468,8 @@ async function verify(page, engine) {
   const shot = mode => screenshots && page.screenshot({ path: join(screenshots, `${engine}-${mode}.png`) });
 
   await button("Dark theme").waitFor({ state: "attached" });
-  assert.equal(await page.evaluate(() => window.__nbWebHost.exports.nb_wb_protocol_version(4)), 2);
+  assert.equal(await page.evaluate(() => window.__nbWebHost.exports.nb_wb_protocol_version(4)), 3);
+  await assertTabPanel(mirror, "Basics");
   await count(0);
   await current("Iris");
   assert.equal(await reset.getAttribute("aria-disabled"), "true");
@@ -357,8 +576,12 @@ async function verify(page, engine) {
   await current("Iris");
   await shot("narrow");
 
-  for (const height of [844, 600]) await verifyNarrowKeyboard(page, height);
+  for (const height of [844, 480, 600]) {
+    await verifyNarrowKeyboard(page, height);
+    if (height === 480) await shot("short");
+  }
   await verifyChoices(page, shot);
+  await verifySchedule(page, shot);
   assert.deepEqual(errors, []);
 }
 
@@ -367,6 +590,11 @@ for (const engine of [webkit, chromium]) {
   try {
     const page = await browser.newPage({ viewport: { width: 960, height: 720 } });
     page.setDefaultTimeout(12000);
+    if (expectRejection) {
+      await verifyRejection(page);
+      console.log("WEB_GALLERY_REJECTION_PASS", engine.name());
+      continue;
+    }
     await verify(page, engine.name());
     console.log("WEB_GALLERY_PASS", engine.name());
   } finally {

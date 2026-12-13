@@ -102,11 +102,16 @@ export function decodeExt(bytes) {
   return { id:u(8), caps, epoch:u(16), entries };
 }
 
-// FOCUSABLE (0x200) is independent of PRESS and valid only on enabled v2 roles.
+const flagRoles = { 0x40: [11, 13, 14], 0x80: [16, 20], 0x100: [18], 0x400: [20] };
+const focusableRoles = [11, 12, 13, 14, 16, 18];
+// Roles 17 and 19 carry a relation in row_index: the selected Tab and the expanded ComboBox.
+const relationTarget = { 17: [16, 0x80], 19: [18, 0x100] };
+
+// FOCUSABLE (0x200) is independent of PRESS and valid only on enabled v2/v3 control roles.
 export function decodeAx(bytes, version = 1) {
-  check(version === 1 || version === 2, "unsupported NBAX version", 4);
+  check(version >= 1 && version <= 3, "unsupported NBAX version", 4);
   const { u, i, f, short } = reader(bytes, 0x5841424e, 32, version);
-  const maxRole = version === 2 ? 14 : 10, flagMask = version === 2 ? 0x27f : 0x3f;
+  const maxRole = [10, 14, 20][version - 1], flagMask = [0x3f, 0x27f, 0x7ff][version - 1];
   const count = u(16), pool = u(20), revFlags = u(28), rev = revFlags & 0x3fffffff;
   check(short(6) === 32 && count <= 174761 && bytes.length <= 16777216 && rev > 0 &&
     pool === 32 + 72 * count && u(24) === bytes.length && pool <= bytes.length &&
@@ -125,9 +130,16 @@ export function decodeAx(bytes, version = 1) {
     ids.add(key);
     const [x,y,w,h] = words(f, at+16, 4), flags = u(at+56), mode = (flags >> 4) & 3;
     check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && !(flags & ~flagMask) &&
-      (!(flags & 0x200) || (role > 10 && (flags & 1))) &&
-      (!(flags & 64) || role === 11 || role === 13 || role === 14) &&
+      (!(flags & 0x200) || (focusableRoles.includes(role) && (flags & 1))) &&
+      Object.entries(flagRoles).every(([bit, allowed]) => !(flags & bit) || allowed.includes(role)) &&
+      (!(flags & 0x400) || (flags & 1)) &&
       Boolean(flags & 2) === (focused === n), "invalid NBAX geometry or flags");
+    const target = relationTarget[role], rowIndex = i(at+60);
+    if (target) {
+      const related = nodes[rowIndex];
+      check(rowIndex === -1 || (rowIndex >= 0 && rowIndex < n &&
+        related.role === target[0] && (related.flags & target[1])), "invalid NBAX relation");
+    }
     const labelCU = u(at+36), totalCU = u(at+68), valueCU = u(at+44), valueOff = u(at+40);
     const selStart = i(at+48), selLen = i(at+52);
     check(labelCU <= 256 && selStart >= 0 && selLen >= 0 && selStart + selLen <= totalCU, "invalid NBAX selection");
@@ -135,7 +147,7 @@ export function decodeAx(bytes, version = 1) {
     else check(!valueCU && !valueOff && (mode === 0) === (totalCU === 0), "invalid external value");
     nodes.push({ lo,hi,parent,role,x,y,w,h,label:string(u(at+32), labelCU),
       value:mode === 1 ? string(valueOff,valueCU) : "", mode, flags, selStart,selLen,
-      rowIndex:i(at+60),rowCount:i(at+64),totalCU });
+      rowIndex:target ? -1 : rowIndex, relation:target ? rowIndex : -1, rowCount:i(at+64),totalCU });
   }
   return { id:u(8), version, rev, revFlags, focused, nodes };
 }

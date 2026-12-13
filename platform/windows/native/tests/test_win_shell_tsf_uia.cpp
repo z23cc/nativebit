@@ -585,7 +585,7 @@ void test_uia_v2(int64_t app) {
   bad.flags = press | focusable;
   CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
   CHECK(publish(w, build_ax(1, -1, {button}, 0)) == 0);
-  CHECK(publish(w, build_ax(1, -1, {button}, 4)) == 0);
+  CHECK(publish(w, build_ax(1, -1, {button}, UINT16_MAX)) == 0);
 
   CHECK(publish(w, build_ax(1, -1, {button})) == 1);
   auto *root = nb_win_uia_test_root(ctx(w));

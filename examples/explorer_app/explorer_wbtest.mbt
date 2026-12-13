@@ -61,6 +61,7 @@ test "import accepts 120000 lines and rejects an oversized file atomically" {
   let boundary = "line\n".repeat(119_999) + "last"
   let accepted = update(original, begin_import(1, 1))
   let accepted = update(accepted, import_file(1, "limit.log", boundary))
+  let accepted = drain_p64_import(accepted)
   assert_eq(accepted.rows.length(), 120_000)
   assert_eq(source(accepted, accepted.rows[119_999]), "last")
   let rejected = update(accepted, begin_import(2, 2))
@@ -69,6 +70,7 @@ test "import accepts 120000 lines and rejects an oversized file atomically" {
     rejected,
     import_file(2, "oversize.log", boundary + "\n"),
   )
+  let rejected = drain_p64_import(rejected)
   assert_true(rejected.batch is None)
   assert_eq(rejected.notice, "Too many lines")
   assert_eq(rejected.docs.map(doc => doc.name), ["limit.log"])

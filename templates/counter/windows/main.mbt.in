@@ -7,7 +7,7 @@ fn fail(msg : String) -> Unit {
 
 ///|
 fn main {
-  let app = @app.@@NB_APP@@()
+  let app = @app.@@NB_APP@@(@@NB_DESKTOP_APP_ARGS@@)
   let args = @env.args()
   if args.contains("--probe") {
     probe(app)

@@ -17,7 +17,7 @@ pub fn nb_wb_init(
   shell_caps : Int32,
 ) -> Int32 {
   driver.init(dpr, primary_mod, shell_caps, scale => {
-    @@NB_WEB_FACTORY@@(@app.@@NB_APP@@(), @@NB_WEB_INITIAL@@, vw, vh, scale@@NB_COMMANDS@@)
+    @@NB_WEB_FACTORY@@(@app.@@NB_APP@@(@@NB_WEB_APP_ARGS@@), @@NB_WEB_INITIAL@@, vw, vh, scale@@NB_COMMANDS@@)
   })
 }
 

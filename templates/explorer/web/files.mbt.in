@@ -1,4 +1,7 @@
 ///|
+fn explorer_now_ms() -> Double = "host" "monotonic_ms"
+
+///|
 /// Explorer messages arrive from browser callbacks between steps. Returns 1 once
 /// queued and 0 without a session. The caller wakes the frame loop.
 fn explorer_dispatch(msg : @app.Msg) -> Int32 {

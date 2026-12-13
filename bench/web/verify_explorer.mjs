@@ -13,6 +13,11 @@ const deviceScaleFactor = 2;
 const longLine = "zeta needle 完整行 🚀 " + "segment / ".repeat(60) + "end-of-record";
 const otherMatch = "alpha needle 搜索结果";
 const droppedLine = "drop-only payload 读取成功 🧪";
+const batchLineCount = 120000;
+const batchFiles = [
+  { name: "batch-a.log", first: "batch-A0", body: "batch-A1" },
+  { name: "batch-b.log", first: "batch-B0", body: "batch-B1" },
+];
 
 async function canvasPoint(page, target, fraction = 0.5) {
   const box = await target.boundingBox();
@@ -60,7 +65,7 @@ async function dropFile(target, path) {
   }, { name: basename(path), bytes: [...await readFile(path)] });
 }
 
-async function verify(page, engine, pickerPaths, droppedPath) {
+async function verify(page, engine, pickerPaths, droppedPath, batchPaths) {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
@@ -105,6 +110,14 @@ async function verify(page, engine, pickerPaths, droppedPath) {
     await page.mouse.click(x, y);
     await settled();
   };
+  const openPicker = async paths => {
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByRole("button", { name: "Open files", exact: true }).click(),
+    ]);
+    assert(chooser.isMultiple(), "Explorer picker must accept multiple files");
+    await chooser.setFiles(paths);
+  };
   const shot = async (name, viewport = wide) => {
     if (!screenshots) return;
     await settled();
@@ -142,65 +155,103 @@ async function verify(page, engine, pickerPaths, droppedPath) {
   await waitText("100000 lines");
   await attached(button("Line"));
   await attached(button("Text"));
+  const firstSampleRow = rowAt(1, /session\.log · 1 · INFO\s+Connected to the local workspace/u);
+  await attached(firstSampleRow);
   await detached(button("Next file"));
   await shot("initial");
 
-  const runSampleSearch = (cancelAfter = null) => button("Search").evaluate(async (start, cancelAfter) => {
+  const runSampleJob = (start, kind, cancel = false) => start.evaluate(async (start, { kind, cancel }) => {
     const mirror = start.closest("#mirror");
     const host = window.__nbWebHost;
-    const before = host.rafCount;
+    const firstRow = '[role="option"][aria-posinset="1"][aria-setsize="100000"]';
+    const committedFirst = mirror.querySelector(firstRow)?.getAttribute("aria-label");
+    if (!committedFirst) throw new Error(`Explorer had no committed File table before ${kind}`);
+    const activeLabel = kind === "search" ? "Searching" : "Sorting";
+    const cancelSelector = `[role="button"][aria-label="Cancel ${kind}"][aria-disabled="false"]`;
     const deadline = performance.now() + 10000;
+    let seen = false;
+    let lastPercent = -1;
     start.click();
-    // Observe and press Cancel in the same rAF callback, without a Playwright round trip.
+    // Press Cancel in the first frame that offers it, within this browser evaluation.
     while (performance.now() < deadline) {
       await new Promise(resolve => requestAnimationFrame(resolve));
-      const frames = host.rafCount - before;
-      const cancel = mirror.querySelector('[role="button"][aria-label="Cancel search"]');
-      if (!cancel) {
-        if (cancelAfter !== null) throw new Error(`Cancel search disappeared after ${frames} frames`);
-        return frames;
+      const cancelButton = mirror.querySelector(cancelSelector);
+      if (!cancelButton) {
+        if (!seen && host.pendingFrame) continue;
+        if (!seen) throw new Error(`Explorer never showed Cancel ${kind}`);
+        return;
       }
-      if (!mirror.querySelector('[aria-label^="Searching"]')) {
-        throw new Error("Explorer did not show the Searching status");
+      seen = true;
+      if (!mirror.querySelector(`[aria-label^="${activeLabel}"]`)) {
+        throw new Error(`Explorer did not show the ${activeLabel} status`);
       }
-      if (!mirror.querySelector('[role="tab"][aria-label="File"][aria-selected="true"]')) {
-        throw new Error("Explorer left File while search was in progress");
+      if (kind === "search") {
+        const progress = mirror.querySelector('[aria-label^="Searching: "]')?.getAttribute("aria-label");
+        const match = /^Searching: (\d+)%$/.exec(progress ?? "");
+        const percent = match ? Number(match[1]) : -1;
+        if (percent < 0 || percent > 100 || percent < lastPercent) {
+          throw new Error(`Invalid search progress: ${progress}`);
+        }
+        lastPercent = percent;
       }
-      if (cancelAfter !== null && frames >= cancelAfter) {
-        cancel.click();
-        return frames;
+      if (!mirror.querySelector('[role="tab"][aria-label="File"][aria-selected="true"]') ||
+          mirror.querySelector(firstRow)?.getAttribute("aria-label") !== committedFirst) {
+        throw new Error(`Explorer replaced the committed File table during ${kind}`);
       }
-      if (!host.pendingFrame) throw new Error("Explorer stopped scheduling frames during search");
+      if (!host.pendingFrame) throw new Error(`Explorer stopped scheduling frames during ${kind}`);
+      if (cancel) {
+        cancelButton.click();
+        return;
+      }
     }
-    throw new Error("Explorer sample search did not finish within 10 seconds");
-  }, cancelAfter);
+    throw new Error(`Explorer sample ${kind} did not finish within 10 seconds`);
+  }, { kind, cancel });
 
   await click(field);
   await page.keyboard.insertText("retry scheduled");
   await settled();
-  await runSampleSearch(12);
+  await runSampleJob(button("Search"), "search", true);
   await waitText("Search cancelled");
   await settled();
   await checkSelectedTab("File");
   await waitText("100000 lines");
+  await attached(firstSampleRow);
   await detached(button("Cancel search"));
 
-  const searchFrames = await runSampleSearch();
-  assert(searchFrames >= 25, `Explorer scanned the sample in ${searchFrames} frames, expected at least 25`);
+  await runSampleJob(button("Search"), "search");
   await checkSelectedTab("Matches");
   await waitText("16666 matches");
-  await attached(rowAt(1, /session\.log · 5 · ERROR\s+Sync timed out · retry scheduled/u));
+  const firstMatch = /session\.log · 5 · ERROR\s+Sync timed out · retry scheduled/u;
+  const secondMatch = /session\.log · 11 · ERROR\s+Sync timed out · retry scheduled/u;
+  await attached(rowAt(1, firstMatch));
+  await attached(rowAt(2, secondMatch));
+  assert.equal(await rowAt(1, firstMatch).getAttribute("aria-setsize"), "16666");
   await click(button("Clear"));
   await checkSelectedTab("File");
   await waitText("100000 lines");
   assert.equal(await field.textContent(), "");
 
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    page.getByRole("button", { name: "Open files", exact: true }).click(),
-  ]);
-  assert(chooser.isMultiple(), "Explorer picker must accept multiple files");
-  await chooser.setFiles(pickerPaths);
+  // Sorting reveals the selected row, so select the first ascending result before sorting.
+  await click(rowAt(5, firstMatch));
+  await runSampleJob(button("Text"), "sort", true);
+  await waitText("Sort cancelled");
+  await settled();
+  await checkSelectedTab("File");
+  await waitText("100000 lines");
+  await attached(firstSampleRow);
+  await attached(button("Text"));
+  await detached(button("Cancel sort"));
+
+  await runSampleJob(button("Text"), "sort");
+  await checkSelectedTab("File");
+  await attached(button("Text, sorted ascending"));
+  await attached(rowAt(1, firstMatch));
+  await attached(rowAt(2, secondMatch));
+  assert.equal(await rowAt(1, firstMatch).getAttribute("aria-setsize"), "100000");
+  await detached(button("Cancel sort"));
+  await settled();
+
+  await openPicker(pickerPaths);
   await attached(treeItem("zeta.log"));
   await attached(treeItem("alpha.txt"));
   await detached(treeItem("session.log"));
@@ -318,9 +369,9 @@ async function verify(page, engine, pickerPaths, droppedPath) {
     };
   });
   await page.locator("#files").setInputFiles(pickerPaths);
-  const cancel = page.getByRole("button", { name: "Cancel import" });
-  await cancel.click();
-  await cancel.waitFor({ state: "hidden" });
+  const pickerCancel = page.locator("#cancel-import");
+  await pickerCancel.click();
+  await pickerCancel.waitFor({ state: "hidden" });
   await waitText("Import cancelled.");
   assert.equal(await page.evaluate(() => window.__explorerAborted), "zeta.log");
   await attached(droppedRow);
@@ -353,6 +404,60 @@ async function verify(page, engine, pickerPaths, droppedPath) {
   await page.evaluate(() => window.__explorerClipboard.finish());
   await settled();
   assert.deepEqual(await writes(), [longLine, droppedLine]);
+
+  // The direct Wasm import used ticket 4. Reload to start the picker and app at the same ticket.
+  assert((await page.reload())?.ok(), "Explorer page did not reload for the large import");
+  await checkSelectedTab("File");
+  await attached(firstSampleRow);
+  await settled();
+
+  const appCancel = button("Cancel import");
+  await mirror.evaluate(node => {
+    // Observe the first cancellable snapshot even if the picker call is still returning.
+    const observer = new MutationObserver(() => {
+      const cancel = node.querySelector('[role="button"][aria-label="Cancel import"][aria-disabled="false"]');
+      if (!cancel) return;
+      observer.disconnect();
+      const opening = Boolean(node.querySelector('[aria-label^="Opening files"]'));
+      const readsFinished = document.querySelector("#cancel-import").hidden;
+      cancel.click();
+      window.__explorerBatchCancel = { opening, readsFinished };
+    });
+    observer.observe(node, { subtree: true, childList: true, attributes: true });
+  });
+  await openPicker(batchPaths);
+  const phase = await page.waitForFunction(() => window.__explorerBatchCancel);
+  assert.deepEqual(await phase.jsonValue(), { opening: true, readsFinished: true },
+    "Explorer must offer app cancellation during splitting after picker reads finish");
+  await waitText("Import cancelled.");
+  await detached(appCancel);
+  await settled();
+  await checkSelectedTab("File");
+  await waitText("100000 lines");
+  for (const name of ["session.log", "build.log", "notes.txt"]) await attached(treeItem(name));
+  await attached(firstSampleRow);
+  for (const { name } of batchFiles) await detached(treeItem(name));
+
+  await openPicker(batchPaths);
+  await checkSelectedTab("File");
+  for (const { name } of batchFiles) await attached(treeItem(name));
+  await detached(treeItem("session.log"));
+  await detached(appCancel);
+  await detached(mirror.locator('[aria-label^="Opening files"]'));
+  await pickerCancel.waitFor({ state: "hidden" });
+  await settled();
+  const checkBatchFile = async ({ name, first, body }) => {
+    await attached(treeItem(name).and(mirror.locator('[aria-selected="true"]')));
+    await waitText(`${batchLineCount} lines`);
+    const firstRow = rowAt(1, `${name} · 1 · ${first}`);
+    await attached(firstRow);
+    await attached(rowAt(2, `${name} · 2 · ${body}`));
+    assert.equal(await firstRow.getAttribute("aria-setsize"), String(batchLineCount));
+  };
+  await checkBatchFile(batchFiles[0]);
+  await click(treeItem(batchFiles[1].name));
+  await checkBatchFile(batchFiles[1]);
+
   assert.deepEqual(errors, []);
   console.log("WEB_EXPLORER_PASS", engine, "1060x720 → 390x600 → 1060x720", `DPR ${deviceScaleFactor}`);
 }
@@ -362,10 +467,13 @@ const fixtures = await mkdtemp(join(tmpdir(), "nativebit-explorer-"));
 try {
   const pickerPaths = [join(fixtures, "zeta.log"), join(fixtures, "alpha.txt")];
   const droppedPath = join(fixtures, "drop.txt");
+  const batchPaths = batchFiles.map(({ name }) => join(fixtures, name));
   await Promise.all([
     writeFile(pickerPaths[0], `picker-only control\r\n${longLine}`),
     writeFile(pickerPaths[1], otherMatch),
     writeFile(droppedPath, droppedLine),
+    ...batchFiles.map(({ first, body }, index) =>
+      writeFile(batchPaths[index], first + `\n${body}`.repeat(batchLineCount - 1))),
   ]);
 
   for (const engine of [chromium, webkit]) {
@@ -373,7 +481,7 @@ try {
     try {
       const page = await browser.newPage({ viewport: wide, deviceScaleFactor });
       page.setDefaultTimeout(12000);
-      await verify(page, engine.name(), pickerPaths, droppedPath);
+      await verify(page, engine.name(), pickerPaths, droppedPath, batchPaths);
     } catch (error) {
       console.error("WEB_EXPLORER_FAIL", engine.name());
       throw error;

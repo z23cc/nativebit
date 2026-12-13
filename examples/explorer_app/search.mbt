@@ -15,16 +15,6 @@ priv struct SearchJob {
 }
 
 ///|
-/// Pure demand query. No work or result is enqueued across a state change.
-pub fn frame_task(s : State) -> Msg? {
-  if s.search is Some(_) {
-    Some(AdvanceSearch)
-  } else {
-    None
-  }
-}
-
-///|
 fn start_search(s : State, query : String) -> State {
   guard s.batch is None else { return s }
   if query.is_empty() {
@@ -58,6 +48,7 @@ fn start_search(s : State, query : String) -> State {
   {
     ..s,
     search: Some(job),
+    sort: None,
     notice: "",
     copy_status: s.copy_status.clear_result(),
     menu: @base.MenuModel::closed(),

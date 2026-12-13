@@ -1,6 +1,6 @@
 ///|
 fn main {
-  let app = @app.@@NB_APP@@()
+  let app = @app.@@NB_APP@@(@@NB_DESKTOP_APP_ARGS@@)
   if @env.args().contains("--probe") {
     probe(app)
   } else {

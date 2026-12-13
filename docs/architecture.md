@@ -130,7 +130,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 3](phase3-spec.md) · 已完成 | 多窗口、编辑器、可变行高、外部表面、无障碍和 [Electron 同机对照](phase3-benchmark-report.md) |
 | [Phase 4](phase4-spec.md) · 进行中 | 共享工作台和平台接口已落地。Windows 与 Web 待人工验收，iOS 待签名真机验证 |
 | [Phase 5](phase5-spec.md) · 预览准备 | Counter、Gallery 和日志查看器已在 macOS 和 Web 实测。[资源与性能记录](phase5-spec.md#53-资源与性能验收)覆盖持续滚动、空闲、开关窗与浏览器重挂。Windows 桌面交互和硬件对照待验。移动端等待[实体设备准入](phase5-spec.md#54-移动端准入决定) |
-| [Phase 6](phase6.md) · 集成验证 | 七个组件、拖动捕获、开发重启和应用打包已接入。Explorer 演示本地只读文件、虚拟表格、[可取消的分帧搜索](phase6.md#63-可取消的分帧搜索)和浏览器偏好。 |
+| [Phase 6](phase6.md) · 集成验证 | 七个组件、拖动捕获、开发重启和应用打包已接入。Explorer 演示本地只读文件、虚拟表格、[可取消的搜索、排序和分行](phase6.md#64-排序和导入也可取消)和浏览器偏好。 |
 
 Phase 5 复用 `@element.App`。[外部计数器](../templates/counter/app/counter.mbt.in)只定义状态、视图与更新逻辑。macOS 和 Windows 通过 [WindowSession](../element/single_window.mbt) 共享事件处理、关闭与重试策略，各自负责窗口、时钟和系统端口。浏览器入口通过 [WebDriver](../platform/web/driver.mbt) 连接同一份应用与 [JS 宿主](../platform/web/js/nb_web_host.mjs)。[构建工具](../scripts/nativebit.py)在消费者的临时工作区链接静态库或生成 Web 站点。
 

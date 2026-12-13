@@ -99,6 +99,8 @@ TEMPLATES = {
         values={
             "MODULE": "outside/explorer",
             "APP": "explorer_app",
+            "DESKTOP_APP_ARGS": "now_ms=() => @host.host_now_ns().to_double() / 1_000_000.0",
+            "WEB_APP_ARGS": "now_ms=explorer_now_ms",
             "STATE": "@app.State",
             "INITIAL": "@desktop.start()",
             "WEB_INITIAL": "@app.initial_state(width=vw, height=vh)",
@@ -146,6 +148,8 @@ def template_files(name: str) -> dict[Path, bytes]:
     starter = TEMPLATES[name]
     values = {
         "RUN": "run",
+        "DESKTOP_APP_ARGS": "",
+        "WEB_APP_ARGS": "",
         "COMMANDS": "",
         "WEB_FACTORY": "@element.Runtime::new",
         "WEB_ELEMENT_IMPORT": '  "z23cc/nativebit/element",\n',

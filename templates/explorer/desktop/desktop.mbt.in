@@ -27,7 +27,7 @@ pub fn start() -> @app.State {
   let args = @env.args()
   match load(args[1:], read_file) {
     Ok([]) => state
-    Ok(files) => @app.with_files(state, files)
+    Ok(files) => @app.with_files(state, files, incremental=true)
     Err(reason) => @app.with_error(state, reason)
   }
 }

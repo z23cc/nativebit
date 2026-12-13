@@ -42,6 +42,8 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 - `host.surface_revision(surface_id: UInt32, surface_gen: UInt32) -> UInt32` (monotonic 32-bit revision; Wasm widens to `UInt64`).
 
 ### 2.3 Frame Submit & Outbound Host Ports
+
+- `host.monotonic_ms() -> Double` is an optional import used by the Explorer entry to budget work within a frame. The host reads `performance.now()` on every call. Other entries do not require this import. Ship the JavaScript host with its matching Wasm.
 - `host.submit_frame_ext(nbfp_u16: String, nbfp_len: Int32, nbex_u16: String, nbex_len: Int32) -> Int32`
   Returns `NB_SUBMIT_*` (`0=Accepted`, `1=Retry`, `2=NeedFull`, `3=NeedReshape`, `4=UnsupportedFeature`, `5=NeedIconRefresh`).
   JS renders NBFP v1 + NBEX v1 on Canvas2D (if `Retry` is returned, JS MUST NOT commit candidate geometry/ARIA/IME bounds).

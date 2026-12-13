@@ -149,6 +149,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     if (hooks.debug) Object.defineProperties(handle, Object.getOwnPropertyDescriptors(hooks.debug));
     const host = {
       ...shaper.imports, ...renderer.imports, ...input.imports,
+      monotonic_ms: () => view.performance.now(),
       publish_ax_snapshot: mirrorHost.publish_ax_snapshot,
       ax_stage_value: mirrorHost.ax_stage_value,
       clipboard_write(text) {

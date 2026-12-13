@@ -5,12 +5,6 @@ priv struct Document {
 }
 
 ///|
-priv struct ImportBatch {
-  count : Int32
-  docs : Array[Document]
-}
-
-///|
 priv enum CopyStatus {
   Idle
   Writing(UInt64)
@@ -49,6 +43,7 @@ pub struct State {
   priv input : @base.TextInputModel
   priv query : String
   priv search : SearchJob?
+  priv sort : SortJob?
   priv table_generation : UInt64
   priv grid : @base.DataGridModel
   priv rows : Array[Int32]
@@ -81,6 +76,10 @@ pub enum Msg {
   Search
   AdvanceSearch
   CancelSearch
+  AdvanceSort
+  CancelSort
+  AdvanceImport
+  CancelImport
   Clear
   Table(@base.DataGridEvent)
   Edge(Bool)
@@ -215,6 +214,7 @@ fn commit_rows(
     page,
     rows,
     search: None,
+    sort: None,
     copy_status: if s.search is Some(_) {
       s.copy_status
     } else {
@@ -266,6 +266,7 @@ pub fn initial_state(width~ : Float = 1100.0, height~ : Float = 740.0) -> State 
       input: @base.TextInputModel::new(),
       query: "",
       search: None,
+      sort: None,
       table_generation: 0x54424C0000000000UL,
       grid: @base.DataGridModel::new(),
       rows: [],
@@ -312,15 +313,30 @@ fn replace_docs(s : State, docs : Array[Document]) -> State {
 }
 
 ///|
-pub fn with_files(s : State, files : Array[(String, String)]) -> State {
+/// Startup callers can queue splitting for the first frames. The synchronous
+/// helper uses the same parser for callers that need a ready state.
+pub fn with_files(
+  s : State,
+  files : Array[(String, String)],
+  incremental~ : Bool = false,
+) -> State {
   if files.is_empty() || files.length() > 8 {
     return with_error(s, "Choose 1 to 8 files")
   }
-  let docs = files.map(f => document(f.0, f.1))
-  if docs.iter().any(d => d.lines.length() >= stride) {
-    return with_error(s, "Too many lines")
+  let mut next = {
+    ..s,
+    batch: Some(import_batch(files.length(), [], files.copy())),
+    search: None,
+    sort: None,
+    notice: "",
   }
-  replace_docs(s, docs)
+  if incremental && files.fold(init=0, (n, f) => n + f.1.length()) >= 16384 {
+    return next
+  }
+  while next.batch is Some(_) {
+    next = advance_import(next)
+  }
+  next
 }
 
 ///|
@@ -377,27 +393,28 @@ fn update(s : State, msg : Msg) -> State {
   match msg {
     Begin(ticket, count) => {
       guard ticket > s.ticket else { return s }
-      let next = { ..s, ticket, batch: None, search: None, notice: "", }
+      let next = {
+        ..s,
+        ticket,
+        batch: None,
+        search: None,
+        sort: None,
+        notice: "",
+      }
       if count < 1 || count > 8 {
         with_error(next, "Choose 1 to 8 files")
       } else {
-        { ..next, batch: Some({ count, docs: [], }), }
+        { ..next, batch: Some(import_batch(count, [], [])), }
       }
     }
-    Loaded(ticket, name, text) => {
-      guard ticket == s.ticket && s.batch is Some(batch) else { return s }
-      let doc = document(name, text)
-      if doc.lines.length() >= stride {
-        return with_error(s, "Too many lines")
-      }
-      let docs = batch.docs.copy()
-      docs.push(doc)
-      if docs.length() == batch.count {
-        replace_docs(s, docs)
+    Loaded(ticket, name, text) => receive_file(s, ticket, name, text)
+    AdvanceImport => advance_import(s)
+    CancelImport =>
+      if s.batch is Some(_) {
+        with_error(s, "Import cancelled.")
       } else {
-        { ..s, batch: Some({ ..batch, docs, }), }
+        s
       }
-    }
     Failed(ticket, reason) =>
       if s.ticket == ticket && s.batch is Some(_) {
         with_error(s, reason)
@@ -457,7 +474,7 @@ fn update(s : State, msg : Msg) -> State {
     Navigate(Matches) if s.search is Some(_) => s
     Navigate(page) =>
       if s.page == page {
-        { ..s, search: None, }
+        { ..s, search: None, sort: None, }
       } else {
         show(s, page, s.current)
       }
@@ -475,6 +492,13 @@ fn update(s : State, msg : Msg) -> State {
         s
       } else {
         start_search(s, s.input.edit.committed_text())
+      }
+    AdvanceSort => advance_sort(s)
+    CancelSort =>
+      if s.sort is Some(_) {
+        { ..s, sort: None, notice: "Sort cancelled", }
+      } else {
+        s
       }
     AdvanceSearch => advance_search(s)
     CancelSearch =>
@@ -499,22 +523,21 @@ fn update(s : State, msg : Msg) -> State {
       reveal(update(s, Table(Activate(pos))))
     }
     Table(event) => {
+      // Repeated header clicks reverse the pending order. All other input
+      // acts on the committed table until the new order is ready.
+      let current = if event is ToggleSort(_) && s.sort is Some(job) {
+        { ..s.grid, sort: Some(job.order), }
+      } else {
+        s.grid
+      }
       let (grid, outcome) = @base.data_grid_update(
-        s.grid,
+        current,
         event,
         s.rows.length(),
         i => row_key(s, i),
       )
       match outcome {
-        SortChanged(order) => {
-          let rows = s.rows.copy()
-          rows.sort_by((a, b) => compare_rows(s, order, a, b))
-          let cursor = match grid.active_key {
-            Some(k) => rows.search(k.to_int() - 1).unwrap_or(0)
-            None => 0
-          }
-          reveal({ ..s, rows, grid, cursor, })
-        }
+        SortChanged(order) => start_sort(s, order)
         Activated(_, i) =>
           {
             ..s,
@@ -580,9 +603,14 @@ pub fn commands() -> @element.CommandBindings[State, Msg] {
 }
 
 ///|
-pub fn explorer_app() -> @element.App[State, Msg] {
+/// Without a monotonic clock each task message processes one fixed unit.
+pub fn explorer_app(now_ms? : () -> Double) -> @element.App[State, Msg] {
+  let step = match now_ms {
+    None => update
+    Some(clock) => (s, msg) => timed_update(s, msg, clock)
+  }
   {
-    update,
+    update: step,
     view,
     on_host: signal => {
       match signal {

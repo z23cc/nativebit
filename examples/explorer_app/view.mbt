@@ -100,7 +100,12 @@ fn records(
   let matches = s.page == Matches
   let n = s.rows.length()
   let columns = [
-    @base.DataGridColumn::new(1UL, "Line", width_pt=74.0, sortable=true),
+    @base.DataGridColumn::new(
+      1UL,
+      "Line",
+      width_pt=74.0,
+      sortable=s.batch is None,
+    ),
   ]
   if matches {
     columns.push(
@@ -108,11 +113,11 @@ fn records(
         2UL,
         "File",
         width_pt=if width < 440.0 { 96.0 } else { 164.0 },
-        sortable=true,
+        sortable=s.batch is None,
       ),
     )
   }
-  columns.push(@base.DataGridColumn::new(3UL, "Text", sortable=true))
+  columns.push(@base.DataGridColumn::new(3UL, "Text", sortable=s.batch is None))
   let title = if matches {
     if s.query == "" {
       "Search across all files"
@@ -333,26 +338,46 @@ fn view(s : State) -> @element.Element[Msg] {
       handle_pt=18.0,
     ).h_pt(body_h)
   }
-  let status = match (s.batch, s.search) {
-    (Some(batch), _) =>
-      @base.progress(
+  let status = match (s.batch, s.search, s.sort) {
+    (Some(batch), _, _) => {
+      let progress = @base.progress(
         "Opening files",
-        Float::from_int(batch.docs.length()) / Float::from_int(batch.count),
+        import_progress(batch),
         t,
         500UL,
-      ).w_pt(w)
-    (None, Some(job)) =>
-      @base.row(
-        [
-          label("Searching…", 12.0, t.text_muted),
-          @base.progress("Searching", search_progress(s, job), t, 502UL)
-          .w_pt(0.0)
-          .flex_grow(1.0),
-          @base.button("Cancel search", CancelSearch, t, 503UL),
-        ],
-        gap=12.0,
-      ).align_items(Center)
-    (None, None) => {
+      )
+      if batch.docs.length() + batch.queue.length() == batch.count {
+        // The browser owns cancellation until the last read is delivered.
+        @base.row(
+          [
+            progress.w_pt(0.0).flex_grow(1.0),
+            @base.button("Cancel import", CancelImport, t, 506UL),
+          ],
+          gap=12.0,
+        ).align_items(Center)
+      } else {
+        progress.w_pt(w)
+      }
+    }
+    (_, Some(job), _) =>
+      task_status(
+        "Searching",
+        search_progress(s, job),
+        "Cancel search",
+        CancelSearch,
+        t,
+        502UL,
+      )
+    (_, _, Some(job)) =>
+      task_status(
+        "Sorting",
+        sort_progress(job, s.rows.length()),
+        "Cancel sort",
+        CancelSort,
+        t,
+        504UL,
+      )
+    (None, None, None) => {
       let info = if s.notice == "" {
         if s.docs.length() == 1 {
           "1 file  /  UTF-8"
@@ -410,7 +435,15 @@ fn view(s : State) -> @element.Element[Msg] {
           1U => Navigate(File)
           2U => Navigate(Matches)
           3U => Navigate(Settings)
-          _ => CancelSearch
+          _ =>
+            if s.sort is Some(_) {
+              CancelSort
+            } else if s.batch is Some(batch) &&
+              batch.docs.length() + batch.queue.length() == batch.count {
+              CancelImport
+            } else {
+              CancelSearch
+            }
         }
       },
     )
@@ -425,4 +458,23 @@ fn view(s : State) -> @element.Element[Msg] {
       root_placement=ViewportOffset(s.at.0, s.at.1),
     ),
   )
+}
+
+///|
+fn task_status(
+  label_text : String,
+  progress : Float,
+  cancel_text : String,
+  cancel : Msg,
+  t : @base.Theme,
+  key : UInt64,
+) -> @element.Element[Msg] {
+  @base.row(
+    [
+      label(label_text + "…", 12.0, t.text_muted),
+      @base.progress(label_text, progress, t, key).w_pt(0.0).flex_grow(1.0),
+      @base.button(cancel_text, cancel, t, key + 1UL),
+    ],
+    gap=12.0,
+  ).align_items(Center)
 }

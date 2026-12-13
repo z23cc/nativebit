@@ -11,7 +11,7 @@ pub fn begin_import(Int32, Int32) -> Msg
 
 pub fn commands() -> @element.CommandBindings[State, Msg]
 
-pub fn explorer_app() -> @element.App[State, Msg]
+pub fn explorer_app(now_ms? : () -> Double) -> @element.App[State, Msg]
 
 pub fn frame_task(State) -> Msg?
 
@@ -31,7 +31,7 @@ pub fn sidebar_width(State) -> Float
 
 pub fn with_error(State, String) -> State
 
-pub fn with_files(State, Array[(String, String)]) -> State
+pub fn with_files(State, Array[(String, String)], incremental? : Bool) -> State
 
 // Errors
 
@@ -52,6 +52,10 @@ pub enum Msg {
   Search
   AdvanceSearch
   CancelSearch
+  AdvanceSort
+  CancelSort
+  AdvanceImport
+  CancelImport
   Clear
   Table(@base.DataGridEvent)
   Edge(Bool)

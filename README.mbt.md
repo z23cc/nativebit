@@ -103,9 +103,11 @@ python3 scripts/nativebit.py run "../Explorer" --target web
 
 Press Enter in **Search files** to search across all open files. [Large searches run in slices](docs/phase6.md#63-可取消的分帧搜索). You can keep reading and copying from the current table until the full result is ready. Choose **Cancel search** or press Esc to keep the current table. Submit another query to replace a running search.
 
-Sort matches by **File**, **Line** or **Text**. Right-click a row to copy the complete line. Use F2, F3 and F4 to switch between File, Matches and Settings. Drag the sidebar divider or change text size in Settings. Narrow windows offer **Next file** in place of the sidebar.
+Select **File**, **Line** or **Text** to sort the table. Select the same column again to reverse the order. [Large sorts run across frames](docs/phase6.md#64-排序和导入也可取消). You can select and copy rows while sorting. **Cancel sort** or Esc keeps the previous order. When the sort finishes, Explorer scrolls to the row you last selected.
 
-The Web app reads files locally. **Cancel import** and failed reads preserve the previous documents. Only the theme and sidebar width are saved in browser storage. See [Explorer and the new controls](docs/phase6.md) for keyboard behavior and current limits.
+Right-click a row to copy the complete line. Use F2, F3 and F4 to switch between File, Matches and Settings. Drag the sidebar divider or change text size in Settings. Narrow windows offer **Next file** in place of the sidebar.
+
+The Web app reads files locally. Explorer splits large files into lines over multiple frames and replaces the table only when every file is ready. **Cancel import** and failed reads preserve the previous documents. Only the theme and sidebar width are saved in browser storage. See [Explorer and the new controls](docs/phase6.md) for keyboard behavior and current limits.
 
 Use [restart on save](docs/dev-restart.md) during development. Stop the watcher with Ctrl+C before [packaging](docs/package-app.md) into a new directory.
 
@@ -232,10 +234,10 @@ The two Web builds serve different purposes. The [preview](examples/web_preview/
 |---|---:|---:|
 | Preview Wasm, uncompressed | 94,227 B | 98,200 B |
 | Preview defined functions / imports | 463 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 561,273 B | 600,000 B |
-| Workbench assets, gzip | 199,858 B | 225,000 B |
+| Workbench Wasm, JS and HTML | 561,323 B | 600,000 B |
+| Workbench assets, gzip | 199,885 B | 225,000 B |
 
-The complete Explorer site measured 571,676 B raw and 207,244 B gzip across ten files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
+The complete Explorer site measured 577,053 B raw and 209,327 B gzip across ten files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
 
 ## Package Layout
 

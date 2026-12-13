@@ -74,6 +74,14 @@ std::string system_property(const char *name) {
 
 double ms(uint64_t ns) { return static_cast<double>(ns) / 1e6; }
 
+// GPU timestamp of one render in microseconds, or NA when the queue has no timestamp support.
+std::string gpu_us(const nb_android::RenderStats &stats) {
+  if (!stats.gpu_timestamp) return "NA";
+  char buffer[32];
+  std::snprintf(buffer, sizeof(buffer), "%.1f", static_cast<double>(stats.gpu_timestamp_ns) / 1e3);
+  return buffer;
+}
+
 void append_pixel(std::string &out, const char *name, int32_t packed) {
   const auto p = static_cast<uint32_t>(packed);
   appendf(out, " %s=(%u,%u,%u,%u)", name, p & 255U, (p >> 8) & 255U, (p >> 16) & 255U, p >> 24);
@@ -101,12 +109,12 @@ int32_t run_selftest(std::string &out) {
     const auto &info = nb_android::vk_device_info();
     appendf(out,
             " gpu=\"%s\" type=%s vk_api=%u.%u.%u vk_instance=%u.%u driver=0x%08x "
-            "vendor=0x%04x format=%s",
+            "vendor=0x%04x device_id=0x%08x format=%s ts=%s",
             info.gpu_name.c_str(), info.device_type, VK_API_VERSION_MAJOR(info.api_version),
             VK_API_VERSION_MINOR(info.api_version), VK_API_VERSION_PATCH(info.api_version),
             VK_API_VERSION_MAJOR(info.instance_version),
             VK_API_VERSION_MINOR(info.instance_version), info.driver_version, info.vendor_id,
-            info.color_format);
+            info.device_id, info.color_format, nb_android::vk_timestamp_caps().c_str());
   } else {
     appendf(out, " vulkan=unavailable reason=\"%s\"", nb_android::vk_error().c_str());
   }
@@ -142,7 +150,8 @@ int32_t run_selftest(std::string &out) {
     appendf(out, " fx_status=%d", nb_android_spike_stat(NB_ANDROID_STAT_FX_STATUS));
   }
   const auto fx_render = nb_android::vk_last_stats();
-  appendf(out, " fx_vk_ms=%.3f fx_total_ms=%.3f", ms(fx_render.gpu_ns), ms(fx_ns));
+  appendf(out, " fx_vk_ms=%.3f fx_gpu_us=%s fx_total_ms=%.3f", ms(fx_render.gpu_ns),
+          gpu_us(fx_render).c_str(), ms(fx_ns));
 
   // Real WorkbenchApp: first frame, ToggleTheme, second frame.
   const uint64_t t_wb = now_ns();
@@ -174,12 +183,12 @@ int32_t run_selftest(std::string &out) {
     const int32_t quads = nb_android_spike_stat(NB_ANDROID_STAT_WB_QUADS0 + i);
     appendf(out,
             " wb_f%d=%ux%u/%dB/cmds%d/quads%d/drawn%u/shapes_skipped%u/clip_depth%u/"
-            "sidecar%dB/vk_ms%.3f/rgba_fnv%016" PRIx64,
+            "sidecar%dB/vk_ms%.3f/gpu_us%s/rgba_fnv%016" PRIx64,
             i, f.render.width, f.render.height,
             nb_android_spike_stat(NB_ANDROID_STAT_WB_BASE_BYTES0 + i), cmds, quads,
             f.render.quads_drawn, f.render.shapes_skipped, f.render.max_clip_depth,
             nb_android_spike_stat(NB_ANDROID_STAT_WB_SIDECAR_BYTES0 + i), ms(f.render.gpu_ns),
-            f.rgba_fnv);
+            gpu_us(f.render).c_str(), f.rgba_fnv);
     // MoonBit's decode_packet and the C++ validator must agree on the same bytes.
     check(f.status == NB_SUBMIT_ACCEPTED && f.render.cmds == static_cast<uint32_t>(cmds) &&
               f.render.quads == static_cast<uint32_t>(quads) &&

@@ -16,6 +16,8 @@ on:
       - "scripts/run_web_probe.py"
       - "scripts/chrome_page.mjs"
       - "scripts/build_ios_probe.py"
+      - "scripts/check_ios_admission.py"
+      - "scripts/test_check_ios_admission.py"
       - ".github/workflows/phase4_probes.yml"
 
 jobs:
@@ -71,6 +73,9 @@ jobs:
 
       - name: moon check (examples/ios_probe)
         run: moon check --deny-warn --target native examples/ios_probe
+
+      - name: iOS admission validator unit tests
+        run: python3 scripts/test_check_ios_admission.py -v
 
       - name: Build dual-slice iOS probe & run on real iOS Simulator (--run-sim --require-sim)
         run: python3 scripts/build_ios_probe.py --run-sim --require-sim

@@ -21,7 +21,10 @@ NDK clang only, for arm64-v8a and x86_64 at a minimum API level of 28:
 --build-only (default) prints ANDROID_SPIKE_BUILD_OK. --run-emu additionally needs one booted adb
 device or emulator: it runs the CLI (expects ANDROID_VULKAN_CLI_OK), installs and launches the APK
 (expects ANDROID_APK_SELFTEST_OK with the process still alive), then removes what it installed.
-Add --lifecycle N to rotate, return, go Home and resume N times in the same Activity.
+Add --lifecycle N to rotate, return, go Home and resume N times in the same Activity. Every
+visible window event must carry its Vulkan device, generation, per-frame GPU timestamps (NA when
+the queue has none), density, currentTransform, transfer support and SUBOPTIMAL counts.
+--require-physical-gpu additionally rejects emulators, cpu/virtual Vulkan and NA timestamps.
 """
 
 from __future__ import annotations
@@ -30,11 +33,13 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import math
 import os
 import pathlib
 import platform
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -533,13 +538,93 @@ def pick_device(adb: str, serial: str | None) -> str:
     return ready[0]
 
 
-def run_lifecycle(sh, cycles: int, session: str) -> list[dict]:
+PHYSICAL_GPU_TYPES = ("integrated", "discrete")
+GPU_FAMILIES = {"0x5143": "adreno", "0x13b5": "mali"}
+TRANSFORMS = ("identity", "rotate90", "rotate180", "rotate270", "other")
+TIMESTAMP_CAPS = re.compile(r"\d+b/\d+(?:\.\d+)?ns")
+
+
+def positive(value: str) -> bool:
+    try:
+        number = float(value)
+    except ValueError:
+        return False
+    return math.isfinite(number) and number > 0
+
+
+def check_window_evidence(fields: dict, generation: int, require_gpu: bool) -> str | None:
+    """Returns why a visible window event lacks the Phase 5 GPU evidence, or None."""
+    try:
+        if not fields["vk_vendor"] or not fields["vk_device"] or not fields["vk_type"]:
+            return "device"
+        # PixelCopy samples one Surface; a relayout in flight would pair pixels with another size.
+        if not fields["surface"] == fields["view"] == fields["frame"]:
+            return "geometry"
+        if not re.fullmatch(r"\d+/\d+", fields["alpha"]):
+            return "alpha"
+        low, high = map(int, fields["alpha"].split("/"))
+        if not (0 <= low <= high <= 255 and high > 0):
+            return "alpha"
+        if not positive(fields["density"]) or int(fields["dpi"]) <= 0 or fields["scale"] != "2":
+            return "density"
+        if int(fields["vk_generation"]) != generation:
+            return "vk_generation"
+        if fields["transform"] not in TRANSFORMS or fields["transfer_dst"] != "1":
+            return "surface"
+        # Require TRANSFER_DST (0x2) and request SAMPLED (0x4) when advertised.
+        supported = int(fields["usage"], 16)
+        if not (supported & 0x2) or int(fields["requested_usage"], 16) != (supported & 0x6):
+            return "usage"
+        if not re.fullmatch(r"\d+/\d+", fields["suboptimal"]) or not fields["swap_format"]:
+            return "suboptimal"
+        timestamps = fields["ts"]
+        native = TIMESTAMP_CAPS.fullmatch(timestamps) is not None
+        if not native and not timestamps.startswith("NA:"):
+            return "ts"
+        for frame in range(2):
+            if not positive(fields[f"f{frame}_cpu_us"]):
+                return f"f{frame}_cpu_us"
+            gpu = fields[f"f{frame}_gpu_us"]
+            if not positive(gpu) if native else gpu != "NA":
+                return f"f{frame}_gpu_us"
+        if require_gpu and (fields["vk_type"] not in PHYSICAL_GPU_TYPES or not native):
+            return "physical_gpu"
+    except (KeyError, ValueError):
+        return "malformed"
+    return None
+
+
+def summarize_gpu(events: list[dict]) -> dict:
+    """Groups the timed frames of visible window events by device for the emu summary."""
+    visible = [e for e in events if "vk_vendor" in e]
+    if not visible:
+        return {}
+    first = visible[0]
+    timed = sorted(float(e[f"f{i}_gpu_us"]) for e in visible for i in range(2)
+                   if e[f"f{i}_gpu_us"] != "NA")
+    suboptimal = [tuple(map(int, e["suboptimal"].split("/"))) for e in visible]
+    return {
+        "vendor": first["vk_vendor"], "device": first["vk_device"], "type": first["vk_type"],
+        "family": GPU_FAMILIES.get(first["vk_vendor"].lower(), "other"),
+        "timestamps": first["ts"], "density": first["density"], "dpi": first["dpi"],
+        "timed_frames": len(timed),
+        "gpu_us": ({"min": timed[0], "median": statistics.median(timed), "max": timed[-1]}
+                   if timed else "NA"),
+        "transforms": sorted({e["transform"] for e in visible}),
+        "suboptimal_acquire": sum(a for a, _ in suboptimal),
+        "suboptimal_present": sum(p for _, p in suboptimal),
+    }
+
+
+def run_lifecycle(sh, cycles: int, session: str, require_gpu: bool = False) -> list[dict]:
     """Require fresh SurfaceView generations in the original process and Activity."""
     events: list[dict] = []
     samples: dict[str, str] = {}
+    device: tuple[str, str, str, str] | None = None
     pid = sh("pidof", APP_ID).stdout.strip()
 
     def wait_for(stage: str, landscape: bool | None = None) -> bool:
+        nonlocal device
         deadline = time.monotonic() + 25
         previous = events[-1]["generation"] if events else 0
         last = ""
@@ -576,6 +661,13 @@ def run_lifecycle(sh, cycles: int, session: str) -> list[dict]:
                     raise SystemExit(f"FAIL: different pixels at the same size during {stage}: {last}")
                 if stage in ("landscape", "portrait") and events[-1]["sample"] == sample:
                     raise SystemExit(f"FAIL: unchanged pixels after rotation: {last}")
+                problem = check_window_evidence(fields, generation, require_gpu)
+                if problem:
+                    raise SystemExit(f"FAIL: {stage} GPU evidence ({problem}): {last}")
+                gpu = (fields["vk_vendor"], fields["vk_device"], fields["vk_type"], fields["ts"])
+                if device is not None and gpu != device:
+                    raise SystemExit(f"FAIL: Vulkan device changed during {stage}: {last}")
+                device = gpu
             if not valid or sh("pidof", APP_ID, check=False).stdout.strip() != pid:
                 raise SystemExit(f"FAIL: invalid {stage} or process restarted: {last}")
             print(f"{stage}: {last}", flush=True)
@@ -600,8 +692,27 @@ def run_lifecycle(sh, cycles: int, session: str) -> list[dict]:
     return events
 
 
+def require_physical_gpu(line: str, source: str) -> None:
+    """Rejects software or virtual Vulkan devices and devices without GPU timestamps."""
+    unquoted = re.sub(r'"[^"]*"', '""', line)  # the GPU and device names may contain anything
+    kind = re.search(r"\btype=(\S+)", unquoted)
+    timestamps = re.search(r"\bts=(\S+)", unquoted)
+    if (not kind or kind.group(1) not in PHYSICAL_GPU_TYPES or not timestamps
+            or not TIMESTAMP_CAPS.fullmatch(timestamps.group(1))):
+        raise SystemExit(f"FAIL: --require-physical-gpu: {source} reports "
+                         f"type={kind.group(1) if kind else '?'} "
+                         f"ts={timestamps.group(1) if timestamps else '?'}")
+    fixture = re.search(r"\bfx_gpu_us=(\S+)", unquoted)
+    if not fixture or not positive(fixture.group(1)):
+        raise SystemExit(f"FAIL: {source} missing fixture GPU time")
+    for index in range(2):
+        frame = re.search(rf"\bwb_f{index}=\S*/gpu_us([^/\s]+)", unquoted)
+        if not frame or not positive(frame.group(1)):
+            raise SystemExit(f"FAIL: {source} missing wb_f{index} GPU time")
+
+
 def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
-            cycles: int = 0) -> dict:
+            cycles: int = 0, require_gpu: bool = False) -> dict:
     adb = adb_path(tools)
     device = pick_device(adb, serial)
 
@@ -622,6 +733,8 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
     if abi is None:
         raise SystemExit(f"FAIL: --run-emu: device ABI {props['ro.product.cpu.abi']} not built")
 
+    if require_gpu and props["ro.kernel.qemu"] == "1":
+        raise SystemExit(f"FAIL: --require-physical-gpu: {device} is an emulator")
     if sh("pm", "path", APP_ID, check=False).stdout.strip():
         raise SystemExit(f"FAIL: {APP_ID} already installed on {device}, use a clean test device")
 
@@ -639,6 +752,8 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
     if proc.returncode != 0 or cli_line is None:
         sys.stderr.write(proc.stderr)
         raise SystemExit(f"FAIL: {CLI_NAME} on {device} (exit {proc.returncode})")
+    if require_gpu:
+        require_physical_gpu(cli_line, CLI_NAME)
 
     # 2. APK: install, launch SpikeActivity, wait for the self-test line, check liveness.
     run([adb, "-s", device, "install", str(ROOT / apk["path"])], timeout=300)
@@ -658,18 +773,45 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
         if not alive or not apk_line.startswith("ANDROID_APK_SELFTEST_OK "):
             logs = run([adb, "-s", device, "logcat", "-d", "-s", LOG_TAG], check=False)
             sys.stderr.write(logs.stdout[-4000:])
+            window = sh("run-as", APP_ID, "cat", "files/window.txt", check=False).stdout.strip()
+            if window.startswith("ANDROID_WINDOW_FAIL "):
+                raise SystemExit(f"FAIL: APK self-test: {window}")
             raise SystemExit("FAIL: APK self-test failed or process exited")
         session = re.search(r"\bsession=(\d+)", apk_line)
         if not session:
             raise SystemExit("FAIL: missing APK session")
-        events = run_lifecycle(sh, cycles, session.group(1))
+        if require_gpu:
+            require_physical_gpu(apk_line, "APK self-test")
+        try:
+            events = run_lifecycle(sh, cycles, session.group(1), require_gpu)
+        except SystemExit:
+            logs = run([adb, "-s", device, "logcat", "-d", "-s", LOG_TAG], check=False)
+            sys.stderr.write(logs.stdout[-6000:])
+            raise
     finally:
         sh("am", "force-stop", APP_ID, check=False)
         run([adb, "-s", device, "uninstall", APP_ID], check=False, timeout=120)
     return {"device": device, "props": props, "cli": cli_line, "apk": apk_line, "alive": alive,
             "apk_sha256": apk["sha256"], "lifecycle_cycles": cycles,
+            "require_physical_gpu": require_gpu, "gpu": summarize_gpu(events),
             "window_events": events}
 
+
+
+def record_emu(tools: Tools, abis: list[dict], apk: dict, args: argparse.Namespace) -> dict:
+    """Replace the previous device verdict on failure as well as on success."""
+    path = OUT / "emu_summary.json"
+    try:
+        result = run_emu(tools, abis, apk, args.serial, args.lifecycle, args.require_physical_gpu)
+    except (SystemExit, subprocess.SubprocessError, OSError) as exc:
+        failure = {"status": "failed", "device": args.serial, "apk_sha256": apk["sha256"],
+                   "requested_cycles": args.lifecycle, "require_physical_gpu": args.require_physical_gpu,
+                   "reason": str(exc)}
+        path.write_text(json.dumps(failure, indent=2) + "\n", encoding="utf-8")
+        raise
+    result["status"] = "passed"
+    path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result
 
 
 def main() -> int:
@@ -682,11 +824,16 @@ def main() -> int:
     ap.add_argument("--serial", help="with --run-emu: adb serial when several devices are attached")
     ap.add_argument("--lifecycle", type=int, metavar="N", default=0,
                     help="with --run-emu: require N rotation and background/restore cycles")
+    ap.add_argument("--require-physical-gpu", action="store_true",
+                    help="with --run-emu: reject emulators, software/virtual Vulkan and missing "
+                         "GPU timestamps")
     args = ap.parse_args()
     if args.lifecycle < 0 or (args.lifecycle and not args.run_emu):
         ap.error("--lifecycle needs --run-emu and a nonnegative cycle count")
     if args.serial and not args.run_emu:
         ap.error("--serial needs --run-emu")
+    if args.require_physical_gpu and not args.run_emu:
+        ap.error("--require-physical-gpu needs --run-emu")
 
     lock = json.loads(PATCH_LOCK.read_text(encoding="utf-8"))
     OUT.mkdir(parents=True, exist_ok=True)
@@ -716,8 +863,7 @@ def main() -> int:
         + f" summary={rel(OUT / 'summary.json')}")
 
     if args.run_emu:
-        emu = run_emu(tools, abis, apk, args.serial, args.lifecycle)
-        (OUT / "emu_summary.json").write_text(json.dumps(emu, indent=2) + "\n", encoding="utf-8")
+        emu = record_emu(tools, abis, apk, args)
         print(f"ANDROID_SPIKE_EMU_OK device={emu['device']} summary={rel(OUT / 'emu_summary.json')}")
     return 0
 

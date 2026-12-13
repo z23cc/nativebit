@@ -104,7 +104,12 @@ static_assert(sizeof(QuadConstants) == 80, "Must match the GLSL push_constant bl
   X(vkCmdPushConstants)                                                                            \
   X(vkCmdDraw)                                                                                     \
   X(vkCmdCopyImageToBuffer)                                                                        \
-  X(vkCmdPipelineBarrier)
+  X(vkCmdPipelineBarrier)                                                                          \
+  X(vkCreateQueryPool)                                                                             \
+  X(vkDestroyQueryPool)                                                                            \
+  X(vkCmdResetQueryPool)                                                                           \
+  X(vkCmdWriteTimestamp)                                                                           \
+  X(vkGetQueryPoolResults)
 
 #define NB_VK_SURFACE_FNS(X)                                                                      \
   X(vkCreateAndroidSurfaceKHR)                                                                    \
@@ -149,6 +154,7 @@ struct Context {
   VkRenderPass render_pass = VK_NULL_HANDLE;
   VkPipelineLayout layout = VK_NULL_HANDLE;
   VkPipeline pipeline = VK_NULL_HANDLE;
+  VkQueryPool timestamps = VK_NULL_HANDLE; // two queries, only when timestamp_bits > 0
 
   VkDeviceInfo info;
   RenderStats last;
@@ -353,6 +359,9 @@ bool pick_device(Context &c) {
     c.info.device_id = props.deviceID;
     c.info.device_type = device_type_name(props.deviceType);
     c.info.color_format = bgra ? "B8G8R8A8_SRGB" : "R8G8B8A8_SRGB";
+    c.info.timestamp_bits = families[family].timestampValidBits;
+    c.info.timestamp_period_ns = props.limits.timestampPeriod;
+    c.info.timestamp_compute_and_graphics = props.limits.timestampComputeAndGraphics == VK_TRUE;
   }
   if (c.physical == VK_NULL_HANDLE) {
     return fail("no Vulkan 1.1 device with a graphics queue and an sRGB blendable attachment");
@@ -398,8 +407,49 @@ bool create_device(Context &c) {
   pool.queueFamilyIndex = c.queue_family;
   VkFenceCreateInfo fence{};
   fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-  return vk_ok(c.vkCreateCommandPool(c.device, &pool, nullptr, &c.pool), "vkCreateCommandPool") &&
-         vk_ok(c.vkCreateFence(c.device, &fence, nullptr, &c.fence), "vkCreateFence");
+  if (!vk_ok(c.vkCreateCommandPool(c.device, &pool, nullptr, &c.pool), "vkCreateCommandPool") ||
+      !vk_ok(c.vkCreateFence(c.device, &fence, nullptr, &c.fence), "vkCreateFence")) {
+    return false;
+  }
+  // Writing a timestamp on a queue with zero valid bits is invalid usage; such devices report NA.
+  if (c.info.timestamp_bits == 0 || !(c.info.timestamp_period_ns > 0.0f)) {
+    return true;
+  }
+  VkQueryPoolCreateInfo query{};
+  query.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+  query.queryType = VK_QUERY_TYPE_TIMESTAMP;
+  query.queryCount = 2;
+  return vk_ok(c.vkCreateQueryPool(c.device, &query, nullptr, &c.timestamps),
+               "vkCreateQueryPool");
+}
+
+// Vulkan 1.1 has no host query reset, so every command buffer resets the pair itself.
+void begin_timestamps(Context &c, VkCommandBuffer cmd) {
+  if (c.timestamps == VK_NULL_HANDLE) return;
+  c.vkCmdResetQueryPool(cmd, c.timestamps, 0, 2);
+  c.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, c.timestamps, 0);
+}
+
+void end_timestamps(Context &c, VkCommandBuffer cmd) {
+  if (c.timestamps == VK_NULL_HANDLE) return;
+  c.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, c.timestamps, 1);
+}
+
+// Call only after the submission that wrote both timestamps has completed.
+void read_timestamps(Context &c, RenderStats &stats) {
+  if (c.timestamps == VK_NULL_HANDLE) return;
+  uint64_t ticks[2] = {};
+  if (c.vkGetQueryPoolResults(c.device, c.timestamps, 0, 2, sizeof(ticks), ticks,
+                              sizeof(uint64_t),
+                              VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) != VK_SUCCESS) {
+    return;
+  }
+  const uint32_t bits = c.info.timestamp_bits;
+  const uint64_t mask = bits >= 64 ? ~uint64_t{0} : (uint64_t{1} << bits) - 1U;
+  const uint64_t delta = (ticks[1] - ticks[0]) & mask;
+  stats.gpu_timestamp = true;
+  stats.gpu_timestamp_ns = static_cast<uint64_t>(
+      static_cast<double>(delta) * static_cast<double>(c.info.timestamp_period_ns));
 }
 
 bool create_render_pass(Context &c) {
@@ -938,6 +988,16 @@ struct WindowBurst {
   std::vector<VkImage> images;
   uint32_t presented = 0;
   bool failed = false;
+  // Surface diagnostics, captured before any capability check can fail.
+  bool queried = false;
+  VkSurfaceTransformFlagBitsKHR current_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+  VkSurfaceTransformFlagsKHR supported_transforms = 0;
+  VkImageUsageFlags supported_usage = 0;
+  VkImageUsageFlags requested_usage = 0;
+  VkFormat swap_format = VK_FORMAT_UNDEFINED;
+  uint32_t suboptimal_acquire = 0;
+  uint32_t suboptimal_present = 0;
+  RenderStats frames[NB_ANDROID_WB_TRACKED_FRAMES];
 
   WindowBurst(Context &context, ANativeWindow *window) : c(context), native(window) {
     ANativeWindow_acquire(native);
@@ -967,9 +1027,18 @@ struct WindowBurst {
                "surface format count")) {
       return false;
     }
-    if (!supported || !(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
-        !(caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) {
-      return fail("surface requires unsupported queue, usage or transform");
+    queried = true;
+    current_transform = caps.currentTransform;
+    supported_transforms = caps.supportedTransforms;
+    supported_usage = caps.supportedUsageFlags;
+    // The probe copies its attachment into the swapchain and never pre-rotates. A surface that
+    // cannot be a transfer destination has no fallback path here, so it fails explicitly.
+    if (!supported) return fail("present_queue_unsupported");
+    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+      return fail("transfer_dst_unsupported usage=0x%x", caps.supportedUsageFlags);
+    }
+    if (!(caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) {
+      return fail("identity_transform_unsupported transforms=0x%x", caps.supportedTransforms);
     }
     if (width < caps.minImageExtent.width || width > caps.maxImageExtent.width ||
         height < caps.minImageExtent.height || height > caps.maxImageExtent.height) {
@@ -994,13 +1063,17 @@ struct WindowBurst {
         break;
       }
     }
-    if (info.imageFormat == VK_FORMAT_UNDEFINED) return fail("no matching sRGB surface format");
+    if (info.imageFormat == VK_FORMAT_UNDEFINED) return fail("surface_format_unsupported");
+    swap_format = info.imageFormat;
     info.minImageCount = caps.minImageCount;
     if (!caps.maxImageCount || info.minImageCount < caps.maxImageCount) ++info.minImageCount;
     extent = {width, height};
     info.imageExtent = extent;
     info.imageArrayLayers = 1;
-    info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    // The producer copies into the image and PixelCopy samples it through HWUI.
+    info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                      (caps.supportedUsageFlags & VK_IMAGE_USAGE_SAMPLED_BIT);
+    requested_usage = info.imageUsage;
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     info.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
@@ -1008,7 +1081,8 @@ struct WindowBurst {
                               : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     if (!(caps.supportedCompositeAlpha & info.compositeAlpha)) return fail("surface alpha mode");
     info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
-    info.clipped = VK_TRUE;
+    // PixelCopy samples the whole buffer, including regions covered by the IME.
+    info.clipped = VK_FALSE;
     if (!vk_ok(c.vkCreateSwapchainKHR(c.device, &info, nullptr, &swapchain),
                "vkCreateSwapchainKHR") ||
         !vk_ok(c.vkGetSwapchainImagesKHR(c.device, swapchain, &count, nullptr),
@@ -1020,7 +1094,7 @@ struct WindowBurst {
                  "vkGetSwapchainImagesKHR");
   }
 
-  bool present(Frame &f) {
+  bool present(Frame &f, RenderStats &stats) {
     VkSemaphoreCreateInfo sem{};
     sem.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
     VkSemaphore available = VK_NULL_HANDLE;
@@ -1034,15 +1108,22 @@ struct WindowBurst {
     if (finished) c.vkDestroySemaphore(c.device, finished, nullptr);
     if (available) c.vkDestroySemaphore(c.device, available, nullptr);
     failed = !ok || !idle;
-    if (!failed) ++presented;
-    return !failed;
+    if (failed) return false;
+    read_timestamps(c, stats);
+    if (presented < NB_ANDROID_WB_TRACKED_FRAMES) frames[presented] = stats;
+    ++presented;
+    return true;
   }
 
   bool transfer(Frame &f, VkSemaphore available, VkSemaphore finished) {
     uint32_t index = 0;
     const VkResult acquire = c.vkAcquireNextImageKHR(c.device, swapchain, 500000000ULL,
                                                       available, VK_NULL_HANDLE, &index);
-    if (acquire != VK_SUBOPTIMAL_KHR && !vk_ok(acquire, "vkAcquireNextImageKHR")) return false;
+    if (acquire == VK_SUBOPTIMAL_KHR) {
+      ++suboptimal_acquire;
+    } else if (!vk_ok(acquire, "vkAcquireNextImageKHR")) {
+      return false;
+    }
     VkImageMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -1065,6 +1146,7 @@ struct WindowBurst {
     barrier.dstAccessMask = 0;
     c.vkCmdPipelineBarrier(f.cmd, wait, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr,
                            0, nullptr, 1, &barrier);
+    end_timestamps(c, f.cmd);
     VkSubmitInfo submit{};
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.waitSemaphoreCount = 1;
@@ -1086,7 +1168,9 @@ struct WindowBurst {
     info.pSwapchains = &swapchain;
     info.pImageIndices = &index;
     const VkResult result = c.vkQueuePresentKHR(c.queue, &info);
-    return result == VK_SUBOPTIMAL_KHR || vk_ok(result, "vkQueuePresentKHR");
+    if (result != VK_SUBOPTIMAL_KHR) return vk_ok(result, "vkQueuePresentKHR");
+    ++suboptimal_present;
+    return true;
   }
 };
 
@@ -1114,24 +1198,126 @@ bool vk_ready(bool enable_window) {
   return ensure_context();
 }
 
+namespace {
+
+const char *transform_name(VkSurfaceTransformFlagBitsKHR transform) {
+  switch (transform) {
+  case VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR:
+    return "identity";
+  case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:
+    return "rotate90";
+  case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:
+    return "rotate180";
+  case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:
+    return "rotate270";
+  default:
+    return "other";
+  }
+}
+
+const char *format_name(VkFormat format) {
+  switch (format) {
+  case VK_FORMAT_R8G8B8A8_SRGB:
+    return "R8G8B8A8_SRGB";
+  case VK_FORMAT_R8G8B8A8_UNORM:
+    return "R8G8B8A8_UNORM";
+  case VK_FORMAT_B8G8R8A8_SRGB:
+    return "B8G8R8A8_SRGB";
+  case VK_FORMAT_B8G8R8A8_UNORM:
+    return "B8G8R8A8_UNORM";
+  default:
+    return "none";
+  }
+}
+
+void append_evidence(std::string &out, const char *format, ...) {
+  char buffer[160];
+  va_list args;
+  va_start(args, format);
+  std::vsnprintf(buffer, sizeof(buffer), format, args);
+  va_end(args);
+  out += buffer;
+}
+
+// Device, generation and per-frame timings in one line, so a run's events cannot be paired with
+// another device or window generation. Values never contain spaces.
+std::string window_evidence(const Context &c, const WindowBurst *target, uint32_t generation) {
+  std::string out;
+  const VkDeviceInfo &info = c.info;
+  append_evidence(out, "vk_generation=%u vk_vendor=0x%04x vk_device=0x%08x vk_type=%s ts=%s",
+                  generation, info.vendor_id, info.device_id, info.device_type,
+                  vk_timestamp_caps().c_str());
+  if (!target) return out;
+  for (uint32_t i = 0; i < NB_ANDROID_WB_TRACKED_FRAMES; ++i) {
+    const RenderStats &f = target->frames[i];
+    if (i >= target->presented) {
+      append_evidence(out, " f%u_gpu_us=missing f%u_cpu_us=missing", i, i);
+    } else if (f.gpu_timestamp) {
+      append_evidence(out, " f%u_gpu_us=%.1f f%u_cpu_us=%.1f", i,
+                      static_cast<double>(f.gpu_timestamp_ns) / 1e3, i,
+                      static_cast<double>(f.gpu_ns) / 1e3);
+    } else {
+      append_evidence(out, " f%u_gpu_us=NA f%u_cpu_us=%.1f", i, i,
+                      static_cast<double>(f.gpu_ns) / 1e3);
+    }
+  }
+  if (target->queried) {
+    append_evidence(out,
+                    " transform=%s supported_transforms=0x%x transfer_dst=%d usage=0x%x "
+                    "requested_usage=0x%x swap_format=%s",
+                    transform_name(target->current_transform), target->supported_transforms,
+                    (target->supported_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ? 1 : 0,
+                    target->supported_usage, target->requested_usage, format_name(target->swap_format));
+  }
+  append_evidence(out, " suboptimal=%u/%u", target->suboptimal_acquire,
+                  target->suboptimal_present);
+  return out;
+}
+
+std::string error_token(const std::string &error) {
+  std::string token = error.empty() ? "unknown" : error;
+  std::replace(token.begin(), token.end(), ' ', '_');
+  return token;
+}
+
+} // namespace
+
+std::string vk_timestamp_caps() {
+  const VkDeviceInfo &info = ctx().info;
+  if (!ctx().ready) return "NA:no_device";
+  if (info.timestamp_bits == 0) return "NA:valid_bits0";
+  if (!(info.timestamp_period_ns > 0.0f)) return "NA:period0";
+  char buffer[48];
+  std::snprintf(buffer, sizeof(buffer), "%ub/%.3fns", info.timestamp_bits,
+                static_cast<double>(info.timestamp_period_ns));
+  return buffer;
+}
+
 WindowBurst *vk_present_workbench(ANativeWindow *window, uint32_t width, uint32_t height,
-                                  uint64_t now_ns, uint32_t &presented) {
+                                  uint32_t generation, uint64_t now_ns, uint32_t &presented,
+                                  std::string &evidence) {
   Context &c = ctx();
   if (!c.ready || !c.window_enabled || active_window) {
     fail("window context unavailable");
+    evidence = window_evidence(c, nullptr, generation) + " error=" + error_token(c.error);
     return nullptr;
   }
   c.error.clear();
   auto target = std::make_unique<WindowBurst>(c, window);
-  if (!target->open(width, height)) return nullptr;
+  if (!target->open(width, height)) {
+    evidence = window_evidence(c, target.get(), generation) + " error=" + error_token(c.error);
+    return nullptr;
+  }
   active_window = target.get();
   // Keep the probe's fixed 2x scale, including half-point extents for odd pixel sizes.
   const int32_t result = nb_android_spike_run_workbench(
       static_cast<float>(width) / 2.0f, static_cast<float>(height) / 2.0f, 2.0f, now_ns);
   active_window = nullptr;
   presented = target->presented;
+  evidence = window_evidence(c, target.get(), generation);
   if (result != 0 || presented != NB_ANDROID_WB_TRACKED_FRAMES) {
     if (c.error.empty()) fail("workbench result=%d presented=%u", result, presented);
+    evidence += " error=" + error_token(c.error);
     return nullptr;
   }
   return target.release();
@@ -1177,18 +1363,29 @@ int32_t vk_render_packet(const uint8_t *bytes, int32_t len, bool skip_shapes,
   if (!vk_ok(c.vkBeginCommandBuffer(frame.cmd, &begin), "vkBeginCommandBuffer")) {
     return NB_SUBMIT_RETRY;
   }
+  begin_timestamps(c, frame.cmd);
   record_frame(frame, bytes, header, stats);
+  const auto wall_ns = [start] {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now() - start)
+                                     .count());
+  };
   if (target) {
-    return target->present(frame) ? NB_SUBMIT_ACCEPTED : NB_SUBMIT_RETRY;
+    if (!target->present(frame, stats)) return NB_SUBMIT_RETRY;
+    stats.gpu_ns = wall_ns();
+    if (target->presented <= NB_ANDROID_WB_TRACKED_FRAMES) {
+      target->frames[target->presented - 1].gpu_ns = stats.gpu_ns;
+    }
+    return NB_SUBMIT_ACCEPTED;
   }
   record_readback(frame, header.viewport_w_px, header.viewport_h_px);
+  end_timestamps(c, frame.cmd);
   if (!vk_ok(c.vkEndCommandBuffer(frame.cmd), "vkEndCommandBuffer") ||
       !submit_and_read(frame, header.viewport_w_px, header.viewport_h_px, rgba)) {
     return NB_SUBMIT_RETRY;
   }
-  stats.gpu_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                           std::chrono::steady_clock::now() - start)
-                                           .count());
+  read_timestamps(c, stats);
+  stats.gpu_ns = wall_ns();
   c.last = stats;
   return NB_SUBMIT_ACCEPTED;
 }

@@ -35,6 +35,11 @@ jobs:
       - name: moon check (examples/android_spike)
         run: moon check --deny-warn --target native examples/android_spike
 
+      - name: Check lifecycle and mixed text admission rules
+        run: |
+          python3 scripts/test_android_lifecycle.py
+          python3 scripts/test_build_android_text_spike.py
+
       - name: Build Lane A Android NDK + thin Vulkan 1.1 dual-ABI APK
         run: python3 scripts/build_android_spike.py --build-only
 

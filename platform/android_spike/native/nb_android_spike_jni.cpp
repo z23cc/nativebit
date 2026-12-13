@@ -46,16 +46,22 @@ Java_dev_nativebit_androidspike_SpikeActivity_nativeSummary(JNIEnv *env, jclass 
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_nativebit_androidspike_SpikeActivity_nativePresent(JNIEnv *env, jclass, jobject surface,
                                                           jint width, jint height,
-                                                          jlongArray handle) {
+                                                          jint generation, jlongArray handle,
+                                                          jobjectArray evidence) {
   ANativeWindow *window = ANativeWindow_fromSurface(env, surface);
-  if (window == nullptr) return 0;
+  if (window == nullptr) {
+    env->SetObjectArrayElement(evidence, 0, env->NewStringUTF("error=no_native_window"));
+    return 0;
+  }
   const auto now = std::chrono::steady_clock::now().time_since_epoch();
   const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
   uint32_t presented = 0;
+  std::string line;
   auto *target = nb_android::vk_present_workbench(
-      window, static_cast<uint32_t>(width), static_cast<uint32_t>(height), static_cast<uint64_t>(ns),
-      presented);
+      window, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+      static_cast<uint32_t>(generation), static_cast<uint64_t>(ns), presented, line);
   ANativeWindow_release(window);
+  env->SetObjectArrayElement(evidence, 0, env->NewStringUTF(line.c_str()));
   if (!target) {
     __android_log_print(ANDROID_LOG_ERROR, kTag, "window %dx%d failed: %s", width, height,
                         nb_android::vk_error().c_str());

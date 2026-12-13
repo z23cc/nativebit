@@ -15,8 +15,9 @@ simulator (arm64-apple-ios-simulator) slices with the Xcode SDK clang only:
   4. Minimal UIKit `NativeBitIOSProbe.app` per slice, checked for platform tags and iOS-only
      system-framework dependencies (0 AppKit).
   5. Host smoke: the identical library sources (real UIKit SF Symbol hooks) built for Mac Catalyst
-     and run on this Mac: UIKit-on-macOS evidence for the shared chain, never iOS evidence.
-     Skip with --skip-host-smoke.
+     and run on this Mac: UIKit-on-macOS evidence for the shared chain, never iOS evidence. It also
+     writes synthetic §8 admission sessions through the app's recorder and checks them with
+     `scripts/check_ios_admission.py`. Skip with --skip-host-smoke.
 
 --build-only (default) prints IOS_PROBE_BUILD_OK. --run-sim additionally boots an iPhone simulator,
 installs the app and runs `--selftest` (expects IOS_PROBE_SELFTEST_OK); without an iOS simulator
@@ -40,6 +41,8 @@ import tempfile
 import time
 from dataclasses import dataclass
 
+import check_ios_admission
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "_build" / "ios_probe"
 PROBE_DIR = ROOT / "platform" / "ios_probe"
@@ -59,7 +62,8 @@ MOON_C_FLAGS = ["-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-Wno-un
 STRICT_FLAGS = ["-Wall", "-Wextra", "-Werror", "-O2"]
 OBJC_FLAGS = ["-fobjc-arc", *STRICT_FLAGS]
 RUNTIME_SOURCES = ("runtime.c", "utf.c", "backtrace.c")
-PROBE_LIB_SOURCES = ("nb_ios_probe_selftest.m", "nb_ios_probe_hooks_ios.m", "nb_ios_probe_shell_caps.c")
+PROBE_LIB_SOURCES = ("nb_ios_probe_selftest.m", "nb_ios_probe_hooks_ios.m", "nb_ios_probe_shell_caps.c",
+                     "nb_ios_admission.m")
 FRAMEWORKS = ("UIKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO",
               "Security")
 ALLOWED_DYLIBS = re.compile(
@@ -261,7 +265,15 @@ def check_binary(exe: pathlib.Path, s: Slice) -> list[str]:
     return deps
 
 
-def bundle_app(s: Slice, s_out: pathlib.Path, exe: pathlib.Path) -> pathlib.Path:
+def git_commit() -> str:
+    proc = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    commit = proc.stdout.strip() if proc.returncode == 0 else "unknown"
+    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True,
+                           text=True).stdout.strip()
+    return f"{commit}-dirty" if dirty else commit
+
+
+def bundle_app(s: Slice, s_out: pathlib.Path, exe: pathlib.Path, stamp: dict) -> pathlib.Path:
     app = s_out / f"{APP_NAME}.app"
     shutil.rmtree(app, ignore_errors=True)
     app.mkdir(parents=True)
@@ -274,6 +286,7 @@ def bundle_app(s: Slice, s_out: pathlib.Path, exe: pathlib.Path) -> pathlib.Path
         "DTPlatformName": s.sdk,
         "DTSDKName": f"{s.sdk}{sdk_ver}",
         "DTPlatformVersion": sdk_ver,
+        **stamp,
     })
     with (app / "Info.plist").open("wb") as f:
         plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
@@ -282,7 +295,7 @@ def bundle_app(s: Slice, s_out: pathlib.Path, exe: pathlib.Path) -> pathlib.Path
     return app
 
 
-def build_slice(s: Slice, generated: pathlib.Path, env_c: pathlib.Path) -> dict:
+def build_slice(s: Slice, generated: pathlib.Path, env_c: pathlib.Path, stamp: dict) -> dict:
     s_out = OUT / s.sdk
     shutil.rmtree(s_out / "obj", ignore_errors=True)
     sdk = run(["xcrun", "--sdk", s.sdk, "--show-sdk-path"]).stdout.strip()
@@ -311,7 +324,7 @@ def build_slice(s: Slice, generated: pathlib.Path, env_c: pathlib.Path) -> dict:
     stripped = s_out / f"{APP_NAME}.stripped"
     shutil.copy2(exe, stripped)
     run(["xcrun", "strip", "-x", str(stripped)])
-    app = bundle_app(s, s_out, exe)
+    app = bundle_app(s, s_out, exe, stamp)
     check_binary(app / APP_NAME, s)
     vt = run(["xcrun", "vtool", "-show-build", str(app / APP_NAME)]).stdout
     minos = re.search(r"minos\s+(\S+)", vt)
@@ -407,7 +420,34 @@ def host_smoke(generated: pathlib.Path, env_c: pathlib.Path) -> list[str]:
             raise SystemExit(f"FAIL: Mac Catalyst host smoke {extra} (exit {proc.returncode})")
         lines.append(ok[0])
     print(f"  snapshot: {rel(snap)}")
+    lines.append(check_admission_exporter(exe))
     return lines
+
+
+def check_admission_exporter(exe: pathlib.Path) -> str:
+    """Synthetic sessions from the app's own recorder must round-trip through the §8 validator."""
+    out = OUT / "host_smoke" / "admission"
+    proc = subprocess.run([str(exe), "--admission-synthetic", str(out)], cwd=ROOT,
+                          capture_output=True, text=True, timeout=60)
+    if proc.returncode != 0:
+        sys.stderr.write(proc.stdout + proc.stderr)
+        raise SystemExit(f"FAIL: synthetic admission export (exit {proc.returncode})")
+    good = check_ios_admission.evaluate(check_ios_admission.load_jsonl(out / "pass_120hz.jsonl"))
+    slow = check_ios_admission.evaluate(check_ios_admission.load_jsonl(out / "fail_60hz.jsonl"))
+    # Synthetic evidence must never pass the gate itself: only the device check may reject 120 Hz.
+    good_ok = (good["runs_passed"] == 3 and good["streak"] == [1, 2, 3] and not good["pass"]
+               and good["reasons"] == ["device model 'synthetic' is not an iPhone/iPad identifier"])
+    slow_ok = (slow["runs_passed"] == 0 and not slow["pass"] and all(
+        any("fast share" in x for x in r["reasons"]) and any("60 Hz" in x for x in r["reasons"])
+        for r in slow["runs"]))
+    if not (good_ok and slow_ok):
+        raise SystemExit("FAIL: admission exporter/validator disagree:\n"
+                         + check_ios_admission.summary_line(good) + "\n"
+                         + check_ios_admission.summary_line(slow))
+    line = (f"IOS_ADMISSION_EXPORT_OK synthetic_120hz=3/3 runs pass, device rejected; "
+            f"synthetic_60hz=0/3 runs pass ({rel(out)})")
+    print(f"  {line}")
+    return line
 
 
 def find_simulator() -> tuple[str, str, bool] | None:
@@ -500,10 +540,11 @@ def main() -> int:
         print(f"{k}: {v}")
     generated = build_moonbit()
     env_c = patch_env_c(lock)
+    stamp = {"NBBuildCommit": git_commit(), "NBEnvCPatchedSHA256": lock["patched_sha256"]}
     results = []
     for s in SLICES:
         print(f"Building {s.sdk} ({s.triple})")
-        results.append(build_slice(s, generated, env_c))
+        results.append(build_slice(s, generated, env_c, stamp))
     xcf = build_xcframework(results)
     smoke = None
     if not args.skip_host_smoke:
@@ -512,7 +553,7 @@ def main() -> int:
 
     summary = {"toolchain": tools, "env_c_sha256": lock["source_sha256"],
                "env_c_patched_sha256": lock["patched_sha256"], "slices": results, "xcframework": xcf,
-               "host_smoke": smoke}
+               "host_smoke": smoke, "stamp": stamp}
     (OUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print("IOS_PROBE_BUILD_OK " + " ".join(
         f"{r['sdk']}={r['objects']}obj/{r['platform']}/0MACOS/lib={r['lib_bytes']}B/"

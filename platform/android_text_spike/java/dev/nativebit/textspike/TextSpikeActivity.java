@@ -28,7 +28,7 @@ public final class TextSpikeActivity extends Activity {
     private void run(TextView view, String token) {
         try {
             JSONObject result = new JSONObject()
-                .put("schema", 1)
+                .put("schema", 3)
                 .put("run_token", token)
                 .put("sdk", Build.VERSION.SDK_INT)
                 .put("abi", Build.SUPPORTED_ABIS[0])
@@ -41,12 +41,22 @@ public final class TextSpikeActivity extends Activity {
                 result.put("layout_error", failure.toString());
                 succeeded = false;
             }
+            // Measure first open and mmap before the mixed line inspects the same files.
             try {
                 result.put("system_fonts", new JSONObject(
                     new String(NativeBench.systemFonts(Build.VERSION.SDK_INT), StandardCharsets.UTF_8)));
             } catch (Exception | LinkageError failure) {
                 Log.e(TAG, "Font probe failed", failure);
                 result.put("font_error", failure.toString());
+                succeeded = false;
+            }
+            try {
+                JSONObject segments = new SegmentProbe().run();
+                result.put("mixed_segments", segments);
+                succeeded &= "ok".equals(segments.getString("status"));
+            } catch (Exception | LinkageError failure) {
+                Log.e(TAG, "Mixed segment probe failed", failure);
+                result.put("segment_error", failure.toString());
                 succeeded = false;
             }
             result.put("status", succeeded ? "ok" : "error");

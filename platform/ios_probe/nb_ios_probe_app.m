@@ -5,6 +5,8 @@
 
 #import "platform/ios_probe/nb_ios_probe.h"
 #import "platform/apple/native/nb_host_apple.h"
+#import "platform/ios_probe/nb_ios_admission.h"
+#include <sys/utsname.h>
 #include <stdio.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <UIKit/UIKit.h>
@@ -43,7 +45,42 @@
 
 @end
 
-// Measure UIKit's own input and display cadence separately from Metal rendering.
+// §8 admission page: measures UIKit's own input and display cadence separately from Metal
+// rendering. Each drag through deceleration end is one run; every run, completed or cut short, is
+// appended to Documents/ios_admission/<session>.jsonl for `scripts/check_ios_admission.py`.
+static NSString *thermal_name(NSProcessInfoThermalState state) {
+  switch (state) {
+    case NSProcessInfoThermalStateNominal: return @"nominal";
+    case NSProcessInfoThermalStateFair: return @"fair";
+    case NSProcessInfoThermalStateSerious: return @"serious";
+    case NSProcessInfoThermalStateCritical: return @"critical";
+  }
+  return @"unknown";
+}
+
+static NSDictionary *admission_device(void) {
+  struct utsname name;
+  uname(&name);
+  NSProcessInfo *info = NSProcessInfo.processInfo;
+  BOOL simulator = TARGET_OS_SIMULATOR != 0;
+  BOOL runningOnMac = info.iOSAppOnMac || info.macCatalystApp;
+  return @{
+    @"machine" : [NSString stringWithUTF8String:name.machine],
+    @"system_version" : UIDevice.currentDevice.systemVersion,
+    @"simulator" : @(simulator),
+    @"ios_app_on_mac" : @(runningOnMac),
+  };
+}
+
+static NSDictionary *admission_build(void) {
+  NSDictionary *plist = NSBundle.mainBundle.infoDictionary;
+  return @{
+    @"bundle_version" : plist[@"CFBundleVersion"] ?: @"",
+    @"commit" : plist[@"NBBuildCommit"] ?: @"",
+    @"env_c_patched_sha256" : plist[@"NBEnvCPatchedSHA256"] ?: @"",
+  };
+}
+
 @interface NbInputProbeController : UIViewController <UITextViewDelegate>
 @end
 
@@ -51,10 +88,8 @@
   UITextView *_editor;
   UILabel *_result;
   CADisplayLink *_link;
-  CGFloat _startY, _distance;
-  BOOL _startedMarked, _lostMark;
-  NSInteger _maximumHz, _intervals, _fastIntervals;
-  CFTimeInterval _first, _last;
+  NbAdmissionRecorder *_recorder;
+  NSString *_logName;
 }
 
 - (void)viewDidLoad {
@@ -66,7 +101,6 @@
   _result = [[UILabel alloc] init];
   _result.numberOfLines = 0;
   _result.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-  _result.text = @"Type Pinyin, leave the candidates open, then flick up in the editor.";
   _editor = [[UITextView alloc] init];
   _editor.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
   _editor.keyboardDismissMode = UIScrollViewKeyboardDismissModeNone;
@@ -88,88 +122,135 @@
     [stack.topAnchor constraintEqualToAnchor:safe.topAnchor],
     [stack.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
   ]];
-  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(cancelSample:)
-      name:UIApplicationWillResignActiveNotification object:nil];
+
+  NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                     inDomains:NSUserDomainMask].firstObject;
+  NSURL *dir = [docs URLByAppendingPathComponent:@"ios_admission" isDirectory:YES];
+  [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES
+                                          attributes:nil error:nil];
+  NSString *session = NSUUID.UUID.UUIDString;
+  _logName = [session stringByAppendingPathExtension:@"jsonl"];
+  _recorder = [[NbAdmissionRecorder alloc]
+      initWithSession:session
+               device:admission_device()
+                build:admission_build()
+                 path:[dir URLByAppendingPathComponent:_logName].path];
+  _result.text = [NSString stringWithFormat:
+      @"Type Pinyin, leave the candidates open, then flick the editor. Let each scroll stop "
+      @"before the next. Gate: 3 consecutive runs, 120 Hz screen.\nLog: ios_admission/%@",
+      _logName];
+
+  NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+  [nc addObserver:self selector:@selector(resignActive:)
+             name:UIApplicationWillResignActiveNotification object:nil];
+  [nc addObserver:self selector:@selector(keyboardChanged:)
+             name:UIKeyboardWillChangeFrameNotification object:nil];
+  [nc addObserver:self selector:@selector(keyboardChanged:)
+             name:UIKeyboardWillHideNotification object:nil];
+}
+
+- (BOOL)marked {
+  return _editor.isFirstResponder && _editor.markedTextRange != nil;
+}
+
+- (NSDictionary *)conditions {
+  UIScreen *screen = self.view.window.windowScene.screen;
+  NSProcessInfo *info = NSProcessInfo.processInfo;
+  return @{
+    @"maximum_fps" : @(screen ? screen.maximumFramesPerSecond : 0),
+    @"low_power" : @(info.lowPowerModeEnabled),
+    @"thermal" : thermal_name(info.thermalState),
+  };
 }
 
 - (void)closeProbe {
   [self dismissViewControllerAnimated:YES completion:nil];
 }
 
-- (void)cancelSample:(NSNotification *)notification {
-  (void)notification;
+// Ends the active run; runs cut short are still exported so the validator sees broken streaks.
+- (void)endRun:(NSString *)reason completed:(BOOL)completed {
   [_link invalidate];
   _link = nil;
+  NSDictionary *run = [_recorder endRunAt:CACurrentMediaTime()
+                                   reason:reason
+                                completed:completed
+                                   marked:[self marked]
+                               conditions:[self conditions]];
+  if (run == nil) return;
+  NSDictionary *comp = run[@"composition"];
+  NSArray<NSNumber *> *ticks = run[@"ticks"][@"timestamp"];
+  NSInteger fast = 0;
+  for (NSUInteger i = 1; i < ticks.count; ++i) {
+    if (ticks[i].doubleValue - ticks[i - 1].doubleValue <= 1.0 / 110.0) ++fast;
+  }
+  NSDictionary *end = run[@"end"][@"conditions"];
+  _result.text = [NSString stringWithFormat:
+      @"Run %@ %@ (%@) · scroll %.0f pt · marked %@/%@ checks\n"
+      @"DisplayLink ≤1/110 s %ld/%lu intervals · screen %@ Hz · low power %@ · thermal %@\n"
+      @"Log: ios_admission/%@",
+      run[@"run_index"], run[@"status"], reason,
+      [run[@"scroll"][@"max_displacement_pt"] doubleValue], comp[@"present"], comp[@"checks"],
+      (long)fast, (unsigned long)(ticks.count ? ticks.count - 1 : 0), end[@"maximum_fps"],
+      [end[@"low_power"] boolValue] ? @"on" : @"off", end[@"thermal"], _logName];
+}
+
+- (void)resignActive:(NSNotification *)notification {
+  (void)notification;
+  [self endRun:@"resign_active" completed:NO];
+}
+
+- (void)keyboardChanged:(NSNotification *)notification {
+  (void)notification;
+  [_recorder observe:NbAdmissionSourceKeyboard marked:[self marked]];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
   [super viewWillDisappear:animated];
-  [self cancelSample:nil];
+  [self endRun:@"dismissed" completed:NO];
 }
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scroll {
-  [self cancelSample:nil];
-  _startedMarked = _editor.isFirstResponder && _editor.markedTextRange != nil;
-  _lostMark = NO;
-  _startY = scroll.contentOffset.y;
-  _distance = 0;
-  _first = _last = 0;
-  _intervals = _fastIntervals = 0;
-  _maximumHz = self.view.window.windowScene.screen.maximumFramesPerSecond;
-  float rate = MIN(120, _maximumHz);
+  [self endRun:@"new_drag" completed:NO];
+  NSInteger maximum = self.view.window.windowScene.screen.maximumFramesPerSecond;
+  float rate = (float)MIN(120, maximum);
+  CAFrameRateRange range = CAFrameRateRangeMake(MIN(60.0f, rate), rate, rate);
+  [_recorder beginRunAt:CACurrentMediaTime()
+                offsetY:scroll.contentOffset.y
+                 marked:[self marked]
+             conditions:[self conditions]
+           requestedFps:@{@"min" : @(range.minimum), @"max" : @(range.maximum),
+                          @"preferred" : @(range.preferred)}];
   _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
-  _link.preferredFrameRateRange = CAFrameRateRangeMake(MIN(60.0f, rate), rate, rate);
+  _link.preferredFrameRateRange = range;
   [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-}
-
-- (void)observeInput {
-  if (_link && _startedMarked && (!_editor.isFirstResponder || !_editor.markedTextRange)) {
-    _lostMark = YES;
-  }
 }
 
 - (void)textViewDidChange:(UITextView *)textView {
   (void)textView;
-  [self observeInput];
+  [_recorder observe:NbAdmissionSourceText marked:[self marked]];
+}
+
+- (void)textViewDidChangeSelection:(UITextView *)textView {
+  (void)textView;
+  [_recorder observe:NbAdmissionSourceSelection marked:[self marked]];
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scroll {
-  if (!_link) return;
-  _distance = MAX(_distance, fabs(scroll.contentOffset.y - _startY));
-  [self observeInput];
+  [_recorder scrolledTo:scroll.contentOffset.y marked:[self marked]];
 }
 
 - (void)tick:(CADisplayLink *)link {
-  [self observeInput];
-  if (_last == 0) {
-    _first = link.timestamp;
-  } else {
-    ++_intervals;
-    if (link.timestamp - _last <= 1.0 / 110.0) ++_fastIntervals;
-  }
-  _last = link.timestamp;
-}
-
-- (void)finishSample {
-  if (!_link) return;
-  [self observeInput];
-  [self cancelSample:nil];
-  double hz = _last > _first ? _intervals / (_last - _first) : 0;
-  NSString *mark = !_startedMarked ? @"absent at start" : _lostMark ? @"lost" : @"observed";
-  _result.text = [NSString stringWithFormat:
-      @"Scroll %.0f pt · marked %@\nDisplayLink %.1f Hz (screen %ld Hz) · ≤9.1 ms %ld/%ld",
-      _distance, mark, hz, (long)_maximumHz, (long)_fastIntervals, (long)_intervals];
-  NSLog(@"IOS_INPUT_PROBE %@", _result.text);
+  [_recorder tickAt:link.timestamp target:link.targetTimestamp marked:[self marked]];
 }
 
 - (void)scrollViewDidEndDragging:(UIScrollView *)scroll willDecelerate:(BOOL)decelerate {
   (void)scroll;
-  if (!decelerate) [self finishSample];
+  if (!decelerate) [self endRun:@"drag_end" completed:YES];
 }
 
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scroll {
   (void)scroll;
-  [self finishSample];
+  [self endRun:@"decelerated" completed:YES];
 }
 
 @end

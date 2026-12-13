@@ -85,15 +85,61 @@ void append(std::string& list, const std::string& item) {
   list += item;
 }
 
-uint16_t be16(const uint8_t* data) {
+constexpr uint16_t be16(const uint8_t* data) {
   return static_cast<uint16_t>(data[0] << 8 | data[1]);
 }
 
-uint32_t be32(const uint8_t* data) {
+constexpr uint32_t be32(const uint8_t* data) {
   return static_cast<uint32_t>(be16(data)) << 16 | be16(data + 2);
 }
 
-std::string sfnt(const uint8_t* file, size_t size, size_t face) {
+// A v1 table can also contain v0 definitions. Only a matching BaseGlyphPaintRecord
+// identifies a v1 paint graph. Return 0 for no match and -1 for a malformed lookup.
+constexpr int colr_v1_paint(const uint8_t* table, size_t bytes, int glyph) {
+  if (bytes < 34) return -1;
+  const size_t offset = be32(table + 14);
+  if (!offset) return 0;
+  if (offset < 34 || offset > bytes - 4) return -1;
+  const uint8_t* list = table + offset;
+  const size_t size = bytes - offset;
+  const size_t count = be32(list);
+  if (count > (size - 4) / 6) return -1;
+  size_t lo = 0, hi = count;
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    const uint8_t* record = list + 4 + mid * 6;
+    const int id = be16(record);
+    if (id == glyph) {
+      // Paint offsets are relative to BaseGlyphList, not the record or COLR.
+      const size_t paint = be32(record + 2);
+      if (paint < 4 + 6 * count || paint >= size) return -1;
+      return list[paint] >= 1 && list[paint] <= 32 ? list[paint] : -1;
+    }
+    if (id < glyph) lo = mid + 1;
+    else hi = mid;
+  }
+  return 0;
+}
+
+// The dual-ABI build runs these lookup checks even when no Android font is available.
+static_assert([] {
+  uint8_t table[52]{};
+  table[17] = 34; // BaseGlyphList follows the v1 header.
+  table[37] = 2;
+  table[39] = 7;
+  table[43] = 16; // 4-byte count + two 6-byte records.
+  table[45] = 11;
+  table[49] = 17;
+  table[50] = 1;
+  table[51] = 10;
+  return colr_v1_paint(table, sizeof(table), 7) == 1 &&
+         colr_v1_paint(table, sizeof(table), 11) == 10 &&
+         colr_v1_paint(table, sizeof(table), 9) == 0 &&
+         colr_v1_paint(table, 51, 11) == -1 &&
+         colr_v1_paint(table, 49, 7) == -1;
+}(), "COLR v1 glyph offsets and bounds");
+
+std::string sfnt(const uint8_t* file, size_t size, size_t face, int glyph = -1) {
   constexpr const char* kTags[] = {
       "glyf", "CFF ", "CFF2", "CBDT", "CBLC", "COLR", "CPAL", "sbix", "SVG ", "GSUB", "GPOS"};
   size_t offset = 0;
@@ -120,6 +166,7 @@ std::string sfnt(const uint8_t* file, size_t size, size_t face) {
   }
   std::string tags;
   int colr_version = -1;
+  int paint = 0;
   for (size_t i = 0; i < tables; ++i) {
     const uint8_t* record = header + 12 + 16 * i;
     const size_t start = be32(record + 8);
@@ -137,10 +184,15 @@ std::string sfnt(const uint8_t* file, size_t size, size_t face) {
         return "{\"error\":\"truncated COLR version\"}";
       }
       colr_version = be16(file + start);
+      if (glyph >= 0 && colr_version == 1) {
+        paint = colr_v1_paint(file + start, bytes, glyph);
+        if (paint < 0) return "{\"error\":\"invalid COLR base glyph or paint offset\"}";
+      }
     }
   }
   return "{\"table_count\":" + std::to_string(tables) + ",\"tags\":[" + tags
-      + "],\"colr_version\":" + (colr_version < 0 ? "null" : std::to_string(colr_version)) + '}';
+      + "],\"colr_version\":" + (colr_version < 0 ? "null" : std::to_string(colr_version))
+      + (glyph < 0 ? "" : ",\"paint_format\":" + std::to_string(paint)) + '}';
 }
 
 std::string probe_file(const char* path, size_t face) {
@@ -342,15 +394,53 @@ std::string probe(int sdk) {
       + "\",\"enumeration\":" + enumeration + ",\"matches\":[" + matches + "],\"files\":["
       + results.files + "]}";
 }
+
+std::string font_tables(const char* path, size_t face, int glyph) {
+  const int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    return "{\"error\":\"open\",\"errno\":" + std::to_string(errno) + '}';
+  }
+  struct stat stat_buffer{};
+  std::string result;
+  if (fstat(fd, &stat_buffer) != 0 || stat_buffer.st_size <= 0) {
+    result = "{\"error\":\"fstat\"}";
+  } else {
+    const auto size = static_cast<size_t>(stat_buffer.st_size);
+    void* data = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (data == MAP_FAILED) {
+      result = "{\"error\":\"mmap\",\"errno\":" + std::to_string(errno) + '}';
+    } else {
+      result = sfnt(static_cast<const uint8_t*>(data), size, face, glyph);
+      munmap(data, size);
+    }
+  }
+  close(fd);
+  return result;
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_dev_nativebit_textspike_NativeBench_systemFonts(JNIEnv* env, jclass, jint sdk) {
-  const std::string result = probe(sdk);
+jbyteArray utf8_bytes(JNIEnv* env, const std::string& result) {
   const auto size = static_cast<jsize>(result.size());
   jbyteArray bytes = env->NewByteArray(size);
   if (bytes != nullptr) {
     env->SetByteArrayRegion(bytes, 0, size, reinterpret_cast<const jbyte*>(result.data()));
   }
   return bytes;
+}
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_dev_nativebit_textspike_NativeBench_fontTables(JNIEnv* env, jclass, jstring path, jint face,
+                                                   jint glyph) {
+  const char* chars = path == nullptr || face < 0 ? nullptr : env->GetStringUTFChars(path, nullptr);
+  if (chars == nullptr) {
+    return utf8_bytes(env, "{\"error\":\"invalid argument\"}");
+  }
+  const std::string result = font_tables(chars, static_cast<size_t>(face), glyph);
+  env->ReleaseStringUTFChars(path, chars);
+  return utf8_bytes(env, result);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_dev_nativebit_textspike_NativeBench_systemFonts(JNIEnv* env, jclass, jint sdk) {
+  return utf8_bytes(env, probe(sdk));
 }

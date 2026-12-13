@@ -20,6 +20,8 @@ OUT = ROOT / "_build/android_text_spike"
 PACKAGE = "dev.nativebit.textspike"
 LIB_NAME = "libnb_text_spike.so"
 API = 26
+SCHEMA = 3
+MIXED_KINDS = "TCTCTCT"
 ABIS = {
     "arm64-v8a": ("aarch64-linux-android", "AArch64"),
     "x86_64": ("x86_64-linux-android", "Advanced Micro Devices X86-64"),
@@ -132,7 +134,14 @@ def build_native(llvm, temp):
             raise RuntimeError(
                 f"Unexpected ELF for {abi}: needed={sorted(needed)}, API 29 imports={sorted(imports)}"
             )
-        for method in ("lineMetrics", "stagePixels", "inspectPixels", "systemFonts"):
+        for method in (
+            "lineMetrics",
+            "stagePixels",
+            "inspectPixels",
+            "stageRects",
+            "systemFonts",
+            "fontTables",
+        ):
             if not re.search(
                 rf"\bGLOBAL\s+DEFAULT\s+\d+\s+Java_dev_nativebit_textspike_NativeBench_{method}$",
                 elf,
@@ -329,6 +338,114 @@ def read_result(device, token):
     return None
 
 
+def valid_color_records(fonts):
+    records = fonts.get("color_records")
+    files = fonts.get("files")
+    if not isinstance(records, list) or len(records) != fonts["color_glyphs"] or not isinstance(files, list):
+        return False
+    matches = 0
+    for row in records:
+        if not isinstance(row, dict):
+            return False
+        index, glyph, paint = (row.get(k) for k in ("file_index", "glyph_id", "paint_format"))
+        start = row.get("utf16_start")
+        if not (type(index) is int and 0 <= index < len(files)
+                and type(start) is int and start >= 0
+                and type(glyph) is int and 0 <= glyph <= 65535
+                and type(paint) is int and 0 <= paint <= 32):
+            return False
+        face = files[index]
+        sfnt = face.get("sfnt") if isinstance(face, dict) else None
+        if not isinstance(sfnt, dict) or "error" in sfnt:
+            return False
+        tags = sfnt.get("tags")
+        if not isinstance(tags, list) or not any(t in tags for t in ("COLR", "CBDT", "sbix", "SVG ")):
+            return False
+        if paint:
+            if sfnt.get("colr_version") != 1 or "COLR" not in tags:
+                return False
+            matches += 1
+    return matches == fonts.get("colr_v1_glyphs")
+
+
+def validate_result(result, sdk, path):
+    """Check a device result; return the segment summary for the OK line."""
+    if (
+        result.get("status") != "ok"
+        or result.get("sdk") != sdk
+        or result.get("schema") != SCHEMA
+    ):
+        raise RuntimeError(
+            f"Invalid or failed benchmark result: {path} segment_failures="
+            f"{(result.get('mixed_segments') or {}).get('failures')} "
+            f"segment_error={result.get('segment_error')}"
+        )
+    fonts = result["system_fonts"]
+    if sdk >= 29 and (
+        fonts["status"] != "ok"
+        or fonts["enumeration"]["status"] != "ok"
+        or fonts["enumeration"]["total_faces"] == 0
+        or any(case["failed_iterations_including_first"] for case in fonts["matches"])
+    ):
+        raise RuntimeError(f"API 29+ font probe did not complete: {path}")
+    if sdk < 29 and fonts["status"] != "below_api_29":
+        raise RuntimeError(f"Unexpected font API result on API {sdk}: {path}")
+
+    mixed = result["mixed_segments"]
+    batch = mixed["batch"]
+    planes = mixed["planes"]
+    zero = {
+        "coverage_gaps": mixed["geometry"]["coverage_gaps"],
+        "advance_mismatches": mixed["geometry"]["advance_mismatches"],
+        "classifier_mismatches": mixed["tint_classification"]["classifier_mismatches"],
+        "missing_ink": mixed["tint_classification"]["missing_ink"],
+        "segment_mismatches": mixed["hit"]["segment_mismatches"],
+        "offset_mismatches": mixed["hit"]["offset_mismatches"],
+        "boundary_roundtrip_failures": mixed["hit"]["boundary_roundtrip_failures"],
+        "r8_ink_in_color_columns": planes["r8_ink_in_color_columns"],
+        "bgra_ink_outside_color_columns": planes["bgra_ink_outside_color_columns"],
+        "edge_ink_pixels": planes["edge_ink_pixels"],
+        "nonzero_rgb_at_zero_alpha": batch["nonzero_rgb_at_zero_alpha"],
+        "non_premultiplied_pixels": batch["non_premultiplied_pixels"],
+    }
+    problems = [f"{name}={value}" for name, value in zero.items() if value != 0]
+    if (
+        mixed["status"] != "ok"
+        or mixed["failures"]
+        or mixed["line_count"] != 1
+        or mixed["kinds"] != MIXED_KINDS
+    ):
+        problems.append(f"status={mixed['status']} kinds={mixed.get('kinds')}")
+    if (
+        batch["r8_staged_ink"] != batch["r8_plane_ink"]
+        or batch["bgra_staged_ink"] != batch["bgra_plane_ink"]
+        or not batch["r8_plane_ink"]
+        or not batch["bgra_chromatic_pixels"]
+        or 0 in planes["chromatic_pixels_by_color_segment"]
+    ):
+        problems.append("staged ink does not match the R8/BGRA planes")
+    segment_fonts = mixed["fonts"]
+    if sdk >= 31 and (
+        segment_fonts is None
+        or segment_fonts.get("color_glyphs", 0) <= 0
+        or segment_fonts.get("tintable_glyphs", 0) <= 0
+        or segment_fonts.get("unknown_font_glyphs") != 0
+        or segment_fonts["tintable_in_color_font"]
+        or segment_fonts["color_in_text_font"]
+        or not valid_color_records(segment_fonts)
+    ):
+        problems.append(f"segment font tables: {segment_fonts}")
+    if problems:
+        raise RuntimeError(
+            f"Mixed segment probe failed ({'; '.join(problems)}): {path}"
+        )
+    colr = "n/a" if segment_fonts is None else segment_fonts["colr_v1_glyphs"]
+    return (
+        f"segments={mixed['kinds']} r8_ink={batch['r8_plane_ink']} "
+        f"bgra_ink={batch['bgra_plane_ink']} colr_v1_glyphs={colr}"
+    )
+
+
 def run_device(adb, apk, serial, timeout):
     serial = select_device(adb, serial)
     device = [str(adb), "-s", serial]
@@ -370,26 +487,10 @@ def run_device(adb, apk, serial, timeout):
         document = json.dumps(result, indent=2, ensure_ascii=False)
         path.write_text(document + "\n", encoding="utf-8")
         print(document, flush=True)
-        if (
-            result.get("status") != "ok"
-            or result.get("sdk") != sdk
-            or result.get("schema") != 1
-        ):
-            raise RuntimeError(f"Invalid or failed benchmark result: {path}")
-        fonts = result["system_fonts"]
-        if sdk >= 29 and (
-            fonts["status"] != "ok"
-            or fonts["enumeration"]["status"] != "ok"
-            or fonts["enumeration"]["total_faces"] == 0
-            or any(
-                case["failed_iterations_including_first"] for case in fonts["matches"]
-            )
-        ):
-            raise RuntimeError(f"API 29+ font probe did not complete: {path}")
-        if sdk < 29 and fonts["status"] != "below_api_29":
-            raise RuntimeError(f"Unexpected font API result on API {sdk}: {path}")
+        summary = validate_result(result, sdk, path)
         print(
-            f"ANDROID_TEXT_SPIKE_RUN_OK serial={serial} sdk={sdk} abi={result['abi']} result={path}",
+            f"ANDROID_TEXT_SPIKE_RUN_OK serial={serial} sdk={sdk} abi={result['abi']} "
+            f"{summary} result={path}",
             flush=True,
         )
         return

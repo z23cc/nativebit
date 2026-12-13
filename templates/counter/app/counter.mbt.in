@@ -1,0 +1,37 @@
+///|
+pub(all) enum Msg {
+  Increment
+}
+
+///|
+fn update(count : Int32, msg : Msg) -> Int32 {
+  match msg {
+    Increment => count + 1
+  }
+}
+
+///|
+fn view(count : Int32) -> @element.Element[Msg] {
+  let label = "Clicks: \{count}"
+  let ink = @nb.Color::rgb(21, 43, 56)
+  @element.div()
+  .bg(@nb.Color::rgb(242, 247, 247))
+  .padding(12.0)
+  .child(
+    @element.div()
+    .padding(16.0)
+    .radius(8.0)
+    .bg(@nb.Color::rgb(107, 229, 197))
+    .active_bg(@nb.Color::rgb(63, 202, 166))
+    .focusable()
+    .focus_outline(2.0, ink)
+    .ax(role=Button, label~)
+    .on_click(Increment)
+    .child(@element.text(label, size_pt=18.0, color=ink)),
+  )
+}
+
+///|
+pub fn counter_app() -> @element.App[Int32, Msg] {
+  { update, view, on_host: _ => None, }
+}

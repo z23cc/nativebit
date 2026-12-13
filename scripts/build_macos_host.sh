@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Single source of truth for building the NativeBit macOS host (`docs/phase4-spec.md` §3.2).
 #
-# Outputs (all under <root>/_build/macos/):
+# Outputs (all under <build-root>/_build/macos/):
 #   libnb_apple_shared_macos.a  Apple-shared core (platform/apple/native/*.m, zero AppKit)
 #   libnb_host_macos.a          shared core + macOS shell (platform/macos/native/*.m); linked by moon.pkg
 #   test_apple_shared_smoke     (--tests) shared core + test stubs only
@@ -14,14 +14,16 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+BUILD_ROOT=""
 MIN_MACOS=""
 BUILD_TESTS=0
 RUN_TESTS=0
 
 usage() {
   cat <<EOF
-Usage: $0 [--root <dir>] [--min-macos <ver>] [--tests] [--run-tests]
+Usage: $0 [--root <dir>] [--build-root <dir>] [--min-macos <ver>] [--tests] [--run-tests]
   --root <dir>        Repository root to build in (default: this checkout)
+  --build-root <dir>  Existing directory for _build/macos (default: repository root)
   --min-macos <ver>   Pass -mmacosx-version-min=<ver>
   --tests             Also build the three ObjC test binaries
   --run-tests         Build and run the three ObjC test binaries (implies --tests)
@@ -31,6 +33,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --root) ROOT="$(cd "$2" && pwd)"; shift 2 ;;
+    --build-root) BUILD_ROOT="$(cd "$2" && pwd)"; shift 2 ;;
     --min-macos) MIN_MACOS="$2"; shift 2 ;;
     --tests) BUILD_TESTS=1; shift ;;
     --run-tests) BUILD_TESTS=1; RUN_TESTS=1; shift ;;
@@ -64,7 +67,7 @@ if [[ -n "${MIN_MACOS}" ]]; then
   FLAGS+=("-mmacosx-version-min=${MIN_MACOS}")
 fi
 
-OUT=_build/macos
+OUT="${BUILD_ROOT:-$ROOT}/_build/macos"
 mkdir -p "${OUT}"
 
 objs_for() {

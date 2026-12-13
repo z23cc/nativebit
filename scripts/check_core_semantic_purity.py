@@ -8,9 +8,9 @@ and that platform hosts do not re-declare pure types (`CursorKind`, `DispatchBat
 
 from __future__ import annotations
 
+import argparse
 import pathlib
 import re
-import sys
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -42,17 +42,17 @@ def strip_line_comments(line: str) -> str:
     return line[:idx] if idx != -1 else line
 
 
-def main() -> int:
+def check_pure_packages(packages: list[pathlib.Path]) -> list[str]:
     violations: list[str] = []
 
-    for pdir in PURE_DIRS:
+    for pdir in packages:
         if not pdir.exists():
             continue
         for path in sorted(pdir.rglob("*.mbt")):
             name = path.name
-            if name.endswith("_test.mbt") or name.endswith("_wbtest.mbt"):
+            if name.endswith(("_test.mbt", "_wbtest.mbt")):
                 continue
-            rel = path.relative_to(REPO_ROOT).as_posix()
+            rel = path.relative_to(REPO_ROOT).as_posix() if path.is_relative_to(REPO_ROOT) else str(path)
             text = path.read_text(encoding="utf-8")
             for lineno, raw_line in enumerate(text.splitlines(), start=1):
                 code = strip_line_comments(raw_line)
@@ -65,10 +65,32 @@ def main() -> int:
                         violations.append(
                             f"{rel}:{lineno}: bare macOS kVK literal in chord_key() (use @engine.vk_*)"
                         )
-                if rel == "element/runtime.mbt" and FORBIDDEN_EDIT_META_PATTERN.search(code):
+                if FORBIDDEN_EDIT_META_PATTERN.search(code):
                     violations.append(
                         f"{rel}:{lineno}: hardcoded mod_meta editing shortcut (use self.primary_mod)"
                     )
+
+    return violations
+
+
+def check_app(app: pathlib.Path) -> list[str]:
+    violations = check_pure_packages([app])
+    manifest = app / "moon.pkg"
+    text = "\n".join(strip_line_comments(line) for line in manifest.read_text(encoding="utf-8").splitlines())
+    for forbidden in ("native-stub", "cc-flags", "cc-link-flags", "stub-cc-flags",
+                      "supported_targets", "z23cc/nativebit/platform/", "z23cc/nativebit/examples/"):
+        if forbidden in text:
+            violations.append(f"{manifest}: {forbidden} is not allowed in a shared app")
+    return violations
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--app", type=pathlib.Path, help="also verify a generated consumer app package")
+    args = parser.parse_args()
+    violations = check_pure_packages(PURE_DIRS)
+    if args.app:
+        violations.extend(check_app(args.app.resolve()))
 
     # Ensure platform packages do not duplicate pure element types
     platform_dir = REPO_ROOT / "platform"

@@ -47,6 +47,9 @@ jobs:
       - name: moon test --release (pure MoonBit packages, all targets)
         run: moon test --target all --release ${{ env.PURE_TEST_PKGS }}
 
+      - name: Test standalone counter on all targets and probe native linking on macOS
+        run: python scripts/test_nativebit.py -v
+
       - name: Verify pure package boundaries & web_preview import whitelist
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -176,7 +179,7 @@ jobs:
           for core_pkg in ("engine/moon.pkg", "element/moon.pkg"):
               core_imports = extract_imports(core_pkg)
               for imp in core_imports:
-                  if "json" in imp or imp == "z23cc/nativebit/base" or "platform/macos" in imp or "async" in imp:
+                  if "json" in imp or imp == "z23cc/nativebit/base" or "platform/" in imp or "async" in imp:
                       sys.exit(f"FORBIDDEN import '{imp}' in {core_pkg}")
 
           def strip_mbt_code(text: str) -> str:

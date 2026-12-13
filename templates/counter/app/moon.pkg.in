@@ -1,0 +1,8 @@
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/element",
+}
+
+import {
+  "z23cc/nativebit/engine",
+} for "wbtest"

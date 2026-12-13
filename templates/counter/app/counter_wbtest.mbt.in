@@ -1,0 +1,25 @@
+///|
+test "counter increments once on a primary click" {
+  let app : @element.App[Int32, Msg] = counter_app()
+  let runtime = @element.Runtime::new(app, 0, 480.0, 320.0, 1.0)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let accept = fn(_packet) -> @engine.SubmitResult { Accepted }
+  assert_true(runtime.frame([], 1000UL, shaper, accept) is Some(Accepted))
+  assert_eq(runtime.state(), 0)
+
+  let _ = runtime.frame(
+    [Pointer(1U, 2000UL, 1U, Down, Primary, 0U, 20.0, 20.0)],
+    2000UL,
+    shaper,
+    accept,
+  )
+  assert_eq(runtime.state(), 0)
+
+  let _ = runtime.frame(
+    [Pointer(1U, 3000UL, 1U, Up, Primary, 0U, 20.0, 20.0)],
+    3000UL,
+    shaper,
+    accept,
+  )
+  assert_eq(runtime.state(), 1)
+}

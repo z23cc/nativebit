@@ -125,4 +125,6 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 2 第一批](phase2-spec.md)及[第二批](phase2-batch2-spec.md) · 已完成 | 中文输入、10 万行列表、受控组件、脚本与预览、弹簧、NBEX 与检查器 |
 | [Phase 3](phase3-spec.md) · 已完成 | 多窗口、编辑器、可变行高、外部表面、无障碍和 [Electron 同机对照](phase3-benchmark-report.md) |
 | [Phase 4](phase4-spec.md) · 进行中 | 共享工作台和平台接口已落地。Windows 与 Web 待人工验收，iOS 待签名真机验证 |
-| [Phase 5 准入](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) | Android 已有窗口恢复和文本探针。下一步验证实体 GPU、图集上传、中文输入和 TalkBack |
+| [Phase 5](phase5-spec.md) · 开发者预览计划 | 先用外部模块验证单窗 SDK，再接入组件库、Gallery 和日志查看器。移动端按平台单独准入 |
+
+Phase 5 复用 `@element.App`。共享应用只定义状态、视图与更新逻辑。窗口入口按宿主单独编译，构建工具负责静态库和资源。平台成熟度与 SDK 接入进度分别记录，桌面与 Web 继续执行 [Phase 4 的发布验收](phase4-spec.md#63-下一轮验证顺序)。Android 现有证据见[窗口恢复](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)和[系统文本](probes/p45-android-text-route-report.md)。

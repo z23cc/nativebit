@@ -74,9 +74,10 @@ def parse_mbt_uint_lets(paths: list[pathlib.Path]) -> dict[str, int]:
     out: dict[str, int] = {}
     for p in paths:
         for line in p.read_text(encoding="utf-8").splitlines():
-            m = re.match(r"^\s*pub\s+let\s+([a-z0-9_]+)\s*:\s*(?:UInt32|Int32)\s*=\s*(.+)$", line)
+            m = re.match(r"^(?:pub\s+)?let\s+([a-z0-9_]+)\s*:\s*(?:UInt32|Int32|UInt16)\s*=\s*(.+)$", line)
             if m:
-                val = eval_c_uint(m.group(2))
+                expr = re.sub(r"\((\d+)\s*:\s*UInt16\)", r"\1", m.group(2))
+                val = eval_c_uint(expr)
                 if val is not None:
                     out[m.group(1)] = val
     return out
@@ -149,6 +150,8 @@ def main() -> int:
     c_vals = parse_c_macros(WIRE_H)
     mbt_vals = parse_mbt_uint_lets(
         [
+            REPO_ROOT / "element" / "host_protocol.mbt",
+            REPO_ROOT / "engine" / "packet.mbt",
             REPO_ROOT / "engine" / "events.mbt",
             REPO_ROOT / "engine" / "packet_ext.mbt",
             REPO_ROOT / "element" / "host_command.mbt",
@@ -157,6 +160,12 @@ def main() -> int:
     )
 
     parity_pairs = [
+        ("NB_FRAME_VERSION", "frame_version"),
+        ("NB_SIDECAR_VERSION", "sidecar_version"),
+        ("NB_EVENT_RING_VERSION", "event_ring_version"),
+        ("NB_DISPATCH_LEDGER_VERSION", "dispatch_ledger_version"),
+        ("NB_AX_VERSION", "nbax_version"),
+        ("NB_WIRE_ABI_VERSION", "wire_abi_version"),
         # Modifiers
         ("NB_MOD_SHIFT", "mod_shift"),
         ("NB_MOD_CTRL", "mod_ctrl"),

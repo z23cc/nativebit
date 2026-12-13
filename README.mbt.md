@@ -10,6 +10,17 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 Run commands from the repository root with MoonBit (tested with `0.1.20261207`) and Python 3. Start with `moon update` on a fresh checkout.
 
+**Standalone counter** · Choose a directory that does not exist. Install Node.js for the JS test and a C compiler for the native test. The macOS probe also requires Xcode.
+
+```sh
+python3 scripts/nativebit.py new "../Counter Example"
+python3 scripts/nativebit.py check "../Counter Example"
+# macOS
+python3 scripts/nativebit.py probe "../Counter Example"
+```
+
+Edit `app/counter.mbt` in the generated project. The `check` command tests a click on Wasm, Wasm-GC, JS and native. The `probe` command rebuilds the macOS library, verifies ARC and the six protocol versions, then prints `NATIVEBIT_PROBE_OK count=1` without opening a window. The tool uses this local SDK and creates a temporary workspace under the project's `_build/`. It leaves existing `moon.work` files alone.
+
 **Web** · With Node.js 24 installed, run the following command and open the printed localhost URL in Chrome. Stop the server with Ctrl+C.
 
 ```sh
@@ -74,7 +85,7 @@ pub fn counter_app() -> @element.App[Int32, Msg] {
 }
 ```
 
-The counter defines the application logic. See the [Windows entry point](examples/workbench_win/main.mbt) for an example of connecting the [shared workbench](examples/workbench_app/app.mbt) to a host.
+The [counter template](templates/counter/app/counter.mbt.in) adds styling, focus and a button label. See the [Phase 5 implementation plan](docs/phase5-spec.md) for the single-window API and platform acceptance criteria.
 
 To test just the root package and the geometry example below, run `moon test --target all -p z23cc/nativebit`.
 
@@ -168,6 +179,7 @@ moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/n
 moon test --target all --release -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app
 python3 scripts/check_core_semantic_purity.py
 python3 scripts/check_wire_abi_parity.py
+python3 scripts/test_nativebit.py -v
 ```
 
 ### Browser Preview
@@ -236,6 +248,7 @@ On a dedicated, unlocked emulator or test device without the debug probe install
 
 ## Documentation
 
+- [Phase 5 · Standalone SDK, components, application and platform gates](docs/phase5-spec.md)
 - [Architecture and roadmap](docs/architecture.md) · [Phase 4 platform requirements and verification](docs/phase4-spec.md) · [Web ABI](platform/web/WEB_ABI.md)
 - [Phase 1 · Layout and NBFP v1](docs/phase1-spec.md)
 - Phase 2 · [Input and workbench](docs/phase2-spec.md) · [Components and verification](docs/phase2-batch2-spec.md) · [Springs](docs/phase2-p210-spring-spec.md) · [NBEX and inspector](docs/phase2-p211-inspector-spec.md)

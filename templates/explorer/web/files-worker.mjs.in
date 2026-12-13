@@ -1,0 +1,21 @@
+// Dedicated worker for the Explorer Web importer: reads and validates one batch of files
+// off the main thread and posts back only decoded text or the reason the batch failed.
+import { basename, checkFile, unreadable } from "./files.mjs";
+
+self.onmessage = async ({ data: { files, limits } }) => {
+  let total = 0;
+  for (const file of files) {
+    const name = basename(file.name);
+    let checked;
+    try {
+      checked = checkFile(await file.arrayBuffer(), name, total, limits);
+    } catch {
+      checked = { error: unreadable(name) };
+    }
+    self.postMessage(checked);
+    if (checked.error !== undefined) return;
+    total = checked.total;
+  }
+};
+// Tells the importer the module loaded; failures before this fall back to the main thread.
+self.postMessage({ ready: true });

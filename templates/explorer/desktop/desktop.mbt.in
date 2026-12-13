@@ -1,44 +1,106 @@
 ///|
-/// Files opened with `--open` are read once at startup and never written.
+/// Files opened with `--open` are read once, off the UI thread, and never written.
 let max_files : Int32 = 8
 
 ///|
-let max_total_bytes : Int32 = 8 * 1024 * 1024
+/// Desktop launches import as ticket 1; the Web host numbers its own imports.
+let ticket : Int32 = 1
 
 ///|
-/// Counts the empty line after a trailing newline, so it is the newline count plus one.
-let max_lines : Int32 = 120000
-
-///|
-priv enum ReadResult {
-  Read(Bytes)
-  NotFound
-  CannotOpen
-  NotRegular
-  OverBudget
-  ReadFailed
+/// One launch's `--open` import. Arguments are parsed at start; the files are read,
+/// validated and decoded by a native worker and delivered one per `poll`.
+pub struct Launch {
+  priv names : Array[String]
+  priv error : String?
+  // Native job handle, 0 once released or when nothing is being read.
+  priv mut job : Int64
+  priv mut next : Int32
 }
 
 ///|
-/// Explorer state for this launch: the default example without `--open`, otherwise the
-/// opened files, or the reason none were opened.
-pub fn start() -> @app.State {
-  let state = @app.initial_state(width=1100.0, height=740.0)
-  let args = @env.args()
-  match load(args[1:], read_file) {
-    Ok([]) => state
-    Ok(files) => @app.with_files(state, files, incremental=true)
-    Err(reason) => @app.with_error(state, reason)
+/// Starts this launch from the command line. Only parses arguments and hands the paths
+/// to the worker; the window state is built by `initial`.
+pub fn start() -> Launch {
+  launch(@env.args()[1:])
+}
+
+///|
+fn launch(args : ArrayView[String]) -> Launch {
+  match parse(args) {
+    Ok([]) => { names: [], error: None, job: 0L, next: 0, }
+    Ok(paths) => {
+      let job = start_job(paths)
+      guard job != 0L else {
+        {
+          names: [],
+          error: Some("Could not start reading files"),
+          job,
+          next: 0,
+        }
+      }
+      { names: paths.map(basename), error: None, job, next: 0, }
+    }
+    Err(reason) => { names: [], error: Some(reason), job: 0L, next: 0, }
   }
 }
 
 ///|
-/// Reads every `--open <path>` in `args` (program name excluded), all or nothing.
-/// Names are basenames: neither files nor reasons carry the rest of the path.
-fn load(
-  args : ArrayView[String],
-  read : (String, Int32) -> ReadResult,
-) -> Result[Array[(String, String)], String] {
+/// The default example, the launch error, or the example with Cancel while the files
+/// load. Built on each call so the launch keeps no state alive for the whole run.
+pub fn Launch::initial(self : Launch) -> @app.State {
+  let state = @app.initial_state(width=1100.0, height=740.0)
+  if self.error is Some(reason) {
+    @app.with_error(state, reason)
+  } else if self.names.is_empty() {
+    state
+  } else {
+    @app.begin_local_import(state, ticket, self.names.length())
+  }
+}
+
+///|
+/// Delivers at most one finished file or the first failure. Stops reading as soon as
+/// the state no longer accepts this import, e.g. after Cancel.
+pub fn Launch::poll(
+  self : Launch,
+  s : @app.State,
+) -> @element.SourcePoll[@app.Msg] {
+  guard self.job != 0L else { return Finished }
+  guard @app.accepts_import(s, ticket) else {
+    self.dispose()
+    return Finished
+  }
+  let i = self.next
+  let name = self.names[i]
+  match job_status(self.job, i) {
+    -1 => Waiting
+    0 => {
+      let text = job_take(self.job, i)
+      self.next = i + 1
+      if self.next == self.names.length() {
+        self.dispose()
+      }
+      Message(@app.import_file(ticket, name, text))
+    }
+    status => {
+      self.dispose()
+      Message(@app.import_error(ticket, "\{name}: \{reason(status)}"))
+    }
+  }
+}
+
+///|
+/// Stops the worker without waiting for it. Safe to call more than once.
+pub fn Launch::dispose(self : Launch) -> Unit {
+  if self.job != 0L {
+    job_release(self.job)
+    self.job = 0L
+  }
+}
+
+///|
+/// Collects every `--open <path>` in `args` (program name excluded) without reading.
+fn parse(args : ArrayView[String]) -> Result[Array[String], String] {
   let paths = []
   for i = 0; i < args.length(); i = i + 1 {
     if args[i] == "--open" {
@@ -52,46 +114,21 @@ fn load(
   if paths.length() > max_files {
     return Err("Too many files: \{paths.length()} (limit \{max_files})")
   }
-  let files = []
-  let mut used = 0
-  for path in paths {
-    let name = basename(path)
-    let data = match read(path, max_total_bytes - used) {
-      Read(data) => data
-      NotFound => return Err("\{name}: file not found")
-      CannotOpen => return Err("\{name}: cannot be opened")
-      NotRegular => return Err("\{name}: not a regular file")
-      OverBudget => return Err("\{name}: files exceed 8 MiB in total")
-      ReadFailed => return Err("\{name}: could not be read")
-    }
-    used += data.length()
-    guard used <= max_total_bytes else {
-      return Err("\{name}: files exceed 8 MiB in total")
-    }
-    match decode(data) {
-      Ok(text) => files.push((name, text))
-      Err(problem) => return Err("\{name}: \{problem}")
-    }
-  }
-  Ok(files)
+  Ok(paths)
 }
 
 ///|
-fn decode(data : Bytes) -> Result[String, String] {
-  let mut lines = 1
-  for byte in data {
-    match byte {
-      b'\x00' => return Err("contains NUL bytes")
-      b'\n' => lines += 1
-      _ => ()
-    }
-  }
-  guard lines <= max_lines else { return Err("more than \{max_lines} lines") }
-  // A leading BOM is an encoding marker, not text, so it is dropped.
-  try @utf8.decode(data, ignore_bom=true) catch {
-    _ => Err("not valid UTF-8")
-  } noraise {
-    text => Ok(text)
+/// Failure reasons for the worker's slot statuses, shown after the file's basename.
+fn reason(status : Int32) -> String {
+  match status {
+    1 => "file not found"
+    3 => "not a regular file"
+    4 => "files exceed 8 MiB in total"
+    5 => "could not be read"
+    6 => "contains NUL bytes"
+    7 => "more than 120000 lines"
+    8 => "not valid UTF-8"
+    _ => "cannot be opened"
   }
 }
 
@@ -119,34 +156,37 @@ fn is_separator(unit : UInt16) -> Bool {
 }
 
 ///|
-#borrow(path, out)
-extern "c" fn read_file_ffi(
-  path : Bytes,
-  limit : Int32,
-  out : FixedArray[Int32],
-) -> Bytes = "nb_explorer_read_file"
-
-///|
-/// Reads the regular file at `path`, failing with `OverBudget` past `budget` bytes.
-fn read_file(path : String, budget : Int32) -> ReadResult {
-  // The stub takes a NUL-terminated path, so an embedded NUL would name another file.
-  guard !path.contains_char('\u0000') else { CannotOpen }
-  let utf8 = @utf8.encode(path)
-  let os_path = Bytes::makei(utf8.length() + 1, i => {
-    if i < utf8.length() {
-      utf8[i]
+/// Hands UTF-8 copies of `paths` to a new worker. A path with an embedded NUL is
+/// reported as unopenable when its turn comes, never truncated to another file.
+fn start_job(paths : Array[String]) -> Int64 {
+  let encoded = paths.map(path => {
+    if path.contains_char('\u0000') {
+      b""
     } else {
-      b'\x00'
+      @utf8.encode(path)
     }
   })
-  let out = FixedArray::make(1, 0)
-  let data = read_file_ffi(os_path, budget, out)
-  match out[0] {
-    0 => Read(data)
-    1 => NotFound
-    3 => NotRegular
-    4 => OverBudget
-    5 => ReadFailed
-    _ => CannotOpen
+  let lens = FixedArray::makei(encoded.length(), i => encoded[i].length())
+  let packed = Buffer()
+  for bytes in encoded {
+    packed.write_bytesview(bytes)
   }
+  job_start(packed.to_bytes(), lens, encoded.length())
 }
+
+///|
+#borrow(paths, lens)
+extern "c" fn job_start(
+  paths : Bytes,
+  lens : FixedArray[Int32],
+  count : Int32,
+) -> Int64 = "nb_explorer_job_start"
+
+///|
+extern "c" fn job_status(job : Int64, index : Int32) -> Int32 = "nb_explorer_job_status"
+
+///|
+extern "c" fn job_take(job : Int64, index : Int32) -> String = "nb_explorer_job_take"
+
+///|
+extern "c" fn job_release(job : Int64) -> Unit = "nb_explorer_job_release"

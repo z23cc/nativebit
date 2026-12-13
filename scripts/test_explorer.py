@@ -32,6 +32,7 @@ class ExplorerTests(unittest.TestCase):
             "nativebit.json",
             "app/moon.pkg",
             "app/explorer.mbt",
+            "app/p65_import_wbtest.mbt",
             "desktop/moon.pkg",
             "desktop/desktop.mbt",
             "desktop/explorer_file.c",
@@ -44,6 +45,7 @@ class ExplorerTests(unittest.TestCase):
             "web/app.mjs",
             "web/commands.mbt",
             "web/files.mjs",
+            "web/files-worker.mjs",
             "web/files.mbt",
             *entries,
         )
@@ -60,6 +62,15 @@ class ExplorerTests(unittest.TestCase):
                 source = (self.project / entry).read_text(encoding="utf-8")
                 self.assertRegex(source, r"\bnbax_v4\s*=\s*true\b")
                 self.assertNotRegex(source, r"\bnbax_v[23]\s*=\s*true\b")
+
+    def test_desktop_entry_uses_and_releases_startup_source(self):
+        self.new_project()
+        for target in ("macos", "windows"):
+            with self.subTest(target=target):
+                source = (self.project / target / "main.mbt").read_text(encoding="utf-8")
+                self.assertIn("@desktop.start()", source)
+                self.assertRegex(source, r"[(,]\s*source\s*=")
+                self.assertRegex(source, r"(?m)^\s*defer\b")
 
     def test_check_from_external_directory(self):
         self.new_project()

@@ -2,6 +2,7 @@ import {
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
   "@@NB_MODULE@@/app",
+  "z23cc/nativebit/element",
 }
 
 supported_targets = "-all+native"

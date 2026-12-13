@@ -215,6 +215,53 @@ class PackageAppTests(unittest.TestCase):
             package_app.package(explorer, "web", self.output)
         self.assert_no_output()
 
+    def test_explorer_requires_worker_only_when_referenced(self):
+        explorer = self.root / "Explorer"
+        with redirect_stdout(StringIO()):
+            nativebit.new(explorer, "explorer")
+        web = explorer / "web"
+        (web / "files-worker.mjs").unlink(missing_ok=True)
+        wasm = self.root / "built.wasm"
+        wasm.write_bytes(b"\x00asm\x01\x00\x00\x00")
+        build = explorer / "_build"
+        build.mkdir()
+        worker_reference = 'new Worker(new URL("./files-worker.mjs", import.meta.url));\n'
+
+        with (
+            patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
+            ),
+            patch.object(nativebit, "build_app", return_value=wasm),
+        ):
+            for importer in (None, "app.mjs", "files.mjs", "bare-url", "legacy-comment"):
+                with self.subTest(importer=importer):
+                    for name, content in (
+                        ("app.mjs", 'import "./files.mjs";\n'),
+                        ("files.mjs", "export {};\n"),
+                    ):
+                        if name == importer:
+                            content += worker_reference
+                        if name == "app.mjs" and importer == "bare-url":
+                            content += worker_reference.replace("./files-worker", "files-worker")
+                        if name == "files.mjs" and importer == "legacy-comment":
+                            content += "// No ./files-worker.mjs needed in this FileReader build.\n"
+                        (web / name).write_text(content, encoding="utf-8")
+                    self.output = self.root / f"site-{importer}"
+                    if importer in (None, "legacy-comment"):
+                        package_app.package(explorer, "web", self.output)
+                        self.assertEqual(
+                            (self.output / "files.mjs").read_bytes(),
+                            (web / "files.mjs").read_bytes(),
+                        )
+                        self.assertFalse((self.output / "files-worker.mjs").exists())
+                    else:
+                        with self.assertRaisesRegex(
+                            (OSError, ValueError), r"web[/\\]files-worker\.mjs"
+                        ):
+                            package_app.package(explorer, "web", self.output)
+                        self.assert_no_output()
+                        self.assertEqual(list(build.iterdir()), [])
+
     def desktop_build(self, expected_target):
         def build(work, project, module, target, *, release):
             self.assertEqual(

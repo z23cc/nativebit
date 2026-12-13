@@ -29,6 +29,22 @@ export function checkText(bytes, name, limits = LIMITS) {
   }
 }
 
+const mib = bytes => `${bytes / (1024 * 1024)} MiB`;
+const tooLarge = limits => `The selected files exceed ${mib(limits.maxBytes)} in total.`;
+export const unreadable = name => `Could not read "${name}".`;
+
+/**
+ * Validate one read file after `total` bytes of earlier files: `{ content, total }` with
+ * the new total, or `{ error }`. Shared by the main thread and the file worker.
+ */
+export function checkFile(data, name, total, limits = LIMITS) {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  // A file can grow between selection and reading.
+  if ((total += bytes.length) > limits.maxBytes) return { error: tooLarge(limits) };
+  const checked = checkText(bytes, name, limits);
+  return checked.error !== undefined ? checked : { content: checked.content, total };
+}
+
 /** Read `file` into bytes; an aborted `signal` rejects and stops a FileReader early. */
 export function readFile(file, signal) {
   const Reader = globalThis.FileReader;
@@ -44,7 +60,61 @@ export function readFile(file, signal) {
   });
 }
 
-const mib = bytes => `${bytes / (1024 * 1024)} MiB`;
+const FALLBACK = Symbol("fallback");
+
+/**
+ * Run one batch in a fresh worker from `spawn()`. The worker posts `{ ready }` once loaded,
+ * then `{ content }` per file in order or a final `{ error }`. `next()` resolves each in
+ * turn; FALLBACK when the worker failed before it was ready, so nothing was delivered and
+ * the main thread can redo the batch; a rejection when it failed later or was closed.
+ * Returns null when no worker could be constructed. `broken()` runs as soon as either
+ * startup failure is known, even when the batch was superseded before seeing it.
+ */
+function startWorker(spawn, files, limits, broken) {
+  let worker;
+  try {
+    worker = spawn();
+  } catch {}
+  if (!worker) {
+    broken();
+    return null;
+  }
+  const queue = [];
+  let ready = false, end = null, waiting = null;
+  const push = result => {
+    if (waiting) {
+      waiting(result);
+      waiting = null;
+    } else {
+      queue.push(result);
+    }
+  };
+  function close(fallback = false) {
+    if (end) return;
+    if (fallback) broken();
+    end = fallback ? FALLBACK : Promise.reject(new Error("worker closed"));
+    end.catch?.(() => {});
+    worker.onmessage = worker.onerror = worker.onmessageerror = null;
+    worker.terminate();
+    if (waiting) push(end);
+  }
+  worker.onmessage = ({ data }) => (data?.ready ? (ready = true) : push(data));
+  worker.onerror = worker.onmessageerror = event => {
+    event?.preventDefault?.();
+    close(!ready);
+  };
+  try {
+    worker.postMessage({ files, limits });
+  } catch {
+    close(true);
+    return null;
+  }
+  return {
+    next: () => (queue.length ? Promise.resolve(queue.shift())
+      : end ?? new Promise(resolve => { waiting = resolve; })),
+    close: () => close(),
+  };
+}
 
 /**
  * Import batches of files into `sink`. Each non-empty `open(files)` starts a new batch
@@ -56,7 +126,7 @@ const mib = bytes => `${bytes / (1024 * 1024)} MiB`;
  * call. Superseded, cancelled and disposed batches deliver nothing more, even when their
  * reads settle later or a sink call reenters `open`, `cancel` or `dispose`.
  */
-export function createImporter(sink, { wake = () => {}, read = readFile, limits = LIMITS } = {}) {
+export function createImporter(sink, { wake = () => {}, read = readFile, limits = LIMITS, worker } = {}) {
   let ticket = 0, current = 0, controller = null, disposed = false;
 
   function stop(id) {
@@ -86,6 +156,7 @@ export function createImporter(sink, { wake = () => {}, read = readFile, limits 
     const id = ticket = ticket >= 0x7fffffff ? 1 : ticket + 1;
     current = id;
     const { signal } = controller = new AbortController();
+    let pipe = null;
     try {
       if (!deliver(id, "begin", files.length)) return id;
       // The app rejects an oversized batch at begin with its own reason; just skip reading.
@@ -93,39 +164,41 @@ export function createImporter(sink, { wake = () => {}, read = readFile, limits 
         stop(id);
         return id;
       }
-      const tooLarge = `The selected files exceed ${mib(limits.maxBytes)} in total.`;
       let total = 0;
       for (const file of files) total += Number(file.size) || 0;
       if (total > limits.maxBytes) {
-        fail(id, tooLarge);
+        fail(id, tooLarge(limits));
         return id;
       }
       total = 0;
+      // A worker that is missing, blocked or unsupported is not tried again.
+      pipe = worker ? startWorker(worker, files, limits, () => { worker = null; }) : null;
+      // Abort covers replacement, cancellation, disposal and a refusing sink.
+      if (pipe) signal.addEventListener("abort", pipe.close, { once: true });
       for (const file of files) {
         const name = basename(file.name);
-        let bytes;
+        let checked;
         try {
-          bytes = await read(file, signal);
+          if (pipe) {
+            checked = await pipe.next();
+            if (current !== id || disposed) return id;
+            if (checked === FALLBACK) pipe = null;
+          }
+          if (!pipe) checked = checkFile(await read(file, signal), name, total, limits);
         } catch {
-          fail(id, `Could not read "${name}".`);
-          return id;
+          checked = { error: unreadable(name) };
         }
         if (current !== id || disposed) return id;
-        bytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-        // A file can grow between selection and reading.
-        if ((total += bytes.length) > limits.maxBytes) {
-          fail(id, tooLarge);
-          return id;
-        }
-        const checked = checkText(bytes, name, limits);
         if (checked.error !== undefined) {
           fail(id, checked.error);
           return id;
         }
+        total = checked.total;
         if (!deliver(id, "file", name, checked.content)) return id;
       }
       return id;
     } finally {
+      pipe?.close();
       if (current === id) {
         current = 0;
         controller = null;

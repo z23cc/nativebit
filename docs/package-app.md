@@ -26,12 +26,17 @@ is rejected. The command prints the output path on success.
 | --- | --- | --- |
 | `macos` | macOS with Xcode command-line tools | `counter.app` with `Contents/Info.plist` and `Contents/MacOS/counter`, built for the toolchain's architecture and deployment target |
 | `windows` | Windows x64 with MSVC | `counter.exe`, linked with the NativeBit host and using Windows system libraries |
-| `web` | A host that supports the MoonBit `wasm-gc` build | `index.html`, `app.mjs`, `web.wasm`, and the SDK's browser runtime modules under `js/`, plus the required `files.mjs` for Explorer |
+| `web` | A host that supports the MoonBit `wasm-gc` build | `index.html`, `app.mjs`, `web.wasm`, and the SDK's browser runtime modules under `js/`, plus `files.mjs` and `files-worker.mjs` for Explorer |
 
 Serve the Web directory over HTTP or HTTPS on a static host. Use
 `application/wasm` for `.wasm` and a JavaScript MIME type for `.mjs`, and use a
 browser with WebAssembly GC support. The output can also be served at a URL
 subpath because its generated asset URLs are relative.
+
+Keep both Explorer file modules beside `app.mjs`. The packager checks for
+`files-worker.mjs` when the entry point or importer references it. Older projects
+that only use FileReader still package without a worker. If a browser cannot
+start a module worker, Explorer uses FileReader and decodes on the main thread.
 
 Packaging copies the compiled application and the listed Web deployment files.
 Project source trees, SDK source trees, build caches, and user data directories

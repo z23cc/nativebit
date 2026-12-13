@@ -104,6 +104,12 @@ class PackageSdkTests(unittest.TestCase):
             self.assertIn("templates/logviewer/web/commands.mbt.in", names)
             self.assertIn("templates/explorer/web/files.mjs.in", names)
             self.assertIn("templates/explorer/desktop/explorer_file.c.in", names)
+            required = {
+                "templates/explorer/web/files-worker.mjs.in",
+                "element/window_source.mbt",
+                "examples/explorer_app/p65_import_wbtest.mbt",
+            }
+            self.assertEqual(required - names, set())
             hashes = {
                 entry.filename: digest(archive.read(entry))
                 for entry in entries
@@ -205,7 +211,11 @@ class PackageSdkTests(unittest.TestCase):
                 "--out-dir", str(site), cwd=self.scratch, prefix=prefix,
             )
         )
-        self.assertEqual((site / "files.mjs").read_bytes(), (explorer / "web/files.mjs").read_bytes())
+        for name in ("files.mjs", "files-worker.mjs"):
+            with self.subTest(name=name):
+                packaged = site / name
+                self.assertTrue(packaged.is_file(), f"missing packaged file: {name}")
+                self.assertEqual(packaged.read_bytes(), (explorer / "web" / name).read_bytes())
         self.assertGreater((site / "web.wasm").stat().st_size, 0)
         self.assertEqual(snapshot(sdk), before)
 

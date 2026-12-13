@@ -7,7 +7,11 @@ import {
 }
 
 // Values
+pub fn accepts_import(State, Int32) -> Bool
+
 pub fn begin_import(Int32, Int32) -> Msg
+
+pub fn begin_local_import(State, Int32, Int32) -> State
 
 pub fn commands() -> @element.CommandBindings[State, Msg]
 

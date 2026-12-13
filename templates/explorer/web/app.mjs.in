@@ -45,11 +45,14 @@ try {
     begin: (ticket, count) => live(() => wasm.nb_explorer_begin_import(ticket, count)),
     file: (ticket, name, content) => live(() => wasm.nb_explorer_import_file(ticket, name, content)),
     error: (ticket, reason) => live(() => wasm.nb_explorer_import_error(ticket, reason)),
-  }, { wake() {
-    wake();
-    // The final delivery clears busy when open() returns.
-    queueMicrotask(() => { cancel.hidden = !importer.busy; });
-  } });
+  }, {
+    wake() {
+      wake();
+      // The final delivery clears busy when open() returns.
+      queueMicrotask(() => { cancel.hidden = !importer.busy; });
+    },
+    worker: () => new Worker(new URL("./files-worker.mjs", import.meta.url), { type: "module" }),
+  });
   cancel.addEventListener("click", () => importer.cancel());
   const button = document.querySelector("#open-files");
   const input = document.querySelector("#files");

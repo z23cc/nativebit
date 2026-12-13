@@ -346,8 +346,7 @@ fn view(s : State) -> @element.Element[Msg] {
         t,
         500UL,
       )
-      if batch.all_received() {
-        // The browser owns cancellation until the last read is delivered.
+      if batch.can_cancel() {
         // A held press must not cancel a replacement batch on release.
         let cancel_key = 0x494D500000000000UL + s.ticket.to_uint64()
         @base.row(

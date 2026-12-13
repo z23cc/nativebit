@@ -134,10 +134,12 @@ fn run_wait_ms(
 ///
 /// The Win32 modal sizing loop blocks the pump while the user drags a border: the window is
 /// redrawn at its final size after the drag ends, not during it.
+/// An optional nonblocking source is polled after input until it finishes.
 pub fn[S, M] run(
   app : @element.App[S, M],
   init : S,
   frame_task? : (S) -> M?,
+  source? : @element.WindowSource[S, M],
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -150,6 +152,7 @@ pub fn[S, M] run(
     init,
     None,
     frame_task?,
+    source?,
     title~,
     width~,
     height~,
@@ -161,11 +164,13 @@ pub fn[S, M] run(
 
 ///|
 /// Open a window with application commands and acknowledged clipboard writes.
+/// The optional source follows the same polling contract as run.
 pub fn[S, M] run_with_commands(
   app : @element.App[S, M],
   init : S,
   commands : @element.CommandBindings[S, M],
   frame_task? : (S) -> M?,
+  source? : @element.WindowSource[S, M],
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -178,6 +183,7 @@ pub fn[S, M] run_with_commands(
     init,
     Some(commands),
     frame_task?,
+    source?,
     title~,
     width~,
     height~,
@@ -193,6 +199,7 @@ fn[S, M] run_session(
   init : S,
   commands : @element.CommandBindings[S, M]?,
   frame_task? : (S) -> M?,
+  source? : @element.WindowSource[S, M],
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -303,6 +310,11 @@ fn[S, M] run_session(
       now_ns,
       run_wait_ms(wants, now_ns, next_due_ns),
     )
+    let wait_ms = if source is Some(src) {
+      src.cap_wait_ms(wait_ms)
+    } else {
+      wait_ms
+    }
     let batch = ctx.poll_dispatch(wait_ms~)
     // Always acknowledge, even for the closing batch: the pump stops taking OS input while a
     // focus barrier is outstanding.
@@ -311,6 +323,10 @@ fn[S, M] run_session(
     )
     if session.exit_requested() {
       break
+    }
+    // Apply input first so a cancellation wins over a ready background result.
+    if source is Some(src) && src.pump(rt) {
+      session.request_frame()
     }
     let due = host_now_ns() >= next_due_ns || win.metrics_gen() != attempt_gen
     if due && session.wants_frame() {

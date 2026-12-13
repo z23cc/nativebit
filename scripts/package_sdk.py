@@ -36,6 +36,7 @@ REQUIRED = {
     "templates/counter/app/counter_wbtest.mbt.in",
     "templates/counter/web/index.html.in",
     "templates/counter/web/app.mjs.in",
+    "element/window_source.mbt",
     "platform/macos/run.mbt",
     "platform/windows/run.mbt",
     "platform/web/driver.mbt",
@@ -70,6 +71,7 @@ REQUIRED = {
     "examples/explorer_app/sort.mbt",
     "examples/explorer_app/tasks.mbt",
     "examples/explorer_app/import_files.mbt",
+    "examples/explorer_app/p65_import_wbtest.mbt",
     "examples/explorer_app/p64_import_wbtest.mbt",
     "examples/explorer_app/p64_sort_wbtest.mbt",
     "examples/explorer_app/p64_budget_wbtest.mbt",
@@ -80,7 +82,7 @@ REQUIRED = {
     *(f"templates/explorer/desktop/{name}.in"
       for name in ("moon.pkg", "desktop.mbt", "desktop_wbtest.mbt", "explorer_file.c")),
     *(f"templates/explorer/web/{name}.in"
-      for name in ("index.html", "app.mjs", "files.mjs", "files.mbt", "commands.mbt")),
+      for name in ("index.html", "app.mjs", "files.mjs", "files-worker.mjs", "files.mbt", "commands.mbt")),
 }
 
 

@@ -1,5 +1,6 @@
 ///|
 priv struct ImportBatch {
+  desktop : Bool
   count : Int32
   docs : Array[Document]
   queue : Array[(String, String)]
@@ -15,13 +16,59 @@ fn import_batch(
   count : Int32,
   docs : Array[Document],
   queue : Array[(String, String)],
+  desktop~ : Bool = false,
 ) -> ImportBatch {
-  { count, docs, queue, offset: 0, start: 0, end: 0, chunks: [], lines: 0, }
+  {
+    desktop,
+    count,
+    docs,
+    queue,
+    offset: 0,
+    start: 0,
+    end: 0,
+    chunks: [],
+    lines: 0,
+  }
 }
 
 ///|
 fn ImportBatch::all_received(self : ImportBatch) -> Bool {
   self.docs.length() + self.queue.length() == self.count
+}
+
+///|
+/// The browser owns cancellation while it is still reading files. A desktop
+/// window can cancel from the first frame, even with no files queued.
+fn ImportBatch::can_cancel(self : ImportBatch) -> Bool {
+  self.desktop || self.all_received()
+}
+
+///|
+/// Start a desktop batch without blocking the first window frame on I/O.
+pub fn begin_local_import(s : State, ticket : Int32, count : Int32) -> State {
+  start_import(s, ticket, count, desktop=true)
+}
+
+///|
+/// A reader must drop its remaining results once its batch is no longer active.
+pub fn accepts_import(s : State, ticket : Int32) -> Bool {
+  s.ticket == ticket && s.batch is Some(_)
+}
+
+///|
+fn start_import(
+  s : State,
+  ticket : Int32,
+  count : Int32,
+  desktop~ : Bool,
+) -> State {
+  guard ticket > s.ticket else { return s }
+  let next = { ..s, ticket, batch: None, search: None, sort: None, notice: "", }
+  if count < 1 || count > 8 {
+    with_error(next, "Choose 1 to 8 files")
+  } else {
+    { ..next, batch: Some(import_batch(count, [], [], desktop~)), }
+  }
 }
 
 ///|
@@ -97,6 +144,11 @@ fn advance_import(s : State) -> State {
   if docs.length() == b.count {
     replace_docs(s, docs)
   } else {
-    { ..s, batch: Some(import_batch(b.count, docs, b.queue[1:].to_owned())), }
+    {
+      ..s,
+      batch: Some(
+        import_batch(b.count, docs, b.queue[1:].to_owned(), desktop=b.desktop),
+      ),
+    }
   }
 }

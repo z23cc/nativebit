@@ -1,6 +1,11 @@
-// Read-only loader for files named with --open. Opens one regular file, reads at most
-// `limit` bytes and never writes. Status in out[0]: 0 read, 1 not found, 2 cannot open,
-// 3 not a regular file, 4 larger than limit, 5 read failed or changed while reading.
+// Background loader for files named with --open. One detached worker thread per launch
+// opens each regular file in order, reads it, validates it and decodes strict UTF-8 into
+// UTF-16 using only malloc'd memory. It never writes a file and never touches the MoonBit
+// heap: the main thread copies each finished slot into a String.
+//
+// Slot status: -1 pending, 0 decoded, 1 not found, 2 cannot open, 3 not a regular file,
+// 4 over the aggregate budget, 5 read failed or changed while reading, 6 contains NUL,
+// 7 too many lines, 8 not valid UTF-8. The worker stops after the first failure.
 
 #include <moonbit.h>
 #include <stdint.h>
@@ -12,144 +17,415 @@
 #else
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
 
-static moonbit_bytes_t nb_explorer_result(int32_t *out, int32_t status,
-                                          const unsigned char *data, int64_t len) {
-  out[0] = status;
-  moonbit_bytes_t bytes = moonbit_make_bytes((int32_t)len, 0);
-  if (len > 0) {
-    memcpy(bytes, data, (size_t)len);
-  }
-  return bytes;
+#define NB_MAX_FILES 8
+#define NB_MAX_TOTAL_BYTES (8 * 1024 * 1024)
+#define NB_MAX_LINES 120000
+
+typedef struct {
+  int32_t status;
+  uint16_t *text;
+  int32_t len;
+} nb_explorer_slot;
+
+typedef struct {
+#ifdef _WIN32
+  SRWLOCK lock;
+#else
+  pthread_mutex_t lock;
+#endif
+  // The main thread and the worker each hold one reference; the last one frees the job.
+  int refs;
+  int cancelled;
+  int32_t count;
+  char *paths[NB_MAX_FILES];
+  int64_t path_lens[NB_MAX_FILES];
+  nb_explorer_slot slots[NB_MAX_FILES];
+} nb_explorer_job;
+
+static void nb_job_lock(nb_explorer_job *job) {
+#ifdef _WIN32
+  AcquireSRWLockExclusive(&job->lock);
+#else
+  pthread_mutex_lock(&job->lock);
+#endif
 }
 
+static void nb_job_unlock(nb_explorer_job *job) {
 #ifdef _WIN32
+  ReleaseSRWLockExclusive(&job->lock);
+#else
+  pthread_mutex_unlock(&job->lock);
+#endif
+}
 
-MOONBIT_FFI_EXPORT moonbit_bytes_t nb_explorer_read_file(moonbit_bytes_t path, int32_t limit,
-                                                         int32_t *out) {
-  int wide_len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, -1,
-                                     NULL, 0);
+// No live lock remains when freeing the buffers.
+static void nb_job_free_unlocked(nb_explorer_job *job) {
+  for (int32_t i = 0; i < job->count; i++) {
+    free(job->paths[i]);
+    free(job->slots[i].text);
+  }
+  free(job);
+}
+
+static void nb_job_free(nb_explorer_job *job) {
+#ifndef _WIN32
+  pthread_mutex_destroy(&job->lock);
+#endif
+  nb_job_free_unlocked(job);
+}
+
+static void nb_job_drop(nb_explorer_job *job) {
+  nb_job_lock(job);
+  int last = --job->refs == 0;
+  nb_job_unlock(job);
+  if (last) {
+    nb_job_free(job);
+  }
+}
+
+// Reads the regular file at `path` into a malloc'd buffer of at most `limit` bytes.
+// Returns status 0-5; on 0, the caller must free *data even when *len is zero.
+static int32_t nb_read_file(const char *path, int64_t path_len, int64_t limit,
+                            unsigned char **data, int64_t *len) {
+  *data = NULL;
+  *len = 0;
+  // An empty or NUL-containing path would name another file once NUL-terminated.
+  if (path_len == 0 || memchr(path, 0, (size_t)path_len) != NULL) {
+    return 2;
+  }
+  int64_t size;
+#ifdef _WIN32
+  int wide_len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
   if (wide_len <= 0) {
-    return nb_explorer_result(out, 2, NULL, 0);
+    return 2;
   }
   wchar_t *wide = (wchar_t *)malloc((size_t)wide_len * sizeof(wchar_t));
   if (!wide) {
-    return nb_explorer_result(out, 5, NULL, 0);
+    return 5;
   }
-  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, -1, wide, wide_len);
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, wide_len);
   HANDLE file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
   free(wide);
   if (file == INVALID_HANDLE_VALUE) {
     DWORD err = GetLastError();
-    int32_t status = err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ? 1 : 2;
-    return nb_explorer_result(out, status, NULL, 0);
+    return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ? 1 : 2;
   }
   BY_HANDLE_FILE_INFORMATION info;
-  LARGE_INTEGER size;
+  LARGE_INTEGER file_size;
   if (GetFileType(file) != FILE_TYPE_DISK || !GetFileInformationByHandle(file, &info) ||
       (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
     CloseHandle(file);
-    return nb_explorer_result(out, 3, NULL, 0);
+    return 3;
   }
-  if (!GetFileSizeEx(file, &size)) {
+  if (!GetFileSizeEx(file, &file_size)) {
     CloseHandle(file);
-    return nb_explorer_result(out, 5, NULL, 0);
+    return 5;
   }
-  if (size.QuadPart > (LONGLONG)limit) {
-    CloseHandle(file);
-    return nb_explorer_result(out, 4, NULL, 0);
-  }
-  // One byte past the reported size detects a file that grew after the size check.
-  int64_t cap = size.QuadPart + 1;
-  unsigned char *buf = (unsigned char *)malloc((size_t)cap);
-  if (!buf) {
-    CloseHandle(file);
-    return nb_explorer_result(out, 5, NULL, 0);
-  }
-  int64_t total = 0;
-  int32_t status = 0;
-  while (total < cap) {
-    DWORD got = 0;
-    if (!ReadFile(file, buf + total, (DWORD)(cap - total), &got, NULL)) {
-      status = 5;
-      break;
-    }
-    if (got == 0) {
-      break;
-    }
-    total += got;
-  }
-  CloseHandle(file);
-  if (status == 0 && total > size.QuadPart) {
-    status = total > limit ? 4 : 5;
-  } else if (status == 0 && total < size.QuadPart) {
-    // Truncated while reading, e.g. a rotating log: never hand over part of a file.
-    status = 5;
-  }
-  moonbit_bytes_t result = nb_explorer_result(out, status, buf, status == 0 ? total : 0);
-  free(buf);
-  return result;
-}
-
+  size = (int64_t)file_size.QuadPart;
 #else
-
-MOONBIT_FFI_EXPORT moonbit_bytes_t nb_explorer_read_file(moonbit_bytes_t path, int32_t limit,
-                                                         int32_t *out) {
   // O_NONBLOCK keeps a FIFO from blocking the open; it is rejected after fstat.
-  int fd = open((const char *)path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+  int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
   if (fd < 0) {
-    return nb_explorer_result(out, errno == ENOENT || errno == ENOTDIR ? 1 : 2, NULL, 0);
+    return errno == ENOENT || errno == ENOTDIR ? 1 : 2;
   }
   struct stat st;
   if (fstat(fd, &st) != 0) {
     close(fd);
-    return nb_explorer_result(out, 5, NULL, 0);
+    return 5;
   }
   if (!S_ISREG(st.st_mode)) {
     close(fd);
-    return nb_explorer_result(out, 3, NULL, 0);
+    return 3;
   }
-  if (st.st_size > (off_t)limit) {
-    close(fd);
-    return nb_explorer_result(out, 4, NULL, 0);
-  }
-  // One byte past the reported size detects a file that grew after the size check.
-  int64_t cap = (int64_t)st.st_size + 1;
-  unsigned char *buf = (unsigned char *)malloc((size_t)cap);
-  if (!buf) {
-    close(fd);
-    return nb_explorer_result(out, 5, NULL, 0);
-  }
-  int64_t total = 0;
+  size = (int64_t)st.st_size;
+#endif
   int32_t status = 0;
-  while (total < cap) {
-    ssize_t got = read(fd, buf + total, (size_t)(cap - total));
-    if (got < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
+  unsigned char *buf = NULL;
+  int64_t total = 0;
+  if (size > limit) {
+    status = 4;
+  } else {
+    // One byte past the reported size detects a file that grew after the size check.
+    int64_t cap = size + 1;
+    buf = (unsigned char *)malloc((size_t)cap);
+    if (!buf) {
       status = 5;
-      break;
     }
-    if (got == 0) {
-      break;
+    while (buf && total < cap) {
+#ifdef _WIN32
+      DWORD got = 0;
+      if (!ReadFile(file, buf + total, (DWORD)(cap - total), &got, NULL)) {
+        status = 5;
+        break;
+      }
+#else
+      ssize_t got = read(fd, buf + total, (size_t)(cap - total));
+      if (got < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        status = 5;
+        break;
+      }
+#endif
+      if (got == 0) {
+        break;
+      }
+      total += got;
     }
-    total += got;
   }
+#ifdef _WIN32
+  CloseHandle(file);
+#else
   close(fd);
-  if (status == 0 && total > (int64_t)st.st_size) {
+#endif
+  if (status == 0 && total > size) {
     status = total > limit ? 4 : 5;
-  } else if (status == 0 && total < (int64_t)st.st_size) {
+  } else if (status == 0 && total < size) {
     // Truncated while reading, e.g. a rotating log: never hand over part of a file.
     status = 5;
   }
-  moonbit_bytes_t result = nb_explorer_result(out, status, buf, status == 0 ? total : 0);
-  free(buf);
+  if (status != 0) {
+    free(buf);
+    return status;
+  }
+  *data = buf;
+  *len = total;
+  return 0;
+}
+
+static int nb_is_cont(unsigned char b) { return (b & 0xC0) == 0x80; }
+
+// Validates `data` and decodes it into a malloc'd UTF-16 buffer. Returns status 0 or 5-8.
+// Precedence matches the original loader: NUL anywhere, then the line limit, then UTF-8.
+static int32_t nb_decode(const unsigned char *data, int64_t len, uint16_t **text,
+                         int32_t *text_len) {
+  *text = NULL;
+  *text_len = 0;
+  if (memchr(data, 0, (size_t)len) != NULL) {
+    return 6;
+  }
+  // Counts the empty line after a trailing newline, so it is the newline count plus one.
+  int64_t lines = 1;
+  for (const unsigned char *p = data, *end = data + len;
+       (p = (const unsigned char *)memchr(p, '\n', (size_t)(end - p))) != NULL; p++) {
+    lines++;
+  }
+  if (lines > NB_MAX_LINES) {
+    return 7;
+  }
+  int64_t i = 0;
+  // A leading BOM is an encoding marker, not text, so it is dropped.
+  if (len >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
+    i = 3;
+  }
+  // UTF-16 never needs more code units than UTF-8 has bytes.
+  uint16_t *out = (uint16_t *)malloc((size_t)(len - i > 0 ? len - i : 1) * sizeof(uint16_t));
+  if (!out) {
+    return 5;
+  }
+  int64_t n = 0;
+  while (i < len) {
+    unsigned char b = data[i];
+    uint32_t cp;
+    int extra;
+    unsigned char lo = 0x80, hi = 0xBF;
+    if (b < 0x80) {
+      out[n++] = b;
+      i++;
+      continue;
+    } else if (b >= 0xC2 && b <= 0xDF) {
+      cp = b & 0x1F;
+      extra = 1;
+    } else if (b >= 0xE0 && b <= 0xEF) {
+      cp = b & 0x0F;
+      extra = 2;
+      if (b == 0xE0) {
+        lo = 0xA0;
+      } else if (b == 0xED) {
+        hi = 0x9F;
+      }
+    } else if (b >= 0xF0 && b <= 0xF4) {
+      cp = b & 0x07;
+      extra = 3;
+      if (b == 0xF0) {
+        lo = 0x90;
+      } else if (b == 0xF4) {
+        hi = 0x8F;
+      }
+    } else {
+      free(out);
+      return 8;
+    }
+    if (len - i <= extra || data[i + 1] < lo || data[i + 1] > hi) {
+      free(out);
+      return 8;
+    }
+    for (int k = 1; k <= extra; k++) {
+      if (!nb_is_cont(data[i + k])) {
+        free(out);
+        return 8;
+      }
+      cp = (cp << 6) | (data[i + k] & 0x3F);
+    }
+    i += extra + 1;
+    if (cp >= 0x10000) {
+      cp -= 0x10000;
+      out[n++] = (uint16_t)(0xD800 | (cp >> 10));
+      out[n++] = (uint16_t)(0xDC00 | (cp & 0x3FF));
+    } else {
+      out[n++] = (uint16_t)cp;
+    }
+  }
+  *text = out;
+  *text_len = (int32_t)n;
+  return 0;
+}
+
+#ifdef _WIN32
+static DWORD WINAPI nb_explorer_worker(LPVOID arg)
+#else
+static void *nb_explorer_worker(void *arg)
+#endif
+{
+  nb_explorer_job *job = (nb_explorer_job *)arg;
+  int64_t used = 0;
+  for (int32_t i = 0; i < job->count; i++) {
+    nb_job_lock(job);
+    int cancelled = job->cancelled;
+    nb_job_unlock(job);
+    if (cancelled) {
+      break;
+    }
+    unsigned char *data;
+    int64_t len;
+    uint16_t *text = NULL;
+    int32_t text_len = 0;
+    int32_t status =
+        nb_read_file(job->paths[i], job->path_lens[i], NB_MAX_TOTAL_BYTES - used, &data, &len);
+    if (status == 0) {
+      used += len;
+      status = nb_decode(data, len, &text, &text_len);
+      free(data);
+    }
+    nb_job_lock(job);
+    job->slots[i].text = text;
+    job->slots[i].len = text_len;
+    job->slots[i].status = status;
+    nb_job_unlock(job);
+    if (status != 0) {
+      break;
+    }
+  }
+  nb_job_drop(job);
+#ifdef _WIN32
+  return 0;
+#else
+  return NULL;
+#endif
+}
+
+// Starts reading `count` paths packed in `paths`, whose byte lengths are in `lens`.
+// Returns the job handle, which the caller must pass to nb_explorer_job_release once, or 0
+// when no worker could be started.
+MOONBIT_FFI_EXPORT int64_t nb_explorer_job_start(moonbit_bytes_t paths, int32_t *lens,
+                                                 int32_t count) {
+  if (count < 1 || count > NB_MAX_FILES) {
+    return 0;
+  }
+  nb_explorer_job *job = (nb_explorer_job *)calloc(1, sizeof(nb_explorer_job));
+  if (!job) {
+    return 0;
+  }
+  job->refs = 2;
+  job->count = count;
+  int64_t offset = 0;
+  for (int32_t i = 0; i < count; i++) {
+    job->slots[i].status = -1;
+    job->path_lens[i] = lens[i];
+    job->paths[i] = (char *)malloc((size_t)lens[i] + 1);
+    if (!job->paths[i]) {
+      job->count = i;
+      nb_job_free_unlocked(job);
+      return 0;
+    }
+    memcpy(job->paths[i], paths + offset, (size_t)lens[i]);
+    job->paths[i][lens[i]] = 0;
+    offset += lens[i];
+  }
+#ifdef _WIN32
+  InitializeSRWLock(&job->lock);
+  HANDLE thread = CreateThread(NULL, 0, nb_explorer_worker, job, 0, NULL);
+  if (!thread) {
+    nb_job_free(job);
+    return 0;
+  }
+  CloseHandle(thread);
+#else
+  if (pthread_mutex_init(&job->lock, NULL) != 0) {
+    nb_job_free_unlocked(job);
+    return 0;
+  }
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, nb_explorer_worker, job) != 0) {
+    nb_job_free(job);
+    return 0;
+  }
+  pthread_detach(thread);
+#endif
+  return (int64_t)(intptr_t)job;
+}
+
+// Status of slot `index`, or -1 while the worker has not finished it.
+MOONBIT_FFI_EXPORT int32_t nb_explorer_job_status(int64_t handle, int32_t index) {
+  nb_explorer_job *job = (nb_explorer_job *)(intptr_t)handle;
+  nb_job_lock(job);
+  int32_t status = job->slots[index].status;
+  nb_job_unlock(job);
+  return status;
+}
+
+// Moves the decoded text of a slot with status 0 into a new String.
+MOONBIT_FFI_EXPORT moonbit_string_t nb_explorer_job_take(int64_t handle, int32_t index) {
+  nb_explorer_job *job = (nb_explorer_job *)(intptr_t)handle;
+  nb_job_lock(job);
+  uint16_t *text = job->slots[index].text;
+  int32_t len = job->slots[index].len;
+  job->slots[index].text = NULL;
+  job->slots[index].len = 0;
+  nb_job_unlock(job);
+  moonbit_string_t result = moonbit_make_string_raw(len);
+  if (len > 0) {
+    memcpy(result, text, (size_t)len * sizeof(uint16_t));
+  }
+  free(text);
   return result;
 }
 
-#endif
+// Cancels the worker and drops the caller's reference without waiting for a slow read.
+MOONBIT_FFI_EXPORT void nb_explorer_job_release(int64_t handle) {
+  nb_explorer_job *job = (nb_explorer_job *)(intptr_t)handle;
+  nb_job_lock(job);
+  job->cancelled = 1;
+  nb_job_unlock(job);
+  nb_job_drop(job);
+}
+
+// Runs the worker's validation and decoding on one buffer, for tests.
+MOONBIT_FFI_EXPORT moonbit_string_t nb_explorer_decode(moonbit_bytes_t data, int32_t *out) {
+  uint16_t *text;
+  int32_t len;
+  out[0] = nb_decode(data, Moonbit_array_length(data), &text, &len);
+  moonbit_string_t result = moonbit_make_string_raw(len);
+  if (len > 0) {
+    memcpy(result, text, (size_t)len * sizeof(uint16_t));
+  }
+  free(text);
+  return result;
+}

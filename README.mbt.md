@@ -90,7 +90,7 @@ The generated desktop entries call `run_with_commands`. The Web entry uses `driv
 
 ## File and log explorer
 
-Start [Explorer](examples/explorer_app/) with 100,000 sample lines or open your own UTF-8 text files. The desktop app reads the paths at startup. On the Web, use **Open files** or drop files on the page. A batch can contain up to eight files, 8 MiB in total and 120,000 lines per file.
+Start [Explorer](examples/explorer_app/) with 100,000 sample lines or open your own UTF-8 text files. The desktop window opens while a background thread reads the files passed with `--open`. On the Web, use **Open files** or drop files on the page. A batch can contain up to eight files, 8 MiB in total and 120,000 lines per file.
 
 ```sh
 python3 scripts/nativebit.py new "../Explorer" --template explorer
@@ -107,7 +107,7 @@ Select **File**, **Line** or **Text** to sort the table. Select the same column 
 
 Right-click a row to copy the complete line. Use F2, F3 and F4 to switch between File, Matches and Settings. Drag the sidebar divider or change text size in Settings. Narrow windows offer **Next file** in place of the sidebar.
 
-The Web app reads files locally. Explorer splits large files into lines over multiple frames and replaces the table only when every file is ready. **Cancel import** and failed reads preserve the previous documents. Only the theme and sidebar width are saved in browser storage. See [Explorer and the new controls](docs/phase6.md) for keyboard behavior and current limits.
+The Web app reads and decodes files locally in a [module worker](docs/phase6.md#65-后台读取文件). If the worker cannot start, Explorer falls back to FileReader. On both platforms Explorer splits large files across frames and replaces the table only after the whole batch succeeds. **Cancel import** keeps the previous documents. On the desktop you can also press Esc while a file is being read. Only the theme and sidebar width are saved in browser storage. See [Explorer and the new controls](docs/phase6.md) for keyboard behavior and current limits.
 
 Use [restart on save](docs/dev-restart.md) during development. Stop the watcher with Ctrl+C before [packaging](docs/package-app.md) into a new directory.
 
@@ -235,9 +235,9 @@ The two Web builds serve different purposes. The [preview](examples/web_preview/
 | Preview Wasm, uncompressed | 94,227 B | 98,200 B |
 | Preview defined functions / imports | 463 / 0 | 484 / 0 |
 | Workbench Wasm, JS and HTML | 561,323 B | 600,000 B |
-| Workbench assets, gzip | 199,885 B | 225,000 B |
+| Workbench assets, gzip | 199,894 B | 225,000 B |
 
-The complete Explorer site measured 576,595 B raw and 209,487 B gzip across ten files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
+The complete Explorer site measured 580,294 B raw and 210,854 B gzip across eleven files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
 
 ## Package Layout
 
@@ -265,7 +265,7 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-Local Debug and Release runs each passed 420 tests on Wasm, Wasm-GC and JS. Native passed 403. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+Local Debug and Release runs each passed 443 tests on Wasm, Wasm-GC and JS. Native passed 426. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app

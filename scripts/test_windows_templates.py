@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Link external starter projects with x64 MSVC and run the counter's offscreen WARP smoke."""
+"""Link with MSVC, test the Explorer reader, and run the counter on WARP."""
 
 import os
 import shutil
@@ -51,6 +51,15 @@ def verify_templates(work: Path) -> None:
             shutil.copyfile(library, local_library)
             exe = build_template(project, workspace, cc)
             print(f"[{template}] Linked {exe.name}", flush=True)
+            if template == "explorer":
+                subprocess.run(
+                    ["moon", "test", "--frozen", "--deny-warn", "--target", "native",
+                     project / "desktop"],
+                    cwd=workspace,
+                    env=dict(os.environ, MOON_CC=cc),
+                    check=True,
+                    timeout=180,
+                )
             if template == "counter":
                 smoke = subprocess.run(
                     [exe, "--smoke"],

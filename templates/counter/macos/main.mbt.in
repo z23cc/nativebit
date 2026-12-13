@@ -4,7 +4,13 @@ fn main {
   if @env.args().contains("--probe") {
     probe(app)
   } else {
-    @host.@@NB_RUN@@(app, @@NB_INITIAL@@@@NB_COMMANDS@@, title="@@NB_TITLE@@", width=@@NB_WIDTH@@, height=@@NB_HEIGHT@@@@NB_DESKTOP_OPTIONS@@) catch {
+    @@NB_DESKTOP_SETUP@@@host.@@NB_RUN@@(
+      app,
+      @@NB_INITIAL@@@@NB_DESKTOP_COMMANDS@@,
+      title="@@NB_TITLE@@",
+      width=@@NB_WIDTH@@,
+      height=@@NB_HEIGHT@@@@NB_DESKTOP_OPTIONS@@,
+    ) catch {
       err => {
         println(@debug.to_string(err))
         @env.exit(1)

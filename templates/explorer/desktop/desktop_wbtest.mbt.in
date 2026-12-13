@@ -1,160 +1,51 @@
 ///|
-test "load ignores unrelated arguments without reading" {
-  assert_eq(
-    load(["--help", "notes.txt", "--open=ignored.txt"], (_, _) => {
-      abort("unexpected read")
-    }),
-    Ok([]),
-  )
+test "parse ignores unrelated arguments and launches without an import" {
+  let args = ["--help", "notes.txt", "--open=ignored.txt"]
+  assert_eq(parse(args[:]), Ok([]))
+  let job = launch(args[:])
+  assert_true(job.error is None)
+  let state = job.initial()
+  assert_false(@app.accepts_import(state, 1))
+  assert_true(job.poll(state) is Finished)
 }
 
 ///|
-test "load rejects missing paths before reading" {
+test "parse rejects missing paths before launching an import" {
   for args in [["--open", "first.txt", "--open"], ["--open", ""]] {
-    assert_eq(
-      load(args[:], (_, _) => abort("unexpected read")),
-      Err("--open needs a file path"),
-    )
+    assert_rejected_launch(args[:], "--open needs a file path")
   }
 }
 
 ///|
-test "load reads in argument order and returns basenames" {
-  let calls = []
-  let result = load(
-    [
-      "--open", "/private/文档/日志.txt", "--ignored", "--open", "C:\\a\\b.txt",
-    ],
-    (path, budget) => {
-      calls.push((path, budget))
-      if path == "/private/文档/日志.txt" {
-        Read(b"first")
-      } else {
-        Read(b"second")
-      }
-    },
-  )
-  let limit = 8 * 1024 * 1024
-  assert_eq(calls, [
-    ("/private/文档/日志.txt", limit),
-    ("C:\\a\\b.txt", limit - 5),
-  ])
-  assert_eq(result, Ok([("日志.txt", "first"), ("b.txt", "second")]))
-}
-
-///|
-test "load accepts eight paths and rejects nine before reading" {
+test "launch accepts eight paths and rejects nine" {
   let args = []
-  let expected = []
   for i in 0..<8 {
     args.push("--open")
     args.push("private/\{i}.txt")
-    expected.push(("\{i}.txt", ""))
   }
-  let calls = []
-  let read = (path, budget) => {
-    calls.push((path, budget))
-    Read(b"")
-  }
-  assert_eq(load(args[:], read), Ok(expected))
-  assert_eq(calls, Array::makei(8, i => ("private/\{i}.txt", 8 * 1024 * 1024)))
-
-  calls.clear()
+  assert_eq(parse(args[:]), Ok(Array::makei(8, i => "private/\{i}.txt")))
+  let paths = Array::makei(8, _ => ["--open", "unused.txt\u0000"]).flatten()
+  let job = launch(paths[:])
+  defer job.dispose()
+  assert_true(job.error is None)
+  assert_true(@app.accepts_import(job.initial(), 1))
   args.push("--open")
   args.push("private/8.txt")
-  assert_eq(load(args[:], read), Err("Too many files: 9 (limit 8)"))
-  assert_eq(calls, [])
+  assert_rejected_launch(args[:], "Too many files: 9 (limit 8)")
 }
 
 ///|
-test "load enforces the aggregate byte budget" {
-  let limit = 8 * 1024 * 1024
-  let first = Bytes::make(limit - 2, b'a')
-  let args = ["--open", "private/first.txt", "--open", "private/second.txt"]
-  for second in [b"ok", b"yes"] {
-    let calls = []
-    let result = load(args[:], (path, budget) => {
-      calls.push((path, budget))
-      let data = if path == "private/first.txt" { first } else { second }
-      if data.length() <= budget {
-        Read(data)
-      } else {
-        OverBudget
-      }
-    })
-    assert_eq(calls, [("private/first.txt", limit), ("private/second.txt", 2)])
-    if second == b"ok" {
-      guard result is Ok([("first.txt", first_text), ("second.txt", "ok")]) else {
-        fail("expected both files at the 8 MiB limit")
-      }
-      assert_eq(first_text.length(), limit - 2)
-    } else {
-      assert_eq(result, Err("second.txt: files exceed 8 MiB in total"))
-    }
-  }
-}
-
-///|
-test "load rejects oversized data returned by a reader" {
-  let data = Bytes::make(8 * 1024 * 1024 + 1, b'\x00')
-  assert_eq(
-    load(["--open", "private/large.txt"], (_, _) => Read(data)),
-    Err("large.txt: files exceed 8 MiB in total"),
-  )
-}
-
-///|
-test "load reports each reader failure using only the basename" {
-  let failures : Array[(ReadResult, String)] = [
-    (NotFound, "file not found"),
-    (CannotOpen, "cannot be opened"),
-    (NotRegular, "not a regular file"),
-    (OverBudget, "files exceed 8 MiB in total"),
-    (ReadFailed, "could not be read"),
-  ]
-  for (failure, reason) in failures {
-    assert_eq(
-      load(["--open", "/private/notes.txt"], (_, _) => failure),
-      Err("notes.txt: \{reason}"),
-    )
-  }
-}
-
-///|
-test "load stops at a decode failure and returns no partial files" {
-  let calls = []
-  let result = load(
-    ["--open", "first.txt", "--open", "/private/bad.txt", "--open", "last.txt"],
-    (path, _) => {
-      calls.push(path)
-      if path == "first.txt" {
-        Read(b"ok")
-      } else {
-        Read(b"bad\x00text")
-      }
-    },
-  )
-  assert_eq(result, Err("bad.txt: contains NUL bytes"))
-  assert_eq(calls, ["first.txt", "/private/bad.txt"])
-}
-
-///|
-test "decode counts the last line even when it is empty" {
-  assert_eq(decode(b""), Ok(""))
-  assert_eq(decode(Bytes::make(119999, b'\n')), Ok("\n".repeat(119999)))
-  assert_eq(decode(Bytes::make(120000, b'\n')), Err("more than 120000 lines"))
-}
-
-///|
-test "decode rejects truncated, overlong, and surrogate UTF-8" {
-  assert_eq(decode(b"\xe2\x82"), Err("not valid UTF-8"))
-  assert_eq(decode(b"\xc0\xaf"), Err("not valid UTF-8"))
-  assert_eq(decode(b"\xed\xa0\x80"), Err("not valid UTF-8"))
-}
-
-///|
-test "decode strips only the leading UTF-8 BOM" {
-  assert_eq(decode(b"\xef\xbb\xbfhello\xef\xbb\xbf"), Ok("hello\ufeff"))
+fn assert_rejected_launch(
+  args : ArrayView[String],
+  expected : String,
+) -> Unit raise {
+  assert_eq(parse(args), Err(expected))
+  let job = launch(args)
+  defer job.dispose()
+  assert_eq(job.error, Some(expected))
+  let state = job.initial()
+  assert_false(@app.accepts_import(state, 1))
+  assert_true(job.poll(state) is Finished)
 }
 
 ///|
@@ -169,18 +60,284 @@ test "basename handles separators without altering Unicode" {
 }
 
 ///|
-test "read_file reports a missing path as not found" {
-  assert_true(read_file("/nativebit-explorer-missing-d45cb218", 8) is NotFound)
+#borrow(data, status)
+extern "c" fn decode_for_test(
+  data : Bytes,
+  status : FixedArray[Int32],
+) -> String = "nb_explorer_decode"
+
+///|
+fn decode_result(data : Bytes) -> Result[String, Int32] {
+  let status = FixedArray::make(1, -1)
+  let text = decode_for_test(data, status)
+  if status[0] == 0 {
+    Ok(text)
+  } else {
+    Err(status[0])
+  }
+}
+
+///|
+test "native decoder counts the trailing empty line and checks NUL first" {
+  assert_eq(decode_result(b""), Ok(""))
+  assert_eq(decode_result(Bytes::make(119999, b'\n')), Ok("\n".repeat(119999)))
+  let over_limit = Bytes::make(120000, b'\n')
+  assert_eq(decode_result(over_limit), Err(7))
+  assert_eq(decode_result(over_limit + b"\x00"), Err(6))
+  assert_eq(decode_result(over_limit + b"\xff"), Err(7))
+}
+
+///|
+test "native decoder strips only a leading UTF-8 BOM" {
+  assert_eq(decode_result(b"\xef\xbb\xbf"), Ok(""))
+  assert_eq(
+    decode_result(b"\xef\xbb\xbf\xef\xbb\xbfhello\xef\xbb\xbf"),
+    Ok("\ufeffhello\ufeff"),
+  )
+  assert_eq(decode_result(b"hello\xef\xbb\xbf"), Ok("hello\ufeff"))
+}
+
+///|
+test "native decoder matches strict MoonBit UTF-8 decoding" {
+  let valid = [
+    b"", b"ascii", b"\xc2\xa2\xe4\xb8\xad", b"\xf0\x90\x80\x80", b"\xef\xbb\xbf\xf0\x9f\x93\x84\xf4\x8f\xbf\xbf",
+  ]
+  let invalid = [
+    b"\x80", b"\xe2\x82", b"\xc0\xaf", b"\xe0\x80\xaf", b"\xed\xa0\x80", b"\xf0\x80\x80\xaf",
+    b"\xf4\x90\x80\x80", b"\xf0\x9fA\x84",
+  ]
+  for data in invalid {
+    assert_eq(decode_result(data), Err(8), msg="invalid UTF-8 input \{data}")
+  }
+  for data in valid + invalid {
+    let expected = Ok(@utf8.decode(data, ignore_bom=true)) catch { _ => Err(8) }
+    assert_eq(decode_result(data), expected, msg="UTF-8 input \{data}")
+  }
+}
+
+///|
+#borrow(path, mode)
+extern "c" fn c_fopen(path : Bytes, mode : Bytes) -> Int64 = "fopen"
+
+///|
+#borrow(data)
+extern "c" fn c_fwrite(
+  data : Bytes,
+  size : UInt64,
+  count : UInt64,
+  file : Int64,
+) -> UInt64 = "fwrite"
+
+///|
+extern "c" fn c_fclose(file : Int64) -> Int32 = "fclose"
+
+///|
+#borrow(path)
+extern "c" fn c_remove(path : Bytes) -> Int32 = "remove"
+
+///|
+fn fixture_prefix() -> String {
+  let nonce = @env.rand(8).unwrap()
+  let suffix = nonce
+    .iter()
+    .map(byte => byte.to_int().to_string())
+    .collect()
+    .join("-")
+  "explorer-test-\{suffix}-"
+}
+
+///|
+fn with_fixtures(
+  files : Array[(String, Bytes)],
+  run : (String) -> Unit raise,
+) -> Unit raise {
+  let prefix = fixture_prefix()
+  let created = []
+  defer (for path in created {
+    ignore(c_remove(path))
+  })
+  for (name, data) in files {
+    let path = @utf8.encode("./\{prefix}\{name}") + b"\x00"
+    let stream = c_fopen(path, b"wb\x00")
+    assert_true(stream != 0L, msg="opening fixture \{name}")
+    created.push(path)
+    let size = data.length().to_uint64()
+    let written = c_fwrite(data, 1UL, size, stream)
+    let closed = c_fclose(stream)
+    assert_eq(written, size)
+    assert_eq(closed, 0)
+  }
+  run(prefix)
+}
+
+///|
+fn next_poll(
+  job : Launch,
+  state : @app.State,
+) -> @element.SourcePoll[@app.Msg] raise {
+  let deadline = @env.now() + 5000UL
+  for i in 0..<100_000_000 {
+    match job.poll(state) {
+      Waiting => if i % 4096 == 0 && @env.now() > deadline { break }
+      result => return result
+    }
+  }
+  fail("desktop import job did not finish within the poll bound")
+}
+
+///|
+test "launch delivers files in argument order with basenames" {
+  with_fixtures([("z.txt", b"first"), ("a.txt", @utf8.encode("second 📄"))], prefix => {
+    let job = launch([
+      "--open",
+      "./\{prefix}z.txt",
+      "--ignored",
+      "--open",
+      "./\{prefix}a.txt",
+    ])
+    defer job.dispose()
+    let state = job.initial()
+    assert_true(@app.accepts_import(state, 1))
+    guard next_poll(job, state) is Message(Loaded(1, name, "first") as first) &&
+      name == "\{prefix}z.txt" else {
+      fail("expected z.txt to be delivered first")
+    }
+    let state = (@app.explorer_app().update)(state, first)
+    assert_true(
+      next_poll(job, state) is Message(Loaded(1, name, "second 📄")) &&
+      name == "\{prefix}a.txt",
+    )
+    assert_true(job.poll(state) is Finished)
+  })
+}
+
+///|
+test "a decode error ends the batch without delivering later files" {
+  with_fixtures(
+    [("first.txt", b"ok"), ("bad.txt", b"bad\x00text"), ("last.txt", b"unused")],
+    prefix => {
+      let job = launch([
+        "--open",
+        "./\{prefix}first.txt",
+        "--open",
+        "./\{prefix}bad.txt",
+        "--open",
+        "./\{prefix}last.txt",
+      ])
+      defer job.dispose()
+      let state = job.initial()
+      assert_true(
+        next_poll(job, state) is Message(Loaded(1, name, "ok")) &&
+        name == "\{prefix}first.txt",
+      )
+      assert_true(
+        next_poll(job, state) is Message(Failed(1, reason)) &&
+        reason == "\{prefix}bad.txt: contains NUL bytes",
+      )
+      assert_true(job.poll(state) is Finished)
+    },
+  )
+}
+
+///|
+test "launch reports a missing file by basename and finishes" {
+  let name = fixture_prefix() + "missing.txt"
+  let job = launch(["--open", "./\{name}"])
+  defer job.dispose()
+  let state = job.initial()
+  assert_true(
+    next_poll(job, state) is Message(Failed(1, reason)) &&
+    reason == "\{name}: file not found",
+  )
+  assert_true(job.poll(state) is Finished)
 }
 
 ///|
 #cfg(not(platform="windows"))
-test "read_file rejects directories and devices on POSIX" {
-  assert_true(read_file(".", 8) is NotRegular)
-  assert_true(read_file("/dev/null", 8) is NotRegular)
+test "launch rejects a directory on POSIX" {
+  let job = launch(["--open", "."])
+  defer job.dispose()
+  let state = job.initial()
+  assert_true(
+    next_poll(job, state) is Message(Failed(1, ".: not a regular file")),
+  )
+  assert_true(job.poll(state) is Finished)
 }
 
 ///|
-test "read_file rejects paths with embedded NUL" {
-  assert_true(read_file(".\u0000ignored", 8) is CannotOpen)
+test "launch rejects a path with an embedded NUL" {
+  with_fixtures([("x.txt", b"must not be opened")], prefix => {
+    let job = launch(["--open", "./\{prefix}x.txt\u0000suffix"])
+    defer job.dispose()
+    let state = job.initial()
+    assert_true(
+      next_poll(job, state) is Message(Failed(1, reason)) &&
+      reason == "\{prefix}x.txt\u0000suffix: cannot be opened",
+    )
+    assert_true(job.poll(state) is Finished)
+  })
+}
+
+///|
+test "launch enforces the aggregate byte limit" {
+  let limit = 8 * 1024 * 1024
+  with_fixtures(
+    [
+      ("first.txt", Bytes::make(limit - 2, b'a')),
+      ("exact.txt", b"ok"),
+      ("over.txt", b"yes"),
+    ],
+    prefix => {
+      let state = @app.begin_local_import(@app.initial_state(), 1, 2)
+      for name in ["exact.txt", "over.txt"] {
+        let job = launch([
+          "--open",
+          "./\{prefix}first.txt",
+          "--open",
+          "./\{prefix}\{name}",
+        ])
+        defer job.dispose()
+        guard next_poll(job, state) is Message(Loaded(1, first_name, text)) &&
+          first_name == "\{prefix}first.txt" else {
+          fail("expected the first file to fit the byte budget")
+        }
+        assert_eq(text.length(), limit - 2)
+        let result = next_poll(job, state)
+        if name == "exact.txt" {
+          assert_true(
+            result is Message(Loaded(1, exact_name, "ok")) &&
+            exact_name == "\{prefix}exact.txt",
+          )
+        } else {
+          assert_true(
+            result is Message(Failed(1, reason)) &&
+            reason == "\{prefix}over.txt: files exceed 8 MiB in total",
+          )
+        }
+        assert_true(job.poll(state) is Finished)
+      }
+    },
+  )
+}
+
+///|
+test "poll releases a cancelled launch before dispatching messages" {
+  let job = launch(["--open", "unused.txt\u0000"])
+  defer job.dispose()
+  let state = job.initial()
+  assert_true(@app.accepts_import(state, 1))
+  let cancelled = @app.with_error(state, "Import cancelled.")
+  assert_false(@app.accepts_import(cancelled, 1))
+  assert_true(job.poll(cancelled) is Finished)
+  assert_true(job.poll(state) is Finished)
+}
+
+///|
+test "dispose is idempotent and stops polling" {
+  let job = launch(["--open", "unused.txt\u0000"])
+  let state = job.initial()
+  assert_true(@app.accepts_import(state, 1))
+  job.dispose()
+  job.dispose()
+  assert_true(job.poll(state) is Finished)
 }

@@ -65,10 +65,65 @@ async function dropFile(target, path) {
   }, { name: basename(path), bytes: [...await readFile(path)] });
 }
 
-async function verify(page, engine, pickerPaths, droppedPath, batchPaths) {
+async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invalidPath) {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.addInitScript(() => {
+  const isImportWorker = worker => new URL(worker.url(), url).pathname.endsWith("/files-worker.mjs");
+  const importWorkers = new Map();
+  page.on("worker", worker => {
+    if (!isImportWorker(worker)) return;
+    importWorkers.set(worker, false);
+    worker.once("close", () => importWorkers.set(worker, true));
+  });
+  const withImportWorker = async start => {
+    const [worker] = await Promise.all([page.waitForEvent("worker", isImportWorker), start()]);
+    return worker;
+  };
+  const released = async worker => {
+    if (!importWorkers.get(worker)) await worker.waitForEvent("close");
+    assert(!page.workers().includes(worker), "Explorer must release its import worker");
+  };
+  const importState = () => page.evaluate(() => window.__explorerImports);
+  await page.addInitScript(names => {
+    if (window !== window.top) return;
+    const reads = {}, workerTypes = [];
+    window.__explorerImports = { reads, workerTypes };
+    // Count reads of the picked/dropped fixtures in the page, excluding other resources.
+    const watchRead = (prototype, method, usesReceiver = false) => {
+      const read = prototype[method];
+      if (typeof read !== "function") return;
+      prototype[method] = function (...args) {
+        const file = usesReceiver ? this : args[0];
+        if (file instanceof File && names.includes(file.name)) {
+          reads[file.name] = (reads[file.name] ?? 0) + 1;
+        }
+        return read.apply(this, args);
+      };
+    };
+    for (const method of ["readAsArrayBuffer", "readAsText", "readAsDataURL", "readAsBinaryString"]) {
+      watchRead(FileReader.prototype, method);
+    }
+    for (const method of ["arrayBuffer", "bytes", "text", "stream"]) {
+      watchRead(Blob.prototype, method, true);
+    }
+
+    const workerMode = new URL(location.href).searchParams.get("explorer-worker");
+    if (workerMode === "missing") {
+      window.Worker = undefined;
+    } else {
+      window.Worker = new Proxy(window.Worker, {
+        construct(Worker, args, newTarget) {
+          if (new URL(args[0], location.href).pathname.endsWith("/files-worker.mjs")) {
+            workerTypes.push(args[1]?.type);
+            if (workerMode === "throwing" || window.__explorerRejectWorker) {
+              throw new Error("Explorer test worker construction failure");
+            }
+          }
+          return Reflect.construct(Worker, args, newTarget);
+        },
+      });
+    }
+
     const clipboard = { writes: [] };
     Object.defineProperty(navigator, "clipboard", {
       value: Object.freeze({
@@ -79,7 +134,7 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths) {
       }),
     });
     window.__explorerClipboard = clipboard;
-  });
+  }, [...pickerPaths, droppedPath, ...batchPaths, invalidPath].map(path => basename(path)));
 
   assert((await page.goto(url))?.ok(), "Explorer page did not load");
   await page.waitForFunction(() =>
@@ -357,8 +412,9 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths) {
   assert.deepEqual(errors, []);
   await shot("dropped");
 
-  // Hold one actual picker read open until the user cancels it.
+  // Exercise the fallback reader's abort while retaining ticket 3 for this cancellation.
   await page.evaluate(() => {
+    window.__explorerRejectWorker = true;
     const read = FileReader.prototype.readAsArrayBuffer;
     FileReader.prototype.readAsArrayBuffer = function (file) {
       FileReader.prototype.readAsArrayBuffer = read;
@@ -425,7 +481,7 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths) {
     });
     observer.observe(node, { subtree: true, childList: true, attributes: true });
   });
-  await openPicker(batchPaths);
+  const clickCancelWorker = await withImportWorker(() => openPicker(batchPaths));
   const phase = await page.waitForFunction(() => window.__explorerBatchCancel);
   assert.deepEqual(await phase.jsonValue(), { opening: true, readsFinished: true },
     "Explorer must offer app cancellation during splitting after picker reads finish");
@@ -437,6 +493,7 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths) {
   for (const name of ["session.log", "build.log", "notes.txt"]) await attached(treeItem(name));
   await attached(firstSampleRow);
   for (const { name } of batchFiles) await detached(treeItem(name));
+  await released(clickCancelWorker);
 
   const openFiles = page.getByRole("button", { name: "Open files", exact: true });
   await openFiles.focus();
@@ -462,7 +519,7 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths) {
     page.keyboard.press("Enter"),
   ]);
   assert(keyboardChooser.isMultiple(), "Explorer picker must accept multiple files");
-  await keyboardChooser.setFiles(batchPaths);
+  const escapeCancelWorker = await withImportWorker(() => keyboardChooser.setFiles(batchPaths));
   const escapePhase = await page.waitForFunction(() => window.__explorerBatchEscape);
   assert.deepEqual(await escapePhase.jsonValue(), { opening: true, readsFinished: true, focused: "app" },
     "Explorer must restore canvas focus for Escape during splitting");
@@ -474,8 +531,9 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths) {
   for (const name of ["session.log", "build.log", "notes.txt"]) await attached(treeItem(name));
   await attached(firstSampleRow);
   for (const { name } of batchFiles) await detached(treeItem(name));
+  await released(escapeCancelWorker);
 
-  await openPicker(batchPaths);
+  const batchWorker = await withImportWorker(() => openPicker(batchPaths));
   await checkSelectedTab("File");
   for (const { name } of batchFiles) await attached(treeItem(name));
   await detached(treeItem("session.log"));
@@ -494,6 +552,41 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths) {
   await checkBatchFile(batchFiles[0]);
   await click(treeItem(batchFiles[1].name));
   await checkBatchFile(batchFiles[1]);
+  await released(batchWorker);
+  assert.deepEqual(await importState(), { reads: {}, workerTypes: ["module", "module", "module"] },
+    "large imports must use a fresh module worker and leave file reads off the page");
+
+  const invalidWorker = await withImportWorker(() => openPicker([pickerPaths[0], invalidPath]));
+  await waitText('"invalid-utf8.txt" is not valid UTF-8 text.');
+  await pickerCancel.waitFor({ state: "hidden" });
+  await checkSelectedTab("File");
+  await checkBatchFile(batchFiles[1]);
+  await attached(treeItem(batchFiles[0].name));
+  await detached(treeItem("zeta.log"));
+  await detached(treeItem("invalid-utf8.txt"));
+  await released(invalidWorker);
+  assert.deepEqual(await importState(), {
+    reads: {}, workerTypes: ["module", "module", "module", "module"],
+  }, "the invalid UTF-8 batch must also be read by its worker");
+
+  const workerCount = importWorkers.size;
+  for (const mode of ["missing", "throwing"]) {
+    const fallbackUrl = new URL(url);
+    fallbackUrl.searchParams.set("explorer-worker", mode);
+    assert((await page.goto(fallbackUrl.href))?.ok(), `Explorer fallback did not load (${mode})`);
+    await attached(firstSampleRow);
+    await openPicker(pickerPaths);
+    await attached(treeItem("zeta.log"));
+    await attached(treeItem("alpha.txt"));
+    await detached(treeItem("session.log"));
+    await attached(rowAt(2, longRow));
+    await pickerCancel.waitFor({ state: "hidden" });
+    assert.deepEqual(await importState(), {
+      reads: { "zeta.log": 1, "alpha.txt": 1 },
+      workerTypes: mode === "throwing" ? ["module"] : [],
+    }, `Explorer must read both files on the page when Worker is ${mode}`);
+    assert.equal(importWorkers.size, workerCount);
+  }
 
   assert.deepEqual(errors, []);
   console.log("WEB_EXPLORER_PASS", engine, "1060x720 → 390x600 → 1060x720", `DPR ${deviceScaleFactor}`);
@@ -505,10 +598,12 @@ try {
   const pickerPaths = [join(fixtures, "zeta.log"), join(fixtures, "alpha.txt")];
   const droppedPath = join(fixtures, "drop.txt");
   const batchPaths = batchFiles.map(({ name }) => join(fixtures, name));
+  const invalidPath = join(fixtures, "invalid-utf8.txt");
   await Promise.all([
     writeFile(pickerPaths[0], `picker-only control\r\n${longLine}`),
     writeFile(pickerPaths[1], otherMatch),
     writeFile(droppedPath, droppedLine),
+    writeFile(invalidPath, Uint8Array.of(0xc3, 0x28)),
     ...batchFiles.map(({ first, body }, index) =>
       writeFile(batchPaths[index], first + `\n${body}`.repeat(batchLineCount - 1))),
   ]);
@@ -518,7 +613,7 @@ try {
     try {
       const page = await browser.newPage({ viewport: wide, deviceScaleFactor });
       page.setDefaultTimeout(12000);
-      await verify(page, engine.name(), pickerPaths, droppedPath, batchPaths);
+      await verify(page, engine.name(), pickerPaths, droppedPath, batchPaths, invalidPath);
     } catch (error) {
       console.error("WEB_EXPLORER_FAIL", engine.name());
       throw error;

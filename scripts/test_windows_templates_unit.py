@@ -24,6 +24,7 @@ class WindowsTemplateTests(unittest.TestCase):
         self.workspaces = {}
         self.binaries = {}
         self.smoke_runs = []
+        self.desktop_tests = []
         self.smoke_output = f"diagnostic\r\n{COUNTER_SMOKE}\r\n"
 
     def build_host_library(self, _cc, _librarian, root):
@@ -50,6 +51,13 @@ class WindowsTemplateTests(unittest.TestCase):
             project, = (project for project in self.projects if str(project) in args[3:])
             self.assertNotIn(cwd, self.workspaces)
             self.workspaces[cwd] = project
+        elif args[:2] == ["moon", "test"]:
+            project = self.workspaces[cwd]
+            self.assertIn(str(project / "desktop"), args)
+            self.assertEqual(args[args.index("--target") + 1], "native")
+            self.assertEqual(kwargs["env"]["MOON_CC"], "cl.exe")
+            self.assertTrue(kwargs["check"])
+            self.desktop_tests.append(self.projects[project])
         elif args[:2] == ["moon", "build"]:
             project = self.workspaces[cwd]
             self.assertIn(str(project / "windows"), args[2:])
@@ -101,6 +109,7 @@ class WindowsTemplateTests(unittest.TestCase):
         self.assertCountEqual(self.workspaces.values(), self.projects.keys())
         self.assertCountEqual(self.binaries.values(), templates.keys())
         self.assertEqual(self.smoke_runs, ["counter"])
+        self.assertEqual(self.desktop_tests, ["explorer"])
         self.assertTrue(all(not workspace.exists() for workspace in self.workspaces))
 
     def test_counter_requires_exact_smoke_line_even_after_successful_exit(self):

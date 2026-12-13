@@ -99,17 +99,22 @@ TEMPLATES = {
         values={
             "MODULE": "outside/explorer",
             "APP": "explorer_app",
-            "DESKTOP_APP_ARGS": "now_ms=() => @host.host_now_ns().to_double() / 1_000_000.0",
+            "DESKTOP_APP_ARGS": (
+                "now_ms=() => {\n    @host.host_now_ns().to_double() / 1_000_000.0\n  }"
+            ),
             "WEB_APP_ARGS": "now_ms=explorer_now_ms",
             "STATE": "@app.State",
-            "INITIAL": "@desktop.start()",
+            "DESKTOP_SETUP": "let launch = @desktop.start()\n    defer launch.dispose()\n    ",
+            "INITIAL": "launch.initial()",
             "WEB_INITIAL": "@app.initial_state(width=vw, height=vh)",
             "WEB_DRIVER": "\n  nbax_v4=true,\n" + WEB_VIEWPORT,
             "WEB_FACTORY": "driver.runtime_with_commands",
             "WEB_ELEMENT_IMPORT": "",
             "RUN": "run_with_commands",
             "COMMANDS": ", @app.commands(), frame_task=@app.frame_task",
-            "DESKTOP_OPTIONS": ", nbax_v4=true",
+            "DESKTOP_OPTIONS": (
+                ", nbax_v4=true, source=@element.WindowSource::new(state => launch.poll(state))"
+            ),
             "TITLE": "NativeBit Explorer",
             "WIDTH": "1100",
             "HEIGHT": "740",
@@ -149,11 +154,14 @@ def template_files(name: str) -> dict[Path, bytes]:
     values = {
         "RUN": "run",
         "DESKTOP_APP_ARGS": "",
+        "DESKTOP_SETUP": "",
         "WEB_APP_ARGS": "",
         "COMMANDS": "",
         "WEB_FACTORY": "@element.Runtime::new",
         "WEB_ELEMENT_IMPORT": '  "z23cc/nativebit/element",\n',
     } | starter.values
+    values["DESKTOP_COMMANDS"] = values["COMMANDS"].replace(", ", ",\n      ")
+    values["DESKTOP_OPTIONS"] = values["DESKTOP_OPTIONS"].replace(", ", ",\n      ")
     used = set()
 
     def render(source: Path) -> bytes:
@@ -319,17 +327,26 @@ def build_app(
 
 def stage_web(site: Path, project: Path, wasm: Path) -> None:
     web = project / "web"
-    files = web / "files.mjs"
-    needs_files = (web / "files.mbt").is_file() or "./files.mjs" in (
-        web / "app.mjs"
-    ).read_text(encoding="utf-8")
-    if needs_files and not files.is_file():
-        raise ValueError("missing web/files.mjs required by the Explorer entry point")
+    entry = (web / "app.mjs").read_text(encoding="utf-8")
+    assets = ["index.html", "app.mjs"]
+    if (web / "files.mbt").is_file() or "./files.mjs" in entry:
+        files = web / "files.mjs"
+        if not files.is_file():
+            raise ValueError("missing web/files.mjs required by the Explorer entry point")
+        assets.append(files.name)
+        # Ship the known asset even if the project customizes how its URL is built.
+        # Older FileReader-only entries have no worker and need no migration.
+        worker = web / "files-worker.mjs"
+        if worker.is_file():
+            assets.append(worker.name)
+        elif re.search(
+            r"""\bnew\s+(?:URL|Worker)\s*\(\s*(["'`])(?:\./)?files-worker\.mjs\1""",
+            entry + "\n" + files.read_text(encoding="utf-8"),
+        ):
+            raise ValueError("missing web/files-worker.mjs required by the Explorer entry point")
     (site / "js").mkdir(parents=True)
-    for name in ("index.html", "app.mjs"):
+    for name in assets:
         shutil.copyfile(web / name, site / name)
-    if needs_files:
-        shutil.copyfile(files, site / files.name)
     for source in (SDK / "platform/web/js").glob("nb_*.mjs"):
         shutil.copyfile(source, site / "js" / source.name)
     shutil.copyfile(wasm, site / "web.wasm")

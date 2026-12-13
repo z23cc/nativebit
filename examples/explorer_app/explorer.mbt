@@ -392,22 +392,7 @@ fn compare_rows(
 ///|
 fn update(s : State, msg : Msg) -> State {
   match msg {
-    Begin(ticket, count) => {
-      guard ticket > s.ticket else { return s }
-      let next = {
-        ..s,
-        ticket,
-        batch: None,
-        search: None,
-        sort: None,
-        notice: "",
-      }
-      if count < 1 || count > 8 {
-        with_error(next, "Choose 1 to 8 files")
-      } else {
-        { ..next, batch: Some(import_batch(count, [], [])), }
-      }
-    }
+    Begin(ticket, count) => start_import(s, ticket, count, desktop=false)
     Loaded(ticket, name, text) => receive_file(s, ticket, name, text)
     AdvanceImport => advance_import(s)
     CancelImport =>
@@ -417,7 +402,7 @@ fn update(s : State, msg : Msg) -> State {
         s
       }
     Failed(ticket, reason) =>
-      if s.ticket == ticket && s.batch is Some(_) {
+      if accepts_import(s, ticket) {
         with_error(s, reason)
       } else {
         s
@@ -498,7 +483,7 @@ fn update(s : State, msg : Msg) -> State {
     // batch may already have replaced the task that Escape should cancel.
     CancelTask =>
       match (s.batch, s.search, s.sort) {
-        (Some(batch), _, _) if batch.all_received() => update(s, CancelImport)
+        (Some(batch), _, _) if batch.can_cancel() => update(s, CancelImport)
         (_, Some(_), _) => update(s, CancelSearch)
         (_, _, Some(_)) => update(s, CancelSort)
         _ => s

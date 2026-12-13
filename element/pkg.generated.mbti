@@ -839,6 +839,12 @@ pub fn[State, Msg, H : HostOutboundPort] Runtime::sync_ime_outbound(Self[State, 
 pub fn[State, Msg] Runtime::var_vl_est_pt(Self[State, Msg], UInt64) -> Double?
 pub fn[State, Msg] Runtime::var_vl_measured_count(Self[State, Msg], UInt64) -> Int32?
 
+pub(all) enum SourcePoll[M] {
+  Waiting
+  Message(M)
+  Finished
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum StandardEditAction {
   Cut
@@ -891,6 +897,13 @@ pub fn[State, Msg] WindowSession::request_frame(Self[State, Msg]) -> Unit
 pub fn[State, Msg] WindowSession::runtime(Self[State, Msg]) -> Runtime[State, Msg]
 pub fn[State, Msg] WindowSession::unaccepted_rounds(Self[State, Msg]) -> Int32
 pub fn[State, Msg] WindowSession::wants_frame(Self[State, Msg]) -> Bool
+
+pub struct WindowSource[S, M] {
+  // private fields
+}
+pub fn[S, M] WindowSource::cap_wait_ms(Self[S, M], Int32) -> Int32
+pub fn[S, M] WindowSource::new((S) -> SourcePoll[M]) -> Self[S, M]
+pub fn[S, M] WindowSource::pump(Self[S, M], Runtime[S, M]) -> Bool
 
 // Type aliases
 

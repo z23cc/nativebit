@@ -4,28 +4,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import { Worker as NodeWorker } from "node:worker_threads";
 
 async function loadFiles() {
   const source = process.env.NB_EXPLORER_FILES ??
     new URL("../../../templates/explorer/web/files.mjs.in", import.meta.url);
   const temp = await mkdtemp(join(tmpdir(), "nb-explorer-files-"));
   const modulePath = join(temp, "files.mjs");
-  try {
-    await copyFile(source, modulePath);
-    return await import(pathToFileURL(modulePath));
-  } finally {
-    await rm(temp, { recursive: true, force: true });
-  }
+  test.after(() => rm(temp, { recursive: true, force: true }));
+  await copyFile(source, modulePath);
+  return { module: await import(pathToFileURL(modulePath)), temp };
 }
 
-const { LIMITS, basename, checkText, createImporter, createPreferences, connectFileInputs } =
-  await loadFiles();
+const { module: filesModule, temp } = await loadFiles();
+const { LIMITS, basename, checkText, checkFile, createImporter, createPreferences, connectFileInputs } =
+  filesModule;
 
 const encoder = new TextEncoder();
 const bytes = text => encoder.encode(text);
 const file = (name, text = "x", size = bytes(text).length) => ({ name, text, size });
 
-function importerFixture({ read = file => bytes(file.text), limits, onDelivery } = {}) {
+function importerFixture({ read = file => bytes(file.text), limits, onDelivery, worker } = {}) {
   const events = [];
   const reads = [];
   const record = kind => (id, ...args) => {
@@ -38,6 +37,7 @@ function importerFixture({ read = file => bytes(file.text), limits, onDelivery }
     error: record("error"),
   }, {
     limits,
+    worker,
     read(file, signal) {
       reads.push({ file, signal });
       return read(file, signal);
@@ -321,6 +321,251 @@ for (const kind of ["begin", "file", "error"]) {
     });
   }
 }
+
+class FakeWorker {
+  posts = [];
+  terminations = 0;
+
+  postMessage(message) { this.posts.push(message); }
+  terminate() { this.terminations++; }
+  send(data) { this.onmessage({ data }); }
+}
+
+function workerFixture(options) {
+  const workers = [];
+  const fixture = importerFixture({
+    ...options,
+    worker() {
+      const worker = new FakeWorker();
+      workers.push(worker);
+      return worker;
+    },
+  });
+  return { ...fixture, workers };
+}
+
+function assertWorkerClosed(worker) {
+  assert.equal(worker.terminations, 1);
+  assert.equal(worker.onmessage, null);
+  assert.equal(worker.onerror, null);
+  assert.equal(worker.onmessageerror, null);
+}
+
+test("worker results are delivered in order without main-thread reads and the worker closes", async () => {
+  const { importer, events, reads, workers } = workerFixture({ limits: smallLimits });
+  const files = [file("dir/a.txt"), file("dir\\b.txt")];
+  const batch = importer.open(files);
+  assert.equal(workers.length, 1);
+  const [worker] = workers;
+  assert.deepEqual(worker.posts, [{ files, limits: smallLimits }]);
+  worker.send({ ready: true });
+  worker.send({ content: "a", total: 1 });
+  worker.send({ content: "b", total: 2 });
+  const id = await batch;
+  assert.deepEqual(events, [
+    ["begin", id, 2], wake, ["file", id, "a.txt", "a"], wake, ["file", id, "b.txt", "b"], wake,
+  ]);
+  assert.deepEqual(reads, []);
+  assert.equal(importer.busy, false);
+  assertWorkerClosed(worker);
+});
+
+for (const [label, data, reason] of [
+  ["invalid UTF-8", Uint8Array.of(0xc3, 0x28), /"bad.txt".*not valid UTF-8/],
+  ["NUL", Uint8Array.of(0), /"bad.txt".*NUL bytes/],
+  ["line limit", bytes("a\n\n"), /"bad.txt".*more than 2 lines/],
+  ["total byte limit", bytes("xxxx"), /exceed .* in total/],
+]) {
+  test(`worker ${label} result sends exactly one sink error`, async () => {
+    const { importer, events, reads, workers } = workerFixture({ limits: smallLimits });
+    const batch = importer.open([file("first.txt"), file("bad.txt"), file("later.txt")]);
+    const [worker] = workers;
+    worker.send({ ready: true });
+    worker.send({ content: "x", total: 1 });
+    worker.send(checkFile(data, "bad.txt", 1, smallLimits));
+    const id = await batch;
+    assert.match(events[4]?.[2], reason);
+    assert.deepEqual(events, [
+      ["begin", id, 3], wake, ["file", id, "first.txt", "x"], wake, ["error", id, events[4][2]], wake,
+    ]);
+    assert.deepEqual(reads, []);
+    assertWorkerClosed(worker);
+  });
+}
+
+for (const action of ["cancel", "replacement", "dispose"]) {
+  test(`${action} closes the old worker and drops stale messages`, async () => {
+    const { importer, events, reads, workers } = workerFixture();
+    const oldBatch = importer.open([file("old.txt")]);
+    const [oldWorker] = workers;
+    oldWorker.send({ ready: true });
+    const staleMessage = oldWorker.onmessage;
+    let newBatch;
+    if (action === "replacement") {
+      newBatch = importer.open([file("new.txt")]);
+    } else if (action === "cancel") {
+      assert.equal(importer.cancel(), true);
+    } else {
+      importer.dispose();
+    }
+    assertWorkerClosed(oldWorker);
+    staleMessage({ data: { content: "stale", total: 5 } });
+
+    const oldId = await oldBatch;
+    const expected = [["begin", oldId, 1], wake];
+    if (action === "cancel") expected.push(["error", oldId, "Import cancelled."], wake);
+    if (newBatch) {
+      assert.equal(workers.length, 2);
+      const newWorker = workers[1];
+      newWorker.send({ ready: true });
+      newWorker.send({ content: "new", total: 3 });
+      const newId = await newBatch;
+      assert.ok(newId > oldId);
+      expected.push(["begin", newId, 1], wake, ["file", newId, "new.txt", "new"], wake);
+      assertWorkerClosed(newWorker);
+    }
+    assert.deepEqual(events, expected);
+    assert.deepEqual(reads, []);
+    assert.equal(importer.busy, false);
+  });
+}
+
+test("sink refusal closes the worker and discards queued results", async () => {
+  const { importer, events, reads, workers } = workerFixture({
+    onDelivery: kind => kind === "file" ? true : 1,
+  });
+  const batch = importer.open([file("a"), file("b")]);
+  const [worker] = workers;
+  worker.send({ ready: true });
+  worker.send({ content: "a", total: 1 });
+  worker.send({ content: "b", total: 2 });
+  const id = await batch;
+  assert.deepEqual(events, [["begin", id, 2], wake, ["file", id, "a", "a"]]);
+  assert.deepEqual(reads, []);
+  assertWorkerClosed(worker);
+});
+
+for (const [label, create, event] of [
+  ["factory throws", () => { throw new Error("Worker unavailable"); }],
+  ["factory returns null", () => null],
+  ["postMessage throws", () => {
+    const worker = new FakeWorker();
+    worker.postMessage = () => { throw new Error("Could not clone files"); };
+    return worker;
+  }],
+  ["error before ready", () => new FakeWorker(), "onerror"],
+  ["messageerror before ready", () => new FakeWorker(), "onmessageerror"],
+]) {
+  test(`${label} falls back once and caches the worker failure`, async () => {
+    let calls = 0;
+    let worker;
+    const { importer, events, reads } = importerFixture({
+      worker() {
+        calls++;
+        return worker = create();
+      },
+    });
+    const batch = importer.open([file("a", "first"), file("b", "second")]);
+    if (event) worker[event]({});
+    const id = await batch;
+    const nextBatch = importer.open([file("c", "third")]);
+    assert.equal(calls, 1);
+    const nextId = await nextBatch;
+    assert.deepEqual(events, [
+      ["begin", id, 2], wake, ["file", id, "a", "first"], wake, ["file", id, "b", "second"], wake,
+      ["begin", nextId, 1], wake, ["file", nextId, "c", "third"], wake,
+    ]);
+    assert.deepEqual(names(reads), ["a", "b", "c"]);
+    if (worker) assertWorkerClosed(worker);
+  });
+}
+
+for (const event of ["onerror", "onmessageerror"]) {
+  test(`worker ${event} before ready is cached even when a replacement opens first`, async () => {
+    const { importer, events, reads, workers } = workerFixture();
+    const oldBatch = importer.open([file("a")]);
+    workers[0][event]({});
+    const newBatch = importer.open([file("b")]);
+    assert.equal(workers.length, 1);
+    const oldId = await oldBatch, newId = await newBatch;
+    assert.deepEqual(events, [["begin", oldId, 1], wake, ["begin", newId, 1], wake, ["file", newId, "b", "x"], wake]);
+    assert.deepEqual(names(reads), ["b"]);
+  });
+
+  test(`worker ${event} after ready delivers queued results before one read error`, async () => {
+    const { importer, events, reads, workers } = workerFixture();
+    const batch = importer.open([file("a"), file("b"), file("dir/bad.txt"), file("later.txt")]);
+    const [worker] = workers;
+    worker.send({ ready: true });
+    worker.send({ content: "a", total: 1 });
+    worker.send({ content: "b", total: 2 });
+    const staleError = worker[event];
+    staleError({});
+    staleError({});
+    const id = await batch;
+    assert.deepEqual(events, [
+      ["begin", id, 4], wake, ["file", id, "a", "a"], wake, ["file", id, "b", "b"], wake,
+      ["error", id, 'Could not read "bad.txt".'], wake,
+    ]);
+    assert.deepEqual(reads, []);
+    assertWorkerClosed(worker);
+  });
+}
+
+test("file count overflow and declared byte overflow never spawn a worker", async () => {
+  const { importer, events, reads, workers } = workerFixture({ limits: smallLimits });
+  const countId = await importer.open([file("a"), file("b"), file("c"), file("d")]);
+  const sizeId = await importer.open([file("a", "xx"), file("b", "xxx")]);
+  assert.match(events[4]?.[2], /exceed .* in total/);
+  assert.deepEqual(events, [
+    ["begin", countId, 4], wake, ["begin", sizeId, 2], wake, ["error", sizeId, events[4][2]], wake,
+  ]);
+  assert.deepEqual(workers, []);
+  assert.deepEqual(reads, []);
+});
+
+test("checkFile accepts ArrayBuffer bytes at the aggregate limit and rejects one extra byte", () => {
+  const data = bytes("é").buffer;
+  assert.deepEqual(checkFile(data, "a", 2, smallLimits), { content: "é", total: 4 });
+  assert.match(checkFile(data, "a", 3, smallLimits).error, /exceed .* in total/);
+});
+
+test("the real file worker imports File objects in order", { timeout: 5000 }, async t => {
+  const workerPath = join(temp, "files-worker.mjs");
+  await copyFile(new URL("../../../templates/explorer/web/files-worker.mjs.in", import.meta.url), workerPath);
+  const bootstrap = `
+    import { parentPort, workerData } from "node:worker_threads";
+    globalThis.self = globalThis;
+    self.postMessage = data => parentPort.postMessage(data);
+    await import(workerData);
+    parentPort.on("message", data => self.onmessage({ data }));
+  `;
+  let termination;
+  const thread = new NodeWorker(new URL(`data:text/javascript,${encodeURIComponent(bootstrap)}`), {
+    workerData: pathToFileURL(workerPath).href,
+  });
+  const worker = {
+    postMessage: message => thread.postMessage(message),
+    terminate: () => termination ??= thread.terminate(),
+  };
+  t.after(worker.terminate);
+  thread.on("message", data => worker.onmessage?.({ data }));
+  thread.on("error", error => worker.onerror?.({ error }));
+  thread.on("messageerror", error => worker.onmessageerror?.({ error }));
+  thread.on("exit", () => worker.onerror?.({}));
+  const { importer, events, reads } = importerFixture({ worker: () => worker });
+  const id = await importer.open([
+    new File(["one"], "dir/one.txt"),
+    new File(["\uFEFF你好"], "two.txt"),
+    new File(["3\n"], "dir\\three.txt"),
+  ]);
+  assert.deepEqual(events, [
+    ["begin", id, 3], wake, ["file", id, "one.txt", "one"], wake,
+    ["file", id, "two.txt", "你好"], wake, ["file", id, "three.txt", "3\n"], wake,
+  ]);
+  assert.deepEqual(reads, []);
+  assert.ok(termination);
+});
 
 function preferencesFixture({ stored = null, getItem, applyResult = 1 } = {}) {
   const key = "explorer.preferences";

@@ -10,14 +10,17 @@ pub(all) enum SourcePoll[M] {
 /// A single window's nonblocking inbox. Only the UI thread calls poll.
 /// The owner must dispose external resources when the window exits early.
 pub struct WindowSource[S, M] {
-  priv mut poll : ((S) -> SourcePoll[M])?
+  priv mut callbacks : ((S) -> SourcePoll[M], () -> Bool)?
 }
 
 ///|
+/// An optional demand check disables timer wakes between jobs. The source
+/// still runs after OS input, so it can start work on a click or a drop.
 pub fn[S, M] WindowSource::new(
   poll : (S) -> SourcePoll[M],
+  active~ : () -> Bool = () => true,
 ) -> WindowSource[S, M] {
-  { poll: Some(poll), }
+  { callbacks: Some((poll, active)), }
 }
 
 ///|
@@ -26,7 +29,9 @@ pub fn[S, M] WindowSource::cap_wait_ms(
   self : WindowSource[S, M],
   wait_ms : Int32,
 ) -> Int32 {
-  if self.poll is Some(_) && (wait_ms < 0 || wait_ms > 16) {
+  if self.callbacks is Some((_, active)) &&
+    (wait_ms < 0 || wait_ms > 16) &&
+    active() {
     16
   } else {
     wait_ms
@@ -39,20 +44,20 @@ pub fn[S, M] WindowSource::pump(
   self : WindowSource[S, M],
   rt : Runtime[S, M],
 ) -> Bool {
-  guard self.poll is Some(poll) else { return false }
+  guard self.callbacks is Some((poll, _)) else { return false }
   guard !rt.is_disposed() else {
-    self.poll = None
+    self.callbacks = None
     return false
   }
   let event = poll(rt.state())
   guard !rt.is_disposed() else {
-    self.poll = None
+    self.callbacks = None
     return false
   }
   match event {
     Waiting => false
     Finished => {
-      self.poll = None
+      self.callbacks = None
       false
     }
     Message(msg) => {

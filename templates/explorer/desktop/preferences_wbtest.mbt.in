@@ -1,0 +1,129 @@
+///|
+#cfg(not(platform="windows"))
+#borrow(path)
+extern "c" fn prefs_test_posix_mkdir(path : Bytes, mode : UInt32) -> Int32 = "mkdir"
+
+///|
+#cfg(not(platform="windows"))
+fn prefs_test_mkdir(path : Bytes) -> Int32 {
+  prefs_test_posix_mkdir(path, 0o700U)
+}
+
+///|
+#cfg(platform="windows")
+#borrow(path)
+extern "c" fn prefs_test_mkdir(path : Bytes) -> Int32 = "_mkdir"
+
+///|
+#cfg(not(platform="windows"))
+#borrow(path)
+extern "c" fn prefs_test_rmdir(path : Bytes) -> Int32 = "rmdir"
+
+///|
+#cfg(platform="windows")
+#borrow(path)
+extern "c" fn prefs_test_rmdir(path : Bytes) -> Int32 = "_rmdir"
+
+///|
+let prefs_test_env_key : String = "NATIVEBIT_EXPLORER_PREFS_DIR"
+
+///|
+fn with_preferences_fixture(run : (String, Bytes) -> Unit raise) -> Unit raise {
+  let dir = fixture_prefix() + "prefs"
+  let dir_bytes = @utf8.encode(dir) + b"\x00"
+  assert_eq(prefs_test_mkdir(dir_bytes), 0)
+  defer ignore(prefs_test_rmdir(dir_bytes))
+  let file = @utf8.encode(dir + "/preferences.bin") + b"\x00"
+  defer ignore(c_remove(file))
+  let previous = @env.get_env_var(prefs_test_env_key)
+  defer (match previous {
+    Some(value) => @env.set_env_var(prefs_test_env_key, value)
+    None => @env.unset_env_var(prefs_test_env_key)
+  })
+  @env.set_env_var(prefs_test_env_key, dir)
+  assert_eq(@env.get_env_var(prefs_test_env_key), Some(dir))
+  run(dir, file)
+}
+
+///|
+test "desktop preferences round trip, replace, and reject out-of-range writes" {
+  with_preferences_fixture((dir, _) => {
+    assert_true(write_preferences(true, 218.5, 14))
+    assert_eq(read_preferences(), Some((true, 218.5, 14)))
+    assert_true(write_preferences(false, 164.0, 12))
+    assert_eq(read_preferences(), Some((false, 164.0, 12)))
+    assert_true(write_preferences(true, 360.0, 18))
+    let invalid_widths : Array[Float] = [
+      163.0,
+      361.0,
+      Float::reinterpret_from_int(0x7fc00000),
+      Float::reinterpret_from_int(0x7f800000),
+      Float::reinterpret_from_int(0xff800000),
+    ]
+    for width in invalid_widths {
+      assert_false(write_preferences(false, width, 14))
+    }
+    for font in [11, 19] {
+      assert_false(write_preferences(false, 218.5, font))
+    }
+    assert_eq(read_preferences(), Some((true, 360.0, 18)))
+    let invalid_dir = dir + "/preferences.bin"
+    @env.set_env_var(prefs_test_env_key, invalid_dir)
+    assert_eq(@env.get_env_var(prefs_test_env_key), Some(invalid_dir))
+    assert_false(write_preferences(false, 218.5, 14))
+    assert_eq(read_preferences(), None)
+  })
+}
+
+///|
+fn write_preferences_fixture(file : Bytes, data : Bytes) -> Unit raise {
+  let stream = c_fopen(file, b"wb\x00")
+  assert_true(stream != 0L)
+  let size = data.length().to_uint64()
+  let written = c_fwrite(data, 1UL, size, stream)
+  let closed = c_fclose(stream)
+  assert_eq(written, size)
+  assert_eq(closed, 0)
+}
+
+///|
+test "desktop preferences only read complete, valid NBP1 records" {
+  with_preferences_fixture((_, file) => {
+    assert_eq(read_preferences(), None)
+    let valid = b"NBP1\x01\x0e\x00\x80\x5a\x43"
+    write_preferences_fixture(file, valid)
+    assert_eq(read_preferences(), Some((true, 218.5, 14)))
+    let malformed = [
+      ("truncated", b"NBP1\x01\x0e\x00\x80\x5a"),
+      ("trailing bytes", valid + b"\x00"),
+      ("magic", b"NBP2\x01\x0e\x00\x80\x5a\x43"),
+      ("dark flag", b"NBP1\x02\x0e\x00\x80\x5a\x43"),
+      ("font range", b"NBP1\x01\x13\x00\x80\x5a\x43"),
+      ("width range", b"NBP1\x01\x0e\x00\x00\x23\x43"),
+      ("NaN width", b"NBP1\x01\x0e\x00\x00\xc0\x7f"),
+    ]
+    for item in malformed {
+      let (reason, data) = item
+      write_preferences_fixture(file, data)
+      assert_eq(read_preferences(), None, msg=reason)
+    }
+  })
+}
+
+///|
+test "desktop shared preferences preserve independent changes" {
+  with_preferences_fixture((_, _) => {
+    assert_true(write_preferences(false, 232.0, 14))
+    let a = start()
+    let b = start()
+    let update = @app.explorer_app().update
+    let sa = update(a.initial(), @app.preferences(true, 232.0))
+    let sb = update(b.initial(), @app.preferences(false, 288.0))
+    ignore(session_input().poll(a, sa))
+    ignore(session_input().poll(b, sb))
+    a.dispose()
+    assert_eq(read_preferences(), Some((true, 232.0F, 14)))
+    b.dispose()
+    assert_eq(read_preferences(), Some((true, 288.0F, 14)))
+  })
+}

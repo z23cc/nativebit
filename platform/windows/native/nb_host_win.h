@@ -110,6 +110,8 @@ int32_t nb_host_dialog_read(
     int32_t str_cap,
     int32_t *out_str_bytes);
 void nb_host_dialog_release(int64_t app_handle, uint64_t req_id);
+// Opt-in file drops (DragAcceptFiles), delivered as NB_HOST_CMD_FILES_DROPPED for this window only.
+int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled);
 
 // Thread CPU time (Windows GetThreadTimes) & quit handshake
 uint64_t nb_host_thread_cpu_ns(void);
@@ -159,6 +161,13 @@ int32_t nb_win_test_window_set_origin_px(
     int32_t origin_y_px,
     float scale_factor);
 int32_t nb_win_test_window_set_next_submit_retry(int64_t window_handle, int32_t force_retry);
+// Pushes NUL-separated paths through the WM_DROPFILES conversion; 0 unless drops are enabled.
+int32_t nb_win_test_push_files_dropped(
+    int64_t window_handle,
+    const uint16_t *nul_separated_utf16,
+    int32_t len_u16,
+    float x_pt,
+    float y_pt);
 int32_t nb_win_test_idle_pump_count(int64_t app_handle);
 
 #ifdef __cplusplus

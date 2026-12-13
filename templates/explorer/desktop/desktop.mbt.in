@@ -1,100 +1,137 @@
 ///|
-/// Files opened with `--open` are read once, off the UI thread, and never written.
 let max_files : Int32 = 8
 
 ///|
-/// Desktop launches import as ticket 1; the Web host numbers its own imports.
-let ticket : Int32 = 1
-
-///|
-/// One launch's `--open` import. Arguments are parsed at start; the files are read,
-/// validated and decoded by a native worker and delivered one per `poll`.
+/// Paths stay in this window's adapter. Keep the current batch until the app
+/// commits it, which may take several frames after the reader has exited.
 pub struct Launch {
-  priv names : Array[String]
-  priv error : String?
-  // Native job handle, 0 once released or when nothing is being read.
+  priv mut paths : Array[String]
+  priv mut error : String?
   priv mut job : Int64
   priv mut next : Int32
+  priv mut ticket : Int32
+  priv mut handled : Int32
+  priv mut recent : Array[(UInt64, String)]
+  priv mut publish : Bool
+  priv mut saved : (Bool, Float, Int32)?
+  priv mut changed : (Bool, Float, Int32)?
+  priv mut closed : Bool
 }
 
 ///|
-/// Starts this launch from the command line. Only parses arguments and hands the paths
-/// to the worker; the window state is built by `initial`.
 pub fn start() -> Launch {
-  launch(@env.args()[1:])
+  let session = launch(@env.args()[1:])
+  session.saved = read_preferences()
+  session
 }
 
 ///|
 fn launch(args : ArrayView[String]) -> Launch {
+  let self : Launch = {
+    paths: [],
+    error: None,
+    job: 0L,
+    next: 0,
+    ticket: 0,
+    handled: 0,
+    recent: [],
+    publish: false,
+    saved: None,
+    changed: None,
+    closed: false,
+  }
   match parse(args) {
-    Ok([]) => { names: [], error: None, job: 0L, next: 0, }
-    Ok(paths) => {
-      let job = start_job(paths)
-      guard job != 0L else {
-        {
-          names: [],
-          error: Some("Could not start reading files"),
-          job,
-          next: 0,
-        }
-      }
-      { names: paths.map(basename), error: None, job, next: 0, }
-    }
-    Err(reason) => { names: [], error: Some(reason), job: 0L, next: 0, }
+    Ok([]) => ()
+    Ok(paths) => self.begin(paths)
+    Err(reason) => self.error = Some(reason)
+  }
+  self
+}
+
+///|
+fn Launch::begin(self : Launch, paths : Array[String]) -> Unit {
+  self.release()
+  self.ticket += 1
+  self.next = 0
+  self.paths = []
+  if paths.is_empty() || paths.length() > max_files {
+    self.error = Some("Choose 1 to 8 files")
+    return
+  }
+  self.job = start_job(paths)
+  if self.job == 0L {
+    self.error = Some("Could not start reading files")
+  } else {
+    self.paths = paths
+    self.error = None
   }
 }
 
 ///|
-/// The default example, the launch error, or the example with Cancel while the files
-/// load. Built on each call so the launch keeps no state alive for the whole run.
 pub fn Launch::initial(self : Launch) -> @app.State {
-  let state = @app.initial_state(width=1100.0, height=740.0)
+  let state = @app.desktop_state(@app.initial_state(), self.saved)
+  self.saved = Some(@app.desktop_preferences(state))
   if self.error is Some(reason) {
     @app.with_error(state, reason)
-  } else if self.names.is_empty() {
+  } else if self.paths.is_empty() {
     state
   } else {
-    @app.begin_local_import(state, ticket, self.names.length())
+    @app.begin_local_import(state, self.ticket, self.paths.length())
   }
 }
 
 ///|
-/// Delivers at most one finished file or the first failure. Stops reading as soon as
-/// the state no longer accepts this import, e.g. after Cancel.
-pub fn Launch::poll(
-  self : Launch,
-  s : @app.State,
-) -> @element.SourcePoll[@app.Msg] {
+fn Launch::release(self : Launch) -> Unit {
+  if self.job != 0L {
+    job_release(self.job)
+    self.job = 0L
+  }
+}
+
+///|
+fn Launch::poll(self : Launch, s : @app.State) -> @element.SourcePoll[@app.Msg] {
   guard self.job != 0L else { return Finished }
-  guard @app.accepts_import(s, ticket) else {
-    self.dispose()
+  guard @app.accepts_import(s, self.ticket) else {
+    self.release()
     return Finished
   }
   let i = self.next
-  let name = self.names[i]
+  let name = basename(self.paths[i])
   match job_status(self.job, i) {
     -1 => Waiting
     0 => {
       let text = job_take(self.job, i)
       self.next = i + 1
-      if self.next == self.names.length() {
-        self.dispose()
+      if self.next == self.paths.length() {
+        self.release()
       }
-      Message(@app.import_file(ticket, name, text))
+      Message(@app.import_file(self.ticket, name, text))
     }
     status => {
-      self.dispose()
-      Message(@app.import_error(ticket, "\{name}: \{reason(status)}"))
+      self.release()
+      Message(@app.import_error(self.ticket, "\{name}: \{reason(status)}"))
     }
   }
 }
 
 ///|
-/// Stops the worker without waiting for it. Safe to call more than once.
 pub fn Launch::dispose(self : Launch) -> Unit {
-  if self.job != 0L {
-    job_release(self.job)
-    self.job = 0L
+  if self.closed {
+    return
+  }
+  self.closed = true
+  self.release()
+  self.paths = []
+  self.recent = []
+  if self.changed is Some(current) && self.saved is Some(initial) {
+    // Keep changes saved by other windows for fields this window left alone.
+    let latest = read_preferences().unwrap_or(initial)
+    let dark = if current.0 == initial.0 { latest.0 } else { current.0 }
+    let width = if current.1 == initial.1 { latest.1 } else { current.1 }
+    let font = if current.2 == initial.2 { latest.2 } else { current.2 }
+    if !write_preferences(dark, width, font) {
+      println("Could not save Explorer preferences")
+    }
   }
 }
 

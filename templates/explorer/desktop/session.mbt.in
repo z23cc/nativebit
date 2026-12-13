@@ -1,0 +1,99 @@
+///|
+/// Poll while waiting for a file or for the parser's commit. At all other
+/// times the native inbox or a UI event wakes the window.
+pub fn Launch::active(self : Launch) -> Bool {
+  !self.closed && (!self.paths.is_empty() || self.publish)
+}
+
+///|
+fn Launch::remember(self : Launch) -> Unit {
+  let list : Array[(UInt64, String)] = []
+  for i, path in self.paths {
+    if !list.any(entry => entry.1 == path) {
+      let mut id = self.ticket.to_uint64() * 8UL + i.to_uint64()
+      for (key, old) in self.recent {
+        if path == old {
+          id = key
+          break
+        }
+      }
+      list.push((id, path))
+    }
+  }
+  for entry in self.recent {
+    if !list.any(item => item.1 == entry.1) {
+      list.push(entry)
+    }
+  }
+  self.recent = list[:list.length().min(4)].to_owned()
+  self.publish = true
+}
+
+///|
+/// This is the only place that starts another job. A new selection replaces
+/// the old job before any of its pending results can reach the application.
+pub fn Launch::events(
+  self : Launch,
+  state : @app.State,
+  choose : () -> Unit,
+  take : () -> Result[Array[String], Unit]?,
+) -> @element.SourcePoll[@app.Msg] {
+  guard !self.closed else { return Finished }
+  let prefs = @app.desktop_preferences(state)
+  self.changed = if self.saved == Some(prefs) { None } else { Some(prefs) }
+  if !self.paths.is_empty() && !@app.accepts_import(state, self.ticket) {
+    self.release()
+    if @app.committed_ticket(state) == self.ticket {
+      self.remember()
+    }
+    self.paths = []
+  }
+  let mut reopen = None
+  while @app.desktop_request(state, after=self.handled)
+        is Some((serial, request)) {
+    self.handled = serial
+    match request {
+      Choose => choose()
+      Forget => {
+        self.recent = []
+        self.publish = true
+      }
+      Reopen(id) =>
+        for (key, path) in self.recent {
+          if key == id {
+            reopen = Some(Ok([path]))
+            break
+          }
+        }
+    }
+  }
+  let picked = match take() {
+    Some(result) => Some(result)
+    None => reopen
+  }
+  if picked is Some(selection) {
+    self.begin(
+      match selection {
+        Ok(paths) => paths
+        Err(_) => []
+      },
+    )
+    return Message(
+      if self.error is Some(reason) {
+        @app.local_failure(self.ticket, reason)
+      } else {
+        @app.local_begin(self.ticket, self.paths.length())
+      },
+    )
+  }
+  if self.publish {
+    self.publish = false
+    return Message(
+      @app.recent_names(self.recent.map(entry => (entry.0, basename(entry.1)))),
+    )
+  }
+  match self.poll(state) {
+    Finished => Waiting
+    event => event
+  }
+}

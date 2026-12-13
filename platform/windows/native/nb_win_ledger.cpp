@@ -699,7 +699,10 @@ void nb_win_ledger_push_host_cmd(
       c.packed_strings.assign(str_utf8, str_utf8 + str_len);
     }
     st->cmds[handle] = std::move(c);
-    nb_append_entry_locked(st, 0ULL, NB_DISPATCH_CHAN_HOST_CMD, window_id, handle);
+    // A selection starts a new import. Later keys must reach that import.
+    const bool barrier = cmd_kind == NB_HOST_CMD_FILES_DROPPED || cmd_kind == NB_HOST_CMD_DIALOG_COMPLETED;
+    const uint64_t serial = barrier ? nb_arm_barrier_locked(st, window_id) : 0ULL;
+    nb_append_entry_locked(st, serial, NB_DISPATCH_CHAN_HOST_CMD, window_id, handle);
   }
   nb_win_ledger_wake_ui(app);
 }

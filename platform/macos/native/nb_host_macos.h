@@ -67,6 +67,8 @@ int32_t nb_host_dialog_read(
     int32_t str_cap,
     int32_t *out_str_bytes);
 void nb_host_dialog_release(int64_t app_handle, uint64_t req_id);
+// Opt-in file URL drops, delivered as NB_HOST_CMD_FILES_DROPPED for this window only.
+int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled);
 
 // Window present-timing instrumentation (Opt-3)
 int32_t nb_host_window_present_timestamps(

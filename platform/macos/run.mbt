@@ -156,12 +156,15 @@ pub fn[S, M] run(
 ///|
 /// Open a window with application commands and acknowledged clipboard writes.
 /// The optional source follows the same polling contract as run.
+/// An optional file inbox is bound to this window until it closes and is the only way it
+/// accepts file drops.
 pub fn[S, M] run_with_commands(
   app : @element.App[S, M],
   init : S,
   commands : @element.CommandBindings[S, M],
   frame_task? : (S) -> M?,
   source? : @element.WindowSource[S, M],
+  files? : FileInbox,
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -175,6 +178,7 @@ pub fn[S, M] run_with_commands(
     Some(commands),
     frame_task?,
     source?,
+    files?,
     title~,
     width~,
     height~,
@@ -191,6 +195,7 @@ fn[S, M] run_session(
   commands : @element.CommandBindings[S, M]?,
   frame_task? : (S) -> M?,
   source? : @element.WindowSource[S, M],
+  files? : FileInbox,
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -213,6 +218,10 @@ fn[S, M] run_session(
   }
   let win = NativeWindow::new(ctx, string_to_utf8_bytes(title), width, height)
   defer win.destroy()
+  if files is Some(inbox) {
+    inbox.bind(ctx, win)
+  }
+  defer (if files is Some(inbox) { inbox.detach() })
   let shaper = MacosTextShaper::for_window(ctx, win)
   let icons = MacosIconPort::for_window(ctx, win)
   let host = RunHostPort::{ win, }
@@ -307,11 +316,18 @@ fn[S, M] run_session(
         if batch.items.is_empty() && batch.max_barrier_serial == 0UL {
           break
         }
+        if files is Some(inbox) {
+          inbox.route(batch)
+        }
         ctx.ack_barrier(
           session.process(batch, host_now_ns(), shaper, icons, host, clipboard),
         )
         if session.exit_requested() {
           return
+        }
+        // Honor file barriers even while AppKit is in its tracking loop.
+        if files is Some(_) && source is Some(src) && src.pump(rt) {
+          session.request_frame()
         }
       }
       if session.wants_frame() {
@@ -346,9 +362,17 @@ fn[S, M] run_session(
     } else {
       wait_ms
     }
+    let wait_ms = if files is Some(inbox) {
+      inbox.cap_wait_ms(wait_ms)
+    } else {
+      wait_ms
+    }
     let batch = ctx.poll_dispatch(wait_ms~, on_live_resize~)
     if resize_error.val is Some(err) {
       raise err
+    }
+    if files is Some(inbox) {
+      inbox.route(batch)
     }
     ctx.ack_barrier(
       session.process(batch, host_now_ns(), shaper, icons, host, clipboard),

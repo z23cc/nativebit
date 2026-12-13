@@ -26,10 +26,12 @@ pub enum Page {
   File
   Matches
   Settings
+  Recent
 }
 
 ///|
 pub struct State {
+  priv desktop : Desktop?
   priv docs : Array[Document]
   priv workspace_key : UInt64
   priv current : Int32
@@ -61,6 +63,10 @@ pub struct State {
 
 ///|
 pub enum Msg {
+  RequestFiles(DesktopRequest)
+  RecentFiles(Array[(UInt64, String)])
+  LocalBegin(Int32, Int32)
+  LocalFailure(Int32, String)
   Begin(Int32, Int32)
   Loaded(Int32, String, String)
   Failed(Int32, String)
@@ -196,7 +202,7 @@ fn show(s : State, page : Page, current : Int32) -> State {
     File =>
       Array::makei(s.docs[current].lines.length(), i => current * stride + i)
     Matches => return start_search(s, s.query)
-    Settings => []
+    Settings | Recent => []
   }
   commit_rows(s, page, current, rows)
 }
@@ -255,6 +261,7 @@ pub fn initial_state(width~ : Float = 1100.0, height~ : Float = 740.0) -> State 
   show(
     {
       docs,
+      desktop: None,
       workspace_key: 0x4558504C00000000UL,
       current: 0,
       ticket: 0,
@@ -298,6 +305,10 @@ fn replace_docs(s : State, docs : Array[Document]) -> State {
     {
       ..s,
       docs,
+      desktop: match (s.desktop, s.batch) {
+        (Some(d), Some(b)) if b.desktop => Some({ ..d, committed: s.ticket, })
+        _ => s.desktop
+      },
       // Row numbers and button keys recur across imports. Remount only when
       // committing a complete batch so a held press cannot cross workspaces.
       workspace_key: s.workspace_key + 1UL,
@@ -392,6 +403,28 @@ fn compare_rows(
 ///|
 fn update(s : State, msg : Msg) -> State {
   match msg {
+    RequestFiles(action) => {
+      guard s.desktop is Some(d) else { return s }
+      let last = if d.request is Some((n, _)) {
+        n.max(d.cleared)
+      } else {
+        d.cleared
+      }
+      let desktop = match action {
+        Forget => { ..d, recent: [], cleared: last + 1, }
+        _ => { ..d, request: Some((last + 1, action)), }
+      }
+      { ..s, desktop: Some(desktop), }
+    }
+    RecentFiles(recent) => {
+      guard s.desktop is Some(d) else { return s }
+      { ..s, desktop: Some({ ..d, recent, }), }
+    }
+    LocalBegin(ticket, count) => begin_local_import(s, ticket, count)
+    LocalFailure(ticket, reason) => {
+      guard ticket > s.ticket else { return s }
+      with_error({ ..s, ticket, search: None, sort: None, }, reason)
+    }
     Begin(ticket, count) => start_import(s, ticket, count, desktop=false)
     Loaded(ticket, name, text) => receive_file(s, ticket, name, text)
     AdvanceImport => advance_import(s)

@@ -67,6 +67,15 @@
 }
 @end
 
+@interface NbFakeDraggingInfo : NSObject
+@property(nonatomic, strong) NSPasteboard *draggingPasteboard;
+@property(nonatomic, assign) NSDragOperation draggingSourceOperationMask;
+@property(nonatomic, assign) NSPoint draggingLocation;
+@end
+
+@implementation NbFakeDraggingInfo
+@end
+
 static uint16_t read_u16_le(const uint8_t *p) {
   uint16_t v = 0;
   memcpy(&v, p, 2);
@@ -126,6 +135,102 @@ static NbWindowContext *make_test_window_ctx(NbAppContext *app) {
   ctx.imeCapturedInterps = [NSMutableArray array];
   ctx.pendingEditSeqs = [NSMutableArray array];
   return ctx;
+}
+
+static void assert_drop_refused(NbMetalView *view, id<NSDraggingInfo> drag) {
+  assert([view draggingEntered:drag] == NSDragOperationNone);
+  assert([view draggingUpdated:drag] == NSDragOperationNone);
+  assert(![view prepareForDragOperation:drag]);
+  assert(![view performDragOperation:drag]);
+  assert(view.winCtx.app.hostCommands.count == 0U);
+  assert(view.winCtx.app.dispatchLedger.length == 0U);
+}
+
+static void assert_file_drop(NbMetalView *view, id<NSDraggingInfo> drag,
+                             NSArray<NSString *> *expectedPaths) {
+  assert([view draggingEntered:drag] == NSDragOperationCopy);
+  assert([view draggingUpdated:drag] == NSDragOperationCopy);
+  assert([view prepareForDragOperation:drag]);
+  assert([view performDragOperation:drag]);
+
+  NbAppContext *app = view.winCtx.app;
+  assert(app.hostCommands.count == 1U);
+  assert(app.dispatchLedger.length == sizeof(NbDispatchEntry));
+  NbDispatchEntry entry;
+  memcpy(&entry, app.dispatchLedger.bytes, sizeof(entry));
+  assert(entry.channel == NB_DISPATCH_CHAN_HOST_CMD);
+  assert(entry.window_id == view.winCtx.windowId);
+  assert(entry.barrier_serial != 0ULL);
+  assert(app.barrierPendingSerial == entry.barrier_serial);
+  NbHostCommandRecord *command = app.hostCommands[@(entry.payload_handle)];
+  assert(command.kind == NB_HOST_CMD_FILES_DROPPED);
+  assert(command.windowId == view.winCtx.windowId);
+  assert([command.strings isEqualToArray:expectedPaths]);
+  nb_host_ack_barrier((int64_t)(uintptr_t)(__bridge void *)app, entry.barrier_serial);
+  assert(app.barrierPendingSerial == 0ULL);
+  clear_test_app_queue(app);
+}
+
+static void test_file_drop(void) {
+  NbAppContext *app = make_test_app();
+  NbWindowContext *ctx = make_test_window_ctx(app);
+  ctx.windowId = 17U;
+  NbMetalView *view = [[NbMetalView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+  view.winCtx = ctx;
+  ctx.metalView = view;
+  int64_t windowHandle = (int64_t)(uintptr_t)(__bridge void *)ctx;
+
+  NSPasteboard *pasteboard = [NSPasteboard pasteboardWithUniqueName];
+  NbFakeDraggingInfo *info = [[NbFakeDraggingInfo alloc] init];
+  info.draggingPasteboard = pasteboard;
+  info.draggingSourceOperationMask = NSDragOperationCopy;
+  info.draggingLocation = NSMakePoint(10, 20);
+  id<NSDraggingInfo> drag = (id<NSDraggingInfo>)info;
+
+  NSArray<NSString *> *paths = @[@"/tmp/資料-🙂.txt", @"/tmp/second file.txt"];
+  NSArray<NSURL *> *urls = @[
+    [NSURL fileURLWithPath:paths[0] isDirectory:NO],
+    [NSURL fileURLWithPath:paths[1] isDirectory:NO]
+  ];
+  assert([pasteboard writeObjects:urls]);
+  assert(view.registeredDraggedTypes.count == 0U);
+  assert_drop_refused(view, drag);
+
+  assert(nb_host_window_set_file_drop(windowHandle, 1) == 1);
+  assert([view.registeredDraggedTypes containsObject:NSPasteboardTypeFileURL]);
+  assert_file_drop(view, drag, paths);
+
+  NSMutableArray<NSString *> *manyPaths = [NSMutableArray array];
+  NSMutableArray<NSURL *> *manyURLs = [NSMutableArray array];
+  for (unsigned i = 0; i < 20U; i++) {
+    NSString *path = [NSString stringWithFormat:@"/tmp/large-drop-%u.txt", i];
+    [manyPaths addObject:path];
+    [manyURLs addObject:[NSURL fileURLWithPath:path isDirectory:NO]];
+  }
+  [pasteboard clearContents];
+  assert([pasteboard writeObjects:manyURLs]);
+  assert_file_drop(view, drag, [manyPaths subarrayWithRange:NSMakeRange(0, 9)]);
+
+  [pasteboard clearContents];
+  NSArray *nonFiles = @[[NSURL URLWithString:@"https://example.org/file"], @"/tmp/plain text"];
+  assert([pasteboard writeObjects:nonFiles]);
+  assert_drop_refused(view, drag);
+
+  [pasteboard clearContents];
+  assert([pasteboard writeObjects:manyURLs]);
+  info.draggingSourceOperationMask = NSDragOperationMove;
+  assert_drop_refused(view, drag);
+  info.draggingSourceOperationMask = NSDragOperationCopy;
+  assert(nb_host_window_set_file_drop(windowHandle, 0) == 1);
+  assert(view.registeredDraggedTypes.count == 0U);
+  assert_drop_refused(view, drag);
+
+  ctx.isInspectorPanel = YES;
+  assert(nb_host_window_set_file_drop(windowHandle, 1) == 0);
+  assert(view.registeredDraggedTypes.count == 0U);
+  assert_drop_refused(view, drag);
+  assert(nb_host_window_set_file_drop(0, 1) == 0);
+  [pasteboard releaseGlobally];
 }
 
 static dispatch_semaphore_t g_test27_gen2_entered = nil;
@@ -1538,7 +1643,8 @@ int main(void) {
       nb_host_app_destroy(appH);
     }
 
-    printf("F3_AND_P32_HOST_TEST_PASS (27/27)\n");
+    test_file_drop();
+    printf("F3_AND_P32_HOST_TEST_PASS (28/28)\n");
     return 0;
   }
 }

@@ -902,7 +902,7 @@ pub struct WindowSource[S, M] {
   // private fields
 }
 pub fn[S, M] WindowSource::cap_wait_ms(Self[S, M], Int32) -> Int32
-pub fn[S, M] WindowSource::new((S) -> SourcePoll[M]) -> Self[S, M]
+pub fn[S, M] WindowSource::new((S) -> SourcePoll[M], active? : () -> Bool) -> Self[S, M]
 pub fn[S, M] WindowSource::pump(Self[S, M], Runtime[S, M]) -> Bool
 
 // Type aliases

@@ -1,6 +1,6 @@
 // Headless Lane B test: 64-bit focus barriers over dual logical windows, VK mapping, Retry
 // geometry proof (TSF + UIA, negative origin, 150% DPI), UIA provider / NBAX validation /
-// stale wrappers / action enqueue / 30 s hysteresis, and the silent 0-tick pump.
+// stale wrappers / action enqueue / 30 s hysteresis, the silent 0-tick pump, and file drops.
 // Links nb_win_{ledger,window,tsf,uia}.cpp + test_stubs_lane_b.cpp.
 
 #ifndef _CRT_SECURE_NO_WARNINGS
@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -1556,6 +1557,80 @@ void test_silent_pump(int64_t app) {
   nb_host_window_destroy(w);
 }
 
+// --- (9) file drops: opt-in, lossless paths, and dispatch wake ---------------------------------
+void test_files_dropped(int64_t app) {
+  using namespace std::literals::string_view_literals;
+  const int64_t w = nb_win_test_create_logical_window(app, 400, 300, 1.5f);
+  CHECK(w != 0);
+  drain(app);
+  (void)poll_all(app, 1);
+
+  const auto push = [w](std::u16string_view joined) {
+    const std::vector<uint16_t> units(joined.begin(), joined.end());
+    return nb_win_test_push_files_dropped(
+        w, units.data(), static_cast<int32_t>(units.size()), 12.0f, 8.0f);
+  };
+  const auto take = [app, w](int32_t wait_ms, uint32_t count) {
+    NbDispatchEntry entry{};
+    CHECK(nb_host_poll_dispatch(app, wait_ms, &entry, 1) == 1);
+    CHECK(entry.channel == NB_DISPATCH_CHAN_HOST_CMD && entry.window_id == nb_host_window_id(w));
+    CHECK(entry.barrier_serial != 0ULL);
+    uint32_t meta[4] = {};
+    uint64_t req = 0;
+    float xy[2] = {};
+    std::vector<uint8_t> packed(256);
+    int32_t bytes = 0;
+    CHECK(nb_host_take_host_command(app, entry.payload_handle, meta, &req, xy, packed.data(),
+                                   static_cast<int32_t>(packed.size()), &bytes) == 1);
+    CHECK(meta[0] == NB_HOST_CMD_FILES_DROPPED && meta[1] == entry.window_id && meta[3] == count);
+    nb_host_ack_barrier(app, entry.barrier_serial);
+    CHECK(xy[0] == 12.0f && xy[1] == 8.0f);
+    CHECK(bytes >= 0 && static_cast<size_t>(bytes) <= packed.size());
+    packed.resize(static_cast<size_t>(bytes));
+    return packed;
+  };
+
+  const auto paths = u"C:\\\u8CC7\u6599\\\U0001F4C1.txt\0D:/second.txt"sv;
+  CHECK(push(paths) == 0);
+  CHECK(poll_all(app).empty());
+  CHECK(nb_host_window_set_file_drop(w, 1) == 1);
+
+  const int32_t ticks = nb_win_test_idle_pump_count(app);
+  int32_t pushed = 0;
+  std::thread waker([&]() {
+    Sleep(30);
+    pushed = push(paths);
+  });
+  const uint64_t t0 = nb_host_now_ns();
+  const auto packed = take(5000, 2);
+  const uint64_t elapsed = nb_host_now_ns() - t0;
+  waker.join();
+  CHECK(pushed == 1);
+  CHECK(elapsed < 2000000000ULL);
+  CHECK(nb_win_test_idle_pump_count(app) == ticks);
+
+  size_t off = 0;
+  for (const auto path : {u8"C:\\\u8CC7\u6599\\\U0001F4C1.txt"sv, "D:/second.txt"sv}) {
+    CHECK(packed.size() - off >= 4);
+    const size_t len = rd32(packed.data() + off);
+    off += 4;
+    CHECK(len == path.size() && len <= packed.size() - off);
+    CHECK(std::memcmp(packed.data() + off, path.data(), len) == 0);
+    off += len;
+  }
+  CHECK(off == packed.size());
+
+  CHECK(push(u"C:/ok.txt\0C:/\xD800.txt"sv) == 1);
+  CHECK(take(0, 0).empty());
+  CHECK(push(u"C:/1\0C:/2\0C:/3\0C:/4\0C:/5\0C:/6\0C:/7\0C:/8\0C:/9"sv) == 1);
+  CHECK(take(0, 0).empty());
+
+  CHECK(nb_host_window_set_file_drop(w, 0) == 1);
+  CHECK(push(paths) == 0);
+  CHECK(poll_all(app).empty());
+  nb_host_window_destroy(w);
+}
+
 }  // namespace
 
 int main() {
@@ -1569,6 +1644,7 @@ int main() {
   test_uia_v3(app);
   test_uia_v4(app);
   test_silent_pump(app);
+  test_files_dropped(app);
   nb_host_app_destroy(app);
   std::printf("checks=%d\nWIN_SHELL_TSF_UIA_TEST_PASS\n", g_checks);
   return 0;

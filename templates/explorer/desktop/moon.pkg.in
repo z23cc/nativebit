@@ -8,5 +8,5 @@ import {
 supported_targets = "-all+native"
 
 options(
-  "native-stub": [ "explorer_file.c" ],
+  "native-stub": [ "explorer_file.c", "explorer_prefs.c" ],
 )

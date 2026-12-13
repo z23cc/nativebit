@@ -90,7 +90,7 @@ The generated desktop entries call `run_with_commands`. The Web entry uses `driv
 
 ## File and log explorer
 
-Start [Explorer](examples/explorer_app/) with 100,000 sample lines or open your own UTF-8 text files. The desktop window opens while a background thread reads the files passed with `--open`. On the Web, use **Open files** or drop files on the page. A batch can contain up to eight files, 8 MiB in total and 120,000 lines per file.
+Start [Explorer](examples/explorer_app/) with 100,000 sample lines or open your own UTF-8 text files. On macOS, Windows and the Web, select **Open files** or drop files onto the window. On desktop, you can also press ⌘O on macOS or Ctrl+O on Windows, or pass `--open` at startup. A batch can contain up to eight files, 8 MiB in total and 120,000 lines per file.
 
 ```sh
 python3 scripts/nativebit.py new "../Explorer" --template explorer
@@ -104,6 +104,8 @@ python3 scripts/nativebit.py run "../Explorer" --target web
 Press Enter in **Search files** to search across all open files. [Large searches run in slices](docs/phase6.md#63-可取消的分帧搜索). You can keep reading and copying from the current table until the full result is ready. Choose **Cancel search** or press Esc to keep the current table. Submit another query to replace a running search.
 
 Select **File**, **Line** or **Text** to sort the table. Select the same column again to reverse the order. [Large sorts run across frames](docs/phase6.md#64-排序和导入也可取消). You can select and copy rows while sorting. **Cancel sort** or Esc keeps the previous order. When the sort finishes, Explorer scrolls to the row you last selected.
+
+The [desktop app](docs/phase6.md#66-桌面文件选择与偏好) keeps up to four successfully opened files in **Recent** for this window. Reopening a file reads its current contents. **Clear recent** forgets the list. Explorer saves only the theme, text size and sidebar width on normal close.
 
 Right-click a row to copy the complete line. Use F2, F3 and F4 to switch between File, Matches and Settings. Drag the sidebar divider or change text size in Settings. Narrow windows offer **Next file** in place of the sidebar.
 
@@ -237,7 +239,7 @@ The two Web builds serve different purposes. The [preview](examples/web_preview/
 | Workbench Wasm, JS and HTML | 561,323 B | 600,000 B |
 | Workbench assets, gzip | 199,894 B | 225,000 B |
 
-The complete Explorer site measured 580,294 B raw and 210,854 B gzip across eleven files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
+The complete Explorer site measured 582,530 B raw and 211,969 B gzip across eleven files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
 
 ## Package Layout
 
@@ -265,7 +267,7 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-Local Debug and Release runs each passed 443 tests on Wasm, Wasm-GC and JS. Native passed 426. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+Local Debug and Release runs each passed 450 tests on Wasm, Wasm-GC and JS. Native passed 433. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app

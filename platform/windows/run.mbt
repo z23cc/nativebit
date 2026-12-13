@@ -165,12 +165,15 @@ pub fn[S, M] run(
 ///|
 /// Open a window with application commands and acknowledged clipboard writes.
 /// The optional source follows the same polling contract as run.
+/// An optional file inbox is bound to this window until it closes and is the only way it
+/// accepts file drops.
 pub fn[S, M] run_with_commands(
   app : @element.App[S, M],
   init : S,
   commands : @element.CommandBindings[S, M],
   frame_task? : (S) -> M?,
   source? : @element.WindowSource[S, M],
+  files? : FileInbox,
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -184,6 +187,7 @@ pub fn[S, M] run_with_commands(
     Some(commands),
     frame_task?,
     source?,
+    files?,
     title~,
     width~,
     height~,
@@ -200,6 +204,7 @@ fn[S, M] run_session(
   commands : @element.CommandBindings[S, M]?,
   frame_task? : (S) -> M?,
   source? : @element.WindowSource[S, M],
+  files? : FileInbox,
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -229,6 +234,10 @@ fn[S, M] run_session(
   guard handle != 0L else { raise WindowInitFailed }
   let win : NativeWindow = { handle, id: nb_host_window_id(handle), }
   defer win.destroy()
+  if files is Some(inbox) {
+    inbox.bind(ctx, win)
+  }
+  defer (if files is Some(inbox) { inbox.detach() })
   let shaper = WinTextShaper::for_window(ctx, win)
   let icons = WinIconPort::for_window(ctx, win)
   let host = RunHostPort::{ win, }
@@ -315,7 +324,15 @@ fn[S, M] run_session(
     } else {
       wait_ms
     }
+    let wait_ms = if files is Some(inbox) {
+      inbox.cap_wait_ms(wait_ms)
+    } else {
+      wait_ms
+    }
     let batch = ctx.poll_dispatch(wait_ms~)
+    if files is Some(inbox) {
+      inbox.route(batch)
+    }
     // Always acknowledge, even for the closing batch: the pump stops taking OS input while a
     // focus barrier is outstanding.
     ctx.ack_barrier(

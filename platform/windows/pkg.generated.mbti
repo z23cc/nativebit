@@ -26,7 +26,7 @@ pub fn host_thread_cpu_ns() -> UInt64
 
 pub fn[S, M] run(@element.App[S, M], S, frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
 
-pub fn[S, M] run_with_commands(@element.App[S, M], S, @element.CommandBindings[S, M], frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
+pub fn[S, M] run_with_commands(@element.App[S, M], S, @element.CommandBindings[S, M], frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], files? : FileInbox, title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
 
 pub fn translate_vk(UInt32, Bool) -> UInt32
 
@@ -82,6 +82,13 @@ pub(all) enum DomainPolicy {
   MainShared
   NewIsolated
 }
+
+pub struct FileInbox {
+  // private fields
+}
+pub fn FileInbox::choose(Self) -> Unit
+pub fn FileInbox::new() -> Self
+pub fn FileInbox::take(Self) -> Result[Array[String], Unit]?
 
 pub struct NativeWindow {
   // private fields

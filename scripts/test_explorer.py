@@ -32,10 +32,17 @@ class ExplorerTests(unittest.TestCase):
             "nativebit.json",
             "app/moon.pkg",
             "app/explorer.mbt",
+            "app/desktop_files.mbt",
             "app/p65_import_wbtest.mbt",
+            "app/p66_files_wbtest.mbt",
             "desktop/moon.pkg",
             "desktop/desktop.mbt",
             "desktop/explorer_file.c",
+            "desktop/explorer_prefs.c",
+            "desktop/preferences.mbt",
+            "desktop/preferences_wbtest.mbt",
+            "desktop/session.mbt",
+            "desktop/session_wbtest.mbt",
             "macos/moon.pkg",
             "macos/probe.mbt",
             "windows/moon.pkg",
@@ -63,14 +70,23 @@ class ExplorerTests(unittest.TestCase):
                 self.assertRegex(source, r"\bnbax_v4\s*=\s*true\b")
                 self.assertNotRegex(source, r"\bnbax_v[23]\s*=\s*true\b")
 
-    def test_desktop_entry_uses_and_releases_startup_source(self):
+    def test_desktop_entry_wires_file_inbox_and_session_source(self):
         self.new_project()
         for target in ("macos", "windows"):
             with self.subTest(target=target):
                 source = (self.project / target / "main.mbt").read_text(encoding="utf-8")
                 self.assertIn("@desktop.start()", source)
-                self.assertRegex(source, r"[(,]\s*source\s*=")
-                self.assertRegex(source, r"(?m)^\s*defer\b")
+                self.assertIn("@host.FileInbox::new()", source)
+                self.assertIn("@element.WindowSource::new(", source)
+                self.assertRegex(
+                    source,
+                    r"launch\.events\(\s*state\s*,\s*\(\)\s*=>\s*files\.choose\(\)\s*,"
+                    r"\s*\(\)\s*=>\s*files\.take\(\)",
+                )
+                self.assertRegex(source, r"\bactive\s*=\s*\(\)\s*=>\s*launch\.active\(\)")
+                self.assertRegex(source, r"[(,]\s*files(?:~\s*[,)]|\s*=)")
+                self.assertRegex(source, r"[(,]\s*source(?:~\s*[,)]|\s*=)")
+                self.assertRegex(source, r"(?m)^\s*defer\s+launch\.dispose\(\)")
 
     def test_check_from_external_directory(self):
         self.new_project()

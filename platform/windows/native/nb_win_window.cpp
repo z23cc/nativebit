@@ -13,6 +13,7 @@
 
 #include <dwmapi.h>
 #include <objbase.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #include <windowsx.h>
 
@@ -98,6 +99,7 @@ struct NbWindowExtra {
   bool tracking_leave = false;
   bool pointer_inside = false;
   bool in_dpi_change = false;
+  bool accepts_file_drops = false;
 };
 
 SRWLOCK g_shell_lock = SRWLOCK_INIT;
@@ -154,14 +156,18 @@ std::wstring nb_utf8_to_wide(const uint8_t *s, int32_t len) {
   return w;
 }
 
-std::string nb_wide_to_utf8(const wchar_t *w) {
-  if (w == nullptr || w[0] == L'\0') return std::string();
-  const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
-  if (n <= 1) return std::string();
-  std::string s(static_cast<size_t>(n), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
-  s.resize(static_cast<size_t>(n - 1));
-  return s;
+// Fails on an empty path or a lone surrogate (legal in NTFS names), which UTF-8 cannot carry:
+// substituting U+FFFD would name another file.
+bool nb_path_to_utf8(const wchar_t *w, std::string *out) {
+  if (w == nullptr || w[0] == L'\0') return false;
+  const int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, -1, nullptr, 0, nullptr, nullptr);
+  if (n <= 1) return false;
+  out->assign(static_cast<size_t>(n), '\0');
+  if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, -1, &(*out)[0], n, nullptr, nullptr) != n) {
+    return false;
+  }
+  out->resize(static_cast<size_t>(n - 1));
+  return true;
 }
 
 uint16_t nb_current_mods() {
@@ -521,6 +527,48 @@ LRESULT nb_hit_test(NbWinWindowContext *win, HWND hwnd, UINT msg, WPARAM wp, LPA
   return HTCLIENT;
 }
 
+constexpr UINT kMaxDroppedFiles = 8U;
+constexpr UINT kMaxDroppedPathUnits = 32767U;
+
+// Pushes FILES_DROPPED with `u32 len + UTF-8` records. A drop that is not `ok`, has more than 8
+// files, or has any path that cannot cross losslessly is pushed with no paths: one failure.
+void nb_push_dropped_paths(
+    NbWinWindowContext *win, bool ok, const std::vector<std::wstring> &paths, POINT pt_px) {
+  std::vector<uint8_t> packed;
+  ok = ok && !paths.empty() && paths.size() <= kMaxDroppedFiles;
+  for (size_t i = 0; ok && i < paths.size(); i++) {
+    std::string p;
+    ok = paths[i].size() <= kMaxDroppedPathUnits && nb_path_to_utf8(paths[i].c_str(), &p);
+    if (!ok) break;
+    const uint32_t n = static_cast<uint32_t>(p.size());
+    for (int b = 0; b < 32; b += 8) packed.push_back(static_cast<uint8_t>((n >> b) & 0xFFU));
+    packed.insert(packed.end(), p.begin(), p.end());
+  }
+  if (!ok) packed.clear();
+  const float s = win->scale_factor > 0.0f ? win->scale_factor : 1.0f;
+  nb_win_ledger_push_host_cmd(
+      win->app, NB_HOST_CMD_FILES_DROPPED, win->window_id, 0U,
+      ok ? static_cast<uint32_t>(paths.size()) : 0U, 0ULL, static_cast<float>(pt_px.x) / s,
+      static_cast<float>(pt_px.y) / s, packed.data(), packed.size());
+}
+
+void nb_push_files_dropped(NbWinWindowContext *win, HDROP drop) {
+  const UINT count = DragQueryFileW(drop, 0xFFFFFFFFU, nullptr, 0U);
+  if (count == 0U) return;
+  std::vector<std::wstring> paths;
+  bool ok = count <= kMaxDroppedFiles;
+  for (UINT i = 0; ok && i < count; i++) {
+    const UINT len = DragQueryFileW(drop, i, nullptr, 0U);
+    std::wstring w(static_cast<size_t>(len) + 1U, L'\0');
+    ok = len > 0U && len <= kMaxDroppedPathUnits && DragQueryFileW(drop, i, &w[0], len + 1U) == len;
+    w.resize(len);
+    paths.push_back(std::move(w));
+  }
+  POINT pt{};
+  (void)DragQueryPoint(drop, &pt);
+  nb_push_dropped_paths(win, ok, paths, pt);
+}
+
 LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_NCCREATE) {
     const CREATESTRUCTW *cs = reinterpret_cast<const CREATESTRUCTW *>(lp);
@@ -579,6 +627,13 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       (void)nb_win_ledger_push_signal(win->app, win->window_id, 5U, 0U, 0.0f, 0.0f, false);
       nb_win_tsf_on_focus_changed(win, false);
       return 0;
+    case WM_DROPFILES: {
+      // Delivered only after nb_host_window_set_file_drop enabled DragAcceptFiles.
+      HDROP drop = reinterpret_cast<HDROP>(wp);
+      if (nb_extra(win).accepts_file_drops) nb_push_files_dropped(win, drop);
+      DragFinish(drop);
+      return 0;
+    }
     case WM_CLOSE:
       // Never destroy behind MoonBit's back: it handles CloseRequested.
       (void)nb_win_ledger_push_signal(win->app, win->window_id, 1U, 0U, 0.0f, 0.0f, false);
@@ -809,14 +864,14 @@ BOOL CALLBACK nb_close_thread_window(HWND hwnd, LPARAM) {
   return TRUE;
 }
 
-std::string nb_item_path(IShellItem *item) {
-  std::string out;
+bool nb_item_path(IShellItem *item, std::string *out) {
   PWSTR p = nullptr;
-  if (item != nullptr && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p != nullptr) {
-    out = nb_wide_to_utf8(p);
-    CoTaskMemFree(p);
+  if (item == nullptr || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) || p == nullptr) {
+    return false;
   }
-  return out;
+  const bool ok = nb_path_to_utf8(p, out);
+  CoTaskMemFree(p);
+  return ok;
 }
 
 DWORD WINAPI nb_dialog_thread(LPVOID param) {
@@ -868,33 +923,37 @@ DWORD WINAPI nb_dialog_thread(LPVOID param) {
     if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
       status = 0U;
     } else if (SUCCEEDED(hr)) {
+      // Any item without a lossless file system path fails the whole pick: no partial batch.
+      bool ok = false;
       if (job->kind == 2U) {
         IFileOpenDialog *od = nullptr;
         IShellItemArray *arr = nullptr;
         if (SUCCEEDED(dlg->QueryInterface(__uuidof(IFileOpenDialog), reinterpret_cast<void **>(&od))) &&
             od != nullptr && SUCCEEDED(od->GetResults(&arr)) && arr != nullptr) {
           DWORD count = 0U;
-          (void)arr->GetCount(&count);
-          for (DWORD i = 0; i < count; i++) {
+          ok = SUCCEEDED(arr->GetCount(&count));
+          for (DWORD i = 0; ok && i < count; i++) {
             IShellItem *it = nullptr;
-            if (SUCCEEDED(arr->GetItemAt(i, &it)) && it != nullptr) {
-              std::string p = nb_item_path(it);
-              if (!p.empty()) paths.push_back(std::move(p));
-              it->Release();
-            }
+            std::string p;
+            ok = SUCCEEDED(arr->GetItemAt(i, &it)) && it != nullptr && nb_item_path(it, &p);
+            if (ok) paths.push_back(std::move(p));
+            if (it != nullptr) it->Release();
           }
           arr->Release();
         }
         if (od != nullptr) od->Release();
       } else {
         IShellItem *it = nullptr;
-        if (SUCCEEDED(dlg->GetResult(&it)) && it != nullptr) {
-          std::string p = nb_item_path(it);
-          if (!p.empty()) paths.push_back(std::move(p));
-          it->Release();
-        }
+        std::string p;
+        ok = SUCCEEDED(dlg->GetResult(&it)) && it != nullptr && nb_item_path(it, &p);
+        if (ok) paths.push_back(std::move(p));
+        if (it != nullptr) it->Release();
       }
-      status = 1U;
+      if (ok) {
+        status = 1U;
+      } else {
+        paths.assign(1U, "dialog_path_failed");
+      }
     } else {
       paths.push_back("dialog_show_failed");
     }
@@ -1215,6 +1274,14 @@ void nb_host_window_destroy(int64_t window_handle) {
   NbWinWindowContext *win = nb_win_from_handle(window_handle);
   if (win == nullptr) return;
   nb_destroy_window_internal(win, true);
+}
+
+int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr || !win->alive) return 0;
+  nb_extra(win).accepts_file_drops = (enabled != 0);
+  if (win->hwnd != nullptr) DragAcceptFiles(win->hwnd, enabled != 0 ? TRUE : FALSE);
+  return 1;
 }
 
 void nb_host_window_show(int64_t window_handle) {
@@ -1602,6 +1669,31 @@ int32_t nb_win_test_window_set_next_submit_retry(int64_t window_handle, int32_t 
   NbWinWindowContext *win = nb_win_from_handle(window_handle);
   if (win == nullptr) return 0;
   win->force_next_submit_retry = (force_retry != 0);
+  return 1;
+}
+
+int32_t nb_win_test_push_files_dropped(
+    int64_t window_handle, const uint16_t *nul_separated_utf16, int32_t len_u16, float x_pt,
+    float y_pt) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (win == nullptr || win->app == nullptr || len_u16 < 0 ||
+      (len_u16 > 0 && nul_separated_utf16 == nullptr) || !nb_extra(win).accepts_file_drops) {
+    return 0;
+  }
+  std::vector<std::wstring> paths;
+  if (len_u16 > 0) paths.emplace_back();
+  for (int32_t i = 0; i < len_u16; i++) {
+    if (nul_separated_utf16[i] == 0U) {
+      paths.emplace_back();
+    } else {
+      paths.back().push_back(static_cast<wchar_t>(nul_separated_utf16[i]));
+    }
+  }
+  bool ok = true;
+  for (const std::wstring &p : paths) ok = ok && !p.empty();
+  const float s = win->scale_factor > 0.0f ? win->scale_factor : 1.0f;
+  POINT pt{static_cast<LONG>(std::lround(x_pt * s)), static_cast<LONG>(std::lround(y_pt * s))};
+  nb_push_dropped_paths(win, ok, paths, pt);
   return 1;
 }
 

@@ -1,0 +1,223 @@
+///|
+priv struct SessionInput {
+  selections : Array[Result[Array[String], Unit]]
+  mut picker_result : Result[Array[String], Unit]?
+  mut choose_calls : Int32
+}
+
+///|
+fn session_input() -> SessionInput {
+  { selections: [], picker_result: None, choose_calls: 0, }
+}
+
+///|
+fn SessionInput::poll(
+  self : SessionInput,
+  launch : Launch,
+  state : @app.State,
+) -> @element.SourcePoll[@app.Msg] {
+  launch.events(
+    state,
+    () => {
+      self.choose_calls += 1
+      if self.picker_result is Some(result) {
+        self.selections.push(result)
+        self.picker_result = None
+      }
+    },
+    () => {
+      if self.selections.is_empty() {
+        None
+      } else {
+        Some(self.selections.remove(0))
+      }
+    },
+  )
+}
+
+///|
+fn settle_session(
+  launch : Launch,
+  input : SessionInput,
+  initial : @app.State,
+) -> @app.State raise {
+  let app = @app.explorer_app()
+  let mut state = initial
+  let deadline = @env.now() + 5000UL
+  for i in 0..<100_000_000 {
+    let waiting = match input.poll(launch, state) {
+      Message(msg) => {
+        state = (app.update)(state, msg)
+        false
+      }
+      Waiting => true
+      Finished => fail("desktop events detached before session ended")
+    }
+    if @app.frame_task(state) is Some(msg) {
+      state = (app.update)(state, msg)
+    } else if waiting && !launch.active() {
+      return state
+    }
+    if i % 4096 == 0 && @env.now() > deadline {
+      break
+    }
+  }
+  fail("desktop session did not settle within the poll bound")
+}
+
+///|
+test "idle desktop keeps its event source attached without active work" {
+  let launch = launch([])
+  defer launch.dispose()
+  let input = session_input()
+  let state = launch.initial()
+  assert_eq(@app.committed_ticket(state), 0)
+  assert_eq(@app.recent_files(state), [])
+  assert_true(input.poll(launch, state) is Waiting)
+  assert_false(launch.active())
+  assert_eq(input.choose_calls, 0)
+}
+
+///|
+test "a successful CLI import publishes a basename and can reopen its stable ID" {
+  with_fixtures([("cli.txt", b"from the command line")], prefix => {
+    let name = "\{prefix}cli.txt"
+    let launch = launch(["--open", "./\{name}"])
+    defer launch.dispose()
+    let input = session_input()
+    let state = launch.initial()
+    assert_eq(@app.committed_ticket(state), 0)
+    assert_eq(@app.recent_files(state), [])
+    let state = settle_session(launch, input, state)
+    assert_eq(@app.committed_ticket(state), 1)
+    let recent = @app.recent_files(state)
+    guard recent is [(id, label)] else { fail("expected one recent file") }
+    assert_eq(label, name)
+
+    let reopen = @app.request_files(Reopen(id))
+    let state = (@app.explorer_app().update)(state, reopen)
+    let reopened = settle_session(launch, input, state)
+    assert_eq(@app.committed_ticket(reopened), 2)
+    assert_eq(@app.recent_files(reopened), recent)
+    assert_eq(input.choose_calls, 0)
+  })
+}
+
+///|
+test "an Open request invokes the picker once and cancellation leaves the session reusable" {
+  with_fixtures([("chosen.txt", b"chosen")], prefix => {
+    let name = "\{prefix}chosen.txt"
+    let launch = launch([])
+    defer launch.dispose()
+    let input = session_input()
+    let update = @app.explorer_app().update
+    let state = update(launch.initial(), @app.request_files(Choose))
+    let cancelled = settle_session(launch, input, state)
+    assert_true(input.poll(launch, cancelled) is Waiting)
+    assert_false(launch.active())
+    assert_eq(input.choose_calls, 1)
+    assert_eq(@app.committed_ticket(cancelled), 0)
+    assert_eq(@app.recent_files(cancelled), [])
+
+    input.picker_result = Some(Ok(["./\{name}"]))
+    let state = update(cancelled, @app.request_files(Choose))
+    let opened = settle_session(launch, input, state)
+    assert_true(input.poll(launch, opened) is Waiting)
+    assert_eq(input.choose_calls, 2)
+    assert_eq(@app.committed_ticket(opened), 1)
+    assert_true(@app.recent_files(opened) is [(_, label)] && label == name)
+  })
+}
+
+///|
+test "host and worker file errors preserve the last successful import and its history" {
+  with_fixtures(
+    [("kept.txt", b"kept"), ("partial.txt", b"valid"), ("bad.txt", b"bad\x00")],
+    prefix => {
+      let launch = launch(["--open", "./\{prefix}kept.txt"])
+      defer launch.dispose()
+      let input = session_input()
+      let state = settle_session(launch, input, launch.initial())
+      let recent = @app.recent_files(state)
+      assert_eq(@app.committed_ticket(state), 1)
+      assert_true(recent is [(_, label)] && label == "\{prefix}kept.txt")
+
+      input.selections.push(Err(()))
+      let state = settle_session(launch, input, state)
+      assert_true(input.selections.is_empty())
+      assert_eq(@app.committed_ticket(state), 1)
+      assert_eq(@app.recent_files(state), recent)
+
+      input.selections.push(
+        Ok(["./\{prefix}partial.txt", "./\{prefix}bad.txt"]),
+      )
+      let state = settle_session(launch, input, state)
+      assert_true(input.selections.is_empty())
+      assert_eq(@app.committed_ticket(state), 1)
+      assert_eq(@app.recent_files(state), recent)
+      assert_eq(input.choose_calls, 0)
+    },
+  )
+}
+
+///|
+test "a drop replaces an uncommitted CLI batch and Forget invalidates its recent ID" {
+  with_fixtures(
+    [("old.txt", b"old"), ("other.txt", b"other"), ("drop.txt", b"replacement")],
+    prefix => {
+      let launch = launch([
+        "--open",
+        "./\{prefix}old.txt",
+        "--open",
+        "./\{prefix}other.txt",
+      ])
+      defer launch.dispose()
+      let input = session_input()
+      let state = launch.initial()
+      assert_true(@app.accepts_import(state, 1))
+      input.selections.push(Ok(["./\{prefix}drop.txt"]))
+      let dropped = settle_session(launch, input, state)
+      assert_eq(@app.committed_ticket(dropped), 2)
+      guard @app.recent_files(dropped) is [(id, label)] else {
+        fail("expected only the committed drop in recent files")
+      }
+      assert_eq(label, "\{prefix}drop.txt")
+      assert_eq(input.choose_calls, 0)
+
+      let update = @app.explorer_app().update
+      let forgotten = settle_session(
+        launch,
+        input,
+        update(dropped, @app.request_files(Forget)),
+      )
+      assert_eq(@app.recent_files(forgotten), [])
+      assert_eq(@app.committed_ticket(forgotten), 2)
+      let stale = settle_session(
+        launch,
+        input,
+        update(forgotten, @app.request_files(Reopen(id))),
+      )
+      assert_eq(@app.recent_files(stale), [])
+      assert_eq(@app.committed_ticket(stale), 2)
+      assert_true(input.poll(launch, stale) is Waiting)
+      assert_false(launch.active())
+    },
+  )
+}
+
+///|
+test "desktop clear followed by chooser in same input batch" {
+  with_fixtures([("cli.txt", b"hello")], prefix => {
+    let launch = launch(["--open", "./\{prefix}cli.txt"])
+    defer launch.dispose()
+    let input = session_input()
+    let s = settle_session(launch, input, launch.initial())
+    assert_eq(@app.recent_files(s).length(), 1)
+    let update = @app.explorer_app().update
+    let cleared = update(s, @app.request_files(Forget))
+    let opened = update(cleared, @app.request_files(Choose))
+    let result = settle_session(launch, input, opened)
+    assert_eq(input.choose_calls, 1)
+    assert_eq(@app.recent_files(result).length(), 0)
+  })
+}

@@ -1,0 +1,137 @@
+#include <moonbit.h>
+#include <stdint.h>
+#include <string.h>
+
+#define PREFS_SIZE 10
+
+#ifdef _WIN32
+#include <wchar.h>
+#include <windows.h>
+
+static int prefs_paths(wchar_t dir[MAX_PATH], wchar_t file[MAX_PATH], int create) {
+  SetLastError(ERROR_SUCCESS);
+  DWORD length = GetEnvironmentVariableW(L"NATIVEBIT_EXPLORER_PREFS_DIR", dir, MAX_PATH);
+  if (length >= MAX_PATH) return 0;
+  if (length == 0) {
+    if (GetLastError() != ERROR_ENVVAR_NOT_FOUND) return 0;
+    length = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+    if (length < 3 || length >= MAX_PATH) return 0;
+    if (!(dir[1] == L':' && (dir[2] == L'\\' || dir[2] == L'/')) &&
+        !(dir[0] == L'\\' && dir[1] == L'\\')) return 0;
+    const wchar_t folder[] = L"\\NativeBit Explorer";
+    if (length + sizeof(folder) / sizeof(*folder) > MAX_PATH) return 0;
+    memcpy(dir + length, folder, sizeof(folder));
+    length += sizeof(folder) / sizeof(*folder) - 1;
+    if (create && !CreateDirectoryW(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+      return 0;
+  }
+  DWORD attributes = GetFileAttributesW(dir);
+  if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY))
+    return 0;
+  const wchar_t name[] = L"\\preferences.bin";
+  if (length + sizeof(name) / sizeof(*name) > MAX_PATH) return 0;
+  memcpy(file, dir, length * sizeof(*dir));
+  memcpy(file + length, name, sizeof(name));
+  return 1;
+}
+
+static int prefs_read_file(uint8_t data[PREFS_SIZE + 1]) {
+  wchar_t dir[MAX_PATH], file[MAX_PATH];
+  if (!prefs_paths(dir, file, 0)) return 0;
+  HANDLE input = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (input == INVALID_HANDLE_VALUE) return 0;
+  DWORD size;
+  int ok = GetFileType(input) == FILE_TYPE_DISK &&
+           ReadFile(input, data, PREFS_SIZE + 1, &size, NULL) && size == PREFS_SIZE;
+  CloseHandle(input);
+  return ok;
+}
+
+static int prefs_write_file(const uint8_t data[PREFS_SIZE]) {
+  wchar_t dir[MAX_PATH], file[MAX_PATH], temp[MAX_PATH];
+  if (!prefs_paths(dir, file, 1) || !GetTempFileNameW(dir, L"nbp", 0, temp)) return 0;
+  HANDLE output = CreateFileW(temp, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                             FILE_ATTRIBUTE_NORMAL, NULL);
+  int ok = 0;
+  if (output != INVALID_HANDLE_VALUE) {
+    DWORD size;
+    ok = WriteFile(output, data, PREFS_SIZE, &size, NULL) && size == PREFS_SIZE &&
+         FlushFileBuffers(output);
+    if (!CloseHandle(output)) ok = 0;
+  }
+  if (ok && MoveFileExW(temp, file, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    return 1;
+  DeleteFileW(temp);
+  return 0;
+}
+
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int prefs_paths(char dir[PATH_MAX], char file[PATH_MAX], int create) {
+  const char *override = getenv("NATIVEBIT_EXPLORER_PREFS_DIR");
+  int length;
+  if (override) {
+    if (!*override) return 0;
+    length = snprintf(dir, PATH_MAX, "%s", override);
+  } else {
+    const char *home = getenv("HOME");
+    if (!home || home[0] != '/') return 0;
+    length = snprintf(dir, PATH_MAX, "%s/Library/Application Support/NativeBit Explorer", home);
+  }
+  if (length < 0 || length >= PATH_MAX) return 0;
+  if (!override && create && mkdir(dir, 0700) != 0 && errno != EEXIST) return 0;
+  struct stat info;
+  if (stat(dir, &info) != 0 || !S_ISDIR(info.st_mode)) return 0;
+  length = snprintf(file, PATH_MAX, "%s/preferences.bin", dir);
+  return length >= 0 && length < PATH_MAX;
+}
+
+static int prefs_read_file(uint8_t data[PREFS_SIZE + 1]) {
+  char dir[PATH_MAX], file[PATH_MAX];
+  if (!prefs_paths(dir, file, 0)) return 0;
+  int input = open(file, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+  if (input < 0) return 0;
+  struct stat info;
+  int ok = fstat(input, &info) == 0 && S_ISREG(info.st_mode) &&
+           read(input, data, PREFS_SIZE + 1) == PREFS_SIZE;
+  close(input);
+  return ok;
+}
+
+static int prefs_write_file(const uint8_t data[PREFS_SIZE]) {
+  char dir[PATH_MAX], file[PATH_MAX], temp[PATH_MAX];
+  if (!prefs_paths(dir, file, 1)) return 0;
+  int length = snprintf(temp, sizeof(temp), "%s/.prefs-XXXXXX", dir);
+  if (length < 0 || length >= PATH_MAX) return 0;
+  int output = mkstemp(temp);
+  if (output < 0) return 0;
+  int ok = write(output, data, PREFS_SIZE) == PREFS_SIZE && fsync(output) == 0;
+  if (close(output) != 0) ok = 0;
+  if (ok && rename(temp, file) == 0) return 1;
+  unlink(temp);
+  return 0;
+}
+#endif
+
+// NBP1, one byte each for dark and font, then four little-endian Float bits.
+MOONBIT_FFI_EXPORT int64_t nb_explorer_prefs_read(void) {
+  uint8_t data[PREFS_SIZE + 1];
+  if (!prefs_read_file(data) || memcmp(data, "NBP1", 4) != 0) return -1;
+  uint32_t width = 0;
+  for (int i = 0; i < 4; i++) width |= (uint32_t)data[6 + i] << (8 * i);
+  return ((int64_t)data[4] << 40) | ((int64_t)data[5] << 32) | width;
+}
+
+MOONBIT_FFI_EXPORT int32_t nb_explorer_prefs_write(int32_t dark, int32_t width_bits, int32_t font) {
+  uint8_t data[PREFS_SIZE] = { 'N', 'B', 'P', '1', (uint8_t)dark, (uint8_t)font };
+  for (int i = 0; i < 4; i++) data[6 + i] = (uint8_t)((uint32_t)width_bits >> (8 * i));
+  return prefs_write_file(data);
+}

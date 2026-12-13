@@ -452,6 +452,9 @@ jobs:
       - name: Build libnb_host_macos.a + run Apple-shared smoke, F3 key norm & AX bridge tests (-fobjc-arc)
         run: ./scripts/build_macos_host.sh --run-tests
 
+      - name: Test FileInbox routing and one-shot wakeup
+        run: moon test --target native --deny-warn platform/macos
+
       - name: Phase 4 P4.2 apple-shared-purity gate (zero AppKit + iphonesimulator -Werror)
         run: python3 scripts/check_apple_shared_purity.py --build-iossim
 

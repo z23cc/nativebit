@@ -248,30 +248,39 @@ fn view(s : State) -> @element.Element[Msg] {
   let w = (s.width - pad * 2.0).max(280.0)
   let h = (s.height - pad * 2.0).max(336.0)
   let right = if compact { w } else { w - s.split.size_pt - 18.0 }
-  let toolbar = @base.row(
-      [
-        @base.text_input_view(
-          s.input,
-          ev => Input(ev),
-          t,
-          21UL,
-          label="Search files",
-          input_h_pt=34.0,
-        )
-        .w_pt(0.0)
-        .flex_grow(1.0),
-        @base.button(
-          "Search",
-          Search,
-          t,
-          22UL,
-          primary=true,
-          disabled=s.batch is Some(_),
-        ),
-        @base.button("Clear", Clear, t, 23UL),
-      ],
-      gap=8.0,
+  let actions : Array[@element.Element[Msg]] = [
+    @base.text_input_view(
+      s.input,
+      ev => Input(ev),
+      t,
+      21UL,
+      label="Search files",
+      input_h_pt=34.0,
     )
+    .w_pt(0.0)
+    .flex_grow(1.0),
+    @base.button(
+      "Search",
+      Search,
+      t,
+      22UL,
+      primary=true,
+      disabled=s.batch is Some(_),
+    ),
+    @base.button("Clear", Clear, t, 23UL),
+  ]
+  let bindings = [
+    (@engine.chord_key(0U, @engine.vk_f2), 1U),
+    (@engine.chord_key(0U, @engine.vk_f3), 2U),
+    (@engine.chord_key(0U, @engine.vk_f4), 3U),
+    (@engine.chord_key(0U, @engine.vk_escape), 4U),
+  ]
+  if s.desktop is Some(_) {
+    actions.push(@base.button("Open files", RequestFiles(Choose), t, 24UL))
+    bindings.push((@engine.chord_char(@engine.mod_ctrl, 'O'), 5U))
+    bindings.push((@engine.chord_char(@engine.mod_meta, 'O'), 5U))
+  }
+  let toolbar = @base.row(actions, gap=8.0)
     .align_items(End)
     .h_pt(58.0)
     .flex_shrink(0.0)
@@ -279,27 +288,26 @@ fn view(s : State) -> @element.Element[Msg] {
     File => 101UL
     Matches => 102UL
     Settings => 103UL
+    Recent => 104UL
   }
   let body_h = h - 58.0 - 12.0 - 34.0
   let height = (body_h - 45.0 - 34.0 - 35.0 - 47.0).max(48.0)
   let panel = if s.page == Settings {
     settings(s, t, right)
+  } else if s.page == Recent {
+    recent_panel(s, t, right)
   } else {
     records(s, t, right, height)
   }
-  let tabs = @base.tabs(
-      "View",
-      [
-        @base.TabItem::new(101UL, "File", Navigate(File)),
-        @base.TabItem::new(102UL, "Matches", Navigate(Matches)),
-        @base.TabItem::new(103UL, "Settings", Navigate(Settings)),
-      ],
-      active,
-      panel,
-      t,
-      100UL,
-      gap=10.0,
-    )
+  let pages = [
+    @base.TabItem::new(101UL, "File", Navigate(File)),
+    @base.TabItem::new(102UL, "Matches", Navigate(Matches)),
+    @base.TabItem::new(103UL, "Settings", Navigate(Settings)),
+  ]
+  if s.desktop is Some(_) {
+    pages.push(@base.TabItem::new(104UL, "Recent", Navigate(Recent)))
+  }
+  let tabs = @base.tabs("View", pages, active, panel, t, 100UL, gap=10.0)
     .w_pt(right)
     .h_pt(body_h)
   let body = if compact {
@@ -406,7 +414,15 @@ fn view(s : State) -> @element.Element[Msg] {
         )
       } else {
         children.push(
-          label("F2  File     F3  Matches     F4  Settings", 12.0, t.text_muted),
+          label(
+            if s.desktop is Some(_) {
+              "Drop up to 8 files  ·  8 MiB total"
+            } else {
+              "F2  File     F3  Matches     F4  Settings"
+            },
+            12.0,
+            t.text_muted,
+          ),
         )
       }
       @base.row(children).align_items(Center)
@@ -424,22 +440,15 @@ fn view(s : State) -> @element.Element[Msg] {
     .w(Pct(100.0))
     .h(Pct(100.0))
     .overflow(Clip)
-    .keymap(
-      [
-        (@engine.chord_key(0U, @engine.vk_f2), 1U),
-        (@engine.chord_key(0U, @engine.vk_f3), 2U),
-        (@engine.chord_key(0U, @engine.vk_f4), 3U),
-        (@engine.chord_key(0U, @engine.vk_escape), 4U),
-      ],
-      id => {
-        match id {
-          1U => Navigate(File)
-          2U => Navigate(Matches)
-          3U => Navigate(Settings)
-          _ => CancelTask
-        }
-      },
-    )
+    .keymap(bindings, id => {
+      match id {
+        1U => Navigate(File)
+        2U => Navigate(Matches)
+        3U => Navigate(Settings)
+        5U => RequestFiles(Choose)
+        _ => CancelTask
+      }
+    })
   @element.layer_stack(
     @base.focus_scope(root),
     @base.menu_view(

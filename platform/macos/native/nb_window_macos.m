@@ -18,6 +18,8 @@ static BOOL g_nb_in_live_resize_tick = NO;
 static __weak NbAppContext *g_nb_foreground_app = nil;
 
 #define NB_MAX_HOST_COMMANDS 1024U
+// The file inbox accepts at most 8 paths; one extra marks an oversized drop.
+#define NB_FILE_DROP_MAX_PATHS 9U
 
 @interface NbEventGroup : NSObject
 @property(nonatomic, assign) uint64_t handle;
@@ -707,6 +709,8 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, strong) NSMenu *activeContextMenu;
 @property(nonatomic, assign) uint32_t suppressedSecondarySeqId;
 @property(nonatomic, assign) uint64_t activeDialogReqId;
+// Phase 6.6: opt-in file URL drop target; off unless the window is bound to a file inbox.
+@property(nonatomic, assign) BOOL acceptsFileDrops;
 // Phase 3 P3.5: Per-window on-demand NSAccessibility cache & immutable value store.
 @property(nonatomic, assign) BOOL axActive;
 @property(nonatomic, assign) uint64_t axLastQueryNs;
@@ -1030,6 +1034,57 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
                                                      owner:self
                                                   userInfo:nil];
   [self addTrackingArea:self.trackingArea];
+}
+
+- (NSDragOperation)nbFileDropOperation:(id<NSDraggingInfo>)sender {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || !ctx.acceptsFileDrops || sender == nil ||
+      (sender.draggingSourceOperationMask & NSDragOperationCopy) == 0) {
+    return NSDragOperationNone;
+  }
+  NSDictionary *opts = @{NSPasteboardURLReadingFileURLsOnlyKey : @YES};
+  if (![sender.draggingPasteboard canReadObjectForClasses:@[ [NSURL class] ] options:opts]) {
+    return NSDragOperationNone;
+  }
+  return NSDragOperationCopy;
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+  return [self nbFileDropOperation:sender];
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+  return [self nbFileDropOperation:sender];
+}
+
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+  return [self nbFileDropOperation:sender] != NSDragOperationNone;
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+  NbWindowContext *ctx = self.winCtx;
+  if ([self nbFileDropOperation:sender] == NSDragOperationNone || ctx.app == nil) {
+    return NO;
+  }
+  NSDictionary *opts = @{NSPasteboardURLReadingFileURLsOnlyKey : @YES};
+  NSArray *urls = [sender.draggingPasteboard readObjectsForClasses:@[ [NSURL class] ]
+                                                           options:opts];
+  // One path past the inbox limit is enough for MoonBit to reject an oversized drop.
+  NSMutableArray<NSString *> *paths = [NSMutableArray arrayWithCapacity:NB_FILE_DROP_MAX_PATHS];
+  for (id obj in urls) {
+    if (paths.count >= NB_FILE_DROP_MAX_PATHS) break;
+    if (![obj isKindOfClass:[NSURL class]]) return NO;
+    NSString *path = ((NSURL *)obj).path;
+    if (path.length == 0U) return NO;
+    [paths addObject:path];
+  }
+  if (paths.count == 0U) {
+    return NO;
+  }
+  NSPoint pt = [self convertPoint:sender.draggingLocation fromView:nil];
+  return nb_ledger_push_host_command(
+             ctx.app, NB_HOST_CMD_FILES_DROPPED, ctx.windowId, 0ULL, 0U, (float)pt.x,
+             (float)pt.y, 0U, paths, YES) != 0ULL;
 }
 
 - (void)cursorUpdate:(NSEvent *)event {
@@ -3618,6 +3673,27 @@ void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
     if (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow && ctx.pointerInside) {
       [nb_nscursor_for_kind(clamped) set];
     }
+  }
+}
+
+int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled) {
+  if (window_handle == 0) return 0;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (ctx.metalView == nil || ctx.isInspectorPanel) {
+      return 0;
+    }
+    BOOL on = enabled != 0;
+    if (ctx.acceptsFileDrops == on) {
+      return 1;
+    }
+    ctx.acceptsFileDrops = on;
+    if (on) {
+      [ctx.metalView registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+    } else {
+      [ctx.metalView unregisterDraggedTypes];
+    }
+    return 1;
   }
 }
 

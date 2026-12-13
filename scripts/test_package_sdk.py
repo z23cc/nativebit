@@ -105,9 +105,16 @@ class PackageSdkTests(unittest.TestCase):
             self.assertIn("templates/explorer/web/files.mjs.in", names)
             self.assertIn("templates/explorer/desktop/explorer_file.c.in", names)
             required = {
+                "templates/explorer/desktop/explorer_prefs.c.in",
+                "templates/explorer/desktop/preferences.mbt.in",
+                "templates/explorer/desktop/preferences_wbtest.mbt.in",
+                "templates/explorer/desktop/session.mbt.in",
+                "templates/explorer/desktop/session_wbtest.mbt.in",
                 "templates/explorer/web/files-worker.mjs.in",
                 "element/window_source.mbt",
+                "examples/explorer_app/desktop_files.mbt",
                 "examples/explorer_app/p65_import_wbtest.mbt",
+                "examples/explorer_app/p66_files_wbtest.mbt",
             }
             self.assertEqual(required - names, set())
             hashes = {

@@ -38,7 +38,9 @@ REQUIRED = {
     "templates/counter/web/app.mjs.in",
     "element/window_source.mbt",
     "platform/macos/run.mbt",
+    "platform/macos/file_inbox.mbt",
     "platform/windows/run.mbt",
+    "platform/windows/file_inbox.mbt",
     "platform/web/driver.mbt",
     *(
         f"platform/web/js/nb_{module}.mjs"
@@ -67,6 +69,8 @@ REQUIRED = {
     "templates/logviewer/web/commands.mbt.in",
     "examples/explorer_app/moon.pkg",
     "examples/explorer_app/explorer.mbt",
+    "examples/explorer_app/desktop_files.mbt",
+    "examples/explorer_app/p66_files_wbtest.mbt",
     "examples/explorer_app/search.mbt",
     "examples/explorer_app/sort.mbt",
     "examples/explorer_app/tasks.mbt",
@@ -80,7 +84,9 @@ REQUIRED = {
     "templates/explorer/macos/moon.pkg.in",
     "templates/explorer/windows/moon.pkg.in",
     *(f"templates/explorer/desktop/{name}.in"
-      for name in ("moon.pkg", "desktop.mbt", "desktop_wbtest.mbt", "explorer_file.c")),
+      for name in ("moon.pkg", "desktop.mbt", "desktop_wbtest.mbt", "explorer_file.c",
+                   "session.mbt", "session_wbtest.mbt", "preferences.mbt",
+                   "preferences_wbtest.mbt", "explorer_prefs.c")),
     *(f"templates/explorer/web/{name}.in"
       for name in ("index.html", "app.mjs", "files.mjs", "files-worker.mjs", "files.mbt", "commands.mbt")),
 }

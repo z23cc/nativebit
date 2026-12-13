@@ -283,6 +283,10 @@ def main() -> int:
             exe = build_example(dict(os.environ, MOON_CC=cc))
             return focus_probe(exe, ROOT / probe)
         build_and_run_tests(cc, linker, objs)
+        # Keep the host library's platform-specific link flags out of the SDK package.
+        links = subprocess.list2cmdline([str(ROOT / LIB), *SYSTEM_LIBS])
+        run("moon", "test", "--target", "native", "--release", "--deny-warn", "platform/windows",
+            env=dict(os.environ, MOON_CC=cc, LINK=links))
         exe = build_example(dict(os.environ, MOON_CC=cc))
         verify_example(exe)
         if args.package:

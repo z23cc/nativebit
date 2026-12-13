@@ -1,0 +1,31 @@
+///|
+fn read_preferences() -> (Bool, Float, Int32)? {
+  let packed = prefs_read()
+  guard packed >= 0L else { return None }
+  let dark = (packed >> 40).to_int()
+  let font = ((packed >> 32) & 255L).to_int()
+  let width = Float::reinterpret_from_int(packed.to_int())
+  guard dark <= 1 && valid_preferences(width, font) else { return None }
+  Some((dark == 1, width, font))
+}
+
+///|
+fn write_preferences(dark : Bool, width : Float, font : Int32) -> Bool {
+  valid_preferences(width, font) &&
+  prefs_write(if dark { 1 } else { 0 }, width.reinterpret_as_int(), font) == 1
+}
+
+///|
+fn valid_preferences(width : Float, font : Int32) -> Bool {
+  width >= 164.0 && width <= 360.0 && font >= 12 && font <= 18
+}
+
+///|
+extern "c" fn prefs_read() -> Int64 = "nb_explorer_prefs_read"
+
+///|
+extern "c" fn prefs_write(
+  dark : Int32,
+  width_bits : Int32,
+  font : Int32,
+) -> Int32 = "nb_explorer_prefs_write"

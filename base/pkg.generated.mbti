@@ -24,6 +24,18 @@ pub fn command_palette_update(CommandPaletteModel, CommandPaletteEvent, Array[Co
 
 pub fn[Msg] command_palette_view(CommandPaletteModel, (CommandPaletteEvent) -> Msg, Theme, UInt64, Array[CommandItem], width_pt? : Float, list_h_pt? : Double, placeholder_header? : String) -> @element.OverlayEntry[Msg]?
 
+pub fn data_grid_column_widths(Array[DataGridColumn], Float) -> Array[Float]
+
+pub fn data_grid_header_key(UInt64, UInt64) -> UInt64
+
+pub fn data_grid_list_key(UInt64) -> UInt64
+
+pub fn[Msg] data_grid_text_cell(String, Theme, selected? : Bool, muted? : Bool) -> @element.Element[Msg]
+
+pub fn data_grid_update(DataGridModel, DataGridEvent, Int32, (Int32) -> UInt64) -> (DataGridModel, DataGridOutcome)
+
+pub fn[Msg] data_grid_view(DataGridModel, (DataGridEvent) -> Msg, Theme, UInt64, Array[DataGridColumn], Int32, Double, (Int32) -> UInt64, (UInt64) -> Int32?, (Int32, Int32, Bool) -> @element.Element[Msg], row_label? : (Int32) -> String, on_row_context? : (Int32, Float, Float) -> Msg, overscan? : Int32, stride? : Int32, width_pt? : Float) -> @element.Element[Msg]
+
 pub fn[Msg] dialog(String, @element.Element[Msg], (@element.DismissReason) -> Msg, Theme, UInt64, width_pt? : Float, dismiss_on_outside? : Bool) -> @element.OverlayEntry[Msg]
 
 pub fn[Msg] divider(Theme, vertical? : Bool) -> @element.Element[Msg]
@@ -35,6 +47,10 @@ pub fn[Msg] focus_scope(@element.Element[Msg], trap? : Bool, restore? : Bool, au
 pub fn format_chord(UInt32) -> String
 
 pub fn fuzzy_match_score(String, String) -> Int32?
+
+pub fn[Msg] grid(Array[@element.Element[Msg]], columns~ : Int32, gap? : Float) -> @element.Element[Msg]
+
+pub fn[Msg] image(ImageSource, Float, Float, Theme, alt~ : String, fit? : @engine.SurfaceFit, straight_alpha? : Bool, decorative? : Bool) -> @element.Element[Msg]
 
 pub fn inspector_panel_update(InspectorPanelModel, InspectorPanelEvent, @engine.InspectorSnapshot?) -> InspectorPanelModel
 
@@ -64,6 +80,8 @@ pub fn parse_chord(String) -> UInt32?
 
 pub fn parse_chord_with_primary(String, UInt32) -> UInt32?
 
+pub fn[Msg] progress(String, Float, Theme, UInt64) -> @element.Element[Msg]
+
 pub fn[Msg] radio_group(String, Array[RadioOption[Msg]], UInt64, Theme, UInt64, disabled? : Bool) -> @element.Element[Msg]
 
 pub fn[Msg] roving(@element.Element[Msg], UInt32) -> @element.Element[Msg]
@@ -82,7 +100,15 @@ pub fn[Msg] select_view(SelectModel, (SelectEvent) -> Msg, String, Array[SelectO
 
 pub fn shortcut(String, UInt32, label? : String) -> Shortcut?
 
+pub fn slider_update(SliderModel, SliderEvent, min? : Double, max? : Double, step? : Double, page_steps? : Int32) -> (SliderModel, SliderOutcome)
+
+pub fn[Msg] slider_view(SliderModel, (SliderEvent) -> Msg, String, Theme, UInt64, min? : Double, max? : Double, step? : Double, disabled? : Bool, width_pt? : Float, format_value? : (Double) -> String) -> @element.Element[Msg]
+
 pub fn[Msg] spacer() -> @element.Element[Msg]
+
+pub fn split_pane_update(SplitPaneModel, SplitPaneEvent, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float) -> (SplitPaneModel, SplitPaneOutcome)
+
+pub fn[Msg] split_pane_view(SplitPaneModel, (SplitPaneEvent) -> Msg, @element.Element[Msg], @element.Element[Msg], Theme, UInt64, min_pt? : Float, max_pt~ : Float, label? : String, disabled? : Bool, handle_pt? : Float) -> @element.Element[Msg]
 
 pub fn[Msg] tabs(String, Array[TabItem[Msg]], UInt64, @element.Element[Msg], Theme, UInt64, disabled? : Bool, gap? : Float) -> @element.Element[Msg]
 
@@ -95,6 +121,10 @@ pub fn[Msg] toast(String, Theme, UInt64, width_pt? : Float) -> @element.OverlayE
 pub fn[Msg] toggle_switch(String, Bool, Msg, Theme, UInt64, disabled? : Bool) -> @element.Element[Msg]
 
 pub fn[Msg] tooltip(String, Theme, UInt64, UInt64, width_pt? : Float) -> @element.OverlayEntry[Msg]
+
+pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel, TreeOutcome)
+
+pub fn[Msg] tree_view(TreeModel, (TreeEvent) -> Msg, String, Array[TreeItem], UInt64, Theme, UInt64, disabled? : Bool, width_pt? : Float, indent_pt? : Float) -> @element.Element[Msg]
 
 pub fn virtual_list_update(VirtualListModel, VirtualListEvent, Int32) -> (VirtualListModel, VirtualListOutcome)
 
@@ -148,6 +178,52 @@ pub(all) enum CommandPaletteOutcome {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct DataGridColumn {
+  id : UInt64
+  title : String
+  width_pt : Float
+  sortable : Bool
+}
+pub fn DataGridColumn::new(UInt64, String, width_pt? : Float, sortable? : Bool) -> Self
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum DataGridEvent {
+  SetBucket(Int32)
+  SetActive(Int32)
+  Activate(Int32)
+  Click(UInt64, Int32)
+  ToggleSort(UInt64)
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct DataGridModel {
+  bucket : Int32
+  active_key : UInt64?
+  selected_key : UInt64?
+  sort : DataGridSort?
+}
+pub fn DataGridModel::new(bucket? : Int32, active_key? : UInt64?, selected_key? : UInt64?, sort? : DataGridSort?) -> Self
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum DataGridOutcome {
+  Idle
+  Activated(UInt64, Int32)
+  SortChanged(DataGridSort)
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct DataGridSort {
+  column : UInt64
+  dir : DataGridSortDir
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum DataGridSortDir {
+  Ascending
+  Descending
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct EditField {
   edit : @engine.TextEditState
 }
@@ -158,6 +234,12 @@ pub fn EditField::new(text? : String) -> Self
 pub fn EditField::normalize_for_persist(Self) -> Self
 pub impl @json.FromJson for EditField
 pub impl @json.ToJson for EditField
+
+pub(all) enum ImageSource {
+  Loading
+  Failed
+  Ready(@engine.SurfaceRef)
+}
 
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) enum InspectorPanelEvent {
@@ -272,6 +354,56 @@ pub(all) struct Shortcut {
   label : String
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum SliderEvent {
+  DragStart(Double)
+  DragMove(Double)
+  DragEnd(Double)
+  DragCancel
+  Step(Int32)
+  Page(Int32)
+  Edge(Bool)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SliderModel {
+  value : Double
+  drag_origin : Double?
+}
+pub fn SliderModel::new(Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SliderOutcome {
+  Idle
+  Changed(Double)
+  Committed(Double)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SplitPaneEvent {
+  DragStart
+  DragMove(Float)
+  DragEnd(Float)
+  DragCancel
+  Step(Int32)
+  Page(Int32)
+  Edge(Bool)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SplitPaneModel {
+  size_pt : Float
+  drag_origin_pt : Float?
+}
+pub fn SplitPaneModel::new(Float) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SplitPaneOutcome {
+  Idle
+  Changed(Float)
+  Committed(Float)
+}
+
 pub struct TabItem[Msg] {
   key : UInt64
   label : String
@@ -326,6 +458,50 @@ pub(all) struct Theme {
 }
 pub fn Theme::dark() -> Self
 pub fn Theme::light() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TreeBranch {
+  Leaf
+  Collapsed
+  Expanded
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TreeEvent {
+  SetActive(Int32)
+  Activate(Int32)
+  Edge(Bool)
+  Left
+  Right
+  Confirm
+  Click(UInt64)
+  Toggle(UInt64)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TreeItem {
+  key : UInt64
+  label : String
+  depth : Int32
+  branch : TreeBranch
+  disabled : Bool
+  icon : @engine.IconSource?
+}
+pub fn TreeItem::new(UInt64, String, depth? : Int32, branch? : TreeBranch, disabled? : Bool, icon? : @engine.IconSource?) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TreeModel {
+  active : UInt64
+}
+pub fn TreeModel::new(active? : UInt64) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TreeOutcome {
+  Idle
+  Selected(UInt64)
+  Expand(UInt64)
+  Collapse(UInt64)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct UndoableEditField {

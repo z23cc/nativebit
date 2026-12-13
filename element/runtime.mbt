@@ -73,6 +73,7 @@ pub struct Runtime[State, Msg] {
   priv mut pending_actions : ActionTable[Msg]
   priv mut accepted_actions : ActionTable[Msg]
   priv mut captured_msg : Msg?
+  priv mut drag : DragSession[Msg]?
   priv mut swallowed_pointer_seq : UInt32
   priv mut pending_overlay_recheck : Bool
   priv mut viewport_w_pt : Float
@@ -190,6 +191,7 @@ pub fn[State, Msg] Runtime::new(
     pending_actions: { entries: [], has_var_vl: false, },
     accepted_actions: { entries: [], has_var_vl: false, },
     captured_msg: None,
+    drag: None,
     swallowed_pointer_seq: 0U,
     pending_overlay_recheck: false,
     viewport_w_pt: @nb.sanitize_float(viewport_w_pt),
@@ -503,6 +505,7 @@ pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::di
     return
   }
   self.disposed = true
+  self.drag = None
   self.disable_commands()
   self.scene.release_all_shapes(shaper)
   self.release_icons(icon_port)
@@ -1515,6 +1518,10 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
     }
     self.scene.clear_dirty(@engine.dirty_view)
     self.view_runs = self.view_runs + 1
+    // A cancelled drag dirties the view again; settle it before callers read the scene.
+    if self.revalidate_drag() {
+      let _ = self.reconcile_if_dirty_view()
+    }
     true
   } else {
     false
@@ -1967,6 +1974,9 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
     }
     return
   }
+  if phase is Down && self.cancel_drag() {
+    self.reconcile_and_check_ime(work_map, list_active_work, host)
+  }
   // Swallow the entire pointer seq started by an OutsideClick / BlockedByModal Down.
   if self.swallowed_pointer_seq != 0U && seq_id == self.swallowed_pointer_seq {
     if phase is Up || phase is Cancel {
@@ -2028,6 +2038,18 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
     preserve_focus~,
   )
   self.scene.sync_hover_latch_after_pointer(phase, x_pt, y_pt, prev_hovered)
+  // Take the click before the drag's Up reconciles: the engine already released the capture,
+  // and that reconcile would otherwise drop `captured_msg`.
+  let completed_click = if ptr_outcome is ClickCompleted(_, _, _) {
+    let msg = self.captured_msg
+    self.captured_msg = None
+    msg
+  } else {
+    None
+  }
+  if self.drag_pointer(seq_id, phase, x_pt, y_pt) {
+    self.reconcile_and_check_ime(work_map, list_active_work, host)
+  }
   match ptr_outcome {
     Captured(cid, scope, slot) => {
       self.reset_click_tracker()
@@ -2042,19 +2064,23 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::handle
         } else {
           self.accepted_actions.dispatch_click(scope, slot)
         }
+        if self.accepted_actions.drag_handler(scope, slot) is Some(_) {
+          // Settle any pending view so a stale accepted binding cannot start a drag.
+          self.reconcile_and_check_ime(work_map, list_active_work, host)
+          if self.begin_drag(cid, seq_id, x_pt, y_pt) {
+            self.reconcile_and_check_ime(work_map, list_active_work, host)
+          }
+        }
       } else {
         self.scene.set_captured_pointer(@engine.StableId::invalid())
         self.captured_msg = None
       }
     }
-    ClickCompleted(opener, _, _) => {
-      let msg_opt = self.captured_msg
-      self.captured_msg = None
-      if msg_opt is Some(msg) {
+    ClickCompleted(opener, _, _) =>
+      if completed_click is Some(msg) {
         self.dispatch_msg(msg)
         self.reconcile_and_check_ime(work_map, list_active_work, host, opener~)
       }
-    }
     TextInputDown(outer_id, px, py, tox, toy, _clip) => {
       self.captured_msg = None
       if !self.scene.is_node_interactive_in_stack(outer_id) {
@@ -3224,7 +3250,13 @@ fn[
           !active_composing &&
           phase is Down &&
           chord != 0U {
-          if @engine.is_cancel_chord(chord) && self.tooltip_visible != 0UL {
+          if @engine.is_cancel_chord(chord) && self.drag is Some(_) {
+            // An active drag owns Cancel: end it and its capture before any layer sees Esc.
+            let _ = self.cancel_pointer_capture()
+            self.reconcile_and_check_ime(work_map, list_active_work, host)
+            consumed = true
+          } else if @engine.is_cancel_chord(chord) &&
+            self.tooltip_visible != 0UL {
             self.tooltip_suppressed.push(self.tooltip_visible)
             consumed = true
           } else if @engine.is_cancel_chord(chord) &&
@@ -4570,6 +4602,7 @@ pub fn[State, Msg] Runtime::cancel_pointer_capture(
   let prev_seq = self.scene.cancel_active_pointer_and_hover()
   self.captured_msg = None
   self.swallowed_pointer_seq = 0U
+  let _ = self.cancel_drag()
   prev_seq
 }
 

@@ -274,6 +274,7 @@ pub(all) struct ActionEntry[Msg] {
   overlay_dismiss : ((DismissReason) -> Msg)?
   overlay_exit_done : Msg?
   context_menu : ((Float, Float, UInt32) -> Msg)?
+  drag : ((DragEvent) -> Msg)?
 }
 pub fn[Msg] ActionEntry::empty() -> Self[Msg]
 
@@ -523,6 +524,16 @@ pub(all) enum DispatchItem {
   AxAction(UInt32, AxAction)
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct DragEvent {
+  phase : @engine.PointerPhase
+  x_pt : Float
+  y_pt : Float
+  start_x_pt : Float
+  start_y_pt : Float
+  rect : @nativebit.Rect
+}
+
 pub struct Element[Msg] {
   // private fields
 }
@@ -560,6 +571,7 @@ pub fn[Msg] Element::margin(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::on_click(Self[Msg], Msg) -> Self[Msg]
 pub fn[Msg] Element::on_context_menu(Self[Msg], (Float, Float, UInt32) -> Msg) -> Self[Msg]
 pub fn[Msg] Element::on_dismiss(Self[Msg], Msg) -> Self[Msg]
+pub fn[Msg] Element::on_drag(Self[Msg], (DragEvent) -> Msg) -> Self[Msg]
 pub fn[Msg] Element::on_scroll_settled(Self[Msg], (Float, Float) -> Msg) -> Self[Msg]
 pub fn[Msg] Element::opacity(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::overflow(Self[Msg], @engine.Overflow) -> Self[Msg]

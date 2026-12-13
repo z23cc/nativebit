@@ -1085,6 +1085,7 @@ pub fn Scene::ax_set_focused(Self, StableId) -> Bool
 pub fn Scene::cancel_active_pointer_and_hover(Self) -> UInt32
 pub fn Scene::capture_inspector_snapshot(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> InspectorSnapshot
 pub fn Scene::captured_pointer(Self) -> StableId
+pub fn Scene::captured_rect(Self) -> @nativebit.Rect
 pub fn Scene::check_outside_click_accepted(Self, Float, Float) -> OutsideClickResult
 pub fn Scene::children_ids(Self, StableId) -> Array[StableId]
 pub fn Scene::clear_all_text_overlays(Self) -> Unit

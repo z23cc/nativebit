@@ -2489,6 +2489,18 @@ pub fn Scene::cancel_active_pointer_and_hover(self : Scene) -> UInt32 {
 }
 
 ///|
+/// Absolute rect of the current pointer capture as hit-tested against the accepted frame
+/// (zero when nothing is captured).
+/// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
+pub fn Scene::captured_rect(self : Scene) -> @nb.Rect {
+  if self.is_valid(self.captured_pointer) {
+    self.captured_rect
+  } else {
+    @nb.Rect::zero()
+  }
+}
+
+///|
 /// Select the single topmost visual `accepted_hits` target at `(x_pt, y_pt)` (respecting
 /// rounded-clip SDF `hit_admits_ext` and overlay interactivity) and bubble strictly along its
 /// ancestor chain within the same layer — never leaking through covered siblings or across

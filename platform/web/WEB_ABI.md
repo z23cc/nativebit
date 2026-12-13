@@ -7,6 +7,8 @@ JS compiles the module with:
 WebAssembly.compile(bytes, { builtins: ["js-string"], importedStringConstants: "_" })
 ```
 
+An application with asynchronous JS callbacks can use the MoonBit method `WebDriver::post_message(msg)`. It returns false without a session. On success, wake the host. The next step applies posted messages in order after processing input for the displayed frame, before rendering. Replacing or disposing the session discards its queue. [Explorer](../../templates/explorer/web/files.mbt.in) uses this for local imports and preferences. Its exports are specific to that template. The shared import surface and protocol versions stay unchanged.
+
 ## 1. Bulk Binary Packing over JS String Builtins (UTF-16 Code Units)
 
 Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packed_str: String, byte_len: Int32)` where code unit `i` packs little-endian bytes `(b[2*i] | (b[2*i+1] << 8))` (trailing odd byte has high byte `0`).

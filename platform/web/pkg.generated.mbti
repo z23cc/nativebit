@@ -47,6 +47,7 @@ pub fn[State, Msg] WebDriver::init(Self[State, Msg], Float, Int32, Int32, (Float
 pub fn[State, Msg] WebDriver::last_clipboard(Self[State, Msg]) -> String
 pub fn[State, Msg] WebDriver::needs_frame(Self[State, Msg]) -> Int32
 pub fn[State, Msg] WebDriver::new(on_viewport? : (@element.Runtime[State, Msg], Int32, Int32, Float) -> Unit, after_input? : (@element.Runtime[State, Msg]) -> Unit, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Self[State, Msg]
+pub fn[State, Msg] WebDriver::post_message(Self[State, Msg], Msg) -> Bool
 pub fn[State, Msg] WebDriver::protocol_version(Self[State, Msg], Int32) -> Int32
 pub fn[State, Msg] WebDriver::push_ax_action(Self[State, Msg], Int32, Int32, Int32, Int32, String) -> Unit
 pub fn[State, Msg] WebDriver::push_ime_commit(Self[State, Msg], String) -> Unit

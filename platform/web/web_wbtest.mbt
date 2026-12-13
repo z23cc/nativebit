@@ -137,6 +137,7 @@ test "WebDriver ignores copy completions and reports zero scene stats without a 
     driver.finish_copy(-1, 1, code, 0)
   }
   assert_true(driver.runtime() is None)
+  assert_false(driver.post_message(()))
   assert_eq(driver.needs_frame(), 0)
   for kind in 18..<=20 {
     assert_eq(driver.stat(kind), 0)
@@ -160,6 +161,7 @@ test "WebDriver ignores invalid copy results and late replies for a reused ID" {
     clipboard: WebClipboardPort::new(),
     ax: WebAxBridge::new(),
     queue: [],
+    posted: [],
     surface_dirty: false,
     ime_seq: 0UL,
     accepted_frames: 0,

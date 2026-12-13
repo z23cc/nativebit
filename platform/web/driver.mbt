@@ -54,6 +54,7 @@ priv struct WebSession[State, Msg] {
   clipboard : WebClipboardPort
   ax : WebAxBridge
   mut queue : Array[WebInput]
+  mut posted : Array[Msg]
   mut surface_dirty : Bool
   mut ime_seq : UInt64
   mut accepted_frames : Int32
@@ -214,6 +215,7 @@ fn[State, Msg] WebSession::render(
 ///|
 fn[State, Msg] WebSession::wants_frame(self : WebSession[State, Msg]) -> Bool {
   !self.queue.is_empty() ||
+  !self.posted.is_empty() ||
   self.surface_dirty ||
   self.shaper.needs_font_bump(self.host.has_marked()) ||
   self.rt.needs_tick()
@@ -269,6 +271,10 @@ fn[State, Msg] WebSession::drain(
 ) -> Bool {
   let queue = self.queue
   self.queue = []
+  let posted = self.posted
+  if !posted.is_empty() {
+    self.posted = []
+  }
   let mut marked_during_input = self.host.has_marked()
   let events : Array[HostEvent] = []
   for input in queue {
@@ -299,6 +305,11 @@ fn[State, Msg] WebSession::drain(
   }
   if !events.is_empty() {
     self.process_events(events, now)
+  }
+  // Every gesture in this batch targeted the displayed model. File reads and
+  // other asynchronous completions may replace it only after that input.
+  for msg in posted {
+    self.rt.dispatch_msg(msg)
   }
   marked_during_input || self.host.has_marked()
 }
@@ -355,6 +366,7 @@ pub fn[State, Msg] WebDriver::init(
       nbax_v4=self.nbax == 4,
     ),
     queue: [],
+    posted: [],
     surface_dirty: false,
     ime_seq: 0UL,
     accepted_frames: 0,
@@ -397,7 +409,7 @@ pub fn[State, Msg] WebDriver::step(
     scale,
   )
   let font_was_pending = session.shaper.needs_font_bump(false)
-  let had_input = !session.queue.is_empty()
+  let had_input = !session.queue.is_empty() || !session.posted.is_empty()
   session.surface_dirty = false
   let was_marked = session.drain(now)
   if font_was_pending && session.shaper.apply_pending_font_bump(was_marked) {
@@ -435,6 +447,7 @@ pub fn[State, Msg] WebDriver::dispose(self : WebDriver[State, Msg]) -> Int32 {
   if self.current is Some(session) {
     self.current = None
     session.queue.clear()
+    session.posted.clear()
     session.rt.dispose(session.shaper, session.icons)
   }
   0
@@ -448,6 +461,18 @@ pub fn[State, Msg] WebDriver::runtime(
     Some(session) => Some(session.rt)
     None => None
   }
+}
+
+///|
+/// Queue an application message for delivery after input on the next step.
+/// Wake the host on success. Disposing or replacing the session drops pending messages.
+pub fn[State, Msg] WebDriver::post_message(
+  self : WebDriver[State, Msg],
+  msg : Msg,
+) -> Bool {
+  guard self.current is Some(session) else { return false }
+  session.posted.push(msg)
+  true
 }
 
 ///|

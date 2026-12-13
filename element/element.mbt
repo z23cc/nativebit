@@ -58,6 +58,7 @@ pub(all) struct ActionEntry[Msg] {
   overlay_dismiss : ((DismissReason) -> Msg)?
   overlay_exit_done : Msg?
   context_menu : ((Float, Float, UInt32) -> Msg)?
+  drag : ((DragEvent) -> Msg)?
 }
 
 ///|
@@ -74,6 +75,7 @@ pub fn[Msg] ActionEntry::empty() -> ActionEntry[Msg] {
     overlay_dismiss: None,
     overlay_exit_done: None,
     context_menu: None,
+    drag: None,
   }
 }
 
@@ -1208,6 +1210,10 @@ pub fn[Msg, Out] Element::map(
         Some(h) => Some(fn(x, y, seq_id) { f(h(x, y, seq_id)) })
         None => None
       }
+      let mapped_drag = match a.drag {
+        Some(h) => Some(fn(ev) { f(h(ev)) })
+        None => None
+      }
       Some({
         click: mapped_click,
         scroll_settled: mapped_scroll,
@@ -1220,6 +1226,7 @@ pub fn[Msg, Out] Element::map(
         overlay_dismiss: mapped_overlay_dismiss,
         overlay_exit_done: mapped_overlay_exit_done,
         context_menu: mapped_context_menu,
+        drag: mapped_drag,
       })
     }
     None => None
@@ -1500,9 +1507,9 @@ fn[Msg] lower_node(
   }
   let (scope, slot) = match el.action {
     Some(act) if !passive => {
-      // Any action-bearing node without click/text_input (e.g. scroll, keymap, dismiss, AD)
+      // Any action-bearing node without click/text_input/drag (e.g. scroll, keymap, dismiss, AD)
       // sets ctrl_scroll_only so it never swallows pointer clicks or hover behind it.
-      if act.click is None && act.text_input is None {
+      if act.click is None && act.text_input is None && act.drag is None {
         flags = flags | @engine.ctrl_scroll_only
       }
       let s = entries.length()

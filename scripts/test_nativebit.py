@@ -62,8 +62,8 @@ class NativeBitTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, output)
         return result
 
-    def new_project(self):
-        self.invoke("new")
+    def new_project(self, *args):
+        self.invoke("new", *args)
         self.assertFalse((self.project / "moon.work").exists())
         (self.project / "moon.work").write_bytes(WORKSPACE)
 
@@ -92,6 +92,52 @@ class NativeBitTests(unittest.TestCase):
         interface.write_bytes(b"// existing interface\n")
         self.invoke("check")
         self.assertEqual(interface.read_bytes(), b"// existing interface\n")
+
+    def test_new_and_check_gallery(self):
+        self.project = self.cwd / "Gallery 示例"
+        self.new_project("--template", "gallery")
+        files = {
+            path.relative_to(self.project) for path in self.project.rglob("*") if path.is_file()
+        }
+        required = {
+            Path("app/moon.pkg"),
+            Path("app/gallery.mbt"),
+            Path("moon.mod"),
+            Path("nativebit.json"),
+            Path("macos/main.mbt"),
+            Path("macos/moon.pkg"),
+            Path("macos/probe.mbt"),
+            Path("windows/main.mbt"),
+            Path("windows/moon.pkg"),
+            Path("windows/probe.mbt"),
+            Path("web/app.mjs"),
+            Path("web/index.html"),
+            Path("web/main.mbt"),
+            Path("web/moon.pkg"),
+        }
+        self.assertEqual(required - files, set())
+        self.assertTrue(any((self.project / "app").glob("*_wbtest.mbt")))
+        self.assertFalse(any(path.suffix == ".mbti" for path in files))
+        module = (self.project / "moon.mod").read_text(encoding="utf-8")
+        self.assertRegex(module, r'(?m)^\s*name\s*=\s*"outside/gallery"\s*$')
+        for path in sorted(files):
+            self.assertNotIn(b"@@NB_", (self.project / path).read_bytes(), str(path))
+
+        self.invoke("check")
+
+    def test_template_argument_validation(self):
+        result = self.invoke("new", "--template", "unknown", ok=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertRegex(result.stderr, r"--template: invalid choice: 'unknown'")
+        self.assertFalse(self.project.exists())
+
+        self.project.mkdir()
+        (self.project / "moon.work").write_bytes(WORKSPACE)
+        for command in ("check", "probe", "run"):
+            with self.subTest(command=command):
+                result = self.invoke(command, "--template", "gallery", ok=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--template is only available with new", result.stderr)
 
     def test_new_preserves_existing_directory(self):
         self.project.mkdir()
@@ -170,6 +216,18 @@ class NativeBitTests(unittest.TestCase):
         result = self.invoke("probe", "--warp")
         self.assertRegex(result.stdout, r"\bNATIVEBIT_SMOKE_OK warp=true count=1\b")
 
+    @unittest.skipUnless(
+        sys.platform in {"darwin", "win32"}, "Native probe requires macOS or Windows"
+    )
+    def test_probe_rejects_gallery(self):
+        self.require_native_toolchain()
+        self.new_project("--template", "gallery")
+
+        result = self.invoke("probe", ok=False)
+        output = result.stdout + result.stderr
+        self.assertIn("NATIVEBIT_PROBE_UNSUPPORTED", output)
+        self.assertNotIn(PROBE_OK, output)
+
     def test_run_rejects_legacy_project_without_marker(self):
         self.new_project()
         (self.project / "nativebit.json").unlink()
@@ -181,26 +239,44 @@ class NativeBitTests(unittest.TestCase):
 
     def test_run_rejects_invalid_size(self):
         self.require_native_toolchain()
-        self.new_project()
         platform = {"darwin": "macos", "win32": "windows"}.get(sys.platform)
-        if platform:
-            entry = self.project / platform / "main.mbt"
-            source = entry.read_text(encoding="utf-8")
-            self.assertEqual(source.count("width=480"), 1)
-            entry.write_text(source.replace("width=480", "width=0"), encoding="utf-8")
+        for template, width, height in (("counter", 480, 320), ("gallery", 960, 720)):
+            with self.subTest(template=template):
+                self.project = self.cwd / f"{template.title()} 示例"
+                self.new_project("--template", template)
+                if platform:
+                    entry = self.project / platform / "main.mbt"
+                    source = entry.read_text(encoding="utf-8")
+                    original_width = f"width={width}"
+                    self.assertEqual(source.count(original_width), 1)
+                    entry.write_text(source.replace(original_width, "width=0"), encoding="utf-8")
 
-        result = self.invoke("run", ok=False)
-        output = result.stdout + result.stderr
-        if platform:
-            self.assertIn("InvalidWindowSize(0, 320)", output)
-        else:
-            self.assertRegex(output, r"(?i)unsupported|not supported|requires (?:macOS|Windows)")
-        self.assertNotIn("NATIVEBIT_WINDOW_CLOSED", output)
+                result = self.invoke("run", ok=False)
+                output = result.stdout + result.stderr
+                if platform:
+                    self.assertIn(f"InvalidWindowSize(0, {height})", output)
+                else:
+                    self.assertRegex(
+                        output, r"(?i)unsupported|not supported|requires (?:macOS|Windows)"
+                    )
+                self.assertNotIn("NATIVEBIT_WINDOW_CLOSED", output)
 
     @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")
     @unittest.skipUnless(os.name == "posix", "Web CLI shutdown test requires POSIX SIGINT")
     def test_web_counter(self):
         self.new_project()
+        self.verify_web_project("counter", ("app/counter.mbt", "app/counter_wbtest.mbt"))
+
+    @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")
+    @unittest.skipUnless(os.name == "posix", "Web CLI shutdown test requires POSIX SIGINT")
+    def test_web_gallery(self):
+        self.project = self.cwd / "Gallery 示例"
+        self.new_project("--template", "gallery")
+        tests = sorted((self.project / "app").glob("*_wbtest.mbt"))
+        private_app_paths = ("app/gallery.mbt", *(f"app/{path.name}" for path in tests))
+        self.verify_web_project("gallery", private_app_paths)
+
+    def verify_web_project(self, template, private_app_paths):
         parent_workspace = self.cwd / "moon.work"
         parent_contents = b"members = []\n"
         parent_workspace.write_bytes(parent_contents)
@@ -233,8 +309,7 @@ class NativeBitTests(unittest.TestCase):
                 url = match[0]
                 private_paths = (
                     "moon.mod",
-                    "app/counter.mbt",
-                    "app/counter_wbtest.mbt",
+                    *private_app_paths,
                     "platform/web/moon.pkg",
                     "js/test_web_js_unit.mjs",
                     "scripts/nativebit.py",
@@ -245,13 +320,13 @@ class NativeBitTests(unittest.TestCase):
                     error.exception.close()
                     self.assertIn(error.exception.code, (403, 404), path)
 
-                verify = CLI.parents[1] / "bench" / "web" / "verify_counter.mjs"
+                verify = CLI.parents[1] / "bench" / "web" / f"verify_{template}.mjs"
                 with subprocess.Popen(
                     ["node", str(verify), url], cwd=self.cwd, start_new_session=True
                 ) as browser:
                     try:
                         self.assertEqual(
-                            browser.wait(timeout=120), 0, "Counter browser check failed"
+                            browser.wait(timeout=120), 0, f"{template.title()} browser check failed"
                         )
                     finally:
                         stop_web_process(browser)

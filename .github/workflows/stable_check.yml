@@ -51,7 +51,7 @@ jobs:
       - name: moon test --release (pure MoonBit packages, all targets)
         run: moon test --target all --release ${{ steps.pure.outputs.tests }}
 
-      - name: Test standalone counter on all targets and probe native linking on macOS
+      - name: Test standalone apps on all targets and probe native linking on macOS
         run: ${{ env.CORE_PYTHON }} scripts/test_nativebit.py -v
 
       - name: Verify pure package boundaries & web_preview import whitelist
@@ -103,7 +103,7 @@ jobs:
                   if re.search(rf'(^|[\s{{,"]){re.escape(key)}([\s":=}}]|$)', cleaned):
                       sys.exit(f"FORBIDDEN native key '{key}' found in {path}")
 
-          def extract_imports(path: str) -> set[str]:
+          def extract_imports(path: str, *, test_only: tuple[str, ...] = ()) -> set[str]:
               cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
               out = set()
               i = 0
@@ -130,6 +130,7 @@ jobs:
                           while j < n and cleaned[j].isspace():
                               j += 1
                           if j < n and cleaned[j] == "{":
+                              block = set()
                               depth = 1
                               j += 1
                               while j < n and depth > 0:
@@ -144,7 +145,7 @@ jobs:
                                               j += 2
                                               continue
                                           if cleaned[j] == '"':
-                                              out.add("".join(buf))
+                                              block.add("".join(buf))
                                               j += 1
                                               break
                                           buf.append(cleaned[j])
@@ -155,6 +156,9 @@ jobs:
                                   elif c == "}":
                                       depth -= 1
                                   j += 1
+                              if re.match(r'\s*for\s+"test"', cleaned[j:]):
+                                  block.difference_update(test_only)
+                              out.update(block)
                               i = j
                               continue
                   i += 1
@@ -170,7 +174,8 @@ jobs:
           if not wp_imports or (wp_imports - wp_allowed):
               sys.exit(f"examples/web_preview/moon.pkg imports {sorted(wp_imports)} violate whitelist {sorted(wp_allowed)}")
 
-          base_imports = extract_imports("base/moon.pkg")
+          # Only the contrast test needs pow. Keep the production whitelist unchanged.
+          base_imports = extract_imports("base/moon.pkg", test_only=("moonbitlang/core/math",))
           base_allowed = {
               "z23cc/nativebit",
               "z23cc/nativebit/engine",
@@ -489,10 +494,10 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
           python3 scripts/build_web_workbench.py --cross-browser
 
-      - name: Test the standalone Web counter in Chromium and WebKit
+      - name: Test the standalone counter and gallery in Chromium and WebKit
         env:
           NATIVEBIT_TEST_WEB: "1"
-        run: python3 scripts/test_nativebit.py NativeBitTests.test_web_counter -v
+        run: python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery -v
 
   # Phase 4 P4.0c Windows x64 MSVC + headless D3D11 WARP probe (`docs/phase4-spec.md` §2.3 W-P1).
   windows-warp-probe:

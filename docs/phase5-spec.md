@@ -88,9 +88,9 @@ AX 同步请求捕获而常规 step 无绘制需求时，显式协调一次 `fra
 
 ### 3.2 交付合同
 
-**目录约定**。S 为 SDK 源码或解包后的只读目录。P 为外部项目，包含独立 `moon.mod`、纯 `app/` 和平台入口。W 是每次在 P 的 `_build/` 下创建的唯一临时目录。应用进程结束后只清理本次创建的 W。模板的模块与包清单使用非生效后缀，避免改变 SDK 的包发现。5.0B 起由项目根下的 `nativebit.json` 标识启动格式 1。旧探针模板与新模板的 SDK 版本相同，不能据此判断入口支持开窗。缺少格式标记时 `run` 在构建前提示新建项目并迁移 `app/`，保留新入口。
+**目录约定**。S 为 SDK 源码或解包后的只读目录。P 为外部项目，包含独立 `moon.mod`、纯 `app/` 和平台入口。W 是每次在 P 的 `_build/` 下创建的唯一临时目录。应用进程结束后只清理本次创建的 W。入口模板的模块与包清单使用非生效后缀，避免改变 SDK 的包发现。Gallery 的应用源码是 SDK 内参与编译的纯包，生成项目时按原样复制到 `app/`。5.0B 起由项目根下的 `nativebit.json` 标识启动格式 1。旧探针模板与新模板的 SDK 版本相同，不能据此判断入口支持开窗。缺少格式标记时 `run` 在构建前提示新建项目并迁移 `app/`，保留新入口。
 
-1. `python3 scripts/nativebit.py new <目标目录>` 仅创建不存在的目标。保留已有项目和符号链接，失败不回收其他目录。模板不含开发机路径、签名材料、构建产物或 `moon.work`。模板的导入版本与 S 的模块名和版本必须一致。
+1. `python3 scripts/nativebit.py new <目标目录>` 仅创建不存在的目标。默认模板为 `counter`，可用 `--template gallery` 创建组件示例。保留已有项目和符号链接，失败不回收其他目录。模板不含开发机路径、签名材料、构建产物或 `moon.work`。模板的导入版本与 S 的模块名和版本必须一致。
 2. 工具在 W 先写入 `members = []` 的 `moon.work`，再从 W 执行 `moon work use "$P" "$S"`。路径按参数数组传递。禁止在 S 或 P 根生成、更新工作区。检查传入 `--no-mbti`，避免覆盖项目已有的接口文件。禁止对消费者整个工作区运行无路径的 `moon info` 或 `moon fmt`。
 3. 5.0A 的 `python3 scripts/nativebit.py check <项目目录>` 从 W 显式选包运行 `moon check --frozen --no-mbti --deny-warn --target all "$P/app"` 和 `moon test --frozen --target all "$P/app"`，至少验证一次真实动作分发。三系统 CI 物化模板并检查纯度，拒绝零测试、工作台和平台包依赖。
 4. macOS 从 A 起复用 [ARC 构建脚本](../scripts/build_macos_host.sh) 的源码清单，输出到 W 下的 `_build/macos/`。Windows 从 C 起仅复用 [MSVC 库构建](../scripts/build_windows_host.py)，不启动工作台。叶子包独占 `cc-link-flags`。首次接入始终重建，后续评估缓存前须覆盖编译器、架构、SDK、参数、源码和头文件。
@@ -219,7 +219,7 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 
 - **5.0A 已通过本地验收**。从 `moon package --frozen` 生成的 0.1.0 包解压至只读的含中文与空格路径，从另一个目录执行 §3.3 的 new、check、probe。四个后端各执行一次真实指针按下与抬起，计数从 0 增至 1。macOS 从源码重建 ARC 库并成功运行，返回 `NATIVEBIT_PROBE_OK count=1`。项目已有的 moon.work 未变，SDK 内未产生工作区或构建目录。
 - 5.0A 的 `python3 scripts/test_nativebit.py -v` 六个场景通过，包括已有目录、悬空符号链接、版本不匹配、零测试、外部接入和源码修改后重建。加二时 probe 输出 2，故意破坏语法后未启动旧程序。`element/host_protocol_test.mbt` 在四个后端各通过两项，覆盖全零和六个字段的单独错配。`scripts/check_wire_abi_parity.py` 对齐 54 项常量。
-- 已向 CI 加入三系统外部消费步骤。本地证据只覆盖 macOS 上的四后端与原生链接，未执行远端 CI、注册表安装、物理断网复建或移动真机验收。
+- 已向 CI 加入三系统外部消费步骤。5.0 合入 `8c0822b` 后，[远端 check](https://github.com/z23cc/nativebit/actions/runs/49055216335) 7 项通过，包括三系统核心包、macOS、Web、Windows 宿主和 WARP。注册表安装、物理断网复建和移动真机仍待验收。
 - 将临时只读 SDK 的原生 `NB_WIRE_ABI_VERSION` 从 1 改为 2 后重建，probe 输出 `ProtocolMismatch("wire ABI", 1, 2)` 并非零退出。给应用新增公开函数并故意令点击断言失败后，既有的 `app/pkg.generated.mbti` 逐字节不变。
 
 ### 5.0B 单窗本地验收
@@ -240,7 +240,7 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 
 **Windows 已实现，待目标机验证**。[Windows 驱动](../platform/windows/run.mbt)只新增与 macOS 同签名的公开 `run`。第一版不支持拖动窗口边框期间连续重绘，松手后按新尺寸绘制。普通窗口在创建 HWND 前选择标准标题栏，工作台继续使用自绘模式。修改后的建窗单元通过 Zig 0.17.1 的 x86_64-windows-gnu 交叉编译，产物为 AMD64 COFF，入口对象引用了新建窗符号。外部构建脚本模拟测试 7 项、既有验收脚本测试 8 项通过，包括中文路径和 cp1252 重定向输出。
 
-- x64 开发者终端下运行 §3.3 的 `probe` 和 `probe --warp`。分别要求实际链接和六项握手通过，以及 WARP 逻辑窗口两次 Accepted 并输出 `NATIVEBIT_SMOKE_OK warp=true count=1`。还须在交互桌面运行 `run`，确认 480×320 逻辑内容区、系统标题栏、跨 DPI、缩放后命中、空闲、关闭和 Alt+F4。以上 Windows 实机和远程 CI 均未执行。
+- x64 开发者终端下运行 §3.3 的 `probe` 和 `probe --warp`。分别要求实际链接和六项握手通过，以及 WARP 逻辑窗口两次 Accepted 并输出 `NATIVEBIT_SMOKE_OK warp=true count=1`。还须在交互桌面运行 `run`，确认 480×320 逻辑内容区、系统标题栏、跨 DPI、缩放后命中、空闲、关闭和 Alt+F4。`8c0822b` 的 Windows CI 已通过计数器原生探针、非法尺寸和 WARP 点击测试，尚无 Windows 交互桌面记录。
 - 最小化事件可暂停绘制。若锁屏或显示器切换时 DXGI 返回非 S_OK 而没有发出遮挡事件，当前实现会计入重试预算。需在 Windows 上验证该情形及恢复，列为预览发布前的检查项。
 
 **Web 本地验收通过**。[WebDriver](../platform/web/driver.mbt) 负责通用输入、帧调度和销毁，工作台保留表面与专属统计。当前工具链要求 `#export_name` 位于 foreign_library，两个入口保留薄转发函数。公开接口增加 WebDriver 及其方法和工作台的 `nb_wb_dispose`，已有 Wasm 调用签名保持不变。JS 使用 [startApp](../platform/web/WEB_ABI.md) 接入。
@@ -262,4 +262,24 @@ python3 -B scripts/test_package_sdk.py -v
 
 [打包工具](../scripts/package_sdk.py)基于全新目录中的 `moon package --frozen` 输出，检查许可证、宿主和模板，附加 `nativebit-sdk.json` 后复验。清单记录模块名、版本、目标入口及其余文件相对路径和 SHA-256。摘要用于发现内容变化，不提供发布者身份验证。目标列表只表示包含相应入口。
 
-[四项测试](../scripts/test_package_sdk.py)在 macOS 通过。可检出文件篡改、资源缺失及更新摘要后仍然错误的模板依赖。在独立目录将 SDK 解压并设为只读，通过 `sandbox-exec` 禁止消费命令及其子进程联网，使用已安装工具链从解包脚本运行 new、四后端 check 和 macOS probe。消费后 SDK 文件树和摘要未变。未上传、签名或发布到注册表。Windows 的 MSVC、WARP 与桌面验收完成前，跨平台预览仍未放行。
+[四项测试](../scripts/test_package_sdk.py)在 macOS 通过。可检出文件篡改、资源缺失及更新摘要后仍然错误的模板依赖。在独立目录将 SDK 解压并设为只读，通过 `sandbox-exec` 禁止消费命令及其子进程联网，使用已安装工具链从解包脚本运行 new、四后端 check 和 macOS probe。消费后 SDK 文件树和摘要未变。未上传、签名或发布到注册表。Windows 交互桌面验收完成前，跨平台预览仍未放行。
+
+### 5.1A 受控组件与 Gallery
+
+基于 `8c0822b` 的本地工作区，macOS arm64，moon 0.1.20261207。[布局和按钮](../base/controls.mbt)新增 `row`、`column`、`spacer`、`divider` 和 `button`，元素增加 `padding_xy`。分隔线默认横向，纵向依靠行的 Stretch 对齐撑满高度。按钮按下颜色优先于悬停颜色，键盘聚焦时显示焦点环。Enter 绑定在按钮自身的 keymap 上，重新调用 `.keymap(...)` 会替换该绑定。NBAX 版本与宿主协议保持不变。
+
+[Gallery](../examples/gallery_app/gallery.mbt) 共用 [SDK 入口](../scripts/nativebit.py)。按 [README](../README.mbt.md#component-gallery) 新建 `outside/gallery`，在外部编辑应用和测试。Gallery 使用 `check` 和 `run`，仅计数器支持 `probe`。列表显示 24 个色样，方向键移动活动行，Enter 确认颜色。排序保留选色，菜单可禁用并重新启用列表。宽度低于 760 个逻辑点时上下排列面板，列表按剩余高度显示完整行。
+
+- [组件回放](../base/p51a_controls_test.mbt)、[输入与菜单](../base/p51a_existing_controls_test.mbt)、[布局和颜色](../base/p51a_layout_test.mbt)与 [Gallery 回放](../examples/gallery_app/gallery_wbtest.mbt)合计新增 10 项，四后端均通过。覆盖点击、Tab、Space、Enter、祖先默认操作、组字保护、禁用态、焦点环及 NBAX 动作。原有三项 native 不支持的 panic 测试仍单列。
+- macOS 在临时 SDK 副本上使用进程内 AppKit 合成事件。960×720 逻辑点初帧、Tab 和 Space 切换主题、再 Tab 和 Return 计数至 1、缩放至 600×700 后均收到 Metal Accepted，随后正常关窗、清理并返回 0。
+- [Web 回放](../bench/web/verify_gallery.mjs)使用锁定版本的 Playwright。WebKit 和 Chromium 均通过输入提交、菜单、焦点、禁用、镜像动作及缩放。评审发现原始布局在短窗口下会使 Tab 跳过列表，现已按视口调整行数。在 390×600 和 390×844 上，不用滚轮即可通过 Tab 聚焦列表，逐行下移至第 24 项，每一步都验证整行可见，最后 Enter 选中 Slate。
+- 运行 Web 回放前按 [CI](../.github/workflows/stable_check.yml) 安装 `bench/web` 的锁定依赖和两个浏览器，执行 `NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_nativebit.py NativeBitTests.test_web_gallery -v`。设置 `GALLERY_SCREENSHOTS` 可留存明暗主题及窄屏截图。
+
+| 独立模板 | macOS Release strip | Web 原始 | Web gzip |
+|---|---:|---:|---:|
+| Counter | 1,379,080 B | 456,790 B | 164,580 B |
+| Gallery | 1,441,192 B | 485,341 B | 175,427 B |
+
+Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，逐文件 gzip 级别 9 后求和。旧工作台 533,740 B、gzip 189,665 B，旧预览器 96,602 B、484 个定义函数。
+
+Windows 两个外部入口仅在 macOS 上做了 MoonBit 类型检查，5.1A 的 Windows 链接、交互桌面、系统中文输入法和真实读屏均待验证。非模态菜单沿用已有焦点行为，Tab 移到背景控件时菜单可能保持打开。NBAX v1 的列表角色和行位置已验证，专用选中状态与扩展控件按 5.1B 独立准入。

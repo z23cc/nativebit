@@ -1,5 +1,5 @@
 ///|
-let driver : @host.WebDriver[Int32, @app.Msg] = @host.WebDriver::new()
+let driver : @host.WebDriver[@@NB_STATE@@, @app.Msg] = @host.WebDriver::new(@@NB_WEB_DRIVER@@)
 
 ///|
 #export_name("nb_wb_protocol_version")
@@ -17,7 +17,7 @@ pub fn nb_wb_init(
   shell_caps : Int32,
 ) -> Int32 {
   driver.init(dpr, primary_mod, shell_caps, scale => {
-    @element.Runtime::new(@app.counter_app(), 0, vw, vh, scale)
+    @element.Runtime::new(@app.@@NB_APP@@(), @@NB_WEB_INITIAL@@, vw, vh, scale)
   })
 }
 

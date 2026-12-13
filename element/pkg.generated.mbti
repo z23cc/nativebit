@@ -458,6 +458,7 @@ pub fn[Msg] Element::on_scroll_settled(Self[Msg], (Float, Float) -> Msg) -> Self
 pub fn[Msg] Element::opacity(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::overflow(Self[Msg], @engine.Overflow) -> Self[Msg]
 pub fn[Msg] Element::padding(Self[Msg], Float) -> Self[Msg]
+pub fn[Msg] Element::padding_xy(Self[Msg], Float, Float) -> Self[Msg]
 pub fn[Msg] Element::pivot(Self[Msg], Float, Float) -> Self[Msg]
 pub fn[Msg] Element::radius(Self[Msg], Float) -> Self[Msg]
 pub fn[Msg] Element::row(Self[Msg]) -> Self[Msg]

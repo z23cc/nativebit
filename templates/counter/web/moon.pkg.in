@@ -1,5 +1,5 @@
 import {
-  "outside/counter/app",
+  "@@NB_MODULE@@/app",
   "z23cc/nativebit/element",
   "z23cc/nativebit/platform/web" @host,
 }

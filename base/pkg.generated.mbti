@@ -12,11 +12,17 @@ import {
 // Values
 pub fn[Msg] bind_shortcuts(@element.Element[Msg], Array[Shortcut], (UInt32) -> Msg) -> @element.Element[Msg]
 
+pub fn[Msg] button(String, Msg, Theme, UInt64, disabled? : Bool, primary? : Bool) -> @element.Element[Msg]
+
+pub fn[Msg] column(Array[@element.Element[Msg]], gap? : Float) -> @element.Element[Msg]
+
 pub fn command_item(UInt32, String, subtitle? : String, shortcut_label? : String) -> CommandItem
 
 pub fn command_palette_update(CommandPaletteModel, CommandPaletteEvent, Array[CommandItem]) -> (CommandPaletteModel, CommandPaletteOutcome)
 
 pub fn[Msg] command_palette_view(CommandPaletteModel, (CommandPaletteEvent) -> Msg, Theme, UInt64, Array[CommandItem], width_pt? : Float, list_h_pt? : Double, placeholder_header? : String) -> @element.OverlayEntry[Msg]?
+
+pub fn[Msg] divider(Theme, vertical? : Bool) -> @element.Element[Msg]
 
 pub fn filter_commands(Array[CommandItem], String) -> Array[CommandMatch]
 
@@ -62,7 +68,11 @@ pub fn[Msg] roving_horizontal(@element.Element[Msg]) -> @element.Element[Msg]
 
 pub fn[Msg] roving_vertical(@element.Element[Msg]) -> @element.Element[Msg]
 
+pub fn[Msg] row(Array[@element.Element[Msg]], gap? : Float) -> @element.Element[Msg]
+
 pub fn shortcut(String, UInt32, label? : String) -> Shortcut?
+
+pub fn[Msg] spacer() -> @element.Element[Msg]
 
 pub fn text_input_update(TextInputModel, TextInputEvent) -> (TextInputModel, TextInputOutcome)
 

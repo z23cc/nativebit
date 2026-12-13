@@ -648,6 +648,18 @@ pub fn[Msg] Element::overflow(
 }
 
 ///|
+/// Set horizontal (`x`, left/right) and vertical (`y`, top/bottom) padding separately.
+pub fn[Msg] Element::padding_xy(
+  self : Element[Msg],
+  x : Float,
+  y : Float,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.layout = { ..self.layout, pad_t: y, pad_r: x, pad_b: y, pad_l: x, }
+  self
+}
+
+///|
 pub fn[Msg] Element::padding(self : Element[Msg], all : Float) -> Element[Msg] {
   self.assert_unsealed()
   self.layout = {

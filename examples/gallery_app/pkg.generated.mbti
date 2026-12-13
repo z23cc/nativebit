@@ -1,0 +1,35 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/gallery_app"
+
+import {
+  "z23cc/nativebit/base",
+  "z23cc/nativebit/element",
+}
+
+// Values
+pub fn gallery_app() -> @element.App[State, Msg]
+
+pub fn initial_state(width? : Float, height? : Float) -> State
+
+pub fn resize(State, Int32, Int32, Float) -> Msg?
+
+// Errors
+
+// Types and methods
+pub enum Msg {
+  ToggleTheme
+  Add
+  Reset
+  Input(@base.TextInputEvent)
+  Menu(@base.MenuEvent)
+  Palette(@base.VirtualListEvent)
+  Resize(Bool, Int32)
+}
+
+pub struct State {
+  // private fields
+}
+
+// Type aliases
+
+// Traits

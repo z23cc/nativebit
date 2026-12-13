@@ -4,7 +4,7 @@ NativeBit is a lightweight, self-drawn UI framework for MoonBit. An application 
 
 The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The native desktop hosts run without a bundled browser. The iOS and Android examples are probes.
 
-[Quick start](#quick-start) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#desktop-comparison) · [Build and test](#commands) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Gallery](#component-gallery) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#desktop-comparison) · [Build and test](#commands) · [Documentation](#documentation)
 
 ## Quick Start
 
@@ -24,7 +24,7 @@ python3 scripts/nativebit.py run "../Counter Example" --target web
 
 Edit `app/counter.mbt` in the generated project. The `check` command tests a click on Wasm, Wasm-GC, JS and native. The desktop `probe` checks six protocol versions and ARC on macOS, then prints `NATIVEBIT_PROBE_OK count=1` without opening a window.
 
-- Desktop `run` selects the system host and rebuilds its native library. Click the counter to increment it. Close the window to return to the shell. The macOS entry also handles Cmd+Q. The Windows SDK entry is experimental pending x64 MSVC and desktop validation. Use `python scripts/nativebit.py probe "../Counter Example" --warp` on Windows to test offscreen drawing and a synthetic click.
+- Desktop `run` selects the system host and rebuilds its native library. Click the counter to increment it. Close the window to return to the shell. The macOS entry also handles Cmd+Q. The Windows SDK entry passed the x64 MSVC and WARP checks. Interactive desktop validation remains open. Use `python scripts/nativebit.py probe "../Counter Example" --warp` on Windows to test offscreen drawing and a synthetic click.
 - Web `run` prints a local URL. Open it in a browser with Wasm-GC support. Press Ctrl+C in the terminal to stop the server. Only the generated site is served.
 
 The CLI uses this checkout as its SDK. It creates a temporary workspace under the project's `_build/` and leaves existing `moon.work` files alone. If your counter predates `nativebit.json` or lacks a platform entry, create a fresh project with `new` and copy your `app/` sources into it. Keep the new platform entries.
@@ -48,9 +48,26 @@ moon run --target native --release examples/workbench
 python scripts/build_windows_host.py --package
 ```
 
+## Component Gallery
+
+Generate a standalone copy of the [gallery](examples/gallery_app/gallery.mbt) in a new directory. Edit `app/gallery.mbt` to change the view or update logic. The desktop and Web entry points share that file. The headless `probe` command is specific to the counter.
+
+```sh
+python3 scripts/nativebit.py new "../Gallery" --template gallery
+python3 scripts/nativebit.py check "../Gallery"
+# Desktop on macOS or Windows x64
+python3 scripts/nativebit.py run "../Gallery"
+# Web
+python3 scripts/nativebit.py run "../Gallery" --target web
+```
+
+- Press Tab to move focus. Activate **Add one** with Space or Enter. **Reset** becomes available when the count is positive.
+- Edit **Display name** and press Enter. The disabled field shows the last submitted value.
+- Open **Sort**, use the arrow keys to skip the disabled item, then press Enter or Escape. Pick a color in the virtual list and switch themes. The selection follows the color when the order changes. Use **Sort → Disable list** to try navigating past a disabled list.
+
 ## Implementation Status
 
-**Phase 4 is in progress.** On 2026-12-12, [`94f6598`](https://github.com/z23cc/nativebit/commit/94f659879abae63935e86313468a7ba4a8cac326) passed all seven jobs in [check](https://github.com/z23cc/nativebit/actions/runs/48994692913) on push. Manual runs of [phase4-probes](https://github.com/z23cc/nativebit/actions/runs/48994700840) (2/2) and [android-spike](https://github.com/z23cc/nativebit/actions/runs/48994697150) (1/1) also passed.
+**Phase 5.1A adds reusable controls and a component gallery.** The Phase 5.0 SDK at `8c0822b` passed all seven jobs in [check](https://github.com/z23cc/nativebit/actions/runs/49055216335). Phase 4 device checks are still in progress. At `94f6598`, manual runs of [phase4-probes](https://github.com/z23cc/nativebit/actions/runs/48994700840) (2/2) and [android-spike](https://github.com/z23cc/nativebit/actions/runs/48994697150) (1/1) also passed.
 
 | Platform | Verified scope | Remaining checks |
 |---|---|---|
@@ -64,7 +81,7 @@ See the [Phase 4 evidence and next checks](docs/phase4-spec.md#验证记录). Th
 
 ## Quick Example
 
-Import `"z23cc/nativebit/element"` in your package’s `moon.pkg` to use `@element`. Clicking the padded text sends `Increment`. The next view displays the updated count.
+Import `"z23cc/nativebit/element"` and `"z23cc/nativebit/base"` in your package’s `moon.pkg`. The button takes a label, a message, a theme and a stable key. The application owns the count.
 
 ```mbt nocheck
 ///|
@@ -81,10 +98,13 @@ fn update(count : Int32, msg : Msg) -> Int32 {
 
 ///|
 fn view(count : Int32) -> @element.Element[Msg] {
-  @element.div()
-  .padding(12.0)
-  .on_click(Increment)
-  .child(@element.text("Clicks: \{count}"))
+  @base.button(
+    "Clicks: \{count}",
+    Increment,
+    @base.Theme::light(),
+    1UL,
+    primary=true,
+  )
 }
 
 ///|
@@ -93,7 +113,7 @@ pub fn counter_app() -> @element.App[Int32, Msg] {
 }
 ```
 
-The [counter template](templates/counter/app/counter.mbt.in) adds styling, focus and a button label. See the [Phase 5 implementation plan](docs/phase5-spec.md) for the single-window API and platform acceptance criteria.
+The [counter template](templates/counter/app/counter.mbt.in) also shows how to build a custom control from lower-level elements. See the [Phase 5 implementation plan](docs/phase5-spec.md) for the single-window API and platform acceptance criteria.
 
 To test just the root package and the geometry example below, run `moon test --target all -p z23cc/nativebit`.
 
@@ -157,18 +177,19 @@ The two Web builds serve different purposes. The [preview](examples/web_preview/
 | Workbench Wasm, JS and HTML | 528,944 B | 600,000 B |
 | Workbench assets, gzip | 188,264 B | 225,000 B |
 
-The first Phase 5 standalone counter measured 456,341 B raw and 164,469 B gzip for the complete site. The shared Web driver also runs the workbench. See the [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录) for measurements and platform limits.
+The Phase 5.1A standalone gallery measured 485,341 B raw and 175,427 B gzip for the complete site. The counter measured 456,790 B raw and 164,580 B gzip. See the [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录) for measurements and platform limits.
 
 ## Package Layout
 
-The root, `engine`, `element`, `base` and `examples/workbench_app` target `wasm`, `wasm-gc`, `js` and `native`.
+The root, `engine`, `element`, `base`, `examples/workbench_app` and `examples/gallery_app` target `wasm`, `wasm-gc`, `js` and `native`.
 
 | Directory | Responsibility |
 |---|---|
 | [Root](nativebit.mbt) | Color, rectangles and math primitives |
 | [engine](engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
 | [element](element/) | Declarative elements, application runtime, host commands, accessibility snapshots, inspection and script replay |
-| [base](base/) | Controlled inputs, menus, command palette, lists, inspector and themes |
+| [base](base/) | Layout helpers, buttons, controlled inputs, menus, command palette, lists, inspector and themes |
+| [examples/gallery_app](examples/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
 | [examples/workbench_app](examples/workbench_app/) | Shared state, messages, view and update logic |
 | [templates/counter](templates/counter/) | A standalone application with shared logic and macOS, Windows and Web entries |
 | [platform/common](platform/common/) | Wire format and shared host ABI headers |
@@ -182,12 +203,12 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-At `94f6598`, the debug and release runs each passed 156 tests on Wasm, Wasm-GC and JS. Native passed 153 and reported three [panic tests](element/element_test.mbt) as unsupported.
+Local Phase 5.1A debug and release runs each passed 177 tests on Wasm, Wasm-GC and JS. Native passed 174 and reported three [panic tests](element/element_test.mbt) as unsupported.
 
 ```sh
-moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app
-moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app
-moon test --target all --release -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app
+moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app
+moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app
+moon test --target all --release -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app
 python3 scripts/check_core_semantic_purity.py
 python3 scripts/check_wire_abi_parity.py
 python3 scripts/test_nativebit.py -v

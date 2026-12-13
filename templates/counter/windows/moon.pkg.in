@@ -1,10 +1,9 @@
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/env",
-  "outside/counter/app",
+  "@@NB_MODULE@@/app",
   "z23cc/nativebit/element",
-  "z23cc/nativebit/engine",
-  "z23cc/nativebit/platform/windows" @host,
+@@NB_WINDOWS_PROBE_IMPORTS@@  "z23cc/nativebit/platform/windows" @host,
 }
 
 supported_targets = "-all+native"

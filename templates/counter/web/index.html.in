@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>NativeBit Counter</title>
+<title>@@NB_TITLE@@</title>
 <style>
   html,body,main,#app { width:100%; height:100%; margin:0; overflow:hidden }
   main { position:relative }
@@ -11,7 +11,7 @@
   #failure { position:absolute; left:1rem; top:1rem; color:#922 }
 </style>
 <main>
-  <canvas id="app" tabindex="0" aria-label="NativeBit Counter"></canvas>
+  <canvas id="app" tabindex="0" aria-label="@@NB_TITLE@@"></canvas>
   <div id="mirror"></div>
   <output hidden id="failure"></output>
 </main>

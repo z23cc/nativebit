@@ -46,6 +46,14 @@ REQUIRED = {
     ),
     *(f"templates/counter/{leaf}/moon.pkg.in" for leaf in ("app", "macos", "windows", "web")),
     *(f"templates/counter/{leaf}/main.mbt.in" for leaf in ("macos", "windows", "web")),
+    *(
+        f"templates/{name}/{leaf}/probe.mbt.in"
+        for name in ("counter", "gallery")
+        for leaf in ("macos", "windows")
+    ),
+    "examples/gallery_app/moon.pkg",
+    "examples/gallery_app/gallery.mbt",
+    "examples/gallery_app/gallery_wbtest.mbt",
 }
 
 

@@ -4,3 +4,7 @@ import {
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
 }
+
+import {
+  "moonbitlang/core/math",
+} for "test"

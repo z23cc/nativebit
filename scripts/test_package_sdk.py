@@ -164,6 +164,18 @@ class PackageSdkTests(unittest.TestCase):
             result = invoke(cli, "probe", str(project), cwd=self.scratch, prefix=prefix)
             self.assert_success(result)
             self.assertRegex(result.stdout, r"\bNATIVEBIT_PROBE_OK count=1\b")
+
+        gallery = self.scratch / "Gallery 示例"
+        self.assert_success(
+            invoke(
+                cli, "new", str(gallery), "--template", "gallery", cwd=self.scratch, prefix=prefix
+            )
+        )
+        app_files = sorted(path for path in (gallery / "app").iterdir() if path.is_file())
+        self.assertTrue(app_files)
+        for path in app_files:
+            self.assertTrue(path.stat().st_mode & stat.S_IWUSR, str(path))
+        self.assert_success(invoke(cli, "check", str(gallery), cwd=self.scratch, prefix=prefix))
         self.assertEqual(snapshot(sdk), before)
 
 

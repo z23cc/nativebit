@@ -1,4 +1,4 @@
-name = "outside/counter"
+name = "@@NB_MODULE@@"
 
 version = "0.1.0"
 

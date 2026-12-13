@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create and build a standalone NativeBit counter using this SDK checkout."""
+"""Create and build a standalone NativeBit app using this SDK checkout."""
 
 from __future__ import annotations
 
@@ -16,9 +16,62 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 SDK = Path(__file__).resolve().parents[1]
+# The counter template holds the platform entry points shared by every template.
 TEMPLATE = SDK / "templates/counter"
+GALLERY_WEB_DRIVER = """
+  on_viewport=(rt, w_px, h_px, scale) => {
+    if @app.resize(rt.state(), w_px, h_px, scale) is Some(msg) {
+      rt.dispatch_msg(msg)
+    }
+  },
+"""
+
+
+class Starter(NamedTuple):
+    app: Path  # moon.pkg and *.mbt sources copied verbatim into app/
+    probes: Path  # holds macos/ and windows/ probe.mbt.in
+    values: dict[str, str]  # @@NB_<KEY>@@ placeholder values
+
+
+TEMPLATES = {
+    "counter": Starter(
+        app=TEMPLATE / "app",
+        probes=TEMPLATE,
+        values={
+            "MODULE": "outside/counter",
+            "APP": "counter_app",
+            "STATE": "Int32",
+            "INITIAL": "0",
+            "WEB_INITIAL": "0",
+            "WEB_DRIVER": "",
+            "TITLE": "NativeBit Counter",
+            "WIDTH": "480",
+            "HEIGHT": "320",
+            # Only the counter's WARP smoke test uses the engine package.
+            "WINDOWS_PROBE_IMPORTS": '  "z23cc/nativebit/engine",\n',
+        },
+    ),
+    "gallery": Starter(
+        app=SDK / "examples/gallery_app",
+        probes=SDK / "templates/gallery",
+        values={
+            "MODULE": "outside/gallery",
+            "APP": "gallery_app",
+            "STATE": "@app.State",
+            "INITIAL": "@app.initial_state()",
+            "WEB_INITIAL": "@app.initial_state(width=vw, height=vh)",
+            "WEB_DRIVER": GALLERY_WEB_DRIVER,
+            "TITLE": "NativeBit Gallery",
+            "WIDTH": "960",
+            "HEIGHT": "720",
+            "WINDOWS_PROBE_IMPORTS": "",
+        },
+    ),
+}
+PLACEHOLDER = re.compile(r"@@NB_([A-Z_]+)@@")
 
 
 def field(manifest: str, name: str) -> str:
@@ -45,14 +98,51 @@ def module_name(manifest: Path) -> str:
     )
 
 
-def new(project: Path) -> None:
-    module_name(TEMPLATE / "moon.mod.in")
+def template_files(name: str) -> dict[Path, bytes]:
+    starter = TEMPLATES[name]
+    values = starter.values
+    used = set()
+
+    def render(source: Path) -> bytes:
+        def value(match: re.Match) -> str:
+            if match[1] not in values:
+                raise ValueError(f"unknown template placeholder {match[0]} in {source}")
+            used.add(match[1])
+            return values[match[1]]
+
+        return PLACEHOLDER.sub(value, source.read_text(encoding="utf-8")).encode()
+
+    files = {}
+    for source in sorted(TEMPLATE.rglob("*.in")):
+        relative = source.relative_to(TEMPLATE)
+        if relative.parts[0] != "app" and source.name != "probe.mbt.in":
+            files[relative.with_suffix("")] = render(source)
+    for source in sorted(starter.probes.rglob("probe.mbt.in")):
+        files[source.relative_to(starter.probes).with_suffix("")] = render(source)
+    if unused := set(values) - used:
+        raise ValueError(f"unused template values: {sorted(unused)}")
+    # App sources are copied verbatim: moon.pkg and every .mbt file, tests included.
+    app = starter.app
+    if not (app / "moon.pkg").is_file() and not (app / "moon.pkg.in").is_file():
+        raise ValueError(f"missing {name} app sources: {app}")
+    for source in sorted(app.iterdir()):
+        dest = source.name.removesuffix(".in")
+        if source.is_file() and (dest == "moon.pkg" or dest.endswith(".mbt")):
+            files[Path("app", dest)] = source.read_bytes()
+    consumer_module(
+        files[Path("moon.mod")].decode(), (SDK / "moon.mod").read_text(encoding="utf-8")
+    )
+    return files
+
+
+def new(project: Path, template: str) -> None:
+    files = template_files(template)
     project.mkdir()
-    for source in TEMPLATE.rglob("*.in"):
-        dest = project / source.relative_to(TEMPLATE).with_suffix("")
+    for relative, data in files.items():
+        dest = project / relative
         dest.parent.mkdir(exist_ok=True)
         with dest.open("xb") as out:
-            out.write(source.read_bytes())
+            out.write(data)
     with (project / ".gitignore").open("x", encoding="utf-8") as ignore:
         ignore.write("_build/\n")
     print(f"Created {project}")
@@ -189,13 +279,16 @@ def main() -> int:
     parser.add_argument("project", type=Path)
     parser.add_argument("--target", choices=["web"], help="serve a Web build with run")
     parser.add_argument("--warp", action="store_true", help="probe an offscreen Windows counter")
+    parser.add_argument("--template", choices=sorted(TEMPLATES), help="starter for new")
     args = parser.parse_args()
     if args.target and args.command != "run":
         parser.error("--target web is only available with run")
+    if args.template and args.command != "new":
+        parser.error("--template is only available with new")
     if args.warp and (args.command != "probe" or sys.platform != "win32"):
         parser.error("--warp requires probe on Windows x64")
     if args.command == "new":
-        new(args.project)
+        new(args.project, args.template or "counter")
         return 0
     project = args.project.resolve()
     if args.command == "run":

@@ -1,0 +1,6 @@
+///|
+/// Gallery has no headless probe; fail explicitly instead of opening a window.
+fn probe(_app : @element.App[@app.State, @app.Msg]) -> Unit {
+  println("NATIVEBIT_PROBE_UNSUPPORTED gallery: use check or run")
+  @env.exit(2)
+}

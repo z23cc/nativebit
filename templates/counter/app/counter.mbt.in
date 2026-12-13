@@ -12,22 +12,36 @@ fn update(count : Int32, msg : Msg) -> Int32 {
 
 ///|
 fn view(count : Int32) -> @element.Element[Msg] {
-  let label = "Clicks: \{count}"
-  let ink = @nb.Color::rgb(21, 43, 56)
+  let mint = @nb.Color::rgb(116, 241, 203)
+  let ink = @nb.Color::rgb(15, 39, 49)
   @element.div()
-  .bg(@nb.Color::rgb(242, 247, 247))
+  .w(Pct(100.0))
+  .h(Pct(100.0))
+  .bg(@nb.Color::rgb(234, 244, 243))
   .padding(12.0)
   .child(
     @element.div()
-    .padding(16.0)
-    .radius(8.0)
-    .bg(@nb.Color::rgb(107, 229, 197))
-    .active_bg(@nb.Color::rgb(63, 202, 166))
+    .w(Pct(100.0))
+    .h(Pct(100.0))
+    .align_items(Center)
+    .justify_content(Center)
+    .gap(8.0)
+    .radius(16.0)
+    .bg(ink)
+    .active_bg(@nb.Color::rgb(26, 69, 80))
     .focusable()
-    .focus_outline(2.0, ink)
-    .ax(role=Button, label~)
+    .focus_outline(2.0, ink, offset_pt=3.0)
+    .ax(role=Button, label="Add one. Clicks: \{count}")
     .on_click(Increment)
-    .child(@element.text(label, size_pt=18.0, color=ink)),
+    .child(@element.text("CLICKS", size_pt=13.0, color=mint))
+    .child(@element.text("\{count}", size_pt=84.0, color=mint))
+    .child(
+      @element.text(
+        "Click to add one",
+        size_pt=15.0,
+        color=@nb.Color::rgb(209, 229, 232),
+      ),
+    ),
   )
 }
 

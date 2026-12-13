@@ -62,6 +62,8 @@ pub fn[Msg] lower(Element[Msg], @engine.FrameArena) -> ActionTable[Msg]
 
 pub fn[Msg] lower_with_ax(Element[Msg], @engine.FrameArena) -> (ActionTable[Msg], Map[Int32, AxMeta])
 
+pub let max_unaccepted_rounds : Int32
+
 pub let menu_max_items : Int32
 
 pub let menu_max_key_utf8_bytes : Int32
@@ -146,6 +148,8 @@ pub fn transform_patch() -> @engine.TransformPatch
 
 pub fn truncate_ax_snapshot_nodes(AxSnapshot, max_nodes? : Int32) -> AxSnapshot
 
+pub fn validate_window_size(Int32, Int32) -> Unit raise WindowRunError
+
 pub fn[Msg] virtual_list(UInt64, Int32, Double, Double, Int32, (Int32) -> Msg, (Int32) -> Element[Msg], overscan? : Int32, stride? : Int32, active_row? : Int32, on_active? : (Int32) -> Msg, on_activate? : (Int32) -> Msg) -> Element[Msg]
 
 pub fn virtual_list_row_key(UInt64, Int32) -> UInt64
@@ -188,6 +192,13 @@ pub suberror ScriptReplayError {
   UnconsumedSubmitSpec(Int32, @engine.ScriptSubmitSpec)
   StreamBackpressured(Int32, UInt32)
   MissingReplaceMapper(Int32, UInt32)
+}
+
+#derive(Eq, @debug.Debug)
+pub suberror WindowRunError {
+  InvalidWindowSize(Int32, Int32)
+  RenderAborted(UInt32)
+  SubmitStalled(@engine.SubmitResult, Int32)
 }
 
 // Types and methods
@@ -741,6 +752,19 @@ pub(all) struct VarVirtualListAction[Msg] {
   anchor_mode : @engine.VarListAnchorMode
   row_key : ((Int32) -> UInt64)?
 }
+
+pub struct WindowSession[State, Msg] {
+  // private fields
+}
+pub fn[State, Msg] WindowSession::exit_requested(Self[State, Msg]) -> Bool
+pub fn[State, Msg] WindowSession::new(Runtime[State, Msg], UInt32) -> Self[State, Msg]
+pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : HostOutboundPort, C : ClipboardPort] WindowSession::process(Self[State, Msg], DispatchBatch, UInt64, T, P, H, C) -> UInt64 raise @engine.PacketError
+pub fn[State, Msg] WindowSession::quit_token(Self[State, Msg]) -> UInt64
+pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : HostOutboundPort, C : ClipboardPort] WindowSession::render(Self[State, Msg], UInt64, T, P, H, C, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult, () -> (Int32, Int32, Float)?) -> @engine.SubmitResult? raise
+pub fn[State, Msg] WindowSession::request_frame(Self[State, Msg]) -> Unit
+pub fn[State, Msg] WindowSession::runtime(Self[State, Msg]) -> Runtime[State, Msg]
+pub fn[State, Msg] WindowSession::unaccepted_rounds(Self[State, Msg]) -> Int32
+pub fn[State, Msg] WindowSession::wants_frame(Self[State, Msg]) -> Bool
 
 // Type aliases
 

@@ -14,7 +14,8 @@ test "host protocol reports the mismatched field and versions" {
     ((1U, 1U, 1U, 1U, 2U, 1U), "NBAX", 2U),
     ((1U, 1U, 1U, 1U, 1U, 2U), "wire ABI", 2U),
   ]
-  for (versions, field, reported) in cases {
+  for entry in cases {
+    let (versions, field, reported) = entry
     try @element.check_host_protocol(versions) catch {
       ProtocolMismatch(name, want, got) =>
         assert_eq((name, want, got), (field, 1U, reported))

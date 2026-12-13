@@ -1,5 +1,5 @@
 ///|
-fn main {
+fn probe(app : @element.App[Int32, @app.Msg]) -> Unit {
   guard @host.host_arc_enabled() else {
     println("NativeBit requires an ARC-enabled macOS host")
     @env.exit(1)
@@ -10,7 +10,22 @@ fn main {
       @env.exit(1)
     }
   }
-  let app = @app.counter_app()
   let count = (app.update)(0, @app.Increment)
   println("NATIVEBIT_PROBE_OK count=\{count}")
+}
+
+///|
+fn main {
+  let app = @app.counter_app()
+  if @env.args().contains("--probe") {
+    probe(app)
+  } else {
+    @host.run(app, 0, title="NativeBit Counter", width=480, height=320) catch {
+      err => {
+        println(@debug.to_string(err))
+        @env.exit(1)
+      }
+    }
+    println("NATIVEBIT_WINDOW_CLOSED")
+  }
 }

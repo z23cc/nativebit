@@ -135,6 +135,31 @@ class NativeBitTests(unittest.TestCase):
         result = self.invoke("probe", ok=False)
         self.assertNotIn(PROBE_OK, result.stdout)
 
+    def test_run_rejects_legacy_project_without_marker(self):
+        self.new_project()
+        (self.project / "nativebit.json").unlink()
+
+        result = self.invoke("run", ok=False)
+        output = result.stdout + result.stderr
+        self.assertIn("nativebit.json", output)
+        self.assertNotIn(PROBE_OK, output)
+
+    def test_run_rejects_invalid_size(self):
+        self.new_project()
+        if sys.platform == "darwin":
+            entry = self.project / "macos" / "main.mbt"
+            source = entry.read_text(encoding="utf-8")
+            self.assertEqual(source.count("width=480"), 1)
+            entry.write_text(source.replace("width=480", "width=0"), encoding="utf-8")
+            expected = "InvalidWindowSize(0, 320)"
+        else:
+            expected = "run requires macOS"
+
+        result = self.invoke("run", ok=False)
+        output = result.stdout + result.stderr
+        self.assertIn(expected, output)
+        self.assertNotIn("NATIVEBIT_WINDOW_CLOSED", output)
+
 
 if __name__ == "__main__":
     unittest.main()

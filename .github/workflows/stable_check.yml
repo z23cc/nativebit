@@ -19,8 +19,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     continue-on-error: false
     env:
-      PURE_CHECK_PATHS: nativebit.mbt cmd/main engine element base examples/workbench_app
-      PURE_TEST_PKGS: -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app
+      CORE_PYTHON: ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,23 +37,29 @@ jobs:
           moon fmt
           git diff --exit-code
 
+      - name: Verify core semantic purity and select portable packages
+        id: pure
+        shell: bash
+        run: ${{ env.CORE_PYTHON }} scripts/check_core_semantic_purity.py --github-output "$GITHUB_OUTPUT"
+
       - name: moon check (pure MoonBit packages, all targets)
-        run: moon check --deny-warn --target all ${{ env.PURE_CHECK_PATHS }}
+        run: moon check --deny-warn --target all ${{ steps.pure.outputs.paths }}
 
       - name: moon test (pure MoonBit packages, all targets)
-        run: moon test --target all ${{ env.PURE_TEST_PKGS }}
+        run: moon test --target all ${{ steps.pure.outputs.tests }}
 
       - name: moon test --release (pure MoonBit packages, all targets)
-        run: moon test --target all --release ${{ env.PURE_TEST_PKGS }}
+        run: moon test --target all --release ${{ steps.pure.outputs.tests }}
 
       - name: Test standalone counter on all targets and probe native linking on macOS
-        run: python scripts/test_nativebit.py -v
+        run: ${{ env.CORE_PYTHON }} scripts/test_nativebit.py -v
 
       - name: Verify pure package boundaries & web_preview import whitelist
         if: matrix.os == 'ubuntu-latest'
         run: |
           python3 - <<'PY'
           import pathlib, re, sys
+          from scripts.check_core_semantic_purity import PURE_PACKAGES
 
           def strip_comments_preserve_strings(text: str) -> str:
               out = []
@@ -88,11 +93,8 @@ jobs:
 
           forbidden_native_keys = ("native-stub", "cc-link-flags", "cc-flags", "stub-cc-flags")
           pure_manifests = [
-              "engine/moon.pkg",
-              "element/moon.pkg",
-              "base/moon.pkg",
-              "examples/web_preview/moon.pkg",
-              "examples/workbench_app/moon.pkg",
+              (pathlib.Path(pkg) / "moon.pkg").as_posix()
+              for pkg in (*PURE_PACKAGES, "examples/web_preview")
           ]
 
           for path in pure_manifests:
@@ -158,6 +160,11 @@ jobs:
                   i += 1
               return out
 
+          for path in pure_manifests:
+              for imp in extract_imports(path):
+                  if imp.startswith("z23cc/nativebit/platform/"):
+                      sys.exit(f"FORBIDDEN platform import '{imp}' in {path}")
+
           wp_imports = extract_imports("examples/web_preview/moon.pkg")
           wp_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine"}
           if not wp_imports or (wp_imports - wp_allowed):
@@ -179,7 +186,7 @@ jobs:
           for core_pkg in ("engine/moon.pkg", "element/moon.pkg"):
               core_imports = extract_imports(core_pkg)
               for imp in core_imports:
-                  if "json" in imp or imp == "z23cc/nativebit/base" or "platform/" in imp or "async" in imp:
+                  if "json" in imp or imp == "z23cc/nativebit/base" or "async" in imp:
                       sys.exit(f"FORBIDDEN import '{imp}' in {core_pkg}")
 
           def strip_mbt_code(text: str) -> str:
@@ -407,10 +414,6 @@ jobs:
           JS
           python3 bench/run_bench.py --mode ci --skip-native
 
-      - name: Phase 4 W0 core-semantic-purity gate
-        if: matrix.os == 'ubuntu-latest'
-        run: python3 scripts/check_core_semantic_purity.py
-
       - name: Setup MSVC dev env for Windows wire-abi-parity
         if: matrix.os == 'windows-latest'
         uses: ilammy/msvc-dev-cmd@v1
@@ -449,6 +452,11 @@ jobs:
 
       - name: moon check (full macOS workspace)
         run: moon check --deny-warn
+
+      - name: Verify SDK interfaces
+        run: |
+          moon info
+          git diff --exit-code -- '*.mbti'
 
       - name: moon test (macOS demo & Phase 1 gates)
         run: MTL_DEBUG_LAYER=1 moon test --target native examples/demo

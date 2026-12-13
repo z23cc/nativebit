@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Phase 4 Wave 0 CI Gate: `core-semantic-purity` (`docs/phase4-spec.md` §1.1 & §2.2).
 
-Verifies that pure MoonBit packages (`engine/`, `element/`, `base/`, `examples/workbench_app/`)
+Verifies that the shared MoonBit packages
 never hardcode bare macOS kVK virtual keycode magic literals or platform-locked editing modifiers,
 and that platform hosts do not re-declare pure types (`CursorKind`, `DispatchBatch`, `DispatchItem`).
 """
@@ -14,12 +14,8 @@ import re
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-PURE_DIRS = [
-    REPO_ROOT / "engine",
-    REPO_ROOT / "element",
-    REPO_ROOT / "base",
-    REPO_ROOT / "examples" / "workbench_app",
-]
+# The Web preview has a separate wasm-gc build and size gate.
+PURE_PACKAGES = (".", "cmd/main", "engine", "element", "base", "examples/workbench_app")
 
 # Bare kVK magic literals that must ONLY appear as named constants in `engine/events.mbt`
 FORBIDDEN_KVK_PATTERN = re.compile(
@@ -46,9 +42,11 @@ def check_pure_packages(packages: list[pathlib.Path]) -> list[str]:
     violations: list[str] = []
 
     for pdir in packages:
-        if not pdir.exists():
+        if not (pdir / "moon.pkg").is_file():
+            violations.append(f"missing package manifest: {pdir / 'moon.pkg'}")
             continue
-        for path in sorted(pdir.rglob("*.mbt")):
+        sources = pdir.glob("*.mbt") if pdir == REPO_ROOT else pdir.rglob("*.mbt")
+        for path in sorted(sources):
             name = path.name
             if name.endswith(("_test.mbt", "_wbtest.mbt")):
                 continue
@@ -87,8 +85,9 @@ def check_app(app: pathlib.Path) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", type=pathlib.Path, help="also verify a generated consumer app package")
+    parser.add_argument("--github-output", type=pathlib.Path, help="append the core check and test arguments")
     args = parser.parse_args()
-    violations = check_pure_packages(PURE_DIRS)
+    violations = check_pure_packages([REPO_ROOT / pkg for pkg in PURE_PACKAGES])
     if args.app:
         violations.extend(check_app(args.app.resolve()))
 
@@ -110,6 +109,14 @@ def main() -> int:
         for v in violations:
             print(f"  - {v}")
         return 1
+
+    if args.github_output:
+        # Checking '.' would include all native hosts. Select the root package by source file.
+        paths = [pkg if pkg != "." else "nativebit.mbt" for pkg in PURE_PACKAGES]
+        packages = [(pathlib.Path("z23cc/nativebit") / pkg).as_posix() for pkg in PURE_PACKAGES]
+        with args.github_output.open("a", encoding="utf-8") as stream:
+            print("paths=" + " ".join(paths), file=stream)
+            print("tests=" + " ".join(f"-p {pkg}" for pkg in packages), file=stream)
 
     print("CORE_SEMANTIC_PURITY_PASS (pure packages free of bare kVK literals, hardcoded editing mod_meta, and duplicate host types)")
     return 0

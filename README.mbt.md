@@ -10,16 +10,21 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 Run commands from the repository root with MoonBit (tested with `0.1.20261207`) and Python 3. Start with `moon update` on a fresh checkout.
 
-**Standalone counter** · Choose a directory that does not exist. Install Node.js for the JS test and a C compiler for the native test. The macOS probe also requires Xcode.
+**Standalone counter** · Choose a directory that does not exist. Use Python 3.9+, Node.js for the JS test and a C compiler for the native test. The macOS commands also require Xcode.
 
 ```sh
 python3 scripts/nativebit.py new "../Counter Example"
 python3 scripts/nativebit.py check "../Counter Example"
 # macOS
 python3 scripts/nativebit.py probe "../Counter Example"
+python3 scripts/nativebit.py run "../Counter Example"
 ```
 
-Edit `app/counter.mbt` in the generated project. The `check` command tests a click on Wasm, Wasm-GC, JS and native. The `probe` command rebuilds the macOS library, verifies ARC and the six protocol versions, then prints `NATIVEBIT_PROBE_OK count=1` without opening a window. The tool uses this local SDK and creates a temporary workspace under the project's `_build/`. It leaves existing `moon.work` files alone.
+Edit `app/counter.mbt` in the generated project. The `check` command tests a click on Wasm, Wasm-GC, JS and native. The `probe` command verifies ARC and six protocol versions and prints `NATIVEBIT_PROBE_OK count=1` without opening a window.
+
+On macOS, `run` opens the [single-window app](templates/counter/macos/main.mbt.in). Click the counter to increment it. Use the close button or Cmd+Q to return to the shell. The CLI uses this local SDK, creates a temporary workspace under the project's `_build/` and rebuilds the native library for each launch. It leaves existing `moon.work` files alone.
+
+The project file `nativebit.json` identifies the launcher format. If you have an earlier probe-only counter, create a fresh project with `new` and copy your `app/` sources into it. Keep the new platform entry point.
 
 **Web** · With Node.js 24 installed, run the following command and open the printed localhost URL in Chrome. Stop the server with Ctrl+C.
 

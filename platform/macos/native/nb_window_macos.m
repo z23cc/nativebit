@@ -673,6 +673,7 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) BOOL inLiveResize;
 @property(nonatomic, assign) BOOL liveResizeTrampolineActive;
 @property(nonatomic, assign) BOOL liveResizeDirty;
+@property(nonatomic, assign) BOOL liveResizeFrameRequested;
 @property(nonatomic, assign) int32_t liveResizeLastSubmit;
 @property(nonatomic, assign) BOOL frameDemandActive;
 // Phase 2 P2.1: Synchronous IME document mirror + drained-watermark edit_seq fencing
@@ -1859,6 +1860,7 @@ static void nb_live_resize_begin(NbWindowContext *ctx) {
           for (NbWindowContext *w in strongApp.windows.allValues) {
             if (w.inLiveResize && w.liveResizeTrampolineActive && w.liveResizeDirty) {
               w.liveResizeLastSubmit = -1;
+              w.liveResizeFrameRequested = NO;
               [dirtyWins addObject:w];
             }
           }
@@ -1878,17 +1880,10 @@ static void nb_live_resize_begin(NbWindowContext *ctx) {
             if (!w.inLiveResize) {
               continue;
             }
-            if (w.liveResizeLastSubmit == NB_SUBMIT_ACCEPTED) {
-              if (has_more_events) {
-                needRetryTimer = YES;
-              } else {
-                w.liveResizeDirty = NO;
-              }
-            } else if (w.liveResizeLastSubmit == NB_SUBMIT_RETRY ||
-                       w.liveResizeLastSubmit == NB_SUBMIT_NEED_FULL ||
-                       w.liveResizeLastSubmit == NB_SUBMIT_NEED_RESHAPE) {
-              needRetryTimer = YES;
-            } else if (has_more_events) {
+            if (w.liveResizeFrameRequested || has_more_events ||
+                w.liveResizeLastSubmit == NB_SUBMIT_RETRY ||
+                w.liveResizeLastSubmit == NB_SUBMIT_NEED_FULL ||
+                w.liveResizeLastSubmit == NB_SUBMIT_NEED_RESHAPE) {
               needRetryTimer = YES;
             } else {
               w.liveResizeDirty = NO;
@@ -3190,6 +3185,10 @@ void nb_host_window_set_frame_demand(int64_t window_handle, int32_t active) {
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     BOOL want = (active != 0);
+    // During tracking the default-mode display link cannot wake a deferred retry.
+    if (g_nb_in_live_resize_tick && ctx.inLiveResize) {
+      ctx.liveResizeFrameRequested = want;
+    }
     if (ctx.frameDemandActive == want) {
       return;
     }

@@ -32,11 +32,11 @@
 
 ### 2.1 入口与职责
 
-以下是目标调用形状，须以对应包的 `.mbti` 和外部项目编译结果确认。
+macOS 入口已通过外部项目验证，参见[示例](../templates/counter/macos/main.mbt.in)和[驱动](../platform/macos/run.mbt)。Windows 与 Web 是目标调用形状，须以对应包的 `.mbti` 和外部项目编译结果确认。
 
 ```text
 app/        counter_app() -> @element.App[Int32, Msg]
-macos/      @host.run(counter_app(), 0, title="Counter", width=480, height=320)
+macos/      @host.run(@app.counter_app(), 0, title="NativeBit Counter", width=480, height=320)
 windows/    同一调用，使用 Windows 宿主
 web/        绑定同一 counter_app 与初值，由浏览器驱动初始化、输入和帧回调
 ```
@@ -56,11 +56,11 @@ web/        绑定同一 counter_app 与初值，由浏览器驱动初始化、�
 2. 宿主按顺序交付 `DispatchBatch`。按窗口 ID 过滤事件、AX 动作，保留系统命令次序。事件处理和绘制分开。通过 `step_window(render_due=false)` 或相同的 Runtime 入口立即处理输入并同步 IME 模型和光标，退出派发栈后确认非零 `max_ack_serial`。确认不依赖帧是否已提交，已消费的事件不得在重试中重放。
 3. 前后两次读取 `metrics_gen`，同代才能使用尺寸和缩放。像素只除一次比例。零尺寸、遮挡或无效快照暂停绘制，恢复时刷新视口。初帧、重绘、AX 捕获或动画需要时触发绘制。视图、编码和提交不能重入。macOS Live Resize 使用宿主允许的受控非阻塞取批能力，禁止回调中再次安装 resize hook。回调最多驱动一帧，处理完嵌套批次即可记账，关闭仅置位。不得阻塞等待或拆窗，保存第一个错误并在外层轮询返回后抛出。拖动未结束时须已有新尺寸的 Accepted 帧与呈现记录，另测拖动中关闭。
 4. 空闲无动画时撤销帧需求，结合 `WindowAxSync::next_wait_ms` 等待事件。显示时钟提供节奏，超时唤醒兜底。不得因帧未接受而连续零等待轮询。系统查询使用已发布的镜像，IME 文本与几何按各自提交边界同步。
-5. 单窗宿主独立识别本窗 `CloseRequested`，即使应用 `on_host` 返回 `None` 也能退出。每批进入 step 前检查本窗关闭信号，命令回调只记录有效的 `AppQuitRequested`。首版无未保存编辑确认。完成本批屏障后依次停止帧请求、`Runtime::dispose` 释放形状和图标、销毁窗口（原生侧撤销 IME/AX）、销毁上下文、返回。正常、异常、半初始化路径均须覆盖。macOS 单窗入口不调用可能直接终止进程的 `confirm_quit`，Windows 如需确认令牌则在上下文销毁前处理。两端都验证返回标记与退出码。系统注销仍可能被取消，单独验收。
+5. 单窗宿主独立识别本窗 `CloseRequested`，即使应用 `on_host` 返回 `None` 也能退出。每批进入 step 前检查本窗关闭信号，命令回调只记录有效的 `AppQuitRequested`。首版无未保存编辑确认。完成本批屏障后依次停止帧请求、`Runtime::dispose` 释放形状和图标、销毁窗口（原生侧撤销 IME/AX）、销毁上下文、返回。正常、异常、半初始化路径均须覆盖。macOS 单窗入口通过 `cancel_quit` 清除待处理令牌，避免调用可能直接终止进程的 `confirm_quit`，Windows 如需确认令牌则在上下文销毁前处理。两端都验证返回标记与退出码。系统注销仍可能被取消，单独验收。
 
 ### 2.3 提交和失败行为
 
-采用 `pub fn[S, M] run(app : @element.App[S, M], init : S, title~ : String, width~ : Int32, height~ : Int32) -> Unit raise`。宿主原有错误直接透传，元素层定义共用的尺寸错误、协议字段错误（期望值与实值）、渲染中止及连续失败（最后结果与次数）。可见且未遮挡时，按每轮最终的提交结果计数。Accepted 清零，无提交不计数，连续 120 次未接受则退出并报告。遇到 UnsupportedFeature 且剩余能力为空时立即报告渲染中止。用可注入的提交回调验证恒定 Retry、耗尽能力、恢复和遮挡。重试按显示节奏，每个时钟最多驱动一次，Windows 缺时钟时至少间隔一个帧周期。
+采用 `pub fn[S, M] run(app : @element.App[S, M], init : S, title~ : String, width~ : Int32, height~ : Int32) -> Unit raise`。宿主原有错误直接透传，元素层定义共用的尺寸错误、协议字段错误（期望值与实值）、渲染中止及连续失败（最后结果与次数）。可见且未遮挡时，按每轮最终的提交结果计数。Accepted 清零，无提交不计数，连续 120 次未接受则退出并报告。遇到 UnsupportedFeature 且剩余能力为空时立即报告渲染中止。用可注入的提交回调验证恒定 Retry、耗尽能力、恢复和遮挡。重试按显示节奏。初帧、跟踪回调和主循环共享截止时间，同代失败不能提前再次提交，新尺寸可立即尝试。macOS 显示序号为零时按帧周期兜底，非零序号停滞时额外容忍一个周期再重试。Windows 缺时钟时至少间隔一个帧周期。
 
 AX 同步请求捕获而常规 step 无绘制需求时，显式协调一次 `frame_with_host_ext`。禁止在同一轮重复消费输入或把未接受的几何当作已提交内容。
 
@@ -88,7 +88,7 @@ AX 同步请求捕获而常规 step 无绘制需求时，显式协调一次 `fra
 
 ### 3.2 交付合同
 
-**目录约定**。S 为 SDK 源码或解包后的只读目录。P 为外部项目，包含独立 `moon.mod`、纯 `app/` 和平台入口。W 是每次在 P 的 `_build/` 下创建的唯一临时目录。应用进程结束后只清理本次创建的 W。模板的模块与包清单使用非生效后缀，避免改变 SDK 的包发现。
+**目录约定**。S 为 SDK 源码或解包后的只读目录。P 为外部项目，包含独立 `moon.mod`、纯 `app/` 和平台入口。W 是每次在 P 的 `_build/` 下创建的唯一临时目录。应用进程结束后只清理本次创建的 W。模板的模块与包清单使用非生效后缀，避免改变 SDK 的包发现。5.0B 起由项目根下的 `nativebit.json` 标识启动格式 1。旧探针模板与新模板的 SDK 版本相同，不能据此判断入口支持开窗。缺少格式标记时 `run` 在构建前提示新建项目并迁移 `app/`，保留新入口。
 
 1. `python3 scripts/nativebit.py new <目标目录>` 仅创建不存在的目标。保留已有项目和符号链接，失败不回收其他目录。模板不含开发机路径、签名材料、构建产物或 `moon.work`。模板的导入版本与 S 的模块名和版本必须一致。
 2. 工具在 W 先写入 `members = []` 的 `moon.work`，再从 W 执行 `moon work use "$P" "$S"`。路径按参数数组传递。禁止在 S 或 P 根生成、更新工作区。检查传入 `--no-mbti`，避免覆盖项目已有的接口文件。禁止对消费者整个工作区运行无路径的 `moon info` 或 `moon fmt`。
@@ -183,7 +183,7 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 
 ## 9. 交付与回退
 
-每批先通过对应包的检查和定向测试，再推进依赖项。5.0A 起在三系统四后端 CI 物化外部模板。5.0C 或 5.1 首次合入前统一核心检查、测试和语义纯度的包清单，所有纯包禁用 platform/、原生桩与硬编码编辑修饰键，CI 对 SDK 自身增加 moon info 差异检查。无头验证状态更新与包结构，真实宿主验证加载与输入。发布时保存提交号、编译器、设备、命令、原始结果、跳过项和人工说明。
+每批先通过对应包的检查和定向测试，再推进依赖项。5.0A 起在三系统四后端 CI 物化外部模板。[共享包清单](../scripts/check_core_semantic_purity.py)统一驱动核心检查、测试与语义纯度验证。共享包禁止导入平台包、指定原生桩或硬编码编辑修饰键。macOS CI 对 SDK 自身执行 `moon info` 和接口差异检查。无头验证状态更新与包结构，真实宿主验证加载与输入。发布时保存提交号、编译器、设备、命令、原始结果、跳过项和人工说明。
 
 - 核心验证沿用 [README 命令](../README.mbt.md#commands)，仅在 SDK 自身开发工作区执行 `moon info && moon fmt` 并审查 `.mbti`。基线 native 有三项 panic 测试不支持，不得增加无说明跳过。
 - 平台验证保留 [check](../.github/workflows/stable_check.yml) 的全部原有任务，移动探针按需单独运行。不因新增测试放宽旧预算。
@@ -215,6 +215,18 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 2026-12-12，基于 `bb7c656` 的开发工作区，macOS arm64，moon 0.1.20261207。三路独立架构评审均同意启动 5.0A。§10 已记录据此修改的设计与下游门槛。
 
 - **5.0A 已通过本地验收**。从 `moon package --frozen` 生成的 0.1.0 包解压至只读的含中文与空格路径，从另一个目录执行 §3.3 的 new、check、probe。四个后端各执行一次真实指针按下与抬起，计数从 0 增至 1。macOS 从源码重建 ARC 库并成功运行，返回 `NATIVEBIT_PROBE_OK count=1`。项目已有的 moon.work 未变，SDK 内未产生工作区或构建目录。
-- `python3 scripts/test_nativebit.py -v` 的六个场景通过，包括已有目录、悬空符号链接、版本不匹配、零测试、外部接入和源码修改后重建。加二时 probe 输出 2，故意破坏语法后未启动旧程序。`element/host_protocol_test.mbt` 在四个后端各通过两项，覆盖全零和六个字段的单独错配。`scripts/check_wire_abi_parity.py` 对齐 54 项常量。
+- 5.0A 的 `python3 scripts/test_nativebit.py -v` 六个场景通过，包括已有目录、悬空符号链接、版本不匹配、零测试、外部接入和源码修改后重建。加二时 probe 输出 2，故意破坏语法后未启动旧程序。`element/host_protocol_test.mbt` 在四个后端各通过两项，覆盖全零和六个字段的单独错配。`scripts/check_wire_abi_parity.py` 对齐 54 项常量。
 - 已向 CI 加入三系统外部消费步骤。本地证据只覆盖 macOS 上的四后端与原生链接，未执行远端 CI、注册表安装、物理断网复建或移动真机验收。
 - 将临时只读 SDK 的原生 `NB_WIRE_ABI_VERSION` 从 1 改为 2 后重建，probe 输出 `ProtocolMismatch("wire ABI", 1, 2)` 并非零退出。给应用新增公开函数并故意令点击断言失败后，既有的 `app/pkg.generated.mbti` 逐字节不变。
+
+### 5.0B 单窗本地验收
+
+- [共享策略](../element/single_window.mbt)将事件消费与渲染分开。新增 `WindowSession`、`WindowRunError`、`validate_window_size`、`max_unaccepted_rounds`。5.0A 已新增 `check_host_protocol` 和 `HostProtocolError`。macOS 宿主只新增泛型 `run`。这些接口按开发者预览管理，多窗口工作台保持原有调度。
+- 仓库外执行 §3.3 的 `run`，独立程序打开了 480×320 pt 的 AppKit 窗口。系统退出请求使入口打印 `NATIVEBIT_WINDOW_CLOSED`，进程返回 0。传入宽度 0 返回 `InvalidWindowSize(0, 320)` 并非零退出。
+- 在一次性 SDK 副本记录实际 Metal 提交。AppKit 进程内投递两次左键按下与抬起，第一帧 960×640 px 接受，计数从 0 增至 1。窗口内容调整至 832×544 px 后再点按，计数增至 2。无输入 10 秒新增提交 0 次。分别由 `performClose` 与应用内 Cmd+Q 触发，先销毁窗口再清理上下文，入口正常返回。外部指针移动会触发重绘，受干扰轮次不计入空闲样本。
+- 通过程序进入 AppKit 的 `NSEventTrackingRunLoopMode`，缩放期间由原生观察者回调 MoonBit。新尺寸的帧在跟踪结束前已接受，呈现记录从 1 增至 2。在跟踪中请求关闭，回调内消费，跟踪结束后才销毁窗口。此项未覆盖物理鼠标手势。
+- 故障注入使用隐藏测试窗口，把时钟序号固定为 1 并令每次提交返回 Retry。修复前 11 秒超时。修复后第 120 次报告 `SubmitStalled(Retry, 120)`，依次释放 Runtime、窗口、上下文并返回 1。真正被遮挡的窗口暂停绘制，不计失败轮次。四后端各通过 9 个单窗策略测试和 2 个协议测试。
+- macOS arm64 独立 counter 首次 `moon build --release --strip --target native` 产物 1,378,968 B，包含探针分支。后续在相同环境对照。未验证物理拖拽、真实读屏和中文输入法、多显示器切换、系统注销或其他平台的单窗驱动。
+- 新增非法尺寸与旧模板拦截测试后，外部项目 8 项回归全部通过。核心包 Debug 与 Release 在 Wasm、Wasm-GC、JS 上各通过 167 项，native 各通过 164 项、3 项既有不支持。macOS demo 与工作台共通过 34 项。
+- 在临时 60 Hz 宿主中，原先 8 ms 的 tracking 回调可提前耗尽 120 次预算。共享重试截止时间后，同样 1 秒的连续故障可以恢复。另在真实 AppKit 跟踪循环中注入四次 Retry，按模拟的 60 Hz 预算核对相邻尝试间隔均不低于 16.66 ms，后续成功呈现新尺寸并正常退出。
+- 已知边界为独立模拟宿主可持续返回无效的零尺寸快照。当前 AppKit 原生端把尺寸限制在至少 1 px，若其他宿主允许 0 px，则必须在进入共享提交逻辑前暂停绘制并等待有效尺寸。

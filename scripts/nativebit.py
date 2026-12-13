@@ -123,15 +123,24 @@ def build_macos(work: Path, project: Path, module: str) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["new", "check", "probe"])
+    parser.add_argument("command", choices=["new", "check", "probe", "run"])
     parser.add_argument("project", type=Path)
     args = parser.parse_args()
     if args.command == "new":
         new(args.project)
         return 0
-    if args.command == "probe" and sys.platform != "darwin":
-        raise ValueError("native probe requires macOS")
     project = args.project.resolve()
+    if args.command == "run":
+        # The earlier probe-only starter used the same SDK version and exited
+        # successfully without opening a window.
+        marker = project / "nativebit.json"
+        if not marker.is_file() or json.loads(marker.read_text(encoding="utf-8")) != {"format": 1}:
+            raise ValueError(
+                "run requires a format 1 nativebit.json and matching entry point. "
+                "Use new in a fresh directory and copy your app/ sources into it."
+            )
+    if args.command in ("probe", "run") and sys.platform != "darwin":
+        raise ValueError(f"{args.command} requires macOS")
     module = module_name(project / "moon.mod")
     build = project / "_build"
     if build.is_symlink():
@@ -146,7 +155,8 @@ def main() -> int:
             check(work, project)
             return 0
         binary = build_macos(work, project, module)
-        return subprocess.run([binary], cwd=project, check=False).returncode
+        command = [binary, "--probe"] if args.command == "probe" else [binary]
+        return subprocess.run(command, cwd=project, check=False).returncode
 
 
 if __name__ == "__main__":

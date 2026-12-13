@@ -1,6 +1,6 @@
 # NativeBit Electron 35.0.0 baseline
 
-This app provides the Electron workloads for two runners. The [macOS runner](../run_bench.py) collects W0–W7 and samples process trees. The [Windows runner](../../scripts/windows_acceptance.py) pairs W0, W2 and W5 with the Windows workbench on the same PC.
+This app provides the Electron workloads for two runners. The [macOS runner](../run_bench.py) collects W0–W7 and samples process trees. The [Windows runner](../../scripts/windows_acceptance.py) pairs W0, W1, W2 and W5 with the Windows workbench on the same PC.
 
 ## macOS
 
@@ -26,7 +26,8 @@ Use the [Windows acceptance kit](../../docs/windows-acceptance.md) on a physical
 
 ```powershell
 npm install --prefix bench/electron-baseline --include=dev --no-audit --no-fund
+python scripts/windows_acceptance.py --bench W1 --idle-ms 10000 --display "GPU model, monitor, 120 Hz"
 python scripts/windows_acceptance.py --bench W0 W2 W5 --display "GPU model, monitor, 120 Hz"
 ```
 
-The runner alternates launch order over ten pairs per workload by default. W0 times both processes until the first result line. W2 and W5 measure through the return of the NativeBit frame call including Present, or the next Electron animation frame callback. These measurements do not establish input-to-display latency. The WARP smoke test runs without publishing benchmark timings.
+The runner alternates launch order over ten pairs per workload by default. W0 times both processes until the first result line. W1 samples idle CPU and working set for both process trees after each app reports `BENCH_IDLE_READY`. Use matching display scales and hardware compositing. W2 and W5 measure through the return of the NativeBit frame call including Present, or the next Electron animation frame callback. These measurements do not establish input-to-display latency. The WARP smoke test runs without publishing benchmark timings.

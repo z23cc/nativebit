@@ -2,13 +2,13 @@
 
 > 对应 `docs/phase4-spec.md` §4.3（P4.5）、§1.1、§2.2、§6.2 P-AND-1。
 > 本线覆盖 MoonBit 核心交叉编译、Vulkan 1.1 离屏渲染、交换链呈现与 Surface 重建。系统排版和 JNI 另见[文本路线报告](p45-android-text-route-report.md)。
-> 实测环境：Apple M5 Max 本机；`moon 0.1.20261207 (454d7df)` / `moonc v1.0.0-rc2+ca74ebe6d`；Android NDK `27.2.12479018`（r27c，clang 18.0.3）；NDK `glslc`（shaderc v2022.3）；SDK `build-tools 35.0.0`、`platforms/android-35`；OpenJDK `21.0.13`；运行期已在本地无头 **`aosp-sandbox-34`**（`Android/sdk_phone64_arm64/emu64a:14/UE1A.230829.036.A1/11228894:userdebug/test-keys`，API 34 `arm64-v8a`，SwiftShader Vulkan 1.3）上实跑 `--run-emu` 通过。**尚未在实体 Adreno/Mali GPU 真机上验证**。
+> P4.5 离屏基线实测环境：Apple M5 Max 本机；`moon 0.1.20261207 (454d7df)` / `moonc v1.0.0-rc2+ca74ebe6d`；Android NDK `27.2.12479018`（r27c，clang 18.0.3）；NDK `glslc`（shaderc v2022.3）；SDK `build-tools 35.0.0`、`platforms/android-35`；OpenJDK `21.0.13`；运行期已在本地无头 **`aosp-sandbox-34`**（`Android/sdk_phone64_arm64/emu64a:14/UE1A.230829.036.A1/11228894:userdebug/test-keys`，API 34 `arm64-v8a`，SwiftShader Vulkan 1.3）上实跑 `--run-emu` 通过。**尚未在实体 Adreno/Mali GPU 真机上验证**。
 
 ## 结论
 
-新增的 [Phase 5 准入验证](#8-phase-5-准入验证) 覆盖交换链、旋转及前后台切换。下表、§3 及 §7 保留 P4.5 的离屏基线，当前 APK 体积与模拟器结果见 §8。
+新增的 [Phase 5 准入验证](#8-phase-5-准入验证) 覆盖交换链、旋转及前后台切换。下表、§3 及 §7 保留 P4.5 的离屏基线，[5.4 窗口复测](#前台绘制与后台销毁)使用 Android 14 和 16 的 arm64 模拟器，各完成 100 轮。
 
-**Phase 5 工具链与薄 Vulkan 1.1 路线：Go（模拟器实证通过，真机 GPU 与生产呈现留待 Phase 5）。**
+**交叉编译与模拟器验证已通过。** 正式宿主仍需 Adreno 和 Mali 实测。
 
 | 项 | 结果 | 证据级别 |
 |---|---|---|
@@ -157,9 +157,89 @@ python3 scripts/build_android_spike.py --run-emu --serial emulator-5554 --lifecy
 
 [APK](../../platform/android_spike/apk/java/dev/nativebit/androidspike/SpikeActivity.java) 先跑原有离屏测试。新窗口按 Surface 像素尺寸和固定 2× 比例生成两帧真实工作台，第二帧切换到浅色主题。[渲染器](../../platform/android_spike/native/nb_android_vk.cpp) 校验 NBFP，将 sRGB 附件通过 `vkCmdCopyImage` 复制到同通道顺序的交换链图像，使用 FIFO 呈现。此路径不分配 CPU 读回缓冲。探针要求图形队列可呈现、交换链允许传输写入、支持恒等变换和兼容的 sRGB 色彩空间。它仍跳过 `DrawShape`，屏幕上只有工作台布局、矩形与裁剪，没有字形和编辑交互。
 
-首轮测试中，提交后立即销毁交换链导致 `PixelCopy` 找不到图像。后来旋转到第八轮时，`onResume` 在竖屏尺寸到达前重绘了旧横屏窗口，取样为纯色。现在按可见性和 `SurfaceHolder` 回调管理窗口。工作线程串行提交，保留交换链至尺寸变化、停止或销毁。旧代任务与取样回调无法发布新结果。无系统标题栏的容器为系统栏留出空间，避免遮住工作台顶部。
+首轮测试中，提交后立即销毁交换链导致 `PixelCopy` 找不到图像。后来旋转到第八轮时，`onResume` 在竖屏尺寸到达前重绘了旧横屏窗口，取样为纯色。现在仅在 Activity 已恢复、Surface 存活且尺寸符合请求方向时调度绘制。工作线程串行提交，保留交换链至尺寸变化、暂停或销毁。旧代任务与取样回调无法发布新结果。无系统标题栏的容器为系统栏留出空间，避免遮住工作台顶部。
 
-[运行脚本](../../scripts/build_android_spike.py) 记录首次呈现和每轮的四个检查点。先转到另一方向再转回，回到桌面等待 Surface 销毁，再打开原 Activity。检查进程号、Activity 会话、单调递增的窗口代数和呈现计数。每个可见检查点都要求两帧呈现成功，再由 Android 的 `PixelCopy` 读取 64 × 64 图像。RGB 三通道之和的极差须至少为 64，旋转前后样本哈希须变化，同次运行相同尺寸的样本须一致。每次失败都计入累计错误数。后台检查要求已释放窗口，尺寸和呈现计数归零。原始事件写入 `_build/android_spike/emu_summary.json` 的 `window_events`。
+[运行脚本](../../scripts/build_android_spike.py) 记录首次呈现和每轮的四个检查点。先转到另一方向再转回，回到桌面等待 Surface 销毁，再打开原 Activity。检查进程号、Activity 会话、单调递增的窗口代数和呈现计数。每个可见检查点都要求两帧呈现成功，再由 Android 的 [PixelCopy](https://developer.android.com/reference/android/view/PixelCopy) 单次读回 64 × 64 图像。RGB 三通道之和的极差须至少为 64，旋转前后样本哈希须变化，同次运行相同尺寸的样本须一致。每次失败都计入累计错误数。后台检查要求已释放窗口，尺寸和呈现计数归零。原始事件写入 `_build/android_spike/emu_summary.json` 的 `window_events`。
+
+### GPU 计时与呈现诊断（5.4 准入）
+
+渲染器在图形队列的 `timestampValidBits` 大于 0 且 `timestampPeriod` 大于 0 时，创建两项时间戳查询池。每个命令缓冲先重置查询，因为 Vulkan 1.1 没有主机端重置。随后在 `TOP_OF_PIPE` 写入起点，在最后一条命令后以 `BOTTOM_OF_PIPE` 写入终点：窗口帧的最后一条命令是复制到交换链，离屏帧的是读回。队列空闲或 fence 完成后，按有效位掩码与周期换算成微秒。
+
+不满足上述条件时，查询池不创建，`ts` 记为 `NA:valid_bits0` 或 `NA:period0`，各帧 GPU 耗时记为 `NA`。原有的 `vk_ms` 仍是 CPU 墙钟，与 GPU 时间戳分列。
+
+- 自测摘要新增 `device_id`、`ts`、`fx_gpu_us`，每个 `wb_f<i>` 增加 `gpu_us` 段。
+- 每个可见的 `ANDROID_WINDOW_OK` 行在同一行记录以下证据，值内不含空格：
+
+  | 字段 | 内容 |
+  |---|---|
+  | `density`、`dpi`、`scale=2` | 设备密度。探针仍用固定 2×，正式宿主须改用设备密度 |
+  | `view`、`frame`、`ime`、`alpha` | 视图与 Surface 帧的像素尺寸、软键盘底部 inset、样本 alpha 最小值和最大值 |
+  | `vk_generation` | 原生端收到的窗口代数，必须等于 Java 的 `generation` |
+  | `vk_vendor`、`vk_device`、`vk_type` | Vulkan 设备 |
+  | `ts`、`f0/f1_gpu_us`、`f0/f1_cpu_us` | 时间戳能力和两帧耗时 |
+  | `transform`、`supported_transforms` | `currentTransform` 和支持的变换 |
+  | `transfer_dst`、`usage`、`requested_usage`、`swap_format` | 交换链能否作为传输目标、支持及实际请求的用途位、图像格式 |
+  | `suboptimal=<acquire>/<present>` | 两次调用各自的 SUBOPTIMAL 次数 |
+
+- 探针固定使用 `preTransform=IDENTITY`，不做预旋转，SUBOPTIMAL 只计数、不判失败。
+- 失败路径各有明确原因：
+  - 表面不支持传输写入：`transfer_dst_unsupported`
+  - 表面不支持恒等变换：`identity_transform_unsupported`
+  - 呈现队列不可用：`present_queue_unsupported`
+  - 没有匹配的 sRGB 格式：`surface_format_unsupported`
+
+  原因随原生证据以 `error=` 写入 `ANDROID_WINDOW_FAIL` 行，探针不降级到其他路径。正式宿主仍须实现预旋转，以及不支持传输写入时的替代呈现路径。
+
+生命周期脚本校验每个可见事件的上述字段。时间戳为 NA 时，所有帧都必须是 `NA`；不得混用 NA 与数值，同一次运行中的 Vulkan 设备也不得变化。`emu_summary.json` 新增 `gpu` 汇总，内容包括：
+
+- 设备、Adreno/Mali 归属、时间戳能力
+- GPU 耗时的最小值、中位数与最大值
+- 出现过的变换，以及 SUBOPTIMAL 合计
+
+加 `--require-physical-gpu` 后，脚本拒绝以下情况：
+
+- `ro.kernel.qemu=1`
+- CLI、APK 自测或任一窗口事件的 Vulkan 类型不是 integrated/discrete
+- 时间戳为 NA
+
+实体 Adreno 与 Mali 设备各跑 10 轮的复测入口：
+
+```sh
+python3 scripts/build_android_spike.py --run-emu --serial <adb-serial> --lifecycle 10 --require-physical-gpu
+```
+
+#### 采样与窗口几何对齐
+
+旧路径让 PixelCopy 直接缩放到 64 × 64。API 34 的第 88 代恢复时首次取样失败，RGB 极差为零，哈希为 `67de0001`。加入透明度记录后，API 34 和 36 都出现过视图、Surface 帧和提交尺寸相同，PixelCopy 报成功而样本全透明的情况。
+
+为区分生产和读回，诊断构建在首次失败记账后才额外观测同一代，不允许观测结果改写判定。API 34 第 41 代在 Vulkan 呈现前读到两帧交换链首像素 `ff554133` 和 `ffe1d5cb`。首次 PixelCopy 的首像素和中心均为零，未重绘再观察时首像素为 `ffffffff`。API 36 第 316 代保留原 Vulkan 路径，也观察到首像素从零变为 `ffffffff`。另在 API 36 给第一帧、末帧分别挂 Surface 事务完成回调，两个构建仍各出现过全透明样本，因此未保留这两套回调。现有数据无法区分模拟器、驱动与系统读回的影响，未证实屏幕上实际显示了透明帧。
+
+再用一次原尺寸 PixelCopy 后由软件单独缩放到 64 × 64，对照组两端先各通过 40 轮。加压到 100 轮时，API 34 通过，API 36 在第 83 轮恢复时第 1809 代仍全透明，下一代正常。这个方案额外占用一张全尺寸位图，最大约 15.4 MiB，未保留。
+
+最终探针仍对每一代最多发起一次 64 × 64 PixelCopy。[Android 14 的 HWUI 读回代码](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android-14.0.0_r1/libs/hwui/Readback.cpp)会从窗口缓冲创建图像并绘制取样。交换链始终请求传输目标用途，支持采样时额外声明 `VK_IMAGE_USAGE_SAMPLED_BIT`。脚本比对支持的用途与实际请求值，只有传输写入能力的设备仍可走原路径。此处只记录实验结果，不据此推定驱动根因。
+
+`surfaceChanged` 和视图重排的先后顺序可变。两个回调都会更新代次，合并到下一帧后只给最新代次提交。异步重绘在 Vulkan 提交后完成。API 29 及以上的硬件加速窗口还会等待 HWUI 提交包含 SurfaceView 的布局。几何在采样前后必须一致。失效代次不能发布结果，RGB 极差至少为 64，alpha 范围须合法且最大值大于零，累计错误必须为零。
+
+首个失败会保留在设备的 `files/window.txt`，后续成功或窗口销毁只更新日志。主机脚本的 `emu_summary.json` 记录本次设备运行的 `status`。失败时写入请求的轮数、APK 哈希、指定的序列号及原因，返回非零。已在独立 APK 中注入失败并紧接真实成功，验证主机仍收到首次失败。另用模拟器实测真机模式在安装前拒绝，结果为 `failed`。
+
+2026-12-13 的显式采样用途对照在两个 arm64 模拟器各通过 60 轮，每端共 181 个可见检查点、60 次后台销毁和 362 帧时间戳。API 34 与 API 36 的 GPU 时间戳区间中位数为 9,477 µs 和 10,531 µs。两端均为 llvmpipe CPU，时间戳能力为 `64b/1.000ns`，都观察到 identity 和 rotate90。acquire 的 SUBOPTIMAL 均为 0 次，present 分别为 120 和 118 次。
+
+#### 前台绘制与后台销毁
+
+将上述对照延长到 100 轮后，API 34 在第 64 轮、API 36 在第 26 轮回到桌面时读到全透明样本。按进程对齐系统生命周期事件和窗口日志，第 1723 代和第 548 代分别在 `onPause` 后 437 ms 和 119 ms 报告失败。旧探针到 `onStop` 才停止绘制，期间输入法收起引起的尺寸变化仍可发起新提交。
+
+探针改在 `onPause` 立即使当前代次失效，直到 `onResume` 才允许再次提交。后台检查仍须收到 `surfaceDestroyed` 及尺寸和呈现计数归零的记录。旋转时若 `onResume` 先到，探针等待符合请求方向的 Surface 才绘制。此检查按窗口宽高判断方向，限于本探针的全屏测试，未覆盖分屏或键盘遮挡后宽大于高的竖屏窗口。
+
+2026-12-13 用最终代码分别在两个 arm64 模拟器执行 `--lifecycle 100`。每端的进程和 Activity 会话都保持不变，301 个可见检查点均通过首次取样，100 次后台销毁均得到确认。每端有 602 帧时间戳，acquire 的 SUBOPTIMAL 为零，present 为 200 次。下表计时来自软件 Vulkan。每个尺寸的采样哈希在本次运行中保持一致。
+
+| 模拟器 | 完整轮数 | 时间戳区间中位数 | 全部窗口采样 | 暂停期间上报的采样 |
+|---|---:|---:|---:|---:|
+| Android 14 / API 34 | 100/100 | 10,088 µs | 324 | 0 |
+| Android 16 / API 36 | 100/100 | 11,359.5 µs | 364 | 0 |
+
+窗口采样数包含旋转和输入法改变布局时出现的额外尺寸。按进程号独立比对系统日志，每端均记录到 300 次暂停、301 次恢复和 100 次 Surface 销毁，所有检查点的代次都能在日志中找到。结论限于这两次运行，未排除其他环境下的读回异常。
+
+`--require-physical-gpu` 还要求 CLI 和 APK 自测的夹具及两帧工作台都有有效时间，整个生命周期的设备与时间戳能力一致。软件设备计时不能代替实体 Adreno/Mali 的验收，正式宿主仍未准入。
 
 ### 本地模拟器实测结果
 

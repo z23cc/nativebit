@@ -2,7 +2,7 @@
 
 **Phase 5 首选系统排版、栅格化与批量 JNI。** Android 14 arm64 模拟器已验证 `StaticLayout` 重排、光标命中和 R8/BGRA8 像素搬运。主 Emoji 字体使用 COLRv1，纯 HarfBuzz/FreeType 方案暂缓。该方案只探测了字体访问与格式限制，尚无两套完整文本实现的真机计时对照。
 
-[`94f6598` 的 Android CI](https://github.com/z23cc/nativebit/actions/runs/48994697150) 复核了双 ABI 文本 APK 构建，大小为 193,070 B。下文计时来自本地 Android 14 模拟器。文本 APK 与 [Vulkan 窗口 APK](p45-android-vulkan-spike-report.md#8-phase-5-准入验证) 相互独立。图集上传、真实软键盘和 TalkBack 仍待集成验证。
+[`94f6598` 的 Android CI](https://github.com/z23cc/nativebit/actions/runs/48994697150) 复核了双 ABI 文本 APK 构建，大小为 193,070 B。基线计时来自本地 Android 14 模拟器。第 5.4 节另列 Android 14、16 的混排、命中与字形证据。文本 APK 与 [Vulkan 窗口 APK](p45-android-vulkan-spike-report.md#8-phase-5-准入验证) 相互独立。图集上传、真实软键盘和 TalkBack 仍待集成验证。
 
 ## 构建与 API 边界
 
@@ -70,6 +70,30 @@ HarfBuzz 能提供 glyph advances、clusters 与安全断点信息。段落的�
 - **像素过界**。透明清屏后向复用的 `ALPHA_8` 或 `ARGB_8888` 软件 Bitmap 绘制。对同一张图交替计时一次整段 JNI 与每个视觉行带一次 JNI，各取 64 次，另记清屏与绘制时间。C++ 用 `AndroidBitmap_lockPixels` 借用像素，按 stride 写入复用的直接缓冲。R8 行拷贝，Android 的 RGBA 彩色像素重排为 premultiplied BGRA。像素通道未经过 JNI ByteArray；CPU staging 仍有一次复制或重排。末轮比较整段/逐行校验和，并验非零墨迹、彩色像素、零 alpha 无 RGB 残留与预乘范围。混合段整体画到 BGRA；同时保留前景可着色的 R8 文本和独立彩色 glyph 需要额外设计。此 APK 的终点是 CPU staging，Vulkan 上传、纹理采样及图集复用由 Phase 5 联调实测。 [AndroidBitmap 像素接口](https://developer.android.com/ndk/reference/group/bitmap)
 - **行度量过界**。用复用的 DirectByteBuffer 打包相同的 32 B 行记录，单列打包耗时。两种 JNI 方式读取完全相同的记录并比较校验值。计时包括 JNI、地址/容量检查和读取，单行组是两种调用数量相同的对照组。
 - **原生字体**。枚举全部 AFont face 并计数，根据 locale 或文件名记录 CJK/Emoji 候选。ASCII、日中、BiDi、Emoji 和混排样本各完整遍历字体 run，保留首轮路径、face、weight、locale 与每次匹配 p50/p95。候选文件按路径和 face 去重，记录首次和 31 次采样的 `open(O_RDONLY)` 与 `mmap(PROT_READ, MAP_PRIVATE)`，另列首次读取表目录的耗时、文件大小及 errno。首次是该探针首次映射，系统页缓存可能已有内容；`mmap` 建映射耗时和实际页面读入成本分别解读。原生测试覆盖系统字体发现、匹配和 SFNT 解析。它没有链接 HarfBuzz 或 FreeType，因此不会把字体匹配时间当作路线 B 的完整 shape/raster 时延。
+
+## 5.4 同行可着色 R8 与彩色字形分段探针（arm64 模拟器实跑）
+
+[Phase 5 §8](../phase5-spec.md#8-移动端独立准入) 要求先在同一行验证可着色 R8 与 COLRv1 彩色字形分段，再接 DrawShape。[`SegmentProbe`](../../platform/android_text_spike/java/dev/nativebit/textspike/SegmentProbe.java) 用 22 px、1024 px 宽的单行样本 `work 编辑 👩🏽‍💻 done 🚀🇨🇳 ok ❤️ 骨 fin`，覆盖拉丁、CJK、ZWJ 肤色、COLRv1 主 Emoji、CBDT 旗帜与 VS16。结果写入 `mixed_segments`，结果 schema 升为 3。先测 `system_fonts`，再解析分段用的字体，避免预热影响首次映射时间。保留原有 `static_layout`、`system_fonts` 判定。
+
+- **分段**。按 ICU 字素簇分类后合并同类相邻簇。API 28+ 用 `EMOJI_PRESENTATION`、`EMOJI_MODIFIER`，API 26/27 退回码位范围，两者都另认 FE0F 与区域指示符。断言样本只有一行且为 LTR，分段恰好铺满 `[0, length)`，不切代理对，顺序为 `TCTCTCT`（T 可着色，C 彩色）。
+- **着色真值**。每个可见字素分别用红、蓝画到 ARGB。像素不同即可着色，相同即彩色，必须与分类一致。API 31+ 再以整行为上下文逐个非空白字素调用 `TextRunShaper`，取每个字形的字体文件，经原生 `fontTables` 复用 SFNT 解析：可着色字形不得来自含 COLR/CBDT/sbix/SVG 的字体，彩色字形必须来自这类字体。
+- **字形证据**。每个彩色字形在 `fonts.color_records` 中记录 UTF-16 起点、字体索引、glyph ID 和根绘制格式。按 [OpenType COLR](https://learn.microsoft.com/en-us/typography/opentype/spec/colr) 在该字体的 `BaseGlyphList` 中查找对应的 `BaseGlyphPaintRecord`，检查偏移与根格式字节。仅匹配到有效根格式才计入 `colr_v1_glyphs`，未匹配时格式记为 0。该检查不遍历完整绘制图，也不跟踪系统渲染器实际执行的指令。
+- **墨迹**。可着色段以整行上下文 `drawTextRun` 画入 `ALPHA_8`，彩色段画入 `ARGB_8888`。断言彩色段内缩 2 px 的列中 R8 墨迹为 0，彩色段外扩 11 px 之外 BGRA 墨迹为 0，16 px 边距的最外圈无墨迹，每个彩色段都有彩色像素。逐段记录墨迹矩形与相对 advance 和行高的越界量。与 `layout.draw` 整行参考图的 alpha 差异只记录不设闸门。
+- **命中**。每个字素中心须落在所属段的 x 区间内，`getOffsetForHorizontal` 须返回该字素的起点或终点。段边界 x 须反查回原偏移。`getRunAdvance` 须与段宽一致（≤0.5 px）。
+- **批量**。每段 32 B 记录含种类、UTF-16 范围、墨迹矩形和 stage 偏移。原生 `stageRects` 锁定一次 Bitmap，校验种类与位图格式，按矩形打包 R8 或 premultiplied BGRA8。对照两次 JNI（每个图集平面一次）与逐段 JNI，断言字节数、校验和与统计一致，打包后的墨迹像素数等于平面墨迹像素数，BGRA 无零 alpha 残色且满足预乘。
+
+以上断言失败时写入 `failures`，`status` 为 `error`。主机端 `validate_result` 复核同一组计数，通过后输出 `ANDROID_TEXT_SPIKE_RUN_OK … segments=TCTCTCT r8_ink=… bgra_ink=… colr_v1_glyphs=…`。实跑入口仍是 `python3 scripts/build_android_text_spike.py --run-emu [--serial <serial>]`。
+
+2026-12-13 本地双 ABI 构建通过。APK 为 205,358 B，DEX 压缩 21,606 B。arm64-v8a 与 x86_64 的 `.so` 分别为 251,384 B 和 240,536 B。两款 arm64 模拟器都得到 `TCTCTCT`，各 16 个可着色字形和 4 个彩色字形，未知字体数为零。
+
+| Android | R8 / BGRA8 墨迹像素 | 👩🏽‍💻 / 🚀 / ❤️ 的 glyph ID | 🇨🇳 的 glyph ID |
+| --- | --- | --- | --- |
+| 14（API 34） | 1,886 / 1,863 | 957 / 1892 / 3422 | 75 |
+| 16（API 36） | 1,915 / 1,870 | 1002 / 1951 / 3547 | 75 |
+
+另从两台模拟器读取系统字体，以独立解析器顺序遍历记录，结果与探针的二分查找一致。三枚主 Emoji 在 `NotoColorEmoji.ttf` 中均匹配到格式 1（`PaintColrLayers`）。国旗来自含 CBDT/CBLC 的 `NotoColorEmojiFlags.ttf`，不计入 COLRv1。
+
+API 31 及以上缺任一字体证据将失败。`colr_v1_glyphs` 不设闸门，三星等自带 CBDT Emoji 的设备上可能为 0，届时 COLRv1 项保持开放。API 26/27 的码位分类和 RTL 混排分段尚未覆盖。
 
 ## Android 14 `arm64-v8a` 模拟器实跑数据（`aosp-sandbox-34`）
 

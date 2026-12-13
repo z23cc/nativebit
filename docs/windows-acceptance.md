@@ -1,24 +1,33 @@
 # Windows x64 工作台验收
 
-[`94f6598` 的 Windows CI](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030969) 已通过 MSVC 构建、两个 C++ 套件、WARP 两帧冒烟、14 条脚本回放和解压后的 W2/W5 检查。WARP 只确认滚动与编辑生效。下面的双屏、输入法、读屏、DXGI 与计时项目仍需实体机验收。
+Windows CI 使用 MSVC 构建宿主，运行 C++ 套件、脚本回放和解压后的 WARP 冒烟。5.3 增加 W1 空闲采样。旧版 [`94f6598` 的验收包](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030969)仅含 W2/W5 冒烟。双屏、输入法、读屏、DXGI 与同机计时仍需实体机验收。
 
 ## 获取并运行工作台
 
-在 [GitHub Actions 运行页](https://github.com/z23cc/nativebit/actions/runs/48994692913)的 Artifacts 中下载 `NativeBit-windows-x64-acceptance`。用浏览器下载时先解压外层归档，得到同名 ZIP。也可以在空目录用已登录的 GitHub CLI 下载，以下命令使用 PowerShell。
+从 [main 的 check 工作流](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain)选择包含本次改动的成功运行，记录提交号。在 Artifacts 中下载 `NativeBit-windows-x64-acceptance`，先解压外层归档，得到同名 ZIP。也可以在空目录用已登录的 GitHub CLI 下载最近一次成功构建。以下命令使用 PowerShell。
 
 ```powershell
-gh run download 48994692913 --repo z23cc/nativebit --name NativeBit-windows-x64-acceptance
+$repo = "z23cc/nativebit"
+$run = gh run list --repo $repo --workflow stable_check.yml --branch main --event push --status success --limit 1 --json databaseId,headSha | ConvertFrom-Json
+if (-not $run) { throw "No successful main build found" }
+$run.headSha
+gh run download $run.databaseId --repo $repo --name NativeBit-windows-x64-acceptance
 ```
 
-以下 SHA-256 仅适用于这次运行的内层 ZIP（916,329 B）。在 ZIP 所在目录校验并解压。
+解压后先按包内 `SHA256SUMS` 校验文件内容，再运行工作台。
 
 ```powershell
-$zip = "NativeBit-windows-x64-acceptance.zip"
-$expected = "3707e3564c9f82a0d079b555b4c0d72a600bedb85dcf9822be22495816884c4d"
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw "Unexpected kit SHA-256" }
-Expand-Archive -LiteralPath $zip -DestinationPath .\nativebit-test
+Expand-Archive -LiteralPath .\NativeBit-windows-x64-acceptance.zip -DestinationPath .\nativebit-test
 Set-Location .\nativebit-test
+$ErrorActionPreference = "Stop"
+foreach ($line in Get-Content .\SHA256SUMS) {
+    $expected, $file = $line -split "  ", 2
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
+        throw "Checksum mismatch for $file"
+    }
+}
 .\NativeBit.exe --bench-smoke
+if ($LASTEXITCODE -ne 0) { throw "Workbench smoke test failed" }
 .\NativeBit.exe
 ```
 
@@ -50,15 +59,16 @@ python scripts/windows_acceptance.py --present-probe
 
 ```powershell
 npm install --prefix bench/electron-baseline --include=dev --no-audit --no-fund
-python scripts/windows_acceptance.py --bench W0 W2 W5 --display "GPU model, monitor, 120 Hz"
+python scripts/windows_acceptance.py --bench W0 W1 W2 W5 --idle-ms 10000 --display "GPU model, monitor, 120 Hz"
 ```
 
-默认每项 10 对，逐对交换 NativeBit 与 Electron 35.0.0 的启动顺序。每项完成后在当前目录写入或覆盖 `windows-W0.json`、`windows-W2.json`、`windows-W5.json`。每份保留运行顺序、原始样本、系统和显示信息、程序 SHA-256，以及各引擎合并样本的最近秩 p50、p95、p99。以本次命令成功输出的路径为准。
+默认每项 10 对，逐对交换 NativeBit 与 Electron 35.0.0 的启动顺序。每项完成后在当前目录写入或覆盖对应的 `windows-W0.json`、`windows-W1.json`、`windows-W2.json` 或 `windows-W5.json`。报告保留原始样本、系统和显示信息及程序 SHA-256。W0、W2、W5 汇总最近秩 p50、p95、p99，W1 汇总每项中位数。
 
 - **W0** 使用 1080 × 700 DIP。从父进程创建子进程前计时，收到首个结果行时停止。NativeBit 在首帧提交成功后输出，Electron 在第二次 rAF 回调后输出。含进程启动与消息传递，排除退出耗时，不清理系统缓存。
+- **W1** 使用 1080 × 700 DIP。两端首帧后静置，打印 `BENCH_IDLE_READY` 后每 0.5 秒采样进程树。报告空闲 CPU（100% 为一个核）、Working Set 峰值与末值，GPU 标 N/A。NativeBit 另记录 tick、提交、编码、图集页与淘汰次数、在途离屏表面槽及已接受的提交数。此处不统计交换链 Present 在途帧。可单独执行 `--bench W1 --idle-ms 10000`。
 - **W2** 使用同尺寸的 10 万行列表，240 次滚动从 4000 开始，每步 420，最后到 104380。两端逐帧检查偏移。
 - **W5** 使用 2560 × 1440 DIP，聚焦搜索框后按相同顺序插入 60 个 ASCII 字符。NativeBit 注入文本编辑事件，Electron 写入输入框值。两端均须验证编辑进度。仅实际 5120 × 2880 像素、缩放 200% 时标记 `w5_5k=true`。若桌面限制窗口尺寸，单独运行 `--bench W0 W2`，换合适的显示器再运行 W5。
 
-W2 和 W5 的 NativeBit 样本从变更开始计至含 D3D11 Present 的帧调用返回，Electron 样本计至下一次 rAF。两端工作台布局和渲染路径有差异，分列报告，不能据此计算 GPU 加速倍数或输入到屏幕显示的延迟。WARP、Electron 未启用 GPU 合成、窗口尺寸不符、跨轮缩放变化、缺帧或操作未生效会中止对照。CI 仅用 WARP 验证滚动和编辑，不输出性能结论。
+W2 和 W5 的 NativeBit 样本从变更开始计至含 D3D11 Present 的帧调用返回，Electron 样本计至下一次 rAF。两端工作台布局和渲染路径有差异，分列报告，不能据此计算 GPU 加速倍数或输入到屏幕显示的延迟。WARP、Electron 未启用 GPU 合成、窗口尺寸不符、跨轮缩放变化、缺帧或操作未生效会中止对照。W1 也会校验 Electron 35.0.0、GPU 合成与物理像素，记录 `viewport_px_scale`。CI 仅用 WARP 验证空闲计数、滚动和编辑，不输出性能结论。
 
 验收时一起保留提交号、显卡与驱动、显示器配置、上述输出文件以及手工观察记录。桌面验收仍需人工确认输入法、读屏和显示效果。

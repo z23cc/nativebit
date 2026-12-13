@@ -4,7 +4,7 @@ NativeBit is a lightweight, self-drawn UI framework for MoonBit. An application 
 
 The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The native desktop hosts run without a bundled browser. The iOS and Android examples are probes.
 
-[Quick start](#quick-start) · [Gallery](#component-gallery) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#desktop-comparison) · [Build and test](#commands) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [Documentation](#documentation)
 
 ## Quick Start
 
@@ -71,19 +71,36 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 
 The Gallery template enables [NBAX v4](docs/phase5-spec.md#51b4-对话框提示与通知) on all three hosts. To use [Dialog, Tooltip or Toast](base/overlays.mbt) in an existing project, pass `nbax_v4=true` to both desktop `@host.run` calls and the Web `WebDriver::new`. Export `driver.protocol_version(index)` from the Web entry. Each version includes the earlier roles. [Tabs](base/tabs.mbt) and [Select](base/select.mbt) require at least v3, and [checkboxes, radio groups and switches](base/checkable.mbt) require at least v2. The counter stays on v1.
 
+## Standalone log viewer
+
+Generate a [read-only log viewer](examples/logviewer_app/logviewer.mbt) with 100,000 deterministic sample lines. It uses no external log files or services.
+
+```sh
+python3 scripts/nativebit.py new "../Log viewer" --template logviewer
+python3 scripts/nativebit.py check "../Log viewer"
+# macOS or Windows x64
+python3 scripts/nativebit.py run "../Log viewer"
+# Web
+python3 scripts/nativebit.py run "../Log viewer" --target web
+```
+
+Search for `超时` and press Enter after committing the composition. The first match is line 100. **Next** moves to line 200 and **Clear** returns to that line in the full list. **Append 100** adds another batch of sample lines. Search for `#37` followed by a space to try **Copy line** on a long record. The app waits for the host to acknowledge the full text before showing **Copied**.
+
+The generated desktop entries call `run_with_commands`. The Web entry uses `driver.runtime_with_commands` and forwards asynchronous copy results to the same session. Both use the [shared command bindings](element/command.mbt). See the [Web ABI](platform/web/WEB_ABI.md) for the copy callback and the [log viewer measurements](#log-viewer-resource-checks) for resource use.
+
 ## Implementation Status
 
-**Phase 5.1B3 is on main.** All seven [CI jobs for `b6ade5e`](https://github.com/z23cc/nativebit/actions/runs/49075543283) passed. Phase 4 device checks are still in progress. At `94f6598`, manual runs of [phase4-probes](https://github.com/z23cc/nativebit/actions/runs/48994700840) (2/2) and [android-spike](https://github.com/z23cc/nativebit/actions/runs/48994697150) (1/1) also passed.
+**Phase 5.2–5.4** · The source SDK includes three standalone templates. Use `counter` for a minimal app, `gallery` for controls and accessibility, or `logviewer` for a virtual list, search and asynchronous commands. The [log viewer tests](docs/phase5-spec.md#52-外部日志查看器验收) cover a macOS window, Chromium and WebKit. They use clipboard substitutes. Interactive Windows checks, real IME candidate windows and screen readers remain open.
 
-**Phase 5.1B4 adds Dialog, Tooltip and Toast.** The [Gallery](examples/gallery_app/gallery.mbt) passed local macOS window and Chromium/WebKit tests. The Windows UI Automation test executable cross-compiled and linked for x64. Windows execution and screen reader checks for these controls remain open.
+[Phase 5.3](docs/phase5-spec.md#53-资源与性能验收) records resource use and performance. [Phase 5.4](docs/phase5-spec.md#54-移动端准入决定) adds mobile probes. Both mobile platforms still need physical device results. See [main CI](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain), [iOS and Web probes](https://github.com/z23cc/nativebit/actions/workflows/phase4_probes.yml) and [Android builds](https://github.com/z23cc/nativebit/actions/workflows/android_spike.yml) for results by commit.
 
 | Platform | Verified scope | Remaining checks |
 |---|---|---|
 | [macOS](examples/workbench/) | AppKit, Metal and CoreText workbench with multiple windows, native menus, IME and accessibility. CI runs 13 scripted scenarios. | The Phase 3 animation and multi-window measurements used a 60 Hz display. A 120 Hz run is still open. |
 | [Windows x64](docs/windows-acceptance.md) | Single-window Win32, D3D11, DirectWrite, TSF and UI Automation. MSVC tests, 14 replays and a WARP smoke test of the extracted kit passed. | Mixed DPI, Microsoft Pinyin, Narrator, single-display DXGI counters and paired hardware benchmarks. |
 | [Web](platform/web/WEB_ABI.md) | Wasm-GC and Canvas2D. Chrome tests cover EditContext and the accessibility tree. WebKit and Chromium cover fallback input, simulated composition, touch and pixels at DPR 1 and 2. | Safari on real devices, desktop and mobile Chinese IMEs, screen readers and visual checks. |
-| [iOS / iPadOS](docs/probes/p40c-ios-probe-report.md) | Device and Simulator builds. UIKit submitted directly to Metal drawables in Simulator. | Signed-device tests of composition while scrolling and 120 Hz callbacks, then a custom input host. |
-| [Android](docs/probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) | CI built both APKs for arm64-v8a and x86_64. Earlier local Android 14 and 16 arm64 emulators each passed 10 rotation and background recovery cycles using software Vulkan. | The window draws rectangles and clips only. Glyph upload, Adreno/Mali measurements, IME and TalkBack remain open for Phase 5. |
+| [iOS / iPadOS](docs/probes/p40c-ios-probe-report.md) | Device and Simulator builds. UIKit rendered to Metal drawables in Simulator. The [admission checker](scripts/check_ios_admission.py) evaluates recorded composition and display callbacks. | Signed-device tests of composition while scrolling and 120 Hz callbacks, then a custom input host. |
+| [Android](docs/probes/p45-android-vulkan-spike-report.md#前台绘制与后台销毁) | Local Android 14 and 16 arm64 emulators each passed 100 rotation and background recovery cycles using software Vulkan. A [separate text probe](docs/probes/p45-android-text-route-report.md) verified mixed text and color glyphs. Both APKs build for arm64-v8a and x86_64. | The window draws rectangles and clips only. Glyph upload, Adreno/Mali measurements, IME and TalkBack remain open for Phase 5. |
 
 See the [Phase 4 evidence and next checks](docs/phase4-spec.md#验证记录). The portable packages also run in Linux CI. There is no native Linux window host in this repository.
 
@@ -141,7 +158,14 @@ test "basic color and geometry primitives" {
 }
 ```
 
-## Benchmark Highlights (NativeBit vs Electron 35.0.0)
+## Benchmarks
+
+### Log viewer resource checks
+
+- **macOS** · During a 30-minute scroll run on a 60 Hz display, each of the 25 post-warm-up samples had 203 live nodes, 113 text shapes and two atlas pages. A separate 100-window run ended each cycle with zero live window contexts and zero in-flight submissions.
+- **Web** · Chromium and WebKit each recorded zero animation frame callbacks and zero accepted frames during 10 seconds of idle time. After 100 remounts per browser, the tracked listeners, observers and pending frames were all released. GPU and Wasm heap reclamation were not measured.
+
+See [macOS commands and sampling details](docs/phase5-spec.md#53-资源与性能验收), the [browser benchmark](bench/web/README.md) and the [Windows W1 workbench test](docs/windows-acceptance.md#同机基准).
 
 ### Desktop comparison
 
@@ -178,18 +202,18 @@ moon bench --target native --release engine/frame_bench_test.mbt
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Local Phase 5.1B4 release output | Measured | CI limit |
+| Local Phase 5.2 release output | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 96,978 B | 98,200 B |
+| Preview Wasm, uncompressed | 97,005 B | 98,200 B |
 | Preview defined functions / imports | 484 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 555,964 B | 600,000 B |
-| Workbench assets, gzip | 197,902 B | 225,000 B |
+| Workbench Wasm, JS and HTML | 560,340 B | 600,000 B |
+| Workbench assets, gzip | 199,479 B | 225,000 B |
 
-The Phase 5.1B4 standalone gallery measured 521,659 B raw and 190,108 B gzip for the complete site. The counter measured 478,718 B raw and 172,814 B gzip. See the [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录) for measurements and platform limits.
+The standalone log viewer measured 509,511 B raw and 184,546 B gzip for the complete site. Gallery measured 527,228 B raw and 191,783 B gzip. Counter measured 484,551 B raw and 174,361 B gzip. See the [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录) for measurements and platform limits.
 
 ## Package Layout
 
-The root, `engine`, `element`, `base`, `examples/workbench_app` and `examples/gallery_app` target `wasm`, `wasm-gc`, `js` and `native`.
+The root, `cmd/main`, `engine`, `element`, `base`, `examples/workbench_app`, `examples/gallery_app` and `examples/logviewer_app` target `wasm`, `wasm-gc`, `js` and `native`.
 
 | Directory | Responsibility |
 |---|---|
@@ -198,8 +222,9 @@ The root, `engine`, `element`, `base`, `examples/workbench_app` and `examples/ga
 | [element](element/) | Declarative elements, application runtime, host commands, accessibility snapshots, inspection and script replay |
 | [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, dialogs, tooltips, toasts, text inputs, menus, command palette, lists, inspector and themes |
 | [examples/gallery_app](examples/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
+| [examples/logviewer_app](examples/logviewer_app/) | Virtual log list with search, batch append and acknowledged copy commands |
 | [examples/workbench_app](examples/workbench_app/) | Shared state, messages, view and update logic |
-| [templates/counter](templates/counter/) | A standalone application with shared logic and macOS, Windows and Web entries |
+| [templates](templates/) | Shared macOS, Windows and Web entry templates plus Gallery and Logviewer overrides |
 | [platform/common](platform/common/) | Wire format and shared host ABI headers |
 | [platform/apple/native](platform/apple/native/) | Shared Metal renderer, CoreText, glyph atlases and GPU submission control |
 | [platform/macos](platform/macos/), [platform/windows](platform/windows/), [platform/web](platform/web/) | Window, input, text, graphics and accessibility integrations |
@@ -211,12 +236,12 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-Local Phase 5.1B4 debug and release runs each passed 304 tests on Wasm, Wasm-GC and JS. Native passed 287. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+Local Phase 5.2 debug and release runs each passed 329 tests on Wasm, Wasm-GC and JS. Native passed 312. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
-moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app
-moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app
-moon test --target all --release -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app
+moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app examples/logviewer_app
+moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app
+moon test --target all --release -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app
 python3 scripts/check_core_semantic_purity.py
 python3 scripts/check_wire_abi_parity.py
 python3 scripts/test_nativebit.py -v
@@ -248,7 +273,7 @@ python3 bench/run_bench.py --mode ci --skip-native
 ```sh
 ./scripts/build_macos_host.sh --run-tests
 python3 scripts/check_apple_shared_purity.py --build-iossim
-python3 -m unittest -v bench/test_run_bench.py
+python3 -m unittest -v bench.test_mac_logviewer bench.test_run_bench
 MTL_DEBUG_LAYER=1 moon test --target native -p z23cc/nativebit/examples/demo -p z23cc/nativebit/examples/workbench
 moon build --target native --release --strip examples/workbench
 python3 bench/run_bench.py --mode ci --skip-wasm
@@ -275,7 +300,7 @@ python3 scripts/build_web_workbench.py
 npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
 PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
 python3 scripts/build_web_workbench.py --cross-browser
-NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery NativeBitTests.test_web_nbax -v
+NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer NativeBitTests.test_web_nbax -v
 ```
 
 For the [fixed scroll benchmark](docs/phase4-spec.md#canvas2d-固定滚动基准), run `python3 scripts/build_web_workbench.py --bench` with hardware-accelerated Chromium in the foreground. For the separate [batch and font probe](docs/probes/p40c-web-probe-report.md), run `python3 scripts/run_web_probe.py`.
@@ -285,6 +310,7 @@ For the [fixed scroll benchmark](docs/phase4-spec.md#canvas2d-固定滚动基准
 On macOS with Xcode and an iOS Simulator runtime, run the [UIKit probe](docs/probes/p40c-ios-probe-report.md). The command fails if Simulator is unavailable. For a build-only check, replace both flags with `--build-only`.
 
 ```sh
+python3 scripts/test_check_ios_admission.py
 python3 scripts/build_ios_probe.py --run-sim --require-sim
 ```
 
@@ -295,9 +321,17 @@ export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
 python3 scripts/build_android_spike.py --build-only
 python3 scripts/build_android_text_spike.py --build-only
 python3 scripts/test_android_lifecycle.py
+python3 scripts/test_build_android_text_spike.py
 ```
 
-On a dedicated, unlocked emulator or test device without the debug probe installed, run `python3 scripts/build_android_spike.py --run-emu --lifecycle 10`. Add `--serial` with the adb serial if multiple devices are connected.
+On a dedicated, unlocked emulator or test device without the debug probes installed, run the two APKs separately. Add `--serial` with the adb serial if multiple devices are connected.
+
+```sh
+python3 scripts/build_android_spike.py --run-emu --lifecycle 100
+python3 scripts/build_android_text_spike.py --run-emu
+```
+
+For hardware validation, follow the [10-cycle Adreno and Mali procedure](docs/probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) with `--require-physical-gpu` and the [signed iOS device procedure](docs/probes/p40c-ios-probe-report.md#74-真机复测入口) on a 120 Hz device.
 
 ## Documentation
 

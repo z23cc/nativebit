@@ -138,7 +138,51 @@ IOS_PROBE_SIM_UI launch="dev.nativebit.iosprobe: 8543" running_after_8s=1 screen
 
 - **真实 `METAL_DEVICE=nil` 路径**：在 `macos-latest` 上模拟器 GPU 可用（`Apple_iOS_simulator_GPU`），未自然触发 `nil` 分支；该分支通过 `NB_IOS_PROBE_FORCE_NO_METAL=1` 在本机与 `macos-latest` 的 Mac Catalyst 冒烟中实跑通过（见 §4），真正 device 为 `nil` 时的 `NbAppContext`/`nb_host_app_caps` 行为经代码核对确认。
 - 正式宿主仍需接入按需 `CADisplayLink` 调度，在真机验证前后台切换与呈现。
-- **真机（准入证据 3）**：没有签名身份和描述文件，device `.app` 只做了 ad-hoc 签名，不可安装。`IME / Hz` 页面只采集系统 `UITextView` 滚动期间的组字与刷新回调。仍需真机确认候选窗和最终选词，后续自绘输入也须独立验证。
+- **真机（准入证据 3）**：没有签名身份和描述文件，device `.app` 只做了 ad-hoc 签名，不可安装。`IME / Hz` 页面只采集系统 `UITextView` 滚动期间的组字与刷新回调，门禁见 [§7](#7-phase-5-8-签名真机准入门禁)。仍需真机确认候选窗和最终选词，后续自绘输入也须独立验证。
 - **分配器偏差**：iOS 用系统 malloc（`MOONBIT_ALLOCATOR_SYSTEM`），没有用 mimalloc，且 Simulator 跑在虚拟化环境中（`moonbit_ms=1623.99` 含软件/虚拟化开销），性能与 macOS 不可直接比较。若 P4.4 要用 mimalloc，需要上游提供源码或 iOS 对象。
 - **代码复用**：`examples/ios_probe/ports.mbt` 中的 shaper / icon port 与 `platform/macos/host.mbt` 同构，有重复。P4.4 应把它们抽成 Apple 共享 MoonBit 包，而不是继续复制。
 - `platform/apple/native/` **未改动**，零 AppKit 门禁仍为绿。
+
+## 7. Phase 5 §8 签名真机准入门禁
+
+**状态：门禁未通过，尚无设备证据。** 下列工具链已在本机实测，真机采样待有签名身份和 120 Hz 设备后执行。
+
+### 7.1 设备端记录
+
+`IME / Hz` 页面（`nb_ios_probe_app.m`）只记录原始数据，判定统一由离线脚本完成。一次拖动到减速结束为一次运行，每次运行向 `Documents/ios_admission/<session>.jsonl` 追加一行，并在 stdout 输出 `IOS_ADMISSION_RUN <json>`。记录器为 [`nb_ios_admission.m`](../../platform/ios_probe/nb_ios_admission.m)，仅依赖 Foundation。
+
+| 字段 | 内容 |
+|---|---|
+| `ticks.timestamp` / `ticks.target` | 每次 `CADisplayLink` 回调的原始 `timestamp` 与 `targetTimestamp`，请求 60–120 Hz、首选 120 Hz |
+| `composition` | 运行开始与结束时是否有 marked text，`checks` 与 `present` 计数，首次丢失的来源 |
+| `observers` | 各来源的组字检查次数：tick、scroll、text、selection、keyboard、end |
+| `scroll.max_displacement_pt` | 相对拖动起点的最大位移 |
+| `start` / `end.conditions` | `maximumFramesPerSecond`、低电量模式、热状态 |
+| `device` / `build` | `utsname.machine`、系统版本、`TARGET_OS_SIMULATOR`、iOS app on Mac、构建提交号、`env.c` 补丁后哈希 |
+| `status` / `end_reason` | `completed`（`decelerated`、`drag_end`）或 `aborted`（`new_drag`、`resign_active`、`dismissed`）。中断的运行同样导出 |
+
+构建脚本把 `NBBuildCommit` 和 `NBEnvCPatchedSHA256` 写入 `Info.plist`。`UIFileSharingEnabled` 允许从 Finder 或 `devicectl` 取出日志。
+
+### 7.2 离线判定（`scripts/check_ios_admission.py`）
+
+单次运行通过的条件：状态为 completed，位移大于零，开始、结束与每次观察者检查时组字都存在，由原始时间戳重算出至少 60 个间隔，其中 ≤1/110 秒的占比至少 80%，开始与结束时屏幕上限都不低于 120 Hz。任一间隔 ≤0 时该运行判为失败。
+
+门禁通过的条件：同一会话、物理 iPhone 或 iPad、记录完整，且连续三次运行通过。中断或失败的运行使连续计数归零。`run_index` 须从 1 起连续，时间窗不重叠，各运行的设备与构建记录一致。低电量模式与热状态为必填项，只记录不判定。回调率不代表呈现率。
+
+```
+python3 scripts/check_ios_admission.py <session>.jsonl --json-out verdict.json
+# 输出 IOS_ADMISSION_PASS ...（退出码 0）或 IOS_ADMISSION_FAIL ...（退出码 1）
+```
+
+### 7.3 本机验证（2026-12-12，Xcode 27.2）
+
+- `python3 scripts/build_ios_probe.py` 构建通过，`env.c` 锁校验通过。设备与模拟器各 12/12 对象平台正确，新增成员 `probe-nb_ios_admission.o`。剥离后可执行文件分别为 926,640 B 和 917,528 B，比 §6 增加约 34 KB。其中记录器目标文件为 30,392 B（链接前），生成 C 目标文件比 §3 增加 18,760 B，来自上游代码。
+- Mac Catalyst 冒烟用同一记录器写出两组合成会话并交给判定脚本：120 Hz 三次运行全部通过，但 `machine=synthetic` 使门禁失败；60 Hz 三次运行因屏幕上限和快速间隔占比全部失败。输出 `IOS_ADMISSION_EXPORT_OK`。
+- 本次未签名、未安装真机，也未运行模拟器。
+
+### 7.4 真机复测入口
+
+1. 用开发签名身份构建并安装 device `.app`，设备须为 120 Hz 机型，关闭低电量模式。
+2. 打开 `IME / Hz`，输入拼音并保持候选窗，在编辑区滑动，等滚动完全停止后再滑下一次，直到连续三次通过。
+3. 取出日志：`xcrun devicectl device copy from --device <udid> --domain-type appDataContainer --domain-identifier dev.nativebit.iosprobe --source Documents/ios_admission --destination <dir>`，或使用 Finder 的文件共享。
+4. 运行 §7.2 的命令，把 `verdict.json`、原始 JSONL、机型、系统版本与构建提交号一并归档。失败时保留日志，并记录缺失项和复测入口。

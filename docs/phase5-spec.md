@@ -1,6 +1,8 @@
 # NativeBit Phase 5 实施规范
 
-**实施稿 R2 · 2026-12-12 · 基线 `bb7c656`**。目标是让外部开发者用同一份 MoonBit 应用逻辑构建、运行并验证自己的窗口。版本号 `0.2.0` 是开发者预览目标。本文中未在实测记录列出的 API、命令和阈值均为拟议合同。发布、签名、上传和修改默认分支另行执行。
+**实施稿 R3 · 2026-12-13 · 初始基线 `bb7c656`**。目标是让外部开发者用同一份 MoonBit 应用逻辑构建、运行并验证自己的窗口。版本号 `0.2.0` 是开发者预览目标。本文中未在实测记录列出的 API、命令和阈值均为拟议合同。发布、签名、上传和修改默认分支另行执行。
+
+当前源码包版本为 `0.1.0`。[5.2 外部日志查看器](#52-外部日志查看器验收)已在 macOS 和 Web 运行。[5.3 性能与资源](#53-资源与性能验收)分别记录应用、工作台和引擎的测量口径。Windows 交互桌面与 120 Hz 采样仍缺测。[5.4 移动端](#54-移动端准入决定)保留探针，等待实体设备证据。
 
 ## 1. 范围和交付顺序
 
@@ -48,7 +50,7 @@ web/        绑定同一 counter_app 与初值，由浏览器驱动初始化、�
 **可选命令接口的边界**。5.0B 保留最小的 `run`。5.2 增加独立的 `run_with_commands`，共用同一个单窗驱动。纯应用按操作顺序积累带单调编号的命令，投影只读出队列，不保存 Runtime 或系统句柄。驱动在输入批次后按序消费，结果以消息回送，应用收到确认再删除。重试绘制不能重放已消费命令。同一批内两次复制不得合并。
 
 - 复制把原文交给剪贴板端口并显式回送成功、拒绝或不可用。滚动命令携带列表键与目标偏移，等待目标布局可用后请求滚动，目标消失时报告失败。
-- 追加数据由驱动持有 `StreamGate`，切换查询和关闭时取消旧代。观测端只读取帧统计与资源计数，不在绘制中回调更新应用。无头驱动使用同样的顺序、确认和取消语义。5.2 在接口落地前不得以工作台私有循环替代外部应用验收。
+- 追加数据由驱动持有 `StreamGate`，切换查询和关闭时取消旧代。观测端只读取帧统计与资源计数，不在绘制中回调更新应用。无头驱动使用同样的顺序、确认和取消语义。5.2 在独立生成的应用上验收这条路径。
 
 ### 2.2 初始化、单帧与退出
 
@@ -88,14 +90,14 @@ AX 同步请求捕获而常规 step 无绘制需求时，显式协调一次 `fra
 
 ### 3.2 交付合同
 
-**目录约定**。S 为 SDK 源码或解包后的只读目录。P 为外部项目，包含独立 `moon.mod`、纯 `app/` 和平台入口。W 是每次在 P 的 `_build/` 下创建的唯一临时目录。应用进程结束后只清理本次创建的 W。入口模板的模块与包清单使用非生效后缀，避免改变 SDK 的包发现。Gallery 的应用源码是 SDK 内参与编译的纯包，生成项目时按原样复制到 `app/`。5.0B 起由项目根下的 `nativebit.json` 标识启动格式 1。旧探针模板与新模板的 SDK 版本相同，不能据此判断入口支持开窗。缺少格式标记时 `run` 在构建前提示新建项目并迁移 `app/`，保留新入口。
+**目录约定**。S 为 SDK 源码或解包后的只读目录。P 为外部项目，包含独立 `moon.mod`、纯 `app/` 和平台入口。W 是每次在 P 的 `_build/` 下创建的唯一临时目录。应用进程结束后只清理本次创建的 W。入口模板的模块与包清单使用非生效后缀，避免改变 SDK 的包发现。Gallery 和日志查看器的应用源码均为 SDK 内参与编译的纯包，生成项目时按原样复制到 `app/`。5.0B 起由项目根下的 `nativebit.json` 标识启动格式 1。旧探针模板与新模板的 SDK 版本相同，不能据此判断入口支持开窗。缺少格式标记时 `run` 在构建前提示新建项目并迁移 `app/`，保留新入口。
 
-1. `python3 scripts/nativebit.py new <目标目录>` 仅创建不存在的目标。默认模板为 `counter`，可用 `--template gallery` 创建组件示例。保留已有项目和符号链接，失败不回收其他目录。模板不含开发机路径、签名材料、构建产物或 `moon.work`。模板的导入版本与 S 的模块名和版本必须一致。
+1. `python3 scripts/nativebit.py new <目标目录>` 仅创建不存在的目标。默认模板为 `counter`，也可用 `--template gallery` 创建组件示例，或用 `--template logviewer` 创建日志查看器。保留已有项目和符号链接，失败不回收其他目录。模板不含开发机路径、签名材料、构建产物或 `moon.work`。模板的导入版本与 S 的模块名和版本必须一致。
 2. 工具在 W 先写入 `members = []` 的 `moon.work`，再从 W 执行 `moon work use "$P" "$S"`。路径按参数数组传递。禁止在 S 或 P 根生成、更新工作区。检查传入 `--no-mbti`，避免覆盖项目已有的接口文件。禁止对消费者整个工作区运行无路径的 `moon info` 或 `moon fmt`。
 3. 5.0A 的 `python3 scripts/nativebit.py check <项目目录>` 从 W 显式选包运行 `moon check --frozen --no-mbti --deny-warn --target all "$P/app"` 和 `moon test --frozen --target all "$P/app"`，至少验证一次真实动作分发。三系统 CI 物化模板并检查纯度，拒绝零测试、工作台和平台包依赖。
 4. macOS 从 A 起复用 [ARC 构建脚本](../scripts/build_macos_host.sh) 的源码清单，输出到 W 下的 `_build/macos/`。Windows 从 C 起仅复用 [MSVC 库构建](../scripts/build_windows_host.py)，不启动工作台。叶子包独占 `cc-link-flags`。首次接入始终重建，后续评估缓存前须覆盖编译器、架构、SDK、参数、源码和头文件。
 5. 从 W 执行 `moon build --frozen --deny-warn --output-json --target native "$P/macos"`。Windows 用 x64 MSVC 编译，指定 `"$P/windows"`。Web 用 `--target wasm-gc --release --strip "$P/web"`。仅在退出成功后取唯一匹配包名和后端的 artifact，确认路径在 W 内且文件存在。原生应用在 P 启动并传播进程退出码。缺库、错误版本、错误产物、构建失败均在启动前失败，报出具体阶段。
-6. A 的 `python3 scripts/nativebit.py probe <项目目录>` 验证 ARC 和六项版本握手，B 的 `python3 scripts/nativebit.py run <项目目录>` 选择本机宿主并打开窗口。C 扩展 Windows 和显式 Web。未知系统须明确拒绝，不能把类型检查标为原生运行成功。
+6. `python3 scripts/nativebit.py probe <项目目录>` 仅适用于 Counter，检查六项版本握手及 macOS 的 ARC 配置，B 的 `python3 scripts/nativebit.py run <项目目录>` 选择本机宿主并打开窗口。C 扩展 Windows 和显式 Web。未知系统须明确拒绝，不能把类型检查标为原生运行成功。
 
 - Web 复用 [Web ABI](../platform/web/WEB_ABI.md) 的传输、文字、输入和 AX 约定，抽离与应用无关的队列与帧驱动。保留工作台专属调试计数器在示例内。使用独立发布目录，仅复制实际用到的 Wasm、JS、HTML 与静态资源，回环地址服务。宿主、输入和 ARIA 镜像提供幂等的 `dispose()`，取消 rAF、Observer、DPR 和字体监听，释放镜像和调试挂载。脚本在同页挂载、发起异步粘贴、失焦、销毁两次并重建，再完成旧请求，验证新会话无旧输入且点按只触发一次。
 - 5.0D 构建清单记录 SDK 版本、目标、资源相对路径和摘要，纳入许可证。逐一核对模板依赖、解包的 moon.mod 和清单版本。以打包内容在第二个干净目录断网复建。模板不得包含开发机绝对路径、签名材料或构建产物。实际可行前不对用户承诺 `moon add` 后直接 `moon run`。不自动运行下载脚本或执行发布。
@@ -103,7 +105,7 @@ AX 同步请求捕获而常规 step 无绘制需求时，显式协调一次 `fra
 
 ### 3.3 外部消费验收
 
-在 SDK 根目录下运行下列命令。目录名与模块名独立，初始模块名固定为 `outside/counter`。脚手架使用 SDK 当前的精确版本，示例只依赖本地 SDK 和已安装的工具链。
+在 SDK 根目录下运行下列命令。目录名与模块名独立，三个模板的初始模块名分别为 `outside/counter`、`outside/gallery`、`outside/logviewer`。脚手架使用 SDK 当前的精确版本，示例只依赖本地 SDK 和已安装的工具链。
 
 ```bash
 python3 scripts/nativebit.py new "../Counter 示例"
@@ -226,6 +228,21 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 2. 切换主题、窗口缩放、列表滚动期间保持当前选择。空结果给出明确提示。追加数据沿用 `StreamGate` 限流，旧查询结果不得覆盖新查询。
 3. 用相同输入在无头与宿主检查选择行 ID、命中数和复制文本。记录布局次数、提交次数、常驻节点和内存。外部模块不得导入 `examples/workbench_app`，不得为应用添加私有引擎分支。
 
+在 SDK 根目录执行以下命令，生成项目的 `app/` 包含[应用](../examples/logviewer_app/logviewer.mbt)和[回放](../examples/logviewer_app/logviewer_wbtest.mbt)。macOS、Windows 和 Web 入口共用这份应用逻辑，各会话独立持有状态。
+
+```sh
+python3 scripts/nativebit.py new "../Log viewer" --template logviewer
+python3 scripts/nativebit.py check "../Log viewer"
+python3 scripts/nativebit.py run "../Log viewer"
+python3 scripts/nativebit.py run "../Log viewer" --target web
+```
+
+**最小复现**。输入“超时”，完成组字后按 Enter，初始样本应有 1,000 个命中，定位到第 100 行。按 Next 后选择第 200 行，Clear 恢复完整列表并保留选择。搜索 `#37` 加一个空格，按 Copy line，确认复制的原文以 `end-of-record` 结尾。按 Append 100 验证新增数据。浏览器自动回放使用受控的剪贴板替身，真实授权需另测。
+
+**入口接线**。桌面调用 `run_with_commands` 并传入 `@app.commands()`。Web 使用 `driver.runtime_with_commands`，由[生成的导出函数](../templates/logviewer/web/commands.mbt.in)把命令编号、结果和会话代次交回驱动。Counter 和 Gallery 沿用原入口。
+
+[命令驱动](../element/command.mbt)按编号消费批次内的命令。桌面以系统剪贴板实际写入为成功条件。Web 将复制结果和初始化代次一起回传，旧会话的回执不能确认新请求。滚动等待布局，目标键必须唯一且对应滚动容器。查询切换后丢弃旧代追加，清除查询时按源行号恢复。示例的每次追加从确定性样本生成 100 行，只把批次标记送入流。文件选择、磁盘读取和编码处理未接入。
+
 ## 7. 性能、预算与停止条件
 
 | 项目 | 基准和门槛 |
@@ -245,9 +262,9 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 
 ## 8. 移动端独立准入
 
-**iOS** 先完成[签名设备探针](probes/p40c-ios-probe-report.md#6-直接渲染探针与未验证项)。系统 UITextView 的滚动组字和 120 Hz 回调只作基线。拟定首轮门槛为 120 Hz 设备连续三次滚动，每次位移大于零、组字全程 observed、至少 60 个有效间隔且 ≤1/110 秒占比达 80%。记录屏幕上限、低电量模式和热状态，回调率不代表呈现率。升级工具链必须复核 [env.c 补丁锁](../platform/ios_probe/env_c_patch.json) 和模拟器回归。提取 Apple 共享端口后实现自绘 UIView、UITextInput、CADisplayLink、安全区与键盘遮挡，复用 Apple GPU 后台闸门。背景切换 100 轮无违规提交，验证内存压力、VoiceOver、触摸取消与滚动期间候选窗。Simulator 与设备结果分开记录。
+**iOS** 先完成[签名设备探针](probes/p40c-ios-probe-report.md#74-真机复测入口)。系统 UITextView 的滚动组字和 120 Hz 回调只作基线。[离线判定](../scripts/check_ios_admission.py)要求 120 Hz 设备在同一会话中连续三次滚动，每次位移大于零、全程保留组字、至少 60 个有效间隔且 ≤1/110 秒占比达 80%。记录屏幕上限、低电量模式和热状态，回调率不代表呈现率。升级工具链必须复核 [env.c 补丁锁](../platform/ios_probe/env_c_patch.json) 和模拟器回归。提取 Apple 共享端口后实现自绘 UIView、UITextInput、CADisplayLink、安全区与键盘遮挡，复用 Apple GPU 后台闸门。背景切换 100 轮无违规提交，验证内存压力、VoiceOver、触摸取消与滚动期间候选窗。Simulator 与设备结果分开记录。
 
-**Android** 集成基线为 API 28，独立文本探针的 API 26 不下调该基线。现有窗口探针没有 GPU 计时。先补时间戳查询或外部 GPU 跟踪，关联设备、代次、帧号和耗时，记录 currentTransform、缩放与 SUBOPTIMAL 次数。正式宿主必须处理预旋转和设备密度，明确不满足传输目标能力时的失败路径。再按[窗口验证](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)在 Adreno 和 Mali 各跑 10 轮，验证旋转、退后台、重建、旧代丢弃、PixelCopy 及 GPU 计时。先在同一行验证可着色 R8 和 COLRv1 彩色字形分段，再把[系统文本](probes/p45-android-text-route-report.md)的 StaticLayout、批量 JNI 与 R8/BGRA8 图集接入 DrawShape。覆盖混排、墨迹越界、命中、软键盘 InputConnection、TalkBack 和 Surface 丢失。当前仅有软件 Vulkan 和独立文本 APK，正式宿主需要非阻塞帧调度。
+**Android** 集成基线为 API 28，独立文本探针的 API 26 不下调该基线。窗口探针已用时间戳查询关联设备、代次、帧号和耗时，记录 currentTransform、缩放与 SUBOPTIMAL 次数。正式宿主必须处理预旋转和设备密度，明确不满足传输目标能力时的失败路径。再按[窗口验证](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)在 Adreno 和 Mali 各跑 10 轮，验证旋转、退后台、重建、旧代丢弃、PixelCopy 及 GPU 计时。先在同一行验证可着色 R8 和 COLRv1 彩色字形分段，再把[系统文本](probes/p45-android-text-route-report.md)的 StaticLayout、批量 JNI 与 R8/BGRA8 图集接入 DrawShape。覆盖混排、墨迹越界、命中、软键盘 InputConnection、TalkBack 和 Surface 丢失。当前仅有软件 Vulkan 和独立文本 APK，正式宿主需要非阻塞帧调度。
 
 任一设备证据缺失时记录机型、缺失项与复测入口，保留探针，禁止以构建成功代替体验验收。
 
@@ -416,4 +433,57 @@ Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，
 | Gallery | 1,537,672 B | 521,659 B | 190,108 B |
 | 工作台 | 2,906,304 B | 555,964 B | 197,902 B |
 
-外部项目沿用 5.1A 的九文件口径。工作台 13 条桌面脚本和 Web 回归均通过。预览器 96,978 B、484 个定义函数、零导入，定义函数已达上限。Windows 两个模板通过 MoonBit 检查，[UIA 桥测试](../platform/windows/native/tests/test_win_shell_tsf_uia.cpp)通过 Zig x64 交叉编译和链接。5.1B4 仍需在 Windows 上编译并执行 MSVC 测试，人工核对 VoiceOver、Narrator、浏览器读屏和真实中文输入法。
+外部项目沿用 5.1A 的九文件口径。工作台 13 条桌面脚本和 Web 回归均通过。预览器 96,978 B、484 个定义函数、零导入，定义函数已达上限。Windows 两个模板通过 MoonBit 检查，[UIA 桥测试](../platform/windows/native/tests/test_win_shell_tsf_uia.cpp)通过 Zig x64 交叉编译和链接。5.1B4 修正 Windows 未知协议版本用例后，[97ba1b4 的七项 CI](https://github.com/z23cc/nativebit/actions/runs/49078844625) 全部通过。VoiceOver、Narrator、浏览器读屏和真实中文输入法仍需人工核对。
+
+### 5.2 外部日志查看器验收
+
+本轮本地验收基于 `97ba1b4`，使用 moon 0.1.20261207 和 moonc v1.0.0-rc2+ca74ebe6d。第 6 节给出了生成与运行命令。
+
+- 八个共享包的 Debug 和 Release 各通过 Wasm、Wasm-GC、JS 329 项，native 312 项。native 运行器仍不支持原有 17 个 panic 用例。[命令测试](../element/p52_command_test.mbt)覆盖重试、取消、乱序回执及复制回调内销毁运行时。[应用回放](../examples/logviewer_app/logviewer_wbtest.mbt)还检查同批 End、PageUp 后选中行仍可见。
+- 独立 macOS 项目通过 23 个 Metal 提交与 NBAX v1 检查点。1060×720 与 640×540 下验证组字、搜索、定位、复制、缩放、追加、空结果、清除后恢复和退出。输入走 NSTextInputClient 回调，复制接入进程内替身。
+- Chromium 和 WebKit 在 1060×720、390×600 都通过[独立工程回放](../bench/web/verify_logviewer.mjs)。搜索“超时”命中 1,000 行，前两项为 100、200。第 37 行复制完整原文。剪贴板替身分别延迟返回成功和拒绝，同一 Wasm 重建会话后，上次成功回执不会覆盖新请求的拒绝。Counter、Gallery 无 `command_copy` 导入，Logviewer 有 1 个。
+- [CLI 测试](../scripts/test_nativebit.py)通过 16 项，跳过 Windows WARP 1 项。源码包、校验、只读解包和离线复建通过 4 项。三个 Windows 入口完成类型检查，渲染与输入两套测试经 Zig 交叉编译链接为 x64 PE。本机未跑 MSVC 和 Windows 桌面，MSVC 和 WARP 结果见[对应提交的 check 工作流](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain)。真实剪贴板授权、中文输入法候选窗与读屏仍需实测。
+
+| Release strip 产物 | macOS | Web 原始 | Web gzip |
+|---|---:|---:|---:|
+| Counter | 1,438,456 B | 484,551 B | 174,361 B |
+| Gallery | 1,556,984 B | 527,228 B | 191,783 B |
+| Logviewer | 1,498,920 B | 509,511 B | 184,546 B |
+| 工作台 | 2,891,792 B | 560,340 B | 199,479 B |
+
+外部项目按九个生产文件计 Web 大小。Counter 相对 5.1B4 三项增幅均低于 2%。预览器 97,005 B、484 个定义函数、零导入。13 个桌面脚本、Web 工作台及三组 macOS 宿主测试（82、27、36）通过。
+
+### 5.3 资源与性能验收
+
+本机为 Apple M5 Max，128 GiB，macOS 27.0.1，接交流电，60 Hz。120 Hz 缺测。下列结果用于本机复现，墙钟耗时不作为共享 CI 的门槛。
+
+**外部 Logviewer** 使用 [macOS 采样器](../bench/mac_logviewer.py)生成临时项目，沿用 CLI 的 native Debug 构建。滚动由原生滚轮事件驱动，进程内遥测只读计数，不开启 Inspector。
+
+```sh
+python3 -B bench/mac_logviewer.py --sdk . --modes scroll --minutes 30 --interval-s 60 --out scroll.json
+python3 -B bench/mac_logviewer.py --recompute scroll.json --out checked.json
+python3 -B bench/mac_logviewer.py --sdk . --modes idle,scroll,windows --minutes 0.5 --interval-s 2 --windows 100 --out cycles.json
+```
+
+- 30 分钟滚动用本轮中间构建，期间还运行了其他验证。第 30 分钟累计接收 98,111 个滚轮事件，接受 98,065 帧。前 5 分钟预热，后 25 次采样均为 203 个存活节点、113 项文本形状、118 项字形缓存、单色与彩色图集各 1 页，淘汰为零。RSS 88.02–104.25 MiB，phys_footprint 229.28–229.58 MiB。每分钟都有滚动和提交进展。
+- 旧采样器每分钟读取最近一条记录，末次读到第 29 分钟的 1 个在途提交，判为增长。按原始 30 条应用记录与相应分钟的进程读数复算，在途数为 0–1，第 26、30 分钟和停止时均为 0。新采样器按应用记录取进程读数，检查区间完整、滚动进度及末段在途数是否持续不回落。旧构建退出时不具备跨上下文的在途计数，另用下列复测验证。
+- 后续构建分别静置和滚动 30 秒，每 2 秒取样。空闲首末采样接受帧数均为 3，存活节点 163。滚动首末采样由 191 帧增至 3,075 帧。单进程 100 次开关窗，每次退出时 app、窗口上下文、渲染域、NSWindow 和在途提交均为零。退出时弱表中仍有 0–1 个视图，最后一次为 1。下次启动最多 2 个，每次停止时只有当前视图，未见跨轮累积。
+- [Web 基准](../bench/web/README.md)使用生成项目的 Release Wasm-GC 和 `--cycles 100`。1060×720、DPR 1，Chromium 151 与 WebKit 26.5 的首次 Accepted 分别为 72.8、57.0 ms。静置 10 秒均无 rAF 或提交增量。滚动预热 30 次、采样 120 次，宿主 JS p95 分别为 2.4、5.0 ms，帧间隔 p95 分别为 17.4、19.0 ms。两端滚动后均为 203 个节点、21 次布局、151 次 Accepted。Chromium 当时可读 JS 堆为 3,041,099 B，WebKit 缺测。各 100 次同画布重挂后，追踪的监听、观察器、文本形状、图标、节点和待执行帧均为零。未测 GPU 或 Wasm 堆回收。
+
+**引擎与工作台** 另行计量。同机交替执行五轮 `moon bench --target native --release engine/frame_bench_test.mbt`。相对 `97ba1b4`，128 行同键、平移一行、编码的各轮均值中位数从 15.95、18.45、6.91 µs 变为 15.55、18.35、7.01 µs。均未触发 10% 复核线，保留整帧编码。
+
+[工作台基准](../bench/run_bench.py)用 `--mode live --w0-runs 5 --idle-ms 10000`。同轮也有长时滚动任务，不能据此推算独占设备的性能比。NativeBit W0 进程启动到首次呈现 p50 为 262.651 ms，Electron 35 首次绘制 p50 为 388.691 ms。W1 的 NativeBit tick 和提交增量均为零，进程树空闲 CPU 0.0689%、RSS 110.61 MiB、phys_footprint 358.50 MiB。Electron 相应为 0.1903%、446.31 MiB、478.82 MiB。
+
+| 工作台负载 | CPU p95 | GPU p95 | RSS | phys_footprint |
+|---|---:|---:|---:|---:|
+| NativeBit W2 | 4.066 ms | 0.957 ms | 53.03 MiB | 356.70 MiB |
+| NativeBit W5 | 2.706 ms | 1.213 ms | 53.55 MiB | 418.27 MiB |
+
+[Windows W1](windows-acceptance.md)增加成对的空闲 CPU 与 Working Set 采样。要求同一视口、相同缩放和硬件合成，拒绝 WARP。本机验证了脚本与交叉链接。Windows 设备数据及 GPU 指标缺测。
+
+### 5.4 移动端准入决定
+
+- [iOS](probes/p40c-ios-probe-report.md#74-真机复测入口)已验证两种构建切片及原始 JSONL 的离线判定。Catalyst 合成数据验证了采样阈值和设备拒绝。无签名的 120 Hz 设备记录，本轮未启动 iOS 模拟器。
+- [Android 窗口](probes/p45-android-vulkan-spike-report.md#前台绘制与后台销毁)保留单次 64 × 64 PixelCopy 和首个失败代次。两次全透明样本出现在暂停后，探针改在 `onPause` 结束当前绘制，仍以 `surfaceDestroyed` 确认后台销毁。Android 14、16 的 arm64 模拟器各通过 100 轮旋转和后台恢复，每端 301 个可见检查点、100 次实际销毁。在每端 300 个暂停区间内均未上报画面。
+- [同行文本探针](probes/p45-android-text-route-report.md)在两端通过混排、分段、命中和墨迹检查。按实际字形 ID 核对，每端有 3 个 COLRv1 根绘制记录和 1 个来自 CBDT 字体的国旗字形。尚未接入生产 DrawShape。
+- 两端都保留探针。iOS 须补签名设备滚动组字记录，Android 须补实体 Adreno、Mali 生命周期与 GPU 计时，生产宿主仍未准入。

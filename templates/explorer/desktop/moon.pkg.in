@@ -1,0 +1,11 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "@@NB_MODULE@@/app",
+}
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "explorer_file.c" ],
+)

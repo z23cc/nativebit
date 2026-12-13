@@ -1,0 +1,155 @@
+// Read-only loader for files named with --open. Opens one regular file, reads at most
+// `limit` bytes and never writes. Status in out[0]: 0 read, 1 not found, 2 cannot open,
+// 3 not a regular file, 4 larger than limit, 5 read failed or changed while reading.
+
+#include <moonbit.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+static moonbit_bytes_t nb_explorer_result(int32_t *out, int32_t status,
+                                          const unsigned char *data, int64_t len) {
+  out[0] = status;
+  moonbit_bytes_t bytes = moonbit_make_bytes((int32_t)len, 0);
+  if (len > 0) {
+    memcpy(bytes, data, (size_t)len);
+  }
+  return bytes;
+}
+
+#ifdef _WIN32
+
+MOONBIT_FFI_EXPORT moonbit_bytes_t nb_explorer_read_file(moonbit_bytes_t path, int32_t limit,
+                                                         int32_t *out) {
+  int wide_len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, -1,
+                                     NULL, 0);
+  if (wide_len <= 0) {
+    return nb_explorer_result(out, 2, NULL, 0);
+  }
+  wchar_t *wide = (wchar_t *)malloc((size_t)wide_len * sizeof(wchar_t));
+  if (!wide) {
+    return nb_explorer_result(out, 5, NULL, 0);
+  }
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, -1, wide, wide_len);
+  HANDLE file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  free(wide);
+  if (file == INVALID_HANDLE_VALUE) {
+    DWORD err = GetLastError();
+    int32_t status = err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ? 1 : 2;
+    return nb_explorer_result(out, status, NULL, 0);
+  }
+  BY_HANDLE_FILE_INFORMATION info;
+  LARGE_INTEGER size;
+  if (GetFileType(file) != FILE_TYPE_DISK || !GetFileInformationByHandle(file, &info) ||
+      (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+    CloseHandle(file);
+    return nb_explorer_result(out, 3, NULL, 0);
+  }
+  if (!GetFileSizeEx(file, &size)) {
+    CloseHandle(file);
+    return nb_explorer_result(out, 5, NULL, 0);
+  }
+  if (size.QuadPart > (LONGLONG)limit) {
+    CloseHandle(file);
+    return nb_explorer_result(out, 4, NULL, 0);
+  }
+  // One byte past the reported size detects a file that grew after the size check.
+  int64_t cap = size.QuadPart + 1;
+  unsigned char *buf = (unsigned char *)malloc((size_t)cap);
+  if (!buf) {
+    CloseHandle(file);
+    return nb_explorer_result(out, 5, NULL, 0);
+  }
+  int64_t total = 0;
+  int32_t status = 0;
+  while (total < cap) {
+    DWORD got = 0;
+    if (!ReadFile(file, buf + total, (DWORD)(cap - total), &got, NULL)) {
+      status = 5;
+      break;
+    }
+    if (got == 0) {
+      break;
+    }
+    total += got;
+  }
+  CloseHandle(file);
+  if (status == 0 && total > size.QuadPart) {
+    status = total > limit ? 4 : 5;
+  } else if (status == 0 && total < size.QuadPart) {
+    // Truncated while reading, e.g. a rotating log: never hand over part of a file.
+    status = 5;
+  }
+  moonbit_bytes_t result = nb_explorer_result(out, status, buf, status == 0 ? total : 0);
+  free(buf);
+  return result;
+}
+
+#else
+
+MOONBIT_FFI_EXPORT moonbit_bytes_t nb_explorer_read_file(moonbit_bytes_t path, int32_t limit,
+                                                         int32_t *out) {
+  // O_NONBLOCK keeps a FIFO from blocking the open; it is rejected after fstat.
+  int fd = open((const char *)path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+  if (fd < 0) {
+    return nb_explorer_result(out, errno == ENOENT || errno == ENOTDIR ? 1 : 2, NULL, 0);
+  }
+  struct stat st;
+  if (fstat(fd, &st) != 0) {
+    close(fd);
+    return nb_explorer_result(out, 5, NULL, 0);
+  }
+  if (!S_ISREG(st.st_mode)) {
+    close(fd);
+    return nb_explorer_result(out, 3, NULL, 0);
+  }
+  if (st.st_size > (off_t)limit) {
+    close(fd);
+    return nb_explorer_result(out, 4, NULL, 0);
+  }
+  // One byte past the reported size detects a file that grew after the size check.
+  int64_t cap = (int64_t)st.st_size + 1;
+  unsigned char *buf = (unsigned char *)malloc((size_t)cap);
+  if (!buf) {
+    close(fd);
+    return nb_explorer_result(out, 5, NULL, 0);
+  }
+  int64_t total = 0;
+  int32_t status = 0;
+  while (total < cap) {
+    ssize_t got = read(fd, buf + total, (size_t)(cap - total));
+    if (got < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      status = 5;
+      break;
+    }
+    if (got == 0) {
+      break;
+    }
+    total += got;
+  }
+  close(fd);
+  if (status == 0 && total > (int64_t)st.st_size) {
+    status = total > limit ? 4 : 5;
+  } else if (status == 0 && total < (int64_t)st.st_size) {
+    // Truncated while reading, e.g. a rotating log: never hand over part of a file.
+    status = 5;
+  }
+  moonbit_bytes_t result = nb_explorer_result(out, status, buf, status == 0 ? total : 0);
+  free(buf);
+  return result;
+}
+
+#endif

@@ -1,0 +1,5 @@
+///|
+fn probe(_app : @element.App[@app.State, @app.Msg]) -> Unit {
+  println("NATIVEBIT_PROBE_UNSUPPORTED explorer: use check or run")
+  @env.exit(2)
+}

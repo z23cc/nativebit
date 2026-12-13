@@ -93,6 +93,27 @@ TEMPLATES = {
             "WINDOWS_PROBE_IMPORTS": "",
         },
     ),
+    "explorer": Starter(
+        app=SDK / "examples/explorer_app",
+        templates=SDK / "templates/explorer",
+        values={
+            "MODULE": "outside/explorer",
+            "APP": "explorer_app",
+            "STATE": "@app.State",
+            "INITIAL": "@desktop.start()",
+            "WEB_INITIAL": "@app.initial_state(width=vw, height=vh)",
+            "WEB_DRIVER": "\n  nbax_v4=true,\n" + WEB_VIEWPORT,
+            "WEB_FACTORY": "driver.runtime_with_commands",
+            "WEB_ELEMENT_IMPORT": "",
+            "RUN": "run_with_commands",
+            "COMMANDS": ", @app.commands()",
+            "DESKTOP_OPTIONS": ", nbax_v4=true",
+            "TITLE": "NativeBit Explorer",
+            "WIDTH": "1100",
+            "HEIGHT": "740",
+            "WINDOWS_PROBE_IMPORTS": "",
+        },
+    ),
 }
 PLACEHOLDER = re.compile(r"@@NB_([A-Z_]+)@@")
 
@@ -186,6 +207,12 @@ def check(work: Path, project: Path) -> None:
         cwd=work,
         check=True,
     )
+    if (project / "desktop/desktop_wbtest.mbt").is_file():
+        subprocess.run(
+            ["moon", "test", "--frozen", "--target", "native", project / "desktop"],
+            cwd=work,
+            check=True,
+        )
     result = subprocess.run(
         ["moon", "test", "--frozen", "--target", "all", app],
         cwd=work,
@@ -226,7 +253,9 @@ def artifact(output: str, package: str, backend: str, work: Path) -> Path:
     return path
 
 
-def build_app(work: Path, project: Path, module: str, target: str) -> Path:
+def build_app(
+    work: Path, project: Path, module: str, target: str, *, release: bool = False
+) -> Path:
     entry = project / target
     if not (entry / "moon.pkg").is_file():
         raise ValueError(
@@ -234,7 +263,7 @@ def build_app(work: Path, project: Path, module: str, target: str) -> Path:
         )
     env = os.environ.copy()
     backend = "native"
-    flags = []
+    flags = ["--release", "--strip"] if release or target == "web" else []
     if target == "macos":
         subprocess.run(
             ["bash", SDK / "scripts/build_macos_host.sh", "--build-root", work],
@@ -260,7 +289,6 @@ def build_app(work: Path, project: Path, module: str, target: str) -> Path:
         )
     else:
         backend = "wasm-gc"
-        flags = ["--release", "--strip"]
     build = subprocess.run(
         [
             "moon",
@@ -285,14 +313,27 @@ def build_app(work: Path, project: Path, module: str, target: str) -> Path:
     return artifact(build.stdout, f"{module}/{target}", backend, work)
 
 
-def serve_web(work: Path, project: Path, wasm: Path) -> None:
-    site = work / "site"
+def stage_web(site: Path, project: Path, wasm: Path) -> None:
+    web = project / "web"
+    files = web / "files.mjs"
+    needs_files = (web / "files.mbt").is_file() or "./files.mjs" in (
+        web / "app.mjs"
+    ).read_text(encoding="utf-8")
+    if needs_files and not files.is_file():
+        raise ValueError("missing web/files.mjs required by the Explorer entry point")
     (site / "js").mkdir(parents=True)
     for name in ("index.html", "app.mjs"):
-        shutil.copyfile(project / "web" / name, site / name)
+        shutil.copyfile(web / name, site / name)
+    if needs_files:
+        shutil.copyfile(files, site / files.name)
     for source in (SDK / "platform/web/js").glob("nb_*.mjs"):
         shutil.copyfile(source, site / "js" / source.name)
     shutil.copyfile(wasm, site / "web.wasm")
+
+
+def serve_web(work: Path, project: Path, wasm: Path) -> None:
+    site = work / "site"
+    stage_web(site, project, wasm)
     mimetypes.add_type("text/javascript", ".mjs")
     mimetypes.add_type("application/wasm", ".wasm")
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site))
@@ -311,7 +352,10 @@ def main() -> int:
     parser.add_argument("--target", choices=["web"], help="serve a Web build with run")
     parser.add_argument("--warp", action="store_true", help="probe an offscreen Windows counter")
     parser.add_argument("--template", choices=sorted(TEMPLATES), help="starter for new")
+    parser.add_argument("--open", type=Path, action="append", help="open a text file in desktop Explorer")
     args = parser.parse_args()
+    if args.open and (args.command != "run" or args.target or len(args.open) > 8):
+        parser.error("--open requires desktop run and accepts at most eight files")
     if args.target and args.command != "run":
         parser.error("--target web is only available with run")
     if args.template and args.command != "new":
@@ -337,6 +381,8 @@ def main() -> int:
             f"{args.command} requires macOS or Windows x64. For Web use run PROJECT --target web."
         )
     module = module_name(project / "moon.mod")
+    if args.open and not (project / "desktop/moon.pkg").is_file():
+        parser.error("--open requires the Explorer desktop entry point")
     build = project / "_build"
     if build.is_symlink():
         raise ValueError(f"expected a local build directory: {build}")
@@ -353,7 +399,9 @@ def main() -> int:
         if target == "web":
             serve_web(work, project, binary)
             return 0
-        command = [binary]
+        command = [str(binary)]
+        for path in args.open or ():
+            command.extend(("--open", str(path.absolute())))
         if args.command == "probe":
             command.append("--smoke" if args.warp else "--probe")
         return subprocess.run(command, cwd=project, check=False).returncode

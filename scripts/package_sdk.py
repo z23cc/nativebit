@@ -22,6 +22,10 @@ REQUIRED = {
     "moon.mod",
     "scripts/nativebit.py",
     "scripts/package_sdk.py",
+    "scripts/package_app.py",
+    "scripts/dev_nativebit.py",
+    "docs/package-app.md",
+    "docs/dev-restart.md",
     "scripts/build_macos_host.sh",
     "scripts/build_windows_host.py",
     "platform/common/nb_wire.h",
@@ -50,7 +54,7 @@ REQUIRED = {
     *(f"templates/counter/{leaf}/main.mbt.in" for leaf in ("macos", "windows", "web")),
     *(
         f"templates/{name}/{leaf}/probe.mbt.in"
-        for name in ("counter", "gallery", "logviewer")
+        for name in ("counter", "gallery", "logviewer", "explorer")
         for leaf in ("macos", "windows")
     ),
     "examples/gallery_app/moon.pkg",
@@ -60,6 +64,16 @@ REQUIRED = {
     "examples/logviewer_app/logviewer.mbt",
     "examples/logviewer_app/logviewer_wbtest.mbt",
     "templates/logviewer/web/commands.mbt.in",
+    "examples/explorer_app/moon.pkg",
+    "examples/explorer_app/explorer.mbt",
+    "examples/explorer_app/view.mbt",
+    "examples/explorer_app/explorer_wbtest.mbt",
+    "templates/explorer/macos/moon.pkg.in",
+    "templates/explorer/windows/moon.pkg.in",
+    *(f"templates/explorer/desktop/{name}.in"
+      for name in ("moon.pkg", "desktop.mbt", "desktop_wbtest.mbt", "explorer_file.c")),
+    *(f"templates/explorer/web/{name}.in"
+      for name in ("index.html", "app.mjs", "files.mjs", "files.mbt", "commands.mbt")),
 }
 
 

@@ -1,0 +1,53 @@
+///|
+/// Explorer messages arrive from browser callbacks between steps. Returns 1 once
+/// queued and 0 without a session. The caller wakes the frame loop.
+fn explorer_dispatch(msg : @app.Msg) -> Int32 {
+  driver.post_message(msg).to_int()
+}
+
+///|
+#export_name("nb_explorer_begin_import")
+pub fn nb_explorer_begin_import(ticket : Int32, count : Int32) -> Int32 {
+  explorer_dispatch(@app.begin_import(ticket, count))
+}
+
+///|
+#export_name("nb_explorer_import_file")
+pub fn nb_explorer_import_file(
+  ticket : Int32,
+  name : String,
+  content : String,
+) -> Int32 {
+  explorer_dispatch(@app.import_file(ticket, name, content))
+}
+
+///|
+#export_name("nb_explorer_import_error")
+pub fn nb_explorer_import_error(ticket : Int32, reason : String) -> Int32 {
+  explorer_dispatch(@app.import_error(ticket, reason))
+}
+
+///|
+/// 1 for the dark theme, 0 for light and -1 without a session.
+#export_name("nb_explorer_is_dark")
+pub fn nb_explorer_is_dark() -> Int32 {
+  match driver.runtime() {
+    Some(rt) => @app.is_dark(rt.state()).to_int()
+    None => -1
+  }
+}
+
+///|
+#export_name("nb_explorer_sidebar_width")
+pub fn nb_explorer_sidebar_width() -> Float {
+  match driver.runtime() {
+    Some(rt) => @app.sidebar_width(rt.state())
+    None => 0.0
+  }
+}
+
+///|
+#export_name("nb_explorer_preferences")
+pub fn nb_explorer_preferences(dark : Int32, width : Float) -> Int32 {
+  explorer_dispatch(@app.preferences(dark != 0, width))
+}

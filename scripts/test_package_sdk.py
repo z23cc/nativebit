@@ -102,6 +102,8 @@ class PackageSdkTests(unittest.TestCase):
             self.assertEqual(len(entries), len(names))
             self.assertTrue({"LICENSE", "moon.mod", TEMPLATE, RESOURCE}.issubset(names))
             self.assertIn("templates/logviewer/web/commands.mbt.in", names)
+            self.assertIn("templates/explorer/web/files.mjs.in", names)
+            self.assertIn("templates/explorer/desktop/explorer_file.c.in", names)
             hashes = {
                 entry.filename: digest(archive.read(entry))
                 for entry in entries
@@ -191,6 +193,20 @@ class PackageSdkTests(unittest.TestCase):
             )
         )
         self.assert_success(invoke(cli, "check", str(logviewer), cwd=self.scratch, prefix=prefix))
+        explorer = self.scratch / "Explorer 示例"
+        self.assert_success(
+            invoke(cli, "new", str(explorer), "--template", "explorer", cwd=self.scratch, prefix=prefix)
+        )
+        self.assert_success(invoke(cli, "check", str(explorer), cwd=self.scratch, prefix=prefix))
+        site = self.scratch / "Explorer Web"
+        self.assert_success(
+            invoke(
+                sdk / "scripts/package_app.py", str(explorer), "--target", "web",
+                "--out-dir", str(site), cwd=self.scratch, prefix=prefix,
+            )
+        )
+        self.assertEqual((site / "files.mjs").read_bytes(), (explorer / "web/files.mjs").read_bytes())
+        self.assertGreater((site / "web.wasm").stat().st_size, 0)
         self.assertEqual(snapshot(sdk), before)
 
 

@@ -1,0 +1,550 @@
+///|
+priv struct Document {
+  name : String
+  lines : Array[String]
+}
+
+///|
+priv struct ImportBatch {
+  count : Int32
+  docs : Array[Document]
+}
+
+///|
+#derive(Eq)
+pub enum Page {
+  File
+  Matches
+  Settings
+}
+
+///|
+pub struct State {
+  priv docs : Array[Document]
+  priv workspace_key : UInt64
+  priv current : Int32
+  priv ticket : Int32
+  priv batch : ImportBatch?
+  priv tree : @base.TreeModel
+  priv expanded : Bool
+  priv split : @base.SplitPaneModel
+  priv font : @base.SliderModel
+  priv page : Page
+  priv input : @base.TextInputModel
+  priv query : String
+  priv grid : @base.DataGridModel
+  priv rows : Array[Int32]
+  priv cursor : Int32
+  priv menu : @base.MenuModel
+  priv at : (Float, Float)
+  priv dark : Bool
+  priv width : Float
+  priv height : Float
+  priv pending : Array[@element.AppCommand]
+  priv last_id : UInt64
+  priv copying : UInt64?
+  priv notice : String
+}
+
+///|
+pub enum Msg {
+  Begin(Int32, Int32)
+  Loaded(Int32, String, String)
+  Failed(Int32, String)
+  Prefs(Bool, Float)
+  Resize(Float, Float)
+  Theme
+  Split(@base.SplitPaneEvent)
+  Font(@base.SliderEvent)
+  Tree(@base.TreeEvent)
+  Navigate(Page)
+  NextFile
+  Input(@base.TextInputEvent)
+  Search
+  Clear
+  Table(@base.DataGridEvent)
+  Edge(Bool)
+  Context(Int32, Float, Float)
+  Menu(@base.MenuEvent)
+  Copy
+  Ack(UInt64, @element.CommandResult)
+}
+
+///|
+pub fn begin_import(ticket : Int32, count : Int32) -> Msg {
+  Begin(ticket, count)
+}
+
+///|
+pub fn import_file(ticket : Int32, name : String, content : String) -> Msg {
+  Loaded(ticket, name, content)
+}
+
+///|
+pub fn import_error(ticket : Int32, reason : String) -> Msg {
+  Failed(ticket, reason)
+}
+
+///|
+pub fn preferences(dark : Bool, width : Float) -> Msg {
+  Prefs(dark, width)
+}
+
+///|
+pub fn is_dark(s : State) -> Bool {
+  s.dark
+}
+
+///|
+pub fn sidebar_width(s : State) -> Float {
+  s.split.size_pt
+}
+
+///|
+fn viewport(w : Int32, h : Int32, scale : Float) -> Msg {
+  let ratio = if scale > 0.0 { scale } else { 1.0 }
+  Resize(Float::from_int(w) / ratio, Float::from_int(h) / ratio)
+}
+
+///|
+pub fn resize(state : State, w : Int32, h : Int32, scale : Float) -> Msg? {
+  let event = viewport(w, h, scale)
+  if event is Resize(x, y) && x == state.width && y == state.height {
+    None
+  } else {
+    Some(event)
+  }
+}
+
+///|
+fn document(name : String, text : String) -> Document {
+  let lines = text
+    .split("\n")
+    .map(line => line.trim_end(chars="\r").to_owned())
+    .to_array()
+  { name, lines, }
+}
+
+///|
+/// An imported file has at most 120,000 lines. Source positions survive sorting,
+/// duplicates and filtering, independently of names and display indices.
+let stride : Int32 = 120001
+
+///|
+fn source(s : State, id : Int32) -> String {
+  s.docs[id / stride].lines[id % stride]
+}
+
+///|
+fn row_key(s : State, row : Int32) -> UInt64 {
+  (s.rows[row] + 1).to_uint64()
+}
+
+///|
+let table_key : UInt64 = 301UL
+
+///|
+let line_pitch : Double = 34.0
+
+///|
+/// A queued jump is resolved after layout. A later cursor move in the same batch
+/// already requests its own reveal, so only keep the last scroll intent.
+fn without_jump(s : State) -> Array[@element.AppCommand] {
+  s.pending.filter(c => !(c.effect is ScrollTo(_, _)))
+}
+
+///|
+fn reveal(s : State) -> State {
+  let pending = without_jump(s)
+  if s.rows.is_empty() {
+    return { ..s, pending, }
+  }
+  let id = s.last_id + 1UL
+  pending.push({
+    id,
+    effect: ScrollTo(
+      @base.data_grid_list_key(table_key),
+      s.cursor.to_double() * line_pitch,
+    ),
+  })
+  { ..s, pending, last_id: id, }
+}
+
+///|
+fn show(s : State, page : Page, current : Int32) -> State {
+  let rows = []
+  match page {
+    File =>
+      for i = 0; i < s.docs[current].lines.length(); i = i + 1 {
+        rows.push(current * stride + i)
+      }
+    Matches =>
+      if s.query != "" {
+        for d, doc in s.docs {
+          for i, line in doc.lines {
+            if line.contains(s.query) {
+              rows.push(d * stride + i)
+            }
+          }
+        }
+      }
+    Settings => ()
+  }
+  let key = if rows.is_empty() { None } else { Some((rows[0] + 1).to_uint64()) }
+  let next = {
+    ..s,
+    current,
+    page,
+    rows,
+    cursor: 0,
+    grid: @base.DataGridModel::new(active_key=key, selected_key=key),
+    menu: @base.MenuModel::closed(),
+    notice: "",
+  }
+  if s.rows.is_empty() {
+    next
+  } else {
+    reveal(next)
+  }
+}
+
+///|
+pub fn initial_state(width~ : Float = 1100.0, height~ : Float = 740.0) -> State {
+  let sample = [
+    "INFO    Connected to the local workspace", "INFO    Indexed 14 documents", "WARN    Background refresh delayed",
+    "INFO    Snapshot saved", "ERROR   Sync timed out · retry scheduled", "INFO    Connection restored",
+  ]
+  let docs : Array[Document] = [
+    {
+      name: "session.log",
+      lines: Array::makei(100000, i => sample[i % sample.length()]),
+    },
+    document(
+      "build.log", "INFO    Reading cache\nWARN    Cache expired\nINFO    Build completed",
+    ),
+    document(
+      "notes.txt", "Local workspace\nSearch across all open files.\nSettings changes apply to every file.",
+    ),
+  ]
+  show(
+    {
+      docs,
+      workspace_key: 0x4558504C00000000UL,
+      current: 0,
+      ticket: 0,
+      batch: None,
+      tree: @base.TreeModel::new(),
+      expanded: true,
+      split: @base.SplitPaneModel::new(232.0),
+      font: @base.SliderModel::new(14.0),
+      page: File,
+      input: @base.TextInputModel::new(),
+      query: "",
+      grid: @base.DataGridModel::new(),
+      rows: [],
+      cursor: 0,
+      menu: @base.MenuModel::closed(),
+      at: (0.0, 0.0),
+      dark: false,
+      width,
+      height,
+      pending: [],
+      last_id: 0UL,
+      copying: None,
+      notice: "",
+    },
+    File,
+    0,
+  )
+}
+
+///|
+pub fn with_error(s : State, reason : String) -> State {
+  { ..s, batch: None, notice: reason, }
+}
+
+///|
+fn replace_docs(s : State, docs : Array[Document]) -> State {
+  show(
+    {
+      ..s,
+      docs,
+      // Row numbers and button keys recur across imports. Remount only when
+      // committing a complete batch so a held press cannot cross workspaces.
+      workspace_key: s.workspace_key + 1UL,
+      batch: None,
+      tree: @base.TreeModel::new(),
+      expanded: true,
+      input: @base.TextInputModel::new(),
+      query: "",
+      copying: None,
+    },
+    File,
+    0,
+  )
+}
+
+///|
+pub fn with_files(s : State, files : Array[(String, String)]) -> State {
+  if files.is_empty() || files.length() > 8 {
+    return with_error(s, "Choose 1 to 8 files")
+  }
+  let docs = files.map(f => document(f.0, f.1))
+  if docs.iter().any(d => d.lines.length() >= stride) {
+    return with_error(s, "Too many lines")
+  }
+  replace_docs(s, docs)
+}
+
+///|
+fn file_key(i : Int32) -> UInt64 {
+  (i + 201).to_uint64()
+}
+
+///|
+fn items(s : State) -> Array[@base.TreeItem] {
+  let result = [
+    @base.TreeItem::new(
+      200UL,
+      "Workspace",
+      branch=if s.expanded { Expanded } else { Collapsed },
+    ),
+  ]
+  for i, doc in s.docs {
+    result.push(@base.TreeItem::new(file_key(i), doc.name, depth=1))
+  }
+  result
+}
+
+///|
+fn menu_items(_id : UInt64) -> Array[@base.MenuItem] {
+  [
+    @base.menu_action(401UL, "Copy line", 1U),
+    @base.menu_action(402UL, "Settings", 2U),
+  ]
+}
+
+///|
+fn compare_rows(
+  s : State,
+  order : @base.DataGridSort,
+  a : Int32,
+  b : Int32,
+) -> Int32 {
+  let cmp = match order.column {
+    1UL => a % stride - b % stride
+    2UL => s.docs[a / stride].name.lexical_compare(s.docs[b / stride].name)
+    _ => source(s, a).lexical_compare(source(s, b))
+  }
+  if cmp == 0 {
+    a - b
+  } else if order.dir is Ascending {
+    cmp
+  } else {
+    -cmp
+  }
+}
+
+///|
+fn update(s : State, msg : Msg) -> State {
+  match msg {
+    Begin(ticket, count) => {
+      guard ticket > s.ticket else { return s }
+      let next = { ..s, ticket, batch: None, notice: "", }
+      if count < 1 || count > 8 {
+        with_error(next, "Choose 1 to 8 files")
+      } else {
+        { ..next, batch: Some({ count, docs: [], }), }
+      }
+    }
+    Loaded(ticket, name, text) => {
+      guard ticket == s.ticket && s.batch is Some(batch) else { return s }
+      let doc = document(name, text)
+      if doc.lines.length() >= stride {
+        return with_error(s, "Too many lines")
+      }
+      let docs = batch.docs.copy()
+      docs.push(doc)
+      if docs.length() == batch.count {
+        replace_docs(s, docs)
+      } else {
+        { ..s, batch: Some({ ..batch, docs, }), }
+      }
+    }
+    Failed(ticket, reason) =>
+      if s.ticket == ticket && s.batch is Some(_) {
+        with_error(s, reason)
+      } else {
+        s
+      }
+    Prefs(dark, w) =>
+      if w >= 164.0 && w <= 360.0 {
+        { ..s, dark, split: @base.SplitPaneModel::new(w), }
+      } else {
+        s
+      }
+    Resize(width, height) => { ..s, width, height, }
+    Theme => { ..s, dark: !s.dark, }
+    Split(event) => {
+      let (split, _) = @base.split_pane_update(
+        s.split,
+        event,
+        min_pt=164.0,
+        max_pt=360.0,
+      )
+      { ..s, split, }
+    }
+    Font(event) => {
+      let (font, _) = @base.slider_update(
+        s.font,
+        event,
+        min=12.0,
+        max=18.0,
+        step=1.0,
+      )
+      { ..s, font, }
+    }
+    Tree(event) => {
+      let (tree, outcome) = @base.tree_update(
+        s.tree,
+        event,
+        items(s),
+        file_key(s.current),
+      )
+      let next = { ..s, tree, }
+      match outcome {
+        Expand(_) => { ..next, expanded: true, }
+        Collapse(_) => { ..next, expanded: false, }
+        Selected(k) if k == 200UL => { ..next, expanded: !s.expanded, }
+        Selected(k) => show(next, File, k.to_int() - 201)
+        Idle => next
+      }
+    }
+    NextFile =>
+      show(
+        { ..s, tree: @base.TreeModel::new(), },
+        File,
+        (s.current + 1) % s.docs.length(),
+      )
+    Navigate(page) => if s.page == page { s } else { show(s, page, s.current) }
+    Input(event) => {
+      let (input, outcome) = @base.text_input_update(s.input, event)
+      let next = { ..s, input, }
+      if outcome is Submitted(_) {
+        update(next, Search)
+      } else {
+        next
+      }
+    }
+    Search =>
+      if s.input.edit.has_marked() {
+        s
+      } else {
+        show({ ..s, query: s.input.edit.committed_text(), }, Matches, s.current)
+      }
+    Clear =>
+      if s.input.edit.has_marked() {
+        s
+      } else {
+        show(
+          { ..s, input: @base.TextInputModel::new(), query: "", },
+          File,
+          s.current,
+        )
+      }
+    Edge(last) => {
+      guard !s.rows.is_empty() else { return s }
+      let pos = if last { s.rows.length() - 1 } else { 0 }
+      reveal(update(s, Table(Activate(pos))))
+    }
+    Table(event) => {
+      let (grid, outcome) = @base.data_grid_update(
+        s.grid,
+        event,
+        s.rows.length(),
+        i => row_key(s, i),
+      )
+      match outcome {
+        SortChanged(order) => {
+          let rows = s.rows.copy()
+          rows.sort_by((a, b) => compare_rows(s, order, a, b))
+          let cursor = match grid.active_key {
+            Some(k) => rows.search(k.to_int() - 1).unwrap_or(0)
+            None => 0
+          }
+          reveal({ ..s, rows, grid, cursor, })
+        }
+        Activated(_, i) => { ..s, grid, cursor: i, notice: "", }
+        Idle =>
+          match event {
+            SetActive(i) if i >= 0 && i < s.rows.length() =>
+              {
+                ..s,
+                grid: { ..grid, selected_key: grid.active_key, },
+                cursor: i,
+                pending: without_jump(s),
+                notice: "",
+              }
+            _ => { ..s, grid, }
+          }
+      }
+    }
+    Context(row, x, y) => {
+      guard row >= 0 && row < s.rows.length() else { return s }
+      let next = update(s, Table(Activate(row)))
+      update({ ..next, at: (x, y), }, Menu(Open(400UL)))
+    }
+    Menu(event) => {
+      let (menu, outcome) = @base.menu_update(s.menu, event, menu_items)
+      let next = { ..s, menu, }
+      match outcome {
+        Picked(1U) => update(next, Copy)
+        Picked(2U) => update(next, Navigate(Settings))
+        _ => next
+      }
+    }
+    Copy => {
+      guard s.grid.selected_key is Some(k) else { return s }
+      let id = s.last_id + 1UL
+      let pending = s.pending.copy()
+      pending.push({ id, effect: Copy(source(s, k.to_int() - 1)), })
+      { ..s, pending, last_id: id, copying: Some(id), notice: "Copying…", }
+    }
+    Ack(id, result) => {
+      let pending = s.pending.filter(c => c.id != id)
+      if s.copying == Some(id) && s.notice == "Copying…" {
+        let notice = match result {
+          Done => "Copied"
+          Denied => "Copy denied"
+          _ => "Copy unavailable"
+        }
+        { ..s, pending, notice, copying: None, }
+      } else {
+        { ..s, pending, }
+      }
+    }
+  }
+}
+
+///|
+pub fn commands() -> @element.CommandBindings[State, Msg] {
+  {
+    pending: s => s.pending,
+    on_result: (id, result) => Ack(id, result),
+    append: None,
+  }
+}
+
+///|
+pub fn explorer_app() -> @element.App[State, Msg] {
+  {
+    update,
+    view,
+    on_host: signal => {
+      match signal {
+        ViewportChanged(w, h, scale) => Some(viewport(w, h, scale))
+        _ => None
+      }
+    },
+  }
+}

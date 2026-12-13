@@ -466,6 +466,12 @@ jobs:
       - name: Verify the source SDK and rebuild from a read-only copy
         run: python3 -B scripts/test_package_sdk.py -v
 
+      - name: Test preview tooling and device evidence validation
+        run: |
+          python3 -B scripts/test_dev_nativebit.py -v
+          python3 -B scripts/test_package_app.py -v
+          python3 -B scripts/test_device_evidence.py -v
+
       - name: Test Windows library build isolation
         run: python3 -B scripts/test_build_windows_host.py -v
 
@@ -496,6 +502,13 @@ jobs:
           npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
           PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
           python3 scripts/build_web_workbench.py --cross-browser
+
+      - name: Verify Explorer reads, sorting, drag, resize and clipboard
+        env:
+          NATIVEBIT_TEST_WEB: "1"
+        run: |
+          node platform/web/js/test_explorer_files.mjs
+          python3 -B scripts/test_explorer.py -v
 
       - name: Test the counter, gallery, log viewer and NBAX v1–v4 in Chromium and WebKit
         env:
@@ -548,11 +561,17 @@ jobs:
       - name: Check desktop benchmark and acceptance kit invariants
         run: python scripts/test_windows_acceptance.py
 
-      - name: Build and probe the standalone counter with x64 MSVC
+      - name: Check standalone source updates and invalid window sizes with x64 MSVC
         run: |
           Get-Command cl.exe -ErrorAction Stop
           if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw "Expected x64 MSVC" }
           python scripts/test_nativebit.py -v NativeBitTests.test_probe_uses_current_source NativeBitTests.test_run_rejects_invalid_size NativeBitTests.test_windows_warp_counter
+
+      - name: Test the Windows template verifier
+        run: python -B scripts/test_windows_templates_unit.py -v
+
+      - name: Link external templates with x64 MSVC Release and smoke the counter on WARP
+        run: python -B scripts/test_windows_templates.py
 
       - name: Build Windows host, test D3D11/DirectWrite/Shell/TSF/UIA and smoke the extracted kit
         run: python scripts/build_windows_host.py --package

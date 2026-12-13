@@ -1,0 +1,152 @@
+///|
+/// Files opened with `--open` are read once at startup and never written.
+let max_files : Int32 = 8
+
+///|
+let max_total_bytes : Int32 = 8 * 1024 * 1024
+
+///|
+/// Counts the empty line after a trailing newline, so it is the newline count plus one.
+let max_lines : Int32 = 120000
+
+///|
+priv enum ReadResult {
+  Read(Bytes)
+  NotFound
+  CannotOpen
+  NotRegular
+  OverBudget
+  ReadFailed
+}
+
+///|
+/// Explorer state for this launch: the default example without `--open`, otherwise the
+/// opened files, or the reason none were opened.
+pub fn start() -> @app.State {
+  let state = @app.initial_state(width=1100.0, height=740.0)
+  let args = @env.args()
+  match load(args[1:], read_file) {
+    Ok([]) => state
+    Ok(files) => @app.with_files(state, files)
+    Err(reason) => @app.with_error(state, reason)
+  }
+}
+
+///|
+/// Reads every `--open <path>` in `args` (program name excluded), all or nothing.
+/// Names are basenames: neither files nor reasons carry the rest of the path.
+fn load(
+  args : ArrayView[String],
+  read : (String, Int32) -> ReadResult,
+) -> Result[Array[(String, String)], String] {
+  let paths = []
+  for i = 0; i < args.length(); i = i + 1 {
+    if args[i] == "--open" {
+      guard i + 1 < args.length() && args[i + 1] != "" else {
+        return Err("--open needs a file path")
+      }
+      paths.push(args[i + 1])
+      continue i + 2
+    }
+  }
+  if paths.length() > max_files {
+    return Err("Too many files: \{paths.length()} (limit \{max_files})")
+  }
+  let files = []
+  let mut used = 0
+  for path in paths {
+    let name = basename(path)
+    let data = match read(path, max_total_bytes - used) {
+      Read(data) => data
+      NotFound => return Err("\{name}: file not found")
+      CannotOpen => return Err("\{name}: cannot be opened")
+      NotRegular => return Err("\{name}: not a regular file")
+      OverBudget => return Err("\{name}: files exceed 8 MiB in total")
+      ReadFailed => return Err("\{name}: could not be read")
+    }
+    used += data.length()
+    guard used <= max_total_bytes else {
+      return Err("\{name}: files exceed 8 MiB in total")
+    }
+    match decode(data) {
+      Ok(text) => files.push((name, text))
+      Err(problem) => return Err("\{name}: \{problem}")
+    }
+  }
+  Ok(files)
+}
+
+///|
+fn decode(data : Bytes) -> Result[String, String] {
+  let mut lines = 1
+  for byte in data {
+    match byte {
+      b'\x00' => return Err("contains NUL bytes")
+      b'\n' => lines += 1
+      _ => ()
+    }
+  }
+  guard lines <= max_lines else { return Err("more than \{max_lines} lines") }
+  // A leading BOM is an encoding marker, not text, so it is dropped.
+  try @utf8.decode(data, ignore_bom=true) catch {
+    _ => Err("not valid UTF-8")
+  } noraise {
+    text => Ok(text)
+  }
+}
+
+///|
+/// Last component after `/` or `\`, ignoring trailing separators.
+fn basename(path : String) -> String {
+  let mut end = path.length()
+  while end > 0 && is_separator(path.code_unit_at(end - 1)) {
+    end -= 1
+  }
+  let mut start = end
+  while start > 0 && !is_separator(path.code_unit_at(start - 1)) {
+    start -= 1
+  }
+  if start == end {
+    path
+  } else {
+    path.unsafe_substring(start~, end~)
+  }
+}
+
+///|
+fn is_separator(unit : UInt16) -> Bool {
+  unit == '/' || unit == '\\'
+}
+
+///|
+#borrow(path, out)
+extern "c" fn read_file_ffi(
+  path : Bytes,
+  limit : Int32,
+  out : FixedArray[Int32],
+) -> Bytes = "nb_explorer_read_file"
+
+///|
+/// Reads the regular file at `path`, failing with `OverBudget` past `budget` bytes.
+fn read_file(path : String, budget : Int32) -> ReadResult {
+  // The stub takes a NUL-terminated path, so an embedded NUL would name another file.
+  guard !path.contains_char('\u0000') else { CannotOpen }
+  let utf8 = @utf8.encode(path)
+  let os_path = Bytes::makei(utf8.length() + 1, i => {
+    if i < utf8.length() {
+      utf8[i]
+    } else {
+      b'\x00'
+    }
+  })
+  let out = FixedArray::make(1, 0)
+  let data = read_file_ffi(os_path, budget, out)
+  match out[0] {
+    0 => Read(data)
+    1 => NotFound
+    3 => NotRegular
+    4 => OverBudget
+    5 => ReadFailed
+    _ => CannotOpen
+  }
+}

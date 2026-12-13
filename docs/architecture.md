@@ -41,6 +41,8 @@ flowchart TD
 
 [日志查看器](../examples/logviewer_app/logviewer.mbt)用可选的 [CommandBindings](../element/command.mbt) 从状态读出待执行的命令。运行时按递增编号消费，绘制重试不会重放复制或追加。滚动请求等待布局，复制结果由宿主回送。Web 的回执还带初始化代次，避免旧请求确认新会话中复用的编号。查询切换时通过 `StreamGate` 取消旧代数据。
 
+[Explorer](phase6.md) 的浏览器入口将异步文件消息交给 `WebDriver::post_message`。每步先处理当前画面收到的输入，再按顺序应用文件消息。整批读取成功后才替换文档。拖动开始时保存已接受帧的命中矩形，捕获失效后派发取消，避免重试中的新布局改变旧画面上的拖动坐标。
+
 ### 2.2 一帧中哪些工作可以跳过
 
 | 环节 | 触发与复用 |
@@ -71,7 +73,7 @@ Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) �
 
 事件环使用 16 B 记录头与变长载荷。按键信封将物理按键与系统解释结果关联，防止同一按键重复插入。应用根据宿主提供的 `primary_mod` 解释快捷键。
 
-`NSTextInputClient` 依据 UTF-16 文本镜像和最新滚动偏移定位中文候选窗。无障碍桥按需从已接受的帧生成 NBAX 快照，系统动作通过事件路径回到运行时。Counter 和日志查看器使用 v1。v2 支持复选、单选和开关。[v3](phase5-spec.md#51b3-标签页与下拉选择) 传递标签页和面板的关联，以及下拉框的展开、活动和选中状态。Gallery 使用 [v4](phase5-spec.md#51b4-对话框提示与通知)，增加模态对话框、触发器的提示文本和状态播报。每个窗口只记录最近一次实际播报的节点和文本。编辑器、焦点和无障碍的验证条件见 [Phase 3](phase3-spec.md)。
+`NSTextInputClient` 依据 UTF-16 文本镜像和最新滚动偏移定位中文候选窗。无障碍桥按需从已接受的帧生成 NBAX 快照，系统动作通过事件路径回到运行时。Counter 和日志查看器使用 v1。v2 支持复选、单选和开关。[v3](phase5-spec.md#51b3-标签页与下拉选择) 传递标签页和面板的关联，以及下拉框的展开、活动和选中状态。Gallery 和 Explorer 使用 [v4](phase5-spec.md#51b4-对话框提示与通知)，增加模态对话框、触发器的提示文本和状态播报。每个窗口只记录最近一次实际播报的节点和文本。编辑器、焦点和无障碍的验证条件见 [Phase 3](phase3-spec.md)。
 
 ### 3.3 Metal 与文本
 
@@ -95,7 +97,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 
 | 工作流 | 触发条件 | 覆盖 |
 |---|---|---|
-| [check](../.github/workflows/stable_check.yml) | PR 或推送到 main | 三系统四后端共享包及三个模板、格式与 ABI、预览体积、macOS 宿主与双浏览器、Windows 宿主与 WARP、Linux Chrome 工作台 |
+| [check](../.github/workflows/stable_check.yml) | PR 或推送到 main | 三系统四后端共享包及四个模板、格式与 ABI、预览体积、macOS 宿主与双浏览器、Windows 宿主与 WARP、Linux Chrome 工作台 |
 | [phase4-probes](../.github/workflows/phase4_probes.yml) | 手动或 main 上匹配指定路径的变更 | Web 桥接与字体、iOS 准入判定测试、双目标构建与 Simulator |
 | [android-spike](../.github/workflows/android_spike.yml) | 手动 | 生命周期与混排校验器测试、锁定 NDK 下的两个双 ABI APK |
 
@@ -127,7 +129,8 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 2 第一批](phase2-spec.md)及[第二批](phase2-batch2-spec.md) · 已完成 | 中文输入、10 万行列表、受控组件、脚本与预览、弹簧、NBEX 与检查器 |
 | [Phase 3](phase3-spec.md) · 已完成 | 多窗口、编辑器、可变行高、外部表面、无障碍和 [Electron 同机对照](phase3-benchmark-report.md) |
 | [Phase 4](phase4-spec.md) · 进行中 | 共享工作台和平台接口已落地。Windows 与 Web 待人工验收，iOS 待签名真机验证 |
-| [Phase 5](phase5-spec.md) · 开发者预览 | Counter、Gallery 和日志查看器已在 macOS 和 Web 实测。[资源与性能记录](phase5-spec.md#53-资源与性能验收)覆盖持续滚动、空闲、开关窗与浏览器重挂。Windows 桌面交互和硬件对照待验。移动端等待[实体设备准入](phase5-spec.md#54-移动端准入决定) |
+| [Phase 5](phase5-spec.md) · 预览准备 | Counter、Gallery 和日志查看器已在 macOS 和 Web 实测。[资源与性能记录](phase5-spec.md#53-资源与性能验收)覆盖持续滚动、空闲、开关窗与浏览器重挂。Windows 桌面交互和硬件对照待验。移动端等待[实体设备准入](phase5-spec.md#54-移动端准入决定) |
+| [Phase 6](phase6.md) · 集成验证 | 七个组件、拖动捕获、开发重启和应用打包已接入。Explorer 演示本地只读文件、虚拟表格、跨文件搜索和浏览器偏好。 |
 
 Phase 5 复用 `@element.App`。[外部计数器](../templates/counter/app/counter.mbt.in)只定义状态、视图与更新逻辑。macOS 和 Windows 通过 [WindowSession](../element/single_window.mbt) 共享事件处理、关闭与重试策略，各自负责窗口、时钟和系统端口。浏览器入口通过 [WebDriver](../platform/web/driver.mbt) 连接同一份应用与 [JS 宿主](../platform/web/js/nb_web_host.mjs)。[构建工具](../scripts/nativebit.py)在消费者的临时工作区链接静态库或生成 Web 站点。
 

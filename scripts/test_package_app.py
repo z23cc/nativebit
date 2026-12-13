@@ -1,0 +1,301 @@
+"""Check external NativeBit app packages without launching an app."""
+
+import os
+import plistlib
+import runpy
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+import nativebit
+import package_app
+
+CLI = Path(__file__).resolve().with_name("package_app.py")
+MODULE = "outside/counter"
+DESKTOP_BINARY = b"compiled desktop app"
+
+
+class PackageAppTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.project = self.root / "外部 Counter project"
+        self.output = self.root / "release files"
+        with redirect_stdout(StringIO()):
+            nativebit.new(self.project, "counter")
+        (self.project / "private.txt").write_text("user notes", encoding="utf-8")
+        (self.project / "web" / "private.mjs").write_text(
+            "// private", encoding="utf-8"
+        )
+
+    def args(self, target):
+        return ["--target", target, "--out-dir", str(self.output)]
+
+    def invoke_mocked(self, *args, host="darwin", build=None, ok=True):
+        output = StringIO()
+        with (
+            patch.object(sys, "argv", [str(CLI), str(self.project), *args]),
+            patch.object(sys, "platform", host),
+            patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
+            ),
+            patch.object(nativebit, "build_app", side_effect=build) as build_app,
+            redirect_stdout(output),
+            redirect_stderr(output),
+            self.assertRaises(SystemExit) as exit_status,
+        ):
+            runpy.run_path(str(CLI), run_name="__main__")
+        if ok:
+            self.assertIn(exit_status.exception.code, (None, 0), output.getvalue())
+        else:
+            self.assertNotIn(exit_status.exception.code, (None, 0), output.getvalue())
+        return build_app
+
+    def run_checked(self, *command, cwd):
+        result = subprocess.run(
+            command,
+            cwd=cwd,
+            env={**os.environ, "PYTHONUTF8": "1"},
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def package(self, target):
+        self.run_checked(
+            sys.executable,
+            "-B",
+            str(CLI),
+            self.project.name,
+            "--target",
+            target,
+            "--out-dir",
+            self.output.name,
+            cwd=self.root,
+        )
+
+    def assert_layout(self, *names):
+        files = {Path(name) for name in names}
+        directories = {
+            parent for path in files for parent in path.parents if parent != Path(".")
+        }
+        self.assertTrue(self.output.is_dir())
+        self.assertFalse(self.output.is_symlink())
+        entries = {
+            entry.relative_to(self.output): stat.S_IFMT(entry.lstat().st_mode)
+            for entry in self.output.rglob("*")
+        }
+        self.assertEqual(
+            entries,
+            {
+                **dict.fromkeys(files, stat.S_IFREG),
+                **dict.fromkeys(directories, stat.S_IFDIR),
+            },
+        )
+
+    def assert_no_output(self):
+        self.assertFalse(os.path.lexists(self.output))
+
+    def test_requires_explicit_target_and_output(self):
+        for args in (
+            ("--out-dir", str(self.output)),
+            ("--target", "web"),
+            self.args("ios"),
+        ):
+            with self.subTest(args=args):
+                self.invoke_mocked(*args, ok=False).assert_not_called()
+                self.assert_no_output()
+
+    def test_rejects_missing_or_unsupported_format_before_build(self):
+        marker = self.project / "nativebit.json"
+        marker.unlink()
+        self.invoke_mocked(*self.args("web"), ok=False).assert_not_called()
+        self.assert_no_output()
+        marker.write_text('{"format": 2}', encoding="utf-8")
+        self.invoke_mocked(*self.args("web"), ok=False).assert_not_called()
+        self.assert_no_output()
+
+    def test_desktop_targets_require_matching_hosts(self):
+        for target, host in (("macos", "win32"), ("windows", "darwin")):
+            with self.subTest(target=target, host=host):
+                self.invoke_mocked(
+                    *self.args(target), host=host, ok=False
+                ).assert_not_called()
+                self.assert_no_output()
+
+    def test_preserves_existing_output_directory_without_building(self):
+        self.output.mkdir()
+        self.invoke_mocked(*self.args("web"), ok=False).assert_not_called()
+        self.assertEqual(list(self.output.iterdir()), [])
+
+        notes = self.output / "notes.txt"
+        notes.write_bytes(b"existing user data")
+        self.invoke_mocked(*self.args("web"), ok=False).assert_not_called()
+        self.assertEqual(list(self.output.iterdir()), [notes])
+        self.assertEqual(notes.read_bytes(), b"existing user data")
+
+    def test_preserves_existing_output_file_without_building(self):
+        self.output.write_bytes(b"existing user data")
+        self.invoke_mocked(*self.args("web"), ok=False).assert_not_called()
+        self.assertEqual(self.output.read_bytes(), b"existing user data")
+
+    def test_preserves_dangling_output_symlink_without_building(self):
+        missing = self.root / "missing directory"
+        try:
+            self.output.symlink_to(missing.name, target_is_directory=True)
+        except OSError as error:
+            if sys.platform == "win32" and error.winerror == 1314:
+                self.skipTest("Windows did not grant symlink creation permission")
+            raise
+
+        self.invoke_mocked(*self.args("web"), ok=False).assert_not_called()
+        self.assertEqual(self.output.readlink(), Path(missing.name))
+        self.assertFalse(missing.exists())
+
+    def test_build_failure_leaves_no_output(self):
+        for target, host, command in (
+            ("web", "darwin", ["moon", "build"]),
+            (
+                "windows",
+                "win32",
+                [sys.executable, "build_windows_host.py", "--build-only"],
+            ),
+        ):
+            with self.subTest(target=target):
+                error = subprocess.CalledProcessError(1, command)
+                self.invoke_mocked(
+                    *self.args(target),
+                    host=host,
+                    build=error,
+                    ok=False,
+                ).assert_called_once()
+                self.assert_no_output()
+
+    def test_packaging_failure_leaves_no_output(self):
+        def build(work, project, module, target, *, release):
+            self.assertEqual((project, module, target), (self.project, MODULE, "web"))
+            self.assertIs(release, True)
+            (project / "web" / "app.mjs").unlink()
+            wasm = work / "built.wasm"
+            wasm.write_bytes(b"compiled wasm")
+            return wasm
+
+        self.invoke_mocked(
+            *self.args("web"), build=build, ok=False
+        ).assert_called_once()
+        self.assert_no_output()
+
+    def test_explorer_requires_web_files_module(self):
+        explorer = self.root / "Explorer"
+        with redirect_stdout(StringIO()):
+            nativebit.new(explorer, "explorer")
+        (explorer / "web/files.mjs").unlink()
+        wasm = self.root / "built.wasm"
+        wasm.write_bytes(b"\x00asm\x01\x00\x00\x00")
+
+        with (
+            patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
+            ),
+            patch.object(nativebit, "build_app", return_value=wasm),
+            self.assertRaisesRegex((OSError, ValueError), r"missing web/files\.mjs"),
+        ):
+            package_app.package(explorer, "web", self.output)
+        self.assert_no_output()
+
+    def desktop_build(self, expected_target):
+        def build(work, project, module, target, *, release):
+            self.assertEqual(
+                (project, module, target), (self.project, MODULE, expected_target)
+            )
+            self.assertIs(release, True)
+            binary = work / "platform_entry.exe"
+            binary.write_bytes(DESKTOP_BINARY)
+            binary.chmod(0o755)
+            (work / "generated.c").write_text("// compiler output", encoding="utf-8")
+            (work / "temporary.pdb").write_bytes(b"debug symbols")
+            return binary
+
+        return build
+
+    def test_macos_packages_executable_and_plist(self):
+        self.invoke_mocked(
+            *self.args("macos"),
+            build=self.desktop_build("macos"),
+        ).assert_called_once()
+        executable = "counter.app/Contents/MacOS/counter"
+        info = "counter.app/Contents/Info.plist"
+        self.assert_layout(executable, info)
+        self.assertEqual((self.output / executable).read_bytes(), DESKTOP_BINARY)
+        if os.name != "nt":
+            self.assertTrue(os.access(self.output / executable, os.X_OK))
+        plist = plistlib.loads((self.output / info).read_bytes())
+        self.assertEqual(plist["CFBundleExecutable"], "counter")
+        self.assertEqual(plist["CFBundlePackageType"], "APPL")
+
+    def test_windows_packages_only_the_executable_for_a_build_without_runtime_files(
+        self,
+    ):
+        self.invoke_mocked(
+            *self.args("windows"),
+            host="win32",
+            build=self.desktop_build("windows"),
+        ).assert_called_once()
+        self.assert_layout("counter.exe")
+        self.assertEqual((self.output / "counter.exe").read_bytes(), DESKTOP_BINARY)
+
+    @unittest.skipUnless(sys.platform == "win32", "WARP smoke test requires Windows")
+    def test_windows_packaged_counter_passes_warp_smoke(self):
+        arch = os.environ.get("VSCMD_ARG_TGT_ARCH") or os.environ.get("Platform", "")
+        if (
+            arch.lower() != "x64"
+            or not all(
+                shutil.which(tool) for tool in ("cl.exe", "lib.exe", "link.exe", "moon")
+            )
+            or not os.environ.get("WindowsSdkDir")
+            or not os.environ.get("WindowsSDKVersion")
+        ):
+            self.skipTest(
+                "requires MoonBit and an x64 MSVC developer shell with the Windows SDK"
+            )
+        self.package("windows")
+        output = self.run_checked(
+            str(self.output / "counter.exe"), "--smoke", cwd=self.output
+        )
+        self.assertIn("NATIVEBIT_SMOKE_OK warp=true count=1", output)
+
+    @unittest.skipUnless(shutil.which("moon"), "requires MoonBit CLI")
+    def test_web_packages_only_the_standalone_site(self):
+        self.package("web")
+        copies = {
+            "index.html": self.project / "web" / "index.html",
+            "app.mjs": self.project / "web" / "app.mjs",
+        }
+        web_js = nativebit.SDK / "platform/web/js"
+        copies.update(
+            {f"js/{source.name}": source for source in web_js.glob("nb_*.mjs")}
+        )
+        self.assertIn("js/nb_web_host.mjs", copies)
+        self.assert_layout(*copies, "web.wasm")
+        for name, source in copies.items():
+            with self.subTest(name=name):
+                self.assertEqual((self.output / name).read_bytes(), source.read_bytes())
+        wasm = (self.output / "web.wasm").read_bytes()
+        self.assertEqual(wasm[:8], b"\x00asm\x01\x00\x00\x00")
+        self.assertGreater(len(wasm), 8)
+
+
+if __name__ == "__main__":
+    unittest.main()

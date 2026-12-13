@@ -1,0 +1,9 @@
+///|
+fn probe(_app : @element.App[@app.State, @app.Msg]) -> Unit {
+  fail("NATIVEBIT_PROBE_UNSUPPORTED explorer: use check or run")
+}
+
+///|
+fn smoke(_app : @element.App[@app.State, @app.Msg]) -> Unit raise {
+  raise Failure("explorer has no WARP smoke: use check or run")
+}

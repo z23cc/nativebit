@@ -1,0 +1,73 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/explorer_app"
+
+import {
+  "z23cc/nativebit/base",
+  "z23cc/nativebit/element",
+}
+
+// Values
+pub fn begin_import(Int32, Int32) -> Msg
+
+pub fn commands() -> @element.CommandBindings[State, Msg]
+
+pub fn explorer_app() -> @element.App[State, Msg]
+
+pub fn import_error(Int32, String) -> Msg
+
+pub fn import_file(Int32, String, String) -> Msg
+
+pub fn initial_state(width? : Float, height? : Float) -> State
+
+pub fn is_dark(State) -> Bool
+
+pub fn preferences(Bool, Float) -> Msg
+
+pub fn resize(State, Int32, Int32, Float) -> Msg?
+
+pub fn sidebar_width(State) -> Float
+
+pub fn with_error(State, String) -> State
+
+pub fn with_files(State, Array[(String, String)]) -> State
+
+// Errors
+
+// Types and methods
+pub enum Msg {
+  Begin(Int32, Int32)
+  Loaded(Int32, String, String)
+  Failed(Int32, String)
+  Prefs(Bool, Float)
+  Resize(Float, Float)
+  Theme
+  Split(@base.SplitPaneEvent)
+  Font(@base.SliderEvent)
+  Tree(@base.TreeEvent)
+  Navigate(Page)
+  NextFile
+  Input(@base.TextInputEvent)
+  Search
+  Clear
+  Table(@base.DataGridEvent)
+  Edge(Bool)
+  Context(Int32, Float, Float)
+  Menu(@base.MenuEvent)
+  Copy
+  Ack(UInt64, @element.CommandResult)
+}
+
+#derive(Eq)
+pub enum Page {
+  File
+  Matches
+  Settings
+}
+
+pub struct State {
+  // private fields
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,69 @@
+import { startApp } from "./js/nb_web_host.mjs";
+import { connectFileInputs, createImporter, createPreferences } from "./files.mjs";
+
+const main = document.querySelector("main");
+let wake = () => {}, preferences = null;
+// Reading localStorage itself throws where storage is blocked.
+const storage = (() => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+})();
+
+try {
+  const handle = await startApp(document.querySelector("#app"), document.querySelector("#mirror"),
+    new URL("./web.wasm", import.meta.url), {
+      debugGlobal: "__nbWebHost",
+      setup(context) {
+        wake = context.wake;
+        // The microtask runs right after this step, which may be the last before idling.
+        return { beforeStep: () => queueMicrotask(() => preferences?.sync()) };
+      },
+    });
+  const wasm = handle.exports;
+  const live = call => (handle.disposed ? 0 : call());
+  preferences = createPreferences({
+    storage,
+    key: "nativebit.explorer.preferences",
+    read() {
+      const dark = live(() => wasm.nb_explorer_is_dark());
+      return dark < 0 || handle.disposed ? null : { dark: dark === 1, width: wasm.nb_explorer_sidebar_width() };
+    },
+    apply(dark, width) {
+      const result = live(() => wasm.nb_explorer_preferences(dark ? 1 : 0, width));
+      if (result === 1) wake();
+      return result;
+    },
+  });
+  preferences.restore();
+
+  const cancel = document.querySelector("#cancel-import");
+  const importer = createImporter({
+    begin: (ticket, count) => live(() => wasm.nb_explorer_begin_import(ticket, count)),
+    file: (ticket, name, content) => live(() => wasm.nb_explorer_import_file(ticket, name, content)),
+    error: (ticket, reason) => live(() => wasm.nb_explorer_import_error(ticket, reason)),
+  }, { wake() {
+    wake();
+    // The final delivery clears busy when open() returns.
+    queueMicrotask(() => { cancel.hidden = !importer.busy; });
+  } });
+  cancel.addEventListener("click", () => importer.cancel());
+  const button = document.querySelector("#open-files");
+  connectFileInputs(importer, { view: window, button, input: document.querySelector("#files"), dropTarget: main });
+  button.disabled = false;
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") preferences.sync();
+  });
+  window.addEventListener("pagehide", event => {
+    preferences.sync();
+    if (!event.persisted) importer.dispose();
+  });
+} catch (error) {
+  const output = document.querySelector("#failure");
+  output.hidden = false;
+  output.textContent = "NativeBit failed to start. " + error.message;
+  throw error;
+}

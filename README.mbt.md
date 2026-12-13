@@ -4,7 +4,7 @@ NativeBit is a lightweight, self-drawn UI framework for MoonBit. An application 
 
 The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The native desktop hosts run without a bundled browser. The iOS and Android examples are probes.
 
-[Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [Documentation](#documentation)
 
 ## Quick Start
 
@@ -88,9 +88,33 @@ Search for `超时` and press Enter after committing the composition. The first 
 
 The generated desktop entries call `run_with_commands`. The Web entry uses `driver.runtime_with_commands` and forwards asynchronous copy results to the same session. Both use the [shared command bindings](element/command.mbt). See the [Web ABI](platform/web/WEB_ABI.md) for the copy callback and the [log viewer measurements](#log-viewer-resource-checks) for resource use.
 
+## File and log explorer
+
+Start [Explorer](examples/explorer_app/) with 100,000 sample lines or open your own UTF-8 text files. The desktop app reads the paths at startup. On the Web, use **Open files** or drop files on the page. A batch can contain up to eight files, 8 MiB in total and 120,000 lines per file.
+
+```sh
+python3 scripts/nativebit.py new "../Explorer" --template explorer
+python3 scripts/nativebit.py check "../Explorer"
+# Desktop
+python3 scripts/nativebit.py run "../Explorer" --open README.mbt.md --open LICENSE
+# Web
+python3 scripts/nativebit.py run "../Explorer" --target web
+```
+
+Search across files and sort matches by **File**, **Line** or **Text**. Right-click a row to copy the complete line. Use F2, F3 and F4 to switch between File, Matches and Settings. Drag the sidebar divider or change text size in Settings. Narrow windows offer **Next file** in place of the sidebar.
+
+The Web app reads files locally. **Cancel import** and failed reads preserve the previous documents. Only the theme and sidebar width are saved in browser storage. See [Explorer and the new controls](docs/phase6.md) for keyboard behavior and current limits.
+
+Use [restart on save](docs/dev-restart.md) during development. Stop the watcher with Ctrl+C before [packaging](docs/package-app.md) into a new directory.
+
+```sh
+python3 scripts/dev_nativebit.py "../Explorer" --target web
+python3 scripts/package_app.py "../Explorer" --target web --out-dir "../Explorer-site"
+```
+
 ## Implementation Status
 
-**Phase 5.2–5.4** · The source SDK includes three standalone templates. Use `counter` for a minimal app, `gallery` for controls and accessibility, or `logviewer` for a virtual list, search and asynchronous commands. The [log viewer tests](docs/phase5-spec.md#52-外部日志查看器验收) cover a macOS window, Chromium and WebKit. They use clipboard substitutes. Interactive Windows checks, real IME candidate windows and screen readers remain open.
+**Source SDK 0.1.0** · Four standalone templates cover a minimal app (`counter`), controls and accessibility (`gallery`), synthetic logs (`logviewer`) and local files (`explorer`). The [developer preview checklist](docs/phase5-spec.md#55-开发者预览准备) tracks the remaining work before a 0.2.0 release. Interactive Windows checks, Safari, real IME candidate windows and screen readers remain open. Automated copy tests use clipboard substitutes.
 
 [Phase 5.3](docs/phase5-spec.md#53-资源与性能验收) records resource use and performance. [Phase 5.4](docs/phase5-spec.md#54-移动端准入决定) adds mobile probes. Both mobile platforms still need physical device results. See [main CI](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain), [iOS and Web probes](https://github.com/z23cc/nativebit/actions/workflows/phase4_probes.yml) and [Android builds](https://github.com/z23cc/nativebit/actions/workflows/android_spike.yml) for results by commit.
 
@@ -100,7 +124,7 @@ The generated desktop entries call `run_with_commands`. The Web entry uses `driv
 | [Windows x64](docs/windows-acceptance.md) | Single-window Win32, D3D11, DirectWrite, TSF and UI Automation. MSVC tests, 14 replays and a WARP smoke test of the extracted kit passed. | Mixed DPI, Microsoft Pinyin, Narrator, single-display DXGI counters and paired hardware benchmarks. |
 | [Web](platform/web/WEB_ABI.md) | Wasm-GC and Canvas2D. Chrome tests cover EditContext and the accessibility tree. WebKit and Chromium cover fallback input, simulated composition, touch and pixels at DPR 1 and 2. | Safari on real devices, desktop and mobile Chinese IMEs, screen readers and visual checks. |
 | [iOS / iPadOS](docs/probes/p40c-ios-probe-report.md) | Device and Simulator builds. UIKit rendered to Metal drawables in Simulator. The [admission checker](scripts/check_ios_admission.py) evaluates recorded composition and display callbacks. | Signed-device tests of composition while scrolling and 120 Hz callbacks, then a custom input host. |
-| [Android](docs/probes/p45-android-vulkan-spike-report.md#前台绘制与后台销毁) | Local Android 14 and 16 arm64 emulators each passed 100 rotation and background recovery cycles using software Vulkan. A [separate text probe](docs/probes/p45-android-text-route-report.md) verified mixed text and color glyphs. Both APKs build for arm64-v8a and x86_64. | The window draws rectangles and clips only. Glyph upload, Adreno/Mali measurements, IME and TalkBack remain open for Phase 5. |
+| [Android](docs/probes/p45-android-vulkan-spike-report.md#前台绘制与后台销毁) | Local Android 14 and 16 arm64 emulators each passed 100 rotation and background recovery cycles using software Vulkan. A [separate text probe](docs/probes/p45-android-text-route-report.md) verified mixed text and color glyphs. Both APKs build for arm64-v8a and x86_64. | The window draws rectangles and clips only. Glyph upload, Adreno/Mali measurements, IME and TalkBack remain open. |
 
 See the [Phase 4 evidence and next checks](docs/phase4-spec.md#验证记录). The portable packages also run in Linux CI. There is no native Linux window host in this repository.
 
@@ -202,29 +226,30 @@ moon bench --target native --release engine/frame_bench_test.mbt
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Local Phase 5.2 release output | Measured | CI limit |
+| Local Release build | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 97,005 B | 98,200 B |
-| Preview defined functions / imports | 484 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 560,340 B | 600,000 B |
-| Workbench assets, gzip | 199,479 B | 225,000 B |
+| Preview Wasm, uncompressed | 94,227 B | 98,200 B |
+| Preview defined functions / imports | 463 / 0 | 484 / 0 |
+| Workbench Wasm, JS and HTML | 560,999 B | 600,000 B |
+| Workbench assets, gzip | 199,620 B | 225,000 B |
 
-The standalone log viewer measured 509,511 B raw and 184,546 B gzip for the complete site. Gallery measured 527,228 B raw and 191,783 B gzip. Counter measured 484,551 B raw and 174,361 B gzip. See the [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录) for measurements and platform limits.
+The complete Explorer site measured 566,025 B raw and 205,759 B gzip across ten files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
 
 ## Package Layout
 
-The root, `cmd/main`, `engine`, `element`, `base`, `examples/workbench_app`, `examples/gallery_app` and `examples/logviewer_app` target `wasm`, `wasm-gc`, `js` and `native`.
+The root, `cmd/main`, `engine`, `element`, `base`, `examples/workbench_app`, `examples/gallery_app`, `examples/logviewer_app` and `examples/explorer_app` target `wasm`, `wasm-gc`, `js` and `native`.
 
 | Directory | Responsibility |
 |---|---|
 | [Root](nativebit.mbt) | Color, rectangles and math primitives |
 | [engine](engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
 | [element](element/) | Declarative elements, application runtime, host commands, accessibility snapshots, inspection and script replay |
-| [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, dialogs, tooltips, toasts, text inputs, menus, command palette, lists, inspector and themes |
+| [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, dialogs, tooltips, toasts, text inputs, menus, command palette, lists, grid, tree, data grid, split pane, slider, progress, images, inspector and themes |
 | [examples/gallery_app](examples/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
 | [examples/logviewer_app](examples/logviewer_app/) | Virtual log list with search, batch append and acknowledged copy commands |
+| [examples/explorer_app](examples/explorer_app/) | Local file navigation, virtualized rows, cross-file search, sorting and settings |
 | [examples/workbench_app](examples/workbench_app/) | Shared state, messages, view and update logic |
-| [templates](templates/) | Shared macOS, Windows and Web entry templates plus Gallery and Logviewer overrides |
+| [templates](templates/) | Shared macOS, Windows and Web entry templates with application-specific overrides |
 | [platform/common](platform/common/) | Wire format and shared host ABI headers |
 | [platform/apple/native](platform/apple/native/) | Shared Metal renderer, CoreText, glyph atlases and GPU submission control |
 | [platform/macos](platform/macos/), [platform/windows](platform/windows/), [platform/web](platform/web/) | Window, input, text, graphics and accessibility integrations |
@@ -236,15 +261,16 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-Local Phase 5.2 debug and release runs each passed 329 tests on Wasm, Wasm-GC and JS. Native passed 312. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+Local Debug and Release runs each passed 408 tests on Wasm, Wasm-GC and JS. Native passed 391. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
-moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app examples/logviewer_app
-moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app
-moon test --target all --release -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app
+moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
+moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
+moon test --target all --release -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
 python3 scripts/check_core_semantic_purity.py
 python3 scripts/check_wire_abi_parity.py
 python3 scripts/test_nativebit.py -v
+python3 scripts/test_explorer.py -v
 ```
 
 ### Local Source SDK
@@ -288,6 +314,7 @@ Run in the developer shell. The package step tests the host, builds the ZIP unde
 ```powershell
 python scripts/build_win_warp_probe.py --compiler cl
 python scripts/test_windows_acceptance.py
+python -B scripts/test_windows_templates.py
 python scripts/build_windows_host.py --package
 ```
 
@@ -301,6 +328,8 @@ npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
 PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
 python3 scripts/build_web_workbench.py --cross-browser
 NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer NativeBitTests.test_web_nbax -v
+node platform/web/js/test_explorer_files.mjs
+NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_explorer.py -v
 ```
 
 For the [fixed scroll benchmark](docs/phase4-spec.md#canvas2d-固定滚动基准), run `python3 scripts/build_web_workbench.py --bench` with hardware-accelerated Chromium in the foreground. For the separate [batch and font probe](docs/probes/p40c-web-probe-report.md), run `python3 scripts/run_web_probe.py`.
@@ -335,6 +364,7 @@ For hardware validation, follow the [10-cycle Adreno and Mali procedure](docs/pr
 
 ## Documentation
 
+- [Explorer and controls](docs/phase6.md) · [Restart on save](docs/dev-restart.md) · [Application packaging](docs/package-app.md) · [Device evidence](docs/device-evidence.md)
 - [Phase 5 · Standalone SDK, components, application and platform gates](docs/phase5-spec.md)
 - [Architecture and roadmap](docs/architecture.md) · [Phase 4 platform requirements and verification](docs/phase4-spec.md) · [Web ABI](platform/web/WEB_ABI.md)
 - [Phase 1 · Layout and NBFP v1](docs/phase1-spec.md)

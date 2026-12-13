@@ -220,6 +220,72 @@ test "PacketEncoder prevents Int32 clip overflow and reports clip stack errors" 
   }
   let overflow = Ok(enc2.push_clip(0, 0, 100, 100)) catch { e => Err(e) }
   assert_true(overflow is Err(ClipStackOverflow(64)))
+  for i = 0; i < @engine.max_clip_depth; i = i + 1 {
+    enc2.pop_clip()
+  }
+  let recovered = @engine.decode_packet(enc2.finish())
+  assert_eq(recovered.cmds.length(), 2 * @engine.max_clip_depth)
+}
+
+///|
+test "PacketEncoder uses the current parent and restores drawing when reusing clip depths" {
+  let enc = @engine.PacketEncoder::new(
+    1U,
+    64,
+    64,
+    1.0,
+    @nb.Color::transparent(),
+  )
+  let quad : @engine.NbQuad = {
+    x: 35.0,
+    y: 35.0,
+    w: 2.0,
+    h: 2.0,
+    r_tl: 0.0,
+    r_tr: 0.0,
+    r_br: 0.0,
+    r_bl: 0.0,
+    fill: @nb.Color::rgb(255, 0, 0),
+    border: @nb.Color::transparent(),
+    border_width: 0.0,
+    shadow_blur: 0.0,
+    shadow: @nb.Color::transparent(),
+    shadow_offset_y: 0.0,
+    shadow_offset_x: 0.0,
+  }
+  enc.push_clip(0, 0, 20, 20)
+  enc.push_clip(2, 2, 12, 12)
+  enc.push_clip(4, 4, 4, 4)
+  enc.pop_clip()
+  enc.pop_clip()
+  enc.pop_clip()
+
+  enc.push_clip(30, 30, 20, 20)
+  enc.push_clip(45, 40, 15, 15)
+  enc.pop_clip()
+  enc.push_clip(50, 35, 5, 5)
+  enc.push_quad(quad, 1.0)
+  enc.pop_clip()
+  enc.push_quad(quad, 1.0)
+  enc.pop_clip()
+
+  let frame = @engine.decode_packet(enc.finish())
+  assert_eq(frame.cmds, [
+    PushClip(0, 0, 20, 20, 0U),
+    PushClip(2, 2, 12, 12, 0U),
+    PushClip(4, 4, 4, 4, 0U),
+    PopClip,
+    PopClip,
+    PopClip,
+    PushClip(30, 30, 20, 20, 0U),
+    PushClip(45, 40, 5, 10, 0U),
+    PopClip,
+    PushClip(50, 35, 0, 5, 0U),
+    PopClip,
+    DrawQuadRange(0U, 1U),
+    PopClip,
+  ])
+  assert_eq(frame.quads.length(), 1)
 }
 
 ///|

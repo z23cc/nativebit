@@ -475,7 +475,7 @@ pub fn Scene::new() -> Scene {
     scroll_pending_scope: [],
     scroll_pending_slot: [],
     text_slot: [],
-    text_overlays: Map([]),
+    text_overlays: Default::default(),
     vl_row_h: [],
     vl_total_rows: [],
     vl_first_row: [],

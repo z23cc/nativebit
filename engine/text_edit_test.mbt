@@ -277,6 +277,63 @@ test "DeterministicMetricsShaper TextLayoutPort bidirectional caret queries, sof
 }
 
 ///|
+test "Scene encodes an IME underline until its text overlay is cleared" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let scene = @engine.Scene::new()
+  let arena = @engine.FrameArena::new()
+  let edit = @engine.TextEditState::new().apply_set_marked_text(
+    -1,
+    0,
+    2,
+    0,
+    "ni",
+    [],
+  )
+  let layout = @engine.LayoutStyle::default()
+  let outer = arena.push_box(
+    -1,
+    1UL,
+    layout,
+    None,
+    -1,
+    -1,
+    control_flags=@engine.ctrl_text_input,
+  )
+  let text = arena.push_text(
+    outer,
+    2UL,
+    layout,
+    None,
+    edit.text,
+    @engine.TextStyle::default(),
+    -1,
+    -1,
+  )
+  arena.set_text_target(outer, text)
+  arena.set_root(outer)
+  scene.reconcile(arena)
+  scene.layout(100.0, 40.0, shaper)
+
+  let outer_id = scene.root_id()
+  let clear = @nb.Color::transparent()
+  let baseline = @engine.decode_packet(scene.encode(100.0, 40.0, 1.0, clear))
+  assert_eq(baseline.quads.length(), 0)
+
+  let style = @engine.TextOverlayStyle::default()
+  let geometry = scene.apply_text_edit_overlay(
+    outer_id, edit, style, false, false, 100.0, 40.0, shaper,
+  )
+  assert_true(geometry is Some(_))
+  let marked = @engine.decode_packet(scene.encode(100.0, 40.0, 1.0, clear))
+  assert_eq(marked.quads.map(q => q.fill), [style.underline_unselected])
+
+  scene.clear_text_overlay(outer_id)
+  let cleared = @engine.decode_packet(scene.encode(100.0, 40.0, 1.0, clear))
+  assert_eq(cleared.cmds, baseline.cmds)
+  assert_eq(cleared.quads, baseline.quads)
+}
+
+///|
 test "Double scroll offset preserves 0.1pt precision at 1,999,000pt (P2.2 Step 0)" {
   let arena = @engine.FrameArena::new()
   let r = arena.push_box(

@@ -176,7 +176,8 @@ pub struct PacketEncoder {
   priv clear_color : @nb.Color
   priv cmds : Array[EncodedCmd]
   priv quads : Array[NbQuad]
-  priv clip_stack : Array[PixelClip]
+  priv mut clip_stack : FixedArray[PixelClip]
+  priv mut clip_depth : Int32
   priv mut empty_clip_depth : Int32
   priv mut pending_quad_start : Int32
 }
@@ -205,6 +206,7 @@ pub fn PacketEncoder::new(
     cmds: [],
     quads: [],
     clip_stack: [],
+    clip_depth: 0,
     empty_clip_depth: 0,
     pending_quad_start: 0,
   }
@@ -271,7 +273,7 @@ fn PacketEncoder::push_clip_edges(
   x1 : Int64,
   y1 : Int64,
 ) -> PixelClip raise PacketError {
-  guard self.clip_stack.length() < max_clip_depth else {
+  guard self.clip_depth < max_clip_depth else {
     raise ClipStackOverflow(max_clip_depth)
   }
   self.flush_quad_range()
@@ -281,8 +283,8 @@ fn PacketEncoder::push_clip_edges(
   let mut top = clamp_i64(y0, 0L, vh)
   let mut right = clamp_i64(x1, 0L, vw)
   let mut bottom = clamp_i64(y1, 0L, vh)
-  if self.clip_stack.length() > 0 {
-    let parent = self.clip_stack[self.clip_stack.length() - 1]
+  if self.clip_depth > 0 {
+    let parent = self.clip_stack[self.clip_depth - 1]
     if parent.x0 > left {
       left = parent.x0
     }
@@ -310,7 +312,13 @@ fn PacketEncoder::push_clip_edges(
       top
     },
   }
-  self.clip_stack.push(clip)
+  // The depth cap bounds the stack, so one buffer serves the whole frame
+  // without per-type growth code in the Wasm build.
+  if self.clip_stack.length() == 0 {
+    self.clip_stack = FixedArray::make(max_clip_depth, clip)
+  }
+  self.clip_stack[self.clip_depth] = clip
+  self.clip_depth += 1
   if clip.is_empty() {
     self.empty_clip_depth += 1
   }
@@ -329,15 +337,12 @@ fn PacketEncoder::push_clip_edges(
 ///|
 pub fn PacketEncoder::pop_clip(self : PacketEncoder) -> Unit raise PacketError {
   self.flush_quad_range()
-  match self.clip_stack.pop() {
-    Some(clip) => {
-      if clip.is_empty() {
-        self.empty_clip_depth = self.empty_clip_depth - 1
-      }
-      self.cmds.push(PopClip)
-    }
-    None => raise ClipStackUnderflow
+  guard self.clip_depth > 0 else { raise ClipStackUnderflow }
+  self.clip_depth -= 1
+  if self.clip_stack[self.clip_depth].is_empty() {
+    self.empty_clip_depth = self.empty_clip_depth - 1
   }
+  self.cmds.push(PopClip)
 }
 
 ///|
@@ -426,9 +431,8 @@ pub fn PacketEncoder::push_surface_quad(
   if scaled.w <= 0.0 || scaled.h <= 0.0 {
     return -1
   }
-  let clip_len = self.clip_stack.length()
-  if clip_len > 0 {
-    let clip = self.clip_stack[clip_len - 1]
+  if self.clip_depth > 0 {
+    let clip = self.clip_stack[self.clip_depth - 1]
     let x = scaled.x.to_double()
     let y = scaled.y.to_double()
     if !clip.intersects(
@@ -494,9 +498,7 @@ fn write_u16_le(buf : FixedArray[Byte], off : Int32, v : UInt32) -> Unit {
 pub fn PacketEncoder::finish(
   self : PacketEncoder,
 ) -> FixedArray[Byte] raise PacketError {
-  guard self.clip_stack.length() == 0 else {
-    raise UnclosedClipStack(self.clip_stack.length())
-  }
+  guard self.clip_depth == 0 else { raise UnclosedClipStack(self.clip_depth) }
   self.flush_quad_range()
   let cmd_count = self.cmds.length()
   let quad_count = self.quads.length()

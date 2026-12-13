@@ -200,11 +200,7 @@ fn canonicalize_patch(p : PaintPatch) -> PaintPatch {
 
 ///|
 fn canonicalize_deltas(deltas : Array[StateDelta]) -> Array[StateDelta] {
-  let out : Array[StateDelta] = Array(capacity=deltas.length())
-  for d in deltas {
-    out.push({ mask: d.mask, patch: canonicalize_patch(d.patch), })
-  }
-  out
+  deltas.map(d => { mask: d.mask, patch: canonicalize_patch(d.patch), })
 }
 
 ///|

@@ -277,8 +277,9 @@ test "p34_scene_surface_encode_svg_inspector_and_mock_surface_port" {
 }
 
 ///|
-test "p34_push_surface_quad_culls_disjoint_active_clip" {
+test "p34_push_surface_quad_culls_against_current_top_until_clip_stack_is_empty" {
   let enc = @engine.PacketEncoder::new(1U, 64, 64, 1.0, @nb.Color::rgb(0, 0, 0))
+  enc.push_clip(0, 0, 32, 32)
   enc.push_clip(0, 0, 8, 8)
   let disjoint_q : @engine.NbQuad = {
     x: 20.0,
@@ -298,10 +299,14 @@ test "p34_push_surface_quad_culls_disjoint_active_clip" {
     shadow_offset_x: 0.0,
   }
   assert_eq(enc.push_surface_quad(disjoint_q, 1.0), -1)
-  let visible_q : @engine.NbQuad = { ..disjoint_q, x: 6.0, y: 6.0, }
-  let ord = enc.push_surface_quad(visible_q, 1.0)
-  assert_eq(ord, 1)
+  let visible_q = { ..disjoint_q, x: 6.0, y: 6.0, }
+  assert_eq(enc.push_surface_quad(visible_q, 1.0), 2)
   enc.pop_clip()
+  assert_eq(enc.push_surface_quad(disjoint_q, 1.0), 4)
+  let outside_q = { ..disjoint_q, x: 40.0, y: 40.0, }
+  assert_eq(enc.push_surface_quad(outside_q, 1.0), -1)
+  enc.pop_clip()
+  assert_eq(enc.push_surface_quad(outside_q, 1.0), 6)
   let dec = @engine.decode_packet(enc.finish())
-  assert_eq(dec.quads.length(), 1)
+  assert_eq(dec.quads, [visible_q, disjoint_q, outside_q])
 }

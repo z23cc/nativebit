@@ -76,7 +76,7 @@ pub struct DeterministicMetricsShaper {
 pub fn DeterministicMetricsShaper::new(
   font_epoch~ : UInt32 = 1U,
 ) -> DeterministicMetricsShaper {
-  { next_shape_id: 1U, font_epoch, shapes: Map([]), }
+  { next_shape_id: 1U, font_epoch, shapes: Default::default(), }
 }
 
 ///|

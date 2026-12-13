@@ -1,0 +1,42 @@
+# Phase 5.5 设备证据汇总
+
+使用 Python 3.10 或更新版本，从仓库根目录读取三份已保存的探针结果。脚本只读输入，将 JSON 写到标准输出。可复制报告供验收查阅。
+
+```sh
+python3 scripts/check_device_evidence.py \
+  --android-adreno evidence/adreno/emu_summary.json \
+  --android-mali evidence/mali/emu_summary.json \
+  --ios evidence/ios/session.jsonl > device-evidence.json
+```
+
+任何输入均可省略。报告逐项显示路径、状态和原因。未指定或不可读的文件标为 `blocked`，内容无效或探针未通过的文件标为 `failed`。三项移动探针证据全部通过时返回 0，其余返回 1。顶层 `passed` 仅表示这三项探针证据通过。Windows 和 Safari 始终显示 `manual_required`，发布验收按下方手册另行记录。
+
+## 采集和归档
+
+### Android Adreno 和 Mali
+
+在每台实体设备上按窗口探针手册运行一次。各轮覆盖旋转、退后台销毁 Surface 和恢复。 [Android 窗口探针](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)
+
+```sh
+python3 scripts/build_android_spike.py --run-emu --serial <adb-serial> --lifecycle 10 --require-physical-gpu
+```
+
+每次运行后立即把 `_build/android_spike/emu_summary.json` 复制到对应 GPU 的独立归档目录。下一次设备运行会覆盖该文件，构建失败也可能留下旧的设备结果。确认归档对应本次运行。文件名沿用原探针约定，两类 GPU 都须有实体设备结果。脚本检查 GPU 家族、至少 10 轮的检查点覆盖、CLI 与 APK 自测以及窗口 GPU 计时。通过的探针原始记录还提供 PixelCopy 和生命周期判定。模拟器结果可另行归档作回归对照。
+
+报告记录设备序列号、型号、Android 版本、APK SHA-256、轮数和 GPU 摘要。归档时一并保存同次构建的 `_build/android_spike/summary.json`，登记提交号、工具链版本、采集 UTC 时间和实际命令。APK 哈希可用于对应构建与设备记录。
+
+### iOS
+
+在支持 120 Hz 的 iPhone 或 iPad 上按真机手册安装签名探针。在 `IME / Hz` 页保留中文候选窗并滚动，导出 `Documents/ios_admission/` 内单一会话的 JSONL。每台设备与每次会话分别归档。 [iOS 真机复测入口](probes/p40c-ios-probe-report.md#74-真机复测入口)
+
+汇总复用 iOS 离线判定，在 `checks.ios.verdict` 保留机型、系统版本、构建信息、轮数、连续通过轮次和逐轮原因。保留原始 JSONL，另行登记采集 UTC 时间。CADisplayLink 时间戳用于衡量回调间隔，窗口探针的 Vulkan 时间戳用于衡量 GPU 区间。两者均不能作为墙钟时间。
+
+`generated_at` 使用带时区的 UTC 时间，表示报告生成时刻。当前两种输入格式均未记录采集墙钟时间，报告的 `captured_at` 保留为 `null`，采集时间以归档登记为准。输入应来自对应设备的原始归档，离线脚本无法验证文件来源。
+
+## Windows 人工验收
+
+在实体 Windows x64 主机上使用对应提交的验收包。按手册核对硬件呈现、双屏 DPI 和焦点、微软拼音候选窗、Narrator 与单屏 DXGI 进度。保留 OS、驱动、显示器配置、提交号、UTC 日期时间及实测记录。 [Windows x64 工作台验收](windows-acceptance.md)
+
+## Safari
+
+运行 `python3 scripts/build_web_workbench.py --serve`，用正式版 macOS Safari 打开输出的地址。在多行编辑器保留系统中文候选窗并滚动列表及编辑器，核对候选窗跟随光标、会话持续和选词只提交一次。用 VoiceOver 定位编辑器并激活主题控件，记录朗读和界面反馈。在 iPhone 或 iPad 上用可访问的同版站点复测。逐台记录机型、OS、Safari 版本、构建提交、UTC 日期时间和观察结果。 [Web 发布验收步骤](phase4-spec.md#63-下一轮验证顺序)

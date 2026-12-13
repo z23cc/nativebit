@@ -795,7 +795,8 @@ void check_uia_v3_validation(int64_t w) {
   constexpr uint32_t expanded = NB_AX_NODE_FLAG_EXPANDED;
   constexpr uint32_t active = NB_AX_NODE_FLAG_ACTIVE;
   AxNodeSpec node = {0x40, -1, 2U, 0, 0, 80, 24, enabled, u"Control", u"", 0, 0, -1};
-  for (const uint16_t version : {NB_AX_VERSION, NB_AX_VERSION_V2}) {
+  constexpr uint16_t versions[] = {NB_AX_VERSION, NB_AX_VERSION_V2};
+  for (const uint16_t version : versions) {
     for (uint32_t role = NB_AX_ROLE_TAB_LIST; role <= NB_AX_ROLE_MAX_V3; ++role) {
       node.role = role;
       CHECK(publish(w, build_ax(1, -1, {node}, version)) == 0);

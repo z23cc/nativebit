@@ -26,6 +26,7 @@ priv struct WebSession[State, Msg] {
   mut accepted_frames : Int32
   mut last_base_bytes : Int32
   mut last_ext_bytes : Int32
+  mut nbax_refused : Bool
 }
 
 ///|
@@ -36,11 +37,13 @@ pub struct WebDriver[State, Msg] {
   priv after_input : (@element.Runtime[State, Msg]) -> Unit
   priv mut current : WebSession[State, Msg]?
   priv mut in_step : Bool
+  priv nbax_v2 : Bool
 }
 
 ///|
 /// `on_viewport` receives the new pixel size and scale on every step before input
 /// is drained. `after_input` runs after input and surface polling, before rendering.
+/// `nbax_v2` declares NBAX v2 through `protocol_version` and publishes v2 packets.
 pub fn[State, Msg] WebDriver::new(
   on_viewport~ : (@element.Runtime[State, Msg], Int32, Int32, Float) -> Unit = (
     _,
@@ -49,8 +52,23 @@ pub fn[State, Msg] WebDriver::new(
     _,
   ) => (),
   after_input~ : (@element.Runtime[State, Msg]) -> Unit = _ => (),
+  nbax_v2~ : Bool = false,
 ) -> WebDriver[State, Msg] {
-  { on_viewport, after_input, current: None, in_step: false, }
+  { on_viewport, after_input, current: None, in_step: false, nbax_v2, }
+}
+
+///|
+/// Handshake value for `nb_wb_protocol_version`; index 4 (NBAX) is 2 when the
+/// driver was created with `nbax_v2=true`.
+pub fn[State, Msg] WebDriver::protocol_version(
+  self : WebDriver[State, Msg],
+  index : Int32,
+) -> Int32 {
+  if index == 4 && self.nbax_v2 {
+    2
+  } else {
+    protocol_version(index)
+  }
 }
 
 ///|
@@ -115,7 +133,11 @@ fn[State, Msg] WebSession::render(
     Some(Accepted) => {
       self.accepted_frames = self.accepted_frames + 1
       self.shaper.retire_old_shapes()
-      self.ax.publish_accepted(self.rt)
+      // The v1 encoder aborts on v2 roles; refuse instead and let the caller report it.
+      self.nbax_refused = !self.ax.nbax_v2 && self.rt.requires_nbax_v2()
+      if !self.nbax_refused {
+        self.ax.publish_accepted(self.rt)
+      }
     }
     Some(NeedReshape) => self.shaper.request_reshape()
     _ => ()
@@ -216,7 +238,8 @@ fn[State, Msg] WebSession::drain(
 
 ///|
 /// Install a new session and synchronously submit its first frame. `create` receives
-/// the sanitized device pixel ratio. Returns the `NB_SUBMIT_*` code, or -1 when called
+/// the sanitized device pixel ratio. Returns the `NB_SUBMIT_*` code (4 when NBAX v2 is
+/// required but not negotiated, before or after `create`), or -1 when called
 /// from inside a step.
 pub fn[State, Msg] WebDriver::init(
   self : WebDriver[State, Msg],
@@ -226,6 +249,11 @@ pub fn[State, Msg] WebDriver::init(
   create : (Float) -> @element.Runtime[State, Msg],
 ) -> Int32 {
   guard !self.in_step else { return -1 }
+  if self.nbax_v2 {
+    @element.check_nbax_v2(shell_caps.reinterpret_as_uint()) catch {
+      _ => return 4
+    }
+  }
   self.in_step = true
   let rt = create(dpr_or_one(dpr))
   rt.set_host_caps(web_host_caps)
@@ -242,23 +270,29 @@ pub fn[State, Msg] WebDriver::init(
     surfaces: WebSurfacePort::new(),
     host: WebHostOutbound::new(),
     clipboard: WebClipboardPort::new(),
-    ax: WebAxBridge::new(),
+    ax: WebAxBridge::new(nbax_v2=self.nbax_v2),
     queue: [],
     surface_dirty: false,
     ime_seq: 0UL,
     accepted_frames: 0,
     last_base_bytes: 0,
     last_ext_bytes: 0,
+    nbax_refused: false,
   }
   self.current = Some(session)
   let result = session.render(0UL)
   self.in_step = false
-  submit_code(result)
+  if session.nbax_refused {
+    4
+  } else {
+    submit_code(result)
+  }
 }
 
 ///|
-/// Non-reentrant frame step: returns -1 when reentered, otherwise 1 while another
-/// animation frame is needed and 0 when idle.
+/// Non-reentrant frame step: returns -1 when reentered, -2 when the accepted view
+/// needs NBAX v2 but the driver is v1, otherwise 1 while another animation frame is
+/// needed and 0 when idle.
 pub fn[State, Msg] WebDriver::step(
   self : WebDriver[State, Msg],
   now_ms : Double,
@@ -291,7 +325,11 @@ pub fn[State, Msg] WebDriver::step(
     let _ = session.render(now)
   }
   self.in_step = false
-  session.wants_frame().to_int()
+  if session.nbax_refused {
+    -2
+  } else {
+    session.wants_frame().to_int()
+  }
 }
 
 ///|
@@ -680,6 +718,7 @@ pub fn[State, Msg] WebDriver::stat(
     12 => session.rt.ime_session_id().reinterpret_as_int()
     13 => session.rt.shell_caps().reinterpret_as_int()
     14 => session.rt.primary_mod().reinterpret_as_int()
+    15 => session.nbax_refused.to_int()
     _ => 0
   }
 }

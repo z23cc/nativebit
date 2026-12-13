@@ -23,7 +23,7 @@ WIRE_H = REPO_ROOT / "platform" / "common" / "nb_wire.h"
 C_PROBE_SOURCE = r'''
 #include <stddef.h>
 #include <stdio.h>
-#include "platform/common/nb_wire.h"
+#include "platform/common/nb_ax_wire.h"
 
 NB_STATIC_ASSERT(offsetof(NbFrameHeader, magic) == 0, "FrameHeader.magic");
 NB_STATIC_ASSERT(offsetof(NbFrameHeader, scale_factor) == 24, "FrameHeader.scale_factor");
@@ -41,7 +41,68 @@ NB_STATIC_ASSERT(offsetof(NbAxHeader, rev_flags) == 28, "NbAxHeader.rev_flags");
 NB_STATIC_ASSERT(offsetof(NbAxNodeRecord, flags) == 56, "NbAxNodeRecord.flags");
 NB_STATIC_ASSERT(offsetof(NbAxNodeRecord, value_total_cu) == 68, "NbAxNodeRecord.value_total_cu");
 
+NB_STATIC_ASSERT(NB_AX_ROLE_CHECK_BOX == 11U, "NBAX checkbox role");
+NB_STATIC_ASSERT(NB_AX_ROLE_RADIO_GROUP == 12U, "NBAX radio group role");
+NB_STATIC_ASSERT(NB_AX_ROLE_RADIO_BUTTON == 13U, "NBAX radio button role");
+NB_STATIC_ASSERT(NB_AX_ROLE_SWITCH == 14U, "NBAX switch role");
+
+static int check_nbax_validators(void) {
+  static const struct {
+    uint16_t version;
+    int valid;
+  } empty_tree_cases[] = {
+    {0U, 0}, {1U, 1}, {2U, 1}, {3U, 0}, {65535U, 0},
+  };
+  static const struct {
+    uint16_t version;
+    uint32_t role;
+    uint32_t flags;
+    int valid;
+  } node_cases[] = {
+    {1U, 1U, 0U, 1},     {1U, 10U, 0x3FU, 1},
+    {2U, 1U, 0U, 1},     {2U, 10U, 0x3FU, 1},
+    {1U, 0U, 0U, 0},     {2U, 0U, 0U, 0},     {2U, 15U, 0U, 0},
+    {1U, 11U, 0U, 0},    {1U, 12U, 0U, 0},    {1U, 13U, 0U, 0},    {1U, 14U, 0U, 0},
+    {2U, 11U, 0U, 1},    {2U, 12U, 0U, 1},    {2U, 13U, 0U, 1},    {2U, 14U, 0U, 1},
+    {2U, 11U, 0x40U, 1}, {2U, 13U, 0x40U, 1}, {2U, 14U, 0x7FU, 1},
+    {2U, 11U, 0x201U, 1}, {2U, 13U, 0x200U, 0}, {2U, 10U, 0x201U, 0},
+    {1U, 10U, 0x40U, 0}, {2U, 10U, 0x40U, 0}, {2U, 12U, 0x40U, 0},
+    {1U, 1U, 0x80U, 0},  {2U, 11U, 0xC0U, 0}, {2U, 14U, 0x80000000U, 0},
+    {0U, 1U, 0U, 0},     {3U, 1U, 0U, 0},     {3U, 11U, 0x40U, 0},
+  };
+
+  NbAxHeader header = {
+    .magic = 0x5841424EU,
+    .hdr_bytes = 32U,
+    .focused_idx = -1,
+    .str_pool_off = 32U,
+    .total_bytes = 32U,
+  };
+  for (size_t i = 0; i < sizeof(empty_tree_cases) / sizeof(empty_tree_cases[0]); ++i) {
+    header.version = empty_tree_cases[i].version;
+    if (nb_ax_valid_version(header.version) != empty_tree_cases[i].valid) {
+      fprintf(stderr, "NBAX empty tree: version=%u expected valid=%d\n",
+              (unsigned)header.version, empty_tree_cases[i].valid);
+      return 0;
+    }
+  }
+  for (size_t i = 0; i < sizeof(node_cases) / sizeof(node_cases[0]); ++i) {
+    uint16_t version = node_cases[i].version;
+    uint32_t role = node_cases[i].role;
+    uint32_t flags = node_cases[i].flags;
+    if (nb_ax_valid_role_flags(version, role, flags) != node_cases[i].valid) {
+      fprintf(stderr, "NBAX node: version=%u role=%u flags=0x%X expected valid=%d\n",
+              (unsigned)version, (unsigned)role, (unsigned)flags, node_cases[i].valid);
+      return 0;
+    }
+  }
+  return 1;
+}
+
 int main(void) {
+  if (!check_nbax_validators()) {
+    return 1;
+  }
   printf("NB_WIRE_ABI_OK\n");
   return 0;
 }
@@ -166,6 +227,24 @@ def main() -> int:
         ("NB_DISPATCH_LEDGER_VERSION", "dispatch_ledger_version"),
         ("NB_AX_VERSION", "nbax_version"),
         ("NB_WIRE_ABI_VERSION", "wire_abi_version"),
+        # NBAX v2 is negotiated separately from the v1 baseline handshake.
+        ("NB_AX_VERSION_V2", "nbax_version_v2"),
+        ("NB_AX_HEADER_BYTES", "nbax_header_bytes"),
+        ("NB_AX_RECORD_BYTES", "nbax_record_bytes"),
+        ("NB_AX_ROLE_MAX_V1", "ax_role_max_v1"),
+        ("NB_AX_ROLE_CHECK_BOX", "ax_role_check_box"),
+        ("NB_AX_ROLE_RADIO_GROUP", "ax_role_radio_group"),
+        ("NB_AX_ROLE_RADIO_BUTTON", "ax_role_radio_button"),
+        ("NB_AX_ROLE_SWITCH", "ax_role_switch"),
+        ("NB_AX_ROLE_MAX_V2", "ax_role_max_v2"),
+        ("NB_AX_NODE_MASK_V1", "ax_node_mask_v1"),
+        ("NB_AX_NODE_MASK_V2", "ax_node_mask_v2"),
+        ("NB_AX_NODE_FLAG_ENABLED", "ax_node_flag_enabled"),
+        ("NB_AX_NODE_FLAG_FOCUSED", "ax_node_flag_focused"),
+        ("NB_AX_NODE_FLAG_PRESS", "ax_node_flag_press"),
+        ("NB_AX_NODE_FLAG_SETTABLE", "ax_node_flag_settable"),
+        ("NB_AX_NODE_FLAG_CHECKED", "ax_node_flag_checked"),
+        ("NB_AX_NODE_FLAG_FOCUSABLE", "ax_node_flag_focusable"),
         # Modifiers
         ("NB_MOD_SHIFT", "mod_shift"),
         ("NB_MOD_CTRL", "mod_ctrl"),
@@ -218,6 +297,7 @@ def main() -> int:
         ("NB_SHELLCAP_SF_SYMBOLS", "shell_cap_sf_symbols"),
         ("NB_SHELLCAP_SYNC_CLIPBOARD", "shell_cap_sync_clipboard"),
         ("NB_SHELLCAP_RELIABLE_AX_DETECTION", "shell_cap_reliable_ax_detection"),
+        ("NB_SHELLCAP_NBAX_V2", "shell_cap_nbax_v2"),
     ]
 
     mismatches: list[str] = []

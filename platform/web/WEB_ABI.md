@@ -48,25 +48,26 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 - `host.discard_ime(session_id: UInt32) -> Unit`
 - `host.set_cursor(cursor_kind: Int32) -> Unit`
 - `host.clipboard_write(text: String) -> Unit` (async fire-and-forget `navigator.clipboard.writeText`; `NB_SHELLCAP_SYNC_CLIPBOARD == 0`).
-- `host.publish_ax_snapshot(nbax_u16: String, nbax_len: Int32) -> Unit` (materializes/updates lightweight sibling ARIA mirror on `Accepted`).
+- `host.publish_ax_snapshot(nbax_u16: String, nbax_len: Int32) -> Unit` (materializes/updates lightweight sibling ARIA mirror on `Accepted`; see §4).
 - `host.ax_stage_value(rev: UInt32, packed_id_lo: UInt32, packed_id_hi: UInt32, value: String) -> Unit` (stages >64KB external value string before `publish_ax_snapshot`).
 
 ## 3. Wasm Exports
 
 Every Web entry package (a `wasm-gc` `foreign_library`) owns one `@web.WebDriver[State, Msg]` and forwards these exports to it. `#export_name` is only accepted in the entry package, so each entry declares the one-line wrappers itself. The `nb_wb_` prefix is kept from the workbench ABI.
-Shared by all entries: `nb_wb_protocol_version`, `nb_wb_init`, `nb_wb_step`, `nb_wb_needs_frame`, `nb_wb_dispose`, `nb_wb_push_*`, `nb_wb_font_ready` and `nb_wb_debug_stat` (kinds `0–5` and `9–14`).
+All entries export `nb_wb_protocol_version`, `nb_wb_init`, `nb_wb_step`, `nb_wb_needs_frame`, `nb_wb_dispose`, `nb_wb_push_*`, `nb_wb_font_ready` and `nb_wb_debug_stat` (kinds `0–5` and `9–15`).
 Workbench only: the two demo surface arguments of `nb_wb_init`, `nb_wb_surface_dirty`, `nb_wb_debug_stat` kinds `6–8`, `nb_wb_debug_last_clipboard` and `nb_wb_run_script`. See `templates/counter/web/main.mbt.in` for a minimal entry.
 
 JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initArgs, setup, debugGlobal })` from `js/nb_web_host.mjs`. It resolves after the first `Accepted` frame with a frozen handle (`exports`, `disposed`, `stat`, `rafCount`, `pendingFrame`, `acceptedFrames`, `copyCount`, `axActionCount`, `p95`, `pixel`, `dispose`).
 `dispose()` is idempotent. It cancels the pending rAF, the ResizeObserver, the DPR media query and the font listener, calls `nb_wb_dispose`, disposes input and the ARIA mirror, and removes `debugGlobal`. After disposal, late input such as an asynchronous paste is dropped. A failed start disposes before it rejects.
 
-- `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[1, 1, 1, 1, 1, 1]`; others `0`).
+- `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[NBFP, NBEX, event ring, dispatch ledger, NBAX, wire ABI]`; others `0`).
+  Legacy entries forward `@web.protocol_version(idx)` (all `1`). An entry built with `WebDriver::new(nbax_v2=true)` forwards `driver.protocol_version(idx)`, which reports `2` at index `4` only. The same flag selects NBAX v2 packets. JS rejects any other value before `nb_wb_init`.
 - `nb_wb_init(vw_pt: Float, vh_pt: Float, dpr: Float, primary_mod: Int32, shell_caps: Int32, ...) -> Int32`
-  Creates the entry's `Runtime` (`set_host_caps(NB_CAP_ALL)`, `set_shell_caps(shell_caps)`, `set_primary_mod(primary_mod)`), disposes any previous session, renders the first frame synchronously via `host.submit_frame_ext`, and returns `NB_SUBMIT_*` (`-1` if reentered). The workbench appends `demo_surface_id: Int32, demo_surface_gen: Int32` and builds `WorkbenchState`.
+  Creates the entry's `Runtime` (`set_host_caps(NB_CAP_ALL)`, `set_shell_caps(shell_caps)`, `set_primary_mod(primary_mod)`), disposes any previous session, renders the first frame synchronously via `host.submit_frame_ext`, and returns `NB_SUBMIT_*` (`-1` if reentered). JS sets `NB_SHELLCAP_NBAX_V2` (`1 << 11`) in `shell_caps` only when index `4` reported `2`. A v2 driver returns `4` (`UnsupportedFeature`) without creating a `Runtime` when the bit is missing. A v1 driver whose first accepted view uses roles `11..14` (`Runtime::requires_nbax_v2()`) publishes no NBAX and also returns `4`. The workbench appends `demo_surface_id: Int32, demo_surface_gen: Int32` and builds `WorkbenchState`.
 - `nb_wb_dispose() -> Int32`
   Releases the session's shapes and icons through the host and drops queued input. Repeated calls return `0`. A call made during a step returns `-1`.
 - `nb_wb_step(now_ms: Double, vw_pt: Float, vh_pt: Float, dpr: Float) -> Int32`
-  Non-reentrant single step: returns `-1` on reentrant call; otherwise drains queued inputs/IME/AX/paste events, ticks scroll/springs, runs `frame_with_host_ext` + `NBAX v1` publish (always-on after first `Accepted`), and returns `needs_frame` (`0` = idle, `1` = request next `rAF`).
+  Drains queued input, IME, AX and paste events, updates scrolling and springs, then calls `frame_with_host_ext`. After an accepted frame the driver publishes NBAX at the negotiated version. The return value is `0` when idle and `1` to request another animation frame. A reentrant call returns `-1`. If a v1 driver's accepted view requires v2, the driver withholds the packet and returns `-2`. The JS host disposes the session and throws an error.
 - `nb_wb_needs_frame() -> Int32` (`0` or `1`).
 - `nb_wb_push_pointer(x_pt: Float, y_pt: Float, phase: Int32, btn: Int32, mods: Int32, seq_id: Int32) -> Unit`
   (`phase`: `0=Down, 1=Move, 2=Up, 3=Cancel`; `btn`: `0=Primary, 1=Aux, 2=Secondary`).
@@ -83,13 +84,29 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 - `nb_wb_push_paste(text: String) -> Unit`
   JS checks the session when an asynchronous clipboard read resolves. Wasm captures the current IME session when it queues a paste, marked text, commit, or unmark. If an earlier event in the same frame transfers focus, the runtime discards stale input before editing the new field.
 - `nb_wb_push_ax_action(action_kind: Int32, ax_rev: Int32, packed_id_lo: Int32, packed_id_hi: Int32, value_text: String) -> Unit`
-  (`action_kind`: `1=Invoke, 2=SetFocus, 3=SetValue`).
+  (`action_kind`: `1=Press, 2=SetFocus, 3=SetValue`).
 - `nb_wb_font_ready() -> Unit`
   The JS host waits for `document.fonts.ready` after each `loading` event and reports newly loaded faces once per batch. A pending `font_epoch` change waits for the next non-reentrant `nb_wb_step` after `UnmarkText` if composition is active.
 - `nb_wb_surface_dirty() -> Unit`
   Notifies Wasm that an external canvas surface updated its revision.
 - `nb_wb_debug_stat(kind: Int32) -> Int32`
   Inspection counters for E2E & telemetry:
-  `0=accepted_frames, 1=font_epoch, 2=discard_ime_count, 3=ax_rev, 4=ax_node_count, 5=active_ime_marked(0/1), 6=dark_theme(0/1), 7=palette_open(0/1), 8=vl_scroll_y_x10, 9=last_nbfp_bytes, 10=last_nbex_bytes, 11=last_nbax_bytes, 12=ime_session_id, 13=shell_caps, 14=primary_mod`.
+  `0=accepted_frames, 1=font_epoch, 2=discard_ime_count, 3=ax_rev, 4=ax_node_count, 5=active_ime_marked(0/1), 6=dark_theme(0/1), 7=palette_open(0/1), 8=vl_scroll_y_x10, 9=last_nbfp_bytes, 10=last_nbex_bytes, 11=last_nbax_bytes, 12=ime_session_id, 13=shell_caps, 14=primary_mod, 15=nbax_v2_required(0/1)` (set while a v1 driver withholds NBAX because the accepted view uses roles `11..14`).
 - `nb_wb_debug_last_clipboard() -> String` (returns last text passed to `clipboard_write` for E2E assertions).
 - `nb_wb_run_script(name: String) -> String` (placeholder in the browser production bundle so headless SVG/audit script harnesses do not inflate cold download; all 13 `--script` gates run via `examples/workbench_app` / desktop hosts).
+
+## 4. NBAX Versions and ARIA Mirror
+
+JS rejects packets that do not match the version negotiated at startup. NBFP and NBEX stay at version `1`. Both NBAX versions use the same record layout and sizes.
+
+- v1 accepts roles `1..10` with a node flag mask of `0x3f`.
+- v2 accepts roles `1..14` with a node flag mask of `0x27f`. Only roles `11`, `13` and `14` can set `CHECKED` (`0x40`). Only enabled nodes with roles `11..14` can set `FOCUSABLE` (`0x200`), independently of `PRESS`. Bits 7 and 8 remain reserved.
+
+| Role | ARIA role | `aria-checked` |
+| --- | --- | --- |
+| 11 CheckBox | `checkbox` | `true`/`false` from `CHECKED` |
+| 12 RadioGroup | `radiogroup` | — |
+| 13 RadioButton | `radio` | `true`/`false` from `CHECKED` |
+| 14 Switch | `switch` | `true`/`false` from `CHECKED` |
+
+`aria-checked` is removed when a reused element changes to a non-checkable role. Clicking an enabled node with `PRESS` sends a `Press` action. Disabled nodes send nothing. A v1 driver withholds packets using roles `11..14` and reports the error through `nb_wb_init` or `nb_wb_step` as described in §3.

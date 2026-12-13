@@ -2608,11 +2608,14 @@ pub struct WindowAxSync {
   priv mut pending_push : Bool
   priv mut last_pushed_fid : UInt32
   priv mut last_pushed_focus : UInt64
+  priv nbax_v2 : Bool
 }
 
 ///|
-pub fn WindowAxSync::new() -> WindowAxSync {
+/// `nbax_v2=true` publishes `NBAX` v2; only valid after `@element.check_nbax_v2` succeeded.
+pub fn WindowAxSync::new(nbax_v2~ : Bool = false) -> WindowAxSync {
   {
+    nbax_v2,
     was_active: false,
     last_push_ns: 0UL,
     next_push_due_ns: 0UL,
@@ -2691,7 +2694,7 @@ pub fn[State, Msg] WindowAxSync::sync(
   }
   match rt.capture_ax_snapshot() {
     Some(snap) => {
-      let pkt = rt.encode_next_ax_packet(snap)
+      let pkt = rt.encode_next_ax_packet(snap, nbax_v2=self.nbax_v2)
       if win.publish_ax_packet(pkt) {
         rt.commit_ax_publish_success(pkt.next_published_values)
         self.last_push_ns = now_ns

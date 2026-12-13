@@ -85,14 +85,23 @@ pub fn[State, Msg] Runtime::capture_ax_snapshot(
 ///|
 /// Encode `snap` into frozen 72B `NBAX` v1 bytes against the last successfully published host
 /// value baseline (`last_published_ax_values`). Does NOT update the baseline until the host
-/// confirms publication via `commit_ax_publish_success`.
+/// confirms publication via `commit_ax_publish_success`. `nbax_v2=true` emits `NBAX` v2 and is
+/// only valid after `check_nbax_v2` succeeded for the host.
 pub fn[State, Msg] Runtime::encode_next_ax_packet(
   self : Runtime[State, Msg],
   snap : AxSnapshot,
+  nbax_v2~ : Bool = false,
 ) -> AxEncodedPacket {
   let next_rev = (self.ax_rev_counter + 1U) & nbax_rev_mask
   self.ax_rev_counter = if next_rev == 0U { 1U } else { next_rev }
-  encode_nbax_v1(snap, self.ax_rev_counter, self.last_published_ax_values)
+  if nbax_v2 {
+    encode_nbax_v2(snap, self.ax_rev_counter, self.last_published_ax_values, is_focusable=pk => {
+      self.accepted_ax_bindings.get(pk) is Some((_, _, flags)) &&
+      (flags & @engine.ctrl_focusable) != 0U
+    })
+  } else {
+    encode_nbax_v1(snap, self.ax_rev_counter, self.last_published_ax_values)
+  }
 }
 
 ///|
@@ -210,7 +219,7 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
     }
   }
 
-  // Pass 3: collect bottom-up concatenated descendant text (capped at 256 CU) for Buttons/MenuItems/Rows.
+  // Pass 3: collect descendant text for controls whose label comes from content.
   let desc_text = FixedArray::make(m, "")
   for i = m - 1; i >= 0; i = i - 1 {
     if hidden[i] {
@@ -314,8 +323,15 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
           explicit_label
         } else if role is StaticText {
           nd.text
-        } else if role is Button || role is MenuItem || role is Row {
-          desc_text[i]
+        } else if role is Button ||
+          role is MenuItem ||
+          role is Row ||
+          role.checked() is Some(_) {
+          if nd.kind is Text {
+            nd.text
+          } else {
+            desc_text[i]
+          }
         } else {
           ""
         }

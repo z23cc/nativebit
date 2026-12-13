@@ -24,6 +24,8 @@ REQUIRED = {
     "scripts/package_sdk.py",
     "scripts/build_macos_host.sh",
     "scripts/build_windows_host.py",
+    "platform/common/nb_wire.h",
+    "platform/common/nb_ax_wire.h",
     "templates/counter/moon.mod.in",
     "templates/counter/nativebit.json.in",
     "templates/counter/app/counter.mbt.in",

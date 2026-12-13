@@ -183,11 +183,12 @@ pub struct WebAxBridge {
   mut rev : UInt32
   mut node_count : Int32
   mut packet_bytes : Int32
+  priv nbax_v2 : Bool
 }
 
 ///|
-pub fn WebAxBridge::new() -> WebAxBridge {
-  { last_snapshot: None, rev: 0U, node_count: 0, packet_bytes: 0, }
+pub fn WebAxBridge::new(nbax_v2~ : Bool = false) -> WebAxBridge {
+  { last_snapshot: None, rev: 0U, node_count: 0, packet_bytes: 0, nbax_v2, }
 }
 
 ///|
@@ -202,7 +203,7 @@ pub fn[State, Msg] WebAxBridge::publish_accepted(
     prev.nodes == snap.nodes {
     return
   }
-  let pkt = rt.encode_next_ax_packet(snap)
+  let pkt = rt.encode_next_ax_packet(snap, nbax_v2=self.nbax_v2)
   for (packed_id, value) in pkt.external_values {
     host_ax_stage_value(
       pkt.rev,

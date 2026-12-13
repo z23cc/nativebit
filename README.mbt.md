@@ -67,7 +67,9 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 
 ## Implementation Status
 
-**Phase 5.1A adds reusable controls and a component gallery.** The Phase 5.0 SDK at `8c0822b` passed all seven jobs in [check](https://github.com/z23cc/nativebit/actions/runs/49055216335). Phase 4 device checks are still in progress. At `94f6598`, manual runs of [phase4-probes](https://github.com/z23cc/nativebit/actions/runs/48994700840) (2/2) and [android-spike](https://github.com/z23cc/nativebit/actions/runs/48994697150) (1/1) also passed.
+**Phase 5.1A shipped the component gallery on main.** All seven [CI jobs for `62d84c1`](https://github.com/z23cc/nativebit/actions/runs/49064137030) passed. Phase 4 device checks are still in progress. At `94f6598`, manual runs of [phase4-probes](https://github.com/z23cc/nativebit/actions/runs/48994700840) (2/2) and [android-spike](https://github.com/z23cc/nativebit/actions/runs/48994697150) (1/1) also passed.
+
+**Phase 5.1B is in development.** [NBAX v2](docs/phase5-spec.md#51b1-可勾选角色的协议准入) adds opt-in accessibility semantics for checkboxes, radio groups, radio buttons and switches. Counter and Gallery still use v1. The new roles are available for integration tests while Windows UI Automation runtime validation and the reusable controls remain open.
 
 | Platform | Verified scope | Remaining checks |
 |---|---|---|
@@ -203,7 +205,7 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-Local Phase 5.1A debug and release runs each passed 177 tests on Wasm, Wasm-GC and JS. Native passed 174 and reported three [panic tests](element/element_test.mbt) as unsupported.
+Local Phase 5.1B1 debug and release runs each passed 189 tests on Wasm, Wasm-GC and JS. Native passed 186 and reported three [panic tests](element/element_test.mbt) as unsupported.
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app

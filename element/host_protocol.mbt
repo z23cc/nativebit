@@ -37,3 +37,15 @@ pub fn check_host_protocol(
   check("NBAX", nbax_version.to_uint(), ax)
   check("wire ABI", wire_abi_version, wire)
 }
+
+///|
+/// Opt-in `NBAX` v2 handshake: the host must advertise `shell_cap_nbax_v2`.
+pub fn check_nbax_v2(shell_caps : UInt32) -> Unit raise HostProtocolError {
+  if (shell_caps & shell_cap_nbax_v2) == 0U {
+    raise ProtocolMismatch(
+      "NBAX",
+      nbax_version_v2.to_uint(),
+      nbax_version.to_uint(),
+    )
+  }
+}

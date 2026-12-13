@@ -25,7 +25,7 @@ function check(condition, message, submitResult = 2) {
   if (!condition) throw Object.assign(new RangeError(message), { submitResult });
 }
 
-function reader(bytes, magic, minLength) {
+function reader(bytes, magic, minLength, version = 1) {
   check(bytes.byteLength >= minLength, "truncated packet");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const u = at => view.getUint32(at, true);
@@ -33,7 +33,7 @@ function reader(bytes, magic, minLength) {
   const f = at => view.getFloat32(at, true);
   const short = at => view.getUint16(at, true);
   check(u(0) === magic, "bad packet magic");
-  check(short(4) === 1, "unsupported packet version", 4);
+  check(short(4) === version, "unsupported packet version", 4);
   return { u, i, f, short };
 }
 
@@ -102,8 +102,11 @@ export function decodeExt(bytes) {
   return { id:u(8), caps, epoch:u(16), entries };
 }
 
-export function decodeAx(bytes) {
-  const { u, i, f, short } = reader(bytes, 0x5841424e, 32);
+// FOCUSABLE (0x200) is independent of PRESS and valid only on enabled v2 roles.
+export function decodeAx(bytes, version = 1) {
+  check(version === 1 || version === 2, "unsupported NBAX version", 4);
+  const { u, i, f, short } = reader(bytes, 0x5841424e, 32, version);
+  const maxRole = version === 2 ? 14 : 10, flagMask = version === 2 ? 0x27f : 0x3f;
   const count = u(16), pool = u(20), revFlags = u(28), rev = revFlags & 0x3fffffff;
   check(short(6) === 32 && count <= 174761 && bytes.length <= 16777216 && rev > 0 &&
     pool === 32 + 72 * count && u(24) === bytes.length && pool <= bytes.length &&
@@ -118,10 +121,12 @@ export function decodeAx(bytes) {
   for (let n = 0; n < count; n++) {
     const at = 32 + 72 * n, lo = u(at), hi = u(at+4), parent = i(at+8), role = u(at+12);
     const key = hi + ":" + lo;
-    check((lo || hi) && !ids.has(key) && parent >= -1 && parent < n && role >= 1 && role <= 10, "invalid NBAX node");
+    check((lo || hi) && !ids.has(key) && parent >= -1 && parent < n && role >= 1 && role <= maxRole, "invalid NBAX node");
     ids.add(key);
     const [x,y,w,h] = words(f, at+16, 4), flags = u(at+56), mode = (flags >> 4) & 3;
-    check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && flags < 64 &&
+    check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && !(flags & ~flagMask) &&
+      (!(flags & 0x200) || (role > 10 && (flags & 1))) &&
+      (!(flags & 64) || role === 11 || role === 13 || role === 14) &&
       Boolean(flags & 2) === (focused === n), "invalid NBAX geometry or flags");
     const labelCU = u(at+36), totalCU = u(at+68), valueCU = u(at+44), valueOff = u(at+40);
     const selStart = i(at+48), selLen = i(at+52);
@@ -132,7 +137,7 @@ export function decodeAx(bytes) {
       value:mode === 1 ? string(valueOff,valueCU) : "", mode, flags, selStart,selLen,
       rowIndex:i(at+60),rowCount:i(at+64),totalCU });
   }
-  return { id:u(8), rev, revFlags, focused, nodes };
+  return { id:u(8), version, rev, revFlags, focused, nodes };
 }
 
 const vk = Object.freeze({

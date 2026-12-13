@@ -153,6 +153,8 @@ pub struct Runtime[State, Msg] {
   // P3.5: On-demand NSAccessibility metadata, frozen snapshot, and committed host value baseline.
   priv mut pending_ax_by_pk : Map[UInt64, AxMeta]
   priv mut accepted_ax_by_pk : Map[UInt64, AxMeta]
+  priv mut pending_ax_v2 : Bool
+  priv mut accepted_ax_v2 : Bool
   priv mut ax_capture : Bool
   priv mut last_accepted_ax_snapshot : AxSnapshot?
   priv mut accepted_ax_bindings : Map[UInt64, (Int32, Int32, UInt32)]
@@ -241,6 +243,8 @@ pub fn[State, Msg] Runtime::new(
     var_vl_unconverged: false,
     pending_ax_by_pk: Map([]),
     accepted_ax_by_pk: Map([]),
+    pending_ax_v2: false,
+    accepted_ax_v2: false,
     ax_capture: false,
     last_accepted_ax_snapshot: None,
     accepted_ax_bindings: Map([]),
@@ -349,6 +353,15 @@ pub fn[State, Msg] Runtime::set_shell_caps(
 ///|
 pub fn[State, Msg] Runtime::shell_caps(self : Runtime[State, Msg]) -> UInt32 {
   self.shell_caps
+}
+
+///|
+/// Whether the last accepted view uses a v2-only role. This is independent of
+/// on-demand AX capture and ignores candidate frames rejected by the host.
+pub fn[State, Msg] Runtime::requires_nbax_v2(
+  self : Runtime[State, Msg],
+) -> Bool {
+  self.accepted_ax_v2
 }
 
 ///|
@@ -468,6 +481,8 @@ pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::di
   self.pending_scroll_requests.clear()
   self.pending_ax_by_pk.clear()
   self.accepted_ax_by_pk.clear()
+  self.pending_ax_v2 = false
+  self.accepted_ax_v2 = false
   self.ax_capture = false
   self.last_accepted_ax_snapshot = None
   self.accepted_ax_bindings.clear()
@@ -1434,6 +1449,7 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
     self.scene.sync_cold_after_reconcile(self.arena, prev_focus)
     self.scene.sync_springs_after_reconcile(self.arena)
     self.pending_ax_by_pk = Map([])
+    self.pending_ax_v2 = false
     if !ax_arena_map.is_empty() {
       let ids = self.scene.stable_ids_in_arena_order(self.arena)
       for arena_idx, meta in ax_arena_map {
@@ -1441,6 +1457,9 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
           arena_idx < ids.length() &&
           ids[arena_idx].is_present() {
           self.pending_ax_by_pk[stable_key(ids[arena_idx])] = meta
+          if (meta.role_flags & 0xFFFFU) > ax_role_max_v1 {
+            self.pending_ax_v2 = true
+          }
         }
       }
     }
@@ -3991,6 +4010,7 @@ fn[State, Msg, H : HostOutboundPort] Runtime::frame_settle_final_result(
   if res is Accepted {
     self.accepted_actions = self.pending_actions
     self.accepted_ax_by_pk = self.pending_ax_by_pk
+    self.accepted_ax_v2 = self.pending_ax_v2
     self.last_accepted_packet = Some(base_snapshot)
     self.last_accepted_sidecar = sidecar_snapshot
   }

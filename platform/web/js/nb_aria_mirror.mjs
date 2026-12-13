@@ -1,11 +1,13 @@
 import { decodeAx, unpackU16Bytes } from "./nb_wire.mjs";
 
 const roles = [null, "group", "button", "textbox", "textbox", null,
-  "listbox", "option", "menu", "menuitem", "dialog"];
+  "listbox", "option", "menu", "menuitem", "dialog",
+  "checkbox", "radiogroup", "radio", "switch"];
+const checkable = role => role === 11 || role === 13 || role === 14;
 const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
 
 export function createMirror(container, push) {
-  let records = new Map(), rev = 0;
+  let records = new Map(), rev = 0, version = 1;
   const staged = new Map();
 
   function action(event, kind) {
@@ -27,7 +29,7 @@ export function createMirror(container, push) {
   });
 
   function publish(packed, len) {
-    const snapshot = decodeAx(unpackU16Bytes(packed, len));
+    const snapshot = decodeAx(unpackU16Bytes(packed, len), version);
     const next = new Map(), parents = [], previousSibling = new Map();
     const values = snapshot.nodes.map(n => {
       const key = identity(n.lo, n.hi);
@@ -77,6 +79,11 @@ export function createMirror(container, push) {
           el.removeAttribute("aria-multiline");
         }
       }
+      const checked = checkable(n.role) ? String(Boolean(n.flags & 64)) : null;
+      if (old?.checked !== checked) {
+        if (checked) el.setAttribute("aria-checked", checked);
+        else el.removeAttribute("aria-checked");
+      }
       const listed = n.role === 7 && n.rowIndex >= 0 && n.rowCount > 0;
       if (listed) {
         if (!old?.listed || old.rowIndex !== n.rowIndex) el.setAttribute("aria-posinset", n.rowIndex + 1);
@@ -87,7 +94,7 @@ export function createMirror(container, push) {
       }
       const content = value || (n.role === 5 ? n.label : "");
       if (text.data !== content) text.data = content;
-      const record = { ...n, el, text, value, left, top, listed };
+      const record = { ...n, el, text, value, left, top, listed, checked };
       next.set(key, record);
       parents.push(record);
     }
@@ -97,6 +104,11 @@ export function createMirror(container, push) {
     staged.clear();
   }
   return {
+    /** Sets the NBAX version negotiated with the Wasm entry; packets must match it. */
+    negotiate(next) {
+      if (next !== 1 && next !== 2) throw new Error("unsupported NBAX version " + next);
+      version = next;
+    },
     publish_ax_snapshot: publish,
     ax_stage_value(revision, lo, hi, value) {
       staged.set((revision >>> 0) + "/" + identity(lo, hi), value);

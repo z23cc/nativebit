@@ -276,12 +276,30 @@ class NativeBitTests(unittest.TestCase):
         private_app_paths = ("app/gallery.mbt", *(f"app/{path.name}" for path in tests))
         self.verify_web_project("gallery", private_app_paths)
 
-    def verify_web_project(self, template, private_app_paths):
+    @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")
+    @unittest.skipUnless(os.name == "posix", "Web CLI shutdown test requires POSIX SIGINT")
+    def test_web_nbax(self):
+        self.new_project()
+        probe = CLI.parents[1] / "bench" / "web" / "nbax.mbt.in"
+        shutil.copyfile(probe, self.project / "app" / "counter.mbt")
+        private_app_paths = ("app/counter.mbt", "app/counter_wbtest.mbt")
+        self.verify_web_project("nbax", private_app_paths, "--expect-rejection")
+
+        entry = self.project / "web" / "main.mbt"
+        source = entry.read_text(encoding="utf-8")
+        constructor = "WebDriver::new()"
+        self.assertEqual(source.count(constructor), 1, "Expected one default WebDriver")
+        entry.write_text(
+            source.replace(constructor, "WebDriver::new(nbax_v2=true)"), encoding="utf-8"
+        )
+        self.verify_web_project("nbax", private_app_paths)
+
+    def verify_web_project(self, template, private_app_paths, *args):
         parent_workspace = self.cwd / "moon.work"
         parent_contents = b"members = []\n"
         parent_workspace.write_bytes(parent_contents)
         build = self.project / "_build"
-        build.mkdir()
+        build.mkdir(exist_ok=True)
         sentinel = build / "existing.txt"
         sentinel.touch()
         stdout_path = self.cwd / "web.stdout"
@@ -322,7 +340,7 @@ class NativeBitTests(unittest.TestCase):
 
                 verify = CLI.parents[1] / "bench" / "web" / f"verify_{template}.mjs"
                 with subprocess.Popen(
-                    ["node", str(verify), url], cwd=self.cwd, start_new_session=True
+                    ["node", str(verify), url, *args], cwd=self.cwd, start_new_session=True
                 ) as browser:
                     try:
                         self.assertEqual(

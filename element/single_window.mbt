@@ -167,6 +167,7 @@ pub fn[
 /// when the window has no usable size; it is only consulted after `NeedFull`.
 /// Raises `RenderAborted` once every capability is rejected and `SubmitStalled` after
 /// `max_unaccepted_rounds` consecutive non-accepted rounds. Rounds without a submit do not count.
+/// Raises `ProtocolMismatch` if an accepted view requires NBAX v2 without opt-in.
 pub fn[
   State,
   Msg,
@@ -196,7 +197,13 @@ pub fn[
   )
   match res {
     None => ()
-    Some(Accepted) => self.unaccepted = 0
+    Some(Accepted) => {
+      // Detect a missing opt-in even when no screen reader has requested a tree.
+      if self.rt.requires_nbax_v2() {
+        check_nbax_v2(self.rt.shell_caps())
+      }
+      self.unaccepted = 0
+    }
     Some(failed) => {
       self.render_pending = true
       if failed is NeedFull && read_metrics() is Some((w_px, h_px, scale)) {

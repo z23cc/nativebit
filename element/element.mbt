@@ -302,7 +302,7 @@ pub fn[Msg] Element::ax(
   self.assert_unsealed()
   if !(role is None) {
     let keep_hidden = self.ax_role_flags & ax_flag_hidden
-    self.ax_role_flags = keep_hidden | (role.to_u32() & 0xFFFFU)
+    self.ax_role_flags = keep_hidden | role.meta_bits()
   }
   if label.length() > 0 {
     self.ax_label = label

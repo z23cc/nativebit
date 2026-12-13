@@ -170,7 +170,8 @@ struct AxNodeSpec {
   uint32_t total_cu;  // for unchanged / external
 };
 
-std::vector<uint8_t> build_ax(uint32_t rev, int32_t focused_idx, const std::vector<AxNodeSpec> &nodes) {
+std::vector<uint8_t> build_ax(
+    uint32_t rev, int32_t focused_idx, const std::vector<AxNodeSpec> &nodes, uint16_t version = NB_AX_VERSION) {
   std::vector<uint8_t> pool;
   std::vector<NbAxNodeRecord> recs;
   for (const AxNodeSpec &n : nodes) {
@@ -205,7 +206,7 @@ std::vector<uint8_t> build_ax(uint32_t rev, int32_t focused_idx, const std::vect
   const uint32_t pool_off = 32U + 72U * static_cast<uint32_t>(recs.size());
   NbAxHeader h{};
   h.magic = NB_AX_MAGIC;
-  h.version = NB_AX_VERSION;
+  h.version = version;
   h.hdr_bytes = NB_AX_HEADER_BYTES;
   h.focused_idx = focused_idx;
   h.node_count = static_cast<uint32_t>(recs.size());
@@ -472,7 +473,317 @@ void test_uia(int64_t app) {
   drain(app);
 }
 
-// --- (5) silent pump: 0 ticks, real sleeping, cross-thread wake --------------------------------
+template <typename T>
+T *uia_interface(IUnknown *provider) {
+  T *result = nullptr;
+  CHECK(provider->QueryInterface(__uuidof(T), reinterpret_cast<void **>(&result)) == S_OK && result != nullptr);
+  return result;
+}
+
+template <typename T>
+T *uia_pattern(IRawElementProviderSimple *provider, PATTERNID id) {
+  IUnknown *pattern = nullptr;
+  CHECK(provider->GetPatternProvider(id, &pattern) == S_OK && pattern != nullptr);
+  T *result = uia_interface<T>(pattern);
+  pattern->Release();
+  return result;
+}
+
+IRawElementProviderFragment *uia_navigate(IRawElementProviderFragment *from, NavigateDirection direction) {
+  IRawElementProviderFragment *result = nullptr;
+  CHECK(from->Navigate(direction, &result) == S_OK);
+  return result;
+}
+
+void check_uia_control_type(IRawElementProviderSimple *provider, long expected) {
+  VARIANT type{};
+  CHECK(provider->GetPropertyValue(UIA_ControlTypePropertyId, &type) == S_OK);
+  CHECK(type.vt == VT_I4 && type.lVal == expected);
+  CHECK(VariantClear(&type) == S_OK);
+}
+
+void check_uia_packed_id(IUnknown *provider, uint64_t expected) {
+  auto *fragment = uia_interface<IRawElementProviderFragment>(provider);
+  SAFEARRAY *runtime_id = nullptr;
+  CHECK(fragment->GetRuntimeId(&runtime_id) == S_OK && runtime_id != nullptr);
+  VARTYPE type = VT_EMPTY;
+  CHECK(SafeArrayGetVartype(runtime_id, &type) == S_OK && type == VT_I4);
+  LONG lo_index = 2;
+  LONG hi_index = 3;
+  LONG lo = 0;
+  LONG hi = 0;
+  CHECK(SafeArrayGetElement(runtime_id, &lo_index, &lo) == S_OK);
+  CHECK(SafeArrayGetElement(runtime_id, &hi_index, &hi) == S_OK);
+  const uint64_t pk = (static_cast<uint64_t>(static_cast<uint32_t>(hi)) << 32) | static_cast<uint32_t>(lo);
+  CHECK(pk == expected);
+  CHECK(SafeArrayDestroy(runtime_id) == S_OK);
+  fragment->Release();
+}
+
+void check_uia_press(int64_t app, int64_t w, uint32_t rev, uint64_t expected_pk) {
+  const auto entries = poll_all(app);
+  CHECK(entries.size() == 1U);
+  const NbDispatchEntry &entry = entries[0].e;
+  CHECK(entry.channel == NB_DISPATCH_CHAN_AX_ACTION && entry.barrier_serial != 0ULL);
+  uint32_t meta[3] = {};
+  uint64_t pk = 0;
+  int32_t nbytes = 0;
+  CHECK(nb_host_take_ax_action(app, entry.payload_handle, meta, &pk, nullptr, 0, &nbytes) == 1);
+  CHECK(meta[0] == NB_AX_ACTION_PRESS && meta[1] == win_id(w) && meta[2] == rev);
+  CHECK(pk == expected_pk && nbytes == 0);
+  nb_host_ack_barrier(app, entry.barrier_serial);
+}
+
+// --- (5) NBAX v2 validation and checkable UIA providers ----------------------------------------
+void test_uia_v2(int64_t app) {
+  const HRESULT not_enabled = static_cast<HRESULT>(0x80040200UL);
+  const HRESULT not_supported = static_cast<HRESULT>(0x80040204UL);
+  const HRESULT invalid_operation = static_cast<HRESULT>(0x80131509UL);
+  const uint32_t enabled = NB_AX_NODE_FLAG_ENABLED;
+  const uint32_t press = NB_AX_NODE_FLAG_PRESS;
+  const uint32_t checked = NB_AX_NODE_FLAG_CHECKED;
+  constexpr uint32_t focusable = 0x200U;  // NB_AX_NODE_FLAG_FOCUSABLE on the wire.
+  const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
+  CHECK(w != 0);
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_NBAX_V2) != 0U);
+  uint32_t versions[NB_PROTO_VERSION_COUNT] = {};
+  CHECK(nb_host_protocol_versions(versions) == 1 && versions[4] == 1U);
+
+  const AxNodeSpec button = {0x20, -1, 2U, 0, 0, 80, 24, enabled | press, u"Save", u"", 0, 0};
+  AxNodeSpec bad = button;
+  for (uint32_t role = NB_AX_ROLE_CHECK_BOX; role <= NB_AX_ROLE_SWITCH; ++role) {
+    bad.role = role;
+    CHECK(publish(w, build_ax(1, -1, {bad})) == 0);
+  }
+  bad = button;
+  bad.flags |= checked;
+  CHECK(publish(w, build_ax(1, -1, {bad})) == 0);
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  bad.role = NB_AX_ROLE_RADIO_GROUP;
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  bad = button;
+  bad.role = 0U;
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  bad.role = 15U;
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  bad = button;
+  bad.flags |= 0x80U;
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  bad = button;
+  bad.flags |= focusable;
+  CHECK(publish(w, build_ax(1, -1, {bad})) == 0);
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  bad.role = NB_AX_ROLE_CHECK_BOX;
+  bad.flags = press | focusable;
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  CHECK(publish(w, build_ax(1, -1, {button}, 0)) == 0);
+  CHECK(publish(w, build_ax(1, -1, {button}, 3)) == 0);
+
+  CHECK(publish(w, build_ax(1, -1, {button})) == 1);
+  auto *root = nb_win_uia_test_root(ctx(w));
+  CHECK(root != nullptr);
+  auto *root_fragment = uia_interface<IRawElementProviderFragment>(root);
+  auto *legacy_child = uia_navigate(root_fragment, NavigateDirection_FirstChild);
+  CHECK(legacy_child != nullptr);
+  legacy_child->Release();
+  CHECK(publish(w, build_ax(2, -1, {})) == 1);
+  CHECK(uia_navigate(root_fragment, NavigateDirection_FirstChild) == nullptr);
+
+  // The selected radio sits under a plain Group inside the inner RadioGroup.
+  std::vector<AxNodeSpec> nodes = {
+      {0x21, -1, NB_AX_ROLE_CHECK_BOX, 0, 0, 80, 24, enabled | press | checked, u"Check", u"", 0, 0},
+      {0x22, -1, NB_AX_ROLE_SWITCH, 0, 24, 80, 24, enabled | press, u"Switch", u"", 0, 0},
+      {0x23, -1, NB_AX_ROLE_CHECK_BOX, 0, 48, 80, 24, press, u"Disabled", u"", 0, 0},
+      {0x24, -1, NB_AX_ROLE_RADIO_GROUP, 0, 72, 80, 120, enabled, u"Outer", u"", 0, 0},
+      {0x25, 3, NB_AX_ROLE_RADIO_GROUP, 0, 72, 80, 96, enabled | focusable, u"Inner", u"", 0, 0},
+      {0x26, 4, 1U, 0, 72, 80, 96, enabled, u"Group", u"", 0, 0},
+      {0x100000027ULL, 5, NB_AX_ROLE_RADIO_BUTTON, 0, 72, 80, 24, enabled | press | checked, u"On", u"", 0, 0},
+      {0x28, 5, NB_AX_ROLE_RADIO_BUTTON, 0, 96, 80, 24, enabled | press, u"Off", u"", 0, 0},
+      {0x29, 5, NB_AX_ROLE_RADIO_BUTTON, 0, 120, 80, 24, press, u"Disabled radio", u"", 0, 0},
+      {0x2a, 3, NB_AX_ROLE_RADIO_BUTTON, 0, 168, 80, 24, enabled | press | checked, u"Outer radio", u"", 0, 0},
+  };
+  constexpr uint32_t checkable_rev = 3U;
+  CHECK(publish(w, build_ax(checkable_rev, -1, nodes, NB_AX_VERSION_V2)) == 1);
+
+  auto *checkbox = uia_navigate(root_fragment, NavigateDirection_FirstChild);
+  CHECK(checkbox != nullptr);
+  auto *switch_node = uia_navigate(checkbox, NavigateDirection_NextSibling);
+  CHECK(switch_node != nullptr);
+  auto *disabled_checkbox = uia_navigate(switch_node, NavigateDirection_NextSibling);
+  CHECK(disabled_checkbox != nullptr);
+  auto *outer = uia_navigate(disabled_checkbox, NavigateDirection_NextSibling);
+  CHECK(outer != nullptr);
+  auto *inner = uia_navigate(outer, NavigateDirection_FirstChild);
+  CHECK(inner != nullptr);
+  outer->Release();
+  auto *group = uia_navigate(inner, NavigateDirection_FirstChild);
+  CHECK(group != nullptr);
+  auto *selected_radio = uia_navigate(group, NavigateDirection_FirstChild);
+  CHECK(selected_radio != nullptr);
+  group->Release();
+  auto *unselected_radio = uia_navigate(selected_radio, NavigateDirection_NextSibling);
+  CHECK(unselected_radio != nullptr);
+  auto *disabled_radio = uia_navigate(unselected_radio, NavigateDirection_NextSibling);
+  CHECK(disabled_radio != nullptr);
+
+  const auto toggle_pattern = [](IRawElementProviderFragment *node, long control_type, ToggleState expected) {
+    auto *simple = uia_interface<IRawElementProviderSimple>(node);
+    check_uia_control_type(simple, control_type);
+    IUnknown *invoke = nullptr;
+    CHECK(simple->GetPatternProvider(UIA_InvokePatternId, &invoke) == S_OK && invoke == nullptr);
+    auto *toggle = uia_pattern<IToggleProvider>(simple, UIA_TogglePatternId);
+    ToggleState state = ToggleState_Indeterminate;
+    CHECK(toggle->get_ToggleState(&state) == S_OK && state == expected);
+    simple->Release();
+    return toggle;
+  };
+  auto *check_toggle = toggle_pattern(checkbox, UIA_CheckBoxControlTypeId, ToggleState_On);
+  auto *switch_toggle = toggle_pattern(switch_node, UIA_ButtonControlTypeId, ToggleState_Off);
+  auto *disabled_toggle = toggle_pattern(disabled_checkbox, UIA_CheckBoxControlTypeId, ToggleState_Off);
+  const auto selection_item = [](IRawElementProviderFragment *node, BOOL expected) {
+    auto *simple = uia_interface<IRawElementProviderSimple>(node);
+    check_uia_control_type(simple, UIA_RadioButtonControlTypeId);
+    auto *item = uia_pattern<ISelectionItemProvider>(simple, UIA_SelectionItemPatternId);
+    BOOL selected = !expected;
+    CHECK(item->get_IsSelected(&selected) == S_OK && selected == expected);
+    simple->Release();
+    return item;
+  };
+  auto *selected = selection_item(selected_radio, TRUE);
+  auto *unselected = selection_item(unselected_radio, FALSE);
+  auto *disabled = selection_item(disabled_radio, FALSE);
+
+  IRawElementProviderSimple *container = nullptr;
+  CHECK(selected->get_SelectionContainer(&container) == S_OK && container != nullptr);
+  check_uia_packed_id(container, nodes[4].pk);
+  auto *selection = uia_pattern<ISelectionProvider>(container, UIA_SelectionPatternId);
+  BOOL multiple = TRUE;
+  CHECK(selection->get_CanSelectMultiple(&multiple) == S_OK && multiple == FALSE);
+  SAFEARRAY *items = nullptr;
+  CHECK(selection->GetSelection(&items) == S_OK && items != nullptr);
+  CHECK(SafeArrayGetDim(items) == 1U);
+  VARTYPE item_type = VT_EMPTY;
+  CHECK(SafeArrayGetVartype(items, &item_type) == S_OK && item_type == VT_UNKNOWN);
+  LONG lower = -1;
+  LONG upper = -1;
+  CHECK(SafeArrayGetLBound(items, 1U, &lower) == S_OK);
+  CHECK(SafeArrayGetUBound(items, 1U, &upper) == S_OK && upper == lower);
+  IUnknown *item = nullptr;
+  CHECK(SafeArrayGetElement(items, &lower, &item) == S_OK && item != nullptr);
+  check_uia_packed_id(item, nodes[6].pk);
+  item->Release();
+  CHECK(SafeArrayDestroy(items) == S_OK);
+  container->Release();
+
+  drain(app);
+  const auto check_focusable = [](IRawElementProviderFragment *node, VARIANT_BOOL expected) {
+    auto *simple = uia_interface<IRawElementProviderSimple>(node);
+    VARIANT value{};
+    CHECK(simple->GetPropertyValue(UIA_IsKeyboardFocusablePropertyId, &value) == S_OK);
+    CHECK(value.vt == VT_BOOL && value.boolVal == expected);
+    CHECK(VariantClear(&value) == S_OK);
+    simple->Release();
+  };
+  check_focusable(checkbox, VARIANT_FALSE);
+  CHECK(checkbox->SetFocus() == not_supported);
+  CHECK(poll_all(app).empty());
+  check_focusable(disabled_checkbox, VARIANT_FALSE);
+  CHECK(disabled_checkbox->SetFocus() == not_enabled);
+  CHECK(poll_all(app).empty());
+  check_focusable(inner, VARIANT_TRUE);
+  CHECK(inner->SetFocus() == S_OK);
+  {
+    const auto entries = poll_all(app);
+    CHECK(entries.size() == 1U);
+    const NbDispatchEntry &entry = entries[0].e;
+    CHECK(entry.channel == NB_DISPATCH_CHAN_AX_ACTION && entry.barrier_serial != 0ULL);
+    uint32_t meta[3] = {};
+    uint64_t pk = 0;
+    int32_t nbytes = 0;
+    CHECK(nb_host_take_ax_action(app, entry.payload_handle, meta, &pk, nullptr, 0, &nbytes) == 1);
+    CHECK(meta[0] == NB_AX_ACTION_FOCUS && meta[1] == win_id(w) && meta[2] == checkable_rev);
+    CHECK(pk == nodes[4].pk && nbytes == 0);
+    nb_host_ack_barrier(app, entry.barrier_serial);
+  }
+
+  CHECK(check_toggle->Toggle() == S_OK);
+  check_uia_press(app, w, checkable_rev, nodes[0].pk);
+  CHECK(switch_toggle->Toggle() == S_OK);
+  check_uia_press(app, w, checkable_rev, nodes[1].pk);
+  CHECK(unselected->Select() == S_OK);
+  check_uia_press(app, w, checkable_rev, nodes[7].pk);
+  // Select the original radio again before a snapshot reflects the first selection.
+  CHECK(selected->Select() == S_OK);
+  check_uia_press(app, w, checkable_rev, nodes[6].pk);
+  CHECK(disabled_toggle->Toggle() == not_enabled);
+  CHECK(poll_all(app).empty());
+  CHECK(disabled->Select() == not_enabled);
+  CHECK(poll_all(app).empty());
+  CHECK(selected->RemoveFromSelection() == invalid_operation);
+  CHECK(poll_all(app).empty());
+
+  // Retry stages a checked-only change until the next Accepted submit.
+  CHECK(nb_win_test_window_set_next_submit_retry(w, 1) == 1);
+  CHECK(submit(w) == NB_SUBMIT_RETRY);
+  const int32_t before = nb_win_uia_test_notification_count(ctx(w));
+  nodes[0].flags &= ~checked;
+  CHECK(publish(w, build_ax(4, -1, nodes, NB_AX_VERSION_V2)) == 1);
+  CHECK(nb_win_uia_test_notification_count(ctx(w)) == before);
+  ToggleState state = ToggleState_Indeterminate;
+  CHECK(check_toggle->get_ToggleState(&state) == S_OK && state == ToggleState_On);
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  CHECK(nb_win_uia_test_notification_count(ctx(w)) > before);
+  CHECK(check_toggle->get_ToggleState(&state) == S_OK && state == ToggleState_Off);
+
+  const auto check_old_pattern_getters = [check_toggle, selected, selection](HRESULT expected) {
+    ToggleState toggle_state = ToggleState_Indeterminate;
+    BOOL value = FALSE;
+    IRawElementProviderSimple *selection_container = nullptr;
+    CHECK(check_toggle->get_ToggleState(&toggle_state) == expected);
+    CHECK(selected->get_IsSelected(&value) == expected);
+    CHECK(selected->get_SelectionContainer(&selection_container) == expected);
+    CHECK(selection->get_CanSelectMultiple(&value) == expected);
+    CHECK(selection->get_IsSelectionRequired(&value) == expected);
+  };
+
+  // The providers still resolve their packed IDs after the nodes change roles.
+  nodes[0].role = 2U;
+  nodes[4].role = 1U;
+  nodes[4].flags = enabled;
+  nodes[6].role = 2U;
+  nodes[6].flags &= ~checked;
+  CHECK(publish(w, build_ax(5, -1, nodes, NB_AX_VERSION_V2)) == 1);
+  check_old_pattern_getters(not_supported);
+
+  CHECK(publish(w, build_ax(6, -1, {}, NB_AX_VERSION_V2)) == 1);
+  CHECK(uia_navigate(root_fragment, NavigateDirection_FirstChild) == nullptr);
+  check_old_pattern_getters(kElementNotAvailable);
+  CHECK(check_toggle->Toggle() == kElementNotAvailable);
+  CHECK(selected->Select() == kElementNotAvailable);
+  CHECK(poll_all(app).empty());
+
+  selection->Release();
+  disabled->Release();
+  unselected->Release();
+  selected->Release();
+  disabled_toggle->Release();
+  switch_toggle->Release();
+  check_toggle->Release();
+  disabled_radio->Release();
+  unselected_radio->Release();
+  selected_radio->Release();
+  inner->Release();
+  disabled_checkbox->Release();
+  switch_node->Release();
+  checkbox->Release();
+  root_fragment->Release();
+  root->Release();
+  nb_host_window_destroy(w);
+  drain(app);
+}
+
+// --- (6) silent pump: 0 ticks, real sleeping, cross-thread wake --------------------------------
 void test_silent_pump(int64_t app) {
   const int64_t w = nb_win_test_create_logical_window(app, 400, 300, 1.0f);
   drain(app);
@@ -526,6 +837,7 @@ int main() {
   test_vk_mapping(app);
   test_retry_geometry(app);
   test_uia(app);
+  test_uia_v2(app);
   test_silent_pump(app);
   nb_host_app_destroy(app);
   std::printf("checks=%d\nWIN_SHELL_TSF_UIA_TEST_PASS\n", g_checks);

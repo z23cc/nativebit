@@ -1,4 +1,4 @@
-// Standalone macOS P3.5 NSAccessibility & NBAX v1 bridge regression suite (`docs/phase3-spec.md` §4.1 & §5).
+// Standalone macOS P3.5 NSAccessibility & NBAX v1/v2 bridge regression suite (`docs/phase3-spec.md` §4.1 & §5).
 // Compiled with `-fobjc-arc -Wall -Wextra -Werror -O2` and executed in CI.
 
 #import <Cocoa/Cocoa.h>
@@ -9,8 +9,8 @@
 #include "platform/macos/native/nb_host.h"
 #include "platform/macos/native/nb_window_macos.m"
 
-// Helper: build a valid NBAX v1 packet from an array of NbAxNodeRecord + raw UTF-16LE pool.
-static NSMutableData *nb_test_build_nbax(
+static NSMutableData *nb_test_build_nbax_version(
+    uint16_t version,
     uint32_t frame_id,
     int32_t focused_idx,
     uint32_t rev_flags,
@@ -22,7 +22,7 @@ static NSMutableData *nb_test_build_nbax(
   NbAxHeader hdr;
   memset(&hdr, 0, sizeof(hdr));
   hdr.magic = NB_AX_MAGIC;
-  hdr.version = NB_AX_VERSION;
+  hdr.version = version;
   hdr.hdr_bytes = NB_AX_HEADER_BYTES;
   hdr.frame_id = frame_id;
   hdr.focused_idx = focused_idx;
@@ -40,6 +40,16 @@ static NSMutableData *nb_test_build_nbax(
     [out appendData:pool];
   }
   return out;
+}
+
+static NSMutableData *nb_test_build_nbax(
+    uint32_t frame_id,
+    int32_t focused_idx,
+    uint32_t rev_flags,
+    const NbAxNodeRecord *recs,
+    uint32_t node_count,
+    NSData *pool) {
+  return nb_test_build_nbax_version(NB_AX_VERSION, frame_id, focused_idx, rev_flags, recs, node_count, pool);
 }
 
 static uint32_t nb_test_pool_append_str(NSMutableData *pool, NSString *s, uint32_t *out_cu) {
@@ -530,8 +540,155 @@ int main(void) {
       assert([[loneEl accessibilityTitle] characterAtIndex:1] == (unichar)'!');
     }
 
-    // 13. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
-    NSMutableData *pktFinal = nb_test_build_nbax(38U, 4, 7U, recs1, 6U, pool1);
+    // 13. Reject invalid NBAX versions, roles, and flags without changing the published tree.
+    {
+      const struct {
+        uint16_t version;
+        uint32_t role;
+        uint32_t flags;
+        uint32_t count;
+      } invalid[] = {
+          {1U, 11U, 0U, 1U},
+          {1U, 2U, 0x40U, 1U},
+          {2U, 12U, 0x40U, 1U},
+          {2U, 2U, 0x40U, 1U},
+          {2U, 11U, 0x80U, 1U},
+          {2U, 15U, 0U, 1U},
+          {2U, 0U, 0U, 1U},
+          {3U, 0U, 0U, 0U},
+          {0U, 0U, 0U, 0U},
+      };
+      NSArray *publishedRoots = [view accessibilityChildren];
+      NbAxElement *publishedEl = publishedRoots[0];
+      NSDictionary *publishedValues = ctx.axCommittedValues;
+      int32_t posted = g_nb_test_ax_notifications_posted;
+      for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+        NbAxNodeRecord rec = nb_test_make_rec(700ULL, -1, invalid[i].role, 0, 0, 20, 20, invalid[i].flags);
+        NSData *pkt = nb_test_build_nbax_version(invalid[i].version, 38U, -1, 7U, &rec, invalid[i].count, nil);
+        assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt.bytes, (int32_t)pkt.length) == 0);
+        assert(ctx.axSnapshotRev == 6U);
+        assert([view accessibilityChildren] == publishedRoots);
+        assert(ctx.axCommittedValues == publishedValues);
+        assert(!publishedEl.invalidated && [[publishedEl accessibilityTitle] isEqualToString:@"\uFFFD!"]);
+        assert(g_nb_test_ax_notifications_posted == posted);
+      }
+    }
+
+    // 14. Compare NBAX v2 roles, subroles, and numeric values with AppKit controls.
+    uint32_t pressFlags = NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_PRESS;
+    uint32_t checkedPressFlags = pressFlags | NB_AX_NODE_FLAG_CHECKED;
+    NbAxNodeRecord checks[] = {
+        nb_test_make_rec(801ULL, -1, 11U, 0, 0, 20, 20, checkedPressFlags),
+        nb_test_make_rec(802ULL, -1, 12U, 0, 20, 20, 40, NB_AX_NODE_FLAG_ENABLED),
+        nb_test_make_rec(803ULL, 1, 13U, 0, 20, 20, 20, checkedPressFlags),
+        nb_test_make_rec(804ULL, -1, 14U, 0, 60, 20, 20, checkedPressFlags),
+    };
+    NSData *checkedPkt = nb_test_build_nbax_version(2U, 38U, -1, 7U, checks, 4U, nil);
+    assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)checkedPkt.bytes, (int32_t)checkedPkt.length) == 1);
+    NSArray *checkRoots = [view accessibilityChildren];
+    assert(checkRoots.count == 3U);
+    NbAxElement *checkboxEl = checkRoots[0];
+    NbAxElement *radioGroupEl = checkRoots[1];
+    NbAxElement *switchEl = checkRoots[2];
+    assert([[radioGroupEl accessibilityRole] isEqualToString:NSAccessibilityRadioGroupRole]);
+    assert([radioGroupEl accessibilityValue] == nil);
+    NSArray *radioChildren = [radioGroupEl accessibilityChildren];
+    assert(radioChildren.count == 1U);
+    NbAxElement *radioEl = radioChildren[0];
+    assert([[radioEl accessibilityRole] isEqualToString:NSAccessibilityRadioButtonRole]);
+
+    NSButton *nativeCheckbox = [NSButton checkboxWithTitle:@"Checkbox" target:nil action:NULL];
+    id nativeCheckboxAX = nativeCheckbox.cell;
+    NSSwitch *nativeSwitch = [[NSSwitch alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
+    assert([[checkboxEl accessibilityRole] isEqualToString:[nativeCheckboxAX accessibilityRole]]);
+    assert([nativeCheckboxAX accessibilitySubrole] == nil && [checkboxEl accessibilitySubrole] == nil);
+    assert([[switchEl accessibilityRole] isEqualToString:[nativeSwitch accessibilityRole]]);
+    assert([[switchEl accessibilitySubrole] isEqualToString:[nativeSwitch accessibilitySubrole]]);
+    assert([[switchEl accessibilityRoleDescription] isEqualToString:[nativeSwitch accessibilityRoleDescription]]);
+    NSArray<NbAxElement *> *checkableEls = @[checkboxEl, radioEl, switchEl];
+    for (NSInteger state = 1; state >= 0; state--) {
+      NSNumber *expected = @(state);
+      nativeCheckbox.state = state;
+      nativeSwitch.state = state;
+      for (id nativeEl in @[nativeCheckboxAX, nativeSwitch]) {
+        id value = [nativeEl accessibilityValue];
+        assert([value isKindOfClass:[NSNumber class]] && [value isEqualToNumber:expected]);
+      }
+      if (state == 0) {
+        checks[0].flags = checks[2].flags = checks[3].flags = pressFlags;
+        NSData *uncheckedPkt = nb_test_build_nbax_version(2U, 39U, -1, 8U, checks, 4U, nil);
+        assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)uncheckedPkt.bytes, (int32_t)uncheckedPkt.length) == 1);
+      }
+      for (NbAxElement *el in checkableEls) {
+        id value = [el accessibilityValue];
+        assert([value isKindOfClass:[NSNumber class]] && [value isEqualToNumber:expected]);
+      }
+    }
+
+    // 15. A CHECKED-only change on a surviving checkbox posts ValueChanged exactly once.
+    {
+      int32_t posted = g_nb_test_ax_notifications_posted;
+      ctx.inLiveResize = YES;
+      checks[0].flags = checkedPressFlags;
+      NSData *toggledPkt = nb_test_build_nbax_version(2U, 40U, -1, 9U, checks, 4U, nil);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)toggledPkt.bytes, (int32_t)toggledPkt.length) == 1);
+      assert([view accessibilityChildren][0] == checkboxEl);
+      assert(ctx.axPendingNotifications.count == 1U);
+      assert(ctx.axPendingNotifications[0][0] == checkboxEl);
+      assert([ctx.axPendingNotifications[0][1] isEqualToString:NSAccessibilityValueChangedNotification]);
+      ctx.inLiveResize = NO;
+      nb_ax_flush_deferred_notifications(ctx);
+      assert(g_nb_test_ax_notifications_posted == posted + 1);
+
+      NSData *unchangedPkt = nb_test_build_nbax_version(2U, 41U, -1, 10U, checks, 4U, nil);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)unchangedPkt.bytes, (int32_t)unchangedPkt.length) == 1);
+      assert(g_nb_test_ax_notifications_posted == posted + 1);
+    }
+
+    // 16. Press reaches the action ledger for enabled checkables and is rejected when disabled.
+    {
+      const uint64_t expectedIds[] = {801ULL, 803ULL, 804ULL};
+      for (NSUInteger i = 0; i < checkableEls.count; i++) {
+        assert([checkableEls[i] accessibilityPerformPress] == YES);
+        assert(nb_host_peek_dispatch(appH, 0, entries, 8) == 1);
+        NbDispatchEntry entry = entries[0];
+        assert(entry.channel == NB_DISPATCH_CHAN_AX_ACTION);
+        assert(nb_host_take_ax_action(appH, entry.payload_handle, meta3, &pkOut, utf8Buf, 64, &utf8Len) == 1);
+        assert(meta3[0] == NB_AX_ACTION_PRESS && pkOut == expectedIds[i]);
+        nb_host_consume_dispatch_entry(appH, NB_DISPATCH_CHAN_AX_ACTION, entry.payload_handle);
+        nb_host_ack_barrier(appH, entry.barrier_serial);
+      }
+      checks[0].flags &= ~NB_AX_NODE_FLAG_ENABLED;
+      checks[2].flags &= ~NB_AX_NODE_FLAG_ENABLED;
+      checks[3].flags &= ~NB_AX_NODE_FLAG_ENABLED;
+      NSData *disabledPkt = nb_test_build_nbax_version(2U, 42U, -1, 11U, checks, 4U, nil);
+      assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)disabledPkt.bytes, (int32_t)disabledPkt.length) == 1);
+      for (NbAxElement *el in checkableEls) {
+        assert(!el.invalidated);
+        assert([el accessibilityPerformPress] == NO);
+      }
+      assert(nb_host_peek_dispatch(appH, 0, entries, 8) == 0);
+      assert(app.axActions.count == 0U);
+    }
+
+    // 17. Both NBAX versions accept empty trees.
+    NSData *emptyV2 = nb_test_build_nbax_version(2U, 43U, -1, 12U, NULL, 0U, nil);
+    assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)emptyV2.bytes, (int32_t)emptyV2.length) == 1);
+    assert([view accessibilityChildren].count == 0U);
+    NSData *emptyV1 = nb_test_build_nbax(44U, -1, 13U, NULL, 0U, nil);
+    assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)emptyV1.bytes, (int32_t)emptyV1.length) == 1);
+    assert([view accessibilityChildren].count == 0U);
+
+    // 18. NBAX v2 is advertised through shell capabilities with the v1 protocol handshake.
+    assert((nb_host_shell_caps(appH) & NB_SHELLCAP_NBAX_V2) != 0U);
+    uint32_t versions[6] = {0};
+    assert(nb_host_protocol_versions(versions) == 1);
+    for (size_t i = 0; i < sizeof(versions) / sizeof(versions[0]); i++) {
+      assert(versions[i] == 1U);
+    }
+
+    // 19. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
+    NSMutableData *pktFinal = nb_test_build_nbax(45U, 4, 14U, recs1, 6U, pool1);
     assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pktFinal.bytes, (int32_t)pktFinal.length) == 1);
     NbAxElement *finalBtn = [[view accessibilityChildren][0] accessibilityChildren][0];
     assert([finalBtn accessibilityPerformPress] == YES);
@@ -545,7 +702,7 @@ int main(void) {
     assert(app.barrierPendingSerial == 0ULL);
 
     nb_host_app_destroy(appH);
-    printf("P35_AX_BRIDGE_TEST_PASS (13/13)\n");
+    printf("P35_AX_BRIDGE_TEST_PASS (19/19)\n");
     return 0;
   }
 }

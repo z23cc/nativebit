@@ -137,7 +137,7 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 把可复用交互放在现有 `base` 与 `element`，默认样式读取 [Theme](../base/theme.mbt)。已有输入、焦点、快捷键、菜单、列表和检查器优先复用。应用持有受控值，组件只发消息。样式、业务值、交互状态分离。禁用态应统一阻止指针、键盘和辅助动作。
 
-[当前 AxRole](../element/ax_packet.mbt) 只有 None、Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。NBAX v1 没有复选、单选和开关的专用角色及状态。先交付能正确映射的控件，其余控件必须先完成协议演进评审、跨端编解码、旧宿主兼容与真实辅助动作验证，不把无语义的视觉示例计为发布组件。
+[NBAX v1](../element/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。复选、单选和开关的专用角色及状态从 v2 开始引入。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
 
 | 批次 | 范围 | 退出依据 |
 |---|---|---|
@@ -147,9 +147,25 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 键盘规则按角色分派。Tab 跳过禁用项。按钮的 Space 由已有的焦点激活路径处理，Enter 在快捷键层指向当前按钮，消费后禁止再触发 Dialog 的默认操作。复选框、单选和开关只用 Space 激活，单选组另支持方向键。输入法组字期间 Enter 先交给输入法。测试分别计数指针、键盘、辅助动作与禁用时的消息。
 
-5.1B 采用协商版本的 NBAX v2，增加各角色及 checked、selected、expanded 状态，不向仅支持 v1 的解码器写入保留位。v1 继续支持原角色集，新语义缺失时显式拒绝启动相关示例。同步变更三端编解码和 [ABI 校验](../scripts/check_wire_abi_parity.py) 的角色上限、标志掩码及版本。验证 macOS 原生角色和值、Windows UIA Toggle 和 SelectionItem、Web ARIA 状态和反向动作。旧版宿主、新旧包交叉、未知位拒绝和空树更新均须有测试。
+5.1B 按批次协商 NBAX 版本，计划逐步引入 checked、selected、expanded 状态，不向仅支持 v1 的解码器写入保留位。v1 继续支持原角色集，新语义缺失时显式拒绝启动相关示例。同步变更三端编解码和 [ABI 校验](../scripts/check_wire_abi_parity.py) 的角色上限、标志掩码及版本。验证 macOS 原生角色和值、Windows UIA Toggle 和 SelectionItem、Web ARIA 状态和反向动作。旧版宿主、新旧包交叉、未知位拒绝和空树更新均须有测试。
 
 Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组件展示默认、禁用、键盘操作与深浅主题，至少一条可回放操作和一条语义断言。发布前逐一验证 NBAX 与宿主角色映射，不能以外观近似冒充完整语义。
+
+### 5.1B1 可勾选角色的协议准入
+
+首批支持勾选状态和独立的键盘聚焦能力。复用 32 字节头部、72 字节节点、原有的文本池与动作队列。应用通过 `.ax(role=CheckBox(checked), label="…")` 等形式提供受控状态。宿主从最近一次成功提交的快照读值，反向操作走已有的 `Press`。单选消息指定要选中的项目，重复选择同一项保持选中。拒绝的候选帧不能改变已发布状态。
+
+| 线值 | MoonBit 角色 | macOS | Windows UIA | Web |
+|---|---|---|---|---|
+| 11 | `CheckBox(Bool)` | AXCheckBox | CheckBox + Toggle | checkbox |
+| 12 | `RadioGroup` | AXRadioGroup | Group + Selection | radiogroup |
+| 13 | `RadioButton(Bool)` | AXRadioButton | RadioButton + SelectionItem | radio |
+| 14 | `Switch(Bool)` | AXButton + AXSwitch | Button + Toggle | switch |
+
+- **桌面**保留六项 v1 握手，旧客户端仍可连接新宿主。新宿主通过 shell 能力位 `1 << 11` 声明支持 v2。显式调用 `@host.run(..., nbax_v2=true)` 时，创建上下文后、开窗前检查该位，缺失时抛出 `ProtocolMismatch("NBAX", 2, 1)`。未启用的单窗应用在首次接受带 v2 角色的视图时报告错误，无需等待读屏器查询。
+- **Web** 在 `WebDriver::new(nbax_v2=true)` 上启用，入口通过 `driver.protocol_version(index)` 声明要求。只有索引 4 变成 2。JS 在启动前检查版本，Wasm 在创建 Runtime 前复核能力位。错配的驱动不得提交无障碍树。详见 [Web ABI](../platform/web/WEB_ABI.md#4-nbax-versions-and-aria-mirror)。
+- **编码**保留 v1 角色 1–10 和标志掩码 `0x3f`。v2 允许角色 1–14 和掩码 `0x27f`。`CHECKED`（`0x40`）只对 11、13、14 合法，未置位表示未勾选。`FOCUSABLE`（`0x200`）只对启用的 11–14 合法。它独立于 `PRESS`，Windows UIA 据此报告键盘聚焦能力并校验 `SetFocus`。第 7、8 位保留。未知版本、越界角色和未分配位均拒绝。空树仍检查版本。自定义宿主需要先协商再选择编码器，直接把 v2 角色交给底层 `encode_nbax_v1` 会中止程序。
+- **后续准入**先验证 Windows UIA 运行时，再接入受控控件与 Gallery。Select 的展开和收起需分别传达目标态，重复展开不得反向关闭。Tabs 和选项的 `selected`、Select 的 `expanded` 及新角色仍须单独协商，当前解码器拒绝这些保留位。
 
 ## 6. 真实应用验证
 
@@ -282,4 +298,14 @@ python3 -B scripts/test_package_sdk.py -v
 
 Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，逐文件 gzip 级别 9 后求和。旧工作台 533,740 B、gzip 189,665 B，旧预览器 96,602 B、484 个定义函数。
 
-Windows 两个外部入口仅在 macOS 上做了 MoonBit 类型检查，5.1A 的 Windows 链接、交互桌面、系统中文输入法和真实读屏均待验证。非模态菜单沿用已有焦点行为，Tab 移到背景控件时菜单可能保持打开。NBAX v1 的列表角色和行位置已验证，专用选中状态与扩展控件按 5.1B 独立准入。
+5.1A 合入 `62d84c1` 后，[远端 check](https://github.com/z23cc/nativebit/actions/runs/49064137030) 7 项通过。Windows x64 MSVC 已验证两个外部入口的链接和非法尺寸退出，WARP 验证了 Counter。交互桌面、系统中文输入法和真实读屏仍待验证。非模态菜单沿用已有焦点行为，Tab 移到背景控件时菜单可能保持打开。NBAX v1 的列表角色和行位置已验证，专用选中状态与扩展控件按 5.1B 独立准入。
+
+### 5.1B1 协议与宿主验证
+
+本轮基于 `62d84c1` 在 macOS arm64 上验证，使用 moon 0.1.20261207。Counter 和 Gallery 继续使用 v1。独立的[测试应用](../bench/web/nbax.mbt.in)演示 v2 角色和受控状态。新增的 `AxRole` 变体需要调用方检查已有的穷尽匹配。
+
+- 七个共享包的 Debug、Release 结果相同。Wasm、Wasm-GC、JS 各通过 189 项，native 通过 186 项，原有 3 项 panic 测试不支持。[ABI 校验](../scripts/check_wire_abi_parity.py)比对了 72 个常量、9 个结构体大小和 15 个字段偏移。回归覆盖错误版本、非法标志、空树、文本叶子名称、只可点击和只可聚焦的控件。
+- macOS 使用 `./scripts/build_macos_host.sh --run-tests` 通过 19 项 AX 桥接测试。独立项目的 Metal 真窗通过进程内 NSAccessibility 操作，7 次 Accepted 与发布的快照逐帧对应，覆盖复选、单选互斥与重复选择、开关、禁用与恢复，关窗后正常返回。新旧宿主库与 v1 入口交叉链接均通过探针，v2 入口配旧库在开窗前报协议错并返回 1。
+- Web 在安装锁定的浏览器依赖后运行 `NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_nativebit.py NativeBitTests.test_web_nbax -v`。Chromium 和 WebKit 均通过[版本拒绝、角色、状态和反向动作回放](../bench/web/verify_nbax.mjs)。两个 v1 模板、只读源码包断网复建、Chrome 工作台和 13 项桌面工作台脚本通过。Web 工作台合计 535,338 B，gzip 191,141 B，预算分别为 600,000 B 和 225,000 B。
+- Windows 的 [UIA 测试](../platform/windows/native/tests/test_win_shell_tsf_uia.cpp)已用 Zig 交叉编译并链接为 x64 可执行文件。新增用例覆盖连续选择、禁用、焦点能力、角色变化及清空树后访问已缓存的接口。仍需在 Windows x64 MSVC 环境运行 `python scripts/build_windows_host.py`。真实 VoiceOver、Narrator 和浏览器读屏体验尚未验收。
+- 既有 Windows 动作队列未校验已发布快照的修订号。若在发布节流期间用同一节点标识替换角色，旧的 Press 可能落入新回调。无头回放已复现此行为，Windows 真机路径待核对。应用在不同角色间应使用不同的稳定键。

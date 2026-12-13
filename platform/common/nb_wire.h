@@ -52,6 +52,7 @@
 #define NB_SHELLCAP_SF_SYMBOLS (1U << 8)
 #define NB_SHELLCAP_SYNC_CLIPBOARD (1U << 9)
 #define NB_SHELLCAP_RELIABLE_AX_DETECTION (1U << 10)
+#define NB_SHELLCAP_NBAX_V2 (1U << 11)
 
 // Modifier bitmask matching `engine/events.mbt`
 #define NB_MOD_SHIFT (1U << 0)
@@ -229,9 +230,17 @@ typedef struct {
   uint64_t payload_handle; // stable monotonic uint64_t handle into channel payload store
 } NbDispatchEntry;
 
-// Frozen 72B NBAX v1 on-demand accessibility wire constants & records (`docs/phase3-spec.md` §4.1).
+// NBAX shares the 32B header and 72B record across versions. The legacy
+// six-field handshake always reports NB_AX_VERSION, even on a v2 host.
 #define NB_AX_MAGIC 0x5841424EU
 #define NB_AX_VERSION 1U
+#define NB_AX_VERSION_V2 2U
+#define NB_AX_ROLE_MAX_V1 10U
+#define NB_AX_ROLE_CHECK_BOX 11U
+#define NB_AX_ROLE_RADIO_GROUP 12U
+#define NB_AX_ROLE_RADIO_BUTTON 13U
+#define NB_AX_ROLE_SWITCH 14U
+#define NB_AX_ROLE_MAX_V2 14U
 #define NB_AX_HEADER_BYTES 32U
 #define NB_AX_RECORD_BYTES 72U
 #define NB_AX_MAX_NODES 174761U
@@ -247,6 +256,12 @@ typedef struct {
 #define NB_AX_NODE_FLAG_FOCUSED (1U << 1)
 #define NB_AX_NODE_FLAG_PRESS (1U << 2)
 #define NB_AX_NODE_FLAG_SETTABLE (1U << 3)
+// Bits 4 and 5 encode the value mode in both versions.
+#define NB_AX_NODE_FLAG_CHECKED (1U << 6)
+// Independent of PRESS. Bits 7 and 8 remain reserved for selection and expansion.
+#define NB_AX_NODE_FLAG_FOCUSABLE (1U << 9)
+#define NB_AX_NODE_MASK_V1 0x3FU
+#define NB_AX_NODE_MASK_V2 0x27FU
 #define NB_AX_VALUE_MODE_EMPTY 0U
 #define NB_AX_VALUE_MODE_INLINE 1U
 #define NB_AX_VALUE_MODE_UNCHANGED 2U

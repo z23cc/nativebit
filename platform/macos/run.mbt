@@ -122,18 +122,23 @@ fn run_wait_ms(
 /// quit (Cmd+Q), then release every host resource and return. The process is never terminated here;
 /// the caller owns the exit code. Raises `@element.WindowRunError` for an invalid size, a stalled or
 /// aborted renderer, `@element.HostProtocolError` for a mismatched host library, and host or packet
-/// errors unchanged.
+/// errors unchanged. `nbax_v2` opts into NBAX v2 accessibility packets and raises
+/// `@element.HostProtocolError` before opening the window when the host lacks them.
 pub fn[S, M] run(
   app : @element.App[S, M],
   init : S,
   title~ : String,
   width~ : Int32,
   height~ : Int32,
+  nbax_v2~ : Bool = false,
 ) -> Unit raise {
   @element.validate_window_size(width, height)
   @element.check_host_protocol(host_protocol_versions())
   let ctx = AppContext::new()
   defer ctx.destroy()
+  if nbax_v2 {
+    @element.check_nbax_v2(ctx.shell_caps())
+  }
   let win = NativeWindow::new(ctx, string_to_utf8_bytes(title), width, height)
   defer win.destroy()
   let shaper = MacosTextShaper::for_window(ctx, win)
@@ -150,7 +155,8 @@ pub fn[S, M] run(
   defer rt.dispose(shaper, icons)
   defer win.set_frame_demand(false)
   rt.set_host_caps(ctx.caps())
-  rt.set_shell_caps(ctx.shell_caps() & run_shell_caps)
+  let nbax_cap = if nbax_v2 { @element.shell_cap_nbax_v2 } else { 0U }
+  rt.set_shell_caps(ctx.shell_caps() & (run_shell_caps | nbax_cap))
   rt.set_primary_mod(ctx.primary_mod())
   rt.set_double_click_interval_ns(double_click_interval_ns())
   let session = @element.WindowSession::new(rt, win.window_id())
@@ -219,7 +225,7 @@ pub fn[S, M] run(
       err => resize_error.val = Some(err)
     }
   }
-  let ax = WindowAxSync::new()
+  let ax = WindowAxSync::new(nbax_v2~)
   render(false)
   while !session.exit_requested() {
     let now_ns = host_now_ns()

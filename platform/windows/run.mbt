@@ -125,6 +125,8 @@ fn run_wait_ms(
 /// The process is never terminated here; the caller owns the exit code. Raises
 /// `@element.WindowRunError` for an invalid size, a stalled or aborted renderer,
 /// `@element.HostProtocolError` for a mismatched host library, and host or packet errors unchanged.
+/// `nbax_v2=true` publishes accessibility as `NBAX` v2 (checkable roles) and raises
+/// `ProtocolMismatch("NBAX", 2, 1)` before any window opens if the host lacks it.
 ///
 /// The Win32 modal sizing loop blocks the pump while the user drags a border: the window is
 /// redrawn at its final size after the drag ends, not during it.
@@ -134,11 +136,15 @@ pub fn[S, M] run(
   title~ : String,
   width~ : Int32,
   height~ : Int32,
+  nbax_v2~ : Bool = false,
 ) -> Unit raise {
   @element.validate_window_size(width, height)
   @element.check_host_protocol(host_protocol_versions())
   let ctx = AppContext::new()
   defer ctx.destroy()
+  if nbax_v2 {
+    @element.check_nbax_v2(ctx.shell_caps())
+  }
   let name = @utf8.encode(title)
   let handle = nb_win_window_create_standard(
     ctx.handle,
@@ -164,7 +170,9 @@ pub fn[S, M] run(
   defer rt.dispose(shaper, icons)
   defer win.set_frame_demand(false)
   rt.set_host_caps(ctx.caps())
-  rt.set_shell_caps(ctx.shell_caps() & run_shell_caps)
+  // The runtime sees the NBAX v2 bit only when this window opted in.
+  let nbax_cap = if nbax_v2 { @element.shell_cap_nbax_v2 } else { 0U }
+  rt.set_shell_caps(ctx.shell_caps() & (run_shell_caps | nbax_cap))
   rt.set_primary_mod(ctx.primary_mod())
   rt.set_double_click_interval_ns(double_click_interval_ns())
   let session = @element.WindowSession::new(rt, win.window_id())
@@ -194,7 +202,7 @@ pub fn[S, M] run(
     attempt_gen = generation
     let _ = session.render(now, shaper, icons, host, clipboard, submit, metrics)
   }
-  let ax = WindowAxSync::new()
+  let ax = WindowAxSync::new(nbax_v2~)
   render()
   while !session.exit_requested() {
     let now_ns = host_now_ns()

@@ -107,6 +107,10 @@ pub let shell_cap_sync_clipboard : UInt32 = 512U
 pub let shell_cap_reliable_ax_detection : UInt32 = 1024U
 
 ///|
+/// Host accepts `NBAX` v2 packets (checkable roles); see `check_nbax_v2`.
+pub let shell_cap_nbax_v2 : UInt32 = 2048U
+
+///|
 /// Default desktop macOS shell capability mask (`0x071FU`).
 pub let shell_cap_macos_default : UInt32 = shell_cap_multi_window |
   shell_cap_native_menubar |

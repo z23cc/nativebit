@@ -75,3 +75,17 @@ test "protocol handshake and Web capability masks" {
   assert_eq(@element.shell_cap_sync_clipboard, 1U << 9)
   assert_eq(@element.shell_cap_reliable_ax_detection, 1U << 10)
 }
+
+///|
+test "WebDriver negotiates NBAX v2 only when opted in" {
+  let legacy : WebDriver[Unit, Unit] = WebDriver::new()
+  let opted_in : WebDriver[Unit, Unit] = WebDriver::new(nbax_v2=true)
+  for i in 0..<6 {
+    assert_eq(legacy.protocol_version(i), 1)
+    assert_eq(opted_in.protocol_version(i), if i == 4 { 2 } else { 1 })
+  }
+  assert_eq(legacy.protocol_version(-1), 0)
+  assert_eq(legacy.protocol_version(6), 0)
+  assert_eq(opted_in.protocol_version(-1), 0)
+  assert_eq(opted_in.protocol_version(6), 0)
+}

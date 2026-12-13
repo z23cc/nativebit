@@ -4,7 +4,7 @@ let driver : @host.WebDriver[@@NB_STATE@@, @app.Msg] = @host.WebDriver::new(@@NB
 ///|
 #export_name("nb_wb_protocol_version")
 pub fn nb_wb_protocol_version(index : Int32) -> Int32 {
-  @host.protocol_version(index)
+  driver.protocol_version(index)
 }
 
 ///|

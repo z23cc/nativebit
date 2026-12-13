@@ -1,6 +1,8 @@
-// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1 strict validator,
+// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1/v2 strict validator,
 // immutable host value store, 30s hysteresis, and zero-reentrancy ledger actions.
 // Included by `nb_window_macos.m` (compiled with -fobjc-arc -Wall -Wextra -Werror -O2).
+
+#include "../../common/nb_ax_wire.h"
 
 BOOL g_nb_test_force_voiceover_off = NO;
 BOOL g_nb_test_suppress_ax_notifications = NO;
@@ -254,8 +256,17 @@ static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
     case 8U: return NSAccessibilityMenuRole;
     case 9U: return NSAccessibilityMenuItemRole;
     case 10U: return NSAccessibilityGroupRole; // Dialog uses Group + AXDialog subrole + "dialog" desc
+    case NB_AX_ROLE_CHECK_BOX: return NSAccessibilityCheckBoxRole;
+    case NB_AX_ROLE_RADIO_GROUP: return NSAccessibilityRadioGroupRole;
+    case NB_AX_ROLE_RADIO_BUTTON: return NSAccessibilityRadioButtonRole;
+    case NB_AX_ROLE_SWITCH: return NSAccessibilityButtonRole; // Matches NSSwitch: Button + AXSwitch
     default: return NSAccessibilityGroupRole;
   }
+}
+
+static BOOL nb_ax_role_is_checkable(uint32_t role) {
+  return role == NB_AX_ROLE_CHECK_BOX || role == NB_AX_ROLE_RADIO_BUTTON ||
+         role == NB_AX_ROLE_SWITCH;
 }
 
 @implementation NbAxElement
@@ -296,6 +307,9 @@ static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
   [self nbTouchQueried];
   if (self.axRole == 10U) {
     return NSAccessibilityDialogSubrole;
+  }
+  if (self.axRole == NB_AX_ROLE_SWITCH) {
+    return NSAccessibilitySwitchSubrole;
   }
   return nil;
 }
@@ -364,6 +378,10 @@ static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
 }
 
 - (id)accessibilityValue {
+  if (!self.invalidated && nb_ax_role_is_checkable(self.axRole)) {
+    [self nbTouchQueried];
+    return @((self.axFlags & NB_AX_NODE_FLAG_CHECKED) != 0U ? 1 : 0);
+  }
   return [self nbCurrentCommittedString];
 }
 
@@ -705,7 +723,7 @@ int32_t nb_host_window_publish_ax_snapshot(
     NbAxHeader hdr;
     memcpy(&hdr, bytes, sizeof(NbAxHeader));
     if (hdr.magic != NB_AX_MAGIC ||
-        hdr.version != NB_AX_VERSION ||
+        !nb_ax_valid_version(hdr.version) ||
         hdr.hdr_bytes != NB_AX_HEADER_BYTES ||
         hdr.node_count > NB_AX_MAX_NODES) {
       return 0;
@@ -757,14 +775,11 @@ int32_t nb_host_window_publish_ax_snapshot(
       if (rec.parent_idx < -1 || rec.parent_idx >= (int32_t)i) {
         return 0; // Violates strict parent_idx < own_idx DAG order
       }
-      if (rec.role < 1U || rec.role > 10U) {
+      if (!nb_ax_valid_role_flags(hdr.version, rec.role, rec.flags)) {
         return 0;
       }
       if (!isfinite(rec.x) || !isfinite(rec.y) || !isfinite(rec.w) || !isfinite(rec.h) ||
           rec.w < 0.0f || rec.h < 0.0f) {
-        return 0;
-      }
-      if ((rec.flags & 0xFFFFFFC0U) != 0U) {
         return 0;
       }
       if ((rec.flags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
@@ -903,7 +918,10 @@ int32_t nb_host_window_publish_ax_snapshot(
         }
         NSString *oldV = oldValues[pkNum];
         NSString *newV = nextValues[pkNum];
-        if ((oldV == nil && newV != nil) || (oldV != nil && newV == nil) ||
+        BOOL checkedChanged =
+            ((el.axFlags ^ rec.flags) & NB_AX_NODE_FLAG_CHECKED) != 0U &&
+            nb_ax_role_is_checkable(rec.role);
+        if (checkedChanged || (oldV == nil && newV != nil) || (oldV != nil && newV == nil) ||
             (oldV != nil && newV != nil && ![oldV isEqualToString:newV])) {
           [valueChangedEls addObject:el];
         }

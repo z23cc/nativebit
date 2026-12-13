@@ -81,10 +81,12 @@ function testFrame() {
   assert.deepEqual([x, y, w, h, ...radii, fill, border, borderWidth, blur, shadow, dx, dy],
     [1, 2, 40, 30, 3, 4, 5, 6, 0xf0a1b2c3, 0x90405060, 1.25, 2.5, 0x80112233, 8.25, -7.5]);
   assert.throws(() => decodeFrame(bytes.subarray(0, -1)), RangeError);
+  u16(4, 2);
+  assert.throws(() => decodeFrame(bytes), { name: "RangeError", submitResult: 4 });
 }
 
 function testExtensions() {
-  const { bytes, u32, f32 } = packet(32 + 3 * 48, "NBEX");
+  const { bytes, u16, u32, f32 } = packet(32 + 3 * 48, "NBEX");
   u32(8, 42);
   u32(12, 7);
   u32(16, 17);
@@ -104,6 +106,8 @@ function testExtensions() {
   assert.deepEqual(Array.from(entries[1].p.slice(0, 3)), [99, 0xff3f2f1f, 0x9800]);
   assert.deepEqual(Array.from(entries[2].p.slice(0, 4)), [23, 51, 0x9801, 1]);
   assert.throws(() => decodeExt(bytes.subarray(0, -1)), RangeError);
+  u16(4, 2);
+  assert.throws(() => decodeExt(bytes), { name: "RangeError", submitResult: 4 });
 }
 
 function testAccessibility() {
@@ -158,6 +162,43 @@ function testAccessibility() {
 
   u32(field + 36, 0x80000000);
   assert.throws(() => decodeAx(bytes), RangeError, "label must fit in the string pool");
+}
+
+function testAccessibilityVersions() {
+  const v1 = axSnapshot({ version: 1 });
+  const v2 = axSnapshot({ version: 2 });
+  const v3 = axSnapshot({ version: 3 });
+  const unsupported = { name: "RangeError", submitResult: 4 };
+  assert.equal(decodeAx(v1).version, 1);
+  assert.equal(decodeAx(v2, 2).version, 2);
+  assert.throws(() => decodeAx(v2), unsupported);
+  assert.throws(() => decodeAx(v2, 1), unsupported);
+  assert.throws(() => decodeAx(v1, 2), unsupported);
+  assert.throws(() => decodeAx(v3, 2), unsupported);
+  assert.throws(() => decodeAx(v3, 3), unsupported);
+
+  const decodeNode = (version, role, flags) =>
+    decodeAx(axSnapshot({ version, nodes: [{ role, flags }] }), version).nodes[0];
+  for (let role = 1; role <= 14; role++) {
+    assert.equal(decodeNode(2, role, 0x3f).role, role);
+    if (role <= 10) {
+      assert.equal(decodeNode(1, role, 0x3f).flags, 0x3f);
+    } else {
+      assert.throws(() => decodeNode(1, role, 0), /invalid NBAX node/);
+    }
+  }
+  assert.throws(() => decodeNode(1, 0, 0), /invalid NBAX node/);
+  assert.throws(() => decodeNode(2, 0, 0), /invalid NBAX node/);
+  assert.throws(() => decodeNode(2, 15, 0), /invalid NBAX node/);
+  assert.throws(() => decodeNode(1, 10, 0x40), /invalid NBAX geometry or flags/);
+  assert.throws(() => decodeNode(2, 11, 0x80), /invalid NBAX geometry or flags/);
+  for (const role of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12]) {
+    assert.throws(() => decodeNode(2, role, 0x40), /invalid NBAX geometry or flags/);
+  }
+  for (const role of [11, 13, 14]) {
+    assert.equal(decodeNode(2, role, 0x7f).flags, 0x7f);
+  }
+  assert.deepEqual(decodeAx(axSnapshot({ version: 2, nodes: [] }), 2).nodes, []);
 }
 
 function testKeys() {
@@ -410,31 +451,74 @@ class HostTarget extends InputTarget {
   }
 }
 
-function axButtonSnapshot() {
-  const { bytes, u16, u32 } = packet(104, "NBAX");
-  u16(6, 32);
-  u32(12, -1);
-  u32(16, 1);
-  u32(20, bytes.length);
-  u32(24, bytes.length);
-  u32(28, 1);
-  u32(32, 1);
-  u32(40, -1);
-  u32(44, 2);
-  u32(88, 5);
-  return [packBytesU16(bytes), bytes.length];
+class AxTarget extends HostTarget {
+  children = [];
+  attributes = new Map();
+  parentElement = null;
+
+  get firstElementChild() { return this.children[0] ?? null; }
+
+  get nextElementSibling() {
+    const siblings = this.parentElement?.children;
+    return siblings?.[siblings.indexOf(this) + 1] ?? null;
+  }
+
+  insertBefore(node, before) {
+    if (node === before) return;
+    node.remove();
+    const index = before === null ? this.children.length : this.children.indexOf(before);
+    assert(index >= 0);
+    this.children.splice(index, 0, node);
+    node.parentElement = this;
+  }
+
+  remove() {
+    if (!this.parentElement) return;
+    const { children } = this.parentElement;
+    children.splice(children.indexOf(this), 1);
+    this.parentElement = null;
+  }
+
+  appendChild(child) { return child; }
+  closest(selector) {
+    assert.equal(selector, "[data-nb-id]");
+    return this.dataset.nbId ? this : null;
+  }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name) { this.attributes.delete(name); }
 }
 
-async function withWebHostFixture(test, { initResult = 0, protocolVersion = 1 } = {}) {
+function axSnapshot({ version = 1, revision = 1, nodes = [{ role: 2, flags: 5 }] } = {}) {
+  const { bytes, u16, u32 } = packet(32 + nodes.length * 72, "NBAX");
+  u16(4, version);
+  u16(6, 32);
+  u32(12, nodes.findIndex(({ flags }) => flags & 2));
+  u32(16, nodes.length);
+  u32(20, bytes.length);
+  u32(24, bytes.length);
+  u32(28, revision);
+  nodes.forEach(({ role, flags, parent = -1 }, index) => {
+    const offset = 32 + index * 72;
+    u32(offset, index + 1);
+    u32(offset + 8, parent);
+    u32(offset + 12, role);
+    u32(offset + 56, flags);
+    u32(offset + 68, (flags & 0x20) ? 1 : 0);
+  });
+  return bytes;
+}
+
+function publishAx(host, bytes) {
+  host.publish_ax_snapshot(packBytesU16(bytes), bytes.length);
+}
+
+async function withWebHostFixture(test, {
+  initResult = 0, protocolVersions = [1, 1, 1, 1, 1, 1], initialAx = axSnapshot(),
+} = {}) {
   const canvas = Object.assign(new HostTarget(), { tabIndex: -1, getContext: () => ({}) });
   Object.assign(canvas.style, { touchAction: "pan-y", cursor: "crosshair" });
-  const mirror = Object.assign(new HostTarget(), {
-    firstElementChild: null,
-    insertBefore(node, before) {
-      assert.equal(before, null);
-      this.firstElementChild = node;
-    },
-  });
+  const mirror = new AxTarget();
   const fonts = new HostTarget(), faces = [];
   fonts[Symbol.iterator] = () => faces.values();
   const { promise: fontReady, resolve: finishFonts } = Promise.withResolvers();
@@ -479,11 +563,7 @@ async function withWebHostFixture(test, { initResult = 0, protocolVersion = 1 } 
     createElement(tag) {
       if (tag === "canvas") return { getContext: () => ({}) };
       assert.equal(tag, "div");
-      return Object.assign(new InputTarget(), {
-        appendChild: child => child,
-        closest: () => mirror.firstElementChild,
-        remove() { mirror.firstElementChild = null; },
-      });
+      return new AxTarget();
     },
     createTextNode: data => ({ data }),
   };
@@ -497,13 +577,15 @@ async function withWebHostFixture(test, { initResult = 0, protocolVersion = 1 } 
   WebAssembly.instantiate = async (_module, { host }) => {
     const calls = [];
     const record = name => (...args) => calls.push([name, ...args]);
-    sessions.push({ host, calls });
+    const session = { host, calls, initCaps: [] };
+    sessions.push(session);
     return {
       exports: {
-        nb_wb_protocol_version: () => protocolVersion,
-        nb_wb_init() {
+        nb_wb_protocol_version: index => protocolVersions[index],
+        nb_wb_init(_width, _height, _dpr, _primaryMod, caps) {
+          session.initCaps.push(caps);
           host.set_cursor(1);
-          host.publish_ax_snapshot(...axButtonSnapshot());
+          publishAx(host, initialAx);
           return initResult;
         },
         nb_wb_needs_frame: () => 1,
@@ -562,6 +644,71 @@ function clickAx(mirror, button) {
   const click = new Event("click");
   Object.defineProperty(click, "target", { value: button });
   mirror.dispatchEvent(click);
+}
+
+async function testWebHostNbaxV2() {
+  const nodes = [
+    { role: 11, flags: 0x45 },
+    { role: 12, flags: 1 },
+    { role: 13, flags: 5, parent: 1 },
+    { role: 14, flags: 0x44 },
+    { role: 11, flags: 1 },
+  ];
+  const initialAx = axSnapshot({ version: 2, nodes });
+  await withWebHostFixture(async ({ start, sessions, mirror, view }) => {
+    view.navigator.maxTouchPoints = 1;
+    const handle = await start();
+    const [{ host, calls, initCaps }] = sessions;
+    assert.deepEqual(initCaps, [32 | 64 | 2048]);
+    const [checkbox, group, toggle, readOnly] = mirror.children;
+    const radio = group.firstElementChild;
+    const attrs = element => [element.getAttribute("role"), element.getAttribute("aria-checked")];
+    assert.deepEqual([checkbox, group, radio, toggle, readOnly].map(attrs), [
+      ["checkbox", "true"], ["radiogroup", null], ["radio", "false"], ["switch", "true"], ["checkbox", "false"],
+    ]);
+    assert.equal(toggle.getAttribute("aria-disabled"), "true");
+
+    assert.throws(() => publishAx(host, axSnapshot()), /unsupported packet version/);
+    clickAx(mirror, toggle);
+    clickAx(mirror, readOnly);
+    assert.deepEqual(calls, [], "disabled nodes and nodes without PRESS cannot invoke");
+    clickAx(mirror, checkbox);
+    assert.deepEqual(calls, [["ax_action", 1, 1, 1, 0, ""]]);
+    assert.equal(handle.axActionCount, 1);
+
+    publishAx(host, axSnapshot({ version: 2, revision: 2, nodes: [
+      { role: 11, flags: 5 },
+      nodes[1],
+      { role: 13, flags: 0x45, parent: 1 },
+      { role: 2, flags: 5 },
+      nodes[4],
+    ] }));
+    assert.equal(mirror.firstElementChild, checkbox);
+    assert.equal(group.firstElementChild, radio);
+    assert.equal(mirror.children[2], toggle);
+    assert.deepEqual([checkbox, radio, toggle].map(attrs),
+      [["checkbox", "false"], ["radio", "true"], ["button", null]]);
+
+    publishAx(host, axSnapshot({ version: 2, revision: 3, nodes: [] }));
+    assert.deepEqual(mirror.children, []);
+  }, { protocolVersions: [1, 1, 1, 1, 2, 1], initialAx });
+}
+
+async function testWebHostNbaxV1() {
+  await withWebHostFixture(async ({ start, sessions, mirror, view, frames }) => {
+    view.navigator.maxTouchPoints = 1;
+    const handle = await start();
+    const [{ host, initCaps }] = sessions;
+    assert.deepEqual(initCaps, [32 | 64]);
+    assert.equal(mirror.firstElementChild.getAttribute("role"), "button");
+    assert.throws(() => publishAx(host, axSnapshot({ version: 2 })), /unsupported packet version/);
+
+    handle.exports.nb_wb_step = () => -2;
+    const [[id, callback]] = frames;
+    frames.delete(id);
+    assert.throws(() => callback(16), { message: "NBAX v2 roles used without nbax_v2 opt-in" });
+    assert.equal(handle.disposed, true);
+  });
 }
 
 async function testWebHostDisposeAndRestart() {
@@ -646,12 +793,18 @@ async function testPasteAcrossWebHostRestart() {
 async function testWebHostStartupFailureCleanup() {
   const failures = [
     [{ initResult: 1 }, /initial submit returned 1/],
-    [{ protocolVersion: 2 }, /unsupported protocol 0/],
+    [{ protocolVersions: [1, 1, 1, 1, 3, 1] }, /unsupported protocol 4$/],
   ];
+  for (const index of [0, 1, 2, 3, 5]) {
+    const protocolVersions = [1, 1, 1, 1, 1, 1];
+    protocolVersions[index] = 2;
+    failures.push([{ protocolVersions }, { message: `unsupported protocol ${index}` }]);
+  }
   for (const [options, message] of failures) {
     await withWebHostFixture(async ({ start, sessions, canvas, mirror, view, frames, fonts, observers, queries }) => {
       await assert.rejects(start(), message);
       assert.deepEqual(sessions[0].calls, [["dispose"]]);
+      if (options.protocolVersions) assert.deepEqual(sessions[0].initCaps, []);
       assert.equal(Object.hasOwn(view, "__testHost"), false);
       assert.equal(frames.size, 0);
       assert.equal(observers.length, 0);
@@ -748,10 +901,13 @@ testPacking();
 testFrame();
 testExtensions();
 testAccessibility();
+testAccessibilityVersions();
 testKeys();
 testTouch();
 testImeRoutes();
 testWheel();
+await testWebHostNbaxV1();
+await testWebHostNbaxV2();
 await testWebHostDisposeAndRestart();
 await testPasteAcrossWebHostRestart();
 await testWebHostStartupFailureCleanup();

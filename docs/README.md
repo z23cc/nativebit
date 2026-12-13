@@ -1,0 +1,53 @@
+# NativeBit 文档
+
+[项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
+
+本页对应 2026-12-13 的 [`5ae3f52`](https://github.com/z23cc/nativebit/commit/5ae3f52803958da7c2d877082e8e88aa80c2efe0)。**6.6** 是开发里程碑，[源码 SDK](../moon.mod) 的版本仍为 **0.1.0**。多个开发快照共用这个版本号，复现时请记录提交号或 ZIP 摘要。`0.2.0` 的[预览发布条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
+
+## 先选一个入口
+
+| 想做的事 | 从哪里开始 |
+|---|---|
+| 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是唯一支持 `probe` 的模板 |
+| 试用受控组件、键盘导航和无障碍 | [Gallery](../README.mbt.md#component-gallery) 展示选择控件、标签页、模态框和通知 |
+| 测试十万行虚拟列表、流式追加和复制回执 | [Logviewer](../README.mbt.md#standalone-log-viewer) 使用生成的日志，适合可重复的测量 |
+| 打开自己的文本文件，跨文件搜索、排序和复制 | [Explorer](phase6.md#运行-explorer) 支持桌面与 Web 选择、拖放，以及桌面 `--open`、最近文件和偏好 |
+| 调试多窗口、编辑器、绘制或宿主集成 | [工作台](architecture.md#4-跨平台后端接入点) 直接从仓库构建，macOS 版本支持多窗口 |
+
+在仓库或解压后的 SDK 根目录运行下列命令。目标目录必须尚不存在。Windows x64 开发者终端可用 `python` 替代 `python3`。
+
+```sh
+python3 -B scripts/nativebit.py new "../MyApp" --template explorer
+python3 -B scripts/nativebit.py check "../MyApp"
+python3 -B scripts/nativebit.py run "../MyApp" --target web
+```
+
+打开终端打印的地址即可查看示例，按 Ctrl+C 停止服务。在 macOS 或 Windows x64 上省略 `--target web` 可打开原生窗口。换模板时选择新目录。
+
+## 开发与交付
+
+- **修改应用** · 从生成项目的 `app/` 开始。参阅[组件表](phase6.md#60-组件)、[分帧任务](phase6.md#接入自己的应用)、[桌面文件事件](phase6.md#接入其他桌面工程)和 [Web ABI](../platform/web/WEB_ABI.md)。
+- **调试与打包** · [保存后重启](dev-restart.md)监视外部项目。[应用打包](package-app.md)输出本机应用或静态网站。[源码 SDK 打包](../README.mbt.md#local-source-sdk)输出供开发者复建的 ZIP。
+- **升级现有项目** · 先读[安装与升级步骤](phase5-spec.md#55-开发者预览准备)。旧项目保留自己的入口，新增功能需要对照新模板迁移。
+
+## 验收与测量
+
+[该提交的七项 CI](https://github.com/z23cc/nativebit/actions/runs/49122090445) 已通过。Windows WARP 探针在工具链安装失败后于同一提交重跑成功。各平台的人工验收和设备证据单独记录。
+
+| 范围 | 复现和判断依据 |
+|---|---|
+| 共享包、原生宿主、浏览器 | [测试命令](../README.mbt.md#commands)、[平台覆盖范围](../README.mbt.md#implementation-status)、[四模板构建记录](phase6.md#本地构建记录) |
+| Web | [预览器与工作台体积](../README.mbt.md#web-size-budgets)、[浏览器回放和日志基准](../bench/web/README.md)、[早期桥接探针](probes/p40c-web-probe-report.md) |
+| 桌面 | [Windows x64 验收](windows-acceptance.md)、[Electron 对照](../bench/electron-baseline/README.md)、[历史样本](phase3-benchmark-report.md)与[优化决策](phase3-gate-decisions.md) |
+| 移动端 | [iOS 签名设备](probes/p40c-ios-probe-report.md#74-真机复测入口)、[Android 窗口](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)、[Android 文本](probes/p45-android-text-route-report.md)、[离线证据汇总及 Safari 检查](device-evidence.md) |
+
+## 分阶段规范
+
+早期规范保留当时的设计、命令和实测值。旧版 macOS 源文件的位置见[Apple 共享层对照表](architecture.md#31-窗口与生命周期)。查现行接口请从[架构总览](architecture.md)和相应包的 `pkg.generated.mbti` 开始。
+
+1. [布局、场景与 NBFP v1](phase1-spec.md)
+2. [输入、列表与流](phase2-spec.md) · [组件与验证](phase2-batch2-spec.md) · [解析弹簧](phase2-p210-spring-spec.md) · [NBEX 与检查器](phase2-p211-inspector-spec.md)
+3. [多窗口、编辑器、外部表面与无障碍](phase3-spec.md)
+4. [跨平台宿主、探针和人工验收](phase4-spec.md)
+5. [独立项目、SDK、资源预算和预览条件](phase5-spec.md)
+6. [组件、工具、文件导入与桌面集成](phase6.md)

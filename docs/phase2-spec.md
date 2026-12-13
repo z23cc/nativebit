@@ -1,9 +1,9 @@
-# NativeBit Phase 2 实施规范（Batch 1：产品证明纵切，已完成并收官）
+# NativeBit Phase 2 · 工作台输入、虚拟列表与消息流
 
-> **状态更新**：Phase 2 Batch 1（P2.1 `df7077e` → P2.2 `070bb45` → P2.3 `98506fe` → P2.4 `5711a01`）已全部完成，三平台四路 GitHub Actions CI 全绿（Run `48482321555`）、三模型全票 PASS（0 P0 / 0 P1），且已在 macOS 本机完成 `[manual-foreground]` 前台实窗人工验收（不断连中文 IME 组字滚动、10 万行列表滚到底、高频流并发与融合标题栏拖窗/缩放）。后续能力归入 **Phase 2 Batch 2（P2.5+）**，详见 `docs/phase2-batch2-spec.md`。
->
-> **本文定位**：承接已通过三平台 CI 与全仓多模型审计的 Phase 1（M1.1 + M1.2，commit `9204598`），结合本机 Apple M5 Max / macOS 27.0.1 实跑完成的 **H1 / H2 / H3 / H4 AppKit 真机实验** 与三路设计红队评审（Codex / Claude Opus / Grok），冻结 Phase 2 第一批“迷你工作台产品证明纵切”的全部协议、宿主同步边界、纯 MoonBit 模型、实施批次拆解与可自动验收门禁。
->
+第一批以 Phase 1 的 `9204598` 为基础，依次完成 P2.1 `df7077e`、P2.2 `070bb45`、P2.3 `98506fe` 和 P2.4 `5711a01`。[当时的 CI](https://github.com/z23cc/nativebit/actions/runs/48482321555) 通过，macOS 本机验证了中文组字滚动、十万行列表、并发消息流和融合标题栏拖动。下文保留 Apple M5 Max、macOS 27.0.1 的 H1–H4 实验和第一批实现范围。
+
+现行实现可从[虚拟列表](../element/virtual_list.mbt)和 [StreamGate](../engine/stream_gate.mbt) 阅读。需要向窗口投递异步文件结果时，另见[桌面消息源](phase6.md#桌面消息源)和 [Web 消息顺序](phase6.md#61-工具和宿主消息)。组件与动画在[第二批](phase2-batch2-spec.md)展开。
+
 > **范围对齐（已同步修订 `docs/architecture.md` §7）**：
 > 1. **Phase 2 第一批（P2.1–P2.4）仅交付产品证明纵切**：可滚动不断连中文 IME 文本框 + 10 万行固定行高 `VirtualList` + 后台流过期世代丢弃 + `--script` 确定性回放 + 融合标题栏/光标底座。弹簧动画、Overlay 栈、`focus_scope`/`keymap`、图标图集、`--agent-stdio` 与 UI Inspector 均严格归入 **Phase 2 第二批（P2.5+）**，纵切全部门禁过关前禁止插入。
 > 2. **死守 Phase 1 RC 三原则（R1/R2/R3）与 NBFP v1 冻结**：`engine` 包零 `Msg` 泛型、零闭包/trait object 字段、交叉引用仅用整数 ID；NBFP v1 帧包主版本维持 `1`（光标、选区底色与组合下划线由 `Scene` 纯数据 `TextOverlay` 在现有 `NbQuad` + `DrawShape` 中按层序编码，零协议升级）。

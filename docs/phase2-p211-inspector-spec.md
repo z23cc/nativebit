@@ -1,7 +1,9 @@
-# NativeBit Phase 2 · P2.11 `submit_ext` 协商渲染与只读 UI Inspector 实施规范（v3 · 三模型红队终审定稿）
+# NativeBit Phase 2 · P2.11 协商渲染与只读检查器
 
-> **基线与红队定稿说明**：承接已合入 `main`（`41d83a2`）的 Wave 1（P2.5–P2.6）、Wave 2（P2.7–P2.9b）与 Wave 3 P2.10（闭式解析弹簧），将 [docs/phase2-batch2-spec.md](phase2-batch2-spec.md) §3.2 展开为 P2.11 编码级冻结规范。本 v3 定稿已按源头设计完整吸收两轮三模型红队评审（Codex `gpt-6.2-astra` / Claude `opus` / Antigravity `gemini-4-neon`）的全部阻断项与实机 AppKit 探针证据。
->
+本文展开[第二批规范](phase2-batch2-spec.md) §3.2，保留 `41d83a2` 基线上的 v3 设计和 macOS 验证记录。现行 [NBEX 编码器](../engine/packet_ext.mbt)还支持 [Phase 3](phase3-spec.md) 增加的 `SurfaceQuad`。应用可通过 [Image](../base/image.mbt) 显示自己管理的表面。只读检查器属于 macOS 工作台。
+
+在仓库根目录运行 `moon test --target all element/p211_ext_runtime_test.mbt element/p34_surface_runtime_test.mbt` 可以复核运行时的协商与表面提交。宿主绘制另按 [macOS 命令](../README.mbt.md#macos)验证。
+
 > **实施状态**：**已完成并合入 `main`（`d198b23`）** — Phase A（`engine/`）、Phase B（`platform/macos/`）、Phase C（`element/`、`base/inspector_panel.mbt`、`examples/workbench/` 与 CI 门禁）全部落盘并通过跨模型代码评审（Codex & Claude 均 **PASS**）。实测：四后端 Debug/Release `104/104`（native `101 + 3 unsupported`）、`MTL_DEBUG_LAYER=1` 原生 `23/23`、`test_f3_key_norm` `9/9`、workbench 全部 9 条 `--script`（含 `inspector-ext`）、`examples/web_preview.wasm` 实测 **`97,212 B`**（`484` 定义函数、`0` imports、余量 `5,188 B`）。未实测项：物理鼠标/键盘人工交互会话中的前台 `NSPanel` 实操体验与远端 Linux/Windows CI runner。
 
 ---
@@ -9,7 +11,7 @@
 ## 1. 硬性约束、DCE 隔离与向后兼容契约
 
 1. **NBFP v1 主包零破坏**：
-   - `base_v1_bytes` 的 64B `NbFrameHeader`、32B `NbCmdWire`（opcode `0..3`）、64B `NbQuad`（`reserved@60 == 0`）与空 sidecar 时的 `nb_validate_packet_v1`（`platform/macos/native/nb_metal_renderer.m:328-419`）保持 **100% 原样**。
+   - `base_v1_bytes` 的 64B `NbFrameHeader`、32B `NbCmdWire`（opcode `0..3`）、64B `NbQuad`（`reserved@60 == 0`）与空 sidecar 时的 `nb_validate_packet_v1`（现位于 [Apple 共享渲染器](../platform/apple/native/nb_apple_metal.m)）保持 **100% 原样**。
    - 旧宿主、`decode_packet`、`nbfp_to_svg` 与 `examples/web_preview.wasm` 可无损读取任意 `base_v1_bytes`；当有效协商能力 `effective_caps == 0U` 或场景未使用任何扩展能力时，`sidecar_bytes` 为空（0 字节）。
 2. **RC 三原则（R1/R2/R3）**：
    - `engine/packet_ext.mbt`、`engine/icon_port.mbt` 与 `engine/inspector.mbt` 严格遵守零闭包、零 trait object（仅沿用 `TextLayoutPort` 同款泛型约束 trait `IconPort`）、零用户泛型结构、仅标量与代际 `StableId` / `UInt32` 句柄。

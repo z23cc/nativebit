@@ -2,12 +2,12 @@
 
 NativeBit 把视图、布局、交互和绘制指令保留在 MoonBit 中。宿主负责窗口、系统事件、字体、图形资源和无障碍接口。三套工作台共用[同一个应用](../examples/workbench_app/app.mbt)，从 `workbench_app()` 可以找到状态更新、视图构造和系统事件映射。
 
-[运行工作台](../README.mbt.md#quick-start) · [独立应用](../README.mbt.md#standalone-log-viewer) · [Phase 5 验收记录](phase5-spec.md#11-本地验收记录) · [平台验收记录](phase4-spec.md#验证记录) · [下一轮验证](phase4-spec.md#63-下一轮验证顺序)
+[文档索引](README.md) · [运行工作台](../README.mbt.md#run-the-shared-workbench) · [独立应用](phase6.md#运行-explorer) · [平台验收记录](phase4-spec.md#验证记录) · [设备验收](device-evidence.md)
 
 ## 1. 核心设计原则
 
 1. **状态显式传递**。应用以 `view(state) -> Element[Msg]` 描述界面，`update` 处理消息。`Theme` 是普通数据。`on_host` 把非节点事件映射为可选消息。
-2. **按需生成帧**。没有输入、动画或待处理的绘制请求时，宿主可以休眠。运行时按脏位决定是否重建视图、布局或绘制。
+2. **按需生成帧**。输入、动画、帧任务和绘制请求都可以唤醒渲染。运行时按脏位决定是否重建视图、布局或绘制。等待读取文件时可以查询结果而不提交新帧。
 3. **批量提交**。每次提交将可见内容编码为 NBFP v1，按能力附带 NBEX v1。图元遍历留在引擎和宿主各自的执行环境中，避免逐图元跨语言调用。
 4. **宿主掌握平台资源**。核心不保存 OS 窗口指针、纹理地址或图集坐标。文本布局使用逻辑单位和 UTF-16 偏移，具体字形与回退由平台决定。
 5. **分开验证**。纯 MoonBit 包覆盖四个编译后端。原生宿主按操作系统构建。模拟器、软件渲染器与实体设备分别记录结论。
@@ -17,6 +17,10 @@ NativeBit 把视图、布局、交互和绘制指令保留在 MoonBit 中。宿�
 ```mermaid
 flowchart TD
     Input["宿主事件与系统动作"] --> Runtime["element · Runtime 更新状态"]
+    Desktop["桌面 WindowSource"] --> Runtime
+    Web["WebDriver 消息队列"] --> Runtime
+    Runtime -->|每帧至多一条消息| Task["应用 frame_task"]
+    Task -->|推进进度或提交结果| Runtime
     Runtime --> View["应用 view 与 base 组件"]
     View --> Lower["Element 生成 FrameArena 与动作表"]
     Lower --> Scene["engine · 对齐保留的 Scene"]
@@ -41,7 +45,7 @@ flowchart TD
 
 [日志查看器](../examples/logviewer_app/logviewer.mbt)用可选的 [CommandBindings](../element/command.mbt) 从状态读出待执行的命令。运行时按递增编号消费，绘制重试不会重放复制或追加。滚动请求等待布局，复制结果由宿主回送。Web 的回执还带初始化代次，避免旧请求确认新会话中复用的编号。查询切换时通过 `StreamGate` 取消旧代数据。
 
-[Explorer](phase6.md) 的浏览器入口将异步文件消息交给 `WebDriver::post_message`。每步先处理当前画面收到的输入，再按顺序应用文件消息。整批读取成功后才替换文档。拖动开始时保存已接受帧的命中矩形，捕获失效后派发取消，避免重试中的新布局改变旧画面上的拖动坐标。
+[拖动捕获](../element/drag.mbt)开始时保存已接受帧的命中矩形，捕获失效后派发取消，避免重试中的新布局改变旧画面上的拖动坐标。
 
 ### 2.2 一帧中哪些工作可以跳过
 
@@ -61,6 +65,19 @@ Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) �
 
 原生协议分为[线格式](../platform/common/nb_wire.h)、[公共宿主接口](../platform/common/nb_host_core.h)及各平台头文件。绘制扩展能力与窗口、剪贴板、输入等外壳能力分开协商。Web 另有 [Wasm-GC 与 JavaScript 批量传输合同](../platform/web/WEB_ABI.md)。
 
+### 2.4 从选择文件到替换表格
+
+[Explorer](phase6.md) 的两个入口复用同一份 [State 和 update](../examples/explorer_app/explorer.mbt)。后台完成 I/O 和 UTF-8 校验，应用线程负责分行与提交。两边的唤醒方式不同。
+
+| 路径 | 文件从哪里来 | 结果如何进入应用 |
+|---|---|---|
+| macOS、Windows x64 | [桌面适配器](../templates/explorer/desktop/session.mbt.in)处理 `--open`、Recent 和 `FileInbox` 交付的选择或拖放。每批由原生线程按顺序读取 | [WindowSource](../element/window_source.mbt) 在处理输入后查询一次最新状态。`Waiting` 不请求帧，`Message` 投递一条消息，`Finished` 解除回调 |
+| Web | [导入器](../templates/explorer/web/files.mjs.in)把用户选择或拖入的文件交给模块 Worker。启动失败时用 FileReader | [WebDriver::post_message](../platform/web/driver.mbt) 成功后由 JS 唤醒。下一步先处理已显示帧上的输入，再依次应用排队消息 |
+
+桌面 `FileInbox` 绑定到单个窗口。宿主用已有的 `FilesDropped` 和 `DialogCompleted` 传递结果，用事件栅栏隔开后续按键。因此拖入后紧接着按 Esc 可以取消新导入。等待用户操作时 `active` 返回 `false`，让系统休眠。后台读取尚未返回时，消息源将长等待缩至 16 ms。这个上限只约束等待时间。
+
+[帧任务](../examples/explorer_app/tasks.mbt)从最新状态选择一个推进动作，在应用线程内分片处理搜索、排序或分行。没有工作时返回 `None`。导入使用票号丢弃迟到结果，整批分行成功才替换工作区。取消和错误都保留原表。详见[切片上限](phase6.md#64-排序和导入也可取消)与[桌面偏好边界](phase6.md#66-桌面文件选择与偏好)。
+
 ## 3. macOS 首发主路径职责划分
 
 ### 3.1 窗口与生命周期
@@ -68,6 +85,14 @@ Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) �
 [`platform/macos/`](../platform/macos/) 负责 AppKit、窗口、菜单、文件面板和事件分派。每个窗口有独立的视图、`CAMetalLayer`、焦点与视口。融合标题栏的可拖动区域带窗口指标代数，宿主在对应帧被接受后更新，给系统窗口按钮和缩放边缘留出空间。
 
 [`platform/apple/native/`](../platform/apple/native/) 负责共享 Metal、CoreText、图集、PNG 编码和 GPU 提交控制。资源域决定哪些窗口可以共享资源。宿主将 GPU 在途资源的寿命与窗口分开，关窗后的完成回调只释放相应提交持有的资源。
+
+阅读早期规范时，按下表定位 Phase 4 拆分后的实现。旧文件的行号只适用于当时的提交。
+
+| 早期 macOS 文件 | 当前 Apple 共享层 | 主要职责 |
+|---|---|---|
+| `nb_host_macos.m` | [nb_apple_context.m](../platform/apple/native/nb_apple_context.m) | 资源域、整形与 GPU 统计 |
+| `nb_metal_renderer.m` | [nb_apple_metal.m](../platform/apple/native/nb_apple_metal.m) | 帧包校验、图形管线与离屏计时 |
+| `nb_text_atlas.m` | [nb_apple_text_atlas.m](../platform/apple/native/nb_apple_text_atlas.m) | 文本布局、字形缓存与图集 |
 
 ### 3.2 输入与无障碍
 
@@ -97,9 +122,9 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 
 | 工作流 | 触发条件 | 覆盖 |
 |---|---|---|
-| [check](../.github/workflows/stable_check.yml) | PR 或推送到 main | 三系统四后端共享包及四个模板、格式与 ABI、预览体积、macOS 宿主与双浏览器、Windows 宿主与 WARP、Linux Chrome 工作台 |
-| [phase4-probes](../.github/workflows/phase4_probes.yml) | 手动或 main 上匹配指定路径的变更 | Web 桥接与字体、iOS 准入判定测试、双目标构建与 Simulator |
-| [android-spike](../.github/workflows/android_spike.yml) | 手动 | 生命周期与混排校验器测试、锁定 NDK 下的两个双 ABI APK |
+| [check](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) | PR 或推送到 main | 三系统四后端共享包及四个模板、格式与 ABI、预览体积、macOS 宿主与双浏览器、Windows 宿主与 WARP、Linux Chrome 工作台 |
+| [phase4-probes](https://github.com/z23cc/nativebit/blob/main/.github/workflows/phase4_probes.yml) | 手动或 main 上匹配指定路径的变更 | Web 桥接与字体、iOS 准入判定测试、双目标构建与 Simulator |
+| [android-spike](https://github.com/z23cc/nativebit/blob/main/.github/workflows/android_spike.yml) | 手动 | 生命周期与混排校验器测试、锁定 NDK 下的两个双 ABI APK |
 
 无头测试从语义树、场景审计、NBFP 回放和 SVG 导出检查逻辑。宿主测试再检查绘制结果和系统桥接。浏览器预览的零导入预算与工作台的下载预算分别计算，见 [Web 体积表](../README.mbt.md#web-size-budgets)。
 
@@ -130,7 +155,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 3](phase3-spec.md) · 已完成 | 多窗口、编辑器、可变行高、外部表面、无障碍和 [Electron 同机对照](phase3-benchmark-report.md) |
 | [Phase 4](phase4-spec.md) · 进行中 | 共享工作台和平台接口已落地。Windows 与 Web 待人工验收，iOS 待签名真机验证 |
 | [Phase 5](phase5-spec.md) · 预览准备 | Counter、Gallery 和日志查看器已在 macOS 和 Web 实测。[资源与性能记录](phase5-spec.md#53-资源与性能验收)覆盖持续滚动、空闲、开关窗与浏览器重挂。Windows 桌面交互和硬件对照待验。移动端等待[实体设备准入](phase5-spec.md#54-移动端准入决定) |
-| [Phase 6](phase6.md) · 集成验证 | 七个组件、拖动捕获、开发重启和应用打包已接入。Explorer 演示本地只读文件、虚拟表格、[可取消的搜索、排序和分行](phase6.md#64-排序和导入也可取消)和浏览器偏好。 |
+| [Phase 6](phase6.md) · 已集成至 6.6 | 七个组件、拖动捕获、开发重启和应用打包。Explorer 支持[分帧任务](phase6.md#64-排序和导入也可取消)、[后台读取](phase6.md#65-后台读取文件)、[桌面多选、拖放、最近文件和偏好](phase6.md#66-桌面文件选择与偏好)。 |
 
 Phase 5 复用 `@element.App`。[外部计数器](../templates/counter/app/counter.mbt.in)只定义状态、视图与更新逻辑。macOS 和 Windows 通过 [WindowSession](../element/single_window.mbt) 共享事件处理、关闭与重试策略，各自负责窗口、时钟和系统端口。浏览器入口通过 [WebDriver](../platform/web/driver.mbt) 连接同一份应用与 [JS 宿主](../platform/web/js/nb_web_host.mjs)。[构建工具](../scripts/nativebit.py)在消费者的临时工作区链接静态库或生成 Web 站点。
 

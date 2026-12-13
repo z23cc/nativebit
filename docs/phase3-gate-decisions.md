@@ -1,6 +1,7 @@
 # Phase 3 门控优化决策记录（Opt-1 .. Opt-4）
 
-> **依据规格**：`docs/phase3-spec.md` §4.2
+本页记录 [Phase 3 规范](phase3-spec.md) §4.2 的四项决策。后续的[保存后重启](dev-restart.md)会终止并重建应用，未启用 Opt-4 的双进程状态迁移。评估是否重启某项实验时，请用[同机对照流程](../bench/electron-baseline/README.md)重新采样，并逐项对照下表的触发条件。
+
 > **实测日期**：2026-12-11（UTC `2026-12-11T12:15:00Z`）
 > **测试基线**：Git `1696478` + P3.6 工作树（`Apple M5 Max`, `128.0 GiB`, `macOS 27.0.1 (26A434)`, `AC Power`, `MTL_DEBUG_LAYER=0`，同机对照 `Electron v35.0.0 / Chromium 134.0.6998.44`）
 > **总裁决**：**Opt-1、Opt-2、Opt-3、Opt-4 全部维持 `NO-GO`**。Phase 3 主线仅落地测量仪器、基准脚本与裁决证据，不在缺乏客观触发证据的前提下引入额外复杂度。
@@ -28,7 +29,7 @@
 
 ### Opt-2 · 宿主 ASCII 文本整形快路径
 - **落地仪器**：
-  - 原生 C API：`nb_host_domain_shape_stats(domain_or_app_handle, out4)`（`CLOCK_THREAD_CPUTIME_ID` 线程 CPU）、`nb_host_domain_shape_wall_ns`（墙钟对照）与 `nb_host_domain_shape_stats_reset`，输出 `[shape_calls, shape_cpu_total_ns, glyph_cache_hits, glyph_cache_misses]`（实现于 `platform/macos/native/nb_host_macos.m`、`nb_text_atlas.m`）；
+  - 原生 C API：`nb_host_domain_shape_stats(domain_or_app_handle, out4)`（`CLOCK_THREAD_CPUTIME_ID` 线程 CPU）、`nb_host_domain_shape_wall_ns`（墙钟对照）与 `nb_host_domain_shape_stats_reset`，输出 `[shape_calls, shape_cpu_total_ns, glyph_cache_hits, glyph_cache_misses]`（当前见 [Apple 资源域](../platform/apple/native/nb_apple_context.m)与[文本图集](../platform/apple/native/nb_apple_text_atlas.m)）；
   - MoonBit 封装：`AppContext::shape_stats()` / `AppContext::shape_wall_ns()` / `NativeWindow::shape_stats()`（`platform/macos/host.mbt`）。
 - **实测证据（`MTL_DEBUG_LAYER=0`, `AC Power`, `CLOCK_THREAD_CPUTIME_ID`）**：
   - **稳态热缓存单输入框打字（`W5`, 5K `5120×2880`, 60/60 有效帧）**：
@@ -43,7 +44,7 @@
 
 ### Opt-3 · 4K/5K 离屏脏区缓存（Damage Rect / Partial Redraw）
 - **落地仪器**：
-  - 原生 C API：`nb_host_domain_gpu_stats(domain_or_app_handle, out7)`（`addCompletedHandler` 采集 `GPUEndTime - GPUStartTime`、commit-to-completed 墙钟与 `addPresentedHandler:` 首次真实呈现时间戳）以及零 CPU 回读的 `nb_host_offscreen_wait_timing(target_handle, out2)`（`platform/macos/native/nb_metal_renderer.m`）；
+  - 原生 C API：`nb_host_domain_gpu_stats(domain_or_app_handle, out7)`（`addCompletedHandler` 采集 `GPUEndTime - GPUStartTime`、commit-to-completed 墙钟与 `addPresentedHandler:` 首次真实呈现时间戳）以及零 CPU 回读的 `nb_host_offscreen_wait_timing(target_handle, out2)`（当前见 [Apple Metal 渲染器](../platform/apple/native/nb_apple_metal.m)）；
   - MoonBit 封装：`AppContext::gpu_stats()` / `NativeWindow::gpu_stats()` / `OffscreenTarget::wait_timing()`。
 - **实测证据（`MTL_DEBUG_LAYER=0`, `AC Power`, `5120×2880 px @ 2.0×`）**：
   - `W5`（60/60 有效提交 + 60 字符真实编辑验证 + 60/60 有效正值 GPU 样本）：**`gpu_p50 = 0.828 ms`**，**`gpu_p95 = 1.767 ms`**，`gpu_p99 = 2.176 ms`；

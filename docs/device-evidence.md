@@ -1,4 +1,8 @@
-# Phase 5.5 设备证据汇总
+# 设备证据汇总与人工验收
+
+[平台状态](../README.mbt.md#implementation-status) · [移动端准入决定](phase5-spec.md#54-移动端准入决定) · [Windows 操作手册](windows-acceptance.md)
+
+6.6 的常规 CI 覆盖桌面、Web 和共享包。实体 Adreno、Mali 和签名 iOS 设备各有独立的采集要求。本页沿用 5.5 的[离线汇总脚本](../scripts/check_device_evidence.py)。可先运行 `python3 scripts/test_device_evidence.py` 核对判定逻辑，测试使用夹具。
 
 使用 Python 3.10 或更新版本，从仓库根目录读取三份已保存的探针结果。脚本只读输入，将 JSON 写到标准输出。可复制报告供验收查阅。
 
@@ -15,13 +19,15 @@ python3 scripts/check_device_evidence.py \
 
 ### Android Adreno 和 Mali
 
-在每台实体设备上按窗口探针手册运行一次。各轮覆盖旋转、退后台销毁 Surface 和恢复。 [Android 窗口探针](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)
+在每台实体设备上按[窗口探针手册](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)运行一次。各轮覆盖旋转、退后台销毁 Surface 和恢复。将下方示例序列号换成 `adb devices` 输出中的实际值。
 
 ```sh
-python3 scripts/build_android_spike.py --run-emu --serial <adb-serial> --lifecycle 10 --require-physical-gpu
+python3 scripts/build_android_spike.py --run-emu --serial DEVICE_SERIAL --lifecycle 10 --require-physical-gpu
 ```
 
 每次运行后立即把 `_build/android_spike/emu_summary.json` 复制到对应 GPU 的独立归档目录。下一次设备运行会覆盖该文件，构建失败也可能留下旧的设备结果。确认归档对应本次运行。文件名沿用原探针约定，两类 GPU 都须有实体设备结果。脚本检查 GPU 家族、至少 10 轮的检查点覆盖、CLI 与 APK 自测以及窗口 GPU 计时。通过的探针原始记录还提供 PixelCopy 和生命周期判定。模拟器结果可另行归档作回归对照。
+
+所有窗口检查点的 `generation` 必须是严格递增的正整数，包括后台检查点。允许跳号。重复拼接同一轮记录会被拒绝。这里使用窗口 APK 的汇总，另一个[文本 APK](probes/p45-android-text-route-report.md)的结果请单独归档。
 
 报告记录设备序列号、型号、Android 版本、APK SHA-256、轮数和 GPU 摘要。归档时一并保存同次构建的 `_build/android_spike/summary.json`，登记提交号、工具链版本、采集 UTC 时间和实际命令。APK 哈希可用于对应构建与设备记录。
 

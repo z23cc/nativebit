@@ -1,6 +1,8 @@
 # Windows x64 工作台验收
 
-Windows CI 使用 MSVC 构建宿主，运行 C++ 套件、脚本回放和解压后的 WARP 冒烟。5.3 增加 W1 空闲采样。旧版 [`94f6598` 的验收包](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030969)仅含 W2/W5 冒烟。双屏、输入法、读屏、DXGI 与同机计时仍需实体机验收。
+[`5ae3f52` 的 Windows CI](https://github.com/z23cc/nativebit/actions/runs/49122090445/job/151110115993) 已用 MSVC 链接四个外部模板，运行 Explorer 桌面测试、`FileInbox` 测试、C++ 套件、工作台回放和解压后的 WARP 冒烟。双屏、输入法、读屏、DXGI 与同机计时仍需实体机验收。
+
+下方验收包提供工作台 `NativeBit.exe`。要测试 6.6 的文件选择和拖放，请从源码 SDK 单独生成 [Explorer](#explorer-桌面交互)。两项检查均须记录实际提交号。
 
 ## 获取并运行工作台
 
@@ -34,6 +36,22 @@ if ($LASTEXITCODE -ne 0) { throw "Workbench smoke test failed" }
 冒烟成功打印 `WIN_BENCH_SMOKE_PASS`。直接运行工作台无需安装 MoonBit 或 Visual Studio。关闭工作台后，在含 `NativeBit.exe` 的目录继续。自动化脚本需要 Python 3.10+。仅 Electron 对照需要 Node.js 和 npm。
 
 如果产物已过期或需要测试其他提交，在源码根目录的 x64 Visual Studio 开发者终端运行 `python scripts/build_windows_host.py --package`。脚本执行宿主测试、回放与解压冒烟，将 ZIP 写到 `_build/dist/`。自行构建的包使用包内 `SHA256SUMS` 核对文件，记录对应提交号。正式采样用 MSVC 构建，避免混入 `zig-preview` 交叉编译产物。
+
+## Explorer 桌面交互
+
+在 SDK 根目录打开 x64 Visual Studio 开发者终端。用尚不存在的目录生成项目，准备两份 UTF-8 文本文件，其中一份使用中文文件名。若需隔离显示设置，可在当前 PowerShell 会话中将 `$env:NATIVEBIT_EXPLORER_PREFS_DIR` 设为已存在的独立目录的绝对路径。
+
+```powershell
+python -B scripts/nativebit.py new ../Explorer --template explorer
+python -B scripts/nativebit.py check ../Explorer
+python -B scripts/nativebit.py run ../Explorer
+```
+
+1. 按 Ctrl+O，取消系统面板，确认原工作区保留。再用 **Open files** 多选两份文件，检查文件名、行数和跨文件搜索结果。
+2. 在普通权限窗口中从文件资源管理器拖入一批文件。用足够大的批次在导入中按 Esc，确认旧表保留。重新拖入并等待完成，再尝试超过[文件限制](phase6.md#62-文件合同)的批次，检查错误和原选择。
+3. 在 **Recent** 中重新打开条目。用 **Clear recent** 清空记录，确认当前文档仍可读。再次导入后更改主题、侧栏宽度和字号，正常关闭窗口，再执行上一条 `run`。确认显示设置恢复，最近列表为空。
+
+单独记录系统版本、窗口权限、输入方式和每一步结果。下文的焦点、呈现与基准脚本均在解压后的**工作台**目录运行。
 
 ## 双屏、中文输入与读屏
 

@@ -1,7 +1,9 @@
-# NativeBit Phase 2 实施规范（Batch 2：验证金字塔、交互骨架、薄原语与动效/协商渲染，P2.5+ v2 定稿）
+# NativeBit Phase 2 · 组件、动画与渲染扩展
 
-> **基线与红队定稿状态**：承接已完成并全面收官的 **Phase 2 Batch 1（P2.1 `df7077e` → P2.2 `070bb45` → P2.3 `98506fe` → P2.4 `5711a01`）**（三平台四路 CI 全绿 Run `48482321555` + macOS 本机 `[manual-foreground]` 前台人工验收通过）。本文已结合 macOS 27.0.1 F3 实测探针（`7222004`）及三路跨模型设计红队审阅（Codex / Claude Opus / Grok）全部 `REVISE` 阻断项完成修订，作为 P2.5–P2.11 编码实施的冻结基准。
->
+本文保留 P2.5–P2.11 的 v2 设计。基线为[第一批](phase2-spec.md)的 `5711a01` 和 macOS 27.0.1 上的 F3 探针 `7222004`。各波次的函数数和体积记录对应当时的构建。现行[预览器预算](../README.mbt.md#web-size-budgets)同时限制未压缩字节数、定义函数数和导入数。
+
+查找可用控件时，请对照 [base 公共接口](../base/pkg.generated.mbti)、[Gallery 键盘交互](../README.mbt.md#component-gallery)和 [Phase 6 组件表](phase6.md#60-组件)。
+
 > **核心铁律（与 `docs/architecture.md` 保持一致）**：
 > - **RC 三原则（R1/R2/R3）零退让**：`engine` 永远零闭包/零 trait object、零 `Msg` 泛型、仅整数/标量/句柄；`engine/pkg.generated.mbti` 持续作为 CI 门禁。
 > - **纯 MoonBit 四后端同构**：`engine`、`element`、`base`（新增）全部零原生依赖、零 `@async`、零 `native-stub`/`cc-link-flags`/`cc-flags`/`stub-cc-flags`，在 `ubuntu / macos / windows` × `wasm / wasm-gc / js / native` 全量通过。
@@ -190,7 +192,7 @@
 | **P2.8** | 有序 Overlay 栈 + Theme + `PersistSlice` | `element/overlay.mbt`、`engine/layout.mbt`、`engine/audit.mbt`（激活 #5 双路）、`element/persist.mbt` | `[core-check]` 常驻栈根不改主树根尺寸/IME/滚动；`OverlayEntry.phase (Open \| Exiting)` 生效；modal 下层命中与键盘派发=0 且 `audit()` #5 双路激活为 Hard；`place` 恒在视口内且每层 `<= 2` 次布局；Theme 100 次切换 `layout_runs` 增量 0、`style_table_live_count` 零增；VL 行锚点 `PersistSlice` 往返与无 `LiveState` 夹具 `dump_tree` 一致。 |
 | **P2.9** | `base/` 六类薄原语与工作台升级 | `base/*`、`examples/workbench/*` | `[core-check]` `base/` 四后端全绿且跳过注释静态禁 `Runtime`/`request_scroll`/原生键；Model 全部 `Eq/Debug/ToJson/FromJson`；`[macos-host]` `MTL_DEBUG_LAYER=1` + 4 条新 `--script`（含 `Cmd+K` 中文 IME 过滤与嵌套菜单）；`[manual-foreground]` 前台实窗体验。 |
 | **P2.10** | 闭式解析弹簧 | `engine/spring.mbt`、`element/runtime.mbt` | `[core-check]` 三阻尼闭式解与慢根精度、途中改目标速度连续、双 ε + `pending_terminal_accept`（终帧 `Retry`→遮挡→曝光）、同 key 退出重开、退出动画层不入命中快照全绿。 |
-| **P2.11** | `submit_ext` 协商渲染与 UI Inspector | `platform/macos/native/nb_metal_renderer.m`、`nb_text_atlas.m`、`engine/packet_ext.mbt` | `[core-check]` 主包 v1 兼容性、base-only 降级与 `UnsupportedFeature` 不可重试契约；`[macos-host]` `MTL_DEBUG_LAYER=1` 圆角 SDF 裁剪 + 前后 flush 的 R8 图标图集（前置预检零泄漏）+ 只读 Inspector 零主包/截图/命中干扰。 |
+| **P2.11** | `submit_ext` 协商渲染与 UI Inspector | [Metal 渲染和图集](architecture.md#31-窗口与生命周期)、[扩展包](../engine/packet_ext.mbt) | `[core-check]` 主包 v1 兼容性、base-only 降级与 `UnsupportedFeature` 不可重试契约；`[macos-host]` `MTL_DEBUG_LAYER=1` 圆角 SDF 裁剪 + 前后 flush 的 R8 图标图集（前置预检零泄漏）+ 只读 Inspector 零主包/截图/命中干扰。 |
 
 ---
 

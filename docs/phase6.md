@@ -2,6 +2,8 @@
 
 [Explorer](../examples/explorer_app/) 是第四个独立应用模板。它用一份 MoonBit 应用代码处理文件导航、跨文件搜索、排序和复制。桌面和浏览器都支持文件选择和拖放，桌面还可用启动参数指定文件。当前交付供本地开发使用，版本与发布条件见 [5.5 开发者预览准备](phase5-spec.md#55-开发者预览准备)。
 
+[文档索引](README.md) · [运行 Explorer](#运行-explorer) · [文件限制](#62-文件合同) · [接入桌面工程](#接入其他桌面工程) · [验证记录](#本地构建记录)
+
 ## 运行 Explorer
 
 在 SDK 根目录执行以下命令。新项目目录必须尚不存在。Windows 用户在 x64 Visual Studio 开发者终端中用 `python` 代替 `python3`。
@@ -13,7 +15,14 @@ python3 -B scripts/nativebit.py run "../Explorer" --open README.mbt.md --open LI
 python3 -B scripts/nativebit.py run "../Explorer" --target web
 ```
 
-桌面窗口关闭后可继续运行 Web 命令。省略 `--open` 可查看 10 万行的 `session.log` 和另外两个示例文件。运行后点击 **Open files** 或把文件拖入窗口。网页只在本地读取内容。
+`check` 在四个后端运行 `app/` 测试，并在 native 上运行生成的 `desktop/` 测试。桌面窗口关闭后可继续运行 Web 命令，在浏览器打开终端打印的地址。按 Ctrl+C 停止服务。桌面 `run` 的 `--open` 路径相对调用命令时的目录解析，每个文件单独传一次。省略 `--open` 可查看 10 万行的 `session.log` 和另外两个示例文件。
+
+| 操作 | macOS 与 Windows x64 | Web |
+|---|---|---|
+| 打开文件 | **Open files**、拖入、⌘O 或 Ctrl+O、启动时传 `--open` | 工具栏 **Open files** 或拖入，浏览器在本地读取 |
+| 取消读取 | **Cancel import** 或 Esc | 读取期间点工具栏 **Cancel import**，分行期间也可按 Esc |
+| 重新打开 | **Recent** 显示本窗口最近成功打开的四个文件，点击后重新读取 | 再次选择文件 |
+| 恢复设置 | 正常关窗时保存主题、侧栏宽度和字号 | 同一来源的浏览器存储保存主题和侧栏宽度 |
 
 - 用 **File** 查看当前文件。按左右键折叠或展开 Workspace，按上下键移动，按 Enter 选文件。宽度小于 800 pt 或高度小于 470 pt 时，底栏的 **Next file** 替代侧栏。
 - 在 **Search files** 输入查询，完成组字后按 Enter。搜索期间可以继续操作原表格。点击 **Cancel search** 或按 Esc 取消，重新提交会替换查询。完成后 **Matches** 显示所有文件中区分大小写的匹配行。按行号、文件名或正文列标题排序，再按一次反向。选中项跟随原文件和原行号。
@@ -114,13 +123,21 @@ python3 -B scripts/package_app.py "../Explorer" --target web --out-dir "../Explo
 
 桌面端在正常关窗时保存修改过的主题、侧栏宽度和字号。macOS 使用 `~/Library/Application Support/NativeBit Explorer/preferences.bin`，Windows 使用 `%LOCALAPPDATA%\NativeBit Explorer\preferences.bin`。同一用户的 Explorer 模板实例默认共享这三项设置。关窗时只合并相对启动值有变化的字段。先后关闭的窗口如果修改同一项，以后关闭的窗口为准。可将 `NATIVEBIT_EXPLORER_PREFS_DIR` 指向已存在的独立目录。偏好缺失或格式错误时使用默认值。这个十字节记录不含文件路径、正文或查询词。
 
+要隔离一次测试，可在 macOS 终端运行 `NATIVEBIT_EXPLORER_PREFS_DIR="" python3 -B scripts/nativebit.py run "../Explorer"`。变量显式为空时停用偏好读写，未设置时使用默认位置。[偏好存储](../templates/explorer/desktop/explorer_prefs.c.in)以临时文件替换整份记录。并发关窗的进程之间没有写锁，不能保证同时写入的修改都保留。
+
 ### 接入其他桌面工程
 
 在 [macOS](../platform/macos/file_inbox.mbt) 或 [Windows](../platform/windows/file_inbox.mbt) 入口创建一个 `@host.FileInbox::new()`，用 `files~` 传给 `run_with_commands`。只有该窗口接收拖放。UI 线程调用 `choose()` 请求多选面板，调用 `take()` 消费最新的未读结果。取消或没有新结果时返回 `None`，选择失败或超限时返回 `Some(Err(()))`，成功时交付一至八条路径。宿主先将拖放或选择反馈交给窗口，再处理后续按键，确保紧接着按下的 Esc 能取消新任务。
 
 [生成工程的桌面适配器](../templates/explorer/desktop/session.mbt.in)为每次导入分配新票号，整批提交后才把文件加入最近列表。`WindowSource::new` 的可选 `active` 回调决定是否限制系统等待时间。等待下一次用户操作时返回 `false`，系统事件仍能唤醒窗口并调用消息源。后台任务若不主动唤醒宿主，应在等待结果期间返回 `true`。旧工程可继续使用原先的轮询策略。迁移时请重新生成工程，对照更新 `app/`、`desktop/` 和两个桌面入口，并重建宿主库。
 
+[脚手架](../scripts/nativebit.py)将 Explorer 初始化逻辑填入 [macOS](../templates/counter/macos/main.mbt.in) 和 [Windows](../templates/counter/windows/main.mbt.in) 共用的入口模板。生成后可查看项目的 `macos/main.mbt` 和 `windows/main.mbt`。入口用 `@desktop.start()` 创建 `Launch`，用 `defer launch.dispose()` 确保退出时释放后台任务。窗口空闲时保留消息源以便下一次选择，只有不再需要任何消息时才返回 `Finished`。
+
 ## 本地构建记录
+
+**6.6 验收基线** · [`5ae3f52` 的七项 CI](https://github.com/z23cc/nativebit/actions/runs/49122090445) 通过。四模板均在 Windows x64 上用 MSVC 链接。生成的 Explorer 桌面测试在 macOS 通过 24 项，在 Windows 通过 23 项，差异是一项 POSIX 文件类型测试。两个平台的 `FileInbox` 分别通过 5 项和 4 项测试。
+
+macOS 实窗验证通过程序发送 ⌘O，确认系统面板允许多选并取消，随后用独立粘贴板将两个文件送入拖放入口。另测了拖入后紧接着按 Esc、正常关闭后恢复偏好和清空 Recent。手工从 Finder 拖入、在面板确认选取和 Windows 交互桌面仍需人工验证。复测步骤见 [Windows 手册](windows-acceptance.md#explorer-桌面交互)。
 
 2026-12-13，MoonBit `0.1.20261207`，macOS arm64。用 `package_app.py` 生成四套 Release 产物。Web 按实际部署文件求和，gzip 逐文件使用级别 9。前三个站点各 9 个文件，Explorer 另有 `files.mjs` 和 `files-worker.mjs`。原生列为应用包内的可执行文件大小。此工具链生成的 Explorer 最低系统版本是 macOS 27.0。
 

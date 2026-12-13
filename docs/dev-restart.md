@@ -2,7 +2,7 @@
 
 From the NativeBit SDK directory, pass the path to an existing app created with
 `scripts/nativebit.py new`. Use the same MoonBit toolchain and platform
-prerequisites as [`nativebit.py run`](../README.mbt.md). On Windows x64, run
+prerequisites as [`nativebit.py run`](../README.mbt.md#quick-start). On Windows x64, run
 from an x64 Visual Studio developer shell and use `python` if that is the
 name of your Python executable.
 
@@ -14,7 +14,26 @@ python3 scripts/dev_nativebit.py "../Counter Example" --target web
 The first command opens a desktop app on macOS or Windows x64. Use the
 second on any supported SDK platform to serve the Web build. Open the
 loopback URL printed by the current run. A Web restart can choose a new port,
-so use the newly printed URL after an edit.
+so use the newly printed URL after an edit. Browser storage belongs to the
+origin, which includes the port.
+
+## Working on Explorer
+
+Use a new directory for the first command. You can also watch an existing
+Counter, Gallery, Logviewer or Explorer project by running just the last command.
+
+```sh
+python3 -B scripts/nativebit.py new "../Explorer" --template explorer
+python3 -B scripts/nativebit.py check "../Explorer"
+python3 -B scripts/dev_nativebit.py "../Explorer"
+```
+
+Open files inside the running app with the picker or by dropping them on
+the window. To pass startup files, stop the watcher and use
+`python3 -B scripts/nativebit.py run "../Explorer" --open README.mbt.md`.
+The watcher accepts `--target web` and timing options only.
+
+## What restarts
 
 The tool starts a build immediately. It checks the project directory every
 250 ms and starts a new `nativebit.py run` after observed edits have been
@@ -22,7 +41,12 @@ quiet for at least 400 ms. A restart stops the previous build or app and
 starts a fresh build, so app state starts over. A build error or a closed
 window leaves the watcher running. Save another edit to try again. Press
 **Ctrl+C** in the watcher terminal to stop it and its build and app
-processes.
+processes. The watcher does not transfer the open documents, pending tasks or
+Recent list. [Explorer preferences](phase6.md#66-桌面文件选择与偏好) already saved
+on disk can be read on the next launch. Stop the watcher before
+[packaging the application](package-app.md).
+
+## What triggers a build
 
 Edits, additions, removals, and renames of regular project files count.
 The watcher skips VCS metadata, `_build`, `target`, `.mooncakes`,

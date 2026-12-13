@@ -6,6 +6,8 @@
 
 ## 构建与 API 边界
 
+工具链和两个 APK 的构建命令见[仓库首页](../../README.mbt.md#ios-and-android-probes)。主机端可先运行 `python3 scripts/test_build_android_text_spike.py`。在测试设备上用 `python3 scripts/build_android_text_spike.py --run-emu --serial DEVICE_SERIAL` 采集文本结果，替换为实际的 adb 序列号。把 `_build/android_text_spike/result-*.json` 与提交号、设备和字体版本一起归档。[设备汇总](../device-evidence.md#android-adreno-和-mali)的两项 Android 输入均来自窗口 APK。
+
 在 macOS arm64 使用 NDK 27.2.12479018、Android SDK 35、Build Tools 35.0.0 和 JDK 21。构建全程离线。APK 的 `minSdk` 为 26，`targetSdk` 为 34。双 ABI ELF 的 `DT_NEEDED` 都是 `libandroid.so`、`libc.so`、`libdl.so`、`libjnigraphics.so`、`liblog.so`、`libm.so`。无 `libc++_shared.so` 依赖或硬链接的字体入口。APK 已通过 zipalign 和 apksigner v2/v3 验证。
 
 | 构建物 | 原始大小 | APK 内压缩大小 |

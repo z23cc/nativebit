@@ -1,21 +1,26 @@
-# Git Hooks
+# NativeBit pre-commit hook
 
-## Pre-commit Hook
+The optional [pre-commit hook](pre-commit) runs this command from the checkout root.
 
-This pre-commit hook performs automatic checks before finalizing your commit.
+```sh
+moon check --deny-warn --fmt nativebit.mbt cmd/main engine element
+```
 
-### Usage Instructions
+It checks the listed paths in the working tree and stops the commit if the
+command fails. For `base/`, application templates, desktop hosts and the Web,
+use the [project test commands](../README.mbt.md#commands).
 
-To use this pre-commit hook:
+## Enable it for this checkout
 
-1. Make the hook executable if it isn't already:
-   ```bash
-   chmod +x .githooks/pre-commit
-   ```
+Check your existing hooks path first. Setting a new path replaces the local
+setting for all Git hooks in this checkout.
 
-2. Configure Git to use the hooks in the .githooks directory:
-   ```bash
-   git config core.hooksPath .githooks
-   ```
+```sh
+git config --show-origin --get core.hooksPath
+chmod +x .githooks/pre-commit
+git config --local core.hooksPath .githooks
+```
 
-3. The hook will automatically run when you execute `git commit`
+Run `./.githooks/pre-commit` to check it without creating a commit. To undo
+the change, restore the previous local value or run
+`git config --local --unset core.hooksPath` if there was none.

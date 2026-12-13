@@ -38,7 +38,7 @@
 
 ## 2. 构建方式（`scripts/build_android_spike.py`）
 
-[`94f6598` 的手动 CI](https://github.com/z23cc/nativebit/actions/runs/48994697150) 在 Ubuntu 使用 JDK 21、SDK 35 和 Build Tools 35.0.0，窗口及文本 APK 均构建通过。[工作流](../../.github/workflows/android_spike.yml) 从 [runtime_patch.json](../../platform/android_spike/runtime_patch.json) 读取 `ndk_version`，安装对应版本后为两个脚本设置 `ANDROID_NDK_HOME`，避免选中 runner 预设的其他 NDK。该运行只构建 APK。
+[`94f6598` 的手动 CI](https://github.com/z23cc/nativebit/actions/runs/48994697150) 在 Ubuntu 使用 JDK 21、SDK 35 和 Build Tools 35.0.0，窗口及文本 APK 均构建通过。[工作流](https://github.com/z23cc/nativebit/blob/main/.github/workflows/android_spike.yml) 从 [runtime_patch.json](../../platform/android_spike/runtime_patch.json) 读取 `ndk_version`，安装对应版本后为两个脚本设置 `ANDROID_NDK_HOME`，避免选中 runner 预设的其他 NDK。该运行只构建 APK。
 
 在 macOS 或 Linux 上安装上述工具链和 `jq`。将 `JAVA_HOME` 指向 JDK 21、`ANDROID_HOME` 指向 SDK，从仓库根目录复跑。
 
@@ -147,6 +147,8 @@ CI 的窗口调试 APK 为 **901,485 B**，剥离后的 arm64-v8a 与 x86_64 动
 - **APK 宿主骨架**：`ANDROID_APK_SELFTEST_OK choreographer_frames=30 surface=1240x1453 ime_editor=true native_code=0 native_ms=171`，`APK process alive after self-test: 1`，`ANDROID_SPIKE_EMU_OK`。
 
 ## 8. Phase 5 准入验证
+
+先按[设备手册](../device-evidence.md#android-adreno-和-mali)分别准备 Adreno 和 Mali 两份归档。每次运行后保存当次 `_build/android_spike/emu_summary.json` 和 `summary.json`，再切换设备。汇总器按序检查窗口代次，包括后台销毁记录，重复使用同一轮检查点会失败。可先在主机执行 `python3 scripts/test_android_lifecycle.py` 与 `python3 scripts/test_device_evidence.py` 检查判定逻辑。
 
 在解锁的专用测试设备或模拟器运行以下命令。连接多台设备时用 `--serial` 指定 adb 序列号。脚本需要调试包的 `run-as` 权限，发现已安装同包名应用会停止。脚本只卸载自己安装的 APK，保留设备日志和系统旋转设置。
 

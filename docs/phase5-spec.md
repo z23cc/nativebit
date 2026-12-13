@@ -53,6 +53,8 @@ web/        绑定同一 counter_app 与初值，由浏览器驱动初始化、�
 - 复制把原文交给剪贴板端口并显式回送成功、拒绝或不可用。滚动命令携带列表键与目标偏移，等待目标布局可用后请求滚动，目标消失时报告失败。
 - 追加数据由驱动持有 `StreamGate`，切换查询和关闭时取消旧代。观测端只读取帧统计与资源计数，不在绘制中回调更新应用。无头驱动使用同样的顺序、确认和取消语义。5.2 在独立生成的应用上验收这条路径。
 
+**6.6 可选参数**。桌面 `run` 和 `run_with_commands` 都可接收 [`frame_task`](phase6.md#接入自己的应用) 与 [`source`](phase6.md#桌面消息源)。使用文件面板与拖放时，将同一个 `FileInbox` 传给 `run_with_commands` 的 `files` 参数并在消息源中消费结果。完整签名见 [macOS](../platform/macos/pkg.generated.mbti) 和 [Windows](../platform/windows/pkg.generated.mbti)。Web 使用[浏览器自己的文件入口](../platform/web/WEB_ABI.md#5-explorer-template)。
+
 ### 2.2 初始化、单帧与退出
 
 1. 主线程校验参数及六项协议版本（NBFP、NBEX、事件环、调度账本、NBAX、wire ABI）。零值和任一项不符均在创建上下文前报错。依次创建应用上下文、窗口、与该窗口同域的文本和图标端口、剪贴板、IME/光标适配器与 AX 桥。取得资源后立即安排反向清理。读取窗口像素尺寸和比例，创建 Runtime 并配置能力。初次可见帧不能依赖输入。预期值来自引擎的 frame_version、sidecar_version、元素层 nbax_version 与新增的事件环、调度账本、wire ABI 对应版本常量。
@@ -63,7 +65,7 @@ web/        绑定同一 counter_app 与初值，由浏览器驱动初始化、�
 
 ### 2.3 提交和失败行为
 
-采用 `pub fn[S, M] run(app : @element.App[S, M], init : S, title~ : String, width~ : Int32, height~ : Int32) -> Unit raise`。宿主原有错误直接透传，元素层定义共用的尺寸错误、协议字段错误（期望值与实值）、渲染中止及连续失败（最后结果与次数）。可见且未遮挡时，按每轮最终的提交结果计数。Accepted 清零，无提交不计数，连续 120 次未接受则退出并报告。遇到 UnsupportedFeature 且剩余能力为空时立即报告渲染中止。用可注入的提交回调验证恒定 Retry、耗尽能力、恢复和遮挡。重试按显示节奏。初帧、跟踪回调和主循环共享截止时间，同代失败不能提前再次提交，新尺寸可立即尝试。macOS 显示序号为零时按帧周期兜底，非零序号停滞时额外容忍一个周期再重试。Windows 缺时钟时至少间隔一个帧周期。
+5.0B 的最小入口为 `pub fn[S, M] run(app : @element.App[S, M], init : S, title~ : String, width~ : Int32, height~ : Int32) -> Unit raise`。宿主原有错误直接透传，元素层定义共用的尺寸错误、协议字段错误（期望值与实值）、渲染中止及连续失败（最后结果与次数）。可见且未遮挡时，按每轮最终的提交结果计数。Accepted 清零，无提交不计数，连续 120 次未接受则退出并报告。遇到 UnsupportedFeature 且剩余能力为空时立即报告渲染中止。用可注入的提交回调验证恒定 Retry、耗尽能力、恢复和遮挡。重试按显示节奏。初帧、跟踪回调和主循环共享截止时间，同代失败不能提前再次提交，新尺寸可立即尝试。macOS 显示序号为零时按帧周期兜底，非零序号停滞时额外容忍一个周期再重试。Windows 缺时钟时至少间隔一个帧周期。
 
 AX 同步请求捕获而常规 step 无绘制需求时，显式协调一次 `frame_with_host_ext`。禁止在同一轮重复消费输入或把未接受的几何当作已提交内容。
 
@@ -93,7 +95,7 @@ AX 同步请求捕获而常规 step 无绘制需求时，显式协调一次 `fra
 
 **目录约定**。S 为 SDK 源码或解包后的只读目录。P 为外部项目，包含独立 `moon.mod`、纯 `app/` 和平台入口。W 是每次在 P 的 `_build/` 下创建的唯一临时目录。应用进程结束后只清理本次创建的 W。入口模板的模块与包清单使用非生效后缀，避免改变 SDK 的包发现。Gallery、日志查看器和 Explorer 的应用源码均为 SDK 内参与编译的纯包，生成项目时按原样复制到 `app/`。5.0B 起由项目根下的 `nativebit.json` 标识启动格式 1。旧探针模板与新模板的 SDK 版本相同，不能据此判断入口支持开窗。缺少格式标记时 `run` 在构建前提示新建项目并迁移 `app/`，保留新入口。
 
-1. `python3 scripts/nativebit.py new <目标目录>` 仅创建不存在的目标。默认模板为 `counter`，也可用 `--template gallery` 创建组件示例，或用 `--template logviewer` 创建日志查看器。保留已有项目和符号链接，失败不回收其他目录。模板不含开发机路径、签名材料、构建产物或 `moon.work`。模板的导入版本与 S 的模块名和版本必须一致。
+1. `python3 scripts/nativebit.py new <目标目录>` 仅创建不存在的目标。默认模板为 `counter`。`--template` 还可选 `gallery`（组件示例）、`logviewer`（生成日志）或 [`explorer`](phase6.md#运行-explorer)（本地文件）。保留已有项目和符号链接，失败不回收其他目录。模板不含开发机路径、签名材料、构建产物或 `moon.work`。模板的导入版本与 S 的模块名和版本必须一致。
 2. 工具在 W 先写入 `members = []` 的 `moon.work`，再从 W 执行 `moon work use "$P" "$S"`。路径按参数数组传递。禁止在 S 或 P 根生成、更新工作区。检查传入 `--no-mbti`，避免覆盖项目已有的接口文件。禁止对消费者整个工作区运行无路径的 `moon info` 或 `moon fmt`。
 3. 5.0A 的 `python3 scripts/nativebit.py check <项目目录>` 从 W 显式选包运行 `moon check --frozen --no-mbti --deny-warn --target all "$P/app"` 和 `moon test --frozen --target all "$P/app"`，至少验证一次真实动作分发。三系统 CI 物化模板并检查纯度，拒绝零测试、工作台和平台包依赖。
 4. macOS 从 A 起复用 [ARC 构建脚本](../scripts/build_macos_host.sh) 的源码清单，输出到 W 下的 `_build/macos/`。Windows 从 C 起仅复用 [MSVC 库构建](../scripts/build_windows_host.py)，不启动工作台。叶子包独占 `cc-link-flags`。首次接入始终重建，后续评估缓存前须覆盖编译器、架构、SDK、参数、源码和头文件。
@@ -102,7 +104,7 @@ AX 同步请求捕获而常规 step 无绘制需求时，显式协调一次 `fra
 
 - Web 复用 [Web ABI](../platform/web/WEB_ABI.md) 的传输、文字、输入和 AX 约定，抽离与应用无关的队列与帧驱动。保留工作台专属调试计数器在示例内。使用独立发布目录，仅复制实际用到的 Wasm、JS、HTML 与静态资源，回环地址服务。宿主、输入和 ARIA 镜像提供幂等的 `dispose()`，取消 rAF、Observer、DPR 和字体监听，释放镜像和调试挂载。脚本在同页挂载、发起异步粘贴、失焦、销毁两次并重建，再完成旧请求，验证新会话无旧输入且点按只触发一次。
 - 5.0D 构建清单记录 SDK 版本、目标、资源相对路径和摘要，纳入许可证。逐一核对模板依赖、解包的 moon.mod 和清单版本。以打包内容在第二个干净目录断网复建。模板不得包含开发机绝对路径、签名材料或构建产物。实际可行前不对用户承诺 `moon add` 后直接 `moon run`。不自动运行下载脚本或执行发布。
-- 开发模式先支持可重复重建。自动重启仅传递显式 `PersistSlice`，版本不兼容时提示重置。GPU、IME、文件句柄和运行中任务不可序列化。先验证旧进程已退出且失败时保留可诊断输出，再开放自动重启。
+- [开发重启工具](dev-restart.md)等待编辑稳定后停止原进程，重新构建并启动。每次启动都创建新会话。Phase 5 设想的跨进程 `PersistSlice` 传递尚未实现。Explorer 通过[应用偏好](phase6.md#66-桌面文件选择与偏好)独立保存显示设置。
 
 ### 3.3 外部消费验收
 
@@ -120,7 +122,9 @@ python scripts/nativebit.py probe "../Counter 示例" --warp
 python3 scripts/nativebit.py run "../Counter 示例" --target web
 ```
 
-`check` 的成功条件包括 wasm、wasm-gc、js、native 各有至少一个实际通过的测试。不能仅凭命令退出码判定成功。5.0B 模板中没有 Windows 与 Web 入口，升级时新建项目并迁移 `app/`。外部项目的叶子包与宿主包同名，须显式给宿主指定别名 `@host`，避免与 MoonBit 的黑盒测试隐式导入冲突。
+`check` 的成功条件包括 wasm、wasm-gc、js、native 各有至少一个实际通过的应用测试。Explorer 还会运行 `desktop/` 的原生测试。`--open` 只用于 Explorer 的桌面 `run`，每个路径传一次，最多八次。测试 Web 入口需另跑[浏览器回放](../bench/web/README.md#explorer-replay)。
+
+5.0B 模板中没有 Windows 与 Web 入口，升级时新建项目并迁移 `app/`。外部项目的叶子包与宿主包同名，须显式给宿主指定别名 `@host`，避免与 MoonBit 的黑盒测试隐式导入冲突。
 
 | 情形 | 必须看到 | 失败判定 |
 |---|---|---|
@@ -274,7 +278,7 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 每批先通过对应包的检查和定向测试，再推进依赖项。5.0A 起在三系统四后端 CI 物化外部模板。[共享包清单](../scripts/check_core_semantic_purity.py)统一驱动核心检查、测试与语义纯度验证。共享包禁止导入平台包、指定原生桩或硬编码编辑修饰键。macOS CI 对 SDK 自身执行 `moon info` 和接口差异检查。默认后端 native 会跳过纯 Web 包，Linux CI 另执行 `moon info --target wasm-gc platform/web examples/web_workbench`，比对 `_build/wasm-gc/debug/check/` 下的两份实际产物与仓库接口。无头验证状态更新与包结构，真实宿主验证加载与输入。发布时保存提交号、编译器、设备、命令、原始结果、跳过项和人工说明。
 
 - 核心验证沿用 [README 命令](../README.mbt.md#commands)，仅在 SDK 自身开发工作区执行 `moon info && moon fmt` 并审查 `.mbti`。基线 native 有三项 panic 测试不支持，不得增加无说明跳过。
-- 平台验证保留 [check](../.github/workflows/stable_check.yml) 的全部原有任务，移动探针按需单独运行。不因新增测试放宽旧预算。
+- 平台验证保留 [check](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) 的全部原有任务，移动探针按需单独运行。不因新增测试放宽旧预算。
 - 每批独立落地。新入口可单独撤回，旧示例和现有工作台可继续启动。失败时停止下游晋级，保留诊断，不改写调用者项目。预览发布须附命令、支持矩阵和限制清单，未完成的验收不得标记通过。
 
 ## 10. 实施清单与评审决议
@@ -299,6 +303,8 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 - 单窗运行时评审采纳了显式关闭检测、返回调用方、受控嵌套轮询、连续失败预算和完整协议握手。宿主库只在全新 W 的输出目录重建。这里保留已实测的相对链接路径，不依赖项目已有的构建产物。
 
 ## 11. 本地验收记录
+
+以下各小节按实施顺序保留当时的包大小、用例数和待验项。当前四模板体积与桌面文件功能见 [6.6 构建记录](phase6.md#本地构建记录)，共享包测试数见[构建与测试](../README.mbt.md#pure-moonbit-packages)。
 
 2026-12-12，基于 `bb7c656` 的开发工作区，macOS arm64，moon 0.1.20261207。三路独立架构评审均同意启动 5.0A。§10 已记录据此修改的设计与下游门槛。
 
@@ -358,7 +364,7 @@ python3 -B scripts/test_package_sdk.py -v
 - [组件回放](../base/p51a_controls_test.mbt)、[输入与菜单](../base/p51a_existing_controls_test.mbt)、[布局和颜色](../base/p51a_layout_test.mbt)与 [Gallery 回放](../examples/gallery_app/gallery_wbtest.mbt)合计新增 10 项，四后端均通过。覆盖点击、Tab、Space、Enter、祖先默认操作、组字保护、禁用态、焦点环及 NBAX 动作。原有三项 native 不支持的 panic 测试仍单列。
 - macOS 在临时 SDK 副本上使用进程内 AppKit 合成事件。960×720 逻辑点初帧、Tab 和 Space 切换主题、再 Tab 和 Return 计数至 1、缩放至 600×700 后均收到 Metal Accepted，随后正常关窗、清理并返回 0。
 - [Web 回放](../bench/web/verify_gallery.mjs)使用锁定版本的 Playwright。WebKit 和 Chromium 均通过输入提交、菜单、焦点、禁用、镜像动作及缩放。评审发现原始布局在短窗口下会使 Tab 跳过列表，现已按视口调整行数。在 390×600 和 390×844 上，不用滚轮即可通过 Tab 聚焦列表，逐行下移至第 24 项，每一步都验证整行可见，最后 Enter 选中 Slate。
-- 运行 Web 回放前按 [CI](../.github/workflows/stable_check.yml) 安装 `bench/web` 的锁定依赖和两个浏览器，执行 `NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_nativebit.py NativeBitTests.test_web_gallery -v`。设置 `GALLERY_SCREENSHOTS` 可留存明暗主题及窄屏截图。
+- 运行 Web 回放前按 [CI](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) 安装 `bench/web` 的锁定依赖和两个浏览器，执行 `NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_nativebit.py NativeBitTests.test_web_gallery -v`。设置 `GALLERY_SCREENSHOTS` 可留存明暗主题及窄屏截图。
 
 | 独立模板 | macOS Release strip | Web 原始 | Web gzip |
 |---|---:|---:|---:|
@@ -502,6 +508,7 @@ python3 -B bench/mac_logviewer.py --sdk . --modes idle,scroll,windows --minutes 
 
 **验证记录**
 
+- 6.6 的 [`5ae3f52`](https://github.com/z23cc/nativebit/actions/runs/49122090445) 已通过七项常规 CI。macOS 本地从只读源码 SDK 断网复建了四套模板，并验证 Explorer 站点包含 Worker。另保留 `688346f` 的 6.5 生成项目源码，用 6.6 SDK 通过 `check`、macOS 与 Web 打包及桌面 `--open` 启动。旧项目仍使用其原有入口。
 - 预览器在相同编译器下由 `77e924c` 的 97,005 B、484 个函数降到 94,227 B、463 个函数，仍为零导入。上限保持 98,200 B 和 484 个函数。引擎减少空映射构造和数组扩容代码，裁剪栈首次使用时分配 64 槽。独立回放对照了 357 帧的 NBFP 字节及调度结果。
-- [Windows 工作流](../.github/workflows/stable_check.yml)保留 Counter 的 CLI WARP 测试，另对注册表中的所有模板执行独立 x64 MSVC Release 链接，并对 Release Counter 执行离屏冒烟。[5.5–6.2 的 Windows CI](https://github.com/z23cc/nativebit/actions/runs/49101978558/job/151041961369) 在 `8d5d369` 上通过了上述步骤。WARP 无法覆盖实体桌面的焦点、混合 DPI、输入法和 Narrator。
+- [Windows 工作流](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml)保留 Counter 的 CLI WARP 测试，另对注册表中的所有模板执行独立 x64 MSVC Release 链接，并对 Release Counter 执行离屏冒烟。[5.5–6.2 的 Windows CI](https://github.com/z23cc/nativebit/actions/runs/49101978558/job/151041961369) 在 `8d5d369` 上通过了上述步骤。WARP 无法覆盖实体桌面的焦点、混合 DPI、输入法和 Narrator。
 - [设备手册](device-evidence.md)列出 Windows 和 Safari 的逐项检查，以及实体 Adreno、Mali 和签名 iOS 会话的采集命令。`python3 scripts/check_device_evidence.py` 对缺失记录返回 1。模拟器数据、重复的窗口代次和缺失的 GPU 计时均无法作为通过证据。即使三个移动输入都通过，也须单独完成人工检查。

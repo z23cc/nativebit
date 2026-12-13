@@ -1,4 +1,43 @@
-# Logviewer Web benchmark
+# Browser replays and Logviewer benchmarks
+
+Use Node.js 24 from the repository root. Install the pinned Playwright
+dependencies and both browser engines once. The commands below use a POSIX shell.
+
+```sh
+npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
+```
+
+## Explorer replay
+
+The first command exercises the importer in Node. The second generates and
+serves an external Explorer project, then runs the [replay](verify_explorer.mjs)
+in Chromium and WebKit. Without `NATIVEBIT_TEST_WEB=1`, the Python suite skips
+the browser case.
+
+```sh
+node platform/web/js/test_explorer_files.mjs
+NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_explorer.py -v
+```
+
+To test an existing [packaged site](../../docs/package-app.md#run-the-packaged-explorer),
+start its server first. Pass the actual site URL to the runner in another
+terminal. Set `EXPLORER_SCREENSHOTS` to a directory to keep screenshots.
+
+```sh
+node bench/web/verify_explorer.mjs http://127.0.0.1:8000/
+```
+
+Expect a `WEB_EXPLORER_PASS` line for each engine. At DPR 2 the replay changes
+the viewport from 1060 × 720 to 390 × 600 and back. It checks search and sort
+cancellation, two 120,000-line files, worker creation and termination, startup
+fallback, a failed batch and copy during replacement. It uses a synthetic
+drop and a clipboard substitute. [Safari and assistive technology](../../docs/device-evidence.md#safari)
+have a separate manual procedure.
+
+For the other templates and the shared workbench, see the [browser commands](../../README.mbt.md#web-workbench).
+
+## Logviewer benchmark
 
 Build and serve the standalone Logviewer template from the repository root. The CLI serves a Release-stripped Wasm-GC build and prints a loopback URL. Keep that process running during measurements.
 
@@ -7,11 +46,9 @@ python3 scripts/nativebit.py new /tmp/nativebit-logs --template logviewer
 python3 scripts/nativebit.py run /tmp/nativebit-logs --target web
 ```
 
-In another terminal, install the pinned Playwright dependencies and run the benchmark with the URL printed by the server. Keep the browser in the foreground. The benchmark opens Chromium and WebKit in sequence at 1060 × 720 CSS pixels and DPR 1.
+In another terminal, replace `PORT` with the port printed by the server. Keep the browser in the foreground. The benchmark opens Chromium and WebKit in sequence at 1060 × 720 CSS pixels and DPR 1.
 
 ```sh
-npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
-bench/web/node_modules/.bin/playwright install chromium webkit
 node bench/web/logviewer.mjs http://127.0.0.1:PORT/ > logviewer.json
 node bench/web/logviewer.mjs http://127.0.0.1:PORT/ --cycles 100 > logviewer-cycles.json
 ```

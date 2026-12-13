@@ -185,4 +185,6 @@ python3 scripts/check_ios_admission.py <session>.jsonl --json-out verdict.json
 1. 用开发签名身份构建并安装 device `.app`，设备须为 120 Hz 机型，关闭低电量模式。
 2. 打开 `IME / Hz`，输入拼音并保持候选窗，在编辑区滑动，等滚动完全停止后再滑下一次，直到连续三次通过。
 3. 取出日志：`xcrun devicectl device copy from --device <udid> --domain-type appDataContainer --domain-identifier dev.nativebit.iosprobe --source Documents/ios_admission --destination <dir>`，或使用 Finder 的文件共享。
-4. 运行 §7.2 的命令，把 `verdict.json`、原始 JSONL、机型、系统版本与构建提交号一并归档。失败时保留日志，并记录缺失项和复测入口。
+4. 运行 §7.2 的命令，把 `verdict.json`、原始 JSONL、机型、系统版本、采集 UTC 时间与构建提交号一并归档。失败时保留日志，并记录缺失项和复测入口。
+
+向[设备证据汇总器](../device-evidence.md#ios)提供同一签名设备的单次会话原始 JSONL。`verdict.json` 供人复核，`--ios` 参数读取原始会话。Simulator 构建和合成记录只能验证工具链与判定逻辑。

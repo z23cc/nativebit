@@ -15,6 +15,14 @@ You can browse and install extra skills here:
 - In the toplevel directory, there is a `moon.mod` file listing module
   metadata.
 
+- The [documentation index](docs/README.md) covers the SDK, standalone
+  templates, workbench and platform probes. `README.mbt.md` is the module
+  readme and `README.md` links to it in the checkout.
+
+- The [test commands](README.mbt.md#commands) separate shared packages from
+  host-specific suites. Both desktop hosts target `native` and require their
+  own platform libraries when linking.
+
 ## Coding convention
 
 - MoonBit code is organized in block style, each block is separated by `///|`,

@@ -1,8 +1,8 @@
 # NativeBit Phase 3 量化基准报告（`W0`–`W7`，含 Electron 35 同机对照）
 
-> **依据规格**：`docs/phase3-spec.md` §4.3.2 & §5 row P3.6
-> **原始数据产物**：执行 `python3 bench/run_bench.py --mode live` 生成 `_build/bench/phase3_live_results.json`
-> **确定性 PR CI 入口**：`python3 bench/run_bench.py --mode ci`（零墙钟抖动）
+本文保留 [Phase 3](phase3-spec.md) 的 macOS 工作台样本。按[复现命令](#4-复现命令)运行 `--mode live` 会在 `_build/bench/phase3_live_results.json` 写入新样本。请为不同提交保留各自的结果文件。
+
+`python3 bench/run_bench.py --mode ci` 只检查构建产物和确定性回放。当前[体积预算](../README.mbt.md#web-size-budgets)、[独立日志查看器资源测量](../README.mbt.md#log-viewer-resource-checks)与 [Explorer 分帧计时](phase6.md#本地构建记录)使用不同的工作负载。
 
 ---
 

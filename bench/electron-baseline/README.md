@@ -2,6 +2,11 @@
 
 This app provides the Electron workloads for two runners. The [macOS runner](../run_bench.py) collects W0–W7 and samples process trees. The [Windows runner](../../scripts/windows_acceptance.py) pairs W0, W1, W2 and W5 with the Windows workbench on the same PC.
 
+Use this baseline for the shared **workbench**. See the [browser harness](../web/README.md)
+for Logviewer scrolling and the [Explorer measurements](../../docs/phase6.md#本地构建记录)
+for file import, search and sort. Record the Git revision and the display
+configuration with each new result.
+
 ## macOS
 
 Run from the repository root with Xcode, MoonBit, Python 3, Node.js and npm. The live runner reads both the native executable and the stripped preview Wasm. Installing Electron enables the peer comparison.
@@ -10,6 +15,7 @@ Run from the repository root with Xcode, MoonBit, Python 3, Node.js and npm. The
 ./scripts/build_macos_host.sh
 moon build --target native --release --strip examples/workbench
 moon build --target wasm-gc --release --strip examples/web_preview
+python3 bench/run_bench.py --mode ci
 npm install --prefix bench/electron-baseline --include=dev --no-package-lock --no-audit --no-fund
 python3 bench/run_bench.py --mode live --out-json _build/bench/phase3_live_results.json
 ```
@@ -18,7 +24,11 @@ python3 bench/run_bench.py --mode live --out-json _build/bench/phase3_live_resul
 - **W1** measures idle CPU and memory over 10 seconds by default. The runner includes descendant processes such as the renderer and GPU process.
 - **W2–W7** cover list scrolling, streaming while typing, animation, 5K typing, scrolling during composition and concurrent windows. Browser frame intervals include display pacing. Compare total CPU and memory separately from rendering time.
 
-Record the refresh rate and power source with the results. The [Phase 3 report](../../docs/phase3-benchmark-report.md) describes the original 60 Hz and 120 Hz display setup.
+The `ci` run checks binary budgets and deterministic scripts before the live
+measurement. Archive the JSON before repeating the live command with the same
+output path. Record the refresh rate and power source with the results. The
+[Phase 3 report](../../docs/phase3-benchmark-report.md) describes the original
+60 Hz and 120 Hz display setup.
 
 ## Windows x64
 

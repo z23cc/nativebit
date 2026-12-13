@@ -1,6 +1,8 @@
-# Phase 1 核心接口设计规范（v3 红队终审版）
+# NativeBit Phase 1 · 布局、场景与 NBFP v1
 
-本文档冻结 NativeBit Phase 1（拆分 **`M1.1 极简绿灯核`** 与 **`M1.2 交互骨架与 v1 冻结`** 两段）的核心接口、数据结构、字节布局与验收门禁。所有条目均已经过两轮 5 模型红队对抗与 Round 02 精调终判，确保零内部矛盾、零空占位与零未验证假承诺。
+本文保留 M1.1 和 M1.2 的 v3 设计与验收条件。主体描述最初的 macOS 实现。现在的 [engine 接口](../engine/pkg.generated.mbti)和 [element 接口](../element/pkg.generated.mbti)由 MoonBit 生成，字段和调用方式以对应提交为准。
+
+核对帧包时，从 [NBFP 编码器](../engine/packet.mbt)和[共享线格式](../platform/common/nb_wire.h)开始。后续的 [NBEX](phase2-p211-inspector-spec.md) 通过扩展包传递额外绘制信息。跨平台结构和常量可在仓库根目录运行 `python3 scripts/check_wire_abi_parity.py` 复核。
 
 ---
 

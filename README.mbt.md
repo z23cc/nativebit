@@ -4,11 +4,13 @@ NativeBit is a lightweight, self-drawn UI framework for MoonBit. An application 
 
 The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The native desktop hosts run without a bundled browser. The iOS and Android examples are probes.
 
-[Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
+
+**Milestone 6.6** adds desktop file selection, drag and drop, recent files and display preferences to [Explorer](#file-and-log-explorer). The [source SDK](#local-source-sdk) remains at `0.1.0`. See the [verified build](docs/phase6.md#本地构建记录) for the exact revision and test coverage.
 
 ## Quick Start
 
-Run commands from the repository root with MoonBit (tested with `0.1.20261207`) and Python 3. Start with `moon update` on a fresh checkout.
+Run commands from the repository root with MoonBit (tested with `0.1.20261207`) and Python 3. Start with `moon update` on a fresh checkout. For a standalone app you can also run the CLI from the root of an [extracted SDK](#local-source-sdk). Keep the project outside that directory.
 
 **Standalone counter** · Choose a directory that does not exist. Use Python 3.9+, Node.js for the JS test and a C compiler for the native test. Desktop builds require Xcode on macOS or an x64 Visual Studio developer shell with the Windows SDK on Windows. Use `python` in place of `python3` on Windows.
 
@@ -28,6 +30,10 @@ Edit `app/counter.mbt` in the generated project. The `check` command tests a cli
 - Web `run` prints a local URL. Open it in a browser with Wasm-GC support. Press Ctrl+C in the terminal to stop the server. Only the generated site is served.
 
 The CLI uses this checkout as its SDK. It creates a temporary workspace under the project's `_build/` and leaves existing `moon.work` files alone. If your counter predates `nativebit.json` or lacks a platform entry, create a fresh project with `new` and copy your `app/` sources into it. Keep the new platform entries.
+
+### Run the shared workbench
+
+These commands build the repository's workbench directly. They do not use the project generated above.
 
 **Web** · With Node.js 24 installed, run the following command and open the printed localhost URL in Chrome. Stop the server with Ctrl+C.
 
@@ -100,6 +106,8 @@ python3 scripts/nativebit.py run "../Explorer" --open README.mbt.md --open LICEN
 # Web
 python3 scripts/nativebit.py run "../Explorer" --target web
 ```
+
+Pass one `--open` per file to desktop `run`. Omit both flags to use the samples. Explorer opens the batch read-only. A failed import keeps the existing table. See the [file limits and line counting rules](docs/phase6.md#62-文件合同).
 
 Press Enter in **Search files** to search across all open files. [Large searches run in slices](docs/phase6.md#63-可取消的分帧搜索). You can keep reading and copying from the current table until the full result is ready. Choose **Cancel search** or press Esc to keep the current table. Submit another query to replace a running search.
 
@@ -277,6 +285,8 @@ python3 scripts/check_core_semantic_purity.py
 python3 scripts/check_wire_abi_parity.py
 python3 scripts/test_nativebit.py -v
 python3 scripts/test_explorer.py -v
+python3 -B scripts/test_dev_nativebit.py -v
+python3 -B scripts/test_package_app.py -v
 ```
 
 ### Local Source SDK
@@ -304,6 +314,7 @@ python3 bench/run_bench.py --mode ci --skip-native
 
 ```sh
 ./scripts/build_macos_host.sh --run-tests
+moon test --target native --deny-warn platform/macos
 python3 scripts/check_apple_shared_purity.py --build-iossim
 python3 -m unittest -v bench.test_mac_logviewer bench.test_run_bench
 MTL_DEBUG_LAYER=1 moon test --target native -p z23cc/nativebit/examples/demo -p z23cc/nativebit/examples/workbench
@@ -320,6 +331,7 @@ Run in the developer shell. The package step tests the host, builds the ZIP unde
 ```powershell
 python scripts/build_win_warp_probe.py --compiler cl
 python scripts/test_windows_acceptance.py
+python -B scripts/test_windows_templates_unit.py -v
 python -B scripts/test_windows_templates.py
 python scripts/build_windows_host.py --package
 ```
@@ -346,6 +358,7 @@ On macOS with Xcode and an iOS Simulator runtime, run the [UIKit probe](docs/pro
 
 ```sh
 python3 scripts/test_check_ios_admission.py
+python3 scripts/test_device_evidence.py
 python3 scripts/build_ios_probe.py --run-sim --require-sim
 ```
 
@@ -369,6 +382,8 @@ python3 scripts/build_android_text_spike.py --run-emu
 For hardware validation, follow the [10-cycle Adreno and Mali procedure](docs/probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) with `--require-physical-gpu` and the [signed iOS device procedure](docs/probes/p40c-ios-probe-report.md#74-真机复测入口) on a 120 Hz device.
 
 ## Documentation
+
+Start with the [documentation index](docs/README.md) for task-based navigation, [Windows acceptance](docs/windows-acceptance.md) for hardware checks or [browser tests](bench/web/README.md) for replay instructions.
 
 - [Explorer and controls](docs/phase6.md) · [Restart on save](docs/dev-restart.md) · [Application packaging](docs/package-app.md) · [Device evidence](docs/device-evidence.md)
 - [Phase 5 · Standalone SDK, components, application and platform gates](docs/phase5-spec.md)

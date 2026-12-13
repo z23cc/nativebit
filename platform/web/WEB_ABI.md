@@ -1,13 +1,21 @@
 # NativeBit Web Production Host ABI (`platform/web/WEB_ABI.md`)
 
-Frozen Wasm-GC ↔ JS contract for `platform/web`, `examples/web_workbench` and generated `web/` entries (`docs/phase4-spec.md` §4.1 & `docs/probes/p40c-web-probe-report.md`).
+This document covers the Wasm-GC ↔ JS contract for `platform/web`, `examples/web_workbench` and generated `web/` entries. See the [platform specification](../../docs/phase4-spec.md), [bridge measurements](../../docs/probes/p40c-web-probe-report.md) and [deployment instructions](../../docs/package-app.md#deployment-contents).
+
+| Generated entry | NBAX | Copy command completion | Additional entry requirements |
+|---|---:|---|---|
+| Counter | v1 | — | Shared host |
+| Gallery | v4 | — | v4 shell capabilities |
+| Logviewer | v1 | `nb_wb_finish_copy` | Command bindings |
+| Explorer | v4 | `nb_wb_finish_copy` | Command bindings, `host.monotonic_ms` and [template exports](#5-explorer-template) |
+
 Both `platform/web` and `examples/web_workbench` compile with `supported_targets = "wasm-gc"` and `link: { "wasm-gc": { "use-js-builtin-string": true } }`.
 JS compiles the module with:
 ```js
 WebAssembly.compile(bytes, { builtins: ["js-string"], importedStringConstants: "_" })
 ```
 
-An application with asynchronous JS callbacks can use the MoonBit method `WebDriver::post_message(msg)`. It returns false without a session. On success, wake the host. The next step applies posted messages in order after processing input for the displayed frame, before rendering. Replacing or disposing the session discards its queue. [Explorer](../../templates/explorer/web/files.mbt.in) uses this for local imports and preferences. Its exports are specific to that template. The shared import surface and protocol versions stay unchanged.
+An application with asynchronous JS callbacks can use the MoonBit method [`WebDriver::post_message(msg)`](driver.mbt). It returns false without a session. On success, wake the host. The next step applies posted messages in order after processing input for the displayed frame, before rendering. Replacing or disposing the session discards its queue. For example, a click on **Copy line** queued before import completion still copies from the displayed document.
 
 ## 1. Bulk Binary Packing over JS String Builtins (UTF-16 Code Units)
 
@@ -156,3 +164,33 @@ When DOM focus is inside a mirrored modal, the mirror forwards Tab, Shift+Tab an
 Each v4 session keeps one visually hidden live region with `role="status"`, `aria-live="polite"` and `aria-atomic="true"`. After each accepted snapshot the mirror compares the first Status node with the last announcement. A nonempty label is announced when the packed ID or the text changes. Alternating a trailing U+00A0 ensures that repeated text under a new ID causes a DOM mutation. Hiding the status clears the live region and retains the last announced pair. Announcements use no timers and leave focus unchanged.
 
 If the accepted view requires a newer NBAX version, the driver withholds the packet and reports an error through `nb_wb_init` or `nb_wb_step` as described in §3.
+
+## 5. Explorer template
+
+The [generated Explorer entry](../../templates/explorer/web/files.mbt.in)
+adds six exports. The first four return `Int32`. A return value of `1` means
+the message was queued and the caller must wake the host. A return value of
+`0` means there is no session. Queue acceptance does not imply that the
+application has committed a batch.
+
+| Export | Meaning |
+|---|---|
+| `nb_explorer_begin_import(ticket: Int32, count: Int32)` | Start a batch. Use a fresh ticket for each selection. |
+| `nb_explorer_import_file(ticket: Int32, name: String, content: String)` | Deliver one basename and decoded text in selection order. |
+| `nb_explorer_import_error(ticket: Int32, reason: String)` | Fail or cancel the batch. Previously displayed documents stay available. |
+| `nb_explorer_preferences(dark: Int32, width: Float)` | Restore theme and sidebar width in logical points. |
+| `nb_explorer_is_dark() -> Int32` | Read the current theme. Dark returns `1`, light `0`, no session `-1`. |
+| `nb_explorer_sidebar_width() -> Float` | Read the sidebar width, or `0` without a session. |
+
+[`app.mjs`](../../templates/explorer/web/app.mjs.in) creates a module worker
+for each accepted selection. The [importer](../../templates/explorer/web/files.mjs.in)
+can fall back to FileReader if the worker fails to start. After the worker
+signals readiness, a read or decode failure ends the batch without replaying
+earlier files. Cancelling, replacing or disposing the import terminates its
+worker. The main thread passes decoded strings to Wasm. The application
+splits large inputs across frames and ignores results with stale tickets.
+
+The template stores only `{ dark, width }` in `localStorage` under
+`nativebit.explorer.preferences`. File contents and desktop Recent entries
+are outside this storage contract. Use the [browser replay](../../bench/web/README.md#explorer-replay)
+to check worker use, fallback and input ordering.

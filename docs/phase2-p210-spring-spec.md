@@ -1,7 +1,13 @@
-# NativeBit Phase 2 · P2.10 闭式解析弹簧实施规范（v3 · 三模型红队终审定稿）
+# NativeBit Phase 2 · P2.10 闭式解析弹簧
 
-> **基线与红队定稿状态**：承接已完成并合入 `main`（`02a6513`）的 **Wave 1（P2.5–P2.6）与 Wave 2（P2.7–P2.9b）**，将 [docs/phase2-batch2-spec.md](phase2-batch2-spec.md) §3.1 展开为 P2.10 编码级冻结规范。本 v3 定稿已完整吸收两轮三模型设计红队评审（Codex `gpt-6.2-astra` / Claude `opus` / Antigravity `gemini-4-neon`）的全部 `REVISE` 阻断项与实测证据（含 `web_preview.wasm` 体积实测与 Python RK4/高精度数值验证）。
->
+本文展开[第二批规范](phase2-batch2-spec.md) §3.1，保留 `02a6513` 基线上的 v3 数学模型和逐帧约束。实现见[解析求解器](../engine/spring.mbt)。在仓库根目录运行以下命令可分别复核数值和运行时行为。
+
+```sh
+moon test --target all engine/p210_spring_test.mbt element/p210_spring_runtime_test.mbt
+```
+
+拖动开始时使用已接受帧的命中矩形，指针捕获的取消与重试另见[拖动实现](../element/drag.mbt)。下方记录的预览大小属于弹簧落地时的版本。
+
 > **实施状态**：**已完成并合入 `main`（`41d83a2`）** — 经跨模型代码评审全员 `PASS+NOTES`，四后端测试、`MTL_DEBUG_LAYER=1`、workbench `--script spring-motion` 与 `web_preview.wasm`（`97,019 B` / `484` 函数 / `0` imports）全部通过。后续 P2.11 亦已于 `d198b23` 落盘。
 
 ---

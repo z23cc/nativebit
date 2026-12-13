@@ -1,8 +1,10 @@
-# NativeBit Phase 3 实施规范（真实旗舰工作台、OS 外壳完备化与量化基准，v3 · 三模型红队终审定稿）
+# NativeBit Phase 3 · 桌面工作台、无障碍与基准
 
-> **基线与评审收敛状态**：承接已完成并合入 `main`（`7035e33`）的 **Phase 1（M1.1–M1.6）**、**Phase 2 Batch 1（P2.1–P2.4）** 与 **Phase 2 Batch 2（P2.5–P2.11）**。本规范由 4 路分域架构师协同设计（Codex / Claude / Muse / Grok）起草 v1，经三轮独立三模型红队评审（Codex `gpt-6.2-astra` `xhigh` / Claude `opus` `xhigh` / Antigravity `gemini-4-neon` `high`）在源头消除全部 BLOCKER、IMPORTANT 与落地细节，已获 **3/3 全票通过（Codex `APPROVE`、Claude `APPROVE WITH MINOR NOTES`、Antigravity `APPROVE WITH MINOR NOTES`，全部附注均已合入 v3）**。
->
-> **诚实边界**：文中所有待真机验证探针（§6）与未执行的人工前台交互项均显式标注，不预先宣称为已验证事实。
+本文保留 `7035e33` 之后的 v3 设计。Phase 3 的 [W0–W7 实测](phase3-benchmark-report.md)与[四项优化决策](phase3-gate-decisions.md)分别归档。后续平台覆盖范围见[架构总览](architecture.md#4-跨平台后端接入点)。
+
+- **窗口事件** · §2.1 的事件顺序约束也用于 [Explorer 的桌面文件入口](phase6.md#接入其他桌面工程)。拖放和文件面板结果先送入目标窗口，下一批才处理后续按键。
+- **打包** · §2.2 对应工作台的 `NativeBit.app`。外部模板使用[应用打包工具](package-app.md)。
+- **无障碍** · §4.1 描述 NBAX v1。后续版本增加[可勾选角色](phase5-spec.md#51b1-可勾选角色的协议准入)、[标签页与选择框](phase5-spec.md#51b3-标签页与下拉选择)和[对话框与播报](phase5-spec.md#51b4-对话框提示与通知)。
 
 ---
 

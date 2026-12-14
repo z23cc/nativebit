@@ -260,7 +260,10 @@ MOONBIT_FFI_EXPORT int32_t nb_files_watch_changed(int64_t handle) {
     const struct timespec now = { 0, 0 };
     int count = kevent(watch->queue, NULL, 0, &event, 1, &now);
     if (count < 0) return errno == EINTR ? 0 : -errno;
-    return count;
+    if (count == 0) return 0;
+    if ((event.flags & (EV_ERROR | EV_EOF)) ||
+        (event.fflags & (NOTE_RENAME | NOTE_DELETE | NOTE_REVOKE))) return 2;
+    return 1;
 }
 
 MOONBIT_FFI_EXPORT void nb_files_watch_close(int64_t handle) {

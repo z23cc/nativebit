@@ -180,6 +180,17 @@ pub fn Tree::refresh(self : Tree, path : String) -> Bool {
 }
 
 ///|
+/// Rescan an open folder and its open descendants after their path binding changes.
+pub fn Tree::refresh_subtree(self : Tree, path : String) -> Unit {
+  let prefix = path + "/"
+  for candidate in self.folders.keys() {
+    if path == "" || candidate == path || candidate.has_prefix(prefix) {
+      ignore(self.refresh(candidate))
+    }
+  }
+}
+
+///|
 /// Return the oldest queued scan. Call complete for every issued scan,
 /// including a scan whose folder was collapsed while the scan was in flight.
 pub fn Tree::next_scan(self : Tree) -> Scan? {

@@ -65,6 +65,7 @@ pub fn Tree::folder_id(Self, String) -> Int64?
 pub fn Tree::new() -> Self
 pub fn Tree::next_scan(Self) -> Scan?
 pub fn Tree::refresh(Self, String) -> Bool
+pub fn Tree::refresh_subtree(Self, String) -> Unit
 pub fn Tree::rows(Self) -> Array[Row]
 pub fn Tree::select(Self, String) -> Bool
 pub fn Tree::selected(Self) -> String?

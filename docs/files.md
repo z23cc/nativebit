@@ -9,7 +9,7 @@ moon run --target native examples/files_demo -- --root "$PWD"
 
 Without `--root`, the example uses its current working directory. Click a disclosure arrow to expand or collapse a folder, or click a row to select it. With the list focused, use the arrow keys to change selection and Return to expand or collapse a folder. The list scrolls and only renders rows near the viewport. **Refresh** rescans all open folders. Close the window normally or press Command-Q to release the service.
 
-Open folders update when directory entries are added, removed, or renamed. To see this, open a temporary directory containing a subfolder, expand the subfolder, then create or rename a file in it from a separate terminal. The row should update without pressing Refresh. Selection follows the relative path while that row remains visible. Collapsing a folder moves a descendant selection to its folder row. Deleting the selected item clears selection.
+Open folders update when directory entries are added, removed, or renamed. Replacing an open folder also refreshes its open descendants. To see live updates, open a temporary directory containing a subfolder, expand the subfolder, then create or rename a file in it from a separate terminal. The row should update without pressing Refresh. Selection follows the relative path while that row remains visible. Collapsing a folder moves a descendant selection to its folder row. Deleting the selected item clears selection.
 
 ## Use the packages in an app
 

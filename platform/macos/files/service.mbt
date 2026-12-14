@@ -124,18 +124,30 @@ fn read_entries(handle : Int64) -> @filetree.Listing {
 }
 
 ///|
+fn Watch::refresh_if_changed(
+  self : Watch,
+  tree : @filetree.Tree,
+  path : String,
+) -> Bool {
+  match watch_changed(self.handle) {
+    0 => false
+    1 => {
+      ignore(tree.refresh(path))
+      false
+    }
+    _ => {
+      tree.refresh_subtree(path)
+      true
+    }
+  }
+}
+
+///|
 fn Service::reap_watches(self : Service, tree : @filetree.Tree) -> Unit {
   let retired = []
   for path, watch in self.watches {
-    if tree.folder_id(path) != Some(watch.folder_id) {
-      retired.push(path)
-      continue
-    }
-    let change = watch_changed(watch.handle)
-    if change != 0 {
-      ignore(tree.refresh(path))
-    }
-    if change < 0 {
+    if tree.folder_id(path) != Some(watch.folder_id) ||
+      watch.refresh_if_changed(tree, path) {
       retired.push(path)
     }
   }
@@ -160,6 +172,11 @@ fn Service::complete_job(self : Service, tree : @filetree.Tree) -> Bool {
     Err(os_error(-code))
   }
   guard tree.complete(scan, result) else { return false }
+  // The new watch is registered by now. Drain the old one before closing it
+  // so a rename during enumeration can still invalidate open descendants.
+  if self.watches.get(scan.path) is Some(previous) {
+    ignore(previous.refresh_if_changed(tree, scan.path))
+  }
   self.remove_watch(scan.path)
   if code > 0 {
     let watch = take_watch(handle)

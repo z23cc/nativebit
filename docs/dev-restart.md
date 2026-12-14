@@ -17,7 +17,16 @@ loopback URL printed by the current run. A Web restart can choose a new port,
 so use the newly printed URL after an edit. Browser storage belongs to the
 origin, which includes the port.
 
-The original `scripts/dev_nativebit.py` entry point remains available. Add `--locked` to require the [pinned SDK](../README.mbt.md#local-source-sdk) at startup and on each restart. A mismatch at startup exits before starting the watcher.
+## Watch a pinned project
+
+For a project with a [verified lock](../README.mbt.md#local-source-sdk), run these commands from the matching extracted SDK.
+
+```sh
+python3 -B scripts/nativebit.py doctor "../Counter Example" --target web --locked
+python3 -B scripts/nativebit.py dev "../Counter Example" --target web --locked
+```
+
+A mismatch at startup exits before the watcher starts. A later change to `nativebit.lock` triggers a restart. A failed check stops that build and leaves the watcher waiting. Restoring the correct project lock triggers another attempt. Stop and relaunch the watcher when switching SDK directories. The original `scripts/dev_nativebit.py` entry point accepts the same options.
 
 ## Working on Explorer
 
@@ -33,7 +42,7 @@ python3 -B scripts/nativebit.py dev "../Explorer"
 Open files inside the running app with the picker or by dropping them on
 the window. To pass startup files, stop the watcher and use
 `python3 -B scripts/nativebit.py run "../Explorer" --open README.mbt.md`.
-The watcher accepts `--target web` and timing options only.
+The watcher accepts `--target web`, `--locked`, `--poll-interval` and `--debounce`. Pass `--open` to desktop `run` directly.
 
 ## What restarts
 

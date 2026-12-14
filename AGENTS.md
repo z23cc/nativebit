@@ -23,6 +23,11 @@ You can browse and install extra skills here:
   host-specific suites. Both desktop hosts target `native` and require their
   own platform libraries when linking.
 
+- The [SDK snapshot guide](docs/phase7.md#74-开发命令与-sdk-快照) describes
+  `doctor`, `pin` and `--locked`. Packaged documentation is part of the SDK
+  manifest. The [Web preview check](README.mbt.md#browser-preview) runs from
+  a source checkout.
+
 ## Coding convention
 
 - MoonBit code is organized in block style, each block is separated by `///|`,

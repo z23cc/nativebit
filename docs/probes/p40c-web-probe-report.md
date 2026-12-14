@@ -2,7 +2,7 @@
 
 Wave 0 选择了 Wasm-GC UTF-16 批量桥，完成 Chromium 字体与组字夹具验证。下文记录选型时的样本，包括仅计 Wasm 的体积和当时预览器的哈希。
 
-**后续验证** · `94f6598` 的[桥接探针](https://github.com/z23cc/nativebit/actions/runs/48994700840/job/150697062038)、[Chrome 工作台](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030872)与 [WebKit 和 Chromium 回归](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030978)均通过。工作台按 Wasm、生产 JS 和入口 HTML 计量，共 528,944 B，gzip 后 188,264 B。零导入预览器单独计量。参见 [Web ABI](../../platform/web/WEB_ABI.md) 和 [Safari、中文 IME 与读屏验收](../phase4-spec.md#63-下一轮验证顺序)。
+**后续验证** · `94f6598` 的[桥接探针](https://github.com/z23cc/nativebit/actions/runs/48994700840/job/150697062038)、[Chrome 工作台](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030872)与 [WebKit 和 Chromium 回归](https://github.com/z23cc/nativebit/actions/runs/48994692913/job/150697030978)均通过。工作台按 Wasm、生产 JS 和入口 HTML 计量，共 528,944 B，gzip 后 188,264 B。零导入预览器单独计量。复测时用 [`release-check`](../phase7.md#合入前的-web-预览检查) 检查当前预览器，另按[工作台下载预算](../../README.mbt.md#web-size-budgets)统计完整站点。参见 [Web ABI](../../platform/web/WEB_ABI.md) 和 [Safari、中文 IME 与读屏验收](../phase4-spec.md#63-下一轮验证顺序)。
 
 ## P-WEB-1 批量桥
 

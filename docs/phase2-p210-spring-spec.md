@@ -6,7 +6,7 @@
 moon test --target all engine/p210_spring_test.mbt element/p210_spring_runtime_test.mbt
 ```
 
-拖动开始时使用已接受帧的命中矩形，指针捕获的取消与重试另见[拖动实现](../element/drag.mbt)。下方记录的预览大小属于弹簧落地时的版本。
+拖动开始时使用已接受帧的命中矩形，指针捕获的取消与重试另见[拖动实现](../element/drag.mbt)。下方记录的预览大小属于弹簧落地时的版本。用 [`release-check`](phase7.md#合入前的-web-预览检查) 可重建当前预览器，核对体积并验证滚轮惯性最终停止请求帧。弹簧的数值验证仍用上面的两组测试。
 
 > **实施状态**：**已完成并合入 `main`（`41d83a2`）** — 经跨模型代码评审全员 `PASS+NOTES`，四后端测试、`MTL_DEBUG_LAYER=1`、workbench `--script spring-motion` 与 `web_preview.wasm`（`97,019 B` / `484` 函数 / `0` imports）全部通过。后续 P2.11 亦已于 `d198b23` 落盘。
 

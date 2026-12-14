@@ -5,6 +5,8 @@
 > - **本机**：Apple M5 Max，Xcode 27.2 (27B52)，Apple clang 21.0.0，`iPhoneOS27.2.sdk` / `iPhoneSimulator27.2.sdk`（本机无 Simulator runtime）。
 > - **GitHub Actions `macos-latest`**（Run `48821558544` / Job `150111487942`，`.github/workflows/phase4_probes.yml`）：Xcode 26.6 (17F113)，Apple clang 21.0.0，`iPhoneOS26.5.sdk` / `iPhoneSimulator26.5.sdk`，`iPhone 17 Pro / iOS 26.5` Simulator。**尚无签名真机实测**。
 
+当前真机复测请从[签名设备步骤](#74-真机复测入口)开始，按[设备证据手册](../device-evidence.md#ios)归档同一会话的 JSONL。桌面和 Web 的 SDK 快照验证不能替代 iOS 组字与显示回调记录。
+
 ## 结论
 
 [`94f6598` 的 Simulator CI](https://github.com/z23cc/nativebit/actions/runs/48994700840/job/150697061757) 通过 `python3 scripts/build_ios_probe.py --run-sim --require-sim`。设备和模拟器各 11 个对象平台正确。UIKit 应用在模拟器启动 8 秒后仍在运行，并输出 `IOS_PROBE_SIM_DRAWABLE_OK`。真机包只验证了构建。签名、滚动组字与 120 Hz 回调的验证步骤见 [Phase 4 §6.3](../phase4-spec.md#63-下一轮验证顺序)。

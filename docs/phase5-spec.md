@@ -2,7 +2,7 @@
 
 **实施稿 R4 · 2026-12-13 · 初始基线 `bb7c656`**。目标是让外部开发者用同一份 MoonBit 应用逻辑构建、运行并验证自己的窗口。版本号 `0.2.0` 是开发者预览目标。本文中未在实测记录列出的 API、命令和阈值均为拟议合同。发布、签名、上传和修改默认分支另行执行。
 
-当前源码包版本为 `0.1.0`。[5.5 开发者预览准备](#55-开发者预览准备)列出了升级步骤和待验项目。[Phase 6](phase6.md) 记录第四个模板及其开发工具。[5.2 外部日志查看器](#52-外部日志查看器验收)已在 macOS 和 Web 运行。[5.3 性能与资源](#53-资源与性能验收)分别记录应用、工作台和引擎的测量口径。Windows 交互桌面与 120 Hz 采样仍缺测。[5.4 移动端](#54-移动端准入决定)保留探针，等待实体设备证据。
+当前源码包版本为 `0.1.0`。[5.5 开发者预览准备](#55-开发者预览准备)列出了升级步骤和待验项目。[Phase 6](phase6.md) 记录第四个模板。[Phase 7.4](phase7.md#74-开发命令与-sdk-快照) 说明现行 CLI、快照标识与复建流程。[5.2 外部日志查看器](#52-外部日志查看器验收)已在 macOS 和 Web 运行。[5.3 性能与资源](#53-资源与性能验收)分别记录应用、工作台和引擎的测量口径。Windows 交互桌面与 120 Hz 采样仍缺测。[5.4 移动端](#54-移动端准入决定)保留探针，等待实体设备证据。
 
 ## 1. 范围和交付顺序
 
@@ -304,7 +304,7 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 
 ## 11. 本地验收记录
 
-以下各小节按实施顺序保留当时的包大小、用例数和待验项。当前四模板体积与桌面文件功能见 [6.6 构建记录](phase6.md#本地构建记录)，共享包测试数见[构建与测试](../README.mbt.md#pure-moonbit-packages)。
+以下各小节按实施顺序保留当时的包大小、用例数和待验项。当前四模板体积见 [7.4 本地验证记录](phase7.md#74-本地验证记录)，桌面文件功能见 [Explorer](phase6.md#66-桌面文件选择与偏好)，共享包测试数见[构建与测试](../README.mbt.md#pure-moonbit-packages)。
 
 2026-12-12，基于 `bb7c656` 的开发工作区，macOS arm64，moon 0.1.20261207。三路独立架构评审均同意启动 5.0A。§10 已记录据此修改的设计与下游门槛。
 
@@ -501,13 +501,15 @@ python3 -B bench/mac_logviewer.py --sdk . --modes idle,scroll,windows --minutes 
 
 **安装与升级**
 
-1. 准备 [README 中的工具链](../README.mbt.md#quick-start)。本轮用 MoonBit `0.1.20261207`。新检出先运行 `moon update`。使用已有 ZIP 时核对来自可信渠道的摘要，再运行 `python3 -B scripts/package_sdk.py --verify _build/dist/nativebit-sdk-0.1.0.zip` 检查清单、模板和各文件。清单本身不验证发布者身份。
-2. 将 SDK 解到独立目录。从该目录运行 `python3 -B scripts/nativebit.py new ../Project --template explorer`，再执行 `python3 -B scripts/nativebit.py check ../Project`。项目自己的 `_build` 存放临时工作区。保留原 SDK、应用和可复建的工具链版本。
-3. 更换 SDK 时在新目录重新生成同类模板。对比后迁移自己的 `app/` 变更和自定义入口。生成项目使用精确版本和格式 1，多个开发快照可能同号，建议同时记录提交号与 ZIP 摘要。Explorer 的 `desktop/`、Web 入口、Wasm 与脚本应成套更新。直接构造 `ActionEntry` 的代码须补 `drag: None`，也可从 `ActionEntry::empty()` 开始。
-4. 重新运行四后端测试、目标平台启动和[应用打包](package-app.md)。回退时一起恢复旧 SDK 和原应用，重新构建。重启工具只监视消费者项目，更换 SDK 后需手动重启工具。
+1. 准备 [README 中的工具链](../README.mbt.md#quick-start)，记录 MoonBit、Python、Node.js 和宿主编译器版本。新检出先运行 `moon update`。若已有 ZIP，先核对可信渠道提供的文件摘要。清单无法证明发布者身份。
+2. 将 ZIP 解压至空目录。用该包随附的 `python3 -B scripts/package_sdk.py --verify ../nativebit-sdk-0.1.0.zip` 核对同级归档。不同版本的打包器对必备文件的要求可能不同。比较旧包时使用新版 [`doctor --sdk`](phase7.md#比较旧版与升级)。
+3. 新项目可从 SDK 根目录执行 `python3 -B scripts/nativebit.py new ../Project --template explorer`。已有项目先保留旧 SDK 和应用。升级时在新目录生成同类模板，比较 `app/` 和自定义入口。Explorer 的 `desktop/`、Web 入口、Wasm 与脚本成套更新。直接构造 `ActionEntry` 的代码须补 `drag: None`，也可从 `ActionEntry::empty()` 开始。
+4. 用 `doctor` 检查目标入口，用 `check` 验证共享逻辑，再完成目标启动和[应用打包](package-app.md)。通过后从解压包执行 `python3 -B scripts/nativebit.py pin ../Project`，把 `nativebit.lock` 与应用一起提交。保存匹配的 ZIP。后续使用 `--locked` 复建。
+5. 回退时同时恢复应用源码、锁文件和对应 SDK，使用原工具链重新构建。更换 SDK 后需重新启动[保存重启工具](dev-restart.md)。
 
 **验证记录**
 
+- [7.4 的验证记录](phase7.md#74-本地验证记录)覆盖同版本快照比较、四个模板、独立应用和 Web 预览检查。`release-check` 检查预览模块的构建与交互，开发者预览仍须满足本节的设备和人工验收条件。
 - 6.6 的 [`5ae3f52`](https://github.com/z23cc/nativebit/actions/runs/49122090445) 已通过七项常规 CI。macOS 本地从只读源码 SDK 断网复建了四套模板，并验证 Explorer 站点包含 Worker。另保留 `688346f` 的 6.5 生成项目源码，用 6.6 SDK 通过 `check`、macOS 与 Web 打包及桌面 `--open` 启动。旧项目仍使用其原有入口。
 - 预览器在相同编译器下由 `77e924c` 的 97,005 B、484 个函数降到 94,227 B、463 个函数，仍为零导入。上限保持 98,200 B 和 484 个函数。引擎减少空映射构造和数组扩容代码，裁剪栈首次使用时分配 64 槽。独立回放对照了 357 帧的 NBFP 字节及调度结果。
 - [Windows 工作流](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml)保留 Counter 的 CLI WARP 测试，另对注册表中的所有模板执行独立 x64 MSVC Release 链接，并对 Release Counter 执行离屏冒烟。[5.5–6.2 的 Windows CI](https://github.com/z23cc/nativebit/actions/runs/49101978558/job/151041961369) 在 `8d5d369` 上通过了上述步骤。WARP 无法覆盖实体桌面的焦点、混合 DPI、输入法和 Narrator。

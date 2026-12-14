@@ -2,7 +2,7 @@
 
 本文保留 M1.1 和 M1.2 的 v3 设计与验收条件。主体描述最初的 macOS 实现。现在的 [engine 接口](../engine/pkg.generated.mbti)和 [element 接口](../element/pkg.generated.mbti)由 MoonBit 生成，字段和调用方式以对应提交为准。
 
-核对帧包时，从 [NBFP 编码器](../engine/packet.mbt)和[共享线格式](../platform/common/nb_wire.h)开始。后续的 [NBEX](phase2-p211-inspector-spec.md) 通过扩展包传递额外绘制信息。跨平台结构和常量可在仓库根目录运行 `python3 scripts/check_wire_abi_parity.py` 复核。
+核对帧包时，从 [NBFP 编码器](../engine/packet.mbt)和[共享线格式](../platform/common/nb_wire.h)开始。后续的 [NBEX](phase2-p211-inspector-spec.md) 通过扩展包传递额外绘制信息。[代码排版](phase7.md#73-代码排版与-json)通过文本端口交付颜色区间，主包沿用 NBFP v1 的 `DrawShape`。跨平台结构和常量可在仓库根目录运行 `python3 scripts/check_wire_abi_parity.py` 复核。
 
 ---
 

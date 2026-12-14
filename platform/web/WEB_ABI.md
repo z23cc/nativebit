@@ -197,3 +197,17 @@ The template stores only `{ dark, width }` in `localStorage` under
 `nativebit.explorer.preferences`. File contents and desktop Recent entries
 are outside this storage contract. Use the [browser replay](../../bench/web/README.md#explorer-replay)
 to check worker use, fallback and input ordering.
+
+## 6. Optional HTTP transport
+
+The standalone RequestLab app uses [`connectHttp`](http_client.mjs). This adapter is optional and adds no imports to the minimal Web preview. In `web/app.mjs` import it from `./js/http_client.mjs` so [`run` and `package`](../../docs/package-app.md#deployment-contents) include the file. Deploy it with the matching Wasm and host modules.
+
+Pass the `startApp` setup context to `connectHttp(context)`. Call the returned object's `beforeStep()` on every step. It queues a microtask to read the request after synchronous input processing, including steps that go idle. Call `dispose()` when unmounting.
+
+| Application export | Contract |
+|---|---|
+| `request_ticket()` | Return zero for idle or a new positive ID for a request. A change cancels the previous fetch. |
+| `request_url()`, `request_headers()`, `request_body()` | Return the [validated request](../../docs/phase7.md#71-http). An empty body selects GET. A JSON body selects POST. |
+| `receive(id, status, ms, text)` | Queue the result with `WebDriver::post_message`. Return 1 to wake the host on successful enqueue. HTTP errors retain their status. Status zero signals a transport failure. |
+
+The adapter omits credentials, rejects redirects and limits responses to 256 KiB with a 15-second timeout. Browser CORS rules still apply. Replacement and disposal suppress late completions. Application state must also reject stale messages already in the queue.

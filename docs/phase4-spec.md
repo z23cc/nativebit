@@ -2,7 +2,7 @@
 
 ## 验证记录
 
-**现行范围** · [6.6 的主线检查](https://github.com/z23cc/nativebit/actions/runs/49122090445)覆盖三个桌面构建环境、四个独立模板、macOS 和 Windows 原生宿主及 Web 工作台。macOS 与 Windows 的[文件选择和拖放](phase6.md#66-桌面文件选择与偏好)复用既有宿主命令。Linux 运行共享包和 Web 检查，尚无 Linux 窗口宿主。Windows 交互桌面、Safari 和[移动端设备证据](device-evidence.md)仍需独立采集。
+**现行范围** · [主线检查](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain)覆盖三系统的共享包、四个独立模板、macOS 和 Windows 原生宿主及 Web 工作台。Linux 运行共享包和 Web 检查，尚无 Linux 窗口宿主。[7.4 的 SDK 验证](phase7.md#74-本地验证记录)另列 macOS 和 Web 交付数据。独立的 RequestLab 只接入这两个平台。Windows 交互桌面、Safari 和[移动端设备证据](device-evidence.md)仍需独立采集。
 
 **Phase 4 基线** · 下表保留 2026-12-12 [`94f6598`](https://github.com/z23cc/nativebit/commit/94f659879abae63935e86313468a7ba4a8cac326) 上的三次运行。后续 Android 窗口和文本实测见 [Phase 5 移动端准入决定](phase5-spec.md#54-移动端准入决定)。
 

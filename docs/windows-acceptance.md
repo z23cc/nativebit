@@ -1,8 +1,8 @@
 # Windows x64 工作台验收
 
-[`5ae3f52` 的 Windows CI](https://github.com/z23cc/nativebit/actions/runs/49122090445/job/151110115993) 已用 MSVC 链接四个外部模板，运行 Explorer 桌面测试、`FileInbox` 测试、C++ 套件、工作台回放和解压后的 WARP 冒烟。双屏、输入法、读屏、DXGI 与同机计时仍需实体机验收。
+6.6 基线的 [Windows CI](https://github.com/z23cc/nativebit/actions/runs/49122090445/job/151110115993) 已用 MSVC 链接四个外部模板，运行 Explorer 桌面测试、`FileInbox` 测试、C++ 套件、工作台回放和解压后的 WARP 冒烟。双屏、输入法、读屏、DXGI 与同机计时仍需实体机验收。
 
-下方验收包提供工作台 `NativeBit.exe`。要测试 6.6 的文件选择和拖放，请从源码 SDK 单独生成 [Explorer](#explorer-桌面交互)。两项检查均须记录实际提交号。
+下方验收包提供工作台 `NativeBit.exe`。测试文件选择和拖放时，请从与工作台同一提交的源码 SDK 单独生成 [Explorer](#explorer-桌面交互)。两项检查均须记录实际提交号。RequestLab 尚无 Windows 入口和 HTTP 适配器，不在四个模板的验证范围内。
 
 ## 获取并运行工作台
 
@@ -43,9 +43,12 @@ if ($LASTEXITCODE -ne 0) { throw "Workbench smoke test failed" }
 
 ```powershell
 python -B scripts/nativebit.py new ../Explorer --template explorer
+python -B scripts/nativebit.py doctor ../Explorer --target windows
 python -B scripts/nativebit.py check ../Explorer
 python -B scripts/nativebit.py run ../Explorer
 ```
+
+复建已有的固定项目时，跳过 `new`。从匹配的解压包执行其余三条命令并分别追加 `--locked`，保存 `nativebit.lock` 和 `doctor` 输出。工作台验收包中的 `SHA256SUMS` 用于核对工作台文件，SDK 快照另按[清单摘要](phase7.md#校验依据)核对。
 
 1. 按 Ctrl+O，取消系统面板，确认原工作区保留。再用 **Open files** 多选两份文件，检查文件名、行数和跨文件搜索结果。
 2. 在普通权限窗口中从文件资源管理器拖入一批文件。用足够大的批次在导入中按 Esc，确认旧表保留。重新拖入并等待完成，再尝试超过[文件限制](phase6.md#62-文件合同)的批次，检查错误和原选择。

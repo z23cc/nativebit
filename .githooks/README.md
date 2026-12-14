@@ -8,7 +8,7 @@ moon check --deny-warn --fmt nativebit.mbt cmd/main engine element
 
 It checks the listed paths in the working tree and stops the commit if the
 command fails. For `base/`, application templates, desktop hosts and the Web,
-use the [project test commands](../README.mbt.md#commands).
+use the [project test commands](../README.mbt.md#commands). The hook covers only the four paths above. Run `python3 -B scripts/nativebit.py release-check` separately for the [Web preview](../README.mbt.md#browser-preview). The [SDK checks](../README.mbt.md#local-source-sdk) cover packaging and locked builds.
 
 ## Enable it for this checkout
 

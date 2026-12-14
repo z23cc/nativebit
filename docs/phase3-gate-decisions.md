@@ -1,6 +1,6 @@
 # Phase 3 门控优化决策记录（Opt-1 .. Opt-4）
 
-本页记录 [Phase 3 规范](phase3-spec.md) §4.2 的四项决策。后续的[保存后重启](dev-restart.md)会终止并重建应用，未启用 Opt-4 的双进程状态迁移。评估是否重启某项实验时，请用[同机对照流程](../bench/electron-baseline/README.md)重新采样，并逐项对照下表的触发条件。
+本页记录 [Phase 3 规范](phase3-spec.md) §4.2 的四项决策。现行 [`nativebit.py dev`](dev-restart.md) 在保存后终止并重建应用，未启用 Opt-4 的双进程状态迁移。`--locked` 核对 SDK 快照，窗口状态仍由应用自行保存。评估是否重启某项实验时，请用[同机对照流程](../bench/electron-baseline/README.md)重新采样，并逐项对照下表的触发条件。
 
 > **实测日期**：2026-12-11（UTC `2026-12-11T12:15:00Z`）
 > **测试基线**：Git `1696478` + P3.6 工作树（`Apple M5 Max`, `128.0 GiB`, `macOS 27.0.1 (26A434)`, `AC Power`, `MTL_DEBUG_LAYER=0`，同机对照 `Electron v35.0.0 / Chromium 134.0.6998.44`）

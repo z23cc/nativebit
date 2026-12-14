@@ -2,7 +2,7 @@
 
 [平台状态](../README.mbt.md#implementation-status) · [移动端准入决定](phase5-spec.md#54-移动端准入决定) · [Windows 操作手册](windows-acceptance.md)
 
-6.6 的常规 CI 覆盖桌面、Web 和共享包。实体 Adreno、Mali 和签名 iOS 设备各有独立的采集要求。本页沿用 5.5 的[离线汇总脚本](../scripts/check_device_evidence.py)。可先运行 `python3 scripts/test_device_evidence.py` 核对判定逻辑，测试使用夹具。
+[常规 CI](architecture.md#5-构建与持续验证)覆盖桌面、Web 和共享包。[7.4 的本地验收](phase7.md#74-本地验证记录)覆盖工具链和应用复建，实体设备仍须单独验证。实体 Adreno、Mali 和签名 iOS 设备各有独立的采集要求。本页沿用 5.5 的[离线汇总脚本](../scripts/check_device_evidence.py)。可先运行 `python3 scripts/test_device_evidence.py` 核对判定逻辑，测试使用夹具。
 
 使用 Python 3.10 或更新版本，从仓库根目录读取三份已保存的探针结果。脚本只读输入，将 JSON 写到标准输出。可复制报告供验收查阅。
 
@@ -16,6 +16,8 @@ python3 scripts/check_device_evidence.py \
 任何输入均可省略。报告逐项显示路径、状态和原因。未指定或不可读的文件标为 `blocked`，内容无效或探针未通过的文件标为 `failed`。三项移动探针证据全部通过时返回 0，其余返回 1。顶层 `passed` 仅表示这三项探针证据通过。Windows 和 Safari 始终显示 `manual_required`，发布验收按下方手册另行记录。
 
 ## 采集和归档
+
+工作台与探针按源码提交号、构建工具版本和对应产物摘要归档。复测独立应用时，另附应用提交号、SDK ZIP 的 SHA-256 和项目的 [`nativebit.lock`](phase7.md#校验依据)。保留 `doctor --locked` 输出可追溯所用快照。它不记录设备输入、画面或读屏结果。
 
 ### Android Adreno 和 Mali
 

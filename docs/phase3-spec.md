@@ -3,7 +3,7 @@
 本文保留 `7035e33` 之后的 v3 设计。Phase 3 的 [W0–W7 实测](phase3-benchmark-report.md)与[四项优化决策](phase3-gate-decisions.md)分别归档。后续平台覆盖范围见[架构总览](architecture.md#4-跨平台后端接入点)。
 
 - **窗口事件** · §2.1 的事件顺序约束也用于 [Explorer 的桌面文件入口](phase6.md#接入其他桌面工程)。拖放和文件面板结果先送入目标窗口，下一批才处理后续按键。
-- **打包** · §2.2 对应工作台的 `NativeBit.app`。外部模板使用[应用打包工具](package-app.md)。
+- **打包** · §2.2 对应工作台的 `NativeBit.app`。外部模板用 [`nativebit.py package`](package-app.md) 生成单窗应用或静态站点。复现指定 SDK 时按[快照流程](phase7.md#74-开发命令与-sdk-快照)保存应用锁文件。
 - **无障碍** · §4.1 描述 NBAX v1。后续版本增加[可勾选角色](phase5-spec.md#51b1-可勾选角色的协议准入)、[标签页与选择框](phase5-spec.md#51b3-标签页与下拉选择)和[对话框与播报](phase5-spec.md#51b4-对话框提示与通知)。
 
 ---

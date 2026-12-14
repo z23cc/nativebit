@@ -2,7 +2,7 @@
 
 本文保留 P2.5–P2.11 的 v2 设计。基线为[第一批](phase2-spec.md)的 `5711a01` 和 macOS 27.0.1 上的 F3 探针 `7222004`。各波次的函数数和体积记录对应当时的构建。现行[预览器预算](../README.mbt.md#web-size-budgets)同时限制未压缩字节数、定义函数数和导入数。
 
-查找可用控件时，请对照 [base 公共接口](../base/pkg.generated.mbti)、[Gallery 键盘交互](../README.mbt.md#component-gallery)和 [Phase 6 组件表](phase6.md#60-组件)。
+查找可用控件时，请对照 [base 公共接口](../base/pkg.generated.mbti)、[Gallery 键盘交互](../README.mbt.md#component-gallery)、[Phase 6 组件表](phase6.md#60-组件)和 [Phase 7 主题与控件](phase7.md#72-主题与控件)。编辑器的等宽样式、UTF-16 着色区间和 JSON 诊断见[代码排版](phase7.md#73-代码排版与-json)。
 
 > **核心铁律（与 `docs/architecture.md` 保持一致）**：
 > - **RC 三原则（R1/R2/R3）零退让**：`engine` 永远零闭包/零 trait object、零 `Msg` 泛型、仅整数/标量/句柄；`engine/pkg.generated.mbti` 持续作为 CI 门禁。

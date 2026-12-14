@@ -1,6 +1,10 @@
 # Phase 7 · 窗口后台任务、HTTP、主题、代码排版与开发工具
 
-第一步从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
+[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [验证记录](#74-本地验证记录)
+
+**已集成到 7.4**。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+
+Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
 ## 生命周期
 
@@ -46,7 +50,7 @@ let request = @http.Request::new(
 
 ### Web
 
-在入口 `web/app.mjs` 使用 `import { connectHttp } from "./js/http_client.mjs"`。运行与打包脚本按这个固定路径复制[网络模块](../platform/web/http_client.mjs)，其他项目不增加站点文件。把 `startApp` 的 setup 上下文传给 `connectHttp(context)`，每帧调用返回对象的 `beforeStep()`，卸载时调用 `dispose()`。
+在入口 `web/app.mjs` 使用 `import { connectHttp } from "./js/http_client.mjs"`。运行与打包脚本按这个固定路径复制[网络模块](../platform/web/http_client.mjs)，其他项目不增加站点文件。把 `startApp` 的 setup 上下文传给 `connectHttp(context)`，每帧调用返回对象的 `beforeStep()`，卸载时调用 `dispose()`。接口和消息顺序见 [Web HTTP 约定](../platform/web/WEB_ABI.md#6-optional-http-transport)。
 
 Wasm 入口导出 `request_ticket()`（空闲时 0）、`request_url()`、`request_headers()`、`request_body()`，分别返回编号和校验后的字符串，正文为空表示 GET。导出 `receive(id, status, ms, text)` 将结果送入 `WebDriver::post_message`，成功入队返回 1 以请求唤醒。状态码 0 表示传输错误。Fetch 不附带浏览器凭据，拒绝重定向，跨域请求仍需服务端允许。
 
@@ -113,6 +117,17 @@ bash scripts/build_macos_host.sh --run-tests
 
 同一个 `z23cc/nativebit@0.1.0` 可能对应多份源码包。例如 7.2 与 7.3 都满足 RequestLab 的模块版本约束，只有后者提供 7.3 应用所需的 `CodeDocument`。交付应用时，把验证过的 `nativebit.lock` 和应用源码一起保存，并保留对应的 SDK ZIP。
 
+| 要执行的操作 | `python3 -B scripts/nativebit.py` 后的参数 | 检查范围 |
+|---|---|---|
+| 创建应用 | `new PROJECT --template explorer` | 新建外部目录。模板还可选 `counter`（默认）、`gallery` 和 `logviewer` |
+| 定位环境问题 | `doctor PROJECT` 或 `doctor PROJECT --target web` | 检查文件与工具路径，不调用编译器 |
+| 验证共享逻辑 | `check PROJECT` | 四后端检查和应用测试，Explorer 还运行本机桌面测试 |
+| 验证原生启动 | `probe PROJECT` | 仅适用于实现探针的入口，例如 Counter 和 RequestLab。Windows Counter 可加 `--warp` |
+| 日常开发 | `run PROJECT` 或 `dev PROJECT` | 默认本机桌面，加 `--target web` 则启动本地 Web 服务。`dev` 在保存后冷重启 |
+| 构建交付物 | `package PROJECT --target web --out-dir DIR` | 指定 `macos`、`windows` 或 `web`，写入新目录 |
+| 记录快照 | `pin PROJECT` | 按清单复核解压目录，写入项目锁文件 |
+| 检查 Web 预览 | `release-check` | 在源码仓库执行，独立于应用验收 |
+
 ### 首次验证与固定
 
 从解压后的 SDK 根目录执行。应用目录在 SDK 之外。已有格式 1 的应用跳过 `new`。先完成所需目标的构建和运行，再执行 `pin`。
@@ -123,6 +138,8 @@ python3 -B scripts/nativebit.py doctor "../MyApp"
 python3 -B scripts/nativebit.py doctor "../MyApp" --target web
 python3 -B scripts/nativebit.py check "../MyApp"
 python3 -B scripts/nativebit.py package "../MyApp" --target web --out-dir "../Trial"
+# 打开本地地址验证应用，按 Ctrl+C 停止服务
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "../Trial"
 python3 -B scripts/nativebit.py pin "../MyApp"
 python3 -B scripts/nativebit.py check "../MyApp" --locked
 python3 -B scripts/nativebit.py package "../MyApp" --target web --out-dir "../Release" --locked
@@ -133,12 +150,50 @@ python3 -B scripts/nativebit.py package "../MyApp" --target web --out-dir "../Re
 - `doctor`、`check`、`probe`、`run`、[`dev`](dev-restart.md) 和 [`package`](package-app.md) 支持 `--locked`。严格模式在创建构建目录或运行编译器前拒绝缺失或不匹配的记录。保存重启会在每次重新构建前检查。普通模式允许试用另一份完整快照，提示摘要差异，保留原记录。打包始终要求新的输出目录。
 - 验证提取目录时按该包自己的 `nativebit-sdk.json` 逐文件检查。文件被修改、缺失或增加源码时，重新解压原 ZIP 到空目录。快照标识是完整清单的规范 JSON（按键排序、紧凑分隔、保留 Unicode、UTF-8 编码）的 SHA-256，与路径、压缩方式和时间无关。它只能核对内容，不能认证发布者。没有清单的仓库源码可以日常开发，不能固定或用于严格复建。
 
+### 校验依据
+
+| 文件 | 归属 | 用途 |
+|---|---|---|
+| `moon.mod` | SDK 与项目各一份 | 项目显式导入 SDK 的模块名和精确版本 |
+| `nativebit.json` | 项目 | 标明入口格式，现为 `{"format": 1}` |
+| `nativebit-sdk.json` | 解压后的 SDK | 记录模块、版本、目标和逐文件 SHA-256，供[校验器](../scripts/sdk_snapshot.py)复核 |
+| `nativebit.lock` | 项目 | 记录 `format`、`module`、`version` 和清单的 `sha256`，可随应用提交到版本库 |
+
+ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核对解压后的快照。重新压缩相同内容可以改变 ZIP 摘要。改动清单内的文档也会改变快照摘要。请将应用、构建输出和日志放在解压目录外。锁文件不包含应用源码、开发机路径或工具链版本，复现时请另记提交号和工具链。
+
 ### 比较旧版与升级
 
 从新版工具目录运行 `python3 -B scripts/nativebit.py doctor ../MyApp --sdk ../OldSDK --locked`，可以只读比较指定目录，期间不会执行旧脚本。`--sdk` 只适用于 `doctor` 和 `pin`。构建命令使用脚本所在的 SDK。旧版脚本仍按原逻辑构建，无法执行 `--locked`。复建旧应用时先用新版 `doctor` 比较内容，再使用旧包自带的工具。
 
-若出现快照差异，先按提示核对记录的摘要、实际摘要和 SDK 路径。复现旧版须换回随项目交付的 SDK。升级时使用新版 SDK 运行普通检查和目标验证，确认后再执行 `pin`。损坏的锁文件须从项目版本库还原。
+若出现快照差异，先按提示核对记录的摘要、实际摘要和 SDK 路径。复现旧版须换回随项目交付的 SDK。升级时使用新版 SDK 运行普通检查和目标验证，确认后再执行 `pin`。损坏的锁文件须从项目版本库还原。`pin` 会拒绝无法识别的记录。以下情况应分别处理。
+
+| 提示 | 处理 |
+|---|---|
+| `source checkout` | 在解压包根目录运行需要快照的命令。源码仓库中的日常构建省略 `--locked` |
+| `no nativebit.lock` | 先查项目是否漏交锁文件。新项目完成首次验证后才执行 `pin` |
+| `modified`、`missing` 或 `unexpected SDK file` | 重新解压可信 ZIP 到空目录。仅更新锁文件不能修复损坏的 SDK |
+| `missing windows/moon.pkg` | 检查应用支持的目标。RequestLab 只支持 macOS 和 Web |
+| `output path already exists` | 选择父目录已存在的新路径，已有产物保持原样 |
 
 ### 合入前的 Web 预览检查
 
 在源码仓库运行 `python3 -B scripts/nativebit.py release-check`。本地和 Ubuntu CI 共用 [同一脚本](../scripts/check_web_preview.py)，重新检查、测试并构建去除调试信息的 Wasm-GC release。门槛维持 98,200 字节、484 个已定义函数、零导入，另用 Node.js 验证帧包、按键、主题切换与滚动收敛。该命令写入仓库 `_build/`，与应用包的 `--locked` 复建分开。
+
+## 7.4 本地验证记录
+
+2026-12-13，macOS arm64，MoonBit `0.1.20261207`、Python `3.14.7`、Node.js `24.22.2`。以下数据对应 NativeBit `3df7303` 的源码 SDK。文档随包分发，后续打包时按实际清单重新核对摘要。Windows 实机和 Safari 的检查另见[设备手册](device-evidence.md)。
+
+在含中文和空格的外部项目路径下，从只读 SDK 运行四套模板的 `check --locked` 并分别打包 macOS 和 Web。每个应用的共享测试数按单个后端计，Explorer 另有 24 项 macOS 桌面测试。macOS 列只统计 `.app` 内的可执行文件。Web 列为整个站点，gzip 按文件以级别 9 分别压缩再求和。
+
+| 应用 | 每后端通过 | macOS 可执行文件 | Web 文件数 | Web 原始 | Web gzip |
+|---|---:|---:|---:|---:|---:|
+| Counter | 1 | 1,458,344 B | 9 | 492,830 B | 176,955 B |
+| Gallery | 16 | 1,576,936 B | 9 | 535,894 B | 194,663 B |
+| Logviewer | 6 | 1,518,904 B | 9 | 517,824 B | 187,397 B |
+| Explorer | 49 | 1,682,312 B | 11 | 590,723 B | 214,115 B |
+| RequestLab（独立项目） | 13 | 1,675,224 B | 10 | 618,306 B | 233,315 B |
+
+- **共享包**。Debug 和 Release 各自在 Wasm、Wasm-GC 和 JS 通过 466 项。Native 各通过 449 项，运行器不支持另 17 项 panic 测试。命令见[共享包检查](../README.mbt.md#pure-moonbit-packages)。
+- **快照与复建**。固定 7.3 修复版后，`doctor --locked` 能区分同为 `0.1.0` 的 7.2、7.3 首版与修复版。普通模式提示差异且保留锁文件。`dev --locked` 在锁文件删除后停止本次构建，恢复记录后重新启动。重复打包到原目录被拒绝，原有 Wasm 摘要不变。
+- **独立应用**。RequestLab 通过 macOS 启动探针和 4 项本机网络测试。Node.js 从打包站点加载 Fetch 适配器，覆盖 GET、JSON POST、非成功状态、空响应、容量限制、超时、取消与释放。此项不覆盖浏览器界面或真实剪贴板。
+- **Web 预算**。7.3 首次合入时预览器有 485 个已定义函数，超过 484 的上限。[修复提交的 CI](https://github.com/z23cc/nativebit/actions/runs/49211229873)通过。7.4 本地复测为 95,605 B、477 个已定义函数、零导入。另计的工作台及其下载上限见[体积表](../README.mbt.md#web-size-budgets)。

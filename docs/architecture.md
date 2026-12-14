@@ -2,7 +2,7 @@
 
 NativeBit 把视图、布局、交互和绘制指令保留在 MoonBit 中。宿主负责窗口、系统事件、字体、图形资源和无障碍接口。三套工作台共用[同一个应用](../examples/workbench_app/app.mbt)，从 `workbench_app()` 可以找到状态更新、视图构造和系统事件映射。
 
-[文档索引](README.md) · [运行工作台](../README.mbt.md#run-the-shared-workbench) · [独立应用](phase6.md#运行-explorer) · [平台验收记录](phase4-spec.md#验证记录) · [设备验收](device-evidence.md)
+[文档索引](README.md) · [运行工作台](../README.mbt.md#run-the-shared-workbench) · [独立应用](phase6.md#运行-explorer) · [SDK 快照](phase7.md#74-开发命令与-sdk-快照) · [平台验收记录](phase4-spec.md#验证记录) · [设备验收](device-evidence.md)
 
 ## 1. 核心设计原则
 
@@ -17,8 +17,10 @@ NativeBit 把视图、布局、交互和绘制指令保留在 MoonBit 中。宿�
 ```mermaid
 flowchart TD
     Input["宿主事件与系统动作"] --> Runtime["element · Runtime 更新状态"]
-    Desktop["桌面 WindowSource"] --> Runtime
-    Web["WebDriver 消息队列"] --> Runtime
+    Slot["TaskSlot · 当前任务句柄"] --> Desktop["桌面 WindowSource"]
+    Desktop --> Runtime
+    Callback["Fetch 或文件 Worker 回调"] --> Web["WebDriver 消息队列"]
+    Web --> Runtime
     Runtime -->|每帧至多一条消息| Task["应用 frame_task"]
     Task -->|推进进度或提交结果| Runtime
     Runtime --> View["应用 view 与 base 组件"]
@@ -78,6 +80,15 @@ Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) �
 
 [帧任务](../examples/explorer_app/tasks.mbt)从最新状态选择一个推进动作，在应用线程内分片处理搜索、排序或分行。没有工作时返回 `None`。导入使用票号丢弃迟到结果，整批分行成功才替换工作区。取消和错误都保留原表。详见[切片上限](phase6.md#64-排序和导入也可取消)与[桌面偏好边界](phase6.md#66-桌面文件选择与偏好)。
 
+### 2.5 从请求到响应
+
+[`http`](../http/) 负责跨平台的请求校验、JSON 诊断和响应类型。独立项目 RequestLab 用自己的状态保存当前请求编号，收到结果时再次核对该编号，避免取消或替换前发出的请求覆盖当前结果。
+
+- **macOS** 在窗口的 [`WindowSource`](../element/window_source.mbt) 中轮询[客户端](../platform/macos/http_client/)。[`TaskSlot`](../element/task_slot.mbt) 在 UI 线程管理可替换的任务句柄，平台适配器负责后台执行和取消。
+- **Web** 在每帧的 `beforeStep` 中安排同步，由 [Fetch 适配器](../platform/web/http_client.mjs)读取请求编号。收到响应后，入口调用 `WebDriver::post_message` 投递结果，成功才唤醒宿主。Windows 尚无对应的 HTTP 适配器。
+
+[外观和密度](phase7.md#72-主题与控件)由应用状态选择，`CodeDocument` 保存文本和词元，显示时才按主题生成 UTF-16 颜色区间。[代码排版](phase7.md#73-代码排版与-json)沿用形状 ID 和 NBFP v1。macOS 与 Web 支持局部着色，Windows 回退到普通文本。
+
 ## 3. macOS 首发主路径职责划分
 
 ### 3.1 窗口与生命周期
@@ -120,9 +131,11 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 
 [`moon.mod`](../moon.mod) 默认目标是 `native`。该目标同时包含不同操作系统的宿主包。按 [README 命令](../README.mbt.md#commands)选择纯包和本机宿主，避免链接其他平台的 SDK。macOS 的 Objective-C 代码由 [构建脚本](../scripts/build_macos_host.sh) 使用 `-fobjc-arc` 编译为静态库，在可执行包链接。
 
+[独立应用 CLI](../scripts/nativebit.py)在项目自己的 `_build` 中创建临时 Moon 工作区。`doctor` 只读检查入口和工具路径。使用解压包时，[快照校验器](../scripts/sdk_snapshot.py)复核实际文件和清单。`--locked` 还要求项目的 `nativebit.lock` 匹配，校验失败时不启动编译。`pin` 只显式记录快照。`dev` 把严格模式传递给每次重启，`package` 要求全新的输出目录。详见[开发与交付流程](phase7.md#74-开发命令与-sdk-快照)。
+
 | 工作流 | 触发条件 | 覆盖 |
 |---|---|---|
-| [check](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) | PR 或推送到 main | 三系统四后端共享包及四个模板、格式与 ABI、预览体积、macOS 宿主与双浏览器、Windows 宿主与 WARP、Linux Chrome 工作台 |
+| [check](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) | PR 或推送到 main | 三系统四后端共享包及四个模板、格式与 ABI、[Web 预览检查](../scripts/check_web_preview.py)、只读 SDK 复建与[快照测试](../scripts/test_sdk_cli.py)、macOS 宿主与双浏览器、Windows 宿主与 WARP、Linux Chrome 工作台 |
 | [phase4-probes](https://github.com/z23cc/nativebit/blob/main/.github/workflows/phase4_probes.yml) | 手动或 main 上匹配指定路径的变更 | Web 桥接与字体、iOS 准入判定测试、双目标构建与 Simulator |
 | [android-spike](https://github.com/z23cc/nativebit/blob/main/.github/workflows/android_spike.yml) | 手动 | 生命周期与混排校验器测试、锁定 NDK 下的两个双 ABI APK |
 
@@ -156,7 +169,8 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 4](phase4-spec.md) · 进行中 | 共享工作台和平台接口已落地。Windows 与 Web 待人工验收，iOS 待签名真机验证 |
 | [Phase 5](phase5-spec.md) · 预览准备 | Counter、Gallery 和日志查看器已在 macOS 和 Web 实测。[资源与性能记录](phase5-spec.md#53-资源与性能验收)覆盖持续滚动、空闲、开关窗与浏览器重挂。Windows 桌面交互和硬件对照待验。移动端等待[实体设备准入](phase5-spec.md#54-移动端准入决定) |
 | [Phase 6](phase6.md) · 已集成至 6.6 | 七个组件、拖动捕获、开发重启和应用打包。Explorer 支持[分帧任务](phase6.md#64-排序和导入也可取消)、[后台读取](phase6.md#65-后台读取文件)、[桌面多选、拖放、最近文件和偏好](phase6.md#66-桌面文件选择与偏好)。 |
+| [Phase 7](phase7.md) · 已集成至 7.4 | 窗口任务、HTTP、主题与密度、代码排版和 JSON 诊断。统一 CLI 支持 SDK 快照与严格复建。[四套模板与独立应用验证](phase7.md#74-本地验证记录) |
 
-Phase 5 复用 `@element.App`。[外部计数器](../templates/counter/app/counter.mbt.in)只定义状态、视图与更新逻辑。macOS 和 Windows 通过 [WindowSession](../element/single_window.mbt) 共享事件处理、关闭与重试策略，各自负责窗口、时钟和系统端口。浏览器入口通过 [WebDriver](../platform/web/driver.mbt) 连接同一份应用与 [JS 宿主](../platform/web/js/nb_web_host.mjs)。[构建工具](../scripts/nativebit.py)在消费者的临时工作区链接静态库或生成 Web 站点。
+独立应用复用 `@element.App`。[外部计数器](../templates/counter/app/counter.mbt.in)只定义状态、视图与更新逻辑。macOS 和 Windows 通过 [WindowSession](../element/single_window.mbt) 共享事件处理、关闭与重试策略，各自负责窗口、时钟和系统端口。浏览器入口通过 [WebDriver](../platform/web/driver.mbt) 连接同一份应用与 [JS 宿主](../platform/web/js/nb_web_host.mjs)。[构建工具](../scripts/nativebit.py)在消费者的临时工作区链接静态库或生成 Web 站点。
 
 平台成熟度与 SDK 接入进度分别记录，桌面与 Web 继续执行 [Phase 4 的发布验收](phase4-spec.md#63-下一轮验证顺序)。Android 现有证据见[窗口恢复](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)和[系统文本](probes/p45-android-text-route-report.md)。

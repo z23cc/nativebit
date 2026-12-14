@@ -2,21 +2,22 @@
 
 [项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-上次完整验证对应 2026-12-13 的 [`5ae3f52`](https://github.com/z23cc/nativebit/commit/5ae3f52803958da7c2d877082e8e88aa80c2efe0)。**6.6** 后开始 [Phase 7 后台任务、HTTP、主题与代码排版](phase7.md) 的开发，[源码 SDK](../moon.mod) 的版本仍为 **0.1.0**。多个开发快照共用这个版本号。[7.4 开发命令与 SDK 快照](phase7.md#74-开发命令与-sdk-快照)介绍如何固定已验证的 SDK，严格复建时核对内容。`0.2.0` 的[预览发布条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
+**当前阶段为 [7.4](phase7.md#74-开发命令与-sdk-快照)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
 
 ## 先选一个入口
 
 | 想做的事 | 从哪里开始 |
 |---|---|
-| 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是唯一支持 `probe` 的模板 |
+| 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是四套模板中唯一支持 `probe` 的模板 |
 | 试用受控组件、键盘导航和无障碍 | [Gallery](../README.mbt.md#component-gallery) 展示选择控件、标签页、模态框和通知 |
+| 发送 GET 或 JSON POST | [HTTP 接入](phase7.md#71-http)介绍 macOS 和 Web 适配器。RequestLab 独立交付，未列入模板 |
 | 编辑 JSON、标记错误位置或搜索长响应 | [代码排版与 JSON](phase7.md#73-代码排版与-json) 介绍文本着色、原始行号和查找 |
 | 统一配色、布局间距和键盘选择行为 | [主题与控件](phase7.md#72-主题与控件) 介绍双色主题、紧凑模式、分段选择和状态标记 |
 | 测试十万行虚拟列表、流式追加和复制回执 | [Logviewer](../README.mbt.md#standalone-log-viewer) 使用生成的日志，适合可重复的测量 |
 | 打开自己的文本文件，跨文件搜索、排序和复制 | [Explorer](phase6.md#运行-explorer) 支持桌面与 Web 选择、拖放，以及桌面 `--open`、最近文件和偏好 |
 | 调试多窗口、编辑器、绘制或宿主集成 | [工作台](architecture.md#4-跨平台后端接入点) 直接从仓库构建，macOS 版本支持多窗口 |
 
-在仓库或解压后的 SDK 根目录运行下列命令。目标目录必须尚不存在。Windows x64 开发者终端可用 `python` 替代 `python3`。
+在仓库或解压后的 SDK 根目录运行下列命令。项目目录要放在 SDK 之外，创建时必须尚不存在。Windows x64 开发者终端可用 `python` 替代 `python3`。
 
 ```sh
 python3 -B scripts/nativebit.py new "../MyApp" --template explorer
@@ -36,11 +37,11 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 
 ## 验收与测量
 
-[该提交的七项 CI](https://github.com/z23cc/nativebit/actions/runs/49122090445) 已通过。Windows WARP 探针在工具链安装失败后于同一提交重跑成功。各平台的人工验收和设备证据单独记录。
+[7.4 本地验证记录](phase7.md#74-本地验证记录)列出四后端测试、macOS 与 Web 制品、预览预算和独立应用的验证范围。远端结果请按提交号查 [main 的 check 工作流](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain)。人工验收和设备证据另行记录。
 
 | 范围 | 复现和判断依据 |
 |---|---|
-| 共享包、原生宿主、浏览器 | [测试命令](../README.mbt.md#commands)、[平台覆盖范围](../README.mbt.md#implementation-status)、[四模板构建记录](phase6.md#本地构建记录) |
+| 共享包、原生宿主、浏览器 | [测试命令](../README.mbt.md#commands)、[平台覆盖范围](../README.mbt.md#implementation-status)、[四模板与 RequestLab 构建记录](phase7.md#74-本地验证记录) |
 | Web | [预览器与工作台体积](../README.mbt.md#web-size-budgets)、[浏览器回放和日志基准](../bench/web/README.md)、[早期桥接探针](probes/p40c-web-probe-report.md) |
 | 桌面 | [Windows x64 验收](windows-acceptance.md)、[Electron 对照](../bench/electron-baseline/README.md)、[历史样本](phase3-benchmark-report.md)与[优化决策](phase3-gate-decisions.md) |
 | 移动端 | [iOS 签名设备](probes/p40c-ios-probe-report.md#74-真机复测入口)、[Android 窗口](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)、[Android 文本](probes/p45-android-text-route-report.md)、[离线证据汇总及 Safari 检查](device-evidence.md) |
@@ -55,4 +56,4 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 4. [跨平台宿主、探针和人工验收](phase4-spec.md)
 5. [独立项目、SDK、资源预算和预览条件](phase5-spec.md)
 6. [组件、工具、文件导入与桌面集成](phase6.md)
-7. [窗口后台任务、HTTP、主题控件与代码排版](phase7.md)（进行中）
+7. [窗口后台任务、HTTP、主题控件、代码排版与 SDK 快照](phase7.md)（已集成至 7.4）

@@ -2,7 +2,7 @@
 
 **Phase 5 首选系统排版、栅格化与批量 JNI。** Android 14 arm64 模拟器已验证 `StaticLayout` 重排、光标命中和 R8/BGRA8 像素搬运。主 Emoji 字体使用 COLRv1，纯 HarfBuzz/FreeType 方案暂缓。该方案只探测了字体访问与格式限制，尚无两套完整文本实现的真机计时对照。
 
-[`94f6598` 的 Android CI](https://github.com/z23cc/nativebit/actions/runs/48994697150) 复核了双 ABI 文本 APK 构建，大小为 193,070 B。基线计时来自本地 Android 14 模拟器。第 5.4 节另列 Android 14、16 的混排、命中与字形证据。文本 APK 与 [Vulkan 窗口 APK](p45-android-vulkan-spike-report.md#8-phase-5-准入验证) 相互独立。图集上传、真实软键盘和 TalkBack 仍待集成验证。
+[`94f6598` 的 Android CI](https://github.com/z23cc/nativebit/actions/runs/48994697150) 复核了双 ABI 文本 APK 构建，大小为 193,070 B。基线计时来自本地 Android 14 模拟器。第 5.4 节另列 Android 14、16 的混排、命中与字形证据。文本 APK 与 [Vulkan 窗口 APK](p45-android-vulkan-spike-report.md#8-phase-5-准入验证) 相互独立。图集上传、真实软键盘和 TalkBack 仍待集成验证。当前[代码排版接口](../phase7.md#73-代码排版与-json)的局部着色覆盖 macOS 与 Web，本探针的混排测量不包含该接口。
 
 ## 构建与 API 边界
 

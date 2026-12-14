@@ -1,6 +1,6 @@
 # NativeBit Phase 2 · P2.11 协商渲染与只读检查器
 
-本文展开[第二批规范](phase2-batch2-spec.md) §3.2，保留 `41d83a2` 基线上的 v3 设计和 macOS 验证记录。现行 [NBEX 编码器](../engine/packet_ext.mbt)还支持 [Phase 3](phase3-spec.md) 增加的 `SurfaceQuad`。应用可通过 [Image](../base/image.mbt) 显示自己管理的表面。只读检查器属于 macOS 工作台。
+本文展开[第二批规范](phase2-batch2-spec.md) §3.2，保留 `41d83a2` 基线上的 v3 设计和 macOS 验证记录。现行 [NBEX 编码器](../engine/packet_ext.mbt)还支持 [Phase 3](phase3-spec.md) 增加的 `SurfaceQuad`。应用可通过 [Image](../base/image.mbt) 显示自己管理的表面。只读检查器属于 macOS 工作台。后续的[代码文本着色](phase7.md#73-代码排版与-json)由平台排版与普通 `DrawShape` 路径完成，无须新增 NBEX 能力位。
 
 在仓库根目录运行 `moon test --target all element/p211_ext_runtime_test.mbt element/p34_surface_runtime_test.mbt` 可以复核运行时的协商与表面提交。宿主绘制另按 [macOS 命令](../README.mbt.md#macos)验证。
 

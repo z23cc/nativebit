@@ -10,6 +10,7 @@
 
 ```sh
 python3 -B scripts/nativebit.py new "../Explorer" --template explorer
+python3 -B scripts/nativebit.py doctor "../Explorer" --target web
 python3 -B scripts/nativebit.py check "../Explorer"
 python3 -B scripts/nativebit.py run "../Explorer" --open README.mbt.md --open LICENSE
 python3 -B scripts/nativebit.py run "../Explorer" --target web
@@ -50,10 +51,12 @@ python3 -B scripts/nativebit.py run "../Explorer" --target web
 [保存后重启](dev-restart.md)以独立进程运行项目。编译失败后修正并保存即可再试。每次启动重建应用状态。用[打包命令](package-app.md)生成本机的 Release 应用或静态网站，目标目录必须是新的。
 
 ```sh
-python3 -B scripts/dev_nativebit.py "../Explorer" --target web
+python3 -B scripts/nativebit.py dev "../Explorer" --target web
 # 按 Ctrl+C 停止，再执行打包
-python3 -B scripts/package_app.py "../Explorer" --target web --out-dir "../Explorer-site"
+python3 -B scripts/nativebit.py package "../Explorer" --target web --out-dir "../Explorer-site"
 ```
+
+从 7.4 起，`dev` 与 `package` 和 `run` 共用入口检查。已验证的解压包可用 [`pin` 固定](phase7.md#74-开发命令与-sdk-快照)，随后在重启和打包时加 `--locked`。原独立脚本仍可用。
 
 [WebDriver::post_message](../platform/web/driver.mbt) 接收异步回调。投递成功后由宿主唤醒。每一步先处理已显示内容收到的输入，再按顺序提交应用消息，最后渲染。即使文件在一次点击与下一帧之间读完，复制仍使用点击时的行。卸载会话时丢弃待处理消息。该接口用于 UI 线程投递，当前没有跨平台后台任务调度器。
 
@@ -101,6 +104,8 @@ python3 -B scripts/package_app.py "../Explorer" --target web --out-dir "../Explo
 
 ### 桌面消息源
 
+现行模板使用 [`TaskSlot`](phase7.md#生命周期) 管理当前读取句柄。更换导入批次时先释放旧句柄，已进入应用队列的消息仍需检查批次编号。
+
 在 macOS 和 Windows 上，`run` 和 `run_with_commands` 都接受可选的 [`WindowSource`](../element/window_source.mbt)。窗口每轮先处理输入，再用最新状态非阻塞地查询一次。回调只在 UI 线程执行。按取消时已经就绪的旧结果也会被丢弃。自定义导入器应给每批使用递增票号。
 
 已有外部导入尚未结束时，请先停掉该来源再调用 `with_files`。这个辅助函数沿用状态中的票号，旧来源的迟到错误可能终止新的分行任务。生成的入口使用独立的导入流程。
@@ -134,6 +139,8 @@ python3 -B scripts/package_app.py "../Explorer" --target web --out-dir "../Explo
 [脚手架](../scripts/nativebit.py)将 Explorer 初始化逻辑填入 [macOS](../templates/counter/macos/main.mbt.in) 和 [Windows](../templates/counter/windows/main.mbt.in) 共用的入口模板。生成后可查看项目的 `macos/main.mbt` 和 `windows/main.mbt`。入口用 `@desktop.start()` 创建 `Launch`，用 `defer launch.dispose()` 确保退出时释放后台任务。窗口空闲时保留消息源以便下一次选择，只有不再需要任何消息时才返回 `Finished`。
 
 ## 本地构建记录
+
+下表保留 6.6 的数据。复建现行模板请参见 [7.4 本地验证记录](phase7.md#74-本地验证记录)。
 
 **6.6 验收基线** · [`5ae3f52` 的七项 CI](https://github.com/z23cc/nativebit/actions/runs/49122090445) 通过。四模板均在 Windows x64 上用 MSVC 链接。生成的 Explorer 桌面测试在 macOS 通过 24 项，在 Windows 通过 23 项，差异是一项 POSIX 文件类型测试。两个平台的 `FileInbox` 分别通过 5 项和 4 项测试。
 

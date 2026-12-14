@@ -8,12 +8,13 @@ for the selected target. Use the same Python and MoonBit toolchain as
 [`nativebit.py run`](../README.mbt.md#quick-start). Keep the application outside
 the SDK directory. Counter, Gallery, Logviewer and Explorer use the same commands.
 
-The original `scripts/package_app.py` entry point remains available. Add `--locked` to require the [pinned SDK](../README.mbt.md#local-source-sdk) before building. Use `nativebit.py doctor PROJECT --target web` to check the Web entry without creating an output directory.
+The original `scripts/package_app.py` entry point accepts the same arguments. The project, application output and any build logs should stay outside the extracted SDK.
 
 ## Build a target
 
 ```sh
 python3 -B scripts/nativebit.py new ../counter
+python3 -B scripts/nativebit.py doctor ../counter --target web
 python3 -B scripts/nativebit.py check ../counter
 # On macOS
 python3 -B scripts/nativebit.py package ../counter --target macos --out-dir ../counter-macos
@@ -25,6 +26,7 @@ On Windows, create the same Counter project first. Run this command in an
 x64 Visual Studio developer shell with the Windows SDK.
 
 ```powershell
+python -B scripts/nativebit.py doctor ../counter --target windows
 python -B scripts/nativebit.py package ../counter --target windows --out-dir ../counter-windows
 ```
 
@@ -39,6 +41,18 @@ from the last component of the module name in `moon.mod`.
 | `macos` | macOS with Xcode command-line tools | `counter.app` with `Contents/Info.plist` and `Contents/MacOS/counter`, built for the toolchain's architecture and deployment target |
 | `windows` | Windows x64 with MSVC | `counter.exe`, linked with the NativeBit host and using Windows system libraries |
 | `web` | A host that supports the MoonBit `wasm-gc` build | `index.html`, `app.mjs`, `web.wasm`, and the SDK's browser runtime modules under `js/`, plus `files.mjs` and `files-worker.mjs` for Explorer |
+
+## Rebuild against a pinned SDK
+
+After validating an application with an extracted SDK, [record the snapshot](../README.mbt.md#local-source-sdk) once. To reproduce it, use the SDK that matches the project's `nativebit.lock`. Keep the original ZIP and the lock with the source distribution.
+
+```sh
+python3 -B scripts/nativebit.py doctor ../counter --target web --locked
+python3 -B scripts/nativebit.py check ../counter --locked
+python3 -B scripts/nativebit.py package ../counter --target web --out-dir ../counter-rebuilt --locked
+```
+
+An SDK mismatch stops the build before compilation. Restore the correct extraction and retry. A lock does not select the compiler, sign the output or guarantee identical native binaries across machines.
 
 ## Run the packaged Explorer
 
@@ -82,6 +96,8 @@ the literal Worker or URL references used by the template. Older FileReader-only
 entries can still package without it. A worker startup failure makes Explorer
 use FileReader on the main thread. A successful import alone does not establish
 that the worker ran. See the [Web entry contract](../platform/web/WEB_ABI.md#5-explorer-template).
+
+Applications using the [optional HTTP adapter](../platform/web/WEB_ABI.md#6-optional-http-transport) must reference `./js/http_client.mjs` from `web/app.mjs`. The CLI then adds `js/http_client.mjs` from the SDK to the site. RequestLab uses this path and ships ten files. The CLI checks the shared host modules and the target entry before compiling. Keep the JS and Wasm files from the same build together.
 
 Packaging copies the compiled application and the listed Web deployment files.
 Project source trees, SDK source trees, build caches, and user data directories

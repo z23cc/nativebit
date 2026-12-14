@@ -6,15 +6,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Milestone 6.6** adds desktop file selection, drag and drop, recent files and display preferences to [Explorer](#file-and-log-explorer). The [source SDK](#local-source-sdk) remains at `0.1.0`. See the [verified build](docs/phase6.md#本地构建记录) for the exact revision and test coverage.
+**Phase 7.4** · [Check the SDK and pin a snapshot](#local-source-sdk) before sharing a project. The source SDK version remains `0.1.0`. The [7.4 verification record](docs/phase7.md#74-本地验证记录) covers the four templates and the separate RequestLab app. The [0.2.0 developer preview](docs/phase5-spec.md#55-开发者预览准备) still needs device and accessibility checks.
 
-**Phase 7.4** · [SDK snapshots](#local-source-sdk) let external apps pin a verified SDK. Use `nativebit.py doctor` to check prerequisites, `dev` to restart on save and `package` to build a distribution.
-
-**Phase 7.3** · [Code text and JSON](docs/phase7.md#73-代码排版与-json) add monospace editing and colored spans on macOS and Web. RequestLab shows JSON diagnostics, original line numbers and literal response search.
-
-**Phase 7.2** · [Appearance and controls](docs/phase7.md#72-主题与控件) add light and dark palettes, compact spacing, segmented choices and status badges. RequestLab uses these controls on macOS and Web.
-
-**Phase 7.1** · [HTTP requests](docs/phase7.md#71-http) support GET and JSON POST on macOS and Web. [TaskSlot](docs/phase7.md) manages one replaceable background job per slot. The Explorer desktop template uses it to release superseded file readers.
+[Phase 7](docs/phase7.md) also adds replaceable background tasks, [HTTP](docs/phase7.md#71-http), [theme and density controls](docs/phase7.md#72-主题与控件) and [code text with JSON diagnostics](docs/phase7.md#73-代码排版与-json). RequestLab uses these APIs on macOS and Web. [Explorer](#file-and-log-explorer) demonstrates desktop file selection, drag and drop, recent files and preferences.
 
 ## Quick Start
 
@@ -38,7 +32,7 @@ Edit `app/counter.mbt` in the generated project. The `check` command tests a cli
 - Desktop `run` selects the system host and rebuilds its native library. Click the counter to increment it. Close the window to return to the shell. The macOS entry also handles Cmd+Q. The Windows SDK entry passed the x64 MSVC and WARP checks. Interactive desktop validation remains open. Use `python scripts/nativebit.py probe "../Counter Example" --warp` on Windows to test offscreen drawing and a synthetic click.
 - Web `run` prints a local URL. Open it in a browser with Wasm-GC support. Press Ctrl+C in the terminal to stop the server. Only the generated site is served.
 
-The CLI uses this checkout as its SDK. It creates a temporary workspace under the project's `_build/` and leaves existing `moon.work` files alone. If your counter predates `nativebit.json` or lacks a platform entry, create a fresh project with `new` and copy your `app/` sources into it. Keep the new platform entries.
+Builds use the SDK containing the CLI. The CLI creates a temporary workspace under the project's `_build/` and leaves existing `moon.work` files alone. If your counter predates `nativebit.json` or lacks a platform entry, create a fresh project with `new` and copy your `app/` sources into it. Keep the new platform entries.
 
 ### Run the shared workbench
 
@@ -139,6 +133,8 @@ python3 scripts/nativebit.py package "../Explorer" --target web --out-dir "../Ex
 
 **Source SDK 0.1.0** · Four standalone templates cover a minimal app (`counter`), controls and accessibility (`gallery`), synthetic logs (`logviewer`) and local files (`explorer`). The [developer preview checklist](docs/phase5-spec.md#55-开发者预览准备) tracks the remaining work before a 0.2.0 release. Interactive Windows checks, Safari, real IME candidate windows and screen readers remain open. Automated copy tests use clipboard substitutes.
 
+The four templates support macOS, Windows x64 and Web. RequestLab is a separate consumer of the SDK. Its HTTP adapters target macOS and Web. Windows currently falls back to ordinary text for colored code spans and has no RequestLab entry point.
+
 [Phase 5.3](docs/phase5-spec.md#53-资源与性能验收) records resource use and performance. [Phase 5.4](docs/phase5-spec.md#54-移动端准入决定) adds mobile probes. Both mobile platforms still need physical device results. See [main CI](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain), [iOS and Web probes](https://github.com/z23cc/nativebit/actions/workflows/phase4_probes.yml) and [Android builds](https://github.com/z23cc/nativebit/actions/workflows/android_spike.yml) for results by commit.
 
 | Platform | Verified scope | Remaining checks |
@@ -209,6 +205,8 @@ test "basic color and geometry primitives" {
 
 ### Log viewer resource checks
 
+These measurements come from [Phase 5.3](docs/phase5-spec.md#53-资源与性能验收). The 7.4 verification covers the benchmark build and recording tests.
+
 - **macOS** · During a 30-minute scroll run on a 60 Hz display, each of the 25 post-warm-up samples had 203 live nodes, 113 text shapes and two atlas pages. A separate 100-window run ended each cycle with zero live window contexts and zero in-flight submissions.
 - **Web** · Chromium and WebKit each recorded zero animation frame callbacks and zero accepted frames during 10 seconds of idle time. After 100 remounts per browser, the tracked listeners, observers and pending frames were all released. GPU and Wasm heap reclamation were not measured.
 
@@ -249,25 +247,27 @@ moon bench --target native --release engine/frame_bench_test.mbt
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Local Release build | Measured | CI limit |
+| Release build at `3df7303` | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 94,227 B | 98,200 B |
-| Preview defined functions / imports | 463 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 561,323 B | 600,000 B |
-| Workbench assets, gzip | 199,894 B | 225,000 B |
+| Preview Wasm, uncompressed | 95,605 B | 98,200 B |
+| Preview defined functions / imports | 477 / 0 | 484 / 0 |
+| Workbench Wasm, JS and HTML | 568,742 B | 600,000 B |
+| Workbench assets, gzip | 202,080 B | 225,000 B |
 
-The complete Explorer site measured 582,530 B raw and 211,969 B gzip across eleven files. See the [four-template comparison](docs/phase6.md#本地构建记录) and [Phase 5 test record](docs/phase5-spec.md#11-本地验收记录).
+The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 
 ## Package Layout
 
-The root, `cmd/main`, `engine`, `element`, `base`, `examples/workbench_app`, `examples/gallery_app`, `examples/logviewer_app` and `examples/explorer_app` target `wasm`, `wasm-gc`, `js` and `native`.
+The root, `cmd/main`, `engine`, `element`, `base`, `http`, `examples/workbench_app`, `examples/gallery_app`, `examples/logviewer_app` and `examples/explorer_app` target `wasm`, `wasm-gc`, `js` and `native`.
 
 | Directory | Responsibility |
 |---|---|
 | [Root](nativebit.mbt) | Color, rectangles and math primitives |
 | [engine](engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
-| [element](element/) | Declarative elements, application runtime, host commands, accessibility snapshots, inspection and script replay |
-| [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, dialogs, tooltips, toasts, text inputs, menus, command palette, lists, grid, tree, data grid, split pane, slider, progress, images, inspector and themes |
+| [element](element/) | Declarative elements, application runtime, host commands, replaceable task handles, accessibility snapshots, inspection and script replay |
+| [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, dialogs, tooltips, toasts, text inputs, menus, command palette, lists, grid, tree, data grid, split pane, slider, progress, images, inspector, themes and code documents |
+| [http](http/) | Portable request validation, JSON diagnostics, formatting and response types |
+| [macOS HTTP](platform/macos/http_client/) and [Web HTTP](platform/web/http_client.mjs) | Per-window libcurl client and opt-in Fetch adapter |
 | [examples/gallery_app](examples/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
 | [examples/logviewer_app](examples/logviewer_app/) | Virtual log list with search, batch append and acknowledged copy commands |
 | [examples/explorer_app](examples/explorer_app/) | Local file navigation, virtualized rows, cross-file search, sorting and settings |
@@ -276,6 +276,7 @@ The root, `cmd/main`, `engine`, `element`, `base`, `examples/workbench_app`, `ex
 | [platform/common](platform/common/) | Wire format and shared host ABI headers |
 | [platform/apple/native](platform/apple/native/) | Shared Metal renderer, CoreText, glyph atlases and GPU submission control |
 | [platform/macos](platform/macos/), [platform/windows](platform/windows/), [platform/web](platform/web/) | Window, input, text, graphics and accessibility integrations |
+| [scripts](scripts/) | Project CLI, SDK verification, build and acceptance tools |
 | [bench](bench/) | Deterministic CI checks, hardware comparisons and browser tests |
 
 ## Commands
@@ -284,12 +285,12 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-Local Debug and Release runs each passed 450 tests on Wasm, Wasm-GC and JS. Native passed 433. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+At `3df7303` the portable suite passed 466 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 449. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
-moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
-moon test --target all -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
-moon test --target all --release -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
+moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base http examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
+moon test --target all --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
+moon test --target all --release --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
 python3 scripts/check_core_semantic_purity.py
 python3 scripts/check_wire_abi_parity.py
 python3 scripts/test_nativebit.py -v
@@ -300,7 +301,7 @@ python3 -B scripts/test_package_app.py -v
 
 ### Local Source SDK
 
-The [packager](scripts/package_sdk.py) builds a source ZIP in `_build/dist/`. Its `nativebit-sdk.json` records the module version, target entries and SHA-256 digests. Use the path printed by the build. Verification checks consistency, and provides no publisher authentication.
+Build a ZIP from a source checkout. The [packager](scripts/package_sdk.py) writes the archive under `_build/dist/`. The manifest `nativebit-sdk.json` lists the module, version, targets and file hashes. Verify the ZIP against a trusted digest before running scripts from it. Manifest checks alone cannot authenticate a publisher.
 
 ```sh
 python3 -B scripts/package_sdk.py
@@ -309,9 +310,7 @@ python3 -B scripts/test_package_sdk.py -v
 python3 -B scripts/test_sdk_cli.py -v
 ```
 
-Extract the archive and run the quick start from its root with an external project path. Install the same toolchains as for a checkout. On macOS with `sandbox-exec`, the rebuild test blocks network access for the consumer commands. The ZIP is a local development build. Registry installation and signing remain unverified.
-
-Different SDK snapshots share version `0.1.0`. After testing your app with an extracted SDK, run these commands from that SDK directory. Commit `nativebit.lock` with your app and keep the matching ZIP.
+Extract into an empty directory and keep the project and output outside the SDK. From the extraction root, run [Quick Start](#quick-start) or use an existing format 1 project. Test the intended targets before recording the SDK. The following example assumes the verified Counter project is a sibling of the SDK.
 
 ```sh
 python3 -B scripts/nativebit.py pin "../Counter Example"
@@ -320,11 +319,16 @@ python3 -B scripts/nativebit.py check "../Counter Example" --locked
 python3 -B scripts/nativebit.py package "../Counter Example" --target web --out-dir "../Counter-site" --locked
 ```
 
-Only `pin` writes the lock. `--locked` requires an intact extraction matching the recorded manifest digest before building. Without this flag you can try another snapshot with a warning. A source checkout without a manifest supports ordinary development. Use the current CLI's `doctor PROJECT --sdk DIR` to inspect an older extraction without executing its scripts. See [snapshot validation and upgrades](docs/phase7.md#74-开发命令与-sdk-快照).
+- Commit `nativebit.lock` with the application and retain the matching ZIP and toolchain versions. Only `pin` writes the lock. It records a SHA-256 digest of the canonical manifest. Even documentation changes inside the ZIP can change it.
+- `doctor` checks project files, the SDK and tool paths without compiling. Use `doctor PROJECT --sdk DIR --locked` to compare a different extraction without running its scripts. Only `doctor` and `pin` accept `--sdk`.
+- `doctor`, `check`, `run`, `probe`, `dev` and `package` accept `--locked`. A missing or mismatched lock stops a strict build before compilation. Ordinary development allows an unpinned project or a different intact snapshot with a warning on mismatch. Restore damaged SDK files from a fresh extraction.
+- A checkout without a manifest supports ordinary development. Use a packaged SDK for `pin` and `--locked`. Earlier CLIs ignore the lock file. See [upgrade and recovery](docs/phase7.md#比较旧版与升级).
+
+On macOS with `sandbox-exec`, the read-only SDK rebuild test blocks network access for the consumer commands. The SDK is a local development build. Registry installation and signing remain unverified.
 
 ### Browser Preview
 
-Run the same stripped Wasm-GC build, budget and Node interaction checks as CI from a source checkout.
+From the source checkout, run the same [Web preview checks](scripts/check_web_preview.py) as Ubuntu CI. This builds a stripped Wasm-GC module, enforces the [size and import limits](#web-size-budgets) and exercises interactions in Node.js. The full [Web workbench](#web-workbench) has separate browser tests.
 
 ```sh
 python3 -B scripts/nativebit.py release-check
@@ -405,6 +409,7 @@ For hardware validation, follow the [10-cycle Adreno and Mali procedure](docs/pr
 
 Start with the [documentation index](docs/README.md) for task-based navigation, [Windows acceptance](docs/windows-acceptance.md) for hardware checks or [browser tests](bench/web/README.md) for replay instructions.
 
+- [Phase 7 · Tasks, HTTP, themes, code text and SDK snapshots](docs/phase7.md) · [Build and test results](docs/phase7.md#74-本地验证记录)
 - [Explorer and controls](docs/phase6.md) · [Restart on save](docs/dev-restart.md) · [Application packaging](docs/package-app.md) · [Device evidence](docs/device-evidence.md)
 - [Phase 5 · Standalone SDK, components, application and platform gates](docs/phase5-spec.md)
 - [Architecture and roadmap](docs/architecture.md) · [Phase 4 platform requirements and verification](docs/phase4-spec.md) · [Web ABI](platform/web/WEB_ABI.md)

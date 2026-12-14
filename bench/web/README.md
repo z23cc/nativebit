@@ -8,6 +8,12 @@ npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
 PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
 ```
 
+## Choose the build
+
+- For the minimal Web preview, run `python3 -B scripts/nativebit.py release-check` from a source checkout. The [budget and Node checks](../../README.mbt.md#browser-preview) require no browser installation.
+- For the shared workbench, follow the [Chrome and cross-browser commands](../../README.mbt.md#web-workbench). Its budget includes production JavaScript and HTML.
+- For an external application, keep the matching [SDK snapshot](../../README.mbt.md#local-source-sdk) with the results. Start a fixed build with `run` or serve a packaged site. A `dev` restart can change the URL and interrupt sampling.
+
 ## Explorer replay
 
 The first command exercises the importer in Node. The second generates and
@@ -43,6 +49,7 @@ Build and serve the standalone Logviewer template from the repository root. The 
 
 ```sh
 python3 scripts/nativebit.py new /tmp/nativebit-logs --template logviewer
+python3 scripts/nativebit.py doctor /tmp/nativebit-logs --target web
 python3 scripts/nativebit.py run /tmp/nativebit-logs --target web
 ```
 

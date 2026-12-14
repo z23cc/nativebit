@@ -4,6 +4,8 @@
 > 本线覆盖 MoonBit 核心交叉编译、Vulkan 1.1 离屏渲染、交换链呈现与 Surface 重建。系统排版和 JNI 另见[文本路线报告](p45-android-text-route-report.md)。
 > P4.5 离屏基线实测环境：Apple M5 Max 本机；`moon 0.1.20261207 (454d7df)` / `moonc v1.0.0-rc2+ca74ebe6d`；Android NDK `27.2.12479018`（r27c，clang 18.0.3）；NDK `glslc`（shaderc v2022.3）；SDK `build-tools 35.0.0`、`platforms/android-35`；OpenJDK `21.0.13`；运行期已在本地无头 **`aosp-sandbox-34`**（`Android/sdk_phone64_arm64/emu64a:14/UE1A.230829.036.A1/11228894:userdebug/test-keys`，API 34 `arm64-v8a`，SwiftShader Vulkan 1.3）上实跑 `--run-emu` 通过。**尚未在实体 Adreno/Mali GPU 真机上验证**。
 
+实体 GPU 复测见[生命周期验证](#8-phase-5-准入验证)。按[设备证据手册](../device-evidence.md#android-adreno-和-mali)分别归档 Adreno 与 Mali 的窗口 APK 摘要和运行记录。应用的 `nativebit.lock` 只标识源码 SDK，无法标识设备上的 APK。
+
 ## 结论
 
 新增的 [Phase 5 准入验证](#8-phase-5-准入验证) 覆盖交换链、旋转及前后台切换。下表、§3 及 §7 保留 P4.5 的离屏基线，[5.4 窗口复测](#前台绘制与后台销毁)使用 Android 14 和 16 的 arm64 模拟器，各完成 100 轮。

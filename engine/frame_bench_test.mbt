@@ -60,3 +60,18 @@ test "encode 128 visible rows" (b : @bench.T) {
   assert_eq(@engine.decode_packet(packet).header.quad_count, 128U)
   b.bench(fn() { b.keep(try! scene.encode(640.0, 1536.0, 2.0, clear)) })
 }
+
+///|
+test "reconcile and layout 128 rows shifting by one" (b : @bench.T) {
+  let scene = @engine.Scene::new()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let rows = [bench_rows(1), bench_rows(2)]
+  scene.reconcile(rows[0])
+  scene.layout(640.0, 1536.0, shaper)
+  let mut index = 0
+  b.bench(fn() {
+    index = 1 - index
+    scene.reconcile(rows[index])
+    scene.layout(640.0, 1536.0, shaper)
+  })
+}

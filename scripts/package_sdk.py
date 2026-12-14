@@ -50,6 +50,8 @@ REQUIRED = {
     "docs/dev-restart.md",
     "scripts/build_macos_host.sh",
     "scripts/build_windows_host.py",
+    "platform/windows/native/nb_win_damage.h",
+    "platform/windows/native/tests/test_win_damage.cpp",
     "platform/common/nb_wire.h",
     "platform/common/nb_ax_wire.h",
     "templates/counter/moon.mod.in",

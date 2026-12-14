@@ -6,7 +6,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.14** · [Opt-in Metal partial repaint on macOS](docs/phase7.md#714-macos-metal-局部重绘). Set `NATIVEBIT_METAL_DAMAGE=1` before launching a macOS application. Small edits can reduce GPU time. Sustained scrolling can cost more, so full drawing remains the default.
+**Phase 7.15** · [Opt-in Direct3D 11 partial repaint on Windows x64](docs/phase7.md#715-windows-d3d11-局部重绘). Set `NATIVEBIT_D3D11_DAMAGE=1` before starting the workbench. Full drawing remains the default. [Windows validation](docs/windows-acceptance.md#局部重绘对照) covers the WARP pixel comparison and separate hardware checks.
+
+[Opt-in Metal partial repaint on macOS](docs/phase7.md#714-macos-metal-局部重绘). Set `NATIVEBIT_METAL_DAMAGE=1` before launching a macOS application. Small edits can reduce GPU time. Sustained scrolling can cost more, so full drawing remains the default.
 
 [Web Canvas partial repaint](docs/phase7.md#713-web-局部重绘). Use [`inspect --damage`](docs/ui-testing.md) to see which frames updated the canvas and how many physical pixels the host copied.
 

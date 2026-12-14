@@ -37,6 +37,27 @@ if ($LASTEXITCODE -ne 0) { throw "Workbench smoke test failed" }
 
 如果产物已过期或需要测试其他提交，在源码根目录的 x64 Visual Studio 开发者终端运行 `python scripts/build_windows_host.py --package`。脚本执行宿主测试、回放与解压冒烟，将 ZIP 写到 `_build/dist/`。自行构建的包使用包内 `SHA256SUMS` 核对文件，记录对应提交号。正式采样用 MSVC 构建，避免混入 `zig-preview` 交叉编译产物。
 
+## 局部重绘对照
+
+从源码根目录运行 `python scripts/build_windows_host.py --package`。检查 `WIN_DAMAGE_TEST_PASS` 和 `WIN_RENDER_DWRITE_TEST_PASS`。前者验证重绘范围，后者在同一个 WARP 设备上创建两个独立离屏目标，分别关闭和开启局部重绘，逐帧比较全部 RGBA 和计数差值。场景包括透明叠加、移动、裁剪、缺失字形资源被拒绝、相同画面、文字换色与阴影回退。
+
+在解压后的工作台目录用同一显示器和相同缩放各运行一次。输入文本，滚动长列表，改变窗口大小，再关闭窗口。观察旧位置是否有残影、透明区域是否变深和滚动后文字是否完整。
+
+```powershell
+$prior = $env:NATIVEBIT_D3D11_DAMAGE
+try {
+    $env:NATIVEBIT_D3D11_DAMAGE = "0"
+    .\NativeBit.exe
+    $env:NATIVEBIT_D3D11_DAMAGE = "1"
+    .\NativeBit.exe 2> damage.log
+    Select-String -Path damage.log -Pattern "NB_D3D11_DAMAGE"
+} finally {
+    $env:NATIVEBIT_D3D11_DAMAGE = $prior
+}
+```
+
+开启后目标释放时按已接受的帧输出 `full`、`partial`、`unchanged`、`paintedPixels` 和 `totalPixels`。检查三种帧数之和、重画面积不超过总面积。记录 GPU、驱动、DPI 和有无局部更新。按[单屏呈现](#单屏呈现)另验 DXGI。交叉编译、WARP 与实体显卡结果分开登记。
+
 ## Explorer 桌面交互
 
 在 SDK 根目录打开 x64 Visual Studio 开发者终端。用尚不存在的目录生成项目，准备两份 UTF-8 文本文件，其中一份使用中文文件名。若需隔离显示设置，可在当前 PowerShell 会话中将 `$env:NATIVEBIT_EXPLORER_PREFS_DIR` 设为已存在的独立目录的绝对路径。

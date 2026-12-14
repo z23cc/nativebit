@@ -110,12 +110,11 @@ pub fn[W] WindowGroup::dispatch(
       Command(_) => ()
       Events(id, events) =>
         if self.get(id) is Some(owner) {
-          defer (for event in events {
-            if event is Signal(_, _, CloseRequested) {
-              ignore(self.close(id))
-              break
-            }
+          // Delivery may consume the mutable event buffer.
+          let closing = events.any(event => {
+            event is Signal(_, _, CloseRequested)
           })
+          defer (if closing { ignore(self.close(id)) })
           deliver(owner, item)
         }
       AxAction(id, _) => if self.get(id) is Some(owner) { deliver(owner, item) }

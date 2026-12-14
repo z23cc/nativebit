@@ -56,7 +56,7 @@ Wasm 入口导出 `request_ticket()`（空闲时 0）、`request_url()`、`reque
 
 ### 独立验证
 
-RequestLab 在 SDK 外单独交付。它通过公开接口实现请求编辑、发送、取消和历史复用。历史只保留最近五条方法、去掉查询参数与片段的 URL 和 HTTP 状态码，不保存请求头、请求正文或响应内容。Windows 还没有 HTTP 传输适配器。
+[RequestLab](https://github.com/z23cc/RequestLab) 是独立于 SDK 模板的 HTTP 客户端示例。它通过公开接口实现请求编辑、发送、取消和历史复用。历史只保留最近五条方法、去掉查询参数与片段的 URL 和 HTTP 状态码，不保存请求头、请求正文或响应内容。Windows 还没有 HTTP 传输适配器。
 
 ```sh
 moon test --target all http
@@ -254,8 +254,8 @@ test "task group" {
 
 ### 并发 HTTP
 
-RequestLab 每个标签允许一个在途请求。窗口统一分配编号，每次提供按编号升序排列的完整在途集合，包含等待空位的请求。删掉编号只取消对应任务，切换标签不会取消。请求完成后用原编号查找仍在等待的草稿，关闭或重新发送后不会接收原来的回复。
+RequestLab 的[工作区](https://github.com/z23cc/RequestLab/blob/main/app/workspace.mbt)每个标签允许一个在途请求。窗口统一分配编号，每次提供按编号升序排列的完整在途集合，包含等待空位的请求。删掉编号只取消对应任务，切换标签不会取消。请求完成后用原编号查找仍在等待的草稿，关闭或重新发送后不会接收原来的回复。
 
 macOS 创建 `@http_client.ClientGroup::new(4)`，用 `client.poll(requests)` 处理 `Array[(Int, @http.Request)]`。返回值、唤醒与清理方式同 [单请求客户端](#macos)。Web 使用 [connectHttpGroup](../platform/web/WEB_ABI.md#concurrent-requests)，通过 `request_count()` 和四个按索引读取的函数提供同一快照。每个请求沿用 15 秒传输超时和 256 KiB 响应上限，等待空位的时间不计入传输超时。取消不会撤回服务端已处理的操作。
 
-[共享测试](../element/task_group_test.mbt)覆盖轮询、截止时间、容量与资源释放。`node --test scripts/test_http_group.mjs` 验证 Fetch 乱序、补位、取消与旧接口。独立应用的 `tests/concurrent.json` 使用 [延迟响应](ui-testing.md) 在两个浏览器复现并发和独立取消。
+[共享测试](../element/task_group_test.mbt)覆盖轮询、截止时间、容量与资源释放。`node --test scripts/test_http_group.mjs` 验证 Fetch 乱序、补位、取消与旧接口。独立应用的 [`tests/concurrent.json`](https://github.com/z23cc/RequestLab/blob/main/tests/concurrent.json) 使用 [延迟响应](ui-testing.md) 在两个浏览器复现并发和独立取消。

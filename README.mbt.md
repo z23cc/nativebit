@@ -4,9 +4,9 @@ NativeBit is a lightweight, self-drawn UI framework for MoonBit. An application 
 
 The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The native desktop hosts run without a bundled browser. The iOS and Android examples are probes.
 
-[Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
+[Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.9** · [Run multiple tasks in a window](docs/phase7.md#79-并发任务组). Bound concurrent work, coalesce progress, consume subscription events and cancel by ticket. RequestLab runs up to four independent HTTP requests on macOS and Web.
+**Phase 7.9** · [Run multiple tasks in a window](docs/phase7.md#79-并发任务组). Bound concurrent work, coalesce progress, consume subscription events and cancel by ticket. The [RequestLab example](https://github.com/z23cc/RequestLab) runs up to four independent HTTP requests on macOS and Web.
 
 [Add a searchable picker](docs/headless.md#搜索和选择) or style menus, popovers and dialogs. [Build custom control skins](docs/headless.md) with shared keyboard behavior and accessibility. Buttons, checkboxes, switches, radio groups, segmented controls and tabs keep their existing base APIs.
 

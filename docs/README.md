@@ -11,7 +11,7 @@
 | 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是四套模板中唯一支持 `probe` 的模板 |
 | 试用受控组件、键盘导航和无障碍 | [Gallery](../README.mbt.md#component-gallery) 展示选择控件、标签页、模态框和通知 |
 | 并发任务、进度、持续事件和取消 | [任务组](phase7.md#79-并发任务组)按编号管理窗口内的任务 |
-| 发送 GET 或 JSON POST | [HTTP 接入](phase7.md#71-http)介绍 macOS 和 Web 适配器。RequestLab 独立交付，未列入模板 |
+| 发送 GET 或 JSON POST | [HTTP 接入](phase7.md#71-http)介绍 macOS 和 Web 适配器。查看独立示例 [RequestLab](https://github.com/z23cc/RequestLab) 的源码与复建步骤 |
 | 自定义控件外观、搜索选择器、弹层与菜单 | [Headless 控件与统一样式](headless.md) |
 | 组织多个标签页、快捷键与命令面板 | [动作目录与多标签应用](actions.md) |
 | 复现一次交互，查看语义树与截图差异 | [UI 检查和回放](ui-testing.md) 覆盖 Web 脚本、视觉基线和 macOS 离屏首帧 |

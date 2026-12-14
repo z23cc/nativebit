@@ -4,9 +4,15 @@ package "z23cc/nativebit/dock"
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
+  "z23cc/nativebit",
+  "z23cc/nativebit/base",
+  "z23cc/nativebit/element",
 }
 
 // Values
+pub fn[Msg] dock_view(DockState, (DockEvent) -> Msg, @nativebit.Rect, @base.Theme, UInt64, (String) -> String, (String) -> @element.Element[Msg], group_label? : (String) -> String) -> @element.Element[Msg]
+
+pub fn[Msg] split_view(SplitAxis, Double, @element.Element[Msg], @element.Element[Msg], @nativebit.Rect, @base.Theme, UInt64, (Double) -> Msg, label? : String) -> @element.Element[Msg]
 
 // Errors
 #derive(@debug.Debug)
@@ -20,6 +26,13 @@ pub suberror DockError {
 }
 
 // Types and methods
+pub enum DockEvent {
+  Select(String)
+  Resize(String, Double)
+  MoveTab(String, String, Int32)
+  DragTab(String, @element.DragEvent, DropTarget?)
+}
+
 type DockLayout
 pub fn DockLayout::from_json(@json.Json) -> Self raise DockError
 pub fn DockLayout::move_tab(Self, String, String, Int32) -> Self raise DockError
@@ -34,6 +47,13 @@ pub(all) enum DockNode {
   Split(String, SplitAxis, Double, DockNode, DockNode)
   Tabs(String, Array[String], String?)
 }
+
+type DockState
+pub fn DockState::layout(Self) -> DockLayout
+pub fn DockState::new(DockLayout) -> Self
+pub fn DockState::update(Self, DockEvent) -> Self
+
+type DropTarget
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SplitAxis {

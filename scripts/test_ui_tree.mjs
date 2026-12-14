@@ -135,7 +135,7 @@ try {
     assert.deepEqual(tree.nodes[1], {
       id: editorId, parent: "0:1", role: "textbox", label: "Editor", value,
       focused: true, disabled: false, bounds: { x: 58.5, y: 41.25, width: 95.5, height: 20 },
-      selection: [1, 3], editable: true, multiline: true,
+      selection: [1, 3], actions: ["setValue", "focus"], editable: true, multiline: true,
     });
     assert.equal(tree.nodes[1].value.slice(...tree.nodes[1].selection), "😀");
     assert.equal(tree.nodes[2].checked, true);

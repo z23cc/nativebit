@@ -480,6 +480,7 @@ def command_first(argv: list[str]) -> list[str]:
 def main() -> int:
     import dev_nativebit
     import package_app
+    import ui_cli
     import sdk_snapshot
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -522,6 +523,7 @@ def main() -> int:
             sub.add_argument("--target", choices=["web"], help="serve a Web build")
         elif command == "probe":
             sub.add_argument("--warp", action="store_true", help="probe an offscreen Windows counter")
+    ui_cli.add_commands(commands)
     args = parser.parse_args(command_first(sys.argv[1:]))
     if args.open and (args.command != "run" or args.target or len(args.open) > 8):
         parser.error("--open requires desktop run and accepts at most eight files")
@@ -552,6 +554,9 @@ def main() -> int:
         return 0
     if args.open and not (project / "desktop/moon.pkg").is_file():
         parser.error("--open requires the Explorer desktop entry point")
+    ui = args.command in ui_cli.COMMANDS
+    if ui:
+        ui_cli.validate(args, project, SDK)
     build = project / "_build"
     if build.is_symlink():
         raise ValueError(f"expected a local build directory: {build}")
@@ -560,11 +565,18 @@ def main() -> int:
         work = Path(tmp)
         # Seed the workspace here so moon cannot discover or edit a parent moon.work.
         (work / "moon.work").write_text("members = []\n", encoding="utf-8")
-        subprocess.run(["moon", "work", "use", project, SDK], cwd=work, check=True)
+        subprocess.run(["moon", "work", "use", project, SDK], cwd=work, check=True,
+                       stdout=sys.stderr if ui else None)
         if args.command == "check":
             check(work, project)
             return 0
         binary = build_app(work, project, module, target)
+        if ui:
+            if target == "macos":
+                return ui_cli.snapshot_mac(args, project, binary)
+            site = work / "site"
+            stage_web(site, project, binary)
+            return ui_cli.run_web(args, site)
         if target == "web":
             serve_web(work, project, binary)
             return 0
@@ -581,6 +593,6 @@ if __name__ == "__main__":
         sys.stdout.reconfigure(errors="backslashreplace")
     try:
         raise SystemExit(main())
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"nativebit: {exc}", file=sys.stderr)
         raise SystemExit(1)

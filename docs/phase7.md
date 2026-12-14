@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [验证记录](#74-本地验证记录)
 
-**已集成到 7.4**。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+**已集成到 7.5**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
 Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -197,3 +197,9 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 - **快照与复建**。固定 7.3 修复版后，`doctor --locked` 能区分同为 `0.1.0` 的 7.2、7.3 首版与修复版。普通模式提示差异且保留锁文件。`dev --locked` 在锁文件删除后停止本次构建，恢复记录后重新启动。重复打包到原目录被拒绝，原有 Wasm 摘要不变。
 - **独立应用**。RequestLab 通过 macOS 启动探针和 4 项本机网络测试。Node.js 从打包站点加载 Fetch 适配器，覆盖 GET、JSON POST、非成功状态、空响应、容量限制、超时、取消与释放。此项不覆盖浏览器界面或真实剪贴板。
 - **Web 预算**。7.3 首次合入时预览器有 485 个已定义函数，超过 484 的上限。[修复提交的 CI](https://github.com/z23cc/nativebit/actions/runs/49211229873)通过。7.4 本地复测为 95,605 B、477 个已定义函数、零导入。另计的工作台及其下载上限见[体积表](../README.mbt.md#web-size-budgets)。
+
+## 7.5 UI 检查和回放
+
+[五条 CLI 命令](ui-testing.md)沿用 7.4 的项目检查和构建流程。Web 用打包时的 Wasm 和 JS 宿主，以浏览器虚拟时间驱动输入，读取已接受的 NBAX 状态和 NBFP 绘制帧。macOS 复用单窗运行时和 Metal 离屏目标，支持首帧截图。当前没有 Windows 原生截图或桌面脚本回放。
+
+本地验收覆盖 Counter 点击、状态断言、输出保护、缺失基线与故意制造的像素差异。独立 RequestLab 在 Chromium 和 WebKit 回放 20 步，检查含 emoji 的长 JSON 错误定位、修正与格式化、深色外观和固定 POST 响应。每个浏览器分别录制三张基线，连续三次复验同环境像素差异为零。固定响应只验证应用流程，真实 HTTP 传输仍由独立网络测试覆盖。

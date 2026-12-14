@@ -6,7 +6,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.4** · [Check the SDK and pin a snapshot](#local-source-sdk) before sharing a project. The source SDK version remains `0.1.0`. The [7.4 verification record](docs/phase7.md#74-本地验证记录) covers the four templates and the separate RequestLab app. The [0.2.0 developer preview](docs/phase5-spec.md#55-开发者预览准备) still needs device and accessibility checks.
+**Phase 7.5** · [Capture the app, inspect its semantic tree and replay UI tests](docs/ui-testing.md). The Web runner supports Chromium and WebKit. macOS supports a native first-frame snapshot at scale 1.
+
+[Check the SDK and pin a snapshot](#local-source-sdk) before sharing a project. The source SDK version remains `0.1.0`. The [7.4 verification record](docs/phase7.md#74-本地验证记录) covers the four templates and the separate RequestLab app. The [0.2.0 developer preview](docs/phase5-spec.md#55-开发者预览准备) still needs device and accessibility checks.
 
 [Phase 7](docs/phase7.md) also adds replaceable background tasks, [HTTP](docs/phase7.md#71-http), [theme and density controls](docs/phase7.md#72-主题与控件) and [code text with JSON diagnostics](docs/phase7.md#73-代码排版与-json). RequestLab uses these APIs on macOS and Web. [Explorer](#file-and-log-explorer) demonstrates desktop file selection, drag and drop, recent files and preferences.
 
@@ -409,7 +411,7 @@ For hardware validation, follow the [10-cycle Adreno and Mali procedure](docs/pr
 
 Start with the [documentation index](docs/README.md) for task-based navigation, [Windows acceptance](docs/windows-acceptance.md) for hardware checks or [browser tests](bench/web/README.md) for replay instructions.
 
-- [Phase 7 · Tasks, HTTP, themes, code text and SDK snapshots](docs/phase7.md) · [Build and test results](docs/phase7.md#74-本地验证记录)
+- [Phase 7 · Tasks, HTTP, themes, code text, SDK snapshots and UI testing](docs/phase7.md) · [Build and test results](docs/phase7.md#74-本地验证记录)
 - [Explorer and controls](docs/phase6.md) · [Restart on save](docs/dev-restart.md) · [Application packaging](docs/package-app.md) · [Device evidence](docs/device-evidence.md)
 - [Phase 5 · Standalone SDK, components, application and platform gates](docs/phase5-spec.md)
 - [Architecture and roadmap](docs/architecture.md) · [Phase 4 platform requirements and verification](docs/phase4-spec.md) · [Web ABI](platform/web/WEB_ABI.md)

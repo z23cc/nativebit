@@ -35,6 +35,12 @@ function treeFromRecords(revision, records) {
       bounds: { x, y, width: w, height: h },
       selection: textbox ? [selStart, selStart + selLen] : null,
     };
+    node.actions = [];
+    if (!node.disabled) {
+      if (flags & 4) node.actions.push(role === 18 ? (flags & 0x100 ? "collapse" : "expand") : "press");
+      if (flags & 8) node.actions.push("setValue");
+      if (flags & 0x200 || role < 15 && flags & 12) node.actions.push("focus");
+    }
     for (const state of ["checked", "selected", "expanded", "modal"]) {
       const value = aria["aria-" + state];
       if (value !== undefined) node[state] = value === "true";

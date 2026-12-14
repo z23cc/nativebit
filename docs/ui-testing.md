@@ -1,0 +1,74 @@
+# Phase 7.5 · UI 检查和回放
+
+在外部应用上用五条命令回答三个问题。当前渲染了什么，操作后的状态是否正确，同一环境的图像是否变化。开发者和自动化工具共用 CLI 与 JSON，应用无需提供调试服务器。
+
+## 从 Counter 开始
+
+以下命令在 SDK 或源码仓库的父目录执行，假设目录名为 `SDK`。沿用[源码 SDK 的工具要求](../README.mbt.md#local-source-sdk)。Web 检查另用 Node 24、npm 和 Playwright。新建独立依赖目录可以保持已锁定的 SDK 只读。首次安装需要下载依赖与浏览器。
+
+```sh
+mkdir tools
+cp SDK/bench/web/package.json SDK/bench/web/package-lock.json tools/
+npm ci --prefix tools --ignore-scripts --no-audit --no-fund
+tools/node_modules/.bin/playwright install chromium webkit
+export NODE_PATH="$PWD/tools/node_modules"
+cli=SDK/scripts/nativebit.py
+python3 -B "$cli" new Counter
+python3 -B "$cli" snapshot Counter --out screen.png --size 1280x800 --scale 2
+python3 -B "$cli" tree Counter --out tree.json
+python3 -B "$cli" inspect Counter --out frame.json
+```
+
+源码仓库也可直接在 `bench/web` 运行 `npm ci` 和 `npx playwright install chromium webkit`。使用解压的 SDK 时，在验证应用后运行 `python3 -B "$cli" pin Counter`，给后续五条命令加 `--locked`。SDK 校验先于构建和写入。项目、截图、输出目录和新基线均放在 SDK 外。输出只接受新路径。
+
+将下列内容保存为 `Counter/tests/ui.json`，先建好 `tests` 目录。
+
+```json
+{
+  "steps": [
+    {"action":"click","target":"Add one. Clicks: 0"},
+    {"action":"assert","target":{"role":"button","label":"Add one. Clicks: 1"}},
+    {"action":"snapshot","name":"clicked"}
+  ]
+}
+```
+
+```sh
+python3 -B "$cli" replay Counter --script Counter/tests/ui.json --out-dir run
+python3 -B "$cli" test-ui Counter --record
+python3 -B "$cli" test-ui Counter
+```
+
+先查看 `run/clicked.png` 和 `run/clicked.json`。确认正确后再录制。CI 应复用已审阅的基线。仓库的 CLI 自测会在临时项目中录制，并故意少点一次，确保错误图像会使测试失败。
+
+## 输入、时间与输出
+
+- 五条命令默认使用 Web，`--browser chromium|webkit`、`--size 1024x768`、`--scale 1`、`--theme light|dark`、`--at 64` 控制浏览器、逻辑视口、像素比、系统配色偏好与启动后推进的虚拟毫秒数。比例在 1–3 之间，物理边长至多 4096，时间为 0–10000 的整数。配色偏好只作用于响应系统设置的应用。RequestLab 通过点击 Dark mode 切换应用主题。
+- `snapshot` 必须给出 `--out`，导出应用画布 PNG。另可在 macOS 运行 `python3 -B "$cli" snapshot Counter --target macos --size 640x480 --out native.png`。标准单窗入口用 CoreText、Metal 以 1 倍比例生成首个接受帧。无需浏览器，无窗口事件、后台任务或交互脚本。目标文件系统须支持硬链接。自定义应用在调用宿主之前的初始化仍会运行。
+- `tree` 和 `inspect` 默认把 JSON 写到标准输出，可用 `--out` 写文件。树含 revision、focused 和节点数组。id 与 parent 来自 NBAX，适用于本次运行。节点给出 role、label、value、actions、disabled、focused、bounds 和适用的状态。bounds 相对画布，以逻辑点计。selection 为 UTF-16 起止偏移，末端不含在范围内。
+- `inspect` 另含环境、布局警告与最后接受的 NBFP 绘制帧。paint.frame.quads 以物理像素记录尺寸、圆角、填充和边框等，颜色为打包的 RGBA8。commands 保留 tag 和原始 words。语义节点与绘制指令没有一对一关系，不能据此反推完整样式表。
+- `replay` 需要 `--script`。`test-ui` 默认读项目的 `tests/ui.json`，要求至少一个 snapshot。两者接受 `--out-dir`，省略时在项目的 `_build` 下新建目录。每个快照保存 PNG 和同名语义 JSON。标准输出与 `report.json` 给出 ok、运行环境、步骤编号（从 1 开始）和结果。执行失败返回非零并尽可能保存 `failure.png` 和 `failure.json`。参数、脚本校验或构建失败可能发生在报告创建前。输出可能包含完整输入值，请使用测试数据。
+- `test-ui` 默认读取 `tests/baselines/<平台>-<浏览器>-<宽>x<高>@<比例>-<配色>` 下的同名 PNG，或指定 `--baseline-dir`。`--record` 仅在步骤全部成功后创建新基线目录。缺图、尺寸不同、解码失败或任意 RGBA 像素不同均失败。同尺寸差异图 `*.diff.png` 用洋红色标出变化。固定操作系统、浏览器版本与字体后再比较，换环境时单独审阅和录制。布局警告仅检查启用控件相对视口的无效、越界、部分裁切，滚动内容可能触发警告，不推断祖先裁切或遮挡。
+
+## 脚本约定
+
+脚本对象有非空 steps 数组，可带 responses。target 用精确标签、当前节点 id 或对象 `{"role":"tab","label":"JSON"}`。同名对象必须消除歧义。下面每行给出一步的写法。
+
+| 操作 | 示例 |
+| --- | --- |
+| 点击与替换 | `{"action":"click","target":"POST"}`，`{"action":"fill","target":"JSON body","value":"{}"}` |
+| 插入与按键 | `{"action":"type","text":"中文"}`，`{"action":"key","key":"Enter"}` |
+| 滚动与拖动 | `{"action":"scroll","target":"List","deltaY":320}`，`{"action":"drag","from":"Start","to":"End"}` |
+| 断言 | `{"action":"assert","target":"JSON body","focused":true,"selection":[7,7]}` |
+| 等待 | `{"action":"waitFor","text":"HTTP 200","timeoutMs":1500}`，`{"action":"wait","ms":32}` |
+| 取样 | `{"action":"snapshot","name":"response"}` |
+
+fill 可用 text 代替 value。fill 和 type 省略目标时操作已聚焦的编辑器。指针点击使用节点与可见画布交集的中心。assert 和 waitFor 可匹配 value、text、focused、selection、checked、selected、disabled、visible 和 inViewport。text 精确匹配标签或值，省略目标时搜索整棵树。仅指定目标时检查存在。visible 检查几何尺寸，inViewport 另检查视口相交。waitFor 默认 2000 ms，按最多 32 ms 推进，单次等待上限 10000 ms。快照名用字母或数字开头，允许中划线和下划线，最多 64 个字符，大小写不区分，禁止重复及 failure、report。
+
+Web 运行器在全新浏览器上下文加载打包使用的站点文件，拦截 HTTP 请求，缺省中止站点外请求。可在脚本顶层提供固定 Fetch 响应，例如 `"responses":[{"method":"GET","url":"https://nativebit.test/api/status","status":200,"body":"{}"}]`。只接受虚拟站点的 /api/ 路径和 GET 或 POST，按方法及完整 URL 匹配。响应在浏览器微任务内返回，仍走应用解析和更新逻辑。真实网络、系统输入法与读屏器需另行验证。请只构建和执行可信项目。
+
+## 设计依据
+
+- [NSH 的测试与追踪](https://github.com/longbridge/nsh/blob/5d7c37b268119ba23f282ad4245dc8bb477836a0/website/docs/testing-and-trace.md)启发统一工程入口。五条命令共用已有 SDK 校验、独立工作目录和应用构建，按平台声明支持范围。
+- [Rune 的开发工具](https://github.com/anomalyco/rune/blob/98d376e20a28eae2e04c77de868925f5721d88b0/crates/rune/README.md#L362)启发截图、语义定位和脚本组合。工具直接读已提交的 NBAX，输入通过浏览器送入真实应用。自动化工具可以先读树再生成步骤。
+- [GPUI 的视觉回归工作流](https://github.com/zed-industries/gpui/blob/b0c463b31c2548c3387f92b499a9b180a73968be/.github/workflows/visual.yml)启发同环境图像比对和可审阅的差异。NativeBit 在绘制提交处采集帧，macOS 复用现有离屏宿主。运行时、平台适配和脚本驱动各自独立，NBFP 与 NBAX 版本保持不变。

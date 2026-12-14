@@ -177,6 +177,14 @@ function drawQuad(ctx, q) {
   }
 }
 
+// Only an explicitly armed inspector retains the last accepted paint data.
+const inspections = new WeakMap();
+export function inspectFrames(canvas) {
+  const state = { count: 0, frame: null };
+  inspections.set(canvas, state);
+  return state;
+}
+
 export function createRenderer(canvas, shaper) {
   const output = canvas.getContext("2d");
   const staging = makeCanvas(1, 1);
@@ -500,6 +508,11 @@ export function createRenderer(canvas, shaper) {
     output.globalCompositeOperation = "copy";
     output.drawImage(staging, 0, 0);
     output.restore();
+    const inspector = inspections.get(canvas);
+    if (inspector) {
+      inspector.count++;
+      inspector.frame = frame;
+    }
     acceptedSurfaceRect = nextSurfaceRect;
     shaper.accept(shapeIds);
     acceptedIcons = iconIds;

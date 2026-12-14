@@ -1,0 +1,91 @@
+"""UI commands share NativeBit's normal preflight, isolated workspace and host build."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+COMMANDS = {
+    "snapshot": "render the app to a new PNG",
+    "tree": "dump semantic nodes, focus and selection as JSON",
+    "inspect": "inspect semantic state, paint data and viewport warnings",
+    "replay": "run a JSON interaction script",
+    "test-ui": "check UI snapshots against a visual baseline",
+}
+
+
+def add_commands(commands) -> None:
+    for command, help_text in COMMANDS.items():
+        parser = commands.add_parser(command, help=help_text, description=help_text)
+        parser.add_argument("project", type=Path)
+        parser.add_argument("--locked", action="store_true")
+        parser.add_argument("--size", default="1024x768", help="logical WIDTHxHEIGHT")
+        parser.add_argument("--target", choices=["web", "macos"] if command == "snapshot" else ["web"],
+                            default="web")
+        parser.add_argument("--scale", type=float, default=1, help="Web device scale (1–3)")
+        parser.add_argument("--at", type=int, help="Web virtual time after startup in ms (default 64)")
+        parser.add_argument("--theme", choices=["light", "dark"], help="Web prefers-color-scheme")
+        parser.add_argument("--browser", choices=["chromium", "webkit"], help="default chromium")
+        if command in ("replay", "test-ui"):
+            parser.add_argument("--script", type=Path, required=command == "replay")
+            parser.add_argument("--out-dir", type=Path, help="fresh directory, default under PROJECT/_build")
+        else:
+            parser.add_argument("--out", type=Path, required=command == "snapshot")
+        if command == "test-ui":
+            parser.add_argument("--baseline-dir", type=Path, help="default PROJECT/tests/baselines/ENV")
+            parser.add_argument("--record", action="store_true", help="create a new baseline after all steps pass")
+
+
+def _destination(path: Path, sdk: Path) -> Path:
+    if path.is_symlink() or path.exists():
+        raise ValueError(f"UI output already exists: {path}")
+    result = path.resolve()
+    if result.is_relative_to(sdk):
+        raise ValueError(f"write UI outputs outside the SDK: {path}")
+    return result
+
+
+def validate(args: argparse.Namespace, project: Path, sdk: Path) -> None:
+    if not re.fullmatch(r"[1-9][0-9]{0,3}x[1-9][0-9]{0,3}", args.size):
+        raise ValueError("expected --size WIDTHxHEIGHT")
+    args.width, args.height = map(int, args.size.split("x"))
+    if not 1 <= args.scale <= 3 or max(args.width, args.height) * args.scale > 4096:
+        raise ValueError("expected scale 1–3 and at most 4096 physical pixels per side")
+    if args.at is not None and not 0 <= args.at <= 10000:
+        raise ValueError("expected --at 0–10000 ms")
+    if args.target == "macos" and (args.browser or args.theme or args.at is not None or args.scale != 1):
+        raise ValueError("macOS captures the first frame at scale 1 without Web options")
+    if args.command not in ("replay", "test-ui"):
+        if args.out:
+            args.out = _destination(args.out, sdk)
+        return
+    script = args.script or project / "tests/ui.json"
+    args.scene = json.loads(script.read_text(encoding="utf-8"))
+    if args.out_dir:
+        args.out_dir = _destination(args.out_dir, sdk)
+    if args.command == "test-ui":
+        env = f"{sys.platform}-{args.browser or 'chromium'}-{args.size}@{args.scale:g}-{args.theme or 'light'}"
+        baseline = args.baseline_dir or project / "tests/baselines" / env
+        args.baseline_dir = _destination(baseline, sdk) if args.record else baseline.resolve()
+        if args.out_dir and (args.out_dir.is_relative_to(args.baseline_dir)
+                             or args.baseline_dir.is_relative_to(args.out_dir)):
+            raise ValueError("use separate output and baseline directories")
+
+
+def snapshot_mac(args, project: Path, binary: Path) -> int:
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run([binary, "--nb-snapshot", args.out, "--nb-size", args.size],
+                            cwd=project, stdout=sys.stderr, timeout=60, check=True)
+    if not args.out.is_file():
+        raise ValueError("macOS entry did not produce a snapshot")
+    print(json.dumps({"ok": True, "out": str(args.out), "target": "macos"}))
+    return result.returncode
+
+
+def run_web(args, site: Path) -> int:
+    runner = Path(__file__).with_name("ui_runner.mjs")
+    config = json.dumps({**vars(args), "site": site}, default=str)
+    return subprocess.run(["node", runner], input=config.encode(), timeout=120).returncode

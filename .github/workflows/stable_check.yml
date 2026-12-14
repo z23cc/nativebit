@@ -430,6 +430,15 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
           python3 scripts/build_web_workbench.py --cross-browser
 
+      - name: Verify UI replay, visual diffs and CLI output protection
+        run: |
+          node --test scripts/test_ui_actions.mjs scripts/test_ui_visual.mjs
+          python3 -B scripts/test_ui_cli.py -v
+          out="$(mktemp -d)"
+          python3 -B scripts/nativebit.py new "$out/Counter"
+          python3 -B scripts/nativebit.py snapshot "$out/Counter" --target macos --size 640x480 --out "$out/native.png"
+          test -s "$out/native.png"
+
       - name: Verify Explorer reads, sorting, drag, resize and clipboard
         env:
           NATIVEBIT_TEST_WEB: "1"
@@ -542,4 +551,5 @@ jobs:
         run: |
           CHROME_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
           echo "Using Chrome: ${CHROME_BIN}"
+          node scripts/test_ui_tree.mjs "${CHROME_BIN}"
           CHROME_PATH="${CHROME_BIN}" python3 scripts/build_web_workbench.py

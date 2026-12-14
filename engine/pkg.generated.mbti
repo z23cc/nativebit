@@ -1489,6 +1489,13 @@ pub(all) struct TextOverlayStyle {
 pub fn TextOverlayStyle::default() -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) struct TextSpan {
+  start : Int32
+  end : Int32
+  color : @nativebit.Color
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct TextStyle {
   font_size_pt : Float
   color : @nativebit.Color
@@ -1598,6 +1605,7 @@ pub(open) trait SurfacePort {
 pub(open) trait TextLayoutPort {
   fn font_epoch(Self) -> UInt32
   fn shape_paragraph(Self, String, Float, Float) -> ShapedParagraph
+  fn shape_code(Self, String, Float, Float, Array[TextSpan]) -> ShapedParagraph = _
   fn release_shape(Self, UInt32) -> Unit
   fn caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
   fn utf16_for_x(Self, UInt32, Int32, Float) -> Int32?

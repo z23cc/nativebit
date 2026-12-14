@@ -29,16 +29,31 @@ pub(all) struct ShapedParagraph {
 }
 
 ///|
-/// Narrow text layout port with two implementations:
-/// 1. Native host whole-paragraph shaper (macOS CoreText in logical `pt`, no `scale`)
-/// 2. Pure MoonBit `DeterministicMetricsShaper` for CI / headless / `wasm-gc`
+/// Foreground override in UTF-16 code units, with an exclusive end.
+/// Code paragraphs use sorted, disjoint spans. Gaps inherit the text color.
+#derive(Eq, Debug)
+pub(all) struct TextSpan {
+  start : Int32
+  end : Int32
+  color : @nb.Color
+}
+
+///|
+/// Whole-paragraph measurement, hit testing and resource lifetime.
 pub(open) trait TextLayoutPort {
   fn font_epoch(Self) -> UInt32
   fn shape_paragraph(Self, String, Float, Float) -> ShapedParagraph
+  fn shape_code(Self, String, Float, Float, Array[TextSpan]) -> ShapedParagraph = _
   fn release_shape(Self, UInt32) -> Unit
   fn caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
   fn utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
   fn glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32? = _
+}
+
+///|
+/// Ports without monospace and span support keep their normal layout.
+impl TextLayoutPort with fn shape_code(self, text, size, width, _) {
+  self.shape_paragraph(text, size, width)
 }
 
 ///|

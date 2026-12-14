@@ -128,7 +128,7 @@ function pathFor(x, y, w, h, radii) {
   return path;
 }
 
-function drawQuad(ctx, q) {
+function drawQuad(ctx, q, patch) {
   const { x, y, w, h, radii, fill, border, shadow, dx, dy, blur } = q;
   if (w <= 0 || h <= 0) return;
   const inset = Math.max(0, q.borderWidth);
@@ -138,7 +138,10 @@ function drawQuad(ctx, q) {
     if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(w) && Number.isInteger(h) &&
         !radii.some(radius => radius > 0)) {
       ctx.fillStyle = cssColor(fill);
-      ctx.fillRect(x, y, w, h);
+      if (patch) {
+        const l = Math.max(x, patch.x), t = Math.max(y, patch.y);
+        ctx.fillRect(l, t, Math.min(x + w, patch.x + patch.w) - l, Math.min(y + h, patch.y + patch.h) - t);
+      } else ctx.fillRect(x, y, w, h);
       return;
     }
   }
@@ -177,16 +180,136 @@ function drawQuad(ctx, q) {
   }
 }
 
-// Only an explicitly armed inspector retains the last accepted paint data.
+// Use the same pixel footprint for damage and atlas blits. Oversize runs
+// bypass the atlas and can have browser-dependent ink outside that box.
+function lineBox(line, scale) {
+  const left = Math.floor(line.left * scale) - 2;
+  const top = Math.floor(line.top * scale) - 2;
+  return { left, top, w: Math.ceil(line.right * scale) + 2 - left,
+    h: Math.ceil(line.bottom * scale) + 2 - top };
+}
+
+function shapeBounds({ words, floats }, shape, scale) {
+  const x = Math.round(floats[4]);
+  let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+  for (let i = words[2]; i < words[2] + words[3]; ++i) {
+    const line = shape.lines[i];
+    if (!(line.right > line.left && line.bottom > line.top)) continue;
+    const y = Math.round(floats[5] + line.baseline * scale);
+    const { left, top, w, h } = lineBox(line, scale);
+    if (w + 2 > pageSize || h + 2 > pageSize) return null;
+    l = Math.min(l, x + left);
+    t = Math.min(t, y + top);
+    r = Math.max(r, x + left + w);
+    b = Math.max(b, y + top + h);
+  }
+  return l === Infinity ? { x: 0, y: 0, w: 0, h: 0 } : { x: l, y: t, w: r - l, h: b - t };
+}
+
+// Flatten ranges so moving a quad between batches doesn't invalidate its
+// neighbours. Keep only scalar paint inputs, never live shaper resources.
+function paintList(frame, entries, shaper) {
+  if (frame.commands.length + frame.quads.length > 16384) return null;
+  const items = [], clips = [];
+  let clip = "", index = 0;
+  for (let i = 0; i < frame.commands.length; ++i) {
+    const command = frame.commands[i];
+    const { tag, words } = command;
+    const entry = entries[index]?.ordinal === i ? entries[index++] : null;
+    if (tag === pushClip) {
+      clips.push(clip);
+      clip += "/" + words.join(",") + ":" + (entry?.p.join(",") ?? "");
+    } else if (tag === popClip) {
+      clip = clips.pop();
+    } else if (tag === drawShape) {
+      const box = shapeBounds(command, shaper.get(words[1]), frame.scale);
+      if (!box) return null;
+      items.push({ box, clip, values: words.slice() });
+    } else {
+      if (entry?.kind === surfaceQuad) return null;
+      for (let j = words[1]; j < words[1] + words[2]; ++j) {
+        const q = frame.quads[j];
+        if (q.shadow >>> 24) return null;
+        const values = [tag, q.x, q.y, q.w, q.h, ...q.radii, q.fill, q.border, q.borderWidth];
+        if (entry) values.push(...entry.p);
+        items.push({ box: { x: q.x, y: q.y, w: q.w, h: q.h }, clip, values });
+      }
+    }
+  }
+  return items;
+}
+
+function samePaint(a, b) {
+  return a.clip === b.clip && a.values.length === b.values.length &&
+    a.values.every((value, i) => value === b.values[i]);
+}
+
+function planDamage(previous, next) {
+  const { width, height, items } = next;
+  const full = reason => ({ kind: "full", reason, rect: { x: 0, y: 0, w: width, h: height } });
+  if (!items) return full("unbounded");
+  if (!previous) return full("initial");
+  if (width !== previous.width || height !== previous.height || next.scale !== previous.scale ||
+      next.clear !== previous.clear || next.epoch !== previous.epoch) return full("viewport-or-resources");
+
+  let x = width, y = height, right = 0, bottom = 0;
+  function include({ box }) {
+    if (box.w <= 0 || box.h <= 0) return;
+    const l = Math.max(0, Math.floor(box.x) - 1), t = Math.max(0, Math.floor(box.y) - 1);
+    const r = Math.min(width, Math.ceil(box.x + box.w) + 1);
+    const b = Math.min(height, Math.ceil(box.y + box.h) + 1);
+    if (r <= l || b <= t) return;
+    x = Math.min(x, l);
+    y = Math.min(y, t);
+    right = Math.max(right, r);
+    bottom = Math.max(bottom, b);
+  }
+  const old = previous.items;
+  if (old.length === items.length) {
+    for (let i = 0; i < items.length; ++i) {
+      if (samePaint(old[i], items[i])) continue;
+      include(old[i]);
+      include(items[i]);
+    }
+  } else {
+    let start = 0, a = old.length, b = items.length;
+    while (start < a && start < b && samePaint(old[start], items[start])) ++start;
+    while (a > start && b > start && samePaint(old[a - 1], items[b - 1])) { --a; --b; }
+    for (let i = start; i < a; ++i) include(old[i]);
+    for (let i = start; i < b; ++i) include(items[i]);
+  }
+  const w = right - x, h = bottom - y;
+  if (w <= 0 || h <= 0) return { kind: "unchanged", reason: "no-damage", rect: null };
+  if (!(w * h <= width * height * 0.6)) return full("area");
+  return { kind: "partial", reason: "changed", rect: { x, y, w, h } };
+}
+
+function overlaps(box, rect) {
+  return box.x < rect.x + rect.w && box.y < rect.y + rect.h &&
+    box.x + box.w > rect.x && box.y + box.h > rect.y;
+}
+
+const canvasOwners = new WeakMap();
+function invalidateCanvas(event) {
+  canvasOwners.delete(event.target);
+}
+
+// Only an explicitly armed inspector retains the complete decoded frame.
 const inspections = new WeakMap();
 export function inspectFrames(canvas) {
-  const state = { count: 0, frame: null };
+  const state = { count: 0, frame: null, damage: {
+    full: 0, partial: 0, unchanged: 0, paintedPixels: 0, totalPixels: 0, last: null,
+  } };
   inspections.set(canvas, state);
   return state;
 }
 
 export function createRenderer(canvas, shaper) {
   const output = canvas.getContext("2d");
+  const owner = {};
+  let previousPaint = null;
+  canvas.addEventListener?.("contextlost", invalidateCanvas);
+  canvas.addEventListener?.("contextrestored", invalidateCanvas);
   const staging = makeCanvas(1, 1);
   const ctx = staging.getContext("2d");
   const maskAtlas = createAtlas(2);
@@ -292,10 +415,7 @@ export function createRenderer(canvas, shaper) {
       const line = shape.lines[i];
       if (!(line.right > line.left && line.bottom > line.top)) continue;
       const y = Math.round(floats[5] + line.baseline * scale);
-      const left = Math.floor(line.left * scale) - 2;
-      const top = Math.floor(line.top * scale) - 2;
-      const w = Math.ceil(line.right * scale) + 2 - left;
-      const h = Math.ceil(line.bottom * scale) + 2 - top;
+      const { left, top, w, h } = lineBox(line, scale);
       const run = JSON.stringify([shape.epoch, shape.family, size, line.direction, line.text]);
       const drawText = (target, px, py, color) => {
         configureText(target, size, shape.family, line.direction);
@@ -432,14 +552,21 @@ export function createRenderer(canvas, shaper) {
     return accepted;
   }
 
-  function render(frame, entries) {
+  function render(frame, entries, rect, partialItems) {
     const { width, height, scale, quads, commands } = frame;
     if (staging.width !== width) staging.width = width;
     if (staging.height !== height) staging.height = height;
-    if (typeof ctx.reset === "function") ctx.reset();
+    if (partialItems) {
+      ctx.save();
+      // Extra staging clips change antialiasing on curved paths in Chromium.
+      // Only the patch is read back. Rebuild it from clear in painter order.
+      ctx.clearRect(rect.x, rect.y, rect.w, rect.h);
+    } else if (typeof ctx.reset === "function") ctx.reset();
     else staging.width = width;
     ctx.fillStyle = cssColor(frame.clear);
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+    let item = 0;
+    const visible = () => !partialItems || overlaps(partialItems[item++].box, rect);
     let surfaceRect = null;
     let entryIndex = 0;
     for (let i = 0; i < commands.length; ++i) {
@@ -457,21 +584,24 @@ export function createRenderer(canvas, shaper) {
       } else if (tag === popClip) {
         ctx.restore();
       } else if (tag === drawShape) {
-        paintShape(command, scale);
+        if (visible()) paintShape(command, scale);
       } else if (tag === drawQuadRange) {
         const q = quads[words[1]];
         if (entry?.kind === iconQuad) {
           const [id, color, alpha] = entry.p;
-          paintIcon(id, color, alpha / 65535, q);
+          if (visible()) paintIcon(id, color, alpha / 65535, q);
         } else if (entry?.kind === surfaceQuad) {
           if (paintSurface(q, entry) && surfaceRect === null) {
             surfaceRect = Object.freeze({ x: q.x / scale, y: q.y / scale, w: q.w / scale, h: q.h / scale });
           }
         } else {
-          for (let j = words[1]; j < words[1] + words[2]; ++j) drawQuad(ctx, quads[j]);
+          for (let j = words[1]; j < words[1] + words[2]; ++j) {
+            if (visible()) drawQuad(ctx, quads[j], partialItems ? rect : null);
+          }
         }
       }
     }
+    if (partialItems) ctx.restore();
     return surfaceRect;
   }
 
@@ -494,24 +624,50 @@ export function createRenderer(canvas, shaper) {
     const status = preflight(frame, ext, shapeIds, iconIds);
     if (status !== accepted) return status;
 
-    let nextSurfaceRect;
+    const { width, height, scale, clear } = frame;
+    const entries = ext?.entries ?? [];
+    const items = paintList(frame, entries, shaper);
+    const next = { width, height, scale, clear, epoch: shaper.epoch, items };
+    const intact = canvasOwners.get(canvas) === owner && canvas.width === width && canvas.height === height;
+    const plan = planDamage(intact ? previousPaint : null, next);
+    let nextSurfaceRect = null;
+    // A failed draw must never become the basis of a subsequent partial frame.
+    previousPaint = null;
     try {
-      nextSurfaceRect = render(frame, ext?.entries ?? []);
+      if (ctx.isContextLost?.() || output.isContextLost?.()) return retry;
+      if (plan.rect) {
+        const partial = plan.kind === "partial";
+        const { x, y, w, h } = plan.rect;
+        nextSurfaceRect = render(frame, entries, plan.rect, partial ? items : null);
+        if (ctx.isContextLost?.() || output.isContextLost?.()) return retry;
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        output.save();
+        try {
+          // "copy" also clears transparent pixels. Limit its effect to the patch.
+          if (partial) output.clip(pathFor(x, y, w, h, []));
+          output.globalCompositeOperation = "copy";
+          output.drawImage(staging, x, y, w, h, x, y, w, h);
+        } finally {
+          output.restore();
+        }
+        if (output.isContextLost?.()) return retry;
+      }
     } catch (error) {
       if (!(error instanceof DOMException)) throw error;
       return retry;
     }
-    if (ctx.isContextLost?.() || output.isContextLost?.()) return retry;
-    if (canvas.width !== frame.width) canvas.width = frame.width;
-    if (canvas.height !== frame.height) canvas.height = frame.height;
-    output.save();
-    output.globalCompositeOperation = "copy";
-    output.drawImage(staging, 0, 0);
-    output.restore();
+    canvasOwners.set(canvas, owner);
+    if (items) previousPaint = next;
     const inspector = inspections.get(canvas);
     if (inspector) {
       inspector.count++;
       inspector.frame = frame;
+      const { damage } = inspector;
+      damage[plan.kind]++;
+      damage.totalPixels += width * height;
+      if (plan.rect) damage.paintedPixels += plan.rect.w * plan.rect.h;
+      damage.last = plan;
     }
     acceptedSurfaceRect = nextSurfaceRect;
     shaper.accept(shapeIds);

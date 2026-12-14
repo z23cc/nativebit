@@ -216,6 +216,7 @@ async function main(config) {
           }),
         };
         if (config.actions) data.actions = await readActions(page) ?? [];
+        if (config.damage) data.damage = await page.evaluate(() => globalThis.__nbInspection.damage ?? null);
         if (config.layout) data.layout = await page.evaluate(() => globalThis.__nbInspection.actions.layout());
         if (config.updates) data.updates = await page.evaluate(() => globalThis.__nbInspection.actions.updates()) ?? [];
       }

@@ -122,13 +122,13 @@ function withTextCanvas(test) {
       fillText(text, x) {
         paints.push({ text, x, font: this.font, direction: this.direction, style: this.fillStyle });
       },
-      drawImage(source, ...args) {
-        if (args.length === 2) this.lastSource = source;
-        if (args.length === 8) this.blitAlphas.push(this.globalAlpha);
+      drawImage(...args) {
+        if (args.length === 9) this.blitAlphas.push(this.globalAlpha);
       },
-      reset() { this.blitAlphas = []; this.globalAlpha = 1; },
+      reset() { this.globalAlpha = 1; },
       blitAlphas: [],
       clearRect() {},
+      clip() {},
       fillRect() {},
       save() {},
       restore() {},
@@ -136,11 +136,15 @@ function withTextCanvas(test) {
 
     getContext() { return this.context; }
   }
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "OffscreenCanvas");
-  globalThis.OffscreenCanvas = TextCanvas;
+  const canvasGlobals = { OffscreenCanvas: TextCanvas, Path2D: class { rect() {} } };
+  const previous = Object.keys(canvasGlobals).map(name =>
+    [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  Object.assign(globalThis, canvasGlobals);
   try {
     const shaper = createShaper();
     const canvas = new TextCanvas(1, 1);
+    let staging;
+    canvas.context.drawImage = source => { staging = source; };
     const renderer = createRenderer(canvas, shaper);
     let frameId = 0;
     function submit(shape, lines, tint, opacity = 65535, scale = 1) {
@@ -157,13 +161,16 @@ function withTextCanvas(test) {
       if (shape) [3, shape, 0, lines, 0, 0, tint, opacity].forEach((word, i) =>
         u32(64 + i * 4, word));
       paints.length = 0;
+      if (staging) staging.context.blitAlphas.length = 0;
       const status = renderer.imports.submit_frame_ext(packBytesU16(bytes), bytes.length, "", 0);
-      return { status, paints: paints.slice(), alphas: canvas.context.lastSource?.context.blitAlphas };
+      return { status, paints: paints.slice(), alphas: staging?.context.blitAlphas.slice() };
     }
     test(shaper, submit, () => measuredUnits);
   } finally {
-    if (previous) Object.defineProperty(globalThis, "OffscreenCanvas", previous);
-    else delete globalThis.OffscreenCanvas;
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
   }
 }
 

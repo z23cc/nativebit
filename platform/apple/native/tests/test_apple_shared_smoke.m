@@ -124,6 +124,103 @@ static BOOL wait_in_flight_zero(int64_t appH) {
   return NO;
 }
 
+static void test_code_monospace_without_spans(int64_t appH) {
+  const uint16_t narrow[] = {'i', 'i', 'i', 'i'};
+  const uint16_t wide[] = {'M', 'M', 'M', 'M'};
+  uint32_t meta[4] = {0};
+  float narrow_size[2] = {0.0f};
+  float wide_size[2] = {0.0f};
+  uint32_t narrow_id =
+      nb_host_shape_code(appH, narrow, 4, 20.0f, -1.0f, NULL, 0, meta, narrow_size);
+  uint32_t wide_id = nb_host_shape_code(appH, wide, 4, 20.0f, -1.0f, NULL, 0, meta, wide_size);
+  CHECK(narrow_id != 0U && wide_id != 0U);
+  CHECK(narrow_size[0] > 0.0f && narrow_size[0] == wide_size[0]);
+  nb_host_release_shape(appH, narrow_id);
+  nb_host_release_shape(appH, wide_id);
+
+  narrow_id = nb_host_shape_paragraph(appH, narrow, 4, 20.0f, -1.0f, meta, narrow_size);
+  wide_id = nb_host_shape_paragraph(appH, wide, 4, 20.0f, -1.0f, meta, wide_size);
+  CHECK(narrow_id != 0U && wide_id != 0U);
+  CHECK(narrow_size[0] > 0.0f && narrow_size[0] < wide_size[0]);
+  nb_host_release_shape(appH, narrow_id);
+  nb_host_release_shape(appH, wide_id);
+}
+
+static void test_code_wrap_and_caret_with_out_of_range_spans(int64_t appH) {
+  const uint16_t text[] = {'M', 'M', ' ', 'M', 'M'};
+  const uint32_t spans[] = {
+      (uint32_t)-3, 2U, 0xFF0000FFU,
+      3U, 99U, 0xFF0000FFU,
+      4U, 3U, 0xFF0000FFU,
+      99U, 100U, 0xFF0000FFU,
+      2U, 2U, 0xFF0000FFU,
+  };
+  uint32_t meta[4] = {0};
+  float size2[2] = {0.0f};
+  uint32_t sid = nb_host_shape_code(appH, text, 5, 20.0f, 30.0f, spans, 5, meta, size2);
+  CHECK(sid != 0U && meta[0] == sid);
+  CHECK(meta[2] >= 2U);
+  float caret = -1.0f;
+  CHECK(nb_host_shape_caret_x(appH, sid, 0, 1, &caret) == 1 && caret > 0.0f);
+  nb_host_release_shape(appH, sid);
+}
+
+static void test_code_span_color_and_gap(int64_t appH, int64_t target, uint8_t *rgba, int32_t cap) {
+  const uint16_t text[] = {'H', 'H', 'H', 'H'};
+  const uint32_t spans[] = {0U, 2U, 0xFF0000FFU};
+  uint32_t meta[4] = {0};
+  float size2[2] = {0.0f};
+  uint32_t sid = nb_host_shape_code(appH, text, 4, 20.0f, -1.0f, spans, 1, meta, size2);
+  CHECK(sid != 0U && meta[2] == 1U);
+
+  NbTestFrame frame = {0};
+  frame_add_shape(&frame, sid, meta[2], 2.0f, 2.0f, 0xFF000000U);
+  CHECK(submit(target, frame_encode(&frame, 100U, 0xFFFFFFFFU), nil) == NB_SUBMIT_ACCEPTED);
+  CHECK(nb_host_offscreen_read_rgba(target, rgba, cap) == cap);
+
+  float split_x = 2.0f + size2[0] * 0.5f;
+  BOOL red_ink = NO;
+  BOOL black_ink = NO;
+  for (uint32_t y = 0; y < VIEW_H; y++) {
+    for (uint32_t x = 0; x < VIEW_W; x++) {
+      const uint8_t *p = px_at(rgba, x, y);
+      if (x < split_x && p[0] > 200U && p[1] < 100U && p[2] < 100U) {
+        red_ink = YES;
+      }
+      if (x >= split_x && p[0] < 100U && p[1] < 100U && p[2] < 100U) {
+        black_ink = YES;
+      }
+    }
+  }
+  CHECK(red_ink);
+  CHECK(black_ink);
+  nb_host_release_shape(appH, sid);
+}
+
+static void test_code_emoji_color(int64_t appH, int64_t target, uint8_t *rgba, int32_t cap) {
+  const uint16_t text[] = {'x', 0xD83DU, 0xDE00U};
+  uint32_t meta[4] = {0};
+  float size2[2] = {0.0f};
+  uint32_t sid = nb_host_shape_code(appH, text, 3, 24.0f, -1.0f, NULL, 0, meta, size2);
+  CHECK(sid != 0U && meta[2] == 1U);
+
+  NbTestFrame frame = {0};
+  frame_add_shape(&frame, sid, meta[2], 2.0f, 2.0f, 0xFF000000U);
+  CHECK(submit(target, frame_encode(&frame, 101U, 0xFFFFFFFFU), nil) == NB_SUBMIT_ACCEPTED);
+  CHECK(nb_host_offscreen_read_rgba(target, rgba, cap) == cap);
+
+  BOOL emoji_ink = NO;
+  for (uint32_t i = 0; i < VIEW_W * VIEW_H; i++) {
+    const uint8_t *p = rgba + i * 4U;
+    if (abs((int)p[0] - (int)p[2]) > 32) {
+      emoji_ink = YES;
+      break;
+    }
+  }
+  CHECK(emoji_ink);
+  nb_host_release_shape(appH, sid);
+}
+
 int main(void) {
   @autoreleasepool {
     CHECK(nb_host_arc() == 1);
@@ -324,6 +421,11 @@ int main(void) {
     }
     os_unfair_lock_unlock(&domain->_lock);
     CHECK(ring_free);
+
+    test_code_monospace_without_spans(appH);
+    test_code_wrap_and_caret_with_out_of_range_spans(appH);
+    test_code_span_color_and_gap(appH, target, rgba, rgba_cap);
+    test_code_emoji_color(appH, target, rgba, rgba_cap);
 
     nb_host_surface_destroy(appH, sref[0], sref[1]);
     nb_host_offscreen_destroy(target);

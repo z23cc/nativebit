@@ -117,6 +117,21 @@ test "M1.1 Metal 64B Quad cutout shadow: transparent/semi-transparent zero bleed
 }
 
 ///|
+test "macOS TextLayoutPort shapes monospace code with empty spans" {
+  let app = @macos_host.AppContext::new()
+  defer app.destroy()
+  let shaper = @macos_host.MacosTextShaper::new(app)
+  let narrow = @engine.TextLayoutPort::shape_code(shaper, "iiii", 20.0, -1.0, [])
+  let wide = @engine.TextLayoutPort::shape_code(shaper, "MMMM", 20.0, -1.0, [])
+  assert_true(narrow.shape_id != 0U)
+  assert_true(wide.shape_id != 0U)
+  assert_true(narrow.width_pt > 0.0)
+  assert_eq(narrow.width_pt, wide.width_pt)
+  @engine.TextLayoutPort::release_shape(shaper, narrow.shape_id)
+  @engine.TextLayoutPort::release_shape(shaper, wide.shape_id)
+}
+
+///|
 test "M1.1 CoreText TextLayoutPort + Dual Atlas (R8 mono & BGRA8 Color Emoji) + NeedReshape" {
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)

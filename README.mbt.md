@@ -6,7 +6,7 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 8.2** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
+**Phase 8.3** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
 
 ## What to try
 
@@ -33,7 +33,14 @@ Desktop counters measure the area drawn, excluding copies to the display buffer.
 
 ## Desktop examples
 
-Run these examples from a checkout on macOS after `bash scripts/build_macos_host.sh`.
+Try [NativeBit Studio](docs/studio.md) on macOS. Select a file, switch between in-memory drafts, run a local shell command and drag panels between groups. The editor discards changes on exit. The shell runs with your permissions.
+
+```sh
+bash scripts/build_macos_host.sh
+NATIVEBIT_STUDIO_ROOT="$PWD/examples/studio" moon run --target native examples/studio
+```
+
+Each example below uses the same macOS host archive.
 
 - [Dock and SplitView](docs/dock.md) · [Source](examples/dock_demo/)
 - [Workspace snapshots](docs/workspace.md) · [Source](examples/workspace_demo/)
@@ -41,6 +48,7 @@ Run these examples from a checkout on macOS after `bash scripts/build_macos_host
 - [Bounded streams](docs/streams.md) · [Source](examples/streams_demo/)
 - [Code editor](docs/editor.md) · [Source](examples/editor_demo/)
 - [Terminal and PTY](docs/terminal.md) · [Source](examples/terminal_demo/)
+- [NativeBit Studio](docs/studio.md) · [Source](examples/studio/)
 
 ## Quick Start
 
@@ -326,12 +334,12 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 DCode CI runs the portable suite on Linux for branch pushes and pull requests, then checks the wire ABI and Web preview budgets. See `.woodpecker.yaml` in the source checkout. GitHub Actions also runs the platform matrix on `main` and pull requests, including macOS and Windows host tests.
 
-In the local 7.12 run the portable suite passed 525 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 508. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+In the local 8.3 run the portable suite passed 583 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 566. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
-moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element headless base http examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
-moon test --target all --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
-moon test --target all --release --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
+moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element headless base http dock workspace filetree streams editor terminal examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
+moon test --target all --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/dock -p z23cc/nativebit/workspace -p z23cc/nativebit/filetree -p z23cc/nativebit/streams -p z23cc/nativebit/editor -p z23cc/nativebit/terminal -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
+moon test --target all --release --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/dock -p z23cc/nativebit/workspace -p z23cc/nativebit/filetree -p z23cc/nativebit/streams -p z23cc/nativebit/editor -p z23cc/nativebit/terminal -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
 python3 scripts/check_core_semantic_purity.py
 python3 scripts/check_wire_abi_parity.py
 python3 scripts/test_nativebit.py -v
@@ -450,6 +458,7 @@ For hardware validation, follow the [10-cycle Adreno and Mali procedure](docs/pr
 
 Start with the [documentation index](docs/README.md) for task-based navigation, [Windows acceptance](docs/windows-acceptance.md) for hardware checks or [browser tests](bench/web/README.md) for replay instructions.
 
+- [Phase 8 · Editor, terminal and desktop integration](docs/phase8.md) · [Studio walkthrough](docs/studio.md)
 - [Phase 7 · Tasks, HTTP, themes, code text, SDK snapshots and UI testing](docs/phase7.md) · [Build and test results](docs/phase7.md#74-本地验证记录)
 - [Explorer and controls](docs/phase6.md) · [Restart on save](docs/dev-restart.md) · [Application packaging](docs/package-app.md) · [Device evidence](docs/device-evidence.md)
 - [Phase 5 · Standalone SDK, components, application and platform gates](docs/phase5-spec.md)

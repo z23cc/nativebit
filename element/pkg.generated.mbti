@@ -686,6 +686,11 @@ pub(all) struct MenuSnapshot {
 }
 pub fn MenuSnapshot::empty() -> Self
 
+pub struct ModuleRef {
+  id : UInt64
+  // private fields
+}
+
 pub struct ModuleSet[S] {
   // private fields
 }
@@ -698,9 +703,21 @@ pub fn[S] ModuleSet::ids(Self[S]) -> Array[UInt64]
 pub fn[S] ModuleSet::length(Self[S]) -> Int32
 pub fn[S] ModuleSet::new(S) -> Self[S]
 pub fn[S] ModuleSet::open(Self[S], S) -> Self[S]
+pub fn[S] ModuleSet::owner(Self[S], String, UInt64) -> ModuleRef?
+pub fn[S, M] ModuleSet::publish(Self[S], String, M, (S, M) -> S) -> Self[S]
+pub fn[S] ModuleSet::ref_for(Self[S], UInt64) -> ModuleRef?
 pub fn[S] ModuleSet::replace(Self[S], UInt64, S) -> Self[S]
+pub fn[S] ModuleSet::resolve(Self[S], ModuleRef) -> S?
+pub fn[S] ModuleSet::subscribed(S, (S) -> Array[ModuleSubscription]) -> Self[S]
+pub fn[S] ModuleSet::subscribers(Self[S], String) -> Array[UInt64]
 pub fn[S, M] ModuleSet::update(Self[S], UInt64, M, (S, M) -> S) -> Self[S]
 pub fn[S, M, Out] ModuleSet::view(Self[S], (S) -> Element[M], (UInt64, M) -> Out) -> Element[Out]
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum ModuleSubscription {
+  Topic(String)
+  Ticket(String, UInt64)
+}
 
 pub struct NoopClipboard {
 }

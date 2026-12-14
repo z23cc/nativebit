@@ -14,6 +14,23 @@ test "UTF-16 bulk packing preserves odd bytes and isolated surrogates" {
 }
 
 ///|
+test "code text spans pack UTF-16 offsets and RGBA in low-word order" {
+  assert_eq(pack_text_spans([]).length(), 0)
+  let packed = pack_text_spans([
+    {
+      start: 0x0001D800,
+      end: 0x0002ABCD,
+      color: @nb.Color::rgba(17, 34, 51, 128),
+    },
+  ])
+  assert_eq(packed.length(), 6)
+  let expected = [0xD800, 0x0001, 0xABCD, 0x0002, 0x2211, 0x8033]
+  for i, unit in expected {
+    assert_eq(packed.code_unit_at(i).to_int(), unit)
+  }
+}
+
+///|
 test "decode two 44-byte metrics lines" {
   let words : FixedArray[UInt32] = [
     0x41800000U, 0x41C00000U, 2U, 0U, 3U, 0x41800000U, 0x41000000U, 0x40000000U,

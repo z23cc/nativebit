@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { createMirror } from "./nb_aria_mirror.mjs";
+import { createRenderer } from "./nb_canvas_renderer.mjs";
 import { createInput } from "./nb_input_ime.mjs";
+import { createShaper } from "./nb_text_shaper.mjs";
 import { startApp } from "./nb_web_host.mjs";
 import { decodeAx, decodeExt, decodeFrame, keyCode, modifiers, packBytesU16, unpackU16Bytes } from "./nb_wire.mjs";
 
@@ -85,6 +87,183 @@ function testFrame() {
   assert.throws(() => decodeFrame(bytes.subarray(0, -1)), RangeError);
   u16(4, 2);
   assert.throws(() => decodeFrame(bytes), { name: "RangeError", submitResult: 4 });
+}
+
+function packedCodeSpan(start, end, tint) {
+  return String.fromCharCode(start & 0xffff, start >>> 16, end & 0xffff, end >>> 16,
+    tint & 0xffff, tint >>> 16);
+}
+
+function withTextCanvas(test) {
+  const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const paints = [];
+  class TextCanvas {
+    constructor(width, height) {
+      Object.assign(this, { width, height });
+    }
+
+    context = {
+      globalAlpha: 1,
+      measureText(text) {
+        const advance = Number.parseFloat(this.font) * (this.font.endsWith(" monospace") ? 1 : 0.8);
+        const width = [...graphemes.segment(text)].length * advance;
+        return {
+          width, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
+          actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
+          actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
+        };
+      },
+      createLinearGradient(x0, y0, x1, y1) {
+        const stops = [];
+        return { x0, y0, x1, y1, stops, addColorStop: (offset, color) => stops.push({ offset, color }) };
+      },
+      fillText(text, x) {
+        paints.push({ text, x, font: this.font, direction: this.direction, style: this.fillStyle });
+      },
+      drawImage(source, ...args) {
+        if (args.length === 2) this.lastSource = source;
+        if (args.length === 8) this.blitAlphas.push(this.globalAlpha);
+      },
+      reset() { this.blitAlphas = []; this.globalAlpha = 1; },
+      blitAlphas: [],
+      clearRect() {},
+      fillRect() {},
+      save() {},
+      restore() {},
+    };
+
+    getContext() { return this.context; }
+  }
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "OffscreenCanvas");
+  globalThis.OffscreenCanvas = TextCanvas;
+  try {
+    const shaper = createShaper();
+    const canvas = new TextCanvas(1, 1);
+    const renderer = createRenderer(canvas, shaper);
+    let frameId = 0;
+    function submit(shape, lines, tint, opacity = 65535, scale = 1) {
+      const { bytes, u16, u32, f32 } = packet(shape ? 96 : 64, "NBFP");
+      u16(6, 1);
+      u32(8, ++frameId);
+      u32(16, 160);
+      u32(20, 100);
+      f32(24, scale);
+      u32(28, Number(Boolean(shape)));
+      u32(36, 64);
+      u32(40, bytes.length);
+      u32(44, bytes.length);
+      if (shape) [3, shape, 0, lines, 0, 0, tint, opacity].forEach((word, i) =>
+        u32(64 + i * 4, word));
+      paints.length = 0;
+      const status = renderer.imports.submit_frame_ext(packBytesU16(bytes), bytes.length, "", 0);
+      return { status, paints: paints.slice(), alphas: canvas.context.lastSource?.context.blitAlphas };
+    }
+    test(shaper, submit);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "OffscreenCanvas", previous);
+    else delete globalThis.OffscreenCanvas;
+  }
+}
+
+function testCodeShapeMetrics() {
+  withTextCanvas((shaper, submit) => {
+    const { shape_code, shape_paragraph, shape_read_metrics_u16, shape_caret_x,
+      shape_utf16_for_x, shape_glyph_utf16_for_x, release_shape } = shaper.imports;
+    shaper.setFontFamily(1, "Custom UI Font");
+    const text = "ab👩‍💻cd";
+    const unstyled = shape_code(text, 10, 30, 1, "");
+    const styled = shape_code(text, 10, 30, 1, packedCodeSpan(1, 8, 0x80332211));
+    const paragraph = shape_paragraph(text, 10, 30, 1);
+    const metrics = shape_read_metrics_u16(unstyled);
+    assert.ok(metrics.length > 0);
+    assert.equal(shape_read_metrics_u16(styled), metrics);
+    const bytes = unpackU16Bytes(metrics, metrics.length * 2);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    assert.deepEqual([view.getFloat32(0, true), view.getFloat32(4, true),
+      view.getInt32(8, true)], [30, 20, 2]);
+    assert.deepEqual([12, 56].map(offset =>
+      [view.getInt32(offset, true), view.getInt32(offset + 4, true)]), [[0, 7], [7, 2]]);
+    for (const id of [unstyled, styled]) {
+      assert.equal(shape_caret_x(id, 0, 4), 20);
+      assert.equal(shape_caret_x(id, 0, 7), 30);
+      assert.equal(shape_utf16_for_x(id, 0, 28), 7);
+      assert.equal(shape_glyph_utf16_for_x(id, 0, 25), 2);
+      assert.equal(shape_utf16_for_x(id, 1, 10), 8);
+    }
+    assert.equal(shape_caret_x(paragraph, 0, 7), 24);
+    const drawn = submit(unstyled, 2, 0xff665544);
+    assert.equal(drawn.status, 0);
+    assert.deepEqual(drawn.paints.map(({ font }) => font), ["10px monospace", "10px monospace"]);
+    release_shape(unstyled, 1);
+    assert.equal(shape_read_metrics_u16(unstyled), metrics);
+    assert.equal(submit(0).status, 0);
+    assert.equal(shape_read_metrics_u16(unstyled), "");
+    assert.equal(submit(unstyled, 2, 0xff665544).status, 3);
+  });
+}
+
+function assertCodeColorEdge(paint, advance, before, after) {
+  assert.ok(paint?.style?.stops, "expected a text gradient");
+  const { x0, y0, x1, y1, stops } = paint.style;
+  assert.equal(y0, y1);
+  assert.ok(x1 > x0);
+  const offset = (paint.x + advance - x0) / (x1 - x0);
+  const edge = stops.filter(stop => Math.abs(stop.offset - offset) < 1e-6);
+  assert.deepEqual(edge.map(stop => stop.color), [before, after]);
+}
+
+function testCodeShapeColors() {
+  withTextCanvas((shaper, submit) => {
+    const { shape_code } = shaper.imports;
+    const tint = 0xc0665544;
+    const span = 0x80332211;
+    const defaultColor = `rgba(68, 85, 102, ${192 / 255})`;
+    const spanColor = `rgba(17, 34, 51, ${128 / 255})`;
+    const shape = color => shape_code("ab👩‍💻cd", 10, 30, 1, packedCodeSpan(1, 8, color));
+    const opacity = 32768;
+    const first = submit(shape(span), 2, tint, opacity);
+    assert.equal(first.status, 0);
+    assert.deepEqual(first.paints.map(({ text }) => text), ["ab👩‍💻", "cd"]);
+    assertCodeColorEdge(first.paints[0], 10, defaultColor, spanColor);
+    assertCodeColorEdge(first.paints[1], 10, spanColor, defaultColor);
+    assert.deepEqual(first.alphas, [opacity / 65535, opacity / 65535]);
+
+    const cached = submit(shape(span), 2, tint);
+    assert.equal(cached.status, 0);
+    assert.deepEqual(cached.paints, []);
+    assert.deepEqual(cached.alphas, [1, 1]);
+    const retinted = submit(shape(span), 2, 0xff665544);
+    assert.equal(retinted.status, 0);
+    assert.equal(retinted.paints.length, 2);
+    assertCodeColorEdge(retinted.paints[0], 10, "rgba(68, 85, 102, 1)", spanColor);
+    const recolored = submit(shape(0xff332211), 2, tint);
+    assert.equal(recolored.status, 0);
+    assert.equal(recolored.paints.length, 2);
+    assertCodeColorEdge(recolored.paints[1], 10, "rgba(17, 34, 51, 1)", defaultColor);
+    const moved = shape_code("ab👩‍💻cd", 10, 30, 1, packedCodeSpan(2, 8, span));
+    const movedSpan = submit(moved, 2, tint);
+    assert.equal(movedSpan.status, 0);
+    assertCodeColorEdge(movedSpan.paints[0], 20, defaultColor, spanColor);
+    const scaled = submit(shape(span), 2, tint, 65535, 2);
+    assert.equal(scaled.status, 0);
+    assert.deepEqual(scaled.paints.map(({ font }) => font), ["20px monospace", "20px monospace"]);
+    assertCodeColorEdge(scaled.paints[0], 20, defaultColor, spanColor);
+
+    const cluster = "a👩‍💻b";
+    const clusterShape = shape_code(cluster, 10, 0, 1,
+      packedCodeSpan(0, 3, span) + packedCodeSpan(3, 7, tint));
+    const clusterPaint = submit(clusterShape, 1, tint);
+    assert.equal(clusterPaint.status, 0);
+    assert.deepEqual(clusterPaint.paints.map(({ text }) => text), [cluster]);
+    assertCodeColorEdge(clusterPaint.paints[0], 20, spanColor, defaultColor);
+
+    const mixedText = "אב cd🙂";
+    const mixed = shape_code(mixedText, 10, 0, 1, packedCodeSpan(0, 2, span));
+    const fallback = submit(mixed, 1, tint, opacity);
+    assert.equal(fallback.status, 0);
+    assert.deepEqual(fallback.paints.map(({ text, direction, style }) => [text, direction, style]),
+      [[mixedText, "rtl", defaultColor]]);
+  });
 }
 
 function testExtensions() {
@@ -1565,6 +1744,8 @@ async function testWebHostDebugGlobalCollisionCleanup() {
 
 testPacking();
 testFrame();
+testCodeShapeMetrics();
+testCodeShapeColors();
 testExtensions();
 testAccessibility();
 testAccessibilityVersions();

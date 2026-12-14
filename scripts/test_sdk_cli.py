@@ -3,14 +3,13 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from zipfile import ZipFile
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = Path("scripts/nativebit.py")
@@ -26,6 +25,7 @@ def python(script, *args, cwd, moon=True):
         [sys.executable, "-B", str(script), *map(str, args)],
         cwd=cwd,
         env=env,
+        check=False,
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -103,7 +103,7 @@ class SdkCliTests(unittest.TestCase):
         manifest = update_sdk_file(self.sdk, "notes 示例.txt", b"SDK snapshot\n")
         before_project = snapshot(self.project)
         before_sdk = snapshot(self.sdk)
-        self.invoke("doctor", "--target", "web", "--sdk", self.sdk.name, sdk=ROOT)
+        self.invoke("doctor", "--target", "web", "--sdk", self.sdk.name, sdk=ROOT, moon=True)
         self.assertEqual(snapshot(self.project), before_project)
 
         self.invoke("pin", "--sdk", self.sdk.name, sdk=ROOT)
@@ -120,13 +120,14 @@ class SdkCliTests(unittest.TestCase):
         after_pin = snapshot(self.project)
         self.assertEqual(set(after_pin) - set(before_project), {Path(LOCK)})
         self.assertEqual({path: after_pin[path] for path in before_project}, before_project)
-        self.invoke("doctor", "--locked", "--sdk", self.sdk.name, sdk=ROOT)
+        self.invoke("doctor", "--locked", "--sdk", self.sdk.name, sdk=ROOT, moon=True)
         self.assertEqual(snapshot(self.project), after_pin)
         self.assertEqual(snapshot(self.sdk), before_sdk)
 
     def test_doctor_checks_project_prerequisites_for_requested_target(self):
         (self.project / "windows/moon.pkg").unlink()
-        self.invoke("doctor")
+        self.invoke("doctor", moon=True)
+        self.invoke("doctor", error="missing tool: moon")
         self.invoke("doctor", "--target", "windows", error="windows/moon.pkg")
         (self.project / "nativebit.json").write_text('{"format": 2}', encoding="utf-8")
         self.invoke("doctor", error="nativebit.json")
@@ -157,6 +158,21 @@ class SdkCliTests(unittest.TestCase):
         pinned = snapshot(self.project)
         self.invoke("check", "--locked", sdk=ROOT, error="checkout")
         self.assertEqual(snapshot(self.project), pinned)
+
+    def test_invalid_lock_is_preserved_and_valid_lock_can_be_updated(self):
+        self.lock.write_bytes(b'{"format": 2}')
+        before = snapshot(self.project)
+        self.invoke("pin", error=LOCK)
+        self.invoke("check", "--locked", error=LOCK)
+        self.assertEqual(snapshot(self.project), before)
+
+        self.lock.unlink()
+        self.invoke("pin")
+        first = self.lock.read_bytes()
+        update_sdk_file(self.sdk, "notes.txt", b"new snapshot")
+        self.invoke("pin")
+        self.assertNotEqual(self.lock.read_bytes(), first)
+        self.invoke("doctor", "--locked", moon=True)
 
     def test_locked_check_rejects_modified_missing_and_extra_sdk_files(self):
         self.invoke("pin")

@@ -389,7 +389,9 @@ jobs:
           git diff --exit-code -- '*.mbti'
 
       - name: Verify the source SDK and rebuild from a read-only copy
-        run: python3 -B scripts/test_package_sdk.py -v
+        run: |
+          python3 -B scripts/test_package_sdk.py -v
+          python3 -B scripts/test_sdk_cli.py -v
 
       - name: Test preview tooling and device evidence validation
         run: |

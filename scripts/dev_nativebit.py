@@ -151,11 +151,13 @@ if sys.platform == "win32":
 
 
 class Run:
-    def __init__(self, project: Path, target: str | None) -> None:
+    def __init__(self, project: Path, target: str | None, locked: bool = False) -> None:
         script = Path(__file__).resolve()
         command = [str(script.with_name("nativebit.py")), "run", str(project)]
         if target:
             command += ["--target", target]
+        if locked:
+            command.append("--locked")
         python = [sys.executable, "-B"]
         if sys.platform != "win32":
             self.child = subprocess.Popen(
@@ -209,7 +211,8 @@ class Run:
 
 
 def watch(
-    project: Path, target: str | None, interval: float, debounce: float, stopping: Callable[[], bool]
+    project: Path, target: str | None, interval: float, debounce: float, stopping: Callable[[], bool],
+    locked: bool = False,
 ) -> None:
     def wait_for_poll() -> None:
         deadline = time.monotonic() + interval
@@ -252,7 +255,7 @@ def watch(
                 attempted = current
                 report(f"starting run for {project}")
                 try:
-                    run = Run(project, target)
+                    run = Run(project, target, locked)
                 except OSError as exc:
                     report(f"could not start run: {exc}; waiting for changes")
             wait_for_poll()
@@ -268,16 +271,22 @@ def seconds(value: str) -> float:
     return number
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("project", type=Path)
     parser.add_argument("--target", choices=["web"], help="serve a Web build")
     parser.add_argument("--poll-interval", type=seconds, default=0.25, metavar="SECONDS")
     parser.add_argument("--debounce", type=seconds, default=0.4, metavar="SECONDS")
-    args = parser.parse_args()
+    parser.add_argument("--locked", action="store_true", help="require nativebit.lock on every run")
+
+
+def develop(args: argparse.Namespace) -> None:
     project = args.project.resolve()
     if not project.is_dir():
-        parser.error(f"project directory does not exist: {project}")
+        raise ValueError(f"project directory does not exist: {project}")
+
+    if args.locked:
+        import nativebit
+        nativebit.preflight(project, "dev", args.target or nativebit.desktop_target(), locked=True)
 
     stop_requested = False
 
@@ -292,7 +301,16 @@ def main() -> None:
     signal.signal(signal.SIGTERM, request_stop)
     if sys.platform == "win32":
         signal.signal(signal.SIGBREAK, request_stop)
-    watch(project, args.target, args.poll_interval, args.debounce, stopping)
+    watch(project, args.target, args.poll_interval, args.debounce, stopping, args.locked)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_arguments(parser)
+    try:
+        develop(parser.parse_args())
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

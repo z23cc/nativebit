@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create and build a standalone NativeBit app using this SDK checkout."""
+"""Create, diagnose, develop and package standalone NativeBit apps."""
 
 from __future__ import annotations
 
@@ -17,6 +17,11 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
+import sdk_snapshot
 
 SDK = Path(__file__).resolve().parents[1]
 # The counter template holds the platform entry points shared by every template.
@@ -275,10 +280,6 @@ def build_app(
     work: Path, project: Path, module: str, target: str, *, release: bool = False
 ) -> Path:
     entry = project / target
-    if not (entry / "moon.pkg").is_file():
-        raise ValueError(
-            f"missing {target}/moon.pkg. Use new in a fresh directory and copy your app/ sources into it."
-        )
     env = os.environ.copy()
     backend = "native"
     flags = ["--release", "--strip"] if release or target == "web" else []
@@ -331,7 +332,7 @@ def build_app(
     return artifact(build.stdout, f"{module}/{target}", backend, work)
 
 
-def stage_web(site: Path, project: Path, wasm: Path) -> None:
+def web_assets(project: Path, sdk: Path) -> list[Path]:
     web = project / "web"
     entry = (web / "app.mjs").read_text(encoding="utf-8")
     assets = ["index.html", "app.mjs"]
@@ -350,13 +351,21 @@ def stage_web(site: Path, project: Path, wasm: Path) -> None:
             entry + "\n" + files.read_text(encoding="utf-8"),
         ):
             raise ValueError("missing web/files-worker.mjs required by the Explorer entry point")
-    (site / "js").mkdir(parents=True)
+    sources = [web / name for name in assets]
     if "./js/http_client.mjs" in entry:
-        shutil.copyfile(SDK / "platform/web/http_client.mjs", site / "js/http_client.mjs")
-    for name in assets:
-        shutil.copyfile(web / name, site / name)
-    for source in (SDK / "platform/web/js").glob("nb_*.mjs"):
-        shutil.copyfile(source, site / "js" / source.name)
+        sources.append(sdk / "platform/web/http_client.mjs")
+    sources.extend((sdk / "platform/web/js").glob("nb_*.mjs"))
+    for source in sources:
+        if not source.is_file():
+            raise ValueError(f"missing Web asset: {source}")
+    return sources
+
+
+def stage_web(site: Path, project: Path, wasm: Path) -> None:
+    (site / "js").mkdir(parents=True)
+    for source in web_assets(project, SDK):
+        folder = site if source.parent == project / "web" else site / "js"
+        shutil.copyfile(source, folder / source.name)
     shutil.copyfile(wasm, site / "web.wasm")
 
 
@@ -374,42 +383,138 @@ def serve_web(work: Path, project: Path, wasm: Path) -> None:
             pass
 
 
+def desktop_target() -> str:
+    return {"darwin": "macos", "win32": "windows"}.get(sys.platform, "")
+
+
+def doctor_tools(target: str) -> None:
+    tools = ["moon"]
+    if target == "macos":
+        tools.extend(["bash", "xcrun", "clang"])
+    elif target == "windows":
+        tools.append("cl.exe")
+    elif not target:
+        compiler = "cl.exe" if sys.platform == "win32" else "cc"
+        tools.extend(["node", os.getenv("MOON_CC") or compiler])
+    for tool in tools:
+        location = shutil.which(tool)
+        if not location:
+            raise ValueError(f"missing tool: {tool}. Install it or check PATH.")
+        print(f"{tool}: {location}")
+
+
+def preflight(
+    project: Path, command: str, target: str = "", *, sdk: Path = SDK, locked: bool = False
+) -> str:
+    if project.is_relative_to(sdk):
+        raise ValueError(f"{command} requires a project outside the NativeBit SDK")
+    if command not in ("check", "probe") or locked:
+        marker = project / "nativebit.json"
+        if sdk_snapshot.read_json(marker) != {"format": 1}:
+            raise ValueError(f"expected a format 1 nativebit.json: {marker}")
+    metadata = (sdk / "moon.mod").read_text(encoding="utf-8")
+    name, version = field(metadata, "name"), field(metadata, "version")
+    if name != "z23cc/nativebit":
+        raise ValueError(f"expected z23cc/nativebit in {sdk / 'moon.mod'}")
+    record = sdk_snapshot.identify(sdk, name, version)
+    module = consumer_module((project / "moon.mod").read_text(encoding="utf-8"), metadata)
+    if not (project / "app/moon.pkg").is_file():
+        raise ValueError(f"missing app/moon.pkg in {project}. Restore the shared app entry.")
+    if command == "doctor":
+        identity = f"SHA-256 {record['sha256']}" if record else "source checkout (no manifest)"
+        print(f"SDK {name}@{version} {identity} at {sdk}")
+        print(f"Project {module} at {project}")
+        if not (project / sdk_snapshot.LOCK).exists():
+            print("No nativebit.lock. Verify the app before pinning an extracted SDK.")
+    sdk_snapshot.check(project, sdk, record, command=command, locked=locked)
+    if not target and command in ("run", "probe", "dev"):
+        raise ValueError(f"{command} requires macOS or Windows x64. For Web use run PROJECT --target web.")
+    if target:
+        if not (project / target / "moon.pkg").is_file():
+            raise ValueError(
+                f"missing {target}/moon.pkg in {project}. Choose an existing target or restore its entry."
+            )
+        if target == "web":
+            web_assets(project, sdk)
+        elif target != desktop_target():
+            host = "macOS" if target == "macos" else "Windows x64 with MSVC"
+            raise ValueError(f"{target} requires {host}")
+    if command == "doctor":
+        doctor_tools(target)
+        print(f"Prerequisites OK for {target or 'shared app'}. No compilation performed.")
+    return module
+
+
 def main() -> int:
+    import dev_nativebit
+    import package_app
+
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["new", "check", "probe", "run"])
-    parser.add_argument("project", type=Path)
-    parser.add_argument("--target", choices=["web"], help="serve a Web build with run")
-    parser.add_argument("--warp", action="store_true", help="probe an offscreen Windows counter")
-    parser.add_argument("--template", choices=sorted(TEMPLATES), help="starter for new")
-    parser.add_argument("--open", type=Path, action="append", help="open a text file in desktop Explorer")
+    parser.set_defaults(sdk=SDK, locked=False, open=None, target=None, template=None, warp=False)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for command, help_text in (
+        ("new", "create an external project"),
+        ("doctor", "inspect project, SDK and tools without building"),
+        ("pin", "record a verified extracted SDK in nativebit.lock"),
+        ("check", "check and test the shared app on four backends"),
+        ("probe", "run the native launch probe"),
+        ("run", "run the desktop app or serve Web"),
+        ("dev", "restart on save"),
+        ("package", "build an app in a new output directory"),
+        ("release-check", "check the source checkout's Web preview release"),
+    ):
+        sub = commands.add_parser(command, help=help_text)
+        if command == "dev":
+            dev_nativebit.add_arguments(sub)
+            continue
+        if command == "package":
+            package_app.add_arguments(sub)
+            continue
+        if command == "release-check":
+            continue
+        sub.add_argument("project", type=Path)
+        if command != "pin":
+            sub.add_argument("--template", choices=sorted(TEMPLATES),
+                             help="starter for new" if command == "new" else argparse.SUPPRESS)
+        if command not in ("new", "pin"):
+            sub.add_argument("--locked", action="store_true", help="require a matching nativebit.lock")
+        if command in ("doctor", "pin"):
+            sub.add_argument("--sdk", type=Path, default=SDK, help="inspect this SDK directory")
+        if command == "doctor":
+            sub.add_argument("--target", choices=["web", "macos", "windows"])
+        elif command == "run":
+            sub.add_argument("--target", choices=["web"], help="serve a Web build")
+            sub.add_argument("--open", type=Path, action="append", help="open a text file in desktop Explorer")
+        elif command == "probe":
+            sub.add_argument("--warp", action="store_true", help="probe an offscreen Windows counter")
     args = parser.parse_args()
-    if args.open and (args.command != "run" or args.target or len(args.open) > 8):
-        parser.error("--open requires desktop run and accepts at most eight files")
-    if args.target and args.command != "run":
-        parser.error("--target web is only available with run")
-    if args.template and args.command != "new":
-        parser.error("--template is only available with new")
-    if args.warp and (args.command != "probe" or sys.platform != "win32"):
-        parser.error("--warp requires probe on Windows x64")
+    if args.command == "dev":
+        dev_nativebit.develop(args)
+        return 0
+    if args.command == "package":
+        print(package_app.package(args.project, args.target, args.out_dir, locked=args.locked))
+        return 0
+    if args.command == "release-check":
+        if (SDK / sdk_snapshot.MANIFEST).exists():
+            raise ValueError("release-check writes build outputs. Run it from the source checkout.")
+        import check_web_preview
+        return check_web_preview.main()
     if args.command == "new":
         new(args.project, args.template or "counter")
         return 0
+    if args.template:
+        parser.error("--template is only available with new")
+    if args.open and (args.target or len(args.open) > 8):
+        parser.error("--open requires desktop run and accepts at most eight files")
+    if args.warp and sys.platform != "win32":
+        parser.error("--warp requires probe on Windows x64")
     project = args.project.resolve()
-    if args.command == "run":
-        # The earlier probe-only starter used the same SDK version and exited
-        # successfully without opening a window.
-        marker = project / "nativebit.json"
-        if not marker.is_file() or json.loads(marker.read_text(encoding="utf-8")) != {"format": 1}:
-            raise ValueError(
-                "run requires a format 1 nativebit.json and matching entry point. "
-                "Use new in a fresh directory and copy your app/ sources into it."
-            )
-    target = args.target or {"darwin": "macos", "win32": "windows"}.get(sys.platform, "")
+    target = args.target or ""
     if args.command in ("probe", "run") and not target:
-        raise ValueError(
-            f"{args.command} requires macOS or Windows x64. For Web use run PROJECT --target web."
-        )
-    module = module_name(project / "moon.mod")
+        target = desktop_target()
+    module = preflight(project, args.command, target, sdk=args.sdk.resolve(), locked=args.locked)
+    if args.command in ("doctor", "pin"):
+        return 0
     if args.open and not (project / "desktop/moon.pkg").is_file():
         parser.error("--open requires the Explorer desktop entry point")
     build = project / "_build"

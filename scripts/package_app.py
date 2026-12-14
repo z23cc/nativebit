@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import io
-import json
 import plistlib
 import re
 import shutil
@@ -40,26 +39,15 @@ def stage_macos(output: Path, binary: Path, name: str, module: str) -> None:
         )
 
 
-def package(project: Path, target: str, output: Path) -> Path:
+def package(project: Path, target: str, output: Path, *, locked: bool = False) -> Path:
     if output.exists() or output.is_symlink():
         raise FileExistsError(f"output path already exists: {output}")
     if not output.parent.is_dir():
         raise ValueError(
             f"output parent must be an existing directory: {output.parent}"
         )
-    if target in DESKTOP_HOSTS and sys.platform != DESKTOP_HOSTS[target]:
-        host = "macOS" if target == "macos" else "Windows x64 with MSVC"
-        raise ValueError(f"{target} packaging requires {host}")
-
     project = project.resolve()
-    if project == nativebit.SDK or project.is_relative_to(nativebit.SDK):
-        raise ValueError("packaging requires a project outside the NativeBit SDK")
-    marker = project / "nativebit.json"
-    if not marker.is_file() or json.loads(marker.read_text(encoding="utf-8")) != {
-        "format": 1
-    }:
-        raise ValueError("packaging requires a format 1 nativebit.json")
-    module = nativebit.module_name(project / "moon.mod")
+    module = nativebit.preflight(project, "package", target, locked=locked)
     name = module.rsplit("/", 1)[-1]
     if target in DESKTOP_HOSTS and not re.fullmatch(
         r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name
@@ -95,13 +83,18 @@ def package(project: Path, target: str, output: Path) -> Path:
     return output.absolute()
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("project", type=Path)
     parser.add_argument("--target", required=True, choices=[*DESKTOP_HOSTS, "web"])
     parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--locked", action="store_true", help="require a matching nativebit.lock")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_arguments(parser)
     args = parser.parse_args()
-    print(package(args.project, args.target, args.out_dir))
+    print(package(args.project, args.target, args.out_dir, locked=args.locked))
     return 0
 
 

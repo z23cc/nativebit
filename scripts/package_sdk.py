@@ -14,13 +14,15 @@ from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
 from nativebit import SDK, consumer_module, field
+from sdk_snapshot import MANIFEST, TARGETS
 
-MANIFEST = "nativebit-sdk.json"
-TARGETS = ["macos", "windows-x64", "web"]
 REQUIRED = {
     "LICENSE",
     "moon.mod",
     "scripts/nativebit.py",
+    "scripts/sdk_snapshot.py",
+    "scripts/check_web_preview.py",
+    "scripts/check_web_preview.cjs",
     "scripts/package_sdk.py",
     "scripts/package_app.py",
     "scripts/dev_nativebit.py",

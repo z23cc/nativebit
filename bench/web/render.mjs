@@ -1,6 +1,6 @@
 // Runs in the browser against the same packed submit interface as the Wasm host.
 export async function checkRender(scale) {
-  const { createRenderer } = await import("/platform/web/js/nb_canvas_renderer.mjs");
+  const { createRenderer, inspectFrames } = await import("/platform/web/js/nb_canvas_renderer.mjs");
   const { createShaper } = await import("/platform/web/js/nb_text_shaper.mjs");
   const { packBytesU16 } = await import("/platform/web/js/nb_wire.mjs");
   function check(ok, reason) {
@@ -8,6 +8,7 @@ export async function checkRender(scale) {
   }
 
   const canvas = document.createElement("canvas");
+  const inspection = inspectFrames(canvas);
   const shaper = createShaper();
   const renderer = createRenderer(canvas, shaper);
   const text = "中文排版测试中文排版测试\n\ne\u0301 👩‍💻\nשלום\n";
@@ -43,6 +44,29 @@ export async function checkRender(scale) {
   const quad = (x, y, w, h, color, radius = 0) => [
     ...[x, y, w, h, radius, radius, radius, radius].map(bits), color, 0, 0, 0, 0, 0, 0, 0,
   ];
+  const pack = words => packBytesU16(new Uint8Array(words.buffer));
+  function encodeFrame(commands, quads, { id = 1, clear = 0, width = 256, height = 320 } = {}) {
+    const offset = 64 + commands.length * 32;
+    const base = new Uint32Array(offset / 4 + quads.length * 16);
+    base.set([0x5046424e, 0x10001, id, clear, width * scale, height * scale, bits(1),
+      commands.length, quads.length, 64, offset, base.byteLength]);
+    commands.forEach((cmd, i) => base.set(cmd, 16 + i * 8));
+    base.set(quads.flat(), offset / 4);
+    return base;
+  }
+
+  function encodeExtensions(entries, id, caps, epoch = 0) {
+    const ext = new Uint32Array(8 + entries.length * 12);
+    ext.set([0x5845424e, 1, id, caps, epoch, entries.length, ext.byteLength]);
+    entries.forEach((entry, i) => ext.set(entry, 8 + i * 12));
+    return ext;
+  }
+
+  function submit(target, base, ext) {
+    return target.imports.submit_frame_ext(pack(base), base.byteLength,
+      ext ? pack(ext) : "", ext?.byteLength ?? 0);
+  }
+
   const blue = 0xffff0000, red = 0xff0000ff;
   const quads = [
     quad(0, 0, 64, 64, blue),
@@ -62,21 +86,12 @@ export async function checkRender(scale) {
     [4, 2, icon, red, 65535],
     [5, 3, 1, 1, 65535, 0],
   ];
-  const offset = 64 + commands.length * 32;
-  const base = new Uint32Array(offset / 4 + quads.length * 16);
-  base.set([0x5046424e, 0x10001, 1, 0, 256 * scale, 320 * scale, bits(1),
-    commands.length, quads.length, 64, offset, base.byteLength]);
-  commands.forEach((cmd, i) => base.set(cmd, 16 + i * 8));
-  base.set(quads.flat(), offset / 4);
-  const ext = new Uint32Array(8 + extensions.length * 12);
-  ext.set([0x5845424e, 1, 1, 7, 1, extensions.length, ext.byteLength]);
-  extensions.forEach((entry, i) => ext.set(entry, 8 + i * 12));
-  const pack = words => packBytesU16(new Uint8Array(words.buffer));
-  const submit = () => renderer.imports.submit_frame_ext(pack(base), base.byteLength, pack(ext), ext.byteLength);
-  check(submit() === 0, "submit failed");
-  const output = canvas.getContext("2d");
-  const read = () => output.getImageData(0, 0, canvas.width, canvas.height).data;
-  const data = read();
+  const base = encodeFrame(commands, quads);
+  const ext = encodeExtensions(extensions, 1, 7, 1);
+  check(submit(renderer, base, ext) === 0, "submit failed");
+  const read = target => target.getContext("2d").getImageData(0, 0, target.width, target.height).data;
+  const samePixels = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+  const data = read(canvas);
   const pixels = new Uint32Array(data.buffer);
   const pixel = (x, y) => pixels[y * scale * canvas.width + x * scale];
   for (const [x, y, expected] of [
@@ -94,5 +109,76 @@ export async function checkRender(scale) {
     const ink = pixels.subarray(start, y * canvas.width).some(p => p >>> 24);
     check(ink === Boolean(line.text), "unexpected ink at UTF-16 offset " + line.start);
   }
-  check(submit() === 0 && read().every((v, i) => v === data[i]), "atlas replay changed pixels");
+  check(submit(renderer, base, ext) === 0 && samePixels(read(canvas), data), "atlas replay changed pixels");
+  check(inspection.damage.full === 2 && inspection.damage.last.kind === "full",
+    "shadow and surface replay must repaint the full frame");
+
+  const damageCanvas = document.createElement("canvas");
+  const damageInspection = inspectFrames(damageCanvas);
+  const damageRenderer = createRenderer(damageCanvas, createShaper());
+  const counts = { full: 0, partial: 0, unchanged: 0 };
+  let paintedPixels = 0, totalPixels = 0, frameId = 0;
+  function compareFrame(label, kind, commands, quads, viewport = {}, roundedClip) {
+    const id = ++frameId;
+    const { width = 96, height = 72, clear = 0 } = viewport;
+    const base = encodeFrame(commands, quads, { id, width, height, clear });
+    const ext = roundedClip && encodeExtensions([[1, 1, ...roundedClip.map(bits)]], id, 1);
+    check(submit(damageRenderer, base, ext) === 0, `${label}: incremental submit failed`);
+    const reference = document.createElement("canvas");
+    check(submit(createRenderer(reference, createShaper()), base, ext) === 0,
+      `${label}: full submit failed`);
+    check(damageCanvas.width === width * scale && damageCanvas.height === height * scale,
+      `${label}: wrong canvas dimensions`);
+    check(samePixels(read(damageCanvas), read(reference)), `${label}: pixels differ from a fresh full render`);
+
+    const damage = damageInspection.damage;
+    const area = width * height * scale * scale;
+    check(damage.last.kind === kind, `${label}: expected ${kind} damage, got ${JSON.stringify(damage.last)}`);
+    counts[kind]++;
+    totalPixels += area;
+    if (kind === "full") paintedPixels += area;
+    if (kind === "partial") {
+      const { x, y, w, h } = damage.last.rect;
+      check([x, y, w, h].every(Number.isInteger) && x >= 0 && y >= 0 && w > 0 && h > 0 &&
+        x + w <= damageCanvas.width && y + h <= damageCanvas.height && w * h <= area * 0.6,
+        `${label}: invalid physical damage rectangle`);
+      paintedPixels += w * h;
+    }
+    check(Object.entries(counts).every(([name, count]) => damage[name] === count) &&
+      damage.totalPixels === totalPixels && damage.paintedPixels === paintedPixels &&
+      damageInspection.count === counts.full + counts.partial + counts.unchanged,
+      `${label}: incorrect cumulative diagnostics ${JSON.stringify(damage)}`);
+  }
+
+  const fixed = quad(72, 48, 12, 12, blue);
+  const overlay = quad(18, 12, 20, 18, 0x80ff0000);
+  const scene = x => [fixed, quad(x, 8, 22, 20, 0x800000ff), overlay];
+  const drawFixed = [2, 0, 1];
+  const clipped = clip => [drawFixed, [0, ...clip.map(n => n * scale)], [2, 1, 2], [1]];
+  const wideClip = clipped([4, 4, 44, 32]);
+  const narrowClip = clipped([20, 8, 15, 22]);
+  compareFrame("first frame", "full", wideClip, scene(8));
+  compareFrame("move with alpha overlap", "partial", wideClip, scene(18));
+
+  const beforeId = damageInspection.frame.id;
+  const beforeDamage = JSON.stringify(damageInspection.damage);
+  const beforePixels = read(damageCanvas);
+  const rejected = encodeFrame([[3, 0, 0, 1, 0, 0, red, 65535]], [],
+    { id: ++frameId, width: 100, height: 76, clear: red });
+  check(submit(damageRenderer, rejected) === 3, "missing shape was not rejected");
+  check(damageInspection.count === 2 && damageInspection.frame.id === beforeId &&
+    JSON.stringify(damageInspection.damage) === beforeDamage &&
+    damageCanvas.width === 96 * scale && damageCanvas.height === 72 * scale &&
+    samePixels(read(damageCanvas), beforePixels), "rejected frame changed accepted state");
+  compareFrame("identical frame after rejection", "unchanged", wideClip, scene(18));
+
+  compareFrame("rectangular clip change", "partial", narrowClip, scene(18));
+  compareFrame("rounded clip change", "partial", narrowClip, scene(18), {},
+    [20, 8, 15, 22, 7, 7, 7, 7]);
+  compareFrame("remove clipped content", "partial", [drawFixed], [fixed]);
+  compareFrame("resize", "full", [drawFixed], [fixed], { width: 100, height: 76 });
+  compareFrame("clear color change", "full", [drawFixed], [fixed],
+    { width: 100, height: 76, clear: red });
+  compareFrame("large damage", "full", [[2, 0, 2]], [fixed, quad(0, 0, 84, 68, blue)],
+    { width: 100, height: 76, clear: red });
 }

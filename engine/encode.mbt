@@ -123,6 +123,8 @@ fn Scene::encode_text_line_numbers(
   slot : Int32,
   origin_x : Double,
   origin_y : Double,
+  transform : Affine2D,
+  opacity : Float,
   scale : Float,
   clip : PixelClip,
   enc : PacketEncoder,
@@ -145,17 +147,15 @@ fn Scene::encode_text_line_numbers(
     0.0
   }
   let scale_d = scale.to_double()
-  let right = snap_edge_px_i64_d(
+  let (right_pt, top_pt) = transform.map_point(
     origin_x +
     scroll_x +
     rect.x.to_double() +
     (source_style.pad_l - 8.0).to_double(),
-    scale_d,
-  ).to_double()
-  let top = snap_edge_px_i64_d(
     origin_y + rect.y.to_double() + source_style.pad_t.to_double(),
-    scale_d,
-  ).to_double()
+  )
+  let right = snap_edge_px_i64_d(right_pt, scale_d).to_double()
+  let top = snap_edge_px_i64_d(top_pt, scale_d).to_double()
   let source_lines = editable_visual_lines(
     text,
     source,
@@ -186,7 +186,7 @@ fn Scene::encode_text_line_numbers(
         Float::from_double(left),
         Float::from_double(baseline - label.baseline_y_pt.to_double() * scale_d),
         self.text_styles[slot].color,
-        self.resolved_paints[slot].opacity,
+        opacity,
       )
     }
     index += 1
@@ -205,7 +205,14 @@ fn Scene::encode_node(
 ) -> Unit raise PacketError {
   if (self.control_flags[slot] & ctrl_text_line_numbers) != 0U {
     self.encode_text_line_numbers(
-      slot, parent_origin_x, parent_origin_y, scale, clip, enc,
+      slot,
+      parent_origin_x,
+      parent_origin_y,
+      Affine2D::identity(),
+      self.resolved_paints[slot].opacity,
+      scale,
+      clip,
+      enc,
     )
     return
   }

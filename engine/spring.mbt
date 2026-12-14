@@ -1872,6 +1872,13 @@ fn Scene::encode_node_presented(
     return
   }
 
+  if (self.control_flags[slot] & ctrl_text_line_numbers) != 0U {
+    self.encode_text_line_numbers(
+      slot, parent_layout_x, parent_layout_y, m, eff_opacity, scale, clip, enc,
+    )
+    return
+  }
+
   let scale_d = scale.to_double()
   let st = self.layouts[slot]
   let bw_pt = max_f(0.0, @nb.sanitize_float(st.border_width))

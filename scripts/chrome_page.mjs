@@ -76,9 +76,11 @@ function cdp(socket, commandTimeout) {
     assert.equal(socket.readyState, WebSocket.OPEN, `CDP disconnected before ${method}`);
     return new Promise((resolve, reject) => {
       const id = ++nextId;
+      // Capture the caller before the timer loses the test's stack.
+      const deadlineError = new Error(`${method} timed out after ${commandTimeout} ms`);
       const timeout = setTimeout(() => {
         pending.delete(id);
-        reject(new Error(`${method} timed out`));
+        reject(deadlineError);
       }, commandTimeout);
       pending.set(id, response => {
         pending.delete(id);
@@ -96,7 +98,8 @@ export async function withChromePage(binary, exercise, commandTimeout = 10_000) 
   const chrome = spawn(binary, [
     "--headless", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
     `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
-    ...(process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank",
+    ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
+    "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
   chrome.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-8000); });

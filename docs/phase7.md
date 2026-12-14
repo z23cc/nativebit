@@ -1,4 +1,4 @@
-# Phase 7 · 窗口后台任务、HTTP 与主题
+# Phase 7 · 窗口后台任务、HTTP、主题与代码排版
 
 第一步从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -82,4 +82,29 @@ let row = @base.row([method_picker, status], gap=theme.space(Md))
 
 ```sh
 moon test --target all base/appearance_test.mbt
+```
+
+## 7.3 代码排版与 JSON
+
+在 `@element.text`、`@element.text_input` 或 `@base.text_input_view` 传入 `code=[]` 可请求等宽排版。传入 [TextSpan](../engine/text_port.mbt) 数组还可以设置局部前景色。省略该参数沿用原有排版。下面的例子让 JSON 草稿在输入期间也有高亮。
+
+```mbt
+let t = @base.Theme::resolve(Light)
+let draft = @base.TextInputModel::new(text="{\"items\":[1,true]}")
+let doc = @base.CodeDocument::json(draft.edit.edit.text)
+let input = @base.text_input_view(
+  draft, event => event, t, 212UL,
+  label="JSON body", multiline=true, code=doc.spans(t),
+)
+```
+
+- `TextSpan.start` 和 `end` 是从零开始的 UTF-16 偏移，区间左闭右开。依次传入有序、不重叠的区间。越界、空、重叠或切断代理对的区间会被跳过，空隙使用原文字色。输入期间应使用包含组字的当前文本计算区间，提交时才取 `committed_text()`。
+- [CodeDocument](../base/code.mbt) 保留与颜色无关的词元。使用 `CodeDocument::plain` 可处理普通文本。`doc.rows(80, query="items")` 返回匹配的显示行和非重叠命中数。查询区分大小写，同一原文行可以跨折行匹配。无查询时返回所有行，使用 `row.spans(t)` 获取局部颜色。宽度按近似显示单元计数，不能代替字形测量。行号从 1 开始，续行沿用原行号。
+- [Request::prepare 与 format_json_detailed](../http/request.mbt) 返回结构化诊断。存在位置时 `JsonIssue.offset` 可直接用于编辑器，面向用户的行号和 Unicode 码点列号都从 1 开始。大小与深度限制没有位置。校验使用系统 JSON 解析器，词法高亮不能判定输入是否有效。原有 `Request::new` 与 `format_json` 保留字符串错误接口。
+- macOS 用 CoreText 排版，通过 Metal 绘制每段颜色。Web 在 Canvas 上使用等宽字体，对双向混排行保留统一字色。两端共用光标、选区和组字的排版结果，NBFP 帧协议版本不变。请一起更新 Web 的 Wasm 和宿主脚本，并重建 macOS 静态库。未实现 `shape_code` 的宿主（包括 Windows）回退到普通文本。
+
+```sh
+moon test --target all base/code_document_test.mbt element/p73_code_text_test.mbt http/json_diagnostics_test.mbt
+node platform/web/js/test_web_js_unit.mjs
+bash scripts/build_macos_host.sh --run-tests
 ```

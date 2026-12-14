@@ -2,7 +2,7 @@
 
 [项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-上次完整验证对应 2026-12-13 的 [`5ae3f52`](https://github.com/z23cc/nativebit/commit/5ae3f52803958da7c2d877082e8e88aa80c2efe0)。**6.6** 后开始 [Phase 7 后台任务、HTTP 与主题](phase7.md) 的开发，[源码 SDK](../moon.mod) 的版本仍为 **0.1.0**。多个开发快照共用这个版本号，复现时请记录提交号或 ZIP 摘要。`0.2.0` 的[预览发布条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
+上次完整验证对应 2026-12-13 的 [`5ae3f52`](https://github.com/z23cc/nativebit/commit/5ae3f52803958da7c2d877082e8e88aa80c2efe0)。**6.6** 后开始 [Phase 7 后台任务、HTTP、主题与代码排版](phase7.md) 的开发，[源码 SDK](../moon.mod) 的版本仍为 **0.1.0**。多个开发快照共用这个版本号，复现时请记录提交号或 ZIP 摘要。`0.2.0` 的[预览发布条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
 
 ## 先选一个入口
 
@@ -10,6 +10,7 @@
 |---|---|
 | 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是唯一支持 `probe` 的模板 |
 | 试用受控组件、键盘导航和无障碍 | [Gallery](../README.mbt.md#component-gallery) 展示选择控件、标签页、模态框和通知 |
+| 编辑 JSON、标记错误位置或搜索长响应 | [代码排版与 JSON](phase7.md#73-代码排版与-json) 介绍文本着色、原始行号和查找 |
 | 统一配色、布局间距和键盘选择行为 | [主题与控件](phase7.md#72-主题与控件) 介绍双色主题、紧凑模式、分段选择和状态标记 |
 | 测试十万行虚拟列表、流式追加和复制回执 | [Logviewer](../README.mbt.md#standalone-log-viewer) 使用生成的日志，适合可重复的测量 |
 | 打开自己的文本文件，跨文件搜索、排序和复制 | [Explorer](phase6.md#运行-explorer) 支持桌面与 Web 选择、拖放，以及桌面 `--open`、最近文件和偏好 |
@@ -52,4 +53,4 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 4. [跨平台宿主、探针和人工验收](phase4-spec.md)
 5. [独立项目、SDK、资源预算和预览条件](phase5-spec.md)
 6. [组件、工具、文件导入与桌面集成](phase6.md)
-7. [窗口后台任务、HTTP 与主题控件](phase7.md)（进行中）
+7. [窗口后台任务、HTTP、主题控件与代码排版](phase7.md)（进行中）

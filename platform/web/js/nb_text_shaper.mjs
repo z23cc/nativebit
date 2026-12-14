@@ -66,6 +66,46 @@ function* wrap(text, maxWidth, ctx) {
   }
 }
 
+function unpackSpans(packed) {
+  const spans = [];
+  const u32 = i => (packed.charCodeAt(i) | (packed.charCodeAt(i + 1) << 16)) >>> 0;
+  for (let i = 0; i + 6 <= packed.length; i += 6) {
+    spans.push({ start: u32(i), end: u32(i + 2), color: u32(i + 4) });
+  }
+  return spans;
+}
+
+function linePaintRanges(ctx, line, spans, first) {
+  const { text, start, width, direction } = line;
+  const end = start + text.length;
+  if (spans[first].start >= end || width <= 0) return [];
+  const rtl = direction === "rtl";
+  // Canvas gives us prefix widths but no visual runs for mixed-direction text.
+  if (/\p{Bidi_Control}/u.test(text) || (rtl
+    ? /\p{Number}/u.test(text) || text.match(/\p{Letter}/gu)?.some(letter => !rtlScript.test(letter))
+    : rtlScript.test(text))) return [];
+
+  const segments = graphemes.segment(text);
+  const fractionAt = offset => {
+    if (offset <= start) return 0;
+    if (offset >= end) return 1;
+    // The color at a cluster's first UTF-16 unit applies to the whole cluster.
+    const { index, segment } = segments.containing(offset - start - 1);
+    return Math.min(1, ctx.measureText(text.slice(0, index + segment.length)).width / width);
+  };
+  const ranges = [];
+  let previous = 0;
+  for (let i = first; i < spans.length && spans[i].start < end; ++i) {
+    const span = spans[i];
+    const from = Math.max(previous, fractionAt(span.start));
+    const to = fractionAt(span.end);
+    if (to <= from) continue;
+    ranges.push(Object.freeze(rtl ? [1 - to, 1 - from, span.color] : [from, to, span.color]));
+    previous = to;
+  }
+  return rtl ? ranges.reverse() : ranges;
+}
+
 function packMetrics(width, height, lines) {
   const view = new DataView(new ArrayBuffer(12 + lines.length * 44));
   view.setFloat32(0, width, true);
@@ -106,9 +146,7 @@ export function createShaper() {
   }
 
   function shape_paragraph(text, size, maxWidth, epoch) {
-    if (!Number.isFinite(size) || size <= 0 || nextId > 0xffffffff) return 0;
     epoch >>>= 0;
-    latestEpoch = Math.max(latestEpoch, epoch);
     let nearestEpoch = -1;
     let family = fallbackFamily;
     for (const [key, value] of families) {
@@ -117,7 +155,18 @@ export function createShaper() {
         family = `${JSON.stringify(value)}, ${fallbackFamily}`;
       }
     }
+    return shapeParagraph(text, size, maxWidth, epoch, family, []);
+  }
+
+  function shape_code(text, size, maxWidth, epoch, packedSpans) {
+    return shapeParagraph(text, size, maxWidth, epoch >>> 0, "monospace", unpackSpans(packedSpans));
+  }
+
+  function shapeParagraph(text, size, maxWidth, epoch, family, spans) {
+    if (!Number.isFinite(size) || size <= 0 || nextId > 0xffffffff) return 0;
+    latestEpoch = Math.max(latestEpoch, epoch);
     const lines = [];
+    let firstSpan = 0;
     let start = 0;
     let height = 0;
     let width = 0;
@@ -130,10 +179,16 @@ export function createShaper() {
         const descent = m.fontBoundingBoxDescent ?? size * 0.2;
         const leading = 0;
         const baseline = height + ascent;
-        lines.push(Object.freeze({ text: line, start, direction, width: m.width,
+        const metrics = { text: line, start, direction, width: m.width,
           ascent, descent, leading, baseline,
           left: -m.actualBoundingBoxLeft, top: -m.actualBoundingBoxAscent,
-          right: m.actualBoundingBoxRight, bottom: m.actualBoundingBoxDescent }));
+          right: m.actualBoundingBoxRight, bottom: m.actualBoundingBoxDescent };
+        while (spans[firstSpan]?.end <= start) ++firstSpan;
+        if (firstSpan < spans.length) {
+          const ranges = linePaintRanges(ctx, metrics, spans, firstSpan);
+          if (ranges.length) metrics.paintRanges = Object.freeze(ranges);
+        }
+        lines.push(Object.freeze(metrics));
         width = Math.max(width, m.width);
         height += ascent + descent + leading;
         start += line.length;
@@ -243,6 +298,7 @@ export function createShaper() {
   return {
     imports: {
       shape_paragraph,
+      shape_code,
       shape_read_metrics_u16: id => get(id)?.metrics ?? "",
       shape_caret_x,
       shape_utf16_for_x,

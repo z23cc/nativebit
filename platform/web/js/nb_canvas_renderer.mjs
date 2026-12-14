@@ -21,6 +21,27 @@ function cssColor(rgba, alpha = (rgba >>> 24) / 255) {
   return `rgba(${rgba & 255}, ${(rgba >>> 8) & 255}, ${(rgba >>> 16) & 255}, ${alpha})`;
 }
 
+function codeFill(target, x, width, ranges, tint) {
+  const [first] = ranges;
+  if (first[0] === 0 && first[1] === 1) return cssColor(first[2]);
+  // A single fillText keeps shaping and intrinsic emoji colors intact.
+  const gradient = target.createLinearGradient(x, 0, x + width, 0);
+  const defaultColor = cssColor(tint);
+  let end = 0;
+  for (const [from, to, color] of ranges) {
+    if (from > end) {
+      gradient.addColorStop(end, defaultColor);
+      gradient.addColorStop(from, defaultColor);
+    }
+    const fill = cssColor(color);
+    gradient.addColorStop(from, fill);
+    gradient.addColorStop(to, fill);
+    end = to;
+  }
+  if (end < 1) gradient.addColorStop(end, defaultColor);
+  return gradient;
+}
+
 function createAtlas(pageLimit) {
   const entries = new Map();
   const pages = [];
@@ -273,6 +294,18 @@ export function createRenderer(canvas, shaper) {
         target.fillStyle = color;
         target.fillText(line.text, px, py);
       };
+
+      if (line.paintRanges) {
+        const key = `code:${run}:${JSON.stringify(line.paintRanges)}:${tint}`;
+        const drawCode = (target, px, py) =>
+          drawText(target, px, py, codeFill(target, px, line.width * scale, line.paintRanges, tint));
+        ctx.globalAlpha = opacity;
+        const raster = colorAtlas.get(key) ?? colorAtlas.insert(key, w, h,
+          (target, px, py) => drawCode(target, px - left, py - top));
+        if (raster) blit(ctx, raster, x + left, y + top);
+        else drawCode(ctx, x, y);
+        continue;
+      }
 
       let raster;
       const hasEmoji = mayHaveColorEmoji.test(line.text);

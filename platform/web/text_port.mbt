@@ -7,6 +7,15 @@ fn host_shape_paragraph(
 ) -> UInt32 = "host" "shape_paragraph"
 
 ///|
+fn host_shape_code(
+  text : String,
+  size : Float,
+  max_w : Float,
+  epoch : UInt32,
+  spans_u16 : String,
+) -> UInt32 = "host" "shape_code"
+
+///|
 fn host_shape_metrics(id : UInt32) -> String = "host" "shape_read_metrics_u16"
 
 ///|
@@ -84,6 +93,38 @@ pub impl @engine.TextLayoutPort for WebTextShaper with fn shape_paragraph(
 ) {
   let epoch = self.epoch
   let id = host_shape_paragraph(text, size, max_w, epoch)
+  self.shape_epochs[id] = epoch
+  decode_shape_metrics(host_shape_metrics(id), id, epoch)
+}
+
+///|
+fn pack_text_spans(spans : Array[@engine.TextSpan]) -> String {
+  let units : FixedArray[UInt16] = FixedArray::make(spans.length() * 6, 0)
+  for i, span in spans {
+    let at = i * 6
+    let start = span.start.reinterpret_as_uint()
+    let end = span.end.reinterpret_as_uint()
+    let color = span.color.to_uint()
+    units[at] = start.to_uint16()
+    units[at + 1] = (start >> 16).to_uint16()
+    units[at + 2] = end.to_uint16()
+    units[at + 3] = (end >> 16).to_uint16()
+    units[at + 4] = color.to_uint16()
+    units[at + 5] = (color >> 16).to_uint16()
+  }
+  raw_utf16(units)
+}
+
+///|
+pub impl @engine.TextLayoutPort for WebTextShaper with fn shape_code(
+  self,
+  text,
+  size,
+  max_w,
+  spans,
+) {
+  let epoch = self.epoch
+  let id = host_shape_code(text, size, max_w, epoch, pack_text_spans(spans))
   self.shape_epochs[id] = epoch
   decode_shape_metrics(host_shape_metrics(id), id, epoch)
 }

@@ -1,8 +1,8 @@
 # Phase 7 · 窗口后台任务、HTTP、主题、代码排版与开发工具
 
-[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [模块订阅](#710-模块订阅与任务归属) · [视图复用](#711-局部更新与子树复用) · [布局复用](#712-布局复用与工作量统计) · [Web 重绘](#713-web-局部重绘) · [Metal 重绘](#714-macos-metal-局部重绘) · [D3D11 重绘](#715-windows-d3d11-局部重绘) · [验证记录](#74-本地验证记录)
+[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [模块订阅](#710-模块订阅与任务归属) · [视图复用](#711-局部更新与子树复用) · [布局复用](#712-布局复用与工作量统计) · [Web 重绘](#713-web-局部重绘) · [Metal 重绘](#714-macos-metal-局部重绘) · [D3D11 重绘](#715-windows-d3d11-局部重绘) · [多窗口](#716-macos-多窗口) · [验证记录](#74-本地验证记录)
 
-**已集成到 7.15**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+**已集成到 7.16**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
 Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -396,3 +396,32 @@ done
 - 设备不提供局部清除能力、保留纹理分配失败、未指定清屏、有可见阴影或外部画布、指令和四边形共超过 16,384 项时走完整绘制路径。预检拒绝不会替换上一帧。呈现失败后放弃复用，设备恢复后重新建基线。
 
 [Windows 验收步骤](windows-acceptance.md#局部重绘对照)区分范围测试、WARP 离屏像素和实体机呈现。Windows 和 macOS 的 `paintedPixels` 统计场景重画的矩形面积，不含整张纹理复制。Web 的 `inspect --damage` 统计复制到显示画布的面积。跨平台比较耗时需要分别实测。
+
+## 7.16 macOS 多窗口
+
+在 macOS 上从源码根目录启动[双计数器](../examples/peers/main.mbt)。
+
+```sh
+bash scripts/build_macos_host.sh
+moon run --target native examples/peers
+```
+
+把较小的 B 窗口拖到一边。在 A 点 **Send +1 to B**，只有 B 的数字增加。关闭 B，回到 A 再按一次，新的 B 从 1 开始。关闭最后一个窗口或按 ⌘Q 退出。
+
+[run_windows](../platform/macos/windows.mbt) 在主线程用一个 AppContext 驱动多个同类型的 App 实例。每个窗口有自己的状态、焦点、输入法会话、无障碍同步、渲染资源与刷新时钟。应用通过两个回调协调它们。
+
+- 在 `start` 中调用 `manager.open(init, title~, width~, height~)`，保存它返回的窗口 ID。每个窗口都能传入自己的 `source` 和 `on_close`。窗口 ID 只在本次运行内有效。
+- 在 `on_turn` 中用 `ids()` 枚举存活窗口，`state(id)` 读取状态，`post(id, msg)` 同步更新目标并请求绘制。本轮输入先于后台结果处理。空闲时事件循环可以无限等待，定期工作请用 [WindowSource](../element/window_source.mbt)。
+- `close(id)` 立即撤销地址，该 ID 的后续消息返回 `false`。离开回调后，宿主释放资源并将最终状态交给 `on_close`，可在这里清理该窗口的后台任务。原生关闭最后一个窗口后不会再调用 `on_turn`。启动或运行出错也会清理已打开的窗口。
+- 只有 `start` 和 `on_turn` 可开窗、关窗或投递。不要从更新函数、后台线程或关闭回调重入管理器。应用可以在两个窗口使用相同的局部控件键。
+
+[WindowGroup](../element/window_group.mbt) 是可移植的分发层。宿主按严格递增的非零 ID 注册窗口，按原顺序投递输入与 AX 动作，每批只确认一次屏障。首个非零退出令牌停止整个窗口组。原生拖动调整大小时只分发和绘制，待退出跟踪后再调用 `flush()` 销毁已关闭的窗口。宿主退出时调用 `dispose()`。
+
+此入口面向普通同级窗口。命令绑定、文件收件箱和初始截图继续使用单窗入口。系统菜单、面板和对话框需要[工作台](../examples/workbench/)使用的底层宿主接口。Windows x64 仍限单窗，RequestLab 的标签仍在同一个窗口内。
+
+以下检查会实际打开并自动关闭窗口，需要有图形会话的 macOS。第一条检查双向投递和重开，第二条还覆盖后台源、回调边界和启动异常。
+
+```sh
+moon run --target native examples/peers -- --smoke
+NATIVEBIT_TEST_PEERS=1 moon test --target native examples/demo/p716_windows_wbtest.mbt
+```

@@ -6,7 +6,7 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.15** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
+**Phase 7.16** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
 
 ## What to try
 
@@ -15,6 +15,7 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 | Build a desktop or Web app | [Run Counter](#quick-start), then [pin the exact SDK snapshot](#local-source-sdk) |
 | Customize controls | [Headless controls and skins](docs/headless.md) share keyboard behavior and accessibility across themes |
 | Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) uses [actions and subscriptions](docs/actions.md), [concurrent tasks](docs/phase7.md#79-并发任务组) and [JSON diagnostics](docs/phase7.md#73-代码排版与-json) on macOS and Web |
+| Coordinate macOS windows | [Run two counters](docs/phase7.md#716-macos-多窗口) with independent state and [send a message to the other window](examples/peers/main.mbt) |
 | Check an interaction | [Capture screenshots and replay UI tests](docs/ui-testing.md) in Chromium and WebKit, or capture a native macOS first frame |
 | Find repeated work | Inspect [view builds](docs/phase7.md#711-局部更新与子树复用) with `--updates` and [layout reuse](docs/phase7.md#712-布局复用与工作量统计) with `--layout` |
 
@@ -159,7 +160,7 @@ The four templates support macOS, Windows x64 and Web. RequestLab is a separate 
 
 | Platform | Verified scope | Remaining checks |
 |---|---|---|
-| [macOS](examples/workbench/) | AppKit, Metal and CoreText workbench with multiple windows, native menus, IME and accessibility. CI runs 13 scripted scenarios. | The 7.14 single-window 120 Hz probe presented 90/90 frames. Multi-window measurements at 120 Hz remain open. |
+| [macOS](examples/workbench/) | The SDK supports [peer windows](examples/peers/) with AppKit, Metal and CoreText. The workbench also exercises native menus, IME and accessibility. CI runs 13 scripted scenarios. | The 7.14 single-window 120 Hz probe presented 90/90 frames. Multi-window measurements at 120 Hz remain open. |
 | [Windows x64](docs/windows-acceptance.md) | Single-window Win32, D3D11, DirectWrite, TSF and UI Automation. MSVC tests, 14 replays and a WARP smoke test of the extracted kit passed. | Mixed DPI, Microsoft Pinyin, Narrator, single-display DXGI counters and paired hardware benchmarks. |
 | [Web](platform/web/WEB_ABI.md) | Wasm-GC and Canvas2D. Chrome tests cover EditContext and the accessibility tree. WebKit and Chromium cover fallback input, simulated composition, touch and pixels at DPR 1 and 2. | Safari on real devices, desktop and mobile Chinese IMEs, screen readers and visual checks. |
 | [iOS / iPadOS](docs/probes/p40c-ios-probe-report.md) | Device and Simulator builds. UIKit rendered to Metal drawables in Simulator. The [admission checker](scripts/check_ios_admission.py) evaluates recorded composition and display callbacks. | Signed-device tests of composition while scrolling and 120 Hz callbacks, then a custom input host. |

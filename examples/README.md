@@ -8,6 +8,7 @@ To see how cancellation works, send a slow request, open a second tab and send a
 
 ## In this repository
 
+- [Peer windows](peers/main.mbt) runs two independent counters on macOS. Move the smaller window aside, send a point to the other window and close one. The next send reopens its counterpart with a fresh ID. See the [launch commands](../docs/phase7.md#716-macos-多窗口).
 - [Workbench](workbench_app/) combines a virtual list, text editing and a command palette.
 - [Gallery](gallery_app/) shows controls, keyboard navigation and accessibility.
 - [Log viewer](logviewer_app/) demonstrates search and batched updates in a virtual list.

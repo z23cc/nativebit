@@ -430,8 +430,8 @@ jobs:
       - name: moon test (macOS demo & Phase 1 gates)
         run: MTL_DEBUG_LAYER=1 moon test --target native examples/demo
 
-      - name: moon build --release (macOS demo)
-        run: moon build --target native --release --strip examples/demo
+      - name: moon build --release (macOS demo and peer windows)
+        run: moon build --target native --release --strip examples/demo examples/peers
 
       - name: moon test (macOS Phase 2 workbench gates)
         run: MTL_DEBUG_LAYER=1 moon test --target native examples/workbench

@@ -83,10 +83,10 @@ Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) �
 
 ### 2.5 从请求到响应
 
-[`http`](../http/) 负责跨平台的请求校验、JSON 诊断和响应类型。独立项目 RequestLab 用自己的状态保存当前请求编号，收到结果时再次核对该编号，避免取消或替换前发出的请求覆盖当前结果。
+[`http`](../http/) 负责跨平台的请求校验、JSON 诊断和响应类型。独立项目 RequestLab 为每份草稿保存各自的在途请求编号，收到结果时再次核对该编号，避免取消或替换前发出的请求覆盖当前结果。
 
-- **macOS** 在窗口的 [`WindowSource`](../element/window_source.mbt) 中轮询[客户端](../platform/macos/http_client/)。[`TaskSlot`](../element/task_slot.mbt) 在 UI 线程管理可替换的任务句柄，平台适配器负责后台执行和取消。
-- **Web** 在每帧的 `beforeStep` 中安排同步，由 [Fetch 适配器](../platform/web/http_client.mjs)读取请求编号。收到响应后，入口调用 `WebDriver::post_message` 投递结果，成功才唤醒宿主。Windows 尚无对应的 HTTP 适配器。
+- **macOS** 在窗口的 [`WindowSource`](../element/window_source.mbt) 中轮询[客户端](../platform/macos/http_client/)。[`TaskGroup`](../element/task_group.mbt) 在 UI 线程按编号管理并发任务句柄，平台适配器负责后台执行和取消。
+- **Web** 在每帧的 `beforeStep` 中安排同步，由 [Fetch 适配器](../platform/web/http_client.mjs)读取有序请求集合。每个请求单独持有 AbortController。收到响应后，入口调用 `WebDriver::post_message` 投递结果，成功才唤醒宿主。Windows 尚无对应的 HTTP 适配器。
 
 [外观和密度](phase7.md#72-主题与控件)由应用状态选择，`CodeDocument` 保存文本和词元，显示时才按主题生成 UTF-16 颜色区间。[代码排版](phase7.md#73-代码排版与-json)沿用形状 ID 和 NBFP v1。macOS 与 Web 支持局部着色，Windows 回退到普通文本。
 
@@ -170,7 +170,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 4](phase4-spec.md) · 进行中 | 共享工作台和平台接口已落地。Windows 与 Web 待人工验收，iOS 待签名真机验证 |
 | [Phase 5](phase5-spec.md) · 预览准备 | Counter、Gallery 和日志查看器已在 macOS 和 Web 实测。[资源与性能记录](phase5-spec.md#53-资源与性能验收)覆盖持续滚动、空闲、开关窗与浏览器重挂。Windows 桌面交互和硬件对照待验。移动端等待[实体设备准入](phase5-spec.md#54-移动端准入决定) |
 | [Phase 6](phase6.md) · 已集成至 6.6 | 七个组件、拖动捕获、开发重启和应用打包。Explorer 支持[分帧任务](phase6.md#64-排序和导入也可取消)、[后台读取](phase6.md#65-后台读取文件)、[桌面多选、拖放、最近文件和偏好](phase6.md#66-桌面文件选择与偏好)。 |
-| [Phase 7](phase7.md) · 已集成至 7.8 | [组合控件与样式](headless.md)、[多标签模块和动作目录](actions.md)、窗口任务、HTTP、主题与密度、代码排版和 JSON 诊断。统一 CLI 支持 SDK 快照、严格复建和 [UI 检查与回放](ui-testing.md)。[四套模板与独立应用验证](phase7.md#74-本地验证记录) |
+| [Phase 7](phase7.md) · 已集成至 7.9 | [组合控件与样式](headless.md)、[多标签模块和动作目录](actions.md)、[并发任务组](phase7.md#79-并发任务组)、HTTP、主题与密度、代码排版和 JSON 诊断。统一 CLI 支持 SDK 快照、严格复建和 [UI 检查与回放](ui-testing.md)。[四套模板与独立应用验证](phase7.md#74-本地验证记录) |
 
 独立应用复用 `@element.App`。[外部计数器](../templates/counter/app/counter.mbt.in)只定义状态、视图与更新逻辑。macOS 和 Windows 通过 [WindowSession](../element/single_window.mbt) 共享事件处理、关闭与重试策略，各自负责窗口、时钟和系统端口。浏览器入口通过 [WebDriver](../platform/web/driver.mbt) 连接同一份应用与 [JS 宿主](../platform/web/js/nb_web_host.mjs)。[构建工具](../scripts/nativebit.py)在消费者的临时工作区链接静态库或生成 Web 站点。
 

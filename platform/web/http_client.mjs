@@ -17,15 +17,28 @@ async function readText(response, controller) {
 }
 
 export function connectHttp(context) {
-  let active = null, last = 0, disposed = false;
-  async function send(id, url, controller) {
+  return transport(context, 1, false);
+}
+
+export function connectHttpGroup(context, capacity) {
+  if (!Number.isSafeInteger(capacity) || capacity <= 0) throw new RangeError("Expected a positive HTTP capacity");
+  return transport(context, capacity, true);
+}
+
+function transport(context, capacity, indexed) {
+  const active = new Map();
+  let last = 0, disposed = false;
+  async function send(id, index, controller) {
+    const field = name => indexed ? context.exports[name](index) : context.exports[name]();
     const start = performance.now();
     const timer = setTimeout(() => controller.abort(), 15000);
+    controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
     let status = 0, result;
     try {
-      const body = context.exports.request_body();
+      const url = field("request_url");
+      const body = field("request_body");
       const headers = new Headers();
-      for (const line of context.exports.request_headers().split("\n")) {
+      for (const line of field("request_headers").split("\n")) {
         if (!line) continue;
         const colon = line.indexOf(":");
         headers.append(line.slice(0, colon), line.slice(colon + 1).trim());
@@ -44,31 +57,44 @@ export function connectHttp(context) {
     } finally {
       clearTimeout(timer);
     }
-    if (active !== controller || disposed) return;
-    active = null;
+    if (active.get(id) !== controller) return;
+    active.delete(id);
+    if (indexed) queueMicrotask(sync);
     if (context.exports.receive(id, status, Math.round(performance.now() - start), result)) {
       context.wake();
     }
   }
   function sync() {
     if (disposed) return;
-    const id = context.exports.request_ticket();
-    if (id === last) return;
-    last = id;
-    active?.abort();
-    active = null;
-    if (id) {
-      active = new AbortController();
-      void send(id, context.exports.request_url(), active);
+    const pending = new Map();
+    const count = indexed ? context.exports.request_count() : 1;
+    for (let i = 0; i < count; i++) {
+      const id = indexed ? context.exports.request_ticket(i) : context.exports.request_ticket();
+      if (id > 0) pending.set(id, i);
+    }
+    for (const [id, controller] of active) {
+      if (!pending.has(id)) {
+        active.delete(id);
+        controller.abort();
+      }
+    }
+    if (!indexed && !pending.size) last = 0;
+    // The snapshot is ordered by ticket. Unadmitted work stays in the model.
+    for (const [id, index] of pending) {
+      if (active.size >= capacity) break;
+      if (indexed ? id <= last : id === last) continue;
+      last = id;
+      const controller = new AbortController();
+      active.set(id, controller);
+      void send(id, index, controller);
     }
   }
   return {
-    // Run after input dispatch, including frames that go straight to idle.
     beforeStep: () => queueMicrotask(sync),
     dispose() {
       disposed = true;
-      active?.abort();
-      active = null;
+      for (const controller of active.values()) controller.abort();
+      active.clear();
     }
   };
 }

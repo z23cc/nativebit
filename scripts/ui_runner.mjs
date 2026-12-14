@@ -30,6 +30,10 @@ function validateScene(config) {
         typeof row.body !== "string") {
       throw new Error("Expected a GET/POST fixture under https://nativebit.test/api/ with status and body");
     }
+    if (row.delayMs !== undefined &&
+        (!Number.isInteger(row.delayMs) || row.delayMs < 0 || row.delayMs > 60000)) {
+      throw new Error("Expected fixture delayMs in 0..60000");
+    }
     const key = row.method + " " + row.url;
     if (routes.has(key)) throw new Error("Duplicate response: " + key);
     routes.add(key);
@@ -75,7 +79,7 @@ async function mount(page, site, inspectActions, responses = []) {
     const file = files.get(route.request().url());
     return file ? route.fulfill(file) : route.abort();
   });
-  // Resolve fixtures in the browser microtask queue, before another frame advances the clock.
+  // Use the page clock so overlapping requests complete at reproducible times.
   if (responses.length) await page.addInitScript(rows => {
     const fetch = window.fetch.bind(window);
     window.fetch = async (input, init) => {
@@ -83,6 +87,17 @@ async function mount(page, site, inspectActions, responses = []) {
       const row = rows.find(r => r.method === request.method && r.url === request.url);
       if (!row) return fetch(request);
       request.signal.throwIfAborted();
+      if (row.delayMs) await new Promise((resolve, reject) => {
+        const abort = () => {
+          clearTimeout(timer);
+          reject(request.signal.reason);
+        };
+        const timer = setTimeout(() => {
+          request.signal.removeEventListener("abort", abort);
+          resolve();
+        }, row.delayMs);
+        request.signal.addEventListener("abort", abort, { once: true });
+      });
       const body = [204, 205, 304].includes(row.status) ? null : row.body;
       return new Response(body, { status: row.status, headers: { "Content-Type": "application/json" } });
     };

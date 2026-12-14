@@ -885,6 +885,7 @@ pub fn[H, M] TaskGroup::dispose(Self[H, M]) -> Unit
 pub fn[H, M] TaskGroup::new(Int32, (H) -> Unit) -> Self[H, M]
 pub fn[H, M] TaskGroup::poll(Self[H, M], UInt64, read? : (H) -> TaskUpdate[M]?) -> (Int32, TaskUpdate[M])?
 pub fn[H, M] TaskGroup::post(Self[H, M], Int32, TaskUpdate[M]) -> Bool
+pub fn[H, M] TaskGroup::post_status(Self[H, M], Int32, TaskUpdate[M]) -> StreamPostResult
 pub fn[H, M] TaskGroup::start(Self[H, M], Int32, () -> H, timeout? : (UInt64, M)) -> Bool
 pub fn[H, M] TaskGroup::tickets(Self[H, M]) -> Array[Int32]
 

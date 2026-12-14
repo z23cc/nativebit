@@ -200,7 +200,7 @@ to check worker use, fallback and input ordering.
 
 ## 6. Optional HTTP transport
 
-The standalone RequestLab app uses [`connectHttp`](http_client.mjs). This adapter is optional and adds no imports to the minimal Web preview. In `web/app.mjs` import it from `./js/http_client.mjs` so [`run` and `package`](../../docs/package-app.md#deployment-contents) include the file. Deploy it with the matching Wasm and host modules.
+The [HTTP adapter](http_client.mjs) offers `connectHttp` for one request and `connectHttpGroup` for concurrent requests. This adapter is optional and adds no imports to the minimal Web preview. In `web/app.mjs` import it from `./js/http_client.mjs` so [`run` and `package`](../../docs/package-app.md#deployment-contents) include the file. Deploy it with the matching Wasm and host modules.
 
 Pass the `startApp` setup context to `connectHttp(context)`. Call the returned object's `beforeStep()` on every step. It queues a microtask to read the request after synchronous input processing, including steps that go idle. Call `dispose()` when unmounting.
 
@@ -211,6 +211,18 @@ Pass the `startApp` setup context to `connectHttp(context)`. Call the returned o
 | `receive(id, status, ms, text)` | Queue the result with `WebDriver::post_message`. Return 1 to wake the host on successful enqueue. HTTP errors retain their status. Status zero signals a transport failure. |
 
 The adapter omits credentials, rejects redirects and limits responses to 256 KiB with a 15-second timeout. Browser CORS rules still apply. Replacement and disposal suppress late completions. Application state must also reject stale messages already in the queue.
+
+### Concurrent requests
+
+RequestLab calls `connectHttpGroup(context, 4)` with the same lifecycle hooks and
+`receive` export. Pass a positive integer capacity. Export `request_count()` and
+the four request getters above with a zero-based Int32 index. The snapshot
+includes all outstanding requests in ascending ticket order. Allocate positive
+tickets strictly increasing across the entire window. Never reuse one after
+cancellation. The adapter captures the fields synchronously at admission and
+tracks each Fetch by ticket, so removing an earlier row cannot redirect its reply.
+When capacity is full, keep waiting requests in the snapshot. Removing a ticket
+cancels only its transfer. Disposing the adapter cancels all remaining transfers.
 
 ## 7. Optional action inspection
 

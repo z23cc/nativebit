@@ -6,7 +6,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.8** · [Add a searchable picker](docs/headless.md#搜索和选择) or style menus, popovers and dialogs. [Build custom control skins](docs/headless.md) with shared keyboard behavior and accessibility. Buttons, checkboxes, switches, radio groups, segmented controls and tabs keep their existing base APIs.
+**Phase 7.9** · [Run multiple tasks in a window](docs/phase7.md#79-并发任务组). Bound concurrent work, coalesce progress, consume subscription events and cancel by ticket. RequestLab runs up to four independent HTTP requests on macOS and Web.
+
+[Add a searchable picker](docs/headless.md#搜索和选择) or style menus, popovers and dialogs. [Build custom control skins](docs/headless.md) with shared keyboard behavior and accessibility. Buttons, checkboxes, switches, radio groups, segmented controls and tabs keep their existing base APIs.
 
 [Define shared actions and manage independent tabs](docs/actions.md). Use `actions` or `inspect --actions` to discover Web commands and `invoke` to run them in a scene.
 
@@ -294,7 +296,7 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 DCode CI runs the portable suite on Linux for branch pushes and pull requests, then checks the wire ABI and Web preview budgets. See `.woodpecker.yaml` in the source checkout. GitHub Actions also runs the platform matrix on `main` and pull requests, including macOS and Windows host tests.
 
-In the local 7.8 run the portable suite passed 500 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 483. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+In the local 7.9 run the portable suite passed 507 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 490. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element headless base http examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app

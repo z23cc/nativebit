@@ -75,18 +75,30 @@ pub fn[H, M] TaskGroup::post(
   ticket : Int32,
   update : TaskUpdate[M],
 ) -> Bool {
+  self.post_status(ticket, update) is Accepted
+}
+
+///|
+/// Retry only Backpressured. An already queued terminal update permanently
+/// ends admission for this ticket, even before the handle is released.
+pub fn[H, M] TaskGroup::post_status(
+  self : TaskGroup[H, M],
+  ticket : Int32,
+  update : TaskUpdate[M],
+) -> StreamPostResult {
   for job in self.jobs {
     if job.ticket == ticket {
       match job.pending {
         None | Some(Progress(_)) => {
           job.pending = Some(update)
-          return true
+          return Accepted
         }
-        _ => return false
+        Some(Event(_)) => return Backpressured
+        Some(Complete(_)) => return Dropped
       }
     }
   }
-  false
+  Dropped
 }
 
 ///|

@@ -24,3 +24,4 @@ steps:
       - moon test --target all $$(sed -n 's/^tests=//p' /tmp/packages)
       - python3 -B scripts/check_wire_abi_parity.py
       - python3 -B scripts/check_web_preview.py
+      - node --test scripts/test_http_group.mjs

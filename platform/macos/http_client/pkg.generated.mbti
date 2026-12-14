@@ -18,6 +18,14 @@ pub fn Client::dispose(Self) -> Unit
 pub fn Client::new() -> Self
 pub fn Client::poll(Self, (Int32, @http.Request)?) -> (Int32, Result[@http.Response, String])?
 
+pub struct ClientGroup {
+  // private fields
+}
+pub fn ClientGroup::active(Self) -> Bool
+pub fn ClientGroup::dispose(Self) -> Unit
+pub fn ClientGroup::new(Int32) -> Self
+pub fn ClientGroup::poll(Self, Array[(Int32, @http.Request)]) -> (Int32, Result[@http.Response, String])?
+
 // Type aliases
 
 // Traits

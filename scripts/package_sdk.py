@@ -58,6 +58,7 @@ REQUIRED = {
     "templates/counter/web/app.mjs.in",
     "element/window_source.mbt",
     "element/task_slot.mbt",
+    "element/task_group.mbt",
     "base/appearance.mbt",
     "base/code.mbt",
     "http/moon.pkg",

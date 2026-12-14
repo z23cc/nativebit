@@ -1,8 +1,8 @@
 # Phase 7 · 窗口后台任务、HTTP、主题、代码排版与开发工具
 
-[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [验证记录](#74-本地验证记录)
+[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [验证记录](#74-本地验证记录)
 
-**已集成到 7.8**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+**已集成到 7.9**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
 Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -208,7 +208,7 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 
 [动作与模块指南](actions.md)说明如何用一个 MVU 更新函数处理多个子模块。SDK 提供 `ActionCatalog` 和 `ModuleSet`。Web CLI 增加 `actions`、`inspect --actions` 和脚本步骤 `invoke`。这些接口保留原有帧协议，旧应用可继续使用原有 UI 命令。
 
-独立应用 RequestLab 在 macOS 与 Web 共享四标签工作区、命令面板与快捷键。每份草稿保留自己的请求、响应和搜索状态。整个窗口只有一个在途请求，切换标签不会取消，关闭请求所属标签会取消客户端等待。草稿仅驻留内存。原生系统菜单、Windows 版 RequestLab 和多窗口运行时不在本阶段范围内。
+独立应用 RequestLab 在 macOS 与 Web 共享四标签工作区、命令面板与快捷键。每份草稿保留自己的请求、响应和搜索状态。7.6 的窗口只有一个在途请求，[7.9](#79-并发任务组) 起每份草稿可独立发送。切换标签不会取消，关闭请求所属标签会取消客户端等待。草稿仅驻留内存。原生系统菜单、Windows 版 RequestLab 和多窗口运行时不在本阶段范围内。
 
 ## 7.7 控件行为与设计系统
 
@@ -221,3 +221,41 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 [搜索和选择](headless.md#搜索和选择)示例展示如何用 `ComboBoxModel` 管理查询、高亮和分页。Select、菜单、对话框、提示和状态通知共享无样式行为。新增的 [Popover](headless.md#弹层与菜单) 可锚定到任意带键控件。原有 base 接口和 NBAX 协议不变。
 
 独立应用 RequestLab 在 **Jump to** 中按请求名称、方法或地址切换草稿。34 步回放覆盖过滤、键盘与指针选择、空结果、外部点击和焦点恢复。Chromium 和 WebKit 均已通过。另用新框架运行未修改的 RequestLab 7.7，同机回放原有三个场景，16 张画布截图均与各自的 7.7 基线逐像素一致。这些检查不覆盖系统输入法的真实候选窗和读屏器。
+
+## 7.9 并发任务组
+
+一个新任务替换旧任务时继续用 [TaskSlot](../element/task_slot.mbt)。几个任务需要同时进行时，在 UI 线程持有一个 [TaskGroup](../element/task_group.mbt)。以下例子用整数模拟平台句柄，时间来自同一单调时钟。
+
+```mbt
+test "task group" {
+  let released : Array[Int] = []
+  let tasks : @element.TaskGroup[Int, String] = @element.TaskGroup::new(
+    2, handle => released.push(handle),
+  )
+  defer tasks.dispose()
+  assert_true(tasks.start(1, () => 41, timeout=(5000UL, "timeout")))
+  assert_true(tasks.start(2, () => 42))
+  assert_true(tasks.post(1, Progress("10%")))
+  assert_true(tasks.post(1, Progress("80%")))
+  assert_true(tasks.post(2, Event("first chunk")))
+  assert_eq(tasks.poll(100UL), Some((1, Progress("80%"))))
+  assert_eq(tasks.poll(101UL), Some((2, Event("first chunk"))))
+  assert_eq(tasks.poll(5000UL), Some((1, Complete("timeout"))))
+  assert_true(tasks.cancel(2))
+  assert_eq(released, [41, 42])
+}
+```
+
+- **启动**。每组使用正整数递增编号。满员时 `start` 返回 false，不调用启动函数，也不占用编号。应用保留等待中的任务并按编号顺序重试。容量小于等于零时不接收任务。启动失败可用可空句柄表达，在读取时返回错误消息作为终态，释放时跳过空句柄。
+- **持续事件**。每个任务最多暂存一条消息。`Progress` 可被任何后续消息替换。`Event` 和 `Complete` 占用槽位时继续投递会返回 false。需要区分原因时用 `post_status`。它与运行时的追加流复用 `StreamPostResult`，`Accepted` 表示已接收，`Backpressured` 表示普通事件尚未消费，稍后可重试。未知、已取消或已有终态的任务返回 `Dropped`，停止投递。不要用进度传递不可丢失的文本分片。
+- **轮询**。`poll(now_ms, read=...)` 轮流访问任务，一次最多返回一条带编号的消息。只有没有暂存消息且未到期的任务才会调用可选的非阻塞读取函数。它可返回 `None`、持续事件、进度或终态。每个任务选用一种消息来源，避免持续推送遮住同一任务的读取回调。
+- **超时**。`timeout` 为绝对毫秒截止时间和终态消息。到期由轮询观察，已入队的终态优先，已接收的普通事件先交付、下一轮再给出超时，进度可以丢弃。取消会直接丢弃待处理消息。交付终态前、取消时或销毁组时释放句柄，每个句柄只释放一次。`dispose` 后不能重新启动。
+- **宿主**。任务组不创建线程或定时器。平台工作线程只操作平台资源，回调不能阻塞或重入任务组。桌面用 `WindowSource` 在处理输入后轮询，按 `active()` 决定是否需要定时唤醒。Web 回到 UI 线程后再投递，按需唤醒宿主。应用更新时还须核对编号，拒绝离开任务组后才失效的消息。
+
+### 并发 HTTP
+
+RequestLab 每个标签允许一个在途请求。窗口统一分配编号，每次提供按编号升序排列的完整在途集合，包含等待空位的请求。删掉编号只取消对应任务，切换标签不会取消。请求完成后用原编号查找仍在等待的草稿，关闭或重新发送后不会接收原来的回复。
+
+macOS 创建 `@http_client.ClientGroup::new(4)`，用 `client.poll(requests)` 处理 `Array[(Int, @http.Request)]`。返回值、唤醒与清理方式同 [单请求客户端](#macos)。Web 使用 [connectHttpGroup](../platform/web/WEB_ABI.md#concurrent-requests)，通过 `request_count()` 和四个按索引读取的函数提供同一快照。每个请求沿用 15 秒传输超时和 256 KiB 响应上限，等待空位的时间不计入传输超时。取消不会撤回服务端已处理的操作。
+
+[共享测试](../element/task_group_test.mbt)覆盖轮询、截止时间、容量与资源释放。`node --test scripts/test_http_group.mjs` 验证 Fetch 乱序、补位、取消与旧接口。独立应用的 `tests/concurrent.json` 使用 [延迟响应](ui-testing.md) 在两个浏览器复现并发和独立取消。

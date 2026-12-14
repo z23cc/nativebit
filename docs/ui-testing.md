@@ -80,7 +80,7 @@ python3 -B "$cli" inspect RequestLab --actions --script RequestLab/tests/workspa
 
 fill 可用 text 代替 value。fill 和 type 省略目标时操作已聚焦的编辑器。指针点击使用节点与可见画布交集的中心。assert 和 waitFor 可匹配 value、text、focused、selection、checked、selected、disabled、visible 和 inViewport。text 精确匹配标签或值，省略目标时搜索整棵树。仅指定目标时检查存在。visible 检查几何尺寸，inViewport 另检查视口相交。waitFor 默认 2000 ms，按最多 32 ms 推进，单次等待上限 10000 ms。快照名用字母或数字开头，允许中划线和下划线，最多 64 个字符，大小写不区分，禁止重复及 failure、report。
 
-Web 运行器在全新浏览器上下文加载打包使用的站点文件，拦截 HTTP 请求，缺省中止站点外请求。可在脚本顶层提供固定 Fetch 响应，例如 `"responses":[{"method":"GET","url":"https://nativebit.test/api/status","status":200,"body":"{}"}]`。只接受虚拟站点的 /api/ 路径和 GET 或 POST，按方法及完整 URL 匹配。响应在浏览器微任务内返回，仍走应用解析和更新逻辑。真实网络、系统输入法与读屏器需另行验证。请只构建和执行可信项目。
+Web 运行器在全新浏览器上下文加载打包使用的站点文件，拦截 HTTP 请求，缺省中止站点外请求。可在脚本顶层提供固定 Fetch 响应，例如 `"responses":[{"method":"GET","url":"https://nativebit.test/api/status","status":200,"body":"{}"}]`。只接受虚拟站点的 /api/ 路径和 GET 或 POST，按方法及完整 URL 匹配。默认在浏览器微任务内返回。为单条响应添加 `"delayMs":350` 可推迟 350 毫秒，使用与 `wait` 相同的虚拟时钟，接受 0 到 60000 的整数。可据此构造后发先到的响应，等待期间取消 Fetch 会撤销计时。真实网络、系统输入法与读屏器需另行验证。请只构建和执行可信项目。
 
 ## 设计依据
 

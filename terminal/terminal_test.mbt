@@ -112,3 +112,44 @@ test "terminal clamps nonpositive dimensions to a usable screen" {
   assert_eq(terminal.screen()[0].length(), 1)
   assert_eq(terminal.transcript(), ["a"])
 }
+
+///|
+test "terminal preserves pending wrap when only the height changes" {
+  let terminal = @terminal.Terminal::new(2, 3)
+  terminal.feed(b"abc")
+  terminal.resize(3, 3)
+  terminal.feed(b"d")
+  assert_eq(terminal.transcript(), ["abc", "d", ""])
+}
+
+///|
+test "terminal continues in the new column when the screen widens" {
+  let terminal = @terminal.Terminal::new(2, 3)
+  terminal.feed(b"abc")
+  terminal.resize(2, 4)
+  terminal.feed(b"d")
+  assert_eq(terminal.transcript(), ["abcd", ""])
+}
+
+///|
+test "terminal restores pending wrap with both cursor save sequences" {
+  for pair in [(b"\x1b7", b"\x1b8"), (b"\x1b[s", b"\x1b[u")] {
+    let (save, restore) = pair
+    let terminal = @terminal.Terminal::new(2, 3)
+    terminal.feed(b"abc")
+    terminal.feed(save)
+    terminal.feed(b"\x1b[2;3H")
+    terminal.feed(restore)
+    terminal.feed(b"d")
+    assert_eq(terminal.transcript(), ["abc", "d"])
+  }
+}
+
+///|
+test "terminal restores a saved pending wrap at the new column after widening" {
+  let terminal = @terminal.Terminal::new(2, 3)
+  terminal.feed(b"abc\x1b7\x1b[2;3H")
+  terminal.resize(2, 4)
+  terminal.feed(b"\x1b8d")
+  assert_eq(terminal.transcript(), ["abcd", ""])
+}

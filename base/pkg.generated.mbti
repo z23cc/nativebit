@@ -94,6 +94,8 @@ pub fn[Msg] roving_vertical(@element.Element[Msg]) -> @element.Element[Msg]
 
 pub fn[Msg] row(Array[@element.Element[Msg]], gap? : Float) -> @element.Element[Msg]
 
+pub fn[Msg] segmented_control(String, Array[RadioOption[Msg]], UInt64, Theme, UInt64, disabled? : Bool) -> @element.Element[Msg]
+
 pub fn select_update(SelectModel, SelectEvent, Array[SelectOption], UInt64, visible_rows? : Int32) -> (SelectModel, SelectOutcome)
 
 pub fn[Msg] select_view(SelectModel, (SelectEvent) -> Msg, String, Array[SelectOption], UInt64, Theme, UInt64, placeholder? : String, disabled? : Bool, visible_rows? : Int32, width_pt? : Float) -> (@element.Element[Msg], @element.OverlayEntry[Msg]?)
@@ -110,11 +112,13 @@ pub fn split_pane_update(SplitPaneModel, SplitPaneEvent, min_pt? : Float, max_pt
 
 pub fn[Msg] split_pane_view(SplitPaneModel, (SplitPaneEvent) -> Msg, @element.Element[Msg], @element.Element[Msg], Theme, UInt64, min_pt? : Float, max_pt~ : Float, label? : String, disabled? : Bool, handle_pt? : Float) -> @element.Element[Msg]
 
+pub fn[Msg] status_badge(String, BadgeTone, Theme) -> @element.Element[Msg]
+
 pub fn[Msg] tabs(String, Array[TabItem[Msg]], UInt64, @element.Element[Msg], Theme, UInt64, disabled? : Bool, gap? : Float) -> @element.Element[Msg]
 
 pub fn text_input_update(TextInputModel, TextInputEvent) -> (TextInputModel, TextInputOutcome)
 
-pub fn[Msg] text_input_view(TextInputModel, (TextInputEvent) -> Msg, Theme, UInt64, label? : String, error? : String, multiline? : Bool, show_clear? : Bool, disabled? : Bool, width_pt? : Float, input_h_pt? : Float) -> @element.Element[Msg]
+pub fn[Msg] text_input_view(TextInputModel, (TextInputEvent) -> Msg, Theme, UInt64, label? : String, show_label? : Bool, error? : String, multiline? : Bool, show_clear? : Bool, disabled? : Bool, width_pt? : Float, input_h_pt? : Float) -> @element.Element[Msg]
 
 pub fn[Msg] toast(String, Theme, UInt64, width_pt? : Float) -> @element.OverlayEntry[Msg]
 
@@ -133,6 +137,25 @@ pub fn[Msg] virtual_list_view(VirtualListModel, (VirtualListEvent) -> Msg, Theme
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Accent {
+  Teal
+  Indigo
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BadgeTone {
+  Neutral
+  Highlight
+  Negative
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ColorScheme {
+  Light
+  Dark
+}
+
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) struct CommandItem {
   id : UInt32
@@ -221,6 +244,12 @@ pub(all) struct DataGridSort {
 pub(all) enum DataGridSortDir {
   Ascending
   Descending
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Density {
+  Regular
+  Compact
 }
 
 #derive(Eq, @debug.Debug)
@@ -380,6 +409,15 @@ pub(all) enum SliderOutcome {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Spacing {
+  Xs
+  Sm
+  Md
+  Lg
+  Xl
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum SplitPaneEvent {
   DragStart
   DragMove(Float)
@@ -458,6 +496,8 @@ pub(all) struct Theme {
 }
 pub fn Theme::dark() -> Self
 pub fn Theme::light() -> Self
+pub fn Theme::resolve(ColorScheme, density? : Density, accent? : Accent) -> Self
+pub fn Theme::space(Self, Spacing) -> Float
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TreeBranch {

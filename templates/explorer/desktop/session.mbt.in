@@ -10,7 +10,7 @@ fn Launch::remember(self : Launch) -> Unit {
   let list : Array[(UInt64, String)] = []
   for i, path in self.paths {
     if !list.any(entry => entry.1 == path) {
-      let mut id = self.ticket.to_uint64() * 8UL + i.to_uint64()
+      let mut id = self.job.ticket().to_uint64() * 8UL + i.to_uint64()
       for (key, old) in self.recent {
         if path == old {
           id = key
@@ -41,9 +41,9 @@ pub fn Launch::events(
   guard !self.closed else { return Finished }
   let prefs = @app.desktop_preferences(state)
   self.changed = if self.saved == Some(prefs) { None } else { Some(prefs) }
-  if !self.paths.is_empty() && !@app.accepts_import(state, self.ticket) {
-    self.release()
-    if @app.committed_ticket(state) == self.ticket {
+  if !self.paths.is_empty() && !@app.accepts_import(state, self.job.ticket()) {
+    self.job.clear()
+    if @app.committed_ticket(state) == self.job.ticket() {
       self.remember()
     }
     self.paths = []
@@ -80,9 +80,9 @@ pub fn Launch::events(
     )
     return Message(
       if self.error is Some(reason) {
-        @app.local_failure(self.ticket, reason)
+        @app.local_failure(self.job.ticket(), reason)
       } else {
-        @app.local_begin(self.ticket, self.paths.length())
+        @app.local_begin(self.job.ticket(), self.paths.length())
       },
     )
   }

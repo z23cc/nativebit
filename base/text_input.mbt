@@ -64,13 +64,14 @@ pub fn text_input_update(
 }
 
 ///|
-/// Render a thin styled TextInput with optional label, error message, and non-focusable Clear button.
+/// Render a styled TextInput. With show_label=false the label still names the field for AX.
 pub fn[Msg] text_input_view(
   model : TextInputModel,
   lift : (TextInputEvent) -> Msg,
   theme : Theme,
   input_key : UInt64,
   label~ : String = "",
+  show_label~ : Bool = true,
   error~ : String = "",
   multiline~ : Bool = false,
   show_clear~ : Bool = false,
@@ -82,7 +83,7 @@ pub fn[Msg] text_input_view(
   let border_c = if has_err { theme.border_error } else { theme.border }
   let fg_c = if disabled { theme.text_disabled } else { theme.text_primary }
   let kids : Array[@element.Element[Msg]] = []
-  if label.length() > 0 {
+  if show_label && label.length() > 0 {
     kids.push(
       @element.text(
         label,

@@ -226,30 +226,94 @@ pub fn[Msg] radio_group(
   key : UInt64,
   disabled~ : Bool = false,
 ) -> @element.Element[Msg] {
+  choice_group(label, options, selected, theme, key, disabled, segmented=false)
+}
+
+///|
+/// A horizontal radio group with short labels. Keys and navigation follow radio_group.
+pub fn[Msg] segmented_control(
+  label : String,
+  options : Array[RadioOption[Msg]],
+  selected : UInt64,
+  theme : Theme,
+  key : UInt64,
+  disabled~ : Bool = false,
+) -> @element.Element[Msg] {
+  choice_group(label, options, selected, theme, key, disabled, segmented=true)
+}
+
+///|
+fn[Msg] choice_group(
+  label : String,
+  options : Array[RadioOption[Msg]],
+  selected : UInt64,
+  theme : Theme,
+  key : UInt64,
+  disabled : Bool,
+  segmented~ : Bool,
+) -> @element.Element[Msg] {
   let rows = options.map(opt => {
     let checked = opt.key == selected
     let off = disabled || opt.disabled
-    checkable_row(
+    let parts = if segmented {
+      let fg = if off {
+        theme.text_disabled
+      } else if checked {
+        theme.accent
+      } else {
+        theme.text_muted
+      }
+      [
+        @element.text(
+          opt.label,
+          size_pt=theme.font_size_pt,
+          color=fg,
+          wrap=false,
+        ).ax_hidden(),
+      ]
+    } else {
+      [
+        checkable_indicator(checked, true, theme, off),
+        checkable_label(opt.label, theme, off),
+      ]
+    }
+    let row = checkable_row(
       RadioButton(checked),
       opt.label,
       opt.msg,
       theme,
       opt.key,
       off,
-      [
-        checkable_indicator(checked, true, theme, off),
-        checkable_label(opt.label, theme, off),
-      ],
+      parts,
       roving_selected=checked,
     )
+    if !segmented {
+      row
+    } else {
+      let segment = row.justify_content(Center).padding_xy(theme.space(Md), 0.0)
+      if checked {
+        segment.bg(theme.bg_elevated).border(1.0, theme.border)
+      } else {
+        segment
+      }
+    }
   })
-  let el = @element.div()
+  let group = @element.div()
     .key(key)
     .ax(role=RadioGroup, label~)
-    .col()
     .flex_shrink(0.0)
     .focus_group(@engine.focus_group_roving_both)
     .children(rows)
+  let el = if segmented {
+    group
+    .row()
+    .padding(3.0)
+    .radius(theme.radius_pt + 3.0)
+    .bg(theme.bg_input)
+    .border(1.0, theme.border)
+  } else {
+    group.col()
+  }
   if disabled {
     el.disabled()
   } else {

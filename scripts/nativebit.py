@@ -351,6 +351,8 @@ def stage_web(site: Path, project: Path, wasm: Path) -> None:
         ):
             raise ValueError("missing web/files-worker.mjs required by the Explorer entry point")
     (site / "js").mkdir(parents=True)
+    if "./js/http_client.mjs" in entry:
+        shutil.copyfile(SDK / "platform/web/http_client.mjs", site / "js/http_client.mjs")
     for name in assets:
         shutil.copyfile(web / name, site / name)
     for source in (SDK / "platform/web/js").glob("nb_*.mjs"):

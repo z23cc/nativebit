@@ -860,6 +860,15 @@ pub(all) enum StreamPostResult {
   Backpressured
 }
 
+pub struct TaskSlot[H] {
+  // private fields
+}
+pub fn[H] TaskSlot::clear(Self[H], ticket? : Int32) -> Unit
+pub fn[H] TaskSlot::get(Self[H], Int32) -> H?
+pub fn[H] TaskSlot::new((H) -> Unit) -> Self[H]
+pub fn[H] TaskSlot::start(Self[H], Int32, () -> H?) -> Unit
+pub fn[H] TaskSlot::ticket(Self[H]) -> Int32
+
 pub(all) struct TextInputAction[Msg] {
   value : @engine.TextEditState
   on_edit : (@engine.TextEditState) -> Msg

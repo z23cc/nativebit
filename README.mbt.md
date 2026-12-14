@@ -8,6 +8,10 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 **Milestone 6.6** adds desktop file selection, drag and drop, recent files and display preferences to [Explorer](#file-and-log-explorer). The [source SDK](#local-source-sdk) remains at `0.1.0`. See the [verified build](docs/phase6.md#本地构建记录) for the exact revision and test coverage.
 
+**Phase 7.2** · [Appearance and controls](docs/phase7.md#72-主题与控件) add light and dark palettes, compact spacing, segmented choices and status badges. RequestLab uses these controls on macOS and Web.
+
+**Phase 7.1** · [HTTP requests](docs/phase7.md#71-http) support GET and JSON POST on macOS and Web. [TaskSlot](docs/phase7.md) manages one replaceable background job per slot. The Explorer desktop template uses it to release superseded file readers.
+
 ## Quick Start
 
 Run commands from the repository root with MoonBit (tested with `0.1.20261207`) and Python 3. Start with `moon update` on a fresh checkout. For a standalone app you can also run the CLI from the root of an [extracted SDK](#local-source-sdk). Keep the project outside that directory.

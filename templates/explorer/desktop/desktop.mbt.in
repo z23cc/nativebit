@@ -7,9 +7,8 @@ let max_files : Int32 = 8
 pub struct Launch {
   priv mut paths : Array[String]
   priv mut error : String?
-  priv mut job : Int64
+  priv job : @element.TaskSlot[Int64]
   priv mut next : Int32
-  priv mut ticket : Int32
   priv mut handled : Int32
   priv mut recent : Array[(UInt64, String)]
   priv mut publish : Bool
@@ -30,9 +29,8 @@ fn launch(args : ArrayView[String]) -> Launch {
   let self : Launch = {
     paths: [],
     error: None,
-    job: 0L,
+    job: @element.TaskSlot::new(job_release),
     next: 0,
-    ticket: 0,
     handled: 0,
     recent: [],
     publish: false,
@@ -50,16 +48,18 @@ fn launch(args : ArrayView[String]) -> Launch {
 
 ///|
 fn Launch::begin(self : Launch, paths : Array[String]) -> Unit {
-  self.release()
-  self.ticket += 1
   self.next = 0
   self.paths = []
-  if paths.is_empty() || paths.length() > max_files {
+  let valid = !paths.is_empty() && paths.length() <= max_files
+  let ticket = self.job.ticket() + 1
+  self.job.start(ticket, () => {
+    guard valid else { return None }
+    let handle = start_job(paths)
+    if handle == 0L { None } else { Some(handle) }
+  })
+  if !valid {
     self.error = Some("Choose 1 to 8 files")
-    return
-  }
-  self.job = start_job(paths)
-  if self.job == 0L {
+  } else if self.job.get(ticket) is None {
     self.error = Some("Could not start reading files")
   } else {
     self.paths = paths
@@ -76,40 +76,33 @@ pub fn Launch::initial(self : Launch) -> @app.State {
   } else if self.paths.is_empty() {
     state
   } else {
-    @app.begin_local_import(state, self.ticket, self.paths.length())
-  }
-}
-
-///|
-fn Launch::release(self : Launch) -> Unit {
-  if self.job != 0L {
-    job_release(self.job)
-    self.job = 0L
+    @app.begin_local_import(state, self.job.ticket(), self.paths.length())
   }
 }
 
 ///|
 fn Launch::poll(self : Launch, s : @app.State) -> @element.SourcePoll[@app.Msg] {
-  guard self.job != 0L else { return Finished }
-  guard @app.accepts_import(s, self.ticket) else {
-    self.release()
+  let ticket = self.job.ticket()
+  guard self.job.get(ticket) is Some(handle) else { return Finished }
+  guard @app.accepts_import(s, ticket) else {
+    self.job.clear()
     return Finished
   }
   let i = self.next
   let name = basename(self.paths[i])
-  match job_status(self.job, i) {
+  match job_status(handle, i) {
     -1 => Waiting
     0 => {
-      let text = job_take(self.job, i)
+      let text = job_take(handle, i)
       self.next = i + 1
       if self.next == self.paths.length() {
-        self.release()
+        self.job.clear()
       }
-      Message(@app.import_file(self.ticket, name, text))
+      Message(@app.import_file(ticket, name, text))
     }
     status => {
-      self.release()
-      Message(@app.import_error(self.ticket, "\{name}: \{reason(status)}"))
+      self.job.clear()
+      Message(@app.import_error(ticket, "\{name}: \{reason(status)}"))
     }
   }
 }
@@ -120,7 +113,7 @@ pub fn Launch::dispose(self : Launch) -> Unit {
     return
   }
   self.closed = true
-  self.release()
+  self.job.clear()
   self.paths = []
   self.recent = []
   if self.changed is Some(current) && self.saved is Some(initial) {

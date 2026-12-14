@@ -1,0 +1,38 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/http"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn format_json(String) -> Result[String, String]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Method {
+  Get
+  Post
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Request {
+  verb : Method
+  url : String
+  headers : String
+  body : String
+}
+pub fn Request::new(Method, String, headers? : String, body? : String) -> Result[Self, String]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Response {
+  status : Int32
+  elapsed_ms : Int32
+  body : String
+}
+
+// Type aliases
+
+// Traits

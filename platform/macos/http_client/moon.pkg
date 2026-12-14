@@ -1,0 +1,11 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/element",
+}
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "http.c" ],
+)

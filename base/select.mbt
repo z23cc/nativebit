@@ -158,31 +158,6 @@ fn select_step(
 }
 
 ///|
-fn select_clamp_top(
-  top : Int32,
-  active : Int32,
-  n : Int32,
-  rows : Int32,
-) -> Int32 {
-  let mut t = top
-  if active >= 0 {
-    if active < t {
-      t = active
-    } else if active >= t + rows {
-      t = active - rows + 1
-    }
-  }
-  let max_top = if n > rows { n - rows } else { 0 }
-  if t > max_top {
-    t = max_top
-  }
-  if t < 0 {
-    t = 0
-  }
-  t
-}
-
-///|
 fn select_opened(
   options : Array[SelectOption],
   selected : UInt64,
@@ -206,7 +181,7 @@ fn select_opened(
     }
   }
   // The initial window starts at the active option.
-  let top = select_clamp_top(
+  let top = @headless.select_window_top(
     if active >= 0 {
       active
     } else {
@@ -241,9 +216,16 @@ pub fn select_update(
     -1
   }
   // The window the view currently shows.
-  let top = select_clamp_top(model.top, cur, n, rows)
+  let top = @headless.select_window_top(model.top, cur, n, rows)
   let move_to = fn(active : Int32) -> (SelectModel, SelectOutcome) {
-    ({ open: true, active, top: select_clamp_top(top, active, n, rows), }, Idle)
+    (
+      {
+        open: true,
+        active,
+        top: @headless.select_window_top(top, active, n, rows),
+      },
+      Idle,
+    )
   }
   match event {
     Open =>
@@ -276,7 +258,12 @@ pub fn select_update(
       if !model.open || pages == 0 {
         (model, Idle)
       } else {
-        let new_top = select_clamp_top(top + pages * rows, -1, n, rows)
+        let new_top = @headless.select_window_top(
+          top + pages * rows,
+          -1,
+          n,
+          rows,
+        )
         let active = if cur >= new_top && cur < new_top + rows {
           cur
         } else {
@@ -307,98 +294,15 @@ pub fn select_update(
 }
 
 ///|
-fn select_part_key(key : UInt64, salt : UInt64) -> UInt64 {
-  let mixed = (key ^ salt) * 0x100000001b3UL
-  if mixed == 0UL {
-    1UL
-  } else {
-    mixed
-  }
-}
-
-///|
-/// Deterministic row key for the option `option_key` of the Select keyed `key`.
-fn select_option_key(key : UInt64, option_key : UInt64) -> UInt64 {
-  let mixed = ((key ^ 0x53454C5F4F50545FUL) * 0x100000001b3UL) ^ option_key
-  if mixed == 0UL {
-    1UL
-  } else {
-    mixed
-  }
-}
-
-///|
 let select_page_btn_h_pt : Float = 20.0
 
 ///|
-let select_cmd_return : UInt32 = 1U
-
-///|
-let select_cmd_space : UInt32 = 3U
-
-///|
-let select_cmd_up : UInt32 = 4U
-
-///|
-let select_cmd_down : UInt32 = 5U
-
-///|
-let select_cmd_home : UInt32 = 6U
-
-///|
-let select_cmd_end : UInt32 = 7U
-
-///|
-let select_cmd_escape : UInt32 = 8U
-
-///|
-/// Enter/Space/arrows/Home/End are always bound; Esc only while open so a closed Select leaves
-/// it to ancestors. Keypad Enter normalizes to the Return chord. Focus traversal (Tab,
-/// Shift+Tab, Ctrl+Tab) closes an open Select through the trigger's live click in the runtime.
-fn select_bindings(open : Bool) -> Array[(UInt32, UInt32)] {
-  let b : Array[(UInt32, UInt32)] = [
-    (@engine.chord_key(0U, @engine.vk_return), select_cmd_return),
-    (@engine.chord_key(0U, @engine.vk_space), select_cmd_space),
-    (@engine.chord_key(0U, @engine.vk_up), select_cmd_up),
-    (@engine.chord_key(0U, @engine.vk_down), select_cmd_down),
-    (@engine.chord_key(0U, @engine.vk_home), select_cmd_home),
-    (@engine.chord_key(0U, @engine.vk_end), select_cmd_end),
-  ]
-  if open {
-    b.push((@engine.chord_key(0U, @engine.vk_escape), select_cmd_escape))
-  }
-  b
-}
-
-///|
-fn select_command(cmd : UInt32) -> SelectEvent {
-  if cmd == select_cmd_return || cmd == select_cmd_space {
-    Confirm
-  } else if cmd == select_cmd_up {
-    Step(-1)
-  } else if cmd == select_cmd_down {
-    Step(1)
-  } else if cmd == select_cmd_home {
-    Edge(false)
-  } else if cmd == select_cmd_end {
-    Edge(true)
-  } else {
-    Close
-  }
-}
-
-///|
-fn[Msg] select_page_button(
-  key : UInt64,
-  label : String,
-  glyph : String,
+fn[Msg] select_page_skin(
+  previous : Bool,
   enabled : Bool,
-  msg : Msg,
   theme : Theme,
 ) -> @element.Element[Msg] {
   let el = @element.div()
-    .key(key)
-    .ax(role=Button, label~)
     .row()
     .h_pt(select_page_btn_h_pt)
     .flex_shrink(0.0)
@@ -407,26 +311,28 @@ fn[Msg] select_page_button(
     .radius(4.0)
     .child(
       @element.text(
-        glyph,
+        if previous {
+          "▴"
+        } else {
+          "▾"
+        },
         size_pt=theme.label_size_pt,
         color=if enabled { theme.text_muted } else { theme.text_disabled },
         wrap=false,
       ).ax_hidden(),
     )
   if enabled {
-    el.active_bg(theme.bg_active).hover_bg(theme.bg_hover).on_click(msg)
+    el.active_bg(theme.bg_active).hover_bg(theme.bg_hover)
   } else {
-    el.disabled()
+    el
   }
 }
 
 ///|
-fn[Msg] select_option_row(
-  opt : SelectOption,
-  row_key : UInt64,
+fn[Msg] select_option_skin(
+  opt : @headless.SelectItem,
   selected : Bool,
   active : Bool,
-  msg : Msg,
   theme : Theme,
 ) -> @element.Element[Msg] {
   let fg = if opt.disabled { theme.text_disabled } else { theme.text_primary }
@@ -450,8 +356,6 @@ fn[Msg] select_option_row(
     )
   }
   let el = @element.div()
-    .key(row_key)
-    .ax(role=ListOption(selected, active), label=opt.label)
     .row()
     .h_pt(Float::from_double(theme.row_h_pt))
     .flex_shrink(0.0)
@@ -461,52 +365,27 @@ fn[Msg] select_option_row(
     .radius(4.0)
     .children(kids)
   if opt.disabled {
-    return el.disabled()
+    return el
   }
   let el = if active { el.bg(theme.bg_active) } else { el }
-  el.hover_bg(theme.bg_hover).on_click(msg)
+  el.hover_bg(theme.bg_hover)
 }
 
 ///|
-/// Controlled Select. Returns the trigger for the layout and, while open and enabled, the list
-/// overlay for `element::layer_stack`. `label` is the AX name; the AX value is the selected
-/// option's label. `placeholder` is drawn when no option matches `selected`.
-///
-/// - Trigger: pointer click / AX Press emit `Open` or `Close` from the live `model.open`.
-///   Enter/Space emit `Confirm`, Up/Down `Step(∓1)`, Home/End `Edge`; Esc emits `Close` and is
-///   bound only while open.
-/// - List: option click emits `Pick(key)`; ▲/▼ emit `Page(∓1)`. A click on the list's
-///   padding emits `Open` (a no-op while open) so it never falls through.
-/// - `disabled=true`: the trigger is not focusable or clickable and no overlay is returned.
-pub fn[Msg] select_view(
-  model : SelectModel,
-  lift : (SelectEvent) -> Msg,
-  label : String,
-  options : Array[SelectOption],
-  selected : UInt64,
+fn[Msg] select_trigger_skin(
+  value : String,
+  open : Bool,
+  disabled : Bool,
+  placeholder : String,
+  width_pt : Float,
   theme : Theme,
-  key : UInt64,
-  placeholder~ : String = "",
-  disabled~ : Bool = false,
-  visible_rows~ : Int32 = 8,
-  width_pt~ : Float = 200.0,
-) -> (@element.Element[Msg], @element.OverlayEntry[Msg]?) {
-  let open = model.open && !disabled
-  let mut value = ""
-  for opt in options {
-    if opt.key == selected {
-      value = opt.label
-      break
-    }
-  }
+) -> @element.Element[Msg] {
   let (shown, shown_fg) = if value.length() > 0 {
     (value, if disabled { theme.text_disabled } else { theme.text_primary })
   } else {
     (placeholder, if disabled { theme.text_disabled } else { theme.text_muted })
   }
   let trigger = @element.div()
-    .key(key)
-    .ax(role=ComboBox(open), label~, value~)
     .row()
     .w_pt(width_pt)
     .h_pt(control_row_height(theme))
@@ -542,101 +421,78 @@ pub fn[Msg] select_view(
       .ax_hidden(),
     ])
   if disabled {
-    return (trigger.disabled(), None)
+    return trigger
   }
-  let trigger = trigger
-    .focusable()
-    .focus_outline(2.0, theme.focus_ring, offset_pt=2.0)
-    // State patches resolve first-match per property, so Active must precede Hover.
-    .active_bg(theme.bg_active)
-    .hover_bg(theme.bg_hover)
-    .on_click(lift(if open { Close } else { Open }))
-    .keymap(select_bindings(open), fn(cmd) { lift(select_command(cmd)) })
-  if !open {
-    return (trigger, None)
-  }
-  let rows = select_rows(visible_rows)
-  let n = options.length()
-  let active = if select_enabled(options, model.active) {
-    model.active
-  } else {
-    -1
-  }
-  let top = select_clamp_top(model.top, active, n, rows)
-  let end = if top + rows < n { top + rows } else { n }
-  let option_els : Array[@element.Element[Msg]] = []
-  for i = top; i < end; i = i + 1 {
-    let opt = options[i]
-    option_els.push(
-      select_option_row(
-        opt,
-        select_option_key(key, opt.key),
-        opt.key == selected,
-        i == active,
-        lift(Pick(opt.key)),
-        theme,
-      ),
-    )
-  }
-  let list = @element.div()
-    .key(select_part_key(key, 0x53454C5F4C495354UL))
-    .ax(role=ListBox, label~, owner_key=key)
-    .col()
-    .flex_shrink(0.0)
-    .children(option_els)
-  let paged = n > rows
-  let panel_kids : Array[@element.Element[Msg]] = []
-  if paged {
-    panel_kids.push(
-      select_page_button(
-        select_part_key(key, 0x53454C5F50475550UL),
-        "Previous options",
-        "▴",
-        top > 0,
-        lift(Page(-1)),
-        theme,
-      ),
-    )
-  }
-  panel_kids.push(list)
-  if paged {
-    panel_kids.push(
-      select_page_button(
-        select_part_key(key, 0x53454C5F5047444EUL),
-        "Next options",
-        "▾",
-        end < n,
-        lift(Page(1)),
-        theme,
-      ),
-    )
-  }
-  let panel = @element.div()
-    .key(select_part_key(key, 0x53454C5F524F4F54UL))
-    // The click guard makes the panel pressable; an unnamed Group keeps AX from exporting
-    // it as a Button.
-    .ax(role=Group)
-    .col()
-    .w_pt(width_pt)
-    .padding(4.0)
-    .radius(theme.radius_pt)
-    .bg(theme.bg_elevated)
-    .border(1.0, theme.border)
-    .shadow(@nb.Color::rgba(0, 0, 0, 72), 12.0, offset_y_pt=4.0)
-    .on_click(lift(Open))
-    .children(panel_kids)
-  let overlay = @element.overlay_entry(
-    select_part_key(key, 0x53454C5F4F564C59UL),
-    panel,
-    modal=false,
-    dismiss_on_outside=true,
-    autofocus=false,
-    restore_focus=false,
-    anchor_key=key,
-    placement=BottomStart,
-    gap_pt=4.0,
-    margin_pt=8.0,
-    on_dismiss=fn(reason) { lift(Dismiss(reason)) },
+  trigger
+  .focus_outline(2.0, theme.focus_ring, offset_pt=2.0)
+  // State patches resolve first-match per property, so Active must precede Hover.
+  .active_bg(theme.bg_active)
+  .hover_bg(theme.bg_hover)
+}
+
+///|
+/// Controlled Select. Returns the trigger for the layout and, while open and enabled, the list
+/// overlay for `element::layer_stack`. `label` is the AX name; the AX value is the selected
+/// option's label. `placeholder` is drawn when no option matches `selected`.
+///
+/// - Trigger: pointer click / AX Press emit `Open` or `Close` from the live `model.open`.
+///   Enter/Space emit `Confirm`, Up/Down `Step(∓1)`, Home/End `Edge`; Esc emits `Close` and is
+///   bound only while open.
+/// - List: option click emits `Pick(key)`; ▲/▼ emit `Page(∓1)`. A click on the list's
+///   padding emits `Open` (a no-op while open) so it never falls through.
+/// - `disabled=true`: the trigger is not focusable or clickable and no overlay is returned.
+pub fn[Msg] select_view(
+  model : SelectModel,
+  lift : (SelectEvent) -> Msg,
+  label : String,
+  options : Array[SelectOption],
+  selected : UInt64,
+  theme : Theme,
+  key : UInt64,
+  placeholder~ : String = "",
+  disabled~ : Bool = false,
+  visible_rows~ : Int32 = 8,
+  width_pt~ : Float = 200.0,
+) -> (@element.Element[Msg], @element.OverlayEntry[Msg]?) {
+  @headless.select_view(
+    label,
+    key,
+    options.map(opt => {
+      @headless.SelectItem::new(opt.key, opt.label, disabled=opt.disabled)
+    }),
+    selected,
+    model.open,
+    model.active,
+    model.top,
+    action => {
+      lift(
+        match action {
+          Open => Open
+          Close => Close
+          Confirm => Confirm
+          Step(delta) => Step(delta)
+          Edge(last) => Edge(last)
+          Page(pages) => Page(pages)
+          Pick(key) => Pick(key)
+          Dismiss(reason) => Dismiss(reason)
+        },
+      )
+    },
+    (value, open, disabled) => {
+      select_trigger_skin(value, open, disabled, placeholder, width_pt, theme)
+    },
+    (opt, selected, active) => select_option_skin(opt, selected, active, theme),
+    (previous, enabled) => select_page_skin(previous, enabled, theme),
+    () => {
+      @element.div()
+      .w_pt(width_pt)
+      .padding(4.0)
+      .radius(theme.radius_pt)
+      .bg(theme.bg_elevated)
+      .border(1.0, theme.border)
+      .shadow(@nb.Color::rgba(0, 0, 0, 72), 12.0, offset_y_pt=4.0)
+    },
+    disabled~,
+    visible_rows~,
   )
-  (trigger, Some(overlay))
 }

@@ -60,6 +60,7 @@ pub struct Terminal {
   priv mut col : Int32
   priv mut saved_row : Int32
   priv mut saved_col : Int32
+  priv mut saved_wrap : Bool
   priv mut saved_style : Style
   priv mut wrap : Bool
   priv mut visible : Bool
@@ -90,6 +91,7 @@ pub fn Terminal::new(
     col: 0,
     saved_row: 0,
     saved_col: 0,
+    saved_wrap: false,
     saved_style: default_style,
     wrap: false,
     visible: true,
@@ -161,6 +163,20 @@ pub fn Terminal::cursor_visible(self : Terminal) -> Bool {
 }
 
 ///|
+fn resize_cursor_column(
+  col : Int32,
+  wrap : Bool,
+  columns : Int32,
+) -> (Int32, Bool) {
+  // Widening can bring the pending insertion point back inside the row.
+  if wrap && col + 1 < columns {
+    (col + 1, false)
+  } else {
+    (col.min(columns - 1), wrap)
+  }
+}
+
+///|
 pub fn Terminal::resize(self : Terminal, rows : Int32, columns : Int32) -> Unit {
   let rows = clamp_rows(rows)
   let columns = clamp_columns(columns)
@@ -186,10 +202,17 @@ pub fn Terminal::resize(self : Terminal, rows : Int32, columns : Int32) -> Unit 
   self.rows = rows
   self.columns = columns
   self.row -= offset
-  self.col = self.col.min(columns - 1)
+  let (col, wrap) = resize_cursor_column(self.col, self.wrap, columns)
+  self.col = col
+  self.wrap = wrap
   self.saved_row = (self.saved_row - offset).clamp(min=0, max=rows - 1)
-  self.saved_col = self.saved_col.min(columns - 1)
-  self.wrap = false
+  let (saved_col, saved_wrap) = resize_cursor_column(
+    self.saved_col,
+    self.saved_wrap,
+    columns,
+  )
+  self.saved_col = saved_col
+  self.saved_wrap = saved_wrap
 }
 
 ///|

@@ -150,12 +150,14 @@ fn Terminal::escape(self : Terminal, byte : Int32) -> Unit {
 fn Terminal::save_cursor(self : Terminal) -> Unit {
   self.saved_row = self.row
   self.saved_col = self.col
+  self.saved_wrap = self.wrap
   self.saved_style = self.style
 }
 
 ///|
 fn Terminal::restore_cursor(self : Terminal) -> Unit {
   self.place_cursor(self.saved_row, self.saved_col)
+  self.wrap = self.saved_wrap
   self.style = self.saved_style
 }
 

@@ -133,6 +133,18 @@ fn row_view(
 }
 
 ///|
+fn Demo::footer_label(self : Demo) -> String {
+  match self.status {
+    Draining => "Finishing shell output"
+    Exited(code) => "Shell exited with status \{code}"
+    Closed => "Session closed"
+    Running if self.input_full => "Input queue full"
+    Running if self.scroll > 0 => "Scrollback · Scroll down to return"
+    Running => "Local shell  ·  \{self.columns} × \{self.rows}"
+  }
+}
+
+///|
 fn view(demo : Demo) -> @element.Element[Unit] {
   let root = @element.div().col().w(Pct(100.0)).h(Pct(100.0)).bg(background)
   let screen = @element.div()
@@ -174,18 +186,6 @@ fn view(demo : Demo) -> @element.Element[Unit] {
       ignore(screen.child(row_view(demo, cells, cursor)))
     }
   }
-  let label = if demo.input_full {
-    "Input queue full"
-  } else if demo.scroll > 0 {
-    "Scrollback · Scroll down to return"
-  } else {
-    match demo.status {
-      Running => "Local shell  ·  \{demo.columns} × \{demo.rows}"
-      Draining => "Finishing shell output"
-      Exited(code) => "Shell exited with status \{code}"
-      Closed => "Session closed"
-    }
-  }
   root
   .child(screen)
   .child(
@@ -196,6 +196,8 @@ fn view(demo : Demo) -> @element.Element[Unit] {
     .padding_xy(padding, 0.0)
     .align_items(Center)
     .bg(@nb.Color::rgb(30, 38, 51))
-    .child(@element.text(label, size_pt=11.0, color=muted, wrap=false)),
+    .child(
+      @element.text(demo.footer_label(), size_pt=11.0, color=muted, wrap=false),
+    ),
   )
 }

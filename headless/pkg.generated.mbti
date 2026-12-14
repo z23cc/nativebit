@@ -1,0 +1,39 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/headless"
+
+import {
+  "z23cc/nativebit/element",
+}
+
+// Values
+pub fn[Msg] button(String, Msg, UInt64, (ControlState) -> @element.Element[Msg], disabled? : Bool) -> @element.Element[Msg]
+
+pub fn[Msg] checkbox(String, Bool, Msg, UInt64, (ControlState) -> @element.Element[Msg], disabled? : Bool) -> @element.Element[Msg]
+
+pub fn[Msg] radio_group(String, Array[Choice[Msg]], UInt64, UInt64, (ControlState) -> @element.Element[Msg], disabled? : Bool) -> @element.Element[Msg]
+
+pub fn[Msg] tab_parts(String, Array[Choice[Msg]], UInt64, @element.Element[Msg], UInt64, (ControlState) -> @element.Element[Msg], disabled? : Bool) -> (@element.Element[Msg], @element.Element[Msg])
+
+pub fn[Msg] toggle_switch(String, Bool, Msg, UInt64, (ControlState) -> @element.Element[Msg], disabled? : Bool) -> @element.Element[Msg]
+
+// Errors
+
+// Types and methods
+pub struct Choice[Msg] {
+  key : UInt64
+  label : String
+  msg : Msg
+  disabled : Bool
+}
+pub fn[Msg] Choice::new(UInt64, String, Msg, disabled? : Bool) -> Self[Msg]
+
+pub struct ControlState {
+  key : UInt64
+  label : String
+  selected : Bool
+  disabled : Bool
+}
+
+// Type aliases
+
+// Traits

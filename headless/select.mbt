@@ -210,7 +210,7 @@ pub fn[Msg] select_list(
     )
   }
   let list = @element.div()
-    .key(part_key(key, 0x53454C5F4C495354UL))
+    .key(select_list_key(key))
     .ax(role=ListBox, label~, owner_key=key)
     .col()
     .flex_shrink(0.0)
@@ -303,4 +303,9 @@ pub fn[Msg] select_view(
     on_dismiss=fn(reason) { lift(Dismiss(reason)) },
   )
   (trigger, Some(overlay))
+}
+
+///|
+fn select_list_key(key : UInt64) -> UInt64 {
+  part_key(key, 0x53454C5F4C495354UL)
 }

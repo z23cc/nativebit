@@ -1,0 +1,197 @@
+"""Black-box tests for SDK inspection and pinning."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = Path("scripts/nativebit.py")
+MANIFEST = "nativebit-sdk.json"
+LOCK = "nativebit.lock"
+
+
+def python(script, *args, cwd, moon=True):
+    env = {**os.environ, "PYTHONUTF8": "1"}
+    if not moon:
+        env["PATH"] = str(cwd / "no-toolchain")
+    return subprocess.run(
+        [sys.executable, "-B", str(script), *map(str, args)],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120 if moon else 20,
+    )
+
+
+def snapshot(root):
+    return {
+        path.relative_to(root): (
+            path.stat().st_mtime_ns,
+            hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None,
+        )
+        for path in root.rglob("*")
+    }
+
+
+def update_sdk_file(sdk, relative, contents):
+    (sdk / relative).write_bytes(contents)
+    path = sdk / MANIFEST
+    manifest = json.loads(path.read_bytes())
+    manifest["sha256"][relative] = hashlib.sha256(contents).hexdigest()
+    path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
+
+
+class SdkCliTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        source = Path(temporary.name) / "source"
+        # The packager uses a fixed output path under its own checkout.
+        shutil.copytree(
+            ROOT,
+            source,
+            ignore=shutil.ignore_patterns(
+                ".git", "_build", ".mooncakes", "moon.work", "node_modules", "__pycache__"
+            ),
+        )
+        result = python(source / "scripts/package_sdk.py", cwd=source)
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+        cls.bundle = Path(result.stdout.strip().splitlines()[-1])
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.cwd = Path(temporary.name)
+        self.sdk = self.unpack("SDK 示例")
+        self.project = self.cwd / "Counter 项目"
+        self.lock = self.project / LOCK
+        self.invoke("new")
+        self.assertFalse(self.lock.exists())
+
+    def unpack(self, name):
+        sdk = self.cwd / name
+        with ZipFile(self.bundle) as archive:
+            archive.extractall(sdk)
+        return sdk
+
+    def invoke(self, command, *args, sdk=None, error=None, moon=False):
+        cli = (self.sdk if sdk is None else sdk) / CLI
+        result = python(cli, command, self.project.name, *args, cwd=self.cwd, moon=moon)
+        output = (result.stdout + result.stderr).replace("\\", "/").lower()
+        if error is None:
+            self.assertEqual(result.returncode, 0, output)
+        else:
+            self.assertNotEqual(result.returncode, 0, output)
+            self.assertIn(error, output)
+        return output
+
+    def test_doctor_and_explicit_pin_of_selected_sdk(self):
+        update_sdk_file(self.sdk, CLI.as_posix(), b'raise SystemExit("SDK CLI was executed")\n')
+        manifest = update_sdk_file(self.sdk, "notes 示例.txt", b"SDK snapshot\n")
+        before_project = snapshot(self.project)
+        before_sdk = snapshot(self.sdk)
+        self.invoke("doctor", "--target", "web", "--sdk", self.sdk.name, sdk=ROOT)
+        self.assertEqual(snapshot(self.project), before_project)
+
+        self.invoke("pin", "--sdk", self.sdk.name, sdk=ROOT)
+        canonical = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        self.assertEqual(
+            json.loads(self.lock.read_bytes()),
+            {
+                "format": 1,
+                "module": manifest["module"],
+                "version": manifest["version"],
+                "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            },
+        )
+        after_pin = snapshot(self.project)
+        self.assertEqual(set(after_pin) - set(before_project), {Path(LOCK)})
+        self.assertEqual({path: after_pin[path] for path in before_project}, before_project)
+        self.invoke("doctor", "--locked", "--sdk", self.sdk.name, sdk=ROOT)
+        self.assertEqual(snapshot(self.project), after_pin)
+        self.assertEqual(snapshot(self.sdk), before_sdk)
+
+    def test_doctor_checks_project_prerequisites_for_requested_target(self):
+        (self.project / "windows/moon.pkg").unlink()
+        self.invoke("doctor")
+        self.invoke("doctor", "--target", "windows", error="windows/moon.pkg")
+        (self.project / "nativebit.json").write_text('{"format": 2}', encoding="utf-8")
+        self.invoke("doctor", error="nativebit.json")
+        (self.project / "nativebit.json").write_text('{"format": 1}', encoding="utf-8")
+        (self.project / "moon.mod").unlink()
+        self.invoke("doctor", error="moon.mod")
+
+    def test_locked_commands_require_pin_before_writing(self):
+        out = self.cwd / "Web 输出"
+        before = snapshot(self.project)
+        commands = {
+            "doctor": (),
+            "check": (),
+            "probe": (),
+            "run": ("--target", "web"),
+            "dev": ("--target", "web", "--poll-interval", "0.1", "--debounce", "0.1"),
+            "package": ("--target", "web", "--out-dir", out),
+        }
+        for command, args in commands.items():
+            with self.subTest(command=command):
+                self.invoke(command, "--locked", *args, error=LOCK)
+                self.assertEqual(snapshot(self.project), before)
+                self.assertFalse(out.exists())
+
+        self.invoke("pin", sdk=ROOT, error="checkout")
+        self.assertEqual(snapshot(self.project), before)
+        self.invoke("pin")
+        pinned = snapshot(self.project)
+        self.invoke("check", "--locked", sdk=ROOT, error="checkout")
+        self.assertEqual(snapshot(self.project), pinned)
+
+    def test_locked_check_rejects_modified_missing_and_extra_sdk_files(self):
+        self.invoke("pin")
+        before = snapshot(self.project)
+        for change in ("modified", "missing", "extra"):
+            with self.subTest(change=change):
+                sdk = self.unpack(change)
+                path = sdk / ("extra.mbt" if change == "extra" else "element/task_slot.mbt")
+                if change == "missing":
+                    path.unlink()
+                else:
+                    path.write_bytes(b"// unexpected SDK source\n")
+                if change != "extra":
+                    self.invoke("doctor", sdk=sdk, error=path.name)
+                    self.invoke("pin", sdk=sdk, error=path.name)
+                self.invoke("check", "--locked", sdk=sdk, error=path.name)
+                self.assertEqual(snapshot(self.project), before)
+
+    def test_check_allows_unpinned_and_warns_on_a_different_snapshot(self):
+        self.invoke("check", moon=True)
+        self.assertFalse(self.lock.exists())
+        self.invoke("pin")
+        pin = self.lock.read_bytes()
+        self.invoke("check", "--locked", moon=True)
+
+        other = self.unpack("Other SDK 快照")
+        update_sdk_file(other, "snapshot.txt", b"another SDK with the same version\n")
+        before = snapshot(self.project)
+        self.invoke("check", "--locked", sdk=other, error=LOCK)
+        self.assertEqual(snapshot(self.project), before)
+        output = self.invoke("check", sdk=other, moon=True)
+        self.assertIn("warning", output)
+        self.assertIn(LOCK, output)
+        self.assertEqual(self.lock.read_bytes(), pin)
+
+
+if __name__ == "__main__":
+    unittest.main()

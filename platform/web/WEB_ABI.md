@@ -260,3 +260,20 @@ With `inspect --layout`, the CLI reports `passes` (19), `computed` (21) and
 A reused container contributes its entire subtree once. A constrained
 overlay can add placement work without starting another top-level pass.
 These counters are independent of the optional action and view exports.
+
+## 10. Canvas damage inspection
+
+The host still validates a complete NBFP v1 frame and its optional NBEX v1
+extensions before each submit. It owns the output canvas while mounted.
+External drawing, resizing or resetting its context can invalidate retained
+pixels. A lost context invalidates the baseline. A failed render forces a
+full redraw on the next attempt. A frame with no pixel changes still follows
+the accepted frame lifecycle, including resource retirement and AX updates.
+
+Call `inspectFrames(canvas)` before mounting to observe `damage`. The CLI
+exposes the same object with `inspect --damage`. The counts `full`, `partial`
+and `unchanged` sum to the accepted frame count. `totalPixels` sums each
+accepted canvas area and `paintedPixels` sums the destination rectangles.
+`last` is null before the first accepted frame, then holds `kind`, a diagnostic
+`reason` and a physical pixel `rect` with integer `x`, `y`, `w`, `h`. The
+rectangle is null for unchanged frames. These counters require no Wasm exports.

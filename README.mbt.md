@@ -6,7 +6,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.12** · [Reuse layout for unchanged subtrees](docs/phase7.md#712-布局复用与工作量统计). Run [`inspect --layout`](docs/ui-testing.md) to compare computed and reused node counts during a replay.
+**Phase 7.13** · [Web Canvas partial repaint](docs/phase7.md#713-web-局部重绘). Use [`inspect --damage`](docs/ui-testing.md) to see which frames updated the canvas and how many physical pixels the host copied.
+
+[Reuse layout for unchanged subtrees](docs/phase7.md#712-布局复用与工作量统计). Run [`inspect --layout`](docs/ui-testing.md) to compare computed and reused node counts during a replay.
 
 [Reuse a view subtree](docs/phase7.md#711-局部更新与子树复用) when its explicit inputs are unchanged. Use [`inspect --updates`](docs/ui-testing.md) to see how often each instrumented view was built or reused.
 
@@ -263,12 +265,12 @@ The fourth case includes both reconciliation and layout. It alternates two prebu
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Release build at `00df894` | Measured | CI limit |
+| Release build at `a5d2faa` | Measured | CI limit |
 |---|---:|---:|
 | Preview Wasm, uncompressed | 96,275 B | 98,200 B |
 | Preview defined functions / imports | 478 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 576,759 B | 600,000 B |
-| Workbench assets, gzip | 204,881 B | 225,000 B |
+| Workbench Wasm, JS and HTML | 583,554 B | 600,000 B |
+| Workbench assets, gzip | 206,817 B | 225,000 B |
 
 The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 

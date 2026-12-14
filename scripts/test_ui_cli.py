@@ -150,10 +150,42 @@ pub fn nb_view_updates_json() -> String {{
                 self.invoke(command, *VIEW, "--out", out, ok=False)
                 self.assertEqual(out.read_bytes(), original)
 
+    def test_inspect_layout_after_script(self):
+        before = json.loads(self.invoke("inspect", *VIEW, "--layout").stdout)
+        self.assert_button(before["tree"], INITIAL)
+        script = self.write_script("layout-click", [CLICK])
+        after = json.loads(self.invoke("inspect", *VIEW, "--layout", "--script", script).stdout)
+        self.assert_button(after["tree"], CLICKED)
+        for inspection in (before, after):
+            self.assertNotIn("updates", inspection)
+            layout = inspection["layout"]
+            self.assertEqual(set(layout), {"passes", "computed", "reused"})
+            for count in layout.values():
+                self.assertIs(type(count), int)
+                self.assertGreaterEqual(count, 0)
+            self.assertGreater(layout["computed"], 0)
+        self.assertGreater(after["layout"]["passes"], before["layout"]["passes"])
+
+    def test_inspect_layout_without_stats(self):
+        entry = self.project / "web" / "main.mbt"
+        source = entry.read_text(encoding="utf-8")
+        stat_call = "driver.stat(kind)"
+        self.assertIn(stat_call, source)
+        # Kind 23 advertises layout stats. Preserve the other host stats.
+        entry.write_text(
+            source.replace(stat_call, f"if kind == 23 {{ 0 }} else {{ {stat_call} }}", 1),
+            encoding="utf-8",
+        )
+        inspection = json.loads(self.invoke("inspect", *VIEW, "--layout", "--updates").stdout)
+        self.assert_button(inspection["tree"], INITIAL)
+        self.assertIsNone(inspection["layout"])
+        self.assertEqual(inspection["updates"], [])
+
     def test_inspect_updates_without_export(self):
         inspection = json.loads(self.invoke("inspect", *VIEW, "--updates").stdout)
         self.assert_button(inspection["tree"], INITIAL)
         self.assertEqual(inspection["updates"], [])
+        self.assertNotIn("layout", inspection)
 
     def test_inspect_updates_without_action_export(self):
         rows = [

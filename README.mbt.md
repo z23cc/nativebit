@@ -4,31 +4,31 @@ NativeBit is a lightweight, self-drawn UI framework for MoonBit. An application 
 
 The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The native desktop hosts run without a bundled browser. The iOS and Android examples are probes.
 
-[Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
+[Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.15** · [Opt-in Direct3D 11 partial repaint on Windows x64](docs/phase7.md#715-windows-d3d11-局部重绘). Set `NATIVEBIT_D3D11_DAMAGE=1` before starting the workbench. Full drawing remains the default. [Windows validation](docs/windows-acceptance.md#局部重绘对照) covers the WARP pixel comparison and separate hardware checks.
+**Phase 7.15** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
 
-[Opt-in Metal partial repaint on macOS](docs/phase7.md#714-macos-metal-局部重绘). Set `NATIVEBIT_METAL_DAMAGE=1` before launching a macOS application. Small edits can reduce GPU time. Sustained scrolling can cost more, so full drawing remains the default.
+## What to try
 
-[Web Canvas partial repaint](docs/phase7.md#713-web-局部重绘). Use [`inspect --damage`](docs/ui-testing.md) to see which frames updated the canvas and how many physical pixels the host copied.
+| Goal | Start here |
+|---|---|
+| Build a desktop or Web app | [Run Counter](#quick-start), then [pin the exact SDK snapshot](#local-source-sdk) |
+| Customize controls | [Headless controls and skins](docs/headless.md) share keyboard behavior and accessibility across themes |
+| Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) uses [actions and subscriptions](docs/actions.md), [concurrent tasks](docs/phase7.md#79-并发任务组) and [JSON diagnostics](docs/phase7.md#73-代码排版与-json) on macOS and Web |
+| Check an interaction | [Capture screenshots and replay UI tests](docs/ui-testing.md) in Chromium and WebKit, or capture a native macOS first frame |
+| Find repeated work | Inspect [view builds](docs/phase7.md#711-局部更新与子树复用) with `--updates` and [layout reuse](docs/phase7.md#712-布局复用与工作量统计) with `--layout` |
 
-[Reuse layout for unchanged subtrees](docs/phase7.md#712-布局复用与工作量统计). Run [`inspect --layout`](docs/ui-testing.md) to compare computed and reused node counts during a replay.
+### Partial repaint
 
-[Reuse a view subtree](docs/phase7.md#711-局部更新与子树复用) when its explicit inputs are unchanged. Use [`inspect --updates`](docs/ui-testing.md) to see how often each instrumented view was built or reused.
+Applications still submit complete frames. Set desktop flags before launch. Remove them to return to full drawing.
 
-[Route messages to modules](docs/actions.md#模块订阅与生命周期). Publish shared state to subscribers, deliver replies by channel and ticket, and [release tasks](docs/phase7.md#710-模块订阅与任务归属) when their owner closes.
+| Renderer | Default | How to check |
+|---|---|---|
+| [Web Canvas](docs/phase7.md#713-web-局部重绘) | Automatic | [`inspect --damage`](docs/ui-testing.md) reports pixels copied to the display canvas |
+| [macOS Metal](docs/phase7.md#714-macos-metal-局部重绘) | Full | Set `NATIVEBIT_METAL_DAMAGE=1` and read `NB_METAL_DAMAGE` on exit. [Measured costs](#metal-repaint-costs) vary between typing and scrolling |
+| [Windows x64 D3D11](docs/phase7.md#715-windows-d3d11-局部重绘) | Full | Set `NATIVEBIT_D3D11_DAMAGE=1` and read `NB_D3D11_DAMAGE` on exit. [Compare WARP pixels and check DXGI on hardware](docs/windows-acceptance.md#局部重绘对照) |
 
-[Run multiple tasks in a window](docs/phase7.md#79-并发任务组). Bound concurrent work, coalesce progress, consume subscription events and cancel by ticket. The [RequestLab example](https://github.com/z23cc/RequestLab) runs up to four independent HTTP requests on macOS and Web.
-
-[Add a searchable picker](docs/headless.md#搜索和选择) or style menus, popovers and dialogs. [Build custom control skins](docs/headless.md) with shared keyboard behavior and accessibility. Buttons, checkboxes, switches, radio groups, segmented controls and tabs keep their existing base APIs.
-
-[Define shared actions and manage independent tabs](docs/actions.md). Use `actions` or `inspect --actions` to discover Web commands and `invoke` to run them in a scene.
-
-[Capture the app, inspect its semantic tree and replay UI tests](docs/ui-testing.md). The Web runner supports Chromium and WebKit. macOS supports a native first-frame snapshot at scale 1.
-
-[Check the SDK and pin a snapshot](#local-source-sdk) before sharing a project. The source SDK version remains `0.1.0`. The [7.4 verification record](docs/phase7.md#74-本地验证记录) covers the four templates and the separate RequestLab app. The [0.2.0 developer preview](docs/phase5-spec.md#55-开发者预览准备) still needs device and accessibility checks.
-
-[Phase 7](docs/phase7.md) also adds replaceable background tasks, [HTTP](docs/phase7.md#71-http), [theme and density controls](docs/phase7.md#72-主题与控件) and [code text with JSON diagnostics](docs/phase7.md#73-代码排版与-json). RequestLab uses these APIs on macOS and Web. [Explorer](#file-and-log-explorer) demonstrates desktop file selection, drag and drop, recent files and preferences.
+Desktop counters measure the area drawn, excluding copies to the display buffer. Measure frame time on the target device before enabling partial repaint by default.
 
 ## Quick Start
 
@@ -159,7 +159,7 @@ The four templates support macOS, Windows x64 and Web. RequestLab is a separate 
 
 | Platform | Verified scope | Remaining checks |
 |---|---|---|
-| [macOS](examples/workbench/) | AppKit, Metal and CoreText workbench with multiple windows, native menus, IME and accessibility. CI runs 13 scripted scenarios. | The Phase 3 animation and multi-window measurements used a 60 Hz display. A 120 Hz run is still open. |
+| [macOS](examples/workbench/) | AppKit, Metal and CoreText workbench with multiple windows, native menus, IME and accessibility. CI runs 13 scripted scenarios. | The 7.14 single-window 120 Hz probe presented 90/90 frames. Multi-window measurements at 120 Hz remain open. |
 | [Windows x64](docs/windows-acceptance.md) | Single-window Win32, D3D11, DirectWrite, TSF and UI Automation. MSVC tests, 14 replays and a WARP smoke test of the extracted kit passed. | Mixed DPI, Microsoft Pinyin, Narrator, single-display DXGI counters and paired hardware benchmarks. |
 | [Web](platform/web/WEB_ABI.md) | Wasm-GC and Canvas2D. Chrome tests cover EditContext and the accessibility tree. WebKit and Chromium cover fallback input, simulated composition, touch and pixels at DPR 1 and 2. | Safari on real devices, desktop and mobile Chinese IMEs, screen readers and visual checks. |
 | [iOS / iPadOS](docs/probes/p40c-ios-probe-report.md) | Device and Simulator builds. UIKit rendered to Metal drawables in Simulator. The [admission checker](scripts/check_ios_admission.py) evaluates recorded composition and display callbacks. | Signed-device tests of composition while scrolling and 120 Hz callbacks, then a custom input host. |

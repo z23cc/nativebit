@@ -202,7 +202,7 @@ pub fn[Msg] surface(@engine.SurfaceRef, Float, Float, fit? : @engine.SurfaceFit,
 
 pub fn[Msg] text(String, code? : Array[@engine.TextSpan], size_pt? : Float, color? : @nativebit.Color, wrap? : Bool) -> Element[Msg]
 
-pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, code? : Array[@engine.TextSpan], size_pt? : Float, color? : @nativebit.Color, multiline? : Bool, tab_inserts? : Bool, overlay_style? : @engine.TextOverlayStyle, filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState, on_submit? : (String) -> Msg, on_edit_op? : (@engine.TextEditState, @engine.EditOp) -> Msg) -> Element[Msg]
+pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, code? : Array[@engine.TextSpan], size_pt? : Float, color? : @nativebit.Color, multiline? : Bool, line_number_color? : @nativebit.Color, tab_inserts? : Bool, overlay_style? : @engine.TextOverlayStyle, filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState, on_submit? : (String) -> Msg, on_edit_op? : (@engine.TextEditState, @engine.EditOp) -> Msg) -> Element[Msg]
 
 pub fn transform_patch() -> @engine.TransformPatch
 

@@ -94,6 +94,10 @@ pub let ctrl_roving_selected : UInt32 = 256U
 pub let ctrl_pointer_barrier : UInt32 = 512U
 
 ///|
+/// Internal gutter text. The following sibling is the editable text it labels.
+pub let ctrl_text_line_numbers : UInt32 = 1024U
+
+///|
 // Field presence bitmask constants for `PaintPatch` (pure scalar value, zero closures).
 let patch_bg : UInt32 = 1U
 

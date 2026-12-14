@@ -1,0 +1,42 @@
+# Code editor
+
+The `z23cc/nativebit/editor` package provides a controlled multiline editor for NativeBit apps. It uses the regular text-input runtime for selection, clipboard, caret movement, and IME composition. The gutter follows the first visual row of each source line, including blank lines. Long lines wrap inside the editor.
+
+## Embed an editor
+
+Add `"z23cc/nativebit/editor"` to your app's `moon.pkg` imports. Give each open document its own editor state and a stable, distinct view key.
+
+```moonbit
+let editor = @editor.State::new(source, language=MoonBit)
+```
+
+Store this value in the parent model. Wrap editor messages in an app message such as `Editor(@editor.Msg)` and pass each one to `@editor.update(editor, msg)` in the parent reducer. Use `editor.text()` when saving to retrieve committed source, including while the user is composing text with an IME.
+
+```moonbit
+@editor.view(
+  editor,
+  document_key,
+  msg => Editor(msg),
+  width_pt=width,
+  height_pt=height,
+)
+```
+
+`PlainText` is the default. `MoonBit` adds lexical colors for keywords, comments, quoted and line strings, and number tokens. NativeBit hosts with code shaping render the monospace font and colors. The lexer processes the complete source when text changes. The editor is intended for ordinary source files.
+
+## Edit and search
+
+Use the Find and Replace fields or dispatch `SetQuery` and `SetReplacement`. Search uses case-sensitive, literal, non-overlapping matches. Changing the query refreshes highlights. Previous and Next select a match and wrap at the document ends. Replace replaces the selection when it is a match, or the next match from the caret, then selects the following match. Replace all handles all current matches as one undo entry within the runtime's history budget.
+
+Within the document, Tab indents and Ctrl+Tab moves focus out. On macOS, use Cmd+Z and Cmd+Shift+Z for undo and redo and Cmd+G and Cmd+Shift+G for next and previous match. Ctrl is supported for the same editor commands on other hosts. The toolbar also provides buttons for these actions. History uses the runtime's edit coalescing and retains up to 200 entries and one million UTF-16 code units of changed text.
+
+## macOS example
+
+From a source checkout on macOS with the Xcode command-line tools installed, build the host and run the example.
+
+```sh
+bash scripts/build_macos_host.sh
+moon run --target native examples/editor_demo
+```
+
+The example opens an editable MoonBit inventory fixture. Search for `quantity` to try the navigation and replacement controls. To check that the sample can open a window, dispatch an editor message, and close cleanly, run `moon run --target native examples/editor_demo -- --smoke`.

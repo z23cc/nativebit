@@ -404,6 +404,7 @@ pub fn[Msg] text_input(
   size_pt~ : Float = 14.0,
   color~ : @nb.Color = @nb.Color::rgb(241, 245, 249),
   multiline~ : Bool = false,
+  line_number_color? : @nb.Color,
   tab_inserts~ : Bool = false,
   overlay_style~ : @engine.TextOverlayStyle = @engine.TextOverlayStyle::default(),
   filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState,
@@ -440,6 +441,27 @@ pub fn[Msg] text_input(
     ax_label: "",
     ax_extra: None,
   }
+  let children = match line_number_color {
+    Some(number_color) if multiline => {
+      let (numbers, digits) = text_input_line_numbers(value.text)
+      let width = size_pt * Float::from_int(digits) + 12.0
+      let gutter = text(
+          numbers,
+          code=[],
+          size_pt~,
+          color=number_color,
+          wrap=false,
+        )
+        .w_pt(width)
+        .h_pt(0.0)
+        .flex_shrink(0.0)
+        .ax_hidden()
+      gutter.control_flags = @engine.ctrl_text_line_numbers
+      inner_text.layout = { ..inner_text.layout, pad_l: width, }
+      [gutter, inner_text]
+    }
+    _ => [inner_text]
+  }
   let flags = @engine.ctrl_focusable | @engine.ctrl_text_input
   let act : TextInputAction[Msg] = {
     value: value.normalized(),
@@ -467,7 +489,7 @@ pub fn[Msg] text_input(
     }
   }
   {
-    kind: Box([inner_text]),
+    kind: Box(children),
     is_frozen: false,
     key: 0UL,
     layout: outer_layout,
@@ -475,7 +497,7 @@ pub fn[Msg] text_input(
     control_flags: flags,
     state_deltas: [],
     action: Some({ ..ActionEntry::empty(), text_input: Some(act), }),
-    text_child_index: 0,
+    text_child_index: children.length() - 1,
     vl_meta: None,
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
@@ -492,6 +514,21 @@ pub fn[Msg] text_input(
     ax_label: "",
     ax_extra: None,
   }
+}
+
+///|
+fn text_input_line_numbers(source : String) -> (String, Int32) {
+  let mut line = 1
+  let numbers = StringBuilder()
+  numbers.write_char('1')
+  for i in 0..<source.length() {
+    if source[i] == 0x0A {
+      line += 1
+      numbers.write_char('\n')
+      numbers.write_string(line.to_string())
+    }
+  }
+  (numbers.to_string(), line.to_string().length())
 }
 
 ///|

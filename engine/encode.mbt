@@ -118,6 +118,82 @@ pub fn Scene::encode(
 }
 
 ///|
+fn Scene::encode_text_line_numbers(
+  self : Scene,
+  slot : Int32,
+  origin_x : Double,
+  origin_y : Double,
+  scale : Float,
+  clip : PixelClip,
+  enc : PacketEncoder,
+) -> Unit {
+  let source_slot = self.next_sibling[slot]
+  guard source_slot >= 0 &&
+    self.shaped[slot] is Some(numbers) &&
+    self.shaped[source_slot] is Some(source) &&
+    numbers.font_epoch == self.font_epoch &&
+    source.font_epoch == self.font_epoch else {
+    return
+  }
+  let text = self.texts[source_slot]
+  let source_style = self.layouts[source_slot]
+  let rect = self.rects[source_slot]
+  let parent_slot = self.parents[slot]
+  let scroll_x = if parent_slot >= 0 {
+    self.effective_scroll(parent_slot).0
+  } else {
+    0.0
+  }
+  let scale_d = scale.to_double()
+  let right = snap_edge_px_i64_d(
+    origin_x +
+    scroll_x +
+    rect.x.to_double() +
+    (source_style.pad_l - 8.0).to_double(),
+    scale_d,
+  ).to_double()
+  let top = snap_edge_px_i64_d(
+    origin_y + rect.y.to_double() + source_style.pad_t.to_double(),
+    scale_d,
+  ).to_double()
+  let source_lines = editable_visual_lines(
+    text,
+    source,
+    self.text_styles[source_slot].font_size_pt,
+  )
+  let mut index = 0
+  for line in source_lines {
+    let at = line.utf16_start
+    if at > 0 && text[at - 1] != 0x0A {
+      continue
+    }
+    if index >= numbers.lines.length() {
+      break
+    }
+    let label = numbers.lines[index]
+    let baseline = (top + line.baseline_y_pt.to_double() * scale_d).round()
+    let left = right - label.width_pt.to_double() * scale_d
+    if clip.intersects(
+        left - 2.0,
+        baseline + label.ink_top_pt.to_double() * scale_d - 2.0,
+        right + 2.0,
+        baseline + label.ink_bottom_pt.to_double() * scale_d + 2.0,
+      ) {
+      enc.push_shape(
+        numbers.shape_id,
+        index.reinterpret_as_uint(),
+        1U,
+        Float::from_double(left),
+        Float::from_double(baseline - label.baseline_y_pt.to_double() * scale_d),
+        self.text_styles[slot].color,
+        self.resolved_paints[slot].opacity,
+      )
+    }
+    index += 1
+  }
+}
+
+///|
 fn Scene::encode_node(
   self : Scene,
   slot : Int32,
@@ -127,6 +203,12 @@ fn Scene::encode_node(
   clip : PixelClip,
   enc : PacketEncoder,
 ) -> Unit raise PacketError {
+  if (self.control_flags[slot] & ctrl_text_line_numbers) != 0U {
+    self.encode_text_line_numbers(
+      slot, parent_origin_x, parent_origin_y, scale, clip, enc,
+    )
+    return
+  }
   let r = self.rects[slot]
   let abs_x = parent_origin_x + r.x.to_double()
   let abs_y = parent_origin_y + r.y.to_double()

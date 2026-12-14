@@ -1,0 +1,152 @@
+///|
+let background : @nb.Color = @nb.Color::rgb(18, 24, 34)
+
+///|
+let panel : @nb.Color = @nb.Color::rgb(27, 35, 48)
+
+///|
+let foreground : @nb.Color = @nb.Color::rgb(232, 239, 249)
+
+///|
+let muted : @nb.Color = @nb.Color::rgb(143, 165, 189)
+
+///|
+fn field(
+  value : @engine.TextEditState,
+  edit : (@engine.TextEditState) -> Msg,
+  label : String,
+  key : UInt64,
+  submit : Msg,
+) -> @element.Element[Msg] {
+  @element.text_input(value, edit, color=foreground, on_submit=_ => submit)
+  .key(key)
+  .h_pt(30.0)
+  .flex_grow(1.0)
+  .padding_xy(9.0, 0.0)
+  .bg(background)
+  .radius(5.0)
+  .focus_outline(1.0, @nb.Color::rgb(129, 180, 250))
+  .ax_label(label)
+}
+
+///|
+fn key_command(command : UInt32) -> Msg {
+  match command {
+    1U => Undo
+    2U => Redo
+    3U => FindNext
+    _ => FindPrevious
+  }
+}
+
+///|
+/// Install a single controlled editor in the parent application's view.
+/// Use a stable, distinct key for each document and route its messages to `update`.
+pub fn[Out] view(
+  state : State,
+  key : UInt64,
+  route : (Msg) -> Out,
+  width_pt~ : Float,
+  height_pt~ : Float,
+) -> @element.Element[Out] {
+  let theme = @base.Theme::dark()
+  let has_matches = state.match_count() > 0 && !state.edit.has_marked()
+  let meta = @engine.mod_meta
+  let ctrl = @engine.mod_ctrl
+  let shift = @engine.mod_shift
+  let shortcuts = [
+    (@engine.chord_char(meta, 'z'), 1U),
+    (@engine.chord_char(ctrl, 'z'), 1U),
+    (@engine.chord_char(meta | shift, 'z'), 2U),
+    (@engine.chord_char(ctrl | shift, 'z'), 2U),
+    (@engine.chord_char(meta, 'g'), 3U),
+    (@engine.chord_char(ctrl, 'g'), 3U),
+    (@engine.chord_char(meta | shift, 'g'), 4U),
+    (@engine.chord_char(ctrl | shift, 'g'), 4U),
+  ]
+  let document = @element.text_input(
+      state.edit,
+      edit => Edit(edit),
+      code=state.display_spans(),
+      size_pt=14.0,
+      color=foreground,
+      multiline=true,
+      tab_inserts=true,
+      line_number_color=muted,
+      on_edit_op=(edit, op) => EditWithHistory(edit, op),
+    )
+    .key(1UL)
+    .flex_grow(1.0)
+    .padding_xy(9.0, 8.0)
+    .ax_label("Code editor")
+    .keymap(shortcuts, key_command)
+  let edit_bar = @element.div()
+    .row()
+    .align_items(Center)
+    .gap(6.0)
+    .child(@base.button("Undo", Undo, theme, 2UL, disabled=!state.can_undo()))
+    .child(@base.button("Redo", Redo, theme, 3UL, disabled=!state.can_redo()))
+    .child(
+      @element.text(
+        if state.query.text.is_empty() {
+          ""
+        } else if state.match_count() == 1 {
+          "1 match"
+        } else {
+          "\{state.match_count()} matches"
+        },
+        size_pt=12.0,
+        color=muted,
+      ),
+    )
+  let find_bar = @element.div()
+    .row()
+    .align_items(Center)
+    .gap(6.0)
+    .child(@element.text("Find", size_pt=12.0, color=muted).w_pt(50.0))
+    .child(field(state.query, edit => EditQuery(edit), "Find", 4UL, FindNext))
+    .child(
+      @base.button("Previous", FindPrevious, theme, 5UL, disabled=!has_matches),
+    )
+    .child(@base.button("Next", FindNext, theme, 6UL, disabled=!has_matches))
+  let replace_bar = @element.div()
+    .row()
+    .align_items(Center)
+    .gap(6.0)
+    .child(@element.text("Replace", size_pt=12.0, color=muted).w_pt(50.0))
+    .child(
+      field(
+        state.replacement,
+        edit => EditReplacement(edit),
+        "Replace with",
+        7UL,
+        ReplaceCurrent,
+      ),
+    )
+    .child(
+      @base.button("Replace", ReplaceCurrent, theme, 8UL, disabled=!has_matches),
+    )
+    .child(
+      @base.button("Replace all", ReplaceAll, theme, 9UL, disabled=!has_matches),
+    )
+  @element.div()
+  .key(key)
+  .w_pt(width_pt)
+  .h_pt(height_pt)
+  .col()
+  .bg(background)
+  .overflow(Clip)
+  .child(document)
+  .child(
+    @element.div()
+    .col()
+    .bg(panel)
+    .gap(6.0)
+    .padding(8.0)
+    .flex_shrink(0.0)
+    .child(edit_bar)
+    .child(find_bar)
+    .child(replace_bar),
+  )
+  .map(route)
+}

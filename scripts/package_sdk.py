@@ -37,6 +37,7 @@ REQUIRED = {
     "element/modules.mbt",
     "headless/moon.pkg",
     "headless/controls.mbt",
+    *(f"{pkg}/{name}.mbt" for pkg in ("headless", "base") for name in ("combobox", "menu", "overlays", "select")),
     "headless/pkg.generated.mbti",
     "scripts/check_web_preview.py",
     "scripts/check_web_preview.cjs",

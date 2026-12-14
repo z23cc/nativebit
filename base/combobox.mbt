@@ -242,6 +242,7 @@ pub fn[Msg] combo_box_view(
     .border(1.0, theme.border)
     .shadow(@nb.Color::rgba(0, 0, 0, 72), 12.0, offset_y_pt=4.0)
     .ax(role=Group)
+    .focus_scope(trap=true)
     .on_click(lift(Open))
     .child(editor)
     .children(rows)

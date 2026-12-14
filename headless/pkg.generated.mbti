@@ -2,7 +2,9 @@
 package "z23cc/nativebit/headless"
 
 import {
+  "moonbitlang/core/debug",
   "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
 }
 
 // Values
@@ -10,11 +12,37 @@ pub fn[Msg] button(String, Msg, UInt64, (ControlState) -> @element.Element[Msg],
 
 pub fn[Msg] checkbox(String, Bool, Msg, UInt64, (ControlState) -> @element.Element[Msg], disabled? : Bool) -> @element.Element[Msg]
 
+pub fn[Msg] combo_box_input(@element.Element[Msg], String, UInt64, Array[SelectItem], Int32, Double, (UInt64) -> Msg, (UInt64) -> Msg) -> @element.Element[Msg]
+
+pub fn[Msg] dialog(String, @element.Element[Msg], (@element.DismissReason) -> Msg, UInt64, dismiss_on_outside? : Bool) -> @element.OverlayEntry[Msg]
+
+pub fn menu_item_key(UInt64, UInt64) -> UInt64
+
+pub fn[Level, Item] menu_live_count(Array[Level], (Level) -> MenuLevel, (UInt64) -> Array[Item], (Item) -> MenuItem) -> Int32
+
+pub fn menu_submenu_anchor_key(UInt64, UInt64, UInt64) -> UInt64
+
+pub fn[Item, Msg] menu_view(Array[MenuLevel], (MenuEvent) -> Msg, UInt64, (UInt64) -> Array[Item], (Item) -> MenuItem, (Item, Bool) -> @element.Element[Msg], (Int32) -> @element.Element[Msg], row_h_pt~ : Double, root_placement? : @engine.Placement, topmost? : Bool) -> Array[@element.OverlayEntry[Msg]]
+
+pub fn[Msg] popover(String, @element.Element[Msg], (@element.DismissReason) -> Msg, UInt64, UInt64, placement? : @engine.Placement, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool) -> @element.OverlayEntry[Msg]
+
 pub fn[Msg] radio_group(String, Array[Choice[Msg]], UInt64, UInt64, (ControlState) -> @element.Element[Msg], disabled? : Bool) -> @element.Element[Msg]
+
+pub fn[Msg] select_list(String, UInt64, Array[SelectItem], UInt64, Int32, Int32, Int32, (SelectAction) -> Msg, (SelectItem, Bool, Bool) -> @element.Element[Msg], (Bool, Bool) -> @element.Element[Msg]) -> Array[@element.Element[Msg]]
+
+pub fn[Msg] select_trigger(String, UInt64, String, Bool, Bool, (SelectAction) -> Msg, @element.Element[Msg]) -> @element.Element[Msg]
+
+pub fn[Msg] select_view(String, UInt64, Array[SelectItem], UInt64, Bool, Int32, Int32, (SelectAction) -> Msg, (String, Bool, Bool) -> @element.Element[Msg], (SelectItem, Bool, Bool) -> @element.Element[Msg], (Bool, Bool) -> @element.Element[Msg], () -> @element.Element[Msg], disabled? : Bool, visible_rows? : Int32) -> (@element.Element[Msg], @element.OverlayEntry[Msg]?)
+
+pub fn select_window_top(Int32, Int32, Int32, Int32) -> Int32
 
 pub fn[Msg] tab_parts(String, Array[Choice[Msg]], UInt64, @element.Element[Msg], UInt64, (ControlState) -> @element.Element[Msg], disabled? : Bool) -> (@element.Element[Msg], @element.Element[Msg])
 
+pub fn[Msg] toast(String, @element.Element[Msg], UInt64) -> @element.OverlayEntry[Msg]
+
 pub fn[Msg] toggle_switch(String, Bool, Msg, UInt64, (ControlState) -> @element.Element[Msg], disabled? : Bool) -> @element.Element[Msg]
+
+pub fn[Msg] tooltip(String, @element.Element[Msg], UInt64, UInt64) -> @element.OverlayEntry[Msg]
 
 // Errors
 
@@ -33,6 +61,54 @@ pub struct ControlState {
   selected : Bool
   disabled : Bool
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuEvent {
+  SetActive(Int32, Int32)
+  Activate(Int32, Int32)
+  ActivateItem(UInt64, UInt64)
+  OpenSub(Int32)
+  Back(Int32)
+  Dismiss(Int32, @element.DismissReason)
+}
+
+pub(all) struct MenuItem {
+  id : UInt64
+  label : String
+  disabled : Bool
+  kind : MenuItemKind
+}
+
+pub(all) enum MenuItemKind {
+  Action
+  Submenu(UInt64)
+  Separator
+}
+
+pub(all) struct MenuLevel {
+  menu_id : UInt64
+  active : Int32
+  parent_item_id : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SelectAction {
+  Open
+  Close
+  Confirm
+  Step(Int32)
+  Edge(Bool)
+  Page(Int32)
+  Pick(UInt64)
+  Dismiss(@element.DismissReason)
+}
+
+pub struct SelectItem {
+  key : UInt64
+  label : String
+  disabled : Bool
+}
+pub fn SelectItem::new(UInt64, String, disabled? : Bool) -> Self
 
 // Type aliases
 

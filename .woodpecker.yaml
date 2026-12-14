@@ -1,4 +1,3 @@
-# Linux feedback for DCode. Platform-host jobs remain in GitHub Actions.
 when:
   - event: [push, pull_request, manual]
 
@@ -9,18 +8,19 @@ workspace:
 steps:
   - name: linux-core
     image: node:24-bookworm-slim
-    environment:
-      MOON_HOME: /woodpecker/moon
+    depends_on: []
     commands:
-      - apt-get update -qq
-      - apt-get install -yqq --no-install-recommends ca-certificates curl gcc libc6-dev python3 git
-      - curl -fsSL --retry 3 https://cli.moonbitlang.com/install/unix.sh -o /tmp/install-moon.sh
-      - bash /tmp/install-moon.sh latest
-      - export PATH="/woodpecker/moon/bin:$$PATH"
-      - moon version --all
-      - python3 -B scripts/check_core_semantic_purity.py --github-output /tmp/packages
-      - moon check --deny-warn --target all $$(sed -n 's/^paths=//p' /tmp/packages)
-      - moon test --release --target all $$(sed -n 's/^tests=//p' /tmp/packages)
-      - moon test --target all $$(sed -n 's/^tests=//p' /tmp/packages)
-      - python3 -B scripts/check_wire_abi_parity.py
-      - python3 -B scripts/check_web_preview.py
+      - bash .ci/run.sh core
+
+  - name: sdk
+    image: node:24-bookworm-slim
+    depends_on: []
+    commands:
+      - bash .ci/run.sh sdk
+
+  - name: web
+    # Match the exact Playwright version in bench/web/package-lock.json.
+    image: mcr.microsoft.com/playwright:v1.62.0-noble
+    depends_on: []
+    commands:
+      - bash .ci/run.sh web

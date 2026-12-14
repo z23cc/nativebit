@@ -14,7 +14,7 @@ pub struct FrameArena {
   priv text_idx : Array[Int32]
   priv texts : Array[String]
   priv text_styles : Array[TextStyle]
-  priv code_spans : Map[Int32, Array[TextSpan]]
+  priv code_spans : Array[Array[TextSpan]?]
   priv action_scope : Array[Int32]
   priv action_slot : Array[Int32]
   priv control_flags : Array[UInt32]
@@ -48,7 +48,7 @@ pub fn FrameArena::new() -> FrameArena {
     text_idx: [],
     texts: [],
     text_styles: [],
-    code_spans: Map([]),
+    code_spans: [],
     action_scope: [],
     action_slot: [],
     control_flags: [],
@@ -252,9 +252,7 @@ pub fn FrameArena::push_text(
   let tidx = self.texts.length()
   self.texts.push(text)
   self.text_styles.push(style)
-  if code is Some(spans) {
-    self.code_spans[tidx] = checked_spans(text, spans)
-  }
+  self.code_spans.push(code.map(spans => checked_spans(text, spans)))
   self.text_idx.push(tidx)
   self.action_scope.push(action_scope)
   self.action_slot.push(action_slot)
@@ -374,7 +372,7 @@ pub struct Scene {
   priv paints : Array[PaintStyle?]
   priv texts : Array[String]
   priv text_styles : Array[TextStyle]
-  priv code_spans : Map[Int32, Array[TextSpan]]
+  priv code_spans : Array[Array[TextSpan]?]
   priv rects : Array[LayoutRect]
   priv scroll_x : Array[Double]
   priv scroll_y : Array[Double]
@@ -471,7 +469,7 @@ pub fn Scene::new() -> Scene {
     paints: [],
     texts: [],
     text_styles: [],
-    code_spans: Map([]),
+    code_spans: [],
     rects: [],
     scroll_x: [],
     scroll_y: [],
@@ -910,6 +908,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.paints.push(None)
       self.texts.push("")
       self.text_styles.push(TextStyle::default())
+      self.code_spans.push(None)
       self.rects.push(LayoutRect::zero())
       self.scroll_x.push(0.0)
       self.scroll_y.push(0.0)
@@ -957,7 +956,7 @@ fn Scene::retire_shape(self : Scene, slot : Int32) -> Unit {
 
 ///|
 pub fn Scene::is_code_text(self : Scene, id : StableId) -> Bool {
-  self.is_valid(id) && self.code_spans.contains(id.idx)
+  self.is_valid(id) && self.code_spans[id.idx] is Some(_)
 }
 
 ///|
@@ -972,7 +971,7 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
     child = next
   }
   self.retire_shape(slot)
-  self.code_spans.remove(slot)
+  self.code_spans[slot] = None
   self.style_table.release(self.style_ids[slot])
   self.style_ids[slot] = -1
   self.control_flags[slot] = 0U
@@ -1093,15 +1092,12 @@ fn Scene::write_node_fields(
     self.vl_bucket_h[slot] != new_vl_bucket_h ||
     self.vl_rendered_bucket[slot] != new_vl_rendered_bucket
   }
-  let code = arena.code_spans.get(tidx)
-  let code_changed = tidx >= 0 && self.code_spans.get(slot) != code
+  let code = if tidx >= 0 { arena.code_spans[tidx] } else { None }
+  let code_changed = self.code_spans[slot] != code
   if code_changed {
     // Glyph colors live in the host shape, including after palette-only changes.
     self.retire_shape(slot)
-    match code {
-      Some(spans) => self.code_spans[slot] = spans
-      None => self.code_spans.remove(slot)
-    }
+    self.code_spans[slot] = code
   }
   let text_layout_changed = tidx >= 0 &&
     (

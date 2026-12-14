@@ -1,6 +1,7 @@
 // Headless Lane B test: 64-bit focus barriers over dual logical windows, VK mapping, Retry
 // geometry proof (TSF + UIA, negative origin, 150% DPI), UIA provider / NBAX validation /
-// stale wrappers / action enqueue / 30 s hysteresis, the silent 0-tick pump, and file drops.
+// stale wrappers / action enqueue / 30 s hysteresis, the silent 0-tick pump, file drops, and
+// event routing and lifecycle for physical peer windows.
 // Links nb_win_{ledger,window,tsf,uia}.cpp + test_stubs_lane_b.cpp.
 
 #ifndef _CRT_SECURE_NO_WARNINGS
@@ -1539,7 +1540,6 @@ void test_silent_pump(int64_t app) {
   // Shell odds and ends: dialogs need a physical window; clipboard round-trips.
   CHECK(nb_host_dialog_begin(app, w, 1, nullptr, 0) == 0);
   CHECK(nb_host_menu_set(w, nullptr, 0) == 0);
-  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_MULTI_WINDOW) == 0);
   CHECK(nb_host_primary_mod(app) == NB_MOD_CTRL);
   uint32_t versions[6] = {};
   CHECK(nb_host_protocol_versions(versions) == 1 && versions[0] == 1 && versions[5] == 1);
@@ -1631,6 +1631,70 @@ void test_files_dropped(int64_t app) {
   nb_host_window_destroy(w);
 }
 
+void test_physical_peer_windows(int64_t app) {
+  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_MULTI_WINDOW) != 0);
+  const auto create_peer = [app](std::string_view title) {
+    const int64_t w = nb_host_window_create_ex(
+        app, NB_WINDOW_ROLE_PEER, NB_DOMAIN_MAIN_SHARED, 0,
+        reinterpret_cast<const uint8_t *>(title.data()), static_cast<int32_t>(title.size()), 400, 300);
+    CHECK(w != 0);
+    CHECK(IsWindow(ctx(w)->hwnd) != FALSE);
+    return w;
+  };
+  const auto window_record = [](const Polled &p, uint32_t id, uint16_t kind) -> const Rec & {
+    CHECK(p.e.channel == NB_DISPATCH_CHAN_EVENT_RING && p.e.window_id == id);
+    CHECK(p.recs.size() == 1 && p.recs[0].kind == kind && p.recs[0].window_id == id);
+    return p.recs[0];
+  };
+  const auto check_key_up = [&window_record](const Polled &p, uint32_t id, uint32_t keycode) {
+    const Rec &r = window_record(p, id, 3);
+    CHECK(r.keycode == keycode && r.phase == 1);
+  };
+
+  const int64_t first = create_peer("NativeBit first peer");
+  const int64_t second = create_peer("NativeBit second peer");
+  const HWND first_hwnd = ctx(first)->hwnd;
+  const HWND second_hwnd = ctx(second)->hwnd;
+  const uint32_t first_id = win_id(first);
+  const uint32_t second_id = win_id(second);
+  CHECK(first_hwnd != second_hwnd && first_id != 0 && second_id > first_id);
+  drain(app);
+
+  // Hidden HWNDs let the native pump dispatch without relying on desktop focus.
+  const LPARAM key_up = MAKELPARAM(1, KF_UP | KF_REPEAT);
+  CHECK(PostMessageW(first_hwnd, WM_KEYUP, VK_F6, key_up) != FALSE);
+  CHECK(PostMessageW(second_hwnd, WM_KEYUP, VK_F7, key_up) != FALSE);
+  auto v = poll_all(app);
+  CHECK(v.size() == 2);
+  check_key_up(v[0], first_id, NB_VK_F6);
+  check_key_up(v[1], second_id, NB_VK_F7);
+
+  CHECK(PostMessageW(first_hwnd, WM_CLOSE, 0, 0) != FALSE);
+  v = poll_all(app);
+  constexpr uint32_t close_requested = 1;
+  CHECK(v.size() == 1 && window_record(v[0], first_id, 4).skind == close_requested);
+  CHECK(IsWindow(first_hwnd) && IsWindow(second_hwnd));
+
+  // Queue one native event per window before destroying the first.
+  SendMessageW(first_hwnd, WM_KEYUP, VK_F6, key_up);
+  SendMessageW(second_hwnd, WM_KEYUP, VK_F8, key_up);
+  nb_host_window_destroy(first);
+  CHECK(!IsWindow(first_hwnd) && IsWindow(second_hwnd));
+  v = poll_all(app);
+  CHECK(v.size() == 1);
+  check_key_up(v[0], second_id, NB_VK_F8);
+
+  CHECK(PostMessageW(second_hwnd, WM_KEYUP, VK_F9, key_up) != FALSE);
+  v = poll_all(app);
+  CHECK(v.size() == 1);
+  check_key_up(v[0], second_id, NB_VK_F9);
+
+  const int64_t third = create_peer("NativeBit replacement peer");
+  CHECK(win_id(third) > second_id && ctx(third)->hwnd != second_hwnd);
+  nb_host_window_destroy(third);
+  nb_host_window_destroy(second);
+}
+
 }  // namespace
 
 int main() {
@@ -1645,6 +1709,7 @@ int main() {
   test_uia_v4(app);
   test_silent_pump(app);
   test_files_dropped(app);
+  test_physical_peer_windows(app);
   nb_host_app_destroy(app);
   std::printf("checks=%d\nWIN_SHELL_TSF_UIA_TEST_PASS\n", g_checks);
   return 0;

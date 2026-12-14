@@ -6,7 +6,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.6** · [Define shared actions and manage independent tabs](docs/actions.md). Use `actions` or `inspect --actions` to discover Web commands and `invoke` to run them in a scene.
+**Phase 7.7** · [Build custom control skins](docs/headless.md) with shared keyboard behavior and accessibility. Buttons, checkboxes, switches, radio groups, segmented controls and tabs keep their existing base APIs.
+
+[Define shared actions and manage independent tabs](docs/actions.md). Use `actions` or `inspect --actions` to discover Web commands and `invoke` to run them in a scene.
 
 [Capture the app, inspect its semantic tree and replay UI tests](docs/ui-testing.md). The Web runner supports Chromium and WebKit. macOS supports a native first-frame snapshot at scale 1.
 
@@ -251,24 +253,25 @@ moon bench --target native --release engine/frame_bench_test.mbt
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Release build at `3df7303` | Measured | CI limit |
+| Release build at `c422575` | Measured | CI limit |
 |---|---:|---:|
 | Preview Wasm, uncompressed | 95,605 B | 98,200 B |
 | Preview defined functions / imports | 477 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 568,742 B | 600,000 B |
-| Workbench assets, gzip | 202,080 B | 225,000 B |
+| Workbench Wasm, JS and HTML | 572,993 B | 600,000 B |
+| Workbench assets, gzip | 203,432 B | 225,000 B |
 
 The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 
 ## Package Layout
 
-The root, `cmd/main`, `engine`, `element`, `base`, `http`, `examples/workbench_app`, `examples/gallery_app`, `examples/logviewer_app` and `examples/explorer_app` target `wasm`, `wasm-gc`, `js` and `native`.
+The root, `cmd/main`, `engine`, `element`, `headless`, `base`, `http`, `examples/workbench_app`, `examples/gallery_app`, `examples/logviewer_app` and `examples/explorer_app` target `wasm`, `wasm-gc`, `js` and `native`.
 
 | Directory | Responsibility |
 |---|---|
 | [Root](nativebit.mbt) | Color, rectangles and math primitives |
 | [engine](engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
 | [element](element/) | Declarative elements, application runtime, host commands, replaceable task handles, accessibility snapshots, inspection and script replay |
+| [headless](headless/) | Controlled activation, roving focus and accessibility roles for custom skins |
 | [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, dialogs, tooltips, toasts, text inputs, menus, command palette, lists, grid, tree, data grid, split pane, slider, progress, images, inspector, themes and code documents |
 | [http](http/) | Portable request validation, JSON diagnostics, formatting and response types |
 | [macOS HTTP](platform/macos/http_client/) and [Web HTTP](platform/web/http_client.mjs) | Per-window libcurl client and opt-in Fetch adapter |
@@ -289,12 +292,12 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-In the local 7.6 run the portable suite passed 475 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 458. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+In the local 7.7 run the portable suite passed 479 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 462. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
-moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base http examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
-moon test --target all --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
-moon test --target all --release --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
+moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element headless base http examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
+moon test --target all --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
+moon test --target all --release --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
 python3 scripts/check_core_semantic_purity.py
 python3 scripts/check_wire_abi_parity.py
 python3 scripts/test_nativebit.py -v

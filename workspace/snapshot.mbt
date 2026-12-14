@@ -83,7 +83,8 @@ fn geometry_dimension(value : Json) -> Int32 raise WorkspaceError {
 pub fn WorkspaceSnapshot::decode(
   text : String,
 ) -> WorkspaceSnapshot raise WorkspaceError {
-  if text.length() > max_snapshot_bytes {
+  if text.length() > max_snapshot_bytes ||
+    @utf8.encode(text).length() > max_snapshot_bytes {
     raise SnapshotTooLarge
   }
   let json = @json.parse(text, reject_duplicate_keys=true) catch {

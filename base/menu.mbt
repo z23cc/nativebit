@@ -64,12 +64,7 @@ pub(all) struct MenuLevel {
 /// Deterministic scoped key for a non-submenu menu item row inside `menu_id`
 /// (avoids global key collisions).
 pub fn menu_item_key(menu_id : UInt64, item_id : UInt64) -> UInt64 {
-  let mixed = ((menu_id ^ 0x4D454E555F49544DUL) * 0x100000001b3UL) ^ item_id
-  if mixed == 0UL {
-    1UL
-  } else {
-    mixed
-  }
+  @headless.menu_item_key(menu_id, item_id)
 }
 
 ///|
@@ -82,13 +77,7 @@ pub fn menu_submenu_anchor_key(
   item_id : UInt64,
   sub_menu_id : UInt64,
 ) -> UInt64 {
-  let h1 = ((menu_id ^ 0x5355425F414E4348UL) * 0x100000001b3UL) ^ item_id
-  let mixed = (h1 * 0x100000001b3UL) ^ sub_menu_id
-  if mixed == 0UL {
-    2UL
-  } else {
-    mixed
-  }
+  @headless.menu_submenu_anchor_key(menu_id, item_id, sub_menu_id)
 }
 
 ///|
@@ -109,49 +98,15 @@ pub fn menu_reconcile(
 }
 
 ///|
-fn is_valid_submenu_link(
-  parent_items : Array[MenuItem],
-  parent_item_id : UInt64,
-  child_menu_id : UInt64,
-) -> Bool {
-  for it in parent_items {
-    if it.id == parent_item_id {
-      if !is_menu_item_selectable(it) {
-        return false
-      }
-      match it.kind {
-        Submenu(sub_id) => return sub_id == child_menu_id
-        _ => return false
-      }
-    }
-  }
-  false
-}
-
-///|
 /// Truncate any submenu tail whose triggering parent item was deleted, disabled, or changed
 /// away from pointing to that child submenu.
 fn prune_invalid_levels(
   levels : Array[MenuLevel],
   get_items : (UInt64) -> Array[MenuItem],
 ) -> Array[MenuLevel] {
-  if levels.length() <= 1 {
-    return levels
-  }
-  let mut valid_len = 1
-  while valid_len < levels.length() {
-    let parent_lvl = levels[valid_len - 1]
-    let child_lvl = levels[valid_len]
-    let parent_items = get_items(parent_lvl.menu_id)
-    if !is_valid_submenu_link(
-        parent_items,
-        child_lvl.parent_item_id,
-        child_lvl.menu_id,
-      ) {
-      break
-    }
-    valid_len = valid_len + 1
-  }
+  let valid_len = @headless.menu_live_count(
+    levels, menu_level_info, get_items, menu_item_info,
+  )
   if valid_len == levels.length() {
     levels
   } else {
@@ -447,10 +402,85 @@ pub fn menu_update(
 }
 
 ///|
-let menu_cmd_right : UInt32 = 1U
+fn menu_level_info(lvl : MenuLevel) -> @headless.MenuLevel {
+  {
+    menu_id: lvl.menu_id,
+    active: lvl.active,
+    parent_item_id: lvl.parent_item_id,
+  }
+}
 
 ///|
-let menu_cmd_left : UInt32 = 2U
+fn menu_item_info(item : MenuItem) -> @headless.MenuItem {
+  let kind : @headless.MenuItemKind = match item.kind {
+    Action(_) => Action
+    Submenu(id) => Submenu(id)
+    Separator => Separator
+  }
+  { id: item.id, label: item.label, disabled: item.disabled, kind, }
+}
+
+///|
+fn[Msg] menu_row_skin(
+  item : MenuItem,
+  is_active : Bool,
+  theme : Theme,
+  row_h_f : Float,
+) -> @element.Element[Msg] {
+  if item.kind is Separator {
+    return @element.div()
+      .w(Pct(100.0))
+      .h_pt(row_h_f)
+      .flex_shrink(0.0)
+      .align_items(Center)
+      .justify_content(Center)
+      .child(@element.div().w(Pct(100.0)).h_pt(1.0).bg(theme.border))
+  }
+  let row_bg = if is_active && !item.disabled {
+    theme.bg_selected
+  } else {
+    theme.bg_elevated
+  }
+  let fg = if item.disabled { theme.text_disabled } else { theme.text_primary }
+  let sub_fg = if item.disabled {
+    theme.text_disabled
+  } else if is_active {
+    theme.text_primary
+  } else {
+    theme.text_muted
+  }
+  let row_kids : Array[@element.Element[Msg]] = [
+    @element.text(item.label, size_pt=theme.font_size_pt, color=fg, wrap=false)
+    .flex_grow(1.0)
+    .overflow(Clip),
+  ]
+  if item.shortcut_label.length() > 0 {
+    row_kids.push(
+      @element.text(
+        item.shortcut_label,
+        size_pt=theme.label_size_pt,
+        color=sub_fg,
+        wrap=false,
+      ).flex_shrink(0.0),
+    )
+  }
+  let row = @element.div()
+    .row()
+    .w(Pct(100.0))
+    .h_pt(row_h_f)
+    .flex_shrink(0.0)
+    .padding(6.0)
+    .gap(8.0)
+    .align_items(Center)
+    .radius(4.0)
+    .bg(row_bg)
+    .children(row_kids)
+  if !item.disabled && !is_active {
+    row.hover_bg(theme.bg_hover)
+  } else {
+    row
+  }
+}
 
 ///|
 /// Render all open menu levels as ordered `OverlayEntry`s for `element::layer_stack`.
@@ -464,121 +494,28 @@ pub fn[Msg] menu_view(
   root_placement~ : @engine.Placement = BottomStart,
   topmost~ : Bool = false,
 ) -> Array[@element.OverlayEntry[Msg]] {
-  let out : Array[@element.OverlayEntry[Msg]] = []
-  if model.levels.is_empty() {
-    return out
-  }
   let row_h_f = Float::from_double(theme.row_h_pt)
-  let right_chord = @engine.chord_key(0U, @engine.vk_right)
-  let left_chord = @engine.chord_key(0U, @engine.vk_left)
-  let root_nav_bindings : Array[(UInt32, UInt32)] = [
-    (right_chord, menu_cmd_right),
-  ]
-  let sub_nav_bindings : Array[(UInt32, UInt32)] = [
-    (right_chord, menu_cmd_right),
-    (left_chord, menu_cmd_left),
-  ]
-
-  let valid_levels = prune_invalid_levels(model.levels, get_items)
-  for depth = 0; depth < valid_levels.length(); depth = depth + 1 {
-    let lvl = valid_levels[depth]
-    let items = get_items(lvl.menu_id)
-    let eff_active = if items.is_empty() || lvl.active < 0 {
-      -1
-    } else if lvl.active >= items.length() {
-      items.length() - 1
-    } else {
-      lvl.active
-    }
-    let d = depth
-    let row_els : Array[@element.Element[Msg]] = Array(capacity=items.length())
-    for i = 0; i < items.length(); i = i + 1 {
-      let item = items[i]
-      let row_idx = i
-      let row_k = match item.kind {
-        Submenu(sub_id) if !item.disabled =>
-          menu_submenu_anchor_key(lvl.menu_id, item.id, sub_id)
-        _ => menu_item_key(lvl.menu_id, item.id)
-      }
-      if item.kind is Separator {
-        row_els.push(
-          @element.div()
-          .key(row_k)
-          .w(Pct(100.0))
-          .h_pt(row_h_f)
-          .flex_shrink(0.0)
-          .align_items(Center)
-          .justify_content(Center)
-          .child(@element.div().w(Pct(100.0)).h_pt(1.0).bg(theme.border)),
-        )
-      } else {
-        let is_active = row_idx == eff_active
-        let row_bg = if is_active && !item.disabled {
-          theme.bg_selected
-        } else {
-          theme.bg_elevated
-        }
-        let fg = if item.disabled {
-          theme.text_disabled
-        } else {
-          theme.text_primary
-        }
-        let sub_fg = if item.disabled {
-          theme.text_disabled
-        } else if is_active {
-          theme.text_primary
-        } else {
-          theme.text_muted
-        }
-        let row_kids : Array[@element.Element[Msg]] = [
-          @element.text(
-            item.label,
-            size_pt=theme.font_size_pt,
-            color=fg,
-            wrap=false,
-          )
-          .flex_grow(1.0)
-          .overflow(Clip),
-        ]
-        if item.shortcut_label.length() > 0 {
-          row_kids.push(
-            @element.text(
-              item.shortcut_label,
-              size_pt=theme.label_size_pt,
-              color=sub_fg,
-              wrap=false,
-            ).flex_shrink(0.0),
-          )
-        }
-        let mut row_el = @element.div()
-          .key(row_k)
-          .ax(role=MenuItem, label=item.label)
-          .row()
-          .w(Pct(100.0))
-          .h_pt(row_h_f)
-          .flex_shrink(0.0)
-          .padding(6.0)
-          .gap(8.0)
-          .align_items(Center)
-          .radius(4.0)
-          .bg(row_bg)
-          .children(row_kids)
-        if item.disabled {
-          row_el = row_el.disabled()
-        } else {
-          if !is_active {
-            row_el = row_el.hover_bg(theme.bg_hover)
-          }
-          row_el = row_el.on_click(lift(ActivateItem(lvl.menu_id, item.id)))
-        }
-        row_els.push(row_el)
-      }
-    }
-
-    let list_h = Float::from_double(items.length().to_double() * theme.row_h_pt)
-    let panel = @element.div()
-      .key(lvl.menu_id ^ 0x4D454E555F424F58UL)
-      .ax(role=Menu)
+  @headless.menu_view(
+    model.levels.map(menu_level_info),
+    fn(event) {
+      lift(
+        match event {
+          SetActive(d, row) => SetActive(d, row)
+          Activate(d, row) => Activate(d, row)
+          ActivateItem(menu_id, item_id) => ActivateItem(menu_id, item_id)
+          OpenSub(d) => OpenSub(d)
+          Back(d) => Back(d)
+          Dismiss(d, reason) => Dismiss(d, reason)
+        },
+      )
+    },
+    root_anchor_key,
+    get_items,
+    menu_item_info,
+    (item, active) => menu_row_skin(item, active, theme, row_h_f),
+    fn(count) {
+      let list_h = Float::from_double(count.to_double() * theme.row_h_pt)
+      @element.div()
       .col()
       .w_pt(width_pt)
       .h_pt(list_h + 10.0)
@@ -587,92 +524,10 @@ pub fn[Msg] menu_view(
       .bg(theme.bg_elevated)
       .border(1.0, theme.border)
       .overflow(Clip)
-      .focusable()
       .focus_outline(2.0, theme.focus_ring, offset_pt=1.0)
-      .active_descendant(
-        0UL,
-        items.length(),
-        eff_active,
-        theme.row_h_pt,
-        fn(r) { lift(SetActive(d, r)) },
-        on_activate=fn(r) { lift(Activate(d, r)) },
-      )
-      .keymap(if depth == 0 { root_nav_bindings } else { sub_nav_bindings }, fn(
-        cmd,
-      ) {
-        if cmd == menu_cmd_right {
-          lift(OpenSub(d))
-        } else {
-          lift(Back(d))
-        }
-      })
-      .children(row_els)
-
-    let is_root = depth == 0
-    let parent_id = if is_root { 0UL } else { valid_levels[depth - 1].menu_id }
-    let anchor_k = if is_root {
-      root_anchor_key
-    } else {
-      menu_submenu_anchor_key(parent_id, lvl.parent_item_id, lvl.menu_id)
-    }
-    let pl : @engine.Placement = if is_root {
-      root_placement
-    } else {
-      RightStart
-    }
-    out.push(
-      @element.overlay_entry(
-        lvl.menu_id,
-        panel,
-        modal=false,
-        topmost~,
-        dismiss_on_outside=is_root,
-        autofocus=true,
-        restore_focus=true,
-        logical_parent_id=parent_id,
-        anchor_key=anchor_k,
-        placement=pl,
-        gap_pt=4.0,
-        margin_pt=8.0,
-        on_dismiss=fn(reason) { lift(Dismiss(d, reason)) },
-      ),
-    )
-  }
-  // If external data removed/disabled/retargeted the parent submenu trigger without calling
-  // `menu_reconcile`, emit a non-interactive 0x0 sentinel carrying the missing submenu anchor
-  // key so `place_overlays_with_anchor_lost` immediately fires `Dismiss(cut, AnchorLost)` in
-  // the same frame, permanently truncating `MenuModel.levels` before `Accepted` (preventing
-  // zombie resurrection if the parent item is later restored).
-  if valid_levels.length() < model.levels.length() && valid_levels.length() > 0 {
-    let cut = valid_levels.length()
-    let orphaned = model.levels[cut]
-    let parent_id = valid_levels[cut - 1].menu_id
-    let missing_anchor = menu_submenu_anchor_key(
-      parent_id,
-      orphaned.parent_item_id,
-      orphaned.menu_id,
-    )
-    let sentinel = @element.div()
-      .key(orphaned.menu_id ^ 0x4F525048414E5F53UL)
-      .w_pt(0.0)
-      .h_pt(0.0)
-    out.push(
-      @element.overlay_entry(
-        orphaned.menu_id,
-        sentinel,
-        modal=false,
-        topmost~,
-        dismiss_on_outside=false,
-        autofocus=false,
-        restore_focus=false,
-        logical_parent_id=parent_id,
-        anchor_key=missing_anchor,
-        placement=RightStart,
-        gap_pt=4.0,
-        margin_pt=8.0,
-        on_dismiss=fn(reason) { lift(Dismiss(cut, reason)) },
-      ),
-    )
-  }
-  out
+    },
+    row_h_pt=theme.row_h_pt,
+    root_placement~,
+    topmost~,
+  )
 }

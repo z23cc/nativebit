@@ -434,7 +434,9 @@ jobs:
         run: moon test --target native --deny-warn platform/macos/pty examples/terminal_demo
 
       - name: Exercise Studio with a temporary project and workspace
-        run: python3 -B scripts/test_studio.py -v
+        run: |
+          moon test --target native --deny-warn examples/studio
+          python3 -B scripts/test_studio.py -v
 
       - name: Test Windows library build isolation
         run: python3 -B scripts/test_build_windows_host.py -v

@@ -16,7 +16,7 @@ moon run --target native --deny-warn examples/studio
 
 Select a source file, edit it, open another file, then return to the first. Each document keeps its own undo history. Drag the divider or move the Activity tab to another group. Close the window and run the last command again from the same shell. The split, tab order, selected panels and window size should return. **The editor discards drafts on exit.** The layout file contains no source, shell history or terminal output.
 
-- **Files** uses the [file tree](files.md) and a virtual list. Refresh retries failed directory reads. A watch updates listings, leaving open buffers untouched. The example reads regular UTF-8 files up to 128 KiB synchronously on first activation. It skips symlinks inside the root and keeps up to 16 project buffers plus the welcome buffer. Use a local directory because slow file reads can block input.
+- **Files** uses the [file tree](files.md) and a virtual list. Refresh retries failed directory reads. A folder marked **Manual refresh** has no live watch. Collapse a folder if the open-folder limit is reached. A watch updates listings, leaving open buffers untouched. The example reads regular UTF-8 files up to 128 KiB synchronously on first activation. It skips symlinks inside the root and keeps up to 16 project buffers plus the welcome buffer. Use a local directory because slow file reads can block input.
 - **Editor** uses [controlled text editing](editor.md). Files ending in `.mbt` use MoonBit lexical colors. Messages carry a document path so a delayed undo still reaches its owner after a switch.
 - **Terminal** runs a real interactive local shell with your permissions. Type `pwd` in the input and press Enter. The shell inherits the launch directory. Setting the file browser root leaves the shell directory unchanged. Commands can modify files. This panel displays plain text with line submission. For key sequences, colors and scrollback use the [terminal demo](terminal.md).
 - **Activity** shows the file root, open buffer count and number of delivered terminal chunks. The [stream group](streams.md) owns the PTY session until exit or window teardown.
@@ -28,6 +28,7 @@ By default the tree starts at the working directory and layout saving is off. Ch
 After building the macOS host, run the following in the checkout.
 
 ```sh
+moon test --target native --deny-warn examples/studio
 python3 -B scripts/test_studio.py -v
 NATIVEBIT_METAL_DAMAGE=1 MTL_DEBUG_LAYER=1 python3 -B scripts/test_studio.py -v
 ```

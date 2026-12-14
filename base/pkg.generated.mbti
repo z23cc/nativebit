@@ -16,6 +16,8 @@ pub fn[Msg] button(String, Msg, Theme, UInt64, disabled? : Bool, primary? : Bool
 
 pub fn[Msg] checkbox(String, Bool, Msg, Theme, UInt64, disabled? : Bool) -> @element.Element[Msg]
 
+pub fn code_position(String, Int32) -> (Int32, Int32)
+
 pub fn[Msg] column(Array[@element.Element[Msg]], gap? : Float) -> @element.Element[Msg]
 
 pub fn command_item(UInt32, String, subtitle? : String, shortcut_label? : String) -> CommandItem
@@ -149,6 +151,23 @@ pub(all) enum BadgeTone {
   Highlight
   Negative
 }
+
+pub struct CodeDocument {
+  text : String
+  // private fields
+}
+pub fn CodeDocument::json(String) -> Self
+pub fn CodeDocument::plain(String) -> Self
+pub fn CodeDocument::rows(Self, Int32, query? : String) -> (Array[CodeRow], Int32)
+pub fn CodeDocument::spans(Self, Theme) -> Array[@engine.TextSpan]
+
+pub struct CodeRow {
+  text : String
+  number : Int32
+  continuation : Bool
+  // private fields
+}
+pub fn CodeRow::spans(Self, Theme) -> Array[@engine.TextSpan]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ColorScheme {

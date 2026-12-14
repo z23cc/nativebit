@@ -39,6 +39,7 @@ REQUIRED = {
     "element/window_source.mbt",
     "element/task_slot.mbt",
     "base/appearance.mbt",
+    "base/code.mbt",
     "http/moon.pkg",
     "http/request.mbt",
     "platform/macos/http_client/moon.pkg",

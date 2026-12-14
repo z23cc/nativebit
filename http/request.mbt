@@ -78,20 +78,79 @@ fn normalize_headers(raw : String, verb : Method) -> Result[String, String] {
 }
 
 ///|
-fn parse_body(body : String) -> Result[Json, String] {
+/// The offending UTF-16 position is absent for non-positional limits.
+pub struct JsonIssue {
+  message : String
+  offset : Int32?
+}
+
+///|
+fn issue_at(body : String, offset : Int32, reason : String) -> JsonIssue {
+  let mut line = 1
+  let mut start = 0
+  for i in 0..<offset {
+    if body[i] == '\n' {
+      line += 1
+      start = i + 1
+    }
+  }
+  let col = body.char_length(start~, end=offset) + 1
+  {
+    message: "\{reason} at line \{line}, column \{col}.",
+    offset: Some(offset),
+  }
+}
+
+///|
+fn json_error(body : String, error : @json.ParseError) -> JsonIssue {
+  // ParseError constructors are becoming abstract. Consume the structured
+  // ToJson diagnostic and never put the key or input fragment into the UI.
+  match @json.ToJson::to_json(error) {
+    "InvalidEof" => issue_at(body, body.length(), "Unexpected end of JSON")
+    "DepthLimitExceeded" =>
+      { message: "JSON nesting is too deep.", offset: None, }
+    [
+      String(kind),
+      { "line": Number(row, ..), "column": Number(col, ..), .. },
+      ..,
+    ] => {
+      let reason = match kind {
+        "DuplicateKey" => "Duplicate key"
+        "InvalidNumber" => "Invalid number"
+        "InvalidIdentEscape" => "Invalid escape"
+        _ => "Unexpected character"
+      }
+      // The parser counts lines from one and UTF-16 columns from zero.
+      let mut line = 1
+      let mut start = 0
+      while start < body.length() && line < row.to_int() {
+        if body[start] == '\n' {
+          line += 1
+        }
+        start += 1
+      }
+      issue_at(body, (start + col.to_int()).min(body.length()), reason)
+    }
+    _ => { message: "Invalid JSON.", offset: None, }
+  }
+}
+
+///|
+/// Parse a POST body using the same size, duplicate and numeric rules as send.
+pub fn parse_json_body(body : String) -> Result[Json, JsonIssue] {
   guard body.length() <= 262144 && @utf8.encode(body).length() <= 262144 else {
-    return Err("JSON exceeds 256 KiB.")
+    return Err({ message: "JSON exceeds 256 KiB.", offset: None, })
   }
   Ok(@json.parse(body, reject_duplicate_keys=true, preserve_number_repr=true)) catch {
-    _ => Err("Invalid JSON. Check syntax, depth and duplicate keys.")
+    err => Err(json_error(body, err))
   }
 }
 
 ///|
 /// Explicit formatting preserves numeric literals. Sending never reformats.
 pub fn format_json(body : String) -> Result[String, String] {
-  match parse_body(body) {
-    Err(reason) => Err(reason)
+  match parse_json_body(body) {
+    Err(issue) => Err(issue.message)
     Ok(json) => {
       let pretty = json.stringify(indent=2)
       if @utf8.encode(pretty).length() > 262144 {
@@ -138,7 +197,7 @@ pub fn Request::new(
   }
   match verb {
     Get => if !body.is_empty() { return Err("GET cannot have a body.") }
-    Post => if parse_body(body) is Err(reason) { return Err(reason) }
+    Post => if parse_json_body(body) is Err(issue) { return Err(issue.message) }
   }
   match normalize_headers(headers, verb) {
     Err(reason) => Err(reason)

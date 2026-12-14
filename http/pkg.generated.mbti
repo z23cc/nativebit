@@ -3,14 +3,22 @@ package "z23cc/nativebit/http"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
 }
 
 // Values
 pub fn format_json(String) -> Result[String, String]
 
+pub fn parse_json_body(String) -> Result[@json.Json, JsonIssue]
+
 // Errors
 
 // Types and methods
+pub struct JsonIssue {
+  message : String
+  offset : Int32?
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Method {
   Get

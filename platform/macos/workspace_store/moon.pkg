@@ -3,6 +3,12 @@ import {
   "z23cc/nativebit/workspace",
 }
 
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "z23cc/nativebit/dock",
+} for "test"
+
 supported_targets = "-all+native"
 
 options(

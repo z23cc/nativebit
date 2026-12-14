@@ -69,6 +69,7 @@ fn run(smoke : Bool) -> Unit raise {
     width: size.width_pt,
     height: size.height_pt,
     command: @base.TextInputModel::new(),
+    file_notice: "",
     notice: if !can_save && store is Some(_) {
       "Layout unreadable · original preserved"
     } else {
@@ -110,6 +111,7 @@ fn run(smoke : Bool) -> Unit raise {
       let dirty = shell.poll(s.dock.content_bounds("Terminal", s.bounds())) catch {
         err => {
           shell.status = @debug.to_string(err)
+          shell.writable = false
           shell.stream.dispose()
           true
         }

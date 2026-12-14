@@ -18,6 +18,7 @@ priv struct Studio {
   shell : Shell
   mut command : @base.TextInputModel
   mut notice : String
+  mut file_notice : String
 }
 
 ///|
@@ -42,17 +43,29 @@ extern "c" fn read_document(
 ) -> Int32 = "nb_studio_document"
 
 ///|
+fn Studio::reload_rows(self : Studio) -> Unit {
+  let active = self.rows.get(self.list.active).map(r => r.path)
+  let selected = self.tree.selected()
+  self.rows = self.tree.rows()
+  let index = fn(path : String?) {
+    self.rows.search_by(r => Some(r.path) == path).unwrap_or(-1)
+  }
+  self.list = { ..self.list, active: index(active), selected: index(selected), }
+}
+
+///|
 fn Studio::activate(self : Studio, path : String) -> Unit {
   guard self.rows.search_by(r => r.path == path) is Some(index) else { return }
   let row = self.rows[index]
   ignore(self.tree.select(path))
+  self.file_notice = ""
   if row.kind == Directory {
     if path == "" {
       ignore(self.tree.refresh(""))
-    } else {
-      ignore(self.tree.toggle(path))
+    } else if !self.tree.toggle(path) {
+      self.file_notice = "Folder limit reached"
     }
-    self.rows = self.tree.rows()
+    self.reload_rows()
     return
   }
   guard row.kind == File else {
@@ -103,6 +116,20 @@ fn update(s : Studio, msg : Msg) -> Studio {
     }
     Dock(event) => s.dock = s.dock.update(event)
     Files(event, path) => {
+      // A list event may have been queued before a watch changed row order.
+      let event = match (event, path) {
+        (Activate(_), Some(name)) | (SetActive(_), Some(name)) => {
+          guard s.rows.search_by(r => r.path == name) is Some(i) else {
+            return s
+          }
+          if event is Activate(_) {
+            @base.VirtualListEvent::Activate(i)
+          } else {
+            @base.VirtualListEvent::SetActive(i)
+          }
+        }
+        _ => event
+      }
       let (list, outcome) = @base.virtual_list_update(
         s.list,
         event,
@@ -114,12 +141,13 @@ fn update(s : Studio, msg : Msg) -> Studio {
       }
     }
     Refresh => {
+      s.file_notice = ""
       for row in s.rows {
         if row.folder is Some(_) {
           ignore(s.tree.refresh(row.path))
         }
       }
-      s.rows = s.tree.rows()
+      s.reload_rows()
     }
     Edit(path, event) =>
       if s.documents.get(path) is Some(doc) {
@@ -133,12 +161,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
       }
     }
     TerminalChanged => ()
-    FilesChanged => {
-      s.rows = s.tree.rows()
-      let selected = s.tree.selected()
-      let index = s.rows.search_by(r => Some(r.path) == selected)
-      s.list = { ..s.list, selected: index.unwrap_or(-1), }
-    }
+    FilesChanged => s.reload_rows()
   }
   s
 }

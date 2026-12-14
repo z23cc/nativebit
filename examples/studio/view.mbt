@@ -15,11 +15,12 @@ fn files_panel(
   theme : @base.Theme,
 ) -> @element.Element[Msg] {
   let rows = s.rows
+  let warning = s.file_notice != ""
   let list = @base.virtual_list_view(
     s.list,
     event => {
       let path = match event {
-        Activate(i) => rows.get(i).map(r => r.path)
+        Activate(i) | SetActive(i) => rows.get(i).map(r => r.path)
         _ => None
       }
       Files(event, path)
@@ -27,13 +28,14 @@ fn files_panel(
     theme,
     600UL,
     rows.length(),
-    (area.h - 50.0).max(1.0).to_double(),
+    (area.h - (if warning { 70.0 } else { 50.0 })).max(1.0).to_double(),
     (i, active, selected) => {
       let row = rows[i]
       let name = if row.path == "" { "Project" } else { row.name }
       let tag = match row.folder {
         Some(Loading) => "… "
         Some(Failed(_)) => "! "
+        Some(Ready(watch_error=Some(_), ..)) => "! Manual refresh · "
         Some(Ready(truncated=true, ..)) => "−  Partial · "
         Some(_) => "−  "
         None => if row.kind == Directory { "+  " } else { "   " }
@@ -68,6 +70,13 @@ fn files_panel(
     @element.div()
     .padding(6)
     .child(@base.button("Refresh", Refresh, theme, 601UL)),
+  )
+  .child_opt(
+    if warning {
+      Some(caption(s.file_notice, theme.text_error).h_pt(20))
+    } else {
+      None
+    },
   )
   .child(list)
 }
@@ -114,7 +123,7 @@ fn terminal_panel(
       label="Local shell command",
       show_label=false,
       width_pt=(area.w - 20.0).max(1.0),
-      disabled=!shell.stream.active(),
+      disabled=!shell.writable,
     ),
   )
 }

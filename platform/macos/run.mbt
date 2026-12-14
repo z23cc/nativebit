@@ -253,24 +253,20 @@ fn[S, M] run_session(
     inbox.bind(ctx, win)
   }
   defer (if files is Some(inbox) { inbox.detach() })
-  let shaper = MacosTextShaper::for_window(ctx, win)
-  let icons = MacosIconPort::for_window(ctx, win)
-  let host = RunHostPort::{ win, }
-  let clipboard = RunClipboard::{ }
-  win.show()
-  let (w_pt, h_pt, scale) = match read_run_metrics(win) {
-    Some((w_px, h_px, s)) =>
-      (Float::from_int(w_px) / s, Float::from_int(h_px) / s, s)
-    None => (Float::from_int(width), Float::from_int(height), 1.0)
-  }
-  let rt = @element.Runtime::new(app, init, w_pt, h_pt, scale, frame_task?)
+  let peer = RunWindow::attach(
+    ctx,
+    win,
+    app,
+    init,
+    width,
+    height,
+    frame_task,
+    run_nbax_cap(nbax_v2, nbax_v3, nbax_v4),
+  )
+  let { shaper, icons, host, clipboard, session, clock, } = peer
+  let rt = session.runtime()
   defer rt.dispose(shaper, icons)
   defer win.set_frame_demand(false)
-  rt.set_host_caps(ctx.caps())
-  rt.set_shell_caps(
-    ctx.shell_caps() &
-    (run_shell_caps | run_nbax_cap(nbax_v2, nbax_v3, nbax_v4)),
-  )
   if commands is Some(bindings) {
     let available = (ctx.shell_caps() & @element.shell_cap_sync_clipboard) != 0U
     rt.enable_commands(bindings, copy=(_, text) => {
@@ -283,9 +279,6 @@ fn[S, M] run_session(
       }
     })
   }
-  rt.set_primary_mod(ctx.primary_mod())
-  rt.set_double_click_interval_ns(double_click_interval_ns())
-  let session = @element.WindowSession::new(rt, win.window_id())
   defer {
     let tok = session.quit_token()
     if tok != 0UL {
@@ -298,33 +291,8 @@ fn[S, M] run_session(
     bench.on_submit(result)
     result
   }
-  let metrics = fn() { read_run_metrics(win) }
-  let clock : RunClock = {
-    last_tick: 0UL,
-    next_due_ns: 0UL,
-    frame_ns: 0UL,
-    metrics_gen: 0U,
-  }
   let render = fn(tracking : Bool) -> Unit raise {
-    let now = host_now_ns()
-    let generation = win.metrics_gen()
-    // The tracking observer may wake every 8 ms. Only a new drawable size
-    // gets a first attempt before the previous size's retry deadline.
-    if session.unaccepted_rounds() > 0 &&
-      generation == clock.metrics_gen &&
-      now < clock.next_due_ns {
-      if tracking {
-        win.set_frame_demand(true)
-      }
-      return
-    }
-    let fps = win.max_fps()
-    clock.frame_ns = 1_000_000_000UL /
-      (if fps > 0 { fps } else { 60 }).to_uint64()
-    clock.next_due_ns = now + clock.frame_ns
-    clock.last_tick = win.display_tick_serial()
-    clock.metrics_gen = generation
-    let _ = session.render(now, shaper, icons, host, clipboard, submit, metrics)
+    peer.render(tracking, submit)
   }
   let resize_error : Ref[Error?] = Ref(None)
   // Runs inside AppKit's live-resize tracking: never blocks, never reinstalls itself, never tears
@@ -407,17 +375,97 @@ fn[S, M] run_session(
     if source is Some(src) && src.pump(rt) {
       session.request_frame()
     }
-    let tick = win.display_tick_serial()
-    let tick_now = host_now_ns()
-    let due = if tick > 0UL {
-      // A stalled link can keep reporting its last nonzero serial. Allow one
-      // interval of jitter before falling back to the deadline.
-      tick != clock.last_tick || tick_now >= clock.next_due_ns + clock.frame_ns
-    } else {
-      tick_now >= clock.next_due_ns
-    }
-    if due && session.wants_frame() {
+    if clock.due(win) && session.wants_frame() {
       render(false)
     }
+  }
+}
+
+///|
+priv struct RunWindow[S, M] {
+  shaper : MacosTextShaper
+  icons : MacosIconPort
+  host : RunHostPort
+  clipboard : RunClipboard
+  session : @element.WindowSession[S, M]
+  clock : RunClock
+}
+
+///|
+fn[S, M] RunWindow::attach(
+  ctx : AppContext,
+  win : NativeWindow,
+  app : @element.App[S, M],
+  init : S,
+  width : Int32,
+  height : Int32,
+  task : ((S) -> M?)?,
+  caps : UInt32,
+) -> RunWindow[S, M] {
+  let shaper = MacosTextShaper::for_window(ctx, win)
+  let icons = MacosIconPort::for_window(ctx, win)
+  let host = RunHostPort::{ win, }
+  let clipboard = RunClipboard::{ }
+  win.show()
+  let (w_pt, h_pt, scale) = match read_run_metrics(win) {
+    Some((w_px, h_px, s)) =>
+      (Float::from_int(w_px) / s, Float::from_int(h_px) / s, s)
+    None => (Float::from_int(width), Float::from_int(height), 1.0)
+  }
+  let rt = @element.Runtime::new(app, init, w_pt, h_pt, scale, frame_task?=task)
+  rt.set_host_caps(ctx.caps())
+  rt.set_shell_caps(ctx.shell_caps() & (run_shell_caps | caps))
+  rt.set_primary_mod(ctx.primary_mod())
+  rt.set_double_click_interval_ns(double_click_interval_ns())
+  let session = @element.WindowSession::new(rt, win.window_id())
+  let clock : RunClock = {
+    last_tick: 0UL,
+    next_due_ns: 0UL,
+    frame_ns: 0UL,
+    metrics_gen: 0U,
+  }
+  { shaper, icons, host, clipboard, session, clock, }
+}
+
+///|
+fn[S, M] RunWindow::render(
+  self : RunWindow[S, M],
+  tracking : Bool,
+  submit : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult,
+) -> Unit raise {
+  let { shaper, icons, host, clipboard, session, clock, } = self
+  let win = host.win
+  let metrics = fn() { read_run_metrics(win) }
+  let now = host_now_ns()
+  let generation = win.metrics_gen()
+  // The tracking observer may wake every 8 ms. Only a new drawable size
+  // gets a first attempt before the previous size's retry deadline.
+  if session.unaccepted_rounds() > 0 &&
+    generation == clock.metrics_gen &&
+    now < clock.next_due_ns {
+    if tracking {
+      win.set_frame_demand(true)
+    }
+    return
+  }
+  let fps = win.max_fps()
+  clock.frame_ns = 1_000_000_000UL /
+    (if fps > 0 { fps } else { 60 }).to_uint64()
+  clock.next_due_ns = now + clock.frame_ns
+  clock.last_tick = win.display_tick_serial()
+  clock.metrics_gen = generation
+  let _ = session.render(now, shaper, icons, host, clipboard, submit, metrics)
+}
+
+///|
+fn RunClock::due(self : RunClock, win : NativeWindow) -> Bool {
+  let tick = win.display_tick_serial()
+  let tick_now = host_now_ns()
+  if tick > 0UL {
+    // A stalled link can keep reporting its last nonzero serial. Allow one
+    // interval of jitter before falling back to the deadline.
+    tick != self.last_tick || tick_now >= self.next_due_ns + self.frame_ns
+  } else {
+    tick_now >= self.next_due_ns
   }
 }

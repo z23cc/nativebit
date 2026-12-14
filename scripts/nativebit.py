@@ -275,7 +275,7 @@ def artifact(output: str, package: str, backend: str, work: Path) -> Path:
     if len(artifacts) != 1 or not isinstance(artifacts[0], str):
         raise ValueError(f"expected one {backend} build artifact for {package}")
     path = (work / artifacts[0]).resolve()
-    if not path.is_relative_to(work) or not path.is_file():
+    if not path.is_relative_to(work.resolve()) or not path.is_file():
         raise ValueError(f"missing or external build artifact: {path}")
     return path
 

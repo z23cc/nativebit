@@ -23,8 +23,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MoonBit toolchain
-        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      # Windows can deny the installer's final rename of .moon/.install/new/bin.
+      # Only the first setup attempt may fail. Never retry a build or test.
+      - &install_moonbit
+        name: Install MoonBit toolchain
+        id: moonbit_setup
+        continue-on-error: ${{ runner.os == 'Windows' }}
+        uses: &moonbit_action moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - &wait_moonbit
+        name: Wait before retrying MoonBit setup
+        if: &retry_windows_setup runner.os == 'Windows' && steps.moonbit_setup.outcome == 'failure'
+        shell: pwsh
+        run: Start-Sleep -Seconds 10
+
+      - &retry_moonbit
+        name: Retry MoonBit setup on Windows
+        if: *retry_windows_setup
+        uses: *moonbit_action
 
       - name: moon version
         run: moon version --all
@@ -471,8 +487,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MoonBit toolchain
-        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - *install_moonbit
+      - *wait_moonbit
+      - *retry_moonbit
 
       - name: Setup x64 MSVC dev env
         uses: ilammy/msvc-dev-cmd@v1
@@ -493,8 +510,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MoonBit toolchain
-        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - *install_moonbit
+      - *wait_moonbit
+      - *retry_moonbit
 
       - name: Setup x64 MSVC dev env
         uses: ilammy/msvc-dev-cmd@v1

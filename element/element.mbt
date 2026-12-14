@@ -10,7 +10,6 @@ pub(all) struct TextInputAction[Msg] {
   overlay_style : @engine.TextOverlayStyle
   multiline : Bool
   tab_inserts : Bool
-  reveal_selection : UInt64?
 }
 
 ///|
@@ -119,6 +118,7 @@ pub struct Element[Msg] {
   priv mut action : ActionEntry[Msg]?
   // Index into `Box(kids)` identifying the single inner editable Text leaf for `text_input` (-1 = none).
   priv text_child_index : Int32
+  priv reveal_selection : UInt64?
   // Optional P2.3 fixed-row-height VirtualList metadata `(row_h, total_rows, first_row, bucket_h, rendered_bucket, viewport_h_f)`.
   priv vl_meta : (Double, Int32, Int32, Double, Int32, Float)?
   // P2.7 pure-integer focus scope, roving focus group, and pre-normalized keymap bindings.
@@ -181,6 +181,7 @@ pub fn[Msg] div() -> Element[Msg] {
     state_deltas: [],
     action: None,
     text_child_index: -1,
+    reveal_selection: None,
     vl_meta: None,
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
@@ -225,6 +226,7 @@ pub fn[Msg] icon(
     state_deltas: [],
     action: None,
     text_child_index: -1,
+    reveal_selection: None,
     vl_meta: None,
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
@@ -281,6 +283,7 @@ pub fn[Msg] surface(
     state_deltas: [],
     action: None,
     text_child_index: -1,
+    reveal_selection: None,
     vl_meta: None,
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
@@ -375,6 +378,7 @@ pub fn[Msg] text(
     state_deltas: [],
     action: None,
     text_child_index: -1,
+    reveal_selection: None,
     vl_meta: None,
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
@@ -429,6 +433,7 @@ pub fn[Msg] text_input(
     state_deltas: [],
     action: None,
     text_child_index: -1,
+    reveal_selection: None,
     vl_meta: None,
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
@@ -476,7 +481,6 @@ pub fn[Msg] text_input(
     overlay_style,
     multiline,
     tab_inserts,
-    reveal_selection,
   }
   let outer_layout : @engine.LayoutStyle = if multiline {
     {
@@ -503,6 +507,7 @@ pub fn[Msg] text_input(
     state_deltas: [],
     action: Some({ ..ActionEntry::empty(), text_input: Some(act), }),
     text_child_index: children.length() - 1,
+    reveal_selection,
     vl_meta: None,
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,
@@ -1200,7 +1205,6 @@ pub fn[Msg, Out] Element::map(
             overlay_style: ti.overlay_style,
             multiline: ti.multiline,
             tab_inserts: ti.tab_inserts,
-            reveal_selection: ti.reveal_selection,
           })
         None => None
       }
@@ -1291,6 +1295,7 @@ pub fn[Msg, Out] Element::map(
     state_deltas: self.state_deltas.copy(),
     action: mapped_action,
     text_child_index: self.text_child_index,
+    reveal_selection: self.reveal_selection,
     vl_meta: self.vl_meta,
     focus_scope_flags: self.focus_scope_flags,
     focus_group_mode: self.focus_group_mode,
@@ -1753,9 +1758,7 @@ fn[Msg] lower_node(
       idx
     }
   }
-  if slot >= 0 &&
-    entries[slot].text_input is Some(input) &&
-    input.reveal_selection is Some(token) {
+  if slot >= 0 && el.reveal_selection is Some(token) {
     reveal_targets.push((idx, token))
   }
   // A ComboBox changes its Esc/Tab bindings as it opens and closes. Resolve

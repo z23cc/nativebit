@@ -946,7 +946,6 @@ pub(all) struct TextInputAction[Msg] {
   overlay_style : @engine.TextOverlayStyle
   multiline : Bool
   tab_inserts : Bool
-  reveal_selection : UInt64?
 }
 
 pub(all) struct VarVirtualListAction[Msg] {

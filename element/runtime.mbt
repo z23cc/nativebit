@@ -520,6 +520,7 @@ pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::di
   self.release_icons(icon_port)
   self.last_accepted_inspector_snapshot = None
   self.last_seen_surface_rev.clear()
+  self.text_reveal_tokens.clear()
   self.pending_scroll_requests.clear()
   self.pending_ax_by_pk.clear()
   self.accepted_ax_by_pk.clear()

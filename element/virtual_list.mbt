@@ -178,6 +178,7 @@ pub fn[Msg] virtual_list(
       active_descendant: ad_opt,
     }),
     text_child_index: -1,
+    reveal_selection: None,
     vl_meta: Some(
       (safe_row_h, safe_total, first_row, bucket_h, safe_bucket, safe_vh_f),
     ),
@@ -328,6 +329,7 @@ pub fn[Msg] virtual_list_var(
       state_deltas: [],
       action: None,
       text_child_index: -1,
+      reveal_selection: None,
       vl_meta: None,
       focus_scope_flags: 0U,
       focus_group_mode: @engine.focus_group_none,
@@ -405,6 +407,7 @@ pub fn[Msg] virtual_list_var(
       active_descendant: ad_opt,
     }),
     text_child_index: -1,
+    reveal_selection: None,
     vl_meta: None,
     focus_scope_flags: 0U,
     focus_group_mode: @engine.focus_group_none,

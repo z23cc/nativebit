@@ -985,6 +985,19 @@ pub struct ViewMemoStats {
   last : ViewDecision?
 }
 
+pub struct WindowGroup[W] {
+  // private fields
+}
+pub fn[W] WindowGroup::add(Self[W], UInt32, W) -> Bool
+pub fn[W] WindowGroup::close(Self[W], UInt32) -> Bool
+pub fn[W] WindowGroup::dispatch(Self[W], DispatchBatch, (W, DispatchItem) -> Unit raise, (UInt64) -> Unit) -> Unit raise
+pub fn[W] WindowGroup::dispose(Self[W]) -> Unit
+pub fn[W] WindowGroup::flush(Self[W]) -> Unit
+pub fn[W] WindowGroup::get(Self[W], UInt32) -> W?
+pub fn[W] WindowGroup::ids(Self[W]) -> Array[UInt32]
+pub fn[W] WindowGroup::new((W) -> Unit) -> Self[W]
+pub fn[W] WindowGroup::quit_token(Self[W]) -> UInt64
+
 pub struct WindowSession[State, Msg] {
   // private fields
 }

@@ -221,6 +221,122 @@ static void test_code_emoji_color(int64_t appH, int64_t target, uint8_t *rgba, i
   nb_host_release_shape(appH, sid);
 }
 
+typedef enum {
+  NB_TEST_PAINT_FULL,
+  NB_TEST_PAINT_PARTIAL,
+  NB_TEST_PAINT_UNCHANGED,
+  NB_TEST_PAINT_REJECTED,
+} NbTestPaint;
+
+typedef struct {
+  int64_t reference;
+  int64_t retained;
+  uint8_t previous_rgba[VIEW_W * VIEW_H * 4U];
+} NbTestDamageTargets;
+
+static void check_damage_frame(NbTestDamageTargets *targets, NbMetalDamage *damage,
+                               const NbTestFrame *frame, uint32_t frame_id, NbTestPaint expected) {
+  const uint64_t viewport_pixels = VIEW_W * VIEW_H;
+  NSData *packet = frame_encode(frame, frame_id, 0x78B6522AU);
+  uint64_t full = damage.full;
+  uint64_t partial = damage.partial;
+  uint64_t unchanged = damage.unchanged;
+  uint64_t painted = damage.paintedPixels;
+  uint64_t total = damage.totalPixels;
+  BOOL rejected = expected == NB_TEST_PAINT_REJECTED;
+  int32_t result = rejected ? NB_SUBMIT_NEED_RESHAPE : NB_SUBMIT_ACCEPTED;
+  CHECK(submit(targets->reference, packet, nil) == result);
+  CHECK(submit(targets->retained, packet, nil) == result);
+
+  CHECK(damage.full == full + (expected == NB_TEST_PAINT_FULL));
+  CHECK(damage.partial == partial + (expected == NB_TEST_PAINT_PARTIAL));
+  CHECK(damage.unchanged == unchanged + (expected == NB_TEST_PAINT_UNCHANGED));
+  CHECK(damage.totalPixels == total + (rejected ? 0U : viewport_pixels));
+  uint64_t painted_delta = damage.paintedPixels - painted;
+  if (expected == NB_TEST_PAINT_FULL) {
+    CHECK(painted_delta == viewport_pixels);
+  } else if (expected == NB_TEST_PAINT_PARTIAL) {
+    CHECK(painted_delta > 0U && painted_delta <= viewport_pixels * 3U / 5U);
+  } else {
+    CHECK(painted_delta == 0U);
+  }
+
+  // Synchronous readback completes the accepted render before the next damage decision.
+  uint8_t reference_rgba[VIEW_W * VIEW_H * 4U];
+  uint8_t retained_rgba[sizeof(reference_rgba)];
+  const int32_t cap = (int32_t)sizeof(reference_rgba);
+  CHECK(nb_host_offscreen_read_rgba(targets->reference, reference_rgba, cap) == cap);
+  CHECK(nb_host_offscreen_read_rgba(targets->retained, retained_rgba, cap) == cap);
+  BOOL pixels_match = memcmp(reference_rgba, retained_rgba, sizeof(reference_rgba)) == 0;
+  if (!pixels_match) {
+    fprintf(stderr, "Metal damage RGBA mismatch for frame %u\n", frame_id);
+  }
+  CHECK(pixels_match);
+  BOOL matches_previous =
+      memcmp(reference_rgba, targets->previous_rgba, sizeof(reference_rgba)) == 0;
+  CHECK(matches_previous == (rejected || expected == NB_TEST_PAINT_UNCHANGED));
+  memcpy(targets->previous_rgba, reference_rgba, sizeof(reference_rgba));
+}
+
+static void test_metal_damage(int64_t appH) {
+  NbTestDamageTargets targets = {
+      .reference = nb_host_offscreen_create(appH, (int32_t)VIEW_W, (int32_t)VIEW_H),
+      .retained = nb_host_offscreen_create(appH, (int32_t)VIEW_W, (int32_t)VIEW_H),
+  };
+  CHECK(targets.reference != 0 && targets.retained != 0);
+  NbOffscreenTarget *reference = (__bridge NbOffscreenTarget *)(void *)(uintptr_t)targets.reference;
+  NbOffscreenTarget *retained = (__bridge NbOffscreenTarget *)(void *)(uintptr_t)targets.retained;
+  CHECK(reference.damage == nil && retained.damage == nil);
+  NbMetalDamage *damage = [NbMetalDamage new];
+  retained.damage = damage;
+
+  const unichar text[] = {'H', 'i'};
+  uint32_t meta[4] = {0};
+  float size[2] = {0};
+  uint32_t shape = nb_host_shape_paragraph(appH, text, 2, 12.0f, -1.0f, meta, size);
+  CHECK(shape != 0U && meta[2] == 1U);
+
+  NbTestFrame frame = {0};
+  frame_add_quad(&frame, 13.0f, 12.0f, 12.0f, 13.0f, 0xA0B4C828U);
+  frame.cmds[frame.cmd_count++] =
+      (NbCmdWire){.tag = NB_CMD_PUSH_CLIP, .w1 = 8U, .w2 = 6U, .w3 = 34U, .w4 = 25U};
+  frame.cmds[frame.cmd_count++] =
+      (NbCmdWire){.tag = NB_CMD_PUSH_CLIP, .w1 = 19U, .w2 = 2U, .w3 = 30U, .w4 = 22U};
+  uint32_t moving_quad = frame.quad_count;
+  frame_add_quad(&frame, 12.0f, 4.0f, 18.0f, 14.0f, 0xA02040F0U);
+  frame_add_quad(&frame, 24.0f, 10.0f, 14.0f, 10.0f, 0x70904030U);
+  frame.cmds[frame.cmd_count++] = (NbCmdWire){.tag = NB_CMD_POP_CLIP};
+  frame.cmds[frame.cmd_count++] = (NbCmdWire){.tag = NB_CMD_POP_CLIP};
+  uint32_t text_cmd = frame.cmd_count;
+  frame_add_shape(&frame, shape, meta[2], 57.0f, 16.0f, 0xD0D02010U);
+
+  check_damage_frame(&targets, damage, &frame, 100U, NB_TEST_PAINT_FULL);
+  frame.quads[moving_quad].x = 30.0f;
+  frame.quads[moving_quad].y = 13.0f;
+  check_damage_frame(&targets, damage, &frame, 101U, NB_TEST_PAINT_PARTIAL);
+  frame.quads[moving_quad].fill_rgba = 0x7040E020U;
+  check_damage_frame(&targets, damage, &frame, 102U, NB_TEST_PAINT_PARTIAL);
+
+  // A missing shape fails resource preflight and leaves the accepted frame reusable.
+  frame.cmds[text_cmd].w1 = 0U;
+  check_damage_frame(&targets, damage, &frame, 103U, NB_TEST_PAINT_REJECTED);
+  frame.cmds[text_cmd].w1 = shape;
+  check_damage_frame(&targets, damage, &frame, 104U, NB_TEST_PAINT_UNCHANGED);
+
+  frame.cmds[text_cmd].w6 = 0xB030D0E0U;
+  check_damage_frame(&targets, damage, &frame, 105U, NB_TEST_PAINT_PARTIAL);
+
+  // Expanding an unclipped quad changes the whole viewport with the same command topology.
+  frame.quads[0].x = 0.0f;
+  frame.quads[0].y = 0.0f;
+  frame.quads[0].w = (float)VIEW_W;
+  frame.quads[0].h = (float)VIEW_H;
+  check_damage_frame(&targets, damage, &frame, 106U, NB_TEST_PAINT_FULL);
+
+  nb_host_offscreen_destroy(targets.retained);
+  nb_host_offscreen_destroy(targets.reference);
+}
+
 int main(void) {
   @autoreleasepool {
     CHECK(nb_host_arc() == 1);
@@ -426,6 +542,7 @@ int main(void) {
     test_code_wrap_and_caret_with_out_of_range_spans(appH);
     test_code_span_color_and_gap(appH, target, rgba, rgba_cap);
     test_code_emoji_color(appH, target, rgba, rgba_cap);
+    test_metal_damage(appH);
 
     nb_host_surface_destroy(appH, sref[0], sref[1]);
     nb_host_offscreen_destroy(target);

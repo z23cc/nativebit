@@ -43,7 +43,7 @@ fn[Msg] checkable_row(
     .row()
     .h_pt(style.height_pt)
     .flex_shrink(0.0)
-    .padding_xy(style.padding_x_pt, 0.0)
+    .padding_xy(theme.padding_pt, 0.0)
     .gap(theme.padding_pt)
     .align_items(Center)
     .radius(style.radius_pt)

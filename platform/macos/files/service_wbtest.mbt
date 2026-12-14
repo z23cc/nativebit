@@ -28,6 +28,10 @@ extern "C" fn fixture_unlink(path : Bytes) -> Int32 = "unlink"
 extern "C" fn fixture_symlink(target : Bytes, path : Bytes) -> Int32 = "symlink"
 
 ///|
+#borrow(from_path, to_path)
+extern "C" fn fixture_rename(from_path : Bytes, to_path : Bytes) -> Int32 = "rename"
+
+///|
 extern "C" fn fixture_usleep(usec : UInt32) -> Int32 = "usleep"
 
 ///|
@@ -153,6 +157,58 @@ test "macOS Files scans real entries and refreshes an expanded directory after v
     !tree.rows().any(row => row.path == "folder/added.txt")
   })
   assert_true(tree.selected() is None)
+}
+
+///|
+test "macOS Files rebinds nested watches after replacing an expanded ancestor" {
+  let fixture = new_fixture()
+  let root = fixture + "/root"
+  let current = root + "/a"
+  let incoming = fixture + "/incoming"
+  let retired = fixture + "/retired"
+  defer {
+    for ancestor in [current, incoming, retired] {
+      for name in ["old.txt", "replacement.txt", "added.txt"] {
+        ignore(fixture_unlink(c_path("\{ancestor}/b/\{name}")))
+      }
+      ignore(fixture_rmdir(c_path(ancestor + "/b")))
+      ignore(fixture_rmdir(c_path(ancestor)))
+    }
+    ignore(fixture_rmdir(c_path(root)))
+    ignore(fixture_rmdir(c_path(fixture)))
+  }
+  for directory in [root, current, current + "/b", incoming, incoming + "/b"] {
+    assert_eq(fixture_mkdir(c_path(directory), 0o700), 0)
+  }
+  create_file(current + "/b/old.txt")
+  create_file(incoming + "/b/replacement.txt")
+
+  let tree = @filetree.Tree::new()
+  let service = Service::new(root)
+  defer service.dispose()
+  pump_until(service, tree, "initial ancestor", () => {
+    tree.rows().any(row => row.path == "a")
+  })
+  assert_true(tree.toggle("a"))
+  pump_until(service, tree, "initial nested directory", () => {
+    tree.rows().any(row => row.path == "a/b")
+  })
+  assert_true(tree.toggle("a/b"))
+  pump_until(service, tree, "old nested child", () => {
+    tree.rows().any(row => row.path == "a/b/old.txt")
+  })
+
+  assert_eq(fixture_rename(c_path(current), c_path(retired)), 0)
+  assert_eq(fixture_rename(c_path(incoming), c_path(current)), 0)
+  pump_until(service, tree, "replacement child under a/b", () => {
+    tree.rows().any(row => row.path == "a/b/replacement.txt")
+  })
+  assert_false(tree.rows().any(row => row.path == "a/b/old.txt"))
+
+  create_file(current + "/b/added.txt")
+  pump_until(service, tree, "rebound watch to report a new child under a/b", () => {
+    tree.rows().any(row => row.path == "a/b/added.txt")
+  })
 }
 
 ///|

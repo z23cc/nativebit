@@ -95,3 +95,26 @@ pub fn[Input, Msg] ViewMemo::stats(
 ) -> ViewMemoStats {
   { builds: self.builds, reuses: self.reuses, last: self.last, }
 }
+
+///|
+/// Only labels and counters cross the inspection boundary. Use stable,
+/// unique, non-empty labels independent of user input.
+pub fn view_updates_json(rows : Array[(String, ViewMemoStats)]) -> String {
+  Json::array(
+    rows.map(row => {
+      let (id, stats) = row
+      let last : Json = match stats.last {
+        None => Json::null()
+        Some(Cold) => Json::string("cold")
+        Some(InputsChanged) => Json::string("inputsChanged")
+        Some(Reused) => Json::string("reused")
+      }
+      {
+        "id": Json::string(id),
+        "builds": Json::number(stats.builds.to_double()),
+        "reuses": Json::number(stats.reuses.to_double()),
+        "last": last,
+      }
+    }),
+  ).stringify()
+}

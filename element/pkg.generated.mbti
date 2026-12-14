@@ -210,6 +210,8 @@ pub fn truncate_ax_snapshot_nodes(AxSnapshot, max_nodes? : Int32) -> AxSnapshot
 
 pub fn validate_window_size(Int32, Int32) -> Unit raise WindowRunError
 
+pub fn view_updates_json(Array[(String, ViewMemoStats)]) -> String
+
 pub fn[Msg] virtual_list(UInt64, Int32, Double, Double, Int32, (Int32) -> Msg, (Int32) -> Element[Msg], overscan? : Int32, stride? : Int32, active_row? : Int32, on_active? : (Int32) -> Msg, on_activate? : (Int32) -> Msg) -> Element[Msg]
 
 pub fn virtual_list_row_key(UInt64, Int32) -> UInt64

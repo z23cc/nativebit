@@ -14,10 +14,29 @@ export function inspectActions(canvas) {
   actionInspections.set(canvas, state);
   return Object.freeze({
     read: () => state.session?.read() ?? null,
+    updates: () => state.session?.updates() ?? null,
     invoke(id) {
       if (!state.session) throw new Error("Action invocation is unavailable");
       state.session.invoke(id);
     },
+  });
+}
+
+function readUpdates(readJson) {
+  const invalid = "Invalid nb_view_updates_json counters";
+  let rows;
+  try { rows = JSON.parse(readJson()); }
+  catch (error) { throw new Error(invalid, { cause: error }); }
+  if (!Array.isArray(rows)) throw new Error(invalid);
+  const ids = new Set();
+  return rows.map(row => {
+    if (!row) throw new Error(invalid);
+    const { id, builds, reuses, last } = row;
+    if (typeof id !== "string" || !id.trim() || ids.has(id) ||
+        ![builds, reuses].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        ![null, "cold", "inputsChanged", "reused"].includes(last)) throw new Error(invalid);
+    ids.add(id);
+    return { id, builds, reuses, last };
   });
 }
 
@@ -248,12 +267,14 @@ export async function startApp(canvas, mirror, wasmURL, {
     Object.freeze(handle);
     if (debugGlobal) Object.defineProperty(view, debugGlobal, { value: handle, configurable: true });
     if (wasm.nb_wb_needs_frame()) wake();
-    if (actionInspection && !disposed && typeof wasm.nb_actions_json === "function") {
-      const read = () => readActions(wasm.nb_actions_json);
+    if (actionInspection && !disposed) {
+      const hasActions = typeof wasm.nb_actions_json === "function";
+      const read = () => hasActions ? readActions(wasm.nb_actions_json) : null;
       actionSession = {
         read,
+        updates: () => typeof wasm.nb_view_updates_json === "function" ? readUpdates(wasm.nb_view_updates_json) : null,
         invoke(id) {
-          if (typeof wasm.nb_invoke_action !== "function") throw new Error("Action invocation is unavailable");
+          if (!hasActions || typeof wasm.nb_invoke_action !== "function") throw new Error("Action invocation is unavailable");
           const label = JSON.stringify(id);
           const row = read().find(action => action.id === id);
           if (!row) throw new Error(`Unknown action ${label}`);

@@ -190,7 +190,7 @@ async function main(config) {
       await page.clock.runFor(ms);
       if (errors.length) throw errors[0];
     };
-    const inspectActions = config.scene || config.actions || command === "actions";
+    const inspectActions = config.scene || config.actions || config.updates || command === "actions";
     await mount(page, config.site, inspectActions, config.scene?.responses);
     await advance(at);
     if (!await page.evaluate(() => globalThis.__nbInspection?.count)) throw new Error("No accepted frame");
@@ -216,6 +216,7 @@ async function main(config) {
           }),
         };
         if (config.actions) data.actions = await readActions(page) ?? [];
+        if (config.updates) data.updates = await page.evaluate(() => globalThis.__nbInspection.actions.updates()) ?? [];
       }
       if (config.out) save(config.out, json(data));
       else process.stdout.write(json(data));

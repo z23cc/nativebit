@@ -11,6 +11,39 @@ let run_shell_caps : UInt32 = @element.shell_cap_hover_pointer |
 let live_resize_max_batches : Int32 = 8
 
 ///|
+/// Raise `@element.HostProtocolError` before any window opens when the host lacks the requested NBAX.
+fn check_run_nbax(
+  ctx : AppContext,
+  nbax_v2 : Bool,
+  nbax_v3 : Bool,
+  nbax_v4 : Bool,
+) -> Unit raise {
+  if nbax_v4 {
+    @element.check_nbax_v4(ctx.shell_caps())
+  } else if nbax_v3 {
+    @element.check_nbax_v3(ctx.shell_caps())
+  } else if nbax_v2 {
+    @element.check_nbax_v2(ctx.shell_caps())
+  }
+}
+
+///|
+/// Shell capability bits for the highest requested NBAX version.
+fn run_nbax_cap(nbax_v2 : Bool, nbax_v3 : Bool, nbax_v4 : Bool) -> UInt32 {
+  if nbax_v4 {
+    @element.shell_cap_nbax_v2 |
+    @element.shell_cap_nbax_v3 |
+    @element.shell_cap_nbax_v4
+  } else if nbax_v3 {
+    @element.shell_cap_nbax_v2 | @element.shell_cap_nbax_v3
+  } else if nbax_v2 {
+    @element.shell_cap_nbax_v2
+  } else {
+    0U
+  }
+}
+
+///|
 priv struct RunHostPort {
   win : NativeWindow
 }
@@ -205,17 +238,15 @@ fn[S, M] run_session(
 ) -> Unit raise {
   @element.validate_window_size(width, height)
   @element.check_host_protocol(host_protocol_versions())
+  if parse_snapshot_args(@env.args()) is Some(req) {
+    run_snapshot(app, init, req, width, height, nbax_v2, nbax_v3, nbax_v4)
+    return
+  }
   let bench = RunBench::from_env(host_now_ns())
   defer bench.emit_exit()
   let ctx = AppContext::new()
   defer ctx.destroy()
-  if nbax_v4 {
-    @element.check_nbax_v4(ctx.shell_caps())
-  } else if nbax_v3 {
-    @element.check_nbax_v3(ctx.shell_caps())
-  } else if nbax_v2 {
-    @element.check_nbax_v2(ctx.shell_caps())
-  }
+  check_run_nbax(ctx, nbax_v2, nbax_v3, nbax_v4)
   let win = NativeWindow::new(ctx, string_to_utf8_bytes(title), width, height)
   defer win.destroy()
   if files is Some(inbox) {
@@ -236,18 +267,10 @@ fn[S, M] run_session(
   defer rt.dispose(shaper, icons)
   defer win.set_frame_demand(false)
   rt.set_host_caps(ctx.caps())
-  let nbax_cap = if nbax_v4 {
-    @element.shell_cap_nbax_v2 |
-    @element.shell_cap_nbax_v3 |
-    @element.shell_cap_nbax_v4
-  } else if nbax_v3 {
-    @element.shell_cap_nbax_v2 | @element.shell_cap_nbax_v3
-  } else if nbax_v2 {
-    @element.shell_cap_nbax_v2
-  } else {
-    0U
-  }
-  rt.set_shell_caps(ctx.shell_caps() & (run_shell_caps | nbax_cap))
+  rt.set_shell_caps(
+    ctx.shell_caps() &
+    (run_shell_caps | run_nbax_cap(nbax_v2, nbax_v3, nbax_v4)),
+  )
   if commands is Some(bindings) {
     let available = (ctx.shell_caps() & @element.shell_cap_sync_clipboard) != 0U
     rt.enable_commands(bindings, copy=(_, text) => {

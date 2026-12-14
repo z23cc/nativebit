@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [模块订阅](#710-模块订阅与任务归属) · [视图复用](#711-局部更新与子树复用) · [布局复用](#712-布局复用与工作量统计) · [验证记录](#74-本地验证记录)
 
-**已集成到 7.13**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+**已集成到 7.14**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
 Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -327,10 +327,60 @@ test "only rebuild the title when it changes" {
 
 ## 7.13 Web 局部重绘
 
-例如光标移动时，[Canvas2D 宿主](../platform/web/js/nb_canvas_renderer.mjs)会把旧光标和新光标所在区域合并，重新绘制与该矩形相交的背景、文字和前景。这样既能擦掉原位置的光标，也能保留其下方的内容。应用继续提交完整 NBFP v1 和 NBEX v1 数据，macOS 和 Windows 仍按整帧绘制。
+例如光标移动时，[Canvas2D 宿主](../platform/web/js/nb_canvas_renderer.mjs)会把旧光标和新光标所在区域合并，重新绘制与该矩形相交的背景、文字和前景。这样既能擦掉原位置的光标，也能保留其下方的内容。应用继续提交完整 NBFP v1 和 NBEX v1 数据，macOS 和 Windows 默认按整帧绘制。
 
 - 宿主先校验完整帧、文字形状和图标资源，再比较本帧与上一份已接受的绘制记录。比较覆盖绘制顺序、裁剪栈、文本行范围、颜色、透明度与图标。绘制项数量变化时，跳过相同的前缀和后缀，合并其余新旧边界。矩形向外取整并留出 1 个物理像素，最后限制在画布内。
 - 局部更新按原顺序在离屏画布重建矩形内的内容，只向显示画布复制这个矩形。没有可见变化时跳过像素复制，仍正常接收帧、更新无障碍信息并释放旧资源。拒绝的帧不计入统计。
 - 首帧、画布尺寸或缩放变化、清屏色或字体代次变化、上下文恢复后，以及更新面积超过画布 60% 时整帧绘制。带可见阴影、外部画布、超出图集尺寸的文字或指令与四边形合计超过 16,384 项的帧不保留复用记录，下一帧也会完整绘制。一个挂载中的画布应由宿主独占。
 
 在 RequestLab 的 1024 × 768 测试视口，执行 `tests/edits.json` 连续替换 URL 20 次。Chromium 和 WebKit 各接受 42 帧，包含 1 次整帧和 41 次局部更新。若每帧整幅复制，共 33,030,144 像素。实测两端分别提交 936,778 和 937,408 像素。[重绘统计](ui-testing.md)衡量复制到显示画布的矩形面积。部分相交的曲线和文字仍会在离屏画布完整绘制，耗时需另行测量。
+
+## 7.14 macOS Metal 局部重绘
+
+在启动进程前设置 `NATIVEBIT_METAL_DAMAGE=1`，即可为 macOS 窗口和离屏目标启用局部重绘。每个目标独立记录绘制状态。关闭进程后，去掉环境变量再启动即可恢复默认设置。Windows 和移动端探针没有启用该路径。应用仍提交完整的 NBFP v1 和 NBEX v1。
+
+### 保留像素的条件
+
+[Metal 宿主](../platform/apple/native/nb_apple_metal.m)只有在上一帧 GPU 命令成功完成后才复用像素。它比较指令、四边形和扩展数据，忽略帧号。文本的范围来自实际字形实例。局部更新合并新旧边界，按物理像素设置裁剪矩形，先用清屏色覆盖旧像素，再按原顺序绘制。裁剪栈始终与更新区域求交。内容相同可跳过绘制。预检拒绝的帧不会替换基线。
+
+显示纹理可能随每次呈现而变化。启用后宿主使用可复制的窗口纹理，并按需分配一张同尺寸私有纹理，5120 × 2880 的 BGRA8 数据约占 56.25 MiB。使用私有纹理的帧始终整张复制到目标，包括没有变化的帧。未消除的成本还包括数据包校验、字形准备、资源上传和命令提交。
+
+窗口尺寸、缩放、清屏色、字体代次、裁剪或指令结构变化，前帧尚未完成，或更新面积超过 60% 时，宿主直接整帧绘制。阴影、外部画布、没有清屏标记、指令和四边形合计超过 16,384 项、私有纹理或清屏管线不可用时也走原路径。失去基线后要先完整绘制才能复用。
+
+释放目标时，标准错误的 `NB_METAL_DAMAGE` 行按已提交帧累计 `full`、`partial` 和 `unchanged`。用 `paintedPixels / totalPixels` 衡量场景绘制的矩形面积比例，整张纹理复制另计。Web 的 `inspect --damage` 衡量的是写入显示画布的面积，二者口径不同。
+
+### 同机对照
+
+以下命令在源码仓库根目录执行。单独指定新的构建目录，确保链接新编译的静态库。
+
+```sh
+bash scripts/build_macos_host.sh --run-tests
+clang -fobjc-arc -Wall -Wextra -Werror -O2 -I. bench/metal_damage.m \
+  platform/apple/native/tests/nb_apple_test_stubs.m _build/macos/libnb_apple_shared_macos.a \
+  -framework Foundation -framework Metal -framework QuartzCore -framework CoreText \
+  -framework CoreGraphics -framework ImageIO -o _build/macos/metal_damage
+out=$(mktemp -d)
+moon build --target-dir "$out" --target native --release --strip examples/workbench
+for mode in 0 1; do
+  NATIVEBIT_METAL_DAMAGE=$mode _build/macos/metal_damage
+  for workload in W5 W3 W6 W2; do
+    NATIVEBIT_METAL_DAMAGE=$mode "$out/native/release/build/examples/workbench/workbench.exe" --bench-live "$workload"
+  done
+done
+```
+
+在 M5 Max 上用 `1454ec5` 交替切换先后顺序跑五轮，取每轮对应分位数的中位数。单位为毫秒。4K 网格基准含 2,100 个方块和一个光标，预热 20 帧后同步测量 100 帧。工作台使用离屏目标，结果不包含屏幕刷新等待。
+
+| 场景 | 指标 | 默认 | 开启 |
+|---|---|---:|---:|
+| 5K 输入 W5 | GPU p50 | 0.639 | 0.152 |
+| 5K 输入 W5 | 帧 CPU p50 | 2.150 | 2.166 |
+| 流式更新中输入 W3 | GPU p95 | 0.684 | 0.345 |
+| 组字期间滚动 W6 | GPU p95 | 0.680 | 0.679 |
+| 10 万行虚拟列表滚动 W2 | GPU p50 | 0.164 | 0.192 |
+| 4K 光标移动 | GPU p50 | 0.116 | 0.054 |
+| 4K 光标移动 | 提交线程 CPU p50 | 0.012 | 0.034 |
+| 4K 内容不变 | GPU p50 | 0.116 | 0.044 |
+| 4K 整网格滚动 | GPU p50 | 0.117 | 0.117 |
+
+小区域编辑降低了 GPU 耗时，同时增加了比较开销。滚动占主导的窗口建议继续使用默认路径。另一次临时构建在每次等待完成后回读全部 RGBA，W2、W3、W5、W6 分别对照了 260、122、77、63 帧，包含预热帧，两种模式逐帧摘要一致。回读未参与计时。

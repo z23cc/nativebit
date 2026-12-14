@@ -6,7 +6,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.13** · [Web Canvas partial repaint](docs/phase7.md#713-web-局部重绘). Use [`inspect --damage`](docs/ui-testing.md) to see which frames updated the canvas and how many physical pixels the host copied.
+**Phase 7.14** · [Opt-in Metal partial repaint on macOS](docs/phase7.md#714-macos-metal-局部重绘). Set `NATIVEBIT_METAL_DAMAGE=1` before launching a macOS application. Small edits can reduce GPU time. Sustained scrolling can cost more, so full drawing remains the default.
+
+[Web Canvas partial repaint](docs/phase7.md#713-web-局部重绘). Use [`inspect --damage`](docs/ui-testing.md) to see which frames updated the canvas and how many physical pixels the host copied.
 
 [Reuse layout for unchanged subtrees](docs/phase7.md#712-布局复用与工作量统计). Run [`inspect --layout`](docs/ui-testing.md) to compare computed and reused node counts during a replay.
 
@@ -218,6 +220,10 @@ test "basic color and geometry primitives" {
 ```
 
 ## Benchmarks
+
+### Metal repaint costs
+
+On an M5 Max at `1454ec5`, 5K text entry took 0.639 ms of GPU time per frame with default rendering and 0.152 ms with partial repaint. A scrolling list took 0.164 and 0.192 ms respectively. These are medians of five run medians from the offscreen W5 and W2 workloads. They include the full texture copy when the backing is used. [Reproduce the measurements](docs/phase7.md#714-macos-metal-局部重绘) with the workbench and the [4K grid benchmark](bench/metal_damage.m).
 
 ### Log viewer resource checks
 

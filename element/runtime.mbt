@@ -1377,7 +1377,12 @@ fn[State, Msg, T : @engine.TextLayoutPort, R] Runtime::with_text_shape(
   } else {
     -1.0
   }
-  let tmp = shaper.shape_paragraph(work_text, style.font_size_pt, max_w)
+  let tmp = if self.scene.is_code_text(tid) {
+    // The edited text has no matching spans yet. Preserve its face for caret geometry.
+    shaper.shape_code(work_text, style.font_size_pt, max_w, [])
+  } else {
+    shaper.shape_paragraph(work_text, style.font_size_pt, max_w)
+  }
   let out = f(Some(tmp), style.font_size_pt)
   shaper.release_shape(tmp.shape_id)
   out
@@ -1614,7 +1619,21 @@ impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShap
 impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShaper[
   T,
 ] with fn shape_paragraph(self, text, font_size_pt, max_w_pt) {
-  let sp = self.inner.shape_paragraph(text, font_size_pt, max_w_pt)
+  self.track_shape(self.inner.shape_paragraph(text, font_size_pt, max_w_pt))
+}
+
+///|
+impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShaper[
+  T,
+] with fn shape_code(self, text, size, width, spans) {
+  self.track_shape(self.inner.shape_code(text, size, width, spans))
+}
+
+///|
+fn[T] LayoutEpochGuardShaper::track_shape(
+  self : LayoutEpochGuardShaper[T],
+  sp : @engine.ShapedParagraph,
+) -> @engine.ShapedParagraph {
   if sp.shape_id != 0U && sp.font_epoch != self.ep_before {
     match self.post_bump_allocs {
       Some(m) => m[sp.shape_id] = sp.font_epoch

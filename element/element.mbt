@@ -101,7 +101,7 @@ pub fn[State, Msg] App::render(
 ///|
 priv enum NodeKind[Msg] {
   Box(Array[Element[Msg]])
-  Text(String, @engine.TextStyle)
+  Text(String, @engine.TextStyle, Array[@engine.TextSpan]?)
 }
 
 ///|
@@ -356,14 +356,16 @@ pub fn[Msg] Element::clip_rounded(self : Element[Msg]) -> Element[Msg] {
 }
 
 ///|
+/// Pass code=[] for monospace, or supply sorted UTF-16 foreground spans.
 pub fn[Msg] text(
   content : String,
+  code? : Array[@engine.TextSpan],
   size_pt~ : Float = 14.0,
   color~ : @nb.Color = @nb.Color::rgb(255, 255, 255),
   wrap~ : Bool = true,
 ) -> Element[Msg] {
   {
-    kind: Text(content, { font_size_pt: size_pt, color, wrap, }),
+    kind: Text(content, { font_size_pt: size_pt, color, wrap, }, code),
     is_frozen: false,
     key: 0UL,
     layout: @engine.LayoutStyle::default(),
@@ -398,6 +400,7 @@ pub fn[Msg] text(
 pub fn[Msg] text_input(
   value : @engine.TextEditState,
   on_edit : (@engine.TextEditState) -> Msg,
+  code? : Array[@engine.TextSpan],
   size_pt~ : Float = 14.0,
   color~ : @nb.Color = @nb.Color::rgb(241, 245, 249),
   multiline~ : Bool = false,
@@ -408,7 +411,11 @@ pub fn[Msg] text_input(
   on_edit_op? : (@engine.TextEditState, @engine.EditOp) -> Msg,
 ) -> Element[Msg] {
   let inner_text : Element[Msg] = {
-    kind: Text(value.text, { font_size_pt: size_pt, color, wrap: multiline, }),
+    kind: Text(
+      value.text,
+      { font_size_pt: size_pt, color, wrap: multiline, },
+      code,
+    ),
     is_frozen: true,
     key: 0UL,
     layout: { ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
@@ -532,7 +539,7 @@ pub fn[Msg] Element::child(
   child.seal()
   match self.kind {
     Box(kids) => kids.push(child)
-    Text(_, _) => abort("Text element cannot accept children")
+    Text(_, _, _) => abort("Text element cannot accept children")
   }
   self
 }
@@ -568,7 +575,7 @@ pub fn[Msg] Element::children(
         c.seal()
         kids.push(c)
       }
-    Text(_, _) => abort("Text element cannot accept children")
+    Text(_, _, _) => abort("Text element cannot accept children")
   }
   self
 }
@@ -1122,7 +1129,7 @@ pub fn[Msg, Out] Element::map(
       }
       Box(out_kids)
     }
-    Text(s, st) => Text(s, st)
+    Text(s, st, code) => Text(s, st, code)
   }
   let mapped_action : ActionEntry[Out]? = match self.action {
     Some(a) => {
@@ -1644,7 +1651,7 @@ fn[Msg] lower_node(
       }
       idx
     }
-    Text(content, style) => {
+    Text(content, style, code) => {
       let idx = arena.push_text(
         parent,
         el.key,
@@ -1654,6 +1661,7 @@ fn[Msg] lower_node(
         style,
         scope,
         slot,
+        code?,
         control_flags=flags,
         state_deltas=el.state_deltas,
       )

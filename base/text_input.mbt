@@ -72,6 +72,7 @@ pub fn[Msg] text_input_view(
   input_key : UInt64,
   label~ : String = "",
   show_label~ : Bool = true,
+  code? : Array[@engine.TextSpan],
   error~ : String = "",
   multiline~ : Bool = false,
   show_clear~ : Bool = false,
@@ -98,6 +99,7 @@ pub fn[Msg] text_input_view(
   let mut field = @element.text_input(
       model.edit.edit,
       fn(es) { lift(Edit(es)) },
+      code?,
       size_pt=theme.font_size_pt,
       color=fg_c,
       multiline~,

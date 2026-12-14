@@ -118,7 +118,7 @@ pub fn[Msg] tabs(String, Array[TabItem[Msg]], UInt64, @element.Element[Msg], The
 
 pub fn text_input_update(TextInputModel, TextInputEvent) -> (TextInputModel, TextInputOutcome)
 
-pub fn[Msg] text_input_view(TextInputModel, (TextInputEvent) -> Msg, Theme, UInt64, label? : String, show_label? : Bool, error? : String, multiline? : Bool, show_clear? : Bool, disabled? : Bool, width_pt? : Float, input_h_pt? : Float) -> @element.Element[Msg]
+pub fn[Msg] text_input_view(TextInputModel, (TextInputEvent) -> Msg, Theme, UInt64, label? : String, show_label? : Bool, code? : Array[@engine.TextSpan], error? : String, multiline? : Bool, show_clear? : Bool, disabled? : Bool, width_pt? : Float, input_h_pt? : Float) -> @element.Element[Msg]
 
 pub fn[Msg] toast(String, Theme, UInt64, width_pt? : Float) -> @element.OverlayEntry[Msg]
 

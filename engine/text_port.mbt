@@ -39,6 +39,24 @@ pub(all) struct TextSpan {
 }
 
 ///|
+/// Snapshot valid runs so a caller editing its array cannot change a retained shape.
+fn checked_spans(text : String, spans : Array[TextSpan]) -> Array[TextSpan] {
+  let out = []
+  let mut prev = 0
+  for span in spans {
+    if span.start >= prev &&
+      span.start < span.end &&
+      span.end <= text.length() &&
+      !text[span.start].is_trailing_surrogate() &&
+      (span.end == text.length() || !text[span.end].is_trailing_surrogate()) {
+      out.push(span)
+      prev = span.end
+    }
+  }
+  out
+}
+
+///|
 /// Whole-paragraph measurement, hit testing and resource lifetime.
 pub(open) trait TextLayoutPort {
   fn font_epoch(Self) -> UInt32

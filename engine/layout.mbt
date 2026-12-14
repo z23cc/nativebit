@@ -243,7 +243,10 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
       }
     None => ()
   }
-  let sp = shaper.shape_paragraph(text, style.font_size_pt, wrap_w)
+  let sp = match self.code_spans.get(slot) {
+    Some(spans) => shaper.shape_code(text, style.font_size_pt, wrap_w, spans)
+    None => shaper.shape_paragraph(text, style.font_size_pt, wrap_w)
+  }
   self.shaped[slot] = Some(sp)
   self.shaped_text[slot] = text
   self.shaped_size_q[slot] = size_q

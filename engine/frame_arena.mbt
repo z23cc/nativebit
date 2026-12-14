@@ -14,6 +14,7 @@ pub struct FrameArena {
   priv text_idx : Array[Int32]
   priv texts : Array[String]
   priv text_styles : Array[TextStyle]
+  priv code_spans : Map[Int32, Array[TextSpan]]
   priv action_scope : Array[Int32]
   priv action_slot : Array[Int32]
   priv control_flags : Array[UInt32]
@@ -47,6 +48,7 @@ pub fn FrameArena::new() -> FrameArena {
     text_idx: [],
     texts: [],
     text_styles: [],
+    code_spans: Map([]),
     action_scope: [],
     action_slot: [],
     control_flags: [],
@@ -77,6 +79,7 @@ pub fn FrameArena::clear(self : FrameArena) -> Unit {
   self.text_idx.clear()
   self.texts.clear()
   self.text_styles.clear()
+  self.code_spans.clear()
   self.action_scope.clear()
   self.action_slot.clear()
   self.control_flags.clear()
@@ -215,6 +218,7 @@ pub fn FrameArena::push_box(
 }
 
 ///|
+/// Code is optional. An empty span array still selects the monospace face.
 pub fn FrameArena::push_text(
   self : FrameArena,
   parent : Int32,
@@ -225,6 +229,7 @@ pub fn FrameArena::push_text(
   style : TextStyle,
   action_scope : Int32,
   action_slot : Int32,
+  code? : Array[TextSpan],
   control_flags~ : UInt32 = 0U,
   state_deltas~ : Array[StateDelta] = [],
 ) -> Int32 {
@@ -247,6 +252,9 @@ pub fn FrameArena::push_text(
   let tidx = self.texts.length()
   self.texts.push(text)
   self.text_styles.push(style)
+  if code is Some(spans) {
+    self.code_spans[tidx] = checked_spans(text, spans)
+  }
   self.text_idx.push(tidx)
   self.action_scope.push(action_scope)
   self.action_slot.push(action_slot)
@@ -366,6 +374,7 @@ pub struct Scene {
   priv paints : Array[PaintStyle?]
   priv texts : Array[String]
   priv text_styles : Array[TextStyle]
+  priv code_spans : Map[Int32, Array[TextSpan]]
   priv rects : Array[LayoutRect]
   priv scroll_x : Array[Double]
   priv scroll_y : Array[Double]
@@ -462,6 +471,7 @@ pub fn Scene::new() -> Scene {
     paints: [],
     texts: [],
     text_styles: [],
+    code_spans: Map([]),
     rects: [],
     scroll_x: [],
     scroll_y: [],
@@ -932,16 +942,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
 }
 
 ///|
-fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
-  if slot < 0 || !self.alive[slot] {
-    return
-  }
-  let mut child = self.first_child[slot]
-  while child >= 0 {
-    let next = self.next_sibling[child]
-    self.free_subtree(child)
-    child = next
-  }
+fn Scene::retire_shape(self : Scene, slot : Int32) -> Unit {
   match self.shaped[slot] {
     Some(sp) => {
       if sp.font_epoch == self.font_epoch {
@@ -952,6 +953,26 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
     }
     None => ()
   }
+}
+
+///|
+pub fn Scene::is_code_text(self : Scene, id : StableId) -> Bool {
+  self.is_valid(id) && self.code_spans.contains(id.idx)
+}
+
+///|
+fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
+  if slot < 0 || !self.alive[slot] {
+    return
+  }
+  let mut child = self.first_child[slot]
+  while child >= 0 {
+    let next = self.next_sibling[child]
+    self.free_subtree(child)
+    child = next
+  }
+  self.retire_shape(slot)
+  self.code_spans.remove(slot)
   self.style_table.release(self.style_ids[slot])
   self.style_ids[slot] = -1
   self.control_flags[slot] = 0U
@@ -1072,12 +1093,23 @@ fn Scene::write_node_fields(
     self.vl_bucket_h[slot] != new_vl_bucket_h ||
     self.vl_rendered_bucket[slot] != new_vl_rendered_bucket
   }
+  let code = arena.code_spans.get(tidx)
+  let code_changed = tidx >= 0 && self.code_spans.get(slot) != code
+  if code_changed {
+    // Glyph colors live in the host shape, including after palette-only changes.
+    self.retire_shape(slot)
+    match code {
+      Some(spans) => self.code_spans[slot] = spans
+      None => self.code_spans.remove(slot)
+    }
+  }
   let text_layout_changed = tidx >= 0 &&
     (
       self.text_styles[slot].font_size_pt != new_style.font_size_pt ||
       self.text_styles[slot].wrap != new_style.wrap
     )
   let layout_changed = !reused ||
+    code_changed ||
     editable_changed ||
     vl_changed ||
     self.layouts[slot] != new_layout ||

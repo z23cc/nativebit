@@ -11,7 +11,8 @@ extern "C" fn posix_unlink(path : Bytes) -> Int32 = "unlink"
 priv suberror SnapshotError {
   InvalidArgs(String)
   NotAccepted(Int32)
-  TargetExists(String)
+  /// The path already exists or its filesystem cannot hard-link.
+  WriteRefused(String)
 }
 
 ///|
@@ -75,14 +76,14 @@ fn c_path(s : String) -> Bytes {
 
 ///|
 /// Encode to a sibling temp file, then hard-link it into place: `link` fails with EEXIST instead of
-/// replacing, so an existing file at `path` is never overwritten.
+/// replacing, so an existing file at `path` is never overwritten. Filesystems without hard links
+/// refuse the write the same way.
 fn save_png_new(target : OffscreenTarget, path : String) -> Unit raise {
   let tmp = "\{path}.nb-snapshot-\{host_now_ns()}.tmp"
-  target.save_png(string_to_utf8_bytes(tmp))
   let tmp_c = c_path(tmp)
-  let rc = posix_link(tmp_c, c_path(path))
-  let _ = posix_unlink(tmp_c)
-  guard rc == 0 else { raise TargetExists(path) }
+  defer posix_unlink(tmp_c) |> ignore
+  target.save_png(string_to_utf8_bytes(tmp))
+  guard posix_link(tmp_c, c_path(path)) == 0 else { raise WriteRefused(path) }
 }
 
 ///|

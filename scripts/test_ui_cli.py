@@ -14,6 +14,52 @@ CLICKED = "Add one. Clicks: 1"
 CLICK = {"action": "click", "target": INITIAL}
 CAPTURE = {"action": "snapshot", "name": "clicked"}
 STEPS = [CLICK, {"action": "assert", "target": CLICKED}, CAPTURE]
+INCREMENT = {"action": "invoke", "id": "counter.increment"}
+ACTION_CATALOG = [
+    {"id": "counter.increment", "title": "Add one", "context": "Counter", "shortcut": "", "enabled": True},
+    {"id": "counter.reject", "title": "Reject", "context": "Counter", "shortcut": "", "enabled": True},
+]
+INVOKED_CATALOG = [dict(ACTION_CATALOG[0], enabled=False), ACTION_CATALOG[1]]
+ACTION_STEPS = [INCREMENT, {"action": "assert", "target": CLICKED}, CAPTURE]
+
+COUNTER_ACTION_EXPORTS = """
+///|
+#export_name("nb_actions_json")
+pub fn nb_actions_json() -> String {
+  let enabled = match driver.runtime() {
+    Some(runtime) => runtime.state() == 0
+    None => false
+  }
+  let catalog : Json = [
+    {
+      "id": "counter.increment",
+      "title": "Add one",
+      "context": "Counter",
+      "shortcut": "",
+      "enabled": Json::boolean(enabled),
+    },
+    {
+      "id": "counter.reject",
+      "title": "Reject",
+      "context": "Counter",
+      "shortcut": "",
+      "enabled": true,
+    },
+  ]
+  catalog.stringify()
+}
+
+///|
+#export_name("nb_invoke_action")
+pub fn nb_invoke_action(id : String) -> Int32 {
+  // The host must enforce the catalog's enabled state before calling this export.
+  if id == "counter.increment" && driver.post_message(@app.Increment) {
+    1
+  } else {
+    0
+  }
+}
+"""
 
 
 def read_json(path):
@@ -51,12 +97,20 @@ class UiCliTests(unittest.TestCase):
         self.assertIsNotNone(buttons[0]["id"])
         self.assertIn(tree["focused"], [None] + [node["id"] for node in nodes])
 
-    def run_script(self, command, name, *args, steps=STEPS, ok=True):
+    def write_script(self, name, steps):
         script = self.root / f"{name}.json"
         script.write_text(json.dumps({"steps": steps}), encoding="utf-8")
+        return script
+
+    def run_script(self, command, name, *args, steps=STEPS, ok=True):
+        script = self.write_script(name, steps)
         out = self.root / name
         self.invoke(command, *VIEW, "--script", script, "--out-dir", out, *args, ok=ok)
         return out
+
+    def add_counter_action_exports(self):
+        with (self.project / "web" / "main.mbt").open("a", encoding="utf-8") as entry:
+            entry.write(COUNTER_ACTION_EXPORTS)
 
     def test_snapshot_and_existing_output(self):
         out = self.root / "Counter capture.png"
@@ -70,6 +124,7 @@ class UiCliTests(unittest.TestCase):
         self.assert_button(tree, INITIAL)
         inspection = json.loads(self.invoke("inspect", *VIEW).stdout)
         self.assert_button(inspection["tree"], INITIAL)
+        self.assertNotIn("actions", inspection)
         self.assertEqual(inspection["warnings"], [])
         for command in ("tree", "inspect"):
             with self.subTest(command=command):
@@ -85,10 +140,64 @@ class UiCliTests(unittest.TestCase):
         out = self.run_script("replay", "replayed")
         self.assertIs(read_json(out / "report.json")["ok"], True)
         self.assert_png(out / "clicked.png")
-        self.assert_button(read_json(out / "clicked.json"), CLICKED)
+        tree = read_json(out / "clicked.json")
+        self.assert_button(tree, CLICKED)
+        self.assertNotIn("actions", tree)
         original = {path.name: path.read_bytes() for path in out.iterdir()}
         self.run_script("replay", out.name, steps=[CAPTURE], ok=False)
         self.assertEqual({path.name: path.read_bytes() for path in out.iterdir()}, original)
+
+    def test_uninstrumented_actions(self):
+        self.assertEqual(json.loads(self.invoke("actions", *VIEW).stdout), {"actions": []})
+        inspection = json.loads(self.invoke("inspect", *VIEW, "--actions").stdout)
+        self.assert_button(inspection["tree"], INITIAL)
+        self.assertEqual(inspection["actions"], [])
+        out = self.run_script("replay", "unavailable", steps=[INCREMENT], ok=False)
+        self.assertIn("Action invocation is unavailable", read_json(out / "report.json")["error"])
+
+    def test_action_catalog_and_read_only_scripts(self):
+        self.add_counter_action_exports()
+        self.assertEqual(json.loads(self.invoke("actions", *VIEW).stdout), {"actions": ACTION_CATALOG})
+        inspection = json.loads(self.invoke("inspect", *VIEW, "--actions").stdout)
+        self.assert_button(inspection["tree"], INITIAL)
+        self.assertEqual(inspection["actions"], ACTION_CATALOG)
+
+        script = self.write_script("observe", ACTION_STEPS)
+        self.assertEqual(
+            json.loads(self.invoke("actions", *VIEW, "--script", script).stdout),
+            {"actions": INVOKED_CATALOG},
+        )
+        inspection = json.loads(self.invoke("inspect", *VIEW, "--script", script).stdout)
+        self.assert_button(inspection["tree"], CLICKED)
+        self.assertNotIn("actions", inspection)
+        out = self.root / "inspection.json"
+        self.invoke("inspect", *VIEW, "--actions", "--script", script, "--out", out)
+        inspection = read_json(out)
+        self.assert_button(inspection["tree"], CLICKED)
+        self.assertEqual(inspection["actions"], INVOKED_CATALOG)
+        self.assertEqual(set(self.root.iterdir()), {self.project, script, out})
+        self.assertEqual(list((self.project / "_build").iterdir()), [])
+
+    def test_replay_actions(self):
+        self.add_counter_action_exports()
+        out = self.run_script("replay", "invoked", steps=ACTION_STEPS)
+        self.assertIs(read_json(out / "report.json")["ok"], True)
+        self.assert_png(out / "clicked.png")
+        tree = read_json(out / "clicked.json")
+        self.assert_button(tree, CLICKED)
+        self.assertEqual(tree["actions"], INVOKED_CATALOG)
+
+        for name, steps, message in (
+            ("disabled", [INCREMENT, INCREMENT], 'Action "counter.increment" is disabled'),
+            ("unknown", [{"action": "invoke", "id": "missing"}], 'Unknown action "missing"'),
+            ("rejected", [{"action": "invoke", "id": "counter.reject"}], 'App rejected action "counter.reject"'),
+        ):
+            with self.subTest(name=name):
+                out = self.run_script("replay", name, steps=steps, ok=False)
+                report = read_json(out / "report.json")
+                self.assertIs(report["ok"], False)
+                self.assertEqual((report["step"], report["action"]), (len(steps), "invoke"))
+                self.assertIn(message, report["error"])
 
     def test_failed_assertion_captures_current_frame(self):
         steps = [CLICK, {"action": "assert", "target": INITIAL}]

@@ -4,7 +4,7 @@ import { runSteps } from "./ui_actions.mjs";
 
 const bounds = { x: 10, y: 10, width: 40, height: 20 };
 
-function mockRunner({ readTree = () => ({ nodes: [] }), onClick } = {}) {
+function mockRunner({ readTree = () => ({ nodes: [] }), onClick, invokeAction } = {}) {
   const calls = [];
   let elapsed = 0;
   const page = {
@@ -35,6 +35,7 @@ function mockRunner({ readTree = () => ({ nodes: [] }), onClick } = {}) {
       calls.push(["advance", ms]);
     },
     snapshot: async name => calls.push(["snapshot", name]),
+    invokeAction,
     onStep,
   });
   return { calls, run };
@@ -48,6 +49,9 @@ test("validates the whole script before running steps or callbacks", async () =>
     [{ action: "fill", target: "editor", text: "x", value: "y" }, /exactly one/],
     [{ action: "assert", focused: true }, /requires a target/],
     [{ action: "waitFor", text: "ready", timeoutMs: 10_001 }, /invalid timeoutMs/],
+    [{ action: "invoke" }, /invoke requires id/],
+    [{ action: "invoke", id: " " }, /invalid id for invoke/],
+    [{ action: "invoke", id: "save", target: "Save" }, /unexpected target for invoke/],
   ]) {
     await assert.rejects(
       run([{ action: "snapshot", name: "first" }, invalid], () => calls.push(["before"])),
@@ -55,6 +59,17 @@ test("validates the whole script before running steps or callbacks", async () =>
     );
   }
   assert.deepEqual(calls, []);
+});
+
+test("invoke awaits action delivery before advancing the scene", async () => {
+  const { calls, run } = mockRunner({
+    async invokeAction(id) {
+      await Promise.resolve();
+      calls.push(["invoke", id]);
+    },
+  });
+  await run([{ action: "invoke", id: "app.save" }, { action: "snapshot", name: "saved" }]);
+  assert.deepEqual(calls, [["invoke", "app.save"], ["advance", 32], ["snapshot", "saved"]]);
 });
 
 test("reports ambiguous and missing semantic targets before clicking", async () => {

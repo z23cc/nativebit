@@ -2,7 +2,7 @@
 
 ## 验证记录
 
-**现行范围** · [DCode CI](https://ci.duange.ai/repos/6) 在 Linux 上验证共享包、SDK 和 Web。macOS、Windows 和移动端按[平台命令](../README.mbt.md#commands)单独验收。尚无 Linux 窗口宿主。[7.4 的 SDK 验证](phase7.md#74-本地验证记录)另列 macOS 和 Web 交付数据。独立的 RequestLab 只接入这两个平台。Windows 交互桌面、Safari 和[移动端设备证据](device-evidence.md)仍需独立采集。
+**现行范围** · [主线检查](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain)覆盖三系统的共享包、四个独立模板、macOS 和 Windows 原生宿主及 Web 工作台。Linux 运行共享包和 Web 检查，尚无 Linux 窗口宿主。[7.4 的 SDK 验证](phase7.md#74-本地验证记录)另列 macOS 和 Web 交付数据。独立的 RequestLab 只接入这两个平台。Windows 交互桌面、Safari 和[移动端设备证据](device-evidence.md)仍需独立采集。
 
 **Phase 4 基线** · 下表保留 2026-12-12 [`94f6598`](https://github.com/z23cc/nativebit/commit/94f659879abae63935e86313468a7ba4a8cac326) 上的三次运行。后续 Android 窗口和文本实测见 [Phase 5 移动端准入决定](phase5-spec.md#54-移动端准入决定)。
 
@@ -269,7 +269,7 @@ Android 分成两个独立 APK，使用 NDK 和 Android SDK 命令行工具直�
     - [验收说明](windows-acceptance.md) 列出 W0 启动、W2 滚动和 W5 输入的样本要求及计时终点。仅实际 5120 × 2880 像素、200% 缩放的 W5 可标记 5K。NativeBit 的帧调用和 Electron 的 rAF 终点不同，不推导 GPU 耗时或屏幕显示延迟。
 
 15. **Android 窗口呈现与 Phase 5 准入**
-    - `94f6598` 让 [Android CI](https://github.com/z23cc/nativebit/blob/94f659879abae63935e86313468a7ba4a8cac326/.github/workflows/android_spike.yml) 从锁文件读取 `ndk_version`，在两次构建前统一设置 `ANDROID_NDK_HOME`。窗口与文本调试 APK 分别为 901,485 B 和 193,070 B。
+    - `94f6598` 让 [Android CI](https://github.com/z23cc/nativebit/blob/main/.github/workflows/android_spike.yml) 从锁文件读取 `ndk_version`，在两次构建前统一设置 `ANDROID_NDK_HOME`。窗口与文本调试 APK 分别为 901,485 B 和 193,070 B。
     - `7890a3a` 对应的本地 [Android 14 与 16 模拟器](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) 各通过 10 轮旋转、回到桌面、Surface 销毁和恢复。每次按实际像素尺寸生成两帧工作台，确认 `vkQueuePresentKHR` 返回成功或次优状态，并由 `PixelCopy` 取样。当前仅绘制矩形与裁剪，使用 llvmpipe 软件 Vulkan。
     - 运行 `python3 scripts/build_android_spike.py --run-emu --serial <设备序列号> --lifecycle 10`。同一进程和 Activity 内逐次确认窗口代数推进，旋转后取样变化，恢复后同尺寸取样一致。实体 GPU 门禁仍开放。
 

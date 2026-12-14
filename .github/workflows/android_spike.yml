@@ -1,0 +1,47 @@
+name: android-spike
+
+# Phase 4 P4.5 Android bounded spike (`docs/phase4-spec.md` §4.3).
+# Strictly manual (`workflow_dispatch`) so Android NDK/SDK drift never blocks PR CI.
+on:
+  workflow_dispatch:
+
+jobs:
+  android-spike-build:
+    name: android-spike-build (ubuntu-latest, NDK dual-ABI + APKs)
+    runs-on: ubuntu-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: Install and select the locked Android NDK and build-tools 35.0.0
+        run: |
+          ndk_version=$(jq -er '.ndk_version' platform/android_spike/runtime_patch.json)
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;${ndk_version}" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ndk_version}" >> "$GITHUB_ENV"
+
+      - name: moon update
+        run: moon update
+
+      - name: moon check (examples/android_spike)
+        run: moon check --deny-warn --target native examples/android_spike
+
+      - name: Check lifecycle and mixed text admission rules
+        run: |
+          python3 scripts/test_android_lifecycle.py
+          python3 scripts/test_build_android_text_spike.py
+
+      - name: Build Lane A Android NDK + thin Vulkan 1.1 dual-ABI APK
+        run: python3 scripts/build_android_spike.py --build-only
+
+      - name: Build Lane B Android text route dual-ABI APK
+        run: python3 scripts/build_android_text_spike.py --build-only

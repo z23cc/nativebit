@@ -40,7 +40,7 @@
 
 ## 2. 构建方式（`scripts/build_android_spike.py`）
 
-[`94f6598` 的手动 CI](https://github.com/z23cc/nativebit/actions/runs/48994697150) 在 Ubuntu 使用 JDK 21、SDK 35 和 Build Tools 35.0.0，窗口及文本 APK 均构建通过。[工作流](https://github.com/z23cc/nativebit/blob/94f659879abae63935e86313468a7ba4a8cac326/.github/workflows/android_spike.yml) 从 [runtime_patch.json](../../platform/android_spike/runtime_patch.json) 读取 `ndk_version`，安装对应版本后为两个脚本设置 `ANDROID_NDK_HOME`，避免选中 runner 预设的其他 NDK。该运行只构建 APK。
+[`94f6598` 的手动 CI](https://github.com/z23cc/nativebit/actions/runs/48994697150) 在 Ubuntu 使用 JDK 21、SDK 35 和 Build Tools 35.0.0，窗口及文本 APK 均构建通过。[工作流](https://github.com/z23cc/nativebit/blob/main/.github/workflows/android_spike.yml) 从 [runtime_patch.json](../../platform/android_spike/runtime_patch.json) 读取 `ndk_version`，安装对应版本后为两个脚本设置 `ANDROID_NDK_HOME`，避免选中 runner 预设的其他 NDK。该运行只构建 APK。
 
 在 macOS 或 Linux 上安装上述工具链和 `jq`。将 `JAVA_HOME` 指向 JDK 21、`ANDROID_HOME` 指向 SDK，从仓库根目录复跑。
 

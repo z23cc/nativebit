@@ -14,6 +14,7 @@ struct NbWinAtlasQuad {
 };
 
 // The caller holds render_lock throughout preflight and atlas resolution.
+uint32_t nb_win_dwrite_font_epoch_locked(const NbWinAppContext *app);
 int32_t nb_win_dwrite_check_shape(const NbWinAppContext *app, const NbCmdWire &cmd);
 int32_t nb_win_dwrite_check_icon(const NbWinAppContext *app, uint32_t id, uint32_t epoch);
 bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,

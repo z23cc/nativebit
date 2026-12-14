@@ -383,11 +383,11 @@ void test_damage(int64_t app) {
   if (saved_length != 0) {
     CHECK(GetEnvironmentVariableW(setting, saved_value.data(), saved_length) == saved_length - 1);
   }
-  CHECK(SetEnvironmentVariableW(setting, L"0"));
+  CHECK(SetEnvironmentVariableW(setting, L"0") != 0);
   const auto reference = nb_host_offscreen_create(app, kWidth, kHeight);
-  CHECK(SetEnvironmentVariableW(setting, L"1"));
+  CHECK(SetEnvironmentVariableW(setting, L"1") != 0);
   const auto retained = nb_host_offscreen_create(app, kWidth, kHeight);
-  CHECK(SetEnvironmentVariableW(setting, saved_value.empty() ? nullptr : saved_value.data()));
+  CHECK(SetEnvironmentVariableW(setting, saved_value.empty() ? nullptr : saved_value.data()) != 0);
   CHECK(reference != 0 && retained != 0);
   uint64_t reference_counts[5]{};
   CHECK(!nb_win_test_damage(reference, reference_counts));

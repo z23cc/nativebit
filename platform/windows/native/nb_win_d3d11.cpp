@@ -1,4 +1,7 @@
 #include "nb_win_render_internal.h"
+#include "nb_win_damage.h"
+
+#include <d3d11_1.h>
 
 #include <d3dcompiler.h>
 #include <dxgi1_2.h>
@@ -237,7 +240,34 @@ struct Target {
   uint32_t height = 0;
 };
 
+struct Damage {
+  nb_damage::Frame previous;
+  Target backing;
+  std::array<uint64_t, 5> counts{};
+
+  static std::unique_ptr<Damage> from_environment() {
+    wchar_t flag[2]{};
+    if (GetEnvironmentVariableW(L"NATIVEBIT_D3D11_DAMAGE", flag, 2) == 1 && flag[0] == L'1')
+      return std::make_unique<Damage>();
+    return {};
+  }
+
+  void accept(uint64_t area, uint64_t total) {
+    ++counts[area == total ? 0 : area ? 1 : 2];
+    counts[3] += area;
+    counts[4] += total;
+  }
+
+  ~Damage() {
+    if (counts[4])
+      std::fprintf(stderr, "NB_D3D11_DAMAGE full=%llu partial=%llu unchanged=%llu "
+                   "paintedPixels=%llu totalPixels=%llu\n",
+                   counts[0], counts[1], counts[2], counts[3], counts[4]);
+  }
+};
+
 struct Offscreen {
+  std::unique_ptr<Damage> damage = Damage::from_environment();
   NbWinAppContext *app;
   uint32_t generation;
   Target target;
@@ -490,7 +520,8 @@ float channel(uint32_t rgba, unsigned shift) {
 
 float linear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 
-void clear_color(ID3D11DeviceContext *context, ID3D11RenderTargetView *rtv, uint32_t rgba) {
+void clear_color(ID3D11DeviceContext *context, ID3D11RenderTargetView *rtv, uint32_t rgba,
+                 ID3D11DeviceContext1 *partial = nullptr, const D3D11_RECT *region = nullptr) {
   const float a = channel(rgba, 24);
   const float color[] = {
       linear(channel(rgba, 0)) * a,
@@ -498,7 +529,11 @@ void clear_color(ID3D11DeviceContext *context, ID3D11RenderTargetView *rtv, uint
       linear(channel(rgba, 16)) * a,
       a,
   };
-  context->ClearRenderTargetView(rtv, color);
+  if (partial) {
+    partial->ClearView(rtv, color, region, 1);
+  } else {
+    context->ClearRenderTargetView(rtv, color);
+  }
 }
 
 bool compile(const char *entry, const char *target, ComPtr<ID3DBlob> &blob) {
@@ -572,9 +607,25 @@ struct NbWinD3D11State {
   uint32_t next_surface_id = 1;
   bool warp = false;
   bool lost = false;
+
+  ComPtr<ID3D11DeviceContext1> clear_context;
+  bool checked_clear = false;
+
+  bool supports_partial_clear() {
+    if (!checked_clear) {
+      checked_clear = true;
+      D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+      if (SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options,
+                                                sizeof(options))) && options.ClearView) {
+        context.As(&clear_context);
+      }
+    }
+    return clear_context.Get() != nullptr;
+  }
 };
 
 struct NbWinSwapchainState {
+  std::unique_ptr<Damage> damage = Damage::from_environment();
   ComPtr<IDXGISwapChain1> swap;
   Target target;
   uint32_t generation = 0;
@@ -787,7 +838,8 @@ void batch_draw(FrameDraws &frame, size_t first, Pipeline pipeline,
   frame.batches.push_back({view, scissor, clip, static_cast<uint32_t>(first), count, pipeline});
 }
 
-bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame) {
+bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
+                   nb_damage::Frame *snapshot) {
   auto &d = *app->d3d;
   D3D11_RECT scissors[kMaxClipDepth + 1]{
       {0, 0, static_cast<LONG>(p.header.viewport_w_px), static_cast<LONG>(p.header.viewport_h_px)}};
@@ -834,6 +886,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame) {
       for (const auto &g : glyphs) {
         const size_t position = frame.instances.size();
         append_atlas(frame.instances, g, cmd.w6, opacity(cmd.w7), nullptr);
+        if (snapshot) snapshot->ink[i].include(snapshot->bounds(frame.instances.back().quad));
         batch_draw(frame, position, Glyph, g.view, scissor, clip);
       }
       continue;
@@ -916,24 +969,70 @@ HRESULT upload_instances(NbWinD3D11State &d, const std::vector<DrawInstance> &in
   return S_OK;
 }
 
-int32_t render(NbWinAppContext *app, const Target &target, const Packet &p) {
+bool capture(NbWinAppContext *app, const Packet &p, nb_damage::Frame &next) {
+  if (!nb_damage::bounded(p.header) || (p.sidecar.required_caps & NB_CAP_OFFSCREEN_SURFACE))
+    return false;
+  next.header = p.header;
+  next.font_epoch = nb_win_dwrite_font_epoch_locked(app);
+  next.icon_epoch = p.sidecar.icon_epoch;
+  next.commands.resize(p.header.cmd_count);
+  next.ink.resize(p.header.cmd_count);
+  next.quads.resize(p.header.quad_count);
+  next.entries.resize(p.sidecar.entry_count);
+  if (!next.commands.empty())
+    std::memcpy(next.commands.data(), p.commands, next.commands.size() * sizeof(NbCmdWire));
+  if (!next.quads.empty())
+    std::memcpy(next.quads.data(), p.quads, next.quads.size() * sizeof(NbQuad));
+  if (!next.entries.empty())
+    std::memcpy(next.entries.data(), p.entries, next.entries.size() * sizeof(NbSidecarEntry));
+  return nb_damage::eligible(next);
+}
+
+int32_t render(NbWinAppContext *app, const Target &target, const Packet &p,
+               Damage *damage, bool window, uint64_t &painted) {
   auto &d = *app->d3d;
   const int32_t status = preflight(app, p);
   if (status != NB_SUBMIT_ACCEPTED) {
     return status;
   }
   FrameDraws frame;
-  if (!prepare_draws(app, p, frame)) {
+  nb_damage::Frame next;
+  bool retain = damage && d.supports_partial_clear() && capture(app, p, next);
+  if (!prepare_draws(app, p, frame, retain ? &next : nullptr)) {
     mark_device_result(app, E_FAIL);
     return NB_SUBMIT_RETRY;
   }
-  if (!mark_device_result(app, upload_instances(d, frame.instances))) {
+  const nb_damage::Rect full{0, 0, static_cast<int>(target.width), static_cast<int>(target.height)};
+  auto region = retain ? nb_damage::plan(damage->previous, next) : full;
+  // A broad repaint goes straight to the swap chain. Keep its geometry so
+  // continuous scrolling need not alternate between a full copy and a direct draw.
+  const bool direct = window && retain && region.area() == full.area() &&
+                      damage->previous.header.viewport_w_px != 0;
+  if (window && retain && !damage->backing.texture) region = full;
+  auto *partial = region.area() < full.area() ? d.clear_context.Get() : nullptr;
+  if (region.area() && !mark_device_result(app, upload_instances(d, frame.instances))) {
     return NB_SUBMIT_RETRY;
   }
   auto *ctx = d.context.Get();
   auto *rtv = target.rtv.Get();
-  clear_color(ctx, rtv, p.header.clear_rgba);
-  if (!frame.batches.empty()) {
+  // Offscreen textures persist. Flip-discard buffers do not. Keep the window's
+  // complete image on the same serialized immediate context as the draw calls.
+  if (window && damage && (direct || !retain)) damage->backing = {};
+  if (retain && window && !direct) {
+    auto &backing = damage->backing;
+    if (backing.width != target.width || backing.height != target.height) {
+      backing = {};
+      if (FAILED(make_target(d.device.Get(), target.width, target.height, 0, backing))) {
+        backing = {};
+        retain = false;
+      }
+    }
+    if (retain) rtv = backing.rtv.Get();
+  }
+  const D3D11_RECT dirty{region.left, region.top, region.right, region.bottom};
+  painted = region.area();
+  if (painted) clear_color(ctx, rtv, p.header.clear_rgba, partial, &dirty);
+  if (painted && !frame.batches.empty()) {
     const float w = static_cast<float>(target.width);
     const float h = static_cast<float>(target.height);
     const D3D11_VIEWPORT viewport{0.0f, 0.0f, w, h, 0.0f, 1.0f};
@@ -951,10 +1050,18 @@ int32_t render(NbWinAppContext *app, const Target &target, const Packet &p) {
     auto *instance_view = d.instance_view.Get();
     ctx->VSSetShaderResources(0, 1, &instance_view);
     for (const auto &batch : frame.batches) {
+      auto scissor = batch.scissor;
+      if (partial) {
+        scissor.left = std::max(scissor.left, dirty.left);
+        scissor.top = std::max(scissor.top, dirty.top);
+        scissor.right = std::min(scissor.right, dirty.right);
+        scissor.bottom = std::min(scissor.bottom, dirty.bottom);
+        if (scissor.left >= scissor.right || scissor.top >= scissor.bottom) continue;
+      }
       const DrawUniform u{w, h, batch.first, batch.pipeline};
       ctx->UpdateSubresource(d.draw_uniform.Get(), 0, nullptr, &u, 0, 0);
       ctx->UpdateSubresource(d.clip_uniform.Get(), 0, nullptr, &batch.clip, 0, 0);
-      ctx->RSSetScissorRects(1, &batch.scissor);
+      ctx->RSSetScissorRects(1, &scissor);
       ctx->PSSetShader(d.pixels[batch.pipeline].Get(), nullptr, 0);
       ID3D11ShaderResourceView *const views[]{instance_view, batch.view.Get()};
       ctx->PSSetShaderResources(0, 2, views);
@@ -970,7 +1077,11 @@ int32_t render(NbWinAppContext *app, const Target &target, const Packet &p) {
       end_slot(ctx, **it);
     }
   }
-  return mark_device_result(app, S_OK) ? NB_SUBMIT_ACCEPTED : NB_SUBMIT_RETRY;
+  if (retain && window && !direct)
+    ctx->CopyResource(target.texture.Get(), damage->backing.texture.Get());
+  if (!mark_device_result(app, S_OK)) return NB_SUBMIT_RETRY;
+  if (damage) damage->previous = retain ? std::move(next) : nb_damage::Frame{};
+  return NB_SUBMIT_ACCEPTED;
 }
 
 int64_t create_app(bool warp) {
@@ -1295,8 +1406,10 @@ int32_t nb_host_offscreen_submit_ext(int64_t target_handle, const uint8_t *base,
   if (p.header.viewport_w_px != off->target.width || p.header.viewport_h_px != off->target.height) {
     return NB_SUBMIT_NEED_FULL;
   }
-  const auto result = render(off->app, off->target, p);
+  uint64_t painted = 0;
+  const auto result = render(off->app, off->target, p, off->damage.get(), false, painted);
   if (result == NB_SUBMIT_ACCEPTED) {
+    if (off->damage) off->damage->accept(painted, uint64_t{off->target.width} * off->target.height);
     off->accepted = true;
     ++off->app->submits_accepted;
   }
@@ -1629,6 +1742,14 @@ int32_t nb_host_app_resource_counts(int64_t app_handle, uint32_t *out5) {
   return 1;
 }
 
+bool nb_win_test_damage(int64_t handle, uint64_t *out5) {
+  auto *off = offscreen_from(handle);
+  if (!off || !off->damage || !out5) return false;
+  NbWinSrwReadGuard lock(&off->app->render_lock);
+  std::copy_n(off->damage->counts.data(), 5, out5);
+  return true;
+}
+
 void nb_win_test_set_force_surface_busy(int64_t app_handle, uint32_t id, uint32_t gen,
                                         int32_t mask) {
   auto *app = app_from(app_handle);
@@ -1735,6 +1856,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
       return NB_SUBMIT_RETRY;
     }
   }
+  uint64_t painted = 0;
   ComPtr<IDXGISwapChain1> present;
   bool warp = false;
   {
@@ -1760,7 +1882,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     if (!mark_device_result(app, hr)) {
       return NB_SUBMIT_RETRY;
     }
-    const int32_t result = render(app, state.target, p);
+    const int32_t result = render(app, state.target, p, state.damage.get(), true, painted);
     if (result != NB_SUBMIT_ACCEPTED) {
       return result;
     }
@@ -1776,9 +1898,11 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     NbWinSrwWriteGuard lock(&app->render_lock);
     if (gen != app->device_gen.load() || !mark_device_result(app, hr) || hr != S_OK ||
         metrics != win->metrics_gen.load() || !win->alive) {
+      if (win->swapchain && win->swapchain->damage) win->swapchain->damage->previous = {};
       return NB_SUBMIT_RETRY;
     }
   }
+  if (state.damage) state.damage->accept(painted, uint64_t{w} * h);
   ++app->submits_accepted;
   nb_win_tsf_on_frame_accepted(win);
   nb_win_uia_on_frame_accepted(win);

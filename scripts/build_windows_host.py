@@ -3,7 +3,7 @@
 
 On Windows (x64 Visual Studio developer shell):
   1. cl.exe /W4 /WX /EHsc /std:c++17 /MT every nb_win_*.cpp -> _build/windows/libnb_host_win.lib
-  2. build + run test_win_render_dwrite.exe (Lane A) and test_win_shell_tsf_uia.exe (Lane B)
+  2. build and run the damage planner, WARP renderer, and shell/TSF/UIA tests
   3. build examples/workbench_win, run --ci-smoke (WARP), then run each script once
      except `builtin`, which must produce byte-identical output in two runs.
   4. check W2/W5 mutations on WARP, running from the extracted kit with --package.
@@ -52,6 +52,7 @@ SYSTEM_LIBS = (
 
 TEST_TARGETS = (
     # (exe name, lane sources, extra test sources, pass marker)
+    ("test_win_damage", (), ("test_win_damage.cpp",), "WIN_DAMAGE_TEST_PASS"),
     ("test_win_render_dwrite", LANE_A_SOURCES,
      ("test_stubs_lane_a.cpp", "test_win_render_dwrite.cpp"), "WIN_RENDER_DWRITE_TEST_PASS"),
     ("test_win_shell_tsf_uia", LANE_B_SOURCES,

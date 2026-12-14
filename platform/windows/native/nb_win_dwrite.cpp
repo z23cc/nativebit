@@ -1131,6 +1131,10 @@ void nb_host_release_icon(int64_t handle, uint32_t id, uint32_t epoch) {
   }
 }
 
+uint32_t nb_win_dwrite_font_epoch_locked(const NbWinAppContext *app) {
+  return app->dwrite->font_epoch;
+}
+
 int32_t nb_win_dwrite_check_shape(const NbWinAppContext *app, const NbCmdWire &cmd) {
   const auto *shape = find_shape(*app->dwrite, cmd.w1);
   if (!shape) {

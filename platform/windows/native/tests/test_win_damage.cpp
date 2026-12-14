@@ -99,4 +99,5 @@ int main() {
   next = text;
   next.commands.back().w6 = 0xff00ff00;
   expect_rect("glyph tint", plan(text, next), {40, 25, 60, 43});
+  std::puts("WIN_DAMAGE_TEST_PASS");
 }

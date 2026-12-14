@@ -151,6 +151,7 @@ void nb_win_d3d11_shutdown(NbWinAppContext *app);
 bool nb_win_d3d11_window_attach(NbWinWindowContext *win);
 void nb_win_d3d11_window_detach(NbWinWindowContext *win);
 void nb_win_d3d11_window_on_resize(NbWinWindowContext *win, int32_t width_px, int32_t height_px);
+bool nb_win_test_damage(int64_t handle, uint64_t *out5);
 int32_t nb_win_d3d11_window_submit_ext(
     NbWinWindowContext *win,
     const uint8_t *base_bytes,

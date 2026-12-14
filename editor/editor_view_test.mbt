@@ -74,6 +74,8 @@ priv struct EditorFixture {
 fn EditorFixture::new(
   state : @editor.State,
   height_pt~ : Float = 320.0,
+  translate_y~ : Float = 0.0,
+  opacity~ : Float = 1.0,
 ) -> EditorFixture {
   let app : @element.App[@editor.State, EditorTestMsg] = {
     update: fn(state, msg) {
@@ -88,6 +90,8 @@ fn EditorFixture::new(
         width_pt=640.0,
         height_pt~,
       )
+      .translate(0.0, translate_y)
+      .opacity(opacity)
     },
     on_host: fn(_) { None },
   }
@@ -214,6 +218,15 @@ fn EditorFixture::assert_gutter(
   self : EditorFixture,
   numbers : String,
 ) -> Unit raise {
+  let shape_id = self.gutter_shape(numbers)
+  assert_eq(self.shaper.code_shapes[shape_id].0, numbers)
+}
+
+///|
+fn EditorFixture::gutter_shape(
+  self : EditorFixture,
+  numbers : String,
+) -> UInt32 raise {
   let scene = self.runtime.scene()
   let nodes = scene
     .collect_ax_scene_nodes()
@@ -221,8 +234,68 @@ fn EditorFixture::assert_gutter(
       node.kind is Text && node.text == numbers && scene.is_code_text(node.id)
     })
   assert_eq(nodes.length(), 1)
-  let shape_id = scene.shaped_of(nodes[0].id).unwrap().shape_id
-  assert_eq(self.shaper.code_shapes[shape_id].0, numbers)
+  scene.shaped_of(nodes[0].id).unwrap().shape_id
+}
+
+///|
+fn gutter_draws(
+  packet : FixedArray[Byte],
+  gutter_shape : UInt32,
+) -> Array[(UInt32, UInt32, Float, Float, UInt32)] raise {
+  let draws = []
+  for cmd in @engine.decode_packet(packet).cmds {
+    if cmd is DrawShape(shape, line, count, x, y, _, opacity, _) &&
+      shape == gutter_shape {
+      draws.push((line, count, x, y, opacity))
+    }
+  }
+  draws
+}
+
+///|
+test "extended and presented encoders preserve wrapped editor gutter origins" {
+  let source = "abc ".repeat(50) + "\nsecond\nthird"
+  let fixture = EditorFixture::new(@editor.State::new(source))
+  fixture.frame([])
+  let scene = fixture.runtime.scene()
+  let gutter = fixture.gutter_shape("1\n2\n3")
+  let clear = @nb.Color::transparent()
+  let base = scene.encode(640.0, 320.0, 1.0, clear)
+  let (extended, _, _) = scene.encode_ext(
+    640.0, 320.0, 1.0, clear, @engine.host_cap_all,
+  )
+  let presented = scene.encode_presented(640.0, 320.0, 1.0, clear)
+  let base_draws = gutter_draws(base, gutter)
+  assert_eq(base_draws.map(fn(draw) { (draw.0, draw.1) }), [
+    (0U, 1U),
+    (1U, 1U),
+    (2U, 1U),
+  ])
+  assert_eq(gutter_draws(extended, gutter), base_draws)
+  assert_eq(gutter_draws(presented, gutter), base_draws)
+  fixture.runtime.dispose(fixture.shaper, @engine.DeterministicIconPort::new())
+
+  let shifted = EditorFixture::new(
+    @editor.State::new(source),
+    translate_y=23.0,
+    opacity=0.5,
+  )
+  shifted.frame([])
+  let scene = shifted.runtime.scene()
+  let gutter = shifted.gutter_shape("1\n2\n3")
+  let (extended, _, _) = scene.encode_ext(
+    640.0, 320.0, 1.0, clear, @engine.host_cap_all,
+  )
+  let presented = scene.encode_presented(640.0, 320.0, 1.0, clear)
+  let shifted_draws = gutter_draws(extended, gutter)
+  assert_eq(gutter_draws(presented, gutter), shifted_draws)
+  assert_eq(shifted_draws.length(), base_draws.length())
+  for i, draw in shifted_draws {
+    let (line, count, x, y, _) = base_draws[i]
+    assert_eq((draw.0, draw.1, draw.2, draw.4), (line, count, x, 32768U))
+    assert_true((draw.3 - y - 23.0).abs() < 0.001)
+  }
+  shifted.runtime.dispose(shifted.shaper, @engine.DeterministicIconPort::new())
 }
 
 ///|

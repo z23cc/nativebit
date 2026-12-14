@@ -120,6 +120,30 @@ class UiCliTests(unittest.TestCase):
         self.run_script("test-ui", "missing", "--baseline-dir", baselines, ok=False)
         self.assertEqual(list(baselines.iterdir()), [])
 
+    def test_ui_cannot_compare_against_its_own_output(self):
+        script = self.root / "scene.json"
+        script.write_text(json.dumps({"steps": [CAPTURE]}), encoding="utf-8")
+        baseline = self.root / "Baselines"
+        out = self.root / "baselines"
+        result = self.invoke(
+            "test-ui", *VIEW, "--script", script, "--baseline-dir", baseline, "--out-dir", out, ok=False
+        )
+        report = out / "report.json"
+        error = read_json(report)["error"] if report.exists() else result.stderr
+        self.assertIn("baseline", error.casefold(), error)
+
+    def test_ui_rejects_destination_below_sdk_case_alias(self):
+        sdk = self.root / "SDK"
+        (sdk / "child").mkdir(parents=True)
+        alias = self.root / "sdk"
+        if not alias.exists():
+            self.skipTest("requires a case-insensitive temporary volume")
+
+        from ui_cli import _destination
+
+        with self.assertRaisesRegex(ValueError, "outside the SDK"):
+            _destination(alias / "child" / "result.png", sdk.resolve())
+
     def test_replay_rejects_malformed_scripts(self):
         script = self.root / "invalid.json"
         for kind, invalid in (("syntax", "{"), ("shape", '{"steps": "click"}')):

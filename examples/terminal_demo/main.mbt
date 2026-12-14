@@ -1,0 +1,198 @@
+///|
+#derive(Debug)
+priv suberror DemoError {
+  SmokeFailed
+  UnsupportedFrame
+}
+
+///|
+fn window_size(win : @host.NativeWindow) -> (Float, Float, Float) {
+  let (px_w, px_h, scale) = win.metrics()
+  let scale = if scale > 0.0 { scale } else { 1.0 }
+  (Float::from_int(px_w) / scale, Float::from_int(px_h) / scale, scale)
+}
+
+///|
+fn grid_size(
+  width : Float,
+  height : Float,
+  cell_width : Float,
+) -> (Int32, Int32) {
+  (
+    @terminal.clamp_rows(
+      ((height - 2.0 * padding - footer_height) / line_height).to_int(),
+    ),
+    @terminal.clamp_columns(((width - 2.0 * padding) / cell_width).to_int()),
+  )
+}
+
+///|
+fn run(smoke : Bool) -> Unit raise {
+  let host = @host.AppContext::new()
+  defer host.destroy()
+  let mut quit_token : UInt64 = 0UL
+  defer (if quit_token != 0UL { ignore(host.confirm_quit(quit_token)) })
+  let win = @host.NativeWindow::new(host, b"NativeBit Terminal", 790, 530)
+  defer win.destroy()
+  let shaper = @host.MacosTextShaper::for_window(host, win)
+  let icons = @host.MacosIconPort::for_window(host, win)
+  let probe = @engine.TextLayoutPort::shape_code(
+    shaper,
+    "MMMMMMMM",
+    font_size,
+    10000.0,
+    [],
+  )
+  let cell_width = (probe.width_pt / 8.0).max(1.0)
+  @engine.TextLayoutPort::release_shape(shaper, probe.shape_id)
+  let (w, h, scale) = window_size(win)
+  let (rows, columns) = grid_size(w, h, cell_width)
+  let shell = @pty.Session::start(rows, columns)
+  defer shell.close()
+  let demo = Demo::new(shell, cell_width, rows, columns)
+  let app : @element.App[Demo, Unit] = {
+    update: (state, _) => state,
+    view,
+    on_host: _ => None,
+  }
+  let rt = @element.Runtime::new(app, demo, w, h, scale, clear_color=background)
+  defer rt.dispose(shaper, icons)
+  let input : Input = { marked: false, edit_seq: 0UL, }
+  win.sync_ime_model(true, 1U, 0UL, "", 0, 0, -1, 0)
+  win.show()
+  if smoke {
+    input.handle(
+      demo,
+      Key(win.window_id(), 0UL, 0U, 0U, Down, false, false, 1U, 0UL, "", [
+        InsertText(-1, 0, "printf '%s%s\\n' NATIVEBIT_ TERMINAL_OK; exit 17"),
+      ]),
+    )
+    input.handle(
+      demo,
+      Key(
+        win.window_id(),
+        0UL,
+        @engine.vk_return,
+        0U,
+        Down,
+        false,
+        false,
+        1U,
+        0UL,
+        "",
+        [],
+      ),
+    )
+  }
+  let deadline = @host.host_now_ns() + 5_000_000_000UL
+  let mut closed = false
+  let mut smoke_presented = false
+  let mut render_failed : Error? = None
+  let mut viewport = (w, h, scale)
+  let turn = fn(batch : @element.DispatchBatch) -> Unit raise {
+    for item in batch.items {
+      match item {
+        Command(AppQuitRequested(token)) => {
+          quit_token = token
+          closed = true
+        }
+        Events(_, events) =>
+          for event in events {
+            match event {
+              Signal(_, _, CloseRequested) => closed = true
+              _ => input.handle(demo, event)
+            }
+          }
+        _ => ()
+      }
+    }
+    if batch.max_barrier_serial != 0UL {
+      host.ack_barrier(batch.max_barrier_serial)
+    }
+    if closed {
+      return
+    }
+    if !input.marked && input.edit_seq != 0UL {
+      win.sync_ime_model(true, 1U, input.edit_seq, "", 0, 0, -1, 0)
+    }
+    demo.pump()
+    let next = window_size(win)
+    if viewport != next {
+      viewport = next
+      let (width, height, scale) = next
+      let (rows, columns) = grid_size(width, height, cell_width)
+      demo.resize(rows, columns)
+      rt.apply_need_full_metrics(width, height, scale)
+    }
+    if demo.changed {
+      demo.changed = false
+      rt.dispatch_msg(())
+      let (row, column) = demo.terminal.cursor()
+      win.sync_ime_geometry(
+        1U,
+        0,
+        @nb.Rect::new(
+          padding + Float::from_int(column) * cell_width,
+          padding + Float::from_int(row) * line_height,
+          cell_width,
+          line_height,
+        ),
+        invalidate_coords=true,
+      )
+    }
+    match
+      rt.frame([], @host.host_now_ns(), shaper, packet => {
+        win.submit_packet(packet)
+      }) {
+      Some(Accepted) =>
+        if smoke &&
+          demo.status == Exited(17) &&
+          demo.terminal.transcript().contains("NATIVEBIT_TERMINAL_OK") {
+          smoke_presented = true
+        }
+      Some(UnsupportedFeature) => raise UnsupportedFrame
+      Some(NeedFull) => {
+        let (width, height, scale) = window_size(win)
+        rt.apply_need_full_metrics(width, height, scale)
+      }
+      _ => ()
+    }
+  }
+  let on_live_resize = fn() {
+    turn(host.poll_dispatch()) catch {
+      error => render_failed = Some(error)
+    }
+  }
+  while !closed {
+    let batch = host.poll_dispatch(wait_ms=16, on_live_resize~)
+    if render_failed is Some(error) {
+      raise error
+    }
+    turn(batch)
+    if smoke {
+      if smoke_presented {
+        return
+      }
+      if @host.host_now_ns() >= deadline {
+        raise SmokeFailed
+      }
+    }
+  }
+  if smoke {
+    raise SmokeFailed
+  }
+}
+
+///|
+fn main {
+  let smoke = @env.args().contains("--smoke")
+  run(smoke) catch {
+    error => {
+      println(@debug.to_string(error))
+      @env.exit(1)
+    }
+  }
+  if smoke {
+    println("NATIVEBIT_TERMINAL_SMOKE_PASS")
+  }
+}

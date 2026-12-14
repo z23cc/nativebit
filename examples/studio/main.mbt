@@ -172,7 +172,16 @@ fn run(smoke : Bool) -> Unit raise {
         assert_true(
           state.documents[state.path].buffer.text().contains("example"),
         )
-        assert_true(shell.enqueue("printf 'STUDIO_%s\\n' READY"))
+        let command = "printf 'STUDIO_%s\\n' READY"
+        assert_true(
+          manager.post(
+            id,
+            Input(Edit(@engine.TextEditState::new(text=command))),
+          ),
+        )
+        assert_eq(state.command.edit.committed_text(), command)
+        assert_true(manager.post(id, Input(Submit(command))))
+        assert_eq(state.command.edit.committed_text(), "")
         phase = 1
       } else if phase == 1 && shell.screen.transcript().contains("STUDIO_READY") {
         phase = 2

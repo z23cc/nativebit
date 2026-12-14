@@ -4,6 +4,7 @@ import {
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/base",
   "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
   "z23cc/nativebit/platform/macos" @host,
   "z23cc/nativebit/streams",
   "moonbitlang/core/encoding/utf8",

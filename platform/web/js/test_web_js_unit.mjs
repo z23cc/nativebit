@@ -97,6 +97,7 @@ function packedCodeSpan(start, end, tint) {
 function withTextCanvas(test) {
   const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   const paints = [];
+  let measuredUnits = 0;
   class TextCanvas {
     constructor(width, height) {
       Object.assign(this, { width, height });
@@ -105,6 +106,7 @@ function withTextCanvas(test) {
     context = {
       globalAlpha: 1,
       measureText(text) {
+        measuredUnits += text.length;
         const advance = Number.parseFloat(this.font) * (this.font.endsWith(" monospace") ? 1 : 0.8);
         const width = [...graphemes.segment(text)].length * advance;
         return {
@@ -158,7 +160,7 @@ function withTextCanvas(test) {
       const status = renderer.imports.submit_frame_ext(packBytesU16(bytes), bytes.length, "", 0);
       return { status, paints: paints.slice(), alphas: canvas.context.lastSource?.context.blitAlphas };
     }
-    test(shaper, submit);
+    test(shaper, submit, () => measuredUnits);
   } finally {
     if (previous) Object.defineProperty(globalThis, "OffscreenCanvas", previous);
     else delete globalThis.OffscreenCanvas;
@@ -263,6 +265,26 @@ function testCodeShapeColors() {
     assert.equal(fallback.status, 0);
     assert.deepEqual(fallback.paints.map(({ text, direction, style }) => [text, direction, style]),
       [[mixedText, "rtl", defaultColor]]);
+  });
+}
+
+function testLongCodeShapeMeasurement() {
+  withTextCanvas((shaper, submit, measuredUnits) => {
+    const { shape_code, shape_caret_x, shape_utf16_for_x } = shaper.imports;
+    const text = "0123456789".repeat(100);
+    let spans = "";
+    for (let i = 0; i < text.length; i += 2) {
+      spans += packedCodeSpan(i, i + 1, 0xff332211);
+    }
+    const shape = shape_code(text, 1, 0, 1, spans);
+    const frame = submit(shape, 1, 0xff665544);
+    const nearEnd = text.length - 2;
+    assert.equal(frame.status, 0);
+    assertCodeColorEdge(frame.paints[0], nearEnd, "rgba(68, 85, 102, 1)", "rgba(17, 34, 51, 1)");
+    assert.equal(shape_caret_x(shape, 0, nearEnd), nearEnd);
+    assert.equal(shape_utf16_for_x(shape, 0, nearEnd), nearEnd);
+    const units = measuredUnits();
+    assert.ok(units < text.length * 200, `Canvas measured ${units} UTF-16 units for ${text.length} digits`);
   });
 }
 
@@ -1746,6 +1768,7 @@ testPacking();
 testFrame();
 testCodeShapeMetrics();
 testCodeShapeColors();
+testLongCodeShapeMeasurement();
 testExtensions();
 testAccessibility();
 testAccessibilityVersions();

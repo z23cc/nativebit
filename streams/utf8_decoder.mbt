@@ -57,9 +57,7 @@ pub fn Utf8Decoder::push(
   }
   let bytes = if self.tail.is_empty() { chunk } else { self.tail + chunk }
   let end = complete_length(bytes)
-  let text = @utf8.decode(bytes[:end], ignore_bom=true) catch {
-    _ => raise InvalidUtf8
-  }
+  let text = @utf8.decode(bytes[:end]) catch { _ => raise InvalidUtf8 }
   self.tail = bytes[end:].to_owned()
   text
 }

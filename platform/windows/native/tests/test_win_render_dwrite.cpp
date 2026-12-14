@@ -375,6 +375,106 @@ void test_dwrite(int64_t app, int64_t target) {
   CHECK(nb_host_app_resource_counts(app, counts) == 1 && counts[4] == submits_before + 2);
 }
 
+void test_damage(int64_t app) {
+  constexpr auto setting = L"NATIVEBIT_D3D11_DAMAGE";
+  const DWORD saved_length = GetEnvironmentVariableW(setting, nullptr, 0);
+  CHECK(saved_length != 0 || GetLastError() == ERROR_ENVVAR_NOT_FOUND);
+  std::vector<wchar_t> saved_value(saved_length);
+  if (saved_length != 0) {
+    CHECK(GetEnvironmentVariableW(setting, saved_value.data(), saved_length) == saved_length - 1);
+  }
+  CHECK(SetEnvironmentVariableW(setting, L"0"));
+  const auto reference = nb_host_offscreen_create(app, kWidth, kHeight);
+  CHECK(SetEnvironmentVariableW(setting, L"1"));
+  const auto retained = nb_host_offscreen_create(app, kWidth, kHeight);
+  CHECK(SetEnvironmentVariableW(setting, saved_value.empty() ? nullptr : saved_value.data()));
+  CHECK(reference != 0 && retained != 0);
+  uint64_t reference_counts[5]{};
+  CHECK(!nb_win_test_damage(reference, reference_counts));
+
+  constexpr uint16_t text[]{'H', 'i'};
+  uint32_t lines = 0;
+  const auto shape_id = shape(app, text, 14.0f, lines);
+  CHECK(lines == 1);
+  auto glyphs = draw_shape(shape_id, lines, 72, 22);
+  const auto underlay = quad(16, 16, 27, 19, rgba(190, 80, 36, 170));
+  auto moving = quad(19.5f, 17, 16, 14, rgba(28, 94, 236, 152), 3);
+  const auto overlay = quad(34, 20, 13, 14, rgba(208, 158, 42, 118));
+
+  enum class Paint { Full, Partial, Unchanged, Rejected };
+  constexpr uint64_t viewport_pixels = kWidth * kHeight;
+  constexpr int32_t rgba_bytes = kWidth * kHeight * 4;
+  using Pixels = std::array<uint8_t, rgba_bytes>;
+  Pixels previous{};
+  uint32_t frame_id = 100;
+  const auto check_frame = [&](Paint expected) {
+    auto bytes = base_packet(rgba(34, 54, 78, 160),
+                             {draw_quads(0), push_clip(24, 12, 32, 26), draw_quads(1, 2),
+                              pop_clip(), glyphs},
+                             {underlay, moving, overlay});
+    ++frame_id;
+    std::memcpy(bytes.data() + offsetof(NbFrameHeader, frame_id), &frame_id, sizeof(frame_id));
+    uint64_t before[5]{};
+    CHECK(nb_win_test_damage(retained, before));
+    const bool rejected = expected == Paint::Rejected;
+    const int32_t status = rejected ? NB_SUBMIT_NEED_RESHAPE : NB_SUBMIT_ACCEPTED;
+    CHECK(submit(reference, bytes) == status);
+    CHECK(submit(retained, bytes) == status);
+
+    Pixels direct_rgba{};
+    Pixels retained_rgba{};
+    CHECK(nb_host_offscreen_read_rgba(reference, direct_rgba.data(), rgba_bytes) == rgba_bytes);
+    CHECK(nb_host_offscreen_read_rgba(retained, retained_rgba.data(), rgba_bytes) == rgba_bytes);
+    if (direct_rgba != retained_rgba) {
+      std::fprintf(stderr, "WARP damage RGBA mismatch for frame %u\n", frame_id);
+    }
+    CHECK(direct_rgba == retained_rgba);
+    CHECK((direct_rgba == previous) == (rejected || expected == Paint::Unchanged));
+    previous = direct_rgba;
+
+    uint64_t delta[5]{};
+    CHECK(nb_win_test_damage(retained, delta));
+    for (size_t i = 0; i < 5; ++i) {
+      delta[i] -= before[i];
+    }
+    const auto &[full, partial, unchanged, painted, total] = delta;
+    CHECK(full == (expected == Paint::Full));
+    CHECK(partial == (expected == Paint::Partial));
+    CHECK(unchanged == (expected == Paint::Unchanged));
+    CHECK(total == (rejected ? 0 : viewport_pixels));
+    if (expected == Paint::Partial) {
+      CHECK(painted > 0 && painted < viewport_pixels / 4);
+    } else {
+      CHECK(painted == (expected == Paint::Full ? viewport_pixels : 0));
+    }
+  };
+
+  check_frame(Paint::Full);
+  check_frame(Paint::Unchanged);
+  moving.x = 33.5f;
+  moving.fill_rgba = rgba(50, 206, 116, 130);
+  check_frame(Paint::Partial);
+
+  glyphs.w1 = 0;
+  check_frame(Paint::Rejected);
+  glyphs.w1 = shape_id;
+  check_frame(Paint::Unchanged);
+  glyphs.w6 = rgba(232, 108, 36, 220);
+  check_frame(Paint::Partial);
+
+  const auto unshadowed = moving;
+  moving.shadow_rgba = rgba(0, 0, 0, 160);
+  moving.shadow_blur = 3;
+  moving.shadow_offset_x = 4;
+  check_frame(Paint::Full);
+  moving = unshadowed;
+  check_frame(Paint::Full);
+
+  nb_host_offscreen_destroy(retained);
+  nb_host_offscreen_destroy(reference);
+  nb_host_release_shape_epoch(app, shape_id, nb_host_app_font_epoch(app));
+}
+
 void test_logical_window(int64_t app) {
   NbWinWindowContext win;
   win.app = reinterpret_cast<NbWinAppContext *>(static_cast<intptr_t>(app));
@@ -444,6 +544,7 @@ int main() {
   test_dwrite(app, target);
   test_logical_window(app);
   test_recover(app, target, surface);
+  test_damage(app);
   nb_host_offscreen_destroy(target);
   nb_host_app_destroy(app);
   std::puts("WIN_RENDER_DWRITE_TEST_PASS");

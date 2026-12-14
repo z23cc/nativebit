@@ -587,6 +587,162 @@ typedef struct {
   int32_t h;
 } NbClipRect;
 
+// The drawable is not persistent. Only a completed private backing can supply
+// pixels outside the scissor, and only for this target and resource domain.
+@interface NbDamageFrame : NSObject
+@property(nonatomic, strong) id<MTLTexture> backing;
+@property(nonatomic, strong) NSData *packet;
+@property(nonatomic, strong) NSData *extensions;
+@property(nonatomic, strong) NSMutableData *ink;
+@property(nonatomic, assign) uint32_t fontEpoch;
+@property(atomic, assign) BOOL ready;
+@end
+@implementation NbDamageFrame
+@end
+
+static id<MTLRenderPipelineState> nb_damage_clear_pipeline(id<MTLDevice> device) {
+  NSString *source = @R"(
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 nb_cover_vertex(uint id [[vertex_id]]) {
+  return float4(id == 1 ? 3.0f : -1.0f, id == 2 ? 3.0f : -1.0f, 0.0f, 1.0f);
+}
+
+fragment float4 nb_clear_fragment(constant float4 &color [[buffer(0)]]) {
+  return color;
+}
+
+)";
+  NSError *err = nil;
+  id<MTLLibrary> lib = [device newLibraryWithSource:source options:nil error:&err];
+  if (lib == nil) return nil;
+  // Replacement, not source-over: transparent clears must erase the old pixels.
+  MTLRenderPipelineDescriptor *clear = [[MTLRenderPipelineDescriptor alloc] init];
+  clear.vertexFunction = [lib newFunctionWithName:@"nb_cover_vertex"];
+  clear.fragmentFunction = [lib newFunctionWithName:@"nb_clear_fragment"];
+  clear.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+  return [device newRenderPipelineStateWithDescriptor:clear error:&err];
+}
+
+@interface NbMetalDamage ()
+@property(nonatomic, assign) BOOL attempted;
+@property(nonatomic, strong) id<MTLRenderPipelineState> clearPSO;
+@property(nonatomic, strong) NbDamageFrame *previous;
+@end
+
+@implementation NbMetalDamage
++ (instancetype)fromEnvironment {
+#if TARGET_OS_OSX
+  const char *value = getenv("NATIVEBIT_METAL_DAMAGE");
+  if (value && strcmp(value, "1") == 0) return [self new];
+#endif
+  return nil;
+}
+
+- (void)dealloc {
+  if (_totalPixels) {
+    fprintf(stderr, "NB_METAL_DAMAGE full=%llu partial=%llu unchanged=%llu paintedPixels=%llu totalPixels=%llu\n",
+            _full, _partial, _unchanged, _paintedPixels, _totalPixels);
+  }
+}
+@end
+
+static CGRect nb_damage_box(float x, float y, float w, float h) {
+  return CGRectMake(floor(x) - 2, floor(y) - 2, ceil(w) + 5, ceil(h) + 5);
+}
+
+static NbDamageFrame *nb_prepare_damage(
+    NbMetalDamage *damage, id<MTLTexture> output, uint32_t fontEpoch,
+    NbFrameHeader hdr, const uint8_t *base, const uint8_t *sidecar, int32_t sidecarLen,
+    const NbCmdSpan *spans, const NbGlyphInstance *glyphs, CGRect *region) {
+  if (!(hdr.flags & 1U) || output.framebufferOnly ||
+      hdr.cmd_count + hdr.quad_count > 16384) return nil;
+
+  if (!damage.attempted) {
+    damage.attempted = YES;
+    damage.clearPSO = nb_damage_clear_pipeline(output.device);
+  }
+  if (!damage.clearPSO) return nil;
+
+  NbDamageFrame *old = damage.previous;
+  NbDamageFrame *next = [NbDamageFrame new];
+  next.fontEpoch = fontEpoch;
+  next.packet = [NSData dataWithBytes:base length:hdr.total_bytes];
+  next.ink = [NSMutableData dataWithLength:sizeof(CGRect) * hdr.cmd_count];
+  if (sidecarLen > 0) {
+    // Ignore the frame ID, but compare all capabilities, epochs and entries.
+    next.extensions = [NSData dataWithBytes:sidecar + 12 length:sidecarLen - 12];
+  }
+  NbFrameHeader prior = {0};
+  if (old) memcpy(&prior, old.packet.bytes, sizeof(prior));
+  BOOL compare = old.ready && old.fontEpoch == fontEpoch &&
+      prior.viewport_w_px == hdr.viewport_w_px && prior.viewport_h_px == hdr.viewport_h_px &&
+      prior.clear_rgba == hdr.clear_rgba && prior.scale_factor == hdr.scale_factor &&
+      prior.cmd_count == hdr.cmd_count && prior.quad_count == hdr.quad_count &&
+      (old.extensions == next.extensions || [old.extensions isEqualToData:next.extensions]);
+
+  const uint8_t *last = old.packet.bytes;
+  CGRect changed = CGRectNull;
+  CGRect *ink = next.ink.mutableBytes;
+  for (uint32_t i = 0; i < hdr.cmd_count; i++) {
+    NbCmdWire cmd;
+    size_t offset = hdr.cmd_offset + i * sizeof(cmd);
+    memcpy(&cmd, base + offset, sizeof(cmd));
+    if (compare && !memcmp(last + offset, &cmd, sizeof(cmd))) {
+      if (cmd.tag == NB_CMD_DRAW_SHAPE) ink[i] = ((const CGRect *)old.ink.bytes)[i];
+      continue;
+    }
+    if (cmd.tag == NB_CMD_DRAW_SHAPE) {
+      ink[i] = CGRectNull;
+      for (int32_t j = 0; j < spans[i].glyph_count; j++) {
+        NbGlyphInstance g = glyphs[spans[i].glyph_start + j];
+        ink[i] = CGRectUnion(ink[i], nb_damage_box(g.x, g.y, g.w, g.h));
+      }
+    }
+    if (!compare) continue;
+    NbCmdWire before;
+    memcpy(&before, last + offset, sizeof(before));
+    if (before.tag != NB_CMD_DRAW_SHAPE || cmd.tag != NB_CMD_DRAW_SHAPE) {
+      compare = NO;
+    } else {
+      const CGRect *oldInk = old.ink.bytes;
+      changed = CGRectUnion(changed, CGRectUnion(oldInk[i], ink[i]));
+    }
+  }
+  for (uint32_t i = 0; i < hdr.quad_count; i++) {
+    NbQuad q, before;
+    size_t offset = hdr.quad_offset + i * sizeof(q);
+    memcpy(&q, base + offset, sizeof(q));
+    if (q.shadow_rgba >> 24 || !isfinite(q.x) || !isfinite(q.y) ||
+        !isfinite(q.w) || !isfinite(q.h)) return nil;
+    if (!compare || !memcmp(last + offset, &q, sizeof(q))) continue;
+    memcpy(&before, last + offset, sizeof(before));
+    if (before.w > 0 && before.h > 0)
+      changed = CGRectUnion(changed, nb_damage_box(before.x, before.y, before.w, before.h));
+    if (q.w > 0 && q.h > 0)
+      changed = CGRectUnion(changed, nb_damage_box(q.x, q.y, q.w, q.h));
+  }
+
+  // Broad changes go directly to the output. Keep the comparison data so
+  // sustained scrolling doesn't pay for a second texture and a full copy.
+  if (old && !compare) return next;
+  changed = CGRectIntersection(changed, *region);
+  if (changed.size.width * changed.size.height > 0.6 * output.width * output.height) return next;
+  if (old.backing) {
+    *region = CGRectIsEmpty(changed) ? CGRectZero : changed;
+    next.backing = old.backing;
+  } else {
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:output.pixelFormat width:output.width
+                                   height:output.height mipmapped:NO];
+    desc.storageMode = MTLStorageModePrivate;
+    desc.usage = MTLTextureUsageRenderTarget;
+    next.backing = [output.device newTextureWithDescriptor:desc];
+    if (!next.backing) return nil;
+  }
+  return next;
+}
+
 static BOOL nb_validate_packet_v1(const uint8_t *bytes, int32_t len, NbFrameHeader *out_hdr) {
   if (bytes == NULL || len < (int32_t)sizeof(NbFrameHeader)) {
     return NO;
@@ -939,6 +1095,7 @@ int64_t nb_host_offscreen_create(int64_t app_handle, int32_t width_px, int32_t h
     target.app = app;
     target.domain = domain;
     target.colorTexture = tex;
+    target.damage = [NbMetalDamage fromEnvironment];
     target.readbackBuffer = rb;
     target.widthPx = width_px;
     target.heightPx = height_px;
@@ -1569,10 +1726,22 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       [blit endEncoding];
     }
 
+    NbMetalDamage *damage = offscreen_target ? offscreen_target.damage : present_tracker.damage;
+    CGRect viewportRect = CGRectMake(0, 0, width_px, height_px);
+    CGRect region = viewportRect;
+    NbDamageFrame *candidate = nil;
+    if (damage &&
+        !(has_sidecar && (sc_hdr.required_caps & NB_CAP_OFFSCREEN_SURFACE))) {
+      candidate = nb_prepare_damage(damage, colorTexture, domain.fontEpoch, hdr, base_bytes,
+                                    sidecar_bytes, has_sidecar ? sidecar_len : 0,
+                                    cmdSpans, glyphs, &region);
+    }
+    BOOL partial = !CGRectEqualToRect(region, viewportRect);
+    BOOL unchanged = CGRectIsEmpty(region);
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
-    rp.colorAttachments[0].texture = colorTexture;
+    rp.colorAttachments[0].texture = candidate.backing ?: colorTexture;
     rp.colorAttachments[0].loadAction =
-        (hdr.flags & 1U) ? MTLLoadActionClear : MTLLoadActionLoad;
+        (hdr.flags & 1U) && !partial ? MTLLoadActionClear : MTLLoadActionLoad;
     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
     double ca = (double)((hdr.clear_rgba >> 24) & 0xFFU) / 255.0;
     double cr = nb_srgb_u8_to_linear((uint8_t)(hdr.clear_rgba & 0xFFU)) * ca;
@@ -1580,8 +1749,8 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     double cb_c = nb_srgb_u8_to_linear((uint8_t)((hdr.clear_rgba >> 16) & 0xFFU)) * ca;
     rp.colorAttachments[0].clearColor = MTLClearColorMake(cr, cg, cb_c, ca);
 
-    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
-    if (enc == nil) {
+    id<MTLRenderCommandEncoder> enc = unchanged ? nil : [cb renderCommandEncoderWithDescriptor:rp];
+    if (!unchanged && enc == nil) {
       abort_result = NB_SUBMIT_RETRY;
       break;
     }
@@ -1597,10 +1766,17 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     int32_t clipDepth = 0;
     int32_t emptyClipDepth = 0;
     uint32_t sidecarIdx = 0U;
-    MTLScissorRect fullScissor = {0, 0, (NSUInteger)width_px, (NSUInteger)height_px};
+    MTLScissorRect fullScissor = {(NSUInteger)region.origin.x, (NSUInteger)region.origin.y,
+                                  (NSUInteger)region.size.width, (NSUInteger)region.size.height};
     [enc setScissorRect:fullScissor];
+    if (partial && !unchanged) {
+      float rgba[4] = {(float)cr, (float)cg, (float)cb_c, (float)ca};
+      [enc setRenderPipelineState:damage.clearPSO];
+      [enc setFragmentBytes:rgba length:sizeof(rgba) atIndex:0];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    }
 
-    for (uint32_t ci = 0; ci < hdr.cmd_count; ci++) {
+    for (uint32_t ci = 0; !unchanged && ci < hdr.cmd_count; ci++) {
       NbCmdWire cmd;
       memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
       if (cmd.tag == NB_CMD_PUSH_CLIP) {
@@ -1612,10 +1788,10 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         int64_t y0 = y;
         int64_t x1 = (w <= 0) ? x0 : (x0 + (int64_t)w);
         int64_t y1 = (h <= 0) ? y0 : (y0 + (int64_t)h);
-        if (x0 < 0) x0 = 0;
-        if (y0 < 0) y0 = 0;
-        if (x1 > width_px) x1 = width_px;
-        if (y1 > height_px) y1 = height_px;
+        if (x0 < region.origin.x) x0 = region.origin.x;
+        if (y0 < region.origin.y) y0 = region.origin.y;
+        if (x1 > CGRectGetMaxX(region)) x1 = CGRectGetMaxX(region);
+        if (y1 > CGRectGetMaxY(region)) y1 = CGRectGetMaxY(region);
         if (clipDepth > 0) {
           NbClipRect top = clipStack[clipDepth - 1];
           int64_t tx0 = top.x;
@@ -1799,6 +1975,15 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     }
 
     [enc endEncoding];
+    if (candidate.backing) {
+      id<MTLBlitCommandEncoder> copy = [cb blitCommandEncoder];
+      if (!copy) {
+        abort_result = NB_SUBMIT_RETRY;
+        break;
+      }
+      [copy copyFromTexture:candidate.backing toTexture:colorTexture];
+      [copy endEncoding];
+    }
 
     NSArray<NbAtlasPage *> *pinnedArray = [pinnedPages allObjects];
     NSDictionary<NSString *, NSNumber *> *stagedTokensCopy = [stagedTokens copy];
@@ -1823,6 +2008,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       cmdTiming.gpuNs = gpuNs;
       cmdTiming.commitCompleteNs = commitNs;
       cmdTiming.ok = isOk;
+      candidate.ready = isOk;
       dispatch_semaphore_signal(cmdTiming->_doneSem);
 
       os_unfair_lock_lock(&domain->_lock);
@@ -1857,6 +2043,14 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       nb_apple_gpu_submit_end(gpuGate);
     }];
 
+    if (damage) {
+      damage.previous = candidate;
+      if (unchanged) damage.unchanged++;
+      else if (partial) damage.partial++;
+      else damage.full++;
+      damage.paintedPixels += (uint64_t)region.size.width * (uint64_t)region.size.height;
+      damage.totalPixels += (uint64_t)width_px * (uint64_t)height_px;
+    }
     submittedCB = cb;
     submittedTiming = cmdTiming;
     submitted = YES;

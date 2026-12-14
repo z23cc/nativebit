@@ -318,6 +318,11 @@ typedef struct {
 @property(nonatomic, assign) BOOL ok;
 @end
 
+@interface NbMetalDamage : NSObject
+@property(nonatomic, assign) uint64_t full, partial, unchanged, paintedPixels, totalPixels;
++ (instancetype)fromEnvironment;
+@end
+
 // Per-window hardware presentation ring populated strictly from MTLDrawable.presentedTime > 0.0.
 @interface NbPresentTracker : NSObject {
 @public
@@ -326,12 +331,14 @@ typedef struct {
 }
 @property(nonatomic, assign) uint64_t firstPresentNs;
 @property(nonatomic, assign) uint64_t presentCount;
+@property(nonatomic, strong) NbMetalDamage *damage;
 @property(nonatomic, assign) uint64_t skippedCount;
 - (void)recordPresentedTime:(CFTimeInterval)presentedTime;
 - (void)reset;
 @end
 
 @interface NbOffscreenTarget : NSObject
+@property(nonatomic, strong) NbMetalDamage *damage;
 @property(nonatomic, strong) NbAppContext *app;
 @property(nonatomic, strong) NbResourceDomain *domain;
 @property(nonatomic, strong) id<MTLTexture> colorTexture;

@@ -1122,7 +1122,7 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
     layer.device = ctx.app.device;
   }
   layer.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
-  layer.framebufferOnly = YES;
+  layer.framebufferOnly = (ctx.presentTracker.damage == nil);
   layer.maximumDrawableCount = NB_UPLOAD_RING_SLOTS;
   layer.presentsWithTransaction = NO;
   layer.contentsGravity = kCAGravityTopLeft;
@@ -2507,6 +2507,7 @@ int64_t nb_host_window_create_ex(
     ctx.app = app;
     ctx.domain = domain;
     ctx.presentTracker = [[NbPresentTracker alloc] init];
+    ctx.presentTracker.damage = [NbMetalDamage fromEnvironment];
     ctx.role = role;
     ctx.ownerWindowId = owner_window_id;
     ctx.isInspectorPanel = isAux;

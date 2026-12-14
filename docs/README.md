@@ -2,12 +2,13 @@
 
 [项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-**当前阶段为 [7.17](phase7.md#717-windows-多窗口)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
+**当前阶段为 [7.18](dock.md)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
 
 ## 先选一个入口
 
 | 想做的事 | 从哪里开始 |
 |---|---|
+| 拖动标签、调整分栏并保留面板身份 | [7.18 · Dock and SplitView](dock.md) |
 | 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是四套模板中唯一支持 `probe` 的模板 |
 | 试用受控组件、键盘导航和无障碍 | [Gallery](../README.mbt.md#component-gallery) 展示选择控件、标签页、模态框和通知 |
 | 共享模块状态和分发异步回执 | [模块订阅与生命周期](actions.md#模块订阅与生命周期)介绍主题广播、定向回执和资源释放 |
@@ -62,4 +63,4 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 4. [跨平台宿主、探针和人工验收](phase4-spec.md)
 5. [独立项目、SDK、资源预算和预览条件](phase5-spec.md)
 6. [组件、工具、文件导入与桌面集成](phase6.md)
-7. [窗口后台任务、HTTP、主题控件、代码排版、SDK 快照、UI 测试、动作目录、控件设计系统、视图与布局复用、Web、macOS 和 Windows 局部重绘、桌面多窗口](phase7.md)（已集成至 7.17）
+7. [窗口后台任务、HTTP、主题控件、代码排版、SDK 快照、UI 测试、动作目录、控件设计系统、视图与布局复用、Web、macOS 和 Windows 局部重绘、桌面多窗口](phase7.md)（已集成至 7.18）

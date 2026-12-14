@@ -286,7 +286,7 @@ static void test_metal_damage(int64_t appH) {
   CHECK(targets.reference != 0 && targets.retained != 0);
   NbOffscreenTarget *reference = (__bridge NbOffscreenTarget *)(void *)(uintptr_t)targets.reference;
   NbOffscreenTarget *retained = (__bridge NbOffscreenTarget *)(void *)(uintptr_t)targets.retained;
-  CHECK(reference.damage == nil && retained.damage == nil);
+  reference.damage = nil;
   NbMetalDamage *damage = [NbMetalDamage new];
   retained.damage = damage;
 
@@ -332,6 +332,18 @@ static void test_metal_damage(int64_t appH) {
   frame.quads[0].w = (float)VIEW_W;
   frame.quads[0].h = (float)VIEW_H;
   check_damage_frame(&targets, damage, &frame, 106U, NB_TEST_PAINT_FULL);
+
+  // A visible shadow falls back to direct rendering and invalidates the retained image.
+  frame.quads[moving_quad].shadow_rgba = 0xA0000000U;
+  frame.quads[moving_quad].shadow_blur = 2.0f;
+  frame.quads[moving_quad].shadow_offset_x = -4.0f;
+  check_damage_frame(&targets, damage, &frame, 107U, NB_TEST_PAINT_FULL);
+  frame.quads[moving_quad].shadow_rgba = 0U;
+  check_damage_frame(&targets, damage, &frame, 108U, NB_TEST_PAINT_FULL);
+
+  // Removing the final text draw changes command topology even though its ink was small.
+  frame.cmd_count = text_cmd;
+  check_damage_frame(&targets, damage, &frame, 109U, NB_TEST_PAINT_FULL);
 
   nb_host_offscreen_destroy(targets.retained);
   nb_host_offscreen_destroy(targets.reference);

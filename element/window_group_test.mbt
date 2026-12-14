@@ -163,3 +163,39 @@ test "window group acknowledges once and can retire a closing owner when deliver
   group.flush()
   assert_eq(retired, ["first"])
 }
+
+///|
+test "window group closes an owner when delivery consumes the event array" {
+  let retired : Array[Int32] = []
+  let group = @element.WindowGroup::new(owner => retired.push(owner))
+  assert_true(group.add(1U, 10))
+  let mut close_deliveries = 0
+  let mut ax_deliveries = 0
+  group.dispatch(
+    {
+      items: [
+        Events(1U, [Signal(1U, 1UL, CloseRequested)]),
+        AxAction(1U, Press(1UL)),
+      ],
+      max_barrier_serial: 44UL,
+    },
+    (_, item) => {
+      match item {
+        Events(_, events) => {
+          close_deliveries += 1
+          events.clear()
+        }
+        AxAction(_, _) => ax_deliveries += 1
+        Command(_) => fail("unexpected host command")
+      }
+    },
+    _ => (),
+  )
+  assert_eq(close_deliveries, 1)
+  assert_eq(ax_deliveries, 0)
+  assert_eq(group.get(1U), None)
+  assert_eq(retired, [])
+  group.flush()
+  group.flush()
+  assert_eq(retired, [10])
+}

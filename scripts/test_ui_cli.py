@@ -112,6 +112,17 @@ class UiCliTests(unittest.TestCase):
         with (self.project / "web" / "main.mbt").open("a", encoding="utf-8") as entry:
             entry.write(COUNTER_ACTION_EXPORTS)
 
+    def add_counter_update_export(self, rows):
+        json_literal = json.dumps(json.dumps(rows))
+        with (self.project / "web" / "main.mbt").open("a", encoding="utf-8") as entry:
+            entry.write(f'''
+///|
+#export_name("nb_view_updates_json")
+pub fn nb_view_updates_json() -> String {{
+  {json_literal}
+}}
+''')
+
     def test_snapshot_and_existing_output(self):
         out = self.root / "Counter capture.png"
         self.invoke("snapshot", *VIEW, "--out", out)
@@ -124,7 +135,10 @@ class UiCliTests(unittest.TestCase):
         self.assert_button(tree, INITIAL)
         inspection = json.loads(self.invoke("inspect", *VIEW).stdout)
         self.assert_button(inspection["tree"], INITIAL)
-        self.assertNotIn("actions", inspection)
+        self.assertEqual(
+            set(inspection),
+            {"ok", "platform", "browser", "viewport", "scale", "theme", "at", "version", "tree", "warnings", "paint"},
+        )
         self.assertEqual(inspection["warnings"], [])
         for command in ("tree", "inspect"):
             with self.subTest(command=command):
@@ -135,6 +149,34 @@ class UiCliTests(unittest.TestCase):
                 original = out.read_bytes()
                 self.invoke(command, *VIEW, "--out", out, ok=False)
                 self.assertEqual(out.read_bytes(), original)
+
+    def test_inspect_updates_without_export(self):
+        inspection = json.loads(self.invoke("inspect", *VIEW, "--updates").stdout)
+        self.assert_button(inspection["tree"], INITIAL)
+        self.assertEqual(inspection["updates"], [])
+
+    def test_inspect_updates_without_action_export(self):
+        rows = [
+            {"id": "counter.view", "builds": 2, "reuses": 3, "last": "reused"},
+            {"id": "counter.details", "builds": 0, "reuses": 0, "last": None},
+        ]
+        self.add_counter_update_export(rows)
+        inspection = json.loads(self.invoke("inspect", *VIEW, "--updates").stdout)
+        self.assert_button(inspection["tree"], INITIAL)
+        self.assertEqual(inspection["updates"], rows)
+        self.assertNotIn("actions", inspection)
+
+    def test_inspect_rejects_malformed_update_counters(self):
+        self.add_counter_update_export([
+            {"id": "counter.view", "builds": -1, "reuses": 0, "last": "cold"},
+        ])
+        inspection = json.loads(self.invoke("inspect", *VIEW).stdout)
+        self.assertNotIn("updates", inspection)
+
+        out = self.root / "invalid-updates.json"
+        result = self.invoke("inspect", *VIEW, "--updates", "--out", out, ok=False)
+        self.assertIn("Invalid nb_view_updates_json counters", result.stderr)
+        self.assertFalse(out.exists())
 
     def test_replay_click_assert_and_capture(self):
         out = self.run_script("replay", "replayed")

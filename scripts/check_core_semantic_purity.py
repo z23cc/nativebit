@@ -18,6 +18,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PURE_PACKAGES = (
     ".", "cmd/main", "engine", "element", "headless", "base", "http",
     "dock",
+    "workspace",
     "examples/workbench_app", "examples/gallery_app", "examples/logviewer_app", "examples/explorer_app",
 )
 

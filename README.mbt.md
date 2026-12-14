@@ -6,7 +6,7 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.18** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
+**Phase 7.19** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
 
 ## What to try
 
@@ -36,6 +36,7 @@ Desktop counters measure the area drawn, excluding copies to the display buffer.
 Run these examples from a checkout on macOS after `bash scripts/build_macos_host.sh`.
 
 - [Dock and SplitView](docs/dock.md) · [Source](examples/dock_demo/)
+- [Workspace snapshots](docs/workspace.md) · [Source](examples/workspace_demo/)
 
 ## Quick Start
 

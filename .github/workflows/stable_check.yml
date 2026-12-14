@@ -424,6 +424,9 @@ jobs:
           python3 -B scripts/test_package_app.py -v
           python3 -B scripts/test_device_evidence.py -v
 
+      - name: Native Workspace snapshots checks
+        run: moon test --target native --deny-warn platform/macos/workspace_store
+
       - name: Test Windows library build isolation
         run: python3 -B scripts/test_build_windows_host.py -v
 

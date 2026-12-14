@@ -292,7 +292,9 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-In the local 7.8 run the portable suite passed 499 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 482. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+DCode CI runs the portable suite on Linux for branch pushes and pull requests, then checks the wire ABI and Web preview budgets. See `.woodpecker.yaml` in the source checkout. GitHub Actions also runs the platform matrix on `main` and pull requests, including macOS and Windows host tests.
+
+In the local 7.8 run the portable suite passed 500 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 483. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element headless base http examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app

@@ -15,6 +15,7 @@ export function inspectActions(canvas) {
   return Object.freeze({
     read: () => state.session?.read() ?? null,
     updates: () => state.session?.updates() ?? null,
+    layout: () => state.session?.layout() ?? null,
     invoke(id) {
       if (!state.session) throw new Error("Action invocation is unavailable");
       state.session.invoke(id);
@@ -272,6 +273,11 @@ export async function startApp(canvas, mirror, wasmURL, {
       const read = () => hasActions ? readActions(wasm.nb_actions_json) : null;
       actionSession = {
         read,
+        layout() {
+          const stat = wasm.nb_wb_debug_stat;
+          if (stat?.(23) !== 1) return null;
+          return { passes: stat(19) >>> 0, computed: stat(21) >>> 0, reused: stat(22) >>> 0 };
+        },
         updates: () => typeof wasm.nb_view_updates_json === "function" ? readUpdates(wasm.nb_view_updates_json) : null,
         invoke(id) {
           if (!hasActions || typeof wasm.nb_invoke_action !== "function") throw new Error("Action invocation is unavailable");

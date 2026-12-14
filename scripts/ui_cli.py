@@ -41,6 +41,7 @@ def add_commands(commands) -> None:
             parser.add_argument("--script", type=Path, help="run a JSON interaction script before reading state")
         if command == "inspect":
             parser.add_argument("--actions", action="store_true", help="include the current Web actions")
+            parser.add_argument("--layout", action="store_true", help="include Web layout passes and computed/reused node counts")
             parser.add_argument("--updates", action="store_true", help="include Web view build and reuse counters")
         if command == "test-ui":
             parser.add_argument("--baseline-dir", type=Path, help="default PROJECT/tests/baselines/ENV")

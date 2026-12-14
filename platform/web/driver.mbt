@@ -853,6 +853,9 @@ pub fn[State, Msg] WebDriver::stat(
     18 => session.rt.scene().live_node_count()
     19 => session.rt.scene().layout_count()
     20 => session.render_attempts
+    21 => session.rt.scene().layout_work().0.to_int()
+    22 => session.rt.scene().layout_work().1.to_int()
+    23 => 1 // Placement counters available, including when both are zero.
     _ => 0
   }
 }

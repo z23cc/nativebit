@@ -86,7 +86,7 @@ test("clicks the center after translating and clipping to the canvas and viewpor
   ]);
 });
 
-test("fill focuses the editor and replaces its value, then targetless type inserts at focus", async () => {
+test("fill can focus an editor, and targetless type and fill edit at focus", async () => {
   const editor = { id: "editor", role: "textbox", bounds };
   let focused = null;
   const { calls, run } = mockRunner({
@@ -96,7 +96,7 @@ test("fill focuses the editor and replaces its value, then targetless type inser
   await run([
     { action: "fill", target: "editor", value: "replacement" },
     { action: "type", text: "追加" },
-    { action: "fill", target: "editor", text: "" },
+    { action: "fill", text: "" },
   ]);
   assert.deepEqual(calls.filter(([action]) => action !== "advance"), [
     ["click", 130, 70],

@@ -42,6 +42,17 @@ test("distinguishes partial overlap from bounds outside or touching the viewport
   ]);
 });
 
+test("uses the visible viewport's offset in canvas-relative coordinates", () => {
+  const inside = { id: "inside", role: "button", bounds: { x: 10, y: 100, width: 10, height: 10 } };
+  const partial = { id: "partial", role: "button", bounds: { x: 10, y: 25, width: 10, height: 10 } };
+  const above = { id: "above", role: "button", bounds: { x: 10, y: 20, width: 10, height: 10 } };
+
+  assert.deepEqual(auditLayout({ nodes: [inside, partial, above] }, { x: 0, y: 30, ...viewport }), [
+    { ...partial, kind: "clipped" },
+    { ...above, kind: "offscreen" },
+  ]);
+});
+
 test("skips disabled controls and passive roles even when their bounds warrant warnings", () => {
   const offscreen = { x: 110, y: 10, width: 10, height: 10 };
   assert.deepEqual(audit(

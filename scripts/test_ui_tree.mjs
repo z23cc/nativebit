@@ -104,7 +104,7 @@ try {
       label: "Editor", bounds: [58.5, 41.25, 95.5, 20], selection: [1, 2], totalCU: value.length,
     };
     const root = { lo: 1, role: 1, flags: 1, label: "Form", bounds: [43, 29, 200, 100] };
-    const checkbox = { lo: 2, parent: 0, role: 11, flags: 0x41, label: "Pin" };
+    const checkbox = { lo: 2, parent: 0, role: 11, flags: 0x45, label: "Pin" };
     const combo = { lo: 3, parent: 0, role: 18, flags: 0x101, label: "Mode" };
     const popup = { lo: 4, parent: 0, role: 19, flags: 1, label: "Modes", relation: 3 };
     const option = { lo: 5, parent: 4, role: 20, flags: 0x481, label: "Compact" };
@@ -139,6 +139,7 @@ try {
     });
     assert.equal(tree.nodes[1].value.slice(...tree.nodes[1].selection), "😀");
     assert.equal(tree.nodes[2].checked, true);
+    assert.deepEqual(tree.nodes[2].actions, ["press"]);
     assert.equal(tree.nodes[3].expanded, true);
     assert.equal(tree.nodes[5].selected, true);
     assert.equal(tree.nodes[5].active, true);
@@ -156,12 +157,12 @@ try {
     assert.deepEqual(await page.evaluate(() => fixture.read()), tree);
     assert.deepEqual(await readTree(page), tree);
 
-    await publish(2, [root, { ...checkbox, flags: 0 }, { ...editor, flags: 0x29 }, combo, popup, option, status]);
+    await publish(2, [root, { ...checkbox, flags: 4 }, { ...editor, flags: 0x29 }, combo, popup, option, status]);
     const next = await readTree(page);
     assert.equal(next.revision, 2);
     assert.equal(next.focused, null);
     assert.deepEqual(next.nodes[2], { ...tree.nodes[1], focused: false });
-    assert.deepEqual(next.nodes[1], { ...tree.nodes[2], disabled: true, checked: false });
+    assert.deepEqual(next.nodes[1], { ...tree.nodes[2], disabled: true, checked: false, actions: [] });
 
     assert.equal(await page.evaluate(() => {
       fixture.bridge.dispose();

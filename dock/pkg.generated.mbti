@@ -1,0 +1,46 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/dock"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+
+// Errors
+#derive(@debug.Debug)
+pub suberror DockError {
+  InvalidLayout(String)
+  UnknownTab(String)
+  UnknownGroup(String)
+  UnknownSplit(String)
+  InvalidIndex(Int32)
+  InvalidRatio
+}
+
+// Types and methods
+type DockLayout
+pub fn DockLayout::from_json(@json.Json) -> Self raise DockError
+pub fn DockLayout::move_tab(Self, String, String, Int32) -> Self raise DockError
+pub fn DockLayout::new(DockNode) -> Self raise DockError
+pub fn DockLayout::resize(Self, String, Double) -> Self raise DockError
+pub fn DockLayout::root(Self) -> DockNode
+pub fn DockLayout::select(Self, String) -> Self raise DockError
+pub fn DockLayout::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DockNode {
+  Split(String, SplitAxis, Double, DockNode, DockNode)
+  Tabs(String, Array[String], String?)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SplitAxis {
+  Horizontal
+  Vertical
+}
+
+// Type aliases
+
+// Traits

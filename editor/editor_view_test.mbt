@@ -1,0 +1,290 @@
+///|
+priv struct EditorShaper {
+  inner : @engine.DeterministicMetricsShaper
+  code_shapes : Map[UInt32, (String, Array[@engine.TextSpan])]
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn font_epoch(self) {
+  self.inner.current_font_epoch()
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn shape_paragraph(
+  self,
+  text,
+  size,
+  width,
+) {
+  self.inner.shape_paragraph(text, size, width)
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn shape_code(
+  self,
+  text,
+  size,
+  width,
+  spans,
+) {
+  let shape = self.inner.shape_paragraph(text, size, width)
+  self.code_shapes[shape.shape_id] = (text, spans.copy())
+  shape
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn release_shape(self, id) {
+  self.code_shapes.remove(id)
+  self.inner.release_shape(id)
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn caret_x_for_utf16(
+  self,
+  id,
+  line,
+  index,
+) {
+  self.inner.caret_x_for_utf16(id, line, index)
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn utf16_for_x(
+  self,
+  id,
+  line,
+  x,
+) {
+  self.inner.utf16_for_x(id, line, x)
+}
+
+///|
+priv enum EditorTestMsg {
+  Editor(@editor.Msg)
+}
+
+///|
+priv struct EditorFixture {
+  runtime : @element.Runtime[@editor.State, EditorTestMsg]
+  shaper : EditorShaper
+  mut now : UInt64
+}
+
+///|
+fn EditorFixture::new(state : @editor.State) -> EditorFixture {
+  let app : @element.App[@editor.State, EditorTestMsg] = {
+    update: fn(state, msg) {
+      let Editor(msg) = msg
+      @editor.update(state, msg)
+    },
+    view: fn(state) {
+      @editor.view(
+        state,
+        81UL,
+        fn(msg) { Editor(msg) },
+        width_pt=640.0,
+        height_pt=320.0,
+      )
+    },
+    on_host: fn(_) { None },
+  }
+  let runtime = @element.Runtime::new(app, state, 640.0, 320.0, 1.0)
+  runtime.set_ax_capture(true)
+  {
+    runtime,
+    shaper: {
+      inner: @engine.DeterministicMetricsShaper::new(),
+      code_shapes: Map([]),
+    },
+    now: 0UL,
+  }
+}
+
+///|
+fn EditorFixture::frame(
+  self : EditorFixture,
+  events : Array[@engine.HostEvent],
+) -> Unit raise {
+  self.now += 1_000UL
+  ignore(self.runtime.frame(events, self.now, self.shaper, fn(_) { Accepted }))
+}
+
+///|
+fn EditorFixture::click(
+  self : EditorFixture,
+  label : String,
+  role~ : @element.AxRole = Button,
+) -> Unit raise {
+  let rect = self.node(label, role~).rect
+  let x = rect.x + rect.w / 2.0
+  let y = rect.y + rect.h / 2.0
+  self.frame([
+    Pointer(1U, self.now + 1UL, 1U, Down, Primary, 0U, x, y),
+    Pointer(1U, self.now + 2UL, 1U, Up, Primary, 0U, x, y),
+  ])
+}
+
+///|
+fn EditorFixture::node(
+  self : EditorFixture,
+  label : String,
+  role~ : @element.AxRole = TextArea,
+) -> @element.AxSnapshotNode raise {
+  let nodes = self.runtime.capture_ax_snapshot().unwrap().nodes.filter(fn(
+    node,
+  ) {
+    node.label == label && node.role == role
+  })
+  assert_eq(nodes.length(), 1, msg="AX control \{label}")
+  nodes[0]
+}
+
+///|
+fn EditorFixture::insert(
+  self : EditorFixture,
+  text : String,
+  start~ : Int32 = -1,
+) -> Unit raise {
+  self.frame([
+    Key(
+      1U,
+      self.now + 1UL,
+      0U,
+      0U,
+      Down,
+      false,
+      false,
+      self.runtime.ime_session_id(),
+      self.now + 1UL,
+      text,
+      [InsertText(start, 0, text)],
+    ),
+  ])
+}
+
+///|
+fn EditorFixture::history_shortcut(
+  self : EditorFixture,
+  mods : UInt32,
+  text : String,
+) -> Unit raise {
+  self.frame([
+    Key(
+      1U,
+      self.now + 1UL,
+      6U,
+      mods,
+      Down,
+      false,
+      false,
+      self.runtime.ime_session_id(),
+      0UL,
+      text,
+      [],
+    ),
+  ])
+}
+
+///|
+fn EditorFixture::assert_keyword(
+  self : EditorFixture,
+  text : String,
+  offset : Int32,
+) -> Unit raise {
+  let scene = self.runtime.scene()
+  let nodes = scene
+    .collect_ax_scene_nodes()
+    .filter(fn(node) {
+      node.kind is Text && node.text == text && scene.is_code_text(node.id)
+    })
+  assert_eq(nodes.length(), 1)
+  let shape_id = scene.shaped_of(nodes[0].id).unwrap().shape_id
+  let (shaped_text, spans) = self.shaper.code_shapes[shape_id]
+  assert_eq(shaped_text, text)
+  assert_true(
+    spans.any(fn(span) { span.start == offset && span.end == offset + 3 }),
+  )
+}
+
+///|
+fn EditorFixture::assert_gutter(
+  self : EditorFixture,
+  numbers : String,
+) -> Unit raise {
+  let scene = self.runtime.scene()
+  let nodes = scene
+    .collect_ax_scene_nodes()
+    .filter(fn(node) {
+      node.kind is Text && node.text == numbers && scene.is_code_text(node.id)
+    })
+  assert_eq(nodes.length(), 1)
+  let shape_id = scene.shaped_of(nodes[0].id).unwrap().shape_id
+  assert_eq(self.shaper.code_shapes[shape_id].0, numbers)
+}
+
+///|
+test "typing into the editor updates the document, gutter, syntax and history" {
+  let original = "let x = 1\nlet y = 2"
+  let inserted = "// 😀\n"
+  let fixture = EditorFixture::new(
+    @editor.State::new(original, language=MoonBit),
+  )
+  fixture.frame([])
+  fixture.assert_gutter("1\n2")
+  fixture.assert_keyword(original, 0)
+
+  fixture.click("Code editor", role=TextArea)
+  assert_true(fixture.node("Code editor").focused)
+  fixture.insert(inserted, start=0)
+  assert_eq(fixture.runtime.state().text(), inserted + original)
+  assert_eq(fixture.runtime.state().selection_range(), (6, 6))
+  assert_true(fixture.runtime.state().can_undo())
+  fixture.assert_gutter("1\n2\n3")
+  fixture.assert_keyword(inserted + original, 6)
+
+  for primary in [@engine.mod_meta, @engine.mod_ctrl] {
+    fixture.runtime.set_primary_mod(primary)
+    fixture.history_shortcut(primary, "z")
+    assert_eq(fixture.node("Code editor").value, original)
+    fixture.assert_gutter("1\n2")
+    assert_true(fixture.runtime.state().can_redo())
+
+    fixture.history_shortcut(primary | @engine.mod_shift, "Z")
+    assert_eq(fixture.node("Code editor").value, inserted + original)
+    fixture.assert_gutter("1\n2\n3")
+    assert_false(fixture.runtime.state().can_redo())
+  }
+  fixture.runtime.dispose(fixture.shaper, @engine.DeterministicIconPort::new())
+}
+
+///|
+test "find and replace controls update the document through runtime events" {
+  let original = "😀 let x\nlet y"
+  let fixture = EditorFixture::new(@editor.State::new(original))
+  fixture.frame([])
+  fixture.click("Find", role=TextField)
+  fixture.insert("let")
+  assert_eq(fixture.runtime.state().match_count(), 2)
+  assert_eq(fixture.node("Code editor").value, original)
+
+  fixture.click("Next")
+  let document = fixture.node("Code editor")
+  assert_eq((document.sel_start, document.sel_len), (3, 3))
+  fixture.click("Previous")
+  assert_eq(fixture.runtime.state().selection_range(), (9, 12))
+
+  fixture.click("Replace with", role=TextField)
+  fixture.insert("val")
+  fixture.click("Replace")
+  assert_eq(fixture.node("Code editor").value, "😀 let x\nval y")
+  assert_eq(fixture.runtime.state().selection_range(), (3, 6))
+  fixture.click("Replace all")
+  assert_eq(fixture.node("Code editor").value, "😀 val x\nval y")
+  assert_eq(fixture.runtime.state().match_count(), 0)
+
+  fixture.click("Undo")
+  assert_eq(fixture.node("Code editor").value, "😀 let x\nval y")
+  fixture.click("Redo")
+  assert_eq(fixture.node("Code editor").value, "😀 val x\nval y")
+  fixture.runtime.dispose(fixture.shaper, @engine.DeterministicIconPort::new())
+}

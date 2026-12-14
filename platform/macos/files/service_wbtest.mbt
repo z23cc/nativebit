@@ -1,0 +1,216 @@
+///|
+extern "C" fn fixture_pid() -> Int32 = "getpid"
+
+///|
+extern "C" fn fixture_random() -> UInt32 = "arc4random"
+
+///|
+#borrow(path)
+extern "C" fn fixture_mkdir(path : Bytes, mode : UInt16) -> Int32 = "mkdir"
+
+///|
+#borrow(path)
+extern "C" fn fixture_rmdir(path : Bytes) -> Int32 = "rmdir"
+
+///|
+#borrow(path)
+extern "C" fn fixture_creat(path : Bytes, mode : UInt16) -> Int32 = "creat"
+
+///|
+extern "C" fn fixture_close(fd : Int32) -> Int32 = "close"
+
+///|
+#borrow(path)
+extern "C" fn fixture_unlink(path : Bytes) -> Int32 = "unlink"
+
+///|
+#borrow(target, path)
+extern "C" fn fixture_symlink(target : Bytes, path : Bytes) -> Int32 = "symlink"
+
+///|
+extern "C" fn fixture_usleep(usec : UInt32) -> Int32 = "usleep"
+
+///|
+#borrow(buffer)
+extern "C" fn fixture_proc_pidinfo(
+  pid : Int32,
+  flavor : Int32,
+  arg : UInt64,
+  buffer : FixedArray[Byte],
+  size : Int32,
+) -> Int32 = "proc_pidinfo"
+
+///|
+fn open_descriptor_bytes() -> Int32 raise {
+  let proc_pidlistfds = 1
+  let buffer = FixedArray::make(16_384, b'\x00')
+  let length = fixture_proc_pidinfo(
+    fixture_pid(),
+    proc_pidlistfds,
+    0UL,
+    buffer,
+    buffer.length(),
+  )
+  assert_true(length > 0 && length < buffer.length())
+  length
+}
+
+///|
+fn c_path(path : String) -> Bytes {
+  @utf8.encode(path + "\u0000")
+}
+
+///|
+fn new_fixture() -> String raise {
+  let root = "/private/tmp/nativebit-files-\{fixture_pid()}-\{fixture_random()}"
+  assert_eq(fixture_mkdir(c_path(root), 0o700), 0)
+  root
+}
+
+///|
+fn create_file(path : String) -> Unit raise {
+  let fd = fixture_creat(c_path(path), 0o600)
+  assert_true(fd >= 0)
+  assert_eq(fixture_close(fd), 0)
+}
+
+///|
+fn wait_until(description : String, ready : () -> Bool raise) -> Unit raise {
+  let start = @bench.monotonic_clock_start()
+  while @bench.monotonic_clock_end(start) < 5_000_000.0 {
+    if ready() {
+      return
+    }
+    ignore(fixture_usleep(1_000U))
+  }
+  fail("timed out waiting for \{description}")
+}
+
+///|
+fn pump_until(
+  service : Service,
+  tree : @filetree.Tree,
+  description : String,
+  ready : () -> Bool,
+) -> Unit raise {
+  wait_until(description, () => {
+    ignore(service.pump(tree))
+    ready()
+  })
+}
+
+///|
+test "macOS Files scans real entries and refreshes an expanded directory after vnode changes" {
+  let root = new_fixture()
+  defer ignore(fixture_rmdir(c_path(root)))
+  let folder = c_path(root + "/folder")
+  assert_eq(fixture_mkdir(folder, 0o700), 0)
+  defer ignore(fixture_rmdir(folder))
+  let link = c_path(root + "/alias")
+  assert_eq(fixture_symlink(c_path("folder"), link), 0)
+  defer ignore(fixture_unlink(link))
+  let leaf = root + "/folder/文档.txt"
+  create_file(leaf)
+  defer ignore(fixture_unlink(c_path(leaf)))
+
+  let tree = @filetree.Tree::new()
+  let service = Service::new(root)
+  defer service.dispose()
+  pump_until(service, tree, "initial root listing", () => {
+    tree.rows().any(row => row.path == "alias")
+  })
+  assert_true(
+    tree.rows().any(row => row.path == "alias" && row.kind is Symlink),
+  )
+  assert_true(
+    tree.rows().any(row => row.path == "folder" && row.kind is Directory),
+  )
+  assert_false(tree.toggle("alias"))
+  assert_true(tree.toggle("folder"))
+  pump_until(service, tree, "expanded directory listing", () => {
+    tree.rows().any(row => row.path == "folder/文档.txt")
+  })
+  assert_true(
+    tree.rows().any(row => row.path == "folder/文档.txt" && row.kind is File),
+  )
+  assert_true(
+    tree
+    .rows()
+    .any(row => {
+      row.path == "folder" &&
+      row.folder is Some(Ready(truncated=false, watch_error=None))
+    }),
+  )
+  let added = root + "/folder/added.txt"
+  defer ignore(fixture_unlink(c_path(added)))
+  create_file(added)
+  pump_until(service, tree, "watch refresh after file creation", () => {
+    tree.rows().any(row => row.path == "folder/added.txt")
+  })
+  assert_true(tree.select("folder/added.txt"))
+  assert_eq(fixture_unlink(c_path(added)), 0)
+  pump_until(service, tree, "watch refresh after file deletion", () => {
+    !tree.rows().any(row => row.path == "folder/added.txt")
+  })
+  assert_true(tree.selected() is None)
+}
+
+///|
+test "macOS Files limits a large directory listing to 256 entries" {
+  let root = new_fixture()
+  defer {
+    for index in 0..<260 {
+      ignore(fixture_unlink(c_path("\{root}/file-\{index}")))
+    }
+    ignore(fixture_rmdir(c_path(root)))
+  }
+  for index in 0..<260 {
+    create_file("\{root}/file-\{index}")
+  }
+
+  let tree = @filetree.Tree::new()
+  let service = Service::new(root)
+  defer service.dispose()
+  pump_until(service, tree, "bounded root listing", () => {
+    tree.rows().any(row => row.kind is File)
+  })
+  assert_eq(tree.rows().filter(row => row.kind is File).length(), 256)
+  assert_true(
+    tree
+    .rows()
+    .any(row => row.path == "" && row.folder is Some(Ready(truncated=true, ..))),
+  )
+}
+
+///|
+test "macOS Files releases watch descriptors and stops pumping after disposal" {
+  let root = new_fixture()
+  defer ignore(fixture_rmdir(c_path(root)))
+  let leaf = root + "/first"
+  create_file(leaf)
+  defer ignore(fixture_unlink(c_path(leaf)))
+  let baseline = open_descriptor_bytes()
+  let tree = @filetree.Tree::new()
+  let service = Service::new(root)
+  defer service.dispose()
+  pump_until(service, tree, "watched root listing", () => {
+    tree
+    .rows()
+    .any(row => {
+      row.path == "" &&
+      row.folder is Some(Ready(truncated=false, watch_error=None))
+    })
+  })
+  assert_true(open_descriptor_bytes() > baseline)
+  assert_true(tree.refresh(""))
+  ignore(service.pump(tree))
+
+  service.dispose()
+  service.dispose()
+  assert_false(service.active())
+  assert_false(service.pump(tree))
+  // A worker already in a syscall can release its descriptors after dispose returns.
+  wait_until("scan and watch descriptors to close", () => {
+    open_descriptor_bytes() == baseline
+  })
+}

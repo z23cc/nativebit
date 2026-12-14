@@ -3,6 +3,10 @@ import {
   "z23cc/nativebit/filetree",
 }
 
+import {
+  "moonbitlang/core/bench",
+} for "wbtest"
+
 supported_targets = "-all+native"
 
 options(

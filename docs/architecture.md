@@ -123,7 +123,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | 入口 | 窗口、输入和无障碍 | 绘制与文本 | 实现边界 |
 |---|---|---|---|
 | [macOS 工作台](../examples/workbench/) | AppKit、NSTextInputClient、NSAccessibility | Metal、CoreText | 多窗口、原生菜单与对话框、只读检查器 |
-| [Windows 工作台](../examples/workbench_win/) | Win32、TSF、UI Automation | D3D11、DirectWrite | 单窗，WARP 用于 CI。另有[实体机验收包](windows-acceptance.md) |
+| [Windows 工作台](../examples/workbench_win/) | Win32、TSF、UI Automation | D3D11、DirectWrite | 单窗工作台，[SDK 同级窗口](phase7.md#717-windows-多窗口)，WARP 用于 CI。另有[实体机验收包](windows-acceptance.md) |
 | [Web 工作台](../examples/web_workbench/) | EditContext、textarea 回退、ARIA | Canvas2D、浏览器排版与字体版本 | [自动回归和前台人工验收](phase4-spec.md#63-下一轮验证顺序)分别记录 |
 | [iOS 探针](probes/p40c-ios-probe-report.md) | UIKit，IME 测量用 UITextView | 共享 Metal 与 CoreText | Simulator 已验证直接提交，自绘输入和签名真机待验 |
 | [Android 窗口探针](probes/p45-android-vulkan-spike-report.md) | Activity、SurfaceView | Vulkan 1.1 矩形与裁剪 | [系统排版与批量 JNI](probes/p45-android-text-route-report.md) 在另一个 APK 中验证，尚未接入 Vulkan 图集 |
@@ -170,7 +170,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 4](phase4-spec.md) · 进行中 | 共享工作台和平台接口已落地。Windows 与 Web 待人工验收，iOS 待签名真机验证 |
 | [Phase 5](phase5-spec.md) · 预览准备 | Counter、Gallery 和日志查看器已在 macOS 和 Web 实测。[资源与性能记录](phase5-spec.md#53-资源与性能验收)覆盖持续滚动、空闲、开关窗与浏览器重挂。Windows 桌面交互和硬件对照待验。移动端等待[实体设备准入](phase5-spec.md#54-移动端准入决定) |
 | [Phase 6](phase6.md) · 已集成至 6.6 | 七个组件、拖动捕获、开发重启和应用打包。Explorer 支持[分帧任务](phase6.md#64-排序和导入也可取消)、[后台读取](phase6.md#65-后台读取文件)、[桌面多选、拖放、最近文件和偏好](phase6.md#66-桌面文件选择与偏好)。 |
-| [Phase 7](phase7.md) · 已集成至 7.9 | [组合控件与样式](headless.md)、[多标签模块和动作目录](actions.md)、[并发任务组](phase7.md#79-并发任务组)、HTTP、主题与密度、代码排版和 JSON 诊断。统一 CLI 支持 SDK 快照、严格复建和 [UI 检查与回放](ui-testing.md)。[四套模板与独立应用验证](phase7.md#74-本地验证记录) |
+| [Phase 7](phase7.md) · 已集成至 7.17 | [组合控件与样式](headless.md)、[多标签模块和动作目录](actions.md)、[并发任务组](phase7.md#79-并发任务组)、HTTP、主题与密度、代码排版和 JSON 诊断。[模块订阅与视图复用](phase7.md#710-模块订阅与任务归属)、增量布局、局部重绘和[桌面窗口管理](../platform/desktop/windows.mbt)。统一 CLI 支持 SDK 快照、严格复建和 [UI 检查与回放](ui-testing.md)。[四套模板与独立应用验证](phase7.md#74-本地验证记录) |
 
 独立应用复用 `@element.App`。[外部计数器](../templates/counter/app/counter.mbt.in)只定义状态、视图与更新逻辑。macOS 和 Windows 通过 [WindowSession](../element/single_window.mbt) 共享事件处理、关闭与重试策略，各自负责窗口、时钟和系统端口。浏览器入口通过 [WebDriver](../platform/web/driver.mbt) 连接同一份应用与 [JS 宿主](../platform/web/js/nb_web_host.mjs)。[构建工具](../scripts/nativebit.py)在消费者的临时工作区链接静态库或生成 Web 站点。
 

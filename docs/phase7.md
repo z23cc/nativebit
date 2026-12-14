@@ -1,8 +1,8 @@
 # Phase 7 · 窗口后台任务、HTTP、主题、代码排版与开发工具
 
-[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [模块订阅](#710-模块订阅与任务归属) · [视图复用](#711-局部更新与子树复用) · [布局复用](#712-布局复用与工作量统计) · [Web 重绘](#713-web-局部重绘) · [Metal 重绘](#714-macos-metal-局部重绘) · [D3D11 重绘](#715-windows-d3d11-局部重绘) · [多窗口](#716-macos-多窗口) · [验证记录](#74-本地验证记录)
+[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [模块订阅](#710-模块订阅与任务归属) · [视图复用](#711-局部更新与子树复用) · [布局复用](#712-布局复用与工作量统计) · [Web 重绘](#713-web-局部重绘) · [Metal 重绘](#714-macos-metal-局部重绘) · [D3D11 重绘](#715-windows-d3d11-局部重绘) · [macOS 多窗口](#716-macos-多窗口) · [Windows 多窗口](#717-windows-多窗口) · [验证记录](#74-本地验证记录)
 
-**已集成到 7.16**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+**已集成到 7.17**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
 Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -399,7 +399,7 @@ done
 
 ## 7.16 macOS 多窗口
 
-在 macOS 上从源码根目录启动[双计数器](../examples/peers/main.mbt)。
+在 macOS 上从源码根目录启动[双计数器](../examples/peers_app/app.mbt)。
 
 ```sh
 bash scripts/build_macos_host.sh
@@ -417,7 +417,7 @@ moon run --target native examples/peers
 
 [WindowGroup](../element/window_group.mbt) 是可移植的分发层。宿主按严格递增的非零 ID 注册窗口，按原顺序投递输入与 AX 动作，每批只确认一次屏障。首个非零退出令牌停止整个窗口组。原生拖动调整大小时只分发和绘制，待退出跟踪后再调用 `flush()` 销毁已关闭的窗口。宿主退出时调用 `dispose()`。
 
-此入口面向普通同级窗口。命令绑定、文件收件箱和初始截图继续使用单窗入口。系统菜单、面板和对话框需要[工作台](../examples/workbench/)使用的底层宿主接口。Windows x64 仍限单窗，RequestLab 的标签仍在同一个窗口内。
+此入口面向普通同级窗口。命令绑定、文件收件箱和初始截图继续使用单窗入口。系统菜单、面板和对话框需要[工作台](../examples/workbench/)使用的底层宿主接口。Windows x64 从 7.17 开始支持同级窗口，RequestLab 的标签仍在同一个窗口内。
 
 以下检查会实际打开并自动关闭窗口，需要有图形会话的 macOS。第一条检查双向投递和重开，第二条还覆盖后台源、回调边界和启动异常。
 
@@ -425,3 +425,18 @@ moon run --target native examples/peers
 moon run --target native examples/peers -- --smoke
 NATIVEBIT_TEST_PEERS=1 moon test --target native examples/demo/p716_windows_wbtest.mbt
 ```
+
+## 7.17 Windows 多窗口
+
+在 Windows x64 的 Visual Studio 开发者 PowerShell 中运行[双窗口示例](../examples/peers_win/main.mbt)。带 `--smoke` 的命令用 WARP 自动验证发送、关闭、重开与过期 ID，最后一条启动交互版。
+
+```powershell
+python scripts/build_windows_host.py --build-only
+$env:MOON_CC = "cl"
+moon run --target native --release examples/peers_win -- --smoke
+moon run --target native --release examples/peers_win
+```
+
+Windows 与 macOS 使用同一个 [WindowManager](../platform/desktop/windows.mbt) 和[计数器应用](../examples/peers_app/app.mbt)。导入 `z23cc/nativebit/platform/windows` 后使用与 7.16 相同的 `run_windows`、`open`、`post` 和 `close`。Windows 还可传入 `warp=true` 选择软件绘制。
+
+同一线程上的每个 Win32 窗口都有独立的交换链、DPI、TSF 和 UIA 状态。事件按 ID 分发，销毁窗口时清理它的待处理输入与焦点屏障。宿主共享一个消息队列，等待时间取各窗口帧、无障碍同步与后台源的最早期限。顺序呈现可能受到其他窗口的垂直同步影响。原有工作台和四套模板仍用单窗入口。硬件多屏、真实输入法和 Narrator 需要按[设备验收步骤](windows-acceptance.md)另行验证。

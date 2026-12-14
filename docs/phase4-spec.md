@@ -55,7 +55,7 @@
 | 能力位 / 字段 | macOS | Windows (W1) | iOS / iPadOS | Web 生产宿主 | 缺失时的确定性降级契约 |
 |---|---|---|---|---|---|
 | `primary_mod` | `mod_meta` | `mod_ctrl` | `mod_meta`（外接键盘） | 按 UA 报 `meta`/`ctrl` | 宿主如实上报物理修饰键；`element`/`base` 据 `primary_mod` 匹配编辑键（Windows 必验 `Ctrl+C` 触发、`Win+C` 不触发） |
-| `NB_SHELLCAP_MULTI_WINDOW` | 1 | W1: `0` | 0 | 0 | 隐藏多窗命令；W1 物理双工作台延后 W1.5 |
+| `NB_SHELLCAP_MULTI_WINDOW` | 1 | W1: `0`，7.17 SDK: `1` | 0 | 0 | Windows 工作台仍为单窗，SDK 支持[同级窗口](phase7.md#717-windows-多窗口) |
 | `NB_SHELLCAP_NATIVE_MENUBAR` | 1 | 0 | 0 | 0 | `menu_set` 如实报不支持，`element`/`base` 降级为自绘 Overlay 菜单 |
 | `NB_SHELLCAP_AUX_PANEL` | 1 | W1: `0` | 0 | 0 | Inspector 等辅助面板降级为应用内停靠或 Overlay 抽屉 |
 | `NB_SHELLCAP_SYSTEM_FILE_DIALOG` | 1 | 1 | 按异步选件接入 | 0（仅手势触发） | 统一以选择结果或宿主授权令牌为边界，不暴露裸文件系统假设 |

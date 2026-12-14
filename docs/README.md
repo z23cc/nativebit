@@ -2,7 +2,7 @@
 
 [项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-**当前阶段为 [7.16](phase7.md#716-macos-多窗口)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
+**当前阶段为 [7.17](phase7.md#717-windows-多窗口)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
 
 ## 先选一个入口
 
@@ -20,7 +20,7 @@
 | 统一配色、布局间距和键盘选择行为 | [主题与控件](phase7.md#72-主题与控件) 介绍双色主题、紧凑模式、分段选择和状态标记 |
 | 测试十万行虚拟列表、流式追加和复制回执 | [Logviewer](../README.mbt.md#standalone-log-viewer) 使用生成的日志，适合可重复的测量 |
 | 打开自己的文本文件，跨文件搜索、排序和复制 | [Explorer](phase6.md#运行-explorer) 支持桌面与 Web 选择、拖放，以及桌面 `--open`、最近文件和偏好 |
-| 管理多个 macOS 窗口 | [窗口生命周期](phase7.md#716-macos-多窗口)与[双计数器示例](../examples/peers/main.mbt) |
+| 管理多个桌面窗口 | [窗口生命周期](phase7.md#716-macos-多窗口)与[双计数器示例](../examples/peers_app/app.mbt) |
 | 调试多窗口、编辑器、绘制或宿主集成 | [工作台](architecture.md#4-跨平台后端接入点) 直接从仓库构建，macOS 版本支持多窗口 |
 
 在仓库或解压后的 SDK 根目录运行下列命令。项目目录要放在 SDK 之外，创建时必须尚不存在。Windows x64 开发者终端可用 `python` 替代 `python3`。
@@ -62,4 +62,4 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 4. [跨平台宿主、探针和人工验收](phase4-spec.md)
 5. [独立项目、SDK、资源预算和预览条件](phase5-spec.md)
 6. [组件、工具、文件导入与桌面集成](phase6.md)
-7. [窗口后台任务、HTTP、主题控件、代码排版、SDK 快照、UI 测试、动作目录、控件设计系统、视图与布局复用、Web、macOS 和 Windows 局部重绘、macOS 多窗口](phase7.md)（已集成至 7.16）
+7. [窗口后台任务、HTTP、主题控件、代码排版、SDK 快照、UI 测试、动作目录、控件设计系统、视图与布局复用、Web、macOS 和 Windows 局部重绘、桌面多窗口](phase7.md)（已集成至 7.17）

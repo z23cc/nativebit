@@ -71,7 +71,7 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 ## 3. Wasm Exports
 
 Every Web entry package (a `wasm-gc` `foreign_library`) owns one `@web.WebDriver[State, Msg]` and forwards these exports to it. `#export_name` is only accepted in the entry package, so each entry declares the one-line wrappers itself. The `nb_wb_` prefix is kept from the workbench ABI.
-All entries export `nb_wb_protocol_version`, `nb_wb_init`, `nb_wb_step`, `nb_wb_needs_frame`, `nb_wb_dispose`, `nb_wb_push_*`, `nb_wb_font_ready` and `nb_wb_debug_stat` (kinds `0–5` and `9–20`).
+All entries export `nb_wb_protocol_version`, `nb_wb_init`, `nb_wb_step`, `nb_wb_needs_frame`, `nb_wb_dispose`, `nb_wb_push_*`, `nb_wb_font_ready` and `nb_wb_debug_stat` (kinds `0–5` and `9–23`).
 Entries built with `driver.runtime_with_commands(...)` also export `nb_wb_finish_copy`. Other entries need no new export.
 Workbench only: the two demo surface arguments of `nb_wb_init`, `nb_wb_surface_dirty`, `nb_wb_debug_stat` kinds `6–8`, `nb_wb_debug_last_clipboard` and `nb_wb_run_script`. See `templates/counter/web/main.mbt.in` for a minimal entry.
 
@@ -111,7 +111,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
   Notifies Wasm that an external canvas surface updated its revision.
 - `nb_wb_debug_stat(kind: Int32) -> Int32`
   Inspection counters for E2E & telemetry:
-  `0=accepted_frames, 1=font_epoch, 2=discard_ime_count, 3=ax_rev, 4=ax_node_count, 5=active_ime_marked(0/1), 6=dark_theme(0/1), 7=palette_open(0/1), 8=vl_scroll_y_x10, 9=last_nbfp_bytes, 10=last_nbex_bytes, 11=last_nbax_bytes, 12=ime_session_id, 13=shell_caps, 14=primary_mod, 15=nbax_refused(0/1), 16=nbax_v3_required(0/1), 17=nbax_v4_required(0/1), 18=scene_live_nodes, 19=layout_count, 20=render_attempts`. Kind `18` is the Scene's live node count, kind `19` the Scene's cumulative layout count and kind `20` the number of frame attempts of the session (`nb_wb_init` included, whatever the submit result). Kind `15` is set while the driver withholds NBAX because the accepted view needs a newer version than negotiated. Kind `16` indicates a v3 requirement and kind `17` a v4 requirement.
+  `0=accepted_frames, 1=font_epoch, 2=discard_ime_count, 3=ax_rev, 4=ax_node_count, 5=active_ime_marked(0/1), 6=dark_theme(0/1), 7=palette_open(0/1), 8=vl_scroll_y_x10, 9=last_nbfp_bytes, 10=last_nbex_bytes, 11=last_nbax_bytes, 12=ime_session_id, 13=shell_caps, 14=primary_mod, 15=nbax_refused(0/1), 16=nbax_v3_required(0/1), 17=nbax_v4_required(0/1), 18=scene_live_nodes, 19=layout_count, 20=render_attempts, 21=layout_computed, 22=layout_reused, 23=layout_stats_available`. Kind `18` is the Scene's live node count, kind `19` the Scene's cumulative layout count and kind `20` the number of frame attempts of the session (`nb_wb_init` included, whatever the submit result). Kind `15` is set while the driver withholds NBAX because the accepted view needs a newer version than negotiated. Kind `16` indicates a v3 requirement and kind `17` a v4 requirement.
 - `nb_wb_debug_last_clipboard() -> String` (returns last text passed to `clipboard_write` for E2E assertions).
 - `nb_wb_run_script(name: String) -> String` (placeholder in the browser production bundle so headless SVG/audit script harnesses do not inflate cold download; all 13 `--script` gates run via `examples/workbench_app` / desktop hosts).
 
@@ -249,3 +249,14 @@ set to `"cold"`, `"inputsChanged"`, `"reused"` or null. Use
 `@element.view_updates_json` with stable names and stats from the current session.
 These are counts of calls to memoized view builders and cache hits. A single
 accepted frame can involve several such calls. The action exports are optional.
+
+## 9. Layout inspection
+
+The handle returned by `inspectActions(canvas)` also exposes `layout()`.
+Kind 23 returns 1 when the live session supports placement statistics.
+The handle returns null for an older driver or a detached session.
+With `inspect --layout`, the CLI reports `passes` (19), `computed` (21) and
+`reused` (22) as unsigned low 32-bit counters since initialization.
+A reused container contributes its entire subtree once. A constrained
+overlay can add placement work without starting another top-level pass.
+These counters are independent of the optional action and view exports.

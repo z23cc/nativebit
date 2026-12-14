@@ -2,7 +2,7 @@
 
 [项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-**当前阶段为 [7.11](phase7.md#711-局部更新与子树复用)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
+**当前阶段为 [7.12](phase7.md#712-布局复用与工作量统计)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
 
 ## 先选一个入口
 
@@ -61,4 +61,4 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 4. [跨平台宿主、探针和人工验收](phase4-spec.md)
 5. [独立项目、SDK、资源预算和预览条件](phase5-spec.md)
 6. [组件、工具、文件导入与桌面集成](phase6.md)
-7. [窗口后台任务、HTTP、主题控件、代码排版、SDK 快照、UI 测试、动作目录、控件设计系统与视图复用](phase7.md)（已集成至 7.11）
+7. [窗口后台任务、HTTP、主题控件、代码排版、SDK 快照、UI 测试、动作目录、控件设计系统、视图与布局复用](phase7.md)（已集成至 7.12）

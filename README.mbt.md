@@ -6,7 +6,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.11** · [Reuse a view subtree](docs/phase7.md#711-局部更新与子树复用) when its explicit inputs are unchanged. Use [`inspect --updates`](docs/ui-testing.md) to see how often each instrumented view was built or reused.
+**Phase 7.12** · [Reuse layout for unchanged subtrees](docs/phase7.md#712-布局复用与工作量统计). Run [`inspect --layout`](docs/ui-testing.md) to compare computed and reused node counts during a replay.
+
+[Reuse a view subtree](docs/phase7.md#711-局部更新与子树复用) when its explicit inputs are unchanged. Use [`inspect --updates`](docs/ui-testing.md) to see how often each instrumented view was built or reused.
 
 [Route messages to modules](docs/actions.md#模块订阅与生命周期). Publish shared state to subscribers, deliver replies by channel and ticket, and [release tasks](docs/phase7.md#710-模块订阅与任务归属) when their owner closes.
 
@@ -243,7 +245,7 @@ For W0, NativeBit used Metal presentation timestamps and Electron signaled after
 
 ### Engine CPU cost
 
-The [128-row benchmark](engine/frame_bench_test.mbt) measures reconciliation and packet encoding in isolation. Each entry is the median of five run means on the same M5 Max, alternating the two builds. These timings exclude view construction, layout, host submission and GPU work.
+The first three cases of the [128-row benchmark](engine/frame_bench_test.mbt) measure reconciliation and packet encoding in isolation. Each entry is the median of five run means on the same M5 Max, alternating the two builds. These timings exclude view construction, layout, host submission and GPU work.
 
 | Operation | Before (`d166935`) | After (`1fd6a37`) |
 |---|---:|---:|
@@ -255,16 +257,18 @@ The [128-row benchmark](engine/frame_bench_test.mbt) measures reconciliation and
 moon bench --target native --release engine/frame_bench_test.mbt
 ```
 
+The fourth case includes both reconciliation and layout. It alternates two prebuilt trees of 128 keyed rows, each with an empty child, shifting the key range by one. On an M5 Max with MoonBit 0.1.20261207, the median of five native Release run means was 39.28 µs at `c6e9224` and 24.99 µs at `00df894` with the same benchmark file. This synthetic case excludes text shaping, drawing and presentation.
+
 ### Web size budgets
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Release build at `c422575` | Measured | CI limit |
+| Release build at `00df894` | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 95,605 B | 98,200 B |
-| Preview defined functions / imports | 477 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 572,993 B | 600,000 B |
-| Workbench assets, gzip | 203,432 B | 225,000 B |
+| Preview Wasm, uncompressed | 96,275 B | 98,200 B |
+| Preview defined functions / imports | 478 / 0 | 484 / 0 |
+| Workbench Wasm, JS and HTML | 576,759 B | 600,000 B |
+| Workbench assets, gzip | 204,881 B | 225,000 B |
 
 The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 
@@ -300,7 +304,7 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 DCode CI runs the portable suite on Linux for branch pushes and pull requests, then checks the wire ABI and Web preview budgets. See `.woodpecker.yaml` in the source checkout. GitHub Actions also runs the platform matrix on `main` and pull requests, including macOS and Windows host tests.
 
-In the local 7.11 run the portable suite passed 523 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 506. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+In the local 7.12 run the portable suite passed 525 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 508. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element headless base http examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app

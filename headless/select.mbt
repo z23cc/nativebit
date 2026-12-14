@@ -106,22 +106,15 @@ pub fn select_window_top(
   n : Int32,
   rows : Int32,
 ) -> Int32 {
-  let mut t = top
-  if active >= 0 {
-    if active < t {
-      t = active
-    } else if active >= t + rows {
-      t = active - rows + 1
-    }
+  if n <= rows {
+    return 0
   }
-  let max_top = if n > rows { n - rows } else { 0 }
-  if t > max_top {
-    t = max_top
+  // The viewport may have grown or the options may have shrunk.
+  let start = top.clamp(min=0, max=n - rows)
+  if active < 0 || active >= n {
+    return start
   }
-  if t < 0 {
-    t = 0
-  }
-  t
+  start.clamp(min=active - rows + 1, max=active)
 }
 
 ///|

@@ -361,3 +361,26 @@ test "headless disabled select suppresses its overlay, focus and activation" {
     assert_eq(h.rt.state().messages, [])
   }
 }
+
+///|
+test "select window resets on resize and clamps stale offsets before revealing a row" {
+  for n in 1..<10 {
+    for rows in 1..<12 {
+      for active in 0..<n {
+        let last = (n - rows).max(0)
+        assert_eq(
+          @headless.select_window_top(active, active, n, rows),
+          active.min(last),
+        )
+        for top in [-1, 0, 3, 2147483647] {
+          let start = @headless.select_window_top(top, active, n, rows)
+          assert_true(0 <= start && start <= last)
+          assert_true(start <= active && active - start < rows)
+        }
+      }
+    }
+  }
+  assert_eq(@headless.select_window_top(4, -1, 3, 8), 0)
+  assert_eq(@headless.select_window_top(1, 2, 5, 2), 1)
+  assert_eq(@headless.select_window_top(0, 4, 5, 2), 3)
+}

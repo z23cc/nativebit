@@ -101,11 +101,11 @@ pub fn picker(
 - **焦点**。触发器保留 NBAX v3 ComboBox 语义，弹层内有独立的单行输入框和 ListBox。输入框保持焦点，方向键跳过禁用项，回车选择，Esc 或点击外部关闭。组字时保留上一组已提交结果，候选确认期间不会选择列表项。关闭后清空筛选。
 - **分页**。视图与更新函数传入相同的 `visible_rows`，默认 8。每次筛选扫描调用方提供的选项，列表只创建当前页的行。请按窗口高度和皮肤行高设置可见行数。应用负责数据加载。
 
-自绘时把 [select_trigger、select_list](../headless/select.mbt) 与 [combo_box_input](../headless/combobox.mbt) 组合。输入框和列表传同一触发器键、筛选结果和高亮行号。输入框将可用行映射回选项键，列表负责选中状态、可访问名称和分页。提供给触发器、选项和翻页按钮的皮肤只做显示。
+自绘时把 [select_trigger、select_list](../headless/select.mbt) 与 [combo_box_input](../headless/combobox.mbt) 组合。输入框和列表传同一触发器键、筛选结果和高亮行号。导航回调传入带方向的步长，交给与触发器共用的更新逻辑处理禁用项和分页。确认回调传入稳定的选项键。当前页全部禁用时，方向键会从该页沿指定方向寻找可用项。提供给触发器、选项和翻页按钮的皮肤只做显示。
 
 ## 弹层与菜单
 
-- [dialog、popover](../headless/overlays.mbt) 接受应用创建的内容。对话框居中并限制焦点。锚定浮层通过 `anchor_key` 指向可见触发器，可分别设置点击外部关闭、自动聚焦和焦点恢复。Esc 触发 `Cancel`，应用收到关闭消息后从 `layer_stack` 移除对应条目。默认皮肤使用 [base.popover](../base/overlays.mbt)。
+- [dialog、popover](../headless/overlays.mbt) 接受应用创建的内容。对话框居中并限制焦点。锚定浮层通过 `anchor_key` 指向可见触发器，可分别设置点击外部关闭、自动聚焦和焦点恢复。Esc 触发 `Cancel`，应用收到关闭消息后从 `layer_stack` 移除对应条目。带关闭回调的弹层在自身边界拦截点击，点击留白不会触发下层按钮或把焦点交给下层输入框。默认皮肤使用 [base.popover](../base/overlays.mbt)。
 - `tooltip` 和 `toast` 的装饰内容不参与交互。提示关联触发器，状态通知由应用控制展示时长。
 - [menu_view](../headless/menu.mbt) 根据菜单层级生成浮层。应用提供菜单项、行皮肤和面板皮肤，行高需与 `row_h_pt` 一致。使用默认菜单时沿用原有的 [base 接口](../base/menu.mbt)。
 

@@ -12,7 +12,7 @@ pub fn[Msg] button(String, Msg, UInt64, (ControlState) -> @element.Element[Msg],
 
 pub fn[Msg] checkbox(String, Bool, Msg, UInt64, (ControlState) -> @element.Element[Msg], disabled? : Bool) -> @element.Element[Msg]
 
-pub fn[Msg] combo_box_input(@element.Element[Msg], String, UInt64, Array[SelectItem], Int32, Double, (UInt64) -> Msg, (UInt64) -> Msg) -> @element.Element[Msg]
+pub fn[Msg] combo_box_input(@element.Element[Msg], String, UInt64, Array[SelectItem], Int32, Double, (Int32) -> Msg, (UInt64) -> Msg) -> @element.Element[Msg]
 
 pub fn[Msg] dialog(String, @element.Element[Msg], (@element.DismissReason) -> Msg, UInt64, dismiss_on_outside? : Bool) -> @element.OverlayEntry[Msg]
 

@@ -217,7 +217,7 @@ pub fn[Msg] combo_box_view(
     items,
     active,
     theme.row_h_pt,
-    id => lift(Highlight(id)),
+    delta => lift(Step(delta)),
     id => lift(Pick(id)),
   )
   let rows = @headless.select_list(
@@ -243,7 +243,6 @@ pub fn[Msg] combo_box_view(
     .shadow(@nb.Color::rgba(0, 0, 0, 72), 12.0, offset_y_pt=4.0)
     .ax(role=Group)
     .focus_scope(trap=true)
-    .on_click(lift(Open))
     .child(editor)
     .children(rows)
   if items.is_empty() {

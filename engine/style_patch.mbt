@@ -89,6 +89,11 @@ pub let ctrl_roving_choice : UInt32 = 128U
 pub let ctrl_roving_selected : UInt32 = 256U
 
 ///|
+/// Stop pointer hit searches at this surface after testing its children.
+/// Unlike ctrl_disabled, this does not affect the subtree or its AX state.
+pub let ctrl_pointer_barrier : UInt32 = 512U
+
+///|
 // Field presence bitmask constants for `PaintPatch` (pure scalar value, zero closures).
 let patch_bg : UInt32 = 1U
 

@@ -49,6 +49,8 @@ pub let ctrl_focusable : UInt32
 
 pub let ctrl_none : UInt32
 
+pub let ctrl_pointer_barrier : UInt32
+
 pub let ctrl_roving_choice : UInt32
 
 pub let ctrl_roving_selected : UInt32

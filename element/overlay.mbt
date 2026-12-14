@@ -246,7 +246,13 @@ pub fn[Msg] layer_stack(
       key: safe_id,
       layout: @engine.LayoutStyle::default(),
       paint: None,
-      control_flags: @engine.ctrl_none,
+      // A dismissible layer owns its whole surface, including blank margins.
+      // Passive overlays (tooltips, status) must still allow pointer input below.
+      control_flags: if entry.on_dismiss is Some(_) {
+        @engine.ctrl_pointer_barrier
+      } else {
+        @engine.ctrl_none
+      },
       state_deltas: [],
       action: act_opt,
       text_child_index: -1,

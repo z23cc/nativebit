@@ -1448,7 +1448,7 @@ fn Scene::hit_test_click_accepted_ext(
     if !self.hit_admits_ext(e, x, y) {
       continue
     }
-    if (e.control_flags & ctrl_disabled) != 0U {
+    if (e.control_flags & (ctrl_disabled | ctrl_pointer_barrier)) != 0U {
       return BlockedDisabled
     }
     if e.has_action {
@@ -1471,7 +1471,7 @@ fn Scene::hit_test_focus_accepted_ext(
     if !self.hit_admits_ext(e, x, y) {
       continue
     }
-    if (e.control_flags & ctrl_disabled) != 0U {
+    if (e.control_flags & (ctrl_disabled | ctrl_pointer_barrier)) != 0U {
       return BlockedDisabled
     }
     if (e.control_flags & ctrl_focusable) != 0U {
@@ -1492,7 +1492,11 @@ fn Scene::hit_test_interactive_accepted_ext(
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
     let interactive = e.has_action ||
-      (e.control_flags & (ctrl_focusable | ctrl_disabled)) != 0U ||
+      (
+        e.control_flags &
+        (ctrl_focusable | ctrl_disabled | ctrl_pointer_barrier)
+      ) !=
+      0U ||
       e.has_style_deltas
     if !interactive {
       continue

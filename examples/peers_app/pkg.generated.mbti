@@ -1,0 +1,33 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/peers_app"
+
+import {
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/platform/desktop",
+}
+
+// Values
+pub fn app() -> @element.App[Counter, Msg]
+
+pub fn route(@desktop.WindowManager[Counter, Msg]) -> Unit raise
+
+pub fn start(@desktop.WindowManager[Counter, Msg], smoke~ : Bool) -> Unit raise
+
+// Errors
+
+// Types and methods
+pub struct Counter {
+  left : Bool
+  received : Int32
+  pending : Int32
+}
+
+pub enum Msg {
+  Send
+  Sent
+  Receive(Int32)
+}
+
+// Type aliases
+
+// Traits

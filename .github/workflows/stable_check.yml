@@ -540,6 +540,12 @@ jobs:
       - name: Build Windows host, test D3D11/DirectWrite/Shell/TSF/UIA and smoke the extracted kit
         run: python scripts/build_windows_host.py --package
 
+      - name: Exchange messages, close and reopen Win32 peers on WARP
+        timeout-minutes: 3
+        run: |
+          $env:MOON_CC = "cl"
+          moon run --target native --release --deny-warn examples/peers_win -- --smoke
+
       - name: Upload Windows x64 acceptance kit
         uses: actions/upload-artifact@v4
         with:

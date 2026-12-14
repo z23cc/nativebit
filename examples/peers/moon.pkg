@@ -1,8 +1,7 @@
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/env",
-  "z23cc/nativebit/base",
-  "z23cc/nativebit/element",
+  "z23cc/nativebit/examples/peers_app" @pair,
   "z23cc/nativebit/platform/macos" @host,
 }
 

@@ -6,6 +6,7 @@ import {
   "z23cc/nativebit",
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/platform/desktop",
 }
 
 // Values
@@ -27,7 +28,7 @@ pub fn host_thread_cpu_ns() -> UInt64
 
 pub fn[S, M] run(@element.App[S, M], S, frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
 
-pub fn[S, M] run_windows(@element.App[S, M], (WindowManager[S, M]) -> Unit raise, on_turn? : (WindowManager[S, M]) -> Unit raise, frame_task? : (S) -> M?, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
+pub fn[S, M] run_windows(@element.App[S, M], (@desktop.WindowManager[S, M]) -> Unit raise, on_turn? : (@desktop.WindowManager[S, M]) -> Unit raise, frame_task? : (S) -> M?, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
 
 pub fn[S, M] run_with_commands(@element.App[S, M], S, @element.CommandBindings[S, M], frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], files? : FileInbox, title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
 
@@ -218,15 +219,6 @@ pub fn WindowAxSync::new(nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> S
 pub fn WindowAxSync::next_wait_ms(Self, UInt64, Int32) -> Int32
 pub fn[State, Msg] WindowAxSync::sync(Self, NativeWindow, @element.Runtime[State, Msg], UInt64) -> Bool
 
-pub struct WindowManager[S, M] {
-  // private fields
-}
-pub fn[S, M] WindowManager::close(Self[S, M], UInt32) -> Bool
-pub fn[S, M] WindowManager::ids(Self[S, M]) -> Array[UInt32]
-pub fn[S, M] WindowManager::open(Self[S, M], S, title~ : String, width~ : Int32, height~ : Int32, source? : @element.WindowSource[S, M], on_close? : (S) -> Unit) -> UInt32 raise
-pub fn[S, M] WindowManager::post(Self[S, M], UInt32, M) -> Bool
-pub fn[S, M] WindowManager::state(Self[S, M], UInt32) -> S?
-
 #derive(Eq, @debug.Debug)
 pub(all) struct WindowPresentTimeline {
   timestamps_ns : Array[UInt64]
@@ -251,5 +243,6 @@ pub(all) struct WindowSpec {
 }
 
 // Type aliases
+pub using @desktop {type WindowManager}
 
 // Traits

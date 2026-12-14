@@ -1,0 +1,7 @@
+import {
+  "z23cc/nativebit/base",
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/platform/desktop" @host,
+}
+
+supported_targets = "-all+native"

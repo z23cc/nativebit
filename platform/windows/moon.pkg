@@ -3,6 +3,7 @@
 // `scripts/build_windows_host.py` into `_build/windows/libnb_host_win.lib` and linked only by
 // executable packages (`examples/workbench_win`).
 import {
+  "z23cc/nativebit/platform/desktop",
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",

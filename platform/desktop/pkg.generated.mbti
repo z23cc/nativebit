@@ -1,0 +1,34 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/desktop"
+
+import {
+  "z23cc/nativebit/element",
+}
+
+// Values
+pub fn[S, M] drive((WindowManager[S, M]) -> Unit raise, on_turn? : (WindowManager[S, M]) -> Unit raise, create~ : (S, String, Int32, Int32) -> Driver[S, M] raise, poll~ : (Int32, () -> Unit) -> @element.DispatchBatch raise, tracking_poll? : () -> @element.DispatchBatch raise, ack~ : (UInt64) -> Unit, quit~ : (UInt64) -> Unit) -> Unit raise
+
+// Errors
+
+// Types and methods
+pub(all) struct Driver[S, M] {
+  id : UInt32
+  session : @element.WindowSession[S, M]
+  release : () -> Unit
+  render : (Bool) -> Unit raise
+  process : (@element.DispatchItem) -> Unit raise
+  wait_ms : () -> Int32
+}
+
+pub struct WindowManager[S, M] {
+  // private fields
+}
+pub fn[S, M] WindowManager::close(Self[S, M], UInt32) -> Bool
+pub fn[S, M] WindowManager::ids(Self[S, M]) -> Array[UInt32]
+pub fn[S, M] WindowManager::open(Self[S, M], S, title~ : String, width~ : Int32, height~ : Int32, source? : @element.WindowSource[S, M], on_close? : (S) -> Unit) -> UInt32 raise
+pub fn[S, M] WindowManager::post(Self[S, M], UInt32, M) -> Bool
+pub fn[S, M] WindowManager::state(Self[S, M], UInt32) -> S?
+
+// Type aliases
+
+// Traits

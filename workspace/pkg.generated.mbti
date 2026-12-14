@@ -1,0 +1,41 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/workspace"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/dock",
+}
+
+// Values
+pub let max_snapshot_bytes : Int32
+
+// Errors
+#derive(@debug.Debug)
+pub suberror WorkspaceError {
+  InvalidGeometry
+  InvalidSnapshot
+  UnsupportedVersion
+  SnapshotTooLarge
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct WindowGeometry {
+  width_pt : Int32
+  height_pt : Int32
+}
+pub fn WindowGeometry::new(width_pt~ : Int32, height_pt~ : Int32) -> Self raise WorkspaceError
+
+pub struct WorkspaceSnapshot {
+  // private fields
+}
+pub fn WorkspaceSnapshot::decode(String) -> Self raise WorkspaceError
+pub fn WorkspaceSnapshot::encode(Self) -> String
+pub fn WorkspaceSnapshot::geometry(Self) -> WindowGeometry
+pub fn WorkspaceSnapshot::layout(Self) -> @dock.DockLayout
+pub fn WorkspaceSnapshot::new(@dock.DockLayout, WindowGeometry) -> Self
+pub fn WorkspaceSnapshot::restore(Self, Self) -> Self
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,4 @@
+import {
+  "moonbitlang/core/json",
+  "z23cc/nativebit/dock",
+}

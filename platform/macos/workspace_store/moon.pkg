@@ -1,0 +1,10 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/workspace",
+}
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "store.c" ],
+)

@@ -1,0 +1,38 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/macos/workspace_store"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/workspace",
+}
+
+// Values
+
+// Errors
+#derive(@debug.Debug)
+pub suberror StoreError {
+  InvalidPath
+  ReadFailed
+  WriteFailed
+  TooLarge
+  InvalidUtf8
+  InvalidSnapshot(@workspace.WorkspaceError)
+}
+
+// Types and methods
+pub enum RestoreOutcome {
+  Restored(@workspace.WorkspaceSnapshot)
+  Defaults(@workspace.WorkspaceSnapshot, StoreError?)
+}
+
+pub struct WorkspaceStore {
+  // private fields
+}
+pub fn WorkspaceStore::load(Self) -> @workspace.WorkspaceSnapshot? raise StoreError
+pub fn WorkspaceStore::new(String) -> Self raise StoreError
+pub fn WorkspaceStore::restore(Self, @workspace.WorkspaceSnapshot) -> RestoreOutcome
+pub fn WorkspaceStore::save(Self, @workspace.WorkspaceSnapshot) -> Unit raise StoreError
+
+// Type aliases
+
+// Traits

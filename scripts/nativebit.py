@@ -509,6 +509,9 @@ def main() -> int:
         if command != "pin":
             sub.add_argument("--template", choices=sorted(TEMPLATES),
                              help="starter for new" if command == "new" else argparse.SUPPRESS)
+        if command in ("new", "check", "probe", "run"):
+            sub.add_argument("--open", type=Path, action="append",
+                             help="open a text file in desktop Explorer" if command == "run" else argparse.SUPPRESS)
         if command not in ("new", "pin"):
             sub.add_argument("--locked", action="store_true", help="require a matching nativebit.lock")
         if command in ("doctor", "pin"):
@@ -517,10 +520,11 @@ def main() -> int:
             sub.add_argument("--target", choices=["web", "macos", "windows"])
         elif command == "run":
             sub.add_argument("--target", choices=["web"], help="serve a Web build")
-            sub.add_argument("--open", type=Path, action="append", help="open a text file in desktop Explorer")
         elif command == "probe":
             sub.add_argument("--warp", action="store_true", help="probe an offscreen Windows counter")
     args = parser.parse_args(command_first(sys.argv[1:]))
+    if args.open and (args.command != "run" or args.target or len(args.open) > 8):
+        parser.error("--open requires desktop run and accepts at most eight files")
     if args.command == "dev":
         dev_nativebit.develop(args)
         return 0
@@ -537,8 +541,6 @@ def main() -> int:
         return 0
     if args.template:
         parser.error("--template is only available with new")
-    if args.open and (args.target or len(args.open) > 8):
-        parser.error("--open requires desktop run and accepts at most eight files")
     if args.warp and sys.platform != "win32":
         parser.error("--warp requires probe on Windows x64")
     project = args.project.resolve()

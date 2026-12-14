@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [验证记录](#74-本地验证记录)
 
-**已集成到 7.5**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+**已集成到 7.6**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
 Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -203,3 +203,9 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 [五条 CLI 命令](ui-testing.md)沿用 7.4 的项目检查和构建流程。Web 用打包时的 Wasm 和 JS 宿主，以浏览器虚拟时间驱动输入，读取已接受的 NBAX 状态和 NBFP 绘制帧。macOS 复用单窗运行时和 Metal 离屏目标，支持首帧截图。当前没有 Windows 原生截图或桌面脚本回放。
 
 本地验收覆盖 Counter 点击、状态断言、输出保护、缺失基线与故意制造的像素差异。独立 RequestLab 在 Chromium 和 WebKit 回放 20 步，检查含 emoji 的长 JSON 错误定位、修正与格式化、深色外观和固定 POST 响应。每个浏览器分别录制三张基线，连续三次复验同环境像素差异为零。固定响应只验证应用流程，真实 HTTP 传输仍由独立网络测试覆盖。
+
+## 7.6 动作目录与多标签应用
+
+[动作与模块指南](actions.md)说明如何用一个 MVU 更新函数处理多个子模块。SDK 提供 `ActionCatalog` 和 `ModuleSet`。Web CLI 增加 `actions`、`inspect --actions` 和脚本步骤 `invoke`。这些接口保留原有帧协议，旧应用可继续使用原有 UI 命令。
+
+独立应用 RequestLab 在 macOS 与 Web 共享四标签工作区、命令面板与快捷键。每份草稿保留自己的请求、响应和搜索状态。整个窗口只有一个在途请求，切换标签不会取消，关闭请求所属标签会取消客户端等待。草稿仅驻留内存。原生系统菜单、Windows 版 RequestLab 和多窗口运行时不在本阶段范围内。

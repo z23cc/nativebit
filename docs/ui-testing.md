@@ -1,6 +1,6 @@
-# Phase 7.5 · UI 检查和回放
+# Phase 7.6 · UI 检查和回放
 
-在外部应用上用五条命令回答三个问题。当前渲染了什么，操作后的状态是否正确，同一环境的图像是否变化。开发者和自动化工具共用 CLI 与 JSON，应用无需提供调试服务器。
+在外部应用上用六条命令回答三个问题。当前渲染了什么，操作后的状态是否正确，同一环境的图像是否变化。开发者和自动化工具共用 CLI 与 JSON，应用无需提供调试服务器。
 
 ## 从 Counter 开始
 
@@ -16,10 +16,11 @@ cli=SDK/scripts/nativebit.py
 python3 -B "$cli" new Counter
 python3 -B "$cli" snapshot Counter --out screen.png --size 1280x800 --scale 2
 python3 -B "$cli" tree Counter --out tree.json
-python3 -B "$cli" inspect Counter --out frame.json
+python3 -B "$cli" inspect Counter --actions --out frame.json
+python3 -B "$cli" actions Counter
 ```
 
-源码仓库也可直接在 `bench/web` 运行 `npm ci` 和 `npx playwright install chromium webkit`。使用解压的 SDK 时，在验证应用后运行 `python3 -B "$cli" pin Counter`，给后续五条命令加 `--locked`。SDK 校验先于构建和写入。项目、截图、输出目录和新基线均放在 SDK 外。输出只接受新路径。
+源码仓库也可直接在 `bench/web` 运行 `npm ci` 和 `npx playwright install chromium webkit`。使用解压的 SDK 时，在验证应用后运行 `python3 -B "$cli" pin Counter`，给后续六条命令加 `--locked`。SDK 校验先于构建和写入。项目、截图、输出目录和新基线均放在 SDK 外。输出只接受新路径。
 
 将下列内容保存为 `Counter/tests/ui.json`，先建好 `tests` 目录。
 
@@ -41,9 +42,22 @@ python3 -B "$cli" test-ui Counter
 
 先查看 `run/clicked.png` 和 `run/clicked.json`。确认正确后再录制。CI 应复用已审阅的基线。仓库的 CLI 自测会在临时项目中录制，并故意少点一次，确保错误图像会使测试失败。
 
+## 发现和执行动作
+
+`actions PROJECT` 输出 `{"actions":[...]}`，`inspect PROJECT --actions` 在原有结果顶层添加同一数组。未导出[动作目录](actions.md)的应用（如原版 Counter）返回空数组。语义节点内部的 actions 仍表示无障碍操作。
+
+两个命令均可加 `--script scene.json` 先执行交互再读取结果。脚本会实际执行动作，省略 snapshot 文件写入。用于请求的场景应提供固定响应。以下示例适用于单独交付的 RequestLab。
+
+```sh
+python3 -B "$cli" actions RequestLab --locked
+python3 -B "$cli" inspect RequestLab --actions --script RequestLab/tests/workspace.json --locked --out result.json
+```
+
+`invoke` 按字符串 ID 调用，未知、禁用、无调用导出或被应用拒绝都会失败。异步结果要用 `waitFor` 验证。已导出目录的应用在回放快照 JSON 顶层携带当时的动作数组。
+
 ## 输入、时间与输出
 
-- 五条命令默认使用 Web，`--browser chromium|webkit`、`--size 1024x768`、`--scale 1`、`--theme light|dark`、`--at 64` 控制浏览器、逻辑视口、像素比、系统配色偏好与启动后推进的虚拟毫秒数。比例在 1–3 之间，物理边长至多 4096，时间为 0–10000 的整数。配色偏好只作用于响应系统设置的应用。RequestLab 通过点击 Dark mode 切换应用主题。
+- 六条命令默认使用 Web，`--browser chromium|webkit`、`--size 1024x768`、`--scale 1`、`--theme light|dark`、`--at 64` 控制浏览器、逻辑视口、像素比、系统配色偏好与启动后推进的虚拟毫秒数。比例在 1–3 之间，物理边长至多 4096，时间为 0–10000 的整数。配色偏好只作用于响应系统设置的应用。RequestLab 通过点击 Dark mode 切换应用主题。
 - `snapshot` 必须给出 `--out`，导出应用画布 PNG。另可在 macOS 运行 `python3 -B "$cli" snapshot Counter --target macos --size 640x480 --out native.png`。标准单窗入口用 CoreText、Metal 以 1 倍比例生成首个接受帧。无需浏览器，无窗口事件、后台任务或交互脚本。目标文件系统须支持硬链接。自定义应用在调用宿主之前的初始化仍会运行。
 - `tree` 和 `inspect` 默认把 JSON 写到标准输出，可用 `--out` 写文件。树含 revision、focused 和节点数组。id 与 parent 来自 NBAX，适用于本次运行。节点给出 role、label、value、actions、disabled、focused、bounds 和适用的状态。bounds 相对画布，以逻辑点计。selection 为 UTF-16 起止偏移，末端不含在范围内。
 - `inspect` 另含环境、布局警告与最后接受的 NBFP 绘制帧。paint.frame.quads 以物理像素记录尺寸、圆角、填充和边框等，颜色为打包的 RGBA8。commands 保留 tag 和原始 words。语义节点与绘制指令没有一对一关系，不能据此反推完整样式表。
@@ -61,6 +75,7 @@ python3 -B "$cli" test-ui Counter
 | 滚动与拖动 | `{"action":"scroll","target":"List","deltaY":320}`，`{"action":"drag","from":"Start","to":"End"}` |
 | 断言 | `{"action":"assert","target":"JSON body","focused":true,"selection":[7,7]}` |
 | 等待 | `{"action":"waitFor","text":"HTTP 200","timeoutMs":1500}`，`{"action":"wait","ms":32}` |
+| 执行动作 | `{"action":"invoke","id":"tab.new"}` |
 | 取样 | `{"action":"snapshot","name":"response"}` |
 
 fill 可用 text 代替 value。fill 和 type 省略目标时操作已聚焦的编辑器。指针点击使用节点与可见画布交集的中心。assert 和 waitFor 可匹配 value、text、focused、selection、checked、selected、disabled、visible 和 inViewport。text 精确匹配标签或值，省略目标时搜索整棵树。仅指定目标时检查存在。visible 检查几何尺寸，inViewport 另检查视口相交。waitFor 默认 2000 ms，按最多 32 ms 推进，单次等待上限 10000 ms。快照名用字母或数字开头，允许中划线和下划线，最多 64 个字符，大小写不区分，禁止重复及 failure、report。
@@ -69,6 +84,6 @@ Web 运行器在全新浏览器上下文加载打包使用的站点文件，拦�
 
 ## 设计依据
 
-- [NSH 的测试与追踪](https://github.com/longbridge/nsh/blob/5d7c37b268119ba23f282ad4245dc8bb477836a0/website/docs/testing-and-trace.md)启发统一工程入口。五条命令共用已有 SDK 校验、独立工作目录和应用构建，按平台声明支持范围。
+- [NSH 的测试与追踪](https://github.com/longbridge/nsh/blob/5d7c37b268119ba23f282ad4245dc8bb477836a0/website/docs/testing-and-trace.md)启发统一工程入口。六条命令共用已有 SDK 校验、独立工作目录和应用构建，按平台声明支持范围。
 - [Rune 的开发工具](https://github.com/anomalyco/rune/blob/98d376e20a28eae2e04c77de868925f5721d88b0/crates/rune/README.md#L362)启发截图、语义定位和脚本组合。工具直接读已提交的 NBAX，输入通过浏览器送入真实应用。自动化工具可以先读树再生成步骤。
 - [GPUI 的视觉回归工作流](https://github.com/zed-industries/gpui/blob/b0c463b31c2548c3387f92b499a9b180a73968be/.github/workflows/visual.yml)启发同环境图像比对和可审阅的差异。NativeBit 在绘制提交处采集帧，macOS 复用现有离屏宿主。运行时、平台适配和脚本驱动各自独立，NBFP 与 NBAX 版本保持不变。

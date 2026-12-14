@@ -6,7 +6,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#log-viewer-resource-checks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 7.5** · [Capture the app, inspect its semantic tree and replay UI tests](docs/ui-testing.md). The Web runner supports Chromium and WebKit. macOS supports a native first-frame snapshot at scale 1.
+**Phase 7.6** · [Define shared actions and manage independent tabs](docs/actions.md). Use `actions` or `inspect --actions` to discover Web commands and `invoke` to run them in a scene.
+
+[Capture the app, inspect its semantic tree and replay UI tests](docs/ui-testing.md). The Web runner supports Chromium and WebKit. macOS supports a native first-frame snapshot at scale 1.
 
 [Check the SDK and pin a snapshot](#local-source-sdk) before sharing a project. The source SDK version remains `0.1.0`. The [7.4 verification record](docs/phase7.md#74-本地验证记录) covers the four templates and the separate RequestLab app. The [0.2.0 developer preview](docs/phase5-spec.md#55-开发者预览准备) still needs device and accessibility checks.
 
@@ -287,7 +289,7 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-At `3df7303` the portable suite passed 466 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 449. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+In the local 7.6 run the portable suite passed 475 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 458. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element base http examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app

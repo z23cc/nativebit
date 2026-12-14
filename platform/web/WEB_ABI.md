@@ -211,3 +211,17 @@ Pass the `startApp` setup context to `connectHttp(context)`. Call the returned o
 | `receive(id, status, ms, text)` | Queue the result with `WebDriver::post_message`. Return 1 to wake the host on successful enqueue. HTTP errors retain their status. Status zero signals a transport failure. |
 
 The adapter omits credentials, rejects redirects and limits responses to 256 KiB with a 15-second timeout. Browser CORS rules still apply. Replacement and disposal suppress late completions. Application state must also reject stale messages already in the queue.
+
+## 7. Optional action inspection
+
+An app may export `nb_actions_json() -> String` returning the JSON array from
+`ActionCatalog::json()`. Each entry contains a unique nonempty string `id`, strings
+`title`, `shortcut` and `context`, and a boolean `enabled`. Keep message payloads private.
+The separate export `nb_invoke_action(id : String) -> Int32` checks current availability,
+posts a message for the current owner and returns 1 on acceptance, 0 otherwise.
+Validate again in the reducer. Acceptance does not imply completion of asynchronous work.
+
+Call `inspectActions(canvas)` before `startApp` to opt in. Its handle reads the current
+catalog via `read()` or returns null when unavailable. The CLI maps absence to an empty
+list. The handle's `invoke(id)` requires both exports, checks the current metadata and
+wakes the app on acceptance. Disposal detaches the session. No NBFP or NBAX change.

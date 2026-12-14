@@ -141,11 +141,11 @@ python3 scripts/nativebit.py package "../Explorer" --target web --out-dir "../Ex
 
 The four templates support macOS, Windows x64 and Web. RequestLab is a separate consumer of the SDK. Its HTTP adapters target macOS and Web. Windows currently falls back to ordinary text for colored code spans and has no RequestLab entry point.
 
-[Phase 5.3](docs/phase5-spec.md#53-资源与性能验收) records resource use and performance. [Phase 5.4](docs/phase5-spec.md#54-移动端准入决定) adds mobile probes. Both mobile platforms still need physical device results. See [main CI](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain), [iOS and Web probes](https://github.com/z23cc/nativebit/actions/workflows/phase4_probes.yml) and [Android builds](https://github.com/z23cc/nativebit/actions/workflows/android_spike.yml) for results by commit.
+[Phase 5.3](docs/phase5-spec.md#53-资源与性能验收) records resource use and performance. [Phase 5.4](docs/phase5-spec.md#54-移动端准入决定) adds mobile probes. Both mobile platforms still need physical device results. See [DCode CI](https://ci.duange.ai/repos/6) for Linux results by commit and [platform commands](#macos) for host checks.
 
 | Platform | Verified scope | Remaining checks |
 |---|---|---|
-| [macOS](examples/workbench/) | AppKit, Metal and CoreText workbench with multiple windows, native menus, IME and accessibility. CI runs 13 scripted scenarios. | The Phase 3 animation and multi-window measurements used a 60 Hz display. A 120 Hz run is still open. |
+| [macOS](examples/workbench/) | AppKit, Metal and CoreText workbench with multiple windows, native menus, IME and accessibility. The macOS benchmark runs 13 scripted scenarios. | The Phase 3 animation and multi-window measurements used a 60 Hz display. A 120 Hz run is still open. |
 | [Windows x64](docs/windows-acceptance.md) | Single-window Win32, D3D11, DirectWrite, TSF and UI Automation. MSVC tests, 14 replays and a WARP smoke test of the extracted kit passed. | Mixed DPI, Microsoft Pinyin, Narrator, single-display DXGI counters and paired hardware benchmarks. |
 | [Web](platform/web/WEB_ABI.md) | Wasm-GC and Canvas2D. Chrome tests cover EditContext and the accessibility tree. WebKit and Chromium cover fallback input, simulated composition, touch and pixels at DPR 1 and 2. | Safari on real devices, desktop and mobile Chinese IMEs, screen readers and visual checks. |
 | [iOS / iPadOS](docs/probes/p40c-ios-probe-report.md) | Device and Simulator builds. UIKit rendered to Metal drawables in Simulator. The [admission checker](scripts/check_ios_admission.py) evaluates recorded composition and display callbacks. | Signed-device tests of composition while scrolling and 120 Hz callbacks, then a custom input host. |
@@ -292,7 +292,9 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-DCode CI runs the portable suite on Linux for branch pushes and pull requests, then checks the wire ABI and Web preview budgets. See `.woodpecker.yaml` in the source checkout. GitHub Actions also runs the platform matrix on `main` and pull requests, including macOS and Windows host tests.
+[DCode CI](https://ci.duange.ai/repos/6) is the only CI service for pushes, pull requests and manual runs. The source checkout's `.woodpecker.yaml` starts three Linux jobs in parallel. `linux-core` checks formatting, package boundaries, interfaces, the wire ABI, Web preview budgets and all four MoonBit targets. `sdk` checks packaging, CLI behavior and platform validation tools. `web` runs the workbench, templates and UI replay with Chromium and WebKit.
+
+Use `dcode ci status` for watched commits and `dcode ci logs <sha>` for failed steps. Run [macOS](#macos), [Windows](#windows-x64) and [mobile](#ios-and-android-probes) checks on their respective hosts before claiming platform coverage.
 
 In the local 7.8 run the portable suite passed 500 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 483. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
@@ -337,7 +339,7 @@ On macOS with `sandbox-exec`, the read-only SDK rebuild test blocks network acce
 
 ### Browser Preview
 
-From the source checkout, run the same [Web preview checks](scripts/check_web_preview.py) as Ubuntu CI. This builds a stripped Wasm-GC module, enforces the [size and import limits](#web-size-budgets) and exercises interactions in Node.js. The full [Web workbench](#web-workbench) has separate browser tests.
+From the source checkout, run the same [Web preview checks](scripts/check_web_preview.py) as DCode CI. This builds a stripped Wasm-GC module, enforces the [size and import limits](#web-size-budgets) and exercises interactions in Node.js. The full [Web workbench](#web-workbench) has separate browser tests.
 
 ```sh
 python3 -B scripts/nativebit.py release-check
@@ -371,7 +373,7 @@ python scripts/build_windows_host.py --package
 
 ### Web Workbench
 
-Use Node.js 24 and Chrome or Chromium on PATH, or set `CHROME_PATH`. The pinned Playwright dependencies are only needed for cross-browser tests on macOS.
+Use Node.js 24 and Chrome or Chromium on PATH, or set `CHROME_PATH`. The pinned Playwright dependencies are needed for cross-browser tests on Linux and macOS. Keep the Playwright image in `.woodpecker.yaml` aligned with `bench/web/package-lock.json`.
 
 ```sh
 python3 scripts/build_web_workbench.py

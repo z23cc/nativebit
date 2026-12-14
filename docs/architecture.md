@@ -134,11 +134,17 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 
 [独立应用 CLI](../scripts/nativebit.py)在项目自己的 `_build` 中创建临时 Moon 工作区。`doctor` 只读检查入口和工具路径。使用解压包时，[快照校验器](../scripts/sdk_snapshot.py)复核实际文件和清单。`--locked` 还要求项目的 `nativebit.lock` 匹配，校验失败时不启动编译。`pin` 只显式记录快照。`dev` 把严格模式传递给每次重启，`package` 要求全新的输出目录。详见[开发与交付流程](phase7.md#74-开发命令与-sdk-快照)。
 
-| 工作流 | 触发条件 | 覆盖 |
-|---|---|---|
-| [check](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) | PR 或推送到 main | 三系统四后端共享包及四个模板、格式与 ABI、[Web 预览检查](../scripts/check_web_preview.py)、只读 SDK 复建与[快照测试](../scripts/test_sdk_cli.py)、macOS 宿主与双浏览器、Windows 宿主与 WARP、Linux Chrome 工作台 |
-| [phase4-probes](https://github.com/z23cc/nativebit/blob/main/.github/workflows/phase4_probes.yml) | 手动或 main 上匹配指定路径的变更 | Web 桥接与字体、iOS 准入判定测试、双目标构建与 Simulator |
-| [android-spike](https://github.com/z23cc/nativebit/blob/main/.github/workflows/android_spike.yml) | 手动 | 生命周期与混排校验器测试、锁定 NDK 下的两个双 ABI APK |
+### CI
+
+仓库只使用 [DCode CI](https://ci.duange.ai/repos/6)。分支推送、拉取请求和手动运行都会按源码仓库的 `.woodpecker.yaml` 并行执行三项 Linux 检查。每项使用独立的构建目录。可在 DCode 中用 `dcode ci status` 查看已跟踪的提交，用 `dcode ci logs <sha>` 查看失败步骤。
+
+| 任务 | 覆盖 |
+|---|---|
+| `linux-core` | 格式、包依赖、公开接口、ABI、[Web 预览预算](../scripts/check_web_preview.py)和共享包四后端的 Debug 与 Release |
+| `sdk` | 只读 SDK 复建、[快照锁](../scripts/test_sdk_cli.py)、开发和打包命令、平台验证脚本的单元测试 |
+| `web` | Chromium 和 WebKit、Web 工作台、四个模板、UI 回放、语义树与 Web 字体探针 |
+
+Linux 的 Native 测试使用 Linux 编译器。需要在对应环境另跑 [macOS 宿主](../README.mbt.md#macos)、[Windows MSVC 和 WARP](windows-acceptance.md)及 [iOS 与 Android 探针](../README.mbt.md#ios-and-android-probes)。下文及各阶段报告中的 GitHub Actions 链接仅用于查阅历史证据。
 
 无头测试从语义树、场景审计、NBFP 回放和 SVG 导出检查逻辑。宿主测试再检查绘制结果和系统桥接。浏览器预览的零导入预算与工作台的下载预算分别计算，见 [Web 体积表](../README.mbt.md#web-size-budgets)。
 

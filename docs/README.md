@@ -40,7 +40,7 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 
 ## 验收与测量
 
-[7.4 本地验证记录](phase7.md#74-本地验证记录)列出四后端测试、macOS 与 Web 制品、预览预算和独立应用的验证范围。远端结果请按提交号查 [main 的 check 工作流](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain)。人工验收和设备证据另行记录。
+[7.4 本地验证记录](phase7.md#74-本地验证记录)列出四后端测试、macOS 与 Web 制品、预览预算和独立应用的验证范围。远端结果请按提交号查 [DCode CI](https://ci.duange.ai/repos/6)。Linux 流水线与各平台本机检查的分工见[构建与验证](architecture.md#ci)。人工验收和设备证据另行记录。
 
 | 范围 | 复现和判断依据 |
 |---|---|

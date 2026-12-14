@@ -278,7 +278,7 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 每批先通过对应包的检查和定向测试，再推进依赖项。5.0A 起在三系统四后端 CI 物化外部模板。[共享包清单](../scripts/check_core_semantic_purity.py)统一驱动核心检查、测试与语义纯度验证。共享包禁止导入平台包、指定原生桩或硬编码编辑修饰键。macOS CI 对 SDK 自身执行 `moon info` 和接口差异检查。默认后端 native 会跳过纯 Web 包，Linux CI 另执行 `moon info --target wasm-gc platform/web examples/web_workbench`，比对 `_build/wasm-gc/debug/check/` 下的两份实际产物与仓库接口。无头验证状态更新与包结构，真实宿主验证加载与输入。发布时保存提交号、编译器、设备、命令、原始结果、跳过项和人工说明。
 
 - 核心验证沿用 [README 命令](../README.mbt.md#commands)，仅在 SDK 自身开发工作区执行 `moon info && moon fmt` 并审查 `.mbti`。基线 native 有三项 panic 测试不支持，不得增加无说明跳过。
-- 平台验证保留 [check](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) 的全部原有任务，移动探针按需单独运行。不因新增测试放宽旧预算。
+- Phase 5 当时保留 [check](https://github.com/z23cc/nativebit/blob/d5d39fb930f846545d5ce9358cd0d5507465af85/.github/workflows/stable_check.yml) 的全部原有任务，移动探针按需单独运行。不因新增测试放宽旧预算。
 - 每批独立落地。新入口可单独撤回，旧示例和现有工作台可继续启动。失败时停止下游晋级，保留诊断，不改写调用者项目。预览发布须附命令、支持矩阵和限制清单，未完成的验收不得标记通过。
 
 ## 10. 实施清单与评审决议
@@ -364,7 +364,7 @@ python3 -B scripts/test_package_sdk.py -v
 - [组件回放](../base/p51a_controls_test.mbt)、[输入与菜单](../base/p51a_existing_controls_test.mbt)、[布局和颜色](../base/p51a_layout_test.mbt)与 [Gallery 回放](../examples/gallery_app/gallery_wbtest.mbt)合计新增 10 项，四后端均通过。覆盖点击、Tab、Space、Enter、祖先默认操作、组字保护、禁用态、焦点环及 NBAX 动作。原有三项 native 不支持的 panic 测试仍单列。
 - macOS 在临时 SDK 副本上使用进程内 AppKit 合成事件。960×720 逻辑点初帧、Tab 和 Space 切换主题、再 Tab 和 Return 计数至 1、缩放至 600×700 后均收到 Metal Accepted，随后正常关窗、清理并返回 0。
 - [Web 回放](../bench/web/verify_gallery.mjs)使用锁定版本的 Playwright。WebKit 和 Chromium 均通过输入提交、菜单、焦点、禁用、镜像动作及缩放。评审发现原始布局在短窗口下会使 Tab 跳过列表，现已按视口调整行数。在 390×600 和 390×844 上，不用滚轮即可通过 Tab 聚焦列表，逐行下移至第 24 项，每一步都验证整行可见，最后 Enter 选中 Slate。
-- 运行 Web 回放前按 [CI](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) 安装 `bench/web` 的锁定依赖和两个浏览器，执行 `NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_nativebit.py NativeBitTests.test_web_gallery -v`。设置 `GALLERY_SCREENSHOTS` 可留存明暗主题及窄屏截图。
+- 运行 Web 回放前按 [Web 工作台命令](../README.mbt.md#web-workbench) 安装 `bench/web` 的锁定依赖和两个浏览器，执行 `NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_nativebit.py NativeBitTests.test_web_gallery -v`。设置 `GALLERY_SCREENSHOTS` 可留存明暗主题及窄屏截图。
 
 | 独立模板 | macOS Release strip | Web 原始 | Web gzip |
 |---|---:|---:|---:|
@@ -449,7 +449,7 @@ Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，
 - 八个共享包的 Debug 和 Release 各通过 Wasm、Wasm-GC、JS 329 项，native 312 项。native 运行器仍不支持原有 17 个 panic 用例。[命令测试](../element/p52_command_test.mbt)覆盖重试、取消、乱序回执及复制回调内销毁运行时。[应用回放](../examples/logviewer_app/logviewer_wbtest.mbt)还检查同批 End、PageUp 后选中行仍可见。
 - 独立 macOS 项目通过 23 个 Metal 提交与 NBAX v1 检查点。1060×720 与 640×540 下验证组字、搜索、定位、复制、缩放、追加、空结果、清除后恢复和退出。输入走 NSTextInputClient 回调，复制接入进程内替身。
 - Chromium 和 WebKit 在 1060×720、390×600 都通过[独立工程回放](../bench/web/verify_logviewer.mjs)。搜索“超时”命中 1,000 行，前两项为 100、200。第 37 行复制完整原文。剪贴板替身分别延迟返回成功和拒绝，同一 Wasm 重建会话后，上次成功回执不会覆盖新请求的拒绝。Counter、Gallery 无 `command_copy` 导入，Logviewer 有 1 个。
-- [CLI 测试](../scripts/test_nativebit.py)通过 16 项，跳过 Windows WARP 1 项。源码包、校验、只读解包和离线复建通过 4 项。三个 Windows 入口完成类型检查，渲染与输入两套测试经 Zig 交叉编译链接为 x64 PE。本机未跑 MSVC 和 Windows 桌面，MSVC 和 WARP 结果见[对应提交的 check 工作流](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain)。真实剪贴板授权、中文输入法候选窗与读屏仍需实测。
+- [CLI 测试](../scripts/test_nativebit.py)通过 16 项，跳过 Windows WARP 1 项。源码包、校验、只读解包和离线复建通过 4 项。三个 Windows 入口完成类型检查，渲染与输入两套测试经 Zig 交叉编译链接为 x64 PE。本机未跑 MSVC 和 Windows 桌面，当前 MSVC 和 WARP 验收步骤见[Windows 手册](windows-acceptance.md)。真实剪贴板授权、中文输入法候选窗与读屏仍需实测。
 
 | Release strip 产物 | macOS | Web 原始 | Web gzip |
 |---|---:|---:|---:|
@@ -512,5 +512,5 @@ python3 -B bench/mac_logviewer.py --sdk . --modes idle,scroll,windows --minutes 
 - [7.4 的验证记录](phase7.md#74-本地验证记录)覆盖同版本快照比较、四个模板、独立应用和 Web 预览检查。`release-check` 检查预览模块的构建与交互，开发者预览仍须满足本节的设备和人工验收条件。
 - 6.6 的 [`5ae3f52`](https://github.com/z23cc/nativebit/actions/runs/49122090445) 已通过七项常规 CI。macOS 本地从只读源码 SDK 断网复建了四套模板，并验证 Explorer 站点包含 Worker。另保留 `688346f` 的 6.5 生成项目源码，用 6.6 SDK 通过 `check`、macOS 与 Web 打包及桌面 `--open` 启动。旧项目仍使用其原有入口。
 - 预览器在相同编译器下由 `77e924c` 的 97,005 B、484 个函数降到 94,227 B、463 个函数，仍为零导入。上限保持 98,200 B 和 484 个函数。引擎减少空映射构造和数组扩容代码，裁剪栈首次使用时分配 64 槽。独立回放对照了 357 帧的 NBFP 字节及调度结果。
-- [Windows 工作流](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml)保留 Counter 的 CLI WARP 测试，另对注册表中的所有模板执行独立 x64 MSVC Release 链接，并对 Release Counter 执行离屏冒烟。[5.5–6.2 的 Windows CI](https://github.com/z23cc/nativebit/actions/runs/49101978558/job/151041961369) 在 `8d5d369` 上通过了上述步骤。WARP 无法覆盖实体桌面的焦点、混合 DPI、输入法和 Narrator。
+- [Windows 工作流](https://github.com/z23cc/nativebit/blob/d5d39fb930f846545d5ce9358cd0d5507465af85/.github/workflows/stable_check.yml)保留 Counter 的 CLI WARP 测试，另对注册表中的所有模板执行独立 x64 MSVC Release 链接，并对 Release Counter 执行离屏冒烟。[5.5–6.2 的 Windows CI](https://github.com/z23cc/nativebit/actions/runs/49101978558/job/151041961369) 在 `8d5d369` 上通过了上述步骤。WARP 无法覆盖实体桌面的焦点、混合 DPI、输入法和 Narrator。
 - [设备手册](device-evidence.md)列出 Windows 和 Safari 的逐项检查，以及实体 Adreno、Mali 和签名 iOS 会话的采集命令。`python3 scripts/check_device_evidence.py` 对缺失记录返回 1。模拟器数据、重复的窗口代次和缺失的 GPU 计时均无法作为通过证据。即使三个移动输入都通过，也须单独完成人工检查。

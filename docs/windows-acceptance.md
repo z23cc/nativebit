@@ -6,20 +6,13 @@
 
 ## 获取并运行工作台
 
-从 [main 的 check 工作流](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain)选择包含本次改动的成功运行，记录提交号。在 Artifacts 中下载 `NativeBit-windows-x64-acceptance`，先解压外层归档，得到同名 ZIP。也可以在空目录用已登录的 GitHub CLI 下载最近一次成功构建。以下命令使用 PowerShell。
+DCode CI 运行 Linux 检查。Windows 验收包需在目标提交的源码根目录自行生成。使用已安装 MoonBit、Python 3.10+ 和 Windows SDK 的 x64 Visual Studio 开发者 PowerShell，记录提交号。构建脚本运行宿主测试、回放和解压冒烟。正式采样使用 MSVC，避免混入 `zig-preview` 交叉编译产物。
 
 ```powershell
-$repo = "z23cc/nativebit"
-$run = gh run list --repo $repo --workflow stable_check.yml --branch main --event push --status success --limit 1 --json databaseId,headSha | ConvertFrom-Json
-if (-not $run) { throw "No successful main build found" }
-$run.headSha
-gh run download $run.databaseId --repo $repo --name NativeBit-windows-x64-acceptance
-```
-
-解压后先按包内 `SHA256SUMS` 校验文件内容，再运行工作台。
-
-```powershell
-Expand-Archive -LiteralPath .\NativeBit-windows-x64-acceptance.zip -DestinationPath .\nativebit-test
+git rev-parse HEAD
+python scripts/build_windows_host.py --package
+if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
+Expand-Archive -LiteralPath .\_build\dist\NativeBit-windows-x64-acceptance.zip -DestinationPath .\nativebit-test
 Set-Location .\nativebit-test
 $ErrorActionPreference = "Stop"
 foreach ($line in Get-Content .\SHA256SUMS) {
@@ -34,8 +27,6 @@ if ($LASTEXITCODE -ne 0) { throw "Workbench smoke test failed" }
 ```
 
 冒烟成功打印 `WIN_BENCH_SMOKE_PASS`。直接运行工作台无需安装 MoonBit 或 Visual Studio。关闭工作台后，在含 `NativeBit.exe` 的目录继续。自动化脚本需要 Python 3.10+。仅 Electron 对照需要 Node.js 和 npm。
-
-如果产物已过期或需要测试其他提交，在源码根目录的 x64 Visual Studio 开发者终端运行 `python scripts/build_windows_host.py --package`。脚本执行宿主测试、回放与解压冒烟，将 ZIP 写到 `_build/dist/`。自行构建的包使用包内 `SHA256SUMS` 核对文件，记录对应提交号。正式采样用 MSVC 构建，避免混入 `zig-preview` 交叉编译产物。
 
 ## Explorer 桌面交互
 

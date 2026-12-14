@@ -719,6 +719,17 @@ pub(all) enum ModuleSubscription {
   Ticket(String, UInt64)
 }
 
+pub struct ModuleTasks[H, M] {
+  // private fields
+}
+pub fn[H, M] ModuleTasks::dispose(Self[H, M]) -> Unit
+pub fn[H, M] ModuleTasks::new(String, Int32, (H) -> Unit) -> Self[H, M]
+pub fn[S, H, M] ModuleTasks::poll(Self[H, M], ModuleSet[S], UInt64, read? : (H) -> TaskUpdate[M]?) -> (ModuleRef, Int32, TaskUpdate[M])?
+pub fn[S, H, M] ModuleTasks::post_status(Self[H, M], ModuleSet[S], Int32, TaskUpdate[M]) -> StreamPostResult
+pub fn[S, H, M] ModuleTasks::start(Self[H, M], ModuleSet[S], Int32, () -> H, timeout? : (UInt64, M)) -> Bool
+pub fn[S, H, M] ModuleTasks::sync(Self[H, M], ModuleSet[S]) -> Unit
+pub fn[H, M] ModuleTasks::tickets(Self[H, M]) -> Array[Int32]
+
 pub struct NoopClipboard {
 }
 pub fn NoopClipboard::new() -> Self

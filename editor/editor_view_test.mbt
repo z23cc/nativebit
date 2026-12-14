@@ -71,7 +71,10 @@ priv struct EditorFixture {
 }
 
 ///|
-fn EditorFixture::new(state : @editor.State) -> EditorFixture {
+fn EditorFixture::new(
+  state : @editor.State,
+  height_pt~ : Float = 320.0,
+) -> EditorFixture {
   let app : @element.App[@editor.State, EditorTestMsg] = {
     update: fn(state, msg) {
       let Editor(msg) = msg
@@ -83,12 +86,12 @@ fn EditorFixture::new(state : @editor.State) -> EditorFixture {
         81UL,
         fn(msg) { Editor(msg) },
         width_pt=640.0,
-        height_pt=320.0,
+        height_pt~,
       )
     },
     on_host: fn(_) { None },
   }
-  let runtime = @element.Runtime::new(app, state, 640.0, 320.0, 1.0)
+  let runtime = @element.Runtime::new(app, state, 640.0, height_pt, 1.0)
   runtime.set_ax_capture(true)
   {
     runtime,
@@ -286,5 +289,67 @@ test "find and replace controls update the document through runtime events" {
   assert_eq(fixture.node("Code editor").value, "😀 let x\nval y")
   fixture.click("Redo")
   assert_eq(fixture.node("Code editor").value, "😀 val x\nval y")
+  fixture.runtime.dispose(fixture.shaper, @engine.DeterministicIconPort::new())
+}
+
+///|
+test "submitting Find reveals an offscreen match and preserves later manual scrolling" {
+  let prefix = "plain line\n".repeat(64)
+  let fixture = EditorFixture::new(
+    @editor.State::new(prefix + "needle\n" + prefix),
+    height_pt=200.0,
+  )
+  fixture.frame([])
+  fixture.click("Code editor", role=TextArea)
+  let scene = fixture.runtime.scene()
+  let document_id = scene.focused_id()
+  fixture.click("Find", role=TextField)
+  fixture.insert("needle")
+  assert_true(fixture.node("Find", role=TextField).focused)
+  assert_eq(scene.scroll_offset(document_id), Some((0.0, 0.0)))
+
+  let before_find = scene.accepted_frame_id()
+  fixture.frame([
+    Key(
+      1U,
+      fixture.now + 1UL,
+      36U,
+      0U,
+      Down,
+      false,
+      false,
+      fixture.runtime.ime_session_id(),
+      fixture.now + 1UL,
+      "\n",
+      [Selector(@engine.sel_insert_newline)],
+    ),
+  ])
+  assert_true(scene.accepted_frame_id() > before_find)
+  assert_true(fixture.node("Find", role=TextField).focused)
+  let hit = (prefix.length(), prefix.length() + "needle".length())
+  assert_eq(fixture.runtime.state().selection_range(), hit)
+  let (_, revealed_y) = scene.scroll_offset(document_id).unwrap()
+  assert_true(revealed_y > 0.0)
+
+  let rect = fixture.node("Code editor").rect
+  fixture.frame([
+    Scroll(
+      1U,
+      fixture.now + 1UL,
+      None,
+      Changed,
+      true,
+      0U,
+      rect.x + rect.w / 2.0,
+      rect.y + rect.h / 2.0,
+      0.0,
+      -revealed_y - 1.0,
+    ),
+  ])
+  assert_eq(scene.scroll_offset(document_id), Some((0.0, 0.0)))
+  fixture.click("Replace with", role=TextField)
+  fixture.insert("replacement")
+  assert_eq(fixture.runtime.state().selection_range(), hit)
+  assert_eq(scene.scroll_offset(document_id), Some((0.0, 0.0)))
   fixture.runtime.dispose(fixture.shaper, @engine.DeterministicIconPort::new())
 }

@@ -26,6 +26,7 @@ const fields = {
   fill: { target: isSelector, text: isString, value: isString },
   type: { target: isSelector, text: isString },
   key: { key: nonempty },
+  invoke: { id: nonempty },
   scroll: { target: isSelector, deltaX: Number.isFinite, deltaY: Number.isFinite },
   drag: { from: isSelector, to: isSelector },
   waitFor: { target: isSelector, ...predicates, timeoutMs: isDuration },
@@ -35,7 +36,7 @@ const fields = {
 };
 const required = {
   click: ["target"], fill: [], type: ["text"], key: ["key"], scroll: ["target"],
-  drag: ["from", "to"], waitFor: [], assert: [], snapshot: ["name"], wait: ["ms"],
+  drag: ["from", "to"], waitFor: [], assert: [], snapshot: ["name"], wait: ["ms"], invoke: ["id"],
 };
 
 export function validateSteps(steps) {
@@ -229,7 +230,7 @@ async function drag(step, { page, readTree, advance }) {
 }
 
 async function execute(step, context) {
-  const { page, readTree, advance, snapshot } = context;
+  const { page, readTree, advance, snapshot, invokeAction } = context;
   switch (step.action) {
     case "assert":
     case "waitFor":
@@ -238,6 +239,10 @@ async function execute(step, context) {
       return advance(step.ms);
     case "snapshot":
       return snapshot(step.name);
+    case "invoke":
+      if (!invokeAction) throw new Error("Action invocation is unavailable");
+      await invokeAction(step.id);
+      break;
     case "click": {
       const node = findNode(await readTree(), step.target);
       if (node.disabled) throw new Error(`target ${JSON.stringify(step.target)} is disabled`);
@@ -270,9 +275,9 @@ async function execute(step, context) {
   await advance(FRAME_MS);
 }
 
-export async function runSteps(steps, { page, readTree, advance, snapshot, onStep }) {
+export async function runSteps(steps, { page, readTree, advance, snapshot, invokeAction, onStep }) {
   validateSteps(steps);
-  const context = { page, readTree, advance, snapshot };
+  const context = { page, readTree, advance, snapshot, invokeAction };
   for (const [index, step] of steps.entries()) {
     try {
       await onStep?.(index, step);

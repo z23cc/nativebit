@@ -14,7 +14,7 @@ function save(file, bytes) {
   fs.writeFileSync(file, bytes, { flag: "wx" });
 }
 
-function prepare(config) {
+function validateScene(config) {
   const { scene } = config;
   if (!scene || Object.keys(scene).some(key => !["steps", "responses"].includes(key)) || !scene.steps?.length) {
     throw new Error("Expected a script containing a nonempty steps array");
@@ -42,6 +42,9 @@ function prepare(config) {
     names.add(key);
   }
   if (config.command === "test-ui" && names.size === 2) throw new Error("test-ui needs a snapshot step");
+}
+
+function replayOutput(config) {
   if (!config.out_dir) return fs.mkdtempSync(join(dirname(dirname(config.site)), "ui-"));
   fs.mkdirSync(dirname(config.out_dir), { recursive: true });
   fs.mkdirSync(config.out_dir);
@@ -49,7 +52,7 @@ function prepare(config) {
 }
 
 // Serve the staged site in memory. No listener, host checkout or live HTTP backend is needed.
-async function mount(page, site, responses = []) {
+async function mount(page, site, inspectActions, responses = []) {
   const files = new Map();
   for (const folder of ["", "js/"]) {
     for (const name of fs.readdirSync(join(site, folder))) {
@@ -57,10 +60,13 @@ async function mount(page, site, responses = []) {
       if (!contentType) continue;
       let body = fs.readFileSync(join(site, folder, name));
       if (name === "app.mjs" && !folder) {
-        body = Buffer.concat([Buffer.from(
+        let inspector =
           'import {inspectFrames as armNativeBitInspector} from "./js/nb_canvas_renderer.mjs";\n' +
-          'globalThis.__nbInspection = armNativeBitInspector(document.querySelector("#app"));\n'
-        ), body]);
+          'globalThis.__nbInspection = armNativeBitInspector(document.querySelector("#app"));\n';
+        if (inspectActions) inspector +=
+          'import {inspectActions as armNativeBitActions} from "./js/nb_web_host.mjs";\n' +
+          'globalThis.__nbInspection.actions = armNativeBitActions(document.querySelector("#app"));\n';
+        body = Buffer.concat([Buffer.from(inspector), body]);
       }
       files.set(origin + "/" + folder + name, { contentType, body });
     }
@@ -91,6 +97,17 @@ async function mount(page, site, responses = []) {
   });
 }
 
+function readActions(page) {
+  return page.evaluate(() => globalThis.__nbInspection.actions.read());
+}
+
+function runScene(page, scene, advance, { snapshot = () => {}, onStep } = {}) {
+  return runSteps(scene.steps, {
+    page, readTree: () => readTree(page), advance, snapshot, onStep,
+    invokeAction: id => page.evaluate(id => globalThis.__nbInspection.actions.invoke(id), id),
+  });
+}
+
 async function replay(page, config, report, advance) {
   const { out, snapshots } = report;
   // A dangling baseline link must not become a reference to a newly captured PNG.
@@ -103,9 +120,10 @@ async function replay(page, config, report, advance) {
   }
   const snapshot = async name => {
     const tree = await readTree(page);
+    const actions = await readActions(page);
     const png = await capture(page);
     save(join(out, name + ".png"), png);
-    save(join(out, name + ".json"), json(tree));
+    save(join(out, name + ".json"), json(actions === null ? tree : { ...tree, actions }));
     const row = { name, warnings: auditLayout(tree, await canvasViewport(page)) };
     snapshots.push(row);
     if (config.command !== "test-ui" || config.record) return;
@@ -117,8 +135,8 @@ async function replay(page, config, report, advance) {
       throw new Error(name + ": " + stats.differentPixels + " pixels differ");
     }
   };
-  await runSteps(config.scene.steps, {
-    page, readTree: () => readTree(page), advance, snapshot,
+  await runScene(page, config.scene, advance, {
+    snapshot,
     onStep(index, step) { report.step = index + 1; report.action = step.action; },
   });
   if (config.record) {
@@ -133,8 +151,10 @@ async function replay(page, config, report, advance) {
 async function main(config) {
   const { command, width, height, browser = "chromium", theme = "light", scale, at = 64 } = config;
   const report = { ok: false, platform: process.platform, browser, viewport: { width, height }, scale, theme, at };
-  if (command === "replay" || command === "test-ui") {
-    report.out = prepare(config);
+  const recordsReplay = command === "replay" || command === "test-ui";
+  if (recordsReplay || Object.hasOwn(config, "scene")) validateScene(config);
+  if (recordsReplay) {
+    report.out = replayOutput(config);
     report.snapshots = [];
     if (config.baseline_dir) report.baseline = config.baseline_dir;
   }
@@ -155,7 +175,8 @@ async function main(config) {
       await page.clock.runFor(ms);
       if (errors.length) throw errors[0];
     };
-    await mount(page, config.site, config.scene?.responses);
+    const inspectActions = config.scene || config.actions || command === "actions";
+    await mount(page, config.site, inspectActions, config.scene?.responses);
     await advance(at);
     if (!await page.evaluate(() => globalThis.__nbInspection?.count)) throw new Error("No accepted frame");
     if (report.out) {
@@ -165,15 +186,22 @@ async function main(config) {
       save(config.out, await capture(page));
       console.log(json({ ...report, ok: true, out: config.out }));
     } else {
-      const tree = await readTree(page);
-      const data = command === "tree" ? tree : {
-        ...report, ok: true, tree, warnings: auditLayout(tree, await canvasViewport(page)),
-        paint: await page.evaluate(() => {
-          const { count, frame } = globalThis.__nbInspection;
-          const commands = frame.commands.map(({ tag, words }) => ({ tag, words }));
-          return { count, frame: { ...frame, commands } };
-        }),
-      };
+      if (config.scene) await runScene(page, config.scene, advance);
+      let data;
+      if (command === "actions") {
+        data = { actions: await readActions(page) ?? [] };
+      } else {
+        const tree = await readTree(page);
+        data = command === "tree" ? tree : {
+          ...report, ok: true, tree, warnings: auditLayout(tree, await canvasViewport(page)),
+          paint: await page.evaluate(() => {
+            const { count, frame } = globalThis.__nbInspection;
+            const commands = frame.commands.map(({ tag, words }) => ({ tag, words }));
+            return { count, frame: { ...frame, commands } };
+          }),
+        };
+        if (config.actions) data.actions = await readActions(page) ?? [];
+      }
       if (config.out) save(config.out, json(data));
       else process.stdout.write(json(data));
     }

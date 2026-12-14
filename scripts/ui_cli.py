@@ -14,6 +14,7 @@ COMMANDS = {
     "snapshot": "render the app to a new PNG",
     "tree": "dump semantic nodes, focus and selection as JSON",
     "inspect": "inspect semantic state, paint data and viewport warnings",
+    "actions": "list the app's current Web actions as JSON",
     "replay": "run a JSON interaction script",
     "test-ui": "check UI snapshots against a visual baseline",
 }
@@ -36,6 +37,10 @@ def add_commands(commands) -> None:
             parser.add_argument("--out-dir", type=Path, help="fresh directory, default under PROJECT/_build")
         else:
             parser.add_argument("--out", type=Path, required=command == "snapshot")
+        if command in ("actions", "inspect"):
+            parser.add_argument("--script", type=Path, help="run a JSON interaction script before reading state")
+        if command == "inspect":
+            parser.add_argument("--actions", action="store_true", help="include the current Web actions")
         if command == "test-ui":
             parser.add_argument("--baseline-dir", type=Path, help="default PROJECT/tests/baselines/ENV")
             parser.add_argument("--record", action="store_true", help="create a new baseline after all steps pass")
@@ -63,6 +68,8 @@ def validate(args: argparse.Namespace, project: Path, sdk: Path) -> None:
     if args.command not in ("replay", "test-ui"):
         if args.out:
             args.out = _destination(args.out, sdk)
+        if args.command in ("actions", "inspect") and args.script:
+            args.scene = json.loads(args.script.read_text(encoding="utf-8"))
         return
     script = args.script or project / "tests/ui.json"
     args.scene = json.loads(script.read_text(encoding="utf-8"))

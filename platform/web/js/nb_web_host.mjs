@@ -7,6 +7,37 @@ const missingNbaxOptIn = version => `NBAX v${version} roles used without nbax_v$
 // nb_wb_finish_copy result: a permission refusal is Denied (1), anything else Unavailable (2).
 const copyFailure = error => error?.name === "NotAllowedError" ? 1 : 2;
 
+// Arm before startApp, as with inspectFrames.
+const actionInspections = new WeakMap();
+export function inspectActions(canvas) {
+  const state = {};
+  actionInspections.set(canvas, state);
+  return Object.freeze({
+    read: () => state.session?.read() ?? null,
+    invoke(id) {
+      if (!state.session) throw new Error("Action invocation is unavailable");
+      state.session.invoke(id);
+    },
+  });
+}
+
+function readActions(readJson) {
+  const invalid = "Invalid nb_actions_json action catalog";
+  let rows;
+  try { rows = JSON.parse(readJson()); }
+  catch (error) { throw new Error(invalid, { cause: error }); }
+  if (!Array.isArray(rows)) throw new Error(invalid);
+  const ids = new Set();
+  return rows.map(row => {
+    if (!row) throw new Error(invalid);
+    const { id, title, context, shortcut, enabled } = row;
+    if (![id, title, context, shortcut].every(value => typeof value === "string") ||
+        !id.trim() || ids.has(id) || typeof enabled !== "boolean") throw new Error(invalid);
+    ids.add(id);
+    return { id, title, context, shortcut, enabled };
+  });
+}
+
 /**
  * Load a NativeBit Web entry module (WEB_ABI.md §3) and drive it on `canvas`, mirroring
  * accessibility nodes into `mirror`. Resolves after the first Accepted frame with a handle
@@ -22,6 +53,8 @@ export async function startApp(canvas, mirror, wasmURL, {
   forceTextarea = false, initArgs = [], setup, debugGlobal,
 } = {}) {
   const view = canvas.ownerDocument.defaultView;
+  const actionInspection = actionInspections.get(canvas);
+  let actionSession;
   if (debugGlobal && Object.getOwnPropertyDescriptor(view, debugGlobal)?.configurable === false) {
     throw new TypeError("Cannot redefine property: " + debugGlobal);
   }
@@ -101,6 +134,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   }
 
   function release() {
+    if (actionSession && actionInspection.session === actionSession) delete actionInspection.session;
     try {
       wasm?.nb_wb_dispose?.();
     } finally {
@@ -214,6 +248,22 @@ export async function startApp(canvas, mirror, wasmURL, {
     Object.freeze(handle);
     if (debugGlobal) Object.defineProperty(view, debugGlobal, { value: handle, configurable: true });
     if (wasm.nb_wb_needs_frame()) wake();
+    if (actionInspection && !disposed && typeof wasm.nb_actions_json === "function") {
+      const read = () => readActions(wasm.nb_actions_json);
+      actionSession = {
+        read,
+        invoke(id) {
+          if (typeof wasm.nb_invoke_action !== "function") throw new Error("Action invocation is unavailable");
+          const label = JSON.stringify(id);
+          const row = read().find(action => action.id === id);
+          if (!row) throw new Error(`Unknown action ${label}`);
+          if (!row.enabled) throw new Error(`Action ${label} is disabled`);
+          if (wasm.nb_invoke_action(id) !== 1) throw new Error(`App rejected action ${label}`);
+          wake();
+        },
+      };
+      actionInspection.session = actionSession;
+    }
     return handle;
   } catch (error) {
     handle.dispose();

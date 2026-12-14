@@ -75,6 +75,23 @@ function unpackSpans(packed) {
   return spans;
 }
 
+// Sorted color and caret boundaries can share the same block convention.
+// Keep whole graphemes together and avoid remeasuring an unbounded prefix.
+function codeAdvance(ctx, line, segments) {
+  const block = 128;
+  let base = 0, width = 0;
+  return offset => {
+    if (offset === line.text.length) return line.width;
+    while (offset > base + block) {
+      const { index, segment } = segments.containing(base + block - 1);
+      const end = index + segment.length;
+      width += ctx.measureText(line.text.slice(base, end)).width;
+      base = end;
+    }
+    return Math.min(line.width, width + ctx.measureText(line.text.slice(base, offset)).width);
+  };
+}
+
 function linePaintRanges(ctx, line, spans, first) {
   const { text, start, width, direction } = line;
   const end = start + text.length;
@@ -86,12 +103,13 @@ function linePaintRanges(ctx, line, spans, first) {
     : rtlScript.test(text))) return [];
 
   const segments = graphemes.segment(text);
+  const advance = codeAdvance(ctx, line, segments);
   const fractionAt = offset => {
     if (offset <= start) return 0;
     if (offset >= end) return 1;
     // The color at a cluster's first UTF-16 unit applies to the whole cluster.
     const { index, segment } = segments.containing(offset - start - 1);
-    return Math.min(1, ctx.measureText(text.slice(0, index + segment.length)).width / width);
+    return advance(index + segment.length) / width;
   };
   const ranges = [];
   let previous = 0;
@@ -220,9 +238,12 @@ export function createShaper() {
     configureText(ctx, shape.size, shape.family, line.direction);
     const fromStart = x => line.direction === "rtl" ? line.width - x : x;
     stops = [{ offset: 0, x: fromStart(0) }];
-    for (const { index, segment } of graphemes.segment(line.text)) {
+    const segments = graphemes.segment(line.text);
+    const advance = shape.family === "monospace" ? codeAdvance(ctx, line, segments)
+      : offset => ctx.measureText(line.text.slice(0, offset)).width;
+    for (const { index, segment } of segments) {
       const offset = index + segment.length;
-      stops.push({ offset, x: fromStart(ctx.measureText(line.text.slice(0, offset)).width) });
+      stops.push({ offset, x: fromStart(advance(offset)) });
     }
     carets.set(line, stops);
     return stops;

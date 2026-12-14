@@ -9,6 +9,8 @@ import {
 // Values
 pub fn format_json(String) -> Result[String, String]
 
+pub fn format_json_detailed(String) -> Result[String, JsonIssue]
+
 pub fn parse_json_body(String) -> Result[@json.Json, JsonIssue]
 
 // Errors
@@ -33,6 +35,12 @@ pub struct Request {
   body : String
 }
 pub fn Request::new(Method, String, headers? : String, body? : String) -> Result[Self, String]
+pub fn Request::prepare(Method, String, headers? : String, body? : String) -> Result[Self, RequestIssue]
+
+pub(all) enum RequestIssue {
+  InvalidInput(String)
+  InvalidBody(JsonIssue)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Response {

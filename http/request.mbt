@@ -149,12 +149,17 @@ pub fn parse_json_body(body : String) -> Result[Json, JsonIssue] {
 ///|
 /// Explicit formatting preserves numeric literals. Sending never reformats.
 pub fn format_json(body : String) -> Result[String, String] {
+  format_json_detailed(body).map_err(issue => issue.message)
+}
+
+///|
+pub fn format_json_detailed(body : String) -> Result[String, JsonIssue] {
   match parse_json_body(body) {
-    Err(issue) => Err(issue.message)
+    Err(issue) => Err(issue)
     Ok(json) => {
       let pretty = json.stringify(indent=2)
       if @utf8.encode(pretty).length() > 262144 {
-        Err("Formatted JSON exceeds 256 KiB.")
+        Err({ message: "Formatted JSON exceeds 256 KiB.", offset: None, })
       } else {
         Ok(pretty)
       }
@@ -169,6 +174,28 @@ pub fn Request::new(
   headers~ : String = "",
   body~ : String = "",
 ) -> Result[Request, String] {
+  Request::prepare(verb, address, headers~, body~).map_err(err => {
+    match err {
+      InvalidInput(reason) => reason
+      InvalidBody(issue) => issue.message
+    }
+  })
+}
+
+///|
+pub(all) enum RequestIssue {
+  InvalidInput(String)
+  InvalidBody(JsonIssue)
+}
+
+///|
+/// The editor can locate a rejected body without repeating validation.
+pub fn Request::prepare(
+  verb : Method,
+  address : String,
+  headers~ : String = "",
+  body~ : String = "",
+) -> Result[Request, RequestIssue] {
   let url = address.trim().to_owned()
   let lower = url.to_lower()
   let offset = if lower.has_prefix("https://") {
@@ -182,25 +209,31 @@ pub fn Request::new(
     offset < url.length() &&
     url.length() <= 8192 &&
     !url.iter().any(c => c <= ' ' || c == '\\' || c == '\u007f') else {
-    return Err("Enter a full HTTP or HTTPS URL.")
+    return Err(InvalidInput("Enter a full HTTP or HTTPS URL."))
   }
   for i = offset; i < url.length(); i = i + 1 {
     if url[i] == '/' || url[i] == '?' || url[i] == '#' {
       if i == offset {
-        return Err("The URL needs a host.")
+        return Err(InvalidInput("The URL needs a host."))
       }
       break
     }
     if url[i] == '@' {
-      return Err("Remove credentials from the URL.")
+      return Err(InvalidInput("Remove credentials from the URL."))
     }
   }
   match verb {
-    Get => if !body.is_empty() { return Err("GET cannot have a body.") }
-    Post => if parse_json_body(body) is Err(issue) { return Err(issue.message) }
+    Get =>
+      if !body.is_empty() {
+        return Err(InvalidInput("GET cannot have a body."))
+      }
+    Post =>
+      if parse_json_body(body) is Err(issue) {
+        return Err(InvalidBody(issue))
+      }
   }
   match normalize_headers(headers, verb) {
-    Err(reason) => Err(reason)
+    Err(reason) => Err(InvalidInput(reason))
     Ok(headers) => Ok({ verb, url, headers, body, })
   }
 }

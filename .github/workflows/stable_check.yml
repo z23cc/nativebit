@@ -337,87 +337,9 @@ jobs:
           })
           PY
 
-      - name: Build & lock <100KB wasm-gc web_preview (uncompressed)
+      - name: Check Web preview release
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          moon check --deny-warn --target wasm-gc examples/web_preview
-          moon test --target wasm-gc -p z23cc/nativebit/examples/web_preview
-          moon build --target wasm-gc --release --strip examples/web_preview
-          python3 - <<'PY'
-          import os, sys
-          wasm_path = "_build/wasm-gc/release/build/examples/web_preview/web_preview.wasm"
-          size = os.path.getsize(wasm_path)
-          limit = 102400
-          data = open(wasm_path, "rb").read()
-          i = 8
-          defined_funcs = None
-          while i < len(data):
-              sec_id = data[i]; i += 1
-              shift = 0; sec_len = 0
-              while True:
-                  b = data[i]; i += 1
-                  sec_len |= (b & 0x7f) << shift
-                  if not (b & 0x80): break
-                  shift += 7
-              if sec_id == 3:
-                  j = i; shift = 0; cnt = 0
-                  while True:
-                      b = data[j]; j += 1
-                      cnt |= (b & 0x7f) << shift
-                      if not (b & 0x80): break
-                      shift += 7
-                  defined_funcs = cnt
-                  break
-              i += sec_len
-          max_funcs = 484
-          print(f"web_preview.wasm uncompressed size = {size} bytes (limit < {limit} bytes, headroom = {limit - size} bytes), defined_funcs = {defined_funcs} (limit <= {max_funcs})")
-          if size >= limit:
-              sys.exit(f"SIZE GATE FAILED: {size} >= {limit}")
-          if defined_funcs is None or defined_funcs > max_funcs:
-              sys.exit(f"DCE FUNC COUNT GATE FAILED: {defined_funcs} > {max_funcs}")
-          PY
-          node - <<'JS'
-          const fs = require("fs");
-          const buf = fs.readFileSync("_build/wasm-gc/release/build/examples/web_preview/web_preview.wasm");
-          const mod = new WebAssembly.Module(buf);
-          const imports = WebAssembly.Module.imports(mod);
-          if (imports.length !== 0) {
-            throw new Error("Expected zero wasm imports, got: " + JSON.stringify(imports));
-          }
-          const e = new WebAssembly.Instance(mod, {}).exports;
-          const n0 = e.nb_web_init(800, 520, 2);
-          if (n0 < 64 || (e.nb_web_packet_u32(0) >>> 0) !== 0x5046424e) {
-            throw new Error("Invalid initial NBFP v1 packet");
-          }
-          const c0 = e.nb_web_packet_u32(3) >>> 0;
-          // Right-click must not flip theme
-          e.nb_web_push_pointer(720, 40, 0, 2, 1);
-          e.nb_web_push_pointer(720, 40, 2, 2, 1);
-          e.nb_web_frame(16, 800, 520, 2);
-          if ((e.nb_web_packet_u32(3) >>> 0) !== c0) throw new Error("Right-click flipped theme");
-          // Primary click flips theme
-          e.nb_web_push_pointer(720, 40, 0, 0, 2);
-          e.nb_web_push_pointer(720, 40, 2, 0, 2);
-          e.nb_web_frame(32, 800, 520, 2);
-          const c1 = e.nb_web_packet_u32(3) >>> 0;
-          if (c1 === c0) throw new Error("Primary click did not flip clear color");
-          // Discrete wheel drives needs_frame to convergence
-          e.nb_web_push_scroll(200, 200, 0, 60, 0);
-          e.nb_web_frame(48, 800, 520, 2);
-          if (e.nb_web_needs_frame() !== 1) throw new Error("Expected needs_frame=1 during inertia");
-          let t = 64, ticks = 0;
-          while (e.nb_web_needs_frame() === 1 && ticks < 200) {
-            e.nb_web_frame(t, 800, 520, 2);
-            t += 16;
-            ticks++;
-          }
-          if (e.nb_web_needs_frame() !== 0) throw new Error("Inertia did not settle");
-          e.nb_web_push_key(48, 0, 0);
-          const n2 = e.nb_web_frame(t + 16, 800, 520, 2);
-          if (n2 < 64) throw new Error("Post-interaction packet invalid");
-          console.log("wasm-gc Node smoke PASS:", { n0, c0: c0.toString(16), c1: c1.toString(16), ticks, n2 });
-          JS
-          python3 bench/run_bench.py --mode ci --skip-native
+        run: python3 -B scripts/check_web_preview.py
 
       - name: Setup MSVC dev env for Windows wire-abi-parity
         if: matrix.os == 'windows-latest'

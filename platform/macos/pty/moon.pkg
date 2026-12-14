@@ -1,0 +1,9 @@
+import {
+  "z23cc/nativebit/terminal",
+}
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "pty.c" ],
+)

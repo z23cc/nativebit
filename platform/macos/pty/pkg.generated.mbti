@@ -1,0 +1,42 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/macos/pty"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror PtyError {
+  StartFailed(Int32)
+  ReadFailed(Int32)
+  WriteFailed(Int32)
+  ResizeFailed(Int32)
+  InvalidOffset(Int32)
+  InputClosed
+}
+
+// Types and methods
+pub struct Session {
+  // private fields
+}
+pub fn Session::close(Self) -> Unit
+pub fn Session::read(Self, max_bytes? : Int32) -> Bytes raise PtyError
+pub fn Session::resize(Self, Int32, Int32) -> Unit raise PtyError
+pub fn Session::start(Int32, Int32) -> Self raise PtyError
+pub fn Session::status(Self) -> Status
+pub fn Session::write(Self, Bytes, offset? : Int32) -> Int32 raise PtyError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Status {
+  Running
+  Draining
+  Exited(Int32)
+  Closed
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,73 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/terminal"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn clamp_columns(Int32) -> Int32
+
+pub fn clamp_rows(Int32) -> Int32
+
+pub fn encode_key(Key) -> Bytes
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Cell {
+  character : Char
+  style : Style
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Color {
+  Default
+  Indexed(Int32)
+  Rgb(Int32, Int32, Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Key {
+  Text(String)
+  Enter
+  Backspace
+  Tab
+  Escape
+  Up
+  Down
+  Right
+  Left
+  Home
+  End
+  Delete
+  PageUp
+  PageDown
+  Control(Char)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Style {
+  foreground : Color
+  background : Color
+  bold : Bool
+  underline : Bool
+  inverse : Bool
+}
+
+pub struct Terminal {
+  // private fields
+}
+pub fn Terminal::cursor(Self) -> (Int32, Int32)
+pub fn Terminal::cursor_visible(Self) -> Bool
+pub fn Terminal::feed(Self, Bytes) -> Unit
+pub fn Terminal::finish(Self) -> Unit
+pub fn Terminal::new(Int32, Int32, scrollback? : Int32) -> Self
+pub fn Terminal::resize(Self, Int32, Int32) -> Unit
+pub fn Terminal::screen(Self) -> Array[Array[Cell]]
+pub fn Terminal::transcript(Self) -> Array[String]
+
+// Type aliases
+
+// Traits

@@ -12,6 +12,7 @@ pub(all) enum StreamPostResult {
 priv enum ScrollTarget {
   ByKey(UInt64)
   RevealActive(@engine.StableId)
+  RevealText(@engine.StableId)
   ByCommand(UInt64, UInt64) // (command id, target key)
 }
 
@@ -104,6 +105,7 @@ pub struct Runtime[State, Msg] {
   )?
   priv mut last_synced_geom : (UInt32, Int32, @nb.Rect, Bool)?
   priv mut last_cursor : CursorKind
+  priv mut text_reveal_tokens : Map[UInt64, UInt64]
   priv pending_scroll_requests : Array[(ScrollTarget, Double, Double)]
   // P2.3: Dual-mode background StreamGate host (user-first drain in ascending stream_id order)
   priv stream_gate : @engine.StreamGate
@@ -194,8 +196,8 @@ pub fn[State, Msg] Runtime::new(
     state: initial_state,
     arena: @engine.FrameArena::new(),
     scene: @engine.Scene::new(),
-    pending_actions: { entries: [], has_var_vl: false, },
-    accepted_actions: { entries: [], has_var_vl: false, },
+    pending_actions: { entries: [], has_var_vl: false, reveal_targets: [], },
+    accepted_actions: { entries: [], has_var_vl: false, reveal_targets: [], },
     captured_msg: None,
     drag: None,
     swallowed_pointer_seq: 0U,
@@ -221,6 +223,7 @@ pub fn[State, Msg] Runtime::new(
     last_synced_model: None,
     last_synced_geom: None,
     last_cursor: Arrow,
+    text_reveal_tokens: Map([]),
     pending_scroll_requests: [],
     stream_gate: @engine.StreamGate::new(),
     replace_pending: Map([]),
@@ -1511,8 +1514,22 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
     self.scene.sync_springs_after_reconcile(self.arena)
     self.pending_ax_by_pk = Map([])
     self.pending_ax_max_role = 0U
-    if !ax_arena_map.is_empty() {
+    if !ax_arena_map.is_empty() || !next_actions.reveal_targets.is_empty() {
       let ids = self.scene.stable_ids_in_arena_order(self.arena)
+      if !next_actions.reveal_targets.is_empty() {
+        let tokens = Map([])
+        for (arena_idx, token) in next_actions.reveal_targets {
+          let id = ids[arena_idx]
+          if id.is_present() {
+            let key = stable_key(id)
+            if token != 0UL && self.text_reveal_tokens.get(key) != Some(token) {
+              self.pending_scroll_requests.push((RevealText(id), 0.0, 0.0))
+            }
+            tokens[key] = token
+          }
+        }
+        self.text_reveal_tokens = tokens
+      }
       for arena_idx, data in ax_arena_map {
         if arena_idx >= 0 &&
           arena_idx < ids.length() &&
@@ -1524,6 +1541,9 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
           }
         }
       }
+    }
+    if next_actions.reveal_targets.is_empty() {
+      self.text_reveal_tokens.clear()
     }
     if self.captured_msg is Some(_) &&
       !self.scene.captured_pointer().is_present() {
@@ -2415,8 +2435,9 @@ fn[State, Msg] Runtime::apply_keyed_scroll(
 }
 
 ///|
-fn[State, Msg] Runtime::flush_pending_scroll_requests(
+fn[State, Msg, T : @engine.TextLayoutPort] Runtime::flush_pending_scroll_requests(
   self : Runtime[State, Msg],
+  shaper : T,
 ) -> Unit {
   if self.pending_scroll_requests.is_empty() {
     return
@@ -2442,6 +2463,20 @@ fn[State, Msg] Runtime::flush_pending_scroll_requests(
         }
         self.finish_command(cid, if found { Done } else { MissingTarget })
       }
+      RevealText(id) =>
+        if self.get_text_input_action(id) is Some(act) &&
+          !act.value.has_marked() {
+          let _ = self.scene.apply_text_edit_overlay(
+            id,
+            act.value,
+            act.overlay_style,
+            false,
+            true,
+            self.viewport_w_pt,
+            self.viewport_h_pt,
+            shaper,
+          )
+        }
       RevealActive(fid) =>
         if self.scene.focused_id() == fid {
           match self.get_active_descendant_action(fid) {
@@ -4111,7 +4146,7 @@ fn[
 
     // 3.5a Post-layout PersistSlice restore & ScrollRequest execution (sees fresh total_rows, lr.h & newly mounted nodes)
     self.step_pending_persist_restore(work_map, host)
-    self.flush_pending_scroll_requests()
+    self.flush_pending_scroll_requests(guard_shaper)
 
     // 3.5b Level-triggered VirtualList window convergence (strictly at most 1 bounded pass,
     // zero while-loop): catches wheel/inertia bucket crosses, programmatic ScrollRequests,

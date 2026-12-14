@@ -73,6 +73,7 @@ pub fn[Out] view(
       multiline=true,
       tab_inserts=true,
       line_number_color=muted,
+      reveal_selection=state.reveal,
       on_edit_op=(edit, op) => EditWithHistory(edit, op),
     )
     .key(1UL)

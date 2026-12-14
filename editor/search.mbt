@@ -46,6 +46,7 @@ fn State::select_match(self : State, start : Int32) -> State {
   let finish = start + self.query.committed_text().length()
   {
     ..self,
+    reveal: self.reveal + 1UL,
     edit: {
       ..self.edit,
       anchor: start,
@@ -82,7 +83,12 @@ fn State::record_replacement(
     (next.anchor, next.focus),
   )
   match op {
-    Some(op) => { ..self.with_edit(next), history: self.history.push(op), }
+    Some(op) =>
+      {
+        ..self.with_edit(next),
+        history: self.history.push(op),
+        reveal: self.reveal + 1UL,
+      }
     None => self.with_edit(next)
   }
 }

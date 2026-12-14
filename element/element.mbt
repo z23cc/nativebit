@@ -10,6 +10,7 @@ pub(all) struct TextInputAction[Msg] {
   overlay_style : @engine.TextOverlayStyle
   multiline : Bool
   tab_inserts : Bool
+  reveal_selection : UInt64?
 }
 
 ///|
@@ -395,8 +396,10 @@ pub fn[Msg] text(
 ///|
 /// Controlled scrollable TextInput builder (`docs/phase2-spec.md` §2):
 /// Outer box owns `ctrl_focusable | ctrl_text_input`, scrolling (`Overflow::Clip`), pointer capture,
-/// and `ActionEntry.text_input`; single inner `Text` leaf holds `value.text` + `ctrl_editable_text`
+/// and `ActionEntry.text_input`; the editable `Text` leaf holds `value.text` + `ctrl_editable_text`
 /// and renders pure-data `TextOverlay` in 4-layer paint order (zero closures in `Scene`).
+/// In multiline mode, `line_number_color` enables a line-number gutter.
+/// Changing `reveal_selection` to a nonzero token reveals the selection focus after layout.
 pub fn[Msg] text_input(
   value : @engine.TextEditState,
   on_edit : (@engine.TextEditState) -> Msg,
@@ -405,6 +408,7 @@ pub fn[Msg] text_input(
   color~ : @nb.Color = @nb.Color::rgb(241, 245, 249),
   multiline~ : Bool = false,
   line_number_color? : @nb.Color,
+  reveal_selection? : UInt64,
   tab_inserts~ : Bool = false,
   overlay_style~ : @engine.TextOverlayStyle = @engine.TextOverlayStyle::default(),
   filter? : (@engine.TextEditState, @engine.TextEditState) -> @engine.TextEditState,
@@ -472,6 +476,7 @@ pub fn[Msg] text_input(
     overlay_style,
     multiline,
     tab_inserts,
+    reveal_selection,
   }
   let outer_layout : @engine.LayoutStyle = if multiline {
     {
@@ -1195,6 +1200,7 @@ pub fn[Msg, Out] Element::map(
             overlay_style: ti.overlay_style,
             multiline: ti.multiline,
             tab_inserts: ti.tab_inserts,
+            reveal_selection: ti.reveal_selection,
           })
         None => None
       }
@@ -1309,6 +1315,7 @@ pub fn[Msg, Out] Element::map(
 pub struct ActionTable[Msg] {
   priv entries : Array[ActionEntry[Msg]]
   priv has_var_vl : Bool
+  priv reveal_targets : Array[(Int32, UInt64)]
 }
 
 ///|
@@ -1520,7 +1527,8 @@ fn[Msg] lower_with_ax_data(
   arena.clear()
   let entries : Array[ActionEntry[Msg]] = []
   let ax_map : Map[Int32, AxData] = Map([])
-  let root_idx = lower_node(root, -1, arena, entries, ax_map)
+  let reveal_targets = []
+  let root_idx = lower_node(root, -1, arena, entries, ax_map, reveal_targets)
   arena.set_root(root_idx)
   let mut has_var_vl = false
   for e in entries {
@@ -1529,7 +1537,7 @@ fn[Msg] lower_with_ax_data(
       break
     }
   }
-  ({ entries, has_var_vl, }, ax_map)
+  ({ entries, has_var_vl, reveal_targets, }, ax_map)
 }
 
 ///|
@@ -1539,6 +1547,7 @@ fn[Msg] lower_node(
   arena : @engine.FrameArena,
   entries : Array[ActionEntry[Msg]],
   ax_map : Map[Int32, AxData],
+  reveal_targets : Array[(Int32, UInt64)],
 ) -> Int32 {
   el.seal()
   let mut flags = el.control_flags
@@ -1681,7 +1690,14 @@ fn[Msg] lower_node(
         None => ()
       }
       for i = 0; i < kids.length(); i = i + 1 {
-        let child_arena_idx = lower_node(kids[i], idx, arena, entries, ax_map)
+        let child_arena_idx = lower_node(
+          kids[i],
+          idx,
+          arena,
+          entries,
+          ax_map,
+          reveal_targets,
+        )
         if el.text_child_index == i {
           arena.set_text_target(idx, child_arena_idx)
         }
@@ -1736,6 +1752,11 @@ fn[Msg] lower_node(
       }
       idx
     }
+  }
+  if slot >= 0 &&
+    entries[slot].text_input is Some(input) &&
+    input.reveal_selection is Some(token) {
+    reveal_targets.push((idx, token))
   }
   // A ComboBox changes its Esc/Tab bindings as it opens and closes. Resolve
   // these from the live control at L2.5, never twice against the frozen map.

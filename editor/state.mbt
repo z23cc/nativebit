@@ -25,6 +25,7 @@ pub struct State {
   priv source : String
   priv edit : @engine.TextEditState
   priv history : @engine.EditHistory
+  priv reveal : UInt64
   priv language : Language
   priv syntax : Array[@engine.TextSpan]
   priv query : @engine.TextEditState
@@ -38,6 +39,7 @@ pub fn State::new(text : String, language~ : Language = PlainText) -> State {
     source: text,
     edit: @engine.TextEditState::new(text~),
     history: @engine.EditHistory::empty(),
+    reveal: 0UL,
     language,
     syntax: syntax_spans(text, language),
     query: @engine.TextEditState::new(),
@@ -115,14 +117,14 @@ pub fn update(state : State, msg : Msg) -> State {
     Undo =>
       if state.can_undo() {
         let (edit, history, _) = state.history.undo(state.edit)
-        { ..state.with_edit(edit), history, }
+        { ..state.with_edit(edit), history, reveal: state.reveal + 1UL, }
       } else {
         state
       }
     Redo =>
       if state.can_redo() {
         let (edit, history, _) = state.history.redo(state.edit)
-        { ..state.with_edit(edit), history, }
+        { ..state.with_edit(edit), history, reveal: state.reveal + 1UL, }
       } else {
         state
       }

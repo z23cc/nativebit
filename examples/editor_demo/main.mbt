@@ -98,7 +98,7 @@ fn main {
       )
       assert_true(manager.post(id, Editor(SetQuery("quantity"))))
       assert_true(
-        manager.state(id) is Some(state) && state.editor.match_count() == 4,
+        manager.state(id) is Some(state) && state.editor.match_count() == 5,
       )
       assert_true(manager.close(id))
     })

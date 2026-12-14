@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [模块订阅](#710-模块订阅与任务归属) · [视图复用](#711-局部更新与子树复用) · [布局复用](#712-布局复用与工作量统计) · [Web 重绘](#713-web-局部重绘) · [Metal 重绘](#714-macos-metal-局部重绘) · [D3D11 重绘](#715-windows-d3d11-局部重绘) · [macOS 多窗口](#716-macos-多窗口) · [Windows 多窗口](#717-windows-多窗口) · [验证记录](#74-本地验证记录)
 
-**已集成到 7.19**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+**已集成到 7.20**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
 Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -448,3 +448,7 @@ Windows 与 macOS 使用同一个 [WindowManager](../platform/desktop/windows.mb
 ## 7.19 Workspace snapshots
 
 保存并恢复工作区布局。参见[接口和验证步骤](workspace.md)及[示例源码](../examples/workspace_demo/)。
+
+## 7.20 File tree and directory watches
+
+异步列出目录并监听文件变化。参见[接口和验证步骤](files.md)及[示例源码](../examples/files_demo/)。

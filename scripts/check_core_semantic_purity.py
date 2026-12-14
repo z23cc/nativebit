@@ -19,6 +19,7 @@ PURE_PACKAGES = (
     ".", "cmd/main", "engine", "element", "headless", "base", "http",
     "dock",
     "workspace",
+    "filetree",
     "examples/workbench_app", "examples/gallery_app", "examples/logviewer_app", "examples/explorer_app",
 )
 

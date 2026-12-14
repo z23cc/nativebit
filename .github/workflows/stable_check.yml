@@ -427,6 +427,9 @@ jobs:
       - name: Native Workspace snapshots checks
         run: moon test --target native --deny-warn platform/macos/workspace_store
 
+      - name: Native File tree and directory watches checks
+        run: moon test --target native --deny-warn platform/macos/files
+
       - name: Test Windows library build isolation
         run: python3 -B scripts/test_build_windows_host.py -v
 

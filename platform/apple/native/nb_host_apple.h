@@ -27,6 +27,19 @@ uint32_t nb_host_register_sf_symbol(
     float *out_size_pt2,
     uint32_t *out_epoch);
 
+// Monospace code paragraph: same outputs as nb_host_shape_paragraph. `spans` holds `span_count`
+// (start, end-exclusive, RGBA8 color) UTF-16 triples; uncovered text draws with the DrawShape tint.
+uint32_t nb_host_shape_code(
+    int64_t app_handle,
+    const uint16_t *utf16,
+    int32_t utf16_len,
+    float font_size_pt,
+    float max_w_pt,
+    const uint32_t *spans,
+    int32_t span_count,
+    uint32_t *out_meta,
+    float *out_size);
+
 // Background GPU submission gate (`docs/phase4-spec.md` §3.2).
 // allowed == 0 atomically blocks every new command buffer (submits return NB_SUBMIT_RETRY / 0);
 // in-flight command buffers keep draining and are counted lock-free until their completion handler runs.

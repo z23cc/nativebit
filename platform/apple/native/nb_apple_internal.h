@@ -77,7 +77,12 @@ typedef struct {
 @property(nonatomic, assign) float heightPt;
 @property(nonatomic, assign) int32_t lineCount;
 @property(nonatomic, assign) NbHostShapedLine *lines;
+// Set by `nb_host_shape_code`; CTRuns may carry `NB_CODE_COLOR_ATTR` overriding the DrawShape tint.
+@property(nonatomic, assign) BOOL spanColors;
 @end
+
+// Attributed-string key whose NSNumber value is an RGBA8 color (`@nb.Color` packing).
+#define NB_CODE_COLOR_ATTR CFSTR("NbCodeColorRGBA8")
 
 @interface NbHostIconEntry : NSObject
 @property(nonatomic, assign) uint32_t iconId;

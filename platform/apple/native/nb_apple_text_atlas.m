@@ -912,12 +912,24 @@ static BOOL nb_append_shaped_line(
   return YES;
 }
 
-uint32_t nb_host_shape_paragraph(
+static CTFontRef nb_create_code_font(CGFloat size_pt) {
+  CTFontRef font = CTFontCreateWithName(CFSTR("Menlo"), size_pt, NULL);
+  if (font == NULL) {
+    font = CTFontCreateUIFontForLanguage(kCTFontUIFontUserFixedPitch, size_pt, NULL);
+  }
+  return font;
+}
+
+// `code` selects the monospace font and applies `spans` (start, end, RGBA8 triples).
+static uint32_t nb_shape_paragraph_impl(
     int64_t app_handle,
     const uint16_t *utf16,
     int32_t utf16_len,
     float font_size_pt,
     float max_w_pt,
+    BOOL code,
+    const uint32_t *spans,
+    int32_t span_count,
     uint32_t *out_meta,
     float *out_size) {
   if (out_meta == NULL || out_size == NULL) {
@@ -938,7 +950,9 @@ uint32_t nb_host_shape_paragraph(
     double suggest_w = constrained ? ((max_w_pt > 0.0f) ? (double)max_w_pt : 1.0e-3) : 1.0e7;
     int32_t len = (utf16 != NULL && utf16_len > 0) ? utf16_len : 0;
 
-    CTFontRef base_font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, (CGFloat)size_pt, NULL);
+    CTFontRef base_font =
+        code ? nb_create_code_font((CGFloat)size_pt)
+             : CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, (CGFloat)size_pt, NULL);
     if (base_font == NULL) {
       return 0;
     }
@@ -969,7 +983,27 @@ uint32_t nb_host_shape_paragraph(
       NSDictionary *attrs = @{
         (__bridge NSString *)kCTFontAttributeName : (__bridge id)base_font,
       };
-      NSAttributedString *attr_str = [[NSAttributedString alloc] initWithString:str attributes:attrs];
+      NSMutableAttributedString *attr_str =
+          [[NSMutableAttributedString alloc] initWithString:str attributes:attrs];
+      if (code && spans != NULL) {
+        for (int32_t si = 0; si < span_count; si++) {
+          int64_t s = (int64_t)(int32_t)spans[si * 3];
+          int64_t e = (int64_t)(int32_t)spans[si * 3 + 1];
+          // Out-of-range ranges would raise NSRangeException, so clamp before applying.
+          if (s < 0) {
+            s = 0;
+          }
+          if (e > len) {
+            e = len;
+          }
+          if (s >= e) {
+            continue;
+          }
+          [attr_str addAttribute:(__bridge NSString *)NB_CODE_COLOR_ATTR
+                           value:@(spans[si * 3 + 2])
+                           range:NSMakeRange((NSUInteger)s, (NSUInteger)(e - s))];
+        }
+      }
       CTTypesetterRef ts = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attr_str);
       if (ts == NULL) {
         nb_free_shaped_lines(lines, count);
@@ -1088,6 +1122,7 @@ uint32_t nb_host_shape_paragraph(
     para.heightPt = total_h;
     para.lineCount = count;
     para.lines = lines;
+    para.spanColors = code && span_count > 0;
     domain.shapeTable[@(sid)] = para;
     uint64_t shape_cpu_t1_ns = nb_host_thread_cpu_ns();
     uint64_t shape_wall_t1_ns = nb_host_now_ns();
@@ -1108,6 +1143,33 @@ uint32_t nb_host_shape_paragraph(
     out_size[1] = total_h;
     return sid;
   }
+}
+
+uint32_t nb_host_shape_paragraph(
+    int64_t app_handle,
+    const uint16_t *utf16,
+    int32_t utf16_len,
+    float font_size_pt,
+    float max_w_pt,
+    uint32_t *out_meta,
+    float *out_size) {
+  return nb_shape_paragraph_impl(
+      app_handle, utf16, utf16_len, font_size_pt, max_w_pt, NO, NULL, 0, out_meta, out_size);
+}
+
+uint32_t nb_host_shape_code(
+    int64_t app_handle,
+    const uint16_t *utf16,
+    int32_t utf16_len,
+    float font_size_pt,
+    float max_w_pt,
+    const uint32_t *spans,
+    int32_t span_count,
+    uint32_t *out_meta,
+    float *out_size) {
+  return nb_shape_paragraph_impl(
+      app_handle, utf16, utf16_len, font_size_pt, max_w_pt, YES, spans,
+      (spans != NULL && span_count > 0) ? span_count : 0, out_meta, out_size);
 }
 
 int32_t nb_host_shape_read_lines(

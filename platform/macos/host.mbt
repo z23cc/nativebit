@@ -125,6 +125,20 @@ extern "C" fn nb_host_shape_paragraph(
 ) -> UInt32 = "nb_host_shape_paragraph"
 
 ///|
+#borrow(text, spans, out_meta, out_size)
+extern "C" fn nb_host_shape_code(
+  app_handle : Int64,
+  text : String,
+  utf16_len : Int32,
+  font_size_pt : Float,
+  max_w_pt : Float,
+  spans : FixedArray[UInt32],
+  span_count : Int32,
+  out_meta : FixedArray[UInt32],
+  out_size : FixedArray[Float],
+) -> UInt32 = "nb_host_shape_code"
+
+///|
 #borrow(out_ints, out_floats)
 extern "C" fn nb_host_shape_read_lines(
   app_handle : Int64,
@@ -1390,6 +1404,7 @@ pub struct MacosTextShaper {
   priv size_buf : FixedArray[Float]
   priv mut ints_buf : FixedArray[Int32]
   priv mut floats_buf : FixedArray[Float]
+  priv mut spans_buf : FixedArray[UInt32]
   priv caret_x_buf : FixedArray[Float]
   priv utf16_idx_buf : FixedArray[Int32]
 }
@@ -1404,6 +1419,7 @@ pub fn MacosTextShaper::new(app : AppContext) -> MacosTextShaper {
     size_buf: FixedArray::make(2, 0.0),
     ints_buf: FixedArray::make(16, 0),
     floats_buf: FixedArray::make(72, 0.0),
+    spans_buf: FixedArray::make(0, 0U),
     caret_x_buf: FixedArray::make(1, 0.0),
     utf16_idx_buf: FixedArray::make(1, 0),
   }
@@ -1424,6 +1440,7 @@ pub fn MacosTextShaper::for_window(
     size_buf: FixedArray::make(2, 0.0),
     ints_buf: FixedArray::make(16, 0),
     floats_buf: FixedArray::make(72, 0.0),
+    spans_buf: FixedArray::make(0, 0U),
     caret_x_buf: FixedArray::make(1, 0.0),
     utf16_idx_buf: FixedArray::make(1, 0),
   }
@@ -1480,6 +1497,57 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_paragraph(
     self.meta_buf,
     self.size_buf,
   )
+  self.read_shaped(h, sid)
+}
+
+///|
+pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_code(
+  self,
+  text,
+  font_size_pt,
+  max_w_pt,
+  spans,
+) {
+  let h = self.target_handle()
+  if h == 0L {
+    return {
+      shape_id: 0U,
+      font_epoch: 0U,
+      width_pt: 0.0,
+      height_pt: 0.0,
+      lines: [],
+    }
+  }
+  let need = spans.length() * 3
+  if self.spans_buf.length() < need {
+    self.spans_buf = FixedArray::make(need, 0U)
+  }
+  for i, span in spans {
+    self.spans_buf[i * 3] = span.start.reinterpret_as_uint()
+    self.spans_buf[i * 3 + 1] = span.end.reinterpret_as_uint()
+    self.spans_buf[i * 3 + 2] = span.color.to_uint()
+  }
+  let sid = nb_host_shape_code(
+    h,
+    text,
+    text.length(),
+    font_size_pt,
+    max_w_pt,
+    self.spans_buf,
+    spans.length(),
+    self.meta_buf,
+    self.size_buf,
+  )
+  self.read_shaped(h, sid)
+}
+
+///|
+/// Collect the metadata and lines written by the last host shaping call.
+fn MacosTextShaper::read_shaped(
+  self : MacosTextShaper,
+  h : Int64,
+  sid : UInt32,
+) -> @engine.ShapedParagraph {
   let epoch = self.meta_buf[1]
   if sid != 0U && epoch != 0U {
     self.last_font_epoch = epoch

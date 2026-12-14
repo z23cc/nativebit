@@ -1291,6 +1291,13 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           if (run_font == NULL) {
             continue;
           }
+          uint32_t run_color = color_rgba;
+          if (para.spanColors) {
+            CFTypeRef span_color = CFDictionaryGetValue(attrs, NB_CODE_COLOR_ATTR);
+            if (span_color != NULL && CFGetTypeID(span_color) == CFNumberGetTypeID()) {
+              run_color = [(__bridge NSNumber *)span_color unsignedIntValue];
+            }
+          }
           CGGlyph *rg = (CGGlyph *)malloc((size_t)rc * sizeof(CGGlyph));
           CGPoint *rp = (CGPoint *)malloc((size_t)rc * sizeof(CGPoint));
           if (rg == NULL || rp == NULL) {
@@ -1350,7 +1357,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             inst.v0 = (float)cg.tex_y * inv;
             inst.u1 = (float)(cg.tex_x + cg.tex_w) * inv;
             inst.v1 = (float)(cg.tex_y + cg.tex_h) * inv;
-            inst.color_rgba = color_rgba;
+            inst.color_rgba = run_color;
             inst.opacity = node_opacity;
             inst.is_color = cg.is_color ? 1U : 0U;
             inst.page_index = (uint32_t)cg.page_index;

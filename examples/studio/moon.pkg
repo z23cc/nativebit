@@ -1,0 +1,31 @@
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/env",
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/base",
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/platform/macos" @host,
+  "z23cc/nativebit/streams",
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/dock",
+  "z23cc/nativebit/workspace",
+  "z23cc/nativebit/platform/macos/workspace_store",
+  "z23cc/nativebit/filetree",
+  "z23cc/nativebit/platform/macos/files",
+  "z23cc/nativebit/editor",
+  "z23cc/nativebit/terminal",
+  "z23cc/nativebit/platform/macos/pty",
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
+
+options(
+  "native-stub": [ "document.c" ],
+  link: {
+    "native": {
+      "cc-link-flags": "_build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
+    },
+  },
+)

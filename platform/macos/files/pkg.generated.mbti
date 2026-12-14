@@ -1,0 +1,23 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/macos/files"
+
+import {
+  "z23cc/nativebit/filetree",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Service {
+  // private fields
+}
+pub fn Service::active(Self) -> Bool
+pub fn Service::dispose(Self) -> Unit
+pub fn Service::new(String) -> Self
+pub fn Service::pump(Self, @filetree.Tree) -> Bool
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,75 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/filetree"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const MAX_ENTRIES : Int32 = 256
+
+pub const MAX_FOLDER_DEPTH : Int32 = 12
+
+pub const MAX_OPEN_FOLDERS : Int32 = 16
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Entry {
+  name : String
+  kind : Kind
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FolderStatus {
+  Loading
+  Ready(truncated~ : Bool, watch_error~ : String?)
+  Failed(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Kind {
+  Directory
+  File
+  Symlink
+  Other
+}
+
+pub(all) struct Listing {
+  entries : Array[Entry]
+  truncated : Bool
+  watch_error : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Row {
+  path : String
+  name : String
+  kind : Kind
+  depth : Int32
+  folder : FolderStatus?
+}
+
+pub struct Scan {
+  path : String
+  folder_id : Int64
+  // private fields
+}
+
+pub struct Tree {
+  // private fields
+}
+pub fn Tree::complete(Self, Scan, Result[Listing, String]) -> Bool
+pub fn Tree::folder_id(Self, String) -> Int64?
+pub fn Tree::new() -> Self
+pub fn Tree::next_scan(Self) -> Scan?
+pub fn Tree::refresh(Self, String) -> Bool
+pub fn Tree::rows(Self) -> Array[Row]
+pub fn Tree::select(Self, String) -> Bool
+pub fn Tree::selected(Self) -> String?
+pub fn Tree::toggle(Self, String) -> Bool
+
+// Type aliases
+
+// Traits

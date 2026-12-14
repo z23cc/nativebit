@@ -1,0 +1,55 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/streams"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror Utf8Error {
+  ChunkTooLarge
+  InvalidUtf8
+  IncompleteUtf8
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum PostResult {
+  Accepted
+  Backpressured
+  Dropped
+  Duplicate
+  Gap(UInt64)
+}
+
+pub struct StreamGroup[H, T, P, E] {
+  // private fields
+}
+pub fn[H, T, P, E] StreamGroup::active(Self[H, T, P, E]) -> Bool
+pub fn[H, T, P, E] StreamGroup::cancel(Self[H, T, P, E], Int32) -> Bool
+pub fn[H, T, P, E] StreamGroup::dispose(Self[H, T, P, E]) -> Unit
+pub fn[H, T, P, E] StreamGroup::new(Int32, (H) -> Unit) -> Self[H, T, P, E]
+pub fn[H, T, P, E] StreamGroup::poll(Self[H, T, P, E]) -> (Int32, Update[T, P, E])?
+pub fn[H, T, P, E] StreamGroup::post(Self[H, T, P, E], Int32, Update[T, P, E]) -> PostResult
+pub fn[H, T, P, E] StreamGroup::start(Self[H, T, P, E], Int32, () -> H, after? : UInt64) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Update[T, P, E] {
+  Data(UInt64, T)
+  Progress(P)
+  End(Result[Unit, E])
+}
+
+pub struct Utf8Decoder {
+  // private fields
+}
+pub fn Utf8Decoder::finish(Self) -> Unit raise Utf8Error
+pub fn Utf8Decoder::new(Int32) -> Self
+pub fn Utf8Decoder::push(Self, Bytes) -> String raise Utf8Error
+
+// Type aliases
+
+// Traits

@@ -430,6 +430,9 @@ jobs:
       - name: Native File tree and directory watches checks
         run: moon test --target native --deny-warn platform/macos/files
 
+      - name: Native Terminal and PTY checks
+        run: moon test --target native --deny-warn platform/macos/pty
+
       - name: Test Windows library build isolation
         run: python3 -B scripts/test_build_windows_host.py -v
 

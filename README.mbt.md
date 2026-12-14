@@ -6,7 +6,7 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 8.1** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
+**Phase 8.2** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
 
 ## What to try
 
@@ -40,6 +40,7 @@ Run these examples from a checkout on macOS after `bash scripts/build_macos_host
 - [File tree and directory watches](docs/files.md) · [Source](examples/files_demo/)
 - [Bounded streams](docs/streams.md) · [Source](examples/streams_demo/)
 - [Code editor](docs/editor.md) · [Source](examples/editor_demo/)
+- [Terminal and PTY](docs/terminal.md) · [Source](examples/terminal_demo/)
 
 ## Quick Start
 

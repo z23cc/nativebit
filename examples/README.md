@@ -13,6 +13,7 @@ To see how cancellation works, send a slow request, open a second tab and send a
 - [File tree and directory watches](files_demo/) · [Guide](../docs/files.md)
 - [Bounded streams](streams_demo/) · [Guide](../docs/streams.md)
 - [Code editor](editor_demo/) · [Guide](../docs/editor.md)
+- [Terminal and PTY](terminal_demo/) · [Guide](../docs/terminal.md)
 - [Peer windows](peers_app/app.mbt) runs two independent counters on [macOS](peers/) and [Windows](peers_win/). Move the smaller window aside, send a point to the other window and close one. The next send reopens its counterpart with a fresh ID. See the [launch commands](../docs/phase7.md#716-macos-多窗口).
 - [Workbench](workbench_app/) combines a virtual list, text editing and a command palette.
 - [Gallery](gallery_app/) shows controls, keyboard navigation and accessibility.

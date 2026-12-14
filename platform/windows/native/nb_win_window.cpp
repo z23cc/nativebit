@@ -17,6 +17,7 @@
 #include <shobjidl.h>
 #include <windowsx.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -766,14 +767,6 @@ NbWinWindowContext *nb_new_window_ctx(NbWinAppContext *app) {
   return win;
 }
 
-bool nb_has_physical_window(NbWinAppContext *app) {
-  NbWinSrwReadGuard g(&app->windows_lock);
-  for (const auto &kv : app->windows) {
-    if (kv.second != nullptr && kv.second->alive && !kv.second->is_logical_test) return true;
-  }
-  return false;
-}
-
 // --- Dialogs (NBDG v1) -----------------------------------------------------------------------
 
 bool nb_valid_utf8_no_nul(const uint8_t *s, uint32_t n) {
@@ -1005,28 +998,34 @@ bool nb_open_clipboard() {
 void nb_destroy_window_internal(NbWinWindowContext *win, bool unregister) {
   if (win == nullptr) return;
   NbWinAppContext *app = win->app;
-  win->alive = false;
-  if (app != nullptr) {
-    nb_dialog_cancel_for_window(app, win->window_id);
-    nb_win_ledger_purge_window(app, win->window_id, UINT32_MAX);
+  {
+    NbWinSrwWriteGuard g(&app->windows_lock);
+    win->alive = false;
+    if (unregister) app->windows.erase(win->window_id);
   }
+  nb_dialog_cancel_for_window(app, win->window_id);
   nb_win_uia_shutdown_window(win);
   nb_win_tsf_shutdown_window(win);
   nb_win_d3d11_window_detach(win);
-  if (app != nullptr && unregister) {
-    NbWinSrwWriteGuard g(&app->windows_lock);
-    app->windows.erase(win->window_id);
-  }
   if (win->hwnd != nullptr) {
     HWND h = win->hwnd;
     win->hwnd = nullptr;
     SetWindowLongPtrW(h, GWLP_USERDATA, 0);
     DestroyWindow(h);
   }
+  NbShellApp *sh = nb_shell(app);
   {
     NbWinSrwWriteGuard g(&g_shell_lock);
+    auto &keys = sh->blocked_keys;
+    const auto first_removed = std::remove_if(keys.begin(), keys.end(), [win](const NbBlockedKey &key) {
+      return key.window_id == win->window_id;
+    });
+    keys.erase(first_removed, keys.end());
     g_window_extras.erase(win);
   }
+  // Disconnect event producers before purging, including any callbacks during TSF shutdown.
+  nb_win_ledger_purge_window(app, win->window_id, UINT32_MAX);
+  nb_win_ledger_wake_ui(app);
   delete win;
 }
 
@@ -1199,11 +1198,11 @@ static int64_t nb_create_peer_window(
     bool unified_titlebar) {
   NbWinAppContext *app = nb_app_from_handle(app_handle);
   if (app == nullptr) return 0;
-  // W1 single-window contract (NB_SHELLCAP_MULTI_WINDOW == 0): reject a second physical window.
-  if (nb_has_physical_window(app)) return 0;
+  const DWORD thread_id = GetCurrentThreadId();
+  if (app->ui_thread_id != 0U && app->ui_thread_id != thread_id) return 0;
   nb_ensure_process_dpi_awareness();
   if (!nb_register_class()) return 0;
-  if (app->ui_thread_id == 0U) app->ui_thread_id = GetCurrentThreadId();
+  if (app->ui_thread_id == 0U) app->ui_thread_id = thread_id;
   (void)nb_shell(app);
   NbWinWindowContext *win = nb_new_window_ctx(app);
   // WM_NCCALCSIZE runs during CreateWindowExW, before the client area is measured.
@@ -1219,7 +1218,8 @@ static int64_t nb_create_peer_window(
   }
   win->hwnd = hwnd;
   nb_apply_frame_margins(win);
-  SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+  SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   // Size the client area to width_pt x height_pt at this monitor's DPI.
   const float s = nb_scale_for_hwnd(hwnd);
   const int32_t want_w = static_cast<int32_t>(std::lround(static_cast<double>(width_pt > 0 ? width_pt : 800) * s));

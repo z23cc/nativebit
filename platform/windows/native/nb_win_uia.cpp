@@ -85,6 +85,8 @@ using NbSnapPtr = std::shared_ptr<const NbAxSnapshot>;
 // Shared (refcounted) by the window and every live COM wrapper so a wrapper outliving its
 // window only ever observes `alive == false`.
 struct NbAxShared {
+  // Serializes provider app calls with shutdown. Take before the snapshot or ledger lock.
+  SRWLOCK app_lock = SRWLOCK_INIT;
   SRWLOCK lock = SRWLOCK_INIT;  // leaf lock
   bool alive = true;
   NbWinAppContext *app = nullptr;
@@ -165,6 +167,7 @@ std::vector<uint16_t> nb_decode_utf16(const uint8_t *raw, uint32_t cu) {
 }
 
 void nb_mark_queried(const std::shared_ptr<NbAxShared> &sh) {
+  NbWinSrwReadGuard app_guard(&sh->app_lock);
   bool became_active = false;
   NbWinAppContext *app = nullptr;
   {
@@ -844,16 +847,11 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     const bool needs_press =
         kind == NB_AX_ACTION_PRESS || kind == NB_AX_ACTION_EXPAND || kind == NB_AX_ACTION_COLLAPSE;
     if (needs_press && (n.flags & NB_AX_NODE_FLAG_PRESS) == 0U) return kNotSupported;
-    NbWinAppContext *app = nullptr;
-    uint32_t window_id = 0U;
-    {
-      NbWinSrwReadGuard g(&sh_->lock);
-      app = sh_->app;
-      window_id = sh_->window_id;
-    }
+    NbWinSrwReadGuard app_guard(&sh_->app_lock);
+    NbWinAppContext *app = sh_->app;
     if (app == nullptr) return kElementNotAvailable;
     nb_win_ledger_push_ax_action(
-        app, window_id, kind, snap ? snap->rev : 0U, packed_id_,
+        app, sh_->window_id, kind, snap ? snap->rev : 0U, packed_id_,
         (utf8 != nullptr) ? reinterpret_cast<const uint8_t *>(utf8->data()) : nullptr,
         (utf8 != nullptr) ? utf8->size() : 0U);
     return S_OK;
@@ -1308,6 +1306,7 @@ void nb_win_uia_shutdown_window(NbWinWindowContext *win) {
   win->uia = nullptr;
   HWND hwnd = nullptr;
   {
+    NbWinSrwWriteGuard app_guard(&st->shared->app_lock);
     NbWinSrwWriteGuard g(&st->shared->lock);
     hwnd = st->shared->hwnd;
     nb_invalidate_locked(st->shared.get());

@@ -10,6 +10,8 @@ import {
 }
 
 // Values
+pub fn[M] action(String, String, M, context? : String, shortcut? : String, enabled? : Bool) -> Action[M]
+
 pub fn[Msg] bind_shortcuts(@element.Element[Msg], Array[Shortcut], (UInt32) -> Msg) -> @element.Element[Msg]
 
 pub fn[Msg] button(String, Msg, Theme, UInt64, disabled? : Bool, primary? : Bool) -> @element.Element[Msg]
@@ -137,6 +139,13 @@ pub fn virtual_list_update(VirtualListModel, VirtualListEvent, Int32) -> (Virtua
 pub fn[Msg] virtual_list_view(VirtualListModel, (VirtualListEvent) -> Msg, Theme, UInt64, Int32, Double, (Int32, Bool, Bool) -> @element.Element[Msg], overscan? : Int32, stride? : Int32, width_pt? : Float) -> @element.Element[Msg]
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub suberror ActionCatalogError {
+  InvalidId(String)
+  DuplicateId(String)
+  InvalidShortcut(String, String)
+  ConflictingShortcut(String, String, String)
+}
 
 // Types and methods
 #derive(Eq, @debug.Debug)
@@ -144,6 +153,21 @@ pub(all) enum Accent {
   Teal
   Indigo
 }
+
+pub struct Action[M] {
+  // private fields
+}
+
+pub struct ActionCatalog[M] {
+  // private fields
+}
+pub fn[M] ActionCatalog::bind(Self[M], @element.Element[M], (String) -> M, context? : String) -> @element.Element[M]
+pub fn[M] ActionCatalog::id_for(Self[M], UInt32) -> String?
+pub fn[M] ActionCatalog::items(Self[M]) -> Array[CommandItem]
+pub fn[M] ActionCatalog::json(Self[M]) -> String
+pub fn[M] ActionCatalog::menu_items(Self[M]) -> Array[MenuItem]
+pub fn[M] ActionCatalog::new(Array[Action[M]], primary_mod? : UInt32) -> Self[M] raise ActionCatalogError
+pub fn[M] ActionCatalog::resolve(Self[M], String) -> M?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum BadgeTone {

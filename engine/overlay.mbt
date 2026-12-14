@@ -588,6 +588,7 @@ pub fn[T : TextLayoutPort] Scene::layout_layer_stack(
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   let root = self.root.idx
+  self.measure_cache[root].placed_nodes = 0UL
   self.rects[root] = {
     x: 0.0,
     y: 0.0,
@@ -632,6 +633,7 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
   }
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
+  self.measure_cache[self.root.idx].placed_nodes = 0UL
   let vp = @nb.Rect::new(0.0, 0.0, vw, vh)
 
   for li = 1; li < scold.layers.length(); li = li + 1 {

@@ -302,6 +302,7 @@ fn Scene::measure_cache_put(
   if !c.valid0 || (c.valid1 && c.next_evict == 0) {
     self.measure_cache[slot] = {
       ..c,
+      placed_nodes: 0UL,
       valid0: true,
       wq0: wq,
       hq0: hq,
@@ -315,6 +316,7 @@ fn Scene::measure_cache_put(
   } else {
     self.measure_cache[slot] = {
       ..c,
+      placed_nodes: 0UL,
       valid1: true,
       wq1: wq,
       hq1: hq,
@@ -703,6 +705,27 @@ fn[T : TextLayoutPort] Scene::layout_box(
   pct_h : Float,
   shaper : T,
 ) -> Unit {
+  let cache = self.measure_cache[slot]
+  let rect = self.rects[slot]
+  if cache.placed_nodes != 0UL &&
+    rect.w == w &&
+    rect.h == h &&
+    cache.placed_pct_w == pct_w &&
+    cache.placed_pct_h == pct_h {
+    // Child coordinates are parent-relative. Moving this root does not
+    // require re-running flex or walking its descendants.
+    if rect.x != x || rect.y != y {
+      self.rects[slot] = {
+        ..rect,
+        x: @nb.sanitize_float(x),
+        y: @nb.sanitize_float(y),
+      }
+    }
+    self.layout_reused += cache.placed_nodes
+    return
+  }
+  let before = self.layout_computed + self.layout_reused
+  self.layout_computed += 1UL
   let st = self.layouts[slot]
   let (pl, pr, pt, pb, pad_h, pad_v) = box_edges(st)
   let inner_w = max_f(0.0, w - pad_h)
@@ -918,4 +941,11 @@ fn[T : TextLayoutPort] Scene::layout_box(
   let (max_sx, max_sy) = self.max_scroll_d(slot)
   self.scroll_x[slot] = self.scroll_x[slot].clamp(min=0.0, max=max_sx)
   self.scroll_y[slot] = self.scroll_y[slot].clamp(min=0.0, max=max_sy)
+  cache.placed_pct_w = pct_w
+  cache.placed_pct_h = pct_h
+  cache.placed_nodes = if self.rects[slot].w == w && self.rects[slot].h == h {
+    self.layout_computed + self.layout_reused - before
+  } else {
+    0UL
+  }
 }

@@ -293,6 +293,11 @@ fn FrameArena::link_child(
 
 ///|
 priv struct MeasureCache2 {
+  // Nonzero only after placing a complete container. Measuring a new
+  // constraint can replace descendant text shapes even at the same final size.
+  mut placed_nodes : UInt64
+  mut placed_pct_w : Float
+  mut placed_pct_h : Float
   valid0 : Bool
   wq0 : Int32
   hq0 : Int32
@@ -315,6 +320,9 @@ priv struct MeasureCache2 {
 ///|
 fn MeasureCache2::empty() -> MeasureCache2 {
   {
+    placed_nodes: 0UL,
+    placed_pct_w: 0.0,
+    placed_pct_h: 0.0,
     valid0: false,
     wq0: 0,
     hq0: 0,
@@ -404,6 +412,8 @@ pub struct Scene {
   priv style_table : StyleTable
   // 2-slot quantized (1/64 pt) measurement cache per slot
   priv measure_cache : Array[MeasureCache2]
+  priv mut layout_computed : UInt64
+  priv mut layout_reused : UInt64
   priv mut layout_passes : Int32
   priv mut measure_hits : Int32
   priv mut measure_misses : Int32
@@ -494,6 +504,8 @@ pub fn Scene::new() -> Scene {
     cold: None,
     style_table: StyleTable::new(),
     measure_cache: [],
+    layout_computed: 0UL,
+    layout_reused: 0UL,
     layout_passes: 0,
     measure_hits: 0,
     measure_misses: 0,
@@ -607,6 +619,23 @@ pub fn Scene::set_captured_pointer(self : Scene, id : StableId) -> Unit {
 }
 
 ///|
+/// Cumulative placement work (computed nodes, reused nodes) across passes.
+/// A reused subtree counts its root and descendants exactly once.
+pub fn Scene::layout_work(self : Scene) -> (UInt64, UInt64) {
+  (self.layout_computed, self.layout_reused)
+}
+
+///|
+/// Geometry writes outside reconciliation bypass its bottom-up invalidation.
+fn Scene::invalidate_placement(self : Scene, slot : Int32) -> Unit {
+  let mut i = slot
+  while i >= 0 {
+    self.measure_cache[i].placed_nodes = 0UL
+    i = self.parents[i]
+  }
+}
+
+///|
 /// Write sanitized layout geometry (NaN / Inf filtered to `0.0` per spec §1.5).
 pub fn Scene::set_layout_rect(
   self : Scene,
@@ -616,6 +645,7 @@ pub fn Scene::set_layout_rect(
   if self.is_valid(id) {
     let next = rect.sanitize()
     if self.rects[id.idx] != next {
+      self.invalidate_placement(id.idx)
       self.rects[id.idx] = next
       self.mutated_since_accept = true
     }
@@ -674,6 +704,10 @@ pub fn Scene::set_scroll_offset_d(
       ny = ny.clamp(min=0.0, max=max_sy)
     }
     if nx != self.scroll_x[slot] || ny != self.scroll_y[slot] {
+      // A pending offset on an unsized node still needs its first clamp.
+      if r.w <= 0.0 && r.h <= 0.0 {
+        self.invalidate_placement(slot)
+      }
       self.scroll_x[slot] = nx
       self.scroll_y[slot] = ny
       self.dirty = self.dirty | dirty_scroll | dirty_paint

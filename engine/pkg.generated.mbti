@@ -1139,6 +1139,7 @@ pub fn[T : TextLayoutPort] Scene::layout(Self, Float, Float, T) -> Unit
 pub fn Scene::layout_count(Self) -> Int32
 pub fn[T : TextLayoutPort] Scene::layout_layer_stack(Self, Float, Float, T) -> Unit
 pub fn Scene::layout_rect(Self, StableId) -> LayoutRect?
+pub fn Scene::layout_work(Self) -> (UInt64, UInt64)
 pub fn Scene::live_node_count(Self) -> Int32
 pub fn Scene::mark_dirty(Self, UInt32) -> Unit
 pub fn Scene::mark_exit_done_dispatched(Self, StableId) -> Unit

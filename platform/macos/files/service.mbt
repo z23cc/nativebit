@@ -97,7 +97,7 @@ fn read_entries(handle : Int64) -> @filetree.Listing {
   let mut omitted = truncated(handle) != 0
   for i in 0..<count(handle) {
     let bytes = name(handle, i)
-    let name = @utf8.decode(bytes, ignore_bom=true) catch {
+    let name = @utf8.decode(bytes) catch {
       _ => {
         omitted = true
         continue

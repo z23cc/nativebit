@@ -2,7 +2,7 @@
 
 [项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-**当前阶段为 [7.9](phase7.md#79-并发任务组)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
+**当前阶段为 [7.10](phase7.md#710-模块订阅与任务归属)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
 
 ## 先选一个入口
 
@@ -10,6 +10,7 @@
 |---|---|
 | 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是四套模板中唯一支持 `probe` 的模板 |
 | 试用受控组件、键盘导航和无障碍 | [Gallery](../README.mbt.md#component-gallery) 展示选择控件、标签页、模态框和通知 |
+| 共享模块状态和分发异步回执 | [模块订阅与生命周期](actions.md#模块订阅与生命周期)介绍主题广播、定向回执和资源释放 |
 | 并发任务、进度、持续事件和取消 | [任务组](phase7.md#79-并发任务组)按编号管理窗口内的任务 |
 | 发送 GET 或 JSON POST | [HTTP 接入](phase7.md#71-http)介绍 macOS 和 Web 适配器。查看独立示例 [RequestLab](https://github.com/z23cc/RequestLab) 的源码与复建步骤 |
 | 自定义控件外观、搜索选择器、弹层与菜单 | [Headless 控件与统一样式](headless.md) |
@@ -60,4 +61,4 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 4. [跨平台宿主、探针和人工验收](phase4-spec.md)
 5. [独立项目、SDK、资源预算和预览条件](phase5-spec.md)
 6. [组件、工具、文件导入与桌面集成](phase6.md)
-7. [窗口后台任务、HTTP、主题控件、代码排版、SDK 快照、UI 测试、动作目录与控件设计系统](phase7.md)（已集成至 7.9）
+7. [窗口后台任务、HTTP、主题控件、代码排版、SDK 快照、UI 测试、动作目录与控件设计系统](phase7.md)（已集成至 7.10）

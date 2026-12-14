@@ -1,8 +1,8 @@
 # Phase 7 · 窗口后台任务、HTTP、主题、代码排版与开发工具
 
-[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [验证记录](#74-本地验证记录)
+[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [模块订阅](#710-模块订阅与任务归属) · [验证记录](#74-本地验证记录)
 
-**已集成到 7.9**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+**已集成到 7.10**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
 Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -259,3 +259,32 @@ RequestLab 的[工作区](https://github.com/z23cc/RequestLab/blob/main/app/work
 macOS 创建 `@http_client.ClientGroup::new(4)`，用 `client.poll(requests)` 处理 `Array[(Int, @http.Request)]`。返回值、唤醒与清理方式同 [单请求客户端](#macos)。Web 使用 [connectHttpGroup](../platform/web/WEB_ABI.md#concurrent-requests)，通过 `request_count()` 和四个按索引读取的函数提供同一快照。每个请求沿用 15 秒传输超时和 256 KiB 响应上限，等待空位的时间不计入传输超时。取消不会撤回服务端已处理的操作。
 
 [共享测试](../element/task_group_test.mbt)覆盖轮询、截止时间、容量与资源释放。`node --test scripts/test_http_group.mjs` 验证 Fetch 乱序、补位、取消与旧接口。独立应用的 [`tests/concurrent.json`](https://github.com/z23cc/RequestLab/blob/main/tests/concurrent.json) 使用 [延迟响应](ui-testing.md) 在两个浏览器复现并发和独立取消。
+
+## 7.10 模块订阅与任务归属
+
+[ModuleSet](../element/modules.mbt) 根据子状态维护主题和回执索引。下面的例子让第一个标签在后台接收消息，关闭它后，宿主同步一次就可以释放资源。
+
+```mbt
+test "closing an inactive module releases its handle" {
+  let tabs = @element.ModuleSet::subscribed(1UL, ticket => {
+    [@element.Topic("window"), @element.Ticket("load", ticket)]
+  }).open(2UL)
+  let released : Array[Int] = []
+  let tasks : @element.ModuleTasks[Int, String] = @element.ModuleTasks::new(
+    "load", 2, handle => released.push(handle),
+  )
+  defer tasks.dispose()
+  assert_true(tasks.start(tabs, 1, () => 41))
+  assert_true(tasks.post_status(tabs, 1, Event("data")) is Accepted)
+  guard tasks.poll(tabs, 0UL) is Some((owner, 1, Event("data"))) else {
+    fail("expected a background update")
+  }
+  assert_eq(tabs.resolve(owner), Some(1UL))
+  let next = tabs.close(owner.id)
+  tasks.sync(next)
+  assert_eq(next.resolve(owner), None)
+  assert_eq(released, [41])
+}
+```
+
+[ModuleTasks](../element/module_tasks.mbt) 复用 7.9 任务组的容量、超时、公平轮询和背压规则。模块状态更新是纯操作，释放宿主资源发生在同步时。订阅变化或打开、关闭模块会重建路由索引，普通编辑只重新计算被替换模块的订阅。此阶段没有改变视图重建和绘制策略。详见[订阅约定](actions.md#模块订阅与生命周期)。

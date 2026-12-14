@@ -690,6 +690,7 @@ pub struct ModuleRef {
   id : UInt64
   // private fields
 }
+pub impl Eq for ModuleRef
 
 pub struct ModuleSet[S] {
   // private fields
@@ -697,6 +698,7 @@ pub struct ModuleSet[S] {
 pub fn[S] ModuleSet::activate(Self[S], UInt64) -> Self[S]
 pub fn[S] ModuleSet::active(Self[S]) -> S
 pub fn[S] ModuleSet::active_id(Self[S]) -> UInt64
+pub fn[S] ModuleSet::active_ref(Self[S]) -> ModuleRef
 pub fn[S] ModuleSet::close(Self[S], UInt64) -> Self[S]
 pub fn[S] ModuleSet::get(Self[S], UInt64) -> S?
 pub fn[S] ModuleSet::ids(Self[S]) -> Array[UInt64]
@@ -956,6 +958,29 @@ pub(all) struct VarVirtualListAction[Msg] {
   overscan_pt : Double
   anchor_mode : @engine.VarListAnchorMode
   row_key : ((Int32) -> UInt64)?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ViewDecision {
+  Cold
+  InputsChanged
+  Reused
+}
+
+pub struct ViewMemo[Input, Msg] {
+  // private fields
+}
+pub fn[Input, Msg] ViewMemo::by((Input) -> Element[Msg], (Input, Input) -> Bool) -> Self[Input, Msg]
+pub fn[Input, Msg] ViewMemo::clear(Self[Input, Msg]) -> Unit
+pub fn[Input : Eq, Msg] ViewMemo::new((Input) -> Element[Msg]) -> Self[Input, Msg]
+pub fn[Input, Msg] ViewMemo::render(Self[Input, Msg], Input) -> Element[Msg]
+pub fn[Input, Msg] ViewMemo::stats(Self[Input, Msg]) -> ViewMemoStats
+
+#derive(Eq, @debug.Debug)
+pub struct ViewMemoStats {
+  builds : UInt64
+  reuses : UInt64
+  last : ViewDecision?
 }
 
 pub struct WindowSession[State, Msg] {

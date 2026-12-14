@@ -36,6 +36,7 @@ REQUIRED = {
     "base/control_style.mbt",
     "element/modules.mbt",
     "element/module_tasks.mbt",
+    "element/view_memo.mbt",
     "headless/moon.pkg",
     "headless/controls.mbt",
     *(f"{pkg}/{name}.mbt" for pkg in ("headless", "base") for name in ("combobox", "menu", "overlays", "select")),

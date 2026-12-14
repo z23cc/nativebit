@@ -256,3 +256,14 @@ pub fn[S, M, Out] ModuleSet::view(
   let id = self.active_id()
   render(self.active()).map(msg => lift(id, msg))
 }
+
+///|
+/// Identity includes the opening, not just its window-local numeric ID.
+pub impl Eq for ModuleRef with fn equal(self, other) {
+  physical_equal(self.stamp, other.stamp)
+}
+
+///|
+pub fn[S] ModuleSet::active_ref(self : ModuleSet[S]) -> ModuleRef {
+  self.entries[self.active_index].owner
+}

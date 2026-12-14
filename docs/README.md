@@ -2,7 +2,7 @@
 
 [项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-上次完整验证对应 2026-12-13 的 [`5ae3f52`](https://github.com/z23cc/nativebit/commit/5ae3f52803958da7c2d877082e8e88aa80c2efe0)。**6.6** 后开始 [Phase 7 后台任务、HTTP、主题与代码排版](phase7.md) 的开发，[源码 SDK](../moon.mod) 的版本仍为 **0.1.0**。多个开发快照共用这个版本号，复现时请记录提交号或 ZIP 摘要。`0.2.0` 的[预览发布条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
+上次完整验证对应 2026-12-13 的 [`5ae3f52`](https://github.com/z23cc/nativebit/commit/5ae3f52803958da7c2d877082e8e88aa80c2efe0)。**6.6** 后开始 [Phase 7 后台任务、HTTP、主题与代码排版](phase7.md) 的开发，[源码 SDK](../moon.mod) 的版本仍为 **0.1.0**。多个开发快照共用这个版本号。[7.4 开发命令与 SDK 快照](phase7.md#74-开发命令与-sdk-快照)介绍如何固定已验证的 SDK，严格复建时核对内容。`0.2.0` 的[预览发布条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
 
 ## 先选一个入口
 
@@ -20,6 +20,7 @@
 
 ```sh
 python3 -B scripts/nativebit.py new "../MyApp" --template explorer
+python3 -B scripts/nativebit.py doctor "../MyApp" --target web
 python3 -B scripts/nativebit.py check "../MyApp"
 python3 -B scripts/nativebit.py run "../MyApp" --target web
 ```
@@ -30,6 +31,7 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 
 - **修改应用** · 从生成项目的 `app/` 开始。参阅[组件表](phase6.md#60-组件)、[分帧任务](phase6.md#接入自己的应用)、[桌面文件事件](phase6.md#接入其他桌面工程)和 [Web ABI](../platform/web/WEB_ABI.md)。
 - **调试与打包** · [保存后重启](dev-restart.md)监视外部项目。[应用打包](package-app.md)输出本机应用或静态网站。[源码 SDK 打包](../README.mbt.md#local-source-sdk)输出供开发者复建的 ZIP。
+- **严格复建** · 用 [`pin`](phase7.md#74-开发命令与-sdk-快照) 记录已验证的解压包，构建时加 `--locked`。维护者在源码仓库运行 `python3 -B scripts/nativebit.py release-check` 检查 Web 预览。
 - **升级现有项目** · 先读[安装与升级步骤](phase5-spec.md#55-开发者预览准备)。旧项目保留自己的入口，新增功能需要对照新模板迁移。
 
 ## 验收与测量

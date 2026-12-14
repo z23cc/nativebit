@@ -8,6 +8,8 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 **Milestone 6.6** adds desktop file selection, drag and drop, recent files and display preferences to [Explorer](#file-and-log-explorer). The [source SDK](#local-source-sdk) remains at `0.1.0`. See the [verified build](docs/phase6.md#本地构建记录) for the exact revision and test coverage.
 
+**Phase 7.4** · [SDK snapshots](#local-source-sdk) let external apps pin a verified SDK. Use `nativebit.py doctor` to check prerequisites, `dev` to restart on save and `package` to build a distribution.
+
 **Phase 7.3** · [Code text and JSON](docs/phase7.md#73-代码排版与-json) add monospace editing and colored spans on macOS and Web. RequestLab shows JSON diagnostics, original line numbers and literal response search.
 
 **Phase 7.2** · [Appearance and controls](docs/phase7.md#72-主题与控件) add light and dark palettes, compact spacing, segmented choices and status badges. RequestLab uses these controls on macOS and Web.
@@ -22,6 +24,7 @@ Run commands from the repository root with MoonBit (tested with `0.1.20261207`) 
 
 ```sh
 python3 scripts/nativebit.py new "../Counter Example"
+python3 scripts/nativebit.py doctor "../Counter Example"
 python3 scripts/nativebit.py check "../Counter Example"
 # macOS or Windows x64
 python3 scripts/nativebit.py probe "../Counter Example"
@@ -128,8 +131,8 @@ The Web app reads and decodes files locally in a [module worker](docs/phase6.md#
 Use [restart on save](docs/dev-restart.md) during development. Stop the watcher with Ctrl+C before [packaging](docs/package-app.md) into a new directory.
 
 ```sh
-python3 scripts/dev_nativebit.py "../Explorer" --target web
-python3 scripts/package_app.py "../Explorer" --target web --out-dir "../Explorer-site"
+python3 scripts/nativebit.py dev "../Explorer" --target web
+python3 scripts/nativebit.py package "../Explorer" --target web --out-dir "../Explorer-site"
 ```
 
 ## Implementation Status
@@ -303,17 +306,28 @@ The [packager](scripts/package_sdk.py) builds a source ZIP in `_build/dist/`. It
 python3 -B scripts/package_sdk.py
 python3 -B scripts/package_sdk.py --verify _build/dist/nativebit-sdk-0.1.0.zip
 python3 -B scripts/test_package_sdk.py -v
+python3 -B scripts/test_sdk_cli.py -v
 ```
 
 Extract the archive and run the quick start from its root with an external project path. Install the same toolchains as for a checkout. On macOS with `sandbox-exec`, the rebuild test blocks network access for the consumer commands. The ZIP is a local development build. Registry installation and signing remain unverified.
 
-### Browser Preview
+Different SDK snapshots share version `0.1.0`. After testing your app with an extracted SDK, run these commands from that SDK directory. Commit `nativebit.lock` with your app and keep the matching ZIP.
 
 ```sh
-moon check --deny-warn --target wasm-gc examples/web_preview
-moon test --target wasm-gc -p z23cc/nativebit/examples/web_preview
-moon build --target wasm-gc --release --strip examples/web_preview
-python3 bench/run_bench.py --mode ci --skip-native
+python3 -B scripts/nativebit.py pin "../Counter Example"
+python3 -B scripts/nativebit.py doctor "../Counter Example" --target web --locked
+python3 -B scripts/nativebit.py check "../Counter Example" --locked
+python3 -B scripts/nativebit.py package "../Counter Example" --target web --out-dir "../Counter-site" --locked
+```
+
+Only `pin` writes the lock. `--locked` requires an intact extraction matching the recorded manifest digest before building. Without this flag you can try another snapshot with a warning. A source checkout without a manifest supports ordinary development. Use the current CLI's `doctor PROJECT --sdk DIR` to inspect an older extraction without executing its scripts. See [snapshot validation and upgrades](docs/phase7.md#74-开发命令与-sdk-快照).
+
+### Browser Preview
+
+Run the same stripped Wasm-GC build, budget and Node interaction checks as CI from a source checkout.
+
+```sh
+python3 -B scripts/nativebit.py release-check
 ```
 
 ### macOS

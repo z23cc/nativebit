@@ -1,12 +1,14 @@
 # Package a standalone NativeBit app
 
 From the root of a checkout or [extracted source SDK](../README.mbt.md#local-source-sdk),
-use `scripts/package_app.py` to build an external
+use `scripts/nativebit.py package` to build an external
 project created with `scripts/nativebit.py new`. The project needs the format 1
 `nativebit.json`, the matching SDK version in `moon.mod`, and the entry point
 for the selected target. Use the same Python and MoonBit toolchain as
 [`nativebit.py run`](../README.mbt.md#quick-start). Keep the application outside
 the SDK directory. Counter, Gallery, Logviewer and Explorer use the same commands.
+
+The original `scripts/package_app.py` entry point remains available. Add `--locked` to require the [pinned SDK](../README.mbt.md#local-source-sdk) before building. Use `nativebit.py doctor PROJECT --target web` to check the Web entry without creating an output directory.
 
 ## Build a target
 
@@ -14,16 +16,16 @@ the SDK directory. Counter, Gallery, Logviewer and Explorer use the same command
 python3 -B scripts/nativebit.py new ../counter
 python3 -B scripts/nativebit.py check ../counter
 # On macOS
-python3 -B scripts/package_app.py ../counter --target macos --out-dir ../counter-macos
+python3 -B scripts/nativebit.py package ../counter --target macos --out-dir ../counter-macos
 # On any supported Web build host
-python3 -B scripts/package_app.py ../counter --target web --out-dir ../counter-web
+python3 -B scripts/nativebit.py package ../counter --target web --out-dir ../counter-web
 ```
 
 On Windows, create the same Counter project first. Run this command in an
 x64 Visual Studio developer shell with the Windows SDK.
 
 ```powershell
-python -B scripts/package_app.py ../counter --target windows --out-dir ../counter-windows
+python -B scripts/nativebit.py package ../counter --target windows --out-dir ../counter-windows
 ```
 
 Each target uses `moon build --release --strip`. Select one target per invocation. The output directory must be new, and its
@@ -46,19 +48,19 @@ choose the commands for the host you are using. Desktop users can omit
 
 ```sh
 # macOS
-python3 -B scripts/package_app.py ../Explorer --target macos --out-dir ../Explorer-macos
+python3 -B scripts/nativebit.py package ../Explorer --target macos --out-dir ../Explorer-macos
 ../Explorer-macos/explorer.app/Contents/MacOS/explorer --open README.mbt.md
 ```
 
 ```powershell
 # Windows x64
-python -B scripts/package_app.py ../Explorer --target windows --out-dir ../Explorer-windows
+python -B scripts/nativebit.py package ../Explorer --target windows --out-dir ../Explorer-windows
 ..\Explorer-windows\explorer.exe --open README.mbt.md
 ```
 
 ```sh
 # Web
-python3 -B scripts/package_app.py ../Explorer --target web --out-dir ../Explorer-site
+python3 -B scripts/nativebit.py package ../Explorer --target web --out-dir ../Explorer-site
 python3 -m http.server 8000 --bind 127.0.0.1 --directory ../Explorer-site
 ```
 

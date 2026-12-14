@@ -1,4 +1,4 @@
-# Phase 7 · 窗口后台任务、HTTP、主题与代码排版
+# Phase 7 · 窗口后台任务、HTTP、主题、代码排版与开发工具
 
 第一步从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -108,3 +108,37 @@ moon test --target all base/code_document_test.mbt element/p73_code_text_test.mb
 node platform/web/js/test_web_js_unit.mjs
 bash scripts/build_macos_host.sh --run-tests
 ```
+
+## 7.4 开发命令与 SDK 快照
+
+同一个 `z23cc/nativebit@0.1.0` 可能对应多份源码包。例如 7.2 与 7.3 都满足 RequestLab 的模块版本约束，只有后者提供 7.3 应用所需的 `CodeDocument`。交付应用时，把验证过的 `nativebit.lock` 和应用源码一起保存，并保留对应的 SDK ZIP。
+
+### 首次验证与固定
+
+从解压后的 SDK 根目录执行。应用目录在 SDK 之外。已有格式 1 的应用跳过 `new`。先完成所需目标的构建和运行，再执行 `pin`。
+
+```sh
+python3 -B scripts/nativebit.py new "../MyApp" --template explorer
+python3 -B scripts/nativebit.py doctor "../MyApp"
+python3 -B scripts/nativebit.py doctor "../MyApp" --target web
+python3 -B scripts/nativebit.py check "../MyApp"
+python3 -B scripts/nativebit.py package "../MyApp" --target web --out-dir "../Trial"
+python3 -B scripts/nativebit.py pin "../MyApp"
+python3 -B scripts/nativebit.py check "../MyApp" --locked
+python3 -B scripts/nativebit.py package "../MyApp" --target web --out-dir "../Release" --locked
+```
+
+- `doctor` 只读检查 `nativebit.json`、`moon.mod`、共享入口、SDK 及工具路径。不指定目标时检查共享测试所需的 MoonBit、Node.js 和 C 编译器。指定 `--target web|macos|windows` 时检查对应入口和该目标的构建工具。先检查应用入口，再检查当前宿主。共享检查通过的 RequestLab 仍缺少 `windows/moon.pkg`。工具在 PATH 中并不能保证工具版本、平台库和应用代码兼容。
+- `pin` 是唯一写入或更新 `nativebit.lock` 的命令。它校验 SDK 并记录快照，不执行应用测试。`new` 保留 `nativebit.json` 格式 1，已有项目无须改依赖或添加记录即可继续开发。
+- `doctor`、`check`、`probe`、`run`、[`dev`](dev-restart.md) 和 [`package`](package-app.md) 支持 `--locked`。严格模式在创建构建目录或运行编译器前拒绝缺失或不匹配的记录。保存重启会在每次重新构建前检查。普通模式允许试用另一份完整快照，提示摘要差异，保留原记录。打包始终要求新的输出目录。
+- 验证提取目录时按该包自己的 `nativebit-sdk.json` 逐文件检查。文件被修改、缺失或增加源码时，重新解压原 ZIP 到空目录。快照标识是完整清单的规范 JSON（按键排序、紧凑分隔、保留 Unicode、UTF-8 编码）的 SHA-256，与路径、压缩方式和时间无关。它只能核对内容，不能认证发布者。没有清单的仓库源码可以日常开发，不能固定或用于严格复建。
+
+### 比较旧版与升级
+
+从新版工具目录运行 `python3 -B scripts/nativebit.py doctor ../MyApp --sdk ../OldSDK --locked`，可以只读比较指定目录，期间不会执行旧脚本。`--sdk` 只适用于 `doctor` 和 `pin`。构建命令使用脚本所在的 SDK。旧版脚本仍按原逻辑构建，无法执行 `--locked`。复建旧应用时先用新版 `doctor` 比较内容，再使用旧包自带的工具。
+
+若出现快照差异，先按提示核对记录的摘要、实际摘要和 SDK 路径。复现旧版须换回随项目交付的 SDK。升级时使用新版 SDK 运行普通检查和目标验证，确认后再执行 `pin`。损坏的锁文件须从项目版本库还原。
+
+### 合入前的 Web 预览检查
+
+在源码仓库运行 `python3 -B scripts/nativebit.py release-check`。本地和 Ubuntu CI 共用 [同一脚本](../scripts/check_web_preview.py)，重新检查、测试并构建去除调试信息的 Wasm-GC release。门槛维持 98,200 字节、484 个已定义函数、零导入，另用 Node.js 验证帧包、按键、主题切换与滚动收敛。该命令写入仓库 `_build/`，与应用包的 `--locked` 复建分开。

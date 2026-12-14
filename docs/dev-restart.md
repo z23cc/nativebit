@@ -7,8 +7,8 @@ from an x64 Visual Studio developer shell and use `python` if that is the
 name of your Python executable.
 
 ```sh
-python3 scripts/dev_nativebit.py "../Counter Example"
-python3 scripts/dev_nativebit.py "../Counter Example" --target web
+python3 scripts/nativebit.py dev "../Counter Example"
+python3 scripts/nativebit.py dev "../Counter Example" --target web
 ```
 
 The first command opens a desktop app on macOS or Windows x64. Use the
@@ -16,6 +16,8 @@ second on any supported SDK platform to serve the Web build. Open the
 loopback URL printed by the current run. A Web restart can choose a new port,
 so use the newly printed URL after an edit. Browser storage belongs to the
 origin, which includes the port.
+
+The original `scripts/dev_nativebit.py` entry point remains available. Add `--locked` to require the [pinned SDK](../README.mbt.md#local-source-sdk) at startup and on each restart. A mismatch at startup exits before starting the watcher.
 
 ## Working on Explorer
 
@@ -25,7 +27,7 @@ Counter, Gallery, Logviewer or Explorer project by running just the last command
 ```sh
 python3 -B scripts/nativebit.py new "../Explorer" --template explorer
 python3 -B scripts/nativebit.py check "../Explorer"
-python3 -B scripts/dev_nativebit.py "../Explorer"
+python3 -B scripts/nativebit.py dev "../Explorer"
 ```
 
 Open files inside the running app with the picker or by dropping them on

@@ -34,41 +34,21 @@ fn[Msg] checkable_label(
 ///|
 /// Shared row shell. Decorative children must already be `ax_hidden`.
 fn[Msg] checkable_row(
-  role : @element.AxRole,
-  label : String,
-  msg : Msg,
   theme : Theme,
-  key : UInt64,
   disabled : Bool,
   children : Array[@element.Element[Msg]],
-  roving_selected? : Bool,
 ) -> @element.Element[Msg] {
+  let style = theme.control_style(Ghost, disabled~)
   let el = @element.div()
-    .key(key)
-    .ax(role~, label~)
     .row()
-    .h_pt(control_row_height(theme))
+    .h_pt(style.height_pt)
     .flex_shrink(0.0)
-    .padding_xy(theme.padding_pt, 0.0)
+    .padding_xy(style.padding_x_pt, 0.0)
     .gap(theme.padding_pt)
     .align_items(Center)
-    .radius(theme.radius_pt)
+    .radius(style.radius_pt)
     .children(children)
-  if disabled {
-    return el.disabled()
-  }
-  let el = el
-    .focusable()
-    // Offset 0 keeps the ring inside stacked rows and inside clipped cards.
-    .focus_outline(2.0, theme.focus_ring, offset_pt=0.0)
-    // State patches resolve first-match per property, so Active must precede Hover.
-    .active_bg(theme.bg_active)
-    .hover_bg(theme.bg_hover)
-  let el = match roving_selected {
-    Some(selected) => el.roving_choice(selected)
-    None => el
-  }
-  el.on_click(msg)
+  style.interaction(el, 0.0)
 }
 
 ///|
@@ -169,10 +149,19 @@ pub fn[Msg] checkbox(
   key : UInt64,
   disabled~ : Bool = false,
 ) -> @element.Element[Msg] {
-  checkable_row(CheckBox(checked), label, msg, theme, key, disabled, [
-    checkable_indicator(checked, false, theme, disabled),
-    checkable_label(label, theme, disabled),
-  ])
+  @headless.checkbox(
+    label,
+    checked,
+    msg,
+    key,
+    state => {
+      checkable_row(theme, state.disabled, [
+        checkable_indicator(state.selected, false, theme, state.disabled),
+        checkable_label(state.label, theme, state.disabled),
+      ])
+    },
+    disabled~,
+  )
 }
 
 ///|
@@ -185,10 +174,19 @@ pub fn[Msg] toggle_switch(
   key : UInt64,
   disabled~ : Bool = false,
 ) -> @element.Element[Msg] {
-  checkable_row(Switch(checked), label, msg, theme, key, disabled, [
-    checkable_label(label, theme, disabled).flex_grow(1.0),
-    switch_track(checked, theme, disabled),
-  ])
+  @headless.toggle_switch(
+    label,
+    checked,
+    msg,
+    key,
+    state => {
+      checkable_row(theme, state.disabled, [
+        checkable_label(state.label, theme, state.disabled).flex_grow(1.0),
+        switch_track(state.selected, theme, state.disabled),
+      ])
+    },
+    disabled~,
+  )
 }
 
 ///|
@@ -252,59 +250,56 @@ fn[Msg] choice_group(
   disabled : Bool,
   segmented~ : Bool,
 ) -> @element.Element[Msg] {
-  let rows = options.map(opt => {
-    let checked = opt.key == selected
-    let off = disabled || opt.disabled
-    let parts = if segmented {
-      let fg = if off {
-        theme.text_disabled
-      } else if checked {
-        theme.accent
-      } else {
-        theme.text_muted
-      }
-      [
-        @element.text(
-          opt.label,
-          size_pt=theme.font_size_pt,
-          color=fg,
-          wrap=false,
-        ).ax_hidden(),
-      ]
-    } else {
-      [
-        checkable_indicator(checked, true, theme, off),
-        checkable_label(opt.label, theme, off),
-      ]
-    }
-    let row = checkable_row(
-      RadioButton(checked),
-      opt.label,
-      opt.msg,
-      theme,
-      opt.key,
-      off,
-      parts,
-      roving_selected=checked,
-    )
-    if !segmented {
-      row
-    } else {
-      let segment = row.justify_content(Center).padding_xy(theme.space(Md), 0.0)
-      if checked {
-        segment.bg(theme.bg_elevated).border(1.0, theme.border)
-      } else {
-        segment
-      }
-    }
+  let choices = options.map(opt => {
+    @headless.Choice::new(opt.key, opt.label, opt.msg, disabled=opt.disabled)
   })
-  let group = @element.div()
-    .key(key)
-    .ax(role=RadioGroup, label~)
-    .flex_shrink(0.0)
-    .focus_group(@engine.focus_group_roving_both)
-    .children(rows)
-  let el = if segmented {
+  let group = @headless.radio_group(
+    label,
+    choices,
+    selected,
+    key,
+    opt => {
+      let checked = opt.selected
+      let off = opt.disabled
+      let parts = if segmented {
+        let fg = if off {
+          theme.text_disabled
+        } else if checked {
+          theme.accent
+        } else {
+          theme.text_muted
+        }
+        [
+          @element.text(
+            opt.label,
+            size_pt=theme.font_size_pt,
+            color=fg,
+            wrap=false,
+          ).ax_hidden(),
+        ]
+      } else {
+        [
+          checkable_indicator(checked, true, theme, off),
+          checkable_label(opt.label, theme, off),
+        ]
+      }
+      let row = checkable_row(theme, off, parts)
+      if !segmented {
+        row
+      } else {
+        let segment = row
+          .justify_content(Center)
+          .padding_xy(theme.space(Md), 0.0)
+        if checked {
+          segment.bg(theme.bg_elevated).border(1.0, theme.border)
+        } else {
+          segment
+        }
+      }
+    },
+    disabled~,
+  ).flex_shrink(0.0)
+  if segmented {
     group
     .row()
     .padding(3.0)
@@ -313,10 +308,5 @@ fn[Msg] choice_group(
     .border(1.0, theme.border)
   } else {
     group.col()
-  }
-  if disabled {
-    el.disabled()
-  } else {
-    el
   }
 }

@@ -244,6 +244,36 @@ pub(all) enum CommandPaletteOutcome {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum ControlSize {
+  Small
+  Medium
+  Large
+}
+
+#derive(Eq, @debug.Debug)
+pub struct ControlStyle {
+  height_pt : Float
+  font_size_pt : Float
+  padding_x_pt : Float
+  radius_pt : Float
+  foreground : @nativebit.Color
+  background : @nativebit.Color?
+  border : @nativebit.Color?
+  hover : @nativebit.Color
+  active : @nativebit.Color
+  focus : @nativebit.Color
+  disabled : Bool
+}
+pub fn[Msg] ControlStyle::surface(Self) -> @element.Element[Msg]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ControlVariant {
+  Outline
+  Solid
+  Ghost
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct DataGridColumn {
   id : UInt64
   title : String
@@ -537,6 +567,7 @@ pub(all) struct Theme {
   radius_pt : Float
   padding_pt : Float
 }
+pub fn Theme::control_style(Self, ControlVariant, size? : ControlSize, disabled? : Bool) -> ControlStyle
 pub fn Theme::dark() -> Self
 pub fn Theme::light() -> Self
 pub fn Theme::resolve(ColorScheme, density? : Density, accent? : Accent) -> Self

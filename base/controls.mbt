@@ -52,9 +52,6 @@ fn control_row_height(theme : Theme) -> Float {
 }
 
 ///|
-let button_enter_cmd : UInt32 = 1U
-
-///|
 fn mix_color(a : @nb.Color, b : @nb.Color, t_256 : Int32) -> @nb.Color {
   let lerp = fn(x : Int32, y : Int32) { x + (y - x) * t_256 / 256 }
   @nb.Color::rgba(
@@ -85,51 +82,32 @@ pub fn[Msg] button(
   disabled~ : Bool = false,
   primary~ : Bool = false,
 ) -> @element.Element[Msg] {
-  let (bg, fg, border) = if disabled {
-    (theme.bg_input, theme.text_disabled, theme.border)
-  } else if primary {
-    (theme.accent, theme.bg_surface, theme.accent)
-  } else {
-    (theme.bg_elevated, theme.text_primary, theme.border)
-  }
-  let el = @element.div()
-    .key(key)
-    .ax(role=Button, label~)
-    .row()
-    .h_pt(control_row_height(theme))
-    .flex_shrink(0.0)
-    .padding_xy(theme.padding_pt * 1.5, 0.0)
-    .align_items(Center)
-    .justify_content(Center)
-    .radius(theme.radius_pt)
-    .bg(bg)
-    .border(1.0, border)
-    .child(
-      @element.text(label, size_pt=theme.font_size_pt, color=fg, wrap=false)
-      .overflow(Clip)
-      .ax_hidden(),
-    )
-  if disabled {
-    return el.disabled()
-  }
-  let (hover_bg, active_bg) = if primary {
-    (
-      mix_color(theme.accent, theme.text_primary, 40),
-      mix_color(theme.accent, theme.text_primary, 72),
-    )
-  } else {
-    (theme.bg_hover, theme.bg_active)
-  }
-  el
-  .focusable()
-  .focus_outline(2.0, theme.focus_ring, offset_pt=2.0)
-  // State patches resolve first-match per property, so Active must precede Hover.
-  .active_bg(active_bg)
-  .hover_bg(hover_bg)
-  .on_click(msg)
-  .keymap([(@engine.chord_key(0U, @engine.vk_return), button_enter_cmd)], fn(
-    _,
-  ) {
-    msg
-  })
+  @headless.button(
+    label,
+    msg,
+    key,
+    state => {
+      let style = theme.control_style(
+        if primary {
+          Solid
+        } else {
+          Outline
+        },
+        disabled=state.disabled,
+      )
+      style
+      .surface()
+      .child(
+        @element.text(
+          state.label,
+          size_pt=style.font_size_pt,
+          color=style.foreground,
+          wrap=false,
+        )
+        .overflow(Clip)
+        .ax_hidden(),
+      )
+    },
+    disabled~,
+  )
 }

@@ -11,16 +11,6 @@ let tab_indicator_pt : Float = 2.0
 let tab_gap_pt : Float = 2.0
 
 ///|
-fn tabs_part_key(key : UInt64, salt : UInt64) -> UInt64 {
-  let mixed = (key ^ salt) * 0x100000001b3UL
-  if mixed == 0UL {
-    1UL
-  } else {
-    mixed
-  }
-}
-
-///|
 /// One tab of `tabs`. `key` must be non-zero and unique within the view;
 /// `msg` selects this tab (re-selecting the selected tab re-emits it).
 pub struct TabItem[Msg] {
@@ -42,11 +32,12 @@ pub fn[Msg] TabItem::new(
 
 ///|
 fn[Msg] tab_view(
-  item : TabItem[Msg],
-  selected : Bool,
+  item : @headless.ControlState,
   theme : Theme,
-  disabled : Bool,
 ) -> @element.Element[Msg] {
+  let selected = item.selected
+  let disabled = item.disabled
+  let style = theme.control_style(Ghost, disabled~)
   let fg = if disabled {
     theme.text_disabled
   } else if selected {
@@ -61,23 +52,21 @@ fn[Msg] tab_view(
     bar
   }
   let el = @element.div()
-    .key(item.key)
-    .ax(role=Tab(selected), label=item.label)
     .col()
-    .h_pt(control_row_height(theme))
+    .h_pt(style.height_pt)
     .flex_shrink(0.0)
-    .radius(theme.radius_pt)
+    .radius(style.radius_pt)
     .children([
       @element.div()
       .row()
       .flex_grow(1.0)
-      .padding_xy(theme.padding_pt * 1.5, 0.0)
+      .padding_xy(style.padding_x_pt, 0.0)
       .align_items(Center)
       .justify_content(Center)
       .child(
         @element.text(
           item.label,
-          size_pt=theme.font_size_pt,
+          size_pt=style.font_size_pt,
           color=fg,
           wrap=false,
         )
@@ -86,18 +75,7 @@ fn[Msg] tab_view(
       ),
       bar.ax_hidden(),
     ])
-  if disabled {
-    return el.disabled()
-  }
-  el
-  .focusable()
-  // Offset 0 keeps the ring inside the TabList.
-  .focus_outline(2.0, theme.focus_ring, offset_pt=0.0)
-  // State patches resolve first-match per property, so Active must precede Hover.
-  .active_bg(theme.bg_active)
-  .hover_bg(theme.bg_hover)
-  .roving_choice(selected)
-  .on_click(item.msg)
+  style.interaction(el, 0.0)
 }
 
 ///|
@@ -119,42 +97,34 @@ pub fn[Msg] tabs(
   disabled~ : Bool = false,
   gap~ : Float = 12.0,
 ) -> @element.Element[Msg] {
-  let mut owner = 0UL
-  let mut panel_label = ""
-  for item in items {
-    if item.key == selected {
-      owner = item.key
-      panel_label = item.label
-      break
-    }
-  }
-  let list = @element.div()
-    .key(tabs_part_key(key, 0x5441424C4953545FUL))
-    .ax(role=TabList, label~)
+  let choices = items.map(item => {
+    @headless.Choice::new(
+      item.key,
+      item.label,
+      item.msg,
+      disabled=item.disabled,
+    )
+  })
+  let (list, content) = @headless.tab_parts(
+    label,
+    choices,
+    selected,
+    panel,
+    key,
+    item => tab_view(item, theme),
+    disabled~,
+  )
+  let list = list
     .row()
     .h_pt(control_row_height(theme))
     .flex_shrink(0.0)
     .gap(tab_gap_pt)
-    .focus_group(@engine.focus_group_roving_h)
-    .children(
-      items.map(item => {
-        tab_view(item, item.key == selected, theme, disabled || item.disabled)
-      }),
-    )
-  let list = if disabled { list.disabled() } else { list }
   @element.div()
   .key(key)
   .col()
   .gap(gap)
   .children([
     @element.div().col().flex_shrink(0.0).children([list, divider(theme)]),
-    @element.div()
-    .key(tabs_part_key(key, 0x54414250414E454CUL))
-    .ax(role=TabPanel, label=panel_label, owner_key=owner)
-    .col()
-    // Auto width so the default Stretch fills the Tabs root; a Pct width collapses to 0 when
-    // the root itself is Auto-width.
-    .flex_grow(1.0)
-    .child(panel),
+    content.col().flex_grow(1.0),
   ])
 }

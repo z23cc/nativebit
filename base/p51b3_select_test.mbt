@@ -40,6 +40,23 @@ test "5.1B3 select_update opens on the selection or the first enabled option" {
 }
 
 ///|
+test "Select opens the same option at the requested page size" {
+  let options = p51b3_options(6)
+  for (rows, top) in [(1, 5), (2, 4), (4, 2), (6, 0), (8, 0)] {
+    for event in [@base.SelectEvent::Open, Confirm, Step(1), Edge(true)] {
+      let (model, _) = @base.select_update(
+        @base.SelectModel::closed(),
+        event,
+        options,
+        6UL,
+        visible_rows=rows,
+      )
+      assert_eq(model, { open: true, active: 5, top, })
+    }
+  }
+}
+
+///|
 test "5.1B3 select_update skips disabled options and keeps stepped options in view" {
   let options = p51b3_options(30)
   let (opened, _) = @base.select_update(

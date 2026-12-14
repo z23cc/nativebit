@@ -158,40 +158,16 @@ fn select_step(
 }
 
 ///|
-fn select_opened(
+fn select_initial_active(
   options : Array[SelectOption],
   selected : UInt64,
-  active : Int32,
-  rows : Int32,
-) -> SelectModel {
-  let active = if active >= 0 {
-    active
-  } else {
-    let mut a = -1
-    for i, opt in options {
-      if opt.key == selected && !opt.disabled {
-        a = i
-        break
-      }
-    }
-    if a >= 0 {
-      a
-    } else {
-      select_edge(options, false)
+) -> Int32 {
+  for i, opt in options {
+    if opt.key == selected && !opt.disabled {
+      return i
     }
   }
-  // The initial window starts at the active option.
-  let top = @headless.select_window_top(
-    if active >= 0 {
-      active
-    } else {
-      0
-    },
-    active,
-    options.length(),
-    rows,
-  )
-  { open: true, active, top, }
+  select_edge(options, false)
 }
 
 ///|
@@ -228,12 +204,16 @@ pub fn select_update(
     )
   }
   match event {
-    Open =>
-      if model.open {
-        (model, Idle)
-      } else {
-        (select_opened(options, selected, -1, rows), Idle)
+    Open | Confirm | Step(_) | Edge(_) if !model.open => {
+      let active = match event {
+        Edge(last) => select_edge(options, last)
+        _ => select_initial_active(options, selected)
       }
+      // Start at the active option, clamped to the last full page.
+      let first = @headless.select_window_top(active, active, n, rows)
+      ({ open: true, active, top: first, }, Idle)
+    }
+    Open => (model, Idle)
     Close | Dismiss(_) =>
       if model.open {
         (SelectModel::closed(), Closed)
@@ -241,19 +221,12 @@ pub fn select_update(
         (model, Idle)
       }
     Confirm =>
-      if !model.open {
-        (select_opened(options, selected, -1, rows), Idle)
-      } else if cur >= 0 {
+      if cur >= 0 {
         (SelectModel::closed(), Picked(options[cur].key))
       } else {
         (model, Idle)
       }
-    Step(delta) =>
-      if !model.open {
-        (select_opened(options, selected, -1, rows), Idle)
-      } else {
-        move_to(select_step(options, cur, delta, top, rows))
-      }
+    Step(delta) => move_to(select_step(options, cur, delta, top, rows))
     Page(pages) =>
       if !model.open || pages == 0 {
         (model, Idle)
@@ -271,14 +244,7 @@ pub fn select_update(
         }
         ({ open: true, active, top: new_top, }, Idle)
       }
-    Edge(last) => {
-      let target = select_edge(options, last)
-      if !model.open {
-        (select_opened(options, selected, target, rows), Idle)
-      } else {
-        move_to(target)
-      }
-    }
+    Edge(last) => move_to(select_edge(options, last))
     Pick(key) => {
       for opt in options {
         if opt.key == key {

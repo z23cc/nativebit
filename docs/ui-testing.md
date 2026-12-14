@@ -46,11 +46,13 @@ python3 -B "$cli" test-ui Counter
 
 `actions PROJECT` 输出 `{"actions":[...]}`，`inspect PROJECT --actions` 在原有结果顶层添加同一数组。未导出[动作目录](actions.md)的应用（如原版 Counter）返回空数组。语义节点内部的 actions 仍表示无障碍操作。
 
+`inspect PROJECT --updates` 读取应用导出的[视图构建统计](phase7.md#711-局部更新与子树复用)，可以和 `--actions` 及 `--script` 一起使用。每次命令都会新建会话，统计从启动累计到最后一步。未导出统计时返回 `"updates":[]`，未传这个选项时沿用原有输出。计数不包含控件内容，但完整的 inspect 文件含语义树和绘制信息，请只使用测试数据。
+
 两个命令均可加 `--script scene.json` 先执行交互再读取结果。脚本会实际执行动作，省略 snapshot 文件写入。用于请求的场景应提供固定响应。以下示例适用于单独交付的 RequestLab。
 
 ```sh
 python3 -B "$cli" actions RequestLab --locked
-python3 -B "$cli" inspect RequestLab --actions --script RequestLab/tests/workspace.json --locked --out result.json
+python3 -B "$cli" inspect RequestLab --actions --updates --script RequestLab/tests/workspace.json --locked --out result.json
 ```
 
 `invoke` 按字符串 ID 调用，未知、禁用、无调用导出或被应用拒绝都会失败。异步结果要用 `waitFor` 验证。已导出目录的应用在回放快照 JSON 顶层携带当时的动作数组。

@@ -237,3 +237,15 @@ Call `inspectActions(canvas)` before `startApp` to opt in. Its handle reads the 
 catalog via `read()` or returns null when unavailable. The CLI maps absence to an empty
 list. The handle's `invoke(id)` requires both exports, checks the current metadata and
 wakes the app on acceptance. Disposal detaches the session. No NBFP or NBAX change.
+
+## 8. Optional view counters
+
+An app may independently export `nb_view_updates_json() -> String`. The handle
+from `inspectActions(canvas)` reads this export only on `updates()` and returns
+null when unavailable. The CLI includes the resulting array on `inspect --updates`
+and uses an empty array for missing instrumentation. Each row contains a unique,
+nonblank string `id`, nonnegative safe integers `builds` and `reuses`, and `last`
+set to `"cold"`, `"inputsChanged"`, `"reused"` or null. Use
+`@element.view_updates_json` with stable names and stats from the current session.
+These are counts of calls to memoized view builders and cache hits. A single
+accepted frame can involve several such calls. The action exports are optional.

@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [模块订阅](#710-模块订阅与任务归属) · [验证记录](#74-本地验证记录)
 
-**已集成到 7.10**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+**已集成到 7.11**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
 Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -288,3 +288,28 @@ test "closing an inactive module releases its handle" {
 ```
 
 [ModuleTasks](../element/module_tasks.mbt) 复用 7.9 任务组的容量、超时、公平轮询和背压规则。模块状态更新是纯操作，释放宿主资源发生在同步时。订阅变化或打开、关闭模块会重建路由索引，普通编辑只重新计算被替换模块的订阅。此阶段没有改变视图重建和绘制策略。详见[订阅约定](actions.md#模块订阅与生命周期)。
+
+## 7.11 局部更新与子树复用
+
+把构建代价较高、依赖明确的区域拆成独立函数。每个窗口为每个区域保留一个 [ViewMemo](../element/view_memo.mbt)，放在创建 App 时捕获的闭包里。每次调用 `render` 都提供不可变的输入快照。输入相等时跳过构建函数，返回一个可以单独修改的根节点，子节点保持封存。每个实例只保存最近一份输入和声明树。
+
+```mbt
+test "only rebuild the title when it changes" {
+  let title : @element.ViewMemo[String, Unit] = @element.ViewMemo::new(
+    value => @element.text(value),
+  )
+  ignore(title.render("Inbox").w_pt(180.0))
+  ignore(title.render("Inbox").w_pt(240.0))
+  ignore(title.render("Archive"))
+  let stats = title.stats()
+  assert_eq((stats.builds, stats.reuses), (2UL, 1UL))
+  assert_eq(stats.last, Some(@element.InputsChanged))
+  title.clear()
+  assert_eq(title.stats().last, None)
+}
+```
+
+- `ViewMemo::new` 使用输入类型的 `Eq`。用 `ViewMemo::by(build, same)` 自定义比较时，判等必须保证显示、事件目标和无障碍语义都相同。不要就地修改缓存输入。依赖项由应用显式提供，包含构建时读取的主题、选区、焦点请求和禁用状态等。
+- 视图向模块发送消息时，可把 `ModuleSet::active_ref()` 放入输入。不同窗口里编号相同的模块具有不同身份。在返回的根节点上绑定当前帧的快捷键和尺寸。调用 `clear()` 释放上次输入和子树，保留累计次数。
+- [RequestLab](https://github.com/z23cc/RequestLab) 将请求编辑区与响应区分别缓存。只改 URL 时，两张卡片都可复用。后台响应改变历史记录时，打开的历史面板需要重建。切换标签时，两张卡片都要更新消息目标。
+- `stats()` 记录构建数、复用数和最近一次决定。Web 应用可用 `view_updates_json` 将具名统计通过 [Web 导出](../platform/web/WEB_ABI.md#8-optional-view-counters) 交给 [inspect --updates](ui-testing.md)。计数发生在构建视图时。运行时仍对整个声明树执行协调，按原有流程处理布局、绘制和无障碍快照，计数不能直接换算为帧率。

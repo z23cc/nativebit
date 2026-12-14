@@ -11,7 +11,43 @@ const flagState = (flags, bit) => String(Boolean(flags & bit));
 // Every attribute the mirror derives from role, state flags and relations.
 const ariaNames = ["aria-checked", "aria-selected", "aria-expanded", "aria-modal",
   "aria-controls", "aria-labelledby", "aria-activedescendant", "aria-describedby"];
+const readers = new WeakMap();
 let mirrorCount = 0;
+
+/** Returns a detached copy of the last accepted semantic tree, or null before publication. */
+export function readMirrorTree(container) {
+  return readers.get(container)?.() ?? null;
+}
+
+function treeFromRecords(revision, records) {
+  if (revision === 0) return null;
+  const ids = [...records.keys()];
+  let focused = null;
+  const nodes = Array.from(records, ([id, record]) => {
+    const { parent, role, label, value, flags, x, y, w, h, selStart, selLen, aria } = record;
+    const textbox = role === 3 || role === 4;
+    const hasFocus = Boolean(flags & 2);
+    if (hasFocus) focused = id;
+    const node = {
+      id, parent: ids[parent] ?? null,
+      role: role === 22 ? "status" : roles[role] ?? "generic",
+      label, value, focused: hasFocus, disabled: !(flags & 1),
+      bounds: { x, y, width: w, height: h },
+      selection: textbox ? [selStart, selStart + selLen] : null,
+    };
+    for (const state of ["checked", "selected", "expanded", "modal"]) {
+      const value = aria["aria-" + state];
+      if (value !== undefined) node[state] = value === "true";
+    }
+    if (textbox) {
+      node.editable = Boolean(flags & 8);
+      node.multiline = role === 4;
+    }
+    if (role === 20) node.active = Boolean(flags & 0x400);
+    return node;
+  });
+  return { revision, focused, nodes };
+}
 
 function stateAttributes({ role, flags }) {
   const aria = {};
@@ -46,6 +82,8 @@ export function createMirror(container, push) {
   let records = new Map(), rev = 0, version = 1, live = null, announced = null;
   let syncingFocus = false;
   const staged = new Map(), idPrefix = "nb-ax" + ++mirrorCount + "-";
+  const readTree = () => treeFromRecords(rev, records);
+  readers.set(container, readTree);
 
   // Kinds: 1 Press, 2 SetFocus, 3 SetValue, 4 Expand, 5 Collapse.
   function action(event, kind) {
@@ -236,6 +274,7 @@ export function createMirror(container, push) {
       staged.set((revision >>> 0) + "/" + identity(lo, hi), value);
     },
     dispose() {
+      if (readers.get(container) === readTree) readers.delete(container);
       for (const [type, listener] of listeners.splice(0)) container.removeEventListener(type, listener);
       for (const record of records.values()) record.el.remove();
       records.clear();

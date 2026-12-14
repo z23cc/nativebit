@@ -39,7 +39,8 @@ function treeFromRecords(revision, records) {
     if (!node.disabled) {
       if (flags & 4) node.actions.push(role === 18 ? (flags & 0x100 ? "collapse" : "expand") : "press");
       if (flags & 8) node.actions.push("setValue");
-      if (flags & 0x200 || role < 15 && flags & 12) node.actions.push("focus");
+      // Only NBAX v1 roles predate the independent focusable bit.
+      if (flags & 0x200 || role <= 10 && flags & 12) node.actions.push("focus");
     }
     for (const state of ["checked", "selected", "expanded", "modal"]) {
       const value = aria["aria-" + state];

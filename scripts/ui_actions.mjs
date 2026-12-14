@@ -34,7 +34,7 @@ const fields = {
   wait: { ms: isDuration },
 };
 const required = {
-  click: ["target"], fill: ["target"], type: ["text"], key: ["key"], scroll: ["target"],
+  click: ["target"], fill: [], type: ["text"], key: ["key"], scroll: ["target"],
   drag: ["from", "to"], waitFor: [], assert: [], snapshot: ["name"], wait: ["ms"],
 };
 
@@ -86,24 +86,30 @@ function visible(node) {
   return node.visible !== false && !node.hidden && node.bounds?.width > 0 && node.bounds.height > 0;
 }
 
-async function canvasViewport(page) {
+export async function canvasViewport(page) {
   const box = await page.locator("canvas").boundingBox({ timeout: CANVAS_TIMEOUT_MS });
   if (!box) return null;
   const viewport = page.viewportSize() ?? await page.evaluate(() => ({
     width: window.innerWidth, height: window.innerHeight,
   }));
-  return { box, viewport };
+  const x = Math.max(0, -box.x);
+  const y = Math.max(0, -box.y);
+  return {
+    box, x, y,
+    width: Math.max(0, Math.min(box.width, viewport.width - box.x) - x),
+    height: Math.max(0, Math.min(box.height, viewport.height - box.y) - y),
+  };
 }
 
 function hitPoint(node, surface) {
   if (!surface || !visible(node)) return null;
-  const { box, viewport } = surface;
+  const { box, x, y, width, height } = surface;
   const bounds = node.bounds;
-  const left = Math.max(0, box.x, box.x + bounds.x);
-  const top = Math.max(0, box.y, box.y + bounds.y);
-  const right = Math.min(viewport.width, box.x + box.width, box.x + bounds.x + bounds.width);
-  const bottom = Math.min(viewport.height, box.y + box.height, box.y + bounds.y + bounds.height);
-  return right > left && bottom > top ? [(left + right) / 2, (top + bottom) / 2] : null;
+  const left = Math.max(x, bounds.x);
+  const top = Math.max(y, bounds.y);
+  const right = Math.min(x + width, bounds.x + bounds.width);
+  const bottom = Math.min(y + height, bounds.y + bounds.height);
+  return right > left && bottom > top ? [box.x + (left + right) / 2, box.y + (top + bottom) / 2] : null;
 }
 
 async function pointFor(page, node) {

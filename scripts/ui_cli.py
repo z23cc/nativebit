@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 
+from nativebit import within_directory
+
 COMMANDS = {
     "snapshot": "render the app to a new PNG",
     "tree": "dump semantic nodes, focus and selection as JSON",
@@ -43,7 +45,7 @@ def _destination(path: Path, sdk: Path) -> Path:
     if path.is_symlink() or path.exists():
         raise ValueError(f"UI output already exists: {path}")
     result = path.resolve()
-    if result.is_relative_to(sdk):
+    if within_directory(result, sdk):
         raise ValueError(f"write UI outputs outside the SDK: {path}")
     return result
 
@@ -70,8 +72,10 @@ def validate(args: argparse.Namespace, project: Path, sdk: Path) -> None:
         env = f"{sys.platform}-{args.browser or 'chromium'}-{args.size}@{args.scale:g}-{args.theme or 'light'}"
         baseline = args.baseline_dir or project / "tests/baselines" / env
         args.baseline_dir = _destination(baseline, sdk) if args.record else baseline.resolve()
-        if args.out_dir and (args.out_dir.is_relative_to(args.baseline_dir)
-                             or args.baseline_dir.is_relative_to(args.out_dir)):
+        if not args.record and not args.baseline_dir.is_dir():
+            raise ValueError(f"missing baseline directory: {baseline}")
+        if args.out_dir and (within_directory(args.out_dir, args.baseline_dir)
+                             or within_directory(args.baseline_dir, args.out_dir)):
             raise ValueError("use separate output and baseline directories")
 
 

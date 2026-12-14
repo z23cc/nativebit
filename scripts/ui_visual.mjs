@@ -100,7 +100,8 @@ export async function compare(page, actualBuffer, baselineBuffer) {
   return { ...result, diff: result.diff === null ? null : pngBuffer(result.diff, "visual diff") };
 }
 
-export function auditLayout(tree, { width, height }) {
+export function auditLayout(tree, surface) {
+  const { x: left = 0, y: top = 0, width, height } = surface ?? { width: 0, height: 0 };
   const warnings = [];
   for (const { id, role, disabled, bounds } of tree.nodes) {
     if (disabled || !actionableRoles.has(role)) continue;
@@ -110,9 +111,10 @@ export function auditLayout(tree, { width, height }) {
     let kind;
     if (![x, y, w, h, right, bottom].every(Number.isFinite) || w <= 0 || h <= 0) {
       kind = "invalid";
-    } else if (right <= 0 || bottom <= 0 || x >= width || y >= height) {
+    } else if (!width || !height || right <= left || bottom <= top ||
+               x >= left + width || y >= top + height) {
       kind = "offscreen";
-    } else if (x < 0 || y < 0 || right > width || bottom > height) {
+    } else if (x < left || y < top || right > left + width || bottom > top + height) {
       kind = "clipped";
     }
     if (kind) warnings.push({ id, kind, role, bounds });

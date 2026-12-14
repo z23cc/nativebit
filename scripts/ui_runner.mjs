@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join } from "node:path";
-import { runSteps, validateSteps } from "./ui_actions.mjs";
+import { canvasViewport, runSteps, validateSteps } from "./ui_actions.mjs";
 import { readTree } from "./ui_tree.mjs";
 import { capture, compare, auditLayout } from "./ui_visual.mjs";
 
@@ -93,12 +93,20 @@ async function mount(page, site, responses = []) {
 
 async function replay(page, config, report, advance) {
   const { out, snapshots } = report;
+  // A dangling baseline link must not become a reference to a newly captured PNG.
+  if (config.command === "test-ui" && !config.record) {
+    for (const step of config.scene.steps) {
+      if (step.action !== "snapshot") continue;
+      const file = join(config.baseline_dir, step.name + ".png");
+      if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error("Missing baseline: " + file);
+    }
+  }
   const snapshot = async name => {
     const tree = await readTree(page);
     const png = await capture(page);
     save(join(out, name + ".png"), png);
     save(join(out, name + ".json"), json(tree));
-    const row = { name, warnings: auditLayout(tree, report.viewport) };
+    const row = { name, warnings: auditLayout(tree, await canvasViewport(page)) };
     snapshots.push(row);
     if (config.command !== "test-ui" || config.record) return;
     const baseline = fs.readFileSync(join(config.baseline_dir, name + ".png"));
@@ -159,7 +167,7 @@ async function main(config) {
     } else {
       const tree = await readTree(page);
       const data = command === "tree" ? tree : {
-        ...report, ok: true, tree, warnings: auditLayout(tree, report.viewport),
+        ...report, ok: true, tree, warnings: auditLayout(tree, await canvasViewport(page)),
         paint: await page.evaluate(() => {
           const { count, frame } = globalThis.__nbInspection;
           const commands = frame.commands.map(({ tag, words }) => ({ tag, words }));

@@ -47,7 +47,7 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
         raise ValueError(
             f"output parent must be an existing directory: {output.parent}"
         )
-    if (nativebit.SDK / sdk_snapshot.MANIFEST).exists() and output.resolve().is_relative_to(nativebit.SDK):
+    if (nativebit.SDK / sdk_snapshot.MANIFEST).exists() and nativebit.within_directory(output, nativebit.SDK):
         raise ValueError("choose an output directory outside the extracted NativeBit SDK")
     project = project.resolve()
     module = nativebit.preflight(project, "package", target, locked=locked)

@@ -212,8 +212,19 @@ def template_files(name: str) -> dict[Path, bytes]:
     return files
 
 
+def within_directory(path: Path, directory: Path) -> bool:
+    """Compare resolved paths, including alternate spellings on case-insensitive volumes."""
+    path = path.resolve()
+    directory = directory.resolve()
+    if path.is_relative_to(directory):
+        return True
+    if not directory.is_dir():
+        return False
+    return any(parent.exists() and parent.samefile(directory) for parent in (path, *path.parents))
+
+
 def new(project: Path, template: str) -> None:
-    if project.resolve().is_relative_to(SDK):
+    if within_directory(project, SDK):
         raise ValueError("new requires a project outside the NativeBit SDK")
     files = template_files(template)
     project.mkdir()
@@ -427,7 +438,7 @@ def preflight(
 ) -> str:
     import sdk_snapshot
 
-    if project.is_relative_to(sdk):
+    if within_directory(project, sdk):
         raise ValueError(f"{command} requires a project outside the NativeBit SDK")
     if command not in ("check", "probe") or locked:
         marker = project / "nativebit.json"

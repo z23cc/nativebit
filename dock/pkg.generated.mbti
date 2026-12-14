@@ -49,6 +49,7 @@ pub(all) enum DockNode {
 }
 
 type DockState
+pub fn DockState::content_bounds(Self, String, @nativebit.Rect) -> @nativebit.Rect?
 pub fn DockState::layout(Self) -> DockLayout
 pub fn DockState::new(DockLayout) -> Self
 pub fn DockState::update(Self, DockEvent) -> Self

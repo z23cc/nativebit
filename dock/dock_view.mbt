@@ -2,6 +2,52 @@
 let tab_bar_height : Float = 34.0
 
 ///|
+fn tab_rects(bounds : @nb.Rect) -> (@nb.Rect, @nb.Rect, @nb.Rect) {
+  let { x, y, w, h, } = bounds
+  let strip = h.min(tab_bar_height)
+  let toolbar = (h - strip).min(28.0)
+  let body = h - strip - toolbar
+  (
+    @nb.Rect::new(x, y, w, strip),
+    @nb.Rect::new(x, y + strip, w, body),
+    @nb.Rect::new(x, y + strip + body, w, toolbar),
+  )
+}
+
+///|
+fn DockNode::content_bounds(
+  self : DockNode,
+  tab : String,
+  bounds : @nb.Rect,
+) -> @nb.Rect? {
+  match self {
+    Tabs(_, _, Some(active)) if active == tab => {
+      let (_, body, _) = tab_rects(bounds)
+      Some(body)
+    }
+    Tabs(_, _, _) => None
+    Split(_, axis, ratio, first, second) => {
+      let (a, _, b) = split_rects(bounds, axis, ratio)
+      if first.content_bounds(tab, a) is Some(body) {
+        Some(body)
+      } else {
+        second.content_bounds(tab, b)
+      }
+    }
+  }
+}
+
+///|
+/// Return the active tab's content rectangle in window points.
+pub fn DockState::content_bounds(
+  self : DockState,
+  tab : String,
+  bounds : @nb.Rect,
+) -> @nb.Rect? {
+  self.layout.tree.content_bounds(tab, bounds.sanitize())
+}
+
+///|
 fn tab_width(width : Float, count : Int32) -> Float {
   (width / Float::from_int(count.max(1))).min(176.0)
 }
@@ -96,7 +142,7 @@ fn[Msg] DockView::toolbar(
   let width = (bounds.w / 4.0).min(34.0)
   @element.div()
   .row()
-  .h_pt(bounds.h.min(28.0))
+  .h_pt(bounds.h)
   .flex_shrink(0.0)
   .bg(self.theme.bg_surface)
   .children(
@@ -207,7 +253,8 @@ fn[Msg] DockView::tab_group(
 ) -> @element.Element[Msg] {
   let theme = self.theme
   let group_name = (self.group_label)(group)
-  let height = bounds.h.min(tab_bar_height)
+  let (strip_rect, body_rect, actions_rect) = tab_rects(bounds)
+  let height = strip_rect.h
   let width = tab_width(bounds.w, tabs.length())
   let drop_slot = match self.state.drag {
     Some({ target: Some(target), .. }) if target.group == group =>
@@ -262,16 +309,15 @@ fn[Msg] DockView::tab_group(
       )
     },
   )
-  let rest = @nb.Rect::new(
-    bounds.x,
-    bounds.y + height,
-    bounds.w,
-    bounds.h - height,
-  )
   root.children([
     strip.row().h_pt(height).flex_shrink(0.0).overflow(Clip),
-    panel.col().flex_grow(1.0).overflow(Clip),
-    self.toolbar(group, tabs, selected, rest),
+    panel
+    .col()
+    .w_pt(body_rect.w)
+    .h_pt(body_rect.h)
+    .flex_shrink(0.0)
+    .overflow(Clip),
+    self.toolbar(group, tabs, selected, actions_rect),
   ])
 }
 

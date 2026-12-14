@@ -21,6 +21,7 @@ PURE_PACKAGES = (
     "workspace",
     "filetree",
     "streams",
+    "editor",
     "examples/workbench_app", "examples/gallery_app", "examples/logviewer_app", "examples/explorer_app",
 )
 

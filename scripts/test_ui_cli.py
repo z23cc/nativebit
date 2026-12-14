@@ -181,6 +181,49 @@ pub fn nb_view_updates_json() -> String {{
         self.assertIsNone(inspection["layout"])
         self.assertEqual(inspection["updates"], [])
 
+    def test_inspect_damage_after_script(self):
+        width, height, scale = 640, 480, 2
+        view = ("--size", f"{width}x{height}", "--scale", scale)
+        frame_pixels = width * height * scale**2
+        before = json.loads(self.invoke("inspect", *view, "--damage").stdout)
+        script = self.write_script("damage-click", [CLICK])
+        after = json.loads(self.invoke("inspect", *view, "--damage", "--script", script).stdout)
+
+        kinds = ("full", "partial", "unchanged")
+        for inspection, label in ((before, INITIAL), (after, CLICKED)):
+            with self.subTest(label=label):
+                self.assert_button(inspection["tree"], label)
+                damage = inspection["damage"]
+                self.assertEqual(set(damage), {*kinds, "paintedPixels", "totalPixels", "last"})
+                for key in (*kinds, "paintedPixels", "totalPixels"):
+                    self.assertIs(type(damage[key]), int, key)
+                    self.assertGreaterEqual(damage[key], 0, key)
+                self.assertGreaterEqual(damage["full"], 1)
+                self.assertEqual(sum(damage[kind] for kind in kinds), inspection["paint"]["count"])
+                self.assertEqual(damage["totalPixels"], inspection["paint"]["count"] * frame_pixels)
+                full_pixels = damage["full"] * frame_pixels
+                self.assertGreaterEqual(damage["paintedPixels"], full_pixels + damage["partial"])
+                self.assertLessEqual(damage["paintedPixels"], full_pixels + damage["partial"] * frame_pixels)
+
+                last = damage["last"]
+                self.assertEqual(set(last), {"kind", "rect", "reason"})
+                self.assertIn(last["kind"], kinds)
+                self.assertGreater(damage[last["kind"]], 0)
+                self.assertIsInstance(last["reason"], str)
+                if last["kind"] == "partial" or last["rect"] is not None:
+                    rect = last["rect"]
+                    self.assertIsInstance(rect, dict)
+                    self.assertEqual(set(rect), {"x", "y", "w", "h"})
+                    self.assertGreaterEqual(rect["x"], 0)
+                    self.assertGreaterEqual(rect["y"], 0)
+                    self.assertGreater(rect["w"], 0)
+                    self.assertGreater(rect["h"], 0)
+                    self.assertLessEqual(rect["x"] + rect["w"], width * scale)
+                    self.assertLessEqual(rect["y"] + rect["h"], height * scale)
+
+        for key in ("paintedPixels", "totalPixels"):
+            self.assertGreater(after["damage"][key], before["damage"][key], key)
+
     def test_inspect_updates_without_export(self):
         inspection = json.loads(self.invoke("inspect", *VIEW, "--updates").stdout)
         self.assert_button(inspection["tree"], INITIAL)

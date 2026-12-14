@@ -1,8 +1,8 @@
 # Phase 7 · 窗口后台任务、HTTP、主题、代码排版与开发工具
 
-[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [验证记录](#74-本地验证记录)
+[文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [验证记录](#74-本地验证记录)
 
-**已集成到 7.7**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
+**已集成到 7.8**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
 Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
@@ -215,3 +215,9 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 [自定义控件外观](headless.md)介绍独立的 headless 包和基于 Theme 的控件样式。按钮、复选框、开关、单选组、分段选择和标签页保留原 base 接口，底层共用键盘和无障碍行为。headless 只依赖 element 与 engine，沿用现有帧协议。平台检查和源码 SDK 已包含此包。
 
 在同一台 Mac 上，用 7.7 SDK 运行未改动的 RequestLab 7.6，借助 Chromium 和 WebKit 回放三个场景，16 张画布截图与各自的 7.6 基线逐像素一致。RequestLab 7.7 改用自定义工具栏和带请求方法的标签页，单独记录视觉基线。
+
+## 7.8 组合控件
+
+[搜索和选择](headless.md#搜索和选择)示例展示如何用 `ComboBoxModel` 管理查询、高亮和分页。Select、菜单、对话框、提示和状态通知共享无样式行为。新增的 [Popover](headless.md#弹层与菜单) 可锚定到任意带键控件。原有 base 接口和 NBAX 协议不变。
+
+独立应用 RequestLab 在 **Jump to** 中按请求名称、方法或地址切换草稿。34 步回放覆盖过滤、键盘与指针选择、空结果、外部点击和焦点恢复。Chromium 和 WebKit 均已通过。另用新框架运行未修改的 RequestLab 7.7，同机回放原有三个场景，16 张画布截图均与各自的 7.7 基线逐像素一致。这些检查不覆盖系统输入法的真实候选窗和读屏器。

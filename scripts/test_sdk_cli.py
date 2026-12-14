@@ -135,6 +135,43 @@ class SdkCliTests(unittest.TestCase):
         (self.project / "moon.mod").unlink()
         self.invoke("doctor", error="moon.mod")
 
+    def test_rejects_project_and_output_inside_extraction(self):
+        before = snapshot(self.sdk)
+        result = python(self.sdk / CLI, "new", self.sdk / "Q", cwd=self.cwd, moon=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("outside", result.stderr)
+        self.invoke("pin")
+        self.invoke("package", "--target", "web", "--locked", "--out-dir", self.sdk / "site",
+                    error="outside")
+        self.assertEqual(snapshot(self.sdk), before)
+
+    def test_target_requires_sources_and_web_host(self):
+        self.invoke("pin")
+        source = self.project / "web/main.mbt"
+        source.rename(source.with_name("custom.mbt"))
+        self.invoke("doctor", "--target", "web", "--locked", moon=True)
+        source.with_name("custom.mbt").unlink()
+        self.invoke("doctor", "--target", "web", "--locked", error="web sources")
+        self.invoke("package", "--target", "web", "--out-dir", "out", "--locked",
+                    error="web sources")
+        self.assertFalse((self.project / "_build").exists())
+        source.write_text("// restored", encoding="utf-8")
+        (self.sdk / MANIFEST).unlink()
+        (self.sdk / "platform/web/js/nb_web_host.mjs").unlink()
+        self.invoke("doctor", "--target", "web", error="nb_web_host.mjs")
+
+    def test_original_option_order_and_benchmark_loader(self):
+        result = python(self.sdk / CLI, "--template", "counter", "new", "another", cwd=self.cwd)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.cwd / "another/app/moon.pkg").is_file())
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             ("from bench.mac_logviewer import load_nativebit; from pathlib import Path; "
+             "assert 'counter' in load_nativebit(Path.cwd()).TEMPLATES")],
+            cwd=self.sdk, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_locked_commands_require_pin_before_writing(self):
         out = self.cwd / "Web 输出"
         before = snapshot(self.project)

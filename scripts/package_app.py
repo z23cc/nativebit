@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 import nativebit
+import sdk_snapshot
 
 DESKTOP_HOSTS = {"macos": "darwin", "windows": "win32"}
 
@@ -46,6 +47,8 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
         raise ValueError(
             f"output parent must be an existing directory: {output.parent}"
         )
+    if (nativebit.SDK / sdk_snapshot.MANIFEST).exists() and output.resolve().is_relative_to(nativebit.SDK):
+        raise ValueError("choose an output directory outside the extracted NativeBit SDK")
     project = project.resolve()
     module = nativebit.preflight(project, "package", target, locked=locked)
     name = module.rsplit("/", 1)[-1]

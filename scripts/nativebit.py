@@ -21,9 +21,11 @@ from typing import NamedTuple
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
-import sdk_snapshot
-
 SDK = Path(__file__).resolve().parents[1]
+WEB_HOST_FILES = tuple(
+    f"platform/web/js/nb_{name}.mjs"
+    for name in ("web_host", "input_ime", "aria_mirror", "canvas_renderer", "text_shaper", "wire")
+)
 # The counter template holds the platform entry points shared by every template.
 TEMPLATE = SDK / "templates/counter"
 WEB_VIEWPORT = """\
@@ -211,6 +213,8 @@ def template_files(name: str) -> dict[Path, bytes]:
 
 
 def new(project: Path, template: str) -> None:
+    if project.resolve().is_relative_to(SDK):
+        raise ValueError("new requires a project outside the NativeBit SDK")
     files = template_files(template)
     project.mkdir()
     for relative, data in files.items():
@@ -354,7 +358,9 @@ def web_assets(project: Path, sdk: Path) -> list[Path]:
     sources = [web / name for name in assets]
     if "./js/http_client.mjs" in entry:
         sources.append(sdk / "platform/web/http_client.mjs")
-    sources.extend((sdk / "platform/web/js").glob("nb_*.mjs"))
+    host_files = {sdk / name for name in WEB_HOST_FILES}
+    host_files.update((sdk / "platform/web/js").glob("nb_*.mjs"))
+    sources.extend(sorted(host_files))
     for source in sources:
         if not source.is_file():
             raise ValueError(f"missing Web asset: {source}")
@@ -403,9 +409,24 @@ def doctor_tools(target: str) -> None:
         print(f"{tool}: {location}")
 
 
+def require_entry(project: Path, name: str) -> None:
+    entry = project / name
+    if not (entry / "moon.pkg").is_file():
+        raise ValueError(
+            f"missing {name}/moon.pkg in {project}. Choose an existing target or restore its entry."
+        )
+    if not any(
+        path.is_file() and not path.name.endswith(("_test.mbt", "_wbtest.mbt"))
+        for path in entry.glob("*.mbt")
+    ):
+        raise ValueError(f"missing {name} sources in {project}. Restore the entry's .mbt files.")
+
+
 def preflight(
     project: Path, command: str, target: str = "", *, sdk: Path = SDK, locked: bool = False
 ) -> str:
+    import sdk_snapshot
+
     if project.is_relative_to(sdk):
         raise ValueError(f"{command} requires a project outside the NativeBit SDK")
     if command not in ("check", "probe") or locked:
@@ -418,8 +439,7 @@ def preflight(
         raise ValueError(f"expected z23cc/nativebit in {sdk / 'moon.mod'}")
     record = sdk_snapshot.identify(sdk, name, version)
     module = consumer_module((project / "moon.mod").read_text(encoding="utf-8"), metadata)
-    if not (project / "app/moon.pkg").is_file():
-        raise ValueError(f"missing app/moon.pkg in {project}. Restore the shared app entry.")
+    require_entry(project, "app")
     if command == "doctor":
         identity = f"SHA-256 {record['sha256']}" if record else "source checkout (no manifest)"
         print(f"SDK {name}@{version} {identity} at {sdk}")
@@ -430,10 +450,9 @@ def preflight(
     if not target and command in ("run", "probe", "dev"):
         raise ValueError(f"{command} requires macOS or Windows x64. For Web use run PROJECT --target web.")
     if target:
-        if not (project / target / "moon.pkg").is_file():
-            raise ValueError(
-                f"missing {target}/moon.pkg in {project}. Choose an existing target or restore its entry."
-            )
+        require_entry(project, target)
+        if not (sdk / "platform" / target / "moon.pkg").is_file():
+            raise ValueError(f"missing SDK platform/{target}/moon.pkg in {sdk}. Restore the SDK.")
         if target == "web":
             web_assets(project, sdk)
         elif target != desktop_target():
@@ -445,9 +464,23 @@ def preflight(
     return module
 
 
+def command_first(argv: list[str]) -> list[str]:
+    # The original CLI also allowed --template counter new PROJECT, etc.
+    index = 0
+    while index < len(argv):
+        flag, equals, _ = argv[index].partition("=")
+        if flag not in ("--open", "--target", "--template", "--warp"):
+            break
+        index += 1 if equals or flag == "--warp" else 2
+    if index and index < len(argv) and argv[index] in ("new", "check", "run", "probe"):
+        return [argv[index], *argv[:index], *argv[index + 1:]]
+    return argv
+
+
 def main() -> int:
     import dev_nativebit
     import package_app
+    import sdk_snapshot
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.set_defaults(sdk=SDK, locked=False, open=None, target=None, template=None, warp=False)
@@ -487,7 +520,7 @@ def main() -> int:
             sub.add_argument("--open", type=Path, action="append", help="open a text file in desktop Explorer")
         elif command == "probe":
             sub.add_argument("--warp", action="store_true", help="probe an offscreen Windows counter")
-    args = parser.parse_args()
+    args = parser.parse_args(command_first(sys.argv[1:]))
     if args.command == "dev":
         dev_nativebit.develop(args)
         return 0

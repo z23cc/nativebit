@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
-from nativebit import SDK, consumer_module, field
+from nativebit import SDK, WEB_HOST_FILES, consumer_module, field
 from sdk_snapshot import MANIFEST, TARGETS
 
 REQUIRED = {
@@ -53,17 +53,7 @@ REQUIRED = {
     "platform/windows/run.mbt",
     "platform/windows/file_inbox.mbt",
     "platform/web/driver.mbt",
-    *(
-        f"platform/web/js/nb_{module}.mjs"
-        for module in (
-            "web_host",
-            "input_ime",
-            "aria_mirror",
-            "canvas_renderer",
-            "text_shaper",
-            "wire",
-        )
-    ),
+    *WEB_HOST_FILES,
     *(f"templates/counter/{leaf}/moon.pkg.in" for leaf in ("app", "macos", "windows", "web")),
     *(f"templates/counter/{leaf}/main.mbt.in" for leaf in ("macos", "windows", "web")),
     *(

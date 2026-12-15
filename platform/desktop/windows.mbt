@@ -159,7 +159,8 @@ fn[S, M] WindowManager::paint(
 
 ///|
 /// One ordered ledger for every peer. The optional tracking pump is used
-/// only while AppKit owns the main loop during interactive resize.
+/// only while AppKit owns the main loop during interactive resize. By default,
+/// quit and cancel_quit use the same native acknowledgement callback.
 pub fn[S, M] drive(
   start : (WindowManager[S, M]) -> Unit raise,
   on_turn? : (WindowManager[S, M]) -> Unit raise,
@@ -169,7 +170,7 @@ pub fn[S, M] drive(
   tracking_poll? : () -> @element.DispatchBatch raise,
   ack~ : (UInt64) -> Unit,
   quit~ : (UInt64) -> Unit,
-  cancel_quit~ : (UInt64) -> Unit,
+  cancel_quit~ : (UInt64) -> Unit = quit,
 ) -> Unit raise {
   let group = @element.WindowGroup::new(Peer::destroy)
   let manager : WindowManager[S, M] = { create, group, active: false, }

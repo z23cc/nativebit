@@ -104,6 +104,14 @@ async test "Studio saves and discards separate drafts before approving window cl
     assert_eq(@fs.read_text(second_file), second_disk)
 
     let studio = update(studio, DiscardAndClose(second))
+    assert_eq(studio.pending_close, Some(second))
+    assert_false(studio.exit_ready)
+    assert_true(studio.documents[second].dirty())
+    assert_eq(studio.documents[second].buffer.text(), second_draft)
+    assert_eq(@fs.read_text(second_file), second_disk)
+
+    let studio = update(studio, ReviewNext(second))
+    let studio = update(studio, DiscardAndClose(second))
     assert_true(studio.documents.get(second) is None)
     assert_true(studio.pending_close is None)
     assert_true(studio.exit_ready)
@@ -334,5 +342,45 @@ async test "Studio picker navigates by keyboard and a reopened buffer rejects ol
     )
     assert_false(runtime.state().documents[save_test_other].dirty())
     assert_eq(@fs.read_text("\{studio.root}/\{save_test_other}"), "unrelated\n")
+  })
+}
+
+///|
+async test "Studio double-clicking Review next leaves the second draft open" {
+  with_save_fixture(studio => {
+    let studio = edit_both_for_close_test(studio)
+    let replay = LifecycleReplay::new(studio)
+    let runtime = replay.runtime
+    runtime.dispatch_msg(CloseWindow)
+    replay.frame([])
+    guard runtime.state().pending_close is Some(first) else {
+      fail("expected the first dirty buffer to be reviewed")
+    }
+    assert_true(
+      runtime.apply_ax_action(Press(replay.node("Discard").packed_id)),
+    )
+    replay.frame([])
+    assert_true(runtime.state().documents.get(first) is None)
+    guard runtime.state().pending_close is Some(second) else {
+      fail("expected the second dirty buffer to be reviewed")
+    }
+    let draft = runtime.state().documents[second].buffer.text()
+    let path = "\{studio.root}/\{second}"
+    let disk = @fs.read_text(path)
+    let { x, y, w, h, } = replay.node("Review next").rect
+    assert_true(w > 0.0 && h > 0.0)
+    let (px, py) = (x + w / 2.0, y + h / 2.0)
+    for seq in [1U, 2U] {
+      replay.frame([
+        Pointer(1U, replay.now + 1UL, seq, Down, Primary, 0U, px, py),
+        Pointer(1U, replay.now + 2UL, seq, Up, Primary, 0U, px, py),
+      ])
+      assert_false(runtime.state().review_next)
+      assert_false(runtime.state().exit_ready)
+      assert_eq(runtime.state().pending_close, Some(second))
+      assert_true(runtime.state().documents[second].dirty())
+      assert_eq(runtime.state().documents[second].buffer.text(), draft)
+      assert_eq(@fs.read_text(path), disk)
+    }
   })
 }

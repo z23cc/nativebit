@@ -42,8 +42,7 @@ fn State::next_match(self : State, offset : Int32) -> Int32 {
 }
 
 ///|
-fn State::select_match(self : State, start : Int32) -> State {
-  let finish = start + self.query.committed_text().length()
+fn State::select_range(self : State, start : Int32, finish : Int32) -> State {
   {
     ..self,
     reveal: self.reveal + 1UL,
@@ -67,7 +66,7 @@ fn State::find(self : State, forward~ : Bool) -> State {
     let index = self.match_index(start)
     self.matches[if index == 0 { self.matches.length() - 1 } else { index - 1 }]
   }
-  self.select_match(hit)
+  self.select_range(hit, hit + self.query.committed_text().length())
 }
 
 ///|
@@ -117,7 +116,8 @@ fn State::replace_current(self : State) -> State {
   if changed.matches.is_empty() {
     changed
   } else {
-    changed.select_match(changed.next_match(next.focus))
+    let start = changed.next_match(next.focus)
+    changed.select_range(start, start + length)
   }
 }
 

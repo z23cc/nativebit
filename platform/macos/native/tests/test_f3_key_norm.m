@@ -343,6 +343,80 @@ static void test_native_close_request(void) {
   nb_host_app_destroy(appH);
 }
 
+static void assert_toolbar_action(int64_t appH, uint32_t windowId, uint32_t index) {
+  NbDispatchEntry entries[2];
+  assert(nb_host_peek_dispatch(appH, 0, entries, 2) == 1);
+  NbDispatchEntry entry = entries[0];
+  assert(entry.channel == NB_DISPATCH_CHAN_HOST_CMD);
+  assert(entry.window_id == windowId);
+  uint32_t meta[4];
+  uint64_t arg;
+  float xy[2];
+  assert(nb_host_take_host_command(appH, entry.payload_handle, meta, &arg, xy, NULL, 0, NULL) == 1);
+  assert(meta[0] == NB_HOST_CMD_TOOLBAR_ACTION);
+  assert(meta[1] == windowId);
+  assert(meta[2] == index);
+  nb_host_consume_dispatch_entry(appH, entry.channel, entry.payload_handle);
+  nb_host_ack_barrier(appH, entry.barrier_serial);
+}
+
+static void test_native_toolbar(void) {
+  int64_t appH = nb_host_app_create();
+  assert(appH != 0);
+  int64_t winH = nb_host_window_create(appH, NULL, 0, 360, 240);
+  assert(winH != 0);
+  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)appH;
+  NSWindow *win = ((__bridge NbWindowContext *)(void *)(uintptr_t)winH).nsWindow;
+  uint32_t windowId = nb_host_window_id(winH);
+  assert(win.toolbar == nil);
+  assert(!win.isVisible);
+
+  const uint8_t json[] = "[[\"Add\",\"plus\"],[\"Remove\",\"minus\"]]";
+  assert(nb_host_window_install_toolbar(winH, json, (int32_t)(sizeof(json) - 1U), 1U, 0) == 1);
+  assert(win.toolbar != nil);
+  nb_host_window_show(winH);
+  assert(win.isVisible);
+  clear_test_app_queue(app);
+
+  NSToolbar *toolbar = win.toolbar;
+  assert(toolbar.items.count == 2U);
+  NSToolbarItem *add = toolbar.items[0];
+  NSToolbarItem *remove = toolbar.items[1];
+  assert([add.label isEqualToString:@"Add"] && add.enabled);
+  assert([remove.label isEqualToString:@"Remove"] && !remove.enabled);
+
+  assert(add.target != nil && add.action != NULL);
+  assert(remove.target != nil && remove.action != NULL);
+  // Send directly through AppKit so the host action itself must reject disabled items.
+  assert([NSApp sendAction:remove.action to:remove.target from:remove]);
+  assert(app.hostCommands.count == 0U);
+  assert(app.dispatchLedger.length == 0U);
+  assert([NSApp sendAction:add.action to:add.target from:add]);
+  assert_toolbar_action(appH, windowId, 0U);
+
+  nb_host_window_toolbar_enable(winH, 2U);
+  assert(!add.enabled && remove.enabled);
+  assert([NSApp sendAction:add.action to:add.target from:add]);
+  assert(app.hostCommands.count == 0U);
+  assert(app.dispatchLedger.length == 0U);
+  assert([NSApp sendAction:remove.action to:remove.target from:remove]);
+  assert_toolbar_action(appH, windowId, 1U);
+
+  id target = remove.target;
+  SEL action = remove.action;
+  assert([NSApp sendAction:action to:target from:remove]);
+  assert(app.hostCommands.count == 1U);
+  nb_host_window_destroy(winH);
+  assert(!win.isVisible && win.toolbar == nil);
+  assert(app.hostCommands.count == 0U);
+  // A retained native target must not enqueue for the destroyed window.
+  (void)[NSApp sendAction:action to:target from:remove];
+  assert(app.hostCommands.count == 0U);
+  NbDispatchEntry entry;
+  assert(nb_host_peek_dispatch(appH, 0, &entry, 1) == 0);
+  nb_host_app_destroy(appH);
+}
+
 int main(void) {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -1679,7 +1753,8 @@ int main(void) {
 
     test_file_drop();
     test_native_close_request();
-    printf("F3_AND_P32_HOST_TEST_PASS (29/29)\n");
+    test_native_toolbar();
+    printf("F3_AND_P32_HOST_TEST_PASS (30/30)\n");
     return 0;
   }
 }

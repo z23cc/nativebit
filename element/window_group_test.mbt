@@ -92,6 +92,40 @@ test "window group routes events and AX in ledger order and isolates a close" {
 }
 
 ///|
+test "window group routes toolbar actions to their peers and drops stale actions" {
+  let group = @element.WindowGroup::new(_ => ())
+  assert_true(group.add(1U, "first"))
+  assert_true(group.add(2U, "second"))
+  let first : @element.DispatchItem = Command(ToolbarAction(1U, 0U))
+  let second : @element.DispatchItem = Command(ToolbarAction(2U, 1U))
+  let closing : @element.DispatchItem = Events(1U, [
+    Signal(1U, 1UL, CloseRequested),
+  ])
+  let after_close : @element.DispatchItem = Command(ToolbarAction(2U, 0U))
+  let delivered : Array[(String, @element.DispatchItem)] = []
+  group.dispatch(
+    {
+      items: [
+        second,
+        first,
+        closing,
+        Command(ToolbarAction(1U, 1U)),
+        after_close,
+      ],
+      max_barrier_serial: 0UL,
+    },
+    (owner, item) => delivered.push((owner, item)),
+    _ => (),
+  )
+  assert_eq(delivered, [
+    ("second", second),
+    ("first", first),
+    ("first", closing),
+    ("second", after_close),
+  ])
+}
+
+///|
 test "window group stops at the first nonzero quit token and defers retirement" {
   let retired : Array[String] = []
   let group = @element.WindowGroup::new(owner => retired.push(owner))

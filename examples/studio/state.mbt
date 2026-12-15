@@ -167,7 +167,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
       guard !doc.buffer.is_composing() else { return s }
       match msg {
         Save(_) =>
-          if doc.dirty() && !doc.conflict {
+          if doc.dirty() && !confirmed {
             doc.file = Some(
               file.save(doc.buffer.text()) catch {
                 err => {
@@ -177,6 +177,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
                 }
               },
             )
+            doc.conflict = false
             doc.error = ""
           }
         Reload(_) | ConfirmReload(_) => {

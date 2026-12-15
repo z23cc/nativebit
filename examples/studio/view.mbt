@@ -219,15 +219,29 @@ fn document_bar(
       caption("Welcome.mbt   ·   " + s.notice, theme.text_muted),
     )
   }
+  let busy = doc.buffer.is_composing()
+  let buttons = bar.child(
+    @base.button(
+      "Save",
+      Save(path),
+      theme,
+      701UL,
+      disabled=busy || !doc.dirty() || doc.confirm_reload,
+    ).flex_shrink(0),
+  )
   if doc.confirm_reload {
-    return bar
+    // A second click at the previous Reload position must be harmless.
+    return buttons
+      .child(
+        @base.button("Keep editing", CancelReload(path), theme, 706UL).flex_shrink(
+          0,
+        ),
+      )
       .child(
         @base.button("Discard & reload", ConfirmReload(path), theme, 705UL),
       )
-      .child(@base.button("Keep editing", CancelReload(path), theme, 706UL))
       .child(caption("Discard edits to " + path + "?", theme.text_error))
   }
-  let busy = doc.buffer.is_composing()
   let status = if doc.error != "" {
     doc.error
   } else if doc.dirty() {
@@ -235,16 +249,7 @@ fn document_bar(
   } else {
     "Saved"
   }
-  bar
-  .child(
-    @base.button(
-      "Save",
-      Save(path),
-      theme,
-      701UL,
-      disabled=busy || !doc.dirty() || doc.conflict,
-    ),
-  )
+  buttons
   .child(@base.button("Reload", Reload(path), theme, 702UL, disabled=busy))
   .child(
     caption(
@@ -252,7 +257,7 @@ fn document_bar(
       if doc.error != "" {
         theme.text_error
       } else {
-        theme.accent
+        @nb.Color::rgb(141, 194, 255)
       },
     ),
   )

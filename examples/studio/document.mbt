@@ -42,7 +42,7 @@ fn open_document(
 ///|
 fn document_error(err : @files.DocumentError) -> String {
   match err {
-    Conflict => "Disk changed · draft kept"
+    Conflict => "Save conflict · draft kept"
     InvalidPath | NotRegular => "Unavailable file"
     InvalidText => "Expected UTF-8 text without NUL"
     TooLarge => "Exceeds 128 KiB"

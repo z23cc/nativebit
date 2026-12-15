@@ -439,10 +439,8 @@ fn recovery_dialog(
       .row()
       .gap(8)
       .child(@base.button("Cancel", CancelExit, theme, 1UL))
-      .child(@base.button("Retry", RetryRecovery, theme, 2UL, primary=true)),
-    )
-    .child(
-      @base.button("Quit with old recovery file", LeaveRecovery, theme, 3UL),
+      .child(@base.button("Retry", RetryRecovery, theme, 2UL, primary=true))
+      .child(@base.button("Quit anyway", LeaveRecovery, theme, 3UL)),
     )
   @base.dialog(
     "Could not clear recovery data",

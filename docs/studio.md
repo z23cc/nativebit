@@ -14,10 +14,11 @@ mkdir "$NATIVEBIT_STUDIO_ROOT"
 cp examples/studio/main.mbt "$NATIVEBIT_STUDIO_ROOT/demo.mbt"
 cp examples/studio/view.mbt "$NATIVEBIT_STUDIO_ROOT/view.mbt"
 export NATIVEBIT_STUDIO_LAYOUT="$state_dir/layout.json"
+export NATIVEBIT_STUDIO_DRAFTS="$state_dir/drafts"
 moon run --target native --deny-warn examples/studio
 ```
 
-Select a source file, edit it, open another file, then return to the first. Each document keeps its own undo history. Drag the divider or move the Activity tab to another group. Close the window and run the last command again from the same shell. The split, tab order, selected panels and window size should return. **Save each file before closing. Studio discards unsaved edits on exit without prompting.** The layout file contains no source, shell history or terminal output.
+Select a source file, edit it, open another file, then return to the first. Each document keeps its own undo history. Drag the divider or move the Activity tab to another group. Close the window and run the last command again from the same shell. The split, tab order, selected panels and window size should return. Studio asks about modified buffers before closing. The layout file contains no source, shell history or terminal output.
 
 - **Files** uses the [file tree](files.md) and a virtual list. Refresh retries failed directory reads. A folder marked **Manual refresh** has no live watch. Collapse a folder if the open-folder limit is reached. A watch updates listings, leaving open buffers untouched. The example reads regular UTF-8 files up to 128 KiB synchronously on first activation. It skips symlinks inside the root and keeps up to 16 project buffers plus the welcome buffer. Use a local directory because slow file reads can block input.
 - **Editor** uses [controlled text editing](editor.md). Files ending in `.mbt` use MoonBit lexical colors. Messages carry a document path so a delayed undo still reaches its owner after a switch.
@@ -29,10 +30,26 @@ By default the tree starts at the working directory and layout saving is off. Ch
 ## Save and resolve a conflict
 
 1. Edit `demo.mbt`. A dot marks the changed file. Switch to `view.mbt` and back. Click **Save** or press **⌘S** with focus inside the editor panel. Undo and redo remain available. Typing immediately after saving starts a separate undo group. Returning to the saved text clears the dot.
-2. Make another edit. From a second terminal, change the temporary copy of `demo.mbt` on disk. Click **Save** again. Studio keeps both versions separate. **Next buffer** also reaches open drafts whose files disappeared from the tree.
+2. Make another edit. From a second terminal, change the temporary copy of `demo.mbt` on disk. Click **Save** again. Studio keeps both versions separate. **Buffers** also reaches open drafts whose files disappeared from the tree.
 3. To preserve your edits, copy them out before reloading. **Reload** asks before discarding a modified buffer. **Keep editing** cancels the request. **Discard & reload** replaces the editor and its undo history only after a successful read. If a lock was busy, retry **Save** after it clears. Every retry checks the same saved version.
 
-The welcome buffer stays in memory. Studio never saves on file switches, refresh, layout restoration or exit. It checks for conflicts at save time. There is no automatic merge, Save As or crash recovery. See [source documents](files.md#source-documents) for file restrictions.
+Studio writes project files only on an explicit save. It checks for conflicts at save time. There is no automatic merge or Save As. See [source documents](files.md#source-documents) for file restrictions.
+
+## Switch and close buffers
+
+Click **Buffers** in Files or press **⌘P** in the editor. Type part of a path, use the arrows and press Return. **F6** cycles through open buffers in path order. **Close** or **⌘W** closes the current project buffer. Reopening it reads the file again.
+
+On window close or quit, choose **Save & close**, **Discard**, or **Cancel** for a modified file. **Review next** separates decisions for different files. Escape cancels the remaining close request. Earlier saves and discards still apply. Finish any active text composition before closing. Copy edits from the scratch buffer or a detached recovery copy before discarding it.
+
+## Recover drafts
+
+Recovery is off unless you set `NATIVEBIT_STUDIO_DRAFTS`. Use the same absolute path on each launch. Its parent must already exist outside the project. Reserve that path and its `.lock` sidecar for this project, separate from the layout file. Use private local storage. **Draft text is unencrypted.**
+
+Studio schedules a checkpoint about 300 ms after the first edit in a batch. If Studio stops unexpectedly, relaunch the same command with the same environment. The latest completed checkpoint restores modified files and scratch text. Recent edits may be missing. Text still in IME composition, undo history and terminal state are excluded. Saving, discarding and reloading update the checkpoint immediately.
+
+If the disk version changed, was replaced or disappeared, Studio opens the draft as a detached copy. Save is disabled. Copy the text elsewhere before using **Reload**. If recovery data is unreadable, belongs to a different project or is locked by another instance, Studio shows a warning and leaves it alone. If clearing a checkpoint fails during exit, retry after restoring access or explicitly quit with the old file. Old drafts can reappear in that case.
+
+The limit is 1 MiB of UTF-8 per draft and 12 MiB for the serialized snapshot. A warning means recovery may be out of date. Project file saves still have a separate 128 KiB limit. The smoke test and initial snapshot mode skip recovery.
 
 ## Verify
 

@@ -435,7 +435,7 @@ jobs:
 
       - name: Exercise Studio with a temporary project and workspace
         run: |
-          moon test --target native --deny-warn examples/studio
+          moon test --target native --deny-warn platform/desktop examples/studio
           python3 -B scripts/test_studio.py -v
 
       - name: Test Windows library build isolation

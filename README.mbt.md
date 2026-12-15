@@ -6,7 +6,7 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [文档索引](docs/README.md)
 
-**Phase 9.1** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
+**Phase 9.2** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
 
 ## What to try
 
@@ -33,13 +33,16 @@ Desktop counters measure the area drawn, excluding copies to the display buffer.
 
 ## Desktop examples
 
-Try [NativeBit Studio](docs/studio.md) on macOS. Open a project file and click **Save** or press **⌘S** in the editor. If the file changed on disk, Studio keeps your draft and reports a conflict. Unsaved edits are lost on exit. The shell runs with your permissions.
+Try [NativeBit Studio](docs/studio.md) on macOS. Open a project file and click **Save** or press **⌘S** in the editor. If the file changed on disk, Studio keeps your draft and reports a conflict. Press **⌘P** in the editor to search open buffers. Closing a modified file prompts you to save or discard it. The example below enables [draft recovery](docs/studio.md#recover-drafts) in a separate directory. The shell runs with your permissions.
 
 ```sh
 bash scripts/build_macos_host.sh
-project="$(mktemp -d)"
+state_dir="$(mktemp -d)"
+project="$state_dir/project"
+mkdir "$project"
 cp examples/studio/main.mbt "$project/demo.mbt"
-NATIVEBIT_STUDIO_ROOT="$project" moon run --target native examples/studio
+NATIVEBIT_STUDIO_ROOT="$project" NATIVEBIT_STUDIO_DRAFTS="$state_dir/drafts" \
+  moon run --target native examples/studio
 ```
 
 Each example below uses the same macOS host archive.
@@ -460,7 +463,7 @@ For hardware validation, follow the [10-cycle Adreno and Mali procedure](docs/pr
 
 Start with the [documentation index](docs/README.md) for task-based navigation, [Windows acceptance](docs/windows-acceptance.md) for hardware checks or [browser tests](bench/web/README.md) for replay instructions.
 
-- [Phase 9 · Guarded file saves](docs/phase9.md) · [Document API](docs/files.md#source-documents)
+- [Phase 9 · Save, close and recover drafts](docs/phase9.md) · [Document API](docs/files.md#source-documents)
 - [Phase 8 · Editor, terminal and desktop integration](docs/phase8.md) · [Studio walkthrough](docs/studio.md)
 - [Phase 7 · Tasks, HTTP, themes, code text, SDK snapshots and UI testing](docs/phase7.md) · [Build and test results](docs/phase7.md#74-本地验证记录)
 - [Explorer and controls](docs/phase6.md) · [Restart on save](docs/dev-restart.md) · [Application packaging](docs/package-app.md) · [Device evidence](docs/device-evidence.md)

@@ -45,3 +45,11 @@ The macOS package `z23cc/nativebit/platform/macos/files` also provides synchrono
 - A changed identity, changed bytes or a busy advisory lock can produce `Conflict`. Reloading starts a new baseline. Never retry by opening the file and blindly applying an old draft.
 
 The adapter checks the current file under a nonblocking advisory lock, writes and syncs a temporary sibling, rechecks the path and bytes, then renames the sibling over the original. The directory must allow replacement. The adapter preserves ownership, permission bits, ACLs, extended attributes and the hidden, no-dump and tracked user flags. It refuses read-only files, set-ID files and files with other BSD flags. Other hard links still reference the old inode. A writer ignoring the lock could modify the file between the final check and rename. Use a trusted local project directory. This protocol does not guarantee recovery after power loss.
+
+## Draft recovery store
+
+`DocumentFile::version()` returns an opaque version token derived from the project, parent and file identities and the original bytes. Check it before attaching a recovered draft to a freshly opened file.
+
+On macOS, `DraftStore::open(root, absolute_path)` reserves an external recovery file for one session. Call `load()` to read the optional UTF-8 payload, `save(text)` to publish a replacement and `dispose()` when the session ends. A missing file returns `None`. An empty payload returns `Some("")`. The binary envelope includes a format version, project identity, length and SHA-256 digest. Payloads are limited to 12 MiB. The application validates its own schema.
+
+Choose an existing private parent directory outside the project. The store and its stable `.lock` sidecar require mode 0600, one link, the current effective user as owner and no ACL. The sidecar stays in place after the exclusive lock is released. Contents are unencrypted. Each save checks the directory binding and previous snapshot, syncs a temporary sibling and renames it into place. Other writers ignoring the lock can race the final checks. Directory metadata durability after power loss is not guaranteed. See the [Studio recovery example](studio.md#recover-drafts).

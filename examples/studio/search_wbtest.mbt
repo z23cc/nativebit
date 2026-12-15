@@ -270,3 +270,51 @@ async test "Studio project search caps the combined buffer and disk results at 2
     assert_false(studio.search.active())
   })
 }
+
+///|
+async test "Studio blocks the project search button and action during editor and shell composition" {
+  with_save_fixture(studio => {
+    defer studio.search.stop()
+    let replay = LifecycleReplay::new(studio)
+    let runtime = replay.runtime
+    for label in ["Code editor", "Local shell command"] {
+      assert_true(runtime.apply_ax_action(Focus(replay.node(label).packed_id)))
+      replay.frame([])
+      assert_true(replay.node(label).focused)
+      let is_composing = fn() {
+        if label == "Code editor" {
+          runtime.state().documents[save_test_path].buffer.is_composing()
+        } else {
+          runtime.state().command.edit.has_marked()
+        }
+      }
+      replay.key(0U, chars="a", interps=[SetMarkedText(-1, 0, 1, 0, "a", [])])
+      assert_true(is_composing())
+      assert_false(
+        runtime.apply_ax_action(
+          Press(replay.node("Search project    ⇧⌘F").packed_id),
+        ),
+      )
+      assert_false(runtime.state().search.open)
+      runtime.dispatch_msg(OpenSearch)
+      replay.frame([])
+      assert_false(runtime.state().search.open)
+      assert_true(is_composing())
+
+      replay.key(@engine.key_code_synthetic_ime, chars="a", interps=[
+        InsertText(-1, 0, "a"),
+      ])
+      assert_false(is_composing())
+      assert_true(
+        runtime.apply_ax_action(
+          Press(replay.node("Search project    ⇧⌘F").packed_id),
+        ),
+      )
+      replay.frame([])
+      assert_true(runtime.state().search.open)
+      runtime.dispatch_msg(SearchDismiss)
+      replay.frame([])
+      assert_false(runtime.state().search.open)
+    }
+  })
+}

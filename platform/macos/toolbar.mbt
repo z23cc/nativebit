@@ -1,0 +1,85 @@
+///|
+/// A native toolbar button. The pure action is evaluated to enable the
+/// button and again on delivery against the owning window's latest state.
+/// Return None while the command is unavailable.
+pub(all) struct ToolbarItem[S, M] {
+  label : String
+  symbol : String
+  action : (S) -> M?
+}
+
+///|
+/// An AppKit toolbar with fixed item order. AppKit chooses the system material.
+pub struct Toolbar[S, M] {
+  priv items : Array[ToolbarItem[S, M]]
+  priv dark : Bool
+}
+
+///|
+/// Provide 1 to 32 items with nonempty labels and SF Symbol names.
+/// Omit dark to follow the system, or pass true for a fixed dark canvas.
+pub fn[S, M] Toolbar::new(
+  items : Array[ToolbarItem[S, M]],
+  dark~ : Bool = false,
+) -> Toolbar[S, M] {
+  { items: items.copy(), dark, }
+}
+
+///|
+#borrow(json)
+extern "C" fn install_toolbar(
+  handle : Int64,
+  json : Bytes,
+  len : Int32,
+  mask : UInt32,
+  dark : Int32,
+) -> Int32 = "nb_host_window_install_toolbar"
+
+///|
+extern "C" fn toolbar_enable(handle : Int64, mask : UInt32) = "nb_host_window_toolbar_enable"
+
+///|
+fn[S, M] Toolbar::enabled(self : Toolbar[S, M], state : S) -> UInt32 {
+  let mut mask = 0U
+  for i, item in self.items {
+    if (item.action)(state) is Some(_) {
+      mask = mask | (1U << i)
+    }
+  }
+  mask
+}
+
+///|
+fn[S, M] Toolbar::install(
+  self : Toolbar[S, M],
+  win : NativeWindow,
+  state : S,
+) -> Unit raise HostError {
+  guard self.items.length() <= 32 else { raise WindowInitFailed }
+  let specs = self.items.map(item => [item.label, item.symbol])
+  let json = @utf8.encode(@json.ToJson::to_json(specs).stringify())
+  guard install_toolbar(
+      win.handle,
+      json,
+      json.length(),
+      self.enabled(state),
+      if self.dark {
+        1
+      } else {
+        0
+      },
+    ) ==
+    1 else {
+    raise WindowInitFailed
+  }
+}
+
+///|
+fn[S, M] Toolbar::activate(
+  self : Toolbar[S, M],
+  state : S,
+  index : UInt32,
+) -> M? {
+  guard index < self.items.length().reinterpret_as_uint() else { return None }
+  (self.items[index.reinterpret_as_int()].action)(state)
+}

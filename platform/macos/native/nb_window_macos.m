@@ -648,7 +648,9 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @implementation NbPendingEditWatermark
 @end
 
+@class NbToolbar;
 @interface NbWindowContext : NSObject
+@property(nonatomic, strong) NbToolbar *toolbarController;
 @property(nonatomic, strong) NbAppContext *app;
 @property(nonatomic, strong) NbResourceDomain *domain;
 @property(nonatomic, assign) uint32_t role;
@@ -770,6 +772,108 @@ static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx);
   return self;
 }
 @end
+
+// AppKit owns the glass, overflow menu, hit testing and accessibility. Keep
+// the Metal view as the content view so event and IME coordinates stay local.
+@interface NbToolbar : NSObject <NSToolbarDelegate>
+@property(nonatomic, weak) NbWindowContext *owner;
+@property(nonatomic, copy) NSArray<NSString *> *identifiers;
+@property(nonatomic, copy) NSArray<NSArray<NSString *> *> *specs;
+@property(nonatomic) uint32_t enabledMask;
+@end
+
+@implementation NbToolbar
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+  return self.identifiers;
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+  return self.identifiers;
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+     itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+ willBeInsertedIntoToolbar:(BOOL)insert {
+  NSUInteger index = [self.identifiers indexOfObject:identifier];
+  if (index == NSNotFound || index >= self.specs.count) return nil;
+  NSArray<NSString *> *spec = self.specs[index];
+  NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+  item.label = spec[0];
+  item.paletteLabel = spec[0];
+  item.toolTip = spec[0];
+  if (@available(macOS 11.0, *)) {
+    item.image = [NSImage imageWithSystemSymbolName:spec[1] accessibilityDescription:spec[0]];
+  }
+  item.tag = (NSInteger)index;
+  item.autovalidates = NO;
+  item.target = self;
+  item.action = @selector(activate:);
+  item.enabled = (self.enabledMask & (1U << index)) != 0;
+  return item;
+}
+- (void)activate:(NSToolbarItem *)item {
+  NbWindowContext *ctx = self.owner;
+  if (!ctx.windowInitialized || ctx.toolbarController != self ||
+      item.tag < 0 || (NSUInteger)item.tag >= self.specs.count ||
+      !(self.enabledMask & (1U << item.tag))) return;
+  (void)nb_ledger_push_host_command(ctx.app, NB_HOST_CMD_TOOLBAR_ACTION, ctx.windowId,
+                                   0, (uint32_t)item.tag, 0, 0, 0, nil, YES);
+}
+@end
+
+int32_t nb_host_window_install_toolbar(int64_t window_handle, const uint8_t *json,
+                                       int32_t len, uint32_t mask, int32_t dark) {
+  if (!window_handle || !json || len <= 0) return 0;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    NSWindow *window = ctx.nsWindow;
+    if (!window || ctx.isInspectorPanel || window.toolbar || window.visible) return 0;
+    NSData *data = [NSData dataWithBytes:json length:(NSUInteger)len];
+    NSArray *specs = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![specs isKindOfClass:NSArray.class] || specs.count == 0 || specs.count > 32) return 0;
+    NSMutableArray *ids = [NSMutableArray array];
+    BOOL icons = YES;
+    for (NSArray *pair in specs) {
+      if (![pair isKindOfClass:NSArray.class] || pair.count != 2 ||
+          ![pair[0] isKindOfClass:NSString.class] || ![pair[0] length] ||
+          ![pair[1] isKindOfClass:NSString.class]) return 0;
+      if (@available(macOS 11.0, *)) {
+        if (![NSImage imageWithSystemSymbolName:pair[1] accessibilityDescription:nil]) icons = NO;
+      } else {
+        icons = NO;
+      }
+      [ids addObject:[NSString stringWithFormat:@"nb.action.%lu", (unsigned long)ids.count]];
+    }
+    NbToolbar *controller = [NbToolbar new];
+    controller.specs = specs;
+    controller.identifiers = ids;
+    controller.owner = ctx;
+    controller.enabledMask = mask;
+    ctx.toolbarController = controller;
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"NativeBit.Actions"];
+    toolbar.delegate = controller;
+    toolbar.displayMode = icons ? NSToolbarDisplayModeIconOnly : NSToolbarDisplayModeLabelOnly;
+    if (dark) window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    if (@available(macOS 11.0, *)) window.toolbarStyle = NSWindowToolbarStyleUnified;
+    NSSize size = ctx.metalView.bounds.size;
+    window.toolbar = toolbar;
+    [window setContentSize:size];
+    [window layoutIfNeeded];
+    [ctx.metalView syncDrawableMetricsAndEmit:YES];
+    return 1;
+  }
+}
+
+void nb_host_window_toolbar_enable(int64_t window_handle, uint32_t mask) {
+  if (!window_handle) return;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    NbToolbar *controller = ctx.toolbarController;
+    if (!controller || controller.enabledMask == mask) return;
+    controller.enabledMask = mask;
+    for (NSToolbarItem *item in ctx.nsWindow.toolbar.items) {
+      item.enabled = (mask & (1U << item.tag)) != 0;
+    }
+  }
+}
 
 static void *kNbTitlebarKVOContext = &kNbTitlebarKVOContext;
 
@@ -2663,6 +2767,11 @@ void nb_host_window_destroy(int64_t window_handle) {
       }
       [ctx.observedTitlebarButtons removeAllObjects];
       ctx.titlebarKvoRegistered = NO;
+    }
+    if (ctx.toolbarController) {
+      ctx.nsWindow.toolbar.delegate = nil;
+      ctx.nsWindow.toolbar = nil;
+      ctx.toolbarController = nil;
     }
     if (ctx.app != nil) {
       ctx.frameDemandActive = NO;

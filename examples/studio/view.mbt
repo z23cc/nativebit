@@ -16,6 +16,7 @@ fn files_panel(
 ) -> @element.Element[Msg] {
   let rows = s.rows
   let warning = s.file_notice != ""
+  let controls_h : Float = if s.native_toolbar { 0 } else { 90 }
   let list = @base.virtual_list_view(
     s.list,
     event => {
@@ -28,7 +29,9 @@ fn files_panel(
     theme,
     600UL,
     rows.length(),
-    (area.h - (if warning { 110.0 } else { 90.0 })).max(1.0).to_double(),
+    (area.h - controls_h - (if warning { 20.0 } else { 0.0 }) - 8)
+    .max(1.0)
+    .to_double(),
     (i, active, selected) => {
       let row = rows[i]
       let name = if row.path == "" { "Project" } else { row.name }
@@ -36,12 +39,13 @@ fn files_panel(
         Some(Loading) => "… "
         Some(Failed(_)) => "! "
         Some(Ready(watch_error=Some(_), ..)) => "! Manual refresh · "
-        Some(Ready(truncated=true, ..)) => "−  Partial · "
-        Some(_) => "−  "
-        None => if row.kind == Directory { "+  " } else { "   " }
+        Some(Ready(truncated=true, ..)) => "⌄  Partial · "
+        Some(_) => "⌄  "
+        None => if row.kind == Directory { "›  " } else { "   " }
       }
       @element.div()
-      .padding_xy(10.0 + Float::from_int(row.depth) * 12.0, 0.0)
+      .padding_xy(8.0 + Float::from_int(row.depth) * 12.0, 0.0)
+      .radius(7)
       .bg(
         if selected {
           theme.bg_selected
@@ -61,7 +65,7 @@ fn files_panel(
             ""
           }) +
           name,
-          if row.kind == Directory {
+          if row.kind == Directory && !selected {
             theme.accent
           } else {
             theme.text_primary
@@ -69,38 +73,44 @@ fn files_panel(
         ),
       )
     },
-    width_pt=area.w,
+    width_pt=(area.w - 12).max(1),
   )
-  @element.div()
-  .child(
-    @element.div()
-    .row()
-    .gap(4)
-    .padding(6)
-    .child(@base.button("Refresh", Refresh, theme, 601UL))
-    .child(
-      @base.button(
-        "Buffers (" + s.paths().length().to_string() + ")",
-        Picker(Open),
-        theme,
-        602UL,
-        disabled=s.paths().is_empty(),
+  let panel = @element.div().bg(theme.bg_surface)
+  if !s.native_toolbar {
+    ignore(
+      panel
+      .child(
+        @element.div()
+        .row()
+        .gap(4)
+        .padding(6)
+        .child(@base.button("Refresh", Refresh, theme, 601UL))
+        .child(
+          @base.button(
+            "Buffers (" + s.paths().length().to_string() + ")",
+            Picker(Open),
+            theme,
+            602UL,
+            disabled=s.paths().is_empty(),
+          ),
+        ),
+      )
+      .child(
+        @element.div()
+        .padding_xy(6, 3)
+        .child(
+          @base.button(
+            "Search project    ⇧⌘F",
+            OpenSearch,
+            theme,
+            603UL,
+            disabled=!s.can_search(),
+          ),
+        ),
       ),
-    ),
-  )
-  .child(
-    @element.div()
-    .padding_xy(6, 3)
-    .child(
-      @base.button(
-        "Search project    ⇧⌘F",
-        OpenSearch,
-        theme,
-        603UL,
-        disabled=!s.can_search(),
-      ),
-    ),
-  )
+    )
+  }
+  panel
   .child_opt(
     if warning {
       Some(caption(s.file_notice, theme.text_error).h_pt(20))
@@ -108,7 +118,7 @@ fn files_panel(
       None
     },
   )
-  .child(list)
+  .child(@element.div().padding_xy(6, 4).child(list))
 }
 
 ///|
@@ -160,7 +170,19 @@ fn terminal_panel(
 
 ///|
 fn view(s : Studio) -> @element.Element[Msg] {
-  let theme = @base.Theme::dark()
+  let theme : @base.Theme = {
+    ..@base.Theme::dark(),
+    bg_surface: @nb.Color::rgb(28, 30, 36),
+    bg_elevated: @nb.Color::rgb(41, 44, 51),
+    bg_input: @nb.Color::rgb(21, 23, 29),
+    bg_hover: @nb.Color::rgb(55, 59, 68),
+    bg_active: @nb.Color::rgb(68, 73, 84),
+    bg_selected: @nb.Color::rgb(24, 92, 178),
+    border: @nb.Color::rgb(62, 66, 75),
+    accent: @nb.Color::rgb(105, 181, 255),
+    text_muted: @nb.Color::rgb(174, 180, 192),
+    radius_pt: 16,
+  }
   let bounds = s.bounds()
   let page = @dock.dock_view(
     s.dock,
@@ -213,6 +235,7 @@ fn view(s : Studio) -> @element.Element[Msg] {
               doc.buffer,
               doc.key,
               event => Edit(path, event),
+              controls_theme=theme,
               width_pt=area.w,
               height_pt=(area.h - (if warning == "" { 48.0 } else { 68.0 })).max(
                 1,
@@ -247,6 +270,7 @@ fn view(s : Studio) -> @element.Element[Msg] {
           )
       }
     },
+    pill_tabs=true,
   )
   ignore(
     page.keymap(

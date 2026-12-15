@@ -110,6 +110,7 @@ priv struct DockView[Msg] {
   key : UInt64
   tab_label : (String) -> String
   content : (String) -> @element.Element[Msg]
+  pill_tabs : Bool
   group_label : (String) -> String
   groups : Array[(String, Int32)]
 }
@@ -186,8 +187,28 @@ fn[Msg] DockView::tab_skin(
   } else {
     theme.text_muted
   }
-  let bar = @element.div().h_pt(height.min(2.0)).flex_shrink(0.0).ax_hidden()
-  let bar = if control.selected { bar.bg(theme.accent) } else { bar }
+  let label = @element.div()
+    .align_items(Center)
+    .justify_content(Center)
+    .flex_grow(1.0)
+    .overflow(Clip)
+    .child(
+      @element.text(control.label, size_pt=13.0, color=text_color, wrap=false).ax_hidden(),
+    )
+  let face = @element.div().col().flex_grow(1.0).overflow(Clip)
+  if self.pill_tabs {
+    if control.selected {
+      ignore(label.bg(theme.bg_hover).radius(height / 2))
+    }
+    ignore(face.padding_xy(5, 3).child(label))
+  } else {
+    let bar = @element.div().h_pt(height.min(2.0)).flex_shrink(0.0).ax_hidden()
+    ignore(
+      face
+      .child(label)
+      .child(if control.selected { bar.bg(theme.accent) } else { bar }),
+    )
+  }
   let edge = fn(show : Bool) {
     let marker = @element.div()
       .w_pt(width.min(2.0) / 2.0)
@@ -212,30 +233,10 @@ fn[Msg] DockView::tab_skin(
       let target = self.state.layout.tree.drop_at(self.bounds, ev.x_pt, ev.y_pt)
       (self.lift)(DragTab(tab, ev, target))
     })
-    .children([
-      edge(leading),
-      @element.div()
-      .col()
-      .flex_grow(1.0)
-      .overflow(Clip)
-      .children([
-        @element.div()
-        .align_items(Center)
-        .justify_content(Center)
-        .flex_grow(1.0)
-        .overflow(Clip)
-        .child(
-          @element.text(
-            control.label,
-            size_pt=13.0,
-            color=text_color,
-            wrap=false,
-          ).ax_hidden(),
-        ),
-        bar,
-      ]),
-      edge(trailing),
-    ])
+    .children([edge(leading), face, edge(trailing)])
+  if self.pill_tabs {
+    ignore(skin.radius(height / 2))
+  }
   if dragging {
     skin.bg(theme.bg_active)
   } else {
@@ -357,6 +358,7 @@ pub fn[Msg] dock_view(
   tab_label : (String) -> String,
   content : (String) -> @element.Element[Msg],
   group_label~ : (String) -> String = id => id,
+  pill_tabs~ : Bool = false,
 ) -> @element.Element[Msg] {
   let bounds = bounds.sanitize()
   let tree = state.layout.tree
@@ -371,6 +373,7 @@ pub fn[Msg] dock_view(
     tab_label,
     content,
     group_label,
+    pill_tabs,
     groups,
   }
   @element.div()

@@ -163,6 +163,7 @@ REQUIRED = {
     "platform/macos/http_client/http.c",
     "platform/web/http_client.mjs",
     "platform/macos/run.mbt",
+    "platform/macos/toolbar.mbt",
     "platform/macos/file_inbox.mbt",
     "platform/windows/run.mbt",
     "platform/windows/file_inbox.mbt",

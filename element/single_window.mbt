@@ -32,6 +32,7 @@ pub fn validate_window_size(
 pub struct WindowSession[State, Msg] {
   priv rt : Runtime[State, Msg]
   priv window_id : UInt32
+  priv on_toolbar : ((State, UInt32) -> Msg?)?
   priv initial_caps : UInt32
   priv mut close_requested : Bool
   priv mut quit_token : UInt64
@@ -45,10 +46,12 @@ pub struct WindowSession[State, Msg] {
 pub fn[State, Msg] WindowSession::new(
   rt : Runtime[State, Msg],
   window_id : UInt32,
+  on_toolbar? : (State, UInt32) -> Msg?,
 ) -> WindowSession[State, Msg] {
   {
     rt,
     window_id,
+    on_toolbar,
     initial_caps: rt.effective_caps(),
     close_requested: false,
     quit_token: 0UL,
@@ -149,6 +152,12 @@ pub fn[
     fn(cmd) {
       if cmd is AppQuitRequested(tok) && tok != 0UL && self.quit_token == 0UL {
         self.quit_token = tok
+      } else if cmd is ToolbarAction(id, index) &&
+        id == self.window_id &&
+        self.on_toolbar is Some(action) &&
+        action(self.rt.state(), index) is Some(msg) {
+        self.rt.dispatch_msg(msg)
+        self.request_frame()
       }
     },
     // Never invoked: rendering is driven separately by `render` on the display cadence.

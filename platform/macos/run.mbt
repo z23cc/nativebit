@@ -164,6 +164,7 @@ pub fn[S, M] run(
   init : S,
   frame_task? : (S) -> M?,
   source? : @element.WindowSource[S, M],
+  toolbar? : Toolbar[S, M],
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -177,6 +178,7 @@ pub fn[S, M] run(
     None,
     frame_task?,
     source?,
+    toolbar?,
     title~,
     width~,
     height~,
@@ -198,6 +200,7 @@ pub fn[S, M] run_with_commands(
   frame_task? : (S) -> M?,
   source? : @element.WindowSource[S, M],
   files? : FileInbox,
+  toolbar? : Toolbar[S, M],
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -212,6 +215,7 @@ pub fn[S, M] run_with_commands(
     frame_task?,
     source?,
     files?,
+    toolbar?,
     title~,
     width~,
     height~,
@@ -229,6 +233,7 @@ fn[S, M] run_session(
   frame_task? : (S) -> M?,
   source? : @element.WindowSource[S, M],
   files? : FileInbox,
+  toolbar? : Toolbar[S, M],
   title~ : String,
   width~ : Int32,
   height~ : Int32,
@@ -262,8 +267,9 @@ fn[S, M] run_session(
     height,
     frame_task,
     run_nbax_cap(nbax_v2, nbax_v3, nbax_v4),
+    toolbar,
   )
-  let { shaper, icons, host, clipboard, session, clock, } = peer
+  let { shaper, icons, host, clipboard, session, clock, .. } = peer
   let rt = session.runtime()
   defer rt.dispose(shaper, icons)
   defer win.set_frame_demand(false)
@@ -389,6 +395,7 @@ priv struct RunWindow[S, M] {
   clipboard : RunClipboard
   session : @element.WindowSession[S, M]
   clock : RunClock
+  toolbar : Toolbar[S, M]?
 }
 
 ///|
@@ -401,7 +408,11 @@ fn[S, M] RunWindow::attach(
   height : Int32,
   task : ((S) -> M?)?,
   caps : UInt32,
-) -> RunWindow[S, M] {
+  toolbar : Toolbar[S, M]?,
+) -> RunWindow[S, M] raise HostError {
+  if toolbar is Some(bar) {
+    bar.install(win, init)
+  }
   let shaper = MacosTextShaper::for_window(ctx, win)
   let icons = MacosIconPort::for_window(ctx, win)
   let host = RunHostPort::{ win, }
@@ -417,14 +428,18 @@ fn[S, M] RunWindow::attach(
   rt.set_shell_caps(ctx.shell_caps() & (run_shell_caps | caps))
   rt.set_primary_mod(ctx.primary_mod())
   rt.set_double_click_interval_ns(double_click_interval_ns())
-  let session = @element.WindowSession::new(rt, win.window_id())
+  let session = @element.WindowSession::new(
+    rt,
+    win.window_id(),
+    on_toolbar?=toolbar.map(bar => (state, index) => bar.activate(state, index)),
+  )
   let clock : RunClock = {
     last_tick: 0UL,
     next_due_ns: 0UL,
     frame_ns: 0UL,
     metrics_gen: 0U,
   }
-  { shaper, icons, host, clipboard, session, clock, }
+  { shaper, icons, host, clipboard, session, clock, toolbar, }
 }
 
 ///|
@@ -433,7 +448,7 @@ fn[S, M] RunWindow::render(
   tracking : Bool,
   submit : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> Unit raise {
-  let { shaper, icons, host, clipboard, session, clock, } = self
+  let { shaper, icons, host, clipboard, session, clock, .. } = self
   let win = host.win
   let metrics = fn() { read_run_metrics(win) }
   let now = host_now_ns()
@@ -455,6 +470,9 @@ fn[S, M] RunWindow::render(
   clock.last_tick = win.display_tick_serial()
   clock.metrics_gen = generation
   let _ = session.render(now, shaper, icons, host, clipboard, submit, metrics)
+  if self.toolbar is Some(bar) {
+    toolbar_enable(win.handle, bar.enabled(session.runtime().state()))
+  }
 }
 
 ///|

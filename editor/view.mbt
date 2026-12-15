@@ -17,6 +17,7 @@ fn field(
   label : String,
   key : UInt64,
   submit : Msg,
+  radius : Float,
 ) -> @element.Element[Msg] {
   @element.text_input(value, edit, color=foreground, on_submit=_ => submit)
   .key(key)
@@ -24,7 +25,7 @@ fn field(
   .flex_grow(1.0)
   .padding_xy(9.0, 0.0)
   .bg(background)
-  .radius(5.0)
+  .radius(radius)
   .focus_outline(1.0, @nb.Color::rgb(129, 180, 250))
   .ax_label(label)
 }
@@ -48,8 +49,14 @@ pub fn[Out] view(
   route : (Msg) -> Out,
   width_pt~ : Float,
   height_pt~ : Float,
+  controls_theme? : @base.Theme,
 ) -> @element.Element[Out] {
-  let theme = @base.Theme::dark()
+  let theme = controls_theme.unwrap_or(@base.Theme::dark())
+  let radius = if controls_theme is Some(_) {
+    theme.radius_pt.min(15)
+  } else {
+    5.0F
+  }
   let has_matches = state.match_count() > 0 && !state.edit.has_marked()
   let meta = @engine.mod_meta
   let ctrl = @engine.mod_ctrl
@@ -105,7 +112,9 @@ pub fn[Out] view(
     .align_items(Center)
     .gap(6.0)
     .child(@element.text("Find", size_pt=12.0, color=muted).w_pt(50.0))
-    .child(field(state.query, edit => EditQuery(edit), "Find", 4UL, FindNext))
+    .child(
+      field(state.query, edit => EditQuery(edit), "Find", 4UL, FindNext, radius),
+    )
     .child(
       @base.button("Previous", FindPrevious, theme, 5UL, disabled=!has_matches),
     )
@@ -122,6 +131,7 @@ pub fn[Out] view(
         "Replace with",
         7UL,
         ReplaceCurrent,
+        radius,
       ),
     )
     .child(
@@ -141,7 +151,7 @@ pub fn[Out] view(
   .child(
     @element.div()
     .col()
-    .bg(panel)
+    .bg(if controls_theme is Some(_) { theme.bg_surface } else { panel })
     .gap(6.0)
     .padding(8.0)
     .flex_shrink(0.0)

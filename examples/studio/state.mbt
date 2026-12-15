@@ -1,6 +1,7 @@
 ///|
 priv struct Studio {
   root : String
+  native_toolbar : Bool
   tree : @filetree.Tree
   mut rows : Array[@filetree.Row]
   mut list : @base.VirtualListModel

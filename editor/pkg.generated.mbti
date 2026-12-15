@@ -2,6 +2,7 @@
 package "z23cc/nativebit/editor"
 
 import {
+  "z23cc/nativebit/base",
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
 }
@@ -11,7 +12,7 @@ pub fn search_text(String, String, Int32) -> Array[SearchHit]
 
 pub fn update(State, Msg) -> State
 
-pub fn[Out] view(State, UInt64, (Msg) -> Out, width_pt~ : Float, height_pt~ : Float) -> @element.Element[Out]
+pub fn[Out] view(State, UInt64, (Msg) -> Out, width_pt~ : Float, height_pt~ : Float, controls_theme? : @base.Theme) -> @element.Element[Out]
 
 // Errors
 

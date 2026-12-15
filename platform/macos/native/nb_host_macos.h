@@ -26,6 +26,12 @@ void nb_host_window_set_drag_rects(
 int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_insets);
 void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled);
 
+// Before show, install 1..32 [label, SF Symbol] pairs encoded as UTF-8 JSON.
+// Actions use the zero-based item index in u32_arg0 and one enabled bit per item.
+int32_t nb_host_window_install_toolbar(int64_t window_handle, const uint8_t *json,
+                                       int32_t len, uint32_t enabled_mask, int32_t dark);
+void nb_host_window_toolbar_enable(int64_t window_handle, uint32_t enabled_mask);
+
 // Optional main-thread frame tick invoked strictly while AppKit's modal live-resize
 // tracking loop is active inside nb_host_poll_events (guaranteed non-reentrant).
 typedef void (*NbLiveResizeCallback)(int64_t app_handle);

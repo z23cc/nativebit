@@ -13,6 +13,7 @@ pub fn[S, M] run_windows(
   start : (WindowManager[S, M]) -> Unit raise,
   on_turn? : (WindowManager[S, M]) -> Unit raise,
   frame_task? : (S) -> M?,
+  toolbar? : Toolbar[S, M],
   on_close? : (S) -> M?,
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
@@ -38,14 +39,15 @@ pub fn[S, M] run_windows(
         width,
         height,
       )
+      errdefer win.destroy()
       let id = win.window_id()
       let caps = @element.shell_cap_multi_window |
         run_nbax_cap(nbax_v2, nbax_v3, nbax_v4)
       let view = RunWindow::attach(
-        ctx, win, app, init, width, height, frame_task, caps,
+        ctx, win, app, init, width, height, frame_task, caps, toolbar,
       )
       let ax = WindowAxSync::new(nbax_v2~, nbax_v3~, nbax_v4~)
-      let { session, clock, host, shaper, icons, clipboard, } = view
+      let { session, clock, host, shaper, icons, clipboard, .. } = view
       {
         id,
         session,

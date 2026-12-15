@@ -33,6 +33,37 @@ let welcome : String =
   #|
 
 ///|
+fn studio_toolbar() -> @host.Toolbar[Studio, Msg] {
+  let available = (s : Studio) => !s.search.open && s.can_search()
+  @host.Toolbar::new(
+    [
+      {
+        label: "Refresh files",
+        symbol: "arrow.clockwise",
+        action: s => if available(s) { Some(Refresh) } else { None },
+      },
+      {
+        label: "Open buffers",
+        symbol: "rectangle.stack",
+        action: s => {
+          if available(s) && !s.paths().is_empty() {
+            Some(Picker(Open))
+          } else {
+            None
+          }
+        },
+      },
+      {
+        label: "Search project",
+        symbol: "magnifyingglass",
+        action: s => if available(s) { Some(OpenSearch) } else { None },
+      },
+    ],
+    dark=true,
+  )
+}
+
+///|
 fn run(smoke : Bool) -> Unit raise {
   let root = @env.get_env_var("NATIVEBIT_STUDIO_ROOT").unwrap_or(".")
   let store = match @env.get_env_var("NATIVEBIT_STUDIO_LAYOUT") {
@@ -55,6 +86,7 @@ fn run(smoke : Bool) -> Unit raise {
   defer shell.stream.dispose()
   let state : Studio = {
     root,
+    native_toolbar: @env.args().get(1) != Some("--nb-snapshot"),
     shell,
     tree: @filetree.Tree::new(),
     rows: [],
@@ -105,7 +137,7 @@ fn run(smoke : Bool) -> Unit raise {
       }
     },
   }
-  if @env.args().get(1) == Some("--nb-snapshot") {
+  if !state.native_toolbar {
     @host.run(
       app,
       state,
@@ -172,6 +204,7 @@ fn run(smoke : Bool) -> Unit raise {
       )
     },
     nbax_v4=true,
+    toolbar=studio_toolbar(),
     on_close=_ => Some(CloseWindow),
     on_turn=manager => {
       if state.exit_ready && manager.ids().get(0) is Some(closing) {

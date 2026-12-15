@@ -629,6 +629,7 @@ pub(all) enum HostCommand {
   SafeAreaInsetsChanged(UInt32, UInt32, Float, Float, Float, Float)
   KeyboardFrameChanged(UInt32, UInt32, Float, Float, Float, Float, UInt32, Bool)
   AppLifecycleChanged(AppLifecycleState)
+  ToolbarAction(UInt32, UInt32)
 }
 
 pub(all) struct MemoryClipboard {
@@ -1002,7 +1003,7 @@ pub struct WindowSession[State, Msg] {
   // private fields
 }
 pub fn[State, Msg] WindowSession::exit_requested(Self[State, Msg]) -> Bool
-pub fn[State, Msg] WindowSession::new(Runtime[State, Msg], UInt32) -> Self[State, Msg]
+pub fn[State, Msg] WindowSession::new(Runtime[State, Msg], UInt32, on_toolbar? : (State, UInt32) -> Msg?) -> Self[State, Msg]
 pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : HostOutboundPort, C : ClipboardPort] WindowSession::process(Self[State, Msg], DispatchBatch, UInt64, T, P, H, C) -> UInt64 raise @engine.PacketError
 pub fn[State, Msg] WindowSession::quit_token(Self[State, Msg]) -> UInt64
 pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : HostOutboundPort, C : ClipboardPort] WindowSession::render(Self[State, Msg], UInt64, T, P, H, C, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult, () -> (Int32, Int32, Float)?) -> @engine.SubmitResult? raise

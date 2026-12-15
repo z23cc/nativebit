@@ -1181,6 +1181,8 @@ pub fn AppContext::poll_dispatch(
           items.push(Command(AppQuitRequested(u64_out[0])))
         } else if kind == 2U {
           items.push(Command(MenuCommand(cw_id, u64_out[0], u32_arg)))
+        } else if kind == 8U {
+          items.push(Command(ToolbarAction(cw_id, u32_arg)))
         } else if kind == 3U {
           let req_id = u64_out[0]
           let d_status : FixedArray[UInt32] = FixedArray::make(1, 0U)

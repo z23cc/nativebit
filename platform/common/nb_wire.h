@@ -142,6 +142,7 @@ enum {
   NB_HOST_CMD_SAFE_AREA_INSETS_CHANGED = 5U,
   NB_HOST_CMD_KEYBOARD_FRAME_CHANGED = 6U,
   NB_HOST_CMD_APP_LIFECYCLE_CHANGED = 7U,
+  NB_HOST_CMD_TOOLBAR_ACTION = 8U,
 };
 
 // Fixed 64-byte FrameHeader (Little-Endian, Version 1; 4-byte naturally aligned).

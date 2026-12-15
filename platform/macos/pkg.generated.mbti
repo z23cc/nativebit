@@ -26,11 +26,11 @@ pub fn host_protocol_versions() -> (UInt32, UInt32, UInt32, UInt32, UInt32, UInt
 
 pub fn host_thread_cpu_ns() -> UInt64
 
-pub fn[S, M] run(@element.App[S, M], S, frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
+pub fn[S, M] run(@element.App[S, M], S, frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], toolbar? : Toolbar[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
 
-pub fn[S, M] run_windows(@element.App[S, M], (@desktop.WindowManager[S, M]) -> Unit raise, on_turn? : (@desktop.WindowManager[S, M]) -> Unit raise, frame_task? : (S) -> M?, on_close? : (S) -> M?, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
+pub fn[S, M] run_windows(@element.App[S, M], (@desktop.WindowManager[S, M]) -> Unit raise, on_turn? : (@desktop.WindowManager[S, M]) -> Unit raise, frame_task? : (S) -> M?, toolbar? : Toolbar[S, M], on_close? : (S) -> M?, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
 
-pub fn[S, M] run_with_commands(@element.App[S, M], S, @element.CommandBindings[S, M], frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], files? : FileInbox, title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
+pub fn[S, M] run_with_commands(@element.App[S, M], S, @element.CommandBindings[S, M], frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], files? : FileInbox, toolbar? : Toolbar[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
 
 pub fn test_clipboard_get_text() -> String
 
@@ -210,6 +210,17 @@ pub fn OffscreenTarget::wait_timing(Self) -> (UInt64, UInt64)?
 pub(all) enum SurfaceStorageMode {
   Shared
   Private
+}
+
+pub struct Toolbar[S, M] {
+  // private fields
+}
+pub fn[S, M] Toolbar::new(Array[ToolbarItem[S, M]], dark? : Bool) -> Self[S, M]
+
+pub(all) struct ToolbarItem[S, M] {
+  label : String
+  symbol : String
+  action : (S) -> M?
 }
 
 pub struct WindowAxSync {

@@ -37,6 +37,7 @@ pub(all) enum HostCommand {
   /// `(window_id, metrics_gen, x_pt, y_pt, w_pt, h_pt, anim_ms, visible)`
   KeyboardFrameChanged(UInt32, UInt32, Float, Float, Float, Float, UInt32, Bool)
   AppLifecycleChanged(AppLifecycleState)
+  ToolbarAction(UInt32, UInt32)
 }
 
 ///|

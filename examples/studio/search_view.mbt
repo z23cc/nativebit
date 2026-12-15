@@ -43,7 +43,7 @@ fn search_dialog(s : Studio, theme : @base.Theme) -> @element.OverlayEntry[Msg] 
           .h_pt(52)
           .padding_xy(10, 5)
           .gap(3)
-          .radius(5)
+          .radius(10)
           .bg(if selected { theme.bg_selected } else { theme.bg_elevated })
           .ax(role=Button, label=label + "  " + hit.preview)
           .on_click(SearchPick(g, row))

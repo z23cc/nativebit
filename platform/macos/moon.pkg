@@ -5,6 +5,7 @@
 import {
   "z23cc/nativebit/platform/desktop",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
   "moonbitlang/core/env",
   "moonbitlang/core/string",
   "z23cc/nativebit" @nb,

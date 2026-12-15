@@ -128,7 +128,7 @@ fn[W] WindowGroup::dispatch_events(
 }
 
 ///|
-/// Consume one ledger batch in order. Only Events and AxAction are routed.
+/// Consume one ledger batch in order. Route events, AX and toolbar actions by window ID.
 /// Quit belongs to the group. Other host commands need a separate shell.
 /// The batch barrier is acknowledged once even if delivery raises.
 /// A refused close signal is withheld from delivery. A refused quit leaves
@@ -161,6 +161,10 @@ pub fn[W] WindowGroup::dispatch(
           self.stop()
         }
       }
+      Command(ToolbarAction(id, _)) =>
+        if self.get(id) is Some(owner) {
+          deliver(owner, item)
+        }
       Command(_) => ()
       Events(id, events) =>
         if self.get(id) is Some(owner) {

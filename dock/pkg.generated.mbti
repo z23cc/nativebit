@@ -10,7 +10,7 @@ import {
 }
 
 // Values
-pub fn[Msg] dock_view(DockState, (DockEvent) -> Msg, @nativebit.Rect, @base.Theme, UInt64, (String) -> String, (String) -> @element.Element[Msg], group_label? : (String) -> String) -> @element.Element[Msg]
+pub fn[Msg] dock_view(DockState, (DockEvent) -> Msg, @nativebit.Rect, @base.Theme, UInt64, (String) -> String, (String) -> @element.Element[Msg], group_label? : (String) -> String, pill_tabs? : Bool) -> @element.Element[Msg]
 
 pub fn[Msg] split_view(SplitAxis, Double, @element.Element[Msg], @element.Element[Msg], @nativebit.Rect, @base.Theme, UInt64, (Double) -> Msg, label? : String) -> @element.Element[Msg]
 

@@ -19,6 +19,7 @@ fn studio_for_test(tree : @filetree.Tree, shell : Shell) -> Studio raise {
   let size = snapshot.geometry()
   {
     root: ".",
+    native_toolbar: false,
     tree,
     rows: tree.rows(),
     list: @base.VirtualListModel::new(),

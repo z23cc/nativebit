@@ -208,7 +208,7 @@ Pass the `startApp` setup context to `connectHttp(context)`. Call the returned o
 |---|---|
 | `request_ticket()` | Return zero for idle or a new positive ID for a request. A change cancels the previous fetch. |
 | `request_url()`, `request_headers()`, `request_body()` | Return the fields of the [validated request](../../docs/phase7.md#71-http). |
-| `request_method()` | Return the request method as `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. For older apps without this export, an empty body selects GET and a nonempty body selects POST. |
+| `request_method()` | Return the request method as `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. When a single-request app omits this export, `connectHttp` warns on its first use of the fallback. An empty body selects GET and a nonempty body selects POST. |
 | `receive(id, status, ms, text)` | Queue the result with `WebDriver::post_message`. Return 1 to wake the host on successful enqueue. HTTP errors retain their status. Status zero signals a transport failure. |
 
 The adapter omits credentials, rejects redirects and limits responses to 256 KiB with a 15-second timeout. Browser CORS rules still apply. Replacement and disposal suppress late completions. Application state must also reject stale messages already in the queue.
@@ -217,7 +217,8 @@ The adapter omits credentials, rejects redirects and limits responses to 256 KiB
 
 RequestLab calls `connectHttpGroup(context, 4)` with the same lifecycle hooks and
 `receive` export. Pass a positive integer capacity. Export `request_count()` and
-the five request getters above with a zero-based Int32 index. The snapshot
+the five request getters above with a zero-based Int32 index. Connection throws
+`TypeError` unless `request_method` is a function. The snapshot
 includes all outstanding requests in ascending ticket order. Allocate positive
 tickets strictly increasing across the entire window. Never reuse one after
 cancellation. The adapter captures the fields synchronously at admission and

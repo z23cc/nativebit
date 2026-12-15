@@ -22,12 +22,16 @@ export function connectHttp(context) {
 
 export function connectHttpGroup(context, capacity) {
   if (!Number.isSafeInteger(capacity) || capacity <= 0) throw new RangeError("Expected a positive HTTP capacity");
+  if (typeof context.exports.request_method !== "function") {
+    throw new TypeError("connectHttpGroup requires a request_method export");
+  }
   return transport(context, capacity, true);
 }
 
 function transport(context, capacity, indexed) {
   const active = new Map();
   let last = 0, disposed = false;
+  let warnedAboutMethod = false;
   async function send(id, index, controller) {
     const field = name => indexed ? context.exports[name](index) : context.exports[name]();
     const start = performance.now();
@@ -37,9 +41,16 @@ function transport(context, capacity, indexed) {
     try {
       const url = field("request_url");
       const body = field("request_body");
-      const method = typeof context.exports.request_method === "function"
-        ? field("request_method")
-        : body ? "POST" : "GET";
+      let method;
+      if (indexed || typeof context.exports.request_method === "function") {
+        method = field("request_method");
+      } else {
+        if (!warnedAboutMethod) {
+          warnedAboutMethod = true;
+          console.warn("connectHttp is inferring GET or POST because request_method is missing.");
+        }
+        method = body ? "POST" : "GET";
+      }
       const allowsBody = method === "POST" || method === "PUT" || method === "PATCH";
       const headers = new Headers();
       for (const line of field("request_headers").split("\n")) {
@@ -48,7 +59,7 @@ function transport(context, capacity, indexed) {
         headers.append(line.slice(0, colon), line.slice(colon + 1).trim());
       }
       const response = await fetch(url, {
-        method, headers, body: allowsBody ? body : body || undefined,
+        method, headers, body: allowsBody ? body : undefined,
         signal: controller.signal, credentials: "omit", cache: "no-store",
         referrerPolicy: "no-referrer", redirect: "error"
       });

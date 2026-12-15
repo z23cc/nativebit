@@ -4,11 +4,11 @@ import test from "node:test";
 import { connectHttp, connectHttpGroup } from "../platform/web/http_client.mjs";
 
 const urlFor = ticket => `https://example.test/requests/${ticket}`;
-const request = (ticket, body = "", headers = "", method) => ({
+const request = (ticket, body = "", headers = "", method = "GET") => ({
   ticket, url: urlFor(ticket), body, headers, method,
 });
 
-function mockHttp(t, connect, { legacy = false, explicitMethod = false, receiveResult = () => 1 } = {}) {
+function mockHttp(t, connect, { legacy = false, explicitMethod = !legacy, receiveResult = () => 1 } = {}) {
   const fetches = [];
   const received = [];
   let requests = [];
@@ -75,11 +75,20 @@ function mockHttp(t, connect, { legacy = false, explicitMethod = false, receiveR
   };
 }
 
+test("group requires a callable request_method export at connection", () => {
+  for (const exports of [{}, { request_method: "GET" }]) {
+    assert.throws(() => connectHttpGroup({ exports }, 1), {
+      name: "TypeError",
+      message: /request_method/,
+    });
+  }
+});
+
 test("group starts up to capacity and delivers responses by ticket in completion order", async t => {
   const http = mockHttp(t, context => connectHttpGroup(context, 2), {
     receiveResult: ticket => ticket === 14 ? 0 : 1,
   });
-  http.setRequests(request(11), request(14, "payload", "X-Test: second"), request(20));
+  http.setRequests(request(11), request(14, "payload", "X-Test: second", "POST"), request(20));
 
   http.client.beforeStep();
   assert.equal(http.fetches.length, 0);
@@ -111,13 +120,13 @@ test("group starts up to capacity and delivers responses by ticket in completion
 });
 
 test("group forwards request_method from each request index", async t => {
-  const http = mockHttp(t, context => connectHttpGroup(context, 5), { explicitMethod: true });
+  const http = mockHttp(t, context => connectHttpGroup(context, 5));
   http.setRequests(
-    request(21, "", "", "GET"),
+    request(21, "unexpected body", "", "GET"),
     request(24, "", "", "POST"),
     request(28, '{"put":true}', "", "PUT"),
     request(32, "", "", "PATCH"),
-    request(35, "", "", "DELETE"),
+    request(35, "unexpected body", "", "DELETE"),
   );
   await http.sync();
   assert.deepEqual(http.fetches.map(({ url, options: { method, body } }) => [url, method, body]), [
@@ -132,7 +141,7 @@ test("group forwards request_method from each request index", async t => {
 test("group cancels a removed ticket and keeps an in-flight ticket whose slot shifts", async t => {
   const http = mockHttp(t, context => connectHttpGroup(context, 2));
   const survivor = request(42);
-  const queued = request(47, "queued body", "X-Test: queued");
+  const queued = request(47, "queued body", "X-Test: queued", "POST");
   http.setRequests(request(40), survivor, queued);
   await http.sync();
   const [canceled, retained] = http.fetches;
@@ -195,10 +204,12 @@ test("group dispose aborts active fetches and ignores queued syncs and late resu
 });
 
 test("legacy connectHttp retains the single-request ABI and drops replaced responses", async t => {
+  const warn = t.mock.method(console, "warn", () => {});
   const http = mockHttp(t, connectHttp, { legacy: true });
   http.setRequests(request(81));
   await http.sync();
   const [replaced] = http.fetches;
+  assert.equal(warn.mock.callCount(), 1);
   assert.equal(replaced.options.method, "GET");
   assert.equal(replaced.options.body, undefined);
   http.setRequests(request(84, "legacy body", "X-Test: legacy"));
@@ -208,6 +219,7 @@ test("legacy connectHttp retains the single-request ABI and drops replaced respo
   assert.equal(http.fetches[1].options.method, "POST");
   assert.equal(http.fetches[1].options.body, "legacy body");
   assert.equal(http.fetches[1].options.headers.get("X-Test"), "legacy");
+  assert.equal(warn.mock.callCount(), 1);
 
   replaced.respond(200, "stale legacy response");
   await setImmediate();

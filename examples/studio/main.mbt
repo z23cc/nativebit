@@ -34,30 +34,105 @@ let welcome : String =
 
 ///|
 fn studio_toolbar() -> @host.Toolbar[Studio, Msg] {
-  let available = (s : Studio) => !s.search.open && s.can_search()
-  @host.Toolbar::new(
-    [
-      {
-        label: "Refresh files",
-        symbol: "arrow.clockwise",
-        action: s => if available(s) { Some(Refresh) } else { None },
+  let button = fn(
+    label : String,
+    symbol : String,
+    action : (Studio) -> Msg?,
+  ) -> @host.ToolbarItem[Studio, Msg] {
+    {
+      label,
+      symbol,
+      action: s => {
+        if s.exit_ready ||
+          s.search.open ||
+          !s.can_search() ||
+          s.documents[s.path].confirm_reload {
+          None
+        } else {
+          action(s)
+        }
       },
-      {
-        label: "Open buffers",
-        symbol: "rectangle.stack",
-        action: s => {
-          if available(s) && !s.paths().is_empty() {
-            Some(Picker(Open))
+    }
+  }
+  let editor = fn(
+    label : String,
+    symbol : String,
+    action : (String, Document) -> Msg?,
+  ) {
+    button(label, symbol, s => {
+      guard s.dock.content_bounds("Editor", s.bounds()) is Some(_) else {
+        return None
+      }
+      action(s.path, s.documents[s.path])
+    })
+  }
+  let cycle = fn(s : Studio, msg : Msg) {
+    let paths = s.paths()
+    if paths.length() > 1 || (paths.length() == 1 && paths[0] != s.path) {
+      Some(msg)
+    } else {
+      None
+    }
+  }
+  @host.Toolbar::grouped(
+    [
+      [
+        editor("Undo", "arrow.uturn.backward", (path, doc) => {
+          if doc.buffer.can_undo() {
+            Some(Edit(path, Undo))
           } else {
             None
           }
-        },
-      },
-      {
-        label: "Search project",
-        symbol: "magnifyingglass",
-        action: s => if available(s) { Some(OpenSearch) } else { None },
-      },
+        }),
+        editor("Redo", "arrow.uturn.forward", (path, doc) => {
+          if doc.buffer.can_redo() {
+            Some(Edit(path, Redo))
+          } else {
+            None
+          }
+        }),
+        editor("Toggle find and replace", "text.magnifyingglass", (_, _) => {
+          Some(ToggleFind)
+        }),
+      ],
+      [
+        editor("Save", "square.and.arrow.down", (path, doc) => {
+          if path != "" && doc.file is Some(_) && doc.dirty() {
+            Some(Save(path))
+          } else {
+            None
+          }
+        }),
+        editor("Reload from disk", "arrow.counterclockwise", (path, _) => {
+          if path != "" {
+            Some(Reload(path))
+          } else {
+            None
+          }
+        }),
+        editor("Close buffer", "xmark.rectangle", (path, _) => {
+          if path != "" {
+            Some(CloseBuffer(path))
+          } else {
+            None
+          }
+        }),
+      ],
+      [
+        button("Refresh files", "arrow.clockwise", _ => Some(Refresh)),
+        button("Search project", "magnifyingglass", _ => Some(OpenSearch)),
+      ],
+    ],
+    navigation=[
+      button("Open buffers", "rectangle.stack", s => {
+        if s.paths().is_empty() {
+          None
+        } else {
+          Some(Picker(Open))
+        }
+      }),
+      button("Previous buffer", "chevron.left", s => cycle(s, PreviousBuffer)),
+      button("Next buffer", "chevron.right", s => cycle(s, NextBuffer)),
     ],
     dark=true,
   )
@@ -112,6 +187,7 @@ fn run(smoke : Bool) -> Unit raise {
     exit_ready: false,
     review_next: false,
     focus_editor: false,
+    find_open: false,
     picker: @base.CommandPaletteModel::closed(),
     notice: if !can_save && store is Some(_) {
       "Layout unreadable · original preserved"

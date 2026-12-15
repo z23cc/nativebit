@@ -22,6 +22,7 @@ priv struct Studio {
   mut exit_ready : Bool
   mut review_next : Bool
   mut focus_editor : Bool
+  mut find_open : Bool
   mut picker : @base.CommandPaletteModel
 }
 
@@ -47,7 +48,9 @@ priv enum Msg {
   ReviewNext(String)
   Picker(@base.CommandPaletteEvent)
   FromEditor(UInt64, Msg)
+  PreviousBuffer
   NextBuffer
+  ToggleFind
   OpenSearch
   SearchEdit(@engine.TextEditState)
   SearchPick(UInt64, Int32)
@@ -116,6 +119,7 @@ fn Studio::show_document(self : Studio, path : String) -> Unit {
     self.recovery.schedule()
   }
   self.focus_editor = false
+  self.find_open = false
   self.path = path
   ignore(self.tree.select(path))
   self.reload_rows()
@@ -306,14 +310,26 @@ fn update(s : Studio, msg : Msg) -> Studio {
           doc.error = ""
         }
       }
-    NextBuffer => {
-      if s.pending_close is Some(_) {
+    ToggleFind =>
+      if s.native_toolbar &&
+        s.can_search() &&
+        !s.documents[s.path].confirm_reload {
+        s.find_open = !s.find_open
+        s.focus_editor = !s.find_open
+      }
+    NextBuffer | PreviousBuffer => {
+      if !s.can_search() {
         return s
       }
       let paths = s.paths()
       if !paths.is_empty() {
         let index = paths.search_by(p => p == s.path).unwrap_or(-1)
-        let next = paths[(index + 1) % paths.length()]
+        let n = paths.length()
+        let next = if msg is PreviousBuffer {
+          paths[(index.max(0) + n - 1) % n]
+        } else {
+          paths[(index + 1) % n]
+        }
         s.show_document(next)
         s.focus_editor = true
       }

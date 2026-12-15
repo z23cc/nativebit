@@ -43,6 +43,8 @@ fn key_command(command : UInt32) -> Msg {
 ///|
 /// Install a single controlled editor in the parent application's view.
 /// Use a stable, distinct key for each document and route its messages to `update`.
+/// When the host provides undo and redo, pass find_open to show or hide
+/// just the find and replace controls. Omit it for the full inline toolbar.
 pub fn[Out] view(
   state : State,
   key : UInt64,
@@ -50,6 +52,7 @@ pub fn[Out] view(
   width_pt~ : Float,
   height_pt~ : Float,
   controls_theme? : @base.Theme,
+  find_open? : Bool,
 ) -> @element.Element[Out] {
   let theme = controls_theme.unwrap_or(@base.Theme::dark())
   let radius = if controls_theme is Some(_) {
@@ -88,13 +91,27 @@ pub fn[Out] view(
     .padding_xy(9.0, 8.0)
     .ax_label("Code editor")
     .keymap(shortcuts, key_command)
-  let edit_bar = @element.div()
-    .row()
-    .align_items(Center)
-    .gap(6.0)
-    .child(@base.button("Undo", Undo, theme, 2UL, disabled=!state.can_undo()))
-    .child(@base.button("Redo", Redo, theme, 3UL, disabled=!state.can_redo()))
-    .child(
+  let root = @element.div()
+    .key(key)
+    .w_pt(width_pt)
+    .h_pt(height_pt)
+    .col()
+    .bg(background)
+    .overflow(Clip)
+    .child(document)
+  if find_open is Some(false) {
+    return root.map(route)
+  }
+  let edit_bar = @element.div().row().align_items(Center).gap(6.0)
+  if find_open is None {
+    ignore(
+      edit_bar
+      .child(@base.button("Undo", Undo, theme, 2UL, disabled=!state.can_undo()))
+      .child(@base.button("Redo", Redo, theme, 3UL, disabled=!state.can_redo())),
+    )
+  }
+  ignore(
+    edit_bar.child(
       @element.text(
         if state.query.text.is_empty() {
           ""
@@ -106,7 +123,8 @@ pub fn[Out] view(
         size_pt=12.0,
         color=muted,
       ),
-    )
+    ),
+  )
   let find_bar = @element.div()
     .row()
     .align_items(Center)
@@ -140,24 +158,23 @@ pub fn[Out] view(
     .child(
       @base.button("Replace all", ReplaceAll, theme, 9UL, disabled=!has_matches),
     )
-  @element.div()
-  .key(key)
-  .w_pt(width_pt)
-  .h_pt(height_pt)
-  .col()
-  .bg(background)
-  .overflow(Clip)
-  .child(document)
-  .child(
-    @element.div()
+  let controls = @element.div()
     .col()
     .bg(if controls_theme is Some(_) { theme.bg_surface } else { panel })
     .gap(6.0)
     .padding(8.0)
     .flex_shrink(0.0)
-    .child(edit_bar)
+    .child_opt(
+      if find_open is None || !state.query.text.is_empty() {
+        Some(edit_bar)
+      } else {
+        None
+      },
+    )
     .child(find_bar)
-    .child(replace_bar),
-  )
-  .map(route)
+    .child(replace_bar)
+  if find_open is Some(true) {
+    ignore(controls.focus_scope(autofocus=true))
+  }
+  root.child(controls).map(route)
 }

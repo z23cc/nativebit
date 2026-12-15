@@ -61,6 +61,13 @@ async test "Studio cycles three buffers in both directions and resets Find on sw
     let studio = { ..studio, native_toolbar: true, }
     let third = "third.mbt"
     @fs.write_text("\{studio.root}/\{third}", "third\n")
+    assert_true(studio.tree.refresh(""))
+    complete_listing(studio.tree, "", [
+      { name: save_test_path, kind: File, },
+      { name: save_test_other, kind: File, },
+      { name: third, kind: File, },
+    ])
+    studio.reload_rows()
     studio.activate(third)
     studio.activate(save_test_path)
     assert_eq(studio.paths(), [save_test_path, save_test_other, third])

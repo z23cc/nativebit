@@ -40,6 +40,7 @@ fn studio_for_test(tree : @filetree.Tree, shell : Shell) -> Studio raise {
     exit_ready: false,
     review_next: false,
     focus_editor: false,
+    find_open: false,
     picker: @base.CommandPaletteModel::closed(),
   }
 }

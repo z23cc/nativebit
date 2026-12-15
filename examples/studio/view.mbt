@@ -202,27 +202,48 @@ fn view(s : Studio) -> @element.Element[Msg] {
         "Editor" => {
           let doc = s.documents[path]
           let warning = s.recovery.warning
+          let shortcuts = [
+            (@engine.chord_char(@engine.mod_meta, 's'), 1U),
+            (@engine.chord_char(@engine.mod_meta, 'w'), 2U),
+            (@engine.chord_char(@engine.mod_meta, 'p'), 3U),
+            (@engine.chord_key(0U, @engine.vk_f6), 4U),
+          ]
+          if s.native_toolbar {
+            shortcuts.push((@engine.chord_char(@engine.mod_meta, 'f'), 5U))
+          }
+          let header = if s.native_toolbar && !doc.confirm_reload {
+            32.0F
+          } else {
+            48.0F
+          }
+          let editor = @editor.view(
+            doc.buffer,
+            doc.key,
+            event => Edit(path, event),
+            controls_theme=theme,
+            find_open?=if s.native_toolbar { Some(s.find_open) } else { None },
+            width_pt=area.w,
+            height_pt=(area.h -
+            header -
+            (if warning == "" { 0.0 } else { 20.0 })).max(1),
+          ).focus_scope(autofocus=s.focus_editor)
+          if s.find_open {
+            ignore(editor.on_dismiss(ToggleFind))
+          }
           @element.div()
           .w_pt(area.w)
           .h_pt(area.h)
           .overflow(Clip)
-          .keymap(
-            [
-              (@engine.chord_char(@engine.mod_meta, 's'), 1U),
-              (@engine.chord_char(@engine.mod_meta, 'w'), 2U),
-              (@engine.chord_char(@engine.mod_meta, 'p'), 3U),
-              (@engine.chord_key(0U, @engine.vk_f6), 4U),
-            ],
-            command => {
-              match command {
-                1U => Save(path)
-                2U => CloseBuffer(path)
-                3U => Picker(Open)
-                _ => NextBuffer
-              }
-            },
-          )
-          .child(document_bar(s, doc, theme))
+          .keymap(shortcuts, command => {
+            match command {
+              1U => Save(path)
+              2U => CloseBuffer(path)
+              3U => Picker(Open)
+              4U => NextBuffer
+              _ => ToggleFind
+            }
+          })
+          .child(document_bar(s, doc, theme, header))
           .child_opt(
             if warning != "" {
               Some(caption(warning, theme.text_error).h_pt(20))
@@ -230,18 +251,7 @@ fn view(s : Studio) -> @element.Element[Msg] {
               None
             },
           )
-          .child(
-            @editor.view(
-              doc.buffer,
-              doc.key,
-              event => Edit(path, event),
-              controls_theme=theme,
-              width_pt=area.w,
-              height_pt=(area.h - (if warning == "" { 48.0 } else { 68.0 })).max(
-                1,
-              ),
-            ).focus_scope(autofocus=s.focus_editor),
-          )
+          .child(editor)
           .map(event => FromEditor(doc.key, event))
         }
         _ =>
@@ -311,12 +321,13 @@ fn document_bar(
   s : Studio,
   doc : Document,
   theme : @base.Theme,
+  height : Float,
 ) -> @element.Element[Msg] {
   let path = s.path
   let bar = @element.div()
     .row()
     .align_items(Center)
-    .h_pt(48)
+    .h_pt(height)
     .padding_xy(8, 0)
     .gap(8)
   if path == "" {
@@ -337,18 +348,25 @@ fn document_bar(
     )
   }
   let busy = doc.buffer.is_composing()
-  let buttons = bar.child(
-    @base.button(
-      "Save",
-      Save(path),
-      theme,
-      701UL,
-      disabled=doc.file is None || busy || !doc.dirty() || doc.confirm_reload,
-    ).flex_shrink(0),
-  )
+  if !s.native_toolbar {
+    ignore(
+      bar.child(
+        @base.button(
+          "Save",
+          Save(path),
+          theme,
+          701UL,
+          disabled=doc.file is None ||
+            busy ||
+            !doc.dirty() ||
+            doc.confirm_reload,
+        ).flex_shrink(0),
+      ),
+    )
+  }
   if doc.confirm_reload {
     // A second click at the previous Reload position must be harmless.
-    return buttons
+    return bar
       .child(
         @base.button("Keep editing", CancelReload(path), theme, 706UL).flex_shrink(
           0,
@@ -370,20 +388,35 @@ fn document_bar(
   } else {
     "Saved"
   }
-  buttons
-  .child(@base.button("Reload", Reload(path), theme, 702UL, disabled=busy))
-  .child(
-    caption(
-      status,
-      if doc.error != "" {
-        theme.text_error
-      } else {
-        @nb.Color::rgb(141, 194, 255)
-      },
-    ),
+  if !s.native_toolbar {
+    ignore(
+      bar.child(
+        @base.button("Reload", Reload(path), theme, 702UL, disabled=busy),
+      ),
+    )
+  }
+  ignore(
+    bar
+    .child(
+      caption(
+        status,
+        if doc.error != "" {
+          theme.text_error
+        } else {
+          @nb.Color::rgb(141, 194, 255)
+        },
+      ),
+    )
+    .child(caption(path, theme.text_primary).flex_grow(1)),
   )
-  .child(caption(path, theme.text_primary).flex_grow(1))
-  .child(@base.button("Close", CloseBuffer(path), theme, 703UL, disabled=busy))
+  if !s.native_toolbar {
+    ignore(
+      bar.child(
+        @base.button("Close", CloseBuffer(path), theme, 703UL, disabled=busy),
+      ),
+    )
+  }
+  bar
 }
 
 ///|

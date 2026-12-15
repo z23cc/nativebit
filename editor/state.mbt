@@ -130,3 +130,11 @@ pub fn update(state : State, msg : Msg) -> State {
       }
   }
 }
+
+///|
+/// True while the input method holds an uncommitted composition in the editor.
+pub fn State::is_composing(self : State) -> Bool {
+  self.edit.has_marked() ||
+  self.query.has_marked() ||
+  self.replacement.has_marked()
+}

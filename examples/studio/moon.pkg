@@ -18,12 +18,16 @@ import {
   "z23cc/nativebit/platform/macos/pty",
 }
 
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+} for "wbtest"
+
 supported_targets = "-all+native"
 
 pkgtype(kind: "executable")
 
 options(
-  "native-stub": [ "document.c" ],
   link: {
     "native": {
       "cc-link-flags": "_build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",

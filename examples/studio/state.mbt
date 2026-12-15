@@ -1,10 +1,4 @@
 ///|
-priv struct Document {
-  key : UInt64
-  mut buffer : @editor.State
-}
-
-///|
 priv struct Studio {
   root : String
   tree : @filetree.Tree
@@ -17,7 +11,7 @@ priv struct Studio {
   mut height : Int32
   shell : Shell
   mut command : @base.TextInputModel
-  mut notice : String
+  notice : String
   mut file_notice : String
 }
 
@@ -28,19 +22,15 @@ priv enum Msg {
   Files(@base.VirtualListEvent, String?)
   Refresh
   Edit(String, @editor.Msg)
+  Save(String)
+  Reload(String)
+  ConfirmReload(String)
+  CancelReload(String)
+  NextBuffer
   Input(@base.TextInputEvent)
   TerminalChanged
   FilesChanged
 }
-
-///|
-#borrow(root, path, buffer)
-extern "c" fn read_document(
-  root : Bytes,
-  path : Bytes,
-  buffer : FixedArray[Byte],
-  capacity : Int32,
-) -> Int32 = "nb_studio_document"
 
 ///|
 fn Studio::reload_rows(self : Studio) -> Unit {
@@ -69,37 +59,35 @@ fn Studio::activate(self : Studio, path : String) -> Unit {
     return
   }
   guard row.kind == File else {
-    self.notice = "Only regular files can be opened"
+    self.file_notice = "Only regular files can be opened"
     return
   }
   if self.documents.get(path) is None {
     guard self.documents.length() < 17 else {
-      self.notice = "16 buffers open · restart to discard drafts"
+      self.file_notice = "16 buffers open"
       return
     }
-    let capacity = 128 * 1024 + 1
-    let buffer : FixedArray[Byte] = FixedArray::make(capacity, 0)
-    let n = read_document(
-      @utf8.encode(self.root) + b"\x00",
-      @utf8.encode(path) + b"\x00",
-      buffer,
-      capacity,
-    )
-    self.notice = "Cannot open · choose UTF-8 text up to 128 KiB"
-    guard n >= 0 else { return }
-    let bytes = Bytes::from_array(buffer[:n])
-    let text = @utf8.decode(bytes[:]) catch { _ => return }
-    guard !text.contains("\u0000") else { return }
-    self.documents[path] = {
-      key: 10000UL + self.documents.length().to_uint64(),
-      buffer: @editor.State::new(
-        text,
-        language=if path.has_suffix(".mbt") { MoonBit } else { PlainText },
-      ),
+    let doc = open_document(
+      self.root,
+      path,
+      10000UL + self.documents.length().to_uint64(),
+    ) catch {
+      err => {
+        self.file_notice = document_error(err)
+        return
+      }
     }
+    self.documents[path] = doc
+  }
+  self.show_document(path)
+}
+
+///|
+fn Studio::show_document(self : Studio, path : String) -> Unit {
+  if self.documents.get(self.path) is Some(previous) {
+    previous.confirm_reload = false
   }
   self.path = path
-  self.notice = "In memory · changes are discarded on exit"
   self.dock = @dock.DockState::new(
     self.dock.layout().select("Editor") catch {
       _ => return
@@ -151,8 +139,66 @@ fn update(s : Studio, msg : Msg) -> Studio {
     }
     Edit(path, event) =>
       if s.documents.get(path) is Some(doc) {
+        doc.confirm_reload = false
         doc.buffer = @editor.update(doc.buffer, event)
+        if !doc.conflict {
+          doc.error = ""
+        }
       }
+    NextBuffer => {
+      let paths = s.documents.keys().filter(p => p != "").to_array()
+      paths.sort()
+      if !paths.is_empty() {
+        let index = paths.search_by(p => p == s.path).unwrap_or(-1)
+        let next = paths[(index + 1) % paths.length()]
+        ignore(s.tree.select(next))
+        s.reload_rows()
+        s.show_document(next)
+      }
+    }
+    Save(path) | Reload(path) | ConfirmReload(path) | CancelReload(path) => {
+      guard path == s.path &&
+        s.documents.get(path) is Some(doc) &&
+        doc.file is Some(file) else {
+        return s
+      }
+      let confirmed = doc.confirm_reload
+      doc.confirm_reload = false
+      guard !doc.buffer.is_composing() else { return s }
+      match msg {
+        Save(_) =>
+          if doc.dirty() && !doc.conflict {
+            doc.file = Some(
+              file.save(doc.buffer.text()) catch {
+                err => {
+                  doc.conflict = err is Conflict
+                  doc.error = document_error(err)
+                  return s
+                }
+              },
+            )
+            doc.error = ""
+          }
+        Reload(_) | ConfirmReload(_) => {
+          if msg is ConfirmReload(_) && !confirmed {
+            return s
+          }
+          if msg is Reload(_) && doc.dirty() {
+            doc.confirm_reload = true
+            return s
+          }
+          // Use a fresh editor subtree so old input and scroll state do not survive a reload.
+          let replacement = open_document(s.root, path, doc.key + 32UL) catch {
+            err => {
+              doc.error = document_error(err)
+              return s
+            }
+          }
+          s.documents[path] = replacement
+        }
+        _ => ()
+      }
+    }
     Input(event) => {
       let (input, result) = @base.text_input_update(s.command, event)
       s.command = input

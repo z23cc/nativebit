@@ -39,6 +39,7 @@ pub struct State {
 }
 pub fn State::can_redo(Self) -> Bool
 pub fn State::can_undo(Self) -> Bool
+pub fn State::is_composing(Self) -> Bool
 pub fn State::match_count(Self) -> Int32
 pub fn State::new(String, language? : Language) -> Self
 pub fn State::selection_range(Self) -> (Int32, Int32)

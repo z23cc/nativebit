@@ -54,7 +54,13 @@ fn files_panel(
       .justify_content(Center)
       .child(
         caption(
-          tag + name,
+          tag +
+          (if s.documents.get(row.path) is Some(doc) && doc.dirty() {
+            "● "
+          } else {
+            ""
+          }) +
+          name,
           if row.kind == Directory {
             theme.accent
           } else {
@@ -68,8 +74,19 @@ fn files_panel(
   @element.div()
   .child(
     @element.div()
+    .row()
+    .gap(4)
     .padding(6)
-    .child(@base.button("Refresh", Refresh, theme, 601UL)),
+    .child(@base.button("Refresh", Refresh, theme, 601UL))
+    .child(
+      @base.button(
+        "Next buffer",
+        NextBuffer,
+        theme,
+        602UL,
+        disabled=s.documents.length() <= 2,
+      ),
+    ),
   )
   .child_opt(
     if warning {
@@ -146,27 +163,17 @@ fn view(s : Studio) -> @element.Element[Msg] {
         .w_pt(area.w)
         .h_pt(area.h)
         .overflow(Clip)
-        .child(
-          @element.div()
-          .h_pt(28)
-          .justify_content(Center)
-          .padding_xy(10, 0)
-          .child(
-            caption(
-              (if path == "" { "Welcome.mbt" } else { path }) +
-              "   ·   " +
-              s.notice,
-              theme.text_muted,
-            ),
-          ),
-        )
+        .keymap([(@engine.chord_char(@engine.mod_meta, 's'), 1U)], _ => {
+          Save(path)
+        })
+        .child(document_bar(s, doc, theme))
         .child(
           @editor.view(
             doc.buffer,
             doc.key,
             event => Edit(path, event),
             width_pt=area.w,
-            height_pt=(area.h - 28.0).max(1),
+            height_pt=(area.h - 48.0).max(1),
           ),
         )
       }
@@ -186,10 +193,68 @@ fn view(s : Studio) -> @element.Element[Msg] {
         )
         .child(
           caption(
-            "Only the layout persists. Source files remain unchanged.",
+            "Save each edited file before closing Studio.",
             theme.text_muted,
           ),
         )
     }
   })
+}
+
+///|
+fn document_bar(
+  s : Studio,
+  doc : Document,
+  theme : @base.Theme,
+) -> @element.Element[Msg] {
+  let path = s.path
+  let bar = @element.div()
+    .row()
+    .align_items(Center)
+    .h_pt(48)
+    .padding_xy(8, 0)
+    .gap(8)
+  if doc.file is None {
+    return bar.child(
+      caption("Welcome.mbt   ·   " + s.notice, theme.text_muted),
+    )
+  }
+  if doc.confirm_reload {
+    return bar
+      .child(
+        @base.button("Discard & reload", ConfirmReload(path), theme, 705UL),
+      )
+      .child(@base.button("Keep editing", CancelReload(path), theme, 706UL))
+      .child(caption("Discard edits to " + path + "?", theme.text_error))
+  }
+  let busy = doc.buffer.is_composing()
+  let status = if doc.error != "" {
+    doc.error
+  } else if doc.dirty() {
+    "Unsaved"
+  } else {
+    "Saved"
+  }
+  bar
+  .child(
+    @base.button(
+      "Save",
+      Save(path),
+      theme,
+      701UL,
+      disabled=busy || !doc.dirty() || doc.conflict,
+    ),
+  )
+  .child(@base.button("Reload", Reload(path), theme, 702UL, disabled=busy))
+  .child(
+    caption(
+      status,
+      if doc.error != "" {
+        theme.text_error
+      } else {
+        theme.accent
+      },
+    ),
+  )
+  .child(caption(path, theme.text_primary).flex_grow(1))
 }

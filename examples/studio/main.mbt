@@ -24,8 +24,8 @@ fn defaults() -> @workspace.WorkspaceSnapshot raise {
 ///|
 let welcome : String =
   #|///|
-  #|/// Select a file to open a temporary working copy.
-  #|/// Switch between files to keep multiple drafts in memory.
+  #|/// Open a file, edit it, then click Save or press ⌘S.
+  #|/// Unsaved drafts stay in memory until Studio exits.
   #|fn main {
   #|  println("Hello, NativeBit!")
   #|}
@@ -59,10 +59,11 @@ fn run(smoke : Bool) -> Unit raise {
     rows: [],
     list: @base.VirtualListModel::new(),
     documents: {
-      "": {
-        key: 9000UL,
-        buffer: @editor.State::new(welcome, language=MoonBit),
-      },
+      "": Document::new(
+        9000UL,
+        @editor.State::new(welcome, language=MoonBit),
+        None,
+      ),
     },
     path: "",
     dock: @dock.DockState::new(snapshot.layout()),

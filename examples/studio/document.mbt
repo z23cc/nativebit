@@ -1,0 +1,52 @@
+///|
+priv struct Document {
+  key : UInt64
+  mut buffer : @editor.State
+  mut file : @files.DocumentFile?
+  mut confirm_reload : Bool
+  mut conflict : Bool
+  mut error : String
+}
+
+///|
+fn Document::new(
+  key : UInt64,
+  buffer : @editor.State,
+  file : @files.DocumentFile?,
+) -> Document {
+  { key, buffer, file, confirm_reload: false, conflict: false, error: "", }
+}
+
+///|
+fn Document::dirty(self : Document) -> Bool {
+  self.file is Some(file) && self.buffer.text() != file.text()
+}
+
+///|
+fn open_document(
+  root : String,
+  path : String,
+  key : UInt64,
+) -> Document raise @files.DocumentError {
+  let file = @files.DocumentFile::open(root, path)
+  Document::new(
+    key,
+    @editor.State::new(
+      file.text(),
+      language=if path.has_suffix(".mbt") { MoonBit } else { PlainText },
+    ),
+    Some(file),
+  )
+}
+
+///|
+fn document_error(err : @files.DocumentError) -> String {
+  match err {
+    Conflict => "Disk changed · draft kept"
+    InvalidPath | NotRegular => "Unavailable file"
+    InvalidText => "Expected UTF-8 text without NUL"
+    TooLarge => "Exceeds 128 KiB"
+    ReadOnly => "Read-only file"
+    Io(_) => "File operation failed"
+  }
+}

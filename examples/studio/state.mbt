@@ -77,6 +77,7 @@ fn Studio::reload_rows(self : Studio) -> Unit {
 
 ///|
 fn Studio::activate(self : Studio, path : String) -> Unit {
+  guard self.can_search() else { return }
   guard self.rows.search_by(r => r.path == path) is Some(index) else { return }
   let row = self.rows[index]
   ignore(self.tree.select(path))
@@ -119,7 +120,9 @@ fn Studio::show_document(self : Studio, path : String) -> Unit {
     self.recovery.schedule()
   }
   self.focus_editor = false
-  self.find_open = false
+  if self.path != path {
+    self.find_open = false
+  }
   self.path = path
   ignore(self.tree.select(path))
   self.reload_rows()
@@ -230,7 +233,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
         }
       }
     Picker(event) =>
-      if s.pending_close is None && (s.picker.open || event is Open) {
+      if s.picker.open || (event is Open && s.can_search()) {
         if event is Open {
           s.focus_editor = false
         }

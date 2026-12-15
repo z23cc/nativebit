@@ -111,16 +111,13 @@ fn run_browser(root : String, snapshot : Bool) -> Unit raise {
     app,
     state,
     source~,
-    toolbar=@host.Toolbar::new(
-      [
-        {
-          label: "Refresh",
-          symbol: "arrow.clockwise",
-          action: _ => Some(Refresh),
-        },
-      ],
-      dark=true,
-    ),
+    toolbar=@host.Toolbar::new([
+      {
+        label: "Refresh",
+        symbol: "arrow.clockwise",
+        action: _ => Some(Refresh),
+      },
+    ]),
     title="Files",
     width=initial_width,
     height=initial_height,

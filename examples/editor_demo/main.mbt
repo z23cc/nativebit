@@ -145,7 +145,7 @@ fn main {
     dark=true,
   )
   let initial = {
-    native_toolbar: !@env.args().contains("--nb-snapshot"),
+    native_toolbar: @env.args().get(1) != Some("--nb-snapshot"),
     find_open: false,
     editor: @editor.State::new(sample, language=MoonBit),
     width: 720.0,

@@ -114,7 +114,11 @@ pub fn[Out] view(
     edit_bar.child(
       @element.text(
         if state.query.text.is_empty() {
-          ""
+          if find_open is Some(true) {
+            "Find and replace"
+          } else {
+            ""
+          }
         } else if state.match_count() == 1 {
           "1 match"
         } else {
@@ -164,13 +168,8 @@ pub fn[Out] view(
     .gap(6.0)
     .padding(8.0)
     .flex_shrink(0.0)
-    .child_opt(
-      if find_open is None || !state.query.text.is_empty() {
-        Some(edit_bar)
-      } else {
-        None
-      },
-    )
+    // Keep both text fields at stable positions while the count changes.
+    .child(edit_bar)
     .child(find_bar)
     .child(replace_bar)
   if find_open is Some(true) {

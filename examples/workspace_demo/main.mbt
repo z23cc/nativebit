@@ -187,16 +187,13 @@ fn run(path : String, smoke_mode : Bool) -> Unit raise {
   @host.run(
     app,
     { dock: @dock.DockState::new(snapshot.layout()), geometry, store, status, },
-    toolbar=@host.Toolbar::new(
-      [
-        {
-          label: "Save workspace",
-          symbol: "square.and.arrow.down",
-          action: _ => Some(Save),
-        },
-      ],
-      dark=true,
-    ),
+    toolbar=@host.Toolbar::new([
+      {
+        label: "Save workspace",
+        symbol: "square.and.arrow.down",
+        action: _ => Some(Save),
+      },
+    ]),
     title="Workspace",
     width=geometry.width_pt,
     height=geometry.height_pt,

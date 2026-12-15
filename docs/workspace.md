@@ -40,7 +40,7 @@ demo_dir="$(mktemp -d)"
 moon run --target native examples/workspace_demo -- --workspace "$demo_dir/workspace.json"
 ```
 
-Move a tab, resize the split or the window, and click **Save workspace**. Close the
+Move a tab, resize the split or the window, and click **Save workspace** in the window toolbar. Close the
 window and run the same command again to restore the saved layout and dimensions.
 
 For a noninteractive native smoke check, run the following with a disposable path.

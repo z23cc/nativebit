@@ -29,9 +29,16 @@ By default the tree starts at the working directory and layout saving is off. Ch
 
 ## Native macOS toolbar
 
-Studio moves **Refresh files**, **Open buffers** and **Search project** to the window toolbar. The middle button becomes available after you open a file or edit the scratch buffer. Finish composing text or dismiss an open dialog to enable the toolbar again.
+The toolbar separates navigation from actions. Hover over an icon for its name.
 
-[AppKit](https://developer.apple.com/videos/play/wwdc2025/310/) supplies the system toolbar material, SF Symbols, overflow menu and accessibility labels. Build with the macOS 26 SDK or later for Liquid Glass on macOS 26 and later. Earlier systems use their standard toolbar. Studio uses a dark window to match the editor. The toolbar sits outside the Metal content area. Offscreen `--nb-snapshot` renders the canvas alone, so Studio keeps the three controls in Files for that mode.
+- Next to the title, **Open buffers** lists project documents and modified scratch text. **Previous buffer** and **Next buffer** move in path order and wrap at either end.
+- The editing group offers **Undo**, **Redo** and **Toggle find and replace**. With focus in the editor, press **⌘F** to focus Find. Escape closes the controls and returns focus to the document.
+- **Save**, **Reload from disk** and **Close buffer** act on the visible project document. Reloading a modified file requires confirmation in the editor.
+- **Refresh files** updates the project tree. **Search project** opens a separate search across files.
+
+Finish composing text or dismiss an open dialog before using the toolbar. The file list, editor, results and terminal remain opaque. Inline controls such as the split handles and replacement buttons stay with their content.
+
+[AppKit](https://developer.apple.com/videos/play/wwdc2025/310/) supplies the system toolbar material, SF Symbols, overflow menu and accessibility labels. Build with the macOS 26 SDK or later for Liquid Glass on macOS 26 and later. Earlier systems use their standard toolbar. Studio uses a dark window to match the editor. The toolbar sits outside the Metal content area. Offscreen `--nb-snapshot` renders the canvas alone, so Studio retains its inline controls in that mode.
 
 To add a toolbar to another macOS app, import `z23cc/nativebit/platform/macos` as `@host` and pass `toolbar=bar` to `run`, `run_with_commands` or `run_windows`. For example, an app with a `busy` flag and a `Refresh` message can define the following toolbar.
 
@@ -44,6 +51,8 @@ let bar : @host.Toolbar[State, Msg] = @host.Toolbar::new([
   },
 ])
 ```
+
+Use `@host.Toolbar::grouped([[undo, redo], [save, reload]], navigation=[previous, next])` to put navigation beside the title and separate editing and file actions. Each name stands for a `ToolbarItem` like the one above. Navigation items come first, followed by the groups in order. Empty groups and system spacing consume no action indices.
 
 Use 1–32 items with nonempty labels. If a symbol is unavailable, the toolbar shows labels. By default the window follows system appearance. Pass `dark=true` for a fixed dark canvas as in [Studio](../examples/studio/main.mbt). Keep actions pure. The host checks them for each window at render time and again when delivering a click. A result of `None` disables the button or ignores a queued click. Apps that match every `@element.HostCommand` case must handle the new `ToolbarAction(window_id, index)` case. The index starts at zero.
 
@@ -60,13 +69,13 @@ Press **⇧⌘F** or click **Search project** in the window toolbar. Finish any 
 
 1. Edit `demo.mbt`. A dot marks the changed file. Switch to `view.mbt` and back. Click **Save** or press **⌘S** with focus inside the editor panel. Undo and redo remain available. Typing immediately after saving starts a separate undo group. Returning to the saved text clears the dot.
 2. Make another edit. From a second terminal, change the temporary copy of `demo.mbt` on disk. Click **Save** again. Studio keeps both versions separate. **Open buffers** also reaches open drafts whose files disappeared from the tree.
-3. To preserve your edits, copy them out before reloading. **Reload** asks before discarding a modified buffer. **Keep editing** cancels the request. **Discard & reload** replaces the editor and its undo history only after a successful read. If a lock was busy, retry **Save** after it clears. Every retry checks the same saved version.
+3. To preserve your edits, copy them out before reloading. **Reload from disk** asks before discarding a modified buffer. **Keep editing** cancels the request. **Discard & reload** replaces the editor and its undo history only after a successful read. If a lock was busy, retry **Save** after it clears. Every retry checks the same saved version.
 
 Studio writes project files only on an explicit save. It checks for conflicts at save time. There is no automatic merge or Save As. See [source documents](files.md#source-documents) for file restrictions.
 
 ## Switch and close buffers
 
-Click **Open buffers** in the window toolbar or press **⌘P** in the editor. Type part of a path, use the arrows and press Return. **F6** cycles through open buffers in path order. **Close** or **⌘W** closes the current project buffer. Reopening it reads the file again.
+Click **Open buffers** in the window toolbar or press **⌘P** in the editor. Type part of a path, use the arrows and press Return. **F6** cycles through open buffers in path order. **Close buffer** or **⌘W** closes the current project buffer. Reopening it reads the file again.
 
 On window close or quit, choose **Save & close**, **Discard**, or **Cancel** for a modified file. **Review next** separates decisions for different files. Escape cancels the remaining close request. Earlier saves and discards still apply. Finish any active text composition before closing. Copy edits from the scratch buffer or a detached recovery copy before discarding it.
 
@@ -76,7 +85,7 @@ Recovery is off unless you set `NATIVEBIT_STUDIO_DRAFTS`. Use the same absolute 
 
 Studio schedules a checkpoint about 300 ms after the first edit in a batch. If Studio stops unexpectedly, relaunch the same command with the same environment. The latest completed checkpoint restores modified files and scratch text. Recent edits may be missing. Text still in IME composition, undo history and terminal state are excluded. Saving, discarding and reloading update the checkpoint immediately.
 
-If the disk version changed, was replaced or disappeared, Studio opens the draft as a detached copy. Save is disabled. Copy the text elsewhere before using **Reload**. If recovery data is unreadable, belongs to a different project or is locked by another instance, Studio shows a warning and leaves it alone. If clearing a checkpoint fails during exit, retry after restoring access or explicitly quit with the old file. Old drafts can reappear in that case.
+If the disk version changed, was replaced or disappeared, Studio opens the draft as a detached copy. Save is disabled. Copy the text elsewhere before using **Reload from disk**. If recovery data is unreadable, belongs to a different project or is locked by another instance, Studio shows a warning and leaves it alone. If clearing a checkpoint fails during exit, retry after restoring access or explicitly quit with the old file. Old drafts can reappear in that case.
 
 The limit is 1 MiB of UTF-8 per draft and 12 MiB for the serialized snapshot. A warning means recovery may be out of date. Project file saves still have a separate 128 KiB limit. The smoke test and initial snapshot mode skip recovery.
 

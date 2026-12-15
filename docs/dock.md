@@ -29,8 +29,9 @@ equal. The named minus and plus buttons on each divider resize in steps of five
 percentage points. Enable NBAX v3 or later in the host for TabList, Tab and
 TabPanel accessibility roles.
 
-Save Layout captures a JSON snapshot for the current session. Move or select
-some tabs, resize a pane, then use Restore to recover the saved layout.
+In the window toolbar, **Save layout** captures a JSON snapshot for the
+current session and enables **Restore layout**. Move a tab or resize a pane,
+then restore the saved layout.
 
 To render the initial frame with no interactive window, use a fresh PNG path:
 

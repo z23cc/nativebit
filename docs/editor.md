@@ -30,7 +30,7 @@ Store this value in the parent model. Wrap editor messages in an app message suc
 
 Use the Find and Replace fields or dispatch `SetQuery` and `SetReplacement`. Search uses case-sensitive, literal, non-overlapping matches. Changing the query refreshes highlights. Previous and Next select a match, scroll it into view, and wrap at the document ends. Replace replaces the selection when it is a match, or the next match from the caret, then selects the following match. Replace all handles all current matches as one undo entry within the runtime's history budget.
 
-Within the document, Tab indents and Ctrl+Tab moves focus out. On macOS, use Cmd+Z and Cmd+Shift+Z for undo and redo and Cmd+G and Cmd+Shift+G for next and previous match. Ctrl is supported for the same editor commands on other hosts. The toolbar also provides buttons for these actions. History uses the runtime's edit coalescing and retains up to 200 entries and one million UTF-16 code units of changed text.
+Within the document, Tab indents and Ctrl+Tab moves focus out. On macOS, use Cmd+Z and Cmd+Shift+Z for undo and redo and Cmd+G and Cmd+Shift+G for next and previous match. Ctrl is supported for the same editor commands on other hosts. By default, `@editor.view` includes inline Undo, Redo and search controls. If the host supplies Undo and Redo, pass `find_open=false` to show just the document and `find_open=true` to reveal the search controls and focus Find. Keep the document key stable and avoid hiding a field while `editor.is_composing()` is true. History uses the runtime's edit coalescing and retains up to 200 entries and one million UTF-16 code units of changed text.
 
 ## macOS example
 
@@ -41,7 +41,7 @@ bash scripts/build_macos_host.sh
 moon run --target native examples/editor_demo
 ```
 
-The example opens an editable MoonBit inventory fixture. Search for `quantity` to try the navigation and replacement controls. To check that the sample can open a window, dispatch an editor message, and close cleanly, run `moon run --target native examples/editor_demo -- --smoke`.
+The example opens an editable MoonBit inventory fixture. Use the window toolbar or Cmd+F to open Find and Replace. Press Escape to return to the document. Search for `quantity` to try the navigation and replacement controls. To check that the sample can open a window, dispatch an editor message, and close cleanly, run `moon run --target native examples/editor_demo -- --smoke`.
 
 ## Literal search
 

@@ -74,7 +74,8 @@ moon run examples/streams_demo --target native
 ```
 
 The viewer shows a generated log feed from a native background worker with a
-one-slot inbox. It retains the latest 12 entries. **Pause** cancels the
+one-slot inbox. It retains the latest 12 entries. The play/pause button in
+the window toolbar acts on the current stream state. **Pause** cancels the
 current worker. **Resume** starts a new worker at the next sequence while
 preserving the visible log and any undecoded bytes. Each entry deliberately
 splits `✓` across two updates. After the final entry, **Replay** starts a

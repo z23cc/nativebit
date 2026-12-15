@@ -279,3 +279,88 @@ async test "Studio leaves recovery ownership with the first session" {
     })
   })
 }
+
+///|
+async fn with_quit_checkpoint(
+  run : async (Studio, String, String) -> Unit,
+) -> Unit {
+  with_recovery_fixture((studio, fixture_path) => {
+    let state_dir = fixture_path + ".state"
+    let displaced = fixture_path + ".displaced"
+    @fs.mkdir(state_dir, permission=0o700)
+    with_recovery_session(studio, "\{state_dir}/drafts.json", studio => {
+      let studio = edit_save_draft_with_history(studio)
+      assert_true(studio.documents[save_test_path].dirty())
+      assert_true(studio.flush_recovery())
+      @fs.rename(state_dir, displaced)
+      run(studio, state_dir, displaced)
+    })
+  })
+}
+
+///|
+fn discard_draft_and_quit(studio : Studio) -> Studio raise {
+  let studio = update(studio, CloseWindow)
+  assert_eq(studio.pending_close, Some(save_test_path))
+  update(studio, DiscardAndClose(save_test_path))
+}
+
+///|
+fn assert_quit_waits_for_recovery(studio : Studio) -> Unit raise {
+  assert_true(studio.recovery.exit_warning)
+  assert_false(studio.exit_ready)
+}
+
+///|
+async test "Studio quit waits after a failed discard checkpoint and retries when writes return" {
+  with_quit_checkpoint((studio, state_dir, displaced) => {
+    let studio = discard_draft_and_quit(studio)
+    assert_quit_waits_for_recovery(studio)
+    let studio = update(studio, RetryRecovery)
+    assert_quit_waits_for_recovery(studio)
+
+    let stale = @fs.read_binary("\{displaced}/drafts.json")
+    @fs.rename(displaced, state_dir)
+    let studio = update(studio, RetryRecovery)
+    assert_false(studio.recovery.exit_warning)
+    assert_true(studio.exit_ready)
+    let file = "\{state_dir}/drafts.json"
+    if @fs.exists(file) {
+      let cleared = @fs.read_binary(file)
+      assert_true(cleared != stale)
+    }
+    assert_eq(@fs.read_text("\{studio.root}/\{save_test_path}"), "original\n")
+  })
+}
+
+///|
+async test "Studio explicitly leaves the previous checkpoint after a failed quit write" {
+  with_quit_checkpoint((studio, state_dir, displaced) => {
+    let studio = discard_draft_and_quit(studio)
+    assert_quit_waits_for_recovery(studio)
+    let stale = @fs.read_binary("\{displaced}/drafts.json")
+
+    let studio = update(studio, LeaveRecovery)
+    assert_true(studio.exit_ready)
+    @fs.rename(displaced, state_dir)
+    assert_eq(@fs.read_binary("\{state_dir}/drafts.json"), stale)
+    assert_eq(@fs.read_text("\{studio.root}/\{save_test_path}"), "original\n")
+  })
+}
+
+///|
+async test "Studio quit after undo to clean waits when the old checkpoint cannot be retired" {
+  with_quit_checkpoint((studio, state_dir, displaced) => {
+    let studio = update(studio, Edit(save_test_path, Undo))
+    let doc = studio.documents[save_test_path]
+    assert_false(doc.dirty())
+    assert_eq(doc.buffer.text(), "original\n")
+
+    let studio = update(studio, CloseWindow)
+    assert_quit_waits_for_recovery(studio)
+    @fs.rename(displaced, state_dir)
+    let studio = update(studio, RetryRecovery)
+    assert_false(studio.recovery.exit_warning)
+    assert_true(studio.exit_ready)
+  })
+}

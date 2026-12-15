@@ -4,11 +4,15 @@ pub using @desktop {type WindowManager}
 ///|
 /// Run independent Win32 peers on the calling thread. The WARP option is
 /// intended for software-rendered validation on machines without a GPU.
+/// on_close receives the peer's current state for a native close or app quit.
+/// Return Some(message) to keep it open and deliver the message. During app
+/// quit, one refusal keeps every peer open.
 pub fn[S, M] run_windows(
   app : @element.App[S, M],
   start : (WindowManager[S, M]) -> Unit raise,
   on_turn? : (WindowManager[S, M]) -> Unit raise,
   frame_task? : (S) -> M?,
+  on_close? : (S) -> M?,
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
   nbax_v4~ : Bool = false,
@@ -27,8 +31,10 @@ pub fn[S, M] run_windows(
   @desktop.drive(
     start,
     on_turn?,
+    on_close?,
     poll=(ms, _) => ctx.poll_dispatch(wait_ms=ms),
     ack=serial => ctx.ack_barrier(serial),
+    cancel_quit=token => ignore(ctx.cancel_quit(token)),
     quit=token => ignore(ctx.confirm_quit(token)),
     create=fn(init, title, width, height) raise {
       let name = @utf8.encode(title)

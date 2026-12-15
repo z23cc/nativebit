@@ -24,6 +24,13 @@ fn[S, M] Peer::destroy(self : Peer[S, M]) -> Unit {
 }
 
 ///|
+fn[S, M] Peer::post(self : Peer[S, M], msg : M) -> Unit {
+  let session = self.view.session
+  session.runtime().dispatch_msg(msg)
+  session.request_frame()
+}
+
+///|
 /// The main thread owns this manager. Mutations are available only inside
 /// start and on_turn, outside native event delivery, rendering and teardown.
 pub struct WindowManager[S, M] {
@@ -92,9 +99,7 @@ pub fn[S, M] WindowManager::post(
 ) -> Bool {
   if self.active && self.group.get(id) is Some(peer) {
     self.active = false
-    let session = peer.view.session
-    session.runtime().dispatch_msg(msg)
-    session.request_frame()
+    peer.post(msg)
     self.active = true
     true
   } else {
@@ -158,16 +163,53 @@ fn[S, M] WindowManager::paint(
 pub fn[S, M] drive(
   start : (WindowManager[S, M]) -> Unit raise,
   on_turn? : (WindowManager[S, M]) -> Unit raise,
+  on_close? : (S) -> M?,
   create~ : (S, String, Int32, Int32) -> Driver[S, M] raise,
   poll~ : (Int32, () -> Unit) -> @element.DispatchBatch raise,
   tracking_poll? : () -> @element.DispatchBatch raise,
   ack~ : (UInt64) -> Unit,
   quit~ : (UInt64) -> Unit,
+  cancel_quit~ : (UInt64) -> Unit,
 ) -> Unit raise {
   let group = @element.WindowGroup::new(Peer::destroy)
   let manager : WindowManager[S, M] = { create, group, active: false, }
   let dispatch = fn(batch : @element.DispatchBatch) -> Unit raise {
-    group.dispatch(batch, (peer, item) => (peer.view.process)(item), ack)
+    match on_close {
+      None =>
+        group.dispatch(batch, (peer, item) => (peer.view.process)(item), ack)
+      Some(intercept) =>
+        group.dispatch(
+          batch,
+          (peer, item) => (peer.view.process)(item),
+          ack,
+          allow_close=peer => {
+            if intercept(peer.view.session.runtime().state()) is Some(msg) {
+              peer.post(msg)
+              false
+            } else {
+              true
+            }
+          },
+          allow_quit=token => {
+            let refusals : Array[(Peer[S, M], M)] = []
+            for id in group.ids() {
+              if group.get(id) is Some(peer) &&
+                intercept(peer.view.session.runtime().state()) is Some(msg) {
+                refusals.push((peer, msg))
+              }
+            }
+            if refusals.is_empty() {
+              true
+            } else {
+              cancel_quit(token)
+              for (peer, msg) in refusals {
+                peer.post(msg)
+              }
+              false
+            }
+          },
+        )
+    }
   }
   defer group.dispose()
   defer {

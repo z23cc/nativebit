@@ -5,11 +5,15 @@ pub using @desktop {type WindowManager}
 /// Run peers on one AppKit ledger until the last window closes or Cmd+Q.
 /// Each turn delivers input before pumping sources and calling on_turn.
 /// An idle app can sleep indefinitely. Supply a source for periodic work.
+/// on_close receives the peer's current state for a native close or app quit.
+/// Return Some(message) to keep it open and deliver the message. During app
+/// quit, one refusal keeps every peer open.
 pub fn[S, M] run_windows(
   app : @element.App[S, M],
   start : (WindowManager[S, M]) -> Unit raise,
   on_turn? : (WindowManager[S, M]) -> Unit raise,
   frame_task? : (S) -> M?,
+  on_close? : (S) -> M?,
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
   nbax_v4~ : Bool = false,
@@ -21,9 +25,11 @@ pub fn[S, M] run_windows(
   @desktop.drive(
     start,
     on_turn?,
+    on_close?,
     poll=(ms, resize) => ctx.poll_dispatch(wait_ms=ms, on_live_resize=resize),
     tracking_poll=() => ctx.poll_dispatch(wait_ms=0),
     ack=serial => ctx.ack_barrier(serial),
+    cancel_quit=token => ignore(ctx.cancel_quit(token)),
     quit=token => ignore(ctx.cancel_quit(token)),
     create=fn(init, title, width, height) raise {
       let win = NativeWindow::new(

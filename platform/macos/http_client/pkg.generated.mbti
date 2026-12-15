@@ -2,6 +2,7 @@
 package "z23cc/nativebit/platform/macos/http_client"
 
 import {
+  "moonbitlang/core/debug",
   "z23cc/nativebit/http",
 }
 
@@ -25,6 +26,34 @@ pub fn ClientGroup::active(Self) -> Bool
 pub fn ClientGroup::dispose(Self) -> Unit
 pub fn ClientGroup::new(Int32) -> Self
 pub fn ClientGroup::poll(Self, Array[(Int32, @http.Request)]) -> (Int32, Result[@http.Response, String])?
+
+pub struct SseClient {
+  // private fields
+}
+pub fn SseClient::active(Self) -> Bool
+pub fn SseClient::connect(Self, url~ : String, headers? : Array[(String, String)], last_event_id? : String) -> Unit
+pub fn SseClient::disconnect(Self) -> Unit
+pub fn SseClient::dispose(Self) -> Unit
+pub fn SseClient::last_event_id(Self) -> String?
+pub fn SseClient::new() -> Self
+pub fn SseClient::poll(Self) -> Array[SseEvent]
+pub fn SseClient::state(Self) -> SseState
+pub fn SseClient::take_overflowed(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub struct SseEvent {
+  id : String?
+  event : String?
+  data : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SseState {
+  Idle
+  Connecting
+  Open
+  Closed(String)
+}
 
 // Type aliases
 

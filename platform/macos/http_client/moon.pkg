@@ -7,5 +7,5 @@ import {
 supported_targets = "-all+native"
 
 options(
-  "native-stub": [ "http.c" ],
+  "native-stub": [ "http.c", "sse.c" ],
 )

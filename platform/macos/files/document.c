@@ -218,8 +218,10 @@ static int compare_file(int fd, const uint8_t *expected, size_t length) {
 }
 
 static int check_writable(const Location *location, const struct stat *file) {
+    // Only transfer user flags that remain meaningful on a fresh, uncompressed inode.
+    const uint32_t transferable = UF_HIDDEN | UF_NODUMP | UF_TRACKED;
     if (!(file->st_mode & 0222) || (file->st_mode & (S_ISUID | S_ISGID)) ||
-        (file->st_flags & (UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND))) {
+        (file->st_flags & ~transferable)) {
         return READ_ONLY;
     }
     if (faccessat(location->parent, location->leaf, W_OK,
@@ -270,7 +272,9 @@ static int stage(int fd, int source, const struct stat *file,
         fchown(fd, file->st_uid, file->st_gid) < 0) return io_error(errno);
     if (fchmod(fd, file->st_mode & 07777) < 0 ||
         fcopyfile(source, fd, NULL, COPYFILE_ACL | COPYFILE_XATTR) < 0 ||
-        fsync(fd) < 0) return io_error(errno);
+        (file->st_flags && fchflags(fd, file->st_flags) < 0) ||
+        fsync(fd) < 0 || fstat(fd, &temp) < 0) return io_error(errno);
+    if (temp.st_flags != file->st_flags) return READ_ONLY;
     return 0;
 }
 

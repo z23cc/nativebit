@@ -1,0 +1,15 @@
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/http" @wire_http,
+  "moonbitlang/core/async/socket",
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/platform/macos/http_client",
+} for "wbtest"
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
+
+options(
+  link: { "native": { "cc-link-flags": "-lcurl" } },
+)

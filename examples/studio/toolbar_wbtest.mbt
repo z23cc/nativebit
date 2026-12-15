@@ -19,6 +19,16 @@ async test "Studio native toolbar leaves document actions and Find off the initi
 }
 
 ///|
+fn find_field(replay : LifecycleReplay) -> @element.AxSnapshotNode raise {
+  let nodes = replay.runtime.capture_ax_snapshot().unwrap().nodes
+  guard nodes.search_by(node => node.role == TextField && node.label == "Find")
+    is Some(index) else {
+    fail("missing Find text field")
+  }
+  nodes[index]
+}
+
+///|
 async test "Studio Cmd+F focuses Find and Escape returns focus to the draft" {
   with_save_fixture(studio => {
     let studio = { ..studio, native_toolbar: true, }
@@ -33,12 +43,15 @@ async test "Studio Cmd+F focuses Find and Escape returns focus to the draft" {
 
     replay.key(3U, modifiers=@engine.mod_meta, chars="f")
     assert_true(runtime.state().find_open)
-    let nodes = runtime.capture_ax_snapshot().unwrap().nodes
-    assert_true(
-      nodes.any(node => {
-        node.role == TextField && node.label == "Find" && node.focused
-      }),
-    )
+    let initial_find = find_field(replay)
+    assert_true(initial_find.focused)
+    for (chars, expected) in [("a", "a"), ("b", "ab")] {
+      replay.key(0U, chars~, interps=[InsertText(-1, 0, chars)])
+      let find = find_field(replay)
+      assert_eq(find.packed_id, initial_find.packed_id)
+      assert_true(find.focused)
+      assert_eq(find.value, expected)
+    }
 
     replay.key(@engine.vk_escape, interps=[
       Selector(@engine.sel_cancel_operation),
@@ -52,6 +65,44 @@ async test "Studio Cmd+F focuses Find and Escape returns focus to the draft" {
     let doc = runtime.state().documents[save_test_path]
     assert_true(doc.dirty())
     assert_eq(doc.buffer.text(), "local draft\n")
+  })
+}
+
+///|
+async test "Studio keeps Find composition focused when asked to close the window" {
+  with_save_fixture(studio => {
+    let studio = { ..studio, native_toolbar: true, }
+    let studio = edit_save_draft(studio, "local draft\n")
+    let replay = LifecycleReplay::new(studio)
+    let runtime = replay.runtime
+    runtime.dispatch_msg(ToggleFind)
+    replay.frame([])
+    let initial_find = find_field(replay)
+    assert_true(initial_find.focused)
+
+    replay.key(0U, chars="a", interps=[SetMarkedText(-1, 0, 1, 0, "a", [])])
+    assert_true(runtime.state().documents[save_test_path].buffer.is_composing())
+    runtime.dispatch_msg(CloseWindow)
+    replay.frame([])
+
+    let state = runtime.state()
+    assert_true(state.find_open)
+    assert_true(state.pending_close is None)
+    assert_false(state.exit_ready)
+    assert_true(state.documents[save_test_path].buffer.is_composing())
+    let find = find_field(replay)
+    assert_eq(find.packed_id, initial_find.packed_id)
+    assert_true(find.focused)
+
+    replay.key(0U, chars="あ", interps=[InsertText(-1, 0, "あ")])
+    assert_true(runtime.state().find_open)
+    let doc = runtime.state().documents[save_test_path]
+    assert_false(doc.buffer.is_composing())
+    assert_eq(doc.buffer.text(), "local draft\n")
+    let find = find_field(replay)
+    assert_eq(find.packed_id, initial_find.packed_id)
+    assert_true(find.focused)
+    assert_eq(find.value, "あ")
   })
 }
 

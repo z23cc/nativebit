@@ -318,3 +318,39 @@ async test "Studio blocks the project search button and action during editor and
     }
   })
 }
+
+///|
+async test "Studio search shadows a case-renamed file while keeping distinct files with identical bytes" {
+  with_save_fixture(studio => {
+    defer studio.search.stop()
+    let studio = edit_save_draft(studio, "replacement draft\n")
+    assert_true(studio.documents[save_test_path].dirty())
+    let intermediate = "\{studio.root}/rename-intermediate.mbt"
+    let renamed = "\{studio.root}/Draft.mbt"
+    @fs.rename("\{studio.root}/\{save_test_path}", intermediate)
+    @fs.rename(intermediate, renamed)
+    assert_eq(@fs.read_text(renamed), "original\n")
+
+    let studio = update(studio, OpenSearch)
+    let studio = set_project_query(studio, "original")
+    finish_project_search(studio)
+    assert_true(studio.search.results.is_empty())
+
+    let studio = set_project_query(studio, "replacement draft")
+    finish_project_search(studio)
+    assert_eq(studio.search.results.map(location => location.path), [
+      save_test_path,
+    ])
+
+    let duplicate = "duplicate.mbt"
+    @fs.write_text("\{studio.root}/\{duplicate}", "original\n")
+    let studio = set_project_query(studio, "original")
+    finish_project_search(studio)
+    assert_eq(studio.search.results.map(location => location.path), [duplicate])
+    assert_eq(
+      studio.documents[save_test_path].buffer.text(),
+      "replacement draft\n",
+    )
+    assert_eq(@fs.read_text(renamed), "original\n")
+  })
+}

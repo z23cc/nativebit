@@ -1557,9 +1557,12 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
           let role = data.meta.role_flags & 0xFFFFU
           if role == ax_role_error_message || data.meta.is_invalid() {
             self.pending_ax_v5 = true
-          } else if role > self.pending_ax_max_role {
-            // An `ErrorMessage` degrades to `StaticText` below v5, so it never raises the
-            // version an older host has to understand.
+          }
+          // Only an `ErrorMessage` is held back: it degrades to `StaticText` below v5, so it
+          // never raises the version an older host has to understand. Every other role still
+          // sets the floor, invalid or not, or an invalid check box would let a v1 host through
+          // the handshake and abort the encoder on wire role 11.
+          if role != ax_role_error_message && role > self.pending_ax_max_role {
             self.pending_ax_max_role = role
           }
         }

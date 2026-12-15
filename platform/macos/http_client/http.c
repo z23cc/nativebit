@@ -12,7 +12,7 @@ typedef struct {
   int elapsed;
   size_t used;
   unsigned char body[256 * 1024];
-  char *headers, *payload;
+  char *method, *headers, *payload;
   size_t payload_size;
   char url[];
 } Request;
@@ -62,7 +62,11 @@ static void run(void *data) {
       rest = end + 1;
     }
     if (curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) != CURLE_OK) goto cleanup;
-    if (r->payload_size &&
+    if (strcmp(r->method, "GET") != 0 &&
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, r->method) != CURLE_OK)
+      goto cleanup;
+    if ((strcmp(r->method, "POST") == 0 || strcmp(r->method, "PUT") == 0 ||
+         strcmp(r->method, "PATCH") == 0) &&
         (curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)r->payload_size) != CURLE_OK ||
          curl_easy_setopt(curl, CURLOPT_POSTFIELDS, r->payload) != CURLE_OK))
       goto cleanup;
@@ -87,19 +91,21 @@ cleanup:
   drop(r);
 }
 
-MOONBIT_FFI_EXPORT int64_t nb_http_start(moonbit_bytes_t url,
-                                     moonbit_bytes_t headers, moonbit_bytes_t payload) {
+MOONBIT_FFI_EXPORT int64_t nb_http_start(moonbit_bytes_t method, moonbit_bytes_t url,
+                                       moonbit_bytes_t headers, moonbit_bytes_t payload) {
   static int ready;
   if (!ready) {
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return 0;
     ready = 1;
   }
-  size_t n = Moonbit_array_length(url);
+  size_t m = Moonbit_array_length(method), n = Moonbit_array_length(url);
   size_t h = Moonbit_array_length(headers), b = Moonbit_array_length(payload);
-  Request *r = calloc(1, sizeof(*r) + n + h + b + 3);
+  Request *r = calloc(1, sizeof(*r) + m + n + h + b + 4);
   if (!r) return 0;
   memcpy(r->url, url, n);
-  r->headers = r->url + n + 1;
+  r->method = r->url + n + 1;
+  memcpy(r->method, method, m);
+  r->headers = r->method + m + 1;
   memcpy(r->headers, headers, h);
   r->payload = r->headers + h + 1;
   memcpy(r->payload, payload, b);

@@ -14,7 +14,11 @@ test "JSON diagnostics expose UTF-16 offsets and safe messages through parse, PO
     assert_eq(issue.offset, Some(offset))
     assert_eq(issue.message, message)
     assert_eq(
-      @http.Request::new(Post, "https://example.test/items", body~).unwrap_err(),
+      @http.Request::new(
+        @http.Method::post(),
+        "https://example.test/items",
+        body~,
+      ).unwrap_err(),
       message,
     )
     assert_eq(@http.format_json(body).unwrap_err(), message)

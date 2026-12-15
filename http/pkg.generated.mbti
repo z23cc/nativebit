@@ -22,10 +22,16 @@ pub struct JsonIssue {
 }
 
 #derive(Eq, @debug.Debug)
-pub(all) enum Method {
-  Get
-  Post
+pub struct Method {
+  // private fields
 }
+pub fn Method::allows_body(Self) -> Bool
+pub fn Method::as_str(Self) -> String
+pub fn Method::delete() -> Self
+pub fn Method::get() -> Self
+pub fn Method::patch() -> Self
+pub fn Method::post() -> Self
+pub fn Method::put() -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct Request {
@@ -43,11 +49,13 @@ pub(all) enum RequestIssue {
 }
 
 #derive(Eq, @debug.Debug)
-pub(all) struct Response {
-  status : Int32
-  elapsed_ms : Int32
-  body : String
+pub struct Response {
+  // private fields
 }
+pub fn Response::body(Self) -> String
+pub fn Response::elapsed_ms(Self) -> Int32
+pub fn Response::new(status~ : Int32, elapsed_ms~ : Int32, body~ : String) -> Self
+pub fn Response::status(Self) -> Int32
 
 // Type aliases
 

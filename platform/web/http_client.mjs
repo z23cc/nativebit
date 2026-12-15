@@ -37,6 +37,10 @@ function transport(context, capacity, indexed) {
     try {
       const url = field("request_url");
       const body = field("request_body");
+      const method = typeof context.exports.request_method === "function"
+        ? field("request_method")
+        : body ? "POST" : "GET";
+      const allowsBody = method === "POST" || method === "PUT" || method === "PATCH";
       const headers = new Headers();
       for (const line of field("request_headers").split("\n")) {
         if (!line) continue;
@@ -44,7 +48,7 @@ function transport(context, capacity, indexed) {
         headers.append(line.slice(0, colon), line.slice(colon + 1).trim());
       }
       const response = await fetch(url, {
-        method: body ? "POST" : "GET", headers, body: body || undefined,
+        method, headers, body: allowsBody ? body : body || undefined,
         signal: controller.signal, credentials: "omit", cache: "no-store",
         referrerPolicy: "no-referrer", redirect: "error"
       });

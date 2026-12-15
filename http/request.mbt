@@ -1,8 +1,42 @@
 ///|
 #derive(Eq, Debug)
-pub(all) enum Method {
-  Get
-  Post
+pub struct Method {
+  priv raw : String
+}
+
+///|
+pub fn Method::get() -> Method {
+  { raw: "GET", }
+}
+
+///|
+pub fn Method::post() -> Method {
+  { raw: "POST", }
+}
+
+///|
+pub fn Method::put() -> Method {
+  { raw: "PUT", }
+}
+
+///|
+pub fn Method::patch() -> Method {
+  { raw: "PATCH", }
+}
+
+///|
+pub fn Method::delete() -> Method {
+  { raw: "DELETE", }
+}
+
+///|
+pub fn Method::as_str(self : Method) -> String {
+  self.raw
+}
+
+///|
+pub fn Method::allows_body(self : Method) -> Bool {
+  self.raw is ("POST" | "PUT" | "PATCH")
 }
 
 ///|
@@ -19,10 +53,34 @@ pub struct Request {
 ///|
 /// HTTP errors are responses too. Only transport failures use Err.
 #derive(Eq, Debug)
-pub(all) struct Response {
-  status : Int32
-  elapsed_ms : Int32
-  body : String
+pub struct Response {
+  priv status : Int32
+  priv elapsed_ms : Int32
+  priv body : String
+}
+
+///|
+pub fn Response::new(
+  status~ : Int32,
+  elapsed_ms~ : Int32,
+  body~ : String,
+) -> Response {
+  { status, elapsed_ms, body, }
+}
+
+///|
+pub fn Response::status(self : Response) -> Int32 {
+  self.status
+}
+
+///|
+pub fn Response::elapsed_ms(self : Response) -> Int32 {
+  self.elapsed_ms
+}
+
+///|
+pub fn Response::body(self : Response) -> String {
+  self.body
 }
 
 ///|
@@ -71,7 +129,7 @@ fn normalize_headers(raw : String, verb : Method) -> Result[String, String] {
     keys[key] = true
     lines.push("\{name}: \{text}")
   }
-  if verb == Post && !keys.contains("content-type") {
+  if verb.allows_body() && !keys.contains("content-type") {
     lines.push("Content-Type: application/json")
   }
   Ok(lines.join("\n"))
@@ -222,15 +280,13 @@ pub fn Request::prepare(
       return Err(InvalidInput("Remove credentials from the URL."))
     }
   }
-  match verb {
-    Get =>
-      if !body.is_empty() {
-        return Err(InvalidInput("GET cannot have a body."))
-      }
-    Post =>
-      if parse_json_body(body) is Err(issue) {
-        return Err(InvalidBody(issue))
-      }
+  if !body.is_empty() {
+    guard verb.allows_body() else {
+      return Err(InvalidInput("\{verb.as_str()} cannot have a body."))
+    }
+    if parse_json_body(body) is Err(issue) {
+      return Err(InvalidBody(issue))
+    }
   }
   match normalize_headers(headers, verb) {
     Err(reason) => Err(InvalidInput(reason))

@@ -1,6 +1,11 @@
 ///|
-#borrow(url, headers, payload)
-extern "c" fn start(url : Bytes, headers : Bytes, payload : Bytes) -> Int64 = "nb_http_start"
+#borrow(verb, url, headers, payload)
+extern "c" fn start(
+  verb : Bytes,
+  url : Bytes,
+  headers : Bytes,
+  payload : Bytes,
+) -> Int64 = "nb_http_start"
 
 ///|
 extern "c" fn status(handle : Int64) -> Int32 = "nb_http_status"
@@ -70,6 +75,7 @@ pub fn Client::poll(
 ///|
 fn open_request(request : @http.Request) -> Int64 {
   start(
+    @utf8.encode(request.verb.as_str()),
     @utf8.encode(request.url),
     @utf8.encode(request.headers),
     @utf8.encode(request.body),
@@ -87,11 +93,13 @@ fn read_request(handle : Int64) -> Result[@http.Response, String]? {
       -3 => Err("Response exceeds 256 KiB.")
       -1 => Err("Could not complete HTTP request.")
       _ =>
-        Ok({
-          status: code,
-          elapsed_ms: elapsed(handle),
-          body: @utf8.decode_lossy(body(handle)),
-        })
+        Ok(
+          @http.Response::new(
+            status=code,
+            elapsed_ms=elapsed(handle),
+            body=@utf8.decode_lossy(body(handle)),
+          ),
+        )
     },
   )
 }

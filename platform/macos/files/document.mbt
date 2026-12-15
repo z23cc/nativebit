@@ -14,7 +14,11 @@ pub suberror DocumentError {
 let document_limit : Int32 = 128 * 1024
 
 ///|
-let document_signature_words = 15
+// document_native.h stores three identities in order: root, parent and file.
+let identity_words = 5
+
+///|
+let document_signature_words : Int32 = 3 * identity_words
 
 ///|
 #borrow(root, path, buffer, signature)
@@ -103,6 +107,21 @@ fn document_from_snapshot(
 ///|
 pub fn DocumentFile::text(self : DocumentFile) -> String {
   self.content
+}
+
+///|
+/// Compare the captured file identities, including aliases and renames.
+/// Use version() when a change to the bytes or parent must also invalidate a hit.
+pub fn DocumentFile::same_file(
+  self : DocumentFile,
+  other : DocumentFile,
+) -> Bool {
+  for i in (2 * identity_words)..<document_signature_words {
+    if self.signature[i] != other.signature[i] {
+      return false
+    }
+  }
+  true
 }
 
 ///|

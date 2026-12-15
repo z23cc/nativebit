@@ -38,6 +38,7 @@ pub struct DocumentFile {
   // private fields
 }
 pub fn DocumentFile::open(String, String) -> Self raise DocumentError
+pub fn DocumentFile::same_file(Self, Self) -> Bool
 pub fn DocumentFile::save(Self, String) -> Self raise DocumentError
 pub fn DocumentFile::text(Self) -> String
 pub fn DocumentFile::version(Self) -> String

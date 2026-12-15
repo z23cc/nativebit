@@ -104,6 +104,23 @@ fn Search::add(
 }
 
 ///|
+fn Studio::shadows_disk(
+  self : Studio,
+  path : String,
+  file : @files.DocumentFile,
+) -> Bool {
+  if self.documents.contains(path) {
+    return true
+  }
+  for _, doc in self.documents {
+    if doc.file is Some(opened) && opened.same_file(file) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn Studio::pump_search(self : Studio) -> Bool {
   let q = self.search
   if q.due != 0UL {
@@ -137,7 +154,7 @@ fn Studio::pump_search(self : Studio) -> Bool {
     match scan.poll() {
       Waiting => break
       Found(path, file) =>
-        if !self.documents.contains(path) {
+        if !self.shadows_disk(path, file) {
           q.add(path, Disk(file.version()), file.text())
           if q.scan is None {
             return true
@@ -185,10 +202,6 @@ fn Studio::jump_to_result(
       doc
     }
     Disk(version) => {
-      if self.documents.contains(path) {
-        q.notice = stale
-        return
-      }
       guard self.documents.length() < 17 else {
         q.notice = "Close a buffer first · 16 files open"
         return
@@ -199,7 +212,9 @@ fn Studio::jump_to_result(
           return
         }
       }
-      guard doc.file is Some(file) && file.version() == version else {
+      guard doc.file is Some(file) &&
+        !self.shadows_disk(path, file) &&
+        file.version() == version else {
         q.notice = stale
         return
       }

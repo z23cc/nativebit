@@ -60,4 +60,6 @@ On macOS, start a background scan with `ProjectScan::start(root, query)`. The no
 
 Call `poll()` on the UI thread. On `Waiting`, yield to the next turn. Each `Found(path, file)` carries a relative path and the matching `DocumentFile` snapshot. Use [editor search](editor.md#literal-search) for individual occurrences. `Finished` reports scanned text files, skipped entries and whether a limit cut the scan short. A skipped subtree counts once. Root read errors yield `Failed`.
 
+When combining disk hits with open drafts, check both the path and `opened.same_file(file)`. The latter compares the captured file identities without reading the disk, so a rename or hard link still identifies the open file. Before navigating to a disk hit, reopen the path and compare `version()` to detect stale contents.
+
 Each scan buffers one match. Poll until completion or call `dispose()` when replacing the query or closing the view. Disposal is idempotent and lets an outstanding read finish in the background. Starting a fifth simultaneous worker fails. Each scan can inspect 4,096 entries, attempt 1,024 files, return 256 matching files and descend 12 levels. This traversal does not interpret Git ignore files.

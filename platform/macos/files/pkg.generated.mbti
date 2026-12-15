@@ -2,14 +2,32 @@
 package "z23cc/nativebit/platform/macos/files"
 
 import {
+  "moonbitlang/core/debug",
   "z23cc/nativebit/filetree",
 }
 
 // Values
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub suberror DocumentError {
+  Conflict
+  InvalidPath
+  NotRegular
+  InvalidText
+  TooLarge
+  ReadOnly
+  Io(String)
+}
 
 // Types and methods
+pub struct DocumentFile {
+  // private fields
+}
+pub fn DocumentFile::open(String, String) -> Self raise DocumentError
+pub fn DocumentFile::save(Self, String) -> Self raise DocumentError
+pub fn DocumentFile::text(Self) -> String
+
 pub struct Service {
   // private fields
 }

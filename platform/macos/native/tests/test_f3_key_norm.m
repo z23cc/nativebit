@@ -459,6 +459,82 @@ static void test_native_toolbar(void) {
   nb_host_app_destroy(appH);
 }
 
+static void test_metal_view_perform_key_equivalent(void) {
+  NbAppContext *app = make_test_app();
+  NbWindowContext *ctx = make_test_window_ctx(app);
+  NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                              styleMask:NSWindowStyleMaskTitled
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+  win.releasedWhenClosed = NO;
+  NbMetalView *view = [[NbMetalView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+  view.winCtx = ctx;
+  [win setContentView:view];
+  [win makeFirstResponder:view];
+  clear_test_app_queue(app);
+  uint8_t evBuf[8192];
+
+  // Unclaimed Cmd+A / Cmd+V reach keyDown: via performKeyEquivalent: when view is firstResponder.
+  NSEvent *cmdA = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                   location:NSMakePoint(10, 10)
+                              modifierFlags:NSEventModifierFlagCommand
+                                  timestamp:1.0
+                               windowNumber:win.windowNumber
+                                    context:nil
+                                 characters:@"a"
+                charactersIgnoringModifiers:@"a"
+                                  isARepeat:NO
+                                    keyCode:0];
+  assert([view performKeyEquivalent:cmdA] == YES);
+  int32_t n = drain_test_events(app, evBuf, (int32_t)sizeof(evBuf));
+  assert(n == 44);
+  assert(read_u16_le(evBuf + 0) == 3U);
+  assert(read_u16_le(evBuf + 20) == 8U);
+  assert(read_u16_le(evBuf + 40) == (uint16_t)'a');
+
+  NSEvent *cmdV = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                   location:NSMakePoint(10, 10)
+                              modifierFlags:NSEventModifierFlagCommand
+                                  timestamp:1.1
+                               windowNumber:win.windowNumber
+                                    context:nil
+                                 characters:@"v"
+                charactersIgnoringModifiers:@"v"
+                                  isARepeat:NO
+                                    keyCode:9];
+  assert([view performKeyEquivalent:cmdV] == YES);
+  n = drain_test_events(app, evBuf, (int32_t)sizeof(evBuf));
+  assert(n == 44);
+  assert(read_u16_le(evBuf + 0) == 3U);
+  assert(read_u16_le(evBuf + 20) == 8U);
+  assert(read_u16_le(evBuf + 40) == (uint16_t)'v');
+
+  // Non-Command keys are not swallowed by performKeyEquivalent:.
+  NSEvent *plainA = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                     location:NSMakePoint(10, 10)
+                                modifierFlags:0
+                                    timestamp:1.2
+                                 windowNumber:win.windowNumber
+                                      context:nil
+                                   characters:@"a"
+                  charactersIgnoringModifiers:@"a"
+                                    isARepeat:NO
+                                      keyCode:0];
+  assert([view performKeyEquivalent:plainA] == NO);
+  assert(drain_test_events(app, evBuf, (int32_t)sizeof(evBuf)) == 0);
+
+  // Inspector panels and views that are not firstResponder refuse performKeyEquivalent:.
+  ctx.isInspectorPanel = YES;
+  assert([view performKeyEquivalent:cmdA] == NO);
+  assert(drain_test_events(app, evBuf, (int32_t)sizeof(evBuf)) == 0);
+  ctx.isInspectorPanel = NO;
+
+  [win makeFirstResponder:nil];
+  assert([view performKeyEquivalent:cmdA] == NO);
+  assert(drain_test_events(app, evBuf, (int32_t)sizeof(evBuf)) == 0);
+  [win close];
+}
+
 int main(void) {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -1793,10 +1869,11 @@ int main(void) {
       nb_host_app_destroy(appH);
     }
 
+    test_metal_view_perform_key_equivalent();
     test_file_drop();
     test_native_close_request();
     test_native_toolbar();
-    printf("F3_AND_P32_HOST_TEST_PASS (30/30)\n");
+    printf("F3_AND_P32_HOST_TEST_PASS (31/31)\n");
     return 0;
   }
 }

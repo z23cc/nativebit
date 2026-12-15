@@ -1514,6 +1514,27 @@ static NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTrans
   return nb_truncate_unmod_u16(raw);
 }
 
+// AppKit routes Command-modified keys through performKeyEquivalent: and drops them with a beep
+// instead of calling keyDown: when no main-menu item claims the shortcut. Forwarding unclaimed
+// Command chords here lets Runtime handle L2 TextInput A/C/X/V, Cmd+Arrow, and app keymaps.
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || ctx.app == nil || event == nil || event.type != NSEventTypeKeyDown) {
+    return NO;
+  }
+  if (ctx.isInspectorPanel) {
+    return NO;
+  }
+  if ((event.modifierFlags & NSEventModifierFlagCommand) == 0) {
+    return NO;
+  }
+  if (self.window == nil || self.window.firstResponder != self) {
+    return NO;
+  }
+  [self keyDown:event];
+  return YES;
+}
+
 - (void)keyDown:(NSEvent *)event {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;

@@ -126,7 +126,7 @@ fn content(tab : String) -> @element.Element[Msg] {
 }
 
 ///|
-fn view(state : Demo) -> @element.Element[Msg] {
+fn view(state : Demo, snapshot : Bool) -> @element.Element[Msg] {
   let header = header_height.min(state.bounds.h)
   let bounds = @nb.Rect::new(
     0.0,
@@ -161,7 +161,11 @@ fn view(state : Demo) -> @element.Element[Msg] {
           wrap=false,
         ).ax(role=Status, label=state.status),
       ]),
-      @base.button("Save layout", Save, theme, 1UL, primary=true),
+    ])
+  let header = if snapshot {
+    header
+    .child(@base.button("Save layout", Save, theme, 1UL, primary=true))
+    .child(
       @base.button(
         "Restore",
         Restore,
@@ -169,7 +173,10 @@ fn view(state : Demo) -> @element.Element[Msg] {
         2UL,
         disabled=state.checkpoint is None,
       ),
-    ])
+    )
+  } else {
+    header
+  }
   @element.div()
   .col()
   .w_pt(state.bounds.w)
@@ -209,9 +216,31 @@ fn run() -> Unit raise {
     Float::from_int(initial_width),
     Float::from_int(initial_height),
   )
+  let snapshot = @env.args().get(1) == Some("--nb-snapshot")
   @host.run(
-    { view, update, on_host, },
+    { view: state => view(state, snapshot), update, on_host, },
     { dock, bounds, checkpoint: None, status: "Drag tabs or divider grips", },
+    toolbar=@host.Toolbar::new(
+      [
+        {
+          label: "Save layout",
+          symbol: "square.and.arrow.down",
+          action: _ => Some(Save),
+        },
+        {
+          label: "Restore layout",
+          symbol: "arrow.counterclockwise",
+          action: state => {
+            if state.checkpoint is Some(_) {
+              Some(Restore)
+            } else {
+              None
+            }
+          },
+        },
+      ],
+      dark=true,
+    ),
     title="NativeBit Dock Demo",
     width=initial_width,
     height=initial_height,

@@ -81,32 +81,44 @@ fn tab_content(id : String, theme : @base.Theme) -> @element.Element[Msg] {
 }
 
 ///|
-const TOOLBAR_HEIGHT : Float = 44.0
+const STATUS_BAR_HEIGHT : Float = 44.0
 
 ///|
-fn view(state : State) -> @element.Element[Msg] {
+fn view(state : State, snapshot : Bool) -> @element.Element[Msg] {
   let theme = @base.Theme::light()
   let width = Float::from_int(state.geometry.width_pt)
   let height = Float::from_int(state.geometry.height_pt)
-  let toolbar : @element.Element[Msg] = @element.div()
+  let status_bar : @element.Element[Msg] = @element.div()
     .row()
     .w(Pct(100.0))
-    .h(Pt(TOOLBAR_HEIGHT))
+    .h(Pt(STATUS_BAR_HEIGHT))
     .padding_xy(12.0, 0.0)
     .gap(12.0)
     .align_items(Center)
     .bg(theme.bg_surface)
-    .child(@base.button("Save workspace", Save, theme, 1UL, primary=true))
-    .child(@element.text(state.status, size_pt=13.0, color=theme.text_muted))
-  let root = @element.div().w(Pct(100.0)).h(Pct(100.0)).child(toolbar)
-  if height <= TOOLBAR_HEIGHT {
+  let status_bar = if snapshot {
+    status_bar.child(
+      @base.button("Save workspace", Save, theme, 1UL, primary=true),
+    )
+  } else {
+    status_bar
+  }
+  let root = @element.div()
+    .w(Pct(100.0))
+    .h(Pct(100.0))
+    .child(
+      status_bar.child(
+        @element.text(state.status, size_pt=13.0, color=theme.text_muted),
+      ),
+    )
+  if height <= STATUS_BAR_HEIGHT {
     return root
   }
   root.child(
     @dock.dock_view(
       state.dock,
       event => Dock(event),
-      @nb.Rect::new(0.0, TOOLBAR_HEIGHT, width, height - TOOLBAR_HEIGHT),
+      @nb.Rect::new(0.0, STATUS_BAR_HEIGHT, width, height - STATUS_BAR_HEIGHT),
       theme,
       2UL,
       tab_label,
@@ -166,10 +178,25 @@ fn run(path : String, smoke_mode : Bool) -> Unit raise {
       (snapshot, "Using default layout · \{@debug.to_string(err)}")
   }
   let geometry = snapshot.geometry()
-  let app : @element.App[State, Msg] = { update, view, on_host, }
+  let offscreen = @env.args().get(1) == Some("--nb-snapshot")
+  let app : @element.App[State, Msg] = {
+    update,
+    view: state => view(state, offscreen),
+    on_host,
+  }
   @host.run(
     app,
     { dock: @dock.DockState::new(snapshot.layout()), geometry, store, status, },
+    toolbar=@host.Toolbar::new(
+      [
+        {
+          label: "Save workspace",
+          symbol: "square.and.arrow.down",
+          action: _ => Some(Save),
+        },
+      ],
+      dark=true,
+    ),
     title="Workspace",
     width=geometry.width_pt,
     height=geometry.height_pt,

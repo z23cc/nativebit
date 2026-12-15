@@ -78,7 +78,7 @@ fn update(state : State, msg : Msg) -> State {
 }
 
 ///|
-fn run_browser(root : String) -> Unit raise {
+fn run_browser(root : String, snapshot : Bool) -> Unit raise {
   let tree = @filetree.Tree::new()
   ignore(tree.select(""))
   let service = @files.Service::new(root)
@@ -98,7 +98,7 @@ fn run_browser(root : String) -> Unit raise {
   )
   let app : @element.App[State, Msg] = {
     update,
-    view,
+    view: state => view(state, snapshot),
     on_host: signal => {
       match signal {
         ViewportChanged(_, h, scale) if scale > 0.0 =>
@@ -111,6 +111,16 @@ fn run_browser(root : String) -> Unit raise {
     app,
     state,
     source~,
+    toolbar=@host.Toolbar::new(
+      [
+        {
+          label: "Refresh",
+          symbol: "arrow.clockwise",
+          action: _ => Some(Refresh),
+        },
+      ],
+      dark=true,
+    ),
     title="Files",
     width=initial_width,
     height=initial_height,
@@ -120,21 +130,31 @@ fn run_browser(root : String) -> Unit raise {
 
 ///|
 fn main {
-  let usage = "Usage: moon run --target native examples/files_demo -- [--root DIRECTORY]"
-  let root = match @env.args()[:] {
-    [_] => "."
-    [_, "--help"] => {
+  let usage = "Usage: moon run --target native examples/files_demo -- [--nb-snapshot PATH [--nb-size WxH]] [--root DIRECTORY]"
+  let args = @env.args()
+  let snapshot = args.get(1) == Some("--nb-snapshot")
+  // Leave snapshot argument validation to the host.
+  let first_app_arg = if !snapshot {
+    1
+  } else if args.get(3) == Some("--nb-size") {
+    5
+  } else {
+    3
+  }
+  let root = match args[first_app_arg.min(args.length()):] {
+    [] => "."
+    ["--help"] => {
       println(usage)
       return
     }
-    [_, "--root", path] if path != "" => path
+    ["--root", path] if path != "" => path
     _ => {
       println(usage)
       @env.exit(2)
       return
     }
   }
-  run_browser(root) catch {
+  run_browser(root, snapshot) catch {
     err => {
       println(@debug.to_string(err))
       @env.exit(1)

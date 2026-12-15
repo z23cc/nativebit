@@ -68,7 +68,7 @@ fn label(
 }
 
 ///|
-fn view(state : State) -> @element.Element[Msg] {
+fn view(state : State, snapshot : Bool) -> @element.Element[Msg] {
   let t = @base.Theme::dark()
   let (status, action) = match state.mode {
     Running => ("Streaming", "Pause")
@@ -77,13 +77,16 @@ fn view(state : State) -> @element.Element[Msg] {
     Broken(message) => (message, "Retry")
   }
   let header = @base.row(
-    [
-      label("Streaming log viewer", 24.0, t.text_primary),
-      @base.spacer(),
-      @base.button(action, Toggle, t, 1UL, primary=true),
-    ],
+    [label("Streaming log viewer", 24.0, t.text_primary)],
     gap=12.0,
   ).align_items(Center)
+  let header = if snapshot {
+    header
+    .child(@base.spacer())
+    .child(@base.button(action, Toggle, t, 1UL, primary=true))
+  } else {
+    header
+  }
   let count = state.cursor / 2UL
   let info = @base.row([
     label(status, 13.0, t.accent),
@@ -179,7 +182,12 @@ fn main {
     } else {
       let feed = Feed::new(130_000)
       defer feed.tasks.dispose()
-      let app : @element.App[State, Msg] = { update, view, on_host: _ => None, }
+      let snapshot = @env.args().get(1) == Some("--nb-snapshot")
+      let app : @element.App[State, Msg] = {
+        update,
+        view: state => view(state, snapshot),
+        on_host: _ => None,
+      }
       let initial_poll = Ref(true)
       let source = @element.WindowSource::new(
         state => {
@@ -192,6 +200,16 @@ fn main {
         app,
         initial_state(),
         source~,
+        toolbar=@host.Toolbar::new(
+          [
+            {
+              label: "Pause, resume, replay, or retry stream",
+              symbol: "playpause",
+              action: _ => Some(Toggle),
+            },
+          ],
+          dark=true,
+        ),
         title="Streaming log viewer",
         width=660,
         height=490,

@@ -74,7 +74,7 @@ fn tree_row(
 }
 
 ///|
-fn view(state : State) -> @element.Element[Msg] {
+fn view(state : State, snapshot : Bool) -> @element.Element[Msg] {
   let theme = @base.Theme::light()
   let selected = state.tree.selected()
   let active = state.rows
@@ -96,24 +96,22 @@ fn view(state : State) -> @element.Element[Msg] {
     }
     None => "Select a file or folder"
   }
-  let header = @base.row(
+  let title = @base.column(
       [
-        @base.column(
-          [
-            label("Files", 24.0, theme.text_primary),
-            label(state.root, 13.0, theme.text_muted),
-          ],
-          gap=4.0,
-        )
-        .flex_grow(1.0)
-        .flex_shrink(1.0)
-        .overflow(Clip),
-        @base.button("Refresh", Refresh, theme, 1UL),
+        label("Files", 24.0, theme.text_primary),
+        label(state.root, 13.0, theme.text_muted),
       ],
-      gap=12.0,
+      gap=4.0,
     )
-    .h_pt(60.0)
-    .align_items(Center)
+    .flex_grow(1.0)
+    .flex_shrink(1.0)
+    .overflow(Clip)
+  let header = @base.row([title], gap=12.0).h_pt(60.0).align_items(Center)
+  let header = if snapshot {
+    header.child(@base.button("Refresh", Refresh, theme, 1UL))
+  } else {
+    header
+  }
   let list = @element.virtual_list(
       list_key,
       state.rows.length(),

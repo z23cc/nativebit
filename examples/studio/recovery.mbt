@@ -1,0 +1,185 @@
+///|
+priv struct Recovery {
+  mut store : @files.DraftStore?
+  mut warning : String
+  mut due : UInt64
+}
+
+///|
+fn Recovery::new() -> Recovery {
+  { store: None, warning: "", due: 0UL, }
+}
+
+///|
+fn Recovery::dispose(self : Recovery) -> Unit {
+  if self.store is Some(store) {
+    store.dispose()
+  }
+  self.store = None
+  self.due = 0UL
+}
+
+///|
+#derive(ToJson, FromJson)
+priv struct Draft {
+  path : String
+  baseline : String
+  text : String
+}
+
+///|
+#derive(ToJson, FromJson)
+priv struct Checkpoint {
+  version : Int32
+  active : String
+  drafts : Array[Draft]
+}
+
+///|
+fn valid_path(path : String) -> Bool {
+  if path == "" {
+    return true
+  }
+  if path.contains("\u0000") || @utf8.encode(path).length() >= 1024 {
+    return false
+  }
+  for part in path.split("/") {
+    if part == "" ||
+      part == "." ||
+      part == ".." ||
+      @utf8.encode(part.to_owned()).length() > 255 {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn Studio::restore_drafts(self : Studio, text : String) -> Unit raise {
+  let json = @json.parse(text, reject_duplicate_keys=true)
+  let saved : Checkpoint = @json.from_json(json)
+  guard saved.version == 1 &&
+    saved.drafts.length() <= 17 &&
+    @json.ToJson::to_json(saved) == json else {
+    fail("Invalid draft snapshot")
+  }
+  let opened : Map[String, Document] = Map([])
+  for draft in saved.drafts {
+    let path = draft.path
+    guard valid_path(path) &&
+      !opened.contains(path) &&
+      (path == "") == (draft.baseline == "") &&
+      draft.baseline.length() <= 256 &&
+      @utf8.encode(draft.text).length() <= 1048576 else {
+      fail("Invalid draft entry")
+    }
+    let editor = @editor.State::new(
+      draft.text,
+      language=if path == "" || path.has_suffix(".mbt") {
+        MoonBit
+      } else {
+        PlainText
+      },
+    )
+    let key = self.allocate_key()
+    if path == "" {
+      opened[path] = { ..Document::new(key, editor, None), initial: welcome, }
+    } else {
+      let current = Some(@files.DocumentFile::open(self.root, path)) catch {
+        _ => None
+      }
+      if current is Some(file) && file.version() == draft.baseline {
+        opened[path] = Document::new(key, editor, Some(file))
+      } else {
+        // Never rebase a recovered edit on an unreviewed external replacement.
+        opened[path] = {
+          ..Document::new(key, editor, None),
+          detached: draft.baseline,
+          conflict: true,
+          error: "Disk changed · recovered copy",
+        }
+      }
+    }
+  }
+  guard opened.length() <= 16 || opened.contains("") else {
+    fail("Too many drafts")
+  }
+  guard opened.is_empty() || opened.contains(saved.active) else {
+    fail("Invalid active draft")
+  }
+  for path, doc in opened {
+    self.documents[path] = doc
+  }
+  if !opened.is_empty() {
+    self.show_document(saved.active)
+  }
+}
+
+///|
+fn Studio::enable_recovery(self : Studio, path : String) -> Unit {
+  let r = self.recovery
+  let store = @files.DraftStore::open(self.root, path) catch {
+    Busy => {
+      r.warning = "Recovery in use by another session"
+      return
+    }
+    _ => {
+      r.warning = "Recovery unavailable · check draft path"
+      return
+    }
+  }
+  try {
+    if store.load() is Some(snapshot) {
+      self.restore_drafts(snapshot)
+    }
+    r.store = Some(store)
+  } catch {
+    _ => {
+      store.dispose()
+      r.warning = "Invalid recovery data · original preserved"
+    }
+  }
+}
+
+///|
+fn Recovery::schedule(self : Recovery) -> Unit {
+  if self.store is Some(_) && self.due == 0UL {
+    self.due = @host.host_now_ns() + 300000000UL
+  }
+}
+
+///|
+fn Studio::flush_recovery(self : Studio) -> Bool {
+  let r = self.recovery
+  r.due = 0UL
+  guard r.store is Some(store) else { return r.warning == "" }
+  let drafts : Array[Draft] = []
+  let mut active = ""
+  for path, doc in self.documents {
+    if !doc.dirty() {
+      continue
+    }
+    let text = doc.buffer.text()
+    if text.length() > 1048576 || @utf8.encode(text).length() > 1048576 {
+      r.warning = "Draft exceeds 1 MiB · recovery paused"
+      return false
+    }
+    if drafts.is_empty() || path == self.path {
+      active = path
+    }
+    let baseline = match doc.file {
+      Some(file) => file.version()
+      None => doc.detached
+    }
+    drafts.push({ path, baseline, text, })
+  }
+  let snapshot : Checkpoint = { version: 1, active, drafts, }
+  store.save(@json.ToJson::to_json(snapshot).stringify()) catch {
+    _ => {
+      r.warning = "Recovery write failed · save files manually"
+      return false
+    }
+  }
+  r.warning = ""
+  true
+}

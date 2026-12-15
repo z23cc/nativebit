@@ -13,6 +13,7 @@ priv struct Studio {
   mut command : @base.TextInputModel
   notice : String
   mut file_notice : String
+  recovery : Recovery
   mut next_key : UInt64
   mut pending_close : String?
   mut closing_window : Bool
@@ -97,6 +98,9 @@ fn Studio::show_document(self : Studio, path : String) -> Unit {
   if self.documents.get(self.path) is Some(previous) {
     previous.confirm_reload = false
   }
+  if self.path != path && self.documents[path].dirty() {
+    self.recovery.schedule()
+  }
   self.path = path
   ignore(self.tree.select(path))
   self.reload_rows()
@@ -140,6 +144,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
         let quitting = s.closing_window
         s.cancel_close()
         s.retire(path)
+        ignore(s.flush_recovery())
         if quitting {
           s.review_window()
           s.review_next = s.pending_close is Some(_)
@@ -210,7 +215,11 @@ fn update(s : Studio, msg : Msg) -> Studio {
           s.cancel_close()
         }
         doc.confirm_reload = false
+        let before = doc.buffer.text()
         doc.buffer = @editor.update(doc.buffer, event)
+        if doc.buffer.text() != before {
+          s.recovery.schedule()
+        }
         if !doc.conflict {
           doc.error = ""
         }
@@ -237,7 +246,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
       doc.confirm_reload = false
       guard !doc.buffer.is_composing() else { return s }
       match msg {
-        Save(_) => if !confirmed { ignore(doc.save()) }
+        Save(_) => if !confirmed && doc.save() { ignore(s.flush_recovery()) }
         Reload(_) | ConfirmReload(_) => {
           if msg is ConfirmReload(_) && !confirmed {
             return s
@@ -254,6 +263,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
             }
           }
           s.documents[path] = replacement
+          ignore(s.flush_recovery())
         }
         _ => ()
       }

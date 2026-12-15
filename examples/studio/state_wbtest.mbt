@@ -32,6 +32,7 @@ fn studio_for_test(tree : @filetree.Tree, shell : Shell) -> Studio raise {
     notice: "",
     file_notice: "",
     next_key: 10000UL,
+    recovery: Recovery::new(),
     pending_close: None,
     closing_window: false,
     exit_ready: false,

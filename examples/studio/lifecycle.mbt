@@ -92,6 +92,10 @@ fn Studio::review_window(self : Studio) -> Unit {
       return
     }
   }
+  // Undoing to clean and immediately quitting must retire the last checkpoint.
+  if self.recovery.due != 0UL {
+    ignore(self.flush_recovery())
+  }
   self.exit_ready = true
 }
 

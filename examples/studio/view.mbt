@@ -166,6 +166,7 @@ fn view(s : Studio) -> @element.Element[Msg] {
         "Terminal" => terminal_panel(s, area, theme)
         "Editor" => {
           let doc = s.documents[path]
+          let warning = s.recovery.warning
           @element.div()
           .w_pt(area.w)
           .h_pt(area.h)
@@ -175,7 +176,7 @@ fn view(s : Studio) -> @element.Element[Msg] {
               (@engine.chord_char(@engine.mod_meta, 's'), 1U),
               (@engine.chord_char(@engine.mod_meta, 'w'), 2U),
               (@engine.chord_char(@engine.mod_meta, 'p'), 3U),
-              (@engine.chord_char(@engine.mod_ctrl, '\t'), 4U),
+              (@engine.chord_key(@engine.mod_ctrl, @engine.vk_tab), 4U),
             ],
             command => {
               match command {
@@ -187,13 +188,22 @@ fn view(s : Studio) -> @element.Element[Msg] {
             },
           )
           .child(document_bar(s, doc, theme))
+          .child_opt(
+            if warning != "" {
+              Some(caption(warning, theme.text_error).h_pt(20))
+            } else {
+              None
+            },
+          )
           .child(
             @editor.view(
               doc.buffer,
               doc.key,
               event => Edit(path, event),
               width_pt=area.w,
-              height_pt=(area.h - 48.0).max(1),
+              height_pt=(area.h - (if warning == "" { 48.0 } else { 68.0 })).max(
+                1,
+              ),
             ),
           )
           .map(event => FromEditor(doc.key, event))
@@ -214,7 +224,11 @@ fn view(s : Studio) -> @element.Element[Msg] {
           )
           .child(
             caption(
-              "Save each edited file before closing Studio.",
+              if s.recovery.store is Some(_) {
+                "Draft recovery enabled"
+              } else {
+                "Draft recovery off"
+              },
               theme.text_muted,
             ),
           )

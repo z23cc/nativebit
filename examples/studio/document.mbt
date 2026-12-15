@@ -7,6 +7,7 @@ priv struct Document {
   mut conflict : Bool
   mut error : String
   initial : String
+  detached : String
 }
 
 ///|
@@ -19,6 +20,7 @@ fn Document::new(
     key,
     buffer,
     initial: buffer.text(),
+    detached: "",
     file,
     confirm_reload: false,
     conflict: false,

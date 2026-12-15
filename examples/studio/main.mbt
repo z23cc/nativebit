@@ -72,6 +72,7 @@ fn run(smoke : Bool) -> Unit raise {
     command: @base.TextInputModel::new(),
     file_notice: "",
     next_key: 10000UL,
+    recovery: Recovery::new(),
     pending_close: None,
     closing_window: false,
     exit_ready: false,
@@ -112,9 +113,18 @@ fn run(smoke : Bool) -> Unit raise {
     )
     return
   }
+  defer state.recovery.dispose()
+  if !smoke && @env.get_env_var("NATIVEBIT_STUDIO_DRAFTS") is Some(drafts) {
+    state.enable_recovery(drafts)
+  }
   let source : @element.WindowSource[Studio, Msg] = @element.WindowSource::new(
     s => {
       let files_changed = service.pump(s.tree)
+      let due = s.recovery.due
+      let checkpoint = due != 0UL && @host.host_now_ns() >= due
+      if checkpoint {
+        ignore(s.flush_recovery())
+      }
       let dirty = shell.poll(s.dock.content_bounds("Terminal", s.bounds())) catch {
         err => {
           shell.status = @debug.to_string(err)
@@ -125,13 +135,18 @@ fn run(smoke : Bool) -> Unit raise {
       }
       if files_changed {
         Message(FilesChanged)
-      } else if dirty {
+      } else if dirty || checkpoint {
         Message(TerminalChanged)
       } else {
         Waiting
       }
     },
-    active=() => service.active() || shell.stream.active() || smoke,
+    active=() => {
+      state.recovery.due != 0UL ||
+      service.active() ||
+      shell.stream.active() ||
+      smoke
+    },
   )
   let deadline = @host.host_now_ns() + 10000000000UL
   let mut phase = 0
@@ -208,7 +223,9 @@ fn run(smoke : Bool) -> Unit raise {
   if smoke {
     assert_eq(phase, 3)
   }
-  if can_save && store is Some(file) {
+  if can_save &&
+    store is Some(file) &&
+    !(file.restore(initial) is Defaults(_, Some(_))) {
     let geometry = @workspace.WindowGeometry::new(
       width_pt=state.width,
       height_pt=state.height,

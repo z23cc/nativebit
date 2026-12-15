@@ -73,8 +73,20 @@ static void make_signature(const Location *location, const struct stat *file,
     identity(file, out + 2 * ID_WORDS);
 }
 
+static bool valid_relative_path(const char *path) {
+    if (strlen(path) >= PATH_MAX) return false;
+    for (;;) {
+        size_t length = strcspn(path, "/");
+        if (length == 0 || length > NAME_MAX ||
+            (length == 1 && path[0] == '.') ||
+            (length == 2 && path[0] == '.' && path[1] == '.')) return false;
+        if (path[length] == '\0') return true;
+        path += length + 1;
+    }
+}
+
 static int resolve(const char *root, const char *path, Location *out, bool saving) {
-    if (*root == '\0' || strlen(root) >= PATH_MAX || strlen(path) >= PATH_MAX) {
+    if (*root == '\0' || strlen(root) >= PATH_MAX || !valid_relative_path(path)) {
         return INVALID_PATH;
     }
     const int dir_flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_DIRECTORY;
@@ -87,12 +99,6 @@ static int resolve(const char *root, const char *path, Location *out, bool savin
     }
     for (;;) {
         size_t length = strcspn(path, "/");
-        if (length == 0 || length > NAME_MAX ||
-            (length == 1 && path[0] == '.') ||
-            (length == 2 && path[0] == '.' && path[1] == '.')) {
-            close(dir);
-            return INVALID_PATH;
-        }
         memcpy(out->leaf, path, length);
         out->leaf[length] = '\0';
         if (path[length] == '\0') break;
@@ -288,6 +294,8 @@ static int publish(const char *root, const char *path, const Location *location,
     int fd = make_temp(location->parent, name);
     if (fd < 0) return fd;
     int result = stage(fd, source, file, next, next_length);
+    if (result == 0) result = compare_file(source, previous, previous_length);
+    if (result == 0) result = check_path(root, path, location, file);
     struct stat replacement, named;
     if (result == 0 &&
         (fstat(fd, &replacement) < 0 ||
@@ -295,8 +303,6 @@ static int publish(const char *root, const char *path, const Location *location,
         result = io_error(errno);
     }
     if (result == 0 && !same_observation(&replacement, &named)) result = CONFLICT;
-    if (result == 0) result = compare_file(source, previous, previous_length);
-    if (result == 0) result = check_path(root, path, location, file);
     if (result == 0 && renameat(location->parent, name, location->parent, location->leaf) < 0) {
         result = resolve_error(errno, true);
     }
@@ -331,9 +337,9 @@ MOONBIT_FFI_EXPORT int32_t nb_document_save(
         if (memcmp(current, signature, sizeof(current)) != 0) result = CONFLICT;
     }
     if (result == 0) result = check_path(base, relative, &location, &file);
-    if (result == 0) result = check_writable(&location, &file);
     size_t previous_length = (size_t)Moonbit_array_length(previous);
     if (result == 0) result = compare_file(fd, previous, previous_length);
+    if (result == 0) result = check_writable(&location, &file);
     if (result == 0) {
         result = publish(base, relative, &location, fd, &file, previous,
                          previous_length, next, (size_t)Moonbit_array_length(next), output);

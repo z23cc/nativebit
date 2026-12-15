@@ -49,8 +49,9 @@ pub struct SseEvent {
 
 ///|
 /// `Closed` carries the reason: `HTTP <code>` for a non-200 response, `EOF`
-/// when the remote closed a healthy stream, `Cancelled` after a disconnect
-/// raced the transfer, or the libcurl error text.
+/// when the remote closed a healthy stream, or the libcurl error text. Only
+/// `HTTP 401` and `HTTP 403` mean stop; a server dropped mid-chunk reports an
+/// error text rather than `EOF`, so treat every other reason as retryable.
 #derive(Eq, Debug)
 pub(all) enum SseState {
   Idle
@@ -206,8 +207,9 @@ pub fn SseClient::active(self : SseClient) -> Bool {
 
 ///|
 /// The id to resume from: the last non-empty `id:` seen on a delivered event,
-/// or the value handed to connect. A dropped event therefore never advances
-/// it past something the window has not seen.
+/// or the value handed to connect. It tracks delivered events only, so once
+/// take_overflowed reports a gap it is no longer a safe resume point and the
+/// window has to refetch the whole resource instead.
 pub fn SseClient::last_event_id(self : SseClient) -> String? {
   self.last_id
 }

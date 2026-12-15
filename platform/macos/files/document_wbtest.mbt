@@ -26,6 +26,14 @@ extern "C" fn document_fixture_write(
 extern "C" fn document_fixture_chmod(path : Bytes, mode : UInt16) -> Int32 = "chmod"
 
 ///|
+#borrow(path)
+extern "C" fn document_fixture_chflags(path : Bytes, flags : UInt32) -> Int32 = "chflags"
+
+///|
+#borrow(command)
+extern "C" fn document_fixture_system(command : Bytes) -> Int32 = "system"
+
+///|
 #borrow(path, attributes, output)
 extern "C" fn document_fixture_getattrlist(
   path : Bytes,
@@ -67,6 +75,18 @@ fn document_fixture_permissions(path : String) -> UInt32 raise {
   )
   assert_eq(output[0], 8U)
   output[1] & 0o777U
+}
+
+///|
+fn assert_document_fixture_flags(
+  path : String,
+  expected : UInt32,
+) -> Unit raise {
+  // The path comes from new_fixture and a fixed filename, so it contains no quotes.
+  let command = "flags=$(/usr/bin/stat -f %f '\{path}') && " +
+    "if [ \"$((flags & \{expected}))\" -ne \{expected} ]; then " +
+    "/usr/bin/printf 'expected flags %s, got %s\\n' '\{expected}' \"$flags\" >&2; exit 1; fi"
+  assert_eq(document_fixture_system(c_path(command)), 0)
 }
 
 ///|
@@ -255,6 +275,29 @@ test "document preserves permissions on save and refuses to save a read-only fil
   )
   assert_eq(read_document_fixture(path), b"after")
   assert_eq(document_fixture_permissions(path), 0o440U)
+}
+
+///|
+test "document save preserves the macOS hidden and nodump flags" {
+  let root = new_fixture()
+  defer ignore(fixture_rmdir(c_path(root)))
+  let path = root + "/notes.txt"
+  defer {
+    ignore(document_fixture_chflags(c_path(path), 0U))
+    ignore(fixture_unlink(c_path(path)))
+  }
+  put_document_fixture(path, b"before")
+  let uf_hidden = 0x00008000U
+  let uf_nodump = 0x00000001U
+  let flags = uf_hidden | uf_nodump
+  assert_eq(document_fixture_chflags(c_path(path), flags), 0)
+  assert_document_fixture_flags(path, flags)
+
+  let original = DocumentFile::open(root, "notes.txt")
+  let saved = original.save("after")
+  assert_eq(saved.text(), "after")
+  assert_eq(read_document_fixture(path), b"after")
+  assert_document_fixture_flags(path, flags)
 }
 
 ///|

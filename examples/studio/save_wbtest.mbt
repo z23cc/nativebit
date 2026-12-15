@@ -246,3 +246,86 @@ async test "Studio handles Cmd+S only while the editor is focused" {
     }
   })
 }
+
+///|
+fn edit_save_draft_with_history(studio : Studio) -> Studio {
+  let studio = update(studio, Edit(save_test_path, SetQuery("original")))
+  let studio = update(
+    studio,
+    Edit(save_test_path, SetReplacement("local draft")),
+  )
+  update(studio, Edit(save_test_path, ReplaceAll))
+}
+
+///|
+async test "Studio double-clicking Reload preserves the draft and undo history" {
+  with_save_fixture(studio => {
+    let studio = edit_save_draft_with_history(studio)
+    let app : @element.App[Studio, Msg] = { update, view, on_host: _ => None, }
+    let runtime = @element.Runtime::new(
+      app,
+      studio,
+      Float::from_int(studio.width),
+      Float::from_int(studio.height),
+      1.0,
+    )
+    runtime.set_ax_capture(true)
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    assert_true(runtime.frame([], 1UL, shaper, _ => Accepted) is Some(Accepted))
+    let snapshot = runtime.capture_ax_snapshot().unwrap()
+    guard snapshot.nodes.search_by(node => {
+        node.role == Button && node.label == "Reload"
+      })
+      is Some(index) else {
+      fail("missing Reload button")
+    }
+    let { x, y, w, h, } = snapshot.nodes[index].rect
+    assert_true(w > 0.0 && h > 0.0)
+    let (px, py) = (x + w / 2.0, y + h / 2.0)
+    let click = fn(now : UInt64, seq : UInt32) -> Unit raise {
+      let result = runtime.frame(
+        [
+          Pointer(1U, now, seq, Down, Primary, 0U, px, py),
+          Pointer(1U, now + 1UL, seq, Up, Primary, 0U, px, py),
+        ],
+        now + 2UL,
+        shaper,
+        _ => Accepted,
+      )
+      assert_true(result is Some(Accepted))
+    }
+    assert_true(studio.documents[save_test_path].buffer.can_undo())
+    click(100_000_000UL, 1U)
+    assert_true(runtime.state().documents[save_test_path].confirm_reload)
+    click(200_000_000UL, 2U)
+
+    let doc = runtime.state().documents[save_test_path]
+    assert_eq(doc.buffer.text(), "local draft\n")
+    assert_true(doc.dirty())
+    assert_true(doc.buffer.can_undo())
+    assert_eq(@fs.read_text("\{studio.root}/\{save_test_path}"), "original\n")
+  })
+}
+
+///|
+async test "Studio Save keeps Undo and Redo relative to the saved text" {
+  with_save_fixture(studio => {
+    let studio = edit_save_draft_with_history(studio)
+    assert_true(studio.documents[save_test_path].dirty())
+    let studio = update(studio, Save(save_test_path))
+    assert_false(studio.documents[save_test_path].dirty())
+    assert_true(studio.documents[save_test_path].buffer.can_undo())
+
+    let studio = update(studio, Edit(save_test_path, Undo))
+    assert_eq(studio.documents[save_test_path].buffer.text(), "original\n")
+    assert_true(studio.documents[save_test_path].dirty())
+
+    let studio = update(studio, Edit(save_test_path, Redo))
+    assert_eq(studio.documents[save_test_path].buffer.text(), "local draft\n")
+    assert_false(studio.documents[save_test_path].dirty())
+    assert_eq(
+      @fs.read_text("\{studio.root}/\{save_test_path}"),
+      "local draft\n",
+    )
+  })
+}

@@ -857,7 +857,7 @@ pub fn truncate_ax_snapshot_nodes(
 ///   `Empty (0)` | `Unchanged (2)` against `last_published_values` | `Inline (1)` (`<= 64 KiB`
 ///   and fits remaining pool) | `ExternalStore (3)` returned in `external_values`.
 /// Aborts if an emitted (post-truncation) node holds a v2-only role: a v1 host never receives
-/// roles 11..14 or the checked bit.
+/// roles 11..14 or the checked bit. A v5 `ErrorMessage` degrades to `StaticText` with no owner.
 pub fn encode_nbax_v1(
   snap : AxSnapshot,
   rev : UInt32,
@@ -876,7 +876,8 @@ pub fn encode_nbax_v1(
 /// Encode an `AxSnapshot` into `NBAX` v2 wire bytes: v1 layout plus checkable roles 11..14 and
 /// `ax_node_flag_checked`. Only for hosts that advertise `shell_cap_nbax_v2`.
 /// `is_focusable` supplies the accepted control flags by packed ID, independently of Press.
-/// Aborts if an emitted node holds a v3-only role (15..20).
+/// Aborts if an emitted node holds a v3-only role (15..20). A v5 `ErrorMessage` degrades to
+/// `StaticText` with no owner.
 pub fn encode_nbax_v2(
   snap : AxSnapshot,
   rev : UInt32,
@@ -903,7 +904,8 @@ pub fn encode_nbax_v2(
 /// selected/expanded/active bits, and `TabPanel`/`ListBox` row_index relationships (an
 /// earlier selected `Tab` / expanded `ComboBox`, else -1). Only for hosts that advertise
 /// `shell_cap_nbax_v3`. `ax_node_flag_focusable` is emitted only on enabled roles 11..14, 16, 18
-/// and `ax_node_flag_active` only on enabled `ListOption`s.
+/// and `ax_node_flag_active` only on enabled `ListOption`s. A v5 `ErrorMessage` degrades to
+/// `StaticText` with no owner.
 pub fn encode_nbax_v3(
   snap : AxSnapshot,
   rev : UInt32,
@@ -930,7 +932,8 @@ pub fn encode_nbax_v3(
 /// `Tooltip`, `Status` and `ModalDialog`, and the `Tooltip` row_index owner relationship (any
 /// earlier node of role 1..20, else -1). Only for hosts that advertise `shell_cap_nbax_v4`.
 /// Roles 21..23 are published with the enabled bit only: their value, press and settable
-/// fields are dropped. Aborts if such a node is focused.
+/// fields are dropped. Aborts if such a node is focused. A v5 `ErrorMessage` degrades to
+/// `StaticText` with no owner, so a v4 host keeps the tree it had before v5.
 pub fn encode_nbax_v4(
   snap : AxSnapshot,
   rev : UInt32,
@@ -1197,9 +1200,19 @@ fn encode_nbax(
   for i = 0; i < n; i = i + 1 {
     let nd = capped.nodes[i]
     let base = nbax_header_bytes + i * nbax_record_bytes
-    let role_u32 = match nd.role {
+    let declared_role = match nd.role {
       None => AxRole::Group.to_u32()
       r => r.to_u32()
+    }
+    // Below v5 an error message is published as the static text it already was: neither its owner
+    // relationship nor the invalid bit can be expressed, so a v1..v4 host sees byte for byte the
+    // tree it saw before NBAX v5 existed, instead of a tree this encoder refuses to produce.
+    let degrade_error = declared_role == ax_role_error_message &&
+      version != nbax_version_v5
+    let role_u32 = if degrade_error {
+      AxRole::StaticText.to_u32()
+    } else {
+      declared_role
     }
     let rx = @nb.sanitize_float(nd.rect.x)
     let ry = @nb.sanitize_float(nd.rect.y)
@@ -1231,7 +1244,8 @@ fn encode_nbax(
     if nd.focused {
       flags = flags | ax_node_flag_focused
     }
-    let passive = ax_role_is_passive(role_u32)
+    // Read from the declared role so a degraded error message stays as passive as it is under v5.
+    let passive = ax_role_is_passive(declared_role)
     if nd.pressable && !passive {
       flags = flags | ax_node_flag_press
     }
@@ -1261,7 +1275,9 @@ fn encode_nbax(
     // `TabPanel`/`ListBox`/`Tooltip`/`ErrorMessage` carry a relationship, never a positional row
     // index; an unusable target (dropped, later, wrong role, or no longer
     // selected/expanded/invalid) is published as -1.
-    let row_index = if ax_role_row_is_link(role_u32) {
+    let row_index = if degrade_error {
+      -1
+    } else if ax_role_row_is_link(role_u32) {
       let idx = nd.row_index
       let (target_role, target_flags) = if idx >= 0 && idx < i {
         (wire_roles[idx], wire_flags[idx])

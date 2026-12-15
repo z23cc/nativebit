@@ -187,3 +187,70 @@ test "project scan rejects invalid queries synchronously and reports a missing r
     }
   })
 }
+
+///|
+fn acquire_project_scan_slot(
+  root : String,
+  query : String,
+  busy_message : String,
+) -> ProjectScan raise {
+  let mut acquired = None
+  wait_until("a project scan worker slot", () => {
+    try {
+      acquired = Some(ProjectScan::start(root, query))
+      true
+    } catch {
+      Io(message) if message == busy_message => false
+      error => raise error
+    }
+  })
+  guard acquired is Some(scan) else { fail("expected a project scan") }
+  scan
+}
+
+///|
+test "project scan caps active workers across roots and releases a slot on disposal" {
+  let root = new_fixture()
+  defer ignore(fixture_rmdir(c_path(root)))
+  let names = ["first.txt", "second.txt"]
+  defer (for name in names {
+    ignore(fixture_unlink(c_path(root + "/" + name)))
+  })
+  for name in names {
+    put_document_fixture(root + "/" + name, b"match")
+  }
+  let other_root = new_fixture()
+  defer ignore(fixture_rmdir(c_path(other_root)))
+  let other_path = other_root + "/replacement.txt"
+  defer ignore(fixture_unlink(c_path(other_path)))
+  put_document_fixture(other_path, b"match")
+
+  let ebusy = 16
+  let busy_message = os_error(ebusy)
+  let held : Array[ProjectScan] = []
+  defer held.each(scan => scan.dispose())
+  for _ in 0..<4 {
+    let scan = acquire_project_scan_slot(root, "match", busy_message)
+    held.push(scan)
+    wait_until("first hit from an active scan", () => {
+      match scan.poll() {
+        Waiting => false
+        Found(_, _) => true
+        _ => fail("scan terminated before its first hit")
+      }
+    })
+    // Leave the second hit unconsumed so the worker cannot finish.
+  }
+
+  assert_eq(
+    project_scan_start_error(other_root, "match"),
+    Some(Io(busy_message)),
+  )
+  held[0].dispose()
+
+  let replacement = acquire_project_scan_slot(other_root, "match", busy_message)
+  defer replacement.dispose()
+  let (hits, summary) = collect_project_scan(replacement)
+  assert_eq(hits.map(hit => hit.0), ["replacement.txt"])
+  assert_eq(summary, (1, 0, false))
+}

@@ -176,7 +176,7 @@ fn view(s : Studio) -> @element.Element[Msg] {
               (@engine.chord_char(@engine.mod_meta, 's'), 1U),
               (@engine.chord_char(@engine.mod_meta, 'w'), 2U),
               (@engine.chord_char(@engine.mod_meta, 'p'), 3U),
-              (@engine.chord_key(@engine.mod_ctrl, @engine.vk_tab), 4U),
+              (@engine.chord_key(0U, @engine.vk_f6), 4U),
             ],
             command => {
               match command {
@@ -204,7 +204,7 @@ fn view(s : Studio) -> @element.Element[Msg] {
               height_pt=(area.h - (if warning == "" { 48.0 } else { 68.0 })).max(
                 1,
               ),
-            ),
+            ).focus_scope(autofocus=s.focus_editor),
           )
           .map(event => FromEditor(doc.key, event))
         }
@@ -236,7 +236,9 @@ fn view(s : Studio) -> @element.Element[Msg] {
     },
   )
   let overlays = []
-  if s.pending_close is Some(path) {
+  if s.recovery.exit_warning {
+    overlays.push(recovery_dialog(s, theme))
+  } else if s.pending_close is Some(path) {
     overlays.push(close_dialog(s, path, theme))
   } else if s.picker.open {
     if @base.command_palette_view(
@@ -276,7 +278,15 @@ fn document_bar(
     return bar.child(
       caption(
         "Welcome.mbt   ·   " +
-        (if doc.error != "" { doc.error } else { s.notice }),
+        (if doc.error != "" {
+          doc.error
+        } else if doc.recovered {
+          "Recovered scratch buffer"
+        } else if doc.dirty() {
+          "Unsaved scratch buffer"
+        } else {
+          s.notice
+        }),
         theme.text_muted,
       ),
     )
@@ -307,7 +317,11 @@ fn document_bar(
   let status = if doc.error != "" {
     doc.error
   } else if doc.dirty() {
-    "Unsaved"
+    if doc.recovered {
+      "Recovered · Unsaved"
+    } else {
+      "Unsaved"
+    }
   } else {
     "Saved"
   }
@@ -344,30 +358,39 @@ fn close_dialog(
     .row()
     .gap(8)
     .child(@base.button("Cancel", CancelClose(path), theme, 1UL))
-  // Require a fresh review before showing actions for a different file at the same position.
+  // Review sits on a separate row. Neither click of a double-click can reach Discard.
   if s.review_next {
     ignore(
       actions.child(
         @base.button("Review next", ReviewNext(path), theme, 4UL, primary=true),
       ),
     )
-  } else {
-    ignore(
-      actions.child(@base.button("Discard", DiscardAndClose(path), theme, 2UL)),
+  }
+  let decisions = @element.div()
+    .row()
+    .gap(8)
+    .child(
+      @base.button(
+        "Discard",
+        DiscardAndClose(path),
+        theme,
+        2UL,
+        disabled=s.review_next,
+      ),
     )
-    if doc.file is Some(_) {
-      ignore(
-        actions.child(
-          @base.button(
-            "Save & close",
-            SaveAndClose(path),
-            theme,
-            3UL,
-            primary=true,
-          ),
+  if doc.file is Some(_) {
+    ignore(
+      decisions.child(
+        @base.button(
+          "Save & close",
+          SaveAndClose(path),
+          theme,
+          3UL,
+          primary=true,
+          disabled=s.review_next,
         ),
-      )
-    }
+      ),
+    )
   }
   let body = @element.div()
     .gap(14)
@@ -386,12 +409,47 @@ fn close_dialog(
       ),
     )
     .child(actions)
+    .child(decisions)
   @base.dialog(
     title,
     body,
     _ => CancelClose(path),
     theme,
     doc.key + 1000UL,
+    width_pt=(s.bounds().w - 24).clamp(min=180, max=420),
+    dismiss_on_outside=false,
+  )
+}
+
+///|
+fn recovery_dialog(
+  s : Studio,
+  theme : @base.Theme,
+) -> @element.OverlayEntry[Msg] {
+  let body = @element.div()
+    .gap(14)
+    .child(
+      caption(
+        "The last recovery file may still contain old drafts.",
+        theme.text_primary,
+      ),
+    )
+    .child(
+      @element.div()
+      .row()
+      .gap(8)
+      .child(@base.button("Cancel", CancelExit, theme, 1UL))
+      .child(@base.button("Retry", RetryRecovery, theme, 2UL, primary=true)),
+    )
+    .child(
+      @base.button("Quit with old recovery file", LeaveRecovery, theme, 3UL),
+    )
+  @base.dialog(
+    "Could not clear recovery data",
+    body,
+    _ => CancelExit,
+    theme,
+    930UL,
     width_pt=(s.bounds().w - 24).clamp(min=180, max=420),
     dismiss_on_outside=false,
   )

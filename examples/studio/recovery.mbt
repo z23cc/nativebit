@@ -3,11 +3,12 @@ priv struct Recovery {
   mut store : @files.DraftStore?
   mut warning : String
   mut due : UInt64
+  mut exit_warning : Bool
 }
 
 ///|
 fn Recovery::new() -> Recovery {
-  { store: None, warning: "", due: 0UL, }
+  { store: None, warning: "", due: 0UL, exit_warning: false, }
 }
 
 ///|
@@ -108,6 +109,7 @@ fn Studio::restore_drafts(self : Studio, text : String) -> Unit raise {
     fail("Invalid active draft")
   }
   for path, doc in opened {
+    doc.recovered = true
     self.documents[path] = doc
   }
   if !opened.is_empty() {

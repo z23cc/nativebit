@@ -21,6 +21,7 @@ fn Document::save(self : Document) -> Bool {
     }
   }
   self.file = Some(next)
+  self.recovered = false
   self.buffer = self.buffer.checkpoint()
   self.conflict = false
   self.error = ""
@@ -58,6 +59,7 @@ fn Studio::buffer_items(self : Studio) -> Array[@base.CommandItem] {
 ///|
 fn Studio::cancel_close(self : Studio) -> Unit {
   self.pending_close = None
+  self.recovery.exit_warning = false
   self.closing_window = false
   self.review_next = false
 }
@@ -93,9 +95,14 @@ fn Studio::review_window(self : Studio) -> Unit {
     }
   }
   // Undoing to clean and immediately quitting must retire the last checkpoint.
-  if self.recovery.due != 0UL {
-    ignore(self.flush_recovery())
+  let r = self.recovery
+  if r.store is Some(_) &&
+    (r.due != 0UL || r.warning != "") &&
+    !self.flush_recovery() {
+    r.exit_warning = true
+    return
   }
+  r.exit_warning = false
   self.exit_ready = true
 }
 

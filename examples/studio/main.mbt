@@ -77,6 +77,7 @@ fn run(smoke : Bool) -> Unit raise {
     closing_window: false,
     exit_ready: false,
     review_next: false,
+    focus_editor: false,
     picker: @base.CommandPaletteModel::closed(),
     notice: if !can_save && store is Some(_) {
       "Layout unreadable · original preserved"

@@ -19,6 +19,7 @@ priv struct Studio {
   mut closing_window : Bool
   mut exit_ready : Bool
   mut review_next : Bool
+  mut focus_editor : Bool
   mut picker : @base.CommandPaletteModel
 }
 
@@ -34,6 +35,9 @@ priv enum Msg {
   ConfirmReload(String)
   CancelReload(String)
   CloseWindow
+  RetryRecovery
+  LeaveRecovery
+  CancelExit
   CloseBuffer(String)
   SaveAndClose(String)
   CancelClose(String)
@@ -101,6 +105,7 @@ fn Studio::show_document(self : Studio, path : String) -> Unit {
   if self.path != path && self.documents[path].dirty() {
     self.recovery.schedule()
   }
+  self.focus_editor = false
   self.path = path
   ignore(self.tree.select(path))
   self.reload_rows()
@@ -116,7 +121,22 @@ fn update(s : Studio, msg : Msg) -> Studio {
   if s.exit_ready {
     return s
   }
+  if s.recovery.exit_warning {
+    match msg {
+      RetryRecovery => s.review_window()
+      LeaveRecovery => s.exit_ready = true
+      CancelExit => s.cancel_close()
+      Resize(w, h) => {
+        s.width = w
+        s.height = h
+      }
+      FilesChanged => s.reload_rows()
+      _ => ()
+    }
+    return s
+  }
   match msg {
+    CancelExit | LeaveRecovery | RetryRecovery => ()
     FromEditor(key, event) =>
       if s.documents.get(s.path) is Some(doc) && doc.key == key {
         return update(s, event)
@@ -136,7 +156,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
         s.review_next = false
       }
     SaveAndClose(path) | DiscardAndClose(path) =>
-      if s.pending_close == Some(path) && path == s.path {
+      if !s.review_next && s.pending_close == Some(path) && path == s.path {
         let doc = s.documents[path]
         if msg is SaveAndClose(_) && !doc.save() {
           return s
@@ -162,6 +182,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
           for path, doc in s.documents {
             if doc.key.to_uint() == id {
               s.show_document(path)
+              s.focus_editor = true
               break
             }
           }
@@ -171,7 +192,10 @@ fn update(s : Studio, msg : Msg) -> Studio {
       s.width = w
       s.height = h
     }
-    Dock(event) => s.dock = s.dock.update(event)
+    Dock(event) => {
+      s.focus_editor = false
+      s.dock = s.dock.update(event)
+    }
     Files(event, path) => {
       if s.pending_close is Some(_) || s.picker.open {
         return s
@@ -233,6 +257,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
         let index = paths.search_by(p => p == s.path).unwrap_or(-1)
         let next = paths[(index + 1) % paths.length()]
         s.show_document(next)
+        s.focus_editor = true
       }
     }
     Save(path) | Reload(path) | ConfirmReload(path) | CancelReload(path) => {

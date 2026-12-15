@@ -5,6 +5,7 @@ priv struct Document {
   mut file : @files.DocumentFile?
   mut confirm_reload : Bool
   mut conflict : Bool
+  mut recovered : Bool
   mut error : String
   initial : String
   detached : String
@@ -24,6 +25,7 @@ fn Document::new(
     file,
     confirm_reload: false,
     conflict: false,
+    recovered: false,
     error: "",
   }
 }

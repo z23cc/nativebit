@@ -309,6 +309,40 @@ static void nb_build_surface_ext_packet(
   [outSidecar appendBytes:&ent length:sizeof(ent)];
 }
 
+static void test_native_close_request(void) {
+  int64_t appH = nb_host_app_create();
+  assert(appH != 0);
+  int64_t winH = nb_host_window_create(appH, NULL, 0, 240, 160);
+  assert(winH != 0);
+  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)appH;
+  NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  NSWindow *win = ctx.nsWindow;
+  nb_host_window_show(winH);
+  assert(win.isVisible);
+  clear_test_app_queue(app);
+
+  for (int attempt = 0; attempt < 2; attempt++) {
+    [[win standardWindowButton:NSWindowCloseButton] performClick:nil];
+    assert(win.isVisible);
+    NbDispatchEntry entry;
+    assert(nb_host_poll_dispatch(appH, 0, &entry, 1) == 1);
+    assert(entry.channel == NB_DISPATCH_CHAN_EVENT_RING);
+    assert(entry.window_id == ctx.windowId);
+    uint8_t bytes[32];
+    int32_t required = 0;
+    assert(nb_host_take_event_group(
+        appH, entry.payload_handle, bytes, (int32_t)sizeof(bytes), &required) == 32);
+    assert(read_u16_le(bytes) == 4U);  // Signal.
+    assert(read_u32_le(bytes + 4) == ctx.windowId);
+    assert(read_u32_le(bytes + 16) == 1U);  // CloseRequested.
+    assert(app.dispatchLedger.length == 0U);
+  }
+
+  nb_host_window_destroy(winH);
+  assert(!win.isVisible);
+  nb_host_app_destroy(appH);
+}
+
 int main(void) {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -1644,7 +1678,8 @@ int main(void) {
     }
 
     test_file_drop();
-    printf("F3_AND_P32_HOST_TEST_PASS (28/28)\n");
+    test_native_close_request();
+    printf("F3_AND_P32_HOST_TEST_PASS (29/29)\n");
     return 0;
   }
 }

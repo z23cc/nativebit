@@ -215,6 +215,32 @@ async test "Studio Files search reveals a hit in the active draft without replac
     assert_true(doc.buffer.can_undo())
     assert_true(replay.node("Code editor").focused)
 
+    let shell = replay.node("Local shell command")
+    assert_true(runtime.apply_ax_action(Focus(shell.packed_id)))
+    assert_true(replay.node("Local shell command").focused)
+    let shell_text = runtime.state().command.edit.committed_text()
+    let shell_pending = runtime.state().shell.pending
+    replay.key(3U, modifiers=@engine.mod_meta | @engine.mod_shift, chars="f")
+    assert_true(runtime.state().search.open)
+    finish_project_search(runtime.state())
+    runtime.dispatch_msg(SearchChanged)
+    replay.frame([])
+    assert_eq(runtime.state().search.results.map(location => location.path), [
+      save_test_path,
+    ])
+    replay.key(@engine.vk_return, chars="\r", interps=[
+      Selector(@engine.sel_insert_newline),
+    ])
+    assert_false(runtime.state().search.open)
+    assert_eq(runtime.state().path, save_test_path)
+    assert_eq(
+      runtime.state().documents[save_test_path].buffer.selection_range(),
+      (6, 12),
+    )
+    assert_true(replay.node("Code editor").focused)
+    assert_eq(runtime.state().command.edit.committed_text(), shell_text)
+    assert_eq(runtime.state().shell.pending, shell_pending)
+
     replay.key(6U, modifiers=@engine.mod_meta, chars="z")
     let doc = runtime.state().documents[save_test_path]
     assert_eq(doc.buffer.text(), "original\n")

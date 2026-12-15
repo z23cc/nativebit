@@ -35,3 +35,13 @@ NATIVEBIT_BENCH_CLOSE_MS=1200 moon run --target native examples/files_demo -- --
 ```
 
 The last command opens and closes the example automatically using the host's benchmark close timer. The native tests use temporary directories and exercise real listings, symlink handling, change notifications, truncation, and descriptor cleanup.
+
+## Source documents
+
+The macOS package `z23cc/nativebit/platform/macos/files` also provides synchronous, explicit access to small local source documents. Use the [Studio example](studio.md) to try the flow in a temporary directory.
+
+- Open an existing regular file with `@files.DocumentFile::open(root, relative_path)`. Paths below the chosen root cannot pass through symlinks. The file must be valid UTF-8 without NUL and fit in 128 KiB. The returned `text()` includes any byte order mark and original line endings.
+- On an explicit save, replace the baseline with the result of `file.save(new_text)`. Keep the previous baseline and the draft if this raises `DocumentError`. The API writes the exact UTF-8 text supplied by the editor. It never creates a missing source file.
+- A changed identity, changed bytes or a busy advisory lock can produce `Conflict`. Reloading starts a new baseline. Never retry by opening the file and blindly applying an old draft.
+
+The adapter checks the current file under a nonblocking advisory lock, writes and syncs a temporary sibling, rechecks the path and bytes, then renames the sibling over the original. The directory must allow replacement. The adapter preserves ownership, permission bits, ACLs, extended attributes and the hidden, no-dump and tracked user flags. It refuses read-only files, set-ID files and files with other BSD flags. Other hard links still reference the old inode. A writer ignoring the lock could modify the file between the final check and rename. Use a trusted local project directory. This protocol does not guarantee recovery after power loss.

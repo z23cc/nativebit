@@ -2,7 +2,7 @@
 
 [项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-**当前阶段为 [8.3](studio.md)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
+**当前阶段为 [9.1](phase9.md)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
 
 ## 先选一个入口
 
@@ -14,6 +14,7 @@
 | 分批消费数据并从上次进度恢复 | [7.21 · Bounded streams](streams.md) |
 | 编辑代码、定位匹配项并替换 | [8.1 · Code editor](editor.md) |
 | 在本地终端收发文本和控制序列 | [8.2 · Terminal and PTY](terminal.md) |
+| 保存本地源码，处理磁盘冲突与重新加载 | [9.1 · 文档保存](phase9.md) |
 | 在同一个桌面窗口验证文件、编辑器、终端和工作区恢复 | [8.3 · NativeBit Studio](studio.md) |
 | 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是四套模板中唯一支持 `probe` 的模板 |
 | 试用受控组件、键盘导航和无障碍 | [Gallery](../README.mbt.md#component-gallery) 展示选择控件、标签页、模态框和通知 |

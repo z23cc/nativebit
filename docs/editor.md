@@ -12,6 +12,8 @@ let editor = @editor.State::new(source, language=MoonBit)
 
 Store this value in the parent model. Wrap editor messages in an app message such as `Editor(@editor.Msg)` and pass each one to `@editor.update(editor, msg)` in the parent reducer. Use `editor.text()` when saving to retrieve committed source, including while the user is composing text with an IME.
 
+[Studio](studio.md) waits until `editor.is_composing()` is false before saving or reloading. After a successful write, store `editor.checkpoint()` as the new editor state. It separates later typing from the last saved edit, so Undo can return to the saved text. It preserves the selection and both history stacks. Keep the previous state when a save fails.
+
 ```moonbit
 @editor.view(
   editor,

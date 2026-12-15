@@ -304,8 +304,8 @@ pub fn[Msg] surface(
 
 ///|
 /// Declare explicit accessibility role and optional label (`docs/phase3-spec.md` §4.1.1).
-/// owner_key links panels, popups and tooltips to their tab or trigger.
-/// Tooltip, Status and ModalDialog are passive. Put actions on their controls.
+/// owner_key links panels, popups, tooltips and error messages to their tab, trigger or control.
+/// Tooltip, Status, ModalDialog and ErrorMessage are passive. Put actions on their controls.
 /// A non-editable combo box exposes the current selection via value.
 pub fn[Msg] Element::ax(
   self : Element[Msg],
@@ -316,8 +316,8 @@ pub fn[Msg] Element::ax(
 ) -> Element[Msg] {
   self.assert_unsealed()
   if !(role is None) {
-    let keep_hidden = self.ax_role_flags & ax_flag_hidden
-    self.ax_role_flags = keep_hidden | role.meta_bits()
+    let keep = self.ax_role_flags & (ax_flag_hidden | ax_flag_invalid_state)
+    self.ax_role_flags = keep | role.meta_bits()
     self.ax_extra = None
   }
   if owner_key != 0UL || !value.is_empty() {
@@ -338,6 +338,36 @@ pub fn[Msg] Element::ax_label(
   self.assert_unsealed()
   self.ax_label = label
   self
+}
+
+///|
+/// Mark this control's current value as rejected (`NBAX` v5, `aria-invalid` parity).
+/// It reaches assistive technology only on a control that can be invalid: a text field or area,
+/// a check box, a radio button, a switch, or a combo box. Pair it with an `ax_error_for` node
+/// naming this control, so the error text is read out with the invalid state.
+pub fn[Msg] Element::ax_invalid(
+  self : Element[Msg],
+  invalid : Bool,
+) -> Element[Msg] {
+  self.assert_unsealed()
+  self.ax_role_flags = if invalid {
+    self.ax_role_flags | ax_flag_invalid_state
+  } else {
+    self.ax_role_flags & ax_flag_invalid_state.lnot()
+  }
+  self
+}
+
+///|
+/// Declare this element as the `ErrorMessage` text of the control keyed `owner_key`
+/// (`NBAX` v5), symmetric to how a v4 `Tooltip` names its anchor. The relationship is published
+/// only while that control is marked `ax_invalid(true)`; otherwise it degrades to no owner.
+/// The error text is taken from this node's own text when no explicit `ax_label` is set.
+pub fn[Msg] Element::ax_error_for(
+  self : Element[Msg],
+  owner_key : UInt64,
+) -> Element[Msg] {
+  self.ax(role=ErrorMessage, owner_key~)
 }
 
 ///|
@@ -1559,7 +1589,8 @@ fn[Msg] lower_node(
   let role = el.ax_role_flags & 0xFFFFU
   let passive = role == ax_role_tooltip ||
     role == ax_role_status ||
-    role == ax_role_modal_dialog
+    role == ax_role_modal_dialog ||
+    role == ax_role_error_message
   if passive {
     flags = flags & (@engine.ctrl_focusable | @engine.ctrl_text_input).lnot()
   }

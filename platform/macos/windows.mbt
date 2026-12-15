@@ -18,11 +18,12 @@ pub fn[S, M] run_windows(
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
   nbax_v4~ : Bool = false,
+  nbax_v5~ : Bool = false,
 ) -> Unit raise {
   @element.check_host_protocol(host_protocol_versions())
   let ctx = AppContext::new()
   defer ctx.destroy()
-  check_run_nbax(ctx, nbax_v2, nbax_v3, nbax_v4)
+  check_run_nbax(ctx, nbax_v2, nbax_v3, nbax_v4, nbax_v5)
   @desktop.drive(
     start,
     on_turn?,
@@ -42,11 +43,11 @@ pub fn[S, M] run_windows(
       errdefer win.destroy()
       let id = win.window_id()
       let caps = @element.shell_cap_multi_window |
-        run_nbax_cap(nbax_v2, nbax_v3, nbax_v4)
+        run_nbax_cap(nbax_v2, nbax_v3, nbax_v4, nbax_v5)
       let view = RunWindow::attach(
         ctx, win, app, init, width, height, frame_task, caps, toolbar,
       )
-      let ax = WindowAxSync::new(nbax_v2~, nbax_v3~, nbax_v4~)
+      let ax = WindowAxSync::new(nbax_v2~, nbax_v3~, nbax_v4~, nbax_v5~)
       let { session, clock, host, shaper, icons, clipboard, .. } = view
       {
         id,

@@ -70,7 +70,8 @@ uint32_t nb_host_shell_caps(int64_t app_handle) {
          NB_SHELLCAP_RELIABLE_AX_DETECTION |
          NB_SHELLCAP_NBAX_V2 |
          NB_SHELLCAP_NBAX_V3 |
-         NB_SHELLCAP_NBAX_V4;
+         NB_SHELLCAP_NBAX_V4 |
+         NB_SHELLCAP_NBAX_V5;
 }
 
 uint32_t nb_host_primary_mod(int64_t app_handle) {

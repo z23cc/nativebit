@@ -163,6 +163,8 @@ pub struct Runtime[State, Msg] {
   priv mut accepted_ax_by_pk : Map[UInt64, AxData]
   priv mut pending_ax_max_role : UInt32
   priv mut accepted_ax_max_role : UInt32
+  priv mut pending_ax_invalid : Bool
+  priv mut accepted_ax_invalid : Bool
   priv mut ax_capture : Bool
   priv mut last_accepted_ax_snapshot : AxSnapshot?
   priv mut accepted_ax_bindings : Map[UInt64, (Int32, Int32, UInt32)]
@@ -269,6 +271,8 @@ pub fn[State, Msg] Runtime::new(
     accepted_ax_by_pk: Map([]),
     pending_ax_max_role: 0U,
     accepted_ax_max_role: 0U,
+    pending_ax_invalid: false,
+    accepted_ax_invalid: false,
     ax_capture: false,
     last_accepted_ax_snapshot: None,
     accepted_ax_bindings: Map([]),
@@ -405,6 +409,15 @@ pub fn[State, Msg] Runtime::requires_nbax_v4(
 }
 
 ///|
+/// True when the last accepted view uses the `ErrorMessage` role or declares `ax_invalid`.
+/// The invalid bit lives outside the role code, so it is tracked on its own.
+pub fn[State, Msg] Runtime::requires_nbax_v5(
+  self : Runtime[State, Msg],
+) -> Bool {
+  self.accepted_ax_max_role > ax_role_max_v4 || self.accepted_ax_invalid
+}
+
+///|
 /// Configure the host's primary editing modifier (`@engine.mod_meta` on macOS, `@engine.mod_ctrl` on Windows).
 /// Invalid values fall back to `@engine.mod_meta`.
 pub fn[State, Msg] Runtime::set_primary_mod(
@@ -526,6 +539,8 @@ pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::di
   self.accepted_ax_by_pk.clear()
   self.pending_ax_max_role = 0U
   self.accepted_ax_max_role = 0U
+  self.pending_ax_invalid = false
+  self.accepted_ax_invalid = false
   self.tooltip_keys.clear()
   self.tooltip_visible = 0UL
   self.tooltip_suppressed.clear()
@@ -1515,6 +1530,7 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
     self.scene.sync_springs_after_reconcile(self.arena)
     self.pending_ax_by_pk = Map([])
     self.pending_ax_max_role = 0U
+    self.pending_ax_invalid = false
     if !ax_arena_map.is_empty() || !next_actions.reveal_targets.is_empty() {
       let ids = self.scene.stable_ids_in_arena_order(self.arena)
       if !next_actions.reveal_targets.is_empty() {
@@ -1539,6 +1555,9 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
           let role = data.meta.role_flags & 0xFFFFU
           if role > self.pending_ax_max_role {
             self.pending_ax_max_role = role
+          }
+          if data.meta.is_invalid() {
+            self.pending_ax_invalid = true
           }
         }
       }
@@ -4328,6 +4347,7 @@ fn[State, Msg, H : HostOutboundPort] Runtime::frame_settle_final_result(
     self.accepted_actions = self.pending_actions
     self.accepted_ax_by_pk = self.pending_ax_by_pk
     self.accepted_ax_max_role = self.pending_ax_max_role
+    self.accepted_ax_invalid = self.pending_ax_invalid
     self.last_accepted_packet = Some(base_snapshot)
     self.last_accepted_sidecar = sidecar_snapshot
   }

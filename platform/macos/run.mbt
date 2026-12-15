@@ -17,8 +17,11 @@ fn check_run_nbax(
   nbax_v2 : Bool,
   nbax_v3 : Bool,
   nbax_v4 : Bool,
+  nbax_v5 : Bool,
 ) -> Unit raise {
-  if nbax_v4 {
+  if nbax_v5 {
+    @element.check_nbax_v5(ctx.shell_caps())
+  } else if nbax_v4 {
     @element.check_nbax_v4(ctx.shell_caps())
   } else if nbax_v3 {
     @element.check_nbax_v3(ctx.shell_caps())
@@ -29,8 +32,18 @@ fn check_run_nbax(
 
 ///|
 /// Shell capability bits for the highest requested NBAX version.
-fn run_nbax_cap(nbax_v2 : Bool, nbax_v3 : Bool, nbax_v4 : Bool) -> UInt32 {
-  if nbax_v4 {
+fn run_nbax_cap(
+  nbax_v2 : Bool,
+  nbax_v3 : Bool,
+  nbax_v4 : Bool,
+  nbax_v5 : Bool,
+) -> UInt32 {
+  if nbax_v5 {
+    @element.shell_cap_nbax_v2 |
+    @element.shell_cap_nbax_v3 |
+    @element.shell_cap_nbax_v4 |
+    @element.shell_cap_nbax_v5
+  } else if nbax_v4 {
     @element.shell_cap_nbax_v2 |
     @element.shell_cap_nbax_v3 |
     @element.shell_cap_nbax_v4
@@ -155,7 +168,7 @@ fn run_wait_ms(
 /// quit (Cmd+Q), then release every host resource and return. The process is never terminated here;
 /// the caller owns the exit code. Raises `@element.WindowRunError` for an invalid size, a stalled or
 /// aborted renderer, `@element.HostProtocolError` for a mismatched host library, and host or packet
-/// errors unchanged. `nbax_v2`, `nbax_v3` and `nbax_v4` opt into NBAX v2, v3 or v4 accessibility
+/// errors unchanged. `nbax_v2` to `nbax_v5` opt into NBAX v2, v3, v4 or v5 accessibility
 /// packets (the highest set wins) and raise `@element.HostProtocolError` before opening the window
 /// when the host lacks them.
 /// An optional nonblocking source is polled after input until it finishes.
@@ -171,6 +184,7 @@ pub fn[S, M] run(
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
   nbax_v4~ : Bool = false,
+  nbax_v5~ : Bool = false,
 ) -> Unit raise {
   run_session(
     app,
@@ -185,6 +199,7 @@ pub fn[S, M] run(
     nbax_v2~,
     nbax_v3~,
     nbax_v4~,
+    nbax_v5~,
   )
 }
 
@@ -207,6 +222,7 @@ pub fn[S, M] run_with_commands(
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
   nbax_v4~ : Bool = false,
+  nbax_v5~ : Bool = false,
 ) -> Unit raise {
   run_session(
     app,
@@ -222,6 +238,7 @@ pub fn[S, M] run_with_commands(
     nbax_v2~,
     nbax_v3~,
     nbax_v4~,
+    nbax_v5~,
   )
 }
 
@@ -240,18 +257,21 @@ fn[S, M] run_session(
   nbax_v2~ : Bool,
   nbax_v3~ : Bool,
   nbax_v4~ : Bool,
+  nbax_v5~ : Bool,
 ) -> Unit raise {
   @element.validate_window_size(width, height)
   @element.check_host_protocol(host_protocol_versions())
   if parse_snapshot_args(@env.args()) is Some(req) {
-    run_snapshot(app, init, req, width, height, nbax_v2, nbax_v3, nbax_v4)
+    run_snapshot(
+      app, init, req, width, height, nbax_v2, nbax_v3, nbax_v4, nbax_v5,
+    )
     return
   }
   let bench = RunBench::from_env(host_now_ns())
   defer bench.emit_exit()
   let ctx = AppContext::new()
   defer ctx.destroy()
-  check_run_nbax(ctx, nbax_v2, nbax_v3, nbax_v4)
+  check_run_nbax(ctx, nbax_v2, nbax_v3, nbax_v4, nbax_v5)
   let win = NativeWindow::new(ctx, string_to_utf8_bytes(title), width, height)
   defer win.destroy()
   if files is Some(inbox) {
@@ -266,7 +286,7 @@ fn[S, M] run_session(
     width,
     height,
     frame_task,
-    run_nbax_cap(nbax_v2, nbax_v3, nbax_v4),
+    run_nbax_cap(nbax_v2, nbax_v3, nbax_v4, nbax_v5),
     toolbar,
   )
   let { shaper, icons, host, clipboard, session, clock, .. } = peer
@@ -334,7 +354,7 @@ fn[S, M] run_session(
       err => resize_error.val = Some(err)
     }
   }
-  let ax = WindowAxSync::new(nbax_v2~, nbax_v3~, nbax_v4~)
+  let ax = WindowAxSync::new(nbax_v2~, nbax_v3~, nbax_v4~, nbax_v5~)
   render(false)
   bench.emit_live("start", ctx, win, rt)
   defer bench.emit_live("stop", ctx, win, rt)

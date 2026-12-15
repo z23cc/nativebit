@@ -1,4 +1,4 @@
-// Standalone macOS NSAccessibility & NBAX v1/v2/v3/v4 bridge regression suite.
+// Standalone macOS NSAccessibility & NBAX v1..v5 bridge regression suite.
 // Compiled with `-fobjc-arc -Wall -Wextra -Werror -O2` and executed in CI.
 
 #import <Cocoa/Cocoa.h>
@@ -656,7 +656,7 @@ int main(void) {
           {3U, NB_AX_ROLE_LIST_OPTION, NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_FOCUSABLE, 1U},
           {3U, NB_AX_ROLE_TAB, NB_AX_NODE_FLAG_CHECKED, 1U},
           {3U, NB_AX_ROLE_TAB_LIST, 0x800U, 1U},
-          {5U, 0U, 0U, 0U},
+          {6U, 0U, 0U, 0U},
           {0U, 0U, 0U, 0U},
       };
       NSArray *publishedRoots = [view accessibilityChildren];
@@ -1114,10 +1114,12 @@ int main(void) {
     nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V4, axSerial++, NULL, 0U, nil, 0);
     assert([view accessibilityChildren].count == 0U);
 
-    // 28. Shell capabilities advertise NBAX v2 through v4 with the v1 protocol handshake.
+    // 28. Shell capabilities advertise NBAX v2 through v5 with the v1 protocol handshake.
     assert(NB_SHELLCAP_NBAX_V3 == 4096U);
     assert(NB_SHELLCAP_NBAX_V4 == 8192U);
-    uint32_t axCaps = NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3 | NB_SHELLCAP_NBAX_V4;
+    assert(NB_SHELLCAP_NBAX_V5 == 16384U);
+    uint32_t axCaps =
+        NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3 | NB_SHELLCAP_NBAX_V4 | NB_SHELLCAP_NBAX_V5;
     assert((nb_host_shell_caps(appH) & axCaps) == axCaps);
     uint32_t versions[6] = {0};
     assert(nb_host_protocol_versions(versions) == 1);

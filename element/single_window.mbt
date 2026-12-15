@@ -208,7 +208,9 @@ pub fn[
     None => ()
     Some(Accepted) => {
       // Detect a missing opt-in even when no screen reader has requested a tree.
-      if self.rt.requires_nbax_v4() {
+      if self.rt.requires_nbax_v5() {
+        check_nbax_v5(self.rt.shell_caps())
+      } else if self.rt.requires_nbax_v4() {
         check_nbax_v4(self.rt.shell_caps())
       } else if self.rt.requires_nbax_v3() {
         check_nbax_v3(self.rt.shell_caps())

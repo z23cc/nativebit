@@ -60,6 +60,11 @@ NB_STATIC_ASSERT(NB_AX_NODE_MASK_V3 == 0x7FFU, "NBAX v3 flag mask");
 NB_STATIC_ASSERT(NB_AX_VERSION_V4 == 4U, "NBAX v4 version");
 NB_STATIC_ASSERT(NB_AX_ROLE_MAX_V4 == 23U, "NBAX v4 role maximum");
 NB_STATIC_ASSERT(NB_AX_NODE_MASK_V4 == 0x7FFU, "NBAX v4 flag mask");
+NB_STATIC_ASSERT(NB_AX_VERSION_V5 == 5U, "NBAX v5 version");
+NB_STATIC_ASSERT(NB_AX_ROLE_ERROR_MESSAGE == 24U, "NBAX error message role");
+NB_STATIC_ASSERT(NB_AX_ROLE_MAX_V5 == 24U, "NBAX v5 role maximum");
+NB_STATIC_ASSERT(NB_AX_NODE_MASK_V5 == 0xFFFU, "NBAX v5 flag mask");
+NB_STATIC_ASSERT(NB_AX_NODE_FLAG_INVALID == 0x800U, "NBAX invalid flag");
 NB_STATIC_ASSERT(NB_AX_NODE_FLAG_SELECTED == 0x080U, "NBAX selected flag");
 NB_STATIC_ASSERT(NB_AX_NODE_FLAG_EXPANDED == 0x100U, "NBAX expanded flag");
 NB_STATIC_ASSERT(NB_AX_NODE_FLAG_ACTIVE == 0x400U, "NBAX active flag");
@@ -67,13 +72,14 @@ NB_STATIC_ASSERT(NB_AX_ACTION_EXPAND == 4U, "NBAX expand action");
 NB_STATIC_ASSERT(NB_AX_ACTION_COLLAPSE == 5U, "NBAX collapse action");
 NB_STATIC_ASSERT(NB_SHELLCAP_NBAX_V3 == 4096U, "NBAX v3 shell capability");
 NB_STATIC_ASSERT(NB_SHELLCAP_NBAX_V4 == 8192U, "NBAX v4 shell capability");
+NB_STATIC_ASSERT(NB_SHELLCAP_NBAX_V5 == 16384U, "NBAX v5 shell capability");
 
 static int check_nbax_validators(void) {
   static const struct {
     uint16_t version;
     int valid;
   } empty_tree_cases[] = {
-    {0U, 0}, {1U, 1}, {2U, 1}, {3U, 1}, {4U, 1}, {5U, 0}, {65535U, 0},
+    {0U, 0}, {1U, 1}, {2U, 1}, {3U, 1}, {4U, 1}, {5U, 1}, {6U, 0}, {65535U, 0},
   };
   static const struct {
     uint16_t version;
@@ -90,7 +96,7 @@ static int check_nbax_validators(void) {
     {2U, 11U, 0x201U, 1}, {2U, 13U, 0x200U, 0}, {2U, 10U, 0x201U, 0},
     {1U, 10U, 0x40U, 0}, {2U, 10U, 0x40U, 0}, {2U, 12U, 0x40U, 0},
     {1U, 1U, 0x80U, 0},  {2U, 11U, 0xC0U, 0}, {2U, 14U, 0x80000000U, 0},
-    {0U, 1U, 0U, 0},     {5U, 1U, 0U, 0},     {5U, 11U, 0x40U, 0},
+    {0U, 1U, 0U, 0},     {6U, 1U, 0U, 0},     {6U, 11U, 0x40U, 0},
     {2U, 14U, 0x100U, 0}, {2U, 14U, 0x400U, 0}, {2U, 20U, 0U, 0},
     {3U, 0U, 0U, 0},     {3U, 21U, 0U, 0},    {3U, 10U, 0x3FU, 1},
     {3U, 11U, 0x241U, 1}, {3U, 12U, 0x201U, 1}, {3U, 12U, 0x40U, 0},
@@ -107,6 +113,15 @@ static int check_nbax_validators(void) {
     {4U, 0U, 0U, 0},     {4U, 1U, 0U, 1},     {4U, 24U, 0U, 0},
     {4U, 10U, 0x3FU, 1}, {4U, 11U, 0x40U, 1}, {4U, 16U, 0x281U, 1},
     {4U, 18U, 0x301U, 1}, {4U, 20U, 0x481U, 1}, {4U, 20U, 0x400U, 0},
+    {4U, 3U, 0x801U, 0}, {4U, 11U, 0x841U, 0}, {4U, 21U, 0x801U, 0},
+    {5U, 0U, 0U, 0},     {5U, 1U, 0U, 1},     {5U, 11U, 0x40U, 1},
+    {5U, 24U, 0U, 1},    {5U, 24U, 1U, 1},    {5U, 24U, 3U, 0},
+    {5U, 24U, 0x800U, 0}, {5U, 25U, 0U, 0},
+    {5U, 3U, 0x801U, 1}, {5U, 4U, 0x801U, 1}, {5U, 11U, 0x841U, 1},
+    {5U, 13U, 0x801U, 1}, {5U, 14U, 0x801U, 1}, {5U, 18U, 0x801U, 1},
+    {5U, 1U, 0x801U, 0}, {5U, 5U, 0x801U, 0}, {5U, 12U, 0x801U, 0},
+    {5U, 16U, 0x801U, 0}, {5U, 20U, 0x801U, 0}, {5U, 21U, 0x801U, 0},
+    {5U, 3U, 0x1001U, 0},
   };
   static const struct {
     uint32_t role;
@@ -141,6 +156,19 @@ static int check_nbax_validators(void) {
     {21U, 0, 1U, 21U, 1U, 0},
     {21U, 0, 1U, 22U, 1U, 0},
     {21U, 0, 1U, 23U, 1U, 0},
+    {24U, -1, 0U, 0U, 0U, 1},
+    {24U, -2, 1U, 3U, 0x801U, 0},
+    {24U, 1, 1U, 3U, 0x801U, 0},
+    {24U, 2, 1U, 3U, 0x801U, 0},
+    {24U, 0, 1U, 3U, 0x801U, 1},
+    {24U, 0, 1U, 4U, 0x801U, 1},
+    {24U, 0, 1U, 11U, 0x801U, 1},
+    {24U, 0, 1U, 13U, 0x801U, 1},
+    {24U, 0, 1U, 14U, 0x801U, 1},
+    {24U, 0, 1U, 18U, 0x801U, 1},
+    {24U, 0, 1U, 3U, 0x001U, 0},
+    {24U, 0, 1U, 5U, 0x801U, 0},
+    {24U, 0, 1U, 24U, 1U, 0},
   };
 
   NbAxHeader header = {
@@ -168,10 +196,11 @@ static int check_nbax_validators(void) {
       return 0;
     }
   }
-  for (uint32_t role = 21U; role <= 23U; ++role) {
-    for (uint16_t version = 1U; version <= 4U; ++version) {
-      for (uint32_t flags = 0; flags <= 0x800U; ++flags) {
-        int valid = version == 4U && flags <= 1U;
+  for (uint32_t role = 21U; role <= 24U; ++role) {
+    for (uint16_t version = 1U; version <= 5U; ++version) {
+      for (uint32_t flags = 0; flags <= 0x1000U; ++flags) {
+        int min_version = (role <= NB_AX_ROLE_MAX_V4) ? 4U : 5U;
+        int valid = version >= min_version && flags <= 1U;
         if (nb_ax_valid_role_flags(version, role, flags) != valid) {
           fprintf(stderr, "NBAX node: version=%u role=%u flags=0x%X expected valid=%d\n",
                   (unsigned)version, (unsigned)role, (unsigned)flags, valid);
@@ -326,9 +355,12 @@ def main() -> int:
         ("NB_AX_VERSION_V2", "nbax_version_v2"),
         ("NB_AX_VERSION_V3", "nbax_version_v3"),
         ("NB_AX_VERSION_V4", "nbax_version_v4"),
+        ("NB_AX_VERSION_V5", "nbax_version_v5"),
         ("NB_AX_HEADER_BYTES", "nbax_header_bytes"),
         ("NB_AX_RECORD_BYTES", "nbax_record_bytes"),
         ("NB_AX_ROLE_MAX_V1", "ax_role_max_v1"),
+        ("NB_AX_ROLE_TEXT_FIELD", "ax_role_text_field"),
+        ("NB_AX_ROLE_TEXT_AREA", "ax_role_text_area"),
         ("NB_AX_ROLE_CHECK_BOX", "ax_role_check_box"),
         ("NB_AX_ROLE_RADIO_GROUP", "ax_role_radio_group"),
         ("NB_AX_ROLE_RADIO_BUTTON", "ax_role_radio_button"),
@@ -345,10 +377,13 @@ def main() -> int:
         ("NB_AX_ROLE_STATUS", "ax_role_status"),
         ("NB_AX_ROLE_MODAL_DIALOG", "ax_role_modal_dialog"),
         ("NB_AX_ROLE_MAX_V4", "ax_role_max_v4"),
+        ("NB_AX_ROLE_ERROR_MESSAGE", "ax_role_error_message"),
+        ("NB_AX_ROLE_MAX_V5", "ax_role_max_v5"),
         ("NB_AX_NODE_MASK_V1", "ax_node_mask_v1"),
         ("NB_AX_NODE_MASK_V2", "ax_node_mask_v2"),
         ("NB_AX_NODE_MASK_V3", "ax_node_mask_v3"),
         ("NB_AX_NODE_MASK_V4", "ax_node_mask_v4"),
+        ("NB_AX_NODE_MASK_V5", "ax_node_mask_v5"),
         ("NB_AX_NODE_FLAG_ENABLED", "ax_node_flag_enabled"),
         ("NB_AX_NODE_FLAG_FOCUSED", "ax_node_flag_focused"),
         ("NB_AX_NODE_FLAG_PRESS", "ax_node_flag_press"),
@@ -360,6 +395,7 @@ def main() -> int:
         ("NB_AX_ACTION_EXPAND", "ax_action_expand"),
         ("NB_AX_ACTION_COLLAPSE", "ax_action_collapse"),
         ("NB_AX_NODE_FLAG_ACTIVE", "ax_node_flag_active"),
+        ("NB_AX_NODE_FLAG_INVALID", "ax_node_flag_invalid"),
         # Modifiers
         ("NB_MOD_SHIFT", "mod_shift"),
         ("NB_MOD_CTRL", "mod_ctrl"),
@@ -415,6 +451,7 @@ def main() -> int:
         ("NB_SHELLCAP_NBAX_V2", "shell_cap_nbax_v2"),
         ("NB_SHELLCAP_NBAX_V3", "shell_cap_nbax_v3"),
         ("NB_SHELLCAP_NBAX_V4", "shell_cap_nbax_v4"),
+        ("NB_SHELLCAP_NBAX_V5", "shell_cap_nbax_v5"),
     ]
 
     mismatches: list[str] = []

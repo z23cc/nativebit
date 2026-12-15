@@ -117,6 +117,11 @@ pub fn[Msg] text_input_view(
   if label.length() > 0 {
     field = field.ax_label(label)
   }
+  if has_err {
+    // Publishes `ax_node_flag_invalid` and lets the error text below own this control
+    // (`NBAX` v5); clearing `error` drops both the mark and the error node.
+    field = field.ax_invalid(true)
+  }
   if disabled {
     field = field.disabled()
   }
@@ -169,7 +174,8 @@ pub fn[Msg] text_input_view(
         wrap=false,
       )
       .flex_shrink(0.0)
-      .overflow(Clip),
+      .overflow(Clip)
+      .ax_error_for(input_key),
     )
   }
   @element.div().col().w_pt(width_pt).gap(4.0).children(kids)

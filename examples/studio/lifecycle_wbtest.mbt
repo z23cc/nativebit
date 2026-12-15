@@ -311,10 +311,12 @@ async test "Studio picker navigates by keyboard and a reopened buffer rejects ol
     assert_false(runtime.state().picker.open)
     assert_eq(runtime.state().path, save_test_other)
 
+    replay.key(@engine.vk_f6)
+    assert_eq(runtime.state().path, save_test_path)
+    replay.key(@engine.vk_f6)
+    assert_eq(runtime.state().path, save_test_other)
+
     let retired_key = runtime.state().documents[save_test_other].key
-    assert_true(
-      runtime.apply_ax_action(Focus(replay.node("Code editor").packed_id)),
-    )
     replay.key(13U, modifiers=@engine.mod_meta, chars="w")
     assert_true(runtime.state().documents.get(save_test_other) is None)
     assert_eq(runtime.state().path, save_test_path)

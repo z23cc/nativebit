@@ -112,6 +112,43 @@ test "p50 app quit ignores zero and keeps the first nonzero token" {
 }
 
 ///|
+test "p50 toolbar actions are window scoped and read current state within a batch" {
+  let app : @element.App[Int32, Int32] = {
+    update: (state, msg) => state + msg,
+    view: _ => @element.div(),
+    on_host: _ => None,
+  }
+  let rt = @element.Runtime::new(app, 0, 160.0, 100.0, 1.0)
+  let clicks : Array[(Int32, UInt32)] = []
+  let session = @element.WindowSession::new(rt, 1U, on_toolbar=(state, index) => {
+    clicks.push((state, index))
+    if state == 0 && index == 2U {
+      Some(7)
+    } else {
+      None
+    }
+  })
+
+  let _ = session.process(
+    {
+      items: [
+        Command(ToolbarAction(2U, 2U)),
+        Command(ToolbarAction(1U, 2U)),
+        Command(ToolbarAction(1U, 2U)),
+      ],
+      max_barrier_serial: 0UL,
+    },
+    1UL,
+    @engine.DeterministicMetricsShaper::new(),
+    @engine.DeterministicIconPort::new(),
+    @element.NoopHostOutbound::new(),
+    @element.MemoryClipboard::new(),
+  )
+  assert_eq(clicks, [(0, 2U), (7, 2U)])
+  assert_eq(rt.state(), 7)
+}
+
+///|
 test "p50 constant Retry stalls exactly on the 120th render round" {
   let fixture = P50SessionFixture::new()
   let session = fixture.session

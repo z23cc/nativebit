@@ -161,6 +161,8 @@ REQUIRED = {
     "platform/macos/http_client/moon.pkg",
     "platform/macos/http_client/client.mbt",
     "platform/macos/http_client/http.c",
+    "platform/macos/http_client/sse.mbt",
+    "platform/macos/http_client/sse.c",
     "platform/web/http_client.mjs",
     "platform/macos/run.mbt",
     "platform/macos/toolbar.mbt",

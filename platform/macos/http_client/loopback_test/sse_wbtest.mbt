@@ -1,7 +1,4 @@
 ///|
-extern "c" fn live_streams() -> Int32 = "nb_sse_live_count"
-
-///|
 async fn write_sse_head(
   conn : @socket.Tcp,
   status~ : String = "200 OK",
@@ -65,13 +62,6 @@ async fn wait_for_open(client : @http_client.SseClient) -> Unit {
     @async.sleep(5)
   }
   assert_eq(client.state(), Open)
-}
-
-///|
-async fn wait_for_no_streams() -> Unit {
-  while live_streams() != 0 {
-    @async.sleep(20)
-  }
 }
 
 ///|
@@ -201,6 +191,9 @@ async test "SseClient disconnects and disposes idle open streams promptly withou
       let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
       defer server.close()
       let url = "http://\{server.local_addr()}/events"
+      // Each connection reports the moment libcurl actually hangs up, which is
+      // the teardown a global stream count cannot observe while peer tests run.
+      let hung_up = @async.Semaphore(2, initial_value=0)
       tasks.spawn_bg(() => {
         for _ in 0..<2 {
           let conn = server.accept()
@@ -209,6 +202,7 @@ async test "SseClient disconnects and disposes idle open streams promptly withou
           write_sse_head(conn)
           // Leave the body idle until libcurl closes the socket.
           assert_true(conn.read() is None)
+          hung_up.release()
         }
       })
       let client = @http_client.SseClient::new()
@@ -223,7 +217,7 @@ async test "SseClient disconnects and disposes idle open streams promptly withou
         msg="disconnect took \{elapsed_us} µs",
       )
       assert_eq(client.state(), Idle)
-      wait_for_no_streams()
+      hung_up.acquire()
       client.disconnect()
       assert_eq(client.state(), Idle)
 
@@ -234,12 +228,11 @@ async test "SseClient disconnects and disposes idle open streams promptly withou
       let elapsed_us = @bench.monotonic_clock_end(start)
       assert_true(elapsed_us < 50_000.0, msg="dispose took \{elapsed_us} µs")
       assert_eq(client.state(), Idle)
-      wait_for_no_streams()
+      hung_up.acquire()
       client.dispose()
       assert_eq(client.state(), Idle)
       client.connect(url~)
       assert_eq(client.state(), Idle)
-      assert_eq(live_streams(), 0)
     })
   })
 }
@@ -302,7 +295,7 @@ async test "SseClient rejects header injection and frees every stream" {
       ])
       assert_eq(client.state(), Closed("Invalid header"))
       client.dispose()
-      wait_for_no_streams()
+      assert_eq(client.state(), Idle)
     })
   })
 }

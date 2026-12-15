@@ -15,6 +15,9 @@ extern "c" fn sse_take_overflowed(handle : Int64) -> Int32 = "nb_sse_take_overfl
 extern "c" fn sse_pop(handle : Int64) -> Int64 = "nb_sse_pop"
 
 ///|
+extern "c" fn sse_event_is_cursor(frame : Int64) -> Int32 = "nb_sse_event_is_cursor"
+
+///|
 extern "c" fn sse_event_has_id(frame : Int64) -> Int32 = "nb_sse_event_has_id"
 
 ///|
@@ -33,7 +36,7 @@ extern "c" fn sse_event_data(frame : Int64) -> Bytes = "nb_sse_event_data"
 extern "c" fn sse_event_free(frame : Int64) -> Unit = "nb_sse_event_free"
 
 ///|
-extern "c" fn sse_release(handle : Int64) -> Unit = "nb_sse_release"
+extern "c" fn sse_release(handle : Int64) -> Int32 = "nb_sse_release"
 
 ///|
 /// One dispatched server-sent event. `id` is this frame's own `id:` field and
@@ -48,10 +51,12 @@ pub struct SseEvent {
 }
 
 ///|
-/// `Closed` carries the reason: `HTTP <code>` for a non-200 response, `EOF`
-/// when the remote closed a healthy stream, or the libcurl error text. Only
-/// `HTTP 401` and `HTTP 403` mean stop; a server dropped mid-chunk reports an
-/// error text rather than `EOF`, so treat every other reason as retryable.
+/// `Closed` carries the reason: `HTTP <code>` for a response that is not 200,
+/// `Unexpected Content-Type` for a 200 that is not `text/event-stream`,
+/// `Idle timeout` after 45s without a byte, `EOF` when the remote closed a
+/// healthy stream, or the libcurl error text. Only `HTTP 401` and `HTTP 403`
+/// mean stop; a server dropped mid-chunk reports an error text rather than
+/// `EOF`, so treat every other reason as retryable.
 #derive(Eq, Debug)
 pub(all) enum SseState {
   Idle
@@ -91,12 +96,13 @@ fn header_safe(text : String) -> Bool {
 ///|
 /// Cancels the stream and keeps the overflow latch, which outlives the C
 /// handle so a reconnect cannot lose a resynchronisation it still owes.
+/// Cancelling and reading the flag is one locked step in C, so the background
+/// parser cannot raise it in between and have it discarded.
 fn SseClient::stop(self : SseClient) -> Unit {
   if self.handle != 0L {
-    if sse_take_overflowed(self.handle) != 0 {
+    if sse_release(self.handle) != 0 {
       self.overflowed = true
     }
-    sse_release(self.handle)
     self.handle = 0L
   }
   self.resting = Idle
@@ -119,6 +125,9 @@ pub fn SseClient::connect(
   last_event_id? : String,
 ) -> Unit {
   self.stop()
+  // Cleared before anything can fail, so a rejected argument cannot leave the
+  // previous stream's resume point behind.
+  self.last_id = None
   guard !self.disposed else { return }
   guard header_safe(url) else {
     self.resting = Closed("Invalid URL")
@@ -134,7 +143,6 @@ pub fn SseClient::connect(
     }
     lines.write_string("\n\{key}: \{value}")
   }
-  self.last_id = None
   if last_event_id is Some(id) && id != "" {
     guard header_safe(id) else {
       self.resting = Closed("Invalid header")
@@ -153,8 +161,9 @@ pub fn SseClient::connect(
 
 ///|
 /// Takes every event the background thread has finished framing, oldest
-/// first, and advances last_event_id() over them. The queue holds 64 events,
-/// so one call drains everything that was waiting.
+/// first, and advances last_event_id() over them in stream order. The queue
+/// holds 64 entries, so one call drains everything that was waiting. A frame
+/// carrying only an `id:` moves the resume point without being returned here.
 pub fn SseClient::poll(self : SseClient) -> Array[SseEvent] {
   let events = []
   guard self.handle != 0L else { return events }
@@ -177,12 +186,16 @@ pub fn SseClient::poll(self : SseClient) -> Array[SseEvent] {
       None
     }
     let data = @utf8.decode_lossy(sse_event_data(frame))
+    let cursor = sse_event_is_cursor(frame) != 0
     sse_event_free(frame)
     // An empty id clears the resume point, as the spec prescribes.
     match id {
       Some("") => self.last_id = None
       Some(value) => self.last_id = Some(value)
       None => ()
+    }
+    if cursor {
+      continue
     }
     events.push({ id, event: if name is Some("") { None } else { name }, data, })
   }
@@ -206,8 +219,9 @@ pub fn SseClient::active(self : SseClient) -> Bool {
 }
 
 ///|
-/// The id to resume from: the last non-empty `id:` seen on a delivered event,
-/// or the value handed to connect. It tracks delivered events only, so once
+/// The id to resume from: the last `id:` the stream delivered, or the value
+/// handed to connect. A frame carrying only an `id:` advances it too, and an
+/// empty `id:` clears it. It tracks delivered frames only, so once
 /// take_overflowed reports a gap it is no longer a safe resume point and the
 /// window has to refetch the whole resource instead.
 pub fn SseClient::last_event_id(self : SseClient) -> String? {

@@ -61,6 +61,7 @@ impl @engine.TextLayoutPort for EditorShaper with fn utf16_for_x(
 ///|
 priv enum EditorTestMsg {
   Editor(@editor.Msg)
+  RevealExternal(Int32, String)
 }
 
 ///|
@@ -79,8 +80,11 @@ fn EditorFixture::new(
 ) -> EditorFixture {
   let app : @element.App[@editor.State, EditorTestMsg] = {
     update: fn(state, msg) {
-      let Editor(msg) = msg
-      @editor.update(state, msg)
+      match msg {
+        Editor(msg) => @editor.update(state, msg)
+        RevealExternal(start, query) =>
+          state.reveal_match(start, query).unwrap_or(state)
+      }
     },
     view: fn(state) {
       @editor.view(
@@ -425,4 +429,74 @@ test "submitting Find reveals an offscreen match and preserves later manual scro
   assert_eq(fixture.runtime.state().selection_range(), hit)
   assert_eq(scene.scroll_offset(document_id), Some((0.0, 0.0)))
   fixture.runtime.dispose(fixture.shaper, @engine.DeterministicIconPort::new())
+}
+
+///|
+test "external search reveals its offscreen hit while Find retains focus and query" {
+  let prefix = "plain line\n".repeat(64) + "😀"
+  let text = prefix + "needle"
+  let fixture = EditorFixture::new(@editor.State::new(text), height_pt=200.0)
+  fixture.frame([])
+  fixture.click("Code editor", role=TextArea)
+  let scene = fixture.runtime.scene()
+  let document_id = scene.focused_id()
+  fixture.click("Find", role=TextField)
+  fixture.insert("plain")
+  assert_eq(scene.scroll_offset(document_id), Some((0.0, 0.0)))
+  assert_eq(fixture.runtime.state().match_count(), 64)
+
+  let hit = @editor.search_text(text, "needle", 1)[0]
+  let before = scene.accepted_frame_id()
+  fixture.runtime.dispatch_msg(RevealExternal(hit.start, "needle"))
+  fixture.frame([])
+  assert_true(scene.accepted_frame_id() > before)
+  assert_eq(
+    fixture.runtime.state().selection_range(),
+    (prefix.length(), text.length()),
+  )
+  let (_, y) = scene.scroll_offset(document_id).unwrap()
+  assert_true(y > 0.0)
+  let find = fixture.node("Find", role=TextField)
+  assert_true(find.focused)
+  assert_eq(find.value, "plain")
+  assert_eq(fixture.runtime.state().match_count(), 64)
+  assert_false(fixture.runtime.state().can_undo())
+  fixture.runtime.dispose(fixture.shaper, @engine.DeterministicIconPort::new())
+}
+
+///|
+test "external reveal refuses while a document or search field holds marked text" {
+  let fields : Array[(String, @element.AxRole)] = [
+    ("Code editor", TextArea),
+    ("Find", TextField),
+    ("Replace with", TextField),
+  ]
+  for (label, role) in fields {
+    let fixture = EditorFixture::new(@editor.State::new("needle at the start"))
+    fixture.frame([])
+    fixture.click(label, role~)
+    fixture.frame([
+      Key(
+        1U,
+        fixture.now + 1UL,
+        0U,
+        0U,
+        Down,
+        false,
+        false,
+        fixture.runtime.ime_session_id(),
+        fixture.now + 1UL,
+        "ni",
+        [SetMarkedText(-1, 0, 2, 0, "ni", [])],
+      ),
+    ])
+    let state = fixture.runtime.state()
+    assert_true(state.is_composing(), msg=label)
+    assert_eq(state.text(), "needle at the start")
+    assert_true(state.reveal_match(0, "needle") is None, msg=label)
+    fixture.runtime.dispose(
+      fixture.shaper,
+      @engine.DeterministicIconPort::new(),
+    )
+  }
 }

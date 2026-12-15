@@ -177,6 +177,8 @@ fn update(s : Studio, msg : Msg) -> Studio {
   match msg {
     OpenSearch =>
       if s.pending_close is None && !s.picker.open {
+        // Re-arm editor autofocus for a new jump, even within the same buffer.
+        s.focus_editor = false
         q.open = true
         q.edit = @engine.TextEditState::new(text=q.query)
         q.restart(q.query)
@@ -224,6 +226,9 @@ fn update(s : Studio, msg : Msg) -> Studio {
       }
     Picker(event) =>
       if s.pending_close is None && (s.picker.open || event is Open) {
+        if event is Open {
+          s.focus_editor = false
+        }
         let (picker, outcome) = @base.command_palette_update(
           s.picker,
           event,

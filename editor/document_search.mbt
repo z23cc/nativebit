@@ -1,6 +1,7 @@
 ///|
-/// A literal match in a document. Start is zero-based; line and column are
-/// one-based. preview_offset is the start relative to the clipped preview. Both start and column use UTF-16 code units.
+/// A literal match with a zero-based start and one-based line and column.
+/// preview_offset is the zero-based start within the clipped preview.
+/// Offsets and columns count UTF-16 code units.
 pub struct SearchHit {
   start : Int32
   line : Int32

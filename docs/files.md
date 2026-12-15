@@ -53,3 +53,11 @@ The adapter checks the current file under a nonblocking advisory lock, writes an
 On macOS, `DraftStore::open(root, absolute_path)` reserves an external recovery file for one session. Call `load()` to read the optional UTF-8 payload, `save(text)` to publish a replacement and `dispose()` when the session ends. A missing file returns `None`. An empty payload returns `Some("")`. The binary envelope includes a format version, project identity, length and SHA-256 digest. Payloads are limited to 12 MiB. The application validates its own schema.
 
 Choose an existing private parent directory outside the project. The store and its stable `.lock` sidecar require mode 0600, one link, the current effective user as owner and no ACL. The sidecar stays in place after the exclusive lock is released. Contents are unencrypted. Each save checks the directory binding and previous snapshot, syncs a temporary sibling and renames it into place. Other writers ignoring the lock can race the final checks. Directory metadata durability after power loss is not guaranteed. See the [Studio recovery example](studio.md#recover-drafts).
+
+## Project scans
+
+On macOS, start a background scan with `ProjectScan::start(root, query)`. The nonempty literal must be UTF-8 without NUL and at most 128 KiB. The worker walks directories depth-first, independently of the UI tree, using exact byte matches. It skips dot-prefixed names, `node_modules`, `_build`, descendant symlinks and files that fail the regular UTF-8 document checks.
+
+Call `poll()` on the UI thread. On `Waiting`, yield to the next turn. Each `Found(path, file)` carries a relative path and the matching `DocumentFile` snapshot. Use [editor search](editor.md#literal-search) for individual occurrences. `Finished` reports scanned text files, skipped entries and whether a limit cut the scan short. A skipped subtree counts once. Root read errors yield `Failed`.
+
+Each scan buffers one match. Poll until completion or call `dispose()` when replacing the query or closing the view. Disposal is idempotent and lets an outstanding read finish in the background. Starting a fifth simultaneous worker fails. Each scan can inspect 4,096 entries, attempt 1,024 files, return 256 matching files and descend 12 levels. This traversal does not interpret Git ignore files.

@@ -27,6 +27,15 @@ Select a source file, edit it, open another file, then return to the first. Each
 
 By default the tree starts at the working directory and layout saving is off. Choose an absolute, application-owned layout path in an existing directory outside the project to opt in. The [store](workspace.md) preserves an unreadable or malformed file and uses defaults for that launch. The window manager chooses the window position.
 
+## Search project text
+
+Press **⇧⌘F** or click **Search project** in Files. Try `theme` in the sample project. Use ↑ and ↓ to select a result and Return to reveal its exact range. You can also click a row. Escape closes the dialog and cancels the scan. The next search starts with your previous query.
+
+- The search matches single-line literals, including spaces, with exact case and Unicode spelling. Queries are limited to 256 UTF-16 units. Each row shows a relative path, one-based line and column, and a short preview. Columns count UTF-16 units.
+- Open project buffers come first. Edit a match without saving, then search again. Studio uses the draft in place of its disk copy and preserves undo history when jumping. The welcome buffer is excluded.
+- After a 160 ms delay, the [background scan](files.md#project-scans) visits eligible files even in collapsed folders. Editing the query replaces the scan. Studio displays up to 200 matches. A limit notice means there may be more. Narrow the query if you reach a result limit.
+- **Refresh** repeats the search. Disk results are snapshots. Before opening one, Studio rereads the file and checks its identity and contents. If the result changed, refresh and choose again. If all 16 project buffers are in use, close one first.
+
 ## Save and resolve a conflict
 
 1. Edit `demo.mbt`. A dot marks the changed file. Switch to `view.mbt` and back. Click **Save** or press **⌘S** with focus inside the editor panel. Undo and redo remain available. Typing immediately after saving starts a separate undo group. Returning to the saved text clears the dot.

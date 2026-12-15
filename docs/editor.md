@@ -42,3 +42,11 @@ moon run --target native examples/editor_demo
 ```
 
 The example opens an editable MoonBit inventory fixture. Search for `quantity` to try the navigation and replacement controls. To check that the sample can open a window, dispatch an editor message, and close cleanly, run `moon run --target native examples/editor_demo -- --smoke`.
+
+## Literal search
+
+Use `@editor.search_text(text, query, limit)` to obtain non-overlapping matches in document order. Empty or multiline queries and nonpositive limits return no hits. Matching is case-sensitive. LF, CR and CRLF each advance one line.
+
+Each `SearchHit` carries a zero-based UTF-16 `start`, one-based `line` and `column`, and a preview of up to 80 UTF-16 units. The zero-based `preview_offset` identifies this occurrence when the preview has several matches. Clip the highlight end to the preview length.
+
+Call `state.reveal_match(hit.start, query)` after checking document identity. It returns a new state with the range selected and revealed, preserving Find and undo history. Active composition and stale or invalid ranges return `None`.

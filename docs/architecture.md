@@ -172,7 +172,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 6](phase6.md) · 已集成至 6.6 | 七个组件、拖动捕获、开发重启和应用打包。Explorer 支持[分帧任务](phase6.md#64-排序和导入也可取消)、[后台读取](phase6.md#65-后台读取文件)、[桌面多选、拖放、最近文件和偏好](phase6.md#66-桌面文件选择与偏好)。 |
 | [Phase 7](phase7.md) · 已集成至 7.21 | [组合控件与样式](headless.md)、[多标签模块和动作目录](actions.md)、[并发任务组](phase7.md#79-并发任务组)、HTTP、主题与密度、代码排版和 JSON 诊断。[模块订阅与视图复用](phase7.md#710-模块订阅与任务归属)、增量布局、局部重绘和[桌面窗口管理](../platform/desktop/windows.mbt)。[分栏](dock.md)和[工作区恢复](workspace.md)共享面板 ID。[文件树](files.md)和[数据流](streams.md)通过窗口事件循环更新。统一 CLI 支持 SDK 快照、严格复建和 [UI 检查与回放](ui-testing.md)。[四套模板与独立应用验证](phase7.md#74-本地验证记录) |
 | [Phase 8](phase8.md) · 已集成至 8.3 | [代码编辑器](editor.md)、[终端模型与 macOS PTY](terminal.md)及[桌面集成示例](studio.md) |
-| [Phase 9](phase9.md) · 已集成至 9.2 | [macOS 文件版本与原子保存](files.md#source-documents)、[Studio 冲突处理、关闭确认和草稿恢复](studio.md) |
+| [Phase 9](phase9.md) · 已集成至 9.3 | [macOS 文件版本与原子保存](files.md#source-documents)、[Studio 冲突处理、关闭确认和草稿恢复](studio.md)、[项目搜索与定位](studio.md#search-project-text) |
 
 独立应用复用 `@element.App`。[外部计数器](../templates/counter/app/counter.mbt.in)只定义状态、视图与更新逻辑。macOS 和 Windows 通过 [WindowSession](../element/single_window.mbt) 共享事件处理、关闭与重试策略，各自负责窗口、时钟和系统端口。浏览器入口通过 [WebDriver](../platform/web/driver.mbt) 连接同一份应用与 [JS 宿主](../platform/web/js/nb_web_host.mjs)。[构建工具](../scripts/nativebit.py)在消费者的临时工作区链接静态库或生成 Web 站点。
 

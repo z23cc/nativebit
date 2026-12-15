@@ -778,28 +778,30 @@ static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx);
 @interface NbToolbar : NSObject <NSToolbarDelegate>
 @property(nonatomic, weak) NbWindowContext *owner;
 @property(nonatomic, copy) NSArray<NSString *> *identifiers;
-@property(nonatomic, copy) NSArray<NSArray<NSString *> *> *specs;
+@property(nonatomic, copy) NSArray<NSString *> *layout;
+@property(nonatomic, copy) NSArray<NSArray *> *specs;
 @property(nonatomic) uint32_t enabledMask;
 @end
 
 @implementation NbToolbar
 - (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
-  return self.identifiers;
+  return self.layout;
 }
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
-  return self.identifiers;
+  return self.layout;
 }
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
      itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
  willBeInsertedIntoToolbar:(BOOL)insert {
   NSUInteger index = [self.identifiers indexOfObject:identifier];
   if (index == NSNotFound || index >= self.specs.count) return nil;
-  NSArray<NSString *> *spec = self.specs[index];
+  NSArray *spec = self.specs[index];
   NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
   item.label = spec[0];
   item.paletteLabel = spec[0];
   item.toolTip = spec[0];
   if (@available(macOS 11.0, *)) {
+    item.navigational = spec.count == 3 && [spec[2] intValue] == 1;
     item.image = [NSImage imageWithSystemSymbolName:spec[1] accessibilityDescription:spec[0]];
   }
   item.tag = (NSInteger)index;
@@ -830,21 +832,28 @@ int32_t nb_host_window_install_toolbar(int64_t window_handle, const uint8_t *jso
     NSArray *specs = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     if (![specs isKindOfClass:NSArray.class] || specs.count == 0 || specs.count > 32) return 0;
     NSMutableArray *ids = [NSMutableArray array];
+    NSMutableArray *layout = [NSMutableArray array];
     BOOL icons = YES;
     for (NSArray *pair in specs) {
-      if (![pair isKindOfClass:NSArray.class] || pair.count != 2 ||
+      if (![pair isKindOfClass:NSArray.class] || (pair.count != 2 && pair.count != 3) ||
           ![pair[0] isKindOfClass:NSString.class] || ![pair[0] length] ||
           ![pair[1] isKindOfClass:NSString.class]) return 0;
+      if (pair.count == 3) {
+        if (![pair[2] isKindOfClass:NSNumber.class]) return 0;
+        if ([pair[2] intValue] == 2) [layout addObject:NSToolbarSpaceItemIdentifier];
+      }
       if (@available(macOS 11.0, *)) {
         if (![NSImage imageWithSystemSymbolName:pair[1] accessibilityDescription:nil]) icons = NO;
       } else {
         icons = NO;
       }
       [ids addObject:[NSString stringWithFormat:@"nb.action.%lu", (unsigned long)ids.count]];
+      [layout addObject:ids.lastObject];
     }
     NbToolbar *controller = [NbToolbar new];
     controller.specs = specs;
     controller.identifiers = ids;
+    controller.layout = layout;
     controller.owner = ctx;
     controller.enabledMask = mask;
     ctx.toolbarController = controller;
@@ -870,7 +879,7 @@ void nb_host_window_toolbar_enable(int64_t window_handle, uint32_t mask) {
     if (!controller || controller.enabledMask == mask) return;
     controller.enabledMask = mask;
     for (NSToolbarItem *item in ctx.nsWindow.toolbar.items) {
-      item.enabled = (mask & (1U << item.tag)) != 0;
+      if (item.target == controller) item.enabled = (mask & (1U << item.tag)) != 0;
     }
   }
 }

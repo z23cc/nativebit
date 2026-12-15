@@ -26,7 +26,8 @@ void nb_host_window_set_drag_rects(
 int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_insets);
 void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled);
 
-// Before show, install 1..32 [label, SF Symbol] pairs encoded as UTF-8 JSON.
+// Before show, install 1..32 [label, SF Symbol, optional placement] entries as UTF-8 JSON.
+// Placement: 0 ordinary, 1 navigation, 2 start a new command group.
 // Actions use the zero-based item index in u32_arg0 and one enabled bit per item.
 int32_t nb_host_window_install_toolbar(int64_t window_handle, const uint8_t *json,
                                        int32_t len, uint32_t enabled_mask, int32_t dark);

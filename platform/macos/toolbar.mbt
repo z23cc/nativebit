@@ -12,6 +12,7 @@ pub(all) struct ToolbarItem[S, M] {
 /// An AppKit toolbar with fixed item order. AppKit chooses the system material.
 pub struct Toolbar[S, M] {
   priv items : Array[ToolbarItem[S, M]]
+  priv placement : Array[Int32]
   priv dark : Bool
 }
 
@@ -22,7 +23,27 @@ pub fn[S, M] Toolbar::new(
   items : Array[ToolbarItem[S, M]],
   dark~ : Bool = false,
 ) -> Toolbar[S, M] {
-  { items: items.copy(), dark, }
+  Toolbar::grouped([items], dark~)
+}
+
+///|
+/// Place navigation next to the title and separate related command groups.
+/// Empty groups are skipped. Only actions consume indices (navigation first).
+pub fn[S, M] Toolbar::grouped(
+  groups : Array[Array[ToolbarItem[S, M]]],
+  navigation~ : Array[ToolbarItem[S, M]] = [],
+  dark~ : Bool = false,
+) -> Toolbar[S, M] {
+  let items = navigation.copy()
+  let placement = Array::make(items.length(), 1)
+  for group in groups {
+    for i, item in group {
+      let separator = i == 0 && items.length() > navigation.length()
+      placement.push(if separator { 2 } else { 0 })
+      items.push(item)
+    }
+  }
+  { items, placement, dark, }
 }
 
 ///|
@@ -56,7 +77,9 @@ fn[S, M] Toolbar::install(
   state : S,
 ) -> Unit raise HostError {
   guard self.items.length() <= 32 else { raise WindowInitFailed }
-  let specs = self.items.map(item => [item.label, item.symbol])
+  let specs = self.items.mapi((i, item) => {
+    (item.label, item.symbol, self.placement[i])
+  })
   let json = @utf8.encode(@json.ToJson::to_json(specs).stringify())
   guard install_toolbar(
       win.handle,

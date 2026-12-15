@@ -215,6 +215,7 @@ pub(all) enum SurfaceStorageMode {
 pub struct Toolbar[S, M] {
   // private fields
 }
+pub fn[S, M] Toolbar::grouped(Array[Array[ToolbarItem[S, M]]], navigation? : Array[ToolbarItem[S, M]], dark? : Bool) -> Self[S, M]
 pub fn[S, M] Toolbar::new(Array[ToolbarItem[S, M]], dark? : Bool) -> Self[S, M]
 
 pub(all) struct ToolbarItem[S, M] {

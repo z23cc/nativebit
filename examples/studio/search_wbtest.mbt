@@ -217,6 +217,7 @@ async test "Studio Files search reveals a hit in the active draft without replac
 
     let shell = replay.node("Local shell command")
     assert_true(runtime.apply_ax_action(Focus(shell.packed_id)))
+    replay.frame([])
     assert_true(replay.node("Local shell command").focused)
     let shell_text = runtime.state().command.edit.committed_text()
     let shell_pending = runtime.state().shell.pending

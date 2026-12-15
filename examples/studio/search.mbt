@@ -216,3 +216,13 @@ fn Studio::jump_to_result(
   self.show_document(path)
   self.focus_editor = true
 }
+
+///|
+/// AX activation can arrive before the old field commits its marked text.
+fn Studio::can_search(self : Studio) -> Bool {
+  self.pending_close is None &&
+  !self.picker.open &&
+  !self.recovery.exit_warning &&
+  !self.command.edit.has_marked() &&
+  !(self.documents.get(self.path) is Some(doc) && doc.buffer.is_composing())
+}

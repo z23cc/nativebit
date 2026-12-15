@@ -176,7 +176,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
   }
   match msg {
     OpenSearch =>
-      if s.pending_close is None && !s.picker.open {
+      if s.can_search() {
         // Re-arm editor autofocus for a new jump, even within the same buffer.
         s.focus_editor = false
         q.open = true

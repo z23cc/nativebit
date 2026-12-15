@@ -91,7 +91,15 @@ fn files_panel(
   .child(
     @element.div()
     .padding_xy(6, 3)
-    .child(@base.button("Search project    ⇧⌘F", OpenSearch, theme, 603UL)),
+    .child(
+      @base.button(
+        "Search project    ⇧⌘F",
+        OpenSearch,
+        theme,
+        603UL,
+        disabled=!s.can_search(),
+      ),
+    ),
   )
   .child_opt(
     if warning {

@@ -8,6 +8,7 @@
 
 | 想做的事 | 从哪里开始 |
 |---|---|
+| 在 macOS 使用 Liquid Glass 原生工具栏 | [Studio 的 AppKit 接入](studio.md#native-macos-toolbar) |
 | 拖动标签、调整分栏并保留面板身份 | [7.18 · Dock and SplitView](dock.md) |
 | 保存并恢复工作区布局 | [7.19 · Workspace snapshots](workspace.md) |
 | 异步列出目录并监听文件变化 | [7.20 · File tree and directory watches](files.md) |

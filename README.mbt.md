@@ -50,7 +50,11 @@ Builds use the SDK containing the CLI. The CLI creates a temporary workspace und
 
 [Studio](examples/studio/) is a macOS example that combines a watched file tree, a code editor, a local shell and dockable panels. Its [search controller](examples/studio/search.mbt) searches open drafts first, then scans the project in the background. It checks each disk result again before opening it.
 
-![NativeBit Studio on macOS showing a search for “state” with highlighted matches in an unsaved MoonBit file](docs/studio-search.png)
+Studio uses an [AppKit toolbar](docs/studio.md#native-macos-toolbar) for **Refresh files**, **Open buffers** and **Search project**. On macOS 26 and later, apps linked against the macOS 26 SDK or newer get the system Liquid Glass appearance. The editor and terminal keep opaque backgrounds for readability.
+
+![NativeBit Studio with a native macOS toolbar above the file browser, editor and terminal](docs/studio-toolbar.png)
+
+[See project search with highlighted matches](docs/studio-search.png)
 
 ### Try it on a copy
 

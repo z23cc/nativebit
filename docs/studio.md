@@ -27,9 +27,29 @@ Select a source file, edit it, open another file, then return to the first. Each
 
 By default the tree starts at the working directory and layout saving is off. Choose an absolute, application-owned layout path in an existing directory outside the project to opt in. The [store](workspace.md) preserves an unreadable or malformed file and uses defaults for that launch. The window manager chooses the window position.
 
+## Native macOS toolbar
+
+Studio moves **Refresh files**, **Open buffers** and **Search project** to the window toolbar. The middle button becomes available after you open a file or edit the scratch buffer. Finish composing text or dismiss an open dialog to enable the toolbar again.
+
+[AppKit](https://developer.apple.com/videos/play/wwdc2025/310/) supplies the system toolbar material, SF Symbols, overflow menu and accessibility labels. Build with the macOS 26 SDK or later for Liquid Glass on macOS 26 and later. Earlier systems use their standard toolbar. Studio uses a dark window to match the editor. The toolbar sits outside the Metal content area. Offscreen `--nb-snapshot` renders the canvas alone, so Studio keeps the three controls in Files for that mode.
+
+To add a toolbar to another macOS app, import `z23cc/nativebit/platform/macos` as `@host` and pass `toolbar=bar` to `run`, `run_with_commands` or `run_windows`. For example, an app with a `busy` flag and a `Refresh` message can define the following toolbar.
+
+```moonbit
+let bar : @host.Toolbar[State, Msg] = @host.Toolbar::new([
+  {
+    label: "Refresh",
+    symbol: "arrow.clockwise",
+    action: state => if state.busy { None } else { Some(Refresh) },
+  },
+])
+```
+
+Use 1–32 items with nonempty labels. If a symbol is unavailable, the toolbar shows labels. By default the window follows system appearance. Pass `dark=true` for a fixed dark canvas as in [Studio](../examples/studio/main.mbt). Keep actions pure. The host checks them for each window at render time and again when delivering a click. A result of `None` disables the button or ignores a queued click. Apps that match every `@element.HostCommand` case must handle the new `ToolbarAction(window_id, index)` case. The index starts at zero.
+
 ## Search project text
 
-Press **⇧⌘F** or click **Search project** in Files. Finish any active input method composition first. Try `theme` in the sample project. Use ↑ and ↓ to select a result and Return to reveal its exact range. You can also click a row. Escape closes the dialog and cancels the scan. The next search starts with your previous query.
+Press **⇧⌘F** or click **Search project** in the window toolbar. Finish any active input method composition first. Try `theme` in the sample project. Use ↑ and ↓ to select a result and Return to reveal its exact range. You can also click a row. Escape closes the dialog and cancels the scan. The next search starts with your previous query.
 
 - The search matches single-line literals, including spaces, with exact case and Unicode spelling. Queries are limited to 256 UTF-16 units. Each row shows a relative path, one-based line and column, and a short preview. Columns count UTF-16 units.
 - Open project buffers come first. Edit a match without saving, then search again. Studio uses the draft in place of its disk copy and preserves undo history when jumping. If the file is renamed, the open draft still takes precedence. The welcome buffer is excluded.
@@ -39,14 +59,14 @@ Press **⇧⌘F** or click **Search project** in Files. Finish any active input 
 ## Save and resolve a conflict
 
 1. Edit `demo.mbt`. A dot marks the changed file. Switch to `view.mbt` and back. Click **Save** or press **⌘S** with focus inside the editor panel. Undo and redo remain available. Typing immediately after saving starts a separate undo group. Returning to the saved text clears the dot.
-2. Make another edit. From a second terminal, change the temporary copy of `demo.mbt` on disk. Click **Save** again. Studio keeps both versions separate. **Buffers** also reaches open drafts whose files disappeared from the tree.
+2. Make another edit. From a second terminal, change the temporary copy of `demo.mbt` on disk. Click **Save** again. Studio keeps both versions separate. **Open buffers** also reaches open drafts whose files disappeared from the tree.
 3. To preserve your edits, copy them out before reloading. **Reload** asks before discarding a modified buffer. **Keep editing** cancels the request. **Discard & reload** replaces the editor and its undo history only after a successful read. If a lock was busy, retry **Save** after it clears. Every retry checks the same saved version.
 
 Studio writes project files only on an explicit save. It checks for conflicts at save time. There is no automatic merge or Save As. See [source documents](files.md#source-documents) for file restrictions.
 
 ## Switch and close buffers
 
-Click **Buffers** in Files or press **⌘P** in the editor. Type part of a path, use the arrows and press Return. **F6** cycles through open buffers in path order. **Close** or **⌘W** closes the current project buffer. Reopening it reads the file again.
+Click **Open buffers** in the window toolbar or press **⌘P** in the editor. Type part of a path, use the arrows and press Return. **F6** cycles through open buffers in path order. **Close** or **⌘W** closes the current project buffer. Reopening it reads the file again.
 
 On window close or quit, choose **Save & close**, **Discard**, or **Cancel** for a modified file. **Review next** separates decisions for different files. Escape cancels the remaining close request. Earlier saves and discards still apply. Finish any active text composition before closing. Copy edits from the scratch buffer or a detached recovery copy before discarding it.
 

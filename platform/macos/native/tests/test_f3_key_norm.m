@@ -360,6 +360,47 @@ static void assert_toolbar_action(int64_t appH, uint32_t windowId, uint32_t inde
   nb_host_ack_barrier(appH, entry.barrier_serial);
 }
 
+static void test_grouped_toolbar(int64_t appH, NbAppContext *app) {
+  int64_t winH = nb_host_window_create(appH, NULL, 0, 360, 240);
+  assert(winH != 0);
+  NSWindow *win = ((__bridge NbWindowContext *)(void *)(uintptr_t)winH).nsWindow;
+  uint32_t windowId = nb_host_window_id(winH);
+  const uint8_t json[] =
+      "[[\"Back\",\"chevron.left\",1],[\"Add\",\"plus\",0],[\"Remove\",\"minus\",2]]";
+  assert(nb_host_window_install_toolbar(winH, json, (int32_t)(sizeof(json) - 1U), 5U, 0) == 1);
+  nb_host_window_show(winH);
+  clear_test_app_queue(app);
+
+  NSArray<NSToolbarItem *> *items = win.toolbar.items;
+  assert(items.count == 4U);
+  NSToolbarItem *back = items[0];
+  NSToolbarItem *add = items[1];
+  NSToolbarItem *remove = items[3];
+  assert([items[2].itemIdentifier isEqualToString:NSToolbarSpaceItemIdentifier]);
+  assert([back.label isEqualToString:@"Back"] && back.enabled);
+  assert([add.label isEqualToString:@"Add"] && !add.enabled);
+  assert([remove.label isEqualToString:@"Remove"] && remove.enabled);
+  if (@available(macOS 11.0, *)) {
+    assert(back.isNavigational);
+    assert(!add.isNavigational && !remove.isNavigational);
+  }
+
+  assert([NSApp sendAction:add.action to:add.target from:add]);
+  assert(app.hostCommands.count == 0U && app.dispatchLedger.length == 0U);
+  assert([NSApp sendAction:back.action to:back.target from:back]);
+  assert_toolbar_action(appH, windowId, 0U);
+  assert([NSApp sendAction:remove.action to:remove.target from:remove]);
+  assert_toolbar_action(appH, windowId, 2U);
+
+  nb_host_window_toolbar_enable(winH, 2U);
+  assert(!back.enabled && add.enabled && !remove.enabled);
+  assert([NSApp sendAction:remove.action to:remove.target from:remove]);
+  assert(app.hostCommands.count == 0U && app.dispatchLedger.length == 0U);
+  assert([NSApp sendAction:add.action to:add.target from:add]);
+  assert_toolbar_action(appH, windowId, 1U);
+  nb_host_window_destroy(winH);
+}
+
 static void test_native_toolbar(void) {
   int64_t appH = nb_host_app_create();
   assert(appH != 0);
@@ -414,6 +455,7 @@ static void test_native_toolbar(void) {
   assert(app.hostCommands.count == 0U);
   NbDispatchEntry entry;
   assert(nb_host_peek_dispatch(appH, 0, &entry, 1) == 0);
+  test_grouped_toolbar(appH, app);
   nb_host_app_destroy(appH);
 }
 

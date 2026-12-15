@@ -329,3 +329,99 @@ async test "Studio Save keeps Undo and Redo relative to the saved text" {
     )
   })
 }
+
+///|
+async test "Studio Cmd+S ends the current typing undo group" {
+  with_save_fixture(studio => {
+    let app : @element.App[Studio, Msg] = { update, view, on_host: _ => None, }
+    let runtime = @element.Runtime::new(
+      app,
+      studio,
+      Float::from_int(studio.width),
+      Float::from_int(studio.height),
+      1.0,
+    )
+    runtime.set_primary_mod(@engine.mod_meta)
+    runtime.set_ax_capture(true)
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    let _ = runtime.frame([], 1UL, shaper, _ => Accepted)
+    let snapshot = runtime.capture_ax_snapshot().unwrap()
+    guard snapshot.nodes.search_by(node => node.label == "Code editor")
+      is Some(target) else {
+      fail("missing Code editor")
+    }
+    assert_true(
+      runtime.apply_ax_action(Focus(snapshot.nodes[target].packed_id)),
+    )
+    let mut now = 1UL
+    let key = fn(
+      code : UInt32,
+      mods : UInt32,
+      text : String,
+      interps : Array[@engine.KeyInterp],
+    ) -> Unit raise {
+      now += 16_000_000UL
+      let _ = runtime.frame(
+        [
+          Key(
+            1U,
+            now,
+            code,
+            mods,
+            Down,
+            false,
+            false,
+            runtime.ime_session_id(),
+            now,
+            text,
+            interps,
+          ),
+        ],
+        now,
+        shaper,
+        _ => Accepted,
+      )
+    }
+    let insert = fn(text : String) -> Unit raise {
+      key(@engine.key_code_synthetic_ime, 0U, text, [InsertText(-1, 0, text)])
+    }
+    let undo = fn() -> Unit raise { key(6U, @engine.mod_meta, "z", []) }
+    let path = "\{studio.root}/\{save_test_path}"
+
+    insert("x")
+    let saved = runtime.state().documents[save_test_path].buffer.text()
+    assert_eq(saved, "original\nx")
+    key(1U, @engine.mod_meta, "s", [])
+    assert_eq(@fs.read_text(path), saved)
+    assert_false(runtime.state().documents[save_test_path].dirty())
+
+    insert("y")
+    assert_eq(
+      runtime.state().documents[save_test_path].buffer.text(),
+      saved + "y",
+    )
+    undo()
+    assert_eq(runtime.state().documents[save_test_path].buffer.text(), saved)
+    assert_false(runtime.state().documents[save_test_path].dirty())
+
+    key(6U, @engine.mod_meta | @engine.mod_shift, "z", [])
+    assert_eq(
+      runtime.state().documents[save_test_path].buffer.text(),
+      saved + "y",
+    )
+    assert_true(runtime.state().documents[save_test_path].dirty())
+    undo()
+    assert_eq(runtime.state().documents[save_test_path].buffer.text(), saved)
+    assert_false(runtime.state().documents[save_test_path].dirty())
+
+    insert("z")
+    assert_eq(
+      runtime.state().documents[save_test_path].buffer.text(),
+      saved + "z",
+    )
+    undo()
+    assert_eq(runtime.state().documents[save_test_path].buffer.text(), saved)
+    assert_false(runtime.state().documents[save_test_path].dirty())
+    assert_eq(@fs.read_text(path), saved)
+  })
+}

@@ -1,0 +1,248 @@
+///|
+let save_test_path = "draft.mbt"
+
+///|
+let save_test_other = "other.mbt"
+
+///|
+async fn with_save_fixture(run : async (Studio) -> Unit) -> Unit {
+  let root = @fs.tmpdir(prefix="nativebit-studio-save")
+  defer @fs.remove(root, recursive=true)
+  @fs.write_text("\{root}/\{save_test_path}", "original\n")
+  @fs.write_text("\{root}/\{save_test_other}", "unrelated\n")
+  let tree = @filetree.Tree::new()
+  complete_listing(tree, "", [
+    { name: save_test_path, kind: File, },
+    { name: save_test_other, kind: File, },
+  ])
+  let shell = Shell::new()
+  defer shell.stream.dispose()
+  let studio = { ..studio_for_test(tree, shell), root, }
+  studio.activate(save_test_other)
+  studio.activate(save_test_path)
+  assert_eq(studio.path, save_test_path)
+  assert_eq(studio.documents[save_test_path].buffer.text(), "original\n")
+  run(studio)
+}
+
+///|
+fn edit_save_draft(studio : Studio, text : String) -> Studio {
+  update(studio, Edit(save_test_path, Edit(@engine.TextEditState::new(text~))))
+}
+
+///|
+async test "Studio saves a dirty active buffer and updates its baseline" {
+  with_save_fixture(studio => {
+    let path = "\{studio.root}/\{save_test_path}"
+    let studio = edit_save_draft(studio, "first draft\n")
+    assert_true(studio.documents[save_test_path].dirty())
+    assert_eq(@fs.read_text(path), "original\n")
+
+    let studio = update(studio, Save(save_test_path))
+    assert_eq(@fs.read_text(path), "first draft\n")
+    assert_false(studio.documents[save_test_path].dirty())
+
+    let studio = edit_save_draft(studio, "second draft\n")
+    let studio = update(studio, Save(save_test_path))
+    assert_eq(@fs.read_text(path), "second draft\n")
+    assert_false(studio.documents[save_test_path].dirty())
+    assert_eq(@fs.read_text("\{studio.root}/\{save_test_other}"), "unrelated\n")
+  })
+}
+
+///|
+async test "Studio preserves both versions on conflict until a reload is confirmed" {
+  with_save_fixture(studio => {
+    let path = "\{studio.root}/\{save_test_path}"
+    let studio = edit_save_draft(studio, "local draft\n")
+    @fs.write_text(path, "external\n")
+
+    let studio = update(studio, Save(save_test_path))
+    assert_true(studio.documents[save_test_path].conflict)
+    assert_true(studio.documents[save_test_path].dirty())
+    assert_eq(studio.documents[save_test_path].buffer.text(), "local draft\n")
+    assert_eq(@fs.read_text(path), "external\n")
+
+    let studio = update(studio, Reload(save_test_path))
+    assert_true(studio.documents[save_test_path].confirm_reload)
+    assert_eq(studio.documents[save_test_path].buffer.text(), "local draft\n")
+    let studio = update(studio, CancelReload(save_test_path))
+    assert_false(studio.documents[save_test_path].confirm_reload)
+    let studio = update(studio, ConfirmReload(save_test_path))
+    assert_eq(studio.documents[save_test_path].buffer.text(), "local draft\n")
+
+    let studio = update(studio, Reload(save_test_path))
+    let studio = update(studio, ConfirmReload(save_test_path))
+    assert_eq(studio.documents[save_test_path].buffer.text(), "external\n")
+    assert_false(studio.documents[save_test_path].dirty())
+    assert_false(studio.documents[save_test_path].conflict)
+    assert_false(studio.documents[save_test_path].confirm_reload)
+    assert_eq(@fs.read_text(path), "external\n")
+  })
+}
+
+///|
+async test "Studio ignores a stale reload confirmation after switching buffers" {
+  with_save_fixture(studio => {
+    let studio = edit_save_draft(studio, "local draft\n")
+    let studio = update(studio, Reload(save_test_path))
+    assert_true(studio.documents[save_test_path].confirm_reload)
+
+    let studio = update(studio, NextBuffer)
+    assert_eq(studio.path, save_test_other)
+    studio.activate(save_test_path)
+    let studio = update(studio, ConfirmReload(save_test_path))
+    assert_true(studio.documents[save_test_path].dirty())
+    assert_eq(studio.documents[save_test_path].buffer.text(), "local draft\n")
+  })
+}
+
+///|
+async test "Studio ignores a stale reload confirmation after another edit" {
+  with_save_fixture(studio => {
+    let studio = edit_save_draft(studio, "first draft\n")
+    let studio = update(studio, Reload(save_test_path))
+    assert_true(studio.documents[save_test_path].confirm_reload)
+
+    let studio = edit_save_draft(studio, "newer draft\n")
+    let studio = update(studio, ConfirmReload(save_test_path))
+    assert_true(studio.documents[save_test_path].dirty())
+    assert_eq(studio.documents[save_test_path].buffer.text(), "newer draft\n")
+  })
+}
+
+///|
+async test "Studio ignores a save addressed to an inactive buffer" {
+  with_save_fixture(studio => {
+    let studio = edit_save_draft(studio, "local draft\n")
+    let studio = update(studio, NextBuffer)
+    assert_eq(studio.path, save_test_other)
+
+    let studio = update(studio, Save(save_test_path))
+    assert_true(studio.documents[save_test_path].dirty())
+    assert_eq(studio.documents[save_test_path].buffer.text(), "local draft\n")
+    assert_eq(@fs.read_text("\{studio.root}/\{save_test_path}"), "original\n")
+    assert_eq(@fs.read_text("\{studio.root}/\{save_test_other}"), "unrelated\n")
+  })
+}
+
+///|
+async test "Studio retains its dirty draft when the confirmed reload fails" {
+  with_save_fixture(studio => {
+    let path = "\{studio.root}/\{save_test_path}"
+    let studio = edit_save_draft(studio, "local draft\n")
+    @fs.remove(path)
+    let studio = update(studio, Reload(save_test_path))
+    assert_true(studio.documents[save_test_path].confirm_reload)
+    let studio = update(studio, ConfirmReload(save_test_path))
+
+    assert_true(studio.documents[save_test_path].dirty())
+    assert_eq(studio.documents[save_test_path].buffer.text(), "local draft\n")
+    assert_false(studio.documents[save_test_path].confirm_reload)
+    assert_true(studio.documents[save_test_path].error != "")
+    assert_false(@fs.exists(path))
+  })
+}
+
+///|
+async test "Studio keeps scratch edits in memory when asked to save" {
+  with_save_fixture(studio => {
+    studio.documents[""] = Document::new(
+      9000UL,
+      @editor.State::new("scratch"),
+      None,
+    )
+    studio.path = ""
+    let studio = update(
+      studio,
+      Edit("", Edit(@engine.TextEditState::new(text="scratch draft"))),
+    )
+    let before = @fs.readdir(studio.root, include_hidden=true, sort=true)
+    let studio = update(studio, Save(""))
+
+    assert_eq(studio.documents[""].buffer.text(), "scratch draft")
+    assert_eq(@fs.readdir(studio.root, include_hidden=true, sort=true), before)
+    assert_eq(@fs.read_text("\{studio.root}/\{save_test_path}"), "original\n")
+    assert_eq(@fs.read_text("\{studio.root}/\{save_test_other}"), "unrelated\n")
+  })
+}
+
+///|
+async test "Studio blocks saving and reloading a draft during IME composition" {
+  with_save_fixture(studio => {
+    let path = "\{studio.root}/\{save_test_path}"
+    let studio = edit_save_draft(studio, "local draft\n")
+    let edit = @engine.TextEditState::new(text="local draft\n").apply_set_marked_text(
+      -1,
+      0,
+      0,
+      2,
+      "ni",
+      [],
+      multiline=true,
+    )
+    let studio = update(studio, Edit(save_test_path, Edit(edit)))
+    assert_true(studio.documents[save_test_path].buffer.is_composing())
+    assert_true(studio.documents[save_test_path].dirty())
+
+    let studio = update(studio, Save(save_test_path))
+    assert_eq(@fs.read_text(path), "original\n")
+    let studio = update(studio, Reload(save_test_path))
+    assert_false(studio.documents[save_test_path].confirm_reload)
+    let studio = update(studio, ConfirmReload(save_test_path))
+    assert_eq(studio.documents[save_test_path].buffer.text(), "local draft\n")
+    assert_true(studio.documents[save_test_path].buffer.is_composing())
+    assert_true(studio.documents[save_test_path].dirty())
+  })
+}
+
+///|
+async test "Studio handles Cmd+S only while the editor is focused" {
+  with_save_fixture(studio => {
+    let studio = edit_save_draft(studio, "shortcut draft\n")
+    let app : @element.App[Studio, Msg] = { update, view, on_host: _ => None, }
+    let runtime = @element.Runtime::new(
+      app,
+      studio,
+      Float::from_int(studio.width),
+      Float::from_int(studio.height),
+      1.0,
+    )
+    runtime.set_primary_mod(@engine.mod_meta)
+    runtime.set_ax_capture(true)
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    let _ = runtime.frame([], 1UL, shaper, _ => Accepted)
+    let path = "\{studio.root}/\{save_test_path}"
+    for
+      index, (label, expected_text, dirty) in [
+        ("Local shell command", "original\n", true),
+        ("Code editor", "shortcut draft\n", false),
+      ] {
+      let snapshot = runtime.capture_ax_snapshot().unwrap()
+      guard snapshot.nodes.search_by(node => node.label == label)
+        is Some(target) else {
+        fail("missing focus target \{label}")
+      }
+      assert_true(
+        runtime.apply_ax_action(Focus(snapshot.nodes[target].packed_id)),
+      )
+      let now = (index.to_uint64() + 1UL) * 16_000_000UL
+      let press : @engine.HostEvent = Key(
+        1U,
+        now,
+        1U,
+        @engine.mod_meta,
+        Down,
+        false,
+        false,
+        runtime.ime_session_id(),
+        index.to_uint64() + 1UL,
+        "s",
+        [],
+      )
+      let _ = runtime.frame([press], now, shaper, _ => Accepted)
+      assert_eq(@fs.read_text(path), expected_text)
+      assert_eq(runtime.state().documents[save_test_path].dirty(), dirty)
+    }
+  })
+}

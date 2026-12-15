@@ -28,7 +28,7 @@ fn files_panel(
     theme,
     600UL,
     rows.length(),
-    (area.h - (if warning { 70.0 } else { 50.0 })).max(1.0).to_double(),
+    (area.h - (if warning { 110.0 } else { 90.0 })).max(1.0).to_double(),
     (i, active, selected) => {
       let row = rows[i]
       let name = if row.path == "" { "Project" } else { row.name }
@@ -87,6 +87,11 @@ fn files_panel(
         disabled=s.paths().is_empty(),
       ),
     ),
+  )
+  .child(
+    @element.div()
+    .padding_xy(6, 3)
+    .child(@base.button("Search project    ⇧⌘F", OpenSearch, theme, 603UL)),
   )
   .child_opt(
     if warning {
@@ -235,11 +240,19 @@ fn view(s : Studio) -> @element.Element[Msg] {
       }
     },
   )
+  ignore(
+    page.keymap(
+      [(@engine.chord_char(@engine.mod_meta | @engine.mod_shift, 'f'), 1U)],
+      _ => OpenSearch,
+    ),
+  )
   let overlays = []
   if s.recovery.exit_warning {
     overlays.push(recovery_dialog(s, theme))
   } else if s.pending_close is Some(path) {
     overlays.push(close_dialog(s, path, theme))
+  } else if s.search.open {
+    overlays.push(search_dialog(s, theme))
   } else if s.picker.open {
     if @base.command_palette_view(
         s.picker,

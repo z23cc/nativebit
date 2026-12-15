@@ -26,6 +26,7 @@ let welcome : String =
   #|///|
   #|/// Open a file, edit it, then click Save or press ⌘S.
   #|/// Close a buffer with ⌘W. Browse open files with ⌘P.
+  #|/// Find text across the project with ⇧⌘F.
   #|fn main {
   #|  println("Hello, NativeBit!")
   #|}
@@ -73,6 +74,7 @@ fn run(smoke : Bool) -> Unit raise {
     file_notice: "",
     next_key: 10000UL,
     recovery: Recovery::new(),
+    search: Search::new(),
     pending_close: None,
     closing_window: false,
     exit_ready: false,
@@ -115,12 +117,14 @@ fn run(smoke : Bool) -> Unit raise {
     return
   }
   defer state.recovery.dispose()
+  defer state.search.stop()
   if !smoke && @env.get_env_var("NATIVEBIT_STUDIO_DRAFTS") is Some(drafts) {
     state.enable_recovery(drafts)
   }
   let source : @element.WindowSource[Studio, Msg] = @element.WindowSource::new(
     s => {
       let files_changed = service.pump(s.tree)
+      let search_changed = s.pump_search()
       let due = s.recovery.due
       let checkpoint = due != 0UL && @host.host_now_ns() >= due
       if checkpoint {
@@ -136,6 +140,8 @@ fn run(smoke : Bool) -> Unit raise {
       }
       if files_changed {
         Message(FilesChanged)
+      } else if search_changed {
+        Message(SearchChanged)
       } else if dirty || checkpoint {
         Message(TerminalChanged)
       } else {
@@ -143,6 +149,7 @@ fn run(smoke : Bool) -> Unit raise {
       }
     },
     active=() => {
+      state.search.active() ||
       state.recovery.due != 0UL ||
       service.active() ||
       shell.stream.active() ||

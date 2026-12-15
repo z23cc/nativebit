@@ -1,0 +1,218 @@
+///|
+priv enum SearchSource {
+  Buffer(UInt64, String)
+  Disk(String)
+}
+
+///|
+priv struct Location {
+  path : String
+  source : SearchSource
+  hit : @editor.SearchHit
+}
+
+///|
+priv struct Search {
+  mut open : Bool
+  mut edit : @engine.TextEditState
+  mut query : String
+  mut generation : UInt64
+  mut due : UInt64
+  mut scan : @files.ProjectScan?
+  results : Array[Location]
+  mut row : Int32
+  mut bucket : Int32
+  mut status : String
+  mut notice : String
+}
+
+///|
+fn Search::new() -> Search {
+  {
+    open: false,
+    edit: @engine.TextEditState::new(),
+    query: "",
+    generation: 0UL,
+    due: 0UL,
+    scan: None,
+    results: [],
+    row: 0,
+    bucket: 0,
+    status: "",
+    notice: "",
+  }
+}
+
+///|
+fn Search::active(self : Search) -> Bool {
+  self.due != 0UL || self.scan is Some(_)
+}
+
+///|
+fn Search::cancel(self : Search) -> Unit {
+  self.due = 0UL
+  if self.scan is Some(scan) {
+    scan.dispose()
+    self.scan = None
+  }
+}
+
+///|
+fn Search::stop(self : Search) -> Unit {
+  self.cancel()
+  self.open = false
+  self.results.clear()
+}
+
+///|
+fn Search::restart(self : Search, query : String) -> Unit {
+  self.cancel()
+  self.generation += 1UL
+  self.results.clear()
+  self.row = 0
+  self.bucket = 0
+  self.notice = ""
+  self.query = query
+  if query.is_empty() {
+    self.status = "Type to search open buffers and project files"
+  } else if query.length() > 256 ||
+    query.contains("\n") ||
+    query.contains("\r") ||
+    query.contains("\u0000") {
+    self.status = "Use one line of up to 256 UTF-16 units without NUL"
+  } else {
+    self.status = "Searching…"
+    self.due = @host.host_now_ns() + 160000000UL
+  }
+}
+
+///|
+fn Search::add(
+  self : Search,
+  path : String,
+  source : SearchSource,
+  text : String,
+) -> Unit {
+  for hit in @editor.search_text(text, self.query, 201 - self.results.length()) {
+    if self.results.length() == 200 {
+      self.cancel()
+      self.status = "Result limit reached · refine your search"
+      return
+    }
+    self.results.push({ path, source, hit, })
+  }
+}
+
+///|
+fn Studio::pump_search(self : Studio) -> Bool {
+  let q = self.search
+  if q.due != 0UL {
+    guard @host.host_now_ns() >= q.due else { return false }
+    q.due = 0UL
+    // Open buffers shadow disk even when only the on-disk copy matches.
+    for path in self.paths() {
+      if path == "" {
+        continue
+      }
+      let doc = self.documents[path]
+      let text = doc.buffer.text()
+      q.add(path, Buffer(doc.key, text), text)
+      if q.results.length() == 200 {
+        q.status = "Result limit reached · refine your search"
+        return true
+      }
+    }
+    let scan = @files.ProjectScan::start(self.root, q.query) catch {
+      _ => {
+        q.status = "Project scan unavailable"
+        return true
+      }
+    }
+    q.scan = Some(scan)
+    return true
+  }
+  guard q.scan is Some(scan) else { return false }
+  let before = q.results.length()
+  for _ in 0..<8 {
+    match scan.poll() {
+      Waiting => break
+      Found(path, file) =>
+        if !self.documents.contains(path) {
+          q.add(path, Disk(file.version()), file.text())
+          if q.scan is None {
+            return true
+          }
+        }
+      Finished(scanned~, skipped~, truncated~) => {
+        q.cancel()
+        q.status = "\{scanned} files scanned · \{skipped} skipped" +
+          (if truncated { " · Scan limit reached" } else { "" })
+        return true
+      }
+      Failed => {
+        q.cancel()
+        q.status = "Project scan failed · check the root"
+        return true
+      }
+    }
+  }
+  before != q.results.length()
+}
+
+///|
+fn Studio::jump_to_result(
+  self : Studio,
+  generation : UInt64,
+  row : Int32,
+) -> Unit {
+  let q = self.search
+  guard q.open &&
+    !q.edit.has_marked() &&
+    generation == q.generation &&
+    q.results.get(row) is Some(location) else {
+    return
+  }
+  let path = location.path
+  let stale = "Result changed · refresh the search"
+  let doc = match location.source {
+    Buffer(key, text) => {
+      guard self.documents.get(path) is Some(doc) &&
+        doc.key == key &&
+        doc.buffer.text() == text else {
+        q.notice = stale
+        return
+      }
+      doc
+    }
+    Disk(version) => {
+      if self.documents.contains(path) {
+        q.notice = stale
+        return
+      }
+      guard self.documents.length() < 17 else {
+        q.notice = "Close a buffer first · 16 files open"
+        return
+      }
+      let doc = open_document(self.root, path, self.allocate_key()) catch {
+        _ => {
+          q.notice = stale
+          return
+        }
+      }
+      guard doc.file is Some(file) && file.version() == version else {
+        q.notice = stale
+        return
+      }
+      doc
+    }
+  }
+  guard doc.buffer.reveal_match(location.hit.start, q.query) is Some(next) else {
+    q.notice = "Finish composition or refresh the search"
+    return
+  }
+  q.stop()
+  doc.buffer = next
+  self.documents[path] = doc
+  self.show_document(path)
+  self.focus_editor = true
+}

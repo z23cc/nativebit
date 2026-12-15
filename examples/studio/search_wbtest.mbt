@@ -136,6 +136,7 @@ async test "Studio project search opens a nested result with the keyboard and fo
       InsertText(-1, 0, "FindMe"),
     ])
     finish_project_search(runtime.state())
+    runtime.dispatch_msg(SearchChanged)
     assert_eq(runtime.state().search.results.map(location => location.path), [
       relative, relative,
     ])

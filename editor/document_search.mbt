@@ -1,11 +1,12 @@
 ///|
 /// A literal match in a document. Start is zero-based; line and column are
-/// one-based. Both start and column use UTF-16 code units.
+/// one-based. preview_offset is the start relative to the clipped preview. Both start and column use UTF-16 code units.
 pub struct SearchHit {
   start : Int32
   line : Int32
   column : Int32
   preview : String
+  preview_offset : Int32
 }
 
 ///|
@@ -30,7 +31,7 @@ fn search_preview(
   line_start : Int32,
   match_start : Int32,
   length : Int32,
-) -> String {
+) -> (String, Int32) {
   let budget = 80
   let left = (match_start - (budget - length).max(0) / 2).max(line_start)
   let bound = left + budget.min(text.length() - left)
@@ -38,7 +39,9 @@ fn search_preview(
   while right < bound && !is_line_break(text[right]) {
     right += 1
   }
-  text[(right - budget).max(line_start):right].to_owned()
+  // The slice drops an incomplete surrogate pair on either edge.
+  let prefix = text[left:match_start]
+  (text[left:right].to_owned(), prefix.length())
 }
 
 ///|
@@ -70,11 +73,18 @@ pub fn search_text(
         line_start = cursor
       }
     }
+    let (preview, preview_offset) = search_preview(
+      text,
+      line_start,
+      start,
+      query.length(),
+    )
     hits.push({
       start,
       line,
       column: start - line_start + 1,
-      preview: search_preview(text, line_start, start, query.length()),
+      preview,
+      preview_offset,
     })
     continue start + query.length()
   }

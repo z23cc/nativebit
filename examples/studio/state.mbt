@@ -14,6 +14,7 @@ priv struct Studio {
   notice : String
   mut file_notice : String
   recovery : Recovery
+  search : Search
   mut next_key : UInt64
   mut pending_close : String?
   mut closing_window : Bool
@@ -46,6 +47,14 @@ priv enum Msg {
   Picker(@base.CommandPaletteEvent)
   FromEditor(UInt64, Msg)
   NextBuffer
+  OpenSearch
+  SearchEdit(@engine.TextEditState)
+  SearchPick(UInt64, Int32)
+  SearchMove(UInt64, Int32)
+  SearchScroll(UInt64, Int32)
+  SearchRefresh
+  SearchDismiss
+  SearchChanged
   Input(@base.TextInputEvent)
   TerminalChanged
   FilesChanged
@@ -135,7 +144,50 @@ fn update(s : Studio, msg : Msg) -> Studio {
     }
     return s
   }
+  let q = s.search
+  if q.open {
+    match msg {
+      SearchEdit(edit) => {
+        q.edit = edit
+        if !edit.has_marked() && edit.committed_text() != q.query {
+          q.restart(edit.committed_text())
+        }
+      }
+      SearchRefresh => if !q.edit.has_marked() { q.restart(q.query) }
+      SearchDismiss => q.stop()
+      SearchMove(g, row) =>
+        if q.generation == g && q.results.get(row) is Some(_) {
+          q.row = row
+        }
+      SearchScroll(g, bucket) => if q.generation == g { q.bucket = bucket }
+      SearchPick(g, row) => s.jump_to_result(g, row)
+      CloseWindow => {
+        q.stop()
+        s.review_window()
+      }
+      Resize(w, h) => {
+        s.width = w
+        s.height = h
+      }
+      FilesChanged => s.reload_rows()
+      _ => ()
+    }
+    return s
+  }
   match msg {
+    OpenSearch =>
+      if s.pending_close is None && !s.picker.open {
+        q.open = true
+        q.edit = @engine.TextEditState::new(text=q.query)
+        q.restart(q.query)
+      }
+    SearchEdit(_)
+    | SearchMove(_, _)
+    | SearchPick(_, _)
+    | SearchScroll(_, _)
+    | SearchRefresh
+    | SearchDismiss
+    | SearchChanged => ()
     CancelExit | LeaveRecovery | RetryRecovery => ()
     FromEditor(key, event) =>
       if s.documents.get(s.path) is Some(doc) && doc.key == key {

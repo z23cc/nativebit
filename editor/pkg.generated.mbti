@@ -41,6 +41,7 @@ pub struct SearchHit {
   line : Int32
   column : Int32
   preview : String
+  preview_offset : Int32
 }
 
 pub struct State {

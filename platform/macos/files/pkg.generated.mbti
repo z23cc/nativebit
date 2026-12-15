@@ -50,6 +50,20 @@ pub fn DraftStore::load(Self) -> String? raise DraftError
 pub fn DraftStore::open(String, String) -> Self raise DraftError
 pub fn DraftStore::save(Self, String) -> Unit raise DraftError
 
+pub struct ProjectScan {
+  // private fields
+}
+pub fn ProjectScan::dispose(Self) -> Unit
+pub fn ProjectScan::poll(Self) -> ScanEvent
+pub fn ProjectScan::start(String, String) -> Self raise DocumentError
+
+pub(all) enum ScanEvent {
+  Waiting
+  Found(String, DocumentFile)
+  Finished(scanned~ : Int32, skipped~ : Int32, truncated~ : Bool)
+  Failed
+}
+
 pub struct Service {
   // private fields
 }

@@ -10,5 +10,5 @@ import {
 supported_targets = "-all+native"
 
 options(
-  "native-stub": [ "files.c", "document.c", "draft.c" ],
+  "native-stub": [ "files.c", "document.c", "draft.c", "scan.c" ],
 )

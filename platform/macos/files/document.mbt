@@ -80,7 +80,21 @@ pub fn DocumentFile::open(
   let signature = FixedArray::make(document_signature_words, 0UL)
   let result = document_open_native(root, path, buffer, signature)
   guard result >= 0 else { raise document_error(result) }
-  let original = Bytes::from_array(buffer[:result])
+  document_from_snapshot(
+    root,
+    path,
+    Bytes::from_array(buffer[:result]),
+    signature,
+  )
+}
+
+///|
+fn document_from_snapshot(
+  root : Bytes,
+  path : Bytes,
+  original : Bytes,
+  signature : FixedArray[UInt64],
+) -> DocumentFile raise DocumentError {
   let content = @utf8.decode(original) catch { _ => raise InvalidText }
   guard !content.contains("\u0000") else { raise InvalidText }
   { root, path, original, signature, content, }

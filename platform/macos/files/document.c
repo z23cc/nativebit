@@ -1,7 +1,7 @@
 #include <moonbit.h>
 #include <CommonCrypto/CommonDigest.h>
 
-#include "file_identity.h"
+#include "document_native.h"
 
 #include <copyfile.h>
 #include <errno.h>
@@ -20,7 +20,6 @@
 enum {
     CONFLICT = -1, INVALID_PATH = -2, NOT_REGULAR = -3,
     TOO_LARGE = -4, READ_ONLY = -5, IO_BASE = 1024,
-    DOCUMENT_LIMIT = 128 * 1024, SIGNATURE_WORDS = 3 * ID_WORDS,
 };
 
 typedef struct {
@@ -154,13 +153,18 @@ static int load(int fd, const struct stat *file, uint8_t *buffer) {
     return TOO_LARGE;
 }
 
-MOONBIT_FFI_EXPORT int32_t nb_document_open(moonbit_bytes_t root, moonbit_bytes_t path,
-                                           uint8_t *buffer, uint64_t *signature) {
-    const char *base = (const char *)root;
-    const char *relative = (const char *)path;
+int nb_document_read_snapshot(const char *base, const char *relative,
+                              const struct stat *expected_root,
+                              const struct stat *expected_parent,
+                              uint8_t *buffer, uint64_t *signature) {
     Location location;
     int result = resolve(base, relative, &location, false);
     if (result < 0) return result;
+    if ((expected_root && !same_identity(expected_root, &location.root_stat)) ||
+        (expected_parent && !same_identity(expected_parent, &location.parent_stat))) {
+        close(location.parent);
+        return CONFLICT;
+    }
     struct stat file;
     int fd = open_regular(&location, &file, false);
     if (fd < 0) {
@@ -176,6 +180,12 @@ MOONBIT_FFI_EXPORT int32_t nb_document_open(moonbit_bytes_t root, moonbit_bytes_
     close(fd);
     close(location.parent);
     return result;
+}
+
+MOONBIT_FFI_EXPORT int32_t nb_document_open(moonbit_bytes_t root, moonbit_bytes_t path,
+                                           uint8_t *buffer, uint64_t *signature) {
+    return nb_document_read_snapshot((const char *)root, (const char *)path,
+                                     NULL, NULL, buffer, signature);
 }
 
 static int compare_file(int fd, const uint8_t *expected, size_t length) {

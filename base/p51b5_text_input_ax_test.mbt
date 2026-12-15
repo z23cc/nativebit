@@ -49,6 +49,15 @@ test "p51b5 text_input_view publishes and clears errors for single-line and mult
       [(error_text, input, @element.ax_node_flag_enabled)],
     )
 
+    let packet = rt.encode_next_ax_packet(snap, nbax_v4=true)
+    let legacy = @element.decode_nbax_v4(packet.bytes).unwrap()
+    assert_false(legacy.nodes.any(node => node.role is ErrorMessage))
+    assert_false(legacy.nodes.any(node => (node.flags & invalid) != 0U))
+    let messages = legacy.nodes.filter(node => node.label == error_text)
+    assert_eq(messages.length(), 1)
+    assert_true(messages[0].role is StaticText)
+    assert_eq(messages[0].row_index, -1)
+
     rt.dispatch_msg("")
     harness.frame([])
     let cleared = rt.capture_ax_snapshot().unwrap()

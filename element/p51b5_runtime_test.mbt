@@ -92,6 +92,55 @@ test "p51b5 Runtime requires NBAX v5 for accepted invalid controls without Error
 }
 
 ///|
+test "p51b5 WindowSession preserves legacy role requirements while v5 is advisory" {
+  let v2 = @element.shell_cap_nbax_v2
+  let v3 = @element.shell_cap_nbax_v3
+  let cases : Array[(@element.AxRole, Bool, UInt32, (Bool, Bool, Bool))] = [
+    (CheckBox(false), true, v2, (true, false, false)),
+    (ComboBox(false), true, v2 | v3, (true, true, false)),
+    (ErrorMessage, false, 0U, (false, false, false)),
+  ]
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let icons = @engine.DeterministicIconPort::new()
+  let host = @element.NoopHostOutbound::new()
+  let clipboard = @element.MemoryClipboard::new()
+  for (role, invalid, caps, expected) in cases {
+    let app : @element.App[Unit, Unit] = {
+      update: (_, _) => (),
+      view: _ => {
+        @element.div()
+        .w_pt(100.0)
+        .h_pt(24.0)
+        .ax(role~, label="State")
+        .ax_invalid(invalid)
+      },
+      on_host: _ => None,
+    }
+    let rt = @element.Runtime::new(app, (), 240.0, 180.0, 1.0)
+    rt.set_shell_caps(caps)
+    let session = @element.WindowSession::new(rt, 1U)
+    assert_eq(
+      session.render(
+        1UL,
+        shaper,
+        icons,
+        host,
+        clipboard,
+        fn(_, _) { Accepted },
+        fn() { None },
+      ),
+      Some(Accepted),
+    )
+    assert_true(rt.requires_nbax_v5(), msg="role \{role.to_u32()}")
+    assert_eq(
+      (rt.requires_nbax_v2(), rt.requires_nbax_v3(), rt.requires_nbax_v4()),
+      expected,
+      msg="role \{role.to_u32()}",
+    )
+  }
+}
+
+///|
 test "p51b5 check_nbax_v5 requires a contiguous NBAX capability chain" {
   let v2 = @element.shell_cap_nbax_v2
   let v3 = @element.shell_cap_nbax_v3

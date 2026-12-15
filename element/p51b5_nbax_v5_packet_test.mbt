@@ -45,6 +45,55 @@ test "p51b5 NBAX v5 round-trips an invalid field and a passive ErrorMessage" {
 }
 
 ///|
+test "p51b5 NBAX v1 through v4 publish an owned ErrorMessage as passive StaticText" {
+  let label = "Enter a date"
+  let owner = p51b4_node(1UL, TextField)
+  let error = p51b4_node(
+    2UL,
+    ErrorMessage,
+    row_index=0,
+    label~,
+    value="Hidden value",
+  )
+  let snap = p51b4_snapshot([
+    owner,
+    { ..error, pressable: true, settable: true, },
+  ])
+  let static_text = p51b4_snapshot([owner, p51b4_node(2UL, StaticText, label~)])
+  let v1 = @element.encode_nbax_v1(snap, 1U, Map([])).bytes
+  let v2 = @element.encode_nbax_v2(snap, 1U, Map([])).bytes
+  let v3 = @element.encode_nbax_v3(snap, 1U, Map([])).bytes
+  let v4 = @element.encode_nbax_v4(snap, 1U, Map([])).bytes
+  assert_eq(v4, @element.encode_nbax_v4(static_text, 1U, Map([])).bytes)
+  let decoded = [
+    @element.decode_nbax_v1(v1).unwrap(),
+    @element.decode_nbax_v2(v2).unwrap(),
+    @element.decode_nbax_v3(v3).unwrap(),
+    @element.decode_nbax_v4(v4).unwrap(),
+  ]
+  let invalid = @element.ax_node_flag_invalid
+  for packet in decoded {
+    assert_eq(packet.nodes.length(), 2)
+    assert_true(packet.nodes[0].role is TextField)
+    assert_false(packet.nodes.any(node => (node.flags & invalid) != 0U))
+    let message = packet.nodes[1]
+    assert_true(message.role is StaticText)
+    assert_eq((message.label, message.row_index), (label, -1))
+    assert_eq(message.flags, @element.ax_node_flag_enabled)
+    assert_eq(message.value_mode, @element.ax_value_mode_empty)
+    assert_eq((message.value_total_cu, message.inline_value), (0U, ""))
+  }
+
+  let v5 = @element.encode_nbax_v5(snap, 1U, Map([]), is_invalid=id => id == 1UL)
+  let packet = @element.decode_nbax_v5(v5.bytes).unwrap()
+  assert_eq(packet.nodes[0].flags & invalid, invalid)
+  let message = packet.nodes[1]
+  assert_true(message.role is ErrorMessage)
+  assert_eq((message.label, message.row_index), (label, 0))
+  assert_eq(message.flags, @element.ax_node_flag_enabled)
+}
+
+///|
 test "p51b5 NBAX v5 decoder accepts only the enabled flag on ErrorMessage" {
   let record = p51b4_record_offset(0)
   for enabled in [0U, 1U] {

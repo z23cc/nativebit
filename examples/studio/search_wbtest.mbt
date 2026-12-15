@@ -1,9 +1,16 @@
 ///|
+/// Async fixtures share the process-wide four-worker budget.
+let search_slots : @async.Semaphore = @async.Semaphore(2)
+
+///|
 async fn finish_project_search(studio : Studio) -> Unit {
+  search_slots.acquire()
+  defer search_slots.release()
   studio.search.due = 1UL
   for _ in 0..<250 {
     ignore(studio.pump_search())
     if !studio.search.active() {
+      assert_false(studio.search.status.contains("unavailable"))
       return
     }
     @async.sleep(8)

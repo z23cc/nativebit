@@ -165,3 +165,74 @@ async test "Studio project search opens a nested result with the keyboard and fo
     assert_true(replay.node("Code editor").focused)
   })
 }
+
+///|
+async test "Studio Files search reveals a hit in the active draft without replacing its undo history" {
+  with_save_fixture(studio => {
+    defer studio.search.stop()
+    let studio = update(studio, Edit(save_test_path, SetQuery("original")))
+    let studio = update(
+      studio,
+      Edit(save_test_path, SetReplacement("draft FindMe")),
+    )
+    let studio = update(studio, Edit(save_test_path, ReplaceAll))
+    let key = studio.documents[save_test_path].key
+    assert_true(studio.documents[save_test_path].dirty())
+    assert_true(studio.documents[save_test_path].buffer.can_undo())
+
+    let replay = LifecycleReplay::new(studio)
+    let runtime = replay.runtime
+    let button = replay.node("Search project    ⇧⌘F")
+    assert_true(runtime.apply_ax_action(Press(button.packed_id)))
+    replay.frame([])
+    assert_true(runtime.state().search.open)
+    replay.key(@engine.key_code_synthetic_ime, chars="FindMe", interps=[
+      InsertText(-1, 0, "FindMe"),
+    ])
+    finish_project_search(runtime.state())
+    runtime.dispatch_msg(SearchChanged)
+    replay.frame([])
+    assert_eq(runtime.state().search.results.map(location => location.path), [
+      save_test_path,
+    ])
+    replay.key(@engine.vk_return, chars="\r", interps=[
+      Selector(@engine.sel_insert_newline),
+    ])
+
+    assert_false(runtime.state().search.open)
+    assert_eq(runtime.state().path, save_test_path)
+    let doc = runtime.state().documents[save_test_path]
+    assert_eq(doc.key, key)
+    assert_eq(doc.buffer.text(), "draft FindMe\n")
+    assert_eq(doc.buffer.selection_range(), (6, 12))
+    assert_true(doc.buffer.can_undo())
+    assert_true(replay.node("Code editor").focused)
+
+    replay.key(6U, modifiers=@engine.mod_meta, chars="z")
+    let doc = runtime.state().documents[save_test_path]
+    assert_eq(doc.buffer.text(), "original\n")
+    assert_false(doc.dirty())
+    assert_eq(@fs.read_text("\{studio.root}/\{save_test_path}"), "original\n")
+  })
+}
+
+///|
+async test "Studio project search caps the combined buffer and disk results at 200 hits" {
+  with_save_fixture(studio => {
+    defer studio.search.stop()
+    let studio = edit_save_draft(studio, "needle\n")
+    let relative = "many.mbt"
+    @fs.write_text("\{studio.root}/\{relative}", "needle\n".repeat(220))
+    let studio = update(studio, OpenSearch)
+    let studio = set_project_query(studio, "needle")
+    finish_project_search(studio)
+
+    let results = studio.search.results
+    assert_eq(results.length(), 200)
+    assert_eq(results[0].path, save_test_path)
+    assert_eq(results[199].path, relative)
+    assert_eq(results[199].hit.start, 198 * 7)
+    assert_true(studio.search.status.contains("Result limit reached"))
+    assert_false(studio.search.active())
+  })
+}

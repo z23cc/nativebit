@@ -85,3 +85,19 @@ test "external reveal rejects stale ranges and leaves edit history and Find inta
     "😀 two two needle",
   )
 }
+
+///|
+test "document search preview offset identifies the second match after surrogate clipping" {
+  let before = "a".repeat(34) + "Qbcd"
+  let after = "c".repeat(39)
+  let text = "x😀" + before + "Q" + after + "🚀"
+  let hits = @editor.search_text(text, "Q", 2)
+  assert_eq(hits.map(hit => hit.start), [37, 41])
+  let hit = hits[1]
+  assert_eq(hit.preview, before + "Q" + after)
+  assert_eq(hit.preview_offset, before.length())
+  assert_eq(
+    hit.preview[hit.preview_offset - 3:hit.preview_offset + 2].to_owned(),
+    "bcdQc",
+  )
+}

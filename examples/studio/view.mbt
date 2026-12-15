@@ -80,11 +80,11 @@ fn files_panel(
     .child(@base.button("Refresh", Refresh, theme, 601UL))
     .child(
       @base.button(
-        "Next buffer",
-        NextBuffer,
+        "Buffers (" + s.paths().length().to_string() + ")",
+        Picker(Open),
         theme,
         602UL,
-        disabled=s.documents.length() <= 2,
+        disabled=s.paths().is_empty(),
       ),
     ),
   )
@@ -149,56 +149,100 @@ fn terminal_panel(
 fn view(s : Studio) -> @element.Element[Msg] {
   let theme = @base.Theme::dark()
   let bounds = s.bounds()
-  @dock.dock_view(s.dock, e => Dock(e), bounds, theme, 100UL, id => id, id => {
-    guard s.dock.content_bounds(id, bounds) is Some(area) else {
-      return @element.div()
-    }
-    let path = s.path
-    match id {
-      "Files" => files_panel(s, area, theme)
-      "Terminal" => terminal_panel(s, area, theme)
-      "Editor" => {
-        let doc = s.documents[path]
-        @element.div()
-        .w_pt(area.w)
-        .h_pt(area.h)
-        .overflow(Clip)
-        .keymap([(@engine.chord_char(@engine.mod_meta, 's'), 1U)], _ => {
-          Save(path)
-        })
-        .child(document_bar(s, doc, theme))
-        .child(
-          @editor.view(
-            doc.buffer,
-            doc.key,
-            event => Edit(path, event),
-            width_pt=area.w,
-            height_pt=(area.h - 48.0).max(1),
-          ),
-        )
+  let page = @dock.dock_view(
+    s.dock,
+    e => Dock(e),
+    bounds,
+    theme,
+    100UL,
+    id => id,
+    id => {
+      guard s.dock.content_bounds(id, bounds) is Some(area) else {
+        return @element.div()
       }
-      _ =>
-        @element.div()
-        .padding(12)
-        .gap(8)
-        .child(caption("PROJECT   " + s.root, theme.text_primary))
-        .child(
-          caption(
-            (s.documents.length() - 1).to_string() +
-            " project buffers   ·   " +
-            s.shell.seq.to_string() +
-            " terminal chunks",
-            theme.accent,
-          ),
-        )
-        .child(
-          caption(
-            "Save each edited file before closing Studio.",
-            theme.text_muted,
-          ),
-        )
+      let path = s.path
+      match id {
+        "Files" => files_panel(s, area, theme)
+        "Terminal" => terminal_panel(s, area, theme)
+        "Editor" => {
+          let doc = s.documents[path]
+          @element.div()
+          .w_pt(area.w)
+          .h_pt(area.h)
+          .overflow(Clip)
+          .keymap(
+            [
+              (@engine.chord_char(@engine.mod_meta, 's'), 1U),
+              (@engine.chord_char(@engine.mod_meta, 'w'), 2U),
+              (@engine.chord_char(@engine.mod_meta, 'p'), 3U),
+              (@engine.chord_char(@engine.mod_ctrl, '\t'), 4U),
+            ],
+            command => {
+              match command {
+                1U => Save(path)
+                2U => CloseBuffer(path)
+                3U => Picker(Open)
+                _ => NextBuffer
+              }
+            },
+          )
+          .child(document_bar(s, doc, theme))
+          .child(
+            @editor.view(
+              doc.buffer,
+              doc.key,
+              event => Edit(path, event),
+              width_pt=area.w,
+              height_pt=(area.h - 48.0).max(1),
+            ),
+          )
+          .map(event => FromEditor(doc.key, event))
+        }
+        _ =>
+          @element.div()
+          .padding(12)
+          .gap(8)
+          .child(caption("PROJECT   " + s.root, theme.text_primary))
+          .child(
+            caption(
+              (s.documents.length() - 1).to_string() +
+              " project buffers   ·   " +
+              s.shell.seq.to_string() +
+              " terminal chunks",
+              theme.accent,
+            ),
+          )
+          .child(
+            caption(
+              "Save each edited file before closing Studio.",
+              theme.text_muted,
+            ),
+          )
+      }
+    },
+  )
+  let overlays = []
+  if s.pending_close is Some(path) {
+    overlays.push(close_dialog(s, path, theme))
+  } else if s.picker.open {
+    if @base.command_palette_view(
+        s.picker,
+        event => Picker(event),
+        theme,
+        900UL,
+        s.buffer_items(),
+        width_pt=(bounds.w - 24).clamp(min=180, max=480),
+        list_h_pt=(bounds.h - 156).clamp(min=60, max=320).to_double(),
+        placeholder_header="Open buffers",
+      )
+      is Some(picker) {
+      overlays.push(picker)
     }
-  })
+  }
+  if !overlays.is_empty() {
+    ignore(page.opacity(0.45))
+  }
+  @element.layer_stack(@base.focus_scope(page), overlays)
 }
 
 ///|
@@ -214,9 +258,13 @@ fn document_bar(
     .h_pt(48)
     .padding_xy(8, 0)
     .gap(8)
-  if doc.file is None {
+  if path == "" {
     return bar.child(
-      caption("Welcome.mbt   ·   " + s.notice, theme.text_muted),
+      caption(
+        "Welcome.mbt   ·   " +
+        (if doc.error != "" { doc.error } else { s.notice }),
+        theme.text_muted,
+      ),
     )
   }
   let busy = doc.buffer.is_composing()
@@ -226,7 +274,7 @@ fn document_bar(
       Save(path),
       theme,
       701UL,
-      disabled=busy || !doc.dirty() || doc.confirm_reload,
+      disabled=doc.file is None || busy || !doc.dirty() || doc.confirm_reload,
     ).flex_shrink(0),
   )
   if doc.confirm_reload {
@@ -262,4 +310,75 @@ fn document_bar(
     ),
   )
   .child(caption(path, theme.text_primary).flex_grow(1))
+  .child(@base.button("Close", CloseBuffer(path), theme, 703UL, disabled=busy))
+}
+
+///|
+fn close_dialog(
+  s : Studio,
+  path : String,
+  theme : @base.Theme,
+) -> @element.OverlayEntry[Msg] {
+  let doc = s.documents[path]
+  let title = if s.closing_window {
+    "Unsaved changes before quitting"
+  } else {
+    "Save before closing?"
+  }
+  let name = if path == "" { "Welcome (scratch)" } else { path }
+  let actions = @element.div()
+    .row()
+    .gap(8)
+    .child(@base.button("Cancel", CancelClose(path), theme, 1UL))
+  // Require a fresh review before showing actions for a different file at the same position.
+  if s.review_next {
+    ignore(
+      actions.child(
+        @base.button("Review next", ReviewNext(path), theme, 4UL, primary=true),
+      ),
+    )
+  } else {
+    ignore(
+      actions.child(@base.button("Discard", DiscardAndClose(path), theme, 2UL)),
+    )
+    if doc.file is Some(_) {
+      ignore(
+        actions.child(
+          @base.button(
+            "Save & close",
+            SaveAndClose(path),
+            theme,
+            3UL,
+            primary=true,
+          ),
+        ),
+      )
+    }
+  }
+  let body = @element.div()
+    .gap(14)
+    .child(@element.text(name, color=theme.text_primary, size_pt=14))
+    .child(
+      @element.text(
+        if doc.error != "" {
+          doc.error
+        } else if doc.file is None {
+          "Copy your edits before discarding this draft."
+        } else {
+          "Discarding removes your unsaved edits."
+        },
+        color=if doc.error != "" { theme.text_error } else { theme.text_muted },
+        size_pt=13,
+      ),
+    )
+    .child(actions)
+  @base.dialog(
+    title,
+    body,
+    _ => CancelClose(path),
+    theme,
+    doc.key + 1000UL,
+    width_pt=(s.bounds().w - 24).clamp(min=180, max=420),
+    dismiss_on_outside=false,
+  )
 }

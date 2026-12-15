@@ -31,6 +31,12 @@ fn studio_for_test(tree : @filetree.Tree, shell : Shell) -> Studio raise {
     command: @base.TextInputModel::new(),
     notice: "",
     file_notice: "",
+    next_key: 10000UL,
+    pending_close: None,
+    closing_window: false,
+    exit_ready: false,
+    review_next: false,
+    picker: @base.CommandPaletteModel::closed(),
   }
 }
 

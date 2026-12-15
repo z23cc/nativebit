@@ -6,6 +6,7 @@ priv struct Document {
   mut confirm_reload : Bool
   mut conflict : Bool
   mut error : String
+  initial : String
 }
 
 ///|
@@ -14,12 +15,23 @@ fn Document::new(
   buffer : @editor.State,
   file : @files.DocumentFile?,
 ) -> Document {
-  { key, buffer, file, confirm_reload: false, conflict: false, error: "", }
+  {
+    key,
+    buffer,
+    initial: buffer.text(),
+    file,
+    confirm_reload: false,
+    conflict: false,
+    error: "",
+  }
 }
 
 ///|
 fn Document::dirty(self : Document) -> Bool {
-  self.file is Some(file) && self.buffer.text() != file.text()
+  match self.file {
+    Some(file) => self.buffer.text() != file.text()
+    None => self.conflict || self.buffer.text() != self.initial
+  }
 }
 
 ///|

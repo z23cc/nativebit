@@ -13,6 +13,12 @@ priv struct Studio {
   mut command : @base.TextInputModel
   notice : String
   mut file_notice : String
+  mut next_key : UInt64
+  mut pending_close : String?
+  mut closing_window : Bool
+  mut exit_ready : Bool
+  mut review_next : Bool
+  mut picker : @base.CommandPaletteModel
 }
 
 ///|
@@ -26,6 +32,14 @@ priv enum Msg {
   Reload(String)
   ConfirmReload(String)
   CancelReload(String)
+  CloseWindow
+  CloseBuffer(String)
+  SaveAndClose(String)
+  CancelClose(String)
+  DiscardAndClose(String)
+  ReviewNext(String)
+  Picker(@base.CommandPaletteEvent)
+  FromEditor(UInt64, Msg)
   NextBuffer
   Input(@base.TextInputEvent)
   TerminalChanged
@@ -67,11 +81,7 @@ fn Studio::activate(self : Studio, path : String) -> Unit {
       self.file_notice = "16 buffers open"
       return
     }
-    let doc = open_document(
-      self.root,
-      path,
-      10000UL + self.documents.length().to_uint64(),
-    ) catch {
+    let doc = open_document(self.root, path, self.allocate_key()) catch {
       err => {
         self.file_notice = document_error(err)
         return
@@ -88,6 +98,8 @@ fn Studio::show_document(self : Studio, path : String) -> Unit {
     previous.confirm_reload = false
   }
   self.path = path
+  ignore(self.tree.select(path))
+  self.reload_rows()
   self.dock = @dock.DockState::new(
     self.dock.layout().select("Editor") catch {
       _ => return
@@ -97,13 +109,68 @@ fn Studio::show_document(self : Studio, path : String) -> Unit {
 
 ///|
 fn update(s : Studio, msg : Msg) -> Studio {
+  if s.exit_ready {
+    return s
+  }
   match msg {
+    FromEditor(key, event) =>
+      if s.documents.get(s.path) is Some(doc) && doc.key == key {
+        return update(s, event)
+      }
+    CloseWindow =>
+      if s.pending_close is None {
+        s.picker = @base.CommandPaletteModel::closed()
+        s.review_window()
+      }
+    CloseBuffer(path) =>
+      if s.pending_close is None && path == s.path && path != "" {
+        s.request_close(path)
+      }
+    CancelClose(path) => if s.pending_close == Some(path) { s.cancel_close() }
+    ReviewNext(path) =>
+      if s.pending_close == Some(path) {
+        s.review_next = false
+      }
+    SaveAndClose(path) | DiscardAndClose(path) =>
+      if s.pending_close == Some(path) && path == s.path {
+        let doc = s.documents[path]
+        if msg is SaveAndClose(_) && !doc.save() {
+          return s
+        }
+        let quitting = s.closing_window
+        s.cancel_close()
+        s.retire(path)
+        if quitting {
+          s.review_window()
+          s.review_next = s.pending_close is Some(_)
+        }
+      }
+    Picker(event) =>
+      if s.pending_close is None && (s.picker.open || event is Open) {
+        let (picker, outcome) = @base.command_palette_update(
+          s.picker,
+          event,
+          s.buffer_items(),
+        )
+        s.picker = picker
+        if outcome is Run(id) {
+          for path, doc in s.documents {
+            if doc.key.to_uint() == id {
+              s.show_document(path)
+              break
+            }
+          }
+        }
+      }
     Resize(w, h) => {
       s.width = w
       s.height = h
     }
     Dock(event) => s.dock = s.dock.update(event)
     Files(event, path) => {
+      if s.pending_close is Some(_) || s.picker.open {
+        return s
+      }
       // A list event may have been queued before a watch changed row order.
       let event = match (event, path) {
         (Activate(_), Some(name)) | (SetActive(_), Some(name)) => {
@@ -139,6 +206,9 @@ fn update(s : Studio, msg : Msg) -> Studio {
     }
     Edit(path, event) =>
       if s.documents.get(path) is Some(doc) {
+        if s.pending_close == Some(path) {
+          s.cancel_close()
+        }
         doc.confirm_reload = false
         doc.buffer = @editor.update(doc.buffer, event)
         if !doc.conflict {
@@ -146,41 +216,28 @@ fn update(s : Studio, msg : Msg) -> Studio {
         }
       }
     NextBuffer => {
-      let paths = s.documents.keys().filter(p => p != "").to_array()
-      paths.sort()
+      if s.pending_close is Some(_) {
+        return s
+      }
+      let paths = s.paths()
       if !paths.is_empty() {
         let index = paths.search_by(p => p == s.path).unwrap_or(-1)
         let next = paths[(index + 1) % paths.length()]
-        ignore(s.tree.select(next))
-        s.reload_rows()
         s.show_document(next)
       }
     }
     Save(path) | Reload(path) | ConfirmReload(path) | CancelReload(path) => {
       guard path == s.path &&
-        s.documents.get(path) is Some(doc) &&
-        doc.file is Some(file) else {
+        path != "" &&
+        s.pending_close is None &&
+        s.documents.get(path) is Some(doc) else {
         return s
       }
       let confirmed = doc.confirm_reload
       doc.confirm_reload = false
       guard !doc.buffer.is_composing() else { return s }
       match msg {
-        Save(_) =>
-          if doc.dirty() && !confirmed {
-            doc.file = Some(
-              file.save(doc.buffer.text()) catch {
-                err => {
-                  doc.conflict = err is Conflict
-                  doc.error = document_error(err)
-                  return s
-                }
-              },
-            )
-            doc.buffer = doc.buffer.checkpoint()
-            doc.conflict = false
-            doc.error = ""
-          }
+        Save(_) => if !confirmed { ignore(doc.save()) }
         Reload(_) | ConfirmReload(_) => {
           if msg is ConfirmReload(_) && !confirmed {
             return s
@@ -190,7 +247,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
             return s
           }
           // Use a fresh editor subtree so old input and scroll state do not survive a reload.
-          let replacement = open_document(s.root, path, doc.key + 32UL) catch {
+          let replacement = open_document(s.root, path, s.allocate_key()) catch {
             err => {
               doc.error = document_error(err)
               return s

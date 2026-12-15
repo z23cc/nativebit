@@ -25,7 +25,7 @@ fn defaults() -> @workspace.WorkspaceSnapshot raise {
 let welcome : String =
   #|///|
   #|/// Open a file, edit it, then click Save or press ⌘S.
-  #|/// Unsaved drafts stay in memory until Studio exits.
+  #|/// Close a buffer with ⌘W. Browse open files with ⌘P.
   #|fn main {
   #|  println("Hello, NativeBit!")
   #|}
@@ -71,10 +71,16 @@ fn run(smoke : Bool) -> Unit raise {
     height: size.height_pt,
     command: @base.TextInputModel::new(),
     file_notice: "",
+    next_key: 10000UL,
+    pending_close: None,
+    closing_window: false,
+    exit_ready: false,
+    review_next: false,
+    picker: @base.CommandPaletteModel::closed(),
     notice: if !can_save && store is Some(_) {
       "Layout unreadable · original preserved"
     } else {
-      "Scratch buffer · changes are discarded on exit"
+      "Scratch buffer · copy edits before closing"
     },
   }
   ignore(service.pump(state.tree))
@@ -143,7 +149,12 @@ fn run(smoke : Bool) -> Unit raise {
       )
     },
     nbax_v4=true,
+    on_close=_ => Some(CloseWindow),
     on_turn=manager => {
+      if state.exit_ready && manager.ids().get(0) is Some(closing) {
+        ignore(manager.close(closing))
+        return
+      }
       guard smoke && manager.ids().get(0) is Some(id) else { return }
       assert_true(@host.host_now_ns() < deadline)
       if phase == 0 &&

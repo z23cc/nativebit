@@ -1,60 +1,26 @@
 # NativeBit (`z23cc/nativebit`)
 
-NativeBit is a lightweight, self-drawn UI framework for MoonBit. An application defines `view(state) -> Element[Msg]` and handles messages in `update`. The runtime reconciles the view with a retained scene, lays it out and sends a binary drawing packet to the host.
+NativeBit is a self-drawn UI framework for MoonBit. Write a view as `view(state) -> Element[Msg]` and handle messages in `update`. NativeBit reconciles the view with a retained scene, computes layout and sends drawing commands to the host.
 
-The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The native desktop hosts run without a bundled browser. The iOS and Android examples are probes.
+The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The desktop hosts draw with Metal or D3D11 and run without a bundled browser. iOS and Android are experimental [platform probes](#ios-and-android-probes).
 
-[Quick start](#quick-start) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Counter example](#quick-example) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [文档索引](docs/README.md)
+[Quick start](#quick-start) · [NativeBit Studio](#nativebit-studio) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [中文文档](docs/README.md)
 
-**Phase 9.3** · The [source SDK](#local-source-sdk) is at `0.1.0`. You can build standalone apps today. See [implementation status](#implementation-status) for the device and accessibility checks still open for the developer preview.
+**[Phase 9.3](docs/phase9.md#93-项目搜索与跨文件跳转) · Project search**
+
+In Studio on macOS, press **⇧⌘F** to search unsaved edits and files on disk. Press **Return** to open a result with the matching text selected. The [source SDK](#local-source-sdk) remains at `0.1.0`. Pin the exact snapshot for reproducible builds.
 
 ## What to try
 
 | Goal | Start here |
 |---|---|
-| Build a desktop or Web app | [Run Counter](#quick-start), then [pin the exact SDK snapshot](#local-source-sdk) |
+| Build a desktop or Web app | [Run Counter](#quick-start) and see how the [view and update functions](#quick-example) fit together |
+| Build a code editor | [Run Studio](#nativebit-studio) or embed the [editor](docs/editor.md) and [project scanner](docs/files.md#project-scans) in your own app |
 | Customize controls | [Headless controls and skins](docs/headless.md) share keyboard behavior and accessibility across themes |
 | Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) uses [actions and subscriptions](docs/actions.md), [concurrent tasks](docs/phase7.md#79-并发任务组) and [JSON diagnostics](docs/phase7.md#73-代码排版与-json) on macOS and Web |
 | Coordinate macOS and Windows peers | Run two counters on [macOS](docs/phase7.md#716-macos-多窗口) or [Windows](docs/phase7.md#717-windows-多窗口) with independent state and [send a message to the other window](examples/peers_app/app.mbt) |
 | Check an interaction | [Capture screenshots and replay UI tests](docs/ui-testing.md) in Chromium and WebKit, or capture a native macOS first frame |
 | Find repeated work | Inspect [view builds](docs/phase7.md#711-局部更新与子树复用) with `--updates` and [layout reuse](docs/phase7.md#712-布局复用与工作量统计) with `--layout` |
-
-### Partial repaint
-
-Applications still submit complete frames. Set desktop flags before launch. Remove them to return to full drawing.
-
-| Renderer | Default | How to check |
-|---|---|---|
-| [Web Canvas](docs/phase7.md#713-web-局部重绘) | Automatic | [`inspect --damage`](docs/ui-testing.md) reports pixels copied to the display canvas |
-| [macOS Metal](docs/phase7.md#714-macos-metal-局部重绘) | Full | Set `NATIVEBIT_METAL_DAMAGE=1` and read `NB_METAL_DAMAGE` on exit. [Measured costs](#metal-repaint-costs) vary between typing and scrolling |
-| [Windows x64 D3D11](docs/phase7.md#715-windows-d3d11-局部重绘) | Full | Set `NATIVEBIT_D3D11_DAMAGE=1` and read `NB_D3D11_DAMAGE` on exit. [Compare WARP pixels and check DXGI on hardware](docs/windows-acceptance.md#局部重绘对照) |
-
-Desktop counters measure the area drawn, excluding copies to the display buffer. Measure frame time on the target device before enabling partial repaint by default.
-
-## Desktop examples
-
-Try [NativeBit Studio](docs/studio.md) on macOS. Open a project file and click **Save** or press **⌘S** in the editor. If the file changed on disk, Studio keeps your draft and reports a conflict. Press **⇧⌘F** to [search project text](docs/studio.md#search-project-text) including unsaved changes. Use **⌘P** to switch open buffers by name. Closing a modified file prompts you to save or discard it. The example below enables [draft recovery](docs/studio.md#recover-drafts) in a separate directory. The shell runs with your permissions.
-
-```sh
-bash scripts/build_macos_host.sh
-state_dir="$(mktemp -d)"
-project="$state_dir/project"
-mkdir "$project"
-cp examples/studio/main.mbt "$project/demo.mbt"
-cp examples/studio/view.mbt "$project/view.mbt"
-NATIVEBIT_STUDIO_ROOT="$project" NATIVEBIT_STUDIO_DRAFTS="$state_dir/drafts" \
-  moon run --target native examples/studio
-```
-
-Each example below uses the same macOS host archive.
-
-- [Dock and SplitView](docs/dock.md) · [Source](examples/dock_demo/)
-- [Workspace snapshots](docs/workspace.md) · [Source](examples/workspace_demo/)
-- [File tree and directory watches](docs/files.md) · [Source](examples/files_demo/)
-- [Bounded streams](docs/streams.md) · [Source](examples/streams_demo/)
-- [Code editor](docs/editor.md) · [Source](examples/editor_demo/)
-- [Terminal and PTY](docs/terminal.md) · [Source](examples/terminal_demo/)
-- [NativeBit Studio](docs/studio.md) · [Source](examples/studio/)
 
 ## Quick Start
 
@@ -79,6 +45,48 @@ Edit `app/counter.mbt` in the generated project. The `check` command tests a cli
 - Web `run` prints a local URL. Open it in a browser with Wasm-GC support. Press Ctrl+C in the terminal to stop the server. Only the generated site is served.
 
 Builds use the SDK containing the CLI. The CLI creates a temporary workspace under the project's `_build/` and leaves existing `moon.work` files alone. If your counter predates `nativebit.json` or lacks a platform entry, create a fresh project with `new` and copy your `app/` sources into it. Keep the new platform entries.
+
+## NativeBit Studio
+
+[Studio](examples/studio/) is a macOS example that combines a watched file tree, a code editor, a local shell and dockable panels. Its [search controller](examples/studio/search.mbt) searches open drafts first, then scans the project in the background. It checks each disk result again before opening it.
+
+![NativeBit Studio on macOS showing a search for “state” with highlighted matches in an unsaved MoonBit file](docs/studio-search.png)
+
+### Try it on a copy
+
+Run these commands from the repository root on macOS with MoonBit and Xcode installed. They create a temporary project and keep layout and draft data outside it. **Draft recovery stores plain text.** The local shell runs with your permissions in the launch directory.
+
+```sh
+bash scripts/build_macos_host.sh
+state_dir="$(mktemp -d)"
+project="$state_dir/project"
+mkdir "$project"
+cp examples/studio/main.mbt "$project/demo.mbt"
+cp examples/studio/state.mbt examples/studio/view.mbt "$project/"
+NATIVEBIT_STUDIO_ROOT="$project" \
+NATIVEBIT_STUDIO_LAYOUT="$state_dir/layout.json" \
+NATIVEBIT_STUDIO_DRAFTS="$state_dir/drafts" \
+  moon run --target native examples/studio
+```
+
+1. Open `demo.mbt` and add `// unique draft` on a new line. Leave it unsaved and switch to `view.mbt`.
+2. Press **⇧⌘F**, search for `unique draft` and press **Return**. Studio selects the text in the original draft. Press **⇧⌘F** again and replace the query with `Studio` to see matches across files. Use **↑** and **↓** to choose a result or **Esc** to cancel.
+3. Press **⌘S** in the editor to save. If another program changed the file, Studio keeps your draft and [reports a conflict](docs/studio.md#save-and-resolve-a-conflict). Use **⌘P** to find an open file by name and **⌘W** to close it.
+
+[Project search](docs/studio.md#search-project-text) matches case-sensitive, single-line text and shows up to 200 results. The scanner reads regular UTF-8 files up to 128 KiB each. See [scan limits and exclusions](docs/files.md#project-scans) and [draft recovery](docs/studio.md#recover-drafts).
+
+## Desktop examples
+
+These examples use the same macOS host archive as Studio. The [shared workbench](#run-the-shared-workbench) also runs on Windows x64 and Web.
+
+| Example | What to try |
+|---|---|
+| [Dock and SplitView](examples/dock_demo/) | [Resize panes and move tabs between groups](docs/dock.md) |
+| [Workspace snapshots](examples/workspace_demo/) | [Restore a saved layout and window size](docs/workspace.md) |
+| [File tree](examples/files_demo/) | [Watch a directory and refresh its listing](docs/files.md) |
+| [Bounded streams](examples/streams_demo/) | [Pause and resume a stream across UTF-8 chunk boundaries](docs/streams.md) |
+| [Code editor](examples/editor_demo/) | [Edit MoonBit source and replace matches](docs/editor.md) |
+| [Terminal and PTY](examples/terminal_demo/) | [Run a shell with ANSI colors and scrollback](docs/terminal.md) |
 
 ### Run the shared workbench
 
@@ -179,7 +187,7 @@ python3 scripts/nativebit.py package "../Explorer" --target web --out-dir "../Ex
 
 **Source SDK 0.1.0** · Four standalone templates cover a minimal app (`counter`), controls and accessibility (`gallery`), synthetic logs (`logviewer`) and local files (`explorer`). The [developer preview checklist](docs/phase5-spec.md#55-开发者预览准备) tracks the remaining work before a 0.2.0 release. Interactive Windows checks, Safari, real IME candidate windows and screen readers remain open. Automated copy tests use clipboard substitutes.
 
-The four templates support macOS, Windows x64 and Web. RequestLab is a separate consumer of the SDK. Its HTTP adapters target macOS and Web. Windows currently falls back to ordinary text for colored code spans and has no RequestLab entry point.
+The four templates support macOS, Windows x64 and Web. [RequestLab](https://github.com/z23cc/RequestLab) is a standalone HTTP client for macOS and Web that pins the SDK in its own repository. [Studio](#nativebit-studio) uses macOS file and PTY adapters. Its [editor and text search](docs/editor.md#literal-search) are portable. Windows currently falls back to ordinary text for colored code spans.
 
 [Phase 5.3](docs/phase5-spec.md#53-资源与性能验收) records resource use and performance. [Phase 5.4](docs/phase5-spec.md#54-移动端准入决定) adds mobile probes. Both mobile platforms still need physical device results. See [main CI](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain), [iOS and Web probes](https://github.com/z23cc/nativebit/actions/workflows/phase4_probes.yml) and [Android builds](https://github.com/z23cc/nativebit/actions/workflows/android_spike.yml) for results by commit.
 
@@ -249,6 +257,18 @@ test "basic color and geometry primitives" {
 
 ## Benchmarks
 
+### Partial repaint
+
+Applications still submit complete frames. Set desktop flags before launch. Remove them to return to full drawing.
+
+| Renderer | Default | How to check |
+|---|---|---|
+| [Web Canvas](docs/phase7.md#713-web-局部重绘) | Automatic | [`inspect --damage`](docs/ui-testing.md) reports pixels copied to the display canvas |
+| [macOS Metal](docs/phase7.md#714-macos-metal-局部重绘) | Full | Set `NATIVEBIT_METAL_DAMAGE=1` and read `NB_METAL_DAMAGE` on exit. [Measured costs](#metal-repaint-costs) vary between typing and scrolling |
+| [Windows x64 D3D11](docs/phase7.md#715-windows-d3d11-局部重绘) | Full | Set `NATIVEBIT_D3D11_DAMAGE=1` and read `NB_D3D11_DAMAGE` on exit. [Compare WARP pixels and check DXGI on hardware](docs/windows-acceptance.md#局部重绘对照) |
+
+Desktop counters measure the area drawn, excluding copies to the display buffer. Measure frame time on the target device before enabling partial repaint by default.
+
 ### Metal repaint costs
 
 On an M5 Max at `1454ec5`, 5K text entry took 0.639 ms of GPU time per frame with default rendering and 0.152 ms with partial repaint. A scrolling list took 0.164 and 0.192 ms respectively. These are medians of five run medians from the offscreen W5 and W2 workloads. They include the full texture copy when the backing is used. [Reproduce the measurements](docs/phase7.md#714-macos-metal-局部重绘) with the workbench and the [4K grid benchmark](bench/metal_damage.m).
@@ -299,18 +319,18 @@ The fourth case includes both reconciliation and layout. It alternates two prebu
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Release build at `a5d2faa` | Measured | CI limit |
+| Release build at [`36ae92d`](https://github.com/z23cc/nativebit/commit/36ae92dfee2d508672c7bd34cc27b27f60666527) | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 96,275 B | 98,200 B |
-| Preview defined functions / imports | 478 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 583,554 B | 600,000 B |
-| Workbench assets, gzip | 206,817 B | 225,000 B |
+| Preview Wasm, uncompressed | 97,677 B | 98,200 B |
+| Preview defined functions / imports | 480 / 0 | 484 / 0 |
+| Workbench Wasm, JS and HTML | 587,384 B | 600,000 B |
+| Workbench assets, gzip | 208,353 B | 225,000 B |
 
 The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 
 ## Package Layout
 
-The root, `cmd/main`, `engine`, `element`, `headless`, `base`, `http`, `examples/workbench_app`, `examples/gallery_app`, `examples/logviewer_app` and `examples/explorer_app` target `wasm`, `wasm-gc`, `js` and `native`.
+The root, `cmd/main`, `engine`, `element`, `headless`, `base`, `http`, `dock`, `workspace`, `filetree`, `streams`, `editor`, `terminal`, `examples/workbench_app`, `examples/gallery_app`, `examples/logviewer_app` and `examples/explorer_app` target `wasm`, `wasm-gc`, `js` and `native`.
 
 | Directory | Responsibility |
 |---|---|
@@ -320,6 +340,13 @@ The root, `cmd/main`, `engine`, `element`, `headless`, `base`, `http`, `examples
 | [headless](headless/) | Controlled activation, roving focus and accessibility roles for custom skins |
 | [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, searchable comboboxes, popovers, dialogs, tooltips, toasts, text inputs, menus, command palette, lists, grid, tree, data grid, split pane, slider, progress, images, inspector, themes and code documents |
 | [http](http/) | Portable request validation, JSON diagnostics, formatting and response types |
+| [dock](dock/) and [workspace](workspace/) | Split panes, tab groups, layout validation and workspace snapshots |
+| [filetree](filetree/) | Directory expansion, selection and visible rows |
+| [editor](editor/) | Source editing, syntax colors, literal search and match selection |
+| [streams](streams/) | Ordered delivery, cancellation, backpressure and incremental UTF-8 decoding |
+| [terminal](terminal/) | Terminal screen, scrollback, escape sequences and key encoding |
+| [macOS files](platform/macos/files/), [workspace store](platform/macos/workspace_store/) and [PTY](platform/macos/pty/) | Directory watches, project scans, file saves, recovery, layout persistence and local shell sessions |
+| [examples/studio](examples/studio/) | macOS integration of project search, open buffers, close confirmation and recovery |
 | [macOS HTTP](platform/macos/http_client/) and [Web HTTP](platform/web/http_client.mjs) | Per-window libcurl client and opt-in Fetch adapter |
 | [examples/gallery_app](examples/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
 | [examples/logviewer_app](examples/logviewer_app/) | Virtual log list with search, batch append and acknowledged copy commands |
@@ -338,9 +365,9 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pure MoonBit Packages
 
-DCode CI runs the portable suite on Linux for branch pushes and pull requests, then checks the wire ABI and Web preview budgets. See `.woodpecker.yaml` in the source checkout. GitHub Actions also runs the platform matrix on `main` and pull requests, including macOS and Windows host tests.
+[GitHub Actions](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml) runs the portable suite on Linux, macOS and Windows, plus desktop host and Web checks. The optional Woodpecker configuration in `.woodpecker.yaml` covers Linux, the wire ABI and Web preview budgets.
 
-In the local 8.3 run the portable suite passed 583 tests each on Wasm, Wasm-GC and JS in both Debug and Release. Native passed 566. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
+In local tests of [Phase 9.3](https://github.com/z23cc/nativebit/actions/runs/49465397765), Wasm, Wasm-GC and JS each passed all 590 portable tests in both Debug and Release. Native passed 573. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
 moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element headless base http dock workspace filetree streams editor terminal examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
@@ -394,6 +421,8 @@ python3 -B scripts/nativebit.py release-check
 ```sh
 ./scripts/build_macos_host.sh --run-tests
 moon test --target native --deny-warn platform/macos
+moon test --target native --deny-warn platform/macos/files editor examples/studio
+python3 -B scripts/test_studio.py -v
 python3 scripts/check_apple_shared_purity.py --build-iossim
 python3 -m unittest -v bench.test_mac_logviewer bench.test_run_bench
 MTL_DEBUG_LAYER=1 moon test --target native -p z23cc/nativebit/examples/demo -p z23cc/nativebit/examples/workbench

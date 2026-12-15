@@ -177,6 +177,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
                 }
               },
             )
+            doc.buffer = doc.buffer.checkpoint()
             doc.conflict = false
             doc.error = ""
           }

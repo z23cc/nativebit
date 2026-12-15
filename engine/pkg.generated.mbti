@@ -652,6 +652,7 @@ pub struct EditHistory {
 }
 pub fn EditHistory::can_redo(Self) -> Bool
 pub fn EditHistory::can_undo(Self) -> Bool
+pub fn EditHistory::checkpoint(Self) -> Self
 pub fn EditHistory::clear(Self) -> Self
 pub fn EditHistory::empty() -> Self
 pub fn EditHistory::push(Self, EditOp) -> Self

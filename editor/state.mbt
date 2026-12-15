@@ -138,3 +138,9 @@ pub fn State::is_composing(self : State) -> Bool {
   self.query.has_marked() ||
   self.replacement.has_marked()
 }
+
+///|
+/// Mark a successful save without resetting selection, undo, or redo.
+pub fn State::checkpoint(self : State) -> State {
+  { ..self, history: self.history.checkpoint(), }
+}

@@ -252,11 +252,19 @@ pub struct EditHistory {
   priv undo_stack : Array[EditOp]
   priv redo_stack : Array[EditOp]
   priv total_cu : Int32
+  priv checkpoint_depth : Int32
 }
 
 ///|
 pub fn EditHistory::empty() -> EditHistory {
-  { undo_stack: [], redo_stack: [], total_cu: 0, }
+  { undo_stack: [], redo_stack: [], total_cu: 0, checkpoint_depth: -1, }
+}
+
+///|
+/// Keep subsequent typing separate from the most recent saved edit.
+/// Undo and redo may return to this boundary without losing either stack.
+pub fn EditHistory::checkpoint(self : EditHistory) -> EditHistory {
+  { ..self, checkpoint_depth: self.undo_stack.length(), }
 }
 
 ///|
@@ -305,7 +313,7 @@ pub fn EditHistory::push(self : EditHistory, op : EditOp) -> EditHistory {
   for u in next_undo {
     cu = cu + u.cost_cu()
   }
-  if !next_undo.is_empty() {
+  if !next_undo.is_empty() && next_undo.length() != self.checkpoint_depth {
     let last_idx = next_undo.length() - 1
     let prev = next_undo[last_idx]
     match try_coalesce_ops(prev, op) {
@@ -329,14 +337,20 @@ pub fn EditHistory::push(self : EditHistory, op : EditOp) -> EditHistory {
     cu = cu - next_undo[drop_n].cost_cu()
     drop_n = drop_n + 1
   }
+  // A new edit discards a checkpoint in the redo stack. Eviction shifts older depths.
+  let checkpoint_depth = if self.checkpoint_depth > self.undo_stack.length() {
+    -1
+  } else {
+    (self.checkpoint_depth - drop_n).max(-1)
+  }
   if drop_n > 0 {
     let trimmed : Array[EditOp] = Array(capacity=next_undo.length() - drop_n)
     for i = drop_n; i < next_undo.length(); i = i + 1 {
       trimmed.push(next_undo[i])
     }
-    { undo_stack: trimmed, redo_stack: [], total_cu: cu, }
+    { undo_stack: trimmed, redo_stack: [], total_cu: cu, checkpoint_depth, }
   } else {
-    { undo_stack: next_undo, redo_stack: [], total_cu: cu, }
+    { undo_stack: next_undo, redo_stack: [], total_cu: cu, checkpoint_depth, }
   }
 }
 
@@ -393,11 +407,7 @@ pub fn EditHistory::undo(
   }.normalized()
   let next_redo = self.redo_stack.copy()
   next_redo.push(op)
-  (
-    next_state,
-    { undo_stack: next_undo, redo_stack: next_redo, total_cu: self.total_cu, },
-    true,
-  )
+  (next_state, { ..self, undo_stack: next_undo, redo_stack: next_redo, }, true)
 }
 
 ///|
@@ -435,9 +445,5 @@ pub fn EditHistory::redo(
   }.normalized()
   let next_undo = self.undo_stack.copy()
   next_undo.push(op)
-  (
-    next_state,
-    { undo_stack: next_undo, redo_stack: next_redo, total_cu: self.total_cu, },
-    true,
-  )
+  (next_state, { ..self, undo_stack: next_undo, redo_stack: next_redo, }, true)
 }

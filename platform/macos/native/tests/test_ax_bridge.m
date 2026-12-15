@@ -1558,6 +1558,28 @@ int main(void) {
       assert([[error accessibilityRole] isEqualToString:NSAccessibilityStaticTextRole]);
       assert([[error accessibilityRoleDescription] isEqualToString:@"error message"]);
       assert([[error accessibilityValue] isEqualToString:@"Date is incomplete."]);
+      // The losing duplicate feeds no AXHelp, so it exposes no back link either: every link the
+      // bridge publishes is answered in both directions.
+      assert([duplicate accessibilityLinkedUIElements].count == 0U);
+      assert(![duplicate isAccessibilitySelectorAllowed:linkedSelector]);
+      assert([[duplicate accessibilityValue] isEqualToString:@"Enter a complete date."]);
+
+      // 38. An invalid control with no error message to read still announces the state.
+      assert([[laterField accessibilityHelp] isEqualToString:@"Invalid value"]);
+      assert([laterField isAccessibilitySelectorAllowed:helpSelector]);
+      assert(![laterField isAccessibilitySelectorAllowed:linkedSelector]);
+      NbAxNodeRecord validLater[ERROR_RECORD_COUNT];
+      memcpy(validLater, records, sizeof(validLater));
+      validLater[LATER_FIELD].flags &= ~invalid;
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V5, axSerial++, validLater, ERROR_RECORD_COUNT, errorPool, 1);
+      assert([laterField accessibilityHelp] == nil);
+      assert([laterField isAccessibilitySelectorAllowed:helpSelector] ==
+             nb_test_super_allows_help(laterField));
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V5, axSerial++, records, ERROR_RECORD_COUNT, errorPool, 1);
+      assert([[laterField accessibilityHelp] isEqualToString:@"Invalid value"]);
+      assert([[field accessibilityHelp] isEqualToString:@"Use YYYY-MM-DD. Date is incomplete."]);
 
       NbAxNodeRecord reordered[] = {records[FIELD], records[TIP], records[DUPLICATE_ERROR],
                                     records[ERROR], records[LATER_FIELD]};
@@ -1566,6 +1588,25 @@ int main(void) {
       assert(field.axErrorMessage == duplicate);
       assert([[field accessibilityHelp] isEqualToString:@"Use YYYY-MM-DD. Enter a complete date."]);
       assert([[field accessibilityLinkedUIElements] isEqualToArray:@[duplicate]]);
+      assert([[duplicate accessibilityLinkedUIElements] isEqualToArray:@[field]]);
+      assert([error accessibilityLinkedUIElements].count == 0U);
+      assert(![error isAccessibilitySelectorAllowed:linkedSelector]);
+
+      // 39. Dropping the winning error message hands the control to the one left behind.
+      NbAxNodeRecord soleDuplicate[] = {records[FIELD], records[TIP], records[DUPLICATE_ERROR],
+                                        records[LATER_FIELD]};
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V5, axSerial++, soleDuplicate, 4U, errorPool, 1);
+      assert(error.invalidated && [error accessibilityLinkedUIElements].count == 0U);
+      assert(field.axErrorMessage == duplicate);
+      assert([[field accessibilityHelp] isEqualToString:@"Use YYYY-MM-DD. Enter a complete date."]);
+      assert([[field accessibilityLinkedUIElements] isEqualToArray:@[duplicate]]);
+      assert([[duplicate accessibilityLinkedUIElements] isEqualToArray:@[field]]);
+      // Restore both messages for the notification checks below; 1403 gets a fresh wrapper.
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V5, axSerial++, reordered, ERROR_RECORD_COUNT, errorPool, 1);
+      error = ctx.axElementsById[@(records[ERROR].packed_id)];
+      assert(error != nil && !error.invalidated && field.axErrorMessage == duplicate);
 
       NSAccessibilityNotificationName invalidChanged =
           (__bridge NSAccessibilityNotificationName)kAXInvalidStatusChangedNotification;
@@ -1605,7 +1646,7 @@ int main(void) {
       assert(error.invalidated && error.axRelTarget == nil);
     }
 
-    // 38. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
+    // 40. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
     NSMutableData *pktFinal = nb_test_build_nbax(axSerial, 4, axSerial, recs1, 6U, pool1);
     assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pktFinal.bytes, (int32_t)pktFinal.length) == 1);
     NbAxElement *finalBtn = [[view accessibilityChildren][0] accessibilityChildren][0];
@@ -1620,7 +1661,7 @@ int main(void) {
     assert(app.barrierPendingSerial == 0ULL);
 
     nb_host_app_destroy(appH);
-    printf("P35_AX_BRIDGE_TEST_PASS (38/38)\n");
+    printf("P35_AX_BRIDGE_TEST_PASS (40/40)\n");
     return 0;
   }
 }

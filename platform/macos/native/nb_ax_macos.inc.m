@@ -14,6 +14,8 @@ static const uint64_t NB_AX_INACTIVITY_NS = 30000000000ULL; // 30s hysteresis
 static const uint64_t NB_AX_MAX_STAGED_VALUE_BYTES = 16777216ULL; // 16 MiB per single field
 static const uint64_t NB_AX_MAX_STAGED_WINDOW_BYTES = 67108864ULL; // 64 MiB per window
 static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incoming SetValue
+// Stands in for an error message the view did not supply, next to the other role wording below.
+#define NB_AX_INVALID_FALLBACK_HELP @"Invalid value"
 
 @interface NbAxActionRecord : NSObject
 @property(nonatomic, assign) uint64_t handle;
@@ -597,10 +599,16 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 // AppKit has no public attribute for a validation error, so the tooltip and the error text share
-// AXHelp: VoiceOver reads it right after the control's title and value.
+// AXHelp: VoiceOver reads it right after the control's title and value. A control marked invalid
+// with nothing readable to show for it still says so, rather than looking valid to assistive
+// technology; clearing the bit restores whatever help it had.
 - (NSString *)nbHelpText {
   NSString *tip = [self nbTooltipText];
   NSString *err = [self nbErrorText];
+  if (err.length == 0U && !self.invalidated &&
+      (self.axFlags & NB_AX_NODE_FLAG_INVALID) != 0U) {
+    err = NB_AX_INVALID_FALLBACK_HELP;
+  }
   if (err.length == 0U) return tip;
   if (tip.length == 0U) return err;
   return [NSString stringWithFormat:@"%@ %@", tip, err];
@@ -1348,11 +1356,13 @@ int32_t nb_host_window_publish_ax_snapshot(
           target.axTooltip = el;
         }
       } else if (el.axRole == NB_AX_ROLE_ERROR_MESSAGE && el.rowIndex >= 0) {
-        // Validated above to name an earlier invalid control. Duplicates are accepted; the
-        // control's AXHelp keeps the first in packet order.
-        target = flatEls[(NSUInteger)el.rowIndex];
-        if (target.axErrorMessage == nil) {
-          target.axErrorMessage = el;
+        // Validated above to name an earlier invalid control. Duplicates are accepted, and only
+        // the first in packet order is linked: it alone feeds the control's AXHelp, so it alone
+        // gets the back link, leaving the pair symmetric in both directions.
+        NbAxElement *owner = flatEls[(NSUInteger)el.rowIndex];
+        if (owner.axErrorMessage == nil) {
+          owner.axErrorMessage = el;
+          target = owner;
         }
       } else if (nb_ax_role_has_relation(el.axRole) && el.rowIndex >= 0) {
         target = flatEls[(NSUInteger)el.rowIndex];

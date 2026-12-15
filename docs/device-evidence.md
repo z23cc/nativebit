@@ -53,6 +53,7 @@ python3 scripts/build_android_spike.py --run-emu --serial DEVICE_SERIAL --lifecy
 2. 触发校验让 `error~` 非空，确认控件被重新朗读时带出错误文本（`VO+Shift+H` 可单独复述 Help），且输入值与选区未被污染。
 3. 用 Accessibility Inspector 选中该控件，核对 `AXHelp` 含错误文本、`AXLinkedUIElements` 含错误文本节点，且该节点的 `AXRoleDescription` 为 `error message`、`AXLinkedUIElements` 反向指回控件。
 4. 清空 `error~`，确认错误文本节点从树中消失、`AXHelp` 不再含错误文本（仅保留 tooltip，如有）。
+5. 单独调用 `ax_invalid(true)` 而不挂错误文本节点，确认 `AXHelp` 仍朗读兜底提示 `Invalid value`（有 tooltip 时拼在其后），清除无效位后恢复原 Help。
 
 多行（`multiline=true`，角色 `AXTextArea`）与单行各走一遍。逐台记录机型、macOS 版本、提交号、UTC 日期时间与实测朗读文本。
 

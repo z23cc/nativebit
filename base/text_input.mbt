@@ -65,6 +65,8 @@ pub fn text_input_update(
 
 ///|
 /// Render a styled TextInput. With show_label=false the label still names the field for AX.
+/// `input_key` must be non-zero and unique within the view: the error text is associated with
+/// this field by that key, so a shared or zero key points the error at the wrong control.
 pub fn[Msg] text_input_view(
   model : TextInputModel,
   lift : (TextInputEvent) -> Msg,

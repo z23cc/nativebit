@@ -1093,8 +1093,11 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
   }
   NbAxHeader hdr;
   std::memcpy(&hdr, bytes, sizeof(hdr));
-  if (hdr.magic != NB_AX_MAGIC || !nb_ax_valid_version(hdr.version) || hdr.hdr_bytes != NB_AX_HEADER_BYTES ||
-      hdr.node_count > NB_AX_MAX_NODES) {
+  // This host stops at v4 even though the shared validator already knows v5: without a UIA error
+  // bridge, a v5 packet would be accepted and its ErrorMessage role reported as a plain group.
+  if (hdr.magic != NB_AX_MAGIC || !nb_ax_valid_version(hdr.version) ||
+      static_cast<uint32_t>(hdr.version) > NB_AX_VERSION_V4 ||
+      hdr.hdr_bytes != NB_AX_HEADER_BYTES || hdr.node_count > NB_AX_MAX_NODES) {
     return nullptr;
   }
   const uint64_t pool_off =

@@ -22,6 +22,12 @@ pub let nbax_version_v3 : UInt16 = (3 : UInt16)
 pub let nbax_version_v4 : UInt16 = (4 : UInt16)
 
 ///|
+/// `NBAX` v5 adds the non-interactive role 24 (`ErrorMessage`), which carries only the enabled
+/// bit and names its invalid owner through row_index, plus the `ax_node_flag_invalid` bit on the
+/// controls that can be invalid; record layout is unchanged.
+pub let nbax_version_v5 : UInt16 = (5 : UInt16)
+
+///|
 pub let ax_role_max_v1 : UInt32 = 10U
 
 ///|
@@ -34,6 +40,9 @@ pub let ax_role_max_v3 : UInt32 = 20U
 pub let ax_role_max_v4 : UInt32 = 23U
 
 ///|
+pub let ax_role_max_v5 : UInt32 = 24U
+
+///|
 pub let ax_node_mask_v1 : UInt32 = 63U
 
 ///|
@@ -44,6 +53,9 @@ pub let ax_node_mask_v3 : UInt32 = 0x7FFU
 
 ///|
 pub let ax_node_mask_v4 : UInt32 = 0x7FFU
+
+///|
+pub let ax_node_mask_v5 : UInt32 = 0xFFFU
 
 ///|
 pub let ax_node_flag_focusable : UInt32 = 1U << 9
@@ -65,10 +77,20 @@ pub let ax_node_flag_expanded : UInt32 = 1U << 8
 pub let ax_node_flag_active : UInt32 = 1U << 10
 
 ///|
+/// v5 only; valid solely on the roles `ax_role_allows_invalid` accepts.
+pub let ax_node_flag_invalid : UInt32 = 1U << 11
+
+///|
 pub let ax_action_expand : UInt32 = 4U
 
 ///|
 pub let ax_action_collapse : UInt32 = 5U
+
+///|
+let ax_role_text_field : UInt32 = 3U
+
+///|
+let ax_role_text_area : UInt32 = 4U
 
 ///|
 let ax_role_check_box : UInt32 = 11U
@@ -110,6 +132,21 @@ let ax_role_status : UInt32 = 22U
 let ax_role_modal_dialog : UInt32 = 23U
 
 ///|
+let ax_role_error_message : UInt32 = 24U
+
+///|
+/// The v5 controls whose value can be rejected, so `ax_node_flag_invalid` and an
+/// `ErrorMessage` owner relationship are meaningful on them (`aria-invalid` parity).
+fn ax_role_allows_invalid(role : UInt32) -> Bool {
+  role == ax_role_text_field ||
+  role == ax_role_text_area ||
+  role == ax_role_check_box ||
+  role == ax_role_radio_button ||
+  role == ax_role_switch ||
+  role == ax_role_combo_box
+}
+
+///|
 /// Element-side role states stored next to the role code in `AxMeta::role_flags`; never on the wire.
 let ax_flag_checked_state : UInt32 = 1U << 17
 
@@ -121,6 +158,10 @@ let ax_flag_expanded_state : UInt32 = 1U << 19
 
 ///|
 let ax_flag_active_state : UInt32 = 1U << 20
+
+///|
+/// `Element::ax_invalid` state; lowered to the wire `ax_node_flag_invalid` only under v5.
+let ax_flag_invalid_state : UInt32 = 1U << 21
 
 ///|
 pub let nbax_header_bytes : Int32 = 32
@@ -222,6 +263,8 @@ pub(all) enum AxRole {
   Tooltip
   Status
   ModalDialog
+  /// v5 error text owned by the invalid control named through row_index.
+  ErrorMessage
 }
 
 ///|
@@ -251,6 +294,7 @@ pub fn AxRole::to_u32(self : AxRole) -> UInt32 {
     Tooltip => ax_role_tooltip
     Status => ax_role_status
     ModalDialog => ax_role_modal_dialog
+    ErrorMessage => ax_role_error_message
   }
 }
 
@@ -328,6 +372,7 @@ pub fn AxRole::from_u32(v : UInt32) -> AxRole? {
     21U => Some(Tooltip)
     22U => Some(Status)
     23U => Some(ModalDialog)
+    24U => Some(ErrorMessage)
     _ => None
   }
 }
@@ -382,6 +427,13 @@ pub fn AxMeta::is_hidden(self : AxMeta) -> Bool {
 }
 
 ///|
+/// Declared through `Element::ax_invalid`; published as `ax_node_flag_invalid` on the roles
+/// `ax_role_allows_invalid` accepts, and only in `NBAX` v5 packets.
+pub fn AxMeta::is_invalid(self : AxMeta) -> Bool {
+  (self.role_flags & ax_flag_invalid_state) != 0U
+}
+
+///|
 /// Out-of-band accessibility action delivered through the app-level sequenced dispatch ledger
 /// (`docs/phase3-spec.md` §4.1.4). Zero synchronous MoonBit callbacks from AppKit AX handlers.
 #derive(Eq, Debug)
@@ -401,7 +453,8 @@ fn nbax_valid_version(version : UInt16) -> Bool {
   version == nbax_version ||
   version == nbax_version_v2 ||
   version == nbax_version_v3 ||
-  version == nbax_version_v4
+  version == nbax_version_v4 ||
+  version == nbax_version_v5
 }
 
 ///|
@@ -421,12 +474,19 @@ fn nbax_valid_role_flags(
     if role > ax_role_max_v2 || (flags & ax_node_mask_v2.lnot()) != 0U {
       return false
     }
-  } else if version == nbax_version_v3 || version == nbax_version_v4 {
-    if version == nbax_version_v4 && role > ax_role_max_v3 {
-      return role <= ax_role_max_v4 &&
-        (flags & ax_node_flag_enabled.lnot()) == 0U
+  } else if version == nbax_version_v3 ||
+    version == nbax_version_v4 ||
+    version == nbax_version_v5 {
+    let is_v5 = version == nbax_version_v5
+    if (version == nbax_version_v4 || is_v5) && role > ax_role_max_v3 {
+      let role_max = if is_v5 { ax_role_max_v5 } else { ax_role_max_v4 }
+      return role <= role_max && (flags & ax_node_flag_enabled.lnot()) == 0U
     }
-    if role > ax_role_max_v3 || (flags & ax_node_mask_v3.lnot()) != 0U {
+    let node_mask = if is_v5 { ax_node_mask_v5 } else { ax_node_mask_v3 }
+    if role > ax_role_max_v3 || (flags & node_mask.lnot()) != 0U {
+      return false
+    }
+    if (flags & ax_node_flag_invalid) != 0U && !ax_role_allows_invalid(role) {
       return false
     }
     if (flags & ax_node_flag_selected) != 0U &&
@@ -463,8 +523,9 @@ fn nbax_valid_role_flags(
 ///|
 /// Mirrors `nb_ax_valid_relation` in `platform/common/nb_ax_wire.h`: on `TabPanel`/`ListBox`
 /// `row_index` is -1 or an earlier selected `Tab` / expanded `ComboBox`; on a v4 `Tooltip` it is
-/// -1 or any earlier node of role 1..20. Callers pass 0/0 for the target unless
-/// `0 <= idx < current`.
+/// -1 or any earlier node of role 1..20; on a v5 `ErrorMessage` it is -1 or an earlier invalid
+/// control (`aria-errormessage` is only honored while `aria-invalid` holds). Callers pass 0/0 for
+/// the target unless `0 <= idx < current`.
 fn nbax_valid_relation(
   role : UInt32,
   idx : Int32,
@@ -474,7 +535,8 @@ fn nbax_valid_relation(
 ) -> Bool {
   if role != ax_role_tab_panel &&
     role != ax_role_list_box &&
-    role != ax_role_tooltip {
+    role != ax_role_tooltip &&
+    role != ax_role_error_message {
     return true
   }
   if idx == -1 {
@@ -485,6 +547,10 @@ fn nbax_valid_relation(
   }
   if role == ax_role_tooltip {
     return target_role > 0U && target_role <= ax_role_max_v3
+  }
+  if role == ax_role_error_message {
+    return ax_role_allows_invalid(target_role) &&
+      (target_flags & ax_node_flag_invalid) != 0U
   }
   if role == ax_role_tab_panel {
     target_role == ax_role_tab && (target_flags & ax_node_flag_selected) != 0U
@@ -755,10 +821,10 @@ pub fn truncate_ax_snapshot_nodes(
     } else {
       -1
     }
-    // `TabPanel`/`ListBox`/`Tooltip` reuse row_index as an earlier-node relationship; a dropped
-    // target degrades to -1 (no relationship).
+    // `TabPanel`/`ListBox`/`Tooltip`/`ErrorMessage` reuse row_index as an earlier-node
+    // relationship; a dropped target degrades to -1 (no relationship).
     let row_index = match old.role {
-      TabPanel | ListBox | Tooltip =>
+      TabPanel | ListBox | Tooltip | ErrorMessage =>
         if old.row_index >= 0 && old.row_index < i {
           remap[old.row_index]
         } else {
@@ -791,7 +857,7 @@ pub fn truncate_ax_snapshot_nodes(
 ///   `Empty (0)` | `Unchanged (2)` against `last_published_values` | `Inline (1)` (`<= 64 KiB`
 ///   and fits remaining pool) | `ExternalStore (3)` returned in `external_values`.
 /// Aborts if an emitted (post-truncation) node holds a v2-only role: a v1 host never receives
-/// roles 11..14 or the checked bit.
+/// roles 11..14 or the checked bit. A v5 `ErrorMessage` degrades to `StaticText` with no owner.
 pub fn encode_nbax_v1(
   snap : AxSnapshot,
   rev : UInt32,
@@ -810,7 +876,8 @@ pub fn encode_nbax_v1(
 /// Encode an `AxSnapshot` into `NBAX` v2 wire bytes: v1 layout plus checkable roles 11..14 and
 /// `ax_node_flag_checked`. Only for hosts that advertise `shell_cap_nbax_v2`.
 /// `is_focusable` supplies the accepted control flags by packed ID, independently of Press.
-/// Aborts if an emitted node holds a v3-only role (15..20).
+/// Aborts if an emitted node holds a v3-only role (15..20). A v5 `ErrorMessage` degrades to
+/// `StaticText` with no owner.
 pub fn encode_nbax_v2(
   snap : AxSnapshot,
   rev : UInt32,
@@ -837,7 +904,8 @@ pub fn encode_nbax_v2(
 /// selected/expanded/active bits, and `TabPanel`/`ListBox` row_index relationships (an
 /// earlier selected `Tab` / expanded `ComboBox`, else -1). Only for hosts that advertise
 /// `shell_cap_nbax_v3`. `ax_node_flag_focusable` is emitted only on enabled roles 11..14, 16, 18
-/// and `ax_node_flag_active` only on enabled `ListOption`s.
+/// and `ax_node_flag_active` only on enabled `ListOption`s. A v5 `ErrorMessage` degrades to
+/// `StaticText` with no owner.
 pub fn encode_nbax_v3(
   snap : AxSnapshot,
   rev : UInt32,
@@ -864,7 +932,8 @@ pub fn encode_nbax_v3(
 /// `Tooltip`, `Status` and `ModalDialog`, and the `Tooltip` row_index owner relationship (any
 /// earlier node of role 1..20, else -1). Only for hosts that advertise `shell_cap_nbax_v4`.
 /// Roles 21..23 are published with the enabled bit only: their value, press and settable
-/// fields are dropped. Aborts if such a node is focused.
+/// fields are dropped. Aborts if such a node is focused. A v5 `ErrorMessage` degrades to
+/// `StaticText` with no owner, so a v4 host keeps the tree it had before v5.
 pub fn encode_nbax_v4(
   snap : AxSnapshot,
   rev : UInt32,
@@ -887,9 +956,47 @@ pub fn encode_nbax_v4(
 }
 
 ///|
-/// v4 roles 21..23 are passive: only the enabled bit may be published.
+/// Encode an `AxSnapshot` into `NBAX` v5 wire bytes: v4 plus the passive `ErrorMessage` role and
+/// the `ax_node_flag_invalid` bit. Only for hosts that advertise `shell_cap_nbax_v5`.
+/// `is_invalid` supplies the declared invalid controls by packed ID, outside `AxSnapshotNode`;
+/// the bit is emitted only on the roles `ax_role_allows_invalid` accepts. An `ErrorMessage`
+/// row_index naming anything but an earlier invalid control is published as -1.
+pub fn encode_nbax_v5(
+  snap : AxSnapshot,
+  rev : UInt32,
+  last_published_values : Map[UInt64, String],
+  is_focusable~ : (UInt64) -> Bool = _ => false,
+  is_invalid~ : (UInt64) -> Bool = _ => false,
+  label_subbudget_bytes~ : Int32 = nbax_label_subbudget_bytes,
+  str_pool_max_bytes~ : Int32 = nbax_str_pool_max_bytes,
+  max_inline_value_bytes~ : Int32 = nbax_max_inline_value_bytes,
+) -> AxEncodedPacket {
+  encode_nbax(
+    snap,
+    rev,
+    last_published_values,
+    nbax_version_v5,
+    label_subbudget_bytes,
+    str_pool_max_bytes,
+    max_inline_value_bytes,
+    is_focusable~,
+    is_invalid~,
+  )
+}
+
+///|
+/// v4 roles 21..23 and the v5 role 24 are passive: only the enabled bit may be published.
 fn ax_role_is_passive(role : UInt32) -> Bool {
-  role > ax_role_max_v3 && role <= ax_role_max_v4
+  role > ax_role_max_v3 && role <= ax_role_max_v5
+}
+
+///|
+/// Roles whose row_index names an earlier related node instead of a position.
+fn ax_role_row_is_link(role : UInt32) -> Bool {
+  role == ax_role_tab_panel ||
+  role == ax_role_list_box ||
+  role == ax_role_tooltip ||
+  role == ax_role_error_message
 }
 
 ///|
@@ -909,6 +1016,7 @@ fn encode_nbax(
   str_pool_max_bytes : Int32,
   max_inline_value_bytes : Int32,
   is_focusable~ : (UInt64) -> Bool = _ => false,
+  is_invalid~ : (UInt64) -> Bool = _ => false,
 ) -> AxEncodedPacket {
   let clean_rev : UInt32 = {
     let masked = rev & nbax_rev_mask
@@ -1092,9 +1200,19 @@ fn encode_nbax(
   for i = 0; i < n; i = i + 1 {
     let nd = capped.nodes[i]
     let base = nbax_header_bytes + i * nbax_record_bytes
-    let role_u32 = match nd.role {
+    let declared_role = match nd.role {
       None => AxRole::Group.to_u32()
       r => r.to_u32()
+    }
+    // Below v5 an error message is published as the static text it already was: neither its owner
+    // relationship nor the invalid bit can be expressed, so a v1..v4 host sees byte for byte the
+    // tree it saw before NBAX v5 existed, instead of a tree this encoder refuses to produce.
+    let degrade_error = declared_role == ax_role_error_message &&
+      version != nbax_version_v5
+    let role_u32 = if degrade_error {
+      AxRole::StaticText.to_u32()
+    } else {
+      declared_role
     }
     let rx = @nb.sanitize_float(nd.rect.x)
     let ry = @nb.sanitize_float(nd.rect.y)
@@ -1126,7 +1244,8 @@ fn encode_nbax(
     if nd.focused {
       flags = flags | ax_node_flag_focused
     }
-    let passive = ax_role_is_passive(role_u32)
+    // Read from the declared role so a degraded error message stays as passive as it is under v5.
+    let passive = ax_role_is_passive(declared_role)
     if nd.pressable && !passive {
       flags = flags | ax_node_flag_press
     }
@@ -1141,17 +1260,24 @@ fn encode_nbax(
     if ax_can_report_focus(role_u32) && nd.enabled && is_focusable(nd.packed_id) {
       flags = flags | ax_node_flag_focusable
     }
+    // Only v5 carries the invalid bit, and only on a role that can be invalid: a declaration
+    // left on any other node is dropped instead of aborting the whole tree.
+    if version == nbax_version_v5 &&
+      ax_role_allows_invalid(role_u32) &&
+      is_invalid(nd.packed_id) {
+      flags = flags | ax_node_flag_invalid
+    }
     if !nbax_valid_role_flags(version, role_u32, flags) {
       abort(
         "nbax: role \{role_u32} with flags \{flags} is not valid for NBAX v\{version}",
       )
     }
-    // `TabPanel`/`ListBox`/`Tooltip` carry a relationship, never a positional row index; an
-    // invalid target (dropped, later, wrong role, or no longer selected/expanded) is published
-    // as -1.
-    let row_index = if role_u32 == ax_role_tab_panel ||
-      role_u32 == ax_role_list_box ||
-      role_u32 == ax_role_tooltip {
+    // `TabPanel`/`ListBox`/`Tooltip`/`ErrorMessage` carry a relationship, never a positional row
+    // index; an unusable target (dropped, later, wrong role, or no longer
+    // selected/expanded/invalid) is published as -1.
+    let row_index = if degrade_error {
+      -1
+    } else if ax_role_row_is_link(role_u32) {
       let idx = nd.row_index
       let (target_role, target_flags) = if idx >= 0 && idx < i {
         (wire_roles[idx], wire_flags[idx])
@@ -1228,6 +1354,14 @@ pub fn decode_nbax_v3(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
 /// `Tooltip` row_index -1 or an earlier node of role 1..20 (`nb_ax_valid_relation`).
 pub fn decode_nbax_v4(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
   decode_nbax(bytes, nbax_version_v4)
+}
+
+///|
+/// Strict `NBAX` v5 decoder: v4 rules plus role 24 with node flags 0 or 1 only,
+/// `ax_node_flag_invalid` solely on the roles `ax_role_allows_invalid` accepts, and every
+/// `ErrorMessage` row_index -1 or an earlier invalid control (`nb_ax_valid_relation`).
+pub fn decode_nbax_v5(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
+  decode_nbax(bytes, nbax_version_v5)
 }
 
 ///|

@@ -1275,9 +1275,21 @@ void check_uia_v4_validation(int64_t w, uint32_t rev, const AxNodeSpec &owner) {
     }
   }
   AxNodeSpec unknown = owner;
-  unknown.role = 24U;
+  unknown.role = NB_AX_ROLE_ERROR_MESSAGE;
   unknown.vmode = NB_AX_VALUE_MODE_EMPTY;
   rejects_v4({unknown});
+
+  // This host negotiates no further than v4. A v5 packet is well-formed to the shared validator,
+  // so it has to be turned away on the version alone: accepting one would publish the error
+  // message as a plain group and leave the invalid control with nothing to announce.
+  AxNodeSpec invalid_field = owner;
+  invalid_field.flags = NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_INVALID;
+  invalid_field.vmode = NB_AX_VALUE_MODE_EMPTY;
+  invalid_field.row_index = -1;
+  const AxNodeSpec error_message = {
+      0x71, -1, NB_AX_ROLE_ERROR_MESSAGE, 0, 0, 80, 24, 0, u"Required", u"", NB_AX_VALUE_MODE_EMPTY, 0, 0};
+  CHECK(publish(w, build_ax(rev, -1, {}, NB_AX_VERSION_V5)) == 0);
+  CHECK(publish(w, build_ax(rev, -1, {invalid_field, error_message}, NB_AX_VERSION_V5)) == 0);
 
   AxNodeSpec tooltip = {0x70, -1, NB_AX_ROLE_TOOLTIP, 0, 0, 80, 24, 0, u"Tip", u"", 0, 0, 1};
   rejects_v4({tooltip, owner});

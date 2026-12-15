@@ -3046,20 +3046,23 @@ pub struct WindowAxSync {
   priv nbax_v2 : Bool
   priv nbax_v3 : Bool
   priv nbax_v4 : Bool
+  priv nbax_v5 : Bool
 }
 
 ///|
-/// `nbax_v2`, `nbax_v3` and `nbax_v4` publish NBAX v2, v3 or v4 packets (the highest set wins);
-/// callers must first pass the matching `@element.check_nbax_v2`, `check_nbax_v3` or `check_nbax_v4`.
+/// `nbax_v2` to `nbax_v5` publish NBAX v2, v3, v4 or v5 packets (the highest set wins);
+/// callers must first pass the matching `@element.check_nbax_v2` to `check_nbax_v5`.
 pub fn WindowAxSync::new(
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
   nbax_v4~ : Bool = false,
+  nbax_v5~ : Bool = false,
 ) -> WindowAxSync {
   {
     nbax_v2,
     nbax_v3,
     nbax_v4,
+    nbax_v5,
     was_active: false,
     last_push_ns: 0UL,
     next_push_due_ns: 0UL,
@@ -3143,6 +3146,7 @@ pub fn[State, Msg] WindowAxSync::sync(
         nbax_v2=self.nbax_v2,
         nbax_v3=self.nbax_v3,
         nbax_v4=self.nbax_v4,
+        nbax_v5=self.nbax_v5,
       )
       if win.publish_ax_packet(pkt) {
         rt.commit_ax_publish_success(pkt.next_published_values)

@@ -103,12 +103,13 @@ fn[S, M] run_snapshot(
   nbax_v2 : Bool,
   nbax_v3 : Bool,
   nbax_v4 : Bool,
+  nbax_v5 : Bool,
 ) -> Unit raise {
   let (w, h) = req.size.unwrap_or((width, height))
   @element.validate_window_size(w, h)
   let ctx = AppContext::new()
   defer ctx.destroy()
-  check_run_nbax(ctx, nbax_v2, nbax_v3, nbax_v4)
+  check_run_nbax(ctx, nbax_v2, nbax_v3, nbax_v4, nbax_v5)
   let target = OffscreenTarget::new(ctx, w, h)
   defer target.destroy()
   let shaper = MacosTextShaper::new(ctx)
@@ -122,7 +123,7 @@ fn[S, M] run_snapshot(
   rt.set_host_caps(ctx.caps())
   rt.set_shell_caps(
     ctx.shell_caps() &
-    (run_shell_caps | run_nbax_cap(nbax_v2, nbax_v3, nbax_v4)),
+    (run_shell_caps | run_nbax_cap(nbax_v2, nbax_v3, nbax_v4, nbax_v5)),
   )
   rt.set_primary_mod(ctx.primary_mod())
   rt.set_double_click_interval_ns(double_click_interval_ns())

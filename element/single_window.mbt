@@ -208,6 +208,8 @@ pub fn[
     None => ()
     Some(Accepted) => {
       // Detect a missing opt-in even when no screen reader has requested a tree.
+      // `requires_nbax_v5` is deliberately absent: v5 error semantics degrade on an older
+      // host instead of refusing the frame.
       if self.rt.requires_nbax_v4() {
         check_nbax_v4(self.rt.shell_caps())
       } else if self.rt.requires_nbax_v3() {

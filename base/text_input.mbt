@@ -65,6 +65,8 @@ pub fn text_input_update(
 
 ///|
 /// Render a styled TextInput. With show_label=false the label still names the field for AX.
+/// `input_key` must be non-zero and unique within the view: the error text is associated with
+/// this field by that key, so a shared or zero key points the error at the wrong control.
 pub fn[Msg] text_input_view(
   model : TextInputModel,
   lift : (TextInputEvent) -> Msg,
@@ -116,6 +118,11 @@ pub fn[Msg] text_input_view(
     .focus_outline(2.0, theme.focus_ring, offset_pt=2.0)
   if label.length() > 0 {
     field = field.ax_label(label)
+  }
+  if has_err {
+    // Publishes `ax_node_flag_invalid` and lets the error text below own this control
+    // (`NBAX` v5); clearing `error` drops both the mark and the error node.
+    field = field.ax_invalid(true)
   }
   if disabled {
     field = field.disabled()
@@ -169,7 +176,8 @@ pub fn[Msg] text_input_view(
         wrap=false,
       )
       .flex_shrink(0.0)
-      .overflow(Clip),
+      .overflow(Clip)
+      .ax_error_for(input_key),
     )
   }
   @element.div().col().w_pt(width_pt).gap(4.0).children(kids)

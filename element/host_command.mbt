@@ -120,6 +120,10 @@ pub let shell_cap_nbax_v3 : UInt32 = 4096U
 pub let shell_cap_nbax_v4 : UInt32 = 8192U
 
 ///|
+/// Host supports NBAX v5 invalid controls and their error message nodes.
+pub let shell_cap_nbax_v5 : UInt32 = 16384U
+
+///|
 /// Default desktop macOS shell capability mask (`0x071FU`).
 pub let shell_cap_macos_default : UInt32 = shell_cap_multi_window |
   shell_cap_native_menubar |

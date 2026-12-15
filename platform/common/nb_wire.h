@@ -55,6 +55,7 @@
 #define NB_SHELLCAP_NBAX_V2 (1U << 11)
 #define NB_SHELLCAP_NBAX_V3 (1U << 12)
 #define NB_SHELLCAP_NBAX_V4 (1U << 13)
+#define NB_SHELLCAP_NBAX_V5 (1U << 14)
 
 // Modifier bitmask matching `engine/events.mbt`
 #define NB_MOD_SHIFT (1U << 0)
@@ -240,6 +241,9 @@ typedef struct {
 #define NB_AX_VERSION_V2 2U
 #define NB_AX_VERSION_V3 3U
 #define NB_AX_VERSION_V4 4U
+#define NB_AX_VERSION_V5 5U
+#define NB_AX_ROLE_TEXT_FIELD 3U
+#define NB_AX_ROLE_TEXT_AREA 4U
 #define NB_AX_ROLE_MAX_V1 10U
 #define NB_AX_ROLE_CHECK_BOX 11U
 #define NB_AX_ROLE_RADIO_GROUP 12U
@@ -257,6 +261,8 @@ typedef struct {
 #define NB_AX_ROLE_STATUS 22U
 #define NB_AX_ROLE_MODAL_DIALOG 23U
 #define NB_AX_ROLE_MAX_V4 23U
+#define NB_AX_ROLE_ERROR_MESSAGE 24U
+#define NB_AX_ROLE_MAX_V5 24U
 #define NB_AX_HEADER_BYTES 32U
 #define NB_AX_RECORD_BYTES 72U
 #define NB_AX_MAX_NODES 174761U
@@ -279,10 +285,12 @@ typedef struct {
 // Independent of PRESS. Bits 7 and 8 remain reserved for selection and expansion.
 #define NB_AX_NODE_FLAG_FOCUSABLE (1U << 9)
 #define NB_AX_NODE_FLAG_ACTIVE (1U << 10)
+#define NB_AX_NODE_FLAG_INVALID (1U << 11)
 #define NB_AX_NODE_MASK_V1 0x3FU
 #define NB_AX_NODE_MASK_V2 0x27FU
 #define NB_AX_NODE_MASK_V3 0x7FFU
 #define NB_AX_NODE_MASK_V4 0x7FFU
+#define NB_AX_NODE_MASK_V5 0xFFFU
 #define NB_AX_VALUE_MODE_EMPTY 0U
 #define NB_AX_VALUE_MODE_INLINE 1U
 #define NB_AX_VALUE_MODE_UNCHANGED 2U

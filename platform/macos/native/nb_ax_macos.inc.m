@@ -1,4 +1,4 @@
-// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1/v2/v3/v4 strict validator,
+// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1..v5 strict validator,
 // immutable host value store, 30s hysteresis, and zero-reentrancy ledger actions.
 // Included by `nb_window_macos.m` (compiled with -fobjc-arc -Wall -Wextra -Werror -O2).
 
@@ -14,6 +14,8 @@ static const uint64_t NB_AX_INACTIVITY_NS = 30000000000ULL; // 30s hysteresis
 static const uint64_t NB_AX_MAX_STAGED_VALUE_BYTES = 16777216ULL; // 16 MiB per single field
 static const uint64_t NB_AX_MAX_STAGED_WINDOW_BYTES = 67108864ULL; // 64 MiB per window
 static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incoming SetValue
+// Stands in for an error message the view did not supply, next to the other role wording below.
+#define NB_AX_INVALID_FALLBACK_HELP @"Invalid value"
 
 @interface NbAxActionRecord : NSObject
 @property(nonatomic, assign) uint64_t handle;
@@ -60,6 +62,9 @@ static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incomi
 // The NBAX v4 Tooltip describing this element; kept apart from axRelSources so it never shows up
 // among a Tab's panels or a ComboBox's popups.
 @property(nonatomic, weak) NbAxElement *axTooltip;
+// The NBAX v5 ErrorMessage rejecting this control's value, isolated from axRelSources for the
+// same reason. Only ever set on a control published with NB_AX_NODE_FLAG_INVALID.
+@property(nonatomic, weak) NbAxElement *axErrorMessage;
 @end
 
 // Modular 30-bit forward freshness check (`1..0x3FFFFFFF`).
@@ -188,6 +193,7 @@ static void nb_ax_invalidate_window(NbWindowContext *ctx) {
       el.axRelTarget = nil;
       el.axRelSources = @[];
       el.axTooltip = nil;
+      el.axErrorMessage = nil;
     }
     [ctx.axElementsById removeAllObjects];
   }
@@ -317,6 +323,8 @@ static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
     case NB_AX_ROLE_TOOLTIP: return NSAccessibilityGroupRole;
     case NB_AX_ROLE_STATUS: return NSAccessibilityGroupRole;
     case NB_AX_ROLE_MODAL_DIALOG: return NSAccessibilityGroupRole;
+    // An error message is the text that rejects a control's value, as web engines expose it.
+    case NB_AX_ROLE_ERROR_MESSAGE: return NSAccessibilityStaticTextRole;
     default: return NSAccessibilityGroupRole;
   }
 }
@@ -332,7 +340,8 @@ static BOOL nb_ax_role_has_relation(uint32_t role) {
 
 // Roles whose row_index names a related node rather than a position.
 static BOOL nb_ax_role_row_is_link(uint32_t role) {
-  return nb_ax_role_has_relation(role) || role == NB_AX_ROLE_TOOLTIP;
+  return nb_ax_role_has_relation(role) || role == NB_AX_ROLE_TOOLTIP ||
+         role == NB_AX_ROLE_ERROR_MESSAGE;
 }
 
 static void nb_ax_add_unique(NSMutableArray *list, id obj) {
@@ -411,6 +420,9 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (self.axRole == NB_AX_ROLE_STATUS) {
     return @"status";
   }
+  if (self.axRole == NB_AX_ROLE_ERROR_MESSAGE) {
+    return @"error message";
+  }
   return NSAccessibilityRoleDescription([self accessibilityRole], [self accessibilitySubrole]);
 }
 
@@ -458,7 +470,8 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (v != nil) {
     return v;
   }
-  if (self.axRole == 5U || self.axRole == NB_AX_ROLE_LIST_OPTION) {
+  if (self.axRole == 5U || self.axRole == NB_AX_ROLE_LIST_OPTION ||
+      self.axRole == NB_AX_ROLE_ERROR_MESSAGE) {
     // StaticText falls back to its label so VoiceOver reads AXValue without string-pool duplication.
     return (self.axLabel != nil) ? self.axLabel : @"";
   }
@@ -544,7 +557,10 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
     return role == NB_AX_ROLE_TAB_LIST;
   }
   if (selector == @selector(accessibilityLinkedUIElements)) {
-    return role == NB_AX_ROLE_TAB || role == NB_AX_ROLE_COMBO_BOX;
+    // An invalid control links to its error message, and that message links back to the control.
+    return role == NB_AX_ROLE_TAB || role == NB_AX_ROLE_COMBO_BOX ||
+           (role == NB_AX_ROLE_ERROR_MESSAGE && self.axRelTarget != nil) ||
+           [self nbLiveErrorMessage] != nil;
   }
   if (selector == @selector(accessibilityTitleUIElement)) {
     return role == NB_AX_ROLE_TAB_PANEL;
@@ -553,7 +569,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (selector == @selector(isAccessibilityModal)) {
     return role == NB_AX_ROLE_MODAL_DIALOG;
   }
-  if (selector == @selector(accessibilityHelp) && [self nbTooltipText] != nil) {
+  if (selector == @selector(accessibilityHelp) && [self nbHelpText] != nil) {
     return YES;
   }
   return [super isAccessibilitySelectorAllowed:selector];
@@ -565,6 +581,39 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   return (tip.axLabel != nil) ? tip.axLabel : @"";
 }
 
+// The live error message of an invalid control, or nil. The INVALID bit is read here too, so a
+// link left over from an older wrapper can never describe a control as rejected.
+- (NbAxElement *)nbLiveErrorMessage {
+  NbAxElement *err = self.axErrorMessage;
+  if (self.invalidated || err == nil || err.invalidated ||
+      (self.axFlags & NB_AX_NODE_FLAG_INVALID) == 0U) {
+    return nil;
+  }
+  return err;
+}
+
+- (NSString *)nbErrorText {
+  NbAxElement *err = [self nbLiveErrorMessage];
+  if (err == nil) return nil;
+  return (err.axLabel != nil) ? err.axLabel : @"";
+}
+
+// AppKit has no public attribute for a validation error, so the tooltip and the error text share
+// AXHelp: VoiceOver reads it right after the control's title and value. A control marked invalid
+// with nothing readable to show for it still says so, rather than looking valid to assistive
+// technology; clearing the bit restores whatever help it had.
+- (NSString *)nbHelpText {
+  NSString *tip = [self nbTooltipText];
+  NSString *err = [self nbErrorText];
+  if (err.length == 0U && !self.invalidated &&
+      (self.axFlags & NB_AX_NODE_FLAG_INVALID) != 0U) {
+    err = NB_AX_INVALID_FALLBACK_HELP;
+  }
+  if (err.length == 0U) return tip;
+  if (tip.length == 0U) return err;
+  return [NSString stringWithFormat:@"%@ %@", tip, err];
+}
+
 - (BOOL)isAccessibilityModal {
   if (self.invalidated || self.axRole != NB_AX_ROLE_MODAL_DIALOG) return NO;
   [self nbTouchQueried];
@@ -572,11 +621,12 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 // The owner of a v4 Tooltip is described by the tooltip text, as AppKit reports a view's toolTip.
+// An invalid control appends the v5 error message so the reason is read with the field.
 - (NSString *)accessibilityHelp {
-  NSString *tip = [self nbTooltipText];
-  if (tip == nil) return nil;
+  NSString *help = [self nbHelpText];
+  if (help == nil) return nil;
   [self nbTouchQueried];
-  return tip;
+  return help;
 }
 
 - (BOOL)isAccessibilityExpanded {
@@ -616,7 +666,18 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 - (NSArray *)accessibilityLinkedUIElements {
   if (self.invalidated) return @[];
   [self nbTouchQueried];
-  return (self.axRelSources != nil) ? self.axRelSources : @[];
+  if (self.axRole == NB_AX_ROLE_ERROR_MESSAGE) {
+    NbAxElement *owner = self.axRelTarget;
+    return (owner != nil && !owner.invalidated) ? @[owner] : @[];
+  }
+  NSArray<NbAxElement *> *sources = (self.axRelSources != nil) ? self.axRelSources : @[];
+  NbAxElement *err = [self nbLiveErrorMessage];
+  if (err == nil) {
+    return sources;
+  }
+  NSMutableArray<NbAxElement *> *linked = [sources mutableCopy];
+  nb_ax_add_unique(linked, err);
+  return [linked copy];
 }
 
 - (id)accessibilityTitleUIElement {
@@ -1184,6 +1245,7 @@ int32_t nb_host_window_publish_ax_snapshot(
     NSMutableArray<NbAxElement *> *selectionChangedEls = [NSMutableArray array];
     NSMutableArray<NbAxElement *> *expandedChangedEls = [NSMutableArray array];
     NSMutableArray<NbAxElement *> *selectedChildrenChangedEls = [NSMutableArray array];
+    NSMutableArray<NbAxElement *> *invalidChangedEls = [NSMutableArray array];
     uint64_t nextFocusedPk = 0ULL;
     BOOL structureChanged = (oldEls.count != hdr.node_count);
 
@@ -1224,6 +1286,9 @@ int32_t nb_host_window_publish_ax_snapshot(
         }
         if ((flipped & NB_AX_NODE_FLAG_EXPANDED) != 0U && rec.role == NB_AX_ROLE_COMBO_BOX) {
           [expandedChangedEls addObject:el];
+        }
+        if ((flipped & NB_AX_NODE_FLAG_INVALID) != 0U) {
+          [invalidChangedEls addObject:el];
         }
       }
 
@@ -1275,10 +1340,11 @@ int32_t nb_host_window_publish_ax_snapshot(
     // Relationships: validated above to point at an earlier selected Tab or expanded ComboBox.
     NSMutableDictionary<NSNumber *, NSMutableArray<NbAxElement *> *> *relSources =
         [NSMutableDictionary dictionary];
-    // A tooltip appearing or leaving changes the tree and posts LayoutChanged; AppKit has no
-    // notification for AXHelp itself.
+    // A tooltip or error message appearing or leaving changes the tree and posts LayoutChanged;
+    // AppKit has no notification for AXHelp itself.
     for (uint32_t i = 0U; i < hdr.node_count; i++) {
       flatEls[i].axTooltip = nil;
+      flatEls[i].axErrorMessage = nil;
     }
     for (uint32_t i = 0U; i < hdr.node_count; i++) {
       NbAxElement *el = flatEls[i];
@@ -1288,6 +1354,15 @@ int32_t nb_host_window_publish_ax_snapshot(
         // Duplicate tooltips are accepted; the owner's AXHelp keeps the first in packet order.
         if (target.axTooltip == nil) {
           target.axTooltip = el;
+        }
+      } else if (el.axRole == NB_AX_ROLE_ERROR_MESSAGE && el.rowIndex >= 0) {
+        // Validated above to name an earlier invalid control. Duplicates are accepted, and only
+        // the first in packet order is linked: it alone feeds the control's AXHelp, so it alone
+        // gets the back link, leaving the pair symmetric in both directions.
+        NbAxElement *owner = flatEls[(NSUInteger)el.rowIndex];
+        if (owner.axErrorMessage == nil) {
+          owner.axErrorMessage = el;
+          target = owner;
         }
       } else if (nb_ax_role_has_relation(el.axRole) && el.rowIndex >= 0) {
         target = flatEls[(NSUInteger)el.rowIndex];
@@ -1360,6 +1435,7 @@ int32_t nb_host_window_publish_ax_snapshot(
         deadEl.axRelTarget = nil;
         deadEl.axRelSources = @[];
         deadEl.axTooltip = nil;
+        deadEl.axErrorMessage = nil;
         structureChanged = YES;
       }
     }
@@ -1400,6 +1476,11 @@ int32_t nb_host_window_publish_ax_snapshot(
     }
     for (NbAxElement *el in selectedChildrenChangedEls) {
       nb_ax_post_or_defer_notification(ctx, el, NSAccessibilitySelectedChildrenChangedNotification);
+    }
+    for (NbAxElement *el in invalidChangedEls) {
+      // AppKit has no public name either; HIServices AXWebConstants.h defines it for custom engines.
+      nb_ax_post_or_defer_notification(
+          ctx, el, (__bridge NSAccessibilityNotificationName)kAXInvalidStatusChangedNotification);
     }
     // A polite toast that never moves focus. A hidden or empty status leaves nothing to announce
     // and keeps the last announcement, so it stays silent if it comes back unchanged.

@@ -92,6 +92,32 @@ fn[State, Msg] Runtime::ax_is_focusable(
 }
 
 ///|
+/// Declared through `Element::ax_invalid`, read from the accepted AX metadata.
+fn[State, Msg] Runtime::ax_is_invalid(
+  self : Runtime[State, Msg],
+  pk : UInt64,
+) -> Bool {
+  self.accepted_ax_by_pk.get(pk) is Some(data) && data.meta.is_invalid()
+}
+
+///|
+/// The v5 INVALID bit comes from accepted AX metadata, outside AxSnapshotNode.
+/// Hosts deduplicating snapshots must also compare these IDs in snapshot order.
+pub fn[State, Msg] Runtime::ax_invalid_ids(
+  self : Runtime[State, Msg],
+  snap : AxSnapshot,
+) -> Array[UInt64] {
+  let ids = []
+  for node in snap.nodes {
+    if ax_role_allows_invalid(node.role.to_u32()) &&
+      self.ax_is_invalid(node.packed_id) {
+      ids.push(node.packed_id)
+    }
+  }
+  ids
+}
+
+///|
 /// The v2/v3 FOCUSABLE bit comes from accepted bindings, outside AxSnapshotNode.
 /// Hosts deduplicating snapshots must also compare these IDs in snapshot order.
 pub fn[State, Msg] Runtime::ax_focusable_ids(
@@ -120,11 +146,20 @@ pub fn[State, Msg] Runtime::encode_next_ax_packet(
   nbax_v2~ : Bool = false,
   nbax_v3~ : Bool = false,
   nbax_v4~ : Bool = false,
+  nbax_v5~ : Bool = false,
 ) -> AxEncodedPacket {
   let next_rev = (self.ax_rev_counter + 1U) & nbax_rev_mask
   self.ax_rev_counter = if next_rev == 0U { 1U } else { next_rev }
   let is_focusable = fn(pk : UInt64) { self.ax_is_focusable(pk) }
-  if nbax_v4 {
+  if nbax_v5 {
+    encode_nbax_v5(
+      snap,
+      self.ax_rev_counter,
+      self.last_published_ax_values,
+      is_focusable~,
+      is_invalid=pk => self.ax_is_invalid(pk),
+    )
+  } else if nbax_v4 {
     encode_nbax_v4(
       snap,
       self.ax_rev_counter,
@@ -371,7 +406,8 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
           explicit_label
         } else if role is StaticText {
           nd.text
-        } else if role is Button ||
+        } else if role is ErrorMessage ||
+          role is Button ||
           role is MenuItem ||
           role is Row ||
           role is Tab(_) ||
@@ -410,15 +446,23 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
             nodes.length()
           }
         }
-        let (row_index, row_count) = if role is Tooltip {
-          // An inferred button or text node may have no explicit AxData.
+        let (row_index, row_count) = if role is Tooltip || role is ErrorMessage {
+          // An inferred button or text node may have no explicit AxData. An error message owns
+          // only a control that can be invalid and is currently marked invalid.
+          let errors_only = role is ErrorMessage
           let owner = match meta_opt {
             Some(data) if data.owner_key != 0UL => {
               let id = self.scene.find_unique_by_key(data.owner_key)
               let pk = stable_key(id)
               nodes
               .search_by(n => {
-                n.packed_id == pk && n.role.to_u32() <= ax_role_max_v3
+                n.packed_id == pk &&
+                (if errors_only {
+                  ax_role_allows_invalid(n.role.to_u32()) &&
+                  self.ax_is_invalid(pk)
+                } else {
+                  n.role.to_u32() <= ax_role_max_v3
+                })
               })
               .unwrap_or(-1)
             }

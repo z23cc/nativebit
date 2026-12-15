@@ -26,11 +26,11 @@ pub fn host_protocol_versions() -> (UInt32, UInt32, UInt32, UInt32, UInt32, UInt
 
 pub fn host_thread_cpu_ns() -> UInt64
 
-pub fn[S, M] run(@element.App[S, M], S, frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], toolbar? : Toolbar[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
+pub fn[S, M] run(@element.App[S, M], S, frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], toolbar? : Toolbar[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
 
-pub fn[S, M] run_windows(@element.App[S, M], (@desktop.WindowManager[S, M]) -> Unit raise, on_turn? : (@desktop.WindowManager[S, M]) -> Unit raise, frame_task? : (S) -> M?, toolbar? : Toolbar[S, M], on_close? : (S) -> M?, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
+pub fn[S, M] run_windows(@element.App[S, M], (@desktop.WindowManager[S, M]) -> Unit raise, on_turn? : (@desktop.WindowManager[S, M]) -> Unit raise, frame_task? : (S) -> M?, toolbar? : Toolbar[S, M], on_close? : (S) -> M?, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
 
-pub fn[S, M] run_with_commands(@element.App[S, M], S, @element.CommandBindings[S, M], frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], files? : FileInbox, toolbar? : Toolbar[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Unit raise
+pub fn[S, M] run_with_commands(@element.App[S, M], S, @element.CommandBindings[S, M], frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], files? : FileInbox, toolbar? : Toolbar[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
 
 pub fn test_clipboard_get_text() -> String
 
@@ -227,7 +227,7 @@ pub(all) struct ToolbarItem[S, M] {
 pub struct WindowAxSync {
   // private fields
 }
-pub fn WindowAxSync::new(nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool) -> Self
+pub fn WindowAxSync::new(nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Self
 pub fn WindowAxSync::next_wait_ms(Self, UInt64, Int32) -> Int32
 pub fn[State, Msg] WindowAxSync::sync(Self, NativeWindow, @element.Runtime[State, Msg], UInt64) -> Bool
 

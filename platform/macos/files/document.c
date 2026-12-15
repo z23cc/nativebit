@@ -1,4 +1,7 @@
 #include <moonbit.h>
+#include <CommonCrypto/CommonDigest.h>
+
+#include "file_identity.h"
 
 #include <copyfile.h>
 #include <errno.h>
@@ -17,7 +20,7 @@
 enum {
     CONFLICT = -1, INVALID_PATH = -2, NOT_REGULAR = -3,
     TOO_LARGE = -4, READ_ONLY = -5, IO_BASE = 1024,
-    DOCUMENT_LIMIT = 128 * 1024, ID_WORDS = 5, SIGNATURE_WORDS = 3 * ID_WORDS,
+    DOCUMENT_LIMIT = 128 * 1024, SIGNATURE_WORDS = 3 * ID_WORDS,
 };
 
 typedef struct {
@@ -37,33 +40,6 @@ static int resolve_error(int error, bool saving) {
         if (error != ENOENT) return INVALID_PATH;
     }
     return io_error(error);
-}
-
-static void identity(const struct stat *st, uint64_t out[ID_WORDS]) {
-    out[0] = (uint64_t)st->st_dev;
-    out[1] = (uint64_t)st->st_ino;
-    out[2] = (uint64_t)st->st_gen;
-    out[3] = (uint64_t)st->st_birthtimespec.tv_sec;
-    out[4] = (uint64_t)st->st_birthtimespec.tv_nsec;
-}
-
-static bool same_identity(const struct stat *a, const struct stat *b) {
-    uint64_t left[ID_WORDS], right[ID_WORDS];
-    identity(a, left);
-    identity(b, right);
-    return memcmp(left, right, sizeof(left)) == 0;
-}
-
-static bool same_time(struct timespec a, struct timespec b) {
-    return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
-}
-
-static bool same_observation(const struct stat *a, const struct stat *b) {
-    return same_identity(a, b) && a->st_size == b->st_size &&
-           a->st_mode == b->st_mode && a->st_uid == b->st_uid &&
-           a->st_gid == b->st_gid && a->st_flags == b->st_flags &&
-           same_time(a->st_mtimespec, b->st_mtimespec) &&
-           same_time(a->st_ctimespec, b->st_ctimespec);
 }
 
 static void make_signature(const Location *location, const struct stat *file,
@@ -351,4 +327,24 @@ MOONBIT_FFI_EXPORT int32_t nb_document_save(
     close(fd);
     close(location.parent);
     return result;
+}
+
+
+MOONBIT_FFI_EXPORT moonbit_bytes_t nb_document_version(
+    const uint64_t *signature, moonbit_bytes_t original) {
+    uint8_t version[SIGNATURE_WORDS * 8 + CC_SHA256_DIGEST_LENGTH];
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    encode_words(signature, SIGNATURE_WORDS, version);
+    CC_SHA256(original, (CC_LONG)Moonbit_array_length(original),
+              version + SIGNATURE_WORDS * 8);
+    CC_SHA256(version, sizeof(version), digest);
+    const char prefix[] = "nbdoc1:";
+    const char hex[] = "0123456789abcdef";
+    moonbit_bytes_t output = moonbit_make_bytes_raw(sizeof(prefix) - 1 + 2 * sizeof(digest));
+    memcpy(output, prefix, sizeof(prefix) - 1);
+    for (size_t i = 0; i < sizeof(digest); i++) {
+        output[sizeof(prefix) - 1 + 2 * i] = hex[digest[i] >> 4];
+        output[sizeof(prefix) + 2 * i] = hex[digest[i] & 15];
+    }
+    return output;
 }

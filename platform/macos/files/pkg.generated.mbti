@@ -20,6 +20,19 @@ pub suberror DocumentError {
   Io(String)
 }
 
+#derive(Eq, @debug.Debug)
+pub suberror DraftError {
+  InvalidPath
+  UnsafeStore
+  WrongProject
+  InvalidPayload
+  TooLarge
+  Busy
+  Conflict
+  Closed
+  Io(String)
+}
+
 // Types and methods
 pub struct DocumentFile {
   // private fields
@@ -27,6 +40,15 @@ pub struct DocumentFile {
 pub fn DocumentFile::open(String, String) -> Self raise DocumentError
 pub fn DocumentFile::save(Self, String) -> Self raise DocumentError
 pub fn DocumentFile::text(Self) -> String
+pub fn DocumentFile::version(Self) -> String
+
+pub struct DraftStore {
+  // private fields
+}
+pub fn DraftStore::dispose(Self) -> Unit
+pub fn DraftStore::load(Self) -> String? raise DraftError
+pub fn DraftStore::open(String, String) -> Self raise DraftError
+pub fn DraftStore::save(Self, String) -> Unit raise DraftError
 
 pub struct Service {
   // private fields

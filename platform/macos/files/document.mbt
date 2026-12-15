@@ -117,3 +117,16 @@ pub fn DocumentFile::save(
   guard result == 0 else { raise document_error(result) }
   { ..self, original: next, signature, content: text, }
 }
+
+///|
+#borrow(signature, original)
+extern "c" fn document_version_native(
+  signature : FixedArray[UInt64],
+  original : Bytes,
+) -> Bytes = "nb_document_version"
+
+///|
+/// Opaque persisted comparison token for the file's identity and exact bytes.
+pub fn DocumentFile::version(self : DocumentFile) -> String {
+  @utf8.decode_lossy(document_version_native(self.signature, self.original))
+}

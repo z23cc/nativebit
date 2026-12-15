@@ -1458,7 +1458,154 @@ int main(void) {
       assert(ctx.axStatusAnnouncedId == 1305ULL && [ctx.axStatusAnnouncedText isEqualToString:@"Beta"]);
     }
 
-    // 36. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
+    {
+      enum { FIELD, TIP, ERROR, DUPLICATE_ERROR, LATER_FIELD, ERROR_RECORD_COUNT };
+      const uint32_t invalid = NB_AX_NODE_FLAG_INVALID;
+      NSMutableData *errorPool = [NSMutableData data];
+      NbAxNodeRecord records[ERROR_RECORD_COUNT];
+      records[FIELD] = nb_test_make_rec(1401ULL, -1, NB_AX_ROLE_TEXT_FIELD, 0, 0, 80, 20,
+                                       enabled | invalid | (NB_AX_VALUE_MODE_INLINE << 4));
+      records[FIELD].value_off = nb_test_pool_append_str(errorPool, @"2026", &records[FIELD].value_cu);
+      records[FIELD].value_total_cu = records[FIELD].value_cu;
+      records[TIP] = nb_test_make_rec(1402ULL, -1, NB_AX_ROLE_TOOLTIP, 0, 20, 80, 20, enabled);
+      records[TIP].row_index = FIELD;
+      records[TIP].label_off = nb_test_pool_append_str(errorPool, @"Use YYYY-MM-DD.", &records[TIP].label_cu);
+      records[ERROR] = nb_test_make_rec(1403ULL, -1, NB_AX_ROLE_ERROR_MESSAGE, 0, 40, 80, 20, enabled);
+      records[ERROR].row_index = FIELD;
+      records[ERROR].label_off = nb_test_pool_append_str(errorPool, @"Date is incomplete.", &records[ERROR].label_cu);
+      records[DUPLICATE_ERROR] = nb_test_make_rec(1404ULL, -1, NB_AX_ROLE_ERROR_MESSAGE, 0, 60, 80, 20, enabled);
+      records[DUPLICATE_ERROR].row_index = FIELD;
+      records[DUPLICATE_ERROR].label_off =
+          nb_test_pool_append_str(errorPool, @"Enter a complete date.", &records[DUPLICATE_ERROR].label_cu);
+      records[LATER_FIELD] = nb_test_make_rec(1405ULL, -1, NB_AX_ROLE_TEXT_AREA, 0, 80, 80, 20, enabled | invalid);
+
+      // 36. Malformed v5 packets leave the published tree, values, and notifications intact.
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V5, axSerial++, records, ERROR_RECORD_COUNT, errorPool, 1);
+      NbAxElement *field = ctx.axElementsById[@(records[FIELD].packed_id)];
+      NbAxElement *error = ctx.axElementsById[@(records[ERROR].packed_id)];
+      NbAxElement *duplicate = ctx.axElementsById[@(records[DUPLICATE_ERROR].packed_id)];
+      NbAxElement *laterField = ctx.axElementsById[@(records[LATER_FIELD].packed_id)];
+      assert(field != nil && error != nil && duplicate != nil && laterField != nil);
+      assert(field.axErrorMessage == error);
+
+      const int32_t badOwners[] = {-2, TIP, ERROR, LATER_FIELD, ERROR_RECORD_COUNT};
+      for (size_t i = 0; i < sizeof(badOwners) / sizeof(badOwners[0]); i++) {
+        NbAxNodeRecord bad[ERROR_RECORD_COUNT];
+        memcpy(bad, records, sizeof(bad));
+        bad[ERROR].row_index = badOwners[i];
+        NSData *pkt = nb_test_build_nbax_version(
+            NB_AX_VERSION_V5, axSerial, -1, axSerial, bad, ERROR_RECORD_COUNT, errorPool);
+        nb_test_expect_rejected_snapshot(winH, ctx, pkt);
+      }
+
+      NbAxNodeRecord bad[ERROR_RECORD_COUNT];
+      memcpy(bad, records, sizeof(bad));
+      bad[FIELD].flags &= ~invalid;
+      nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
+          NB_AX_VERSION_V5, axSerial, -1, axSerial, bad, ERROR_RECORD_COUNT, errorPool));
+      memcpy(bad, records, sizeof(bad));
+      bad[FIELD].role = 5U; // StaticText cannot carry INVALID.
+      nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
+          NB_AX_VERSION_V5, axSerial, -1, axSerial, bad, ERROR_RECORD_COUNT, errorPool));
+      memcpy(bad, records, sizeof(bad));
+      bad[ERROR].role = 25U;
+      nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
+          NB_AX_VERSION_V5, axSerial, -1, axSerial, bad, ERROR_RECORD_COUNT, errorPool));
+      nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
+          6U, axSerial, -1, axSerial, records, ERROR_RECORD_COUNT, errorPool));
+
+      // Isolate the v5-only bit and role from the rest of the v5 packet.
+      for (uint16_t version = NB_AX_VERSION_V3; version <= NB_AX_VERSION_V4; version++) {
+        nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
+            version, axSerial, -1, axSerial, &records[FIELD], 1U, errorPool));
+      }
+      NbAxNodeRecord unowned = records[ERROR];
+      unowned.row_index = -1;
+      nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
+          NB_AX_VERSION_V4, axSerial, -1, axSerial, &unowned, 1U, errorPool));
+
+      for (uint32_t bit = 1U; bit <= 12U; bit++) {
+        NbAxNodeRecord flagged = unowned;
+        uint32_t flag = 1U << bit;
+        flagged.flags |= flag;
+        int32_t focusedIdx = flag == NB_AX_NODE_FLAG_FOCUSED ? 0 : -1;
+        // Give value modes well-formed value fields, so the role must reject the flags.
+        if ((flag & 0x30U) != 0U) {
+          flagged.value_total_cu = records[FIELD].value_total_cu;
+          if (flag == (NB_AX_VALUE_MODE_INLINE << 4)) {
+            flagged.value_off = records[FIELD].value_off;
+            flagged.value_cu = records[FIELD].value_cu;
+          }
+        }
+        nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
+            NB_AX_VERSION_V5, axSerial, focusedIdx, axSerial, &flagged, 1U, errorPool));
+      }
+      assert(ctx.axElementsById[@(records[FIELD].packed_id)] == field);
+      assert(field.axErrorMessage == error && !error.invalidated);
+
+      // 37. Error help, links, and selector availability follow the current invalid owner.
+      SEL helpSelector = @selector(accessibilityHelp);
+      SEL linkedSelector = @selector(accessibilityLinkedUIElements);
+      assert([field isAccessibilitySelectorAllowed:helpSelector]);
+      assert([field isAccessibilitySelectorAllowed:linkedSelector]);
+      assert([error isAccessibilitySelectorAllowed:linkedSelector]);
+      assert(![laterField isAccessibilitySelectorAllowed:linkedSelector]);
+      assert([[field accessibilityHelp] isEqualToString:@"Use YYYY-MM-DD. Date is incomplete."]);
+      assert([[field accessibilityValue] isEqualToString:@"2026"]);
+      assert([[field accessibilityLinkedUIElements] isEqualToArray:@[error]]);
+      assert([[error accessibilityLinkedUIElements] isEqualToArray:@[field]]);
+      assert([[error accessibilityRole] isEqualToString:NSAccessibilityStaticTextRole]);
+      assert([[error accessibilityRoleDescription] isEqualToString:@"error message"]);
+      assert([[error accessibilityValue] isEqualToString:@"Date is incomplete."]);
+
+      NbAxNodeRecord reordered[] = {records[FIELD], records[TIP], records[DUPLICATE_ERROR],
+                                    records[ERROR], records[LATER_FIELD]};
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V5, axSerial++, reordered, ERROR_RECORD_COUNT, errorPool, 1);
+      assert(field.axErrorMessage == duplicate);
+      assert([[field accessibilityHelp] isEqualToString:@"Use YYYY-MM-DD. Enter a complete date."]);
+      assert([[field accessibilityLinkedUIElements] isEqualToArray:@[duplicate]]);
+
+      NSAccessibilityNotificationName invalidChanged =
+          (__bridge NSAccessibilityNotificationName)kAXInvalidStatusChangedNotification;
+      NbAxNodeRecord cleared[ERROR_RECORD_COUNT];
+      memcpy(cleared, reordered, sizeof(cleared));
+      cleared[FIELD].flags &= ~invalid;
+      cleared[ERROR].row_index = cleared[DUPLICATE_ERROR].row_index = -1;
+      posted = g_nb_test_ax_notifications_posted;
+      ctx.inLiveResize = YES;
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V5, axSerial++, cleared, ERROR_RECORD_COUNT, errorPool, 0);
+      assert(field.axErrorMessage == nil);
+      assert([[field accessibilityHelp] isEqualToString:@"Use YYYY-MM-DD."]);
+      assert([field isAccessibilitySelectorAllowed:helpSelector]);
+      assert(![field isAccessibilitySelectorAllowed:linkedSelector]);
+      assert(![error isAccessibilitySelectorAllowed:linkedSelector]);
+      assert([field accessibilityLinkedUIElements].count == 0U);
+      assert([error accessibilityLinkedUIElements].count == 0U);
+      assert([[field accessibilityValue] isEqualToString:@"2026"]);
+      nb_test_expect_ax_notifications(ctx, posted, @[
+          @[view, NSAccessibilityLayoutChangedNotification], @[field, invalidChanged],
+      ]);
+
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V5, axSerial++, cleared, ERROR_RECORD_COUNT, errorPool, 0);
+      posted = g_nb_test_ax_notifications_posted;
+      ctx.inLiveResize = YES;
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V5, axSerial++, reordered, ERROR_RECORD_COUNT, errorPool, 0);
+      assert(field.axErrorMessage == duplicate);
+      nb_test_expect_ax_notifications(ctx, posted, @[
+          @[view, NSAccessibilityLayoutChangedNotification], @[field, invalidChanged],
+      ]);
+
+      nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V5, axSerial++, NULL, 0U, nil, 1);
+      assert(field.invalidated && field.axErrorMessage == nil);
+      assert(error.invalidated && error.axRelTarget == nil);
+    }
+
+    // 38. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
     NSMutableData *pktFinal = nb_test_build_nbax(axSerial, 4, axSerial, recs1, 6U, pool1);
     assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pktFinal.bytes, (int32_t)pktFinal.length) == 1);
     NbAxElement *finalBtn = [[view accessibilityChildren][0] accessibilityChildren][0];
@@ -1473,7 +1620,7 @@ int main(void) {
     assert(app.barrierPendingSerial == 0ULL);
 
     nb_host_app_destroy(appH);
-    printf("P35_AX_BRIDGE_TEST_PASS (36/36)\n");
+    printf("P35_AX_BRIDGE_TEST_PASS (38/38)\n");
     return 0;
   }
 }

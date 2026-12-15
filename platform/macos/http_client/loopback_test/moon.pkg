@@ -1,5 +1,6 @@
 import {
   "moonbitlang/core/async",
+  "moonbitlang/core/bench",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/async/http" @wire_http,
   "moonbitlang/core/async/socket",

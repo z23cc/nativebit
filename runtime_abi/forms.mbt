@@ -191,7 +191,18 @@ fn RuntimeHost::close_form_handle(self : RuntimeHost, form_h : Int32) -> Unit {
     self.release_handle(ih)
   }
   rec.intents.clear()
+  // A closed form keeps no secret, and its fields no backend verdict.
+  for b in rec.secrets {
+    b.clear()
+    b.mark_clean()
+  }
   rec.secrets.clear()
+  for _, node_h in self.field_by_key {
+    if self.table.get(node_h) is Some(NodeObj({ field: Some(f), node, .. })) &&
+      f.form == form_h {
+      self.driver.set_ax_invalid(node, false) |> ignore
+    }
+  }
   self.forms.close_form(rec.port_id) |> ignore
   self.release_handle(form_h)
   if self.open_forms.search(form_h) is Some(i) {
@@ -491,7 +502,8 @@ fn RuntimeHost::sync_form(
     }
   }
   // The backend's field errors are the AX `invalid` state of the bound
-  // widgets; a check box also publishes its checked state, after any reload above.
+  // widgets; a check box also publishes its checked state, after any reload
+  // above.
   for _, node_h in self.field_by_key {
     guard self.table.get(node_h) is Some(NodeObj({ field: Some(f), node, .. })) &&
       f.form == form_h else {
@@ -529,6 +541,8 @@ fn RuntimeHost::toggle_check(self : RuntimeHost, node_h : Int32) -> Unit {
     return
   }
   c.set(!c.peek())
+  // Also for a field whose form is closed, which no sync reaches any more.
+  self.driver.set_ax_role(node, Some(CheckBox(c.peek()))) |> ignore
   self.forward_edit(node.key())
 }
 

@@ -9,6 +9,11 @@ priv struct RecordingWindow {
   mut ax_on : Bool
   mut ax_accepts : Bool
   ax_packets : Array[(FixedArray[Byte], UInt32)]
+  /// The clock, which moves `tick` on every read (1 s unless a test paces it).
+  mut now : UInt64
+  mut tick : UInt64
+  /// The next `ax_expire` reports a dropped AX cache.
+  mut expire : Bool
 }
 
 ///|
@@ -56,6 +61,19 @@ impl SignalWindowPort for RecordingWindow with fn read_clipboard(self) {
 ///|
 impl SignalWindowPort for RecordingWindow with fn ax_active(self) {
   self.ax_on
+}
+
+///|
+impl SignalWindowPort for RecordingWindow with fn ax_expire(self, _) {
+  let dropped = self.expire
+  self.expire = false
+  dropped
+}
+
+///|
+impl SignalWindowPort for RecordingWindow with fn now_ns(self) {
+  self.now = self.now + self.tick
+  self.now
 }
 
 ///|
@@ -142,6 +160,9 @@ test "SignalMacHost drives wheel and clicks from host events headlessly" {
     ax_on: false,
     ax_accepts: true,
     ax_packets: [],
+    now: 0UL,
+    tick: 1_000_000_000UL,
+    expire: false,
   }
   let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -230,6 +251,9 @@ test "SignalMacHost sends a single window IME discard when focus leaves the comp
     ax_on: false,
     ax_accepts: true,
     ax_packets: [],
+    now: 0UL,
+    tick: 1_000_000_000UL,
+    expire: false,
   }
   let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -322,6 +346,9 @@ fn mac_two_fields(
     ax_on: false,
     ax_accepts: true,
     ax_packets: [],
+    now: 0UL,
+    tick: 1_000_000_000UL,
+    expire: false,
   }
   let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
   (mac, win, a, first, b)
@@ -460,6 +487,9 @@ test "SignalMacHost idles once settled and does not remount a failed bundle" {
     ax_on: false,
     ax_accepts: true,
     ax_packets: [],
+    now: 0UL,
+    tick: 1_000_000_000UL,
+    expire: false,
   }
   let broken = SignalMacHost::new(host, win)
   assert_eq(broken.step(shaper), -3)
@@ -474,6 +504,7 @@ test "SignalMacHost idles once settled and does not remount a failed bundle" {
 priv struct AxForms {
   mut errors : Array[(String, String)]
   mut needs_review : String
+  mut title : String
 }
 
 ///|
@@ -500,13 +531,20 @@ impl @runtime_abi.FormPort for AxForms with fn read_field(self, _, pointer) {
   if pointer == "/needs_review" {
     self.needs_review
   } else {
-    "Fix login"
+    self.title
   }
 }
 
 ///|
-impl @runtime_abi.FormPort for AxForms with fn write_field(_, _, _, _) {
-  ()
+impl @runtime_abi.FormPort for AxForms with fn write_field(
+  self,
+  _,
+  pointer,
+  value,
+) {
+  if pointer == "/title" {
+    self.title = value
+  }
 }
 
 ///|
@@ -539,6 +577,8 @@ impl @runtime_abi.FormPort for AxForms with fn status(self, _) {
 priv struct AxFormBundle {
   host : @runtime_abi.RuntimeHost?
   mut save : Int32
+  dispatched : Array[String]
+  mut flush_rc : Int32
 }
 
 ///|
@@ -567,13 +607,14 @@ impl @runtime_abi.BundlePort for AxFormBundle with fn mount(self, scope, root) {
 }
 
 ///|
-impl @runtime_abi.BundlePort for AxFormBundle with fn dispatch(_, _, _, _) {
+impl @runtime_abi.BundlePort for AxFormBundle with fn dispatch(self, name, _, _) {
+  self.dispatched.push(name)
   0
 }
 
 ///|
-impl @runtime_abi.BundlePort for AxFormBundle with fn flush(_) {
-  0
+impl @runtime_abi.BundlePort for AxFormBundle with fn flush(self) {
+  self.flush_rc
 }
 
 ///|
@@ -611,7 +652,11 @@ fn ax_node_by(
 
 ///|
 test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spins on a refusal" {
-  let forms : AxForms = { errors: [], needs_review: "true", }
+  let forms : AxForms = {
+    errors: [],
+    needs_review: "true",
+    title: "Fix login",
+  }
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let host = @runtime_abi.RuntimeHost::new(
     driver,
@@ -621,7 +666,12 @@ test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spi
     forms~,
   )
   host.register_style(0, @runtime_abi.StyleSpec::default()) |> ignore
-  let bundle : AxFormBundle = { host: Some(host), save: 0, }
+  let bundle : AxFormBundle = {
+    host: Some(host),
+    save: 0,
+    dispatched: [],
+    flush_rc: 0,
+  }
   let templates =
     #|{"version":1,"contract_version":"c@1","templates":[{"id":"row","row_height_pt":20,"slots":[]}]}
   assert_eq(host.load(bundle, templates), 0)
@@ -635,6 +685,9 @@ test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spi
     ax_on: false,
     ax_accepts: true,
     ax_packets: [],
+    now: 0UL,
+    tick: 1_000_000_000UL,
+    expire: false,
   }
   let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -697,16 +750,26 @@ test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spi
   assert_eq(d.nodes[check].flags & @element.ax_node_flag_checked, 0U)
   mac.step(shaper) |> ignore
   assert_eq(win.ax_packets.length(), 4)
-  // A refused packet is counted and not retried until the tree changes.
+  // A refused packet is counted and retried only after a 500 ms backoff,
+  // so a window that keeps refusing never spins the loop.
+  win.tick = 0UL
   win.ax_accepts = false
   forms.errors = []
   host.sync_forms()
+  win.now = win.now + 1_000_000_000UL
   mac.step(shaper) |> ignore
   assert_eq(mac.stat(9), 1)
   assert_false(mac.needs_frame())
+  win.now = win.now + 400_000_000UL
   mac.step(shaper) |> ignore
   assert_eq(win.ax_packets.length(), 5)
-  assert_eq(mac.stat(8), 4)
+  win.now = win.now + 100_000_000UL
+  assert_true(mac.needs_frame())
+  win.ax_accepts = true
+  mac.step(shaper) |> ignore
+  assert_eq(win.ax_packets.length(), 6)
+  assert_eq(mac.stat(8), 5)
+  assert_false(mac.needs_frame())
   assert_eq(host.close(), 0)
 }
 
@@ -941,4 +1004,146 @@ test "SignalMacHost waits for a new accepted frame after replay changes focus" {
   assert_true(d.focused_idx >= 0)
   assert_eq(d.nodes[d.focused_idx].inline_value, "")
   assert_eq(d.frame_id, driver.scene().accepted_frame_id())
+}
+
+///|
+fn ax_form_host() -> (
+  SignalMacHost,
+  RecordingWindow,
+  AxFormBundle,
+  AxForms,
+  @runtime_abi.RuntimeHost,
+) raise {
+  let forms : AxForms = {
+    errors: [],
+    needs_review: "true",
+    title: "Fix login",
+  }
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let host = @runtime_abi.RuntimeHost::new(
+    driver,
+    @runtime_abi.HostConfig::new(contract_version="c@1", platform="macos", write_only_fields=[
+      "audit_note",
+    ]),
+    forms~,
+  )
+  host.register_style(0, @runtime_abi.StyleSpec::default()) |> ignore
+  let bundle : AxFormBundle = {
+    host: Some(host),
+    save: 0,
+    dispatched: [],
+    flush_rc: 0,
+  }
+  let templates =
+    #|{"version":1,"contract_version":"c@1","templates":[{"id":"row","row_height_pt":20,"slots":[]}]}
+  assert_eq(host.load(bundle, templates), 0)
+  let win : RecordingWindow = {
+    submits: 0,
+    discards: 0,
+    ime_models: 0,
+    session: 0U,
+    clipboard: "",
+    answer: Accepted,
+    ax_on: true,
+    ax_accepts: true,
+    ax_packets: [],
+    now: 1_000_000_000UL,
+    tick: 0UL,
+    expire: false,
+  }
+  let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
+  (mac, win, bundle, forms, host)
+}
+
+///|
+fn ax_batch(items : Array[@element.DispatchItem]) -> @element.DispatchBatch {
+  { items, max_barrier_serial: 41UL, }
+}
+
+///|
+test "SignalMacHost routes AX actions by packed id and records the quit request" {
+  let (mac, win, bundle, _, host) = ax_form_host()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(mac.step(shaper), 0)
+  let d = last_ax(win)
+  let save = d.nodes[ax_node_by(d, n => n.label == "Save")].packed_id
+  let title = d.nodes[ax_node_by(d, n => n.inline_value == "Fix login")].packed_id
+  // The packed ids are the wire's; no scene key would name these nodes.
+  assert_eq(
+    mac.process(
+      ax_batch([AxAction(1U, Press(save)), AxAction(1U, Focus(title))]),
+    ),
+    41UL,
+  )
+  mac.step(shaper) |> ignore
+  assert_eq(bundle.dispatched, ["save"])
+  let focused = host.driver().scene().focused_id()
+  assert_eq(
+    (focused.gen.to_uint64() << 32) |
+    focused.idx.reinterpret_as_uint().to_uint64(),
+    title,
+  )
+  mac.process(ax_batch([AxAction(1U, SetValue(title, "Renamed"))])) |> ignore
+  win.now = win.now + 1_000_000_000UL
+  mac.step(shaper) |> ignore
+  let d = last_ax(win)
+  assert_true(ax_node_by(d, n => n.inline_value == "Renamed") >= 0)
+  // A stale generation names no node.
+  mac.process(ax_batch([AxAction(1U, Press(save + (1UL << 32)))])) |> ignore
+  mac.step(shaper) |> ignore
+  assert_eq(bundle.dispatched, ["save"])
+  assert_false(mac.exit_requested())
+  mac.process(ax_batch([Command(AppQuitRequested(77UL))])) |> ignore
+  assert_true(mac.exit_requested())
+  assert_eq(mac.quit_token(), 77UL)
+  assert_eq(host.close(), 0)
+}
+
+///|
+test "SignalMacHost paces AX publishes, republishes a dropped cache, and idles on a refused flush" {
+  let (mac, win, bundle, forms, host) = ax_form_host()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  // A new client gets the tree at once.
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(win.ax_packets.length(), 1)
+  // A change 10 ms later waits out the 100 ms throttle.
+  win.now = win.now + 10_000_000UL
+  forms.errors = [("/title", "required")]
+  host.sync_forms()
+  assert_false(mac.needs_frame())
+  assert_eq(mac.wait_ms(), 90)
+  mac.step(shaper) |> ignore
+  assert_eq(win.ax_packets.length(), 1)
+  win.now = win.now + 90_000_000UL
+  assert_true(mac.needs_frame())
+  mac.step(shaper) |> ignore
+  assert_eq(win.ax_packets.length(), 2)
+  // A focus move goes out at once, throttle or not.
+  win.now = win.now + 1_000_000UL
+  let d = last_ax(win)
+  let title = d.nodes[ax_node_by(d, n => n.inline_value == "Fix login")].packed_id
+  mac.process(ax_batch([AxAction(1U, Focus(title))])) |> ignore
+  mac.step(shaper) |> ignore
+  assert_eq(win.ax_packets.length(), 3)
+  assert_eq(last_ax(win).nodes[last_ax(win).focused_idx].packed_id, title)
+  // The window dropped its AX cache: the next step publishes it in full.
+  win.now = win.now + 1_000_000UL
+  win.expire = true
+  mac.step(shaper) |> ignore
+  assert_eq(win.ax_packets.length(), 4)
+  // A flush the host keeps refusing stops pacing the loop until new input.
+  bundle.flush_rc = -3
+  assert_eq(host.nb_rt_set_text(bundle.save, "Saved"), 0)
+  assert_true(mac.needs_frame())
+  assert_true(mac.step(shaper) < 0)
+  assert_true(host.needs_frame())
+  assert_false(mac.needs_frame())
+  assert_eq(mac.wait_ms(), 250)
+  mac.handle_events([Signal(1U, 0UL, WindowExposed)])
+  assert_true(mac.needs_frame())
+  bundle.flush_rc = 0
+  win.now = win.now + 1_000_000_000UL
+  assert_eq(mac.step(shaper), 0)
+  assert_true(ax_node_by(last_ax(win), n => n.label == "Saved") >= 0)
+  assert_eq(host.close(), 0)
 }

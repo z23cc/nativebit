@@ -56,6 +56,9 @@ extern "c" fn qjs_app_call(
 ) -> Int32 = "nb_qjs_app_call"
 
 ///|
+extern "c" fn qjs_last_jobs_ran(handle : Int64) -> Int32 = "nb_qjs_last_jobs_ran"
+
+///|
 extern "c" fn qjs_jobs_pending(handle : Int64) -> Int32 = "nb_qjs_jobs_pending"
 
 ///|

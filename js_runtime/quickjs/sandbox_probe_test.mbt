@@ -102,10 +102,9 @@ test "D5 probe 3: an OOM in an unawaited .then microtask is still reported" {
 ///|
 test "D6 probe 4: allocations past 32 MiB are refused, one big or many small" {
   let before = @quickjs.live_bytes_total()
-  // One request over the limit: the engine's own accounting refuses it
-  // before the host allocator is asked, with an uncatchable out-of-memory
-  // error. The `catch` never sees it, the buffer never exists, and the
-  // runtime is not poisoned because the host budget was never reached.
+  // One request over the limit: the host allocator, the only judge of the
+  // limit, refuses it, and the runtime is poisoned however the script
+  // caught it.
   let (host, bundle) = probe_bundle(
     probe_source(
       dispatch_body="try { globalThis.big = new Uint8Array(64 * 1024 * 1024); return 1; } catch (e) { return 2; }",
@@ -113,15 +112,17 @@ test "D6 probe 4: allocations past 32 MiB are refused, one big or many small" {
     timeout_ms=0,
   )
   assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
-  guard bundle.last_fault() is Some((Threw | OutOfMemory, message)) else {
+  guard bundle.last_fault() is Some((OutOfMemory, message)) else {
     fail("expected an out-of-memory failure")
   }
   assert_true(message.contains("out of memory"))
+  assert_true(bundle.runtime().oom_tripped())
   assert_true(bundle.runtime().peak_bytes() <= LIMIT)
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  assert_true(bundle.last_fault() is Some((Poisoned, _)))
   host.close() |> ignore
-  // Many 1 MiB buffers until something refuses. Whichever bound trips first
-  // (the engine's or the host allocator's, which the D5 walks pin down), the
-  // host allocator's peak never passes the configured bytes.
+  // Many 1 MiB buffers until the allocator refuses: the peak never passes
+  // the configured bytes.
   let (host, bundle) = probe_bundle(
     probe_source(
       dispatch_body="const a = []; for (;;) { a.push(new Uint8Array(1024 * 1024)); }",
@@ -129,7 +130,8 @@ test "D6 probe 4: allocations past 32 MiB are refused, one big or many small" {
     timeout_ms=0,
   )
   assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
-  assert_true(bundle.last_fault() is Some((Threw | OutOfMemory, _)))
+  assert_true(bundle.last_fault() is Some((OutOfMemory, _)))
+  assert_true(bundle.runtime().oom_tripped())
   let peak = bundle.runtime().peak_bytes()
   assert_true(peak <= LIMIT && peak > LIMIT - 2L * 1024L * 1024L)
   host.close() |> ignore
@@ -231,13 +233,9 @@ test "D10 probe 9: an Error whose message getter allocates stays inside the limi
   )
   assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
   // The getter runs while the error is formatted. Its allocation is refused
-  // inside the sandbox, so the call fails without a message.
-  guard bundle.last_fault() is Some((Threw | OutOfMemory, message)) else {
-    fail("expected a contained failure")
-  }
-  assert_true(
-    message.contains("<no message>") || message.contains("out of memory"),
-  )
+  // inside the sandbox by the allocator, which poisons the runtime.
+  assert_true(bundle.last_fault() is Some((OutOfMemory, _)))
+  assert_true(bundle.runtime().oom_tripped())
   assert_true(bundle.runtime().peak_bytes() <= LIMIT)
   host.close() |> ignore
   assert_eq(@quickjs.live_bytes_total(), before)
@@ -309,6 +307,11 @@ test "QuickJS rejects a dispatch payload larger than its runtime budget before e
   assert_true(bundle.last_fault() is Some((OutOfMemory, _)))
   assert_eq(bundle.js_entries(), entries)
   let rt = bundle.runtime()
+  // A refused argument is an out-of-memory like any other: sticky.
+  assert_true(rt.oom_tripped())
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  assert_true(bundle.last_fault() is Some((Poisoned, _)))
+  assert_eq(bundle.js_entries(), entries)
   assert_true(rt.peak_bytes() <= 1_048_576L)
   host.close() |> ignore
   assert_true(rt.is_disposed())

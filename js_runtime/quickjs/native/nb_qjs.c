@@ -17,6 +17,7 @@
 #include "nb_qjs.h"
 
 #include <malloc/malloc.h>
+#include <math.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -34,6 +35,7 @@
 // A microtask that keeps re-enqueuing itself must not pin the host: one entry
 // runs at most this many jobs, the rest wait for the next `drain`.
 #define NB_QJS_JOBS_PER_ENTRY 10000
+#define NB_QJS_MAX_TRACKED_REJECTIONS 256
 
 static atomic_llong g_js_entries = 0;
 static atomic_llong g_live_bytes = 0;
@@ -56,8 +58,15 @@ typedef struct {
   long long peak_bytes;
   long long live_allocs;
   int oom_tripped;  // sticky, see D5
-  int unhandled_rejections;
+  // Promises rejected with no handler during the current entry (D7). Only a
+  // handler attached to one of them cancels it; past the cap a rejection
+  // can no longer be cancelled and always fails the entry.
+  JSValue unhandled[NB_QJS_MAX_TRACKED_REJECTIONS];
+  int unhandled_count;
+  int untracked_rejections;
   char rejection[64];
+  // Jobs the last `nb_qjs_app_call` ran after its method returned.
+  int32_t last_jobs_ran;
   bool in_js;
   bool in_host;
   nb_qjs_host_cb cb;
@@ -248,35 +257,49 @@ static void note_rejection(NbQjs *h, JSValueConst reason) {
 
 static void rejection_tracker(JSContext *ctx, JSValueConst promise, JSValueConst reason,
                               bool is_handled, void *opaque) {
-  (void)ctx;
-  (void)promise;
   NbQjs *h = opaque;
   if (!h) return;
   if (is_handled) {
-    if (h->unhandled_rejections > 0) h->unhandled_rejections--;
+    for (int i = 0; i < h->unhandled_count; i++) {
+      if (JS_VALUE_GET_PTR(h->unhandled[i]) == JS_VALUE_GET_PTR(promise)) {
+        JS_FreeValue(ctx, h->unhandled[i]);
+        h->unhandled[i] = h->unhandled[--h->unhandled_count];
+        break;
+      }
+    }
     return;
   }
-  h->unhandled_rejections++;
+  if (h->unhandled_count < NB_QJS_MAX_TRACKED_REJECTIONS) {
+    h->unhandled[h->unhandled_count++] = JS_DupValue(ctx, promise);
+  } else {
+    h->untracked_rejections++;
+  }
   note_rejection(h, reason);
+}
+
+static void forget_rejections(NbQjs *h) {
+  for (int i = 0; i < h->unhandled_count; i++) JS_FreeValue(h->ctx, h->unhandled[i]);
+  h->unhandled_count = 0;
+  h->untracked_rejections = 0;
+  h->rejection[0] = 0;
 }
 
 // The single exit of every entry (D5, D7). A tripped limit wins over any
 // other outcome; an unhandled rejection turns a success into a failure.
 static int32_t settle(NbQjs *h, int32_t rc, const char *prefix) {
+  bool rejected = h->unhandled_count > 0 || h->untracked_rejections > 0;
   if (h->oom_tripped) {
+    forget_rejections(h);
     report_oom(h, prefix);
     return NB_QJS_FAIL_OOM;
   }
   if (rc == NB_QJS_FAIL_THROW && h->interrupted) rc = NB_QJS_FAIL_TIMEOUT;
-  if (h->unhandled_rejections > 0) {
-    if (rc == NB_QJS_OK) {
-      snprintf(h->error, NB_QJS_ERR_MAX, "%sunhandled promise rejection: %s", prefix,
-               h->rejection[0] ? h->rejection : "<no reason>");
-      rc = NB_QJS_FAIL_REJECTION;
-    }
-    h->unhandled_rejections = 0;
-    h->rejection[0] = 0;
+  if (rejected && rc == NB_QJS_OK) {
+    snprintf(h->error, NB_QJS_ERR_MAX, "%sunhandled promise rejection: %s", prefix,
+             h->rejection[0] ? h->rejection : "<no reason>");
+    rc = NB_QJS_FAIL_REJECTION;
   }
+  forget_rejections(h);
   return rc;
 }
 
@@ -308,8 +331,8 @@ static int drain_jobs(NbQjs *h, int32_t max_jobs, int32_t *ran) {
 }
 
 // Drains microtasks, then insists a promise result is fulfilled.
-static int32_t settle_promise(NbQjs *h, JSValueConst v, const char *prefix) {
-  if (drain_jobs(h, NB_QJS_JOBS_PER_ENTRY, NULL) < 0) return NB_QJS_FAIL_THROW;
+static int32_t settle_promise(NbQjs *h, JSValueConst v, const char *prefix, int32_t *ran) {
+  if (drain_jobs(h, NB_QJS_JOBS_PER_ENTRY, ran) < 0) return NB_QJS_FAIL_THROW;
   if (!JS_IsPromise(v)) return NB_QJS_OK;
   JSPromiseStateEnum st = JS_PromiseState(h->ctx, v);
   if (st == JS_PROMISE_REJECTED) {
@@ -356,15 +379,27 @@ static JSValue host_trampoline(JSContext *ctx, JSValueConst this_val, int argc,
   HostSig *sig = &h->sigs[magic];
   int n = sig->nargs;
   bool typed = true;
+  // Held from the first conversion on: a `valueOf` that calls back into the
+  // host is refused, so the argument slots are never overwritten under us.
+  h->in_host = true;
   for (int i = 0; i < n; i++) h->arg_s[i] = NULL;
   for (int i = 0; i < n; i++) {
     JSValueConst v = i < argc ? argv[i] : JS_UNDEFINED;
     switch (sig->args[i]) {
-      case 'i':
+      case 'i': {
         // `valueOf` may run here; a throw or an interrupt inside it must
-        // propagate, not be swallowed into a default value.
-        if (JS_ToInt32(ctx, &h->arg_i[i], v) < 0) goto fail;
+        // propagate, not be swallowed into a default value. Only an exact
+        // Int32 is a handle or a count: no wrap-around, no NaN -> 0.
+        double d = 0.0;
+        if (JS_ToFloat64(ctx, &d, v) < 0) goto fail;
+        if (!isfinite(d) || d < -2147483648.0 || d > 2147483647.0 ||
+            d != (double)(int32_t)d) {
+          typed = false;
+          break;
+        }
+        h->arg_i[i] = (int32_t)d;
         break;
+      }
       case 'd':
         if (JS_ToFloat64(ctx, &h->arg_d[i], v) < 0) goto fail;
         break;
@@ -381,11 +416,10 @@ static JSValue host_trampoline(JSContext *ctx, JSValueConst this_val, int argc,
   }
   int32_t rc = -3;  // ERR_INVALID_ARG for a mistyped call
   if (typed) {
-    h->in_host = true;
     h->host_calls++;
     rc = h->cb((int64_t)(intptr_t)h, magic);
-    h->in_host = false;
   }
+  h->in_host = false;
   for (int i = 0; i < n; i++) {
     if (h->arg_s[i]) JS_FreeCString(ctx, h->arg_s[i]);
     h->arg_s[i] = NULL;
@@ -400,6 +434,7 @@ static JSValue host_trampoline(JSContext *ctx, JSValueConst this_val, int argc,
   }
   return JS_NewInt32(ctx, rc);
 fail:
+  h->in_host = false;
   for (int i = 0; i < n; i++) {
     if (h->arg_s[i]) JS_FreeCString(ctx, h->arg_s[i]);
     h->arg_s[i] = NULL;
@@ -514,9 +549,8 @@ MOONBIT_FFI_EXPORT int64_t nb_qjs_new(int32_t mem_limit_bytes, int32_t timeout_m
     set_error(NULL, "%s%s", "JS_NewRuntime2 failed", NULL);
     return 0;
   }
-  // The engine's own accounting trips first on what it tracks, which keeps
-  // its error paths on the normal route; the host allocator is the bound.
-  if (h->mem_limit) JS_SetMemoryLimit(h->rt, h->mem_limit);
+  // No `JS_SetMemoryLimit`: the host allocator is the only judge of the
+  // limit, so every out-of-memory trips the sticky `oom_tripped` (D5, D6).
   JS_SetInterruptHandler(h->rt, interrupt_handler, h);
   JS_SetHostPromiseRejectionTracker(h->rt, rejection_tracker, h);
   h->ctx = JS_NewContext(h->rt);
@@ -543,7 +577,7 @@ static int32_t eval_module(NbQjs *h, const char *src, size_t len, const char *na
     rc = NB_QJS_FAIL_THROW;
   } else {
     // Module evaluation returns a promise: a throwing body is a rejection.
-    rc = settle_promise(h, v, "module rejected: ");
+    rc = settle_promise(h, v, "module rejected: ", NULL);
   }
   JS_FreeValue(h->ctx, v);
   rc = settle(h, rc, "eval: ");
@@ -731,6 +765,12 @@ MOONBIT_FFI_EXPORT int32_t nb_qjs_app_call(int64_t handle, int32_t method, int32
     report_oom(h, k_app_methods[method]);
     return NB_QJS_FAIL_POISONED;
   }
+  // Re-entry is refused before anything is allocated on the running context.
+  if (h->in_js) {
+    set_error(h, "%s%s", k_app_methods[method], ": re-entered from script");
+    return NB_QJS_FAIL_STATE;
+  }
+  h->last_jobs_ran = 0;
   JSContext *ctx = h->ctx;
   JSValue args[3] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
   int argc = 0;
@@ -763,7 +803,17 @@ MOONBIT_FFI_EXPORT int32_t nb_qjs_app_call(int64_t handle, int32_t method, int32
   snprintf(prefix, sizeof(prefix), "%s: ", k_app_methods[method]);
   int32_t rc = NB_QJS_OK;
   for (int i = 0; i < argc; i++) {
-    if (JS_IsException(args[i])) rc = NB_QJS_FAIL_OOM;
+    if (JS_IsException(args[i])) {
+      args[i] = JS_UNDEFINED;
+      rc = NB_QJS_FAIL_OOM;
+    }
+  }
+  if (rc == NB_QJS_FAIL_OOM) {
+    // Only the allocator can refuse a string here; the refusal is sticky
+    // like any other, and its pending exception must not leak into the
+    // next call.
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    h->oom_tripped = 1;
   }
   if (rc == NB_QJS_OK && !enter(h, h->timeout_ms)) rc = NB_QJS_FAIL_STATE;
   if (rc == NB_QJS_OK) {
@@ -772,7 +822,7 @@ MOONBIT_FFI_EXPORT int32_t nb_qjs_app_call(int64_t handle, int32_t method, int32
       capture_exception(h, prefix);
       rc = NB_QJS_FAIL_THROW;
     } else {
-      rc = settle_promise(h, r, "rejected: ");
+      rc = settle_promise(h, r, "rejected: ", &h->last_jobs_ran);
       JSValue result = JS_IsPromise(r) && rc == NB_QJS_OK ? JS_PromiseResult(ctx, r)
                                                           : JS_DupValue(ctx, r);
       // Only a number is a result; reading one runs no script.
@@ -791,6 +841,11 @@ MOONBIT_FFI_EXPORT int32_t nb_qjs_app_call(int64_t handle, int32_t method, int32
   }
   for (int i = 0; i < argc; i++) JS_FreeValue(ctx, args[i]);
   return rc;
+}
+
+MOONBIT_FFI_EXPORT int32_t nb_qjs_last_jobs_ran(int64_t handle) {
+  NbQjs *h = from_handle(handle);
+  return h ? h->last_jobs_ran : 0;
 }
 
 MOONBIT_FFI_EXPORT int32_t nb_qjs_jobs_pending(int64_t handle) {
@@ -836,6 +891,7 @@ MOONBIT_FFI_EXPORT int64_t nb_qjs_dispose(int64_t handle) {
   h->mem_limit = 0;
   h->oom_tripped = 0;
   JSContext *ctx = h->ctx;
+  forget_rejections(h);
   JS_FreeValue(ctx, h->host_obj);
   JS_FreeValue(ctx, h->app_obj);
   for (int i = 0; i < NB_QJS_APP_METHODS; i++) JS_FreeValue(ctx, h->app_methods[i]);

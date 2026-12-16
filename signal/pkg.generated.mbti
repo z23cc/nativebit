@@ -233,6 +233,7 @@ pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::pending_input(Self) -> Int32
 pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String) -> Bool
+pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String) -> Bool
 pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32) -> Bool
 pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool
 pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool

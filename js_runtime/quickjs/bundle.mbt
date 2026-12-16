@@ -328,7 +328,9 @@ pub impl @runtime_abi.BundlePort for QuickJsBundle with fn flush(self) {
   }
   let rc = self.call(APP_FLUSH)
   if rc == @runtime_abi.OK {
-    self.dirty = false
+    // Microtasks that ran after `flush` returned may have written state the
+    // flush did not see: the next frame flushes again.
+    self.dirty = qjs_last_jobs_ran(self.rt.handle) > 0 || self.rt.jobs_pending()
     self.form_digest = self.current_form_digest()
   }
   rc

@@ -28,11 +28,17 @@ pub(open) trait SignalWindowPort {
   fn write_clipboard(Self, String) -> Unit
   /// The system clipboard's text, read synchronously for primary-mod `V`.
   fn read_clipboard(Self) -> String
-  /// Whether an assistive client is reading the window's AX tree.
+  /// Whether an assistive client is reading the window's AX tree. A query
+  /// with no side effect.
   fn ax_active(Self) -> Bool
+  /// Lets the window expire an AX client gone quiet; `true` when it just
+  /// dropped its AX cache, which must then be published again in full.
+  fn ax_expire(Self, UInt64) -> Bool
   /// Replaces the window's AX tree with an NBAX v5 packet stamped `rev`;
   /// `false` when the window refused it.
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
+  /// The monotonic clock AX publishing is paced by.
+  fn now_ns(Self) -> UInt64
 }
 
 ///|
@@ -84,9 +90,17 @@ pub impl SignalWindowPort for NativeWindow with fn read_clipboard(_) {
 
 ///|
 pub impl SignalWindowPort for NativeWindow with fn ax_active(self) {
-  // Lets the window drop its AX cache after the client has been gone a while.
-  self.ax_check_inactivity(host_now_ns()) |> ignore
   self.ax_is_active()
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn ax_expire(self, now_ns) {
+  NativeWindow::ax_check_inactivity(self, now_ns)
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn now_ns(_) {
+  host_now_ns()
 }
 
 ///|
@@ -126,15 +140,33 @@ pub struct SignalMacHost {
   priv mut vw : Float
   priv mut vh : Float
   priv mut scale : Float
+  /// The last flush was refused: the host's own frame demand cannot be met
+  /// until new input or a window signal arrives, so it stops pacing the loop.
+  priv mut refused : Bool
+  /// The `AppQuitRequested` token seen, `0` for none.
+  priv mut quit_token : UInt64
   /// Revision stamped on the last NBAX packet sent to the window.
   priv mut ax_rev : UInt32
-  /// `SceneDriver::ax_revision` and AX activity when the window last got
-  /// the tree, published or refused.
-  priv mut ax_synced_revision : Int32
+  /// Whether the window holds a tree published since its client arrived,
+  /// and what that tree was built from.
   priv mut ax_synced : Bool
+  priv mut ax_synced_revision : Int32
+  priv mut ax_synced_frame : UInt32
+  priv mut ax_synced_focus : UInt64
+  priv mut ax_last_push_ns : UInt64
+  /// No publish before this, after a refusal or an unencodable tree.
+  priv mut ax_not_before_ns : UInt64
   priv mut ax_publishes : Int32
   priv mut ax_refusals : Int32
 }
+
+///|
+/// Publishes at most every 100 ms; a new client or a focus move goes out at
+/// once.
+const AX_THROTTLE_NS : UInt64 = 100_000_000UL
+
+///|
+const AX_REFUSAL_BACKOFF_NS : UInt64 = 500_000_000UL
 
 ///|
 /// Wraps a configured host and a window. The caller loads the bundle through
@@ -162,12 +194,24 @@ pub fn SignalMacHost::new(
     vw: width_pt,
     vh: height_pt,
     scale,
+    refused: false,
+    quit_token: 0UL,
     ax_rev: 0U,
-    ax_synced_revision: 0,
     ax_synced: false,
+    ax_synced_revision: 0,
+    ax_synced_frame: 0U,
+    ax_synced_focus: 0UL,
+    ax_last_push_ns: 0UL,
+    ax_not_before_ns: 0UL,
     ax_publishes: 0,
     ax_refusals: 0,
   }
+}
+
+///|
+/// The `AppQuitRequested` token that ended the run, `0` for none.
+pub fn SignalMacHost::quit_token(self : SignalMacHost) -> UInt64 {
+  self.quit_token
 }
 
 ///|
@@ -181,50 +225,141 @@ pub fn SignalMacHost::exit_requested(self : SignalMacHost) -> Bool {
 }
 
 ///|
-/// Whether the next `step` has work: a window signal, or anything the host
+/// Whether the next `step` has work: a window signal, anything the host
 /// reports (`RuntimeHost::needs_frame` — a frame to resend, queued input or
-/// actions, effects, a dirty scene, a bundle to mount), or an AX tree the
-/// window has not got yet. A bundle whose mount failed has nothing to draw,
-/// so it owes no frame at all.
+/// actions, effects, a dirty scene, a bundle to mount) unless its last flush
+/// was refused, or an AX tree due now. A bundle whose mount failed has
+/// nothing to draw, so it owes no frame at all.
 pub fn SignalMacHost::needs_frame(self : SignalMacHost) -> Bool {
   !self.exit_requested &&
   !(self.host.state() is Loaded && self.mount_error != 0) &&
-  (self.window_dirty || self.host.needs_frame() || self.ax_pending())
-}
-
-///|
-fn SignalMacHost::ax_pending(self : SignalMacHost) -> Bool {
-  self.window.ax_active() &&
   (
-    !self.ax_synced ||
-    self.host.driver().ax_revision() != self.ax_synced_revision
+    self.window_dirty ||
+    (!self.refused && self.host.needs_frame()) ||
+    self.ax_wait_ns(self.window.now_ns()) == Some(0UL)
   )
 }
 
 ///|
-/// Hands the window the AX tree of the frame it just accepted (`code` `0`),
-/// or of the last accepted frame when only the annotations or the AX
-/// client changed (`-2`, nothing staged). A `Retry` or a failed submit keeps
-/// the window's tree as it was. A refused publish is not retried until the
-/// tree changes again, so a window that keeps refusing never spins the loop.
+/// How long the run loop may sleep: briefly with work pending, until the
+/// next AX publish is due, else a bounded idle wake so the bundle can drain
+/// asynchronous work.
+pub fn SignalMacHost::wait_ms(self : SignalMacHost) -> Int32 {
+  if self.needs_frame() {
+    return 8
+  }
+  match self.ax_wait_ns(self.window.now_ns()) {
+    Some(ns) => (ns / 1_000_000UL).to_int().clamp(min=1, max=250)
+    None => 250
+  }
+}
+
+///|
+fn SignalMacHost::ax_focus(self : SignalMacHost) -> UInt64 {
+  let id = self.host.driver().scene().focused_id()
+  if id.is_present() {
+    (id.gen.to_uint64() << 32) | id.idx.reinterpret_as_uint().to_uint64()
+  } else {
+    0UL
+  }
+}
+
+///|
+/// Nanoseconds until the window is owed a new AX tree, `None` when it holds
+/// the current one or has no client.
+fn SignalMacHost::ax_wait_ns(self : SignalMacHost, now : UInt64) -> UInt64? {
+  guard self.window.ax_active() else { return None }
+  let d = self.host.driver()
+  let focus = self.ax_focus()
+  let focus_moved = focus != self.ax_synced_focus
+  guard !self.ax_synced ||
+    focus_moved ||
+    d.ax_revision() != self.ax_synced_revision ||
+    d.scene().accepted_frame_id() != self.ax_synced_frame else {
+    return None
+  }
+  let due = if !self.ax_synced || focus_moved {
+    self.ax_not_before_ns
+  } else {
+    let paced = self.ax_last_push_ns + AX_THROTTLE_NS
+    if paced > self.ax_not_before_ns {
+      paced
+    } else {
+      self.ax_not_before_ns
+    }
+  }
+  Some(if now >= due { 0UL } else { due - now })
+}
+
+///|
+/// Hands the window the AX tree of the last accepted frame when it is owed
+/// one (`ax_wait_ns`). A `Retry` or a failed submit keeps the window's tree
+/// as it was. The window is marked in sync only once it took a packet; a
+/// refusal backs off 500 ms and an unencodable tree (a frame on its way)
+/// 100 ms, so neither spins the loop.
 fn SignalMacHost::sync_ax(self : SignalMacHost, code : Int32) -> Unit {
-  guard code == 0 || code == -2 else { return }
+  guard !(code is (1 | 2)) else { return }
+  let now = self.window.now_ns()
+  if self.window.ax_expire(now) {
+    self.ax_synced = false
+  }
   if !self.window.ax_active() {
     self.ax_synced = false
     return
   }
-  guard code == 0 || self.ax_pending() else { return }
+  guard self.ax_wait_ns(now) == Some(0UL) else { return }
   let d = self.host.driver()
-  self.ax_synced = true
-  self.ax_synced_revision = d.ax_revision()
-  // `None`: input replayed on accept moved the scene on; its frame follows.
-  guard d.encode_ax_packet_v5(self.ax_rev + 1U) is Some(bytes) else { return }
+  guard d.encode_ax_packet_v5(self.ax_rev + 1U) is Some(bytes) else {
+    self.ax_not_before_ns = now + AX_THROTTLE_NS
+    return
+  }
   self.ax_rev = self.ax_rev + 1U
   if self.window.publish_ax(bytes, self.ax_rev) {
+    self.ax_synced = true
+    self.ax_synced_revision = d.ax_revision()
+    self.ax_synced_frame = d.scene().accepted_frame_id()
+    self.ax_synced_focus = self.ax_focus()
+    self.ax_last_push_ns = now
+    self.ax_not_before_ns = 0UL
     self.ax_publishes = self.ax_publishes + 1
   } else {
+    self.ax_not_before_ns = now + AX_REFUSAL_BACKOFF_NS
     self.ax_refusals = self.ax_refusals + 1
   }
+}
+
+///|
+/// Feeds one dispatch batch through the host in order: window events, the
+/// quit request, and assistive-technology actions, which name nodes by NBAX
+/// `packed_id`. Returns the barrier serial the caller acknowledges once the
+/// batch is processed.
+pub fn SignalMacHost::process(
+  self : SignalMacHost,
+  batch : @element.DispatchBatch,
+) -> UInt64 {
+  let d = self.host.driver()
+  for item in batch.items {
+    match item {
+      Events(_, events) => self.handle_events(events)
+      Command(AppQuitRequested(token)) =>
+        if token != 0UL && self.quit_token == 0UL {
+          self.quit_token = token
+          self.exit_requested = true
+        }
+      Command(_) => ()
+      AxAction(_, action) => {
+        self.refused = false
+        match action {
+          Press(pk) => d.push_ax_action_packed(1, pk) |> ignore
+          Focus(pk) => d.push_ax_action_packed(2, pk) |> ignore
+          SetValue(pk, value) =>
+            d.push_ax_action_packed(3, pk, value~) |> ignore
+          Expand(_) | Collapse(_) => ()
+        }
+      }
+    }
+  }
+  batch.max_barrier_serial
 }
 
 ///|
@@ -236,6 +371,9 @@ pub fn SignalMacHost::handle_events(
   events : Array[@engine.HostEvent],
 ) -> Unit {
   let d = self.host.driver()
+  if !events.is_empty() {
+    self.refused = false
+  }
   for ev in events {
     match ev {
       Pointer(_, _, _, phase, button, _, x, y) =>
@@ -406,6 +544,7 @@ pub fn[T : @engine.TextLayoutPort] SignalMacHost::step(
     Frame(_, None) => -2
     Refused(c) => c
   }
+  self.refused = outcome is Refused(_)
   self.sync_ax(code)
   self.window_dirty = false
   // Input replayed when the frame settled may have produced work.
@@ -448,7 +587,8 @@ pub fn run_signal(
 ) -> Unit raise {
   let ctx = AppContext::new()
   defer ctx.destroy()
-  // `SignalMacHost` publishes NBAX v5 packets.
+  // `SignalMacHost` publishes NBAX v5 packets and takes AX actions by their
+  // `packed_id` from the dispatch ledger.
   @element.check_nbax_v5(ctx.shell_caps())
   let win = NativeWindow::new(ctx, string_to_utf8_bytes(title), width, height)
   defer win.destroy()
@@ -472,13 +612,19 @@ pub fn run_signal(
     )
   }
   defer host.close() |> ignore
+  defer {
+    let token = mac.quit_token()
+    if token != 0UL {
+      // The window closes itself; `confirm_quit` would end the process here.
+      ctx.cancel_quit(token) |> ignore
+    }
+  }
   mac.step(shaper) |> ignore
   while !mac.exit_requested() {
-    // Idle wakes still come at a bounded pace so the bundle can drain
-    // asynchronous work.
-    let wait_ms = if mac.needs_frame() { 8 } else { 250 }
-    let events = ctx.poll_events(wait_ms~)
-    mac.handle_events(events)
+    // Commands and AX actions arrive through the same ordered ledger as
+    // events; a plain event poll would fail on the first one.
+    let batch = ctx.poll_dispatch(wait_ms=mac.wait_ms())
+    ctx.ack_barrier(mac.process(batch))
     if mac.exit_requested() {
       break
     }

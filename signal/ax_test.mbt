@@ -345,3 +345,33 @@ test "NBAX v5 masks a supplementary-plane secret when blurred, cleared and dispo
   assert_eq(ax_find(disposed, field.id()), -1)
   assert_false(ax_bytes_contain(bytes, plaintext))
 }
+
+///|
+test "AX actions by NBAX packed id press, wait out a Retry, and refuse stale ids" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = driver.root_scope()
+  let save = @signal.NodeHandle::text(scope, driver.scene(), 3UL, "Save")
+  assert_true(root.append(save))
+  assert_true(driver.register_action(save, 7))
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  let (nodes, _) = ax_view(driver.encode_ax_packet_v5(1U).unwrap())
+  let packed = nodes[ax_find(nodes, save.id())].packed
+  // The wire id is not the node's scene key.
+  assert_false(driver.push_ax_action_packed(1, 3UL))
+  assert_true(driver.push_ax_action_packed(1, packed))
+  assert_true(driver.take_actions() == [Invoke(7, "", 3UL)])
+  // In flight, the action waits and lands once the frame settles.
+  driver.scene().set_text(save.id(), "Save!") |> ignore
+  assert_true(
+    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
+    is Staged(_),
+  )
+  driver.on_submit_result(Retry)
+  assert_true(driver.push_ax_action_packed(1, packed))
+  assert_eq(driver.take_actions(), [])
+  driver.on_submit_result(Accepted)
+  assert_true(driver.take_actions() == [Invoke(7, "", 3UL)])
+  assert_false(driver.push_ax_action_packed(1, packed + (1UL << 32)))
+}

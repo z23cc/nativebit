@@ -44,6 +44,7 @@ MOONBIT_FFI_EXPORT int32_t nb_qjs_app_call(int64_t h, int32_t method, int32_t i0
                                            int32_t *out_rc);
 MOONBIT_FFI_EXPORT int32_t nb_qjs_call_global(int64_t h, moonbit_bytes_t fname, int32_t a0,
                                               int32_t a1);
+MOONBIT_FFI_EXPORT int32_t nb_qjs_last_jobs_ran(int64_t h);
 MOONBIT_FFI_EXPORT int32_t nb_qjs_jobs_pending(int64_t h);
 MOONBIT_FFI_EXPORT int32_t nb_qjs_drain(int64_t h, int32_t budget_ms, int32_t max_jobs,
                                         int32_t *out_ran);

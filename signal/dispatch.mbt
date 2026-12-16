@@ -82,6 +82,7 @@ priv enum PendingInput {
   ImeUnmark(UInt32)
   Paste(String)
   Ax(Int32, UInt64, String)
+  AxPacked(Int32, UInt64, String)
 }
 
 ///|
@@ -575,6 +576,8 @@ fn SceneDriver::replay_pending_input(self : SceneDriver) -> Unit {
       ImeUnmark(session) => self.apply_ime_unmark(session) |> ignore
       Paste(text) => self.apply_paste(text) |> ignore
       Ax(kind, key, value) => self.apply_ax(kind, key, value) |> ignore
+      AxPacked(kind, packed, value) =>
+        self.apply_ax_id(kind, engine_unpack(packed), value) |> ignore
     }
   }
 }
@@ -1060,13 +1063,38 @@ pub fn SceneDriver::push_ax_action(
 }
 
 ///|
+/// `push_ax_action` for a node named the way an NBAX packet names it: by its
+/// `packed_id`, the engine's `(gen << 32) | idx`. This is what a native AX
+/// bridge hands back. A stale generation names no node.
+pub fn SceneDriver::push_ax_action_packed(
+  self : SceneDriver,
+  kind : Int32,
+  packed_id : UInt64,
+  value~ : String = "",
+) -> Bool {
+  if self.defer_input(AxPacked(kind, packed_id, value)) {
+    return true
+  }
+  self.apply_ax_id(kind, engine_unpack(packed_id), value)
+}
+
+///|
 fn SceneDriver::apply_ax(
   self : SceneDriver,
   kind : Int32,
   node_key : UInt64,
   value : String,
 ) -> Bool {
-  let id = self.scene.find_by_key(node_key)
+  self.apply_ax_id(kind, self.scene.find_by_key(node_key), value)
+}
+
+///|
+fn SceneDriver::apply_ax_id(
+  self : SceneDriver,
+  kind : Int32,
+  id : @engine.StableId,
+  value : String,
+) -> Bool {
   guard id.is_present() && self.scene.is_valid(id) && !self.is_hidden(id) else {
     return false
   }

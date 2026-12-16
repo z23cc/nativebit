@@ -218,8 +218,11 @@ pub fn SignalMacHost::handle_events(Self, Array[@engine.HostEvent]) -> Unit
 pub fn SignalMacHost::host(Self) -> @runtime_abi.RuntimeHost
 pub fn SignalMacHost::needs_frame(Self) -> Bool
 pub fn SignalMacHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float) -> Self
+pub fn SignalMacHost::process(Self, @element.DispatchBatch) -> UInt64
+pub fn SignalMacHost::quit_token(Self) -> UInt64
 pub fn SignalMacHost::stat(Self, Int32) -> Int32
 pub fn[T : @engine.TextLayoutPort] SignalMacHost::step(Self, T) -> Int32
+pub fn SignalMacHost::wait_ms(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SurfaceStorageMode {
@@ -281,5 +284,7 @@ pub(open) trait SignalWindowPort {
   fn write_clipboard(Self, String) -> Unit
   fn read_clipboard(Self) -> String
   fn ax_active(Self) -> Bool
+  fn ax_expire(Self, UInt64) -> Bool
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
+  fn now_ns(Self) -> UInt64
 }

@@ -1336,6 +1336,9 @@ pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(
   if rc != OK {
     return Refused(rc)
   }
+  // Fields bound since the last sync show their backend state, AX included,
+  // in the very frame that first draws them.
+  self.sync_forms()
   let (vw, vh) = self.driver.viewport()
   self.in_frame = true
   let outcome = self.driver.begin_frame(

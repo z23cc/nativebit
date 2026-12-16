@@ -139,6 +139,9 @@ test "contract meta distinguishes version or SHA mismatch from malformed shape" 
   for
     doc in [
       meta_document("2", contract_v, "\"fixture-sha\""),
+      meta_document("\"1\"", contract_v, "\"fixture-sha\""),
+      "{\"abi_version\":1,\"contract_version\":42}",
+      "{}",
       meta_document("1", "other@1", "\"fixture-sha\""),
       meta_document("1", contract_v, "\"other-sha\""),
     ] {
@@ -147,6 +150,7 @@ test "contract meta distinguishes version or SHA mismatch from malformed shape" 
   for
     doc in [
       "[]",
+      "not JSON",
       meta_document("1", contract_v, "42"),
       "{\"abi_version\":1,\"contract_version\":\"\{contract_v}\",\"platform\":[]}",
       "{\"abi_version\":1,\"contract_version\":\"\{contract_v}\",\"platform\":\"other\"}",

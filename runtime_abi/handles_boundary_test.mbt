@@ -118,7 +118,7 @@ test "the handle ABI rejects stale, wrong-kind, zero, negative and wrong-generat
 }
 
 ///|
-test "a reused slot invalidates the immediately prior handle across generation wrap" {
+test "retiring an exhausted slot keeps its first and latest handles stale" {
   let (host, bundle) = fixture()
   assert_eq(host.load(bundle, task_templates), 0)
   assert_eq(host.mount(), 0)
@@ -130,6 +130,8 @@ test "a reused slot invalidates the immediately prior handle across generation w
     assert_eq(host.nb_rt_scope_dispose(current), 0)
     let next = host.nb_rt_scope_child(root)
     assert_true(next > 0)
+    assert_true(next != first)
+    assert_eq(host.nb_rt_scope_dispose(first), -1)
     assert_eq(host.nb_rt_scope_dispose(current), -1)
     current = next
   }

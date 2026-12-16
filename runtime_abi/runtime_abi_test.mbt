@@ -349,11 +349,17 @@ test "real row IDs follow the accepted snapshot through a replacement and NeedFu
 
 ///|
 test "RuntimeHost retries the identical packet and replays ordered actions only on acceptance" {
-  let (host, bundle) = fixture()
+  let forms = RecordingForms::new()
+  let (host, bundle) = fixture(forms~)
   assert_eq(host.load(bundle, task_templates), 0)
   assert_eq(host.mount(), 0)
   let scope = host.root_scope()
   let root = host.root_node()
+  let child = host.nb_rt_scope_child(scope)
+  let form = host.nb_rt_open_form("update", "rev", "{}")
+  assert_true(child > 0 && form > 0)
+  let intent = status_intent(host, form)
+  assert_true(intent > 0)
   let a = host.nb_rt_create_text(scope, root, 17, 0, "A", 0)
   assert_true(host.nb_rt_register_action(scope, a, "first") > 0)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -364,13 +370,16 @@ test "RuntimeHost retries the identical packet and replays ordered actions only 
   assert_true(vl > 0)
   let driver = host.driver()
   let mut packet : FixedArray[Byte]? = None
+  let mut callback_write_rc = 0
   assert_true(
     host.flush(shaper, submit=bytes => {
       packet = Some(bytes.copy())
+      callback_write_rc = host.nb_rt_set_text(a, "re-entered")
       Retry
     })
     is Frame(Staged(_), Some(Retry)),
   )
+  assert_eq(callback_write_rc, -6)
   assert_true(driver.phase() is InFlight)
   assert_eq(driver.accepted_action_count(), 1)
   let pending_writes = [
@@ -384,10 +393,20 @@ test "RuntimeHost retries the identical packet and replays ordered actions only 
     host.nb_rt_vlist_set_rows_json(vl, "[]"),
     host.nb_rt_vlist_set_synthetic_count(vl, 1),
     host.nb_rt_vlist_set_selected(vl, "syn-0"),
-    host.nb_rt_bind_field(scope, root, 0, "/title", 1),
-    host.nb_rt_bind_secret_field(scope, root, 0, "/audit_note"),
+    host.nb_rt_bind_field(scope, root, form, "/title", 1),
+    host.nb_rt_bind_secret_field(scope, root, form, "/audit_note"),
+    host.nb_rt_scope_child(scope),
+    host.nb_rt_scope_dispose(child),
+    host.nb_rt_open_form("update", "rev", "{}"),
+    host.nb_rt_submit_form(form),
+    host.nb_rt_resolve_conflict(form, 1),
+    host.nb_rt_resolve_frozen(intent, 1),
+    host.nb_rt_close_form(form),
   ]
   assert_eq(pending_writes, Array::make(pending_writes.length(), -2))
+  assert_eq(status_intent(host, form), intent)
+  assert_eq(forms.opens, 1)
+  assert_eq(forms.closes, 0)
   let scene = driver.scene()
   let ra = scene.abs_rect(scene.find_by_key(17UL)).unwrap()
   let rb = scene.abs_rect(scene.find_by_key(18UL)).unwrap()
@@ -417,4 +436,7 @@ test "RuntimeHost retries the identical packet and replays ordered actions only 
     ("second", "", gen),
   ])
   assert_eq(host.nb_rt_set_text(a, "open"), 0)
+  assert_eq(host.nb_rt_scope_dispose(child), 0)
+  assert_eq(host.nb_rt_submit_form(form), 0)
+  assert_eq(host.nb_rt_close_form(form), 0)
 }

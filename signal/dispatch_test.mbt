@@ -77,15 +77,23 @@ test "IME marks bypass the filter, caret moves stay clean, and only focus loss d
     drop_rejected: true,
   })
   let scope = driver.root_scope()
+  let root = driver.root().unwrap()
   let next_field = driver
     .mount_text_field(
       scope,
-      driver.root().unwrap(),
+      root,
       0xF1E2DUL,
       @signal.TextBuffer::new(scope),
       layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(24.0)),
     )
     .unwrap()
+  let label = @signal.NodeHandle::text(
+    scope,
+    driver.scene(),
+    0x1ABE1UL,
+    "Label",
+  )
+  assert_true(root.append(label))
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(driver.frame(shaper) is Staged(_))
   let scene = driver.scene()
@@ -120,6 +128,15 @@ test "IME marks bypass the filter, caret moves stay clean, and only focus loss d
   driver.push_pointer(first.x + 2.0, first.y + 2.0, Down)
   driver.push_pointer(first.x + 2.0, first.y + 2.0, Up)
   assert_true(digits.is_composing())
+  assert_eq(driver.take_actions(), [])
+  let label_rect = scene.abs_rect(label.id()).unwrap()
+  let (lx, ly) = (label_rect.x + 2.0, label_rect.y + 2.0)
+  assert_eq(scene.hit_test_accepted(lx, ly, require_action=false), label.id())
+  driver.push_pointer(lx, ly, Down)
+  driver.push_pointer(lx, ly, Up)
+  assert_eq(scene.focused_id(), field.id())
+  assert_eq(digits.marked(), "中")
+  assert_eq(digits.discard_requests(), 0)
   assert_eq(driver.take_actions(), [])
   let next = scene.abs_rect(next_field.id()).unwrap()
   for _ in 0..<2 {

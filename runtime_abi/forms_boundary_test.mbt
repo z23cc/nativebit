@@ -28,7 +28,11 @@ impl @runtime_abi.FormPort for RecordingForms with fn pointer_kind(
   pointer,
 ) {
   match pointer {
-    "/audit_note" | "/a~1b~0c" | "/nested/audit_note" => WriteOnly
+    "/audit_note"
+    | "/a~1b~0c"
+    | "/nested/audit_note"
+    | "/rows/0/audit_note"
+    | "/rows/1" => WriteOnly
     "/title" | "/done" => Readable
     _ => Unknown
   }
@@ -115,10 +119,16 @@ test "write-only form input stays behind the secret boundary" {
   let scope = host.root_scope()
   let root = host.root_node()
   let seed =
-    #|{"title":"keep","audit_note":"forbidden-seed","a/b~c":"also-forbidden"}
+    #|{"title":"keep","audit_note":"forbidden-seed","a/b~c":"also-forbidden",
+    #| "nested":{"title":"nested","audit_note":"forbidden-nested"},
+    #| "rows":[{"id":"a","audit_note":"forbidden-array-member"},
+    #|         "forbidden-array-element",{"id":"c"}]}
   let form = host.nb_rt_open_form("update", "rev", seed)
   assert_true(form > 0)
-  assert_eq(forms.seed, @json.parse("{\"title\":\"keep\"}"))
+  let sanitized =
+    #|{"title":"keep","nested":{"title":"nested"},
+    #| "rows":[{"id":"a"},null,{"id":"c"}]}
+  assert_eq(forms.seed, @json.parse(sanitized))
   for pointer in ["/audit_note", "/nested/audit_note"] {
     assert_eq(host.nb_rt_bind_field(scope, root, form, pointer, 1), -4)
   }

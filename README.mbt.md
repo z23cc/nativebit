@@ -323,12 +323,12 @@ The fourth case includes both reconciliation and layout. It alternates two prebu
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Release build at [`36ae92d`](https://github.com/z23cc/nativebit/commit/36ae92dfee2d508672c7bd34cc27b27f60666527) | Measured | CI limit |
+| Release build at [`cd5438d`](https://github.com/z23cc/nativebit/commit/cd5438d675fcaa57617f24f880c8253be9a2049c) | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 100,179 B | 100,400 B |
-| Preview defined functions / imports | 493 / 0 | 500 / 0 |
-| Workbench Wasm, JS and HTML | 587,384 B | 600,000 B |
-| Workbench assets, gzip | 208,353 B | 225,000 B |
+| Preview Wasm, uncompressed | 100,531 B | 100,800 B |
+| Preview defined functions / imports | 494 / 0 | 500 / 0 |
+| Workbench Wasm, JS and HTML | 596,895 B | 600,000 B |
+| Workbench assets, gzip | 212,151 B | 225,000 B |
 
 The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) and zero-import red lines; [`bench/run_bench.py`](bench/run_bench.py) records the measured section breakdown behind each change to it. The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 

@@ -27,6 +27,7 @@ pub struct NodeHandle {
   priv scene : @engine.Scene
   priv scope : Scope
   priv id : @engine.StableId
+  priv key : UInt64
   priv slots : Array[ChildSlot]
   /// Set on the root: its `Clip` is a privilege the driver owns, not a style
   /// the tree may express, so every layout write forces it back on.
@@ -52,6 +53,7 @@ pub fn NodeHandle::box(
     scene,
     scope,
     id,
+    key,
     slots: [],
     clip_locked: false,
     vl_owned: false,
@@ -76,6 +78,7 @@ pub fn NodeHandle::text(
     scene,
     scope,
     id,
+    key,
     slots: [],
     clip_locked: false,
     vl_owned: false,
@@ -120,6 +123,12 @@ pub fn NodeHandle::is_virtual_list(self : NodeHandle) -> Bool {
 ///|
 pub fn NodeHandle::id(self : NodeHandle) -> @engine.StableId {
   self.id
+}
+
+///|
+/// The scene key the node was created with.
+pub fn NodeHandle::key(self : NodeHandle) -> UInt64 {
+  self.key
 }
 
 ///|

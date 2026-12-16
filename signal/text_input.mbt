@@ -1,0 +1,855 @@
+///|
+/// Managed text input: the editable buffer lives here, in MoonBit, and never
+/// crosses into application script one keystroke at a time.
+///
+/// `TextBuffer` is a thin owner of `@engine.TextEditState`, which already does
+/// the UTF-16 caret, selection and marked-text arithmetic. What this file adds
+/// is the policy around it:
+///
+/// - the input policy is a pre-registered `InputFilterSpec` value, applied only
+///   on the commit path. Marked text is never filtered: truncating a live
+///   composition mid-clause is exactly what breaks a Chinese IME;
+/// - only a change to the committed text sets the dirty bit, so moving the
+///   caret, selecting or composing leaves a draft clean;
+/// - the host is asked to discard a composition only from `cancel_composition`,
+///   which no key event reaches.
+///
+/// `SecretBuffer` is the isolated variant for `writeOnly` fields. It has no
+/// plaintext getter; the one way to read it is `with_plaintext`, which
+/// `runtime_abi` never exposes to script.
+
+///|
+/// Which characters an `InputFilterSpec` admits.
+#derive(Eq, Debug)
+pub(all) enum CharClass {
+  Any
+  AsciiDigits
+  AsciiDigitsAndDot
+  /// Signed integer: ASCII digits plus a leading `-`.
+  AsciiInteger
+  NoControl
+}
+
+///|
+/// Pre-registered, purely declarative input policy. The native side evaluates
+/// it; there is no callback to call and nothing for a script to hook.
+#derive(Eq, Debug)
+pub(all) struct InputFilterSpec {
+  /// Upper bound of the committed text, in UTF-16 code units.
+  max_utf16_len : Int32
+  allow : CharClass
+  /// `true` drops a rejected character and keeps going; `false` stops the
+  /// insertion at the first rejected character.
+  drop_rejected : Bool
+}
+
+///|
+pub fn InputFilterSpec::default() -> InputFilterSpec {
+  { max_utf16_len: 1024, allow: NoControl, drop_rejected: true, }
+}
+
+///|
+fn InputFilterSpec::admits(self : InputFilterSpec, ch : Char) -> Bool {
+  let code = ch.to_int()
+  match self.allow {
+    Any => true
+    NoControl => code >= 0x20 && code != 0x7F
+    AsciiDigits => code >= 0x30 && code <= 0x39
+    AsciiDigitsAndDot => (code >= 0x30 && code <= 0x39) || code == 0x2E
+    AsciiInteger => (code >= 0x30 && code <= 0x39) || code == 0x2D
+  }
+}
+
+///|
+/// Applies the policy to `candidate` with `budget` UTF-16 units of room.
+/// Returns the admitted prefix-filtered text and how many characters were
+/// refused. Pure: same input, same output.
+fn InputFilterSpec::admit(
+  self : InputFilterSpec,
+  candidate : String,
+  budget : Int32,
+) -> (String, Int32) {
+  let out = StringBuilder()
+  let mut rejected = 0
+  let mut kept = 0
+  for ch in candidate {
+    if !self.admits(ch) {
+      rejected = rejected + 1
+      if self.drop_rejected {
+        continue
+      } else {
+        break
+      }
+    }
+    let units = if ch.to_int() >= 0x10000 { 2 } else { 1 }
+    if kept + units > budget {
+      rejected = rejected + 1
+      break
+    }
+    kept = kept + units
+    out.write_char(ch)
+  }
+  (out.to_string(), rejected)
+}
+
+///|
+/// Applies the policy to a whole string, as if typed into an empty field.
+pub fn InputFilterSpec::apply(
+  self : InputFilterSpec,
+  candidate : String,
+) -> (String, Int32) {
+  self.admit(candidate, self.max_utf16_len)
+}
+
+///|
+/// The arbitration tiers of the frozen key chain (`docs/phase2-batch2-spec.md`
+/// §2.2), in the order `SceneDriver::push_key` tries them.
+#derive(Eq, Debug)
+pub(all) enum KeyTier {
+  /// No accepted frame to arbitrate against.
+  L0
+  /// Active-descendant pre-scan: Up/Down on a focused `VirtualList`.
+  L1a
+  /// The focused text field. Consumes everything while composing.
+  L1
+  /// Clipboard.
+  L2
+  /// Activation of the focused control.
+  L2_5
+  /// `keymap` bubbling against the accepted keymap.
+  L3
+  /// Tab traversal inside the active focus scope.
+  L4
+  Unhandled
+  /// A frame is in flight; the key was queued for the next open write window.
+  Queued
+}
+
+///|
+/// Per-tier dispatch counters.
+pub struct DispatchLog {
+  priv mut l1a : Int32
+  priv mut l1 : Int32
+  priv mut l2 : Int32
+  priv mut l2_5 : Int32
+  priv mut l3 : Int32
+  priv mut l4 : Int32
+  priv mut edits : Int32
+}
+
+///|
+pub fn DispatchLog::new() -> DispatchLog {
+  { l1a: 0, l1: 0, l2: 0, l2_5: 0, l3: 0, l4: 0, edits: 0, }
+}
+
+///|
+pub fn DispatchLog::reset(self : DispatchLog) -> Unit {
+  self.l1a = 0
+  self.l1 = 0
+  self.l2 = 0
+  self.l2_5 = 0
+  self.l3 = 0
+  self.l4 = 0
+  self.edits = 0
+}
+
+///|
+/// Every dispatch the P2.7 gate requires to stay at zero while a composition
+/// is live: `L1a`, `L2.5`, `L3` and `L4`.
+pub fn DispatchLog::non_ime_dispatches(self : DispatchLog) -> Int32 {
+  self.l1a + self.l2_5 + self.l3 + self.l4
+}
+
+///|
+pub fn DispatchLog::l1a(self : DispatchLog) -> Int32 {
+  self.l1a
+}
+
+///|
+pub fn DispatchLog::l1(self : DispatchLog) -> Int32 {
+  self.l1
+}
+
+///|
+pub fn DispatchLog::l2(self : DispatchLog) -> Int32 {
+  self.l2
+}
+
+///|
+pub fn DispatchLog::l2_5(self : DispatchLog) -> Int32 {
+  self.l2_5
+}
+
+///|
+pub fn DispatchLog::l3(self : DispatchLog) -> Int32 {
+  self.l3
+}
+
+///|
+pub fn DispatchLog::l4(self : DispatchLog) -> Int32 {
+  self.l4
+}
+
+///|
+/// Text edits the `L1` tier applied to a field.
+pub fn DispatchLog::edits(self : DispatchLog) -> Int32 {
+  self.edits
+}
+
+///|
+fn DispatchLog::record(self : DispatchLog, tier : KeyTier) -> Unit {
+  match tier {
+    L1a => self.l1a = self.l1a + 1
+    L1 => self.l1 = self.l1 + 1
+    L2 => self.l2 = self.l2 + 1
+    L2_5 => self.l2_5 = self.l2_5 + 1
+    L3 => self.l3 = self.l3 + 1
+    L4 => self.l4 = self.l4 + 1
+    L0 | Unhandled | Queued => ()
+  }
+}
+
+///|
+/// One normalized key-down event.
+#derive(Eq, Debug)
+pub(all) struct KeyInput {
+  /// An `@engine.vk_*` virtual key, or `0`.
+  key_code : UInt32
+  mods : UInt32
+  /// Text the key would insert, already resolved by the host keyboard layout.
+  chars : String
+  /// An `@engine.sel_*` selector, or `0` for none.
+  selector : UInt32
+  /// The host flagged this as IME-only, so it must never reach a command tier.
+  synthetic_ime : Bool
+  repeat : Bool
+}
+
+///|
+/// A printable chord, e.g. `KeyInput::chord(mod_meta, 'c')`.
+pub fn KeyInput::chord(
+  mods : UInt32,
+  ch : Char,
+  key_code~ : UInt32 = 0U,
+) -> KeyInput {
+  {
+    key_code,
+    mods,
+    chars: ch.to_string(),
+    selector: 0U,
+    synthetic_ime: false,
+    repeat: false,
+  }
+}
+
+///|
+/// A bare virtual key with no text, e.g. `KeyInput::key(@engine.vk_space)`.
+pub fn KeyInput::key(
+  code : UInt32,
+  mods~ : UInt32 = 0U,
+  chars~ : String = "",
+) -> KeyInput {
+  {
+    key_code: code,
+    mods,
+    chars,
+    selector: 0U,
+    synthetic_ime: false,
+    repeat: false,
+  }
+}
+
+///|
+/// An editing or navigation selector, e.g. `@engine.sel_move_left`.
+pub fn KeyInput::selector(sel : UInt32, mods~ : UInt32 = 0U) -> KeyInput {
+  {
+    key_code: 0U,
+    mods,
+    chars: "",
+    selector: sel,
+    synthetic_ime: false,
+    repeat: false,
+  }
+}
+
+///|
+/// Plain typed text with no modifiers.
+pub fn KeyInput::text(s : String) -> KeyInput {
+  {
+    key_code: 0U,
+    mods: 0U,
+    chars: s,
+    selector: 0U,
+    synthetic_ime: false,
+    repeat: false,
+  }
+}
+
+///|
+/// Selectors that only move the caret or the selection. They never dirty a
+/// draft.
+fn is_navigation_selector(sel : UInt32) -> Bool {
+  sel == @engine.sel_move_left ||
+  sel == @engine.sel_move_right ||
+  sel == @engine.sel_move_left_and_modify_selection ||
+  sel == @engine.sel_move_right_and_modify_selection ||
+  sel == @engine.sel_move_word_left ||
+  sel == @engine.sel_move_word_right ||
+  sel == @engine.sel_move_up ||
+  sel == @engine.sel_move_down ||
+  sel == @engine.sel_move_up_and_modify_selection ||
+  sel == @engine.sel_move_down_and_modify_selection ||
+  sel == @engine.sel_move_to_beginning_of_line ||
+  sel == @engine.sel_move_to_beginning_of_line_and_modify_selection ||
+  sel == @engine.sel_move_to_end_of_line ||
+  sel == @engine.sel_move_to_end_of_line_and_modify_selection
+}
+
+///|
+/// Selectors a text field owns. Tab, backtab and Escape are deliberately not
+/// here: they belong to traversal and dismissal.
+fn is_field_selector(sel : UInt32, multiline : Bool) -> Bool {
+  is_navigation_selector(sel) ||
+  sel == @engine.sel_delete_backward ||
+  sel == @engine.sel_delete_forward ||
+  sel == @engine.sel_delete_word_backward ||
+  sel == @engine.sel_delete_word_forward ||
+  sel == @engine.sel_delete_to_beginning_of_line ||
+  (multiline && sel == @engine.sel_insert_newline)
+}
+
+///|
+/// The UTF-16 length of `s`.
+fn utf16_len(s : String) -> Int32 {
+  s.length()
+}
+
+///|
+/// A managed, filter-guarded text draft.
+pub struct TextBuffer {
+  priv mut state : @engine.TextEditState
+  priv filter : InputFilterSpec
+  priv multiline : Bool
+  /// Bumped on every visible change; `display` reads it tracked, so only the
+  /// mounted text node's binding wakes, and only on a real change.
+  priv version : Signal[Int32]
+  priv mut dirty : Bool
+  priv mut rejected : Int32
+  priv mut session : UInt32
+  priv mut discard_requests : Int32
+  priv mut commits : Int32
+  /// Horizontal selectors on a single line never consult the shaper, but the
+  /// engine API is generic over one.
+  priv shaper : @engine.DeterministicMetricsShaper
+}
+
+///|
+/// A buffer owned by `scope`. `initial` is passed through the filter and does
+/// not dirty the draft.
+pub fn TextBuffer::new(
+  scope : Scope,
+  initial~ : String = "",
+  filter~ : InputFilterSpec = InputFilterSpec::default(),
+  multiline~ : Bool = false,
+) -> TextBuffer {
+  let (kept, _) = filter.apply(initial)
+  let state = @engine.TextEditState::new(text=kept)
+  {
+    state: { ..state, anchor: utf16_len(kept), focus: utf16_len(kept), },
+    filter,
+    multiline,
+    version: scope.signal(0),
+    dirty: false,
+    rejected: 0,
+    session: 1U,
+    discard_requests: 0,
+    commits: 0,
+    shaper: @engine.DeterministicMetricsShaper::new(),
+  }
+}
+
+///|
+/// Installs `next`, bumping the version only on a visible change and the dirty
+/// bit only on a committed-text change. Returns whether anything changed.
+fn TextBuffer::install(self : TextBuffer, next : @engine.TextEditState) -> Bool {
+  let prev = self.state
+  if prev == next {
+    return false
+  }
+  if prev.committed_text() != next.committed_text() {
+    self.dirty = true
+  }
+  self.state = next
+  self.version.set_if_changed(self.version.peek() + 1) |> ignore
+  true
+}
+
+///|
+/// The filter-guarded insertion every commit path shares: it replaces the
+/// marked range if there is one, else the selection.
+fn TextBuffer::insert_filtered(self : TextBuffer, text : String) -> Bool {
+  let st = self.state
+  let committed_len = utf16_len(st.committed_text())
+  let replaced = if st.has_marked() {
+    0
+  } else {
+    let (s, e) = st.selection_range()
+    e - s
+  }
+  let budget = self.filter.max_utf16_len - (committed_len - replaced)
+  let clean = if self.multiline {
+    text
+  } else {
+    @engine.sanitize_single_line(text)
+  }
+  let (kept, rejected) = self.filter.admit(
+    clean,
+    if budget > 0 {
+      budget
+    } else {
+      0
+    },
+  )
+  self.rejected = self.rejected + rejected
+  if kept.is_empty() && !st.has_marked() {
+    return false
+  }
+  self.install(st.apply_insert_text(-1, 0, kept, multiline=self.multiline))
+}
+
+///|
+/// Committed text, without any live composition.
+pub fn TextBuffer::text(self : TextBuffer) -> String {
+  self.state.committed_text()
+}
+
+///|
+/// Reactive read of what the field shows: the committed text with the live
+/// composition in place.
+pub fn TextBuffer::display(self : TextBuffer) -> String {
+  self.version.get() |> ignore
+  self.state.text
+}
+
+///|
+/// The full edit state, including the caret, selection and marked range.
+pub fn TextBuffer::state(self : TextBuffer) -> @engine.TextEditState {
+  self.state
+}
+
+///|
+/// `(start, end)` of the selection in UTF-16 units.
+pub fn TextBuffer::selection(self : TextBuffer) -> (Int32, Int32) {
+  self.state.selection_range()
+}
+
+///|
+pub fn TextBuffer::is_composing(self : TextBuffer) -> Bool {
+  self.state.has_marked()
+}
+
+///|
+/// The live composition text, or `""`.
+pub fn TextBuffer::marked(self : TextBuffer) -> String {
+  let st = self.state
+  if !st.has_marked() {
+    return ""
+  }
+  let sb = StringBuilder()
+  for i in st.marked_start..<(st.marked_start + st.marked_len) {
+    sb.write_char(Int32::unsafe_to_char(st.text.code_unit_at(i).to_int()))
+  }
+  sb.to_string()
+}
+
+///|
+/// The IME session the host must quote back. A new session starts with every
+/// fresh composition.
+pub fn TextBuffer::session(self : TextBuffer) -> UInt32 {
+  self.session
+}
+
+///|
+/// Whether the committed text changed since the last `mark_clean`.
+pub fn TextBuffer::is_dirty(self : TextBuffer) -> Bool {
+  self.dirty
+}
+
+///|
+pub fn TextBuffer::mark_clean(self : TextBuffer) -> Unit {
+  self.dirty = false
+}
+
+///|
+/// Characters the filter refused so far.
+pub fn TextBuffer::rejected(self : TextBuffer) -> Int32 {
+  self.rejected
+}
+
+///|
+/// How many times this buffer asked the host to discard a composition.
+pub fn TextBuffer::discard_requests(self : TextBuffer) -> Int32 {
+  self.discard_requests
+}
+
+///|
+/// Compositions committed so far.
+pub fn TextBuffer::commits(self : TextBuffer) -> Int32 {
+  self.commits
+}
+
+///|
+pub fn TextBuffer::filter(self : TextBuffer) -> InputFilterSpec {
+  self.filter
+}
+
+///|
+/// Inserts typed or pasted text through the policy.
+pub fn TextBuffer::insert_text(self : TextBuffer, text : String) -> Bool {
+  self.insert_filtered(text)
+}
+
+///|
+/// Replaces the whole text programmatically (a reload, an AX `SetValue`).
+/// The text goes through the filter; `dirty` says whether it counts as an
+/// edit. A live composition is dropped without asking the host to discard it,
+/// because the caller is the one replacing the text.
+pub fn TextBuffer::set_text(
+  self : TextBuffer,
+  text : String,
+  dirty~ : Bool = false,
+) -> Bool {
+  let (kept, rejected) = self.filter.apply(
+    if self.multiline {
+      text
+    } else {
+      @engine.sanitize_single_line(text)
+    },
+  )
+  self.rejected = self.rejected + rejected
+  let was_dirty = self.dirty
+  let st = @engine.TextEditState::new(text=kept)
+  let changed = self.install({
+    ..st,
+    anchor: utf16_len(kept),
+    focus: utf16_len(kept),
+  })
+  if !dirty {
+    self.dirty = was_dirty
+  }
+  changed
+}
+
+///|
+/// The host started or changed a composition. The marked string replaces the
+/// previous one verbatim: no policy, no truncation.
+pub fn TextBuffer::set_marked(
+  self : TextBuffer,
+  marked : String,
+  sel_start~ : Int32 = -1,
+  sel_len~ : Int32 = 0,
+  clauses~ : Array[@engine.MarkedClause] = [],
+) -> Bool {
+  if !self.state.has_marked() && !marked.is_empty() {
+    self.session = self.session + 1U
+  }
+  self.install(
+    self.state.apply_set_marked_text(
+      -1,
+      0,
+      sel_start,
+      sel_len,
+      marked,
+      clauses,
+      multiline=self.multiline,
+    ),
+  )
+}
+
+///|
+/// The host committed the composition: only now does the policy see the text.
+pub fn TextBuffer::commit(self : TextBuffer, text : String) -> Bool {
+  let was_marked = self.state.has_marked()
+  let changed = if was_marked {
+    // Drop the marked run first so the commit is filtered against the
+    // committed text alone, then insert at the same caret.
+    let cleared = self.install(self.state.apply_discard_marked())
+    self.insert_filtered(text) || cleared
+  } else {
+    self.insert_filtered(text)
+  }
+  if was_marked {
+    self.commits = self.commits + 1
+  }
+  changed
+}
+
+///|
+/// The host ended the composition in place (`unmarkText`): the marked run is
+/// committed as typed, through the policy.
+pub fn TextBuffer::unmark(self : TextBuffer) -> Bool {
+  if !self.state.has_marked() {
+    return false
+  }
+  let run = self.marked()
+  self.commit(run)
+}
+
+///|
+/// The only path that asks the host to discard a composition. Nothing in the
+/// key chain reaches it; focus leaving a composing field does. Returns the
+/// session to discard, or `None` when nothing was composing.
+pub fn TextBuffer::cancel_composition(self : TextBuffer) -> UInt32? {
+  if !self.state.has_marked() {
+    return None
+  }
+  self.install(self.state.apply_discard_marked()) |> ignore
+  self.discard_requests = self.discard_requests + 1
+  Some(self.session)
+}
+
+///|
+/// Applies an editing or navigation selector. Returns whether the field owns
+/// it; a navigation selector never dirties the draft.
+pub fn TextBuffer::apply_selector(self : TextBuffer, sel : UInt32) -> Bool {
+  if !is_field_selector(sel, self.multiline) {
+    return false
+  }
+  let (next, _) = self.state.apply_selector(
+    sel,
+    self.shaper,
+    None,
+    0.0,
+    multiline=self.multiline,
+  )
+  self.install(next) |> ignore
+  true
+}
+
+///|
+pub fn TextBuffer::select_all(self : TextBuffer) -> Bool {
+  self.install(self.state.apply_select_all())
+}
+
+///|
+/// The selected committed text, for copy.
+pub fn TextBuffer::selected_text(self : TextBuffer) -> String {
+  self.state.selected_text()
+}
+
+///|
+/// Deletes the selection, for cut. Returns whether anything was removed.
+pub fn TextBuffer::delete_selection(self : TextBuffer) -> Bool {
+  let (s, e) = self.state.selection_range()
+  if s >= e {
+    return false
+  }
+  self.apply_selector(@engine.sel_delete_backward)
+}
+
+///|
+/// The masking glyph a secret field shows for each UTF-16 unit it holds.
+pub let secret_mask_char : Char = '•'
+
+///|
+/// An isolated buffer for `writeOnly` fields.
+///
+/// It derives neither `Debug` nor `Show`, has no plaintext getter, refuses
+/// composition and copy, and renders only a mask. `with_plaintext` is the one
+/// read, meant for the request builder that sends the value; `runtime_abi`
+/// never routes it to script.
+pub struct SecretBuffer {
+  priv mut chars : Array[Char]
+  priv mut caret : Int32
+  priv filter : InputFilterSpec
+  priv version : Signal[Int32]
+  priv mut dirty : Bool
+  priv mut rejected : Int32
+}
+
+///|
+pub fn SecretBuffer::new(
+  scope : Scope,
+  filter~ : InputFilterSpec = InputFilterSpec::default(),
+) -> SecretBuffer {
+  {
+    chars: [],
+    caret: 0,
+    filter,
+    version: scope.signal(0),
+    dirty: false,
+    rejected: 0,
+  }
+}
+
+///|
+fn SecretBuffer::bump(self : SecretBuffer) -> Unit {
+  self.dirty = true
+  self.version.set_if_changed(self.version.peek() + 1) |> ignore
+}
+
+///|
+fn SecretBuffer::units(self : SecretBuffer) -> Int32 {
+  let mut n = 0
+  for ch in self.chars {
+    n = n + (if ch.to_int() >= 0x10000 { 2 } else { 1 })
+  }
+  n
+}
+
+///|
+pub fn SecretBuffer::has_value(self : SecretBuffer) -> Bool {
+  !self.chars.is_empty()
+}
+
+///|
+/// Length in UTF-16 units, which is all a mask needs.
+pub fn SecretBuffer::utf16_len(self : SecretBuffer) -> Int32 {
+  self.units()
+}
+
+///|
+pub fn SecretBuffer::is_dirty(self : SecretBuffer) -> Bool {
+  self.dirty
+}
+
+///|
+pub fn SecretBuffer::mark_clean(self : SecretBuffer) -> Unit {
+  self.dirty = false
+}
+
+///|
+pub fn SecretBuffer::rejected(self : SecretBuffer) -> Int32 {
+  self.rejected
+}
+
+///|
+/// Reactive mask: one `secret_mask_char` per character held.
+pub fn SecretBuffer::masked_display(self : SecretBuffer) -> String {
+  self.version.get() |> ignore
+  let sb = StringBuilder()
+  for _ in self.chars {
+    sb.write_char(secret_mask_char)
+  }
+  sb.to_string()
+}
+
+///|
+/// Caret position in characters, for the mask.
+pub fn SecretBuffer::caret(self : SecretBuffer) -> Int32 {
+  self.caret
+}
+
+///|
+pub fn SecretBuffer::insert_text(self : SecretBuffer, text : String) -> Bool {
+  let budget = self.filter.max_utf16_len - self.units()
+  let (kept, rejected) = self.filter.admit(
+    @engine.sanitize_single_line(text),
+    if budget > 0 {
+      budget
+    } else {
+      0
+    },
+  )
+  self.rejected = self.rejected + rejected
+  if kept.is_empty() {
+    return false
+  }
+  for ch in kept {
+    self.chars.insert(self.caret, ch)
+    self.caret = self.caret + 1
+  }
+  self.bump()
+  true
+}
+
+///|
+/// Deletion and caret movement. Word and line selectors act on the whole
+/// value: a mask has no words to find.
+pub fn SecretBuffer::apply_selector(self : SecretBuffer, sel : UInt32) -> Bool {
+  let n = self.chars.length()
+  if sel == @engine.sel_delete_backward {
+    if self.caret > 0 {
+      self.chars.remove(self.caret - 1) |> ignore
+      self.caret = self.caret - 1
+      self.bump()
+    }
+    true
+  } else if sel == @engine.sel_delete_forward {
+    if self.caret < n {
+      self.chars.remove(self.caret) |> ignore
+      self.bump()
+    }
+    true
+  } else if sel == @engine.sel_delete_word_backward ||
+    sel == @engine.sel_delete_to_beginning_of_line {
+    if self.caret > 0 {
+      for _ in 0..<self.caret {
+        self.chars.remove(0) |> ignore
+      }
+      self.caret = 0
+      self.bump()
+    }
+    true
+  } else if sel == @engine.sel_delete_word_forward {
+    if self.caret < n {
+      while self.chars.length() > self.caret {
+        self.chars.pop() |> ignore
+      }
+      self.bump()
+    }
+    true
+  } else if sel == @engine.sel_move_left {
+    if self.caret > 0 {
+      self.caret = self.caret - 1
+    }
+    true
+  } else if sel == @engine.sel_move_right {
+    if self.caret < n {
+      self.caret = self.caret + 1
+    }
+    true
+  } else if is_navigation_selector(sel) {
+    self.caret = if sel == @engine.sel_move_word_left ||
+      sel == @engine.sel_move_to_beginning_of_line ||
+      sel == @engine.sel_move_up ||
+      sel == @engine.sel_move_left_and_modify_selection ||
+      sel == @engine.sel_move_up_and_modify_selection ||
+      sel == @engine.sel_move_to_beginning_of_line_and_modify_selection {
+      0
+    } else {
+      n
+    }
+    true
+  } else {
+    false
+  }
+}
+
+///|
+/// Overwrites and empties the value.
+pub fn SecretBuffer::clear(self : SecretBuffer) -> Unit {
+  if self.chars.is_empty() {
+    return
+  }
+  for i in 0..<self.chars.length() {
+    self.chars[i] = '\u{0}'
+  }
+  self.chars = []
+  self.caret = 0
+  self.bump()
+}
+
+///|
+/// The single plaintext read. Meant for the request builder that sends the
+/// value; the string never escapes `f` through this package.
+pub fn[T] SecretBuffer::with_plaintext(
+  self : SecretBuffer,
+  f : (String) -> T,
+) -> T {
+  let sb = StringBuilder()
+  for ch in self.chars {
+    sb.write_char(ch)
+  }
+  f(sb.to_string())
+}

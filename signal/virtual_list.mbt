@@ -249,6 +249,12 @@ pub fn VirtualListHandle::window(self : VirtualListHandle) -> (Int32, Int32) {
 }
 
 ///|
+/// The row count the window was last derived from.
+pub fn VirtualListHandle::total_rows(self : VirtualListHandle) -> Int32 {
+  self.total_rows
+}
+
+///|
 pub fn VirtualListHandle::rendered_bucket(self : VirtualListHandle) -> Int32 {
   match self.committed {
     Some(spec) => spec.rendered_bucket

@@ -1,0 +1,216 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/runtime_abi"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub const ABI_VERSION : Int32 = 1
+
+pub const ERR_CONTRACT_MISMATCH : Int32 = -5
+
+pub const ERR_INVALID_ARG : Int32 = -3
+
+pub const ERR_REENTRANCY : Int32 = -6
+
+pub const ERR_SECRET_BOUNDARY : Int32 = -4
+
+pub const ERR_STALE_HANDLE : Int32 = -1
+
+pub const ERR_WRITE_GATE_CLOSED : Int32 = -2
+
+pub const OK : Int32 = 0
+
+pub const WIDGET_CHECKBOX : Int32 = 4
+
+pub const WIDGET_ENUM : Int32 = 2
+
+pub const WIDGET_STEPPER_INT : Int32 = 3
+
+pub const WIDGET_TEXT : Int32 = 1
+
+pub fn is_action_name(String) -> Bool
+
+pub fn is_json_pointer(String) -> Bool
+
+pub fn is_static_identifier(String) -> Bool
+
+pub fn load_templates(String, contract_version~ : String, write_only_fields? : Array[String]) -> RowTemplateTable raise TemplateError
+
+pub fn validate_contract_meta(String, contract_version~ : String, contract_sha256? : String) -> Int32
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror TemplateError {
+  Malformed(String)
+  VersionMismatch
+  ContractMismatch(String)
+  WriteOnlyField(String)
+}
+pub fn TemplateError::code(Self) -> Int32
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum FlushOutcome {
+  Frame(@signal.FrameOutcome, @engine.SubmitResult?)
+  Refused(Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FormStatus {
+  dirty : Bool
+  in_flight : Bool
+  has_conflict : Bool
+  frozen_intent : Int32
+  frozen_key : String
+  field_errors : Array[(String, String)]
+}
+pub fn FormStatus::idle() -> Self
+
+pub(all) struct HostConfig {
+  contract_version : String
+  contract_sha256 : String
+  platform : String
+  write_only_fields : Array[String]
+  root_key : UInt64
+}
+pub fn HostConfig::new(contract_version~ : String, contract_sha256? : String, platform? : String, write_only_fields? : Array[String], root_key? : UInt64) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HostState {
+  Created
+  Loaded
+  Mounted
+  Closed
+}
+
+pub struct NoForms {
+}
+pub fn NoForms::new() -> Self
+pub impl FormPort for NoForms
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PointerKind {
+  Readable
+  WriteOnly
+  Unknown
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RowSlot {
+  slot_id : String
+  kind : SlotKind
+  field : String
+  fallback : String
+  prefix : String
+  true_label : String
+  false_label : String
+  style_id : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RowTemplate {
+  id : String
+  row_height_pt : Double
+  style_id : Int32
+  selected_style_id : Int32
+  on_click_action : String?
+  slots : Array[RowSlot]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RowTemplateTable {
+  contract_version : String
+  templates : Array[RowTemplate]
+}
+pub fn RowTemplateTable::find(Self, String) -> RowTemplate?
+
+pub struct RuntimeHost {
+  // private fields
+}
+pub fn RuntimeHost::bundle_calls(Self) -> Int32
+pub fn RuntimeHost::close(Self) -> Int32
+pub fn RuntimeHost::contract_meta_json(Self) -> String
+pub fn RuntimeHost::dispatch_pending(Self) -> Int32
+pub fn RuntimeHost::dispose(Self, Int32) -> Int32
+pub fn RuntimeHost::drain(Self, Int32) -> Int32
+pub fn RuntimeHost::driver(Self) -> @signal.SceneDriver
+pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(Self, T, submit? : (FixedArray[Byte]) -> @engine.SubmitResult, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FlushOutcome
+pub fn RuntimeHost::generation(Self) -> Int32
+pub fn RuntimeHost::live_handles(Self) -> Int32
+pub fn RuntimeHost::load(Self, &BundlePort, String) -> Int32
+pub fn RuntimeHost::mount(Self) -> Int32
+pub fn RuntimeHost::nb_rt_bind_field(Self, Int32, Int32, Int32, String, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_bind_secret_field(Self, Int32, Int32, Int32, String) -> Int32
+pub fn RuntimeHost::nb_rt_close_form(Self, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_create_box(Self, Int32, Int32, Int32, Int32, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_create_text(Self, Int32, Int32, Int32, Int32, String, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_form_status_json(Self, Int32) -> String
+pub fn RuntimeHost::nb_rt_mount_vlist(Self, Int32, Int32, Int32, Int32, String, Double) -> Int32
+pub fn RuntimeHost::nb_rt_open_form(Self, String, String, String) -> Int32
+pub fn RuntimeHost::nb_rt_register_action(Self, Int32, Int32, String) -> Int32
+pub fn RuntimeHost::nb_rt_resolve_conflict(Self, Int32, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_resolve_frozen(Self, Int32, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_scope_child(Self, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_scope_dispose(Self, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_set_style(Self, Int32, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_set_text(Self, Int32, String) -> Int32
+pub fn RuntimeHost::nb_rt_set_visible(Self, Int32, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_submit_form(Self, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_vlist_set_rows_json(Self, Int32, String) -> Int32
+pub fn RuntimeHost::nb_rt_vlist_set_selected(Self, Int32, String) -> Int32
+pub fn RuntimeHost::nb_rt_vlist_set_synthetic_count(Self, Int32, Int32) -> Int32
+pub fn RuntimeHost::new(@signal.SceneDriver, HostConfig, forms? : &FormPort) -> Self
+pub fn RuntimeHost::register_style(Self, Int32, StyleSpec) -> Bool
+pub fn RuntimeHost::root_node(Self) -> Int32
+pub fn RuntimeHost::root_scope(Self) -> Int32
+pub fn RuntimeHost::stale_drops(Self) -> Int32
+pub fn RuntimeHost::state(Self) -> HostState
+pub fn RuntimeHost::take_platform_actions(Self) -> Array[@signal.HostAction]
+pub fn RuntimeHost::templates(Self) -> RowTemplateTable?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SlotKind {
+  Text
+  Badge
+  BoolBadge
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StyleSpec {
+  layout : @engine.LayoutStyle
+  paint : @engine.PaintStyle?
+  text : @engine.TextStyle
+}
+pub fn StyleSpec::default() -> Self
+
+// Type aliases
+
+// Traits
+pub(open) trait BundlePort {
+  fn load(Self, String) -> Int32
+  fn mount(Self, Int32, Int32) -> Int32
+  fn dispatch(Self, String, String, Int32) -> Int32
+  fn flush(Self) -> Int32
+  fn drain(Self, Int32) -> Int32
+  fn dispose(Self, Int32) -> Int32
+  fn close(Self) -> Int32
+}
+
+pub(open) trait FormPort {
+  fn pointer_kind(Self, String, String) -> PointerKind
+  fn open_form(Self, String, String, @json.Json) -> Int32
+  fn close_form(Self, Int32) -> Int32
+  fn read_field(Self, Int32, String) -> String
+  fn write_field(Self, Int32, String, String) -> Unit
+  fn write_secret(Self, Int32, String, @signal.SecretBuffer) -> Unit
+  fn submit_form(Self, Int32) -> Int32
+  fn resolve_conflict(Self, Int32, Int32) -> Int32
+  fn resolve_frozen(Self, Int32, Int32) -> Int32
+  fn status(Self, Int32) -> FormStatus
+}

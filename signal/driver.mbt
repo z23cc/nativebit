@@ -116,6 +116,23 @@ pub struct SceneDriver {
   priv mut proposal_parent : NodeHandle?
   priv mut proposal_scope : Scope?
   priv mut proposal_slot : Int32
+  // Discrete input (`dispatch.mbt`). The action table is triple buffered:
+  // `live_actions` is what the tree says now, `staged_actions` is what the
+  // packet in flight was encoded with, and `accepted_actions` is what the host
+  // last accepted — the only one a click or a key is ever resolved against.
+  priv live_actions : Map[UInt64, ActionEntry]
+  priv mut live_actions_rev : Int32
+  priv mut staged_actions : Map[UInt64, ActionEntry]
+  priv mut staged_actions_rev : Int32
+  priv mut accepted_actions : Map[UInt64, ActionEntry]
+  priv fields : Map[UInt64, FieldRef]
+  priv list_cursor : Map[UInt64, Int32]
+  priv mut pending_input : Array[PendingInput]
+  priv mut outbox : Array[HostAction]
+  priv log : DispatchLog
+  priv mut primary_mod : UInt32
+  priv mut pressed : UInt64
+  priv mut scroll_converges : Int32
 }
 
 ///|
@@ -148,6 +165,19 @@ pub fn SceneDriver::new(
     proposal_parent: None,
     proposal_scope: None,
     proposal_slot: -1,
+    live_actions: Map([]),
+    live_actions_rev: 0,
+    staged_actions: Map([]),
+    staged_actions_rev: 0,
+    accepted_actions: Map([]),
+    fields: Map([]),
+    list_cursor: Map([]),
+    pending_input: [],
+    outbox: [],
+    log: DispatchLog::new(),
+    primary_mod: @engine.mod_meta,
+    pressed: 0UL,
+    scroll_converges: 0,
   }
 }
 
@@ -266,6 +296,41 @@ pub fn SceneDriver::mount_root(
   }
   self.root = Some(node)
   self.scene.mark_dirty(@engine.dirty_view)
+  Some(node)
+}
+
+///|
+/// `mount_root`, but the root belongs to `owner` instead of the driver's own
+/// scope: disposing `owner` unmounts the root and leaves nothing behind on the
+/// driver, which is what a host that mounts and disposes an application many
+/// times needs. Until the next mount, `begin_frame` reports `NoRoot`.
+pub fn SceneDriver::mount_root_in(
+  self : SceneDriver,
+  owner : Scope,
+  key : UInt64,
+  layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
+  focus_scope_flags~ : UInt32 = 0U,
+) -> NodeHandle? {
+  guard !self.graph.is_write_gate_closed() else { return None }
+  guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
+    return None
+  }
+  let node = NodeHandle::box(owner, self.scene, key, layout={
+    ..layout,
+    overflow: Clip,
+  })
+  node.lock_clip()
+  self.scene.set_root_node(node.id()) |> ignore
+  if focus_scope_flags != 0U {
+    self.scene.set_focus_scope(node.id(), focus_scope_flags) |> ignore
+  }
+  self.root = Some(node)
+  self.scene.mark_dirty(@engine.dirty_view)
+  owner.on_cleanup(() => {
+    if self.root is Some(r) && physical_equal(r, node) {
+      self.root = None
+    }
+  })
   Some(node)
 }
 
@@ -419,6 +484,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
   self.packet_digest_valid = false
   self.last_scale = scale
   self.last_clear = clear_color
+  self.stage_actions()
   self.phase = InFlight
   self.graph.write_gate_closed = true
   self.staged = self.staged + 1
@@ -451,12 +517,23 @@ pub fn SceneDriver::on_submit_result(
   self.scene.on_submit_result(res, self.vw, self.vh)
   if res is Accepted {
     self.scene.publish_accepted_keymap()
+    self.accepted_actions = self.staged_actions
     self.accepted = self.accepted + 1
   }
   if !(res is Retry) {
     self.phase = Idle
     self.graph.write_gate_closed = false
+    // Input that arrived while the frame was in flight lands now, in arrival
+    // order, against the snapshot just settled.
+    self.replay_pending_input()
   }
+}
+
+///|
+/// The staged NBFP packet, for a host that submits it itself. `None` before
+/// the first staged frame or after an encode failure.
+pub fn SceneDriver::staged_packet(self : SceneDriver) -> FixedArray[Byte]? {
+  self.staged_packet
 }
 
 ///|

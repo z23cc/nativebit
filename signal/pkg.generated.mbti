@@ -14,6 +14,8 @@ pub fn mount_virtual_list(Scope, NodeHandle, UInt64, row_h~ : Double, viewport_h
 
 pub let proposal_node_budget : Int32
 
+pub let secret_mask_char : Char
+
 pub fn show_in(Scope, NodeHandle, () -> Bool, (Scope) -> NodeHandle) -> Unit
 
 pub fn virtual_list_row_key(UInt64, Int32) -> UInt64
@@ -23,6 +25,29 @@ pub fn virtual_list_window(Int32, Int32, Double, Double, overscan? : Int32, stri
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum CharClass {
+  Any
+  AsciiDigits
+  AsciiDigitsAndDot
+  AsciiInteger
+  NoControl
+}
+
+pub struct DispatchLog {
+  // private fields
+}
+pub fn DispatchLog::edits(Self) -> Int32
+pub fn DispatchLog::l1(Self) -> Int32
+pub fn DispatchLog::l1a(Self) -> Int32
+pub fn DispatchLog::l2(Self) -> Int32
+pub fn DispatchLog::l2_5(Self) -> Int32
+pub fn DispatchLog::l3(Self) -> Int32
+pub fn DispatchLog::l4(Self) -> Int32
+pub fn DispatchLog::new() -> Self
+pub fn DispatchLog::non_ime_dispatches(Self) -> Int32
+pub fn DispatchLog::reset(Self) -> Unit
+
 #derive(Eq, @debug.Debug)
 pub(all) enum FrameOutcome {
   Staged(Int32)
@@ -53,6 +78,62 @@ pub fn Graph::pending_effects(Self) -> Int32
 pub fn Graph::total_effect_runs(Self) -> Int32
 pub fn[T] Graph::untrack(Self, () -> T) -> T
 
+#derive(Eq, @debug.Debug)
+pub(all) enum HostAction {
+  Invoke(Int32, String, UInt64)
+  Command(UInt32, Int32, Int32)
+  ClipboardWrite(String)
+  TextEdited(UInt64)
+  DiscardIme(UInt32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ImeModel {
+  active : Bool
+  session : UInt32
+  text : String
+  sel_start : Int32
+  sel_len : Int32
+  marked_start : Int32
+  marked_len : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InputFilterSpec {
+  max_utf16_len : Int32
+  allow : CharClass
+  drop_rejected : Bool
+}
+pub fn InputFilterSpec::apply(Self, String) -> (String, Int32)
+pub fn InputFilterSpec::default() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct KeyInput {
+  key_code : UInt32
+  mods : UInt32
+  chars : String
+  selector : UInt32
+  synthetic_ime : Bool
+  repeat : Bool
+}
+pub fn KeyInput::chord(UInt32, Char, key_code? : UInt32) -> Self
+pub fn KeyInput::key(UInt32, mods? : UInt32, chars? : String) -> Self
+pub fn KeyInput::selector(UInt32, mods? : UInt32) -> Self
+pub fn KeyInput::text(String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum KeyTier {
+  L0
+  L1a
+  L1
+  L2
+  L2_5
+  L3
+  L4
+  Unhandled
+  Queued
+}
+
 pub struct Memo[T] {
   // private fields
 }
@@ -78,6 +159,7 @@ pub fn NodeHandle::box(Scope, @engine.Scene, UInt64, layout? : @engine.LayoutSty
 pub fn NodeHandle::id(Self) -> @engine.StableId
 pub fn NodeHandle::is_alive(Self) -> Bool
 pub fn NodeHandle::is_virtual_list(Self) -> Bool
+pub fn NodeHandle::key(Self) -> UInt64
 pub fn NodeHandle::scene(Self) -> @engine.Scene
 pub fn NodeHandle::scope(Self) -> Scope
 pub fn NodeHandle::text(Scope, @engine.Scene, UInt64, String, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> Self
@@ -108,27 +190,49 @@ pub(all) enum RejectReason {
 pub struct SceneDriver {
   // private fields
 }
+pub fn SceneDriver::accepted_action_count(Self) -> Int32
 pub fn SceneDriver::accepted_frames(Self) -> Int32
 pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
+pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn SceneDriver::graph(Self) -> Graph
 pub fn SceneDriver::has_proposal(Self) -> Bool
 pub fn SceneDriver::held_frames(Self) -> Int32
+pub fn SceneDriver::ime_caret_rect(Self) -> (Int32, @nativebit.Rect)?
+pub fn SceneDriver::ime_model(Self) -> ImeModel?
 pub fn SceneDriver::layout_runs(Self) -> Int32
+pub fn SceneDriver::live_action_count(Self) -> Int32
 pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
+pub fn SceneDriver::mount_root_in(Self, Scope, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
+pub fn SceneDriver::mount_secret_field(Self, Scope, NodeHandle, UInt64, SecretBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> NodeHandle?
+pub fn SceneDriver::mount_text_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> NodeHandle?
 pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
+pub fn SceneDriver::pending_input(Self) -> Int32
 pub fn SceneDriver::phase(Self) -> FramePhase
+pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String) -> Bool
+pub fn SceneDriver::push_ime_commit(Self, String) -> Bool
+pub fn SceneDriver::push_ime_marked(Self, String, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool
+pub fn SceneDriver::push_ime_unmark(Self) -> Bool
+pub fn SceneDriver::push_key(Self, KeyInput) -> KeyTier
+pub fn SceneDriver::push_paste(Self, String) -> Bool
+pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton) -> Unit
+pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool) -> Bool
+pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> String) -> Bool
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
 pub fn SceneDriver::revoke_proposal(Self) -> Bool
 pub fn SceneDriver::root(Self) -> NodeHandle?
 pub fn SceneDriver::root_scope(Self) -> Scope
 pub fn SceneDriver::scene(Self) -> @engine.Scene
+pub fn SceneDriver::scroll_converges(Self) -> Int32
+pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::staged_frames(Self) -> Int32
+pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
 pub fn SceneDriver::staged_packet_digest(Self) -> UInt64
 pub fn SceneDriver::staged_packet_len(Self) -> Int32
+pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle) -> Unit
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
@@ -148,6 +252,22 @@ pub fn Scope::on_cleanup(Self, () -> Unit) -> Unit
 pub fn Scope::root(Graph) -> Self
 pub fn[T] Scope::signal(Self, T) -> Signal[T]
 
+pub struct SecretBuffer {
+  // private fields
+}
+pub fn SecretBuffer::apply_selector(Self, UInt32) -> Bool
+pub fn SecretBuffer::caret(Self) -> Int32
+pub fn SecretBuffer::clear(Self) -> Unit
+pub fn SecretBuffer::has_value(Self) -> Bool
+pub fn SecretBuffer::insert_text(Self, String) -> Bool
+pub fn SecretBuffer::is_dirty(Self) -> Bool
+pub fn SecretBuffer::mark_clean(Self) -> Unit
+pub fn SecretBuffer::masked_display(Self) -> String
+pub fn SecretBuffer::new(Scope, filter? : InputFilterSpec) -> Self
+pub fn SecretBuffer::rejected(Self) -> Int32
+pub fn SecretBuffer::utf16_len(Self) -> Int32
+pub fn[T] SecretBuffer::with_plaintext(Self, (String) -> T) -> T
+
 pub struct Signal[T] {
   // private fields
 }
@@ -158,6 +278,34 @@ pub fn[T : Eq] Signal::set_if_changed(Self[T], T) -> Bool
 pub fn[T] Signal::subscriber_count(Self[T]) -> Int32
 pub fn[T] Signal::update(Self[T], (T) -> T) -> Unit
 pub fn[T] Signal::writes(Self[T]) -> Int32
+
+pub struct TextBuffer {
+  // private fields
+}
+pub fn TextBuffer::apply_selector(Self, UInt32) -> Bool
+pub fn TextBuffer::cancel_composition(Self) -> UInt32?
+pub fn TextBuffer::commit(Self, String) -> Bool
+pub fn TextBuffer::commits(Self) -> Int32
+pub fn TextBuffer::delete_selection(Self) -> Bool
+pub fn TextBuffer::discard_requests(Self) -> Int32
+pub fn TextBuffer::display(Self) -> String
+pub fn TextBuffer::filter(Self) -> InputFilterSpec
+pub fn TextBuffer::insert_text(Self, String) -> Bool
+pub fn TextBuffer::is_composing(Self) -> Bool
+pub fn TextBuffer::is_dirty(Self) -> Bool
+pub fn TextBuffer::mark_clean(Self) -> Unit
+pub fn TextBuffer::marked(Self) -> String
+pub fn TextBuffer::new(Scope, initial? : String, filter? : InputFilterSpec, multiline? : Bool) -> Self
+pub fn TextBuffer::rejected(Self) -> Int32
+pub fn TextBuffer::select_all(Self) -> Bool
+pub fn TextBuffer::selected_text(Self) -> String
+pub fn TextBuffer::selection(Self) -> (Int32, Int32)
+pub fn TextBuffer::session(Self) -> UInt32
+pub fn TextBuffer::set_marked(Self, String, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool
+pub fn TextBuffer::set_text(Self, String, dirty? : Bool) -> Bool
+pub fn TextBuffer::state(Self) -> @engine.TextEditState
+pub fn TextBuffer::text(Self) -> String
+pub fn TextBuffer::unmark(Self) -> Bool
 
 pub struct VirtualListHandle {
   // private fields
@@ -173,6 +321,7 @@ pub fn VirtualListHandle::rendered_bucket(Self) -> Int32
 pub fn VirtualListHandle::reveal_row(Self, Int32) -> Bool
 pub fn VirtualListHandle::row_id(Self, Int32) -> @engine.StableId?
 pub fn VirtualListHandle::set_viewport_h(Self, Double) -> Bool
+pub fn VirtualListHandle::total_rows(Self) -> Int32
 pub fn VirtualListHandle::validate(Self) -> Array[@engine.VirtualListDefect]
 pub fn VirtualListHandle::window(Self) -> (Int32, Int32)
 

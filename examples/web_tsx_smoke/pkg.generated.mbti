@@ -1,0 +1,79 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/web_tsx_smoke"
+
+// Values
+pub fn nb_rt_bind_field(Int32, Int32, Int32, String, Int32) -> Int32
+
+pub fn nb_rt_bind_secret_field(Int32, Int32, Int32, String) -> Int32
+
+pub fn nb_rt_close_form(Int32) -> Int32
+
+pub fn nb_rt_create_box(Int32, Int32, Int32, Int32, Int32) -> Int32
+
+pub fn nb_rt_create_text(Int32, Int32, Int32, Int32, String, Int32) -> Int32
+
+pub fn nb_rt_form_status_json(Int32) -> String
+
+pub fn nb_rt_mount_vlist(Int32, Int32, Int32, Int32, String, Double) -> Int32
+
+pub fn nb_rt_open_form(String, String, String) -> Int32
+
+pub fn nb_rt_register_action(Int32, Int32, String) -> Int32
+
+pub fn nb_rt_resolve_conflict(Int32, Int32) -> Int32
+
+pub fn nb_rt_resolve_frozen(Int32, Int32) -> Int32
+
+pub fn nb_rt_scope_child(Int32) -> Int32
+
+pub fn nb_rt_scope_dispose(Int32) -> Int32
+
+pub fn nb_rt_set_style(Int32, Int32) -> Int32
+
+pub fn nb_rt_set_text(Int32, String) -> Int32
+
+pub fn nb_rt_set_visible(Int32, Int32) -> Int32
+
+pub fn nb_rt_submit_form(Int32) -> Int32
+
+pub fn nb_rt_vlist_set_rows_json(Int32, String) -> Int32
+
+pub fn nb_rt_vlist_set_selected(Int32, String) -> Int32
+
+pub fn nb_rt_vlist_set_synthetic_count(Int32, Int32) -> Int32
+
+pub fn nb_tsx_dispose() -> Int32
+
+pub fn nb_tsx_font_ready() -> Unit
+
+pub fn nb_tsx_mount(String, Int32) -> Int32
+
+pub fn nb_tsx_push_ax_action(Int32, Int32, Int32, String) -> Unit
+
+pub fn nb_tsx_push_ime_commit(String) -> Unit
+
+pub fn nb_tsx_push_ime_marked(String, Int32, Int32, Int32, Int32, Int32) -> Unit
+
+pub fn nb_tsx_push_ime_unmark() -> Unit
+
+pub fn nb_tsx_push_key(Int32, Int32, Int32, Int32, String, String) -> Int32
+
+pub fn nb_tsx_push_paste(String) -> Unit
+
+pub fn nb_tsx_push_pointer(Float, Float, Int32, Int32, Int32, Int32) -> Unit
+
+pub fn nb_tsx_push_scroll(Float, Float, Float, Float, Int32, Int32, Int32, Double) -> Unit
+
+pub fn nb_tsx_request_work() -> Unit
+
+pub fn nb_tsx_stat(Int32) -> Int32
+
+pub fn nb_tsx_step(Float, Float, Float) -> Int32
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

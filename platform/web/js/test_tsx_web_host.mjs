@@ -1,0 +1,323 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { access, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { withChromePage } from "../../../scripts/chrome_page.mjs";
+import { connectFetchSse } from "./nb_fetch_sse.mjs";
+import { instantiateTsxApp } from "./nb_tsx_web_host.mjs";
+import { decodeAx, decodeFrame, packBytesU16, unpackU16Bytes } from "./nb_wire.mjs";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const example = "examples/web_tsx_smoke";
+const compiler = "tools/nb-tsx";
+
+async function build(dir) {
+  await mkdir(join(dir, "dist"));
+  await Promise.all([
+    copyFile(join(root, example, "App.tsx"), join(dir, "App.tsx")),
+    copyFile(join(root, compiler, "runtime.d.ts"), join(dir, "runtime.d.ts")),
+    copyFile(join(root, compiler, "fixtures/taskdesk.contract.ts"), join(dir, "contract.ts")),
+    writeFile(join(dir, "augment.ts"), `import type { Operations as Generated } from "./contract";
+declare module "@nativebit/tsx" { interface Operations extends Generated {} }`),
+    writeFile(join(dir, "tsconfig.json"), JSON.stringify({
+      compilerOptions: {
+        strict: true, exactOptionalPropertyTypes: true, noEmit: true, types: [],
+        lib: ["ES2023"], target: "ES2023", module: "ESNext", moduleResolution: "bundler",
+        jsx: "react-jsx", jsxImportSource: "@nativebit/tsx",
+      },
+      include: ["*.ts", "*.tsx"],
+    })),
+    writeFile(join(dir, "dist/package.json"), '{"type":"module"}'),
+  ]);
+  execFileSync("bun", ["run", compiler + "/cli.ts", join(dir, "App.tsx"),
+    "-p", join(dir, "tsconfig.json"), "--out-dir", join(dir, "dist"),
+    "--ir", compiler + "/fixtures/taskdesk.ir.json"], { cwd: root, stdio: "inherit" });
+  execFileSync("moon", ["build", "--target", "wasm-gc", "--release", "--strip", example],
+    { cwd: root, stdio: "inherit" });
+  return {
+    bytes: await readFile(join(root, "_build/wasm-gc/release/build", example, "web_tsx_smoke.wasm")),
+    templatesJson: await readFile(join(dir, "dist/row_templates.ir.json"), "utf8"),
+    bundle: join(dir, "dist/app.bundle.js"),
+  };
+}
+
+function headlessImports() {
+  const shapes = new Map(), presented = [], ax = [], ime = [], discarded = [];
+  let id = 0, submit = 0;
+  function shape(text, size) {
+    const width = text.length * size / 2;
+    const bytes = new Uint8Array(56);
+    const view = new DataView(bytes.buffer);
+    view.setFloat32(0, width, true);
+    view.setFloat32(4, size, true);
+    view.setUint32(8, 1, true);
+    view.setUint32(16, text.length, true);
+    const sizeMetrics = [width, size * 0.8, size * 0.2, 0, size * 0.8, 0, -size * 0.8, width, size * 0.2];
+    sizeMetrics.forEach((n, i) => view.setFloat32(20 + i * 4, n, true));
+    shapes.set(++id, { text, metrics: packBytesU16(bytes), unit: size / 2 });
+    return id;
+  }
+  return {
+    shapes, presented, ax, ime, discarded,
+    set submit(value) { submit = value; },
+    imports: {
+      shape_paragraph: shape, shape_code: shape,
+      shape_read_metrics_u16: id => shapes.get(id).metrics,
+      shape_caret_x: (id, _, offset) => shapes.get(id).unit * offset,
+      shape_utf16_for_x: (id, _, x) => Math.round(x / shapes.get(id).unit),
+      shape_glyph_utf16_for_x: (id, _, x) => Math.floor(x / shapes.get(id).unit),
+      release_shape: id => shapes.delete(id),
+      sync_ime_model: (...args) => ime.push(args),
+      sync_ime_geometry() {},
+      discard_ime: session => discarded.push(session),
+      clipboard_write() {},
+      publish_ax_snapshot: (packed, len) => ax.push(decodeAx(unpackU16Bytes(packed, len), 5)),
+      submit_frame_ext(packed, len) {
+        const frame = decodeFrame(unpackU16Bytes(packed, len));
+        presented.push({ packed, frame, submit });
+        return submit;
+      },
+    },
+  };
+}
+
+async function verifyWasm({ bytes, templatesJson, bundle }) {
+  const { default: app } = await import(pathToFileURL(bundle));
+  assert.equal(globalThis.__nbRowTemplatesJson.trim(), templatesJson.trim());
+  const actions = [], lifecycle = [];
+  const original = { ...app };
+  let form, scope, node;
+  app.load = (host, meta) => {
+    const load = original.load({
+      ...host,
+      nb_rt_open_form(...args) {
+        form = host.nb_rt_open_form(...args);
+        return form;
+      },
+    }, meta);
+    assert.deepEqual(JSON.parse(meta), {
+      abi_version: 1, contract_version: "taskdesk@0.1.0", platform: "web", contract_sha256: "",
+    });
+    lifecycle.push("load");
+    return load;
+  };
+  app.mount = (...args) => {
+    [scope, node] = args;
+    lifecycle.push("mount");
+    return original.mount(...args);
+  };
+  app.dispatch = (...args) => {
+    actions.push(args);
+    return original.dispatch(...args);
+  };
+  app.dispose = (...args) => { lifecycle.push("dispose"); return original.dispose(...args); };
+  app.close = () => { lifecycle.push("close"); return original.close(); };
+  const host = headlessImports();
+  const session = await instantiateTsxApp(bytes, { app, templatesJson, imports: host.imports });
+  const step = () => session.step(640, 560);
+  const click = (x, y) => {
+    session.push("push_pointer", x, y, 0, 0, 0, 1);
+    session.push("push_pointer", x, y, 2, 0, 0, 2);
+  };
+  try {
+    assert.equal(session.mount(), 0);
+    assert.equal(step(), 0);
+    assert.equal(session.stat(0), 1);
+    const [entries, calls] = [session.appJsCalls, session.bundleCalls];
+    for (let i = 0; i < 240; i++) {
+      session.push("push_scroll", 12, 12, 0, 40, 0, 0, 0, i * 16);
+      step();
+    }
+    assert.equal(session.stat(0), 241);
+    assert.equal(session.appJsCalls, entries);
+    assert.equal(session.bundleCalls, calls);
+    click(12, 12);
+    step();
+    assert.deepEqual(actions, [["select_task", "syn-240", 1]]);
+    assert.equal(session.appJsCalls, entries + 1);
+    assert.equal(session.bundleCalls, calls + 2, "one dispatch plus runtime flush");
+
+    let axCount = host.ax.length;
+    host.submit = 1;
+    session.push("push_scroll", 12, 12, 0, 40, 0, 0, 0, 5000);
+    assert.equal(step(), 1);
+    assert.equal(session.stat(3), 1);
+    assert.equal(host.ax.length, axCount);
+    const staged = host.presented.at(-1).packed;
+    assert.equal(session.exports.nb_rt_set_visible(node, 1), -2, "retry keeps the gate closed");
+    host.submit = 0;
+    step();
+    assert.equal(host.presented.at(-1).packed, staged);
+    assert.equal(host.ax.length, ++axCount);
+
+    host.submit = 3;
+    const epoch = session.stat(1);
+    session.push("push_scroll", 12, 12, 0, 40, 0, 0, 0, 5100);
+    assert.equal(step(), 1);
+    assert.equal(session.stat(3), 3);
+    assert.equal(session.stat(1), epoch + 1);
+    assert.equal(host.ax.length, axCount);
+    host.submit = 0;
+    step();
+    assert.equal(session.stat(3), 0);
+    assert.equal(host.ax.length, ++axCount);
+    session.push("font_ready");
+    step();
+    assert.equal(session.stat(1), epoch + 2);
+
+    const [title, secret, error] = host.ax.at(-1).nodes;
+    assert.equal(title.flags & 0x800, 0x800);
+    assert.equal(error.role, 24);
+    assert.equal(error.relation, 0);
+    click(title.x + 2, title.y + 2);
+    step();
+    assert.equal(host.ime.at(-1)[0], 1);
+    const titleSession = host.ime.at(-1)[1];
+    session.push("push_key", 0x100, 2, 0, 0, "a", "");
+    session.push("push_ime_marked", "ni", 2, 0, -1, 0, 0);
+    step();
+    click(secret.x + 2, secret.y + 2);
+    session.push("push_ime_commit", "你");
+    step();
+    assert.equal(session.stat(9), 1, "old composition did not edit new owner");
+    assert.notEqual(host.ime.at(-1)[1], titleSession);
+    assert.deepEqual(host.discarded, [titleSession]);
+    const status = () => JSON.parse(session.exports.nb_rt_form_status_json(form));
+    assert.equal(status().secret_has_value, false);
+    session.push("push_ime_commit", "still not IME input");
+    step();
+    assert.equal(status().secret_has_value, false);
+    for (const key of "guarded") session.push("push_key", 0x100, 0, 0, 0, key, "");
+    step();
+    assert.equal(status().secret_has_value, true);
+    assert(!JSON.stringify(status()).includes("guarded"));
+    assert(!JSON.stringify(host.ime).includes("guarded"));
+    assert.equal(session.exports.nb_rt_bind_field(scope, node, form, "/audit_note", 1), -4);
+  } finally {
+    session.dispose();
+  }
+  assert.deepEqual(lifecycle, ["load", "mount", "dispose", "close"]);
+  assert.equal(session.stat(6), 0);
+  assert.equal(session.stat(7), 0);
+  assert.equal(session.exports.nb_rt_set_visible(node, 1), -1);
+  console.log("TSX_WASM_GC_PASS (240 frames, syn-240, Retry, NeedReshape, font epoch, IME, AX v5)");
+}
+
+async function loopback(handler, test) {
+  const server = createServer(handler);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    await test("http://127.0.0.1:" + server.address().port);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+async function verifySse() {
+  const hits = [], events = [], errors = [], revoked = [];
+  await loopback((req, res) => {
+    hits.push([req.url, req.headers.authorization, req.headers["last-event-id"]]);
+    if (req.url !== "/events" || hits.length > 1) {
+      res.writeHead(req.url === "/forbidden" ? 403 : 401).end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+    const text = Buffer.from("\ufeffid: cursor-1\r\nevent: changed\ndata: 春\rdata:second\r\n\r\n");
+    const split = text.indexOf(Buffer.from("春")) + 1;
+    res.write(text.subarray(0, split));
+    setTimeout(() => res.write(text.subarray(split)), 8);
+    const heartbeats = setInterval(() => res.write(": keep-alive\r\n\r\n"), 15);
+    const stop = setTimeout(() => clearInterval(heartbeats), 155);
+    res.once("close", () => { clearInterval(heartbeats); clearTimeout(stop); });
+  }, async url => {
+    const token = "loopback-token";
+    const first = connectFetchSse(url + "/events", {
+      token, heartbeatMs: 90, backoffMs: [5],
+      onEvent: event => events.push(event), onError: error => errors.push(error.message),
+      onAuthFailure: status => revoked.push(status),
+    });
+    const abort = setTimeout(first.close, 3500);
+    try { await first.done; } finally { clearTimeout(abort); }
+    await connectFetchSse(url + "/forbidden", { token, onAuthFailure: code => revoked.push(code) }).done;
+    assert.deepEqual(hits, [["/events", "Bearer " + token, undefined],
+      ["/events", "Bearer " + token, "cursor-1"], ["/forbidden", "Bearer " + token, undefined]]);
+    assert.deepEqual(events, [{ data: "春\nsecond", event: "changed", id: "cursor-1" }]);
+    assert.deepEqual(errors, ["SSE heartbeat timeout"]);
+    assert.deepEqual(revoked, [401, 403]);
+
+    const closing = connectFetchSse(url + "/events", { onAuthFailure: assert.fail });
+    closing.close();
+    closing.close();
+    await closing.done;
+  });
+  console.log("TSX_FETCH_SSE_PASS (real HTTP, heartbeat, resume headers, auth stop, close)");
+}
+
+async function verifyBrowser({ bytes, templatesJson, bundle }) {
+  const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  if (!await access(chrome).then(() => true, () => false)) {
+    console.log("TSX_CHROMIUM_SKIP (set CHROME_PATH to enable)");
+    return;
+  }
+  const files = new Map([
+    ["/", ["text/html", '<canvas style="width:640px;height:560px" tabindex="0"></canvas><div id="mirror"></div>']],
+    ["/smoke.wasm", ["application/wasm", bytes]],
+    ["/bundle.mjs", ["text/javascript", await readFile(bundle)]],
+    ["/templates.json", ["application/json", templatesJson]],
+  ]);
+  await loopback(async (req, res) => {
+    let entry = files.get(req.url);
+    if (!entry && /^\/nb_[a-z0-9_]+\.mjs$/.test(req.url)) {
+      entry = ["text/javascript", await readFile(join(root, "platform/web/js", req.url.slice(1)))];
+    }
+    if (entry) res.writeHead(200, { "content-type": entry[0] }).end(entry[1]);
+    else res.writeHead(404).end();
+  }, async url => {
+    await withChromePage(chrome, async call => {
+      await call("Page.enable");
+      await call("Page.navigate", { url });
+      for (let i = 0; i < 100; i++) {
+        const ready = await call("Runtime.evaluate", { expression: "Boolean(document.querySelector('canvas'))" });
+        if (ready.result.value) break;
+        await delay(20);
+      }
+      const result = await call("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression: `(async () => {
+        const { startTsxApp } = await import("/nb_tsx_web_host.mjs");
+        const { default: app } = await import("/bundle.mjs");
+        const templatesJson = await (await fetch("/templates.json")).text();
+        const canvas = document.querySelector("canvas"), mirror = document.querySelector("#mirror");
+        const session = await startTsxApp(canvas, mirror, "/smoke.wasm", { app, templatesJson, forceTextarea: true });
+        try {
+          const invalid = mirror.querySelector('[aria-invalid="true"]');
+          const error = document.getElementById(invalid.getAttribute("aria-errormessage"));
+          const calls = session.bundleCalls;
+          const rect = canvas.getBoundingClientRect();
+          canvas.dispatchEvent(new WheelEvent("wheel", { clientX: rect.x + 12, clientY: rect.y + 12, deltaY: 40 }));
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          return { text: error.textContent, frames: session.stat(0), calls: session.bundleCalls - calls,
+            painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
+        } finally { session.dispose(); }
+      })()` });
+      assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
+      assert.deepEqual(result.result.value, { text: "Enter a title", frames: 2, calls: 0, painted: 255 });
+    });
+  });
+  console.log("TSX_CHROMIUM_PASS (renderer, wheel, AX v5 DOM)");
+}
+
+const directory = await mkdtemp(join(tmpdir(), "nativebit-web-tsx-"));
+try {
+  const fixture = await build(directory);
+  await verifyWasm(fixture);
+  await verifySse();
+  await verifyBrowser(fixture);
+} finally {
+  await rm(directory, { recursive: true, force: true });
+}

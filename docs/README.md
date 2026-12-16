@@ -2,7 +2,7 @@
 
 [项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-**当前阶段为 [9.3](phase9.md)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。
+**当前阶段为 [9.3](phase9.md)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。另有一条并行的 [TSX 界面线](#tsx-界面)，B1 编译器和 B2 的 macOS、Web 运行时已合入 main。
 
 ## 先选一个入口
 
@@ -50,6 +50,19 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 - **调试与打包** · [保存后重启](dev-restart.md)监视外部项目。[应用打包](package-app.md)输出本机应用或静态网站。[源码 SDK 打包](../README.mbt.md#local-source-sdk)输出供开发者复建的 ZIP。
 - **严格复建** · 用 [`pin`](phase7.md#74-开发命令与-sdk-快照) 记录已验证的解压包，构建时加 `--locked`。维护者在源码仓库运行 `python3 -B scripts/nativebit.py release-check` 检查 Web 预览。
 - **升级现有项目** · 先读[安装与升级步骤](phase5-spec.md#55-开发者预览准备)。旧项目保留自己的入口，新增功能需要对照新模板迁移。
+
+## TSX 界面
+
+用受限 TSX 编写界面，编译成 JS 包，由宿主驱动 NativeBit 的场景内核：macOS 用 QuickJS-NG 运行，Web 用 Wasm-GC 运行。表单字段和列表行模板按 WebBit 生成的契约做静态检查。这条线与 9.x 并行推进。[TaskDesk](https://github.com/z23cc/taskdesk) 的 B3 切片在 macOS 和 Web 上运行同一个 TSX 组件。
+
+| 部分 | 内容 | 入口与验证 |
+|---|---|---|
+| B1 · 响应式内核与宿主 ABI | `signal` 在保留式场景上提供细粒度响应式前端，包括条件渲染、`VirtualList` 和受管文本输入。`runtime_abi` 冻结宿主 ABI v1：句柄表、表单、行模板和 7 个生命周期原语 | 两个包的 `pkg.generated.mbti` |
+| B1 · `nb-tsx` 编译器 | Bun 编译受限 TSX，读取 `webbit-tsgen` 生成的契约或 Contract IR，输出 `app.bundle.js` 和 `row_templates.ir.json` | [nb-tsx 说明](../tools/nb-tsx/README.md)，`bun run tools/nb-tsx/verify.ts` |
+| B2 · macOS 运行时 | `js_runtime/quickjs` 用加固的 QuickJS-NG 实现桌面 `BundlePort`。`platform/macos` 的 `SignalMacHost` 接入窗口，并从已接受的场景发布 NBAX v5 无障碍树 | 先运行 `bash js_runtime/quickjs/build.sh`，再运行 `moon test --target native ./js_runtime/quickjs` |
+| B2 · Web 运行时 | `platform/web_signal` 提供 `SignalWebDriver`。`startTsxApp` 在浏览器挂载编译好的包，`connectSse` 接入带鉴权的 fetch SSE | [Web TSX 冒烟示例](../examples/web_tsx_smoke/README.md)，`node platform/web_signal/js/test_tsx_web_host.mjs` |
+
+QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。`scripts/check_js_runtime_isolation.py` 检查零 JS 制品不会引入它。
 
 ## 验收与测量
 

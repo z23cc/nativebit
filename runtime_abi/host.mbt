@@ -1156,7 +1156,15 @@ pub fn RuntimeHost::mount(self : RuntimeHost) -> Int32 {
     sc.dispose()
     return scope_h
   }
-  guard self.driver.mount_root_in(sc, self.config.root_key) is Some(node) else {
+  // The root fills the viewport and stacks its children full width, so a
+  // list or a form placed straight under it gets a usable box.
+  let root_layout : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
+    direction: Column,
+    align_items: Stretch,
+  }
+  guard self.driver.mount_root_in(sc, self.config.root_key, layout=root_layout)
+    is Some(node) else {
     self.release_handle(scope_h)
     sc.dispose()
     return ERR_WRITE_GATE_CLOSED

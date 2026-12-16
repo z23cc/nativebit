@@ -7,6 +7,7 @@ import {
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/platform/desktop",
+  "z23cc/nativebit/runtime_abi",
 }
 
 // Values
@@ -27,6 +28,8 @@ pub fn host_protocol_versions() -> (UInt32, UInt32, UInt32, UInt32, UInt32, UInt
 pub fn host_thread_cpu_ns() -> UInt64
 
 pub fn[S, M] run(@element.App[S, M], S, frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], toolbar? : Toolbar[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
+
+pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32) -> Unit raise
 
 pub fn[S, M] run_windows(@element.App[S, M], (@desktop.WindowManager[S, M]) -> Unit raise, on_turn? : (@desktop.WindowManager[S, M]) -> Unit raise, frame_task? : (S) -> M?, toolbar? : Toolbar[S, M], on_close? : (S) -> M?, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
 
@@ -192,6 +195,7 @@ pub fn NativeWindow::sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, I
 pub fn NativeWindow::test_simulate_ime_session(Self) -> Int32
 pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
 pub fn NativeWindow::window_id(Self) -> UInt32
+pub impl SignalWindowPort for NativeWindow
 
 pub struct OffscreenTarget {
   // private fields
@@ -205,6 +209,17 @@ pub fn OffscreenTarget::save_png(Self, Bytes) -> Unit raise HostError
 pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
 pub fn OffscreenTarget::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 pub fn OffscreenTarget::wait_timing(Self) -> (UInt64, UInt64)?
+
+pub struct SignalMacHost {
+  // private fields
+}
+pub fn SignalMacHost::exit_requested(Self) -> Bool
+pub fn SignalMacHost::handle_events(Self, Array[@engine.HostEvent]) -> Unit
+pub fn SignalMacHost::host(Self) -> @runtime_abi.RuntimeHost
+pub fn SignalMacHost::needs_frame(Self) -> Bool
+pub fn SignalMacHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float) -> Self
+pub fn SignalMacHost::stat(Self, Int32) -> Int32
+pub fn[T : @engine.TextLayoutPort] SignalMacHost::step(Self, T) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SurfaceStorageMode {
@@ -258,3 +273,10 @@ pub(all) struct WindowSpec {
 pub using @desktop {type WindowManager}
 
 // Traits
+pub(open) trait SignalWindowPort {
+  fn submit(Self, FixedArray[Byte]) -> @engine.SubmitResult
+  fn sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
+  fn sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect) -> Unit
+  fn discard_ime(Self, UInt32) -> Unit
+  fn write_clipboard(Self, String) -> Unit
+}

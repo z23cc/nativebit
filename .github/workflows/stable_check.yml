@@ -214,7 +214,18 @@ jobs:
           if not signal_imports or (signal_imports - signal_allowed):
               sys.exit(f"signal/moon.pkg imports {sorted(signal_imports)} violate whitelist {sorted(signal_allowed)}")
 
-          for path in ("base/moon.pkg", "headless/moon.pkg", "signal/moon.pkg"):
+          # The Step B host ABI adds only the reactive frontend and JSON on top of that.
+          runtime_abi_imports = extract_imports("runtime_abi/moon.pkg")
+          runtime_abi_allowed = {
+              "z23cc/nativebit",
+              "z23cc/nativebit/engine",
+              "z23cc/nativebit/signal",
+              "moonbitlang/core/json",
+          }
+          if not runtime_abi_imports or (runtime_abi_imports - runtime_abi_allowed):
+              sys.exit(f"runtime_abi/moon.pkg imports {sorted(runtime_abi_imports)} violate whitelist {sorted(runtime_abi_allowed)}")
+
+          for path in ("base/moon.pkg", "headless/moon.pkg", "signal/moon.pkg", "runtime_abi/moon.pkg"):
               cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
               if re.search(r'(^|[\s{,"])supported_targets([\s":=}]|$)', cleaned):
                   sys.exit(f"FORBIDDEN supported_targets restriction in {path} (must compile on all 4 targets)")
@@ -366,6 +377,7 @@ jobs:
               "base": sorted(base_imports),
               "headless": sorted(headless_imports),
               "signal": sorted(signal_imports),
+              "runtime_abi": sorted(runtime_abi_imports),
               "base_prod_files": len(base_prod_files),
           })
           PY

@@ -1,0 +1,709 @@
+///|
+/// NBAX v5 for the fine-grained frontend: the accessibility tree of the last
+/// accepted frame, encoded straight from the `Scene`, the driver's managed
+/// fields and accepted action table, and an annotation table — with no
+/// `element::Runtime`.
+///
+/// The wire format is `element/ax_packet.mbt`'s, byte for byte: a 32 B
+/// header, 72 B records and a UTF-16LE string pool; packed ids are the
+/// engine's `(gen << 32) | idx`. Values are always inline (never
+/// `Unchanged` or external), so no host baseline has to be tracked.
+///
+/// A secret field is published as a text field whose value is its mask;
+/// its plaintext never reaches the packet. NBAX v5 has no "protected" bit.
+
+///|
+/// The roles this frontend publishes, a subset of NBAX v5.
+#derive(Eq, Debug)
+pub(all) enum AxRole {
+  Group
+  Button
+  TextField
+  TextArea
+  StaticText
+  List
+  Row
+  /// Checked.
+  CheckBox(Bool)
+  Status
+  /// Error text naming its invalid control (`set_ax_error_message`).
+  ErrorMessage
+}
+
+///|
+fn AxRole::code(self : AxRole) -> UInt32 {
+  match self {
+    Group => 1U
+    Button => 2U
+    TextField => 3U
+    TextArea => 4U
+    StaticText => 5U
+    List => 6U
+    Row => 7U
+    CheckBox(_) => 11U
+    Status => 22U
+    ErrorMessage => 24U
+  }
+}
+
+///|
+/// Roles that carry only the enabled bit.
+fn AxRole::is_passive(self : AxRole) -> Bool {
+  self is (Status | ErrorMessage)
+}
+
+///|
+/// Controls whose value can be rejected: the invalid bit and an error
+/// message owner are meaningful only on these.
+fn AxRole::allows_invalid(self : AxRole) -> Bool {
+  self is (TextField | TextArea | CheckBox(_))
+}
+
+///|
+/// What the host declared about one node.
+priv struct AxNote {
+  mut role : AxRole?
+  mut label : String
+  mut invalid : Bool
+  /// Engine-packed id of the control an `ErrorMessage` describes, `0` for
+  /// none.
+  mut owner : UInt64
+}
+
+///|
+const NBAX_MAGIC : UInt32 = 0x5841424EU
+
+///|
+const NBAX_VERSION_V5 : Int32 = 5
+
+///|
+const NBAX_HEADER_BYTES : Int32 = 32
+
+///|
+const NBAX_RECORD_BYTES : Int32 = 72
+
+///|
+const NBAX_REV_MASK : UInt32 = 0x3FFFFFFFU
+
+///|
+const NBAX_REV_TREE_TRUNCATED : UInt32 = 0x80000000U
+
+///|
+const NBAX_REV_STR_TRUNCATED : UInt32 = 0x40000000U
+
+///|
+const NBAX_MAX_NODES : Int32 = 174_761
+
+///|
+const NBAX_MAX_LABEL_CU : Int32 = 256
+
+///|
+const NBAX_LABEL_BUDGET_BYTES : Int32 = 2_097_152
+
+///|
+const NBAX_POOL_MAX_BYTES : Int32 = 4_194_304
+
+///|
+const NBAX_MAX_INLINE_VALUE_BYTES : Int32 = 65_536
+
+///|
+const FLAG_ENABLED : UInt32 = 1U
+
+///|
+const FLAG_FOCUSED : UInt32 = 2U
+
+///|
+const FLAG_PRESS : UInt32 = 4U
+
+///|
+const FLAG_SETTABLE : UInt32 = 8U
+
+///|
+const VALUE_MODE_INLINE : UInt32 = 1U
+
+///|
+const FLAG_CHECKED : UInt32 = 64U
+
+///|
+const FLAG_FOCUSABLE : UInt32 = 512U
+
+///|
+const FLAG_INVALID : UInt32 = 2048U
+
+///|
+/// The annotation of `node`, created on first use and dropped with the
+/// node's scope. Refused while a frame is in flight, for a dead node or a
+/// node of another scene.
+fn SceneDriver::ax_note(self : SceneDriver, node : NodeHandle) -> AxNote? {
+  guard !self.graph.is_write_gate_closed() else { return None }
+  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
+    return None
+  }
+  let k = engine_pack(node.id())
+  match self.ax_notes.get(k) {
+    Some(n) => Some(n)
+    None => {
+      let n : AxNote = { role: None, label: "", invalid: false, owner: 0UL, }
+      self.ax_notes[k] = n
+      node
+      .scope()
+      .on_cleanup(() => {
+        if self.ax_notes.contains(k) {
+          self.ax_notes.remove(k)
+          self.ax_revision = self.ax_revision + 1
+        }
+      })
+      Some(n)
+    }
+  }
+}
+
+///|
+/// Overrides the inferred role of `node`; `None` restores inference.
+pub fn SceneDriver::set_ax_role(
+  self : SceneDriver,
+  node : NodeHandle,
+  role : AxRole?,
+) -> Bool {
+  guard self.ax_note(node) is Some(n) else { return false }
+  if n.role != role {
+    n.role = role
+    self.ax_revision = self.ax_revision + 1
+  }
+  true
+}
+
+///|
+/// The accessible name of `node`, in place of the one inferred from text.
+pub fn SceneDriver::set_ax_label(
+  self : SceneDriver,
+  node : NodeHandle,
+  label : String,
+) -> Bool {
+  guard self.ax_note(node) is Some(n) else { return false }
+  if n.label != label {
+    n.label = label
+    self.ax_revision = self.ax_revision + 1
+  }
+  true
+}
+
+///|
+/// Marks the value of `node` rejected (`aria-invalid`). Published only on a
+/// text field, text area or check box.
+pub fn SceneDriver::set_ax_invalid(
+  self : SceneDriver,
+  node : NodeHandle,
+  invalid : Bool,
+) -> Bool {
+  guard self.ax_note(node) is Some(n) else { return false }
+  if n.invalid != invalid {
+    n.invalid = invalid
+    self.ax_revision = self.ax_revision + 1
+  }
+  true
+}
+
+///|
+/// Makes `error_node` the error message of `owner` (`aria-errormessage`).
+/// The relation is published while `owner` is invalid and precedes
+/// `error_node` in the tree. `None` turns `error_node` back into what its
+/// content makes it.
+pub fn SceneDriver::set_ax_error_message(
+  self : SceneDriver,
+  error_node : NodeHandle,
+  owner : NodeHandle?,
+) -> Bool {
+  let owner_pk = match owner {
+    Some(o) => {
+      guard physical_equal(o.scene(), self.scene) && o.is_alive() else {
+        return false
+      }
+      engine_pack(o.id())
+    }
+    None => 0UL
+  }
+  guard self.ax_note(error_node) is Some(n) else { return false }
+  let role : AxRole? = if owner_pk == 0UL { None } else { Some(ErrorMessage) }
+  if n.role != role || n.owner != owner_pk {
+    n.role = role
+    n.owner = owner_pk
+    self.ax_revision = self.ax_revision + 1
+  }
+  true
+}
+
+///|
+/// Moves on every effective annotation change, so a host can republish a
+/// tree whose scene did not change.
+pub fn SceneDriver::ax_revision(self : SceneDriver) -> Int32 {
+  self.ax_revision
+}
+
+///|
+/// One exported record before encoding.
+priv struct AxRec {
+  packed_id : UInt64
+  parent_idx : Int32
+  role : AxRole
+  rect : @nb.Rect
+  label : String
+  value : String
+  sel_start : Int32
+  sel_len : Int32
+  flags : UInt32
+  row_index : Int32
+  row_count : Int32
+}
+
+///|
+fn ax_truncate_utf16(s : String, max_cu : Int32) -> (String, Bool) {
+  if max_cu <= 0 {
+    return ("", s.length() > 0)
+  }
+  if s.length() <= max_cu {
+    return (s, false)
+  }
+  let buf = StringBuilder()
+  let mut used = 0
+  for ch in s {
+    let cu = if ch.to_int() > 0xFFFF { 2 } else { 1 }
+    if used + cu > max_cu {
+      break
+    }
+    buf.write_char(ch)
+    used = used + cu
+  }
+  (buf.to_string(), true)
+}
+
+///|
+fn ax_join_label(acc : String, piece : String) -> String {
+  if piece.is_empty() || acc.length() >= NBAX_MAX_LABEL_CU {
+    return acc
+  }
+  let joined = if acc.is_empty() { piece } else { acc + " " + piece }
+  ax_truncate_utf16(joined, NBAX_MAX_LABEL_CU).0
+}
+
+///|
+/// The accessibility tree of the last accepted frame. `None` before the
+/// first accepted frame, while a frame is in flight, or once the scene moved
+/// on since it was accepted: only an accepted tree is ever described.
+fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
+  let scene = self.scene
+  guard self.phase is Idle &&
+    scene.accepted_frame_id() > 0U &&
+    !scene.is_mutated_since_accept() else {
+    return None
+  }
+  let raw = scene.collect_ax_scene_nodes()
+  let m = raw.length()
+  let fid = scene.focused_id()
+  let focused_pk = if fid.is_present() { engine_pack(fid) } else { 0UL }
+  let hidden = FixedArray::make(m, false)
+  let pks = FixedArray::make(m, 0UL)
+  let vl_row_idx = FixedArray::make(m, -1)
+  let vl_row_cnt = FixedArray::make(m, 0)
+  let vl_child_ord = FixedArray::make(m, 0)
+  let is_field = FixedArray::make(m, false)
+  // 1. Packed ids, hidden subtrees and list row positions.
+  for i in 0..<m {
+    let nd = raw[i]
+    let pk = engine_pack(nd.id)
+    pks[i] = pk
+    is_field[i] = self.fields.contains(pack_id(nd.id))
+    let p = nd.parent_idx
+    let parent_ok = p >= 0 && p < i
+    hidden[i] = nd.exiting ||
+      nd.inert ||
+      (parent_ok && hidden[p]) ||
+      self.hidden.get(pk) == Some(true)
+    // Every child of a list advances the ordinal, hidden ones included, so
+    // the rows after them keep their absolute index.
+    if parent_ok && (raw[p].control_flags & @engine.ctrl_virtual_list) != 0U {
+      let ord = vl_child_ord[p]
+      vl_child_ord[p] = ord + 1
+      if !hidden[i] {
+        vl_row_idx[i] = raw[p].vl_first_row + ord
+        vl_row_cnt[i] = raw[p].vl_total_rows
+      }
+    }
+  }
+  // 2. The focused ancestor chain survives even at zero area.
+  let focused_chain = FixedArray::make(m, false)
+  if focused_pk != 0UL {
+    for i in 0..<m {
+      if !hidden[i] && pks[i] == focused_pk {
+        let mut cur = i
+        while cur >= 0 && cur < m && !focused_chain[cur] {
+          focused_chain[cur] = true
+          let p = raw[cur].parent_idx
+          cur = if p < cur { p } else { -1 }
+        }
+        break
+      }
+    }
+  }
+  // 3. Descendant text, for controls labelled by their content. A field's
+  // text is its value, never a label.
+  let desc_text = FixedArray::make(m, "")
+  for i = m - 1; i >= 0; i = i - 1 {
+    if hidden[i] || is_field[i] {
+      continue
+    }
+    let own = match self.ax_notes.get(pks[i]) {
+      Some(n) if !n.label.is_empty() => n.label
+      _ => if raw[i].kind is Text { raw[i].text } else { desc_text[i] }
+    }
+    let p = raw[i].parent_idx
+    if p >= 0 && p < i && !own.is_empty() {
+      desc_text[p] = ax_join_label(own, desc_text[p])
+    }
+  }
+  // 4. Export semantic nodes in DFS order; plain layout boxes are flattened.
+  let export_of = FixedArray::make(m, -1)
+  let exported : Map[UInt64, Int32] = Map([])
+  let out : Array[AxRec] = []
+  let mut focused_idx = -1
+  for i in 0..<m {
+    if hidden[i] {
+      continue
+    }
+    let nd = raw[i]
+    let pk = pks[i]
+    let p = nd.parent_idx
+    let parent_export = if p >= 0 && p < i { export_of[p] } else { -1 }
+    let note = self.ax_notes.get(pk)
+    let field = self.fields.get(pack_id(nd.id))
+    let has_click = self.accepted_actions.contains(pack_id(nd.id))
+    let focusable = (nd.control_flags & @engine.ctrl_focusable) != 0U
+    let is_vl = (nd.control_flags & @engine.ctrl_virtual_list) != 0U
+    let is_row = vl_row_idx[i] >= 0
+    let is_root = p < 0
+    let declared = match note {
+      Some({ role: Some(r), .. }) => Some(r)
+      _ => None
+    }
+    let label_note = match note {
+      Some(n) => n.label
+      None => ""
+    }
+    let role : AxRole? = match declared {
+      Some(r) => Some(r)
+      None =>
+        if field is Some(_) {
+          Some(TextField)
+        } else if is_vl {
+          Some(List)
+        } else if is_row {
+          Some(Row)
+        } else if has_click || focusable {
+          Some(Button)
+        } else if nd.kind is Text {
+          Some(StaticText)
+        } else if is_root || !label_note.is_empty() {
+          Some(Group)
+        } else {
+          None
+        }
+    }
+    guard role is Some(role) else {
+      export_of[i] = parent_export
+      continue
+    }
+    let r = nd.presented_rect
+    let keep_zero_area = focused_chain[i] ||
+      is_root ||
+      declared is Some(_) ||
+      !label_note.is_empty()
+    if !(r.w > 0.0 && r.h > 0.0) && !keep_zero_area {
+      export_of[i] = parent_export
+      continue
+    }
+    let enabled = (nd.control_flags & @engine.ctrl_disabled) == 0U
+    let is_focused = focused_pk != 0UL && pk == focused_pk
+    let raw_label = if !label_note.is_empty() {
+      label_note
+    } else {
+      match role {
+        StaticText => nd.text
+        Button | Row | CheckBox(_) | ErrorMessage | Status =>
+          if nd.kind is Text {
+            nd.text
+          } else {
+            desc_text[i]
+          }
+        _ => ""
+      }
+    }
+    let label = ax_truncate_utf16(raw_label, NBAX_MAX_LABEL_CU).0
+    let (value, sel_start, sel_len) = match field {
+      Some(Plain(b, _)) => {
+        let st = b.state()
+        let (s, e) = st.selection_range()
+        (st.text, s, e - s)
+      }
+      Some(Secret(s, _)) =>
+        (self.graph.untrack(() => s.masked_display()), s.caret(), 0)
+      None => ("", 0, 0)
+    }
+    let mut flags = 0U
+    if enabled {
+      flags = flags | FLAG_ENABLED
+    }
+    if !role.is_passive() {
+      if is_focused {
+        flags = flags | FLAG_FOCUSED
+      }
+      if enabled && has_click {
+        flags = flags | FLAG_PRESS
+      }
+      if enabled && field is Some(_) {
+        flags = flags | FLAG_SETTABLE
+      }
+      if role is CheckBox(true) {
+        flags = flags | FLAG_CHECKED
+      }
+      if role is CheckBox(_) && enabled && focusable {
+        flags = flags | FLAG_FOCUSABLE
+      }
+      if role.allows_invalid() && note is Some({ invalid: true, .. }) {
+        flags = flags | FLAG_INVALID
+      }
+    }
+    let (row_index, row_count) = match role {
+      ErrorMessage => {
+        let owner = match note {
+          Some(n) => exported.get(n.owner).unwrap_or(-1)
+          None => -1
+        }
+        let ok = owner >= 0 &&
+          out[owner].role.allows_invalid() &&
+          (out[owner].flags & FLAG_INVALID) != 0U
+        (if ok { owner } else { -1 }, 0)
+      }
+      List => (-1, nd.vl_total_rows)
+      Row if is_row => (vl_row_idx[i], vl_row_cnt[i])
+      _ => (-1, 0)
+    }
+    let idx = out.length()
+    export_of[i] = idx
+    exported[pk] = idx
+    if is_focused && !role.is_passive() {
+      focused_idx = idx
+    }
+    out.push({
+      packed_id: pk,
+      parent_idx: parent_export,
+      role,
+      rect: r,
+      label,
+      value: if role.is_passive() {
+        ""
+      } else {
+        value
+      },
+      sel_start,
+      sel_len,
+      flags,
+      row_index,
+      row_count,
+    })
+  }
+  Some(ax_cap_nodes(out, focused_idx))
+}
+
+///|
+/// Enforces the wire's node limit: the focused ancestor chain first, then
+/// DFS order, never keeping a node whose parent was dropped.
+fn ax_cap_nodes(
+  nodes : Array[AxRec],
+  focused : Int32,
+) -> (Array[AxRec], Int32, Bool) {
+  let n = nodes.length()
+  if n <= NBAX_MAX_NODES {
+    return (nodes, focused, false)
+  }
+  let keep = FixedArray::make(n, false)
+  let mut kept = 0
+  let mut cur = focused
+  while cur >= 0 && cur < n && !keep[cur] {
+    keep[cur] = true
+    kept = kept + 1
+    let p = nodes[cur].parent_idx
+    cur = if p < cur { p } else { -1 }
+  }
+  for i in 0..<n {
+    if kept >= NBAX_MAX_NODES {
+      break
+    }
+    let p = nodes[i].parent_idx
+    if !keep[i] && (p < 0 || (p < i && keep[p])) {
+      keep[i] = true
+      kept = kept + 1
+    }
+  }
+  let remap = FixedArray::make(n, -1)
+  let out : Array[AxRec] = []
+  for i in 0..<n {
+    if !keep[i] {
+      continue
+    }
+    let old = nodes[i]
+    let parent_idx = if old.parent_idx >= 0 {
+      remap[old.parent_idx]
+    } else {
+      -1
+    }
+    let row_index = if old.role is ErrorMessage && old.row_index >= 0 {
+      remap[old.row_index]
+    } else {
+      old.row_index
+    }
+    remap[i] = out.length()
+    out.push({ ..old, parent_idx, row_index, })
+  }
+  (out, if focused >= 0 { remap[focused] } else { -1 }, true)
+}
+
+///|
+fn ax_put_u32(buf : FixedArray[Byte], off : Int32, v : UInt32) -> Unit {
+  buf[off] = (v & 0xFFU).to_byte()
+  buf[off + 1] = ((v >> 8) & 0xFFU).to_byte()
+  buf[off + 2] = ((v >> 16) & 0xFFU).to_byte()
+  buf[off + 3] = ((v >> 24) & 0xFFU).to_byte()
+}
+
+///|
+fn ax_put_i32(buf : FixedArray[Byte], off : Int32, v : Int32) -> Unit {
+  ax_put_u32(buf, off, v.reinterpret_as_uint())
+}
+
+///|
+fn ax_put_f32(buf : FixedArray[Byte], off : Int32, v : Float) -> Unit {
+  ax_put_u32(buf, off, @nb.sanitize_float(v).reinterpret_as_uint())
+}
+
+///|
+fn ax_push_utf16(pool : Array[Byte], s : String) -> (UInt32, UInt32) {
+  let off = pool.length().reinterpret_as_uint()
+  for i in 0..<s.length() {
+    let cu = s.code_unit_at(i).to_uint()
+    pool.push((cu & 0xFFU).to_byte())
+    pool.push(((cu >> 8) & 0xFFU).to_byte())
+  }
+  (off, s.length().reinterpret_as_uint())
+}
+
+///|
+/// The NBAX v5 packet of the last accepted frame, stamped `rev` (masked to
+/// 30 bits; `0` becomes `1`). `None` when there is no accepted tree to
+/// describe: before the first accepted frame, while a frame is in flight —
+/// a `Retry` included — or once the scene changed since it was accepted.
+pub fn SceneDriver::encode_ax_packet_v5(
+  self : SceneDriver,
+  rev : UInt32,
+) -> FixedArray[Byte]? {
+  guard self.ax_records() is Some((nodes, focused_idx, tree_truncated)) else {
+    return None
+  }
+  let n = nodes.length()
+  let mut str_truncated = false
+  let pool : Array[Byte] = []
+  let label_offs = FixedArray::make(n, 0U)
+  let label_cus = FixedArray::make(n, 0U)
+  let mut label_bytes = 0
+  for i in 0..<n {
+    let (fitted, cut) = ax_truncate_utf16(
+      nodes[i].label,
+      (NBAX_LABEL_BUDGET_BYTES - label_bytes) / 2,
+    )
+    if cut || nodes[i].label.length() > NBAX_MAX_LABEL_CU {
+      str_truncated = true
+    }
+    if !fitted.is_empty() {
+      let (off, cu) = ax_push_utf16(pool, fitted)
+      label_offs[i] = off
+      label_cus[i] = cu
+      label_bytes = label_bytes + fitted.length() * 2
+    }
+  }
+  let val_offs = FixedArray::make(n, 0U)
+  let val_cus = FixedArray::make(n, 0U)
+  for i in 0..<n {
+    let v = nodes[i].value
+    if v.is_empty() {
+      continue
+    }
+    let pool_room = NBAX_POOL_MAX_BYTES - pool.length()
+    let room = if pool_room < NBAX_MAX_INLINE_VALUE_BYTES {
+      pool_room
+    } else {
+      NBAX_MAX_INLINE_VALUE_BYTES
+    }
+    let (fitted, cut) = ax_truncate_utf16(v, room / 2)
+    if cut {
+      str_truncated = true
+    }
+    if !fitted.is_empty() {
+      let (off, cu) = ax_push_utf16(pool, fitted)
+      val_offs[i] = off
+      val_cus[i] = cu
+    }
+  }
+  let pool_off = NBAX_HEADER_BYTES + n * NBAX_RECORD_BYTES
+  let total = pool_off + pool.length()
+  let out = FixedArray::make(total, b'\x00')
+  let masked = rev & NBAX_REV_MASK
+  let mut rev_flags = if masked == 0U { 1U } else { masked }
+  if tree_truncated {
+    rev_flags = rev_flags | NBAX_REV_TREE_TRUNCATED
+  }
+  if str_truncated {
+    rev_flags = rev_flags | NBAX_REV_STR_TRUNCATED
+  }
+  ax_put_u32(out, 0, NBAX_MAGIC)
+  out[4] = NBAX_VERSION_V5.to_byte()
+  out[6] = NBAX_HEADER_BYTES.to_byte()
+  ax_put_u32(out, 8, self.scene.accepted_frame_id())
+  ax_put_i32(out, 12, focused_idx)
+  ax_put_i32(out, 16, n)
+  ax_put_i32(out, 20, pool_off)
+  ax_put_i32(out, 24, total)
+  ax_put_u32(out, 28, rev_flags)
+  for i in 0..<n {
+    let nd = nodes[i]
+    let base = NBAX_HEADER_BYTES + i * NBAX_RECORD_BYTES
+    let total_cu = val_cus[i].reinterpret_as_int()
+    let sel_start = nd.sel_start.clamp(min=0, max=total_cu)
+    let sel_len = nd.sel_len.clamp(min=0, max=total_cu - sel_start)
+    let mode = if val_cus[i] > 0U { VALUE_MODE_INLINE } else { 0U }
+    let w = @nb.sanitize_float(nd.rect.w)
+    let h = @nb.sanitize_float(nd.rect.h)
+    let w : Float = if w < 0.0 { 0.0 } else { w }
+    let h : Float = if h < 0.0 { 0.0 } else { h }
+    ax_put_u32(out, base, (nd.packed_id & 0xFFFF_FFFFUL).to_uint())
+    ax_put_u32(out, base + 4, (nd.packed_id >> 32).to_uint())
+    ax_put_i32(out, base + 8, nd.parent_idx)
+    ax_put_u32(out, base + 12, nd.role.code())
+    ax_put_f32(out, base + 16, nd.rect.x)
+    ax_put_f32(out, base + 20, nd.rect.y)
+    ax_put_f32(out, base + 24, w)
+    ax_put_f32(out, base + 28, h)
+    ax_put_u32(out, base + 32, label_offs[i])
+    ax_put_u32(out, base + 36, label_cus[i])
+    ax_put_u32(out, base + 40, val_offs[i])
+    ax_put_u32(out, base + 44, val_cus[i])
+    ax_put_i32(out, base + 48, sel_start)
+    ax_put_i32(out, base + 52, sel_len)
+    ax_put_u32(out, base + 56, nd.flags | (mode << 4))
+    ax_put_i32(out, base + 60, nd.row_index)
+    ax_put_i32(out, base + 64, nd.row_count)
+    ax_put_u32(out, base + 68, val_cus[i])
+  }
+  for j in 0..<pool.length() {
+    out[pool_off + j] = pool[j]
+  }
+  Some(out)
+}

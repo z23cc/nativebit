@@ -141,6 +141,9 @@ pub struct SceneDriver {
   priv mut ime_owner : UInt64
   /// Roots of hidden subtrees: nothing under them takes focus or input.
   priv hidden : Map[UInt64, Bool]
+  /// AX annotations by engine-packed id, and their revision (`ax.mbt`).
+  priv ax_notes : Map[UInt64, AxNote]
+  priv mut ax_revision : Int32
   /// Synchronous clipboard read for primary-mod `V`, on hosts that have one.
   priv mut clipboard_reader : (() -> String)?
 }
@@ -191,6 +194,8 @@ pub fn SceneDriver::new(
     ime_session: 1U,
     ime_owner: 0UL,
     hidden: Map([]),
+    ax_notes: Map([]),
+    ax_revision: 0,
     clipboard_reader: None,
   }
 }

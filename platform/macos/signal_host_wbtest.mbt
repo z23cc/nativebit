@@ -6,6 +6,9 @@ priv struct RecordingWindow {
   mut session : UInt32
   mut clipboard : String
   mut answer : @engine.SubmitResult
+  mut ax_on : Bool
+  mut ax_accepts : Bool
+  ax_packets : Array[(FixedArray[Byte], UInt32)]
 }
 
 ///|
@@ -48,6 +51,17 @@ impl SignalWindowPort for RecordingWindow with fn write_clipboard(self, text) {
 ///|
 impl SignalWindowPort for RecordingWindow with fn read_clipboard(self) {
   self.clipboard
+}
+
+///|
+impl SignalWindowPort for RecordingWindow with fn ax_active(self) {
+  self.ax_on
+}
+
+///|
+impl SignalWindowPort for RecordingWindow with fn publish_ax(self, bytes, rev) {
+  self.ax_packets.push((bytes, rev))
+  self.ax_accepts
 }
 
 ///|
@@ -125,6 +139,9 @@ test "SignalMacHost drives wheel and clicks from host events headlessly" {
     session: 0U,
     clipboard: "",
     answer: Accepted,
+    ax_on: false,
+    ax_accepts: true,
+    ax_packets: [],
   }
   let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -210,6 +227,9 @@ test "SignalMacHost sends a single window IME discard when focus leaves the comp
     session: 0U,
     clipboard: "",
     answer: Accepted,
+    ax_on: false,
+    ax_accepts: true,
+    ax_packets: [],
   }
   let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -297,6 +317,9 @@ fn mac_two_fields() -> (
     session: 0U,
     clipboard: "",
     answer: Accepted,
+    ax_on: false,
+    ax_accepts: true,
+    ax_packets: [],
   }
   let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
   (mac, win, a, first, b)
@@ -432,6 +455,9 @@ test "SignalMacHost idles once settled and does not remount a failed bundle" {
     session: 0U,
     clipboard: "",
     answer: Accepted,
+    ax_on: false,
+    ax_accepts: true,
+    ax_packets: [],
   }
   let broken = SignalMacHost::new(host, win)
   assert_eq(broken.step(shaper), -3)
@@ -440,4 +466,250 @@ test "SignalMacHost idles once settled and does not remount a failed bundle" {
   assert_eq(bundle.mounts, 1)
   assert_eq(broken.stat(7), -3)
   assert_false(broken.needs_frame())
+}
+
+///|
+priv struct AxForms {
+  mut errors : Array[(String, String)]
+}
+
+///|
+impl @runtime_abi.FormPort for AxForms with fn pointer_kind(_, _, pointer) {
+  match pointer {
+    "/audit_note" => WriteOnly
+    "/title" | "/needs_review" => Readable
+    _ => Unknown
+  }
+}
+
+///|
+impl @runtime_abi.FormPort for AxForms with fn open_form(_, _, _, _) {
+  1
+}
+
+///|
+impl @runtime_abi.FormPort for AxForms with fn close_form(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.FormPort for AxForms with fn read_field(_, _, pointer) {
+  if pointer == "/needs_review" {
+    "true"
+  } else {
+    "Fix login"
+  }
+}
+
+///|
+impl @runtime_abi.FormPort for AxForms with fn write_field(_, _, _, _) {
+  ()
+}
+
+///|
+impl @runtime_abi.FormPort for AxForms with fn write_secret(_, _, _, _) {
+  ()
+}
+
+///|
+impl @runtime_abi.FormPort for AxForms with fn submit_form(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.FormPort for AxForms with fn resolve_conflict(_, _, _) {
+  0
+}
+
+///|
+impl @runtime_abi.FormPort for AxForms with fn resolve_frozen(_, _, _) {
+  0
+}
+
+///|
+impl @runtime_abi.FormPort for AxForms with fn status(self, _) {
+  { ..@runtime_abi.FormStatus::idle(), field_errors: self.errors, }
+}
+
+///|
+/// Mounts a button, a text field, a check box and a secret field.
+priv struct AxFormBundle {
+  host : @runtime_abi.RuntimeHost?
+  mut save : Int32
+}
+
+///|
+impl @runtime_abi.BundlePort for AxFormBundle with fn load(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for AxFormBundle with fn mount(self, scope, root) {
+  let h = self.host.unwrap()
+  self.save = h.nb_rt_create_text(scope, root, 3, 0, "Save", 0)
+  h.nb_rt_register_action(scope, self.save, "save") |> ignore
+  let form = h.nb_rt_open_form("tasks_update", "r1", "")
+  h.nb_rt_bind_field(scope, root, form, "/title", @runtime_abi.WIDGET_TEXT)
+  |> ignore
+  h.nb_rt_bind_field(
+    scope,
+    root,
+    form,
+    "/needs_review",
+    @runtime_abi.WIDGET_CHECKBOX,
+  )
+  |> ignore
+  h.nb_rt_bind_secret_field(scope, root, form, "/audit_note") |> ignore
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for AxFormBundle with fn dispatch(_, _, _, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for AxFormBundle with fn flush(_) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for AxFormBundle with fn drain(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for AxFormBundle with fn dispose(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for AxFormBundle with fn close(_) {
+  0
+}
+
+///|
+fn last_ax(win : RecordingWindow) -> @element.DecodedNbax raise {
+  let (bytes, rev) = win.ax_packets[win.ax_packets.length() - 1]
+  guard @element.decode_nbax_v5(bytes) is Ok(d) else {
+    fail("element rejected the packet")
+  }
+  assert_eq(d.rev, rev)
+  d
+}
+
+///|
+fn ax_node_by(
+  d : @element.DecodedNbax,
+  pred : (@element.DecodedNbaxNode) -> Bool,
+) -> Int32 {
+  d.nodes.search_by(pred).unwrap_or(-1)
+}
+
+///|
+test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spins on a refusal" {
+  let forms : AxForms = { errors: [], }
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let host = @runtime_abi.RuntimeHost::new(
+    driver,
+    @runtime_abi.HostConfig::new(contract_version="c@1", platform="macos", write_only_fields=[
+      "audit_note",
+    ]),
+    forms~,
+  )
+  host.register_style(0, @runtime_abi.StyleSpec::default()) |> ignore
+  let bundle : AxFormBundle = { host: Some(host), save: 0, }
+  let templates =
+    #|{"version":1,"contract_version":"c@1","templates":[{"id":"row","row_height_pt":20,"slots":[]}]}
+  assert_eq(host.load(bundle, templates), 0)
+  let win : RecordingWindow = {
+    submits: 0,
+    discards: 0,
+    ime_models: 0,
+    session: 0U,
+    clipboard: "",
+    answer: Accepted,
+    ax_on: false,
+    ax_accepts: true,
+    ax_packets: [],
+  }
+  let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  // No assistive client: frames go out, AX does not.
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(win.ax_packets.length(), 0)
+  assert_false(mac.needs_frame())
+  // A client arrives: the accepted tree goes out with no new frame.
+  win.ax_on = true
+  assert_true(mac.needs_frame())
+  assert_eq(mac.step(shaper), -2)
+  assert_eq(win.ax_packets.length(), 1)
+  let d = last_ax(win)
+  assert_eq(d.frame_id, driver.scene().accepted_frame_id())
+  let save = ax_node_by(d, n => n.label == "Save")
+  assert_true(d.nodes[save].role is Button)
+  let title = ax_node_by(d, n => n.inline_value == "Fix login")
+  assert_true(d.nodes[title].role is TextField)
+  assert_eq(d.nodes[title].flags & @element.ax_node_flag_invalid, 0U)
+  let check = ax_node_by(d, n => n.role is CheckBox(_))
+  assert_true(d.nodes[check].role is CheckBox(true))
+  assert_false(mac.needs_frame())
+  assert_eq(mac.step(shaper), -2)
+  assert_eq(win.ax_packets.length(), 1)
+  // A field error is an annotation change: published without a frame.
+  forms.errors = [("/title", "required")]
+  host.sync_forms()
+  assert_true(mac.needs_frame())
+  mac.step(shaper) |> ignore
+  assert_eq(win.ax_packets.length(), 2)
+  let d = last_ax(win)
+  let title = ax_node_by(d, n => n.inline_value == "Fix login")
+  assert_eq(
+    d.nodes[title].flags & @element.ax_node_flag_invalid,
+    @element.ax_node_flag_invalid,
+  )
+  // A Retry keeps the window's tree; the accepted resend replaces it.
+  assert_eq(host.nb_rt_set_text(bundle.save, "Saved"), 0)
+  win.answer = Retry
+  assert_eq(mac.step(shaper), 1)
+  assert_eq(win.ax_packets.length(), 2)
+  win.answer = Accepted
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(win.ax_packets.length(), 3)
+  assert_true(ax_node_by(last_ax(win), n => n.label == "Saved") >= 0)
+  // A refused packet is counted and not retried until the tree changes.
+  win.ax_accepts = false
+  forms.errors = []
+  host.sync_forms()
+  mac.step(shaper) |> ignore
+  assert_eq(mac.stat(9), 1)
+  assert_false(mac.needs_frame())
+  mac.step(shaper) |> ignore
+  assert_eq(win.ax_packets.length(), 4)
+  assert_eq(mac.stat(8), 3)
+  assert_eq(host.close(), 0)
+}
+
+///|
+test "SignalMacHost AX error messages decode as the element wire's aria-errormessage" {
+  let (mac, win, _, first, _) = mac_two_fields()
+  let driver = mac.host().driver()
+  let root = driver.root().unwrap()
+  let err = @signal.NodeHandle::text(
+    root.scope(),
+    driver.scene(),
+    40UL,
+    "Title is required",
+  )
+  assert_true(root.append(err))
+  assert_true(driver.set_ax_invalid(first, true))
+  assert_true(driver.set_ax_error_message(err, Some(first)))
+  win.ax_on = true
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(mac.step(shaper), 0)
+  let d = last_ax(win)
+  let f = ax_node_by(d, n => n.role is TextField)
+  let e = ax_node_by(d, n => n.role is ErrorMessage)
+  assert_eq(d.nodes[e].row_index, f)
+  assert_eq(d.nodes[e].label, "Title is required")
 }

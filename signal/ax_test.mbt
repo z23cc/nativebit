@@ -1,0 +1,266 @@
+///|
+fn ax_u32(b : FixedArray[Byte], off : Int32) -> UInt32 {
+  b[off].to_uint() |
+  (b[off + 1].to_uint() << 8) |
+  (b[off + 2].to_uint() << 16) |
+  (b[off + 3].to_uint() << 24)
+}
+
+///|
+fn ax_i32(b : FixedArray[Byte], off : Int32) -> Int32 {
+  ax_u32(b, off).reinterpret_as_int()
+}
+
+///|
+fn ax_utf16(b : FixedArray[Byte], off : Int32, cu : Int32) -> String {
+  let sb = StringBuilder()
+  for i in 0..<cu {
+    let lo = b[off + 2 * i].to_int()
+    let hi = b[off + 2 * i + 1].to_int()
+    sb.write_char(Int32::unsafe_to_char(lo | (hi << 8)))
+  }
+  sb.to_string()
+}
+
+///|
+/// The fields of one record the tests look at.
+priv struct AxView {
+  packed : UInt64
+  parent : Int32
+  role : UInt32
+  flags : UInt32
+  label : String
+  value : String
+  row_index : Int32
+}
+
+///|
+fn ax_view(b : FixedArray[Byte]) -> (Array[AxView], Int32) {
+  assert_eq(ax_u32(b, 0), 0x5841424EU) catch {
+    _ => panic()
+  }
+  let n = ax_i32(b, 16)
+  let pool = ax_i32(b, 20)
+  let out = []
+  for i in 0..<n {
+    let r = 32 + i * 72
+    out.push({
+      packed: ax_u32(b, r).to_uint64() | (ax_u32(b, r + 4).to_uint64() << 32),
+      parent: ax_i32(b, r + 8),
+      role: ax_u32(b, r + 12),
+      flags: ax_u32(b, r + 56),
+      label: ax_utf16(b, pool + ax_i32(b, r + 32), ax_i32(b, r + 36)),
+      value: ax_utf16(b, pool + ax_i32(b, r + 40), ax_i32(b, r + 44)),
+      row_index: ax_i32(b, r + 60),
+    })
+  }
+  (out, ax_i32(b, 12))
+}
+
+///|
+fn ax_find(nodes : Array[AxView], id : @engine.StableId) -> Int32 {
+  let pk = (id.gen.to_uint64() << 32) | id.idx.reinterpret_as_uint().to_uint64()
+  nodes.search_by(n => n.packed == pk).unwrap_or(-1)
+}
+
+///|
+fn ax_bytes_contain(b : FixedArray[Byte], s : String) -> Bool {
+  let needle : Array[Byte] = []
+  for i in 0..<s.length() {
+    let cu = s.code_unit_at(i).to_int()
+    needle.push((cu & 0xFF).to_byte())
+    needle.push((cu >> 8).to_byte())
+  }
+  for start in 0..<(b.length() - needle.length() + 1) {
+    let mut hit = true
+    for j in 0..<needle.length() {
+      if b[start + j] != needle[j] {
+        hit = false
+        break
+      }
+    }
+    if hit {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn ax_row() -> @engine.LayoutStyle {
+  @engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(24.0))
+}
+
+///|
+test "NBAX v5 describes only an accepted tree, and never a secret's plaintext" {
+  let (_, driver) = sig_driver()
+  assert_true(driver.encode_ax_packet_v5(1U) is None)
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = driver.root_scope()
+  let title = @signal.NodeHandle::text(scope, driver.scene(), 2UL, "Tasks")
+  assert_true(root.append(title))
+  let save = @signal.NodeHandle::text(scope, driver.scene(), 3UL, "Save")
+  assert_true(root.append(save))
+  assert_true(driver.register_action(save, 7))
+  let buf = @signal.TextBuffer::new(scope, initial="Fix login")
+  let field = driver
+    .mount_text_field(scope, root, 4UL, buf, layout=ax_row())
+    .unwrap()
+  let secret = @signal.SecretBuffer::new(scope)
+  let secret_node = driver
+    .mount_secret_field(scope, root, 5UL, secret, layout=ax_row())
+    .unwrap()
+  // Nothing accepted yet.
+  assert_true(driver.encode_ax_packet_v5(1U) is None)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  driver.scene().try_restore_focus(secret_node.id(), 300.0, 400.0) |> ignore
+  assert_eq(driver.push_key(@signal.KeyInput::text("hunter2")), L1)
+  assert_true(driver.frame(shaper) is Staged(_))
+  let bytes = driver.encode_ax_packet_v5(0x40000005U).unwrap()
+  assert_eq(bytes[4], b'\x05')
+  assert_eq(bytes[6], b'\x20')
+  assert_eq(ax_u32(bytes, 8), driver.scene().accepted_frame_id())
+  assert_eq(ax_u32(bytes, 24).reinterpret_as_int(), bytes.length())
+  // The revision is masked to 30 bits.
+  assert_eq(ax_u32(bytes, 28), 5U)
+  let (nodes, focused) = ax_view(bytes)
+  assert_eq(nodes[0].role, 1U)
+  assert_eq(nodes[0].parent, -1)
+  let t = ax_find(nodes, title.id())
+  assert_eq(nodes[t].role, 5U)
+  assert_eq(nodes[t].label, "Tasks")
+  let b = ax_find(nodes, save.id())
+  assert_eq(nodes[b].role, 2U)
+  assert_eq(nodes[b].label, "Save")
+  assert_eq(nodes[b].flags, 1U | 4U)
+  let f = ax_find(nodes, field.id())
+  assert_eq(nodes[f].role, 3U)
+  assert_eq(nodes[f].value, "Fix login")
+  assert_eq(nodes[f].label, "")
+  // Enabled, settable, inline value.
+  assert_eq(nodes[f].flags, 1U | 8U | (1U << 4))
+  let s = ax_find(nodes, secret_node.id())
+  assert_eq(nodes[s].role, 3U)
+  assert_eq(nodes[s].value, "•••••••")
+  assert_eq(focused, s)
+  assert_true((nodes[s].flags & 2U) != 0U)
+  assert_false(ax_bytes_contain(bytes, "hunter2"))
+  assert_eq(secret.with_plaintext(p => p), "hunter2")
+  // A scene changed since accept, or a frame in flight, has no tree to tell.
+  driver.scene().set_text(title.id(), "Tasks (1)") |> ignore
+  assert_true(driver.encode_ax_packet_v5(2U) is None)
+  assert_true(
+    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
+    is Staged(_),
+  )
+  driver.on_submit_result(Retry)
+  assert_true(driver.encode_ax_packet_v5(2U) is None)
+  driver.on_submit_result(Accepted)
+  let (after, _) = ax_view(driver.encode_ax_packet_v5(0U).unwrap())
+  assert_eq(after[ax_find(after, title.id())].label, "Tasks (1)")
+}
+
+///|
+test "NBAX v5 invalid state, check boxes and error messages follow the annotations" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = driver.root_scope()
+  let early = @signal.NodeHandle::text(scope, driver.scene(), 9UL, "Too early")
+  assert_true(root.append(early))
+  let field = driver
+    .mount_text_field(
+      scope,
+      root,
+      4UL,
+      @signal.TextBuffer::new(scope, initial="x"),
+      layout=ax_row(),
+    )
+    .unwrap()
+  let check = @signal.NodeHandle::text(scope, driver.scene(), 6UL, "[x]")
+  assert_true(root.append(check))
+  assert_true(driver.register_action(check, 8))
+  driver.scene().set_control_flags(check.id(), @engine.ctrl_focusable) |> ignore
+  let err = @signal.NodeHandle::text(scope, driver.scene(), 7UL, "Required")
+  assert_true(root.append(err))
+  let rev0 = driver.ax_revision()
+  assert_true(driver.set_ax_invalid(field, true))
+  assert_true(driver.set_ax_role(check, Some(CheckBox(true))))
+  assert_true(driver.set_ax_error_message(err, Some(field)))
+  assert_true(driver.set_ax_error_message(early, Some(field)))
+  assert_true(driver.set_ax_label(check, "Needs review"))
+  assert_eq(driver.ax_revision(), rev0 + 5)
+  // Equal writes are not changes.
+  assert_true(driver.set_ax_invalid(field, true))
+  assert_eq(driver.ax_revision(), rev0 + 5)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  let (nodes, _) = ax_view(driver.encode_ax_packet_v5(3U).unwrap())
+  let f = ax_find(nodes, field.id())
+  assert_eq(nodes[f].flags & 2048U, 2048U)
+  let c = ax_find(nodes, check.id())
+  assert_eq(nodes[c].role, 11U)
+  assert_eq(nodes[c].label, "Needs review")
+  assert_eq(nodes[c].flags, 1U | 4U | 64U | 512U)
+  let e = ax_find(nodes, err.id())
+  assert_eq(nodes[e].role, 24U)
+  assert_eq(nodes[e].row_index, f)
+  // A passive role carries only the enabled bit and no value.
+  assert_eq(nodes[e].flags, 1U)
+  // The relation must point backwards: an error before its control has none.
+  let x = ax_find(nodes, early.id())
+  assert_eq(nodes[x].role, 24U)
+  assert_eq(nodes[x].row_index, -1)
+  // Valid again: the relation is dropped with the invalid bit.
+  assert_true(driver.set_ax_invalid(field, false))
+  assert_true(driver.set_ax_role(check, Some(CheckBox(false))))
+  let (valid, _) = ax_view(driver.encode_ax_packet_v5(4U).unwrap())
+  assert_eq(valid[ax_find(valid, field.id())].flags & 2048U, 0U)
+  assert_eq(valid[ax_find(valid, err.id())].row_index, -1)
+  assert_eq(valid[ax_find(valid, check.id())].flags & 64U, 0U)
+  // `None` gives the node back to inference.
+  assert_true(driver.set_ax_error_message(err, None))
+  let (plain, _) = ax_view(driver.encode_ax_packet_v5(5U).unwrap())
+  assert_eq(plain[ax_find(plain, err.id())].role, 5U)
+}
+
+///|
+test "NBAX v5 drops hidden subtrees and annotations die with their scope" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = driver.root_scope()
+  let child = scope.child()
+  let panel = @signal.NodeHandle::box(
+    child,
+    driver.scene(),
+    10UL,
+    layout=ax_row(),
+  )
+  assert_true(root.append(panel))
+  let inner = @signal.NodeHandle::text(child, driver.scene(), 11UL, "Inner")
+  assert_true(panel.append(inner))
+  assert_true(driver.set_ax_label(panel, "Panel"))
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  let (nodes, _) = ax_view(driver.encode_ax_packet_v5(1U).unwrap())
+  let p = ax_find(nodes, panel.id())
+  assert_eq(nodes[p].role, 1U)
+  assert_eq(nodes[p].label, "Panel")
+  assert_eq(nodes[ax_find(nodes, inner.id())].parent, p)
+  assert_true(driver.set_hidden(panel, true))
+  let (hidden, _) = ax_view(driver.encode_ax_packet_v5(2U).unwrap())
+  assert_eq(ax_find(hidden, panel.id()), -1)
+  assert_eq(ax_find(hidden, inner.id()), -1)
+  // Refused while a frame is in flight.
+  assert_true(driver.set_hidden(panel, false))
+  assert_true(
+    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
+    is Staged(_),
+  )
+  driver.on_submit_result(Retry)
+  assert_false(driver.set_ax_label(inner, "nope"))
+  driver.on_submit_result(Accepted)
+  let rev = driver.ax_revision()
+  child.dispose()
+  assert_eq(driver.ax_revision(), rev + 1)
+}

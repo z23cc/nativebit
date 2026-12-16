@@ -280,4 +280,6 @@ pub(open) trait SignalWindowPort {
   fn discard_ime(Self, UInt32) -> Unit
   fn write_clipboard(Self, String) -> Unit
   fn read_clipboard(Self) -> String
+  fn ax_active(Self) -> Bool
+  fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
 }

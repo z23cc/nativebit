@@ -28,6 +28,11 @@ pub(open) trait SignalWindowPort {
   fn write_clipboard(Self, String) -> Unit
   /// The system clipboard's text, read synchronously for primary-mod `V`.
   fn read_clipboard(Self) -> String
+  /// Whether an assistive client is reading the window's AX tree.
+  fn ax_active(Self) -> Bool
+  /// Replaces the window's AX tree with an NBAX v5 packet stamped `rev`;
+  /// `false` when the window refused it.
+  fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
 }
 
 ///|
@@ -78,6 +83,29 @@ pub impl SignalWindowPort for NativeWindow with fn read_clipboard(_) {
 }
 
 ///|
+pub impl SignalWindowPort for NativeWindow with fn ax_active(self) {
+  // Lets the window drop its AX cache after the client has been gone a while.
+  self.ax_check_inactivity(host_now_ns()) |> ignore
+  self.ax_is_active()
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn publish_ax(self, bytes, rev) {
+  let flags = bytes[28].to_uint() |
+    (bytes[29].to_uint() << 8) |
+    (bytes[30].to_uint() << 16) |
+    (bytes[31].to_uint() << 24)
+  self.publish_ax_packet({
+    bytes,
+    rev,
+    external_values: [],
+    next_published_values: Map([]),
+    tree_truncated: (flags & 0x80000000U) != 0U,
+    str_truncated: (flags & 0x40000000U) != 0U,
+  })
+}
+
+///|
 pub struct SignalMacHost {
   priv host : @runtime_abi.RuntimeHost
   priv window : &SignalWindowPort
@@ -98,6 +126,14 @@ pub struct SignalMacHost {
   priv mut vw : Float
   priv mut vh : Float
   priv mut scale : Float
+  /// Revision stamped on the last NBAX packet sent to the window.
+  priv mut ax_rev : UInt32
+  /// `SceneDriver::ax_revision` and AX activity when the window last got
+  /// the tree, published or refused.
+  priv mut ax_synced_revision : Int32
+  priv mut ax_synced : Bool
+  priv mut ax_publishes : Int32
+  priv mut ax_refusals : Int32
 }
 
 ///|
@@ -126,6 +162,11 @@ pub fn SignalMacHost::new(
     vw: width_pt,
     vh: height_pt,
     scale,
+    ax_rev: 0U,
+    ax_synced_revision: 0,
+    ax_synced: false,
+    ax_publishes: 0,
+    ax_refusals: 0,
   }
 }
 
@@ -142,12 +183,48 @@ pub fn SignalMacHost::exit_requested(self : SignalMacHost) -> Bool {
 ///|
 /// Whether the next `step` has work: a window signal, or anything the host
 /// reports (`RuntimeHost::needs_frame` — a frame to resend, queued input or
-/// actions, effects, a dirty scene, a bundle to mount). A bundle whose mount
-/// failed has nothing to draw, so it owes no frame at all.
+/// actions, effects, a dirty scene, a bundle to mount), or an AX tree the
+/// window has not got yet. A bundle whose mount failed has nothing to draw,
+/// so it owes no frame at all.
 pub fn SignalMacHost::needs_frame(self : SignalMacHost) -> Bool {
   !self.exit_requested &&
   !(self.host.state() is Loaded && self.mount_error != 0) &&
-  (self.window_dirty || self.host.needs_frame())
+  (self.window_dirty || self.host.needs_frame() || self.ax_pending())
+}
+
+///|
+fn SignalMacHost::ax_pending(self : SignalMacHost) -> Bool {
+  self.window.ax_active() &&
+  (
+    !self.ax_synced ||
+    self.host.driver().ax_revision() != self.ax_synced_revision
+  )
+}
+
+///|
+/// Hands the window the AX tree of the frame it just accepted (`code` `0`),
+/// or of the last accepted frame when only the annotations or the AX
+/// client changed (`-2`, nothing staged). A `Retry` or a failed submit keeps
+/// the window's tree as it was. A refused publish is not retried until the
+/// tree changes again, so a window that keeps refusing never spins the loop.
+fn SignalMacHost::sync_ax(self : SignalMacHost, code : Int32) -> Unit {
+  guard code == 0 || code == -2 else { return }
+  if !self.window.ax_active() {
+    self.ax_synced = false
+    return
+  }
+  guard code == 0 || self.ax_pending() else { return }
+  let d = self.host.driver()
+  self.ax_synced = true
+  self.ax_synced_revision = d.ax_revision()
+  // `None`: input replayed on accept moved the scene on; its frame follows.
+  guard d.encode_ax_packet_v5(self.ax_rev + 1U) is Some(bytes) else { return }
+  self.ax_rev = self.ax_rev + 1U
+  if self.window.publish_ax(bytes, self.ax_rev) {
+    self.ax_publishes = self.ax_publishes + 1
+  } else {
+    self.ax_refusals = self.ax_refusals + 1
+  }
 }
 
 ///|
@@ -329,6 +406,7 @@ pub fn[T : @engine.TextLayoutPort] SignalMacHost::step(
     Frame(_, None) => -2
     Refused(c) => c
   }
+  self.sync_ax(code)
   self.window_dirty = false
   // Input replayed when the frame settled may have produced work.
   self.apply_platform_actions()
@@ -340,8 +418,8 @@ pub fn[T : @engine.TextLayoutPort] SignalMacHost::step(
 ///|
 /// `0` accepted frames, `1` IME discards the host carried out, `2` queued
 /// input, `3` bundle calls, `4` live handles, `5` bundle calls that failed,
-/// `6` the last `dispatch` error, `7` the `mount` error. Unknown kinds read
-/// `0`.
+/// `6` the last `dispatch` error, `7` the `mount` error, `8` AX packets the
+/// window took, `9` AX packets it refused. Unknown kinds read `0`.
 pub fn SignalMacHost::stat(self : SignalMacHost, kind : Int32) -> Int32 {
   match kind {
     0 => self.accepted_frames
@@ -352,6 +430,8 @@ pub fn SignalMacHost::stat(self : SignalMacHost, kind : Int32) -> Int32 {
     5 => self.host.bundle_errors().0
     6 => self.dispatch_error
     7 => self.mount_error
+    8 => self.ax_publishes
+    9 => self.ax_refusals
     _ => 0
   }
 }

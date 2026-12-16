@@ -26,6 +26,20 @@ pub fn virtual_list_window(Int32, Int32, Double, Double, overscan? : Int32, stri
 
 // Types and methods
 #derive(Eq, @debug.Debug)
+pub(all) enum AxRole {
+  Group
+  Button
+  TextField
+  TextArea
+  StaticText
+  List
+  Row
+  CheckBox(Bool)
+  Status
+  ErrorMessage
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum CharClass {
   Any
   AsciiDigits
@@ -195,9 +209,11 @@ pub struct SceneDriver {
 pub fn SceneDriver::accepted_action_count(Self) -> Int32
 pub fn SceneDriver::accepted_frames(Self) -> Int32
 pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
+pub fn SceneDriver::ax_revision(Self) -> Int32
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
+pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn SceneDriver::graph(Self) -> Graph
 pub fn SceneDriver::has_proposal(Self) -> Bool
@@ -232,6 +248,10 @@ pub fn SceneDriver::root(Self) -> NodeHandle?
 pub fn SceneDriver::root_scope(Self) -> Scope
 pub fn SceneDriver::scene(Self) -> @engine.Scene
 pub fn SceneDriver::scroll_converges(Self) -> Int32
+pub fn SceneDriver::set_ax_error_message(Self, NodeHandle, NodeHandle?) -> Bool
+pub fn SceneDriver::set_ax_invalid(Self, NodeHandle, Bool) -> Bool
+pub fn SceneDriver::set_ax_label(Self, NodeHandle, String) -> Bool
+pub fn SceneDriver::set_ax_role(Self, NodeHandle, AxRole?) -> Bool
 pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit

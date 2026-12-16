@@ -98,7 +98,7 @@
   if (self) {
     _lock = OS_UNFAIR_LOCK_INIT;
     _app = app;
-    if (app != nil && app.device != nil) {
+    if (app != nil) {
       NSMutableArray<NbUploadSlot *> *ring =
           [NSMutableArray arrayWithCapacity:NB_UPLOAD_RING_SLOTS];
       for (int i = 0; i < NB_UPLOAD_RING_SLOTS; i++) {
@@ -139,16 +139,28 @@
 }
 @end
 
-@implementation NbAppContext
+@implementation NbAppContext {
+  dispatch_group_t _deviceGroup;
+}
+@synthesize device = _device;
+@synthesize commandQueue = _commandQueue;
+
 - (instancetype)init {
   self = [super init];
   if (self) {
     _lock = OS_UNFAIR_LOCK_INIT;
     _gpuGate = [[NbGpuSubmitGate alloc] init];
-    _device = MTLCreateSystemDefaultDevice();
-    if (_device != nil) {
-      _commandQueue = [_device newCommandQueue];
-    }
+    // The device is created off the main thread, overlapping the OS shell's application
+    // bootstrap and window creation on a cold launch. The `device` and `commandQueue` getters
+    // wait for it.
+    _deviceGroup = dispatch_group_create();
+    dispatch_group_async(_deviceGroup, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+      id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+      self->_device = device;
+      if (device != nil) {
+        self->_commandQueue = [device newCommandQueue];
+      }
+    });
     _mainDomain = [[NbResourceDomain alloc] initWithApp:self];
     _windows = [NSMutableDictionary dictionary];
     _imeSpills = [NSMutableDictionary dictionary];
@@ -220,8 +232,18 @@
   }
 }
 
+- (id<MTLDevice>)device {
+  dispatch_group_wait(_deviceGroup, DISPATCH_TIME_FOREVER);
+  return _device;
+}
+
+- (id<MTLCommandQueue>)commandQueue {
+  dispatch_group_wait(_deviceGroup, DISPATCH_TIME_FOREVER);
+  return _commandQueue;
+}
+
 - (BOOL)ensurePipelinesReady {
-  if (_device == nil || _commandQueue == nil) {
+  if (self.device == nil || self.commandQueue == nil) {
     return NO;
   }
   if (_pipelinesAttempted) {

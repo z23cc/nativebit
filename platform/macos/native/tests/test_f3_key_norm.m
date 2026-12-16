@@ -120,6 +120,20 @@ static void clear_test_app_queue(NbAppContext *app) {
   app.pendingDeferredEvent = nil;
 }
 
+// `show()` commits the window immediately, so its exposure and key signals can reach the
+// ledger on any later pump. Tests that assert an exact ledger wait for them first (bounded:
+// a session without a visible display never exposes the window).
+static void settle_shown_window(int64_t appH, NbAppContext *app, NSWindow *win) {
+  for (int i = 0; i < 100 && (win.occlusionState & NSWindowOcclusionStateVisible) == 0; i++) {
+    NbDispatchEntry entry;
+    (void)nb_host_poll_dispatch(appH, 10, &entry, 1);
+    clear_test_app_queue(app);
+  }
+  NbDispatchEntry entry;
+  (void)nb_host_poll_dispatch(appH, 10, &entry, 1);
+  clear_test_app_queue(app);
+}
+
 static int32_t drain_test_events(NbAppContext *app, uint8_t *buf, int32_t cap) {
   int64_t h = (int64_t)(uintptr_t)(__bridge void *)app;
   return nb_host_poll_events(h, 0, buf, cap);
@@ -319,7 +333,7 @@ static void test_native_close_request(void) {
   NSWindow *win = ctx.nsWindow;
   nb_host_window_show(winH);
   assert(win.isVisible);
-  clear_test_app_queue(app);
+  settle_shown_window(appH, app, win);
 
   for (int attempt = 0; attempt < 2; attempt++) {
     [[win standardWindowButton:NSWindowCloseButton] performClick:nil];
@@ -341,6 +355,179 @@ static void test_native_close_request(void) {
   nb_host_window_destroy(winH);
   assert(!win.isVisible);
   nb_host_app_destroy(appH);
+}
+
+static NSData *nb_build_window_packet(NbWindowContext *ctx, uint32_t frame_id) {
+  CAMetalLayer *layer = [ctx.metalView metalLayer];
+  NbFrameHeader hdr;
+  memset(&hdr, 0, sizeof(hdr));
+  hdr.magic = NB_FRAME_MAGIC;
+  hdr.version = NB_FRAME_VERSION;
+  hdr.flags = 1U; // clear
+  hdr.frame_id = frame_id;
+  hdr.clear_rgba = 0xFF000000U;
+  hdr.viewport_w_px = (uint32_t)llround(layer.drawableSize.width);
+  hdr.viewport_h_px = (uint32_t)llround(layer.drawableSize.height);
+  hdr.scale_factor = (float)layer.contentsScale;
+  hdr.cmd_count = 1U;
+  hdr.quad_count = 1U;
+  hdr.cmd_offset = (uint32_t)sizeof(NbFrameHeader);
+  hdr.quad_offset = hdr.cmd_offset + (uint32_t)sizeof(NbCmdWire);
+  hdr.total_bytes = hdr.quad_offset + (uint32_t)sizeof(NbQuad);
+  NbCmdWire cmd;
+  memset(&cmd, 0, sizeof(cmd));
+  cmd.tag = NB_CMD_DRAW_QUAD_RANGE;
+  cmd.w2 = 1U;
+  NbQuad q;
+  memset(&q, 0, sizeof(q));
+  q.w = 8.0f;
+  q.h = 8.0f;
+  q.fill_rgba = 0xFF0000FFU;
+  NSMutableData *pkt = [NSMutableData data];
+  [pkt appendBytes:&hdr length:sizeof(hdr)];
+  [pkt appendBytes:&cmd length:sizeof(cmd)];
+  [pkt appendBytes:&q length:sizeof(q)];
+  return pkt;
+}
+
+// Completed command buffers on the window's domain; independent of whether the window server
+// ever presents them, so the test does not depend on the window becoming visible.
+static uint64_t wait_gpu_samples(int64_t domainH, uint64_t want) {
+  uint64_t stats[7] = {0};
+  for (int i = 0; i < 500; i++) {
+    assert(nb_host_domain_gpu_stats(domainH, stats) == 1);
+    if (stats[0] >= want) {
+      break;
+    }
+    usleep(10000);
+  }
+  return stats[0];
+}
+
+static int32_t submit_window_packet(int64_t winH, NSData *pkt) {
+  return nb_host_window_submit(winH, (const uint8_t *)pkt.bytes, (int32_t)pkt.length);
+}
+
+// The windows are never shown, so no drawable can be presented behind the test's back; the
+// presented state is driven through the tracker instead.
+static void test_first_exposure_represent(void) {
+  int64_t appH = nb_host_app_create();
+  assert(appH != 0);
+  int64_t domainH = appH;
+
+  // 1. The last Accepted packet is kept until the first exposure, then presented once more.
+  int64_t winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  assert(ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  nb_host_domain_gpu_stats_reset(domainH);
+  NSData *first = nb_build_window_packet(ctx, 1U);
+  NSData *second = nb_build_window_packet(ctx, 2U);
+  assert(submit_window_packet(winH, first) == NB_SUBMIT_ACCEPTED);
+  assert(submit_window_packet(winH, second) == NB_SUBMIT_ACCEPTED);
+  assert(ctx.firstExposurePending);
+  assert([ctx.firstExposureBase isEqualToData:second]);
+  assert(ctx.firstExposureSidecar == nil);
+  assert(wait_gpu_samples(domainH, 2ULL) == 2ULL);
+  nb_window_present_first_exposure(ctx);
+  assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  assert(wait_gpu_samples(domainH, 3ULL) == 3ULL);
+  // One-shot: a later exposure or Accepted frame neither presents again nor keeps packets.
+  nb_window_present_first_exposure(ctx);
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 3U)) == NB_SUBMIT_ACCEPTED);
+  assert(ctx.firstExposureBase == nil);
+  assert(wait_gpu_samples(domainH, 4ULL) == 4ULL);
+  usleep(100000);
+  assert(wait_gpu_samples(domainH, 5ULL) == 4ULL);
+  nb_host_window_destroy(winH);
+
+  // 2. A window whose drawable was already presented is not presented again on exposure.
+  winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  nb_host_domain_gpu_stats_reset(domainH);
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
+  assert(ctx.firstExposureBase != nil);
+  assert(wait_gpu_samples(domainH, 1ULL) == 1ULL);
+  [ctx.presentTracker recordPresentedTime:1.0];
+  nb_window_present_first_exposure(ctx);
+  assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  usleep(100000);
+  assert(wait_gpu_samples(domainH, 2ULL) == 1ULL);
+  nb_host_window_destroy(winH);
+
+  // 3. Once a frame has been presented, the next Accepted submit drops the kept packet.
+  winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
+  assert(ctx.firstExposureBase != nil);
+  [ctx.presentTracker recordPresentedTime:1.0];
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 2U)) == NB_SUBMIT_ACCEPTED);
+  assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  nb_host_window_destroy(winH);
+
+  // 4. A packet laid out for metrics that have since changed is not replayed; a newer Accepted
+  //    packet for the current metrics replaces it and is.
+  winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  nb_host_domain_gpu_stats_reset(domainH);
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
+  assert(wait_gpu_samples(domainH, 1ULL) == 1ULL);
+  uint32_t gen = ctx.metricsGen;
+  nb_host_window_set_unified_titlebar(winH, 1);
+  assert(ctx.metricsGen != gen);
+  assert(ctx.firstExposurePending && ctx.firstExposureBase != nil);
+  nb_window_present_first_exposure(ctx);
+  assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  usleep(100000);
+  assert(wait_gpu_samples(domainH, 2ULL) == 1ULL);
+  nb_host_window_destroy(winH);
+
+  winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  nb_host_domain_gpu_stats_reset(domainH);
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
+  gen = ctx.metricsGen;
+  nb_host_window_set_unified_titlebar(winH, 1);
+  assert(ctx.metricsGen != gen);
+  NSData *relaid = nb_build_window_packet(ctx, 2U);
+  assert(submit_window_packet(winH, relaid) == NB_SUBMIT_ACCEPTED);
+  assert([ctx.firstExposureBase isEqualToData:relaid]);
+  assert(ctx.firstExposureMetricsGen == ctx.metricsGen);
+  assert(wait_gpu_samples(domainH, 2ULL) == 2ULL);
+  nb_window_present_first_exposure(ctx);
+  assert(wait_gpu_samples(domainH, 3ULL) == 3ULL);
+  nb_host_window_destroy(winH);
+  nb_host_app_destroy(appH);
+}
+
+// A first window that fails on the pipelines must leave the process unclaimed: no foreground
+// pump, application delegate or menu, so another context can still open its windows.
+static void test_failed_first_window_claims_nothing(void) {
+  assert(g_nb_foreground_app == nil);
+  int64_t appA = nb_host_app_create();
+  assert(appA != 0);
+  NbAppContext *a = (__bridge NbAppContext *)(void *)(uintptr_t)appA;
+  a.pipelinesAttempted = YES;
+  a.corePipelinesReady = NO;
+  assert(nb_host_window_create(appA, NULL, 0, 64, 48) == 0);
+  assert(!a.appBootstrapped && !a.ownsForegroundPump);
+  assert(g_nb_foreground_app == nil);
+
+  int64_t appB = nb_host_app_create();
+  assert(appB != 0);
+  NbAppContext *b = (__bridge NbAppContext *)(void *)(uintptr_t)appB;
+  int64_t winB = nb_host_window_create(appB, NULL, 0, 64, 48);
+  assert(winB != 0);
+  assert(b.appBootstrapped && b.ownsForegroundPump && g_nb_foreground_app == b);
+  assert(nb_host_window_create(appA, NULL, 0, 64, 48) == 0);
+  nb_host_window_destroy(winB);
+  nb_host_app_destroy(appB);
+  nb_host_app_destroy(appA);
+  assert(g_nb_foreground_app == nil);
 }
 
 static void assert_toolbar_action(int64_t appH, uint32_t windowId, uint32_t index) {
@@ -369,7 +556,7 @@ static void test_grouped_toolbar(int64_t appH, NbAppContext *app) {
       "[[\"Back\",\"chevron.left\",1],[\"Add\",\"plus\",0],[\"Remove\",\"minus\",2]]";
   assert(nb_host_window_install_toolbar(winH, json, (int32_t)(sizeof(json) - 1U), 5U, 0) == 1);
   nb_host_window_show(winH);
-  clear_test_app_queue(app);
+  settle_shown_window(appH, app, win);
 
   NSArray<NSToolbarItem *> *items = win.toolbar.items;
   assert(items.count == 4U);
@@ -417,7 +604,7 @@ static void test_native_toolbar(void) {
   assert(win.toolbar != nil);
   nb_host_window_show(winH);
   assert(win.isVisible);
-  clear_test_app_queue(app);
+  settle_shown_window(appH, app, win);
 
   NSToolbar *toolbar = win.toolbar;
   assert(toolbar.items.count == 2U);
@@ -1873,7 +2060,9 @@ int main(void) {
     test_file_drop();
     test_native_close_request();
     test_native_toolbar();
-    printf("F3_AND_P32_HOST_TEST_PASS (31/31)\n");
+    test_first_exposure_represent();
+    test_failed_first_window_claims_nothing();
+    printf("F3_AND_P32_HOST_TEST_PASS (33/33)\n");
     return 0;
   }
 }

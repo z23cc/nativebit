@@ -469,6 +469,15 @@ pub struct Scene {
   // `Scene` rather than in the cold tables so `reconcile` can raise it without pulling
   // `SceneColdState` into `examples/web_preview`'s call graph.
   priv mut keymap_dirty : Bool
+  // Cumulative `accepted_keymap` flattens, so the `keymap_dirty` gate is observable the same
+  // way `accepted_hits_rebuilds` makes the `dirty_hit` gate observable.
+  priv mut accepted_keymap_rebuilds : UInt32
+  // False while the cold key index may name slots `reconcile` has since reused for another
+  // key. Every cold key entry point rebuilds the index from the live tree before answering,
+  // which is what lets `find_unique_by_key` be exact without a `sync_cold_after_reconcile`.
+  // A plain scalar for the same reason as `keymap_dirty`: `reconcile` must be able to clear
+  // it without naming `SceneColdState`.
+  priv mut cold_index_valid : Bool
   priv mut accepted_frame_id : UInt32
   priv mut accepted_viewport_w_pt : Float
   priv mut accepted_viewport_h_pt : Float
@@ -563,6 +572,8 @@ pub fn Scene::new() -> Scene {
     accepted_hits: [],
     accepted_hits_rebuilds: 0U,
     keymap_dirty: true,
+    accepted_keymap_rebuilds: 0U,
+    cold_index_valid: true,
     accepted_frame_id: 0U,
     accepted_viewport_w_pt: 0.0,
     accepted_viewport_h_pt: 0.0,
@@ -1118,6 +1129,9 @@ pub fn Scene::reconcile(self : Scene, arena : FrameArena) -> Unit {
   // so both frozen snapshots are always republished on the next Accepted frame.
   self.dirty = self.dirty | dirty_hit
   self.keymap_dirty = true
+  // Slot reuse can move a live slot from one key to another, so the cold key index no longer
+  // describes the live tree until it is rebuilt or `sync_cold_after_reconcile` replaces it.
+  self.cold_index_valid = false
   if arena.root < 0 {
     if self.is_valid(self.root) {
       self.free_subtree(self.root.idx)

@@ -687,20 +687,32 @@ pub fn[T : TextLayoutPort] Scene::layout(
   self.sync_font_epoch(shaper)
   self.flush_stale_shapes(shaper)
   guard self.is_valid(self.root) else { return }
-  // ADR-1: re-place queued Relayout Boundaries in place FIRST. Their ancestors were
-  // deliberately not invalidated, so a full pass would reuse the root placement and never
-  // descend to them — the queue must be flushed whether or not a full pass follows.
-  let absorbed = self.flush_relayout_boundaries(shaper)
-  if absorbed && (self.dirty & dirty_layout) == 0U {
-    return
+  let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
+  let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
+  // ADR-1 single valid-placement invariant: this call may be answered by the in-place
+  // boundary queue ONLY while the root still holds a complete placement taken at exactly
+  // this viewport. `dirty_layout` alone is not that condition — `sync_font_epoch` empties
+  // every `measure_cache` without raising it, a non-boundary edit elsewhere empties the
+  // root's, and a resized viewport invalidates the recorded percentage basis. Each of those
+  // needs the full pass, so each must fail this test.
+  let root_cache = self.measure_cache[self.root.idx]
+  let root_placed_ok = root_cache.placed_nodes != 0UL &&
+    root_cache.placed_pct_w == vw &&
+    root_cache.placed_pct_h == vh
+  if root_placed_ok && (self.dirty & dirty_layout) == 0U {
+    if self.flush_relayout_boundaries(shaper) {
+      return
+    }
   }
-  self.drain_relayout_queue()
+  // A full pass subsumes the queue, but only once every queued boundary's ancestor chain is
+  // invalidated: the boundary route deliberately skipped that, so `layout_box` would reuse
+  // the ancestor's recorded placement and never descend to the changed slot. Draining the
+  // queue without invalidating is what loses the change.
+  self.force_relayout_queue()
   self.layout_passes += 1
   // A full pass rewrites every rect, scroll clamp and content extent that
   // `AcceptedHitEntry` freezes, so the frozen snapshot must be rebuilt.
   self.dirty = self.dirty | dirty_hit
-  let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
-  let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   self.layout_sized_root(self.root.idx, vw, vh, shaper)
   self.clear_all_layout_dirty()
 }

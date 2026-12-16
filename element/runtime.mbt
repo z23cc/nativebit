@@ -730,6 +730,9 @@ pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
     self.commands_due() ||
     self.pending_overlay_recheck ||
     self.var_vl_unconverged ||
+    // A change inside a Relayout Boundary deliberately leaves `dirty_layout` clear and is
+    // owed an in-place re-placement instead, so the queue has to be asked directly.
+    self.scene.needs_layout() ||
     // `dirty_hit` records that the frozen `accepted_hits` snapshot is stale, not that a new
     // frame is owed: every change that needs presenting also raises paint / layout / scroll.
     (self.scene.dirty_flags() & @engine.dirty_hit.lnot()) != 0U ||
@@ -1627,7 +1630,7 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::place_
       break
     }
     self.reconcile_and_check_ime(work_map, list_active_work, host)
-    if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+    if self.scene.needs_layout() {
       self.run_layout(shaper)
     }
     if pass == 7 {
@@ -3984,7 +3987,7 @@ fn[State, Msg, T : @engine.TextLayoutPort, H : HostOutboundPort] Runtime::conver
       self.reconcile_and_check_ime(work_map, list_active_work, host)
       self.publish_ime_model_channel(host)
       self.sync_cursor(host)
-      if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+      if self.scene.needs_layout() {
         self.run_layout(shaper)
       }
       // Track no-progress windows (e.g., paged/clamped/no-op apps) so they never spin at display rate.
@@ -4183,7 +4186,7 @@ fn[
     }
 
     // 3. Layout (only if DIRTY_LAYOUT)
-    if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+    if self.scene.needs_layout() {
       self.run_layout(guard_shaper)
     }
 
@@ -4216,7 +4219,7 @@ fn[
       self.reconcile_and_check_ime(work_map, list_active_work, host)
       self.publish_ime_model_channel(host)
       self.sync_cursor(host)
-      if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+      if self.scene.needs_layout() {
         self.run_layout(guard_shaper)
       }
     }
@@ -4237,7 +4240,7 @@ fn[
       ignore(self.sync_tooltip())
       self.sync_ime_owner_change(work_map, host)
       self.reconcile_and_check_ime(work_map, list_active_work, host)
-      if (self.scene.dirty_flags() & @engine.dirty_layout) != 0U {
+      if self.scene.needs_layout() {
         self.run_layout(guard_shaper)
       }
       self.place_overlays_with_anchor_lost(

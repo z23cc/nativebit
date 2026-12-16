@@ -73,20 +73,88 @@ fn cold_key_remove(scold : SceneColdState, key : UInt64, slot : Int32) -> Unit {
 }
 
 ///|
+/// The single gate every cold key reader and writer passes through.
+///
+/// `Scene::reconcile` may hand a live slot to a different key without touching these tables,
+/// which would leave `key_primary` naming the right slot for the wrong key. Rather than ask
+/// each caller to remember that, the flag is cleared there and the index is rebuilt from the
+/// live tree here, at most once per `reconcile`. Returns `None` when no cold state exists, so
+/// a `Scene` that never needed cold tables still allocates none.
+fn Scene::cold_key_index(self : Scene) -> SceneColdState? {
+  guard self.cold is Some(scold) else { return None }
+  if !self.cold_index_valid {
+    self.rebuild_cold_key_index(scold)
+  }
+  Some(scold)
+}
+
+///|
+/// `cold_key_index` for a writer that needs the tables to exist. Passing through the same
+/// gate matters as much as it does for a reader: a pending rebuild would otherwise discard
+/// what the writer is about to record.
+fn Scene::ensure_cold_key_index(self : Scene) -> SceneColdState {
+  let scold = self.ensure_cold()
+  if !self.cold_index_valid {
+    self.rebuild_cold_key_index(scold)
+  }
+  scold
+}
+
+///|
+/// Rebuild `key_primary` / `key_dups` / `dup_key_count` from the live tree.
+///
+/// Entries in the `pack_stable_id`-keyed tables (`focus_scope_flags`, `focus_group_mode`,
+/// `keymaps`) that belong to nodes `reconcile` unmounted are left in place. They can never be
+/// read again — a recycled slot gets a new generation and therefore a new packed id — so this
+/// costs memory, not correctness, and only for a frontend that reconciles without ever
+/// calling `sync_cold_after_reconcile` (which clears all three wholesale). Sweeping them here
+/// measured +1,855 B in `web_workbench.wasm`, which does not fit under its 600,000 B download
+/// budget; a frontend that needs the memory back should run the cold sync.
+fn Scene::rebuild_cold_key_index(self : Scene, scold : SceneColdState) -> Unit {
+  self.cold_index_valid = true
+  scold.key_primary.clear()
+  scold.key_dups.clear()
+  scold.dup_key_count = 0
+  // `reconcile` rewrote every `code_spans` column from the arena, which clips text and spans
+  // together, so no incrementally recorded raw span array is authoritative any more.
+  scold.raw_code_spans.clear()
+  if self.is_valid(self.root) {
+    self.rebuild_cold_key_walk(scold, self.root.idx)
+  }
+}
+
+///|
+fn Scene::rebuild_cold_key_walk(
+  self : Scene,
+  scold : SceneColdState,
+  slot : Int32,
+) -> Unit {
+  if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
+    return
+  }
+  cold_key_add(scold, self.keys[slot], slot)
+  let mut c = self.first_child[slot]
+  while c >= 0 {
+    self.rebuild_cold_key_walk(scold, c)
+    c = self.next_sibling[c]
+  }
+}
+
+///|
 /// Called by `create_box` / `create_text` so the incremental frontend keeps an exact
 /// `find_unique_by_key` / `is_key_duplicated` answer without a tree rescan.
 fn Scene::cold_register_key(self : Scene, slot : Int32) -> Unit {
   if self.keys[slot] == 0UL {
     return
   }
-  cold_key_add(self.ensure_cold(), self.keys[slot], slot)
+  cold_key_add(self.ensure_cold_key_index(), self.keys[slot], slot)
 }
 
 ///|
 /// Release every cold-table entry owned by `slot` and its descendants. Runs BEFORE
 /// `free_subtree`, while the links and `slot_gen` values still identify the nodes.
 fn Scene::cold_release_subtree(self : Scene, slot : Int32) -> Unit {
-  guard self.cold is Some(scold) else { return }
+  guard self.cold_key_index() is Some(scold) else { return }
   self.cold_release_walk(scold, slot)
 }
 
@@ -137,6 +205,7 @@ fn Scene::cold_release_walk(
   scold.focus_scope_flags.remove(pk)
   scold.focus_group_mode.remove(pk)
   scold.focus_group_last.remove(pk)
+  scold.raw_code_spans.remove(pk)
   scold.keymaps.remove(pk)
   scold.anchor_lost_notified.remove(pk)
   scold.var_vl_indexed_heights.remove(pk)

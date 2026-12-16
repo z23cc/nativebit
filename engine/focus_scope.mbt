@@ -137,6 +137,12 @@ priv struct SceneColdState {
   key_primary : Map[UInt64, Int32]
   key_dups : Map[UInt64, Array[Int32]]
   mut dup_key_count : Int32
+  // Unclipped `set_code_spans` input, kept so `set_text` can re-derive `checked_spans`
+  // against the new text. `reconcile` receives text and spans together and clips once;
+  // two separate `set_*` calls have to be able to reach the same answer in either order,
+  // which is impossible from the clipped result alone. Sparse: only nodes whose spans were
+  // set incrementally appear.
+  raw_code_spans : Map[UInt64, Array[TextSpan]]
   // P2.8: Ordered Overlay stack state (strictly zero bytes in web_preview.wasm).
   mut has_layer_stack : Bool
   layers : Array[LiveLayerEntry]
@@ -169,6 +175,7 @@ fn SceneColdState::new() -> SceneColdState {
     key_primary: Map([]),
     key_dups: Map([]),
     dup_key_count: 0,
+    raw_code_spans: Map([]),
     has_layer_stack: false,
     layers: [],
     layers_dirty: false,
@@ -482,6 +489,12 @@ pub fn Scene::sync_cold_after_reconcile(
   scold.key_primary.clear()
   scold.key_dups.clear()
   scold.dup_key_count = 0
+  // The arena clipped text and spans together, so incrementally recorded raw spans are
+  // superseded exactly as they are by the lazy rebuild.
+  scold.raw_code_spans.clear()
+  // This walk rebuilds the index from the arena itself, so it is the authority `reconcile`
+  // deferred to; no lazy rebuild is owed afterwards.
+  self.cold_index_valid = true
   if arena.root >= 0 && self.is_valid(self.root) {
     self.sync_cold_walk(
       arena,
@@ -538,12 +551,15 @@ pub fn Scene::find_unique_by_key(self : Scene, key : UInt64) -> StableId {
   if key == 0UL {
     return StableId::invalid()
   }
-  match self.cold {
+  match self.cold_key_index() {
     Some(c) =>
       match c.key_primary.get(key) {
+        // `keys[slot] == key` keeps a wrong node unreachable even if some future path forgets
+        // to invalidate the index: a mismatch can only mean the entry is stale.
         Some(slot) if slot >= 0 &&
           slot < self.alive.length() &&
-          self.alive[slot] => { idx: slot, gen: self.slot_gen[slot], }
+          self.alive[slot] &&
+          self.keys[slot] == key => { idx: slot, gen: self.slot_gen[slot], }
         _ => StableId::invalid()
       }
     None => self.find_by_key(key)
@@ -556,7 +572,7 @@ pub fn Scene::is_key_duplicated(self : Scene, key : UInt64) -> Bool {
   if key == 0UL {
     return false
   }
-  match self.cold {
+  match self.cold_key_index() {
     Some(c) => c.key_primary.get(key) == Some(-2)
     None => false
   }
@@ -565,7 +581,7 @@ pub fn Scene::is_key_duplicated(self : Scene, key : UInt64) -> Bool {
 ///|
 /// Return the number of distinct duplicated non-zero keys observed in the live tree.
 pub fn Scene::duplicate_key_count(self : Scene) -> Int32 {
-  match self.cold {
+  match self.cold_key_index() {
     Some(c) => c.dup_key_count
     None => 0
   }
@@ -583,6 +599,7 @@ pub fn Scene::publish_accepted_keymap(self : Scene) -> Unit {
     return
   }
   self.keymap_dirty = false
+  self.accepted_keymap_rebuilds = self.accepted_keymap_rebuilds + 1U
   let n_slots = self.slot_gen.length()
   let snap : AcceptedKeymapSnapshot = match scold.accepted_keymap {
     Some(s) => {

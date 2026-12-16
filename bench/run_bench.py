@@ -3,7 +3,7 @@
 
 Implements `docs/phase3-spec.md` §4.2, §4.3.2, and §5 row P3.6:
   - `--mode ci`:   Zero wall-clock jitter deterministic gate:
-                   1) `web_preview.wasm` <= 100,800 B, <= 500 funcs, 0 imports
+                   1) `web_preview.wasm` <= 101,200 B, <= 500 funcs, 0 imports
                    2) Release `--strip` `workbench.exe` binary size <= 3,000,000 B (+10% budget)
                    3) All 13 deterministic `--script` suites PASS
   - `--mode live`: Fixed-hardware measurement harness (`W0`..`W7`) with full disclosure block,
@@ -38,22 +38,35 @@ ELECTRON_DIR = REPO_ROOT / "bench/electron-baseline"
 # working budget below them.
 #
 # Measured `--release --strip` wasm-gc sections, baseline 61a8387 -> Phase 1:
-#     Code      88,432 -> 91,100  (+2,668)   shared `apply_slot_*` slot writers, `node_dirty`
+#     Code      88,432 -> 91,424  (+2,992)   shared `apply_slot_*` slot writers, `node_dirty`
 #                                            maintenance in alloc/free, Relayout Boundary
 #                                            detection, the in-place boundary re-placement and
 #                                            the `node_dirty_queued` queue bookkeeping reached
 #                                            from `Scene::layout`
-#     Type       6,581 ->  6,741  (+  160)   signatures of the new shared writers
-#     Function     962 ->    990  (+   28)   480 -> 494 defined functions
+#     Type       6,581 ->  6,781  (+  200)   signatures of the new shared writers
+#     Function     962 ->    992  (+   30)   480 -> 495 defined functions
 #     Global       585 ->    583  (-    2)
 #     (Data / Export / Custom / Elem / Memory / Start / Import / Table unchanged)
-#     total     97,677 -> 100,531 (+2,854),  1,869 B of headroom under the 102,400 B red line
+#     total     97,677 -> 100,897 (+3,220),  1,503 B of headroom under the 102,400 B red line
 #
-# The incremental `Scene::set_*` primitives, the slot-owned cold tables and the whole
-# D2 / D11 / D3 / D4 surface stay fully `wasm-gc` dead code here: `examples/web_preview`
-# reaches none of them, which is why the growth is confined to the writers `reconcile` and
-# `layout` themselves now share.
-WASM_MAX_BYTES = 100_800
+# Of that total, 312 B is the single valid-placement invariant in `Scene::layout`: proving the
+# root placement still matches the current viewport before the in-place boundary queue may
+# answer a call, and invalidating every queued boundary's ancestor chain before a full pass
+# subsumes it. Both are load bearing — without them a boundary edit landing in the same frame
+# as a non-boundary edit elsewhere is lost, and a font-epoch bump or a viewport change is
+# swallowed entirely. Measured by reverting only that hunk: 100,585 B.
+#
+# The incremental `Scene::set_*` primitives, the slot-owned cold tables (including the lazy
+# key-index rebuild) and the whole D2 / D11 / D3 / D4 surface stay fully `wasm-gc` dead code
+# here: `examples/web_preview` reaches none of them, which is why the growth is confined to
+# the writers `reconcile` and `layout` themselves now share. Verified by stubbing out the
+# rebuild call: 100,897 B, unchanged.
+#
+# NOTE for the next change: this working budget has been raised three times across Phase 1
+# (98,200 -> 100,400 -> 100,800 -> 101,200) and now sits 1,503 B under the red line, with 303 B
+# of slack below itself and 5 of the 500 functions left. Treat further growth here as a diet
+# task, not a budget edit.
+WASM_MAX_BYTES = 101_200
 WASM_MAX_FUNCS = 500
 # Release `--strip` `workbench.exe` baseline ~2.72 MB; +10% ceiling per §4.3.2.
 WORKBENCH_MAX_BYTES = 3_000_000

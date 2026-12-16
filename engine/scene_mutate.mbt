@@ -234,6 +234,13 @@ pub fn Scene::accepted_hits_rebuilds(self : Scene) -> UInt32 {
 }
 
 ///|
+/// Cumulative `accepted_keymap` flattens performed by `publish_accepted_keymap`.
+/// A frame that changes no binding, owner, scope flag or layer must leave this unchanged.
+pub fn Scene::accepted_keymap_rebuilds(self : Scene) -> UInt32 {
+  self.accepted_keymap_rebuilds
+}
+
+///|
 /// Per-node change bits for `id` (diagnostics and Relayout Boundary tests).
 pub fn Scene::node_dirty_bits(self : Scene, id : StableId) -> Byte {
   if self.is_valid(id) {
@@ -618,10 +625,42 @@ pub fn Scene::set_text(self : Scene, id : StableId, text : String) -> Bool {
     return false
   }
   self.apply_slot_text(slot, text)
+  self.reclip_code_spans(slot)
   self.mark_slot_layout_dirty(slot)
   self.dirty = self.dirty | dirty_paint
   self.mutated_since_accept = true
   true
+}
+
+///|
+/// Re-derive `code_spans[slot]` from the unclipped source against the CURRENT text, which is
+/// the invariant `reconcile` establishes by clipping `(text, spans)` together in one step.
+///
+/// Shortening the text can otherwise leave a span reaching past its end or splitting a
+/// surrogate pair, and clipping only at `set_code_spans` time would make the result depend on
+/// whether the frontend set the text or the spans first.
+fn Scene::reclip_code_spans(self : Scene, slot : Int32) -> Unit {
+  // Through the cold key gate: after a `reconcile` that was never synced, a raw entry left
+  // from an earlier `set_code_spans` has been superseded by the arena's own spans, and the
+  // rebuild is what drops it.
+  let raw = match self.cold_key_index() {
+    // A node whose spans arrived through `reconcile` has no raw entry; its stored spans were
+    // clipped against the OLD text, so they are the best source available and re-clipping
+    // them is still strictly closer to `reconcile` than leaving them out of range.
+    Some(scold) =>
+      match
+        scold.raw_code_spans.get(
+          pack_stable_id({ idx: slot, gen: self.slot_gen[slot], }),
+        ) {
+        Some(spans) => Some(spans)
+        None => self.code_spans[slot]
+      }
+    None => self.code_spans[slot]
+  }
+  let _ = self.apply_slot_code_spans(
+    slot,
+    raw.map(s => checked_spans(self.texts[slot], s)),
+  )
 }
 
 ///|
@@ -664,6 +703,20 @@ pub fn Scene::set_code_spans(
   guard self.is_valid(id) else { return false }
   let slot = id.idx
   guard self.kinds[slot] is Text else { return false }
+  // Keep the unclipped input so a later `set_text` can re-derive the clipped result; without
+  // it, spans aimed at text that has not arrived yet would be lost for good.
+  let pk = pack_stable_id({ idx: slot, gen: self.slot_gen[slot], })
+  match spans {
+    // Through the cold key gate like every other writer: a `reconcile` that was never synced
+    // has to drop its superseded raw spans BEFORE this one is recorded, or the next lazy
+    // rebuild would wipe the entry this call just made.
+    Some(s) => self.ensure_cold_key_index().raw_code_spans[pk] = s
+    None =>
+      match self.cold_key_index() {
+        Some(scold) => scold.raw_code_spans.remove(pk)
+        None => ()
+      }
+  }
   let checked = spans.map(s => checked_spans(self.texts[slot], s))
   if !self.apply_slot_code_spans(slot, checked) {
     return false

@@ -1088,6 +1088,7 @@ pub fn Scene::abs_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::accepted_frame_id(Self) -> UInt32
 pub fn Scene::accepted_hits_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_keymap_node_count(Self) -> Int32
+pub fn Scene::accepted_keymap_rebuilds(Self) -> UInt32
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
 pub fn Scene::active_icon_sources(Self) -> Array[(StableId, IconSource)]
 pub fn Scene::active_spring_count(Self) -> Int32

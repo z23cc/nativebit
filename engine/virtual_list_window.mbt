@@ -48,12 +48,40 @@ fn vl_bad_double(v : Double) -> Bool {
 }
 
 ///|
-/// First data row covered by `rendered_bucket`, clamped into `[0, total_rows]`.
-fn vl_bucket_first_row(spec : VirtualListWindowSpec) -> Int32 {
-  let raw = (spec.rendered_bucket.to_double() * spec.bucket_h_pt / spec.row_h_pt)
-    .floor()
-    .to_int()
-  raw.clamp(min=0, max=spec.total_rows)
+/// Half-open data-row interval `[first, end)` covered by `rendered_bucket`, clamped into
+/// `[0, total_rows]`.
+///
+/// A bucket is normally several rows tall, so the mounted window is a legal subrange of it
+/// rather than a range starting exactly where the bucket does. Overscan windows start mid
+/// bucket by design, which is why the window check intersects this interval instead of
+/// asking whether the bucket's first row is the window's first row.
+fn vl_bucket_row_span(spec : VirtualListWindowSpec) -> (Int32, Int32) {
+  let total = if spec.total_rows > 0 { spec.total_rows } else { 0 }
+  let total_d = total.to_double()
+  let rows_per_bucket = spec.bucket_h_pt / spec.row_h_pt
+  let bucket = spec.rendered_bucket.to_double()
+  // Clamped in `Double` so a bucket index large enough to overflow `Int32` still lands on
+  // `total` instead of wrapping into the window.
+  let first_d = (bucket * rows_per_bucket).floor()
+  let end_d = ((bucket + 1.0) * rows_per_bucket).ceil()
+  let first = if first_d <= 0.0 {
+    0
+  } else if first_d >= total_d {
+    total
+  } else {
+    first_d.to_int()
+  }
+  let mut end = if end_d <= 0.0 {
+    0
+  } else if end_d >= total_d {
+    total
+  } else {
+    end_d.to_int()
+  }
+  if end < first + 1 {
+    end = first + 1
+  }
+  (first, end)
 }
 
 ///|
@@ -90,8 +118,9 @@ fn vl_check_spec(
     !vl_bad_double(spec.row_h_pt) &&
     !vl_bad_double(spec.bucket_h_pt) &&
     spec.first_row >= 0 {
-    let bfirst = vl_bucket_first_row(spec)
-    if bfirst < spec.first_row || bfirst >= spec.first_row + mounted {
+    let (bfirst, bend) = vl_bucket_row_span(spec)
+    // Only a genuinely disjoint pair of intervals is a contract violation.
+    if bfirst >= spec.first_row + mounted || bend <= spec.first_row {
       out.push(BucketWindowMismatch(spec.rendered_bucket, spec.first_row))
     }
   }
@@ -112,6 +141,9 @@ pub fn Scene::set_virtual_list_window(
 ) -> Result[Unit, VirtualListDefect] {
   guard self.is_valid(list_id) else { return Err(InvalidListNode) }
   let list_slot = list_id.idx
+  // A `Text` node has no children to mount rows into, so accepting one would commit a window
+  // whose rows can never be walked.
+  guard self.kinds[list_slot] is Box else { return Err(InvalidListNode) }
   let defects : Array[VirtualListDefect] = []
   vl_check_spec(spec, row_ids.length(), defects)
   if !defects.is_empty() {
@@ -164,7 +196,8 @@ pub fn Scene::validate_virtual_list(
     return out
   }
   let slot = list_id.idx
-  if (self.control_flags[slot] & ctrl_virtual_list) == 0U {
+  if !(self.kinds[slot] is Box) ||
+    (self.control_flags[slot] & ctrl_virtual_list) == 0U {
     out.push(InvalidListNode)
     return out
   }

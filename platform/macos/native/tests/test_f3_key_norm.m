@@ -120,6 +120,20 @@ static void clear_test_app_queue(NbAppContext *app) {
   app.pendingDeferredEvent = nil;
 }
 
+// `show()` commits the window immediately, so its exposure and key signals can reach the
+// ledger on any later pump. Tests that assert an exact ledger wait for them first (bounded:
+// a session without a visible display never exposes the window).
+static void settle_shown_window(int64_t appH, NbAppContext *app, NSWindow *win) {
+  for (int i = 0; i < 100 && (win.occlusionState & NSWindowOcclusionStateVisible) == 0; i++) {
+    NbDispatchEntry entry;
+    (void)nb_host_poll_dispatch(appH, 10, &entry, 1);
+    clear_test_app_queue(app);
+  }
+  NbDispatchEntry entry;
+  (void)nb_host_poll_dispatch(appH, 10, &entry, 1);
+  clear_test_app_queue(app);
+}
+
 static int32_t drain_test_events(NbAppContext *app, uint8_t *buf, int32_t cap) {
   int64_t h = (int64_t)(uintptr_t)(__bridge void *)app;
   return nb_host_poll_events(h, 0, buf, cap);
@@ -319,7 +333,7 @@ static void test_native_close_request(void) {
   NSWindow *win = ctx.nsWindow;
   nb_host_window_show(winH);
   assert(win.isVisible);
-  clear_test_app_queue(app);
+  settle_shown_window(appH, app, win);
 
   for (int attempt = 0; attempt < 2; attempt++) {
     [[win standardWindowButton:NSWindowCloseButton] performClick:nil];
@@ -394,6 +408,8 @@ static int32_t submit_window_packet(int64_t winH, NSData *pkt) {
   return nb_host_window_submit(winH, (const uint8_t *)pkt.bytes, (int32_t)pkt.length);
 }
 
+// The windows are never shown, so no drawable can be presented behind the test's back; the
+// presented state is driven through the tracker instead.
 static void test_first_exposure_represent(void) {
   int64_t appH = nb_host_app_create();
   assert(appH != 0);
@@ -404,7 +420,6 @@ static void test_first_exposure_represent(void) {
   assert(winH != 0);
   NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
   assert(ctx.firstExposurePending && ctx.firstExposureBase == nil);
-  nb_host_window_show(winH);
   nb_host_domain_gpu_stats_reset(domainH);
   NSData *first = nb_build_window_packet(ctx, 1U);
   NSData *second = nb_build_window_packet(ctx, 2U);
@@ -414,7 +429,6 @@ static void test_first_exposure_represent(void) {
   assert([ctx.firstExposureBase isEqualToData:second]);
   assert(ctx.firstExposureSidecar == nil);
   assert(wait_gpu_samples(domainH, 2ULL) == 2ULL);
-  [ctx.presentTracker reset];
   nb_window_present_first_exposure(ctx);
   assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
   assert(wait_gpu_samples(domainH, 3ULL) == 3ULL);
@@ -431,7 +445,6 @@ static void test_first_exposure_represent(void) {
   winH = nb_host_window_create(appH, NULL, 0, 64, 48);
   assert(winH != 0);
   ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
-  nb_host_window_show(winH);
   nb_host_domain_gpu_stats_reset(domainH);
   assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
   assert(ctx.firstExposureBase != nil);
@@ -447,7 +460,6 @@ static void test_first_exposure_represent(void) {
   winH = nb_host_window_create(appH, NULL, 0, 64, 48);
   assert(winH != 0);
   ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
-  nb_host_window_show(winH);
   assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
   assert(ctx.firstExposureBase != nil);
   [ctx.presentTracker recordPresentedTime:1.0];
@@ -483,7 +495,7 @@ static void test_grouped_toolbar(int64_t appH, NbAppContext *app) {
       "[[\"Back\",\"chevron.left\",1],[\"Add\",\"plus\",0],[\"Remove\",\"minus\",2]]";
   assert(nb_host_window_install_toolbar(winH, json, (int32_t)(sizeof(json) - 1U), 5U, 0) == 1);
   nb_host_window_show(winH);
-  clear_test_app_queue(app);
+  settle_shown_window(appH, app, win);
 
   NSArray<NSToolbarItem *> *items = win.toolbar.items;
   assert(items.count == 4U);
@@ -531,7 +543,7 @@ static void test_native_toolbar(void) {
   assert(win.toolbar != nil);
   nb_host_window_show(winH);
   assert(win.isVisible);
-  clear_test_app_queue(app);
+  settle_shown_window(appH, app, win);
 
   NSToolbar *toolbar = win.toolbar;
   assert(toolbar.items.count == 2U);

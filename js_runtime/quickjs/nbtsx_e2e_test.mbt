@@ -298,6 +298,60 @@ test "nb-tsx bundle: 100 mount/frame/dispose rounds leave no handles and no grow
 }
 
 ///|
+/// Wave B4: 1,000 mount/dispose rounds of the real bundle on one runtime.
+/// Per round the handle table and the scene return to their pre-mount state.
+/// The heap is sampled after a full GC each round: every round from 100 on
+/// must sit within 16 KiB of round 50's. The slack covers allocator and
+/// interned-atom/shape-cache jitter, not a per-round leak; 1,000 leaked
+/// objects of even 64 B would exceed it by 4x. After close nothing is live.
+test "nb-tsx bundle: 1000 mount/dispose rounds return handles, scene and heap to steady state" {
+  let forms : TaskForms = {
+    conflict: false,
+    opened: 0,
+    closed: 0,
+    on_open: () => (),
+  }
+  let host = task_host(forms)
+  let live_total_before = @quickjs.live_bytes_total()
+  let bundle = load_fixture(host)
+  assert_eq(host.load(bundle, bundle.row_templates_json()), @runtime_abi.OK)
+  let rt = bundle.runtime()
+  let scene = host.driver().scene()
+  let nodes_before = scene.live_node_count()
+  let mut live_at_50 = 0L
+  let mut max_late = 0L
+  for round in 0..<1000 {
+    assert_eq(host.mount(), @runtime_abi.OK)
+    assert_true(step(host) is Frame(_, Some(Accepted)))
+    assert_true(host.live_handles() > 0)
+    assert_eq(host.dispose(host.root_scope()), @runtime_abi.OK)
+    assert_eq(host.live_handles(), 0)
+    assert_eq(host.state(), Loaded)
+    step(host) |> ignore
+    assert_eq(scene.live_node_count(), nodes_before)
+    rt.run_gc()
+    let live = rt.live_bytes()
+    if round == 50 {
+      live_at_50 = live
+    } else if round >= 100 && live > max_late {
+      max_late = live
+    }
+  }
+  assert_eq(forms.opened, 1000)
+  assert_eq(forms.closed, 1000)
+  assert_true(live_at_50 > 0L)
+  assert_true(max_late <= live_at_50 + 16384L)
+  let live_before_close = rt.live_bytes()
+  assert_eq(host.close(), @runtime_abi.OK)
+  assert_eq(host.live_handles(), 0)
+  assert_true(rt.is_disposed())
+  assert_eq(@quickjs.live_bytes_total() - live_total_before, 0L)
+  println(
+    "B4_NB_1000 live_at_50=\{live_at_50} max_late=\{max_late} before_close=\{live_before_close} nodes=\{nodes_before}",
+  )
+}
+
+///|
 test "QuickJS host callback refuses nested dispatch and close, then completes mount" {
   let mut on_open = () => ()
   let forms : TaskForms = {

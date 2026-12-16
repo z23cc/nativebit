@@ -124,21 +124,27 @@ pub fn SignalWebDriver::push_key(
   mods : Int32,
   phase : Int32,
   composing : Int32,
+  unmod_text : String,
   insert_text : String,
 ) -> Int32 {
   guard phase == 0 || phase == 2 else { return 0 }
   let code = vk.reinterpret_as_uint()
   let mods = mods.reinterpret_as_uint()
   let selector = if composing == 0 { key_selector(code, mods) } else { 0U }
+  // A chord carries its unmodified key text, so `L2` and `L3` can match
+  // Cmd+C; typing carries the text it inserts.
+  let chord = (mods & (@engine.mod_meta | @engine.mod_ctrl)) != 0U
   let tier = self
     .driver()
     .push_key({
       key_code: code,
       mods,
-      chars: if selector == 0U {
-        insert_text
-      } else {
+      chars: if selector != 0U {
         ""
+      } else if chord {
+        unmod_text
+      } else {
+        insert_text
       },
       selector,
       synthetic_ime: composing != 0,

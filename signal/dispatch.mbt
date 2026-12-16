@@ -567,7 +567,9 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
   }
   // L1, not composing: text and editing selectors belong to the field.
   if field is Some(f) {
-    let plain_mods = (ev.mods & (@engine.mod_shift ^ 0xFFFFFFFFU)) == 0U
+    // Shift and Option both produce real text on macOS; only a command or
+    // control chord is not typing.
+    let plain_mods = (ev.mods & (@engine.mod_meta | @engine.mod_ctrl)) == 0U
     if ev.selector == 0U && !ev.chars.is_empty() && plain_mods {
       self.edit_field(f, fr => {
         match fr {

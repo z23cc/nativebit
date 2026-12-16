@@ -192,9 +192,31 @@ function scopedActions() {
   equal(app.close(), 0, "close");
 }
 
+function flushCascade() {
+  const { app, textUpdates } = fixture(() => {
+    const [a, setA] = createSignal(0);
+    const [b, setB] = createSignal(0);
+    return [
+      jsx(Button, { action: "bump", onAction: () => setA(1) }),
+      jsx(Text, { text: () => {
+        const next = a();
+        if (next > 0 && b() === 0) setB(next * 10);
+        return `A=${next}`;
+      } }),
+      jsx(Text, { text: () => `B=${b()}` }),
+    ];
+  });
+  equal(app.mount(1, 2), 0, "mount flush cascade");
+  textUpdates.length = 0;
+  equal(app.dispatch("bump", "", 1), 0, "dispatch bump");
+  equal(app.flush(), 0, "single flush settles cascading signals");
+  equal(textUpdates.map(entry => entry[1]), ["A=1", "B=10"], "both primary and cascaded texts settle in one flush");
+  equal(app.close(), 0, "close");
+}
+
 export function verifyRuntimeRegression() {
   const failures: string[] = [];
-  for (const verify of [textChildren, objectChildren, signedKeys, cachedBindings, formVisibility, frozenActions, scopedActions]) {
+  for (const verify of [textChildren, objectChildren, signedKeys, cachedBindings, formVisibility, frozenActions, scopedActions, flushCascade]) {
     try {
       verify();
     } catch (error) {

@@ -501,16 +501,24 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
       if (phase) return -6;
       for (const scope of scopes.values()) {
         const result = run(scope, "flush", () => {
-          for (const effect of [...scope.dirty]) {
-            scope.dirty.delete(effect);
-            try {
-              effect.run();
-            } catch (error) {
-              scope.dirty.add(effect);
-              throw error;
+          const drainDirty = () => {
+            let pass = 0;
+            while (scope.dirty.size > 0) {
+              if (++pass > 64) throw new Error("flush cascade exceeded 64 passes");
+              for (const effect of [...scope.dirty]) {
+                scope.dirty.delete(effect);
+                try {
+                  effect.run();
+                } catch (error) {
+                  scope.dirty.add(effect);
+                  throw error;
+                }
+              }
             }
-          }
+          };
+          drainDirty();
           for (const update of scope.statusEffects) update();
+          drainDirty();
         });
         if (result) return result;
       }

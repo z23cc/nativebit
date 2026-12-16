@@ -278,23 +278,32 @@ fn ax_truncate_utf16(s : String, max_cu : Int32) -> (String, Bool) {
 }
 
 ///|
+/// Joins descendant text. Past the wire's label limit it stops growing; the
+/// encoder cuts it and flags `str_truncated`.
 fn ax_join_label(acc : String, piece : String) -> String {
-  if piece.is_empty() || acc.length() >= NBAX_MAX_LABEL_CU {
+  if piece.is_empty() || acc.length() > NBAX_MAX_LABEL_CU {
     return acc
   }
-  let joined = if acc.is_empty() { piece } else { acc + " " + piece }
-  ax_truncate_utf16(joined, NBAX_MAX_LABEL_CU).0
+  if acc.is_empty() {
+    piece
+  } else {
+    acc + " " + piece
+  }
 }
 
 ///|
 /// The accessibility tree of the last accepted frame. `None` before the
-/// first accepted frame, while a frame is in flight, or once the scene moved
-/// on since it was accepted: only an accepted tree is ever described.
+/// first accepted frame, while a frame is in flight, or once the scene or
+/// its sources moved on since it was accepted (a field edited by input
+/// replayed on accept, say): only an accepted tree is ever described.
 fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
   let scene = self.scene
   guard self.phase is Idle &&
     scene.accepted_frame_id() > 0U &&
-    !scene.is_mutated_since_accept() else {
+    !scene.is_mutated_since_accept() &&
+    self.graph.pending_effects() == 0 &&
+    self.graph.deferred_cleanups() == 0 &&
+    self.pending_input.is_empty() else {
     return None
   }
   let raw = scene.collect_ax_scene_nodes()
@@ -437,7 +446,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
         _ => ""
       }
     }
-    let label = ax_truncate_utf16(raw_label, NBAX_MAX_LABEL_CU).0
+    let label = raw_label
     let (value, sel_start, sel_len) = match field {
       Some(Plain(b, _)) => {
         let st = b.state()
@@ -615,11 +624,16 @@ pub fn SceneDriver::encode_ax_packet_v5(
   let label_cus = FixedArray::make(n, 0U)
   let mut label_bytes = 0
   for i in 0..<n {
+    let budget_cu = (NBAX_LABEL_BUDGET_BYTES - label_bytes) / 2
     let (fitted, cut) = ax_truncate_utf16(
       nodes[i].label,
-      (NBAX_LABEL_BUDGET_BYTES - label_bytes) / 2,
+      if budget_cu < NBAX_MAX_LABEL_CU {
+        budget_cu
+      } else {
+        NBAX_MAX_LABEL_CU
+      },
     )
-    if cut || nodes[i].label.length() > NBAX_MAX_LABEL_CU {
+    if cut {
       str_truncated = true
     }
     if !fitted.is_empty() {

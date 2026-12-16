@@ -96,6 +96,45 @@ fn RuntimeHost::form_guard(self : RuntimeHost) -> Int32 {
 }
 
 ///|
+/// Drops every member whose pointer is `writeOnly`, at any depth, including
+/// members of objects inside arrays.
+fn RuntimeHost::strip_write_only(
+  self : RuntimeHost,
+  op_name : String,
+  prefix : String,
+  value : Json,
+) -> Json {
+  match value {
+    Object(obj) => {
+      let clean : Map[String, Json] = Map([])
+      for k, v in obj {
+        let pointer = prefix + "/" + pointer_token(k)
+        if !(self.forms.pointer_kind(op_name, pointer) is WriteOnly) {
+          clean[k] = self.strip_write_only(op_name, pointer, v)
+        }
+      }
+      Json::object(clean)
+    }
+    Array(items) => {
+      let clean : Array[Json] = []
+      for i, v in items {
+        let pointer = prefix + "/" + i.to_string()
+        // Blank rather than drop, so later indices keep their pointers.
+        clean.push(
+          if self.forms.pointer_kind(op_name, pointer) is WriteOnly {
+            Json::null()
+          } else {
+            self.strip_write_only(op_name, pointer, v)
+          },
+        )
+      }
+      Json::array(clean)
+    }
+    v => v
+  }
+}
+
+///|
 /// Opens a managed form. Every `writeOnly` member of `seed_json` is stripped
 /// before the backend sees it: a secret cannot be seeded from script.
 pub fn RuntimeHost::nb_rt_open_form(
@@ -104,7 +143,7 @@ pub fn RuntimeHost::nb_rt_open_form(
   base_revision : String,
   seed_json : String,
 ) -> Int32 {
-  let g = self.form_guard()
+  let g = self.write_guard()
   if g != OK {
     return g
   }
@@ -120,13 +159,8 @@ pub fn RuntimeHost::nb_rt_open_form(
     guard parsed is Object(obj) else { return ERR_INVALID_ARG }
     obj
   }
-  let clean : Map[String, Json] = Map([])
-  for k, v in seed {
-    if !(self.forms.pointer_kind(op_name, "/" + pointer_token(k)) is WriteOnly) {
-      clean[k] = v
-    }
-  }
-  let id = self.forms.open_form(op_name, base_revision, Json::object(clean))
+  let clean = self.strip_write_only(op_name, "", Json::object(seed))
+  let id = self.forms.open_form(op_name, base_revision, clean)
   if id < 0 {
     return id
   }
@@ -162,7 +196,7 @@ pub fn RuntimeHost::nb_rt_close_form(
   self : RuntimeHost,
   form_h : Int32,
 ) -> Int32 {
-  let g = self.form_guard()
+  let g = self.write_guard()
   if g != OK {
     return g
   }
@@ -381,7 +415,7 @@ pub fn RuntimeHost::nb_rt_submit_form(
   self : RuntimeHost,
   form_h : Int32,
 ) -> Int32 {
-  let g = self.form_guard()
+  let g = self.write_guard()
   if g != OK {
     return g
   }
@@ -399,7 +433,7 @@ pub fn RuntimeHost::nb_rt_resolve_conflict(
   form_h : Int32,
   action_code : Int32,
 ) -> Int32 {
-  let g = self.form_guard()
+  let g = self.write_guard()
   if g != OK {
     return g
   }
@@ -419,7 +453,7 @@ pub fn RuntimeHost::nb_rt_resolve_frozen(
   intent_h : Int32,
   action_code : Int32,
 ) -> Int32 {
-  let g = self.form_guard()
+  let g = self.write_guard()
   if g != OK {
     return g
   }

@@ -310,15 +310,18 @@ fn SceneDriver::focused_list(self : SceneDriver) -> VirtualListHandle? {
 ///|
 /// Ends a live composition in the focused field because focus is about to
 /// leave it. This is the one place `DiscardIme` comes from.
-fn SceneDriver::release_composition(self : SceneDriver) -> Unit {
-  if self.focused_field() is Some(Plain(buf, _)) &&
-    buf.cancel_composition() is Some(session) {
+fn SceneDriver::release_composition(
+  self : SceneDriver,
+  field : FieldRef?,
+) -> Unit {
+  if field is Some(Plain(buf, _)) && buf.cancel_composition() is Some(session) {
     self.outbox.push(DiscardIme(session))
   }
 }
 
 ///|
-/// Moves focus to `id` when it is focusable, releasing any composition first.
+/// Moves focus to `id` when it is focusable. A composition in the field that
+/// loses focus is discarded only once focus has actually moved.
 fn SceneDriver::focus_node(self : SceneDriver, id : @engine.StableId) -> Bool {
   guard id.is_present() && self.scene.is_valid(id) else { return false }
   if self.scene.focused_id() == id {
@@ -327,8 +330,10 @@ fn SceneDriver::focus_node(self : SceneDriver, id : @engine.StableId) -> Bool {
   guard (self.scene.control_flags_of(id) & @engine.ctrl_focusable) != 0U else {
     return false
   }
-  self.release_composition()
-  self.scene.try_restore_focus(id, self.vw, self.vh)
+  let previous = self.focused_field()
+  guard self.scene.try_restore_focus(id, self.vw, self.vh) else { return false }
+  self.release_composition(previous)
+  true
 }
 
 ///|
@@ -412,16 +417,10 @@ fn SceneDriver::apply_pointer(
   match phase {
     Down => {
       let top = self.scene.hit_test_accepted(x, y, require_action=false)
-      if top.is_present() && self.fields.contains(pack_id(top)) {
+      // A press on something that cannot take focus leaves the composition
+      // alone (P2.7: the IME is discarded only when focus leaves the field).
+      if top.is_present() {
         self.focus_node(top) |> ignore
-      } else if top.is_present() && self.scene.focused_id() != top {
-        // Pressing anywhere else ends the composition the way a click outside
-        // a native field does, and takes focus if the target accepts it.
-        if (self.scene.control_flags_of(top) & @engine.ctrl_focusable) != 0U {
-          self.focus_node(top) |> ignore
-        } else {
-          self.release_composition()
-        }
       }
       let hit = self.scene.hit_test_accepted(x, y, require_action=true)
       self.pressed = if self.accepted_entry(hit) is Some(_) {

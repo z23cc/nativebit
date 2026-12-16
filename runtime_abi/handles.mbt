@@ -111,12 +111,19 @@ fn[T] HandleTable::invalidate(self : HandleTable[T], h : Int32) -> T? {
   guard self.index_of(h) is Some(i) else { return None }
   let slot = self.slots[i]
   let v = slot.value
-  slot.gen = if slot.gen >= handle_gen_max { 1 } else { slot.gen + 1 }
+  // Past the last generation the slot is retired instead of wrapping: a
+  // wrapped generation would revive integers handed out 2,047 uses ago.
+  // `handle_gen_retired` never matches a decoded handle.
+  slot.gen = slot.gen + 1
   v
 }
 
 ///|
-/// Clears an invalidated slot and puts it back on the free list (step 4).
+let handle_gen_retired : Int32 = handle_gen_max + 1
+
+///|
+/// Clears an invalidated slot and puts it back on the free list (step 4),
+/// unless its generations are used up.
 fn[T] HandleTable::release_index(self : HandleTable[T], index : Int32) -> Unit {
   let slot = self.slots[index]
   if slot.value is None {
@@ -124,7 +131,9 @@ fn[T] HandleTable::release_index(self : HandleTable[T], index : Int32) -> Unit {
   }
   slot.value = None
   slot.owner = 0
-  self.free.push(index)
+  if slot.gen < handle_gen_retired {
+    self.free.push(index)
+  }
   self.live = self.live - 1
 }
 

@@ -470,11 +470,9 @@ pub fn RuntimeHost::nb_rt_scope_child(
   self : RuntimeHost,
   parent : Int32,
 ) -> Int32 {
-  if self.state is Closed {
-    return ERR_STALE_HANDLE
-  }
-  if self.in_frame {
-    return ERR_REENTRANCY
+  let g = self.write_guard()
+  if g != OK {
+    return g
   }
   guard self.scope_rec(parent) is Some(pr) else { return ERR_STALE_HANDLE }
   let rec : ScopeRec = { scope: pr.scope.child(), parent, owned: [], }
@@ -492,11 +490,9 @@ pub fn RuntimeHost::nb_rt_scope_dispose(
   self : RuntimeHost,
   scope : Int32,
 ) -> Int32 {
-  if self.state is Closed {
-    return ERR_STALE_HANDLE
-  }
-  if self.in_frame {
-    return ERR_REENTRANCY
+  let g = self.write_guard()
+  if g != OK {
+    return g
   }
   guard self.scope_rec(scope) is Some(_) else { return ERR_STALE_HANDLE }
   if scope == self.root_scope_h {

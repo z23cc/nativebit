@@ -653,6 +653,7 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
       let px = layer.placed_rect.x
       let py = layer.placed_rect.y
       self.rects[slot] = { ..cur_r, x: px, y: py, }
+      self.retire_child_order(slot)
       continue
     }
 
@@ -740,6 +741,7 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
       vh - my - cur_r.h,
     )
     self.rects[slot] = { ..cur_r, x: fx, y: fy, }
+    self.retire_child_order(slot)
     layer.placed_rect = @nb.Rect::new(fx, fy, cur_r.w, cur_r.h)
     layer.anchor_rect = anchor_rect
     layer.has_anchor_rect = has_anchor_rect

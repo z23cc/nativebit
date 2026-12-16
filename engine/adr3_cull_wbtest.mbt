@@ -667,3 +667,134 @@ test "ADR-3: a cross-axis overflowing child stays below its line" {
   assert_eq(culled.quads.length(), 1)
   assert_eq(culled.quads[0].h, 8.0)
 }
+
+///|
+/// `place_overlay_layers` writes a layer's final rect straight into `self.rects` AFTER
+/// `layout_box` has already recorded how it ordered the root's children, so the record
+/// describes where the layer was, not where it is. The layer below starts past the clip,
+/// which is exactly where the sibling break stops, and is then anchored back into the
+/// viewport.
+test "ADR-3: an anchored overlay layer retires the stale sibling order" {
+  let scene = Scene::new()
+  let arena = FrameArena::new()
+  let shaper = DeterministicMetricsShaper::new()
+  let root = arena.push_box(
+    -1,
+    1UL,
+    { ..cull_fixed(64.0, 64.0), direction: Column, overflow: Clip, },
+    None,
+    -1,
+    -1,
+  )
+  let _ = arena.push_box(
+    root,
+    2UL,
+    cull_fixed(64.0, 8.0),
+    Some(cull_fill()),
+    -1,
+    -1,
+  )
+  // The sibling the break stops at: `layout_box` puts it past the clip and nothing moves it.
+  let _ = arena.push_box(
+    root,
+    3UL,
+    { ..cull_fixed(64.0, 8.0), margin_t: 68.0, },
+    Some(cull_fill()),
+    -1,
+    -1,
+  )
+  let layer = arena.push_box(
+    root,
+    4UL,
+    { ..cull_fixed(16.0, 16.0), margin_t: 16.0, },
+    Some(cull_fill()),
+    -1,
+    -1,
+  )
+  arena.set_layer_stack_root(root)
+  arena.set_overlay_layer(layer, layer_flag_modal, 0UL, AnchorSpec::centered())
+  arena.set_root(root)
+  let pf = scene.focused_id()
+  scene.reconcile(arena)
+  scene.sync_cold_after_reconcile(arena, pf)
+  scene.layout(64.0, 64.0, shaper)
+  assert_true(scene.children_y_sorted[scene.root_id().idx])
+  scene.layout_layer_stack(64.0, 64.0, shaper)
+  let _ = scene.place_overlay_layers(64.0, 64.0, shaper)
+  let layer_id = scene.children_ids(scene.root_id())[2]
+  let placed = scene.layout_rect(layer_id).unwrap()
+  // Moved from past the clip back into the viewport, out of the order `layout_box` recorded.
+  assert_eq(placed.y, 24.0)
+  // The order record has to be retired, or the break would stop at the sibling above and
+  // never reach this layer.
+  assert_false(scene.children_y_sorted[scene.root_id().idx])
+  let culled = cull_read_all(scene)
+  cull_disable_early_outs(scene)
+  let reference = cull_read_all(scene)
+  assert_eq(culled.quads, reference.quads)
+}
+
+///|
+/// A virtual list recycles one ring of row slots while `set_virtual_list_window` and
+/// `reveal_virtual_list_row` move which rows they stand for, so the sibling break runs over
+/// slots whose meaning changed without the tree's shape changing. The rows keep their rects
+/// from `layout_box`'s placement loop and the container shifts them through `vl_origin_d`,
+/// so the recorded order still holds -- this pins that, byte for byte, across a window swap
+/// and a reveal.
+test "ADR-3: a recycled virtual list window keeps its NBFP bytes" {
+  let scene = Scene::new()
+  let arena = FrameArena::new()
+  let shaper = DeterministicMetricsShaper::new()
+  let root = arena.push_box(
+    -1,
+    1UL,
+    { ..cull_fixed(64.0, 64.0), direction: Column, overflow: Clip, },
+    None,
+    -1,
+    -1,
+  )
+  for i in 0..<12 {
+    let _ = arena.push_text(
+      root,
+      (i + 2).to_uint64(),
+      { ..cull_fixed(64.0, 12.0), overflow: Visible, },
+      Some(cull_fill()),
+      "R\{i}",
+      { ..TextStyle::default(), font_size_pt: 8.0, },
+      -1,
+      -1,
+    )
+  }
+  arena.set_root(root)
+  arena.set_virtual_list(root, 12.0, 1000, 0, 64.0, 0)
+  scene.reconcile(arena)
+  scene.sync_cold_after_reconcile(arena, StableId::invalid())
+  scene.layout(64.0, 64.0, shaper)
+  let vl = scene.root_id()
+  let rows = scene.children_ids(vl)
+  assert_eq(rows.length(), 12)
+  for first in [0, 7, 331, 988] {
+    let spec : VirtualListWindowSpec = {
+      row_h_pt: 12.0,
+      total_rows: 1000,
+      first_row: first,
+      bucket_h_pt: 12.0,
+      rendered_bucket: first,
+    }
+    assert_true(scene.set_virtual_list_window(vl, spec, rows) is Ok(_))
+    let _ = scene.reveal_virtual_list_row(vl, first + 400)
+    scene.layout(64.0, 64.0, shaper)
+    let clear = @nb.Color::transparent()
+    let frame_id = scene.frame_id
+    let fast = scene.encode(64.0, 64.0, 1.0, clear)
+    // Restore the real reach afterwards: it only ever grows, and forcing it back to zero
+    // would make the next window's culled encode unsound for a reason of this test's own.
+    let real_reach = scene.cull_reach_pt
+    cull_disable_early_outs(scene)
+    scene.frame_id = frame_id
+    let reference = scene.encode(64.0, 64.0, 1.0, clear)
+    assert_eq(fast, reference)
+    scene.cull_reach_pt = real_reach
+    scene.cull_layout_ordered = true
+  }
+}

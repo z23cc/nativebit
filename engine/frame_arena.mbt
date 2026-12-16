@@ -720,8 +720,20 @@ fn Scene::invalidate_placement(self : Scene, slot : Int32) -> Unit {
   let mut i = slot
   while i >= 0 {
     self.measure_cache[i].placed_nodes = 0UL
-    // ADR-3: these rects did not come from `layout_box`, so its record of how it ordered
-    // them no longer describes the tree.
+    i = self.parents[i]
+  }
+  self.retire_child_order(slot)
+}
+
+///|
+/// ADR-3: the one way the sibling stop rule is retired. `layout_box` records how it ordered
+/// a container's children in `children_y_sorted`, and that record stops describing the tree
+/// the moment a rect is written from anywhere else -- `set_layout_rect`, or an overlay layer
+/// anchored after the placement loop already ran. Every such writer calls this, so the rule
+/// has one record point and one retire point instead of a case per writer.
+fn Scene::retire_child_order(self : Scene, slot : Int32) -> Unit {
+  let mut i = slot
+  while i >= 0 {
     self.children_y_sorted[i] = false
     i = self.parents[i]
   }

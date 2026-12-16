@@ -471,6 +471,7 @@ test "SignalMacHost idles once settled and does not remount a failed bundle" {
 ///|
 priv struct AxForms {
   mut errors : Array[(String, String)]
+  mut needs_review : String
 }
 
 ///|
@@ -493,9 +494,9 @@ impl @runtime_abi.FormPort for AxForms with fn close_form(_, _) {
 }
 
 ///|
-impl @runtime_abi.FormPort for AxForms with fn read_field(_, _, pointer) {
+impl @runtime_abi.FormPort for AxForms with fn read_field(self, _, pointer) {
   if pointer == "/needs_review" {
-    "true"
+    self.needs_review
   } else {
     "Fix login"
   }
@@ -608,7 +609,7 @@ fn ax_node_by(
 
 ///|
 test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spins on a refusal" {
-  let forms : AxForms = { errors: [], }
+  let forms : AxForms = { errors: [], needs_review: "true", }
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let host = @runtime_abi.RuntimeHost::new(
     driver,
@@ -677,6 +678,23 @@ test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spi
   assert_eq(mac.step(shaper), 0)
   assert_eq(win.ax_packets.length(), 3)
   assert_true(ax_node_by(last_ax(win), n => n.label == "Saved") >= 0)
+  // A backend reload of a clean check box: one sync is enough for the next
+  // accepted tree to carry the reloaded state.
+  forms.needs_review = "false"
+  host.sync_forms()
+  assert_true(
+    host.flush(shaper, submit=_ => Accepted, viewport_w=300.0, viewport_h=500.0)
+    is Frame(_, Some(Accepted)),
+  )
+  guard @element.decode_nbax_v5(driver.encode_ax_packet_v5(9U).unwrap())
+    is Ok(d) else {
+    fail("element rejected the packet")
+  }
+  let check = ax_node_by(d, n => n.role is CheckBox(_))
+  assert_true(d.nodes[check].role is CheckBox(false))
+  assert_eq(d.nodes[check].flags & @element.ax_node_flag_checked, 0U)
+  mac.step(shaper) |> ignore
+  assert_eq(win.ax_packets.length(), 4)
   // A refused packet is counted and not retried until the tree changes.
   win.ax_accepts = false
   forms.errors = []
@@ -685,8 +703,8 @@ test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spi
   assert_eq(mac.stat(9), 1)
   assert_false(mac.needs_frame())
   mac.step(shaper) |> ignore
-  assert_eq(win.ax_packets.length(), 4)
-  assert_eq(mac.stat(8), 3)
+  assert_eq(win.ax_packets.length(), 5)
+  assert_eq(mac.stat(8), 4)
   assert_eq(host.close(), 0)
 }
 

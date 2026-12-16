@@ -463,19 +463,6 @@ fn RuntimeHost::sync_form(
       }
     }
   }
-  // The backend's field errors are the AX `invalid` state of the bound
-  // widgets; a check box also publishes its checked state.
-  for _, node_h in self.field_by_key {
-    guard self.table.get(node_h) is Some(NodeObj({ field: Some(f), node, .. })) &&
-      f.form == form_h else {
-      continue
-    }
-    let invalid = st.field_errors.iter().any(e => e.0 == f.pointer)
-    self.driver.set_ax_invalid(node, invalid) |> ignore
-    if f.value is CheckField(c) {
-      self.driver.set_ax_role(node, Some(CheckBox(c.peek()))) |> ignore
-    }
-  }
   if !st.dirty {
     for _, node_h in self.field_by_key {
       guard self.table.get(node_h) is Some(NodeObj({ field: Some(f), .. })) &&
@@ -501,6 +488,19 @@ fn RuntimeHost::sync_form(
         }
         SecretField(_) => ()
       }
+    }
+  }
+  // The backend's field errors are the AX `invalid` state of the bound
+  // widgets; a check box also publishes its checked state, after any reload above.
+  for _, node_h in self.field_by_key {
+    guard self.table.get(node_h) is Some(NodeObj({ field: Some(f), node, .. })) &&
+      f.form == form_h else {
+      continue
+    }
+    let invalid = st.field_errors.iter().any(e => e.0 == f.pointer)
+    self.driver.set_ax_invalid(node, invalid) |> ignore
+    if f.value is CheckField(c) {
+      self.driver.set_ax_role(node, Some(CheckBox(c.peek()))) |> ignore
     }
   }
   st
@@ -529,7 +529,6 @@ fn RuntimeHost::toggle_check(self : RuntimeHost, node_h : Int32) -> Unit {
     return
   }
   c.set(!c.peek())
-  self.driver.set_ax_role(node, Some(CheckBox(c.peek()))) |> ignore
   self.forward_edit(node.key())
 }
 

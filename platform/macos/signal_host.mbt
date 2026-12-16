@@ -448,6 +448,8 @@ pub fn run_signal(
 ) -> Unit raise {
   let ctx = AppContext::new()
   defer ctx.destroy()
+  // `SignalMacHost` publishes NBAX v5 packets.
+  @element.check_nbax_v5(ctx.shell_caps())
   let win = NativeWindow::new(ctx, string_to_utf8_bytes(title), width, height)
   defer win.destroy()
   let shaper = MacosTextShaper::for_window(ctx, win)

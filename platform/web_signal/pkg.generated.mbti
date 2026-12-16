@@ -1,0 +1,33 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/web_signal"
+
+import {
+  "z23cc/nativebit/runtime_abi",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct SignalWebDriver {
+  // private fields
+}
+pub fn SignalWebDriver::dispose(Self) -> Int32
+pub fn SignalWebDriver::font_ready(Self) -> Unit
+pub fn SignalWebDriver::host(Self) -> @runtime_abi.RuntimeHost
+pub fn SignalWebDriver::new(@runtime_abi.RuntimeHost) -> Self
+pub fn SignalWebDriver::push_ax_action(Self, Int32, Int32, Int32, String) -> Unit
+pub fn SignalWebDriver::push_ime_commit(Self, String) -> Unit
+pub fn SignalWebDriver::push_ime_marked(Self, String, Int32, Int32, Int32, Int32, Int32) -> Unit
+pub fn SignalWebDriver::push_ime_unmark(Self) -> Unit
+pub fn SignalWebDriver::push_key(Self, Int32, Int32, Int32, Int32, String, String) -> Int32
+pub fn SignalWebDriver::push_paste(Self, String) -> Unit
+pub fn SignalWebDriver::push_pointer(Self, Float, Float, Int32, Int32) -> Unit
+pub fn SignalWebDriver::push_scroll(Self, Float, Float, Float, Float, Int32, Int32, Int32, Double) -> Unit
+pub fn SignalWebDriver::stat(Self, Int32) -> Int32
+pub fn SignalWebDriver::step(Self, Float, Float, Float) -> Int32
+
+// Type aliases
+
+// Traits

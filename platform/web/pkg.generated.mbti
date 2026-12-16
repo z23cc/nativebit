@@ -5,15 +5,24 @@ import {
   "z23cc/nativebit",
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
-  "z23cc/nativebit/runtime_abi",
 }
 
 // Values
+pub fn dpr_or_one(Float) -> Float
+
+pub fn frame_time(Double) -> UInt64
+
+pub fn host_clipboard_write(String) -> Unit
+
+pub fn key_selector(UInt32, UInt32) -> UInt32
+
 pub fn pack_bytes_u16(FixedArray[Byte]) -> String
 
 pub fn pack_bytes_view_u16(BytesView) -> String
 
 pub fn protocol_version(Int32) -> Int32
+
+pub fn submit_code(@engine.SubmitResult?) -> Int32
 
 pub fn submit_frame(FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 
@@ -22,24 +31,6 @@ pub let web_host_caps : UInt32
 // Errors
 
 // Types and methods
-pub struct SignalWebDriver {
-  // private fields
-}
-pub fn SignalWebDriver::dispose(Self) -> Int32
-pub fn SignalWebDriver::font_ready(Self) -> Unit
-pub fn SignalWebDriver::host(Self) -> @runtime_abi.RuntimeHost
-pub fn SignalWebDriver::new(@runtime_abi.RuntimeHost) -> Self
-pub fn SignalWebDriver::push_ax_action(Self, Int32, Int32, Int32, String) -> Unit
-pub fn SignalWebDriver::push_ime_commit(Self, String) -> Unit
-pub fn SignalWebDriver::push_ime_marked(Self, String, Int32, Int32, Int32, Int32, Int32) -> Unit
-pub fn SignalWebDriver::push_ime_unmark(Self) -> Unit
-pub fn SignalWebDriver::push_key(Self, Int32, Int32, Int32, Int32, String, String) -> Int32
-pub fn SignalWebDriver::push_paste(Self, String) -> Unit
-pub fn SignalWebDriver::push_pointer(Self, Float, Float, Int32, Int32) -> Unit
-pub fn SignalWebDriver::push_scroll(Self, Float, Float, Float, Float, Int32, Int32, Int32, Double) -> Unit
-pub fn SignalWebDriver::stat(Self, Int32) -> Int32
-pub fn SignalWebDriver::step(Self, Float, Float, Float) -> Int32
-
 pub struct WebAxBridge {
   mut rev : UInt32
   mut node_count : Int32

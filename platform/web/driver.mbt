@@ -133,7 +133,7 @@ pub fn[State, Msg] WebDriver::protocol_version(
 }
 
 ///|
-fn frame_time(now_ms : Double) -> UInt64 {
+pub fn frame_time(now_ms : Double) -> UInt64 {
   if now_ms > 0.0 && !now_ms.is_inf() {
     (now_ms * 1_000_000.0).to_uint64()
   } else {
@@ -142,7 +142,7 @@ fn frame_time(now_ms : Double) -> UInt64 {
 }
 
 ///|
-fn dpr_or_one(dpr : Float) -> Float {
+pub fn dpr_or_one(dpr : Float) -> Float {
   if dpr > 0.0 && !dpr.is_inf() {
     dpr
   } else {
@@ -151,7 +151,7 @@ fn dpr_or_one(dpr : Float) -> Float {
 }
 
 ///|
-fn submit_code(result : @engine.SubmitResult?) -> Int32 {
+pub fn submit_code(result : @engine.SubmitResult?) -> Int32 {
   match result {
     Some(Accepted) => 0
     Some(NeedFull) => 2
@@ -581,7 +581,7 @@ pub fn[State, Msg] WebDriver::push_scroll(
 }
 
 ///|
-fn key_selector(vk : UInt32, mods : UInt32) -> UInt32 {
+pub fn key_selector(vk : UInt32, mods : UInt32) -> UInt32 {
   let shift = (mods & @engine.mod_shift) != 0U
   let ctrl = (mods & @engine.mod_ctrl) != 0U
   let alt = (mods & @engine.mod_alt) != 0U

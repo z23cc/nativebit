@@ -4,14 +4,16 @@
 /// uses — `WebTextShaper`, `submit_frame` and `WebHostOutbound`.
 ///
 /// Strictly additive and parallel to `WebDriver`: no existing entry, export or
-/// `nb_wb_*` path reaches it. Input arrives with the same integer codes as the
+/// `nb_wb_*` path reaches it. It lives in its own package so that apps built
+/// on `platform/web` link no byte of `signal` or `runtime_abi`. Input arrives
+/// with the same integer codes as the
 /// `WebDriver::push_*` family; the step order is fixed: dispatch the discrete
 /// actions of the last accepted frame, let the bundle drain, then flush and
 /// submit one frame.
 pub struct SignalWebDriver {
   priv host : @runtime_abi.RuntimeHost
-  priv shaper : WebTextShaper
-  priv outbound : WebHostOutbound
+  priv shaper : @web.WebTextShaper
+  priv outbound : @web.WebHostOutbound
   priv mut in_step : Bool
   priv mut accepted_frames : Int32
   priv mut last_ime : @signal.ImeModel?
@@ -25,8 +27,8 @@ pub struct SignalWebDriver {
 pub fn SignalWebDriver::new(host : @runtime_abi.RuntimeHost) -> SignalWebDriver {
   {
     host,
-    shaper: WebTextShaper::new(),
-    outbound: WebHostOutbound::new(),
+    shaper: @web.WebTextShaper::new(),
+    outbound: @web.WebHostOutbound::new(),
     in_step: false,
     accepted_frames: 0,
     last_ime: None,
@@ -107,7 +109,7 @@ pub fn SignalWebDriver::push_scroll(
     y,
     dx,
     dy,
-    now_ns=frame_time(now_ms),
+    now_ns=@web.frame_time(now_ms),
     phase~,
     momentum~,
     precise=precise != 0,
@@ -130,7 +132,7 @@ pub fn SignalWebDriver::push_key(
   guard phase == 0 || phase == 2 else { return 0 }
   let code = vk.reinterpret_as_uint()
   let mods = mods.reinterpret_as_uint()
-  let selector = if composing == 0 { key_selector(code, mods) } else { 0U }
+  let selector = if composing == 0 { @web.key_selector(code, mods) } else { 0U }
   // A chord carries its unmodified key text, so `L2` and `L3` can match
   // Cmd+C; typing carries the text it inserts.
   let chord = (mods & (@engine.mod_meta | @engine.mod_ctrl)) != 0U
@@ -242,7 +244,7 @@ fn SignalWebDriver::apply_platform_actions(self : SignalWebDriver) -> Unit {
     match a {
       DiscardIme(session) =>
         @element.HostOutboundPort::discard_ime(self.outbound, session)
-      ClipboardWrite(text) => host_clipboard_write(text)
+      ClipboardWrite(text) => @web.host_clipboard_write(text)
       _ => ()
     }
   }
@@ -303,14 +305,14 @@ pub fn SignalWebDriver::step(
   let empty_ext : FixedArray[Byte] = []
   let outcome = self.host.flush(
     self.shaper,
-    submit=bytes => submit_frame(bytes, empty_ext),
+    submit=bytes => @web.submit_frame(bytes, empty_ext),
     viewport_w=vw,
     viewport_h=vh,
-    scale=dpr_or_one(dpr),
+    scale=@web.dpr_or_one(dpr),
   )
   match outcome {
     Frame(_, Some(res)) => {
-      self.last_submit = submit_code(Some(res))
+      self.last_submit = @web.submit_code(Some(res))
       match res {
         Accepted => {
           self.accepted_frames = self.accepted_frames + 1

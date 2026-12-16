@@ -343,6 +343,120 @@ static void test_native_close_request(void) {
   nb_host_app_destroy(appH);
 }
 
+static NSData *nb_build_window_packet(NbWindowContext *ctx, uint32_t frame_id) {
+  CAMetalLayer *layer = [ctx.metalView metalLayer];
+  NbFrameHeader hdr;
+  memset(&hdr, 0, sizeof(hdr));
+  hdr.magic = NB_FRAME_MAGIC;
+  hdr.version = NB_FRAME_VERSION;
+  hdr.flags = 1U; // clear
+  hdr.frame_id = frame_id;
+  hdr.clear_rgba = 0xFF000000U;
+  hdr.viewport_w_px = (uint32_t)llround(layer.drawableSize.width);
+  hdr.viewport_h_px = (uint32_t)llround(layer.drawableSize.height);
+  hdr.scale_factor = (float)layer.contentsScale;
+  hdr.cmd_count = 1U;
+  hdr.quad_count = 1U;
+  hdr.cmd_offset = (uint32_t)sizeof(NbFrameHeader);
+  hdr.quad_offset = hdr.cmd_offset + (uint32_t)sizeof(NbCmdWire);
+  hdr.total_bytes = hdr.quad_offset + (uint32_t)sizeof(NbQuad);
+  NbCmdWire cmd;
+  memset(&cmd, 0, sizeof(cmd));
+  cmd.tag = NB_CMD_DRAW_QUAD_RANGE;
+  cmd.w2 = 1U;
+  NbQuad q;
+  memset(&q, 0, sizeof(q));
+  q.w = 8.0f;
+  q.h = 8.0f;
+  q.fill_rgba = 0xFF0000FFU;
+  NSMutableData *pkt = [NSMutableData data];
+  [pkt appendBytes:&hdr length:sizeof(hdr)];
+  [pkt appendBytes:&cmd length:sizeof(cmd)];
+  [pkt appendBytes:&q length:sizeof(q)];
+  return pkt;
+}
+
+// Completed command buffers on the window's domain; independent of whether the window server
+// ever presents them, so the test does not depend on the window becoming visible.
+static uint64_t wait_gpu_samples(int64_t domainH, uint64_t want) {
+  uint64_t stats[7] = {0};
+  for (int i = 0; i < 500; i++) {
+    assert(nb_host_domain_gpu_stats(domainH, stats) == 1);
+    if (stats[0] >= want) {
+      break;
+    }
+    usleep(10000);
+  }
+  return stats[0];
+}
+
+static int32_t submit_window_packet(int64_t winH, NSData *pkt) {
+  return nb_host_window_submit(winH, (const uint8_t *)pkt.bytes, (int32_t)pkt.length);
+}
+
+static void test_first_exposure_represent(void) {
+  int64_t appH = nb_host_app_create();
+  assert(appH != 0);
+  int64_t domainH = appH;
+
+  // 1. The last Accepted packet is kept until the first exposure, then presented once more.
+  int64_t winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  assert(ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  nb_host_window_show(winH);
+  nb_host_domain_gpu_stats_reset(domainH);
+  NSData *first = nb_build_window_packet(ctx, 1U);
+  NSData *second = nb_build_window_packet(ctx, 2U);
+  assert(submit_window_packet(winH, first) == NB_SUBMIT_ACCEPTED);
+  assert(submit_window_packet(winH, second) == NB_SUBMIT_ACCEPTED);
+  assert(ctx.firstExposurePending);
+  assert([ctx.firstExposureBase isEqualToData:second]);
+  assert(ctx.firstExposureSidecar == nil);
+  assert(wait_gpu_samples(domainH, 2ULL) == 2ULL);
+  [ctx.presentTracker reset];
+  nb_window_present_first_exposure(ctx);
+  assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  assert(wait_gpu_samples(domainH, 3ULL) == 3ULL);
+  // One-shot: a later exposure or Accepted frame neither presents again nor keeps packets.
+  nb_window_present_first_exposure(ctx);
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 3U)) == NB_SUBMIT_ACCEPTED);
+  assert(ctx.firstExposureBase == nil);
+  assert(wait_gpu_samples(domainH, 4ULL) == 4ULL);
+  usleep(100000);
+  assert(wait_gpu_samples(domainH, 5ULL) == 4ULL);
+  nb_host_window_destroy(winH);
+
+  // 2. A window whose drawable was already presented is not presented again on exposure.
+  winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  nb_host_window_show(winH);
+  nb_host_domain_gpu_stats_reset(domainH);
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
+  assert(ctx.firstExposureBase != nil);
+  assert(wait_gpu_samples(domainH, 1ULL) == 1ULL);
+  [ctx.presentTracker recordPresentedTime:1.0];
+  nb_window_present_first_exposure(ctx);
+  assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  usleep(100000);
+  assert(wait_gpu_samples(domainH, 2ULL) == 1ULL);
+  nb_host_window_destroy(winH);
+
+  // 3. Once a frame has been presented, the next Accepted submit drops the kept packet.
+  winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  nb_host_window_show(winH);
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
+  assert(ctx.firstExposureBase != nil);
+  [ctx.presentTracker recordPresentedTime:1.0];
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 2U)) == NB_SUBMIT_ACCEPTED);
+  assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  nb_host_window_destroy(winH);
+  nb_host_app_destroy(appH);
+}
+
 static void assert_toolbar_action(int64_t appH, uint32_t windowId, uint32_t index) {
   NbDispatchEntry entries[2];
   assert(nb_host_peek_dispatch(appH, 0, entries, 2) == 1);
@@ -1873,7 +1987,8 @@ int main(void) {
     test_file_drop();
     test_native_close_request();
     test_native_toolbar();
-    printf("F3_AND_P32_HOST_TEST_PASS (31/31)\n");
+    test_first_exposure_represent();
+    printf("F3_AND_P32_HOST_TEST_PASS (32/32)\n");
     return 0;
   }
 }

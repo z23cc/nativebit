@@ -650,6 +650,12 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 
 @class NbToolbar;
 @interface NbWindowContext : NSObject
+// Until the window is first reported visible, the last Accepted packet is kept so the host can
+// present it again then: drawables presented before the window server shows the window are
+// dropped (presentedTime == 0), and the app may not draw again until much later.
+@property(nonatomic, assign) BOOL firstExposurePending;
+@property(nonatomic, strong) NSData *firstExposureBase;
+@property(nonatomic, strong) NSData *firstExposureSidecar;
 @property(nonatomic, strong) NbToolbar *toolbarController;
 @property(nonatomic, strong) NbAppContext *app;
 @property(nonatomic, strong) NbResourceDomain *domain;
@@ -2147,6 +2153,19 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
 
 static void nb_install_main_menu_for_window(NbWindowContext *ctx);
 
+static void nb_window_present_first_exposure(NbWindowContext *ctx);
+
+static BOOL nb_window_has_presented(NbWindowContext *ctx) {
+  NbPresentTracker *tracker = ctx.presentTracker;
+  if (tracker == nil) {
+    return YES;
+  }
+  os_unfair_lock_lock(&tracker->_lock);
+  BOOL presented = tracker.presentCount > 0ULL;
+  os_unfair_lock_unlock(&tracker->_lock);
+  return presented;
+}
+
 @implementation NbWindowDelegate
 
 - (void)windowWillStartLiveResize:(NSNotification *)notification {
@@ -2190,6 +2209,9 @@ static void nb_install_main_menu_for_window(NbWindowContext *ctx);
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil || ctx.nsWindow == nil) return;
   BOOL visible = (ctx.nsWindow.occlusionState & NSWindowOcclusionStateVisible) != 0;
+  if (visible) {
+    nb_window_present_first_exposure(ctx);
+  }
   uint32_t skind = visible ? 3U : 2U; // 3=WindowExposed, 2=WindowOccluded
   nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), skind, 0U, 0.0f, 0.0f);
 }
@@ -2558,12 +2580,6 @@ int64_t nb_host_window_create_ex(
     if (app.windowIdExhausted || app.nextWindowId == 0U) {
       return 0;
     }
-    os_unfair_lock_lock(&app->_lock);
-    BOOL ok = [app ensurePipelinesReady];
-    os_unfair_lock_unlock(&app->_lock);
-    if (!ok) {
-      return 0;
-    }
     if (!nb_bootstrap_nsapp_if_needed(app)) {
       return 0;
     }
@@ -2624,6 +2640,15 @@ int64_t nb_host_window_create_ex(
       }
     }
     [nsWin setReleasedWhenClosed:NO];
+    // Waits for the device that `NbAppContext` creates off the main thread, so the AppKit
+    // bootstrap and window creation above overlap it.
+    os_unfair_lock_lock(&app->_lock);
+    BOOL pipes_ok = [app ensurePipelinesReady];
+    os_unfair_lock_unlock(&app->_lock);
+    if (!pipes_ok) {
+      [nsWin close];
+      return 0;
+    }
     [nsWin setTitle:title];
     [nsWin setAcceptsMouseMovedEvents:YES];
     if (!isAux) {
@@ -2642,6 +2667,7 @@ int64_t nb_host_window_create_ex(
     ctx.domain = domain;
     ctx.presentTracker = [[NbPresentTracker alloc] init];
     ctx.presentTracker.damage = [NbMetalDamage fromEnvironment];
+    ctx.firstExposurePending = YES;
     ctx.role = role;
     ctx.ownerWindowId = owner_window_id;
     ctx.isInspectorPanel = isAux;
@@ -2752,6 +2778,9 @@ void nb_host_window_show(int64_t window_handle) {
       if (ctx.metalView != nil) {
         [ctx.metalView syncDrawableMetricsAndEmit:ctx.windowInitialized];
       }
+      // Commit the ordered-in window now rather than at the end of the next run-loop pass, so
+      // the window server can show it (and accept its drawables) about one AppKit pass sooner.
+      [CATransaction flush];
     }
   }
 }
@@ -2954,8 +2983,40 @@ int32_t nb_host_window_submit_ext(
         present_with_tx, base_bytes, base_len, sidecar_bytes, sidecar_len, nil,
         ctx.presentTracker);
     ctx.liveResizeLastSubmit = res;
+    if (res == NB_SUBMIT_ACCEPTED && ctx.firstExposurePending &&
+        (ctx.presentTracker.damage != nil || nb_window_has_presented(ctx))) {
+      ctx.firstExposurePending = NO;
+      ctx.firstExposureBase = nil;
+      ctx.firstExposureSidecar = nil;
+    }
+    if (res == NB_SUBMIT_ACCEPTED && ctx.firstExposurePending) {
+      ctx.firstExposureBase = [NSData dataWithBytes:base_bytes length:(NSUInteger)base_len];
+      ctx.firstExposureSidecar =
+          (sidecar_bytes != NULL && sidecar_len > 0)
+              ? [NSData dataWithBytes:sidecar_bytes length:(NSUInteger)sidecar_len]
+              : nil;
+    }
     return res;
   }
+}
+
+static void nb_window_present_first_exposure(NbWindowContext *ctx) {
+  if (!ctx.firstExposurePending) {
+    return;
+  }
+  ctx.firstExposurePending = NO;
+  NSData *base = ctx.firstExposureBase;
+  NSData *sidecar = ctx.firstExposureSidecar;
+  ctx.firstExposureBase = nil;
+  ctx.firstExposureSidecar = nil;
+  if (base == nil || ctx.inLiveResize || nb_window_has_presented(ctx)) {
+    return;
+  }
+  // The same packet was already Accepted; a non-Accepted result here (metrics changed, shapes
+  // evicted) only means the app's next frame is the first one shown.
+  (void)nb_host_window_submit_ext(
+      (int64_t)(uintptr_t)(__bridge void *)ctx, (const uint8_t *)base.bytes, (int32_t)base.length,
+      (const uint8_t *)sidecar.bytes, (int32_t)sidecar.length);
 }
 
 int32_t nb_host_window_submit(

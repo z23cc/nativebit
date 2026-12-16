@@ -391,7 +391,7 @@ pub fn nb_web_push_scroll(
 }
 
 ///|
-/// Queue a key event from scalar browser keycode/modifiers (wasm encodes the binary ring).
+/// Queue a key event from scalar browser keycode/modifiers.
 #export_name("nb_web_push_key")
 pub fn nb_web_push_key(keycode : Int32, mods : Int32, phase : Int32) -> Unit {
   let kp : @engine.KeyPhase = match phase {
@@ -417,8 +417,7 @@ pub fn nb_web_push_key(keycode : Int32, mods : Int32, phase : Int32) -> Unit {
 }
 
 ///|
-/// Advance one frame: encode queued scalar inputs via single-writer `@engine.encode_event_ring`,
-/// decode via `@engine.decode_event_ring`, apply to `Scene`, and emit NBFP v1 packet bytes.
+/// Advance one frame: apply the queued scalar inputs to `Scene` and emit NBFP v1 packet bytes.
 #export_name("nb_web_frame")
 pub fn nb_web_frame(
   now_ms : Double,
@@ -454,13 +453,13 @@ pub fn nb_web_frame(
     )
   }
 
-  // Round-trip queued inputs through engine's single-writer binary event ring
+  // Apply the queued inputs. `platform/web` only ever decodes a ring JS wrote, so there is
+  // no encoder on a web host's path and none is linked here; `encode_event_ring` stays
+  // covered by `engine`'s own tests on all four targets and by the 13 `--script` suites.
+  // Every float is already sanitized where it is queued, which is all the ring did to one.
   if !preview_state.queued.is_empty() {
-    let ring = @engine.encode_event_ring(preview_state.queued) catch {
-      _ => FixedArray::make(0, b'\x00')
-    }
+    let evs = preview_state.queued.copy()
     preview_state.queued.clear()
-    let evs = @engine.decode_event_ring(ring) catch { _ => [] }
     for ev in evs {
       match ev {
         Pointer(_, _, seq_id, phase, btn, _, x, y) => {

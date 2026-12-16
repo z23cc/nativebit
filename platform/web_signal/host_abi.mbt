@@ -1,4 +1,7 @@
 ///|
+let stale_form_status = "{\"error\":-1}"
+
+///|
 pub fn SignalWebDriver::nb_rt_bind_field(
   self : SignalWebDriver,
   scope : Int32,
@@ -26,7 +29,11 @@ pub fn SignalWebDriver::nb_rt_close_form(
   self : SignalWebDriver,
   form : Int32,
 ) -> Int32 {
-  self.host.nb_rt_close_form(form)
+  let rc = self.host.nb_rt_close_form(form)
+  if rc == 0 {
+    self.form_statuses.remove(form)
+  }
+  rc
 }
 
 ///|
@@ -59,7 +66,11 @@ pub fn SignalWebDriver::nb_rt_form_status_json(
   self : SignalWebDriver,
   form : Int32,
 ) -> String {
-  self.host.nb_rt_form_status_json(form)
+  let status = self.host.nb_rt_form_status_json(form)
+  if !status.has_prefix("{\"error\":") {
+    self.form_statuses[form] = status
+  }
+  status
 }
 
 ///|

@@ -12,7 +12,9 @@
 /// submit one frame.
 pub struct SignalWebDriver {
   priv bundle : WebJsBundlePort
-  priv ax_encoder : ((@signal.SceneDriver) -> FixedArray[Byte]?)?
+  priv ax_encoder : ((@signal.SceneDriver) -> @element.AxEncodedPacket?)?
+  priv form_statuses : Map[Int32, String]
+  priv pending_pastes : Array[(UInt32, String)]
   priv mut accepting_ax : Bool
   priv host : @runtime_abi.RuntimeHost
   priv shaper : @web.WebTextShaper
@@ -24,6 +26,7 @@ pub struct SignalWebDriver {
   priv mut last_submit : Int32
   /// The last error a `dispatch` returned, `0` when none has.
   priv mut dispatch_error : Int32
+  priv mut step_error : Int32
 }
 
 ///|
@@ -31,12 +34,14 @@ pub struct SignalWebDriver {
 /// caller through `host()`, before the first `step`.
 pub fn SignalWebDriver::new(
   host : @runtime_abi.RuntimeHost,
-  ax_encoder? : (@signal.SceneDriver) -> FixedArray[Byte]?,
+  ax_encoder? : (@signal.SceneDriver) -> @element.AxEncodedPacket?,
 ) -> SignalWebDriver {
   {
     host,
     bundle: WebJsBundlePort::new(),
     ax_encoder,
+    form_statuses: {},
+    pending_pastes: [],
     accepting_ax: false,
     shaper: @web.WebTextShaper::new(),
     outbound: @web.WebHostOutbound::new(),
@@ -46,6 +51,7 @@ pub fn SignalWebDriver::new(
     ime_seq: 0UL,
     last_submit: 0,
     dispatch_error: 0,
+    step_error: 0,
   }
 }
 
@@ -249,9 +255,30 @@ pub fn SignalWebDriver::push_paste(
   self : SignalWebDriver,
   text : String,
 ) -> Unit {
-  if !text.is_empty() {
+  let session = self.published_session()
+  guard !text.is_empty() &&
+    session != 0U &&
+    session == self.driver().ime_session() else {
+    return
+  }
+  if self.driver().phase() is InFlight {
+    self.pending_pastes.push((session, text))
+  } else {
     self.driver().push_paste(text) |> ignore
   }
+}
+
+///|
+fn SignalWebDriver::settle_pastes(self : SignalWebDriver) -> Unit {
+  guard self.driver().phase() is Idle else { return }
+  let session = self.driver().ime_session()
+  // Retry may replay a focus change before the deferred paste can run.
+  for (owner, text) in self.pending_pastes {
+    if owner == session {
+      self.driver().push_paste(text) |> ignore
+    }
+  }
+  self.pending_pastes.clear()
 }
 
 ///|
@@ -343,7 +370,8 @@ fn SignalWebDriver::marked(self : SignalWebDriver) -> Bool {
 ///|
 /// One frame step. While a `Retry` holds the frame in flight, dispatch and
 /// drain wait and only the packet is resent. Returns `-1` when re-entered,
-/// else `1` when another step is owed (`needs_frame`) and `0` when not.
+/// a negative ABI code when drain or flush refuses the step, `1` when
+/// another step is owed, or `0` when idle.
 pub fn SignalWebDriver::step(
   self : SignalWebDriver,
   vw : Float,
@@ -352,12 +380,31 @@ pub fn SignalWebDriver::step(
 ) -> Int32 {
   guard !self.in_step else { return -1 }
   self.in_step = true
+  let rc = self.step_frame(vw, vh, dpr)
+  self.in_step = false
+  if rc < 0 {
+    self.step_error = rc
+  }
+  rc
+}
+
+///|
+fn SignalWebDriver::step_frame(
+  self : SignalWebDriver,
+  vw : Float,
+  vh : Float,
+  dpr : Float,
+) -> Int32 {
   let rc = self.host.dispatch_pending()
   if rc < 0 {
     self.dispatch_error = rc
   }
   self.apply_platform_actions()
-  self.host.drain(0) |> ignore
+  let drained = self.host.drain(0)
+  if drained < 0 {
+    return drained
+  }
+  self.refresh_form_statuses()
   // A font that finished loading moves the epoch, unless a composition is
   // on screen: reshaping under it would move the candidate window.
   if self.shaper.apply_pending_font_bump(self.marked()) {
@@ -382,8 +429,12 @@ pub fn SignalWebDriver::step(
           self.sync_ime_geometry()
           self.accepting_ax = true
           if self.ax_encoder is Some(encode) &&
-            encode(self.driver()) is Some(bytes) {
-            self.publish_ax_bytes(bytes)
+            encode(self.driver()) is Some(packet) {
+            self.publish_ax_bytes(
+              packet.bytes,
+              revision=packet.rev,
+              external_values=packet.external_values,
+            )
           }
           self.accepting_ax = false
         }
@@ -391,12 +442,13 @@ pub fn SignalWebDriver::step(
         _ => ()
       }
     }
-    _ => ()
+    Refused(rc) => return rc
+    Frame(_, None) => ()
   }
   // Input replayed by the settle may have produced actions or edits.
+  self.settle_pastes()
   self.apply_platform_actions()
   self.sync_ime_model()
-  self.in_step = false
   self.needs_frame().to_int()
 }
 
@@ -420,8 +472,8 @@ fn SignalWebDriver::sync_ime_geometry(self : SignalWebDriver) -> Unit {
 /// `0` accepted frames, `1` font epoch, `2` IME discards, `3` last submit code,
 /// `4` queued input, `5` application entries, `6` live handles, `7` live scene nodes,
 /// `8` the last `dispatch` error, `9` stale IME events dropped,
-/// `10` all JS bundle lifecycle calls. Unknown kinds
-/// read `0`.
+/// `10` all JS bundle lifecycle calls, `11` the last drain/flush error.
+/// Unknown kinds read `0`.
 pub fn SignalWebDriver::stat(self : SignalWebDriver, kind : Int32) -> Int32 {
   match kind {
     0 => self.accepted_frames
@@ -435,6 +487,7 @@ pub fn SignalWebDriver::stat(self : SignalWebDriver, kind : Int32) -> Int32 {
     8 => self.dispatch_error
     9 => self.driver().dispatch_log().stale_ime()
     10 => self.bundle.lifecycle_calls()
+    11 => self.step_error
     _ => 0
   }
 }
@@ -449,6 +502,8 @@ pub fn SignalWebDriver::dispose(self : SignalWebDriver) -> Int32 {
   let scope = self.host.root_scope()
   let disposed = if scope > 0 { self.host.dispose(scope) } else { 0 }
   let closed = self.host.close()
+  self.form_statuses.clear()
+  self.pending_pastes.clear()
   // No shapes survive the final presentation epoch.
   self.shaper.request_reshape()
   self.shaper.retire_old_shapes()

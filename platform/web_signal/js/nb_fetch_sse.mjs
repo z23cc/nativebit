@@ -147,6 +147,7 @@ export function connectFetchSse(url, {
         }
 
         reader = response.body.getReader();
+        resetDeadline();
         notify(onOpen);
         const decoder = new TextDecoder();
         const parse = parseStream(cursor, (id, event) => {

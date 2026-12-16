@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
-import { connectFetchSse } from "../../platform/web/js/nb_fetch_sse.mjs";
-import { instantiateTsxApp } from "../../platform/web/js/nb_tsx_web_host.mjs";
+import { connectFetchSse } from "../../platform/web_signal/js/nb_fetch_sse.mjs";
+import { instantiateTsxApp } from "../../platform/web_signal/js/nb_tsx_web_host.mjs";
 
 const SSE_HEADERS = { "content-type": "text/event-stream" };
 const encoder = new TextEncoder();
@@ -363,11 +363,33 @@ async function verifyStreamCallbacks(session, nextWake) {
   }
 }
 
-function verifyCallbackError(session) {
+function verifyCallbackError(session, wakeCount) {
   const error = new Error("deferred callback failed");
+  let ran = 0;
   assert.equal(session.enqueue(() => { throw error; }), true);
+  assert.equal(session.enqueue(() => ran++), true);
+  const before = wakeCount();
   assert.throws(() => session.step(640, 560), actual => actual === error);
-  // The Wasm cycle's disposal assertions verify that the gates reopened.
+  assert.equal(session.stat(11), -3);
+  assert.equal(ran, 0);
+  assert.equal(wakeCount(), before + 1, "drain schedules the remaining job after a throw");
+  assert.equal(session.step(640, 560), 0);
+  assert.equal(ran, 1);
+}
+
+function verifyImportError(session, host, fault) {
+  const error = new Error(fault + " failed");
+  host.fault = error;
+  if (fault.startsWith("shape_")) {
+    session.push("font_ready");
+  } else {
+    const [title] = host.ax.at(-1).nodes;
+    session.push("push_pointer", title.x + 2, title.y + 2, 0, 0);
+    session.push("push_pointer", title.x + 2, title.y + 2, 2, 0);
+  }
+  assert.throws(() => session.step(640, 560), actual => actual === error);
+  assert.equal(session.recoverableError, false);
+  assert.equal(session.stat(0), 1, "the failed host import must not publish a frame");
 }
 
 async function verifyWasm({ bytes, templatesJson, bundle }, headlessImports) {
@@ -380,6 +402,19 @@ async function verifyWasm({ bytes, templatesJson, bundle }, headlessImports) {
     url.searchParams.set("adversarial", String(cycle));
     const { default: compiled } = await import(url.href);
     const host = headlessImports();
+    const fault = new Map([[3, "shape_paragraph"], [4, "shape_read_metrics_u16"],
+      [5, "sync_ime_model"]]).get(cycle);
+    if (fault) {
+      const original = host.imports[fault];
+      host.imports[fault] = (...args) => {
+        if (host.fault) {
+          const error = host.fault;
+          host.fault = undefined;
+          throw error;
+        }
+        return original(...args);
+      };
+    }
     let rootScope, rootNode, form;
     const lifecycle = [];
     const app = {
@@ -403,9 +438,9 @@ async function verifyWasm({ bytes, templatesJson, bundle }, headlessImports) {
       dispose(scope) { lifecycle.push("dispose"); return compiled.dispose(scope); },
       close() { lifecycle.push("close"); return compiled.close(); },
     };
-    let notifyWake;
+    let notifyWake, wakes = 0;
     const session = await instantiateTsxApp(module, {
-      app, templatesJson, imports: host.imports, wake: () => notifyWake?.(),
+      app, templatesJson, imports: host.imports, wake: () => { wakes++; notifyWake?.(); },
     });
     const label = "Wasm cycle " + (cycle + 1);
     try {
@@ -423,7 +458,8 @@ async function verifyWasm({ bytes, templatesJson, bundle }, headlessImports) {
       });
       if (cycle === 0) verifyHandleBoundaries(session, rootScope, rootNode, form);
       if (cycle === 1) await verifyStreamCallbacks(session, nextWake);
-      if (cycle === 2) verifyCallbackError(session);
+      if (cycle === 2) verifyCallbackError(session, () => wakes);
+      if (fault) verifyImportError(session, host, fault);
       if (cycle === 99) await verifySessionClose(session, nextWake);
     } finally {
       session.dispose();

@@ -1,9 +1,18 @@
-import { createMirror } from "./nb_aria_mirror.mjs";
-import { createRenderer } from "./nb_canvas_renderer.mjs";
+import { createMirror } from "../../web/js/nb_aria_mirror.mjs";
+import { createRenderer } from "../../web/js/nb_canvas_renderer.mjs";
 import { connectFetchSse } from "./nb_fetch_sse.mjs";
-import { createInput } from "./nb_input_ime.mjs";
-import { createShaper } from "./nb_text_shaper.mjs";
+import { createInput } from "../../web/js/nb_input_ime.mjs";
+import { createShaper } from "../../web/js/nb_text_shaper.mjs";
 
+const importFallbacks = {
+  submit_frame_ext: 4,
+  command_copy: 2,
+  // A zero-line packed metrics header lets MoonBit abandon the frame cleanly.
+  shape_read_metrics_u16: "\0".repeat(6),
+  shape_caret_x: NaN,
+  shape_utf16_for_x: -1,
+  shape_glyph_utf16_for_x: -1,
+};
 const primitives = ["load", "mount", "dispatch", "flush", "drain", "dispose", "close"];
 const abi = [
   "scope_child", "scope_dispose", "create_box", "create_text", "set_text", "set_style",
@@ -20,39 +29,60 @@ export async function instantiateTsxApp(bytes, {
   app, templatesJson, imports, now = () => performance.now(), wake = () => {},
 }) {
   const queue = [], streams = new Set();
-  const host = { ...imports, monotonic_ms: now };
+  const platform = { ...imports, monotonic_ms: now };
+  const host = Object.create(null);
   const appHost = Object.create(null);
   let exports, bundle = app, closed = false, busy = false, failures = [];
+  let fatalImport = false, recoverableError = false;
   // A JS exception must leave Wasm via a return value so it can reopen its
   // reentrancy and frame gates before the caller sees the original exception.
-  const guarded = (fn, fallback) => (...args) => {
+  const guarded = (fn, fallback, recoverable = false) => (...args) => {
     try { return fn(...args); }
-    catch (error) { failures.push(error); return fallback; }
+    catch (error) {
+      failures.push(error);
+      fatalImport ||= !recoverable;
+      return fallback;
+    }
   };
   function checkImports() {
     if (!failures.length) return;
     const [first, ...rest] = failures;
     failures = [];
+    recoverableError = !fatalImport;
+    fatalImport = false;
     throw rest.length ? new AggregateError([first, ...rest], "TSX host callbacks failed") : first;
   }
-  if (host.publish_ax_snapshot) host.publish_ax_snapshot = guarded(host.publish_ax_snapshot);
-  if (host.submit_frame_ext) host.submit_frame_ext = guarded(host.submit_frame_ext, 4);
+  for (const [name, fn] of Object.entries(platform)) {
+    if (typeof fn !== "function") throw new TypeError("Invalid host import: " + name);
+    const fallback = Object.hasOwn(importFallbacks, name) ? importFallbacks[name] : 0;
+    const invoke = guarded(fn, fallback);
+    // Once an import has failed, preserve cleanup and skip presentation and
+    // shape queries that may reference the fallback shape ID.
+    const skipAfterFailure = name === "submit_frame_ext" || name === "publish_ax_snapshot" ||
+      name.startsWith("shape_");
+    host[name] = skipAfterFailure
+      ? (...args) => fatalImport ? fallback : invoke(...args)
+      : invoke;
+  }
   for (const name of primitives) {
     if (typeof app?.[name] !== "function") throw new TypeError("Missing bundle primitive: " + name);
-    host["nb_app_" + name] = guarded((...args) => bundle[name](...args), -3);
+    host["nb_app_" + name] = guarded((...args) => bundle[name](...args), -3, name === "flush");
   }
   host.nb_app_load = guarded(meta => bundle.load(appHost, meta), -3);
   host.nb_app_drain = guarded(budget => {
-    const started = now();
-    // A task enqueued during this drain waits for the next pass.
-    const count = Math.min(queue.length, 64);
-    for (let i = 0; i < count && !closed && (!i || now() - started < (budget || 4)); i++) {
-      queue.shift()(appHost);
+    try {
+      const started = host.monotonic_ms();
+      // A task enqueued during this drain waits for the next pass.
+      const count = Math.min(queue.length, 64);
+      for (let i = 0; i < count && !closed &&
+          (!i || host.monotonic_ms() - started < (budget || 4)); i++) {
+        queue.shift()(appHost);
+      }
+      return closed ? 0 : bundle.drain(budget);
+    } finally {
+      if (queue.length) requestWork();
     }
-    if (closed) return 0;
-    if (queue.length) requestWork();
-    return bundle.drain(budget);
-  }, -3);
+  }, -3, true);
 
   const module = bytes instanceof WebAssembly.Module ? bytes : await WebAssembly.compile(bytes, {
     builtins: ["js-string"], importedStringConstants: "_",
@@ -118,6 +148,7 @@ export async function instantiateTsxApp(bytes, {
     if (closed) return -1;
     if (busy) return -6;
     busy = true;
+    recoverableError = false;
     try {
       const result = operation();
       checkImports();
@@ -139,9 +170,6 @@ export async function instantiateTsxApp(bytes, {
           throw new TypeError("Unknown TSX input: " + name);
         }
         const result = fn(...args);
-        if (name === "push_ime_commit" || name === "push_paste" ||
-            (name === "push_key" && (result === 2 || result === 3 || result === 8)) ||
-            (name === "push_ax_action" && args[0] === 3)) requestWork();
         wake();
         return result;
       });
@@ -149,6 +177,7 @@ export async function instantiateTsxApp(bytes, {
     stat: kind => exports.nb_tsx_stat(kind),
     get appJsCalls() { return exports.nb_tsx_stat(5); },
     get bundleCalls() { return exports.nb_tsx_stat(10); },
+    get recoverableError() { return recoverableError; },
     dispose() {
       if (closed) return;
       closed = true;
@@ -164,16 +193,18 @@ export async function instantiateTsxApp(bytes, {
  *  as app and the matching row_templates.ir.json as templatesJson.
  */
 export async function startTsxApp(canvas, mirror, wasmURL, {
-  app, templatesJson, forceTextarea = false,
+  app, templatesJson, forceTextarea = false, onError,
 } = {}) {
   const view = canvas.ownerDocument.defaultView;
   const response = await view.fetch(wasmURL);
   if (!response.ok) throw new Error("Wasm download failed (" + response.status + ")");
   const bytes = await response.arrayBuffer();
   const now = () => view.performance.now();
+  const reportError = onError ?? (error => view.reportError(error));
   const fonts = canvas.ownerDocument.fonts;
   const shaper = createShaper(), renderer = createRenderer(canvas, shaper);
-  let session, input, ax, observer, resolution, pending = 0, disposed = false, stepping = false;
+  let session, input, ax, observer, resolution, lastSize;
+  let pending = 0, disposed = false, stepping = false;
   const push = (name, ...args) => {
     if (disposed || !session) return;
     if (name === "nb_wb_push_scroll") args[7] = now();
@@ -183,18 +214,28 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
   function wake() {
     if (!disposed && !pending) pending = view.requestAnimationFrame(step);
   }
+  function size() {
+    const { width, height } = canvas.getBoundingClientRect();
+    return [Math.max(1, width), Math.max(1, height), view.devicePixelRatio || 1];
+  }
+  function resize() {
+    if (size().some((value, index) => value !== lastSize[index])) wake();
+  }
   function step() {
     pending = 0;
     if (disposed) return;
-    const { width, height } = canvas.getBoundingClientRect();
+    lastSize = size();
     stepping = true;
     try {
-      const demand = session.step(Math.max(1, width), Math.max(1, height), view.devicePixelRatio || 1);
-      if (demand < 0) throw new Error("TSX step failed (" + demand + ")");
-      if (demand) wake();
+      const demand = session.step(...lastSize);
+      if (demand < 0) reportError(Object.assign(new Error("TSX step refused (" + demand + ")"), { code: demand }));
+      if (demand > 0) wake();
     } catch (error) {
-      dispose();
-      throw error;
+      if (!session.recoverableError) {
+        dispose();
+        throw error;
+      }
+      reportError(error);
     } finally {
       stepping = false;
       if (disposed) release();
@@ -243,7 +284,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
   }
 
   try {
-    input = createInput(canvas, push, { forceTextarea });
+    input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true });
     ax = createMirror(mirror, push);
     ax.negotiate(5);
     session = await instantiateTsxApp(bytes, {
@@ -256,15 +297,16 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
     const platform = view.navigator.userAgentData?.platform || view.navigator.platform;
     const rc = session.mount(/Mac|iPhone|iPad|iPod/i.test(platform) ? 8 : 2);
     if (rc) throw new Error("TSX mount failed (" + rc + ")");
+    if (pending) view.cancelAnimationFrame(pending);
     step();
-    observer = new view.ResizeObserver(wake);
+    observer = new view.ResizeObserver(resize);
     observer.observe(canvas);
     watchScale();
     fonts.addEventListener("loading", fontLoading);
 
     return {
       exports: session.exports, stat: session.stat, enqueue: session.enqueue,
-      connectSse: session.connectSse, registerSurface: renderer.registerSurface, dispose,
+      connectSse: session.connectSse, registerSurface: renderer.registerSurface, wake, dispose,
       get appJsCalls() { return session.appJsCalls; },
       get bundleCalls() { return session.bundleCalls; },
     };

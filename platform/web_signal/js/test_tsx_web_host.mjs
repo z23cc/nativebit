@@ -11,13 +11,16 @@ import { verifyAdversarial } from "../../../examples/web_tsx_smoke/adversarial.m
 import { withChromePage } from "../../../scripts/chrome_page.mjs";
 import { connectFetchSse } from "./nb_fetch_sse.mjs";
 import { instantiateTsxApp } from "./nb_tsx_web_host.mjs";
-import { decodeAx, decodeFrame, packBytesU16, unpackU16Bytes } from "./nb_wire.mjs";
+import { decodeAx, decodeFrame, packBytesU16, unpackU16Bytes } from "../../web/js/nb_wire.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const example = "examples/web_tsx_smoke";
 const compiler = "tools/nb-tsx";
 
 async function build(dir) {
+  for (const name of ["nb_fetch_sse", "nb_tsx_web_host", "test_tsx_web_host"]) {
+    await assert.rejects(access(join(root, "platform/web/js", name + ".mjs")), { code: "ENOENT" });
+  }
   await mkdir(join(dir, "dist"));
   await Promise.all([
     copyFile(join(root, example, "App.tsx"), join(dir, "App.tsx")),
@@ -49,6 +52,7 @@ declare module "@nativebit/tsx" { interface Operations extends Generated {} }`),
 
 function headlessImports() {
   const shapes = new Map(), presented = [], ax = [], ime = [], discarded = [], copied = [];
+  const staged = new Map();
   let id = 0, submit = 0;
   function shape(text, size) {
     const width = text.length * size / 2;
@@ -77,7 +81,18 @@ function headlessImports() {
       sync_ime_geometry() {},
       discard_ime: session => discarded.push(session),
       clipboard_write: text => copied.push(text),
-      publish_ax_snapshot: (packed, len) => ax.push(decodeAx(unpackU16Bytes(packed, len), 5)),
+      ax_stage_value: (rev, lo, hi, value) => staged.set(`${rev}/${hi}:${lo}`, value),
+      publish_ax_snapshot(packed, len) {
+        const packet = decodeAx(unpackU16Bytes(packed, len), 5);
+        for (const node of packet.nodes) {
+          if (node.mode === 3) {
+            node.value = staged.get(`${packet.rev}/${node.hi}:${node.lo}`);
+            assert.equal(node.value?.length, node.totalCU, "stage external AX values before publication");
+          }
+        }
+        staged.clear();
+        ax.push(packet);
+      },
       submit_frame_ext(packed, len) {
         const frame = decodeFrame(unpackU16Bytes(packed, len));
         presented.push({ packed, frame, submit });
@@ -92,13 +107,22 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
   assert.equal(globalThis.__nbRowTemplatesJson.trim(), templatesJson.trim());
   const actions = [], lifecycle = [];
   const original = { ...app };
-  let form, scope, node;
+  let form, scope, node, failSelection = false, selectedAttempts = 0;
+  const visibilityWrites = [];
   app.load = (host, meta) => {
     const load = original.load({
       ...host,
       nb_rt_open_form(...args) {
         form = host.nb_rt_open_form(...args);
         return form;
+      },
+      nb_rt_vlist_set_selected(...args) {
+        selectedAttempts++;
+        return failSelection ? -3 : host.nb_rt_vlist_set_selected(...args);
+      },
+      nb_rt_set_visible(handle, visible) {
+        visibilityWrites.push([handle, visible]);
+        return host.nb_rt_set_visible(handle, visible);
       },
     }, meta);
     assert.deepEqual(JSON.parse(meta), {
@@ -171,8 +195,10 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     step();
     assert.equal(session.stat(1), epoch + 2);
 
-    const [title, secret, error] = host.ax.at(-1).nodes;
+    const [title, secret, error, checkbox] = host.ax.at(-1).nodes;
     assert.equal(title.flags & 0x800, 0x800);
+    assert.equal(title.mode, 3);
+    assert.equal(title.value, "x".repeat(33_000));
     assert.equal(error.role, 24);
     assert.equal(error.relation, 0);
     click(title.x + 2, title.y + 2);
@@ -196,12 +222,50 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     session.push("push_ime_commit", "still not IME input");
     step();
     assert.equal(status().secret_has_value, false);
+
+    // A paste queued behind a focus change on Retry must not edit the next owner.
+    host.submit = 1;
+    session.push("push_scroll", 12, 12, 0, 40, 0, 0, 0, 5200);
+    assert.equal(step(), 1);
+    click(title.x + 2, title.y + 2);
+    session.push("push_paste", "late secret clipboard");
+    host.submit = 0;
+    step();
+    step();
+    assert.equal(status().secret_has_value, false);
+    assert(!JSON.stringify(host.ime).includes("late secret clipboard"));
+    click(secret.x + 2, secret.y + 2);
+    step();
     for (const key of "guarded") session.push("push_key", 0x100, 0, 0, 0, key, "");
     step();
     assert.equal(status().secret_has_value, true);
     assert(!JSON.stringify(status()).includes("guarded"));
     assert(!JSON.stringify(host.ime).includes("guarded"));
     assert.equal(session.exports.nb_rt_bind_field(scope, node, form, "/audit_note", 1), -4);
+
+    const [[conflict], [frozen]] = visibilityWrites;
+    assert.deepEqual(visibilityWrites, [[conflict, 0], [frozen, 0]]);
+    const beforeToggle = session.appJsCalls;
+    click(checkbox.x + 2, checkbox.y + 2);
+    step();
+    assert.deepEqual(visibilityWrites.at(-1), [conflict, 1], "native checkbox refreshes Show");
+    assert.equal(session.appJsCalls, beforeToggle);
+    session.push("push_key", 49, 0, 0, 0, " ", "");
+    step();
+    assert.deepEqual(visibilityWrites.at(-1), [conflict, 0], "Space uses the native checkbox path");
+    session.exports.smoke_set_frozen(1);
+    step();
+    assert.deepEqual(visibilityWrites.at(-1), [frozen, 1], "background FormPort change refreshes Show");
+
+    const attempts = selectedAttempts;
+    failSelection = true;
+    click(12, 12);
+    assert.equal(step(), -3, "failed reactive flush surfaces its ABI code");
+    assert.equal(session.stat(11), -3);
+    assert.equal(selectedAttempts, attempts + 1);
+    failSelection = false;
+    assert.equal(step(), 0);
+    assert.equal(selectedAttempts, attempts + 2, "compiler replays the dirty effect on the next step");
 
     const delivered = [];
     await loopback((req, res) => {
@@ -326,24 +390,29 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
       return;
     }
     let entry = files.get(req.url);
-    if (!entry && /^\/nb_[a-z0-9_]+\.mjs$/.test(req.url)) {
-      entry = ["text/javascript", await readFile(join(root, "platform/web/js", req.url.slice(1)))];
+    if (!entry && /^\/platform\/(web|web_signal)\/js\/nb_[a-z0-9_]+\.mjs$/.test(req.url)) {
+      entry = ["text/javascript", await readFile(join(root, req.url.slice(1)))];
     }
     if (entry) res.writeHead(200, { "content-type": entry[0] }).end(entry[1]);
     else res.writeHead(404).end();
   }, async url => {
     const exercise = `(async () => {
-      const { startTsxApp } = await import("/nb_tsx_web_host.mjs");
+      const { startTsxApp } = await import("/platform/web_signal/js/nb_tsx_web_host.mjs");
       const { default: app } = await import("/bundle.mjs");
       const templatesJson = await (await fetch("/templates.json")).text();
       const canvas = document.querySelector("canvas"), mirror = document.querySelector("#mirror");
-      const dispatch = app.dispatch;
-      let action;
+      const dispatch = app.dispatch, load = app.load;
+      let action, form;
+      app.load = (host, meta) => load({
+        ...host,
+        nb_rt_open_form(...args) { return form = host.nb_rt_open_form(...args); },
+      }, meta);
       app.dispatch = (...args) => { action = args; return dispatch(...args); };
       const session = await startTsxApp(canvas, mirror, "/smoke.wasm", { app, templatesJson, forceTextarea: true });
       try {
         const invalid = mirror.querySelector('[aria-invalid="true"]');
         const error = document.getElementById(invalid.getAttribute("aria-errormessage"));
+        const externalTitle = invalid.textContent;
         const [entries, calls] = [session.appJsCalls, session.bundleCalls];
         const rect = canvas.getBoundingClientRect();
         const point = { clientX: rect.x + 12, clientY: rect.y + 12 };
@@ -357,6 +426,17 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         canvas.dispatchEvent(new PointerEvent("pointerdown", { ...point, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
         canvas.dispatchEvent(new PointerEvent("pointerup", { ...point, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
         await frame();
+        const secretPoint = { clientX: rect.x + parseFloat(mirror.querySelector('[aria-label="Audit note"]').style.left) + 2,
+          clientY: rect.y + parseFloat(mirror.querySelector('[aria-label="Audit note"]').style.top) + 2 };
+        canvas.dispatchEvent(new PointerEvent("pointerdown", { ...secretPoint, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
+        canvas.dispatchEvent(new PointerEvent("pointerup", { ...secretPoint, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
+        await frame();
+        const clipboard = new DataTransfer();
+        clipboard.setData("text/plain", "pasted secret");
+        const paste = new ClipboardEvent("paste", { cancelable: true, clipboardData: clipboard });
+        canvas.dispatchEvent(paste);
+        await frame();
+        const stored = JSON.parse(session.exports.nb_rt_form_status_json(form));
         const events = [];
         let revoked;
         const stream = session.connectSse("/events", {
@@ -368,7 +448,9 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         try { await stream.done; } finally { clearTimeout(close); }
         await frame();
         return { text: error.textContent, scroll, action, clickEntries: session.appJsCalls - entries,
-          events, revoked, painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
+          events, revoked, externalTitle: externalTitle.length,
+          secretPaste: [paste.defaultPrevented, stored.secret_has_value, document.querySelector("[data-nb-ime]").value],
+          painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
       } finally { session.dispose(); }
     })()`;
     let actual;
@@ -401,7 +483,7 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
     assert.deepEqual(actual, { text: "Enter a title", painted: 255,
       scroll: { frames: 241, calls: 0, entries: 0 }, action: ["select_task", "syn-240", 1],
       clickEntries: 1, events: [{ event: "changed", data: "refresh", id: "browser-cursor" }],
-      revoked: 403 });
+      revoked: 403, externalTitle: 33_000, secretPaste: [true, true, ""] });
     assert.deepEqual(browserRequests, [["Bearer browser-token", undefined],
       ["Bearer browser-token", "browser-cursor"]]);
   });

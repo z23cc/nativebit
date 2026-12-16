@@ -1,5 +1,11 @@
 ///|
-let forms : SmokeForms = { form: 0, title: "", secret: None, }
+let forms : SmokeForms = {
+  form: 0,
+  title: "",
+  secret: None,
+  checked: false,
+  frozen: false,
+}
 
 ///|
 let driver : @web_signal.SignalWebDriver = @web_signal.SignalWebDriver::new(
@@ -296,4 +302,10 @@ pub fn nb_rt_vlist_set_selected(list : Int32, row_key : String) -> Int32 {
 #export_name("nb_rt_vlist_set_synthetic_count")
 pub fn nb_rt_vlist_set_synthetic_count(list : Int32, count : Int32) -> Int32 {
   driver.nb_rt_vlist_set_synthetic_count(list, count)
+}
+
+///|
+#export_name("smoke_set_frozen")
+pub fn smoke_set_frozen(on : Bool) -> Unit {
+  forms.frozen = on
 }

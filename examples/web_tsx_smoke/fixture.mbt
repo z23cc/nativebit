@@ -3,12 +3,14 @@ priv struct SmokeForms {
   mut form : Int32
   mut title : String
   mut secret : @signal.SecretBuffer?
+  mut checked : Bool
+  mut frozen : Bool
 }
 
 ///|
 impl @runtime_abi.FormPort for SmokeForms with fn pointer_kind(_, op, pointer) {
   match (op, pointer) {
-    ("tasks_update", "/title") => Readable
+    ("tasks_update", "/title" | "/needs_review") => Readable
     ("tasks_update", "/audit_note") => WriteOnly
     _ => Unknown
   }
@@ -34,17 +36,36 @@ impl @runtime_abi.FormPort for SmokeForms with fn open_form(
 impl @runtime_abi.FormPort for SmokeForms with fn close_form(self, _) {
   self.title = ""
   self.secret = None
+  self.checked = false
+  self.frozen = false
   0
 }
 
 ///|
-impl @runtime_abi.FormPort for SmokeForms with fn read_field(self, _, _) {
-  self.title
+impl @runtime_abi.FormPort for SmokeForms with fn read_field(self, _, pointer) {
+  if pointer == "/needs_review" {
+    if self.checked {
+      "true"
+    } else {
+      "false"
+    }
+  } else {
+    self.title
+  }
 }
 
 ///|
-impl @runtime_abi.FormPort for SmokeForms with fn write_field(self, _, _, value) {
-  self.title = value
+impl @runtime_abi.FormPort for SmokeForms with fn write_field(
+  self,
+  _,
+  pointer,
+  value,
+) {
+  if pointer == "/needs_review" {
+    self.checked = value == "true"
+  } else {
+    self.title = value
+  }
 }
 
 ///|
@@ -76,18 +97,30 @@ impl @runtime_abi.FormPort for SmokeForms with fn resolve_frozen(_, _, _) {
 impl @runtime_abi.FormPort for SmokeForms with fn status(self, _) {
   {
     ..@runtime_abi.FormStatus::idle(),
+    has_conflict: self.checked,
+    frozen_intent: if self.frozen {
+      1
+    } else {
+      -1
+    },
     secret_has_value: self.secret is Some(buffer) && buffer.has_value(),
   }
 }
 
 ///|
+let external_title : String = "x".repeat(33_000)
+
+///|
 /// A v5 packet from the fixture until signal's AX encoder is linked downstream.
-fn encode_ax(driver : @signal.SceneDriver) -> FixedArray[Byte]? {
+fn encode_ax(driver : @signal.SceneDriver) -> @element.AxEncodedPacket? {
   let scene = driver.scene()
   let children = scene.children_ids(scene.root_id())
-  guard children is [_, title, secret, ..] else { return None }
+  guard children is [_, title, secret, checkbox, ..] else { return None }
   guard (scene.presented_rect(title), scene.presented_rect(secret))
     is (Some(title_rect), Some(secret_rect)) else {
+    return None
+  }
+  guard scene.presented_rect(checkbox) is Some(checkbox_rect) else {
     return None
   }
   let title_node : @element.AxSnapshotNode = {
@@ -112,7 +145,7 @@ fn encode_ax(driver : @signal.SceneDriver) -> FixedArray[Byte]? {
       frame_id: frame,
       focused_idx: -1,
       nodes: [
-        title_node,
+        { ..title_node, value: external_title, },
         {
           ..title_node,
           packed_id: 2UL,
@@ -126,6 +159,13 @@ fn encode_ax(driver : @signal.SceneDriver) -> FixedArray[Byte]? {
           label: "Enter a title",
           row_index: 0,
         },
+        {
+          ..title_node,
+          packed_id: 4UL,
+          role: CheckBox(false),
+          rect: checkbox_rect,
+          label: "Needs review",
+        },
       ],
       tree_truncated: false,
     },
@@ -133,5 +173,5 @@ fn encode_ax(driver : @signal.SceneDriver) -> FixedArray[Byte]? {
     {},
     is_invalid=key => key == 1UL,
   )
-  Some(packet.bytes)
+  Some(packet)
 }

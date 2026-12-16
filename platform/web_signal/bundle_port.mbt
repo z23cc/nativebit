@@ -98,7 +98,9 @@ pub impl @runtime_abi.BundlePort for WebJsBundlePort with fn flush(self) {
   guard self.flush_pending else { return 0 }
   self.flush_pending = false
   self.lifecycle_calls += 1
-  app_flush()
+  let rc = app_flush()
+  self.flush_pending = self.flush_pending || rc != 0
+  rc
 }
 
 ///|
@@ -109,7 +111,9 @@ pub impl @runtime_abi.BundlePort for WebJsBundlePort with fn drain(
   guard self.drain_pending else { return 0 }
   self.drain_pending = false
   self.lifecycle_calls += 1
-  app_drain(budget_ms)
+  let rc = app_drain(budget_ms)
+  self.drain_pending = self.drain_pending || rc != 0
+  rc
 }
 
 ///|

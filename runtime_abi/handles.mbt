@@ -104,6 +104,20 @@ fn[T] HandleTable::is_live(self : HandleTable[T], h : Int32) -> Bool {
 }
 
 ///|
+/// Calls `f` with the handle of every occupied slot, in ascending index
+/// order.
+fn[T] HandleTable::each_live(
+  self : HandleTable[T],
+  f : (Int32) -> Unit,
+) -> Unit {
+  for i, slot in self.slots {
+    if slot.value is Some(_) {
+      f(encode_handle(i, slot.gen))
+    }
+  }
+}
+
+///|
 /// Invalidates `h` without releasing the slot: the generation moves on, so
 /// the integer is stale from here, but the slot is not reusable until
 /// `release`. This is step 1 of the dispose order.

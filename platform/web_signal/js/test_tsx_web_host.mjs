@@ -408,7 +408,35 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         nb_rt_open_form(...args) { return form = host.nb_rt_open_form(...args); },
       }, meta);
       app.dispatch = (...args) => { action = args; return dispatch(...args); };
-      const session = await startTsxApp(canvas, mirror, "/smoke.wasm", { app, templatesJson, forceTextarea: true });
+      const order = [], demands = [];
+      let requestExtraFrame = false;
+      const instantiate = WebAssembly.instantiate;
+      WebAssembly.instantiate = async (...args) => {
+        const { exports } = await instantiate(...args);
+        return { exports: {
+          ...exports,
+          nb_tsx_step(...args) {
+            order.push("step");
+            const demand = exports.nb_tsx_step(...args);
+            demands.push(demand);
+            return demand;
+          },
+        } };
+      };
+      let session;
+      try {
+        session = await startTsxApp(canvas, mirror, "/smoke.wasm", {
+          app, templatesJson, forceTextarea: true,
+          beforeStep() {
+            order.push("before");
+            if (!requestExtraFrame) return;
+            requestExtraFrame = false;
+            return true;
+          },
+        });
+      } finally {
+        WebAssembly.instantiate = instantiate;
+      }
       try {
         const invalid = mirror.querySelector('[aria-invalid="true"]');
         const error = document.getElementById(invalid.getAttribute("aria-errormessage"));
@@ -447,10 +475,32 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         const close = setTimeout(stream.close, 2000);
         try { await stream.done; } finally { clearTimeout(close); }
         await frame();
-        return { text: error.textContent, scroll, action, clickEntries: session.appJsCalls - entries,
+        const result = { text: error.textContent, scroll, action, clickEntries: session.appJsCalls - entries,
           events, revoked, externalTitle: externalTitle.length,
           secretPaste: [paste.defaultPrevented, stored.secret_has_value, document.querySelector("[data-nb-ime]").value],
           painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
+        if (order.length === 0 || order.some((entry, i) => entry !== (i % 2 ? "step" : "before")) ||
+            order.length !== demands.length * 2) {
+          throw new Error("beforeStep must run immediately before every step, including mount");
+        }
+        document.activeElement.blur();
+        await frame();
+        await frame();
+        const scheduled = session.rafCount, stepped = demands.length;
+        requestExtraFrame = true;
+        session.wake();
+        await frame();
+        await frame();
+        await frame();
+        const idleRafs = session.rafCount;
+        await new Promise(resolve => setTimeout(resolve, 300));
+        result.beforeStep = {
+          scheduled: idleRafs - scheduled,
+          order: order.slice(stepped * 2),
+          demands: demands.slice(stepped),
+          idleRafs: session.rafCount - idleRafs,
+        };
+        return result;
       } finally { session.dispose(); }
     })()`;
     let actual;
@@ -483,11 +533,12 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
     assert.deepEqual(actual, { text: "Enter a title", painted: 255,
       scroll: { frames: 241, calls: 0, entries: 0 }, action: ["select_task", "syn-240", 1],
       clickEntries: 1, events: [{ event: "changed", data: "refresh", id: "browser-cursor" }],
-      revoked: 403, externalTitle: 33_000, secretPaste: [true, true, ""] });
+      revoked: 403, externalTitle: 33_000, secretPaste: [true, true, ""],
+      beforeStep: { scheduled: 2, order: ["before", "step", "before", "step"], demands: [0, 0], idleRafs: 0 } });
     assert.deepEqual(browserRequests, [["Bearer browser-token", undefined],
       ["Bearer browser-token", "browser-cursor"]]);
   });
-  console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v5 DOM, fetch-SSE)`);
+  console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v5 DOM, fetch-SSE, beforeStep and idle rAF)`);
 }
 
 const directory = await mkdtemp(join(tmpdir(), "nativebit-web-tsx-"));

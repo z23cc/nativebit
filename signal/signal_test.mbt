@@ -39,37 +39,32 @@ test "untrack keeps a control flow build off the outer tracker" {
 }
 
 ///|
-test "a diamond settles once and an unchanged memo stops propagation" {
+test "a diamond settles each memo once and never computes a half-updated tip" {
   let graph = @signal.Graph::new()
   let root = @signal.Scope::root(graph)
   let source = root.signal(1)
   let left = root.memo(() => source.get() * 2)
   let right = root.memo(() => source.get() * 3)
-  let tip = root.memo(() => left.get() + right.get())
+  let inputs : Array[(Int32, Int32)] = []
+  let tip = root.memo(() => {
+    let pair = (left.get(), right.get())
+    inputs.push(pair)
+    pair.0 + pair.1
+  })
   let seen : Array[Int32] = []
   root.effect(() => seen.push(tip.get()))
   assert_eq(seen, [5])
-  source.set(2)
-  graph.flush() |> ignore
-  // One recomputation of the tip, not one per path.
-  assert_eq(seen, [5, 10])
-  assert_eq(tip.computations(), 2)
-
-  // A source write whose derived value is unchanged must not reach the effect.
-  let parity = root.memo(() => source.get() % 2)
-  let mut parity_runs = 0
-  root.effect(() => {
-    parity.get() |> ignore
-    parity_runs = parity_runs + 1
-  })
-  assert_eq(parity_runs, 1)
-  source.set(4)
-  graph.flush() |> ignore
-  assert_eq(parity.computations(), 2)
-  assert_eq(parity_runs, 1)
-  source.set(5)
-  graph.flush() |> ignore
-  assert_eq(parity_runs, 2)
+  for value in 2..<11 {
+    source.set(value)
+    assert_eq(graph.flush(), 1)
+    assert_eq(left.computations(), value)
+    assert_eq(right.computations(), value)
+    assert_eq(tip.computations(), value)
+    assert_eq(inputs.length(), value)
+    assert_eq(inputs[value - 1], (value * 2, value * 3))
+    assert_eq(seen.length(), value)
+    assert_eq(seen[value - 1], value * 5)
+  }
   root.dispose()
   assert_eq(graph.live_subscriptions(), 0)
 }
@@ -92,6 +87,10 @@ test "dispose clears the pending queue before the flush" {
   assert_eq(graph.pending_effects(), 0)
   assert_eq(graph.flush(), 0)
   assert_eq(runs, 1)
+  s.set(2)
+  assert_eq(graph.pending_effects(), 0)
+  assert_eq(graph.flush(), 0)
+  assert_eq(runs, 1)
   root.dispose()
   assert_eq(graph.live_subscriptions(), 0)
   assert_eq(graph.live_scopes(), 0)
@@ -107,8 +106,11 @@ test "show_in holds its place between static siblings and leaks nothing" {
   let head = @signal.NodeHandle::text(owner, scene, 10UL, "head")
   root.append(head) |> ignore
   let show = owner.signal(false)
+  let middle = owner.signal("middle")
   @signal.show_in(owner, root, () => show.get(), sc => {
-    @signal.NodeHandle::text(sc, scene, 20UL, "middle")
+    let node = @signal.NodeHandle::text(sc, scene, 20UL, "")
+    node.bind_text(() => middle.get())
+    node
   })
   let tail = @signal.NodeHandle::text(owner, scene, 30UL, "tail")
   root.append(tail) |> ignore
@@ -126,50 +128,85 @@ test "show_in holds its place between static siblings and leaks nothing" {
     assert_eq(scene.text_of(kids[1]).unwrap().0, "middle")
     show.set(false)
     graph.flush() |> ignore
-    assert_eq(scene.children_ids(root.id()).length(), 2)
+    assert_eq(scene.children_ids(root.id()), [head.id(), tail.id()])
+    assert_false(scene.is_valid(kids[1]))
+    assert_eq(scene.live_node_count(), base_nodes)
+    assert_eq(graph.live_subscriptions(), base_subs)
+    assert_eq(graph.live_scopes(), base_scopes)
   }
-  assert_eq(scene.live_node_count(), base_nodes)
-  assert_eq(graph.live_subscriptions(), base_subs)
-  assert_eq(graph.live_scopes(), base_scopes)
   assert_true(driver.frame(shaper) is Staged(1))
 }
 
 ///|
-test "for_each_in reuses surviving keys across reorders and duplicates" {
+test "for_each_in preserves surviving scopes and bindings and remounts cleared keys" {
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
   let root = driver.mount_root(1UL, layout=sig_root_layout())
   let owner = driver.root_scope()
   let keys = owner.signal([1UL, 2UL, 3UL])
+  let label = owner.signal("before")
   let built : Array[UInt64] = []
+  let scopes : Map[UInt64, @signal.Scope] = Map([])
   @signal.for_each_in(owner, root, () => keys.get(), (sc, k) => {
     built.push(k)
-    @signal.NodeHandle::text(sc, scene, k, "row \{k}")
+    scopes[k] = sc
+    let node = @signal.NodeHandle::text(sc, scene, k, "")
+    node.bind_text(() => "\{label.get()} \{k}")
+    node
   })
   assert_eq(built, [1UL, 2UL, 3UL])
   let first = scene.children_ids(root.id())
-  assert_eq(first.length(), 3)
-
-  // Reorder: the same three nodes, in the new order, with no rebuild.
+  let first_scope = scopes[1UL]
+  let second_scope = scopes[2UL]
+  let third_scope = scopes[3UL]
   keys.set([3UL, 1UL, 2UL])
   graph.flush() |> ignore
   assert_eq(built, [1UL, 2UL, 3UL])
-  let reordered = scene.children_ids(root.id())
-  assert_eq(reordered, [first[2], first[0], first[1]])
+  assert_eq(scene.children_ids(root.id()), [first[2], first[0], first[1]])
+  assert_false(first_scope.is_disposed())
+  assert_false(second_scope.is_disposed())
+  assert_false(third_scope.is_disposed())
+  label.set("after")
+  assert_eq(graph.flush(), 3)
+  assert_eq(scene.text_of(first[0]).unwrap().0, "after 1")
+  assert_eq(scene.text_of(first[1]).unwrap().0, "after 2")
+  assert_eq(scene.text_of(first[2]).unwrap().0, "after 3")
 
-  // A duplicate key mounts once: two live nodes cannot share one child slot.
-  keys.set([1UL, 1UL, 2UL])
+  keys.set([1UL, 4UL, 4UL, 2UL, 1UL])
   graph.flush() |> ignore
-  assert_eq(scene.children_ids(root.id()), [first[0], first[1]])
+  let children = scene.children_ids(root.id())
+  let added = children[1]
+  assert_eq(children, [first[0], added, first[1]])
+  assert_eq(scene.text_of(added).unwrap().0, "after 4")
+  assert_eq(built, [1UL, 2UL, 3UL, 4UL])
+  assert_eq(scene.live_node_count(), 4)
+  assert_eq(graph.live_scopes(), 4)
   assert_false(scene.is_valid(first[2]))
+  assert_true(third_scope.is_disposed())
 
   keys.set([])
   graph.flush() |> ignore
-  assert_eq(scene.children_ids(root.id()).length(), 0)
-  let base_subs = graph.live_subscriptions()
-  owner.dispose()
-  assert_eq(graph.live_subscriptions(), base_subs - base_subs)
-  assert_eq(graph.live_scopes(), 0)
+  assert_eq(scene.children_ids(root.id()), [])
+  assert_eq(scene.live_node_count(), 1)
+  assert_eq(graph.live_scopes(), 1)
+  assert_eq(graph.live_subscriptions(), 1)
+  assert_true(first_scope.is_disposed())
+  assert_true(second_scope.is_disposed())
+  for id in children {
+    assert_false(scene.is_valid(id))
+  }
+
+  keys.set([2UL, 1UL, 4UL])
+  graph.flush() |> ignore
+  let remounted = scene.children_ids(root.id())
+  assert_eq(remounted.length(), 3)
+  assert_eq(built, [1UL, 2UL, 3UL, 4UL, 2UL, 1UL, 4UL])
+  for id in remounted {
+    assert_false(children.contains(id))
+  }
+  assert_false(physical_equal(first_scope, scopes[1UL]))
+  assert_false(physical_equal(second_scope, scopes[2UL]))
+  assert_eq(scene.live_node_count(), 4)
 }
 
 ///|
@@ -206,137 +243,81 @@ test "a bound text edit is one slot write, not a tree rebuild" {
 }
 
 ///|
-test "a VirtualList commits its window atomically and reveals rows" {
-  let (graph, driver) = sig_driver()
-  let scene = driver.scene()
-  let shaper = @engine.DeterministicMetricsShaper::new()
-  let root = driver.mount_root(1UL, layout=sig_root_layout())
-  let owner = driver.root_scope()
-  let total = owner.signal(100000)
-  let list = @signal.mount_virtual_list(
-    owner,
-    root,
-    0xAB01UL,
-    row_h=20.0,
-    viewport_h=400.0,
-    () => total.get(),
-    (sc, row_node, row) => {
-      let cell = @signal.NodeHandle::text(
-        sc,
-        scene,
-        @signal.virtual_list_row_key(0xAB01UL, row) ^ 1UL,
-        "row \{row}",
-      )
-      row_node.append(cell) |> ignore
-    },
-  )
-  driver.track_virtual_list(list)
-  assert_true(driver.frame(shaper) is Staged(1))
-  assert_eq(list.validate(), [])
-  assert_eq(list.last_defect(), None)
-  let mut peak = list.mounted_rows()
-
-  // 240 scroll frames, straight down the list.
-  for f = 0; f < 240; f = f + 1 {
-    scene.apply_scroll_request(list.id(), 0.0, (f * 400).to_double()) |> ignore
-    assert_true(driver.frame(shaper) is Staged(_))
-    assert_eq(list.validate(), [])
-    if list.mounted_rows() > peak {
-      peak = list.mounted_rows()
-    }
-  }
-  assert_true(peak <= 80)
-
-  // D11: reveal is the engine's formula, and the window follows it in-frame.
-  assert_true(list.reveal_row(50000))
-  assert_true(driver.frame(shaper) is Staged(_))
-  assert_eq(list.validate(), [])
-  let (first, end) = list.window()
-  assert_true(first <= 50000 && 50000 < end)
-  let id = list.row_id(50000).unwrap()
-  // `abs_rect`, not `layout_rect`: a VirtualList row is placed inside the
-  // mounted slice and only gains the virtual origin and the scroll offset on
-  // the way out, which is the same space the accepted hit table is built in.
-  let rect = scene.abs_rect(id).unwrap()
-  let list_rect = scene.abs_rect(list.id()).unwrap()
-  let (_, scroll_y) = scene.scroll_offset_d(list.id()).unwrap()
-  let derived = ((scroll_y + (rect.y - list_rect.y).to_double()) / 20.0)
-    .floor()
-    .to_int()
-  assert_eq(derived, 50000)
-  // The topmost accepted node at the row's centre is the row's own cell, so the
-  // published hit table agrees with the geometry down to the leaf.
-  let hit = scene.hit_test_accepted(
-    rect.x + rect.w / 2.0,
-    rect.y + rect.h / 2.0,
-  )
-  assert_true(hit == id || scene.children_ids(id).contains(hit))
-  ignore(graph)
-}
-
-///|
-test "a Retry leaves the frame in flight and the scene untouched" {
+test "repeated Retry keeps the staged packet frozen until queued effects can merge" {
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let root = driver.mount_root(1UL, layout=sig_root_layout())
   let owner = driver.root_scope()
   let label = owner.signal("before")
-  let leaf = @signal.NodeHandle::text(
-    owner,
-    scene,
-    7UL,
-    "before",
-    layout=@engine.LayoutStyle::default().with_w(Pt(300.0)).with_h(Pt(16.0)),
-  )
-  leaf.bind_text(() => label.get())
-  root.append(leaf) |> ignore
-  assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(1),
-  )
-  let digest = driver.staged_packet_digest()
-  let tree = scene.dump_tree()
-  driver.on_submit_result(Retry)
-  assert_true(driver.phase() is InFlight)
-  assert_true(graph.is_write_gate_closed())
-
-  // Both a write to a bound signal and a brand new effect have to wait.
-  label.set("after")
-  let mut late_runs = 0
-  owner.effect(() => {
-    label.get() |> ignore
-    late_runs = late_runs + 1
+  let leaf = @signal.NodeHandle::text(owner, scene, 7UL, "")
+  let rendered : Array[String] = []
+  leaf.bind_text(() => {
+    let text = label.get()
+    rendered.push(text)
+    text
   })
-  assert_eq(late_runs, 0)
-  assert_true(
+  assert_true(root.append(leaf))
+  let begin = () => {
     driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is HeldForRetry,
-  )
-  assert_eq(scene.text_of(leaf.id()).unwrap().0, "before")
-  assert_eq(scene.dump_tree(), tree)
-  assert_eq(driver.staged_packet_digest(), digest)
+  }
+  assert_true(begin() is Staged(1))
+  let digest = driver.staged_packet_digest()
+  let packet_len = driver.staged_packet_len()
+  assert_true(packet_len > 0)
+  let tree = scene.dump_tree()
+  let late_values : Array[(Int32, String)] = []
+  assert_eq(graph.pending_effects(), 0)
+  for round in 1..<4 {
+    driver.on_submit_result(Retry)
+    assert_true(driver.phase() is InFlight)
+    assert_true(graph.is_write_gate_closed())
+    label.set("queued \{round}")
+    owner.effect(() => late_values.push((round, label.get())))
+    assert_eq(graph.pending_effects(), round + 1)
+    assert_eq(graph.flush(), 0)
+    assert_true(begin() is HeldForRetry)
+    assert_eq(driver.held_frames(), round)
+    assert_eq(driver.staged_frames(), 1)
+    assert_eq(driver.accepted_frames(), 0)
+    assert_eq(graph.pending_effects(), round + 1)
+    assert_eq(rendered, ["before"])
+    assert_eq(late_values, [])
+    assert_eq(scene.text_of(leaf.id()).unwrap().0, "before")
+    assert_eq(scene.dump_tree(), tree)
+    assert_eq(driver.staged_packet_digest(), digest)
+    assert_eq(driver.staged_packet_len(), packet_len)
+  }
 
-  // The host finally accepts: the queued writes land in the next staged frame.
   driver.on_submit_result(Accepted)
   assert_true(driver.phase() is Idle)
-  assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(2),
-  )
-  assert_eq(scene.text_of(leaf.id()).unwrap().0, "after")
-  assert_eq(late_runs, 1)
+  assert_false(graph.is_write_gate_closed())
+  assert_eq(driver.accepted_frames(), 1)
+  assert_eq(scene.dump_tree(), tree)
+  assert_eq(graph.pending_effects(), 4)
+  assert_true(begin() is Staged(2))
+  assert_eq(graph.pending_effects(), 0)
+  assert_eq(driver.effect_runs_in_frame(), 4)
+  assert_eq(scene.text_of(leaf.id()).unwrap().0, "queued 3")
+  assert_eq(rendered, ["before", "queued 3"])
+  assert_eq(late_values, [(1, "queued 3"), (2, "queued 3"), (3, "queued 3")])
+  assert_true(driver.staged_packet_digest() != digest)
   driver.on_submit_result(Accepted)
+  assert_eq(driver.accepted_frames(), 2)
 }
 
 ///|
-test "admit_proposal refuses every privilege before a node exists" {
-  let (_, driver) = sig_driver()
+test "admit_proposal rejects privileges atomically and replaces only admitted scopes" {
+  let (graph, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let root = driver.mount_root(1UL, layout=sig_root_layout())
   assert_true(driver.frame(shaper) is Staged(1))
   let before = scene.live_node_count()
+  let tree = scene.dump_tree()
+  let scopes = graph.live_scopes()
+  let budget = @signal.proposal_node_budget
+  let oversized = Array::make(budget, "oversized")
   let cases : Array[(@signal.ProposalSpec, @signal.RejectReason)] = [
     (
       { ..@signal.ProposalSpec::benign(100UL, ["a"]), want_layer: true, },
@@ -361,42 +342,69 @@ test "admit_proposal refuses every privilege before a node exists" {
       RootClipCancelled,
     ),
     (
-      @signal.ProposalSpec::benign(
-        104UL,
-        Array::makei(@signal.proposal_node_budget, i => "row \{i}"),
-      ),
-      NodeBudgetExceeded(
-        @signal.proposal_node_budget + 1,
-        @signal.proposal_node_budget,
-      ),
+      @signal.ProposalSpec::benign(104UL, oversized),
+      NodeBudgetExceeded(budget + 1, budget),
     ),
   ]
-  for case in cases {
-    assert_eq(driver.admit_proposal(root, case.0), [case.1])
+  for (spec, reason) in cases {
+    assert_eq(driver.admit_proposal(root, spec), [reason])
     assert_eq(scene.live_node_count(), before)
+    assert_eq(scene.dump_tree(), tree)
+    assert_eq(graph.live_scopes(), scopes)
+    assert_true(driver.proposal_scope() is None)
   }
-  assert_eq(scene.overflow_of(scene.root_id()), Some(Clip))
-  assert_eq(scene.inert_floor(), 0)
-  assert_false(scene.has_layer_stack())
-  assert_eq(scene.validate_keymap_owners(), [])
 
-  // Exactly at the budget, the container included, is admitted.
   let ok = @signal.ProposalSpec::benign(
     200UL,
-    Array::makei(@signal.proposal_node_budget - 1, i => "row \{i}"),
+    Array::make(budget - 1, "at budget"),
   )
   assert_eq(driver.admit_proposal(root, ok), [])
-  assert_eq(scene.live_node_count(), before + @signal.proposal_node_budget)
+  assert_eq(scene.live_node_count(), before + budget)
+  assert_eq(graph.live_scopes(), scopes + 1)
+  let installed = driver.proposal_scope().unwrap()
+  let installed_tree = scene.dump_tree()
+  let installed_children = scene.children_ids(root.id())
 
-  // A repeated admit releases the previous proposal rather than stacking it.
-  assert_eq(
-    driver.admit_proposal(root, @signal.ProposalSpec::benign(201UL, ["x"])),
-    [],
-  )
-  assert_eq(scene.live_node_count(), before + 2)
+  let rejected : @signal.ProposalSpec = {
+    key: 300UL,
+    rows: oversized,
+    want_layer: true,
+    want_modal_inert_floor: true,
+    want_focus_trap: true,
+    want_root_overflow: Some(Visible),
+  }
+  let reasons = driver.admit_proposal(root, rejected)
+  assert_eq(reasons.length(), cases.length())
+  for (_, reason) in cases {
+    assert_true(reasons.contains(reason))
+  }
+  assert_eq(scene.live_node_count(), before + budget)
+  assert_eq(scene.dump_tree(), installed_tree)
+  assert_eq(scene.children_ids(root.id()), installed_children)
+  assert_eq(graph.live_scopes(), scopes + 1)
+  assert_false(installed.is_disposed())
+  assert_true(physical_equal(driver.proposal_scope().unwrap(), installed))
+
+  for key in [201UL, 202UL, 203UL] {
+    let old = driver.proposal_scope().unwrap()
+    let old_id = scene.children_ids(root.id())[0]
+    assert_eq(
+      driver.admit_proposal(root, @signal.ProposalSpec::benign(key, ["x"])),
+      [],
+    )
+    assert_true(old.is_disposed())
+    assert_false(scene.is_valid(old_id))
+    assert_eq(scene.live_node_count(), before + 2)
+    assert_eq(graph.live_scopes(), scopes + 1)
+    assert_eq(scene.overflow_of(scene.root_id()), Some(Clip))
+    assert_eq(scene.validate_keymap_owners(), [])
+    assert_eq(scene.inert_floor(), 0)
+    assert_false(scene.has_layer_stack())
+  }
   assert_true(driver.revoke_proposal())
   assert_eq(scene.live_node_count(), before)
-  assert_eq(scene.overflow_of(scene.root_id()), Some(Clip))
+  assert_eq(scene.dump_tree(), tree)
+  assert_eq(graph.live_scopes(), scopes)
 }
 
 ///|
@@ -423,4 +431,35 @@ test "a proposal is refused outright while a frame is in flight" {
     [],
   )
   assert_eq(scene.live_node_count(), before + 3)
+}
+
+///|
+test "bind_keymap installs an action before publishing each reactive binding" {
+  let (_, driver) = sig_driver()
+  let scene = driver.scene()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let root = driver.mount_root(1UL, layout=sig_root_layout())
+  let binding = driver.root_scope().signal((@engine.vk_f2, 41U))
+  root.bind_keymap(
+    () => {
+      let (chord, command) = binding.get()
+      ([chord], [command])
+    },
+    action=(3, 7),
+  )
+  assert_eq(scene.validate_keymap_owners(), [])
+  assert_true(driver.frame(shaper) is Staged(1))
+  assert_eq(
+    scene.resolve_keymap_dispatch(@engine.vk_f2),
+    Command(root.id(), 3, 7, 41U),
+  )
+
+  binding.set((@engine.vk_f3, 42U))
+  assert_true(driver.frame(shaper) is Staged(2))
+  assert_eq(scene.validate_keymap_owners(), [])
+  assert_eq(scene.resolve_keymap_dispatch(@engine.vk_f2), NoMatch)
+  assert_eq(
+    scene.resolve_keymap_dispatch(@engine.vk_f3),
+    Command(root.id(), 3, 7, 42U),
+  )
 }

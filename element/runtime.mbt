@@ -135,7 +135,13 @@ pub struct Runtime[State, Msg] {
   priv mut unsupported_feature_halted : Bool
   priv mut last_submit_rejected : Bool
   priv mut last_accepted_sidecar : FixedArray[Byte]
-  priv mut inspector_capture : Bool
+  // The eager `Accepted`-boundary capture, held as the function `set_inspector_capture`
+  // installed rather than as a flag. `Scene::capture_inspector_snapshot` reaches the whole
+  // audit and NBFP decoder stack, so a statically reachable call site linked it into every
+  // app whether or not that app ever turns the Inspector on. Behind an `Option` the call
+  // lives inside `set_inspector_capture`'s body, which is only instantiated for an app that
+  // actually calls it.
+  priv mut inspector_capture : ((FixedArray[Byte], FixedArray[Byte], UInt32) -> @engine.InspectorSnapshot)?
   priv mut last_accepted_inspector_snapshot : @engine.InspectorSnapshot?
   priv icon_cache : Map[String, @engine.IconMetrics]
   priv mut cached_icon_epoch : UInt32
@@ -250,7 +256,7 @@ pub fn[State, Msg] Runtime::new(
     unsupported_feature_halted: false,
     last_submit_rejected: false,
     last_accepted_sidecar: FixedArray::make(0, b'\x00'),
-    inspector_capture: false,
+    inspector_capture: None,
     last_accepted_inspector_snapshot: None,
     icon_cache: Map([]),
     cached_icon_epoch: 0U,
@@ -445,8 +451,13 @@ pub fn[State, Msg] Runtime::set_inspector_capture(
   self : Runtime[State, Msg],
   enabled : Bool,
 ) -> Unit {
-  self.inspector_capture = enabled
-  if !enabled {
+  if enabled {
+    let scene = self.scene
+    self.inspector_capture = Some((base, sidecar, caps) => {
+      scene.capture_inspector_snapshot(base, sidecar, caps, stale=false)
+    })
+  } else {
+    self.inspector_capture = None
     self.last_accepted_inspector_snapshot = None
   }
 }
@@ -490,7 +501,7 @@ pub fn[State, Msg] Runtime::capture_inspector_snapshot(
       self.host_caps,
       stale=false,
     )
-    if self.inspector_capture {
+    if self.inspector_capture is Some(_) {
       self.last_accepted_inspector_snapshot = Some(snap)
       return Some(snap.clone(stale=false))
     }
@@ -4388,15 +4399,12 @@ fn[State, Msg, H : HostOutboundPort] Runtime::frame_settle_final_result(
     self.scene.publish_accepted_keymap()
     ignore(self.sync_tooltip())
     // Freeze immutable InspectorSnapshot at the clean Accepted boundary BEFORE on_exit_done can dirty view.
-    if self.inspector_capture {
-      self.last_accepted_inspector_snapshot = Some(
-        self.scene.capture_inspector_snapshot(
-          base_snapshot,
-          sidecar_snapshot,
-          self.host_caps,
-          stale=false,
-        ),
-      )
+    match self.inspector_capture {
+      Some(capture) =>
+        self.last_accepted_inspector_snapshot = Some(
+          capture(base_snapshot, sidecar_snapshot, self.host_caps),
+        )
+      None => ()
     }
     if self.ax_capture {
       let (ax_snap, ax_binds) = self.build_ax_snapshot_with_bindings()

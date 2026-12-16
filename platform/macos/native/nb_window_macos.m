@@ -652,10 +652,12 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @interface NbWindowContext : NSObject
 // Until the window is first reported visible, the last Accepted packet is kept so the host can
 // present it again then: drawables presented before the window server shows the window are
-// dropped (presentedTime == 0), and the app may not draw again until much later.
+// dropped (presentedTime == 0), and the app may not draw again until much later. The packet is
+// only replayed while the window metrics it was laid out for are still current.
 @property(nonatomic, assign) BOOL firstExposurePending;
 @property(nonatomic, strong) NSData *firstExposureBase;
 @property(nonatomic, strong) NSData *firstExposureSidecar;
+@property(nonatomic, assign) uint32_t firstExposureMetricsGen;
 @property(nonatomic, strong) NbToolbar *toolbarController;
 @property(nonatomic, strong) NbAppContext *app;
 @property(nonatomic, strong) NbResourceDomain *domain;
@@ -2580,6 +2582,19 @@ int64_t nb_host_window_create_ex(
     if (app.windowIdExhausted || app.nextWindowId == 0U) {
       return 0;
     }
+    if (g_nb_foreground_app != nil && g_nb_foreground_app != app) {
+      return 0;
+    }
+    // Connecting to the window server overlaps the device that `NbAppContext` creates off the
+    // main thread. Nothing is claimed (foreground pump, delegate, menu) until the pipelines are
+    // ready, so a context without Metal leaves the process free for another one.
+    (void)[NSApplication sharedApplication];
+    os_unfair_lock_lock(&app->_lock);
+    BOOL pipes_ok = [app ensurePipelinesReady];
+    os_unfair_lock_unlock(&app->_lock);
+    if (!pipes_ok) {
+      return 0;
+    }
     if (!nb_bootstrap_nsapp_if_needed(app)) {
       return 0;
     }
@@ -2640,15 +2655,6 @@ int64_t nb_host_window_create_ex(
       }
     }
     [nsWin setReleasedWhenClosed:NO];
-    // Waits for the device that `NbAppContext` creates off the main thread, so the AppKit
-    // bootstrap and window creation above overlap it.
-    os_unfair_lock_lock(&app->_lock);
-    BOOL pipes_ok = [app ensurePipelinesReady];
-    os_unfair_lock_unlock(&app->_lock);
-    if (!pipes_ok) {
-      [nsWin close];
-      return 0;
-    }
     [nsWin setTitle:title];
     [nsWin setAcceptsMouseMovedEvents:YES];
     if (!isAux) {
@@ -2990,6 +2996,7 @@ int32_t nb_host_window_submit_ext(
       ctx.firstExposureSidecar = nil;
     }
     if (res == NB_SUBMIT_ACCEPTED && ctx.firstExposurePending) {
+      ctx.firstExposureMetricsGen = ctx.metricsGen;
       ctx.firstExposureBase = [NSData dataWithBytes:base_bytes length:(NSUInteger)base_len];
       ctx.firstExposureSidecar =
           (sidecar_bytes != NULL && sidecar_len > 0)
@@ -3009,7 +3016,8 @@ static void nb_window_present_first_exposure(NbWindowContext *ctx) {
   NSData *sidecar = ctx.firstExposureSidecar;
   ctx.firstExposureBase = nil;
   ctx.firstExposureSidecar = nil;
-  if (base == nil || ctx.inLiveResize || nb_window_has_presented(ctx)) {
+  if (base == nil || ctx.inLiveResize || ctx.firstExposureMetricsGen != ctx.metricsGen ||
+      nb_window_has_presented(ctx)) {
     return;
   }
   // The same packet was already Accepted; a non-Accepted result here (metrics changed, shapes

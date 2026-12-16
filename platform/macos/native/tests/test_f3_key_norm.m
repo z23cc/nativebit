@@ -466,7 +466,68 @@ static void test_first_exposure_represent(void) {
   assert(submit_window_packet(winH, nb_build_window_packet(ctx, 2U)) == NB_SUBMIT_ACCEPTED);
   assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
   nb_host_window_destroy(winH);
+
+  // 4. A packet laid out for metrics that have since changed is not replayed; a newer Accepted
+  //    packet for the current metrics replaces it and is.
+  winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  nb_host_domain_gpu_stats_reset(domainH);
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
+  assert(wait_gpu_samples(domainH, 1ULL) == 1ULL);
+  uint32_t gen = ctx.metricsGen;
+  nb_host_window_set_unified_titlebar(winH, 1);
+  assert(ctx.metricsGen != gen);
+  assert(ctx.firstExposurePending && ctx.firstExposureBase != nil);
+  nb_window_present_first_exposure(ctx);
+  assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  usleep(100000);
+  assert(wait_gpu_samples(domainH, 2ULL) == 1ULL);
+  nb_host_window_destroy(winH);
+
+  winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  nb_host_domain_gpu_stats_reset(domainH);
+  assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
+  gen = ctx.metricsGen;
+  nb_host_window_set_unified_titlebar(winH, 1);
+  assert(ctx.metricsGen != gen);
+  NSData *relaid = nb_build_window_packet(ctx, 2U);
+  assert(submit_window_packet(winH, relaid) == NB_SUBMIT_ACCEPTED);
+  assert([ctx.firstExposureBase isEqualToData:relaid]);
+  assert(ctx.firstExposureMetricsGen == ctx.metricsGen);
+  assert(wait_gpu_samples(domainH, 2ULL) == 2ULL);
+  nb_window_present_first_exposure(ctx);
+  assert(wait_gpu_samples(domainH, 3ULL) == 3ULL);
+  nb_host_window_destroy(winH);
   nb_host_app_destroy(appH);
+}
+
+// A first window that fails on the pipelines must leave the process unclaimed: no foreground
+// pump, application delegate or menu, so another context can still open its windows.
+static void test_failed_first_window_claims_nothing(void) {
+  assert(g_nb_foreground_app == nil);
+  int64_t appA = nb_host_app_create();
+  assert(appA != 0);
+  NbAppContext *a = (__bridge NbAppContext *)(void *)(uintptr_t)appA;
+  a.pipelinesAttempted = YES;
+  a.corePipelinesReady = NO;
+  assert(nb_host_window_create(appA, NULL, 0, 64, 48) == 0);
+  assert(!a.appBootstrapped && !a.ownsForegroundPump);
+  assert(g_nb_foreground_app == nil);
+
+  int64_t appB = nb_host_app_create();
+  assert(appB != 0);
+  NbAppContext *b = (__bridge NbAppContext *)(void *)(uintptr_t)appB;
+  int64_t winB = nb_host_window_create(appB, NULL, 0, 64, 48);
+  assert(winB != 0);
+  assert(b.appBootstrapped && b.ownsForegroundPump && g_nb_foreground_app == b);
+  assert(nb_host_window_create(appA, NULL, 0, 64, 48) == 0);
+  nb_host_window_destroy(winB);
+  nb_host_app_destroy(appB);
+  nb_host_app_destroy(appA);
+  assert(g_nb_foreground_app == nil);
 }
 
 static void assert_toolbar_action(int64_t appH, uint32_t windowId, uint32_t index) {
@@ -2000,7 +2061,8 @@ int main(void) {
     test_native_close_request();
     test_native_toolbar();
     test_first_exposure_represent();
-    printf("F3_AND_P32_HOST_TEST_PASS (32/32)\n");
+    test_failed_first_window_claims_nothing();
+    printf("F3_AND_P32_HOST_TEST_PASS (33/33)\n");
     return 0;
   }
 }

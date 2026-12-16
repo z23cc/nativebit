@@ -702,6 +702,7 @@ pub fn[T : TextLayoutPort] Scene::layout(
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   self.layout_sized_root(self.root.idx, vw, vh, shaper)
+  self.clear_all_layout_dirty()
 }
 
 ///|

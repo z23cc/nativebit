@@ -478,6 +478,7 @@ pub fn Scene::sync_cold_after_reconcile(
   scold.focus_scope_flags.clear()
   scold.focus_group_mode.clear()
   scold.keymaps.clear()
+  self.keymap_dirty = true
   scold.key_primary.clear()
   scold.key_dups.clear()
   scold.dup_key_count = 0
@@ -576,6 +577,12 @@ pub fn Scene::duplicate_key_count(self : Scene) -> Int32 {
 /// `examples/web_preview`'s `wasm-gc` call graph 100% free of keymap code.
 pub fn Scene::publish_accepted_keymap(self : Scene) -> Unit {
   let scold = self.ensure_cold()
+  // ADR-2: flatten only when something the snapshot captures actually moved. A pure paint
+  // or shape-preserving text frame republishes nothing.
+  if !self.keymap_dirty && scold.accepted_keymap is Some(_) {
+    return
+  }
+  self.keymap_dirty = false
   let n_slots = self.slot_gen.length()
   let snap : AcceptedKeymapSnapshot = match scold.accepted_keymap {
     Some(s) => {

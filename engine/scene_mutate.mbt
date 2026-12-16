@@ -40,10 +40,14 @@ fn Scene::is_relayout_boundary(self : Scene, slot : Int32) -> Bool {
 /// `dirty_layout` so the next `Scene::layout` runs a full pass.
 fn Scene::mark_slot_layout_dirty(self : Scene, slot : Int32) -> Unit {
   if self.is_relayout_boundary(slot) {
-    if (self.node_dirty[slot] & node_dirty_self_layout) == node_dirty_none {
-      self.node_dirty[slot] = self.node_dirty[slot] | node_dirty_self_layout
+    // Queue membership has its OWN bit. Gating on `node_dirty_self_layout` would drop this
+    // change whenever an earlier non-boundary invalidation had already raised that bit
+    // without ever enqueuing the slot.
+    if (self.node_dirty[slot] & node_dirty_queued) == node_dirty_none {
+      self.node_dirty[slot] = self.node_dirty[slot] | node_dirty_queued
       self.relayout_leaves.push(slot)
     }
+    self.node_dirty[slot] = self.node_dirty[slot] | node_dirty_self_layout
     let mut p = self.parents[slot]
     while p >= 0 {
       if (self.node_dirty[p] & node_dirty_subtree_layout) != node_dirty_none {
@@ -121,10 +125,11 @@ fn[T : TextLayoutPort] Scene::flush_relayout_boundaries(
     if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
       continue
     }
-    if (self.node_dirty[slot] & node_dirty_self_layout) == node_dirty_none {
+    if (self.node_dirty[slot] & node_dirty_queued) == node_dirty_none {
       continue
     }
     if !self.is_relayout_boundary(slot) {
+      self.node_dirty[slot] = self.node_dirty[slot] & node_dirty_queued.lnot()
       // Demoted since the change was recorded: fall back to full invalidation.
       self.invalidate_measure_chain(slot)
       self.dirty = self.dirty | dirty_layout | dirty_hit
@@ -149,7 +154,7 @@ fn[T : TextLayoutPort] Scene::flush_relayout_boundaries(
       shaper,
     )
     self.node_dirty[slot] = self.node_dirty[slot] &
-      node_dirty_self_layout.lnot()
+      (node_dirty_self_layout | node_dirty_queued).lnot()
     // `publish_accepted_snapshot` freezes rect, inner_clip and `scrollable`, so the bit is
     // set here only when a value it actually reads moved.
     let after = self.rects[slot]
@@ -175,9 +180,6 @@ fn[T : TextLayoutPort] Scene::flush_relayout_boundaries(
 }
 
 ///|
-/// Drop the boundary queue when a full pass is about to subsume it. The per-node bits MUST
-/// be cleared with it, otherwise a later change to the same slot would see a stale
-/// `node_dirty_self_layout` and skip re-queuing itself.
 /// Hand every queued boundary to a full pass by invalidating its ancestor chain, which the
 /// boundary route deliberately skipped. Used by layout entries that cannot run the in-place
 /// re-placement themselves (the ordered Overlay stack).
@@ -192,15 +194,36 @@ fn Scene::force_relayout_queue(self : Scene) -> Unit {
 }
 
 ///|
+/// Drop the boundary queue when a full pass is about to subsume it, clearing the membership
+/// bit so a later change to the same slot queues itself again.
 fn Scene::drain_relayout_queue(self : Scene) -> Unit {
   for i = 0; i < self.relayout_leaves.length(); i = i + 1 {
     let slot = self.relayout_leaves[i]
     if slot >= 0 && slot < self.node_dirty.length() {
-      self.node_dirty[slot] = self.node_dirty[slot] &
-        node_dirty_self_layout.lnot()
+      self.node_dirty[slot] = self.node_dirty[slot] & node_dirty_queued.lnot()
     }
   }
   self.relayout_leaves.clear()
+}
+
+///|
+/// A full pass re-places every node, so no per-node layout change stays outstanding.
+/// Keeping these bits honest is what lets `node_dirty_bits` be trusted as a diagnostic.
+fn Scene::clear_all_layout_dirty(self : Scene) -> Unit {
+  let mask = (node_dirty_self_layout | node_dirty_subtree_layout).lnot()
+  for i = 0; i < self.node_dirty.length(); i = i + 1 {
+    self.node_dirty[i] = self.node_dirty[i] & mask
+  }
+}
+
+///|
+/// True when `Scene::layout` still has work to do.
+///
+/// A frontend must call `Scene::layout` whenever this is `true`, NOT merely when
+/// `dirty_layout` is set: a change inside a Relayout Boundary deliberately leaves
+/// `dirty_layout` clear and is settled by the in-place re-placement queue instead.
+pub fn Scene::needs_layout(self : Scene) -> Bool {
+  (self.dirty & dirty_layout) != 0U || !self.relayout_leaves.is_empty()
 }
 
 ///|
@@ -289,6 +312,7 @@ pub fn Scene::set_root_node(self : Scene, id : StableId) -> Bool {
   self.root = id
   self.measure_cache[id.idx].placed_nodes = 0UL
   self.dirty = self.dirty | dirty_layout | dirty_paint | dirty_hit
+  self.keymap_dirty = true
   self.mutated_since_accept = true
   true
 }
@@ -408,6 +432,7 @@ pub fn Scene::remove_subtree(self : Scene, id : StableId) -> Bool {
     self.mark_structural_change(parent)
   } else {
     self.dirty = self.dirty | dirty_layout | dirty_paint | dirty_hit
+    self.keymap_dirty = true
     self.mutated_since_accept = true
   }
   true
@@ -478,6 +503,7 @@ pub fn Scene::replace_children(
 fn Scene::mark_structural_change(self : Scene, parent_slot : Int32) -> Unit {
   self.invalidate_measure_chain(parent_slot)
   self.dirty = self.dirty | dirty_layout | dirty_paint | dirty_hit
+  self.keymap_dirty = true
   self.mutated_since_accept = true
 }
 
@@ -621,7 +647,9 @@ pub fn Scene::set_text_style(
     self.dirty = self.dirty | dirty_paint
     self.mutated_since_accept = true
   } else {
-    self.retire_shape(slot)
+    // A colour-only change must NOT retire the shape: `write_node_fields` keeps it too
+    // (only a `code_spans` change retires, because per-span colours live in the host shape),
+    // and retiring here would leave `shaped[slot] = None` with no re-shape scheduled.
     self.mark_slot_paint_dirty(slot)
   }
   true
@@ -659,6 +687,8 @@ pub fn Scene::set_action(
     return false
   }
   self.apply_slot_action(slot, scope, action)
+  // `AcceptedKeymapNode` carries `action_scope` / `action_slot`.
+  self.keymap_dirty = true
   self.mark_slot_paint_dirty(slot)
   self.mark_slot_hit_dirty(slot)
   true
@@ -681,6 +711,10 @@ pub fn Scene::set_control_flags(
     (flags & ctrl_editable_text) ||
     (old & ctrl_virtual_list) != (flags & ctrl_virtual_list)
   self.apply_slot_control_flags(slot, flags)
+  if (old & ctrl_disabled) != (flags & ctrl_disabled) {
+    // `publish_keymap_dfs` drops the bindings and `scope_dismissible` of a disabled node.
+    self.keymap_dirty = true
+  }
   let _ = self.sync_slot_state_and_resolve(slot)
   if layout_changed {
     self.invalidate_measure_chain(slot)
@@ -707,7 +741,9 @@ pub fn Scene::set_text_target(
     return false
   }
   self.text_slot[owner.idx] = target.idx
+  // Paint too, so a frontend that only wakes on paint / layout / scroll still presents it:
+  // `dirty_hit` alone records snapshot staleness and never asks for a frame.
+  self.mark_slot_paint_dirty(owner.idx)
   self.mark_slot_hit_dirty(owner.idx)
-  self.mutated_since_accept = true
   true
 }

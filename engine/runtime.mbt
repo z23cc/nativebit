@@ -875,7 +875,7 @@ fn Scene::scroll_slot_by(
     self.scroll_y[slot] = new_y
     self.scroll_pending_settle[slot] = true
     self.last_scrolled_slot = slot
-    self.dirty = self.dirty | dirty_scroll | dirty_paint
+    self.dirty = self.dirty | dirty_scroll | dirty_paint | dirty_hit
     self.mutated_since_accept = true
     true
   } else {

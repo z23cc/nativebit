@@ -389,6 +389,11 @@ pub let node_dirty_subtree_paint : Byte = 0x08
 pub let node_dirty_hit : Byte = 0x10
 
 ///|
+/// This node is currently enqueued for in-place Relayout Boundary re-placement. Tracked
+/// separately from `node_dirty_self_layout`, which only records that a change happened.
+pub let node_dirty_queued : Byte = 0x20
+
+///|
 /// Single retained `Scene` indexed by generational `StableId(idx, gen)`.
 /// Satisfies R1, R2, R3 strictly (zero closures, zero generics, integer IDs only).
 pub struct Scene {
@@ -459,6 +464,11 @@ pub struct Scene {
   priv accepted_hits : Array[AcceptedHitEntry]
   // Cumulative `accepted_hits` rebuilds, so tests can pin the `dirty_hit` skip behaviour.
   priv mut accepted_hits_rebuilds : UInt32
+  // Set whenever anything `publish_keymap_dfs` bakes into `AcceptedKeymapSnapshot` changes:
+  // bindings, scope flags, `action_*`, `ctrl_disabled`, structure or the layer set. Lives on
+  // `Scene` rather than in the cold tables so `reconcile` can raise it without pulling
+  // `SceneColdState` into `examples/web_preview`'s call graph.
+  priv mut keymap_dirty : Bool
   priv mut accepted_frame_id : UInt32
   priv mut accepted_viewport_w_pt : Float
   priv mut accepted_viewport_h_pt : Float
@@ -552,6 +562,7 @@ pub fn Scene::new() -> Scene {
     stale_shape_ids: [],
     accepted_hits: [],
     accepted_hits_rebuilds: 0U,
+    keymap_dirty: true,
     accepted_frame_id: 0U,
     accepted_viewport_w_pt: 0.0,
     accepted_viewport_h_pt: 0.0,
@@ -1104,8 +1115,9 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
 pub fn Scene::reconcile(self : Scene, arena : FrameArena) -> Unit {
   self.mutated_since_accept = true
   // A whole-tree diff rewrites keys, links, actions, flags and style ids across the scene,
-  // so the frozen hit snapshot is always republished on the next Accepted frame.
+  // so both frozen snapshots are always republished on the next Accepted frame.
   self.dirty = self.dirty | dirty_hit
+  self.keymap_dirty = true
   if arena.root < 0 {
     if self.is_valid(self.root) {
       self.free_subtree(self.root.idx)

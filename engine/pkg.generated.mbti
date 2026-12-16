@@ -187,6 +187,8 @@ pub let node_dirty_hit : Byte
 
 pub let node_dirty_none : Byte
 
+pub let node_dirty_queued : Byte
+
 pub let node_dirty_self_layout : Byte
 
 pub let node_dirty_self_paint : Byte
@@ -1168,6 +1170,7 @@ pub fn Scene::mark_exit_done_dispatched(Self, StableId) -> Unit
 pub fn Scene::materialize_presented_caret(Self, StableId, CaretGeometry?, Float, Float) -> CaretGeometry?
 pub fn Scene::measure_cache_stats(Self) -> (Int32, Int32)
 pub fn Scene::needs_ext_encode(Self) -> Bool
+pub fn Scene::needs_layout(Self) -> Bool
 pub fn Scene::needs_presented_encode(Self) -> Bool
 pub fn Scene::negotiated_caps(Self) -> UInt32
 pub fn Scene::new() -> Self

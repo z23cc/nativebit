@@ -131,6 +131,9 @@ fn Scene::cold_release_walk(
       }
     None => ()
   }
+  if scold.keymaps.contains(pk) || scold.focus_scope_flags.contains(pk) {
+    self.keymap_dirty = true
+  }
   scold.focus_scope_flags.remove(pk)
   scold.focus_group_mode.remove(pk)
   scold.focus_group_last.remove(pk)
@@ -172,6 +175,7 @@ fn Scene::cold_prune_after_release(self : Scene) -> Unit {
   }
   scold.inert_floor = floor
   scold.has_layer_stack = !scold.layers.is_empty()
+  self.keymap_dirty = true
 }
 
 ///|
@@ -198,6 +202,7 @@ pub fn Scene::set_focus_scope(
   } else {
     scold.focus_scope_flags[pk] = flags
   }
+  self.keymap_dirty = true
   if (prev & scope_autofocus) == 0U && (flags & scope_autofocus) != 0U {
     scold.pending_autofocus_scopes.push(id)
   }
@@ -278,9 +283,11 @@ pub fn Scene::set_keymap(
       return false
     }
     scold.keymaps.remove(pk)
+    self.keymap_dirty = true
     return true
   }
   scold.keymaps[pk] = (out_chords, out_cmds)
+  self.keymap_dirty = true
   true
 }
 

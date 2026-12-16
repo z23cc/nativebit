@@ -89,6 +89,10 @@ pub struct VirtualListHandle {
   priv mut first_row : Int32
   priv mut end_row : Int32
   priv mut bucket : Int32
+  /// `total_rows` as the engine last received it. The window is a subrange, so
+  /// it can stay put while the row count moves under it — and the row count is
+  /// what `max_scroll` is derived from.
+  priv mut committed_total : Int32
   priv mut commits : Int32
   priv mut last_defect : @engine.VirtualListDefect?
 }
@@ -193,6 +197,7 @@ pub fn mount_virtual_list(
     first_row: 0,
     end_row: 0,
     bucket: 0,
+    committed_total: -1,
     commits: 0,
     last_defect: None,
   }
@@ -283,10 +288,14 @@ fn VirtualListHandle::apply_bucket(
     overscan=self.overscan,
     stride=self.stride,
   )
+  // `total_rows` is part of the committed state, not just an input to the
+  // window: the window is a subrange, so it can stay put while the row count
+  // moves under it, and the engine derives `vl_total_h` — and therefore
+  // `max_scroll` — from the count alone.
   if first == self.first_row &&
     end == self.end_row &&
     safe_bucket == self.bucket &&
-    self.commits > 0 {
+    self.total_rows == self.committed_total {
     return false
   }
   let graph = self.owner.graph()
@@ -346,6 +355,7 @@ fn VirtualListHandle::apply_bucket(
       self.first_row = first
       self.end_row = end
       self.bucket = safe_bucket
+      self.committed_total = self.total_rows
       self.commits = self.commits + 1
       true
     }

@@ -323,9 +323,18 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
 /// Settles the frame.
 ///
 /// `Accepted` promotes the staged hit and keymap tables and reopens the write
-/// gate. Every other result deliberately leaves the frame in flight, so the next
-/// `begin_frame` reports `HeldForRetry` instead of staging newer state over a
-/// packet the host is still holding.
+/// gate.
+///
+/// `Retry` means "send that packet again": the frame deliberately stays in
+/// flight, so the next `begin_frame` reports `HeldForRetry` rather than staging
+/// newer state over a packet the host is still holding. That is the whole
+/// double-buffering guarantee.
+///
+/// Every other result asks for a *different* packet — `NeedFull`,
+/// `NeedReshape` and `NeedIconRefresh` all mark the scene dirty inside
+/// `Scene::on_submit_result`, and `UnsupportedFeature` retires the frame. The
+/// gate therefore reopens so the next `begin_frame` can re-stage, but the
+/// accepted tables are NOT promoted: nothing was accepted.
 pub fn SceneDriver::on_submit_result(
   self : SceneDriver,
   res : @engine.SubmitResult,
@@ -337,6 +346,8 @@ pub fn SceneDriver::on_submit_result(
   if res is Accepted {
     self.scene.publish_accepted_keymap()
     self.accepted = self.accepted + 1
+  }
+  if !(res is Retry) {
     self.phase = Idle
     self.graph.write_gate_closed = false
   }

@@ -191,9 +191,16 @@ export async function instantiateTsxApp(bytes, {
 
 /** Mounts a TSX bundle on a browser canvas. Supply the bundle's default export
  *  as app and the matching row_templates.ir.json as templatesJson.
+ *
+ *  Frames are scheduled only on demand: input, wake(), or a step that asks for
+ *  another. beforeStep runs ahead of every step, so the page can feed the
+ *  module what arrived since the last one; returning true asks for one more
+ *  frame. afterStep runs once a step is through, so the page can act on what
+ *  it left (send its requests, arm a timer) without another frame. Their
+ *  exceptions go to onError. rafCount counts the frames scheduled.
  */
 export async function startTsxApp(canvas, mirror, wasmURL, {
-  app, templatesJson, forceTextarea = false, onError,
+  app, templatesJson, forceTextarea = false, onError, beforeStep, afterStep,
 } = {}) {
   const view = canvas.ownerDocument.defaultView;
   const response = await view.fetch(wasmURL);
@@ -204,7 +211,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
   const fonts = canvas.ownerDocument.fonts;
   const shaper = createShaper(), renderer = createRenderer(canvas, shaper);
   let session, input, ax, observer, resolution, lastSize;
-  let pending = 0, disposed = false, stepping = false;
+  let pending = 0, rafCount = 0, disposed = false, stepping = false;
   const push = (name, ...args) => {
     if (disposed || !session) return;
     if (name === "nb_wb_push_scroll") args[7] = now();
@@ -212,7 +219,9 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
     session.push(name.slice("nb_wb_".length), ...args);
   };
   function wake() {
-    if (!disposed && !pending) pending = view.requestAnimationFrame(step);
+    if (disposed || pending) return;
+    rafCount++;
+    pending = view.requestAnimationFrame(step);
   }
   function size() {
     const { width, height } = canvas.getBoundingClientRect();
@@ -221,15 +230,27 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
   function resize() {
     if (size().some((value, index) => value !== lastSize[index])) wake();
   }
+  // A page hook's exception is the page's: it is reported and never read as
+  // a session failure. A hook may dispose the app.
+  function hook(fn) {
+    try {
+      return fn() === true;
+    } catch (error) {
+      reportError(error);
+      return false;
+    }
+  }
   function step() {
     pending = 0;
     if (disposed) return;
     lastSize = size();
+    const more = beforeStep ? hook(beforeStep) : false;
+    if (disposed) return;
     stepping = true;
     try {
       const demand = session.step(...lastSize);
       if (demand < 0) reportError(Object.assign(new Error("TSX step refused (" + demand + ")"), { code: demand }));
-      if (demand > 0) wake();
+      if (demand > 0 || more) wake();
     } catch (error) {
       if (!session.recoverableError) {
         dispose();
@@ -240,6 +261,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
       stepping = false;
       if (disposed) release();
     }
+    if (!disposed && afterStep) hook(afterStep);
   }
 
   function watchScale() {
@@ -309,6 +331,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
       connectSse: session.connectSse, registerSurface: renderer.registerSurface, wake, dispose,
       get appJsCalls() { return session.appJsCalls; },
       get bundleCalls() { return session.bundleCalls; },
+      get rafCount() { return rafCount; },
     };
   } catch (error) {
     dispose();

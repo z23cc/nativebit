@@ -87,6 +87,7 @@ priv struct NodeRec {
 ///|
 priv struct ListRec {
   list : @signal.VirtualListHandle
+  template_id : String
   source : @signal.Signal[RowSource]
   selected : @signal.Signal[String]
   fields : Array[String]
@@ -913,7 +914,13 @@ pub fn RuntimeHost::nb_rt_mount_vlist(
   let h = self.adopt(
     sr,
     scope,
-    ListObj({ list, source, selected, fields: tpl.slots.map(s => s.field), }),
+    ListObj({
+      list,
+      template_id,
+      source,
+      selected,
+      fields: tpl.slots.map(s => s.field),
+    }),
   )
   if h > 0 && tpl.on_click_action is Some(name) {
     self.targets[action_id] = Script(name, h)
@@ -937,6 +944,48 @@ fn json_scalar_text(v : Json) -> String? {
       }
     _ => None
   }
+}
+
+///|
+/// Every live `VirtualList` handle, in ascending slot order. A host whose
+/// bundle mounts its lists through a binding it cannot observe (QuickJS
+/// binds `nb_rt_*` straight to the host) finds them here.
+pub fn RuntimeHost::vlist_handles(self : RuntimeHost) -> Array[Int32] {
+  let out = []
+  self.table.each_live(h => if self.list_rec(h) is Some(_) { out.push(h) })
+  out
+}
+
+///|
+/// The live list mounted from `template_id`, the lowest slot first when
+/// several are (slots are reused, so this is not mount order). `None` once
+/// its scope is disposed.
+pub fn RuntimeHost::vlist_handle_by_template(
+  self : RuntimeHost,
+  template_id : String,
+) -> Int32? {
+  self.table.find_live(obj => {
+    obj is ListObj(rec) &&
+    rec.template_id == template_id &&
+    rec.list.node().is_alive()
+  })
+}
+
+///|
+/// The live text node script created with `style_id`, the lowest slot first
+/// when several are. A host can own the text of a node script mounted with a
+/// style only it uses. `None` once its scope is disposed.
+pub fn RuntimeHost::text_handle_by_style(
+  self : RuntimeHost,
+  style_id : Int32,
+) -> Int32? {
+  self.table.find_live(obj => {
+    obj is NodeObj(rec) &&
+    rec.is_text &&
+    rec.field is None &&
+    rec.style_id == style_id &&
+    rec.node.is_alive()
+  })
 }
 
 ///|

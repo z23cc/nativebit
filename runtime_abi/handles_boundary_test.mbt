@@ -139,3 +139,92 @@ test "retiring an exhausted slot keeps its first and latest handles stale" {
   assert_eq(host.close(), 0)
   assert_eq(host.live_handles(), 0)
 }
+
+///|
+test "list discovery follows owning scope, slot reuse and host close" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  assert_eq(host.vlist_handles(), [])
+  assert_eq(host.vlist_handle_by_template("task_row"), None)
+  let root_scope = host.root_scope()
+  let root_node = host.root_node()
+  let first_scope = host.nb_rt_scope_child(root_scope)
+  let first = host.nb_rt_mount_vlist(
+    first_scope, root_node, 9, 0, "task_row", 200.0,
+  )
+  assert_true(first > 0)
+  assert_eq(host.vlist_handle_by_template("task_row"), Some(first))
+  assert_eq(host.vlist_handle_by_template("unknown"), None)
+  assert_eq(host.vlist_handles(), [first])
+
+  let second_scope = host.nb_rt_scope_child(root_scope)
+  let second = host.nb_rt_mount_vlist(
+    second_scope, root_node, 10, 0, "task_row", 200.0,
+  )
+  assert_true(second > 0)
+  assert_eq(host.vlist_handles(), [first, second])
+  assert_eq(host.vlist_handle_by_template("task_row"), Some(first))
+
+  assert_eq(host.nb_rt_scope_dispose(first_scope), 0)
+  assert_eq(host.vlist_handles(), [second])
+  assert_eq(host.vlist_handle_by_template("task_row"), Some(second))
+  let reused_scope = host.nb_rt_scope_child(root_scope)
+  let reused = host.nb_rt_mount_vlist(
+    reused_scope, root_node, 11, 0, "task_row", 200.0,
+  )
+  assert_true(reused > 0)
+  assert_eq(reused & 0xFFFFF, first & 0xFFFFF)
+  assert_not_eq(reused, first)
+  assert_eq(host.vlist_handles(), [reused, second])
+  assert_eq(host.vlist_handle_by_template("task_row"), Some(reused))
+  assert_eq(host.nb_rt_vlist_set_selected(first, "syn-0"), -1)
+
+  assert_eq(host.nb_rt_scope_dispose(reused_scope), 0)
+  assert_eq(host.nb_rt_scope_dispose(second_scope), 0)
+  assert_eq(host.vlist_handles(), [])
+  assert_eq(host.vlist_handle_by_template("task_row"), None)
+  let closing = host.nb_rt_mount_vlist(
+    root_scope, root_node, 12, 0, "task_row", 200.0,
+  )
+  assert_true(closing > 0)
+  assert_eq(host.vlist_handles(), [closing])
+  assert_eq(host.vlist_handle_by_template("task_row"), Some(closing))
+  assert_eq(host.close(), 0)
+  assert_eq(host.vlist_handles(), [])
+  assert_eq(host.vlist_handle_by_template("task_row"), None)
+}
+
+///|
+test "text discovery excludes fields and follows live slots through disposal" {
+  let (host, bundle) = fixture(forms=RecordingForms::new())
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let scope = host.root_scope()
+  let root = host.root_node()
+  let form = host.nb_rt_open_form("update", "rev", "{}")
+  assert_true(form > 0)
+  let field = host.nb_rt_bind_field(scope, root, form, "/title", 1)
+  assert_true(field > 0)
+  assert_true(host.nb_rt_create_box(scope, root, 9, 0, 0) > 0)
+  assert_eq(host.text_handle_by_style(0), None)
+  assert_eq(host.text_handle_by_style(999), None)
+
+  let first_scope = host.nb_rt_scope_child(scope)
+  let first = host.nb_rt_create_text(first_scope, root, 10, 0, "first", 0)
+  let second_scope = host.nb_rt_scope_child(scope)
+  let second = host.nb_rt_create_text(second_scope, root, 11, 0, "second", 0)
+  assert_true(first > 0)
+  assert_true(second > 0)
+  assert_eq(host.text_handle_by_style(0), Some(first))
+  assert_eq(host.nb_rt_scope_dispose(first_scope), 0)
+  assert_eq(host.text_handle_by_style(0), Some(second))
+  assert_eq(host.nb_rt_scope_dispose(second_scope), 0)
+  assert_eq(host.text_handle_by_style(0), None)
+
+  let closing = host.nb_rt_create_text(scope, root, 12, 0, "closing", 0)
+  assert_true(closing > 0)
+  assert_eq(host.text_handle_by_style(0), Some(closing))
+  assert_eq(host.close(), 0)
+  assert_eq(host.text_handle_by_style(0), None)
+}

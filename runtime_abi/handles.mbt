@@ -104,6 +104,35 @@ fn[T] HandleTable::is_live(self : HandleTable[T], h : Int32) -> Bool {
 }
 
 ///|
+/// Calls `f` with the handle of every occupied slot, in ascending index
+/// order.
+fn[T] HandleTable::each_live(
+  self : HandleTable[T],
+  f : (Int32) -> Unit,
+) -> Unit {
+  for i, slot in self.slots {
+    if slot.value is Some(_) {
+      f(encode_handle(i, slot.gen))
+    }
+  }
+}
+
+///|
+/// The handle of the first occupied slot, in ascending index order, whose
+/// value satisfies `pred`.
+fn[T] HandleTable::find_live(
+  self : HandleTable[T],
+  pred : (T) -> Bool,
+) -> Int32? {
+  for i, slot in self.slots {
+    if slot.value is Some(v) && pred(v) {
+      return Some(encode_handle(i, slot.gen))
+    }
+  }
+  None
+}
+
+///|
 /// Invalidates `h` without releasing the slot: the generation moves on, so
 /// the integer is stale from here, but the slot is not reusable until
 /// `release`. This is step 1 of the dispose order.

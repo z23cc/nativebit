@@ -124,19 +124,25 @@ priv struct SceneColdState {
   focus_group_mode : Map[UInt64, UInt32]
   focus_group_last : Map[UInt64, StableId]
   restore_scopes : Array[(StableId, StableId)]
-  keymap_start : Map[UInt64, Int32]
-  keymap_len : Map[UInt64, Int32]
-  keymap_chords : Array[UInt32]
-  keymap_cmds : Array[UInt32]
+  // Slot-owned keymap bindings keyed by packed `StableId`, so a single node's bindings are
+  // written or dropped in O(1) instead of rewriting one flat per-frame array. Flattened into
+  // contiguous arrays only when `publish_accepted_keymap` builds its snapshot.
+  keymaps : Map[UInt64, (Array[UInt32], Array[UInt32])]
   pending_autofocus_scopes : Array[StableId]
   pending_restore_targets : Array[StableId]
   mut accepted_keymap : AcceptedKeymapSnapshot?
-  // O(1) unique key index (-2 marks duplicate non-zero key in live tree).
-  key_index : Map[UInt64, Int32]
+  // Duplicate-safe incremental key index: `key_primary` holds the single live slot for a
+  // key, or `-2` when several live nodes share it; `key_dups` then lists every one of them,
+  // so removing all but one restores that node's unique lookup and decrements `dup_key_count`.
+  key_primary : Map[UInt64, Int32]
+  key_dups : Map[UInt64, Array[Int32]]
   mut dup_key_count : Int32
   // P2.8: Ordered Overlay stack state (strictly zero bytes in web_preview.wasm).
   mut has_layer_stack : Bool
   layers : Array[LiveLayerEntry]
+  // Set when a node owning a layer entry was released outside `sync_overlay_after_reconcile`,
+  // so `inert_floor` is recomputed lazily instead of on every ordinary change.
+  mut layers_dirty : Bool
   mut inert_floor : Int32
   accepted_layers : Array[AcceptedLayerEntry]
   mut accepted_inert_floor : Int32
@@ -156,17 +162,16 @@ fn SceneColdState::new() -> SceneColdState {
     focus_group_mode: Map([]),
     focus_group_last: Map([]),
     restore_scopes: [],
-    keymap_start: Map([]),
-    keymap_len: Map([]),
-    keymap_chords: [],
-    keymap_cmds: [],
+    keymaps: Map([]),
     pending_autofocus_scopes: [],
     pending_restore_targets: [],
     accepted_keymap: None,
-    key_index: Map([]),
+    key_primary: Map([]),
+    key_dups: Map([]),
     dup_key_count: 0,
     has_layer_stack: false,
     layers: [],
+    layers_dirty: false,
     inert_floor: 0,
     accepted_layers: [],
     accepted_inert_floor: 0,
@@ -400,18 +405,7 @@ fn Scene::sync_cold_walk(
     !self.alive[slot] {
     return
   }
-  let k = self.keys[slot]
-  if k != 0UL {
-    match scold.key_index.get(k) {
-      Some(existing) => {
-        if existing != -2 {
-          scold.dup_key_count = scold.dup_key_count + 1
-        }
-        scold.key_index[k] = -2
-      }
-      None => scold.key_index[k] = slot
-    }
-  }
+  cold_key_add(scold, self.keys[slot], slot)
   let cur_id : StableId = { idx: slot, gen: self.slot_gen[slot], }
   let pk = pack_stable_id(cur_id)
   match acold_opt {
@@ -438,8 +432,18 @@ fn Scene::sync_cold_walk(
       }
       match (ac.keymap_start.get(arena_idx), ac.keymap_len.get(arena_idx)) {
         (Some(st), Some(ln)) if st >= 0 && ln > 0 => {
-          scold.keymap_start[pk] = st
-          scold.keymap_len[pk] = ln
+          let chords : Array[UInt32] = Array(capacity=ln)
+          let cmds : Array[UInt32] = Array(capacity=ln)
+          for i = 0; i < ln; i = i + 1 {
+            let k = st + i
+            if k >= 0 && k < ac.keymap_chords.length() {
+              chords.push(ac.keymap_chords[k])
+              cmds.push(ac.keymap_cmds[k])
+            }
+          }
+          if !chords.is_empty() {
+            scold.keymaps[pk] = (chords, cmds)
+          }
         }
         _ => ()
       }
@@ -473,22 +477,10 @@ pub fn Scene::sync_cold_after_reconcile(
   }
   scold.focus_scope_flags.clear()
   scold.focus_group_mode.clear()
-  scold.keymap_start.clear()
-  scold.keymap_len.clear()
-  scold.keymap_chords.clear()
-  scold.keymap_cmds.clear()
-  scold.key_index.clear()
+  scold.keymaps.clear()
+  scold.key_primary.clear()
+  scold.key_dups.clear()
   scold.dup_key_count = 0
-
-  match arena.cold {
-    Some(ac) =>
-      for i = 0; i < ac.keymap_chords.length(); i = i + 1 {
-        scold.keymap_chords.push(ac.keymap_chords[i])
-        scold.keymap_cmds.push(ac.keymap_cmds[i])
-      }
-    None => ()
-  }
-
   if arena.root >= 0 && self.is_valid(self.root) {
     self.sync_cold_walk(
       arena,
@@ -547,7 +539,7 @@ pub fn Scene::find_unique_by_key(self : Scene, key : UInt64) -> StableId {
   }
   match self.cold {
     Some(c) =>
-      match c.key_index.get(key) {
+      match c.key_primary.get(key) {
         Some(slot) if slot >= 0 &&
           slot < self.alive.length() &&
           self.alive[slot] => { idx: slot, gen: self.slot_gen[slot], }
@@ -564,7 +556,7 @@ pub fn Scene::is_key_duplicated(self : Scene, key : UInt64) -> Bool {
     return false
   }
   match self.cold {
-    Some(c) => c.key_index.get(key) == Some(-2)
+    Some(c) => c.key_primary.get(key) == Some(-2)
     None => false
   }
 }
@@ -658,16 +650,13 @@ fn Scene::publish_keymap_dfs(
   let pk = pack_stable_id(id)
   let b_start = snap.chords.length()
   if !is_disabled {
-    match (scold.keymap_start.get(pk), scold.keymap_len.get(pk)) {
-      (Some(src_start), Some(src_len)) if src_start >= 0 && src_len > 0 =>
-        for i = 0; i < src_len; i = i + 1 {
-          let k = src_start + i
-          if k >= 0 && k < scold.keymap_chords.length() {
-            snap.chords.push(scold.keymap_chords[k])
-            snap.cmds.push(scold.keymap_cmds[k])
-          }
+    match scold.keymaps.get(pk) {
+      Some((chords, cmds)) =>
+        for i = 0; i < chords.length(); i = i + 1 {
+          snap.chords.push(chords[i])
+          snap.cmds.push(cmds[i])
         }
-      _ => ()
+      None => ()
     }
   }
   let b_len = snap.chords.length() - b_start

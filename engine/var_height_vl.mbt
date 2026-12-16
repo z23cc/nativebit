@@ -690,9 +690,9 @@ pub fn Scene::set_var_vl_metrics(
     let clamped_sy = self.scroll_y[slot].clamp(min=0.0, max=max_sy)
     if clamped_sy != self.scroll_y[slot] {
       self.scroll_y[slot] = clamped_sy
-      self.dirty = self.dirty | dirty_scroll | dirty_paint
+      self.dirty = self.dirty | dirty_scroll | dirty_paint | dirty_hit
     } else {
-      self.dirty = self.dirty | dirty_paint
+      self.dirty = self.dirty | dirty_paint | dirty_hit
     }
     self.mutated_since_accept = true
   }

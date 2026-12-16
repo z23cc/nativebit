@@ -866,7 +866,9 @@ test "p211_icon_encode_svg_audit_need_icon_refresh_and_inspector_snapshot" {
   assert_eq(snap.pick_node_at(100.0, 50.0), scene.find_unique_by_key(1UL))
 
   // Verify NeedIconRefresh NEVER drops text shapes or marks dirty_layout!
-  scene.clear_dirty(@engine.dirty_view | @engine.dirty_layout)
+  scene.clear_dirty(
+    @engine.dirty_view | @engine.dirty_layout | @engine.dirty_hit,
+  )
   assert_eq(scene.dirty_flags(), 0U)
   scene.on_submit_result_presented(NeedIconRefresh, 200.0, 100.0)
   assert_eq(scene.dirty_flags() & @engine.dirty_layout, 0U)

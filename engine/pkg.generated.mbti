@@ -73,6 +73,8 @@ pub fn decode_vl_anchor(Int32, UInt64, UInt64, Double) -> Double
 
 pub fn decode_vl_anchor_var(Int32, UInt64, VarHeightIndex) -> Double
 
+pub let dirty_hit : UInt32
+
 pub let dirty_layout : UInt32
 
 pub let dirty_paint : UInt32
@@ -180,6 +182,18 @@ pub fn nbfp_to_svg(FixedArray[Byte]) -> String raise PacketDecodeError
 pub fn nbfp_to_svg_ext(FixedArray[Byte], FixedArray[Byte], UInt32) -> String raise SidecarDecodeError
 
 pub fn next_code_point(String, Int32) -> Int32
+
+pub let node_dirty_hit : Byte
+
+pub let node_dirty_none : Byte
+
+pub let node_dirty_self_layout : Byte
+
+pub let node_dirty_self_paint : Byte
+
+pub let node_dirty_subtree_layout : Byte
+
+pub let node_dirty_subtree_paint : Byte
 
 pub fn normalize_chord(UInt32, UInt32, String) -> UInt32
 
@@ -1070,11 +1084,13 @@ pub struct Scene {
 }
 pub fn Scene::abs_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::accepted_frame_id(Self) -> UInt32
+pub fn Scene::accepted_hits_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
 pub fn Scene::active_icon_sources(Self) -> Array[(StableId, IconSource)]
 pub fn Scene::active_spring_count(Self) -> Int32
 pub fn Scene::active_surface_refs(Self) -> Array[(StableId, SurfaceRef)]
+pub fn Scene::append_child(Self, StableId, StableId) -> Bool
 pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
 pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float, preserve_focus? : Bool) -> PointerOutcome
@@ -1102,6 +1118,8 @@ pub fn Scene::collect_var_vl_ids(Self) -> Array[StableId]
 pub fn Scene::collect_virtual_list_ids(Self) -> Array[StableId]
 pub fn Scene::completed_exit_layers(Self) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::control_flags_of(Self, StableId) -> UInt32
+pub fn Scene::create_box(Self, UInt64, LayoutStyle, paint? : PaintStyle) -> StableId
+pub fn Scene::create_text(Self, UInt64, LayoutStyle, String, TextStyle, paint? : PaintStyle) -> StableId
 pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
@@ -1128,6 +1146,7 @@ pub fn Scene::hit_test_accepted_ext(Self, Float, Float, require_action? : Bool) 
 pub fn Scene::hit_test_context_menu_candidates_ext(Self, Float, Float) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::hovered_id(Self) -> StableId
 pub fn Scene::inert_floor(Self) -> Int32
+pub fn Scene::insert_child_before(Self, StableId, StableId, StableId) -> Bool
 pub fn Scene::is_code_text(Self, StableId) -> Bool
 pub fn Scene::is_focus_visible(Self) -> Bool
 pub fn Scene::is_key_duplicated(Self, UInt64) -> Bool
@@ -1153,9 +1172,11 @@ pub fn Scene::needs_presented_encode(Self) -> Bool
 pub fn Scene::negotiated_caps(Self) -> UInt32
 pub fn Scene::new() -> Self
 pub fn Scene::next_frame_id(Self) -> UInt32
+pub fn Scene::node_dirty_bits(Self, StableId) -> Byte
 pub fn Scene::node_state_mask(Self, StableId) -> StateMask
 pub fn Scene::on_submit_result(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
 pub fn Scene::on_submit_result_presented(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
+pub fn Scene::overflow_of(Self, StableId) -> Overflow?
 pub fn[T : TextLayoutPort] Scene::place_overlay_layers(Self, Float, Float, T) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::presented_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::prune_var_vl_indexed_heights(Self) -> Unit
@@ -1167,21 +1188,38 @@ pub fn Scene::record_roving_focus(Self) -> Unit
 pub fn Scene::refresh_hover(Self) -> Bool
 pub fn Scene::refresh_hover_presented(Self) -> Bool
 pub fn[T : TextLayoutPort] Scene::release_all_shapes(Self, T) -> Unit
+pub fn Scene::remove_subtree(Self, StableId) -> Bool
+pub fn Scene::replace_children(Self, StableId, Array[StableId]) -> Bool
 pub fn Scene::republish_layer_hits(Self, Float, Float) -> Unit
 pub fn Scene::reset_measure_cache_stats(Self) -> Unit
 pub fn[P : IconPort] Scene::resolve_icons_with_port(Self, P) -> Unit
 pub fn Scene::resolve_keymap_dispatch(Self, UInt32) -> KeymapMatch
 pub fn Scene::resolved_paint(Self, StableId) -> PaintProps?
+pub fn Scene::reveal_virtual_list_row(Self, StableId, Int32) -> Bool
 pub fn Scene::root_id(Self) -> StableId
 pub fn Scene::scroll_offset(Self, StableId) -> (Float, Float)?
 pub fn Scene::scroll_offset_d(Self, StableId) -> (Double, Double)?
+pub fn Scene::set_action(Self, StableId, Int32, Int32) -> Bool
 pub fn Scene::set_captured_pointer(Self, StableId) -> Unit
+pub fn Scene::set_code_spans(Self, StableId, Array[TextSpan]?) -> Bool
+pub fn Scene::set_control_flags(Self, StableId, UInt32) -> Bool
+pub fn Scene::set_focus_group(Self, StableId, UInt32) -> Bool
+pub fn Scene::set_focus_scope(Self, StableId, UInt32) -> Bool
+pub fn Scene::set_keymap(Self, StableId, Array[UInt32], Array[UInt32]) -> Bool
+pub fn Scene::set_layout(Self, StableId, LayoutStyle) -> Bool
 pub fn Scene::set_layout_rect(Self, StableId, LayoutRect) -> Unit
+pub fn Scene::set_paint(Self, StableId, PaintStyle?) -> Bool
 pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
+pub fn Scene::set_root_node(Self, StableId) -> Bool
 pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit
 pub fn Scene::set_scroll_offset_d(Self, StableId, Double, Double) -> Unit
+pub fn Scene::set_style_deltas(Self, StableId, Array[StateDelta]) -> Bool
+pub fn Scene::set_text(Self, StableId, String) -> Bool
+pub fn Scene::set_text_style(Self, StableId, TextStyle) -> Bool
+pub fn Scene::set_text_target(Self, StableId, StableId) -> Bool
 pub fn Scene::set_var_vl_indexed_heights(Self, StableId, Array[Float]) -> Unit
 pub fn Scene::set_var_vl_metrics(Self, StableId, Int32, Int32, Double, Double) -> Unit
+pub fn Scene::set_virtual_list_window(Self, StableId, VirtualListWindowSpec, Array[StableId]) -> Result[Unit, VirtualListDefect]
 pub fn Scene::settle_focus_scopes(Self, Float, Float) -> Bool
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
@@ -1197,6 +1235,8 @@ pub fn Scene::text_slot_of(Self, StableId) -> StableId
 pub fn Scene::tick_scroll_inertia(Self, UInt64) -> Bool
 pub fn Scene::try_restore_focus(Self, StableId, Float, Float) -> Bool
 pub fn Scene::unpublished_modal_dismiss(Self) -> (Int32, Int32)?
+pub fn Scene::validate_keymap_owners(Self) -> Array[StableId]
+pub fn Scene::validate_virtual_list(Self, StableId) -> Array[VirtualListDefect]
 pub fn Scene::var_vl_child_heights(Self, StableId) -> Array[(StableId, Float)]
 pub fn Scene::var_vl_restore_ready(Self, StableId) -> Bool
 pub fn Scene::var_vl_state(Self, StableId) -> (Int32, Int32, Double, Double, Int32)?
@@ -1592,6 +1632,27 @@ pub(all) struct VarListEditLog {
 }
 pub fn VarListEditLog::empty() -> Self
 pub fn VarListEditLog::push(Self, VarListEdit, max_keep? : Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VirtualListDefect {
+  InvalidListNode
+  NonPositiveRowHeight(Double)
+  NonPositiveBucketHeight(Double)
+  NegativeFirstRow(Int32)
+  FirstRowPastTotal(Int32, Int32)
+  MountedExceedsRemaining(Int32, Int32)
+  NonDirectRowWrapperSuspected(Int32)
+  BucketWindowMismatch(Int32, Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct VirtualListWindowSpec {
+  row_h_pt : Double
+  total_rows : Int32
+  first_row : Int32
+  bucket_h_pt : Double
+  rendered_bucket : Int32
+}
 
 // Type aliases
 

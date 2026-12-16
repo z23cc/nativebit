@@ -399,3 +399,11 @@ pub let dirty_paint : UInt32 = 4U
 
 ///|
 pub let dirty_scroll : UInt32 = 8U
+
+///|
+/// Set whenever anything frozen inside `AcceptedHitEntry` may have changed: geometry,
+/// scroll, structure, `action_*`, `control_flags`, style-delta presence, `overflow`,
+/// `border_width`, `text_slot` or the Overlay stack. `publish_accepted_snapshot` rebuilds
+/// `accepted_hits` only when this bit (or a viewport change) demands it, and clears it on
+/// publish. A `Retry` frame never publishes, so the bit survives until the next `Accepted`.
+pub let dirty_hit : UInt32 = 16U

@@ -2562,7 +2562,23 @@ pub fn Scene::on_submit_result_presented(
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   let vp = @nb.Rect::new(0.0, 0.0, vw, vh)
-  self.accepted_hits.clear()
+  let scold = self.ensure_cold()
+  let st_opt = scold.springs
+  // ADR-1 `dirty_hit` skip. Only the plain identity-transform walk is skippable: with an
+  // Overlay stack, springs or ext scissors in play the frozen entries also depend on
+  // presentation transforms and clip chains that `dirty_hit` does not track, so those keep
+  // republishing unconditionally exactly as before.
+  let gated = !scold.has_layer_stack && st_opt is None && scold.ext is None
+  let rebuild = !gated ||
+    self.accepted_frame_id == 0U ||
+    (self.dirty & dirty_hit) != 0U ||
+    self.accepted_viewport_w_pt != vw ||
+    self.accepted_viewport_h_pt != vh
+  if rebuild {
+    self.accepted_hits.clear()
+    self.accepted_hits_rebuilds = self.accepted_hits_rebuilds + 1U
+  }
+  self.dirty = self.dirty & dirty_hit.lnot()
   self.accepted_frame_id = self.frame_id
   self.accepted_viewport_w_pt = vw
   self.accepted_viewport_h_pt = vh
@@ -2580,8 +2596,6 @@ pub fn Scene::on_submit_result_presented(
     }
   }
 
-  let scold = self.ensure_cold()
-  let st_opt = scold.springs
   match st_opt {
     Some(st) => st.accepted_extra_presented_rects.clear()
     None => ()
@@ -2706,7 +2720,7 @@ pub fn Scene::on_submit_result_presented(
         action_slot: layer.action_slot,
       })
     }
-  } else if self.is_valid(self.root) {
+  } else if rebuild && self.is_valid(self.root) {
     self.publish_node_snapshot_presented(
       self.root.idx,
       0.0,

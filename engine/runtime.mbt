@@ -417,10 +417,25 @@ pub fn Scene::publish_accepted_snapshot(
   viewport_w_pt : Float,
   viewport_h_pt : Float,
 ) -> Unit {
-  self.accepted_hits.clear()
+  let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
+  let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
+  // ADR-1: nothing frozen inside `AcceptedHitEntry` can have moved unless `dirty_hit` was
+  // set or the viewport resized, so the existing snapshot is still exact. The accepted
+  // generation, viewport and pending scroll-action table are promoted either way; only the
+  // paint-order walk is skipped. A `Retry` frame never reaches here, so `dirty_hit` survives
+  // it and the next `Accepted` frame republishes.
+  let rebuild = self.accepted_frame_id == 0U ||
+    (self.dirty & dirty_hit) != 0U ||
+    self.accepted_viewport_w_pt != vw ||
+    self.accepted_viewport_h_pt != vh
+  if rebuild {
+    self.accepted_hits.clear()
+    self.accepted_hits_rebuilds = self.accepted_hits_rebuilds + 1U
+  }
+  self.dirty = self.dirty & dirty_hit.lnot()
   self.accepted_frame_id = self.frame_id
-  self.accepted_viewport_w_pt = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
-  self.accepted_viewport_h_pt = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
+  self.accepted_viewport_w_pt = vw
+  self.accepted_viewport_h_pt = vh
   self.mutated_since_accept = false
   // Keep every pending scroll-settled action reference strictly synchronized with the
   // newly promoted `accepted_actions` table (never drifts when a background Msg shifts DFS slots).
@@ -436,14 +451,13 @@ pub fn Scene::publish_accepted_snapshot(
       }
     }
   }
-  guard self.is_valid(self.root) else { return }
-  let vp = @nb.Rect::new(
+  guard rebuild && self.is_valid(self.root) else { return }
+  self.publish_node_snapshot(
+    self.root.idx,
     0.0,
     0.0,
-    max_f(0.0, @nb.sanitize_float(viewport_w_pt)),
-    max_f(0.0, @nb.sanitize_float(viewport_h_pt)),
+    @nb.Rect::new(0.0, 0.0, vw, vh),
   )
-  self.publish_node_snapshot(self.root.idx, 0.0, 0.0, vp)
 }
 
 ///|
@@ -1278,7 +1292,7 @@ pub fn Scene::apply_scroll_request(
   if new_x != self.scroll_x[slot] || new_y != self.scroll_y[slot] {
     self.scroll_x[slot] = new_x
     self.scroll_y[slot] = new_y
-    self.dirty = self.dirty | dirty_scroll | dirty_paint
+    self.dirty = self.dirty | dirty_scroll | dirty_paint | dirty_hit
     self.mutated_since_accept = true
     true
   } else {

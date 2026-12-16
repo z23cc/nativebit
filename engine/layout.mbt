@@ -687,7 +687,18 @@ pub fn[T : TextLayoutPort] Scene::layout(
   self.sync_font_epoch(shaper)
   self.flush_stale_shapes(shaper)
   guard self.is_valid(self.root) else { return }
+  // ADR-1: re-place queued Relayout Boundaries in place FIRST. Their ancestors were
+  // deliberately not invalidated, so a full pass would reuse the root placement and never
+  // descend to them — the queue must be flushed whether or not a full pass follows.
+  let absorbed = self.flush_relayout_boundaries(shaper)
+  if absorbed && (self.dirty & dirty_layout) == 0U {
+    return
+  }
+  self.drain_relayout_queue()
   self.layout_passes += 1
+  // A full pass rewrites every rect, scroll clamp and content extent that
+  // `AcceptedHitEntry` freezes, so the frozen snapshot must be rebuilt.
+  self.dirty = self.dirty | dirty_hit
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   self.layout_sized_root(self.root.idx, vw, vh, shaper)

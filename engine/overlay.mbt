@@ -584,7 +584,10 @@ pub fn[T : TextLayoutPort] Scene::layout_layer_stack(
   self.sync_font_epoch(shaper)
   self.flush_stale_shapes(shaper)
   guard self.is_valid(self.root) else { return }
+  self.force_relayout_queue()
   self.layout_passes += 1
+  // Rewrites every layer rect, so the frozen hit snapshot must be rebuilt.
+  self.dirty = self.dirty | dirty_hit
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   let root = self.root.idx
@@ -634,6 +637,8 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   self.measure_cache[self.root.idx].placed_nodes = 0UL
+  // Anchored layers move on scroll-only frames too, so every placement pass republishes.
+  self.dirty = self.dirty | dirty_hit
   let vp = @nb.Rect::new(0.0, 0.0, vw, vh)
 
   for li = 1; li < scold.layers.length(); li = li + 1 {

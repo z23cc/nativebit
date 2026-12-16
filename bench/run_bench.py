@@ -3,7 +3,7 @@
 
 Implements `docs/phase3-spec.md` §4.2, §4.3.2, and §5 row P3.6:
   - `--mode ci`:   Zero wall-clock jitter deterministic gate:
-                   1) `web_preview.wasm` <= 98,200 B, <= 484 funcs, 0 imports
+                   1) `web_preview.wasm` <= 100,400 B, <= 500 funcs, 0 imports
                    2) Release `--strip` `workbench.exe` binary size <= 3,000,000 B (+10% budget)
                    3) All 13 deterministic `--script` suites PASS
   - `--mode live`: Fixed-hardware measurement harness (`W0`..`W7`) with full disclosure block,
@@ -33,8 +33,27 @@ WASM_PATH = REPO_ROOT / "_build/wasm-gc/release/build/examples/web_preview/web_p
 WORKBENCH_BIN = REPO_ROOT / "_build/native/release/build/examples/workbench/workbench.exe"
 ELECTRON_DIR = REPO_ROOT / "bench/electron-baseline"
 
-WASM_MAX_BYTES = 98_200
-WASM_MAX_FUNCS = 484
+# Phase 1 unified retained-`Scene` kernel (ADR-5). The 100 KiB (102,400 B) size and the
+# 0-imports rule stay the non-negotiable red lines; these two numbers are the measured
+# working budget below them.
+#
+# Measured `--release --strip` wasm-gc sections, baseline 61a8387 -> Phase 1:
+#     Code      88,432 -> 90,752  (+2,320)   shared `apply_slot_*` slot writers, `node_dirty`
+#                                            maintenance in alloc/free, Relayout Boundary
+#                                            detection and the in-place boundary re-placement
+#                                            reached from `Scene::layout`
+#     Type       6,581 ->  6,739  (+  158)   signatures of the new shared writers
+#     Function     962 ->    988  (+   26)   480 -> 493 defined functions
+#     Global       585 ->    583  (-    2)
+#     (Data / Export / Custom / Elem / Memory / Start / Import / Table unchanged)
+#     total     97,677 -> 100,179 (+2,502),  2,221 B of headroom under the 102,400 B red line
+#
+# The incremental `Scene::set_*` primitives, the slot-owned cold tables and the whole
+# D2 / D11 / D3 / D4 surface stay fully `wasm-gc` dead code here: `examples/web_preview`
+# reaches none of them, which is why the growth is confined to the writers `reconcile` and
+# `layout` themselves now share.
+WASM_MAX_BYTES = 100_400
+WASM_MAX_FUNCS = 500
 # Release `--strip` `workbench.exe` baseline ~2.72 MB; +10% ceiling per §4.3.2.
 WORKBENCH_MAX_BYTES = 3_000_000
 

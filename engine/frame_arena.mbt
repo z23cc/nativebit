@@ -365,6 +365,30 @@ pub(all) struct AcceptedHitEntry {
 }
 
 ///|
+/// Per-node change bits stored in `Scene::node_dirty` (one `Byte` per slot).
+pub let node_dirty_none : Byte = 0x00
+
+///|
+/// This node's own layout inputs (box dimensions or text metrics) changed.
+pub let node_dirty_self_layout : Byte = 0x01
+
+///|
+/// A descendant carries an uncleared layout change; invalidation stopped here.
+pub let node_dirty_subtree_layout : Byte = 0x02
+
+///|
+/// This node's own paint inputs (paint, state deltas, glyph colours) changed.
+pub let node_dirty_self_paint : Byte = 0x04
+
+///|
+/// A descendant carries an uncleared paint change (reserved for Phase 2 layer caching).
+pub let node_dirty_subtree_paint : Byte = 0x08
+
+///|
+/// This node contributed a change to a field frozen in `AcceptedHitEntry`.
+pub let node_dirty_hit : Byte = 0x10
+
+///|
 /// Single retained `Scene` indexed by generational `StableId(idx, gen)`.
 /// Satisfies R1, R2, R3 strictly (zero closures, zero generics, integer IDs only).
 pub struct Scene {
@@ -410,6 +434,13 @@ pub struct Scene {
   // examples/web_preview.wasm stays strictly <100KB via wasm-gc DCE.
   priv mut cold : SceneColdState?
   priv style_table : StyleTable
+  // Per-node incremental change bits (one byte per slot, grown by `alloc_slot`,
+  // zeroed by `free_subtree`). Drives Relayout Boundary pruning without a tree walk.
+  priv node_dirty : Array[Byte]
+  // Slots marked `node_dirty_self_layout` by an incremental primitive that are provable
+  // Relayout Boundaries, so `Scene::layout` can re-place them in place instead of
+  // re-running flex over their siblings.
+  priv relayout_leaves : Array[Int32]
   // 2-slot quantized (1/64 pt) measurement cache per slot
   priv measure_cache : Array[MeasureCache2]
   priv mut layout_computed : UInt64
@@ -426,6 +457,8 @@ pub struct Scene {
   priv stale_shape_ids : Array[UInt32]
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
   priv accepted_hits : Array[AcceptedHitEntry]
+  // Cumulative `accepted_hits` rebuilds, so tests can pin the `dirty_hit` skip behaviour.
+  priv mut accepted_hits_rebuilds : UInt32
   priv mut accepted_frame_id : UInt32
   priv mut accepted_viewport_w_pt : Float
   priv mut accepted_viewport_h_pt : Float
@@ -503,6 +536,8 @@ pub fn Scene::new() -> Scene {
     vl_total_h_d: [],
     cold: None,
     style_table: StyleTable::new(),
+    node_dirty: [],
+    relayout_leaves: [],
     measure_cache: [],
     layout_computed: 0UL,
     layout_reused: 0UL,
@@ -516,6 +551,7 @@ pub fn Scene::new() -> Scene {
     shaped_wrapped: [],
     stale_shape_ids: [],
     accepted_hits: [],
+    accepted_hits_rebuilds: 0U,
     accepted_frame_id: 0U,
     accepted_viewport_w_pt: 0.0,
     accepted_viewport_h_pt: 0.0,
@@ -647,6 +683,7 @@ pub fn Scene::set_layout_rect(
     if self.rects[id.idx] != next {
       self.invalidate_placement(id.idx)
       self.rects[id.idx] = next
+      self.dirty = self.dirty | dirty_hit
       self.mutated_since_accept = true
     }
   }
@@ -710,7 +747,7 @@ pub fn Scene::set_scroll_offset_d(
       }
       self.scroll_x[slot] = nx
       self.scroll_y[slot] = ny
-      self.dirty = self.dirty | dirty_scroll | dirty_paint
+      self.dirty = self.dirty | dirty_scroll | dirty_paint | dirty_hit
       self.mutated_since_accept = true
     }
   }
@@ -927,6 +964,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.shaped_size_q[idx] = 0
       self.shaped_max_wq[idx] = -1
       self.shaped_wrapped[idx] = false
+      self.node_dirty[idx] = node_dirty_none
       { idx, gen, }
     }
     None => {
@@ -969,6 +1007,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.shaped_size_q.push(0)
       self.shaped_max_wq.push(-1)
       self.shaped_wrapped.push(false)
+      self.node_dirty.push(node_dirty_none)
       { idx, gen: 1U, }
     }
   }
@@ -1055,6 +1094,7 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
   self.vl_origin_d[slot] = 0.0
   self.vl_total_h_d[slot] = 0.0
   self.measure_cache[slot] = MeasureCache2::empty()
+  self.node_dirty[slot] = node_dirty_none
   self.free_slots.push(slot)
 }
 
@@ -1063,6 +1103,9 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
 /// preserving `StableId` across frames by key (when non-zero) or unkeyed ordinal.
 pub fn Scene::reconcile(self : Scene, arena : FrameArena) -> Unit {
   self.mutated_since_accept = true
+  // A whole-tree diff rewrites keys, links, actions, flags and style ids across the scene,
+  // so the frozen hit snapshot is always republished on the next Accepted frame.
+  self.dirty = self.dirty | dirty_hit
   if arena.root < 0 {
     if self.is_valid(self.root) {
       self.free_subtree(self.root.idx)
@@ -1127,12 +1170,7 @@ fn Scene::write_node_fields(
     self.vl_rendered_bucket[slot] != new_vl_rendered_bucket
   }
   let code = if tidx >= 0 { arena.code_spans[tidx] } else { None }
-  let code_changed = self.code_spans[slot] != code
-  if code_changed {
-    // Glyph colors live in the host shape, including after palette-only changes.
-    self.retire_shape(slot)
-    self.code_spans[slot] = code
-  }
+  let code_changed = self.apply_slot_code_spans(slot, code)
   let text_layout_changed = tidx >= 0 &&
     (
       self.text_styles[slot].font_size_pt != new_style.font_size_pt ||
@@ -1149,53 +1187,44 @@ fn Scene::write_node_fields(
     self.measure_cache[slot] = MeasureCache2::empty()
   }
   if !keep_var_vl {
-    self.vl_row_h[slot] = new_vl_row_h
-    self.vl_total_rows[slot] = new_vl_total_rows
-    self.vl_first_row[slot] = new_vl_first_row
-    self.vl_bucket_h[slot] = new_vl_bucket_h
-    self.vl_rendered_bucket[slot] = new_vl_rendered_bucket
-    self.vl_origin_d[slot] = new_vl_first_row.to_double() * new_vl_row_h
-    self.vl_total_h_d[slot] = new_vl_total_rows.to_double() * new_vl_row_h
+    self.apply_slot_vl(
+      slot, new_vl_row_h, new_vl_total_rows, new_vl_first_row, new_vl_bucket_h, new_vl_rendered_bucket,
+    )
   }
   self.keys[slot] = arena.keys[arena_idx]
   self.kinds[slot] = arena.kinds[arena_idx]
   self.parents[slot] = parent_slot
-  self.layouts[slot] = new_layout
+  self.apply_slot_layout(slot, new_layout)
   let pidx = arena.paint_idx[arena_idx]
-  self.paints[slot] = if pidx >= 0 { Some(arena.paints[pidx]) } else { None }
-  self.texts[slot] = new_text
+  self.apply_slot_paint(
+    slot,
+    if pidx >= 0 {
+      Some(arena.paints[pidx])
+    } else {
+      None
+    },
+  )
+  self.apply_slot_text(slot, new_text)
   if tidx >= 0 {
-    self.text_styles[slot] = new_style
+    self.apply_slot_text_style(slot, new_style)
   }
-  self.action_scope[slot] = arena.action_scope[arena_idx]
-  self.action_slot[slot] = arena.action_slot[arena_idx]
+  self.apply_slot_action(
+    slot,
+    arena.action_scope[arena_idx],
+    arena.action_slot[arena_idx],
+  )
   self.control_flags[slot] = new_flags
-  let cur_id : StableId = { idx: slot, gen: self.slot_gen[slot], }
-  // Intern new style deltas BEFORE releasing old style_id so unchanged styles avoid bucket churn.
   let didx = arena.delta_idx[arena_idx]
-  let new_style_id = if didx >= 0 {
-    self.style_table.intern(arena.deltas_pool[didx])
-  } else {
-    -1
-  }
-  let old_style_id = self.style_ids[slot]
-  self.style_ids[slot] = new_style_id
-  self.style_table.release(old_style_id)
-  if (new_flags & ctrl_disabled) != 0U {
-    if self.hovered_node == cur_id {
-      let _ = self.set_hovered(StableId::invalid())
-    }
-    if self.focused_node == cur_id {
-      self.focused_node = StableId::invalid()
-      self.focus_visible = false
-    }
-    if self.captured_pointer == cur_id {
-      self.pointer_in_captured = false
-    }
-  } else if (new_flags & ctrl_focusable) == 0U && self.focused_node == cur_id {
-    self.focused_node = StableId::invalid()
-    self.focus_visible = false
-  }
+  self.apply_slot_style_deltas(
+    slot,
+    if didx >= 0 {
+      Some(arena.deltas_pool[didx])
+    } else {
+      None
+    },
+  )
+  // Runs AFTER the style intern so a `set_hovered` cleanup resolves against the new style.
+  self.apply_slot_control_flags(slot, new_flags)
   let _ = self.sync_slot_state_and_resolve(slot)
   layout_changed
 }

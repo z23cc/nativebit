@@ -730,7 +730,9 @@ pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
     self.commands_due() ||
     self.pending_overlay_recheck ||
     self.var_vl_unconverged ||
-    self.scene.dirty_flags() != 0U ||
+    // `dirty_hit` records that the frozen `accepted_hits` snapshot is stale, not that a new
+    // frame is owed: every change that needs presenting also raises paint / layout / scroll.
+    (self.scene.dirty_flags() & @engine.dirty_hit.lnot()) != 0U ||
     self.scene.has_active_springs() ||
     (self.frame_task is Some(select) && select(self.state) is Some(_))
   )
@@ -2552,23 +2554,38 @@ fn[State, Msg, T : @engine.TextLayoutPort] Runtime::flush_pending_scroll_request
                       } else {
                         20.0
                       }
-                      let row_top = eff_row.to_double() * eff_row_h
-                      let row_bot = row_top + eff_row_h
-                      if row_top < sy {
-                        let _ = self.scene.apply_scroll_request(
-                          target_id, 0.0, row_top,
+                      // D11: when the scene's own fixed-row window agrees with the action,
+                      // the engine owns the reveal formula (`Scene::reveal_virtual_list_row`).
+                      // A target whose `vl_*` columns disagree (or carries none) keeps the
+                      // action-driven arithmetic.
+                      let engine_owned = vh > 0.0 &&
+                        self.scene.virtual_list_state(target_id)
+                        is Some((vl_row_h, vl_total, _, _, _, _)) &&
+                        vl_row_h == eff_row_h &&
+                        vl_total == fresh_ad.total_rows
+                      if engine_owned {
+                        let _ = self.scene.reveal_virtual_list_row(
+                          target_id, eff_row,
                         )
-                      } else if vh > 0.0 && row_bot > sy + vh {
-                        let target_y = row_bot - vh
-                        let _ = self.scene.apply_scroll_request(
-                          target_id,
-                          0.0,
-                          if target_y > 0.0 {
-                            target_y
-                          } else {
-                            0.0
-                          },
-                        )
+                      } else {
+                        let row_top = eff_row.to_double() * eff_row_h
+                        let row_bot = row_top + eff_row_h
+                        if row_top < sy {
+                          let _ = self.scene.apply_scroll_request(
+                            target_id, 0.0, row_top,
+                          )
+                        } else if vh > 0.0 && row_bot > sy + vh {
+                          let target_y = row_bot - vh
+                          let _ = self.scene.apply_scroll_request(
+                            target_id,
+                            0.0,
+                            if target_y > 0.0 {
+                              target_y
+                            } else {
+                              0.0
+                            },
+                          )
+                        }
                       }
                     }
                   }

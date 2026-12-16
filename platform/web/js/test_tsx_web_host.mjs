@@ -47,7 +47,7 @@ declare module "@nativebit/tsx" { interface Operations extends Generated {} }`),
 }
 
 function headlessImports() {
-  const shapes = new Map(), presented = [], ax = [], ime = [], discarded = [];
+  const shapes = new Map(), presented = [], ax = [], ime = [], discarded = [], copied = [];
   let id = 0, submit = 0;
   function shape(text, size) {
     const width = text.length * size / 2;
@@ -63,7 +63,7 @@ function headlessImports() {
     return id;
   }
   return {
-    shapes, presented, ax, ime, discarded,
+    shapes, presented, ax, ime, discarded, copied,
     set submit(value) { submit = value; },
     imports: {
       shape_paragraph: shape, shape_code: shape,
@@ -75,7 +75,7 @@ function headlessImports() {
       sync_ime_model: (...args) => ime.push(args),
       sync_ime_geometry() {},
       discard_ime: session => discarded.push(session),
-      clipboard_write() {},
+      clipboard_write: text => copied.push(text),
       publish_ax_snapshot: (packed, len) => ax.push(decodeAx(unpackU16Bytes(packed, len), 5)),
       submit_frame_ext(packed, len) {
         const frame = decodeFrame(unpackU16Bytes(packed, len));
@@ -178,7 +178,10 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     step();
     assert.equal(host.ime.at(-1)[0], 1);
     const titleSession = host.ime.at(-1)[1];
-    session.push("push_key", 0x100, 2, 0, 0, "a", "");
+    assert.equal(session.push("push_key", 0x100, 2, 0, 0, "a", ""), 3);
+    assert.equal(session.push("push_key", 0x100, 2, 0, 0, "c", ""), 3);
+    step();
+    assert.deepEqual(host.copied, ["draft"], "non-Apple primary modifier routes Ctrl+A/C");
     session.push("push_ime_marked", "ni", 2, 0, -1, 0, 0);
     step();
     click(secret.x + 2, secret.y + 2);
@@ -198,12 +201,48 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     assert(!JSON.stringify(status()).includes("guarded"));
     assert(!JSON.stringify(host.ime).includes("guarded"));
     assert.equal(session.exports.nb_rt_bind_field(scope, node, form, "/audit_note", 1), -4);
+
+    const delivered = [];
+    await loopback((req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" }).end("id: delivered\ndata: updated\n\n");
+    }, async url => {
+      const open = options => session.connectSse(url, {
+        ...options, onEvent: ({ data }) => delivered.push(data),
+        backoffMs: [5000],
+      });
+      // Wait for the server's frame to be queued before the in-flight frame reopens.
+      const next = open({});
+      const queued = session.enqueue(() => delivered.push("job"));
+      assert(queued);
+      host.submit = 1;
+      session.push("push_scroll", 12, 12, 0, 40, 0, 0, 0, 5500);
+      step();
+      assert.deepEqual(delivered, ["job"]);
+      const cancelled = open({ lastEventId: "initial" });
+      const deadline = Date.now() + 2000;
+      while ((!next.lastEventId || cancelled.lastEventId === "initial") && Date.now() < deadline) {
+        await delay(10);
+      }
+      assert.equal(next.lastEventId, "delivered");
+      assert.equal(cancelled.lastEventId, "delivered");
+      cancelled.close();
+      await cancelled.done;
+      step();
+      assert.deepEqual(delivered, ["job"], "drain waits for Retry to settle");
+      host.submit = 0;
+      step();
+      step();
+      assert.deepEqual(delivered, ["job", "updated"], "cancelled queued callback was dropped");
+      next.close();
+      await next.done;
+    });
   } finally {
     session.dispose();
   }
   assert.deepEqual(lifecycle, ["load", "mount", "dispose", "close"]);
   assert.equal(session.stat(6), 0);
   assert.equal(session.stat(7), 0);
+  assert.equal(host.shapes.size, 0);
   assert.equal(session.exports.nb_rt_set_visible(node, 1), -1);
   console.log("TSX_WASM_GC_PASS (240 frames, syn-240, Retry, NeedReshape, font epoch, IME, AX v5)");
 }
@@ -261,9 +300,10 @@ async function verifySse() {
 }
 
 async function verifyBrowser({ bytes, templatesJson, bundle }) {
+  const playwright = process.env.PLAYWRIGHT_MODULE;
   const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-  if (!await access(chrome).then(() => true, () => false)) {
-    console.log("TSX_CHROMIUM_SKIP (set CHROME_PATH to enable)");
+  if (!playwright && !await access(chrome).then(() => true, () => false)) {
+    console.log("TSX_CHROMIUM_SKIP (set CHROME_PATH or PLAYWRIGHT_MODULE to enable)");
     return;
   }
   const files = new Map([
@@ -280,36 +320,67 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
     if (entry) res.writeHead(200, { "content-type": entry[0] }).end(entry[1]);
     else res.writeHead(404).end();
   }, async url => {
-    await withChromePage(chrome, async call => {
-      await call("Page.enable");
-      await call("Page.navigate", { url });
-      for (let i = 0; i < 100; i++) {
-        const ready = await call("Runtime.evaluate", { expression: "Boolean(document.querySelector('canvas'))" });
-        if (ready.result.value) break;
-        await delay(20);
+    const exercise = `(async () => {
+      const { startTsxApp } = await import("/nb_tsx_web_host.mjs");
+      const { default: app } = await import("/bundle.mjs");
+      const templatesJson = await (await fetch("/templates.json")).text();
+      const canvas = document.querySelector("canvas"), mirror = document.querySelector("#mirror");
+      const dispatch = app.dispatch;
+      let action;
+      app.dispatch = (...args) => { action = args; return dispatch(...args); };
+      const session = await startTsxApp(canvas, mirror, "/smoke.wasm", { app, templatesJson, forceTextarea: true });
+      try {
+        const invalid = mirror.querySelector('[aria-invalid="true"]');
+        const error = document.getElementById(invalid.getAttribute("aria-errormessage"));
+        const [entries, calls] = [session.appJsCalls, session.bundleCalls];
+        const rect = canvas.getBoundingClientRect();
+        const point = { clientX: rect.x + 12, clientY: rect.y + 12 };
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        for (let i = 0; i < 240; i++) {
+          canvas.dispatchEvent(new WheelEvent("wheel", { ...point, deltaY: 40 }));
+          await frame();
+        }
+        const scroll = { frames: session.stat(0), calls: session.bundleCalls - calls,
+          entries: session.appJsCalls - entries };
+        canvas.dispatchEvent(new PointerEvent("pointerdown", { ...point, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
+        canvas.dispatchEvent(new PointerEvent("pointerup", { ...point, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
+        await frame();
+        return { text: error.textContent, scroll, action, clickEntries: session.appJsCalls - entries,
+          painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
+      } finally { session.dispose(); }
+    })()`;
+    let actual;
+    if (playwright) {
+      const { chromium } = await import(pathToFileURL(playwright));
+      const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+      try {
+        const page = await browser.newPage();
+        await page.goto(url);
+        actual = await page.evaluate(exercise);
+      } finally {
+        await browser.close();
       }
-      const result = await call("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression: `(async () => {
-        const { startTsxApp } = await import("/nb_tsx_web_host.mjs");
-        const { default: app } = await import("/bundle.mjs");
-        const templatesJson = await (await fetch("/templates.json")).text();
-        const canvas = document.querySelector("canvas"), mirror = document.querySelector("#mirror");
-        const session = await startTsxApp(canvas, mirror, "/smoke.wasm", { app, templatesJson, forceTextarea: true });
-        try {
-          const invalid = mirror.querySelector('[aria-invalid="true"]');
-          const error = document.getElementById(invalid.getAttribute("aria-errormessage"));
-          const calls = session.bundleCalls;
-          const rect = canvas.getBoundingClientRect();
-          canvas.dispatchEvent(new WheelEvent("wheel", { clientX: rect.x + 12, clientY: rect.y + 12, deltaY: 40 }));
-          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-          return { text: error.textContent, frames: session.stat(0), calls: session.bundleCalls - calls,
-            painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
-        } finally { session.dispose(); }
-      })()` });
-      assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
-      assert.deepEqual(result.result.value, { text: "Enter a title", frames: 2, calls: 0, painted: 255 });
-    });
+    } else {
+      await withChromePage(chrome, async call => {
+        await call("Page.enable");
+        await call("Page.navigate", { url });
+        for (let i = 0; i < 100; i++) {
+          const ready = await call("Runtime.evaluate", { expression: "Boolean(document.querySelector('canvas'))" });
+          if (ready.result.value) break;
+          await delay(20);
+        }
+        const result = await call("Runtime.evaluate", {
+          awaitPromise: true, returnByValue: true, expression: exercise,
+        });
+        assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
+        actual = result.result.value;
+      }, 20_000);
+    }
+    assert.deepEqual(actual, { text: "Enter a title", painted: 255,
+      scroll: { frames: 241, calls: 0, entries: 0 }, action: ["select_task", "syn-240", 1],
+      clickEntries: 1 });
   });
-  console.log("TSX_CHROMIUM_PASS (renderer, wheel, AX v5 DOM)");
+  console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v5 DOM)`);
 }
 
 const directory = await mkdtemp(join(tmpdir(), "nativebit-web-tsx-"));

@@ -22,13 +22,27 @@ export async function instantiateTsxApp(bytes, {
   const queue = [], streams = new Set();
   const host = { ...imports, monotonic_ms: now };
   const appHost = Object.create(null);
-  let exports, bundle = app, closed = false, busy = false;
+  let exports, bundle = app, closed = false, busy = false, failures = [];
+  // A JS exception must leave Wasm via a return value so it can reopen its
+  // reentrancy and frame gates before the caller sees the original exception.
+  const guarded = (fn, fallback) => (...args) => {
+    try { return fn(...args); }
+    catch (error) { failures.push(error); return fallback; }
+  };
+  function checkImports() {
+    if (!failures.length) return;
+    const [first, ...rest] = failures;
+    failures = [];
+    throw rest.length ? new AggregateError([first, ...rest], "TSX host callbacks failed") : first;
+  }
+  if (host.publish_ax_snapshot) host.publish_ax_snapshot = guarded(host.publish_ax_snapshot);
+  if (host.submit_frame_ext) host.submit_frame_ext = guarded(host.submit_frame_ext, 4);
   for (const name of primitives) {
     if (typeof app?.[name] !== "function") throw new TypeError("Missing bundle primitive: " + name);
-    host["nb_app_" + name] = (...args) => bundle[name](...args);
+    host["nb_app_" + name] = guarded((...args) => bundle[name](...args), -3);
   }
-  host.nb_app_load = meta => bundle.load(appHost, meta);
-  host.nb_app_drain = budget => {
+  host.nb_app_load = guarded(meta => bundle.load(appHost, meta), -3);
+  host.nb_app_drain = guarded(budget => {
     const started = now();
     // A task enqueued during this drain waits for the next pass.
     const count = Math.min(queue.length, 64);
@@ -38,7 +52,7 @@ export async function instantiateTsxApp(bytes, {
     if (closed) return 0;
     if (queue.length) requestWork();
     return bundle.drain(budget);
-  };
+  }, -3);
 
   const module = bytes instanceof WebAssembly.Module ? bytes : await WebAssembly.compile(bytes, {
     builtins: ["js-string"], importedStringConstants: "_",
@@ -66,14 +80,25 @@ export async function instantiateTsxApp(bytes, {
 
   function connectSse(url, options = {}) {
     if (closed) throw new Error("TSX session closed");
-    const deferred = callback => callback && ((...args) => enqueue(host => callback(...args, host)));
-    const stream = connectFetchSse(url, {
+    let cancelled = false;
+    const deferred = callback => callback && ((...args) => enqueue(host => {
+      if (!cancelled) callback(...args, host);
+    }));
+    const client = connectFetchSse(url, {
       ...options,
       onEvent: deferred(options.onEvent),
       onOpen: deferred(options.onOpen),
       onError: deferred(options.onError),
       onAuthFailure: deferred(options.onAuthFailure),
     });
+    const stream = {
+      done: client.done,
+      get lastEventId() { return client.lastEventId; },
+      close() {
+        cancelled = true;
+        client.close();
+      },
+    };
     streams.add(stream);
     const remove = () => streams.delete(stream);
     stream.done.then(remove, remove);
@@ -83,6 +108,7 @@ export async function instantiateTsxApp(bytes, {
   function releaseBundle() {
     try {
       exports.nb_tsx_dispose();
+      checkImports();
     } finally {
       bundle = null;
     }
@@ -93,7 +119,9 @@ export async function instantiateTsxApp(bytes, {
     if (busy) return -6;
     busy = true;
     try {
-      return operation();
+      const result = operation();
+      checkImports();
+      return result;
     } finally {
       busy = false;
       if (closed) releaseBundle();

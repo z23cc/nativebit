@@ -3,7 +3,7 @@
 
 Implements `docs/phase3-spec.md` §4.2, §4.3.2, and §5 row P3.6:
   - `--mode ci`:   Zero wall-clock jitter deterministic gate:
-                   1) `web_preview.wasm` <= 101,200 B, <= 500 funcs, 0 imports
+                   1) `web_preview.wasm` <= 98,200 B, <= 484 funcs, 0 imports
                    2) Release `--strip` `workbench.exe` binary size <= 3,000,000 B (+10% budget)
                    3) All 13 deterministic `--script` suites PASS
   - `--mode live`: Fixed-hardware measurement harness (`W0`..`W7`) with full disclosure block,
@@ -33,41 +33,16 @@ WASM_PATH = REPO_ROOT / "_build/wasm-gc/release/build/examples/web_preview/web_p
 WORKBENCH_BIN = REPO_ROOT / "_build/native/release/build/examples/workbench/workbench.exe"
 ELECTRON_DIR = REPO_ROOT / "bench/electron-baseline"
 
-# Phase 1 unified retained-`Scene` kernel (ADR-5). The 100 KiB (102,400 B) size and the
-# 0-imports rule stay the non-negotiable red lines; these two numbers are the measured
-# working budget below them.
-#
-# Measured `--release --strip` wasm-gc sections, baseline 61a8387 -> Phase 1:
-#     Code      88,432 -> 91,424  (+2,992)   shared `apply_slot_*` slot writers, `node_dirty`
-#                                            maintenance in alloc/free, Relayout Boundary
-#                                            detection, the in-place boundary re-placement and
-#                                            the `node_dirty_queued` queue bookkeeping reached
-#                                            from `Scene::layout`
-#     Type       6,581 ->  6,781  (+  200)   signatures of the new shared writers
-#     Function     962 ->    992  (+   30)   480 -> 495 defined functions
-#     Global       585 ->    583  (-    2)
-#     (Data / Export / Custom / Elem / Memory / Start / Import / Table unchanged)
-#     total     97,677 -> 100,897 (+3,220),  1,503 B of headroom under the 102,400 B red line
-#
-# Of that total, 312 B is the single valid-placement invariant in `Scene::layout`: proving the
-# root placement still matches the current viewport before the in-place boundary queue may
-# answer a call, and invalidating every queued boundary's ancestor chain before a full pass
-# subsumes it. Both are load bearing — without them a boundary edit landing in the same frame
-# as a non-boundary edit elsewhere is lost, and a font-epoch bump or a viewport change is
-# swallowed entirely. Measured by reverting only that hunk: 100,585 B.
-#
-# The incremental `Scene::set_*` primitives, the slot-owned cold tables (including the lazy
-# key-index rebuild) and the whole D2 / D11 / D3 / D4 surface stay fully `wasm-gc` dead code
-# here: `examples/web_preview` reaches none of them, which is why the growth is confined to
-# the writers `reconcile` and `layout` themselves now share. Verified by stubbing out the
-# rebuild call: 100,897 B, unchanged.
-#
-# NOTE for the next change: this working budget has been raised three times across Phase 1
-# (98,200 -> 100,400 -> 100,800 -> 101,200) and now sits 1,503 B under the red line, with 303 B
-# of slack below itself and 5 of the 500 functions left. Treat further growth here as a diet
-# task, not a budget edit.
-WASM_MAX_BYTES = 101_200
-WASM_MAX_FUNCS = 500
+# Phase 1 + Phase 2 unified retained-`Scene` kernel & ADR-3 viewport culling (ADR-5).
+# Phase 1 temporarily raised this working budget to 101,200 B / 500 funcs while keeping the
+# 100 KiB (102,400 B) and 0-imports red lines intact (measured 100,897 B / 495 funcs at 89733f9).
+# Phase 2 unified the three text-layer encoders, added ADR-3 viewport culling & sibling break,
+# made `element::Runtime` inspector capture lazy, and removed the unused event-ring round trip
+# in `examples/web_preview`, bringing `web_preview.wasm` down to 95,596 B / 478 funcs / 0 imports
+# (and `web_workbench` down from 599,114 B to 566,523 B raw / 198,542 B gzip at fbd2b1c).
+# Tighten the gate back to the original Phase 3 ceiling so those reclaimed margins stay locked.
+WASM_MAX_BYTES = 98_200
+WASM_MAX_FUNCS = 484
 # Release `--strip` `workbench.exe` baseline ~2.72 MB; +10% ceiling per §4.3.2.
 WORKBENCH_MAX_BYTES = 3_000_000
 

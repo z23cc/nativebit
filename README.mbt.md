@@ -323,12 +323,12 @@ The fourth case includes both reconciliation and layout. It alternates two prebu
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Release build on `feat/unified-scene-kernel` | Measured | CI limit |
+| Release build on `main` (`fbd2b1c`) | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 100,897 B | 101,200 B |
-| Preview defined functions / imports | 495 / 0 | 500 / 0 |
-| Workbench Wasm, JS and HTML | 599,114 B | 600,000 B |
-| Workbench assets, gzip | 212,889 B | 225,000 B |
+| Preview Wasm, uncompressed | 95,596 B | 98,200 B |
+| Preview defined functions / imports | 478 / 0 | 484 / 0 |
+| Workbench Wasm, JS and HTML | 566,523 B | 600,000 B |
+| Workbench assets, gzip | 198,542 B | 225,000 B |
 
 The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) and zero-import red lines; [`bench/run_bench.py`](bench/run_bench.py) records the measured section breakdown behind each change to it. The workbench download budget is a hard limit and has not moved. The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 

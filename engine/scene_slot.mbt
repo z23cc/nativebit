@@ -15,6 +15,21 @@ fn Scene::apply_slot_layout(
   layout : LayoutStyle,
 ) -> Unit {
   self.layouts[slot] = layout
+  // ADR-3: a negative padding, margin or gap is the one thing that can place a child above
+  // the box it belongs to, which retires the sibling walk's ordering premise for good.
+  if min_f(
+      min_f(
+        min_f(layout.pad_t, layout.pad_b),
+        min_f(layout.pad_l, layout.pad_r),
+      ),
+      min_f(
+        min_f(min_f(layout.margin_t, layout.margin_b), layout.gap),
+        min_f(layout.margin_l, layout.margin_r),
+      ),
+    ) <
+    0.0 {
+    self.cull_layout_ordered = false
+  }
 }
 
 ///|

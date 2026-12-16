@@ -87,6 +87,34 @@ fn push_overlay_quad(
 }
 
 ///|
+/// ADR-3: can anything this node paints still touch `clip`?
+///
+/// `reach_px` is `Scene::cull_reach_pt` in physical pixels: the largest distance any live
+/// node's own paint is known to reach outside its layout rect. On top of it sits a 3 px
+/// gutter, which covers both the 1 px asymmetric pad in `quad_paint_extents_px_d` and the
+/// half pixel `snap_edge_px_i64_d` can move an edge, so a `false` answer proves every
+/// primitive the node could emit was already being culled one by one. A rect that is not
+/// finite, or inside out, answers `true`.
+fn node_touches_clip(
+  clip : PixelClip,
+  abs_x : Double,
+  abs_y : Double,
+  w_d : Double,
+  h_d : Double,
+  reach_px : Double,
+  scale_d : Double,
+) -> Bool {
+  guard w_d >= 0.0 && h_d >= 0.0 && reach_px >= 0.0 else { return true }
+  let pad = reach_px + 3.0
+  let x0 = abs_x * scale_d
+  let y0 = abs_y * scale_d
+  let x1 = (abs_x + w_d) * scale_d
+  let y1 = (abs_y + h_d) * scale_d
+  guard x1 >= x0 && y1 >= y0 else { return true }
+  clip.intersects(x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+}
+
+///|
 /// Exact per-line visibility shared by the ADR-3 pre-pass and the emission loop: a visual
 /// line paints iff its inked box (2 px gutter) still touches `clip`. A line whose shaper
 /// reported no ink bounds for non-empty text is kept conservatively.
@@ -117,9 +145,9 @@ fn shaped_line_touches_clip(
 /// below the glyphs, the `DrawShape` visual lines, then marked underlines and the caret
 /// above them, each culled independently against `clip`.
 ///
-/// `own_visible` is the caller's ADR-3 verdict for the node's own quads. When it is false
-/// the paragraph is dropped as soon as no overlay is live and no visual line's exact ink
-/// box touches `clip` — byte for byte the decision the per-line cull below would reach.
+/// Callers reach here only once ADR-3 has found the node's grown rect to touch `clip`;
+/// `cull_reach_pt` covers glyph ink and the overlay rects, so no separate paragraph-level
+/// cull is needed and the per-line test below stays the only one.
 fn Scene::encode_text_layers(
   self : Scene,
   slot : Int32,
@@ -129,7 +157,6 @@ fn Scene::encode_text_layers(
   ty_px_d : Double,
   scale_d : Double,
   opacity : Float,
-  own_visible : Bool,
   clip : PixelClip,
   enc : PacketEncoder,
 ) -> Unit {
@@ -139,18 +166,6 @@ fn Scene::encode_text_layers(
     Some(ov) if ov.shape_id == sp.shape_id && ov.font_epoch == sp.font_epoch =>
       Some(ov)
     _ => None
-  }
-  if !own_visible && valid_ov is None {
-    let mut touches = false
-    for li = 0; li < sp.lines.length(); li = li + 1 {
-      if shaped_line_touches_clip(sp.lines[li], tx_px_d, ty_px_d, scale_d, clip) {
-        touches = true
-        break
-      }
-    }
-    if !touches {
-      return
-    }
   }
   // Layer 2 (below glyphs): selection highlight quads
   match valid_ov {
@@ -367,7 +382,19 @@ fn Scene::encode_node(
 
   let rp = self.resolved_paints[slot]
   let node_opacity : Float = rp.opacity
-  if rp.has_quad {
+  // ADR-3: everything this node can paint -- body quad, shadow spread, focus outline, glyph
+  // ink and the text overlays anchored with it -- lies inside its layout rect grown by
+  // `cull_reach_pt`, so one intersection decides whether it contributes a single byte.
+  let own_visible = node_touches_clip(
+    clip,
+    abs_x,
+    abs_y,
+    w_d,
+    h_d,
+    self.cull_reach_pt.to_double() * scale_d,
+    scale_d,
+  )
+  if rp.has_quad && own_visible {
     let px0 = snap_edge_px_i64_d(abs_x, scale_d)
     let py0 = snap_edge_px_i64_d(abs_y, scale_d)
     let px1 = snap_edge_px_i64_d(abs_x + w_d, scale_d)
@@ -396,7 +423,11 @@ fn Scene::encode_node(
   // M1.2 non-layout focus outline Quad: expands outward by outline_offset + outline_width,
   // draws as a pure stroked Quad (fill.a == 0 && shadow.a == 0), subject to parent clip stack.
   let ow_pt = max_f(0.0, @nb.sanitize_float(rp.outline_width_pt))
-  if ow_pt > 0.0 && rp.outline_color.a() > 0 && r.w > 0.0 && r.h > 0.0 {
+  if ow_pt > 0.0 &&
+    rp.outline_color.a() > 0 &&
+    r.w > 0.0 &&
+    r.h > 0.0 &&
+    own_visible {
     let ooff_pt = @nb.sanitize_float(rp.outline_offset_pt)
     let expand_pt = ooff_pt + ow_pt
     let expand_d = expand_pt.to_double()
@@ -448,6 +479,12 @@ fn Scene::encode_node(
   }
 
   let clipped = st.overflow is Clip
+  if !own_visible && clipped {
+    // A clipping container's inner clip box is inside its own rect, so `push_clip_edges`
+    // would have intersected to empty and dropped the whole subtree. Returning here skips
+    // the empty `PushClip` / `PopClip` pair that path still emits: same pixels, fewer bytes.
+    return
+  }
   let mut child_clip = clip
   if clipped {
     let raw_cx0 = snap_edge_px_i64_d(abs_x + bw_d, scale_d)
@@ -464,7 +501,7 @@ fn Scene::encode_node(
   if self.kinds[slot] is Text {
     match self.shaped[slot] {
       Some(sp) =>
-        if sp.font_epoch == self.font_epoch {
+        if own_visible && sp.font_epoch == self.font_epoch {
           let (sx, sy) = self.effective_scroll(slot)
           let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
             bw_d
@@ -478,7 +515,7 @@ fn Scene::encode_node(
             self.text_styles[slot].color
           }
           self.encode_text_layers(
-            slot, sp, color, tx_px_d, ty_px_d, scale_d, node_opacity, true, child_clip,
+            slot, sp, color, tx_px_d, ty_px_d, scale_d, node_opacity, child_clip,
             enc,
           )
         }
@@ -490,9 +527,26 @@ fn Scene::encode_node(
     return
   }
 
+  let first = self.first_child[slot]
+  if !own_visible && first < 0 {
+    return
+  }
   let (child_origin_x, child_origin_y) = self.child_origin_d(slot, abs_x, abs_y)
-  let mut c = self.first_child[slot]
+  // ADR-3: when `layout_box` placed these children at non-decreasing tops and no style has
+  // ever asked for a negative margin, padding or gap, the first child that starts below the
+  // clip box proves every child after it does too, so the walk stops instead of visiting
+  // each one. Descendants cannot climb above their own ancestor's top under those styles,
+  // and `cull_reach_pt` bounds how far above its rect any node's paint can reach.
+  let can_stop = self.cull_layout_ordered && self.children_y_sorted[slot]
+  let stop_below = child_clip.y1.to_double() +
+    self.cull_reach_pt.to_double() * scale_d +
+    3.0
+  let mut c = first
   while c >= 0 {
+    if can_stop &&
+      (child_origin_y + self.rects[c].y.to_double()) * scale_d > stop_below {
+      break
+    }
     self.encode_node(c, child_origin_x, child_origin_y, scale, child_clip, enc)
     c = self.next_sibling[c]
   }

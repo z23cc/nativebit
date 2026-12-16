@@ -248,6 +248,12 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
     None => shaper.shape_paragraph(text, style.font_size_pt, wrap_w)
   }
   self.shaped[slot] = Some(sp)
+  // ADR-3: the only writer of `shaped`, so this also covers a reshape triggered by
+  // `set_text` through `flush_relayout_boundaries`. The anchor inset is added rather than
+  // maxed, because glyphs reach that far past an anchor already sitting inside the rect.
+  self.grow_cull_reach(
+    self.text_anchor_inset_pt(slot) + shaped_ink_reach_pt(sp),
+  )
   self.shaped_text[slot] = text
   self.shaped_size_q[slot] = size_q
   self.shaped_max_wq[slot] = max_wq
@@ -929,6 +935,12 @@ fn[T : TextLayoutPort] Scene::layout_box(
   let mut cursor_main = start_offset
   let mut max_right : Float = pl
   let mut max_bottom : Float = pt
+  // ADR-3: recorded from the rects this loop actually writes, so it answers for negative
+  // margins, a negative gap, every `justify_content` and both axes without reasoning about
+  // any of them. Equal tops count as ordered: `encode_node` only needs the guarantee that
+  // no later sibling starts higher than the one it stops at.
+  let mut y_sorted = true
+  let mut prev_top : Float = 0.0
 
   for i = 0; i < n; i = i + 1 {
     let ch = children[i]
@@ -953,12 +965,17 @@ fn[T : TextLayoutPort] Scene::layout_box(
     }
     self.layout_box(ch, cx, cy, cw, ch_h, child_pct_w, child_pct_h, shaper)
     let placed = self.rects[ch]
+    if i > 0 && placed.y < prev_top {
+      y_sorted = false
+    }
+    prev_top = placed.y
     max_right = max_f(max_right, placed.x + placed.w + mr)
     max_bottom = max_f(max_bottom, placed.y + placed.h + mb)
     let margin_main = if is_row { ml + mr } else { mt + mb }
     cursor_main = cursor_main + m + margin_main + gap + extra_gap
   }
 
+  self.children_y_sorted[slot] = y_sorted
   let content_w = max_f(w, max_right + pr)
   let content_h = max_f(h, max_bottom + pb)
   self.rects[slot] = { x, y, w, h, content_w, content_h, }.sanitize()

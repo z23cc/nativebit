@@ -1911,6 +1911,19 @@ pub fn Scene::encode_ext(
 }
 
 ///|
+
+///|
+/// ADR-3: true when no spring holds a candidate transform, so every descendant still sits
+/// where `layout_box` placed it and the sibling stop rule holds.
+fn Scene::cull_xforms_idle(self : Scene, st_opt : SpringState?) -> Bool {
+  ignore(self)
+  match st_opt {
+    Some(st) => st.candidate_local_xforms.is_empty()
+    None => true
+  }
+}
+
+///|
 fn Scene::encode_node_ext(
   self : Scene,
   slot : Int32,
@@ -1972,6 +1985,17 @@ fn Scene::encode_node_ext(
   let py1 = snap_edge_px_i64_d(py0_pt + ph_pt, scale_d)
   let pw = if px1 > px0 { px1 - px0 } else { 0L }
   let ph = if py1 > py0 { py1 - py0 } else { 0L }
+  // ADR-3 on the transformed box: `Affine2D` carries only translation and scale, so
+  // `map_rect_d` is the exact axis-aligned box and the reach scales with the larger axis.
+  let own_visible = node_touches_clip(
+    clip,
+    px0_pt,
+    py0_pt,
+    pw_pt,
+    ph_pt,
+    self.cull_reach_pt.to_double() * max_d(m.sx, m.sy) * scale_d,
+    scale_d,
+  )
 
   let pk = pack_stable_id({ idx: slot, gen: self.slot_gen[slot], })
   let cap_rclip_on = (effective_caps & host_cap_rounded_clip) != 0U
@@ -2049,7 +2073,7 @@ fn Scene::encode_node_ext(
   } else {
     ext.surface_specs.get(pk)
   }
-  if rp.has_quad && surface_opt is None {
+  if rp.has_quad && surface_opt is None && own_visible {
     let quad : NbQuad = {
       x: Float::from_double(px0.to_double()),
       y: Float::from_double(py0.to_double()),
@@ -2124,7 +2148,7 @@ fn Scene::encode_node_ext(
   }
 
   // Declarative R8 icon box (`docs/phase2-p211-inspector-spec.md` §4.1)
-  if ext.icon_sources.contains(pk) && pw > 0L && ph > 0L {
+  if ext.icon_sources.contains(pk) && pw > 0L && ph > 0L && own_visible {
     let tint = if rp.has_text_color {
       rp.text_color
     } else {
@@ -2177,7 +2201,11 @@ fn Scene::encode_node_ext(
   }
 
   let ow_pt = max_f(0.0, @nb.sanitize_float(rp.outline_width_pt))
-  if ow_pt > 0.0 && rp.outline_color.a() > 0 && r.w > 0.0 && r.h > 0.0 {
+  if ow_pt > 0.0 &&
+    rp.outline_color.a() > 0 &&
+    r.w > 0.0 &&
+    r.h > 0.0 &&
+    own_visible {
     let ooff_pt = @nb.sanitize_float(rp.outline_offset_pt)
     let expand_pt = ooff_pt + ow_pt
     let expand_d = expand_pt.to_double()
@@ -2235,6 +2263,16 @@ fn Scene::encode_node_ext(
   }
 
   let clipped = st.overflow is Clip
+  if !own_visible && clipped {
+    // The inner clip box sits inside this rect, so `push_clip_edges` would have intersected
+    // to empty and taken the whole subtree with it -- including any transformed descendant,
+    // which is still scissored to `child_clip`. Publishing the same zero child scissor keeps
+    // `publish_node_snapshot_presented` reading exactly what the empty-clip path left it.
+    if is_opt_in_rounded {
+      ext.candidate_rclip_child_scissor[pk] = @nb.Rect::zero()
+    }
+    return
+  }
   let mut child_clip = clip
   let mut pushed_rclip = false
 
@@ -2346,7 +2384,7 @@ fn Scene::encode_node_ext(
   if self.kinds[slot] is Text {
     match self.shaped[slot] {
       Some(sp) =>
-        if sp.font_epoch == self.font_epoch {
+        if own_visible && sp.font_epoch == self.font_epoch {
           let (sx, sy) = self.effective_scroll(slot)
           let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
             bw_d
@@ -2364,7 +2402,7 @@ fn Scene::encode_node_ext(
             self.text_styles[slot].color
           }
           self.encode_text_layers(
-            slot, sp, color, tx_px_d, ty_px_d, scale_d, eff_opacity, true, child_clip,
+            slot, sp, color, tx_px_d, ty_px_d, scale_d, eff_opacity, child_clip,
             enc,
           )
         }
@@ -2373,8 +2411,26 @@ fn Scene::encode_node_ext(
   }
 
   let (child_ox, child_oy) = self.child_origin_d(slot, abs_x, abs_y)
+  // ADR-3: same stop rule as the plain path, additionally retired while any spring holds a
+  // candidate transform, because a transformed descendant is not bound by the top
+  // `layout_box` placed it at.
+  let can_stop = self.cull_layout_ordered &&
+    self.children_y_sorted[slot] &&
+    self.cull_xforms_idle(st_opt)
+  let stop_below = child_clip.y1.to_double() +
+    self.cull_reach_pt.to_double() * max_d(m.sx, m.sy) * scale_d +
+    3.0
   let mut c = self.first_child[slot]
   while c >= 0 {
+    if can_stop &&
+      m.map_point(
+        child_ox + self.rects[c].x.to_double(),
+        child_oy + self.rects[c].y.to_double(),
+      ).1 *
+      scale_d >
+      stop_below {
+      break
+    }
     self.encode_node_ext(
       c, child_ox, child_oy, m, eff_opacity, st_opt, ext, effective_caps, scale,
       child_clip, active_rclips, enc, sidecar,

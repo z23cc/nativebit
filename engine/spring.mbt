@@ -1710,13 +1710,18 @@ pub fn Scene::evaluate_springs_and_xforms(
         @nb.Color::transparent()
       }
       let out_s = if is_terminal { ch.buf[8] } else { ch.buf[12] }
-      st.candidate_paints[pk] = apply_paint_prop_value(
+      let next_p = apply_paint_prop_value(
         cur_p,
         ch.prop,
         out_s,
         out_c,
         is_terminal,
       )
+      st.candidate_paints[pk] = next_p
+      // ADR-3: the only writer of an animated paint, which `candidate_paint_for` hands the
+      // ext and presented encoders instead of `resolved_paints`, so a shadow or outline
+      // growing mid-spring has to widen the cull reach here as well.
+      self.grow_cull_reach(paint_reach_pt(next_p))
     }
   }
 
@@ -1886,8 +1891,19 @@ fn Scene::encode_node_presented(
   let min_ms_f = Float::from_double(if m.sx <= m.sy { m.sx } else { m.sy })
   let msx_f = Float::from_double(m.sx)
   let msy_f = Float::from_double(m.sy)
+  let (bx_pt, by_pt, bw_box, bh_box) = m.map_rect_d(abs_x, abs_y, w_d, h_d)
+  // ADR-3, same rule as `encode_node_ext`.
+  let own_visible = node_touches_clip(
+    clip,
+    bx_pt,
+    by_pt,
+    bw_box,
+    bh_box,
+    self.cull_reach_pt.to_double() * max_d(m.sx, m.sy) * scale_d,
+    scale_d,
+  )
 
-  if rp.has_quad {
+  if rp.has_quad && own_visible {
     let (px0_pt, py0_pt, pw_pt, ph_pt) = m.map_rect_d(abs_x, abs_y, w_d, h_d)
     let px0 = snap_edge_px_i64_d(px0_pt, scale_d)
     let py0 = snap_edge_px_i64_d(py0_pt, scale_d)
@@ -1916,7 +1932,11 @@ fn Scene::encode_node_presented(
   }
 
   let ow_pt = max_f(0.0, @nb.sanitize_float(rp.outline_width_pt))
-  if ow_pt > 0.0 && rp.outline_color.a() > 0 && r.w > 0.0 && r.h > 0.0 {
+  if ow_pt > 0.0 &&
+    rp.outline_color.a() > 0 &&
+    r.w > 0.0 &&
+    r.h > 0.0 &&
+    own_visible {
     let ooff_pt = @nb.sanitize_float(rp.outline_offset_pt)
     let expand_pt = ooff_pt + ow_pt
     let expand_d = expand_pt.to_double()
@@ -1974,6 +1994,9 @@ fn Scene::encode_node_presented(
   }
 
   let clipped = st.overflow is Clip
+  if !own_visible && clipped {
+    return
+  }
   let mut child_clip = clip
   if clipped {
     let (icx_pt, icy_pt, icw_pt, ich_pt) = m.map_rect_d(
@@ -1996,7 +2019,7 @@ fn Scene::encode_node_presented(
   if self.kinds[slot] is Text {
     match self.shaped[slot] {
       Some(sp) =>
-        if sp.font_epoch == self.font_epoch {
+        if own_visible && sp.font_epoch == self.font_epoch {
           let (sx, sy) = self.effective_scroll(slot)
           let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
             bw_d
@@ -2015,7 +2038,7 @@ fn Scene::encode_node_presented(
             self.text_styles[slot].color
           }
           self.encode_text_layers(
-            slot, sp, color, tx_px_d, ty_px_d, scale_d, eff_opacity, true, child_clip,
+            slot, sp, color, tx_px_d, ty_px_d, scale_d, eff_opacity, child_clip,
             enc,
           )
         }
@@ -2024,8 +2047,24 @@ fn Scene::encode_node_presented(
   }
 
   let (child_ox, child_oy) = self.child_origin_d(slot, abs_x, abs_y)
+  // ADR-3, same stop rule as `encode_node_ext`.
+  let can_stop = self.cull_layout_ordered &&
+    self.children_y_sorted[slot] &&
+    self.cull_xforms_idle(st_opt)
+  let stop_below = child_clip.y1.to_double() +
+    self.cull_reach_pt.to_double() * max_d(m.sx, m.sy) * scale_d +
+    3.0
   let mut c = self.first_child[slot]
   while c >= 0 {
+    if can_stop &&
+      m.map_point(
+        child_ox + self.rects[c].x.to_double(),
+        child_oy + self.rects[c].y.to_double(),
+      ).1 *
+      scale_d >
+      stop_below {
+      break
+    }
     self.encode_node_presented(
       c, child_ox, child_oy, m, eff_opacity, st_opt, scale, child_clip, enc,
     )

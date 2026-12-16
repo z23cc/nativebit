@@ -460,6 +460,22 @@ pub struct Scene {
   priv shaped_max_wq : Array[Int32]
   priv shaped_wrapped : Array[Bool]
   priv stale_shape_ids : Array[UInt32]
+  // ADR-3: set by `layout_box`'s placement loop when it placed this container's children at
+  // non-decreasing `y` with no vertical overlap. It rides on exactly the invalidation of
+  // that loop -- any structural change already has to re-place the children, or layout
+  // itself would be wrong -- and `set_layout_rect` clears it because that writes rects
+  // behind layout's back. False is always the safe answer.
+  priv children_y_sorted : Array[Bool]
+  // ADR-3 viewport culling: the largest distance, in logical pt, that any live node's own
+  // paint is known to reach outside its layout rect -- shadow spread, focus outline, the
+  // padding/border a text anchor sits at, and glyph ink measured from that anchor. Grown at
+  // the single write point of each of those inputs and NEVER reset, so a stale value can
+  // only ever be too large, which culls less rather than culling something visible.
+  priv mut cull_reach_pt : Float
+  // Cleared for good the first time a negative margin, padding or gap is installed. While it
+  // holds, every container places its children at a non-negative offset inside its own box,
+  // which is what lets `encode_node` stop walking siblings (`children_y_sorted`).
+  priv mut cull_layout_ordered : Bool
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
   priv accepted_hits : Array[AcceptedHitEntry]
   // Cumulative `accepted_hits` rebuilds, so tests can pin the `dirty_hit` skip behaviour.
@@ -569,6 +585,9 @@ pub fn Scene::new() -> Scene {
     shaped_max_wq: [],
     shaped_wrapped: [],
     stale_shape_ids: [],
+    children_y_sorted: [],
+    cull_reach_pt: 0.0,
+    cull_layout_ordered: true,
     accepted_hits: [],
     accepted_hits_rebuilds: 0U,
     keymap_dirty: true,
@@ -689,6 +708,9 @@ fn Scene::invalidate_placement(self : Scene, slot : Int32) -> Unit {
   let mut i = slot
   while i >= 0 {
     self.measure_cache[i].placed_nodes = 0UL
+    // ADR-3: these rects did not come from `layout_box`, so its record of how it ordered
+    // them no longer describes the tree.
+    self.children_y_sorted[i] = false
     i = self.parents[i]
   }
 }
@@ -839,6 +861,82 @@ fn Scene::max_scroll_d(self : Scene, slot : Int32) -> (Double, Double) {
 }
 
 ///|
+/// Grow the ADR-3 reach so it still bounds every node's own paint. Called from the single
+/// write point of each input; never shrinks, because a reach that is too large only costs
+/// culling while a reach that is too small would drop a visible primitive.
+fn Scene::grow_cull_reach(self : Scene, pt : Float) -> Unit {
+  let clean = @nb.sanitize_float(pt)
+  if clean > self.cull_reach_pt {
+    self.cull_reach_pt = clean
+  }
+}
+
+///|
+/// How far inside its own rect a text node's glyph anchor sits: `padding + border`, which is
+/// where `encode_node` puts the paragraph origin. Everything anchored there -- glyph ink and
+/// the `TextOverlay` rects -- reaches that much further past the rect than past the anchor.
+fn Scene::text_anchor_inset_pt(self : Scene, slot : Int32) -> Float {
+  let st = self.layouts[slot]
+  max_f(0.0, @nb.sanitize_float(st.border_width)) +
+  max_f(
+    max_f(0.0, @nb.sanitize_float(st.pad_l)),
+    max_f(0.0, @nb.sanitize_float(st.pad_t)),
+  )
+}
+
+///|
+/// How far `p`'s own shadow spread or focus outline reaches outside the layout rect, in pt.
+/// Mirrors the `ceil(3 * sigma) + 1` shadow pad in `quad_paint_extents_px_d` and the
+/// `outline_offset + outline_width` expansion in `encode_node`, both before pixel snapping.
+fn paint_reach_pt(p : PaintProps) -> Float {
+  let mut reach : Float = 0.0
+  if p.shadow_color.a() > 0 {
+    let blur = max_f(0.0, @nb.sanitize_float(p.shadow_blur_pt))
+    let dx = @nb.sanitize_float(p.shadow_offset_x_pt).abs()
+    let dy = @nb.sanitize_float(p.shadow_offset_y_pt).abs()
+    reach = blur * 3.0 + 1.0 + max_f(dx, dy)
+  }
+  let ow = max_f(0.0, @nb.sanitize_float(p.outline_width_pt))
+  if ow > 0.0 && p.outline_color.a() > 0 {
+    reach = max_f(reach, @nb.sanitize_float(p.outline_offset_pt) + ow)
+  }
+  reach
+}
+
+///|
+/// How far `sp`'s glyph ink reaches from the text anchor, in pt. Measured from the anchor
+/// and not from the paragraph box, because `flex_shrink` can leave a node's rect shorter
+/// than the paragraph it holds, so the ink then escapes the rect by the full paragraph size.
+fn shaped_ink_reach_pt(sp : ShapedParagraph) -> Float {
+  let mut reach = max_f(
+    max_f(0.0, @nb.sanitize_float(sp.width_pt)),
+    max_f(0.0, @nb.sanitize_float(sp.height_pt)),
+  )
+  for i = 0; i < sp.lines.length(); i = i + 1 {
+    let ln = sp.lines[i]
+    if ln.ink_right_pt <= ln.ink_left_pt || ln.ink_bottom_pt <= ln.ink_top_pt {
+      continue
+    }
+    let base = @nb.sanitize_float(ln.baseline_y_pt)
+    reach = max_f(
+      reach,
+      max_f(
+        -(base + @nb.sanitize_float(ln.ink_top_pt)),
+        base + @nb.sanitize_float(ln.ink_bottom_pt),
+      ),
+    )
+    reach = max_f(
+      reach,
+      max_f(
+        -@nb.sanitize_float(ln.ink_left_pt),
+        @nb.sanitize_float(ln.ink_right_pt),
+      ),
+    )
+  }
+  reach
+}
+
+///|
 /// Single source of truth for parent -> child coordinate origin transform in Double precision
 /// across all 6 accumulation sites (`encode_node`, `abs_rect`, `publish_node_snapshot`,
 /// `collect_focusable_slots`, `text_viewport_origin_and_clip`).
@@ -986,6 +1084,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.shaped_size_q[idx] = 0
       self.shaped_max_wq[idx] = -1
       self.shaped_wrapped[idx] = false
+      self.children_y_sorted[idx] = false
       self.node_dirty[idx] = node_dirty_none
       { idx, gen, }
     }
@@ -1029,6 +1128,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.shaped_size_q.push(0)
       self.shaped_max_wq.push(-1)
       self.shaped_wrapped.push(false)
+      self.children_y_sorted.push(false)
       self.node_dirty.push(node_dirty_none)
       { idx, gen: 1U, }
     }

@@ -126,6 +126,10 @@ fn Scene::sync_slot_state_and_resolve(self : Scene, slot : Int32) -> Bool {
   )
   self.state_masks[slot] = new_mask
   self.resolved_paints[slot] = new_props
+  // ADR-3: the only non-default writer of `resolved_paints`, so growing the reach here
+  // covers `set_paint`, `set_style_deltas`, theme hotswap and every hover / active /
+  // focus-visible outline or shadow that a state mask can switch on.
+  self.grow_cull_reach(paint_reach_pt(new_props))
   new_mask != old_mask || new_props != old_props
 }
 
@@ -1586,6 +1590,26 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
     },
     caret_color: style.caret_color,
   }
+  // ADR-3: overlay rects are anchored to the same text origin as the glyphs, and the caret
+  // may sit one column past the last one, so they extend the node's reach too.
+  let inset = self.text_anchor_inset_pt(text_slot)
+  let mut ov_reach = max_f(
+    local_caret.x + local_caret.w,
+    local_caret.y + local_caret.h,
+  )
+  for sq in selection_rects {
+    ov_reach = max_f(
+      ov_reach,
+      max_f(sq.rect.x + sq.rect.w, sq.rect.y + sq.rect.h),
+    )
+  }
+  for uq in marked_underlines {
+    ov_reach = max_f(
+      ov_reach,
+      max_f(uq.rect.x + uq.rect.w, uq.rect.y + uq.rect.h),
+    )
+  }
+  self.grow_cull_reach(inset + ov_reach)
 
   // 6. Compute viewport-space CaretGeometry from the exact same post-scroll origin
   let (tx, ty, clip) = self.text_viewport_origin_and_clip(

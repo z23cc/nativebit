@@ -312,7 +312,18 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
     ["/bundle.mjs", ["text/javascript", await readFile(bundle)]],
     ["/templates.json", ["application/json", templatesJson]],
   ]);
+  const browserRequests = [];
   await loopback(async (req, res) => {
+    if (req.url === "/events") {
+      browserRequests.push([req.headers.authorization, req.headers["last-event-id"]]);
+      if (browserRequests.length === 1) {
+        res.writeHead(200, { "content-type": "text/event-stream" })
+          .end("id: browser-cursor\nevent: changed\ndata: refresh\n\n");
+      } else {
+        res.writeHead(403).end();
+      }
+      return;
+    }
     let entry = files.get(req.url);
     if (!entry && /^\/nb_[a-z0-9_]+\.mjs$/.test(req.url)) {
       entry = ["text/javascript", await readFile(join(root, "platform/web/js", req.url.slice(1)))];
@@ -345,8 +356,18 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         canvas.dispatchEvent(new PointerEvent("pointerdown", { ...point, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
         canvas.dispatchEvent(new PointerEvent("pointerup", { ...point, pointerId: 1, isPrimary: true, pointerType: "mouse" }));
         await frame();
+        const events = [];
+        let revoked;
+        const stream = session.connectSse("/events", {
+          token: "browser-token", backoffMs: [5],
+          onEvent: event => events.push(event),
+          onAuthFailure: status => { revoked = status; },
+        });
+        const close = setTimeout(stream.close, 2000);
+        try { await stream.done; } finally { clearTimeout(close); }
+        await frame();
         return { text: error.textContent, scroll, action, clickEntries: session.appJsCalls - entries,
-          painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
+          events, revoked, painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
       } finally { session.dispose(); }
     })()`;
     let actual;
@@ -378,9 +399,12 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
     }
     assert.deepEqual(actual, { text: "Enter a title", painted: 255,
       scroll: { frames: 241, calls: 0, entries: 0 }, action: ["select_task", "syn-240", 1],
-      clickEntries: 1 });
+      clickEntries: 1, events: [{ event: "changed", data: "refresh", id: "browser-cursor" }],
+      revoked: 403 });
+    assert.deepEqual(browserRequests, [["Bearer browser-token", undefined],
+      ["Bearer browser-token", "browser-cursor"]]);
   });
-  console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v5 DOM)`);
+  console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v5 DOM, fetch-SSE)`);
 }
 
 const directory = await mkdtemp(join(tmpdir(), "nativebit-web-tsx-"));

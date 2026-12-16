@@ -2009,107 +2009,15 @@ fn Scene::encode_node_presented(
           )
           let tx_px_d = snap_edge_px_i64_d(tx_pt, scale_d).to_double()
           let ty_px_d = snap_edge_px_i64_d(ty_pt, scale_d).to_double()
-          let tx_px = Float::from_double(tx_px_d)
-          let ty_px = Float::from_double(ty_px_d)
           let color = if rp.has_text_color {
             rp.text_color
           } else {
             self.text_styles[slot].color
           }
-          let valid_ov : TextOverlay? = match self.text_overlays.get(slot) {
-            Some(ov) if ov.shape_id == sp.shape_id &&
-              ov.font_epoch == sp.font_epoch => Some(ov)
-            _ => None
-          }
-          match valid_ov {
-            Some(ov) =>
-              for sq in ov.selection_rects {
-                push_overlay_quad(
-                  enc,
-                  tx_px_d,
-                  ty_px_d,
-                  sq.rect,
-                  scale_d,
-                  sq.color,
-                  eff_opacity,
-                  1L,
-                  1L,
-                  child_clip,
-                )
-              }
-            None => ()
-          }
-          for li = 0; li < sp.lines.length(); li = li + 1 {
-            let ln = sp.lines[li]
-            let has_ink = ln.ink_right_pt > ln.ink_left_pt &&
-              ln.ink_bottom_pt > ln.ink_top_pt
-            let visible = if has_ink {
-              let baseline_y_px = (ty_px_d +
-              ln.baseline_y_pt.to_double() * scale_d).round()
-              let gutter = 2.0
-              let l_left = tx_px_d +
-                ln.ink_left_pt.to_double() * scale_d -
-                gutter
-              let l_right = tx_px_d +
-                ln.ink_right_pt.to_double() * scale_d +
-                gutter
-              let l_top = baseline_y_px +
-                ln.ink_top_pt.to_double() * scale_d -
-                gutter
-              let l_bot = baseline_y_px +
-                ln.ink_bottom_pt.to_double() * scale_d +
-                gutter
-              child_clip.intersects(l_left, l_top, l_right, l_bot)
-            } else {
-              ln.utf16_len > 0 && !child_clip.is_empty()
-            }
-            if visible {
-              enc.push_shape(
-                sp.shape_id,
-                li.reinterpret_as_uint(),
-                1U,
-                tx_px,
-                ty_px,
-                color,
-                eff_opacity,
-              )
-            }
-          }
-          match valid_ov {
-            Some(ov) => {
-              for uq in ov.marked_underlines {
-                push_overlay_quad(
-                  enc,
-                  tx_px_d,
-                  ty_px_d,
-                  uq.rect,
-                  scale_d,
-                  uq.color,
-                  eff_opacity,
-                  1L,
-                  1L,
-                  child_clip,
-                )
-              }
-              match ov.caret_rect {
-                Some(cr) =>
-                  push_overlay_quad(
-                    enc,
-                    tx_px_d,
-                    ty_px_d,
-                    cr,
-                    scale_d,
-                    ov.caret_color,
-                    eff_opacity,
-                    1L,
-                    1L,
-                    child_clip,
-                  )
-                None => ()
-              }
-            }
-            None => ()
-          }
+          self.encode_text_layers(
+            slot, sp, color, tx_px_d, ty_px_d, scale_d, eff_opacity, true, child_clip,
+            enc,
+          )
         }
       None => ()
     }

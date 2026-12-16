@@ -87,6 +87,145 @@ fn push_overlay_quad(
 }
 
 ///|
+/// Exact per-line visibility shared by the ADR-3 pre-pass and the emission loop: a visual
+/// line paints iff its inked box (2 px gutter) still touches `clip`. A line whose shaper
+/// reported no ink bounds for non-empty text is kept conservatively.
+fn shaped_line_touches_clip(
+  ln : ShapedLine,
+  tx_px_d : Double,
+  ty_px_d : Double,
+  scale_d : Double,
+  clip : PixelClip,
+) -> Bool {
+  let has_ink = ln.ink_right_pt > ln.ink_left_pt &&
+    ln.ink_bottom_pt > ln.ink_top_pt
+  if !has_ink {
+    return ln.utf16_len > 0 && !clip.is_empty()
+  }
+  let baseline_y_px = (ty_px_d + ln.baseline_y_pt.to_double() * scale_d).round()
+  let gutter = 2.0
+  clip.intersects(
+    tx_px_d + ln.ink_left_pt.to_double() * scale_d - gutter,
+    baseline_y_px + ln.ink_top_pt.to_double() * scale_d - gutter,
+    tx_px_d + ln.ink_right_pt.to_double() * scale_d + gutter,
+    baseline_y_px + ln.ink_bottom_pt.to_double() * scale_d + gutter,
+  )
+}
+
+///|
+/// Shared NBFP v1 text emission for all three encode paths: selection highlight quads
+/// below the glyphs, the `DrawShape` visual lines, then marked underlines and the caret
+/// above them, each culled independently against `clip`.
+///
+/// `own_visible` is the caller's ADR-3 verdict for the node's own quads. When it is false
+/// the paragraph is dropped as soon as no overlay is live and no visual line's exact ink
+/// box touches `clip` — byte for byte the decision the per-line cull below would reach.
+fn Scene::encode_text_layers(
+  self : Scene,
+  slot : Int32,
+  sp : ShapedParagraph,
+  color : @nb.Color,
+  tx_px_d : Double,
+  ty_px_d : Double,
+  scale_d : Double,
+  opacity : Float,
+  own_visible : Bool,
+  clip : PixelClip,
+  enc : PacketEncoder,
+) -> Unit {
+  // Validate TextOverlay strictly against current (shape_id, font_epoch) so stale overlays
+  // are never painted across NeedReshape or Retry.
+  let valid_ov : TextOverlay? = match self.text_overlays.get(slot) {
+    Some(ov) if ov.shape_id == sp.shape_id && ov.font_epoch == sp.font_epoch =>
+      Some(ov)
+    _ => None
+  }
+  if !own_visible && valid_ov is None {
+    let mut touches = false
+    for li = 0; li < sp.lines.length(); li = li + 1 {
+      if shaped_line_touches_clip(sp.lines[li], tx_px_d, ty_px_d, scale_d, clip) {
+        touches = true
+        break
+      }
+    }
+    if !touches {
+      return
+    }
+  }
+  // Layer 2 (below glyphs): selection highlight quads
+  match valid_ov {
+    Some(ov) =>
+      for sq in ov.selection_rects {
+        push_overlay_quad(
+          enc,
+          tx_px_d,
+          ty_px_d,
+          sq.rect,
+          scale_d,
+          sq.color,
+          opacity,
+          1L,
+          1L,
+          clip,
+        )
+      }
+    None => ()
+  }
+  // Layer 3: DrawShape visual lines (culled independently from overlays)
+  let tx_px = Float::from_double(tx_px_d)
+  let ty_px = Float::from_double(ty_px_d)
+  for li = 0; li < sp.lines.length(); li = li + 1 {
+    if shaped_line_touches_clip(sp.lines[li], tx_px_d, ty_px_d, scale_d, clip) {
+      enc.push_shape(
+        sp.shape_id,
+        li.reinterpret_as_uint(),
+        1U,
+        tx_px,
+        ty_px,
+        color,
+        opacity,
+      )
+    }
+  }
+  // Layer 4 (above glyphs): marked underlines and caret bar (paints even on empty text!)
+  match valid_ov {
+    Some(ov) => {
+      for uq in ov.marked_underlines {
+        push_overlay_quad(
+          enc,
+          tx_px_d,
+          ty_px_d,
+          uq.rect,
+          scale_d,
+          uq.color,
+          opacity,
+          1L,
+          1L,
+          clip,
+        )
+      }
+      match ov.caret_rect {
+        Some(cr) =>
+          push_overlay_quad(
+            enc,
+            tx_px_d,
+            ty_px_d,
+            cr,
+            scale_d,
+            ov.caret_color,
+            opacity,
+            1L,
+            1L,
+            clip,
+          )
+        None => ()
+      }
+    }
+    None => ()
+  }
+}
+
+///|
 /// Encode the entire `Scene` in strict paint order into an NBFP v1 binary packet.
 /// Increments `scene.frame_id` monotonically on every encode.
 pub fn Scene::encode(
@@ -333,114 +472,15 @@ fn Scene::encode_node(
             bw_d
           let tx_px_d = snap_edge_px_i64_d(abs_x + pad_l - sx, scale_d).to_double()
           let ty_px_d = snap_edge_px_i64_d(abs_y + pad_t - sy, scale_d).to_double()
-          let tx_px = Float::from_double(tx_px_d)
-          let ty_px = Float::from_double(ty_px_d)
           let color = if rp.has_text_color {
             rp.text_color
           } else {
             self.text_styles[slot].color
           }
-          // Validate TextOverlay strictly against current (shape_id, font_epoch) so stale overlays
-          // are never painted across NeedReshape or Retry.
-          let valid_ov : TextOverlay? = match self.text_overlays.get(slot) {
-            Some(ov) if ov.shape_id == sp.shape_id &&
-              ov.font_epoch == sp.font_epoch => Some(ov)
-            _ => None
-          }
-          // Layer 2 (below glyphs): selection highlight quads
-          match valid_ov {
-            Some(ov) =>
-              for sq in ov.selection_rects {
-                push_overlay_quad(
-                  enc,
-                  tx_px_d,
-                  ty_px_d,
-                  sq.rect,
-                  scale_d,
-                  sq.color,
-                  node_opacity,
-                  1L,
-                  1L,
-                  child_clip,
-                )
-              }
-            None => ()
-          }
-          // Layer 3: DrawShape visual lines (culled independently from overlays)
-          for li = 0; li < sp.lines.length(); li = li + 1 {
-            let ln = sp.lines[li]
-            let has_ink = ln.ink_right_pt > ln.ink_left_pt &&
-              ln.ink_bottom_pt > ln.ink_top_pt
-            let visible = if has_ink {
-              let baseline_y_px = (ty_px_d +
-              ln.baseline_y_pt.to_double() * scale_d).round()
-              let gutter = 2.0
-              let l_left = tx_px_d +
-                ln.ink_left_pt.to_double() * scale_d -
-                gutter
-              let l_right = tx_px_d +
-                ln.ink_right_pt.to_double() * scale_d +
-                gutter
-              let l_top = baseline_y_px +
-                ln.ink_top_pt.to_double() * scale_d -
-                gutter
-              let l_bot = baseline_y_px +
-                ln.ink_bottom_pt.to_double() * scale_d +
-                gutter
-              child_clip.intersects(l_left, l_top, l_right, l_bot)
-            } else {
-              // Empty/whitespace lines have zero ink; if a custom shaper omitted ink bounds
-              // for non-empty text, keep conservatively without culling.
-              ln.utf16_len > 0 && !child_clip.is_empty()
-            }
-            if visible {
-              enc.push_shape(
-                sp.shape_id,
-                li.reinterpret_as_uint(),
-                1U,
-                tx_px,
-                ty_px,
-                color,
-                node_opacity,
-              )
-            }
-          }
-          // Layer 4 (above glyphs): marked underlines and caret bar (paints even on empty text!)
-          match valid_ov {
-            Some(ov) => {
-              for uq in ov.marked_underlines {
-                push_overlay_quad(
-                  enc,
-                  tx_px_d,
-                  ty_px_d,
-                  uq.rect,
-                  scale_d,
-                  uq.color,
-                  node_opacity,
-                  1L,
-                  1L,
-                  child_clip,
-                )
-              }
-              match ov.caret_rect {
-                Some(cr) =>
-                  push_overlay_quad(
-                    enc,
-                    tx_px_d,
-                    ty_px_d,
-                    cr,
-                    scale_d,
-                    ov.caret_color,
-                    node_opacity,
-                    1L,
-                    1L,
-                    child_clip,
-                  )
-                None => ()
-              }
-            }
-            None => ()
-          }
+          self.encode_text_layers(
+            slot, sp, color, tx_px_d, ty_px_d, scale_d, node_opacity, true, child_clip,
+            enc,
+          )
         }
       None => ()
     }

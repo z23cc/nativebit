@@ -1,5 +1,5 @@
 import { mkdir, realpath } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fromGenerated, fromIr } from "./contract.ts";
 import { bundleEntry, lower } from "./emitter.ts";
 import { Diagnostic, Parser } from "./parser.ts";
@@ -89,10 +89,19 @@ export async function compile(options: Options) {
   })();
   const templates = new Map<string, Template>();
   const failures: Diagnostic[] = [];
+  const projectRoot = await realpath(dirname(config));
+  const srcPaths = new Map<string, string>();
+  const toVirtualSrc = async (filePath: string) => {
+    const abs = await realpath(filePath);
+    const rel = relative(projectRoot, abs).replaceAll("\\", "/");
+    srcPaths.set(rel, abs);
+    return { path: rel, namespace: "nbtsx-src" };
+  };
   let output: BunRuntime.Output;
   try {
     const built = await Bun.build({
       entrypoints: [entryModule],
+      root: projectRoot,
       tsconfig: config,
       target: "browser",
       format: "esm",
@@ -103,16 +112,47 @@ export async function compile(options: Options) {
         setup(builder) {
           builder.onResolve({ filter: /^nbtsx:entry$/ }, () => ({ path: entryModule, namespace: "nbtsx" }));
           builder.onLoad({ filter: /.*/, namespace: "nbtsx" },
-            () => ({ contents: bundleEntry(entry, options.exportName, options.contractSha256 ?? ""), loader: "js" }));
-          builder.onResolve({ filter: /^@nativebit\/tsx$/ }, () => ({ path: runtimeFile }));
+            () => ({ contents: bundleEntry(entry, options.exportName, options.contractSha256 ?? ""), loader: "js", resolveDir: projectRoot }));
+          builder.onResolve({ filter: /^@nativebit\/tsx$/ }, () => ({ path: "runtime.ts", namespace: "nbtsx-runtime" }));
+          builder.onLoad({ filter: /.*/, namespace: "nbtsx-runtime" },
+            async () => ({ contents: await Bun.file(runtimeFile).text(), loader: "ts" }));
           builder.onResolve({ filter: scheme }, ({ path, importer }) => {
-            const error = new Diagnostic(importer || entry, "", 0, 301,
+            const error = new Diagnostic(srcPaths.get(importer) ?? (importer || entry), "", 0, 301,
               `non-file module specifier is forbidden: ${path}`);
             failures.push(error);
             throw error;
           });
+          const resolveProject = async ({ path, importer, resolveDir }: { path: string; importer: string; resolveDir: string }) => {
+            if (path === entryModule || path === "@nativebit/tsx" || scheme.test(path)) return undefined;
+            const importerAbs = srcPaths.get(importer);
+            const baseDir = importerAbs ? dirname(importerAbs) : (resolveDir || projectRoot);
+            const candidate = isAbsolute(path) ? path : resolve(baseDir, path);
+            for (const target of [candidate, `${candidate}.tsx`, `${candidate}.ts`]) {
+              try {
+                const abs = await realpath(target);
+                if (tsSource.test(abs) && checked.has(abs) && !/(?:^|\/)node_modules\//.test(abs)) {
+                  return await toVirtualSrc(abs);
+                }
+              } catch { /* try next extension */ }
+            }
+            return undefined;
+          };
+          builder.onResolve({ filter: /.*/, namespace: "file" }, resolveProject);
+          builder.onResolve({ filter: /.*/, namespace: "nbtsx" }, resolveProject);
+          builder.onResolve({ filter: /.*/, namespace: "nbtsx-src" }, resolveProject);
+          builder.onLoad({ filter: /.*/, namespace: "nbtsx-src" }, async ({ path }) => {
+            const abs = srcPaths.get(path);
+            if (!abs) throw new Diagnostic(path, "", 0, 301, "bundle sources must belong to the checked project");
+            try {
+              const source = await Bun.file(abs).text();
+              const parser = new Parser(abs, source, abs.endsWith(".tsx"));
+              return { contents: lower(parser, contract, templates), loader: "ts", resolveDir: dirname(abs) };
+            } catch (error) {
+              if (error instanceof Diagnostic) failures.push(error);
+              throw error;
+            }
+          });
           builder.onLoad({ filter: /.*/, namespace: "file" }, async ({ path }) => {
-            if (path === runtimeFile) return { contents: await Bun.file(path).text(), loader: "ts" };
             try {
               if (!tsSource.test(path) || !checked.has(await realpath(path)) || /(?:^|\/)node_modules\//.test(path)) {
                 throw new Diagnostic(path, "", 0, 301, "bundle sources must belong to the checked project");

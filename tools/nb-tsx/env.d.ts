@@ -14,6 +14,7 @@ declare module "node:path" {
   export function resolve(...parts: string[]): string;
   export function dirname(path: string): string;
   export function join(...parts: string[]): string;
+  export function relative(from: string, to: string): string;
   export function isAbsolute(path: string): boolean;
 }
 
@@ -33,11 +34,12 @@ declare namespace BunRuntime {
   interface Loaded {
     contents: string;
     loader: "ts" | "js";
+    resolveDir?: string;
   }
 
   interface Builder {
     onResolve(filter: { filter: RegExp; namespace?: string },
-      callback: (args: { path: string; importer: string }) => Resolved | undefined): void;
+      callback: (args: { path: string; importer: string; resolveDir: string }) => Promise<Resolved | undefined> | Resolved | undefined): void;
     onLoad(filter: { filter: RegExp; namespace?: string },
       callback: (args: { path: string }) => Promise<Loaded> | Loaded): void;
   }
@@ -59,6 +61,7 @@ declare const Bun: {
   spawnSync(command: readonly string[], options?: { cwd?: string }): BunRuntime.SpawnResult;
   build(options: {
     entrypoints: string[];
+    root?: string;
     tsconfig: string;
     target: "browser";
     format: "esm";

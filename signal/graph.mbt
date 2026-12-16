@@ -21,6 +21,10 @@ priv enum NodeState {
   Clean
   Check
   Dirty
+  /// On the stack right now, inside its own `Check` walk. Two memos that read
+  /// each other only on some inputs can reach each other again through that
+  /// walk; the marker breaks the cycle instead of overflowing the stack.
+  Settling
 }
 
 ///|
@@ -74,6 +78,15 @@ pub struct Graph {
   /// closed no effect body runs, so neither a signal written during a `Retry`
   /// nor an effect registered during one can touch the `Scene`.
   priv mut write_gate_closed : Bool
+  /// Re-entrancy guard. A `batch` inside an effect body would otherwise start a
+  /// second drain: that one runs nodes out of creation order and resets the
+  /// round budget, so a cyclic graph could spin forever.
+  priv mut flushing : Bool
+  /// Teardown that must not touch the `Scene` while a frame is in flight.
+  /// `Scope::dispose` is reachable from application code at any moment, and a
+  /// refused cleanup would leak the node, so it is deferred rather than
+  /// dropped. The driver drains this at the top of the next open frame.
+  priv deferred : Array[() -> Unit]
 }
 
 ///|
@@ -88,6 +101,8 @@ pub fn Graph::new() -> Graph {
     trackers: [],
     pending: [],
     write_gate_closed: false,
+    flushing: false,
+    deferred: [],
   }
 }
 
@@ -122,9 +137,47 @@ pub fn Graph::flushes(self : Graph) -> Int32 {
 }
 
 ///|
-/// True while a frame is in flight: every effect body is queued instead of run.
+/// True while a frame is in flight: every effect body is queued instead of run,
+/// and every imperative `Scene` mutator refuses.
 pub fn Graph::is_write_gate_closed(self : Graph) -> Bool {
   self.write_gate_closed
+}
+
+///|
+/// Teardown waiting for the gate to reopen.
+pub fn Graph::deferred_cleanups(self : Graph) -> Int32 {
+  self.deferred.length()
+}
+
+///|
+/// Runs `f` now, or queues it until the gate reopens.
+///
+/// Refusing a cleanup is not an option: `Scope::dispose` is reachable from
+/// application code while a frame is in flight, and a dropped cleanup is a
+/// leaked `Scene` node. Deferring is the only answer that neither tears the
+/// frame nor loses the node.
+fn Graph::run_or_defer(self : Graph, f : () -> Unit) -> Unit {
+  if self.write_gate_closed {
+    self.deferred.push(f)
+  } else {
+    f()
+  }
+}
+
+///|
+/// Runs everything that was deferred while the gate was shut, oldest first.
+/// The driver calls this at the top of the next open frame, before `flush`, so
+/// the frame is staged from a tree with no dead nodes left in it.
+pub fn Graph::drain_deferred(self : Graph) -> Int32 {
+  if self.write_gate_closed || self.deferred.is_empty() {
+    return 0
+  }
+  let queued = self.deferred.copy()
+  self.deferred.clear()
+  for f in queued {
+    f()
+  }
+  queued.length()
 }
 
 ///|
@@ -182,9 +235,10 @@ pub fn Graph::batch(self : Graph, f : () -> Unit) -> Unit {
 /// effects of the subtree it owns, so a branch that is about to be unmounted
 /// never gets to write through a handle its owner is in the middle of freeing.
 pub fn Graph::flush(self : Graph) -> Int32 {
-  if self.write_gate_closed || self.batch_depth > 0 {
+  if self.write_gate_closed || self.batch_depth > 0 || self.flushing {
     return 0
   }
+  self.flushing = true
   self.flushes = self.flushes + 1
   let mut ran = 0
   // An effect may queue another effect. Keep draining, but refuse to spin
@@ -206,6 +260,7 @@ pub fn Graph::flush(self : Graph) -> Int32 {
     }
   }
   self.effect_runs = self.effect_runs + ran
+  self.flushing = false
   ran
 }
 
@@ -235,6 +290,12 @@ fn Graph::dequeue(self : Graph, node : Node) -> Unit {
 ///|
 /// Attaches `observer` to `source` once, and records the detach on both sides.
 fn SourceCore::link(self : SourceCore, observer : Node) -> Unit {
+  // A read taken after the reader was torn down must not create a subscription:
+  // the observer's own `unlink` has already run, so nobody is left to release
+  // it. (A read *of* a dead memo is harmless — the reader still unlinks it.)
+  if observer.disposed {
+    return
+  }
   if self.observers.contains(observer.id) {
     return
   }
@@ -326,11 +387,15 @@ fn Node::settle(self : Node) -> Bool {
       self.execute()
       true
     }
+    Settling => false
     Check => {
+      self.state = Settling
       for source in self.sources.copy() {
         if source.owner is Some(owner) {
           owner.settle() |> ignore
         }
+        // An upstream memo that really changed repaints us `Dirty` from inside
+        // its own recompute, which ends the walk early.
         if self.state is Dirty {
           break
         }

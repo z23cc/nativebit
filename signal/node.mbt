@@ -31,6 +31,11 @@ pub struct NodeHandle {
   /// Set on the root: its `Clip` is a privilege the driver owns, not a style
   /// the tree may express, so every layout write forces it back on.
   priv mut clip_locked : Bool
+  /// Set on a `VirtualList` container. Its children are the mounted row window,
+  /// committed atomically with the window metadata, so an outside `append` or
+  /// control flow region would hand `replace_children` a child list the engine's
+  /// row walk cannot explain. Its height belongs to the handle too.
+  priv mut vl_owned : Bool
 }
 
 ///|
@@ -43,7 +48,14 @@ pub fn NodeHandle::box(
   paint? : @engine.PaintStyle,
 ) -> NodeHandle {
   let id = scene.create_box(key, layout, paint?)
-  let h : NodeHandle = { scene, scope, id, slots: [], clip_locked: false, }
+  let h : NodeHandle = {
+    scene,
+    scope,
+    id,
+    slots: [],
+    clip_locked: false,
+    vl_owned: false,
+  }
   h.register_cleanup()
   h
 }
@@ -60,22 +72,49 @@ pub fn NodeHandle::text(
   paint? : @engine.PaintStyle,
 ) -> NodeHandle {
   let id = scene.create_text(key, layout, content, style, paint?)
-  let h : NodeHandle = { scene, scope, id, slots: [], clip_locked: false, }
+  let h : NodeHandle = {
+    scene,
+    scope,
+    id,
+    slots: [],
+    clip_locked: false,
+    vl_owned: false,
+  }
   h.register_cleanup()
   h
 }
 
 ///|
-/// Frees the node on unmount, guarded because an enclosing
-/// `replace_children` may already have released the whole subtree.
+/// Frees the node on unmount.
+///
+/// Guarded, because an enclosing `replace_children` may already have released
+/// the whole subtree; and deferred while a frame is in flight, because
+/// `Scope::dispose` is reachable from application code at any moment and
+/// removing a node from a submitted tree would tear it.
 fn NodeHandle::register_cleanup(self : NodeHandle) -> Unit {
   let scene = self.scene
   let id = self.id
+  let graph = self.scope.graph()
   self.scope.on_cleanup(() => {
-    if scene.is_valid(id) {
-      scene.remove_subtree(id) |> ignore
-    }
+    graph.run_or_defer(() => {
+      if scene.is_valid(id) {
+        scene.remove_subtree(id) |> ignore
+      }
+    })
   })
+}
+
+///|
+/// Marks this node as a `VirtualList` container: only its handle may write its
+/// children or its height.
+fn NodeHandle::lock_virtual_list(self : NodeHandle) -> Unit {
+  self.vl_owned = true
+}
+
+///|
+/// True when this node is a `VirtualList` container owned by its handle.
+pub fn NodeHandle::is_virtual_list(self : NodeHandle) -> Bool {
+  self.vl_owned
 }
 
 ///|
@@ -128,13 +167,24 @@ fn NodeHandle::reserve_slot(self : NodeHandle) -> Int32 {
 
 ///|
 /// Replaces one region's contents and re-commits the whole child list.
+///
+/// Every structural write funnels through here, which makes it the one place a
+/// `VirtualList` container has to be refused: its children belong to the window
+/// commit, so `append`, `show_in` and `for_each_in` all bounce off this guard.
 fn NodeHandle::write_slot(
   self : NodeHandle,
   slot : Int32,
   ids : Array[@engine.StableId],
 ) -> Bool {
-  if slot < 0 || slot >= self.slots.length() {
+  if self.vl_owned || slot < 0 || slot >= self.slots.length() {
     return false
+  }
+  // An unchanged region is not a structural change. `replace_children` always
+  // marks one, which empties this parent's measurement cache and every
+  // ancestor's and forces an `accepted_hits` rebuild, so a `for_each_in` that
+  // recomputes the same key order must not reach it.
+  if self.slots[slot].ids == ids {
+    return self.scene.is_valid(self.id)
   }
   self.slots[slot].ids = ids
   self.commit_children()
@@ -161,17 +211,29 @@ fn NodeHandle::commit_children(self : NodeHandle) -> Bool {
 
 ///|
 /// Appends a static child, keeping it ahead of every region reserved later.
+///
+/// Refuses a child from another `Scene`, a dead node on either end, a
+/// `VirtualList` container, and any attempt to restructure a tree that is
+/// currently in flight.
 pub fn NodeHandle::append(self : NodeHandle, child : NodeHandle) -> Bool {
+  guard !self.scope.graph().is_write_gate_closed() else { return false }
+  guard physical_equal(self.scene, child.scene) else { return false }
+  guard self.is_alive() && child.is_alive() else { return false }
   let slot = self.reserve_slot()
   self.write_slot(slot, [child.id])
 }
 
 ///|
 /// Writes a layout style once, outside any reactive binding.
+/// Refuses on a `VirtualList` container — use
+/// `VirtualListHandle::set_viewport_h`, which recommits the window with the new
+/// height — and while a frame is in flight.
 pub fn NodeHandle::write_layout(
   self : NodeHandle,
   layout : @engine.LayoutStyle,
 ) -> Bool {
+  guard !self.vl_owned else { return false }
+  guard !self.scope.graph().is_write_gate_closed() else { return false }
   guard self.scene.is_valid(self.id) else { return false }
   self.scene.set_layout(self.id, self.enforce_clip(layout))
 }

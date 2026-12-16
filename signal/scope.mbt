@@ -126,6 +126,9 @@ pub fn Scope::dispose(self : Scope) -> Unit {
 /// that opens the write window. That is the whole rule that keeps a `Retry`
 /// from seeing a `Scene` write it never encoded.
 pub fn Scope::effect(self : Scope, body : () -> Unit) -> Unit {
+  // A disposed scope owns nothing, so an effect registered on it must never
+  // join the graph: it would take subscriptions with no owner left to release
+  // them.
   if self.disposed {
     return
   }

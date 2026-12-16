@@ -101,7 +101,7 @@ test "show_in holds its place between static siblings and leaks nothing" {
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let root = driver.mount_root(1UL, layout=sig_root_layout())
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let owner = driver.root_scope()
   let head = @signal.NodeHandle::text(owner, scene, 10UL, "head")
   root.append(head) |> ignore
@@ -141,7 +141,7 @@ test "show_in holds its place between static siblings and leaks nothing" {
 test "for_each_in preserves surviving scopes and bindings and remounts cleared keys" {
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
-  let root = driver.mount_root(1UL, layout=sig_root_layout())
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let owner = driver.root_scope()
   let keys = owner.signal([1UL, 2UL, 3UL])
   let label = owner.signal("before")
@@ -214,7 +214,7 @@ test "a bound text edit is one slot write, not a tree rebuild" {
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let root = driver.mount_root(1UL, layout=sig_root_layout())
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let owner = driver.root_scope()
   let label = owner.signal("alpha")
   let leaf = @signal.NodeHandle::text(
@@ -247,7 +247,7 @@ test "repeated Retry keeps the staged packet frozen until queued effects can mer
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let root = driver.mount_root(1UL, layout=sig_root_layout())
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let owner = driver.root_scope()
   let label = owner.signal("before")
   let leaf = @signal.NodeHandle::text(owner, scene, 7UL, "")
@@ -311,7 +311,7 @@ test "admit_proposal rejects privileges atomically and replaces only admitted sc
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let root = driver.mount_root(1UL, layout=sig_root_layout())
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   assert_true(driver.frame(shaper) is Staged(1))
   let before = scene.live_node_count()
   let tree = scene.dump_tree()
@@ -351,7 +351,7 @@ test "admit_proposal rejects privileges atomically and replaces only admitted sc
     assert_eq(scene.live_node_count(), before)
     assert_eq(scene.dump_tree(), tree)
     assert_eq(graph.live_scopes(), scopes)
-    assert_true(driver.proposal_scope() is None)
+    assert_false(driver.has_proposal())
   }
 
   let ok = @signal.ProposalSpec::benign(
@@ -361,7 +361,7 @@ test "admit_proposal rejects privileges atomically and replaces only admitted sc
   assert_eq(driver.admit_proposal(root, ok), [])
   assert_eq(scene.live_node_count(), before + budget)
   assert_eq(graph.live_scopes(), scopes + 1)
-  let installed = driver.proposal_scope().unwrap()
+  assert_true(driver.has_proposal())
   let installed_tree = scene.dump_tree()
   let installed_children = scene.children_ids(root.id())
 
@@ -382,17 +382,17 @@ test "admit_proposal rejects privileges atomically and replaces only admitted sc
   assert_eq(scene.dump_tree(), installed_tree)
   assert_eq(scene.children_ids(root.id()), installed_children)
   assert_eq(graph.live_scopes(), scopes + 1)
-  assert_false(installed.is_disposed())
-  assert_true(physical_equal(driver.proposal_scope().unwrap(), installed))
+  // The refused replacement left the live proposal exactly where it was.
+  assert_true(driver.has_proposal())
 
   for key in [201UL, 202UL, 203UL] {
-    let old = driver.proposal_scope().unwrap()
     let old_id = scene.children_ids(root.id())[0]
     assert_eq(
       driver.admit_proposal(root, @signal.ProposalSpec::benign(key, ["x"])),
       [],
     )
-    assert_true(old.is_disposed())
+    // The previous proposal's scope went with it: its node is dead and the live
+    // scope count did not grow, so admits do not stack.
     assert_false(scene.is_valid(old_id))
     assert_eq(scene.live_node_count(), before + 2)
     assert_eq(graph.live_scopes(), scopes + 1)
@@ -412,7 +412,7 @@ test "a proposal is refused outright while a frame is in flight" {
   let (_, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let root = driver.mount_root(1UL, layout=sig_root_layout())
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   assert_true(
     driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
     is Staged(1),
@@ -438,7 +438,7 @@ test "bind_keymap installs an action before publishing each reactive binding" {
   let (_, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let root = driver.mount_root(1UL, layout=sig_root_layout())
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let binding = driver.root_scope().signal((@engine.vk_f2, 41U))
   root.bind_keymap(
     () => {

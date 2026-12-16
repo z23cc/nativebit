@@ -52,7 +52,7 @@ test "a rejection that is not a Retry reopens the frame instead of hanging" {
   for res in rejections {
     let (graph, driver) = sig_driver()
     let shaper = @engine.DeterministicMetricsShaper::new()
-    let root = driver.mount_root(1UL, layout=sig_root_layout())
+    let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
     let owner = driver.root_scope()
     let label = owner.signal("before")
     let leaf = @signal.NodeHandle::text(owner, root.scene(), 7UL, "before")

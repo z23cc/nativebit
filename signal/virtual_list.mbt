@@ -80,19 +80,20 @@ pub struct VirtualListHandle {
   priv list : NodeHandle
   priv list_key : UInt64
   priv row_h : Double
-  priv viewport_h : Double
   priv stride : Int32
   priv overscan : Int32
   priv render_row : (Scope, NodeHandle, Int32) -> Unit
   priv rows : Map[Int32, (Scope, @engine.StableId)]
+  priv mut viewport_h : Double
   priv mut total_rows : Int32
-  priv mut first_row : Int32
-  priv mut end_row : Int32
-  priv mut bucket : Int32
-  /// `total_rows` as the engine last received it. The window is a subrange, so
-  /// it can stay put while the row count moves under it — and the row count is
-  /// what `max_scroll` is derived from.
-  priv mut committed_total : Int32
+  /// Exactly what the engine last accepted, or `None` before the first commit.
+  ///
+  /// One field, not four: the earlier split into `first_row` / `end_row` /
+  /// `bucket` / `committed_total` let a change in any part the no-op test did
+  /// not mention — the row count, which `vl_total_h` and so `max_scroll` come
+  /// from — drift away from what the engine actually holds.
+  priv mut committed : @engine.VirtualListWindowSpec?
+  priv committed_rows : Array[@engine.StableId]
   priv mut commits : Int32
   priv mut last_defect : @engine.VirtualListDefect?
 }
@@ -174,6 +175,10 @@ pub fn mount_virtual_list(
   // Focusable so keyboard navigation can own the list; `ctrl_virtual_list` is
   // added by `set_virtual_list_window` itself on every commit.
   scene.set_control_flags(list.id(), @engine.ctrl_focusable) |> ignore
+  // From here on the container's children and its height belong to this handle:
+  // an outside `append`, `show_in` or `write_layout` would hand
+  // `replace_children` a child list the engine's row walk cannot explain.
+  list.lock_virtual_list()
   let h : VirtualListHandle = {
     scene,
     owner,
@@ -194,10 +199,8 @@ pub fn mount_virtual_list(
     render_row,
     rows: Map([]),
     total_rows: 0,
-    first_row: 0,
-    end_row: 0,
-    bucket: 0,
-    committed_total: -1,
+    committed: None,
+    committed_rows: [],
     commits: 0,
     last_defect: None,
   }
@@ -206,7 +209,7 @@ pub fn mount_virtual_list(
     let total = total_rows()
     graph.untrack(() => {
       h.total_rows = if total > 0 { total } else { 0 }
-      h.apply_bucket(h.bucket) |> ignore
+      h.apply_bucket(h.rendered_bucket()) |> ignore
     })
   })
   h
@@ -223,6 +226,12 @@ pub fn VirtualListHandle::node(self : VirtualListHandle) -> NodeHandle {
 }
 
 ///|
+/// The scope that owns this list and its mounted rows.
+pub fn VirtualListHandle::owner(self : VirtualListHandle) -> Scope {
+  self.owner
+}
+
+///|
 /// Rows currently mounted. The peak of this over a scroll run is the slot
 /// budget a `VirtualList` actually costs.
 pub fn VirtualListHandle::mounted_rows(self : VirtualListHandle) -> Int32 {
@@ -230,13 +239,49 @@ pub fn VirtualListHandle::mounted_rows(self : VirtualListHandle) -> Int32 {
 }
 
 ///|
+/// The committed half-open row interval, straight off the accepted spec.
 pub fn VirtualListHandle::window(self : VirtualListHandle) -> (Int32, Int32) {
-  (self.first_row, self.end_row)
+  match self.committed {
+    Some(spec) =>
+      (spec.first_row, spec.first_row + self.committed_rows.length())
+    None => (0, 0)
+  }
 }
 
 ///|
 pub fn VirtualListHandle::rendered_bucket(self : VirtualListHandle) -> Int32 {
-  self.bucket
+  match self.committed {
+    Some(spec) => spec.rendered_bucket
+    None => 0
+  }
+}
+
+///|
+/// Re-pins the container's height and recommits the window around it.
+///
+/// The handle is the only writer of a `VirtualList`'s height — `write_layout`
+/// refuses on the container — because the height and the mounted row window
+/// have to stay one decision.
+pub fn VirtualListHandle::set_viewport_h(
+  self : VirtualListHandle,
+  viewport_h : Double,
+) -> Bool {
+  guard !self.owner.graph().is_write_gate_closed() else { return false }
+  guard self.scene.is_valid(self.list.id()) else { return false }
+  guard viewport_h > 0.0 && not_nan_inf(viewport_h) else { return false }
+  self.viewport_h = viewport_h
+  self.scene.set_layout(
+    self.list.id(),
+    virtual_list_container_layout(viewport_h),
+  )
+  |> ignore
+  self.apply_bucket(self.rendered_bucket()) |> ignore
+  true
+}
+
+///|
+fn not_nan_inf(v : Double) -> Bool {
+  !v.is_nan() && !v.is_inf()
 }
 
 ///|
@@ -279,30 +324,53 @@ fn VirtualListHandle::apply_bucket(
   bucket : Int32,
 ) -> Bool {
   guard self.scene.is_valid(self.list.id()) else { return false }
-  let safe_bucket = if bucket > 0 { bucket } else { 0 }
+  // Normalize the bucket against the CURRENT row count first.
+  //
+  // `vl_check_spec` rejects a window whose bucket row span does not overlap the
+  // mounted slice. A bucket left over from a longer list points past the end of
+  // a shorter one, so the shrink that caused it would be refused and the engine
+  // would keep the old row count for good. Clamping to `(total - 1) / stride`
+  // makes `rendered_bucket * stride < total_rows` true by construction.
+  let safe_bucket = if self.total_rows <= 0 {
+    0
+  } else {
+    let max_bucket = (self.total_rows - 1) / self.stride
+    bucket.clamp(min=0, max=max_bucket)
+  }
+  // The container pins `h`, `min_h` and `max_h` to this value with no grow or
+  // shrink, so the configured height is also the measured one: `set_viewport_h`
+  // is the only thing that moves either.
+  let viewport_h = self.viewport_h
   let (first, end) = virtual_list_window(
     safe_bucket,
     self.total_rows,
     self.row_h,
-    self.viewport_h,
+    viewport_h,
     overscan=self.overscan,
     stride=self.stride,
   )
-  // `total_rows` is part of the committed state, not just an input to the
-  // window: the window is a subrange, so it can stay put while the row count
-  // moves under it, and the engine derives `vl_total_h` — and therefore
-  // `max_scroll` — from the count alone.
-  if first == self.first_row &&
-    end == self.end_row &&
-    safe_bucket == self.bucket &&
-    self.total_rows == self.committed_total {
+  let spec : @engine.VirtualListWindowSpec = {
+    row_h_pt: self.row_h,
+    total_rows: self.total_rows,
+    first_row: first,
+    bucket_h_pt: self.stride.to_double() * self.row_h,
+    rendered_bucket: safe_bucket,
+  }
+  // Compare the WHOLE spec against what the engine accepted, not a hand-picked
+  // subset of it.
+  if self.committed is Some(prev) &&
+    prev == spec &&
+    self.committed_rows.length() == end - first {
     return false
   }
   let graph = self.owner.graph()
+  // Rows built for this attempt, held aside until the engine accepts them. A
+  // refused commit must not leave a half-mounted window behind.
+  let created : Array[(Int32, Scope, @engine.StableId)] = []
   let row_ids : Array[@engine.StableId] = []
   for row = first; row < end; row = row + 1 {
-    let entry = match self.rows.get(row) {
-      Some(e) => e
+    match self.rows.get(row) {
+      Some((_, id)) => row_ids.push(id)
       None => {
         let sc = self.owner.child()
         let node = graph.untrack(() => {
@@ -317,27 +385,26 @@ fn VirtualListHandle::apply_bucket(
           (self.render_row)(sc, n, row)
           n
         })
-        let e = (sc, node.id())
-        self.rows[row] = e
-        e
+        created.push((row, sc, node.id()))
+        row_ids.push(node.id())
       }
     }
-    row_ids.push(entry.1)
-  }
-  let spec : @engine.VirtualListWindowSpec = {
-    row_h_pt: self.row_h,
-    total_rows: self.total_rows,
-    first_row: first,
-    bucket_h_pt: self.stride.to_double() * self.row_h,
-    rendered_bucket: safe_bucket,
   }
   match self.scene.set_virtual_list_window(self.list.id(), spec, row_ids) {
     Err(defect) => {
       self.last_defect = Some(defect)
+      // Roll the attempt back whole: dispose every scope this call opened, so
+      // a rejected window costs no subscriptions, no scopes and no orphan nodes.
+      for entry in created {
+        entry.1.dispose()
+      }
       false
     }
     Ok(_) => {
       self.last_defect = None
+      for entry in created {
+        self.rows[entry.0] = (entry.1, entry.2)
+      }
       let leaving : Array[Scope] = []
       let dropped : Array[Int32] = []
       for row, entry in self.rows {
@@ -352,10 +419,11 @@ fn VirtualListHandle::apply_bucket(
       for sc in leaving {
         sc.dispose()
       }
-      self.first_row = first
-      self.end_row = end
-      self.bucket = safe_bucket
-      self.committed_total = self.total_rows
+      self.committed = Some(spec)
+      self.committed_rows.clear()
+      for id in row_ids {
+        self.committed_rows.push(id)
+      }
       self.commits = self.commits + 1
       true
     }
@@ -370,6 +438,9 @@ fn VirtualListHandle::apply_bucket(
 /// stopped covering the viewport, which is why this loops instead of applying
 /// one bucket. It is bounded, and stops as soon as a commit changes nothing.
 pub fn VirtualListHandle::converge(self : VirtualListHandle) -> Int32 {
+  if self.owner.graph().is_write_gate_closed() {
+    return 0
+  }
   let mut passes = 0
   while passes < 4 {
     guard self.scene.virtual_list_needs_bucket(self.list.id()) is Some(target) else {
@@ -393,6 +464,8 @@ pub fn VirtualListHandle::reveal_row(
   self : VirtualListHandle,
   row_index : Int32,
 ) -> Bool {
+  // Scrolling a submitted tree would move rows the host has already encoded.
+  guard !self.owner.graph().is_write_gate_closed() else { return false }
   let moved = self.scene.reveal_virtual_list_row(self.list.id(), row_index)
   self.converge() |> ignore
   moved

@@ -5,7 +5,7 @@ fn virtual_list_fixture(
 ) -> (@signal.SceneDriver, @signal.VirtualListHandle, @signal.Signal[Int32]) {
   let (_, driver) = sig_driver()
   let scene = driver.scene()
-  let root = driver.mount_root(1UL, layout=sig_root_layout())
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let owner = driver.root_scope()
   let total = owner.signal(100000)
   let list = @signal.mount_virtual_list(

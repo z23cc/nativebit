@@ -90,6 +90,10 @@ pub fn[T] Signal::update(self : Signal[T], f : (T) -> T) -> Unit {
 pub struct Memo[T] {
   priv node : Node
   priv out : SourceCore
+  /// Kept so a read can still answer after the owning scope is gone: `dispose`
+  /// replaces `node.run`, so without it a memo torn down before its first read
+  /// would have no way to produce a value at all.
+  priv compute : () -> T
   priv mut cached : T?
   priv mut computations : Int32
 }
@@ -105,11 +109,16 @@ pub fn[T : Eq] Scope::memo(self : Scope, compute : () -> T) -> Memo[T] {
     out: Some(out),
     run: () => (),
     is_effect: false,
-    disposed: false,
+    disposed: self.disposed,
     queued: false,
   }
+  let m : Memo[T] = { node, out, compute, cached: None, computations: 0, }
+  // A memo created on a disposed scope never joins the graph: it stays a plain
+  // lazy thunk rather than a node holding subscriptions nobody will release.
+  if self.disposed {
+    return m
+  }
   out.owner = Some(node)
-  let m : Memo[T] = { node, out, cached: None, computations: 0, }
   node.run = () => {
     let next = compute()
     m.computations = m.computations + 1
@@ -143,13 +152,20 @@ pub fn[T] Memo::get(self : Memo[T]) -> T {
 
 ///|
 /// Settles the derivation without recording a dependency.
+///
+/// A memo torn down before it was ever read has no cached value and no live
+/// node to produce one, so it falls back to computing once, untracked. Reading
+/// a dead memo is strange, but it must not be fatal.
 pub fn[T] Memo::peek(self : Memo[T]) -> T {
   self.node.settle() |> ignore
   match self.cached {
     Some(v) => v
-    // Unreachable once settled; a disposed memo keeps its last value instead of
-    // re-running a compute closure whose captured scope is already gone.
-    None => abort("Memo read before its first computation")
+    None => {
+      let v = self.out.graph.untrack(self.compute)
+      self.computations = self.computations + 1
+      self.cached = Some(v)
+      v
+    }
   }
 }
 

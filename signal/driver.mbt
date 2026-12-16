@@ -29,6 +29,10 @@ pub(all) enum FrameOutcome {
   /// The previous frame is still in flight. No effect ran and no `Scene` field
   /// changed, so the packet in flight is still the one the host holds.
   HeldForRetry
+  /// Nothing changed: no effect ran, no window moved and the scene owes no
+  /// paint or scroll. Nothing was encoded and no frame is in flight, so the
+  /// packet the host already has is still correct.
+  Unchanged
   /// Nothing is mounted yet.
   NoRoot
   /// The tree is too large for one NBFP packet. The scene is left staged.
@@ -47,6 +51,9 @@ pub(all) enum RejectReason {
   NodeBudgetExceeded(Int32, Int32)
   /// A frame is in flight; admitting now would mutate a submitted scene.
   FrameInFlight
+  /// The parent is dead, belongs to another `Scene`, or is a `VirtualList`
+  /// container whose children the window commit owns.
+  InvalidParent
 }
 
 ///|
@@ -91,12 +98,21 @@ pub struct SceneDriver {
   priv mut vw : Float
   priv mut vh : Float
   priv mut staged : Int32
+  priv mut unchanged : Int32
   priv mut accepted : Int32
   priv mut retried : Int32
   priv mut effect_runs_in_frame : Int32
   priv mut layout_runs : Int32
-  priv mut packet_len : Int32
+  priv mut staged_packet : FixedArray[Byte]?
+  /// Memoised FNV-1a of `staged_packet`. Hashing a whole NBFP packet costs more
+  /// than encoding it, so it is never done on the frame path — only when a
+  /// caller actually asks for the digest.
   priv mut packet_digest : UInt64
+  priv mut packet_digest_valid : Bool
+  /// Encode inputs with no dirty bit of their own, so an unchanged-frame
+  /// short circuit has to compare them itself.
+  priv mut last_scale : Float
+  priv mut last_clear : @nb.Color
   priv mut proposal_parent : NodeHandle?
   priv mut proposal_scope : Scope?
   priv mut proposal_slot : Int32
@@ -119,12 +135,16 @@ pub fn SceneDriver::new(
     vw: viewport_w,
     vh: viewport_h,
     staged: 0,
+    unchanged: 0,
     accepted: 0,
     retried: 0,
     effect_runs_in_frame: 0,
     layout_runs: 0,
-    packet_len: -1,
+    staged_packet: None,
     packet_digest: 0UL,
+    packet_digest_valid: false,
+    last_scale: 0.0,
+    last_clear: @nb.Color::rgb(0, 0, 0),
     proposal_parent: None,
     proposal_scope: None,
     proposal_slot: -1,
@@ -163,6 +183,12 @@ pub fn SceneDriver::accepted_frames(self : SceneDriver) -> Int32 {
 }
 
 ///|
+/// Frames that settled to no visible change and were never encoded.
+pub fn SceneDriver::unchanged_frames(self : SceneDriver) -> Int32 {
+  self.unchanged
+}
+
+///|
 pub fn SceneDriver::held_frames(self : SceneDriver) -> Int32 {
   self.retried
 }
@@ -185,14 +211,29 @@ pub fn SceneDriver::viewport(self : SceneDriver) -> (Float, Float) {
 ///|
 /// Length of the staged NBFP packet, or `-1` when encoding failed.
 pub fn SceneDriver::staged_packet_len(self : SceneDriver) -> Int32 {
-  self.packet_len
+  match self.staged_packet {
+    Some(bytes) => bytes.length()
+    None => -1
+  }
 }
 
 ///|
-/// FNV-1a over the staged NBFP packet, so a test can assert the frame in flight
-/// is byte-stable across a `Retry` without copying it out.
+/// FNV-1a over the staged NBFP packet, computed on first ask and cached.
+///
+/// Deliberately not computed while staging: on a 1,021-node tree the hash cost
+/// more than `Scene::encode` itself, which made every frame pay for a
+/// diagnostic almost no frame reads.
 pub fn SceneDriver::staged_packet_digest(self : SceneDriver) -> UInt64 {
-  self.packet_digest
+  if self.packet_digest_valid {
+    return self.packet_digest
+  }
+  let d = match self.staged_packet {
+    Some(bytes) => fnv1a(bytes)
+    None => 0UL
+  }
+  self.packet_digest = d
+  self.packet_digest_valid = true
+  d
 }
 
 ///|
@@ -210,7 +251,10 @@ pub fn SceneDriver::mount_root(
   key : UInt64,
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   focus_scope_flags~ : UInt32 = 0U,
-) -> NodeHandle {
+) -> NodeHandle? {
+  // `set_root_node` releases the previous root subtree, so mounting during a
+  // frame in flight would delete the tree the host is holding.
+  guard !self.graph.is_write_gate_closed() else { return None }
   let node = NodeHandle::box(self.root_scope, self.scene, key, layout={
     ..layout,
     overflow: Clip,
@@ -222,7 +266,7 @@ pub fn SceneDriver::mount_root(
   }
   self.root = Some(node)
   self.scene.mark_dirty(@engine.dirty_view)
-  node
+  Some(node)
 }
 
 ///|
@@ -232,11 +276,31 @@ pub fn SceneDriver::root(self : SceneDriver) -> NodeHandle? {
 
 ///|
 /// Registers a `VirtualList` for per-frame window convergence.
+///
+/// Registering twice is a no-op, and the list unregisters itself when its
+/// owning scope is disposed — otherwise `begin_frame` would keep converging a
+/// list whose node is long gone.
 pub fn SceneDriver::track_virtual_list(
   self : SceneDriver,
   list : VirtualListHandle,
 ) -> Unit {
+  if self.lists.search_by(l => physical_equal(l, list)) is Some(_) {
+    return
+  }
   self.lists.push(list)
+  list
+  .owner()
+  .on_cleanup(() => {
+    if self.lists.search_by(l => physical_equal(l, list)) is Some(i) {
+      self.lists.remove(i) |> ignore
+    }
+  })
+}
+
+///|
+/// `VirtualList`s this driver converges each frame.
+pub fn SceneDriver::tracked_virtual_lists(self : SceneDriver) -> Int32 {
+  self.lists.length()
 }
 
 ///|
@@ -285,6 +349,9 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     self.vh = viewport_h
     self.scene.mark_dirty(@engine.dirty_layout)
   }
+  // Teardown that happened while the gate was shut comes first: the frame has
+  // to be staged from a tree with no nodes awaiting removal.
+  self.graph.drain_deferred() |> ignore
   self.effect_runs_in_frame = self.graph.flush()
   self.run_layout(shaper)
   let mut converged = false
@@ -297,8 +364,45 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
     self.run_layout(shaper)
   }
-  if self.scene.settle_focus_scopes(self.vw, self.vh) {
+  // `settle_focus_scopes` walks the whole tree for the innermost active trap on
+  // every call, so a frame that changed no structure, no focus scope and no hit
+  // field has nothing for it to find. `dirty_hit` is the honest trigger:
+  // `mark_structural_change` sets it for every attach, detach and focus-scope
+  // write, including the removal of the focused node itself.
+  let focus_relevant = self.staged == 0 ||
+    (self.scene.dirty_flags() & (@engine.dirty_view | @engine.dirty_hit)) != 0U ||
+    self.scene.has_layer_stack()
+  if focus_relevant && self.scene.settle_focus_scopes(self.vw, self.vh) {
     self.run_layout(shaper)
+  }
+  // Skip a frame that settled to nothing.
+  //
+  // `element::Runtime` gets away with testing `dirty_paint | dirty_scroll`
+  // alone (`runtime.mbt` §4) because its whole-tree reconcile marks paint for
+  // every change it makes. A fine-grained write does not: `set_keymap` moves
+  // only `keymap_dirty`, which no public flag reports. So the test here is the
+  // conjunction — nothing ran, nothing converged, nothing is dirty — and the
+  // encode inputs that carry no dirty bit of their own are compared directly.
+  // The first frame never skips.
+  let settled_dirty = self.scene.dirty_flags()
+  if self.staged > 0 &&
+    self.effect_runs_in_frame == 0 &&
+    !converged &&
+    scale == self.last_scale &&
+    clear_color == self.last_clear &&
+    (
+      settled_dirty &
+      (
+        @engine.dirty_paint |
+        @engine.dirty_scroll |
+        @engine.dirty_view |
+        @engine.dirty_hit
+      )
+    ) ==
+    0U {
+    self.scene.clear_dirty(@engine.dirty_view)
+    self.unchanged = self.unchanged + 1
+    return Unchanged
   }
   self.scene.clear_dirty(@engine.dirty_view)
   let packet : FixedArray[Byte]? = Some(
@@ -307,12 +411,14 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     _ => None
   }
   guard packet is Some(bytes) else {
-    self.packet_len = -1
-    self.packet_digest = 0UL
+    self.staged_packet = None
+    self.packet_digest_valid = false
     return EncodeFailed
   }
-  self.packet_len = bytes.length()
-  self.packet_digest = fnv1a(bytes)
+  self.staged_packet = Some(bytes)
+  self.packet_digest_valid = false
+  self.last_scale = scale
+  self.last_clear = clear_color
   self.phase = InFlight
   self.graph.write_gate_closed = true
   self.staged = self.staged + 1
@@ -366,7 +472,12 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(
   let w = viewport_w.unwrap_or(self.vw)
   let h = viewport_h.unwrap_or(self.vh)
   let outcome = self.begin_frame(w, h, scale, clear_color, shaper)
-  self.on_submit_result(Accepted)
+  // Only a frame that was actually staged may be settled. Accepting after
+  // `HeldForRetry` would promote the hit and keymap tables of a packet the host
+  // just refused, and silently take the frame out of flight.
+  if outcome is Staged(_) {
+    self.on_submit_result(Accepted)
+  }
   outcome
 }
 
@@ -396,6 +507,13 @@ pub fn SceneDriver::admit_proposal(
   if self.phase is InFlight {
     reasons.push(FrameInFlight)
   }
+  // Checked before anything is released: a refused replacement must leave the
+  // proposal already in place untouched.
+  if !physical_equal(parent.scene(), self.scene) ||
+    !parent.is_alive() ||
+    parent.is_virtual_list() {
+    reasons.push(InvalidParent)
+  }
   if spec.want_layer {
     reasons.push(LayerRequested)
   }
@@ -420,13 +538,16 @@ pub fn SceneDriver::admit_proposal(
     }
     return reasons
   }
-  if self.proposal_scope is Some(old) {
-    old.dispose()
-    self.proposal_scope = None
-  }
   let same_parent = match self.proposal_parent {
     Some(p) => physical_equal(p, parent)
     None => false
+  }
+  // Releasing the scope detaches the container, and `commit_children` keeps
+  // only ids that are still valid, so the region the proposal leaves behind in
+  // its old parent needs no separate clear.
+  if self.proposal_scope is Some(old) {
+    old.dispose()
+    self.proposal_scope = None
   }
   if !same_parent || self.proposal_slot < 0 {
     self.proposal_slot = parent.reserve_slot()
@@ -454,15 +575,19 @@ pub fn SceneDriver::admit_proposal(
 }
 
 ///|
-/// The scope an admitted proposal lives in. Disposing it unmounts the subtree
-/// and returns every slot it took.
-pub fn SceneDriver::proposal_scope(self : SceneDriver) -> Scope? {
-  self.proposal_scope
+/// Whether a proposal is currently mounted.
+///
+/// The scope itself is deliberately NOT exposed: handing it out let a caller
+/// `dispose()` straight past the write gate and unmount a submitted subtree.
+/// Release goes through `revoke_proposal`, which the gate protects.
+pub fn SceneDriver::has_proposal(self : SceneDriver) -> Bool {
+  self.proposal_scope is Some(_)
 }
 
 ///|
-/// Unmounts the current proposal, if any.
+/// Unmounts the current proposal, if any. Refuses while a frame is in flight.
 pub fn SceneDriver::revoke_proposal(self : SceneDriver) -> Bool {
+  guard !self.graph.is_write_gate_closed() else { return false }
   guard self.proposal_scope is Some(scope) else { return false }
   if self.proposal_parent is Some(p) && self.proposal_slot >= 0 {
     p.write_slot(self.proposal_slot, []) |> ignore

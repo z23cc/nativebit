@@ -2,7 +2,7 @@
 test "nested show and keyed builds leave text dependencies to their bindings" {
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
-  let root = driver.mount_root(1UL)
+  let root = driver.mount_root(1UL).unwrap()
   let owner = driver.root_scope()
   let shown = owner.signal(true)
   let keys = owner.signal([20UL])
@@ -97,7 +97,7 @@ fn live_counts(
 test "keyed and nested control flow recover all resources after every teardown" {
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
-  let root = driver.mount_root(1UL)
+  let root = driver.mount_root(1UL).unwrap()
   let owner = driver.root_scope()
   let shown = owner.signal(false)
   let keys : @signal.Signal[Array[UInt64]] = owner.signal([])
@@ -156,7 +156,7 @@ test "keyed and nested control flow recover all resources after every teardown" 
 test "adjacent show regions keep their positions through interleaved toggles" {
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
-  let root = driver.mount_root(1UL)
+  let root = driver.mount_root(1UL).unwrap()
   let owner = driver.root_scope()
   let head = @signal.NodeHandle::text(owner, scene, 10UL, "head")
   assert_true(root.append(head))

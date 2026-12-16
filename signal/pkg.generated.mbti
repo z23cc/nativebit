@@ -27,6 +27,7 @@ pub fn virtual_list_window(Int32, Int32, Double, Double, overscan? : Int32, stri
 pub(all) enum FrameOutcome {
   Staged(Int32)
   HeldForRetry
+  Unchanged
   NoRoot
   EncodeFailed
 }
@@ -40,6 +41,8 @@ pub struct Graph {
   // private fields
 }
 pub fn Graph::batch(Self, () -> Unit) -> Unit
+pub fn Graph::deferred_cleanups(Self) -> Int32
+pub fn Graph::drain_deferred(Self) -> Int32
 pub fn Graph::flush(Self) -> Int32
 pub fn Graph::flushes(Self) -> Int32
 pub fn Graph::is_write_gate_closed(Self) -> Bool
@@ -74,6 +77,7 @@ pub fn NodeHandle::bind_text(Self, () -> String) -> Unit
 pub fn NodeHandle::box(Scope, @engine.Scene, UInt64, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> Self
 pub fn NodeHandle::id(Self) -> @engine.StableId
 pub fn NodeHandle::is_alive(Self) -> Bool
+pub fn NodeHandle::is_virtual_list(Self) -> Bool
 pub fn NodeHandle::scene(Self) -> @engine.Scene
 pub fn NodeHandle::scope(Self) -> Scope
 pub fn NodeHandle::text(Scope, @engine.Scene, UInt64, String, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> Self
@@ -98,6 +102,7 @@ pub(all) enum RejectReason {
   RootClipCancelled
   NodeBudgetExceeded(Int32, Int32)
   FrameInFlight
+  InvalidParent
 }
 
 pub struct SceneDriver {
@@ -109,13 +114,13 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, 
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn SceneDriver::graph(Self) -> Graph
+pub fn SceneDriver::has_proposal(Self) -> Bool
 pub fn SceneDriver::held_frames(Self) -> Int32
 pub fn SceneDriver::layout_runs(Self) -> Int32
-pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle
+pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::phase(Self) -> FramePhase
-pub fn SceneDriver::proposal_scope(Self) -> Scope?
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
 pub fn SceneDriver::revoke_proposal(Self) -> Bool
 pub fn SceneDriver::root(Self) -> NodeHandle?
@@ -125,6 +130,8 @@ pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet_digest(Self) -> UInt64
 pub fn SceneDriver::staged_packet_len(Self) -> Int32
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle) -> Unit
+pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
+pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::viewport(Self) -> (Float, Float)
 
 pub struct Scope {
@@ -161,9 +168,11 @@ pub fn VirtualListHandle::id(Self) -> @engine.StableId
 pub fn VirtualListHandle::last_defect(Self) -> @engine.VirtualListDefect?
 pub fn VirtualListHandle::mounted_rows(Self) -> Int32
 pub fn VirtualListHandle::node(Self) -> NodeHandle
+pub fn VirtualListHandle::owner(Self) -> Scope
 pub fn VirtualListHandle::rendered_bucket(Self) -> Int32
 pub fn VirtualListHandle::reveal_row(Self, Int32) -> Bool
 pub fn VirtualListHandle::row_id(Self, Int32) -> @engine.StableId?
+pub fn VirtualListHandle::set_viewport_h(Self, Double) -> Bool
 pub fn VirtualListHandle::validate(Self) -> Array[@engine.VirtualListDefect]
 pub fn VirtualListHandle::window(Self) -> (Int32, Int32)
 

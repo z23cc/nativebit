@@ -298,6 +298,80 @@ test "nb-tsx bundle: 100 mount/frame/dispose rounds leave no handles and no grow
 }
 
 ///|
+/// Wave B4: 1,000 mount/dispose rounds of the real bundle on one runtime.
+/// Per round the handle table, the scene and the signal graph (root scope
+/// children, live scopes) return to their pre-mount state. The heap is sampled
+/// after a full GC each round and must not trend upward: the mean of the last
+/// 100 rounds may exceed the mean of rounds 100..199 by at most 2 KiB. That
+/// slack covers allocator and shape-cache jitter (the measured heap is exactly
+/// flat); a per-round leak of even 8 B would add 80 KiB over the 800 rounds
+/// between the windows, and a leak every 10th round about 8 KiB per 100 B
+/// retained. A 16 KiB ceiling over every sample from round 100 on catches
+/// spikes. After close nothing is live.
+test "nb-tsx bundle: 1000 mount/dispose rounds return handles, scene and heap to steady state" {
+  let forms : TaskForms = {
+    conflict: false,
+    opened: 0,
+    closed: 0,
+    on_open: () => (),
+  }
+  let host = task_host(forms)
+  let live_total_before = @quickjs.live_bytes_total()
+  let bundle = load_fixture(host)
+  assert_eq(host.load(bundle, bundle.row_templates_json()), @runtime_abi.OK)
+  let rt = bundle.runtime()
+  let driver = host.driver()
+  let scene = driver.scene()
+  let nodes_before = scene.live_node_count()
+  let children_before = driver.root_scope().child_count()
+  let scopes_before = driver.graph().live_scopes()
+  let samples : Array[Int64] = []
+  for _ in 0..<1000 {
+    assert_eq(host.mount(), @runtime_abi.OK)
+    assert_true(step(host) is Frame(_, Some(Accepted)))
+    assert_true(host.live_handles() > 0)
+    assert_eq(host.dispose(host.root_scope()), @runtime_abi.OK)
+    assert_eq(host.live_handles(), 0)
+    assert_eq(host.state(), Loaded)
+    step(host) |> ignore
+    assert_eq(scene.live_node_count(), nodes_before)
+    assert_eq(driver.root_scope().child_count(), children_before)
+    assert_eq(driver.graph().live_scopes(), scopes_before)
+    rt.run_gc()
+    samples.push(rt.live_bytes())
+  }
+  assert_eq(forms.opened, 1000)
+  assert_eq(forms.closed, 1000)
+  fn mean(from : Int, to : Int) -> Int64 {
+    let mut sum = 0L
+    for i in from..<to {
+      sum = sum + samples[i]
+    }
+    sum / (to - from).to_int64()
+  }
+
+  let early = mean(100, 200)
+  let late = mean(900, 1000)
+  let mut ceiling = 0L
+  for i in 100..<1000 {
+    if samples[i] > ceiling {
+      ceiling = samples[i]
+    }
+  }
+  assert_true(early > 0L)
+  assert_true(late <= early + 2048L)
+  assert_true(ceiling <= early + 16384L)
+  let live_before_close = rt.live_bytes()
+  assert_eq(host.close(), @runtime_abi.OK)
+  assert_eq(host.live_handles(), 0)
+  assert_true(rt.is_disposed())
+  assert_eq(@quickjs.live_bytes_total() - live_total_before, 0L)
+  println(
+    "B4_NB_1000 early_mean=\{early} late_mean=\{late} ceiling=\{ceiling} before_close=\{live_before_close} nodes=\{nodes_before} scopes=\{scopes_before}",
+  )
+}
+
+///|
 test "QuickJS host callback refuses nested dispatch and close, then completes mount" {
   let mut on_open = () => ()
   let forms : TaskForms = {

@@ -426,6 +426,16 @@ jobs:
       - name: Test FileInbox routing and one-shot wakeup
         run: moon test --target native --deny-warn platform/macos
 
+      - name: Install Bun for the nb-tsx fixture compile
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Build QuickJS-NG + the nb-tsx fixture and run the QuickJS runtime tests (1,000-round lifecycle)
+        run: |
+          bash js_runtime/quickjs/build.sh
+          moon test --target native js_runtime/quickjs
+
       - name: Phase 4 P4.2 apple-shared-purity gate (zero AppKit + iphonesimulator -Werror)
         run: python3 scripts/check_apple_shared_purity.py --build-iossim
 

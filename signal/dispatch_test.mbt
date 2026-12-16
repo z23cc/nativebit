@@ -1,12 +1,11 @@
 ///|
-fn field_fixture() -> (
-  @signal.SceneDriver,
-  @signal.TextBuffer,
-  @signal.NodeHandle,
-) {
+fn field_fixture(
+  initial~ : String = "ab",
+  filter~ : @signal.InputFilterSpec = @signal.InputFilterSpec::default(),
+) -> (@signal.SceneDriver, @signal.TextBuffer, @signal.NodeHandle) {
   let (_, driver) = sig_driver()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
-  let buf = @signal.TextBuffer::new(driver.root_scope(), initial="ab")
+  let buf = @signal.TextBuffer::new(driver.root_scope(), initial~, filter~)
   let node = driver
     .mount_text_field(
       driver.root_scope(),
@@ -23,11 +22,22 @@ fn field_fixture() -> (
 test "composition consumes every key at L1 and never asks the host to discard" {
   let (driver, buf, node) = field_fixture()
   let shaper = @engine.DeterministicMetricsShaper::new()
+  let scene = driver.scene()
+  let root = driver.root().unwrap()
+  let shortcut = @signal.KeyInput::chord(@engine.mod_meta, 'k')
+  assert_true(scene.set_action(root.id(), 0, 90))
+  assert_true(
+    scene.set_keymap(root.id(), [@engine.chord_char(@engine.mod_meta, 'k')], [
+      22U,
+    ]),
+  )
   assert_true(driver.frame(shaper) is Staged(_))
   let r = driver.scene().abs_rect(node.id()).unwrap()
   driver.push_pointer(r.x + 2.0, r.y + 2.0, Down)
   driver.push_pointer(r.x + 2.0, r.y + 2.0, Up)
   assert_eq(driver.scene().focused_id(), node.id())
+  assert_eq(driver.push_key(shortcut), L3)
+  assert_true(driver.take_actions() == [Command(22U, 0, 90)])
   assert_true(driver.push_ime_marked("ni"))
   assert_true(buf.is_composing())
   assert_false(buf.is_dirty())
@@ -37,8 +47,13 @@ test "composition consumes every key at L1 and never asks the host to discard" {
     ev in [
       @signal.KeyInput::key(@engine.vk_space),
       @signal.KeyInput::key(@engine.vk_tab),
-      @signal.KeyInput::selector(@engine.sel_move_down),
+      @signal.KeyInput::key(@engine.vk_up),
+      @signal.KeyInput::key(@engine.vk_down),
+      @signal.KeyInput::key(@engine.vk_left),
+      @signal.KeyInput::key(@engine.vk_right),
+      @signal.KeyInput::key(@engine.vk_escape),
       @signal.KeyInput::chord(@engine.mod_meta, 'c'),
+      shortcut,
       @signal.KeyInput::selector(@engine.sel_cancel_operation),
     ] {
     assert_eq(driver.push_key(ev), L1)
@@ -55,49 +70,123 @@ test "composition consumes every key at L1 and never asks the host to discard" {
 }
 
 ///|
-test "caret movement does not dirty a draft; the filter only sees commits" {
-  let (driver, buf, _) = field_fixture()
-  let scope = driver.root_scope()
-  let digits = @signal.TextBuffer::new(scope, filter={
+test "IME marks bypass the filter, caret moves stay clean, and only focus loss discards" {
+  let (driver, digits, field) = field_fixture(initial="12", filter={
     max_utf16_len: 4,
     allow: AsciiDigits,
     drop_rejected: true,
   })
-  assert_true(digits.set_marked("abc"))
-  assert_eq(digits.marked(), "abc")
-  assert_true(digits.commit("1a2b3c4d5"))
+  let scope = driver.root_scope()
+  let next_field = driver
+    .mount_text_field(
+      scope,
+      driver.root().unwrap(),
+      0xF1E2DUL,
+      @signal.TextBuffer::new(scope),
+      layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(24.0)),
+    )
+    .unwrap()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  let scene = driver.scene()
+  let first = scene.abs_rect(field.id()).unwrap()
+  driver.push_pointer(first.x + 2.0, first.y + 2.0, Down)
+  driver.push_pointer(first.x + 2.0, first.y + 2.0, Up)
+  for sel in [@engine.sel_move_left, @engine.sel_move_right] {
+    assert_eq(driver.push_key(@signal.KeyInput::selector(sel)), L1)
+  }
+  assert_false(digits.is_dirty())
+  assert_eq(driver.take_actions(), [])
+  assert_true(driver.push_ime_marked("abc"))
+  assert_true(driver.push_ime_marked("3a4b5中"))
+  assert_eq(digits.marked(), "3a4b5中")
+  assert_eq(digits.rejected(), 0)
+  assert_false(digits.is_dirty())
+  assert_eq(driver.take_actions(), [])
+  assert_true(driver.push_ime_commit("3a"))
+  assert_eq(digits.text(), "123")
+  assert_true(driver.push_ime_marked("4b5"))
+  assert_eq(digits.marked(), "4b5")
+  assert_true(driver.push_ime_unmark())
   assert_eq(digits.text(), "1234")
   assert_true(digits.rejected() > 0)
-  assert_true(buf.apply_selector(@engine.sel_move_left))
-  assert_true(buf.apply_selector(@engine.sel_move_to_beginning_of_line))
-  assert_false(buf.is_dirty())
-  assert_true(buf.apply_selector(@engine.sel_delete_forward))
-  assert_eq(buf.text(), "b")
-  assert_true(buf.is_dirty())
+  assert_eq(digits.discard_requests(), 0)
+  assert_eq(driver.take_actions(), [
+    TextEdited(field.key()),
+    TextEdited(field.key()),
+  ])
+  assert_true(driver.push_ime_marked("中"))
+  let session = digits.session()
+  driver.push_pointer(first.x + 2.0, first.y + 2.0, Down)
+  driver.push_pointer(first.x + 2.0, first.y + 2.0, Up)
+  assert_true(digits.is_composing())
+  assert_eq(driver.take_actions(), [])
+  let next = scene.abs_rect(next_field.id()).unwrap()
+  for _ in 0..<2 {
+    driver.push_pointer(next.x + 2.0, next.y + 2.0, Down)
+    driver.push_pointer(next.x + 2.0, next.y + 2.0, Up)
+  }
+  assert_eq(scene.focused_id(), next_field.id())
+  assert_false(digits.is_composing())
+  assert_eq(digits.text(), "1234")
+  assert_eq(digits.discard_requests(), 1)
+  assert_eq(driver.take_actions(), [DiscardIme(session)])
 }
 
 ///|
-test "input during a Retry is queued and replays only after the frame settles" {
+test "SceneDriver holds retry bytes, keeps the accepted action table and replays input in order" {
   let (driver, buf, node) = field_fixture()
   let shaper = @engine.DeterministicMetricsShaper::new()
+  let scope = driver.root_scope()
+  let payload = scope.signal("accepted")
+  let action = @signal.NodeHandle::text(scope, driver.scene(), 200UL, "Click")
+  assert_true(driver.root().unwrap().append(action))
+  assert_true(driver.register_action(action, 55, payload=() => payload.get()))
   assert_true(driver.frame(shaper) is Staged(_))
-  driver.scene().try_restore_focus(node.id(), 300.0, 400.0) |> ignore
-  buf.insert_text("c") |> ignore
-  assert_true(
+  let stage = () => {
     driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
-  )
+  }
+  payload.set("next")
+  assert_true(stage() is Staged(_))
+  let bytes = driver.staged_packet().unwrap().copy()
+  let r = driver.scene().abs_rect(action.id()).unwrap()
+  let click = () => {
+    driver.push_pointer(r.x + 1.0, r.y + 1.0, Down)
+    driver.push_pointer(r.x + 1.0, r.y + 1.0, Up)
+  }
   driver.on_submit_result(Retry)
-  assert_eq(driver.push_key(@signal.KeyInput::text("d")), Queued)
-  assert_eq(driver.pending_input(), 1)
-  assert_eq(buf.text(), "abc")
-  assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is HeldForRetry,
+  assert_true(driver.phase() is InFlight)
+  assert_true(driver.graph().is_write_gate_closed())
+  assert_false(driver.register_action(action, 56))
+  assert_false(
+    action.write_layout(@engine.LayoutStyle::default().with_h(Pt(80.0))),
   )
+  click()
+  assert_eq(driver.take_actions(), [])
+  assert_true(stage() is HeldForRetry)
+  assert_eq(driver.staged_packet().unwrap(), bytes)
+  driver.on_submit_result(NeedFull)
+  assert_eq(driver.take_actions(), [Invoke(55, "accepted", action.key())])
+  assert_true(driver.scene().try_restore_focus(node.id(), 300.0, 400.0))
+  assert_true(stage() is Staged(_))
+  driver.on_submit_result(Retry)
+  assert_eq(driver.push_key(@signal.KeyInput::text("c")), Queued)
+  assert_eq(
+    driver.push_key(@signal.KeyInput::selector(@engine.sel_move_left)),
+    Queued,
+  )
+  assert_eq(driver.push_key(@signal.KeyInput::text("d")), Queued)
+  assert_eq(driver.pending_input(), 3)
+  assert_eq(buf.text(), "ab")
   driver.on_submit_result(Accepted)
   assert_eq(driver.pending_input(), 0)
-  assert_eq(buf.text(), "abcd")
+  assert_eq(buf.text(), "abdc")
+  assert_eq(driver.take_actions(), [
+    TextEdited(node.key()),
+    TextEdited(node.key()),
+  ])
+  click()
+  assert_eq(driver.take_actions(), [Invoke(55, "next", action.key())])
 }
 
 ///|

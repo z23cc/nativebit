@@ -1,0 +1,139 @@
+///|
+fn forged_generation(handle : Int32) -> Int32 {
+  let index = handle & 0xFFFFF
+  let wrong_generation = if handle >> 20 == 1 { 2 } else { 1 }
+  (wrong_generation << 20) | index
+}
+
+///|
+fn status_intent(host : @runtime_abi.RuntimeHost, form : Int32) -> Int32 raise {
+  guard @json.parse(host.nb_rt_form_status_json(form)) is Object(status) &&
+    status.get("frozen_intent_h") is Some(Number(id, ..)) else {
+    fail("expected a frozen intent handle")
+  }
+  id.to_int()
+}
+
+///|
+test "the handle ABI rejects stale, wrong-kind, zero, negative and wrong-generation inputs" {
+  let forms = RecordingForms::new()
+  let (host, bundle) = fixture(forms~)
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let scope = host.root_scope()
+  let root = host.root_node()
+  let dead_scope = host.nb_rt_scope_child(scope)
+  let dead_node = host.nb_rt_create_text(dead_scope, root, 3, 0, "stale", 0)
+  let dead_list = host.nb_rt_mount_vlist(
+    dead_scope, root, 4, 0, "task_row", 200.0,
+  )
+  let dead_form = host.nb_rt_open_form("update", "rev", "{}")
+  let dead_intent = status_intent(host, dead_form)
+  assert_eq(host.nb_rt_scope_dispose(dead_scope), 0)
+  assert_eq(host.nb_rt_close_form(dead_form), 0)
+  let live_scope = host.nb_rt_scope_child(scope)
+  let live_node = host.nb_rt_create_text(live_scope, root, 3, 0, "live", 0)
+  let live_list = host.nb_rt_mount_vlist(
+    live_scope, root, 4, 0, "task_row", 200.0,
+  )
+  let live_form = host.nb_rt_open_form("update", "rev", "{}")
+  let live_intent = status_intent(host, live_form)
+  let live_action = host.nb_rt_register_action(live_scope, live_node, "go")
+  for
+    h in [live_scope, live_node, live_list, live_form, live_intent, live_action] {
+    assert_true(h > 0)
+  }
+  let bad_scopes = [dead_scope, live_node, 0, -1, forged_generation(live_scope)]
+  for h in bad_scopes {
+    assert_eq(host.nb_rt_scope_child(h), -1)
+    assert_eq(host.nb_rt_scope_dispose(h), -1)
+    assert_eq(host.nb_rt_create_box(h, root, 9, 0, 0), -1)
+    assert_eq(host.nb_rt_create_text(h, root, 9, 0, "new", 0), -1)
+    assert_eq(host.nb_rt_register_action(h, live_node, "new"), -1)
+    assert_eq(host.nb_rt_mount_vlist(h, root, 9, 0, "task_row", 200.0), -1)
+    assert_eq(host.nb_rt_bind_field(h, root, live_form, "/title", 1), -1)
+    assert_eq(
+      host.nb_rt_bind_secret_field(h, root, live_form, "/audit_note"),
+      -1,
+    )
+  }
+  let bad_nodes = [dead_node, live_action, 0, -1, forged_generation(live_node)]
+  for h in bad_nodes {
+    assert_eq(host.nb_rt_set_text(h, "no"), -1)
+    assert_eq(host.nb_rt_set_style(h, 0), -1)
+    assert_eq(host.nb_rt_set_visible(h, 1), -1)
+    assert_eq(host.nb_rt_create_box(scope, h, 9, 0, 0), -1)
+    assert_eq(host.nb_rt_create_text(scope, h, 9, 0, "new", 0), -1)
+    assert_eq(host.nb_rt_mount_vlist(scope, h, 9, 0, "task_row", 200.0), -1)
+    assert_eq(host.nb_rt_register_action(scope, h, "new"), -1)
+    assert_eq(host.nb_rt_bind_field(scope, h, live_form, "/title", 1), -1)
+    assert_eq(
+      host.nb_rt_bind_secret_field(scope, h, live_form, "/audit_note"),
+      -1,
+    )
+  }
+  for h in [dead_list, live_scope, 0, -1, forged_generation(live_list)] {
+    assert_eq(host.nb_rt_vlist_set_rows_json(h, "[]"), -1)
+    assert_eq(host.nb_rt_vlist_set_synthetic_count(h, 1), -1)
+    assert_eq(host.nb_rt_vlist_set_selected(h, "syn-0"), -1)
+  }
+  for h in [dead_form, live_intent, 0, -1, forged_generation(live_form)] {
+    assert_eq(host.nb_rt_bind_field(scope, root, h, "/title", 1), -1)
+    assert_eq(host.nb_rt_bind_secret_field(scope, root, h, "/audit_note"), -1)
+    assert_eq(host.nb_rt_close_form(h), -1)
+    assert_eq(host.nb_rt_submit_form(h), -1)
+    assert_eq(host.nb_rt_resolve_conflict(h, 1), -1)
+    assert_eq(host.nb_rt_form_status_json(h), "{\"error\":-1}")
+  }
+  for h in [dead_intent, live_form, 0, -1, forged_generation(live_intent)] {
+    assert_eq(host.nb_rt_resolve_frozen(h, 1), -1)
+  }
+  let sibling = host.nb_rt_scope_child(scope)
+  let sibling_node = host.nb_rt_create_box(sibling, root, 13, 0, 0)
+  assert_true(sibling_node > 0)
+  assert_eq(host.nb_rt_create_box(live_scope, sibling_node, 9, 0, 0), -1)
+  assert_eq(
+    host.nb_rt_create_text(live_scope, sibling_node, 9, 0, "new", 0),
+    -1,
+  )
+  assert_eq(
+    host.nb_rt_mount_vlist(live_scope, sibling_node, 9, 0, "task_row", 200.0),
+    -1,
+  )
+  assert_eq(host.nb_rt_register_action(live_scope, sibling_node, "new"), -1)
+  assert_eq(
+    host.nb_rt_bind_field(live_scope, sibling_node, live_form, "/title", 1),
+    -1,
+  )
+  assert_eq(
+    host.nb_rt_bind_secret_field(
+      live_scope, sibling_node, live_form, "/audit_note",
+    ),
+    -1,
+  )
+  let nested = host.nb_rt_scope_child(sibling)
+  assert_true(host.nb_rt_create_box(nested, sibling_node, 9, 0, 0) > 0)
+  assert_eq(host.close(), 0)
+  assert_eq(host.live_handles(), 0)
+}
+
+///|
+test "a reused slot invalidates the immediately prior handle across generation wrap" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let root = host.root_scope()
+  let first = host.nb_rt_scope_child(root)
+  assert_true(first > 0)
+  let mut current = first
+  for _ in 0..<2050 {
+    assert_eq(host.nb_rt_scope_dispose(current), 0)
+    let next = host.nb_rt_scope_child(root)
+    assert_true(next > 0)
+    assert_eq(host.nb_rt_scope_dispose(current), -1)
+    current = next
+  }
+  assert_eq(host.nb_rt_scope_dispose(current), 0)
+  assert_eq(host.close(), 0)
+  assert_eq(host.live_handles(), 0)
+}

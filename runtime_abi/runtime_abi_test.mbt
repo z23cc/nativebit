@@ -16,6 +16,7 @@ let task_templates : String =
 struct MockBundle {
   mut host : @runtime_abi.RuntimeHost?
   mut on_mount : (@runtime_abi.RuntimeHost, Int32, Int32) -> Int32
+  mut on_flush : (@runtime_abi.RuntimeHost) -> Int32
   mut on_dispatch : (@runtime_abi.RuntimeHost, String, String) -> Int32
   calls : Array[String]
   dispatched : Array[(String, String, Int32)]
@@ -26,6 +27,7 @@ fn MockBundle::new() -> MockBundle {
   {
     host: None,
     on_mount: (_, _, _) => 0,
+    on_flush: _ => 0,
     on_dispatch: (_, _, _) => 0,
     calls: [],
     dispatched: [],
@@ -59,7 +61,7 @@ impl @runtime_abi.BundlePort for MockBundle with fn dispatch(
 ///|
 impl @runtime_abi.BundlePort for MockBundle with fn flush(self) {
   self.calls.push("flush")
-  0
+  (self.on_flush)(self.host.unwrap())
 }
 
 ///|
@@ -81,7 +83,9 @@ impl @runtime_abi.BundlePort for MockBundle with fn close(self) {
 }
 
 ///|
-fn fixture() -> (@runtime_abi.RuntimeHost, MockBundle) {
+fn fixture(
+  forms~ : &@runtime_abi.FormPort = @runtime_abi.NoForms::new(),
+) -> (@runtime_abi.RuntimeHost, MockBundle) {
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
     viewport_w=400.0,
@@ -89,7 +93,10 @@ fn fixture() -> (@runtime_abi.RuntimeHost, MockBundle) {
   )
   let host = @runtime_abi.RuntimeHost::new(
     driver,
-    @runtime_abi.HostConfig::new(contract_version=contract_v),
+    @runtime_abi.HostConfig::new(contract_version=contract_v, write_only_fields=[
+      "audit_note",
+    ]),
+    forms~,
   )
   let bundle = MockBundle::new()
   bundle.host = Some(host)
@@ -115,88 +122,139 @@ test "load, mount, 100k-row scroll calls no script, and a row click dispatches i
   let driver = host.driver()
   let scene = driver.scene()
   let calls_before = host.bundle_calls()
-  // Wheel down far enough to cross many buckets.
   let list_id = scene.find_by_key(9UL)
   let r = scene.abs_rect(list_id).unwrap()
   let (cx, cy) = (r.x + r.w / 2.0, r.y + 10.0)
-  for _ in 0..<200 {
-    driver.push_scroll(cx, cy, 0.0, 300.0) |> ignore
-    driver.frame(shaper) |> ignore
+  let mut previous_y = -1.0
+  for batch in 0..<5 {
+    let before_wheel = host.bundle_calls()
+    for _ in 0..<(if batch == 0 { 0 } else { 50 }) {
+      driver.push_scroll(cx, cy, 0.0, 300.0) |> ignore
+      host.flush(shaper) |> ignore
+    }
+    let explicit_flushes = if batch == 0 { 0 } else { 50 }
+    assert_eq(host.bundle_calls() - before_wheel, explicit_flushes)
+    assert_eq(driver.take_actions(), [])
+    let (_, sy) = scene.scroll_offset_d(list_id).unwrap()
+    assert_true(sy > previous_y)
+    previous_y = sy
+    let row = ((sy + 10.0) / 44.0).floor().to_int()
+    click_at(driver, cx, cy)
+    assert_eq(host.dispatch_pending(), 1)
+    assert_eq(
+      bundle.dispatched[batch],
+      ("select_task", "syn-\{row}", host.generation()),
+    )
   }
-  assert_true(driver.scroll_converges() > 0)
-  assert_eq(host.bundle_calls(), calls_before)
-  assert_eq(driver.take_actions().length(), 0)
-  // Click the row under the pointer: the key comes off the accepted snapshot.
-  let (_, sy) = scene.scroll_offset_d(list_id).unwrap()
-  let row = ((sy + 10.0) / 44.0).floor().to_int()
-  driver.push_pointer(cx, cy, Down)
-  driver.push_pointer(cx, cy, Up)
-  assert_eq(host.dispatch_pending(), 1)
-  assert_eq(bundle.dispatched, [
-    ("select_task", "syn-\{row}", host.generation()),
-  ])
+  assert_true(driver.scroll_converges() > 5)
+  assert_eq(host.bundle_calls() - calls_before, 205)
 }
 
 ///|
-test "re-entry from dispatch into flush is refused" {
+fn click_at(driver : @signal.SceneDriver, x : Float, y : Float) -> Unit {
+  driver.push_pointer(x, y, Down)
+  driver.push_pointer(x, y, Up)
+}
+
+///|
+test "all lifecycle primitives refuse re-entry from mount, flush and dispatch" {
   let (host, bundle) = fixture()
-  let mut seen = 0
-  let mut btn = 0
-  bundle.on_mount = (h, scope, root) => {
-    btn = h.nb_rt_create_text(scope, root, 7, 0, "Go", 0)
-    h.nb_rt_register_action(scope, btn, "go") |> ignore
-    0
-  }
   let shaper = @engine.DeterministicMetricsShaper::new()
-  bundle.on_dispatch = (h, _, _) => {
-    seen = match h.flush(shaper) {
+  let seen : Array[(String, Array[Int32])] = []
+  let probe = (phase, h : @runtime_abi.RuntimeHost) => {
+    let flush_rc = match h.flush(shaper) {
       Refused(code) => code
       _ => 1
     }
+    seen.push(
+      (
+        phase,
+        [
+          flush_rc,
+          h.dispatch_pending(),
+          h.drain(1),
+          h.dispose(h.root_scope()),
+          h.close(),
+          h.load(bundle, task_templates),
+          h.mount(),
+        ],
+      ),
+    )
     0
   }
+  bundle.on_mount = (h, scope, root) => {
+    let btn = h.nb_rt_create_text(scope, root, 7, 0, "Go", 0)
+    h.nb_rt_register_action(scope, btn, "go") |> ignore
+    probe("mount", h)
+  }
+  bundle.on_flush = h => probe("flush", h)
+  bundle.on_dispatch = (h, _, _) => probe("dispatch", h)
   assert_eq(host.load(bundle, task_templates), 0)
   assert_eq(host.mount(), 0)
-  assert_true(host.flush(shaper) is Frame(Staged(_), _))
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
   let scene = host.driver().scene()
   let r = scene.abs_rect(scene.find_by_key(7UL)).unwrap()
-  host.driver().push_pointer(r.x + 1.0, r.y + 1.0, Down)
-  host.driver().push_pointer(r.x + 1.0, r.y + 1.0, Up)
+  click_at(host.driver(), r.x + 1.0, r.y + 1.0)
   assert_eq(host.dispatch_pending(), 1)
-  assert_eq(seen, @runtime_abi.ERR_REENTRANCY)
+  assert_eq(seen.map(entry => entry.0), ["mount", "flush", "dispatch"])
+  for (phase, codes) in seen {
+    assert_eq(codes, [-6, -6, -6, -6, -6, -6, -6], msg=phase)
+  }
+  assert_eq(bundle.calls, ["load", "mount", "flush", "dispatch"])
 }
 
 ///|
-test "1,000 mount/dispose cycles return every handle, scope and node" {
-  let (host, bundle) = fixture()
+test "1,000 mount/frame/dispose cycles with nested scopes, forms and lists release resources" {
+  let forms = RecordingForms::new()
+  let (host, bundle) = fixture(forms~)
+  let mut form = 0
+  let mut mounted : Array[Int32] = []
   bundle.on_mount = (h, scope, root) => {
     let child = h.nb_rt_scope_child(scope)
-    let b = h.nb_rt_create_box(child, root, 3, 0, 0)
-    let t = h.nb_rt_create_text(child, b, 4, 0, "hi", 0)
-    h.nb_rt_register_action(child, t, "tap") |> ignore
-    let l = h.nb_rt_mount_vlist(scope, root, 5, 0, "task_row", 200.0)
-    h.nb_rt_vlist_set_synthetic_count(l, 1000)
+    let nested = h.nb_rt_scope_child(child)
+    let box = h.nb_rt_create_box(child, root, 3, 0, 0)
+    let text = h.nb_rt_create_text(nested, box, 4, 0, "hi", 0)
+    let act = h.nb_rt_register_action(nested, text, "tap")
+    let list = h.nb_rt_mount_vlist(scope, root, 5, 0, "task_row", 200.0)
+    form = h.nb_rt_open_form("update", "rev", "{}")
+    let plain = h.nb_rt_bind_field(nested, box, form, "/title", 1)
+    let check = h.nb_rt_bind_field(nested, box, form, "/done", 4)
+    let secret = h.nb_rt_bind_secret_field(nested, box, form, "/audit_note")
+    mounted = [child, nested, box, text, act, list, form, plain, check, secret]
+    h.nb_rt_vlist_set_synthetic_count(list, 1000)
   }
   assert_eq(host.load(bundle, task_templates), 0)
+  let driver = host.driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let graph = host.driver().graph()
+  let graph = driver.graph()
   let scopes0 = graph.live_scopes()
   let subs0 = graph.live_subscriptions()
-  let nodes0 = host.driver().scene().live_node_count()
-  for _ in 0..<1000 {
+  let nodes0 = driver.scene().live_node_count()
+  let actions0 = driver.live_action_count()
+  for i in 0..<1000 {
     assert_eq(host.mount(), 0)
-    assert_true(host.flush(shaper) is Frame(Staged(_), _))
+    assert_true(mounted.iter().all(h => h > 0))
+    assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+    assert_true(graph.live_scopes() > scopes0)
+    assert_true(graph.live_subscriptions() > subs0)
+    assert_true(driver.scene().live_node_count() > nodes0)
+    assert_true(driver.live_action_count() > actions0)
     let root = host.root_scope()
     assert_eq(host.dispose(root), 0)
-    // A late call with the dead root handle is stale.
-    assert_eq(host.nb_rt_scope_child(root), @runtime_abi.ERR_STALE_HANDLE)
+    assert_eq(host.nb_rt_scope_child(root), -1)
+    if i < 999 {
+      assert_eq(host.nb_rt_close_form(form), 0)
+      assert_eq(host.live_handles(), 0)
+    }
+    assert_eq(graph.live_scopes(), scopes0)
+    assert_eq(graph.live_subscriptions(), subs0)
+    assert_eq(driver.scene().live_node_count(), nodes0)
+    assert_eq(driver.live_action_count(), actions0)
   }
-  assert_eq(host.live_handles(), 0)
-  assert_eq(graph.live_scopes(), scopes0)
-  assert_eq(graph.live_subscriptions(), subs0)
-  assert_eq(host.driver().scene().live_node_count(), nodes0)
-  assert_eq(host.driver().live_action_count(), 0)
   assert_eq(host.close(), 0)
+  assert_eq(forms.opens, 1000)
+  assert_eq(forms.closes, 1000)
+  assert_eq(host.live_handles(), 0)
 }
 
 ///|
@@ -237,4 +295,126 @@ test "RowTemplateIR rejects malformed documents" {
     contract_version=contract_v,
   )
   assert_eq(ok.templates.length(), 1)
+}
+
+///|
+test "real row IDs follow the accepted snapshot through a replacement and NeedFull" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let vl = host.nb_rt_mount_vlist(
+    host.root_scope(),
+    host.root_node(),
+    9,
+    0,
+    "task_row",
+    220.0,
+  )
+  assert_true(vl > 0)
+  let initial =
+    #|[{"id":"original","title":"One"},{"id":104,"title":"Two"}]
+  let replacement =
+    #|[{"id":"replacement","title":"One"},{"id":209,"title":"Two"}]
+  assert_eq(host.nb_rt_vlist_set_rows_json(vl, initial), 0)
+  let driver = host.driver()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let scene = driver.scene()
+  let r = scene.abs_rect(scene.find_by_key(9UL)).unwrap()
+  let x = r.x + r.w / 2.0
+  let y = r.y + 10.0
+  click_at(driver, x, y + 44.0)
+  assert_eq(host.dispatch_pending(), 1)
+  assert_eq(host.nb_rt_vlist_set_rows_json(vl, replacement), 0)
+  click_at(driver, x, y)
+  assert_eq(host.dispatch_pending(), 1)
+  assert_true(
+    host.flush(shaper, submit=_ => NeedFull) is Frame(Staged(_), Some(NeedFull)),
+  )
+  click_at(driver, x, y)
+  assert_eq(host.dispatch_pending(), 1)
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  click_at(driver, x, y)
+  click_at(driver, x, y + 44.0)
+  assert_eq(host.dispatch_pending(), 2)
+  let gen = host.generation()
+  assert_eq(bundle.dispatched, [
+    ("select_task", "104", gen),
+    ("select_task", "original", gen),
+    ("select_task", "original", gen),
+    ("select_task", "replacement", gen),
+    ("select_task", "209", gen),
+  ])
+}
+
+///|
+test "RuntimeHost retries the identical packet and replays ordered actions only on acceptance" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let scope = host.root_scope()
+  let root = host.root_node()
+  let a = host.nb_rt_create_text(scope, root, 17, 0, "A", 0)
+  assert_true(host.nb_rt_register_action(scope, a, "first") > 0)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let b = host.nb_rt_create_text(scope, root, 18, 0, "B", 0)
+  assert_true(host.nb_rt_register_action(scope, b, "second") > 0)
+  let vl = host.nb_rt_mount_vlist(scope, root, 19, 0, "task_row", 220.0)
+  assert_true(vl > 0)
+  let driver = host.driver()
+  let mut packet : FixedArray[Byte]? = None
+  assert_true(
+    host.flush(shaper, submit=bytes => {
+      packet = Some(bytes.copy())
+      Retry
+    })
+    is Frame(Staged(_), Some(Retry)),
+  )
+  assert_true(driver.phase() is InFlight)
+  assert_eq(driver.accepted_action_count(), 1)
+  let pending_writes = [
+    host.nb_rt_create_box(scope, root, 20, 0, 0),
+    host.nb_rt_create_text(scope, root, 20, 0, "no", 0),
+    host.nb_rt_set_text(a, "no"),
+    host.nb_rt_set_style(a, 0),
+    host.nb_rt_set_visible(a, 0),
+    host.nb_rt_register_action(scope, a, "no"),
+    host.nb_rt_mount_vlist(scope, root, 20, 0, "task_row", 220.0),
+    host.nb_rt_vlist_set_rows_json(vl, "[]"),
+    host.nb_rt_vlist_set_synthetic_count(vl, 1),
+    host.nb_rt_vlist_set_selected(vl, "syn-0"),
+    host.nb_rt_bind_field(scope, root, 0, "/title", 1),
+    host.nb_rt_bind_secret_field(scope, root, 0, "/audit_note"),
+  ]
+  assert_eq(pending_writes, Array::make(pending_writes.length(), -2))
+  let scene = driver.scene()
+  let ra = scene.abs_rect(scene.find_by_key(17UL)).unwrap()
+  let rb = scene.abs_rect(scene.find_by_key(18UL)).unwrap()
+  for r in [rb, ra, rb] {
+    click_at(driver, r.x + 1.0, r.y + 1.0)
+  }
+  assert_eq(driver.pending_input(), 6)
+  assert_eq(host.dispatch_pending(), 0)
+  let calls = host.bundle_calls()
+  let mut resent : FixedArray[Byte]? = None
+  assert_true(
+    host.flush(shaper, submit=bytes => {
+      resent = Some(bytes.copy())
+      Accepted
+    })
+    is Frame(HeldForRetry, Some(Accepted)),
+  )
+  assert_eq(resent.unwrap(), packet.unwrap())
+  assert_eq(host.bundle_calls(), calls)
+  assert_true(driver.phase() is Idle)
+  assert_eq(driver.pending_input(), 0)
+  assert_eq(host.dispatch_pending(), 3)
+  let gen = host.generation()
+  assert_eq(bundle.dispatched, [
+    ("second", "", gen),
+    ("first", "", gen),
+    ("second", "", gen),
+  ])
+  assert_eq(host.nb_rt_set_text(a, "open"), 0)
 }

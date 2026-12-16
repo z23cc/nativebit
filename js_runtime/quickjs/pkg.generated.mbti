@@ -1,0 +1,75 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/js_runtime/quickjs"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/runtime_abi",
+}
+
+// Values
+pub let default_memory_limit_bytes : Int32
+
+pub let default_timeout_ms : Int32
+
+pub fn engine_version() -> String
+
+pub fn js_entries_total() -> Int64
+
+pub fn live_bytes_total() -> Int64
+
+pub fn now_ns() -> Int64
+
+// Errors
+#derive(@debug.Debug)
+pub suberror JsError {
+  JsError(JsFault, String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum JsFault {
+  Threw
+  Pending
+  OutOfMemory
+  UnhandledRejection
+  TimedOut
+  Poisoned
+  BadState
+}
+
+pub struct JsRuntime {
+  // private fields
+}
+pub fn JsRuntime::dispose(Self) -> Bool
+pub fn JsRuntime::drain_jobs(Self, Int32, max_jobs? : Int32) -> Int32 raise JsError
+pub fn JsRuntime::eval_module(Self, String, String) -> Unit raise JsError
+pub fn JsRuntime::eval_module_file(Self, String) -> Unit raise JsError
+pub fn JsRuntime::global_string(Self, String) -> String raise JsError
+pub fn JsRuntime::host_calls(Self) -> Int64
+pub fn JsRuntime::is_disposed(Self) -> Bool
+pub fn JsRuntime::jobs_pending(Self) -> Bool
+pub fn JsRuntime::js_entries(Self) -> Int64
+pub fn JsRuntime::last_error(Self) -> String
+pub fn JsRuntime::live_allocs(Self) -> Int64
+pub fn JsRuntime::live_bytes(Self) -> Int64
+pub fn JsRuntime::new(mem_limit_bytes? : Int32, timeout_ms? : Int32) -> Self raise JsError
+pub fn JsRuntime::oom_tripped(Self) -> Bool
+pub fn JsRuntime::peak_bytes(Self) -> Int64
+pub fn JsRuntime::run_gc(Self) -> Unit
+
+pub struct QuickJsBundle {
+  // private fields
+}
+pub fn QuickJsBundle::from_file(@runtime_abi.RuntimeHost, String, mem_limit_bytes? : Int32, timeout_ms? : Int32) -> Self raise JsError
+pub fn QuickJsBundle::host_calls(Self) -> Int64
+pub fn QuickJsBundle::is_closed(Self) -> Bool
+pub fn QuickJsBundle::js_entries(Self) -> Int64
+pub fn QuickJsBundle::last_fault(Self) -> (JsFault, String)?
+pub fn QuickJsBundle::new(@runtime_abi.RuntimeHost, String, name? : String, mem_limit_bytes? : Int32, timeout_ms? : Int32) -> Self raise JsError
+pub fn QuickJsBundle::row_templates_json(Self) -> String raise JsError
+pub fn QuickJsBundle::runtime(Self) -> JsRuntime
+pub impl @runtime_abi.BundlePort for QuickJsBundle
+
+// Type aliases
+
+// Traits

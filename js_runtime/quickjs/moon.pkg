@@ -1,0 +1,25 @@
+// The desktop `BundlePort`: a hardened QuickJS-NG runtime driving
+// `runtime_abi::RuntimeHost`.
+//
+// Native only. The C in `native/` and the pinned engine are built by
+// `build.sh` into `_build/quickjs/libnb_qjs.a`; no `native-stub` is declared,
+// and only this package's own tests and the executables that opt in link the
+// archive. Nothing on the zero-JS paths imports it
+// (`scripts/check_js_runtime_isolation.py`).
+import {
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/runtime_abi",
+}
+
+import {
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+} for "test"
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "library")
+
+options(
+  link: { "native": { "cc-link-flags": "_build/quickjs/libnb_qjs.a" } },
+)

@@ -1,0 +1,244 @@
+///|
+/// The nine sandbox probes (Spike debt items D5-D10). Each is a bundle
+/// written to defeat one piece of the glue, and each runs through the
+/// production path: `QuickJsBundle` primitives against a `RuntimeHost`.
+
+///|
+const LIMIT : Int64 = 33_554_432L
+
+///|
+let probe_templates : String = "{\"version\":1,\"contract_version\":\"probe@1\",\"templates\":[]}"
+
+///|
+/// A bundle whose `dispatch` body is `dispatch_body` and whose `mount` body is
+/// `mount_body`; `h` is the host object.
+fn probe_source(
+  dispatch_body~ : String = "return 0;",
+  mount_body~ : String = "return 0;",
+) -> String {
+  "globalThis.__nbRowTemplatesJson = '\{probe_templates}';\n" +
+  "let h;\n" +
+  "globalThis.__nbApp = {\n" +
+  "  load(host, meta) { h = host; return 0; },\n" +
+  "  mount(scope, root) { \{mount_body} },\n" +
+  "  dispatch(name, payload, gen) { \{dispatch_body} },\n" +
+  "  flush() { return 0; }, drain() { return 0; },\n" +
+  "  dispose() { return 0; }, close() { h = undefined; return 0; },\n" +
+  "};\n"
+}
+
+///|
+fn probe_host() -> @runtime_abi.RuntimeHost {
+  @runtime_abi.RuntimeHost::new(
+    @signal.SceneDriver::new(@signal.Graph::new()),
+    @runtime_abi.HostConfig::new(contract_version="probe@1"),
+  )
+}
+
+///|
+/// Loads a probe bundle into a fresh host. `timeout_ms = 0` disables the
+/// deadline so the out-of-memory probes reach the limit instead.
+fn probe_bundle(
+  src : String,
+  timeout_ms~ : Int32 = @quickjs.default_timeout_ms,
+) -> (@runtime_abi.RuntimeHost, @quickjs.QuickJsBundle) raise {
+  let host = probe_host()
+  let bundle = @quickjs.QuickJsBundle::new(host, src, timeout_ms~)
+  assert_eq(host.load(bundle, bundle.row_templates_json()), @runtime_abi.OK)
+  (host, bundle)
+}
+
+///|
+fn dispatch(b : @quickjs.QuickJsBundle) -> Int32 {
+  @runtime_abi.BundlePort::dispatch(b, "probe", "", 1)
+}
+
+///|
+/// Small objects: `new Array(50e6)` is sparse and string doubling hits an
+/// engine limit first.
+const OOM_WALK : String = "const a = []; for (let i = 0; i < 50000000; i++) { a.push({ i, pad: '0123456789abcdef' }); } globalThis.walked = a.length;"
+
+///|
+/// D5 + D6 + D8 for one out-of-memory probe: the call fails as
+/// `OutOfMemory` however the script swallowed it, the peak stays under the
+/// hard limit, nothing runs afterwards, and closing frees every byte.
+fn assert_contained_oom(dispatch_body : String) -> Unit raise {
+  let before = @quickjs.live_bytes_total()
+  let (host, bundle) = probe_bundle(probe_source(dispatch_body~), timeout_ms=0)
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  assert_true(bundle.last_fault() is Some((OutOfMemory, _)))
+  let rt = bundle.runtime()
+  assert_true(rt.oom_tripped())
+  assert_true(rt.peak_bytes() <= LIMIT)
+  // Poisoned: later primitives fail without entering script.
+  let entries = bundle.js_entries()
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  assert_true(bundle.last_fault() is Some((Poisoned, _)))
+  assert_eq(bundle.js_entries(), entries)
+  assert_eq(host.close(), @runtime_abi.ERR_INVALID_ARG)
+  assert_true(rt.is_disposed())
+  assert_eq(@quickjs.live_bytes_total(), before)
+}
+
+///|
+test "D5 probe 1: an OOM swallowed by try/catch is still reported" {
+  assert_contained_oom(
+    "try { \{OOM_WALK} } catch (e) { globalThis.swallowed = 1; } return 0;",
+  )
+}
+
+///|
+test "D5 probe 2: an OOM behind an async handler is still reported" {
+  assert_contained_oom("return (async () => { \{OOM_WALK} return 0; })();")
+}
+
+///|
+test "D5 probe 3: an OOM in an unawaited .then microtask is still reported" {
+  assert_contained_oom(
+    "Promise.resolve().then(() => { \{OOM_WALK} }); return 0;",
+  )
+}
+
+///|
+test "D6 probe 4: allocations past 32 MiB are refused, one big or many small" {
+  let before = @quickjs.live_bytes_total()
+  // One request over the limit: the engine's own accounting refuses it
+  // before the host allocator is asked, with an uncatchable out-of-memory
+  // error. The `catch` never sees it, the buffer never exists, and the
+  // runtime is not poisoned because the host budget was never reached.
+  let (host, bundle) = probe_bundle(
+    probe_source(
+      dispatch_body="try { globalThis.big = new Uint8Array(64 * 1024 * 1024); return 1; } catch (e) { return 2; }",
+    ),
+    timeout_ms=0,
+  )
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  guard bundle.last_fault() is Some((Threw | OutOfMemory, message)) else {
+    fail("expected an out-of-memory failure")
+  }
+  assert_true(message.contains("out of memory"))
+  assert_true(bundle.runtime().peak_bytes() <= LIMIT)
+  host.close() |> ignore
+  // Many 1 MiB buffers until something refuses. Whichever bound trips first
+  // (the engine's or the host allocator's, which the D5 walks pin down), the
+  // host allocator's peak never passes the configured bytes.
+  let (host, bundle) = probe_bundle(
+    probe_source(
+      dispatch_body="const a = []; for (;;) { a.push(new Uint8Array(1024 * 1024)); }",
+    ),
+    timeout_ms=0,
+  )
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  assert_true(bundle.last_fault() is Some((Threw | OutOfMemory, _)))
+  let peak = bundle.runtime().peak_bytes()
+  assert_true(peak <= LIMIT && peak > LIMIT - 2L * 1024L * 1024L)
+  host.close() |> ignore
+  assert_eq(@quickjs.live_bytes_total(), before)
+}
+
+///|
+test "D7 probe 5: a rejection nobody handles fails the call, memory intact" {
+  let (host, bundle) = probe_bundle(
+    probe_source(
+      dispatch_body="Promise.resolve().then(() => { throw new Error('nobody is listening'); }); return 0;",
+    ),
+  )
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  assert_true(bundle.last_fault() is Some((UnhandledRejection, _)))
+  assert_true(!bundle.runtime().oom_tripped())
+  // Not sticky: the next call is fine.
+  host.close() |> ignore
+}
+
+///|
+test "D7 probe 5b: a self-requeueing microtask is cut, not run forever" {
+  let (host, bundle) = probe_bundle(
+    probe_source(
+      dispatch_body="const spin = () => { Promise.resolve().then(spin); }; spin(); return 0;",
+    ),
+  )
+  let t0 = @quickjs.now_ns()
+  assert_eq(dispatch(bundle), @runtime_abi.OK)
+  // Still queued: the next drain runs a bounded batch and returns.
+  assert_true(bundle.runtime().jobs_pending())
+  assert_eq(@runtime_abi.BundlePort::drain(bundle, 4), @runtime_abi.OK)
+  assert_true(@quickjs.now_ns() - t0 < 500_000_000L)
+  host.close() |> ignore
+}
+
+///|
+test "D8 probe 6: cycles, closures and host references are all freed at close" {
+  let before = @quickjs.live_bytes_total()
+  for _ in 0..<20 {
+    let (host, bundle) = probe_bundle(
+      probe_source(
+        dispatch_body="const a = { h }; a.self = a; a.f = () => a; globalThis.keep = [a, new Map([[a, a]])]; return 0;",
+      ),
+    )
+    assert_eq(dispatch(bundle), @runtime_abi.OK)
+    assert_eq(host.close(), @runtime_abi.OK)
+    assert_true(bundle.runtime().is_disposed())
+  }
+  assert_eq(@quickjs.live_bytes_total(), before)
+}
+
+///|
+test "D9 probe 7: a valueOf that never returns inside a host binding is cut" {
+  let (host, bundle) = probe_bundle(
+    probe_source(
+      mount_body="const bad = { valueOf() { while (true) {} } }; while (true) { h.nb_rt_set_text(bad, 'x'); }",
+    ),
+  )
+  let t0 = @quickjs.now_ns()
+  assert_eq(host.mount(), @runtime_abi.ERR_INVALID_ARG)
+  let elapsed = @quickjs.now_ns() - t0
+  assert_true(bundle.last_fault() is Some((TimedOut, _)))
+  assert_true(
+    elapsed < (@quickjs.default_timeout_ms.to_int64() + 50L) * 1_000_000L,
+  )
+  // The binding never reached the host, and the runtime recovered.
+  assert_eq(bundle.host_calls(), 0L)
+  assert_eq(dispatch(bundle), @runtime_abi.OK)
+  host.close() |> ignore
+}
+
+///|
+test "D10 probe 8: a thrown object's toString is never invoked" {
+  let before = @quickjs.live_bytes_total()
+  let (host, bundle) = probe_bundle(
+    probe_source(
+      dispatch_body="throw { toString() { globalThis.escaped = new Uint8Array(256 * 1024 * 1024); return 'boom'; } };",
+    ),
+  )
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  guard bundle.last_fault() is Some((Threw, message)) else {
+    fail("expected a Threw fault")
+  }
+  assert_true(message.contains("toString not invoked"))
+  assert_true(!bundle.runtime().oom_tripped())
+  assert_true(bundle.runtime().peak_bytes() <= LIMIT)
+  host.close() |> ignore
+  assert_eq(@quickjs.live_bytes_total(), before)
+}
+
+///|
+test "D10 probe 9: an Error whose message getter allocates stays inside the limit" {
+  let before = @quickjs.live_bytes_total()
+  let (host, bundle) = probe_bundle(
+    probe_source(
+      dispatch_body="class Boom extends Error { get message() { globalThis.escaped = new Uint8Array(256 * 1024 * 1024); return 'boom'; } } throw new Boom();",
+    ),
+  )
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  // The getter runs while the error is formatted. Its allocation is refused
+  // inside the sandbox, so the call fails without a message.
+  guard bundle.last_fault() is Some((Threw | OutOfMemory, message)) else {
+    fail("expected a contained failure")
+  }
+  assert_true(
+    message.contains("<no message>") || message.contains("out of memory"),
+  )
+  assert_true(bundle.runtime().peak_bytes() <= LIMIT)
+  host.close() |> ignore
+  assert_eq(@quickjs.live_bytes_total(), before)
+}

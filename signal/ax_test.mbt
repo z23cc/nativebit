@@ -237,8 +237,15 @@ test "NBAX v5 drops hidden subtrees and annotations die with their scope" {
     layout=ax_row(),
   )
   assert_true(root.append(panel))
+  let nested = @signal.NodeHandle::box(
+    child,
+    driver.scene(),
+    12UL,
+    layout=ax_row(),
+  )
+  assert_true(panel.append(nested))
   let inner = @signal.NodeHandle::text(child, driver.scene(), 11UL, "Inner")
-  assert_true(panel.append(inner))
+  assert_true(nested.append(inner))
   assert_true(driver.set_ax_label(panel, "Panel"))
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(driver.frame(shaper) is Staged(_))
@@ -251,8 +258,13 @@ test "NBAX v5 drops hidden subtrees and annotations die with their scope" {
   let (hidden, _) = ax_view(driver.encode_ax_packet_v5(2U).unwrap())
   assert_eq(ax_find(hidden, panel.id()), -1)
   assert_eq(ax_find(hidden, inner.id()), -1)
-  // Refused while a frame is in flight.
+  assert_true(driver.set_hidden(nested, true))
   assert_true(driver.set_hidden(panel, false))
+  let (inner_hidden, _) = ax_view(driver.encode_ax_packet_v5(3U).unwrap())
+  assert_true(ax_find(inner_hidden, panel.id()) >= 0)
+  assert_eq(ax_find(inner_hidden, inner.id()), -1)
+  assert_true(driver.set_hidden(nested, false))
+  // Refused while a frame is in flight.
   assert_true(
     driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
     is Staged(_),
@@ -263,4 +275,73 @@ test "NBAX v5 drops hidden subtrees and annotations die with their scope" {
   let rev = driver.ax_revision()
   child.dispose()
   assert_eq(driver.ax_revision(), rev + 1)
+}
+
+///|
+test "NBAX v5 suppresses the accepted frame when replay applies a deferred text edit" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = root.scope()
+  let label = @signal.NodeHandle::text(scope, driver.scene(), 2UL, "Original")
+  assert_true(root.append(label))
+  let buffer = @signal.TextBuffer::new(scope)
+  let field = driver
+    .mount_text_field(scope, root, 3UL, buffer, layout=ax_row())
+    .unwrap()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  assert_true(driver.scene().try_restore_focus(field.id(), 300.0, 400.0))
+  assert_true(driver.scene().set_text(label.id(), "Renamed"))
+  assert_true(
+    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
+    is Staged(_),
+  )
+  driver.on_submit_result(Retry)
+  driver.push_key(@signal.KeyInput::text("deferred")) |> ignore
+  assert_eq(buffer.text(), "")
+  assert_true(driver.encode_ax_packet_v5(1U) is None)
+  driver.on_submit_result(Accepted)
+  assert_eq(buffer.text(), "deferred")
+  if driver.encode_ax_packet_v5(2U) is Some(bytes) {
+    let (nodes, _) = ax_view(bytes)
+    let value = nodes[ax_find(nodes, field.id())].value
+    fail(
+      "expected no AX packet before the replayed edit is accepted; encoded value: \{value}",
+    )
+  }
+  assert_true(driver.frame(shaper) is Staged(_))
+  let (nodes, focused) = ax_view(driver.encode_ax_packet_v5(3U).unwrap())
+  assert_eq(focused, ax_find(nodes, field.id()))
+  assert_eq(nodes[focused].value, "deferred")
+}
+
+///|
+test "NBAX v5 masks a supplementary-plane secret when blurred, cleared and disposed" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = root.scope().child()
+  let secret = @signal.SecretBuffer::new(scope)
+  let field = driver
+    .mount_secret_field(scope, root, 6UL, secret, layout=ax_row())
+    .unwrap()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let plaintext = "前😀後"
+  assert_true(secret.insert_text(plaintext))
+  assert_true(driver.frame(shaper) is Staged(_))
+  let bytes = driver.encode_ax_packet_v5(1U).unwrap()
+  let (filled, focused) = ax_view(bytes)
+  assert_eq(focused, -1)
+  assert_eq(filled[ax_find(filled, field.id())].value, "•••")
+  assert_false(ax_bytes_contain(bytes, plaintext))
+  secret.clear()
+  assert_true(driver.frame(shaper) is Staged(_))
+  let (cleared, _) = ax_view(driver.encode_ax_packet_v5(2U).unwrap())
+  assert_eq(cleared[ax_find(cleared, field.id())].value, "")
+  assert_true(secret.insert_text(plaintext))
+  scope.dispose()
+  assert_true(driver.frame(shaper) is Staged(_))
+  let bytes = driver.encode_ax_packet_v5(3U).unwrap()
+  let (disposed, _) = ax_view(bytes)
+  assert_eq(ax_find(disposed, field.id()), -1)
+  assert_false(ax_bytes_contain(bytes, plaintext))
 }

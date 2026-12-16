@@ -286,7 +286,9 @@ test "SignalMacHost sends a single window IME discard when focus leaves the comp
 }
 
 ///|
-fn mac_two_fields() -> (
+fn mac_two_fields(
+  first_filter~ : @signal.InputFilterSpec = @signal.InputFilterSpec::default(),
+) -> (
   SignalMacHost,
   RecordingWindow,
   @signal.TextBuffer,
@@ -306,7 +308,7 @@ fn mac_two_fields() -> (
   let owner = driver.root().unwrap()
   let scope = owner.scope()
   let layout = @engine.LayoutStyle::default().with_h(Pt(24.0))
-  let a = @signal.TextBuffer::new(scope)
+  let a = @signal.TextBuffer::new(scope, filter=first_filter)
   let b = @signal.TextBuffer::new(scope)
   let first = driver.mount_text_field(scope, owner, 31UL, a, layout~).unwrap()
   driver.mount_text_field(scope, owner, 32UL, b, layout~).unwrap() |> ignore
@@ -730,4 +732,213 @@ test "SignalMacHost AX error messages decode as the element wire's aria-errormes
   let e = ax_node_by(d, n => n.role is ErrorMessage)
   assert_eq(d.nodes[e].row_index, f)
   assert_eq(d.nodes[e].label, "Title is required")
+}
+
+///|
+fn decode_signal_ax(driver : @signal.SceneDriver) -> @element.DecodedNbax raise {
+  guard driver.encode_ax_packet_v5(1U) is Some(bytes) else {
+    fail("expected an accepted AX packet")
+  }
+  match @element.decode_nbax_v5(bytes) {
+    Ok(packet) => packet
+    Err(reason) => fail(reason)
+  }
+}
+
+///|
+test "NBAX v5 virtual list preserves absolute row indices across hidden siblings" {
+  let (mac, _, _, _, _) = mac_two_fields()
+  let driver = mac.host().driver()
+  let root = driver.root().unwrap()
+  let rows : Map[Int32, @signal.NodeHandle] = Map([])
+  let list = @signal.mount_virtual_list(
+    root.scope(),
+    root,
+    80UL,
+    row_h=20.0,
+    viewport_h=100.0,
+    () => 200,
+    (_, row_node, row) => rows[row] = row_node,
+    stride=1,
+    overscan=0,
+  )
+  driver.track_virtual_list(list)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(mac.step(shaper), 0)
+  assert_true(driver.scene().apply_scroll_request(list.id(), 0.0, 400.0))
+  assert_eq(mac.step(shaper), 0)
+  let (first, end) = list.window()
+  assert_true(first > 0 && end >= first + 3)
+  let hidden = first + 1
+  assert_true(driver.set_ax_label(list.node(), "Regression list"))
+  assert_true(driver.set_hidden(rows[hidden], true))
+  let d = decode_signal_ax(driver)
+  let l = ax_node_by(d, n => n.role is List && n.label == "Regression list")
+  assert_true(l >= 0)
+  assert_eq(d.nodes[l].row_count, 200)
+  assert_eq(
+    d.nodes
+    .filter(n => n.role is Row && n.parent_idx == l)
+    .map(n => (n.parent_idx, n.row_index, n.row_count)),
+    Array::makei(end - first, i => first + i)
+    .filter(row => row != hidden)
+    .map(row => (l, row, 200)),
+  )
+}
+
+///|
+test "NBAX v5 truncates a label at a surrogate boundary and sets the string flag" {
+  let (mac, _, _, field, _) = mac_two_fields()
+  let driver = mac.host().driver()
+  let prefix = "x".repeat(255)
+  assert_true(driver.set_ax_label(field, prefix + "😀tail"))
+  assert_eq(mac.step(@engine.DeterministicMetricsShaper::new()), 0)
+  let d = decode_signal_ax(driver)
+  let f = ax_node_by(d, n => n.role is TextField)
+  assert_eq(d.nodes[f].label, prefix)
+  assert_true(d.str_truncated)
+}
+
+///|
+test "NBAX v5 clamps the selection against the surrogate-safe inline value" {
+  let filter = { ..@signal.InputFilterSpec::default(), max_utf16_len: 40000, }
+  let (mac, _, buffer, _, _) = mac_two_fields(first_filter=filter)
+  let driver = mac.host().driver()
+  let prefix = "a".repeat(32767)
+  assert_true(buffer.set_text(prefix + "😀tail"))
+  assert_true(buffer.select_all())
+  assert_eq(mac.step(@engine.DeterministicMetricsShaper::new()), 0)
+  let d = decode_signal_ax(driver)
+  let f = ax_node_by(d, n => n.role is TextField)
+  let node = d.nodes[f]
+  assert_true(node.inline_value == prefix)
+  assert_eq(node.value_total_cu, 32767U)
+  assert_eq(node.sel_start, 0)
+  assert_eq(node.sel_len, 32767)
+  assert_true(d.str_truncated)
+}
+
+///|
+test "NBAX v5 strips focus and value on passive roles, and actions when disabled" {
+  let (mac, _, buffer, field, _) = mac_two_fields()
+  let driver = mac.host().driver()
+  let scene = driver.scene()
+  assert_true(buffer.set_text("editable"))
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(mac.step(shaper), 0)
+  assert_true(scene.try_restore_focus(field.id(), 300.0, 500.0))
+  assert_eq(mac.step(shaper), 0)
+  let und = decode_signal_ax(driver)
+  assert_true(und.focused_idx >= 0)
+  let id = und.nodes[und.focused_idx].packed_id
+  let roles : Array[@signal.AxRole] = [Status, ErrorMessage, Status]
+  for role in roles {
+    assert_true(driver.set_ax_role(field, Some(role)))
+    let d = decode_signal_ax(driver)
+    assert_eq(d.focused_idx, -1)
+    let f = ax_node_by(d, n => n.packed_id == id)
+    assert_eq(d.nodes[f].inline_value, "")
+    assert_eq(d.nodes[f].flags, 1U)
+  }
+  assert_true(driver.set_ax_role(field, None))
+  let restored = decode_signal_ax(driver)
+  assert_eq(restored.nodes[restored.focused_idx].packed_id, id)
+  assert_eq(restored.nodes[restored.focused_idx].inline_value, "editable")
+  assert_true(scene.set_control_flags(field.id(), @engine.ctrl_disabled))
+  assert_eq(mac.step(shaper), 0)
+  let d = decode_signal_ax(driver)
+  let f = ax_node_by(d, n => n.packed_id == id)
+  assert_eq(d.nodes[f].flags & (1U | 4U | 8U), 0U)
+}
+
+///|
+test "NBAX v5 clears an error relation when its owner is disposed" {
+  let (mac, _, _, _, _) = mac_two_fields()
+  let driver = mac.host().driver()
+  let root = driver.root().unwrap()
+  let scope = root.scope()
+  let child = scope.child()
+  let field = driver
+    .mount_text_field(
+      child,
+      root,
+      70UL,
+      @signal.TextBuffer::new(child, initial="owner"),
+      layout=@engine.LayoutStyle::default().with_h(Pt(24.0)),
+    )
+    .unwrap()
+  let err = @signal.NodeHandle::text(scope, driver.scene(), 71UL, "Required")
+  assert_true(root.append(err))
+  assert_true(driver.set_ax_invalid(field, true))
+  assert_true(driver.set_ax_error_message(err, Some(field)))
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(mac.step(shaper), 0)
+  let before = decode_signal_ax(driver)
+  let owner = ax_node_by(before, n => n.inline_value == "owner")
+  let error = ax_node_by(before, n => n.role is ErrorMessage)
+  assert_true(owner >= 0 && error > owner)
+  assert_eq(before.nodes[error].row_index, owner)
+  let owner_id = before.nodes[owner].packed_id
+  child.dispose()
+  assert_eq(mac.step(shaper), 0)
+  let after = decode_signal_ax(driver)
+  assert_eq(ax_node_by(after, n => n.packed_id == owner_id), -1)
+  let error = ax_node_by(after, n => n.role is ErrorMessage)
+  assert_eq(after.nodes[error].row_index, -1)
+}
+
+///|
+test "NBAX v5 keeps a focused field under a zero-area semantic ancestor" {
+  let (mac, _, _, _, _) = mac_two_fields()
+  let driver = mac.host().driver()
+  let root = driver.root().unwrap()
+  let scope = root.scope()
+  let scene = driver.scene()
+  let layout = @engine.LayoutStyle::default().with_w(Pt(120.0)).with_h(Pt(24.0))
+  let panel = @signal.NodeHandle::box(scope, scene, 92UL, layout~)
+  assert_true(root.append(panel))
+  assert_true(driver.register_action(panel, 92))
+  let buffer = @signal.TextBuffer::new(scope, initial="nested")
+  let field = driver
+    .mount_text_field(scope, panel, 93UL, buffer, layout~)
+    .unwrap()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(mac.step(shaper), 0)
+  assert_true(scene.try_restore_focus(field.id(), 300.0, 500.0))
+  assert_true(scene.set_layout(panel.id(), layout.with_h(Pt(0.0))))
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(scene.focused_id(), field.id())
+  let d = decode_signal_ax(driver)
+  let f = ax_node_by(d, n => n.inline_value == "nested")
+  assert_true(f >= 0)
+  assert_eq(d.focused_idx, f)
+  let p = d.nodes[f].parent_idx
+  assert_true(d.nodes[p].role is Button)
+  assert_eq(d.nodes[p].rect.h, 0.0)
+}
+
+///|
+test "SignalMacHost waits for a new accepted frame after replay changes focus" {
+  let (mac, win, _, field, other) = mac_two_fields()
+  let driver = mac.host().driver()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  win.ax_on = true
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(last_ax(win).focused_idx, -1)
+  assert_true(other.set_text("new frame"))
+  win.answer = Retry
+  assert_eq(mac.step(shaper), 1)
+  assert_true(driver.push_ax_action(2, field.key()))
+  assert_false(driver.scene().focused_id().is_present())
+  assert_eq(win.ax_packets.length(), 1)
+  win.answer = Accepted
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(driver.scene().focused_id(), field.id())
+  assert_eq(win.ax_packets.length(), 1)
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(win.ax_packets.length(), 2)
+  let d = last_ax(win)
+  assert_true(d.focused_idx >= 0)
+  assert_eq(d.nodes[d.focused_idx].inline_value, "")
+  assert_eq(d.frame_id, driver.scene().accepted_frame_id())
 }

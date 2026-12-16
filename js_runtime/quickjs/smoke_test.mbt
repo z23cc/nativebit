@@ -22,3 +22,22 @@ test "a host binding round-trips through the C trampoline" {
   assert_eq(host.close(), @runtime_abi.OK)
   assert_true(bundle.is_closed())
 }
+
+///|
+test "QuickJS explicit runtime disposal frees live allocations and is idempotent" {
+  let before = @quickjs.live_bytes_total()
+  let rt = @quickjs.JsRuntime::new()
+  defer rt.dispose() |> ignore
+  rt.eval_module(
+    "globalThis.kept = { bytes: new Uint8Array(4096) }; globalThis.kept.self = globalThis.kept;",
+    "dispose.mjs",
+  )
+  assert_true(rt.live_bytes() > 0L)
+  assert_true(rt.live_allocs() > 0L)
+  assert_true(rt.dispose())
+  assert_true(rt.is_disposed())
+  assert_eq(rt.live_bytes(), 0L)
+  assert_eq(rt.live_allocs(), 0L)
+  assert_true(rt.dispose())
+  assert_eq(@quickjs.live_bytes_total(), before)
+}

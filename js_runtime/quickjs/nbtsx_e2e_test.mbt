@@ -13,6 +13,7 @@ struct TaskForms {
   mut conflict : Bool
   mut opened : Int32
   mut closed : Int32
+  on_open : () -> Unit
 }
 
 ///|
@@ -29,6 +30,7 @@ impl @runtime_abi.FormPort for TaskForms with fn pointer_kind(_, op, pointer) {
 
 ///|
 impl @runtime_abi.FormPort for TaskForms with fn open_form(self, _, _, _) {
+  (self.on_open)()
   self.opened = self.opened + 1
   self.opened
 }
@@ -156,7 +158,12 @@ fn click(host : @runtime_abi.RuntimeHost, x : Float, y : Float) -> Unit {
 
 ///|
 test "nb-tsx bundle: 240 scroll frames enter no JS, a row click enters once with its exact key" {
-  let forms : TaskForms = { conflict: false, opened: 0, closed: 0, }
+  let forms : TaskForms = {
+    conflict: false,
+    opened: 0,
+    closed: 0,
+    on_open: () => (),
+  }
   let host = task_host(forms)
   let bundle = load_fixture(host)
   let templates = bundle.row_templates_json()
@@ -253,7 +260,12 @@ test "nb-tsx bundle: 240 scroll frames enter no JS, a row click enters once with
 
 ///|
 test "nb-tsx bundle: 100 mount/frame/dispose rounds leave no handles and no growing heap" {
-  let forms : TaskForms = { conflict: false, opened: 0, closed: 0, }
+  let forms : TaskForms = {
+    conflict: false,
+    opened: 0,
+    closed: 0,
+    on_open: () => (),
+  }
   let host = task_host(forms)
   let live_total_before = @quickjs.live_bytes_total()
   let bundle = load_fixture(host)
@@ -283,4 +295,43 @@ test "nb-tsx bundle: 100 mount/frame/dispose rounds leave no handles and no grow
   assert_eq(host.live_handles(), 0)
   assert_true(rt.is_disposed())
   assert_eq(@quickjs.live_bytes_total(), live_total_before)
+}
+
+///|
+test "QuickJS host callback refuses nested dispatch and close, then completes mount" {
+  let mut on_open = () => ()
+  let forms : TaskForms = {
+    conflict: false,
+    opened: 0,
+    closed: 0,
+    on_open: () => on_open(),
+  }
+  let host = @runtime_abi.RuntimeHost::new(
+    @signal.SceneDriver::new(@signal.Graph::new()),
+    @runtime_abi.HostConfig::new(contract_version="probe@1"),
+    forms~,
+  )
+  let bundle = @quickjs.QuickJsBundle::new(
+    host,
+    probe_source(
+      mount_body="return h.nb_rt_open_form('tasks_update', 'r1', '') > 0 ? 0 : 1;",
+    ),
+  )
+  defer host.close() |> ignore
+  let nested : Array[Int32] = []
+  on_open = () => {
+    nested.push(dispatch(bundle))
+    nested.push(@runtime_abi.BundlePort::close(bundle))
+  }
+  assert_eq(host.load(bundle, bundle.row_templates_json()), @runtime_abi.OK)
+  let entries = bundle.js_entries()
+  assert_eq(host.mount(), @runtime_abi.OK)
+  assert_eq(nested, [@runtime_abi.ERR_REENTRANCY, @runtime_abi.ERR_REENTRANCY])
+  assert_eq(bundle.js_entries(), entries + 1L)
+  assert_eq(bundle.host_calls(), 1L)
+  assert_eq(forms.opened, 1)
+  assert_false(bundle.is_closed())
+  assert_eq(dispatch(bundle), @runtime_abi.OK)
+  assert_eq(host.close(), @runtime_abi.OK)
+  assert_eq(forms.closed, 1)
 }

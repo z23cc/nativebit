@@ -8,6 +8,9 @@ struct RecordingForms {
   mut seed : Json
   values : Array[(String, String)]
   mut secret : @signal.SecretBuffer?
+  mut dirty : Bool
+  mut done : String
+  mut errors : Array[(String, String)]
 }
 
 ///|
@@ -18,6 +21,9 @@ fn RecordingForms::new() -> RecordingForms {
     seed: Json::object(Map([])),
     values: [],
     secret: None,
+    dirty: true,
+    done: "false",
+    errors: [("/title", "required")],
   }
 }
 
@@ -57,11 +63,15 @@ impl @runtime_abi.FormPort for RecordingForms with fn close_form(self, _) {
 }
 
 ///|
-impl @runtime_abi.FormPort for RecordingForms with fn read_field(_, _, pointer) {
+impl @runtime_abi.FormPort for RecordingForms with fn read_field(
+  self,
+  _,
+  pointer,
+) {
   if pointer == "/title" {
     "seed"
   } else {
-    "false"
+    self.done
   }
 }
 
@@ -104,10 +114,10 @@ impl @runtime_abi.FormPort for RecordingForms with fn resolve_frozen(_, _, _) {
 impl @runtime_abi.FormPort for RecordingForms with fn status(self, _) {
   {
     ..@runtime_abi.FormStatus::idle(),
-    dirty: true,
+    dirty: self.dirty,
     frozen_intent: 42,
     frozen_key: test_frozen_key,
-    field_errors: [("/title", "required")],
+    field_errors: self.errors,
     secret_has_value: self.secret is Some(b) && b.has_value(),
   }
 }
@@ -190,4 +200,79 @@ test "write-only form input stays behind the secret boundary" {
     @json.parse(status) is Object(obj) &&
     obj.get("secret_has_value") is Some(True),
   )
+}
+
+///|
+fn only_form_field_ax_flags(host : @runtime_abi.RuntimeHost) -> UInt32 raise {
+  let packet = host.driver().encode_ax_packet_v5(1U).unwrap()
+  assert_eq(packet[16], b'\x02')
+  let flags = 32 + 72 + 56
+  packet[flags].to_uint() | (packet[flags + 1].to_uint() << 8)
+}
+
+///|
+test "form AX errors changed during Retry are applied and cleared after accept" {
+  let forms = RecordingForms::new()
+  forms.errors = []
+  let (host, bundle) = fixture(forms~)
+  defer host.close() |> ignore
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let form = host.nb_rt_open_form("update", "rev", "")
+  let field = host.nb_rt_bind_field(
+    host.root_scope(),
+    host.root_node(),
+    form,
+    "/title",
+    @runtime_abi.WIDGET_TEXT,
+  )
+  assert_true(field > 0)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(
+    host.flush(shaper, submit=_ => Retry) is Frame(Staged(_), Some(Retry)),
+  )
+  let driver = host.driver()
+  let rev = driver.ax_revision()
+  forms.errors = [("/title", "required"), ("/unknown", "ignored")]
+  host.sync_forms()
+  assert_eq(driver.ax_revision(), rev)
+  assert_true(driver.encode_ax_packet_v5(1U) is None)
+  assert_true(host.flush(shaper) is Frame(HeldForRetry, Some(Accepted)))
+  host.sync_forms()
+  assert_eq(driver.ax_revision(), rev + 1)
+  assert_eq(only_form_field_ax_flags(host) & 2048U, 2048U)
+  forms.errors = [("/unknown", "ignored")]
+  host.sync_forms()
+  assert_eq(only_form_field_ax_flags(host) & 2048U, 0U)
+  assert_eq(driver.ax_revision(), rev + 2)
+}
+
+///|
+test "form AX checkbox tracks backend refresh on the first accepted frame" {
+  let forms = RecordingForms::new()
+  forms.dirty = false
+  let (host, bundle) = fixture(forms~)
+  defer host.close() |> ignore
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let form = host.nb_rt_open_form("update", "rev", "")
+  let field = host.nb_rt_bind_field(
+    host.root_scope(),
+    host.root_node(),
+    form,
+    "/done",
+    @runtime_abi.WIDGET_CHECKBOX,
+  )
+  assert_true(field > 0)
+  let driver = host.driver()
+  let scene = driver.scene()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_eq(only_form_field_ax_flags(host) & 64U, 0U)
+  forms.done = "true"
+  host.sync_forms()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let id = scene.children_ids(scene.root_id())[0]
+  assert_eq(scene.text_of(id).unwrap().0, "[x]")
+  assert_eq(only_form_field_ax_flags(host) & 64U, 64U)
 }

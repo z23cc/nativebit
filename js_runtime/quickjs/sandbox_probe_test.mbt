@@ -242,3 +242,136 @@ test "D10 probe 9: an Error whose message getter allocates stays inside the limi
   host.close() |> ignore
   assert_eq(@quickjs.live_bytes_total(), before)
 }
+
+///|
+test "QuickJS string slots reject non-strings without invoking conversion or the host" {
+  let (host, bundle) = probe_bundle(
+    probe_source(
+      dispatch_body=(
+        #|let coerced = false;
+        #|const object = { toString() { coerced = true; return 'text'; } };
+        #|for (const value of [object, new String('text'), 123, null, undefined, Symbol('text')]) {
+        #|  if (h.nb_rt_set_text(0, value) !== -3) return 1;
+        #|}
+        #|return coerced ? 2 : 0;
+      ),
+    ),
+  )
+  defer host.close() |> ignore
+  assert_eq(dispatch(bundle), @runtime_abi.OK)
+  assert_eq(bundle.host_calls(), 0L)
+}
+
+///|
+test "QuickJS recovers after a thrown Symbol or an ordinary Proxy" {
+  let (host, bundle) = probe_bundle(
+    probe_source(
+      dispatch_body=(
+        #|if (name === 'symbol') throw Symbol('diagnostic');
+        #|if (name === 'proxy') {
+        #|  globalThis.proxyTrap = 'untouched';
+        #|  throw new Proxy({}, { get() { globalThis.proxyTrap = 'called'; } });
+        #|}
+        #|return 0;
+      ),
+    ),
+  )
+  defer host.close() |> ignore
+  for name in ["symbol", "proxy"] {
+    assert_eq(
+      @runtime_abi.BundlePort::dispatch(bundle, name, "", 1),
+      @runtime_abi.ERR_INVALID_ARG,
+    )
+    assert_true(bundle.last_fault() is Some((Threw, _)))
+    assert_eq(dispatch(bundle), @runtime_abi.OK)
+  }
+  assert_eq(bundle.runtime().global_string("proxyTrap"), "untouched")
+}
+
+///|
+test "QuickJS rejects a dispatch payload larger than its runtime budget before entry" {
+  let host = probe_host()
+  let before = @quickjs.live_bytes_total()
+  let bundle = @quickjs.QuickJsBundle::new(
+    host,
+    probe_source(),
+    mem_limit_bytes=1024 * 1024,
+    timeout_ms=0,
+  )
+  defer @runtime_abi.BundlePort::close(bundle) |> ignore
+  assert_eq(host.load(bundle, bundle.row_templates_json()), @runtime_abi.OK)
+  let entries = bundle.js_entries()
+  let payload = "x".repeat(2 * 1024 * 1024)
+  assert_eq(
+    @runtime_abi.BundlePort::dispatch(bundle, "probe", payload, 1),
+    @runtime_abi.ERR_INVALID_ARG,
+  )
+  assert_true(bundle.last_fault() is Some((OutOfMemory, _)))
+  assert_eq(bundle.js_entries(), entries)
+  let rt = bundle.runtime()
+  assert_true(rt.peak_bytes() <= 1_048_576L)
+  host.close() |> ignore
+  assert_true(rt.is_disposed())
+  assert_eq(rt.live_bytes(), 0L)
+  assert_eq(@quickjs.live_bytes_total(), before)
+}
+
+///|
+test "QuickJS close rejects later bundle calls without entering JS" {
+  let before = @quickjs.live_bytes_total()
+  let (host, bundle) = probe_bundle(probe_source())
+  let rt = bundle.runtime()
+  assert_eq(host.close(), @runtime_abi.OK)
+  assert_true(bundle.is_closed() && rt.is_disposed())
+  let entries = bundle.js_entries()
+  let calls = bundle.host_calls()
+  let codes = [
+    @runtime_abi.BundlePort::load(bundle, ""),
+    @runtime_abi.BundlePort::mount(bundle, 1, 2),
+    dispatch(bundle),
+    @runtime_abi.BundlePort::flush(bundle),
+    @runtime_abi.BundlePort::drain(bundle, 0),
+    @runtime_abi.BundlePort::dispose(bundle, 1),
+  ]
+  for code in codes {
+    assert_eq(code, @runtime_abi.ERR_STALE_HANDLE)
+  }
+  assert_eq(@runtime_abi.BundlePort::close(bundle), @runtime_abi.OK)
+  assert_eq(bundle.js_entries(), entries)
+  assert_eq(bundle.host_calls(), calls)
+  assert_eq(rt.live_bytes(), 0L)
+  assert_eq(@quickjs.live_bytes_total(), before)
+}
+
+///|
+test "QuickJS drain enters once for queued work and skips idle drains" {
+  let (host, bundle) = probe_bundle(
+    probe_source(
+      dispatch_body=(
+        #|let remaining = 10001;
+        #|const tick = () => {
+        #|  if (--remaining > 0) Promise.resolve().then(tick);
+        #|  else globalThis.drainFinished = 'yes';
+        #|};
+        #|Promise.resolve().then(tick);
+        #|return 0;
+      ),
+    ),
+    timeout_ms=0,
+  )
+  defer host.close() |> ignore
+  let rt = bundle.runtime()
+  let entries = bundle.js_entries()
+  assert_false(rt.jobs_pending())
+  assert_eq(@runtime_abi.BundlePort::drain(bundle, 0), @runtime_abi.OK)
+  assert_eq(bundle.js_entries(), entries)
+  assert_eq(dispatch(bundle), @runtime_abi.OK)
+  assert_true(rt.jobs_pending())
+  assert_eq(bundle.js_entries(), entries + 1L)
+  assert_eq(@runtime_abi.BundlePort::drain(bundle, 0), @runtime_abi.OK)
+  assert_false(rt.jobs_pending())
+  assert_eq(bundle.js_entries(), entries + 2L)
+  assert_eq(@runtime_abi.BundlePort::drain(bundle, 0), @runtime_abi.OK)
+  assert_eq(bundle.js_entries(), entries + 2L)
+  assert_eq(rt.global_string("drainFinished"), "yes")
+}

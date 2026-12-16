@@ -545,6 +545,9 @@ pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::di
   self.scene.release_all_shapes(shaper)
   self.release_icons(icon_port)
   self.last_accepted_inspector_snapshot = None
+  // Drops the installed capture with the snapshot it produced, so a disposed runtime holds
+  // no closure over its scene.
+  self.inspector_capture = None
   self.last_seen_surface_rev.clear()
   self.text_reveal_tokens.clear()
   self.pending_scroll_requests.clear()

@@ -928,6 +928,56 @@ fn paint_reach_pt(p : PaintProps) -> Float {
 }
 
 ///|
+/// How far `r` reaches from the text anchor it is positioned against, in pt, in all four
+/// directions. A rect anchored to the text origin can sit at a negative offset -- a line
+/// whose `baseline_y_pt` is above its `ascent_pt` puts its selection and caret at a negative
+/// `y` -- so measuring only the far edges would leave the reach short of what is drawn.
+fn overlay_rect_reach_pt(r : @nb.Rect) -> Float {
+  let x = @nb.sanitize_float(r.x)
+  let y = @nb.sanitize_float(r.y)
+  let w = @nb.sanitize_float(r.w)
+  let h = @nb.sanitize_float(r.h)
+  max_f(max_f(-x, x + w), max_f(-y, y + h))
+}
+
+///|
+/// How far `ov`'s caret, selection and marked-underline rects reach from the text anchor.
+fn text_overlay_reach_pt(ov : TextOverlay) -> Float {
+  let mut reach : Float = 0.0
+  match ov.caret_rect {
+    Some(cr) => reach = max_f(reach, overlay_rect_reach_pt(cr))
+    None => ()
+  }
+  for i = 0; i < ov.selection_rects.length(); i = i + 1 {
+    reach = max_f(reach, overlay_rect_reach_pt(ov.selection_rects[i].rect))
+  }
+  for i = 0; i < ov.marked_underlines.length(); i = i + 1 {
+    reach = max_f(reach, overlay_rect_reach_pt(ov.marked_underlines[i].rect))
+  }
+  reach
+}
+
+///|
+/// ADR-3: re-grow the reach from everything a text slot currently holds.
+///
+/// `text_anchor_inset_pt` is part of the bound, so the reach a text slot needs changes when
+/// its padding or border width grows -- with no reshape, and with no overlay rewrite. Both
+/// writers that can change the inset call this, which makes growing `pad_t` on a node whose
+/// shape cache still hits, or on a node that only carries an overlay, refresh the bound
+/// instead of leaving it short.
+fn Scene::refresh_slot_text_reach(self : Scene, slot : Int32) -> Unit {
+  let inset = self.text_anchor_inset_pt(slot)
+  match self.shaped[slot] {
+    Some(sp) => self.grow_cull_reach(inset + shaped_ink_reach_pt(sp))
+    None => ()
+  }
+  match self.text_overlays.get(slot) {
+    Some(ov) => self.grow_cull_reach(inset + text_overlay_reach_pt(ov))
+    None => ()
+  }
+}
+
+///|
 /// How far `sp`'s glyph ink reaches from the text anchor, in pt. Measured from the anchor
 /// and not from the paragraph box, because `flex_shrink` can leave a node's rect shorter
 /// than the paragraph it holds, so the ink then escapes the rect by the full paragraph size.
@@ -1516,6 +1566,11 @@ fn Scene::reconcile_node(
   }
   if subtree_changed && !self_layout_changed {
     self.measure_cache[slot] = MeasureCache2::empty()
+  }
+  if subtree_changed {
+    // ADR-3: this loop just rebuilt `first_child`/`next_sibling`, so whatever order
+    // `layout_box` recorded was for a different list.
+    self.children_y_sorted[slot] = false
   }
   (slot, subtree_changed)
 }

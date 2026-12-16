@@ -219,6 +219,10 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
     max_w_pt < 0.0
   let wrap_w : Float = if unconstrained { -1.0 } else { max_w_pt }
   let max_wq = quantize_pt(wrap_w)
+  // ADR-3: the reach also covers the anchor inset, which can have grown since the shape was
+  // cached. Refresh before any early return, or a wider `pad_t` on an unchanged paragraph
+  // would leave the bound short of the ink.
+  self.refresh_slot_text_reach(slot)
   match self.shaped[slot] {
     Some(existing) =>
       if existing.font_epoch == self.font_epoch &&

@@ -15,16 +15,37 @@ fn Scene::apply_slot_layout(
   layout : LayoutStyle,
 ) -> Unit {
   self.layouts[slot] = layout
+  // ADR-3: the reach of a text slot is measured from its anchor, which sits at
+  // `border_width + max(pad_l, pad_t)`. Growing any of those moves the anchor without
+  // reshaping anything, so the bound has to be re-grown from here as well.
+  self.refresh_slot_text_reach(slot)
   // ADR-3: a negative padding, margin or gap is the one thing that can place a child above
   // the box it belongs to, which retires the sibling walk's ordering premise for good.
+  // Sanitized first: a `NaN` compares false against `< 0.0` and would swallow a real
+  // negative margin sitting next to it inside the same `min_f` chain.
   if min_f(
       min_f(
-        min_f(layout.pad_t, layout.pad_b),
-        min_f(layout.pad_l, layout.pad_r),
+        min_f(
+          @nb.sanitize_float(layout.pad_t),
+          @nb.sanitize_float(layout.pad_b),
+        ),
+        min_f(
+          @nb.sanitize_float(layout.pad_l),
+          @nb.sanitize_float(layout.pad_r),
+        ),
       ),
       min_f(
-        min_f(min_f(layout.margin_t, layout.margin_b), layout.gap),
-        min_f(layout.margin_l, layout.margin_r),
+        min_f(
+          min_f(
+            @nb.sanitize_float(layout.margin_t),
+            @nb.sanitize_float(layout.margin_b),
+          ),
+          @nb.sanitize_float(layout.gap),
+        ),
+        min_f(
+          @nb.sanitize_float(layout.margin_l),
+          @nb.sanitize_float(layout.margin_r),
+        ),
       ),
     ) <
     0.0 {

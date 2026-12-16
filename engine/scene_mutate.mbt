@@ -75,6 +75,9 @@ fn Scene::invalidate_measure_chain(self : Scene, slot : Int32) -> Unit {
     self.node_dirty[p] = self.node_dirty[p] | node_dirty_subtree_layout
     p = self.parents[p]
   }
+  // ADR-3: `append_child` and `replace_children` reach here, and a child list that gained,
+  // lost or reordered an entry is no longer the list `layout_box` recorded an order for.
+  self.retire_child_order(slot)
 }
 
 ///|

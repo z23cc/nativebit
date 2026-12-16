@@ -592,6 +592,9 @@ pub fn[T : TextLayoutPort] Scene::layout_layer_stack(
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   let root = self.root.idx
   self.measure_cache[root].placed_nodes = 0UL
+  // ADR-3: this pass places the root's children through `layout_sized_root`, which never
+  // runs `layout_box`'s placement loop, so nothing here re-records how they are ordered.
+  self.children_y_sorted[root] = false
   self.rects[root] = {
     x: 0.0,
     y: 0.0,

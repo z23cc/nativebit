@@ -472,9 +472,21 @@ pub struct Scene {
   // the single write point of each of those inputs and NEVER reset, so a stale value can
   // only ever be too large, which culls less rather than culling something visible.
   priv mut cull_reach_pt : Float
-  // Cleared for good the first time a negative margin, padding or gap is installed. While it
-  // holds, every container places its children at a non-negative offset inside its own box,
-  // which is what lets `encode_node` stop walking siblings (`children_y_sorted`).
+  // Cleared for good the first time a negative margin, padding or gap is installed.
+  //
+  // ADR-3 sibling break rule: `encode_node` may stop at the first child starting below the
+  // clip only while every remaining subtree is TOP-CONTAINED -- no descendant paints above
+  // its own subtree root's top. Four things uphold that, and each is checked rather than
+  // assumed:
+  //   1. this flag, so every placement offset inside a container's box is non-negative;
+  //   2. `layout_box` clamping both free spaces with `max_f(0.0, ...)`, so `justify_content`
+  //      and `align_items` overflow downward and never upward;
+  //   3. `max_scroll_d` returning `(0.0, 0.0)` for non-`Clip`, so the only containers whose
+  //      `child_origin_d` lifts children above their own top also clip them away;
+  //   4. `cull_xforms_idle`, which answers for settled transforms too, and
+  //      `invalidate_placement`, which retires `children_y_sorted` along the whole ancestor
+  //      chain whenever a rect is written behind `layout_box`'s back.
+  // Reach is orthogonal: `stop_below` already carries `cull_reach_pt`.
   priv mut cull_layout_ordered : Bool
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
   priv accepted_hits : Array[AcceptedHitEntry]

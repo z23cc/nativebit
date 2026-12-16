@@ -627,3 +627,43 @@ test "ADR-3: an offscreen clipping container omits its empty clip pair" {
   assert_eq(reference.cmds, [PushClip(64, 0, 0, 8, 0U), PopClip])
   assert_eq(reference.quads, [])
 }
+
+///|
+/// The sibling break stops at the first child below the clip and trusts that nothing in the
+/// remaining subtrees paints above its own root. `layout_box` earns that by clamping both free
+/// spaces with `max_f(0.0, ...)`: a cross-axis child larger than its line overflows downward,
+/// never upward. Drop either clamp and the tall child below lands at a negative `y` inside the
+/// viewport while the break has already stopped, so this fails.
+test "ADR-3: a cross-axis overflowing child stays below its line" {
+  let scene = Scene::new()
+  let root = scene.create_box(1UL, {
+    ..cull_fixed(64.0, 64.0),
+    direction: Column,
+    overflow: Clip,
+  })
+  let head = scene.create_box(2UL, cull_fixed(64.0, 8.0), paint=cull_fill())
+  let line = scene.create_box(3UL, {
+    ..cull_fixed(64.0, 10.0),
+    margin_t: 68.0,
+    direction: Row,
+    align_items: Center,
+  })
+  let tall = scene.create_box(4UL, cull_fixed(8.0, 200.0), paint=cull_fill())
+  assert_true(scene.set_root_node(root))
+  assert_true(scene.append_child(root, head))
+  assert_true(scene.append_child(root, line))
+  assert_true(scene.append_child(line, tall))
+  scene.layout(64.0, 64.0, DeterministicMetricsShaper::new())
+  // The break fires here: `line` starts past the clip and the ordering flag survived.
+  assert_eq(scene.layout_rect(line).unwrap().y, 76.0)
+  assert_true(scene.children_y_sorted[root.idx])
+  assert_true(scene.cull_layout_ordered)
+  // Clamped: 200 pt inside a 10 pt line still starts at the line's top, not above it.
+  assert_eq(scene.layout_rect(tall).unwrap().y, 0.0)
+  let culled = cull_read_all(scene)
+  cull_disable_early_outs(scene)
+  let reference = cull_read_all(scene)
+  assert_eq(culled.quads, reference.quads)
+  assert_eq(culled.quads.length(), 1)
+  assert_eq(culled.quads[0].h, 8.0)
+}

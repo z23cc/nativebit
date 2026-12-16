@@ -1899,7 +1899,7 @@ fn Scene::encode_node_presented(
     by_pt,
     bw_box,
     bh_box,
-    self.cull_reach_pt.to_double() * max_d(m.sx, m.sy) * scale_d,
+    self.cull_reach_pt.to_double() * xform_reach_scale(m) * scale_d,
     scale_d,
   )
 
@@ -2052,7 +2052,7 @@ fn Scene::encode_node_presented(
     self.children_y_sorted[slot] &&
     self.cull_xforms_idle(st_opt)
   let stop_below = child_clip.y1.to_double() +
-    self.cull_reach_pt.to_double() * max_d(m.sx, m.sy) * scale_d +
+    self.cull_reach_pt.to_double() * xform_reach_scale(m) * scale_d +
     3.0
   let mut c = self.first_child[slot]
   while c >= 0 {

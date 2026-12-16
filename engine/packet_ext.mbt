@@ -1911,10 +1911,23 @@ pub fn Scene::encode_ext(
 }
 
 ///|
+/// ADR-3: how much `cull_reach_pt` grows when a node is drawn under `m`.
+///
+/// `cull_reach_pt` is a mixed-space scalar. Its shadow and outline part is drawn through `m`
+/// and so scales with it, but its glyph ink and text overlay part is glyph-local and stays at
+/// 1.0x (the NBFP v1 contract `encode_text_layers` is called under). Clamping at 1.0 keeps the
+/// bound above both: it tracks `m` when `m` magnifies and holds the unscaled reach when `m`
+/// shrinks. `compose_node_affine` guarantees `sx > 0.0 && sy > 0.0`, so there is no mirrored
+/// axis to take an absolute value of.
+fn xform_reach_scale(m : Affine2D) -> Double {
+  max_d(1.0, max_d(m.sx, m.sy))
+}
 
 ///|
-/// ADR-3: true when no spring holds a candidate transform, so every descendant still sits
-/// where `layout_box` placed it and the sibling stop rule holds.
+/// ADR-3: true when no node carries a non-identity transform, so every descendant still sits
+/// where `layout_box` placed it and the sibling stop rule holds. `evaluate_springs_and_xforms`
+/// seeds `candidate_local_xforms` from the static `base_xforms` as well and prunes whatever
+/// settled back to identity, so this answers for settled transforms, not just animating ones.
 fn Scene::cull_xforms_idle(self : Scene, st_opt : SpringState?) -> Bool {
   ignore(self)
   match st_opt {
@@ -1993,7 +2006,7 @@ fn Scene::encode_node_ext(
     py0_pt,
     pw_pt,
     ph_pt,
-    self.cull_reach_pt.to_double() * max_d(m.sx, m.sy) * scale_d,
+    self.cull_reach_pt.to_double() * xform_reach_scale(m) * scale_d,
     scale_d,
   )
 
@@ -2418,7 +2431,7 @@ fn Scene::encode_node_ext(
     self.children_y_sorted[slot] &&
     self.cull_xforms_idle(st_opt)
   let stop_below = child_clip.y1.to_double() +
-    self.cull_reach_pt.to_double() * max_d(m.sx, m.sy) * scale_d +
+    self.cull_reach_pt.to_double() * xform_reach_scale(m) * scale_d +
     3.0
   let mut c = self.first_child[slot]
   while c >= 0 {

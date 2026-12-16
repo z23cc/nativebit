@@ -2,7 +2,9 @@
 package "z23cc/nativebit/platform/web_signal"
 
 import {
+  "z23cc/nativebit/element",
   "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
 }
 
 // Values
@@ -16,8 +18,30 @@ pub struct SignalWebDriver {
 pub fn SignalWebDriver::dispose(Self) -> Int32
 pub fn SignalWebDriver::font_ready(Self) -> Unit
 pub fn SignalWebDriver::host(Self) -> @runtime_abi.RuntimeHost
+pub fn SignalWebDriver::mount_bundle(Self, String) -> Int32
+pub fn SignalWebDriver::nb_rt_bind_field(Self, Int32, Int32, Int32, String, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_bind_secret_field(Self, Int32, Int32, Int32, String) -> Int32
+pub fn SignalWebDriver::nb_rt_close_form(Self, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_create_box(Self, Int32, Int32, Int32, Int32, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_create_text(Self, Int32, Int32, Int32, Int32, String, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_form_status_json(Self, Int32) -> String
+pub fn SignalWebDriver::nb_rt_mount_vlist(Self, Int32, Int32, Int32, Int32, String, Double) -> Int32
+pub fn SignalWebDriver::nb_rt_open_form(Self, String, String, String) -> Int32
+pub fn SignalWebDriver::nb_rt_register_action(Self, Int32, Int32, String) -> Int32
+pub fn SignalWebDriver::nb_rt_resolve_conflict(Self, Int32, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_resolve_frozen(Self, Int32, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_scope_child(Self, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_scope_dispose(Self, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_set_style(Self, Int32, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_set_text(Self, Int32, String) -> Int32
+pub fn SignalWebDriver::nb_rt_set_visible(Self, Int32, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_submit_form(Self, Int32) -> Int32
+pub fn SignalWebDriver::nb_rt_vlist_set_rows_json(Self, Int32, String) -> Int32
+pub fn SignalWebDriver::nb_rt_vlist_set_selected(Self, Int32, String) -> Int32
+pub fn SignalWebDriver::nb_rt_vlist_set_synthetic_count(Self, Int32, Int32) -> Int32
 pub fn SignalWebDriver::needs_frame(Self) -> Bool
-pub fn SignalWebDriver::new(@runtime_abi.RuntimeHost) -> Self
+pub fn SignalWebDriver::new(@runtime_abi.RuntimeHost, ax_encoder? : (@signal.SceneDriver) -> @element.AxEncodedPacket?) -> Self
+pub fn SignalWebDriver::publish_ax_bytes(Self, FixedArray[Byte], revision? : UInt32, external_values? : Array[(UInt64, String)]) -> Unit
 pub fn SignalWebDriver::push_ax_action(Self, Int32, Int32, Int32, String) -> Unit
 pub fn SignalWebDriver::push_ime_commit(Self, String) -> Unit
 pub fn SignalWebDriver::push_ime_marked(Self, String, Int32, Int32, Int32, Int32, Int32) -> Unit
@@ -26,8 +50,19 @@ pub fn SignalWebDriver::push_key(Self, Int32, Int32, Int32, Int32, String, Strin
 pub fn SignalWebDriver::push_paste(Self, String) -> Unit
 pub fn SignalWebDriver::push_pointer(Self, Float, Float, Int32, Int32) -> Unit
 pub fn SignalWebDriver::push_scroll(Self, Float, Float, Float, Float, Int32, Int32, Int32, Double) -> Unit
+pub fn SignalWebDriver::request_bundle_work(Self) -> Unit
+pub fn SignalWebDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SignalWebDriver::stat(Self, Int32) -> Int32
 pub fn SignalWebDriver::step(Self, Float, Float, Float) -> Int32
+
+pub struct WebJsBundlePort {
+  // private fields
+}
+pub fn WebJsBundlePort::app_js_calls(Self) -> Int32
+pub fn WebJsBundlePort::lifecycle_calls(Self) -> Int32
+pub fn WebJsBundlePort::new() -> Self
+pub fn WebJsBundlePort::request_work(Self, drain? : Bool) -> Unit
+pub impl @runtime_abi.BundlePort for WebJsBundlePort
 
 // Type aliases
 

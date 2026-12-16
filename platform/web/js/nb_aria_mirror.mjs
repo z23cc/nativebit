@@ -10,7 +10,8 @@ const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
 const flagState = (flags, bit) => String(Boolean(flags & bit));
 // Every attribute the mirror derives from role, state flags and relations.
 const ariaNames = ["aria-checked", "aria-selected", "aria-expanded", "aria-modal",
-  "aria-controls", "aria-labelledby", "aria-activedescendant", "aria-describedby"];
+  "aria-controls", "aria-labelledby", "aria-activedescendant", "aria-describedby",
+  "aria-invalid", "aria-errormessage"];
 const readers = new WeakMap();
 let mirrorCount = 0;
 
@@ -42,7 +43,7 @@ function treeFromRecords(revision, records) {
       // Only NBAX v1 roles predate the independent focusable bit.
       if (flags & 0x200 || role <= 10 && flags & 12) node.actions.push("focus");
     }
-    for (const state of ["checked", "selected", "expanded", "modal"]) {
+    for (const state of ["checked", "selected", "expanded", "modal", "invalid"]) {
       const value = aria["aria-" + state];
       if (value !== undefined) node[state] = value === "true";
     }
@@ -62,17 +63,20 @@ function stateAttributes({ role, flags }) {
   if (role === 16 || role === 20) aria["aria-selected"] = flagState(flags, 0x80);
   if (role === 18) aria["aria-expanded"] = flagState(flags, 0x100);
   if (role === 23) aria["aria-modal"] = "true";
+  if (flags & 0x800) aria["aria-invalid"] = "true";
   return aria;
 }
 
 // Relations name owners by snapshot index: a TabPanel's selected Tab, a ListBox's ComboBox,
-// a Tooltip's trigger.
+// a Tooltip's trigger, or an ErrorMessage's invalid control.
 function linkRelations(list) {
   const append = (aria, name, id) => { aria[name] = aria[name] ? aria[name] + " " + id : id; };
   for (const record of list) {
     const owner = list[record.relation];
     if (owner && record.role === 21) {
       owner.aria["aria-describedby"] ??= record.el.id;
+    } else if (owner && record.role === 24) {
+      append(owner.aria, "aria-errormessage", record.el.id);
     } else if (owner) {
       append(owner.aria, "aria-controls", record.el.id);
       record.aria["aria-labelledby"] = owner.el.id;
@@ -211,7 +215,7 @@ export function createMirror(container, push) {
         el.removeAttribute("aria-posinset");
         el.removeAttribute("aria-setsize");
       }
-      const content = value || (n.role === 5 || n.role === 21 || n.role === 22 ? n.label : "");
+      const content = value || (n.role === 5 || n.role === 21 || n.role === 22 || n.role === 24 ? n.label : "");
       if (text.data !== content) text.data = content;
       const inModal = n.role === 23 || Boolean(parent?.inModal);
       const record = { ...n, el, text, value, left, top, listed, inModal, aria: stateAttributes(n), old };
@@ -272,9 +276,9 @@ export function createMirror(container, push) {
   return {
     /** Sets the NBAX version negotiated with the Wasm entry; packets must match it. */
     negotiate(next) {
-      if (next !== 1 && next !== 2 && next !== 3 && next !== 4) throw new Error("unsupported NBAX version " + next);
+      if (!Number.isInteger(next) || next < 1 || next > 5) throw new Error("unsupported NBAX version " + next);
       version = next;
-      if (version === 4) live ??= createLiveRegion();
+      if (version >= 4) live ??= createLiveRegion();
     },
     publish_ax_snapshot: publish,
     ax_stage_value(revision, lo, hi, value) {

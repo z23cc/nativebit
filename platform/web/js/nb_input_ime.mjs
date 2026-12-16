@@ -28,7 +28,7 @@ function buttonOf(button) {
   return button === 1 || button === 2 ? button : 0;
 }
 
-export function createInput(canvas, push, { forceTextarea = false } = {}) {
+export function createInput(canvas, push, { forceTextarea = false, pasteWhileImeInactive = false } = {}) {
   const document = canvas.ownerDocument;
   const view = document.defaultView ?? globalThis;
   const nav = view.navigator;
@@ -211,7 +211,7 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
         geometry = null;
         resetComposition();
       }
-      if (!composition) mirrorModel(text, start, length);
+      if (!composition) mirrorModel(active ? text : "", active ? start : 0, active ? length : 0);
       if (textarea && active && document.activeElement === canvas) focus();
       if (textarea && !active && document.activeElement === textarea) focus();
       if (changed) positionIme();
@@ -256,8 +256,11 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
     if (!active && event.code === "Space") event.preventDefault();
   }
 
+  // Signal reserves a nonzero inactive session for a focused secret field.
+  const canPaste = () => active || (pasteWhileImeInactive && session !== 0);
+
   function paste(event) {
-    if (!active) return;
+    if (!canPaste()) return;
     event.preventDefault();
     textareaCommit = null;
     const clipboard = event.clipboardData;
@@ -268,7 +271,7 @@ export function createInput(canvas, push, { forceTextarea = false } = {}) {
     }
     const pasteSession = session;
     nav?.clipboard?.readText?.()?.then(value => {
-      if (!disposed && active && session === pasteSession && value) push(PASTE, value);
+      if (!disposed && session === pasteSession && canPaste() && value) push(PASTE, value);
     }).catch(() => {});
   }
 

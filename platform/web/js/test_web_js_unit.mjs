@@ -385,7 +385,8 @@ function testAccessibilityVersions() {
   assert.throws(() => decodeAx(v2, 1), unsupported);
   assert.throws(() => decodeAx(v1, 2), unsupported);
   assert.throws(() => decodeAx(v5, 2), unsupported);
-  assert.throws(() => decodeAx(v5, 5), unsupported);
+  assert.equal(decodeAx(v5, 5).version, 5);
+  assert.throws(() => decodeAx(v5, 6), unsupported);
 
   const decodeNode = (version, role, flags) =>
     decodeAx(axSnapshot({ version, nodes: [{ role, flags }] }), version).nodes[0];
@@ -496,7 +497,8 @@ function testAccessibilityV4VersionsAndFlags() {
     assert.throws(() => decodeAx(v4, version), unsupported);
     assert.throws(() => decodeAx(axSnapshot({ version }), 4), unsupported);
   }
-  assert.throws(() => decodeAx(axSnapshot({ version: 5 }), 5), unsupported);
+  assert.equal(decodeAx(axSnapshot({ version: 5 }), 5).version, 5);
+  assert.throws(() => decodeAx(axSnapshot({ version: 6 }), 6), unsupported);
 
   const decodeNode = (role, flags, { version = 4, focused } = {}) =>
     decodeAx(axSnapshot({ version, focused, nodes: [{ role, flags }] }), version).nodes[0];

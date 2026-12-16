@@ -1,7 +1,7 @@
 ///|
 /// Discrete input on the `SceneDriver`: pointer, wheel, keys, IME and AX.
 ///
-/// Two rules shape every entry point here.
+/// Three rules shape every entry point here.
 ///
 /// 1. *Nothing reaches application code on the hot path.* A wheel event
 ///    scrolls the scene and pulls every tracked `VirtualList` window along in
@@ -11,6 +11,14 @@
 ///    AX presses and keymap commands are looked up in the action table that was
 ///    promoted with the last `Accepted` frame, never in the live tree. The
 ///    result is queued as a `HostAction` for the outer host to take.
+/// 3. *One IME owner, one session.* The field with input focus owns the IME,
+///    and the driver keeps a single session number for it. The number moves
+///    whenever the owner changes — by click, Tab, AX, a focus scope, hiding or
+///    disposal — and whenever the owner's text is replaced under a live
+///    composition. Every IME event quotes the session it was composed in, so
+///    one that arrives late for an earlier owner is dropped instead of landing
+///    in whichever field holds focus now. `sync_ime_owner` is the only place
+///    the owner changes.
 ///
 /// Input that arrives while a frame is in flight is queued whole and replayed,
 /// in order, the moment the write gate reopens: scrolling or editing a
@@ -23,6 +31,7 @@ let driver_action_scope : Int32 = 0
 
 ///|
 /// One row of the action table.
+#derive(Eq)
 priv struct ActionEntry {
   action_id : Int32
   payload : String
@@ -68,9 +77,9 @@ priv enum PendingInput {
     Float,
   )
   Key(KeyInput)
-  ImeMarked(String, Int32, Int32, Array[@engine.MarkedClause])
-  ImeCommit(String)
-  ImeUnmark
+  ImeMarked(String, Int32, Int32, Array[@engine.MarkedClause], UInt32)
+  ImeCommit(String, UInt32)
+  ImeUnmark(UInt32)
   Paste(String)
   Ax(Int32, UInt64, String)
 }
@@ -81,6 +90,7 @@ priv enum PendingInput {
 pub(all) struct ImeModel {
   /// `false` for a secret field: composition is refused there.
   active : Bool
+  /// The session every IME event for this field must quote.
   session : UInt32
   /// The displayed text. A secret field reports only its mask.
   text : String
@@ -93,6 +103,21 @@ pub(all) struct ImeModel {
 ///|
 fn pack_id(id : @engine.StableId) -> UInt64 {
   (id.idx.reinterpret_as_uint().to_uint64() << 32) | id.gen.to_uint64()
+}
+
+///|
+/// The engine's own packing, `(gen << 32) | idx`, which its ancestor walk
+/// hands to a predicate.
+fn engine_pack(id : @engine.StableId) -> UInt64 {
+  (id.gen.to_uint64() << 32) | id.idx.reinterpret_as_uint().to_uint64()
+}
+
+///|
+fn engine_unpack(packed : UInt64) -> @engine.StableId {
+  {
+    idx: (packed & 0xFFFFFFFFUL).to_uint().reinterpret_as_int(),
+    gen: (packed >> 32).to_uint(),
+  }
 }
 
 ///|
@@ -119,6 +144,17 @@ fn SceneDriver::stage_actions(self : SceneDriver) -> Unit {
 /// Apple platforms (the default), `mod_ctrl` elsewhere.
 pub fn SceneDriver::set_primary_mod(self : SceneDriver, mods : UInt32) -> Unit {
   self.primary_mod = mods
+}
+
+///|
+/// Installs the synchronous clipboard read primary-mod `V` pastes from. A host
+/// without one (the Web) leaves it unset and delivers pastes through
+/// `push_paste`.
+pub fn SceneDriver::set_clipboard_reader(
+  self : SceneDriver,
+  reader : (() -> String)?,
+) -> Unit {
+  self.clipboard_reader = reader
 }
 
 ///|
@@ -151,11 +187,38 @@ pub fn SceneDriver::accepted_action_count(self : SceneDriver) -> Int32 {
 }
 
 ///|
+/// The current IME session. The host learns it from `ime_model` and quotes it
+/// back on every IME event.
+pub fn SceneDriver::ime_session(self : SceneDriver) -> UInt32 {
+  self.ime_session
+}
+
+///|
 /// Takes every `HostAction` produced since the last call, in order.
 pub fn SceneDriver::take_actions(self : SceneDriver) -> Array[HostAction] {
   let out = self.outbox
   self.outbox = []
   out
+}
+
+///|
+/// Whether the host owes this driver a step: a frame in flight to resend,
+/// input or actions waiting, effects or teardown queued, an action table
+/// newer than the one staged, or a scene with work left.
+pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
+  self.phase is InFlight ||
+  !self.pending_input.is_empty() ||
+  !self.outbox.is_empty() ||
+  (
+    self.root is Some(_) &&
+    (
+      self.graph.pending_effects() > 0 ||
+      self.graph.deferred_cleanups() > 0 ||
+      self.staged_actions_rev != self.live_actions_rev ||
+      self.scene.needs_layout() ||
+      self.scene.dirty_flags() != 0U
+    )
+  )
 }
 
 ///|
@@ -182,9 +245,11 @@ pub fn SceneDriver::register_action(
   self.scene.set_action(id, driver_action_scope, action_id) |> ignore
   let scope = node.scope()
   scope.effect(() => {
-    let p = payload()
-    self.live_actions[k] = { action_id, payload: p, node_key, }
-    self.live_actions_rev = self.live_actions_rev + 1
+    let entry : ActionEntry = { action_id, payload: payload(), node_key, }
+    if self.live_actions.get(k) != Some(entry) {
+      self.live_actions[k] = entry
+      self.live_actions_rev = self.live_actions_rev + 1
+    }
   })
   scope.on_cleanup(() => {
     if self.live_actions.contains(k) {
@@ -214,13 +279,15 @@ fn SceneDriver::adopt_field(
   }
   let k = pack_id(node.id())
   self.fields[k] = field
-  // Only the focused field can compose, so disposing a composing field is
-  // focus leaving it: the platform must drop the session's marked text.
   node
   .scope()
   .on_cleanup(() => {
-    if self.fields.get(k) is Some(f) {
-      self.release_composition(Some(f))
+    if self.fields.contains(k) {
+      // Disposing the owner is focus leaving it: the platform drops the
+      // session's marked text, and no event of that session may land again.
+      if k == self.ime_owner {
+        self.release_owner()
+      }
       self.fields.remove(k)
     }
   })
@@ -292,8 +359,51 @@ pub fn SceneDriver::mount_secret_field(
 }
 
 ///|
-fn SceneDriver::focused_field(self : SceneDriver) -> FieldRef? {
+/// Hides or shows the subtree under `node` for input: nothing in a hidden
+/// subtree takes focus, keys, IME, clipboard or AX writes, and a field in it
+/// that owned the IME stops owning it at once. Painting is the caller's
+/// business. Refused while a frame is in flight.
+pub fn SceneDriver::set_hidden(
+  self : SceneDriver,
+  node : NodeHandle,
+  hidden : Bool,
+) -> Bool {
+  guard !self.graph.is_write_gate_closed() else { return false }
+  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
+    return false
+  }
+  let k = engine_pack(node.id())
+  if !self.hidden.contains(k) {
+    node.scope().on_cleanup(() => self.hidden.remove(k))
+  }
+  self.hidden[k] = hidden
+  self.sync_ime_owner() |> ignore
+  true
+}
+
+///|
+/// Whether `id` lies in a hidden subtree.
+fn SceneDriver::is_hidden(self : SceneDriver, id : @engine.StableId) -> Bool {
+  if self.hidden.is_empty() {
+    return false
+  }
+  self.scene.ax_live_is_hidden(id, p => self.hidden.get(p) == Some(true))
+}
+
+///|
+/// The node input goes to: the focused node, unless it is hidden.
+fn SceneDriver::input_focus(self : SceneDriver) -> @engine.StableId {
   let f = self.scene.focused_id()
+  if !f.is_present() || !self.scene.is_valid(f) || self.is_hidden(f) {
+    @engine.StableId::invalid()
+  } else {
+    f
+  }
+}
+
+///|
+fn SceneDriver::focused_field(self : SceneDriver) -> FieldRef? {
+  let f = self.input_focus()
   if !f.is_present() {
     return None
   }
@@ -302,7 +412,7 @@ fn SceneDriver::focused_field(self : SceneDriver) -> FieldRef? {
 
 ///|
 fn SceneDriver::focused_list(self : SceneDriver) -> VirtualListHandle? {
-  let f = self.scene.focused_id()
+  let f = self.input_focus()
   if !f.is_present() {
     return None
   }
@@ -315,31 +425,114 @@ fn SceneDriver::focused_list(self : SceneDriver) -> VirtualListHandle? {
 }
 
 ///|
-/// Ends a live composition in the focused field because focus is about to
-/// leave it. This is the one place `DiscardIme` comes from.
-fn SceneDriver::release_composition(
+/// Ends the current owner's IME session: a live composition is discarded on
+/// the host under the session it was composed in, and the session moves on.
+fn SceneDriver::release_owner(self : SceneDriver) -> Unit {
+  if self.fields.get(self.ime_owner) is Some(Plain(b, _)) &&
+    b.cancel_composition() {
+    self.outbox.push(DiscardIme(self.ime_session))
+  }
+  self.ime_owner = 0UL
+  self.ime_session = self.ime_session + 1U
+}
+
+///|
+/// Brings the IME owner in line with input focus. Returns whether it moved.
+/// This is the one place a change of owner is recognised, so every path that
+/// moves focus — click, Tab, AX, a settling focus scope, hiding — discards the
+/// composition it leaves exactly once.
+fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
+  let f = self.input_focus()
+  let next = if f.is_present() && self.fields.contains(pack_id(f)) {
+    pack_id(f)
+  } else {
+    0UL
+  }
+  if next == self.ime_owner {
+    return false
+  }
+  if self.ime_owner != 0UL {
+    self.release_owner()
+  } else {
+    self.ime_session = self.ime_session + 1U
+  }
+  self.ime_owner = next
+  true
+}
+
+///|
+/// The owner's composition is about to be overwritten by `buffer`'s new text:
+/// discard it on the host and start a new session, so no event composed
+/// against the old text can land on the new one.
+fn SceneDriver::invalidate_composition(
   self : SceneDriver,
-  field : FieldRef?,
+  buffer : TextBuffer,
 ) -> Unit {
-  if field is Some(Plain(buf, _)) && buf.cancel_composition() is Some(session) {
-    self.outbox.push(DiscardIme(session))
+  if self.fields.get(self.ime_owner) is Some(Plain(b, _)) &&
+    physical_equal(b, buffer) &&
+    b.cancel_composition() {
+    self.outbox.push(DiscardIme(self.ime_session))
+    self.ime_session = self.ime_session + 1U
   }
 }
 
 ///|
-/// Moves focus to `id` when it is focusable. A composition in the field that
-/// loses focus is discarded only once focus has actually moved.
+/// Replaces a field's text from its source of truth (a form reload). The
+/// draft is left clean, and a composition over the old text is discarded on
+/// the host first. Refused while a frame is in flight.
+pub fn SceneDriver::reload_text(
+  self : SceneDriver,
+  buffer : TextBuffer,
+  text : String,
+) -> Bool {
+  guard !self.graph.is_write_gate_closed() else { return false }
+  self.invalidate_composition(buffer)
+  let changed = buffer.set_text(text, dirty=false)
+  buffer.mark_clean()
+  changed
+}
+
+///|
+/// The focus target of a press on `id`: the nearest focusable ancestor,
+/// itself included. A disabled node on the way blocks focus-through, as the
+/// engine's own pointer path does.
+fn SceneDriver::focus_target(
+  self : SceneDriver,
+  id : @engine.StableId,
+) -> @engine.StableId {
+  let found = Ref(@engine.StableId::invalid())
+  self.scene.ax_live_is_hidden(id, p => {
+    let cand = engine_unpack(p)
+    let flags = self.scene.control_flags_of(cand)
+    if (flags & @engine.ctrl_disabled) != 0U {
+      true
+    } else if (flags & @engine.ctrl_focusable) != 0U {
+      found.val = cand
+      true
+    } else {
+      false
+    }
+  })
+  |> ignore
+  found.val
+}
+
+///|
+/// Moves focus to `id` when it is focusable and not hidden, then lets the IME
+/// owner follow.
 fn SceneDriver::focus_node(self : SceneDriver, id : @engine.StableId) -> Bool {
-  guard id.is_present() && self.scene.is_valid(id) else { return false }
+  guard id.is_present() && self.scene.is_valid(id) && !self.is_hidden(id) else {
+    return false
+  }
   if self.scene.focused_id() == id {
+    self.sync_ime_owner() |> ignore
     return true
   }
   guard (self.scene.control_flags_of(id) & @engine.ctrl_focusable) != 0U else {
     return false
   }
-  let previous = self.focused_field()
   guard self.scene.try_restore_focus(id, self.vw, self.vh) else { return false }
-  self.release_composition(previous)
+  self.sync_ime_owner() |> ignore
   true
 }
 
@@ -376,10 +569,10 @@ fn SceneDriver::replay_pending_input(self : SceneDriver) -> Unit {
       Scroll(now, phase, momentum, precise, x, y, dx, dy) =>
         self.apply_scroll(now, phase, momentum, precise, x, y, dx, dy) |> ignore
       Key(ev) => self.apply_key(ev) |> ignore
-      ImeMarked(text, s, l, clauses) =>
-        self.apply_ime_marked(text, s, l, clauses) |> ignore
-      ImeCommit(text) => self.apply_ime_commit(text) |> ignore
-      ImeUnmark => self.apply_ime_unmark() |> ignore
+      ImeMarked(text, s, l, clauses, session) =>
+        self.apply_ime_marked(text, s, l, clauses, session) |> ignore
+      ImeCommit(text, session) => self.apply_ime_commit(text, session) |> ignore
+      ImeUnmark(session) => self.apply_ime_unmark(session) |> ignore
       Paste(text) => self.apply_paste(text) |> ignore
       Ax(kind, key, value) => self.apply_ax(kind, key, value) |> ignore
     }
@@ -397,8 +590,9 @@ fn SceneDriver::defer_input(self : SceneDriver, input : PendingInput) -> Bool {
 }
 
 ///|
-/// A pointer event. `Down` focuses a focusable target and arms the press;
-/// `Up` on the same accepted action node fires it once.
+/// A pointer event. `Down` focuses the nearest focusable ancestor of the
+/// target and arms the press; `Up` on the same accepted action node fires it
+/// once.
 pub fn SceneDriver::push_pointer(
   self : SceneDriver,
   x : Float,
@@ -423,11 +617,15 @@ fn SceneDriver::apply_pointer(
   guard button is Primary else { return }
   match phase {
     Down => {
+      // A press with nothing focusable under it leaves focus, and so the
+      // composition, alone (P2.7: the IME is discarded only when focus leaves
+      // the field).
       let top = self.scene.hit_test_accepted(x, y, require_action=false)
-      // A press on something that cannot take focus leaves the composition
-      // alone (P2.7: the IME is discarded only when focus leaves the field).
       if top.is_present() {
-        self.focus_node(top) |> ignore
+        let target = self.focus_target(top)
+        if target.is_present() {
+          self.focus_node(target) |> ignore
+        }
       }
       let hit = self.scene.hit_test_accepted(x, y, require_action=true)
       self.pressed = if self.accepted_entry(hit) is Some(_) {
@@ -502,7 +700,8 @@ fn SceneDriver::apply_scroll(
 ///
 /// While the focused field composes, or the host marked the event IME-only,
 /// `L1` consumes it outright: no command tier runs and nothing asks the host
-/// to discard the composition.
+/// to discard the composition. An IME key stamped with an earlier session is
+/// dropped at `L0`.
 pub fn SceneDriver::push_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
   if self.defer_input(Key(ev)) {
     return Queued
@@ -538,10 +737,60 @@ fn field_value_rev(field : FieldRef) -> String {
 }
 
 ///|
+/// `L2`: primary-mod `A`, `C`, `X` and `V` on a focused field, matched as
+/// exact chords — with Shift or Option added they belong to the keymap. A
+/// secret field never yields its value and has no selection to extend.
+fn SceneDriver::apply_clipboard_chord(
+  self : SceneDriver,
+  field : FieldRef,
+  ev : KeyInput,
+) -> Bool {
+  let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
+  let pm = self.primary_mod
+  if chord == @engine.chord_char(pm, 'a') {
+    if field is Plain(b, _) {
+      b.select_all() |> ignore
+    }
+    true
+  } else if chord == @engine.chord_char(pm, 'c') {
+    if field is Plain(b, _) && !b.selected_text().is_empty() {
+      self.outbox.push(ClipboardWrite(b.selected_text()))
+    }
+    true
+  } else if chord == @engine.chord_char(pm, 'x') {
+    if field is Plain(b, _) && !b.selected_text().is_empty() {
+      self.outbox.push(ClipboardWrite(b.selected_text()))
+      self.edit_field(field, _ => b.delete_selection()) |> ignore
+    }
+    true
+  } else if chord == @engine.chord_char(pm, 'v') {
+    if self.clipboard_reader is Some(read) {
+      let text = read()
+      if !text.is_empty() {
+        self.apply_paste(text) |> ignore
+      }
+    }
+    true
+  } else {
+    false
+  }
+}
+
+///|
 fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
   let scene = self.scene
-  // L0: there must be an accepted frame to arbitrate against.
+  // L0: there must be an accepted frame to arbitrate against, and an IME key
+  // must belong to the current IME session. A plain key stamped with an
+  // earlier session still routes: the host stamps every key, and one typed
+  // right after a Tab or click in the same batch belongs to the new focus.
   if scene.accepted_frame_id() == 0U {
+    return L0
+  }
+  self.sync_ime_owner() |> ignore
+  if ev.synthetic_ime &&
+    ev.ime_session != 0U &&
+    ev.ime_session != self.ime_session {
+    self.log.stale_ime = self.log.stale_ime + 1
     return L0
   }
   let field = self.focused_field()
@@ -571,8 +820,8 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
     }
     return L1a
   }
-  // L1, not composing: text and editing selectors belong to the field.
   if field is Some(f) {
+    // L1, not composing: text and editing selectors belong to the field.
     // Shift and Option both produce real text on macOS; only a command or
     // control chord is not typing.
     let plain_mods = (ev.mods & (@engine.mod_meta | @engine.mod_ctrl)) == 0U
@@ -601,21 +850,12 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
         return L1
       }
     }
-  }
-  // L2: clipboard. A secret field never yields its value.
-  if (ev.mods & self.primary_mod) != 0U &&
-    (ev.chars == "c" || ev.chars == "x" || ev.chars == "v") {
-    if field is Some(Plain(b, k)) && ev.chars != "v" {
-      let sel = b.selected_text()
-      if !sel.is_empty() {
-        self.outbox.push(ClipboardWrite(sel))
-        if ev.chars == "x" && b.delete_selection() {
-          self.outbox.push(TextEdited(k))
-        }
-      }
+    // L2: the field's clipboard chords. Without a focused field they fall
+    // through to the keymap.
+    if self.apply_clipboard_chord(f, ev) {
+      self.log.record(L2)
+      return L2
     }
-    self.log.record(L2)
-    return L2
   }
   // L2.5: Space activates the focused control; on a focused list, Space or
   // Return activates the cursor row.
@@ -639,7 +879,7 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
       }
       None =>
         if space {
-          if self.accepted_entry(scene.focused_id()) is Some(e) {
+          if self.accepted_entry(self.input_focus()) is Some(e) {
             self.invoke(e)
           }
           self.log.record(L2_5)
@@ -668,6 +908,7 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
     let backwards = (ev.mods & @engine.mod_shift) != 0U ||
       ev.selector == @engine.sel_insert_backtab
     scene.apply_tab_in_scope(backwards, self.vw, self.vh) |> ignore
+    self.sync_ime_owner() |> ignore
     self.log.record(L4)
     return L4
   }
@@ -675,19 +916,37 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
 }
 
 ///|
-/// The host started or changed a composition in the focused field. Returns
-/// `false` when no plain field is focused (a secret field refuses IME).
+/// The plain field an IME event of `session` may edit: the current owner,
+/// and only while `session` is current. A late event of an earlier session
+/// is counted and dropped; a secret field never takes IME input.
+fn SceneDriver::ime_target(self : SceneDriver, session : UInt32) -> TextBuffer? {
+  self.sync_ime_owner() |> ignore
+  if session != self.ime_session {
+    self.log.stale_ime = self.log.stale_ime + 1
+    return None
+  }
+  match self.fields.get(self.ime_owner) {
+    Some(Plain(b, _)) if self.ime_owner != 0UL => Some(b)
+    _ => None
+  }
+}
+
+///|
+/// The host started or changed a composition in the field it composes for.
+/// `session` is the one the host was given with the IME model. Returns
+/// `false` when the session is stale or no plain field owns the IME.
 pub fn SceneDriver::push_ime_marked(
   self : SceneDriver,
   text : String,
+  session~ : UInt32,
   sel_start~ : Int32 = -1,
   sel_len~ : Int32 = 0,
   clauses~ : Array[@engine.MarkedClause] = [],
 ) -> Bool {
-  if self.defer_input(ImeMarked(text, sel_start, sel_len, clauses)) {
+  if self.defer_input(ImeMarked(text, sel_start, sel_len, clauses, session)) {
     return true
   }
-  self.apply_ime_marked(text, sel_start, sel_len, clauses)
+  self.apply_ime_marked(text, sel_start, sel_len, clauses, session)
 }
 
 ///|
@@ -697,69 +956,67 @@ fn SceneDriver::apply_ime_marked(
   sel_start : Int32,
   sel_len : Int32,
   clauses : Array[@engine.MarkedClause],
+  session : UInt32,
 ) -> Bool {
-  match self.focused_field() {
-    Some(Plain(b, _)) => {
-      b.set_marked(text, sel_start~, sel_len~, clauses~) |> ignore
-      true
-    }
-    _ => false
-  }
+  guard self.ime_target(session) is Some(b) else { return false }
+  b.set_marked(text, sel_start~, sel_len~, clauses~) |> ignore
+  true
 }
 
 ///|
 /// The host committed text: a finished composition, or a character the IME
-/// inserted directly.
-pub fn SceneDriver::push_ime_commit(self : SceneDriver, text : String) -> Bool {
-  if self.defer_input(ImeCommit(text)) {
+/// inserted directly. Only the plain field of `session` takes it.
+pub fn SceneDriver::push_ime_commit(
+  self : SceneDriver,
+  text : String,
+  session~ : UInt32,
+) -> Bool {
+  if self.defer_input(ImeCommit(text, session)) {
     return true
   }
-  self.apply_ime_commit(text)
+  self.apply_ime_commit(text, session)
 }
 
 ///|
-fn SceneDriver::apply_ime_commit(self : SceneDriver, text : String) -> Bool {
-  match self.focused_field() {
-    Some(f) =>
-      self.edit_field(f, fr => {
-        match fr {
-          Plain(b, _) => {
-            b.commit(text) |> ignore
-            true
-          }
-          Secret(s, _) => {
-            s.insert_text(text) |> ignore
-            true
-          }
-        }
-      })
-    None => false
-  }
+fn SceneDriver::apply_ime_commit(
+  self : SceneDriver,
+  text : String,
+  session : UInt32,
+) -> Bool {
+  guard self.ime_target(session) is Some(b) else { return false }
+  self.edit_field(Plain(b, self.owner_key()), _ => {
+    b.commit(text) |> ignore
+    true
+  })
 }
 
 ///|
-/// The host ended the composition in place.
-pub fn SceneDriver::push_ime_unmark(self : SceneDriver) -> Bool {
-  if self.defer_input(ImeUnmark) {
+/// The host ended the composition of `session` in place.
+pub fn SceneDriver::push_ime_unmark(
+  self : SceneDriver,
+  session~ : UInt32,
+) -> Bool {
+  if self.defer_input(ImeUnmark(session)) {
     return true
   }
-  self.apply_ime_unmark()
+  self.apply_ime_unmark(session)
 }
 
 ///|
-fn SceneDriver::apply_ime_unmark(self : SceneDriver) -> Bool {
-  match self.focused_field() {
-    Some(Plain(_, _) as f) =>
-      self.edit_field(f, fr => {
-        match fr {
-          Plain(b, _) => {
-            b.unmark() |> ignore
-            true
-          }
-          Secret(_, _) => false
-        }
-      })
-    _ => false
+fn SceneDriver::apply_ime_unmark(self : SceneDriver, session : UInt32) -> Bool {
+  guard self.ime_target(session) is Some(b) else { return false }
+  self.edit_field(Plain(b, self.owner_key()), _ => {
+    b.unmark() |> ignore
+    true
+  })
+}
+
+///|
+/// Scene key of the IME owner's node, for `TextEdited`.
+fn SceneDriver::owner_key(self : SceneDriver) -> UInt64 {
+  match self.fields.get(self.ime_owner) {
+    Some(Plain(_, k)) | Some(Secret(_, k)) => k
+    None => 0UL
   }
 }
 
@@ -789,7 +1046,7 @@ fn SceneDriver::apply_paste(self : SceneDriver, text : String) -> Bool {
 ///|
 /// An assistive-technology request on the node with scene key `node_key`:
 /// `1` press, `2` focus, `3` set value. A press resolves against the accepted
-/// action table, like a click.
+/// action table, like a click. Nothing in a hidden subtree answers.
 pub fn SceneDriver::push_ax_action(
   self : SceneDriver,
   kind : Int32,
@@ -810,7 +1067,9 @@ fn SceneDriver::apply_ax(
   value : String,
 ) -> Bool {
   let id = self.scene.find_by_key(node_key)
-  guard id.is_present() && self.scene.is_valid(id) else { return false }
+  guard id.is_present() && self.scene.is_valid(id) && !self.is_hidden(id) else {
+    return false
+  }
   match kind {
     1 =>
       match self.accepted_entry(id) {
@@ -827,6 +1086,9 @@ fn SceneDriver::apply_ax(
           self.edit_field(f, fr => {
             match fr {
               Plain(b, _) => {
+                // The value lands under any live composition: the host must
+                // drop it and compose afresh.
+                self.invalidate_composition(b)
                 b.set_text(value, dirty=true) |> ignore
                 true
               }
@@ -844,8 +1106,8 @@ fn SceneDriver::apply_ax(
 }
 
 ///|
-/// The IME model of the focused field, for the host's model channel; `None`
-/// when no field is focused.
+/// The IME model of the field with input focus, for the host's model channel;
+/// `None` when no field has it.
 pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
   match self.focused_field() {
     Some(Plain(b, _)) => {
@@ -853,7 +1115,7 @@ pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
       let (s, e) = st.selection_range()
       Some({
         active: true,
-        session: b.session(),
+        session: self.ime_session,
         text: st.text,
         sel_start: s,
         sel_len: e - s,
@@ -872,7 +1134,7 @@ pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
     Some(Secret(s, _)) =>
       Some({
         active: false,
-        session: 0U,
+        session: self.ime_session,
         text: self.graph.untrack(() => s.masked_display()),
         sel_start: s.caret(),
         sel_len: 0,
@@ -887,7 +1149,7 @@ pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
 /// Where the host should anchor the candidate window: the caret's UTF-16
 /// offset and the focused field's rect in the last laid-out tree.
 pub fn SceneDriver::ime_caret_rect(self : SceneDriver) -> (Int32, @nb.Rect)? {
-  let f = self.scene.focused_id()
+  let f = self.input_focus()
   guard f.is_present() && self.fields.get(pack_id(f)) is Some(field) else {
     return None
   }

@@ -96,47 +96,53 @@ fn RuntimeHost::form_guard(self : RuntimeHost) -> Int32 {
 }
 
 ///|
-/// Drops every member whose pointer is `writeOnly`, at any depth, including
-/// members of objects inside arrays.
-fn RuntimeHost::strip_write_only(
+/// Whether `value`, found at `pointer`, is or holds a `writeOnly` member at
+/// any depth, objects inside arrays included. A member is `writeOnly` when
+/// the backend classifies its pointer so, or when its name is one of the
+/// contract's `writeOnly` fields.
+fn RuntimeHost::holds_secret(
   self : RuntimeHost,
   op_name : String,
-  prefix : String,
+  pointer : String,
+  name : String?,
   value : Json,
-) -> Json {
+) -> Bool {
+  if self.forms.pointer_kind(op_name, pointer) is WriteOnly {
+    return true
+  }
+  if name is Some(n) && self.config.write_only_fields.contains(n) {
+    return true
+  }
   match value {
     Object(obj) => {
-      let clean : Map[String, Json] = Map([])
       for k, v in obj {
-        let pointer = prefix + "/" + pointer_token(k)
-        if !(self.forms.pointer_kind(op_name, pointer) is WriteOnly) {
-          clean[k] = self.strip_write_only(op_name, pointer, v)
+        if self.holds_secret(
+            op_name,
+            pointer + "/" + pointer_token(k),
+            Some(k),
+            v,
+          ) {
+          return true
         }
       }
-      Json::object(clean)
+      false
     }
     Array(items) => {
-      let clean : Array[Json] = []
       for i, v in items {
-        let pointer = prefix + "/" + i.to_string()
-        // Blank rather than drop, so later indices keep their pointers.
-        clean.push(
-          if self.forms.pointer_kind(op_name, pointer) is WriteOnly {
-            Json::null()
-          } else {
-            self.strip_write_only(op_name, pointer, v)
-          },
-        )
+        if self.holds_secret(op_name, pointer + "/" + i.to_string(), None, v) {
+          return true
+        }
       }
-      Json::array(clean)
+      false
     }
-    v => v
+    _ => false
   }
 }
 
 ///|
-/// Opens a managed form. Every `writeOnly` member of `seed_json` is stripped
-/// before the backend sees it: a secret cannot be seeded from script.
+/// Opens a managed form. A `seed_json` with a `writeOnly` member anywhere is
+/// refused with `ERR_SECRET_BOUNDARY`: a secret is never seeded from script.
+/// The seed reaches the backend unchanged, which checks it again.
 pub fn RuntimeHost::nb_rt_open_form(
   self : RuntimeHost,
   op_name : String,
@@ -151,16 +157,18 @@ pub fn RuntimeHost::nb_rt_open_form(
     return ERR_INVALID_ARG
   }
   let seed = if seed_json.is_empty() {
-    Map([])
+    Json::object(Map([]))
   } else {
     let parsed = @json.parse(seed_json, reject_duplicate_keys=true) catch {
       _ => return ERR_INVALID_ARG
     }
-    guard parsed is Object(obj) else { return ERR_INVALID_ARG }
-    obj
+    guard parsed is Object(_) else { return ERR_INVALID_ARG }
+    parsed
   }
-  let clean = self.strip_write_only(op_name, "", Json::object(seed))
-  let id = self.forms.open_form(op_name, base_revision, clean)
+  if self.holds_secret(op_name, "", None, seed) {
+    return ERR_SECRET_BOUNDARY
+  }
+  let id = self.forms.open_form(op_name, base_revision, seed)
   if id < 0 {
     return id
   }
@@ -277,7 +285,13 @@ pub fn RuntimeHost::nb_rt_bind_field(
         text: "",
         style_id: 0,
         visible: true,
-        field: Some({ form: form_h, pointer, value: CheckField(checked), }),
+        field: Some({
+          form: form_h,
+          pointer,
+          value: CheckField(checked),
+          synced: initial,
+          shown: bool_text(checked.peek()),
+        }),
       }),
     )
     if h <= 0 {
@@ -306,7 +320,13 @@ pub fn RuntimeHost::nb_rt_bind_field(
       text: "",
       style_id: 0,
       visible: true,
-      field: Some({ form: form_h, pointer, value: PlainField(buffer), }),
+      field: Some({
+        form: form_h,
+        pointer,
+        value: PlainField(buffer),
+        synced: initial,
+        shown: buffer.text(),
+      }),
     }),
   )
   if h > 0 {
@@ -364,7 +384,13 @@ pub fn RuntimeHost::nb_rt_bind_secret_field(
       text: "",
       style_id: 0,
       visible: true,
-      field: Some({ form: form_h, pointer, value: SecretField(buffer), }),
+      field: Some({
+        form: form_h,
+        pointer,
+        value: SecretField(buffer),
+        synced: "",
+        shown: "",
+      }),
     }),
   )
   if h > 0 {
@@ -382,18 +408,102 @@ fn RuntimeHost::forward_edit(self : RuntimeHost, key : UInt64) -> Unit {
   }
   guard self.form_rec(f.form) is Some(form) else { return }
   match f.value {
-    PlainField(b) => self.forms.write_field(form.port_id, f.pointer, b.text())
+    PlainField(b) => {
+      let v = b.text()
+      self.forms.write_field(form.port_id, f.pointer, v)
+      f.synced = v
+      f.shown = v
+    }
     SecretField(s) => self.forms.write_secret(form.port_id, f.pointer, s)
-    CheckField(c) =>
-      self.forms.write_field(
-        form.port_id,
-        f.pointer,
-        if c.peek() {
-          "true"
-        } else {
-          "false"
-        },
-      )
+    CheckField(c) => {
+      let v = bool_text(c.peek())
+      self.forms.write_field(form.port_id, f.pointer, v)
+      f.synced = v
+      f.shown = v
+    }
+  }
+}
+
+///|
+fn bool_text(b : Bool) -> String {
+  if b {
+    "true"
+  } else {
+    "false"
+  }
+}
+
+///|
+/// Brings one form's widgets in line with its backend, the single source of
+/// truth. Returns the status it acted on.
+///
+/// - No secret left on the backend (sent, abandoned, reloaded): every secret
+///   buffer of the form is wiped.
+/// - A clean draft (after a reload, a reconciliation or a background
+///   refresh): every bound readable widget shows the backend value again,
+///   unless it holds an edit not yet forwarded. A composition over a
+///   reloaded field is discarded on the host.
+///
+/// Nothing is written while a frame is in flight; the next sync catches up.
+fn RuntimeHost::sync_form(
+  self : RuntimeHost,
+  form_h : Int32,
+  form : FormRec,
+) -> FormStatus {
+  let st = self.forms.status(form.port_id)
+  if self.driver.graph().is_write_gate_closed() {
+    return st
+  }
+  if !st.secret_has_value {
+    for b in form.secrets {
+      if b.has_value() {
+        b.clear()
+        b.mark_clean()
+      }
+    }
+  }
+  if !st.dirty {
+    for _, node_h in self.field_by_key {
+      guard self.table.get(node_h) is Some(NodeObj({ field: Some(f), .. })) &&
+        f.form == form_h else {
+        continue
+      }
+      match f.value {
+        PlainField(b) => {
+          let v = self.forms.read_field(form.port_id, f.pointer)
+          if b.text() == f.shown && v != f.synced {
+            self.driver.reload_text(b, v) |> ignore
+            f.synced = v
+            f.shown = b.text()
+          }
+        }
+        CheckField(c) => {
+          let v = self.forms.read_field(form.port_id, f.pointer)
+          if bool_text(c.peek()) == f.shown && v != f.synced {
+            c.set(v == "true")
+            f.synced = v
+            f.shown = bool_text(c.peek())
+          }
+        }
+        SecretField(_) => ()
+      }
+    }
+  }
+  st
+}
+
+///|
+/// Brings every open form in line with its backend (see `sync_form`). The
+/// host runs it after each dispatch batch, each drain, and each submit or
+/// resolution; a platform may call it after any backend event of its own.
+pub fn RuntimeHost::sync_forms(self : RuntimeHost) -> Unit {
+  if self.state is Closed {
+    return
+  }
+  for h in self.open_forms.copy() {
+    if self.form_rec(h) is Some(form) {
+      self.sync_form(h, form) |> ignore
+    }
   }
 }
 
@@ -423,7 +533,9 @@ pub fn RuntimeHost::nb_rt_submit_form(
   if self.mounting {
     return ERR_WRITE_GATE_CLOSED
   }
-  normalize_rc(self.forms.submit_form(form.port_id))
+  let rc = normalize_rc(self.forms.submit_form(form.port_id))
+  self.sync_form(form_h, form) |> ignore
+  rc
 }
 
 ///|
@@ -442,7 +554,9 @@ pub fn RuntimeHost::nb_rt_resolve_conflict(
   if self.mounting {
     return ERR_WRITE_GATE_CLOSED
   }
-  normalize_rc(self.forms.resolve_conflict(form.port_id, action_code))
+  let rc = normalize_rc(self.forms.resolve_conflict(form.port_id, action_code))
+  self.sync_form(form_h, form) |> ignore
+  rc
 }
 
 ///|
@@ -464,7 +578,13 @@ pub fn RuntimeHost::nb_rt_resolve_frozen(
   if self.mounting {
     return ERR_WRITE_GATE_CLOSED
   }
-  normalize_rc(self.forms.resolve_frozen(intent.port_intent, action_code))
+  let rc = normalize_rc(
+    self.forms.resolve_frozen(intent.port_intent, action_code),
+  )
+  // The intent belongs to one of the open forms; a resolution can clear its
+  // secret or its draft, so every form is brought back in line.
+  self.sync_forms()
+  rc
 }
 
 ///|
@@ -487,7 +607,7 @@ pub fn RuntimeHost::nb_rt_form_status_json(
   guard self.form_rec(form_h) is Some(form) else {
     return error_json(ERR_STALE_HANDLE)
   }
-  let st = self.forms.status(form.port_id)
+  let st = self.sync_form(form_h, form)
   let frozen_h = if st.frozen_intent < 0 {
     0
   } else {
@@ -524,8 +644,16 @@ pub fn RuntimeHost::nb_rt_form_status_json(
   m["frozen_intent_h"] = Json::number(frozen_h.to_double())
   m["frozen_key_masked"] = Json::string(mask_key(st.frozen_key))
   m["field_errors"] = Json::array(errors)
-  m["secret_has_value"] = Json::boolean(
-    form.secrets.iter().any(b => b.has_value()),
-  )
+  // The backend is the authority: a buffer it has already cleared must not
+  // make the form look as if it still held a secret.
+  m["secret_has_value"] = Json::boolean(st.secret_has_value)
+  m["reconcile_revision"] = match st.reconcile_revision {
+    Some(r) if r.length() <= 256 => Json::string(r)
+    _ => Json::null()
+  }
+  m["reconcile_error"] = match st.reconcile_error {
+    Some(e) if is_action_name(e) => Json::string(e)
+    _ => Json::null()
+  }
   Json::object(m).stringify()
 }

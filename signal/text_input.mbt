@@ -135,11 +135,12 @@ pub struct DispatchLog {
   priv mut l3 : Int32
   priv mut l4 : Int32
   priv mut edits : Int32
+  priv mut stale_ime : Int32
 }
 
 ///|
 pub fn DispatchLog::new() -> DispatchLog {
-  { l1a: 0, l1: 0, l2: 0, l2_5: 0, l3: 0, l4: 0, edits: 0, }
+  { l1a: 0, l1: 0, l2: 0, l2_5: 0, l3: 0, l4: 0, edits: 0, stale_ime: 0, }
 }
 
 ///|
@@ -151,6 +152,14 @@ pub fn DispatchLog::reset(self : DispatchLog) -> Unit {
   self.l3 = 0
   self.l4 = 0
   self.edits = 0
+  self.stale_ime = 0
+}
+
+///|
+/// IME and key events dropped because they quoted a session other than the
+/// current one.
+pub fn DispatchLog::stale_ime(self : DispatchLog) -> Int32 {
+  self.stale_ime
 }
 
 ///|
@@ -223,6 +232,9 @@ pub(all) struct KeyInput {
   /// The host flagged this as IME-only, so it must never reach a command tier.
   synthetic_ime : Bool
   repeat : Bool
+  /// The IME session the host stamped on the event, or `0` when it stamps
+  /// none. A stamped key from an earlier session is dropped at `L0`.
+  ime_session : UInt32
 }
 
 ///|
@@ -239,6 +251,7 @@ pub fn KeyInput::chord(
     selector: 0U,
     synthetic_ime: false,
     repeat: false,
+    ime_session: 0U,
   }
 }
 
@@ -256,6 +269,7 @@ pub fn KeyInput::key(
     selector: 0U,
     synthetic_ime: false,
     repeat: false,
+    ime_session: 0U,
   }
 }
 
@@ -269,6 +283,7 @@ pub fn KeyInput::selector(sel : UInt32, mods~ : UInt32 = 0U) -> KeyInput {
     selector: sel,
     synthetic_ime: false,
     repeat: false,
+    ime_session: 0U,
   }
 }
 
@@ -282,6 +297,7 @@ pub fn KeyInput::text(s : String) -> KeyInput {
     selector: 0U,
     synthetic_ime: false,
     repeat: false,
+    ime_session: 0U,
   }
 }
 
@@ -335,7 +351,6 @@ pub struct TextBuffer {
   priv version : Signal[Int32]
   priv mut dirty : Bool
   priv mut rejected : Int32
-  priv mut session : UInt32
   priv mut discard_requests : Int32
   priv mut commits : Int32
   /// Horizontal selectors on a single line never consult the shaper, but the
@@ -361,7 +376,6 @@ pub fn TextBuffer::new(
     version: scope.signal(0),
     dirty: false,
     rejected: 0,
-    session: 1U,
     discard_requests: 0,
     commits: 0,
     shaper: @engine.DeterministicMetricsShaper::new(),
@@ -463,13 +477,6 @@ pub fn TextBuffer::marked(self : TextBuffer) -> String {
 }
 
 ///|
-/// The IME session the host must quote back. A new session starts with every
-/// fresh composition.
-pub fn TextBuffer::session(self : TextBuffer) -> UInt32 {
-  self.session
-}
-
-///|
 /// Whether the committed text changed since the last `mark_clean`.
 pub fn TextBuffer::is_dirty(self : TextBuffer) -> Bool {
   self.dirty
@@ -550,9 +557,6 @@ pub fn TextBuffer::set_marked(
   sel_len~ : Int32 = 0,
   clauses~ : Array[@engine.MarkedClause] = [],
 ) -> Bool {
-  if !self.state.has_marked() && !marked.is_empty() {
-    self.session = self.session + 1U
-  }
   self.install(
     self.state.apply_set_marked_text(
       -1,
@@ -596,16 +600,17 @@ pub fn TextBuffer::unmark(self : TextBuffer) -> Bool {
 }
 
 ///|
-/// The only path that asks the host to discard a composition. Nothing in the
-/// key chain reaches it; focus leaving a composing field does. Returns the
-/// session to discard, or `None` when nothing was composing.
-pub fn TextBuffer::cancel_composition(self : TextBuffer) -> UInt32? {
+/// Drops a live composition the platform must discard: focus left the field,
+/// or the text was replaced under it. Nothing in the key chain reaches it.
+/// The IME session belongs to the `SceneDriver`, which quotes it to the host.
+/// Returns whether anything was composing.
+pub fn TextBuffer::cancel_composition(self : TextBuffer) -> Bool {
   if !self.state.has_marked() {
-    return None
+    return false
   }
   self.install(self.state.apply_discard_marked()) |> ignore
   self.discard_requests = self.discard_requests + 1
-  Some(self.session)
+  true
 }
 
 ///|

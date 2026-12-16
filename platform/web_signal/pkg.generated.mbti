@@ -16,6 +16,7 @@ pub struct SignalWebDriver {
 pub fn SignalWebDriver::dispose(Self) -> Int32
 pub fn SignalWebDriver::font_ready(Self) -> Unit
 pub fn SignalWebDriver::host(Self) -> @runtime_abi.RuntimeHost
+pub fn SignalWebDriver::needs_frame(Self) -> Bool
 pub fn SignalWebDriver::new(@runtime_abi.RuntimeHost) -> Self
 pub fn SignalWebDriver::push_ax_action(Self, Int32, Int32, Int32, String) -> Unit
 pub fn SignalWebDriver::push_ime_commit(Self, String) -> Unit

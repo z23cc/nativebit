@@ -101,12 +101,14 @@ impl @runtime_abi.FormPort for RecordingForms with fn resolve_frozen(_, _, _) {
 }
 
 ///|
-impl @runtime_abi.FormPort for RecordingForms with fn status(_, _) {
+impl @runtime_abi.FormPort for RecordingForms with fn status(self, _) {
   {
     ..@runtime_abi.FormStatus::idle(),
+    dirty: true,
     frozen_intent: 42,
     frozen_key: test_frozen_key,
     field_errors: [("/title", "required")],
+    secret_has_value: self.secret is Some(b) && b.has_value(),
   }
 }
 
@@ -118,17 +120,24 @@ test "write-only form input stays behind the secret boundary" {
   assert_eq(host.mount(), 0)
   let scope = host.root_scope()
   let root = host.root_node()
+  // A writeOnly member anywhere in the seed refuses the whole form before the
+  // backend sees it: top level, an escaped name, nested, inside an array
+  // object, as an array element, or by contract field name alone.
+  for
+    seed in [
+      "{\"title\":\"keep\",\"audit_note\":\"x\"}", "{\"a/b~c\":\"x\"}", "{\"nested\":{\"title\":\"t\",\"audit_note\":\"x\"}}",
+      "{\"rows\":[{\"id\":\"a\",\"audit_note\":\"x\"}]}", "{\"rows\":[{\"id\":\"a\"},\"x\"]}",
+      "{\"deep\":[{\"audit_note\":\"x\"}]}",
+    ] {
+    assert_eq(host.nb_rt_open_form("update", "rev", seed), -4)
+  }
+  assert_eq(forms.opens, 0)
   let seed =
-    #|{"title":"keep","audit_note":"forbidden-seed","a/b~c":"also-forbidden",
-    #| "nested":{"title":"nested","audit_note":"forbidden-nested"},
-    #| "rows":[{"id":"a","audit_note":"forbidden-array-member"},
-    #|         "forbidden-array-element",{"id":"c"}]}
+    #|{"title":"keep","nested":{"title":"nested"},
+    #| "rows":[{"id":"a"}]}
   let form = host.nb_rt_open_form("update", "rev", seed)
   assert_true(form > 0)
-  let sanitized =
-    #|{"title":"keep","nested":{"title":"nested"},
-    #| "rows":[{"id":"a"},null,{"id":"c"}]}
-  assert_eq(forms.seed, @json.parse(sanitized))
+  assert_eq(forms.seed, @json.parse(seed))
   for pointer in ["/audit_note", "/nested/audit_note"] {
     assert_eq(host.nb_rt_bind_field(scope, root, form, pointer, 1), -4)
   }

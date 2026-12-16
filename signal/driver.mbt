@@ -133,6 +133,16 @@ pub struct SceneDriver {
   priv mut primary_mod : UInt32
   priv mut pressed : UInt64
   priv mut scroll_converges : Int32
+  /// The one IME session the host quotes back. It moves on every change of
+  /// IME owner and whenever the owner's text is replaced under a composition,
+  /// so no event of an earlier session can land in a field (`dispatch.mbt`).
+  priv mut ime_session : UInt32
+  /// Packed id of the field that owns the IME, `0` for none.
+  priv mut ime_owner : UInt64
+  /// Roots of hidden subtrees: nothing under them takes focus or input.
+  priv hidden : Map[UInt64, Bool]
+  /// Synchronous clipboard read for primary-mod `V`, on hosts that have one.
+  priv mut clipboard_reader : (() -> String)?
 }
 
 ///|
@@ -178,6 +188,10 @@ pub fn SceneDriver::new(
     primary_mod: @engine.mod_meta,
     pressed: 0UL,
     scroll_converges: 0,
+    ime_session: 1U,
+    ime_owner: 0UL,
+    hidden: Map([]),
+    clipboard_reader: None,
   }
 }
 
@@ -440,6 +454,12 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
   if focus_relevant && self.scene.settle_focus_scopes(self.vw, self.vh) {
     self.run_layout(shaper)
   }
+  // A focus scope that moved focus moved the IME owner too: the composition
+  // it left is discarded, and that edit has to be in this packet.
+  if self.sync_ime_owner() {
+    self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
+    self.run_layout(shaper)
+  }
   // Skip a frame that settled to nothing.
   //
   // `element::Runtime` gets away with testing `dirty_paint | dirty_scroll`
@@ -448,10 +468,15 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
   // only `keymap_dirty`, which no public flag reports. So the test here is the
   // conjunction — nothing ran, nothing converged, nothing is dirty — and the
   // encode inputs that carry no dirty bit of their own are compared directly.
-  // The first frame never skips.
+  // An action table that moved since it was last staged counts as a change
+  // too: a `Graph::batch` that ran the payload effects before this frame
+  // leaves no effect run and no dirty bit, only a newer table. Keymap and
+  // focus-scope writes mark the scene themselves (`node.mbt`). The first
+  // frame never skips.
   let settled_dirty = self.scene.dirty_flags()
   if self.staged > 0 &&
     self.effect_runs_in_frame == 0 &&
+    self.staged_actions_rev == self.live_actions_rev &&
     !converged &&
     scale == self.last_scale &&
     clear_color == self.last_clear &&

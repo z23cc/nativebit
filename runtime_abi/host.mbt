@@ -67,6 +67,11 @@ priv struct FieldRec {
   form : Int32
   pointer : String
   value : FieldValue
+  /// The backend value as of the last read or write.
+  mut synced : String
+  /// What the widget showed at that moment. A widget that shows something
+  /// else holds an edit not yet forwarded, and is not reloaded over.
+  mut shown : String
 }
 
 ///|
@@ -148,6 +153,8 @@ pub struct RuntimeHost {
   priv mut mounting : Bool
   priv mut bundle_calls : Int32
   priv mut stale_drops : Int32
+  priv mut bundle_errors : Int32
+  priv mut last_bundle_error : Int32
   priv mut platform_out : Array[@signal.HostAction]
 }
 
@@ -181,6 +188,8 @@ pub fn RuntimeHost::new(
     mounting: false,
     bundle_calls: 0,
     stale_drops: 0,
+    bundle_errors: 0,
+    last_bundle_error: OK,
     platform_out: [],
   }
 }
@@ -218,6 +227,25 @@ pub fn RuntimeHost::bundle_calls(self : RuntimeHost) -> Int32 {
 /// Accepted-snapshot actions dropped because their owner was disposed.
 pub fn RuntimeHost::stale_drops(self : RuntimeHost) -> Int32 {
   self.stale_drops
+}
+
+///|
+/// Calls into the bundle that returned an error, and the last such code
+/// (`0` when none has).
+pub fn RuntimeHost::bundle_errors(self : RuntimeHost) -> (Int32, Int32) {
+  (self.bundle_errors, self.last_bundle_error)
+}
+
+///|
+/// Whether the platform owes this host a step: the driver has work (see
+/// `SceneDriver::needs_frame`), platform actions are waiting, or a loaded
+/// bundle still has to be mounted.
+pub fn RuntimeHost::needs_frame(self : RuntimeHost) -> Bool {
+  match self.state {
+    Closed | Created => false
+    Loaded => true
+    Mounted => self.driver.needs_frame() || !self.platform_out.is_empty()
+  }
 }
 
 ///|
@@ -649,6 +677,10 @@ pub fn RuntimeHost::nb_rt_set_visible(
   if rec.visible != v {
     rec.visible = v
     self.apply_style(rec)
+    // Collapsing the box hides it from paint and hit testing; the driver also
+    // takes the subtree out of input, so a field in it that holds focus can
+    // neither be typed into blind nor keep a composition.
+    self.driver.set_hidden(rec.node, !v) |> ignore
   }
   OK
 }
@@ -669,9 +701,9 @@ pub fn RuntimeHost::nb_rt_register_action(
   guard self.scope_rec(scope) is Some(sr) else { return ERR_STALE_HANDLE }
   guard self.node_rec(node_h) is Some(rec) else { return ERR_STALE_HANDLE }
   guard is_action_name(action_name) else { return ERR_INVALID_ARG }
-  // The registration must not outlive its node: the node has to be owned by
-  // `scope` or by a scope under it.
-  guard self.scope_within(self.table.owner(node_h), scope) else {
+  // The registration must not outlive its node: `scope` has to be the node's
+  // owner or lie under it, so disposing the owner takes the registration too.
+  guard self.scope_within(scope, self.table.owner(node_h)) else {
     return ERR_STALE_HANDLE
   }
   guard rec.field is None else { return ERR_INVALID_ARG }
@@ -684,8 +716,21 @@ pub fn RuntimeHost::nb_rt_register_action(
     self.release_handle(h)
     return ERR_INVALID_ARG
   }
+  // An action node is a control: a click, Tab or AX focus lands on it, and
+  // Space then activates it.
+  make_focusable(rec.node)
   self.targets[action_id] = Script(action_name, h)
   h
+}
+
+///|
+fn make_focusable(node : @signal.NodeHandle) -> Unit {
+  let scene = node.scene()
+  scene.set_control_flags(
+    node.id(),
+    scene.control_flags_of(node.id()) | @engine.ctrl_focusable,
+  )
+  |> ignore
 }
 
 ///|
@@ -862,6 +907,9 @@ pub fn RuntimeHost::nb_rt_mount_vlist(
     },
   )
   self.driver.track_virtual_list(list)
+  // The list container takes focus for its rows: a click on a row focuses
+  // it, and Up/Down then move the cursor.
+  make_focusable(list.node())
   let h = self.adopt(
     sr,
     scope,
@@ -1091,6 +1139,10 @@ fn RuntimeHost::call_bundle(
   self.bundle_calls = self.bundle_calls + 1
   let rc = f(b)
   self.in_call = false
+  if rc != OK {
+    self.bundle_errors = self.bundle_errors + 1
+    self.last_bundle_error = normalize_rc(rc)
+  }
   rc
 }
 
@@ -1194,18 +1246,26 @@ pub fn RuntimeHost::mount(self : RuntimeHost) -> Int32 {
 ///|
 /// Primitive 3. Takes the actions the driver resolved from the last accepted
 /// frame and hands script the discrete ones. Returns how many reached the
-/// bundle, or `ERR_REENTRANCY`.
+/// bundle, the first error a `dispatch` returned, or `ERR_REENTRANCY`.
+///
+/// While a frame is held in flight nothing is taken: script would only meet a
+/// closed write gate, so the actions wait for the gate to reopen.
 ///
 /// An action whose owner was disposed after that frame is dropped here: its
 /// generation is gone. Text edits go to the form backend, toggles are applied
-/// natively, and everything else is left for the platform to take.
+/// natively, and everything else is left for the platform to take. Forms are
+/// synchronised once the batch is through.
 pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
   let g = self.lifecycle_guard()
   if g != OK {
     return g
   }
+  if self.driver.graph().is_write_gate_closed() {
+    return 0
+  }
   let actions = self.driver.take_actions()
   let mut n = 0
+  let mut err = OK
   for a in actions {
     match a {
       Invoke(id, payload, _) =>
@@ -1213,7 +1273,12 @@ pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
           Some(Script(name, owner)) =>
             if self.state is Mounted && self.table.is_live(owner) {
               let gen = self.generation
-              self.call_bundle(b => b.dispatch(name, payload, gen)) |> ignore
+              let rc = normalize_rc(
+                self.call_bundle(b => b.dispatch(name, payload, gen)),
+              )
+              if rc != OK && err == OK {
+                err = rc
+              }
               n = n + 1
             } else {
               self.stale_drops = self.stale_drops + 1
@@ -1225,7 +1290,12 @@ pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
       other => self.platform_out.push(other)
     }
   }
-  n
+  self.sync_forms()
+  if err != OK {
+    err
+  } else {
+    n
+  }
 }
 
 ///|
@@ -1290,7 +1360,12 @@ pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(
 }
 
 ///|
-/// Primitive 5. Lets the bundle settle bounded async work.
+/// Primitive 5. Lets the bundle settle bounded async work, then brings the
+/// managed forms in line with their backend.
+///
+/// Deferred while a frame is held in flight: settled work would write into a
+/// closed gate and lose the result to `ERR_WRITE_GATE_CLOSED`. It runs on the
+/// first step after the gate reopens.
 pub fn RuntimeHost::drain(self : RuntimeHost, budget_ms : Int32) -> Int32 {
   let g = self.lifecycle_guard()
   if g != OK {
@@ -1298,7 +1373,12 @@ pub fn RuntimeHost::drain(self : RuntimeHost, budget_ms : Int32) -> Int32 {
   }
   guard self.state is (Loaded | Mounted) else { return ERR_INVALID_ARG }
   guard budget_ms >= 0 else { return ERR_INVALID_ARG }
-  normalize_rc(self.call_bundle(b => b.drain(budget_ms)))
+  if self.driver.graph().is_write_gate_closed() {
+    return OK
+  }
+  let rc = normalize_rc(self.call_bundle(b => b.drain(budget_ms)))
+  self.sync_forms()
+  rc
 }
 
 ///|

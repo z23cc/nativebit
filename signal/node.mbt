@@ -366,8 +366,11 @@ pub fn NodeHandle::bind_focus_scope(
   let id = self.id
   self.scope.effect(() => {
     let v = compute()
-    if scene.is_valid(id) {
-      scene.set_focus_scope(id, v) |> ignore
+    // `set_focus_scope` raises only the engine's private keymap bit, so the
+    // frame is owed explicitly: an autofocus intent settles only when the
+    // frame sees `dirty_hit`, and the keymap publishes only on a staged frame.
+    if scene.is_valid(id) && scene.set_focus_scope(id, v) {
+      scene.mark_dirty(@engine.dirty_hit | @engine.dirty_paint)
     }
   })
 }
@@ -393,7 +396,11 @@ pub fn NodeHandle::bind_keymap(
         let (s, a) = action
         scene.set_action(id, s, a) |> ignore
       }
-      scene.set_keymap(id, chords, cmds) |> ignore
+      // Same as `bind_focus_scope`: the keymap publishes on `Accepted`, so a
+      // change has to put a frame in flight.
+      if scene.set_keymap(id, chords, cmds) {
+        scene.mark_dirty(@engine.dirty_paint)
+      }
     }
   })
 }

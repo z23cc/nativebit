@@ -26,6 +26,8 @@ pub(open) trait SignalWindowPort {
   fn sync_ime_geometry(Self, UInt32, Int32, @nb.Rect) -> Unit
   fn discard_ime(Self, UInt32) -> Unit
   fn write_clipboard(Self, String) -> Unit
+  /// The system clipboard's text, read synchronously for primary-mod `V`.
+  fn read_clipboard(Self) -> String
 }
 
 ///|
@@ -71,12 +73,24 @@ pub impl SignalWindowPort for NativeWindow with fn write_clipboard(_, text) {
 }
 
 ///|
+pub impl SignalWindowPort for NativeWindow with fn read_clipboard(_) {
+  clipboard_get_text()
+}
+
+///|
 pub struct SignalMacHost {
   priv host : @runtime_abi.RuntimeHost
   priv window : &SignalWindowPort
   priv mut in_step : Bool
   priv mut exit_requested : Bool
-  priv mut needs_frame : Bool
+  /// A window signal (resize, expose) that owes a frame the driver cannot
+  /// see yet.
+  priv mut window_dirty : Bool
+  /// The error of a failed `mount`, so a broken bundle is not remounted on
+  /// every step.
+  priv mut mount_error : Int32
+  /// The last error a `dispatch` returned, `0` when none has.
+  priv mut dispatch_error : Int32
   priv mut accepted_frames : Int32
   priv mut discards : Int32
   priv mut last_ime : @signal.ImeModel?
@@ -96,12 +110,15 @@ pub fn SignalMacHost::new(
   height_pt~ : Float = 600.0,
   scale~ : Float = 1.0,
 ) -> SignalMacHost {
+  host.driver().set_clipboard_reader(Some(() => window.read_clipboard()))
   {
     host,
     window,
     in_step: false,
     exit_requested: false,
-    needs_frame: true,
+    window_dirty: true,
+    mount_error: 0,
+    dispatch_error: 0,
     accepted_frames: 0,
     discards: 0,
     last_ime: None,
@@ -123,9 +140,14 @@ pub fn SignalMacHost::exit_requested(self : SignalMacHost) -> Bool {
 }
 
 ///|
-/// Whether the next `step` has something to stage.
+/// Whether the next `step` has work: a window signal, or anything the host
+/// reports (`RuntimeHost::needs_frame` — a frame to resend, queued input or
+/// actions, effects, a dirty scene, a bundle to mount). A bundle whose mount
+/// failed has nothing to draw, so it owes no frame at all.
 pub fn SignalMacHost::needs_frame(self : SignalMacHost) -> Bool {
-  self.needs_frame || self.host.driver().pending_input() > 0
+  !self.exit_requested &&
+  !(self.host.state() is Loaded && self.mount_error != 0) &&
+  (self.window_dirty || self.host.needs_frame())
 }
 
 ///|
@@ -139,67 +161,62 @@ pub fn SignalMacHost::handle_events(
   let d = self.host.driver()
   for ev in events {
     match ev {
-      Pointer(_, _, _, phase, button, _, x, y) => {
+      Pointer(_, _, _, phase, button, _, x, y) =>
         d.push_pointer(x, y, phase, button~)
-        if !(phase is Move) {
-          self.needs_frame = true
-        }
-      }
-      Scroll(_, ts, phase, momentum, precise, _, x, y, dx, dy) => {
+      Scroll(_, ts, phase, momentum, precise, _, x, y, dx, dy) =>
         d.push_scroll(x, y, dx, dy, now_ns=ts, phase~, momentum~, precise~)
         |> ignore
-        self.needs_frame = true
-      }
-      Key(_, _, code, mods, phase, composing, synthetic, _, _, chars, interps) => {
+      Key(
+        _,
+        _,
+        code,
+        mods,
+        phase,
+        composing,
+        synthetic,
+        session,
+        _,
+        chars,
+        interps,
+      ) => {
         if phase is Up {
           continue
         }
+        // Every key and IME interp quotes the session the window had when it
+        // produced them; the driver drops whatever belongs to an earlier one.
         let ime = composing || synthetic
         let repeat = phase is Repeat
-        if interps.is_empty() {
+        let key = (chars : String, sel : UInt32, synthetic_ime : Bool) => {
           d.push_key({
             key_code: code,
             mods,
             chars,
-            selector: 0U,
-            synthetic_ime: ime,
+            selector: sel,
+            synthetic_ime,
             repeat,
+            ime_session: session,
           })
           |> ignore
+        }
+        if interps.is_empty() {
+          key(chars, 0U, ime)
         }
         for interp in interps {
           match interp {
             InsertText(_, _, text) =>
               if ime {
-                d.push_ime_commit(text) |> ignore
+                d.push_ime_commit(text, session~) |> ignore
               } else {
-                d.push_key({
-                  key_code: code,
-                  mods,
-                  chars: text,
-                  selector: 0U,
-                  synthetic_ime: false,
-                  repeat,
-                })
-                |> ignore
+                key(text, 0U, false)
               }
-            Selector(sel) =>
-              d.push_key({
-                key_code: code,
-                mods,
-                chars: "",
-                selector: sel,
-                synthetic_ime: ime,
-                repeat,
-              })
-              |> ignore
+            Selector(sel) => key("", sel, ime)
             SetMarkedText(_, _, sel_start, sel_len, text, clauses) =>
-              d.push_ime_marked(text, sel_start~, sel_len~, clauses~) |> ignore
-            UnmarkText => d.push_ime_unmark() |> ignore
+              d.push_ime_marked(text, session~, sel_start~, sel_len~, clauses~)
+              |> ignore
+            UnmarkText => d.push_ime_unmark(session~) |> ignore
             SpillRef(_) => ()
           }
         }
-        self.needs_frame = true
       }
       Signal(_, _, sig) =>
         match sig {
@@ -209,9 +226,9 @@ pub fn SignalMacHost::handle_events(
               self.vw = Float::from_int(w_px) / s
               self.vh = Float::from_int(h_px) / s
               self.scale = s
-              self.needs_frame = true
+              self.window_dirty = true
             }
-          WindowExposed => self.needs_frame = true
+          WindowExposed => self.window_dirty = true
           _ => ()
         }
     }
@@ -259,19 +276,32 @@ fn SignalMacHost::sync_ime_model(self : SignalMacHost) -> Unit {
 ///|
 /// One frame step: mount if needed, dispatch the actions resolved from the
 /// last accepted frame, let the bundle drain, sync the IME model, then flush
-/// and submit. Returns the submit code of the frame (`0` accepted, `1`
-/// retry, `2`+ other results), `-1` when re-entered and `-2` when nothing was
-/// staged.
+/// and submit. While a `Retry` holds the frame in flight, dispatch and drain
+/// wait (the host defers them) and only the packet is resent. Returns the
+/// submit code of the frame (`0` accepted, `1` retry, `2`+ other results),
+/// `-1` when re-entered, `-2` when nothing was staged, or the error of a
+/// failed `mount`.
 pub fn[T : @engine.TextLayoutPort] SignalMacHost::step(
   self : SignalMacHost,
   shaper : T,
 ) -> Int32 {
   guard !self.in_step else { return -1 }
+  if self.host.state() is Loaded && self.mount_error != 0 {
+    return self.mount_error
+  }
   self.in_step = true
   if self.host.state() is Loaded {
-    self.host.mount() |> ignore
+    let rc = self.host.mount()
+    if rc != 0 {
+      self.mount_error = rc
+      self.in_step = false
+      return rc
+    }
   }
-  self.host.dispatch_pending() |> ignore
+  let rc = self.host.dispatch_pending()
+  if rc < 0 {
+    self.dispatch_error = rc
+  }
   self.apply_platform_actions()
   self.host.drain(4) |> ignore
   self.sync_ime_model()
@@ -299,7 +329,7 @@ pub fn[T : @engine.TextLayoutPort] SignalMacHost::step(
     Frame(_, None) => -2
     Refused(c) => c
   }
-  self.needs_frame = code == 1
+  self.window_dirty = false
   // Input replayed when the frame settled may have produced work.
   self.apply_platform_actions()
   self.sync_ime_model()
@@ -309,7 +339,9 @@ pub fn[T : @engine.TextLayoutPort] SignalMacHost::step(
 
 ///|
 /// `0` accepted frames, `1` IME discards the host carried out, `2` queued
-/// input, `3` bundle calls, `4` live handles. Unknown kinds read `0`.
+/// input, `3` bundle calls, `4` live handles, `5` bundle calls that failed,
+/// `6` the last `dispatch` error, `7` the `mount` error. Unknown kinds read
+/// `0`.
 pub fn SignalMacHost::stat(self : SignalMacHost, kind : Int32) -> Int32 {
   match kind {
     0 => self.accepted_frames
@@ -317,6 +349,9 @@ pub fn SignalMacHost::stat(self : SignalMacHost, kind : Int32) -> Int32 {
     2 => self.host.driver().pending_input()
     3 => self.host.bundle_calls()
     4 => self.host.live_handles()
+    5 => self.host.bundle_errors().0
+    6 => self.dispatch_error
+    7 => self.mount_error
     _ => 0
   }
 }

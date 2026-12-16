@@ -43,6 +43,14 @@ pub(all) struct FormStatus {
   frozen_key : String
   /// `(RFC 6901 pointer, error code)` pairs.
   field_errors : Array[(String, String)]
+  /// Whether the backend still holds a secret value for the form. It is the
+  /// authority: when it says `false` (sent, abandoned, reloaded), every
+  /// secret buffer of the form is wiped.
+  secret_has_value : Bool
+  /// The revision a reconciliation read observed, when there is one.
+  reconcile_revision : String?
+  /// Why the last reconciliation read failed, when it did.
+  reconcile_error : String?
 }
 
 ///|
@@ -54,6 +62,9 @@ pub fn FormStatus::idle() -> FormStatus {
     frozen_intent: -1,
     frozen_key: "",
     field_errors: [],
+    secret_has_value: false,
+    reconcile_revision: None,
+    reconcile_error: None,
   }
 }
 
@@ -63,11 +74,14 @@ pub fn FormStatus::idle() -> FormStatus {
 pub(open) trait FormPort {
   /// Classifies `pointer` of operation `op_name` from the contract.
   fn pointer_kind(Self, op_name : String, pointer : String) -> PointerKind
-  /// Opens a form; `seed` has had every `writeOnly` member stripped. Returns a
-  /// non-negative form id or a negative ABI error code.
+  /// Opens a form. The host already refused any `seed` with a `writeOnly`
+  /// member (`ERR_SECRET_BOUNDARY`) and passes the rest unchanged, so the
+  /// port can check it again. Returns a non-negative form id or a negative
+  /// ABI error code.
   fn open_form(Self, op_name : String, base_revision : String, seed : Json) -> Int32
   fn close_form(Self, form : Int32) -> Int32
   /// The current readable value of `pointer`, rendered for a text widget.
+  /// Bound widgets are reloaded from it whenever the draft is clean.
   fn read_field(Self, form : Int32, pointer : String) -> String
   fn write_field(Self, form : Int32, pointer : String, value : String) -> Unit
   /// Hands over the isolated buffer of a `writeOnly` field. The port reads it

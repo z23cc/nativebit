@@ -19,6 +19,8 @@ pub struct SignalWebDriver {
   priv mut last_ime : @signal.ImeModel?
   priv mut ime_seq : UInt64
   priv mut last_submit : Int32
+  /// The last error a `dispatch` returned, `0` when none has.
+  priv mut dispatch_error : Int32
 }
 
 ///|
@@ -34,6 +36,7 @@ pub fn SignalWebDriver::new(host : @runtime_abi.RuntimeHost) -> SignalWebDriver 
     last_ime: None,
     ime_seq: 0UL,
     last_submit: 0,
+    dispatch_error: 0,
   }
 }
 
@@ -151,6 +154,7 @@ pub fn SignalWebDriver::push_key(
       selector,
       synthetic_ime: composing != 0,
       repeat: phase == 2,
+      ime_session: 0U,
     })
   match tier {
     L0 => 0
@@ -191,7 +195,28 @@ pub fn SignalWebDriver::push_ime_marked(
   } else {
     []
   }
-  self.driver().push_ime_marked(text, sel_start~, sel_len~, clauses~) |> ignore
+  self
+  .driver()
+  .push_ime_marked(
+    text,
+    session=self.published_session(),
+    sel_start~,
+    sel_len~,
+    clauses~,
+  )
+  |> ignore
+}
+
+///|
+/// The IME session the browser was last told about. Composition events are
+/// bound to it when they arrive, so a `compositionend` that trails a
+/// `pointerdown` into another field is recognised as stale and dropped rather
+/// than written into the new field.
+fn SignalWebDriver::published_session(self : SignalWebDriver) -> UInt32 {
+  match self.last_ime {
+    Some(m) => m.session
+    None => 0U
+  }
 }
 
 ///|
@@ -199,12 +224,13 @@ pub fn SignalWebDriver::push_ime_commit(
   self : SignalWebDriver,
   text : String,
 ) -> Unit {
-  self.driver().push_ime_commit(text) |> ignore
+  self.driver().push_ime_commit(text, session=self.published_session())
+  |> ignore
 }
 
 ///|
 pub fn SignalWebDriver::push_ime_unmark(self : SignalWebDriver) -> Unit {
-  self.driver().push_ime_unmark() |> ignore
+  self.driver().push_ime_unmark(session=self.published_session()) |> ignore
 }
 
 ///|
@@ -288,8 +314,23 @@ fn SignalWebDriver::sync_ime_model(self : SignalWebDriver) -> Unit {
 }
 
 ///|
-/// One frame step. Returns `-1` when re-entered, `1` while input is still
-/// queued behind a frame in flight, else `0`.
+/// Whether the page should schedule another step: the host has work (see
+/// `RuntimeHost::needs_frame`), or a loaded font still waits for its epoch.
+/// A bump held back by a composition on screen does not count: it waits for
+/// the composition to end, which arrives as input.
+pub fn SignalWebDriver::needs_frame(self : SignalWebDriver) -> Bool {
+  self.host.needs_frame() || self.shaper.needs_font_bump(self.marked())
+}
+
+///|
+fn SignalWebDriver::marked(self : SignalWebDriver) -> Bool {
+  self.driver().ime_model() is Some(m) && m.marked_len > 0
+}
+
+///|
+/// One frame step. While a `Retry` holds the frame in flight, dispatch and
+/// drain wait and only the packet is resent. Returns `-1` when re-entered,
+/// else `1` when another step is owed (`needs_frame`) and `0` when not.
 pub fn SignalWebDriver::step(
   self : SignalWebDriver,
   vw : Float,
@@ -298,9 +339,17 @@ pub fn SignalWebDriver::step(
 ) -> Int32 {
   guard !self.in_step else { return -1 }
   self.in_step = true
-  self.host.dispatch_pending() |> ignore
+  let rc = self.host.dispatch_pending()
+  if rc < 0 {
+    self.dispatch_error = rc
+  }
   self.apply_platform_actions()
   self.host.drain(0) |> ignore
+  // A font that finished loading moves the epoch, unless a composition is
+  // on screen: reshaping under it would move the candidate window.
+  if self.shaper.apply_pending_font_bump(self.marked()) {
+    self.driver().scene().mark_dirty(@engine.dirty_layout | @engine.dirty_paint)
+  }
   self.sync_ime_model()
   let empty_ext : FixedArray[Byte] = []
   let outcome = self.host.flush(
@@ -329,7 +378,7 @@ pub fn SignalWebDriver::step(
   self.apply_platform_actions()
   self.sync_ime_model()
   self.in_step = false
-  (self.driver().pending_input() > 0).to_int()
+  self.needs_frame().to_int()
 }
 
 ///|
@@ -350,8 +399,9 @@ fn SignalWebDriver::sync_ime_geometry(self : SignalWebDriver) -> Unit {
 
 ///|
 /// `0` accepted frames, `1` font epoch, `2` IME discards, `3` last submit code,
-/// `4` queued input, `5` bundle calls, `6` live handles, `7` live scene nodes.
-/// Unknown kinds read `0`.
+/// `4` queued input, `5` bundle calls, `6` live handles, `7` live scene nodes,
+/// `8` the last `dispatch` error, `9` stale IME events dropped. Unknown kinds
+/// read `0`.
 pub fn SignalWebDriver::stat(self : SignalWebDriver, kind : Int32) -> Int32 {
   match kind {
     0 => self.accepted_frames
@@ -362,6 +412,8 @@ pub fn SignalWebDriver::stat(self : SignalWebDriver, kind : Int32) -> Int32 {
     5 => self.host.bundle_calls()
     6 => self.host.live_handles()
     7 => self.driver().scene().live_node_count()
+    8 => self.dispatch_error
+    9 => self.driver().dispatch_log().stale_ime()
     _ => 0
   }
 }

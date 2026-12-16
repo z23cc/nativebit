@@ -47,6 +47,7 @@ pub fn DispatchLog::l4(Self) -> Int32
 pub fn DispatchLog::new() -> Self
 pub fn DispatchLog::non_ime_dispatches(Self) -> Int32
 pub fn DispatchLog::reset(Self) -> Unit
+pub fn DispatchLog::stale_ime(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FrameOutcome {
@@ -115,6 +116,7 @@ pub(all) struct KeyInput {
   selector : UInt32
   synthetic_ime : Bool
   repeat : Bool
+  ime_session : UInt32
 }
 pub fn KeyInput::chord(UInt32, Char, key_code? : UInt32) -> Self
 pub fn KeyInput::key(UInt32, mods? : UInt32, chars? : String) -> Self
@@ -202,31 +204,36 @@ pub fn SceneDriver::has_proposal(Self) -> Bool
 pub fn SceneDriver::held_frames(Self) -> Int32
 pub fn SceneDriver::ime_caret_rect(Self) -> (Int32, @nativebit.Rect)?
 pub fn SceneDriver::ime_model(Self) -> ImeModel?
+pub fn SceneDriver::ime_session(Self) -> UInt32
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
 pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_root_in(Self, Scope, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_secret_field(Self, Scope, NodeHandle, UInt64, SecretBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> NodeHandle?
 pub fn SceneDriver::mount_text_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> NodeHandle?
+pub fn SceneDriver::needs_frame(Self) -> Bool
 pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::pending_input(Self) -> Int32
 pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String) -> Bool
-pub fn SceneDriver::push_ime_commit(Self, String) -> Bool
-pub fn SceneDriver::push_ime_marked(Self, String, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool
-pub fn SceneDriver::push_ime_unmark(Self) -> Bool
+pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32) -> Bool
+pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool
+pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
 pub fn SceneDriver::push_key(Self, KeyInput) -> KeyTier
 pub fn SceneDriver::push_paste(Self, String) -> Bool
 pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton) -> Unit
 pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool) -> Bool
 pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> String) -> Bool
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
+pub fn SceneDriver::reload_text(Self, TextBuffer, String) -> Bool
 pub fn SceneDriver::revoke_proposal(Self) -> Bool
 pub fn SceneDriver::root(Self) -> NodeHandle?
 pub fn SceneDriver::root_scope(Self) -> Scope
 pub fn SceneDriver::scene(Self) -> @engine.Scene
 pub fn SceneDriver::scroll_converges(Self) -> Int32
+pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?) -> Unit
+pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
@@ -283,7 +290,7 @@ pub struct TextBuffer {
   // private fields
 }
 pub fn TextBuffer::apply_selector(Self, UInt32) -> Bool
-pub fn TextBuffer::cancel_composition(Self) -> UInt32?
+pub fn TextBuffer::cancel_composition(Self) -> Bool
 pub fn TextBuffer::commit(Self, String) -> Bool
 pub fn TextBuffer::commits(Self) -> Int32
 pub fn TextBuffer::delete_selection(Self) -> Bool
@@ -300,7 +307,6 @@ pub fn TextBuffer::rejected(Self) -> Int32
 pub fn TextBuffer::select_all(Self) -> Bool
 pub fn TextBuffer::selected_text(Self) -> String
 pub fn TextBuffer::selection(Self) -> (Int32, Int32)
-pub fn TextBuffer::session(Self) -> UInt32
 pub fn TextBuffer::set_marked(Self, String, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool
 pub fn TextBuffer::set_text(Self, String, dirty? : Bool) -> Bool
 pub fn TextBuffer::state(Self) -> @engine.TextEditState

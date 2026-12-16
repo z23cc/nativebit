@@ -279,4 +279,5 @@ pub(open) trait SignalWindowPort {
   fn sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect) -> Unit
   fn discard_ime(Self, UInt32) -> Unit
   fn write_clipboard(Self, String) -> Unit
+  fn read_clipboard(Self) -> String
 }

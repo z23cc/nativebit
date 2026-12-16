@@ -69,6 +69,9 @@ pub(all) struct FormStatus {
   frozen_intent : Int32
   frozen_key : String
   field_errors : Array[(String, String)]
+  secret_has_value : Bool
+  reconcile_revision : String?
+  reconcile_error : String?
 }
 pub fn FormStatus::idle() -> Self
 
@@ -134,6 +137,7 @@ pub struct RuntimeHost {
   // private fields
 }
 pub fn RuntimeHost::bundle_calls(Self) -> Int32
+pub fn RuntimeHost::bundle_errors(Self) -> (Int32, Int32)
 pub fn RuntimeHost::close(Self) -> Int32
 pub fn RuntimeHost::contract_meta_json(Self) -> String
 pub fn RuntimeHost::dispatch_pending(Self) -> Int32
@@ -165,12 +169,14 @@ pub fn RuntimeHost::nb_rt_submit_form(Self, Int32) -> Int32
 pub fn RuntimeHost::nb_rt_vlist_set_rows_json(Self, Int32, String) -> Int32
 pub fn RuntimeHost::nb_rt_vlist_set_selected(Self, Int32, String) -> Int32
 pub fn RuntimeHost::nb_rt_vlist_set_synthetic_count(Self, Int32, Int32) -> Int32
+pub fn RuntimeHost::needs_frame(Self) -> Bool
 pub fn RuntimeHost::new(@signal.SceneDriver, HostConfig, forms? : &FormPort) -> Self
 pub fn RuntimeHost::register_style(Self, Int32, StyleSpec) -> Bool
 pub fn RuntimeHost::root_node(Self) -> Int32
 pub fn RuntimeHost::root_scope(Self) -> Int32
 pub fn RuntimeHost::stale_drops(Self) -> Int32
 pub fn RuntimeHost::state(Self) -> HostState
+pub fn RuntimeHost::sync_forms(Self) -> Unit
 pub fn RuntimeHost::take_platform_actions(Self) -> Array[@signal.HostAction]
 pub fn RuntimeHost::templates(Self) -> RowTemplateTable?
 

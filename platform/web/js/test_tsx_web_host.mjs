@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { verifyAdversarial } from "../../../examples/web_tsx_smoke/adversarial.mjs";
 import { withChromePage } from "../../../scripts/chrome_page.mjs";
 import { connectFetchSse } from "./nb_fetch_sse.mjs";
 import { instantiateTsxApp } from "./nb_tsx_web_host.mjs";
@@ -412,6 +413,7 @@ try {
   const fixture = await build(directory);
   await verifyWasm(fixture);
   await verifySse();
+  await verifyAdversarial({ fixture, headlessImports, loopback });
   await verifyBrowser(fixture);
 } finally {
   await rm(directory, { recursive: true, force: true });

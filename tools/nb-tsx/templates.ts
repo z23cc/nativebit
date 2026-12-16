@@ -107,6 +107,8 @@ export function extractTemplate(parser: Parser, node: Element, contract: Contrac
   }
   const id = get(props.has("templateId") ? "templateId" : "id");
   const rowHeight = get("rowHeight");
+  const viewport = props.get("viewportHeight");
+  const height = get("viewportHeight");
   const row = props.get("rowTemplate");
   const value = row?.value;
   if (typeof id !== "string" || !templateId.test(id)) {
@@ -114,6 +116,9 @@ export function extractTemplate(parser: Parser, node: Element, contract: Contrac
   }
   if (typeof rowHeight !== "number" || !Number.isFinite(rowHeight) || rowHeight <= 0) {
     parser.fail(props.get("rowHeight")?.start ?? node.start, 202, "rowHeight must be a positive finite literal");
+  }
+  if (viewport && (typeof height !== "number" || !Number.isFinite(height) || height <= 0)) {
+    parser.fail(viewport.start, 202, "viewportHeight must be a positive finite literal");
   }
   if (!value || !("tokens" in value)) parser.fail(row?.start ?? node.start, 202, "expected literal rowTemplate");
   const slots: Slot[] = [];

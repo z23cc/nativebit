@@ -21,6 +21,7 @@ declare module "@nativebit/tsx" {
   type SignalValue<T> = T | (() => T);
   type Children = JSX.Element | string | number | boolean | null | undefined |
     readonly Children[];
+  type TextChildren = string | number | boolean | null | undefined | readonly TextChildren[];
   type Action = (actionName: string, payload: string, generation: number) => void;
   type NodeProps = { key?: string | number; styleId?: SignalValue<number> };
   type Slot = string | (
@@ -35,10 +36,23 @@ declare module "@nativebit/tsx" {
     readonly handle: number;
   }
 
+  export interface FormStatus {
+    readonly dirty: boolean;
+    readonly in_flight: boolean;
+    readonly has_conflict: boolean;
+    readonly has_frozen: boolean;
+    /** Zero when the host has no live frozen intent handle. */
+    readonly frozen_intent_h: number;
+    readonly frozen_key_masked: string;
+    readonly field_errors: readonly { readonly pointer: string; readonly code: string }[];
+    readonly secret_has_value: boolean;
+  }
+
   export function openForm<N extends OpName>(
     operation: N, baseRevision: string, seed: object,
   ): Form<N>;
   export function submitForm<N extends OpName>(form: Form<N>): void;
+  export function readFormStatus<N extends OpName>(form: Form<N>): FormStatus;
   export function resolveConflict<N extends OpName>(
     form: Form<N>, action: "reload" | "rebase_keep" | "cancel",
   ): void;
@@ -50,14 +64,17 @@ declare module "@nativebit/tsx" {
   export function createSignal<T>(initial: T): [() => T, (value: T) => void];
   export function Box(props: NodeProps & { layout?: string; children?: Children }): JSX.Element;
   export function Text(
-    props: NodeProps & { text?: SignalValue<string | number>; children?: Children },
+    props: NodeProps & { text?: SignalValue<string | number>; children?: TextChildren },
   ): JSX.Element;
   export function Button(
     props: NodeProps & { action: string; label?: SignalValue<string>; onAction?: Action;
-      children?: Children },
+      children?: TextChildren },
   ): JSX.Element;
   export function Show(props: NodeProps & {
-    when: SignalValue<boolean> | "has_conflict" | "has_frozen"; children?: Children;
+    when: SignalValue<boolean> | "has_conflict" | "has_frozen";
+    /** Select a form for status checks. If omitted, any form in the mount can satisfy the condition. */
+    form?: Form<OpName> | string;
+    children?: Children;
   }): JSX.Element;
   export function VirtualList(props: NodeProps & {
     id: string;

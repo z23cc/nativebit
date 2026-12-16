@@ -37,7 +37,7 @@ declare namespace BunRuntime {
 
   interface Builder {
     onResolve(filter: { filter: RegExp; namespace?: string },
-      callback: (args: { path: string }) => Resolved | undefined): void;
+      callback: (args: { path: string; importer: string }) => Resolved | undefined): void;
     onLoad(filter: { filter: RegExp; namespace?: string },
       callback: (args: { path: string }) => Promise<Loaded> | Loaded): void;
   }

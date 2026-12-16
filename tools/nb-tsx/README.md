@@ -35,8 +35,10 @@ tool has no `package.json`, `node_modules`, or external type declarations.
    Omit `--export` for a default component export. If the embedding host supplies
    a contract digest, pass the matching lowercase hex with `--contract-sha256`.
 
-The compiler runs Bun's TypeScript checker with strict and exact optional
-property checks before reading JSX for lowering. It preserves upstream
+The compiler runs Bun's TypeScript checker on the unchanged project with
+strict, exact optional property, and ES2023 library settings. The source graph
+uses checked TypeScript files. Compiler directives that suppress checking
+and non-file runtime imports are rejected. It preserves upstream
 `TSxxxx` diagnostics and adds `NBTSX-401` on failure. A successful compile
 writes `app.bundle.js` and `row_templates.ir.json`. The bundle's default ESM
 export equals `globalThis.__nbApp`. The sibling manifest is embedded verbatim
@@ -55,7 +57,11 @@ as `globalThis.__nbRowTemplatesJson`.
   to provide a base revision and readable seed. A literal form name with an
   explicit operation type, such as `<Field<"tasks_update"> form="edit_task"
   pointer="/title" />`, shares one form per name with an empty seed and base
-  revision. The host applies its contract checks to the seed and pointer.
+  revision. The compiler checks each literal pointer against the selected
+  contract. The host applies its contract checks to the seed and pointer.
+  Use `readFormStatus(form)` to read frozen intent handles and other public
+  status. A status-based `Show` can take a form or named form. Without a form,
+  it is visible when any form in that mount has the requested status.
 - Use `Button onAction` for discrete handlers. The single-form shorthands
   `submit_edit`, `conflict_reload`, `conflict_keep`, `conflict_cancel`,
   `replay_frozen`, and `reconcile_frozen` run through the frozen form ABI.
@@ -66,12 +72,13 @@ as `globalThis.__nbRowTemplatesJson`.
   `"$row.title"` for a text slot or
   `{ kind: "badge", field: "priority", prefix: "P", styleId: 12 }` for a styled
   slot. The supported kinds are `text`, `badge`, and `bool_badge`. Fields must
-  be known and readable. Contract IR can certify both input and output fields.
-  Generated TypeScript certifies fields through its readable pointer unions.
+  be known and readable. Both contract formats certify input pointers and
+  output fields, including object properties inside list response arrays.
   Fields marked write-only in any operation are excluded from row templates.
 - Put row clicks in the optional static `onClickAction` member of the template.
   JS receives the name and stable row key through the discrete `onAction`
-  handler. Rows and selection can be driven by getters. A boolean source
+  handler. Rows and selection can be driven by local `createSignal` getters.
+  Literal data and expressions over checked scalar constants also work. A boolean source
   switches synthetic rows between 0 and 100,000. A numeric source sets the
   synthetic count. An array source supplies rows with stable `id` keys.
   The native host consumes the IR for scrolling and row reuse.
@@ -86,7 +93,9 @@ The lifecycle exposes `load`, `mount`, `dispatch`, `flush`, `drain`,
 `dispose`, and `close`. Pass the frozen ABI v1 metadata JSON to `load`
 with `abi_version`, `contract_version`, `contract_sha256`, and `platform`.
 The embedding host resolves accepted-frame actions and owns the job queue
-and generation checks. The host invalidates a scope before JS `dispose`.
+and generation checks. An action name belongs to one mounted scope at a
+time. The compiler runtime rejects a mount that would claim a name already
+owned by another scope. The host invalidates a scope before JS `dispose`.
 Disposing detaches signal subscriptions, clears handlers, and closes forms.
 
 ## Verify
@@ -101,4 +110,6 @@ WebBit-generated fixture to check structural contract compatibility, tests
 both contract input paths, runs all seven lifecycle calls against a JS mock,
 and checks each frozen diagnostic. It rebuilds weakened compiler copies to
 prove the matching negative fixtures depend on the guards. The independent
-suite adds cross-file, lexical, template, and disposal cases.
+suite adds cross-file, lexical, template, and disposal cases. The contract
+and runtime regressions cover output slots, literal pointer authority,
+derived mount values, and dispatch and form status across scopes.

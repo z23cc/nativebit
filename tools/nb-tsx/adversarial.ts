@@ -6,8 +6,8 @@ const generatedContract = `
 declare module "@nativebit/tsx" {
   export interface Operations {
     update: {
-      readonly readablePointer: "/title" | "/metadata";
-      readonly writeOnlyPointer: "/audit_note" | "/metadata/note";
+      readonly readablePointer: "/title" | "/metadata" | "/removed";
+      readonly writeOnlyPointer: "/audit_note" | "/metadata/note" | "/removed_secret";
     };
   }
 }
@@ -38,6 +38,7 @@ interface Fixture {
   modules?: Record<string, string>;
   exportName?: string;
   generated?: boolean;
+  allowJs?: boolean;
 }
 
 interface Diagnostic {
@@ -80,6 +81,7 @@ async function compileFixture(fixture: Fixture, expected?: Diagnostic) {
       Bun.write(config, JSON.stringify({
         compilerOptions: {
           strict: true,
+          ...(fixture.allowJs ? { allowJs: true } : {}),
           noEmit: true,
           target: "ES2023",
           module: "Preserve",
@@ -371,13 +373,145 @@ export default () => <VirtualList id="rows" rowHeight={44} rowTemplate={${validR
   }, { code: "NBTSX-202" }],
 ];
 
+const reviewRejections: [string, Fixture, Diagnostic][] = [
+  ...["document", "window", "localStorage", "fetch"].map((name): [string, Fixture, Diagnostic] => [
+    `nonportable global ${name}`, { entry: `void ${name}; export default () => null;` },
+    { code: "NBTSX-401", detail: "TS" },
+  ]),
+  ...["ignore", "expect-error", "nocheck"].map((directive): [string, Fixture, Diagnostic] => [
+    `disabled TypeScript checks: ${directive}`,
+    { entry: `// @ts-${directive}\nexport default () => null;` },
+    { code: "NBTSX-301", line: 1, detail: "suppression" },
+  ]),
+  ["ambient DOM library", {
+    entry: '/// <reference lib="dom" />\nvoid document; export default () => null;',
+  }, { code: "NBTSX-301", detail: "type libraries" }],
+  ["JavaScript import with allowJs enabled", {
+    entry: 'export { default } from "./panel";',
+    allowJs: true,
+    modules: { "panel.jsx": "export default () => null;" },
+  }, { code: "NBTSX-401", detail: "TS7016" }],
+  ["JavaScript extension cannot use a declaration as a proxy", {
+    entry: 'export { default } from "./panel.js";',
+    allowJs: true,
+    modules: {
+      "panel.js": "export default () => null;",
+      "panel.d.ts": "export default function panel(): null;",
+    },
+  }, { code: "NBTSX-301", file: "panel.js", detail: "checked project" }],
+  ["non-file module specifier", {
+    entry: '/// <reference path="./module.d.ts" />\nimport "data:text/javascript,export%20%7B%7D"; export default () => null;',
+    modules: { "module.d.ts": 'declare module "data:*";' },
+  }, { code: "NBTSX-301", detail: "module specifier" }],
+  ["authority rejects readable pointer declared by stale types", {
+    entry: field('return <Field form={form} pointer="/metadata" />;'),
+  }, { code: "NBTSX-202", detail: "writeOnly" }],
+  ["authority rejects unknown pointer declared by stale types", {
+    entry: field('return <Field form={form} pointer="/removed" />;'),
+  }, { code: "NBTSX-202", detail: "unknown" }],
+  ["authority rejects secret pointer declared by stale types", {
+    entry: field('return <SecretField form={form} pointer="/removed_secret" />;').replace("Field, openForm", "SecretField, openForm"),
+  }, { code: "NBTSX-202", detail: "unknown" }],
+  ...[
+    "const x: any = 1; void x;",
+    "type Any = any; const x: Any = 1; void x;",
+    "void ([1] as [any]);",
+  ].map((statement): [string, Fixture, Diagnostic] => [
+    `unsupported type: ${statement}`, { entry: `${statement} export default () => null;` },
+    { code: "NBTSX-301", detail: "any" },
+  ]),
+  ["angle any in a TypeScript module", {
+    entry: 'export { default } from "./angle";',
+    modules: { "angle.ts": "const x = <any>1; void x; export default () => null;" },
+  }, { file: "angle.ts", code: "NBTSX-301", detail: "any" }],
+  ["explicit any in a checked ambient declaration", {
+    entry: '/// <reference path="./ambient.d.ts" />\nvoid arbitrary; export default () => null;',
+    modules: { "ambient.d.ts": "declare const arbitrary: any;" },
+  }, { file: "ambient.d.ts", code: "NBTSX-301", detail: "any" }],
+  ["nested Field type argument, controlled form", {
+    entry: field('return <Field<Extract<"update", string>> form={form} pointer="/title" value="controlled" />;'),
+  }, { code: "NBTSX-101", line: 5 }],
+  ["nested Field type argument, dynamic pointer", {
+    entry: field('const pointer = "/title"; return <Field<Extract<"update", string>> form={form} pointer={pointer} />;'),
+  }, { code: "NBTSX-102", line: 5 }],
+  ...["typeof", "void", "delete", "in", "instanceof"].map((keyword): [string, Fixture, Diagnostic] => {
+    const tag = '<Field form={form} pointer="/title" value="controlled" />';
+    const body = keyword === "delete" ? `delete (${tag} as { prop?: string }).prop;` :
+      keyword === "in" ? `void ("prop" in ${tag});` :
+      keyword === "instanceof" ? `void ({} instanceof (${tag} as unknown as typeof Object));` :
+      `void (${keyword} ${tag});`;
+    return [`JSX after ${keyword}`, { entry: field(body + " return null;") }, { code: "NBTSX-101", line: 5 }];
+  }),
+  ["template interpolation in row descriptor", {
+    entry: list('{ title: { kind: "text", field: `${getField()}` } }', undefined, 'const getField = () => "title";'),
+  }, { code: "NBTSX-201" }],
+  ["non-null function call in list", {
+    entry: list(validRow, 'id="rows" rowHeight={44} source={count!()}', 'const count = () => 1;'),
+  }, { code: "NBTSX-201" }],
+  ["parenthesized generic call in list", {
+    entry: list(validRow, 'id="rows" rowHeight={44} source={(id)<number>(1)}', 'const id = <T,>(x: T) => x;'),
+  }, { code: "NBTSX-201" }],
+  ["tagged template in list", {
+    entry: list(validRow, 'id="rows" rowHeight={44} source={count`rows`}', 'const count = (_s: TemplateStringsArray) => 1;'),
+  }, { code: "NBTSX-201" }],
+  ["list captures a closure through an arbitrary variable", {
+    entry: list(validRow, 'id="rows" rowHeight={44} source={mapped}', 'const mapped = () => [{ id: 1 }].map(row => row);'),
+  }, { code: "NBTSX-201" }],
+  ["signal getter name is scoped to its setup", {
+    entry: `import { createSignal, VirtualList } from "@nativebit/tsx";
+const Other = () => { const [rows] = createSignal(1); return rows; };
+void Other;
+export default function App() {
+  const rows = () => 2;
+  return <VirtualList id="rows" rowHeight={44} source={rows()} rowTemplate={${validRow}} />;
+}`,
+  }, { code: "NBTSX-201" }],
+  ["a parameter with a return annotation shadows a signal", {
+    entry: `import { createSignal, VirtualList } from "@nativebit/tsx";
+import type { JSX } from "@nativebit/tsx";
+const [count] = createSignal(1);
+void count;
+export function Panel(count: () => number): JSX.Element {
+  return <VirtualList id="rows" rowHeight={44} source={count()} rowTemplate={${validRow}} />;
+}
+export default () => Panel(() => 2);
+`,
+  }, { code: "NBTSX-201" }],
+  ["a derived tuple is not a direct createSignal binding", {
+    entry: `import { createSignal, VirtualList } from "@nativebit/tsx";
+const [count] = createSignal(1).map(() => () => 2);
+export default () => <VirtualList id="rows" rowHeight={44} source={count!()} rowTemplate={${validRow}} />;
+`,
+  }, { code: "NBTSX-201" }],
+  ...[0, 1e309].map((height): [string, Fixture, Diagnostic] => [
+    `invalid viewportHeight ${height}`, { entry: list(validRow,
+      `id="rows" rowHeight={44} viewportHeight={${height === 0 ? "0" : "1e309"}}`) },
+    { code: "NBTSX-202", detail: "viewportHeight" },
+  ]),
+];
+
+async function reviewAcceptedSyntax() {
+  await compileFixture({ entry: `
+import { Box, VirtualList } from "@nativebit/tsx";
+type Identity = <T>(v: T) => T;
+const min = 1;
+const max = 2;
+const metadata = { Box: 1 };
+const identity: Identity = (x) => x;
+void identity(metadata.Box);
+export default () => <Box><VirtualList id="rows" rowHeight={44}
+  source={min < max && max > (0)} rowTemplate={${validRow}} /></Box>;
+` });
+}
+
 export async function verifyAdversarial() {
   const cases: [string, () => Promise<unknown>][] = [
     ["fake JSX in comments, strings, template text and regex", fakeJsx],
     ["multiple components use the default export", () => multipleComponents()],
     ["multiple components use the named export and cross-file template", () => multipleComponents("Rows")],
     ["repeat dispose, remount and drop pending signal updates", repeatedDispose],
-    ...rejections.map(([name, fixture, diagnostic]): [string, () => Promise<unknown>] =>
+    ["valid generic type, object key and comparison", reviewAcceptedSyntax],
+    ...[...rejections, ...reviewRejections].map(([name, fixture, diagnostic]): [string, () => Promise<unknown>] =>
       [name, () => compileFixture(fixture, diagnostic)]),
   ];
   const failed: string[] = [];

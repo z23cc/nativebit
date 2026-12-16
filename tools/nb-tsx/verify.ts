@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { verifyAdversarial } from "./adversarial.ts";
+import { verifyContractRegression } from "./contract-regression.ts";
+import { verifyRuntimeRegression } from "./runtime-regression.ts";
 
 const here = import.meta.dir;
 const decode = new TextDecoder();
@@ -130,13 +132,13 @@ const negative: Case[] = [
   },
   {
     code: 102, from: title, to: 'pointer={pointer} widget="text"', marker: "pointer=",
-    mutation: { file: "emitter.ts", from: 'if (prop.name === "pointer" &&',
-      to: 'if (Boolean(false) && prop.name === "pointer" &&' },
+    mutation: { file: "emitter.ts", from: 'parser.fail(prop?.start ?? node.start, 102, "pointer must be a string literal");',
+      to: 'void pointer;' },
   },
   {
     code: 201, from: "source={stress100k}", to: "source={makeSource()}", marker: "makeSource()", after: "viewportHeight={440}",
-    mutation: { file: "emitter.ts", from: "      validateList(parser, node, getters);",
-      to: "      if (Boolean(false)) validateList(parser, node, getters);" },
+    mutation: { file: "emitter.ts", from: "      validateList(parser, node, bindings);",
+      to: "      if (Boolean(false)) validateList(parser, node, bindings);" },
   },
   {
     code: 202, from: 'field: "title"', to: 'field: "audit_note"', marker: '"audit_note"',
@@ -145,8 +147,8 @@ const negative: Case[] = [
   },
   {
     code: 301, from: "void [pointer, makeSource];", to: "void [pointer as any, makeSource];", marker: "as any",
-    mutation: { file: "emitter.ts", from: 'if (group[next]?.kind === "word" && group[next]?.text === "any")',
-      to: 'if (Boolean(false) && group[next]?.kind === "word" && group[next]?.text === "any")' },
+    mutation: { file: "parser.ts", from: 'if (!member && !this.isPropertyKey(token))',
+      to: 'if (Boolean(false) && !member && !this.isPropertyKey(token))' },
   },
   {
     code: 101, from: title, to: title + " onInput={(_value) => {}}", marker: "onInput=",
@@ -182,7 +184,7 @@ async function verify(root: string) {
   assert(await Bun.file(join(root, "out", manifest)).text() ===
     await Bun.file(join(root, "out-generated", manifest)).text(), "contract inputs disagree on template IR");
 
-  const tools = ["cli.ts", "compiler.ts", "contract.ts", "emitter.ts", "parser.ts", "runtime.ts", "templates.ts"];
+  const tools = ["bindings.ts", "list-analysis.ts", "cli.ts", "compiler.ts", "contract.ts", "emitter.ts", "parser.ts", "runtime.ts", "templates.ts"];
   for (const [i, item] of negative.entries()) {
     const source = unchangedReplace(app, item.from, item.to);
     await Bun.write(entry, source);
@@ -211,7 +213,13 @@ async function verify(root: string) {
         ? unchangedReplace(original, mutation.from, mutation.to) : original);
     }
     const weakened = build(join(dir, "cli.ts"), "mutated", ["--ir", ir]);
-    assert(weakened.exitCode === 0, `NBTSX-${item.code} mutation survived:\n${combined(weakened)}`);
+    if (item.typeError) {
+      const weakenedLog = combined(weakened);
+      assert(weakened.exitCode !== 0 && weakenedLog.includes("NBTSX-202") && !weakenedLog.includes("TS2322"),
+        `the authoritative contract must catch the weakened TypeScript declaration:\n${weakenedLog}`);
+    } else {
+      assert(weakened.exitCode === 0, `NBTSX-${item.code} mutation survived:\n${combined(weakened)}`);
+    }
     await Bun.write(join(root, "runtime.d.ts"), runtime);
   }
   process.stdout.write("nb-tsx TaskDeskSlice, lifecycle, diagnostics and guard mutations passed\n");
@@ -221,6 +229,8 @@ const workspace = await mkdtemp("/tmp/nb-tsx-verify-");
 try {
   await verify(workspace);
   await verifyAdversarial();
+  verifyContractRegression();
+  await verifyRuntimeRegression();
 } finally {
   await rm(workspace, { recursive: true, force: true });
 }

@@ -21,6 +21,16 @@ interface Host {
 }
 
 interface Form { operation: string; handle: number }
+export interface FormStatus {
+  readonly dirty: boolean;
+  readonly in_flight: boolean;
+  readonly has_conflict: boolean;
+  readonly has_frozen: boolean;
+  readonly frozen_intent_h: number;
+  readonly frozen_key_masked: string;
+  readonly field_errors: readonly { readonly pointer: string; readonly code: string }[];
+  readonly secret_has_value: boolean;
+}
 type Action = (name: string, payload: string, generation: number) => void;
 type Child = Node | readonly Child[] | string | number | boolean | undefined | null;
 
@@ -29,6 +39,7 @@ interface Props {
   styleId?: number | (() => number);
   text?: string | number | (() => string | number);
   label?: string | (() => string);
+  children?: Child;
   when?: boolean | (() => boolean) | "has_conflict" | "has_frozen";
   action?: string;
   onAction?: Action;
@@ -48,11 +59,12 @@ interface Node { tag: string; props: Props; children: Child[] }
 interface Effect { run(): void; invalidate(): void; subscriptions: Set<Set<Effect>> }
 interface Scope {
   actions: Map<string, Action>;
+  registerAction(name: string, action: Action): void;
   forms: Set<Form>;
   namedForms: Map<string, Form>;
   effects: Set<Effect>;
   dirty: Set<Effect>;
-  statusEffects: Set<Effect>;
+  statusEffects: Set<() => void>;
   nextKey: number;
 }
 
@@ -195,25 +207,63 @@ function valueBinding<T>(scope: Scope, source: T | (() => T), apply: (value: T) 
   });
 }
 
+function mountValue<T>(scope: Scope, source: T | (() => T), update: (value: T) => void): T {
+  let initial: T;
+  let mounted = false;
+  valueBinding(scope, source, (value) => {
+    if (mounted) update(value);
+    else initial = value;
+  });
+  mounted = true;
+  return initial!;
+}
+
 function implicitForm(scope: Scope) {
   if (scope.forms.size !== 1) throw new HostFailure(-3);
   return scope.forms.values().next().value!;
 }
 
-function status(host: Host, form: Form): { has_conflict?: boolean; has_frozen?: boolean; frozen_intent_h?: number } {
-  return JSON.parse(host.nb_rt_form_status_json(form.handle));
+export function readFormStatus(form: Form): FormStatus {
+  const { host, scope } = current();
+  if (!scope.forms.has(form)) throw new HostFailure(-1);
+  const parsed: unknown = JSON.parse(host.nb_rt_form_status_json(form.handle));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new HostFailure(-3);
+  const raw = parsed as Record<string, unknown>;
+  if (typeof raw.error === "number") check(raw.error);
+  const intent = raw.frozen_intent_h;
+  const errors: unknown[] = Array.isArray(raw.field_errors) ? raw.field_errors : [];
+  const fieldErrors: { pointer: string; code: string }[] = [];
+  for (const entry of errors) {
+    if (!entry || typeof entry !== "object") continue;
+    const { pointer, code } = entry as Record<string, unknown>;
+    if (typeof pointer === "string" && /^(?:\/(?:[^~\/]|~[01])*)*$/u.test(pointer) &&
+      typeof code === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/u.test(code)) {
+      fieldErrors.push({ pointer, code });
+    }
+  }
+  return {
+    dirty: raw.dirty === true,
+    in_flight: raw.in_flight === true,
+    has_conflict: raw.has_conflict === true,
+    has_frozen: raw.has_frozen === true,
+    frozen_intent_h: typeof intent === "number" && Number.isInteger(intent) && intent > 0 && intent <= 0x7fffffff
+      ? intent : 0,
+    frozen_key_masked: typeof raw.frozen_key_masked === "string" ? raw.frozen_key_masked : "",
+    field_errors: fieldErrors,
+    secret_has_value: raw.secret_has_value === true,
+  };
 }
 
 function shorthand(action: string): Action {
   return () => {
-    const { host, scope } = actionContext();
+    const { scope } = actionContext();
     switch (action) {
       case "submit_edit": submitForm(implicitForm(scope)); break;
       case "conflict_reload": resolveConflict(implicitForm(scope), "reload"); break;
       case "conflict_keep": resolveConflict(implicitForm(scope), "rebase_keep"); break;
       case "conflict_cancel": resolveConflict(implicitForm(scope), "cancel"); break;
-      case "replay_frozen": resolveFrozen(status(host, implicitForm(scope)).frozen_intent_h ?? -1, "replay_same_key"); break;
-      case "reconcile_frozen": resolveFrozen(status(host, implicitForm(scope)).frozen_intent_h ?? -1, "reconcile_read"); break;
+      case "replay_frozen": resolveFrozen(readFormStatus(implicitForm(scope)).frozen_intent_h, "replay_same_key"); break;
+      case "reconcile_frozen": resolveFrozen(readFormStatus(implicitForm(scope)).frozen_intent_h, "reconcile_read"); break;
     }
   };
 }
@@ -231,7 +281,7 @@ function fieldForm(scope: Scope, props: Props): Form {
   return form;
 }
 
-function show(scope: Scope, host: Host, node: number, when: NonNullable<Props["when"]>) {
+function show(scope: Scope, host: Host, node: number, when: NonNullable<Props["when"]>, target: Props["form"]) {
   const visible = (value: boolean) => check(host.nb_rt_set_visible(node, Number(value)));
   if (typeof when !== "string") {
     valueBinding(scope, when, visible);
@@ -239,17 +289,25 @@ function show(scope: Scope, host: Host, node: number, when: NonNullable<Props["w
   }
   // Status can change in the host without a JS signal or a user action.
   let last: boolean | undefined;
-  scope.statusEffects.add(bind(scope, () => {
-    const value = scope.forms.size === 1 && status(host, implicitForm(scope))[when] === true;
+  scope.statusEffects.add(() => {
+    const form = typeof target === "string" ? scope.namedForms.get(target) : target;
+    if (target !== undefined && !form) throw new HostFailure(-3);
+    let value = false;
+    for (const candidate of form ? [form] : scope.forms) {
+      if (readFormStatus(candidate)[when]) {
+        value = true;
+        break;
+      }
+    }
     if (value !== last) {
       visible(value);
       last = value;
     }
-  }));
+  });
 }
 
 function keyPair(scope: Scope, key: Props["key"]): [number, number] {
-  if (key === undefined) return [++scope.nextKey, 0];
+  if (key === undefined) return [++scope.nextKey | 0, 0];
   const text = String(key);
   let lo = 2166136261;
   let hi = 5381;
@@ -257,7 +315,14 @@ function keyPair(scope: Scope, key: Props["key"]): [number, number] {
     lo = Math.imul(lo ^ text.charCodeAt(i), 16777619);
     hi = Math.imul(hi, 33) ^ text.charCodeAt(i);
   }
-  return [lo, hi || 1];
+  return [lo | 0, (hi | 0) || 1];
+}
+
+function textChildren(child: Child): string {
+  if (child == null || typeof child === "boolean") return "";
+  if (typeof child === "string" || typeof child === "number") return String(child);
+  if (Array.isArray(child)) return child.map(textChildren).join("");
+  throw new HostFailure(-3);
 }
 
 function mountTree(child: Child, root: number, parent: number, templates: ReadonlyMap<string, string | undefined>) {
@@ -274,14 +339,12 @@ function mountTree(child: Child, root: number, parent: number, templates: Readon
   }
   const { tag, props, children } = child;
   const [lo, hi] = keyPair(scope, props.key);
-  const style = read(props.styleId ?? 0);
-  let node: number;
   switch (tag) {
     case "VirtualList": {
       const id = props.templateId ?? props.id!;
-      const list = handle(host.nb_rt_mount_vlist(root, parent, lo, hi, id, props.viewportHeight ?? props.rowHeight!));
       const action = templates.get(id);
-      if (action) scope.actions.set(action, props.onAction ?? (() => {}));
+      if (action) scope.registerAction(action, props.onAction ?? (() => {}));
+      const list = handle(host.nb_rt_mount_vlist(root, parent, lo, hi, id, props.viewportHeight ?? props.rowHeight!));
       if (props.source !== undefined) valueBinding(scope, props.source, (value) => {
         if (typeof value === "number" || typeof value === "boolean") {
           check(host.nb_rt_vlist_set_synthetic_count(list, typeof value === "number" ? value : value ? 100000 : 0));
@@ -301,33 +364,31 @@ function mountTree(child: Child, root: number, parent: number, templates: Readon
       handle(host.nb_rt_bind_secret_field(root, parent, fieldForm(scope, props).handle, props.pointer!));
       return;
     case "Text":
-    case "Button": {
-      const text = props.text ?? props.label ?? children.join("");
-      const initial = String(read(text));
-      node = handle(host.nb_rt_create_text(root, parent, lo, hi, initial, style));
-      if (typeof text === "function") bind(scope, () => {
-        const value = String(read(text));
-        if (value !== initial || phase !== "mount") check(host.nb_rt_set_text(node, value));
-      });
-      if (tag === "Button") {
-        handle(host.nb_rt_register_action(root, node, props.action!));
-        scope.actions.set(props.action!, props.onAction ?? shorthand(props.action!));
-      }
-      break;
-    }
+    case "Button":
     case "Show":
-    case "Box":
-      node = handle(host.nb_rt_create_box(root, parent, lo, hi, style));
-      for (const nested of children) mountTree(nested, root, node, templates);
-      if (tag === "Show") show(scope, host, node, props.when!);
-      break;
+    case "Box": {
+      let node: number;
+      const style = mountValue(scope, props.styleId ?? 0, (value) => check(host.nb_rt_set_style(node, value)));
+      if (tag === "Button") {
+        scope.registerAction(props.action!, props.onAction ?? shorthand(props.action!));
+      }
+      if (tag === "Text" || tag === "Button") {
+        const fallback = textChildren(children.length ? children : props.children);
+        const text = props.text ?? props.label ?? fallback;
+        const source = typeof text === "function" ? () => String(text()) : String(text);
+        const initial = mountValue(scope, source, (value) => check(host.nb_rt_set_text(node, value)));
+        node = handle(host.nb_rt_create_text(root, parent, lo, hi, initial, style));
+        if (tag === "Button") handle(host.nb_rt_register_action(root, node, props.action!));
+      } else {
+        node = handle(host.nb_rt_create_box(root, parent, lo, hi, style));
+        for (const nested of children) mountTree(nested, root, node, templates);
+        if (tag === "Show") show(scope, host, node, props.when!, props.form);
+      }
+      return;
+    }
     default:
       throw new HostFailure(-3);
   }
-  if (typeof props.styleId === "function") bind(scope, () => {
-    const value = read(props.styleId!);
-    if (value !== style || phase !== "mount") check(host.nb_rt_set_style(node, value));
-  });
 }
 
 function clearScope(scope: Scope, host: Host) {
@@ -360,6 +421,7 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
   const manifest: Manifest = JSON.parse(manifestJson);
   const templates = new Map(manifest.templates.map((template) => [template.id, template.on_click_action]));
   const scopes = new Map<number, Scope>();
+  const actionScopes = new Map<string, Scope>();
   let host: Host | undefined;
 
   function run(scope: Scope, nextPhase: NonNullable<typeof phase>, apply: () => void) {
@@ -385,6 +447,7 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
     const scope = scopes.get(root);
     if (!scope || !host) return 0;
     scopes.delete(root);
+    for (const name of scope.actions.keys()) actionScopes.delete(name);
     return clearScope(scope, host);
   }
 
@@ -412,25 +475,32 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
       const scope: Scope = {
         actions: new Map(), forms: new Set(), namedForms: new Map(),
         effects: new Set(), dirty: new Set(), statusEffects: new Set(), nextKey: 0,
+        registerAction(name, action) {
+          // The host passes a frame generation without a scope handle.
+          if (actionScopes.has(name)) throw new HostFailure(-3);
+          scope.actions.set(name, action);
+        },
       };
-      const result = run(scope, "mount", () => mountTree(setup(), root, parent, templates));
-      if (result === 0) scopes.set(root, scope);
-      else clearScope(scope, host);
+      const result = run(scope, "mount", () => {
+        mountTree(setup(), root, parent, templates);
+        for (const update of scope.statusEffects) update();
+      });
+      if (result === 0) {
+        scopes.set(root, scope);
+        for (const name of scope.actions.keys()) actionScopes.set(name, scope);
+      } else clearScope(scope, host);
       return result;
     },
     dispatch(actionName: string, payload: string, generation: number) {
       if (phase) return -6;
-      for (const scope of scopes.values()) {
-        const action = scope.actions.get(actionName);
-        if (action) return run(scope, "action", () => action(actionName, payload, generation));
-      }
-      return -1;
+      const scope = actionScopes.get(actionName);
+      const action = scope?.actions.get(actionName);
+      return scope && action ? run(scope, "action", () => action(actionName, payload, generation)) : -1;
     },
     flush() {
       if (phase) return -6;
       for (const scope of scopes.values()) {
         const result = run(scope, "flush", () => {
-          for (const effect of scope.statusEffects) scope.dirty.add(effect);
           for (const effect of [...scope.dirty]) {
             scope.dirty.delete(effect);
             try {
@@ -440,6 +510,7 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
               throw error;
             }
           }
+          for (const update of scope.statusEffects) update();
         });
         if (result) return result;
       }

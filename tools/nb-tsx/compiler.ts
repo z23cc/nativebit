@@ -24,16 +24,48 @@ export class TypeFailure extends Error {
   }
 }
 
+const tsSource = /\.(?:ts|tsx|mts|cts)$/;
+const scheme = /^[a-z][a-z0-9+.-]*:/i;
+
 async function typeGate(entry: string, config: string) {
-  const result = Bun.spawnSync([process.execPath, "check", "--no-script", "-p", config, "--listFiles", "--strict", "true", "--exactOptionalPropertyTypes", "true", "--noCheck", "false"]);
+  const result = Bun.spawnSync([
+    process.execPath, "check", "--no-script", "-p", config, "--listFiles",
+    "--strict", "true", "--exactOptionalPropertyTypes", "true", "--noCheck", "false",
+    "--lib", "es2023", "--allowJs", "false", "--checkJs", "false",
+  ]);
   const stdout = decoder.decode(result.stdout);
   const stderr = decoder.decode(result.stderr);
-  if (result.exitCode !== 0) {
-    // The checker emits its file inventory alongside diagnostics with --listFiles.
-    throw new TypeFailure(stdout.replace(/^\/[^\r\n]*\.[cm]?[jt]sx?\r?\n/gm, ""), stderr, entry);
+  const lines = stdout.split(/(?<=\n)/);
+  const inventory = lines.map((line) => line.trimEnd()).filter((path) =>
+    isAbsolute(path) && /\.[cm]?[jt]sx?$/.test(path));
+  const checked = new Set(await Promise.all(inventory.map((path) => realpath(path).catch(() => path))));
+  // Scan the original files even if an unused suppression made the checker fail.
+  for (const path of new Set([entry, ...checked])) {
+    if (!tsSource.test(path)) throw new Diagnostic(path, "", 0, 301, "only checked TypeScript sources are supported");
+    const source = await Bun.file(path).text();
+    let parser: Parser;
+    try {
+      parser = new Parser(path, source, path.endsWith(".tsx"));
+    } catch (error) {
+      if (result.exitCode === 0) throw error;
+      continue;
+    }
+    if (result.exitCode === 0 && /\.d\.[cm]?ts$/.test(path)) parser.auditTypeSyntax();
+    for (const comment of parser.comments) {
+      const suppression = /@ts-(ignore|expect-error|nocheck)\b/i.exec(comment.text);
+      if (suppression) parser.fail(comment.start + suppression.index, 301, "TypeScript suppression directives are forbidden");
+    }
   }
-  const paths = stdout.split(/\r?\n/).filter((path) => isAbsolute(path) && /\.[cm]?[jt]sx?$/.test(path));
-  const checked = new Set(await Promise.all(paths.map((path) => realpath(path).catch(() => path))));
+  if (result.exitCode !== 0) {
+    const diagnostics = lines.filter((line) => {
+      const path = line.trimEnd();
+      return !path.startsWith("bundled:///libs/") && !inventory.includes(path);
+    }).join("");
+    throw new TypeFailure(diagnostics, stderr, entry);
+  }
+  if (lines.some((line) => /^bundled:\/\/\/libs\/lib\.(?:dom|webworker|scripthost)/.test(line))) {
+    throw new Diagnostic(entry, "", 0, 301, "browser and worker type libraries are forbidden");
+  }
   if (!checked.has(entry)) throw new Diagnostic(entry, "", 0, 401, "entry is outside the checked project");
   return checked;
 }
@@ -73,15 +105,21 @@ export async function compile(options: Options) {
           builder.onLoad({ filter: /.*/, namespace: "nbtsx" },
             () => ({ contents: bundleEntry(entry, options.exportName, options.contractSha256 ?? ""), loader: "js" }));
           builder.onResolve({ filter: /^@nativebit\/tsx$/ }, () => ({ path: runtimeFile }));
+          builder.onResolve({ filter: scheme }, ({ path, importer }) => {
+            const error = new Diagnostic(importer || entry, "", 0, 301,
+              `non-file module specifier is forbidden: ${path}`);
+            failures.push(error);
+            throw error;
+          });
           builder.onLoad({ filter: /.*/, namespace: "file" }, async ({ path }) => {
             if (path === runtimeFile) return { contents: await Bun.file(path).text(), loader: "ts" };
             try {
-              if (!checked.has(await realpath(path)) || /(?:^|\/)node_modules\//.test(path)) {
+              if (!tsSource.test(path) || !checked.has(await realpath(path)) || /(?:^|\/)node_modules\//.test(path)) {
                 throw new Diagnostic(path, "", 0, 301, "bundle sources must belong to the checked project");
               }
               const source = await Bun.file(path).text();
-              const parser = new Parser(path, source, path.endsWith("x"));
-              return { contents: lower(parser, contract, templates), loader: /\.[cm]?tsx?$/.test(path) ? "ts" : "js" };
+              const parser = new Parser(path, source, path.endsWith(".tsx"));
+              return { contents: lower(parser, contract, templates), loader: "ts" };
             } catch (error) {
               if (error instanceof Diagnostic) failures.push(error);
               throw error;

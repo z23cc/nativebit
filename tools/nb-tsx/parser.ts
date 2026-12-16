@@ -1,7 +1,7 @@
 export type Code = 101 | 102 | 201 | 202 | 301 | 401;
 
 export class Diagnostic extends Error {
-  constructor(file: string, source: string, offset: number, code: Code, message: string) {
+  constructor(file: string, source: string, offset: number, readonly code: Code, message: string) {
     const lines = source.slice(0, offset).split(/\r\n|[\n\r\u2028\u2029]/);
     super(`${file}:${lines.length}:${lines.at(-1)!.length + 1}: error NBTSX-${code}: ${message}`);
   }
@@ -12,6 +12,7 @@ export interface Token {
   text: string;
   start: number;
   end: number;
+  interpolations?: Expression[];
 }
 
 export interface Expression {
@@ -48,6 +49,9 @@ export class Parser {
   readonly tokens: Token[] = [];
   readonly elements = new Map<number, Element>();
   readonly groups: Token[][] = [];
+  readonly comments: Token[] = [];
+  readonly parens: { start: number; end: number; tokens: Token[] }[] = [];
+  readonly blocks: { start: number; end: number; tokens: Token[] }[] = [];
 
   constructor(readonly file: string, readonly source: string, private readonly tsx: boolean) {
     this.scan(this.tokens);
@@ -55,6 +59,28 @@ export class Parser {
 
   fail(offset: number, code: Code, message: string): never {
     throw new Diagnostic(this.file, this.source, offset, code, message);
+  }
+
+  isPropertyKey(token: Token): boolean {
+    return this.blocks.some((block) =>
+      block.tokens.some((item, index) => item === token &&
+        block.tokens[index + 1]?.text === ":" && (index === 0 || block.tokens[index - 1]?.text === ",") &&
+        !this.parens.some((param) => param.start > block.start &&
+          param.start < token.start && param.end > token.start)));
+  }
+
+  auditTypeSyntax() {
+    for (const group of this.groups) {
+      for (const [i, token] of group.entries()) {
+        if (token.kind !== "word" || token.text !== "any") continue;
+        const previous = group[i - 1];
+        const member = previous?.text === "." || previous?.text === "?.";
+        if (!member && !this.isPropertyKey(token)) {
+          this.fail(previous?.text === "as" ? previous.start : token.start, 301,
+            "explicit any is forbidden in a restricted TSX project");
+        }
+      }
+    }
   }
 
   private at() {
@@ -70,10 +96,14 @@ export class Parser {
       if (/\s/.test(this.at())) {
         this.pos++;
       } else if (comments && this.starts("//")) {
+        const start = this.pos;
         while (this.at() && !/[\n\r\u2028\u2029]/.test(this.at())) this.pos++;
+        this.comments.push(this.token("opaque", start));
       } else if (comments && this.starts("/*")) {
+        const start = this.pos;
         const end = this.source.indexOf("*/", this.pos + 2);
         this.pos = end < 0 ? this.source.length : end + 2;
+        this.comments.push(this.token("opaque", start));
       } else {
         break;
       }
@@ -86,6 +116,7 @@ export class Parser {
 
   private quoted(quote: string, interpolate: boolean): Token {
     const start = this.pos++;
+    const interpolations: Expression[] = [];
     while (this.at()) {
       if (this.at() === quote) {
         this.pos++;
@@ -95,12 +126,13 @@ export class Parser {
         this.pos += 2;
       } else if (quote === "`" && this.starts("${")) {
         this.pos++;
-        this.expression();
+        interpolations.push(this.expression());
       } else {
         this.pos++;
       }
     }
-    return this.token(quote === "`" ? "opaque" : "string", start);
+    const token = this.token(quote === "`" ? "opaque" : "string", start);
+    return interpolations.length ? { ...token, interpolations } : token;
   }
 
   private regex(): Token | undefined {
@@ -124,7 +156,7 @@ export class Parser {
     return undefined;
   }
 
-  private scan(tokens: Token[], until?: string) {
+  private scan(tokens: Token[], until?: string, typeAngles = false) {
     this.groups.push(tokens);
     if (this.pos === 0 && this.starts("#!")) {
       while (this.at() && !/[\n\r]/.test(this.at())) this.pos++;
@@ -135,13 +167,13 @@ export class Parser {
       if (!char || char === until) return;
       const start = this.pos;
       const prev = tokens.at(-1);
-      const prefix = !prev || /^(?:[=({\[;,!:?]|=>|return|yield|case|throw|else|do|await|&&|\|\||\?\?|[+*-])$/.test(prev.text);
+      const prefix = !prev || /^(?:[=({\[;,!:?]|=>|return|yield|case|throw|else|do|await|typeof|void|delete|in|instanceof|&&|\|\||\?\?|[+*-])$/.test(prev.text);
       if (char === "'" || char === '"' || char === "`") {
         tokens.push(this.quoted(char, true));
       } else if (
-        this.tsx && (prefix || this.afterControl(tokens)) && char === "<" &&
+        this.tsx && !typeAngles && (prefix || this.afterControl(tokens)) && char === "<" &&
         (wordStart(this.source[start + 1] ?? "") || this.source[start + 1] === ">") &&
-        !/^<[\w$]+\s*(?:,|extends\s+[^=>])/.test(this.source.slice(start))
+        !/^<[\w$]+\s*(?:,|extends\s+[^=>]|>\s*\([^<>]*?\)\s*=>)/.test(this.source.slice(start))
       ) {
         this.element();
         tokens.push(this.token("opaque", start));
@@ -163,13 +195,15 @@ export class Parser {
         const number = /^(?:0[xob][\da-f_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:e[+-]?[\d_]+)?)/i.exec(this.source.slice(start));
         this.pos += number![0].length;
         tokens.push(this.token("number", start));
-      } else if (char === "(" || char === "[" || char === "{") {
+      } else if (char === "(" || char === "[" || char === "{" || (typeAngles && char === "<")) {
         this.punct(tokens);
         const inner: Token[] = [];
-        const close = char === "(" ? ")" : char === "[" ? "]" : "}";
-        this.scan(inner, close);
+        const close = char === "(" ? ")" : char === "[" ? "]" : char === "<" ? ">" : "}";
+        this.scan(inner, close, typeAngles);
         for (const token of inner) tokens.push(token);
         if (this.at() === close) this.punct(tokens);
+        if (char === "{" && !typeAngles) this.blocks.push({ start, end: this.pos, tokens: inner });
+        if (char === "(" && !typeAngles) this.parens.push({ start, end: this.pos, tokens: inner });
       } else {
         this.punct(tokens);
       }
@@ -190,7 +224,7 @@ export class Parser {
 
   private punct(tokens: Token[]) {
     const start = this.pos;
-    const compound = ["...", "=>", "?.", "&&", "||", "??"].find((p) => this.starts(p));
+    const compound = ["...", "===", "!==", "=>", "?.", "&&", "||", "??", "==", "!=", "<=", ">="].find((p) => this.starts(p));
     this.pos += compound?.length ?? 1;
     tokens.push(this.token("punct", start));
   }
@@ -218,7 +252,7 @@ export class Parser {
     const children: Element["children"] = [];
     if (this.at() === "<") {
       this.pos++;
-      this.scan(typeArgs, ">");
+      this.scan(typeArgs, ">", true);
       this.pos++;
     }
     this.space();

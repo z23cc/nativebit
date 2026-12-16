@@ -964,12 +964,28 @@ pub fn RuntimeHost::vlist_handle_by_template(
   self : RuntimeHost,
   template_id : String,
 ) -> Int32? {
-  for h in self.vlist_handles() {
-    if self.list_rec(h) is Some(rec) && rec.template_id == template_id {
-      return Some(h)
-    }
-  }
-  None
+  self.table.find_live(obj => {
+    obj is ListObj(rec) &&
+    rec.template_id == template_id &&
+    rec.list.node().is_alive()
+  })
+}
+
+///|
+/// The live text node script created with `style_id`, the lowest slot first
+/// when several are. A host can own the text of a node script mounted with a
+/// style only it uses. `None` once its scope is disposed.
+pub fn RuntimeHost::text_handle_by_style(
+  self : RuntimeHost,
+  style_id : Int32,
+) -> Int32? {
+  self.table.find_live(obj => {
+    obj is NodeObj(rec) &&
+    rec.is_text &&
+    rec.field is None &&
+    rec.style_id == style_id &&
+    rec.node.is_alive()
+  })
 }
 
 ///|

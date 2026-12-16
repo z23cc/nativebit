@@ -195,10 +195,12 @@ export async function instantiateTsxApp(bytes, {
  *  Frames are scheduled only on demand: input, wake(), or a step that asks for
  *  another. beforeStep runs ahead of every step, so the page can feed the
  *  module what arrived since the last one; returning true asks for one more
- *  frame. rafCount counts the frames scheduled.
+ *  frame. afterStep runs once a step is through, so the page can act on what
+ *  it left (send its requests, arm a timer) without another frame. Their
+ *  exceptions go to onError. rafCount counts the frames scheduled.
  */
 export async function startTsxApp(canvas, mirror, wasmURL, {
-  app, templatesJson, forceTextarea = false, onError, beforeStep,
+  app, templatesJson, forceTextarea = false, onError, beforeStep, afterStep,
 } = {}) {
   const view = canvas.ownerDocument.defaultView;
   const response = await view.fetch(wasmURL);
@@ -228,13 +230,24 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
   function resize() {
     if (size().some((value, index) => value !== lastSize[index])) wake();
   }
+  // A page hook's exception is the page's: it is reported and never read as
+  // a session failure. A hook may dispose the app.
+  function hook(fn) {
+    try {
+      return fn() === true;
+    } catch (error) {
+      reportError(error);
+      return false;
+    }
+  }
   function step() {
     pending = 0;
     if (disposed) return;
     lastSize = size();
+    const more = beforeStep ? hook(beforeStep) : false;
+    if (disposed) return;
     stepping = true;
     try {
-      const more = beforeStep?.() === true;
       const demand = session.step(...lastSize);
       if (demand < 0) reportError(Object.assign(new Error("TSX step refused (" + demand + ")"), { code: demand }));
       if (demand > 0 || more) wake();
@@ -248,6 +261,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
       stepping = false;
       if (disposed) release();
     }
+    if (!disposed && afterStep) hook(afterStep);
   }
 
   function watchScale() {

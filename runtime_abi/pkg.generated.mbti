@@ -179,6 +179,7 @@ pub fn RuntimeHost::state(Self) -> HostState
 pub fn RuntimeHost::sync_forms(Self) -> Unit
 pub fn RuntimeHost::take_platform_actions(Self) -> Array[@signal.HostAction]
 pub fn RuntimeHost::templates(Self) -> RowTemplateTable?
+pub fn RuntimeHost::text_handle_by_style(Self, Int32) -> Int32?
 pub fn RuntimeHost::vlist_handle_by_template(Self, String) -> Int32?
 pub fn RuntimeHost::vlist_handles(Self) -> Array[Int32]
 

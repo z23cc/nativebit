@@ -408,8 +408,23 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         nb_rt_open_form(...args) { return form = host.nb_rt_open_form(...args); },
       }, meta);
       app.dispatch = (...args) => { action = args; return dispatch(...args); };
-      const order = [], demands = [];
-      let requestExtraFrame = false;
+      const order = [], demands = [], errors = [];
+      let requestExtraFrame = false, nextBefore, nextAfter;
+      const beforeStep = () => {
+        order.push("before");
+        const job = nextBefore;
+        nextBefore = undefined;
+        job?.();
+        if (!requestExtraFrame) return;
+        requestExtraFrame = false;
+        return true;
+      };
+      const afterStep = () => {
+        order.push("after");
+        const job = nextAfter;
+        nextAfter = undefined;
+        job?.();
+      };
       const instantiate = WebAssembly.instantiate;
       WebAssembly.instantiate = async (...args) => {
         const { exports } = await instantiate(...args);
@@ -427,12 +442,7 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
       try {
         session = await startTsxApp(canvas, mirror, "/smoke.wasm", {
           app, templatesJson, forceTextarea: true,
-          beforeStep() {
-            order.push("before");
-            if (!requestExtraFrame) return;
-            requestExtraFrame = false;
-            return true;
-          },
+          beforeStep, afterStep, onError: error => errors.push(error),
         });
       } finally {
         WebAssembly.instantiate = instantiate;
@@ -479,9 +489,10 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
           events, revoked, externalTitle: externalTitle.length,
           secretPaste: [paste.defaultPrevented, stored.secret_has_value, document.querySelector("[data-nb-ime]").value],
           painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
-        if (order.length === 0 || order.some((entry, i) => entry !== (i % 2 ? "step" : "before")) ||
-            order.length !== demands.length * 2) {
-          throw new Error("beforeStep must run immediately before every step, including mount");
+        const sequence = ["before", "step", "after"];
+        if (order.length === 0 || order.some((entry, i) => entry !== sequence[i % 3]) ||
+            order.length !== demands.length * 3) {
+          throw new Error("expected beforeStep, step, afterStep for every step, including mount");
         }
         document.activeElement.blur();
         await frame();
@@ -496,10 +507,68 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         await new Promise(resolve => setTimeout(resolve, 300));
         result.beforeStep = {
           scheduled: idleRafs - scheduled,
-          order: order.slice(stepped * 2),
+          order: order.slice(stepped * 3),
           demands: demands.slice(stepped),
           idleRafs: session.rafCount - idleRafs,
         };
+        const throwError = message => () => { throw new Error(message); };
+        const runFrame = async () => {
+          session.wake();
+          await frame();
+        };
+        const assertLive = label => {
+          if (session.stat(6) <= 0) throw new Error(label + " disposed the app");
+        };
+        const afterNormal = demands.length;
+        nextBefore = throwError("before hook");
+        await runFrame();
+        assertLive("before hook");
+        if (demands.length !== afterNormal + 1 || order.at(-1) !== "after") {
+          throw new Error("a throwing beforeStep must still be followed by step and afterStep");
+        }
+
+        const recovered = order.length;
+        if (!session.enqueue(throwError("recoverable drain"))) throw new Error("enqueue refused");
+        await frame();
+        if (order.slice(recovered).join(",") !== "before,step,after" ||
+            errors.at(-1)?.message !== "recoverable drain") {
+          throw new Error("afterStep must run after a recoverable step");
+        }
+        nextBefore = throwError("before hook after recoverable error");
+        await runFrame();
+        assertLive("before hook after recoverable error");
+
+        nextAfter = throwError("after hook");
+        await runFrame();
+        assertLive("after hook");
+        const resumed = demands.length;
+        await runFrame();
+        if (demands.length !== resumed + 1) throw new Error("the next frame did not run");
+
+        const beforeDisposal = order.length;
+        nextBefore = () => session.dispose();
+        await runFrame();
+        if (session.stat(6) !== 0 || order.slice(beforeDisposal).join(",") !== "before") {
+          throw new Error("disposing from beforeStep must skip step and afterStep");
+        }
+
+        const { default: freshApp } = await import("/bundle.mjs#after-dispose");
+        let afterCalls = 0;
+        const afterDisposal = await startTsxApp(canvas, mirror, "/smoke.wasm", {
+          app: freshApp, templatesJson, forceTextarea: true, onError: error => errors.push(error),
+          afterStep() {
+            afterCalls++;
+            if (afterCalls === 2) afterDisposal.dispose();
+          },
+        });
+        try {
+          afterDisposal.wake();
+          await frame();
+          if (afterCalls !== 2 || afterDisposal.stat(6) !== 0) {
+            throw new Error("disposing from afterStep must close the app");
+          }
+        } finally { afterDisposal.dispose(); }
+        result.hookErrors = errors.map(error => [error.message, error.code ?? null]);
         return result;
       } finally { session.dispose(); }
     })()`;
@@ -534,11 +603,14 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
       scroll: { frames: 241, calls: 0, entries: 0 }, action: ["select_task", "syn-240", 1],
       clickEntries: 1, events: [{ event: "changed", data: "refresh", id: "browser-cursor" }],
       revoked: 403, externalTitle: 33_000, secretPaste: [true, true, ""],
-      beforeStep: { scheduled: 2, order: ["before", "step", "before", "step"], demands: [0, 0], idleRafs: 0 } });
+      beforeStep: { scheduled: 2, order: ["before", "step", "after", "before", "step", "after"],
+        demands: [0, 0], idleRafs: 0 },
+      hookErrors: [["before hook", null], ["recoverable drain", null],
+        ["before hook after recoverable error", null], ["after hook", null]] });
     assert.deepEqual(browserRequests, [["Bearer browser-token", undefined],
       ["Bearer browser-token", "browser-cursor"]]);
   });
-  console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v5 DOM, fetch-SSE, beforeStep and idle rAF)`);
+  console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v5 DOM, fetch-SSE, step hooks and idle rAF)`);
 }
 
 const directory = await mkdtemp(join(tmpdir(), "nativebit-web-tsx-"));

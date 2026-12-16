@@ -1,0 +1,151 @@
+///|
+/// Lexical ownership tree.
+///
+/// Every reactive computation, every `Scene` node and every cleanup belongs to
+/// exactly one `Scope`. `dispose` cascades into the children first, then runs
+/// the cleanups in reverse registration order, so a subtree releases its
+/// `Scene` nodes before the handles that reference them go away.
+///
+/// A disposed scope unlinks itself from its parent explicitly. Without that, a
+/// long-lived parent accumulates one dead entry per mount/unmount cycle and the
+/// zero-leak gate never comes back to its baseline.
+pub struct Scope {
+  priv graph : Graph
+  priv children : Array[Scope]
+  priv cleanups : Array[() -> Unit]
+  priv nodes : Array[Node]
+  priv mut parent : Scope?
+  priv mut disposed : Bool
+}
+
+///|
+pub fn Scope::root(graph : Graph) -> Scope {
+  graph.live_scopes = graph.live_scopes + 1
+  {
+    graph,
+    children: [],
+    cleanups: [],
+    nodes: [],
+    parent: None,
+    disposed: false,
+  }
+}
+
+///|
+pub fn Scope::graph(self : Scope) -> Graph {
+  self.graph
+}
+
+///|
+/// Opens a child scope. A child of an already disposed scope is born disposed
+/// and unattached, so a late callback cannot resurrect a torn-down branch.
+pub fn Scope::child(self : Scope) -> Scope {
+  if self.disposed {
+    return {
+      graph: self.graph,
+      children: [],
+      cleanups: [],
+      nodes: [],
+      parent: None,
+      disposed: true,
+    }
+  }
+  let c : Scope = {
+    graph: self.graph,
+    children: [],
+    cleanups: [],
+    nodes: [],
+    parent: Some(self),
+    disposed: false,
+  }
+  self.graph.live_scopes = self.graph.live_scopes + 1
+  self.children.push(c)
+  c
+}
+
+///|
+pub fn Scope::is_disposed(self : Scope) -> Bool {
+  self.disposed
+}
+
+///|
+pub fn Scope::child_count(self : Scope) -> Int32 {
+  self.children.length()
+}
+
+///|
+/// Registers a teardown. Running it immediately on a disposed scope is the
+/// honest behaviour: the resource it releases has no owner left to release it.
+pub fn Scope::on_cleanup(self : Scope, f : () -> Unit) -> Unit {
+  if self.disposed {
+    f()
+    return
+  }
+  self.cleanups.push(f)
+}
+
+///|
+pub fn Scope::dispose(self : Scope) -> Unit {
+  if self.disposed {
+    return
+  }
+  self.disposed = true
+  self.graph.live_scopes = self.graph.live_scopes - 1
+  // Unlink from the parent before anything else, so a parent that outlives many
+  // mount/unmount cycles does not grow one dead child entry per cycle.
+  if self.parent is Some(p) {
+    if p.children.search_by(c => physical_equal(c, self)) is Some(i) {
+      p.children.remove(i) |> ignore
+    }
+  }
+  self.parent = None
+  // Computations die before the cleanups run: a queued effect must be off the
+  // graph's pending list before a cleanup frees the `Scene` node it writes to.
+  for node in self.nodes {
+    node.dispose()
+  }
+  self.nodes.clear()
+  // Snapshot first: each child unlinks itself from `children` as it disposes.
+  let kids = self.children.copy()
+  self.children.clear()
+  for i = kids.length() - 1; i >= 0; i = i - 1 {
+    kids[i].parent = None
+    kids[i].dispose()
+  }
+  for i = self.cleanups.length() - 1; i >= 0; i = i - 1 {
+    self.cleanups[i]()
+  }
+  self.cleanups.clear()
+}
+
+///|
+/// Registers an effect owned by this scope.
+///
+/// It runs once straight away to collect its dependencies — unless a frame is
+/// in flight, in which case it is queued and runs in the next `begin_frame`
+/// that opens the write window. That is the whole rule that keeps a `Retry`
+/// from seeing a `Scene` write it never encoded.
+pub fn Scope::effect(self : Scope, body : () -> Unit) -> Unit {
+  if self.disposed {
+    return
+  }
+  let node : Node = {
+    graph: self.graph,
+    id: self.graph.alloc_id(),
+    state: Dirty,
+    sources: [],
+    out: None,
+    run: () => (),
+    is_effect: true,
+    disposed: false,
+    queued: false,
+  }
+  node.run = body
+  self.nodes.push(node)
+  if self.graph.write_gate_closed {
+    self.graph.enqueue(node)
+  } else {
+    node.execute()
+    self.graph.effect_runs = self.graph.effect_runs + 1
+  }
+}

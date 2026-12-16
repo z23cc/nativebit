@@ -334,7 +334,7 @@ The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) 
 
 ## Package Layout
 
-The root, `cmd/main`, `engine`, `element`, `headless`, `base`, `http`, `dock`, `workspace`, `filetree`, `streams`, `editor`, `terminal`, `examples/workbench_app`, `examples/gallery_app`, `examples/logviewer_app` and `examples/explorer_app` target `wasm`, `wasm-gc`, `js` and `native`.
+The root, `cmd/main`, `engine`, `element`, `headless`, `signal`, `base`, `http`, `dock`, `workspace`, `filetree`, `streams`, `editor`, `terminal`, `examples/workbench_app`, `examples/gallery_app`, `examples/logviewer_app` and `examples/explorer_app` target `wasm`, `wasm-gc`, `js` and `native`.
 
 | Directory | Responsibility |
 |---|---|
@@ -342,6 +342,7 @@ The root, `cmd/main`, `engine`, `element`, `headless`, `base`, `http`, `dock`, `
 | [engine](engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
 | [element](element/) | Declarative elements, application runtime, host commands, replaceable task handles, accessibility snapshots, inspection and script replay |
 | [headless](headless/) | Controlled activation, roving focus and accessibility roles for custom skins |
+| [signal](signal/) | Fine-grained signals, memos, scopes, order-preserving control flow, virtual list binding and the frame driver that writes straight into the retained scene |
 | [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, searchable comboboxes, popovers, dialogs, tooltips, toasts, text inputs, menus, command palette, lists, grid, tree, data grid, split pane, slider, progress, images, inspector, themes and code documents |
 | [http](http/) | Portable request validation, JSON diagnostics, formatting and response types |
 | [dock](dock/) and [workspace](workspace/) | Split panes, tab groups, layout validation and workspace snapshots |
@@ -374,9 +375,9 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 In local tests of [Phase 9.3](https://github.com/z23cc/nativebit/actions/runs/49465397765), Wasm, Wasm-GC and JS each passed all 590 portable tests in both Debug and Release. Native passed 573. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
 
 ```sh
-moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element headless base http dock workspace filetree streams editor terminal examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
-moon test --target all --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/dock -p z23cc/nativebit/workspace -p z23cc/nativebit/filetree -p z23cc/nativebit/streams -p z23cc/nativebit/editor -p z23cc/nativebit/terminal -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
-moon test --target all --release --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/dock -p z23cc/nativebit/workspace -p z23cc/nativebit/filetree -p z23cc/nativebit/streams -p z23cc/nativebit/editor -p z23cc/nativebit/terminal -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
+moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element headless signal base http dock workspace filetree streams editor terminal examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
+moon test --target all --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/signal -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/dock -p z23cc/nativebit/workspace -p z23cc/nativebit/filetree -p z23cc/nativebit/streams -p z23cc/nativebit/editor -p z23cc/nativebit/terminal -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
+moon test --target all --release --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/signal -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/dock -p z23cc/nativebit/workspace -p z23cc/nativebit/filetree -p z23cc/nativebit/streams -p z23cc/nativebit/editor -p z23cc/nativebit/terminal -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
 python3 scripts/check_core_semantic_purity.py
 python3 scripts/check_wire_abi_parity.py
 python3 scripts/test_nativebit.py -v

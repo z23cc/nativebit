@@ -1,0 +1,172 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/signal"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+}
+
+// Values
+pub fn for_each_in(Scope, NodeHandle, () -> Array[UInt64], (Scope, UInt64) -> NodeHandle) -> Unit
+
+pub fn mount_virtual_list(Scope, NodeHandle, UInt64, row_h~ : Double, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, stride? : Int32, overscan? : Int32) -> VirtualListHandle
+
+pub let proposal_node_budget : Int32
+
+pub fn show_in(Scope, NodeHandle, () -> Bool, (Scope) -> NodeHandle) -> Unit
+
+pub fn virtual_list_row_key(UInt64, Int32) -> UInt64
+
+pub fn virtual_list_window(Int32, Int32, Double, Double, overscan? : Int32, stride? : Int32) -> (Int32, Int32)
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum FrameOutcome {
+  Staged(Int32)
+  HeldForRetry
+  NoRoot
+  EncodeFailed
+}
+
+pub(all) enum FramePhase {
+  Idle
+  InFlight
+}
+
+pub struct Graph {
+  // private fields
+}
+pub fn Graph::batch(Self, () -> Unit) -> Unit
+pub fn Graph::flush(Self) -> Int32
+pub fn Graph::flushes(Self) -> Int32
+pub fn Graph::is_write_gate_closed(Self) -> Bool
+pub fn Graph::live_scopes(Self) -> Int32
+pub fn Graph::live_subscriptions(Self) -> Int32
+pub fn Graph::new() -> Self
+pub fn Graph::pending_effects(Self) -> Int32
+pub fn Graph::total_effect_runs(Self) -> Int32
+pub fn[T] Graph::untrack(Self, () -> T) -> T
+
+pub struct Memo[T] {
+  // private fields
+}
+pub fn[T] Memo::computations(Self[T]) -> Int32
+pub fn[T] Memo::get(Self[T]) -> T
+pub fn[T] Memo::peek(Self[T]) -> T
+pub fn[T] Memo::subscriber_count(Self[T]) -> Int32
+
+pub struct NodeHandle {
+  // private fields
+}
+pub fn NodeHandle::append(Self, Self) -> Bool
+pub fn NodeHandle::bind_action(Self, () -> (Int32, Int32)) -> Unit
+pub fn NodeHandle::bind_code_spans(Self, () -> Array[@engine.TextSpan]?) -> Unit
+pub fn NodeHandle::bind_control_flags(Self, () -> UInt32) -> Unit
+pub fn NodeHandle::bind_focus_scope(Self, () -> UInt32) -> Unit
+pub fn NodeHandle::bind_keymap(Self, () -> (Array[UInt32], Array[UInt32]), action? : (Int32, Int32)) -> Unit
+pub fn NodeHandle::bind_layout(Self, () -> @engine.LayoutStyle) -> Unit
+pub fn NodeHandle::bind_paint(Self, () -> @engine.PaintStyle?) -> Unit
+pub fn NodeHandle::bind_style_deltas(Self, () -> Array[@engine.StateDelta]) -> Unit
+pub fn NodeHandle::bind_text(Self, () -> String) -> Unit
+pub fn NodeHandle::box(Scope, @engine.Scene, UInt64, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> Self
+pub fn NodeHandle::id(Self) -> @engine.StableId
+pub fn NodeHandle::is_alive(Self) -> Bool
+pub fn NodeHandle::scene(Self) -> @engine.Scene
+pub fn NodeHandle::scope(Self) -> Scope
+pub fn NodeHandle::text(Scope, @engine.Scene, UInt64, String, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> Self
+pub fn NodeHandle::write_layout(Self, @engine.LayoutStyle) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ProposalSpec {
+  key : UInt64
+  want_layer : Bool
+  want_modal_inert_floor : Bool
+  want_focus_trap : Bool
+  want_root_overflow : @engine.Overflow?
+  rows : Array[String]
+}
+pub fn ProposalSpec::benign(UInt64, Array[String]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RejectReason {
+  LayerRequested
+  ModalInertFloorRequested
+  FocusTrapRequested
+  RootClipCancelled
+  NodeBudgetExceeded(Int32, Int32)
+  FrameInFlight
+}
+
+pub struct SceneDriver {
+  // private fields
+}
+pub fn SceneDriver::accepted_frames(Self) -> Int32
+pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
+pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
+pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
+pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
+pub fn SceneDriver::graph(Self) -> Graph
+pub fn SceneDriver::held_frames(Self) -> Int32
+pub fn SceneDriver::layout_runs(Self) -> Int32
+pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle
+pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
+pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
+pub fn SceneDriver::phase(Self) -> FramePhase
+pub fn SceneDriver::proposal_scope(Self) -> Scope?
+pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
+pub fn SceneDriver::revoke_proposal(Self) -> Bool
+pub fn SceneDriver::root(Self) -> NodeHandle?
+pub fn SceneDriver::root_scope(Self) -> Scope
+pub fn SceneDriver::scene(Self) -> @engine.Scene
+pub fn SceneDriver::staged_frames(Self) -> Int32
+pub fn SceneDriver::staged_packet_digest(Self) -> UInt64
+pub fn SceneDriver::staged_packet_len(Self) -> Int32
+pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle) -> Unit
+pub fn SceneDriver::viewport(Self) -> (Float, Float)
+
+pub struct Scope {
+  // private fields
+}
+pub fn Scope::child(Self) -> Self
+pub fn Scope::child_count(Self) -> Int32
+pub fn Scope::dispose(Self) -> Unit
+pub fn Scope::effect(Self, () -> Unit) -> Unit
+pub fn Scope::graph(Self) -> Graph
+pub fn Scope::is_disposed(Self) -> Bool
+pub fn[T : Eq] Scope::memo(Self, () -> T) -> Memo[T]
+pub fn Scope::on_cleanup(Self, () -> Unit) -> Unit
+pub fn Scope::root(Graph) -> Self
+pub fn[T] Scope::signal(Self, T) -> Signal[T]
+
+pub struct Signal[T] {
+  // private fields
+}
+pub fn[T] Signal::get(Self[T]) -> T
+pub fn[T] Signal::peek(Self[T]) -> T
+pub fn[T] Signal::set(Self[T], T) -> Unit
+pub fn[T : Eq] Signal::set_if_changed(Self[T], T) -> Bool
+pub fn[T] Signal::subscriber_count(Self[T]) -> Int32
+pub fn[T] Signal::update(Self[T], (T) -> T) -> Unit
+pub fn[T] Signal::writes(Self[T]) -> Int32
+
+pub struct VirtualListHandle {
+  // private fields
+}
+pub fn VirtualListHandle::commits(Self) -> Int32
+pub fn VirtualListHandle::converge(Self) -> Int32
+pub fn VirtualListHandle::id(Self) -> @engine.StableId
+pub fn VirtualListHandle::last_defect(Self) -> @engine.VirtualListDefect?
+pub fn VirtualListHandle::mounted_rows(Self) -> Int32
+pub fn VirtualListHandle::node(Self) -> NodeHandle
+pub fn VirtualListHandle::rendered_bucket(Self) -> Int32
+pub fn VirtualListHandle::reveal_row(Self, Int32) -> Bool
+pub fn VirtualListHandle::row_id(Self, Int32) -> @engine.StableId?
+pub fn VirtualListHandle::validate(Self) -> Array[@engine.VirtualListDefect]
+pub fn VirtualListHandle::window(Self) -> (Int32, Int32)
+
+// Type aliases
+
+// Traits

@@ -342,7 +342,7 @@ test "nb-tsx bundle: 1000 mount/dispose rounds return handles, scene and heap to
   }
   assert_eq(forms.opened, 1000)
   assert_eq(forms.closed, 1000)
-  fn mean(from : Int, to : Int) -> Int64 {
+  fn mean(from : Int32, to : Int32) -> Int64 {
     let mut sum = 0L
     for i in from..<to {
       sum = sum + samples[i]

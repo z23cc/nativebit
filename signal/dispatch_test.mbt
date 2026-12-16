@@ -151,6 +151,35 @@ test "IME marks bypass the filter, caret moves stay clean, and only focus loss d
 }
 
 ///|
+test "disposing a composing field asks the host to discard its session once" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let owner = driver.root_scope().child()
+  let buf = @signal.TextBuffer::new(owner)
+  let field = driver
+    .mount_text_field(
+      owner,
+      root,
+      0xF1E3DUL,
+      buf,
+      layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(24.0)),
+    )
+    .unwrap()
+  assert_true(
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+  )
+  let r = driver.scene().abs_rect(field.id()).unwrap()
+  driver.push_pointer(r.x + 2.0, r.y + 2.0, Down)
+  driver.push_pointer(r.x + 2.0, r.y + 2.0, Up)
+  assert_true(driver.push_ime_marked("中"))
+  let session = buf.session()
+  assert_eq(driver.take_actions(), [])
+  owner.dispose()
+  assert_eq(driver.take_actions(), [DiscardIme(session)])
+  assert_eq(driver.ime_model(), None)
+}
+
+///|
 test "SceneDriver holds retry bytes, keeps the accepted action table and replays input in order" {
   let (driver, buf, node) = field_fixture()
   let shaper = @engine.DeterministicMetricsShaper::new()

@@ -214,9 +214,16 @@ fn SceneDriver::adopt_field(
   }
   let k = pack_id(node.id())
   self.fields[k] = field
+  // Only the focused field can compose, so disposing a composing field is
+  // focus leaving it: the platform must drop the session's marked text.
   node
   .scope()
-  .on_cleanup(() => if self.fields.contains(k) { self.fields.remove(k) })
+  .on_cleanup(() => {
+    if self.fields.get(k) is Some(f) {
+      self.release_composition(Some(f))
+      self.fields.remove(k)
+    }
+  })
   Some(node)
 }
 

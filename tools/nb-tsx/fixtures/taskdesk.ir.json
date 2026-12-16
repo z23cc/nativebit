@@ -1,0 +1,162 @@
+{
+  "ir_version": 1,
+  "service": {
+    "title": "taskdesk",
+    "version": "0.1.0",
+    "description": "TaskDesk TSX compiler test contract",
+    "server_url": null
+  },
+  "operations": [
+    {
+      "name": "tasks_get",
+      "toolset": "tasks",
+      "summary": "tasks_get",
+      "effect": "read_only",
+      "idempotent": true,
+      "replay": "optional",
+      "reconcile_ops": [],
+      "revision_pointer": null,
+      "access": {
+        "kind": "public",
+        "scopes": []
+      },
+      "http": null,
+      "mcp": null,
+      "webmcp": null,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "done"
+            ]
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "needs_review": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "status",
+          "priority",
+          "needs_review",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "fault_catalog": []
+    },
+    {
+      "name": "tasks_update",
+      "toolset": "tasks",
+      "summary": "tasks_update",
+      "effect": "mutating",
+      "idempotent": false,
+      "replay": "optional",
+      "reconcile_ops": [
+        "tasks_get"
+      ],
+      "revision_pointer": "/revision",
+      "access": {
+        "kind": "public",
+        "scopes": []
+      },
+      "http": null,
+      "mcp": null,
+      "webmcp": null,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "done"
+            ]
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "needs_review": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "audit_note": {
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "title",
+          "status",
+          "priority",
+          "needs_review",
+          "revision",
+          "audit_note"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "done"
+            ]
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "needs_review": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "status",
+          "priority",
+          "needs_review",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "fault_catalog": []
+    }
+  ]
+}

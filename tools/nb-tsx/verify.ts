@@ -1,0 +1,226 @@
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { verifyAdversarial } from "./adversarial.ts";
+
+const here = import.meta.dir;
+const decode = new TextDecoder();
+const hash = "a".repeat(64);
+
+const app = `import { Box, Text, Button, Show, VirtualList, Field, SecretField, createSignal } from "@nativebit/tsx";
+import type { Operations, ReadablePointer, ReconcileOp, RevisionPointer, WriteOnlyPointer } from "./contract";
+import type * as Native from "@nativebit/tsx";
+
+type Eq<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+type Op = keyof Operations;
+const compatible: [
+  Eq<Native.ReadablePointer<Op>, ReadablePointer<Op>>,
+  Eq<Native.WriteOnlyPointer<Op>, WriteOnlyPointer<Op>>,
+  Eq<Native.ReconcileOp<Op>, ReconcileOp<Op>>,
+  Eq<Native.RevisionPointer<Op>, RevisionPointer<Op>>,
+] = [true, true, true, true];
+void compatible;
+
+export function TaskDeskSlice() {
+  const [selectedId, setSelectedId] = createSignal("");
+  const [stress100k, setStress100k] = createSignal(false);
+  const pointer: "/title" = "/title";
+  const makeSource = () => stress100k;
+  void [pointer, makeSource];
+  return (
+    <Box layout="row-split">
+      <VirtualList id="task_list" templateId="task_row" rowHeight={44} viewportHeight={440}
+        styleId={1} selectedStyleId={2} source={stress100k} selected={selectedId}
+        rowTemplate={{
+          primary: { kind: "text", field: "title", styleId: 10 },
+          meta: { kind: "text", field: "$row.status", styleId: 11 },
+          priority: { kind: "badge", field: "priority", prefix: "P", styleId: 12 },
+          reviewBadge: { kind: "bool_badge", field: "needs_review", trueLabel: "REVIEW", styleId: 13 },
+          onClickAction: "select_task",
+        }}
+        onAction={(actionId, rowKey) => { if (actionId === "select_task") setSelectedId(rowKey); }}
+      />
+      <Box layout="detail-pane">
+        <Text text={selectedId} />
+        <Field<"tasks_update"> form="edit_task" pointer="/title" widget="text" />
+        <Field<"tasks_update"> form="edit_task" pointer="/status" widget="enum" />
+        <Field<"tasks_update"> form="edit_task" pointer="/priority" widget="stepper" />
+        <Field<"tasks_update"> form="edit_task" pointer="/needs_review" widget="checkbox" />
+        <SecretField<"tasks_update"> form="edit_task" pointer="/audit_note" />
+        <Button action="stress" label="100k" onAction={() => setStress100k(true)} />
+        <Button action="submit_edit" label="Save Task" />
+        <Show when="has_conflict">
+          <Button action="conflict_reload" label="Reload Server" />
+          <Button action="conflict_keep" label="Rebase &amp; Keep Mine" />
+        </Show>
+        <Show when="has_frozen">
+          <Button action="replay_frozen" label="Replay Same Key" />
+          <Button action="reconcile_frozen" label="Reconcile Read" />
+        </Show>
+      </Box>
+    </Box>
+  );
+}
+`;
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function unchangedReplace(text: string, from: string, to: string) {
+  assert(text.indexOf(from) >= 0 && text.indexOf(from) === text.lastIndexOf(from),
+    `mutation must change exactly one ${JSON.stringify(from)}`);
+  return text.replace(from, to);
+}
+
+function location(text: string, word: string, after = "") {
+  const offset = text.indexOf(word, after ? text.indexOf(after) + after.length : 0);
+  assert(offset >= 0, `missing diagnostic marker ${word}`);
+  const lines = text.slice(0, offset).split("\n");
+  return `TaskDeskSlice.tsx:${lines.length}:${lines.at(-1)!.length + 1}`;
+}
+
+const config = {
+  compilerOptions: {
+    strict: true, exactOptionalPropertyTypes: true, noEmit: true, types: [],
+    lib: ["ES2023"], target: "ES2023",
+    module: "ESNext", moduleResolution: "bundler", jsx: "react-jsx", jsxImportSource: "@nativebit/tsx",
+  },
+  include: ["*.ts", "*.tsx"],
+};
+
+const augment = `import type { Operations as Generated } from "./contract";
+declare module "@nativebit/tsx" { interface Operations extends Generated {} }
+`;
+
+function combined(result: BunRuntime.SpawnResult) {
+  return decode.decode(result.stdout) + decode.decode(result.stderr);
+}
+
+function verifyRuntime(root: string) {
+  // The smoke program loads the bundle as ESM against a plain JS host.
+  const result = Bun.spawnSync([process.execPath, "run", join(here, "fixtures/host-smoke.mjs"),
+    pathToFileURL(join(root, "out/app.bundle.js")).href, join(root, "out/row_templates.ir.json"), hash]);
+  assert(result.exitCode === 0, combined(result));
+}
+
+interface Case {
+  code: number;
+  from: string;
+  to: string;
+  marker: string;
+  after?: string;
+  typeError?: true;
+  mutation?: { file: string; from: string; to: string };
+}
+
+const title = 'pointer="/title" widget="text"';
+const negative: Case[] = [
+  {
+    code: 401, from: title, to: 'pointer="/audit_note" widget="text"', marker: "pointer=",
+    typeError: true, mutation: {
+      file: "runtime.d.ts", from: "pointer: ReadablePointer<NoInfer<N>>;",
+      to: "pointer: ReadablePointer<NoInfer<N>> | WriteOnlyPointer<NoInfer<N>>;",
+    },
+  },
+  {
+    code: 101, from: title, to: title + ' value="controlled"', marker: "value=",
+    mutation: { file: "emitter.ts", from: 'if (prop.name === "value" || prop.name === "onInput")',
+      to: 'if (Boolean(false) && (prop.name === "value" || prop.name === "onInput"))' },
+  },
+  {
+    code: 102, from: title, to: 'pointer={pointer} widget="text"', marker: "pointer=",
+    mutation: { file: "emitter.ts", from: 'if (prop.name === "pointer" &&',
+      to: 'if (Boolean(false) && prop.name === "pointer" &&' },
+  },
+  {
+    code: 201, from: "source={stress100k}", to: "source={makeSource()}", marker: "makeSource()", after: "viewportHeight={440}",
+    mutation: { file: "emitter.ts", from: "      validateList(parser, node, getters);",
+      to: "      if (Boolean(false)) validateList(parser, node, getters);" },
+  },
+  {
+    code: 202, from: 'field: "title"', to: 'field: "audit_note"', marker: '"audit_note"',
+    mutation: { file: "contract.ts", from: "if (containsSecret(child)) target.writeOnly.add(name);",
+      to: "if (Boolean(false) && containsSecret(child)) target.writeOnly.add(name);" },
+  },
+  {
+    code: 301, from: "void [pointer, makeSource];", to: "void [pointer as any, makeSource];", marker: "as any",
+    mutation: { file: "emitter.ts", from: 'if (group[next]?.kind === "word" && group[next]?.text === "any")',
+      to: 'if (Boolean(false) && group[next]?.kind === "word" && group[next]?.text === "any")' },
+  },
+  {
+    code: 101, from: title, to: title + " onInput={(_value) => {}}", marker: "onInput=",
+  },
+  {
+    code: 301, from: 'layout="row-split"', to: '{...{layout: "row-split"}}', marker: "{...{layout",
+  },
+];
+
+async function verify(root: string) {
+  await Bun.write(join(root, "tsconfig.json"), JSON.stringify(config));
+  await Bun.write(join(root, "augment.d.ts"), augment);
+  const runtime = await Bun.file(join(here, "runtime.d.ts")).text();
+  await Bun.write(join(root, "runtime.d.ts"), runtime);
+  const contract = await Bun.file(join(here, "fixtures/taskdesk.contract.ts")).text();
+  await Bun.write(join(root, "contract.ts"), contract);
+  const ir = join(here, "fixtures/taskdesk.ir.json");
+
+  const entry = join(root, "TaskDeskSlice.tsx");
+  const cli = join(here, "cli.ts");
+  function build(tool: string, out: string, input: string[]) {
+    return Bun.spawnSync([process.execPath, "run", tool, entry, "-p", join(root, "tsconfig.json"),
+      "--out-dir", join(root, out), "--export", "TaskDeskSlice", "--contract-sha256", hash, ...input]);
+  }
+  await Bun.write(entry, app);
+  const positive = build(cli, "out", ["--ir", ir]);
+  assert(positive.exitCode === 0, combined(positive));
+  verifyRuntime(root);
+  const generated = ["--contract", join(root, "contract.ts"), "--contract-version", "taskdesk@0.1.0"];
+  const typed = build(cli, "out-generated", generated);
+  assert(typed.exitCode === 0, combined(typed));
+  const manifest = "row_templates.ir.json";
+  assert(await Bun.file(join(root, "out", manifest)).text() ===
+    await Bun.file(join(root, "out-generated", manifest)).text(), "contract inputs disagree on template IR");
+
+  const tools = ["cli.ts", "compiler.ts", "contract.ts", "emitter.ts", "parser.ts", "runtime.ts", "templates.ts"];
+  for (const [i, item] of negative.entries()) {
+    const source = unchangedReplace(app, item.from, item.to);
+    await Bun.write(entry, source);
+    const result = build(cli, "reject", ["--ir", ir]);
+    const log = combined(result);
+    assert(result.exitCode !== 0 && log.includes(`error NBTSX-${item.code}:`), log);
+    const at = location(source, item.marker, item.after);
+    if (item.typeError) {
+      const [file, line, column] = at.split(":");
+      assert(log.includes(`${file}(${line},${column}): error TS2322:`), log);
+      assert(log.includes("TaskDeskSlice.tsx:1:1: error NBTSX-401:"), log);
+    } else {
+      assert(log.includes(`${at}: error NBTSX-${item.code}:`), log);
+      assert(!/error TS\d+/.test(log), "static diagnostic was reached through a broken TS fixture");
+    }
+    const mutation = item.mutation;
+    if (!mutation) continue;
+    const dir = join(root, "mutants", String(i));
+    await mkdir(dir, { recursive: true });
+    if (mutation.file === "runtime.d.ts") {
+      await Bun.write(join(root, mutation.file), unchangedReplace(runtime, mutation.from, mutation.to));
+    }
+    for (const file of tools) {
+      const original = await Bun.file(join(here, file)).text();
+      await Bun.write(join(dir, file), file === mutation.file
+        ? unchangedReplace(original, mutation.from, mutation.to) : original);
+    }
+    const weakened = build(join(dir, "cli.ts"), "mutated", ["--ir", ir]);
+    assert(weakened.exitCode === 0, `NBTSX-${item.code} mutation survived:\n${combined(weakened)}`);
+    await Bun.write(join(root, "runtime.d.ts"), runtime);
+  }
+  process.stdout.write("nb-tsx TaskDeskSlice, lifecycle, diagnostics and guard mutations passed\n");
+}
+
+const workspace = await mkdtemp("/tmp/nb-tsx-verify-");
+try {
+  await verify(workspace);
+  await verifyAdversarial();
+} finally {
+  await rm(workspace, { recursive: true, force: true });
+}

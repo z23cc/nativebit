@@ -1,0 +1,104 @@
+# nb-tsx
+
+A Bun compiler for NativeBit Run-Once TSX. It installs zero npm packages. The
+tool has no `package.json`, `node_modules`, or external type declarations.
+
+## Compile an app
+
+1. Generate the TypeScript contract with WebBit's `webbit-tsgen`. Include
+   [runtime.d.ts](runtime.d.ts) in the app's TypeScript project, along with this
+   module augmentation. Adjust the relative path to the generated file.
+
+   ```ts
+   import type { Operations as GeneratedOperations } from "./generated/taskdesk.contract";
+
+   declare module "@nativebit/tsx" {
+     interface Operations extends GeneratedOperations {}
+   }
+   ```
+
+2. Set `jsx: "react-jsx"`, `jsxImportSource: "@nativebit/tsx"`, and use
+   `moduleResolution: "bundler"` in the app's `tsconfig.json`. Include the entry
+   and its declarations. Keep the app portable by using ES2023 APIs and the
+   NativeBit primitives.
+
+3. Compile with the original Contract IR.
+
+   ```sh
+   bun run tools/nb-tsx/cli.ts client/TaskDeskSlice.tsx \
+     -p client/tsconfig.json --out-dir client/dist \
+     --ir client/taskdesk.ir.json --export TaskDeskSlice
+   ```
+
+   To use the generated contract alone, replace `--ir FILE` with
+   `--contract client/generated/taskdesk.contract.ts --contract-version taskdesk@0.1.0`.
+   Omit `--export` for a default component export. If the embedding host supplies
+   a contract digest, pass the matching lowercase hex with `--contract-sha256`.
+
+The compiler runs Bun's TypeScript checker with strict and exact optional
+property checks before reading JSX for lowering. It preserves upstream
+`TSxxxx` diagnostics and adds `NBTSX-401` on failure. A successful compile
+writes `app.bundle.js` and `row_templates.ir.json`. The bundle's default ESM
+export equals `globalThis.__nbApp`. The sibling manifest is embedded verbatim
+as `globalThis.__nbRowTemplatesJson`.
+
+## Restricted JSX
+
+- Import primitive tags directly from `@nativebit/tsx`. Named import aliases
+  work and reserve those names for primitive tags in that module. Compose
+  components by calling setup functions and placing their results in JSX.
+- `createSignal` returns a getter and setter. Pass the getter, or a function
+  reading it, to a reactive prop such as `<Text text={selectedId} />` or
+  `<Show when={visible}>`. Dispatch queues updates. The host calls `flush()`
+  before publishing a frame.
+- A field binds to its form and a literal pointer. Use `openForm` during setup
+  to provide a base revision and readable seed. A literal form name with an
+  explicit operation type, such as `<Field<"tasks_update"> form="edit_task"
+  pointer="/title" />`, shares one form per name with an empty seed and base
+  revision. The host applies its contract checks to the seed and pointer.
+- Use `Button onAction` for discrete handlers. The single-form shorthands
+  `submit_edit`, `conflict_reload`, `conflict_keep`, `conflict_cancel`,
+  `replay_frozen`, and `reconcile_frozen` run through the frozen form ABI.
+  `styleId` selects the host's style. `layout` accepts the descriptive labels
+  used in the design example.
+- `VirtualList` requires a literal `id` (or separate `templateId`), positive
+  literal `rowHeight`, and an inline `rowTemplate` object. Use a literal
+  `"$row.title"` for a text slot or
+  `{ kind: "badge", field: "priority", prefix: "P", styleId: 12 }` for a styled
+  slot. The supported kinds are `text`, `badge`, and `bool_badge`. Fields must
+  be known and readable. Contract IR can certify both input and output fields.
+  Generated TypeScript certifies fields through its readable pointer unions.
+  Fields marked write-only in any operation are excluded from row templates.
+- Put row clicks in the optional static `onClickAction` member of the template.
+  JS receives the name and stable row key through the discrete `onAction`
+  handler. Rows and selection can be driven by getters. A boolean source
+  switches synthetic rows between 0 and 100,000. A numeric source sets the
+  synthetic count. An array source supplies rows with stable `id` keys.
+  The native host consumes the IR for scrolling and row reuse.
+
+The static gate reports file, line, and column for managed-field controls
+(`NBTSX-101`), dynamic pointers (`102`), dynamic list rendering (`201`),
+invalid or secret row slots (`202`), and unsupported escape hatches (`301`).
+
+## Embedding
+
+The lifecycle exposes `load`, `mount`, `dispatch`, `flush`, `drain`,
+`dispose`, and `close`. Pass the frozen ABI v1 metadata JSON to `load`
+with `abi_version`, `contract_version`, `contract_sha256`, and `platform`.
+The embedding host resolves accepted-frame actions and owns the job queue
+and generation checks. The host invalidates a scope before JS `dispose`.
+Disposing detaches signal subscriptions, clears handlers, and closes forms.
+
+## Verify
+
+```sh
+bun run tools/nb-tsx/verify.ts
+bun check --no-script -p tools/nb-tsx/tsconfig.json
+```
+
+The verifier creates isolated projects under `/tmp`. It uses a
+WebBit-generated fixture to check structural contract compatibility, tests
+both contract input paths, runs all seven lifecycle calls against a JS mock,
+and checks each frozen diagnostic. It rebuilds weakened compiler copies to
+prove the matching negative fixtures depend on the guards. The independent
+suite adds cross-file, lexical, template, and disposal cases.

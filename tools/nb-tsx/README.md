@@ -2,6 +2,7 @@
 
 A Bun compiler for NativeBit Run-Once TSX. It installs zero npm packages. The
 tool has no `package.json`, `node_modules`, or external type declarations.
+It requires Bun 1.4.5 or later, because the type check uses `bun check`.
 
 ## Compile an app
 

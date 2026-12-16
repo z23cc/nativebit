@@ -29,7 +29,8 @@ const scheme = /^[a-z][a-z0-9+.-]*:/i;
 
 async function typeGate(entry: string, config: string) {
   const result = Bun.spawnSync([
-    process.execPath, "check", "--no-script", "-p", config, "--listFiles",
+    // Without `--no-pretty`, Bun switches to XML diagnostics when it detects a coding agent.
+    process.execPath, "check", "--no-script", "--no-pretty", "-p", config, "--listFiles",
     "--strict", "true", "--exactOptionalPropertyTypes", "true", "--noCheck", "false",
     "--lib", "es2023", "--allowJs", "false", "--checkJs", "false",
   ]);

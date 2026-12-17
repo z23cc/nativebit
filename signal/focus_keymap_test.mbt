@@ -74,6 +74,13 @@ test "production L2.5 roves the toolbar on plain Right and keeps modified arrows
     item
   })
   assert_true(
+    scene.set_control_flags(
+      items[1].id(),
+      @engine.ctrl_focusable | @engine.ctrl_roving_choice,
+    ),
+  )
+  assert_true(driver.register_action(items[1], 21))
+  assert_true(
     driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
   )
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
@@ -87,6 +94,7 @@ test "production L2.5 roves the toolbar on plain Right and keeps modified arrows
   assert_eq(scene.focused_id(), items[0].id())
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_right)), L2_5)
   assert_eq(scene.focused_id(), items[1].id())
+  assert_eq(driver.take_actions(), [Invoke(21, "", items[1].key())])
 }
 
 ///|

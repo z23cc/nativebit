@@ -139,6 +139,9 @@ pub struct SceneDriver {
   priv mut ime_session : UInt32
   /// Packed id of the field that owns the IME, `0` for none.
   priv mut ime_owner : UInt64
+  priv mut overlay_edit : (@engine.StableId, @engine.TextEditState)?
+  priv mut staged_caret : (UInt32, @engine.CaretGeometry)?
+  priv mut accepted_caret : (UInt32, @engine.CaretGeometry)?
   /// Roots of hidden subtrees: nothing under them takes focus or input.
   priv hidden : Map[UInt64, Bool]
   /// AX annotations by engine-packed id, and their revision (`ax.mbt`).
@@ -193,6 +196,9 @@ pub fn SceneDriver::new(
     scroll_converges: 0,
     ime_session: 1U,
     ime_owner: 0UL,
+    overlay_edit: None,
+    staged_caret: None,
+    accepted_caret: None,
     hidden: Map([]),
     ax_notes: Map([]),
     ax_revision: 0,
@@ -465,6 +471,8 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
     self.run_layout(shaper)
   }
+  let next_overlay = self.focused_overlay_edit()
+  let auto_reveal = self.overlay_edit != next_overlay
   // Skip a frame that settled to nothing.
   //
   // `element::Runtime` gets away with testing `dirty_paint | dirty_scroll`
@@ -481,6 +489,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
   let settled_dirty = self.scene.dirty_flags()
   if self.staged > 0 &&
     self.effect_runs_in_frame == 0 &&
+    !auto_reveal &&
     self.staged_actions_rev == self.live_actions_rev &&
     !converged &&
     scale == self.last_scale &&
@@ -500,6 +509,39 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     return Unchanged
   }
   self.scene.clear_dirty(@engine.dirty_view)
+  if next_overlay is Some((id, edit)) {
+    self.scene.clear_all_text_overlays()
+    let style = @engine.TextOverlayStyle::default()
+    let mut caret = self.scene.apply_text_edit_overlay(
+      id,
+      edit,
+      style,
+      true,
+      auto_reveal,
+      self.vw,
+      self.vh,
+      shaper,
+    )
+    if auto_reveal {
+      caret = self.scene.apply_text_edit_overlay(
+        id,
+        edit,
+        style,
+        true,
+        false,
+        self.vw,
+        self.vh,
+        shaper,
+      )
+    }
+    self.staged_caret = caret.map(value => (self.ime_session, value))
+  } else {
+    if self.overlay_edit is Some(_) {
+      self.scene.clear_all_text_overlays()
+    }
+    self.staged_caret = None
+  }
+  self.overlay_edit = next_overlay
   let packet : FixedArray[Byte]? = Some(
     self.scene.encode(viewport_w, viewport_h, scale, clear_color),
   ) catch {
@@ -548,6 +590,7 @@ pub fn SceneDriver::on_submit_result(
   if res is Accepted {
     self.scene.publish_accepted_keymap()
     self.accepted_actions = self.staged_actions
+    self.accepted_caret = self.staged_caret
     self.accepted = self.accepted + 1
   }
   if !(res is Retry) {

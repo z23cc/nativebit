@@ -1382,7 +1382,12 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
   shaper : T,
 ) -> CaretGeometry? {
   guard self.is_valid(outer_id) else { return None }
-  let tid = self.text_slot_of(outer_id)
+  let tid = if self.kinds[outer_id.idx] is Text &&
+    (self.control_flags[outer_id.idx] & ctrl_editable_text) != 0U {
+    outer_id
+  } else {
+    self.text_slot_of(outer_id)
+  }
   guard tid.is_present() else { return None }
   let text_slot = tid.idx
   guard self.shaped_of(tid) is Some(sp) else {
@@ -1550,8 +1555,10 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
     let tpad_l = max_f(0.0, @nb.sanitize_float(tst.pad_l)) + tbw
     let tpad_t = max_f(0.0, @nb.sanitize_float(tst.pad_t)) + tbw
     // Caret in outer container's content coordinates
-    let cx0 = (tr.x + tpad_l + local_caret.x).to_double()
-    let cy0 = (tr.y + tpad_t + local_caret.y).to_double()
+    let text_x : Float = if tid == outer_id { 0.0 } else { tr.x }
+    let text_y : Float = if tid == outer_id { 0.0 } else { tr.y }
+    let cx0 = (text_x + tpad_l + local_caret.x).to_double()
+    let cy0 = (text_y + tpad_t + local_caret.y).to_double()
     let cx1 = cx0 + local_caret.w.to_double()
     let cy1 = cy0 + local_caret.h.to_double()
     let vis_w = max_f(0.0, or.w - obw * 2.0).to_double()

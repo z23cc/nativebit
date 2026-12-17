@@ -280,6 +280,7 @@ fn SceneDriver::adopt_field(
   field : FieldRef,
 ) -> NodeHandle? {
   self.scene.set_control_flags(node.id(), SceneDriver::field_flags()) |> ignore
+  node.lock_clip()
   if !parent.append(node) {
     node.scope().dispose()
     return None
@@ -327,7 +328,7 @@ pub fn SceneDriver::mount_text_field(
     key,
     self.graph.untrack(() => buffer.display()),
     style~,
-    layout~,
+    layout={ ..layout, overflow: Clip, },
     paint?,
   )
   node.bind_text(() => buffer.display())
@@ -358,7 +359,7 @@ pub fn SceneDriver::mount_secret_field(
     key,
     self.graph.untrack(() => buffer.masked_display()),
     style~,
-    layout~,
+    layout={ ..layout, overflow: Clip, },
     paint?,
   )
   node.bind_text(() => buffer.masked_display())
@@ -1218,19 +1219,32 @@ pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
 }
 
 ///|
-/// Where the host should anchor the candidate window: the caret's UTF-16
-/// offset and the focused field's rect in the last laid-out tree.
-pub fn SceneDriver::ime_caret_rect(self : SceneDriver) -> (Int32, @nb.Rect)? {
-  let f = self.input_focus()
-  guard f.is_present() && self.fields.get(pack_id(f)) is Some(field) else {
+fn SceneDriver::focused_overlay_edit(
+  self : SceneDriver,
+) -> (@engine.StableId, @engine.TextEditState)? {
+  let field = self.input_focus()
+  guard field.is_present() &&
+    self.scene.is_node_interactive_in_stack(field) &&
+    self.fields.get(pack_id(field)) is Some(entry) else {
     return None
   }
-  let caret = match field {
-    Plain(b, _) => b.selection().1
-    Secret(s, _) => s.caret()
+  let edit = match entry {
+    Plain(buffer, _) => buffer.state()
+    Secret(buffer, _) => {
+      guard self.scene.text_of(field) is Some((mask, _)) else { return None }
+      let caret = buffer.caret()
+      { ..@engine.TextEditState::new(text=mask), anchor: caret, focus: caret, }
+    }
   }
-  match self.scene.abs_rect(f) {
-    Some(r) => Some((caret, r))
-    None => None
+  Some((field, edit))
+}
+
+///|
+/// The caret rectangle encoded in the last accepted frame for this IME session.
+pub fn SceneDriver::ime_caret_rect(self : SceneDriver) -> (Int32, @nb.Rect)? {
+  guard self.accepted_caret is Some((session, caret)) &&
+    session == self.ime_session else {
+    return None
   }
+  Some((caret.caret_utf16, caret.rect_pt))
 }

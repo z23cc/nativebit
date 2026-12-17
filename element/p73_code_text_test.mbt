@@ -176,7 +176,7 @@ test "code label falls back to plain shapes on ports without code support" {
 }
 
 ///|
-test "code input hits the retained shape and releases its transient edit shape" {
+test "code input hits and edits using retained shapes with current spans" {
   let color = @nb.Color::rgb(255, 0, 0)
   let typed_span : @engine.TextSpan = { start: 3, end: 4, color, }
   let app : @element.App[@engine.TextEditState, @engine.TextEditState] = {
@@ -213,14 +213,14 @@ test "code input hits the retained shape and releases its transient edit shape" 
   assert_true(shaper.hits.contains(first))
   assert_eq(rt.state().selection_range(), (3, 3))
 
-  // Inserting x also changes the spans, retiring the cached shape before MoveLeft.
+  // The line selector needs a layout with the new text and its updated spans.
   let session = rt.ime_session_id()
   ignore(
     rt.frame(
       [
         Key(1U, 14UL, 0U, 0U, Down, false, false, session, 1UL, "x", [
           InsertText(-1, 0, "x"),
-          Selector(@engine.sel_move_left),
+          Selector(@engine.sel_move_to_beginning_of_line),
         ]),
       ],
       15UL,
@@ -229,15 +229,15 @@ test "code input hits the retained shape and releases its transient edit shape" 
     ),
   )
   assert_eq(rt.state().text, "A😀xB")
-  assert_eq(rt.state().selection_range(), (3, 3))
+  assert_eq(rt.state().selection_range(), (0, 0))
   let retained = scene.shaped_of(tid).unwrap().shape_id
   assert_eq(shaper.calls[retained], ("A😀xB", Some([typed_span])))
-  let transient = shaper.released.filter(fn(id) {
-    shaper.calls[id].0 == "A😀xB"
-  })
-  assert_eq(transient.length(), 1)
-  assert_true(transient[0] != retained)
-  assert_eq(shaper.calls[transient[0]], ("A😀xB", Some([])))
+  let updated_shapes = shaper.calls
+    .keys()
+    .to_array()
+    .filter(id => shaper.calls[id].0 == "A😀xB")
+  assert_eq(updated_shapes, [retained])
+  assert_false(shaper.released.contains(retained))
   assert_true(shaper.released.contains(first))
   rt.dispose(shaper, @engine.DeterministicIconPort::new())
   assert_true(shaper.released.contains(retained))

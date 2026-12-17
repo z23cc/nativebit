@@ -1352,7 +1352,10 @@ fn[State, Msg, T : @engine.TextLayoutPort] Runtime::hit_test_text_input_glyph(
   local_y : Float,
   shaper : T,
 ) -> Int32? {
-  self.with_text_shape(outer_id, work_text, multiline, shaper, fn(sp_opt, fsz) {
+  self.with_pointer_text_shape(outer_id, work_text, multiline, shaper, fn(
+    sp_opt,
+    fsz,
+  ) {
     match sp_opt {
       Some(sp) =>
         @engine.hit_test_glyph_visual_text(
@@ -1373,7 +1376,10 @@ fn[State, Msg, T : @engine.TextLayoutPort] Runtime::hit_test_text_input(
   local_y : Float,
   shaper : T,
 ) -> (Int32, @engine.CaretAffinity)? {
-  self.with_text_shape(outer_id, work_text, multiline, shaper, fn(sp_opt, fsz) {
+  self.with_pointer_text_shape(outer_id, work_text, multiline, shaper, fn(
+    sp_opt,
+    fsz,
+  ) {
     match sp_opt {
       Some(sp) =>
         @engine.hit_test_visual_text(
@@ -1387,20 +1393,64 @@ fn[State, Msg, T : @engine.TextLayoutPort] Runtime::hit_test_text_input(
 ///|
 /// Execute a visual-layout query on `work.text`, using the retained `Scene` shape when
 /// `work.text == scene_text`, or shaping transiently (and releasing immediately) when edited mid-frame.
-fn[State, Msg, T : @engine.TextLayoutPort, R] Runtime::with_text_shape(
+fn[State, Msg, T : @engine.TextLayoutPort, R] Runtime::with_pointer_text_shape(
   self : Runtime[State, Msg],
   outer_id : @engine.StableId,
   work_text : String,
-  _multiline : Bool,
+  multiline : Bool,
   shaper : T,
   f : (@engine.ShapedParagraph?, Float) -> R,
 ) -> R {
-  self.scene.with_text_shape(
-    self.scene.text_slot_of(outer_id),
-    work_text,
-    shaper,
-    f,
-  )
+  let tid = self.scene.text_slot_of(outer_id)
+  if !tid.is_present() {
+    return f(None, 14.0)
+  }
+  let (scene_text, style) = match self.scene.text_of(tid) {
+    Some(pair) => pair
+    None => return f(None, 14.0)
+  }
+  if work_text == scene_text {
+    match self.scene.shaped_of(tid) {
+      Some(sp) => return f(Some(sp), style.font_size_pt)
+      None => ()
+    }
+  }
+  let max_w : Float = if multiline && style.wrap {
+    match self.scene.layout_rect(tid) {
+      Some(r) => if r.w > 0.0 { r.w } else { -1.0 }
+      None => -1.0
+    }
+  } else {
+    -1.0
+  }
+  let tmp = if self.scene.is_code_text(tid) {
+    // The edited text has no matching spans yet. Preserve its face for caret geometry.
+    shaper.shape_code(work_text, style.font_size_pt, max_w, [])
+  } else {
+    shaper.shape_paragraph(work_text, style.font_size_pt, max_w)
+  }
+  let out = f(Some(tmp), style.font_size_pt)
+  shaper.release_shape(tmp.shape_id)
+  out
+}
+
+///|
+fn[State, Msg, T : @engine.TextLayoutPort] Runtime::line_edit_shape(
+  self : Runtime[State, Msg],
+  owner : @engine.StableId,
+  text : String,
+  shaper : T,
+) -> (@engine.ShapedParagraph, Float)? {
+  let id = self.scene.text_slot_of(owner)
+  let shape = self.scene.laid_out_text_shape(id, text, shaper.font_epoch())
+  if !self.scene.needs_layout() && shape is Some(_) {
+    return shape
+  }
+  // The event loop has reconciled the controlled view. Only resolve its
+  // geometry here; overlays and host notifications remain frame work.
+  self.scene.mark_dirty(@engine.dirty_paint)
+  self.run_layout(shaper)
+  self.scene.laid_out_text_shape(id, text, shaper.font_epoch())
 }
 
 ///|
@@ -2615,7 +2665,8 @@ pub fn[State, Msg, H : HostOutboundPort] Runtime::sync_ime_outbound(
 
 ///|
 /// Ingest a batch of `HostEvent`s, advance state/streams/reconcile, and immediately publish the
-/// outbound IME model & cursor channels WITHOUT layout/encode/submit (`docs/phase3-spec.md` §2.1).
+/// outbound IME model & cursor channels without encoding or submitting. Line
+/// edits may synchronously resolve stale layout (`docs/phase3-spec.md` §2.1).
 /// Allows a multi-window coordinator to drain an interleaved `A -> B -> A` ledger in exact arrival
 /// order, sync IME across every focus boundary, acknowledge the barrier, and render each dirty
 /// window at most once per display tick.
@@ -2968,21 +3019,30 @@ fn[
                             | UnmarkText => had_ime_mutation = true
                             _ => ()
                           }
-                          let (proposed, did_consume) = self.with_text_shape(
-                            owner,
-                            cur_w.text,
-                            cur_act.multiline,
-                            shaper,
-                            fn(sp_opt, fsz) {
+                          let (proposed, did_consume) = match interp {
+                            Selector(code) if !cur_w.has_marked() &&
+                              @engine.is_visual_line_selector(code) =>
+                              match
+                                self.line_edit_shape(owner, cur_w.text, shaper) {
+                                Some((shape, size)) =>
+                                  cur_w.apply_key_interp(
+                                    interp,
+                                    shaper,
+                                    Some(shape),
+                                    size,
+                                    multiline=cur_act.multiline,
+                                  )
+                                None => (cur_w, true)
+                              }
+                            _ =>
                               cur_w.apply_key_interp(
                                 interp,
                                 shaper,
-                                sp_opt,
-                                fsz,
+                                None,
+                                14.0,
                                 multiline=cur_act.multiline,
                               )
-                            },
-                          )
+                          }
                           if did_consume {
                             any_interp_consumed = true
                             // Derive O(delta) EditOpKind & UTF-16 edit bounds for non-composing edits
@@ -3179,6 +3239,11 @@ fn[
                         0U {
                         // L1/L2 multiline PageUp / PageDown using editor's own
                         // viewport height and preserving sticky `goal_x_pt` (§3.1.3 & Probe 2).
+                        let shape = self.line_edit_shape(
+                          owner,
+                          cur_w.text,
+                          shaper,
+                        )
                         let vh : Float = match self.scene.layout_rect(owner) {
                           Some(r) if r.h > 0.0 =>
                             if self.viewport_h_pt > 0.0 &&
@@ -3195,17 +3260,18 @@ fn[
                           1
                         }
                         let expand = (modifiers & @engine.mod_shift) != 0U
-                        let proposed = self.with_text_shape(
-                          owner,
-                          cur_w.text,
-                          true,
-                          shaper,
-                          fn(sp_opt, fsz) {
+                        let proposed = match shape {
+                          Some((paragraph, size)) =>
                             cur_w.apply_page_move(
-                              dir, vh, expand, shaper, sp_opt, fsz,
+                              dir,
+                              vh,
+                              expand,
+                              shaper,
+                              Some(paragraph),
+                              size,
                             )
-                          },
-                        )
+                          None => cur_w
+                        }
                         let _ = self.commit_text_edit(
                           owner, cur_act, cur_w, proposed, true, work_map,
                         )

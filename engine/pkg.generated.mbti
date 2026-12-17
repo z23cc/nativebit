@@ -147,6 +147,8 @@ pub fn is_cancel_chord(UInt32) -> Bool
 
 pub fn is_soft_wrap_boundary(Array[ShapedLine], Int32) -> Bool
 
+pub fn is_visual_line_selector(UInt32) -> Bool
+
 pub let key_code_synthetic_ime : UInt32
 
 pub let key_flag_composing_before : UInt32
@@ -1158,6 +1160,7 @@ pub fn Scene::is_node_interactive_in_stack(Self, StableId) -> Bool
 pub fn Scene::is_scroll_container(Self, StableId) -> Bool
 pub fn Scene::is_stale_since_accept(Self) -> Bool
 pub fn Scene::is_valid(Self, StableId) -> Bool
+pub fn Scene::laid_out_text_shape(Self, StableId, String, UInt32) -> (ShapedParagraph, Float)?
 pub fn Scene::layer_index_of(Self, StableId) -> Int32
 pub fn Scene::layer_main_root(Self) -> StableId
 pub fn[T : TextLayoutPort] Scene::layout(Self, Float, Float, T) -> Unit
@@ -1247,7 +1250,6 @@ pub fn Scene::var_vl_state(Self, StableId) -> (Int32, Int32, Double, Double, Int
 pub fn Scene::virtual_list_needs_bucket(Self, StableId) -> Int32?
 pub fn Scene::virtual_list_restore_ready(Self, StableId) -> Double?
 pub fn Scene::virtual_list_state(Self, StableId) -> (Double, Int32, Int32, Double, Int32, Int32)?
-pub fn[T : TextLayoutPort, R] Scene::with_text_shape(Self, StableId, String, T, (ShapedParagraph?, Float) -> R) -> R
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ScriptFrame {

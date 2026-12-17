@@ -1233,6 +1233,26 @@ pub fn Scene::shaped_of(self : Scene, id : StableId) -> ShapedParagraph? {
 }
 
 ///|
+/// Returns the current layout's paragraph for this text and font epoch.
+pub fn Scene::laid_out_text_shape(
+  self : Scene,
+  id : StableId,
+  text : String,
+  font_epoch : UInt32,
+) -> (ShapedParagraph, Float)? {
+  guard self.is_valid(id) && self.kinds[id.idx] is Text else { return None }
+  let slot = id.idx
+  guard self.texts[slot] == text &&
+    self.shaped_text[slot] == text &&
+    self.shaped[slot] is Some(shape) &&
+    shape.font_epoch == font_epoch &&
+    shape.font_epoch == self.font_epoch else {
+    return None
+  }
+  Some((shape, self.text_styles[slot].font_size_pt))
+}
+
+///|
 pub fn Scene::text_of(self : Scene, id : StableId) -> (String, TextStyle)? {
   guard self.is_valid(id) && self.kinds[id.idx] is Text else { return None }
   Some((self.texts[id.idx], self.text_styles[id.idx]))

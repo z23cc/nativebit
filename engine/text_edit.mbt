@@ -1219,6 +1219,20 @@ pub fn[T : TextLayoutPort] TextEditState::apply_key_interp(
 }
 
 ///|
+/// Selectors whose result depends on visual line layout.
+pub fn is_visual_line_selector(sel : UInt32) -> Bool {
+  sel == sel_move_up ||
+  sel == sel_move_down ||
+  sel == sel_move_up_and_modify_selection ||
+  sel == sel_move_down_and_modify_selection ||
+  sel == sel_move_to_beginning_of_line ||
+  sel == sel_move_to_beginning_of_line_and_modify_selection ||
+  sel == sel_move_to_end_of_line ||
+  sel == sel_move_to_end_of_line_and_modify_selection ||
+  sel == sel_delete_to_beginning_of_line
+}
+
+///|
 /// Single-source word range at UTF-16 offset `pos`, reusing `char_word_class` from `Opt+Arrow`
 /// (`docs/phase3-spec.md` §3.1.2). Never splits surrogate pairs and never crosses hard `\n`.
 pub fn word_range_at(text : String, pos : Int32) -> (Int32, Int32) {

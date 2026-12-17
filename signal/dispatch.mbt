@@ -803,18 +803,40 @@ fn SceneDriver::apply_field_selector(
   buffer : TextBuffer,
   sel : UInt32,
 ) -> Bool {
-  guard is_line_selector(sel) && self.input_shaper is Some(shaper) else {
+  guard @engine.is_visual_line_selector(sel) &&
+    self.input_shaper is Some(shaper) else {
     return buffer.apply_selector(sel)
   }
-  self.scene.with_text_shape(self.input_focus(), buffer.state.text, shaper, (
-    shape,
-    size,
-  ) => {
-    match shape {
-      Some(_) => buffer.apply_shaped_selector(sel, shaper, shape, size)
-      None => buffer.apply_selector(sel)
+  let id = self.input_focus()
+  if self.graph.pending_effects() > 0 {
+    self.graph.flush() |> ignore
+  }
+  guard self.scene.is_valid(id) && self.input_focus() == id else {
+    return false
+  }
+  let text = buffer.state.text
+  let mut laid_out = self.scene.laid_out_text_shape(
+    id,
+    text,
+    shaper.font_epoch(),
+  )
+  if self.scene.needs_layout() || laid_out is None {
+    // Input runs with the write gate open. Lay out live nodes only; the next
+    // begin_frame still owns overlays, encoding, and publishing the result.
+    if !self.scene.needs_layout() {
+      self.scene.mark_dirty(@engine.dirty_layout)
     }
-  })
+    self.scene.mark_dirty(@engine.dirty_paint)
+    self.run_layout(shaper)
+    laid_out = self.scene.laid_out_text_shape(id, text, shaper.font_epoch())
+  }
+  match laid_out {
+    Some((shape, size)) =>
+      buffer.apply_shaped_selector(sel, shaper, Some(shape), size)
+    // An invalidated font epoch must not turn a display-line deletion into
+    // a hard-line deletion while a font table is being rebuilt.
+    None => true
+  }
 }
 
 ///|

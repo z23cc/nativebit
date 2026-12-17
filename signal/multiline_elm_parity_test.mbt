@@ -193,6 +193,8 @@ fn assert_line_edit_geometry(
   expected_text : String,
   expected_focus : Int32,
   initial_width? : @engine.Dim,
+  sibling_width? : Float,
+  grow~ : Float = 0.0,
 ) -> Unit raise {
   let root_layout : @engine.LayoutStyle = {
     ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(200.0)),
@@ -205,6 +207,7 @@ fn assert_line_edit_geometry(
     pad_l: pad,
     pad_r: pad,
     border_width: border,
+    flex_grow: grow,
   }
   let text_style : @engine.TextStyle = {
     ..@engine.TextStyle::default(),
@@ -230,8 +233,12 @@ fn assert_line_edit_geometry(
         @element.text_input(edit, next => Some(next), multiline~)
         .w(field_width)
         .h_pt(100.0)
+        .flex_grow(grow)
         .padding_xy(pad, 0.0)
         .border(border, @nb.Color::rgb(0, 0, 0)),
+      )
+      .child_opt(
+        sibling_width.map(w => @element.text("side").w_pt(w).flex_shrink(0.0)),
       )
     },
     on_host: _ => None,
@@ -255,6 +262,19 @@ fn assert_line_edit_geometry(
         style=text_style,
       )
       .unwrap()
+    if sibling_width is Some(w) {
+      let side = @signal.NodeHandle::text(
+        root.scope(),
+        signal.scene(),
+        3UL,
+        "side",
+        layout={
+          ..@engine.LayoutStyle::default().with_w(Pt(w)),
+          flex_shrink: 0.0,
+        },
+      )
+      assert_true(root.append(side))
+    }
     let elm = @element.Runtime::new(
       app,
       (@engine.TextEditState::new(text=seed), initial_width.unwrap_or(width)),
@@ -266,8 +286,12 @@ fn assert_line_edit_geometry(
     let elm_shaper = @engine.DeterministicMetricsShaper::new()
     let host = @element.NoopHostOutbound::new()
     let clip = @element.MemoryClipboard::new()
+    let mut elm_packet = None
     let elm_frame = (events, now, result) => {
-      elm.frame_with_host(events, now, elm_shaper, host, clip, _ => result)
+      elm.frame_with_host(events, now, elm_shaper, host, clip, packet => {
+        elm_packet = Some(packet)
+        result
+      })
     }
     ignore(elm_frame([], 1UL, Accepted))
     ignore(signal.frame(signal_shaper))
@@ -290,11 +314,13 @@ fn assert_line_edit_geometry(
       elm.dispatch_msg(None)
       ignore(signal.frame(signal_shaper))
       ignore(elm_frame([], 3UL, Accepted))
-      assert_eq(
-        signal.scene().shaped_of(field.id()).unwrap().shape_id,
-        old_shape,
-      )
-      assert_eq(scene.shaped_of(leaf).unwrap().shape_id, old_elm_shape)
+      if sibling_width is None {
+        assert_eq(
+          signal.scene().shaped_of(field.id()).unwrap().shape_id,
+          old_shape,
+        )
+        assert_eq(scene.shaped_of(leaf).unwrap().shape_id, old_elm_shape)
+      }
     }
     let session = elm.ime_session_id()
     let input : @engine.HostEvent = Key(
@@ -349,7 +375,7 @@ fn assert_line_edit_geometry(
         )
         assert_true(submitted)
         // Elm receives the pending host events together on the retry frame.
-        ignore(elm_frame([input, line], 5UL, Accepted))
+        assert_eq(elm_frame([input, line], 5UL, Accepted), Some(Accepted))
         signal.scene().mark_dirty(@engine.dirty_paint)
         assert_true(
           signal.begin_frame(
@@ -361,21 +387,43 @@ fn assert_line_edit_geometry(
           )
           is Staged(_),
         )
+        let pending_packet = signal.staged_packet()
+        let accepted_caret = signal.ime_caret_rect()
+        let layout_before = signal.layout_runs()
         signal.on_submit_result(Retry)
         assert_eq(signal.push_key(write), Queued)
         assert_eq(signal.push_key(route), Queued)
         assert_eq(buffer.text(), seed)
+        assert_eq(signal.layout_runs(), layout_before)
+        assert_eq(signal.staged_packet(), pending_packet)
         signal.on_submit_result(Accepted)
+        assert_eq(signal.layout_runs(), layout_before + 1)
+        assert_eq(signal.staged_packet(), pending_packet)
+        assert_eq(signal.ime_caret_rect(), accepted_caret)
       }
     }
     let edit = buffer.state()
     assert_eq(edit, elm.state().0)
     assert_eq(edit.text, expected_text)
     assert_eq((edit.anchor, edit.focus), (expected_focus, expected_focus))
+    assert_true(signal.frame(signal_shaper) is Staged(_))
+    assert_eq(signal.ime_caret_rect().unwrap().0, expected_focus)
+    assert_eq(signal.scene().text_of(field.id()).unwrap().0, expected_text)
+    let caret_color = @engine.TextOverlayStyle::default().caret_color
+    let signal_caret = @engine.decode_packet(signal.staged_packet().unwrap()).quads.filter(q => {
+        q.fill == caret_color
+      },
+    )
+    let elm_caret = @engine.decode_packet(elm_packet.unwrap()).quads.filter(q => {
+      q.fill == caret_color
+    })
+    assert_eq(signal_caret.length(), 1)
+    assert_eq(elm_caret.length(), 1)
+    let rendered = (edit, signal_caret, elm_caret)
     if reference is Some(framed) {
-      assert_eq(edit, framed)
+      assert_eq(rendered, framed)
     }
-    reference = Some(edit)
+    reference = Some(rendered)
   }
 }
 
@@ -460,4 +508,104 @@ test "resized editor refreshes reused shape constraints across batches and Retry
     8,
     initial_width=Pt(200.0),
   )
+}
+
+///|
+test "row editor wraps against its fixed-width sibling across batches and Retry" {
+  for grow in [(0.0 : Float), 1.0] {
+    assert_line_edit_geometry(
+      Auto,
+      0.0,
+      0.0,
+      true,
+      "ab",
+      "cdefghijklmnopqrstuvwxyz0123456789",
+      @engine.sel_delete_to_beginning_of_line,
+      "abcdefghijklmnopqrstuvwxyz0123456",
+      33,
+      sibling_width=100.0,
+      grow~,
+    )
+  }
+}
+
+///|
+test "resizing a row field respects final shrink and grow across batches and Retry" {
+  for (width, grow) in [((120.0 : Float), (0.0 : Float)), (40.0, 1.0)] {
+    assert_line_edit_geometry(
+      Pt(width),
+      0.0,
+      0.0,
+      true,
+      "ab",
+      "cdefghijklmnopqrstuvwxyz0123456789",
+      @engine.sel_delete_to_beginning_of_line,
+      "abcdefghijklmnopqrstuvwxyz0123456",
+      33,
+      initial_width=Pt(200.0),
+      sibling_width=100.0,
+      grow~,
+    )
+  }
+}
+
+///|
+test "a line selector on current geometry does not run layout in either runtime" {
+  let signal = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = signal.mount_root(1UL).unwrap()
+  let buffer = @signal.TextBuffer::new(root.scope(), initial="abc")
+  ignore(signal.mount_text_field(root.scope(), root, 2UL, buffer).unwrap())
+  let signal_shaper = @engine.DeterministicMetricsShaper::new()
+  ignore(signal.frame(signal_shaper))
+  assert_eq(signal.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  ignore(signal.frame(signal_shaper))
+  let signal_layouts = signal.layout_runs()
+  let flushes = signal.graph().flushes()
+  let selector = @engine.sel_move_to_beginning_of_line
+  assert_eq(signal.push_key(@signal.KeyInput::selector(selector)), L1)
+  assert_eq(buffer.selection(), (0, 0))
+  assert_eq(signal.layout_runs(), signal_layouts)
+  assert_eq(signal.graph().flushes(), flushes)
+
+  let app : @element.App[@engine.TextEditState, @engine.TextEditState] = {
+    update: (_, next) => next,
+    view: edit => @element.text_input(edit, next => next).w_pt(200.0).h_pt(40.0),
+    on_host: _ => None,
+  }
+  let elm = @element.Runtime::new(
+    app,
+    @engine.TextEditState::new(text="abc"),
+    200.0,
+    40.0,
+    1.0,
+  )
+  let elm_shaper = @engine.DeterministicMetricsShaper::new()
+  let host = @element.NoopHostOutbound::new()
+  let clip = @element.MemoryClipboard::new()
+  ignore(elm.frame_with_host([], 1UL, elm_shaper, host, clip, _ => Accepted))
+  ignore(
+    elm.frame_with_host(
+      [Key(1U, 2UL, @engine.vk_tab, 0U, Down, false, false, 0U, 0UL, "", [])],
+      2UL,
+      elm_shaper,
+      host,
+      clip,
+      _ => Accepted,
+    ),
+  )
+  let (_, elm_layouts, elm_encodes) = elm.stats()
+  elm.process_events_with_host(
+    [
+      Key(1U, 3UL, 0U, 0U, Down, false, false, elm.ime_session_id(), 3UL, "", [
+        Selector(selector),
+      ]),
+    ],
+    3UL,
+    elm_shaper,
+    host,
+    clip,
+  )
+  assert_eq(elm.state(), buffer.state())
+  assert_eq(elm.stats().1, elm_layouts)
+  assert_eq(elm.stats().2, elm_encodes)
 }

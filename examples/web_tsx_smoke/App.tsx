@@ -5,6 +5,7 @@ export default function Smoke() {
   return [
     <Keymap bindings={{
       "Mod+K": "open_palette", K: "plain_k", "Shift+J": "shift_j", "Mod+Shift+1": "outline", "Mod+S": "save",
+      "Ctrl+Alt+Q": "ctrl_alt_q",
     }} onAction={() => {}} />,
     <VirtualList id="task_row" rowHeight={40} viewportHeight={400} source={100000}
       selected={selected}

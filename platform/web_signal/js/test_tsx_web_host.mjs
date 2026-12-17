@@ -184,10 +184,19 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     assert.equal(host.ax.length, axCount);
     const staged = host.presented.at(-1).packed;
     assert.equal(session.exports.nb_rt_set_visible(node, 1), -2, "retry keeps the gate closed");
+    // Behind the frame in flight a chord the accepted keymap matches is
+    // claimed at once (9); plain typing and an unbound chord are only queued.
+    actions.length = 0;
+    assert.equal(session.push("push_key", 0x100, 2, 0, 0, "s", ""), 9);
+    assert.equal(session.push("push_key", 0x100, 2, 0, 0, "q", ""), 8);
+    assert.equal(session.push("push_key", 0x100, 0, 0, 0, "k", ""), 8);
     host.submit = 0;
     step();
     assert.equal(host.presented.at(-1).packed, staged);
     assert.equal(host.ax.length, ++axCount);
+    step();
+    assert.deepEqual(actions, [["save", "", 1], ["plain_k", "", 1]], "queued keys dispatch once the frame settles");
+    actions.length = 0;
 
     host.submit = 3;
     const epoch = session.stat(1);
@@ -488,7 +497,11 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         job?.();
       };
       const instantiate = WebAssembly.instantiate;
+      let retry = false;
       WebAssembly.instantiate = async (...args) => {
+        const { host } = args[1];
+        const submit = host.submit_frame_ext;
+        host.submit_frame_ext = (...frame) => retry ? 1 : submit(...frame);
         const { exports } = await instantiate(...args);
         return { exports: {
           ...exports,
@@ -523,6 +536,13 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
           await new Promise(resolve => requestAnimationFrame(resolve));
           keys.push([key, action?.[0] ?? null, event.defaultPrevented]);
         }
+        // AltGraph+Q types "@" on some layouts: text, not the Ctrl+Alt+Q chord.
+        const altGraph = new KeyboardEvent("keydown", { key: "@", code: "KeyQ", ctrlKey: true, altKey: true,
+          modifierAltGraph: true, cancelable: true, bubbles: true });
+        action = undefined;
+        canvas.dispatchEvent(altGraph);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        keys.push(["@", action?.[0] ?? null, altGraph.defaultPrevented]);
         const invalid = mirror.querySelector('[aria-invalid="true"]');
         const error = document.getElementById(invalid.getAttribute("aria-errormessage"));
         const externalTitle = invalid.textContent;
@@ -564,6 +584,24 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
           events, revoked, externalTitle: externalTitle.length,
           secretPaste: [paste.defaultPrevented, stored.secret_has_value, document.querySelector("[data-nb-ime]").value],
           painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
+        // Behind a frame the platform asked to retry, Mod+S is the page's at
+        // once, and saves once the frame goes through.
+        const width = canvas.style.width;
+        retry = true;
+        canvas.style.width = "660px";
+        session.wake();
+        await frame();
+        await frame();
+        const inFlight = session.stat(3);
+        const save = new KeyboardEvent("keydown", { key: "s", code: "KeyS", cancelable: true, bubbles: true,
+          metaKey: mac, ctrlKey: !mac });
+        action = undefined;
+        canvas.dispatchEvent(save);
+        const claimed = save.defaultPrevented;
+        retry = false;
+        canvas.style.width = width;
+        for (let i = 0; i < 3; i++) await frame();
+        result.queuedSave = [inFlight, claimed, action?.[0] ?? null];
         const sequence = ["before", "step", "after"];
         if (order.length === 0 || order.some((entry, i) => entry !== sequence[i % 3]) ||
             order.length !== demands.length * 3) {
@@ -676,7 +714,8 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
     }
     assert.deepEqual(actual, {
       keys: [["k", "plain_k", true], ["J", "shift_j", true], ["!", "outline", true], ["s", "save", true],
-        ["x", null, false]],
+        ["x", null, false], ["@", null, false]],
+      queuedSave: [1, true, "save"],
       text: "Enter a title", painted: 255,
       scroll: { frames: 241, calls: 0, entries: 0 }, action: ["select_task", "syn-240", 1],
       clickEntries: 1, events: [{ event: "changed", data: "refresh", id: "browser-cursor" }],

@@ -138,6 +138,12 @@ pub fn SignalWebDriver::push_scroll(
 ///|
 /// A key-down or repeat, resolved through the `L0`–`L4` chain. `composing`
 /// marks an IME-owned event, which only `L1` may consume.
+///
+/// Returns the tier that took it: `0`–`7` for `L0`–`L4` and `Unhandled`, `8`
+/// for a key queued behind a frame in flight. A queued Ctrl or Meta chord the
+/// last accepted keymap matches returns `9`: the page claims it now, before
+/// the browser acts on it, though it is dispatched once the frame settles.
+/// Plain typing is never claimed while queued.
 pub fn SignalWebDriver::push_key(
   self : SignalWebDriver,
   vk : Int32,
@@ -184,7 +190,20 @@ pub fn SignalWebDriver::push_key(
     L3 => 5
     L4 => 6
     Unhandled => 7
-    Queued => 8
+    Queued =>
+      if chord &&
+        selector == 0U &&
+        composing == 0 &&
+        driver
+        .scene()
+        .resolve_keymap_dispatch(
+          @engine.normalize_chord(code, mods, unmod_text),
+        )
+        is Command(_) {
+        9
+      } else {
+        8
+      }
   }
 }
 

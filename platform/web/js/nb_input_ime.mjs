@@ -8,8 +8,10 @@ const COMMIT = "nb_wb_push_ime_commit";
 const UNMARK = "nb_wb_push_ime_unmark";
 const PASTE = "nb_wb_push_paste";
 const UNKNOWN_KEY = 0x100;
-// What a push that returns its key tier reports for a keymap hit.
+// What a push that returns its key tier reports for a keymap hit, and for a
+// chord queued behind a frame in flight that the accepted keymap matches.
 const KEYMAP_TIER = 5;
+const QUEUED_KEYMAP_TIER = 9;
 const TOUCH_SLOP_PT = 8;
 const INPUT_KEY_CODES = {
   deleteContentBackward: "Backspace",
@@ -31,7 +33,7 @@ function buttonOf(button) {
 }
 
 export function createInput(canvas, push, {
-  forceTextarea = false, pasteWhileImeInactive = false, chordDigits = false,
+  forceTextarea = false, pasteWhileImeInactive = false, scriptKeymap = false,
 } = {}) {
   const document = canvas.ownerDocument;
   const view = document.defaultView ?? globalThis;
@@ -240,21 +242,30 @@ export function createInput(canvas, push, {
   };
 
   function sendKey(event, phase) {
-    const mods = modifiers(event);
+    let mods = modifiers(event);
     const composing = Boolean(composition || event.isComposing || event.keyCode === 229);
     const vk = keyCode(event.code);
     let unmodified = typeof event.key === "string" && [...event.key].length === 1 ? event.key : "";
-    // A chord names its physical letter (and, with chordDigits, digit), as
-    // macOS reports it under Command: Shift must not turn Mod+Shift+1 into
-    // Mod+Shift+!.
-    if ((mods & 10) && (/^Key[A-Z]$/.test(event.code) || (chordDigits && /^Digit[0-9]$/.test(event.code)))) {
+    // With scriptKeymap, AltGraph (Ctrl+Alt on Windows layouts) typing a
+    // character is text, never a chord: it goes in as the character, without
+    // Ctrl or Alt, and the browser types it.
+    const altGraphText = scriptKeymap && unmodified !== "" && !event.metaKey &&
+      Boolean(event.getModifierState?.("AltGraph"));
+    if (altGraphText) {
+      mods &= ~6;
+    } else if ((mods & 10) && (/^Key[A-Z]$/.test(event.code) ||
+      (scriptKeymap && /^Digit[0-9]$/.test(event.code)))) {
+      // A chord names its physical letter (and, with scriptKeymap, digit), as
+      // macOS reports it under Command: Shift must not turn Mod+Shift+1 into
+      // Mod+Shift+!.
       unmodified = event.code.slice(-1).toLowerCase();
     }
     const tier = push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, phase, Number(composing), unmodified, "");
 
     if (phase === 1 || composing) return;
-    // The app's keymap took the key (L3): the browser must not act on it too.
-    if (tier === KEYMAP_TIER) {
+    // The app's keymap took the key, or will once the frame in flight
+    // settles: the browser must not act on it too.
+    if (tier === KEYMAP_TIER || tier === QUEUED_KEYMAP_TIER) {
       event.preventDefault();
       return;
     }

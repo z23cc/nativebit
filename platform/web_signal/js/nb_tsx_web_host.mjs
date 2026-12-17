@@ -319,7 +319,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
   }
 
   try {
-    input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, chordDigits: true });
+    input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
     ax = createMirror(mirror, push);
     ax.negotiate(5);
     session = await instantiateTsxApp(bytes, {

@@ -85,10 +85,11 @@ starting composition and sends no further keys, so its key count is zero
 by construction. The `cmd-palette-ime` test delivers keys during live
 composition and verifies they do not leave IME.
 
-The editor scenes use the production Elm and Signal overlay paths. No other
-rectangles are painted in these fixtures. The overlay digest therefore covers
-the caret, selection, and marked underlines as submitted, including their
-pixel geometry, paint color, and order.
+The editor scenes use the production Elm and Signal overlay paths; TSX
+shares Signal's driver. No other rectangles are painted in these fixtures.
+The overlay digest therefore covers the caret, selection, and marked
+underlines as submitted, including their pixel geometry, paint color, and
+order.
 
 The existing native benchmark CI step runs these deterministic Signal checks
 through the production key dispatcher.
@@ -122,9 +123,8 @@ host's submit result back.
   sets one cell, and the bundle's flush applies it with `nb_rt_set_text`.
 - The editors are managed `Field`s, multiline for W3 and W6, styled like
   Elm's `text_input`. Typing and composition go to the field and the in-bench
-  form backend, not to script. The host draws the caret overlay the same way
-  the Signal version does, reading the field state from the driver's IME
-  model.
+  form backend, not to script. The driver draws the field overlay, as it
+  does for Signal.
 
 Compare requires these app handler calls in every sampled step: 0 for W2,
 W3, W5 and W6, and exactly 1 for W8. QuickJS entries are reported only; W8

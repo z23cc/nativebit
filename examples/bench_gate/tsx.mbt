@@ -290,7 +290,6 @@ fn[T : @engine.TextLayoutPort] tsx_fixture(
     is Frame(_, Some(Accepted)) else {
     fail("TSX \{path}: the mounted frame was not accepted")
   }
-  let mut overlay : () -> Unit = () => ()
   let write : (BenchInput) -> Unit = match workload {
     W2 => {
       // Rows are the host's data, never script's.
@@ -314,11 +313,7 @@ fn[T : @engine.TextLayoutPort] tsx_fixture(
           ignore(driver.push_key(@signal.KeyInput::key(@engine.vk_f1)))
         }
       }
-    W3 | W5 | W6 => {
-      let edit = tsx_editor(host, workload, shaper)
-      overlay = edit.overlay
-      edit.write
-    }
+    W3 | W5 | W6 => tsx_editor(host, workload)
   }
   let counts : TsxCounts = { handler_calls: [], js_entries: [], route_ns: [], }
   let mut discard = 0
@@ -331,7 +326,6 @@ fn[T : @engine.TextLayoutPort] tsx_fixture(
       let handled = host.dispatch_pending()
       counts.route_ns.push(elapsed_ns(start, @macos_host.host_now_ns()))
       ignore(host.drain(4))
-      overlay()
       let outcome = host.flush(
         shaper,
         submit=packet => submit(packet, []),
@@ -384,27 +378,18 @@ fn[T : @engine.TextLayoutPort] tsx_fixture(
 }
 
 ///|
-priv struct TsxEditor {
-  write : (BenchInput) -> Unit
-  overlay : () -> Unit
-}
-
-///|
 /// W3, W5 and W6: the screen's managed field, and for W3 the log labels and
 /// for W6 the list, all written by the host, never by script.
-fn[T : @engine.TextLayoutPort] tsx_editor(
+fn tsx_editor(
   host : @runtime_abi.RuntimeHost,
   workload : Workload,
-  shaper : T,
-) -> TsxEditor raise {
+) -> ((BenchInput) -> Unit) raise {
   let driver = host.driver()
   let scene = driver.scene()
-  let (width, height) = workload.viewport()
   let wrapper = scene.find_by_key(tsx_key("bench/editor"))
-  guard wrapper.is_present() && scene.children_ids(wrapper) is [field, ..] else {
+  guard wrapper.is_present() && scene.children_ids(wrapper) is [_, ..] else {
     fail("TSX editor screen has no bench/editor field")
   }
-  ignore(scene.set_text_target(wrapper, field))
   let labels = if workload is W3 {
     Array::makei(@workloads.W3AppendCount + 1, index => {
       host.text_handle_by_style(tsx_log_label_style + index).unwrap_or(0)
@@ -427,75 +412,40 @@ fn[T : @engine.TextLayoutPort] tsx_editor(
   let set_label = (index : Int32, text : String) => {
     ignore(host.nb_rt_set_text(labels[index], text))
   }
-  {
-    write: input => {
-      match input {
-        FocusField =>
-          ignore(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)))
-        Burst(frame) => {
-          let ch = @workloads.w3_input(
-            frame,
-            (seq, chunk) => {
-              set_label(
-                (seq - 1UL).to_int() % @workloads.W3AppendCount,
-                chunk.strip_suffix("\n").unwrap().to_owned(),
-              )
-            },
-            (_, diagnostic) => set_label(@workloads.W3AppendCount, diagnostic),
-          )
-          ignore(driver.push_key(@signal.KeyInput::text(ch)))
+  input => {
+    match input {
+      FocusField =>
+        ignore(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)))
+      Burst(frame) => {
+        let ch = @workloads.w3_input(
+          frame,
+          (seq, chunk) => {
+            set_label(
+              (seq - 1UL).to_int() % @workloads.W3AppendCount,
+              chunk.strip_suffix("\n").unwrap().to_owned(),
+            )
+          },
+          (_, diagnostic) => set_label(@workloads.W3AppendCount, diagnostic),
+        )
+        ignore(driver.push_key(@signal.KeyInput::text(ch)))
+      }
+      TypeChar(_, ch) => ignore(driver.push_key(@signal.KeyInput::text(ch)))
+      Compose => {
+        ignore(
+          driver.push_ime_marked(
+            @workloads.W6Marked,
+            session=driver.ime_session(),
+            sel_start=@workloads.W6MarkedSelection,
+          ),
+        )
+        driver.dispatch_log().reset()
+      }
+      Scroll(offset) =>
+        if list is Some(list) {
+          ignore(scene.apply_scroll_request(list, 0.0, offset))
         }
-        TypeChar(_, ch) => ignore(driver.push_key(@signal.KeyInput::text(ch)))
-        Compose => {
-          ignore(
-            driver.push_ime_marked(
-              @workloads.W6Marked,
-              session=driver.ime_session(),
-              sel_start=@workloads.W6MarkedSelection,
-            ),
-          )
-          driver.dispatch_log().reset()
-        }
-        Scroll(offset) =>
-          if list is Some(list) {
-            ignore(scene.apply_scroll_request(list, 0.0, offset))
-          }
-        _ => ()
-      }
-    },
-    // The caret and composition overlay, as the Signal version draws it. The
-    // host owns the field's buffer, so its state is read back through the
-    // driver's IME model.
-    overlay: () => {
-      guard scene.focused_id() == field && driver.ime_model() is Some(m) else {
-        return
-      }
-      ignore(driver.graph().flush())
-      if scene.needs_layout() {
-        scene.layout(width, height, shaper)
-        scene.clear_dirty(@engine.dirty_layout)
-      }
-      scene.clear_all_text_overlays()
-      let state : @engine.TextEditState = {
-        ..@engine.TextEditState::new(text=m.text),
-        anchor: m.sel_start,
-        focus: m.sel_start + m.sel_len,
-        marked_start: m.marked_start,
-        marked_len: m.marked_len,
-      }
-      ignore(
-        scene.apply_text_edit_overlay(
-          wrapper,
-          state,
-          @engine.TextOverlayStyle::default(),
-          true,
-          false,
-          width,
-          height,
-          shaper,
-        ),
-      )
-    },
+      _ => ()
+    }
   }
 }
 
@@ -515,10 +465,10 @@ fn tsx_report(counts : TsxCounts, frames : Int32) -> Map[String, Json] {
     "write_route_p50_ms": Json::number(percentile_ms(route, 50)),
     "write_route_p95_ms": Json::number(percentile_ms(route, 95)),
     "timed_interval": Json::string(
-      "host input (W2/W6 scroll, W3/W5 keys and W3 label text, W6 composition, W8 key F1 routed to the root Keymap), dispatch_pending, drain, the W3/W5/W6 caret overlay, then flush: bundle flush, begin_frame, submit, on_submit_result",
+      "host input (W2/W6 scroll, W3/W5 keys and W3 label text, W6 composition, W8 key F1 routed to the root Keymap), dispatch_pending, drain, then flush: bundle flush, begin_frame, submit, on_submit_result",
     ),
     "tsx_notes": Json::string(
-      "Setup flushes and submits the mounted frame before warmup: keys route only against an accepted frame. bench_gate is the one manifest outside js_runtime/ that links libnb_qjs.a (ARCHIVE_LINKERS in scripts/check_js_runtime_isolation.py). The editor caret overlay is drawn by the host as in the Signal version, from the driver's IME model.",
+      "Setup flushes and submits the mounted frame before warmup: keys route only against an accepted frame. bench_gate is the one manifest outside js_runtime/ that links libnb_qjs.a (ARCHIVE_LINKERS in scripts/check_js_runtime_isolation.py).",
     ),
   }
 }

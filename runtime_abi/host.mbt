@@ -1081,9 +1081,28 @@ pub fn RuntimeHost::text_handle_by_style(
   self : RuntimeHost,
   style_id : Int32,
 ) -> Int32? {
+  self.node_handle_by_style(style_id, is_text=true)
+}
+
+///|
+/// The live box mounted with `style_id`, following the same slot order as
+/// text discovery.
+pub fn RuntimeHost::box_handle_by_style(
+  self : RuntimeHost,
+  style_id : Int32,
+) -> Int32? {
+  self.node_handle_by_style(style_id, is_text=false)
+}
+
+///|
+fn RuntimeHost::node_handle_by_style(
+  self : RuntimeHost,
+  style_id : Int32,
+  is_text~ : Bool,
+) -> Int32? {
   self.table.find_live(obj => {
     obj is NodeObj(rec) &&
-    rec.is_text &&
+    rec.is_text == is_text &&
     rec.field is None &&
     rec.style_id.peek() == style_id &&
     rec.node.is_alive()

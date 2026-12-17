@@ -1,0 +1,109 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/web_bench_common"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+}
+
+// Values
+pub let bench_scale : Float
+
+pub let cell_height : Float
+
+pub fn cell_key(Int32, Int32) -> UInt64
+
+pub let cell_width : Float
+
+pub let clear_color : @nativebit.Color
+
+pub fn editor_overlay_digest(FixedArray[Byte]) -> String raise @engine.PacketDecodeError
+
+pub let editor_text_key : UInt64
+
+pub let field_color : @nativebit.Color
+
+pub let field_key : UInt64
+
+pub fn frame_parity_json(@engine.Scene, Workload, String, Int32) -> String
+
+pub let grid_columns : Int32
+
+pub fn grid_row_key(Int32) -> UInt64
+
+pub let grid_rows : Int32
+
+pub let list_key : UInt64
+
+pub fn list_label(Int32) -> String
+
+pub fn list_label_key(Int32) -> UInt64
+
+pub let list_row_gap : Float
+
+pub let list_row_h : Double
+
+pub fn list_row_inner_layout() -> @engine.LayoutStyle
+
+pub let list_rows : Int32
+
+pub let log_key : UInt64
+
+pub fn packet_digest(FixedArray[Byte]) -> String
+
+pub let root_key : UInt64
+
+pub fn summarize_frame(@engine.Scene, width? : Float, height? : Float, scale? : Float) -> FrameSummary
+
+pub fn unpack_u16_bytes(String, Int32) -> FixedArray[Byte]
+
+pub let viewport_h : Float
+
+pub let viewport_w : Float
+
+pub fn workload_log_label_key(Int32) -> UInt64
+
+pub fn workload_row_inner_key(Int32) -> UInt64
+
+// Errors
+
+// Types and methods
+pub(all) enum BenchInput {
+  Scroll(Double)
+  ChangeCell(Int32, String)
+  Prepare
+  FocusField
+  Burst(Int32)
+  TypeChar(UInt64, String)
+  Compose
+}
+
+pub struct FrameSummary {
+  nodes : Int32
+  text_digest : String
+  visible_texts : Int32
+}
+
+pub(all) enum Workload {
+  W2
+  W8
+  W3
+  W5
+  W6
+}
+pub fn Workload::expected_visible(Self) -> Int32
+pub fn Workload::field_height(Self) -> Float
+pub fn Workload::field_seed(Self) -> String
+pub fn Workload::frames(Self) -> Int32
+pub fn Workload::from_name(String) -> Self?
+pub fn Workload::input(Self, Int32) -> BenchInput
+pub fn Workload::interval(Self) -> UInt64
+pub fn Workload::is_editor(Self) -> Bool
+pub fn Workload::meta_json(Self) -> String
+pub fn Workload::name(Self) -> String
+pub fn Workload::viewport(Self) -> (Float, Float)
+pub fn Workload::warmup(Self) -> Int32
+
+// Type aliases
+
+// Traits

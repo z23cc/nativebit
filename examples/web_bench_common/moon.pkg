@@ -1,0 +1,7 @@
+import {
+  "moonbitlang/core/json",
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/examples/bench_gate/workloads",
+}

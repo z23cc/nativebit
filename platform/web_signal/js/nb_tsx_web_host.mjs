@@ -19,7 +19,11 @@ const abi = [
   "set_visible", "register_action", "mount_vlist", "vlist_set_rows_json",
   "vlist_set_synthetic_count", "vlist_set_selected", "open_form", "close_form", "bind_field",
   "bind_secret_field", "submit_form", "resolve_conflict", "resolve_frozen", "form_status_json",
+  "bind_focus_scope", "bind_keymap",
 ];
+// A module built before focus scopes and keymaps lacks these two. It still
+// loads; a bundle that uses them fails its mount instead.
+const optionalAbi = new Set(["bind_focus_scope", "bind_keymap"]);
 
 /** Binds a fresh app.bundle.js instance to a Wasm instance. All strings cross
  *  via Wasm-GC's JS string builtins. mount() is separate so the browser can
@@ -90,7 +94,10 @@ export async function instantiateTsxApp(bytes, {
   exports = (await WebAssembly.instantiate(module, { host })).exports;
   for (const entry of abi) {
     const name = "nb_rt_" + entry;
-    if (typeof exports[name] !== "function") throw new TypeError("Missing Wasm export: " + name);
+    if (typeof exports[name] !== "function") {
+      if (optionalAbi.has(entry)) continue;
+      throw new TypeError("Missing Wasm export: " + name);
+    }
     appHost[name] = exports[name];
   }
   Object.freeze(appHost);

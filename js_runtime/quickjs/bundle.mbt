@@ -38,6 +38,8 @@ let host_functions : Array[(String, String)] = [
   ("nb_rt_resolve_conflict", "ii:i"),
   ("nb_rt_resolve_frozen", "ii:i"),
   ("nb_rt_form_status_json", "i:s"),
+  ("nb_rt_bind_focus_scope", "iii:i"),
+  ("nb_rt_bind_keymap", "iii:i"),
 ]
 
 ///|
@@ -227,6 +229,8 @@ fn QuickJsBundle::serve(self : QuickJsBundle, fn_id : Int32) -> Int32 {
       qjs_set_ret_str(h, @utf8.encode(host.nb_rt_form_status_json(i(0))))
       @runtime_abi.OK
     }
+    20 => host.nb_rt_bind_focus_scope(i(0), i(1), i(2))
+    21 => host.nb_rt_bind_keymap(i(0), i(1), i(2))
     _ => @runtime_abi.ERR_INVALID_ARG
   }
 }

@@ -232,6 +232,7 @@ pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::pending_input(Self) -> Int32
 pub fn SceneDriver::phase(Self) -> FramePhase
+pub fn SceneDriver::primary_mod(Self) -> UInt32
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String) -> Bool
 pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String) -> Bool
 pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32) -> Bool

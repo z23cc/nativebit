@@ -14,6 +14,26 @@ pub fn SignalWebDriver::nb_rt_bind_field(
 }
 
 ///|
+pub fn SignalWebDriver::nb_rt_bind_focus_scope(
+  self : SignalWebDriver,
+  scope : Int32,
+  node : Int32,
+  flags : Int32,
+) -> Int32 {
+  self.host.nb_rt_bind_focus_scope(scope, node, flags)
+}
+
+///|
+pub fn SignalWebDriver::nb_rt_bind_keymap(
+  self : SignalWebDriver,
+  scope : Int32,
+  node : Int32,
+  table : Int32,
+) -> Int32 {
+  self.host.nb_rt_bind_keymap(scope, node, table)
+}
+
+///|
 pub fn SignalWebDriver::nb_rt_bind_secret_field(
   self : SignalWebDriver,
   scope : Int32,

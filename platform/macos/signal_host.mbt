@@ -593,6 +593,8 @@ pub fn run_signal(
   let win = NativeWindow::new(ctx, string_to_utf8_bytes(title), width, height)
   defer win.destroy()
   let shaper = MacosTextShaper::for_window(ctx, win)
+  // Keymaps resolve `Mod` when they are bound, so this precedes the mount.
+  host.driver().set_primary_mod(ctx.primary_mod())
   win.show()
   let (w_px, h_px, s) = win.metrics()
   let mac = if w_px > 0 && h_px > 0 && s > 0.0 {

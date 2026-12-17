@@ -83,10 +83,26 @@ as `globalThis.__nbRowTemplatesJson`.
   switches synthetic rows between 0 and 100,000. A numeric source sets the
   synthetic count. An array source supplies rows with stable `id` keys.
   The native host consumes the IR for scrolling and row reuse.
+- `FocusScope` is a box with `trap`, `autoFocus` and `restoreFocus` flags,
+  each a literal or a signal getter. Turning `autoFocus` on moves focus to the
+  first visible control inside. Turning `restoreFocus` off hands focus back to
+  the node that held it when it was turned on. Tie a scope inside `Show` to the
+  same signal as `when`. A trap also stops shortcut bubbling, so a trapped
+  scope carries its own `Keymap`.
+- `Keymap` binds shortcuts to its parent node; at top level it binds to the
+  mount root, the only node reached while nothing has focus. Each node takes
+  one `Keymap`. `bindings` is an inline literal table from a chord to an action
+  name, such as `{ "Mod+S": "save", Escape: "close" }`. `Mod` means Meta on
+  Apple platforms and Ctrl elsewhere. The compiler moves the table into the
+  manifest's `keymaps`, and keys are routed natively. A hit calls `onAction`
+  once with the action. Without `onAction`, each action must be a `Button`
+  action of the same module or a form shorthand, and dispatches to it.
 
 The static gate reports file, line, and column for managed-field controls
 (`NBTSX-101`), dynamic pointers (`102`), dynamic list rendering (`201`),
-invalid or secret row slots (`202`), and unsupported escape hatches (`301`).
+invalid or secret row slots (`202`), unsupported escape hatches (`301`),
+non-literal keymap tables (`302`), invalid chords or action names (`303`),
+and keymap actions without a handler (`304`).
 
 ## Embedding
 

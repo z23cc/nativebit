@@ -10,6 +10,8 @@ Implements `docs/phase3-spec.md` §4.2, §4.3.2, and §5 row P3.6:
                    macOS `CLOCK_UPTIME_RAW` spawn alignment, lifecycle-aware whole-process-tree
                    `proc_pid_rusage` (`ri_phys_footprint` + live/exited-child CPU%), symmetric
                    optional Electron baseline (`W0`–`W7`), and explicit `"NSH: not measured"`.
+  - `--mode compare`: Interleaved Elm, Signal and TSX release runs with per-frame parity
+                      checks and timing gates against the Elm median.
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WASM_PATH = REPO_ROOT / "_build/wasm-gc/release/build/examples/web_preview/web_preview.wasm"
 WORKBENCH_BIN = REPO_ROOT / "_build/native/release/build/examples/workbench/workbench.exe"
+BENCH_GATE_PACKAGE = "examples/bench_gate"
+BENCH_GATE_BIN = REPO_ROOT / f"_build/native/release/build/{BENCH_GATE_PACKAGE}/bench_gate.exe"
 ELECTRON_DIR = REPO_ROOT / "bench/electron-baseline"
 
 # Phase 1 + Phase 2 unified retained-`Scene` kernel & ADR-3 viewport culling (ADR-5).
@@ -703,18 +707,208 @@ def run_live_mode(out_json: Path, w0_runs: int, idle_ms: int) -> int:
     return 0
 
 
+COMPARE_IMPLS = ("elm", "signal", "tsx")
+COMPARE_FRAMES = {"W2": 240, "W8": 600}
+COMPARE_GATES = {
+    "W2": ("cpu_p95_ms", "elapsed_p95_ms"),
+    "W8": ("cpu_p99_ms", "elapsed_p99_ms"),
+}
+COMPARE_METRICS = (
+    "cpu_p50_ms", "cpu_p95_ms", "cpu_p99_ms",
+    "elapsed_p50_ms", "elapsed_p95_ms", "elapsed_p99_ms",
+    "gpu_p50_ms", "gpu_p95_ms", "commit_complete_p95_ms",
+    "shape_cpu_total_ms", "shape_wall_total_ms", "shape_cpu_p95_ms",
+    "shape_cpu_pct", "shape_calls", "glyph_hits", "glyph_misses",
+)
+
+
+def numeric_metric(value: Any) -> int | float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def compare_sample_error(workload: str, sample: dict[str, Any]) -> str | None:
+    if "error" in sample:
+        return sample["error"]
+    frames = COMPARE_FRAMES[workload]
+    if sample.get("valid") is not True or sample.get("frames") != frames or sample.get("accepted") != frames:
+        return f"expected {frames} accepted, timed frames"
+    nodes = sample.get("node_counts")
+    if not isinstance(nodes, list) or len(nodes) != frames or any(type(n) is not int or n <= 0 for n in nodes):
+        return f"expected {frames} positive scene node counts"
+    digests = sample.get("text_digests")
+    if not isinstance(digests, list) or len(digests) != frames or any(not isinstance(d, str) or not d for d in digests):
+        return f"expected {frames} nonempty text digests"
+    for key in COMPARE_GATES[workload]:
+        value = numeric_metric(sample.get(key))
+        if value is None or value < 0:
+            return f"invalid timing metric: {key}"
+    return None
+
+
+def compare_parity(reference: dict[str, Any], sample: dict[str, Any]) -> str | None:
+    for frame, (elm, actual) in enumerate(zip(reference["text_digests"], sample["text_digests"]), 1):
+        if elm != actual:
+            return f"frame {frame}: visible text digest differs"
+    for frame, (elm, actual) in enumerate(zip(reference["node_counts"], sample["node_counts"]), 1):
+        if abs(elm - actual) * 100 > elm * 5:
+            return f"frame {frame}: {actual} scene nodes vs {elm} in Elm (limit 5%)"
+    return None
+
+
+def compare_verdict(
+    workload: str, samples: dict[str, list[dict[str, Any]]], rounds: int
+) -> dict[str, Any]:
+    results: dict[str, Any] = {}
+    baseline = samples["elm"]
+    for implementation in COMPARE_IMPLS:
+        runs = samples[implementation]
+        result: dict[str, Any] = {"runs": runs}
+        results[implementation] = result
+        if len(runs) == 1 and runs[0].get("status") == "unavailable" and implementation != "elm":
+            result["status"] = "unavailable"
+            continue
+        errors = []
+        if len(runs) != rounds:
+            errors.append(f"expected {rounds} rounds, got {len(runs)}")
+        for index, run in enumerate(runs, 1):
+            if reason := compare_sample_error(workload, run):
+                errors.append(f"round {index}: {reason}")
+        if not errors and implementation == "elm":
+            for index, run in enumerate(runs[1:], 2):
+                if reason := compare_parity(baseline[0], run):
+                    errors.append(f"round {index} vs round 1: {reason}")
+        if not errors and implementation != "elm":
+            if results["elm"]["status"] == "invalid":
+                errors.append("Elm reference is invalid")
+            else:
+                for index, (elm, run) in enumerate(zip(baseline, runs), 1):
+                    if reason := compare_parity(elm, run):
+                        errors.append(f"round {index}: {reason}")
+        if errors:
+            result.update(status="invalid", errors=errors)
+            continue
+        medians = {}
+        for key in COMPARE_METRICS:
+            values = [value for run in runs if (value := numeric_metric(run.get(key))) is not None]
+            if len(values) == rounds:
+                medians[key] = statistics.median(values)
+        result["medians"] = medians
+        if implementation == "elm":
+            result["status"] = "reference"
+            continue
+        elm_medians = results["elm"]["medians"]
+        gates = {
+            key: {"elm": elm_medians[key], "actual": medians[key], "pass": medians[key] <= elm_medians[key]}
+            for key in COMPARE_GATES[workload]
+        }
+        result.update(status="pass" if all(gate["pass"] for gate in gates.values()) else "fail", gates=gates)
+    return results
+
+
+def run_compare_sample(workload: str, implementation: str, env: dict[str, str]) -> dict[str, Any]:
+    result = subprocess.run(
+        [str(BENCH_GATE_BIN), "--workload", workload, "--impl", implementation],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        env=env,
+    )
+    if result.returncode != 0:
+        return {"error": f"bench_gate exited {result.returncode}: {(result.stderr or result.stdout).strip()}"}
+    try:
+        sample = parse_bench_json(result.stdout)
+    except (ValueError, RuntimeError) as error:
+        return {"error": str(error)}
+    if not isinstance(sample, dict) or sample.get("workload") != workload or sample.get("impl") != implementation:
+        return {"error": "BENCH_JSON workload or implementation does not match the invocation"}
+    return sample
+
+
+def run_compare_mode(out_json: Path, workloads: list[str], rounds: int) -> int:
+    env = os.environ.copy()
+    env["MTL_DEBUG_LAYER"] = "0"
+    env.setdefault("MACOSX_DEPLOYMENT_TARGET", "14.0")
+    subprocess.run(
+        ["moon", "build", "--target", "native", "--release", BENCH_GATE_PACKAGE],
+        cwd=REPO_ROOT,
+        env=env,
+        check=True,
+    )
+    disclosure = collect_disclosure()
+    disclosure["mtl_debug_layer"] = env["MTL_DEBUG_LAYER"]
+    disclosure["macosx_deployment_target"] = env["MACOSX_DEPLOYMENT_TARGET"]
+    disclosure["bun_version"] = cmd_output(["bun", "--version"]) or "not installed"
+    sha = cmd_output(["git", "rev-parse", "HEAD"])
+    commit_shas = dict.fromkeys(COMPARE_IMPLS)
+    workloads_result = {}
+    for workload in workloads:
+        samples: dict[str, list[dict[str, Any]]] = {implementation: [] for implementation in COMPARE_IMPLS}
+        for index in range(1, rounds + 1):
+            for implementation in COMPARE_IMPLS:
+                runs = samples[implementation]
+                if runs and runs[-1].get("status") == "unavailable":
+                    continue
+                print(f"Running {workload} {implementation} ({index}/{rounds})...", flush=True)
+                runs.append(run_compare_sample(workload, implementation, env))
+                if runs[-1].get("status") != "unavailable":
+                    commit_shas[implementation] = sha
+        results = compare_verdict(workload, samples, rounds)
+        workloads_result[workload] = results
+        print(f"{workload}: " + ", ".join(f"{name}={result['status']}" for name, result in results.items()))
+    statuses = {result["status"] for results in workloads_result.values() for result in results.values()}
+    verdict = "pass"
+    if "invalid" in statuses:
+        verdict = "invalid"
+    elif "fail" in statuses:
+        verdict = "fail"
+    elif "unavailable" in statuses:
+        verdict = "incomplete"
+    payload = {
+        "verdict": verdict,
+        "rounds": rounds,
+        "disclosure": disclosure,
+        "commit_shas": commit_shas,
+        "workloads": workloads_result,
+    }
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote benchmark comparison JSON to {out_json}")
+    return int(verdict == "invalid")
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="NativeBit Phase 3 benchmark runner")
-    ap.add_argument("--mode", choices=["ci", "live"], default="ci")
+    ap = argparse.ArgumentParser(description="NativeBit benchmark runner")
+    ap.add_argument("--mode", choices=["ci", "live", "compare"], default="ci")
     ap.add_argument("--skip-native", action="store_true", help="In CI mode, check only web_preview.wasm")
     ap.add_argument("--skip-wasm", action="store_true", help="In CI mode, skip web_preview.wasm check")
-    ap.add_argument("--out-json", type=Path, default=REPO_ROOT / "_build/bench/phase3_live_results.json")
+    ap.add_argument("--out-json", type=Path)
     ap.add_argument("--w0-runs", type=int, default=10)
     ap.add_argument("--idle-ms", type=int, default=10_000)
+    ap.add_argument("--workloads", default="W2,W8", help="Comma-separated workloads in compare mode")
+    ap.add_argument("--rounds", type=int, default=3, help="Interleaved runs per workload in compare mode")
     args = ap.parse_args()
     if args.mode == "ci":
         return run_ci_mode(args.skip_native, args.skip_wasm)
-    return run_live_mode(args.out_json, args.w0_runs, args.idle_ms)
+    if args.mode == "compare":
+        workloads = args.workloads.split(",")
+        if len(set(workloads)) != len(workloads) or any(workload not in COMPARE_FRAMES for workload in workloads):
+            ap.error(f"--workloads must name distinct workloads from {','.join(COMPARE_FRAMES)}")
+        if args.rounds < 1:
+            ap.error("--rounds must be positive")
+        return run_compare_mode(
+            args.out_json or REPO_ROOT / "_build/bench/compare_results.json",
+            workloads,
+            args.rounds,
+        )
+    return run_live_mode(
+        args.out_json or REPO_ROOT / "_build/bench/phase3_live_results.json",
+        args.w0_runs,
+        args.idle_ms,
+    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,108 @@
+///|
+priv enum Workload {
+  W2
+  W8
+}
+
+///|
+priv enum BenchInput {
+  Scroll(Double)
+  ChangeCell(Int32, String)
+}
+
+///|
+priv struct BenchFixture {
+  scene : @engine.Scene
+  step : (BenchInput, UInt64) -> @engine.SubmitResult? raise @engine.PacketError
+  dispose : () -> Unit
+}
+
+///|
+let viewport_w : Float = 1080.0
+
+///|
+let viewport_h : Float = 700.0
+
+///|
+let scale : Float = 2.0
+
+///|
+let clear_color : @nb.Color = @base.Theme::dark().bg_surface
+
+///|
+let list_key : UInt64 = @element.hash_key_str("bench/list")
+
+///|
+let root_key : UInt64 = @element.hash_key_str("bench/root")
+
+///|
+let list_rows : Int32 = 100_000
+
+///|
+let list_row_h : Double = 20.0
+
+///|
+let grid_rows : Int32 = 20
+
+///|
+let grid_columns : Int32 = 50
+
+///|
+let cell_width : Float = 21.0
+
+///|
+let cell_height : Float = 34.0
+
+///|
+fn Workload::warmup(self : Workload) -> Int32 {
+  match self {
+    W2 => 20
+    W8 => 60
+  }
+}
+
+///|
+fn Workload::frames(self : Workload) -> Int32 {
+  match self {
+    W2 => 240
+    W8 => 600
+  }
+}
+
+///|
+fn Workload::input(self : Workload, index : Int32) -> BenchInput {
+  match self {
+    W2 => {
+      let warmup = self.warmup()
+      Scroll(
+        if index < warmup {
+          index.to_double() * 180.0
+        } else {
+          4000.0 + (index - warmup).to_double() * 420.0
+        },
+      )
+    }
+    W8 =>
+      ChangeCell(index % (grid_rows * grid_columns), (1000 + index).to_string())
+  }
+}
+
+///|
+fn list_label(row : Int32) -> String {
+  "Row \{row}"
+}
+
+///|
+fn grid_row_key(row : Int32) -> UInt64 {
+  @element.virtual_list_row_key(root_key, row)
+}
+
+///|
+fn cell_key(row : Int32, column : Int32) -> UInt64 {
+  @element.virtual_list_row_key(grid_row_key(row), column)
+}
+
+///|
+fn list_label_key(row : Int32) -> UInt64 {
+  @element.virtual_list_row_key(@element.hash_key_str("bench/list-label"), row)
+}

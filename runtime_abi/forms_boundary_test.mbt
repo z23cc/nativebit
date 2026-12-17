@@ -276,3 +276,95 @@ test "form AX checkbox tracks backend refresh on the first accepted frame" {
   assert_eq(scene.text_of(id).unwrap().0, "[x]")
   assert_eq(only_form_field_ax_flags(host) & 64U, 64U)
 }
+
+///|
+test "a multiline field keeps line breaks, moves between lines and takes a style" {
+  let forms = RecordingForms::new()
+  let (host, bundle) = fixture(forms~)
+  defer host.close() |> ignore
+  let style : @runtime_abi.StyleSpec = {
+    ..@runtime_abi.StyleSpec::default(),
+    text: { ..@engine.TextStyle::default(), font_size_pt: 14.0, wrap: true, },
+  }
+  assert_true(host.register_style(20, style))
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let form = host.nb_rt_open_form("update", "rev", "")
+  let (scope, root) = (host.root_scope(), host.root_node())
+  assert_eq(
+    host.nb_rt_bind_field(scope, root, form, "/title", 6),
+    @runtime_abi.ERR_INVALID_ARG,
+  )
+  let field = host.nb_rt_bind_field(
+    scope,
+    root,
+    form,
+    "/title",
+    @runtime_abi.WIDGET_MULTILINE,
+  )
+  assert_true(field > 0)
+  assert_eq(host.nb_rt_set_style(field, 99), @runtime_abi.ERR_INVALID_ARG)
+  assert_eq(host.nb_rt_set_style(field, 20), 0)
+  let driver = host.driver()
+  let scene = driver.scene()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let id = scene.children_ids(scene.root_id())[0]
+  assert_eq(scene.text_of(id).unwrap(), ("seed", style.text))
+  let r = scene.abs_rect(id).unwrap()
+  click_at(driver, r.x + 1.0, r.y + 1.0)
+  assert_eq(scene.focused_id(), id)
+  let key = (sel : UInt32) => @signal.KeyInput::selector(sel)
+  assert_eq(driver.push_key(@signal.KeyInput::text("one")), L1)
+  assert_eq(driver.push_key(key(@engine.sel_insert_newline)), L1)
+  assert_eq(driver.push_key(@signal.KeyInput::text("two")), L1)
+  let caret = () => driver.ime_model().unwrap().sel_start
+  assert_eq(caret(), 11)
+  // The field claims vertical moves; with no shaped paragraph to place a
+  // column, the buffer moves to the start and end.
+  assert_eq(driver.push_key(key(@engine.sel_move_up)), L1)
+  assert_eq(caret(), 0)
+  assert_eq(driver.push_key(key(@engine.sel_move_down)), L1)
+  assert_eq(caret(), 11)
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(forms.values.last(), Some(("/title", "seedone\ntwo")))
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_eq(scene.text_of(id).unwrap(), ("seedone\ntwo", style.text))
+}
+
+///|
+test "a text field keeps one line and, unbound, moves its caret on Up" {
+  let forms = RecordingForms::new()
+  let (host, bundle) = fixture(forms~)
+  defer host.close() |> ignore
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let form = host.nb_rt_open_form("update", "rev", "")
+  let field = host.nb_rt_bind_field(
+    host.root_scope(),
+    host.root_node(),
+    form,
+    "/title",
+    @runtime_abi.WIDGET_TEXT,
+  )
+  assert_true(field > 0)
+  let driver = host.driver()
+  let scene = driver.scene()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let id = scene.children_ids(scene.root_id())[0]
+  let r = scene.abs_rect(id).unwrap()
+  click_at(driver, r.x + 1.0, r.y + 1.0)
+  assert_eq(scene.focused_id(), id)
+  ignore(
+    driver.push_key(@signal.KeyInput::selector(@engine.sel_insert_newline)),
+  )
+  assert_eq(driver.ime_model().unwrap().text, "seed")
+  // No keymap binds Up here, so the field keeps it.
+  assert_eq(
+    driver.push_key(@signal.KeyInput::selector(@engine.sel_move_up)),
+    L1,
+  )
+  let ime = driver.ime_model().unwrap()
+  assert_eq((ime.text, ime.sel_start, ime.sel_len), ("seed", 0, 0))
+}

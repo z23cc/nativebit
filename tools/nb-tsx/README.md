@@ -60,6 +60,9 @@ as `globalThis.__nbRowTemplatesJson`.
   pointer="/title" />`, shares one form per name with an empty seed and base
   revision. The compiler checks each literal pointer against the selected
   contract. The host applies its contract checks to the seed and pointer.
+  A literal `widget` picks `text`, `enum`, `stepper`, `checkbox` or
+  `multiline`, which keeps line breaks and moves the caret between lines. A
+  literal `styleId` styles the field's text.
   Use `readFormStatus(form)` to read frozen intent handles and other public
   status. A status-based `Show` can take a form or named form. Without a form,
   it is visible when any form in that mount has the requested status.
@@ -112,8 +115,8 @@ as `globalThis.__nbRowTemplatesJson`.
   this runtime; a native host must not use it for its own keymaps.
 
 The static gate reports file, line, and column for managed-field controls
-(`NBTSX-101`), dynamic pointers (`102`), dynamic list rendering (`201`),
-invalid or secret row slots (`202`), unsupported escape hatches (`301`),
+(`NBTSX-101`), dynamic pointers, field widgets or field styles (`102`),
+dynamic list rendering (`201`), invalid or secret row slots (`202`), unsupported escape hatches (`301`),
 non-literal keymap tables (`302`), invalid chords, action names or table
 counts (`303`), and actions without exactly one handler (`304`).
 

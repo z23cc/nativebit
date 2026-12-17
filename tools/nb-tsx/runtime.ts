@@ -54,7 +54,7 @@ interface Props {
   form?: string | Form;
   __nbOperation?: string;
   pointer?: string;
-  widget?: "text" | "enum" | "stepper" | "checkbox";
+  widget?: "text" | "enum" | "stepper" | "checkbox" | "multiline";
   trap?: boolean | (() => boolean);
   autoFocus?: boolean | (() => boolean);
   restoreFocus?: boolean | (() => boolean);
@@ -167,7 +167,7 @@ export function openForm(operation: string, baseRevision: string, seed: object):
 
 const conflictCodes = { reload: 1, rebase_keep: 2, cancel: 3 } as const;
 const frozenCodes = { replay_same_key: 1, reconcile_read: 2, mark_reconciled: 3, abandon: 4 } as const;
-const widgetCodes = { text: 1, enum: 2, stepper: 3, checkbox: 4 } as const;
+const widgetCodes = { text: 1, enum: 2, stepper: 3, checkbox: 4, multiline: 5 } as const;
 
 function actionContext() {
   if (phase !== "action") throw new HostFailure(-2);
@@ -384,10 +384,13 @@ function mountTree(child: Child, root: number, parent: number, tables: Tables) {
         (key) => check(host.nb_rt_vlist_set_selected(list, key)));
       return;
     }
-    case "Field":
-      handle(host.nb_rt_bind_field(root, parent, fieldForm(scope, props).handle, props.pointer!,
+    case "Field": {
+      const field = handle(host.nb_rt_bind_field(root, parent, fieldForm(scope, props).handle, props.pointer!,
         widgetCodes[props.widget ?? "text"]));
+      // The compiler admits only a literal style here.
+      if (props.styleId !== undefined) check(host.nb_rt_set_style(field, props.styleId as number));
       return;
+    }
     case "SecretField":
       handle(host.nb_rt_bind_secret_field(root, parent, fieldForm(scope, props).handle, props.pointer!));
       return;

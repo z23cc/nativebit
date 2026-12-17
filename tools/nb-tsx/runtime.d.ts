@@ -136,9 +136,14 @@ declare module "@nativebit/tsx" {
     value?: unknown;
     onInput?: (value: string) => unknown;
   };
+  /**
+   * A managed field. `widget` and `styleId` are literals; `multiline` keeps line breaks and
+   * moves the caret between lines, and `styleId` styles the field's text node.
+   */
   export function Field<N extends OpName>(props: FieldProps<N> & {
     pointer: ReadablePointer<NoInfer<N>>;
-    widget?: "text" | "enum" | "stepper" | "checkbox";
+    widget?: "text" | "enum" | "stepper" | "checkbox" | "multiline";
+    styleId?: number;
   }): JSX.Element;
   export function SecretField<N extends OpName>(props: FieldProps<N> & {
     pointer: WriteOnlyPointer<NoInfer<N>>;

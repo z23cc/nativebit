@@ -12,6 +12,7 @@ const runtime = "@nativebit/tsx";
 const primitives = new Set([
   "Box", "Text", "Button", "Show", "VirtualList", "Field", "SecretField", "FocusScope", "Keymap",
 ]);
+const widgets = new Set(["text", "enum", "stepper", "checkbox", "multiline"]);
 
 interface RuntimeImports {
   /** Local name to the runtime export it binds. */
@@ -185,6 +186,17 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
         if (kind !== (tag === "Field" ? "readable" : "writeOnly")) {
           parser.fail(prop!.start, 202, `${pointer} is ${kind} in the authoritative contract for <${tag}>`);
         }
+      }
+    }
+    if (tag === "Field") {
+      const widget = node.props.find((item) => item.name === "widget");
+      if (widget && !widgets.has(literal(widget.value) as string)) {
+        parser.fail(widget.start, 102, `widget must be one of ${[...widgets].join(", ")} as a string literal`);
+      }
+      const style = node.props.find((item) => item.name === "styleId");
+      const id = style && literal(style.value);
+      if (style && !(typeof id === "number" && Number.isInteger(id) && id >= 0)) {
+        parser.fail(style.start, 102, "a Field styleId must be a non-negative integer literal");
       }
     }
     for (const child of node.children) {

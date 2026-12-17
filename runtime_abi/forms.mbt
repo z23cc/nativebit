@@ -21,6 +21,11 @@ pub const WIDGET_STEPPER_INT : Int32 = 3
 pub const WIDGET_CHECKBOX : Int32 = 4
 
 ///|
+/// A text field whose buffer keeps line breaks and moves the caret between
+/// lines.
+pub const WIDGET_MULTILINE : Int32 = 5
+
+///|
 /// A syntactically valid RFC 6901 pointer to a member: `/` followed by
 /// tokens in which `~` appears only as `~0` or `~1`.
 pub fn is_json_pointer(p : String) -> Bool {
@@ -265,7 +270,7 @@ pub fn RuntimeHost::nb_rt_bind_field(
     Unknown => return ERR_INVALID_ARG
     Readable => ()
   }
-  guard widget_kind >= WIDGET_TEXT && widget_kind <= WIDGET_CHECKBOX else {
+  guard widget_kind >= WIDGET_TEXT && widget_kind <= WIDGET_MULTILINE else {
     return ERR_INVALID_ARG
   }
   let initial = self.forms.read_field(form.port_id, pointer)
@@ -320,6 +325,7 @@ pub fn RuntimeHost::nb_rt_bind_field(
     sr.scope,
     initial~,
     filter=widget_filter(widget_kind),
+    multiline=widget_kind == WIDGET_MULTILINE,
   )
   guard driver.mount_text_field(sr.scope, pr.node, key, buffer) is Some(node) else {
     return ERR_INVALID_ARG

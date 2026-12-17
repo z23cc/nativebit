@@ -30,6 +30,8 @@ pub const WIDGET_CHECKBOX : Int32 = 4
 
 pub const WIDGET_ENUM : Int32 = 2
 
+pub const WIDGET_MULTILINE : Int32 = 5
+
 pub const WIDGET_STEPPER_INT : Int32 = 3
 
 pub const WIDGET_TEXT : Int32 = 1

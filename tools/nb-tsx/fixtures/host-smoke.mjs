@@ -44,6 +44,7 @@ const host = {
   nb_rt_create_text: on("createText", allocate),
   nb_rt_set_text: on("text", ok),
   nb_rt_set_visible: on("visibility", ok),
+  nb_rt_set_style: on("style", ok),
   nb_rt_register_action: on("action", allocate),
   nb_rt_mount_vlist: on("list", (_scope, _parent, _lo, _hi, id, height) => {
     assert.equal(id, "task_row");
@@ -108,7 +109,10 @@ assert.equal(app.mount(1, 2), 0);
 assert.equal(app.mount(1, 2), -3);
 assert.equal(count("submit") + count("resolve") + count("frozen"), 0);
 assert.equal(count("open"), 1);
-assert.equal(count("readable"), 4);
+// Widget codes in source order; the multiline field then takes its literal style.
+assert.deepEqual(calls.filter(([op]) => op === "readable").map((call) => call[5]), [1, 2, 3, 4, 5]);
+assert.deepEqual(calls.filter(([op]) => op === "style").map((call) => call[2]), [14]);
+assert.equal(count("readable"), 5);
 assert.equal(count("secret"), 1);
 assert.equal(count("list"), 1);
 assert.equal(count("keymap"), 3);

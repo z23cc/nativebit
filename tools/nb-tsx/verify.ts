@@ -59,6 +59,7 @@ export function TaskDeskSlice() {
         <Field<"tasks_update"> form="edit_task" pointer="/status" widget="enum" />
         <Field<"tasks_update"> form="edit_task" pointer="/priority" widget="stepper" />
         <Field<"tasks_update"> form="edit_task" pointer="/needs_review" widget="checkbox" />
+        <Field<"tasks_update"> form="edit_task" pointer="/title" widget="multiline" styleId={14} />
         <SecretField<"tasks_update"> form="edit_task" pointer="/audit_note" />
         <Button action="stress" label="100k" onAction={() => setStress100k(true)} />
         <Button action="submit_edit" label="Save Task" />
@@ -173,6 +174,16 @@ const negative: Case[] = [
     code: 102, from: title, to: 'pointer={pointer} widget="text"', marker: "pointer=",
     mutation: { file: "emitter.ts", from: 'parser.fail(prop?.start ?? node.start, 102, "pointer must be a string literal");',
       to: 'void pointer;' },
+  },
+  {
+    code: 102, from: title, to: 'pointer="/title" widget={pointer ? "multiline" : "text"}', marker: "widget=",
+    mutation: { file: "emitter.ts", from: "if (widget && !widgets.has(literal(widget.value) as string)) {",
+      to: "if (Boolean(false)) {" },
+  },
+  {
+    code: 102, from: title, to: title + " styleId={pointer.length}", marker: "styleId=", after: title,
+    mutation: { file: "emitter.ts", from: "if (style && !(typeof id === \"number\" && Number.isInteger(id) && id >= 0)) {",
+      to: "if (Boolean(false)) {" },
   },
   {
     code: 201, from: "source={stress100k}", to: "source={makeSource()}", marker: "makeSource()", after: "viewportHeight={440}",

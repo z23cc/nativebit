@@ -422,26 +422,10 @@ fn TextBuffer::install(self : TextBuffer, next : @engine.TextEditState) -> Bool 
 ///|
 /// The filter-guarded insertion every commit path shares: it replaces the
 /// marked range if there is one, else the selection.
-fn TextBuffer::insert_filtered(
-  self : TextBuffer,
-  text : String,
-  repl_start~ : Int32 = -1,
-  repl_len~ : Int32 = 0,
-) -> Bool {
+fn TextBuffer::insert_filtered(self : TextBuffer, text : String) -> Bool {
   let st = self.state
   let committed_len = utf16_len(st.committed_text())
-  let replaced = if repl_start >= 0 {
-    // An explicit range is in the shown text; only its committed part frees budget.
-    let shown = utf16_len(st.text)
-    let s = repl_start.min(shown)
-    let e = (repl_start + repl_len.max(0)).min(shown)
-    let overlap = if st.has_marked() {
-      (e.min(st.marked_start + st.marked_len) - s.max(st.marked_start)).max(0)
-    } else {
-      0
-    }
-    e - s - overlap
-  } else if st.has_marked() {
+  let replaced = if st.has_marked() {
     0
   } else {
     let (s, e) = st.selection_range()
@@ -457,13 +441,10 @@ fn TextBuffer::insert_filtered(
     multiline=self.multiline,
   )
   self.rejected = self.rejected + rejected
-  // Nothing to insert is a no-op, except that an explicit range with no text deletes it.
-  if kept.is_empty() && !st.has_marked() && (repl_start < 0 || !text.is_empty()) {
+  if kept.is_empty() && !st.has_marked() {
     return false
   }
-  self.install(
-    st.apply_insert_text(repl_start, repl_len, kept, multiline=self.multiline),
-  )
+  self.install(st.apply_insert_text(-1, 0, kept, multiline=self.multiline))
 }
 
 ///|
@@ -590,13 +571,11 @@ pub fn TextBuffer::set_marked(
   sel_start~ : Int32 = -1,
   sel_len~ : Int32 = 0,
   clauses~ : Array[@engine.MarkedClause] = [],
-  replace_start~ : Int32 = -1,
-  replace_len~ : Int32 = 0,
 ) -> Bool {
   self.install(
     self.state.apply_set_marked_text(
-      replace_start,
-      replace_len,
+      -1,
+      0,
       sel_start,
       sel_len,
       marked,
@@ -608,18 +587,9 @@ pub fn TextBuffer::set_marked(
 
 ///|
 /// The host committed the composition: only now does the policy see the text.
-/// `replace_start` / `replace_len` name an explicit UTF-16 range of the shown
-/// text to replace; `-1` replaces the composition or selection.
-pub fn TextBuffer::commit(
-  self : TextBuffer,
-  text : String,
-  replace_start~ : Int32 = -1,
-  replace_len~ : Int32 = 0,
-) -> Bool {
+pub fn TextBuffer::commit(self : TextBuffer, text : String) -> Bool {
   let was_marked = self.state.has_marked()
-  let changed = if replace_start >= 0 {
-    self.insert_filtered(text, repl_start=replace_start, repl_len=replace_len)
-  } else if was_marked {
+  let changed = if was_marked {
     // Drop the marked run first so the commit is filtered against the
     // committed text alone, then insert at the same caret.
     let cleared = self.install(self.state.apply_discard_marked())

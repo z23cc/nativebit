@@ -241,6 +241,11 @@ test "SignalHost keeps the range of a TSF replacement" {
   ])
   settle_ime(sig, shaper)
   assert_eq(buffer.text(), "Hey")
+  // An empty replacement deletes the range.
+  sig.handle_events([typed(session, 7UL, "", composing=true, start=0, len=1)])
+  settle_ime(sig, shaper)
+  assert_eq(buffer.text(), "ey")
+  assert_eq(buffer.marked(), "")
 }
 
 ///|

@@ -367,17 +367,21 @@ pub fn SignalHost::handle_events(
         }
         for interp in interps {
           match interp {
-            // A replacement range (a TSF SetText over existing text) is kept; -1 targets the
+            // A replacement range (a TSF SetText over existing text) is composed first and
+            // then committed, so the policy filters it as any composition; -1 targets the
             // composition or selection.
             InsertText(start, len, text) =>
               if ime || start >= 0 {
-                d.push_ime_commit(
-                  text,
-                  session~,
-                  replace_start=start,
-                  replace_len=len,
-                )
-                |> ignore
+                if start >= 0 {
+                  d.push_ime_marked(
+                    text,
+                    session~,
+                    replace_start=start,
+                    replace_len=len,
+                  )
+                  |> ignore
+                }
+                d.push_ime_commit(text, session~) |> ignore
               } else {
                 // The platform already decided this is text, e.g. AltGr arrives as Ctrl+Alt.
                 // Chords without text never carry InsertText, so they keep their modifiers.

@@ -86,7 +86,7 @@ priv enum PendingInput {
     Int32,
     Int32,
   )
-  ImeCommit(String, UInt32, Int32, Int32)
+  ImeCommit(String, UInt32)
   ImeUnmark(UInt32)
   Paste(String)
   Ax(Int32, UInt64, String)
@@ -611,8 +611,7 @@ fn SceneDriver::replay_pending_input(self : SceneDriver) -> Unit {
       Key(ev) => self.apply_key(ev) |> ignore
       ImeMarked(text, s, l, clauses, session, rs, rl) =>
         self.apply_ime_marked(text, s, l, clauses, session, rs, rl) |> ignore
-      ImeCommit(text, session, rs, rl) =>
-        self.apply_ime_commit(text, session, rs, rl) |> ignore
+      ImeCommit(text, session) => self.apply_ime_commit(text, session) |> ignore
       ImeUnmark(session) => self.apply_ime_unmark(session) |> ignore
       Paste(text) => self.apply_paste(text) |> ignore
       Ax(kind, key, value) => self.apply_ax(kind, key, value) |> ignore
@@ -1056,6 +1055,9 @@ fn SceneDriver::ime_target(self : SceneDriver, session : UInt32) -> TextBuffer? 
 /// The host started or changed a composition in the field it composes for.
 /// `session` is the one the host was given with the IME model. Returns
 /// `false` when the session is stale or no plain field owns the IME.
+/// `replace_start` / `replace_len` name the UTF-16 range of the shown text the
+/// composition replaces; `-1` replaces the previous composition or selection.
+/// A commit over a range is this composition followed by `push_ime_commit`.
 pub fn SceneDriver::push_ime_marked(
   self : SceneDriver,
   text : String,
@@ -1090,13 +1092,18 @@ fn SceneDriver::apply_ime_marked(
   replace_len : Int32,
 ) -> Bool {
   guard self.ime_target(session) is Some(b) else { return false }
-  b.set_marked(
-    text,
-    sel_start~,
-    sel_len~,
-    clauses~,
-    replace_start~,
-    replace_len~,
+  // `TextBuffer::set_marked` keeps its fixed range: a wider signature renumbers
+  // the Wasm types of every importer and costs TaskDesk's Web budget ~300 B gzip.
+  b.install(
+    b.state.apply_set_marked_text(
+      replace_start,
+      replace_len,
+      sel_start,
+      sel_len,
+      text,
+      clauses,
+      multiline=b.multiline,
+    ),
   )
   |> ignore
   true
@@ -1105,20 +1112,15 @@ fn SceneDriver::apply_ime_marked(
 ///|
 /// The host committed text: a finished composition, or a character the IME
 /// inserted directly. Only the plain field of `session` takes it.
-/// `replace_start` / `replace_len` name the UTF-16 range of the shown text it
-/// replaces (a TSF `SetText` over existing text); `-1` replaces the composition
-/// or selection.
 pub fn SceneDriver::push_ime_commit(
   self : SceneDriver,
   text : String,
   session~ : UInt32,
-  replace_start~ : Int32 = -1,
-  replace_len~ : Int32 = 0,
 ) -> Bool {
-  if self.defer_input(ImeCommit(text, session, replace_start, replace_len)) {
+  if self.defer_input(ImeCommit(text, session)) {
     return true
   }
-  self.apply_ime_commit(text, session, replace_start, replace_len)
+  self.apply_ime_commit(text, session)
 }
 
 ///|
@@ -1126,12 +1128,10 @@ fn SceneDriver::apply_ime_commit(
   self : SceneDriver,
   text : String,
   session : UInt32,
-  replace_start : Int32,
-  replace_len : Int32,
 ) -> Bool {
   guard self.ime_target(session) is Some(b) else { return false }
   self.edit_field(Plain(b, self.owner_key()), _ => {
-    b.commit(text, replace_start~, replace_len~) |> ignore
+    b.commit(text) |> ignore
     true
   })
 }

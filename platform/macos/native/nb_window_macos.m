@@ -2510,6 +2510,11 @@ void nb_host_window_present_reset(int64_t window_handle) {
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     if (ctx != nil && ctx.presentTracker != nil) {
+      if (ctx.firstExposurePending && nb_window_has_presented(ctx)) {
+        ctx.firstExposurePending = NO;
+        ctx.firstExposureBase = nil;
+        ctx.firstExposureSidecar = nil;
+      }
       [ctx.presentTracker reset];
     }
   }
@@ -2989,8 +2994,10 @@ int32_t nb_host_window_submit_ext(
         present_with_tx, base_bytes, base_len, sidecar_bytes, sidecar_len, nil,
         ctx.presentTracker);
     ctx.liveResizeLastSubmit = res;
+    BOOL window_visible = (ctx.nsWindow != nil) &&
+        ((ctx.nsWindow.occlusionState & NSWindowOcclusionStateVisible) != 0);
     if (res == NB_SUBMIT_ACCEPTED && ctx.firstExposurePending &&
-        (ctx.presentTracker.damage != nil || nb_window_has_presented(ctx))) {
+        (ctx.presentTracker.damage != nil || window_visible || nb_window_has_presented(ctx))) {
       ctx.firstExposurePending = NO;
       ctx.firstExposureBase = nil;
       ctx.firstExposureSidecar = nil;
@@ -3017,7 +3024,7 @@ static void nb_window_present_first_exposure(NbWindowContext *ctx) {
   ctx.firstExposureBase = nil;
   ctx.firstExposureSidecar = nil;
   if (base == nil || ctx.inLiveResize || ctx.firstExposureMetricsGen != ctx.metricsGen ||
-      nb_window_has_presented(ctx)) {
+      ctx.presentTracker.damage != nil || nb_window_has_presented(ctx)) {
     return;
   }
   // The same packet was already Accepted; a non-Accepted result here (metrics changed, shapes

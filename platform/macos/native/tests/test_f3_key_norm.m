@@ -404,6 +404,23 @@ static uint64_t wait_gpu_samples(int64_t domainH, uint64_t want) {
   return stats[0];
 }
 
+static uint64_t gpu_samples_now(int64_t domainH) {
+  uint64_t stats[7] = {0};
+  assert(nb_host_domain_gpu_stats(domainH, stats) == 1);
+  return stats[0];
+}
+
+// Drain the command queue so any frame that was mistakenly submitted completes before checking.
+static void flush_gpu_queue(NbWindowContext *ctx) {
+  id<MTLCommandQueue> queue = ctx.app.commandQueue;
+  if (queue != nil) {
+    id<MTLCommandBuffer> barrier = [queue commandBuffer];
+    [barrier commit];
+    [barrier waitUntilCompleted];
+  }
+  usleep(50000);
+}
+
 static int32_t submit_window_packet(int64_t winH, NSData *pkt) {
   return nb_host_window_submit(winH, (const uint8_t *)pkt.bytes, (int32_t)pkt.length);
 }
@@ -411,6 +428,10 @@ static int32_t submit_window_packet(int64_t winH, NSData *pkt) {
 // The windows are never shown, so no drawable can be presented behind the test's back; the
 // presented state is driven through the tracker instead.
 static void test_first_exposure_represent(void) {
+  const char *prev_damage_env = getenv("NATIVEBIT_METAL_DAMAGE");
+  char *saved_damage_env = (prev_damage_env != NULL) ? strdup(prev_damage_env) : NULL;
+  unsetenv("NATIVEBIT_METAL_DAMAGE");
+
   int64_t appH = nb_host_app_create();
   assert(appH != 0);
   int64_t domainH = appH;
@@ -437,8 +458,8 @@ static void test_first_exposure_represent(void) {
   assert(submit_window_packet(winH, nb_build_window_packet(ctx, 3U)) == NB_SUBMIT_ACCEPTED);
   assert(ctx.firstExposureBase == nil);
   assert(wait_gpu_samples(domainH, 4ULL) == 4ULL);
-  usleep(100000);
-  assert(wait_gpu_samples(domainH, 5ULL) == 4ULL);
+  flush_gpu_queue(ctx);
+  assert(gpu_samples_now(domainH) == 4ULL);
   nb_host_window_destroy(winH);
 
   // 2. A window whose drawable was already presented is not presented again on exposure.
@@ -452,8 +473,8 @@ static void test_first_exposure_represent(void) {
   [ctx.presentTracker recordPresentedTime:1.0];
   nb_window_present_first_exposure(ctx);
   assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
-  usleep(100000);
-  assert(wait_gpu_samples(domainH, 2ULL) == 1ULL);
+  flush_gpu_queue(ctx);
+  assert(gpu_samples_now(domainH) == 1ULL);
   nb_host_window_destroy(winH);
 
   // 3. Once a frame has been presented, the next Accepted submit drops the kept packet.
@@ -481,8 +502,8 @@ static void test_first_exposure_represent(void) {
   assert(ctx.firstExposurePending && ctx.firstExposureBase != nil);
   nb_window_present_first_exposure(ctx);
   assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
-  usleep(100000);
-  assert(wait_gpu_samples(domainH, 2ULL) == 1ULL);
+  flush_gpu_queue(ctx);
+  assert(gpu_samples_now(domainH) == 1ULL);
   nb_host_window_destroy(winH);
 
   winH = nb_host_window_create(appH, NULL, 0, 64, 48);
@@ -502,6 +523,12 @@ static void test_first_exposure_represent(void) {
   assert(wait_gpu_samples(domainH, 3ULL) == 3ULL);
   nb_host_window_destroy(winH);
   nb_host_app_destroy(appH);
+  if (saved_damage_env != NULL) {
+    setenv("NATIVEBIT_METAL_DAMAGE", saved_damage_env, 1);
+    free(saved_damage_env);
+  } else {
+    unsetenv("NATIVEBIT_METAL_DAMAGE");
+  }
 }
 
 // A first window that fails on the pipelines must leave the process unclaimed: no foreground

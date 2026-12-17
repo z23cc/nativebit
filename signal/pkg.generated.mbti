@@ -309,6 +309,14 @@ pub fn[T] Signal::subscriber_count(Self[T]) -> Int32
 pub fn[T] Signal::update(Self[T], (T) -> T) -> Unit
 pub fn[T] Signal::writes(Self[T]) -> Int32
 
+pub struct StyleRegistry[T] {
+  // private fields
+}
+pub fn[T] StyleRegistry::get(Self[T], Int32) -> T?
+pub fn[T] StyleRegistry::new(Scope) -> Self[T]
+pub fn[T] StyleRegistry::peek(Self[T], Int32) -> T?
+pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
+
 pub struct TextBuffer {
   // private fields
 }

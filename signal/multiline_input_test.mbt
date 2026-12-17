@@ -197,7 +197,7 @@ test "multiline uses visual soft wraps but discards shapes for an earlier draft"
     ),
     L1,
   )
-  assert_eq(buffer.text(), "first\n")
+  assert_eq(buffer.text(), "first\nsec")
 }
 
 ///|
@@ -261,4 +261,53 @@ test "AX SetValue filters user edits without changing programmatic input rules" 
   assert_eq(buffer.text(), "ab\n😀")
   assert_true(driver.push_ax_action(3, 2UL, value=""))
   assert_eq(buffer.text(), "")
+}
+
+///|
+fn edit_then_delete_wrapped_line(retry : Bool) -> String raise {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new(), viewport_w=32.0)
+  let layout = @engine.LayoutStyle::default().with_w(Pt(32.0)).with_h(Pt(100.0))
+  let root = driver.mount_root(1UL, layout~).unwrap()
+  let buffer = @signal.TextBuffer::new(
+    root.scope(),
+    multiline=true,
+    initial="abcdefghijkl",
+  )
+  ignore(
+    driver.mount_text_field(root.scope(), root, 2UL, buffer, layout~).unwrap(),
+  )
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_true(driver.frame(shaper) is Staged(_))
+  let write = @signal.KeyInput::text("x")
+  let delete = @signal.KeyInput::selector(
+    @engine.sel_delete_to_beginning_of_line,
+  )
+  if retry {
+    driver.scene().mark_dirty(@engine.dirty_paint)
+    assert_true(
+      driver.begin_frame(32.0, 600.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
+      is Staged(_),
+    )
+    driver.on_submit_result(Retry)
+    assert_eq(driver.push_key(write), Queued)
+    assert_eq(driver.push_key(delete), Queued)
+    assert_eq(buffer.text(), "abcdefghijkl")
+    driver.on_submit_result(Accepted)
+  } else {
+    assert_eq(driver.push_key(write), L1)
+    assert_eq(driver.push_key(delete), L1)
+  }
+  buffer.text()
+}
+
+///|
+test "multiline batch edits delete only the current soft-wrapped line" {
+  assert_eq(edit_then_delete_wrapped_line(false), "abcdefghijkl")
+}
+
+///|
+test "multiline Retry replays editing and line deletion with fresh wrapping" {
+  assert_eq(edit_then_delete_wrapped_line(true), "abcdefghijkl")
 }

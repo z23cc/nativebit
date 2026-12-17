@@ -1,0 +1,12 @@
+import {
+  "z23cc/nativebit/signal",
+} for "test"
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "library")
+
+options(
+  "native-stub": [ "alloc_counter.c" ],
+  link: { "native": { "cc-link-flags": "-Wl,--wrap=mi_malloc" } },
+)

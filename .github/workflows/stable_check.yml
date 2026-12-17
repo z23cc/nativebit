@@ -67,6 +67,10 @@ jobs:
       - name: moon test --release (pure MoonBit packages, all targets)
         run: moon test --target all --release ${{ steps.pure.outputs.tests }}
 
+      - name: Test Signal single-update allocation budget
+        if: matrix.os == 'ubuntu-latest'
+        run: sh signal/alloc_regression/run.sh
+
       - name: Test standalone apps on all targets and probe native linking on macOS
         run: ${{ env.CORE_PYTHON }} scripts/test_nativebit.py -v
 

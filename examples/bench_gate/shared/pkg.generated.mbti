@@ -49,6 +49,8 @@ pub let log_key : UInt64
 
 pub fn packet_digest(FixedArray[Byte]) -> String
 
+pub fn packet_parity_digests(FixedArray[Byte], editor~ : Bool) -> (String, String?) raise @engine.PacketDecodeError
+
 pub let root_key : UInt64
 
 pub let scale : Float

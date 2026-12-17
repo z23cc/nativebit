@@ -91,7 +91,7 @@ class BenchRunnerTests(unittest.TestCase):
         self.assertGreaterEqual(summary["process_tree_cpu_ms"], 80.0)
 
 
-def compare_sample(workload: str, **metrics: float) -> dict[str, Any]:
+def compare_sample(workload: str, **metrics: Any) -> dict[str, Any]:
     frames = {"W2": 240, "W8": 600, "W3": 120, "W5": 60, "W6": 60}[workload]
     return {
         "valid": True,
@@ -99,6 +99,9 @@ def compare_sample(workload: str, **metrics: float) -> dict[str, Any]:
         "accepted": frames,
         "node_counts": [100] * frames,
         "text_digests": [f"text-{frame}" for frame in range(frames)],
+        "normalized_nbfp_digests": [f"packet-{frame}" for frame in range(frames)],
+        "shape_calls": frames,
+        "glyph_hits": frames * 2,
         "overlay_digests": [f"overlay-{frame}" for frame in range(frames)],
         "cpu_p95_ms": 10,
         "elapsed_p95_ms": 10,
@@ -251,13 +254,78 @@ class BenchCompareTests(unittest.TestCase):
         self.assertEqual(signal["status"], "invalid")
         self.assertEqual(signal["errors"], ["round 2: frame 1: text overlay digest differs"])
 
-    def test_tsx_is_judged_on_app_handler_calls_not_js_entries(self) -> None:
+    def test_tsx_zero_entry_gate_rejects_even_one_entry_without_handler_calls(self) -> None:
+        for workload in ("W2", "W3", "W5", "W6"):
+            with self.subTest(workload=workload):
+                frames = run_bench.COMPARE_FRAMES[workload]
+                samples = compare_samples(workload)
+                samples["tsx"] = [
+                    compare_sample(workload, app_handler_calls=[0] * frames, js_entries=[0] * frames)
+                    for _ in range(3)
+                ]
+                if workload == "W6":
+                    for impl, runs in samples.items():
+                        for sample in runs:
+                            sample.update(run_bench.w6_hard_metrics(impl))
+                self.assertEqual(run_bench.compare_verdict(workload, samples, 3)["tsx"]["status"], "pass")
+
+                samples["tsx"][1]["js_entries"][-1] = 7
+                tsx = run_bench.compare_verdict(workload, samples, 3)["tsx"]
+                self.assertEqual(tsx["status"], "invalid")
+                self.assertEqual(tsx["errors"], [f"round 2: frame {frames}: 7 JS entries, expected 0"])
+                self.assertNotIn("gates", tsx)
+
+    def test_normalized_packet_mismatch_invalidates_faster_sample(self) -> None:
+        for workload in run_bench.COMPARE_FRAMES:
+            for change in ("zero DrawShape", "scale 1.0", "extra quad", "wrong clear color"):
+                with self.subTest(workload=workload, change=change):
+                    samples = compare_samples(workload)
+                    if workload == "W6":
+                        for impl in ("elm", "signal"):
+                            for sample in samples[impl]:
+                                sample.update(run_bench.w6_hard_metrics(impl))
+                    sample = samples["signal"][1]
+                    sample.update(dict.fromkeys(run_bench.COMPARE_GATES[workload], 1))
+                    sample["normalized_nbfp_digests"][-1] = change
+
+                    signal = run_bench.compare_verdict(workload, samples, 3)["signal"]
+                    self.assertEqual(signal["status"], "invalid")
+                    self.assertEqual(signal["errors"], [
+                        f"round 2: frame {sample['frames']}: normalized NBFP digest differs",
+                    ])
+
+    def test_shape_counters_must_match_for_each_sample(self) -> None:
+        for metric in ("shape_calls", "glyph_hits"):
+            with self.subTest(metric=metric):
+                samples = compare_samples("W2")
+                samples["signal"][1][metric] = 0
+                signal = run_bench.compare_verdict("W2", samples, 3)["signal"]
+                self.assertEqual(signal["status"], "invalid")
+                self.assertEqual(signal["errors"], [
+                    f"round 2: {metric}: 0 vs {samples['elm'][1][metric]} in Elm",
+                ])
+
+    def test_missing_packet_or_counter_data_invalidates_sample(self) -> None:
+        for field in ("normalized_nbfp_digests", "shape_calls", "glyph_hits"):
+            with self.subTest(field=field):
+                samples = compare_samples("W8")
+                del samples["signal"][0][field]
+                self.assertEqual(run_bench.compare_verdict("W8", samples, 3)["signal"]["status"], "invalid")
+
+    def test_compare_cli_defaults_to_all_five_workloads_and_three_rounds(self) -> None:
+        with patch.object(sys, "argv", ["run_bench.py", "--mode", "compare"]), patch.object(
+            run_bench, "run_compare_mode", return_value=0
+        ) as compare:
+            self.assertEqual(run_bench.main(), 0)
+        self.assertEqual(compare.call_args.args[1:], (["W2", "W3", "W5", "W6", "W8"], 3))
+
+    def test_tsx_enforces_app_handler_calls_and_reports_w8_js_entries(self) -> None:
         for workload, expected in [("W2", 0), ("W8", 1)]:
             frames = run_bench.COMPARE_FRAMES[workload]
             with self.subTest(workload=workload):
                 samples = compare_samples(workload)
                 samples["tsx"] = [
-                    compare_sample(workload, app_handler_calls=[expected] * frames, js_entries=[2 * expected + 7] * frames)
+                    compare_sample(workload, app_handler_calls=[expected] * frames, js_entries=[2 * expected] * frames)
                     for _ in range(3)
                 ]
 

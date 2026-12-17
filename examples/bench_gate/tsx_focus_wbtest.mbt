@@ -300,6 +300,15 @@ test "TSX cmd-palette-ime: composing blocks Mod+M, Chinese commits, Ctrl+N and R
     ),
     L1,
   )
+  // Exercise a command bound inside the trap using the actual host route.
+  let mac = @macos_host.SignalMacHost::new(host, GateWindow)
+  let move_down : Array[@engine.HostEvent] = [
+    Key(1U, 0UL, 45U, @engine.mod_ctrl, Down, false, false, session, 0UL, "n", [
+      Selector(@engine.sel_move_down),
+    ]),
+  ]
+  mac.handle_events(move_down)
+  assert_eq(scene.focused_id(), query)
   assert_eq(host.dispatch_pending(), 0)
   assert_eq(bundle.js_entries(), entries)
   assert_eq(bench_ime_dispatches(driver), 0)
@@ -310,14 +319,8 @@ test "TSX cmd-palette-ime: composing blocks Mod+M, Chinese commits, Ctrl+N and R
   assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
   assert_eq(forms.texts[1], "列表")
   assert_eq(driver.ime_model().unwrap().marked_len, 0)
-  // The Selector has no text payload. Its enclosing Key event carries "n".
-  let mac = @macos_host.SignalMacHost::new(host, GateWindow)
   let keymap_hits = driver.dispatch_log().l3()
-  mac.handle_events([
-    Key(1U, 0UL, 45U, @engine.mod_ctrl, Down, false, false, session, 0UL, "n", [
-      Selector(@engine.sel_move_down),
-    ]),
-  ])
+  mac.handle_events(move_down)
   assert_eq(driver.dispatch_log().l3(), keymap_hits + 1)
   assert_eq(host.dispatch_pending(), 1)
   assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))

@@ -8,11 +8,11 @@ bash js_runtime/quickjs/build.sh
 bash examples/bench_gate/tsx/build.sh
 MACOSX_DEPLOYMENT_TARGET=14.0 moon build --target native --release examples/bench_gate
 _build/native/release/build/examples/bench_gate/bench_gate.exe --workload W2 --impl elm
-python3 -B bench/run_bench.py --mode compare --workloads W2,W8
+python3 -B bench/run_bench.py --mode compare
 ```
 
 The executable accepts W2, W8, W3, W5, and W6 with `elm`, `signal`, or `tsx`.
-Compare mode compiles the TSX screens, builds the release executable and runs three interleaved rounds per workload by default.
+Compare mode compiles the TSX screens and builds the release executable. By default it runs three interleaved rounds for each of W2, W3, W5, W6, and W8.
 It rotates the starting implementation each round and records the sampling
 order in `round_orders`. Each invocation has a 120-second timeout.
 It writes `_build/bench/compare_results.json` unless `--out-json` is supplied.
@@ -27,12 +27,13 @@ has uncommitted changes. An unavailable implementation has a null SHA.
 | `cpu_p50_ms`, `cpu_p95_ms`, `cpu_p99_ms` | Nearest-rank thread CPU percentiles from scroll or cell write through submit return and result handling. |
 | `elapsed_p50_ms`, `elapsed_p95_ms`, `elapsed_p99_ms` | Nearest-rank wall percentiles over the same interval. |
 | `gpu_p50_ms`, `gpu_p95_ms`, `commit_complete_p95_ms` | GPU execution and commit-to-completion timing, collected after the CPU and wall clocks stop. |
-| `shape_calls`, `shape_cpu_total_ms`, `shape_wall_total_ms`, `shape_cpu_p95_ms`, `shape_cpu_pct`, `glyph_hits`, `glyph_misses` | CoreText timing and rendering cache counters after warmup. |
+| `shape_calls`, `shape_cpu_total_ms`, `shape_wall_total_ms`, `shape_cpu_p95_ms`, `shape_cpu_pct`, `glyph_hits`, `glyph_misses` | CoreText timing and rendering cache counters after warmup. Each compared run must match Elm’s `shape_calls` and `glyph_hits`. |
 | `node_counts`, `visible_text_counts`, `text_digests` | Live scene node count, visible text node count, and a digest of visible text, styling, and placement for each accepted sample. |
 | `nbfp_digests` | FNV-1a hashes of the submitted NBFP base packets in accepted sample order. Full packet hashes are diagnostic only. |
+| `normalized_nbfp_digests` | Required per-frame parity for the submitted NBFP header and draw stream. The digest ignores frame IDs, shape IDs, clip commands, and clip-induced quad range breaks. It preserves viewport size, scale, clear color, draw order, shape spans and placement, and quad geometry and paint. |
 | `overlay_digests` | Editor frame digests of the decoded NBFP quad rectangles and colors in paint order. Compare requires the same digest in each corresponding W3, W5, and W6 frame. |
 | `app_handler_calls` | TSX only. Application handler calls per sampled step, the actions `dispatch_pending` ran. Compare judges this count. |
-| `js_entries` | TSX only. QuickJS entries per sampled step, dispatch and flush alike. Reported, never judged. |
+| `js_entries` | TSX only. QuickJS entries per sampled step, dispatch and flush alike. Must be zero on every W2, W3, W5, and W6 sample. W8 reports the count. |
 | `write_route_p50_ms`, `write_route_p95_ms` | TSX only. From the host input to `dispatch_pending` returning: for W8 the key routing and the handler. Inside the timed interval. |
 | `timed_interval`, `tsx_notes` | TSX only. The timed interval and the setup disclosures below. |
 
@@ -127,8 +128,9 @@ host's submit result back.
   does for Signal.
 
 Compare requires these app handler calls in every sampled step: 0 for W2,
-W3, W5 and W6, and exactly 1 for W8. QuickJS entries are reported only; W8
-enters twice per write, once to dispatch and once to flush.
+W3, W5 and W6, and exactly 1 for W8. Compare also requires zero QuickJS
+entries on each W2, W3, W5 and W6 sample. W8 reports two entries per write,
+one to dispatch and one to flush.
 
 Disclosures:
 
@@ -154,9 +156,10 @@ Disclosures:
 an over-budget backend value, Enter at the length budget, and line moves and
 deletion, batched or frame by frame.
 
-`parity_wbtest.mbt` and `editor_parity_wbtest.mbt` hold TSX to the same
-per-frame checks as Signal on all five workloads, along with the handler
-call counts.
+The white-box tests check six W2 checkpoints, nine W8 checkpoints, and
+every sampled W3, W5, and W6 frame. They check all three renderers and verify
+the TSX handler and zero-entry counts. Compare mode checks every timed
+frame on all five workloads.
 
 `tsx_focus_wbtest.mbt` runs the focus gates on the TSX path. The screens are
 `tsx/FocusKeymap.tsx` and `tsx/CmdPalette.tsx`. CI compiles the screens

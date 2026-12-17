@@ -28,7 +28,7 @@ using @shared {
   workload_log_label_key,
   summarize_frame,
   packet_digest,
-  editor_overlay_digest,
+  packet_parity_digests,
 }
 
 ///|

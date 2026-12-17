@@ -361,14 +361,54 @@ pub fn packet_digest(packet : FixedArray[Byte]) -> String {
 }
 
 ///|
+fn normalized_packet_digest(decoded : @engine.DecodedPacket) -> String {
+  let cmds : Array[@engine.DecodedCmd] = []
+  for cmd in decoded.cmds {
+    match cmd {
+      PushClip(_, _, _, _, _) | PopClip => ()
+      DrawShape(_, start, count, ox, oy, color, op, flags) =>
+        cmds.push(DrawShape(0U, start, count, ox, oy, color, op, flags))
+      DrawQuadRange(first, count) =>
+        // A clip can split a range without changing the draw order.
+        for index in first..<(first + count) {
+          cmds.push(DrawQuadRange(index, 1U))
+        }
+    }
+  }
+  let packet = { ..decoded, header: { ..decoded.header, frame_id: 0U, }, cmds, }
+  packet_digest(@engine.encode_decoded(packet))
+}
+
+///|
+/// Decode the submitted packet once, outside the timed interval.
+pub fn packet_parity_digests(
+  packet : FixedArray[Byte],
+  editor~ : Bool,
+) -> (String, String?) raise @engine.PacketDecodeError {
+  let decoded = @engine.decode_packet(packet)
+  (
+    normalized_packet_digest(decoded),
+    if editor {
+      Some(overlay_quad_digest(decoded.quads))
+    } else {
+      None
+    },
+  )
+}
+
+///|
 /// The minimal editor workloads have no painted boxes. Their NBFP quads
 /// carry the caret, selection, and marked underlines, in paint order.
 pub fn editor_overlay_digest(
   packet : FixedArray[Byte],
 ) -> String raise @engine.PacketDecodeError {
-  let decoded = @engine.decode_packet(packet)
+  overlay_quad_digest(@engine.decode_packet(packet).quads)
+}
+
+///|
+fn overlay_quad_digest(decoded_quads : Array[@engine.NbQuad]) -> String {
   let quads = StringBuilder()
-  for quad in decoded.quads {
+  for quad in decoded_quads {
     quads.write_string(
       "\{quad.x},\{quad.y},\{quad.w},\{quad.h},\{quad.fill.to_uint()};",
     )
@@ -386,14 +426,19 @@ pub fn frame_parity_json(
   let (width, height) = workload.viewport()
   let summary = summarize_frame(scene, width~, height~)
   let packet = unpack_u16_bytes(packed, len)
+  let (normalized, overlay) = packet_parity_digests(
+    packet,
+    editor=workload.is_editor(),
+  )
   let obj : Map[String, @json.Json] = {
     "nodes": @json.Json::number(summary.nodes.to_double()),
     "visible_texts": @json.Json::number(summary.visible_texts.to_double()),
     "text_digest": @json.Json::string(summary.text_digest),
     "nbfp_digest": @json.Json::string(packet_digest(packet)),
+    "normalized_nbfp_digest": @json.Json::string(normalized),
   }
-  if workload.is_editor() {
-    obj["overlay_digest"] = @json.Json::string(editor_overlay_digest(packet))
+  if overlay is Some(digest) {
+    obj["overlay_digest"] = @json.Json::string(digest)
   }
   @json.Json::object(obj).stringify()
 }

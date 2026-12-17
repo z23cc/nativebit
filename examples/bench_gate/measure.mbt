@@ -51,6 +51,7 @@ fn measure(
   let shape = Array(capacity=frames)
   let summaries = Array(capacity=frames)
   let packet_digests = Array(capacity=frames)
+  let normalized_nbfp_digests = Array(capacity=frames)
   let editor = workload is (W3 | W5 | W6)
   let overlay_digests = Array(capacity=if editor { frames } else { 0 })
   let mut shape_prev = 0UL
@@ -80,8 +81,10 @@ fn measure(
       summaries.push(summarize_frame(fixture.scene, width~, height~))
       let packet = last_packet()
       packet_digests.push(packet_digest(packet))
-      if editor {
-        overlay_digests.push(editor_overlay_digest(packet))
+      let (normalized, overlay) = packet_parity_digests(packet, editor~)
+      normalized_nbfp_digests.push(normalized)
+      if overlay is Some(digest) {
+        overlay_digests.push(digest)
       }
     }
     now_ns += interval
@@ -139,6 +142,9 @@ fn measure(
     ),
     "nbfp_digests": Json::array(
       packet_digests.map(digest => Json::string(digest)),
+    ),
+    "normalized_nbfp_digests": Json::array(
+      normalized_nbfp_digests.map(Json::string),
     ),
     "text_digests": Json::array(
       summaries.map(frame => Json::string(frame.text_digest)),

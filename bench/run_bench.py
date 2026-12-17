@@ -720,7 +720,7 @@ def run_live_mode(out_json: Path, w0_runs: int, idle_ms: int) -> int:
 
 COMPARE_IMPLS = ("elm", "signal", "tsx")
 COMPARE_SAMPLE_TIMEOUT_SECONDS = 120
-COMPARE_FRAMES = {"W2": 240, "W8": 600, "W3": 120, "W5": 60, "W6": 60}
+COMPARE_FRAMES = {"W2": 240, "W3": 120, "W5": 60, "W6": 60, "W8": 600}
 COMPARE_GATES = {
     "W2": ("cpu_p95_ms", "elapsed_p95_ms"),
     "W8": ("cpu_p99_ms", "elapsed_p99_ms"),
@@ -735,9 +735,9 @@ COMPARE_METRICS = (
     "shape_cpu_total_ms", "shape_wall_total_ms", "shape_cpu_p95_ms",
     "shape_cpu_pct", "shape_calls", "glyph_hits", "glyph_misses",
 )
-# App handler calls a TSX sample must make on every sampled frame. QuickJS
-# entries (`js_entries`) are reported, never judged.
 COMPARE_TSX_HANDLER_CALLS = {"W2": 0, "W8": 1, "W3": 0, "W5": 0, "W6": 0}
+COMPARE_TSX_ZERO_JS_ENTRIES = {"W2", "W3", "W5", "W6"}
+COMPARE_SHAPE_COUNTERS = ("shape_calls", "glyph_hits")
 
 
 def numeric_metric(value: Any) -> int | float | None:
@@ -762,10 +762,19 @@ def compare_sample_error(workload: str, implementation: str, sample: dict[str, A
     digests = sample.get("text_digests")
     if not isinstance(digests, list) or len(digests) != frames or any(not isinstance(d, str) or not d for d in digests):
         return f"expected {frames} nonempty text digests"
+    packet_digests = sample.get("normalized_nbfp_digests")
+    if not isinstance(packet_digests, list) or len(packet_digests) != frames or any(
+        not isinstance(d, str) or not d for d in packet_digests
+    ):
+        return f"expected {frames} nonempty normalized NBFP digests"
     if workload in ("W3", "W5", "W6"):
         overlays = sample.get("overlay_digests")
         if not isinstance(overlays, list) or len(overlays) != frames or any(not isinstance(d, str) or not d for d in overlays):
             return f"expected {frames} nonempty overlay digests"
+    for metric in COMPARE_SHAPE_COUNTERS:
+        value = sample.get(metric)
+        if type(value) is not int or value < 0:
+            return f"missing or invalid shape counter: {metric}"
     for key in COMPARE_GATES[workload]:
         value = numeric_metric(sample.get(key))
         if value is None or value < 0:
@@ -781,8 +790,17 @@ def compare_sample_error(workload: str, implementation: str, sample: dict[str, A
         if not isinstance(calls, list) or len(calls) != frames:
             return f"expected {frames} app handler call counts"
         for frame, n in enumerate(calls, 1):
-            if n != expected:
+            if type(n) is not int or n != expected:
                 return f"frame {frame}: {n} app handler calls, expected {expected}"
+        entries = sample.get("js_entries")
+        if not isinstance(entries, list) or len(entries) != frames or any(
+            type(n) is not int or n < 0 for n in entries
+        ):
+            return f"expected {frames} nonnegative JS entry counts"
+        if workload in COMPARE_TSX_ZERO_JS_ENTRIES:
+            for frame, n in enumerate(entries, 1):
+                if n != 0:
+                    return f"frame {frame}: {n} JS entries, expected 0"
     return None
 
 
@@ -804,6 +822,12 @@ def compare_parity(reference: dict[str, Any], sample: dict[str, Any]) -> str | N
     for frame, (elm, actual) in enumerate(zip(reference["node_counts"], sample["node_counts"]), 1):
         if abs(elm - actual) * 100 > elm * 5:
             return f"frame {frame}: {actual} scene nodes vs {elm} in Elm (limit 5%)"
+    for frame, (elm, actual) in enumerate(zip(reference["normalized_nbfp_digests"], sample["normalized_nbfp_digests"]), 1):
+        if elm != actual:
+            return f"frame {frame}: normalized NBFP digest differs"
+    for metric in COMPARE_SHAPE_COUNTERS:
+        if (actual := sample[metric]) != (elm := reference[metric]):
+            return f"{metric}: {actual} vs {elm} in Elm"
     return None
 
 
@@ -967,7 +991,7 @@ def main() -> int:
     ap.add_argument("--out-json", type=Path)
     ap.add_argument("--w0-runs", type=int, default=10)
     ap.add_argument("--idle-ms", type=int, default=10_000)
-    ap.add_argument("--workloads", default="W2,W8", help="Comma-separated workloads in compare mode")
+    ap.add_argument("--workloads", default=",".join(COMPARE_FRAMES), help="Comma-separated workloads in compare mode")
     ap.add_argument("--rounds", type=int, default=3, help="Interleaved runs per workload in compare mode")
     args = ap.parse_args()
     if args.mode == "ci":

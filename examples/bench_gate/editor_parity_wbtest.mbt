@@ -42,6 +42,7 @@ fn exercise_editor_frames(
       assert_true(nodes.contains(a.nodes), msg~)
       assert_eq(a.visible_texts, visible, msg~)
       assert_true(!@engine.decode_packet(elm_packet).quads.is_empty(), msg~)
+      let packet_parity = packet_parity_digests(elm_packet, editor=true)
       for
         other in [
           (signal, signal_result, signal_packet),
@@ -54,8 +55,8 @@ fn exercise_editor_frames(
         assert_eq(b.visible_texts, visible, msg~)
         assert_eq(b.text_digest, a.text_digest, msg~)
         assert_eq(
-          editor_overlay_digest(packet),
-          editor_overlay_digest(elm_packet),
+          packet_parity_digests(packet, editor=true),
+          packet_parity,
           msg~,
         )
       }
@@ -64,6 +65,10 @@ fn exercise_editor_frames(
     }
   }
   assert_true(counts.handler_calls.iter().all(calls => calls == 0))
+  assert_eq(
+    counts.js_entries[warmup:].to_owned(),
+    Array::make(workload.frames(), 0L),
+  )
   if workload is W6 {
     let (a, b, c) = (
       (elm.ime)().unwrap(),
@@ -164,8 +169,8 @@ test "W6 parity rejects a frame with the caret and marked underline removed" {
   }
   let (width, height) = w6.viewport()
   let before = summarize_frame(signal.scene, width~, height~)
-  let with_overlay = editor_overlay_digest(elm_packet)
-  assert_eq(editor_overlay_digest(signal_packet), with_overlay)
+  let with_overlay = @shared.editor_overlay_digest(elm_packet)
+  assert_eq(@shared.editor_overlay_digest(signal_packet), with_overlay)
   assert_eq(@engine.decode_packet(signal_packet).quads.length(), 2)
 
   signal.scene.clear_all_text_overlays()
@@ -174,5 +179,5 @@ test "W6 parity rejects a frame with the caret and marked underline removed" {
   assert_eq(after.nodes, before.nodes)
   assert_eq(after.text_digest, before.text_digest)
   assert_eq(@engine.decode_packet(packet).quads, [])
-  assert_true(editor_overlay_digest(packet) != with_overlay)
+  assert_true(@shared.editor_overlay_digest(packet) != with_overlay)
 }

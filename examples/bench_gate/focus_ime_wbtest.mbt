@@ -193,6 +193,13 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
     ),
     L1,
   )
+  let move_down = {
+    ..@signal.KeyInput::key(45U, mods=@engine.mod_ctrl, chars="n"),
+    selector: @engine.sel_move_down,
+    ime_session: session,
+  }
+  assert_eq(driver.push_key(move_down), L1)
+  assert_eq(scene.focused_id(), query.id())
   assert_eq(driver.take_actions(), [])
   assert_eq(bench_ime_dispatches(driver), 0)
   assert_eq(buffer.discard_requests(), 0)
@@ -214,11 +221,6 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
     }),
     [0U, 50_000U, 99_999U],
   )
-  let move_down = {
-    ..@signal.KeyInput::key(45U, mods=@engine.mod_ctrl, chars="n"),
-    selector: @engine.sel_move_down,
-    ime_session: session,
-  }
   assert_eq(driver.push_key(move_down), L3)
   assert_eq(driver.take_actions(), [Command(9U, 0, 1)])
   let (palette, _) = @base.command_palette_update(

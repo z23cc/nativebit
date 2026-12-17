@@ -109,7 +109,7 @@ pub fn[State, Msg] Runtime::ax_invalid_ids(
 ) -> Array[UInt64] {
   let ids = []
   for node in snap.nodes {
-    if @host_protocol.ax_role_allows_invalid(node.role.to_u32()) &&
+    if @host.ax_role_allows_invalid(node.role.to_u32()) &&
       self.ax_is_invalid(node.packed_id) {
       ids.push(node.packed_id)
     }
@@ -127,7 +127,7 @@ pub fn[State, Msg] Runtime::ax_focusable_ids(
   let ids = []
   for node in snap.nodes {
     if node.enabled &&
-      @host_protocol.ax_can_report_focus(node.role.to_u32()) &&
+      @host.ax_can_report_focus(node.role.to_u32()) &&
       self.ax_is_focusable(node.packed_id) {
       ids.push(node.packed_id)
     }
@@ -458,7 +458,7 @@ fn[State, Msg] Runtime::build_ax_snapshot_with_bindings(
               .search_by(n => {
                 n.packed_id == pk &&
                 (if errors_only {
-                  @host_protocol.ax_role_allows_invalid(n.role.to_u32()) &&
+                  @host.ax_role_allows_invalid(n.role.to_u32()) &&
                   self.ax_is_invalid(pk)
                 } else {
                   n.role.to_u32() <= ax_role_max_v3

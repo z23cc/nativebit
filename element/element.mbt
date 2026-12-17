@@ -317,7 +317,7 @@ pub fn[Msg] Element::ax(
   self.assert_unsealed()
   if !(role is None) {
     let keep = self.ax_role_flags &
-      (ax_flag_hidden | @host_protocol.ax_flag_invalid_state)
+      (ax_flag_hidden | @host.ax_flag_invalid_state)
     self.ax_role_flags = keep | role.meta_bits()
     self.ax_extra = None
   }
@@ -352,9 +352,9 @@ pub fn[Msg] Element::ax_invalid(
 ) -> Element[Msg] {
   self.assert_unsealed()
   self.ax_role_flags = if invalid {
-    self.ax_role_flags | @host_protocol.ax_flag_invalid_state
+    self.ax_role_flags | @host.ax_flag_invalid_state
   } else {
-    self.ax_role_flags & @host_protocol.ax_flag_invalid_state.lnot()
+    self.ax_role_flags & @host.ax_flag_invalid_state.lnot()
   }
   self
 }
@@ -1588,10 +1588,10 @@ fn[Msg] lower_node(
   el.seal()
   let mut flags = el.control_flags
   let role = el.ax_role_flags & 0xFFFFU
-  let passive = role == @host_protocol.ax_role_tooltip ||
-    role == @host_protocol.ax_role_status ||
-    role == @host_protocol.ax_role_modal_dialog ||
-    role == @host_protocol.ax_role_error_message
+  let passive = role == @host.ax_role_tooltip ||
+    role == @host.ax_role_status ||
+    role == @host.ax_role_modal_dialog ||
+    role == @host.ax_role_error_message
   if passive {
     flags = flags & (@engine.ctrl_focusable | @engine.ctrl_text_input).lnot()
   }
@@ -1797,7 +1797,7 @@ fn[Msg] lower_node(
   // these from the live control at L2.5, never twice against the frozen map.
   if !passive &&
     !el.keymap_bindings.is_empty() &&
-    role != @host_protocol.ax_role_combo_box {
+    role != @host.ax_role_combo_box {
     arena.set_keymap_bindings(idx, el.keymap_bindings)
   }
   if el.ax_role_flags != 0U || !el.ax_label.is_empty() {

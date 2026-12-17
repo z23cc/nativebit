@@ -5,7 +5,7 @@ import {
   "moonbitlang/core/debug",
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
-  "z23cc/nativebit/host_protocol",
+  "z23cc/nativebit/host",
   "z23cc/nativebit/task",
 }
 
@@ -66,27 +66,27 @@ pub let ax_value_mode_inline : UInt32
 
 pub let ax_value_mode_unchanged : UInt32
 
-pub fn check_host_protocol((UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)) -> Unit raise @host_protocol.HostProtocolError
+pub fn check_host_protocol((UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)) -> Unit raise @host.HostProtocolError
 
-pub fn check_nbax_v2(UInt32) -> Unit raise @host_protocol.HostProtocolError
+pub fn check_nbax_v2(UInt32) -> Unit raise @host.HostProtocolError
 
-pub fn check_nbax_v3(UInt32) -> Unit raise @host_protocol.HostProtocolError
+pub fn check_nbax_v3(UInt32) -> Unit raise @host.HostProtocolError
 
-pub fn check_nbax_v4(UInt32) -> Unit raise @host_protocol.HostProtocolError
+pub fn check_nbax_v4(UInt32) -> Unit raise @host.HostProtocolError
 
-pub fn check_nbax_v5(UInt32) -> Unit raise @host_protocol.HostProtocolError
+pub fn check_nbax_v5(UInt32) -> Unit raise @host.HostProtocolError
 
 pub fn decode_menu_snapshot(FixedArray[Byte]) -> MenuSnapshot raise MenuCodecError
 
-pub fn decode_nbax_v1(FixedArray[Byte]) -> Result[@host_protocol.DecodedNbax, String]
+pub fn decode_nbax_v1(FixedArray[Byte]) -> Result[@host.DecodedNbax, String]
 
-pub fn decode_nbax_v2(FixedArray[Byte]) -> Result[@host_protocol.DecodedNbax, String]
+pub fn decode_nbax_v2(FixedArray[Byte]) -> Result[@host.DecodedNbax, String]
 
-pub fn decode_nbax_v3(FixedArray[Byte]) -> Result[@host_protocol.DecodedNbax, String]
+pub fn decode_nbax_v3(FixedArray[Byte]) -> Result[@host.DecodedNbax, String]
 
-pub fn decode_nbax_v4(FixedArray[Byte]) -> Result[@host_protocol.DecodedNbax, String]
+pub fn decode_nbax_v4(FixedArray[Byte]) -> Result[@host.DecodedNbax, String]
 
-pub fn decode_nbax_v5(FixedArray[Byte]) -> Result[@host_protocol.DecodedNbax, String]
+pub fn decode_nbax_v5(FixedArray[Byte]) -> Result[@host.DecodedNbax, String]
 
 pub fn decode_persist_bundle(String) -> (Int32, String, @engine.UiPersistSlice)?
 
@@ -100,19 +100,19 @@ pub fn encode_file_dialog_spec(FileDialogSpec) -> FixedArray[Byte]
 
 pub fn encode_menu_snapshot(MenuSnapshot) -> FixedArray[Byte] raise MenuCodecError
 
-pub fn encode_nbax_v1(@host_protocol.AxSnapshot, UInt32, Map[UInt64, String], label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host_protocol.AxEncodedPacket
+pub fn encode_nbax_v1(@host.AxSnapshot, UInt32, Map[UInt64, String], label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host.AxEncodedPacket
 
-pub fn encode_nbax_v2(@host_protocol.AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host_protocol.AxEncodedPacket
+pub fn encode_nbax_v2(@host.AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host.AxEncodedPacket
 
-pub fn encode_nbax_v3(@host_protocol.AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host_protocol.AxEncodedPacket
+pub fn encode_nbax_v3(@host.AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host.AxEncodedPacket
 
-pub fn encode_nbax_v4(@host_protocol.AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host_protocol.AxEncodedPacket
+pub fn encode_nbax_v4(@host.AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host.AxEncodedPacket
 
-pub fn encode_nbax_v5(@host_protocol.AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, is_invalid? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host_protocol.AxEncodedPacket
+pub fn encode_nbax_v5(@host.AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, is_invalid? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host.AxEncodedPacket
 
 pub fn encode_persist_bundle(Int32, String, @engine.UiPersistSlice) -> String
 
-pub fn[State, Msg, H : @host_protocol.HostOutboundPort, C : @host_protocol.ClipboardPort] eval_agent_line(Runtime[State, Msg], AgentCursor, String, @engine.DeterministicMetricsShaper, H, C, replace_mapper? : (UInt32, String) -> Msg?) -> String
+pub fn[State, Msg, H : @host.HostOutboundPort, C : @host.ClipboardPort] eval_agent_line(Runtime[State, Msg], AgentCursor, String, @engine.DeterministicMetricsShaper, H, C, replace_mapper? : (UInt32, String) -> Msg?) -> String
 
 pub fn hash_key_str(String) -> UInt64
 
@@ -122,7 +122,7 @@ pub fn[Msg] layer_stack(Element[Msg], Array[OverlayEntry[Msg]]) -> Element[Msg]
 
 pub fn[Msg] lower(Element[Msg], @engine.FrameArena) -> ActionTable[Msg]
 
-pub fn[Msg] lower_with_ax(Element[Msg], @engine.FrameArena) -> (ActionTable[Msg], Map[Int32, @host_protocol.AxMeta])
+pub fn[Msg] lower_with_ax(Element[Msg], @engine.FrameArena) -> (ActionTable[Msg], Map[Int32, @host.AxMeta])
 
 pub let max_unaccepted_rounds : Int32
 
@@ -178,7 +178,7 @@ pub fn[Msg] overlay_entry(UInt64, Element[Msg], phase? : OverlayPhase, modal? : 
 
 pub fn patch() -> @engine.PaintPatch
 
-pub fn[State, Msg, H : @host_protocol.HostOutboundPort, C : @host_protocol.ClipboardPort] replay_script(Runtime[State, Msg], String, @engine.DeterministicMetricsShaper, H, C, replace_mapper? : (UInt32, String) -> Msg?) -> Array[@engine.SubmitResult?] raise ScriptReplayError
+pub fn[State, Msg, H : @host.HostOutboundPort, C : @host.ClipboardPort] replay_script(Runtime[State, Msg], String, @engine.DeterministicMetricsShaper, H, C, replace_mapper? : (UInt32, String) -> Msg?) -> Array[@engine.SubmitResult?] raise ScriptReplayError
 
 pub let shell_cap_aux_panel : UInt32
 
@@ -214,7 +214,7 @@ pub let shell_cap_system_file_dialog : UInt32
 
 pub let shell_cap_touch_direct : UInt32
 
-pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : @host_protocol.HostOutboundPort, C : @host_protocol.ClipboardPort] step_window(Runtime[State, Msg], UInt32, @host_protocol.DispatchBatch, UInt64, T, P, H, C, (@host_protocol.HostCommand) -> Unit, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult, render_due? : Bool) -> FrameDemand raise @engine.PacketError
+pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : @host.HostOutboundPort, C : @host.ClipboardPort] step_window(Runtime[State, Msg], UInt32, @host.DispatchBatch, UInt64, T, P, H, C, (@host.HostCommand) -> Unit, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult, render_due? : Bool) -> FrameDemand raise @engine.PacketError
 
 pub fn[Msg] surface(@engine.SurfaceRef, Float, Float, fit? : @engine.SurfaceFit, straight_alpha? : Bool, bg? : @nativebit.Color) -> Element[Msg]
 
@@ -224,7 +224,7 @@ pub fn[Msg] text_input(@engine.TextEditState, (@engine.TextEditState) -> Msg, co
 
 pub fn transform_patch() -> @engine.TransformPatch
 
-pub fn truncate_ax_snapshot_nodes(@host_protocol.AxSnapshot, max_nodes? : Int32) -> @host_protocol.AxSnapshot
+pub fn truncate_ax_snapshot_nodes(@host.AxSnapshot, max_nodes? : Int32) -> @host.AxSnapshot
 
 pub fn validate_window_size(Int32, Int32) -> Unit raise WindowRunError
 
@@ -378,11 +378,11 @@ pub fn DeterministicDialogPort::cancel_file_dialog(Self, UInt64) -> Bool
 pub fn DeterministicDialogPort::complete_cancelled(Self, UInt64) -> Bool
 pub fn DeterministicDialogPort::complete_failed(Self, UInt64, String) -> Bool
 pub fn DeterministicDialogPort::complete_selected(Self, UInt64, Array[String]) -> Bool
-pub fn DeterministicDialogPort::drain_commands(Self) -> Array[@host_protocol.HostCommand]
+pub fn DeterministicDialogPort::drain_commands(Self) -> Array[@host.HostCommand]
 pub fn DeterministicDialogPort::is_pending(Self, UInt64) -> Bool
 pub fn DeterministicDialogPort::new() -> Self
 pub fn DeterministicDialogPort::on_window_closed(Self, UInt32) -> Bool
-pub fn DeterministicDialogPort::result_of(Self, UInt64) -> @host_protocol.DialogResult?
+pub fn DeterministicDialogPort::result_of(Self, UInt64) -> @host.DialogResult?
 pub fn DeterministicDialogPort::spec_of(Self, UInt64) -> (FileDialogKind, FileDialogSpec)?
 pub impl DialogPort for DeterministicDialogPort
 
@@ -409,7 +409,7 @@ pub struct Element[Msg] {
 pub fn[Msg] Element::active_bg(Self[Msg], @nativebit.Color) -> Self[Msg]
 pub fn[Msg] Element::active_descendant(Self[Msg], UInt64, Int32, Int32, Double, (Int32) -> Msg, on_activate? : (Int32) -> Msg) -> Self[Msg]
 pub fn[Msg] Element::align_items(Self[Msg], @engine.AlignItems) -> Self[Msg]
-pub fn[Msg] Element::ax(Self[Msg], role? : @host_protocol.AxRole, owner_key? : UInt64, value? : String, label? : String) -> Self[Msg]
+pub fn[Msg] Element::ax(Self[Msg], role? : @host.AxRole, owner_key? : UInt64, value? : String, label? : String) -> Self[Msg]
 pub fn[Msg] Element::ax_error_for(Self[Msg], UInt64) -> Self[Msg]
 pub fn[Msg] Element::ax_hidden(Self[Msg]) -> Self[Msg]
 pub fn[Msg] Element::ax_invalid(Self[Msg], Bool) -> Self[Msg]
@@ -635,17 +635,17 @@ pub fn PersistRestoreReport::empty() -> Self
 pub struct Runtime[State, Msg] {
   // private fields
 }
-pub fn[State, Msg] Runtime::apply_ax_action(Self[State, Msg], @host_protocol.AxAction) -> Bool
-pub fn[State, Msg, H : @host_protocol.HostOutboundPort] Runtime::apply_ax_action_with_host(Self[State, Msg], @host_protocol.AxAction, H) -> Bool
+pub fn[State, Msg] Runtime::apply_ax_action(Self[State, Msg], @host.AxAction) -> Bool
+pub fn[State, Msg, H : @host.HostOutboundPort] Runtime::apply_ax_action_with_host(Self[State, Msg], @host.AxAction, H) -> Bool
 pub fn[State, Msg] Runtime::apply_need_full_metrics(Self[State, Msg], Float, Float, Float) -> Unit
-pub fn[State, Msg, H : @host_protocol.HostOutboundPort, C : @host_protocol.ClipboardPort] Runtime::apply_standard_edit(Self[State, Msg], StandardEditAction, H, C) -> Bool
+pub fn[State, Msg, H : @host.HostOutboundPort, C : @host.ClipboardPort] Runtime::apply_standard_edit(Self[State, Msg], StandardEditAction, H, C) -> Bool
 pub fn[State, Msg] Runtime::audit_last_accepted(Self[State, Msg]) -> @engine.AuditReport
-pub fn[State, Msg] Runtime::ax_focusable_ids(Self[State, Msg], @host_protocol.AxSnapshot) -> Array[UInt64]
-pub fn[State, Msg] Runtime::ax_invalid_ids(Self[State, Msg], @host_protocol.AxSnapshot) -> Array[UInt64]
+pub fn[State, Msg] Runtime::ax_focusable_ids(Self[State, Msg], @host.AxSnapshot) -> Array[UInt64]
+pub fn[State, Msg] Runtime::ax_invalid_ids(Self[State, Msg], @host.AxSnapshot) -> Array[UInt64]
 pub fn[State, Msg] Runtime::ax_snapshot_token(Self[State, Msg]) -> (UInt32, UInt64, Bool)
 pub fn[State, Msg] Runtime::cancel_pointer_capture(Self[State, Msg]) -> UInt32
 pub fn[State, Msg] Runtime::cancel_stream(Self[State, Msg], UInt32, UInt64) -> Unit
-pub fn[State, Msg] Runtime::capture_ax_snapshot(Self[State, Msg]) -> @host_protocol.AxSnapshot?
+pub fn[State, Msg] Runtime::capture_ax_snapshot(Self[State, Msg]) -> @host.AxSnapshot?
 pub fn[State, Msg] Runtime::capture_inspector_snapshot(Self[State, Msg]) -> @engine.InspectorSnapshot?
 pub fn[State, Msg] Runtime::close_stream(Self[State, Msg], UInt32) -> Unit
 pub fn[State, Msg] Runtime::commit_ax_publish_success(Self[State, Msg], Map[UInt64, String]) -> Unit
@@ -653,12 +653,12 @@ pub fn[State, Msg] Runtime::dispatch_msg(Self[State, Msg], Msg) -> Unit
 pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort] Runtime::dispose(Self[State, Msg], T, P) -> Unit
 pub fn[State, Msg] Runtime::effective_caps(Self[State, Msg]) -> UInt32
 pub fn[S, M] Runtime::enable_commands(Self[S, M], CommandBindings[S, M], copy~ : (UInt64, String) -> CommandResult?) -> Unit
-pub fn[State, Msg] Runtime::encode_next_ax_packet(Self[State, Msg], @host_protocol.AxSnapshot, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> @host_protocol.AxEncodedPacket
+pub fn[State, Msg] Runtime::encode_next_ax_packet(Self[State, Msg], @host.AxSnapshot, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> @host.AxEncodedPacket
 pub fn[State, Msg] Runtime::export_persist_slice(Self[State, Msg]) -> String
 pub fn[S, M] Runtime::finish_copy(Self[S, M], UInt64, CommandResult) -> Unit
 pub fn[State, Msg, T : @engine.TextLayoutPort] Runtime::frame(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
-pub fn[State, Msg, T : @engine.TextLayoutPort, H : @host_protocol.HostOutboundPort, C : @host_protocol.ClipboardPort] Runtime::frame_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
-pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : @host_protocol.HostOutboundPort, C : @host_protocol.ClipboardPort] Runtime::frame_with_host_ext(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, P, H, C, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
+pub fn[State, Msg, T : @engine.TextLayoutPort, H : @host.HostOutboundPort, C : @host.ClipboardPort] Runtime::frame_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C, (FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
+pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : @host.HostOutboundPort, C : @host.ClipboardPort] Runtime::frame_with_host_ext(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, P, H, C, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult) -> @engine.SubmitResult? raise @engine.PacketError
 pub fn[State, Msg] Runtime::has_pending_streams(Self[State, Msg]) -> Bool
 pub fn[State, Msg] Runtime::ime_confirmed_seq(Self[State, Msg]) -> UInt64
 pub fn[State, Msg] Runtime::ime_session_id(Self[State, Msg]) -> UInt32
@@ -680,7 +680,7 @@ pub fn[State, Msg] Runtime::post_stream_append(Self[State, Msg], UInt32, UInt64,
 pub fn[State, Msg] Runtime::post_stream_append_status(Self[State, Msg], UInt32, UInt64, UInt64, String) -> @task.StreamPostResult
 pub fn[State, Msg] Runtime::post_stream_replace(Self[State, Msg], UInt32, UInt64, UInt64, Msg) -> Bool
 pub fn[State, Msg] Runtime::primary_mod(Self[State, Msg]) -> UInt32
-pub fn[State, Msg, T : @engine.TextLayoutPort, H : @host_protocol.HostOutboundPort, C : @host_protocol.ClipboardPort] Runtime::process_events_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C) -> Unit
+pub fn[State, Msg, T : @engine.TextLayoutPort, H : @host.HostOutboundPort, C : @host.ClipboardPort] Runtime::process_events_with_host(Self[State, Msg], Array[@engine.HostEvent], UInt64, T, H, C) -> Unit
 pub fn[State, Msg, P : @engine.IconPort] Runtime::release_icons(Self[State, Msg], P) -> Unit
 pub fn[State, Msg] Runtime::request_scroll(Self[State, Msg], UInt64, Double, Double) -> Unit
 pub fn[State, Msg] Runtime::requires_nbax_v2(Self[State, Msg]) -> Bool
@@ -705,7 +705,7 @@ pub fn[State, Msg] Runtime::state(Self[State, Msg]) -> State
 pub fn[State, Msg] Runtime::stats(Self[State, Msg]) -> (Int32, Int32, Int32)
 pub fn[State, Msg] Runtime::stream_stats(Self[State, Msg], UInt32) -> @engine.StreamGateStats?
 pub fn[State, Msg] Runtime::stream_total_stats(Self[State, Msg]) -> @engine.StreamGateStats
-pub fn[State, Msg, H : @host_protocol.HostOutboundPort] Runtime::sync_ime_outbound(Self[State, Msg], H) -> Unit
+pub fn[State, Msg, H : @host.HostOutboundPort] Runtime::sync_ime_outbound(Self[State, Msg], H) -> Unit
 pub fn[State, Msg] Runtime::var_vl_est_pt(Self[State, Msg], UInt64) -> Double?
 pub fn[State, Msg] Runtime::var_vl_measured_count(Self[State, Msg], UInt64) -> Int32?
 
@@ -776,7 +776,7 @@ pub struct WindowGroup[W] {
 }
 pub fn[W] WindowGroup::add(Self[W], UInt32, W) -> Bool
 pub fn[W] WindowGroup::close(Self[W], UInt32) -> Bool
-pub fn[W] WindowGroup::dispatch(Self[W], @host_protocol.DispatchBatch, (W, @host_protocol.DispatchItem) -> Unit raise, (UInt64) -> Unit, allow_close? : (W) -> Bool, allow_quit? : (UInt64) -> Bool) -> Unit raise
+pub fn[W] WindowGroup::dispatch(Self[W], @host.DispatchBatch, (W, @host.DispatchItem) -> Unit raise, (UInt64) -> Unit, allow_close? : (W) -> Bool, allow_quit? : (UInt64) -> Bool) -> Unit raise
 pub fn[W] WindowGroup::dispose(Self[W]) -> Unit
 pub fn[W] WindowGroup::flush(Self[W]) -> Unit
 pub fn[W] WindowGroup::get(Self[W], UInt32) -> W?
@@ -789,9 +789,9 @@ pub struct WindowSession[State, Msg] {
 }
 pub fn[State, Msg] WindowSession::exit_requested(Self[State, Msg]) -> Bool
 pub fn[State, Msg] WindowSession::new(Runtime[State, Msg], UInt32, on_toolbar? : (State, UInt32) -> Msg?) -> Self[State, Msg]
-pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : @host_protocol.HostOutboundPort, C : @host_protocol.ClipboardPort] WindowSession::process(Self[State, Msg], @host_protocol.DispatchBatch, UInt64, T, P, H, C) -> UInt64 raise @engine.PacketError
+pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : @host.HostOutboundPort, C : @host.ClipboardPort] WindowSession::process(Self[State, Msg], @host.DispatchBatch, UInt64, T, P, H, C) -> UInt64 raise @engine.PacketError
 pub fn[State, Msg] WindowSession::quit_token(Self[State, Msg]) -> UInt64
-pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : @host_protocol.HostOutboundPort, C : @host_protocol.ClipboardPort] WindowSession::render(Self[State, Msg], UInt64, T, P, H, C, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult, () -> (Int32, Int32, Float)?) -> @engine.SubmitResult? raise
+pub fn[State, Msg, T : @engine.TextLayoutPort, P : @engine.IconPort, H : @host.HostOutboundPort, C : @host.ClipboardPort] WindowSession::render(Self[State, Msg], UInt64, T, P, H, C, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult, () -> (Int32, Int32, Float)?) -> @engine.SubmitResult? raise
 pub fn[State, Msg] WindowSession::request_frame(Self[State, Msg]) -> Unit
 pub fn[State, Msg] WindowSession::runtime(Self[State, Msg]) -> Runtime[State, Msg]
 pub fn[State, Msg] WindowSession::unaccepted_rounds(Self[State, Msg]) -> Int32
@@ -805,45 +805,45 @@ pub fn[S, M] WindowSource::new((S) -> SourcePoll[M], active? : () -> Bool) -> Se
 pub fn[S, M] WindowSource::pump(Self[S, M], Runtime[S, M]) -> Bool
 
 // Type aliases
-pub using @host_protocol {type AppLifecycleState}
+pub using @host {type AppLifecycleState}
 
-pub using @host_protocol {type AxAction}
+pub using @host {type AxAction}
 
-pub using @host_protocol {type AxEncodedPacket}
+pub using @host {type AxEncodedPacket}
 
-pub using @host_protocol {type AxMeta}
+pub using @host {type AxMeta}
 
-pub using @host_protocol {type AxRole}
+pub using @host {type AxRole}
 
-pub using @host_protocol {type AxSnapshot}
+pub using @host {type AxSnapshot}
 
-pub using @host_protocol {type AxSnapshotNode}
+pub using @host {type AxSnapshotNode}
 
-pub using @host_protocol {type CursorKind}
+pub using @host {type CursorKind}
 
-pub using @host_protocol {type DecodedNbax}
+pub using @host {type DecodedNbax}
 
-pub using @host_protocol {type DecodedNbaxNode}
+pub using @host {type DecodedNbaxNode}
 
-pub using @host_protocol {type DialogResult}
+pub using @host {type DialogResult}
 
-pub using @host_protocol {type DispatchBatch}
+pub using @host {type DispatchBatch}
 
-pub using @host_protocol {type DispatchItem}
+pub using @host {type DispatchItem}
 
-pub using @host_protocol {type HostCommand}
+pub using @host {type HostCommand}
 
-pub using @host_protocol {type HostProtocolError}
+pub using @host {type HostProtocolError}
 
-pub using @host_protocol {type MemoryClipboard}
+pub using @host {type MemoryClipboard}
 
-pub using @host_protocol {type NoopClipboard}
+pub using @host {type NoopClipboard}
 
-pub using @host_protocol {type NoopHostOutbound}
+pub using @host {type NoopHostOutbound}
 
-pub using @host_protocol {type OutboundCall}
+pub using @host {type OutboundCall}
 
-pub using @host_protocol {type RecordingHostOutbound}
+pub using @host {type RecordingHostOutbound}
 
 pub using @task {type StreamPostResult}
 
@@ -853,9 +853,9 @@ pub using @task {type TaskSlot}
 
 pub using @task {type TaskUpdate}
 
-pub using @host_protocol {trait ClipboardPort}
+pub using @host {trait ClipboardPort}
 
-pub using @host_protocol {trait HostOutboundPort}
+pub using @host {trait HostOutboundPort}
 
 // Traits
 pub(open) trait DialogPort {

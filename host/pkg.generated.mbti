@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "z23cc/nativebit/host_protocol"
+package "z23cc/nativebit/host"
 
 import {
   "moonbitlang/core/debug",

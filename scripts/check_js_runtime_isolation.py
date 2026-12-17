@@ -30,7 +30,7 @@ ROOTS = (
     ".",
     "engine",
     "element",
-    "host_protocol",
+    "host",
     "task",
     "signal",
     "runtime_abi",

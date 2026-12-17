@@ -496,7 +496,7 @@ priv struct ActiveSession {
 }
 
 ///|
-fn make_ax_encoder() -> (@signal.SceneDriver) -> @host_protocol.AxEncodedPacket? {
+fn make_ax_encoder() -> (@signal.SceneDriver) -> @host.AxEncodedPacket? {
   let ax_rev : Ref[UInt32] = Ref(0U)
   scene_driver => {
     let next = ax_rev.val + 1U

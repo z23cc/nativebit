@@ -9,6 +9,7 @@ import {
   "z23cc/nativebit/host",
   "z23cc/nativebit/platform/desktop",
   "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal_host",
 }
 
 // Values
@@ -196,7 +197,7 @@ pub fn NativeWindow::sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, I
 pub fn NativeWindow::test_simulate_ime_session(Self) -> Int32
 pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
 pub fn NativeWindow::window_id(Self) -> UInt32
-pub impl SignalWindowPort for NativeWindow
+pub impl @signal_host.SignalWindowPort for NativeWindow
 
 pub struct OffscreenTarget {
   // private fields
@@ -210,20 +211,6 @@ pub fn OffscreenTarget::save_png(Self, Bytes) -> Unit raise HostError
 pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
 pub fn OffscreenTarget::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 pub fn OffscreenTarget::wait_timing(Self) -> (UInt64, UInt64)?
-
-pub struct SignalMacHost {
-  // private fields
-}
-pub fn SignalMacHost::exit_requested(Self) -> Bool
-pub fn SignalMacHost::handle_events(Self, Array[@engine.HostEvent]) -> Unit
-pub fn SignalMacHost::host(Self) -> @runtime_abi.RuntimeHost
-pub fn SignalMacHost::needs_frame(Self) -> Bool
-pub fn SignalMacHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float) -> Self
-pub fn SignalMacHost::process(Self, @host.DispatchBatch) -> UInt64
-pub fn SignalMacHost::quit_token(Self) -> UInt64
-pub fn SignalMacHost::stat(Self, Int32) -> Int32
-pub fn[T : @engine.TextLayoutPort] SignalMacHost::step(Self, T) -> Int32
-pub fn SignalMacHost::wait_ms(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SurfaceStorageMode {
@@ -274,18 +261,10 @@ pub(all) struct WindowSpec {
 }
 
 // Type aliases
+pub using @signal_host {type SignalHost as SignalMacHost}
+
 pub using @desktop {type WindowManager}
 
+pub using @signal_host {trait SignalWindowPort}
+
 // Traits
-pub(open) trait SignalWindowPort {
-  fn submit(Self, FixedArray[Byte]) -> @engine.SubmitResult
-  fn sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
-  fn sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect) -> Unit
-  fn discard_ime(Self, UInt32) -> Unit
-  fn write_clipboard(Self, String) -> Unit
-  fn read_clipboard(Self) -> String
-  fn ax_active(Self) -> Bool
-  fn ax_expire(Self, UInt64) -> Bool
-  fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
-  fn now_ns(Self) -> UInt64
-}

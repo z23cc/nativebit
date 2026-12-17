@@ -140,7 +140,7 @@ impl @runtime_abi.BundlePort for ListBundle with fn close(self) {
 }
 
 ///|
-test "SignalMacHost drives wheel and clicks from host events headlessly" {
+test "SignalHost drives wheel and clicks from host events headlessly" {
   let host = @runtime_abi.RuntimeHost::new(
     @signal.SceneDriver::new(@signal.Graph::new()),
     @runtime_abi.HostConfig::new(contract_version="c@1", platform="macos"),
@@ -164,7 +164,7 @@ test "SignalMacHost drives wheel and clicks from host events headlessly" {
     tick: 1_000_000_000UL,
     expire: false,
   }
-  let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
+  let mac = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(mac.step(shaper), 0)
   assert_eq(host.state(), Mounted)
@@ -214,7 +214,7 @@ fn mac_ime_events(
 }
 
 ///|
-test "SignalMacHost sends a single window IME discard when focus leaves the composing field" {
+test "SignalHost sends a single window IME discard when focus leaves the composing field" {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let host = @runtime_abi.RuntimeHost::new(
     driver,
@@ -255,7 +255,7 @@ test "SignalMacHost sends a single window IME discard when focus leaves the comp
     tick: 1_000_000_000UL,
     expire: false,
   }
-  let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
+  let mac = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(mac.step(shaper), 0)
   let click = (node : @signal.NodeHandle) => {
@@ -313,7 +313,7 @@ test "SignalMacHost sends a single window IME discard when focus leaves the comp
 fn mac_two_fields(
   first_filter~ : @signal.InputFilterSpec = @signal.InputFilterSpec::default(),
 ) -> (
-  SignalMacHost,
+  SignalHost,
   RecordingWindow,
   @signal.TextBuffer,
   @signal.NodeHandle,
@@ -350,7 +350,7 @@ fn mac_two_fields(
     tick: 1_000_000_000UL,
     expire: false,
   }
-  let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
+  let mac = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
   (mac, win, a, first, b)
 }
 
@@ -365,7 +365,7 @@ fn mac_key(
 }
 
 ///|
-test "SignalMacHost keeps a key typed right after Tab in the same batch" {
+test "SignalHost keeps a key typed right after Tab in the same batch" {
   let (mac, win, a, first, b) = mac_two_fields()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(mac.step(shaper), 0)
@@ -395,7 +395,7 @@ test "SignalMacHost keeps a key typed right after Tab in the same batch" {
 }
 
 ///|
-test "SignalMacHost pastes the system clipboard on primary-mod V" {
+test "SignalHost pastes the system clipboard on primary-mod V" {
   let (mac, win, a, first, _) = mac_two_fields()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(mac.step(shaper), 0)
@@ -416,7 +416,7 @@ test "SignalMacHost pastes the system clipboard on primary-mod V" {
 }
 
 ///|
-test "SignalMacHost routes Ctrl+N with or without the Cocoa moveDown selector" {
+test "SignalHost routes Ctrl+N with or without the Cocoa moveDown selector" {
   let (mac, win, a, first, _) = mac_two_fields()
   let driver = mac.host().driver()
   driver
@@ -499,7 +499,7 @@ impl @runtime_abi.BundlePort for BrokenBundle with fn close(_) {
 }
 
 ///|
-test "SignalMacHost idles once settled and does not remount a failed bundle" {
+test "SignalHost idles once settled and does not remount a failed bundle" {
   let (mac, _, _, _, _) = mac_two_fields()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(mac.needs_frame())
@@ -533,7 +533,7 @@ test "SignalMacHost idles once settled and does not remount a failed bundle" {
     tick: 1_000_000_000UL,
     expire: false,
   }
-  let broken = SignalMacHost::new(host, win)
+  let broken = SignalHost::new(host, win)
   assert_eq(broken.step(shaper), -3)
   broken.handle_events([Signal(1U, 0UL, WindowExposed)])
   assert_eq(broken.step(shaper), -3)
@@ -693,7 +693,7 @@ fn ax_node_by(
 }
 
 ///|
-test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spins on a refusal" {
+test "SignalHost publishes the accepted AX tree, never a Retry, and never spins on a refusal" {
   let forms : AxForms = {
     errors: [],
     needs_review: "true",
@@ -731,7 +731,7 @@ test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spi
     tick: 1_000_000_000UL,
     expire: false,
   }
-  let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
+  let mac = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
   // No assistive client: frames go out, AX does not.
   assert_eq(mac.step(shaper), 0)
@@ -815,7 +815,7 @@ test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spi
 }
 
 ///|
-test "SignalMacHost AX error messages decode as the element wire's aria-errormessage" {
+test "SignalHost AX error messages decode as the element wire's aria-errormessage" {
   let (mac, win, _, first, _) = mac_two_fields()
   let driver = mac.host().driver()
   let root = driver.root().unwrap()
@@ -1022,7 +1022,7 @@ test "NBAX v5 keeps a focused field under a zero-area semantic ancestor" {
 }
 
 ///|
-test "SignalMacHost waits for a new accepted frame after replay changes focus" {
+test "SignalHost waits for a new accepted frame after replay changes focus" {
   let (mac, win, _, field, other) = mac_two_fields()
   let driver = mac.host().driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -1049,7 +1049,7 @@ test "SignalMacHost waits for a new accepted frame after replay changes focus" {
 
 ///|
 fn ax_form_host() -> (
-  SignalMacHost,
+  SignalHost,
   RecordingWindow,
   AxFormBundle,
   AxForms,
@@ -1092,7 +1092,7 @@ fn ax_form_host() -> (
     tick: 0UL,
     expire: false,
   }
-  let mac = SignalMacHost::new(host, win, width_pt=300.0, height_pt=500.0)
+  let mac = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
   (mac, win, bundle, forms, host)
 }
 
@@ -1102,7 +1102,7 @@ fn ax_batch(items : Array[@host.DispatchItem]) -> @host.DispatchBatch {
 }
 
 ///|
-test "SignalMacHost routes AX actions by packed id and records the quit request" {
+test "SignalHost routes AX actions by packed id and records the quit request" {
   let (mac, win, bundle, _, host) = ax_form_host()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(mac.step(shaper), 0)
@@ -1141,7 +1141,7 @@ test "SignalMacHost routes AX actions by packed id and records the quit request"
 }
 
 ///|
-test "SignalMacHost paces AX publishes, republishes a dropped cache, and idles on a refused flush" {
+test "SignalHost paces AX publishes, republishes a dropped cache, and idles on a refused flush" {
   let (mac, win, bundle, forms, host) = ax_form_host()
   let shaper = @engine.DeterministicMetricsShaper::new()
   // A new client gets the tree at once.

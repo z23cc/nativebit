@@ -11,16 +11,6 @@ let run_shell_caps : UInt32 = @element.shell_cap_hover_pointer |
 let run_frame_ns : UInt64 = 16_666_667UL
 
 ///|
-#borrow(title_utf8)
-extern "C" fn nb_win_window_create_standard(
-  app_handle : Int64,
-  title_utf8 : Bytes,
-  title_len : Int32,
-  width_pt : Int32,
-  height_pt : Int32,
-) -> Int64 = "nb_win_window_create_standard"
-
-///|
 priv struct RunHostPort {
   win : NativeWindow
 }
@@ -223,16 +213,7 @@ fn[S, M] run_session(
   } else if nbax_v2 {
     @element.check_nbax_v2(ctx.shell_caps())
   }
-  let name = @utf8.encode(title)
-  let handle = nb_win_window_create_standard(
-    ctx.handle,
-    name,
-    name.length(),
-    width,
-    height,
-  )
-  guard handle != 0L else { raise WindowInitFailed }
-  let win : NativeWindow = { handle, id: nb_host_window_id(handle), }
+  let win = NativeWindow::standard(ctx, title, width, height)
   defer win.destroy()
   if files is Some(inbox) {
     inbox.bind(ctx, win)
@@ -270,7 +251,7 @@ fn[S, M] run_session(
     rt.enable_commands(bindings, copy=(_, text) => {
       if !available {
         Some(Unavailable)
-      } else if nb_host_clipboard_write_system_utf16(text, text.length()) != 0 {
+      } else if clipboard_write_system_text(text) {
         Some(Done)
       } else {
         Some(Denied)

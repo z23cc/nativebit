@@ -1,0 +1,27 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/windows/signal"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/platform/windows/core",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal_host",
+}
+
+// Values
+pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32) -> Unit raise
+
+// Errors
+
+// Types and methods
+pub struct SignalWinWindow {
+  // private fields
+}
+pub fn SignalWinWindow::new(@core.NativeWindow) -> Self
+pub fn SignalWinWindow::window(Self) -> @core.NativeWindow
+pub impl @signal_host.SignalWindowPort for SignalWinWindow
+
+// Type aliases
+
+// Traits

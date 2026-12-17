@@ -1,0 +1,10 @@
+// The platform-neutral Signal desktop host loop shared by the macOS and Windows hosts. Pure on
+// all four targets: the window is reached only through `SignalWindowPort`, so the loop and its
+// tests run headless everywhere, Windows included.
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/runtime_abi",
+}

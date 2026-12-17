@@ -1,0 +1,20 @@
+// The minimal Signal app in a macOS window. `--check` runs the shared deterministic check in a
+// real window with CoreText shaping and compares its digest with the Windows host's.
+import {
+  "moonbitlang/core/env",
+  "z23cc/nativebit/signal_host",
+  "z23cc/nativebit/examples/signal_min" @app,
+  "z23cc/nativebit/platform/macos" @mac,
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
+
+options(
+  link: {
+    "native": {
+      "cc-link-flags": "_build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
+    },
+  },
+)

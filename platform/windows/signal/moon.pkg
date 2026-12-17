@@ -1,0 +1,12 @@
+// The Signal frontend's Win32 host: `@signal_host.SignalHost` behind a `platform/windows/core`
+// window. Never imports `element`; the Elm path lives in `platform/windows`.
+// Library package intentionally declares NO `native-stub` and NO `link` flags; executables link
+// `_build/windows/libnb_host_win.lib` (see `scripts/build_windows_host.py`).
+import {
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal_host",
+  "z23cc/nativebit/platform/windows/core" @win,
+}
+
+supported_targets = "-all+native"

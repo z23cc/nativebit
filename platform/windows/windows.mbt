@@ -37,16 +37,7 @@ pub fn[S, M] run_windows(
     cancel_quit=token => ignore(ctx.cancel_quit(token)),
     quit=token => ignore(ctx.confirm_quit(token)),
     create=fn(init, title, width, height) raise {
-      let name = @utf8.encode(title)
-      let handle = nb_win_window_create_standard(
-        ctx.handle,
-        name,
-        name.length(),
-        width,
-        height,
-      )
-      guard handle != 0L else { raise WindowInitFailed }
-      let win : NativeWindow = { handle, id: nb_host_window_id(handle), }
+      let win = NativeWindow::standard(ctx, title, width, height)
       let shaper = WinTextShaper::for_window(ctx, win)
       let icons = WinIconPort::for_window(ctx, win)
       let host = RunHostPort::{ win, }

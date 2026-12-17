@@ -1,10 +1,4 @@
 ///|
-extern "C" fn nb_host_window_set_file_drop(
-  window_handle : Int64,
-  enabled : Int32,
-) -> Int32 = "nb_host_window_set_file_drop"
-
-///|
 /// Most paths one pick or drop may deliver.
 let file_inbox_max_paths : Int32 = 8
 
@@ -37,7 +31,12 @@ pub fn FileInbox::choose(self : FileInbox) -> Unit {
   if self.pending_req != 0UL {
     return
   }
-  let req = ctx.begin_file_dialog(win, OpenMany, @element.FileDialogSpec::new()) catch {
+  let req = begin_file_dialog(
+    ctx,
+    win,
+    OpenMany,
+    @element.FileDialogSpec::new(),
+  ) catch {
     _ => {
       self.deliver(Err(()))
       return
@@ -105,7 +104,7 @@ fn FileInbox::bind(
   self.wake = false
   self.ctx = Some(ctx)
   self.win = Some(win)
-  let _ = nb_host_window_set_file_drop(win.handle, 1)
+  win.set_file_drop(true)
 }
 
 ///|
@@ -115,7 +114,7 @@ fn FileInbox::detach(self : FileInbox) -> Unit {
     let _ = ctx.cancel_file_dialog(self.pending_req)
   }
   if self.win is Some(win) {
-    let _ = nb_host_window_set_file_drop(win.handle, 0)
+    win.set_file_drop(false)
   }
   self.ctx = None
   self.win = None

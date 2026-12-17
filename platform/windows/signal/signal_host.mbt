@@ -1,0 +1,191 @@
+///|
+/// A Win32 window as the shared Signal host loop sees it.
+pub struct SignalWinWindow {
+  priv win : @win.NativeWindow
+}
+
+///|
+pub fn SignalWinWindow::new(win : @win.NativeWindow) -> SignalWinWindow {
+  { win, }
+}
+
+///|
+pub fn SignalWinWindow::window(self : SignalWinWindow) -> @win.NativeWindow {
+  self.win
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn submit(
+  self,
+  bytes,
+) {
+  self.win.submit_packet(bytes)
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn sync_ime_model(
+  self,
+  active,
+  session,
+  seq,
+  text,
+  sel_start,
+  sel_len,
+  marked_start,
+  marked_len,
+) {
+  self.win.sync_ime_model(
+    active, session, seq, text, sel_start, sel_len, marked_start, marked_len,
+  )
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn sync_ime_geometry(
+  self,
+  session,
+  caret,
+  rect,
+) {
+  self.win.sync_ime_geometry(session, caret, rect)
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn discard_ime(
+  self,
+  session,
+) {
+  self.win.discard_ime(session)
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn write_clipboard(
+  _,
+  text,
+) {
+  @win.clipboard_set_text(text) |> ignore
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn read_clipboard(
+  _,
+) {
+  @win.clipboard_get_text()
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn ax_active(
+  self,
+) {
+  self.win.ax_is_active()
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn ax_expire(
+  self,
+  now_ns,
+) {
+  self.win.ax_check_inactivity(now_ns)
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn now_ns(_) {
+  @win.host_now_ns()
+}
+
+///|
+/// Signal encodes every value inline, so the packet goes to the UIA bridge as is.
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn publish_ax(
+  self,
+  bytes,
+  rev,
+) {
+  let flags = bytes[28].to_uint() |
+    (bytes[29].to_uint() << 8) |
+    (bytes[30].to_uint() << 16) |
+    (bytes[31].to_uint() << 24)
+  self.win.publish_ax_packet({
+    bytes,
+    rev,
+    external_values: [],
+    next_published_values: Map([]),
+    tree_truncated: (flags & @host.nbax_rev_flag_tree_truncated) != 0U,
+    str_truncated: (flags & @host.nbax_rev_flag_str_truncated) != 0U,
+  })
+}
+
+///|
+/// Same-generation `(width_px, height_px, scale)`, or `None` while the size is changing or empty.
+fn read_metrics(win : @win.NativeWindow) -> (Int32, Int32, Float)? {
+  let gen_before = win.metrics_gen()
+  let (w_px, h_px, scale) = win.metrics()
+  guard win.metrics_gen() == gen_before && w_px > 0 && h_px > 0 && scale > 0.0 else {
+    return None
+  }
+  Some((w_px, h_px, scale))
+}
+
+///|
+/// Opens one standard window and runs `host` in it until the window closes (close button,
+/// Alt+F4) or the app is asked to quit, then closes the host and releases the window. The
+/// bundle must already be loaded; it is mounted on the first step. Raises
+/// `@host.HostProtocolError` for a mismatched host library or one without NBAX v5, and host
+/// errors unchanged.
+pub fn run_signal(
+  host : @runtime_abi.RuntimeHost,
+  title~ : String = "NativeBit",
+  width~ : Int32 = 900,
+  height~ : Int32 = 600,
+) -> Unit raise {
+  @host.check_host_protocol(@win.host_protocol_versions())
+  let ctx = @win.AppContext::new()
+  defer ctx.destroy()
+  // `SignalHost` publishes NBAX v5 packets and takes AX actions by their `packed_id` from the
+  // dispatch ledger.
+  @host.check_nbax_v5(ctx.shell_caps())
+  let win = @win.NativeWindow::standard(ctx, title, width, height)
+  defer win.destroy()
+  let shaper = @win.WinTextShaper::for_window(ctx, win)
+  // Keymaps resolve `Mod` when they are bound, so this precedes the mount.
+  host.driver().set_primary_mod(ctx.primary_mod())
+  win.show()
+  let port = SignalWinWindow::new(win)
+  let sig = match read_metrics(win) {
+    Some((w_px, h_px, s)) =>
+      @signal_host.SignalHost::new(
+        host,
+        port,
+        width_pt=Float::from_int(w_px) / s,
+        height_pt=Float::from_int(h_px) / s,
+        scale=s,
+      )
+    None =>
+      @signal_host.SignalHost::new(
+        host,
+        port,
+        width_pt=Float::from_int(width),
+        height_pt=Float::from_int(height),
+      )
+  }
+  defer host.close() |> ignore
+  defer win.set_frame_demand(false)
+  defer {
+    let token = sig.quit_token()
+    if token != 0UL {
+      // The run honours the quit, so the pending token is confirmed before the context goes.
+      ctx.confirm_quit(token) |> ignore
+    }
+  }
+  sig.step(shaper) |> ignore
+  while !sig.exit_requested() {
+    win.set_frame_demand(sig.needs_frame())
+    // Commands and AX actions arrive through the same ordered ledger as events. Always
+    // acknowledge, even for the closing batch: the pump stops taking OS input while a focus
+    // barrier is outstanding.
+    let batch = ctx.poll_dispatch(wait_ms=sig.wait_ms())
+    ctx.ack_barrier(sig.process(batch))
+    if sig.exit_requested() {
+      break
+    }
+    sig.step(shaper) |> ignore
+  }
+}

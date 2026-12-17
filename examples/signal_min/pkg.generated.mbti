@@ -1,0 +1,66 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/examples/signal_min"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_host",
+}
+
+// Values
+pub fn check_digest(@signal.SceneDriver, FixedArray[Byte]) -> String
+
+pub let check_height_pt : Int32
+
+pub let check_width_pt : Int32
+
+pub let contract_version : String
+
+pub let expected_digest : String
+
+pub let key_button : UInt64
+
+pub let key_field : UInt64
+
+pub let key_list : UInt64
+
+pub let list_rows : Int32
+
+pub fn[T : @engine.TextLayoutPort] run_check(MinApp, @signal_host.SignalHost, CheckPort, T, type_text? : (String) -> Unit raise, composed? : () -> Unit raise) -> CheckReport raise
+
+pub fn typed_keys(UInt32, String) -> Array[@engine.HostEvent]
+
+// Errors
+
+// Types and methods
+pub struct CheckPort {
+  // private fields
+}
+pub fn CheckPort::last_ax(Self) -> FixedArray[Byte]?
+pub fn CheckPort::new(&@signal_host.SignalWindowPort) -> Self
+pub impl @signal_host.SignalWindowPort for CheckPort
+
+pub struct CheckReport {
+  digest : String
+  frames : Int32
+  ax_published : Int32
+  ax_refused : Int32
+}
+pub fn CheckReport::digest(Self) -> String
+pub fn CheckReport::summary(Self) -> String
+
+pub struct MinApp {
+  // private fields
+}
+pub fn MinApp::clicks(Self) -> Int32
+pub fn MinApp::host(Self) -> @runtime_abi.RuntimeHost
+pub fn MinApp::load(platform~ : String) -> Self raise
+pub fn MinApp::marked(Self) -> String
+pub fn MinApp::picked(Self) -> String
+pub fn MinApp::text(Self) -> String
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,15 @@
+// The minimal Signal app both desktop hosts smoke: one window with a button, a text field and a
+// fixed-height virtual list, plus the deterministic check script and digest the macOS and
+// Windows entries compare. Pure on all four targets and never imports `element`.
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal_host",
+}
+
+import {
+  "z23cc/nativebit/examples/signal_min",
+} for "test"

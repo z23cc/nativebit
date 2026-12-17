@@ -1,0 +1,44 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/signal_host"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/runtime_abi",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct SignalHost {
+  // private fields
+}
+pub fn SignalHost::exit_requested(Self) -> Bool
+pub fn SignalHost::handle_events(Self, Array[@engine.HostEvent]) -> Unit
+pub fn SignalHost::host(Self) -> @runtime_abi.RuntimeHost
+pub fn SignalHost::needs_frame(Self) -> Bool
+pub fn SignalHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float) -> Self
+pub fn SignalHost::process(Self, @host.DispatchBatch) -> UInt64
+pub fn SignalHost::quit_token(Self) -> UInt64
+pub fn SignalHost::stat(Self, Int32) -> Int32
+pub fn[T : @engine.TextLayoutPort] SignalHost::step(Self, T) -> Int32
+pub fn SignalHost::wait_ms(Self) -> Int32
+
+// Type aliases
+
+// Traits
+pub(open) trait SignalWindowPort {
+  fn submit(Self, FixedArray[Byte]) -> @engine.SubmitResult
+  fn sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
+  fn sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect) -> Unit
+  fn discard_ime(Self, UInt32) -> Unit
+  fn write_clipboard(Self, String) -> Unit
+  fn read_clipboard(Self) -> String
+  fn ax_active(Self) -> Bool
+  fn ax_expire(Self, UInt64) -> Bool
+  fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
+  fn now_ns(Self) -> UInt64
+}

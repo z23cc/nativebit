@@ -1,20 +1,7 @@
 ///|
 #cfg(platform="windows")
-#borrow(paths_utf16)
-extern "C" fn nb_win_test_push_files_dropped(
-  window_handle : Int64,
-  paths_utf16 : String,
-  len_u16 : Int32,
-  x_pt : Float,
-  y_pt : Float,
-) -> Int32 = "nb_win_test_push_files_dropped"
-
-///|
-#cfg(platform="windows")
 fn push_file_drop(win : NativeWindow, paths : Array[String]) -> Bool {
-  let joined = paths.join("\u{0}")
-  nb_win_test_push_files_dropped(win.handle, joined, joined.length(), 0.0, 0.0) ==
-  1
+  win.test_push_files_dropped(paths)
 }
 
 ///|
@@ -86,7 +73,7 @@ test "file inbox routes drops from the bound logical window" {
 ///|
 test "file inbox routes only the current picker completion" {
   let inbox = FileInbox::new()
-  inbox.win = Some({ handle: 0L, id: 7U, })
+  inbox.win = Some(NativeWindow::test_detached(7U))
   let paths = ["C:/picked.txt"]
   inbox.pending_req = 42UL
   inbox.route({

@@ -164,6 +164,7 @@ pub fn[T : TextLayoutPort] Scene::release_all_shapes(
     self.shaped_size_q[i] = 0
     self.shaped_max_wq[i] = 0
     self.shaped_wrapped[i] = false
+    self.shaped_layout[i] = None
     self.measure_cache[i] = MeasureCache2::empty()
   }
 }
@@ -247,10 +248,15 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
       }
     None => ()
   }
-  let sp = match self.code_spans[slot] {
-    Some(spans) => shaper.shape_code(text, style.font_size_pt, wrap_w, spans)
-    None => shaper.shape_paragraph(text, style.font_size_pt, wrap_w)
+  let inputs : TextShapeLayout = {
+    size_pt: style.font_size_pt,
+    wrap_width_pt: wrap_w,
+    code: self.code_spans[slot],
   }
+  let sp = shape_text_at_layout(shaper, text, inputs)
+  // Record the inputs that produced the cached shape. Placement may reuse
+  // this shape at an intrinsic rect narrower than the measure constraint.
+  self.shaped_layout[slot] = Some(inputs)
   self.shaped[slot] = Some(sp)
   // ADR-3: the only writer of `shaped`, so this also covers a reshape triggered by
   // `set_text` through `flush_relayout_boundaries`. The anchor inset is added rather than
@@ -263,6 +269,56 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   self.shaped_max_wq[slot] = max_wq
   self.shaped_wrapped[slot] = !is_unwrapped_shape(text, sp)
   sp
+}
+
+///|
+fn[T : TextLayoutPort] shape_text_at_layout(
+  shaper : T,
+  text : String,
+  inputs : TextShapeLayout,
+) -> ShapedParagraph {
+  match inputs.code {
+    Some(spans) =>
+      shaper.shape_code(text, inputs.size_pt, inputs.wrap_width_pt, spans)
+    None => shaper.shape_paragraph(text, inputs.size_pt, inputs.wrap_width_pt)
+  }
+}
+
+///|
+/// Gives an editor the current visual geometry, reshaping edited text with the
+/// exact inputs that produced the slot's rendered shape. The callback must
+/// use the shape synchronously: a temporary shape is released on return.
+pub fn[T : TextLayoutPort, R] Scene::with_text_shape(
+  self : Scene,
+  id : StableId,
+  text : String,
+  shaper : T,
+  use_shape : (ShapedParagraph?, Float) -> R,
+) -> R {
+  guard self.is_valid(id) && self.kinds[id.idx] is Text else {
+    return use_shape(None, 14.0)
+  }
+  let slot = id.idx
+  let inputs = self.shaped_layout[slot].unwrap_or({
+    size_pt: self.text_styles[slot].font_size_pt,
+    wrap_width_pt: -1.0,
+    code: self.code_spans[slot],
+  })
+  if self.shaped_text[slot] == text &&
+    self.shaped[slot] is Some(shape) &&
+    shape.font_epoch == self.font_epoch &&
+    shape.font_epoch == shaper.font_epoch() {
+    return use_shape(Some(shape), inputs.size_pt)
+  }
+  let inputs = if self.shaped_text[slot] != text && inputs.code is Some(_) {
+    // Spans are indexed against the last shaped text.
+    { ..inputs, code: Some([]), }
+  } else {
+    inputs
+  }
+  let shape = shape_text_at_layout(shaper, text, inputs)
+  defer shaper.release_shape(shape.shape_id)
+  use_shape(Some(shape), inputs.size_pt)
 }
 
 ///|

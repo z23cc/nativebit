@@ -394,6 +394,13 @@ pub let node_dirty_hit : Byte = 0x10
 pub let node_dirty_queued : Byte = 0x20
 
 ///|
+priv struct TextShapeLayout {
+  size_pt : Float
+  wrap_width_pt : Float
+  code : Array[TextSpan]?
+}
+
+///|
 /// Single retained `Scene` indexed by generational `StableId(idx, gen)`.
 /// Satisfies R1, R2, R3 strictly (zero closures, zero generics, integer IDs only).
 pub struct Scene {
@@ -459,6 +466,7 @@ pub struct Scene {
   priv shaped_size_q : Array[Int32]
   priv shaped_max_wq : Array[Int32]
   priv shaped_wrapped : Array[Bool]
+  priv shaped_layout : Array[TextShapeLayout?]
   priv stale_shape_ids : Array[UInt32]
   // ADR-3: set by `layout_box`'s placement loop when it placed this container's children at
   // non-decreasing `y` with no vertical overlap. It rides on exactly the invalidation of
@@ -596,6 +604,7 @@ pub fn Scene::new() -> Scene {
     shaped_size_q: [],
     shaped_max_wq: [],
     shaped_wrapped: [],
+    shaped_layout: [],
     stale_shape_ids: [],
     children_y_sorted: [],
     cull_reach_pt: 0.0,
@@ -1158,6 +1167,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.shaped_size_q[idx] = 0
       self.shaped_max_wq[idx] = -1
       self.shaped_wrapped[idx] = false
+      self.shaped_layout[idx] = None
       self.children_y_sorted[idx] = false
       self.node_dirty[idx] = node_dirty_none
       { idx, gen, }
@@ -1202,6 +1212,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.shaped_size_q.push(0)
       self.shaped_max_wq.push(-1)
       self.shaped_wrapped.push(false)
+      self.shaped_layout.push(None)
       self.children_y_sorted.push(false)
       self.node_dirty.push(node_dirty_none)
       { idx, gen: 1U, }
@@ -1240,6 +1251,7 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
     child = next
   }
   self.retire_shape(slot)
+  self.shaped_layout[slot] = None
   self.code_spans[slot] = None
   self.style_table.release(self.style_ids[slot])
   self.style_ids[slot] = -1

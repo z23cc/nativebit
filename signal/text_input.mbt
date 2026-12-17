@@ -649,7 +649,7 @@ pub fn TextBuffer::apply_selector(self : TextBuffer, sel : UInt32) -> Bool {
     self.insert_filtered("\n") |> ignore
     return true
   }
-  if self.multiline && is_line_selector(sel) {
+  if is_line_selector(sel) {
     // An unbounded deterministic paragraph splits only on LF, including
     // trailing empty lines via the engine's editable-line helpers.
     let hard_lines = self.shaper.shape_paragraph(self.state.text, 14.0, -1.0)

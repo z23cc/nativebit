@@ -357,3 +357,42 @@ test "Double scroll offset preserves 0.1pt precision at 1,999,000pt (P2.2 Step 0
   let (_, y1) = scene.scroll_offset_d(rid).unwrap()
   assert_true((y1 - y0 - 0.1).abs() < 1.0e-9)
 }
+
+///|
+test "editor reshaping uses the rendered wrap constraint, not the intrinsic rect" {
+  let scene = @engine.Scene::new()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let root = scene.create_box(1UL, {
+    ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(60.0)),
+    direction: Row,
+  })
+  let text = scene.create_text(
+    2UL,
+    @engine.LayoutStyle::default(),
+    "abc",
+    @engine.TextStyle::default(),
+  )
+  assert_true(scene.set_root_node(root))
+  assert_true(scene.append_child(root, text))
+  scene.layout(200.0, 60.0, shaper)
+  assert_true(scene.layout_rect(text).unwrap().w < 40.0)
+  let rendered = scene.shaped_of(text).unwrap().shape_id
+  let reused = scene.with_text_shape(text, "abc", shaper, (shape, _) => {
+    shape.unwrap().shape_id
+  })
+  assert_eq(reused, rendered)
+  let (temporary, lines) = scene.with_text_shape(text, "abcdefghijkl", shaper, (
+    shape,
+    _,
+  ) => {
+    let shape = shape.unwrap()
+    (shape.shape_id, shape.lines.length())
+  })
+  assert_eq(lines, 1)
+  assert_true(temporary != rendered)
+  assert_eq(
+    @engine.TextLayoutPort::utf16_for_x(shaper, temporary, 0, 1.0),
+    None,
+  )
+  assert_eq(scene.shaped_of(text).unwrap().shape_id, rendered)
+}

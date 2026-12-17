@@ -287,12 +287,9 @@ fn SceneDriver::adopt_field(
   }
   let k = pack_id(node.id())
   self.fields[k] = field
-  let multiline = match field {
-    Plain(buffer, _) => buffer.multiline
-    Secret(_, _) => false
-  }
-  if multiline {
-    self.multiline_fields += 1
+  let plain = field is Plain(_, _)
+  if plain {
+    self.text_fields += 1
   }
   node
   .scope()
@@ -304,9 +301,9 @@ fn SceneDriver::adopt_field(
         self.release_owner()
       }
       self.fields.remove(k)
-      if multiline {
-        self.multiline_fields -= 1
-        if self.multiline_fields == 0 {
+      if plain {
+        self.text_fields -= 1
+        if self.text_fields == 0 {
           self.input_shaper = None
         }
       }
@@ -806,40 +803,18 @@ fn SceneDriver::apply_field_selector(
   buffer : TextBuffer,
   sel : UInt32,
 ) -> Bool {
-  guard buffer.multiline &&
-    is_line_selector(sel) &&
-    self.input_shaper is Some(shaper) else {
+  guard is_line_selector(sel) && self.input_shaper is Some(shaper) else {
     return buffer.apply_selector(sel)
   }
-  let id = self.input_focus()
-  guard self.scene.text_of(id) is Some((text, style)) else {
-    return buffer.apply_selector(sel)
-  }
-  let current = buffer.state.text
-  if text == current &&
-    !self.scene.needs_layout() &&
-    self.scene.shaped_of(id) is Some(shape) &&
-    shape.font_epoch == shaper.font_epoch() {
-    return buffer.apply_shaped_selector(
-      sel,
-      shaper,
-      Some(shape),
-      style.font_size_pt,
-    )
-  }
-  // An earlier input in the same batch (or Retry replay) can invalidate
-  // the cached shape before the next layout. Keep the last wrapping width.
-  let width = match self.scene.layout_rect(id) {
-    Some(rect) if style.wrap && rect.w > 0.0 => rect.w
-    _ => -1.0
-  }
-  let shape = if self.scene.is_code_text(id) {
-    shaper.shape_code(current, style.font_size_pt, width, [])
-  } else {
-    shaper.shape_paragraph(current, style.font_size_pt, width)
-  }
-  defer shaper.release_shape(shape.shape_id)
-  buffer.apply_shaped_selector(sel, shaper, Some(shape), style.font_size_pt)
+  self.scene.with_text_shape(self.input_focus(), buffer.state.text, shaper, (
+    shape,
+    size,
+  ) => {
+    match shape {
+      Some(_) => buffer.apply_shaped_selector(sel, shaper, shape, size)
+      None => buffer.apply_selector(sel)
+    }
+  })
 }
 
 ///|

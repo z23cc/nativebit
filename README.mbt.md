@@ -368,6 +368,14 @@ The root, `cmd/main`, `engine`, `element`, `headless`, `signal`, `base`, `http`,
 
 Use package filters for local tests. Both desktop hosts target `native`, so an unfiltered test run on macOS also tries to link Windows SDK libraries.
 
+### Pre-Merge Check
+
+Before merging, run `scripts/pre_merge_check.sh` to enforce `moon fmt` + `git diff --exit-code`, inspect `moon info` `.mbti` interface diffs, compile with `moon check --deny-warn`, and run change-specific tests:
+
+```sh
+bash scripts/pre_merge_check.sh --test "python3 -B scripts/test_dev_nativebit.py -v"
+```
+
 ### Pure MoonBit Packages
 
 [GitHub Actions](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml) runs the portable suite on Linux, macOS and Windows, plus desktop host and Web checks. The optional Woodpecker configuration in `.woodpecker.yaml` covers Linux, the wire ABI and Web preview budgets.

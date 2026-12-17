@@ -91,3 +91,41 @@ test "multiline Signal and Elm agree on typed CRLF and a rendered line-edit sequ
     assert_eq(elm.state(), buffer.state(), msg="selector \{sel}")
   }
 }
+
+///|
+test "single-line controlled source retains LF in both Elm and Signal" {
+  let value = "one\ntwo\t\u{0001}"
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let app : @element.App[@engine.TextEditState, @engine.TextEditState] = {
+    update: (_, next) => next,
+    view: edit => @element.text_input(edit, next => next),
+    on_host: _ => None,
+  }
+  let elm = @element.Runtime::new(
+    app,
+    @engine.TextEditState::new(text=value),
+    100.0,
+    40.0,
+    1.0,
+  )
+  ignore(
+    elm.frame_with_host(
+      [],
+      1UL,
+      shaper,
+      @element.NoopHostOutbound::new(),
+      @element.MemoryClipboard::new(),
+      _ => Accepted,
+    ),
+  )
+  let scene = elm.scene()
+  let leaf = scene.text_slot_of(scene.root_id())
+  assert_eq(scene.text_of(leaf).unwrap().0, value)
+
+  let buffer = @signal.TextBuffer::new(
+    @signal.Scope::root(@signal.Graph::new()),
+    initial=value,
+  )
+  assert_eq(buffer.state(), elm.state())
+  assert_false(buffer.is_dirty())
+}

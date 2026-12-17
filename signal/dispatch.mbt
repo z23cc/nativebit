@@ -511,9 +511,7 @@ pub fn SceneDriver::reload_text(
 ) -> Bool {
   guard !self.graph.is_write_gate_closed() else { return false }
   self.invalidate_composition(buffer)
-  let changed = buffer.set_text(text, dirty=false)
-  buffer.mark_clean()
-  changed
+  buffer.set_text(text)
 }
 
 ///|
@@ -1201,8 +1199,7 @@ fn SceneDriver::apply_ax_id(
                 // The value lands under any live composition: the host must
                 // drop it and compose afresh.
                 self.invalidate_composition(b)
-                b.set_text(value, dirty=true) |> ignore
-                true
+                b.replace_from_input(value)
               }
               Secret(s, _) => {
                 s.clear()

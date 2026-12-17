@@ -383,10 +383,8 @@ fn admit_buffer_text(
   text : String,
   budget : Int32,
   multiline~ : Bool,
-  seed~ : Bool = false,
 ) -> (String, Int32) {
-  // Single-line seeds historically went straight through the filter.
-  let candidate = if multiline || seed {
+  let candidate = if multiline {
     text
   } else {
     @engine.sanitize_single_line(text)
@@ -395,24 +393,15 @@ fn admit_buffer_text(
 }
 
 ///|
-/// A buffer owned by `scope`. `initial` is passed through the filter and does
-/// not dirty the draft.
+/// A buffer owned by `scope`, seeded verbatim with a clean draft.
 pub fn TextBuffer::new(
   scope : Scope,
   initial~ : String = "",
   filter~ : InputFilterSpec = InputFilterSpec::default(),
   multiline~ : Bool = false,
 ) -> TextBuffer {
-  let (kept, _) = admit_buffer_text(
-    filter,
-    initial,
-    filter.max_utf16_len,
-    multiline~,
-    seed=true,
-  )
-  let state = @engine.TextEditState::new(text=kept)
   {
-    state: { ..state, anchor: utf16_len(kept), focus: utf16_len(kept), },
+    state: @engine.TextEditState::new(text=initial),
     filter,
     multiline,
     version: scope.signal(0),
@@ -452,7 +441,9 @@ fn TextBuffer::insert_filtered(self : TextBuffer, text : String) -> Bool {
     let (s, e) = st.selection_range()
     e - s
   }
-  let budget = self.filter.max_utf16_len - (committed_len - replaced)
+  // An oversized source value can be edited without growing it.
+  let limit = self.filter.max_utf16_len.max(committed_len)
+  let budget = limit - (committed_len - replaced)
   let (kept, rejected) = admit_buffer_text(
     self.filter,
     text,
@@ -548,33 +539,37 @@ pub fn TextBuffer::insert_text(self : TextBuffer, text : String) -> Bool {
 }
 
 ///|
-/// Replaces the whole text programmatically (a reload, an AX `SetValue`).
-/// The text goes through the filter; `dirty` says whether it counts as an
-/// edit. A live composition is dropped without asking the host to discard it,
-/// because the caller is the one replacing the text.
+/// Replaces the source value verbatim. The optional dirty flag lets callers
+/// mark programmatic changes as edits; the default resets the draft to clean.
 pub fn TextBuffer::set_text(
   self : TextBuffer,
   text : String,
   dirty~ : Bool = false,
 ) -> Bool {
+  let changed = self.install(@engine.TextEditState::new(text~))
+  if !dirty {
+    self.dirty = false
+  }
+  changed
+}
+
+///|
+/// An accessibility SetValue is a user edit, even though it replaces the draft
+/// in one call. An empty value explicitly clears it.
+fn TextBuffer::replace_from_input(self : TextBuffer, text : String) -> Bool {
+  let limit = self.filter.max_utf16_len.max(utf16_len(self.text()))
   let (kept, rejected) = admit_buffer_text(
     self.filter,
     text,
-    self.filter.max_utf16_len,
+    limit,
     multiline=self.multiline,
   )
-  self.rejected = self.rejected + rejected
-  let was_dirty = self.dirty
-  let st = @engine.TextEditState::new(text=kept)
-  let changed = self.install({
-    ..st,
-    anchor: utf16_len(kept),
-    focus: utf16_len(kept),
-  })
-  if !dirty {
-    self.dirty = was_dirty
+  self.rejected += rejected
+  if kept.is_empty() && !text.is_empty() {
+    return false
   }
-  changed
+  self.set_text(kept, dirty=true) |> ignore
+  true
 }
 
 ///|

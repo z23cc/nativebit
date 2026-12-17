@@ -9,7 +9,7 @@ test "multiline seed reload paste commit and Enter share the newline policy" {
     initial="one\ntwo\t\u{7F}",
   )
   ignore(driver.mount_text_field(scope, root, 2UL, buffer).unwrap())
-  assert_eq(buffer.text(), "one\ntwo")
+  assert_eq(buffer.text(), "one\ntwo\t\u{7F}")
   assert_false(buffer.is_dirty())
   assert_true(
     driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
@@ -17,29 +17,29 @@ test "multiline seed reload paste commit and Enter share the newline policy" {
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
 
   assert_true(driver.reload_text(buffer, "a\rb\r\nc\nd\u{0001}"))
-  assert_eq(buffer.text(), "a\rb\r\nc\nd")
+  assert_eq(buffer.text(), "a\rb\r\nc\nd\u{0001}")
   assert_false(buffer.is_dirty())
   assert_true(driver.push_paste("\np\tq"))
-  assert_eq(buffer.text(), "a\rb\r\nc\nd\npq")
+  assert_eq(buffer.text(), "a\rb\r\nc\nd\u{0001}\npq")
 
   let session = driver.ime_session()
   assert_true(driver.push_ime_marked("draft", session~))
   assert_true(driver.push_ime_commit("\ni\r\nm", session~))
-  assert_eq(buffer.text(), "a\rb\r\nc\nd\npq\ni\r\nm")
+  assert_eq(buffer.text(), "a\rb\r\nc\nd\u{0001}\npq\ni\r\nm")
   assert_eq(
     driver.push_key(@signal.KeyInput::selector(@engine.sel_insert_newline)),
     L1,
   )
   assert_true(driver.push_key(@signal.KeyInput::text("!")) is L1)
-  assert_eq(buffer.text(), "a\rb\r\nc\nd\npq\ni\r\nm\n!")
+  assert_eq(buffer.text(), "a\rb\r\nc\nd\u{0001}\npq\ni\r\nm\n!")
 
   let single = @signal.TextBuffer::new(scope, initial="one\ntwo")
-  assert_eq(single.text(), "onetwo")
+  assert_eq(single.text(), "one\ntwo")
   assert_true(single.set_text("one\r\ntwo\n"))
-  assert_eq(single.text(), "one two ")
+  assert_eq(single.text(), "one\r\ntwo\n")
   assert_false(single.apply_selector(@engine.sel_insert_newline))
   assert_true(single.insert_text("\n!"))
-  assert_eq(single.text(), "one two  !")
+  assert_eq(single.text(), "one\r\ntwo\n !")
 }
 
 ///|
@@ -77,8 +77,8 @@ test "multiline Enter paste and IME commit honor one UTF-16 replacement budget" 
   assert_eq(buffer.rejected(), 3)
   assert_false(buffer.is_composing())
   assert_true(driver.reload_text(buffer, "z\n😀a😀"))
-  assert_eq(buffer.text(), "z\n😀a")
-  assert_eq(buffer.rejected(), 4)
+  assert_eq(buffer.text(), "z\n😀a😀")
+  assert_eq(buffer.rejected(), 3)
 }
 
 ///|
@@ -212,4 +212,53 @@ test "multiline hard-line fallback keeps CR in the segment and LF separates line
   assert_true(buffer.apply_selector(@engine.sel_move_to_end_of_line))
   assert_eq(buffer.state().focus, 8)
   assert_eq(buffer.text(), text)
+}
+
+///|
+test "programmatic multiline values stay intact and user edits cannot grow over-budget values" {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = driver.mount_root(1UL).unwrap()
+  let buffer = @signal.TextBuffer::new(root.scope(), multiline=true)
+  let original = "x".repeat(1500) + "\nTAIL\t\u{0001}"
+  assert_true(driver.reload_text(buffer, original))
+  assert_eq(buffer.text(), original)
+  assert_false(buffer.is_dirty())
+  assert_false(buffer.insert_text("!"))
+  assert_eq(buffer.text(), original)
+  assert_true(buffer.apply_selector(@engine.sel_delete_backward))
+  assert_eq(buffer.text(), "x".repeat(1500) + "\nTAIL\t")
+  assert_true(buffer.is_dirty())
+
+  assert_true(buffer.apply_selector(@engine.sel_move_left_and_modify_selection))
+  assert_true(buffer.apply_selector(@engine.sel_move_left_and_modify_selection))
+  assert_true(buffer.insert_text("xyz"))
+  assert_eq(buffer.text(), "x".repeat(1500) + "\nTAIxy")
+  assert_true(buffer.set_text(original))
+  assert_eq(buffer.text(), original)
+  assert_false(buffer.is_dirty())
+}
+
+///|
+test "AX SetValue filters user edits without changing programmatic input rules" {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = driver.mount_root(1UL).unwrap()
+  let filter = { ..@signal.InputFilterSpec::default(), max_utf16_len: 5, }
+  let buffer = @signal.TextBuffer::new(
+    root.scope(),
+    multiline=true,
+    initial="old",
+    filter~,
+  )
+  ignore(driver.mount_text_field(root.scope(), root, 2UL, buffer).unwrap())
+  assert_true(
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+  )
+
+  assert_true(driver.push_ax_action(3, 2UL, value="a\t\u{0001}b\n😀x"))
+  assert_eq(buffer.text(), "ab\n😀")
+  assert_true(buffer.is_dirty())
+  ignore(driver.push_ax_action(3, 2UL, value="\t\u{0002}"))
+  assert_eq(buffer.text(), "ab\n😀")
+  assert_true(driver.push_ax_action(3, 2UL, value=""))
+  assert_eq(buffer.text(), "")
 }

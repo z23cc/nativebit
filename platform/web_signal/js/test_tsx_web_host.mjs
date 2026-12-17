@@ -209,8 +209,21 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     assert.equal(session.push("push_key", 0x100, 2, 0, 0, "c", ""), 3);
     step();
     assert.deepEqual(host.copied, ["draft"], "non-Apple primary modifier routes Ctrl+A/C");
+    const beforeKeymap = session.appJsCalls;
+    const key = char => session.push("push_key", 0x100, 2, 0, 0, char, "");
+    assert.equal(key("k"), 5);
+    assert.equal(step(), 0);
+    assert.equal(session.appJsCalls, beforeKeymap + 1);
+    assert.deepEqual(actions.at(-1), ["open_palette", "", 1]);
+    assert.equal(key("j"), 7);
+    assert.equal(step(), 0);
+    assert.equal(session.appJsCalls, beforeKeymap + 1);
+
     session.push("push_ime_marked", "ni", 2, 0, -1, 0, 0);
-    step();
+    assert.equal(key("k"), 2);
+    assert.equal(step(), 0);
+    assert.equal(session.appJsCalls, beforeKeymap + 1);
+    assert.equal(host.discarded.length, 0);
     click(secret.x + 2, secret.y + 2);
     session.push("push_ime_commit", "你");
     step();
@@ -309,7 +322,7 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
   assert.equal(session.stat(7), 0);
   assert.equal(host.shapes.size, 0);
   assert.equal(session.exports.nb_rt_set_visible(node, 1), -1);
-  console.log("TSX_WASM_GC_PASS (240 frames, syn-240, Retry, NeedReshape, font epoch, IME, AX v5)");
+  console.log("TSX_WASM_GC_PASS (240 frames, syn-240, Retry, NeedReshape, font epoch, keymap, IME, AX v5)");
 }
 
 async function loopback(handler, test) {

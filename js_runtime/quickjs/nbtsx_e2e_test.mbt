@@ -157,6 +157,37 @@ fn click(host : @runtime_abi.RuntimeHost, x : Float, y : Float) -> Unit {
 }
 
 ///|
+test "nb-tsx keymap enters QuickJS once on a hit and zero times on a miss" {
+  let forms : TaskForms = {
+    conflict: false,
+    opened: 0,
+    closed: 0,
+    on_open: () => (),
+  }
+  let host = task_host(forms)
+  let bundle = load_fixture(host)
+  assert_eq(host.load(bundle, bundle.row_templates_json()), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  assert_true(step(host) is Frame(_, Some(Accepted)))
+  let driver = host.driver()
+  let before = bundle.js_entries()
+  assert_eq(
+    driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'j')),
+    Unhandled,
+  )
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(bundle.js_entries(), before)
+
+  assert_eq(driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')), L3)
+  assert_eq(host.dispatch_pending(), 1)
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(bundle.js_entries(), before + 1L)
+  assert_true(step(host) is Frame(_, Some(Accepted)))
+  assert_true(find_text(host, t => t == "Selected by keymap") is Some(_))
+  assert_eq(host.close(), @runtime_abi.OK)
+}
+
+///|
 test "nb-tsx bundle: 240 scroll frames enter no JS, a row click enters once with its exact key" {
   let forms : TaskForms = {
     conflict: false,

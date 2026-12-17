@@ -1,9 +1,10 @@
-import { Box, Text, Button, Show, VirtualList, Field, SecretField, createSignal } from "@nativebit/tsx";
+import { Box, Text, Button, Show, VirtualList, Field, Keymap, SecretField, createSignal } from "@nativebit/tsx";
 
 export function TaskDeskSlice() {
   const [selectedId, setSelectedId] = createSignal("");
   const [stress100k, setStress100k] = createSignal(false);
-  return (
+  return [
+    <Keymap bindings={{ "Mod+K": "keyboard_select" }} onAction={() => setSelectedId("Selected by keymap")} />,
     <Box layout="row-split">
       <VirtualList id="task_list" templateId="task_row" rowHeight={44} viewportHeight={440}
         styleId={1} selectedStyleId={2} source={stress100k} selected={selectedId}
@@ -34,6 +35,6 @@ export function TaskDeskSlice() {
           <Button action="reconcile_frozen" label="Reconcile Read" />
         </Show>
       </Box>
-    </Box>
-  );
+    </Box>,
+  ];
 }

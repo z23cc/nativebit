@@ -91,11 +91,26 @@ def check_app(app: pathlib.Path) -> list[str]:
     return violations
 
 
+def check_paths() -> list[str]:
+    # Checking '.' would include all native hosts. Select the root package by source file.
+    return [pkg if pkg != "." else "nativebit.mbt" for pkg in PURE_PACKAGES]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", type=pathlib.Path, help="also verify a generated consumer app package")
     parser.add_argument("--github-output", type=pathlib.Path, help="append the core check and test arguments")
+    parser.add_argument("--list-pure-packages", action="store_true", help="print PURE_PACKAGES one per line and exit")
+    parser.add_argument("--list-check-paths", action="store_true", help="print CI moon check paths one per line and exit")
     args = parser.parse_args()
+    if args.list_pure_packages:
+        for pkg in PURE_PACKAGES:
+            print(pkg)
+        return 0
+    if args.list_check_paths:
+        for path in check_paths():
+            print(path)
+        return 0
     violations = check_pure_packages([REPO_ROOT / pkg for pkg in PURE_PACKAGES])
     if args.app:
         violations.extend(check_app(args.app.resolve()))
@@ -120,8 +135,7 @@ def main() -> int:
         return 1
 
     if args.github_output:
-        # Checking '.' would include all native hosts. Select the root package by source file.
-        paths = [pkg if pkg != "." else "nativebit.mbt" for pkg in PURE_PACKAGES]
+        paths = check_paths()
         packages = [(pathlib.Path("z23cc/nativebit") / pkg).as_posix() for pkg in PURE_PACKAGES]
         with args.github_output.open("a", encoding="utf-8") as stream:
             print("paths=" + " ".join(paths), file=stream)

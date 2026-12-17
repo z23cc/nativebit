@@ -37,11 +37,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ ${#PKGS[@]} -eq 0 ]]; then
-  PKGS=(
-    . cmd/main engine element headless signal base http dock workspace filetree streams editor
-    terminal examples/workbench_app examples/gallery_app examples/logviewer_app
-    examples/explorer_app
-  )
+  CHECK_PATHS=()
+  if [[ -f "$ROOT/scripts/check_core_semantic_purity.py" ]]; then
+    while IFS= read -r pkg; do
+      [[ -n "$pkg" ]] && PKGS+=("$pkg")
+    done < <(python3 -B "$ROOT/scripts/check_core_semantic_purity.py" --list-pure-packages)
+    while IFS= read -r path; do
+      [[ -n "$path" ]] && CHECK_PATHS+=("$path")
+    done < <(python3 -B "$ROOT/scripts/check_core_semantic_purity.py" --list-check-paths)
+  fi
   FMT_PKGS=()
   while IFS= read -r pkg; do
     FMT_PKGS+=("$pkg")
@@ -50,6 +54,7 @@ if [[ ${#PKGS[@]} -eq 0 ]]; then
   # Files moon fmt may touch: the whole checkout.
   SCOPE=(.)
 else
+  CHECK_PATHS=("${PKGS[@]}")
   for pkg in "${PKGS[@]}"; do
     real="$(cd "$ROOT/$pkg" 2>/dev/null && pwd -P)" ||
       { echo "pre_merge_check: --pkg $pkg is not a directory" >&2; exit 2; }
@@ -84,7 +89,19 @@ packages_of() {
 }
 
 compile() {
-  moon check --deny-warn --target "$TARGET" "${PKGS[@]}"
+  if [[ -f "$ROOT/scripts/check_core_semantic_purity.py" ]]; then
+    python3 -B "$ROOT/scripts/check_core_semantic_purity.py"
+  fi
+  if [[ -f "$ROOT/scripts/check_package_boundaries.py" ]]; then
+    python3 -B "$ROOT/scripts/check_package_boundaries.py"
+  fi
+  if [[ -f "$ROOT/scripts/check_js_runtime_isolation.py" ]]; then
+    python3 -B "$ROOT/scripts/check_js_runtime_isolation.py"
+  fi
+  if [[ -f "$ROOT/scripts/check_wire_abi_parity.py" ]]; then
+    python3 -B "$ROOT/scripts/check_wire_abi_parity.py"
+  fi
+  moon check --deny-warn --target "$TARGET" ${CHECK_PATHS[@]+"${CHECK_PATHS[@]}"}
 }
 
 # -- shared steps: keep identical in nativebit and taskdesk ---------------------------------------

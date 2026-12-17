@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants as osConstants, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { signalProcessGroup, waitUntil } from "./proc_harness.mjs";
+import * as ph from "./proc_harness.mjs";
+
+const { signalProcessGroup, waitUntil } = ph;
 
 const treeSource = `
   const { spawn } = require("node:child_process");
@@ -102,7 +104,7 @@ for (const mode of ["throw", "timeout", "SIGTERM"]) {
             }
           }
           if (process.env.TEST_TREE_MODE === "throw") throw new Error("fixture exception");
-          await withTimeout("fixture operation", 25, new Promise(() => {}));
+          await withTimeout("fixture operation", 25, () => new Promise(() => {}));
         });
       } catch (error) {
         console.error(error);
@@ -188,14 +190,13 @@ setInterval(() => {}, 1000);
   }
   t.diagnostic(`browser: ${browser}`);
 
-  for (const [fault, error] of [
+  for (const [fault, error, needsChrome] of [
     ["fail_after_spawn:chrome", /HarnessFaultError: injected harness fault \(fail_after_spawn\): chrome/],
     ["timeout:Chrome", /HarnessTimeoutError: Chrome spawn timed out/],
-    ...(usingRealChrome
-      ? [["timeout:CDP Page.enable", /HarnessTimeoutError: CDP Page.enable timed out/]]
-      : []),
+    ["timeout:CDP Page.enable", /HarnessTimeoutError: CDP Page.enable timed out/, true],
   ]) {
-    await t.test(fault, async () => {
+    const skip = needsChrome && !usingRealChrome ? "Chrome not installed; set CHROME_PATH to run the CDP fault" : false;
+    await t.test(fault, { skip }, async () => {
       const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
         import { withChromePage } from ${JSON.stringify(chromePageUrl)};
         await withChromePage(process.env.TEST_CHROME, (call) => call("Page.enable"));
@@ -209,6 +210,245 @@ setInterval(() => {}, 1000);
       if (result.error) throw result.error;
       assert.equal(result.status, 1, result.stderr);
       assert.match(result.stderr, error);
+      const profiles = (await readdir(dir)).filter((name) => name.startsWith("nativebit-chrome-"));
+      assert.deepEqual(profiles, [], "the Chrome profile was left behind");
     });
   }
+});
+
+// -- regressions: one test per review finding; each failed against the module at 24192cf ----------
+
+// A member that ignores SIGTERM and holds no pipe, next to a leader that SIGTERM stops: once the
+// leader is gone the output pipes close while the group is still alive. The leader prints the
+// member's PID once the member has started ignoring SIGTERM.
+const STUBBORN_MEMBER = [
+  `f=$(mktemp); ${process.execPath} -e 'process.on("SIGTERM", () => {});`,
+  `require("node:fs").writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)' "$f"`,
+  `</dev/null >/dev/null 2>&1 & while [ ! -s "$f" ]; do sleep 0.01; done; cat "$f"; echo; rm -f "$f"; sleep 30`,
+].join(" ");
+const SANDBOX_DENY_SIGNALS = ["sandbox-exec", "-p", "(version 1)(allow default)(deny signal (target others))"];
+const sandboxed = process.platform === "darwin" && spawnSync("which", ["sandbox-exec"]).status === 0;
+
+function alive(pid) {
+  const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+  return state !== "" && !state.startsWith("Z");
+}
+
+async function waitGone(pid, timeoutMs = 3000) {
+  const end = performance.now() + timeoutMs;
+  while (alive(pid)) {
+    if (performance.now() >= end) return false;
+    await delay(20);
+  }
+  return true;
+}
+
+function forceKill(pid) {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
+
+/** Settles with the outcome of `promise`, or with "watchdog" after `ms`. */
+function watchdog(promise, ms) {
+  return Promise.race([
+    promise.then((value) => ({ value }), (error) => ({ error })),
+    delay(ms).then(() => "watchdog"),
+  ]);
+}
+
+function nodeWorker(source, { wrapper = [] } = {}) {
+  const [command, ...prefix] = [...wrapper, process.execPath];
+  const worker = spawn(command, [...prefix, "--input-type=module", "-e", source], {
+    env: cleanEnv(),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  worker.closed = once(worker, "close");
+  worker.output = { stdout: "", stderr: "" };
+  worker.stdout.setEncoding("utf8").on("data", (chunk) => (worker.output.stdout += chunk));
+  worker.stderr.setEncoding("utf8").on("data", (chunk) => (worker.output.stderr += chunk));
+  worker.firstLine = async () => {
+    while (!worker.output.stdout.includes("\n")) {
+      assert.equal(worker.exitCode, null, worker.output.stderr);
+      await delay(10);
+    }
+    return worker.output.stdout.split("\n")[0];
+  };
+  return worker;
+}
+
+test("A2: a group stays owned after its leader exits", async (t) => {
+  let orphan;
+  await ph.withHarness("a2", async (harness) => {
+    const child = harness.spawn("wrapper", "/bin/sh", ["-c", "sleep 30 </dev/null >/dev/null 2>&1 & echo $!; exit 1"]);
+    orphan = Number(await child.readLine("orphan pid", 5000));
+    t.after(() => forceKill(orphan));
+    assert.equal((await child.waitForExit("wrapper exit", 5000)).code, 1);
+    assert.ok(harness.children.has(child), "the group was released while a member was alive");
+    assert.ok(alive(orphan));
+  });
+  assert.ok(await waitGone(orphan), `orphan ${orphan} survived the harness`);
+});
+
+test("A3: the SIGTERM grace period sleeps instead of spinning", async (t) => {
+  await ph.withHarness("a3-grace", async (harness) => {
+    const child = harness.spawn("fixture", "/bin/sh", ["-c", STUBBORN_MEMBER]);
+    const stubborn = Number(await child.readLine("stubborn pid", 5000));
+    t.after(() => forceKill(stubborn));
+    let fired = false;
+    const timer = setTimeout(() => (fired = true), 60);
+    const rss = process.memoryUsage().rss;
+    const started = performance.now();
+    try {
+      await child.terminate(300);
+    } finally {
+      clearTimeout(timer);
+    }
+    const elapsed = performance.now() - started;
+    assert.ok(fired, "a 60 ms timer never fired during the grace period");
+    assert.ok(elapsed >= 300 && elapsed < 3000, `terminate took ${elapsed} ms`);
+    assert.ok(process.memoryUsage().rss - rss < 50e6, "the grace period allocated like a busy loop");
+    assert.ok(!alive(stubborn));
+  });
+});
+
+test("A3: a pipe held outside the group is bounded and reported with the primary error", async (t) => {
+  let leaf;
+  let exitWait;
+  const outcome = ph.withHarness("a3-pipes", async (harness) => {
+    const child = harness.spawn("wrapper", process.execPath, ["-e", `
+      const leaf = require("node:child_process").spawn("sleep", ["30"], { detached: true, stdio: "inherit" });
+      console.log(leaf.pid);
+      leaf.unref();
+    `]);
+    leaf = Number(await child.readLine("leaf pid", 5000));
+    t.after(() => forceKill(leaf));
+    const started = performance.now();
+    await child.waitForExit("wrapper exit", 25).catch(() => {});
+    exitWait = performance.now() - started;
+    throw new Error("primary failure");
+  });
+  const settled = await watchdog(outcome, 6000);
+  assert.notEqual(settled, "watchdog", "cleanup waited on a pipe held outside the group");
+  assert.ok(exitWait < 250, `waitForExit(25) took ${exitWait} ms`);
+  assert.match(settled.error?.message ?? "", /primary failure[\s\S]*cleanup failed[\s\S]*output pipes stayed open/);
+});
+
+for (const sig of ["SIGHUP", "SIGINT", "SIGTERM"]) {
+  test(`A4: ${sig} kills owned groups and exits with 128 + signal`, async (t) => {
+    const worker = nodeWorker(`
+      import { sleep, withHarness } from ${JSON.stringify(harnessUrl)};
+      await withHarness("signals", async (harness) => {
+        console.log(harness.spawn("fixture", "sleep", ["30"], { stdio: "ignore" }).pid);
+        await sleep(30_000);
+      });
+    `);
+    const fixture = Number(await worker.firstLine());
+    t.after(() => forceKill(fixture));
+    worker.kill(sig);
+    const settled = await watchdog(worker.closed, 10_000);
+    if (settled === "watchdog") worker.kill("SIGKILL");
+    assert.deepEqual(settled.value, [128 + osConstants.signals[sig], null], worker.output.stderr);
+    assert.ok(await waitGone(fixture), `fixture ${fixture} survived ${sig}`);
+  });
+}
+
+test("A5: a value arriving after the deadline is a timeout", async () => {
+  await assert.rejects(
+    waitUntil("late probe", 15, async () => {
+      await delay(125);
+      return "ok";
+    }),
+    /late probe timed out after 15 ms/,
+  );
+});
+
+test("A5: a predicate that never settles is bounded by the deadline", async () => {
+  const settled = await watchdog(waitUntil("stuck probe", 15, () => new Promise(() => {})), 500);
+  assert.match(settled.error?.message ?? String(settled), /stuck probe timed out after 15 ms/);
+});
+
+test("A5: onTimeout diagnostics are bounded", async () => {
+  const settled = await watchdog(
+    waitUntil("diagnosed probe", 15, () => false, { onTimeout: () => new Promise(() => {}) }),
+    ph.DIAGNOSTIC_MS + 1500,
+  );
+  assert.match(settled.error?.message ?? String(settled), /diagnosed probe timed out[\s\S]*diagnostics timed out/);
+});
+
+test("A6: EPERM from a group with live members is an error", {
+  skip: sandboxed ? false : "requires macOS sandbox-exec",
+}, async (t) => {
+  const worker = nodeWorker(`
+    import { spawn } from "node:child_process";
+    import { HarnessSignalError, signalProcessGroup } from ${JSON.stringify(harnessUrl)};
+    const child = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+    console.log(child.pid);
+    child.unref();
+    try {
+      console.log("RESULT", signalProcessGroup(child.pid, "SIGTERM"));
+    } catch (error) {
+      console.log(error instanceof HarnessSignalError ? "ERROR" : "OTHER", error.message);
+    }
+  `, { wrapper: SANDBOX_DENY_SIGNALS });
+  const fixture = Number(await worker.firstLine());
+  t.after(() => forceKill(fixture));
+  await worker.closed;
+  assert.match(worker.output.stdout, /ERROR cannot signal process group \d+ \(EPERM/, worker.output.stderr);
+  assert.ok(alive(fixture));
+});
+
+test("A8: importing on Windows fails", () => {
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    Object.defineProperty(process, "platform", { value: "win32" });
+    await import(${JSON.stringify(harnessUrl)});
+  `], { encoding: "utf8", timeout: 10_000 });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /POSIX hosts only/);
+});
+
+test("a callback that throws null is still a failure", async () => {
+  await assert.rejects(ph.withHarness(async () => {
+    throw null;
+  }), (error) => error === null);
+});
+
+test("withTimeout only accepts a function that starts the work", async () => {
+  await assert.rejects(ph.withTimeout("eager operation", 100, Promise.resolve(1)), TypeError);
+});
+
+test("lines end at a newline, the EOF remainder is separate and decoding is strict", async () => {
+  await ph.withHarness("lines", async (harness) => {
+    const child = harness.spawn("writer", process.execPath, [
+      "-e", "process.stdout.write(Buffer.from([0xff, 0x0a])); process.stdout.write('partial')",
+    ]);
+    await assert.rejects(child.readLine("bad line", 5000), TypeError);
+    assert.equal(await child.readLineBytes("truncated line", 5000), null);
+    assert.deepEqual(child.stdoutRemainder(), Buffer.from("partial"));
+  });
+});
+
+test("noisy output cannot extend a shared deadline", async () => {
+  await ph.withHarness("noise", async (harness) => {
+    const child = harness.spawn("noisy", process.execPath, ["-e", "setInterval(() => console.log('noise'), 1)"]);
+    const deadline = new ph.Deadline("marker", 200);
+    const started = performance.now();
+    await assert.rejects((async () => {
+      for (;;) await child.readLine("marker", deadline);
+    })(), ph.HarnessTimeoutError);
+    assert.ok(performance.now() - started < 400);
+  });
+});
+
+test("stderrLimit keeps only the tail of a noisy stream", async () => {
+  await ph.withHarness("tail", async (harness) => {
+    const child = harness.spawn("noisy", process.execPath, ["-e", "process.stderr.write('e'.repeat(100_000) + 'END')"], {
+      stderrLimit: 8000,
+    });
+    await child.waitForExit("noisy exit", 5000);
+    assert.equal(child.err.length, 8000);
+    assert.ok(child.err.endsWith("END"));
+  });
 });

@@ -12,8 +12,8 @@ async function waitForPage(chrome, profile) {
   return await waitUntil(
     "Chrome startup",
     45_000,
-    async () => {
-      if (chrome.exitCode !== null || chrome.signalCode !== null) {
+    async (deadline) => {
+      if (chrome.exited) {
         throw new Error(`Chrome exited (${chrome.signalCode ?? chrome.exitCode}) waiting for ${stage}`);
       }
       if (!port) {
@@ -25,7 +25,7 @@ async function waitForPage(chrome, profile) {
         stage = "Chrome page target";
         try {
           const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
-            signal: AbortSignal.timeout(3000),
+            signal: AbortSignal.timeout(Math.max(1, Math.min(3000, deadline.remaining()))),
           });
           if (!response.ok) throw new Error(`Chrome target list returned HTTP ${response.status}`);
           const targets = await response.json();
@@ -48,15 +48,11 @@ async function waitForPage(chrome, profile) {
 async function openSocket(endpoint) {
   const socket = new WebSocket(endpoint);
   try {
-    await withTimeout(
-      "CDP socket connect",
-      5_000,
-      new Promise((resolve, reject) => {
-        socket.addEventListener("open", () => resolve(), { once: true });
-        socket.addEventListener("error", () => reject(new Error("CDP socket failed to connect")), { once: true });
-        socket.addEventListener("close", () => reject(new Error("CDP socket closed during connect")), { once: true });
-      }),
-    );
+    await withTimeout("CDP socket connect", 5_000, () => new Promise((resolve, reject) => {
+      socket.addEventListener("open", () => resolve(), { once: true });
+      socket.addEventListener("error", () => reject(new Error("CDP socket failed to connect")), { once: true });
+      socket.addEventListener("close", () => reject(new Error("CDP socket closed during connect")), { once: true });
+    }));
   } catch (error) {
     socket.close();
     throw error;
@@ -74,18 +70,14 @@ function cdp(socket, commandTimeout) {
   return function call(method, params = {}) {
     assert.equal(socket.readyState, WebSocket.OPEN, `CDP disconnected before ${method}`);
     const id = ++nextId;
-    const reply = new Promise((resolve, reject) => {
+    return withTimeout(`CDP ${method}`, commandTimeout, () => new Promise((resolve, reject) => {
       pending.set(id, (response) => {
         pending.delete(id);
         if (response.error) reject(new Error(`${method}: ${response.error.message}`));
         else resolve(response.result);
       });
       socket.send(JSON.stringify({ id, method, params }));
-    });
-    return withTimeout(`CDP ${method}`, commandTimeout, reply).catch((err) => {
-      pending.delete(id);
-      throw err;
-    });
+    })).finally(() => pending.delete(id));
   };
 }
 
@@ -102,15 +94,15 @@ export async function withChromePage(binary, exercise, commandTimeout = 10_000) 
           `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
           ...(process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank",
         ],
-        { stdio: ["ignore", "ignore", "pipe"] },
+        { stdio: ["ignore", "ignore", "pipe"], stderrLimit: 8000 },
       );
       await chrome.waitForSpawn("Chrome spawn", 10_000);
       const socket = await openSocket(await waitForPage(chrome, profile));
-      harness.onCleanup("cdp socket", () => socket.close());
+      harness.onCleanup("CDP socket", () => socket.close());
       return await exercise(cdp(socket, commandTimeout));
     });
   } catch (error) {
-    if (chrome?.err) console.error(chrome.err.slice(-8000));
+    if (chrome?.err) console.error(chrome.err);
     throw error;
   } finally {
     await rm(profile, { force: true, recursive: true, maxRetries: 3 });

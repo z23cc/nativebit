@@ -196,31 +196,57 @@ class Run:
                 pass
             finally:
                 self.job.close()
-        else:
-            # On macOS (XNU), killpg() returns EPERM when the process group only
-            # contains zombies/exiting processes (it still succeeds if any live
-            # descendant remains).
-            def signal_group(sig: int) -> bool:
-                try:
-                    os.killpg(self.child.pid, sig)
-                    return True
-                except ProcessLookupError:
-                    return False
-                except PermissionError:
-                    if sys.platform == "darwin":
-                        return False
-                    raise
-
-            if signal_group(signal.SIGINT):
-                deadline = time.monotonic() + 1
-                while time.monotonic() < deadline:
-                    self.child.poll()
-                    if not signal_group(0):
-                        break
-                    time.sleep(0.05)
-                else:
-                    signal_group(signal.SIGKILL)
+        elif signal_group(self.child.pid, signal.SIGINT):
+            deadline = time.monotonic() + 1
+            while time.monotonic() < deadline:
+                self.child.poll()
+                if not signal_group(self.child.pid, 0):
+                    break
+                time.sleep(0.05)
+            else:
+                signal_group(self.child.pid, signal.SIGKILL)
         self.child.wait()
+
+
+def signal_group(pgid: int, sig: int) -> bool:
+    """Send `sig` to a process group; False once it has no live member.
+
+    XNU answers EPERM for a group that holds only zombies, which is how the runner's group looks
+    while its leader waits to be reaped; a sandbox that denies signals also answers EPERM while
+    members are alive. Listing the group tells the two apart, as proc_harness does.
+    """
+    try:
+        os.killpg(pgid, sig)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        if live_group_members(pgid):
+            raise
+        return False
+
+
+def live_group_members(pgid: int) -> list[int]:
+    """PIDs in process group `pgid` that are not zombies."""
+    if sys.platform.startswith("linux"):
+        live = []
+        for entry in os.listdir("/proc"):
+            try:
+                stat_line = Path("/proc", entry, "stat").read_bytes() if entry.isdigit() else b""
+            except OSError:
+                continue
+            fields = stat_line[stat_line.rfind(b")") + 2:].split()
+            if fields and int(fields[2]) == pgid and fields[0] not in (b"Z", b"X"):
+                live.append(int(entry))
+        return live
+    listing = subprocess.run(
+        ["ps", "-A", "-o", "pid=,pgid=,stat="],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, check=True,
+    ).stdout
+    return [
+        int(parts[0]) for parts in map(str.split, listing.splitlines())
+        if len(parts) >= 3 and int(parts[1]) == pgid and not parts[2].startswith("Z")
+    ]
 
 
 def watch(

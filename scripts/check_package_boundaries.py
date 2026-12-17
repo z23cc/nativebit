@@ -49,7 +49,7 @@ for path in pure_manifests:
         if re.search(rf'(^|[\s{{,"]){re.escape(key)}([\s":=}}]|$)', cleaned):
             sys.exit(f"FORBIDDEN native key '{key}' found in {path}")
 
-def extract_imports(path: str, *, test_only: tuple[str, ...] = ()) -> set[str]:
+def extract_imports(path: str, *, test_only: tuple[str, ...] = (), production: bool = False) -> set[str]:
     cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
     out = set()
     i = 0
@@ -102,6 +102,8 @@ def extract_imports(path: str, *, test_only: tuple[str, ...] = ()) -> set[str]:
                         elif c == "}":
                             depth -= 1
                         j += 1
+                    if production and re.match(r'\s*for\s+"(test|wbtest)"', cleaned[j:]):
+                        block.clear()
                     if re.match(r'\s*for\s+"test"', cleaned[j:]):
                         block.difference_update(test_only)
                     out.update(block)
@@ -154,6 +156,47 @@ runtime_abi_allowed = {
 if not runtime_abi_imports or (runtime_abi_imports - runtime_abi_allowed):
     sys.exit(f"runtime_abi/moon.pkg imports {sorted(runtime_abi_imports)} violate whitelist {sorted(runtime_abi_allowed)}")
 
+# The shared Signal desktop loop: the frontend, its bundle ABI and the host protocol only.
+signal_host_imports = extract_imports("signal_host/moon.pkg")
+signal_host_allowed = {
+    "z23cc/nativebit",
+    "z23cc/nativebit/engine",
+    "z23cc/nativebit/host",
+    "z23cc/nativebit/signal",
+    "z23cc/nativebit/runtime_abi",
+}
+if not signal_host_imports or (signal_host_imports - signal_host_allowed):
+    sys.exit(f"signal_host/moon.pkg imports {sorted(signal_host_imports)} violate whitelist {sorted(signal_host_allowed)}")
+
+# The Signal path never reaches the Elm runtime: no package these roots import in production,
+# directly or transitively, may be `element`.
+MODULE = "z23cc/nativebit"
+ELEMENT = f"{MODULE}/element"
+SIGNAL_ROOTS = (
+    "signal_host",
+    "platform/windows/core",
+    "platform/windows/signal",
+    "examples/signal_min",
+    "examples/signal_min_win",
+)
+for root in SIGNAL_ROOTS:
+    parents: dict[str, str | None] = {root: None}
+    queue = [root]
+    while queue:
+        rel = queue.pop()
+        for imp in sorted(extract_imports(f"{rel}/moon.pkg", production=True)):
+            if imp == ELEMENT:
+                chain = [rel]
+                while parents[chain[-1]] is not None:
+                    chain.append(parents[chain[-1]])
+                sys.exit(f"Signal root {root} reaches element: {' <- '.join(['element', *chain])}")
+            if imp == MODULE or not imp.startswith(f"{MODULE}/"):
+                continue
+            dep = imp.removeprefix(f"{MODULE}/")
+            if dep not in parents and (pathlib.Path(dep) / "moon.pkg").is_file():
+                parents[dep] = rel
+                queue.append(dep)
+
 host_imports = extract_imports("host/moon.pkg")
 host_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine"}
 if host_imports - host_allowed:
@@ -164,7 +207,7 @@ if task_imports:
     sys.exit(f"task/moon.pkg must have no imports, found {sorted(task_imports)}")
 
 for path in ("base/moon.pkg", "headless/moon.pkg", "signal/moon.pkg", "runtime_abi/moon.pkg",
-             "host/moon.pkg", "task/moon.pkg"):
+             "signal_host/moon.pkg", "examples/signal_min/moon.pkg", "host/moon.pkg", "task/moon.pkg"):
     cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
     if re.search(r'(^|[\s{,"])supported_targets([\s":=}]|$)', cleaned):
         sys.exit(f"FORBIDDEN supported_targets restriction in {path} (must compile on all 4 targets)")
@@ -317,6 +360,8 @@ print("Package guardrails PASS:", {
     "headless": sorted(headless_imports),
     "signal": sorted(signal_imports),
     "runtime_abi": sorted(runtime_abi_imports),
+    "signal_host": sorted(signal_host_imports),
+    "element_free_signal_roots": list(SIGNAL_ROOTS),
     "host": sorted(host_imports),
     "task": sorted(task_imports),
     "base_prod_files": len(base_prod_files),

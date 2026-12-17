@@ -158,6 +158,8 @@ REQUIRED = {
     "platform/macos/file_inbox.mbt",
     "platform/windows/run.mbt",
     "platform/windows/file_inbox.mbt",
+    *(f"platform/windows/core/{name}" for name in ("moon.pkg", "host.mbt")),
+    *(f"signal_host/{name}" for name in ("moon.pkg", "signal_host.mbt")),
     "platform/web/driver.mbt",
     *WEB_HOST_FILES,
     *(f"templates/counter/{leaf}/moon.pkg.in" for leaf in ("app", "macos", "windows", "web")),

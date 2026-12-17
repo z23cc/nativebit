@@ -63,7 +63,8 @@ class BuildWindowsHostTests(unittest.TestCase):
         self.assertEqual(self.invoke(), 0, self.stderr.getvalue())
         self.assertIn(
             ("moon", "check", "--deny-warn", "--target", "native",
-             "platform/windows", "examples/workbench_win"),
+             "platform/windows", "platform/windows/core", "platform/windows/signal",
+             "examples/signal_min_win", "examples/workbench_win"),
             [tuple(call.args[0]) for call in self.run_process.call_args_list],
         )
 

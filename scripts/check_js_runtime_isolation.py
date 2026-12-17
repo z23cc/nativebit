@@ -37,6 +37,12 @@ ROOTS = (
     "platform/macos",
     "platform/web",
     "platform/web_signal",
+    "signal_host",
+    "platform/windows/core",
+    "platform/windows/signal",
+    "examples/signal_min",
+    "examples/signal_min_mac",
+    "examples/signal_min_win",
 )
 
 FORBIDDEN_PREFIX = f"{MODULE}/js_runtime"

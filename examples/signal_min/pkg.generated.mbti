@@ -22,6 +22,8 @@ pub let expected_digest : String
 
 pub let key_button : UInt64
 
+pub let key_error : UInt64
+
 pub let key_field : UInt64
 
 pub let key_list : UInt64

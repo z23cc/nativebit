@@ -6,6 +6,24 @@ let run_shell_caps : UInt32 = @element.shell_cap_hover_pointer |
   @element.shell_cap_reliable_ax_detection
 
 ///|
+/// NBAX bits a `run` window lets its runtime see: only those it opted into, each version implying
+/// the lower ones. The host's NBAX v5 bit, which only the Signal path negotiates, never reaches the
+/// Elm runtime.
+fn run_nbax_cap(nbax_v2 : Bool, nbax_v3 : Bool, nbax_v4 : Bool) -> UInt32 {
+  if nbax_v4 {
+    @element.shell_cap_nbax_v2 |
+    @element.shell_cap_nbax_v3 |
+    @element.shell_cap_nbax_v4
+  } else if nbax_v3 {
+    @element.shell_cap_nbax_v2 | @element.shell_cap_nbax_v3
+  } else if nbax_v2 {
+    @element.shell_cap_nbax_v2
+  } else {
+    0U
+  }
+}
+
+///|
 /// The Windows host exposes no display clock, so attempts are paced by a 60 Hz deadline.
 /// Accepted frames additionally block in `Present(1, 0)` until vertical blank.
 let run_frame_ns : UInt64 = 16_666_667UL
@@ -233,19 +251,10 @@ fn[S, M] run_session(
   defer rt.dispose(shaper, icons)
   defer win.set_frame_demand(false)
   rt.set_host_caps(ctx.caps())
-  // The runtime sees NBAX bits only when this window opted in; each version implies the lower ones.
-  let nbax_cap = if nbax_v4 {
-    @element.shell_cap_nbax_v2 |
-    @element.shell_cap_nbax_v3 |
-    @element.shell_cap_nbax_v4
-  } else if nbax_v3 {
-    @element.shell_cap_nbax_v2 | @element.shell_cap_nbax_v3
-  } else if nbax_v2 {
-    @element.shell_cap_nbax_v2
-  } else {
-    0U
-  }
-  rt.set_shell_caps(ctx.shell_caps() & (run_shell_caps | nbax_cap))
+  rt.set_shell_caps(
+    ctx.shell_caps() &
+    (run_shell_caps | run_nbax_cap(nbax_v2, nbax_v3, nbax_v4)),
+  )
   if commands is Some(bindings) {
     let available = (ctx.shell_caps() & @element.shell_cap_sync_clipboard) != 0U
     rt.enable_commands(bindings, copy=(_, text) => {

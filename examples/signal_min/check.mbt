@@ -325,6 +325,19 @@ fn ime_events(
 }
 
 ///|
+/// Whether the packet publishes the empty name field invalid with its error message: the
+/// NBAX v5 semantics a host's accessibility bridge must accept.
+fn invalid_with_error(ax : FixedArray[Byte]) -> Bool {
+  guard @host.decode_nbax_v5(ax) is Ok(p) else { return false }
+  for i, n in p.nodes {
+    if n.role is TextField && (n.flags & @host.ax_node_flag_invalid) != 0U {
+      return p.nodes.iter().any(e => e.role is ErrorMessage && e.row_index == i)
+    }
+  }
+  false
+}
+
+///|
 fn[T : @engine.TextLayoutPort] settle(
   sig : @signal_host.SignalHost,
   shaper : T,
@@ -383,6 +396,11 @@ pub fn[T : @engine.TextLayoutPort] run_check(
     fail("signal_min check: first frame returned \{first}")
   }
   settle(sig, shaper, "first frame") |> ignore
+  guard port.last_ax is Some(first_ax) && invalid_with_error(first_ax) else {
+    fail(
+      "signal_min check: the first NBAX packet lacks the invalid field and its error message",
+    )
+  }
   let scene = d.scene()
   let (bx, by) = center(scene, key_button)
   click(sig, bx, by)
@@ -447,6 +465,9 @@ pub fn[T : @engine.TextLayoutPort] run_check(
   }
   guard port.last_ax is Some(ax) else {
     fail("signal_min check: no NBAX packet was published")
+  }
+  guard port.ax_refused == 0 else {
+    fail("signal_min check: the window refused \{port.ax_refused} NBAX packets")
   }
   let digest = check_digest(d, ax)
   sig.handle_events([Signal(1U, 0UL, CloseRequested)])

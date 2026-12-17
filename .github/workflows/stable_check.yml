@@ -196,6 +196,9 @@ jobs:
       - name: moon build --release (macOS Phase 2 workbench)
         run: moon build --target native --release --strip examples/workbench
 
+      - name: Run the minimal Signal app's deterministic check in a macOS window
+        run: moon run --target native --release --deny-warn examples/signal_min_mac -- --check
+
       - name: Check macOS benchmark recording and lifecycle rules
         run: python3 -B -m unittest bench.test_mac_logviewer bench.test_run_bench
 
@@ -302,6 +305,12 @@ jobs:
         run: |
           $env:MOON_CC = "cl"
           moon run --target native --release --deny-warn examples/peers_win -- --smoke
+
+      - name: Smoke the minimal Signal app on WARP (first frame, keys, IME composition, NBAX v5, close)
+        timeout-minutes: 3
+        run: |
+          $env:MOON_CC = "cl"
+          moon run --target native --release --deny-warn examples/signal_min_win -- --ci-smoke
 
       - name: Upload Windows x64 acceptance kit
         uses: actions/upload-artifact@v4

@@ -38,6 +38,9 @@ pub let key_field : UInt64 = 0x51_0004UL
 pub let key_list : UInt64 = 0x51_0005UL
 
 ///|
+pub let key_error : UInt64 = 0x51_0006UL
+
+///|
 /// The app the hosts run: script-free, it drives the `RuntimeHost` handle API the way a bundle
 /// does and mounts its text field straight on the `SceneDriver`.
 pub struct MinApp {
@@ -210,6 +213,25 @@ fn MinApp::build(self : MinApp, scope : Int32, root : Int32) -> Int32 {
     return -1
   }
   d.set_ax_label(field, "Name") |> ignore
+  // The name is required: while the field shows nothing it is invalid (NBAX v5) and this
+  // message, which follows it in the tree, is its error message.
+  let error = @signal.NodeHandle::text(
+    owner.scope(),
+    d.scene(),
+    key_error,
+    "Name is required",
+    layout=@engine.LayoutStyle::default().with_h(Pt(20.0)),
+  )
+  guard owner.append(error) && d.set_ax_error_message(error, Some(field)) else {
+    return -1
+  }
+  owner
+  .scope()
+  .effect(() => {
+    let empty = buffer.display().is_empty()
+    d.set_ax_invalid(field, empty) |> ignore
+    d.set_hidden(error, !empty) |> ignore
+  })
   self.buffer = Some(buffer)
   let list = h.nb_rt_mount_vlist(
     scope,

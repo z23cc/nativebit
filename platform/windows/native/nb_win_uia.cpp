@@ -60,6 +60,8 @@ struct NbAxNode {
   std::vector<int32_t> children;
   // Index of the Tooltip whose relation names this node, or -1.
   int32_t tooltip = -1;
+  // Index of the first ErrorMessage whose relation names this invalid control, or -1.
+  int32_t error_message = -1;
 };
 
 struct NbAxSnapshot {
@@ -221,8 +223,34 @@ long nb_control_type(uint32_t role) {
     case NB_AX_ROLE_STATUS: return UIA_StatusBarControlTypeId;
     // Core-AAM maps ARIA dialog to Pane with IsDialog; only role 23 asserts IsDialog.
     case NB_AX_ROLE_MODAL_DIALOG: return UIA_PaneControlTypeId;
+    // The text of an aria-errormessage; its control points at it through DescribedBy.
+    case NB_AX_ROLE_ERROR_MESSAGE: return UIA_TextControlTypeId;
     default: return UIA_GroupControlTypeId;
   }
+}
+
+bool nb_is_invalid(const NbAxNode &n) {
+  return (n.flags & NB_AX_NODE_FLAG_INVALID) != 0U && nb_ax_role_allows_invalid(n.role);
+}
+
+// What a control's HelpText reads, as macOS AXHelp does: its Tooltip, then the reason its value
+// was rejected. An invalid control with no ErrorMessage still says so.
+std::vector<uint16_t> nb_help_text(const NbAxSnapshot &snap, const NbAxNode &n) {
+  static const char16_t kInvalidFallback[] = u"Invalid value";
+  std::vector<uint16_t> tip;
+  if (n.tooltip >= 0) tip = snap.nodes[static_cast<size_t>(n.tooltip)].label;
+  std::vector<uint16_t> err;
+  if (nb_is_invalid(n)) {
+    if (n.error_message >= 0) err = snap.nodes[static_cast<size_t>(n.error_message)].label;
+    if (err.empty()) {
+      err.assign(kInvalidFallback, kInvalidFallback + (sizeof(kInvalidFallback) / sizeof(char16_t)) - 1U);
+    }
+  }
+  if (err.empty()) return tip;
+  if (tip.empty()) return err;
+  tip.push_back(static_cast<uint16_t>(u' '));
+  tip.insert(tip.end(), err.begin(), err.end());
+  return tip;
 }
 
 bool nb_is_toggle_role(uint32_t role) { return role == NB_AX_ROLE_CHECK_BOX || role == NB_AX_ROLE_SWITCH; }
@@ -437,21 +465,33 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       case UIA_ControllerForPropertyId:
         if (n.role == NB_AX_ROLE_TAB || n.role == NB_AX_ROLE_COMBO_BOX) return ControllerFor(*snap, pRetVal);
         break;
-      // The owner of a Tooltip is described by it; both clear once the Tooltip or its relation goes.
-      case UIA_DescribedByPropertyId:
-        if (n.tooltip >= 0) {
+      // The owner of a Tooltip is described by it, and an invalid control by its first
+      // ErrorMessage; each clears once the describing node, its relation or the INVALID bit goes.
+      case UIA_DescribedByPropertyId: {
+        std::vector<uint64_t> described;
+        if (n.tooltip >= 0) described.push_back(snap->nodes[static_cast<size_t>(n.tooltip)].packed_id);
+        if (nb_is_invalid(n) && n.error_message >= 0) {
+          described.push_back(snap->nodes[static_cast<size_t>(n.error_message)].packed_id);
+        }
+        if (!described.empty()) {
           SAFEARRAY *sa = nullptr;
-          const HRESULT ahr = ProviderArray({snap->nodes[static_cast<size_t>(n.tooltip)].packed_id}, &sa);
+          const HRESULT ahr = ProviderArray(described, &sa);
           if (FAILED(ahr)) return ahr;
           pRetVal->vt = VT_UNKNOWN | VT_ARRAY;
           pRetVal->parray = sa;
         }
         break;
-      case UIA_HelpTextPropertyId:
-        if (n.tooltip >= 0) {
-          const NbAxNode &tip = snap->nodes[static_cast<size_t>(n.tooltip)];
-          SetBstr(pRetVal, reinterpret_cast<const wchar_t *>(tip.label.data()), static_cast<UINT>(tip.label.size()));
+      }
+      case UIA_HelpTextPropertyId: {
+        const std::vector<uint16_t> help = nb_help_text(*snap, n);
+        if (!help.empty()) {
+          SetBstr(pRetVal, reinterpret_cast<const wchar_t *>(help.data()), static_cast<UINT>(help.size()));
         }
+        break;
+      }
+      // aria-invalid: only a control whose value can be rejected reports validity.
+      case UIA_IsDataValidForFormPropertyId:
+        if (nb_ax_role_allows_invalid(n.role)) SetBool(pRetVal, !nb_is_invalid(n));
         break;
       case UIA_LiveSettingPropertyId:
         if (n.role == NB_AX_ROLE_STATUS) {
@@ -870,7 +910,8 @@ NbWinUiaState *nb_uia_of(int64_t window_handle) {
   return (win != nullptr && win->alive) ? win->uia : nullptr;
 }
 
-// A Toggle, SelectionItem or ExpandCollapse state flip; `pattern` names which.
+// A Toggle, SelectionItem or ExpandCollapse state flip; `pattern` names which. A zero `pattern`
+// is a validity flip, `on` meaning the control became invalid.
 struct NbStateChange {
   uint64_t packed_id;
   PATTERNID pattern;
@@ -917,11 +958,20 @@ bool nb_state_on(const NbAxNode &n, PATTERNID pattern) {
   return nb_is_expanded(n);
 }
 
-// Choice nodes present in both snapshots with the same role whose pattern state flipped, and
-// ComboBoxes whose value text changed.
+// Choice nodes present in both snapshots with the same role whose pattern state flipped,
+// ComboBoxes whose value text changed, and controls whose validity flipped.
 void nb_diff_states(const NbAxSnapshot *prev, const NbAxSnapshot &next, NbNotify *out) {
   if (prev == nullptr) return;
   for (const NbAxNode &b : next.nodes) {
+    if (nb_ax_role_allows_invalid(b.role)) {
+      auto it = prev->index.find(b.packed_id);
+      if (it != prev->index.end()) {
+        const NbAxNode &a = prev->nodes[static_cast<size_t>(it->second)];
+        if (a.role == b.role && nb_is_invalid(a) != nb_is_invalid(b)) {
+          out->states.push_back(NbStateChange{b.packed_id, 0, nb_is_invalid(b)});
+        }
+      }
+    }
     if (b.role == NB_AX_ROLE_COMBO_BOX) {
       auto it = prev->index.find(b.packed_id);
       if (it != prev->index.end()) {
@@ -1034,6 +1084,11 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
       before.lVal = c.on ? ToggleState_Off : ToggleState_On;
       after.lVal = c.on ? ToggleState_On : ToggleState_Off;
       (void)UiaRaiseAutomationPropertyChangedEvent(simple, UIA_ToggleToggleStatePropertyId, before, after);
+    } else if (c.pattern == 0) {
+      before.vt = after.vt = VT_BOOL;
+      before.boolVal = c.on ? VARIANT_TRUE : VARIANT_FALSE;
+      after.boolVal = c.on ? VARIANT_FALSE : VARIANT_TRUE;
+      (void)UiaRaiseAutomationPropertyChangedEvent(simple, UIA_IsDataValidForFormPropertyId, before, after);
     } else {
       before.vt = after.vt = VT_I4;
       before.lVal = c.on ? ExpandCollapseState_Collapsed : ExpandCollapseState_Expanded;
@@ -1085,7 +1140,7 @@ int32_t nb_effective_focus(const NbAxSnapshot &snap) {
   return focused;
 }
 
-// Full NBAX v1..v4 validation before any live state mutation. Returns nullptr on reject.
+// Full NBAX v1..v5 validation before any live state mutation. Returns nullptr on reject.
 NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
   if (bytes == nullptr || byte_len < static_cast<int32_t>(NB_AX_HEADER_BYTES) ||
       byte_len > static_cast<int32_t>(NB_AX_MAX_TOTAL_BYTES)) {
@@ -1093,11 +1148,8 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
   }
   NbAxHeader hdr;
   std::memcpy(&hdr, bytes, sizeof(hdr));
-  // This host stops at v4 even though the shared validator already knows v5: without a UIA error
-  // bridge, a v5 packet would be accepted and its ErrorMessage role reported as a plain group.
-  if (hdr.magic != NB_AX_MAGIC || !nb_ax_valid_version(hdr.version) ||
-      static_cast<uint32_t>(hdr.version) > NB_AX_VERSION_V4 ||
-      hdr.hdr_bytes != NB_AX_HEADER_BYTES || hdr.node_count > NB_AX_MAX_NODES) {
+  if (hdr.magic != NB_AX_MAGIC || !nb_ax_valid_version(hdr.version) || hdr.hdr_bytes != NB_AX_HEADER_BYTES ||
+      hdr.node_count > NB_AX_MAX_NODES) {
     return nullptr;
   }
   const uint64_t pool_off =
@@ -1142,6 +1194,12 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
       if (owner.tooltip < 0) owner.tooltip = static_cast<int32_t>(i);
     }
     if (rec.role == NB_AX_ROLE_STATUS && snap->status_idx < 0) snap->status_idx = static_cast<int32_t>(i);
+    // The relation check above guarantees an earlier invalid control. Duplicates are accepted;
+    // only the first in packet order describes its control, as on macOS.
+    if (rec.role == NB_AX_ROLE_ERROR_MESSAGE && rec.row_index >= 0) {
+      NbAxNode &owner = snap->nodes[static_cast<size_t>(rec.row_index)];
+      if (owner.error_message < 0) owner.error_message = static_cast<int32_t>(i);
+    }
     if (!std::isfinite(rec.x) || !std::isfinite(rec.y) || !std::isfinite(rec.w) || !std::isfinite(rec.h) ||
         rec.w < 0.0f || rec.h < 0.0f) {
       return nullptr;

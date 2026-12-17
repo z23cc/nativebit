@@ -60,6 +60,7 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 | B1 · 响应式内核与宿主 ABI | `signal` 在保留式场景上提供细粒度响应式前端，包括条件渲染、`VirtualList` 和受管文本输入。`runtime_abi` 冻结宿主 ABI v1：句柄表、表单、行模板和 7 个生命周期原语 | 两个包的 `pkg.generated.mbti` |
 | B1 · `nb-tsx` 编译器 | Bun 编译受限 TSX，读取 `webbit-tsgen` 生成的契约或 Contract IR，输出 `app.bundle.js` 和 `row_templates.ir.json` | [nb-tsx 说明](../tools/nb-tsx/README.md)，`bun run tools/nb-tsx/verify.ts` |
 | B2 · macOS 运行时 | `js_runtime/quickjs` 用加固的 QuickJS-NG 实现桌面 `BundlePort`。`platform/macos` 的 `SignalMacHost` 接入窗口，并从已接受的场景发布 NBAX v5 无障碍树 | 先运行 `bash js_runtime/quickjs/build.sh`，再运行 `moon test --target native ./js_runtime/quickjs` |
+| 1e · Windows Signal 宿主 | `signal_host` 是两个桌面共用的 Signal 窗口循环。`platform/windows/signal` 的 `run_signal` 经 D3D11/DirectWrite 提交帧，经 TSF 接入输入法，并通过 UIA 发布 NBAX v5 无障碍树，依赖链不含 `element`。`examples/signal_min` 是两端共用的最小应用和确定性检查 | `moon run --target native examples/signal_min_mac -- --check`；Windows 运行 `examples/signal_min_win -- --ci-smoke`，手工项见 [Signal 最小示例](windows-acceptance.md#signal-最小示例) |
 | B2 · Web 运行时 | `platform/web_signal` 提供 `SignalWebDriver`。`startTsxApp` 在浏览器挂载编译好的包，`connectSse` 接入带鉴权的 fetch SSE | [Web TSX 冒烟示例](../examples/web_tsx_smoke/README.md)，`node platform/web_signal/js/test_tsx_web_host.mjs` |
 
 QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。`scripts/check_js_runtime_isolation.py` 检查零 JS 制品不会引入它。

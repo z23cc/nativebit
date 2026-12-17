@@ -50,21 +50,13 @@ pub fn[S, M] run_windows(
       }
       let rt = @element.Runtime::new(app, init, w_pt, h_pt, scale, frame_task?)
       rt.set_host_caps(ctx.caps())
-      // The runtime sees NBAX bits only when this window opted in; each version implies the lower ones.
-      let nbax_cap = if nbax_v4 {
-        @element.shell_cap_nbax_v2 |
-        @element.shell_cap_nbax_v3 |
-        @element.shell_cap_nbax_v4
-      } else if nbax_v3 {
-        @element.shell_cap_nbax_v2 | @element.shell_cap_nbax_v3
-      } else if nbax_v2 {
-        @element.shell_cap_nbax_v2
-      } else {
-        0U
-      }
       rt.set_shell_caps(
         ctx.shell_caps() &
-        (run_shell_caps | @element.shell_cap_multi_window | nbax_cap),
+        (
+          run_shell_caps |
+          @element.shell_cap_multi_window |
+          run_nbax_cap(nbax_v2, nbax_v3, nbax_v4)
+        ),
       )
       rt.set_primary_mod(ctx.primary_mod())
       rt.set_double_click_interval_ns(double_click_interval_ns())

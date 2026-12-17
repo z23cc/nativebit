@@ -1279,18 +1279,6 @@ void check_uia_v4_validation(int64_t w, uint32_t rev, const AxNodeSpec &owner) {
   unknown.vmode = NB_AX_VALUE_MODE_EMPTY;
   rejects_v4({unknown});
 
-  // This host negotiates no further than v4. A v5 packet is well-formed to the shared validator,
-  // so it has to be turned away on the version alone: accepting one would publish the error
-  // message as a plain group and leave the invalid control with nothing to announce.
-  AxNodeSpec invalid_field = owner;
-  invalid_field.flags = NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_INVALID;
-  invalid_field.vmode = NB_AX_VALUE_MODE_EMPTY;
-  invalid_field.row_index = -1;
-  const AxNodeSpec error_message = {
-      0x71, -1, NB_AX_ROLE_ERROR_MESSAGE, 0, 0, 80, 24, 0, u"Required", u"", NB_AX_VALUE_MODE_EMPTY, 0, 0};
-  CHECK(publish(w, build_ax(rev, -1, {}, NB_AX_VERSION_V5)) == 0);
-  CHECK(publish(w, build_ax(rev, -1, {invalid_field, error_message}, NB_AX_VERSION_V5)) == 0);
-
   AxNodeSpec tooltip = {0x70, -1, NB_AX_ROLE_TOOLTIP, 0, 0, 80, 24, 0, u"Tip", u"", 0, 0, 1};
   rejects_v4({tooltip, owner});
   rejects_v4({owner, tooltip});
@@ -1518,6 +1506,122 @@ void test_uia_v4(int64_t app) {
   drain(app);
 }
 
+// --- (7b) NBAX v5 error semantics -----------------------------------------------------------------
+// The UIA side of aria-invalid / aria-errormessage, matching the macOS AXHelp bridge: the
+// ErrorMessage is Text, an invalid control reports IsDataValidForForm false, is described by its
+// first ErrorMessage, and reads "Invalid value" when it has none.
+void test_uia_v5(int64_t app) {
+  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_NBAX_V5) != 0U);
+  const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
+  CHECK(w != 0);
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+
+  constexpr uint32_t enabled = NB_AX_NODE_FLAG_ENABLED;
+  constexpr uint32_t invalid = NB_AX_NODE_FLAG_INVALID;
+  AxNodeSpec field = {0x81, -1, 3U, 0, 0, 80, 24, enabled | invalid, u"Email", u"x", NB_AX_VALUE_MODE_INLINE, 0};
+  const AxNodeSpec error = {
+      0x82, -1, NB_AX_ROLE_ERROR_MESSAGE, 0, 24, 80, 24, enabled, u"Required", u"", NB_AX_VALUE_MODE_EMPTY, 0, 0};
+  AxNodeSpec duplicate = error;
+  duplicate.pk = 0x83;
+  duplicate.label = u"Second reason";
+  const AxNodeSpec tooltip = {
+      0x84, -1, NB_AX_ROLE_TOOLTIP, 0, 48, 80, 24, enabled, u"Hint", u"", NB_AX_VALUE_MODE_EMPTY, 0, 0};
+  auto *root = nb_win_uia_test_root(ctx(w));
+  CHECK(root != nullptr);
+  auto *root_fragment = uia_interface<IRawElementProviderFragment>(root);
+  uint32_t rev = 0;
+  const auto notifications = [&] { return nb_win_uia_test_notification_count(ctx(w)); };
+  const auto commit = [&](const std::vector<AxNodeSpec> &nodes) {
+    CHECK(publish(w, build_ax(++rev, -1, nodes, NB_AX_VERSION_V5)) == 1);
+  };
+  const auto check_text = [](IRawElementProviderSimple *provider, PROPERTYID id, const wchar_t *expected) {
+    VARIANT value{};
+    CHECK(provider->GetPropertyValue(id, &value) == S_OK);
+    if (expected) {
+      CHECK(value.vt == VT_BSTR && value.bstrVal != nullptr &&
+            std::wstring(value.bstrVal, SysStringLen(value.bstrVal)) == expected);
+    } else {
+      CHECK(value.vt == VT_EMPTY);
+    }
+    CHECK(VariantClear(&value) == S_OK);
+  };
+  const auto check_valid = [](IRawElementProviderSimple *provider, bool expected) {
+    VARIANT value{};
+    CHECK(provider->GetPropertyValue(UIA_IsDataValidForFormPropertyId, &value) == S_OK);
+    CHECK(value.vt == VT_BOOL && value.boolVal == (expected ? VARIANT_TRUE : VARIANT_FALSE));
+    CHECK(VariantClear(&value) == S_OK);
+  };
+  const auto check_described = [](IRawElementProviderSimple *provider, const std::vector<uint64_t> &pks) {
+    VARIANT value{};
+    CHECK(provider->GetPropertyValue(UIA_DescribedByPropertyId, &value) == S_OK);
+    if (pks.empty()) {
+      CHECK(value.vt == VT_EMPTY);
+    } else {
+      CHECK(value.vt == (VT_UNKNOWN | VT_ARRAY) && value.parray != nullptr);
+      LONG lower = 0;
+      LONG upper = -1;
+      CHECK(SafeArrayGetLBound(value.parray, 1U, &lower) == S_OK);
+      CHECK(SafeArrayGetUBound(value.parray, 1U, &upper) == S_OK);
+      CHECK(static_cast<size_t>(upper - lower + 1) == pks.size());
+      for (size_t i = 0; i < pks.size(); i++) {
+        LONG at = lower + static_cast<LONG>(i);
+        IUnknown *item = nullptr;
+        CHECK(SafeArrayGetElement(value.parray, &at, &item) == S_OK && item != nullptr);
+        check_uia_packed_id(item, pks[i]);
+        item->Release();
+      }
+    }
+    CHECK(VariantClear(&value) == S_OK);
+  };
+
+  commit({field, error, duplicate});
+  auto *field_fragment = uia_navigate(root_fragment, NavigateDirection_FirstChild);
+  CHECK(field_fragment != nullptr);
+  check_uia_packed_id(field_fragment, field.pk);
+  auto *error_fragment = uia_navigate(field_fragment, NavigateDirection_NextSibling);
+  CHECK(error_fragment != nullptr);
+  check_uia_packed_id(error_fragment, error.pk);
+  auto *field_provider = uia_interface<IRawElementProviderSimple>(field_fragment);
+  auto *error_provider = uia_interface<IRawElementProviderSimple>(error_fragment);
+  check_uia_control_type(error_provider, UIA_TextControlTypeId);
+  check_text(error_provider, UIA_NamePropertyId, L"Required");
+  check_valid(field_provider, false);
+  // Only the first ErrorMessage in packet order describes the control.
+  check_described(field_provider, {error.pk});
+  check_text(field_provider, UIA_HelpTextPropertyId, L"Required");
+
+  AxNodeSpec described_tooltip = tooltip;
+  described_tooltip.row_index = 0;
+  commit({field, error, duplicate, described_tooltip});
+  check_described(field_provider, {described_tooltip.pk, error.pk});
+  check_text(field_provider, UIA_HelpTextPropertyId, L"Hint Required");
+
+  // Invalid with nothing to read still says so.
+  commit({field});
+  check_valid(field_provider, false);
+  check_described(field_provider, {});
+  check_text(field_provider, UIA_HelpTextPropertyId, L"Invalid value");
+
+  // An ErrorMessage may only name a control published invalid; clearing the bit flips validity.
+  field.flags = enabled;
+  CHECK(publish(w, build_ax(rev + 1U, -1, {field, error}, NB_AX_VERSION_V5)) == 0);
+  const int32_t before = notifications();
+  commit({field});
+  CHECK(notifications() - before == 1);
+  check_valid(field_provider, true);
+  check_described(field_provider, {});
+  check_text(field_provider, UIA_HelpTextPropertyId, nullptr);
+
+  error_provider->Release();
+  error_fragment->Release();
+  field_provider->Release();
+  field_fragment->Release();
+  root_fragment->Release();
+  root->Release();
+  nb_host_window_destroy(w);
+  drain(app);
+}
+
 // --- (8) silent pump: 0 ticks, real sleeping, cross-thread wake --------------------------------
 void test_silent_pump(int64_t app) {
   const int64_t w = nb_win_test_create_logical_window(app, 400, 300, 1.0f);
@@ -1719,6 +1823,7 @@ int main() {
   test_uia_v2(app);
   test_uia_v3(app);
   test_uia_v4(app);
+  test_uia_v5(app);
   test_silent_pump(app);
   test_files_dropped(app);
   test_physical_peer_windows(app);

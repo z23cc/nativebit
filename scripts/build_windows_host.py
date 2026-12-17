@@ -35,7 +35,9 @@ OUT = Path("_build/windows")
 LIB = OUT / "libnb_host_win.lib"
 EXAMPLE = "examples/workbench_win"
 PACKAGE = f"z23cc/nativebit/{EXAMPLE}"
-MOON_PACKAGES = ("platform/windows", EXAMPLE)
+# The Elm host, the element-free bindings and Signal host it re-exports, and both Windows examples.
+HOST_PACKAGES = ("platform/windows", "platform/windows/core", "platform/windows/signal")
+MOON_PACKAGES = (*HOST_PACKAGES, "examples/signal_min_win", EXAMPLE)
 
 LANE_A_SOURCES = ("nb_win_d3d11.cpp", "nb_win_dwrite.cpp")
 LANE_B_SOURCES = ("nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "nb_win_uia.cpp")
@@ -286,7 +288,7 @@ def main() -> int:
         build_and_run_tests(cc, linker, objs)
         # Keep the host library's platform-specific link flags out of the SDK package.
         links = subprocess.list2cmdline([str(ROOT / LIB), *SYSTEM_LIBS])
-        run("moon", "test", "--target", "native", "--release", "--deny-warn", "platform/windows",
+        run("moon", "test", "--target", "native", "--release", "--deny-warn", *HOST_PACKAGES,
             env=dict(os.environ, MOON_CC=cc, LINK=links))
         exe = build_example(dict(os.environ, MOON_CC=cc))
         verify_example(exe)

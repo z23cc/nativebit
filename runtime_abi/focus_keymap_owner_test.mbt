@@ -314,3 +314,160 @@ test "showing a scope with constant flags focuses inside and hiding it hands foc
   assert_eq(scene.focused_id(), a_id)
   assert_eq(bundle.dispatched.map(d => d.0), ["open_palette", "close_palette"])
 }
+
+///|
+test "hiding nested trapped scopes hands focus back past both, in any bind order" {
+  for outer_first in [true, false] {
+    let (host, bundle) = fixture()
+    assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+    assert_eq(host.mount(), @runtime_abi.OK)
+    let s = host.root_scope()
+    let driver = host.driver()
+    let scene = driver.scene()
+    let button = (box, key) => {
+      let t = host.nb_rt_create_text(s, box, key, 0, "go", 0)
+      assert_true(host.nb_rt_register_action(s, t, "go") > 0)
+    }
+    button(host.root_node(), 1)
+    let outer = host.nb_rt_create_box(s, host.root_node(), 10, 0, 0)
+    button(outer, 11)
+    let inner = host.nb_rt_create_box(s, outer, 20, 0, 0)
+    button(inner, 21)
+    let show = (box, visible) => {
+      assert_eq(host.nb_rt_set_visible(box, visible), @runtime_abi.OK)
+      settle(host)
+      settle(host)
+    }
+    assert_eq(host.nb_rt_set_visible(outer, 0), @runtime_abi.OK)
+    assert_eq(host.nb_rt_set_visible(inner, 0), @runtime_abi.OK)
+    // Which binding the host met first must not decide where focus goes.
+    if outer_first {
+      assert_true(host.nb_rt_bind_keymap(s, outer, 0) > 0)
+    }
+    assert_eq(host.nb_rt_bind_focus_scope(s, inner, 7), @runtime_abi.OK)
+    assert_eq(host.nb_rt_bind_focus_scope(s, outer, 7), @runtime_abi.OK)
+    settle(host)
+    assert_true(driver.push_ax_action(2, 1UL))
+    settle(host)
+    let start = scene.focused_id()
+    assert_eq(start, scene.find_by_key(1UL))
+    show(outer, 1)
+    assert_eq(scene.focused_id(), scene.find_by_key(11UL))
+    show(inner, 1)
+    assert_eq(scene.focused_id(), scene.find_by_key(21UL))
+    show(outer, 0)
+    assert_eq(scene.focused_id(), start)
+    assert_false(driver.is_hidden(scene.focused_id()))
+  }
+}
+
+///|
+test "closing only the inner of two restore scopes hands focus back inside the outer" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let s = host.root_scope()
+  let driver = host.driver()
+  let scene = driver.scene()
+  let outer = host.nb_rt_create_box(s, host.root_node(), 10, 0, 0)
+  let a = host.nb_rt_create_text(s, outer, 11, 0, "a", 0)
+  assert_true(host.nb_rt_register_action(s, a, "a") > 0)
+  let inner = host.nb_rt_create_box(s, outer, 20, 0, 0)
+  let b = host.nb_rt_create_text(s, inner, 21, 0, "b", 0)
+  assert_true(host.nb_rt_register_action(s, b, "b") > 0)
+  assert_eq(host.nb_rt_set_visible(inner, 0), @runtime_abi.OK)
+  assert_eq(host.nb_rt_bind_focus_scope(s, outer, 7), @runtime_abi.OK)
+  assert_eq(host.nb_rt_bind_focus_scope(s, inner, 7), @runtime_abi.OK)
+  settle(host)
+  settle(host)
+  assert_eq(scene.focused_id(), scene.find_by_key(11UL))
+  assert_eq(host.nb_rt_set_visible(inner, 1), @runtime_abi.OK)
+  settle(host)
+  settle(host)
+  assert_eq(scene.focused_id(), scene.find_by_key(21UL))
+  assert_eq(host.nb_rt_set_visible(inner, 0), @runtime_abi.OK)
+  settle(host)
+  settle(host)
+  assert_eq(scene.focused_id(), scene.find_by_key(11UL))
+}
+
+///|
+test "a native keymap command goes to the platform whatever its scope" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let driver = host.driver()
+  let scene = driver.scene()
+  let root = scene.root_id()
+  // Scope `1` was the script keymap scope once; a host may use any but the
+  // reserved one.
+  assert_true(scene.set_action(root, 1, 81))
+  assert_true(
+    scene.set_keymap(root, [@engine.chord_char(@engine.mod_meta, 'k')], [71U]),
+  )
+  settle(host)
+  assert_eq(driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')), L3)
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(host.stale_drops(), 0)
+  assert_true(host.take_platform_actions() is [Command(71U, 1, 81)])
+}
+
+///|
+test "a script keymap hit that no longer answers is dropped, never the platform's" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let s = host.root_scope()
+  let driver = host.driver()
+  let child = host.nb_rt_scope_child(s)
+  assert_true(host.nb_rt_bind_keymap(child, host.root_node(), 0) > 0)
+  settle(host)
+  assert_eq(driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')), L3)
+  assert_eq(host.nb_rt_scope_dispose(child), @runtime_abi.OK)
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(host.stale_drops(), 1)
+  assert_eq(host.take_platform_actions(), [])
+  assert_eq(bundle.dispatched, [])
+}
+
+///|
+test "a hit queued before its keymap was hidden stays dropped once it is shown again" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let s = host.root_scope()
+  let driver = host.driver()
+  let box = host.nb_rt_create_box(s, host.root_node(), 10, 0, 0)
+  let t = host.nb_rt_create_text(s, box, 11, 0, "go", 0)
+  assert_true(host.nb_rt_register_action(s, t, "go") > 0)
+  assert_true(host.nb_rt_bind_keymap(s, box, 0) > 0)
+  settle(host)
+  assert_true(driver.push_ax_action(2, 11UL))
+  settle(host)
+  let k = @signal.KeyInput::chord(@engine.mod_meta, 'k')
+  // Hidden and shown again before the hit is dispatched...
+  assert_eq(driver.push_key(k), L3)
+  assert_eq(host.nb_rt_set_visible(box, 0), @runtime_abi.OK)
+  assert_eq(host.nb_rt_set_visible(box, 1), @runtime_abi.OK)
+  assert_eq(host.dispatch_pending(), 0)
+  settle(host)
+  // ...or with accepted frames in between.
+  assert_eq(driver.push_key(k), L3)
+  assert_eq(host.nb_rt_set_visible(box, 0), @runtime_abi.OK)
+  assert_true(
+    host.flush(@engine.DeterministicMetricsShaper::new())
+    is Frame(_, Some(Accepted)),
+  )
+  assert_eq(host.nb_rt_set_visible(box, 1), @runtime_abi.OK)
+  assert_true(
+    host.flush(@engine.DeterministicMetricsShaper::new())
+    is Frame(_, Some(Accepted)),
+  )
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(host.stale_drops(), 2)
+  settle(host)
+  // A hit on the showing now in the scene still answers.
+  assert_eq(driver.push_key(k), L3)
+  assert_eq(host.dispatch_pending(), 1)
+  assert_eq(bundle.dispatched.map(d => d.0), ["open_palette"])
+}

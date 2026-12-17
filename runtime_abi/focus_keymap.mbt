@@ -35,6 +35,9 @@ priv struct KeymapBinding {
   h : Int32
   chords : Array[UInt32]
   cmds : Array[UInt32]
+  /// The token its chords were last shown with, written as the node's action
+  /// slot: a hit names the showing it came from.
+  mut token : Int32
 }
 
 ///|
@@ -66,9 +69,11 @@ let max_keymaps : Int32 = 256
 let max_bindings : Int32 = 64
 
 ///|
-/// The action scope keymap owners are written with. Driver-registered click
+/// The action scope a script keymap's node is written with: reserved for
+/// this runtime. A keymap command in this scope is script's and never the
+/// platform's; any other scope is a native keymap's. Driver-registered click
 /// actions use `0`.
-let keymap_action_scope : Int32 = 1
+pub let tsx_command_scope : Int32 = 0x4E425458
 
 ///|
 /// `scope_trap | scope_restore | scope_autofocus`.
@@ -319,9 +324,10 @@ pub fn RuntimeHost::nb_rt_bind_keymap(
     h,
     chords: km.bindings.map(entry => entry.0.chord(pm)),
     cmds: ids.map(id => id.reinterpret_as_uint()),
+    token: 0,
   })
   b.keymap_on = false
-  self.publish(b)
+  self.publish([b])
   h
 }
 
@@ -362,21 +368,53 @@ pub fn RuntimeHost::nb_rt_bind_focus_scope(
   let b = self.binding(node_h, rec.node)
   b.focus_owner = scope
   b.flags = flags.reinterpret_as_uint()
-  self.publish(b)
+  self.publish([b])
   OK
 }
 
 ///|
-/// Writes what `b` asks of its node into the scene, as far as it differs from
-/// what is there: nothing while the node is hidden, and nothing whose owner
-/// handle is gone. Called whenever an input to that changes — a bind, a
-/// visibility change, a disposal.
+/// A focus scope whose `restore` went out in this publish, and where focus
+/// was when it went in.
+priv struct Closing {
+  id : @engine.StableId
+  target : @engine.StableId
+}
+
+///|
+/// Writes what `batch` asks of its nodes into the scene, then hands focus
+/// back for the restore scopes it closed. Every bind, visibility change and
+/// disposal comes through here; nothing else writes a script keymap or focus
+/// scope.
+///
+/// Two phases, so the outcome does not depend on the order of the batch: all
+/// flags are in the scene before one restore target is chosen, and no trap
+/// of a scope closing with the others can refuse it.
+fn RuntimeHost::publish(self : RuntimeHost, batch : Array[NodeBinding]) -> Unit {
+  let focus = self.driver.scene().focused_id()
+  let closed : Array[Closing] = []
+  for b in batch {
+    self.publish_node(b, focus, closed)
+  }
+  self.hand_back(focus, closed)
+}
+
+///|
+/// Writes one node's keymap and flags, as far as they differ from what is in
+/// the scene: nothing while the node is hidden, and nothing whose owner
+/// handle is gone.
+///
+/// Each time the chords go in they take a new token as the action slot, so
+/// a hit queued against an earlier showing names a token that is gone.
 ///
 /// The engine forgets a restore target when `scope_restore` is cleared on a
 /// live node; only freeing the node restores. Script hides and shows rather
-/// than unmounts, so the host keeps the target itself and hands focus back
-/// once the cleared flags are in the scene, with the trap already off.
-fn RuntimeHost::publish(self : RuntimeHost, b : NodeBinding) -> Unit {
+/// than unmounts, so the host keeps the target itself.
+fn RuntimeHost::publish_node(
+  self : RuntimeHost,
+  b : NodeBinding,
+  focus : @engine.StableId,
+  closed : Array[Closing],
+) -> Unit {
   let node = b.node
   guard node.is_alive() && node.scene().is_valid(node.id()) else { return }
   let scene = node.scene()
@@ -393,7 +431,13 @@ fn RuntimeHost::publish(self : RuntimeHost, b : NodeBinding) -> Unit {
   if on != b.keymap_on {
     match b.keymap {
       Some(k) if on => {
-        scene.set_action(id, keymap_action_scope, k.h) |> ignore
+        self.keymap_tokens = if self.keymap_tokens == 0x7FFFFFFF {
+          1
+        } else {
+          self.keymap_tokens + 1
+        }
+        k.token = self.keymap_tokens
+        scene.set_action(id, tsx_command_scope, k.token) |> ignore
         scene.set_keymap(id, k.chords, k.cmds) |> ignore
       }
       _ => scene.set_keymap(id, [], []) |> ignore
@@ -410,7 +454,7 @@ fn RuntimeHost::publish(self : RuntimeHost, b : NodeBinding) -> Unit {
   guard flags != prev else { return }
   let restore = @engine.scope_restore
   if (prev & restore) == 0U && (flags & restore) != 0U {
-    b.restore_to = scene.focused_id()
+    b.restore_to = focus
   }
   b.published = flags
   // `set_focus_scope` raises only the engine's private keymap bit, so the
@@ -419,15 +463,55 @@ fn RuntimeHost::publish(self : RuntimeHost, b : NodeBinding) -> Unit {
   if scene.set_focus_scope(id, flags) {
     scene.mark_dirty(@engine.dirty_hit | @engine.dirty_paint)
   }
-  guard (prev & restore) != 0U && (flags & restore) == 0U else { return }
-  let target = b.restore_to
-  b.restore_to = @engine.StableId::invalid()
-  let focus = scene.focused_id()
-  let scope_k = engine_packed(id)
-  let inside = !focus.is_present() ||
-    !scene.is_valid(focus) ||
-    scene.ax_live_is_hidden(focus, p => p == scope_k)
-  if inside && target.is_present() && scene.is_valid(target) {
+  if (prev & restore) != 0U && (flags & restore) == 0U {
+    closed.push({ id, target: b.restore_to, })
+    b.restore_to = @engine.StableId::invalid()
+  }
+}
+
+///|
+/// Hands focus back once for the restore scopes one publish closed, if focus
+/// was inside one of them or lost.
+///
+/// The target is where focus was before the innermost of those scopes took
+/// it. A target inside a scope that closed too is no place for focus, and
+/// gives way to that scope's own target, so a stack of nested scopes closed
+/// together hands focus back to where it was before the outermost opened.
+fn RuntimeHost::hand_back(
+  self : RuntimeHost,
+  focus : @engine.StableId,
+  closed : Array[Closing],
+) -> Unit {
+  guard !closed.is_empty() else { return }
+  let scene = self.driver.scene()
+  let within = (x : @engine.StableId, scope : @engine.StableId) => {
+    let k = engine_packed(scope)
+    scene.is_valid(x) && scene.ax_live_is_hidden(x, p => p == k)
+  }
+  let lost = !focus.is_present() || !scene.is_valid(focus)
+  let held = closed.filter(c => lost || within(focus, c.id))
+  // The innermost: inside the most others; with focus lost, ties go to the
+  // lowest slot so the batch order never decides.
+  let depth = (c : Closing) => held.filter(o => within(c.id, o.id)).length()
+  let mut start : Closing? = None
+  for c in held {
+    match start {
+      Some(s) if depth(s) > depth(c) ||
+        (depth(s) == depth(c) && s.id.idx <= c.id.idx) => ()
+      _ => start = Some(c)
+    }
+  }
+  guard start is Some(s) else { return }
+  let mut target = s.target
+  for _ in 0..<closed.length() {
+    match closed.search_by(o => within(target, o.id)) {
+      Some(i) => target = closed[i].target
+      None => break
+    }
+  }
+  if target.is_present() &&
+    scene.is_valid(target) &&
+    !self.driver.is_hidden(target) {
     self.driver.push_ax_action_packed(2, engine_packed(target)) |> ignore
   }
 }
@@ -436,10 +520,11 @@ fn RuntimeHost::publish(self : RuntimeHost, b : NodeBinding) -> Unit {
 /// Republishes every binding after visibility changed or a scope went away,
 /// and forgets the bindings of freed nodes.
 fn RuntimeHost::publish_all(self : RuntimeHost) -> Unit {
+  let live : Array[NodeBinding] = []
   let dead : Array[Int32] = []
   for node_h, b in self.bindings {
     if self.table.is_live(node_h) {
-      self.publish(b)
+      live.push(b)
     } else {
       dead.push(node_h)
     }
@@ -447,20 +532,24 @@ fn RuntimeHost::publish_all(self : RuntimeHost) -> Unit {
   for node_h in dead {
     self.bindings.remove(node_h)
   }
+  self.publish(live)
 }
 
 ///|
-/// Whether keymap `h` on `node_h` still answers a hit: alive, and its chords
-/// in the scene, so neither a disposal nor a hide since the accepted frame
-/// lets a queued hit through.
+/// Whether keymap `h` on `node_h`, shown with `token`, still answers a hit:
+/// alive, and its chords in the scene since that showing, so neither a
+/// disposal nor a hide since the accepted frame lets a queued hit through,
+/// and showing it again does not bring the hit back.
 fn RuntimeHost::chord_live(
   self : RuntimeHost,
   h : Int32,
   node_h : Int32,
+  token : Int32,
 ) -> Bool {
   self.table.is_live(h) &&
   (match self.bindings.get(node_h) {
-    Some({ keymap: Some(k), keymap_on: true, .. }) => k.h == h
+    Some({ keymap: Some(k), keymap_on: true, .. }) =>
+      k.h == h && k.token == token
     _ => false
   })
 }

@@ -149,6 +149,8 @@ pub struct RuntimeHost {
   priv mut templates : RowTemplateTable?
   priv mut keymaps : Array[KeymapTable]
   priv bindings : Map[Int32, NodeBinding]
+  /// The last keymap token handed out; see `RuntimeHost::publish_node`.
+  priv mut keymap_tokens : Int32
   priv mut state : HostState
   priv mut root_scope_h : Int32
   priv mut root_node_h : Int32
@@ -186,6 +188,7 @@ pub fn RuntimeHost::new(
     templates: None,
     keymaps: [],
     bindings: Map([]),
+    keymap_tokens: 0,
     state: Created,
     root_scope_h: 0,
     root_node_h: 0,
@@ -1373,13 +1376,14 @@ pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
           Some(Toggle(node_h)) => self.toggle_check(node_h)
           Some(Chord(_)) | None => self.stale_drops = self.stale_drops + 1
         }
-      // A keymap hit: `nb_rt_bind_keymap` made each command an action id and
-      // wrote its handle as the owner's slot. Another keymap's command is the
-      // platform's.
-      Command(cmd, scope, slot) if scope == keymap_action_scope =>
+      // A script keymap hit: `nb_rt_bind_keymap` made each command an action
+      // id, and the slot is the token its chords were shown with. One that
+      // no longer answers is dropped; it never reaches the platform. Any
+      // other scope is a native keymap's, and the platform's.
+      Command(cmd, scope, slot) if scope == tsx_command_scope =>
         match self.targets.get(cmd.reinterpret_as_int()) {
-          Some(Chord(name, h, node_h)) if h == slot &&
-            self.chord_live(h, node_h) => run_script(name, "", h)
+          Some(Chord(name, h, node_h)) if self.chord_live(h, node_h, slot) =>
+            run_script(name, "", h)
           _ => self.stale_drops = self.stale_drops + 1
         }
       TextEdited(key) => self.forward_edit(key)

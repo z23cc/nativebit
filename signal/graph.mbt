@@ -246,6 +246,16 @@ pub fn Graph::flush(self : Graph) -> Int32 {
   let mut rounds = 0
   while self.pending.length() > 0 && rounds < 64 {
     rounds = rounds + 1
+    // A single effect is already ordered. Pop before settling so any write
+    // from its body still starts a new round.
+    if self.pending.length() == 1 {
+      let node = self.pending.unsafe_pop()
+      node.queued = false
+      if node.settle() {
+        ran = ran + 1
+      }
+      continue
+    }
     let batch = self.pending.copy()
     self.pending.clear()
     batch.sort_by(fn(a, b) { a.id - b.id })
@@ -307,9 +317,7 @@ fn SourceCore::link(self : SourceCore, observer : Node) -> Unit {
 ///|
 /// Paints every reader of this source `Dirty`.
 fn SourceCore::notify(self : SourceCore) -> Unit {
-  for _, observer in self.observers {
-    observer.mark_dirty()
-  }
+  self.observers.each((_, observer) => observer.mark_dirty())
 }
 
 ///|

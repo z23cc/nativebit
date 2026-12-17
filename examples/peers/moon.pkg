@@ -5,6 +5,10 @@ import {
   "z23cc/nativebit/platform/macos" @host,
 }
 
+import {
+  "z23cc/nativebit/element",
+} for "wbtest"
+
 supported_targets = "-all+native"
 
 pkgtype(kind: "executable")

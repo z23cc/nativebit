@@ -2,42 +2,7 @@
 
 The `z23cc/nativebit/dock` package provides a controlled two-pane `split_view`
 and a `dock_view` for nested splits and tab groups. The package uses NativeBit
-elements and pointer capture and builds without a native host library. The
-example uses the macOS host.
-
-## Run the macOS demo
-
-From the repository root on macOS:
-
-```sh
-bash scripts/build_macos_host.sh
-moon run examples/dock_demo --target native
-```
-
-The demo has three tab groups and both split orientations. Drag either divider
-grip to resize. Drag a tab between tabs in the same group or into another group.
-Dropping on the content area appends to that group. The destination strip marks
-the insertion position. Escape cancels a drag. Releasing a tab outside a group
-leaves its position unchanged.
-
-Tab into a tab strip and use the arrow keys to change its selection. The arrow
-buttons below a pane move its active tab one position left or right or append
-it to the previous or next group in layout order. These buttons support
-keyboard and accessibility activation. A focused splitter grip supports the
-arrows along its axis, Home and End for its limits, and Return to make the panes
-equal. The named minus and plus buttons on each divider resize in steps of five
-percentage points. Enable NBAX v3 or later in the host for TabList, Tab and
-TabPanel accessibility roles.
-
-In the window toolbar, **Save layout** captures a JSON snapshot for the
-current session and enables **Restore layout**. Move a tab or resize a pane,
-then restore the saved layout.
-
-To render the initial frame with no interactive window, use a fresh PNG path:
-
-```sh
-moon run examples/dock_demo --target native -- --nb-snapshot /tmp/nativebit-dock.png
-```
+elements and pointer capture and builds without a native host library.
 
 ## Integrate the controls
 
@@ -95,6 +60,4 @@ original layout available to the caller.
 ```sh
 moon check dock --deny-warn --target all
 moon test dock --deny-warn --target all
-bash scripts/build_macos_host.sh
-moon build examples/dock_demo --deny-warn --target native
 ```

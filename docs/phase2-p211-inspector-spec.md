@@ -57,7 +57,7 @@
      - `NeedIconRefresh`：`mark_dirty(dirty_paint); self.mutated_since_accept = true`（**绝不**清 `shaped`、**绝不**置 `font_epoch = 0`、**绝不**触碰 `dirty_layout`）；
   3. `engine/spring.mbt:2577-2588`（`on_submit_result_presented`）：非 `Accepted` 先调用 `discard_springs_submitted()` 再委托 `on_submit_result`；
   4. `engine/script.mbt:6-11`、`element/script_replay.mbt:58-66`、`element/agent_stdio.mbt:96-104`：补齐 `UnsupportedFeature` / `NeedIconRefresh` 关键字与分支；
-  5. `examples/demo/main.mbt:634` 与 `examples/workbench/main.mbt:1849-1858`：显式处理 `UnsupportedFeature`（不排程 8ms 重试）与 `NeedIconRefresh`（复用 Runtime 统一有界预算，主循环不再无限重提），且 `nb_host_window_submit_ext` 在所有提前返回路径均写入 `ctx.liveResizeLastSubmit = res`（保留 `nb_window_macos.m:1433-1451` 的独立 `has_more_events` 排空不变）。
+  5. `examples/workbench/main.mbt:1849-1858`（及原 demo 宿主循环）：显式处理 `UnsupportedFeature`（不排程 8ms 重试）与 `NeedIconRefresh`（复用 Runtime 统一有界预算，主循环不再无限重提），且 `nb_host_window_submit_ext` 在所有提前返回路径均写入 `ctx.liveResizeLastSubmit = res`（保留 `nb_window_macos.m:1433-1451` 的独立 `has_more_events` 排空不变）。
 
 ### 2.2 单帧有界事务结算、粘性降级与防活锁闭环
 

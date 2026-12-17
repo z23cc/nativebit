@@ -85,11 +85,6 @@ These examples use the same macOS host archive as Studio. The [shared workbench]
 
 | Example | What to try |
 |---|---|
-| [Dock and SplitView](examples/dock_demo/) | [Resize panes and move tabs between groups](docs/dock.md) |
-| [Workspace snapshots](examples/workspace_demo/) | [Restore a saved layout and window size](docs/workspace.md) |
-| [File tree](examples/files_demo/) | [Watch a directory and refresh its listing](docs/files.md) |
-| [Bounded streams](examples/streams_demo/) | [Pause and resume a stream across UTF-8 chunk boundaries](docs/streams.md) |
-| [Code editor](examples/editor_demo/) | [Edit MoonBit source and replace matches](docs/editor.md) |
 | [Terminal and PTY](examples/terminal_demo/) | [Run a shell with ANSI colors and scrollback](docs/terminal.md) |
 
 ### Run the shared workbench
@@ -438,11 +433,10 @@ moon test --target native --deny-warn platform/macos/files editor examples/studi
 python3 -B scripts/test_studio.py -v
 python3 scripts/check_apple_shared_purity.py --build-iossim
 python3 -m unittest -v bench.test_mac_logviewer bench.test_run_bench
-MTL_DEBUG_LAYER=1 moon test --target native -p z23cc/nativebit/examples/demo -p z23cc/nativebit/examples/workbench
+MTL_DEBUG_LAYER=1 moon test --target native -p z23cc/nativebit/platform/macos/metal_tests -p z23cc/nativebit/examples/peers -p z23cc/nativebit/examples/workbench
 moon build --target native --release --strip examples/workbench
 python3 bench/run_bench.py --mode ci --skip-wasm
 ./scripts/package_macos_app.sh --verify-reproducible
-moon run --target native --release examples/demo
 ```
 
 ### Windows x64

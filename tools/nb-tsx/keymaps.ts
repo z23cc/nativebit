@@ -7,6 +7,12 @@ export interface Keymap {
   bindings: { key: string; action: string }[];
 }
 
+/** A Keymap read from source, with where each binding's action is spelled. */
+export interface KeymapSite {
+  keymap: Keymap;
+  actionAt: number[];
+}
+
 // Matches `is_action_name` in runtime_abi.
 const actionName = /^[A-Za-z0-9_.:-]{1,128}$/;
 const modifiers = ["Mod", "Ctrl", "Alt", "Shift", "Meta"];
@@ -19,8 +25,15 @@ const namedKeys = new Set([
 export const shorthandActions = new Set([
   "submit_edit", "conflict_reload", "conflict_keep", "conflict_cancel", "replay_frozen", "reconcile_frozen",
 ]);
+/** `max_keymaps` in runtime_abi. */
+export const maxKeymaps = 256;
 
-/** The chord in canonical spelling, or the reason it is not one. */
+/**
+ * The chord in canonical spelling, or the reason it is not one. Matches
+ * `parse_key_spec` in runtime_abi: hosts report a printable key unshifted, so
+ * Shift reaches only a letter, or a digit beside Mod, Ctrl or Meta, and Alt
+ * only a letter or digit beside one of those.
+ */
 function canonicalChord(chord: string): string | { error: string } {
   const parts = chord.split("+");
   const key = parts.pop()!;
@@ -38,6 +51,25 @@ function canonicalChord(chord: string): string | { error: string } {
   if (key.length === 1 && key >= "!" && key <= "~" && key !== "+") base = key.toUpperCase();
   else if (namedKeys.has(key)) base = key;
   else return { error: `unknown key ${JSON.stringify(key)}` };
+  if (base.length === 1) {
+    const letter = base >= "A" && base <= "Z";
+    const digit = base >= "0" && base <= "9";
+    const command = mods.has("Mod") || mods.has("Ctrl") || mods.has("Meta");
+    if (mods.has("Shift") && !(letter || (digit && command))) {
+      return { error: "Shift takes a letter, or a digit beside Mod, Ctrl or Meta; hosts report the unshifted key" };
+    }
+    if (mods.has("Alt") && !((letter || digit) && command)) {
+      return { error: "Alt takes a letter or digit beside Mod, Ctrl or Meta; Option alone types another character" };
+    }
+  }
+  return [...modifiers.filter((m) => mods.has(m)), base].join("+");
+}
+
+/** A canonical chord with `Mod` read as `primary`, in canonical order. */
+function resolved(chord: string, primary: "Meta" | "Ctrl") {
+  const parts = chord.split("+");
+  const base = parts.pop()!;
+  const mods = new Set(parts.map((part) => part === "Mod" ? primary : part));
   return [...modifiers.filter((m) => mods.has(m)), base].join("+");
 }
 
@@ -62,13 +94,8 @@ function handlerShape(tokens: Token[]) {
   return inline || (tokens.length === 1 && first?.kind === "word");
 }
 
-/**
- * Reads a `<Keymap>` into its static table. `buttonActions` are the literal
- * `Button` actions of the same module: a Keymap without `onAction` dispatches
- * to them (or to a form shorthand), and one with `onAction` may not take them
- * over.
- */
-export function extractKeymap(parser: Parser, node: Element, buttonActions: ReadonlySet<string>): Keymap {
+/** Reads a `<Keymap>` into its static table. */
+export function extractKeymap(parser: Parser, node: Element): KeymapSite {
   for (const child of node.children) {
     if ("text" in child && !child.text.trim()) continue;
     if ("tokens" in child && child.tokens.length === 0) continue;
@@ -84,8 +111,10 @@ export function extractKeymap(parser: Parser, node: Element, buttonActions: Read
   }
   const bindings: Keymap["bindings"] = [];
   const keys: Token[] = [];
-  const actions: Token[] = [];
-  const seen = new Set<string>();
+  const actionAt: number[] = [];
+  // `Mod` is Meta on Apple platforms and Ctrl elsewhere: a chord may repeat
+  // under neither reading.
+  const seen = { Meta: new Set<string>(), Ctrl: new Set<string>() };
   let i = 1;
   while (i < tokens.length - 1) {
     const key = tokens[i]!;
@@ -102,46 +131,67 @@ export function extractKeymap(parser: Parser, node: Element, buttonActions: Read
     }
     const chord = canonicalChord(key.kind === "string" ? stringValue(key) : key.text);
     if (typeof chord !== "string") parser.fail(key.start, 303, `invalid key chord: ${chord.error}`);
-    if (seen.has(chord)) parser.fail(key.start, 303, `key chord ${chord} is bound twice`);
-    seen.add(chord);
+    for (const primary of ["Meta", "Ctrl"] as const) {
+      const as = resolved(chord, primary);
+      if (seen[primary].has(as)) {
+        parser.fail(key.start, 303, `key chord ${chord} is bound twice where Mod means ${primary}`);
+      }
+      seen[primary].add(as);
+    }
     const action = stringValue(value);
     if (!actionName.test(action)) parser.fail(value.start, 303, `invalid action name ${JSON.stringify(action)}`);
     bindings.push({ key: chord, action });
     keys.push(key);
-    actions.push(value);
+    actionAt.push(value.start);
     i += next?.text === "," ? 4 : 3;
   }
   if (bindings.length === 0) parser.fail(tokens[0]!.start, 303, "Keymap requires at least one binding");
   if (bindings.length > 64) parser.fail(keys[64]!.start, 303, "Keymap holds at most 64 bindings");
   const handler = props.get("onAction");
-  if (handler) {
-    if (!handlerShape(expressionTokens(handler))) {
-      parser.fail(handler.start, 304, "onAction must be an inline function or a function name");
-    }
-    for (const [n, binding] of bindings.entries()) {
-      if (buttonActions.has(binding.action)) {
-        parser.fail(actions[n]!.start, 304, `${binding.action} is a Button action; omit onAction to dispatch to it`);
-      }
-    }
-  } else {
-    for (const [n, binding] of bindings.entries()) {
-      if (!buttonActions.has(binding.action) && !shorthandActions.has(binding.action)) {
-        parser.fail(actions[n]!.start, 304,
-          `${binding.action} has no handler; add onAction or bind a Button action of this module`);
-      }
-    }
+  if (handler && !handlerShape(expressionTokens(handler))) {
+    parser.fail(handler.start, 304, "onAction must be an inline function or a function name");
   }
-  return { id: "km_" + fnv(JSON.stringify(bindings)), bindings };
+  return { keymap: { id: "km_" + fnv(JSON.stringify(bindings)), bindings }, actionAt };
 }
 
-/** The literal `action` of every Button in the module. */
-export function buttonActions(nodes: Iterable<Element>, tags: ReadonlyMap<number, string>) {
-  const out = new Set<string>();
+/**
+ * NBTSX-304: every action of the module has exactly one handler. A Button's
+ * or Keymap's `onAction` owns the names it handles, and no two may own one;
+ * a Button or Keymap without `onAction` dispatches to the owner of its name,
+ * or to a form shorthand.
+ */
+export function checkHandlers(parser: Parser, nodes: Iterable<Element>, tags: ReadonlyMap<number, string>,
+  keymaps: ReadonlyMap<number, KeymapSite>) {
+  const owners = new Map<string, number>();
+  const borrowers: [string, number][] = [];
+  const own = (action: string, at: number) => {
+    if (owners.has(action)) {
+      parser.fail(at, 304, `${action} already has an onAction in this module; one action takes one handler`);
+    }
+    owners.set(action, at);
+  };
   for (const node of nodes) {
-    if (tags.get(node.start) !== "Button") continue;
-    const action = node.props.find((prop) => prop.name === "action");
-    const value = action ? literal(action.value) : undefined;
-    if (typeof value === "string") out.add(value);
+    const handled = node.props.some((prop) => prop.name === "onAction");
+    const tag = tags.get(node.start);
+    if (tag === "Button") {
+      const prop = node.props.find((item) => item.name === "action");
+      const action = prop ? literal(prop.value) : undefined;
+      if (typeof action !== "string") continue;
+      if (handled) own(action, prop!.start);
+      else borrowers.push([action, prop!.start]);
+    } else if (tag === "Keymap") {
+      const { keymap, actionAt } = keymaps.get(node.start)!;
+      const names = new Set<string>();
+      for (const [n, binding] of keymap.bindings.entries()) {
+        if (!handled) borrowers.push([binding.action, actionAt[n]!]);
+        else if (!names.has(binding.action)) own(binding.action, actionAt[n]!);
+        names.add(binding.action);
+      }
+    }
   }
-  return out;
+  for (const [action, at] of borrowers) {
+    if (!owners.has(action) && !shorthandActions.has(action)) {
+      parser.fail(at, 304, `${action} has no handler; add onAction here or to a Button or Keymap of this module`);
+    }
+  }
 }

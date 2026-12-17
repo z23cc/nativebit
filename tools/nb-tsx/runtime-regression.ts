@@ -7,9 +7,14 @@ const keymapManifest = (action: string) => JSON.stringify({
   version: 1, contract_version: contract, templates: [],
   keymaps: [{ id: "test_keymap", bindings: [{ key: "Mod+K", action }] }],
 });
-const meta = JSON.stringify({
-  abi_version: 1, contract_version: contract, contract_sha256: "", platform: "headless",
-});
+// What `contract_meta_json` hands the bundle for a host that loaded `templates`.
+const metaFor = (templates: string) => {
+  const ids = (JSON.parse(templates).keymaps ?? []).map(({ id }: { id: string }) => id);
+  return JSON.stringify({
+    abi_version: 1, contract_version: contract, contract_sha256: "", platform: "headless",
+    ...(ids.length ? { keymaps: ids } : {}),
+  });
+};
 
 function equal(actual: unknown, expected: unknown, label: string) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -60,14 +65,14 @@ function fixture(component: NonNullable<Parameters<typeof createApp>[0]>, templa
     nb_rt_bind_focus_scope: () => 0,
     nb_rt_bind_keymap: () => ++next,
   };
-  equal(app.load(host, meta), 0, "load");
+  equal(app.load(host, metaFor(templates)), 0, "load");
   return { app, created, textUpdates, styleUpdates, visibility, forms, closed, submitted, frozen, status };
 }
 
 function textChildren() {
   const { app, created } = fixture(() => [
     jsx(Text, {}, "one", [null, [2, undefined, false, "three"]], true, 0),
-    jsx(Button, { action: "go" }, ["go", [false, 2, true]], "!"),
+    jsx(Button, { action: "go", onAction: () => {} }, ["go", [false, 2, true]], "!"),
     jsx(Text, { children: ["prop", [null, 3]] }),
   ]);
   equal(app.mount(1, 2), 0, "mount text children");
@@ -78,7 +83,7 @@ function textChildren() {
 function objectChildren() {
   for (const node of [
     jsx(Text, {}, [jsx(Box, {})]),
-    jsx(Button, { action: "go", label: "overridden" }, [jsx(Box, {})]),
+    jsx(Button, { action: "go", label: "overridden", onAction: () => {} }, [jsx(Box, {})]),
   ]) {
     const { app, created } = fixture(() => node);
     equal(app.mount(1, 2), -3, `reject JSX child of ${node.tag}`);
@@ -222,6 +227,61 @@ function keymapActions() {
   equal(app.close(), 0, "close");
 }
 
+const twoKeymaps = JSON.stringify({
+  version: 1, contract_version: contract, templates: [],
+  keymaps: [
+    { id: "km_left", bindings: [{ key: "F1", action: "run" }] },
+    { id: "km_right", bindings: [{ key: "F2", action: "run" }] },
+  ],
+});
+
+function actionOwners() {
+  const rivals = fixture(() => [
+    jsx(Keymap, { __nbKeymap: "km_left", onAction: () => {} }),
+    jsx(Keymap, { __nbKeymap: "km_right", onAction: () => {} }),
+  ], twoKeymaps);
+  equal(rivals.app.mount(1, 2), -3, "two handlers cannot own one action");
+  equal(rivals.app.dispatch("run", "", 1), -1, "the refused mount routes nothing");
+  equal(rivals.app.close(), 0, "close");
+
+  const calls: string[] = [];
+  const shared = (name: string) => { calls.push(name); };
+  const one = fixture(() => [
+    jsx(Keymap, { __nbKeymap: "km_left", onAction: shared }),
+    jsx(Keymap, { __nbKeymap: "km_right", onAction: shared }),
+    jsx(Button, { action: "run" }),
+  ], twoKeymaps);
+  equal(one.app.mount(1, 2), 0, "one handler may serve two keymaps and a Button");
+  equal(one.app.dispatch("run", "", 1), 0, "dispatch the shared handler");
+  equal(calls, ["run"], "the shared handler ran once");
+  equal(one.app.close(), 0, "close");
+
+  const orphan = fixture(() => jsx(Button, { action: "noop" }));
+  equal(orphan.app.mount(1, 2), -3, "a Button without any handler is refused");
+  equal(orphan.app.close(), 0, "close");
+
+  const order: string[] = [];
+  const borrowed = fixture(() => [
+    jsx(Button, { action: "save" }),
+    jsx(Button, { action: "save", onAction: () => { order.push("own"); } }),
+  ]);
+  equal(borrowed.app.mount(1, 2), 0, "a Button borrows a later handler");
+  equal(borrowed.app.dispatch("save", "", 1), 0, "dispatch the borrowed name");
+  equal(order, ["own"], "the borrower left the handler in place");
+  equal(borrowed.app.close(), 0, "close");
+}
+
+function keymapIdentity() {
+  for (const keymaps of [undefined, ["km_right", "km_left"], ["km_left"], ["km_left", "km_right", "km_extra"]]) {
+    const app = createApp(() => null, twoKeymaps, "");
+    const loaded = JSON.stringify({
+      abi_version: 1, contract_version: contract, contract_sha256: "", platform: "headless",
+      ...(keymaps ? { keymaps } : {}),
+    });
+    equal(app.load({} as Parameters<typeof app.load>[0], loaded), -5, `refuse host keymaps ${JSON.stringify(keymaps)}`);
+  }
+}
+
 function flushCascade() {
   const { app, textUpdates } = fixture(() => {
     const [a, setA] = createSignal(0);
@@ -246,7 +306,7 @@ function flushCascade() {
 
 export function verifyRuntimeRegression() {
   const failures: string[] = [];
-  for (const verify of [textChildren, objectChildren, signedKeys, cachedBindings, formVisibility, frozenActions, scopedActions, keymapActions, flushCascade]) {
+  for (const verify of [textChildren, objectChildren, signedKeys, cachedBindings, formVisibility, frozenActions, scopedActions, keymapActions, actionOwners, keymapIdentity, flushCascade]) {
     try {
       verify();
     } catch (error) {

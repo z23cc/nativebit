@@ -95,7 +95,8 @@ declare module "@nativebit/tsx" {
    * - `autoFocus`: whenever it turns true, the first visible focusable inside takes focus.
    * - `restoreFocus`: when it turns true the focused node is remembered; when it turns false
    *   with focus inside (or lost), focus goes back there.
-   * Tie the flags of a box inside `Show` to the same signal as `when`.
+   * A hidden box (inside `Show` while `when` is false) has no flags: hiding it hands focus
+   * back, and showing it again focuses inside.
    */
   export function FocusScope(props: NodeProps & {
     layout?: string;
@@ -109,11 +110,14 @@ declare module "@nativebit/tsx" {
    * chord to an action: `{ "Mod+S": "save", Escape: "close" }`. Chords are modifiers `Mod`
    * (Meta on Apple platforms, Ctrl elsewhere), `Ctrl`, `Alt`, `Shift`, `Meta`, then one
    * printable ASCII key or `Enter`, `Escape`, `Space`, `Backspace`, `Delete`, `Up`, `Down`,
-   * `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1`-`F12`.
+   * `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1`-`F12`. A printable key is
+   * the unshifted key: `Shift` takes a letter, or a digit beside `Mod`, `Ctrl` or `Meta`;
+   * `Alt` takes a letter or digit beside one of those.
    *
    * A hit calls `onAction` once with the action; keys are routed natively and never reach JS
-   * otherwise. Without `onAction`, each action must be a Button action of this module or a
-   * form shorthand such as `submit_edit`, and dispatches to that handler.
+   * otherwise, nor while the box is hidden. An action has one `onAction` per mount. Without
+   * `onAction`, each action dispatches to the Button or Keymap of this module that handles
+   * it, or to a form shorthand such as `submit_edit`.
    */
   // Values are typed loosely so the compiler reports a non-literal action (NBTSX-302) at its
   // own position; only string literals compile.

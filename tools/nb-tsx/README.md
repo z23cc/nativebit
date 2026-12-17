@@ -86,29 +86,40 @@ as `globalThis.__nbRowTemplatesJson`.
 - `FocusScope` is a box with `trap`, `autoFocus` and `restoreFocus` flags,
   each a literal or a signal getter. Turning `autoFocus` on moves focus to the
   first visible control inside. Turning `restoreFocus` off hands focus back to
-  the node that held it when it was turned on. Tie a scope inside `Show` to the
-  same signal as `when`. A trap also stops shortcut bubbling, so a trapped
-  scope carries its own `Keymap`.
+  the node that held it when it was turned on. A hidden scope, such as one
+  inside `Show` while `when` is false, has no flags: hiding it hands focus
+  back and showing it again focuses inside. A trap also stops shortcut
+  bubbling, so a trapped scope carries its own `Keymap`.
 - `Keymap` binds shortcuts to its parent node; at top level it binds to the
-  mount root, the only node reached while nothing has focus. Each node takes
-  one `Keymap`. `bindings` is an inline literal table from a chord to an action
-  name, such as `{ "Mod+S": "save", Escape: "close" }`. `Mod` means Meta on
-  Apple platforms and Ctrl elsewhere. The compiler moves the table into the
-  manifest's `keymaps`, and keys are routed natively. A hit calls `onAction`
-  once with the action. Without `onAction`, each action must be a `Button`
-  action of the same module or a form shorthand, and dispatches to it.
+  mount root, the only node reached while nothing has focus. Each element
+  takes one `Keymap`. `bindings` is an inline literal table from a chord to an
+  action name, such as `{ "Mod+S": "save", Escape: "close" }`. `Mod` means
+  Meta on Apple platforms and Ctrl elsewhere; a table may not repeat a chord
+  under either reading. Hosts report a printable key unshifted, so `Shift`
+  takes a letter, or a digit beside `Mod`, `Ctrl` or `Meta`, and `Alt` takes a
+  letter or digit beside one of those. The compiler moves the table into the
+  manifest's `keymaps`, and keys are routed natively. A hidden keymap answers
+  no key. A hit calls `onAction` once with the action.
+- An action has one handler per mount. A `Button`'s or `Keymap`'s `onAction`
+  owns the names it handles, and no two may own one. A `Button` or `Keymap`
+  without `onAction` dispatches each name to its owner in the same module, or
+  to a form shorthand.
+- Import the runtime by name. Namespace and default imports, re-exports and
+  `import()` of `@nativebit/tsx` are rejected.
 
 The static gate reports file, line, and column for managed-field controls
 (`NBTSX-101`), dynamic pointers (`102`), dynamic list rendering (`201`),
 invalid or secret row slots (`202`), unsupported escape hatches (`301`),
-non-literal keymap tables (`302`), invalid chords or action names (`303`),
-and keymap actions without a handler (`304`).
+non-literal keymap tables (`302`), invalid chords, action names or table
+counts (`303`), and actions without exactly one handler (`304`).
 
 ## Embedding
 
 The lifecycle exposes `load`, `mount`, `dispatch`, `flush`, `drain`,
 `dispose`, and `close`. Pass the frozen ABI v1 metadata JSON to `load`
-with `abi_version`, `contract_version`, `contract_sha256`, and `platform`.
+with `abi_version`, `contract_version`, `contract_sha256`, and `platform`,
+plus `keymaps`, the ids of the keymap tables the host loaded, in order, when
+there are any. `load` returns `-5` unless they match the bundle's manifest.
 The embedding host resolves accepted-frame actions and owns the job queue
 and generation checks. An action name belongs to one mounted scope at a
 time. The compiler runtime rejects a mount that would claim a name already

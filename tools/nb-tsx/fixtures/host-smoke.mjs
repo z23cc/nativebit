@@ -93,8 +93,14 @@ const host = {
 };
 const focusFlags = () => calls.filter(([op]) => op === "focus").map((call) => call[3]);
 
-const meta = { abi_version: 1, contract_version: "taskdesk@0.1.0", contract_sha256: hash, platform: "headless" };
-for (const bad of [{ abi_version: 2 }, { contract_version: "other@1" }, { contract_sha256: "bad" }]) {
+const meta = {
+  abi_version: 1, contract_version: "taskdesk@0.1.0", contract_sha256: hash, platform: "headless",
+  keymaps: keymaps.map(({ id }) => id),
+};
+// The host must have loaded this bundle's keymap tables, in this order.
+const reordered = [...meta.keymaps].reverse();
+for (const bad of [{ abi_version: 2 }, { contract_version: "other@1" }, { contract_sha256: "bad" },
+  { keymaps: undefined }, { keymaps: reordered }, { keymaps: meta.keymaps.slice(1) }]) {
   assert.equal(app.load(host, JSON.stringify({ ...meta, ...bad })), -5);
 }
 assert.equal(app.load(host, JSON.stringify(meta)), 0);

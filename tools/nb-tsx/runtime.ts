@@ -63,16 +63,22 @@ interface Props {
 
 interface Node { tag: string; props: Props; children: Child[] }
 interface Effect { run(): void; invalidate(): void; subscriptions: Set<Set<Effect>> }
+/** What answers an action name: script's own handler, or a fallback. */
+interface Route { action: Action; own: boolean }
 interface Scope {
-  actions: Map<string, Action>;
-  registerAction(name: string, action: Action): void;
+  actions: Map<string, Route>;
+  /**
+   * Gives `name` a route. An own handler (an `onAction`) replaces a fallback,
+   * never another own handler: one name has one handler per mount.
+   */
+  registerAction(name: string, action: Action, own: boolean): void;
   forms: Set<Form>;
   namedForms: Map<string, Form>;
   effects: Set<Effect>;
   dirty: Set<Effect>;
   statusEffects: Set<() => void>;
-  /** Keymap actions that dispatch to a Button's or a form's handler. */
-  keymapActions: string[];
+  /** Names a Button or Keymap without `onAction` dispatches to another handler. */
+  borrowed: string[];
   nextKey: number;
 }
 
@@ -362,7 +368,7 @@ function mountTree(child: Child, root: number, parent: number, tables: Tables) {
     case "VirtualList": {
       const id = props.templateId ?? props.id!;
       const action = tables.templates.get(id);
-      if (action) scope.registerAction(action, props.onAction ?? (() => {}));
+      if (action) scope.registerAction(action, props.onAction ?? (() => {}), props.onAction !== undefined);
       const list = handle(host.nb_rt_mount_vlist(root, parent, lo, hi, id, props.viewportHeight ?? props.rowHeight!));
       if (props.source !== undefined) valueBinding(scope, props.source, (value) => {
         if (typeof value === "number" || typeof value === "boolean") {
@@ -389,8 +395,8 @@ function mountTree(child: Child, root: number, parent: number, tables: Tables) {
       if (!table) throw new HostFailure(-3);
       handle(host.nb_rt_bind_keymap(root, parent, table.index));
       const onAction = props.onAction;
-      if (onAction) for (const name of table.actions) scope.registerAction(name, onAction);
-      else scope.keymapActions.push(...table.actions);
+      if (onAction) for (const name of table.actions) scope.registerAction(name, onAction, true);
+      else scope.borrowed.push(...table.actions);
       return;
     }
     case "FocusScope": {
@@ -410,7 +416,8 @@ function mountTree(child: Child, root: number, parent: number, tables: Tables) {
       let node: number;
       const style = mountValue(scope, props.styleId ?? 0, (value) => check(host.nb_rt_set_style(node, value)));
       if (tag === "Button") {
-        scope.registerAction(props.action!, props.onAction ?? shorthand(props.action!));
+        if (props.onAction) scope.registerAction(props.action!, props.onAction, true);
+        else scope.borrowed.push(props.action!);
       }
       if (tag === "Text" || tag === "Button") {
         const fallback = textChildren(children.length ? children : props.children);
@@ -437,7 +444,7 @@ function clearScope(scope: Scope, host: Host) {
   scope.effects.clear();
   scope.dirty.clear();
   scope.statusEffects.clear();
-  scope.keymapActions.length = 0;
+  scope.borrowed.length = 0;
   scope.namedForms.clear();
   let result = 0;
   for (const form of scope.forms) {
@@ -506,6 +513,12 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
           !["macos", "web", "headless"].includes(meta.platform) ||
           typeof meta.contract_sha256 !== "string" ||
           (hash && meta.contract_sha256 && hash !== meta.contract_sha256)) return -5;
+        // Keymaps are bound by index into this bundle's manifest; the host must
+        // have loaded the same tables in the same order.
+        const loaded: unknown = meta.keymaps ?? [];
+        const ids = [...keymaps.keys()];
+        if (!Array.isArray(loaded) || loaded.length !== ids.length ||
+          loaded.some((id, i) => id !== ids[i])) return -5;
       } catch {
         return -5;
       }
@@ -519,19 +532,22 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
       if (scopes.has(root) || root <= 0 || parent <= 0) return -3;
       const scope: Scope = {
         actions: new Map(), forms: new Set(), namedForms: new Map(),
-        effects: new Set(), dirty: new Set(), statusEffects: new Set(), keymapActions: [], nextKey: 0,
-        registerAction(name, action) {
+        effects: new Set(), dirty: new Set(), statusEffects: new Set(), borrowed: [], nextKey: 0,
+        registerAction(name, action, own) {
           // The host passes a frame generation without a scope handle.
           if (actionScopes.has(name)) throw new HostFailure(-3);
-          scope.actions.set(name, action);
+          const previous = scope.actions.get(name);
+          if (previous?.own && own && previous.action !== action) throw new HostFailure(-3);
+          if (!previous || (own && !previous.own)) scope.actions.set(name, { action, own });
         },
       };
       const result = run(scope, "mount", () => {
         mountTree(setup(), root, parent, tables);
-        for (const name of scope.keymapActions) {
+        // A borrowed name needs a handler of this mount, or a form shorthand.
+        for (const name of scope.borrowed) {
           if (scope.actions.has(name)) continue;
           if (!shorthands.has(name)) throw new HostFailure(-3);
-          scope.registerAction(name, shorthand(name));
+          scope.registerAction(name, shorthand(name), false);
         }
         for (const update of scope.statusEffects) update();
       });
@@ -544,7 +560,7 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
     dispatch(actionName: string, payload: string, generation: number) {
       if (phase) return -6;
       const scope = actionScopes.get(actionName);
-      const action = scope?.actions.get(actionName);
+      const action = scope?.actions.get(actionName)?.action;
       return scope && action ? run(scope, "action", () => action(actionName, payload, generation)) : -1;
     },
     flush() {

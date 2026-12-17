@@ -139,6 +139,17 @@ const literalActionMutation = {
   file: "keymaps.ts", from: 'dynamic(parser, value?.start ?? key.start, "an action that is not a string literal");',
   to: "break;",
 };
+const borrowerMutation = {
+  file: "keymaps.ts", from: "if (!owners.has(action) && !shorthandActions.has(action)) {",
+  to: "if (Boolean(false) && !owners.has(action) && !shorthandActions.has(action)) {",
+};
+const ownerMutation = {
+  file: "keymaps.ts", from: "if (owners.has(action)) {", to: "if (Boolean(false) && owners.has(action)) {",
+};
+// Distinct one-binding tables: with the slice's two before them, the last is
+// the 257th.
+const manyKeymaps = ["Mod+", "Ctrl+", "Meta+", "Mod+Alt+", "Ctrl+Alt+", "Meta+Alt+", "Mod+Shift+", "Ctrl+Shift+"]
+  .flatMap((mods) => [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"].map((key) => mods + key)).slice(0, 255);
 const negative: Case[] = [
   {
     code: 401, from: title, to: 'pointer="/audit_note" widget="text"', marker: "pointer=",
@@ -223,17 +234,66 @@ const negative: Case[] = [
   },
   {
     code: 304, from: '"Mod+S": "submit_edit"', to: '"Mod+S": "no_such_action"', marker: '"no_such_action"',
+    mutation: borrowerMutation,
+  },
+  {
+    code: 304, from: '<Button action="palette_run" label="Run" onAction={() => setPaletteOpen(false)} />',
+    to: '<Button action="palette_run" label="Run" />', marker: 'action="palette_run"',
+    mutation: borrowerMutation,
+  },
+  {
+    code: 304, from: 'F6: "toggle_zone"', to: 'F6: "stress"', marker: 'action="stress"',
+    mutation: ownerMutation,
+  },
+  {
+    code: 304, from: '{ Escape: "close_palette" }', to: '{ Escape: "close_palette", F7: "toggle_zone" }',
+    marker: '"toggle_zone" }', after: "<FocusScope trap=",
+    mutation: ownerMutation,
+  },
+  {
+    code: 303, from: '"Mod+Shift+X": "stress"', to: '"Ctrl+S": "stress"', marker: '"Ctrl+S"',
+    mutation: { file: "keymaps.ts", from: "const as = resolved(chord, primary);", to: "const as = chord;" },
+  },
+  {
+    code: 303, from: '"Mod+Shift+X"', to: '"Shift+1"', marker: '"Shift+1"',
     mutation: {
-      file: "keymaps.ts", from: "if (!buttonActions.has(binding.action) && !shorthandActions.has(binding.action))",
-      to: "if (Boolean(false) && !buttonActions.has(binding.action) && !shorthandActions.has(binding.action))",
+      file: "keymaps.ts", from: 'if (mods.has("Shift") && !(letter || (digit && command))) {',
+      to: 'if (Boolean(false) && mods.has("Shift") && !(letter || (digit && command))) {',
     },
   },
   {
-    code: 304, from: 'F6: "toggle_zone"', to: 'F6: "stress"', marker: '"stress" }',
+    code: 303, from: '"Mod+Shift+X"', to: '"Alt+X"', marker: '"Alt+X"',
     mutation: {
-      file: "keymaps.ts", from: "if (buttonActions.has(binding.action))",
-      to: "if (Boolean(false) && buttonActions.has(binding.action))",
+      file: "keymaps.ts", from: 'if (mods.has("Alt") && !((letter || digit) && command)) {',
+      to: 'if (Boolean(false) && mods.has("Alt") && !((letter || digit) && command)) {',
     },
+  },
+  {
+    code: 303, from: '<Keymap bindings={{ Escape: "close_palette" }} onAction={() => setPaletteOpen(false)} />',
+    to: '<Keymap bindings={{ Escape: "close_palette" }} onAction={() => setPaletteOpen(false)} />' +
+      '<Keymap bindings={{ F9: "close_palette" }} />',
+    marker: "<Keymap bindings={{ F9",
+    mutation: { file: "emitter.ts", from: "if (nested.length > 1) {", to: "if (Boolean(false)) {" },
+  },
+  {
+    code: 303, from: "<Text text={selectedId} />",
+    to: "<Text text={selectedId} />" + manyKeymaps.map((chord) =>
+      `<Box><Keymap bindings={{ "${chord}": "submit_edit" }} /></Box>`).join(""),
+    marker: `<Keymap bindings={{ "${manyKeymaps.at(-1)}"`,
+    mutation: { file: "emitter.ts", from: "if (!previous && keymaps.size >= maxKeymaps) {", to: "if (Boolean(false)) {" },
+  },
+  {
+    code: 301, from: 'import type * as Native from "@nativebit/tsx";',
+    to: 'import type * as Native from "@nativebit/tsx";\nimport * as nb from "@nativebit/tsx";\nvoid nb;',
+    marker: "import * as nb",
+    mutation: {
+      file: "emitter.ts", from: 'if (clause[0]?.text !== "{" || clause.at(-1)?.text !== "}") {',
+      to: "if (Boolean(false)) {",
+    },
+  },
+  {
+    code: 301, from: "void [pointer, makeSource];", to: 'void [pointer, makeSource, import("@nativebit/tsx")];',
+    marker: 'import("@nativebit',
   },
   {
     code: 401, from: "onAction={(action) => {", to: 'onAction={(action: "open_palette") => {',
@@ -248,7 +308,7 @@ const negative: Case[] = [
   {
     code: 303, from: '"Mod+Shift+X"', to: '"Mod+s"', marker: '"Mod+s"',
     mutation: {
-      file: "keymaps.ts", from: "if (seen.has(chord))", to: "if (Boolean(false) && seen.has(chord))",
+      file: "keymaps.ts", from: "if (seen[primary].has(as)) {", to: "if (Boolean(false) && seen[primary].has(as)) {",
     },
   },
   {
@@ -260,8 +320,8 @@ const negative: Case[] = [
     to: 'Escape: "close_palette" }} onAction={paletteOpen() ? () => setPaletteOpen(false) : () => {}}',
     marker: "onAction=", after: '<Keymap bindings={{ Escape:',
     mutation: {
-      file: "keymaps.ts", from: "if (!handlerShape(expressionTokens(handler)))",
-      to: "if (Boolean(false) && !handlerShape(expressionTokens(handler)))",
+      file: "keymaps.ts", from: "if (handler && !handlerShape(expressionTokens(handler)))",
+      to: "if (Boolean(false) && handler && !handlerShape(expressionTokens(handler)))",
     },
   },
 ];

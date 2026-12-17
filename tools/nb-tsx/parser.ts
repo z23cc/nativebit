@@ -309,8 +309,9 @@ export class Parser {
 
 export function stringValue(token: Token): string {
   // Decode JS literals without evaluating source. Bun check has already validated the escapes.
+  // Only lowercase `u` and `x` start a code point; `\U0061` is `U0061`.
   return token.text.slice(1, -1).replace(
-    /\\(?:u\{([a-f\d]+)\}|u([a-f\d]{4})|x([a-f\d]{2})|(\r\n|[\s\S]))/gi,
+    /\\(?:u\{([a-fA-F\d]+)\}|u([a-fA-F\d]{4})|x([a-fA-F\d]{2})|(\r\n|[\s\S]))/g,
     (_match, wide: string | undefined, unicode: string | undefined,
       hex: string | undefined, simple: string | undefined) => {
       const digits = wide ?? unicode ?? hex;

@@ -3,8 +3,8 @@ import { validateList } from "./list-analysis.ts";
 import type { Contract } from "./contract.ts";
 import { jsxText, literal, stringValue } from "./parser.ts";
 import type { Element, Parser, Prop, Token } from "./parser.ts";
-import { buttonActions, extractKeymap } from "./keymaps.ts";
-import type { Keymap } from "./keymaps.ts";
+import { checkHandlers, extractKeymap, maxKeymaps } from "./keymaps.ts";
+import type { Keymap, KeymapSite } from "./keymaps.ts";
 import { expressionTokens, extractTemplate } from "./templates.ts";
 import type { Template } from "./templates.ts";
 
@@ -36,6 +36,40 @@ function runtimeImports(tokens: Token[]) {
     i = end + 2;
   }
   return { bindings, importSpecifiers };
+}
+
+/**
+ * The static checks see the runtime's primitives only through named imports.
+ * A namespace or default import, a re-export or a dynamic import would let
+ * `nb.Keymap({...})` and the like reach the runtime unchecked.
+ */
+function auditRuntimeImports(parser: Parser) {
+  const tokens = parser.tokens;
+  const runtimePath = (token: Token | undefined) => token?.kind === "string" && stringValue(token) === runtime;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.text !== "import" && token.text !== "export") continue;
+    const previous = tokens[i - 1]?.text;
+    if (previous === "." || previous === "?.") continue;
+    if (token.text === "import" && tokens[i + 1]?.text === "(") {
+      if (runtimePath(tokens[i + 2]) && previous !== "typeof") {
+        parser.fail(token.start, 301, `${runtime} cannot be imported dynamically; import its exports by name`);
+      }
+      continue;
+    }
+    if (tokens[i + 1]?.text === "type") continue;
+    let from = i + 1;
+    while (from < tokens.length && from < i + 256 && tokens[from]!.text !== "from" &&
+      tokens[from]!.text !== ";" && tokens[from]!.kind !== "string") from++;
+    if (tokens[from]?.text !== "from" || !runtimePath(tokens[from + 1])) continue;
+    const clause = tokens.slice(i + 1, from);
+    if (token.text === "export") {
+      parser.fail(token.start, 301, `${runtime} cannot be re-exported; import its exports by name`);
+    }
+    if (clause[0]?.text !== "{" || clause.at(-1)?.text !== "}") {
+      parser.fail(token.start, 301, `import ${runtime} by name, as in import { Keymap } from "${runtime}"`);
+    }
+  }
 }
 
 export interface Tables {
@@ -109,23 +143,35 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
     }
   }
   const keymapIds = new Map<number, string>();
+  const sites = new Map<number, KeymapSite>();
   const nodes = [...parser.elements.values()].sort((a, b) => a.start - b.start);
-  const actions = buttonActions(nodes, tags);
   for (const node of nodes) {
+    // Each Keymap binds to the element around it, and a node takes one.
+    const nested = node.children.filter((child) => "tag" in child && tags.get(child.start) === "Keymap");
+    if (nested.length > 1) {
+      parser.fail(nested[1]!.start, 303, "an element takes one Keymap; merge the bindings into one table");
+    }
     if (tags.get(node.start) !== "Keymap") continue;
-    const keymap = extractKeymap(parser, node, actions);
+    const site = extractKeymap(parser, node);
+    const { keymap } = site;
     const previous = keymaps.get(keymap.id);
     if (previous && JSON.stringify(previous) !== JSON.stringify(keymap)) {
       parser.fail(node.start, 303, `keymap ID collision ${keymap.id}`);
     }
+    if (!previous && keymaps.size >= maxKeymaps) {
+      parser.fail(node.start, 303, `an app holds at most ${maxKeymaps} distinct Keymap tables`);
+    }
     keymaps.set(keymap.id, keymap);
     keymapIds.set(node.start, keymap.id);
+    sites.set(node.start, site);
   }
+  checkHandlers(parser, nodes, tags, sites);
   return { tags, keymapIds };
 }
 
 export function lower(parser: Parser, contract: Contract, tables: Tables): string {
   parser.auditTypeSyntax();
+  auditRuntimeImports(parser);
   const { tags, keymapIds } = validate(parser, runtimeImports(parser.tokens), contract, tables);
   if (tags.size === 0) return parser.source;
   // Keep the synthetic binding distinct even from source identifiers written with escapes.

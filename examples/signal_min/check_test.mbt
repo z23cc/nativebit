@@ -140,3 +140,35 @@ test "a window that asks to retry frames gets them again after idling, with the 
   assert_eq(app.host().close(), 0)
   assert_eq(report.digest(), @signal_min.expected_digest)
 }
+
+///|
+test "the digest keeps text that is drawn while its node is hidden from input and AX" {
+  // `set_hidden` withdraws input and AX only; the text is still painted, so a user sees it.
+  let driver = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=300.0,
+    viewport_h=200.0,
+  )
+  let root = driver
+    .mount_root(
+      1UL,
+      layout=@engine.LayoutStyle::default().with_w(Pt(300.0)).with_h(Pt(200.0)),
+    )
+    .unwrap()
+  let scope = driver.root_scope()
+  let note = @signal.NodeHandle::text(
+    scope,
+    driver.scene(),
+    2UL,
+    "Drawn while hidden",
+    layout=@engine.LayoutStyle::default().with_h(Pt(20.0)),
+  )
+  assert_true(root.append(note))
+  assert_true(driver.set_hidden(note, true))
+  assert_true(
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+  )
+  let digest = @signal_min.check_digest(driver, FixedArray::make(0, b'\x00'))
+  assert_true(digest.contains("  Text \"Drawn while hidden\"\n"))
+  assert_true(digest.contains("[visible]\nDrawn while hidden\n"))
+}

@@ -18,6 +18,8 @@ pub let check_width_pt : Int32
 
 pub let contract_version : String
 
+pub let error_text : String
+
 pub let expected_digest : String
 
 pub let key_button : UInt64

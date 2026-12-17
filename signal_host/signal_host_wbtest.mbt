@@ -534,7 +534,14 @@ test "SignalHost idles once settled and does not remount a failed bundle" {
     expire: false,
   }
   let broken = SignalHost::new(host, win)
+  broken.check_mount()
   assert_eq(broken.step(shaper), -3)
+  let failed = try broken.check_mount() catch {
+    MountFailed(code) => code
+  } noraise {
+    _ => 0
+  }
+  assert_eq(failed, -3)
   broken.handle_events([Signal(1U, 0UL, WindowExposed)])
   assert_eq(broken.step(shaper), -3)
   assert_eq(bundle.mounts, 1)

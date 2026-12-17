@@ -11,11 +11,15 @@ import {
 // Values
 
 // Errors
+pub(all) suberror SignalRunError {
+  MountFailed(Int32)
+}
 
 // Types and methods
 pub struct SignalHost {
   // private fields
 }
+pub fn SignalHost::check_mount(Self) -> Unit raise SignalRunError
 pub fn SignalHost::exit_requested(Self) -> Bool
 pub fn SignalHost::handle_events(Self, Array[@engine.HostEvent]) -> Unit
 pub fn SignalHost::host(Self) -> @runtime_abi.RuntimeHost

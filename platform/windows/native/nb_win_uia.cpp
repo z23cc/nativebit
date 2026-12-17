@@ -1,4 +1,4 @@
-// Windows x64 host (Lane B): on-demand UI Automation bridge for NBAX v1/v2/v3/v4 snapshots.
+// Windows x64 host (Lane B): on-demand UI Automation bridge for NBAX v1..v5 snapshots.
 // WM_GETOBJECT -> IRawElementProviderFragmentRoot; strict NBAX validation into an immutable
 // snapshot; publish stages a candidate that is committed only once its frame is Accepted;
 // wrappers are bound to (window_gen, epoch, packed_id) and turn stale with
@@ -66,6 +66,8 @@ struct NbAxNode {
 
 struct NbAxSnapshot {
   uint32_t rev = 0U;
+  // Wire version of the packet. Validity is reported only for v5, the first version that can say it.
+  uint16_t version = 0U;
   int32_t focused_idx = -1;
   // What UIA reports as focused: the active option of the focused, expanded ComboBox's popup,
   // else focused_idx. Keyboard focus stays on the ComboBox.
@@ -231,6 +233,22 @@ long nb_control_type(uint32_t role) {
 
 bool nb_is_invalid(const NbAxNode &n) {
   return (n.flags & NB_AX_NODE_FLAG_INVALID) != 0U && nb_ax_role_allows_invalid(n.role);
+}
+
+// Whether IsDataValidForForm applies. Before v5 a packet cannot carry validity at all, so the
+// property stays unsupported rather than claiming the control is valid.
+bool nb_reports_validity(const NbAxSnapshot &snap, const NbAxNode &n) {
+  return snap.version >= NB_AX_VERSION_V5 && nb_ax_role_allows_invalid(n.role);
+}
+
+// The nodes DescribedBy names: the Tooltip, then the first ErrorMessage while invalid.
+std::vector<uint64_t> nb_described_by(const NbAxSnapshot &snap, const NbAxNode &n) {
+  std::vector<uint64_t> out;
+  if (n.tooltip >= 0) out.push_back(snap.nodes[static_cast<size_t>(n.tooltip)].packed_id);
+  if (nb_is_invalid(n) && n.error_message >= 0) {
+    out.push_back(snap.nodes[static_cast<size_t>(n.error_message)].packed_id);
+  }
+  return out;
 }
 
 // What a control's HelpText reads, as macOS AXHelp does: its Tooltip, then the reason its value
@@ -468,11 +486,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       // The owner of a Tooltip is described by it, and an invalid control by its first
       // ErrorMessage; each clears once the describing node, its relation or the INVALID bit goes.
       case UIA_DescribedByPropertyId: {
-        std::vector<uint64_t> described;
-        if (n.tooltip >= 0) described.push_back(snap->nodes[static_cast<size_t>(n.tooltip)].packed_id);
-        if (nb_is_invalid(n) && n.error_message >= 0) {
-          described.push_back(snap->nodes[static_cast<size_t>(n.error_message)].packed_id);
-        }
+        const std::vector<uint64_t> described = nb_described_by(*snap, n);
         if (!described.empty()) {
           SAFEARRAY *sa = nullptr;
           const HRESULT ahr = ProviderArray(described, &sa);
@@ -491,7 +505,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       }
       // aria-invalid: only a control whose value can be rejected reports validity.
       case UIA_IsDataValidForFormPropertyId:
-        if (nb_ax_role_allows_invalid(n.role)) SetBool(pRetVal, !nb_is_invalid(n));
+        if (nb_reports_validity(*snap, n)) SetBool(pRetVal, !nb_is_invalid(n));
         break;
       case UIA_LiveSettingPropertyId:
         if (n.role == NB_AX_ROLE_STATUS) {
@@ -925,11 +939,23 @@ struct NbValueChange {
   std::shared_ptr<const std::vector<uint16_t>> after;
 };
 
+// A node whose HelpText or DescribedBy targets changed while it kept its packed ID and role, e.g.
+// a still-invalid field whose ErrorMessage was reworded or unlinked.
+struct NbHelpChange {
+  uint64_t packed_id;
+  bool help_changed;
+  std::vector<uint16_t> help_before;
+  std::vector<uint16_t> help_after;
+  bool described_changed;
+  std::vector<uint64_t> described_after;
+};
+
 struct NbNotify {
   bool focus = false;
   bool structure = false;
   std::vector<NbStateChange> states;
   std::vector<NbValueChange> values;
+  std::vector<NbHelpChange> helps;
   // Status to announce through LiveRegionChanged, or 0.
   uint64_t status_pk = 0ULL;
 };
@@ -959,16 +985,30 @@ bool nb_state_on(const NbAxNode &n, PATTERNID pattern) {
 }
 
 // Choice nodes present in both snapshots with the same role whose pattern state flipped,
-// ComboBoxes whose value text changed, and controls whose validity flipped.
+// ComboBoxes whose value text changed, controls whose validity flipped, and nodes whose HelpText
+// or DescribedBy targets changed.
 void nb_diff_states(const NbAxSnapshot *prev, const NbAxSnapshot &next, NbNotify *out) {
   if (prev == nullptr) return;
   for (const NbAxNode &b : next.nodes) {
-    if (nb_ax_role_allows_invalid(b.role)) {
-      auto it = prev->index.find(b.packed_id);
-      if (it != prev->index.end()) {
-        const NbAxNode &a = prev->nodes[static_cast<size_t>(it->second)];
-        if (a.role == b.role && nb_is_invalid(a) != nb_is_invalid(b)) {
+    auto same = prev->index.find(b.packed_id);
+    if (same != prev->index.end()) {
+      const NbAxNode &a = prev->nodes[static_cast<size_t>(same->second)];
+      if (a.role == b.role) {
+        if (nb_reports_validity(next, b) && nb_is_invalid(a) != nb_is_invalid(b)) {
           out->states.push_back(NbStateChange{b.packed_id, 0, nb_is_invalid(b)});
+        }
+        // Like validity, these events are v5 semantics; older packets keep their old silence.
+        if (next.version >= NB_AX_VERSION_V5) {
+          std::vector<uint16_t> help_before = nb_help_text(*prev, a);
+          std::vector<uint16_t> help_after = nb_help_text(next, b);
+          std::vector<uint64_t> described_after = nb_described_by(next, b);
+          const bool help_changed = help_before != help_after;
+          const bool described_changed = nb_described_by(*prev, a) != described_after;
+          if (help_changed || described_changed) {
+            out->helps.push_back(NbHelpChange{b.packed_id, help_changed, std::move(help_before),
+                                              std::move(help_after), described_changed,
+                                              std::move(described_after)});
+          }
         }
       }
     }
@@ -1047,7 +1087,10 @@ BSTR nb_value_bstr(const std::shared_ptr<const std::vector<uint16_t>> &v) {
 }
 
 void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const NbNotify &n) {
-  if (!n.focus && !n.structure && n.states.empty() && n.values.empty() && n.status_pk == 0ULL) return;
+  if (!n.focus && !n.structure && n.states.empty() && n.values.empty() && n.helps.empty() &&
+      n.status_pk == 0ULL) {
+    return;
+  }
   HWND hwnd = nullptr;
   uint64_t focus_pk = 0ULL;
   uint32_t epoch = 0U;
@@ -1055,6 +1098,9 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
     NbWinSrwWriteGuard g(&sh->lock);
     sh->notifications_raised += (n.focus ? 1 : 0) + (n.structure ? 1 : 0) + (n.status_pk != 0ULL ? 1 : 0) +
                                 static_cast<int32_t>(n.states.size() + n.values.size());
+    for (const NbHelpChange &c : n.helps) {
+      sh->notifications_raised += (c.help_changed ? 1 : 0) + (c.described_changed ? 1 : 0);
+    }
     hwnd = sh->hwnd;
     epoch = sh->epoch;
     if (sh->committed && sh->committed->effective_focus_idx >= 0) {
@@ -1113,6 +1159,44 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
     (void)VariantClear(&after);
     p->Release();
   }
+  for (const NbHelpChange &c : n.helps) {
+    NbUiaProvider *p = new NbUiaProvider(sh, epoch, c.packed_id);
+    IRawElementProviderSimple *simple = static_cast<IRawElementProviderSimple *>(p);
+    if (c.help_changed) {
+      VARIANT before;
+      VARIANT after;
+      VariantInit(&before);
+      VariantInit(&after);
+      before.vt = after.vt = VT_BSTR;
+      before.bstrVal = SysAllocStringLen(
+          reinterpret_cast<const OLECHAR *>(c.help_before.data()), static_cast<UINT>(c.help_before.size()));
+      after.bstrVal = SysAllocStringLen(
+          reinterpret_cast<const OLECHAR *>(c.help_after.data()), static_cast<UINT>(c.help_after.size()));
+      (void)UiaRaiseAutomationPropertyChangedEvent(simple, UIA_HelpTextPropertyId, before, after);
+      (void)VariantClear(&before);
+      (void)VariantClear(&after);
+    }
+    if (c.described_changed) {
+      // The old targets may be gone; clients re-read the property from the new array.
+      VARIANT before;
+      VARIANT after;
+      VariantInit(&before);
+      VariantInit(&after);
+      SAFEARRAY *sa = SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(c.described_after.size()));
+      if (sa != nullptr) {
+        for (LONG i = 0; i < static_cast<LONG>(c.described_after.size()); i++) {
+          NbUiaProvider *t = new NbUiaProvider(sh, epoch, c.described_after[static_cast<size_t>(i)]);
+          (void)SafeArrayPutElement(sa, &i, static_cast<IUnknown *>(static_cast<IRawElementProviderSimple *>(t)));
+          t->Release();
+        }
+        after.vt = VT_UNKNOWN | VT_ARRAY;
+        after.parray = sa;
+      }
+      (void)UiaRaiseAutomationPropertyChangedEvent(simple, UIA_DescribedByPropertyId, before, after);
+      (void)VariantClear(&after);
+    }
+    p->Release();
+  }
   if (n.status_pk != 0ULL) {
     NbUiaProvider *p = new NbUiaProvider(sh, epoch, n.status_pk);
     (void)UiaRaiseAutomationEvent(static_cast<IRawElementProviderSimple *>(p), UIA_LiveRegionChangedEventId);
@@ -1169,6 +1253,7 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
   const uint8_t *pool = bytes + hdr.str_pool_off;
   auto snap = std::make_shared<NbAxSnapshot>();
   snap->rev = rev;
+  snap->version = hdr.version;
   snap->focused_idx = hdr.focused_idx;
   snap->nodes.resize(hdr.node_count);
   snap->index.reserve(hdr.node_count);

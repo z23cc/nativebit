@@ -1,0 +1,29 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/windows/api_check"
+
+import {
+  "z23cc/nativebit/platform/windows/core",
+}
+
+// Values
+pub fn catch_core_error() -> Int32
+
+pub fn core_spec() -> @core.WindowSpec
+
+pub fn host_error_type_directed(@core.HostError) -> Int32
+
+pub fn host_error_type_qualified(@core.HostError) -> Int32
+
+pub fn same_types(@core.WindowRole, @core.DomainPolicy, @core.SurfaceStorageMode, @core.HostError) -> (@core.WindowRole, @core.DomainPolicy, @core.SurfaceStorageMode, @core.HostError)
+
+pub fn type_directed() -> (Array[@core.WindowRole], Array[@core.DomainPolicy], Array[@core.SurfaceStorageMode])
+
+pub fn type_qualified() -> (Array[@core.WindowRole], Array[@core.DomainPolicy], Array[@core.SurfaceStorageMode])
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

@@ -159,6 +159,7 @@ REQUIRED = {
     "platform/windows/run.mbt",
     "platform/windows/file_inbox.mbt",
     *(f"platform/windows/core/{name}" for name in ("moon.pkg", "host.mbt")),
+    *(f"platform/windows/signal/{name}" for name in ("moon.pkg", "signal_host.mbt")),
     *(f"signal_host/{name}" for name in ("moon.pkg", "signal_host.mbt")),
     "platform/web/driver.mbt",
     *WEB_HOST_FILES,

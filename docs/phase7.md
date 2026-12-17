@@ -441,6 +441,19 @@ Windows 与 macOS 使用同一个 [WindowManager](../platform/desktop/windows.mb
 
 同一线程上的每个 Win32 窗口都有独立的交换链、DPI、TSF 和 UIA 状态。事件按 ID 分发，销毁窗口时清理它的待处理输入与焦点屏障。宿主共享一个消息队列，等待时间取各窗口帧、无障碍同步与后台源的最早期限。顺序呈现可能受到其他窗口的垂直同步影响。原有工作台和四套模板仍用单窗入口。硬件多屏、真实输入法和 Narrator 需要按[设备验收步骤](windows-acceptance.md)另行验证。
 
+### 构造器写法迁移
+
+Windows 宿主的绑定已移到不依赖 `element` 的 `platform/windows/core`，Signal 宿主 `platform/windows/signal` 只依赖它。`platform/windows` 用 `pub using` 再导出这些类型，类型名和方法不变。MoonBit 的 `pub using` 不再导出构造器的包限定名，因此以下 13 个名字不能再写成 `@win.X`，要改为 `@win.Type::X`。在类型已知的位置也可以省略限定，例如 `role: Peer`。
+
+| 类型 | 构造器 |
+|---|---|
+| `WindowRole` | `Peer`、`AuxiliaryNonactivating` |
+| `DomainPolicy` | `MainShared`、`NewIsolated` |
+| `SurfaceStorageMode` | `Shared`、`Private` |
+| `HostError` | `AppInitFailed`、`TargetInitFailed`、`WindowInitFailed`、`EventPollFailed`、`CommandPending`、`SavePngFailed`、`DialogBeginFailed` |
+
+例如 `@win.Peer` 改为 `@win.WindowRole::Peer`，`@win.WindowInitFailed => ...` 改为 `@win.HostError::WindowInitFailed => ...`。`@win.WindowRole` 与 `@core.WindowRole` 是同一个类型，值和错误可以在两个包之间直接传递。[编译检查](../platform/windows/api_check/api_check.mbt)覆盖全部写法。
+
 ## 7.18 Dock and SplitView
 
 拖动标签、调整分栏并保留面板身份。参见[接口和验证步骤](dock.md)。

@@ -16,6 +16,7 @@ pub let expected_digest : String =
   #|    Text "Click me"
   #|  Text "Clicks: 1 · Picked syn-10"
   #|  Text "hi你"
+  #|  Text ""
   #|  Box
   #|    Box
   #|      Box
@@ -550,10 +551,9 @@ fn walk(
   tree : StringBuilder,
   visible : StringBuilder,
 ) -> Unit {
+  // `set_hidden` only withdraws input and AX; a hidden node is still drawn, so it stays in the
+  // tree and its text counts as visible.
   let scene = d.scene()
-  if d.is_hidden(id) {
-    return
-  }
   for _ in 0..<depth {
     tree.write_string("  ")
   }
@@ -565,7 +565,7 @@ fn walk(
   match scene.text_of(id) {
     Some((text, _)) => {
       tree.write_string("Text \"\{escape(text)}\"\n")
-      if shown is Some(_) {
+      if shown is Some(_) && !text.is_empty() {
         visible.write_string("\{escape(text)}\n")
       }
     }

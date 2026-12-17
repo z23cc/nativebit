@@ -239,8 +239,8 @@ pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::primary_mod(Self) -> UInt32
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String) -> Bool
 pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String) -> Bool
-pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32) -> Bool
-pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool
+pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32, replace_start? : Int32, replace_len? : Int32) -> Bool
+pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause], replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
 pub fn SceneDriver::push_key(Self, KeyInput) -> KeyTier
 pub fn SceneDriver::push_paste(Self, String) -> Bool
@@ -325,7 +325,7 @@ pub struct TextBuffer {
 }
 pub fn TextBuffer::apply_selector(Self, UInt32) -> Bool
 pub fn TextBuffer::cancel_composition(Self) -> Bool
-pub fn TextBuffer::commit(Self, String) -> Bool
+pub fn TextBuffer::commit(Self, String, replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn TextBuffer::commits(Self) -> Int32
 pub fn TextBuffer::delete_selection(Self) -> Bool
 pub fn TextBuffer::discard_requests(Self) -> Int32
@@ -341,7 +341,7 @@ pub fn TextBuffer::rejected(Self) -> Int32
 pub fn TextBuffer::select_all(Self) -> Bool
 pub fn TextBuffer::selected_text(Self) -> String
 pub fn TextBuffer::selection(Self) -> (Int32, Int32)
-pub fn TextBuffer::set_marked(Self, String, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool
+pub fn TextBuffer::set_marked(Self, String, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause], replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn TextBuffer::set_text(Self, String, dirty? : Bool) -> Bool
 pub fn TextBuffer::state(Self) -> @engine.TextEditState
 pub fn TextBuffer::text(Self) -> String

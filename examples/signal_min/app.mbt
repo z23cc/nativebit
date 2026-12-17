@@ -41,6 +41,10 @@ pub let key_list : UInt64 = 0x51_0005UL
 pub let key_error : UInt64 = 0x51_0006UL
 
 ///|
+/// What the error message under the Name field says while the field is empty.
+pub let error_text : String = "Name is required"
+
+///|
 /// The app the hosts run: script-free, it drives the `RuntimeHost` handle API the way a bundle
 /// does and mounts its text field straight on the `SceneDriver`.
 pub struct MinApp {
@@ -203,6 +207,11 @@ fn MinApp::build(self : MinApp, scope : Int32, root : Int32) -> Int32 {
       owner,
       key_field,
       buffer,
+      // The default text colour is white; on the light field it would be unreadable.
+      style={
+        ..@engine.TextStyle::default(),
+        color: @nb.Color::rgb(0x1A, 0x1A, 0x1A),
+      },
       layout=@engine.LayoutStyle::default().with_h(Pt(28.0)),
       paint={
         ..@engine.PaintStyle::default(),
@@ -214,21 +223,24 @@ fn MinApp::build(self : MinApp, scope : Int32, root : Int32) -> Int32 {
   }
   d.set_ax_label(field, "Name") |> ignore
   // The name is required: while the field shows nothing it is invalid (NBAX v5) and this
-  // message, which follows it in the tree, is its error message.
+  // message, which follows it in the tree, is its error message. One `empty` state drives what
+  // is drawn and what is published: `set_hidden` only takes the node out of input and AX.
   let error = @signal.NodeHandle::text(
     owner.scope(),
     d.scene(),
     key_error,
-    "Name is required",
+    "",
     layout=@engine.LayoutStyle::default().with_h(Pt(20.0)),
   )
   guard owner.append(error) && d.set_ax_error_message(error, Some(field)) else {
     return -1
   }
+  let empty = () => buffer.display().is_empty()
+  error.bind_text(() => if empty() { error_text } else { "" })
   owner
   .scope()
   .effect(() => {
-    let empty = buffer.display().is_empty()
+    let empty = empty()
     d.set_ax_invalid(field, empty) |> ignore
     d.set_hidden(error, !empty) |> ignore
   })

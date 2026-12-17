@@ -100,6 +100,11 @@ fn ci_smoke() -> @app.CheckReport raise {
     composed~,
     idle~,
   )
+  // The pick moved focus to the list: TSF was deactivated with the current session, so it has
+  // no caret left to report.
+  guard win.test_query_tsf_caret_screen_rect() is None else {
+    fail("signal_min_win: TSF still reports a caret after focus left the field")
+  }
   guard port.last_ax() is Some(ax) else {
     fail("signal_min_win: no NBAX packet")
   }

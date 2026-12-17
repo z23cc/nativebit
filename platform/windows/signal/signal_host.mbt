@@ -176,6 +176,8 @@ pub fn run_signal(
     }
   }
   sig.step(shaper) |> ignore
+  // A bundle that cannot mount ends the run with its code; the deferred cleanup still runs.
+  sig.check_mount()
   while !sig.exit_requested() {
     win.set_frame_demand(sig.needs_frame())
     // Commands and AX actions arrive through the same ordered ledger as events. Always
@@ -187,5 +189,6 @@ pub fn run_signal(
       break
     }
     sig.step(shaper) |> ignore
+    sig.check_mount()
   }
 }

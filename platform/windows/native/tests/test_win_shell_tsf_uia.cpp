@@ -1545,6 +1545,12 @@ void test_uia_v5(int64_t app) {
     }
     CHECK(VariantClear(&value) == S_OK);
   };
+  const auto check_no_validity = [](IRawElementProviderSimple *provider) {
+    VARIANT value{};
+    CHECK(provider->GetPropertyValue(UIA_IsDataValidForFormPropertyId, &value) == S_OK);
+    CHECK(value.vt == VT_EMPTY);
+    CHECK(VariantClear(&value) == S_OK);
+  };
   const auto check_valid = [](IRawElementProviderSimple *provider, bool expected) {
     VARIANT value{};
     CHECK(provider->GetPropertyValue(UIA_IsDataValidForFormPropertyId, &value) == S_OK);
@@ -1574,14 +1580,31 @@ void test_uia_v5(int64_t app) {
     CHECK(VariantClear(&value) == S_OK);
   };
 
-  commit({field, error, duplicate});
+  // Before v5 a packet cannot say whether a value is valid, so the property stays unsupported
+  // and no v5 event fires, exactly as before this host spoke v5.
+  AxNodeSpec legacy_field = field;
+  legacy_field.flags = enabled;
+  const AxNodeSpec legacy_hint = {
+      0x85, -1, NB_AX_ROLE_TOOLTIP, 0, 48, 80, 24, enabled, u"Old hint", u"", NB_AX_VALUE_MODE_EMPTY, 0, 0};
+  CHECK(publish(w, build_ax(++rev, -1, {legacy_field}, NB_AX_VERSION_V4)) == 1);
   auto *field_fragment = uia_navigate(root_fragment, NavigateDirection_FirstChild);
   CHECK(field_fragment != nullptr);
   check_uia_packed_id(field_fragment, field.pk);
+  auto *field_provider = uia_interface<IRawElementProviderSimple>(field_fragment);
+  check_no_validity(field_provider);
+  CHECK(publish(w, build_ax(++rev, -1, {legacy_field, legacy_hint}, NB_AX_VERSION_V4)) == 1);
+  const int32_t before_legacy_reword = notifications();
+  AxNodeSpec reworded_hint = legacy_hint;
+  reworded_hint.label = u"New hint";
+  CHECK(publish(w, build_ax(++rev, -1, {legacy_field, reworded_hint}, NB_AX_VERSION_V4)) == 1);
+  CHECK(notifications() == before_legacy_reword);
+  check_no_validity(field_provider);
+  check_text(field_provider, UIA_HelpTextPropertyId, L"New hint");
+
+  commit({field, error, duplicate});
   auto *error_fragment = uia_navigate(field_fragment, NavigateDirection_NextSibling);
   CHECK(error_fragment != nullptr);
   check_uia_packed_id(error_fragment, error.pk);
-  auto *field_provider = uia_interface<IRawElementProviderSimple>(field_fragment);
   auto *error_provider = uia_interface<IRawElementProviderSimple>(error_fragment);
   check_uia_control_type(error_provider, UIA_TextControlTypeId);
   check_text(error_provider, UIA_NamePropertyId, L"Required");
@@ -1596,6 +1619,24 @@ void test_uia_v5(int64_t app) {
   check_described(field_provider, {described_tooltip.pk, error.pk});
   check_text(field_provider, UIA_HelpTextPropertyId, L"Hint Required");
 
+  // The control stays invalid and keeps focus while its reason changes: a client waiting on
+  // events still hears the new reason, then that the reason is gone.
+  AxNodeSpec reason = error;
+  commit({field, reason});
+  int32_t before = notifications();
+  reason.label = u"Already taken";
+  commit({field, reason});
+  CHECK(notifications() - before == 1);  // HelpText
+  check_text(field_provider, UIA_HelpTextPropertyId, L"Already taken");
+  check_described(field_provider, {reason.pk});
+  before = notifications();
+  reason.row_index = -1;
+  commit({field, reason});
+  CHECK(notifications() - before == 2);  // HelpText and DescribedBy
+  check_valid(field_provider, false);
+  check_described(field_provider, {});
+  check_text(field_provider, UIA_HelpTextPropertyId, L"Invalid value");
+
   // Invalid with nothing to read still says so.
   commit({field});
   check_valid(field_provider, false);
@@ -1605,9 +1646,9 @@ void test_uia_v5(int64_t app) {
   // An ErrorMessage may only name a control published invalid; clearing the bit flips validity.
   field.flags = enabled;
   CHECK(publish(w, build_ax(rev + 1U, -1, {field, error}, NB_AX_VERSION_V5)) == 0);
-  const int32_t before = notifications();
+  before = notifications();
   commit({field});
-  CHECK(notifications() - before == 1);
+  CHECK(notifications() - before == 2);  // IsDataValidForForm and HelpText
   check_valid(field_provider, true);
   check_described(field_provider, {});
   check_text(field_provider, UIA_HelpTextPropertyId, nullptr);

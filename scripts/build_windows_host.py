@@ -35,9 +35,9 @@ OUT = Path("_build/windows")
 LIB = OUT / "libnb_host_win.lib"
 EXAMPLE = "examples/workbench_win"
 PACKAGE = f"z23cc/nativebit/{EXAMPLE}"
-# The Elm host, the element-free bindings and Signal host it re-exports, and both Windows examples.
+# The Elm host, the element-free bindings it re-exports, the Signal host, and both Windows examples.
 HOST_PACKAGES = ("platform/windows", "platform/windows/core", "platform/windows/signal")
-MOON_PACKAGES = (*HOST_PACKAGES, "examples/signal_min_win", EXAMPLE)
+MOON_PACKAGES = (*HOST_PACKAGES, "platform/windows/api_check", "examples/signal_min_win", EXAMPLE)
 
 LANE_A_SOURCES = ("nb_win_d3d11.cpp", "nb_win_dwrite.cpp")
 LANE_B_SOURCES = ("nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "nb_win_uia.cpp")

@@ -77,8 +77,16 @@ priv enum PendingInput {
     Float,
   )
   Key(KeyInput)
-  ImeMarked(String, Int32, Int32, Array[@engine.MarkedClause], UInt32)
-  ImeCommit(String, UInt32)
+  ImeMarked(
+    String,
+    Int32,
+    Int32,
+    Array[@engine.MarkedClause],
+    UInt32,
+    Int32,
+    Int32,
+  )
+  ImeCommit(String, UInt32, Int32, Int32)
   ImeUnmark(UInt32)
   Paste(String)
   Ax(Int32, UInt64, String)
@@ -601,9 +609,10 @@ fn SceneDriver::replay_pending_input(self : SceneDriver) -> Unit {
       Scroll(now, phase, momentum, precise, x, y, dx, dy) =>
         self.apply_scroll(now, phase, momentum, precise, x, y, dx, dy) |> ignore
       Key(ev) => self.apply_key(ev) |> ignore
-      ImeMarked(text, s, l, clauses, session) =>
-        self.apply_ime_marked(text, s, l, clauses, session) |> ignore
-      ImeCommit(text, session) => self.apply_ime_commit(text, session) |> ignore
+      ImeMarked(text, s, l, clauses, session, rs, rl) =>
+        self.apply_ime_marked(text, s, l, clauses, session, rs, rl) |> ignore
+      ImeCommit(text, session, rs, rl) =>
+        self.apply_ime_commit(text, session, rs, rl) |> ignore
       ImeUnmark(session) => self.apply_ime_unmark(session) |> ignore
       Paste(text) => self.apply_paste(text) |> ignore
       Ax(kind, key, value) => self.apply_ax(kind, key, value) |> ignore
@@ -1054,11 +1063,19 @@ pub fn SceneDriver::push_ime_marked(
   sel_start~ : Int32 = -1,
   sel_len~ : Int32 = 0,
   clauses~ : Array[@engine.MarkedClause] = [],
+  replace_start~ : Int32 = -1,
+  replace_len~ : Int32 = 0,
 ) -> Bool {
-  if self.defer_input(ImeMarked(text, sel_start, sel_len, clauses, session)) {
+  if self.defer_input(
+      ImeMarked(
+        text, sel_start, sel_len, clauses, session, replace_start, replace_len,
+      ),
+    ) {
     return true
   }
-  self.apply_ime_marked(text, sel_start, sel_len, clauses, session)
+  self.apply_ime_marked(
+    text, sel_start, sel_len, clauses, session, replace_start, replace_len,
+  )
 }
 
 ///|
@@ -1069,24 +1086,39 @@ fn SceneDriver::apply_ime_marked(
   sel_len : Int32,
   clauses : Array[@engine.MarkedClause],
   session : UInt32,
+  replace_start : Int32,
+  replace_len : Int32,
 ) -> Bool {
   guard self.ime_target(session) is Some(b) else { return false }
-  b.set_marked(text, sel_start~, sel_len~, clauses~) |> ignore
+  b.set_marked(
+    text,
+    sel_start~,
+    sel_len~,
+    clauses~,
+    replace_start~,
+    replace_len~,
+  )
+  |> ignore
   true
 }
 
 ///|
 /// The host committed text: a finished composition, or a character the IME
 /// inserted directly. Only the plain field of `session` takes it.
+/// `replace_start` / `replace_len` name the UTF-16 range of the shown text it
+/// replaces (a TSF `SetText` over existing text); `-1` replaces the composition
+/// or selection.
 pub fn SceneDriver::push_ime_commit(
   self : SceneDriver,
   text : String,
   session~ : UInt32,
+  replace_start~ : Int32 = -1,
+  replace_len~ : Int32 = 0,
 ) -> Bool {
-  if self.defer_input(ImeCommit(text, session)) {
+  if self.defer_input(ImeCommit(text, session, replace_start, replace_len)) {
     return true
   }
-  self.apply_ime_commit(text, session)
+  self.apply_ime_commit(text, session, replace_start, replace_len)
 }
 
 ///|
@@ -1094,10 +1126,12 @@ fn SceneDriver::apply_ime_commit(
   self : SceneDriver,
   text : String,
   session : UInt32,
+  replace_start : Int32,
+  replace_len : Int32,
 ) -> Bool {
   guard self.ime_target(session) is Some(b) else { return false }
   self.edit_field(Plain(b, self.owner_key()), _ => {
-    b.commit(text) |> ignore
+    b.commit(text, replace_start~, replace_len~) |> ignore
     true
   })
 }

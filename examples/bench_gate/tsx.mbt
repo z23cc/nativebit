@@ -358,6 +358,14 @@ fn[T : @engine.TextLayoutPort] tsx_fixture(
     },
     ime: () => {
       guard workload is W6 else { None }
+      // A discard the last frame emitted is still in the driver's outbox:
+      // `dispatch_pending` hands it over (no script runs on W6).
+      ignore(host.dispatch_pending())
+      for action in host.take_platform_actions() {
+        if action is DiscardIme(_) {
+          discard += 1
+        }
+      }
       let preserved = match driver.ime_model() {
         Some(m) =>
           m.marked_len > 0 &&

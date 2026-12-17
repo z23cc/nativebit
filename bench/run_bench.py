@@ -5,7 +5,8 @@ Implements `docs/phase3-spec.md` §4.2, §4.3.2, and §5 row P3.6:
   - `--mode ci`:   Zero wall-clock jitter deterministic gate:
                    1) `web_preview.wasm` <= 98,200 B, <= 484 funcs, 0 imports
                    2) Release `--strip` `workbench.exe` binary size <= 3,000,000 B (+10% budget)
-                   3) All 13 deterministic `--script` suites and bench_gate parity tests PASS
+                   3) All 13 deterministic `--script` suites and the bench_gate parity and
+                      TSX focus/keymap tests PASS
   - `--mode live`: Fixed-hardware measurement harness (`W0`..`W7`) with full disclosure block,
                    macOS `CLOCK_UPTIME_RAW` spawn alignment, lifecycle-aware whole-process-tree
                    `proc_pid_rusage` (`ri_phys_footprint` + live/exited-child CPU%), symmetric
@@ -420,6 +421,9 @@ def run_ci_mode(skip_native: bool, skip_wasm: bool) -> int:
                     f"SCRIPT GATE FAILED ({s}): rc={res.returncode}\n{res.stdout}\n{res.stderr}"
                 )
             print(out)
+        # The TSX screens the package tests load; linking needs QuickJS-NG
+        # (`js_runtime/quickjs/build.sh`) built first.
+        subprocess.run(["bash", "examples/bench_gate/tsx/build.sh"], cwd=REPO_ROOT, check=True)
         result = subprocess.run(
             ["moon", "test", "--target", "native", "--deny-warn", BENCH_GATE_PACKAGE],
             cwd=REPO_ROOT,

@@ -320,10 +320,10 @@ test "a multiline field keeps line breaks, moves between lines and takes a style
   assert_eq(driver.push_key(@signal.KeyInput::text("two")), L1)
   let caret = () => driver.ime_model().unwrap().sel_start
   assert_eq(caret(), 11)
-  // The field claims vertical moves; with no shaped paragraph to place a
-  // column, the buffer moves to the start and end.
+  // The field claims vertical moves and keeps the column: from the end of
+  // "two" up to after "see", then back.
   assert_eq(driver.push_key(key(@engine.sel_move_up)), L1)
-  assert_eq(caret(), 0)
+  assert_eq(caret(), 3)
   assert_eq(driver.push_key(key(@engine.sel_move_down)), L1)
   assert_eq(caret(), 11)
   assert_eq(host.dispatch_pending(), 0)

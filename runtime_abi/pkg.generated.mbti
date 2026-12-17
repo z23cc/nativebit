@@ -142,6 +142,7 @@ pub fn RuntimeHost::box_handle_by_style(Self, Int32) -> Int32?
 pub fn RuntimeHost::bundle_calls(Self) -> Int32
 pub fn RuntimeHost::bundle_errors(Self) -> (Int32, Int32)
 pub fn RuntimeHost::close(Self) -> Int32
+pub fn RuntimeHost::composing_form(Self) -> Int32?
 pub fn RuntimeHost::contract_meta_json(Self) -> String
 pub fn RuntimeHost::dispatch_activation(Self, String) -> Int32
 pub fn RuntimeHost::dispatch_pending(Self) -> Int32

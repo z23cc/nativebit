@@ -548,6 +548,24 @@ impl @engine.TextLayoutPort for CountingShaper with fn shape_paragraph(
 }
 
 ///|
+impl @engine.TextLayoutPort for CountingShaper with fn shape_code(
+  self,
+  text,
+  font_size_pt,
+  max_w_pt,
+  spans,
+) {
+  self.calls = self.calls + 1
+  @engine.TextLayoutPort::shape_code(
+    self.inner,
+    text,
+    font_size_pt,
+    max_w_pt,
+    spans,
+  )
+}
+
+///|
 impl @engine.TextLayoutPort for CountingShaper with fn release_shape(
   self,
   shape_id,
@@ -781,4 +799,82 @@ test "decode_event_ring rejects trailing slack in KeyInterp sub-records and Key 
     _ => ()
   }
   assert_true(err_rec)
+}
+
+///|
+test "stable layout never reshapes cached paragraphs or code" {
+  let box = @engine.LayoutStyle::default().with_h(Pt(120.0))
+  let text = @engine.LayoutStyle::default()
+  let parent_styles : Array[
+    (String, @engine.LayoutStyle, @engine.LayoutStyle, Bool),
+  ] = [
+    ("row flex", { ..box, direction: Row, }, { ..text, flex_grow: 1.0, }, false),
+    ("column stretch", { ..box, align_items: Stretch, }, text, false),
+    ("content-sized", { ..box, direction: Row, }, text, false),
+    ("min-max", box, text.with_min_w(Pt(24.0)).with_max_w(Pt(90.0)), false),
+    ("nested intrinsic", { ..box, direction: Row, }, text, true),
+  ]
+  for (name, parent_style, text_style, nested) in parent_styles {
+    let scene = @engine.Scene::new()
+    let shaper : CountingShaper = {
+      inner: @engine.DeterministicMetricsShaper::new(),
+      calls: 0,
+      releases: 0,
+    }
+    let wide = parent_style.with_w(Pt(200.0))
+    let root = scene.create_box(1UL, wide)
+    assert_true(scene.set_root_node(root))
+    let owner = if nested {
+      let inner = scene.create_box(2UL, { ..box, align_items: Stretch, })
+      assert_true(scene.append_child(root, inner))
+      inner
+    } else {
+      root
+    }
+    let paragraph = scene.create_text(
+      3UL,
+      text_style,
+      "abcdefghij".repeat(6),
+      @engine.TextStyle::default(),
+    )
+    assert_true(scene.append_child(owner, paragraph))
+    let code = scene.create_text(
+      4UL,
+      text_style,
+      "abcdefghij".repeat(4),
+      @engine.TextStyle::default(),
+    )
+    assert_true(scene.set_code_spans(code, Some([])))
+    assert_true(scene.append_child(owner, code))
+    for width in [(200.0 : Float), (120.0 : Float)] {
+      ignore(scene.set_layout(root, wide.with_w(Pt(width))))
+      scene.layout(200.0, 120.0, shaper)
+      let steady_count = shaper.calls
+      assert_true(steady_count > 0)
+      for _ in 0..<3 {
+        scene.layout(200.0, 120.0, shaper)
+        assert_eq(shaper.calls, steady_count, msg="\{name} at \{width} pt")
+      }
+      // Change placement of the container only, retaining its children's measurements.
+      for justify in [@engine.JustifyContent::Center, Start, Center, Start] {
+        assert_true(
+          scene.set_layout(root, {
+            ..wide.with_w(Pt(width)),
+            justify_content: justify,
+          }),
+        )
+        scene.reset_measure_cache_stats()
+        scene.layout(200.0, 120.0, shaper)
+        assert_true(
+          scene.measure_cache_stats().0 > 0,
+          msg="\{name} at \{width} pt",
+        )
+        assert_eq(
+          shaper.calls,
+          steady_count,
+          msg="\{name} after re-placement at \{width} pt",
+        )
+      }
+    }
+  }
 }

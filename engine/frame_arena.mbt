@@ -459,6 +459,8 @@ pub struct Scene {
   // Cached whole-paragraph shaping per text slot
   priv shaped : Array[ShapedParagraph?]
   priv shaped_text : Array[String]
+  // Cache key of the allocated paragraph, independent of the editor constraint.
+  priv shaped_wrap_key : Array[Int32]
   priv shaped_wrapped : Array[Bool]
   // Keep exact f32 inputs in the existing integer backing-array representation.
   priv shaped_layout_size_bits : Array[UInt32]
@@ -598,6 +600,7 @@ pub fn Scene::new() -> Scene {
     measure_misses: 0,
     shaped: [],
     shaped_text: [],
+    shaped_wrap_key: [],
     shaped_wrapped: [],
     shaped_layout_size_bits: [],
     shaped_layout_width_bits: [],
@@ -1161,6 +1164,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.text_overlays.remove(idx)
       self.shaped[idx] = None
       self.shaped_text[idx] = ""
+      self.shaped_wrap_key[idx] = -1
       self.shaped_wrapped[idx] = false
       self.shaped_layout_size_bits[idx] = 0U
       self.shaped_layout_width_bits[idx] = unrecorded_wrap_width.reinterpret_as_uint()
@@ -1206,6 +1210,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.measure_cache.push(MeasureCache2::empty())
       self.shaped.push(None)
       self.shaped_text.push("")
+      self.shaped_wrap_key.push(-1)
       self.shaped_wrapped.push(false)
       self.shaped_layout_size_bits.push(0U)
       self.shaped_layout_width_bits.push(

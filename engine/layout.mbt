@@ -201,6 +201,16 @@ fn is_unwrapped_shape(text : String, sp : ShapedParagraph) -> Bool {
 }
 
 ///|
+fn text_wrap_width(style : TextStyle, max_w_pt : Float) -> Float {
+  // Zero is a wrapping constraint. Only negative or non-finite widths are unbounded.
+  if !style.wrap || max_w_pt.is_nan() || max_w_pt.is_inf() || max_w_pt < 0.0 {
+    -1.0
+  } else {
+    max_w_pt
+  }
+}
+
+///|
 fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   self : Scene,
   slot : Int32,
@@ -211,14 +221,8 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   let text = self.texts[slot]
   let style = self.text_styles[slot]
   let size_q = quantize_pt(style.font_size_pt)
-  // C1: Non-wrapping text (single-line TextInput) always shapes unconstrained (-1.0).
-  // Negative or non-finite max_w_pt also means unconstrained (-1.0);
-  // >= 0.0 means constrained wrapping (0.0 = narrowest wrap, distinct from unconstrained).
-  let unconstrained = !style.wrap ||
-    max_w_pt.is_nan() ||
-    max_w_pt.is_inf() ||
-    max_w_pt < 0.0
-  let wrap_w : Float = if unconstrained { -1.0 } else { max_w_pt }
+  let wrap_w = text_wrap_width(style, max_w_pt)
+  let unconstrained = wrap_w < 0.0
   let max_wq = quantize_pt(wrap_w)
   // ADR-3: the reach also covers the anchor inset, which can have grown since the shape was
   // cached. Refresh before any early return, or a wider `pad_t` on an unchanged paragraph
@@ -232,9 +236,7 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
           Float::reinterpret_from_uint(self.shaped_layout_size_bits[slot]),
         ) ==
         size_q {
-        let previous_max_wq = quantize_pt(
-          Float::reinterpret_from_uint(self.shaped_layout_width_bits[slot]),
-        )
+        let previous_max_wq = self.shaped_wrap_key[slot]
         let fits = !unconstrained &&
           existing.width_pt <= wrap_w + (1.0 : Float) / (64.0 : Float)
         if previous_max_wq == max_wq ||
@@ -267,6 +269,7 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   // Placement may reuse the measured shape inside a narrower, intrinsic rect.
   self.shaped_layout_size_bits[slot] = style.font_size_pt.reinterpret_as_uint()
   self.shaped_layout_width_bits[slot] = wrap_w.reinterpret_as_uint()
+  self.shaped_wrap_key[slot] = max_wq
   self.shaped_layout_code[slot] = code
   self.shaped[slot] = Some(sp)
   // ADR-3: the only writer of `shaped`, so this also covers a reshape triggered by
@@ -453,30 +456,25 @@ fn[T : TextLayoutPort] Scene::measure_node(
   match self.measure_cache_get(slot, wq, hq, pwq, phq, fwq) {
     Some(hit) => {
       self.measure_hits = self.measure_hits + 1
-      // Several constraints can share one placed rect, but the editor still
-      // needs the constraint of the measurement that is being reused.
       if self.kinds[slot] is Text {
         let st = self.layouts[slot]
-        let (_, _, _, _, pad_h, _) = box_edges(st)
         let forced = if forced_w >= 0.0 {
           Some(max_f(0.0, @nb.sanitize_float(forced_w)))
         } else {
           None
         }
         let explicit_w = resolve_dim(st.w(), pct_w)
-        let width = text_measure_width(
-          st, avail_w, pct_w, forced, explicit_w, pad_h,
-        )
-        ignore(
-          self.ensure_text_shaped(
-            slot,
-            width,
-            shaper,
-            intrinsic_placement=intrinsic_width &&
-              forced is None &&
-              explicit_w is None,
-          ),
-        )
+        if !intrinsic_width || forced is Some(_) || explicit_w is Some(_) {
+          let (_, _, _, _, pad_h, _) = box_edges(st)
+          let width = text_measure_width(
+            st, avail_w, pct_w, forced, explicit_w, pad_h,
+          )
+          let style = self.text_styles[slot]
+          // An editor needs the reused measurement's constraint. The shape cache
+          // still describes the paragraph actually allocated by the shaper.
+          self.shaped_layout_width_bits[slot] = text_wrap_width(style, width).reinterpret_as_uint()
+          self.shaped_layout_size_bits[slot] = style.font_size_pt.reinterpret_as_uint()
+        }
       }
       return hit
     }

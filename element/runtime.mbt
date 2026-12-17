@@ -1391,41 +1391,16 @@ fn[State, Msg, T : @engine.TextLayoutPort, R] Runtime::with_text_shape(
   self : Runtime[State, Msg],
   outer_id : @engine.StableId,
   work_text : String,
-  multiline : Bool,
+  _multiline : Bool,
   shaper : T,
   f : (@engine.ShapedParagraph?, Float) -> R,
 ) -> R {
-  let tid = self.scene.text_slot_of(outer_id)
-  if !tid.is_present() {
-    return f(None, 14.0)
-  }
-  let (scene_text, style) = match self.scene.text_of(tid) {
-    Some(pair) => pair
-    None => return f(None, 14.0)
-  }
-  if work_text == scene_text {
-    match self.scene.shaped_of(tid) {
-      Some(sp) => return f(Some(sp), style.font_size_pt)
-      None => ()
-    }
-  }
-  let max_w : Float = if multiline && style.wrap {
-    match self.scene.layout_rect(tid) {
-      Some(r) => if r.w > 0.0 { r.w } else { -1.0 }
-      None => -1.0
-    }
-  } else {
-    -1.0
-  }
-  let tmp = if self.scene.is_code_text(tid) {
-    // The edited text has no matching spans yet. Preserve its face for caret geometry.
-    shaper.shape_code(work_text, style.font_size_pt, max_w, [])
-  } else {
-    shaper.shape_paragraph(work_text, style.font_size_pt, max_w)
-  }
-  let out = f(Some(tmp), style.font_size_pt)
-  shaper.release_shape(tmp.shape_id)
-  out
+  self.scene.with_text_shape(
+    self.scene.text_slot_of(outer_id),
+    work_text,
+    shaper,
+    f,
+  )
 }
 
 ///|

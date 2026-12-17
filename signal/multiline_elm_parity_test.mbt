@@ -128,14 +128,7 @@ test "multiline Signal and Elm agree on typed CRLF and a rendered line-edit sequ
       "",
       [Selector(selector)],
     )
-    if selector == @engine.sel_move_up {
-      // At the old end of the last run, compare against laid-out Elm:
-      // its own batched Up can still derive the column from the old shape.
-      frame([write], now + 1UL)
-      frame([route], now + 2UL)
-    } else {
-      frame([write, route], now + 2UL)
-    }
+    frame([write, route], now + 2UL)
     assert_eq(driver.push_key(@signal.KeyInput::text("x")), L1)
     assert_eq(driver.push_key(@signal.KeyInput::selector(selector)), L1)
     assert_eq(buffer.state(), elm.state())
@@ -178,4 +171,251 @@ test "single-line controlled source retains LF in both Elm and Signal" {
   )
   assert_eq(buffer.state(), elm.state())
   assert_false(buffer.is_dirty())
+}
+
+///|
+#derive(Eq)
+enum LineEditTiming {
+  Framed
+  Batched
+  Retried
+}
+
+///|
+fn assert_line_edit_geometry(
+  width : @engine.Dim,
+  pad : Float,
+  border : Float,
+  multiline : Bool,
+  seed : String,
+  insert : String,
+  selector : UInt32,
+  expected_text : String,
+  expected_focus : Int32,
+) -> Unit raise {
+  let root_layout : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(200.0)),
+    direction: Row,
+  }
+  let field_layout : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(width).with_h(Pt(100.0)),
+    pad_l: pad,
+    pad_r: pad,
+    border_width: border,
+  }
+  let text_style : @engine.TextStyle = {
+    ..@engine.TextStyle::default(),
+    wrap: multiline,
+  }
+  let app : @element.App[@engine.TextEditState, @engine.TextEditState] = {
+    update: (_, next) => next,
+    view: edit => {
+      @element.div()
+      .row()
+      .w_pt(200.0)
+      .h_pt(200.0)
+      .child(
+        @element.text_input(edit, next => next, multiline~)
+        .w(width)
+        .h_pt(100.0)
+        .padding_xy(pad, 0.0)
+        .border(border, @nb.Color::rgb(0, 0, 0)),
+      )
+    },
+    on_host: _ => None,
+  }
+  let mut reference = None
+  for timing in [Framed, Batched, Retried] {
+    let signal = @signal.SceneDriver::new(
+      @signal.Graph::new(),
+      viewport_w=200.0,
+      viewport_h=200.0,
+    )
+    let root = signal.mount_root(1UL, layout=root_layout).unwrap()
+    let buffer = @signal.TextBuffer::new(root.scope(), initial=seed, multiline~)
+    ignore(
+      signal
+      .mount_text_field(
+        root.scope(),
+        root,
+        2UL,
+        buffer,
+        layout=field_layout,
+        style=text_style,
+      )
+      .unwrap(),
+    )
+    let elm = @element.Runtime::new(
+      app,
+      @engine.TextEditState::new(text=seed),
+      200.0,
+      200.0,
+      1.0,
+    )
+    let signal_shaper = @engine.DeterministicMetricsShaper::new()
+    let elm_shaper = @engine.DeterministicMetricsShaper::new()
+    let host = @element.NoopHostOutbound::new()
+    let clip = @element.MemoryClipboard::new()
+    let elm_frame = (events, now, result) => {
+      elm.frame_with_host(events, now, elm_shaper, host, clip, _ => result)
+    }
+    ignore(elm_frame([], 1UL, Accepted))
+    ignore(signal.frame(signal_shaper))
+    ignore(
+      elm_frame(
+        [Key(1U, 2UL, @engine.vk_tab, 0U, Down, false, false, 0U, 0UL, "", [])],
+        2UL,
+        Accepted,
+      ),
+    )
+    assert_eq(signal.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+    ignore(signal.frame(signal_shaper))
+    let session = elm.ime_session_id()
+    let input : @engine.HostEvent = Key(
+      1U,
+      4UL,
+      0U,
+      0U,
+      Down,
+      false,
+      false,
+      session,
+      4UL,
+      insert,
+      [InsertText(-1, 0, insert)],
+    )
+    let line : @engine.HostEvent = Key(
+      1U,
+      5UL,
+      0U,
+      0U,
+      Down,
+      false,
+      false,
+      session,
+      5UL,
+      "",
+      [Selector(selector)],
+    )
+    let write = @signal.KeyInput::text(insert)
+    let route = @signal.KeyInput::selector(selector)
+    match timing {
+      Framed => {
+        ignore(elm_frame([input], 4UL, Accepted))
+        ignore(elm_frame([line], 5UL, Accepted))
+        assert_eq(signal.push_key(write), L1)
+        ignore(signal.frame(signal_shaper))
+        assert_eq(signal.push_key(route), L1)
+      }
+      Batched => {
+        ignore(elm_frame([input, line], 5UL, Accepted))
+        assert_eq(signal.push_key(write), L1)
+        assert_eq(signal.push_key(route), L1)
+      }
+      Retried => {
+        elm.scene().mark_dirty(@engine.dirty_paint)
+        let mut submitted = false
+        ignore(
+          elm.frame_with_host([], 3UL, elm_shaper, host, clip, _ => {
+            submitted = true
+            Retry
+          }),
+        )
+        assert_true(submitted)
+        // Elm receives the pending host events together on the retry frame.
+        ignore(elm_frame([input, line], 5UL, Accepted))
+        signal.scene().mark_dirty(@engine.dirty_paint)
+        assert_true(
+          signal.begin_frame(
+            200.0,
+            200.0,
+            1.0,
+            @nb.Color::rgb(0, 0, 0),
+            signal_shaper,
+          )
+          is Staged(_),
+        )
+        signal.on_submit_result(Retry)
+        assert_eq(signal.push_key(write), Queued)
+        assert_eq(signal.push_key(route), Queued)
+        assert_eq(buffer.text(), seed)
+        signal.on_submit_result(Accepted)
+      }
+    }
+    let edit = buffer.state()
+    assert_eq(edit, elm.state())
+    assert_eq(edit.text, expected_text)
+    assert_eq((edit.anchor, edit.focus), (expected_focus, expected_focus))
+    if reference is Some(framed) {
+      assert_eq(edit, framed)
+    }
+    reference = Some(edit)
+  }
+}
+
+///|
+test "padded bordered editor uses its inner wrap width across batches and Retry" {
+  assert_line_edit_geometry(
+    Pt(48.0),
+    6.0,
+    2.0,
+    true,
+    "abcdefghijklmnopqrstuvwx",
+    "y",
+    @engine.sel_delete_to_beginning_of_line,
+    "abcdefghijklmnopqrstuvwx",
+    24,
+  )
+}
+
+///|
+test "content-sized editor keeps its parent wrap constraint across batches and Retry" {
+  assert_line_edit_geometry(
+    Auto,
+    0.0,
+    0.0,
+    true,
+    "abc",
+    "defghijkl",
+    @engine.sel_delete_to_beginning_of_line,
+    "",
+    0,
+  )
+}
+
+///|
+test "single-line editor honors an existing LF across batches and Retry" {
+  assert_line_edit_geometry(
+    Pt(180.0),
+    0.0,
+    0.0,
+    false,
+    "line1\nline2",
+    "!",
+    @engine.sel_delete_to_beginning_of_line,
+    "line1\n",
+    6,
+  )
+  assert_line_edit_geometry(
+    Pt(180.0),
+    0.0,
+    0.0,
+    false,
+    "line1\nline2",
+    "!",
+    @engine.sel_move_to_beginning_of_line,
+    "line1\nline2!",
+    6,
+  )
+  assert_line_edit_geometry(
+    Pt(180.0),
+    0.0,
+    0.0,
+    false,
+    "line1\nline2",
+    "!",
+    @engine.sel_move_up,
+    "line1\nline2!",
+    5,
+  )
 }

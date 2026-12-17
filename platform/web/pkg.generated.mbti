@@ -5,7 +5,7 @@ import {
   "z23cc/nativebit",
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
-  "z23cc/nativebit/host_protocol",
+  "z23cc/nativebit/host",
 }
 
 // Values
@@ -46,7 +46,7 @@ pub struct WebClipboardPort {
 }
 pub fn WebClipboardPort::last_written(Self) -> String
 pub fn WebClipboardPort::new() -> Self
-pub impl @host_protocol.ClipboardPort for WebClipboardPort
+pub impl @host.ClipboardPort for WebClipboardPort
 
 pub struct WebDriver[State, Msg] {
   // private fields
@@ -81,7 +81,7 @@ pub struct WebHostOutbound {
 pub fn WebHostOutbound::discard_ime_count(Self) -> Int32
 pub fn WebHostOutbound::has_marked(Self) -> Bool
 pub fn WebHostOutbound::new() -> Self
-pub impl @host_protocol.HostOutboundPort for WebHostOutbound
+pub impl @host.HostOutboundPort for WebHostOutbound
 
 pub struct WebIconPort {
   // private fields

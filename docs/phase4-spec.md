@@ -86,7 +86,7 @@
    - `DispatchBatch` 和 `DispatchItem` 是 `element/` 中的纯数据类型。`step_window` 接收运行时、窗口 ID、批次、时间及宿主端口，返回 `FrameDemand`，其中包含 `needs_frame`、`max_ack_serial` 和可选的 `submitted`。`render_due=false` 时仍处理事件，跳过该次绘制。
    - [共享工作台](../examples/workbench_app/) 提供 `WorkbenchState`、`WorkbenchMsg`、`workbench_view`、`workbench_update` 与脚本，四个后端均可编译。窗口和系统集成留在各平台的可执行包。
 4. **移动端/Web 扩展预备通道（`web_preview` 0 B）**：
-   - 在 `host_protocol/dispatch.mbt`（经 `NB_DISPATCH_CHAN_HOST_CMD`）预留三类扩展命令并**强制携带与 `ViewportChanged`/`drag_rects` 同源的单调 `metrics_gen`**：`SafeAreaInsetsChanged(win_id, metrics_gen, top, right, bottom, left)`、`KeyboardFrameChanged(win_id, metrics_gen, x, y, w, h, anim_ms, visible)`、`AppLifecycleChanged(Active | Inactive | Background | MemoryPressure)`。因仅在 `element/` 解码，对 `web_preview.wasm` 严格 **0 B / 0 函数**。
+   - 在 `host/dispatch.mbt`（经 `NB_DISPATCH_CHAN_HOST_CMD`）预留三类扩展命令并**强制携带与 `ViewportChanged`/`drag_rects` 同源的单调 `metrics_gen`**：`SafeAreaInsetsChanged(win_id, metrics_gen, top, right, bottom, left)`、`KeyboardFrameChanged(win_id, metrics_gen, x, y, w, h, anim_ms, visible)`、`AppLifecycleChanged(Active | Inactive | Background | MemoryPressure)`。因仅在 `element/` 解码，对 `web_preview.wasm` 严格 **0 B / 0 函数**。
    - 触屏防粘滞 `:hover` 统一采用 0 B 约定：触屏宿主在 `Up`/`Cancel` 同一事件组内紧跟补发 `Move(-1.0, -1.0)` 同帧清 hover（仅当后续真机探针暴露冲突或正式立项 Apple Pencil 悬停时再启用空闲位编码 `PointerKind`）。
 
 ### 2.2 P4.0b — C ABI 三层拆分、版本握手与双纯度 CI 门禁

@@ -12,7 +12,7 @@
 /// submit one frame.
 pub struct SignalWebDriver {
   priv bundle : WebJsBundlePort
-  priv ax_encoder : ((@signal.SceneDriver) -> @host_protocol.AxEncodedPacket?)?
+  priv ax_encoder : ((@signal.SceneDriver) -> @host.AxEncodedPacket?)?
   priv clear_color : @nb.Color
   priv form_statuses : Map[Int32, String]
   priv pending_pastes : Array[(UInt32, String)]
@@ -35,7 +35,7 @@ pub struct SignalWebDriver {
 /// caller through `host()`, before the first `step`.
 pub fn SignalWebDriver::new(
   host : @runtime_abi.RuntimeHost,
-  ax_encoder? : (@signal.SceneDriver) -> @host_protocol.AxEncodedPacket?,
+  ax_encoder? : (@signal.SceneDriver) -> @host.AxEncodedPacket?,
   clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
 ) -> SignalWebDriver {
   {
@@ -331,7 +331,7 @@ fn SignalWebDriver::apply_platform_actions(self : SignalWebDriver) -> Unit {
   for a in self.host.take_platform_actions() {
     match a {
       DiscardIme(session) =>
-        @host_protocol.HostOutboundPort::discard_ime(self.outbound, session)
+        @host.HostOutboundPort::discard_ime(self.outbound, session)
       ClipboardWrite(text) => @web.host_clipboard_write(text)
       _ => ()
     }
@@ -349,7 +349,7 @@ fn SignalWebDriver::sync_ime_model(self : SignalWebDriver) -> Unit {
   self.ime_seq = self.ime_seq + 1UL
   match model {
     Some(m) =>
-      @host_protocol.HostOutboundPort::sync_ime_model(
+      @host.HostOutboundPort::sync_ime_model(
         self.outbound,
         m.active,
         m.session,
@@ -361,7 +361,7 @@ fn SignalWebDriver::sync_ime_model(self : SignalWebDriver) -> Unit {
         m.marked_len,
       )
     None =>
-      @host_protocol.HostOutboundPort::sync_ime_model(
+      @host.HostOutboundPort::sync_ime_model(
         self.outbound,
         false,
         0U,
@@ -497,7 +497,7 @@ fn SignalWebDriver::sync_ime_geometry(self : SignalWebDriver) -> Unit {
     Some(m) => m.session
     None => 0U
   }
-  @host_protocol.HostOutboundPort::sync_ime_geometry(
+  @host.HostOutboundPort::sync_ime_geometry(
     self.outbound,
     session,
     caret,

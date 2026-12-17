@@ -16,7 +16,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # The Web preview has a separate wasm-gc build and size gate.
 PURE_PACKAGES = (
-    ".", "cmd/main", "engine", "element", "host_protocol", "task", "headless", "signal", "signal/elm_parity", "runtime_abi", "base", "http",
+    ".", "cmd/main", "engine", "element", "host", "task", "headless", "signal", "signal/elm_parity", "runtime_abi", "base", "http",
     "dock",
     "workspace",
     "filetree",
@@ -125,7 +125,7 @@ def main() -> int:
                 code = strip_line_comments(raw_line)
                 if re.search(r"\b(enum|struct)\s+(CursorKind|DispatchItem|DispatchBatch)\b", code):
                     violations.append(
-                        f"{rel}:{lineno}: duplicated pure type declaration (must reuse @host_protocol.*)"
+                        f"{rel}:{lineno}: duplicated pure type declaration (must reuse @host.*)"
                     )
 
     if violations:

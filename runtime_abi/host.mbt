@@ -75,6 +75,12 @@ priv struct FieldRec {
 }
 
 ///|
+/// The `style_id` of a node no registered style was applied to: field nodes
+/// keep the driver's look and the mount root its own layout until script sets
+/// a style. `register_style` rejects negative ids, so this never matches one.
+let no_style : Int32 = -1
+
+///|
 priv struct NodeRec {
   node : @signal.NodeHandle
   is_text : Bool
@@ -1311,7 +1317,7 @@ pub fn RuntimeHost::mount(self : RuntimeHost) -> Int32 {
       node,
       is_text: false,
       text: "",
-      style_id: 0,
+      style_id: no_style,
       visible: true,
       field: None,
       action_h: 0,

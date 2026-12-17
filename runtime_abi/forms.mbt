@@ -299,7 +299,7 @@ pub fn RuntimeHost::nb_rt_bind_field(
         node,
         is_text: true,
         text: "",
-        style_id: 0,
+        style_id: no_style,
         visible: true,
         field: Some({
           form: form_h,
@@ -337,7 +337,7 @@ pub fn RuntimeHost::nb_rt_bind_field(
       node,
       is_text: true,
       text: "",
-      style_id: 0,
+      style_id: no_style,
       visible: true,
       field: Some({
         form: form_h,
@@ -402,7 +402,7 @@ pub fn RuntimeHost::nb_rt_bind_secret_field(
       node,
       is_text: true,
       text: "",
-      style_id: 0,
+      style_id: no_style,
       visible: true,
       field: Some({
         form: form_h,

@@ -368,3 +368,41 @@ test "a text field keeps one line and, unbound, moves its caret on Up" {
   let ime = driver.ime_model().unwrap()
   assert_eq((ime.text, ime.sel_start, ime.sel_len), ("seed", 0, 0))
 }
+
+///|
+test "style 0 applies to a field that asks for it and leaves the others alone" {
+  let forms = RecordingForms::new()
+  let (host, bundle) = fixture(forms~)
+  defer host.close() |> ignore
+  let style : @runtime_abi.StyleSpec = {
+    ..@runtime_abi.StyleSpec::default(),
+    text: { ..@engine.TextStyle::default(), font_size_pt: 19.0, },
+  }
+  assert_true(host.register_style(0, style))
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let form = host.nb_rt_open_form("update", "rev", "")
+  let bind = () => {
+    host.nb_rt_bind_field(
+      host.root_scope(),
+      host.root_node(),
+      form,
+      "/title",
+      @runtime_abi.WIDGET_TEXT,
+    )
+  }
+  assert_true(bind() > 0)
+  let styled = bind()
+  assert_eq(host.nb_rt_set_style(styled, 0), 0)
+  let scene = host.driver().scene()
+  assert_true(
+    host.flush(@engine.DeterministicMetricsShaper::new())
+    is Frame(Staged(_), Some(Accepted)),
+  )
+  let font = (i : Int32) => {
+    let id = scene.children_ids(scene.root_id())[i]
+    scene.text_of(id).unwrap().1.font_size_pt
+  }
+  assert_eq(font(0), @engine.TextStyle::default().font_size_pt)
+  assert_eq(font(1), 19.0)
+}

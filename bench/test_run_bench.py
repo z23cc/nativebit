@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Unit tests for bench/run_bench.py accounting & endpoint invariants (zero external deps)."""
+"""Unit tests for bench/run_bench.py accounting, endpoints, and comparisons."""
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import subprocess
@@ -11,6 +12,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_bench  # noqa: E402
@@ -86,6 +89,123 @@ class BenchRunnerTests(unittest.TestCase):
         summary = tracker.summary()
         # Must capture the exited worker's >= 120ms CPU (not drop to 0)!
         self.assertGreaterEqual(summary["process_tree_cpu_ms"], 80.0)
+
+
+def compare_sample(workload: str, **metrics: float) -> dict[str, Any]:
+    frames = {"W2": 240, "W8": 600}[workload]
+    return {
+        "valid": True,
+        "frames": frames,
+        "accepted": frames,
+        "node_counts": [100] * frames,
+        "text_digests": [f"text-{frame}" for frame in range(frames)],
+        "cpu_p95_ms": 10,
+        "elapsed_p95_ms": 10,
+        "cpu_p99_ms": 12,
+        "elapsed_p99_ms": 12,
+        **metrics,
+    }
+
+
+def compare_samples(workload: str) -> dict[str, list[dict[str, Any]]]:
+    return {
+        "elm": [compare_sample(workload) for _ in range(3)],
+        "signal": [compare_sample(workload) for _ in range(3)],
+        "tsx": [{"status": "unavailable"}],
+    }
+
+
+class BenchCompareTests(unittest.TestCase):
+    def test_w2_uses_p95_medians_and_accepts_equality(self) -> None:
+        samples = compare_samples("W2")
+        for sample, cpu, elapsed in zip(samples["elm"], (8, 20, 10), (4, 8, 6)):
+            sample.update(cpu_p95_ms=cpu, elapsed_p95_ms=elapsed)
+        for sample, cpu, elapsed in zip(samples["signal"], (100, 5, 10), (5, 7, 3)):
+            sample.update(cpu_p95_ms=cpu, elapsed_p95_ms=elapsed, cpu_p99_ms=120)
+
+        result = run_bench.compare_verdict("W2", samples, 3)
+
+        self.assertEqual(result["elm"]["status"], "reference")
+        self.assertEqual(result["signal"]["status"], "pass")
+        self.assertEqual(result["signal"]["medians"]["cpu_p99_ms"], 120)
+        self.assertEqual(result["signal"]["gates"], {
+            "cpu_p95_ms": {"elm": 10, "actual": 10, "pass": True},
+            "elapsed_p95_ms": {"elm": 6, "actual": 5, "pass": True},
+        })
+        self.assertEqual(result["tsx"], {"runs": samples["tsx"], "status": "unavailable"})
+
+    def test_w8_fails_on_either_p99_regression(self) -> None:
+        keys = ("cpu_p99_ms", "elapsed_p99_ms")
+        for slower in keys:
+            with self.subTest(slower=slower):
+                samples = compare_samples("W8")
+                for sample in samples["signal"]:
+                    sample[slower] = 13
+                    sample.update(cpu_p95_ms=9, elapsed_p95_ms=9)
+
+                signal = run_bench.compare_verdict("W8", samples, 3)["signal"]
+
+                self.assertEqual(signal["status"], "fail")
+                self.assertEqual(signal["gates"], {
+                    key: {"elm": 12, "actual": 13 if key == slower else 12, "pass": key != slower}
+                    for key in keys
+                })
+
+    def test_node_tolerance_is_inclusive_in_both_directions(self) -> None:
+        for nodes, status in [(95, "pass"), (105, "pass"), (94, "invalid"), (106, "invalid")]:
+            with self.subTest(nodes=nodes):
+                samples = compare_samples("W2")
+                samples["signal"][2]["node_counts"][-1] = nodes
+
+                signal = run_bench.compare_verdict("W2", samples, 3)["signal"]
+
+                self.assertEqual(signal["status"], status)
+                if status == "invalid":
+                    self.assertEqual(signal["errors"], [
+                        f"round 3: frame 240: {nodes} scene nodes vs 100 in Elm (limit 5%)",
+                    ])
+
+    def test_text_mismatch_invalidates_faster_sample(self) -> None:
+        samples = compare_samples("W2")
+        for sample in samples["signal"]:
+            sample.update(cpu_p95_ms=1, elapsed_p95_ms=1)
+        samples["signal"][1]["text_digests"][16] = "wrong-text"
+
+        result = run_bench.compare_verdict("W2", samples, 3)
+
+        self.assertEqual(result["elm"]["status"], "reference")
+        self.assertEqual(result["signal"]["status"], "invalid")
+        self.assertEqual(result["signal"]["errors"], ["round 2: frame 17: visible text digest differs"])
+        self.assertNotIn("gates", result["signal"])
+
+    def test_compare_mode_alternates_each_round_and_skips_unavailable_tsx(self) -> None:
+        def sample(workload: str, implementation: str, _env: dict[str, str]) -> dict[str, Any]:
+            if implementation == "tsx":
+                return {"status": "unavailable"}
+            return compare_sample(workload)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(run_bench.subprocess, "run"),
+            patch.object(run_bench, "collect_disclosure", return_value={}),
+            patch.object(run_bench, "cmd_output", side_effect=["bun-version", "benchmark-sha"]),
+            patch.object(run_bench, "run_compare_sample", side_effect=sample) as run_sample,
+            patch("builtins.print"),
+        ):
+            output = Path(tmp) / "compare.json"
+            self.assertEqual(run_bench.run_compare_mode(output, ["W2", "W8"], 3), 0)
+            report = json.loads(output.read_text(encoding="utf-8"))
+
+        self.assertEqual([call.args[:2] for call in run_sample.call_args_list], [
+            (workload, implementation)
+            for workload in ("W2", "W8")
+            for implementation in ("elm", "signal", "tsx", "elm", "signal", "elm", "signal")
+        ])
+        self.assertEqual(report["verdict"], "incomplete")
+        self.assertEqual(report["commit_shas"], {"elm": "benchmark-sha", "signal": "benchmark-sha", "tsx": None})
+        for workload in ("W2", "W8"):
+            self.assertEqual(report["workloads"][workload]["signal"]["status"], "pass")
+            self.assertEqual(report["workloads"][workload]["tsx"]["status"], "unavailable")
 
 
 if __name__ == "__main__":

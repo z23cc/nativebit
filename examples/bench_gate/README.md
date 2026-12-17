@@ -134,6 +134,9 @@ Disclosures:
 
 - Setup flushes and submits the mounted frame before warmup. Keys route only
   against an accepted frame, so without it W8's first write is dropped.
+- The bundles run with QuickJS's default budgets, as real hosts do. Loading
+  and mounting get the startup budget (250 ms); each per-frame entry
+  (dispatch, flush, drain) gets 16 ms. W8 mounts 1,000 texts in one entry.
 - `bench_gate` links `libnb_qjs.a` itself. Moon does not pass a library's link
   flags on to an executable. `scripts/check_js_runtime_isolation.py` allows
   this one manifest in `ARCHIVE_LINKERS`. The zero-JS roots still cannot reach

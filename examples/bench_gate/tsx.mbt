@@ -479,7 +479,7 @@ fn tsx_report(counts : TsxCounts, frames : Int32) -> Map[String, Json] {
       "host input (W2/W6 scroll, W3/W5 keys and W3 label text, W8 key F1 routed to the root Keymap), dispatch_pending, drain, then flush: bundle flush, begin_frame, submit, on_submit_result; plus the TSX-only bookkeeping: two js_entries reads, two clock reads for write_route and three counter appends",
     ),
     "tsx_notes": Json::string(
-      "Setup flushes and submits the mounted frame before warmup: keys route only against an accepted frame. bench_gate is the one manifest outside js_runtime/ that links libnb_qjs.a (ARCHIVE_LINKERS in scripts/check_js_runtime_isolation.py). W8's handler computes the cell index and value string itself; Elm and Signal get both precomputed from the workload input, outside the timer, since a key carries no data. W6's composition starts in warmup; the report covers the 60 scroll frames after it.",
+      "Setup flushes and submits the mounted frame before warmup: keys route only against an accepted frame. QuickJS runs with its default budgets: evaluation, load and mount within the 250 ms startup budget, each dispatch, flush and drain within 16 ms. bench_gate is the one manifest outside js_runtime/ that links libnb_qjs.a (ARCHIVE_LINKERS in scripts/check_js_runtime_isolation.py). W8's handler computes the cell index and value string itself; Elm and Signal get both precomputed from the workload input, outside the timer, since a key carries no data. W6's composition starts in warmup; the report covers the 60 scroll frames after it.",
     ),
   }
 }

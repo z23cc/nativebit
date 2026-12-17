@@ -303,6 +303,7 @@ pub fn RuntimeHost::nb_rt_bind_field(
           synced: initial,
           shown: bool_text(checked.peek()),
         }),
+        action_h: 0,
       }),
     )
     if h <= 0 {
@@ -339,6 +340,7 @@ pub fn RuntimeHost::nb_rt_bind_field(
         synced: initial,
         shown: buffer.text(),
       }),
+      action_h: 0,
     }),
   )
   if h > 0 {
@@ -403,6 +405,7 @@ pub fn RuntimeHost::nb_rt_bind_secret_field(
         synced: "",
         shown: "",
       }),
+      action_h: 0,
     }),
   )
   if h > 0 {

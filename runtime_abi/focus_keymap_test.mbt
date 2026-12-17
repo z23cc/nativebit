@@ -363,7 +363,7 @@ test "manifest permits exactly 256 keymap tables and 64 bindings per table" {
     ] {
     let bindings : Array[Json] = Array::makei(count, i => {
       let letter = Int32::unsafe_to_char(65 + i % 26)
-      let modifier = ["Mod+", "Shift+", "Alt+"][i / 26]
+      let modifier = ["Mod+", "Shift+", "Mod+Alt+"][i / 26]
       { "key": "\{modifier}\{letter}", "action": "go" }
     })
     let keymaps : Json = [{ "id": "km", "bindings": Json::array(bindings) }]

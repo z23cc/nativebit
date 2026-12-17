@@ -82,6 +82,8 @@ priv struct NodeRec {
   mut style_id : Int32
   mut visible : Bool
   field : FieldRec?
+  /// The latest click action registered on the node, or `0`.
+  mut action_h : Int32
 }
 
 ///|
@@ -129,6 +131,8 @@ priv enum ActionTarget {
   Script(String, Int32)
   /// A checkbox the host toggles itself, by node handle.
   Toggle(Int32)
+  /// A keymap chord: its action name, the keymap handle and its node.
+  Chord(String, Int32, Int32)
 }
 
 ///|
@@ -300,6 +304,11 @@ pub fn RuntimeHost::contract_meta_json(self : RuntimeHost) -> String {
   m["contract_version"] = Json::string(self.config.contract_version)
   m["contract_sha256"] = Json::string(self.config.contract_sha256)
   m["platform"] = Json::string(self.config.platform)
+  // The bundle binds keymaps by index into its own manifest; it checks the
+  // ids against the table this host loaded.
+  if !self.keymaps.is_empty() {
+    m["keymaps"] = Json::array(self.keymaps.map(k => Json::string(k.id)))
+  }
   Json::object(m).stringify()
 }
 
@@ -573,6 +582,7 @@ pub fn RuntimeHost::nb_rt_create_box(
       style_id,
       visible: true,
       field: None,
+      action_h: 0,
     }),
   )
 }
@@ -617,7 +627,15 @@ pub fn RuntimeHost::nb_rt_create_text(
   self.adopt(
     sr,
     scope,
-    NodeObj({ node, is_text: true, text, style_id, visible: true, field: None, }),
+    NodeObj({
+      node,
+      is_text: true,
+      text,
+      style_id,
+      visible: true,
+      field: None,
+      action_h: 0,
+    }),
   )
 }
 
@@ -686,6 +704,8 @@ pub fn RuntimeHost::nb_rt_set_visible(
     // takes the subtree out of input, so a field in it that holds focus can
     // neither be typed into blind nor keep a composition.
     self.driver.set_hidden(rec.node, !v) |> ignore
+    // Keymaps and focus scopes in a hidden subtree leave the scene with it.
+    self.publish_all()
   }
   OK
 }
@@ -712,8 +732,8 @@ pub fn RuntimeHost::nb_rt_register_action(
     return ERR_STALE_HANDLE
   }
   guard rec.field is None else { return ERR_INVALID_ARG }
-  let binding = self.binding(node_h)
-  guard !(binding.keymap_h > 0 && self.table.is_live(binding.keymap_h)) else {
+  guard !(self.bindings.get(node_h) is Some({ keymap: Some(k), .. }) &&
+    self.table.is_live(k.h)) else {
     return ERR_INVALID_ARG
   }
   let action_id = self.alloc_action_id()
@@ -729,7 +749,7 @@ pub fn RuntimeHost::nb_rt_register_action(
   // Space then activates it.
   make_focusable(rec.node)
   self.targets[action_id] = Script(action_name, h)
-  binding.has_action = true
+  rec.action_h = h
   h
 }
 
@@ -1143,6 +1163,7 @@ fn RuntimeHost::dispose_scope(self : RuntimeHost, scope : Int32) -> Unit {
     let gate = match t {
       Script(_, owner) => owner
       Toggle(node_h) => node_h
+      Chord(_, owner, _) => owner
     }
     if !self.table.is_live(gate) {
       dead_targets.push(id)
@@ -1160,15 +1181,9 @@ fn RuntimeHost::dispose_scope(self : RuntimeHost, scope : Int32) -> Unit {
   for k in dead_fields {
     self.field_by_key.remove(k)
   }
-  let dead_bindings : Array[Int32] = []
-  for node_h, _ in self.bindings {
-    if !self.table.is_live(node_h) {
-      dead_bindings.push(node_h)
-    }
-  }
-  for node_h in dead_bindings {
-    self.bindings.remove(node_h)
-  }
+  // A binding whose owner went is taken out of the scene, unless a later
+  // owner holds it.
+  self.publish_all()
   // 3.
   let root = objs[objs.length() - 1].1
   if root is ScopeObj(rec) {
@@ -1296,6 +1311,7 @@ pub fn RuntimeHost::mount(self : RuntimeHost) -> Int32 {
       style_id: 0,
       visible: true,
       field: None,
+      action_h: 0,
     }),
   )
   self.root_scope_h = scope_h
@@ -1355,12 +1371,15 @@ pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
         match self.targets.get(id) {
           Some(Script(name, owner)) => run_script(name, payload, owner)
           Some(Toggle(node_h)) => self.toggle_check(node_h)
-          None => self.stale_drops = self.stale_drops + 1
+          Some(Chord(_)) | None => self.stale_drops = self.stale_drops + 1
         }
-      // A keymap hit: `nb_rt_bind_keymap` made each command an action id.
-      Command(cmd, _, _) =>
+      // A keymap hit: `nb_rt_bind_keymap` made each command an action id and
+      // wrote its handle as the owner's slot. Another keymap's command is the
+      // platform's.
+      Command(cmd, scope, slot) if scope == keymap_action_scope =>
         match self.targets.get(cmd.reinterpret_as_int()) {
-          Some(Script(name, owner)) => run_script(name, "", owner)
+          Some(Chord(name, h, node_h)) if h == slot &&
+            self.chord_live(h, node_h) => run_script(name, "", h)
           _ => self.stale_drops = self.stale_drops + 1
         }
       TextEdited(key) => self.forward_edit(key)

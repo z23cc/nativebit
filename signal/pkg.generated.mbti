@@ -221,6 +221,7 @@ pub fn SceneDriver::held_frames(Self) -> Int32
 pub fn SceneDriver::ime_caret_rect(Self) -> (Int32, @nativebit.Rect)?
 pub fn SceneDriver::ime_model(Self) -> ImeModel?
 pub fn SceneDriver::ime_session(Self) -> UInt32
+pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
 pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?

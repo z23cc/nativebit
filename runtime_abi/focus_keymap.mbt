@@ -10,14 +10,12 @@
 ///|
 /// One key of a static keymap: `Mod` is the platform's primary modifier,
 /// resolved from `SceneDriver::primary_mod` when the table is bound.
-#derive(Eq)
 priv enum KeyBase {
   Printable(Char)
   Named(UInt32)
 }
 
 ///|
-#derive(Eq)
 priv struct KeySpec {
   primary : Bool
   mods : UInt32
@@ -31,13 +29,33 @@ priv struct KeymapTable {
 }
 
 ///|
-/// Per-node binding state, kept off `NodeRec` because only a few nodes carry
-/// it. Keyed by the node handle; dropped with the handle.
+/// A bound keymap: its owner handle (adopted in the binding scope) and the
+/// chords and action ids resolved when it was bound.
+priv struct KeymapBinding {
+  h : Int32
+  chords : Array[UInt32]
+  cmds : Array[UInt32]
+}
+
+///|
+/// What script asked of one node, and what the scene holds for it. Kept off
+/// `NodeRec` because only a few nodes carry it; keyed by the node handle and
+/// dropped with it.
+///
+/// `RuntimeHost::publish` is the only writer of the node's keymap and focus
+/// flags: what reaches the scene is what was asked, while its owner lives
+/// and the node is not hidden.
 priv struct NodeBinding {
-  mut keymap_h : Int32
-  mut has_action : Bool
-  mut focus : @signal.Signal[UInt32]?
-  /// The node that held focus when `restore` was switched on.
+  node : @signal.NodeHandle
+  mut keymap : KeymapBinding?
+  /// Whether `keymap`'s chords are in the scene.
+  mut keymap_on : Bool
+  /// The scope handle that set `flags`; the latest caller owns them.
+  mut focus_owner : Int32
+  mut flags : UInt32
+  /// The flags in the scene.
+  mut published : UInt32
+  /// The node that held focus when `restore` was published.
   mut restore_to : @engine.StableId
 }
 
@@ -94,6 +112,12 @@ fn named_key(name : String) -> UInt32? {
 /// than `+`, or a `named_key`. `Mod` cannot be combined with `Ctrl` or `Meta`,
 /// which it stands for on one platform or the other. Tab is never a binding:
 /// it belongs to traversal.
+///
+/// Hosts report a printable key unshifted, as macOS does under Command and
+/// the Web does from the physical letter or digit key. A printable chord
+/// therefore takes `Shift` only on a letter, or on a digit beside `Mod`,
+/// `Ctrl` or `Meta`; and `Alt` only on a letter or digit beside one of those,
+/// since Option alone turns the key into another character on the Web.
 fn parse_key_spec(s : String) -> KeySpec? {
   let parts = s.split("+").map(p => p.to_owned()).to_array()
   guard parts.length() >= 1 && parts.length() <= 6 else { return None }
@@ -125,6 +149,15 @@ fn parse_key_spec(s : String) -> KeySpec? {
     guard c >= 0x21 && c <= 0x7E && c != 0x2B else { return None }
     // `chord_char` folds A-Z, so `S` and `s` are one key.
     let c = if c >= 0x41 && c <= 0x5A { c + 32 } else { c }
+    let letter = c >= 0x61 && c <= 0x7A
+    let digit = c >= 0x30 && c <= 0x39
+    let chord = primary || (mods & (@engine.mod_ctrl | @engine.mod_meta)) != 0U
+    if (mods & @engine.mod_shift) != 0U && !(letter || (digit && chord)) {
+      return None
+    }
+    if (mods & @engine.mod_alt) != 0U && !((letter || digit) && chord) {
+      return None
+    }
     Printable(Int32::unsafe_to_char(c))
   } else {
     match named_key(key) {
@@ -174,8 +207,11 @@ fn parse_keymap(v : Json) -> KeymapTable raise TemplateError {
     guard is_action_name(action) else {
       raise Malformed("\{what}.action `\{action}` is not an action name")
     }
+    // `Mod` is `Meta` on one platform and `Ctrl` on the other: a chord that
+    // repeats under either reading leaves one binding unreachable there.
     for prev in bindings {
-      if prev.0 == spec {
+      if prev.0.chord(@engine.mod_meta) == spec.chord(@engine.mod_meta) ||
+        prev.0.chord(@engine.mod_ctrl) == spec.chord(@engine.mod_ctrl) {
         raise Malformed("keymap `\{id}` binds `\{key}` twice")
       }
     }
@@ -203,14 +239,21 @@ fn parse_keymaps(v : Json) -> Array[KeymapTable] raise TemplateError {
 }
 
 ///|
-fn RuntimeHost::binding(self : RuntimeHost, node_h : Int32) -> NodeBinding {
+fn RuntimeHost::binding(
+  self : RuntimeHost,
+  node_h : Int32,
+  node : @signal.NodeHandle,
+) -> NodeBinding {
   match self.bindings.get(node_h) {
     Some(b) => b
     None => {
       let b : NodeBinding = {
-        keymap_h: 0,
-        has_action: false,
-        focus: None,
+        node,
+        keymap: None,
+        keymap_on: false,
+        focus_owner: 0,
+        flags: 0U,
+        published: 0U,
         restore_to: @engine.StableId::invalid(),
       }
       self.bindings[node_h] = b
@@ -229,11 +272,12 @@ fn engine_packed(id : @engine.StableId) -> UInt64 {
 /// box. Each chord dispatches its action to script, once per hit, through
 /// `dispatch_pending` — as the last accepted frame showed the keymap. Returns
 /// a handle owned by `scope`; disposing `scope` unbinds the table and revokes
-/// its routes.
+/// its routes. While the box is hidden its chords are out of the scene and a
+/// hit already queued is dropped.
 ///
 /// Refused with `ERR_INVALID_ARG` on a text node or a field, on a node that
-/// already has a keymap or a registered action, and for an unknown `table`;
-/// `ERR_CONTRACT_MISMATCH` before `load`.
+/// already has a live keymap or a live registered action, and for an unknown
+/// `table`; `ERR_CONTRACT_MISMATCH` before `load`.
 pub fn RuntimeHost::nb_rt_bind_keymap(
   self : RuntimeHost,
   scope : Int32,
@@ -254,10 +298,11 @@ pub fn RuntimeHost::nb_rt_bind_keymap(
     return ERR_INVALID_ARG
   }
   guard !rec.is_text && rec.field is None else { return ERR_INVALID_ARG }
-  let b = self.binding(node_h)
   // One `(scope, slot)` per node: a second keymap or a click action would
   // overwrite the reference the accepted keymap carries.
-  guard !b.has_action && !(b.keymap_h > 0 && self.table.is_live(b.keymap_h)) else {
+  guard !self.table.is_live(rec.action_h) else { return ERR_INVALID_ARG }
+  let b = self.binding(node_h, rec.node)
+  guard !(b.keymap is Some(k) && self.table.is_live(k.h)) else {
     return ERR_INVALID_ARG
   }
   let km = self.keymaps[table]
@@ -267,25 +312,16 @@ pub fn RuntimeHost::nb_rt_bind_keymap(
     return h
   }
   for i, entry in km.bindings {
-    self.targets[ids[i]] = Script(entry.1, h)
+    self.targets[ids[i]] = Chord(entry.1, h, node_h)
   }
   let pm = self.driver.primary_mod()
-  let chords = km.bindings.map(entry => entry.0.chord(pm))
-  let cmds = ids.map(id => id.reinterpret_as_uint())
-  rec.node.bind_keymap(() => (chords, cmds), action=(keymap_action_scope, h))
-  b.keymap_h = h
-  // The binding effect lives on the node's scope; a narrower binding scope
-  // takes the chords down with it.
-  let node = rec.node
-  sr.scope.on_cleanup(() => {
-    if node.is_alive() {
-      let scene = node.scene()
-      if scene.set_keymap(node.id(), [], []) {
-        scene.set_action(node.id(), -1, -1) |> ignore
-        scene.mark_dirty(@engine.dirty_paint)
-      }
-    }
+  b.keymap = Some({
+    h,
+    chords: km.bindings.map(entry => entry.0.chord(pm)),
+    cmds: ids.map(id => id.reinterpret_as_uint()),
   })
+  b.keymap_on = false
+  self.publish(b)
   h
 }
 
@@ -300,8 +336,10 @@ pub fn RuntimeHost::nb_rt_bind_keymap(
 ///   while focus is inside the box (or lost) hands focus back to it. Freeing
 ///   the box does the same.
 ///
-/// Bind the flags to the same state that shows the box: a trap on a hidden
-/// box still captures focus. Disposing `scope` clears the flags.
+/// The flags belong to `scope`, the latest caller's: disposing it clears
+/// them, and disposing an earlier caller's scope does not. While the box is
+/// hidden its flags read as `0`, so hiding it hands focus back and showing
+/// it again focuses inside.
 pub fn RuntimeHost::nb_rt_bind_focus_scope(
   self : RuntimeHost,
   scope : Int32,
@@ -312,82 +350,117 @@ pub fn RuntimeHost::nb_rt_bind_focus_scope(
   if g != OK {
     return g
   }
-  guard self.scope_rec(scope) is Some(sr) else { return ERR_STALE_HANDLE }
+  guard self.scope_rec(scope) is Some(_) else { return ERR_STALE_HANDLE }
   guard self.node_rec(node_h) is Some(rec) else { return ERR_STALE_HANDLE }
-  let owner = self.table.owner(node_h)
-  guard self.scope_within(scope, owner) else { return ERR_STALE_HANDLE }
+  guard self.scope_within(scope, self.table.owner(node_h)) else {
+    return ERR_STALE_HANDLE
+  }
   guard flags >= 0 && (flags & focus_flag_mask.lnot()) == 0 else {
     return ERR_INVALID_ARG
   }
   guard !rec.is_text && rec.field is None else { return ERR_INVALID_ARG }
-  let b = self.binding(node_h)
-  let node = rec.node
-  let sig = match b.focus {
-    Some(s) => s
-    None => {
-      let s = node.scope().signal(0U)
-      node.bind_focus_scope(() => s.get())
-      self.watch_restore(node, b, s)
-      b.focus = Some(s)
-      s
-    }
-  }
-  set_focus_flags(node, b, sig, flags.reinterpret_as_uint())
-  if scope != owner {
-    sr.scope.on_cleanup(() => {
-      if node.is_alive() {
-        set_focus_flags(node, b, sig, 0U)
-      }
-    })
-  }
+  let b = self.binding(node_h, rec.node)
+  b.focus_owner = scope
+  b.flags = flags.reinterpret_as_uint()
+  self.publish(b)
   OK
 }
 
 ///|
-fn set_focus_flags(
-  node : @signal.NodeHandle,
-  b : NodeBinding,
-  sig : @signal.Signal[UInt32],
-  flags : UInt32,
-) -> Unit {
-  if (sig.peek() & @engine.scope_restore) == 0U &&
-    (flags & @engine.scope_restore) != 0U {
-    b.restore_to = node.scene().focused_id()
-  }
-  sig.set_if_changed(flags) |> ignore
-}
-
-///|
+/// Writes what `b` asks of its node into the scene, as far as it differs from
+/// what is there: nothing while the node is hidden, and nothing whose owner
+/// handle is gone. Called whenever an input to that changes — a bind, a
+/// visibility change, a disposal.
+///
 /// The engine forgets a restore target when `scope_restore` is cleared on a
 /// live node; only freeing the node restores. Script hides and shows rather
 /// than unmounts, so the host keeps the target itself and hands focus back
-/// from an effect created after the flags effect: effects settle in creation
-/// order, so the trap is already off when the focus moves.
-fn RuntimeHost::watch_restore(
-  self : RuntimeHost,
-  node : @signal.NodeHandle,
-  b : NodeBinding,
-  sig : @signal.Signal[UInt32],
-) -> Unit {
-  let mut last = 0U
-  node
-  .scope()
-  .effect(() => {
-    let flags = sig.get()
-    let lost = (last & @engine.scope_restore) != 0U &&
-      (flags & @engine.scope_restore) == 0U
-    last = flags
-    guard lost else { return }
-    let target = b.restore_to
-    b.restore_to = @engine.StableId::invalid()
-    let scene = node.scene()
-    let focus = scene.focused_id()
-    let scope_k = engine_packed(node.id())
-    let inside = !focus.is_present() ||
-      !scene.is_valid(focus) ||
-      scene.ax_live_is_hidden(focus, p => p == scope_k)
-    if inside && target.is_present() && scene.is_valid(target) {
-      self.driver.push_ax_action_packed(2, engine_packed(target)) |> ignore
+/// once the cleared flags are in the scene, with the trap already off.
+fn RuntimeHost::publish(self : RuntimeHost, b : NodeBinding) -> Unit {
+  let node = b.node
+  guard node.is_alive() && node.scene().is_valid(node.id()) else { return }
+  let scene = node.scene()
+  let id = node.id()
+  let hidden = self.driver.is_hidden(id)
+  if b.keymap is Some(k) && !self.table.is_live(k.h) {
+    b.keymap = None
+    scene.set_keymap(id, [], []) |> ignore
+    scene.set_action(id, -1, -1) |> ignore
+    scene.mark_dirty(@engine.dirty_paint)
+    b.keymap_on = false
+  }
+  let on = !hidden && b.keymap is Some(_)
+  if on != b.keymap_on {
+    match b.keymap {
+      Some(k) if on => {
+        scene.set_action(id, keymap_action_scope, k.h) |> ignore
+        scene.set_keymap(id, k.chords, k.cmds) |> ignore
+      }
+      _ => scene.set_keymap(id, [], []) |> ignore
     }
+    scene.mark_dirty(@engine.dirty_paint)
+    b.keymap_on = on
+  }
+  let flags = if hidden || !self.table.is_live(b.focus_owner) {
+    0U
+  } else {
+    b.flags
+  }
+  let prev = b.published
+  guard flags != prev else { return }
+  let restore = @engine.scope_restore
+  if (prev & restore) == 0U && (flags & restore) != 0U {
+    b.restore_to = scene.focused_id()
+  }
+  b.published = flags
+  // `set_focus_scope` raises only the engine's private keymap bit, so the
+  // frame is owed explicitly: an autofocus intent settles only when the
+  // frame sees `dirty_hit`.
+  if scene.set_focus_scope(id, flags) {
+    scene.mark_dirty(@engine.dirty_hit | @engine.dirty_paint)
+  }
+  guard (prev & restore) != 0U && (flags & restore) == 0U else { return }
+  let target = b.restore_to
+  b.restore_to = @engine.StableId::invalid()
+  let focus = scene.focused_id()
+  let scope_k = engine_packed(id)
+  let inside = !focus.is_present() ||
+    !scene.is_valid(focus) ||
+    scene.ax_live_is_hidden(focus, p => p == scope_k)
+  if inside && target.is_present() && scene.is_valid(target) {
+    self.driver.push_ax_action_packed(2, engine_packed(target)) |> ignore
+  }
+}
+
+///|
+/// Republishes every binding after visibility changed or a scope went away,
+/// and forgets the bindings of freed nodes.
+fn RuntimeHost::publish_all(self : RuntimeHost) -> Unit {
+  let dead : Array[Int32] = []
+  for node_h, b in self.bindings {
+    if self.table.is_live(node_h) {
+      self.publish(b)
+    } else {
+      dead.push(node_h)
+    }
+  }
+  for node_h in dead {
+    self.bindings.remove(node_h)
+  }
+}
+
+///|
+/// Whether keymap `h` on `node_h` still answers a hit: alive, and its chords
+/// in the scene, so neither a disposal nor a hide since the accepted frame
+/// lets a queued hit through.
+fn RuntimeHost::chord_live(
+  self : RuntimeHost,
+  h : Int32,
+  node_h : Int32,
+) -> Bool {
+  self.table.is_live(h) &&
+  (match self.bindings.get(node_h) {
+    Some({ keymap: Some(k), keymap_on: true, .. }) => k.h == h
+    _ => false
   })
 }

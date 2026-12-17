@@ -393,7 +393,8 @@ fn load_manifest(
 ///|
 /// Checks a `contractMetaJson` document (contract §1) against what this host
 /// was built for: `abi_version` must be `1`, `contract_version` must match,
-/// and when both sides carry a `contract_sha256` they must match too.
+/// and when both sides carry a `contract_sha256` they must match too. An
+/// optional `keymaps` lists the loaded keymap ids in table order.
 pub fn validate_contract_meta(
   meta_json : String,
   contract_version~ : String,
@@ -403,11 +404,15 @@ pub fn validate_contract_meta(
     _ => return ERR_INVALID_ARG
   }
   guard root is Object(obj) else { return ERR_INVALID_ARG }
-  for k, _ in obj {
-    if !["abi_version", "contract_version", "contract_sha256", "platform"].contains(
-        k,
-      ) {
-      return ERR_INVALID_ARG
+  for k, v in obj {
+    match k {
+      "abi_version" | "contract_version" | "contract_sha256" | "platform" => ()
+      "keymaps" =>
+        if !(v is Array(ids) &&
+          ids.iter().all(id => id is String(s) && is_template_id(s))) {
+          return ERR_INVALID_ARG
+        }
+      _ => return ERR_INVALID_ARG
     }
   }
   match obj.get("abi_version") {

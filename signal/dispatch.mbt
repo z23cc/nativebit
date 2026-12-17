@@ -390,7 +390,10 @@ pub fn SceneDriver::set_hidden(
 
 ///|
 /// Whether `id` lies in a hidden subtree.
-fn SceneDriver::is_hidden(self : SceneDriver, id : @engine.StableId) -> Bool {
+pub fn SceneDriver::is_hidden(
+  self : SceneDriver,
+  id : @engine.StableId,
+) -> Bool {
   if self.hidden.is_empty() {
     return false
   }

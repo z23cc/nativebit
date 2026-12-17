@@ -1,0 +1,263 @@
+///|
+fn settle(host : @runtime_abi.RuntimeHost) -> Unit {
+  host.dispatch_pending() |> ignore
+  host.flush(@engine.DeterministicMetricsShaper::new()) |> ignore
+}
+
+///|
+test "a hidden focus scope leaves key routing even with focus left inside" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let s = host.root_scope()
+  let driver = host.driver()
+  let scene = driver.scene()
+  let outer = host.nb_rt_create_box(s, host.root_node(), 10, 0, 0)
+  let inner = host.nb_rt_create_box(s, outer, 11, 0, 0)
+  let item = host.nb_rt_create_text(s, inner, 12, 0, "item", 0)
+  assert_true(host.nb_rt_register_action(s, item, "pick") > 0)
+  assert_true(host.nb_rt_bind_keymap(s, inner, 1) > 0)
+  let show = (visible, flags) => {
+    assert_eq(host.nb_rt_set_visible(outer, visible), @runtime_abi.OK)
+    assert_eq(host.nb_rt_bind_focus_scope(s, inner, flags), @runtime_abi.OK)
+    settle(host)
+  }
+  // Opened with nothing focused, there is no focus to hand back on close.
+  show(0, 0)
+  show(1, 7)
+  assert_eq(scene.focused_id(), scene.find_by_key(12UL))
+  show(0, 0)
+  settle(host)
+  assert_eq(scene.focused_id(), scene.find_by_key(12UL))
+  assert_eq(
+    driver.push_key(@signal.KeyInput::key(@engine.vk_escape)),
+    Unhandled,
+  )
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(bundle.dispatched, [])
+}
+
+///|
+test "a focus scope that was never shown traps nothing and answers no key" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let s = host.root_scope()
+  let driver = host.driver()
+  let shown = host.nb_rt_create_box(s, host.root_node(), 10, 0, 0)
+  let button = host.nb_rt_create_text(s, shown, 11, 0, "go", 0)
+  assert_true(host.nb_rt_register_action(s, button, "go") > 0)
+  let hidden = host.nb_rt_create_box(s, host.root_node(), 20, 0, 0)
+  assert_eq(host.nb_rt_set_visible(hidden, 0), @runtime_abi.OK)
+  assert_eq(host.nb_rt_bind_focus_scope(s, hidden, 1), @runtime_abi.OK)
+  assert_true(host.nb_rt_bind_keymap(s, hidden, 1) > 0)
+  assert_true(host.nb_rt_bind_keymap(s, host.root_node(), 0) > 0)
+  settle(host)
+  assert_true(driver.push_ax_action(2, 11UL))
+  settle(host)
+  assert_eq(
+    driver.push_key(@signal.KeyInput::key(@engine.vk_escape)),
+    Unhandled,
+  )
+  assert_eq(driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')), L3)
+  settle(host)
+  assert_eq(bundle.dispatched.map(d => d.0), ["open_palette"])
+}
+
+///|
+test "hiding a keymap drops a hit queued against the last accepted frame" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let s = host.root_scope()
+  let box = host.nb_rt_create_box(s, host.root_node(), 10, 0, 0)
+  let item = host.nb_rt_create_text(s, box, 11, 0, "item", 0)
+  assert_true(host.nb_rt_register_action(s, item, "pick") > 0)
+  assert_true(host.nb_rt_bind_keymap(s, box, 1) > 0)
+  settle(host)
+  assert_true(host.driver().push_ax_action(2, 11UL))
+  settle(host)
+  let stale = host.stale_drops()
+  let escape = @signal.KeyInput::key(@engine.vk_escape)
+  assert_eq(host.driver().push_key(escape), L3)
+  assert_eq(host.nb_rt_set_visible(box, 0), @runtime_abi.OK)
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(host.stale_drops(), stale + 1)
+  settle(host)
+  assert_eq(host.driver().push_key(escape), Unhandled)
+  // Shown again, it answers again.
+  assert_eq(host.nb_rt_set_visible(box, 1), @runtime_abi.OK)
+  settle(host)
+  assert_eq(host.driver().push_key(escape), L3)
+  assert_eq(host.dispatch_pending(), 1)
+  assert_eq(bundle.dispatched.map(d => d.0), ["close_palette"])
+}
+
+///|
+test "binding from short-lived scopes creates no effects and no handles" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let s = host.root_scope()
+  let root = host.root_node()
+  let graph = host.driver().graph()
+  settle(host)
+  let handles = host.live_handles()
+  let runs = graph.total_effect_runs()
+  for _ in 0..<1000 {
+    let child = host.nb_rt_scope_child(s)
+    assert_true(host.nb_rt_bind_keymap(child, root, 0) > 0)
+    assert_eq(host.nb_rt_scope_dispose(child), @runtime_abi.OK)
+  }
+  let owner = host.nb_rt_scope_child(s)
+  for i in 0..<1000 {
+    assert_eq(host.nb_rt_bind_focus_scope(owner, root, i % 2), @runtime_abi.OK)
+  }
+  assert_eq(host.nb_rt_scope_dispose(owner), @runtime_abi.OK)
+  settle(host)
+  assert_eq(host.live_handles(), handles)
+  // One run per bind would be the effect each bind used to leave behind.
+  assert_true(graph.total_effect_runs() - runs < 10)
+}
+
+///|
+test "the latest focus scope owner keeps its flags past an earlier owner" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let s = host.root_scope()
+  let driver = host.driver()
+  let a = host.nb_rt_scope_child(s)
+  let c = host.nb_rt_scope_child(s)
+  let box = host.nb_rt_create_box(s, host.root_node(), 11, 0, 0)
+  let item = host.nb_rt_create_text(s, box, 12, 0, "item", 0)
+  assert_true(host.nb_rt_register_action(s, item, "pick") > 0)
+  assert_true(host.nb_rt_bind_keymap(s, host.root_node(), 0) > 0)
+  assert_eq(host.nb_rt_bind_focus_scope(a, box, 1), @runtime_abi.OK)
+  assert_eq(host.nb_rt_bind_focus_scope(c, box, 5), @runtime_abi.OK)
+  settle(host)
+  let hit = @signal.KeyInput::chord(@engine.mod_meta, 'k')
+  assert_eq(driver.push_key(hit), Unhandled)
+  assert_eq(host.nb_rt_scope_dispose(a), @runtime_abi.OK)
+  settle(host)
+  assert_eq(driver.push_key(hit), Unhandled)
+  // Its own owner's disposal clears the trap.
+  assert_eq(host.nb_rt_scope_dispose(c), @runtime_abi.OK)
+  settle(host)
+  assert_eq(driver.push_key(hit), L3)
+  assert_eq(host.dispatch_pending(), 1)
+  assert_eq(bundle.dispatched.map(d => d.0), ["open_palette"])
+}
+
+///|
+test "a disposed click action frees its node for a keymap" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let s = host.root_scope()
+  let root = host.root_node()
+  let child = host.nb_rt_scope_child(s)
+  assert_true(host.nb_rt_register_action(child, root, "click") > 0)
+  assert_eq(host.nb_rt_bind_keymap(s, root, 0), @runtime_abi.ERR_INVALID_ARG)
+  assert_eq(host.nb_rt_scope_dispose(child), @runtime_abi.OK)
+  assert_true(host.nb_rt_bind_keymap(s, root, 0) > 0)
+  settle(host)
+  let driver = host.driver()
+  assert_eq(driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')), L3)
+  assert_eq(host.dispatch_pending(), 1)
+  assert_eq(bundle.dispatched.map(d => d.0), ["open_palette"])
+}
+
+///|
+test "another keymap's command goes to the platform, not to script" {
+  let (host, bundle) = fixture()
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let s = host.root_scope()
+  let driver = host.driver()
+  let button = host.nb_rt_create_text(s, host.root_node(), 42, 0, "button", 0)
+  assert_true(host.nb_rt_register_action(s, button, "unrelated") > 0)
+  let scene = driver.scene()
+  let root = scene.root_id()
+  // A native keymap whose command id happens to equal a script action id.
+  assert_true(scene.set_action(root, 7, 81))
+  assert_true(
+    scene.set_keymap(root, [@engine.chord_char(@engine.mod_meta, 'k')], [1U]),
+  )
+  settle(host)
+  assert_eq(driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')), L3)
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(bundle.dispatched, [])
+  assert_true(host.take_platform_actions() is [Command(1U, 7, 81)])
+}
+
+///|
+test "a keymap table rejects chords that one platform reads alike or cannot type" {
+  for
+    chords in [
+      ["Mod+K", "Ctrl+K"],
+      ["Mod+K", "Meta+K"],
+      ["Mod+Shift+K", "Shift+Meta+K"],
+      ["Shift+1"],
+      ["Shift+/"],
+      ["Mod+Shift+/"],
+      ["Alt+K"],
+      ["Mod+Alt+/"],
+    ] {
+    let bindings = Json::array(
+      chords.mapi((i, key) => { "key": key, "action": "go\{i}" }),
+    )
+    let (host, bundle) = fixture()
+    assert_eq(
+      host.load(bundle, keymap_manifest([{ "id": "km", "bindings": bindings }])),
+      @runtime_abi.ERR_INVALID_ARG,
+    )
+  }
+  let bindings : Json = [
+    { "key": "Ctrl+K", "action": "a" },
+    { "key": "Meta+K", "action": "b" },
+    { "key": "Shift+K", "action": "c" },
+    { "key": "Mod+Shift+1", "action": "d" },
+    { "key": "Mod+Alt+K", "action": "e" },
+    { "key": "Ctrl+/", "action": "f" },
+  ]
+  let (host, bundle) = fixture()
+  assert_eq(
+    host.load(bundle, keymap_manifest([{ "id": "km", "bindings": bindings }])),
+    @runtime_abi.OK,
+  )
+}
+
+///|
+test "contract meta lists the loaded keymap ids in table order" {
+  let (host, bundle) = fixture()
+  assert_false(host.contract_meta_json().contains("keymaps"))
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  let meta = @json.parse(host.contract_meta_json())
+  assert_true(
+    meta is Object(m) &&
+    m.get("keymaps") is Some(ids) &&
+    ids == ["km_app", "km_palette"],
+  )
+  assert_eq(
+    @runtime_abi.validate_contract_meta(
+      host.contract_meta_json(),
+      contract_version="taskdesk@0.1.0",
+    ),
+    @runtime_abi.OK,
+  )
+  for
+    bad in [
+      "{\"abi_version\":1,\"contract_version\":\"taskdesk@0.1.0\",\"keymaps\":\"km\"}",
+      "{\"abi_version\":1,\"contract_version\":\"taskdesk@0.1.0\",\"keymaps\":[1]}",
+      "{\"abi_version\":1,\"contract_version\":\"taskdesk@0.1.0\",\"keymaps\":[\"a b\"]}",
+    ] {
+    assert_eq(
+      @runtime_abi.validate_contract_meta(
+        bad,
+        contract_version="taskdesk@0.1.0",
+      ),
+      @runtime_abi.ERR_INVALID_ARG,
+    )
+  }
+}

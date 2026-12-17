@@ -731,6 +731,9 @@ COMPARE_METRICS = (
     "shape_cpu_total_ms", "shape_wall_total_ms", "shape_cpu_p95_ms",
     "shape_cpu_pct", "shape_calls", "glyph_hits", "glyph_misses",
 )
+# App handler calls a TSX sample must make on every sampled frame. QuickJS
+# entries (`js_entries`) are reported, never judged.
+COMPARE_TSX_HANDLER_CALLS = {"W2": 0, "W8": 1}
 
 
 def numeric_metric(value: Any) -> int | float | None:
@@ -768,6 +771,14 @@ def compare_sample_error(workload: str, implementation: str, sample: dict[str, A
             value = sample.get(metric)
             if type(value) is not type(expected) or (type(value) is int and value < 0):
                 return f"missing or invalid W6 behavior metric: {metric}"
+    if implementation == "tsx":
+        expected = COMPARE_TSX_HANDLER_CALLS[workload]
+        calls = sample.get("app_handler_calls")
+        if not isinstance(calls, list) or len(calls) != frames:
+            return f"expected {frames} app handler call counts"
+        for frame, n in enumerate(calls, 1):
+            if n != expected:
+                return f"frame {frame}: {n} app handler calls, expected {expected}"
     return None
 
 
@@ -880,6 +891,12 @@ def run_compare_mode(out_json: Path, workloads: list[str], rounds: int) -> int:
     env = os.environ.copy()
     env["MTL_DEBUG_LAYER"] = "0"
     env.setdefault("MACOSX_DEPLOYMENT_TARGET", "14.0")
+    subprocess.run(
+        ["bash", "examples/bench_gate/tsx/build.sh", *workloads],
+        cwd=REPO_ROOT,
+        env=env,
+        check=True,
+    )
     subprocess.run(
         ["moon", "build", "--target", "native", "--release", BENCH_GATE_PACKAGE],
         cwd=REPO_ROOT,

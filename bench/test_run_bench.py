@@ -251,6 +251,31 @@ class BenchCompareTests(unittest.TestCase):
         self.assertEqual(signal["status"], "invalid")
         self.assertEqual(signal["errors"], ["round 2: frame 1: text overlay digest differs"])
 
+    def test_tsx_is_judged_on_app_handler_calls_not_js_entries(self) -> None:
+        for workload, expected in [("W2", 0), ("W8", 1)]:
+            frames = run_bench.COMPARE_FRAMES[workload]
+            with self.subTest(workload=workload):
+                samples = compare_samples(workload)
+                samples["tsx"] = [
+                    compare_sample(workload, app_handler_calls=[expected] * frames, js_entries=[2 * expected + 7] * frames)
+                    for _ in range(3)
+                ]
+
+                self.assertEqual(run_bench.compare_verdict(workload, samples, 3)["tsx"]["status"], "pass")
+
+                samples["tsx"][1]["app_handler_calls"][9] = expected + 1
+                tsx = run_bench.compare_verdict(workload, samples, 3)["tsx"]
+                self.assertEqual(tsx["status"], "invalid")
+                self.assertEqual(tsx["errors"], [
+                    f"round 2: frame 10: {expected + 1} app handler calls, expected {expected}",
+                ])
+
+                del samples["tsx"][2]["app_handler_calls"]
+                self.assertIn(
+                    f"round 3: expected {frames} app handler call counts",
+                    run_bench.compare_verdict(workload, samples, 3)["tsx"]["errors"],
+                )
+
     def test_compare_sample_timeout_invalidates_round(self) -> None:
         with patch.object(run_bench.subprocess, "run", side_effect=subprocess.TimeoutExpired("bench_gate", 120)) as run:
             timed_out = run_bench.run_compare_sample("W2", "signal", {})

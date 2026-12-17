@@ -394,11 +394,7 @@ pub let node_dirty_hit : Byte = 0x10
 pub let node_dirty_queued : Byte = 0x20
 
 ///|
-priv struct TextShapeLayout {
-  size_pt : Float
-  wrap_width_pt : Float
-  code : Array[TextSpan]?
-}
+let unrecorded_wrap_width : Float = -2.0
 
 ///|
 /// Single retained `Scene` indexed by generational `StableId(idx, gen)`.
@@ -463,10 +459,11 @@ pub struct Scene {
   // Cached whole-paragraph shaping per text slot
   priv shaped : Array[ShapedParagraph?]
   priv shaped_text : Array[String]
-  priv shaped_size_q : Array[Int32]
-  priv shaped_max_wq : Array[Int32]
   priv shaped_wrapped : Array[Bool]
-  priv shaped_layout : Array[TextShapeLayout?]
+  // Keep exact f32 inputs in the existing integer backing-array representation.
+  priv shaped_layout_size_bits : Array[UInt32]
+  priv shaped_layout_width_bits : Array[UInt32]
+  priv shaped_layout_code : Array[Array[TextSpan]?]
   priv stale_shape_ids : Array[UInt32]
   // ADR-3: set by `layout_box`'s placement loop when it placed this container's children at
   // non-decreasing `y` with no vertical overlap. It rides on exactly the invalidation of
@@ -601,10 +598,10 @@ pub fn Scene::new() -> Scene {
     measure_misses: 0,
     shaped: [],
     shaped_text: [],
-    shaped_size_q: [],
-    shaped_max_wq: [],
     shaped_wrapped: [],
-    shaped_layout: [],
+    shaped_layout_size_bits: [],
+    shaped_layout_width_bits: [],
+    shaped_layout_code: [],
     stale_shape_ids: [],
     children_y_sorted: [],
     cull_reach_pt: 0.0,
@@ -1164,10 +1161,10 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.text_overlays.remove(idx)
       self.shaped[idx] = None
       self.shaped_text[idx] = ""
-      self.shaped_size_q[idx] = 0
-      self.shaped_max_wq[idx] = -1
       self.shaped_wrapped[idx] = false
-      self.shaped_layout[idx] = None
+      self.shaped_layout_size_bits[idx] = 0U
+      self.shaped_layout_width_bits[idx] = unrecorded_wrap_width.reinterpret_as_uint()
+      self.shaped_layout_code[idx] = None
       self.children_y_sorted[idx] = false
       self.node_dirty[idx] = node_dirty_none
       { idx, gen, }
@@ -1209,10 +1206,12 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.measure_cache.push(MeasureCache2::empty())
       self.shaped.push(None)
       self.shaped_text.push("")
-      self.shaped_size_q.push(0)
-      self.shaped_max_wq.push(-1)
       self.shaped_wrapped.push(false)
-      self.shaped_layout.push(None)
+      self.shaped_layout_size_bits.push(0U)
+      self.shaped_layout_width_bits.push(
+        unrecorded_wrap_width.reinterpret_as_uint(),
+      )
+      self.shaped_layout_code.push(None)
       self.children_y_sorted.push(false)
       self.node_dirty.push(node_dirty_none)
       { idx, gen: 1U, }
@@ -1251,7 +1250,8 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
     child = next
   }
   self.retire_shape(slot)
-  self.shaped_layout[slot] = None
+  self.shaped_layout_width_bits[slot] = unrecorded_wrap_width.reinterpret_as_uint()
+  self.shaped_layout_code[slot] = None
   self.code_spans[slot] = None
   self.style_table.release(self.style_ids[slot])
   self.style_ids[slot] = -1

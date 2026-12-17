@@ -161,10 +161,9 @@ pub fn[T : TextLayoutPort] Scene::release_all_shapes(
       None => ()
     }
     self.shaped_text[i] = ""
-    self.shaped_size_q[i] = 0
-    self.shaped_max_wq[i] = 0
     self.shaped_wrapped[i] = false
-    self.shaped_layout[i] = None
+    self.shaped_layout_width_bits[i] = unrecorded_wrap_width.reinterpret_as_uint()
+    self.shaped_layout_code[i] = None
     self.measure_cache[i] = MeasureCache2::empty()
   }
 }
@@ -228,17 +227,23 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
     Some(existing) =>
       if existing.font_epoch == self.font_epoch &&
         self.shaped_text[slot] == text &&
-        self.shaped_size_q[slot] == size_q {
+        quantize_pt(
+          Float::reinterpret_from_uint(self.shaped_layout_size_bits[slot]),
+        ) ==
+        size_q {
+        let previous_max_wq = quantize_pt(
+          Float::reinterpret_from_uint(self.shaped_layout_width_bits[slot]),
+        )
         let fits = !unconstrained &&
           existing.width_pt <= wrap_w + (1.0 : Float) / (64.0 : Float)
-        if self.shaped_max_wq[slot] == max_wq ||
+        if previous_max_wq == max_wq ||
           (!self.shaped_wrapped[slot] && (unconstrained || fits)) ||
           (
             self.shaped_wrapped[slot] &&
             !unconstrained &&
             fits &&
-            self.shaped_max_wq[slot] >= 0 &&
-            max_wq <= self.shaped_max_wq[slot]
+            previous_max_wq >= 0 &&
+            max_wq <= previous_max_wq
           ) {
           return existing
         }
@@ -248,15 +253,15 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
       }
     None => ()
   }
-  let inputs : TextShapeLayout = {
-    size_pt: style.font_size_pt,
-    wrap_width_pt: wrap_w,
-    code: self.code_spans[slot],
+  let code = self.code_spans[slot]
+  let sp = match code {
+    Some(spans) => shaper.shape_code(text, style.font_size_pt, wrap_w, spans)
+    None => shaper.shape_paragraph(text, style.font_size_pt, wrap_w)
   }
-  let sp = shape_text_at_layout(shaper, text, inputs)
-  // Record the inputs that produced the cached shape. Placement may reuse
-  // this shape at an intrinsic rect narrower than the measure constraint.
-  self.shaped_layout[slot] = Some(inputs)
+  // Placement may reuse the measured shape inside a narrower, intrinsic rect.
+  self.shaped_layout_size_bits[slot] = style.font_size_pt.reinterpret_as_uint()
+  self.shaped_layout_width_bits[slot] = wrap_w.reinterpret_as_uint()
+  self.shaped_layout_code[slot] = code
   self.shaped[slot] = Some(sp)
   // ADR-3: the only writer of `shaped`, so this also covers a reshape triggered by
   // `set_text` through `flush_relayout_boundaries`. The anchor inset is added rather than
@@ -265,23 +270,8 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
     self.text_anchor_inset_pt(slot) + shaped_ink_reach_pt(sp),
   )
   self.shaped_text[slot] = text
-  self.shaped_size_q[slot] = size_q
-  self.shaped_max_wq[slot] = max_wq
   self.shaped_wrapped[slot] = !is_unwrapped_shape(text, sp)
   sp
-}
-
-///|
-fn[T : TextLayoutPort] shape_text_at_layout(
-  shaper : T,
-  text : String,
-  inputs : TextShapeLayout,
-) -> ShapedParagraph {
-  match inputs.code {
-    Some(spans) =>
-      shaper.shape_code(text, inputs.size_pt, inputs.wrap_width_pt, spans)
-    None => shaper.shape_paragraph(text, inputs.size_pt, inputs.wrap_width_pt)
-  }
 }
 
 ///|
@@ -299,26 +289,33 @@ pub fn[T : TextLayoutPort, R] Scene::with_text_shape(
     return use_shape(None, 14.0)
   }
   let slot = id.idx
-  let inputs = self.shaped_layout[slot].unwrap_or({
-    size_pt: self.text_styles[slot].font_size_pt,
-    wrap_width_pt: -1.0,
-    code: self.code_spans[slot],
-  })
-  if self.shaped_text[slot] == text &&
+  let recorded_width = Float::reinterpret_from_uint(
+    self.shaped_layout_width_bits[slot],
+  )
+  let (size, width, code) = if recorded_width >= -1.0 {
+    (
+      Float::reinterpret_from_uint(self.shaped_layout_size_bits[slot]),
+      recorded_width,
+      self.shaped_layout_code[slot],
+    )
+  } else {
+    (self.text_styles[slot].font_size_pt, -1.0, self.code_spans[slot])
+  }
+  let same_text = self.shaped_text[slot] == text
+  if same_text &&
     self.shaped[slot] is Some(shape) &&
     shape.font_epoch == self.font_epoch &&
     shape.font_epoch == shaper.font_epoch() {
-    return use_shape(Some(shape), inputs.size_pt)
+    return use_shape(Some(shape), size)
   }
-  let inputs = if self.shaped_text[slot] != text && inputs.code is Some(_) {
-    // Spans are indexed against the last shaped text.
-    { ..inputs, code: Some([]), }
-  } else {
-    inputs
+  let shape = match code {
+    Some(spans) =>
+      // Spans are indexed against the last shaped text.
+      shaper.shape_code(text, size, width, if same_text { spans } else { [] })
+    None => shaper.shape_paragraph(text, size, width)
   }
-  let shape = shape_text_at_layout(shaper, text, inputs)
   defer shaper.release_shape(shape.shape_id)
-  use_shape(Some(shape), inputs.size_pt)
+  use_shape(Some(shape), size)
 }
 
 ///|

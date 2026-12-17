@@ -108,8 +108,8 @@ as `globalThis.__nbRowTemplatesJson`.
 - Import the runtime by name, as in `import { Keymap } from "@nativebit/tsx"`.
   Namespace, default and quoted-name imports, re-exports and `import()` of
   `@nativebit/tsx`, anywhere in the module, are rejected.
-- A script keymap's node carries the reserved action scope `0x4E425458`
-  (`tsx_command_scope`); a native host must not use it for its own keymaps.
+- A script keymap's node carries the action scope `0x4E425458`, reserved for
+  this runtime; a native host must not use it for its own keymaps.
 
 The static gate reports file, line, and column for managed-field controls
 (`NBTSX-101`), dynamic pointers (`102`), dynamic list rendering (`201`),

@@ -9,7 +9,7 @@ const here = import.meta.dir;
 const decode = new TextDecoder();
 const hash = "a".repeat(64);
 
-const app = `export const releaseLabel = "slice"
+const app = `export const releaseStage = 1
 import { Box, Text, Button, Show, VirtualList, Field, SecretField, FocusScope, Keymap, createSignal, type JSX } from "@nativebit/tsx";
 import type { Operations, ReadablePointer, ReconcileOp, RevisionPointer, WriteOnlyPointer } from "./contract";
 import type * as Native from "@nativebit/tsx";

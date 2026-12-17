@@ -73,7 +73,7 @@ let max_bindings : Int32 = 64
 /// this runtime. A keymap command in this scope is script's and never the
 /// platform's; any other scope is a native keymap's. Driver-registered click
 /// actions use `0`.
-pub let tsx_command_scope : Int32 = 0x4E425458
+let tsx_command_scope : Int32 = 0x4E425458
 
 ///|
 /// `scope_trap | scope_restore | scope_autofocus`.

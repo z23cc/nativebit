@@ -42,8 +42,6 @@ pub fn is_static_identifier(String) -> Bool
 
 pub fn load_templates(String, contract_version~ : String, write_only_fields? : Array[String]) -> RowTemplateTable raise TemplateError
 
-pub let tsx_command_scope : Int32
-
 pub fn validate_contract_meta(String, contract_version~ : String, contract_sha256? : String) -> Int32
 
 // Errors

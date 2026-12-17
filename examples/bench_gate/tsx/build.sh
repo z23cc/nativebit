@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Compiles each benchmark workload's TSX screen with nb-tsx (type check
-# included) into _build/bench_tsx/<workload>/: app.bundle.js and
-# row_templates.ir.json, which `bench_gate --impl tsx` loads.
+# Compiles TSX screens with nb-tsx (type check included) into
+# _build/bench_tsx/<screen>/: app.bundle.js and row_templates.ir.json. The
+# workload screens (W*.tsx) are what `bench_gate --impl tsx` loads; the focus
+# gate screens are what `tsx_focus_wbtest.mbt` loads.
 #
-# Usage: bash examples/bench_gate/tsx/build.sh [W2 W8 ...]   (default: all)
+# Usage: bash examples/bench_gate/tsx/build.sh [W2 FocusKeymap ...]
+#        (default: every screen in this directory)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -13,7 +15,7 @@ OUT="${ROOT}/_build/bench_tsx"
 unset CLAUDECODE AI_AGENT
 
 if [[ $# -eq 0 ]]; then
-  set -- $(cd "${SCRIPT_DIR}" && ls -1 W*.tsx | sed 's/\.tsx$//')
+  set -- $(cd "${SCRIPT_DIR}" && ls -1 *.tsx | sed 's/\.tsx$//')
 fi
 
 for workload in "$@"; do

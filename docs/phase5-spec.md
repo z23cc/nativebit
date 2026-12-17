@@ -144,7 +144,7 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 把可复用交互放在现有 `base` 与 `element`，默认样式读取 [Theme](../base/theme.mbt)。已有输入、焦点、快捷键、菜单、列表和检查器优先复用。应用持有受控值，组件只发消息。样式、业务值、交互状态分离。禁用态应统一阻止指针、键盘和辅助动作。
 
-[NBAX v1](../element/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。v2 增加复选、单选和开关，v3 增加标签页与下拉选择，v4 增加模态对话框、提示关联与状态播报。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
+[NBAX v1](../host_protocol/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。v2 增加复选、单选和开关，v3 增加标签页与下拉选择，v4 增加模态对话框、提示关联与状态播报。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
 
 | 批次 | 范围 | 退出依据 |
 |---|---|---|

@@ -1,7 +1,7 @@
 # Background streams
 
 Import `z23cc/nativebit/streams` for ordered updates from background sources. A
-`StreamGroup` owns the source handles and uses a [TaskGroup](../element/task_group.mbt)
+`StreamGroup` owns the source handles and uses a [TaskGroup](../task/task_group.mbt)
 to deliver updates on the UI thread. The package supports wasm, wasm-gc, JS,
 and native. A producer can run on a native worker, in a browser adapter, or
 anywhere that can expose a nonblocking inbox to the UI thread.

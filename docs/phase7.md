@@ -4,7 +4,7 @@
 
 **已集成到 7.21**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
-Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../element/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
+Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../task/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
 ## 生命周期
 
@@ -224,7 +224,7 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 
 ## 7.9 并发任务组
 
-一个新任务替换旧任务时继续用 [TaskSlot](../element/task_slot.mbt)。几个任务需要同时进行时，在 UI 线程持有一个 [TaskGroup](../element/task_group.mbt)。以下例子用整数模拟平台句柄，时间来自同一单调时钟。
+一个新任务替换旧任务时继续用 [TaskSlot](../task/task_slot.mbt)。几个任务需要同时进行时，在 UI 线程持有一个 [TaskGroup](../task/task_group.mbt)。以下例子用整数模拟平台句柄，时间来自同一单调时钟。
 
 ```mbt
 test "task group" {

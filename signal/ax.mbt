@@ -4,7 +4,7 @@
 /// fields and accepted action table, and an annotation table — with no
 /// `element::Runtime`.
 ///
-/// The wire format is `element/ax_packet.mbt`'s, byte for byte: a 32 B
+/// The wire format is `host_protocol/ax_packet.mbt`'s, byte for byte: a 32 B
 /// header, 72 B records and a UTF-16LE string pool; packed ids are the
 /// engine's `(gen << 32) | idx`. Values are always inline (never
 /// `Unchanged` or external), so no host baseline has to be tracked.

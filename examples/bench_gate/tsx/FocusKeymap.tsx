@@ -1,4 +1,4 @@
-import { Box, Button, Keymap, Text, createSignal } from "@nativebit/tsx";
+import { Button, FocusScope, Keymap, Text, createSignal } from "@nativebit/tsx";
 
 // The focus-keymap gate: a toolbar of two buttons, a third button after it,
 // and Mod+Shift+S on the mount root.
@@ -7,10 +7,10 @@ export default function FocusKeymap() {
   const none = () => {};
   return [
     <Keymap bindings={{ "Mod+Shift+S": "save" }} onAction={() => setSaves(saves() + 1)} />,
-    <Box key="toolbar">
+    <FocusScope key="toolbar" roving="horizontal">
       <Button key="menu" action="menu" label="Menu" onAction={none} />
       <Button key="palette" action="palette" label="Palette" onAction={none} />
-    </Box>,
+    </FocusScope>,
     <Button key="jump_top" action="jump_top" label="Top" onAction={none} />,
     <Text key="saves" text={() => `saves ${saves()}`} />,
   ];

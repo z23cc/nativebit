@@ -132,7 +132,7 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
     () => {
       (
         [
-          @engine.chord_key(@engine.mod_ctrl, 45U),
+          @engine.chord_char(@engine.mod_ctrl, 'n'),
           @engine.chord_key(0U, @engine.vk_return),
         ],
         [9U, 10U],
@@ -215,7 +215,7 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
     [0U, 50_000U, 99_999U],
   )
   let move_down = {
-    ..@signal.KeyInput::key(45U, mods=@engine.mod_ctrl),
+    ..@signal.KeyInput::key(45U, mods=@engine.mod_ctrl, chars="n"),
     selector: @engine.sel_move_down,
     ime_session: session,
   }

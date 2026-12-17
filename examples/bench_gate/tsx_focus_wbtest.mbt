@@ -2,8 +2,7 @@
 /// The focus-keymap and cmd-palette-ime gates on the TSX path: the screens in
 /// `tsx/FocusKeymap.tsx` and `tsx/CmdPalette.tsx`, compiled by
 /// `tsx/build.sh`, run by QuickJS against a `RuntimeHost`. The scenarios are
-/// the Signal ones in `focus_ime_wbtest.mbt`; two steps wait on C2x and are
-/// marked where they fall.
+/// the Signal ones in `focus_ime_wbtest.mbt`.
 
 ///|
 /// Each form a gate screen opens, by the order it opened, seeded from `seeds`
@@ -136,7 +135,7 @@ fn gate_child(
 }
 
 ///|
-test "TSX focus-keymap: Tab walks the controls and Primary+Shift+S runs the handler once" {
+test "TSX focus-keymap: Tab enters the toolbar, Right roves and Primary+Shift+S runs once" {
   let shaper = @engine.DeterministicMetricsShaper::new()
   for primary in [@engine.mod_meta, @engine.mod_ctrl] {
     let (host, bundle) = tsx_gate("FocusKeymap", primary, GateForms::new())
@@ -150,10 +149,7 @@ test "TSX focus-keymap: Tab walks the controls and Primary+Shift+S runs the hand
     let tab = @signal.KeyInput::key(@engine.vk_tab)
     assert_eq(driver.push_key(tab), L4)
     assert_eq(scene.focused_id(), menu)
-    // 待 C2x: the Signal gate makes the toolbar a roving group, so Right
-    // moves to `palette` (L2_5) and one Tab leaves the toolbar. FocusScope
-    // has no roving flag yet, so here Tab visits each button.
-    assert_eq(driver.push_key(tab), L4)
+    assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_right)), L2_5)
     assert_eq(scene.focused_id(), palette)
     assert_eq(driver.push_key(tab), L4)
     assert_eq(scene.focused_id(), jump_top)
@@ -182,6 +178,76 @@ test "TSX focus-keymap: Tab walks the controls and Primary+Shift+S runs the hand
     assert_eq(gate_text(host, "saves"), "saves 1")
     assert_eq(scene.focused_id(), jump_top)
   }
+}
+
+///|
+priv enum GateWindow {
+  GateWindow
+}
+
+///|
+impl @macos_host.SignalWindowPort for GateWindow with fn submit(_, _) {
+  Accepted
+}
+
+///|
+impl @macos_host.SignalWindowPort for GateWindow with fn sync_ime_model(
+  _,
+  _,
+  _,
+  _,
+  _,
+  _,
+  _,
+  _,
+  _,
+) {
+  ()
+}
+
+///|
+impl @macos_host.SignalWindowPort for GateWindow with fn sync_ime_geometry(
+  _,
+  _,
+  _,
+  _,
+) {
+  ()
+}
+
+///|
+impl @macos_host.SignalWindowPort for GateWindow with fn discard_ime(_, _) {
+  ()
+}
+
+///|
+impl @macos_host.SignalWindowPort for GateWindow with fn write_clipboard(_, _) {
+  ()
+}
+
+///|
+impl @macos_host.SignalWindowPort for GateWindow with fn read_clipboard(_) {
+  ""
+}
+
+///|
+impl @macos_host.SignalWindowPort for GateWindow with fn ax_active(_) {
+  false
+}
+
+///|
+impl @macos_host.SignalWindowPort for GateWindow with fn ax_expire(_, _) {
+  false
+}
+
+///|
+impl @macos_host.SignalWindowPort for GateWindow with fn publish_ax(_, _, _) {
+  false
+}
+
+///|
+impl @macos_host.SignalWindowPort for GateWindow with fn now_ns(_) {
+  0UL
 }
 
 ///|
@@ -244,24 +310,15 @@ test "TSX cmd-palette-ime: composing blocks Mod+M, Chinese commits, Ctrl+N and R
   assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
   assert_eq(forms.texts[1], "列表")
   assert_eq(driver.ime_model().unwrap().marked_len, 0)
-  // 待 C2x: Cocoa sends Ctrl+N as the move_down selector with no characters,
-  // which normalizes to the key-code chord (Ctrl, 45); the TSX "Ctrl+N"
-  // binding is the character chord (Ctrl, 'n'), so the keymap misses it.
-  // C2x makes this route at L3 to the palette's one handler.
-  let move_down = {
-    ..@signal.KeyInput::key(45U, mods=@engine.mod_ctrl),
-    selector: @engine.sel_move_down,
-    ime_session: session,
-  }
-  assert_true(driver.push_key(move_down) != L3)
-  assert_eq(host.dispatch_pending(), 0)
-  // Ctrl+N with its character, as the Web host reports it, routes.
-  assert_eq(
-    driver.push_key(
-      @signal.KeyInput::chord(@engine.mod_ctrl, 'n', key_code=45U),
-    ),
-    L3,
-  )
+  // The Selector has no text payload. Its enclosing Key event carries "n".
+  let mac = @macos_host.SignalMacHost::new(host, GateWindow)
+  let keymap_hits = driver.dispatch_log().l3()
+  mac.handle_events([
+    Key(1U, 0UL, 45U, @engine.mod_ctrl, Down, false, false, session, 0UL, "n", [
+      Selector(@engine.sel_move_down),
+    ]),
+  ])
+  assert_eq(driver.dispatch_log().l3(), keymap_hits + 1)
   assert_eq(host.dispatch_pending(), 1)
   assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
   assert_eq(gate_text(host, "status"), "active 1 ran ")

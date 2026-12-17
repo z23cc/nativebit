@@ -157,11 +157,4 @@ call counts.
 
 `tsx_focus_wbtest.mbt` runs the focus gates on the TSX path. The screens are
 `tsx/FocusKeymap.tsx` and `tsx/CmdPalette.tsx`. CI compiles the screens
-before it runs the package tests. Two Signal steps wait on C2x:
-
-- FocusScope has no roving group, so Tab visits each toolbar button. In the
-  Signal gate, Right moves inside the toolbar.
-- Cocoa sends Ctrl+N as the move-down selector with no characters. That
-  normalizes to the key-code chord, which TSX's character chord `Ctrl+N` does
-  not match. The test asserts the miss. It then routes Ctrl+N with its
-  character, as the Web host reports it.
+before it runs the package tests.

@@ -31,7 +31,21 @@ fn append_visible_text(
   guard scene.abs_rect(id) is Some(rect) else { return 0 }
   let intersection = rect.intersect(clip)
   let mut count = 0
-  if intersection is Some(_) && scene.text_of(id) is Some((value, _)) {
+  if intersection is Some(visible_rect) &&
+    scene.text_of(id) is Some((value, style)) {
+    let paint = scene
+      .resolved_paint(id)
+      .unwrap_or(@engine.PaintProps::default())
+    let color = if paint.has_text_color {
+      paint.text_color
+    } else {
+      style.color
+    }
+    text.write_string(
+      "\{style.font_size_pt},\{style.color.to_uint()},\{style.wrap},\{color.to_uint()},\{paint.opacity},\{scene.is_code_text(id)};",
+    )
+    append_pixel_bounds(text, rect)
+    append_pixel_bounds(text, visible_rect)
     // Length framing distinguishes ["ab", "c"] from ["a", "bc"].
     text.write_string("\{value.length()}:\{value}")
     count = 1
@@ -46,6 +60,24 @@ fn append_visible_text(
     count += append_visible_text(scene, child, child_clip, text)
   }
   count
+}
+
+///|
+fn append_pixel_bounds(text : StringBuilder, rect : @nb.Rect) -> Unit {
+  let left = @engine.snap_edge_px_i64(rect.x, scale)
+  let top = @engine.snap_edge_px_i64(rect.y, scale)
+  let right = @engine.snap_edge_px_i64(rect.x + rect.w, scale)
+  let bottom = @engine.snap_edge_px_i64(rect.y + rect.h, scale)
+  text.write_string("\{left},\{top},\{right},\{bottom};")
+}
+
+///|
+fn packet_digest(packet : FixedArray[Byte]) -> String {
+  let mut hash = 0xcbf29ce484222325UL
+  for byte in packet {
+    hash = (hash ^ byte.to_uint64()) * 0x100000001b3UL
+  }
+  hash.to_string(radix=16)
 }
 
 ///|
@@ -79,6 +111,7 @@ fn measure(
   app : @macos_host.AppContext,
   target : @macos_host.OffscreenTarget,
   fixture : BenchFixture,
+  last_packet : () -> FixedArray[Byte],
 ) -> Json raise @engine.PacketError {
   let warmup = workload.warmup()
   let frames = workload.frames()
@@ -97,6 +130,7 @@ fn measure(
   let commit = Array(capacity=frames)
   let shape = Array(capacity=frames)
   let summaries = Array(capacity=frames)
+  let packet_digests = Array(capacity=frames)
   let mut shape_prev = 0UL
   let mut cpu_total = 0UL
   for i in 0..<frames {
@@ -122,6 +156,7 @@ fn measure(
     }
     if result is Some(Accepted) {
       summaries.push(summarize_frame(fixture.scene))
+      packet_digests.push(packet_digest(last_packet()))
     }
     now_ns += 8_333_333UL
   }
@@ -171,6 +206,9 @@ fn measure(
     ),
     "node_counts": Json::array(
       summaries.map(frame => Json::number(frame.nodes.to_double())),
+    ),
+    "nbfp_digests": Json::array(
+      packet_digests.map(digest => Json::string(digest)),
     ),
     "text_digests": Json::array(
       summaries.map(frame => Json::string(frame.text_digest)),

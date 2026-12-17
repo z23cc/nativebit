@@ -10,14 +10,19 @@ fn run_bench(
   defer target.destroy()
   let shaper = @macos_host.MacosTextShaper::new(app)
   let icons = @macos_host.MacosIconPort::new(app)
-  let submit = (packet, sidecar) => target.submit_packet_ext(packet, sidecar)
+  let mut last_packet : FixedArray[Byte] = []
+  let submit = (packet, sidecar) => {
+    last_packet = packet
+    target.submit_packet_ext(packet, sidecar)
+  }
   let fixture = match implementation {
     "elm" => elm_fixture(workload, shaper, icons, app.caps(), submit)
     "signal" => signal_fixture(workload, shaper, submit)
     _ => abort("benchmark implementation was not validated")
   }
   defer (fixture.dispose)()
-  measure(workload, name, implementation, app, target, fixture)
+  measure(workload, name, implementation, app, target, fixture, () =>
+    last_packet)
 }
 
 ///|

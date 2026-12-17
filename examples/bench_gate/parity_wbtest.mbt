@@ -17,6 +17,31 @@ fn deterministic_fixtures(workload : Workload) -> (BenchFixture, BenchFixture) {
 }
 
 ///|
+fn collect_scene_texts(
+  scene : @engine.Scene,
+  id : @engine.StableId,
+  viewport : @nb.Rect,
+  texts : Array[String],
+) -> Unit {
+  if scene.text_of(id) is Some((value, _)) &&
+    scene.abs_rect(id) is Some(bounds) &&
+    bounds.intersect(viewport) is Some(_) {
+    texts.push(value)
+  }
+  for child in scene.children_ids(id) {
+    collect_scene_texts(scene, child, viewport, texts)
+  }
+}
+
+///|
+fn visible_scene_texts(scene : @engine.Scene) -> Array[String] {
+  let texts = []
+  let viewport = @nb.Rect::new(0.0, 0.0, viewport_w, viewport_h)
+  collect_scene_texts(scene, scene.root_id(), viewport, texts)
+  texts
+}
+
+///|
 fn assert_benchmark_frame(
   fixtures : (BenchFixture, BenchFixture),
   workload : Workload,
@@ -32,20 +57,13 @@ fn assert_benchmark_frame(
 
   let elm_summary = summarize_frame(elm.scene)
   let signal_summary = summarize_frame(signal.scene)
-  let text = StringBuilder()
-  for value in expected_texts {
-    text.write_string("\{value.length()}:\{value}")
-  }
-  let expected_digest = @element.hash_key_str(text.to_string()).to_string(
-    radix=16,
-  )
-
   assert_true(elm_summary.nodes > 0, msg~)
   assert_eq(signal_summary.nodes, elm_summary.nodes, msg~)
   assert_eq(elm_summary.visible_texts, expected_texts.length(), msg~)
   assert_eq(signal_summary.visible_texts, expected_texts.length(), msg~)
-  assert_eq(elm_summary.text_digest, expected_digest, msg~)
-  assert_eq(signal_summary.text_digest, expected_digest, msg~)
+  assert_eq(visible_scene_texts(elm.scene), expected_texts, msg~)
+  assert_eq(visible_scene_texts(signal.scene), expected_texts, msg~)
+  assert_eq(signal_summary.text_digest, elm_summary.text_digest, msg~)
   elm_summary.nodes
 }
 
@@ -70,6 +88,35 @@ test "W2 Elm and Signal render the same virtualized rows across scroll buckets" 
       msg="at input \{index}, expected a virtualized scene",
     )
   }
+}
+
+///|
+test "W2 frame parity detects a color change with identical text content" {
+  let (elm, signal) = deterministic_fixtures(W2)
+  defer (elm.dispose)()
+  defer (signal.dispose)()
+
+  let expected_texts = Array::makei(35, row => "Row \{row}")
+  ignore(assert_benchmark_frame((elm, signal), W2, 0, expected_texts))
+
+  let label = signal.scene.find_unique_by_key(list_label_key(10))
+  guard signal.scene.text_of(label) is Some((value, style)) else {
+    fail("missing Signal label for row 10")
+  }
+  assert_eq(value, "Row 10")
+  assert_true(
+    signal.scene.set_text_style(label, {
+      ..style,
+      color: @nb.Color::rgba(255, 0, 0, 255),
+    }),
+  )
+
+  let elm_summary = summarize_frame(elm.scene)
+  let signal_summary = summarize_frame(signal.scene)
+  assert_eq(visible_scene_texts(signal.scene), visible_scene_texts(elm.scene))
+  assert_eq(signal_summary.nodes, elm_summary.nodes)
+  assert_eq(signal_summary.visible_texts, elm_summary.visible_texts)
+  assert_true(signal_summary.text_digest != elm_summary.text_digest)
 }
 
 ///|

@@ -12,9 +12,12 @@ python3 -B bench/run_bench.py --mode compare --workloads W2,W8
 The executable accepts W2 and W8 with `elm`, `signal`, or `tsx`. The TSX
 dispatch arm currently emits `status: "unavailable"`. Compare mode builds the
 release executable and runs three interleaved rounds per workload by default.
+It rotates the starting implementation each round and records the sampling
+order in `round_orders`. Each invocation has a 120-second timeout.
 It writes `_build/bench/compare_results.json` unless `--out-json` is supplied.
 The JSON retains the sample records, verdicts, medians, environment disclosure,
-and full source commit SHAs. An unavailable implementation has a null SHA.
+and full source commit SHAs. Git SHAs gain a `-dirty` suffix when the worktree
+has uncommitted changes. An unavailable implementation has a null SHA.
 
 | BENCH_JSON field | Meaning |
 | --- | --- |
@@ -25,7 +28,8 @@ and full source commit SHAs. An unavailable implementation has a null SHA.
 | `elapsed_p50_ms`, `elapsed_p95_ms`, `elapsed_p99_ms` | Nearest-rank wall percentiles over the same interval. |
 | `gpu_p50_ms`, `gpu_p95_ms`, `commit_complete_p95_ms` | GPU execution and commit-to-completion timing, collected after the CPU and wall clocks stop. |
 | `shape_calls`, `shape_cpu_total_ms`, `shape_wall_total_ms`, `shape_cpu_p95_ms`, `shape_cpu_pct`, `glyph_hits`, `glyph_misses` | CoreText timing and rendering cache counters after warmup. |
-| `node_counts`, `visible_text_counts`, `text_digests` | Parallel arrays in accepted sample order, with live scene nodes, visible text nodes and a hexadecimal digest for each frame. |
+| `node_counts`, `visible_text_counts`, `text_digests` | Live scene node count, visible text node count, and a digest of visible text, styling, and placement for each accepted sample. |
+| `nbfp_digests` | FNV-1a hashes of the submitted NBFP base packets in accepted sample order. Packet hashes are diagnostic only. |
 
 Elm dispatches a message and Signal writes the cell's signal before running
 their usual frame and submit paths. Each renderer uses a 2160×1400 offscreen
@@ -37,9 +41,12 @@ changes one cell in row-major order.
 
 After an accepted submit, the executable walks the actual scene in child order
 and includes text whose layout rectangle intersects the viewport and ancestor
-clips. It prefixes each string with its UTF-16 code-unit length and a colon,
-then uses the existing FNV-1a key hash over the resulting UTF-16
-string. W2 expects 35 visible labels per sampled frame and W8 expects all
+clips. For each entry it records font size, text color, wrapping, resolved
+color and opacity, code text mode, and the absolute and clipped bounds snapped
+to device pixels. The text itself is prefixed with its UTF-16 code-unit length
+and a colon. The digest uses the existing FNV-1a key hash over the combined
+UTF-16 string. The executable computes both frame hashes after the timed
+interval. W2 expects 35 visible labels per sampled frame and W8 expects all
 1,000 cells. Compare mode requires matching digests and at most 5% difference
 from Elm's scene node count in every corresponding frame. It compares the
 median of the round p95s for W2 and p99s for W8 with Elm, for CPU and elapsed

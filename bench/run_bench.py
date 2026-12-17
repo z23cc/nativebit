@@ -420,11 +420,13 @@ def run_ci_mode(skip_native: bool, skip_wasm: bool) -> int:
                     f"SCRIPT GATE FAILED ({s}): rc={res.returncode}\n{res.stdout}\n{res.stderr}"
                 )
             print(out)
-        subprocess.run(
+        result = subprocess.run(
             ["moon", "test", "--target", "native", "--deny-warn", BENCH_GATE_PACKAGE],
             cwd=REPO_ROOT,
-            check=True,
+            check=False,
         )
+        if result.returncode != 0:
+            sys.exit(f"BENCHMARK PARITY GATE FAILED: rc={result.returncode}")
 
     print("BENCH_CI_GATE_PASS")
     return 0
@@ -713,6 +715,7 @@ def run_live_mode(out_json: Path, w0_runs: int, idle_ms: int) -> int:
 
 
 COMPARE_IMPLS = ("elm", "signal", "tsx")
+COMPARE_SAMPLE_TIMEOUT_SECONDS = 120
 COMPARE_FRAMES = {"W2": 240, "W8": 600}
 COMPARE_GATES = {
     "W2": ("cpu_p95_ms", "elapsed_p95_ms"),
@@ -817,13 +820,17 @@ def compare_verdict(
 
 
 def run_compare_sample(workload: str, implementation: str, env: dict[str, str]) -> dict[str, Any]:
-    result = subprocess.run(
-        [str(BENCH_GATE_BIN), "--workload", workload, "--impl", implementation],
-        capture_output=True,
-        text=True,
-        cwd=REPO_ROOT,
-        env=env,
-    )
+    try:
+        result = subprocess.run(
+            [str(BENCH_GATE_BIN), "--workload", workload, "--impl", implementation],
+            capture_output=True,
+            text=True,
+            cwd=REPO_ROOT,
+            env=env,
+            timeout=COMPARE_SAMPLE_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return {"error": f"bench_gate timed out after {COMPARE_SAMPLE_TIMEOUT_SECONDS}s"}
     if result.returncode != 0:
         return {"error": f"bench_gate exited {result.returncode}: {(result.stderr or result.stdout).strip()}"}
     try:
@@ -850,19 +857,28 @@ def run_compare_mode(out_json: Path, workloads: list[str], rounds: int) -> int:
     disclosure["macosx_deployment_target"] = env["MACOSX_DEPLOYMENT_TARGET"]
     disclosure["bun_version"] = cmd_output(["bun", "--version"]) or "not installed"
     sha = cmd_output(["git", "rev-parse", "HEAD"])
+    suffix = "-dirty" if cmd_output(["git", "status", "--porcelain"]) else ""
+    disclosure["git_sha"] = f"{sha[:7]}{suffix}"
     commit_shas = dict.fromkeys(COMPARE_IMPLS)
     workloads_result = {}
+    round_orders: dict[str, list[list[str]]] = {}
     for workload in workloads:
         samples: dict[str, list[dict[str, Any]]] = {implementation: [] for implementation in COMPARE_IMPLS}
-        for index in range(1, rounds + 1):
-            for implementation in COMPARE_IMPLS:
+        round_orders[workload] = []
+        for index in range(rounds):
+            start = index % len(COMPARE_IMPLS)
+            order = COMPARE_IMPLS[start:] + COMPARE_IMPLS[:start]
+            sampled = []
+            for implementation in order:
                 runs = samples[implementation]
                 if runs and runs[-1].get("status") == "unavailable":
                     continue
-                print(f"Running {workload} {implementation} ({index}/{rounds})...", flush=True)
+                print(f"Running {workload} {implementation} ({index + 1}/{rounds})...", flush=True)
                 runs.append(run_compare_sample(workload, implementation, env))
                 if runs[-1].get("status") != "unavailable":
-                    commit_shas[implementation] = sha
+                    sampled.append(implementation)
+                    commit_shas[implementation] = f"{sha}{suffix}"
+            round_orders[workload].append(sampled)
         results = compare_verdict(workload, samples, rounds)
         workloads_result[workload] = results
         print(f"{workload}: " + ", ".join(f"{name}={result['status']}" for name, result in results.items()))
@@ -879,6 +895,7 @@ def run_compare_mode(out_json: Path, workloads: list[str], rounds: int) -> int:
         "rounds": rounds,
         "disclosure": disclosure,
         "commit_shas": commit_shas,
+        "round_orders": round_orders,
         "workloads": workloads_result,
     }
     out_json.parent.mkdir(parents=True, exist_ok=True)

@@ -184,11 +184,12 @@ class BenchCompareTests(unittest.TestCase):
                 return {"status": "unavailable"}
             return compare_sample(workload)
 
+        sha = "0123456789abcdef0123456789abcdef01234567"
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.object(run_bench.subprocess, "run"),
             patch.object(run_bench, "collect_disclosure", return_value={}),
-            patch.object(run_bench, "cmd_output", side_effect=["bun-version", "benchmark-sha"]),
+            patch.object(run_bench, "cmd_output", side_effect=["bun-version", sha, " M bench/run_bench.py"]),
             patch.object(run_bench, "run_compare_sample", side_effect=sample) as run_sample,
             patch("builtins.print"),
         ):
@@ -199,13 +200,29 @@ class BenchCompareTests(unittest.TestCase):
         self.assertEqual([call.args[:2] for call in run_sample.call_args_list], [
             (workload, implementation)
             for workload in ("W2", "W8")
-            for implementation in ("elm", "signal", "tsx", "elm", "signal", "elm", "signal")
+            for implementation in ("elm", "signal", "tsx", "signal", "elm", "elm", "signal")
         ])
         self.assertEqual(report["verdict"], "incomplete")
-        self.assertEqual(report["commit_shas"], {"elm": "benchmark-sha", "signal": "benchmark-sha", "tsx": None})
+        self.assertEqual(report["disclosure"]["git_sha"], "0123456-dirty")
+        self.assertEqual(report["commit_shas"], {"elm": f"{sha}-dirty", "signal": f"{sha}-dirty", "tsx": None})
+        self.assertEqual(report["round_orders"], {
+            workload: [["elm", "signal"], ["signal", "elm"], ["elm", "signal"]]
+            for workload in ("W2", "W8")
+        })
         for workload in ("W2", "W8"):
             self.assertEqual(report["workloads"][workload]["signal"]["status"], "pass")
             self.assertEqual(report["workloads"][workload]["tsx"]["status"], "unavailable")
+
+    def test_compare_sample_timeout_invalidates_round(self) -> None:
+        with patch.object(run_bench.subprocess, "run", side_effect=subprocess.TimeoutExpired("bench_gate", 120)) as run:
+            timed_out = run_bench.run_compare_sample("W2", "signal", {})
+
+        self.assertEqual(run.call_args.kwargs["timeout"], 120)
+        samples = compare_samples("W2")
+        samples["signal"][1] = timed_out
+        signal = run_bench.compare_verdict("W2", samples, 3)["signal"]
+        self.assertEqual(signal["status"], "invalid")
+        self.assertEqual(signal["errors"], ["round 2: bench_gate timed out after 120s"])
 
 
 if __name__ == "__main__":

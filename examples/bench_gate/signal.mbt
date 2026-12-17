@@ -26,7 +26,8 @@ fn[T : @engine.TextLayoutPort] signal_fixture(
     scene,
     step: (input, _) => {
       write(input)
-      match driver.frame(shaper, scale~, clear_color~) {
+      match
+        driver.begin_frame(viewport_w, viewport_h, scale, clear_color, shaper) {
         Staged(_) => {
           let result = submit(driver.staged_packet().unwrap(), [])
           driver.on_submit_result(result)

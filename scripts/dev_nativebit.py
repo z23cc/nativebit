@@ -197,16 +197,29 @@ class Run:
             finally:
                 self.job.close()
         else:
-            try:
-                os.killpg(self.child.pid, signal.SIGINT)
+            # On macOS (XNU), killpg() returns EPERM when the process group only
+            # contains zombies/exiting processes (it still succeeds if any live
+            # descendant remains).
+            def signal_group(sig: int) -> bool:
+                try:
+                    os.killpg(self.child.pid, sig)
+                    return True
+                except ProcessLookupError:
+                    return False
+                except PermissionError:
+                    if sys.platform == "darwin":
+                        return False
+                    raise
+
+            if signal_group(signal.SIGINT):
                 deadline = time.monotonic() + 1
                 while time.monotonic() < deadline:
                     self.child.poll()
-                    os.killpg(self.child.pid, 0)
+                    if not signal_group(0):
+                        break
                     time.sleep(0.05)
-                os.killpg(self.child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+                else:
+                    signal_group(signal.SIGKILL)
         self.child.wait()
 
 

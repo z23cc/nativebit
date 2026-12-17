@@ -338,20 +338,41 @@ fn invalid_with_error(ax : FixedArray[Byte]) -> Bool {
 }
 
 ///|
+/// How many `Retry` results one settle tolerates. Each is followed by the host's `idle`.
+let max_retries : Int32 = 300
+
+///|
+/// Steps until no frame is wanted. A `Retry` (the window had no drawable yet) is the host's
+/// backpressure, not a failure: as in `run_signal`, the host waits through `idle` and the same
+/// frame is sent again until it is accepted.
 fn[T : @engine.TextLayoutPort] settle(
   sig : @signal_host.SignalHost,
   shaper : T,
+  idle : () -> Unit raise,
   what : String,
+  retrying~ : Bool = false,
 ) -> Int32 raise {
   let mut steps = 0
-  while sig.needs_frame() && steps < 16 {
+  let mut retries = 0
+  let mut retrying = retrying
+  while (retrying || sig.needs_frame()) && steps < 16 {
+    if retrying {
+      retries = retries + 1
+      guard retries <= max_retries else {
+        fail("signal_min check: \{what}: the window kept asking to retry")
+      }
+      idle()
+    }
     let code = sig.step(shaper)
-    guard code == 0 || code == -2 else {
+    retrying = code == 1
+    guard code == 0 || code == 1 || code == -2 else {
       fail("signal_min check: \{what}: step returned \{code}")
     }
-    steps = steps + 1
+    if !retrying {
+      steps = steps + 1
+    }
   }
-  guard !sig.needs_frame() else {
+  guard !retrying && !sig.needs_frame() else {
     fail("signal_min check: \{what}: never settled")
   }
   steps
@@ -377,7 +398,8 @@ fn click(sig : @signal_host.SignalHost, x : Float, y : Float) -> Unit {
 /// The check both desktop hosts run: first frame, a button click, typing, an IME composition
 /// committed into the field, a list scroll and row pick, the NBAX v5 tree, and closing the
 /// window. `type_text` delivers keyboard text (defaults to `typed_keys` through the host's
-/// event path); `composed` runs while the field holds the marked text "ni".
+/// event path); `composed` runs while the field holds the marked text "ni". `idle` waits for
+/// the window after it asks to retry a frame, handing the host's pending events to `sig`.
 pub fn[T : @engine.TextLayoutPort] run_check(
   app : MinApp,
   sig : @signal_host.SignalHost,
@@ -385,17 +407,25 @@ pub fn[T : @engine.TextLayoutPort] run_check(
   shaper : T,
   type_text? : (String) -> Unit raise,
   composed? : () -> Unit raise,
+  idle? : () -> Unit raise,
 ) -> CheckReport raise {
   let d = app.host().driver()
+  let idle : () -> Unit raise = match idle {
+    Some(f) => f
+    None => () => ()
+  }
   let type_text = match type_text {
     Some(f) => f
     None => text => sig.handle_events(typed_keys(d.ime_session(), text))
   }
   let first = sig.step(shaper)
-  guard first == 0 else {
+  guard first == 0 || first == 1 else {
     fail("signal_min check: first frame returned \{first}")
   }
-  settle(sig, shaper, "first frame") |> ignore
+  settle(sig, shaper, idle, "first frame", retrying=first == 1) |> ignore
+  guard sig.stat(0) >= 1 else {
+    fail("signal_min check: no frame was accepted")
+  }
   guard port.last_ax is Some(first_ax) && invalid_with_error(first_ax) else {
     fail(
       "signal_min check: the first NBAX packet lacks the invalid field and its error message",
@@ -404,26 +434,26 @@ pub fn[T : @engine.TextLayoutPort] run_check(
   let scene = d.scene()
   let (bx, by) = center(scene, key_button)
   click(sig, bx, by)
-  settle(sig, shaper, "click") |> ignore
+  settle(sig, shaper, idle, "click") |> ignore
   guard app.clicks() == 1 else {
     fail("signal_min check: clicks \{app.clicks()} after one click")
   }
   let (fx, fy) = center(scene, key_field)
   click(sig, fx, fy)
-  settle(sig, shaper, "focus") |> ignore
+  settle(sig, shaper, idle, "focus") |> ignore
   guard scene.focused_id() == scene.find_by_key(key_field) else {
     fail("signal_min check: the field did not take focus")
   }
   type_text("hi")
-  settle(sig, shaper, "typing") |> ignore
+  settle(sig, shaper, idle, "typing") |> ignore
   guard app.text() == "hi" else {
     fail("signal_min check: typed \"\{app.text()}\", wanted \"hi\"")
   }
   let session = d.ime_session()
   sig.handle_events(ime_events(session, [SetMarkedText(-1, 0, 1, 0, "n", [])]))
-  settle(sig, shaper, "marked n") |> ignore
+  settle(sig, shaper, idle, "marked n") |> ignore
   sig.handle_events(ime_events(session, [SetMarkedText(-1, 0, 2, 0, "ni", [])]))
-  settle(sig, shaper, "marked ni") |> ignore
+  settle(sig, shaper, idle, "marked ni") |> ignore
   guard app.marked() == "ni" else {
     fail("signal_min check: marked \"\{app.marked()}\", wanted \"ni\"")
   }
@@ -431,7 +461,7 @@ pub fn[T : @engine.TextLayoutPort] run_check(
     f()
   }
   sig.handle_events(ime_events(session, [InsertText(-1, 0, "你")]))
-  settle(sig, shaper, "commit") |> ignore
+  settle(sig, shaper, idle, "commit") |> ignore
   guard app.text() == "hi你" && app.marked() == "" else {
     fail(
       "signal_min check: committed \"\{app.text()}\" marked \"\{app.marked()}\"",
@@ -457,9 +487,9 @@ pub fn[T : @engine.TextLayoutPort] run_check(
       rows * Float::from_double(row_height_pt),
     ),
   ])
-  settle(sig, shaper, "scroll") |> ignore
+  settle(sig, shaper, idle, "scroll") |> ignore
   click(sig, lx, ly)
-  settle(sig, shaper, "pick") |> ignore
+  settle(sig, shaper, idle, "pick") |> ignore
   guard app.picked() == "syn-10" else {
     fail("signal_min check: picked \"\{app.picked()}\", wanted \"syn-10\"")
   }

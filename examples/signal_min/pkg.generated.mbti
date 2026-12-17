@@ -30,7 +30,7 @@ pub let key_list : UInt64
 
 pub let list_rows : Int32
 
-pub fn[T : @engine.TextLayoutPort] run_check(MinApp, @signal_host.SignalHost, CheckPort, T, type_text? : (String) -> Unit raise, composed? : () -> Unit raise) -> CheckReport raise
+pub fn[T : @engine.TextLayoutPort] run_check(MinApp, @signal_host.SignalHost, CheckPort, T, type_text? : (String) -> Unit raise, composed? : () -> Unit raise, idle? : () -> Unit raise) -> CheckReport raise
 
 pub fn typed_keys(UInt32, String) -> Array[@engine.HostEvent]
 

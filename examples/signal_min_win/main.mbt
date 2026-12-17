@@ -87,7 +87,19 @@ fn ci_smoke() -> @app.CheckReport raise {
       )
     }
   }
-  let report = @app.run_check(app, sig, port, shaper, type_text~, composed~)
+  let idle : () -> Unit raise = () => {
+    let batch = ctx.poll_dispatch(wait_ms=16)
+    ctx.ack_barrier(sig.process(batch))
+  }
+  let report = @app.run_check(
+    app,
+    sig,
+    port,
+    shaper,
+    type_text~,
+    composed~,
+    idle~,
+  )
   guard port.last_ax() is Some(ax) else {
     fail("signal_min_win: no NBAX packet")
   }

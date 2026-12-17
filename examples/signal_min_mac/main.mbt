@@ -25,7 +25,12 @@ fn check() -> @app.CheckReport raise {
     height_pt=Float::from_int(h_px) / s,
     scale=s,
   )
-  @app.run_check(app, sig, port, shaper)
+  // A window without a drawable asks for a retry; wait a display interval as `run_signal` does.
+  let idle : () -> Unit raise = () => {
+    let batch = ctx.poll_dispatch(wait_ms=16)
+    ctx.ack_barrier(sig.process(batch))
+  }
+  @app.run_check(app, sig, port, shaper, idle~)
 }
 
 ///|

@@ -477,15 +477,18 @@ static void test_first_exposure_represent(void) {
   assert(gpu_samples_now(domainH) == 1ULL);
   nb_host_window_destroy(winH);
 
-  // 3. Once a frame has been presented, the next Accepted submit drops the kept packet.
+  // 3. Once a frame has been presented, the next Accepted submit drops the kept packet. Both
+  //    frames complete before the window goes, so no late completion reaches the next counts.
   winH = nb_host_window_create(appH, NULL, 0, 64, 48);
   assert(winH != 0);
   ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  nb_host_domain_gpu_stats_reset(domainH);
   assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
   assert(ctx.firstExposureBase != nil);
   [ctx.presentTracker recordPresentedTime:1.0];
   assert(submit_window_packet(winH, nb_build_window_packet(ctx, 2U)) == NB_SUBMIT_ACCEPTED);
   assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
+  assert(wait_gpu_samples(domainH, 2ULL) == 2ULL);
   nb_host_window_destroy(winH);
 
   // 4. A packet laid out for metrics that have since changed is not replayed; a newer Accepted
@@ -528,6 +531,84 @@ static void test_first_exposure_represent(void) {
     free(saved_damage_env);
   } else {
     unsetenv("NATIVEBIT_METAL_DAMAGE");
+  }
+}
+
+// A frame Accepted on a visible window before its first exposure was handled stays kept until a
+// drawable is really presented: hidden before the GPU finished, the window presents it on the
+// next exposure. Without a visible display the window never exposes, so there is nothing to check.
+static void pump_test_app(int64_t appH, NbAppContext *app) {
+  NbDispatchEntry entry;
+  (void)nb_host_poll_dispatch(appH, 10, &entry, 1);
+  clear_test_app_queue(app);
+}
+
+static void test_first_exposure_kept_until_presented(void) {
+  const char *prev_damage_env = getenv("NATIVEBIT_METAL_DAMAGE");
+  char *saved_damage_env = (prev_damage_env != NULL) ? strdup(prev_damage_env) : NULL;
+  unsetenv("NATIVEBIT_METAL_DAMAGE");
+
+  int64_t appH = nb_host_app_create();
+  assert(appH != 0);
+  int64_t domainH = appH;
+  int64_t winH = nb_host_window_create(appH, NULL, 0, 64, 48);
+  assert(winH != 0);
+  NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)winH;
+  nb_host_window_show(winH);
+  settle_shown_window(appH, ctx.app, ctx.nsWindow);
+  if ((ctx.nsWindow.occlusionState & NSWindowOcclusionStateVisible) != 0) {
+    // The exposure was handled while settling; re-arm it as if its notification were still queued.
+    ctx.firstExposurePending = YES;
+    id<MTLSharedEvent> fence = [ctx.app.device newSharedEvent];
+    id<MTLCommandBuffer> blocker = [ctx.app.commandQueue commandBuffer];
+    [blocker encodeWaitForEvent:fence value:1ULL];
+    [blocker commit];
+    nb_host_domain_gpu_stats_reset(domainH);
+    assert(submit_window_packet(winH, nb_build_window_packet(ctx, 1U)) == NB_SUBMIT_ACCEPTED);
+    assert(ctx.presentTracker.presentCount == 0ULL);
+    assert(ctx.firstExposurePending && ctx.firstExposureBase != nil);
+
+    [ctx.nsWindow orderOut:nil];
+    [CATransaction flush];
+    for (int i = 0; i < 200 && (ctx.nsWindow.occlusionState & NSWindowOcclusionStateVisible) != 0; i++) {
+      pump_test_app(appH, ctx.app);
+    }
+    assert((ctx.nsWindow.occlusionState & NSWindowOcclusionStateVisible) == 0);
+    fence.signaledValue = 1ULL;
+    assert(wait_gpu_samples(domainH, 1ULL) == 1ULL);
+    assert(ctx.firstExposurePending && ctx.firstExposureBase != nil);
+
+    // Replay once the window is on screen, as reviewer A's late.py does: a drawable presented from
+    // inside the exposure notification of a just-reordered window can be skipped by the server.
+    NSData *keptBase = ctx.firstExposureBase;
+    NSData *keptSidecar = ctx.firstExposureSidecar;
+    ctx.firstExposurePending = NO;
+    nb_host_window_show(winH);
+    for (int i = 0; i < 200 && (ctx.nsWindow.occlusionState & NSWindowOcclusionStateVisible) == 0; i++) {
+      pump_test_app(appH, ctx.app);
+    }
+    for (int i = 0; i < 5; i++) {
+      pump_test_app(appH, ctx.app);
+    }
+    ctx.firstExposurePending = YES;
+    ctx.firstExposureBase = keptBase;
+    ctx.firstExposureSidecar = keptSidecar;
+    nb_window_present_first_exposure(ctx);
+    [CATransaction flush];
+    assert(!ctx.firstExposurePending && ctx.firstExposureBase == nil);
+    assert(wait_gpu_samples(domainH, 2ULL) == 2ULL);
+    for (int i = 0; i < 200 && ctx.presentTracker.presentCount == 0ULL; i++) {
+      pump_test_app(appH, ctx.app);
+    }
+    assert(ctx.presentTracker.presentCount >= 1ULL);
+  } else {
+    fprintf(stderr, "first exposure on a visible window: no visible display, not checked\n");
+  }
+  nb_host_window_destroy(winH);
+  nb_host_app_destroy(appH);
+  if (saved_damage_env != NULL) {
+    setenv("NATIVEBIT_METAL_DAMAGE", saved_damage_env, 1);
+    free(saved_damage_env);
   }
 }
 
@@ -2088,8 +2169,9 @@ int main(void) {
     test_native_close_request();
     test_native_toolbar();
     test_first_exposure_represent();
+    test_first_exposure_kept_until_presented();
     test_failed_first_window_claims_nothing();
-    printf("F3_AND_P32_HOST_TEST_PASS (33/33)\n");
+    printf("F3_AND_P32_HOST_TEST_PASS (34/34)\n");
     return 0;
   }
 }

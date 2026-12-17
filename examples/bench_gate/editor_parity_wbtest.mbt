@@ -1,11 +1,13 @@
 ///|
 fn exercise_editor_frames(
   workload : Workload,
+  name : String,
   nodes : Array[Int32],
   visible : Int32,
 ) -> Unit raise {
   let mut elm_packet : FixedArray[Byte] = []
   let mut signal_packet : FixedArray[Byte] = []
+  let mut tsx_packet : FixedArray[Byte] = []
   let (elm, signal) = deterministic_fixtures(
     workload,
     elm_submit=(packet, _) => {
@@ -17,8 +19,13 @@ fn exercise_editor_frames(
       Accepted
     },
   )
+  let (tsx, counts) = deterministic_tsx(workload, name, submit=(packet, _) => {
+    tsx_packet = packet
+    Accepted
+  })
   defer (elm.dispose)()
   defer (signal.dispose)()
+  defer (tsx.dispose)()
   let (width, height) = workload.viewport()
   let mut prior_digest = ""
   let warmup = workload.warmup()
@@ -27,50 +34,62 @@ fn exercise_editor_frames(
     let now = 1_000_000_000UL + index.to_uint64() * workload.interval()
     let elm_result = (elm.step)(input, now)
     let signal_result = (signal.step)(input, now)
+    let tsx_result = (tsx.step)(input, now)
     if index >= warmup {
       let msg = "at sampled frame \{index - warmup}"
       assert_true(elm_result is Some(Accepted), msg~)
-      assert_true(signal_result is Some(Accepted), msg~)
       let a = summarize_frame(elm.scene, width~, height~)
-      let b = summarize_frame(signal.scene, width~, height~)
       assert_true(nodes.contains(a.nodes), msg~)
-      assert_eq(b.nodes, a.nodes, msg~)
       assert_eq(a.visible_texts, visible, msg~)
-      assert_eq(b.visible_texts, visible, msg~)
-      assert_eq(b.text_digest, a.text_digest, msg~)
       assert_true(!@engine.decode_packet(elm_packet).quads.is_empty(), msg~)
-      assert_eq(
-        editor_overlay_digest(signal_packet),
-        editor_overlay_digest(elm_packet),
-        msg~,
-      )
+      for
+        other in [
+          (signal, signal_result, signal_packet),
+          (tsx, tsx_result, tsx_packet),
+        ] {
+        let (fixture, result, packet) = other
+        assert_true(result is Some(Accepted), msg~)
+        let b = summarize_frame(fixture.scene, width~, height~)
+        assert_eq(b.nodes, a.nodes, msg~)
+        assert_eq(b.visible_texts, visible, msg~)
+        assert_eq(b.text_digest, a.text_digest, msg~)
+        assert_eq(
+          editor_overlay_digest(packet),
+          editor_overlay_digest(elm_packet),
+          msg~,
+        )
+      }
       assert_true(a.text_digest != prior_digest, msg~)
       prior_digest = a.text_digest
     }
   }
+  assert_true(counts.handler_calls.iter().all(calls => calls == 0))
   if workload is W6 {
-    let a = (elm.ime)().unwrap()
-    let b = (signal.ime)().unwrap()
-    assert_eq(a.discard, 0)
-    assert_eq(b.discard, 0)
-    assert_true(a.preserved && b.preserved)
+    let (a, b, c) = (
+      (elm.ime)().unwrap(),
+      (signal.ime)().unwrap(),
+      (tsx.ime)().unwrap(),
+    )
+    assert_eq([a.discard, b.discard, c.discard], [0, 0, 0])
+    assert_true(a.preserved && b.preserved && c.preserved)
     assert_eq(b.dispatches, Some(0))
+    assert_eq(c.dispatches, Some(0))
   }
 }
 
 ///|
 test "W3 120 stream bursts and simultaneous typing produce matching frames" {
-  exercise_editor_frames(W3, [13], 10)
+  exercise_editor_frames(W3, "W3", [13], 10)
 }
 
 ///|
 test "W5 after 15 warmup keys the 60 typed frames match" {
-  exercise_editor_frames(W5, [3], 1)
+  exercise_editor_frames(W5, "W5", [3], 1)
 }
 
 ///|
 test "W6 60 scroll frames match without losing composition or dispatching a key action" {
-  exercise_editor_frames(W6, [145, 157], 32)
+  exercise_editor_frames(W6, "W6", [145, 157], 32)
 }
 
 ///|

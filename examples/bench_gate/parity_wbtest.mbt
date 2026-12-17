@@ -27,6 +27,26 @@ fn deterministic_fixtures(
 }
 
 ///|
+/// The TSX implementation on the deterministic shaper. It loads the bundles
+/// `tsx/build.sh` writes; the CI gate runs it before these tests.
+fn deterministic_tsx(
+  workload : Workload,
+  name : String,
+  submit~ : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult = (
+    _,
+    _,
+  ) => Accepted,
+) -> (BenchFixture, TsxCounts) raise {
+  tsx_fixture(
+    workload,
+    name,
+    @engine.DeterministicMetricsShaper::new(),
+    submit,
+    bundle_roots=["_build/bench_tsx", "../../_build/bench_tsx"],
+  )
+}
+
+///|
 fn collect_scene_texts(
   scene : @engine.Scene,
   id : @engine.StableId,
@@ -57,32 +77,37 @@ fn assert_benchmark_frame(
   workload : Workload,
   index : Int32,
   expected_texts : Array[String],
+  tsx~ : BenchFixture? = None,
 ) -> Int32 raise {
   let (elm, signal) = fixtures
   let input = workload.input(index)
   let now_ns = 1_000_000_000UL + index.to_uint64() * 8_333_333UL
   let msg = "at input \{index}"
   assert_true((elm.step)(input, now_ns) is Some(Accepted), msg~)
-  assert_true((signal.step)(input, now_ns) is Some(Accepted), msg~)
-
   let elm_summary = summarize_frame(elm.scene)
-  let signal_summary = summarize_frame(signal.scene)
   assert_true(elm_summary.nodes > 0, msg~)
-  assert_eq(signal_summary.nodes, elm_summary.nodes, msg~)
   assert_eq(elm_summary.visible_texts, expected_texts.length(), msg~)
-  assert_eq(signal_summary.visible_texts, expected_texts.length(), msg~)
   assert_eq(visible_scene_texts(elm.scene), expected_texts, msg~)
-  assert_eq(visible_scene_texts(signal.scene), expected_texts, msg~)
-  assert_eq(signal_summary.text_digest, elm_summary.text_digest, msg~)
+  for other in [Some(signal), tsx] {
+    guard other is Some(other) else { continue }
+    assert_true((other.step)(input, now_ns) is Some(Accepted), msg~)
+    let summary = summarize_frame(other.scene)
+    assert_eq(summary.nodes, elm_summary.nodes, msg~)
+    assert_eq(summary.visible_texts, expected_texts.length(), msg~)
+    assert_eq(visible_scene_texts(other.scene), expected_texts, msg~)
+    assert_eq(summary.text_digest, elm_summary.text_digest, msg~)
+  }
   elm_summary.nodes
 }
 
 ///|
-test "W2 Elm and Signal render the same virtualized rows across scroll buckets" {
+test "W2 Elm, Signal and TSX render the same virtualized rows across scroll buckets" {
   let workload : Workload = W2
   let (elm, signal) = deterministic_fixtures(workload)
+  let (tsx, counts) = deterministic_tsx(workload, "W2")
   defer (elm.dispose)()
   defer (signal.dispose)()
+  defer (tsx.dispose)()
 
   assert_eq(workload.warmup(), 20)
   assert_eq(workload.frames(), 240)
@@ -93,12 +118,19 @@ test "W2 Elm and Signal render the same virtualized rows across scroll buckets" 
     checkpoint in [(0, 0), (1, 9), (19, 171), (20, 200), (21, 221), (259, 5219)] {
     let (index, first_row) = checkpoint
     let texts = Array::makei(35, offset => "Row \{first_row + offset}")
-    let nodes = assert_benchmark_frame((elm, signal), workload, index, texts)
+    let nodes = assert_benchmark_frame(
+      (elm, signal),
+      workload,
+      index,
+      texts,
+      tsx=Some(tsx),
+    )
     assert_true(
       nodes <= max_nodes,
       msg="at input \{index}, expected a virtualized scene",
     )
   }
+  assert_eq(counts.handler_calls, Array::make(6, 0))
 }
 
 ///|
@@ -131,30 +163,36 @@ test "W2 frame parity detects a color change with identical text content" {
 }
 
 ///|
-test "W8 Elm and Signal render all 1000 texts and rotate single-cell edits" {
+test "W8 Elm, Signal and TSX render all 1000 texts and rotate single-cell edits" {
   let workload : Workload = W8
   let (elm, signal) = deterministic_fixtures(workload)
+  let (tsx, counts) = deterministic_tsx(workload, "W8")
   defer (elm.dispose)()
   defer (signal.dispose)()
+  defer (tsx.dispose)()
 
   assert_eq(workload.warmup(), 60)
   assert_eq(workload.frames(), 600)
   let texts = Array::makei(1000, index => index.to_string())
-  for
-    checkpoint in [
-      (0, 0, "1000"),
-      (1, 1, "1001"),
-      (49, 49, "1049"),
-      (50, 50, "1050"),
-      (59, 59, "1059"),
-      (60, 60, "1060"),
-      (659, 659, "1659"),
-      (999, 999, "1999"),
-      (1000, 0, "2000"),
-    ] {
-    let (index, cell, value) = checkpoint
-    texts[cell] = value
-    let nodes = assert_benchmark_frame((elm, signal), workload, index, texts)
-    assert_eq(nodes, 1 + 20 + 1000, msg="at input \{index}")
+  // TSX counts its writes, so every implementation takes every input.
+  let checkpoints = [0, 1, 49, 50, 59, 60, 659, 999, 1000]
+  for index in 0..<=1000 {
+    texts[index % 1000] = (1000 + index).to_string()
+    if checkpoints.contains(index) {
+      let nodes = assert_benchmark_frame(
+        (elm, signal),
+        workload,
+        index,
+        texts,
+        tsx=Some(tsx),
+      )
+      assert_eq(nodes, 1 + 20 + 1000, msg="at input \{index}")
+    } else {
+      let input = workload.input(index)
+      for fixture in [elm, signal, tsx] {
+        ignore((fixture.step)(input, 0UL))
+      }
+    }
   }
+  assert_eq(counts.handler_calls, Array::make(1001, 1))
 }

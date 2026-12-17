@@ -138,6 +138,17 @@ Disclosures:
   flags on to an executable. `scripts/check_js_runtime_isolation.py` allows
   this one manifest in `ARCHIVE_LINKERS`. The zero-JS roots still cannot reach
   `js_runtime/`.
+- The timed step also holds TSX-only bookkeeping: two `js_entries` reads, two
+  clock reads for `write_route` and three counter appends.
+- W8's handler computes the cell index and the value string itself. Elm and
+  Signal get both precomputed in the workload input, before the timer starts.
+  A key carries no data, so the bundle cannot receive them.
+- W6's composition starts in warmup. The report covers the 60 scroll frames
+  after it.
+
+`parity_wbtest.mbt` and `editor_parity_wbtest.mbt` hold TSX to the same
+per-frame checks as Signal on all five workloads, along with the handler
+call counts.
 
 `tsx_focus_wbtest.mbt` runs the focus gates on the TSX path. The screens are
 `tsx/FocusKeymap.tsx` and `tsx/CmdPalette.tsx`. CI compiles the screens

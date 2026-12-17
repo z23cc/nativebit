@@ -233,7 +233,7 @@ fn[T : @engine.TextLayoutPort] tsx_fixture(
   name : String,
   shaper : T,
   submit : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult,
-  bundle_root~ : String = "_build/bench_tsx",
+  bundle_roots~ : Array[String] = ["_build/bench_tsx"],
 ) -> (BenchFixture, TsxCounts) raise {
   let (width, height) = workload.viewport()
   let driver = @signal.SceneDriver::new(
@@ -259,12 +259,23 @@ fn[T : @engine.TextLayoutPort] tsx_fixture(
   for style in tsx_styles() {
     ignore(host.register_style(style.0, style.1))
   }
-  let path = "\{bundle_root}/\{name}/app.bundle.js"
-  let bundle = @quickjs.QuickJsBundle::from_file(host, path) catch {
-    @quickjs.JsError(_, message) =>
-      fail(
-        "TSX bundle \{path} (run examples/bench_gate/tsx/build.sh): \{message}",
-      )
+  // The first root that has the bundle: tests may run from the package
+  // directory rather than the module root.
+  let mut loaded = None
+  let mut path = ""
+  let mut error = ""
+  for root in bundle_roots {
+    path = "\{root}/\{name}/app.bundle.js"
+    loaded = Some(@quickjs.QuickJsBundle::from_file(host, path)) catch {
+      @quickjs.JsError(_, message) => {
+        error = "\{error} \{path}: \{message};"
+        continue
+      }
+    }
+    break
+  }
+  guard loaded is Some(bundle) else {
+    fail("TSX bundle (run examples/bench_gate/tsx/build.sh):\{error}")
   }
   let rc = host.load(bundle, bundle.row_templates_json())
   guard rc == @runtime_abi.OK else { fail("TSX load \{path}: \{rc}") }
@@ -465,10 +476,10 @@ fn tsx_report(counts : TsxCounts, frames : Int32) -> Map[String, Json] {
     "write_route_p50_ms": Json::number(percentile_ms(route, 50)),
     "write_route_p95_ms": Json::number(percentile_ms(route, 95)),
     "timed_interval": Json::string(
-      "host input (W2/W6 scroll, W3/W5 keys and W3 label text, W6 composition, W8 key F1 routed to the root Keymap), dispatch_pending, drain, then flush: bundle flush, begin_frame, submit, on_submit_result",
+      "host input (W2/W6 scroll, W3/W5 keys and W3 label text, W8 key F1 routed to the root Keymap), dispatch_pending, drain, then flush: bundle flush, begin_frame, submit, on_submit_result; plus the TSX-only bookkeeping: two js_entries reads, two clock reads for write_route and three counter appends",
     ),
     "tsx_notes": Json::string(
-      "Setup flushes and submits the mounted frame before warmup: keys route only against an accepted frame. bench_gate is the one manifest outside js_runtime/ that links libnb_qjs.a (ARCHIVE_LINKERS in scripts/check_js_runtime_isolation.py).",
+      "Setup flushes and submits the mounted frame before warmup: keys route only against an accepted frame. bench_gate is the one manifest outside js_runtime/ that links libnb_qjs.a (ARCHIVE_LINKERS in scripts/check_js_runtime_isolation.py). W8's handler computes the cell index and value string itself; Elm and Signal get both precomputed from the workload input, outside the timer, since a key carries no data. W6's composition starts in warmup; the report covers the 60 scroll frames after it.",
     ),
   }
 }

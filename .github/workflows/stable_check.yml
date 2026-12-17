@@ -453,6 +453,11 @@ jobs:
           bash js_runtime/quickjs/build.sh
           moon test --target native js_runtime/quickjs
 
+      - name: Compile the bench TSX screens and run bench_gate's parity and TSX focus/keymap tests
+        run: |
+          bash examples/bench_gate/tsx/build.sh
+          moon test --target native --deny-warn examples/bench_gate
+
       - name: Phase 4 P4.2 apple-shared-purity gate (zero AppKit + iphonesimulator -Werror)
         run: python3 scripts/check_apple_shared_purity.py --build-iossim
 

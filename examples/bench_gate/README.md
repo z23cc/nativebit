@@ -4,14 +4,15 @@ Build the macOS host and the separate native executable from the module root.
 
 ```sh
 bash scripts/build_macos_host.sh --min-macos 14.0
+bash js_runtime/quickjs/build.sh
+bash examples/bench_gate/tsx/build.sh
 MACOSX_DEPLOYMENT_TARGET=14.0 moon build --target native --release examples/bench_gate
 _build/native/release/build/examples/bench_gate/bench_gate.exe --workload W2 --impl elm
 python3 -B bench/run_bench.py --mode compare --workloads W2,W8
 ```
 
-The executable accepts W2, W8, W3, W5, and W6 with `elm`, `signal`, or `tsx`. The TSX
-dispatch arm currently emits `status: "unavailable"`. Compare mode builds the
-release executable and runs three interleaved rounds per workload by default.
+The executable accepts W2, W8, W3, W5, and W6 with `elm`, `signal`, or `tsx`.
+Compare mode compiles the TSX screens, builds the release executable and runs three interleaved rounds per workload by default.
 It rotates the starting implementation each round and records the sampling
 order in `round_orders`. Each invocation has a 120-second timeout.
 It writes `_build/bench/compare_results.json` unless `--out-json` is supplied.
@@ -22,7 +23,6 @@ has uncommitted changes. An unavailable implementation has a null SHA.
 | BENCH_JSON field | Meaning |
 | --- | --- |
 | `workload`, `impl` | Requested workload and implementation. |
-| `status` | `unavailable` for the TSX placeholder. |
 | `valid`, `frames`, `accepted` | Validity, expected sample count and accepted frame count. Validity also requires GPU timing and the expected visible text count for each sample. |
 | `cpu_p50_ms`, `cpu_p95_ms`, `cpu_p99_ms` | Nearest-rank thread CPU percentiles from scroll or cell write through submit return and result handling. |
 | `elapsed_p50_ms`, `elapsed_p95_ms`, `elapsed_p99_ms` | Nearest-rank wall percentiles over the same interval. |
@@ -31,12 +31,18 @@ has uncommitted changes. An unavailable implementation has a null SHA.
 | `node_counts`, `visible_text_counts`, `text_digests` | Live scene node count, visible text node count, and a digest of visible text, styling, and placement for each accepted sample. |
 | `nbfp_digests` | FNV-1a hashes of the submitted NBFP base packets in accepted sample order. Full packet hashes are diagnostic only. |
 | `overlay_digests` | Editor frame digests of the decoded NBFP quad rectangles and colors in paint order. Compare requires the same digest in each corresponding W3, W5, and W6 frame. |
+| `app_handler_calls` | TSX only. Application handler calls per sampled step, the actions `dispatch_pending` ran. Compare judges this count. |
+| `js_entries` | TSX only. QuickJS entries per sampled step, dispatch and flush alike. Reported, never judged. |
+| `write_route_p50_ms`, `write_route_p95_ms` | TSX only. From the host input to `dispatch_pending` returning: for W8 the key routing and the handler. Inside the timed interval. |
+| `timed_interval`, `tsx_notes` | TSX only. The timed interval and the setup disclosures below. |
 
 Elm dispatches a message and Signal writes the cell's signal before running
 their usual frame and submit paths. Each renderer uses a 2160×1400 offscreen
 target at 2× with the same macOS host resources. W2 has 20 warmup frames and
 240 samples with the workbench W2 scroll sequence and 20 pt rows. Each
-mounted row has a box and a label to match Signal's virtual-list row API. W8
+mounted row is a row box, an inner row box (centered, growing, gap 8) and the
+label: the shape the TSX row template renders, so all three versions mount
+the same nodes. W2 data from before this change is not comparable. W8
 has 60 warmup writes and 600 samples over a 20-row, 50-column grid. Each write
 changes one cell in row-major order.
 
@@ -71,8 +77,8 @@ under a composing field.
 | W5 | 3 nodes. Root, field box and text. | Thread CPU p95. |
 | W6 | 145 or 157 nodes across scroll buckets. Root, field box and text, list and three nodes per mounted row. | Scroll elapsed p95. |
 
-The W6 record includes `discard_ime` and `marked_preserved`. Signal also
-reports `ime_l1a_l4_dispatches` and `ime_l1a_l4_dispatches_basis`. Compare
+The W6 record includes `discard_ime` and `marked_preserved`. Signal and TSX
+also report `ime_l1a_l4_dispatches` and `ime_l1a_l4_dispatches_basis`. Compare
 requires zero discards, the exact marked string still active, and zero
 non-IME dispatches on Signal and TSX in each W6 round. W6 scrolls after
 starting composition and sends no further keys, so its key count is zero
@@ -95,3 +101,51 @@ through the production key dispatcher.
 Signal discards zero compositions during the test. After a successful commit,
 Signal retires a clean session without emitting a discard. Elm emits a discard
 when the committed palette field unmounts.
+
+## TSX
+
+Each workload's screen is `tsx/<workload>.tsx`. `tsx/build.sh` compiles each
+screen with nb-tsx, which runs `bun check` first, into
+`_build/bench_tsx/<workload>/`. The contract is `tsx/bench.ir.json`, and
+`tsx/bench.d.ts` declares its form operation for the type checker.
+`--impl tsx` loads the bundle into QuickJS-NG and mounts it on a
+`runtime_abi.RuntimeHost`. Each step writes the host input, runs
+`dispatch_pending` and `drain`, then calls `flush`. `flush` runs the bundle's
+flush, then `begin_frame`, submit and `on_submit_result`, and passes the
+host's submit result back.
+
+- The mount root is each screen's root box, so node counts match Elm.
+- Data stays on the host. It sets W2 and W6 rows as the synthetic count and
+  scrolls the list by key. It writes W3's log labels through
+  `nb_rt_set_text`, finding each one by its own style.
+- W8 sends F1, which the root `Keymap` routes to the handler. The handler
+  sets one cell, and the bundle's flush applies it with `nb_rt_set_text`.
+- The editors are managed `Field`s, multiline for W3 and W6, styled like
+  Elm's `text_input`. Typing and composition go to the field and the in-bench
+  form backend, not to script. The host draws the caret overlay the same way
+  the Signal version does, reading the field state from the driver's IME
+  model.
+
+Compare requires these app handler calls in every sampled step: 0 for W2,
+W3, W5 and W6, and exactly 1 for W8. QuickJS entries are reported only; W8
+enters twice per write, once to dispatch and once to flush.
+
+Disclosures:
+
+- Setup flushes and submits the mounted frame before warmup. Keys route only
+  against an accepted frame, so without it W8's first write is dropped.
+- `bench_gate` links `libnb_qjs.a` itself. Moon does not pass a library's link
+  flags on to an executable. `scripts/check_js_runtime_isolation.py` allows
+  this one manifest in `ARCHIVE_LINKERS`. The zero-JS roots still cannot reach
+  `js_runtime/`.
+
+`tsx_focus_wbtest.mbt` runs the focus gates on the TSX path. The screens are
+`tsx/FocusKeymap.tsx` and `tsx/CmdPalette.tsx`. CI compiles the screens
+before it runs the package tests. Two Signal steps wait on C2x:
+
+- FocusScope has no roving group, so Tab visits each toolbar button. In the
+  Signal gate, Right moves inside the toolbar.
+- Cocoa sends Ctrl+N as the move-down selector with no characters. That
+  normalizes to the key-code chord, which TSX's character chord `Ctrl+N` does
+  not match. The test asserts the miss. It then routes Ctrl+N with its
+  character, as the Web host reports it.

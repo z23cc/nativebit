@@ -71,17 +71,19 @@ fn tsx_styles() -> Array[(Int32, @runtime_abi.StyleSpec)] {
     ),
   ]
   // One style per log label, so the host can find each label it writes.
-  for index in 0..=@workloads.W3AppendCount {
-    styles.push((
-      tsx_log_label_style + index,
-      {
-        layout: @engine.LayoutStyle::default().with_h(
-          Pt(@workloads.LogRowHeight),
-        ),
-        paint: None,
-        text: { ..text, font_size_pt: @workloads.LogSize, wrap: false },
-      },
-    ))
+  for index in 0..<=@workloads.W3AppendCount {
+    styles.push(
+      (
+        tsx_log_label_style + index,
+        {
+          layout: @engine.LayoutStyle::default().with_h(
+            Pt(@workloads.LogRowHeight),
+          ),
+          paint: None,
+          text: { ..text, font_size_pt: @workloads.LogSize, wrap: false, },
+        },
+      ),
+    )
   }
   styles
 }
@@ -97,7 +99,11 @@ fn tsx_field_box_style(
   id : Int32,
 ) -> (Int32, @runtime_abi.StyleSpec) {
   let multiline = !(workload is W5)
-  let width = if workload is W5 { @workloads.W5Width } else { @workloads.FieldWidth }
+  let width = if workload is W5 {
+    @workloads.W5Width
+  } else {
+    @workloads.FieldWidth
+  }
   (
     id,
     {
@@ -132,7 +138,7 @@ fn tsx_field_text_style(
   (
     id,
     {
-      layout: { ..@engine.LayoutStyle::default(), flex_shrink: 0.0 },
+      layout: { ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
       paint: None,
       text: {
         font_size_pt: @workloads.InputSize,
@@ -175,12 +181,7 @@ impl @runtime_abi.FormPort for BenchForms with fn read_field(self, _, _) {
 }
 
 ///|
-impl @runtime_abi.FormPort for BenchForms with fn write_field(
-  self,
-  _,
-  _,
-  value,
-) {
+impl @runtime_abi.FormPort for BenchForms with fn write_field(self, _, _, value) {
   self.text = value
 }
 
@@ -364,7 +365,11 @@ fn[T : @engine.TextLayoutPort] tsx_fixture(
           @workloads.W6Marked
         None => false
       }
-      Some({ discard, preserved, dispatches: Some(bench_ime_dispatches(driver)) })
+      Some({
+        discard,
+        preserved,
+        dispatches: Some(bench_ime_dispatches(driver)),
+      })
     },
   }
   (fixture, counts)
@@ -388,8 +393,7 @@ fn[T : @engine.TextLayoutPort] tsx_editor(
   let scene = driver.scene()
   let (width, height) = workload.viewport()
   let wrapper = scene.find_by_key(tsx_key("bench/editor"))
-  guard wrapper.is_present() &&
-    scene.children_ids(wrapper) is [field, ..] else {
+  guard wrapper.is_present() && scene.children_ids(wrapper) is [field, ..] else {
     fail("TSX editor screen has no bench/editor field")
   }
   ignore(scene.set_text_target(wrapper, field))

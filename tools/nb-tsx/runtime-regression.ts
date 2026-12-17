@@ -1,8 +1,12 @@
 import {
-  Box, Button, Field, Show, Text, createApp, createSignal, jsx, openForm, readFormStatus, resolveFrozen, submitForm,
+  Box, Button, Field, Keymap, Show, Text, createApp, createSignal, jsx, openForm, readFormStatus, resolveFrozen, submitForm,
 } from "./runtime.ts";
 const contract = "runtime-regression@1";
 const manifest = JSON.stringify({ version: 1, contract_version: contract, templates: [] });
+const keymapManifest = (action: string) => JSON.stringify({
+  version: 1, contract_version: contract, templates: [],
+  keymaps: [{ id: "test_keymap", bindings: [{ key: "Mod+K", action }] }],
+});
 const meta = JSON.stringify({
   abi_version: 1, contract_version: contract, contract_sha256: "", platform: "headless",
 });
@@ -13,8 +17,8 @@ function equal(actual: unknown, expected: unknown, label: string) {
   }
 }
 
-function fixture(component: NonNullable<Parameters<typeof createApp>[0]>) {
-  const app = createApp(component, manifest, "");
+function fixture(component: NonNullable<Parameters<typeof createApp>[0]>, templates = manifest) {
+  const app = createApp(component, templates, "");
   let next = 100;
   const created: { node: number; lo: number; hi: number; style: number; text?: string }[] = [];
   const textUpdates: [number, string][] = [];
@@ -194,6 +198,30 @@ function scopedActions() {
   equal(app.close(), 0, "close");
 }
 
+function keymapActions() {
+  const keymap = jsx(Keymap, { __nbKeymap: "test_keymap" });
+  const missing = fixture(() => keymap, keymapManifest("missing"));
+  equal(missing.app.mount(1, 2), -3, "reject keymap action without a handler");
+  equal(missing.app.dispatch("missing", "", 1), -1, "invalid mount publishes no handler");
+  equal(missing.app.close(), 0, "close invalid mount");
+
+  const { app, forms, closed, submitted } = fixture(() => {
+    openForm("edit", "", {});
+    return keymap;
+  }, keymapManifest("submit_edit"));
+  equal(app.mount(1, 2), 0, "mount keymap using a form shorthand");
+  equal(app.mount(3, 4), -3, "reject keymap name owned by another scope");
+  equal(closed, [forms[1]], "failed mount releases its form");
+  equal(app.dispatch("submit_edit", "", 1), 0, "dispatch automatically registered shorthand");
+  equal(submitted, [forms[0]], "conflict preserves the existing action owner");
+  equal(app.dispose(1), 0, "dispose original keymap owner");
+  equal(app.dispatch("submit_edit", "", 2), -1, "disposed keymap action is absent");
+  equal(app.mount(5, 6), 0, "reuse keymap action after owner disposal");
+  equal(app.dispatch("submit_edit", "", 2), 0, "dispatch reused shorthand");
+  equal(submitted, [forms[0], forms[2]], "reused action uses the new scope");
+  equal(app.close(), 0, "close");
+}
+
 function flushCascade() {
   const { app, textUpdates } = fixture(() => {
     const [a, setA] = createSignal(0);
@@ -218,7 +246,7 @@ function flushCascade() {
 
 export function verifyRuntimeRegression() {
   const failures: string[] = [];
-  for (const verify of [textChildren, objectChildren, signedKeys, cachedBindings, formVisibility, frozenActions, scopedActions, flushCascade]) {
+  for (const verify of [textChildren, objectChildren, signedKeys, cachedBindings, formVisibility, frozenActions, scopedActions, keymapActions, flushCascade]) {
     try {
       verify();
     } catch (error) {

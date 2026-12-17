@@ -129,14 +129,20 @@ interface Case {
   marker: string;
   after?: string;
   typeError?: true;
+  weakenedCode?: number;
   mutation?: { file: string; from: string; to: string };
 }
 
 const title = 'pointer="/title" widget="text"';
+// Each malformed action is last so the mutant can keep the valid prefix.
+const literalActionMutation = {
+  file: "keymaps.ts", from: 'dynamic(parser, value?.start ?? key.start, "an action that is not a string literal");',
+  to: "break;",
+};
 const negative: Case[] = [
   {
     code: 401, from: title, to: 'pointer="/audit_note" widget="text"', marker: "pointer=",
-    typeError: true, mutation: {
+    typeError: true, weakenedCode: 202, mutation: {
       file: "runtime.d.ts", from: "pointer: ReadablePointer<NoInfer<N>>;",
       to: "pointer: ReadablePointer<NoInfer<N>> | WriteOnlyPointer<NoInfer<N>>;",
     },
@@ -172,15 +178,92 @@ const negative: Case[] = [
   {
     code: 301, from: 'layout="row-split"', to: '{...{layout: "row-split"}}', marker: "{...{layout",
   },
-  { code: 302, from: '"Mod+S": "submit_edit"', to: '"Mod+S": "submit_" + "edit"', marker: '"submit_"' },
-  { code: 302, from: '{ Escape: "close_palette" }', to: '{ ...{ Escape: "close_palette" } }', marker: "...{ Escape" },
-  { code: 302, from: 'Escape: "close_palette"', to: 'Escape: () => "close_palette"', marker: '() => "close' },
-  { code: 302, from: 'F6: "toggle_zone"', to: 'F6: String(detailZone())', marker: "String(detailZone" },
-  { code: 302, from: '"Mod+K": "open_palette"', to: '["Mod+K"]: "open_palette"', marker: '["Mod+K"]' },
-  { code: 303, from: '"Mod+Shift+X"', to: '"Mod+Tab"', marker: '"Mod+Tab"' },
-  { code: 303, from: '"Mod+Shift+X"', to: '"Mod+Ctrl+X"', marker: '"Mod+Ctrl+X"' },
-  { code: 304, from: '"Mod+S": "submit_edit"', to: '"Mod+S": "no_such_action"', marker: '"no_such_action"' },
-  { code: 304, from: 'F6: "toggle_zone"', to: 'F6: "stress"', marker: '"stress" }' },
+  {
+    code: 302, from: '"Mod+Shift+X": "stress"', to: '"Mod+Shift+X": "str" + "ess"', marker: '"str"',
+    mutation: literalActionMutation,
+  },
+  {
+    code: 302, from: '{ Escape: "close_palette" }', to: '{ F8: "close_palette", ...{ Escape: "close_palette" } }',
+    marker: "...{ Escape",
+    mutation: {
+      file: "keymaps.ts", from: 'if (key.text === "...") dynamic(parser, key.start, "a spread");',
+      to: 'if (key.text === "...") break;',
+    },
+  },
+  {
+    code: 302, from: 'Escape: "close_palette"', to: 'F8: "close_palette", Escape: () => "close_palette"',
+    marker: '() => "close',
+    mutation: literalActionMutation,
+  },
+  {
+    code: 302, from: 'F6: "toggle_zone"', to: 'F6: String(detailZone())', marker: "String(detailZone",
+    mutation: literalActionMutation,
+  },
+  {
+    code: 302, from: '"Mod+K": "open_palette", F6: "toggle_zone"',
+    to: 'F6: "toggle_zone", ["Mod+K"]: "open_palette"', marker: '["Mod+K"]',
+    mutation: {
+      file: "keymaps.ts", from: 'if (key.text === "[") dynamic(parser, key.start, "a computed key");',
+      to: 'if (key.text === "[") break;',
+    },
+  },
+  {
+    code: 303, from: '"Mod+Shift+X"', to: '"Mod+Tab"', marker: '"Mod+Tab"',
+    mutation: {
+      file: "keymaps.ts", from: 'if (key === "Tab") return { error: "Tab belongs to focus traversal" };',
+      to: 'if (key === "Tab") return chord;',
+    },
+  },
+  {
+    code: 303, from: '"Mod+Shift+X"', to: '"Mod+Ctrl+X"', marker: '"Mod+Ctrl+X"',
+    mutation: {
+      file: "keymaps.ts", from: 'return { error: "Mod already means Meta on Apple platforms and Ctrl elsewhere" };',
+      to: "return chord;",
+    },
+  },
+  {
+    code: 304, from: '"Mod+S": "submit_edit"', to: '"Mod+S": "no_such_action"', marker: '"no_such_action"',
+    mutation: {
+      file: "keymaps.ts", from: "if (!buttonActions.has(binding.action) && !shorthandActions.has(binding.action))",
+      to: "if (Boolean(false) && !buttonActions.has(binding.action) && !shorthandActions.has(binding.action))",
+    },
+  },
+  {
+    code: 304, from: 'F6: "toggle_zone"', to: 'F6: "stress"', marker: '"stress" }',
+    mutation: {
+      file: "keymaps.ts", from: "if (buttonActions.has(binding.action))",
+      to: "if (Boolean(false) && buttonActions.has(binding.action))",
+    },
+  },
+  {
+    code: 401, from: "onAction={(action) => {", to: 'onAction={(action: "open_palette") => {',
+    marker: "onAction=", after: '<Keymap bindings={{ "Mod+K"', typeError: true,
+  },
+  {
+    code: 401, from: '<Keymap bindings={{ Escape: "close_palette" }} onAction={() => setPaletteOpen(false)} />',
+    to: '<Keymap bindings={{ Escape: "close_palette" }} onAction={() => setPaletteOpen(false)}><Text text="Child" /></Keymap>',
+    marker: "Keymap", after: "<FocusScope trap=", typeError: true, weakenedCode: 302,
+    mutation: { file: "runtime.d.ts", from: "    bindings: B;", to: "    bindings: B;\n    children?: unknown;" },
+  },
+  {
+    code: 303, from: '"Mod+Shift+X"', to: '"Mod+s"', marker: '"Mod+s"',
+    mutation: {
+      file: "keymaps.ts", from: "if (seen.has(chord))", to: "if (Boolean(false) && seen.has(chord))",
+    },
+  },
+  {
+    code: 303, from: '"Mod+S": "submit_edit", "Mod+Shift+X"',
+    to: '"Mod+Shift+S": "submit_edit", "Shift+Mod+S"', marker: '"Shift+Mod+S"',
+  },
+  {
+    code: 304, from: 'Escape: "close_palette" }} onAction={() => setPaletteOpen(false)}',
+    to: 'Escape: "close_palette" }} onAction={paletteOpen() ? () => setPaletteOpen(false) : () => {}}',
+    marker: "onAction=", after: '<Keymap bindings={{ Escape:',
+    mutation: {
+      file: "keymaps.ts", from: "if (!handlerShape(expressionTokens(handler)))",
+      to: "if (Boolean(false) && !handlerShape(expressionTokens(handler)))",
+    },
+  },
 ];
 
 async function verify(root: string) {
@@ -238,10 +321,10 @@ async function verify(root: string) {
         ? unchangedReplace(original, mutation.from, mutation.to) : original);
     }
     const weakened = build(join(dir, "cli.ts"), "mutated", ["--ir", ir]);
-    if (item.typeError) {
+    if (item.weakenedCode) {
       const weakenedLog = combined(weakened);
-      assert(weakened.exitCode !== 0 && weakenedLog.includes("NBTSX-202") && !weakenedLog.includes("TS2322"),
-        `the authoritative contract must catch the weakened TypeScript declaration:\n${weakenedLog}`);
+      assert(weakened.exitCode !== 0 && weakenedLog.includes(`error NBTSX-${item.weakenedCode}:`) && !weakenedLog.includes("TS2322"),
+        `the compiler must catch the weakened TypeScript declaration:\n${weakenedLog}`);
     } else {
       assert(weakened.exitCode === 0, `NBTSX-${item.code} mutation survived:\n${combined(weakened)}`);
     }

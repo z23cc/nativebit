@@ -119,6 +119,7 @@ export async function startApp(canvas, mirror, wasmURL, {
         throw new Error(missingNbaxOptIn(-demand));
       }
       if (demand < 0) throw new Error("reentrant NativeBit step");
+      input.frameSettled();
       if (demand) wake();
     } finally {
       stepping = false;
@@ -194,7 +195,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   };
 
   try {
-    mirrorHost = createMirror(mirror, push);
+    mirrorHost = createMirror(mirror, input.push);
     hooks = setup?.({
       canvas, renderer, shaper, input, wake,
       get exports() { return wasm; },
@@ -238,6 +239,9 @@ export async function startApp(canvas, mirror, wasmURL, {
       },
     };
     wasm = (await WebAssembly.instantiate(module, { host })).exports;
+    if (typeof wasm.nb_wb_sync_input === "function") {
+      input.setFocusSync(() => wasm.nb_wb_sync_input(view.performance.now()));
+    }
     // Index 4 is NBAX: a v2 entry gets NB_SHELLCAP_NBAX_V2 (1 << 11) at init, a v3 entry
     // also NB_SHELLCAP_NBAX_V3 (1 << 12), and a v4 entry also NB_SHELLCAP_NBAX_V4 (1 << 13).
     let nbax = 1;

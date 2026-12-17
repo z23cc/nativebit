@@ -59,6 +59,12 @@ pub fn nb_wb_init(
 }
 
 ///|
+#export_name("nb_wb_sync_input")
+pub fn nb_wb_sync_input(now_ms : Double) -> Int32 {
+  driver.sync_input(now_ms)
+}
+
+///|
 #export_name("nb_wb_step")
 pub fn nb_wb_step(
   now_ms : Double,

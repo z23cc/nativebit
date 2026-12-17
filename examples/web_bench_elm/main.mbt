@@ -208,6 +208,12 @@ pub fn nb_wb_protocol_version(index : Int32) -> Int32 {
 }
 
 ///|
+#export_name("nb_wb_sync_input")
+pub fn nb_wb_sync_input(now_ms : Double) -> Int32 {
+  driver.sync_input(now_ms)
+}
+
+///|
 #export_name("nb_wb_step")
 pub fn nb_wb_step(
   now_ms : Double,
@@ -400,6 +406,13 @@ pub fn bench_prepare_step(step_index : Int32) -> Int32 {
 }
 
 ///|
+fn type_char(ch : String) -> Unit {
+  driver.push_key(0x100, 0, 0, 0, ch, "")
+  driver.push_ime_commit(ch)
+  driver.push_key(0x100, 0, 1, 0, ch, "")
+}
+
+///|
 #export_name("bench_step")
 pub fn bench_step(step_index : Int32, now_ms : Double) -> Int32 {
   guard current_workload.val is Some(workload) else { return -10 }
@@ -427,9 +440,9 @@ pub fn bench_step(step_index : Int32, now_ms : Double) -> Int32 {
           ignore(rt.post_stream_replace(2U, 0UL, seq, Replace(text)))
         },
       )
-      driver.push_key(0, 0, 0, 0, ch, ch)
+      type_char(ch)
     }
-    TypeChar(_, ch) => driver.push_key(0, 0, 0, 0, ch, ch)
+    TypeChar(_, ch) => type_char(ch)
     Compose =>
       driver.push_ime_marked(
         @workloads.W6Marked,

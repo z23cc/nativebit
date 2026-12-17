@@ -57,6 +57,7 @@ pub fn SignalWebDriver::request_bundle_work(Self) -> Unit
 pub fn SignalWebDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SignalWebDriver::stat(Self, Int32) -> Int32
 pub fn SignalWebDriver::step(Self, Float, Float, Float) -> Int32
+pub fn SignalWebDriver::sync_input(Self) -> Int32
 
 pub struct WebJsBundlePort {
   // private fields

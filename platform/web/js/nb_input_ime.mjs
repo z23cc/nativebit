@@ -32,7 +32,7 @@ function buttonOf(button) {
   return button === 1 || button === 2 ? button : 0;
 }
 
-export function createInput(canvas, push, {
+export function createInput(canvas, send, {
   forceTextarea = false, pasteWhileImeInactive = false, scriptKeymap = false,
 } = {}) {
   const document = canvas.ownerDocument;
@@ -58,6 +58,25 @@ export function createInput(canvas, push, {
   let textareaBaseline = "";
   let pointer = null;
   let nextSeq = 0;
+  let syncInput, pendingFocus = false;
+
+  function settleFocus() {
+    if (!syncInput || composition) return;
+    const rc = syncInput();
+    if (rc < 0) throw new Error("Web input sync refused (" + rc + ")");
+    pendingFocus = rc === 1;
+  }
+
+  function push(name, ...args) {
+    const result = send(name, ...args);
+    if ((name === POINTER && args[2] === 0) ||
+        (name === KEY && args[0] === keyCode("Tab") && args[2] !== 1) ||
+        (name === "nb_wb_push_ax_action" && (args[0] === 1 || args[0] === 2))) {
+      pendingFocus = true;
+      settleFocus();
+    }
+    return result;
+  }
 
   function on(target, type, handler, options, registered = listeners) {
     target.addEventListener(type, handler, options);
@@ -91,16 +110,20 @@ export function createInput(canvas, push, {
   function startComposition() {
     if (active && !resetting) {
       textareaCommit = null;
-      composition = { range: null, format: null, mark: null };
+      composition = { session, range: null, format: null, mark: null };
     }
   }
 
   function finishComposition(text) {
     if (!composition || resetting) return;
+    const owner = composition.session;
     const marked = composition.mark?.[0];
     composition = null;
-    if (text || marked) push(COMMIT, text);
-    else push(UNMARK);
+    if (session === owner) {
+      if (text || marked) push(COMMIT, text);
+      else push(UNMARK);
+    }
+    if (pendingFocus) settleFocus();
   }
 
   function rect(x, y, width, height) {
@@ -243,7 +266,8 @@ export function createInput(canvas, push, {
 
   function sendKey(event, phase) {
     let mods = modifiers(event);
-    const composing = Boolean(composition || event.isComposing || event.keyCode === 229);
+    const composing = Boolean(composition || event.isComposing || event.keyCode === 229 ||
+      event.key === "Process");
     const vk = keyCode(event.code);
     let unmodified = typeof event.key === "string" && [...event.key].length === 1 ? event.key : "";
     // With scriptKeymap, AltGraph (Ctrl+Alt on Windows layouts) typing a
@@ -260,7 +284,15 @@ export function createInput(canvas, push, {
       // Mod+Shift+!.
       unmodified = event.code.slice(-1).toLowerCase();
     }
-    const tier = push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, phase, Number(composing), unmodified, "");
+    // Older entries and a Signal Retry cannot publish focus synchronously.
+    // Keep a plain character in the ordered key queue, exactly once. IME,
+    // dead keys, AltGr and shortcuts must retain their browser text path.
+    const inline = pendingFocus && phase !== 1 && !composing && event.cancelable &&
+      !event.ctrlKey && !event.altKey && !event.metaKey && !event.getModifierState?.("AltGraph") &&
+      event.key?.length === 1;
+    const tier = push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, phase, Number(composing),
+      unmodified, inline ? event.key : "");
+    if (inline) event.preventDefault();
 
     if (phase === 1 || composing) return;
     // The app's keymap took the key, or will once the frame in flight
@@ -484,7 +516,9 @@ export function createInput(canvas, push, {
   }, { passive: false });
 
   return {
-    imports,
+    imports, push,
+    setFocusSync(fn) { syncInput = fn; },
+    frameSettled() { pendingFocus = false; },
     get editContext() { return editContext; },
     textarea,
     focus,

@@ -392,6 +392,19 @@ fn SignalWebDriver::marked(self : SignalWebDriver) -> Bool {
 }
 
 ///|
+/// Signal resolves focus on push unless a Retry has closed the write gate.
+pub fn SignalWebDriver::sync_input(self : SignalWebDriver) -> Int32 {
+  guard !self.in_step else { return -1 }
+  if self.driver().phase() is InFlight {
+    return 1
+  }
+  self.in_step = true
+  self.sync_ime_model()
+  self.in_step = false
+  0
+}
+
+///|
 /// One frame step. While a `Retry` holds the frame in flight, dispatch and
 /// drain wait and only the packet is resent. Returns `-1` when re-entered,
 /// a negative ABI code when drain or flush refuses the step, `1` when

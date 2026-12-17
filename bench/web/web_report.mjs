@@ -897,7 +897,7 @@ async function main() {
       ax_disclosure:
         "All three Web implementations run their production Web AX path inside the timed frame (Elm WebDriver.publish_accepted; Signal/TSX SignalWebDriver with SceneDriver.encode_ax_packet_v5). macOS bench_gate does no AX work, so Web-vs-macOS comparisons include AX only on Web.",
       input_semantics:
-        "Same inputs means the same characters, scroll deltas, and marked text at each Web driver's public input API. Event metadata follows each platform's production path: Elm WebDriver.push_key fixes seq=0 and ime_session=0 (whereas native elm_editor.mbt passes per-event seq/session), and Elm W6 warm-up composition goes through WebSession.apply_ime as a synthetic IME key with empty chars (whereas native sends key 45/'z').",
+        "The drivers receive the same characters, scroll offsets and marked text. Elm W3/W5 simulate browser keydown, text commit and keyup without DOM event delivery. Only the commit carries the current session and an increasing Web edit sequence. Native Elm embeds the edit in the key event with the workload sequence. Signal and TSX send W3/W5 text directly to SceneDriver as KeyInput::text. Elm W6 uses a synthetic IME event with empty chars instead of native key 45/'z'.",
     },
     round_orders: roundOrders,
     parity_summary: {

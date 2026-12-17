@@ -534,6 +534,12 @@ pub fn nb_tsx_mount(templates : String, primary_mod : Int32) -> Int32 {
 }
 
 ///|
+#export_name("nb_tsx_sync_input")
+pub fn nb_tsx_sync_input() -> Int32 {
+  current_driver().sync_input()
+}
+
+///|
 #export_name("nb_tsx_step")
 pub fn nb_tsx_step(w : Float, h : Float, dpr : Float) -> Int32 {
   current_driver().step(w, h, dpr)

@@ -403,7 +403,7 @@ async function verifyWasm({ bytes, templatesJson, bundle }, headlessImports) {
     const { default: compiled } = await import(url.href);
     const host = headlessImports();
     const fault = new Map([[3, "shape_paragraph"], [4, "shape_read_metrics_u16"],
-      [5, "sync_ime_model"]]).get(cycle);
+      [5, "sync_ime_model"], [6, "sync_ime_model"]]).get(cycle);
     if (fault) {
       const original = host.imports[fault];
       host.imports[fault] = (...args) => {
@@ -459,7 +459,15 @@ async function verifyWasm({ bytes, templatesJson, bundle }, headlessImports) {
       if (cycle === 0) verifyHandleBoundaries(session, rootScope, rootNode, form);
       if (cycle === 1) await verifyStreamCallbacks(session, nextWake);
       if (cycle === 2) verifyCallbackError(session, () => wakes);
-      if (fault) verifyImportError(session, host, fault);
+      if (cycle === 6) {
+        const error = new Error("synchronous IME import failed");
+        host.fault = error;
+        const [title] = host.ax.at(-1).nodes;
+        session.push("push_pointer", title.x + 2, title.y + 2, 0, 0);
+        assert.throws(() => session.syncInput(), actual => actual === error);
+        assert.equal(session.recoverableError, false);
+        assert.equal(session.stat(0), 1);
+      } else if (fault) verifyImportError(session, host, fault);
       if (cycle === 99) await verifySessionClose(session, nextWake);
     } finally {
       session.dispose();

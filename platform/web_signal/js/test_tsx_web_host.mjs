@@ -17,13 +17,14 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const example = "examples/web_tsx_smoke";
 const compiler = "tools/nb-tsx";
 
-async function build(dir) {
+export async function build(dir, source = null) {
   for (const name of ["nb_fetch_sse", "nb_tsx_web_host", "test_tsx_web_host"]) {
     await assert.rejects(access(join(root, "platform/web/js", name + ".mjs")), { code: "ENOENT" });
   }
   await mkdir(join(dir, "dist"));
   await Promise.all([
-    copyFile(join(root, example, "App.tsx"), join(dir, "App.tsx")),
+    source === null ? copyFile(join(root, example, "App.tsx"), join(dir, "App.tsx")) :
+      writeFile(join(dir, "App.tsx"), source),
     copyFile(join(root, compiler, "runtime.d.ts"), join(dir, "runtime.d.ts")),
     copyFile(join(root, compiler, "fixtures/taskdesk.contract.ts"), join(dir, "contract.ts")),
     writeFile(join(dir, "augment.ts"), `import type { Operations as Generated } from "./contract";
@@ -383,7 +384,7 @@ async function verifyKeymapIdentity({ bytes, templatesJson, bundle }) {
   }
 }
 
-async function loopback(handler, test) {
+export async function loopback(handler, test) {
   const server = createServer(handler);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -730,14 +731,16 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
   console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v5 DOM, fetch-SSE, step hooks and idle rAF)`);
 }
 
-const directory = await mkdtemp(join(tmpdir(), "nativebit-web-tsx-"));
-try {
-  const fixture = await build(directory);
-  await verifyWasm(fixture);
-  await verifyKeymapIdentity(fixture);
-  await verifySse();
-  await verifyAdversarial({ fixture, headlessImports, loopback });
-  await verifyBrowser(fixture);
-} finally {
-  await rm(directory, { recursive: true, force: true });
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const directory = await mkdtemp(join(tmpdir(), "nativebit-web-tsx-"));
+  try {
+    const fixture = await build(directory);
+    await verifyWasm(fixture);
+    await verifyKeymapIdentity(fixture);
+    await verifySse();
+    await verifyAdversarial({ fixture, headlessImports, loopback });
+    await verifyBrowser(fixture);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }

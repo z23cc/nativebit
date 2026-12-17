@@ -78,8 +78,8 @@ pub struct WebDriver[State, Msg] {
 }
 
 ///|
-/// `on_viewport` receives the new pixel size and scale on every step before input
-/// is drained. `after_input` runs after input and surface polling, before rendering.
+/// `on_viewport` receives the new pixel size and scale on every step before the
+/// remaining input is drained. `after_input` runs after input and surface polling, before rendering.
 /// `nbax_v2`, `nbax_v3` or `nbax_v4` declares that NBAX version through
 /// `protocol_version` and publishes packets of that version; the highest opt-in wins.
 pub fn[State, Msg] WebDriver::new(
@@ -271,10 +271,6 @@ fn[State, Msg] WebSession::drain(
 ) -> Bool {
   let queue = self.queue
   self.queue = []
-  let posted = self.posted
-  if !posted.is_empty() {
-    self.posted = []
-  }
   let mut marked_during_input = self.host.has_marked()
   let events : Array[HostEvent] = []
   for input in queue {
@@ -305,11 +301,6 @@ fn[State, Msg] WebSession::drain(
   }
   if !events.is_empty() {
     self.process_events(events, now)
-  }
-  // Every gesture in this batch targeted the displayed model. File reads and
-  // other asynchronous completions may replace it only after that input.
-  for msg in posted {
-    self.rt.dispatch_msg(msg)
   }
   marked_during_input || self.host.has_marked()
 }
@@ -386,6 +377,22 @@ pub fn[State, Msg] WebDriver::init(
 }
 
 ///|
+/// Settle a browser focus boundary before the next edit, without submitting.
+pub fn[State, Msg] WebDriver::sync_input(
+  self : WebDriver[State, Msg],
+  now_ms : Double,
+) -> Int32 {
+  guard !self.in_step else { return -1 }
+  guard self.current is Some(session) else { return 0 }
+  self.in_step = true
+  ignore(session.drain(frame_time(now_ms)))
+  // An AX action can be the last item, with no event batch after it.
+  session.rt.sync_ime_outbound(session.host)
+  self.in_step = false
+  0
+}
+
+///|
 /// Non-reentrant frame step: returns -1 when reentered, -2, -3 or -4 when the accepted
 /// view needs NBAX v2, v3 or v4 beyond the negotiated version, otherwise 1 while another
 /// animation frame is needed and 0 when idle.
@@ -411,7 +418,16 @@ pub fn[State, Msg] WebDriver::step(
   let font_was_pending = session.shaper.needs_font_bump(false)
   let had_input = !session.queue.is_empty() || !session.posted.is_empty()
   session.surface_dirty = false
+  // Posted completions must wait for all gestures against the displayed frame,
+  // even when a focus change drained input earlier.
+  let posted = session.posted
+  if !posted.is_empty() {
+    session.posted = []
+  }
   let was_marked = session.drain(now)
+  for msg in posted {
+    session.rt.dispatch_msg(msg)
+  }
   if font_was_pending && session.shaper.apply_pending_font_bump(was_marked) {
     session.rt.scene().mark_dirty(@engine.dirty_layout | @engine.dirty_paint)
   }

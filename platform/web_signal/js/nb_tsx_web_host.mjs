@@ -174,6 +174,8 @@ export async function instantiateTsxApp(bytes, {
   return {
     exports, enqueue, connectSse,
     mount: (primaryMod = 2) => enter(() => exports.nb_tsx_mount(templatesJson, primaryMod)),
+    syncInput: typeof exports.nb_tsx_sync_input === "function"
+      ? () => enter(() => exports.nb_tsx_sync_input()) : undefined,
     step: (width, height, scale = 1) => enter(() => exports.nb_tsx_step(width, height, scale)),
     push(name, ...args) {
       return enter(() => {
@@ -263,6 +265,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
     try {
       const demand = session.step(...lastSize);
       if (demand < 0) reportError(Object.assign(new Error("TSX step refused (" + demand + ")"), { code: demand }));
+      if (demand >= 0 && session.stat(3) !== 1) input.frameSettled();
       if (demand > 0 || more) wake();
     } catch (error) {
       if (!session.recoverableError) {
@@ -320,7 +323,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
 
   try {
     input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
-    ax = createMirror(mirror, push);
+    ax = createMirror(mirror, input.push);
     ax.negotiate(5);
     session = await instantiateTsxApp(bytes, {
       app, templatesJson, now, wake,
@@ -329,6 +332,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
         publish_ax_snapshot: ax.publish_ax_snapshot, ax_stage_value: ax.ax_stage_value,
       },
     });
+    input.setFocusSync(session.syncInput);
     const platform = view.navigator.userAgentData?.platform || view.navigator.platform;
     const rc = session.mount(/Mac|iPhone|iPad|iPod/i.test(platform) ? 8 : 2);
     if (rc) throw new Error("TSX mount failed (" + rc + ")");

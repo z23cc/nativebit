@@ -15,6 +15,12 @@ accepted-frame AX encoder returning an `AxEncodedPacket` when creating the drive
 local in-memory form backend and generates a small NBAX v5 packet to exercise
 the wire handshake while the shared signal AX producer is integrated.
 
+Export `nb_tsx_sync_input()` forwarding to `SignalWebDriver::sync_input` to
+publish focus before browser text input without drawing. A Retry returns
+`1` and keeps plain characters in the ordered key queue. Entries without
+this optional export use that fallback until the next settled frame.
+Run `node bench/web/verify_focus.mjs` with Playwright to test both hosts.
+
 `appJsCalls` counts component setup and discrete action dispatch. `bundleCalls`
 counts all seven JS lifecycle imports, including runtime flush and drain. A
 pure scroll advances neither counter. `connectSse(url, options)` attaches a

@@ -74,6 +74,19 @@ jobs:
       - name: Test standalone apps on all targets and probe native linking on macOS
         run: ${{ env.CORE_PYTHON }} scripts/test_nativebit.py -v
 
+      - name: Setup Node 24 for the process harness tests
+        if: matrix.os != 'windows-latest'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # proc_harness is POSIX only; tests that need Chrome or sandbox-exec skip with a reason.
+      - name: Test the shared process harness and the pre-merge gate
+        if: matrix.os != 'windows-latest'
+        run: |
+          python3 -B -m unittest scripts/test_proc_harness.py -v
+          node --test scripts/test_proc_harness.mjs
+
       - name: Verify pure package boundaries & web_preview import whitelist
         if: matrix.os == 'ubuntu-latest'
         run: |

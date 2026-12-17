@@ -496,24 +496,15 @@ priv struct ActiveSession {
 }
 
 ///|
-fn make_ax_encoder() -> (@signal.SceneDriver) -> @element.AxEncodedPacket? {
+fn make_ax_encoder() -> (@signal.SceneDriver) -> @host_protocol.AxEncodedPacket? {
   let ax_rev : Ref[UInt32] = Ref(0U)
   scene_driver => {
     let next = ax_rev.val + 1U
-    match scene_driver.encode_ax_packet_v5(next) {
-      Some(bytes) => {
-        ax_rev.val = next
-        Some({
-          bytes,
-          rev: next,
-          external_values: [],
-          next_published_values: {},
-          tree_truncated: false,
-          str_truncated: false,
-        })
-      }
-      None => None
+    let packet = scene_driver.encode_ax_publish_packet_v5(next)
+    if packet is Some(_) {
+      ax_rev.val = next
     }
+    packet
   }
 }
 

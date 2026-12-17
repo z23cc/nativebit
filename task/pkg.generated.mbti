@@ -1,0 +1,52 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/task"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum StreamPostResult {
+  Accepted
+  Dropped
+  Backpressured
+}
+
+pub struct TaskGroup[H, M] {
+  // private fields
+}
+pub fn[H, M] TaskGroup::active(Self[H, M]) -> Bool
+pub fn[H, M] TaskGroup::cancel(Self[H, M], Int32) -> Bool
+pub fn[H, M] TaskGroup::cancel_where(Self[H, M], (Int32, H) -> Bool) -> Unit
+pub fn[H, M] TaskGroup::dispose(Self[H, M]) -> Unit
+pub fn[H, M] TaskGroup::new(Int32, (H) -> Unit) -> Self[H, M]
+pub fn[H, M] TaskGroup::poll(Self[H, M], UInt64, read? : (H) -> TaskUpdate[M]?) -> (Int32, TaskUpdate[M])?
+pub fn[H, M] TaskGroup::post(Self[H, M], Int32, TaskUpdate[M]) -> Bool
+pub fn[H, M] TaskGroup::post_status(Self[H, M], Int32, TaskUpdate[M]) -> StreamPostResult
+pub fn[H, M] TaskGroup::start(Self[H, M], Int32, () -> H, timeout? : (UInt64, M)) -> Bool
+pub fn[H, M] TaskGroup::tickets(Self[H, M]) -> Array[Int32]
+
+pub struct TaskSlot[H] {
+  // private fields
+}
+pub fn[H] TaskSlot::clear(Self[H], ticket? : Int32) -> Unit
+pub fn[H] TaskSlot::get(Self[H], Int32) -> H?
+pub fn[H] TaskSlot::new((H) -> Unit) -> Self[H]
+pub fn[H] TaskSlot::start(Self[H], Int32, () -> H?) -> Unit
+pub fn[H] TaskSlot::ticket(Self[H]) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TaskUpdate[M] {
+  Progress(M)
+  Event(M)
+  Complete(M)
+}
+
+// Type aliases
+
+// Traits

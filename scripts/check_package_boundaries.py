@@ -137,10 +137,9 @@ headless_allowed = {"z23cc/nativebit/element", "z23cc/nativebit/engine"}
 if not headless_imports or (headless_imports - headless_allowed):
     sys.exit(f"headless/moon.pkg imports {sorted(headless_imports)} violate whitelist {sorted(headless_allowed)}")
 
-# The fine-grained frontend reaches exactly as far as examples/web_preview does:
-# the retained kernel and the root primitives, never the declarative element tree.
+# The fine-grained frontend uses the retained kernel and shared host protocol.
 signal_imports = extract_imports("signal/moon.pkg")
-signal_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine"}
+signal_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine", "z23cc/nativebit/host_protocol"}
 if not signal_imports or (signal_imports - signal_allowed):
     sys.exit(f"signal/moon.pkg imports {sorted(signal_imports)} violate whitelist {sorted(signal_allowed)}")
 
@@ -155,7 +154,17 @@ runtime_abi_allowed = {
 if not runtime_abi_imports or (runtime_abi_imports - runtime_abi_allowed):
     sys.exit(f"runtime_abi/moon.pkg imports {sorted(runtime_abi_imports)} violate whitelist {sorted(runtime_abi_allowed)}")
 
-for path in ("base/moon.pkg", "headless/moon.pkg", "signal/moon.pkg", "runtime_abi/moon.pkg"):
+host_protocol_imports = extract_imports("host_protocol/moon.pkg")
+host_protocol_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine"}
+if host_protocol_imports - host_protocol_allowed:
+    sys.exit(f"host_protocol/moon.pkg imports {sorted(host_protocol_imports)} violate whitelist {sorted(host_protocol_allowed)}")
+
+task_imports = extract_imports("task/moon.pkg")
+if task_imports:
+    sys.exit(f"task/moon.pkg must have no imports, found {sorted(task_imports)}")
+
+for path in ("base/moon.pkg", "headless/moon.pkg", "signal/moon.pkg", "runtime_abi/moon.pkg",
+             "host_protocol/moon.pkg", "task/moon.pkg"):
     cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
     if re.search(r'(^|[\s{,"])supported_targets([\s":=}]|$)', cleaned):
         sys.exit(f"FORBIDDEN supported_targets restriction in {path} (must compile on all 4 targets)")
@@ -308,5 +317,7 @@ print("Package guardrails PASS:", {
     "headless": sorted(headless_imports),
     "signal": sorted(signal_imports),
     "runtime_abi": sorted(runtime_abi_imports),
+    "host_protocol": sorted(host_protocol_imports),
+    "task": sorted(task_imports),
     "base_prod_files": len(base_prod_files),
 })

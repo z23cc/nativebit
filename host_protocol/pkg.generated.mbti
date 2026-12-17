@@ -1,0 +1,407 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/host_protocol"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+}
+
+// Values
+pub let ax_action_collapse : UInt32
+
+pub let ax_action_expand : UInt32
+
+pub fn ax_can_report_focus(UInt32) -> Bool
+
+pub let ax_flag_hidden : UInt32
+
+pub let ax_flag_invalid_state : UInt32
+
+pub let ax_node_flag_active : UInt32
+
+pub let ax_node_flag_checked : UInt32
+
+pub let ax_node_flag_enabled : UInt32
+
+pub let ax_node_flag_expanded : UInt32
+
+pub let ax_node_flag_focusable : UInt32
+
+pub let ax_node_flag_focused : UInt32
+
+pub let ax_node_flag_invalid : UInt32
+
+pub let ax_node_flag_press : UInt32
+
+pub let ax_node_flag_selected : UInt32
+
+pub let ax_node_flag_settable : UInt32
+
+pub let ax_node_mask_v1 : UInt32
+
+pub let ax_node_mask_v2 : UInt32
+
+pub let ax_node_mask_v3 : UInt32
+
+pub let ax_node_mask_v4 : UInt32
+
+pub let ax_node_mask_v5 : UInt32
+
+pub fn ax_role_allows_invalid(UInt32) -> Bool
+
+pub let ax_role_combo_box : UInt32
+
+pub let ax_role_error_message : UInt32
+
+pub let ax_role_max_v1 : UInt32
+
+pub let ax_role_max_v2 : UInt32
+
+pub let ax_role_max_v3 : UInt32
+
+pub let ax_role_max_v4 : UInt32
+
+pub let ax_role_max_v5 : UInt32
+
+pub let ax_role_modal_dialog : UInt32
+
+pub let ax_role_status : UInt32
+
+pub let ax_role_tooltip : UInt32
+
+pub fn ax_truncate_utf16(String, Int32) -> (String, Bool)
+
+pub let ax_value_mode_empty : UInt32
+
+pub let ax_value_mode_external : UInt32
+
+pub let ax_value_mode_inline : UInt32
+
+pub let ax_value_mode_unchanged : UInt32
+
+pub fn check_host_protocol((UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)) -> Unit raise HostProtocolError
+
+pub fn check_nbax_v2(UInt32) -> Unit raise HostProtocolError
+
+pub fn check_nbax_v3(UInt32) -> Unit raise HostProtocolError
+
+pub fn check_nbax_v4(UInt32) -> Unit raise HostProtocolError
+
+pub fn check_nbax_v5(UInt32) -> Unit raise HostProtocolError
+
+pub fn decode_nbax_v1(FixedArray[Byte]) -> Result[DecodedNbax, String]
+
+pub fn decode_nbax_v2(FixedArray[Byte]) -> Result[DecodedNbax, String]
+
+pub fn decode_nbax_v3(FixedArray[Byte]) -> Result[DecodedNbax, String]
+
+pub fn decode_nbax_v4(FixedArray[Byte]) -> Result[DecodedNbax, String]
+
+pub fn decode_nbax_v5(FixedArray[Byte]) -> Result[DecodedNbax, String]
+
+pub fn encode_nbax_v1(AxSnapshot, UInt32, Map[UInt64, String], label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
+
+pub fn encode_nbax_v2(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
+
+pub fn encode_nbax_v3(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
+
+pub fn encode_nbax_v4(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
+
+pub fn encode_nbax_v5(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, is_invalid? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
+
+pub let nbax_header_bytes : Int32
+
+pub let nbax_label_subbudget_bytes : Int32
+
+pub let nbax_magic : UInt32
+
+pub let nbax_max_external_value_cu : Int32
+
+pub let nbax_max_external_window_cu : Int32
+
+pub let nbax_max_inline_value_bytes : Int32
+
+pub let nbax_max_label_cu : Int32
+
+pub let nbax_max_nodes : Int32
+
+pub let nbax_max_total_bytes : Int32
+
+pub let nbax_record_bytes : Int32
+
+pub let nbax_rev_flag_str_truncated : UInt32
+
+pub let nbax_rev_flag_tree_truncated : UInt32
+
+pub let nbax_rev_mask : UInt32
+
+pub let nbax_str_pool_max_bytes : Int32
+
+pub let nbax_version : UInt16
+
+pub let nbax_version_v2 : UInt16
+
+pub let nbax_version_v3 : UInt16
+
+pub let nbax_version_v4 : UInt16
+
+pub let nbax_version_v5 : UInt16
+
+pub let shell_cap_aux_panel : UInt32
+
+pub let shell_cap_hover_pointer : UInt32
+
+pub let shell_cap_macos_default : UInt32
+
+pub let shell_cap_multi_window : UInt32
+
+pub let shell_cap_native_menubar : UInt32
+
+pub let shell_cap_nbax_v2 : UInt32
+
+pub let shell_cap_nbax_v3 : UInt32
+
+pub let shell_cap_nbax_v4 : UInt32
+
+pub let shell_cap_nbax_v5 : UInt32
+
+pub let shell_cap_none : UInt32
+
+pub let shell_cap_reliable_ax_detection : UInt32
+
+pub let shell_cap_safe_area_insets : UInt32
+
+pub let shell_cap_sf_symbols : UInt32
+
+pub let shell_cap_soft_keyboard : UInt32
+
+pub let shell_cap_sync_clipboard : UInt32
+
+pub let shell_cap_system_file_dialog : UInt32
+
+pub let shell_cap_touch_direct : UInt32
+
+pub fn truncate_ax_snapshot_nodes(AxSnapshot, max_nodes? : Int32) -> AxSnapshot
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror HostProtocolError {
+  ProtocolMismatch(String, UInt32, UInt32)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AppLifecycleState {
+  Active
+  Inactive
+  Background
+  MemoryPressure
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AxAction {
+  Press(UInt64)
+  Focus(UInt64)
+  SetValue(UInt64, String)
+  Expand(UInt64)
+  Collapse(UInt64)
+}
+
+pub(all) struct AxEncodedPacket {
+  bytes : FixedArray[Byte]
+  rev : UInt32
+  external_values : Array[(UInt64, String)]
+  next_published_values : Map[UInt64, String]
+  tree_truncated : Bool
+  str_truncated : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxMeta {
+  role_flags : UInt32
+  label : String
+}
+pub fn AxMeta::is_hidden(Self) -> Bool
+pub fn AxMeta::is_invalid(Self) -> Bool
+pub fn AxMeta::role(Self) -> AxRole
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AxRole {
+  None
+  Group
+  Button
+  TextField
+  TextArea
+  StaticText
+  List
+  Row
+  Menu
+  MenuItem
+  Dialog
+  CheckBox(Bool)
+  RadioGroup
+  RadioButton(Bool)
+  Switch(Bool)
+  TabList
+  Tab(Bool)
+  TabPanel
+  ComboBox(Bool)
+  ListBox
+  ListOption(Bool, Bool)
+  Tooltip
+  Status
+  ModalDialog
+  ErrorMessage
+}
+pub fn AxRole::checked(Self) -> Bool?
+pub fn AxRole::from_u32(UInt32) -> Self?
+pub fn AxRole::meta_bits(Self) -> UInt32
+pub fn AxRole::to_u32(Self) -> UInt32
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxSnapshot {
+  frame_id : UInt32
+  focused_idx : Int32
+  nodes : Array[AxSnapshotNode]
+  tree_truncated : Bool
+}
+pub fn AxSnapshot::clone(Self) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxSnapshotNode {
+  packed_id : UInt64
+  parent_idx : Int32
+  role : AxRole
+  rect : @nativebit.Rect
+  label : String
+  value : String
+  sel_start : Int32
+  sel_len : Int32
+  enabled : Bool
+  focused : Bool
+  pressable : Bool
+  settable : Bool
+  row_index : Int32
+  row_count : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CursorKind {
+  Arrow
+  IBeam
+  PointingHand
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecodedNbax {
+  frame_id : UInt32
+  focused_idx : Int32
+  rev : UInt32
+  tree_truncated : Bool
+  str_truncated : Bool
+  nodes : Array[DecodedNbaxNode]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecodedNbaxNode {
+  packed_id : UInt64
+  parent_idx : Int32
+  role : AxRole
+  rect : @nativebit.Rect
+  label : String
+  value_mode : UInt32
+  inline_value : String
+  value_total_cu : UInt32
+  sel_start : Int32
+  sel_len : Int32
+  flags : UInt32
+  row_index : Int32
+  row_count : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DialogResult {
+  Selected(Array[String])
+  Cancelled
+  Failed(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DispatchBatch {
+  items : Array[DispatchItem]
+  max_barrier_serial : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DispatchItem {
+  Events(UInt32, Array[@engine.HostEvent])
+  Command(HostCommand)
+  AxAction(UInt32, AxAction)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HostCommand {
+  AppQuitRequested(UInt64)
+  MenuCommand(UInt32, UInt64, UInt32)
+  DialogCompleted(UInt64, DialogResult)
+  FilesDropped(UInt32, Float, Float, Array[String])
+  SafeAreaInsetsChanged(UInt32, UInt32, Float, Float, Float, Float)
+  KeyboardFrameChanged(UInt32, UInt32, Float, Float, Float, Float, UInt32, Bool)
+  AppLifecycleChanged(AppLifecycleState)
+  ToolbarAction(UInt32, UInt32)
+}
+
+pub(all) struct MemoryClipboard {
+  mut text : String
+}
+pub fn MemoryClipboard::new(initial? : String) -> Self
+pub impl ClipboardPort for MemoryClipboard
+
+pub struct NoopClipboard {
+}
+pub fn NoopClipboard::new() -> Self
+pub impl ClipboardPort for NoopClipboard
+
+pub struct NoopHostOutbound {
+}
+pub fn NoopHostOutbound::new() -> Self
+pub impl HostOutboundPort for NoopHostOutbound
+
+#derive(Eq, @debug.Debug)
+pub(all) enum OutboundCall {
+  SyncImeModel(Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32)
+  SyncImeGeometry(UInt32, Int32, @nativebit.Rect, Bool)
+  DiscardIme(UInt32)
+  SetCursor(CursorKind)
+  SetDragRects(UInt32, Array[@nativebit.Rect])
+}
+
+pub struct RecordingHostOutbound {
+  calls : Array[OutboundCall]
+  mut model_sync_count : Int32
+  mut geometry_sync_count : Int32
+  mut discard_ime_count : Int32
+  mut cursor_change_count : Int32
+  mut last_cursor : CursorKind
+  mut last_geom : (UInt32, Int32, @nativebit.Rect, Bool)?
+}
+pub fn RecordingHostOutbound::clear(Self) -> Unit
+pub fn RecordingHostOutbound::new() -> Self
+pub impl HostOutboundPort for RecordingHostOutbound
+
+// Type aliases
+
+// Traits
+pub(open) trait ClipboardPort {
+  fn get_text(Self) -> String
+  fn set_text(Self, String) -> Bool
+}
+
+pub(open) trait HostOutboundPort {
+  fn sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
+  fn sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect, Bool) -> Unit
+  fn discard_ime(Self, UInt32) -> Unit
+  fn set_cursor(Self, CursorKind) -> Unit
+  fn set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
+}

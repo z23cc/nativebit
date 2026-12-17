@@ -22,16 +22,12 @@ pub fn[S, H, M] ModuleTasks::sync(
   self : ModuleTasks[H, M],
   modules : ModuleSet[S],
 ) -> Unit {
-  let group = self.group
-  for i = group.jobs.length() - 1; i >= 0; i = i - 1 {
-    let job = group.jobs[i]
-    let saved = job.handle.0
-    if modules.owner(self.channel, job.ticket.to_uint64()) is Some(live) &&
-      physical_equal(live.stamp, saved.stamp) {
-      continue
+  self.group.cancel_where((ticket, handle) => {
+    guard modules.owner(self.channel, ticket.to_uint64()) is Some(live) else {
+      return true
     }
-    group.retire(i)
-  }
+    !physical_equal(live.stamp, handle.0.stamp)
+  })
 }
 
 ///|

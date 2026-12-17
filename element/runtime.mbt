@@ -1,14 +1,4 @@
 ///|
-/// Explicit admission status for `post_stream_append_status`, distinguishing legitimate gate
-/// drops (stale/duplicate/canceled) from buffer byte-cap backpressure.
-#derive(Eq, Debug)
-pub(all) enum StreamPostResult {
-  Accepted
-  Dropped
-  Backpressured
-}
-
-///|
 priv enum ScrollTarget {
   ByKey(UInt64)
   RevealActive(@engine.StableId)
@@ -1609,14 +1599,16 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
           ids[arena_idx].is_present() {
           self.pending_ax_by_pk[stable_key(ids[arena_idx])] = data
           let role = data.meta.role_flags & 0xFFFFU
-          if role == ax_role_error_message || data.meta.is_invalid() {
+          if role == @host_protocol.ax_role_error_message ||
+            data.meta.is_invalid() {
             self.pending_ax_v5 = true
           }
           // Only an `ErrorMessage` is held back: it degrades to `StaticText` below v5, so it
           // never raises the version an older host has to understand. Every other role still
           // sets the floor, invalid or not, or an invalid check box would let a v1 host through
           // the handshake and abort the encoder on wire role 11.
-          if role != ax_role_error_message && role > self.pending_ax_max_role {
+          if role != @host_protocol.ax_role_error_message &&
+            role > self.pending_ax_max_role {
             self.pending_ax_max_role = role
           }
         }

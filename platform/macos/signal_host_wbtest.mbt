@@ -675,9 +675,9 @@ impl @runtime_abi.BundlePort for AxFormBundle with fn close(_) {
 }
 
 ///|
-fn last_ax(win : RecordingWindow) -> @element.DecodedNbax raise {
+fn last_ax(win : RecordingWindow) -> @host_protocol.DecodedNbax raise {
   let (bytes, rev) = win.ax_packets[win.ax_packets.length() - 1]
-  guard @element.decode_nbax_v5(bytes) is Ok(d) else {
+  guard @host_protocol.decode_nbax_v5(bytes) is Ok(d) else {
     fail("element rejected the packet")
   }
   assert_eq(d.rev, rev)
@@ -686,8 +686,8 @@ fn last_ax(win : RecordingWindow) -> @element.DecodedNbax raise {
 
 ///|
 fn ax_node_by(
-  d : @element.DecodedNbax,
-  pred : (@element.DecodedNbaxNode) -> Bool,
+  d : @host_protocol.DecodedNbax,
+  pred : (@host_protocol.DecodedNbaxNode) -> Bool,
 ) -> Int32 {
   d.nodes.search_by(pred).unwrap_or(-1)
 }
@@ -748,7 +748,7 @@ test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spi
   assert_true(d.nodes[save].role is Button)
   let title = ax_node_by(d, n => n.inline_value == "Fix login")
   assert_true(d.nodes[title].role is TextField)
-  assert_eq(d.nodes[title].flags & @element.ax_node_flag_invalid, 0U)
+  assert_eq(d.nodes[title].flags & @host_protocol.ax_node_flag_invalid, 0U)
   let check = ax_node_by(d, n => n.role is CheckBox(_))
   assert_true(d.nodes[check].role is CheckBox(true))
   assert_false(mac.needs_frame())
@@ -763,8 +763,8 @@ test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spi
   let d = last_ax(win)
   let title = ax_node_by(d, n => n.inline_value == "Fix login")
   assert_eq(
-    d.nodes[title].flags & @element.ax_node_flag_invalid,
-    @element.ax_node_flag_invalid,
+    d.nodes[title].flags & @host_protocol.ax_node_flag_invalid,
+    @host_protocol.ax_node_flag_invalid,
   )
   // A Retry keeps the window's tree; the accepted resend replaces it.
   assert_eq(host.nb_rt_set_text(bundle.save, "Saved"), 0)
@@ -783,13 +783,13 @@ test "SignalMacHost publishes the accepted AX tree, never a Retry, and never spi
     host.flush(shaper, submit=_ => Accepted, viewport_w=300.0, viewport_h=500.0)
     is Frame(_, Some(Accepted)),
   )
-  guard @element.decode_nbax_v5(driver.encode_ax_packet_v5(9U).unwrap())
+  guard @host_protocol.decode_nbax_v5(driver.encode_ax_packet_v5(9U).unwrap())
     is Ok(d) else {
     fail("element rejected the packet")
   }
   let check = ax_node_by(d, n => n.role is CheckBox(_))
   assert_true(d.nodes[check].role is CheckBox(false))
-  assert_eq(d.nodes[check].flags & @element.ax_node_flag_checked, 0U)
+  assert_eq(d.nodes[check].flags & @host_protocol.ax_node_flag_checked, 0U)
   mac.step(shaper) |> ignore
   assert_eq(win.ax_packets.length(), 4)
   // A refused packet is counted and retried only after a 500 ms backoff,
@@ -840,11 +840,13 @@ test "SignalMacHost AX error messages decode as the element wire's aria-errormes
 }
 
 ///|
-fn decode_signal_ax(driver : @signal.SceneDriver) -> @element.DecodedNbax raise {
+fn decode_signal_ax(
+  driver : @signal.SceneDriver,
+) -> @host_protocol.DecodedNbax raise {
   guard driver.encode_ax_packet_v5(1U) is Some(bytes) else {
     fail("expected an accepted AX packet")
   }
-  match @element.decode_nbax_v5(bytes) {
+  match @host_protocol.decode_nbax_v5(bytes) {
     Ok(packet) => packet
     Err(reason) => fail(reason)
   }
@@ -1098,7 +1100,9 @@ fn ax_form_host() -> (
 }
 
 ///|
-fn ax_batch(items : Array[@element.DispatchItem]) -> @element.DispatchBatch {
+fn ax_batch(
+  items : Array[@host_protocol.DispatchItem],
+) -> @host_protocol.DispatchBatch {
   { items, max_barrier_serial: 41UL, }
 }
 

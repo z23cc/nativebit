@@ -614,6 +614,31 @@ pub fn SceneDriver::encode_ax_packet_v5(
   self : SceneDriver,
   rev : UInt32,
 ) -> FixedArray[Byte]? {
+  self.encode_ax_v5(rev).map(packet => packet.0)
+}
+
+///|
+/// Encodes the accepted frame for a host AX publisher. Signal values are inline.
+pub fn SceneDriver::encode_ax_publish_packet_v5(
+  self : SceneDriver,
+  rev : UInt32,
+) -> @host_protocol.AxEncodedPacket? {
+  guard self.encode_ax_v5(rev) is Some((bytes, rev_flags)) else { return None }
+  Some({
+    bytes,
+    rev: rev_flags & NBAX_REV_MASK,
+    external_values: [],
+    next_published_values: {},
+    tree_truncated: (rev_flags & NBAX_REV_TREE_TRUNCATED) != 0U,
+    str_truncated: (rev_flags & NBAX_REV_STR_TRUNCATED) != 0U,
+  })
+}
+
+///|
+fn SceneDriver::encode_ax_v5(
+  self : SceneDriver,
+  rev : UInt32,
+) -> (FixedArray[Byte], UInt32)? {
   guard self.ax_records() is Some((nodes, focused_idx, tree_truncated)) else {
     return None
   }
@@ -719,5 +744,5 @@ pub fn SceneDriver::encode_ax_packet_v5(
   for j in 0..<pool.length() {
     out[pool_off + j] = pool[j]
   }
-  Some(out)
+  Some((out, rev_flags))
 }

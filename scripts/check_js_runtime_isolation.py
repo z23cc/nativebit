@@ -30,6 +30,8 @@ ROOTS = (
     ".",
     "engine",
     "element",
+    "host",
+    "task",
     "signal",
     "runtime_abi",
     "platform/macos",

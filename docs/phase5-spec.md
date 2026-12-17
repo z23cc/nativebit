@@ -135,7 +135,7 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 ## 4. 平台验证与兼容
 
-- **macOS** 从 [demo](../examples/demo/main.mbt) 和 [多窗工作台](../examples/workbench/main.mbt) 提炼单窗必需职责。保持 ARC、CoreText、Metal、IME、AX 与系统菜单行为。脚本验证不能代替 WindowServer 的真实关闭和输入。
+- **macOS** 从单窗原型与 [多窗工作台](../examples/workbench/main.mbt) 提炼单窗必需职责。保持 ARC、CoreText、Metal、IME、AX 与系统菜单行为。脚本验证不能代替 WindowServer 的真实关闭和输入。
 - **Windows** 按 [Windows 工作台](../examples/workbench_win/main.mbt) 的端口合同接入，先验证 MSVC、WARP 和现有 14 条回放，再执行[实体机流程](windows-acceptance.md)。混合 DPI、跨窗拼音、Narrator 与单屏 DXGI 独立报告。
 - **Web** 校验模块协议版本、启动、单击、缩放、组合期间滚动、字体版本、失焦异步粘贴和销毁重建。复跑 Chrome 和双引擎回退。正式 Safari、中文系统输入与读屏仍须人工验收。
 - 禁止为了 SDK 把工作台的特殊行为写入核心。旧工作台作为对照保留。任何 `.mbti` 变化要逐项列明，破坏性变更先给出迁移路径。
@@ -144,7 +144,7 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 把可复用交互放在现有 `base` 与 `element`，默认样式读取 [Theme](../base/theme.mbt)。已有输入、焦点、快捷键、菜单、列表和检查器优先复用。应用持有受控值，组件只发消息。样式、业务值、交互状态分离。禁用态应统一阻止指针、键盘和辅助动作。
 
-[NBAX v1](../element/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。v2 增加复选、单选和开关，v3 增加标签页与下拉选择，v4 增加模态对话框、提示关联与状态播报。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
+[NBAX v1](../host/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。v2 增加复选、单选和开关，v3 增加标签页与下拉选择，v4 增加模态对话框、提示关联与状态播报。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
 
 | 批次 | 范围 | 退出依据 |
 |---|---|---|

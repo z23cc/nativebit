@@ -32,17 +32,6 @@ Use the Find and Replace fields or dispatch `SetQuery` and `SetReplacement`. Sea
 
 Within the document, Tab indents and Ctrl+Tab moves focus out. On macOS, use Cmd+Z and Cmd+Shift+Z for undo and redo and Cmd+G and Cmd+Shift+G for next and previous match. Ctrl is supported for the same editor commands on other hosts. By default, `@editor.view` includes inline Undo, Redo and search controls. If the host supplies Undo and Redo, pass `find_open=false` to show just the document and `find_open=true` to reveal the search controls and focus Find. Keep the document key stable and avoid hiding a field while `editor.is_composing()` is true. History uses the runtime's edit coalescing and retains up to 200 entries and one million UTF-16 code units of changed text.
 
-## macOS example
-
-From a source checkout on macOS with the Xcode command-line tools installed, build the host and run the example.
-
-```sh
-bash scripts/build_macos_host.sh
-moon run --target native examples/editor_demo
-```
-
-The example opens an editable MoonBit inventory fixture. Use the window toolbar or Cmd+F to open Find and Replace. Press Escape to return to the document. Search for `quantity` to try the navigation and replacement controls. To check that the sample can open a window, dispatch an editor message, and close cleanly, run `moon run --target native examples/editor_demo -- --smoke`.
-
 ## Literal search
 
 Use `@editor.search_text(text, query, limit)` to obtain non-overlapping matches in document order. Empty or multiline queries and nonpositive limits return no hits. Matching is case-sensitive. LF, CR and CRLF each advance one line.

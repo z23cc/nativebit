@@ -6,6 +6,7 @@ import {
   "z23cc/nativebit/base",
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
 }
 
 // Values
@@ -19,7 +20,7 @@ pub fn is_inspector_toggle_key(@engine.HostEvent) -> Bool
 
 pub fn is_peer2_toggle_key(@engine.HostEvent) -> Bool
 
-pub fn rec_last_ime_session(@element.RecordingHostOutbound) -> UInt32
+pub fn rec_last_ime_session(@host.RecordingHostOutbound) -> UInt32
 
 pub fn run_ax_tree_script() -> Result[String, String]
 

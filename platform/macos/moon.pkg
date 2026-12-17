@@ -11,6 +11,7 @@ import {
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",
   "z23cc/nativebit/element",
+  "z23cc/nativebit/host",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/runtime_abi",
 }

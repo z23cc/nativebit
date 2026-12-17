@@ -4,11 +4,9 @@
 // `base/` or `examples/` imports this package, so no existing Elm path, test or
 // size gate can observe it.
 //
-// The import set is deliberately the same two entries `examples/web_preview`
-// gets. `element/` is NOT imported: the window arithmetic a `VirtualList` needs
-// lives in `virtual_list.mbt` instead, which is what keeps this package free of
-// the declarative element tree and buildable on all four targets.
+// The frontend depends on the retained engine and shared host protocol.
 import {
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
 }

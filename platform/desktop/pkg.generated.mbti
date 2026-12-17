@@ -3,10 +3,11 @@ package "z23cc/nativebit/platform/desktop"
 
 import {
   "z23cc/nativebit/element",
+  "z23cc/nativebit/host",
 }
 
 // Values
-pub fn[S, M] drive((WindowManager[S, M]) -> Unit raise, on_turn? : (WindowManager[S, M]) -> Unit raise, on_close? : (S) -> M?, create~ : (S, String, Int32, Int32) -> Driver[S, M] raise, poll~ : (Int32, () -> Unit) -> @element.DispatchBatch raise, tracking_poll? : () -> @element.DispatchBatch raise, ack~ : (UInt64) -> Unit, quit~ : (UInt64) -> Unit, cancel_quit? : (UInt64) -> Unit) -> Unit raise
+pub fn[S, M] drive((WindowManager[S, M]) -> Unit raise, on_turn? : (WindowManager[S, M]) -> Unit raise, on_close? : (S) -> M?, create~ : (S, String, Int32, Int32) -> Driver[S, M] raise, poll~ : (Int32, () -> Unit) -> @host.DispatchBatch raise, tracking_poll? : () -> @host.DispatchBatch raise, ack~ : (UInt64) -> Unit, quit~ : (UInt64) -> Unit, cancel_quit? : (UInt64) -> Unit) -> Unit raise
 
 // Errors
 
@@ -16,7 +17,7 @@ pub(all) struct Driver[S, M] {
   session : @element.WindowSession[S, M]
   release : () -> Unit
   render : (Bool) -> Unit raise
-  process : (@element.DispatchItem) -> Unit raise
+  process : (@host.DispatchItem) -> Unit raise
   wait_ms : () -> Int32
 }
 

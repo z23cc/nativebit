@@ -583,6 +583,7 @@ test "p34_metal_straight_alpha_premultiplied_linear_filter_no_rgb_bleed" {
 }
 
 ///|
+// 4c 时改为 Signal 等价测试
 test "p34_metal_end_to_end_runtime_poll_surfaces_with_macos_port" {
   let app = @macos_host.AppContext::new()
   let target_a = @macos_host.OffscreenTarget::new(app, 64, 64)

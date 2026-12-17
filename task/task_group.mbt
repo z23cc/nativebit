@@ -1,4 +1,13 @@
 ///|
+/// Admission result when posting a stream update.
+#derive(Eq, Debug)
+pub(all) enum StreamPostResult {
+  Accepted
+  Dropped
+  Backpressured
+}
+
+///|
 /// Progress is replaceable. Event keeps a subscription alive. Complete
 /// delivers its last message and releases the handle before returning.
 #derive(Eq, Debug)
@@ -160,6 +169,20 @@ pub fn[H, M] TaskGroup::cancel(self : TaskGroup[H, M], ticket : Int32) -> Bool {
   }
   self.retire(i)
   true
+}
+
+///|
+/// Discard matching jobs and release their handles, newest first.
+pub fn[H, M] TaskGroup::cancel_where(
+  self : TaskGroup[H, M],
+  matches : (Int32, H) -> Bool,
+) -> Unit {
+  for i = self.jobs.length() - 1; i >= 0; i = i - 1 {
+    let job = self.jobs[i]
+    if matches(job.ticket, job.handle) {
+      self.retire(i)
+    }
+  }
 }
 
 ///|

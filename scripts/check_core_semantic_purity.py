@@ -16,7 +16,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # The Web preview has a separate wasm-gc build and size gate.
 PURE_PACKAGES = (
-    ".", "cmd/main", "engine", "element", "headless", "signal", "signal/elm_parity", "runtime_abi", "base", "http",
+    ".", "cmd/main", "engine", "element", "host", "task", "headless", "signal", "signal/elm_parity", "runtime_abi", "base", "http",
     "dock",
     "workspace",
     "filetree",
@@ -115,7 +115,7 @@ def main() -> int:
     if args.app:
         violations.extend(check_app(args.app.resolve()))
 
-    # Ensure platform packages do not duplicate pure element types
+    # Ensure platform packages do not duplicate pure host protocol types
     platform_dir = REPO_ROOT / "platform"
     if platform_dir.exists():
         for path in sorted(platform_dir.rglob("*.mbt")):
@@ -125,7 +125,7 @@ def main() -> int:
                 code = strip_line_comments(raw_line)
                 if re.search(r"\b(enum|struct)\s+(CursorKind|DispatchItem|DispatchBatch)\b", code):
                     violations.append(
-                        f"{rel}:{lineno}: duplicated pure type declaration (must reuse @element.*)"
+                        f"{rel}:{lineno}: duplicated pure type declaration (must reuse @host.*)"
                     )
 
     if violations:

@@ -1,7 +1,7 @@
 # Background streams
 
 Import `z23cc/nativebit/streams` for ordered updates from background sources. A
-`StreamGroup` owns the source handles and uses a [TaskGroup](../element/task_group.mbt)
+`StreamGroup` owns the source handles and uses a [TaskGroup](../task/task_group.mbt)
 to deliver updates on the UI thread. The package supports wasm, wasm-gc, JS,
 and native. A producer can run on a native worker, in a browser adapter, or
 anywhere that can expose a nonblocking inbox to the UI thread.
@@ -63,31 +63,7 @@ scalar. Keep the decoder alongside its logical stream when resuming in
 memory. For a cursor persisted independently of the decoder, checkpoint
 only at a scalar boundary or replay from such a boundary.
 
-## Run the macOS log viewer
-
-From a source checkout on macOS with the MoonBit toolchain and Xcode command
-line tools installed:
-
-```sh
-bash scripts/build_macos_host.sh
-moon run examples/streams_demo --target native
-```
-
-The viewer shows a generated log feed from a native background worker with a
-one-slot inbox. It retains the latest 12 entries. The play/pause button in
-the window toolbar acts on the current stream state. **Pause** cancels the
-current worker. **Resume** starts a new worker at the next sequence while
-preserving the visible log and any undecoded bytes. Each entry deliberately
-splits `✓` across two updates. After the final entry, **Replay** starts a
-fresh feed. The worker never calls MoonBit.
-
-The smoke command exercises the native worker, pause/resume between the
-bytes of a scalar, bounded log retention, and completion without opening a
-window.
-
-```sh
-moon run examples/streams_demo --target native -- --smoke
-```
+## Verify
 
 Verify the reusable package across all supported targets:
 

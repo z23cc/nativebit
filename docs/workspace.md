@@ -31,21 +31,3 @@ read, size, encoding or validation failures. `store.restore(defaults)` reports
 `Restored(snapshot)` or `Defaults(defaults, error)`, where `error` is optional.
 Restore leaves the saved file available for inspection. Save only after the app
 has captured the layout and dimensions it wants to keep.
-
-## Run the workspace demo
-
-```sh
-bash scripts/build_macos_host.sh
-demo_dir="$(mktemp -d)"
-moon run --target native examples/workspace_demo -- --workspace "$demo_dir/workspace.json"
-```
-
-Move a tab, resize the split or the window, and click **Save workspace** in the window toolbar. Close the
-window and run the same command again to restore the saved layout and dimensions.
-
-For a noninteractive native smoke check, run the following with a disposable path.
-The check saves a modified layout and reloads it from disk.
-
-```sh
-moon run --target native examples/workspace_demo -- --workspace "$demo_dir/smoke.json" --smoke
-```

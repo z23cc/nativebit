@@ -27,7 +27,7 @@ priv struct Cursor {
 /// All calls, including callbacks, run on the owning UI thread. Callbacks
 /// must be nonblocking and must not reenter the group.
 pub struct StreamGroup[H, T, P, E] {
-  priv tasks : @element.TaskGroup[H, Update[T, P, E]]
+  priv tasks : @task.TaskGroup[H, Update[T, P, E]]
   priv cursors : Map[Int32, Cursor]
 }
 
@@ -36,7 +36,7 @@ pub fn[H, T, P, E] StreamGroup::new(
   capacity : Int32,
   release : (H) -> Unit,
 ) -> StreamGroup[H, T, P, E] {
-  { tasks: @element.TaskGroup::new(capacity, release), cursors: {}, }
+  { tasks: @task.TaskGroup::new(capacity, release), cursors: {}, }
 }
 
 ///|
@@ -69,7 +69,7 @@ pub fn[H, T, P, E] StreamGroup::post(
   guard self.cursors.get(ticket) is Some(cursor) && !cursor.ending else {
     return Dropped
   }
-  let task_update : @element.TaskUpdate[Update[T, P, E]] = match update {
+  let task_update : @task.TaskUpdate[Update[T, P, E]] = match update {
     Data(seq, _) => {
       if seq <= cursor.accepted {
         return Duplicate

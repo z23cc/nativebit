@@ -114,7 +114,7 @@ let ax_role_tab : UInt32 = 16U
 let ax_role_tab_panel : UInt32 = 17U
 
 ///|
-let ax_role_combo_box : UInt32 = 18U
+pub let ax_role_combo_box : UInt32 = 18U
 
 ///|
 let ax_role_list_box : UInt32 = 19U
@@ -123,21 +123,21 @@ let ax_role_list_box : UInt32 = 19U
 let ax_role_list_option : UInt32 = 20U
 
 ///|
-let ax_role_tooltip : UInt32 = 21U
+pub let ax_role_tooltip : UInt32 = 21U
 
 ///|
-let ax_role_status : UInt32 = 22U
+pub let ax_role_status : UInt32 = 22U
 
 ///|
-let ax_role_modal_dialog : UInt32 = 23U
+pub let ax_role_modal_dialog : UInt32 = 23U
 
 ///|
-let ax_role_error_message : UInt32 = 24U
+pub let ax_role_error_message : UInt32 = 24U
 
 ///|
 /// The v5 controls whose value can be rejected, so `ax_node_flag_invalid` and an
 /// `ErrorMessage` owner relationship are meaningful on them (`aria-invalid` parity).
-fn ax_role_allows_invalid(role : UInt32) -> Bool {
+pub fn ax_role_allows_invalid(role : UInt32) -> Bool {
   role == ax_role_text_field ||
   role == ax_role_text_area ||
   role == ax_role_check_box ||
@@ -161,7 +161,7 @@ let ax_flag_active_state : UInt32 = 1U << 20
 
 ///|
 /// `Element::ax_invalid` state; lowered to the wire `ax_node_flag_invalid` only under v5.
-let ax_flag_invalid_state : UInt32 = 1U << 21
+pub let ax_flag_invalid_state : UInt32 = 1U << 21
 
 ///|
 pub let nbax_header_bytes : Int32 = 32
@@ -403,7 +403,7 @@ pub fn AxMeta::role(self : AxMeta) -> AxRole {
 
 ///|
 /// Role code plus the element-side state bits, as stored in `AxMeta::role_flags`.
-fn AxRole::meta_bits(self : AxRole) -> UInt32 {
+pub fn AxRole::meta_bits(self : AxRole) -> UInt32 {
   let state = self.wire_state_flags()
   let mut bits = self.to_u32() & 0xFFFFU
   if (state & ax_node_flag_checked) != 0U {
@@ -1000,7 +1000,7 @@ fn ax_role_row_is_link(role : UInt32) -> Bool {
 }
 
 ///|
-fn ax_can_report_focus(role : UInt32) -> Bool {
+pub fn ax_can_report_focus(role : UInt32) -> Bool {
   (role > ax_role_max_v1 && role <= ax_role_max_v2) ||
   role == ax_role_tab ||
   role == ax_role_combo_box

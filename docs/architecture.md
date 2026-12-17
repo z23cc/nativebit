@@ -85,7 +85,7 @@ Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) �
 
 [`http`](../http/) 负责跨平台的请求校验、JSON 诊断和响应类型。独立项目 RequestLab 为每份草稿保存各自的在途请求编号，收到结果时再次核对该编号，避免取消或替换前发出的请求覆盖当前结果。
 
-- **macOS** 在窗口的 [`WindowSource`](../element/window_source.mbt) 中轮询[客户端](../platform/macos/http_client/)。[`TaskGroup`](../element/task_group.mbt) 在 UI 线程按编号管理并发任务句柄，平台适配器负责后台执行和取消。
+- **macOS** 在窗口的 [`WindowSource`](../element/window_source.mbt) 中轮询[客户端](../platform/macos/http_client/)。[`TaskGroup`](../task/task_group.mbt) 在 UI 线程按编号管理并发任务句柄，平台适配器负责后台执行和取消。
 - **Web** 在每帧的 `beforeStep` 中安排同步，由 [Fetch 适配器](../platform/web/http_client.mjs)读取有序请求集合。每个请求单独持有 AbortController。收到响应后，入口调用 `WebDriver::post_message` 投递结果，成功才唤醒宿主。Windows 尚无对应的 HTTP 适配器。
 
 [外观和密度](phase7.md#72-主题与控件)由应用状态选择，`CodeDocument` 保存文本和词元，显示时才按主题生成 UTF-16 颜色区间。[代码排版](phase7.md#73-代码排版与-json)沿用形状 ID 和 NBFP v1。macOS 与 Web 支持局部着色，Windows 回退到普通文本。

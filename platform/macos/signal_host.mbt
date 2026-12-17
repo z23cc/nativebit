@@ -335,7 +335,7 @@ fn SignalMacHost::sync_ax(self : SignalMacHost, code : Int32) -> Unit {
 /// batch is processed.
 pub fn SignalMacHost::process(
   self : SignalMacHost,
-  batch : @element.DispatchBatch,
+  batch : @host.DispatchBatch,
 ) -> UInt64 {
   let d = self.host.driver()
   for item in batch.items {
@@ -589,7 +589,7 @@ pub fn run_signal(
   defer ctx.destroy()
   // `SignalMacHost` publishes NBAX v5 packets and takes AX actions by their
   // `packed_id` from the dispatch ledger.
-  @element.check_nbax_v5(ctx.shell_caps())
+  @host.check_nbax_v5(ctx.shell_caps())
   let win = NativeWindow::new(ctx, string_to_utf8_bytes(title), width, height)
   defer win.destroy()
   let shaper = MacosTextShaper::for_window(ctx, win)

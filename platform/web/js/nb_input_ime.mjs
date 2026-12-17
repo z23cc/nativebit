@@ -30,7 +30,9 @@ function buttonOf(button) {
   return button === 1 || button === 2 ? button : 0;
 }
 
-export function createInput(canvas, push, { forceTextarea = false, pasteWhileImeInactive = false } = {}) {
+export function createInput(canvas, push, {
+  forceTextarea = false, pasteWhileImeInactive = false, chordDigits = false,
+} = {}) {
   const document = canvas.ownerDocument;
   const view = document.defaultView ?? globalThis;
   const nav = view.navigator;
@@ -242,9 +244,10 @@ export function createInput(canvas, push, { forceTextarea = false, pasteWhileIme
     const composing = Boolean(composition || event.isComposing || event.keyCode === 229);
     const vk = keyCode(event.code);
     let unmodified = typeof event.key === "string" && [...event.key].length === 1 ? event.key : "";
-    // A chord names its physical letter or digit, as macOS reports it under
-    // Command: Shift or Option must not turn Mod+Shift+1 into Mod+Shift+!.
-    if ((mods & 10) && /^(Key[A-Z]|Digit[0-9])$/.test(event.code)) {
+    // A chord names its physical letter (and, with chordDigits, digit), as
+    // macOS reports it under Command: Shift must not turn Mod+Shift+1 into
+    // Mod+Shift+!.
+    if ((mods & 10) && (/^Key[A-Z]$/.test(event.code) || (chordDigits && /^Digit[0-9]$/.test(event.code)))) {
       unmodified = event.code.slice(-1).toLowerCase();
     }
     const tier = push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, phase, Number(composing), unmodified, "");

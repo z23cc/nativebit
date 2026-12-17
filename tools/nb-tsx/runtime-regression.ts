@@ -53,6 +53,8 @@ function fixture(component: NonNullable<Parameters<typeof createApp>[0]>) {
     nb_rt_resolve_conflict: () => 0,
     nb_rt_resolve_frozen(intent, action) { frozen.push([intent, action]); return 0; },
     nb_rt_form_status_json: (form) => JSON.stringify(status.get(form) ?? {}),
+    nb_rt_bind_focus_scope: () => 0,
+    nb_rt_bind_keymap: () => ++next,
   };
   equal(app.load(host, meta), 0, "load");
   return { app, created, textUpdates, styleUpdates, visibility, forms, closed, submitted, frozen, status };

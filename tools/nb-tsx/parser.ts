@@ -1,4 +1,4 @@
-export type Code = 101 | 102 | 201 | 202 | 301 | 401;
+export type Code = 101 | 102 | 201 | 202 | 301 | 302 | 303 | 304 | 401;
 
 export class Diagnostic extends Error {
   constructor(file: string, source: string, offset: number, readonly code: Code, message: string) {

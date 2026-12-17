@@ -5,7 +5,15 @@ const [url, manifest, hash] = process.argv.slice(2);
 const { default: app } = await import(url);
 assert.equal(globalThis.__nbApp, app);
 assert.equal(globalThis.__nbRowTemplatesJson, readFileSync(manifest, "utf8"));
-assert.deepEqual(JSON.parse(globalThis.__nbRowTemplatesJson), {
+const { keymaps, ...rowTemplates } = JSON.parse(globalThis.__nbRowTemplatesJson);
+assert.deepEqual(keymaps.map(({ bindings }) => bindings).sort((a, b) => a[0].key < b[0].key ? -1 : 1), [
+  [{ key: "Escape", action: "close_palette" }],
+  [{ key: "Mod+K", action: "open_palette" }, { key: "F6", action: "toggle_zone" }],
+  [{ key: "Mod+S", action: "submit_edit" }, { key: "Mod+Shift+X", action: "stress" }],
+]);
+assert(keymaps.every(({ id }) => /^km_[0-9a-f]{8}$/.test(id)));
+assert.deepEqual(keymaps.map(({ id }) => id), keymaps.map(({ id }) => id).sort());
+assert.deepEqual(rowTemplates, {
   version: 1, contract_version: "taskdesk@0.1.0",
   templates: [{
     id: "task_row", row_height_pt: 44, style_id: 1, selected_style_id: 2,
@@ -77,7 +85,13 @@ const host = {
   }),
   nb_rt_resolve_conflict: on("resolve", ok),
   nb_rt_resolve_frozen: on("frozen", ok),
+  nb_rt_bind_focus_scope: on("focus", ok),
+  nb_rt_bind_keymap: on("keymap", (_scope, _node, table) => {
+    assert(Number.isInteger(table) && table >= 0 && table < keymaps.length);
+    return allocate();
+  }),
 };
+const focusFlags = () => calls.filter(([op]) => op === "focus").map((call) => call[3]);
 
 const meta = { abi_version: 1, contract_version: "taskdesk@0.1.0", contract_sha256: hash, platform: "headless" };
 for (const bad of [{ abi_version: 2 }, { contract_version: "other@1" }, { contract_sha256: "bad" }]) {
@@ -91,6 +105,19 @@ assert.equal(count("open"), 1);
 assert.equal(count("readable"), 4);
 assert.equal(count("secret"), 1);
 assert.equal(count("list"), 1);
+assert.equal(count("keymap"), 3);
+// The top-level Keymap binds to the mount root.
+assert.equal(calls.find(([op]) => op === "keymap")[2], 2);
+assert.deepEqual(focusFlags(), [4, 0, 0]);
+assert.equal(app.dispatch("open_palette", "", 1), 0);
+assert.equal(app.flush(), 0);
+assert.deepEqual(focusFlags().slice(3), [7]);
+assert.equal(app.dispatch("toggle_zone", "", 1), 0);
+assert.equal(app.flush(), 0);
+assert.deepEqual(focusFlags().slice(4), [0, 4]);
+assert.equal(app.dispatch("close_palette", "", 1), 0);
+assert.equal(app.flush(), 0);
+assert.deepEqual(focusFlags().slice(6), [0]);
 assert.equal(app.dispatch("stress", "", 1), 0);
 assert.equal(mountedList.count, 0);
 assert.equal(app.flush(), 0);

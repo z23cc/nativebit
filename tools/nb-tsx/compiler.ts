@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fromGenerated, fromIr } from "./contract.ts";
 import { bundleEntry, lower } from "./emitter.ts";
 import { Diagnostic, Parser } from "./parser.ts";
-import type { Template } from "./templates.ts";
+import type { Tables } from "./emitter.ts";
 
 export interface Options {
   entry: string;
@@ -88,7 +88,7 @@ export async function compile(options: Options) {
         error instanceof Error ? error.message : String(error));
     }
   })();
-  const templates = new Map<string, Template>();
+  const tables: Tables = { templates: new Map(), keymaps: new Map() };
   const failures: Diagnostic[] = [];
   const projectRoot = await realpath(dirname(config));
   const srcPaths = new Map<string, string>();
@@ -147,7 +147,7 @@ export async function compile(options: Options) {
             try {
               const source = await Bun.file(abs).text();
               const parser = new Parser(abs, source, abs.endsWith(".tsx"));
-              return { contents: lower(parser, contract, templates), loader: "ts", resolveDir: dirname(abs) };
+              return { contents: lower(parser, contract, tables), loader: "ts", resolveDir: dirname(abs) };
             } catch (error) {
               if (error instanceof Diagnostic) failures.push(error);
               throw error;
@@ -160,7 +160,7 @@ export async function compile(options: Options) {
               }
               const source = await Bun.file(path).text();
               const parser = new Parser(path, source, path.endsWith(".tsx"));
-              return { contents: lower(parser, contract, templates), loader: "ts" };
+              return { contents: lower(parser, contract, tables), loader: "ts" };
             } catch (error) {
               if (error instanceof Diagnostic) failures.push(error);
               throw error;
@@ -175,10 +175,14 @@ export async function compile(options: Options) {
     if (failures.length) throw failures.sort((a, b) => a.message.localeCompare(b.message))[0];
     throw new Diagnostic(entry, "", 0, 301, error instanceof Error ? error.message : String(error));
   }
+  const byId = <T extends { id: string }>(items: Iterable<T>) =>
+    [...items].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const keymaps = byId(tables.keymaps.values());
   const manifest = JSON.stringify({
     version: 1,
     contract_version: contract.version,
-    templates: [...templates.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    templates: byId(tables.templates.values()),
+    ...(keymaps.length ? { keymaps } : {}),
   }, null, 2) + "\n";
   const bundle = `globalThis.__nbRowTemplatesJson = ${JSON.stringify(manifest)};\n` + await output.text();
   const out = resolve(options.outDir);

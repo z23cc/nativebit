@@ -18,6 +18,8 @@ interface Host {
   nb_rt_resolve_conflict(form: number, code: number): number;
   nb_rt_resolve_frozen(intent: number, code: number): number;
   nb_rt_form_status_json(form: number): string;
+  nb_rt_bind_focus_scope(scope: number, node: number, flags: number): number;
+  nb_rt_bind_keymap(scope: number, node: number, table: number): number;
 }
 
 interface Form { operation: string; handle: number }
@@ -53,6 +55,10 @@ interface Props {
   __nbOperation?: string;
   pointer?: string;
   widget?: "text" | "enum" | "stepper" | "checkbox";
+  trap?: boolean | (() => boolean);
+  autoFocus?: boolean | (() => boolean);
+  restoreFocus?: boolean | (() => boolean);
+  __nbKeymap?: string;
 }
 
 interface Node { tag: string; props: Props; children: Child[] }
@@ -65,6 +71,8 @@ interface Scope {
   effects: Set<Effect>;
   dirty: Set<Effect>;
   statusEffects: Set<() => void>;
+  /** Keymap actions that dispatch to a Button's or a form's handler. */
+  keymapActions: string[];
   nextKey: number;
 }
 
@@ -185,6 +193,8 @@ export const Show = "Show";
 export const VirtualList = "VirtualList";
 export const Field = "Field";
 export const SecretField = "SecretField";
+export const FocusScope = "FocusScope";
+export const Keymap = "Keymap";
 
 function read<T>(value: T | (() => T)): T {
   return typeof value === "function" ? (value as () => T)() : value;
@@ -253,6 +263,10 @@ export function readFormStatus(form: Form): FormStatus {
     secret_has_value: raw.secret_has_value === true,
   };
 }
+
+const shorthands = new Set([
+  "submit_edit", "conflict_reload", "conflict_keep", "conflict_cancel", "replay_frozen", "reconcile_frozen",
+]);
 
 function shorthand(action: string): Action {
   return () => {
@@ -325,7 +339,12 @@ function textChildren(child: Child): string {
   throw new HostFailure(-3);
 }
 
-function mountTree(child: Child, root: number, parent: number, templates: ReadonlyMap<string, string | undefined>) {
+interface Tables {
+  templates: ReadonlyMap<string, string | undefined>;
+  keymaps: ReadonlyMap<string, { index: number; actions: readonly string[] }>;
+}
+
+function mountTree(child: Child, root: number, parent: number, tables: Tables) {
   const { host, scope } = current();
   if (child == null || typeof child === "boolean") return;
   if (typeof child === "string" || typeof child === "number") {
@@ -334,7 +353,7 @@ function mountTree(child: Child, root: number, parent: number, templates: Readon
     return;
   }
   if (!("tag" in child)) {
-    for (const node of child) mountTree(node, root, parent, templates);
+    for (const node of child) mountTree(node, root, parent, tables);
     return;
   }
   const { tag, props, children } = child;
@@ -342,7 +361,7 @@ function mountTree(child: Child, root: number, parent: number, templates: Readon
   switch (tag) {
     case "VirtualList": {
       const id = props.templateId ?? props.id!;
-      const action = templates.get(id);
+      const action = tables.templates.get(id);
       if (action) scope.registerAction(action, props.onAction ?? (() => {}));
       const list = handle(host.nb_rt_mount_vlist(root, parent, lo, hi, id, props.viewportHeight ?? props.rowHeight!));
       if (props.source !== undefined) valueBinding(scope, props.source, (value) => {
@@ -363,6 +382,27 @@ function mountTree(child: Child, root: number, parent: number, templates: Readon
     case "SecretField":
       handle(host.nb_rt_bind_secret_field(root, parent, fieldForm(scope, props).handle, props.pointer!));
       return;
+    case "Keymap": {
+      // Binds to the enclosing node; a top-level Keymap binds to the mount
+      // root, the only node its chords reach while nothing has focus.
+      const table = tables.keymaps.get(props.__nbKeymap ?? "");
+      if (!table) throw new HostFailure(-3);
+      handle(host.nb_rt_bind_keymap(root, parent, table.index));
+      const onAction = props.onAction;
+      if (onAction) for (const name of table.actions) scope.registerAction(name, onAction);
+      else scope.keymapActions.push(...table.actions);
+      return;
+    }
+    case "FocusScope": {
+      let node: number;
+      const style = mountValue(scope, props.styleId ?? 0, (value) => check(host.nb_rt_set_style(node, value)));
+      node = handle(host.nb_rt_create_box(root, parent, lo, hi, style));
+      for (const nested of children) mountTree(nested, root, node, tables);
+      const on = (flag: Props["trap"]) => flag !== undefined && read(flag);
+      valueBinding(scope, () => (on(props.trap) ? 1 : 0) | (on(props.restoreFocus) ? 2 : 0) |
+        (on(props.autoFocus) ? 4 : 0), (flags) => check(host.nb_rt_bind_focus_scope(root, node, flags)));
+      return;
+    }
     case "Text":
     case "Button":
     case "Show":
@@ -381,7 +421,7 @@ function mountTree(child: Child, root: number, parent: number, templates: Readon
         if (tag === "Button") handle(host.nb_rt_register_action(root, node, props.action!));
       } else {
         node = handle(host.nb_rt_create_box(root, parent, lo, hi, style));
-        for (const nested of children) mountTree(nested, root, node, templates);
+        for (const nested of children) mountTree(nested, root, node, tables);
         if (tag === "Show") show(scope, host, node, props.when!, props.form);
       }
       return;
@@ -397,6 +437,7 @@ function clearScope(scope: Scope, host: Host) {
   scope.effects.clear();
   scope.dirty.clear();
   scope.statusEffects.clear();
+  scope.keymapActions.length = 0;
   scope.namedForms.clear();
   let result = 0;
   for (const form of scope.forms) {
@@ -415,11 +456,15 @@ interface Manifest {
   version: number;
   contract_version: string;
   templates: { id: string; on_click_action?: string }[];
+  keymaps?: { id: string; bindings: { key: string; action: string }[] }[];
 }
 
 export function createApp(component: (() => Child) | undefined, manifestJson: string, hash: string) {
   const manifest: Manifest = JSON.parse(manifestJson);
   const templates = new Map(manifest.templates.map((template) => [template.id, template.on_click_action]));
+  const keymaps = new Map((manifest.keymaps ?? []).map((keymap, index) =>
+    [keymap.id, { index, actions: [...new Set(keymap.bindings.map((binding) => binding.action))] }]));
+  const tables: Tables = { templates, keymaps };
   const scopes = new Map<number, Scope>();
   const actionScopes = new Map<string, Scope>();
   let host: Host | undefined;
@@ -474,7 +519,7 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
       if (scopes.has(root) || root <= 0 || parent <= 0) return -3;
       const scope: Scope = {
         actions: new Map(), forms: new Set(), namedForms: new Map(),
-        effects: new Set(), dirty: new Set(), statusEffects: new Set(), nextKey: 0,
+        effects: new Set(), dirty: new Set(), statusEffects: new Set(), keymapActions: [], nextKey: 0,
         registerAction(name, action) {
           // The host passes a frame generation without a scope handle.
           if (actionScopes.has(name)) throw new HostFailure(-3);
@@ -482,7 +527,12 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
         },
       };
       const result = run(scope, "mount", () => {
-        mountTree(setup(), root, parent, templates);
+        mountTree(setup(), root, parent, tables);
+        for (const name of scope.keymapActions) {
+          if (scope.actions.has(name)) continue;
+          if (!shorthands.has(name)) throw new HostFailure(-3);
+          scope.registerAction(name, shorthand(name));
+        }
         for (const update of scope.statusEffects) update();
       });
       if (result === 0) {
@@ -539,6 +589,7 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
       host = undefined;
       component = undefined;
       templates.clear();
+      keymaps.clear();
       return result;
     },
   };

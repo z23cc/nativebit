@@ -9,7 +9,7 @@ const here = import.meta.dir;
 const decode = new TextDecoder();
 const hash = "a".repeat(64);
 
-const app = `import { Box, Text, Button, Show, VirtualList, Field, SecretField, createSignal } from "@nativebit/tsx";
+const app = `import { Box, Text, Button, Show, VirtualList, Field, SecretField, FocusScope, Keymap, createSignal } from "@nativebit/tsx";
 import type { Operations, ReadablePointer, ReconcileOp, RevisionPointer, WriteOnlyPointer } from "./contract";
 import type * as Native from "@nativebit/tsx";
 
@@ -26,11 +26,19 @@ void compatible;
 export function TaskDeskSlice() {
   const [selectedId, setSelectedId] = createSignal("");
   const [stress100k, setStress100k] = createSignal(false);
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
+  const [detailZone, setDetailZone] = createSignal(false);
   const pointer: "/title" = "/title";
   const makeSource = () => stress100k;
   void [pointer, makeSource];
-  return (
+  return [
+    <Keymap bindings={{ "Mod+K": "open_palette", F6: "toggle_zone" }}
+      onAction={(action) => {
+        if (action === "open_palette") setPaletteOpen(true);
+        else setDetailZone(!detailZone());
+      }} />,
     <Box layout="row-split">
+      <FocusScope autoFocus={() => !detailZone()}>
       <VirtualList id="task_list" templateId="task_row" rowHeight={44} viewportHeight={440}
         styleId={1} selectedStyleId={2} source={stress100k} selected={selectedId}
         rowTemplate={{
@@ -42,7 +50,9 @@ export function TaskDeskSlice() {
         }}
         onAction={(actionId, rowKey) => { if (actionId === "select_task") setSelectedId(rowKey); }}
       />
-      <Box layout="detail-pane">
+      </FocusScope>
+      <FocusScope layout="detail-pane" autoFocus={detailZone}>
+        <Keymap bindings={{ "Mod+S": "submit_edit", "Mod+Shift+X": "stress" }} />
         <Text text={selectedId} />
         <Field<"tasks_update"> form="edit_task" pointer="/title" widget="text" />
         <Field<"tasks_update"> form="edit_task" pointer="/status" widget="enum" />
@@ -59,9 +69,15 @@ export function TaskDeskSlice() {
           <Button action="replay_frozen" label="Replay Same Key" />
           <Button action="reconcile_frozen" label="Reconcile Read" />
         </Show>
-      </Box>
-    </Box>
-  );
+      </FocusScope>
+      <Show when={paletteOpen}>
+        <FocusScope trap={paletteOpen} autoFocus={paletteOpen} restoreFocus={paletteOpen}>
+          <Keymap bindings={{ Escape: "close_palette" }} onAction={() => setPaletteOpen(false)} />
+          <Button action="palette_run" label="Run" onAction={() => setPaletteOpen(false)} />
+        </FocusScope>
+      </Show>
+    </Box>,
+  ];
 }
 `;
 
@@ -156,6 +172,15 @@ const negative: Case[] = [
   {
     code: 301, from: 'layout="row-split"', to: '{...{layout: "row-split"}}', marker: "{...{layout",
   },
+  { code: 302, from: '"Mod+S": "submit_edit"', to: '"Mod+S": "submit_" + "edit"', marker: '"submit_"' },
+  { code: 302, from: '{ Escape: "close_palette" }', to: '{ ...{ Escape: "close_palette" } }', marker: "...{ Escape" },
+  { code: 302, from: 'Escape: "close_palette"', to: 'Escape: () => "close_palette"', marker: '() => "close' },
+  { code: 302, from: 'F6: "toggle_zone"', to: 'F6: String(detailZone())', marker: "String(detailZone" },
+  { code: 302, from: '"Mod+K": "open_palette"', to: '["Mod+K"]: "open_palette"', marker: '["Mod+K"]' },
+  { code: 303, from: '"Mod+Shift+X"', to: '"Mod+Tab"', marker: '"Mod+Tab"' },
+  { code: 303, from: '"Mod+Shift+X"', to: '"Mod+Ctrl+X"', marker: '"Mod+Ctrl+X"' },
+  { code: 304, from: '"Mod+S": "submit_edit"', to: '"Mod+S": "no_such_action"', marker: '"no_such_action"' },
+  { code: 304, from: 'F6: "toggle_zone"', to: 'F6: "stress"', marker: '"stress" }' },
 ];
 
 async function verify(root: string) {
@@ -184,7 +209,7 @@ async function verify(root: string) {
   assert(await Bun.file(join(root, "out", manifest)).text() ===
     await Bun.file(join(root, "out-generated", manifest)).text(), "contract inputs disagree on template IR");
 
-  const tools = ["bindings.ts", "list-analysis.ts", "cli.ts", "compiler.ts", "contract.ts", "emitter.ts", "parser.ts", "runtime.ts", "templates.ts"];
+  const tools = ["bindings.ts", "keymaps.ts", "list-analysis.ts", "cli.ts", "compiler.ts", "contract.ts", "emitter.ts", "parser.ts", "runtime.ts", "templates.ts"];
   for (const [i, item] of negative.entries()) {
     const source = unchangedReplace(app, item.from, item.to);
     await Bun.write(entry, source);

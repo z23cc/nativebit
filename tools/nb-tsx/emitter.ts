@@ -3,11 +3,15 @@ import { validateList } from "./list-analysis.ts";
 import type { Contract } from "./contract.ts";
 import { jsxText, literal, stringValue } from "./parser.ts";
 import type { Element, Parser, Prop, Token } from "./parser.ts";
+import { buttonActions, extractKeymap } from "./keymaps.ts";
+import type { Keymap } from "./keymaps.ts";
 import { expressionTokens, extractTemplate } from "./templates.ts";
 import type { Template } from "./templates.ts";
 
 const runtime = "@nativebit/tsx";
-const primitives = new Set(["Box", "Text", "Button", "Show", "VirtualList", "Field", "SecretField"]);
+const primitives = new Set([
+  "Box", "Text", "Button", "Show", "VirtualList", "Field", "SecretField", "FocusScope", "Keymap",
+]);
 
 function runtimeImports(tokens: Token[]) {
   const bindings = new Map<string, string>();
@@ -34,8 +38,14 @@ function runtimeImports(tokens: Token[]) {
   return { bindings, importSpecifiers };
 }
 
+export interface Tables {
+  templates: Map<string, Template>;
+  keymaps: Map<string, Keymap>;
+}
+
 function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, contract: Contract,
-  templates: Map<string, Template>): Map<number, string> {
+  tables: Tables): { tags: Map<number, string>; keymapIds: Map<number, string> } {
+  const { templates, keymaps } = tables;
   const bindings = new Bindings(parser, imports.bindings);
   const tags = new Map<number, string>();
   for (const group of parser.groups) {
@@ -61,7 +71,7 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
     const seen = new Set<string>();
     for (const prop of node.props) {
       if (prop.name === "...") parser.fail(prop.start, 301, "JSX prop spread is forbidden");
-      if (prop.name === "__nbOperation" || seen.has(prop.name)) {
+      if (prop.name === "__nbOperation" || prop.name === "__nbKeymap" || seen.has(prop.name)) {
         parser.fail(prop.start, 301, `unsupported duplicate or reserved prop ${prop.name}`);
       }
       seen.add(prop.name);
@@ -98,12 +108,25 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
       templates.set(template.id, template);
     }
   }
-  return tags;
+  const keymapIds = new Map<number, string>();
+  const nodes = [...parser.elements.values()].sort((a, b) => a.start - b.start);
+  const actions = buttonActions(nodes, tags);
+  for (const node of nodes) {
+    if (tags.get(node.start) !== "Keymap") continue;
+    const keymap = extractKeymap(parser, node, actions);
+    const previous = keymaps.get(keymap.id);
+    if (previous && JSON.stringify(previous) !== JSON.stringify(keymap)) {
+      parser.fail(node.start, 303, `keymap ID collision ${keymap.id}`);
+    }
+    keymaps.set(keymap.id, keymap);
+    keymapIds.set(node.start, keymap.id);
+  }
+  return { tags, keymapIds };
 }
 
-export function lower(parser: Parser, contract: Contract, templates: Map<string, Template>): string {
+export function lower(parser: Parser, contract: Contract, tables: Tables): string {
   parser.auditTypeSyntax();
-  const tags = validate(parser, runtimeImports(parser.tokens), contract, templates);
+  const { tags, keymapIds } = validate(parser, runtimeImports(parser.tokens), contract, tables);
   if (tags.size === 0) return parser.source;
   // Keep the synthetic binding distinct even from source identifiers written with escapes.
   let factory = "__nbtsx_jsx";
@@ -131,8 +154,12 @@ export function lower(parser: Parser, contract: Contract, templates: Map<string,
 
   function render(node: Element): string {
     const tag = tags.get(node.start)!;
-    const props = node.props.filter((p) => p.name !== "rowTemplate" || tag !== "VirtualList")
+    // Static tables live in the manifest; the bundle keeps only their IDs.
+    const props = node.props
+      .filter((p) => !(p.name === "rowTemplate" && tag === "VirtualList") && !(p.name === "bindings" && tag === "Keymap"))
       .map((p) => `[${JSON.stringify(p.name)}]:${propValue(p)}`);
+    const keymap = keymapIds.get(node.start);
+    if (keymap) props.push(`__nbKeymap:${JSON.stringify(keymap)}`);
     if (tag === "Field" || tag === "SecretField") {
       const operation = node.typeArgs.length === 1 && node.typeArgs[0]?.kind === "string"
         ? stringValue(node.typeArgs[0]) : undefined;

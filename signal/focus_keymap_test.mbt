@@ -128,3 +128,63 @@ test "production roving leaves a focused text field and its composition alone" {
   assert_eq(buffer.marked(), "中文")
   assert_eq(driver.dispatch_log().l2_5(), 0)
 }
+
+///|
+test "Cocoa Ctrl+N reaches single-line scoped keymap and remains with multiline or IME" {
+  for multiline in [false, true] {
+    let (_, driver) = sig_driver()
+    let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+    let scope = root.scope()
+    let scene = driver.scene()
+    let palette = @signal.NodeHandle::box(
+      scope,
+      scene,
+      2UL,
+      layout=@engine.LayoutStyle::default().with_h(Pt(48.0)),
+    )
+    assert_true(root.append(palette))
+    palette.bind_keymap(
+      () => ([@engine.chord_key(@engine.mod_ctrl, 45U)], [17U]),
+      action=(0, 7),
+    )
+    let buf = @signal.TextBuffer::new(scope, initial="abc", multiline~)
+    let field = driver.mount_text_field(scope, palette, 3UL, buf).unwrap()
+    assert_true(
+      driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+    )
+    assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+    assert_eq(scene.focused_id(), field.id())
+    assert_eq(
+      driver.push_key(@signal.KeyInput::selector(@engine.sel_move_left)),
+      L1,
+    )
+    assert_eq(buf.selection(), (2, 2))
+    let ctrl_n = {
+      ..@signal.KeyInput::key(45U, mods=@engine.mod_ctrl),
+      selector: @engine.sel_move_down,
+    }
+    assert_eq(driver.push_key(ctrl_n), if multiline { L1 } else { L3 })
+    if multiline {
+      assert_eq(buf.selection(), (3, 3))
+      assert_eq(driver.take_actions(), [])
+    } else {
+      assert_eq(buf.selection(), (2, 2))
+      assert_eq(driver.take_actions(), [Command(17U, 0, 7)])
+      for
+        selector in [
+          @engine.sel_move_up, @engine.sel_move_down, @engine.sel_move_up_and_modify_selection,
+          @engine.sel_move_down_and_modify_selection,
+        ] {
+        assert_eq(
+          driver.push_key(@signal.KeyInput::selector(selector)),
+          Unhandled,
+        )
+        assert_eq(buf.selection(), (2, 2))
+      }
+    }
+    assert_true(driver.push_ime_marked("中文", session=driver.ime_session()))
+    assert_eq(driver.push_key(ctrl_n), L1)
+    assert_eq(buf.marked(), "中文")
+    assert_eq(driver.take_actions(), [])
+  }
+}

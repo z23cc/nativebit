@@ -302,6 +302,14 @@ pub fn KeyInput::text(s : String) -> KeyInput {
 }
 
 ///|
+fn is_vertical_navigation_selector(sel : UInt32) -> Bool {
+  sel == @engine.sel_move_up ||
+  sel == @engine.sel_move_down ||
+  sel == @engine.sel_move_up_and_modify_selection ||
+  sel == @engine.sel_move_down_and_modify_selection
+}
+
+///|
 /// Selectors that only move the caret or the selection. They never dirty a
 /// draft.
 fn is_navigation_selector(sel : UInt32) -> Bool {
@@ -311,10 +319,7 @@ fn is_navigation_selector(sel : UInt32) -> Bool {
   sel == @engine.sel_move_right_and_modify_selection ||
   sel == @engine.sel_move_word_left ||
   sel == @engine.sel_move_word_right ||
-  sel == @engine.sel_move_up ||
-  sel == @engine.sel_move_down ||
-  sel == @engine.sel_move_up_and_modify_selection ||
-  sel == @engine.sel_move_down_and_modify_selection ||
+  is_vertical_navigation_selector(sel) ||
   sel == @engine.sel_move_to_beginning_of_line ||
   sel == @engine.sel_move_to_beginning_of_line_and_modify_selection ||
   sel == @engine.sel_move_to_end_of_line ||
@@ -325,7 +330,10 @@ fn is_navigation_selector(sel : UInt32) -> Bool {
 /// Selectors a text field owns. Tab, backtab and Escape are deliberately not
 /// here: they belong to traversal and dismissal.
 fn is_field_selector(sel : UInt32, multiline : Bool) -> Bool {
-  is_navigation_selector(sel) ||
+  (
+    is_navigation_selector(sel) &&
+    (multiline || !is_vertical_navigation_selector(sel))
+  ) ||
   sel == @engine.sel_delete_backward ||
   sel == @engine.sel_delete_forward ||
   sel == @engine.sel_delete_word_backward ||

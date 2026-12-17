@@ -182,7 +182,7 @@ SANDBOX_DENY_SIGNALS = ("sandbox-exec", "-p", "(version 1)(allow default)(deny s
 
 @unittest.skipUnless(os.name == "posix", "requires POSIX")
 class RegressionTests(unittest.TestCase):
-    """One test per review finding; each failed against the module at 24192cf."""
+    """One test per review finding (first review of 24192cf, second review of 4098b74)."""
 
     def spawn_pid_fixture(self, harness, script, **kwargs):
         child = harness.spawn("fixture", ["/bin/sh", "-c", script], **kwargs)
@@ -360,6 +360,157 @@ class RegressionTests(unittest.TestCase):
                     child.read_line("marker", deadline)
             self.assertLess(time.monotonic() - started, 0.4)
 
+    # -- second review --------------------------------------------------------------------------
+
+    def test_r2_signal_exits_even_when_the_script_has_its_own_handler(self):
+        worker = run_worker(
+            "import signal, subprocess, time, proc_harness\n"
+            "signal.signal(signal.SIGTERM, lambda signum, frame: None)\n"
+            "with proc_harness.ProcessHarness('handler') as h:\n"
+            "    c = h.spawn('fixture', ['sleep', '30'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            "    print(c.pid, flush=True)\n"
+            "    time.sleep(3)\n"
+            "    print('continued', flush=True)\n"
+        )
+        try:
+            fixture = int(worker.stdout.readline())
+            self.addCleanup(force_kill, fixture)
+            worker.send_signal(signal.SIGTERM)
+            stdout, stderr = worker.communicate(timeout=10)
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.communicate()
+        self.assertEqual(worker.returncode, 128 + signal.SIGTERM, stderr)
+        self.assertNotIn("continued", stdout)
+        self.assertTrue(wait_gone(fixture))
+
+    def test_r2_harness_and_spawn_off_the_main_thread_are_refused(self):
+        import threading
+
+        errors = []
+
+        def attempt(fn):
+            try:
+                fn()
+            except RuntimeError as exc:
+                errors.append(str(exc))
+
+        harness = ph.ProcessHarness("main")
+        self.addCleanup(harness.reap_all)
+        for fn in (lambda: ph.ProcessHarness("worker"), lambda: harness.spawn("worker", ["true"])):
+            thread = threading.Thread(target=attempt, args=(fn,))
+            thread.start()
+            thread.join(5)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(all("must run on the main thread" in error for error in errors), errors)
+        self.assertFalse(harness.children)
+
+    def test_r2_spawn_after_cleanup_started_is_refused(self):
+        harness = ph.ProcessHarness("closed")
+        harness.reap_all()
+        with self.assertRaisesRegex(RuntimeError, "spawn of late after cleanup started"):
+            harness.spawn("late", ["sleep", "30"])
+        with self.assertRaisesRegex(RuntimeError, "after cleanup started"):
+            harness.on_cleanup("late", lambda: None)
+        self.assertFalse(harness.children)
+
+    def test_r2_a_group_that_cannot_be_probed_does_not_stop_the_others(self):
+        harness = ph.ProcessHarness("probe")
+        blind = harness.spawn("blind", ["sleep", "30"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        other = harness.spawn("other", ["sleep", "30"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(force_kill, blind.pid)
+        real = ph.group_alive
+
+        def probe(pgid):
+            if pgid == blind.pgid:
+                raise ph.HarnessSignalError(f"cannot list process group {pgid}: simulated")
+            return real(pgid)
+
+        ph.group_alive = probe
+        try:
+            with self.assertRaises(ph.HarnessCleanupError) as caught:
+                harness.reap_all(grace_s=0.1)
+        finally:
+            ph.group_alive = real
+        self.assertIn("simulated", str(caught.exception))
+        self.assertTrue(wait_gone(other.pid), "the probe failure stopped the other group's cleanup")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
+    def test_r2_unreadable_proc_entry_is_an_error(self):
+        from unittest import mock
+        from scripts import dev_nativebit
+
+        own = f"/proc/{os.getpid()}/stat"
+        real_open, real_read = open, Path.read_bytes
+
+        def denied_open(path, *args, **kwargs):
+            if str(path) == own:
+                raise PermissionError(errno.EACCES, "simulated", own)
+            return real_open(path, *args, **kwargs)
+
+        def denied_read(path):
+            if str(path) == own:
+                raise PermissionError(errno.EACCES, "simulated", own)
+            return real_read(path)
+
+        with mock.patch("builtins.open", denied_open):
+            with self.assertRaisesRegex(ph.HarnessSignalError, "simulated"):
+                ph._live_members(os.getpgid(0))
+        with mock.patch.object(Path, "read_bytes", denied_read):
+            with self.assertRaises(PermissionError):
+                dev_nativebit.live_group_members(os.getpgid(0))
+
+    def test_r2_cleanup_drops_stdin_a_full_pipe_cannot_take(self):
+        worker = run_worker(
+            "import os, subprocess, sys, time, proc_harness\n"
+            "h = proc_harness.ProcessHarness('stdin')\n"
+            "leaf_source = 'import subprocess; print(subprocess.Popen([\"sleep\", \"30\"], start_new_session=True, "
+            "stdout=-3, stderr=-3).pid, flush=True)'\n"
+            "c = h.spawn('input', [sys.executable, '-c', leaf_source], stdin=subprocess.PIPE)\n"
+            "print(c.read_line('leaf', 5), flush=True)\n"
+            "c.wait_for_exit('exit', 5)\n"
+            "fd = c.process.stdin.fileno()\n"
+            "os.set_blocking(fd, False)\n"
+            "try:\n"
+            "    while True: os.write(fd, b'a' * 4096)\n"
+            "except BlockingIOError: pass\n"
+            "os.set_blocking(fd, True)\n"
+            "c.process.stdin.write(b'pending')\n"
+            "started = time.monotonic()\n"
+            "h.reap_all(grace_s=0.1)\n"
+            "print(f'cleanup {time.monotonic() - started:.2f}', flush=True)\n"
+        )
+        try:
+            leaf = int(worker.stdout.readline())
+            self.addCleanup(force_kill, leaf)
+            stdout, stderr = worker.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+            worker.communicate()
+            self.fail("cleanup blocked flushing stdin into a full pipe")
+        self.assertEqual(worker.returncode, 0, stderr)
+        self.assertLess(float(stdout.split()[-1]), 3.0, stdout)
+
+    def test_r2_primary_error_survives_without_add_note(self):
+        class Primary(Exception):
+            # Python < 3.11 exceptions have no add_note.
+            def __getattribute__(self, name):
+                if name == "add_note":
+                    raise AttributeError(name)
+                return super().__getattribute__(name)
+
+        import contextlib
+        import io
+
+        harness = ph.ProcessHarness("note")
+        harness.on_cleanup("broken", lambda: 1 / 0)
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed), self.assertRaises(Primary):
+            with harness:
+                raise Primary("primary failure")
+        self.assertIn("cleanup broken: ZeroDivisionError", printed.getvalue())
+
 
 class ProcessHarnessTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "requires XNU")
@@ -435,6 +586,13 @@ class PreMergeCheckTests(unittest.TestCase):
         self.assertIn(relative, result.stderr)
         self.assertNotIn("[2/4]", output)
         self.assertNotEqual(path.read_bytes(), unformatted)
+        # Second review B-3: the first run formatted the file but nobody staged it; running again
+        # must still fail, because the index is what gets committed.
+        result, output = self.check(root)
+        self.assertEqual(result.returncode, 1, output)
+        self.assertIn("formatter inputs differ from the index", result.stderr)
+        self.assertIn(relative, result.stderr)
+        self.assertNotIn("[2/4]", output)
 
     def test_unformatted_source_is_blocked(self):
         self.assert_blocked(self.fixture(), "lib/lib.mbt", b"///|\npub fn answer()->Int{42}\n")
@@ -447,6 +605,37 @@ class PreMergeCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("[4/4] Running change-specific tests (0 command(s))", output)
         self.assertIn("PRE_MERGE_CHECK_PASS", output)
+
+    def test_r2_pkg_outside_the_checkout_is_refused(self):
+        root = self.fixture()
+        outside = tempfile.TemporaryDirectory(prefix="nb-pre-merge-outside-")
+        self.addCleanup(outside.cleanup)
+        source = Path(outside.name) / "lib.mbt"
+        source.write_bytes(b"///|\npub fn answer()->Int{42}\n")
+        (Path(outside.name) / "moon.pkg").write_text("\n")
+        result = subprocess.run(
+            ["/bin/bash", "scripts/pre_merge_check.sh", "--pkg", os.path.relpath(outside.name, root)],
+            cwd=root, env=clean_environment(), capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("resolves outside this checkout", result.stderr)
+        self.assertEqual(source.read_bytes(), b"///|\npub fn answer()->Int{42}\n")
+
+    def test_r2_default_run_formats_every_package(self):
+        # CI runs moon fmt over the whole repo; the default pre-merge run must not cover less.
+        root = self.fixture()
+        (root / "other").mkdir()
+        (root / "other/moon.pkg").write_text("\n")
+        (root / "other/other.mbt").write_bytes(b"///|\npub fn other()->Int{7}\n")
+        self.git(root, "add", "--all")
+        result = subprocess.run(
+            ["/bin/bash", "scripts/pre_merge_check.sh", "--target", "native"],
+            cwd=root, env=clean_environment(), capture_output=True, text=True, timeout=120,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, output)
+        self.assertIn("FAIL: moon fmt produced formatting changes", result.stderr)
+        self.assertIn("other/other.mbt", result.stderr)
 
     def test_a7_failing_pipeline_in_a_test_command_fails(self):
         result, output = self.check(self.fixture(), "--test", "true", "--test", "false | cat")

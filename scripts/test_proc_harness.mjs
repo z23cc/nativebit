@@ -138,14 +138,33 @@ for (const mode of ["throw", "timeout", "SIGTERM"]) {
   });
 }
 
+// A group the test makes itself: a session leader that exited and is never reaped by its parent,
+// so the group holds only a zombie and no other process on the machine can be in it.
 test("Darwin zombie-group EPERM is treated as an empty group", {
   skip: process.platform !== "darwin",
-}, (t) => {
-  const kill = t.mock.method(process, "kill", () => {
-    throw Object.assign(new Error("zombie-only process group"), { code: "EPERM" });
-  });
-  assert.equal(signalProcessGroup(123, "SIGTERM"), false);
-  assert.deepEqual(kill.mock.calls[0].arguments, [-123, "SIGTERM"]);
+}, async () => {
+  const holder = spawn("python3", ["-c", [
+    "import os, time",
+    "pid = os.fork()",
+    "if pid == 0:",
+    "    os.setsid()",
+    "    os._exit(0)",
+    "print(pid, flush=True)",
+    "time.sleep(30)",
+  ].join("\n")], { stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    const [line] = await once(holder.stdout, "data");
+    const zombie = Number(String(line).trim());
+    assert.ok(zombie > 1);
+    for (let i = 0; i < 100 && !spawnSync("ps", ["-o", "stat=", "-p", String(zombie)], { encoding: "utf8" }).stdout.startsWith("Z"); i++) {
+      await delay(10);
+    }
+    assert.throws(() => process.kill(-zombie, 0), { code: "EPERM" });
+    assert.equal(signalProcessGroup(zombie, "SIGTERM"), false);
+    assert.equal(ph.groupAlive(zombie), false);
+  } finally {
+    holder.kill("SIGKILL");
+  }
 });
 
 test("Node harness is byte-identical in the sibling TaskDesk checkout", async (t) => {
@@ -253,7 +272,7 @@ process.exit(0);
   }
 });
 
-// -- regressions: one test per review finding; each failed against the module at 24192cf ----------
+// -- regressions: one test per finding of the first review (24192cf) -------------------------------
 
 // A member that ignores SIGTERM and holds no pipe, next to a leader that SIGTERM stops: once the
 // leader is gone the output pipes close while the group is still alive. The leader prints the
@@ -488,4 +507,105 @@ test("stderrLimit keeps only the tail of a noisy stream", async () => {
     assert.equal(child.err.length, 8000);
     assert.ok(child.err.endsWith("END"));
   });
+});
+
+// -- second review (4098b74) ------------------------------------------------------------------------
+
+test("a signal exits with 128 + signal even when the script listens for it too", { skip: process.platform === "win32" }, async () => {
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { withHarness, sleep } from ${JSON.stringify(harnessUrl)};
+    process.on("SIGTERM", () => console.log("listener ran"));
+    await withHarness(async (h) => {
+      const c = h.spawn("helper", "sleep", ["30"], { stdio: "ignore" });
+      console.log("PID", c.pid);
+      process.kill(process.pid, "SIGTERM");
+      await sleep(300);
+      console.log("continued");
+    });
+  `], { env: cleanEnv(), encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" });
+  const pid = Number(/PID (\d+)/.exec(result.stdout)?.[1]);
+  try {
+    assert.equal(result.status, 128 + osConstants.signals.SIGTERM, result.stdout + result.stderr);
+    assert.doesNotMatch(result.stdout, /continued/);
+    assert.ok(await waitGone(pid), `helper ${pid} survived`);
+  } finally {
+    if (pid > 1) try { process.kill(pid, "SIGKILL"); } catch {}
+  }
+});
+
+test("work that outlives its deadline cannot spawn once cleanup started", async () => {
+  let late;
+  let refused;
+  await assert.rejects(
+    ph.withHarness((h) => ph.withTimeout("startup", 20, async () => {
+      await delay(80);
+      try {
+        late = h.spawn("late", "sleep", ["30"], { stdio: "ignore" });
+      } catch (error) {
+        refused = error;
+      }
+      try {
+        h.onCleanup("late", () => {});
+      } catch (error) {
+        refused = refused && error;
+      }
+    })),
+    /startup timed out after 20 ms/,
+  );
+  await delay(150);
+  try {
+    assert.equal(late, undefined, `a late child ${late?.pid} was started`);
+    assert.match(String(refused?.message), /after cleanup started/);
+  } finally {
+    if (late?.pid > 1) try { process.kill(late.pid, "SIGKILL"); } catch {}
+  }
+});
+
+test("a group that cannot be probed does not stop the cleanup of the others", async () => {
+  const harness = new ph.ProcessHarness("probe");
+  const blind = harness.spawn("blind", "sleep", ["30"], { stdio: "ignore" });
+  const other = harness.spawn("other", "sleep", ["30"], { stdio: "ignore" });
+  await Promise.all([blind.waitForSpawn("spawn", 5_000), other.waitForSpawn("spawn", 5_000)]);
+  blind._checkGone = () => {
+    throw new ph.HarnessSignalError(`cannot list process group ${blind.pgid}: simulated`);
+  };
+  try {
+    await assert.rejects(harness.reapAll({ graceMs: 100 }), (error) =>
+      error instanceof ph.HarnessCleanupError && /simulated/.test(error.message));
+    assert.ok(await waitGone(other.pid), "the probe failure stopped the other group's cleanup");
+  } finally {
+    try { process.kill(-blind.pgid, "SIGKILL"); } catch {}
+  }
+});
+
+test("stderrLimit 0 keeps nothing", async () => {
+  await ph.withHarness(async (h) => {
+    const c = h.spawn("noisy", process.execPath, ["-e", "process.stderr.write('x'.repeat(1000))"], { stderrLimit: 0 });
+    await c.waitForExit("exit", 5_000);
+    assert.equal(c.err, "");
+  });
+});
+
+test("Chrome startup near its deadline times out with the operation name", { skip: process.platform === "win32" }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "nb-chrome-slow-"));
+  const browser = join(dir, "slow-chrome");
+  // Answers the target list with no page, so startup polls until its deadline.
+  await writeFile(browser, `#!/usr/bin/env node
+const http = require("node:http");
+const fs = require("node:fs");
+const profile = process.argv.find((arg) => arg.startsWith("--user-data-dir=")).split("=")[1];
+const server = http.createServer((req, res) => res.end("[]"));
+server.listen(0, "127.0.0.1", () => fs.writeFileSync(profile + "/DevToolsActivePort", server.address().port + "\\n"));
+`, { mode: 0o755 });
+  try {
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { withChromePage } from ${JSON.stringify(chromePageUrl)};
+      await withChromePage(process.env.TEST_CHROME, () => {}, 1_000, { startupMs: 2_500 });
+    `], { env: { ...cleanEnv(), TMPDIR: dir, TEST_CHROME: browser }, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Chrome startup timed out after 2500 ms/);
+    assert.doesNotMatch(result.stderr, /ERR_OUT_OF_RANGE/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

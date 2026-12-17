@@ -6,13 +6,13 @@ import { join } from "node:path";
 import { waitUntil, withHarness, withTimeout } from "./proc_harness.mjs";
 
 // A cold Chrome on a hosted runner can take longer than the page assertion deadline.
-async function waitForPage(chrome, profile) {
+async function waitForPage(chrome, profile, startupMs) {
   const start = performance.now();
   let port;
   let stage = "DevToolsActivePort";
   return await waitUntil(
     "Chrome startup",
-    45_000,
+    startupMs,
     async (deadline) => {
       if (chrome.exited) {
         throw new Error(`Chrome exited (${chrome.signalCode ?? chrome.exitCode}) waiting for ${stage}`);
@@ -26,7 +26,7 @@ async function waitForPage(chrome, profile) {
         stage = "Chrome page target";
         try {
           const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
-            signal: AbortSignal.timeout(Math.max(1, Math.min(3000, deadline.remaining()))),
+            signal: AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(3000, deadline.remaining())))),
           });
           if (!response.ok) throw new Error(`Chrome target list returned HTTP ${response.status}`);
           const targets = await response.json();
@@ -97,7 +97,7 @@ async function tail(path) {
   }
 }
 
-export async function withChromePage(binary, exercise, commandTimeout = 10_000) {
+export async function withChromePage(binary, exercise, commandTimeout = 10_000, { startupMs = 45_000 } = {}) {
   const profile = await mkdtemp(join(tmpdir(), "nativebit-chrome-"));
   // Chrome's output goes to a file, not a pipe: Chrome can start helpers in their own session
   // (macOS GoogleUpdater) that inherit its stderr, and a pipe held outside the group fails
@@ -122,7 +122,7 @@ export async function withChromePage(binary, exercise, commandTimeout = 10_000) 
         closeSync(fd);
       }
       await chrome.waitForSpawn("Chrome spawn", 10_000);
-      const socket = await openSocket(await waitForPage(chrome, profile));
+      const socket = await openSocket(await waitForPage(chrome, profile, startupMs));
       harness.onCleanup("CDP socket", () => socket.close());
       return await exercise(cdp(socket, commandTimeout));
     });

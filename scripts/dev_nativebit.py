@@ -233,8 +233,8 @@ def live_group_members(pgid: int) -> list[int]:
         for entry in os.listdir("/proc"):
             try:
                 stat_line = Path("/proc", entry, "stat").read_bytes() if entry.isdigit() else b""
-            except OSError:
-                continue
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # Gone; any other error could hide a live member and is raised.
             fields = stat_line[stat_line.rfind(b")") + 2:].split()
             if fields and int(fields[2]) == pgid and fields[0] not in (b"Z", b"X"):
                 live.append(int(entry))

@@ -755,6 +755,10 @@ def compare_sample_error(workload: str, implementation: str, sample: dict[str, A
     digests = sample.get("text_digests")
     if not isinstance(digests, list) or len(digests) != frames or any(not isinstance(d, str) or not d for d in digests):
         return f"expected {frames} nonempty text digests"
+    if workload in ("W3", "W5", "W6"):
+        overlays = sample.get("overlay_digests")
+        if not isinstance(overlays, list) or len(overlays) != frames or any(not isinstance(d, str) or not d for d in overlays):
+            return f"expected {frames} nonempty overlay digests"
     for key in COMPARE_GATES[workload]:
         value = numeric_metric(sample.get(key))
         if value is None or value < 0:
@@ -778,6 +782,10 @@ def compare_parity(reference: dict[str, Any], sample: dict[str, Any]) -> str | N
     for frame, (elm, actual) in enumerate(zip(reference["text_digests"], sample["text_digests"]), 1):
         if elm != actual:
             return f"frame {frame}: visible text digest differs"
+    if "overlay_digests" in reference and "overlay_digests" in sample:
+        for frame, (elm, actual) in enumerate(zip(reference["overlay_digests"], sample["overlay_digests"]), 1):
+            if elm != actual:
+                return f"frame {frame}: text overlay digest differs"
     for frame, (elm, actual) in enumerate(zip(reference["node_counts"], sample["node_counts"]), 1):
         if abs(elm - actual) * 100 > elm * 5:
             return f"frame {frame}: {actual} scene nodes vs {elm} in Elm (limit 5%)"

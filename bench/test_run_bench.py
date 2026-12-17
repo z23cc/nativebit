@@ -99,6 +99,7 @@ def compare_sample(workload: str, **metrics: float) -> dict[str, Any]:
         "accepted": frames,
         "node_counts": [100] * frames,
         "text_digests": [f"text-{frame}" for frame in range(frames)],
+        "overlay_digests": [f"overlay-{frame}" for frame in range(frames)],
         "cpu_p95_ms": 10,
         "elapsed_p95_ms": 10,
         "cpu_p99_ms": 12,
@@ -242,6 +243,13 @@ class BenchCompareTests(unittest.TestCase):
                 self.assertEqual(signal["status"], "fail")
                 self.assertFalse(signal["hard_gates"][metric]["pass"])
                 self.assertTrue(signal["gates"]["elapsed_p95_ms"]["pass"])
+
+    def test_editor_overlay_mismatch_invalidates_identical_scene_summaries(self) -> None:
+        samples = compare_samples("W5")
+        samples["signal"][1]["overlay_digests"][0] = "caret-missing"
+        signal = run_bench.compare_verdict("W5", samples, 3)["signal"]
+        self.assertEqual(signal["status"], "invalid")
+        self.assertEqual(signal["errors"], ["round 2: frame 1: text overlay digest differs"])
 
     def test_compare_sample_timeout_invalidates_round(self) -> None:
         with patch.object(run_bench.subprocess, "run", side_effect=subprocess.TimeoutExpired("bench_gate", 120)) as run:

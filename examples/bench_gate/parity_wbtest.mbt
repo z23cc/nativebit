@@ -1,18 +1,28 @@
 ///|
-fn deterministic_fixtures(workload : Workload) -> (BenchFixture, BenchFixture) {
-  let submit : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult = (
+fn deterministic_fixtures(
+  workload : Workload,
+  elm_submit~ : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult = (
     _,
     _,
-  ) => Accepted
+  ) => Accepted,
+  signal_submit~ : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult = (
+    _,
+    _,
+  ) => Accepted,
+) -> (BenchFixture, BenchFixture) {
   (
     elm_fixture(
       workload,
       @engine.DeterministicMetricsShaper::new(),
       @engine.DeterministicIconPort::new(),
       0U,
-      submit,
+      elm_submit,
     ),
-    signal_fixture(workload, @engine.DeterministicMetricsShaper::new(), submit),
+    signal_fixture(
+      workload,
+      @engine.DeterministicMetricsShaper::new(),
+      signal_submit,
+    ),
   )
 }
 

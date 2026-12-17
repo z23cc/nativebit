@@ -29,7 +29,8 @@ has uncommitted changes. An unavailable implementation has a null SHA.
 | `gpu_p50_ms`, `gpu_p95_ms`, `commit_complete_p95_ms` | GPU execution and commit-to-completion timing, collected after the CPU and wall clocks stop. |
 | `shape_calls`, `shape_cpu_total_ms`, `shape_wall_total_ms`, `shape_cpu_p95_ms`, `shape_cpu_pct`, `glyph_hits`, `glyph_misses` | CoreText timing and rendering cache counters after warmup. |
 | `node_counts`, `visible_text_counts`, `text_digests` | Live scene node count, visible text node count, and a digest of visible text, styling, and placement for each accepted sample. |
-| `nbfp_digests` | FNV-1a hashes of the submitted NBFP base packets in accepted sample order. Packet hashes are diagnostic only. |
+| `nbfp_digests` | FNV-1a hashes of the submitted NBFP base packets in accepted sample order. Full packet hashes are diagnostic only. |
+| `overlay_digests` | Editor frame digests of the decoded NBFP quad rectangles and colors in paint order. Compare requires the same digest in each corresponding W3, W5, and W6 frame. |
 
 Elm dispatches a message and Signal writes the cell's signal before running
 their usual frame and submit paths. Each renderer uses a 2160×1400 offscreen
@@ -71,9 +72,17 @@ under a composing field.
 | W6 | 145 or 157 nodes across scroll buckets. Root, field box and text, list and three nodes per mounted row. | Scroll elapsed p95. |
 
 The W6 record includes `discard_ime` and `marked_preserved`. Signal also
-reports `ime_l1a_l4_dispatches`. Compare requires zero discards, the exact
-marked string still active, and zero non-IME dispatches on Signal and TSX
-in each W6 round.
+reports `ime_l1a_l4_dispatches` and `ime_l1a_l4_dispatches_basis`. Compare
+requires zero discards, the exact marked string still active, and zero
+non-IME dispatches on Signal and TSX in each W6 round. W6 scrolls after
+starting composition and sends no further keys, so its key count is zero
+by construction. The `cmd-palette-ime` test delivers keys during live
+composition and verifies they do not leave IME.
+
+The editor scenes use the production Elm and Signal overlay paths. No other
+rectangles are painted in these fixtures. The overlay digest therefore covers
+the caret, selection, and marked underlines as submitted, including their
+pixel geometry, paint color, and order.
 
 The existing native benchmark CI step runs these deterministic Signal checks
 through the production key dispatcher.

@@ -42,11 +42,12 @@ fn[T : @engine.TextLayoutPort] signal_editor_fixture(
     initial=workload.field_seed(),
     multiline~,
   )
-  let field = driver
+  ignore(
+    driver
     .mount_text_field(
       scope,
       field_box,
-      @element.hash_key_str("bench/editor-text"),
+      editor_text_key,
       buffer,
       style={
         font_size_pt: @workloads.InputSize,
@@ -55,8 +56,8 @@ fn[T : @engine.TextLayoutPort] signal_editor_fixture(
       },
       layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
     )
-    .unwrap()
-  ignore(scene.set_text_target(field_box.id(), field.id()))
+    .unwrap(),
+  )
   let write_burst = if workload is W3 {
     mount_signal_log(root)
   } else {
@@ -92,28 +93,6 @@ fn[T : @engine.TextLayoutPort] signal_editor_fixture(
             ignore(scene.apply_scroll_request(list.id(), 0.0, offset))
           }
         _ => ()
-      }
-      if scene.focused_id() == field.id() {
-        // Signal's driver owns field edits. Materialize the common text overlay
-        // on the matching wrapper before the driver encodes the frame.
-        ignore(graph.flush())
-        if scene.needs_layout() {
-          scene.layout(width, height, shaper)
-          scene.clear_dirty(@engine.dirty_layout)
-        }
-        scene.clear_all_text_overlays()
-        ignore(
-          scene.apply_text_edit_overlay(
-            field_box.id(),
-            buffer.state(),
-            @engine.TextOverlayStyle::default(),
-            true,
-            false,
-            width,
-            height,
-            shaper,
-          ),
-        )
       }
       let result = match
         driver.begin_frame(width, height, scale, clear_color, shaper) {

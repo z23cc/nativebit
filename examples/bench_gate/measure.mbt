@@ -85,6 +85,22 @@ fn packet_digest(packet : FixedArray[Byte]) -> String {
 }
 
 ///|
+/// The minimal editor workloads have no painted boxes. Their NBFP quads
+/// carry the caret, selection, and marked underlines, in paint order.
+fn editor_overlay_digest(
+  packet : FixedArray[Byte],
+) -> String raise @engine.PacketDecodeError {
+  let decoded = @engine.decode_packet(packet)
+  let quads = StringBuilder()
+  for quad in decoded.quads {
+    quads.write_string(
+      "\{quad.x},\{quad.y},\{quad.w},\{quad.h},\{quad.fill.to_uint()};",
+    )
+  }
+  @element.hash_key_str(quads.to_string()).to_string(radix=16)
+}
+
+///|
 fn elapsed_ns(start : UInt64, end : UInt64) -> UInt64 {
   if end >= start {
     end - start
@@ -116,7 +132,7 @@ fn measure(
   target : @macos_host.OffscreenTarget,
   fixture : BenchFixture,
   last_packet : () -> FixedArray[Byte],
-) -> Json raise @engine.PacketError {
+) -> Json raise {
   let warmup = workload.warmup()
   let frames = workload.frames()
   let (width, height) = workload.viewport()
@@ -137,6 +153,8 @@ fn measure(
   let shape = Array(capacity=frames)
   let summaries = Array(capacity=frames)
   let packet_digests = Array(capacity=frames)
+  let editor = workload is (W3 | W5 | W6)
+  let overlay_digests = Array(capacity=if editor { frames } else { 0 })
   let mut shape_prev = 0UL
   let mut cpu_total = 0UL
   for i in 0..<frames {
@@ -162,7 +180,11 @@ fn measure(
     }
     if result is Some(Accepted) {
       summaries.push(summarize_frame(fixture.scene, width~, height~))
-      packet_digests.push(packet_digest(last_packet()))
+      let packet = last_packet()
+      packet_digests.push(packet_digest(packet))
+      if editor {
+        overlay_digests.push(editor_overlay_digest(packet))
+      }
     }
     now_ns += interval
   }
@@ -224,11 +246,17 @@ fn measure(
       summaries.map(frame => Json::string(frame.text_digest)),
     ),
   }
+  if editor && report is Object(fields) {
+    fields["overlay_digests"] = Json::array(overlay_digests.map(Json::string))
+  }
   if ime is Some(stats) && report is Object(fields) {
     fields["discard_ime"] = Json::number(stats.discard.to_double())
     fields["marked_preserved"] = Json::boolean(stats.preserved)
     if stats.dispatches is Some(count) {
       fields["ime_l1a_l4_dispatches"] = Json::number(count.to_double())
+      fields["ime_l1a_l4_dispatches_basis"] = Json::string(
+        "W6 scroll only after setup; routed keys are tested by cmd-palette-ime",
+      )
     }
   }
   report

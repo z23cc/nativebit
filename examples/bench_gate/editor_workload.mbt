@@ -9,6 +9,9 @@ priv struct BenchIme {
 let field_key : UInt64 = @element.hash_key_str("bench/editor")
 
 ///|
+let editor_text_key : UInt64 = @element.hash_key_str("bench/editor-text")
+
+///|
 let log_key : UInt64 = @element.hash_key_str("bench/log")
 
 ///|

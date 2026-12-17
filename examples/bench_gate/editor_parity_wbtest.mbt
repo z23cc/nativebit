@@ -4,7 +4,19 @@ fn exercise_editor_frames(
   nodes : Array[Int32],
   visible : Int32,
 ) -> Unit raise {
-  let (elm, signal) = deterministic_fixtures(workload)
+  let mut elm_packet : FixedArray[Byte] = []
+  let mut signal_packet : FixedArray[Byte] = []
+  let (elm, signal) = deterministic_fixtures(
+    workload,
+    elm_submit=(packet, _) => {
+      elm_packet = packet
+      Accepted
+    },
+    signal_submit=(packet, _) => {
+      signal_packet = packet
+      Accepted
+    },
+  )
   defer (elm.dispose)()
   defer (signal.dispose)()
   let (width, height) = workload.viewport()
@@ -26,6 +38,12 @@ fn exercise_editor_frames(
       assert_eq(a.visible_texts, visible, msg~)
       assert_eq(b.visible_texts, visible, msg~)
       assert_eq(b.text_digest, a.text_digest, msg~)
+      assert_true(!@engine.decode_packet(elm_packet).quads.is_empty(), msg~)
+      assert_eq(
+        editor_overlay_digest(signal_packet),
+        editor_overlay_digest(elm_packet),
+        msg~,
+      )
       assert_true(a.text_digest != prior_digest, msg~)
       prior_digest = a.text_digest
     }
@@ -71,9 +89,7 @@ fn check_editor_parity_counterexample(workload : Workload) -> Unit raise {
     summarize_frame(signal.scene, width~, height~).text_digest,
     expected.text_digest,
   )
-  let field = signal.scene.text_slot_of(
-    signal.scene.find_unique_by_key(field_key),
-  )
+  let field = signal.scene.find_unique_by_key(editor_text_key)
   let (text, style) = signal.scene.text_of(field).unwrap()
   assert_true(
     signal.scene.set_text_style(field, {
@@ -101,4 +117,42 @@ test "W5 rejects otherwise identical frames after a Signal field color change" {
 ///|
 test "W6 rejects otherwise identical frames after a Signal field color change" {
   check_editor_parity_counterexample(W6)
+}
+
+///|
+test "W6 parity rejects a frame with the caret and marked underline removed" {
+  let mut elm_packet : FixedArray[Byte] = []
+  let mut signal_packet : FixedArray[Byte] = []
+  let (elm, signal) = deterministic_fixtures(
+    W6,
+    elm_submit=(packet, _) => {
+      elm_packet = packet
+      Accepted
+    },
+    signal_submit=(packet, _) => {
+      signal_packet = packet
+      Accepted
+    },
+  )
+  defer (elm.dispose)()
+  defer (signal.dispose)()
+  for index in 0..<=Workload::warmup(W6) {
+    let t = 1_000_000_000UL + index.to_uint64() * W6.interval()
+    let input = W6.input(index)
+    ignore((elm.step)(input, t))
+    ignore((signal.step)(input, t))
+  }
+  let (width, height) = W6.viewport()
+  let before = summarize_frame(signal.scene, width~, height~)
+  let with_overlay = editor_overlay_digest(elm_packet)
+  assert_eq(editor_overlay_digest(signal_packet), with_overlay)
+  assert_eq(@engine.decode_packet(signal_packet).quads.length(), 2)
+
+  signal.scene.clear_all_text_overlays()
+  let after = summarize_frame(signal.scene, width~, height~)
+  let packet = signal.scene.encode(width, height, scale, clear_color)
+  assert_eq(after.nodes, before.nodes)
+  assert_eq(after.text_digest, before.text_digest)
+  assert_eq(@engine.decode_packet(packet).quads, [])
+  assert_true(editor_overlay_digest(packet) != with_overlay)
 }

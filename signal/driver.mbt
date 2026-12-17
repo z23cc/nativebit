@@ -139,7 +139,7 @@ pub struct SceneDriver {
   priv mut ime_session : UInt32
   /// Packed id of the field that owns the IME, `0` for none.
   priv mut ime_owner : UInt64
-  priv mut overlay_edit : (@engine.StableId, @engine.TextEditState)?
+  priv mut overlay_revision : (UInt32, Int32, Int32)?
   priv mut staged_caret : (UInt32, @engine.CaretGeometry)?
   priv mut accepted_caret : (UInt32, @engine.CaretGeometry)?
   /// Roots of hidden subtrees: nothing under them takes focus or input.
@@ -196,7 +196,7 @@ pub fn SceneDriver::new(
     scroll_converges: 0,
     ime_session: 1U,
     ime_owner: 0UL,
-    overlay_edit: None,
+    overlay_revision: None,
     staged_caret: None,
     accepted_caret: None,
     hidden: Map([]),
@@ -472,7 +472,13 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     self.run_layout(shaper)
   }
   let next_overlay = self.focused_overlay_edit()
-  let auto_reveal = self.overlay_edit != next_overlay
+  // Like Elm's edit generation, preserve reveal on a batch of edits that
+  // returns the caret to its old state. The session detects a new focus owner.
+  let revision = next_overlay.map(overlay => {
+    let (_, edit, version) = overlay
+    (self.ime_session, version, edit.focus)
+  })
+  let auto_reveal = self.overlay_revision != revision
   // Skip a frame that settled to nothing.
   //
   // `element::Runtime` gets away with testing `dirty_paint | dirty_scroll`
@@ -509,7 +515,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     return Unchanged
   }
   self.scene.clear_dirty(@engine.dirty_view)
-  if next_overlay is Some((id, edit)) {
+  if next_overlay is Some((id, edit, _)) {
     self.scene.clear_all_text_overlays()
     let style = @engine.TextOverlayStyle::default()
     let mut caret = self.scene.apply_text_edit_overlay(
@@ -536,12 +542,12 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     }
     self.staged_caret = caret.map(value => (self.ime_session, value))
   } else {
-    if self.overlay_edit is Some(_) {
+    if self.overlay_revision is Some(_) {
       self.scene.clear_all_text_overlays()
     }
     self.staged_caret = None
   }
-  self.overlay_edit = next_overlay
+  self.overlay_revision = revision
   let packet : FixedArray[Byte]? = Some(
     self.scene.encode(viewport_w, viewport_h, scale, clear_color),
   ) catch {

@@ -1221,22 +1221,27 @@ pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
 ///|
 fn SceneDriver::focused_overlay_edit(
   self : SceneDriver,
-) -> (@engine.StableId, @engine.TextEditState)? {
+) -> (@engine.StableId, @engine.TextEditState, Int32)? {
   let field = self.input_focus()
   guard field.is_present() &&
     self.scene.is_node_interactive_in_stack(field) &&
     self.fields.get(pack_id(field)) is Some(entry) else {
     return None
   }
-  let edit = match entry {
-    Plain(buffer, _) => buffer.state()
+  let (edit, revision) = match entry {
+    Plain(buffer, _) => (buffer.state(), buffer.version.peek())
     Secret(buffer, _) => {
       guard self.scene.text_of(field) is Some((mask, _)) else { return None }
       let caret = buffer.caret()
-      { ..@engine.TextEditState::new(text=mask), anchor: caret, focus: caret, }
+      let state = {
+        ..@engine.TextEditState::new(text=mask),
+        anchor: caret,
+        focus: caret,
+      }
+      (state, buffer.version.peek())
     }
   }
-  Some((field, edit))
+  Some((field, edit, revision))
 }
 
 ///|

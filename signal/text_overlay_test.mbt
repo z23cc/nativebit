@@ -84,3 +84,42 @@ test "production field paints caret selection and marked underline, and commits 
   assert_eq(field_packet_quads(driver), [])
   assert_true(driver.ime_caret_rect() is None)
 }
+
+///|
+test "production field reveals after a batch of edits returns to its prior caret" {
+  let (_, driver) = sig_driver()
+  let scene = driver.scene()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = root.scope()
+  let buffer = @signal.TextBuffer::new(scope, initial="abcdefghijklmnop")
+  let field = driver
+    .mount_text_field(
+      scope,
+      root,
+      2UL,
+      buffer,
+      style={ ..@engine.TextStyle::default(), wrap: false, },
+      layout=@engine.LayoutStyle::default().with_w(Pt(25.0)).with_h(Pt(25.0)),
+    )
+    .unwrap()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_true(driver.frame(shaper) is Staged(_))
+  let revealed = scene.scroll_offset_d(field.id()).unwrap()
+  assert_true(revealed.0 > 0.0)
+  assert_true(scene.apply_scroll_request(field.id(), 0.0, 0.0))
+  assert_true(driver.frame(shaper) is Staged(_))
+  assert_eq(scene.scroll_offset_d(field.id()), Some((0.0, 0.0)))
+
+  assert_eq(
+    driver.push_key(@signal.KeyInput::selector(@engine.sel_move_left)),
+    L1,
+  )
+  assert_eq(
+    driver.push_key(@signal.KeyInput::selector(@engine.sel_move_right)),
+    L1,
+  )
+  assert_true(driver.frame(shaper) is Staged(_))
+  assert_eq(scene.scroll_offset_d(field.id()), Some(revealed))
+}

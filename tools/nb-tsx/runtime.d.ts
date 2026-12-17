@@ -149,6 +149,7 @@ declare module "@nativebit/tsx" {
   }): JSX.Element;
   export function SecretField<N extends OpName>(props: FieldProps<N> & {
     pointer: WriteOnlyPointer<NoInfer<N>>;
+    styleId?: number;
   }): JSX.Element;
 }
 

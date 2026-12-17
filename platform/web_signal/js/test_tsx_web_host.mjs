@@ -82,6 +82,7 @@ function headlessImports() {
       sync_ime_geometry() {},
       discard_ime: session => discarded.push(session),
       clipboard_write: text => copied.push(text),
+      command_copy: () => 2,
       ax_stage_value: (rev, lo, hi, value) => staged.set(`${rev}/${hi}:${lo}`, value),
       publish_ax_snapshot(packed, len) {
         const packet = decodeAx(unpackU16Bytes(packed, len), 5);
@@ -727,6 +728,55 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         ["before hook after recoverable error", null], ["after hook", null]] });
     assert.deepEqual(browserRequests, [["Bearer browser-token", undefined],
       ["Bearer browser-token", "browser-cursor"]]);
+    if (playwright) {
+      const { chromium, webkit } = await import(pathToFileURL(playwright));
+      for (const engine of [chromium, webkit]) {
+        const browser = await engine.launch(engine === chromium ? { executablePath: process.env.CHROME_PATH } : {});
+        try {
+          const page = await browser.newPage();
+          await page.goto(url);
+          const point = await page.evaluate(async () => {
+            const { startTsxApp } = await import("/platform/web_signal/js/nb_tsx_web_host.mjs");
+            const { default: app } = await import("/bundle.mjs");
+            const templatesJson = await (await fetch("/templates.json")).text();
+            const canvas = document.querySelector("canvas"), mirror = document.querySelector("#mirror");
+            canvas.style.height = "680px";
+            const dispatch = app.dispatch;
+            let inPointerUp = false;
+            const writes = [];
+            window.addEventListener("pointerup", event => { inPointerUp = event.isTrusted; }, true);
+            window.addEventListener("pointerup", () => { inPointerUp = false; });
+            const clipboard = navigator.clipboard;
+            const writeText = clipboard.writeText.bind(clipboard);
+            clipboard.writeText = text => {
+              writes.push([inPointerUp, text]);
+              return writeText(text);
+            };
+            app.dispatch = (...args) => {
+              const rc = dispatch(...args);
+              if (rc === 0 && args[0] === "copy_text") session.exports.smoke_copy();
+              return rc;
+            };
+            const session = await startTsxApp(canvas, mirror, "/smoke.wasm", { app, templatesJson });
+            window.copyProbe = () => ({ writes, result: session.exports.smoke_copied() });
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            const point = session.exports.smoke_copy_point();
+            if (!point) throw new Error("Copy button was not drawn");
+            const [x, y] = point.split(",").map(Number);
+            const rect = canvas.getBoundingClientRect();
+            return [rect.left + x, rect.top + y];
+          });
+          await page.mouse.click(...point);
+          await page.waitForFunction(() => window.copyProbe().result !== -1);
+          assert.deepEqual(await page.evaluate(() => window.copyProbe()), {
+            writes: [[true, "nativebit clipboard probe"]], result: 1,
+          });
+          console.log(`TSX_CLIPBOARD_PASS (${engine.name()}, trusted pointerup, write accepted)`);
+        } finally {
+          await browser.close();
+        }
+      }
+    }
   });
   console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v5 DOM, fetch-SSE, step hooks and idle rAF)`);
 }

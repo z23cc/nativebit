@@ -406,3 +406,59 @@ test "style 0 applies to a field that asks for it and leaves the others alone" {
   assert_eq(font(0), @engine.TextStyle::default().font_size_pt)
   assert_eq(font(1), 19.0)
 }
+
+///|
+test "composition belongs to the backend form of the live focused field" {
+  let forms = RecordingForms::new()
+  let (host, bundle) = fixture(forms~)
+  defer host.close() |> ignore
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let scope = host.root_scope()
+  let first = host.nb_rt_open_form("update", "rev", "{}")
+  let second = host.nb_rt_open_form("update", "rev", "{}")
+  let second_scope = host.nb_rt_scope_child(scope)
+  assert_true(
+    host.nb_rt_bind_field(scope, host.root_node(), first, "/title", 1) > 0,
+  )
+  assert_true(
+    host.nb_rt_bind_field(second_scope, host.root_node(), second, "/title", 1) >
+    0,
+  )
+  let driver = host.driver()
+  let root = driver.root().unwrap()
+  let search_buffer = @signal.TextBuffer::new(root.scope(), initial="search")
+  let search = driver
+    .mount_text_field(root.scope(), root, 17UL, search_buffer)
+    .unwrap()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let scene = driver.scene()
+  let children = scene.children_ids(root.id())
+  let focus = node => {
+    let r = scene.abs_rect(node).unwrap()
+    click_at(driver, r.x + 1.0, r.y + 1.0)
+    assert_eq(scene.focused_id(), node)
+  }
+  assert_eq(host.composing_form(), None)
+  focus(children[0])
+  assert_true(driver.push_ime_marked("ni", session=driver.ime_session()))
+  assert_eq(host.composing_form(), Some(1))
+  focus(children[1])
+  assert_eq(host.composing_form(), None)
+  assert_true(driver.push_ime_marked("hao", session=driver.ime_session()))
+  assert_eq(host.composing_form(), Some(2))
+  assert_true(driver.push_ime_commit("好", session=driver.ime_session()))
+  assert_eq(host.composing_form(), None)
+  focus(search.id())
+  assert_true(driver.push_ime_marked("q", session=driver.ime_session()))
+  assert_eq(host.composing_form(), None)
+  focus(children[0])
+  assert_true(driver.push_ime_marked("ni", session=driver.ime_session()))
+  assert_true(driver.push_ime_unmark(session=driver.ime_session()))
+  assert_eq(host.composing_form(), None)
+  focus(children[1])
+  assert_true(driver.push_ime_marked("hao", session=driver.ime_session()))
+  assert_eq(host.nb_rt_scope_dispose(second_scope), 0)
+  assert_eq(host.composing_form(), None)
+}

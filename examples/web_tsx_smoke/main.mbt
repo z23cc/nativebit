@@ -35,6 +35,49 @@ pub fn nb_tsx_sync_input() -> Int32 {
 }
 
 ///|
+#export_name("nb_tsx_dispatch_activation")
+pub fn nb_tsx_dispatch_activation() -> Int32 {
+  driver.host().dispatch_activation("copy_text")
+}
+
+///|
+#export_name("nb_tsx_finish_copy")
+pub fn nb_tsx_finish_copy(id : Int32, code : Int32, generation : Int32) -> Unit {
+  driver.finish_copy(id, code, generation)
+}
+
+///|
+let copied : Ref[Int32] = Ref(-1)
+
+///|
+#export_name("smoke_copy")
+pub fn smoke_copy() -> Unit {
+  copied.val = -1
+  driver.copy_text("nativebit clipboard probe", success => {
+    copied.val = success.to_int()
+  })
+}
+
+///|
+#export_name("smoke_copied")
+pub fn smoke_copied() -> Int32 {
+  copied.val
+}
+
+///|
+#export_name("smoke_copy_point")
+pub fn smoke_copy_point() -> String {
+  let scene = driver.host().driver().scene()
+  for node in scene.children_ids(scene.root_id()) {
+    if scene.text_of(node) is Some(("Copy text", _)) &&
+      scene.presented_rect(node) is Some(rect) {
+      return "\{rect.x + rect.w / 2.0},\{rect.y + rect.h / 2.0}"
+    }
+  }
+  ""
+}
+
+///|
 #export_name("nb_tsx_step")
 pub fn nb_tsx_step(w : Float, h : Float, dpr : Float) -> Int32 {
   driver.step(w, h, dpr)

@@ -15,6 +15,8 @@ pub struct SignalWebDriver {
   priv ax_encoder : ((@signal.SceneDriver) -> @host.AxEncodedPacket?)?
   priv clear_color : @nb.Color
   priv form_statuses : Map[Int32, String]
+  priv copies : Map[Int32, (Bool) -> Unit]
+  priv mut next_copy : Int32
   priv pending_pastes : Array[(UInt32, String)]
   priv mut accepting_ax : Bool
   priv host : @runtime_abi.RuntimeHost
@@ -44,6 +46,8 @@ pub fn SignalWebDriver::new(
     ax_encoder,
     clear_color,
     form_statuses: {},
+    copies: {},
+    next_copy: 0,
     pending_pastes: [],
     accepting_ax: false,
     shaper: @web.WebTextShaper::new(),
@@ -541,6 +545,7 @@ pub fn SignalWebDriver::dispose(self : SignalWebDriver) -> Int32 {
   let disposed = if scope > 0 { self.host.dispose(scope) } else { 0 }
   let closed = self.host.close()
   self.form_statuses.clear()
+  self.copies.clear()
   self.pending_pastes.clear()
   // No shapes survive the final presentation epoch.
   self.shaper.request_reshape()

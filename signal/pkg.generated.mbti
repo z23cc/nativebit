@@ -218,6 +218,7 @@ pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host.AxEncodedPacket?
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn SceneDriver::graph(Self) -> Graph
+pub fn SceneDriver::has_pending_action(Self, (HostAction) -> Bool) -> Bool
 pub fn SceneDriver::has_proposal(Self) -> Bool
 pub fn SceneDriver::held_frames(Self) -> Int32
 pub fn SceneDriver::ime_caret_rect(Self) -> (Int32, @nativebit.Rect)?
@@ -310,6 +311,14 @@ pub fn[T : Eq] Signal::set_if_changed(Self[T], T) -> Bool
 pub fn[T] Signal::subscriber_count(Self[T]) -> Int32
 pub fn[T] Signal::update(Self[T], (T) -> T) -> Unit
 pub fn[T] Signal::writes(Self[T]) -> Int32
+
+pub struct StyleRegistry[T] {
+  // private fields
+}
+pub fn[T] StyleRegistry::get(Self[T], Int32) -> T?
+pub fn[T] StyleRegistry::new(Scope) -> Self[T]
+pub fn[T] StyleRegistry::peek(Self[T], Int32) -> T?
+pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
 
 pub struct TextBuffer {
   // private fields

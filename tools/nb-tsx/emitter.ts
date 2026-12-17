@@ -196,10 +196,12 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
       if (widget && !widgets.has(literal(widget.value) as string)) {
         parser.fail(widget.start, 102, `widget must be one of ${[...widgets].join(", ")} as a string literal`);
       }
+    }
+    if (tag === "Field" || tag === "SecretField") {
       const style = node.props.find((item) => item.name === "styleId");
       const id = style && literal(style.value);
       if (style && !(typeof id === "number" && Number.isInteger(id) && id >= 0 && id <= 0x7fffffff)) {
-        parser.fail(style.start, 102, "a Field styleId must be an integer literal from 0 to 2147483647");
+        parser.fail(style.start, 102, `a ${tag} styleId must be an integer literal from 0 to 2147483647`);
       }
     }
     for (const child of node.children) {

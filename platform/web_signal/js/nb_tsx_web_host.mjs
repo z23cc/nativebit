@@ -1,7 +1,7 @@
 import { createMirror } from "../../web/js/nb_aria_mirror.mjs";
 import { createRenderer } from "../../web/js/nb_canvas_renderer.mjs";
 import { connectFetchSse } from "./nb_fetch_sse.mjs";
-import { createInput } from "../../web/js/nb_input_ime.mjs";
+import { createInput, startClipboardWrite } from "../../web/js/nb_input_ime.mjs";
 import { createShaper } from "../../web/js/nb_text_shaper.mjs";
 
 const importFallbacks = {
@@ -176,6 +176,10 @@ export async function instantiateTsxApp(bytes, {
     mount: (primaryMod = 2) => enter(() => exports.nb_tsx_mount(templatesJson, primaryMod)),
     syncInput: typeof exports.nb_tsx_sync_input === "function"
       ? () => enter(() => exports.nb_tsx_sync_input()) : undefined,
+    dispatchActivation: typeof exports.nb_tsx_dispatch_activation === "function"
+      ? () => enter(() => exports.nb_tsx_dispatch_activation()) : undefined,
+    finishCopy: typeof exports.nb_tsx_finish_copy === "function"
+      ? (id, code, generation) => enter(() => exports.nb_tsx_finish_copy(id, code, generation)) : undefined,
     step: (width, height, scale = 1) => enter(() => exports.nb_tsx_step(width, height, scale)),
     push(name, ...args) {
       return enter(() => {
@@ -231,7 +235,14 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
     if (name === "nb_wb_push_scroll") args[7] = now();
     if (name === "nb_wb_push_ax_action") args.splice(1, 1);
     // A key push returns its tier, so the input layer can claim a keymap hit.
-    return session.push(name.slice("nb_wb_".length), ...args);
+    const result = session.push(name.slice("nb_wb_".length), ...args);
+    if ((name === "nb_wb_push_pointer" && args[2] === 2) ||
+        (name === "nb_wb_push_ax_action" && args[0] === 1) ||
+        (name === "nb_wb_push_key" && args[2] === 0)) {
+      const rc = session.dispatchActivation?.();
+      if (rc < 0) reportError(Object.assign(new Error("TSX activation refused (" + rc + ")"), { code: rc }));
+    }
+    return result;
   };
   function wake() {
     if (disposed || pending) return;
@@ -330,6 +341,14 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
       imports: {
         ...shaper.imports, ...renderer.imports, ...input.imports,
         publish_ax_snapshot: ax.publish_ax_snapshot, ax_stage_value: ax.ax_stage_value,
+        command_copy(id, _, text, generation) {
+          if (disposed || !session?.finishCopy) return 2;
+          return startClipboardWrite(view.navigator, text, code => {
+            if (disposed) return;
+            session.finishCopy(id, code, generation);
+            wake();
+          });
+        },
       },
     });
     input.setFocusSync(session.syncInput);

@@ -60,7 +60,7 @@ export function TaskDeskSlice() {
         <Field<"tasks_update"> form="edit_task" pointer="/priority" widget="stepper" />
         <Field<"tasks_update"> form="edit_task" pointer="/needs_review" widget="checkbox" />
         <Field<"tasks_update"> form="edit_task" pointer="/title" widget="multiline" styleId={14} />
-        <SecretField<"tasks_update"> form="edit_task" pointer="/audit_note" />
+        <SecretField<"tasks_update"> form="edit_task" pointer="/audit_note" styleId={14} />
         <Button action="stress" label="100k" onAction={() => setStress100k(true)} />
         <Button action="submit_edit" label="Save Task" />
         <Show when="has_conflict">

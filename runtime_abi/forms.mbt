@@ -299,7 +299,7 @@ pub fn RuntimeHost::nb_rt_bind_field(
         node,
         is_text: true,
         text: "",
-        style_id: no_style,
+        style_id: node.scope().signal(no_style),
         visible: true,
         field: Some({
           form: form_h,
@@ -337,7 +337,7 @@ pub fn RuntimeHost::nb_rt_bind_field(
       node,
       is_text: true,
       text: "",
-      style_id: no_style,
+      style_id: node.scope().signal(no_style),
       visible: true,
       field: Some({
         form: form_h,
@@ -402,7 +402,7 @@ pub fn RuntimeHost::nb_rt_bind_secret_field(
       node,
       is_text: true,
       text: "",
-      style_id: no_style,
+      style_id: node.scope().signal(no_style),
       visible: true,
       field: Some({
         form: form_h,
@@ -525,6 +525,24 @@ fn RuntimeHost::sync_form(
     }
   }
   st
+}
+
+///|
+/// The backend form ID that owns the current marked input, if the focused
+/// field is still bound to an open form.
+pub fn RuntimeHost::composing_form(self : RuntimeHost) -> Int32? {
+  guard self.driver.ime_model() is Some({ marked_start, .. }) &&
+    marked_start >= 0 else {
+    return None
+  }
+  let focused = self.driver.scene().focused_id()
+  for _, node_h in self.field_by_key {
+    if self.node_rec(node_h) is Some({ node, field: Some(field), .. }) &&
+      node.id() == focused {
+      return self.form_rec(field.form).map(form => form.port_id)
+    }
+  }
+  None
 }
 
 ///|

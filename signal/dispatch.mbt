@@ -201,6 +201,15 @@ pub fn SceneDriver::ime_session(self : SceneDriver) -> UInt32 {
 }
 
 ///|
+/// Checks queued actions without consuming them or changing their order.
+pub fn SceneDriver::has_pending_action(
+  self : SceneDriver,
+  matches : (HostAction) -> Bool,
+) -> Bool {
+  self.outbox.iter().any(matches)
+}
+
+///|
 /// Takes every `HostAction` produced since the last call, in order.
 pub fn SceneDriver::take_actions(self : SceneDriver) -> Array[HostAction] {
   let out = self.outbox
@@ -560,7 +569,11 @@ fn SceneDriver::accepted_entry(
   self : SceneDriver,
   id : @engine.StableId,
 ) -> ActionEntry? {
-  if !id.is_present() {
+  if !id.is_present() ||
+    (
+      self.scene.is_valid(id) &&
+      (self.scene.control_flags_of(id) & @engine.ctrl_disabled) != 0U
+    ) {
     return None
   }
   self.accepted_actions.get(pack_id(id))

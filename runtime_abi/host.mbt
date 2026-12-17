@@ -85,7 +85,7 @@ priv struct NodeRec {
   node : @signal.NodeHandle
   is_text : Bool
   mut text : String
-  mut style_id : Int32
+  style_id : @signal.Signal[Int32]
   mut visible : Bool
   field : FieldRec?
   /// The latest click action registered on the node, or `0`.
@@ -147,7 +147,7 @@ pub struct RuntimeHost {
   priv config : HostConfig
   priv forms : &FormPort
   priv table : HandleTable[HostObj]
-  priv styles : Map[Int32, StyleSpec]
+  priv styles : @signal.StyleRegistry[StyleSpec]
   priv targets : Map[Int32, ActionTarget]
   priv field_by_key : Map[UInt64, Int32]
   priv open_forms : Array[Int32]
@@ -179,8 +179,8 @@ pub fn RuntimeHost::new(
   config : HostConfig,
   forms~ : &FormPort = NoForms::new(),
 ) -> RuntimeHost {
-  let styles : Map[Int32, StyleSpec] = Map([])
-  styles[0] = StyleSpec::default()
+  let styles = @signal.StyleRegistry::new(driver.root_scope())
+  styles.set(0, StyleSpec::default())
   {
     driver,
     config,
@@ -283,14 +283,30 @@ pub fn RuntimeHost::templates(self : RuntimeHost) -> RowTemplateTable? {
 }
 
 ///|
-/// Registers a style id script may use. Id `0` is the default style.
+/// Registers or replaces a style. Id `0` is the default style.
 pub fn RuntimeHost::register_style(
   self : RuntimeHost,
   id : Int32,
   spec : StyleSpec,
 ) -> Bool {
-  guard id >= 0 else { return false }
-  self.styles[id] = spec
+  guard id >= 0 && self.write_guard() == OK else { return false }
+  self.styles.set(id, spec)
+  true
+}
+
+///|
+/// Replaces a group of style IDs together, before any style binding runs.
+/// Existing nodes, fields and virtual rows keep their identity and state.
+pub fn RuntimeHost::register_styles(
+  self : RuntimeHost,
+  styles : Array[(Int32, StyleSpec)],
+) -> Bool {
+  guard self.write_guard() == OK && styles.iter().all(entry => entry.0 >= 0) else {
+    return false
+  }
+  for (id, spec) in styles {
+    self.styles.set(id, spec)
+  }
   true
 }
 
@@ -434,7 +450,7 @@ fn RuntimeHost::check_parent(
 
 ///|
 fn RuntimeHost::style(self : RuntimeHost, id : Int32) -> StyleSpec? {
-  self.styles.get(id)
+  self.styles.peek(id)
 }
 
 ///|
@@ -452,6 +468,9 @@ fn RuntimeHost::adopt(
   let h = self.table.alloc(obj, owner_h)
   if h > 0 {
     owner.owned.push(h)
+    if obj is NodeObj(rec) && rec.style_id.peek() != no_style {
+      self.bind_node_style(rec)
+    }
   }
   h
 }
@@ -498,8 +517,7 @@ fn hidden_layout(base : @engine.LayoutStyle) -> @engine.LayoutStyle {
 }
 
 ///|
-fn RuntimeHost::apply_style(self : RuntimeHost, rec : NodeRec) -> Unit {
-  let spec = self.style_or_default(rec.style_id)
+fn apply_style(rec : NodeRec, spec : StyleSpec) -> Unit {
   let layout = if rec.visible {
     spec.layout
   } else {
@@ -511,6 +529,13 @@ fn RuntimeHost::apply_style(self : RuntimeHost, rec : NodeRec) -> Unit {
   if rec.is_text {
     scene.set_text_style(rec.node.id(), spec.text) |> ignore
   }
+}
+
+///|
+fn RuntimeHost::bind_node_style(self : RuntimeHost, rec : NodeRec) -> Unit {
+  rec.node
+  .scope()
+  .effect(() => apply_style(rec, self.style_or_default(rec.style_id.get())))
 }
 
 // ---------------------------------------------------------------------------
@@ -588,7 +613,7 @@ pub fn RuntimeHost::nb_rt_create_box(
       node,
       is_text: false,
       text: "",
-      style_id,
+      style_id: node.scope().signal(style_id),
       visible: true,
       field: None,
       action_h: 0,
@@ -640,7 +665,7 @@ pub fn RuntimeHost::nb_rt_create_text(
       node,
       is_text: true,
       text,
-      style_id,
+      style_id: node.scope().signal(style_id),
       visible: true,
       field: None,
       action_h: 0,
@@ -682,10 +707,14 @@ pub fn RuntimeHost::nb_rt_set_style(
     return g
   }
   guard self.node_rec(node_h) is Some(rec) else { return ERR_STALE_HANDLE }
-  guard self.style(style_id) is Some(_) else { return ERR_INVALID_ARG }
-  if rec.style_id != style_id {
-    rec.style_id = style_id
-    self.apply_style(rec)
+  guard self.style(style_id) is Some(spec) else { return ERR_INVALID_ARG }
+  let previous = rec.style_id.peek()
+  if rec.style_id.set_if_changed(style_id) {
+    if previous == no_style {
+      self.bind_node_style(rec)
+    } else {
+      apply_style(rec, spec)
+    }
   }
   OK
 }
@@ -708,7 +737,10 @@ pub fn RuntimeHost::nb_rt_set_visible(
   let v = visible == 1
   if rec.visible != v {
     rec.visible = v
-    self.apply_style(rec)
+    apply_style(
+      rec,
+      self.style(rec.style_id.peek()).unwrap_or(StyleSpec::default()),
+    )
     // Collapsing the box hides it from paint and hit testing; the driver also
     // takes the subtree out of input, so a field in it that holds focus can
     // neither be typed into blind nor keep a composition.
@@ -760,6 +792,31 @@ pub fn RuntimeHost::nb_rt_register_action(
   self.targets[action_id] = Script(action_name, h)
   rec.action_h = h
   h
+}
+
+///|
+/// Enables a registered action or leaves it visible and disabled. The
+/// Scene's disabled flag gates pointer, keyboard and accessibility input.
+pub fn RuntimeHost::set_action_enabled(
+  self : RuntimeHost,
+  node_h : Int32,
+  enabled : Bool,
+) -> Int32 {
+  let g = self.write_guard()
+  if g != OK {
+    return g
+  }
+  guard self.node_rec(node_h) is Some(rec) else { return ERR_STALE_HANDLE }
+  guard rec.action_h > 0 else { return ERR_INVALID_ARG }
+  let scene = rec.node.scene()
+  let flags = scene.control_flags_of(rec.node.id())
+  let flags = if enabled {
+    flags & (0xFFFFFFFFU ^ @engine.ctrl_disabled)
+  } else {
+    flags | @engine.ctrl_disabled
+  }
+  scene.set_control_flags(rec.node.id(), flags) |> ignore
+  OK
 }
 
 ///|
@@ -853,15 +910,14 @@ fn RuntimeHost::render_row(
   action_id : Int32,
 ) -> Unit {
   let scene = row.scene()
-  let base = self.style_or_default(tpl.style_id).paint
-  let sel_paint = self.style_or_default(tpl.selected_style_id).paint
   row.bind_paint(() => {
     let k = row_key(source.get(), idx)
-    if !k.is_empty() && k == selected.get() {
-      sel_paint
+    let style = if !k.is_empty() && k == selected.get() {
+      tpl.selected_style_id
     } else {
-      base
+      tpl.style_id
     }
+    self.style_or_default(style).paint
   })
   let row_key_base = row.key()
   let inner = @signal.NodeHandle::box(
@@ -878,7 +934,7 @@ fn RuntimeHost::render_row(
   )
   row.append(inner) |> ignore
   for i, slot in tpl.slots {
-    let spec = self.style_or_default(slot.style_id)
+    let spec = self.style(slot.style_id).unwrap_or(StyleSpec::default())
     let t = @signal.NodeHandle::text(
       rsc,
       scene,
@@ -889,6 +945,14 @@ fn RuntimeHost::render_row(
       paint?=spec.paint,
     )
     t.bind_text(() => slot_text(source.get(), idx, slot))
+    t
+    .scope()
+    .effect(() => {
+      let spec = self.style_or_default(slot.style_id)
+      t.write_layout(spec.layout) |> ignore
+      scene.set_paint(t.id(), spec.paint) |> ignore
+      scene.set_text_style(t.id(), spec.text) |> ignore
+    })
     inner.append(t) |> ignore
   }
   if action_id > 0 {
@@ -1017,11 +1081,30 @@ pub fn RuntimeHost::text_handle_by_style(
   self : RuntimeHost,
   style_id : Int32,
 ) -> Int32? {
+  self.node_handle_by_style(style_id, is_text=true)
+}
+
+///|
+/// The live box mounted with `style_id`, following the same slot order as
+/// text discovery.
+pub fn RuntimeHost::box_handle_by_style(
+  self : RuntimeHost,
+  style_id : Int32,
+) -> Int32? {
+  self.node_handle_by_style(style_id, is_text=false)
+}
+
+///|
+fn RuntimeHost::node_handle_by_style(
+  self : RuntimeHost,
+  style_id : Int32,
+  is_text~ : Bool,
+) -> Int32? {
   self.table.find_live(obj => {
     obj is NodeObj(rec) &&
-    rec.is_text &&
+    rec.is_text == is_text &&
     rec.field is None &&
-    rec.style_id == style_id &&
+    rec.style_id.peek() == style_id &&
     rec.node.is_alive()
   })
 }
@@ -1091,6 +1174,28 @@ pub fn RuntimeHost::nb_rt_vlist_set_synthetic_count(
   }
   rec.source.set(Synthetic(count))
   OK
+}
+
+///|
+/// Resizes a mounted list from the host's layout, in logical points.
+pub fn RuntimeHost::set_vlist_viewport_height(
+  self : RuntimeHost,
+  list_h : Int32,
+  height : Double,
+) -> Int32 {
+  let g = self.write_guard()
+  if g != OK {
+    return g
+  }
+  guard self.list_rec(list_h) is Some(rec) else { return ERR_STALE_HANDLE }
+  guard height.is_finite() && height > 0.0 && height <= 100000.0 else {
+    return ERR_INVALID_ARG
+  }
+  if rec.list.set_viewport_h(height) {
+    OK
+  } else {
+    ERR_STALE_HANDLE
+  }
 }
 
 ///|
@@ -1317,7 +1422,7 @@ pub fn RuntimeHost::mount(self : RuntimeHost) -> Int32 {
       node,
       is_text: false,
       text: "",
-      style_id: no_style,
+      style_id: node.scope().signal(no_style),
       visible: true,
       field: None,
       action_h: 0,
@@ -1335,6 +1440,35 @@ pub fn RuntimeHost::mount(self : RuntimeHost) -> Int32 {
     return rc
   }
   OK
+}
+
+///|
+/// Dispatches the queued batch in order when it contains the named action.
+/// The web host uses this inside a trusted input event for an action that
+/// needs transient browser activation.
+pub fn RuntimeHost::dispatch_activation(
+  self : RuntimeHost,
+  name : String,
+) -> Int32 {
+  let pending = self.driver.has_pending_action(action => {
+    match action {
+      Invoke(id, _, _) =>
+        self.targets.get(id) is Some(Script(target, owner)) &&
+        target == name &&
+        self.table.is_live(owner)
+      Command(cmd, scope, slot) if scope == tsx_command_scope =>
+        self.targets.get(cmd.reinterpret_as_int())
+        is Some(Chord(target, h, node)) &&
+        target == name &&
+        self.chord_live(h, node, slot)
+      _ => false
+    }
+  })
+  if pending {
+    self.dispatch_pending()
+  } else {
+    0
+  }
 }
 
 ///|

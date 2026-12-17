@@ -151,6 +151,171 @@ test "load, mount, 100k-row scroll calls no script, and a row click dispatches i
 }
 
 ///|
+test "host viewport resize keeps the virtual list mounted and exposes more rows" {
+  let (host, bundle) = fixture()
+  let mut list = 0
+  bundle.on_mount = (host, scope, root) => {
+    list = host.nb_rt_mount_vlist(scope, root, 9, 0, "task_row", 88.0)
+    host.nb_rt_vlist_set_synthetic_count(list, 100)
+  }
+  assert_eq(host.load(bundle, task_templates), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let scene = host.driver().scene()
+  let node = scene.find_by_key(9UL)
+  let bounds = scene.abs_rect(node).unwrap()
+  assert_eq(bounds.h, 88.0)
+  assert_eq(host.set_vlist_viewport_height(list, 352.0), @runtime_abi.OK)
+  assert_eq(
+    host.set_vlist_viewport_height(list, 0.0),
+    @runtime_abi.ERR_INVALID_ARG,
+  )
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_eq(scene.find_by_key(9UL), node)
+  assert_eq(scene.abs_rect(node).unwrap().h, 352.0)
+  click_at(host.driver(), bounds.x + 10.0, bounds.y + 230.0)
+  assert_eq(host.dispatch_pending(), 1)
+  assert_eq(bundle.dispatched[0], ("select_task", "syn-5", host.generation()))
+  assert_eq(host.dispose(host.root_scope()), @runtime_abi.OK)
+  assert_eq(
+    host.set_vlist_viewport_height(list, 100.0),
+    @runtime_abi.ERR_STALE_HANDLE,
+  )
+}
+
+///|
+test "style replacement preserves a mounted field's draft and marked input" {
+  let forms = RecordingForms::new()
+  let (host, bundle) = fixture(forms~)
+  defer host.close() |> ignore
+  let light = @runtime_abi.StyleSpec::default()
+  let dark : @runtime_abi.StyleSpec = {
+    ..light,
+    text: { ..light.text, font_size_pt: 18.0, },
+  }
+  assert_true(host.register_style(4, light))
+  assert_eq(host.load(bundle, task_templates), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let scope = host.root_scope()
+  let root = host.root_node()
+  assert_true(host.nb_rt_create_text(scope, root, 3, 0, "Title", 4) > 0)
+  let form = host.nb_rt_open_form("update", "rev", "{}")
+  let field = host.nb_rt_bind_field(
+    scope,
+    root,
+    form,
+    "/title",
+    @runtime_abi.WIDGET_TEXT,
+  )
+  assert_eq(host.nb_rt_set_style(field, 4), @runtime_abi.OK)
+  let driver = host.driver()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let scene = driver.scene()
+  let title = scene.find_by_key(3UL)
+  let input = scene.children_ids(scene.root_id())[1]
+  let bounds = scene.abs_rect(input).unwrap()
+  click_at(driver, bounds.x + bounds.w - 1.0, bounds.y + 1.0)
+  assert_eq(scene.focused_id(), input)
+  assert_true(driver.push_key(@signal.KeyInput::text("draft")) is L1)
+  assert_eq(host.dispatch_pending(), 0)
+  let session = driver.ime_session()
+  assert_true(driver.push_ime_marked("ni", session~))
+  let ime = driver.ime_model().unwrap()
+  assert_true(ime.text.contains("draft") && ime.text.contains("ni"))
+  assert_false(host.register_styles([(4, dark), (-1, light)]))
+  assert_true(host.register_styles([(4, dark)]))
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_eq(scene.children_ids(scene.root_id())[1], input)
+  assert_eq(scene.focused_id(), input)
+  assert_eq(driver.ime_session(), session)
+  assert_eq(driver.ime_model().unwrap().text, ime.text)
+  assert_eq(scene.text_of(title).unwrap().1, dark.text)
+  assert_eq(scene.text_of(input).unwrap().1, dark.text)
+  assert_eq(bundle.calls.iter().filter(name => name == "mount").count(), 1)
+}
+
+///|
+test "style replacement updates visible virtual rows and rows materialized during scroll" {
+  let (host, bundle) = fixture()
+  defer host.close() |> ignore
+  bundle.on_mount = (host, scope, root) => {
+    let list = host.nb_rt_mount_vlist(scope, root, 9, 0, "task_row", 220.0)
+    host.nb_rt_vlist_set_synthetic_count(list, 1000)
+  }
+  assert_eq(host.load(bundle, task_templates), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let driver = host.driver()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let scene = driver.scene()
+  let list = scene.find_by_key(9UL)
+  let row_slot = () => {
+    let row = scene.children_ids(list)[0]
+    let content = scene.children_ids(row)[0]
+    scene.children_ids(content)[0]
+  }
+  let original_slot = row_slot()
+  let style = @runtime_abi.StyleSpec::default()
+  let updated : @runtime_abi.StyleSpec = {
+    ..style,
+    text: { ..style.text, font_size_pt: 18.0, },
+  }
+  assert_true(host.register_style(0, updated))
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_eq(row_slot(), original_slot)
+  let (original_text, text_style) = scene.text_of(original_slot).unwrap()
+  assert_eq(text_style, updated.text)
+  let bounds = scene.abs_rect(list).unwrap()
+  driver.push_scroll(bounds.x + 10.0, bounds.y + 10.0, 0.0, 900.0) |> ignore
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let (scrolled_text, scrolled_style) = scene.text_of(row_slot()).unwrap()
+  assert_true(scrolled_text != original_text)
+  assert_eq(scrolled_style, updated.text)
+}
+
+///|
+test "user activation dispatch selects the named action and keeps queued order" {
+  let (host, bundle) = fixture()
+  defer host.close() |> ignore
+  let mut copy = 0
+  bundle.on_mount = (host, scope, root) => {
+    for (key, action) in [(7, "first"), (8, "copy")] {
+      let button = host.nb_rt_create_text(scope, root, key, 0, action, 0)
+      host.nb_rt_register_action(scope, button, action) |> ignore
+      if action == "copy" {
+        copy = button
+      }
+    }
+    @runtime_abi.OK
+  }
+  assert_eq(host.load(bundle, task_templates), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let driver = host.driver()
+  let scene = driver.scene()
+  let click = (key : UInt64) => {
+    let bounds = scene.abs_rect(scene.find_by_key(key)).unwrap()
+    click_at(driver, bounds.x + 1.0, bounds.y + 1.0)
+  }
+  click(7UL)
+  assert_eq(host.dispatch_activation("copy"), 0)
+  assert_eq(bundle.dispatched, [])
+  click(8UL)
+  assert_eq(host.dispatch_activation("copy"), 2)
+  assert_eq(bundle.dispatched.map(action => action.0), ["first", "copy"])
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(host.set_action_enabled(copy, false), @runtime_abi.OK)
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  click(8UL)
+  assert_eq(host.dispatch_activation("copy"), 0)
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(bundle.dispatched.length(), 2)
+}
+
+///|
 fn click_at(driver : @signal.SceneDriver, x : Float, y : Float) -> Unit {
   driver.push_pointer(x, y, Down)
   driver.push_pointer(x, y, Up)

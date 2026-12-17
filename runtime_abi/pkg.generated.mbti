@@ -138,10 +138,13 @@ pub fn RowTemplateTable::find(Self, String) -> RowTemplate?
 pub struct RuntimeHost {
   // private fields
 }
+pub fn RuntimeHost::box_handle_by_style(Self, Int32) -> Int32?
 pub fn RuntimeHost::bundle_calls(Self) -> Int32
 pub fn RuntimeHost::bundle_errors(Self) -> (Int32, Int32)
 pub fn RuntimeHost::close(Self) -> Int32
+pub fn RuntimeHost::composing_form(Self) -> Int32?
 pub fn RuntimeHost::contract_meta_json(Self) -> String
+pub fn RuntimeHost::dispatch_activation(Self, String) -> Int32
 pub fn RuntimeHost::dispatch_pending(Self) -> Int32
 pub fn RuntimeHost::dispose(Self, Int32) -> Int32
 pub fn RuntimeHost::drain(Self, Int32) -> Int32
@@ -176,8 +179,11 @@ pub fn RuntimeHost::nb_rt_vlist_set_synthetic_count(Self, Int32, Int32) -> Int32
 pub fn RuntimeHost::needs_frame(Self) -> Bool
 pub fn RuntimeHost::new(@signal.SceneDriver, HostConfig, forms? : &FormPort) -> Self
 pub fn RuntimeHost::register_style(Self, Int32, StyleSpec) -> Bool
+pub fn RuntimeHost::register_styles(Self, Array[(Int32, StyleSpec)]) -> Bool
 pub fn RuntimeHost::root_node(Self) -> Int32
 pub fn RuntimeHost::root_scope(Self) -> Int32
+pub fn RuntimeHost::set_action_enabled(Self, Int32, Bool) -> Int32
+pub fn RuntimeHost::set_vlist_viewport_height(Self, Int32, Double) -> Int32
 pub fn RuntimeHost::stale_drops(Self) -> Int32
 pub fn RuntimeHost::state(Self) -> HostState
 pub fn RuntimeHost::sync_forms(Self) -> Unit

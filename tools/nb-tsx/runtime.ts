@@ -392,9 +392,11 @@ function mountTree(child: Child, root: number, parent: number, tables: Tables) {
       if (props.styleId !== undefined) check(host.nb_rt_set_style(field, props.styleId as number));
       return;
     }
-    case "SecretField":
-      handle(host.nb_rt_bind_secret_field(root, parent, fieldForm(scope, props).handle, props.pointer!));
+    case "SecretField": {
+      const field = handle(host.nb_rt_bind_secret_field(root, parent, fieldForm(scope, props).handle, props.pointer!));
+      if (props.styleId !== undefined) check(host.nb_rt_set_style(field, props.styleId as number));
       return;
+    }
     case "Keymap": {
       // Binds to the enclosing node; a top-level Keymap binds to the mount
       // root, the only node its chords reach while nothing has focus.

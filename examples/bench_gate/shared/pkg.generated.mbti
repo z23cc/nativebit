@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "z23cc/nativebit/examples/web_bench_common"
+package "z23cc/nativebit/examples/bench_gate/shared"
 
 import {
   "z23cc/nativebit",
@@ -7,8 +7,6 @@ import {
 }
 
 // Values
-pub let bench_scale : Float
-
 pub let cell_height : Float
 
 pub fn cell_key(Int32, Int32) -> UInt64
@@ -25,7 +23,7 @@ pub let field_color : @nativebit.Color
 
 pub let field_key : UInt64
 
-pub fn frame_parity_json(@engine.Scene, Workload, String, Int32) -> String
+pub fn frame_parity_json(@engine.Scene, Workload, String, Int32) -> String raise @engine.PacketDecodeError
 
 pub let grid_columns : Int32
 
@@ -53,7 +51,9 @@ pub fn packet_digest(FixedArray[Byte]) -> String
 
 pub let root_key : UInt64
 
-pub fn summarize_frame(@engine.Scene, width? : Float, height? : Float, scale? : Float) -> FrameSummary
+pub let scale : Float
+
+pub fn summarize_frame(@engine.Scene, width? : Float, height? : Float) -> FrameSummary
 
 pub fn unpack_u16_bytes(String, Int32) -> FixedArray[Byte]
 
@@ -78,7 +78,7 @@ pub(all) enum BenchInput {
   Compose
 }
 
-pub struct FrameSummary {
+pub(all) struct FrameSummary {
   nodes : Int32
   text_digest : String
   visible_texts : Int32

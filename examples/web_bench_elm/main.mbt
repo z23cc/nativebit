@@ -199,6 +199,9 @@ let driver : @web.WebDriver[ElmBenchState, ElmBenchMsg] = @web.WebDriver::new()
 let current_workload : Ref[@common.Workload?] = Ref(None)
 
 ///|
+let pending_input : Ref[@common.BenchInput?] = Ref(None)
+
+///|
 #export_name("nb_wb_protocol_version")
 pub fn nb_wb_protocol_version(index : Int32) -> Int32 {
   driver.protocol_version(index)
@@ -231,6 +234,7 @@ pub fn nb_wb_debug_stat(kind : Int32) -> Int32 {
 #export_name("nb_wb_dispose")
 pub fn nb_wb_dispose() -> Int32 {
   current_workload.val = None
+  pending_input.val = None
   driver.dispose()
 }
 
@@ -388,13 +392,28 @@ pub fn bench_meta_json() -> String {
 }
 
 ///|
+#export_name("bench_prepare_step")
+pub fn bench_prepare_step(step_index : Int32) -> Int32 {
+  guard current_workload.val is Some(workload) else { return -10 }
+  pending_input.val = Some(workload.input(step_index))
+  0
+}
+
+///|
 #export_name("bench_step")
 pub fn bench_step(step_index : Int32, now_ms : Double) -> Int32 {
   guard current_workload.val is Some(workload) else { return -10 }
   guard driver.runtime() is Some(rt) else { return -11 }
+  let input = match pending_input.val {
+    Some(prepared) => {
+      pending_input.val = None
+      prepared
+    }
+    None => workload.input(step_index)
+  }
   let before = driver.stat(0)
   let (width, height) = workload.viewport()
-  match workload.input(step_index) {
+  match input {
     Scroll(y) => rt.request_scroll(@common.list_key, 0.0, y)
     ChangeCell(index, value) =>
       ignore(driver.post_message(CellEdit(index, value)))
@@ -421,7 +440,7 @@ pub fn bench_step(step_index : Int32, now_ms : Double) -> Int32 {
         0,
       )
   }
-  let rc = driver.step(now_ms, width, height, @common.bench_scale)
+  let rc = driver.step(now_ms, width, height, @common.scale)
   if rc < 0 {
     return rc
   }
@@ -437,7 +456,9 @@ pub fn bench_step(step_index : Int32, now_ms : Double) -> Int32 {
 pub fn bench_frame_parity_json(packed : String, len : Int32) -> String {
   guard current_workload.val is Some(workload) else { return "null" }
   guard driver.runtime() is Some(rt) else { return "null" }
-  @common.frame_parity_json(rt.scene(), workload, packed, len)
+  @common.frame_parity_json(rt.scene(), workload, packed, len) catch {
+    _ => "{\"error\":\"packet_decode_error\"}"
+  }
 }
 
 ///|

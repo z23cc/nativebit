@@ -492,6 +492,29 @@ priv struct ActiveSession {
   driver : @web_signal.SignalWebDriver
   workload : @common.Workload
   mut write : (@common.BenchInput) -> Unit
+  mut pending_input : @common.BenchInput?
+}
+
+///|
+fn make_ax_encoder() -> (@signal.SceneDriver) -> @element.AxEncodedPacket? {
+  let ax_rev : Ref[UInt32] = Ref(0U)
+  scene_driver => {
+    let next = ax_rev.val + 1U
+    match scene_driver.encode_ax_packet_v5(next) {
+      Some(bytes) => {
+        ax_rev.val = next
+        Some({
+          bytes,
+          rev: next,
+          external_values: [],
+          next_published_values: {},
+          tree_truncated: false,
+          str_truncated: false,
+        })
+      }
+      None => None
+    }
+  }
 }
 
 ///|
@@ -831,7 +854,11 @@ pub fn bench_init_signal(workload_name : String) -> Int32 {
       root_key=@common.root_key,
     ),
   )
-  let web_driver = @web_signal.SignalWebDriver::new(host)
+  let web_driver = @web_signal.SignalWebDriver::new(
+    host,
+    ax_encoder=make_ax_encoder(),
+    clear_color=@common.clear_color,
+  )
   let rc_load = host.load(
     NoopBundle::{ },
     "{\"version\":1,\"contract_version\":\"bench@0.1.0\",\"templates\":[],\"keymaps\":[]}",
@@ -849,7 +876,12 @@ pub fn bench_init_signal(workload_name : String) -> Int32 {
     W8 => mount_signal_grid(root)
     W3 | W5 | W6 => mount_signal_editor(scene_driver, root, workload)
   }
-  active.val = Some({ driver: web_driver, workload, write, })
+  active.val = Some({
+    driver: web_driver,
+    workload,
+    write,
+    pending_input: None,
+  })
   0
 }
 
@@ -883,8 +915,17 @@ pub fn bench_prepare_tsx(workload_name : String) -> Int32 {
   for style in tsx_styles() {
     ignore(host.register_style(style.0, style.1))
   }
-  let web_driver = @web_signal.SignalWebDriver::new(host)
-  active.val = Some({ driver: web_driver, workload, write: _ => (), })
+  let web_driver = @web_signal.SignalWebDriver::new(
+    host,
+    ax_encoder=make_ax_encoder(),
+    clear_color=@common.clear_color,
+  )
+  active.val = Some({
+    driver: web_driver,
+    workload,
+    write: _ => (),
+    pending_input: None,
+  })
   0
 }
 
@@ -895,7 +936,7 @@ pub fn bench_finish_tsx_setup() -> Int32 {
   let workload = session.workload
   let (width, height) = workload.viewport()
   let before = session.driver.stat(0)
-  let rc = session.driver.step(width, height, @common.bench_scale)
+  let rc = session.driver.step(width, height, @common.scale)
   if rc < 0 || session.driver.stat(0) <= before {
     return -13
   }
@@ -1011,14 +1052,29 @@ pub fn bench_meta_json() -> String {
 }
 
 ///|
+#export_name("bench_prepare_step")
+pub fn bench_prepare_step(step_index : Int32) -> Int32 {
+  guard active.val is Some(session) else { return -10 }
+  session.pending_input = Some(session.workload.input(step_index))
+  0
+}
+
+///|
 #export_name("bench_step")
 pub fn bench_step(step_index : Int32) -> Int32 {
   guard active.val is Some(session) else { return -10 }
   let workload = session.workload
+  let input = match session.pending_input {
+    Some(prepared) => {
+      session.pending_input = None
+      prepared
+    }
+    None => workload.input(step_index)
+  }
   let (width, height) = workload.viewport()
   let before = session.driver.stat(0)
-  (session.write)(workload.input(step_index))
-  let rc = session.driver.step(width, height, @common.bench_scale)
+  (session.write)(input)
+  let rc = session.driver.step(width, height, @common.scale)
   if rc < 0 {
     return rc
   }
@@ -1038,7 +1094,9 @@ pub fn bench_frame_parity_json(packed : String, len : Int32) -> String {
     session.workload,
     packed,
     len,
-  )
+  ) catch {
+    _ => "{\"error\":\"packet_decode_error\"}"
+  }
 }
 
 ///|
@@ -1047,7 +1105,16 @@ pub fn bench_ime_json() -> String {
   guard active.val is Some(session) && session.workload is W6 else {
     return "null"
   }
-  let scene_driver = session.driver.host().driver()
+  let host = session.driver.host()
+  // Collect any trailing DiscardIme emitted on the final frame, matching native tsx.mbt.
+  ignore(host.dispatch_pending())
+  let mut trailing_discard = 0
+  for action in host.take_platform_actions() {
+    if action is DiscardIme(_) {
+      trailing_discard += 1
+    }
+  }
+  let scene_driver = host.driver()
   let preserved = match scene_driver.ime_model() {
     Some(m) =>
       m.marked_len > 0 &&
@@ -1058,7 +1125,9 @@ pub fn bench_ime_json() -> String {
   let log = scene_driver.dispatch_log()
   let dispatches = log.non_ime_dispatches() + log.l2()
   let obj : Map[String, @json.Json] = {
-    "discard_ime": @json.Json::number(session.driver.stat(2).to_double()),
+    "discard_ime": @json.Json::number(
+      (session.driver.stat(2) + trailing_discard).to_double(),
+    ),
     "marked_preserved": @json.Json::boolean(preserved),
     "ime_l1a_l4_dispatches": @json.Json::number(dispatches.to_double()),
   }

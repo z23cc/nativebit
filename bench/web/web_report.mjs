@@ -63,13 +63,19 @@ export function digestSeries(items) {
   return hash.digest("hex");
 }
 
-export function compareParity(reference, sample, { workload }) {
+function isValidDigest(value) {
+  return typeof value === "string" && value.length > 0 && !value.startsWith("decode_error");
+}
+
+export function compareParity(reference, sample, { workload, expectedFrames = EXPECTED_FRAMES[workload] }) {
   const mismatches = [];
-  const frames = Math.max(reference.text_digests.length, sample.text_digests.length);
-  for (let i = 0; i < frames; i++) {
-    const elmText = reference.text_digests[i];
-    const actualText = sample.text_digests[i];
-    if (elmText !== actualText) {
+  const refTexts = reference?.text_digests ?? [];
+  const actTexts = sample?.text_digests ?? [];
+  const textFrames = Math.max(expectedFrames ?? 0, refTexts.length, actTexts.length);
+  for (let i = 0; i < textFrames; i++) {
+    const elmText = refTexts[i];
+    const actualText = actTexts[i];
+    if (!isValidDigest(elmText) || !isValidDigest(actualText) || elmText !== actualText) {
       mismatches.push({
         frame: i + 1,
         component: "text_digest",
@@ -79,27 +85,33 @@ export function compareParity(reference, sample, { workload }) {
     }
   }
   if (EDITOR_WORKLOADS.has(workload)) {
-    const refOverlays = reference.overlay_digests ?? [];
-    const actOverlays = sample.overlay_digests ?? [];
-    const overlayFrames = Math.max(refOverlays.length, actOverlays.length);
+    const refOverlays = reference?.overlay_digests ?? [];
+    const actOverlays = sample?.overlay_digests ?? [];
+    const overlayFrames = Math.max(expectedFrames ?? 0, refOverlays.length, actOverlays.length);
     for (let i = 0; i < overlayFrames; i++) {
-      if (refOverlays[i] !== actOverlays[i]) {
+      const elmOverlay = refOverlays[i];
+      const actOverlay = actOverlays[i];
+      if (!isValidDigest(elmOverlay) || !isValidDigest(actOverlay) || elmOverlay !== actOverlay) {
         mismatches.push({
           frame: i + 1,
           component: "overlay_digest",
-          elm: refOverlays[i] ?? null,
-          actual: actOverlays[i] ?? null,
+          elm: elmOverlay ?? null,
+          actual: actOverlay ?? null,
         });
       }
     }
   }
-  const nodeFrames = Math.max(reference.node_counts.length, sample.node_counts.length);
+  const refNodes = reference?.node_counts ?? [];
+  const actNodes = sample?.node_counts ?? [];
+  const nodeFrames = Math.max(expectedFrames ?? 0, refNodes.length, actNodes.length);
   for (let i = 0; i < nodeFrames; i++) {
-    const elmNodes = reference.node_counts[i];
-    const actualNodes = sample.node_counts[i];
+    const elmNodes = refNodes[i];
+    const actualNodes = actNodes[i];
     if (
-      typeof elmNodes !== "number" ||
-      typeof actualNodes !== "number" ||
+      !Number.isInteger(elmNodes) ||
+      elmNodes <= 0 ||
+      !Number.isInteger(actualNodes) ||
+      actualNodes <= 0 ||
       Math.abs(elmNodes - actualNodes) * 100 > elmNodes * 5
     ) {
       mismatches.push({
@@ -117,90 +129,156 @@ export function compareParity(reference, sample, { workload }) {
   };
 }
 
-export function summarizeRun(raw) {
-  const timings = summarizeTimings(raw.frame_ms);
+export function summarizeRun(raw, { expectedFrames = EXPECTED_FRAMES[raw.workload] ?? raw.frames } = {}) {
+  const errors = [];
+  const timings =
+    Array.isArray(raw.frame_ms) && raw.frame_ms.length > 0
+      ? summarizeTimings(raw.frame_ms)
+      : { p50_ms: null, p95_ms: null, p99_ms: null };
+  if (raw.frames !== expectedFrames) {
+    errors.push(`expected ${expectedFrames} frames, got ${raw.frames}`);
+  }
+  if (raw.accepted !== expectedFrames) {
+    errors.push(`expected ${expectedFrames} accepted frames, got ${raw.accepted}`);
+  }
+  const parityErrors = Array.isArray(raw.parity_errors) ? raw.parity_errors : [];
+  if (parityErrors.length > 0) {
+    errors.push(`${parityErrors.length} parity/decode error(s) (first at frame ${parityErrors[0].frame}: ${parityErrors[0].error})`);
+  }
+  const visibleCounts = Array.isArray(raw.visible_text_counts) ? raw.visible_text_counts : [];
   const expectedVisible = raw.expected_visible;
   const visibleOk =
-    raw.visible_text_counts.length === raw.frames &&
-    raw.visible_text_counts.every((count) => count === expectedVisible);
-  const valid = raw.accepted === raw.frames && visibleOk;
+    visibleCounts.length === expectedFrames &&
+    visibleCounts.every((count) => count === expectedVisible);
+  if (!visibleOk) {
+    errors.push(`visible text count check failed (expected ${expectedFrames} frames of ${expectedVisible})`);
+  }
+  const textDigests = Array.isArray(raw.text_digests) ? raw.text_digests : [];
+  if (textDigests.length !== expectedFrames || !textDigests.every(isValidDigest)) {
+    errors.push(`expected ${expectedFrames} valid text digests, got ${textDigests.length}`);
+  }
+  const nodeCounts = Array.isArray(raw.node_counts) ? raw.node_counts : [];
+  if (nodeCounts.length !== expectedFrames || !nodeCounts.every((n) => Number.isInteger(n) && n > 0)) {
+    errors.push(`expected ${expectedFrames} positive scene node counts, got ${nodeCounts.length}`);
+  }
+  const nbfpDigests = Array.isArray(raw.nbfp_digests) ? raw.nbfp_digests : [];
+  const overlayDigests = Array.isArray(raw.overlay_digests) ? raw.overlay_digests : [];
+  if (EDITOR_WORKLOADS.has(raw.workload)) {
+    if (overlayDigests.length !== expectedFrames || !overlayDigests.every(isValidDigest)) {
+      errors.push(`expected ${expectedFrames} valid overlay digests, got ${overlayDigests.length}`);
+    }
+  }
+  let appHandlerCallsOk;
+  if (raw.impl === "tsx") {
+    const expectedCalls = EXPECTED_TSX_HANDLER_CALLS[raw.workload];
+    const calls = Array.isArray(raw.app_handler_calls) ? raw.app_handler_calls : [];
+    appHandlerCallsOk =
+      calls.length === expectedFrames && calls.every((n) => n === expectedCalls);
+    if (!appHandlerCallsOk) {
+      errors.push(`expected ${expectedFrames} frames with ${expectedCalls} TSX app handler call(s)`);
+    }
+  }
+  const valid = errors.length === 0;
   const parityDigest = {
-    text_digests_sha256: digestSeries(raw.text_digests),
-    node_counts_sha256: digestSeries(raw.node_counts),
-    node_count_min: Math.min(...raw.node_counts),
-    node_count_max: Math.max(...raw.node_counts),
-    nbfp_digests_sha256: digestSeries(raw.nbfp_digests),
+    text_digests_sha256: digestSeries(textDigests),
+    node_counts_sha256: digestSeries(nodeCounts),
+    node_count_min: nodeCounts.length > 0 ? Math.min(...nodeCounts) : null,
+    node_count_max: nodeCounts.length > 0 ? Math.max(...nodeCounts) : null,
+    nbfp_digests_sha256: digestSeries(nbfpDigests),
   };
   if (EDITOR_WORKLOADS.has(raw.workload)) {
-    parityDigest.overlay_digests_sha256 = digestSeries(raw.overlay_digests ?? []);
+    parityDigest.overlay_digests_sha256 = digestSeries(overlayDigests);
   }
   const out = {
     workload: raw.workload,
     impl: raw.impl,
     frames: raw.frames,
+    expected_frames: expectedFrames,
     accepted: raw.accepted,
     valid,
+    ...(errors.length > 0 ? { errors } : {}),
     expected_visible: expectedVisible,
     visible_text_ok: visibleOk,
+    ax_publish_count: raw.ax_publish_count ?? 0,
     ...timings,
     parity_digest: parityDigest,
   };
+  if (parityErrors.length > 0) {
+    out.parity_errors = parityErrors.slice(0, 20);
+  }
   if (raw.ime) {
     out.ime = raw.ime;
   }
   if (raw.impl === "tsx") {
-    const expectedCalls = EXPECTED_TSX_HANDLER_CALLS[raw.workload];
-    const calls = raw.app_handler_calls ?? [];
-    out.app_handler_calls_expected = expectedCalls;
-    out.app_handler_calls_ok =
-      calls.length === raw.frames && calls.every((n) => n === expectedCalls);
+    const calls = Array.isArray(raw.app_handler_calls) ? raw.app_handler_calls : [];
+    out.app_handler_calls_expected = EXPECTED_TSX_HANDLER_CALLS[raw.workload];
+    out.app_handler_calls_ok = appHandlerCallsOk;
     out.app_handler_calls_total = calls.reduce((a, b) => a + b, 0);
     out.bundle_calls_total = (raw.bundle_calls ?? []).reduce((a, b) => a + b, 0);
   }
   return out;
 }
 
-export function aggregateWorkload(workload, rawByImpl) {
+export function aggregateWorkload(workload, rawByImpl, { expectedFrames = EXPECTED_FRAMES[workload] } = {}) {
   const result = {};
+  const invalidReasons = [];
   for (const impl of ALL_IMPLS) {
-    const runs = rawByImpl[impl].map(summarizeRun);
+    const rawRuns = Array.isArray(rawByImpl?.[impl]) ? rawByImpl[impl] : [];
+    const runs = rawRuns.map((raw) => summarizeRun(raw, { expectedFrames }));
     const allValid = runs.length > 0 && runs.every((r) => r.valid);
+    if (runs.length === 0) {
+      invalidReasons.push(`${impl}: no runs recorded`);
+    } else {
+      runs.forEach((r, idx) => {
+        if (!r.valid) {
+          invalidReasons.push(`${impl} round ${idx + 1}: ${r.errors.join("; ")}`);
+        }
+      });
+    }
+    const p50s = runs.map((r) => r.p50_ms).filter((v) => typeof v === "number");
+    const p95s = runs.map((r) => r.p95_ms).filter((v) => typeof v === "number");
+    const p99s = runs.map((r) => r.p99_ms).filter((v) => typeof v === "number");
     result[impl] = {
       valid: allValid,
-      medians: {
-        p50_ms: median(runs.map((r) => r.p50_ms)),
-        p95_ms: median(runs.map((r) => r.p95_ms)),
-        p99_ms: median(runs.map((r) => r.p99_ms)),
-      },
+      medians:
+        p50s.length > 0
+          ? { p50_ms: median(p50s), p95_ms: median(p95s), p99_ms: median(p99s) }
+          : { p50_ms: null, p95_ms: null, p99_ms: null },
       parity_digest: runs[0]?.parity_digest ?? null,
       runs,
     };
   }
-  const elmRef = rawByImpl.elm[0];
+  const elmRuns = Array.isArray(rawByImpl?.elm) ? rawByImpl.elm : [];
+  const elmRef = elmRuns[0];
   const roundConsistency = {
-    elm: rawByImpl.elm.slice(1).map((run, idx) => ({
+    elm: elmRuns.slice(1).map((run, idx) => ({
       round: idx + 2,
-      ...compareParity(elmRef, run, { workload }),
+      ...compareParity(elmRef, run, { workload, expectedFrames }),
     })),
   };
   const vsElm = {};
   for (const impl of ["signal", "tsx"]) {
-    const rounds = rawByImpl[impl].map((run, idx) => ({
+    const implRuns = Array.isArray(rawByImpl?.[impl]) ? rawByImpl[impl] : [];
+    const rounds = implRuns.map((run, idx) => ({
       round: idx + 1,
-      ...compareParity(rawByImpl.elm[idx] ?? elmRef, run, { workload }),
+      ...compareParity(elmRuns[idx] ?? elmRef, run, { workload, expectedFrames }),
     }));
     vsElm[impl] = {
-      match: rounds.every((r) => r.match),
+      match: rounds.length > 0 && rounds.every((r) => r.match),
       rounds,
     };
   }
-  const allMatch =
+  const digestsAgree =
+    elmRuns.length > 0 &&
     roundConsistency.elm.every((r) => r.match) &&
     vsElm.signal.match &&
     vsElm.tsx.match;
+  const allValid = invalidReasons.length === 0;
+  const status = !allValid ? "invalid" : digestsAgree ? "match" : "mismatch";
   return {
     parity: {
-      status: allMatch ? "match" : "mismatch",
+      status,
+      ...(invalidReasons.length > 0 ? { invalid_reasons: invalidReasons } : {}),
       elm_round_consistency: roundConsistency.elm,
       vs_elm: vsElm,
     },
@@ -208,7 +286,7 @@ export function aggregateWorkload(workload, rawByImpl) {
   };
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = {
     workloads: [...ALL_WORKLOADS],
     rounds: 3,
@@ -219,8 +297,11 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--workloads") {
       const value = argv[++i];
-      if (!value) throw new Error("--workloads requires a comma-separated list");
+      if (value === undefined) throw new Error("--workloads requires a comma-separated list");
       opts.workloads = value.split(",").map((w) => w.trim()).filter(Boolean);
+      if (opts.workloads.length === 0) {
+        throw new Error("--workloads must name at least one workload");
+      }
       for (const w of opts.workloads) {
         if (!ALL_WORKLOADS.includes(w)) {
           throw new Error(`Unknown workload: ${w} (expected one of ${ALL_WORKLOADS.join(",")})`);
@@ -347,12 +428,25 @@ function primaryMod() {
   return /Mac|iPhone|iPad|iPod/i.test(p) ? 8 : 2;
 }
 
+function recordParity(parity, frameIndex, isEditor, out) {
+  if (!parity || parity.error) {
+    out.parity_errors.push({ frame: frameIndex, error: parity?.error ?? "null_parity" });
+    return;
+  }
+  out.node_counts.push(parity.nodes);
+  out.visible_text_counts.push(parity.visible_texts);
+  out.text_digests.push(parity.text_digest);
+  out.nbfp_digests.push(parity.nbfp_digest);
+  if (isEditor) out.overlay_digests.push(parity.overlay_digest);
+}
+
 async function runElm(workload) {
   const { canvas, mirror } = createStage();
   const shaper = createShaper();
   const renderer = createRenderer(canvas, shaper);
   let lastPacked = "";
   let lastLen = 0;
+  let axPublishCount = 0;
   let exports;
   const push = (name, ...args) => { exports?.[name]?.(...args); };
   const input = createInput(canvas, push, { forceTextarea: true });
@@ -363,7 +457,10 @@ async function runElm(workload) {
     ...renderer.imports,
     ...input.imports,
     monotonic_ms: () => performance.now(),
-    publish_ax_snapshot: mirrorHost.publish_ax_snapshot,
+    publish_ax_snapshot(packed, len) {
+      axPublishCount++;
+      return mirrorHost.publish_ax_snapshot(packed, len);
+    },
     ax_stage_value: mirrorHost.ax_stage_value,
     submit_frame_ext(basePacked, baseLen, extPacked, extLen) {
       lastPacked = basePacked;
@@ -381,18 +478,24 @@ async function runElm(workload) {
     canvas.style.height = meta.height + "px";
     let nowMs = 1000.0;
     for (let i = 0; i < meta.warmup; i++) {
+      exports.bench_prepare_step(i);
       const rc = exports.bench_step(i, nowMs);
       if (rc < 0) throw new Error("elm warmup step failed: " + rc);
       nowMs += meta.interval_ms;
     }
+    axPublishCount = 0;
     const frame_ms = [];
-    const node_counts = [];
-    const visible_text_counts = [];
-    const text_digests = [];
-    const nbfp_digests = [];
-    const overlay_digests = [];
+    const parityOut = {
+      node_counts: [],
+      visible_text_counts: [],
+      text_digests: [],
+      nbfp_digests: [],
+      overlay_digests: [],
+      parity_errors: [],
+    };
     let accepted = 0;
     for (let i = 0; i < meta.frames; i++) {
+      exports.bench_prepare_step(meta.warmup + i);
       const t0 = performance.now();
       const rc = exports.bench_step(meta.warmup + i, nowMs);
       const t1 = performance.now();
@@ -401,11 +504,7 @@ async function runElm(workload) {
       if (rc === 1) {
         accepted++;
         const parity = JSON.parse(exports.bench_frame_parity_json(lastPacked, lastLen));
-        node_counts.push(parity.nodes);
-        visible_text_counts.push(parity.visible_texts);
-        text_digests.push(parity.text_digest);
-        nbfp_digests.push(parity.nbfp_digest);
-        if (meta.is_editor) overlay_digests.push(parity.overlay_digest);
+        recordParity(parity, i + 1, meta.is_editor, parityOut);
       }
       nowMs += meta.interval_ms;
     }
@@ -413,8 +512,14 @@ async function runElm(workload) {
     return {
       workload, impl: "elm", frames: meta.frames, accepted,
       expected_visible: meta.expected_visible,
-      frame_ms, node_counts, visible_text_counts, text_digests, nbfp_digests,
-      ...(meta.is_editor ? { overlay_digests } : {}),
+      ax_publish_count: axPublishCount,
+      frame_ms,
+      node_counts: parityOut.node_counts,
+      visible_text_counts: parityOut.visible_text_counts,
+      text_digests: parityOut.text_digests,
+      nbfp_digests: parityOut.nbfp_digests,
+      parity_errors: parityOut.parity_errors,
+      ...(meta.is_editor ? { overlay_digests: parityOut.overlay_digests } : {}),
       ...(ime ? { ime } : {}),
     };
   } finally {
@@ -430,6 +535,7 @@ async function runSignal(workload) {
   const renderer = createRenderer(canvas, shaper);
   let lastPacked = "";
   let lastLen = 0;
+  let axPublishCount = 0;
   const input = createInput(canvas, () => {}, { forceTextarea: true, pasteWhileImeInactive: true });
   const mirrorHost = createMirror(mirror, () => {});
   mirrorHost.negotiate(5);
@@ -441,7 +547,10 @@ async function runSignal(workload) {
     ...renderer.imports,
     ...input.imports,
     monotonic_ms: () => performance.now(),
-    publish_ax_snapshot: mirrorHost.publish_ax_snapshot,
+    publish_ax_snapshot(packed, len) {
+      axPublishCount++;
+      return mirrorHost.publish_ax_snapshot(packed, len);
+    },
     ax_stage_value: mirrorHost.ax_stage_value,
     submit_frame_ext(basePacked, baseLen, extPacked, extLen) {
       lastPacked = basePacked;
@@ -465,17 +574,23 @@ async function runSignal(workload) {
     canvas.style.width = meta.width + "px";
     canvas.style.height = meta.height + "px";
     for (let i = 0; i < meta.warmup; i++) {
+      exports.bench_prepare_step(i);
       const rc = exports.bench_step(i);
       if (rc < 0) throw new Error("signal warmup step failed: " + rc);
     }
+    axPublishCount = 0;
     const frame_ms = [];
-    const node_counts = [];
-    const visible_text_counts = [];
-    const text_digests = [];
-    const nbfp_digests = [];
-    const overlay_digests = [];
+    const parityOut = {
+      node_counts: [],
+      visible_text_counts: [],
+      text_digests: [],
+      nbfp_digests: [],
+      overlay_digests: [],
+      parity_errors: [],
+    };
     let accepted = 0;
     for (let i = 0; i < meta.frames; i++) {
+      exports.bench_prepare_step(meta.warmup + i);
       const t0 = performance.now();
       const rc = exports.bench_step(meta.warmup + i);
       const t1 = performance.now();
@@ -484,19 +599,21 @@ async function runSignal(workload) {
       if (rc === 1) {
         accepted++;
         const parity = JSON.parse(exports.bench_frame_parity_json(lastPacked, lastLen));
-        node_counts.push(parity.nodes);
-        visible_text_counts.push(parity.visible_texts);
-        text_digests.push(parity.text_digest);
-        nbfp_digests.push(parity.nbfp_digest);
-        if (meta.is_editor) overlay_digests.push(parity.overlay_digest);
+        recordParity(parity, i + 1, meta.is_editor, parityOut);
       }
     }
     const ime = JSON.parse(exports.bench_ime_json());
     return {
       workload, impl: "signal", frames: meta.frames, accepted,
       expected_visible: meta.expected_visible,
-      frame_ms, node_counts, visible_text_counts, text_digests, nbfp_digests,
-      ...(meta.is_editor ? { overlay_digests } : {}),
+      ax_publish_count: axPublishCount,
+      frame_ms,
+      node_counts: parityOut.node_counts,
+      visible_text_counts: parityOut.visible_text_counts,
+      text_digests: parityOut.text_digests,
+      nbfp_digests: parityOut.nbfp_digests,
+      parity_errors: parityOut.parity_errors,
+      ...(meta.is_editor ? { overlay_digests: parityOut.overlay_digests } : {}),
       ...(ime ? { ime } : {}),
     };
   } finally {
@@ -512,6 +629,7 @@ async function runTsx(workload) {
   const renderer = createRenderer(canvas, shaper);
   let lastPacked = "";
   let lastLen = 0;
+  let axPublishCount = 0;
   const input = createInput(canvas, () => {}, { forceTextarea: true, pasteWhileImeInactive: true, scriptKeymap: true });
   const mirrorHost = createMirror(mirror, () => {});
   mirrorHost.negotiate(5);
@@ -530,7 +648,10 @@ async function runTsx(workload) {
       ...shaper.imports,
       ...renderer.imports,
       ...input.imports,
-      publish_ax_snapshot: mirrorHost.publish_ax_snapshot,
+      publish_ax_snapshot(packed, len) {
+        axPublishCount++;
+        return mirrorHost.publish_ax_snapshot(packed, len);
+      },
       ax_stage_value: mirrorHost.ax_stage_value,
       submit_frame_ext(basePacked, baseLen, extPacked, extLen) {
         lastPacked = basePacked;
@@ -550,21 +671,27 @@ async function runTsx(workload) {
     canvas.style.width = meta.width + "px";
     canvas.style.height = meta.height + "px";
     for (let i = 0; i < meta.warmup; i++) {
+      session.exports.bench_prepare_step(i);
       const rc = session.exports.bench_step(i);
       if (rc < 0) throw new Error("tsx warmup step failed: " + rc);
     }
+    axPublishCount = 0;
     const frame_ms = [];
-    const node_counts = [];
-    const visible_text_counts = [];
-    const text_digests = [];
-    const nbfp_digests = [];
-    const overlay_digests = [];
+    const parityOut = {
+      node_counts: [],
+      visible_text_counts: [],
+      text_digests: [],
+      nbfp_digests: [],
+      overlay_digests: [],
+      parity_errors: [],
+    };
     const app_handler_calls = [];
     const bundle_calls = [];
     let accepted = 0;
     for (let i = 0; i < meta.frames; i++) {
       const appBefore = session.appJsCalls;
       const bundleBefore = session.bundleCalls;
+      session.exports.bench_prepare_step(meta.warmup + i);
       const t0 = performance.now();
       const rc = session.exports.bench_step(meta.warmup + i);
       const t1 = performance.now();
@@ -575,20 +702,22 @@ async function runTsx(workload) {
       if (rc === 1) {
         accepted++;
         const parity = JSON.parse(session.exports.bench_frame_parity_json(lastPacked, lastLen));
-        node_counts.push(parity.nodes);
-        visible_text_counts.push(parity.visible_texts);
-        text_digests.push(parity.text_digest);
-        nbfp_digests.push(parity.nbfp_digest);
-        if (meta.is_editor) overlay_digests.push(parity.overlay_digest);
+        recordParity(parity, i + 1, meta.is_editor, parityOut);
       }
     }
     const ime = JSON.parse(session.exports.bench_ime_json());
     return {
       workload, impl: "tsx", frames: meta.frames, accepted,
       expected_visible: meta.expected_visible,
-      frame_ms, node_counts, visible_text_counts, text_digests, nbfp_digests,
+      ax_publish_count: axPublishCount,
+      frame_ms,
+      node_counts: parityOut.node_counts,
+      visible_text_counts: parityOut.visible_text_counts,
+      text_digests: parityOut.text_digests,
+      nbfp_digests: parityOut.nbfp_digests,
+      parity_errors: parityOut.parity_errors,
       app_handler_calls, bundle_calls,
-      ...(meta.is_editor ? { overlay_digests } : {}),
+      ...(meta.is_editor ? { overlay_digests: parityOut.overlay_digests } : {}),
       ...(ime ? { ime } : {}),
     };
   } finally {
@@ -743,9 +872,9 @@ async function main() {
     server.close();
   }
 
-  const allParityMatch = Object.values(workloadsOutput).every(
-    (w) => w.parity.status === "match",
-  );
+  const allParityMatch =
+    opts.workloads.length > 0 &&
+    Object.values(workloadsOutput).every((w) => w.parity.status === "match");
   const report = {
     report_kind: "c2c_web_report",
     observational_only: true,
@@ -761,9 +890,14 @@ async function main() {
       chrome_binary: chromeBinary,
       browser_product: browserInfo.product ?? "unknown",
       browser_user_agent: browserInfo.userAgent ?? "unknown",
-      timing_method: "performance.now() around per-frame input + WebDriver/SignalWebDriver step (main thread)",
+      timing_method:
+        "performance.now() around per-frame input application + WebDriver/SignalWebDriver step (main thread; workload inputs prepared before the timed span)",
       parity_definition:
-        "Same as macOS examples/bench_gate/measure.mbt: visible text digest (FNV-1a), NBFP overlay quad digest for W3/W5/W6, and scene node counts within 5% of Elm",
+        "Shared examples/bench_gate/shared definitions: visible text digest (FNV-1a), NBFP overlay quad digest for W3/W5/W6, and scene node counts within 5% of Elm; fail-closed on missing frames, decode errors, or invalid runs",
+      ax_disclosure:
+        "All three Web implementations run their production Web AX path inside the timed frame (Elm WebDriver.publish_accepted; Signal/TSX SignalWebDriver with SceneDriver.encode_ax_packet_v5). macOS bench_gate does no AX work, so Web-vs-macOS comparisons include AX only on Web.",
+      input_semantics:
+        "Same inputs means the same characters, scroll deltas, and marked text at each Web driver's public input API. Event metadata follows each platform's production path: Elm WebDriver.push_key fixes seq=0 and ime_session=0 (whereas native elm_editor.mbt passes per-event seq/session), and Elm W6 warm-up composition goes through WebSession.apply_ime as a synthetic IME key with empty chars (whereas native sends key 45/'z').",
     },
     round_orders: roundOrders,
     parity_summary: {

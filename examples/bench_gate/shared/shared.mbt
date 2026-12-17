@@ -25,10 +25,10 @@ pub let viewport_w : Float = 1080.0
 pub let viewport_h : Float = 700.0
 
 ///|
-pub let bench_scale : Float = 2.0
+pub let scale : Float = 2.0
 
 ///|
-pub let clear_color : @nb.Color = @nb.Color::rgb(0, 0, 0)
+pub let clear_color : @nb.Color = @base.Theme::dark().bg_surface
 
 ///|
 pub let list_key : UInt64 = @element.hash_key_str("bench/list")
@@ -55,6 +55,9 @@ pub let list_rows : Int32 = 100_000
 pub let list_row_h : Double = 20.0
 
 ///|
+/// The gap of a W2 row's inner box. Every W2 row is a row box, an inner box
+/// and the label: the shape `runtime_abi` renders a TSX row template in, so
+/// all three implementations mount the same nodes.
 pub let list_row_gap : Float = 8.0
 
 ///|
@@ -211,7 +214,7 @@ pub fn Workload::meta_json(self : Workload) -> String {
     "frames": @json.Json::number(self.frames().to_double()),
     "width": @json.Json::number(width.to_double()),
     "height": @json.Json::number(height.to_double()),
-    "scale": @json.Json::number(bench_scale.to_double()),
+    "scale": @json.Json::number(scale.to_double()),
     "interval_ms": @json.Json::number(self.interval().to_double() / 1_000_000.0),
     "expected_visible": @json.Json::number(self.expected_visible().to_double()),
     "is_editor": @json.Json::boolean(self.is_editor()),
@@ -264,7 +267,7 @@ pub fn workload_log_label_key(index : Int32) -> UInt64 {
 }
 
 ///|
-pub struct FrameSummary {
+pub(all) struct FrameSummary {
   nodes : Int32
   text_digest : String
   visible_texts : Int32
@@ -275,14 +278,12 @@ pub fn summarize_frame(
   scene : @engine.Scene,
   width~ : Float = viewport_w,
   height~ : Float = viewport_h,
-  scale~ : Float = bench_scale,
 ) -> FrameSummary {
   let text = StringBuilder()
   let visible_texts = append_visible_text(
     scene,
     scene.root_id(),
     @nb.Rect::new(0.0, 0.0, width, height),
-    scale,
     text,
   )
   {
@@ -297,7 +298,6 @@ fn append_visible_text(
   scene : @engine.Scene,
   id : @engine.StableId,
   clip : @nb.Rect,
-  scale : Float,
   text : StringBuilder,
 ) -> Int32 {
   guard scene.abs_rect(id) is Some(rect) else { return 0 }
@@ -316,8 +316,9 @@ fn append_visible_text(
     text.write_string(
       "\{style.font_size_pt},\{style.color.to_uint()},\{style.wrap},\{color.to_uint()},\{paint.opacity},\{scene.is_code_text(id)};",
     )
-    append_pixel_bounds(text, rect, scale)
-    append_pixel_bounds(text, visible_rect, scale)
+    append_pixel_bounds(text, rect)
+    append_pixel_bounds(text, visible_rect)
+    // Length framing distinguishes ["ab", "c"] from ["a", "bc"].
     text.write_string("\{value.length()}:\{value}")
     count = 1
   }
@@ -328,17 +329,13 @@ fn append_visible_text(
     clip
   }
   for child in scene.children_ids(id) {
-    count += append_visible_text(scene, child, child_clip, scale, text)
+    count += append_visible_text(scene, child, child_clip, text)
   }
   count
 }
 
 ///|
-fn append_pixel_bounds(
-  text : StringBuilder,
-  rect : @nb.Rect,
-  scale : Float,
-) -> Unit {
+fn append_pixel_bounds(text : StringBuilder, rect : @nb.Rect) -> Unit {
   let left = @engine.snap_edge_px_i64(rect.x, scale)
   let top = @engine.snap_edge_px_i64(rect.y, scale)
   let right = @engine.snap_edge_px_i64(rect.x + rect.w, scale)
@@ -364,6 +361,8 @@ pub fn packet_digest(packet : FixedArray[Byte]) -> String {
 }
 
 ///|
+/// The minimal editor workloads have no painted boxes. Their NBFP quads
+/// carry the caret, selection, and marked underlines, in paint order.
 pub fn editor_overlay_digest(
   packet : FixedArray[Byte],
 ) -> String raise @engine.PacketDecodeError {
@@ -383,9 +382,9 @@ pub fn frame_parity_json(
   workload : Workload,
   packed : String,
   len : Int32,
-) -> String {
+) -> String raise @engine.PacketDecodeError {
   let (width, height) = workload.viewport()
-  let summary = summarize_frame(scene, width~, height~, scale=bench_scale)
+  let summary = summarize_frame(scene, width~, height~)
   let packet = unpack_u16_bytes(packed, len)
   let obj : Map[String, @json.Json] = {
     "nodes": @json.Json::number(summary.nodes.to_double()),
@@ -394,8 +393,7 @@ pub fn frame_parity_json(
     "nbfp_digest": @json.Json::string(packet_digest(packet)),
   }
   if workload.is_editor() {
-    let overlay = editor_overlay_digest(packet) catch { _ => "decode_error" }
-    obj["overlay_digest"] = @json.Json::string(overlay)
+    obj["overlay_digest"] = @json.Json::string(editor_overlay_digest(packet))
   }
   @json.Json::object(obj).stringify()
 }

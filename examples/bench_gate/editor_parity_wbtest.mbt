@@ -155,13 +155,14 @@ test "W6 parity rejects a frame with the caret and marked underline removed" {
   )
   defer (elm.dispose)()
   defer (signal.dispose)()
-  for index in 0..<=Workload::warmup(W6) {
-    let t = 1_000_000_000UL + index.to_uint64() * W6.interval()
-    let input = W6.input(index)
+  let w6 = Workload::W6
+  for index in 0..<=w6.warmup() {
+    let t = 1_000_000_000UL + index.to_uint64() * w6.interval()
+    let input = w6.input(index)
     ignore((elm.step)(input, t))
     ignore((signal.step)(input, t))
   }
-  let (width, height) = W6.viewport()
+  let (width, height) = w6.viewport()
   let before = summarize_frame(signal.scene, width~, height~)
   let with_overlay = editor_overlay_digest(elm_packet)
   assert_eq(editor_overlay_digest(signal_packet), with_overlay)

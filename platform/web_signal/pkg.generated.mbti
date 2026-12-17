@@ -2,6 +2,7 @@
 package "z23cc/nativebit/platform/web_signal"
 
 import {
+  "z23cc/nativebit",
   "z23cc/nativebit/element",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
@@ -42,7 +43,7 @@ pub fn SignalWebDriver::nb_rt_vlist_set_rows_json(Self, Int32, String) -> Int32
 pub fn SignalWebDriver::nb_rt_vlist_set_selected(Self, Int32, String) -> Int32
 pub fn SignalWebDriver::nb_rt_vlist_set_synthetic_count(Self, Int32, Int32) -> Int32
 pub fn SignalWebDriver::needs_frame(Self) -> Bool
-pub fn SignalWebDriver::new(@runtime_abi.RuntimeHost, ax_encoder? : (@signal.SceneDriver) -> @element.AxEncodedPacket?) -> Self
+pub fn SignalWebDriver::new(@runtime_abi.RuntimeHost, ax_encoder? : (@signal.SceneDriver) -> @element.AxEncodedPacket?, clear_color? : @nativebit.Color) -> Self
 pub fn SignalWebDriver::publish_ax_bytes(Self, FixedArray[Byte], revision? : UInt32, external_values? : Array[(UInt64, String)]) -> Unit
 pub fn SignalWebDriver::push_ax_action(Self, Int32, Int32, Int32, String) -> Unit
 pub fn SignalWebDriver::push_ime_commit(Self, String) -> Unit

@@ -13,6 +13,7 @@
 pub struct SignalWebDriver {
   priv bundle : WebJsBundlePort
   priv ax_encoder : ((@signal.SceneDriver) -> @element.AxEncodedPacket?)?
+  priv clear_color : @nb.Color
   priv form_statuses : Map[Int32, String]
   priv pending_pastes : Array[(UInt32, String)]
   priv mut accepting_ax : Bool
@@ -35,11 +36,13 @@ pub struct SignalWebDriver {
 pub fn SignalWebDriver::new(
   host : @runtime_abi.RuntimeHost,
   ax_encoder? : (@signal.SceneDriver) -> @element.AxEncodedPacket?,
+  clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
 ) -> SignalWebDriver {
   {
     host,
     bundle: WebJsBundlePort::new(),
     ax_encoder,
+    clear_color,
     form_statuses: {},
     pending_pastes: [],
     accepting_ax: false,
@@ -439,6 +442,7 @@ fn SignalWebDriver::step_frame(
     viewport_w=vw,
     viewport_h=vh,
     scale=@web.dpr_or_one(dpr),
+    clear_color=self.clear_color,
   )
   match outcome {
     Frame(_, Some(res)) => {

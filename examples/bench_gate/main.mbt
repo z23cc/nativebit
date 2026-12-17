@@ -49,16 +49,9 @@ fn main {
     println("Usage: bench_gate --workload W2|W8|W3|W5|W6 --impl elm|signal|tsx")
     @env.exit(2)
   }
-  let workload = match name {
-    "W2" => W2
-    "W8" => W8
-    "W3" => W3
-    "W5" => W5
-    "W6" => W6
-    _ => {
-      println("Unknown benchmark workload: \{name}")
-      @env.exit(2)
-    }
+  guard Workload::from_name(name) is Some(workload) else {
+    println("Unknown benchmark workload: \{name}")
+    @env.exit(2)
   }
   let report : Json = match implementation {
     "elm" | "signal" | "tsx" =>

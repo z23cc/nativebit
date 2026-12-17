@@ -869,6 +869,24 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
       return L2
     }
   }
+  // Like Elm L2.5, rove after editor and list navigation, before keymap.
+  let focus = self.input_focus()
+  if field is None &&
+    ev.mods == 0U &&
+    scene.is_valid(focus) &&
+    scene.is_node_interactive_in_stack(focus) &&
+    (scene.control_flags_of(focus) & @engine.ctrl_disabled) == 0U &&
+    scene.apply_roving_arrow(ev.key_code, self.vw, self.vh) {
+    self.sync_ime_owner() |> ignore
+    let target = scene.focused_id()
+    if target != focus &&
+      (scene.control_flags_of(target) & @engine.ctrl_roving_choice) != 0U &&
+      self.accepted_entry(target) is Some(entry) {
+      self.invoke(entry)
+    }
+    self.log.record(L2_5)
+    return L2_5
+  }
   // L2.5: Space activates the focused control; on a focused list, Space or
   // Return activates the cursor row.
   let space = ev.key_code == @engine.vk_space && ev.mods == 0U

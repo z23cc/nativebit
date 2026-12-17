@@ -49,3 +49,82 @@ test "a bound focus trap cycles Tab over only its own controls" {
     assert_eq(scene.focused_id(), node.id())
   }
 }
+
+///|
+test "production L2.5 roves the toolbar on plain Right and keeps modified arrows out" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = root.scope()
+  let scene = driver.scene()
+  let toolbar = @signal.NodeHandle::box(scope, scene, 2UL, layout={
+    ..@engine.LayoutStyle::default().with_w(Pt(160.0)).with_h(Pt(24.0)),
+    direction: Row,
+  })
+  assert_true(root.append(toolbar))
+  assert_true(scene.set_focus_group(toolbar.id(), @engine.focus_group_roving_h))
+  let items = Array::makei(2, index => {
+    let item = @signal.NodeHandle::box(
+      scope,
+      scene,
+      (3 + index).to_uint64(),
+      layout=@engine.LayoutStyle::default().with_w(Pt(80.0)).with_h(Pt(24.0)),
+    )
+    assert_true(toolbar.append(item))
+    assert_true(scene.set_control_flags(item.id(), @engine.ctrl_focusable))
+    item
+  })
+  assert_true(
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+  )
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_eq(scene.focused_id(), items[0].id())
+  assert_eq(
+    driver.push_key(
+      @signal.KeyInput::key(@engine.vk_right, mods=@engine.mod_shift),
+    ),
+    Unhandled,
+  )
+  assert_eq(scene.focused_id(), items[0].id())
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_right)), L2_5)
+  assert_eq(scene.focused_id(), items[1].id())
+}
+
+///|
+test "production roving leaves a focused text field and its composition alone" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = root.scope()
+  let scene = driver.scene()
+  assert_true(scene.set_focus_group(root.id(), @engine.focus_group_roving_h))
+  let buffer = @signal.TextBuffer::new(scope, initial="abc")
+  let field = driver
+    .mount_text_field(
+      scope,
+      root,
+      2UL,
+      buffer,
+      layout=@engine.LayoutStyle::default().with_w(Pt(80.0)).with_h(Pt(24.0)),
+    )
+    .unwrap()
+  let next = @signal.NodeHandle::box(
+    scope,
+    scene,
+    3UL,
+    layout=@engine.LayoutStyle::default().with_h(Pt(24.0)),
+  )
+  assert_true(root.append(next))
+  assert_true(scene.set_control_flags(next.id(), @engine.ctrl_focusable))
+  assert_true(
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+  )
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_eq(scene.focused_id(), field.id())
+  let arrow = @signal.KeyInput::key(@engine.vk_right)
+  assert_eq(driver.push_key(arrow), Unhandled)
+  assert_eq(scene.focused_id(), field.id())
+  assert_true(driver.push_ime_marked("中文", session=driver.ime_session()))
+  assert_eq(driver.push_key(arrow), L1)
+  assert_eq(scene.focused_id(), field.id())
+  assert_eq(buffer.marked(), "中文")
+  assert_eq(driver.dispatch_log().l2_5(), 0)
+}

@@ -9,7 +9,7 @@ _build/native/release/build/examples/bench_gate/bench_gate.exe --workload W2 --i
 python3 -B bench/run_bench.py --mode compare --workloads W2,W8
 ```
 
-The executable accepts W2 and W8 with `elm`, `signal`, or `tsx`. The TSX
+The executable accepts W2, W8, W3, W5, and W6 with `elm`, `signal`, or `tsx`. The TSX
 dispatch arm currently emits `status: "unavailable"`. Compare mode builds the
 release executable and runs three interleaved rounds per workload by default.
 It rotates the starting implementation each round and records the sampling
@@ -56,3 +56,33 @@ exit status. Timing failures are recorded in the JSON verdict.
 
 The native CI gate runs the benchmark package tests with a deterministic
 shaper and submit callback. Compare mode collects local timings separately.
+
+## Editor workloads
+
+See [shared inputs and layout](workloads/README.md) for the host API. The W3
+append and replace generators run on the host. W5 uses a 5120×2880 offscreen
+target for its single field. W6 uses a 2160×1400 target and a virtual list
+under a composing field.
+
+| Workload | Scene nodes in timed frames | Timing gate |
+| --- | --- | --- |
+| W3 | 13 nodes. Root, field box and text, log box and nine text entries. | Frame elapsed p95. |
+| W5 | 3 nodes. Root, field box and text. | Thread CPU p95. |
+| W6 | 145 or 157 nodes across scroll buckets. Root, field box and text, list and three nodes per mounted row. | Scroll elapsed p95. |
+
+The W6 record includes `discard_ime` and `marked_preserved`. Signal also
+reports `ime_l1a_l4_dispatches`. Compare requires zero discards, the exact
+marked string still active, and zero non-IME dispatches on Signal and TSX
+in each W6 round.
+
+The existing native benchmark CI step runs these deterministic Signal checks
+through the production key dispatcher.
+
+| Elm workbench gate | Signal scenes in `focus_ime_wbtest.mbt` |
+| --- | --- |
+| `focus-keymap` | Tab enters the roving toolbar, Right moves to its next control, Tab leaves for Jump Top, and Primary+Shift+S routes globally with either Cmd or Ctrl as the primary modifier. |
+| `cmd-palette-ime` | Cmd+K opens a trapped palette, the marked `liebiao` leaves the filter and selection alone, Cmd+M is consumed by IME, and the exact commit `列表` yields the three list commands. Cocoa Ctrl+N with the move-down selector selects Jump Mid. Return activates it, restores editor focus, and retires the palette IME session. |
+
+Signal discards zero compositions during the test. After a successful commit,
+Signal retires a clean session without emitting a discard. Elm emits a discard
+when the committed palette field unmounts.

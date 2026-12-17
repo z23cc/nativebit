@@ -6,6 +6,7 @@ import {
   "z23cc/nativebit/engine",
   "z23cc/nativebit/platform/macos" @macos_host,
   "z23cc/nativebit/signal",
+  "z23cc/nativebit/examples/bench_gate/workloads",
 }
 
 supported_targets = "-all+native"

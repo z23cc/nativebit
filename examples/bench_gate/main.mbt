@@ -6,7 +6,12 @@ fn run_bench(
 ) -> Json raise {
   let app = @macos_host.AppContext::new()
   defer app.destroy()
-  let target = @macos_host.OffscreenTarget::new(app, 2160, 1400)
+  let (width, height) = workload.viewport()
+  let target = @macos_host.OffscreenTarget::new(
+    app,
+    (width * scale).to_int(),
+    (height * scale).to_int(),
+  )
   defer target.destroy()
   let shaper = @macos_host.MacosTextShaper::new(app)
   let icons = @macos_host.MacosIconPort::new(app)
@@ -29,12 +34,15 @@ fn run_bench(
 fn main {
   let args = @env.args()
   guard args is [_, "--workload", name, "--impl", implementation] else {
-    println("Usage: bench_gate --workload W2|W8 --impl elm|signal|tsx")
+    println("Usage: bench_gate --workload W2|W8|W3|W5|W6 --impl elm|signal|tsx")
     @env.exit(2)
   }
   let workload = match name {
     "W2" => W2
     "W8" => W8
+    "W3" => W3
+    "W5" => W5
+    "W6" => W6
     _ => {
       println("Unknown benchmark workload: \{name}")
       @env.exit(2)

@@ -14,4 +14,10 @@ Elm `text_input` has a box and an inner text node. Signal and TSX mirror this
 with a wrapper box and a managed text node. Multiline wrappers stretch their
 text horizontally. The single-line wrapper is a horizontal row with vertically
 centered text. Clip each field at the wrapper. W6 list rows retain W2 style,
-overscan (8), stride (4) and 100,000 total rows.
+overscan (8), stride (4) and 100,000 total rows. W6 uses a three-node row: the fixed-height row box
+contains a horizontal box (centred items, flex grow 1, gap 8), then the label.
+W3 uses nine direct text children in its log box.
+
+Field focus is established by Tab in an untimed setup frame. This leaves the
+caret at the end of the common seed. W6 applies the marked edit in a second
+untimed input frame, before its first scroll.

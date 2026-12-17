@@ -716,10 +716,13 @@ def run_live_mode(out_json: Path, w0_runs: int, idle_ms: int) -> int:
 
 COMPARE_IMPLS = ("elm", "signal", "tsx")
 COMPARE_SAMPLE_TIMEOUT_SECONDS = 120
-COMPARE_FRAMES = {"W2": 240, "W8": 600}
+COMPARE_FRAMES = {"W2": 240, "W8": 600, "W3": 120, "W5": 60, "W6": 60}
 COMPARE_GATES = {
     "W2": ("cpu_p95_ms", "elapsed_p95_ms"),
     "W8": ("cpu_p99_ms", "elapsed_p99_ms"),
+    "W3": ("elapsed_p95_ms",),
+    "W5": ("cpu_p95_ms",),
+    "W6": ("elapsed_p95_ms",),
 }
 COMPARE_METRICS = (
     "cpu_p50_ms", "cpu_p95_ms", "cpu_p99_ms",
@@ -738,7 +741,7 @@ def numeric_metric(value: Any) -> int | float | None:
     return value
 
 
-def compare_sample_error(workload: str, sample: dict[str, Any]) -> str | None:
+def compare_sample_error(workload: str, implementation: str, sample: dict[str, Any]) -> str | None:
     if "error" in sample:
         return sample["error"]
     frames = COMPARE_FRAMES[workload]
@@ -756,7 +759,19 @@ def compare_sample_error(workload: str, sample: dict[str, Any]) -> str | None:
         value = numeric_metric(sample.get(key))
         if value is None or value < 0:
             return f"invalid timing metric: {key}"
+    if workload == "W6":
+        for metric, expected in w6_hard_metrics(implementation).items():
+            value = sample.get(metric)
+            if type(value) is not type(expected) or (type(value) is int and value < 0):
+                return f"missing or invalid W6 behavior metric: {metric}"
     return None
+
+
+def w6_hard_metrics(implementation: str) -> dict[str, int | bool]:
+    expected: dict[str, int | bool] = {"discard_ime": 0, "marked_preserved": True}
+    if implementation in ("signal", "tsx"):
+        expected["ime_l1a_l4_dispatches"] = 0
+    return expected
 
 
 def compare_parity(reference: dict[str, Any], sample: dict[str, Any]) -> str | None:
@@ -785,9 +800,17 @@ def compare_verdict(
         if len(runs) != rounds:
             errors.append(f"expected {rounds} rounds, got {len(runs)}")
         for index, run in enumerate(runs, 1):
-            if reason := compare_sample_error(workload, run):
+            if reason := compare_sample_error(workload, implementation, run):
                 errors.append(f"round {index}: {reason}")
+        hard_gates = {}
+        if not errors and workload == "W6":
+            for key, expected in w6_hard_metrics(implementation).items():
+                actual = [run[key] for run in runs]
+                hard_gates[key] = {"expected": expected, "actual": actual, "pass": all(value == expected for value in actual)}
+            result["hard_gates"] = hard_gates
         if not errors and implementation == "elm":
+            if any(not gate["pass"] for gate in hard_gates.values()):
+                errors.append("Elm reference failed a W6 behavior gate")
             for index, run in enumerate(runs[1:], 2):
                 if reason := compare_parity(baseline[0], run):
                     errors.append(f"round {index} vs round 1: {reason}")
@@ -815,7 +838,10 @@ def compare_verdict(
             key: {"elm": elm_medians[key], "actual": medians[key], "pass": medians[key] <= elm_medians[key]}
             for key in COMPARE_GATES[workload]
         }
-        result.update(status="pass" if all(gate["pass"] for gate in gates.values()) else "fail", gates=gates)
+        passed = all(gate["pass"] for gate in gates.values()) and all(
+            gate["pass"] for gate in hard_gates.values()
+        )
+        result.update(status="pass" if passed else "fail", gates=gates)
     return results
 
 

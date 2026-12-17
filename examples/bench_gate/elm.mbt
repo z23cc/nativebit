@@ -47,6 +47,7 @@ fn[T : @engine.TextLayoutPort, P : @engine.IconPort] elm_fixture(
         caps,
         submit,
       )
+    W3 | W5 | W6 => elm_editor_fixture(workload, shaper, icons, caps, submit)
   }
 }
 
@@ -78,6 +79,7 @@ fn[S, M, T : @engine.TextLayoutPort, P : @engine.IconPort] elm_runtime(
       rt.frame_with_host_ext([], now_ns, shaper, icons, host, clip, submit)
     },
     dispose: () => rt.dispose(shaper, icons),
+    ime: () => None,
   }
 }
 

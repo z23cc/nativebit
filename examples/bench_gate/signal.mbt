@@ -4,6 +4,9 @@ fn[T : @engine.TextLayoutPort] signal_fixture(
   shaper : T,
   submit : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> BenchFixture {
+  if workload is (W3 | W5 | W6) {
+    return signal_editor_fixture(workload, shaper, submit)
+  }
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
     viewport_w~,
@@ -21,6 +24,7 @@ fn[T : @engine.TextLayoutPort] signal_fixture(
   let write = match workload {
     W2 => mount_signal_list(driver, root)
     W8 => mount_signal_grid(root)
+    _ => abort("expected a list or grid workload")
   }
   {
     scene,
@@ -36,6 +40,7 @@ fn[T : @engine.TextLayoutPort] signal_fixture(
         _ => None
       }
     },
+    ime: () => None,
     dispose: () => {
       scene.release_all_shapes(shaper)
       driver.root_scope().dispose()

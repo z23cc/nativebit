@@ -2,12 +2,20 @@
 priv enum Workload {
   W2
   W8
+  W3
+  W5
+  W6
 }
 
 ///|
 priv enum BenchInput {
   Scroll(Double)
   ChangeCell(Int32, String)
+  Prepare
+  FocusField
+  Burst(Int32)
+  TypeChar(UInt64, String)
+  Compose
 }
 
 ///|
@@ -15,6 +23,7 @@ priv struct BenchFixture {
   scene : @engine.Scene
   step : (BenchInput, UInt64) -> @engine.SubmitResult? raise @engine.PacketError
   dispose : () -> Unit
+  ime : () -> BenchIme?
 }
 
 ///|
@@ -58,6 +67,9 @@ fn Workload::warmup(self : Workload) -> Int32 {
   match self {
     W2 => 20
     W8 => 60
+    W3 => 2
+    W5 => 2 + @workloads.W5Warmup
+    W6 => 3
   }
 }
 
@@ -66,6 +78,9 @@ fn Workload::frames(self : Workload) -> Int32 {
   match self {
     W2 => 240
     W8 => 600
+    W3 => @workloads.W3Frames
+    W5 => @workloads.W5Frames
+    W6 => @workloads.W6Frames
   }
 }
 
@@ -84,6 +99,23 @@ fn Workload::input(self : Workload, index : Int32) -> BenchInput {
     }
     W8 =>
       ChangeCell(index % (grid_rows * grid_columns), (1000 + index).to_string())
+    W3 | W5 | W6 =>
+      match index {
+        0 => Prepare
+        1 => FocusField
+        _ =>
+          match self {
+            W3 => Burst(index - self.warmup())
+            W5 =>
+              TypeChar(
+                @workloads.w5_sequence(index - 2),
+                @workloads.w5_input(index - 2),
+              )
+            W6 if index == 2 => Compose
+            W6 => Scroll(@workloads.w6_scroll(index - self.warmup()))
+            _ => abort("expected an editor workload")
+          }
+      }
   }
 }
 

@@ -6,12 +6,16 @@ priv struct FrameSummary {
 }
 
 ///|
-fn summarize_frame(scene : @engine.Scene) -> FrameSummary {
+fn summarize_frame(
+  scene : @engine.Scene,
+  width~ : Float = viewport_w,
+  height~ : Float = viewport_h,
+) -> FrameSummary {
   let text = StringBuilder()
   let visible_texts = append_visible_text(
     scene,
     scene.root_id(),
-    @nb.Rect::new(0.0, 0.0, viewport_w, viewport_h),
+    @nb.Rect::new(0.0, 0.0, width, height),
     text,
   )
   {
@@ -115,11 +119,13 @@ fn measure(
 ) -> Json raise @engine.PacketError {
   let warmup = workload.warmup()
   let frames = workload.frames()
+  let (width, height) = workload.viewport()
+  let interval = workload.interval()
   let mut now_ns = 1_000_000_000UL
   for i in 0..<warmup {
     ignore((fixture.step)(workload.input(i), now_ns))
     ignore(target.wait_timing())
-    now_ns += 8_333_333UL
+    now_ns += interval
   }
   app.reset_shape_stats()
   app.reset_gpu_stats()
@@ -155,10 +161,10 @@ fn measure(
       commit.push(commit_ns)
     }
     if result is Some(Accepted) {
-      summaries.push(summarize_frame(fixture.scene))
+      summaries.push(summarize_frame(fixture.scene, width~, height~))
       packet_digests.push(packet_digest(last_packet()))
     }
-    now_ns += 8_333_333UL
+    now_ns += interval
   }
   cpu.sort()
   wall.sort()
@@ -175,9 +181,13 @@ fn measure(
   let expected_visible = match workload {
     W2 => (viewport_h.to_double() / list_row_h).to_int()
     W8 => grid_rows * grid_columns
+    W3 => @workloads.W3AppendCount + 2
+    W5 => 1
+    W6 => (@workloads.W6ListHeight.to_double() / list_row_h).to_int() + 1
   }
   let visible = summaries.map(frame => frame.visible_texts)
-  {
+  let ime = (fixture.ime)()
+  let report : Json = {
     "workload": name,
     "impl": implementation,
     "valid": accepted == frames &&
@@ -214,4 +224,12 @@ fn measure(
       summaries.map(frame => Json::string(frame.text_digest)),
     ),
   }
+  if ime is Some(stats) && report is Object(fields) {
+    fields["discard_ime"] = Json::number(stats.discard.to_double())
+    fields["marked_preserved"] = Json::boolean(stats.preserved)
+    if stats.dispatches is Some(count) {
+      fields["ime_l1a_l4_dispatches"] = Json::number(count.to_double())
+    }
+  }
+  report
 }

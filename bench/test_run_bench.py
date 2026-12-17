@@ -92,7 +92,7 @@ class BenchRunnerTests(unittest.TestCase):
 
 
 def compare_sample(workload: str, **metrics: float) -> dict[str, Any]:
-    frames = {"W2": 240, "W8": 600}[workload]
+    frames = {"W2": 240, "W8": 600, "W3": 120, "W5": 60, "W6": 60}[workload]
     return {
         "valid": True,
         "frames": frames,
@@ -212,6 +212,36 @@ class BenchCompareTests(unittest.TestCase):
         for workload in ("W2", "W8"):
             self.assertEqual(report["workloads"][workload]["signal"]["status"], "pass")
             self.assertEqual(report["workloads"][workload]["tsx"]["status"], "unavailable")
+
+    def test_w3_and_w5_use_their_own_p95_metric(self) -> None:
+        for workload, gate in (("W3", "elapsed_p95_ms"), ("W5", "cpu_p95_ms")):
+            with self.subTest(workload=workload):
+                samples = compare_samples(workload)
+                for sample in samples["signal"]:
+                    sample.update(cpu_p95_ms=11, elapsed_p95_ms=11)
+                    sample[gate] = 10
+                signal = run_bench.compare_verdict(workload, samples, 3)["signal"]
+                self.assertEqual(signal["status"], "pass")
+                self.assertEqual(tuple(signal["gates"]), (gate,))
+
+    def test_w6_requires_ime_invariants_in_each_round_even_when_faster(self) -> None:
+        for metric, bad in (
+            ("discard_ime", 1),
+            ("marked_preserved", False),
+            ("ime_l1a_l4_dispatches", 1),
+        ):
+            with self.subTest(metric=metric):
+                samples = compare_samples("W6")
+                for implementation in ("elm", "signal"):
+                    for sample in samples[implementation]:
+                        sample.update(discard_ime=0, marked_preserved=True)
+                for sample in samples["signal"]:
+                    sample.update(ime_l1a_l4_dispatches=0, elapsed_p95_ms=1)
+                samples["signal"][1][metric] = bad
+                signal = run_bench.compare_verdict("W6", samples, 3)["signal"]
+                self.assertEqual(signal["status"], "fail")
+                self.assertFalse(signal["hard_gates"][metric]["pass"])
+                self.assertTrue(signal["gates"]["elapsed_p95_ms"]["pass"])
 
     def test_compare_sample_timeout_invalidates_round(self) -> None:
         with patch.object(run_bench.subprocess, "run", side_effect=subprocess.TimeoutExpired("bench_gate", 120)) as run:

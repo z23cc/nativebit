@@ -1,20 +1,9 @@
 # Browse a folder on macOS
 
-The Files example opens a real directory in a NativeBit window. From the source checkout or an SDK root that includes the example, build the existing macOS host and choose the directory to browse.
-
-```sh
-bash scripts/build_macos_host.sh
-moon run --target native examples/files_demo -- --root "$PWD"
-```
-
-Without `--root`, the example uses its current working directory. Click a disclosure arrow to expand or collapse a folder, or click a row to select it. With the list focused, use the arrow keys to change selection and Return to expand or collapse a folder. The list scrolls and only renders rows near the viewport. The **Refresh** button in the window toolbar rescans all open folders. Close the window normally or press Command-Q to release the service.
-
-Open folders update when directory entries are added, removed, or renamed. Replacing an open folder also refreshes its open descendants. To see live updates, open a temporary directory containing a subfolder, expand the subfolder, then create or rename a file in it from a separate terminal. The row should update without pressing Refresh. Selection follows the relative path while that row remains visible. Collapsing a folder moves a descendant selection to its folder row. Deleting the selected item clears selection.
-
 ## Use the packages in an app
 
 - `z23cc/nativebit/filetree` holds the backend-independent tree model. Keep one `Tree::new()` per root and cache the depth-first `Tree::rows()` snapshot for rendering. The root row has the empty relative path and stays expanded. The other rows expose their path, name, depth, kind, and optional open-folder status. Use `select(path)`, `toggle(path)`, and `refresh(path)` for user actions.
-- `z23cc/nativebit/platform/macos/files` keeps one bounded listing job and native vnode watches for a tree. Create `Service::new(root)`, call `pump(tree)` once before entering the host loop, then keep pumping it on the window thread. Send a model message to refresh the cached rows when `pump` returns true. `active()` lets a `WindowSource` sleep when the service has no job or watch. Call `dispose()` on exit, including error paths. To change the root, dispose the old service and create a new service and tree. [Example wiring](../examples/files_demo/main.mbt)
+- `z23cc/nativebit/platform/macos/files` keeps one bounded listing job and native vnode watches for a tree. Create `Service::new(root)`, call `pump(tree)` once before entering the host loop, then keep pumping it on the window thread. Send a model message to refresh the cached rows when `pump` returns true. `active()` lets a `WindowSource` sleep when the service has no job or watch. Call `dispose()` on exit, including error paths. To change the root, dispose the old service and create a new service and tree.
 - A different platform adapter can use `Tree::next_scan()` and `Tree::complete(scan, result)`. Each issued scan needs a completion, even if its folder closed before the result arrived. The model discards stale results and drops descendants whose parent disappeared or changed from a directory to another kind.
 
 Directory reads run off the window thread. A watch registers before enumeration, so changes during a scan can trigger another scan. The service closes watches as folders collapse or disappear. Disposing cancels pending work and returns immediately. A filesystem call already in progress can finish asynchronously before its worker releases the remaining descriptors.
@@ -29,12 +18,9 @@ Each listing takes up to 256 entries in filesystem enumeration order and sorts t
 moon check --deny-warn --target all filetree
 moon test --deny-warn --target all filetree
 moon test --deny-warn --target native platform/macos/files
-bash scripts/build_macos_host.sh
-moon build --deny-warn --target native examples/files_demo
-NATIVEBIT_BENCH_CLOSE_MS=1200 moon run --target native examples/files_demo -- --root "$PWD"
 ```
 
-The last command opens and closes the example automatically using the host's benchmark close timer. The native tests use temporary directories and exercise real listings, symlink handling, change notifications, truncation, and descriptor cleanup.
+The native tests use temporary directories and exercise real listings, symlink handling, change notifications, truncation, and descriptor cleanup.
 
 ## Source documents
 

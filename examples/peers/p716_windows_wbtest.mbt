@@ -17,7 +17,7 @@ test "P7.16 macOS peers isolate posts and close and reopen independently" {
   let mut replacement = None
   let mut outside_callback = None
   let mut retained = None
-  @macos_host.run_windows(
+  @host.run_windows(
     p716_window_app(),
     fn(manager) raise {
       retained = Some(manager)
@@ -97,7 +97,7 @@ test "P7.16 macOS peers close exactly once when setup raises" {
   let closed_a : Array[Int32] = []
   let closed_b : Array[Int32] = []
   let setup_failed = try {
-    @macos_host.run_windows(p716_window_app(), fn(manager) raise {
+    @host.run_windows(p716_window_app(), fn(manager) raise {
       let a = manager.open(10, title="Setup A", width=240, height=160, on_close=state => {
         closed_a.push(state)
       })

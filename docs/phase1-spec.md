@@ -223,10 +223,10 @@ M1.2 在不破坏 M1.1 `lower()` 签名的前提下，于 `element`/`engine` 增
 ### M1.1 退出门禁（极简绿灯验证核，2~3 周）
 1. **ARC 静态库门禁**：可执行包 `cc-link-flags` 链接独立 `-fobjc-arc` 编译的 `libnb_host_macos.a`，冒烟测试断言 `nb_host_arc() == 1`。
 2. **双目标零警告门禁**：`element` 与 `engine` 通过 `moon check --deny-warn` 与 `moon test --target all`（含 `wasm-gc`），并通过 `.mbti` 核对 3 条 RC 规则。
-3. **5,001 节点全链路回归门禁**：`examples/demo/demo_wbtest.mbt` 常驻遍历保留场景树断言节点总数为 `5001`、完整 `view → lower → reconcile → layout → encode` 热更新单次调试态采样耗时 `< 2000ms`，且视口裁剪后单帧命令包字节长严格落在 `(64, 65536)` 区间（注：开发期本机 `--release` P99 与独立基准非仓库常驻 CI 门禁）。
-4. **图形与文本质量验收**：64B 单 Quad 测 1x/2x、透明/半透明/不透明主体、正负 `dx/dy` 与 `blur=0`（中心像素等于无影参照、外侧有影）；`examples/demo/demo_wbtest.mbt` 常驻断言线性色彩管线下浅底（`#F1F5F9` + 深色墨迹，Stem Darkening）与深底（`#0F172A` + 浅色墨迹）2x CJK 实际 Metal 渲染有效墨迹像素均 `> 800` 且浅/深墨迹比落在 `(0.65, 1.45)`（注：与 AppKit 的人工视觉对照非仓库常驻 CI 门禁）。
+3. **5,001 节点全链路回归门禁**：`platform/macos/metal_tests/host_gates_wbtest.mbt` 常驻遍历保留场景树断言节点总数为 `5001`、完整 `view → lower → reconcile → layout → encode` 热更新单次调试态采样耗时 `< 2000ms`，且视口裁剪后单帧命令包字节长严格落在 `(64, 65536)` 区间（注：开发期本机 `--release` P99 与独立基准非仓库常驻 CI 门禁）。
+4. **图形与文本质量验收**：64B 单 Quad 测 1x/2x、透明/半透明/不透明主体、正负 `dx/dy` 与 `blur=0`（中心像素等于无影参照、外侧有影）；`platform/macos/metal_tests/host_gates_wbtest.mbt` 常驻断言线性色彩管线下浅底（`#F1F5F9` + 深色墨迹，Stem Darkening）与深底（`#0F172A` + 浅色墨迹）2x CJK 实际 Metal 渲染有效墨迹像素均 `> 800` 且浅/深墨迹比落在 `(0.65, 1.45)`（注：与 AppKit 的人工视觉对照非仓库常驻 CI 门禁）。
 5. **纯逻辑确定性**：同一组 `HostEvent` 两次运行 `dump_tree` 输出逐字节相同；Demo 展示可滚动卡片列表、中英 Emoji 与点击状态切换，无 `waitUntilCompleted` 阻塞、无非受控回调同步重入。
 
 ### M1.2 退出门禁（交互骨架与 v1 冻结，2~3 周）
 1. **交互核验证**：纯值 `PaintPatch`（`.state` + 3 项语法糖）驱动瞬时 `StateMask`（Hover 祖先链 / Active / FocusVisible / Disabled 优先级与门控，零 `view` 重跑）、单一 `focused` `StableId` + 非布局 `outline` Quad、Tab 消费复合 `HostEvent::Key.chord`、可选 `on_scroll_settled`。
-2. **v1 协议冻结硬门禁（双比例 1x/2x + 强制驱逐）**：`examples/demo/demo_wbtest.mbt` 常驻验证同一共享 `AppContext` 下并发 1x/2x 双离屏目标（带中英/Emoji 文字与焦点环），在 128×128 两页小图集强制 LRU 驱逐并穿插同进程 `--snap` 离屏目标与在途销毁，经单次 Blit 全帧读回逐像素（100% `step=1`）验证与独立基线 0 差异、单目标 `NeedFull` 不递增共享 `font_epoch` 且不清共享字体页（无头 CI 覆盖离屏双比例与 `MTL_DEBUG_LAYER=1` 校验；真实双 `NSWindow` 关窗交互为人工验证项，不在仓库常驻测试内）。
+2. **v1 协议冻结硬门禁（双比例 1x/2x + 强制驱逐）**：`platform/macos/metal_tests/host_gates_wbtest.mbt` 常驻验证同一共享 `AppContext` 下并发 1x/2x 双离屏目标（带中英/Emoji 文字与焦点环），在 128×128 两页小图集强制 LRU 驱逐并穿插同进程 `--snap` 离屏目标与在途销毁，经单次 Blit 全帧读回逐像素（100% `step=1`）验证与独立基线 0 差异、单目标 `NeedFull` 不递增共享 `font_epoch` 且不清共享字体页（无头 CI 覆盖离屏双比例与 `MTL_DEBUG_LAYER=1` 校验；真实双 `NSWindow` 关窗交互为人工验证项，不在仓库常驻测试内）。

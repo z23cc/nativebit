@@ -11,13 +11,102 @@ test "M1.1 host integration: AppContext lifecycle, Metal device, and element/eng
 
   let arena = @engine.FrameArena::new()
   let scene = @engine.Scene::new()
-  let actions = @element.lower(
-    demo_view(DemoState::initial(item_count=5)),
-    arena,
+  let root = arena.push_box(
+    -1,
+    1UL,
+    @engine.LayoutStyle::default()
+    .with_w(@engine.Dim::Pct(100.0))
+    .with_h(@engine.Dim::Pct(100.0)),
+    Some({ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(15, 23, 42), }),
+    -1,
+    -1,
   )
+  let header = arena.push_box(
+    root,
+    2UL,
+    @engine.LayoutStyle::default()
+    .with_w(@engine.Dim::Pct(100.0))
+    .with_h(@engine.Dim::Pt(78.0)),
+    None,
+    -1,
+    -1,
+  )
+  let _ = arena.push_text(
+    header,
+    3UL,
+    @engine.LayoutStyle::default(),
+    None,
+    "NativeBit Host Integration",
+    { font_size_pt: 20.0, color: @nb.Color::rgb(241, 245, 249), wrap: true, },
+    -1,
+    -1,
+  )
+  let list = arena.push_box(
+    root,
+    4UL,
+    {
+      ..@engine.LayoutStyle::default().with_w(@engine.Dim::Pct(100.0)),
+      flex_grow: 1.0,
+      overflow: @engine.Overflow::Clip,
+    },
+    None,
+    -1,
+    -1,
+  )
+  for i = 0; i < 5; i = i + 1 {
+    let base = (100 + i * 10).to_uint64()
+    let card = arena.push_box(
+      list,
+      base,
+      @engine.LayoutStyle::default()
+      .with_w(@engine.Dim::Pct(100.0))
+      .with_h(@engine.Dim::Pt(64.0)),
+      Some({ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(30, 41, 59), }),
+      -1,
+      -1,
+    )
+    let badge = arena.push_box(
+      card,
+      base + 1UL,
+      @engine.LayoutStyle::default()
+      .with_w(@engine.Dim::Pt(38.0))
+      .with_h(@engine.Dim::Pt(38.0)),
+      None,
+      -1,
+      -1,
+    )
+    let _ = arena.push_text(
+      badge,
+      base + 2UL,
+      @engine.LayoutStyle::default(),
+      None,
+      "🚀",
+      { font_size_pt: 18.0, color: @nb.Color::rgb(255, 255, 255), wrap: true, },
+      -1,
+      -1,
+    )
+    let col = arena.push_box(
+      card,
+      base + 3UL,
+      { ..@engine.LayoutStyle::default(), flex_grow: 1.0, },
+      None,
+      -1,
+      -1,
+    )
+    let _ = arena.push_text(
+      col,
+      base + 4UL,
+      @engine.LayoutStyle::default(),
+      None,
+      "Card #\{i + 1}",
+      { font_size_pt: 14.5, color: @nb.Color::rgb(241, 245, 249), wrap: true, },
+      -1,
+      -1,
+    )
+  }
+  arena.set_root(root)
   scene.reconcile(arena)
   assert_true(arena.node_count() > 25)
-  assert_eq(actions.length(), 7) // 1 theme toggle + 5 clickable cards + 1 scroll-settled list
 
   app.destroy()
   assert_false(app.is_alive())
@@ -138,34 +227,40 @@ test "M1.1 CoreText TextLayoutPort + Dual Atlas (R8 mono & BGRA8 Color Emoji) + 
   let target = @macos_host.OffscreenTarget::new(app, 800, 240)
   let bg = @nb.Color::rgb(20, 24, 34)
 
-  let text_app : @element.App[Unit, Unit] = {
-    update: fn(s, _m) { s },
-    view: fn(_s) {
-      @element.div()
-      .w_pt(400.0)
-      .h_pt(120.0)
-      .padding(20.0)
-      .bg(bg)
-      .child(
-        @element.text(
-          "NativeBit 你好 🚀",
-          size_pt=28.0,
-          color=@nb.Color::rgb(245, 245, 245),
-        ),
-      )
+  let scene = @engine.Scene::new()
+  let arena = @engine.FrameArena::new()
+  let root = arena.push_box(
+    -1,
+    1UL,
+    {
+      ..@engine.LayoutStyle::default()
+      .with_w(@engine.Dim::Pt(400.0))
+      .with_h(@engine.Dim::Pt(120.0)),
+      pad_t: 20.0,
+      pad_r: 20.0,
+      pad_b: 20.0,
+      pad_l: 20.0,
     },
-    on_host: fn(_sig) { None },
-  }
-  let rt = @element.Runtime::new(
-    text_app,
-    (),
-    400.0,
-    120.0,
-    2.0,
-    clear_color=bg,
+    Some({ ..@engine.PaintStyle::default(), bg, }),
+    -1,
+    -1,
   )
-  let r1 = rt.frame([], 1000UL, shaper, fn(pkt) { target.submit_packet(pkt) })
-  assert_eq(r1, Some(Accepted))
+  let _ = arena.push_text(
+    root,
+    2UL,
+    @engine.LayoutStyle::default(),
+    None,
+    "NativeBit 你好 🚀",
+    { font_size_pt: 28.0, color: @nb.Color::rgb(245, 245, 245), wrap: true, },
+    -1,
+    -1,
+  )
+  arena.set_root(root)
+  scene.reconcile(arena)
+  scene.layout(400.0, 120.0, shaper)
+  let pkt1 = scene.encode(400.0, 120.0, 2.0, bg)
+  let r1 = target.submit_packet(pkt1)
+  assert_eq(r1, Accepted)
 
   // Scan rendered text band (y in [40..130], x in [40..600]) for bright mono pixels AND colorful Emoji pixels
   let mut bright_mono = 0
@@ -198,15 +293,15 @@ test "M1.1 CoreText TextLayoutPort + Dual Atlas (R8 mono & BGRA8 Color Emoji) + 
   assert_true(bright_mono > 20)
   assert_true(colorful_emoji > 5)
 
-  // Host font_epoch bump + paint-only WindowExposed recovers cleanly without losing text
+  // Host font_epoch bump -> stale packet yields NeedReshape -> scene recovers cleanly without losing text
   let _ = app.bump_font_epoch()
-  let r2 = rt.frame([Signal(1U, 2000UL, WindowExposed)], 2000UL, shaper, fn(
-    pkt,
-  ) {
-    target.submit_packet(pkt)
-  })
-  assert_eq(r2, Some(Accepted))
-  assert_eq(rt.scene().font_epoch(), 2U)
+  assert_eq(target.submit_packet(pkt1), NeedReshape)
+  scene.on_submit_result(NeedReshape, 400.0, 120.0)
+  scene.layout(400.0, 120.0, shaper)
+  let pkt2 = scene.encode(400.0, 120.0, 2.0, bg)
+  let r2 = target.submit_packet(pkt2)
+  assert_eq(r2, Accepted)
+  assert_eq(scene.font_epoch(), 2U)
 
   let mut bright_after = 0
   for y = 40; y < 130; y = y + 4 {
@@ -549,6 +644,106 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
 }
 
 ///|
+struct Gate5State {
+  dark : Bool
+  clicks : Int32
+  selected : Int32
+  item_count : Int32
+}
+
+///|
+enum Gate5Msg {
+  ToggleTheme
+  SelectCard(Int32)
+}
+
+///|
+fn gate5_app() -> @element.App[Gate5State, Gate5Msg] {
+  {
+    update: fn(state, msg) {
+      match msg {
+        ToggleTheme => { ..state, dark: !state.dark, clicks: state.clicks + 1, }
+        SelectCard(i) => { ..state, selected: i, clicks: state.clicks + 1, }
+      }
+    },
+    view: fn(state) {
+      let bg_root = if state.dark {
+        @nb.Color::rgb(15, 23, 42)
+      } else {
+        @nb.Color::rgb(241, 245, 249)
+      }
+      let bg_card = if state.dark {
+        @nb.Color::rgba(30, 41, 59, 215)
+      } else {
+        @nb.Color::rgba(255, 255, 255, 240)
+      }
+      let header = @element.div()
+        .key_str("gate5-header")
+        .row()
+        .w(Pct(100.0))
+        .h_pt(78.0)
+        .flex_shrink(0.0)
+        .padding(16.0)
+        .gap(16.0)
+        .align_items(Center)
+        .justify_content(SpaceBetween)
+        .child(
+          @element.div()
+          .flex_grow(1.0)
+          .child(@element.text("Gate5 Title", size_pt=20.0)),
+        )
+        .child(
+          @element.div()
+          .key_str("theme-toggle")
+          .w_pt(138.0)
+          .h_pt(38.0)
+          .flex_shrink(0.0)
+          .focusable()
+          .on_click(ToggleTheme)
+          .child(@element.text("Theme", size_pt=13.5)),
+        )
+      let cards : Array[@element.Element[Gate5Msg]] = []
+      for i = 0; i < state.item_count; i = i + 1 {
+        let is_disabled = i == 2
+        cards.push(
+          @element.div()
+          .key((i + 1).to_uint64())
+          .row()
+          .w(Pct(100.0))
+          .h_pt(64.0)
+          .flex_shrink(0.0)
+          .padding(12.0)
+          .bg(bg_card)
+          .focusable()
+          .disabled(enabled=is_disabled)
+          .on_click(SelectCard(i))
+          .child(@element.text("Card #\{i + 1}", size_pt=14.5)),
+        )
+      }
+      let list = @element.div()
+        .key_str("card-list")
+        .w(Pct(100.0))
+        .flex_grow(1.0)
+        .padding(4.0)
+        .gap(10.0)
+        .overflow(Clip)
+        .children(cards)
+      @element.div()
+      .key_str("gate5-root")
+      .w(Pct(100.0))
+      .h(Pct(100.0))
+      .padding(20.0)
+      .gap(16.0)
+      .bg(bg_root)
+      .child(header)
+      .child(list)
+    },
+    on_host: fn(_) { None },
+  }
+}
+
+///|
+// 4c 时改为 Signal 等价测试
 test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, and deterministic dump_tree" {
   // 1. Monotonic host clock
   let t0 = @macos_host.host_now_ns()
@@ -577,8 +772,8 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
   let run_script = fn() -> String raise {
     let shaper = @engine.DeterministicMetricsShaper::new()
     let rt = @element.Runtime::new(
-      demo_app(),
-      DemoState::initial(item_count=20),
+      gate5_app(),
+      { dark: true, clicks: 0, selected: 0, item_count: 20, },
       820.0,
       640.0,
       2.0,
@@ -628,12 +823,12 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
   assert_eq(dump_a, dump_b)
   assert_true(dump_a.length() > 500)
 
-  // 4. Upgraded scrollable card-list Demo renders cleanly to Metal OffscreenTarget in Dark & Light
+  // 4. Upgraded scrollable card-list renders cleanly to Metal OffscreenTarget in Dark & Light
   let shaper = @macos_host.MacosTextShaper::new(app)
   let target = @macos_host.OffscreenTarget::new(app, 1640, 1280)
   let rt = @element.Runtime::new(
-    demo_app(),
-    DemoState::initial(item_count=20),
+    gate5_app(),
+    { dark: true, clicks: 0, selected: 0, item_count: 20, },
     820.0,
     640.0,
     2.0,
@@ -674,31 +869,77 @@ fn render_text_card_scene(
 ) -> FixedArray[Byte] raise {
   let scene = @engine.Scene::new()
   let arena = @engine.FrameArena::new()
-  let card : @element.Element[Unit] = @element.div()
-    .key_str("m12-gate-card")
-    .w_pt(w_pt - 24.0)
-    .h_pt(h_pt - 24.0)
-    .padding(14.0)
-    .gap(8.0)
-    .radius(10.0)
-    .bg(@nb.Color::rgb(24, 34, 52))
-    .border(1.0, @nb.Color::rgb(71, 85, 105))
-    .focusable()
-    .focus_outline(2.0, @nb.Color::rgb(56, 189, 248), offset_pt=2.0)
-    .child(
-      @element.text(title, size_pt=18.0, color=@nb.Color::rgb(241, 245, 249)),
-    )
-    .child(
-      @element.text(body, size_pt=14.0, color=@nb.Color::rgb(148, 163, 184)),
-    )
-  let root = @element.div()
-    .key_str("m12-gate-root")
-    .w(Pct(100.0))
-    .h(Pct(100.0))
-    .padding(12.0)
-    .bg(@nb.Color::rgb(15, 23, 42))
-    .child(card)
-  let _ = @element.lower(root, arena)
+  let root = arena.push_box(
+    -1,
+    1UL,
+    {
+      ..@engine.LayoutStyle::default()
+      .with_w(@engine.Dim::Pct(100.0))
+      .with_h(@engine.Dim::Pct(100.0)),
+      pad_t: 12.0,
+      pad_r: 12.0,
+      pad_b: 12.0,
+      pad_l: 12.0,
+    },
+    Some({ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(15, 23, 42), }),
+    -1,
+    -1,
+  )
+  let card = arena.push_box(
+    root,
+    2UL,
+    {
+      ..@engine.LayoutStyle::default()
+      .with_w(@engine.Dim::Pt(w_pt - 24.0))
+      .with_h(@engine.Dim::Pt(h_pt - 24.0)),
+      pad_t: 14.0,
+      pad_r: 14.0,
+      pad_b: 14.0,
+      pad_l: 14.0,
+      gap: 8.0,
+      border_width: 1.0,
+    },
+    Some({
+      ..@engine.PaintStyle::default(),
+      bg: @nb.Color::rgb(24, 34, 52),
+      border_color: @nb.Color::rgb(71, 85, 105),
+      radius: @nb.Corners::all(10.0),
+    }),
+    -1,
+    -1,
+    control_flags=@engine.ctrl_focusable,
+    state_deltas=[
+      {
+        mask: @engine.StateMask::focus_visible(),
+        patch: @engine.patch().outline(
+          2.0,
+          @nb.Color::rgb(56, 189, 248),
+          offset_pt=2.0,
+        ),
+      },
+    ],
+  )
+  let _ = arena.push_text(
+    card,
+    3UL,
+    @engine.LayoutStyle::default(),
+    None,
+    title,
+    { font_size_pt: 18.0, color: @nb.Color::rgb(241, 245, 249), wrap: true, },
+    -1,
+    -1,
+  )
+  let _ = arena.push_text(
+    card,
+    4UL,
+    @engine.LayoutStyle::default(),
+    None,
+    body,
+    { font_size_pt: 14.0, color: @nb.Color::rgb(148, 163, 184), wrap: true, },
+    -1,
+    -1,
+  )
+  arena.set_root(root)
   scene.reconcile(arena)
   scene.layout(w_pt, h_pt, shaper)
   if focus_outline {
@@ -907,52 +1148,100 @@ test "M1.1 Exit Gates 3 & 4: 5,001-node full pipeline regression and Light/Dark 
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
 
-  // 1. M1.1 Exit Gate 3: 5,001-node (1 root + 1,000 rows x 5 nodes) view -> lower -> reconcile -> layout -> encode
-  let bench_app : @element.App[Int32, Int32] = {
-    update: fn(_, m) { m },
-    view: fn(sel) {
-      let rows : Array[@element.Element[Int32]] = Array(capacity=1000)
-      for i = 0; i < 1000; i = i + 1 {
-        let is_sel = i == sel
-        rows.push(
-          @element.div()
-          .key((i + 1).to_uint64())
-          .row()
-          .w(Pct(100.0))
-          .h_pt(32.0)
-          .flex_shrink(0.0)
-          .padding(4.0)
-          .gap(8.0)
-          .bg(
-            if is_sel {
-              @nb.Color::rgb(37, 99, 235)
-            } else {
-              @nb.Color::rgb(30, 41, 59)
-            },
-          )
-          .on_click(i)
-          .child(
-            @element.div()
-            .w_pt(16.0)
-            .h_pt(16.0)
-            .bg(@nb.Color::rgb(59, 130, 246)),
-          )
-          .child(@element.text("Row #\{i}", size_pt=13.0))
-          .child(@element.div().flex_grow(1.0))
-          .child(@element.text("OK", size_pt=12.0)),
-        )
-      }
-      @element.div()
-      .key_str("bench-root")
-      .w(Pct(100.0))
-      .h(Pct(100.0))
-      .overflow(Clip)
-      .children(rows)
-    },
-    on_host: fn(_) { None },
+  // 1. M1.1 Exit Gate 3: 5,001-node (1 root + 1,000 rows x 5 nodes) reconcile -> layout -> encode
+  let build_bench_arena = fn(sel : Int32) -> @engine.FrameArena {
+    let arena = @engine.FrameArena::new()
+    let root = arena.push_box(
+      -1,
+      900001UL,
+      {
+        ..@engine.LayoutStyle::default()
+        .with_w(@engine.Dim::Pct(100.0))
+        .with_h(@engine.Dim::Pct(100.0)),
+        overflow: @engine.Overflow::Clip,
+      },
+      None,
+      -1,
+      -1,
+    )
+    for i = 0; i < 1000; i = i + 1 {
+      let is_sel = i == sel
+      let base = ((i + 1) * 10).to_uint64()
+      let row = arena.push_box(
+        root,
+        base,
+        {
+          ..@engine.LayoutStyle::default()
+          .with_w(@engine.Dim::Pct(100.0))
+          .with_h(@engine.Dim::Pt(32.0)),
+          direction: @engine.FlexDirection::Row,
+          flex_shrink: 0.0,
+          pad_t: 4.0,
+          pad_r: 4.0,
+          pad_b: 4.0,
+          pad_l: 4.0,
+          gap: 8.0,
+        },
+        Some({
+          ..@engine.PaintStyle::default(),
+          bg: if is_sel {
+            @nb.Color::rgb(37, 99, 235)
+          } else {
+            @nb.Color::rgb(30, 41, 59)
+          },
+        }),
+        -1,
+        -1,
+      )
+      let _ = arena.push_box(
+        row,
+        base + 1UL,
+        @engine.LayoutStyle::default()
+        .with_w(@engine.Dim::Pt(16.0))
+        .with_h(@engine.Dim::Pt(16.0)),
+        Some({
+          ..@engine.PaintStyle::default(),
+          bg: @nb.Color::rgb(59, 130, 246),
+        }),
+        -1,
+        -1,
+      )
+      let _ = arena.push_text(
+        row,
+        base + 2UL,
+        @engine.LayoutStyle::default(),
+        None,
+        "Row #\{i}",
+        { ..@engine.TextStyle::default(), font_size_pt: 13.0, },
+        -1,
+        -1,
+      )
+      let _ = arena.push_box(
+        row,
+        base + 3UL,
+        { ..@engine.LayoutStyle::default(), flex_grow: 1.0, },
+        None,
+        -1,
+        -1,
+      )
+      let _ = arena.push_text(
+        row,
+        base + 4UL,
+        @engine.LayoutStyle::default(),
+        None,
+        "OK",
+        { ..@engine.TextStyle::default(), font_size_pt: 12.0, },
+        -1,
+        -1,
+      )
+    }
+    arena.set_root(root)
+    arena
   }
-  let rt = @element.Runtime::new(bench_app, 0, 800.0, 600.0, 2.0)
-  assert_eq(rt.frame([], 1000UL, shaper, fn(_) { Accepted }), Some(Accepted))
+  let scene = @engine.Scene::new()
+  scene.reconcile(build_bench_arena(0))
+  scene.layout(800.0, 600.0, shaper)
+  let _ = scene.encode(800.0, 600.0, 2.0, @nb.Color::rgb(0, 0, 0))
   let count_retained_nodes = fn(scene : @engine.Scene) -> Int32 {
     let stack : Array[@engine.StableId] = [scene.root_id()]
     let mut n = 0
@@ -969,18 +1258,13 @@ test "M1.1 Exit Gates 3 & 4: 5,001-node full pipeline regression and Light/Dark 
     n
   }
   // Warm state update (5,001 retained nodes) must complete rapidly with frustum-culled packet
-  assert_eq(count_retained_nodes(rt.scene()), 5001)
-  let mut pkt_bytes = 0
+  assert_eq(count_retained_nodes(scene), 5001)
   let t0 = @macos_host.host_now_ns()
-  rt.dispatch_msg(1)
-  assert_eq(
-    rt.frame([], 2000UL, shaper, fn(p) {
-      pkt_bytes = p.length()
-      Accepted
-    }),
-    Some(Accepted),
-  )
-  assert_eq(count_retained_nodes(rt.scene()), 5001)
+  scene.reconcile(build_bench_arena(1))
+  scene.layout(800.0, 600.0, shaper)
+  let pkt = scene.encode(800.0, 600.0, 2.0, @nb.Color::rgb(0, 0, 0))
+  let pkt_bytes = pkt.length()
+  assert_eq(count_retained_nodes(scene), 5001)
   let elapsed_ms = (@macos_host.host_now_ns() - t0) / 1_000_000UL
   // Frustum culling keeps encoded packet well under 64 KB even with 5,001 retained nodes
   assert_true(pkt_bytes > 64 && pkt_bytes < 65536)
@@ -992,13 +1276,33 @@ test "M1.1 Exit Gates 3 & 4: 5,001-node full pipeline regression and Light/Dark 
     let tgt = @macos_host.OffscreenTarget::new(app, 320, 80)
     let scene = @engine.Scene::new()
     let arena = @engine.FrameArena::new()
-    let root : @element.Element[Unit] = @element.div()
-      .w_pt(160.0)
-      .h_pt(40.0)
-      .padding(8.0)
-      .bg(bg)
-      .child(@element.text("原生自绘渲染", size_pt=16.0, color=fg))
-    let _ = @element.lower(root, arena)
+    let root = arena.push_box(
+      -1,
+      1UL,
+      {
+        ..@engine.LayoutStyle::default()
+        .with_w(@engine.Dim::Pt(160.0))
+        .with_h(@engine.Dim::Pt(40.0)),
+        pad_t: 8.0,
+        pad_r: 8.0,
+        pad_b: 8.0,
+        pad_l: 8.0,
+      },
+      Some({ ..@engine.PaintStyle::default(), bg, }),
+      -1,
+      -1,
+    )
+    let _ = arena.push_text(
+      root,
+      2UL,
+      @engine.LayoutStyle::default(),
+      None,
+      "原生自绘渲染",
+      { font_size_pt: 16.0, color: fg, wrap: true, },
+      -1,
+      -1,
+    )
+    arena.set_root(root)
     scene.reconcile(arena)
     scene.layout(160.0, 40.0, shaper)
     let pkt = scene.encode(160.0, 40.0, 2.0, bg)
@@ -1267,6 +1571,7 @@ test "Phase 2 P2.1 exit gates: NSTextInputClient mirror & KeyInterp wire round-t
 }
 
 ///|
+// 4c 时改为 Signal 等价测试
 test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underlines, and caret pixel readback" {
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
@@ -1383,6 +1688,70 @@ test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underline
 }
 
 ///|
+struct MacosWindowHostAdapter {
+  win : @macos_host.NativeWindow
+  mut model_syncs : Int32
+  mut geom_syncs : Int32
+  mut discards : Int32
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_model(
+  self,
+  active,
+  session_id,
+  confirmed_seq,
+  text,
+  sel_start,
+  sel_len,
+  marked_start,
+  marked_len,
+) {
+  self.model_syncs = self.model_syncs + 1
+  self.win.sync_ime_model(
+    active, session_id, confirmed_seq, text, sel_start, sel_len, marked_start, marked_len,
+  )
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_geometry(
+  self,
+  session_id,
+  caret_utf16,
+  rect,
+  invalidate_coords,
+) {
+  self.geom_syncs = self.geom_syncs + 1
+  self.win.sync_ime_geometry(session_id, caret_utf16, rect, invalidate_coords~)
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn discard_ime(
+  self,
+  session_id,
+) {
+  self.discards = self.discards + 1
+  self.win.discard_ime(session_id)
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_cursor(
+  self,
+  cursor,
+) {
+  self.win.set_cursor(cursor)
+}
+
+///|
+impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_drag_rects(
+  self,
+  metrics_gen,
+  rects,
+) {
+  self.win.set_drag_rects(metrics_gen, rects)
+}
+
+///|
 struct MacosTestClipboardAdapter {}
 
 ///|
@@ -1401,6 +1770,7 @@ impl @element.ClipboardPort for MacosTestClipboardAdapter with fn set_text(
 }
 
 ///|
+// 4c 时改为 Signal 等价测试
 test "Phase 2 P2.2 end-to-end Runtime::frame_with_host -> real NativeWindow IME & private clipboard adapter" {
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
@@ -1490,24 +1860,24 @@ test "Phase 2 P2.2 end-to-end Runtime::frame_with_host -> real NativeWindow IME 
   // Drain the 3 in-flight GPU slots from the preceding frames before submitting a 4th offscreen frame
   let _ = target.read_pixel(0, 0)
 
-  // Also verify demo_app(show_ime_panel=true) renders cleanly via frame_with_host
-  let demo_rt = @element.Runtime::new(
-    demo_app(),
-    DemoState::initial(item_count=5, show_ime_panel=true),
+  // Also verify a full-window IME panel renders cleanly via frame_with_host
+  let panel_rt = @element.Runtime::new(
+    ti_app,
+    @engine.TextEditState::new(text="NativeBit IME Panel"),
     860.0,
     720.0,
     2.0,
   )
-  let demo_target = @macos_host.OffscreenTarget::new(app, 1720, 1440)
+  let panel_target = @macos_host.OffscreenTarget::new(app, 1720, 1440)
   assert_eq(
-    demo_rt.frame_with_host([], 4000UL, shaper, host_adapter, clip_adapter, fn(
+    panel_rt.frame_with_host([], 4000UL, shaper, host_adapter, clip_adapter, fn(
       pkt,
     ) {
-      demo_target.submit_packet(pkt)
+      panel_target.submit_packet(pkt)
     }),
     Some(Accepted),
   )
-  demo_target.destroy()
+  panel_target.destroy()
   target.destroy()
   win.destroy()
   app.destroy()

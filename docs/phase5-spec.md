@@ -135,7 +135,7 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 ## 4. 平台验证与兼容
 
-- **macOS** 从 [demo](../examples/demo/main.mbt) 和 [多窗工作台](../examples/workbench/main.mbt) 提炼单窗必需职责。保持 ARC、CoreText、Metal、IME、AX 与系统菜单行为。脚本验证不能代替 WindowServer 的真实关闭和输入。
+- **macOS** 从单窗原型与 [多窗工作台](../examples/workbench/main.mbt) 提炼单窗必需职责。保持 ARC、CoreText、Metal、IME、AX 与系统菜单行为。脚本验证不能代替 WindowServer 的真实关闭和输入。
 - **Windows** 按 [Windows 工作台](../examples/workbench_win/main.mbt) 的端口合同接入，先验证 MSVC、WARP 和现有 14 条回放，再执行[实体机流程](windows-acceptance.md)。混合 DPI、跨窗拼音、Narrator 与单屏 DXGI 独立报告。
 - **Web** 校验模块协议版本、启动、单击、缩放、组合期间滚动、字体版本、失焦异步粘贴和销毁重建。复跑 Chrome 和双引擎回退。正式 Safari、中文系统输入与读屏仍须人工验收。
 - 禁止为了 SDK 把工作台的特殊行为写入核心。旧工作台作为对照保留。任何 `.mbti` 变化要逐项列明，破坏性变更先给出迁移路径。

@@ -4,7 +4,7 @@
 
 ## 8.1 Code editor
 
-编辑代码、定位匹配项并替换。参见[接口和验证步骤](editor.md)及[示例源码](../examples/editor_demo/)。
+编辑代码、定位匹配项并替换。参见[接口和验证步骤](editor.md)。
 
 ## 8.2 Terminal and PTY
 

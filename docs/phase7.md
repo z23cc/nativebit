@@ -423,7 +423,7 @@ moon run --target native examples/peers
 
 ```sh
 moon run --target native examples/peers -- --smoke
-NATIVEBIT_TEST_PEERS=1 moon test --target native examples/demo/p716_windows_wbtest.mbt
+NATIVEBIT_TEST_PEERS=1 moon test --target native examples/peers/p716_windows_wbtest.mbt
 ```
 
 ## 7.17 Windows 多窗口
@@ -443,16 +443,16 @@ Windows 与 macOS 使用同一个 [WindowManager](../platform/desktop/windows.mb
 
 ## 7.18 Dock and SplitView
 
-拖动标签、调整分栏并保留面板身份。参见[接口和验证步骤](dock.md)及[示例源码](../examples/dock_demo/)。
+拖动标签、调整分栏并保留面板身份。参见[接口和验证步骤](dock.md)。
 
 ## 7.19 Workspace snapshots
 
-保存并恢复工作区布局。参见[接口和验证步骤](workspace.md)及[示例源码](../examples/workspace_demo/)。
+保存并恢复工作区布局。参见[接口和验证步骤](workspace.md)。
 
 ## 7.20 File tree and directory watches
 
-异步列出目录并监听文件变化。参见[接口和验证步骤](files.md)及[示例源码](../examples/files_demo/)。
+异步列出目录并监听文件变化。参见[接口和验证步骤](files.md)。
 
 ## 7.21 Bounded streams
 
-分批消费数据并从上次进度恢复。参见[接口和验证步骤](streams.md)及[示例源码](../examples/streams_demo/)。
+分批消费数据并从上次进度恢复。参见[接口和验证步骤](streams.md)。

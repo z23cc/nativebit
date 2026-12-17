@@ -1,0 +1,62 @@
+{
+  "ir_version": 1,
+  "service": {
+    "title": "bench",
+    "version": "0.1.0",
+    "description": "Benchmark gate TSX workloads",
+    "server_url": null
+  },
+  "operations": [
+    {
+      "name": "bench_rows",
+      "toolset": "bench",
+      "summary": "bench_rows",
+      "effect": "read_only",
+      "idempotent": true,
+      "replay": "optional",
+      "reconcile_ops": [],
+      "revision_pointer": null,
+      "access": {
+        "kind": "public",
+        "scopes": []
+      },
+      "http": null,
+      "mcp": null,
+      "webmcp": null,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "Row": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "Row"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "additionalProperties": false
+      },
+      "fault_catalog": []
+    }
+  ]
+}

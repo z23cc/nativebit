@@ -36,6 +36,8 @@ ROOTS = (
 
 FORBIDDEN_PREFIX = f"{MODULE}/js_runtime"
 ARCHIVE = "libnb_qjs.a"
+# The executables that opt in to QuickJS and so link the archive themselves.
+ARCHIVE_LINKERS = ("examples/bench_gate/moon.pkg",)
 
 
 def strip_comments(text: str) -> str:
@@ -120,7 +122,7 @@ def main() -> int:
 
     for manifest in sorted(REPO_ROOT.rglob("moon.pkg")):
         rel = manifest.relative_to(REPO_ROOT).as_posix()
-        if rel.startswith(("_build/", "js_runtime/", ".mooncakes/")):
+        if rel.startswith(("_build/", "js_runtime/", ".mooncakes/")) or rel in ARCHIVE_LINKERS:
             continue
         if ARCHIVE in strip_comments(manifest.read_text(encoding="utf-8")):
             errors.append(f"{rel} links {ARCHIVE}")

@@ -20,14 +20,26 @@ fn run_bench(
     last_packet = packet
     target.submit_packet_ext(packet, sidecar)
   }
+  let mut tsx_counts : TsxCounts? = None
   let fixture = match implementation {
     "elm" => elm_fixture(workload, shaper, icons, app.caps(), submit)
     "signal" => signal_fixture(workload, shaper, submit)
+    "tsx" => {
+      let (fixture, counts) = tsx_fixture(workload, name, shaper, submit)
+      tsx_counts = Some(counts)
+      fixture
+    }
     _ => abort("benchmark implementation was not validated")
   }
   defer (fixture.dispose)()
-  measure(workload, name, implementation, app, target, fixture, () =>
+  let report = measure(workload, name, implementation, app, target, fixture, () =>
     last_packet)
+  if (tsx_counts, report) is (Some(counts), Object(fields)) {
+    for key, value in tsx_report(counts, workload.frames()) {
+      fields[key] = value
+    }
+  }
+  report
 }
 
 ///|
@@ -49,15 +61,13 @@ fn main {
     }
   }
   let report : Json = match implementation {
-    "elm" | "signal" =>
+    "elm" | "signal" | "tsx" =>
       run_bench(workload, name, implementation) catch {
         error => {
           println("Benchmark failed: \{error}")
           @env.exit(1)
         }
       }
-    "tsx" =>
-      { "workload": name, "impl": implementation, "status": "unavailable" }
     _ => {
       println("Unknown benchmark implementation: \{implementation}")
       @env.exit(2)

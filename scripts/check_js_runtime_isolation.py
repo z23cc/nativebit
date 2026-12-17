@@ -5,7 +5,10 @@ QuickJS-NG lives in the native-only package `js_runtime/quickjs`, linked only
 by the TSX executables that opt in (plan ADR-B7). This walks the production
 `moon.pkg` import graph (test-only imports excluded) from every zero-JS root
 and fails if any `js_runtime/` package is reachable. It also fails if any
-manifest outside `js_runtime/` links the QuickJS archive.
+manifest outside `js_runtime/` links the QuickJS archive, with one exception:
+`examples/bench_gate`, the benchmark executable that loads TSX bundles, links
+it itself because moon does not pass a library's link flags on to the
+executable (`ARCHIVE_LINKERS`).
 
 Pure standard library; reads manifests only, builds nothing.
 """

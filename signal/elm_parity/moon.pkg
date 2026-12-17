@@ -1,0 +1,8 @@
+// Signal-versus-Elm behaviour checks. They live outside `signal/` so that
+// package keeps its import whitelist and never depends on `element/`.
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+} for "test"

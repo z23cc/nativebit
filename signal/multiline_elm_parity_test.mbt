@@ -192,13 +192,16 @@ fn assert_line_edit_geometry(
   selector : UInt32,
   expected_text : String,
   expected_focus : Int32,
+  initial_width? : @engine.Dim,
 ) -> Unit raise {
   let root_layout : @engine.LayoutStyle = {
     ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(200.0)),
     direction: Row,
   }
   let field_layout : @engine.LayoutStyle = {
-    ..@engine.LayoutStyle::default().with_w(width).with_h(Pt(100.0)),
+    ..@engine.LayoutStyle::default()
+    .with_w(initial_width.unwrap_or(width))
+    .with_h(Pt(100.0)),
     pad_l: pad,
     pad_r: pad,
     border_width: border,
@@ -207,16 +210,25 @@ fn assert_line_edit_geometry(
     ..@engine.TextStyle::default(),
     wrap: multiline,
   }
-  let app : @element.App[@engine.TextEditState, @engine.TextEditState] = {
-    update: (_, next) => next,
-    view: edit => {
+  let app : @element.App[
+    (@engine.TextEditState, @engine.Dim),
+    @engine.TextEditState?,
+  ] = {
+    update: (state, next) => {
+      match next {
+        Some(edit) => (edit, state.1)
+        None => (state.0, width)
+      }
+    },
+    view: state => {
+      let (edit, field_width) = state
       @element.div()
       .row()
       .w_pt(200.0)
       .h_pt(200.0)
       .child(
-        @element.text_input(edit, next => next, multiline~)
-        .w(width)
+        @element.text_input(edit, next => Some(next), multiline~)
+        .w(field_width)
         .h_pt(100.0)
         .padding_xy(pad, 0.0)
         .border(border, @nb.Color::rgb(0, 0, 0)),
@@ -233,8 +245,7 @@ fn assert_line_edit_geometry(
     )
     let root = signal.mount_root(1UL, layout=root_layout).unwrap()
     let buffer = @signal.TextBuffer::new(root.scope(), initial=seed, multiline~)
-    ignore(
-      signal
+    let field = signal
       .mount_text_field(
         root.scope(),
         root,
@@ -243,11 +254,10 @@ fn assert_line_edit_geometry(
         layout=field_layout,
         style=text_style,
       )
-      .unwrap(),
-    )
+      .unwrap()
     let elm = @element.Runtime::new(
       app,
-      @engine.TextEditState::new(text=seed),
+      (@engine.TextEditState::new(text=seed), initial_width.unwrap_or(width)),
       200.0,
       200.0,
       1.0,
@@ -270,6 +280,22 @@ fn assert_line_edit_geometry(
     )
     assert_eq(signal.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
     ignore(signal.frame(signal_shaper))
+    if initial_width is Some(_) {
+      let old_shape = signal.scene().shaped_of(field.id()).unwrap().shape_id
+      let scene = elm.scene()
+      let outer = scene.children_ids(scene.root_id())[0]
+      let leaf = scene.text_slot_of(outer)
+      let old_elm_shape = scene.shaped_of(leaf).unwrap().shape_id
+      assert_true(field.write_layout(field_layout.with_w(width)))
+      elm.dispatch_msg(None)
+      ignore(signal.frame(signal_shaper))
+      ignore(elm_frame([], 3UL, Accepted))
+      assert_eq(
+        signal.scene().shaped_of(field.id()).unwrap().shape_id,
+        old_shape,
+      )
+      assert_eq(scene.shaped_of(leaf).unwrap().shape_id, old_elm_shape)
+    }
     let session = elm.ime_session_id()
     let input : @engine.HostEvent = Key(
       1U,
@@ -343,7 +369,7 @@ fn assert_line_edit_geometry(
       }
     }
     let edit = buffer.state()
-    assert_eq(edit, elm.state())
+    assert_eq(edit, elm.state().0)
     assert_eq(edit.text, expected_text)
     assert_eq((edit.anchor, edit.focus), (expected_focus, expected_focus))
     if reference is Some(framed) {
@@ -417,5 +443,21 @@ test "single-line editor honors an existing LF across batches and Retry" {
     @engine.sel_move_up,
     "line1\nline2!",
     5,
+  )
+}
+
+///|
+test "resized editor refreshes reused shape constraints across batches and Retry" {
+  assert_line_edit_geometry(
+    Pt(40.0),
+    0.0,
+    0.0,
+    true,
+    "abc",
+    "defghijkl",
+    @engine.sel_delete_to_beginning_of_line,
+    "abcdefgh",
+    8,
+    initial_width=Pt(200.0),
   )
 }

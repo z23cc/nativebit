@@ -362,10 +362,11 @@ test "Double scroll offset preserves 0.1pt precision at 1,999,000pt (P2.2 Step 0
 test "editor reshaping uses the rendered wrap constraint, not the intrinsic rect" {
   let scene = @engine.Scene::new()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let root = scene.create_box(1UL, {
+  let root_style : @engine.LayoutStyle = {
     ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(60.0)),
     direction: Row,
-  })
+  }
+  let root = scene.create_box(1UL, root_style)
   let text = scene.create_text(
     2UL,
     @engine.LayoutStyle::default(),
@@ -395,4 +396,15 @@ test "editor reshaping uses the rendered wrap constraint, not the intrinsic rect
     None,
   )
   assert_eq(scene.shaped_of(text).unwrap().shape_id, rendered)
+  // Both available widths fit the old text and keep its placed rect unchanged.
+  // Revisit the larger width through the measurement cache.
+  for (width, expected_lines) in [((40.0 : Float), 3), ((200.0 : Float), 1)] {
+    assert_true(scene.set_layout(root, root_style.with_w(Pt(width))))
+    scene.layout(200.0, 60.0, shaper)
+    assert_eq(scene.shaped_of(text).unwrap().shape_id, rendered)
+    let lines = scene.with_text_shape(text, "abcdefghijkl", shaper, (shape, _) => {
+      shape.unwrap().lines.length()
+    })
+    assert_eq(lines, expected_lines)
+  }
 }

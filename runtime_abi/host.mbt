@@ -1094,6 +1094,28 @@ pub fn RuntimeHost::nb_rt_vlist_set_synthetic_count(
 }
 
 ///|
+/// Resizes a mounted list from the host's layout, in logical points.
+pub fn RuntimeHost::set_vlist_viewport_height(
+  self : RuntimeHost,
+  list_h : Int32,
+  height : Double,
+) -> Int32 {
+  let g = self.write_guard()
+  if g != OK {
+    return g
+  }
+  guard self.list_rec(list_h) is Some(rec) else { return ERR_STALE_HANDLE }
+  guard height.is_finite() && height > 0.0 && height <= 100000.0 else {
+    return ERR_INVALID_ARG
+  }
+  if rec.list.set_viewport_h(height) {
+    OK
+  } else {
+    ERR_STALE_HANDLE
+  }
+}
+
+///|
 /// Marks the row with `row_key` selected (`""` clears). Only the rows whose
 /// selection state changes repaint.
 pub fn RuntimeHost::nb_rt_vlist_set_selected(

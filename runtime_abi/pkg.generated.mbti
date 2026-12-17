@@ -178,6 +178,7 @@ pub fn RuntimeHost::new(@signal.SceneDriver, HostConfig, forms? : &FormPort) -> 
 pub fn RuntimeHost::register_style(Self, Int32, StyleSpec) -> Bool
 pub fn RuntimeHost::root_node(Self) -> Int32
 pub fn RuntimeHost::root_scope(Self) -> Int32
+pub fn RuntimeHost::set_vlist_viewport_height(Self, Int32, Double) -> Int32
 pub fn RuntimeHost::stale_drops(Self) -> Int32
 pub fn RuntimeHost::state(Self) -> HostState
 pub fn RuntimeHost::sync_forms(Self) -> Unit

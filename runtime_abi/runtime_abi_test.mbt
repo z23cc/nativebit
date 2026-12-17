@@ -151,6 +151,40 @@ test "load, mount, 100k-row scroll calls no script, and a row click dispatches i
 }
 
 ///|
+test "host viewport resize keeps the virtual list mounted and exposes more rows" {
+  let (host, bundle) = fixture()
+  let mut list = 0
+  bundle.on_mount = (host, scope, root) => {
+    list = host.nb_rt_mount_vlist(scope, root, 9, 0, "task_row", 88.0)
+    host.nb_rt_vlist_set_synthetic_count(list, 100)
+  }
+  assert_eq(host.load(bundle, task_templates), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let scene = host.driver().scene()
+  let node = scene.find_by_key(9UL)
+  let bounds = scene.abs_rect(node).unwrap()
+  assert_eq(bounds.h, 88.0)
+  assert_eq(host.set_vlist_viewport_height(list, 352.0), @runtime_abi.OK)
+  assert_eq(
+    host.set_vlist_viewport_height(list, 0.0),
+    @runtime_abi.ERR_INVALID_ARG,
+  )
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_eq(scene.find_by_key(9UL), node)
+  assert_eq(scene.abs_rect(node).unwrap().h, 352.0)
+  click_at(host.driver(), bounds.x + 10.0, bounds.y + 230.0)
+  assert_eq(host.dispatch_pending(), 1)
+  assert_eq(bundle.dispatched[0], ("select_task", "syn-5", host.generation()))
+  assert_eq(host.dispose(host.root_scope()), @runtime_abi.OK)
+  assert_eq(
+    host.set_vlist_viewport_height(list, 100.0),
+    @runtime_abi.ERR_STALE_HANDLE,
+  )
+}
+
+///|
 fn click_at(driver : @signal.SceneDriver, x : Float, y : Float) -> Unit {
   driver.push_pointer(x, y, Down)
   driver.push_pointer(x, y, Up)

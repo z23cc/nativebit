@@ -335,12 +335,12 @@ def main() -> int:
     c_vals = parse_c_macros(WIRE_H)
     mbt_vals = parse_mbt_uint_lets(
         [
-            REPO_ROOT / "host" / "host_protocol.mbt",
+            REPO_ROOT / "host_protocol" / "host_protocol.mbt",
             REPO_ROOT / "engine" / "packet.mbt",
             REPO_ROOT / "engine" / "events.mbt",
             REPO_ROOT / "engine" / "packet_ext.mbt",
-            REPO_ROOT / "host" / "shell_caps.mbt",
-            REPO_ROOT / "host" / "ax_packet.mbt",
+            REPO_ROOT / "host_protocol" / "shell_caps.mbt",
+            REPO_ROOT / "host_protocol" / "ax_packet.mbt",
         ]
     )
 

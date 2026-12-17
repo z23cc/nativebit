@@ -154,7 +154,7 @@ REQUIRED = {
     "element/window_source.mbt",
     "element/protocol_exports.mbt",
     *(f"task/{name}" for name in ("moon.pkg", "task_slot.mbt", "task_group.mbt")),
-    *(f"host/{name}" for name in ("moon.pkg", "ax_packet.mbt", "dispatch.mbt",
+    *(f"host_protocol/{name}" for name in ("moon.pkg", "ax_packet.mbt", "dispatch.mbt",
                                           "host_port.mbt", "host_protocol.mbt", "shell_caps.mbt")),
     "base/appearance.mbt",
     "base/code.mbt",

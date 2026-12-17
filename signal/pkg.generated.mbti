@@ -5,7 +5,7 @@ import {
   "moonbitlang/core/debug",
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
-  "z23cc/nativebit/host",
+  "z23cc/nativebit/host_protocol",
 }
 
 // Values
@@ -215,7 +215,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, 
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
-pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host.AxEncodedPacket?
+pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host_protocol.AxEncodedPacket?
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn SceneDriver::graph(Self) -> Graph
 pub fn SceneDriver::has_proposal(Self) -> Bool

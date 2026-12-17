@@ -1,6 +1,6 @@
 import {
   "moonbitlang/core/json",
-  "z23cc/nativebit/host",
+  "z23cc/nativebit/host_protocol",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/platform/web_signal",
   "z23cc/nativebit/runtime_abi",

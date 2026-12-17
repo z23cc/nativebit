@@ -1,6 +1,6 @@
 ///|
 /// Preserve the Elm package API until its consumers have migrated.
-pub using @host {
+pub using @host_protocol {
   type AppLifecycleState,
   type AxAction,
   type AxEncodedPacket,

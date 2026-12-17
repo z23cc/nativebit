@@ -3,7 +3,7 @@ fn[Msg] tooltip_anchor(layer : Element[Msg]) -> UInt64 {
   guard layer.overlay_meta is Some((_, _, anchor)) &&
     anchor.anchor_key != 0UL &&
     layer.kind is Box([content]) &&
-    (content.ax_role_flags & 0xFFFFU) == @host.ax_role_tooltip else {
+    (content.ax_role_flags & 0xFFFFU) == @host_protocol.ax_role_tooltip else {
     return 0UL
   }
   anchor.anchor_key

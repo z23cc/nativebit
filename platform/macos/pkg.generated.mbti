@@ -6,7 +6,7 @@ import {
   "z23cc/nativebit",
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
-  "z23cc/nativebit/host",
+  "z23cc/nativebit/host_protocol",
   "z23cc/nativebit/platform/desktop",
   "z23cc/nativebit/runtime_abi",
 }
@@ -77,7 +77,7 @@ pub fn AppContext::icon_epoch(Self) -> UInt32
 pub fn AppContext::is_alive(Self) -> Bool
 pub fn AppContext::metal_available(Self) -> Bool
 pub fn AppContext::new() -> Self raise HostError
-pub fn AppContext::poll_dispatch(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> @host.DispatchBatch raise HostError
+pub fn AppContext::poll_dispatch(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> @host_protocol.DispatchBatch raise HostError
 pub fn AppContext::poll_events(Self, wait_ms? : Int32, on_live_resize? : () -> Unit) -> Array[@engine.HostEvent] raise HostError
 pub fn AppContext::primary_mod(Self) -> UInt32
 pub fn AppContext::reset_gpu_stats(Self) -> Unit
@@ -176,12 +176,12 @@ pub fn NativeWindow::new_inspector_panel(AppContext, Bytes, Int32, Int32) -> Sel
 pub fn NativeWindow::open(AppContext, WindowSpec) -> Self raise HostError
 pub fn NativeWindow::popup_context_menu(Self, @element.MenuSnapshot, Float, Float, UInt32) -> Bool
 pub fn NativeWindow::present_timestamps(Self) -> WindowPresentTimeline
-pub fn NativeWindow::publish_ax_packet(Self, @host.AxEncodedPacket) -> Bool
+pub fn NativeWindow::publish_ax_packet(Self, @host_protocol.AxEncodedPacket) -> Bool
 pub fn NativeWindow::reset_gpu_stats(Self) -> Unit
 pub fn NativeWindow::reset_present_timestamps(Self) -> Unit
 pub fn NativeWindow::reset_shape_stats(Self) -> Unit
 pub fn NativeWindow::resource_domain_handle(Self) -> Int64
-pub fn NativeWindow::set_cursor(Self, @host.CursorKind) -> Unit
+pub fn NativeWindow::set_cursor(Self, @host_protocol.CursorKind) -> Unit
 pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
 pub fn NativeWindow::set_frame_demand(Self, Bool) -> Unit
 pub fn NativeWindow::set_menu(Self, @element.MenuSnapshot) -> Bool
@@ -219,7 +219,7 @@ pub fn SignalMacHost::handle_events(Self, Array[@engine.HostEvent]) -> Unit
 pub fn SignalMacHost::host(Self) -> @runtime_abi.RuntimeHost
 pub fn SignalMacHost::needs_frame(Self) -> Bool
 pub fn SignalMacHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float) -> Self
-pub fn SignalMacHost::process(Self, @host.DispatchBatch) -> UInt64
+pub fn SignalMacHost::process(Self, @host_protocol.DispatchBatch) -> UInt64
 pub fn SignalMacHost::quit_token(Self) -> UInt64
 pub fn SignalMacHost::stat(Self, Int32) -> Int32
 pub fn[T : @engine.TextLayoutPort] SignalMacHost::step(Self, T) -> Int32

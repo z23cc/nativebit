@@ -9,6 +9,8 @@ import {
 // Values
 pub let default_memory_limit_bytes : Int32
 
+pub let default_startup_timeout_ms : Int32
+
 pub let default_timeout_ms : Int32
 
 pub fn engine_version() -> String
@@ -60,12 +62,12 @@ pub fn JsRuntime::run_gc(Self) -> Unit
 pub struct QuickJsBundle {
   // private fields
 }
-pub fn QuickJsBundle::from_file(@runtime_abi.RuntimeHost, String, mem_limit_bytes? : Int32, timeout_ms? : Int32) -> Self raise JsError
+pub fn QuickJsBundle::from_file(@runtime_abi.RuntimeHost, String, mem_limit_bytes? : Int32, timeout_ms? : Int32, startup_timeout_ms? : Int32) -> Self raise JsError
 pub fn QuickJsBundle::host_calls(Self) -> Int64
 pub fn QuickJsBundle::is_closed(Self) -> Bool
 pub fn QuickJsBundle::js_entries(Self) -> Int64
 pub fn QuickJsBundle::last_fault(Self) -> (JsFault, String)?
-pub fn QuickJsBundle::new(@runtime_abi.RuntimeHost, String, name? : String, mem_limit_bytes? : Int32, timeout_ms? : Int32) -> Self raise JsError
+pub fn QuickJsBundle::new(@runtime_abi.RuntimeHost, String, name? : String, mem_limit_bytes? : Int32, timeout_ms? : Int32, startup_timeout_ms? : Int32) -> Self raise JsError
 pub fn QuickJsBundle::row_templates_json(Self) -> String raise JsError
 pub fn QuickJsBundle::runtime(Self) -> JsRuntime
 pub impl @runtime_abi.BundlePort for QuickJsBundle

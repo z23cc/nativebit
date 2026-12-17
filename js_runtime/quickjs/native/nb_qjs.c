@@ -51,6 +51,8 @@ typedef struct {
   JSRuntime *rt;
   JSContext *ctx;
   int64_t deadline_ns;  // 0 disables the interrupt handler
+  // The frame budget: what an entry gets unless its caller passes another,
+  // and the cap on any one argument conversion inside a host binding.
   int32_t timeout_ms;
   bool interrupted;
   size_t mem_limit;  // 0 means unlimited
@@ -379,6 +381,14 @@ static JSValue host_trampoline(JSContext *ctx, JSValueConst this_val, int argc,
   HostSig *sig = &h->sigs[magic];
   int n = sig->nargs;
   bool typed = true;
+  // A `valueOf` runs inside the frame budget even when the entry has a
+  // longer one (startup), so a conversion that never returns is cut as soon
+  // in `mount` as in `dispatch`.
+  int64_t entry_deadline = h->deadline_ns;
+  if (h->timeout_ms > 0) {
+    int64_t frame_deadline = now_ns() + (int64_t)h->timeout_ms * 1000000LL;
+    if (entry_deadline == 0 || frame_deadline < entry_deadline) h->deadline_ns = frame_deadline;
+  }
   // Held from the first conversion on: a `valueOf` that calls back into the
   // host is refused, so the argument slots are never overwritten under us.
   h->in_host = true;
@@ -414,6 +424,7 @@ static JSValue host_trampoline(JSContext *ctx, JSValueConst this_val, int argc,
         break;
     }
   }
+  h->deadline_ns = entry_deadline;
   int32_t rc = -3;  // ERR_INVALID_ARG for a mistyped call
   if (typed) {
     h->host_calls++;
@@ -434,6 +445,7 @@ static JSValue host_trampoline(JSContext *ctx, JSValueConst this_val, int argc,
   }
   return JS_NewInt32(ctx, rc);
 fail:
+  h->deadline_ns = entry_deadline;
   h->in_host = false;
   for (int i = 0; i < n; i++) {
     if (h->arg_s[i]) JS_FreeCString(ctx, h->arg_s[i]);
@@ -564,12 +576,13 @@ MOONBIT_FFI_EXPORT int64_t nb_qjs_new(int32_t mem_limit_bytes, int32_t timeout_m
   return (int64_t)(intptr_t)h;
 }
 
-static int32_t eval_module(NbQjs *h, const char *src, size_t len, const char *name) {
+static int32_t eval_module(NbQjs *h, const char *src, size_t len, const char *name,
+                           int32_t budget_ms) {
   if (h->oom_tripped) {
     report_oom(h, "eval: ");
     return NB_QJS_FAIL_POISONED;
   }
-  if (!enter(h, h->timeout_ms)) return NB_QJS_FAIL_STATE;
+  if (!enter(h, budget_ms)) return NB_QJS_FAIL_STATE;
   JSValue v = JS_Eval(h->ctx, src, len, name, JS_EVAL_TYPE_MODULE);
   int32_t rc;
   if (JS_IsException(v)) {
@@ -585,15 +598,16 @@ static int32_t eval_module(NbQjs *h, const char *src, size_t len, const char *na
   return rc;
 }
 
+// `budget_ms` bounds this entry, like every budget here: 0 disables it.
 MOONBIT_FFI_EXPORT int32_t nb_qjs_eval_module(int64_t handle, moonbit_bytes_t src,
-                                              moonbit_bytes_t name) {
+                                              moonbit_bytes_t name, int32_t budget_ms) {
   NbQjs *h = from_handle(handle);
   if (!usable(h)) return NB_QJS_FAIL_STATE;
   char *src_z = copy_z(src);
   char *name_z = copy_z(name);
   int32_t rc = NB_QJS_FAIL_STATE;
   if (src_z && name_z) {
-    rc = eval_module(h, src_z, (size_t)Moonbit_array_length(src), name_z);
+    rc = eval_module(h, src_z, (size_t)Moonbit_array_length(src), name_z, budget_ms);
   }
   free(src_z);
   free(name_z);
@@ -601,7 +615,8 @@ MOONBIT_FFI_EXPORT int32_t nb_qjs_eval_module(int64_t handle, moonbit_bytes_t sr
 }
 
 // Reads a bundle from disk and evaluates it; the module name is the path.
-MOONBIT_FFI_EXPORT int32_t nb_qjs_eval_module_file(int64_t handle, moonbit_bytes_t path) {
+MOONBIT_FFI_EXPORT int32_t nb_qjs_eval_module_file(int64_t handle, moonbit_bytes_t path,
+                                                   int32_t budget_ms) {
   NbQjs *h = from_handle(handle);
   if (!usable(h)) return NB_QJS_FAIL_STATE;
   char *path_z = copy_z(path);
@@ -626,7 +641,7 @@ MOONBIT_FFI_EXPORT int32_t nb_qjs_eval_module_file(int64_t handle, moonbit_bytes
   int32_t rc = NB_QJS_FAIL_STATE;
   if (buf) {
     buf[size] = 0;
-    rc = eval_module(h, buf, (size_t)size, path_z);
+    rc = eval_module(h, buf, (size_t)size, path_z, budget_ms);
     free(buf);
   } else {
     set_error(h, "%s%s", "cannot read ", path_z);
@@ -748,12 +763,12 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t nb_qjs_global_string(int64_t handle, moonbit_
   return out;
 }
 
-// Calls one `__nbApp` lifecycle method. The engine outcome is returned; the
-// method's own integer result goes to `out_rc[0]` (`-3` when it returned
-// anything but an Int32).
+// Calls one `__nbApp` lifecycle method within `budget_ms`. The engine outcome
+// is returned; the method's own integer result goes to `out_rc[0]` (`-3` when
+// it returned anything but an Int32).
 MOONBIT_FFI_EXPORT int32_t nb_qjs_app_call(int64_t handle, int32_t method, int32_t i0, int32_t i1,
                                            moonbit_bytes_t s0, moonbit_bytes_t s1,
-                                           int32_t *out_rc) {
+                                           int32_t budget_ms, int32_t *out_rc) {
   NbQjs *h = from_handle(handle);
   out_rc[0] = -3;
   if (!usable(h)) return NB_QJS_FAIL_STATE;
@@ -815,7 +830,7 @@ MOONBIT_FFI_EXPORT int32_t nb_qjs_app_call(int64_t handle, int32_t method, int32
     JS_FreeValue(ctx, JS_GetException(ctx));
     h->oom_tripped = 1;
   }
-  if (rc == NB_QJS_OK && !enter(h, h->timeout_ms)) rc = NB_QJS_FAIL_STATE;
+  if (rc == NB_QJS_OK && !enter(h, budget_ms)) rc = NB_QJS_FAIL_STATE;
   if (rc == NB_QJS_OK) {
     JSValue r = JS_Call(ctx, h->app_methods[method], h->app_obj, argc, (JSValueConst *)args);
     if (JS_IsException(r)) {

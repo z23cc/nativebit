@@ -34,14 +34,15 @@ MOONBIT_FFI_EXPORT void nb_qjs_set_host_callback(int64_t h, nb_qjs_host_cb cb);
 MOONBIT_FFI_EXPORT int32_t nb_qjs_bind_host(int64_t h, moonbit_bytes_t name, int32_t fn_id,
                                             moonbit_bytes_t sig);
 MOONBIT_FFI_EXPORT int32_t nb_qjs_eval_module(int64_t h, moonbit_bytes_t src,
-                                              moonbit_bytes_t name);
-MOONBIT_FFI_EXPORT int32_t nb_qjs_eval_module_file(int64_t h, moonbit_bytes_t path);
+                                              moonbit_bytes_t name, int32_t budget_ms);
+MOONBIT_FFI_EXPORT int32_t nb_qjs_eval_module_file(int64_t h, moonbit_bytes_t path,
+                                                   int32_t budget_ms);
 MOONBIT_FFI_EXPORT int32_t nb_qjs_bind_app(int64_t h, moonbit_bytes_t global_name);
 MOONBIT_FFI_EXPORT moonbit_bytes_t nb_qjs_global_string(int64_t h, moonbit_bytes_t name,
                                                         int32_t *out_status);
 MOONBIT_FFI_EXPORT int32_t nb_qjs_app_call(int64_t h, int32_t method, int32_t i0, int32_t i1,
                                            moonbit_bytes_t s0, moonbit_bytes_t s1,
-                                           int32_t *out_rc);
+                                           int32_t budget_ms, int32_t *out_rc);
 MOONBIT_FFI_EXPORT int32_t nb_qjs_call_global(int64_t h, moonbit_bytes_t fname, int32_t a0,
                                               int32_t a1);
 MOONBIT_FFI_EXPORT int32_t nb_qjs_last_jobs_ran(int64_t h);

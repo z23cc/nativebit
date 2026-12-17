@@ -188,17 +188,64 @@ test "D8 probe 6: cycles, closures and host references are all freed at close" {
 test "D9 probe 7: a valueOf that never returns inside a host binding is cut" {
   let (host, bundle) = probe_bundle(
     probe_source(
-      mount_body="const bad = { valueOf() { while (true) {} } }; while (true) { h.nb_rt_set_text(bad, 'x'); }",
+      dispatch_body="if (payload === 'ok') return 0; " + VALUE_OF_LOOP,
     ),
   )
+  let t0 = @quickjs.now_ns()
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  let elapsed = @quickjs.now_ns() - t0
+  assert_true(bundle.last_fault() is Some((TimedOut, _)))
+  assert_true(elapsed < ms(@quickjs.default_timeout_ms + 50))
+  // The binding never reached the host, and the runtime recovered.
+  assert_eq(bundle.host_calls(), 0L)
+  assert_eq(@runtime_abi.BundlePort::dispatch(bundle, "probe", "ok", 1), 0)
+  host.close() |> ignore
+}
+
+///|
+/// A host binding whose argument's `valueOf` never returns, called forever.
+const VALUE_OF_LOOP : String = "const bad = { valueOf() { while (true) {} } }; while (true) { h.nb_rt_set_text(bad, 'x'); }"
+
+///|
+fn ms(n : Int32) -> Int64 {
+  n.to_int64() * 1_000_000L
+}
+
+///|
+test "startup budget: mount outlives the frame budget, dispatch does not" {
+  // 40 ms of script: more than a frame, well inside the startup budget.
+  let busy = "const end = Date.now() + 40; while (Date.now() < end) {} return 0;"
+  let (host, bundle) = probe_bundle(
+    probe_source(mount_body=busy, dispatch_body=busy),
+  )
+  assert_eq(host.mount(), @runtime_abi.OK)
+  assert_eq(dispatch(bundle), @runtime_abi.ERR_INVALID_ARG)
+  assert_true(bundle.last_fault() is Some((TimedOut, _)))
+  host.close() |> ignore
+}
+
+///|
+test "startup budget: a mount that never returns is cut at the startup budget" {
+  let (host, bundle) = probe_bundle(probe_source(mount_body="while (true) {}"))
   let t0 = @quickjs.now_ns()
   assert_eq(host.mount(), @runtime_abi.ERR_INVALID_ARG)
   let elapsed = @quickjs.now_ns() - t0
   assert_true(bundle.last_fault() is Some((TimedOut, _)))
-  assert_true(
-    elapsed < (@quickjs.default_timeout_ms.to_int64() + 50L) * 1_000_000L,
-  )
-  // The binding never reached the host, and the runtime recovered.
+  assert_true(elapsed >= ms(@quickjs.default_startup_timeout_ms))
+  assert_true(elapsed < ms(@quickjs.default_startup_timeout_ms + 50))
+  // The runtime recovered.
+  assert_eq(dispatch(bundle), @runtime_abi.OK)
+  host.close() |> ignore
+}
+
+///|
+test "startup budget: a valueOf that never returns in mount is cut at the frame budget" {
+  let (host, bundle) = probe_bundle(probe_source(mount_body=VALUE_OF_LOOP))
+  let t0 = @quickjs.now_ns()
+  assert_eq(host.mount(), @runtime_abi.ERR_INVALID_ARG)
+  let elapsed = @quickjs.now_ns() - t0
+  assert_true(bundle.last_fault() is Some((TimedOut, _)))
+  assert_true(elapsed < ms(@quickjs.default_timeout_ms + 50))
   assert_eq(bundle.host_calls(), 0L)
   assert_eq(dispatch(bundle), @runtime_abi.OK)
   host.close() |> ignore

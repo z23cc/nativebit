@@ -74,6 +74,9 @@ pub struct QuickJsBundle {
   priv mut closed : Bool
   priv mut final_entries : Int64
   priv mut final_host_calls : Int64
+  /// Bounds `load` and `mount`, like the evaluation before them; the other
+  /// lifecycle calls get the runtime's frame budget.
+  priv startup_timeout_ms : Int32
 }
 
 ///|
@@ -81,12 +84,14 @@ fn QuickJsBundle::make(
   host : @runtime_abi.RuntimeHost,
   mem_limit_bytes : Int32,
   timeout_ms : Int32,
+  startup_timeout_ms : Int32,
   eval : (JsRuntime) -> Unit raise JsError,
 ) -> QuickJsBundle raise JsError {
   let rt = JsRuntime::new(mem_limit_bytes~, timeout_ms~)
   let bundle : QuickJsBundle = {
     rt,
     host,
+    startup_timeout_ms,
     dirty: false,
     open_forms: [],
     form_digest: "",
@@ -112,28 +117,32 @@ fn QuickJsBundle::make(
 
 ///|
 /// Evaluates bundle source `src` (an `nb-tsx` `app.bundle.js`) for `host`.
+/// Evaluation, `load` and `mount` get `startup_timeout_ms`; dispatch, flush
+/// and drain get `timeout_ms`, the frame budget. `0` disables either.
 pub fn QuickJsBundle::new(
   host : @runtime_abi.RuntimeHost,
   src : String,
   name~ : String = "app.bundle.js",
   mem_limit_bytes~ : Int32 = default_memory_limit_bytes,
   timeout_ms~ : Int32 = default_timeout_ms,
+  startup_timeout_ms~ : Int32 = default_startup_timeout_ms,
 ) -> QuickJsBundle raise JsError {
-  QuickJsBundle::make(host, mem_limit_bytes, timeout_ms, rt => {
-    rt.eval_module(src, name)
+  QuickJsBundle::make(host, mem_limit_bytes, timeout_ms, startup_timeout_ms, rt => {
+    rt.eval_module_within(src, name, startup_timeout_ms)
   })
 }
 
 ///|
-/// Reads and evaluates the bundle at `path`.
+/// Reads and evaluates the bundle at `path`, with the budgets of `new`.
 pub fn QuickJsBundle::from_file(
   host : @runtime_abi.RuntimeHost,
   path : String,
   mem_limit_bytes~ : Int32 = default_memory_limit_bytes,
   timeout_ms~ : Int32 = default_timeout_ms,
+  startup_timeout_ms~ : Int32 = default_startup_timeout_ms,
 ) -> QuickJsBundle raise JsError {
-  QuickJsBundle::make(host, mem_limit_bytes, timeout_ms, rt => {
-    rt.eval_module_file(path)
+  QuickJsBundle::make(host, mem_limit_bytes, timeout_ms, startup_timeout_ms, rt => {
+    rt.eval_module_file_within(path, startup_timeout_ms)
   })
 }
 
@@ -273,6 +282,11 @@ fn QuickJsBundle::call(
     return @runtime_abi.ERR_STALE_HANDLE
   }
   let out : FixedArray[Int32] = [0]
+  let budget_ms = if primitive is (APP_LOAD | APP_MOUNT) {
+    self.startup_timeout_ms
+  } else {
+    self.rt.timeout_ms
+  }
   let code = qjs_app_call(
     self.rt.handle,
     primitive,
@@ -280,6 +294,7 @@ fn QuickJsBundle::call(
     i1,
     @utf8.encode(s0),
     @utf8.encode(s1),
+    budget_ms,
     out,
   )
   match JsFault::from_code(code) {

@@ -25,11 +25,16 @@ extern "c" fn qjs_eval_module(
   handle : Int64,
   src : Bytes,
   name : Bytes,
+  budget_ms : Int32,
 ) -> Int32 = "nb_qjs_eval_module"
 
 ///|
 #borrow(path)
-extern "c" fn qjs_eval_module_file(handle : Int64, path : Bytes) -> Int32 = "nb_qjs_eval_module_file"
+extern "c" fn qjs_eval_module_file(
+  handle : Int64,
+  path : Bytes,
+  budget_ms : Int32,
+) -> Int32 = "nb_qjs_eval_module_file"
 
 ///|
 #borrow(global_name)
@@ -52,6 +57,7 @@ extern "c" fn qjs_app_call(
   i1 : Int32,
   s0 : Bytes,
   s1 : Bytes,
+  budget_ms : Int32,
   out_rc : FixedArray[Int32],
 ) -> Int32 = "nb_qjs_app_call"
 
@@ -128,7 +134,17 @@ extern "c" fn qjs_engine_version() -> Bytes = "nb_qjs_engine_version"
 pub let default_memory_limit_bytes : Int32 = 32 * 1024 * 1024
 
 ///|
+/// The frame budget: every entry of a `JsRuntime`, and a bundle's per-frame
+/// entries (dispatch, flush, drain). One argument conversion inside a host
+/// binding never gets more, whatever the entry's budget.
 pub let default_timeout_ms : Int32 = 16
+
+///|
+/// A bundle's startup budget: evaluating it, `load` and `mount`. They run
+/// once, and mounting a screen costs host work that grows with its size
+/// (bench_gate's 1,000-text W8 mounts in 11 to 15 ms on a developer Mac), so
+/// the frame budget would fail a large screen on a slower machine.
+pub let default_startup_timeout_ms : Int32 = 250
 
 ///|
 /// How one entry into the engine ended.
@@ -179,6 +195,8 @@ pub suberror JsError {
 pub struct JsRuntime {
   priv mut handle : Int64
   priv mut residual : Int64
+  /// The frame budget it was created with.
+  priv timeout_ms : Int32
 }
 
 ///|
@@ -203,7 +221,7 @@ pub fn JsRuntime::new(
   if handle == 0L {
     raise JsError(BadState, @utf8.decode_lossy(qjs_take_error(0L)))
   }
-  { handle, residual: 0L, }
+  { handle, residual: 0L, timeout_ms, }
 }
 
 ///|
@@ -222,26 +240,51 @@ fn JsRuntime::alive(self : JsRuntime) -> Unit raise JsError {
 }
 
 ///|
-/// Evaluates `src` as an ES module named `name`, settling its promise.
+/// Evaluates `src` as an ES module named `name`, settling its promise, within
+/// the frame budget.
 pub fn JsRuntime::eval_module(
   self : JsRuntime,
   src : String,
   name : String,
 ) -> Unit raise JsError {
+  self.eval_module_within(src, name, self.timeout_ms)
+}
+
+///|
+fn JsRuntime::eval_module_within(
+  self : JsRuntime,
+  src : String,
+  name : String,
+  budget_ms : Int32,
+) -> Unit raise JsError {
   self.alive()
   self.check(
-    qjs_eval_module(self.handle, @utf8.encode(src), @utf8.encode(name)),
+    qjs_eval_module(
+      self.handle,
+      @utf8.encode(src),
+      @utf8.encode(name),
+      budget_ms,
+    ),
   )
 }
 
 ///|
-/// Reads `path` and evaluates it as an ES module.
+/// Reads `path` and evaluates it as an ES module within the frame budget.
 pub fn JsRuntime::eval_module_file(
   self : JsRuntime,
   path : String,
 ) -> Unit raise JsError {
+  self.eval_module_file_within(path, self.timeout_ms)
+}
+
+///|
+fn JsRuntime::eval_module_file_within(
+  self : JsRuntime,
+  path : String,
+  budget_ms : Int32,
+) -> Unit raise JsError {
   self.alive()
-  self.check(qjs_eval_module_file(self.handle, @utf8.encode(path)))
+  self.check(qjs_eval_module_file(self.handle, @utf8.encode(path), budget_ms))
 }
 
 ///|

@@ -152,18 +152,20 @@ pub fn SignalWebDriver::push_key(
   let mods = mods.reinterpret_as_uint()
   let selector = if composing == 0 { @web.key_selector(code, mods) } else { 0U }
   // A chord carries its unmodified key text, so `L2` and `L3` can match
-  // Cmd+C; typing carries the text it inserts.
+  // Cmd+C; typing carries the text it inserts. Without an active IME session
+  // no input event follows the key, so the key text is all there is: a secret
+  // field types it, and with nothing to type into `L3` matches it.
   let chord = (mods & (@engine.mod_meta | @engine.mod_ctrl)) != 0U
   let driver = self.driver()
-  let secret_input = composing == 0 &&
+  let keyed = composing == 0 &&
     insert_text.is_empty() &&
-    driver.ime_model() is Some({ active: false, .. })
+    !(driver.ime_model() is Some({ active: true, .. }))
   let tier = driver.push_key({
     key_code: code,
     mods,
     chars: if selector != 0U {
       ""
-    } else if chord || secret_input {
+    } else if chord || keyed {
       unmod_text
     } else {
       insert_text

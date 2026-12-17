@@ -3,7 +3,9 @@ import { Button, Field, FocusScope, Keymap, SecretField, Show, Text, VirtualList
 export default function Smoke() {
   const [selected, select] = createSignal("");
   return [
-    <Keymap bindings={{ "Mod+K": "open_palette" }} onAction={() => {}} />,
+    <Keymap bindings={{
+      "Mod+K": "open_palette", K: "plain_k", "Shift+J": "shift_j", "Mod+Shift+1": "outline", "Mod+S": "save",
+    }} onAction={() => {}} />,
     <VirtualList id="task_row" rowHeight={40} viewportHeight={400} source={100000}
       selected={selected}
       rowTemplate={{ title: "$row.title", onClickAction: "select_task" }}

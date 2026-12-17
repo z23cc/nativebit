@@ -8,6 +8,8 @@ const COMMIT = "nb_wb_push_ime_commit";
 const UNMARK = "nb_wb_push_ime_unmark";
 const PASTE = "nb_wb_push_paste";
 const UNKNOWN_KEY = 0x100;
+// What a push that returns its key tier reports for a keymap hit.
+const KEYMAP_TIER = 5;
 const TOUCH_SLOP_PT = 8;
 const INPUT_KEY_CODES = {
   deleteContentBackward: "Backspace",
@@ -240,12 +242,19 @@ export function createInput(canvas, push, { forceTextarea = false, pasteWhileIme
     const composing = Boolean(composition || event.isComposing || event.keyCode === 229);
     const vk = keyCode(event.code);
     let unmodified = typeof event.key === "string" && [...event.key].length === 1 ? event.key : "";
-    if ((mods & 10) && /^Key[A-Z]$/.test(event.code)) {
-      unmodified = event.code.slice(3).toLowerCase();
+    // A chord names its physical letter or digit, as macOS reports it under
+    // Command: Shift or Option must not turn Mod+Shift+1 into Mod+Shift+!.
+    if ((mods & 10) && /^(Key[A-Z]|Digit[0-9])$/.test(event.code)) {
+      unmodified = event.code.slice(-1).toLowerCase();
     }
-    push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, phase, Number(composing), unmodified, "");
+    const tier = push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, phase, Number(composing), unmodified, "");
 
     if (phase === 1 || composing) return;
+    // The app's keymap took the key (L3): the browser must not act on it too.
+    if (tier === KEYMAP_TIER) {
+      event.preventDefault();
+      return;
+    }
     if (event.code === "Tab") {
       event.preventDefault();
       return;

@@ -127,6 +127,7 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     }, meta);
     assert.deepEqual(JSON.parse(meta), {
       abi_version: 1, contract_version: "taskdesk@0.1.0", platform: "web", contract_sha256: "",
+      keymaps: JSON.parse(templatesJson).keymaps.map(({ id }) => id),
     });
     lifecycle.push("load");
     return load;
@@ -153,6 +154,14 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     assert.equal(session.mount(), 0);
     assert.equal(step(), 0);
     assert.equal(session.stat(0), 1);
+    // With no text input focused, a plain, shifted or Mod+Shift key matches by
+    // its key text (the input layer reports Mod+Shift+1 as `1`).
+    for (const [mods, char, name] of [[0, "k", "plain_k"], [1, "J", "shift_j"], [3, "1", "outline"]]) {
+      assert.equal(session.push("push_key", 0x100, mods, 0, 0, char, ""), 5);
+      step();
+      assert.deepEqual(actions.at(-1), [name, "", 1]);
+    }
+    actions.length = 0;
     const [entries, calls] = [session.appJsCalls, session.bundleCalls];
     for (let i = 0; i < 240; i++) {
       session.push("push_scroll", 12, 12, 0, 40, 0, 0, 0, i * 16);
@@ -216,6 +225,10 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     assert.equal(session.appJsCalls, beforeKeymap + 1);
     assert.deepEqual(actions.at(-1), ["open_palette", "", 1]);
     assert.equal(key("j"), 7);
+    assert.equal(step(), 0);
+    assert.equal(session.appJsCalls, beforeKeymap + 1);
+    // Typing into the focused field is not a shortcut: its text arrives as input.
+    assert.equal(session.push("push_key", 0x100, 0, 0, 0, "k", ""), 7);
     assert.equal(step(), 0);
     assert.equal(session.appJsCalls, beforeKeymap + 1);
 
@@ -323,6 +336,42 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
   assert.equal(host.shapes.size, 0);
   assert.equal(session.exports.nb_rt_set_visible(node, 1), -1);
   console.log("TSX_WASM_GC_PASS (240 frames, syn-240, Retry, NeedReshape, font epoch, keymap, IME, AX v5)");
+}
+
+// The bundle binds keymaps by index into its own manifest: an IR from another
+// build must fail the mount, not bind the wrong table. A module without the
+// keymap export names it when a bundle needs it.
+async function verifyKeymapIdentity({ bytes, templatesJson, bundle }) {
+  const fresh = async label => (await import(pathToFileURL(bundle).href + "?" + label)).default;
+  const other = JSON.parse(templatesJson);
+  other.keymaps = [{ id: "km_other", bindings: [{ key: "F1", action: "other" }] }];
+  const mismatched = await instantiateTsxApp(bytes, {
+    app: await fresh("mismatch"), templatesJson: JSON.stringify(other), imports: headlessImports().imports,
+  });
+  try {
+    assert.equal(mismatched.mount(), -5);
+  } finally {
+    mismatched.dispose();
+  }
+  const instantiate = WebAssembly.instantiate;
+  WebAssembly.instantiate = async (...args) => {
+    const { exports } = await instantiate(...args);
+    const { nb_rt_bind_keymap: _, ...rest } = exports;
+    return { exports: rest };
+  };
+  let missing;
+  try {
+    missing = await instantiateTsxApp(bytes, {
+      app: await fresh("missing"), templatesJson, imports: headlessImports().imports,
+    });
+  } finally {
+    WebAssembly.instantiate = instantiate;
+  }
+  try {
+    assert.throws(() => missing.mount(), /Missing Wasm export: nb_rt_bind_keymap/);
+  } finally {
+    missing.dispose();
+  }
 }
 
 async function loopback(handler, test) {
@@ -461,6 +510,19 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         WebAssembly.instantiate = instantiate;
       }
       try {
+        // Nothing has focus yet, so every key reaches the keymap: a hit is
+        // the page's, and the browser must not also save or bookmark.
+        const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform);
+        const keys = [];
+        for (const [key, code, primary, shiftKey] of [["k", "KeyK", false, false], ["J", "KeyJ", false, true],
+          ["!", "Digit1", true, true], ["s", "KeyS", true, false], ["x", "KeyX", false, false]]) {
+          const event = new KeyboardEvent("keydown", { key, code, shiftKey, cancelable: true, bubbles: true,
+            metaKey: primary && mac, ctrlKey: primary && !mac });
+          action = undefined;
+          canvas.dispatchEvent(event);
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          keys.push([key, action?.[0] ?? null, event.defaultPrevented]);
+        }
         const invalid = mirror.querySelector('[aria-invalid="true"]');
         const error = document.getElementById(invalid.getAttribute("aria-errormessage"));
         const externalTitle = invalid.textContent;
@@ -498,7 +560,7 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         const close = setTimeout(stream.close, 2000);
         try { await stream.done; } finally { clearTimeout(close); }
         await frame();
-        const result = { text: error.textContent, scroll, action, clickEntries: session.appJsCalls - entries,
+        const result = { keys, text: error.textContent, scroll, action, clickEntries: session.appJsCalls - entries,
           events, revoked, externalTitle: externalTitle.length,
           secretPaste: [paste.defaultPrevented, stored.secret_has_value, document.querySelector("[data-nb-ime]").value],
           painted: canvas.getContext("2d").getImageData(12, 12, 1, 1).data[3] };
@@ -612,7 +674,10 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         actual = result.result.value;
       }, 20_000);
     }
-    assert.deepEqual(actual, { text: "Enter a title", painted: 255,
+    assert.deepEqual(actual, {
+      keys: [["k", "plain_k", true], ["J", "shift_j", true], ["!", "outline", true], ["s", "save", true],
+        ["x", null, false]],
+      text: "Enter a title", painted: 255,
       scroll: { frames: 241, calls: 0, entries: 0 }, action: ["select_task", "syn-240", 1],
       clickEntries: 1, events: [{ event: "changed", data: "refresh", id: "browser-cursor" }],
       revoked: 403, externalTitle: 33_000, secretPaste: [true, true, ""],
@@ -630,6 +695,7 @@ const directory = await mkdtemp(join(tmpdir(), "nativebit-web-tsx-"));
 try {
   const fixture = await build(directory);
   await verifyWasm(fixture);
+  await verifyKeymapIdentity(fixture);
   await verifySse();
   await verifyAdversarial({ fixture, headlessImports, loopback });
   await verifyBrowser(fixture);

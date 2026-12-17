@@ -95,8 +95,13 @@ export async function instantiateTsxApp(bytes, {
   for (const entry of abi) {
     const name = "nb_rt_" + entry;
     if (typeof exports[name] !== "function") {
-      if (optionalAbi.has(entry)) continue;
-      throw new TypeError("Missing Wasm export: " + name);
+      if (!optionalAbi.has(entry)) throw new TypeError("Missing Wasm export: " + name);
+      // The call fails the mount, and the caller learns which export is missing.
+      appHost[name] = () => {
+        failures.push(new TypeError("Missing Wasm export: " + name));
+        return -3;
+      };
+      continue;
     }
     appHost[name] = exports[name];
   }
@@ -223,7 +228,8 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
     if (disposed || !session) return;
     if (name === "nb_wb_push_scroll") args[7] = now();
     if (name === "nb_wb_push_ax_action") args.splice(1, 1);
-    session.push(name.slice("nb_wb_".length), ...args);
+    // A key push returns its tier, so the input layer can claim a keymap hit.
+    return session.push(name.slice("nb_wb_".length), ...args);
   };
   function wake() {
     if (disposed || pending) return;

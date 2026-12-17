@@ -195,8 +195,8 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
       }
       const style = node.props.find((item) => item.name === "styleId");
       const id = style && literal(style.value);
-      if (style && !(typeof id === "number" && Number.isInteger(id) && id >= 0)) {
-        parser.fail(style.start, 102, "a Field styleId must be a non-negative integer literal");
+      if (style && !(typeof id === "number" && Number.isInteger(id) && id >= 0 && id <= 0x7fffffff)) {
+        parser.fail(style.start, 102, "a Field styleId must be an integer literal from 0 to 2147483647");
       }
     }
     for (const child of node.children) {

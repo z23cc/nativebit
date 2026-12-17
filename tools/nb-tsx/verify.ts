@@ -182,8 +182,12 @@ const negative: Case[] = [
   },
   {
     code: 102, from: title, to: title + " styleId={pointer.length}", marker: "styleId=", after: title,
-    mutation: { file: "emitter.ts", from: "if (style && !(typeof id === \"number\" && Number.isInteger(id) && id >= 0)) {",
+    mutation: { file: "emitter.ts", from: "if (style && !(typeof id === \"number\" && Number.isInteger(id) && id >= 0 && id <= 0x7fffffff)) {",
       to: "if (Boolean(false)) {" },
+  },
+  {
+    code: 102, from: title, to: title + " styleId={2147483648}", marker: "styleId=", after: title,
+    mutation: { file: "emitter.ts", from: "&& id >= 0 && id <= 0x7fffffff)) {", to: "&& id >= 0)) {" },
   },
   {
     code: 201, from: "source={stress100k}", to: "source={makeSource()}", marker: "makeSource()", after: "viewportHeight={440}",

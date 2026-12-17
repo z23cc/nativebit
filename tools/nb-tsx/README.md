@@ -62,7 +62,7 @@ as `globalThis.__nbRowTemplatesJson`.
   contract. The host applies its contract checks to the seed and pointer.
   A literal `widget` picks `text`, `enum`, `stepper`, `checkbox` or
   `multiline`, which keeps line breaks and moves the caret between lines. A
-  literal `styleId` styles the field's text.
+  literal `styleId` from 0 to 2147483647 styles the field's text.
   Use `readFormStatus(form)` to read frozen intent handles and other public
   status. A status-based `Show` can take a form or named form. Without a form,
   it is visible when any form in that mount has the requested status.

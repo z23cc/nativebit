@@ -368,21 +368,6 @@ pub struct TextBuffer {
 }
 
 ///|
-fn admit_buffer_text(
-  filter : InputFilterSpec,
-  text : String,
-  budget : Int32,
-  multiline~ : Bool,
-) -> (String, Int32) {
-  let candidate = if multiline {
-    text
-  } else {
-    @engine.sanitize_single_line(text)
-  }
-  filter.admit(candidate, budget.max(0), multiline~)
-}
-
-///|
 /// A buffer owned by `scope`, seeded verbatim with a clean draft.
 pub fn TextBuffer::new(
   scope : Scope,
@@ -420,31 +405,100 @@ fn TextBuffer::install(self : TextBuffer, next : @engine.TextEditState) -> Bool 
 }
 
 ///|
-/// The filter-guarded insertion every commit path shares: it replaces the
-/// marked range if there is one, else the selection.
-fn TextBuffer::insert_filtered(self : TextBuffer, text : String) -> Bool {
+/// Every edit of the shown text: replaces `[start, start + len)` (`start < 0`:
+/// the composition, else the selection) with `text`, as a new composition when
+/// `mark`, else committed. Text leaving a composition, whether the edit commits
+/// it or cuts it out of the old run, passes the policy in shown order with one
+/// budget; committed text outside the range is kept and a composition is raw.
+fn TextBuffer::edit(
+  self : TextBuffer,
+  start : Int32,
+  len : Int32,
+  text : String,
+  mark : Bool,
+  sel_start : Int32,
+  sel_len : Int32,
+  clauses : Array[@engine.MarkedClause],
+) -> Bool {
   let st = self.state
-  let committed_len = utf16_len(st.committed_text())
-  let replaced = if st.has_marked() {
-    0
+  let shown = st.text
+  let n = utf16_len(shown)
+  let (s, e) = st.replacement_range(start, len)
+  let (ms, me) = if st.has_marked() {
+    (st.marked_start, st.marked_start + st.marked_len)
   } else {
-    let (s, e) = st.selection_range()
-    e - s
+    (n, n)
   }
+  // The composition's parts before and after the range, [a0, a1) and [b0, b1),
+  // leave it: they become committed text.
+  let a0 = ms.min(s)
+  let a1 = me.max(a0).min(s)
+  let b0 = ms.max(e).min(n)
+  let b1 = me.max(b0).min(n)
   // An oversized source value can be edited without growing it.
-  let limit = self.filter.max_utf16_len.max(committed_len)
-  let budget = limit - (committed_len - replaced)
-  let (kept, rejected) = admit_buffer_text(
-    self.filter,
-    text,
-    budget,
+  let limit = self.filter.max_utf16_len.max(utf16_len(st.committed_text()))
+  let budget = limit - (a0 + s - a1 + b0 - e + n - b1)
+  let before = self.admit(shown.unsafe_substring(start=a0, end=a1), budget)
+  let kept = if mark {
+    text
+  } else {
+    self.admit(text, budget - before.length())
+  }
+  let used = before.length() + (if mark { 0 } else { kept.length() })
+  let after = self.admit(
+    shown.unsafe_substring(start=b0, end=b1),
+    budget - used,
+  )
+  // Input the policy refused leaves the selection as it was.
+  if !mark && kept.is_empty() && !st.has_marked() {
+    return false
+  }
+  // Rewrite back to front so earlier offsets hold, then edit at the shifted range.
+  let plain = @engine.TextEditState::new(text=shown)
+    .apply_insert_text(b0, b1 - b0, after, multiline=true)
+    .apply_insert_text(a0, a1 - a0, before, multiline=true)
+  let d = before.length() - (a1 - a0)
+  self.install(
+    if mark {
+      plain.apply_set_marked_text(
+        s + d,
+        e - s,
+        sel_start,
+        sel_len,
+        kept,
+        clauses,
+        multiline=self.multiline,
+      )
+    } else {
+      plain.apply_insert_text(s + d, e - s, kept, multiline=self.multiline)
+    },
+  )
+}
+
+///|
+/// Admits `piece` within `budget` UTF-16 units, counting what the policy refused.
+fn TextBuffer::admit(
+  self : TextBuffer,
+  piece : String,
+  budget : Int32,
+) -> String {
+  let candidate = if self.multiline {
+    piece
+  } else {
+    @engine.sanitize_single_line(piece)
+  }
+  let (kept, rejected) = self.filter.admit(
+    candidate,
+    budget.max(0),
     multiline=self.multiline,
   )
   self.rejected = self.rejected + rejected
-  if kept.is_empty() && !st.has_marked() {
-    return false
-  }
-  self.install(st.apply_insert_text(-1, 0, kept, multiline=self.multiline))
+  kept
+}
+
+///|
+fn TextBuffer::insert_filtered(self : TextBuffer, text : String) -> Bool {
+  self.edit(-1, 0, text, false, -1, 0, [])
 }
 
 ///|
@@ -548,13 +602,7 @@ pub fn TextBuffer::set_text(
 /// in one call. An empty value explicitly clears it.
 fn TextBuffer::replace_from_input(self : TextBuffer, text : String) -> Bool {
   let limit = self.filter.max_utf16_len.max(utf16_len(self.text()))
-  let (kept, rejected) = admit_buffer_text(
-    self.filter,
-    text,
-    limit,
-    multiline=self.multiline,
-  )
-  self.rejected += rejected
+  let kept = self.admit(text, limit)
   if kept.is_empty() && !text.is_empty() {
     return false
   }
@@ -572,31 +620,14 @@ pub fn TextBuffer::set_marked(
   sel_len~ : Int32 = 0,
   clauses~ : Array[@engine.MarkedClause] = [],
 ) -> Bool {
-  self.install(
-    self.state.apply_set_marked_text(
-      -1,
-      0,
-      sel_start,
-      sel_len,
-      marked,
-      clauses,
-      multiline=self.multiline,
-    ),
-  )
+  self.edit(-1, 0, marked, true, sel_start, sel_len, clauses)
 }
 
 ///|
 /// The host committed the composition: only now does the policy see the text.
 pub fn TextBuffer::commit(self : TextBuffer, text : String) -> Bool {
   let was_marked = self.state.has_marked()
-  let changed = if was_marked {
-    // Drop the marked run first so the commit is filtered against the
-    // committed text alone, then insert at the same caret.
-    let cleared = self.install(self.state.apply_discard_marked())
-    self.insert_filtered(text) || cleared
-  } else {
-    self.insert_filtered(text)
-  }
+  let changed = self.insert_filtered(text)
   if was_marked {
     self.commits = self.commits + 1
   }

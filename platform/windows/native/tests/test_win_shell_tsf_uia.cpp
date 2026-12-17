@@ -1600,6 +1600,11 @@ void test_uia_v5(int64_t app) {
   CHECK(notifications() == before_legacy_reword);
   check_no_validity(field_provider);
   check_text(field_provider, UIA_HelpTextPropertyId, L"New hint");
+  // A Tooltip with an empty label still supplies HelpText, as an empty string.
+  AxNodeSpec empty_hint = legacy_hint;
+  empty_hint.label = u"";
+  CHECK(publish(w, build_ax(++rev, -1, {legacy_field, empty_hint}, NB_AX_VERSION_V4)) == 1);
+  check_text(field_provider, UIA_HelpTextPropertyId, L"");
 
   commit({field, error, duplicate});
   auto *error_fragment = uia_navigate(field_fragment, NavigateDirection_NextSibling);

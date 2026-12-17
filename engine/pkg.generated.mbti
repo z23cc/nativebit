@@ -1519,6 +1519,7 @@ pub fn TextEditState::committed_text(Self) -> String
 pub fn TextEditState::has_marked(Self) -> Bool
 pub fn TextEditState::new(text? : String) -> Self
 pub fn TextEditState::normalized(Self) -> Self
+pub fn TextEditState::replacement_range(Self, Int32, Int32) -> (Int32, Int32)
 pub fn TextEditState::selected_text(Self) -> String
 pub fn TextEditState::selection_range(Self) -> (Int32, Int32)
 

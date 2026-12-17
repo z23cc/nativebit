@@ -498,7 +498,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       }
       case UIA_HelpTextPropertyId: {
         const std::vector<uint16_t> help = nb_help_text(*snap, n);
-        if (!help.empty()) {
+        // A Tooltip relation supplies HelpText even when its label is empty.
+        if (n.tooltip >= 0 || !help.empty()) {
           SetBstr(pRetVal, reinterpret_cast<const wchar_t *>(help.data()), static_cast<UINT>(help.size()));
         }
         break;

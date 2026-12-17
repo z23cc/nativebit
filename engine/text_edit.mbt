@@ -402,7 +402,10 @@ pub fn TextEditState::normalized(self : TextEditState) -> TextEditState {
 }
 
 ///|
-fn TextEditState::resolve_replacement_range(
+/// The UTF-16 range of the shown text an edit replaces: `[repl_start,
+/// repl_start + repl_len)` aligned to whole code points, or with `repl_start < 0`
+/// the composition, else the selection.
+pub fn TextEditState::replacement_range(
   self : TextEditState,
   repl_start : Int32,
   repl_len : Int32,
@@ -431,7 +434,7 @@ pub fn TextEditState::apply_insert_text(
   multiline~ : Bool = false,
 ) -> TextEditState {
   let clean_ins = if multiline { insert } else { sanitize_single_line(insert) }
-  let (s, e) = self.resolve_replacement_range(repl_start, repl_len)
+  let (s, e) = self.replacement_range(repl_start, repl_len)
   let next_text = replace_utf16_range(self.text, s, e, clean_ins)
   let caret = s + clean_ins.length()
   {
@@ -464,7 +467,7 @@ pub fn TextEditState::apply_set_marked_text(
   } else {
     sanitize_single_line(marked)
   }
-  let (s, e) = self.resolve_replacement_range(repl_start, repl_len)
+  let (s, e) = self.replacement_range(repl_start, repl_len)
   let next_text = replace_utf16_range(self.text, s, e, clean_marked)
   let mlen = clean_marked.length()
   if mlen == 0 {

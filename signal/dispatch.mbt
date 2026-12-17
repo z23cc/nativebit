@@ -1092,19 +1092,7 @@ fn SceneDriver::apply_ime_marked(
   replace_len : Int32,
 ) -> Bool {
   guard self.ime_target(session) is Some(b) else { return false }
-  // `TextBuffer::set_marked` keeps its fixed range: a wider signature renumbers
-  // the Wasm types of every importer and costs TaskDesk's Web budget ~300 B gzip.
-  b.install(
-    b.state.apply_set_marked_text(
-      replace_start,
-      replace_len,
-      sel_start,
-      sel_len,
-      text,
-      clauses,
-      multiline=b.multiline,
-    ),
-  )
+  b.edit(replace_start, replace_len, text, true, sel_start, sel_len, clauses)
   |> ignore
   true
 }

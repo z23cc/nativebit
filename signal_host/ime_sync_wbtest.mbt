@@ -68,7 +68,9 @@ impl SignalWindowPort for ImeWindow with fn publish_ax(_, _, _) {
 
 ///|
 /// A field and, after it, a focusable button, with the field focused and its model synced.
-fn ime_fixture() -> (
+fn ime_fixture(
+  filter~ : @signal.InputFilterSpec = @signal.InputFilterSpec::default(),
+) -> (
   SignalHost,
   ImeWindow,
   @signal.TextBuffer,
@@ -87,7 +89,7 @@ fn ime_fixture() -> (
   assert_eq(host.mount(), 0)
   let owner = driver.root().unwrap()
   let scope = owner.scope()
-  let buffer = @signal.TextBuffer::new(scope)
+  let buffer = @signal.TextBuffer::new(scope, filter~)
   let layout = @engine.LayoutStyle::default().with_h(Pt(24.0))
   let field = driver
     .mount_text_field(scope, owner, 21UL, buffer, layout~)
@@ -270,4 +272,65 @@ test "SignalHost inserts AltGr text but keeps chords without text as chords" {
   ])
   settle_ime(sig, shaper)
   assert_eq(buffer.text(), "@x")
+}
+
+///|
+/// Composes `abcdefghijklm` into an integer field (digits and `-`, 12 units), after `2`
+/// when `after_two`, then applies `op` with the window's session.
+fn integer_composition(
+  op : Array[@engine.KeyInterp],
+  after_two~ : Bool = false,
+) -> @signal.TextBuffer raise {
+  let (sig, win, buffer, _, shaper) = ime_fixture(filter={
+    max_utf16_len: 12,
+    allow: AsciiInteger,
+    drop_rejected: true,
+  })
+  let session = win.models.last().unwrap().1
+  if after_two {
+    sig.handle_events([typed(session, 1UL, "2", composing=true)])
+    settle_ime(sig, shaper)
+  }
+  sig.handle_events([
+    Key(1U, 0UL, 0U, 0U, Down, true, false, session, 2UL, "", [
+      SetMarkedText(0, 0, 13, 0, "abcdefghijklm", []),
+    ]),
+  ])
+  settle_ime(sig, shaper)
+  assert_eq(buffer.marked(), "abcdefghijklm")
+  sig.handle_events([
+    Key(1U, 0UL, 0U, 0U, Down, true, false, session, 3UL, "", op),
+  ])
+  settle_ime(sig, shaper)
+  buffer
+}
+
+///|
+test "text a replacement cuts out of a composition passes the field's policy" {
+  let outcome = (b : @signal.TextBuffer) => (b.text(), b.marked(), b.rejected())
+  // The default range and a range over the whole composition commit just the new text.
+  assert_eq(
+    outcome(integer_composition([InsertText(-1, 0, "1")])),
+    ("1", "", 0),
+  )
+  assert_eq(
+    outcome(integer_composition([InsertText(0, 13, "1")])),
+    ("1", "", 0),
+  )
+  // A range over part of it leaves the rest of the composition, which the policy refuses.
+  assert_eq(
+    outcome(integer_composition([InsertText(0, 1, "1")])),
+    ("1", "", 12),
+  )
+  assert_eq(
+    outcome(integer_composition([SetMarkedText(0, 1, 1, 0, "1", [])])),
+    ("", "1", 12),
+  )
+  // A TSF commit that also rewrites the committed `2` after the composition.
+  assert_eq(
+    outcome(
+      integer_composition([InsertText(12, 2, "1"), UnmarkText], after_two=true),
+    ),
+    ("1", "", 12),
+  )
 }

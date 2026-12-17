@@ -6,10 +6,18 @@
 /// marked where they fall.
 
 ///|
-/// Each form a gate screen opens, by the order it opened: the first is the
-/// editor, seeded with `editor`.
+/// Each form a gate screen opens, by the order it opened, seeded from `seeds`
+/// (then empty). `writes` counts the values the host forwarded.
 priv struct GateForms {
   texts : Array[String]
+  seeds : Array[String]
+  mut writes : Int32
+}
+
+///|
+/// By default the first form is the editor, seeded with `editor`.
+fn GateForms::new(seeds~ : Array[String] = ["editor"]) -> GateForms {
+  { texts: [], seeds, writes: 0, }
 }
 
 ///|
@@ -23,7 +31,7 @@ impl @runtime_abi.FormPort for GateForms with fn pointer_kind(_, _, pointer) {
 
 ///|
 impl @runtime_abi.FormPort for GateForms with fn open_form(self, _, _, _) {
-  self.texts.push(if self.texts.is_empty() { "editor" } else { "" })
+  self.texts.push(self.seeds.get(self.texts.length()).unwrap_or(""))
   self.texts.length()
 }
 
@@ -45,6 +53,7 @@ impl @runtime_abi.FormPort for GateForms with fn write_field(
   value,
 ) {
   self.texts[port - 1] = value
+  self.writes += 1
 }
 
 ///|
@@ -130,7 +139,7 @@ fn gate_child(
 test "TSX focus-keymap: Tab walks the controls and Primary+Shift+S runs the handler once" {
   let shaper = @engine.DeterministicMetricsShaper::new()
   for primary in [@engine.mod_meta, @engine.mod_ctrl] {
-    let (host, bundle) = tsx_gate("FocusKeymap", primary, { texts: [], })
+    let (host, bundle) = tsx_gate("FocusKeymap", primary, GateForms::new())
     defer ignore(host.close())
     let driver = host.driver()
     let scene = driver.scene()
@@ -178,7 +187,7 @@ test "TSX focus-keymap: Tab walks the controls and Primary+Shift+S runs the hand
 ///|
 test "TSX cmd-palette-ime: composing blocks Mod+M, Chinese commits, Ctrl+N and Return run and restore focus" {
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let forms : GateForms = { texts: [], }
+  let forms = GateForms::new()
   let (host, bundle) = tsx_gate("CmdPalette", @engine.mod_meta, forms)
   defer ignore(host.close())
   let driver = host.driver()

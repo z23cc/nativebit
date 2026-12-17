@@ -146,6 +146,11 @@ Disclosures:
 - W6's composition starts in warmup. The report covers the 60 scroll frames
   after it.
 
+`tsx_multiline_wbtest.mbt` drives the multiline `Field` in
+`tsx/Multiline.tsx`. It covers line breaks in the seed, a paste and a reload,
+an over-budget backend value, Enter at the length budget, and line moves and
+deletion, batched or frame by frame.
+
 `parity_wbtest.mbt` and `editor_parity_wbtest.mbt` hold TSX to the same
 per-frame checks as Signal on all five workloads, along with the handler
 call counts.

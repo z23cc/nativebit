@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { closeSync, openSync } from "node:fs";
+import { mkdtemp, open, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { waitUntil, withHarness, withTimeout } from "./proc_harness.mjs";
@@ -81,28 +82,53 @@ function cdp(socket, commandTimeout) {
   };
 }
 
+const STDERR_TAIL = 8000;
+
+async function tail(path) {
+  const file = await open(path, "r").catch(() => null);
+  if (!file) return "";
+  try {
+    const { size } = await file.stat();
+    const length = Math.min(size, STDERR_TAIL);
+    const { buffer } = await file.read(Buffer.alloc(length), 0, length, size - length);
+    return buffer.toString("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
 export async function withChromePage(binary, exercise, commandTimeout = 10_000) {
   const profile = await mkdtemp(join(tmpdir(), "nativebit-chrome-"));
-  let chrome;
+  // Chrome's output goes to a file, not a pipe: Chrome can start helpers in their own session
+  // (macOS GoogleUpdater) that inherit its stderr, and a pipe held outside the group fails
+  // the harness cleanup.
+  const log = join(profile, "chrome-stderr.log");
   try {
     return await withHarness("chrome-page", async (harness) => {
-      chrome = harness.spawn(
-        "chrome",
-        binary,
-        [
-          "--headless", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
-          `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
-          ...(process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank",
-        ],
-        { stdio: ["ignore", "ignore", "pipe"], stderrLimit: 8000 },
-      );
+      const fd = openSync(log, "w");
+      let chrome;
+      try {
+        chrome = harness.spawn(
+          "chrome",
+          binary,
+          [
+            "--headless", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
+            `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+            ...(process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank",
+          ],
+          { stdio: ["ignore", fd, fd] },
+        );
+      } finally {
+        closeSync(fd);
+      }
       await chrome.waitForSpawn("Chrome spawn", 10_000);
       const socket = await openSocket(await waitForPage(chrome, profile));
       harness.onCleanup("CDP socket", () => socket.close());
       return await exercise(cdp(socket, commandTimeout));
     });
   } catch (error) {
-    if (chrome?.err) console.error(chrome.err);
+    const stderr = await tail(log);
+    if (stderr) console.error(stderr);
     throw error;
   } finally {
     await rm(profile, { force: true, recursive: true, maxRetries: 3 });

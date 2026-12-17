@@ -216,6 +216,43 @@ setInterval(() => {}, 1000);
   }
 });
 
+// macOS Chrome can start GoogleUpdater in its own session with Chrome's stderr; that must not
+// turn into a pipe the harness cleanup waits on.
+test("a Chrome helper outside the group does not hold Chrome's output", {
+  skip: process.platform === "win32",
+}, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "nb-chrome-helper-"));
+  const helperPid = join(dir, "helper.pid");
+  const browser = join(dir, "fake-chrome");
+  await writeFile(browser, `#!/usr/bin/env node
+const { spawn } = require("node:child_process");
+const helper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], {
+  detached: true, stdio: ["ignore", "inherit", "inherit"],
+});
+require("node:fs").writeFileSync(${JSON.stringify(helperPid)}, String(helper.pid));
+process.exit(0);
+`, { mode: 0o755 });
+  try {
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { withChromePage } from ${JSON.stringify(chromePageUrl)};
+      await withChromePage(process.env.TEST_CHROME, (call) => call("Page.enable"));
+    `], {
+      env: { ...cleanEnv(), TMPDIR: dir, TEST_CHROME: browser },
+      encoding: "utf8",
+      timeout: 30_000,
+      killSignal: "SIGKILL",
+    });
+    if (result.error) throw result.error;
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Chrome exited \(0\) waiting for DevToolsActivePort/);
+    assert.doesNotMatch(result.stderr, /cleanup failed|output pipes stayed open/);
+  } finally {
+    const pid = Number(await readFile(helperPid, "utf8").catch(() => "0"));
+    if (pid > 1) try { process.kill(pid, "SIGKILL"); } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 // -- regressions: one test per review finding; each failed against the module at 24192cf ----------
 
 // A member that ignores SIGTERM and holds no pipe, next to a leader that SIGTERM stops: once the

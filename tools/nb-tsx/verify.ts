@@ -73,7 +73,7 @@ export function TaskDeskSlice() {
         </Show>
       </FocusScope>
       <Show when={paletteOpen}>
-        <FocusScope trap={paletteOpen} autoFocus={paletteOpen} restoreFocus={paletteOpen}>
+        <FocusScope roving="horizontal" trap={paletteOpen} autoFocus={paletteOpen} restoreFocus={paletteOpen}>
           <Keymap bindings={{ Escape: "close_palette" }} onAction={() => setPaletteOpen(false)} />
           <Button action="palette_run" label="Run" onAction={() => setPaletteOpen(false)} />
         </FocusScope>
@@ -158,6 +158,16 @@ const dynamicImportMutation = {
 const manyKeymaps = ["Mod+", "Ctrl+", "Meta+", "Mod+Alt+", "Ctrl+Alt+", "Meta+Alt+", "Mod+Shift+", "Ctrl+Shift+"]
   .flatMap((mods) => [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"].map((key) => mods + key)).slice(0, 255);
 const negative: Case[] = [
+  {
+    code: 305,
+    from: 'roving="horizontal"',
+    to: 'roving={("horizontal" as const)}',
+    marker: "roving",
+    mutation: {
+      file: "emitter.ts", from: 'if (tag === "FocusScope" && prop.name === "roving" && literal(prop.value) !== "horizontal")',
+      to: 'if (Boolean(false) && tag === "FocusScope" && prop.name === "roving" && literal(prop.value) !== "horizontal")',
+    },
+  },
   {
     code: 401, from: title, to: 'pointer="/audit_note" widget="text"', marker: "pointer=",
     typeError: true, weakenedCode: 202, mutation: {
@@ -268,7 +278,7 @@ const negative: Case[] = [
   },
   {
     code: 304, from: '{ Escape: "close_palette" }', to: '{ Escape: "close_palette", F7: "toggle_zone" }',
-    marker: '"toggle_zone" }', after: "<FocusScope trap=",
+    marker: '"toggle_zone" }', after: "<FocusScope roving=",
     mutation: ownerMutation,
   },
   {
@@ -345,7 +355,7 @@ const negative: Case[] = [
   {
     code: 401, from: '<Keymap bindings={{ Escape: "close_palette" }} onAction={() => setPaletteOpen(false)} />',
     to: '<Keymap bindings={{ Escape: "close_palette" }} onAction={() => setPaletteOpen(false)}><Text text="Child" /></Keymap>',
-    marker: "Keymap", after: "<FocusScope trap=", typeError: true, weakenedCode: 302,
+    marker: "Keymap", after: "<FocusScope roving=", typeError: true, weakenedCode: 302,
     mutation: { file: "runtime.d.ts", from: "    bindings: B;", to: "    bindings: B;\n    children?: unknown;" },
   },
   {

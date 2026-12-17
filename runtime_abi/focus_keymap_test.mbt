@@ -96,6 +96,47 @@ test "a root keymap opens a trapped palette that hands focus back on close" {
 }
 
 ///|
+test "horizontal focus scope roves only while the group is bound" {
+  let (host, bundle) = fixture()
+  let mut toolbar = 0
+  bundle.on_mount = (h, scope, root) => {
+    let outside = h.nb_rt_create_text(scope, root, 10, 0, "Outside", 0)
+    h.nb_rt_register_action(scope, outside, "outside") |> ignore
+    toolbar = h.nb_rt_create_box(scope, root, 20, 0, 0)
+    for key in [21, 22] {
+      let button = h.nb_rt_create_text(scope, toolbar, key, 0, "Tool", 0)
+      h.nb_rt_register_action(scope, button, "tool") |> ignore
+    }
+    h.nb_rt_bind_focus_scope(scope, toolbar, 8)
+  }
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  let driver = host.driver()
+  let scene = driver.scene()
+  let right = @signal.KeyInput::key(@engine.vk_right)
+  let left = @signal.KeyInput::key(@engine.vk_left)
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_eq(scene.focused_id(), scene.find_by_key(10UL))
+  assert_eq(driver.push_key(right), Unhandled)
+  assert_eq(scene.focused_id(), scene.find_by_key(10UL))
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_eq(scene.focused_id(), scene.find_by_key(21UL))
+  assert_eq(driver.push_key(right), L2_5)
+  assert_eq(scene.focused_id(), scene.find_by_key(22UL))
+  assert_eq(driver.push_key(left), L2_5)
+  assert_eq(scene.focused_id(), scene.find_by_key(21UL))
+  assert_eq(
+    host.nb_rt_bind_focus_scope(host.root_scope(), toolbar, 0),
+    @runtime_abi.OK,
+  )
+  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  assert_eq(driver.push_key(right), Unhandled)
+  assert_eq(scene.focused_id(), scene.find_by_key(21UL))
+}
+
+///|
 test "a child-owned keymap dispatches once per hit and revokes a queued hit on dispose" {
   let (host, bundle) = fixture()
   assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
@@ -221,7 +262,7 @@ test "focus and keymap bindings enforce handle, node kind and write gate checks"
       @runtime_abi.ERR_INVALID_ARG,
     )
   }
-  for flags in [-1, 8] {
+  for flags in [-1, 16] {
     assert_eq(
       host.nb_rt_bind_focus_scope(scope, root, flags),
       @runtime_abi.ERR_INVALID_ARG,

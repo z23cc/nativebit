@@ -58,6 +58,7 @@ interface Props {
   trap?: boolean | (() => boolean);
   autoFocus?: boolean | (() => boolean);
   restoreFocus?: boolean | (() => boolean);
+  roving?: "horizontal";
   __nbKeymap?: string;
 }
 
@@ -412,7 +413,8 @@ function mountTree(child: Child, root: number, parent: number, tables: Tables) {
       for (const nested of children) mountTree(nested, root, node, tables);
       const on = (flag: Props["trap"]) => flag !== undefined && read(flag);
       valueBinding(scope, () => (on(props.trap) ? 1 : 0) | (on(props.restoreFocus) ? 2 : 0) |
-        (on(props.autoFocus) ? 4 : 0), (flags) => check(host.nb_rt_bind_focus_scope(root, node, flags)));
+        (on(props.autoFocus) ? 4 : 0) | (props.roving === "horizontal" ? 8 : 0),
+        (flags) => check(host.nb_rt_bind_focus_scope(root, node, flags)));
       return;
     }
     case "Text":

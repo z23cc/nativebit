@@ -167,6 +167,9 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
         parser.fail(prop.start, 301, `unsupported duplicate or reserved prop ${prop.name}`);
       }
       seen.add(prop.name);
+      if (tag === "FocusScope" && prop.name === "roving" && literal(prop.value) !== "horizontal") {
+        parser.fail(prop.start, 305, 'FocusScope roving must be the string literal "horizontal"');
+      }
       if (tag !== "Field" && tag !== "SecretField") continue;
       if (prop.name === "value" || prop.name === "onInput") {
         parser.fail(prop.start, 101, `controlled ${prop.name} is forbidden; bind via form and pointer`);

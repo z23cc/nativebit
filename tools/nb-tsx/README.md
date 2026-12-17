@@ -92,7 +92,8 @@ as `globalThis.__nbRowTemplatesJson`.
   the node that held it when it was turned on. A hidden scope, such as one
   inside `Show` while `when` is false, has no flags: hiding it hands focus
   back and showing it again focuses inside. A trap also stops shortcut
-  bubbling, so a trapped scope carries its own `Keymap`.
+  bubbling, so a trapped scope carries its own `Keymap`. Add the literal
+  `roving="horizontal"` to move focus within the group with Left and Right.
 - `Keymap` binds shortcuts to its parent node; at top level it binds to the
   mount root, the only node reached while nothing has focus. Each element
   takes one `Keymap`. `bindings` is an inline literal table from a chord to an

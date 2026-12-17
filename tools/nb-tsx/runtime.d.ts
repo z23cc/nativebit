@@ -99,6 +99,7 @@ declare module "@nativebit/tsx" {
    * - `autoFocus`: whenever it turns true, the first visible focusable inside takes focus.
    * - `restoreFocus`: when it turns true the focused node is remembered; when it turns false
    *   with focus inside (or lost), focus goes back there.
+   * - `roving="horizontal"`: Left and Right move focus within the group.
    * A hidden box (inside `Show` while `when` is false) has no flags: hiding it hands focus
    * back, and showing it again focuses inside.
    */
@@ -107,6 +108,7 @@ declare module "@nativebit/tsx" {
     trap?: SignalValue<boolean>;
     autoFocus?: SignalValue<boolean>;
     restoreFocus?: SignalValue<boolean>;
+    roving?: "horizontal";
     children?: Children;
   }): JSX.Element;
   /**

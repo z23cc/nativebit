@@ -76,8 +76,10 @@ let max_bindings : Int32 = 64
 let tsx_command_scope : Int32 = 0x4E425458
 
 ///|
-/// `scope_trap | scope_restore | scope_autofocus`.
-let focus_flag_mask : Int32 = 7
+let focus_scope_mask : UInt32 = 7U
+
+///|
+let focus_roving_horizontal : UInt32 = 8U
 
 ///|
 fn named_key(name : String) -> UInt32? {
@@ -333,7 +335,7 @@ pub fn RuntimeHost::nb_rt_bind_keymap(
 
 ///|
 /// Makes a box a focus scope with `flags`: `1` trap, `2` restore, `4`
-/// autofocus (the engine's `scope_*` bits). Call it again to change them;
+/// autofocus and `8` horizontal roving. Call it again to change them;
 /// each change takes effect on the next frame, as the engine settles focus.
 ///
 /// - Turning `autofocus` on focuses the first visible focusable inside.
@@ -341,6 +343,7 @@ pub fn RuntimeHost::nb_rt_bind_keymap(
 /// - Turning `restore` on remembers the focused node; turning it off again
 ///   while focus is inside the box (or lost) hands focus back to it. Freeing
 ///   the box does the same.
+/// - `roving` groups descendant controls for Left/Right navigation.
 ///
 /// The flags belong to `scope`, the latest caller's: disposing it clears
 /// them, and disposing an earlier caller's scope does not. While the box is
@@ -361,13 +364,13 @@ pub fn RuntimeHost::nb_rt_bind_focus_scope(
   guard self.scope_within(scope, self.table.owner(node_h)) else {
     return ERR_STALE_HANDLE
   }
-  guard flags >= 0 && (flags & focus_flag_mask.lnot()) == 0 else {
-    return ERR_INVALID_ARG
-  }
+  let bits = flags.reinterpret_as_uint()
+  let mask = focus_scope_mask | focus_roving_horizontal
+  guard (bits & mask.lnot()) == 0U else { return ERR_INVALID_ARG }
   guard !rec.is_text && rec.field is None else { return ERR_INVALID_ARG }
   let b = self.binding(node_h, rec.node)
   b.focus_owner = scope
-  b.flags = flags.reinterpret_as_uint()
+  b.flags = bits
   self.publish([b])
   OK
 }
@@ -460,7 +463,18 @@ fn RuntimeHost::publish_node(
   // `set_focus_scope` raises only the engine's private keymap bit, so the
   // frame is owed explicitly: an autofocus intent settles only when the
   // frame sees `dirty_hit`.
-  if scene.set_focus_scope(id, flags) {
+  let scope_changed = scene.set_focus_scope(id, flags & focus_scope_mask)
+  let group_changed = if ((flags ^ prev) & focus_roving_horizontal) != 0U {
+    let mode = if (flags & focus_roving_horizontal) != 0U {
+      @engine.focus_group_roving_h
+    } else {
+      @engine.focus_group_none
+    }
+    scene.set_focus_group(id, mode)
+  } else {
+    false
+  }
+  if scope_changed || group_changed {
     scene.mark_dirty(@engine.dirty_hit | @engine.dirty_paint)
   }
   if (prev & restore) != 0U && (flags & restore) == 0U {

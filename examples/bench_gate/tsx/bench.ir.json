@@ -57,6 +57,54 @@
         "additionalProperties": false
       },
       "fault_catalog": []
+    },
+    {
+      "name": "bench_edit",
+      "toolset": "bench",
+      "summary": "bench_edit",
+      "effect": "mutating",
+      "idempotent": false,
+      "replay": "optional",
+      "reconcile_ops": [
+        "bench_rows"
+      ],
+      "revision_pointer": "/revision",
+      "access": {
+        "kind": "public",
+        "scopes": []
+      },
+      "http": null,
+      "mcp": null,
+      "webmcp": null,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "fault_catalog": []
     }
   ]
 }

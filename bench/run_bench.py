@@ -733,7 +733,7 @@ COMPARE_METRICS = (
 )
 # App handler calls a TSX sample must make on every sampled frame. QuickJS
 # entries (`js_entries`) are reported, never judged.
-COMPARE_TSX_HANDLER_CALLS = {"W2": 0, "W8": 1}
+COMPARE_TSX_HANDLER_CALLS = {"W2": 0, "W8": 1, "W3": 0, "W5": 0, "W6": 0}
 
 
 def numeric_metric(value: Any) -> int | float | None:

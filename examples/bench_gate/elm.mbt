@@ -103,9 +103,16 @@ fn elm_list_view(bucket : Int32) -> @element.Element[Int32] {
         @element.div()
         .col()
         .children([
-          @element.text(list_label(row), size_pt=12.0, wrap=false).key(
-            list_label_key(row),
-          ),
+          @element.div()
+          .row()
+          .align_items(Center)
+          .flex_grow(1.0)
+          .gap(list_row_gap)
+          .children([
+            @element.text(list_label(row), size_pt=12.0, wrap=false).key(
+              list_label_key(row),
+            ),
+          ]),
         ])
       },
     ),

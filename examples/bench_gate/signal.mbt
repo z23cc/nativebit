@@ -61,6 +61,13 @@ fn mount_signal_list(
     viewport_h=viewport_h.to_double(),
     () => list_rows,
     (scope, row, index) => {
+      let inner = @signal.NodeHandle::box(
+        scope,
+        row.scene(),
+        @signal.virtual_list_row_key(row.key(), 0),
+        layout=list_row_inner_layout(),
+      )
+      ignore(row.append(inner))
       let text = @signal.NodeHandle::text(
         scope,
         row.scene(),
@@ -72,7 +79,7 @@ fn mount_signal_list(
           wrap: false,
         },
       )
-      ignore(row.append(text))
+      ignore(inner.append(text))
     },
   )
   driver.track_virtual_list(list)

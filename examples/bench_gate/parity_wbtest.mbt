@@ -86,8 +86,9 @@ test "W2 Elm and Signal render the same virtualized rows across scroll buckets" 
 
   assert_eq(workload.warmup(), 20)
   assert_eq(workload.frames(), 240)
-  // Root and list, then a box and text per visible or prefetched row.
-  let max_nodes = 2 + 2 * (35 + 2 * 8 + 4)
+  // Root and list, then a row box, an inner box and text per visible or
+  // prefetched row.
+  let max_nodes = 2 + 3 * (35 + 2 * 8 + 4)
   for
     checkpoint in [(0, 0), (1, 9), (19, 171), (20, 200), (21, 221), (259, 5219)] {
     let (index, first_row) = checkpoint

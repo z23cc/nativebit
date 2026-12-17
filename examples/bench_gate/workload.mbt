@@ -51,6 +51,23 @@ let list_rows : Int32 = 100_000
 let list_row_h : Double = 20.0
 
 ///|
+/// The gap of a W2 row's inner box. Every W2 row is a row box, an inner box
+/// and the label: the shape `runtime_abi` renders a TSX row template in, so
+/// all three implementations mount the same nodes.
+let list_row_gap : Float = 8.0
+
+///|
+fn list_row_inner_layout() -> @engine.LayoutStyle {
+  {
+    ..@engine.LayoutStyle::default(),
+    direction: Row,
+    align_items: Center,
+    flex_grow: 1.0,
+    gap: list_row_gap,
+  }
+}
+
+///|
 let grid_rows : Int32 = 20
 
 ///|

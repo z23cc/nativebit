@@ -330,10 +330,7 @@ fn is_navigation_selector(sel : UInt32) -> Bool {
 /// Selectors a text field owns. Tab, backtab and Escape are deliberately not
 /// here: they belong to traversal and dismissal.
 fn is_field_selector(sel : UInt32, multiline : Bool) -> Bool {
-  (
-    is_navigation_selector(sel) &&
-    (multiline || !is_vertical_navigation_selector(sel))
-  ) ||
+  is_navigation_selector(sel) ||
   sel == @engine.sel_delete_backward ||
   sel == @engine.sel_delete_forward ||
   sel == @engine.sel_delete_word_backward ||

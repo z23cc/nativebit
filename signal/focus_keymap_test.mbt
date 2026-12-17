@@ -170,21 +170,69 @@ test "Cocoa Ctrl+N reaches single-line scoped keymap and remains with multiline 
     } else {
       assert_eq(buf.selection(), (2, 2))
       assert_eq(driver.take_actions(), [Command(17U, 0, 7)])
-      for
-        selector in [
-          @engine.sel_move_up, @engine.sel_move_down, @engine.sel_move_up_and_modify_selection,
-          @engine.sel_move_down_and_modify_selection,
-        ] {
-        assert_eq(
-          driver.push_key(@signal.KeyInput::selector(selector)),
-          Unhandled,
-        )
-        assert_eq(buf.selection(), (2, 2))
-      }
+      assert_eq(
+        driver.push_key(@signal.KeyInput::selector(@engine.sel_move_down)),
+        L1,
+      )
+      assert_eq(buf.selection(), (3, 3))
+      assert_eq(
+        driver.push_key(@signal.KeyInput::selector(@engine.sel_move_up)),
+        L1,
+      )
+      assert_eq(buf.selection(), (0, 0))
+      assert_eq(
+        driver.push_key(
+          @signal.KeyInput::selector(@engine.sel_move_down_and_modify_selection),
+        ),
+        L1,
+      )
+      assert_eq(buf.selection(), (0, 3))
+      assert_eq(
+        driver.push_key(
+          @signal.KeyInput::selector(@engine.sel_move_up_and_modify_selection),
+        ),
+        L1,
+      )
+      assert_eq(buf.selection(), (0, 0))
+      assert_eq(driver.take_actions(), [])
     }
     assert_true(driver.push_ime_marked("中文", session=driver.ime_session()))
     assert_eq(driver.push_key(ctrl_n), L1)
     assert_eq(buf.marked(), "中文")
     assert_eq(driver.take_actions(), [])
   }
+}
+
+///|
+test "a secret field roves only for a bound vertical key and otherwise moves its masked caret" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = root.scope()
+  root.bind_keymap(() => ([@engine.chord_key(0U, @engine.vk_down)], [23U]))
+  let secret = @signal.SecretBuffer::new(scope)
+  let field = driver.mount_secret_field(scope, root, 2UL, secret).unwrap()
+  assert_true(
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+  )
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_eq(driver.scene().focused_id(), field.id())
+  assert_eq(driver.push_key(@signal.KeyInput::text("abc")), L1)
+  ignore(driver.take_actions())
+  assert_eq(
+    driver.push_key(@signal.KeyInput::selector(@engine.sel_move_up)),
+    L1,
+  )
+  assert_eq(secret.caret(), 0)
+  let bound = {
+    ..@signal.KeyInput::key(@engine.vk_down),
+    selector: @engine.sel_move_down,
+  }
+  assert_eq(driver.push_key(bound), L3)
+  assert_eq(driver.take_actions(), [Command(23U, 0, 0)])
+  assert_eq(secret.caret(), 0)
+  assert_eq(
+    driver.push_key(@signal.KeyInput::selector(@engine.sel_move_down)),
+    L1,
+  )
+  assert_eq(secret.caret(), 3)
 }

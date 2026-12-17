@@ -789,6 +789,23 @@ fn SceneDriver::apply_clipboard_chord(
 }
 
 ///|
+fn SceneDriver::dispatch_keymap(self : SceneDriver, ev : KeyInput) -> Bool {
+  let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
+  match self.scene.resolve_keymap_dispatch(chord) {
+    Command(_, scope, slot, cmd) => {
+      self.outbox.push(Command(cmd, scope, slot))
+      self.log.record(L3)
+      true
+    }
+    Dismiss(_, _, _) => {
+      self.log.record(L3)
+      true
+    }
+    NoMatch => false
+  }
+}
+
+///|
 fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
   let scene = self.scene
   // L0: there must be an accepted frame to arbitrate against, and an IME key
@@ -833,6 +850,16 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
     return L1a
   }
   if field is Some(f) {
+    // A palette's scoped navigation takes precedence, but an ordinary field
+    // still owns the vertical selector when no binding matches.
+    if is_vertical_navigation_selector(ev.selector) &&
+      (match f {
+        Plain(buffer, _) => !buffer.multiline
+        Secret(_, _) => true
+      }) &&
+      self.dispatch_keymap(ev) {
+      return L3
+    }
     // L1, not composing: text and editing selectors belong to the field.
     // Shift and Option both produce real text on macOS; only a command or
     // control chord is not typing.
@@ -918,18 +945,8 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
     }
   }
   // L3: keymap bubbling against the accepted keymap.
-  let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
-  match scene.resolve_keymap_dispatch(chord) {
-    Command(_, scope, slot, cmd) => {
-      self.outbox.push(Command(cmd, scope, slot))
-      self.log.record(L3)
-      return L3
-    }
-    Dismiss(_, _, _) => {
-      self.log.record(L3)
-      return L3
-    }
-    NoMatch => ()
+  if self.dispatch_keymap(ev) {
+    return L3
   }
   // L4: Tab traversal inside the active focus scope.
   if ev.key_code == @engine.vk_tab ||

@@ -276,6 +276,46 @@ test "style replacement updates visible virtual rows and rows materialized durin
 }
 
 ///|
+test "user activation dispatch selects the named action and keeps queued order" {
+  let (host, bundle) = fixture()
+  defer host.close() |> ignore
+  let mut copy = 0
+  bundle.on_mount = (host, scope, root) => {
+    for (key, action) in [(7, "first"), (8, "copy")] {
+      let button = host.nb_rt_create_text(scope, root, key, 0, action, 0)
+      host.nb_rt_register_action(scope, button, action) |> ignore
+      if action == "copy" {
+        copy = button
+      }
+    }
+    @runtime_abi.OK
+  }
+  assert_eq(host.load(bundle, task_templates), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let driver = host.driver()
+  let scene = driver.scene()
+  let click = (key : UInt64) => {
+    let bounds = scene.abs_rect(scene.find_by_key(key)).unwrap()
+    click_at(driver, bounds.x + 1.0, bounds.y + 1.0)
+  }
+  click(7UL)
+  assert_eq(host.dispatch_activation("copy"), 0)
+  assert_eq(bundle.dispatched, [])
+  click(8UL)
+  assert_eq(host.dispatch_activation("copy"), 2)
+  assert_eq(bundle.dispatched.map(action => action.0), ["first", "copy"])
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(host.set_action_enabled(copy, false), @runtime_abi.OK)
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  click(8UL)
+  assert_eq(host.dispatch_activation("copy"), 0)
+  assert_eq(host.dispatch_pending(), 0)
+  assert_eq(bundle.dispatched.length(), 2)
+}
+
+///|
 fn click_at(driver : @signal.SceneDriver, x : Float, y : Float) -> Unit {
   driver.push_pointer(x, y, Down)
   driver.push_pointer(x, y, Up)

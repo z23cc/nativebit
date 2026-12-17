@@ -795,6 +795,31 @@ pub fn RuntimeHost::nb_rt_register_action(
 }
 
 ///|
+/// Enables a registered action or leaves it visible and disabled. The
+/// Scene's disabled flag gates pointer, keyboard and accessibility input.
+pub fn RuntimeHost::set_action_enabled(
+  self : RuntimeHost,
+  node_h : Int32,
+  enabled : Bool,
+) -> Int32 {
+  let g = self.write_guard()
+  if g != OK {
+    return g
+  }
+  guard self.node_rec(node_h) is Some(rec) else { return ERR_STALE_HANDLE }
+  guard rec.action_h > 0 else { return ERR_INVALID_ARG }
+  let scene = rec.node.scene()
+  let flags = scene.control_flags_of(rec.node.id())
+  let flags = if enabled {
+    flags & (0xFFFFFFFFU ^ @engine.ctrl_disabled)
+  } else {
+    flags | @engine.ctrl_disabled
+  }
+  scene.set_control_flags(rec.node.id(), flags) |> ignore
+  OK
+}
+
+///|
 fn make_focusable(node : @signal.NodeHandle) -> Unit {
   let scene = node.scene()
   scene.set_control_flags(
@@ -1396,6 +1421,35 @@ pub fn RuntimeHost::mount(self : RuntimeHost) -> Int32 {
     return rc
   }
   OK
+}
+
+///|
+/// Dispatches the queued batch in order when it contains the named action.
+/// The web host uses this inside a trusted input event for an action that
+/// needs transient browser activation.
+pub fn RuntimeHost::dispatch_activation(
+  self : RuntimeHost,
+  name : String,
+) -> Int32 {
+  let pending = self.driver.has_pending_action(action => {
+    match action {
+      Invoke(id, _, _) =>
+        self.targets.get(id) is Some(Script(target, owner)) &&
+        target == name &&
+        self.table.is_live(owner)
+      Command(cmd, scope, slot) if scope == tsx_command_scope =>
+        self.targets.get(cmd.reinterpret_as_int())
+        is Some(Chord(target, h, node)) &&
+        target == name &&
+        self.chord_live(h, node, slot)
+      _ => false
+    }
+  })
+  if pending {
+    self.dispatch_pending()
+  } else {
+    0
+  }
 }
 
 ///|

@@ -16,7 +16,9 @@ import {
 pub struct SignalWebDriver {
   // private fields
 }
+pub fn SignalWebDriver::copy_text(Self, String, (Bool) -> Unit) -> Unit
 pub fn SignalWebDriver::dispose(Self) -> Int32
+pub fn SignalWebDriver::finish_copy(Self, Int32, Int32, Int32) -> Unit
 pub fn SignalWebDriver::font_ready(Self) -> Unit
 pub fn SignalWebDriver::host(Self) -> @runtime_abi.RuntimeHost
 pub fn SignalWebDriver::mount_bundle(Self, String) -> Int32

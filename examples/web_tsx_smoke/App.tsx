@@ -20,5 +20,6 @@ export default function Smoke() {
       <Button action="submit_edit" label="Save" />
     </FocusScope>,
     <Text text={selected} />,
+    <Button action="copy_text" label="Copy text" onAction={() => {}} />,
   ];
 }

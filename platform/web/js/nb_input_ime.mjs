@@ -1,5 +1,21 @@
 import { keyCode, modifiers } from "./nb_wire.mjs";
 
+const copyFailure = error => error?.name === "NotAllowedError" ? 1 : 2;
+
+// Invoke writeText in the caller's gesture. Only its result is asynchronous.
+export function startClipboardWrite(navigator, text, finish) {
+  let written;
+  try {
+    const clipboard = navigator.clipboard;
+    if (!clipboard?.writeText) return 2;
+    written = Promise.resolve(clipboard.writeText(text));
+  } catch (error) {
+    return copyFailure(error);
+  }
+  written.then(() => 0, copyFailure).then(finish);
+  return -1;
+}
+
 const POINTER = "nb_wb_push_pointer";
 const SCROLL = "nb_wb_push_scroll";
 const KEY = "nb_wb_push_key";

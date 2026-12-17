@@ -1,11 +1,9 @@
 import { createRenderer } from "./nb_canvas_renderer.mjs";
 import { createShaper } from "./nb_text_shaper.mjs";
-import { createInput } from "./nb_input_ime.mjs";
+import { createInput, startClipboardWrite } from "./nb_input_ime.mjs";
 import { createMirror } from "./nb_aria_mirror.mjs";
 
 const missingNbaxOptIn = version => `NBAX v${version} roles used without nbax_v${version} opt-in`;
-// nb_wb_finish_copy result: a permission refusal is Denied (1), anything else Unavailable (2).
-const copyFailure = error => error?.name === "NotAllowedError" ? 1 : 2;
 
 // Arm before startApp, as with inspectFrames.
 const actionInspections = new WeakMap();
@@ -217,20 +215,11 @@ export async function startApp(canvas, mirror, wasmURL, {
         commandCopyCount++;
         const finish = wasm?.nb_wb_finish_copy;
         if (disposed || !finish) return 2;
-        let written;
-        try {
-          const clipboard = view.navigator.clipboard;
-          if (!clipboard?.writeText) return 2;
-          written = Promise.resolve(clipboard.writeText(text));
-        } catch (error) {
-          return copyFailure(error);
-        }
-        written.then(() => 0, copyFailure).then(code => {
+        return startClipboardWrite(view.navigator, text, code => {
           if (disposed) return;
           finish(lo, hi, code, generation);
           wake();
         });
-        return -1;
       },
       submit_frame_ext(...args) {
         const result = renderer.imports.submit_frame_ext(...args);

@@ -815,11 +815,8 @@ fn SceneDriver::apply_field_selector(
     return false
   }
   let text = buffer.state.text
-  let mut laid_out = self.scene.laid_out_text_shape(
-    id,
-    text,
-    shaper.font_epoch(),
-  )
+  let epoch = shaper.font_epoch()
+  let mut laid_out = self.scene.laid_out_text_shape(id, text, epoch)
   if self.scene.needs_layout() || laid_out is None {
     // Input runs with the write gate open. Lay out live nodes only; the next
     // begin_frame still owns overlays, encoding, and publishing the result.
@@ -828,7 +825,11 @@ fn SceneDriver::apply_field_selector(
     }
     self.scene.mark_dirty(@engine.dirty_paint)
     self.run_layout(shaper)
-    laid_out = self.scene.laid_out_text_shape(id, text, shaper.font_epoch())
+    if shaper.font_epoch() != epoch {
+      self.scene.mark_dirty(@engine.dirty_layout)
+      return true
+    }
+    laid_out = self.scene.laid_out_text_shape(id, text, epoch)
   }
   match laid_out {
     Some((shape, size)) =>

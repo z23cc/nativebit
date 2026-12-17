@@ -269,3 +269,73 @@ test "code shaping releases the abandoned shape when the font epoch changes" {
     )
   }
 }
+
+///|
+test "line editing discards a forced layout if its font epoch changes" {
+  let app : @element.App[@engine.TextEditState, @engine.TextEditState] = {
+    update: (_, next) => next,
+    view: edit => {
+      @element.text_input(edit, next => next, multiline=true, code=[]).w_pt(
+        32.0,
+      )
+    },
+    on_host: _ => None,
+  }
+  let rt = @element.Runtime::new(
+    app,
+    @engine.TextEditState::new(text="abc"),
+    160.0,
+    60.0,
+    1.0,
+  )
+  let shaper = CodeTestShaper::new()
+  ignore(rt.frame([], 1UL, shaper, _ => Accepted))
+  ignore(
+    rt.frame(
+      [Key(1U, 2UL, @engine.vk_tab, 0U, Down, false, false, 0U, 0UL, "", [])],
+      2UL,
+      shaper,
+      _ => Accepted,
+    ),
+  )
+  shaper.bump_on_code = true
+  assert_eq(
+    rt.frame(
+      [
+        Key(
+          1U,
+          3UL,
+          0U,
+          0U,
+          Down,
+          false,
+          false,
+          rt.ime_session_id(),
+          1UL,
+          "x",
+          [
+            InsertText(-1, 0, "x"),
+            Selector(@engine.sel_delete_to_beginning_of_line),
+          ],
+        ),
+      ],
+      3UL,
+      shaper,
+      _ => Accepted,
+    ),
+    Some(Accepted),
+  )
+  assert_eq(rt.state().text, "abcx")
+  let scene = rt.scene()
+  let current = scene.shaped_of(scene.text_slot_of(scene.root_id())).unwrap()
+  assert_eq(current.font_epoch, shaper.inner.current_font_epoch())
+  assert_eq(shaper.calls[current.shape_id], ("abcx", Some([])))
+  let abandoned = shaper.released.filter(id => shaper.calls[id].0 == "abcx")
+  assert_false(abandoned.is_empty())
+  assert_false(abandoned.contains(current.shape_id))
+  for id, (text, _) in shaper.calls {
+    if text == "abcx" && id != current.shape_id {
+      assert_eq(abandoned.filter(released => released == id).length(), 1)
+    }
+  }
+}

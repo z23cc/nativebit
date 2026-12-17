@@ -1442,15 +1442,25 @@ fn[State, Msg, T : @engine.TextLayoutPort] Runtime::line_edit_shape(
   shaper : T,
 ) -> (@engine.ShapedParagraph, Float)? {
   let id = self.scene.text_slot_of(owner)
-  let shape = self.scene.laid_out_text_shape(id, text, shaper.font_epoch())
+  let epoch = shaper.font_epoch()
+  let shape = self.scene.laid_out_text_shape(id, text, epoch)
   if !self.scene.needs_layout() && shape is Some(_) {
     return shape
   }
   // The event loop has reconciled the controlled view. Only resolve its
   // geometry here; overlays and host notifications remain frame work.
+  let guard_shaper : LayoutEpochGuardShaper[T] = {
+    inner: shaper,
+    ep_before: epoch,
+    post_bump_allocs: None,
+  }
   self.scene.mark_dirty(@engine.dirty_paint)
-  self.run_layout(shaper)
-  self.scene.laid_out_text_shape(id, text, shaper.font_epoch())
+  self.run_layout(guard_shaper)
+  if guard_shaper.discard_if_epoch_changed(self.scene) {
+    self.scene.mark_dirty(@engine.dirty_layout)
+    return None
+  }
+  self.scene.laid_out_text_shape(id, text, epoch)
 }
 
 ///|
@@ -1767,6 +1777,31 @@ impl[T : @engine.TextLayoutPort] @engine.TextLayoutPort for LayoutEpochGuardShap
   T,
 ] with fn glyph_utf16_for_x(self, shape_id, line_idx, x_pt) {
   self.inner.glyph_utf16_for_x(shape_id, line_idx, x_pt)
+}
+
+///|
+fn[T : @engine.TextLayoutPort] LayoutEpochGuardShaper::discard_if_epoch_changed(
+  self : LayoutEpochGuardShaper[T],
+  scene : @engine.Scene,
+) -> Bool {
+  let epoch = self.inner.font_epoch()
+  let has_post_bump = match self.post_bump_allocs {
+    Some(allocs) => !allocs.is_empty()
+    None => false
+  }
+  if epoch == self.ep_before && !has_post_bump {
+    return false
+  }
+  // Release through this guard so retained shapes are removed from the orphan list.
+  scene.release_all_shapes(self)
+  if self.post_bump_allocs is Some(allocs) {
+    for shape_id, shape_epoch in allocs {
+      if shape_epoch == epoch && epoch != 0U {
+        self.inner.release_shape(shape_id)
+      }
+    }
+  }
+  true
 }
 
 ///|
@@ -4351,26 +4386,9 @@ fn[
       }
     }
 
-    let ep_after = shaper.font_epoch()
-    let has_post_bump = match guard_shaper.post_bump_allocs {
-      Some(m) => !m.is_empty()
-      None => false
-    }
-    if ep_after == ep_before && !has_post_bump {
+    if !guard_shaper.discard_if_epoch_changed(self.scene) {
       epoch_stable = true
       break
-    }
-    // Route release_all_shapes THROUGH guard_shaper so already-released IDs are removed from
-    // post_bump_allocs and every orphaned shape is released EXACTLY ONCE.
-    self.scene.release_all_shapes(guard_shaper)
-    match guard_shaper.post_bump_allocs {
-      Some(m) =>
-        for sid, ep in m {
-          if ep == ep_after && ep_after != 0U && sid != 0U {
-            shaper.release_shape(sid)
-          }
-        }
-      None => ()
     }
     self.scene.on_submit_result(
       NeedReshape,

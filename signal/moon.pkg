@@ -12,3 +12,7 @@ import {
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",
 }
+
+import {
+  "z23cc/nativebit/element",
+} for "test"

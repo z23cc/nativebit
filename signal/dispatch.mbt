@@ -287,6 +287,13 @@ fn SceneDriver::adopt_field(
   }
   let k = pack_id(node.id())
   self.fields[k] = field
+  let multiline = match field {
+    Plain(buffer, _) => buffer.multiline
+    Secret(_, _) => false
+  }
+  if multiline {
+    self.multiline_fields += 1
+  }
   node
   .scope()
   .on_cleanup(() => {
@@ -297,6 +304,12 @@ fn SceneDriver::adopt_field(
         self.release_owner()
       }
       self.fields.remove(k)
+      if multiline {
+        self.multiline_fields -= 1
+        if self.multiline_fields == 0 {
+          self.input_shaper = None
+        }
+      }
     }
   })
   Some(node)
@@ -790,6 +803,32 @@ fn SceneDriver::apply_clipboard_chord(
 }
 
 ///|
+fn SceneDriver::apply_field_selector(
+  self : SceneDriver,
+  buffer : TextBuffer,
+  sel : UInt32,
+) -> Bool {
+  if buffer.multiline &&
+    is_line_selector(sel) &&
+    !self.scene.needs_layout() &&
+    self.input_shaper is Some(shaper) {
+    let id = self.input_focus()
+    if self.scene.text_of(id) is Some((text, style)) &&
+      text == buffer.state.text &&
+      self.scene.shaped_of(id) is Some(shape) &&
+      shape.font_epoch == shaper.font_epoch() {
+      return buffer.apply_shaped_selector(
+        sel,
+        shaper,
+        Some(shape),
+        style.font_size_pt,
+      )
+    }
+  }
+  buffer.apply_selector(sel)
+}
+
+///|
 fn SceneDriver::dispatch_keymap(self : SceneDriver, ev : KeyInput) -> Bool {
   let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
   match self.scene.resolve_keymap_dispatch(chord) {
@@ -880,7 +919,7 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
     if ev.selector != 0U {
       let owned = self.edit_field(f, fr => {
         match fr {
-          Plain(b, _) => b.apply_selector(ev.selector)
+          Plain(b, _) => self.apply_field_selector(b, ev.selector)
           Secret(s, _) => s.apply_selector(ev.selector)
         }
       })

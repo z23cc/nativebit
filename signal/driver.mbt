@@ -126,6 +126,8 @@ pub struct SceneDriver {
   priv mut staged_actions_rev : Int32
   priv mut accepted_actions : Map[UInt64, ActionEntry]
   priv fields : Map[UInt64, FieldRef]
+  priv mut multiline_fields : Int32
+  priv mut input_shaper : &@engine.TextLayoutPort?
   priv list_cursor : Map[UInt64, Int32]
   priv mut pending_input : Array[PendingInput]
   priv mut outbox : Array[HostAction]
@@ -187,6 +189,8 @@ pub fn SceneDriver::new(
     staged_actions_rev: 0,
     accepted_actions: Map([]),
     fields: Map([]),
+    multiline_fields: 0,
+    input_shaper: None,
     list_cursor: Map([]),
     pending_input: [],
     outbox: [],
@@ -434,6 +438,10 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     return HeldForRetry
   }
   guard self.root is Some(_) else { return NoRoot }
+  if self.multiline_fields > 0 {
+    self.input_shaper = Some(shaper as &@engine.TextLayoutPort)
+  }
+
   if viewport_w != self.vw || viewport_h != self.vh {
     self.vw = viewport_w
     self.vh = viewport_h

@@ -80,3 +80,136 @@ test "multiline Enter paste and IME commit honor one UTF-16 replacement budget" 
   assert_eq(buffer.text(), "z\n😀a")
   assert_eq(buffer.rejected(), 4)
 }
+
+///|
+fn multiline_line_case(
+  selector : UInt32,
+  shaped : Bool,
+) -> @engine.TextEditState raise {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = driver.mount_root(1UL).unwrap()
+  let scope = root.scope()
+  let buffer = @signal.TextBuffer::new(
+    scope,
+    multiline=true,
+    initial="first\nsecond\nthird",
+  )
+  for _ in 0..<10 {
+    assert_true(buffer.apply_selector(@engine.sel_move_left))
+  }
+  assert_eq(buffer.state().focus, 8)
+  if shaped {
+    let field = driver
+      .mount_text_field(
+        scope,
+        root,
+        2UL,
+        buffer,
+        layout=@engine.LayoutStyle::default().with_w(Pt(140.0)).with_h(Pt(80.0)),
+      )
+      .unwrap()
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    assert_true(driver.frame(shaper) is Staged(_))
+    assert_true(
+      driver.scene().shaped_of(field.id()) is Some(shape) &&
+      shape.lines.length() == 3,
+    )
+    assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+    assert_eq(driver.push_key(@signal.KeyInput::selector(selector)), L1)
+  } else {
+    assert_true(buffer.apply_selector(selector))
+  }
+  buffer.state()
+}
+
+///|
+test "multiline vertical movement line boundaries selection and deletion use the current line" {
+  for shaped in [false, true] {
+    for
+      item in [
+        (@engine.sel_move_up, 2, 2),
+        (@engine.sel_move_down, 15, 15),
+        (@engine.sel_move_to_beginning_of_line, 6, 6),
+        (@engine.sel_move_to_end_of_line, 12, 12),
+        (@engine.sel_move_up_and_modify_selection, 8, 2),
+        (@engine.sel_move_down_and_modify_selection, 8, 15),
+        (@engine.sel_move_to_beginning_of_line_and_modify_selection, 8, 6),
+        (@engine.sel_move_to_end_of_line_and_modify_selection, 8, 12),
+      ] {
+      let (sel, anchor, focus) = item
+      let state = multiline_line_case(sel, shaped)
+      assert_eq(
+        (state.anchor, state.focus),
+        (anchor, focus),
+        msg="selector \{sel}, shaped=\{shaped}",
+      )
+      assert_eq(state.text, "first\nsecond\nthird")
+    }
+    let deleted = multiline_line_case(
+      @engine.sel_delete_to_beginning_of_line, shaped,
+    )
+    assert_eq(deleted.text, "first\ncond\nthird")
+    assert_eq((deleted.anchor, deleted.focus), (6, 6))
+  }
+}
+
+///|
+test "multiline uses visual soft wraps but discards shapes for an earlier draft" {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = driver.mount_root(1UL).unwrap()
+  let buffer = @signal.TextBuffer::new(
+    root.scope(),
+    multiline=true,
+    initial="abcdefghijkl",
+  )
+  let field = driver
+    .mount_text_field(
+      root.scope(),
+      root,
+      2UL,
+      buffer,
+      layout=@engine.LayoutStyle::default().with_w(Pt(32.0)).with_h(Pt(100.0)),
+    )
+    .unwrap()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  let shape = driver.scene().shaped_of(field.id()).unwrap()
+  let last_start = shape.lines[shape.lines.length() - 1].utf16_start
+  assert_true(last_start > 0)
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_eq(
+    driver.push_key(
+      @signal.KeyInput::selector(@engine.sel_move_to_beginning_of_line),
+    ),
+    L1,
+  )
+  assert_eq(buffer.state().focus, last_start)
+
+  assert_true(driver.reload_text(buffer, "first\nsecond"))
+  assert_eq(driver.scene().text_of(field.id()).unwrap().0, "abcdefghijkl")
+  // The graph can publish new text before layout has replaced the old shape.
+  ignore(driver.graph().flush())
+  assert_eq(driver.scene().text_of(field.id()).unwrap().0, "first\nsecond")
+  assert_true(driver.scene().needs_layout())
+  assert_eq(
+    driver.push_key(
+      @signal.KeyInput::selector(@engine.sel_delete_to_beginning_of_line),
+    ),
+    L1,
+  )
+  assert_eq(buffer.text(), "first\n")
+}
+
+///|
+test "multiline hard-line fallback keeps CR in the segment and LF separates lines" {
+  let scope = @signal.Scope::root(@signal.Graph::new())
+  let text = "one\rtwo\r\nthree\n"
+  let buffer = @signal.TextBuffer::new(scope, multiline=true, initial=text)
+  assert_true(buffer.apply_selector(@engine.sel_move_up))
+  assert_eq(buffer.state().focus, 9)
+  assert_true(buffer.apply_selector(@engine.sel_move_up))
+  assert_eq(buffer.state().focus, 0)
+  assert_true(buffer.apply_selector(@engine.sel_move_to_end_of_line))
+  assert_eq(buffer.state().focus, 8)
+  assert_eq(buffer.text(), text)
+}

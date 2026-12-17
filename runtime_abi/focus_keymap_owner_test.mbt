@@ -261,3 +261,56 @@ test "contract meta lists the loaded keymap ids in table order" {
     )
   }
 }
+
+///|
+test "showing a scope with constant flags focuses inside and hiding it hands focus back" {
+  let (host, bundle) = fixture()
+  let mut palette = 0
+  bundle.on_mount = (h, scope, root) => {
+    let a = h.nb_rt_create_text(scope, root, 11, 0, "A", 0)
+    h.nb_rt_register_action(scope, a, "pick_a") |> ignore
+    palette = h.nb_rt_create_box(scope, root, 20, 0, 0)
+    let p = h.nb_rt_create_text(scope, palette, 21, 0, "P", 0)
+    h.nb_rt_register_action(scope, p, "pick_p") |> ignore
+    // As `<Show when={open}><FocusScope trap autoFocus restoreFocus>`: the
+    // flags never change, only the visibility does.
+    if h.nb_rt_set_visible(palette, 0) == 0 &&
+      h.nb_rt_bind_focus_scope(scope, palette, 7) == 0 &&
+      h.nb_rt_bind_keymap(scope, root, 0) > 0 &&
+      h.nb_rt_bind_keymap(scope, palette, 1) > 0 {
+      0
+    } else {
+      -3
+    }
+  }
+  bundle.on_dispatch = (h, name, _) => {
+    match name {
+      "open_palette" => h.nb_rt_set_visible(palette, 1)
+      "close_palette" => h.nb_rt_set_visible(palette, 0)
+      _ => 0
+    }
+  }
+  assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  settle(host)
+  let driver = host.driver()
+  let scene = driver.scene()
+  let a_id = scene.find_by_key(11UL)
+  assert_true(driver.push_ax_action(2, 11UL))
+  settle(host)
+  assert_eq(scene.focused_id(), a_id)
+  // The hidden trap neither holds focus nor stops the root's Mod+K.
+  assert_eq(driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')), L3)
+  settle(host)
+  settle(host)
+  assert_eq(scene.focused_id(), scene.find_by_key(21UL))
+  assert_eq(
+    driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')),
+    Unhandled,
+  )
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_escape)), L3)
+  settle(host)
+  settle(host)
+  assert_eq(scene.focused_id(), a_id)
+  assert_eq(bundle.dispatched.map(d => d.0), ["open_palette", "close_palette"])
+}

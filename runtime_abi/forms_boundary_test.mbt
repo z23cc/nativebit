@@ -462,3 +462,82 @@ test "composition belongs to the backend form of the live focused field" {
   assert_eq(host.nb_rt_scope_dispose(second_scope), 0)
   assert_eq(host.composing_form(), None)
 }
+
+///|
+fn error_message_nodes(
+  runtime : @runtime_abi.RuntimeHost,
+) -> Array[@host.DecodedNbaxNode] raise {
+  runtime.flush(@engine.DeterministicMetricsShaper::new()) |> ignore
+  guard runtime.driver().encode_ax_packet_v5(1U) is Some(bytes) &&
+    @host.decode_nbax_v5(bytes) is Ok(packet) else {
+    fail("the host did not publish NBAX v5")
+  }
+  packet.nodes
+}
+
+///|
+test "host error text is related to its invalid field and detaches on clear or unmount" {
+  let (runtime, bundle) = fixture(forms=RecordingForms::new())
+  assert_eq(runtime.load(bundle, task_templates), 0)
+  assert_eq(runtime.mount(), 0)
+  let root = runtime.root_node()
+  let scope = runtime.root_scope()
+  let form = runtime.nb_rt_open_form("update", "1", "{}")
+  assert_true(
+    runtime.nb_rt_bind_field(
+      scope,
+      root,
+      form,
+      "/title",
+      @runtime_abi.WIDGET_TEXT,
+    ) >
+    0,
+  )
+  let message_scope = runtime.nb_rt_scope_child(scope)
+  let label = runtime.nb_rt_create_text(
+    message_scope, root, 877, 0, "Required title", 0,
+  )
+  runtime.sync_forms()
+  assert_eq(
+    runtime.bind_field_error_message(root, Some(1), "/title"),
+    @runtime_abi.ERR_INVALID_ARG,
+  )
+  assert_eq(
+    runtime.bind_field_error_message(label, Some(99), "/title"),
+    @runtime_abi.ERR_STALE_HANDLE,
+  )
+  assert_eq(
+    runtime.bind_field_error_message(label, Some(1), "/unknown"),
+    @runtime_abi.ERR_INVALID_ARG,
+  )
+  assert_eq(runtime.bind_field_error_message(label, Some(1), "/title"), 0)
+  let nodes = error_message_nodes(runtime)
+  guard nodes.iter().find_first(node => node.role is ErrorMessage)
+    is Some(error) else {
+    fail("no ErrorMessage in the packet")
+  }
+  assert_eq(error.label, "Required title")
+  assert_true(error.row_index >= 0)
+  assert_true((nodes[error.row_index].flags & 2048U) != 0U)
+  assert_eq(runtime.bind_field_error_message(label, None, ""), 0)
+  let cleared = error_message_nodes(runtime)
+  assert_true(
+    cleared
+    .iter()
+    .any(node => node.label == "Required title" && node.role is StaticText),
+  )
+  assert_false(cleared.iter().any(node => node.role is ErrorMessage))
+  assert_eq(runtime.bind_field_error_message(label, Some(1), "/title"), 0)
+  assert_eq(runtime.nb_rt_scope_dispose(message_scope), 0)
+  let unmounted = error_message_nodes(runtime)
+  assert_false(
+    unmounted
+    .iter()
+    .any(node => node.label == "Required title" || node.role is ErrorMessage),
+  )
+  assert_true(unmounted.iter().any(node => (node.flags & 2048U) != 0U))
+  assert_eq(
+    runtime.bind_field_error_message(label, Some(1), "/title"),
+    @runtime_abi.ERR_STALE_HANDLE,
+  )
+}

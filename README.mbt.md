@@ -370,7 +370,7 @@ Use package filters for local tests. Both desktop hosts target `native`, so an u
 
 ### Pre-Merge Check
 
-Before merging, run `scripts/pre_merge_check.sh`. It runs `moon fmt` on the selected packages (`--pkg <dir>`, default: the portable packages) and fails if any file under them changed, `.mbt` or `moon.pkg`. It prints any `moon info` change, compiles with `moon check --deny-warn` for `--target` (default `all`), and runs each `--test` command with `bash -eo pipefail -c`. Sibling checkouts named in `moon.work` are compared before and after, so the check fails rather than writing them. It runs under `/bin/bash` 3.2:
+Before merging, run `scripts/pre_merge_check.sh`. It runs `moon fmt` on the selected packages (`--pkg <dir>`, default: the portable packages) and fails if any file under them changed, `.mbt` or `moon.pkg`, or if a formatter input differs from the git index (stage the formatted files). It prints any `moon info` change, compiles with `moon check --deny-warn` for `--target` (default `all`), and runs each `--test` command with `bash -eo pipefail -c`. Sibling checkouts named in `moon.work` are compared before and after, so the check fails rather than writing them. It runs under `/bin/bash` 3.2:
 
 ```sh
 bash scripts/pre_merge_check.sh --test "python3 -B scripts/test_dev_nativebit.py -v"

@@ -68,12 +68,16 @@ fn InputFilterSpec::admit(
   self : InputFilterSpec,
   candidate : String,
   budget : Int32,
+  multiline~ : Bool = false,
 ) -> (String, Int32) {
   let out = StringBuilder()
   let mut rejected = 0
   let mut kept = 0
   for ch in candidate {
-    if !self.admits(ch) {
+    let line_break = multiline &&
+      self.allow is NoControl &&
+      (ch == '\r' || ch == '\n')
+    if !line_break && !self.admits(ch) {
       rejected = rejected + 1
       if self.drop_rejected {
         continue
@@ -364,6 +368,23 @@ pub struct TextBuffer {
 }
 
 ///|
+fn admit_buffer_text(
+  filter : InputFilterSpec,
+  text : String,
+  budget : Int32,
+  multiline~ : Bool,
+  seed~ : Bool = false,
+) -> (String, Int32) {
+  // Single-line seeds historically went straight through the filter.
+  let candidate = if multiline || seed {
+    text
+  } else {
+    @engine.sanitize_single_line(text)
+  }
+  filter.admit(candidate, budget.max(0), multiline~)
+}
+
+///|
 /// A buffer owned by `scope`. `initial` is passed through the filter and does
 /// not dirty the draft.
 pub fn TextBuffer::new(
@@ -372,7 +393,13 @@ pub fn TextBuffer::new(
   filter~ : InputFilterSpec = InputFilterSpec::default(),
   multiline~ : Bool = false,
 ) -> TextBuffer {
-  let (kept, _) = filter.apply(initial)
+  let (kept, _) = admit_buffer_text(
+    filter,
+    initial,
+    filter.max_utf16_len,
+    multiline~,
+    seed=true,
+  )
   let state = @engine.TextEditState::new(text=kept)
   {
     state: { ..state, anchor: utf16_len(kept), focus: utf16_len(kept), },
@@ -416,18 +443,11 @@ fn TextBuffer::insert_filtered(self : TextBuffer, text : String) -> Bool {
     e - s
   }
   let budget = self.filter.max_utf16_len - (committed_len - replaced)
-  let clean = if self.multiline {
-    text
-  } else {
-    @engine.sanitize_single_line(text)
-  }
-  let (kept, rejected) = self.filter.admit(
-    clean,
-    if budget > 0 {
-      budget
-    } else {
-      0
-    },
+  let (kept, rejected) = admit_buffer_text(
+    self.filter,
+    text,
+    budget,
+    multiline=self.multiline,
   )
   self.rejected = self.rejected + rejected
   if kept.is_empty() && !st.has_marked() {
@@ -474,11 +494,7 @@ pub fn TextBuffer::marked(self : TextBuffer) -> String {
   if !st.has_marked() {
     return ""
   }
-  let sb = StringBuilder()
-  for i in st.marked_start..<(st.marked_start + st.marked_len) {
-    sb.write_char(Int32::unsafe_to_char(st.text.code_unit_at(i).to_int()))
-  }
-  sb.to_string()
+  st.text[st.marked_start:st.marked_start + st.marked_len].to_owned()
 }
 
 ///|
@@ -531,12 +547,11 @@ pub fn TextBuffer::set_text(
   text : String,
   dirty~ : Bool = false,
 ) -> Bool {
-  let (kept, rejected) = self.filter.apply(
-    if self.multiline {
-      text
-    } else {
-      @engine.sanitize_single_line(text)
-    },
+  let (kept, rejected) = admit_buffer_text(
+    self.filter,
+    text,
+    self.filter.max_utf16_len,
+    multiline=self.multiline,
   )
   self.rejected = self.rejected + rejected
   let was_dirty = self.dirty
@@ -624,6 +639,10 @@ pub fn TextBuffer::cancel_composition(self : TextBuffer) -> Bool {
 pub fn TextBuffer::apply_selector(self : TextBuffer, sel : UInt32) -> Bool {
   if !is_field_selector(sel, self.multiline) {
     return false
+  }
+  if sel == @engine.sel_insert_newline {
+    self.insert_filtered("\n") |> ignore
+    return true
   }
   let (next, _) = self.state.apply_selector(
     sel,

@@ -51,6 +51,7 @@
 @interface NbTestImeMetalView : NbMetalView
 @property(nonatomic, weak) NSEvent *expectedOrigEvent;
 @property(nonatomic, copy) NSString *injectInsertText;
+@property(nonatomic, assign) SEL injectSelector;
 @property(nonatomic, assign) NSUInteger observedBudgetAtInterpret;
 @property(nonatomic, assign) int interpretCalls;
 @end
@@ -63,6 +64,9 @@
   self.observedBudgetAtInterpret = self.winCtx.imeCapturedBudgetRemaining;
   if (self.injectInsertText != nil) {
     [self insertText:self.injectInsertText replacementRange:NSMakeRange(NSNotFound, 0)];
+  }
+  if (self.injectSelector != NULL) {
+    [self doCommandBySelector:self.injectSelector];
   }
 }
 @end
@@ -1162,6 +1166,37 @@ int main(void) {
       assert(read_u16_le(b + 24) == 0U);
     }
 
+    // Cocoa's Ctrl+N Selector keeps the same unmodified key payload as the raw path.
+    {
+      NbAppContext *app = make_test_app();
+      NbWindowContext *ctx = make_test_window_ctx(app);
+      NbTestImeMetalView *view =
+          [[NbTestImeMetalView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+      view.winCtx = ctx;
+      NbFakeKeyEvent *ev = [[NbFakeKeyEvent alloc] init];
+      ev.fakeKeyCode = 45;
+      ev.fakeModFlags = NSEventModifierFlagControl;
+      ev.fakeTranslated = @"n";
+      ev.fakeIgnoring = @"n";
+      view.expectedOrigEvent = ev;
+      view.injectSelector = @selector(moveDown:);
+      uint8_t raw[128], withSelector[128];
+      [view keyDown:ev];
+      assert(drain_test_events(app, raw, (int32_t)sizeof(raw)) == 44);
+      ctx.imeActive = YES;
+      [view keyDown:ev];
+      assert(drain_test_events(app, withSelector, (int32_t)sizeof(withSelector)) == 52);
+      assert(view.interpretCalls == 1);
+      assert(read_u32_le(raw + 16) == 45U);
+      assert(read_u16_le(raw + 20) == 2U);
+      assert(memcmp(raw + 16, withSelector + 16, 10U) == 0);
+      assert(read_u16_le(withSelector + 24) == 1U);
+      assert(read_u16_le(withSelector + 26) == 1U);
+      assert(read_u16_le(raw + 40) == 'n' && read_u16_le(withSelector + 40) == 'n');
+      assert(read_u16_le(withSelector + 44) == 1U);
+      assert(read_u32_le(withSelector + 48) == 4U);
+    }
+
     // 9. Smoke real NSEvent constructed via AppKit keyEventWithType: (zero crash on headless runner)
     {
       NSEvent *realEv = [NSEvent keyEventWithType:NSEventTypeKeyDown
@@ -2170,7 +2205,7 @@ int main(void) {
     test_first_exposure_represent();
     test_first_exposure_kept_until_presented();
     test_failed_first_window_claims_nothing();
-    printf("F3_AND_P32_HOST_TEST_PASS (34/34)\n");
+    printf("F3_AND_P32_HOST_TEST_PASS (35/35)\n");
     return 0;
   }
 }

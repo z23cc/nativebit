@@ -774,6 +774,8 @@ function testImeRoutes() {
 
       dispatch(focusTarget, "keydown", { code: "ArrowLeft", key: "ArrowLeft", ctrlKey: true });
       assert.deepEqual(events.at(-1).slice(0, 5), ["key", 123, 2, 0, 0]);
+      dispatch(focusTarget, "keydown", { code: "KeyN", key: "N", ctrlKey: true });
+      assert.deepEqual(events.at(-1), ["key", 256, 2, 0, 0, "n", ""]);
     } finally {
       input.dispose();
     }

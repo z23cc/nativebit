@@ -424,7 +424,7 @@ pub fn SignalMacHost::handle_events(
               } else {
                 key(text, 0U, false)
               }
-            Selector(sel) => key("", sel, ime)
+            Selector(sel) => key(chars, sel, ime)
             SetMarkedText(_, _, sel_start, sel_len, text, clauses) =>
               d.push_ime_marked(text, session~, sel_start~, sel_len~, clauses~)
               |> ignore

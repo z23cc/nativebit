@@ -416,6 +416,48 @@ test "SignalMacHost pastes the system clipboard on primary-mod V" {
 }
 
 ///|
+test "SignalMacHost routes Ctrl+N with or without the Cocoa moveDown selector" {
+  let (mac, win, a, first, _) = mac_two_fields()
+  let driver = mac.host().driver()
+  driver
+  .root()
+  .unwrap()
+  .bind_keymap(
+    () => ([@engine.chord_char(@engine.mod_ctrl, 'n')], [17U]),
+    action=(0, 7),
+  )
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(mac.step(shaper), 0)
+  let rect = driver.scene().abs_rect(first.id()).unwrap()
+  mac.handle_events([
+    Pointer(1U, 0UL, 1U, Down, Primary, 0U, rect.x + 2.0, rect.y + 2.0),
+    Pointer(1U, 0UL, 2U, Up, Primary, 0U, rect.x + 2.0, rect.y + 2.0),
+  ])
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(driver.scene().focused_id(), first.id())
+  let selector : @engine.KeyInterp = Selector(@engine.sel_move_down)
+  for interps in [[selector], []] {
+    mac.handle_events([
+      Key(
+        1U,
+        0UL,
+        45U,
+        @engine.mod_ctrl,
+        Down,
+        false,
+        false,
+        win.session,
+        0UL,
+        "n",
+        interps,
+      ),
+    ])
+    assert_eq(driver.take_actions(), [Command(17U, 0, 7)])
+    assert_eq(a.text(), "")
+  }
+}
+
+///|
 priv struct BrokenBundle {
   mut mounts : Int32
 }

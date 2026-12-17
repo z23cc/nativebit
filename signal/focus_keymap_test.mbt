@@ -152,7 +152,7 @@ test "Cocoa Ctrl+N reaches single-line scoped keymap and remains with multiline 
     )
     assert_true(root.append(palette))
     palette.bind_keymap(
-      () => ([@engine.chord_key(@engine.mod_ctrl, 45U)], [17U]),
+      () => ([@engine.chord_char(@engine.mod_ctrl, 'n')], [17U]),
       action=(0, 7),
     )
     let buf = @signal.TextBuffer::new(scope, initial="abc", multiline~)
@@ -168,7 +168,7 @@ test "Cocoa Ctrl+N reaches single-line scoped keymap and remains with multiline 
     )
     assert_eq(buf.selection(), (2, 2))
     let ctrl_n = {
-      ..@signal.KeyInput::key(45U, mods=@engine.mod_ctrl),
+      ..@signal.KeyInput::key(45U, mods=@engine.mod_ctrl, chars="n"),
       selector: @engine.sel_move_down,
     }
     assert_eq(driver.push_key(ctrl_n), if multiline { L1 } else { L3 })

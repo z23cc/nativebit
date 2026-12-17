@@ -5,7 +5,7 @@ Implements `docs/phase3-spec.md` §4.2, §4.3.2, and §5 row P3.6:
   - `--mode ci`:   Zero wall-clock jitter deterministic gate:
                    1) `web_preview.wasm` <= 98,200 B, <= 484 funcs, 0 imports
                    2) Release `--strip` `workbench.exe` binary size <= 3,000,000 B (+10% budget)
-                   3) All 13 deterministic `--script` suites PASS
+                   3) All 13 deterministic `--script` suites and bench_gate parity tests PASS
   - `--mode live`: Fixed-hardware measurement harness (`W0`..`W7`) with full disclosure block,
                    macOS `CLOCK_UPTIME_RAW` spawn alignment, lifecycle-aware whole-process-tree
                    `proc_pid_rusage` (`ri_phys_footprint` + live/exited-child CPU%), symmetric
@@ -420,6 +420,11 @@ def run_ci_mode(skip_native: bool, skip_wasm: bool) -> int:
                     f"SCRIPT GATE FAILED ({s}): rc={res.returncode}\n{res.stdout}\n{res.stderr}"
                 )
             print(out)
+        subprocess.run(
+            ["moon", "test", "--target", "native", "--deny-warn", BENCH_GATE_PACKAGE],
+            cwd=REPO_ROOT,
+            check=True,
+        )
 
     print("BENCH_CI_GATE_PASS")
     return 0
@@ -734,8 +739,10 @@ def compare_sample_error(workload: str, sample: dict[str, Any]) -> str | None:
     if "error" in sample:
         return sample["error"]
     frames = COMPARE_FRAMES[workload]
-    if sample.get("valid") is not True or sample.get("frames") != frames or sample.get("accepted") != frames:
-        return f"expected {frames} accepted, timed frames"
+    if sample.get("frames") != frames or sample.get("accepted") != frames:
+        return f"expected {frames} accepted frames"
+    if sample.get("valid") is not True:
+        return "sample failed the benchmark's GPU timing or visible text validation"
     nodes = sample.get("node_counts")
     if not isinstance(nodes, list) or len(nodes) != frames or any(type(n) is not int or n <= 0 for n in nodes):
         return f"expected {frames} positive scene node counts"

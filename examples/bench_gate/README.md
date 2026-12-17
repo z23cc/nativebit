@@ -24,7 +24,7 @@ and full source commit SHAs. An unavailable implementation has a null SHA.
 | `cpu_p50_ms`, `cpu_p95_ms`, `cpu_p99_ms` | Nearest-rank thread CPU percentiles from scroll or cell write through submit return and result handling. |
 | `elapsed_p50_ms`, `elapsed_p95_ms`, `elapsed_p99_ms` | Nearest-rank wall percentiles over the same interval. |
 | `gpu_p50_ms`, `gpu_p95_ms`, `commit_complete_p95_ms` | GPU execution and commit-to-completion timing, collected after the CPU and wall clocks stop. |
-| `shape_calls`, `shape_cpu_total_ms`, `shape_wall_total_ms`, `shape_cpu_p95_ms`, `shape_cpu_pct`, `glyph_hits`, `glyph_misses` | CoreText timing and rendering cache counters after warmup. The 64-bit counters are serialized as decimal strings. |
+| `shape_calls`, `shape_cpu_total_ms`, `shape_wall_total_ms`, `shape_cpu_p95_ms`, `shape_cpu_pct`, `glyph_hits`, `glyph_misses` | CoreText timing and rendering cache counters after warmup. |
 | `node_counts`, `visible_text_counts`, `text_digests` | Parallel arrays in accepted sample order, with live scene nodes, visible text nodes and a hexadecimal digest for each frame. |
 
 Elm dispatches a message and Signal writes the cell's signal before running
@@ -46,3 +46,6 @@ median of the round p95s for W2 and p99s for W8 with Elm, for CPU and elapsed
 time separately. Equality passes. A failed parity or sample validity check
 makes the implementation invalid and gives the compare command a nonzero
 exit status. Timing failures are recorded in the JSON verdict.
+
+The native CI gate runs the benchmark package tests with a deterministic
+shaper and submit callback. Compare mode collects local timings separately.

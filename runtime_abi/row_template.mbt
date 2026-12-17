@@ -333,6 +333,17 @@ pub fn load_templates(
   contract_version~ : String,
   write_only_fields~ : Array[String] = [],
 ) -> RowTemplateTable raise TemplateError {
+  load_manifest(json, contract_version, write_only_fields).0
+}
+
+///|
+/// The whole compiler manifest: the row templates and the optional static
+/// keymap tables `nb_rt_bind_keymap` indexes.
+fn load_manifest(
+  json : String,
+  contract_version : String,
+  write_only_fields : Array[String],
+) -> (RowTemplateTable, Array[KeymapTable]) raise TemplateError {
   let root = @json.parse(json, reject_duplicate_keys=true) catch {
     _ => raise Malformed("not valid JSON")
   }
@@ -348,7 +359,7 @@ pub fn load_templates(
   }
   check_keys(
     obj,
-    ["version", "contract_version", "templates"],
+    ["version", "contract_version", "templates", "keymaps"],
     ["version", "contract_version", "templates"],
     "RowTemplateIR",
   )
@@ -372,7 +383,11 @@ pub fn load_templates(
     }
     templates.push(tpl)
   }
-  { contract_version: cv, templates, }
+  let keymaps = match obj.get("keymaps") {
+    None => []
+    Some(v) => parse_keymaps(v)
+  }
+  ({ contract_version: cv, templates, }, keymaps)
 }
 
 ///|

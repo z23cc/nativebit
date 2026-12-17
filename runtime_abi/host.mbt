@@ -143,6 +143,8 @@ pub struct RuntimeHost {
   priv open_forms : Array[Int32]
   priv mut bundle : &BundlePort?
   priv mut templates : RowTemplateTable?
+  priv mut keymaps : Array[KeymapTable]
+  priv bindings : Map[Int32, NodeBinding]
   priv mut state : HostState
   priv mut root_scope_h : Int32
   priv mut root_node_h : Int32
@@ -178,6 +180,8 @@ pub fn RuntimeHost::new(
     open_forms: [],
     bundle: None,
     templates: None,
+    keymaps: [],
+    bindings: Map([]),
     state: Created,
     root_scope_h: 0,
     root_node_h: 0,
@@ -278,8 +282,8 @@ pub fn RuntimeHost::register_style(
 }
 
 ///|
-/// Host actions that are the platform's business: clipboard writes, IME
-/// discards and keymap commands.
+/// Host actions that are the platform's business: clipboard writes and IME
+/// discards. Keymap hits go to script.
 pub fn RuntimeHost::take_platform_actions(
   self : RuntimeHost,
 ) -> Array[@signal.HostAction] {
@@ -708,6 +712,10 @@ pub fn RuntimeHost::nb_rt_register_action(
     return ERR_STALE_HANDLE
   }
   guard rec.field is None else { return ERR_INVALID_ARG }
+  let binding = self.binding(node_h)
+  guard !(binding.keymap_h > 0 && self.table.is_live(binding.keymap_h)) else {
+    return ERR_INVALID_ARG
+  }
   let action_id = self.alloc_action_id()
   let h = self.adopt(sr, scope, ActionObj({ action_id, }))
   if h <= 0 {
@@ -721,6 +729,7 @@ pub fn RuntimeHost::nb_rt_register_action(
   // Space then activates it.
   make_focusable(rec.node)
   self.targets[action_id] = Script(action_name, h)
+  binding.has_action = true
   h
 }
 
@@ -1151,6 +1160,15 @@ fn RuntimeHost::dispose_scope(self : RuntimeHost, scope : Int32) -> Unit {
   for k in dead_fields {
     self.field_by_key.remove(k)
   }
+  let dead_bindings : Array[Int32] = []
+  for node_h, _ in self.bindings {
+    if !self.table.is_live(node_h) {
+      dead_bindings.push(node_h)
+    }
+  }
+  for node_h in dead_bindings {
+    self.bindings.remove(node_h)
+  }
   // 3.
   let root = objs[objs.length() - 1].1
   if root is ScopeObj(rec) {
@@ -1213,21 +1231,23 @@ pub fn RuntimeHost::load(
     Closed => return ERR_STALE_HANDLE
     _ => return ERR_INVALID_ARG
   }
-  let table = load_templates(
+  let (table, keymaps) = load_manifest(
     row_templates_json,
-    contract_version=self.config.contract_version,
-    write_only_fields=self.config.write_only_fields,
+    self.config.contract_version,
+    self.config.write_only_fields,
   ) catch {
     e => return e.code()
   }
   self.bundle = Some(bundle)
   self.templates = Some(table)
+  self.keymaps = keymaps
   let rc = normalize_rc(
     self.call_bundle(b => b.load(self.contract_meta_json())),
   )
   if rc != OK {
     self.bundle = None
     self.templates = None
+    self.keymaps = []
     return rc
   }
   self.state = Loaded
@@ -1315,25 +1335,33 @@ pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
   let actions = self.driver.take_actions()
   let mut n = 0
   let mut err = OK
+  let run_script = (name : String, payload : String, owner : Int32) => {
+    if self.state is Mounted && self.table.is_live(owner) {
+      let gen = self.generation
+      let rc = normalize_rc(
+        self.call_bundle(b => b.dispatch(name, payload, gen)),
+      )
+      if rc != OK && err == OK {
+        err = rc
+      }
+      n = n + 1
+    } else {
+      self.stale_drops = self.stale_drops + 1
+    }
+  }
   for a in actions {
     match a {
       Invoke(id, payload, _) =>
         match self.targets.get(id) {
-          Some(Script(name, owner)) =>
-            if self.state is Mounted && self.table.is_live(owner) {
-              let gen = self.generation
-              let rc = normalize_rc(
-                self.call_bundle(b => b.dispatch(name, payload, gen)),
-              )
-              if rc != OK && err == OK {
-                err = rc
-              }
-              n = n + 1
-            } else {
-              self.stale_drops = self.stale_drops + 1
-            }
+          Some(Script(name, owner)) => run_script(name, payload, owner)
           Some(Toggle(node_h)) => self.toggle_check(node_h)
           None => self.stale_drops = self.stale_drops + 1
+        }
+      // A keymap hit: `nb_rt_bind_keymap` made each command an action id.
+      Command(cmd, _, _) =>
+        match self.targets.get(cmd.reinterpret_as_int()) {
+          Some(Script(name, owner)) => run_script(name, "", owner)
+          _ => self.stale_drops = self.stale_drops + 1
         }
       TextEdited(key) => self.forward_edit(key)
       other => self.platform_out.push(other)
@@ -1476,6 +1504,8 @@ pub fn RuntimeHost::close(self : RuntimeHost) -> Int32 {
   }
   self.bundle = None
   self.templates = None
+  self.keymaps = []
+  self.bindings.clear()
   self.targets.clear()
   self.field_by_key.clear()
   self.platform_out.clear()

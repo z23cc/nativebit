@@ -150,6 +150,8 @@ pub fn RuntimeHost::live_handles(Self) -> Int32
 pub fn RuntimeHost::load(Self, &BundlePort, String) -> Int32
 pub fn RuntimeHost::mount(Self) -> Int32
 pub fn RuntimeHost::nb_rt_bind_field(Self, Int32, Int32, Int32, String, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_bind_focus_scope(Self, Int32, Int32, Int32) -> Int32
+pub fn RuntimeHost::nb_rt_bind_keymap(Self, Int32, Int32, Int32) -> Int32
 pub fn RuntimeHost::nb_rt_bind_secret_field(Self, Int32, Int32, Int32, String) -> Int32
 pub fn RuntimeHost::nb_rt_close_form(Self, Int32) -> Int32
 pub fn RuntimeHost::nb_rt_create_box(Self, Int32, Int32, Int32, Int32, Int32) -> Int32

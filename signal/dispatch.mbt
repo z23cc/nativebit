@@ -148,6 +148,12 @@ pub fn SceneDriver::set_primary_mod(self : SceneDriver, mods : UInt32) -> Unit {
 }
 
 ///|
+/// The modifier `set_primary_mod` installed, `mod_meta` until it is called.
+pub fn SceneDriver::primary_mod(self : SceneDriver) -> UInt32 {
+  self.primary_mod
+}
+
+///|
 /// Installs the synchronous clipboard read primary-mod `V` pastes from. A host
 /// without one (the Web) leaves it unset and delivers pastes through
 /// `push_paste`.

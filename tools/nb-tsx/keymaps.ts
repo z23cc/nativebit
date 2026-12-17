@@ -155,13 +155,13 @@ export function extractKeymap(parser: Parser, node: Element): KeymapSite {
 }
 
 /**
- * NBTSX-304: every action of the module has exactly one handler. A Button's
- * or Keymap's `onAction` owns the names it handles, and no two may own one;
- * a Button or Keymap without `onAction` dispatches to the owner of its name,
- * or to a form shorthand.
+ * NBTSX-304: every action of the module has exactly one handler. The
+ * `onAction` of a Button, Keymap or VirtualList owns the names it handles
+ * (a list's row `onClickAction`), and no two may own one; without
+ * `onAction` they dispatch to the owner of the name, or to a form shorthand.
  */
 export function checkHandlers(parser: Parser, nodes: Iterable<Element>, tags: ReadonlyMap<number, string>,
-  keymaps: ReadonlyMap<number, KeymapSite>) {
+  keymaps: ReadonlyMap<number, KeymapSite>, rowActions: ReadonlyMap<number, string>) {
   const owners = new Map<string, number>();
   const borrowers: [string, number][] = [];
   const own = (action: string, at: number) => {
@@ -179,6 +179,12 @@ export function checkHandlers(parser: Parser, nodes: Iterable<Element>, tags: Re
       if (typeof action !== "string") continue;
       if (handled) own(action, prop!.start);
       else borrowers.push([action, prop!.start]);
+    } else if (tag === "VirtualList") {
+      const action = rowActions.get(node.start);
+      if (action === undefined) continue;
+      const at = node.props.find((item) => item.name === "rowTemplate")!.start;
+      if (handled) own(action, at);
+      else borrowers.push([action, at]);
     } else if (tag === "Keymap") {
       const { keymap, actionAt } = keymaps.get(node.start)!;
       const names = new Set<string>();
@@ -191,7 +197,7 @@ export function checkHandlers(parser: Parser, nodes: Iterable<Element>, tags: Re
   }
   for (const [action, at] of borrowers) {
     if (!owners.has(action) && !shorthandActions.has(action)) {
-      parser.fail(at, 304, `${action} has no handler; add onAction here or to a Button or Keymap of this module`);
+      parser.fail(at, 304, `${action} has no handler; add onAction here or to a Button, Keymap or VirtualList of this module`);
     }
   }
 }

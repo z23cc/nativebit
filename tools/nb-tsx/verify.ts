@@ -9,7 +9,8 @@ const here = import.meta.dir;
 const decode = new TextDecoder();
 const hash = "a".repeat(64);
 
-const app = `import { Box, Text, Button, Show, VirtualList, Field, SecretField, FocusScope, Keymap, createSignal } from "@nativebit/tsx";
+const app = `export const releaseLabel = "slice"
+import { Box, Text, Button, Show, VirtualList, Field, SecretField, FocusScope, Keymap, createSignal, type JSX } from "@nativebit/tsx";
 import type { Operations, ReadablePointer, ReconcileOp, RevisionPointer, WriteOnlyPointer } from "./contract";
 import type * as Native from "@nativebit/tsx";
 
@@ -145,6 +146,11 @@ const borrowerMutation = {
 };
 const ownerMutation = {
   file: "keymaps.ts", from: "if (owners.has(action)) {", to: "if (Boolean(false) && owners.has(action)) {",
+};
+const wholeImportMutation = { file: "emitter.ts", from: "if (whole) fail(byNameOnly);", to: "" };
+const dynamicImportMutation = {
+  file: "emitter.ts", from: 'if (stringValue(specifier) === runtime && previous?.text !== "typeof") {',
+  to: "if (Boolean(false)) {",
 };
 // Distinct one-binding tables: with the slice's two before them, the last is
 // the 257th.
@@ -286,14 +292,36 @@ const negative: Case[] = [
     code: 301, from: 'import type * as Native from "@nativebit/tsx";',
     to: 'import type * as Native from "@nativebit/tsx";\nimport * as nb from "@nativebit/tsx";\nvoid nb;',
     marker: "import * as nb",
-    mutation: {
-      file: "emitter.ts", from: 'if (clause[0]?.text !== "{" || clause.at(-1)?.text !== "}") {',
-      to: "if (Boolean(false)) {",
-    },
+    mutation: wholeImportMutation,
+  },
+  {
+    code: 301, from: 'import type * as Native from "@nativebit/tsx";',
+    to: 'import type * as Native from "@nativebit/tsx";\nimport * as from from "@nativebit/tsx";\nvoid from;',
+    marker: "import * as from", mutation: wholeImportMutation,
+  },
+  {
+    code: 301, from: 'import type * as Native from "@nativebit/tsx";',
+    to: 'import type * as Native from "@nativebit/tsx";\nimport { "Keymap" as QuotedKeymap } from "@nativebit/tsx";\nvoid QuotedKeymap;',
+    marker: 'import { "Keymap"',
+    mutation: { file: "emitter.ts", from: "if (imported.kind !== \"word\") fail(byNameOnly);", to: "" },
   },
   {
     code: 301, from: "void [pointer, makeSource];", to: 'void [pointer, makeSource, import("@nativebit/tsx")];',
-    marker: 'import("@nativebit',
+    marker: 'import("@nativebit', mutation: dynamicImportMutation,
+  },
+  {
+    code: 301, from: '<Button action="palette_run" label="Run" onAction={() => setPaletteOpen(false)} />',
+    to: '<Button action="palette_run" label="Run" onAction={() => { void import("@nativebit/tsx"); setPaletteOpen(false); }} />',
+    marker: 'import("@nativebit', mutation: dynamicImportMutation,
+  },
+  {
+    code: 304, from: 'onAction={(actionId, rowKey) => { if (actionId === "select_task") setSelectedId(rowKey); }}',
+    to: "", marker: "rowTemplate={{", mutation: borrowerMutation,
+  },
+  {
+    code: 304, from: '<Button action="stress" label="100k"',
+    to: '<Button action="select_task" label="Clear" onAction={() => setSelectedId("")} /><Button action="stress" label="100k"',
+    marker: 'action="select_task"', mutation: ownerMutation,
   },
   {
     code: 401, from: "onAction={(action) => {", to: 'onAction={(action: "open_palette") => {',

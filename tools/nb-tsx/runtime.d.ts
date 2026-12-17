@@ -85,6 +85,10 @@ declare module "@nativebit/tsx" {
     source?: SignalValue<boolean | number | readonly object[]>;
     selected?: SignalValue<string>;
     rowTemplate: { [name: string]: Slot };
+    /**
+     * Handles the row `onClickAction`. Without it the action dispatches to the Button, Keymap
+     * or VirtualList of this module that handles it, or to a form shorthand.
+     */
     onAction?: Action;
     children?: Children;
   }): JSX.Element;
@@ -116,8 +120,8 @@ declare module "@nativebit/tsx" {
    *
    * A hit calls `onAction` once with the action; keys are routed natively and never reach JS
    * otherwise, nor while the box is hidden. An action has one `onAction` per mount. Without
-   * `onAction`, each action dispatches to the Button or Keymap of this module that handles
-   * it, or to a form shorthand such as `submit_edit`.
+   * `onAction`, each action dispatches to the Button, Keymap or VirtualList of this module
+   * that handles it, or to a form shorthand such as `submit_edit`.
    */
   // Values are typed loosely so the compiler reports a non-literal action (NBTSX-302) at its
   // own position; only string literals compile.

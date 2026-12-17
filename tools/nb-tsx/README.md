@@ -100,12 +100,16 @@ as `globalThis.__nbRowTemplatesJson`.
   letter or digit beside one of those. The compiler moves the table into the
   manifest's `keymaps`, and keys are routed natively. A hidden keymap answers
   no key. A hit calls `onAction` once with the action.
-- An action has one handler per mount. A `Button`'s or `Keymap`'s `onAction`
-  owns the names it handles, and no two may own one. A `Button` or `Keymap`
-  without `onAction` dispatches each name to its owner in the same module, or
-  to a form shorthand.
-- Import the runtime by name. Namespace and default imports, re-exports and
-  `import()` of `@nativebit/tsx` are rejected.
+- An action has one handler per mount. The `onAction` of a `Button`, `Keymap`
+  or `VirtualList` (for its row `onClickAction`) owns the names it handles,
+  and no two may own one. Without `onAction` they dispatch each name to its
+  owner in the same module, or to a form shorthand; a name with neither is
+  rejected.
+- Import the runtime by name, as in `import { Keymap } from "@nativebit/tsx"`.
+  Namespace, default and quoted-name imports, re-exports and `import()` of
+  `@nativebit/tsx`, anywhere in the module, are rejected.
+- A script keymap's node carries the reserved action scope `0x4E425458`
+  (`tsx_command_scope`); a native host must not use it for its own keymaps.
 
 The static gate reports file, line, and column for managed-field controls
 (`NBTSX-101`), dynamic pointers (`102`), dynamic list rendering (`201`),

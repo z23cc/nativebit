@@ -1,5 +1,6 @@
 import {
-  Box, Button, Field, Keymap, Show, Text, createApp, createSignal, jsx, openForm, readFormStatus, resolveFrozen, submitForm,
+  Box, Button, Field, Keymap, Show, Text, VirtualList, createApp, createSignal, jsx, openForm, readFormStatus, resolveFrozen,
+  submitForm,
 } from "./runtime.ts";
 const contract = "runtime-regression@1";
 const manifest = JSON.stringify({ version: 1, contract_version: contract, templates: [] });
@@ -269,6 +270,28 @@ function actionOwners() {
   equal(borrowed.app.dispatch("save", "", 1), 0, "dispatch the borrowed name");
   equal(order, ["own"], "the borrower left the handler in place");
   equal(borrowed.app.close(), 0, "close");
+
+  // A list row without `onAction` borrows like a Button: it never takes the
+  // name with a no-op that hides the form shorthand from a Keymap.
+  const rows = (action: string) => JSON.stringify({
+    version: 1, contract_version: contract, templates: [{ id: "rows", on_click_action: action }],
+    keymaps: [{ id: "test_keymap", bindings: [{ key: "F1", action }] }],
+  });
+  const list = fixture(() => {
+    openForm("edit", "", {});
+    return [
+      jsx(Keymap, { __nbKeymap: "test_keymap" }),
+      jsx(VirtualList, { id: "rows", rowHeight: 40 }),
+    ];
+  }, rows("submit_edit"));
+  equal(list.app.mount(1, 2), 0, "a list row and a Keymap share the form shorthand");
+  equal(list.app.dispatch("submit_edit", "", 1), 0, "dispatch the shorthand");
+  equal(list.submitted, [list.forms[0]], "the borrowed name submits the form");
+  equal(list.app.close(), 0, "close");
+
+  const silent = fixture(() => jsx(VirtualList, { id: "rows", rowHeight: 40 }), rows("pick"));
+  equal(silent.app.mount(1, 2), -3, "a list row action without any handler is refused");
+  equal(silent.app.close(), 0, "close");
 }
 
 function keymapIdentity() {

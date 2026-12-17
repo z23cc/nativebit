@@ -13,63 +13,114 @@ const primitives = new Set([
   "Box", "Text", "Button", "Show", "VirtualList", "Field", "SecretField", "FocusScope", "Keymap",
 ]);
 
-function runtimeImports(tokens: Token[]) {
-  const bindings = new Map<string, string>();
-  const importSpecifiers = new Set<number>();
-  for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i]?.text !== "import" || tokens[i + 1]?.text !== "{") continue;
-    const end = tokens.findIndex((t, j) => j > i && t.text === "}");
-    const path = tokens[end + 2];
-    if (end < 0 || tokens[end + 1]?.text !== "from" || path?.kind !== "string" ||
-      stringValue(path) !== runtime) continue;
-    for (let j = i + 2; j < end; j++) importSpecifiers.add(tokens[j]!.start);
-    for (let j = i + 2; j < end;) {
-      const imported = tokens[j++]!.text;
-      let local = imported;
-      if (tokens[j]?.text === "as") {
-        local = tokens[j + 1]!.text;
-        j += 2;
-      }
-      if (primitives.has(imported) || imported === "createSignal" || imported === "openForm") bindings.set(local, imported);
-      while (j < end && tokens[j++]?.text !== ",") { /* advance to the next specifier */ }
-    }
-    i = end + 2;
-  }
-  return { bindings, importSpecifiers };
+interface RuntimeImports {
+  /** Local name to the runtime export it binds. */
+  bindings: Map<string, string>;
+  /** Starts of the tokens inside a runtime import's braces. */
+  importSpecifiers: Set<number>;
 }
 
+interface Specifier { imported: Token; local: Token; type: boolean }
+
 /**
- * The static checks see the runtime's primitives only through named imports.
- * A namespace or default import, a re-export or a dynamic import would let
- * `nb.Keymap({...})` and the like reach the runtime unchecked.
+ * Reads the module's import and export declarations, once: every other check
+ * sees the runtime only through the bindings this returns.
+ *
+ * The static checks see the runtime's primitives only through named
+ * imports. A namespace, default or quoted-name import, a re-export or an
+ * import-equals would let `nb.Keymap({...})` and the like reach the runtime
+ * unchecked, so each is NBTSX-301. Dynamic `import()` is an expression and
+ * is checked where expressions are; see `validate`.
  */
-function auditRuntimeImports(parser: Parser) {
+function runtimeImports(parser: Parser): RuntimeImports {
   const tokens = parser.tokens;
-  const runtimePath = (token: Token | undefined) => token?.kind === "string" && stringValue(token) === runtime;
+  const bindings = new Map<string, string>();
+  const importSpecifiers = new Set<number>();
+  const isRuntime = (token: Token | undefined) => token?.kind === "string" && stringValue(token) === runtime;
+  // `{ a, type b, c as d, "e" as f }` from tokens[open]; returns the index after `}`.
+  const named = (open: number, specifiers: Specifier[]) => {
+    let j = open + 1;
+    while (tokens[j] && tokens[j]!.text !== "}") {
+      let type = false;
+      if (tokens[j]!.text === "type" && ![",", "}", "as"].includes(tokens[j + 1]?.text ?? "")) {
+        type = true;
+        j++;
+      }
+      const imported = tokens[j]!;
+      let local = imported;
+      if (tokens[j + 1]?.text === "as") {
+        local = tokens[j + 2]!;
+        j += 2;
+      }
+      specifiers.push({ imported, local, type });
+      j++;
+      if (tokens[j]?.text === ",") j++;
+      else if (tokens[j]?.text !== "}") return -1;
+    }
+    return tokens[j] ? j + 1 : -1;
+  };
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
-    if (token.text !== "import" && token.text !== "export") continue;
+    if (token.kind !== "word" || (token.text !== "import" && token.text !== "export")) continue;
     const previous = tokens[i - 1]?.text;
-    if (previous === "." || previous === "?.") continue;
-    if (token.text === "import" && tokens[i + 1]?.text === "(") {
-      if (runtimePath(tokens[i + 2]) && previous !== "typeof") {
-        parser.fail(token.start, 301, `${runtime} cannot be imported dynamically; import its exports by name`);
+    const next = tokens[i + 1];
+    if (previous === "." || previous === "?." || next?.text === ":") continue;
+    const fail = (message: string): never => parser.fail(token.start, 301, message);
+    const byNameOnly = `import ${runtime} by name, as in import { Keymap } from "${runtime}"`;
+    if (token.text === "export") {
+      // `export {…} from`, `export * from` and `export * as x from` re-export;
+      // any other `export` declares something of this module.
+      let j = i + 1;
+      if (tokens[j]?.text === "type") continue;
+      if (tokens[j]?.text === "*") j += tokens[j + 1]?.text === "as" ? 3 : 1;
+      else if (tokens[j]?.text === "{") j = named(j, []);
+      else continue;
+      if (j > 0 && tokens[j]?.text === "from" && isRuntime(tokens[j + 1])) {
+        fail(`${runtime} cannot be re-exported; import its exports by name`);
       }
       continue;
     }
-    if (tokens[i + 1]?.text === "type") continue;
-    let from = i + 1;
-    while (from < tokens.length && from < i + 256 && tokens[from]!.text !== "from" &&
-      tokens[from]!.text !== ";" && tokens[from]!.kind !== "string") from++;
-    if (tokens[from]?.text !== "from" || !runtimePath(tokens[from + 1])) continue;
-    const clause = tokens.slice(i + 1, from);
-    if (token.text === "export") {
-      parser.fail(token.start, 301, `${runtime} cannot be re-exported; import its exports by name`);
+    // `import(…)` and `import.meta` are expressions; `import "x"` binds nothing.
+    if (next?.text === "(" || next?.text === "." || next?.kind === "string") continue;
+    let j = i + 1;
+    let typeOnly = false;
+    if (tokens[j]?.text === "type" && tokens[j + 1]?.text !== "," && tokens[j + 1]?.text !== "from" &&
+      tokens[j + 1]?.text !== "=") {
+      typeOnly = true;
+      j++;
     }
-    if (clause[0]?.text !== "{" || clause.at(-1)?.text !== "}") {
-      parser.fail(token.start, 301, `import ${runtime} by name, as in import { Keymap } from "${runtime}"`);
+    const specifiers: Specifier[] = [];
+    let whole = false;
+    if (tokens[j]?.kind === "word") {
+      // A default import, or `x = require("…")`.
+      whole = true;
+      j++;
+      if (tokens[j]?.text === "=") {
+        if (tokens[j + 1]?.text === "require" && isRuntime(tokens[j + 3])) fail(byNameOnly);
+        continue;
+      }
+      if (tokens[j]?.text === ",") j++;
+    }
+    if (tokens[j]?.text === "*" && tokens[j + 1]?.text === "as" && tokens[j + 2]?.kind === "word") {
+      whole = true;
+      j += 3;
+    } else if (tokens[j]?.text === "{") {
+      j = named(j, specifiers);
+    }
+    if (j < 0 || tokens[j]?.text !== "from" || tokens[j + 1]?.kind !== "string") {
+      fail("unsupported import declaration");
+    }
+    if (!isRuntime(tokens[j + 1]) || typeOnly) continue;
+    if (whole) fail(byNameOnly);
+    for (const { imported, local, type } of specifiers) {
+      if (imported.kind !== "word") fail(byNameOnly);
+      for (const item of [imported, local]) importSpecifiers.add(item.start);
+      if (type) continue;
+      const name = imported.text;
+      if (primitives.has(name) || name === "createSignal" || name === "openForm") bindings.set(local.text, name);
     }
   }
+  return { bindings, importSpecifiers };
 }
 
 export interface Tables {
@@ -82,6 +133,7 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
   const { templates, keymaps } = tables;
   const bindings = new Bindings(parser, imports.bindings);
   const tags = new Map<number, string>();
+  const rowActions = new Map<number, string>();
   for (const group of parser.groups) {
     for (const [i, token] of group.entries()) {
       if (token.kind !== "word") continue;
@@ -91,8 +143,13 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
         !imports.importSpecifiers.has(token.start) && !member && !parser.isPropertyKey(token)) {
         parser.fail(token.start, 301, `imported JSX name ${token.text} is reserved for primitive tags`);
       }
-      if (token.text === "import" && group[i + 1]?.text === "(" && group[i + 2]?.kind !== "string") {
-        parser.fail(token.start, 301, "dynamic module specifier is forbidden");
+      // Every expression, JSX attributes included, is in some group.
+      if (token.text === "import" && group[i + 1]?.text === "(" && !member) {
+        const specifier = group[i + 2];
+        if (specifier?.kind !== "string") parser.fail(token.start, 301, "dynamic module specifier is forbidden");
+        if (stringValue(specifier) === runtime && previous?.text !== "typeof") {
+          parser.fail(token.start, 301, `${runtime} cannot be imported dynamically; import its exports by name`);
+        }
       }
     }
   }
@@ -140,6 +197,7 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
       const template = extractTemplate(parser, node, contract);
       if (templates.has(template.id)) parser.fail(node.start, 202, `duplicate template ID ${template.id}`);
       templates.set(template.id, template);
+      if (template.on_click_action !== undefined) rowActions.set(node.start, template.on_click_action);
     }
   }
   const keymapIds = new Map<number, string>();
@@ -165,14 +223,13 @@ function validate(parser: Parser, imports: ReturnType<typeof runtimeImports>, co
     keymapIds.set(node.start, keymap.id);
     sites.set(node.start, site);
   }
-  checkHandlers(parser, nodes, tags, sites);
+  checkHandlers(parser, nodes, tags, sites, rowActions);
   return { tags, keymapIds };
 }
 
 export function lower(parser: Parser, contract: Contract, tables: Tables): string {
   parser.auditTypeSyntax();
-  auditRuntimeImports(parser);
-  const { tags, keymapIds } = validate(parser, runtimeImports(parser.tokens), contract, tables);
+  const { tags, keymapIds } = validate(parser, runtimeImports(parser), contract, tables);
   if (tags.size === 0) return parser.source;
   // Keep the synthetic binding distinct even from source identifiers written with escapes.
   let factory = "__nbtsx_jsx";

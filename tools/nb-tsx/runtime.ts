@@ -63,21 +63,23 @@ interface Props {
 
 interface Node { tag: string; props: Props; children: Child[] }
 interface Effect { run(): void; invalidate(): void; subscriptions: Set<Set<Effect>> }
-/** What answers an action name: script's own handler, or a fallback. */
-interface Route { action: Action; own: boolean }
 interface Scope {
-  actions: Map<string, Route>;
   /**
-   * Gives `name` a route. An own handler (an `onAction`) replaces a fallback,
-   * never another own handler: one name has one handler per mount.
+   * What answers each action name: an `onAction` of this mount, or a form
+   * shorthand for a name nothing here handles. Never a no-op.
    */
-  registerAction(name: string, action: Action, own: boolean): void;
+  actions: Map<string, Action>;
+  /** Gives `name` its handler; one name has one handler per mount. */
+  registerAction(name: string, action: Action): void;
   forms: Set<Form>;
   namedForms: Map<string, Form>;
   effects: Set<Effect>;
   dirty: Set<Effect>;
   statusEffects: Set<() => void>;
-  /** Names a Button or Keymap without `onAction` dispatches to another handler. */
+  /**
+   * Names a Button, Keymap or VirtualList without `onAction` dispatches to
+   * another handler.
+   */
   borrowed: string[];
   nextKey: number;
 }
@@ -368,7 +370,8 @@ function mountTree(child: Child, root: number, parent: number, tables: Tables) {
     case "VirtualList": {
       const id = props.templateId ?? props.id!;
       const action = tables.templates.get(id);
-      if (action) scope.registerAction(action, props.onAction ?? (() => {}), props.onAction !== undefined);
+      if (action && props.onAction) scope.registerAction(action, props.onAction);
+      else if (action) scope.borrowed.push(action);
       const list = handle(host.nb_rt_mount_vlist(root, parent, lo, hi, id, props.viewportHeight ?? props.rowHeight!));
       if (props.source !== undefined) valueBinding(scope, props.source, (value) => {
         if (typeof value === "number" || typeof value === "boolean") {
@@ -395,7 +398,7 @@ function mountTree(child: Child, root: number, parent: number, tables: Tables) {
       if (!table) throw new HostFailure(-3);
       handle(host.nb_rt_bind_keymap(root, parent, table.index));
       const onAction = props.onAction;
-      if (onAction) for (const name of table.actions) scope.registerAction(name, onAction, true);
+      if (onAction) for (const name of table.actions) scope.registerAction(name, onAction);
       else scope.borrowed.push(...table.actions);
       return;
     }
@@ -416,7 +419,7 @@ function mountTree(child: Child, root: number, parent: number, tables: Tables) {
       let node: number;
       const style = mountValue(scope, props.styleId ?? 0, (value) => check(host.nb_rt_set_style(node, value)));
       if (tag === "Button") {
-        if (props.onAction) scope.registerAction(props.action!, props.onAction, true);
+        if (props.onAction) scope.registerAction(props.action!, props.onAction);
         else scope.borrowed.push(props.action!);
       }
       if (tag === "Text" || tag === "Button") {
@@ -533,12 +536,12 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
       const scope: Scope = {
         actions: new Map(), forms: new Set(), namedForms: new Map(),
         effects: new Set(), dirty: new Set(), statusEffects: new Set(), borrowed: [], nextKey: 0,
-        registerAction(name, action, own) {
+        registerAction(name, action) {
           // The host passes a frame generation without a scope handle.
           if (actionScopes.has(name)) throw new HostFailure(-3);
           const previous = scope.actions.get(name);
-          if (previous?.own && own && previous.action !== action) throw new HostFailure(-3);
-          if (!previous || (own && !previous.own)) scope.actions.set(name, { action, own });
+          if (previous && previous !== action) throw new HostFailure(-3);
+          scope.actions.set(name, action);
         },
       };
       const result = run(scope, "mount", () => {
@@ -547,7 +550,7 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
         for (const name of scope.borrowed) {
           if (scope.actions.has(name)) continue;
           if (!shorthands.has(name)) throw new HostFailure(-3);
-          scope.registerAction(name, shorthand(name), false);
+          scope.registerAction(name, shorthand(name));
         }
         for (const update of scope.statusEffects) update();
       });
@@ -560,7 +563,7 @@ export function createApp(component: (() => Child) | undefined, manifestJson: st
     dispatch(actionName: string, payload: string, generation: number) {
       if (phase) return -6;
       const scope = actionScopes.get(actionName);
-      const action = scope?.actions.get(actionName)?.action;
+      const action = scope?.actions.get(actionName);
       return scope && action ? run(scope, "action", () => action(actionName, payload, generation)) : -1;
     },
     flush() {

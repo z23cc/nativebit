@@ -466,13 +466,23 @@ test "composition belongs to the backend form of the live focused field" {
 ///|
 fn error_message_nodes(
   runtime : @runtime_abi.RuntimeHost,
-) -> Array[@host.DecodedNbaxNode] raise {
+) -> Array[(UInt32, UInt32, UInt32)] raise {
   runtime.flush(@engine.DeterministicMetricsShaper::new()) |> ignore
-  guard runtime.driver().encode_ax_packet_v5(1U) is Some(bytes) &&
-    @host.decode_nbax_v5(bytes) is Ok(packet) else {
-    fail("the host did not publish NBAX v5")
+  let bytes = runtime.driver().encode_ax_packet_v5(1U).unwrap()
+  let word = offset => {
+    bytes[offset].to_uint() |
+    (bytes[offset + 1].to_uint() << 8) |
+    (bytes[offset + 2].to_uint() << 16) |
+    (bytes[offset + 3].to_uint() << 24)
   }
-  packet.nodes
+  assert_eq(word(4) & 0xFFFFU, 5U)
+  let records : Array[(UInt32, UInt32, UInt32)] = []
+  for i in 0..<word(16).reinterpret_as_int() {
+    let at = 32 + 72 * i
+    // NBAX v5 node record: role, flags, and ErrorMessage's owner index.
+    records.push((word(at + 12), word(at + 56), word(at + 60)))
+  }
+  records
 }
 
 ///|
@@ -512,30 +522,22 @@ test "host error text is related to its invalid field and detaches on clear or u
   )
   assert_eq(runtime.bind_field_error_message(label, Some(1), "/title"), 0)
   let nodes = error_message_nodes(runtime)
-  guard nodes.iter().find_first(node => node.role is ErrorMessage)
-    is Some(error) else {
+  guard nodes.iter().find_first(node => node.0 == 24U) is Some(error) else {
     fail("no ErrorMessage in the packet")
   }
-  assert_eq(error.label, "Required title")
-  assert_true(error.row_index >= 0)
-  assert_true((nodes[error.row_index].flags & 2048U) != 0U)
+  assert_true(error.2 < nodes.length().reinterpret_as_uint())
+  assert_true((nodes[error.2.reinterpret_as_int()].1 & 2048U) != 0U)
   assert_eq(runtime.bind_field_error_message(label, None, ""), 0)
   let cleared = error_message_nodes(runtime)
-  assert_true(
-    cleared
-    .iter()
-    .any(node => node.label == "Required title" && node.role is StaticText),
-  )
-  assert_false(cleared.iter().any(node => node.role is ErrorMessage))
+  assert_eq(cleared.length(), nodes.length())
+  assert_true(cleared.iter().any(node => node.0 == 5U))
+  assert_false(cleared.iter().any(node => node.0 == 24U))
   assert_eq(runtime.bind_field_error_message(label, Some(1), "/title"), 0)
   assert_eq(runtime.nb_rt_scope_dispose(message_scope), 0)
   let unmounted = error_message_nodes(runtime)
-  assert_false(
-    unmounted
-    .iter()
-    .any(node => node.label == "Required title" || node.role is ErrorMessage),
-  )
-  assert_true(unmounted.iter().any(node => (node.flags & 2048U) != 0U))
+  assert_eq(unmounted.length(), nodes.length() - 1)
+  assert_false(unmounted.iter().any(node => node.0 == 24U))
+  assert_true(unmounted.iter().any(node => (node.1 & 2048U) != 0U))
   assert_eq(
     runtime.bind_field_error_message(label, Some(1), "/title"),
     @runtime_abi.ERR_STALE_HANDLE,

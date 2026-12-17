@@ -11,7 +11,3 @@ import {
   "z23cc/nativebit/signal",
   "moonbitlang/core/json",
 }
-
-import {
-  "z23cc/nativebit/host",
-} for "test"

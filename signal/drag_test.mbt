@@ -177,3 +177,71 @@ test "a drag handler runs batched and a release inside the node still clicks" {
   driver.push_pointer(r.x + 6.0, r.y + 6.0, Up)
   assert_eq(clicks.peek(), 1)
 }
+
+///|
+/// G2: a node hidden after Down ends its session with one Cancel, and gets no Move after it.
+test "G2: a drag node hidden after Down gets one Cancel and no Move" {
+  let (d, node, _) = native_fixture()
+  let log = drag_log(d, node)
+  let sh = @engine.DeterministicMetricsShaper::new()
+  assert_true(d.frame(sh) is Staged(_))
+  let r = d.scene().abs_rect(node.id()).unwrap()
+  d.push_pointer(r.x + 4.0, r.y + 4.0, Down)
+  assert_true(d.set_hidden(node, true))
+  d.scene().mark_dirty(@engine.dirty_paint)
+  d.frame(sh) |> ignore
+  d.push_pointer(r.x + 8.0, r.y + 8.0, Move)
+  d.push_pointer(r.x + 9.0, r.y + 9.0, Move)
+  assert_true(drag_phases(log) == [Down, Cancel])
+  assert_false(d.dragging())
+}
+
+///|
+/// G2 without a frame in between: the next Move finds the node hidden and cancels instead.
+test "G2: a Move right after hiding the node cancels instead of moving" {
+  let (d, node, _) = native_fixture()
+  let log = drag_log(d, node)
+  let sh = @engine.DeterministicMetricsShaper::new()
+  assert_true(d.frame(sh) is Staged(_))
+  let r = d.scene().abs_rect(node.id()).unwrap()
+  d.push_pointer(r.x + 4.0, r.y + 4.0, Down)
+  assert_true(d.set_hidden(node, true))
+  d.push_pointer(r.x + 8.0, r.y + 8.0, Move)
+  d.push_pointer(r.x + 9.0, r.y + 9.0, Move)
+  assert_true(drag_phases(log) == [Down, Cancel])
+}
+
+///|
+/// G17: Click and drag on one node; disabled after Down, enabled again, then released: one
+/// Cancel and no click. Without the cancel the release still clicks.
+test "G17: a drag cancelled by disabling its node leaves no click for the release" {
+  let (d, node, sc) = native_fixture()
+  let log = drag_log(d, node)
+  let disabled = sc.signal(false)
+  node.bind_control_flags(() => {
+    if disabled.get() {
+      @engine.ctrl_disabled
+    } else {
+      @engine.ctrl_focusable
+    }
+  })
+  let mut hits = 0
+  assert_true(d.on_action(node, () => hits += 1))
+  let sh = @engine.DeterministicMetricsShaper::new()
+  assert_true(d.frame(sh) is Staged(_))
+  let r = d.scene().abs_rect(node.id()).unwrap()
+  d.push_pointer(r.x + 4.0, r.y + 4.0, Down)
+  disabled.set(true)
+  d.frame(sh) |> ignore
+  assert_true(drag_phases(log) == [Down, Cancel])
+  disabled.set(false)
+  d.frame(sh) |> ignore
+  d.push_pointer(r.x + 4.0, r.y + 4.0, Up)
+  assert_eq(hits, 0)
+  assert_true(drag_phases(log) == [Down, Cancel])
+  // An uncancelled press and release on the same node still clicks.
+  d.push_pointer(r.x + 4.0, r.y + 4.0, Down)
+  d.push_pointer(r.x + 4.0, r.y + 4.0, Up)
+  assert_eq(hits, 1)
+  assert_true(drag_phases(log) == [Down, Cancel, Down, Up])
+}

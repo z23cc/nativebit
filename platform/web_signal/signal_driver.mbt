@@ -15,7 +15,7 @@ pub struct SignalWebDriver {
   priv ax_encoder : ((@signal.SceneDriver) -> @host.AxEncodedPacket?)?
   priv clear_color : @nb.Color
   priv form_statuses : Map[Int32, String]
-  priv copies : Map[Int32, (Bool) -> Unit]
+  priv copies : Map[Int32, (@signal.ClipboardResult) -> Unit]
   priv mut next_copy : Int32
   priv pending_pastes : Array[(UInt32, String)]
   priv mut accepting_ax : Bool
@@ -418,9 +418,13 @@ pub fn SignalWebDriver::step(
   vw : Float,
   vh : Float,
   dpr : Float,
+  now_ms? : UInt64,
 ) -> Int32 {
   guard !self.in_step else { return -1 }
   self.in_step = true
+  if now_ms is Some(now) {
+    self.driver().set_frame_time(now)
+  }
   let rc = self.step_frame(vw, vh, dpr)
   self.in_step = false
   if rc < 0 {
@@ -545,6 +549,7 @@ pub fn SignalWebDriver::dispose(self : SignalWebDriver) -> Int32 {
   let disposed = if scope > 0 { self.host.dispose(scope) } else { 0 }
   let closed = self.host.close()
   self.form_statuses.clear()
+  self.driver().set_clipboard_writer(None)
   self.copies.clear()
   self.pending_pastes.clear()
   // No shapes survive the final presentation epoch.

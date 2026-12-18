@@ -1,0 +1,125 @@
+///|
+#derive(Eq, Debug)
+pub(all) enum ClipboardResult {
+  Done
+  Denied
+  Unavailable
+}
+
+///|
+/// Optional frame work attached by the application. It runs on the driver
+/// thread and can stop a batch by returning false.
+pub(open) trait FrameWorkPort {
+  fn ready(Self, UInt64, Bool) -> Bool
+  fn deadline(Self) -> UInt64?
+  fn before_frame(Self, UInt64, Bool) -> Bool
+  fn after_layout(Self, @engine.Scene) -> Unit
+  fn flush_commands(Self) -> Bool
+}
+
+///|
+pub fn SceneDriver::install_frame_work(
+  self : SceneDriver,
+  work : &FrameWorkPort,
+) -> Bool {
+  guard self.frame_work is None && !self.root_scope.is_disposed() else {
+    return false
+  }
+  self.frame_work = Some(work)
+  self.root_scope.on_cleanup(() => self.frame_work = None)
+  true
+}
+
+///|
+pub fn SceneDriver::set_frame_time(self : SceneDriver, now_ms : UInt64) -> Unit {
+  self.frame_time = now_ms
+}
+
+///|
+pub fn SceneDriver::set_occluded(self : SceneDriver, occluded : Bool) -> Unit {
+  self.occluded = occluded
+}
+
+///|
+/// Bounds the host wait using the same monotonic milliseconds as set_frame_time.
+/// A negative current wait means there is no other deadline.
+pub fn SceneDriver::work_wait_ms(
+  self : SceneDriver,
+  now_ms : UInt64,
+  current : Int32,
+) -> Int32 {
+  guard self.frame_work is Some(work) &&
+    !self.root_scope.is_disposed() &&
+    work.deadline() is Some(deadline) else {
+    return current
+  }
+  let delay = if deadline > now_ms { deadline - now_ms } else { 0UL }
+  let bounded = delay.min(2_147_483_647UL).to_int()
+  if current < 0 {
+    bounded
+  } else {
+    current.min(bounded)
+  }
+}
+
+///|
+fn SceneDriver::frame_work_ready(self : SceneDriver) -> Bool {
+  self.frame_work is Some(work) &&
+  !self.root_scope.is_disposed() &&
+  work.ready(self.frame_time, self.occluded)
+}
+
+///|
+fn SceneDriver::run_frame_work(self : SceneDriver) -> Bool {
+  match self.frame_work {
+    Some(work) =>
+      !self.root_scope.is_disposed() &&
+      work.before_frame(self.frame_time, self.occluded)
+    None => true
+  }
+}
+
+///|
+/// Drives commands from an input boundary, including browser user activation.
+/// Frame tasks and post-layout work stay at the render boundary.
+pub fn SceneDriver::flush_commands(self : SceneDriver) -> Bool {
+  match self.frame_work {
+    Some(work) if self.phase is Idle =>
+      !self.root_scope.is_disposed() && work.flush_commands()
+    _ => true
+  }
+}
+
+///|
+pub fn SceneDriver::set_clipboard_writer(
+  self : SceneDriver,
+  writer : ((String, (ClipboardResult) -> Unit) -> Unit)?,
+) -> Unit {
+  self.clipboard_writer = writer
+}
+
+///|
+pub fn SceneDriver::request_copy(
+  self : SceneDriver,
+  text : String,
+  done : (ClipboardResult) -> Unit,
+) -> Unit {
+  match self.clipboard_writer {
+    Some(write) => write(text, done)
+    None => done(Unavailable)
+  }
+}
+
+///|
+/// Checks lexical ownership, including the driver's own root scope.
+pub fn SceneDriver::owns_scope(self : SceneDriver, scope : Scope) -> Bool {
+  for cursor = Some(scope); cursor is Some(owner); cursor = owner.parent {
+    if owner.disposed {
+      return false
+    }
+    if physical_equal(owner, self.root_scope) {
+      return true
+    }
+  }
+  false
+}

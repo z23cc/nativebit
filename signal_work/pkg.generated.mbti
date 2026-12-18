@@ -1,0 +1,85 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/signal_work"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/streams",
+  "z23cc/nativebit/task",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct AppendChunk {
+  epoch : UInt64
+  seq : UInt64
+  text : String
+  reset : Bool
+  missing_before : Bool
+}
+
+pub struct AppendStream {
+  // private fields
+}
+pub fn AppendStream::cancel(Self, UInt64) -> Unit
+pub fn AppendStream::close(Self) -> Unit
+pub fn AppendStream::post(Self, UInt64, UInt64, String) -> CommandResult
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandResult {
+  Done
+  Denied
+  Unavailable
+  MissingTarget
+  Dropped
+  Backpressured
+  Gap(UInt64)
+}
+
+pub struct FrameWork {
+  // private fields
+}
+pub fn FrameWork::append(Self, @signal.Scope, AppendStream?, UInt64, UInt64, String, (CommandResult) -> Unit) -> Bool
+pub fn FrameWork::bind_append(Self, @signal.Scope, (AppendChunk) -> Unit) -> AppendStream?
+pub fn FrameWork::cancel_through(Self, @signal.Scope, AppendStream?, UInt64, (CommandResult) -> Unit) -> Bool
+pub fn FrameWork::copy(Self, @signal.Scope, String, (CommandResult) -> Unit) -> Bool
+pub fn FrameWork::install(@signal.SceneDriver) -> Self?
+pub fn FrameWork::on_frame(Self, @signal.Scope, () -> Bool, () -> Unit) -> Bool
+pub fn FrameWork::scroll_to(Self, @signal.Scope, UInt64, Double, (CommandResult) -> Unit) -> Bool
+pub fn[H, T, P, E] FrameWork::streams(Self, @signal.Scope, Int32, (H) -> Unit, (Int32, @streams.Update[T, P, E]) -> Unit) -> ScopedStreams[H, T, P, E]?
+pub fn[H, M] FrameWork::tasks(Self, @signal.Scope, Int32, (H) -> Unit, (Int32, @task.TaskUpdate[M]) -> Unit, read? : (H) -> @task.TaskUpdate[M]?) -> ScopedTasks[H, M]?
+pub impl @signal.FrameWorkPort for FrameWork
+
+pub struct ScopedSlot[H] {
+  // private fields
+}
+pub fn[H] ScopedSlot::clear(Self[H], ticket? : Int32) -> Unit
+pub fn[H] ScopedSlot::get(Self[H], Int32) -> H?
+pub fn[H] ScopedSlot::new(@signal.Scope, (H) -> Unit) -> Self[H]
+pub fn[H] ScopedSlot::start(Self[H], Int32, () -> H?) -> Unit
+
+pub struct ScopedStreams[H, T, P, E] {
+  // private fields
+}
+pub fn[H, T, P, E] ScopedStreams::cancel(Self[H, T, P, E], Int32) -> Bool
+pub fn[H, T, P, E] ScopedStreams::close(Self[H, T, P, E]) -> Unit
+pub fn[H, T, P, E] ScopedStreams::post(Self[H, T, P, E], Int32, @streams.Update[T, P, E]) -> @streams.PostResult
+pub fn[H, T, P, E] ScopedStreams::start(Self[H, T, P, E], Int32, () -> H, after? : UInt64) -> Bool
+
+pub struct ScopedTasks[H, M] {
+  // private fields
+}
+pub fn[H, M] ScopedTasks::cancel(Self[H, M], Int32) -> Bool
+pub fn[H, M] ScopedTasks::close(Self[H, M]) -> Unit
+pub fn[H, M] ScopedTasks::post(Self[H, M], Int32, @task.TaskUpdate[M]) -> @task.StreamPostResult
+pub fn[H, M] ScopedTasks::start(Self[H, M], Int32, () -> H, timeout? : (UInt64, M)) -> Bool
+pub fn[H, M] ScopedTasks::wake(Self[H, M]) -> Unit
+
+// Type aliases
+
+// Traits

@@ -49,6 +49,13 @@ pub(all) enum CharClass {
   NoControl
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum ClipboardResult {
+  Done
+  Denied
+  Unavailable
+}
+
 pub struct DispatchLog {
   // private fields
 }
@@ -216,6 +223,7 @@ pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host.AxEncodedPacket?
+pub fn SceneDriver::flush_commands(Self) -> Bool
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn SceneDriver::graph(Self) -> Graph
 pub fn SceneDriver::has_pending_action(Self, (HostAction) -> Bool) -> Bool
@@ -224,6 +232,7 @@ pub fn SceneDriver::held_frames(Self) -> Int32
 pub fn SceneDriver::ime_caret_rect(Self) -> (Int32, @nativebit.Rect)?
 pub fn SceneDriver::ime_model(Self) -> ImeModel?
 pub fn SceneDriver::ime_session(Self) -> UInt32
+pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
@@ -234,6 +243,7 @@ pub fn SceneDriver::mount_text_field(Self, Scope, NodeHandle, UInt64, TextBuffer
 pub fn SceneDriver::needs_frame(Self) -> Bool
 pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
+pub fn SceneDriver::owns_scope(Self, Scope) -> Bool
 pub fn SceneDriver::pending_input(Self) -> Int32
 pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::primary_mod(Self) -> UInt32
@@ -249,6 +259,7 @@ pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt
 pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> String) -> Bool
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
 pub fn SceneDriver::reload_text(Self, TextBuffer, String) -> Bool
+pub fn SceneDriver::request_copy(Self, String, (ClipboardResult) -> Unit) -> Unit
 pub fn SceneDriver::revoke_proposal(Self) -> Bool
 pub fn SceneDriver::root(Self) -> NodeHandle?
 pub fn SceneDriver::root_scope(Self) -> Scope
@@ -259,7 +270,10 @@ pub fn SceneDriver::set_ax_invalid(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_ax_label(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_ax_role(Self, NodeHandle, AxRole?) -> Bool
 pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?) -> Unit
+pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
+pub fn SceneDriver::set_frame_time(Self, UInt64) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
+pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
@@ -270,6 +284,7 @@ pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle) -> Unit
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::viewport(Self) -> (Float, Float)
+pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32
 
 pub struct Scope {
   // private fields
@@ -368,3 +383,10 @@ pub fn VirtualListHandle::window(Self) -> (Int32, Int32)
 // Type aliases
 
 // Traits
+pub(open) trait FrameWorkPort {
+  fn ready(Self, UInt64, Bool) -> Bool
+  fn deadline(Self) -> UInt64?
+  fn before_frame(Self, UInt64, Bool) -> Bool
+  fn after_layout(Self, @engine.Scene) -> Unit
+  fn flush_commands(Self) -> Bool
+}

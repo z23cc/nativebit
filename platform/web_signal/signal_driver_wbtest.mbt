@@ -96,3 +96,31 @@ test "a compositionend that trails a pointerdown into another field is dropped" 
   web.push_ime_commit("好")
   assert_eq(b.text(), "好")
 }
+
+///|
+test "browser clipboard completion is generation guarded and preserves the verdict" {
+  let host = @runtime_abi.RuntimeHost::new(
+    @signal.SceneDriver::new(@signal.Graph::new()),
+    @runtime_abi.HostConfig::new(contract_version="c@1", platform="web"),
+  )
+  let templates =
+    #|{"version":1,"contract_version":"c@1","templates":[{"id":"row","row_height_pt":20,"slots":[]}]}
+  assert_eq(host.load(NoBundle::{ }, templates), 0)
+  assert_eq(host.mount(), 0)
+  let web = SignalWebDriver::new(host)
+  let seen : Array[(Int32, @signal.ClipboardResult)] = []
+  for id in [1, 2, 3] {
+    web.copies[id] = status => seen.push((id, status))
+  }
+  let generation = host.generation()
+  web.finish_copy(1, 0, generation + 1)
+  web.finish_copy(3, 2, generation)
+  web.finish_copy(2, 1, generation)
+  web.finish_copy(2, 0, generation)
+  web.finish_copy(1, 0, generation)
+  assert_eq(seen, [(3, Unavailable), (2, Denied), (1, Done)])
+  web.copies[4] = status => seen.push((4, status))
+  assert_eq(host.close(), 0)
+  web.finish_copy(4, 0, generation)
+  assert_eq(seen.length(), 3)
+}

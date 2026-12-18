@@ -104,7 +104,7 @@ def extract_imports(path: str, *, test_only: tuple[str, ...] = (), production: b
                         j += 1
                     if production and re.match(r'\s*for\s+"(test|wbtest)"', cleaned[j:]):
                         block.clear()
-                    if re.match(r'\s*for\s+"test"', cleaned[j:]):
+                    if re.match(r'\s*for\s+"(test|wbtest)"', cleaned[j:]):
                         block.difference_update(test_only)
                     out.update(block)
                     i = j
@@ -157,7 +157,9 @@ if not runtime_abi_imports or (runtime_abi_imports - runtime_abi_allowed):
     sys.exit(f"runtime_abi/moon.pkg imports {sorted(runtime_abi_imports)} violate whitelist {sorted(runtime_abi_allowed)}")
 
 # The shared Signal desktop loop: the frontend, its bundle ABI and the host protocol only.
-signal_host_imports = extract_imports("signal_host/moon.pkg")
+signal_host_imports = extract_imports(
+    "signal_host/moon.pkg", test_only=("z23cc/nativebit/signal_work",)
+)
 signal_host_allowed = {
     "z23cc/nativebit",
     "z23cc/nativebit/engine",
@@ -173,6 +175,7 @@ if not signal_host_imports or (signal_host_imports - signal_host_allowed):
 MODULE = "z23cc/nativebit"
 ELEMENT = f"{MODULE}/element"
 SIGNAL_ROOTS = (
+    "signal_work",
     "signal_host",
     "platform/windows/core",
     "platform/windows/signal",
@@ -206,7 +209,7 @@ task_imports = extract_imports("task/moon.pkg")
 if task_imports:
     sys.exit(f"task/moon.pkg must have no imports, found {sorted(task_imports)}")
 
-for path in ("base/moon.pkg", "headless/moon.pkg", "signal/moon.pkg", "runtime_abi/moon.pkg",
+for path in ("base/moon.pkg", "headless/moon.pkg", "signal/moon.pkg", "signal_work/moon.pkg", "runtime_abi/moon.pkg",
              "signal_host/moon.pkg", "examples/signal_min/moon.pkg", "host/moon.pkg", "task/moon.pkg"):
     cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
     if re.search(r'(^|[\s{,"])supported_targets([\s":=}]|$)', cleaned):

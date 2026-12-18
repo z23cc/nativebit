@@ -33,6 +33,7 @@ ROOTS = (
     "host",
     "task",
     "signal",
+    "signal_work",
     "runtime_abi",
     "platform/macos",
     "platform/web",

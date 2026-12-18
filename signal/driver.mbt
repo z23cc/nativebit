@@ -151,6 +151,10 @@ pub struct SceneDriver {
   priv mut ax_revision : Int32
   /// Synchronous clipboard read for primary-mod `V`, on hosts that have one.
   priv mut clipboard_reader : (() -> String)?
+  priv mut clipboard_writer : ((String, (ClipboardResult) -> Unit) -> Unit)?
+  priv mut frame_work : &FrameWorkPort?
+  priv mut frame_time : UInt64
+  priv mut occluded : Bool
 }
 
 ///|
@@ -207,6 +211,10 @@ pub fn SceneDriver::new(
     ax_notes: Map([]),
     ax_revision: 0,
     clipboard_reader: None,
+    clipboard_writer: None,
+    frame_work: None,
+    frame_time: 0UL,
+    occluded: false,
   }
 }
 
@@ -437,7 +445,9 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     self.retried = self.retried + 1
     return HeldForRetry
   }
-  guard self.root is Some(_) else { return NoRoot }
+  guard self.root is Some(_) && !self.root_scope.is_disposed() else {
+    return NoRoot
+  }
   if self.text_fields > 0 {
     self.input_shaper = Some(shaper as &@engine.TextLayoutPort)
   }
@@ -450,8 +460,12 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
   // Teardown that happened while the gate was shut comes first: the frame has
   // to be staged from a tree with no nodes awaiting removal.
   self.graph.drain_deferred() |> ignore
+  guard self.run_frame_work() else { return Unchanged }
   self.effect_runs_in_frame = self.graph.flush()
   self.run_layout(shaper)
+  if self.frame_work is Some(work) {
+    work.after_layout(self.scene)
+  }
   let mut converged = false
   for list in self.lists {
     if list.converge() > 0 {

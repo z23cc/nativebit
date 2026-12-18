@@ -66,6 +66,15 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn write_clipboa
 }
 
 ///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn request_copy(
+  _,
+  text,
+  done,
+) {
+  done(if @win.clipboard_set_text(text) { Done } else { Denied })
+}
+
+///|
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn read_clipboard(
   _,
 ) {

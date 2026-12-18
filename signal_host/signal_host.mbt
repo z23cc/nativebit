@@ -23,6 +23,7 @@ pub(open) trait SignalWindowPort {
   fn sync_ime_geometry(Self, UInt32, Int32, @nb.Rect) -> Unit
   fn discard_ime(Self, UInt32) -> Unit
   fn write_clipboard(Self, String) -> Unit
+  fn request_copy(Self, String, (@signal.ClipboardResult) -> Unit) -> Unit = _
   /// The system clipboard's text, read synchronously for primary-mod `V`.
   fn read_clipboard(Self) -> String
   /// Whether an assistive client is reading the window's AX tree. A query
@@ -36,6 +37,11 @@ pub(open) trait SignalWindowPort {
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
   /// The monotonic clock AX publishing is paced by.
   fn now_ns(Self) -> UInt64
+}
+
+///|
+impl SignalWindowPort with fn request_copy(_, _, done) {
+  done(Unavailable)
 }
 
 ///|
@@ -107,6 +113,9 @@ pub fn SignalHost::new(
   scale~ : Float = 1.0,
 ) -> SignalHost {
   host.driver().set_clipboard_reader(Some(() => window.read_clipboard()))
+  host
+  .driver()
+  .set_clipboard_writer(Some((text, done) => window.request_copy(text, done)))
   {
     host,
     window,
@@ -180,12 +189,18 @@ pub fn SignalHost::check_mount(self : SignalHost) -> Unit raise SignalRunError {
 /// was refused, or an AX tree due now. A bundle whose mount failed has
 /// nothing to draw, so it owes no frame at all.
 pub fn SignalHost::needs_frame(self : SignalHost) -> Bool {
+  self.needs_frame_at(self.window.now_ns())
+}
+
+///|
+fn SignalHost::needs_frame_at(self : SignalHost, now : UInt64) -> Bool {
+  self.host.driver().set_frame_time(now / 1_000_000UL)
   !self.exit_requested &&
   !(self.host.state() is Loaded && self.mount_error != 0) &&
   (
     self.window_dirty ||
     (!self.refused && self.host.needs_frame()) ||
-    self.ax_wait_ns(self.window.now_ns()) == Some(0UL)
+    self.ax_wait_ns(now) == Some(0UL)
   )
 }
 
@@ -194,12 +209,19 @@ pub fn SignalHost::needs_frame(self : SignalHost) -> Bool {
 /// next AX publish is due, else a bounded idle wake so the bundle can drain
 /// asynchronous work.
 pub fn SignalHost::wait_ms(self : SignalHost) -> Int32 {
-  if self.needs_frame() {
-    return 8
+  let now = self.window.now_ns()
+  let wait = if self.needs_frame_at(now) {
+    8
+  } else {
+    match self.ax_wait_ns(now) {
+      Some(ns) => (ns / 1_000_000UL).to_int().clamp(min=1, max=250)
+      None => 250
+    }
   }
-  match self.ax_wait_ns(self.window.now_ns()) {
-    Some(ns) => (ns / 1_000_000UL).to_int().clamp(min=1, max=250)
-    None => 250
+  if self.refused || self.exit_requested {
+    wait
+  } else {
+    self.host.driver().work_wait_ms(now / 1_000_000UL, wait)
   }
 }
 
@@ -308,6 +330,9 @@ pub fn SignalHost::process(
       }
     }
   }
+  if !self.exit_requested {
+    d.flush_commands() |> ignore
+  }
   batch.max_barrier_serial
 }
 
@@ -411,7 +436,11 @@ pub fn SignalHost::handle_events(
               self.scale = s
               self.window_dirty = true
             }
-          WindowExposed => self.window_dirty = true
+          WindowOccluded => d.set_occluded(true)
+          WindowExposed => {
+            d.set_occluded(false)
+            self.window_dirty = true
+          }
           _ => ()
         }
     }
@@ -558,6 +587,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step(
   self.apply_platform_actions()
   self.host.drain(4) |> ignore
   self.sync_ime_model()
+  self.host.driver().set_frame_time(self.window.now_ns() / 1_000_000UL)
   let outcome = self.host.flush(
     shaper,
     submit=bytes => self.window.submit(bytes),

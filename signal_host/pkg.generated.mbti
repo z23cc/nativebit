@@ -6,6 +6,7 @@ import {
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
   "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
 }
 
 // Values
@@ -40,6 +41,7 @@ pub(open) trait SignalWindowPort {
   fn sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect) -> Unit
   fn discard_ime(Self, UInt32) -> Unit
   fn write_clipboard(Self, String) -> Unit
+  fn request_copy(Self, String, (@signal.ClipboardResult) -> Unit) -> Unit = _
   fn read_clipboard(Self) -> String
   fn ax_active(Self) -> Bool
   fn ax_expire(Self, UInt64) -> Bool

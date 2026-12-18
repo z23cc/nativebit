@@ -49,6 +49,11 @@ pub impl SignalWindowPort for NativeWindow with fn write_clipboard(_, text) {
 }
 
 ///|
+pub impl SignalWindowPort for NativeWindow with fn request_copy(_, text, done) {
+  done(if clipboard_set_text(text) { Done } else { Denied })
+}
+
+///|
 pub impl SignalWindowPort for NativeWindow with fn read_clipboard(_) {
   clipboard_get_text()
 }

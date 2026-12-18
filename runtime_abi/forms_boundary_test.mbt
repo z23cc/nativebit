@@ -462,3 +462,84 @@ test "composition belongs to the backend form of the live focused field" {
   assert_eq(host.nb_rt_scope_dispose(second_scope), 0)
   assert_eq(host.composing_form(), None)
 }
+
+///|
+fn error_message_nodes(
+  runtime : @runtime_abi.RuntimeHost,
+) -> Array[(UInt32, UInt32, UInt32)] raise {
+  runtime.flush(@engine.DeterministicMetricsShaper::new()) |> ignore
+  let bytes = runtime.driver().encode_ax_packet_v5(1U).unwrap()
+  let word = offset => {
+    bytes[offset].to_uint() |
+    (bytes[offset + 1].to_uint() << 8) |
+    (bytes[offset + 2].to_uint() << 16) |
+    (bytes[offset + 3].to_uint() << 24)
+  }
+  assert_eq(word(4) & 0xFFFFU, 5U)
+  let records : Array[(UInt32, UInt32, UInt32)] = []
+  for i in 0..<word(16).reinterpret_as_int() {
+    let at = 32 + 72 * i
+    // NBAX v5 node record: role, flags, and ErrorMessage's owner index.
+    records.push((word(at + 12), word(at + 56), word(at + 60)))
+  }
+  records
+}
+
+///|
+test "host error text is related to its invalid field and detaches on clear or unmount" {
+  let (runtime, bundle) = fixture(forms=RecordingForms::new())
+  assert_eq(runtime.load(bundle, task_templates), 0)
+  assert_eq(runtime.mount(), 0)
+  let root = runtime.root_node()
+  let scope = runtime.root_scope()
+  let form = runtime.nb_rt_open_form("update", "1", "{}")
+  assert_true(
+    runtime.nb_rt_bind_field(
+      scope,
+      root,
+      form,
+      "/title",
+      @runtime_abi.WIDGET_TEXT,
+    ) >
+    0,
+  )
+  let message_scope = runtime.nb_rt_scope_child(scope)
+  let label = runtime.nb_rt_create_text(
+    message_scope, root, 877, 0, "Required title", 0,
+  )
+  runtime.sync_forms()
+  assert_eq(
+    runtime.bind_field_error_message(root, Some(1), "/title"),
+    @runtime_abi.ERR_INVALID_ARG,
+  )
+  assert_eq(
+    runtime.bind_field_error_message(label, Some(99), "/title"),
+    @runtime_abi.ERR_STALE_HANDLE,
+  )
+  assert_eq(
+    runtime.bind_field_error_message(label, Some(1), "/unknown"),
+    @runtime_abi.ERR_INVALID_ARG,
+  )
+  assert_eq(runtime.bind_field_error_message(label, Some(1), "/title"), 0)
+  let nodes = error_message_nodes(runtime)
+  guard nodes.iter().find_first(node => node.0 == 24U) is Some(error) else {
+    fail("no ErrorMessage in the packet")
+  }
+  assert_true(error.2 < nodes.length().reinterpret_as_uint())
+  assert_true((nodes[error.2.reinterpret_as_int()].1 & 2048U) != 0U)
+  assert_eq(runtime.bind_field_error_message(label, None, ""), 0)
+  let cleared = error_message_nodes(runtime)
+  assert_eq(cleared.length(), nodes.length())
+  assert_true(cleared.iter().any(node => node.0 == 5U))
+  assert_false(cleared.iter().any(node => node.0 == 24U))
+  assert_eq(runtime.bind_field_error_message(label, Some(1), "/title"), 0)
+  assert_eq(runtime.nb_rt_scope_dispose(message_scope), 0)
+  let unmounted = error_message_nodes(runtime)
+  assert_eq(unmounted.length(), nodes.length() - 1)
+  assert_false(unmounted.iter().any(node => node.0 == 24U))
+  assert_true(unmounted.iter().any(node => (node.1 & 2048U) != 0U))
+  assert_eq(
+    runtime.bind_field_error_message(label, Some(1), "/title"),
+    @runtime_abi.ERR_STALE_HANDLE,
+  )
+}

@@ -712,3 +712,50 @@ pub fn RuntimeHost::nb_rt_form_status_json(
   }
   Json::object(m).stringify()
 }
+
+///|
+/// Relates a mounted text node to a bound widget in a backend form. Passing
+/// `None` clears the annotation. Signal removes it with the text node's scope.
+pub fn RuntimeHost::bind_field_error_message(
+  self : RuntimeHost,
+  text_handle : Int32,
+  form_port_id : Int32?,
+  pointer : String,
+) -> Int32 {
+  let rc = self.write_guard()
+  guard rc == OK else { return rc }
+  guard self.node_rec(text_handle) is Some(text) else {
+    return ERR_STALE_HANDLE
+  }
+  guard text.is_text && text.field is None && text.action_h == 0 else {
+    return ERR_INVALID_ARG
+  }
+  let owner = match form_port_id {
+    None => None
+    Some(id) => {
+      guard self.open_forms
+        .iter()
+        .find_first(h => self.form_rec(h) is Some(form) && form.port_id == id)
+        is Some(form_handle) else {
+        return ERR_STALE_HANDLE
+      }
+      guard self.field_by_key
+        .values()
+        .find_first(node_handle => {
+          self.node_rec(node_handle) is Some({ field: Some(field), .. }) &&
+          field.form == form_handle &&
+          field.pointer == pointer
+        })
+        is Some(node_handle) &&
+        self.node_rec(node_handle) is Some({ node, .. }) else {
+        return ERR_INVALID_ARG
+      }
+      Some(node)
+    }
+  }
+  if self.driver.set_ax_error_message(text.node, owner) {
+    OK
+  } else {
+    ERR_WRITE_GATE_CLOSED
+  }
+}

@@ -138,6 +138,7 @@ pub fn RowTemplateTable::find(Self, String) -> RowTemplate?
 pub struct RuntimeHost {
   // private fields
 }
+pub fn RuntimeHost::bind_field_error_message(Self, Int32, Int32?, String) -> Int32
 pub fn RuntimeHost::box_handle_by_style(Self, Int32) -> Int32?
 pub fn RuntimeHost::bundle_calls(Self) -> Int32
 pub fn RuntimeHost::bundle_errors(Self) -> (Int32, Int32)

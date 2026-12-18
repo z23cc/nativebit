@@ -1,0 +1,339 @@
+///|
+fn p60_expect_steps(
+  items : Array[@widgets.TreeItem],
+  cases : Array[
+    (UInt64, UInt64, @widgets.TreeEvent, UInt64, @widgets.TreeOutcome),
+  ],
+) -> Unit raise {
+  for (active, selected, event, next, outcome) in cases {
+    let (model, result) = @widgets.tree_update(
+      @widgets.TreeModel::new(active~),
+      event,
+      items,
+      selected,
+    )
+    assert_eq(
+      (active, selected, event, model.active, result),
+      (active, selected, event, next, outcome),
+    )
+  }
+}
+
+///|
+fn p60_tree_items() -> Array[@widgets.TreeItem] {
+  [
+    @widgets.TreeItem::new(10UL, "Disabled first", disabled=true),
+    @widgets.TreeItem::new(20UL, "Root", branch=Expanded),
+    @widgets.TreeItem::new(
+      21UL,
+      "Disabled child",
+      depth=1,
+      branch=Collapsed,
+      disabled=true,
+    ),
+    @widgets.TreeItem::new(22UL, "Folded", depth=1, branch=Collapsed),
+    @widgets.TreeItem::new(23UL, "Hidden branch", depth=9, branch=Expanded),
+    @widgets.TreeItem::new(24UL, "Hidden grandchild", depth=9),
+    @widgets.TreeItem::new(25UL, "Visible child", depth=1),
+    @widgets.TreeItem::new(30UL, "Lazy folder", depth=-4, branch=Collapsed),
+    @widgets.TreeItem::new(40UL, "Disabled last", disabled=true),
+  ]
+}
+
+///|
+test "tree SetActive and Edge navigate visible enabled rows without selecting" {
+  p60_expect_steps(p60_tree_items(), [
+    (22UL, 20UL, SetActive(4), 25UL, Idle),
+    (20UL, 25UL, SetActive(2), 22UL, Idle),
+    (22UL, 25UL, SetActive(2), 20UL, Idle),
+    (20UL, 30UL, SetActive(6), 30UL, Idle),
+    (30UL, 20UL, SetActive(2), 22UL, Idle),
+    (30UL, 20UL, SetActive(0), 20UL, Idle),
+    (30UL, 20UL, SetActive(6), 30UL, Idle),
+    (20UL, 25UL, SetActive(0), 20UL, Idle),
+    (0UL, 0UL, Edge(false), 20UL, Idle),
+    (20UL, 0UL, Edge(true), 30UL, Idle),
+  ])
+}
+
+///|
+test "tree Left and Right navigate branches and clamp preorder depths" {
+  p60_expect_steps(p60_tree_items(), [
+    (20UL, 0UL, Right, 22UL, Idle),
+    (22UL, 0UL, Right, 22UL, Expand(22UL)),
+    (25UL, 0UL, Right, 25UL, Idle),
+    (30UL, 0UL, Right, 30UL, Expand(30UL)),
+    (20UL, 0UL, Left, 20UL, Collapse(20UL)),
+    (22UL, 0UL, Left, 20UL, Idle),
+    (30UL, 0UL, Left, 30UL, Idle),
+    (24UL, 25UL, Right, 22UL, Expand(22UL)),
+  ])
+  p60_expect_steps(
+    [
+      @widgets.TreeItem::new(1UL, "Root", depth=9, branch=Expanded),
+      @widgets.TreeItem::new(
+        2UL,
+        "Disabled parent",
+        depth=5,
+        branch=Expanded,
+        disabled=true,
+      ),
+      @widgets.TreeItem::new(3UL, "Leaf", depth=9),
+    ],
+    [(3UL, 0UL, Left, 1UL, Idle)],
+  )
+}
+
+///|
+test "tree Right reaches the first enabled visible descendant through a disabled branch" {
+  p60_expect_steps(
+    [
+      @widgets.TreeItem::new(1UL, "Root", branch=Expanded),
+      @widgets.TreeItem::new(
+        2UL,
+        "Disabled folder",
+        depth=1,
+        branch=Expanded,
+        disabled=true,
+      ),
+      @widgets.TreeItem::new(3UL, "Grandchild", depth=2),
+      @widgets.TreeItem::new(4UL, "Enabled direct child", depth=1),
+    ],
+    [(1UL, 0UL, Right, 3UL, Idle)],
+  )
+}
+
+///|
+test "tree activates and toggles only eligible rows" {
+  p60_expect_steps(p60_tree_items(), [
+    (25UL, 20UL, Confirm, 25UL, Selected(25UL)),
+    (20UL, 0UL, Activate(4), 25UL, Selected(25UL)),
+    (20UL, 0UL, Activate(2), 20UL, Idle),
+    (20UL, 0UL, Activate(7), 20UL, Idle),
+    (20UL, 0UL, Click(25UL), 25UL, Selected(25UL)),
+    (20UL, 0UL, Click(21UL), 20UL, Idle),
+    (20UL, 0UL, Click(23UL), 20UL, Idle),
+    (20UL, 0UL, Toggle(21UL), 20UL, Idle),
+    (20UL, 0UL, Toggle(23UL), 20UL, Idle),
+    (20UL, 0UL, Toggle(25UL), 20UL, Idle),
+    (20UL, 0UL, Toggle(22UL), 22UL, Expand(22UL)),
+    (25UL, 0UL, Toggle(20UL), 20UL, Collapse(20UL)),
+  ])
+}
+
+///|
+test "tree resolves hidden focus and falls back to visible enabled selection" {
+  p60_expect_steps(p60_tree_items(), [
+    (24UL, 25UL, Confirm, 22UL, Selected(22UL)),
+    (99UL, 25UL, Confirm, 25UL, Selected(25UL)),
+    (0UL, 25UL, Confirm, 25UL, Selected(25UL)),
+    (21UL, 25UL, Confirm, 25UL, Selected(25UL)),
+    (0UL, 21UL, Confirm, 0UL, Idle),
+    (99UL, 24UL, Confirm, 0UL, Idle),
+  ])
+}
+
+///|
+fn tree_data() -> Array[@widgets.TreeItem] {
+  [
+    @widgets.TreeItem::new(1UL, "Documents", branch=Expanded),
+    @widgets.TreeItem::new(2UL, "Unavailable", depth=1, disabled=true),
+    @widgets.TreeItem::new(3UL, "Readme", depth=1),
+    @widgets.TreeItem::new(4UL, "Archive", branch=Collapsed),
+    @widgets.TreeItem::new(5UL, "Hidden file", depth=1),
+    @widgets.TreeItem::new(6UL, "Notes"),
+  ]
+}
+
+///|
+priv struct TreeFx {
+  f : Fx
+  items : @signal.Signal[Array[@widgets.TreeItem]]
+  selected : @signal.Signal[UInt64]
+  root : @signal.NodeHandle
+  events : Ref[Array[String]]
+  before : @signal.NodeHandle
+  after : @signal.NodeHandle
+}
+
+///|
+fn make_tree(
+  active~ : UInt64 = 3UL,
+  selected~ : UInt64 = 1UL,
+  enabled~ : Bool = true,
+) -> TreeFx raise {
+  let f = fx()
+  let items = f.scope.signal(tree_data())
+  let sel = f.scope.signal(selected)
+  let events = Ref([])
+  let before = f.ui.surface(
+    f.scope,
+    f.root,
+    layout=@engine.LayoutStyle::default().with_h(Pt(12.0)),
+  )
+  before.bind_control_flags(() => @engine.ctrl_focusable)
+  let root = f.ui.tree(
+    f.scope,
+    f.root,
+    40UL,
+    "Files",
+    () => items.get(),
+    () => sel.get(),
+    on_select=k => {
+      events.val.push("select \{k}")
+      sel.set(k)
+    },
+    on_expand=k => {
+      events.val.push("expand \{k}")
+      items.set(
+        items
+        .peek()
+        .map(it => if it.key == k { { ..it, branch: Expanded, } } else { it }),
+      )
+    },
+    on_collapse=k => {
+      events.val.push("collapse \{k}")
+      items.set(
+        items
+        .peek()
+        .map(it => if it.key == k { { ..it, branch: Collapsed, } } else { it }),
+      )
+    },
+    enabled=() => enabled,
+    initial_active=active,
+  )
+  let after = f.ui.surface(
+    f.scope,
+    f.root,
+    layout=@engine.LayoutStyle::default().with_h(Pt(12.0)),
+  )
+  after.bind_control_flags(() => @engine.ctrl_focusable)
+  f.frame()
+  { f, items, selected: sel, root, events, before, after, }
+}
+
+///|
+fn TreeFx::rec(self : TreeFx, role : UInt32, label : String) -> AxView raise {
+  let m = self.f.ax().filter(r => r.role == role && r.label == label)
+  assert_eq(m.length(), 1, msg="expected one \{label}")
+  m[0]
+}
+
+///|
+fn TreeFx::click_key(self : TreeFx, key : UInt64) -> Unit raise {
+  let id = self.f.scene().find_unique_by_key(key)
+  let r = self.f.scene().abs_rect(id).unwrap()
+  self.f.driver.push_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Down)
+  self.f.driver.push_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Up)
+  self.f.frame()
+}
+
+///|
+test "tree AX exposes one listbox, visible options and nested disclosures" {
+  let t = make_tree()
+  let recs = t.f.ax()
+  assert_eq(recs.filter(r => r.role == 19U).map(r => r.label), ["Files"])
+  let rows = recs.filter(r => r.role == 20U)
+  assert_eq(rows.map(r => r.label), [
+    "Documents", "Unavailable", "Readme", "Archive", "Notes",
+  ])
+  assert_false(recs.any(r => r.label == "Hidden file"))
+  // Documents is selected, Readme is active; the disabled row is neither pressable nor enabled.
+  assert_eq(rows.map(r => (r.flags & ax_selected) != 0U), [
+    true, false, false, false, false,
+  ])
+  assert_eq(rows.map(r => (r.flags & 1024U) != 0U), [
+    false, false, true, false, false,
+  ])
+  assert_eq(rows.map(r => (r.flags & ax_press) != 0U), [
+    true, false, true, true, true,
+  ])
+  assert_eq(rows[1].flags & ax_enabled, 0U)
+  let buttons = recs.filter(r => r.role == 2U).map(r => r.label)
+  assert_eq(buttons.filter(l => l != ""), [
+    "Collapse Documents", "Expand Archive",
+  ])
+}
+
+///|
+test "tree keeps a disabled selection while focus falls back to none" {
+  let t = make_tree(active=2UL, selected=2UL)
+  let recs = t.f.ax()
+  let option = recs.filter(r => r.role == 20U && r.label == "Unavailable")[0]
+  assert_true((option.flags & ax_selected) != 0U)
+  assert_eq(option.flags & (ax_enabled | ax_press), 0U)
+  assert_false(recs.any(r => r.role == 20U && (r.flags & 1024U) != 0U))
+}
+
+///|
+test "tree keyboard drives selection and expansion from a single Tab stop" {
+  let t = make_tree()
+  let f = t.f
+  assert_eq(f.press(@engine.vk_tab), L4)
+  assert_true(f.is_focused(t.before))
+  assert_eq(f.press(@engine.vk_tab), L4)
+  assert_true(f.is_focused(t.root))
+  let steps : Array[(UInt32, String, UInt64, UInt64)] = [
+    (@engine.vk_home, "Documents", 1UL, 1UL),
+    (@engine.vk_down, "Readme", 3UL, 1UL),
+    (@engine.vk_up, "Documents", 1UL, 1UL),
+    (@engine.vk_right, "Readme", 3UL, 1UL),
+    (@engine.vk_return, "Readme", 3UL, 3UL),
+    (@engine.vk_left, "Documents", 1UL, 3UL),
+    (@engine.vk_left, "Documents", 1UL, 3UL),
+    (@engine.vk_right, "Documents", 1UL, 3UL),
+    (@engine.vk_end, "Notes", 6UL, 3UL),
+    (@engine.vk_space, "Notes", 6UL, 6UL),
+  ]
+  for s in steps {
+    f.press(s.0) |> ignore
+    f.frame()
+    assert_true(f.is_focused(t.root))
+    assert_eq(t.selected.get(), s.3)
+    let active = f.ax().filter(r => r.role == 20U && (r.flags & 1024U) != 0U)
+    assert_eq(active.map(r => r.label), [s.1])
+  }
+  // Collapsing and re-expanding Documents reported both, in order.
+  assert_true(
+    t.events.val == ["select 3", "collapse 1", "expand 1", "select 6"],
+  )
+  assert_eq(f.press(@engine.vk_tab), L4)
+  assert_true(f.is_focused(t.after))
+}
+
+///|
+test "tree row and disclosure clicks do different things" {
+  let t = make_tree()
+  t.click_key(part_key_of(40UL, 3UL))
+  assert_true(t.events.val == ["select 3"])
+  assert_true((t.rec(20U, "Readme").flags & ax_selected) != 0U)
+  t.click_key(part_key_of(40UL, 4UL ^ 0x545245455F444953UL))
+  assert_true(t.events.val == ["select 3", "expand 4"])
+  assert_true(t.f.ax().any(r => r.role == 20U && r.label == "Hidden file"))
+  assert_eq(t.selected.get(), 3UL)
+  t.click_key(part_key_of(40UL, 4UL ^ 0x545245455F444953UL))
+  assert_true(t.events.val == ["select 3", "expand 4", "collapse 4"])
+  assert_false(t.f.ax().any(r => r.label == "Hidden file"))
+  assert_eq(t.rec(2U, "Expand Archive").role, 2U)
+  // A click on the disabled row does nothing.
+  t.click_key(part_key_of(40UL, 2UL))
+  assert_eq(t.events.val.length(), 3)
+}
+
+///|
+test "a disabled tree has no Tab stop and no actionable rows or disclosures" {
+  let t = make_tree(enabled=false)
+  let f = t.f
+  assert_eq(f.press(@engine.vk_tab), L4)
+  assert_true(f.is_focused(t.before))
+  assert_eq(f.press(@engine.vk_tab), L4)
+  assert_true(f.is_focused(t.after))
+  for r in f.ax() {
+    if r.role == 20U || (r.role == 2U && r.label.has_prefix("Collapse")) {
+      assert_eq(r.flags & (ax_enabled | ax_press), 0U)
+    }
+  }
+  t.click_key(part_key_of(40UL, 3UL))
+  f.press(@engine.vk_down) |> ignore
+  assert_eq(t.events.val.length(), 0)
+}

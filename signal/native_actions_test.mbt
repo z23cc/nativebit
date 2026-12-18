@@ -79,3 +79,19 @@ test "invoke_app batches its writes into one flush" {
   })
   assert_eq(runs, before + 1)
 }
+
+///|
+test "Space on a focused node without an action reaches its key binding" {
+  let (driver, node, sc) = native_fixture()
+  let hits = sc.signal(0)
+  assert_true(
+    driver.on_keys(node, () => {
+      [(@engine.chord_key(0U, @engine.vk_space), () => hits.update(v => v + 1))]
+    }),
+  )
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_space)), L3)
+  assert_eq(hits.peek(), 1)
+}

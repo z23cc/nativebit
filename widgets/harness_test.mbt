@@ -142,9 +142,6 @@ let ax_settable : UInt32 = 8U
 let ax_checked : UInt32 = 64U
 
 ///|
-let ax_selected : UInt32 = 128U
-
-///|
 let ax_expanded : UInt32 = 256U
 
 ///|
@@ -196,3 +193,11 @@ fn Fx::ax_by_key(self : Fx, key : UInt64) -> AxView raise {
 fn UInt32::has_bit(self : UInt32, bit : UInt32) -> Bool {
   has(self, bit)
 }
+
+///|
+fn part_key_of(key : UInt64, k : UInt64) -> UInt64 {
+  @widgets.part_key(key, k)
+}
+
+///|
+let ax_selected : UInt32 = 128U

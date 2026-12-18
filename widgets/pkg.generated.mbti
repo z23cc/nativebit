@@ -33,6 +33,8 @@ pub fn slider_update(SliderModel, SliderEvent, min? : Double, max? : Double, ste
 
 pub fn split_pane_update(SplitPaneModel, SplitPaneEvent, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float) -> (SplitPaneModel, SplitPaneOutcome)
 
+pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel, TreeOutcome)
+
 // Errors
 
 // Types and methods
@@ -203,6 +205,49 @@ pub(all) enum SplitPaneOutcome {
   Committed(Float)
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum TreeBranch {
+  Leaf
+  Collapsed
+  Expanded
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TreeEvent {
+  SetActive(Int32)
+  Activate(Int32)
+  Edge(Bool)
+  Left
+  Right
+  Confirm
+  Click(UInt64)
+  Toggle(UInt64)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TreeItem {
+  key : UInt64
+  label : String
+  depth : Int32
+  branch : TreeBranch
+  disabled : Bool
+}
+pub fn TreeItem::new(UInt64, String, depth? : Int32, branch? : TreeBranch, disabled? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TreeModel {
+  active : UInt64
+}
+pub fn TreeModel::new(active? : UInt64) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TreeOutcome {
+  Idle
+  Selected(UInt64)
+  Expand(UInt64)
+  Collapse(UInt64)
+}
+
 pub struct Ui {
   driver : @signal.SceneDriver
   palette : @signal.Signal[Palette]
@@ -232,6 +277,7 @@ pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[C
 pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::toggle_switch(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, width_pt? : Float, indent_pt? : Float, initial_active? : UInt64) -> @signal.NodeHandle
 pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
 
 // Type aliases

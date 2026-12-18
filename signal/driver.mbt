@@ -340,6 +340,7 @@ pub fn SceneDriver::mount_root(
   // `set_root_node` releases the previous root subtree, so mounting during a
   // frame in flight would delete the tree the host is holding.
   guard !self.graph.is_write_gate_closed() else { return None }
+  self.detach_layers()
   let node = NodeHandle::box(self.root_scope, self.scene, key, layout={
     ..layout,
     overflow: Clip,
@@ -370,6 +371,7 @@ pub fn SceneDriver::mount_root_in(
   guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
     return None
   }
+  self.detach_layers()
   let node = NodeHandle::box(owner, self.scene, key, layout={
     ..layout,
     overflow: Clip,

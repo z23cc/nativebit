@@ -177,3 +177,80 @@ test "R05: a passive anchored layer is told when its anchor goes" {
   assert_false(d.scene().find_by_key(20UL).is_present())
   assert_false(d.needs_frame())
 }
+
+///|
+test "R06: disposing A's owner while opening B still restores focus to the opener" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  let owner = s.child()
+  let opener = lbtn(d, s, main, 10UL, 10)
+  let a = s.signal(false)
+  let b = s.signal(false)
+  assert_true(
+    d.show_layer(
+      owner,
+      () => a.get(),
+      @signal.LayerSpec::new(
+        20UL,
+        modal=true,
+        autofocus=true,
+        restore_focus=true,
+      ),
+      (sc, p) => lbtn(d, sc, p, 21UL, 1) |> ignore,
+    ),
+  )
+  popover(d, 30UL, b, [], modal=true, autofocus=true, restore_focus=true, (
+    sc,
+    par,
+  ) => lbtn(d, sc, par, 31UL, 1) |> ignore)
+  lframe(d) |> ignore
+  lclick(d, opener)
+  a.set(true)
+  lframe(d) |> ignore
+  assert_eq(d.scene().focused_id(), d.scene().find_by_key(21UL))
+  d.invoke_app(() => {
+    owner.dispose()
+    b.set(true)
+  })
+  lframe(d) |> ignore
+  assert_eq(d.scene().focused_id(), d.scene().find_by_key(31UL))
+  b.set(false)
+  lframe(d) |> ignore
+  assert_eq(d.scene().focused_id(), opener.id())
+}
+
+///|
+test "R10: replacing the layered root detaches the layer stack; show_layer refuses" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  lbtn(d, s, main, 10UL, 10) |> ignore
+  let open = s.signal(true)
+  assert_true(
+    d.show_layer(s, () => open.get(), @signal.LayerSpec::new(40UL), (sc, m) => {
+      lbtn(d, sc, m, 41UL, 41) |> ignore
+    }),
+  )
+  lframe(d) |> ignore
+  assert_true(d.scene().find_by_key(40UL).is_present())
+  let r = d.mount_root_in(s.child(), 2UL).unwrap()
+  let btn = lbtn(d, s, r, 20UL, 20)
+  let ok = d.show_layer(
+    s,
+    () => true,
+    @signal.LayerSpec::new(30UL, modal=true),
+    (sc, m) => lbtn(d, sc, m, 31UL, 31) |> ignore,
+  )
+  assert_false(ok)
+  assert_false(
+    d.tooltip(s, 50UL, 20UL, (sc, m) => {
+      m.append(@signal.NodeHandle::text(sc, d.scene(), 51UL, "tip")) |> ignore
+    }),
+  )
+  assert_true(lframe(d) is Staged(_))
+  assert_false(d.scene().has_layer_stack())
+  assert_false(d.scene().find_by_key(40UL).is_present())
+  assert_false(d.needs_frame())
+  // The new root takes input as a plain root.
+  lclick(d, btn)
+  assert_eq(invoked(d), [20])
+}

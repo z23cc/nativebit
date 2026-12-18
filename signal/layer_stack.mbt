@@ -87,14 +87,16 @@ priv struct LayerInst {
 }
 
 ///|
-/// A declaration: lives as long as its owner, and may open and close many times.
+/// A declaration: lives as long as its owner, and may open and close many times. The
+/// controller holds only live declarations: the owner's cleanup retires its row.
 priv struct LayerRow {
-  slot : Int32
   owner : Scope
   spec : LayerSpec
   build : (Scope, NodeHandle) -> Unit
   on_dismiss : ((DismissReason) -> Unit)?
   on_exit_done : (() -> Unit)?
+  /// The anchor key of a tooltip row, `0` for any other layer.
+  tip_anchor : UInt64
   mut want : Bool
   mut offset : (Float, Float)
   mut inst : LayerInst?
@@ -106,8 +108,15 @@ priv struct LayerCtl {
   driver : SceneDriver
   root : NodeHandle
   main : NodeHandle
+  /// Parent of every instance scope. Instances hang here rather than under their owner
+  /// because `Scope::dispose` tears children down before it runs the owner's cleanups:
+  /// under the owner, the focused node and its restore record would be gone before
+  /// `retire` could take the handoff snapshot.
+  scope : Scope
   rows : Array[LayerRow]
   mut dirty : Bool
+  /// A focus handoff snapshot was taken and the next layer sync consumes it.
+  mut handoff_open : Bool
   mut committed : Array[@engine.StableId]
   mut opened_seq : Int32
   /// Layer roots whose exit the last `Accepted` completed, consumed at the next external
@@ -118,7 +127,6 @@ priv struct LayerCtl {
   mut swallow : Bool
   /// Tooltips: anchor key shown, anchors suppressed by Cancel until hover and focus leave.
   tip_shown : Signal[UInt64]
-  tips : Array[(Int32, UInt64)]
   tip_suppressed : Array[UInt64]
 }
 
@@ -144,6 +152,17 @@ priv trait LayerHooks {
   /// A modal is live but not yet published: only Cancel may reach anything.
   fn keys_blocked(Self) -> Bool
   fn sync_tooltip(Self) -> Unit
+  /// Another root replaces the stack root.
+  fn detach(Self) -> Unit
+}
+
+///|
+/// Called before any mount replaces the root: a layer controller does not outlive its
+/// stack root. Goes through the hooks so a driver without layers links none of it.
+fn SceneDriver::detach_layers(self : SceneDriver) -> Unit {
+  if self.layers is Some(l) {
+    l.detach()
+  }
 }
 
 ///|
@@ -183,15 +202,16 @@ pub fn SceneDriver::mount_layered_root(
     driver: self,
     root: stack,
     main,
+    scope: scope.child(),
     rows: [],
     dirty: true,
+    handoff_open: false,
     committed: [],
     opened_seq: 0,
     exit_done: [],
     deferred_lost: [],
     swallow: false,
     tip_shown: scope.signal(0UL),
-    tips: [],
     tip_suppressed: [],
   }
   self.root = Some(main)
@@ -217,8 +237,20 @@ pub fn SceneDriver::show_layer(
   on_dismiss? : (DismissReason) -> Unit,
   on_exit_done? : () -> Unit,
 ) -> Bool {
-  guard self.layer_ctl is Some(ctl) else { return false }
-  ctl.add_row(owner, when, spec, build, offset, on_dismiss, on_exit_done) >= 0
+  guard self.live_layer_ctl() is Some(ctl) else { return false }
+  ctl.add_row(owner, when, spec, build, offset, on_dismiss, on_exit_done, 0UL)
+}
+
+///|
+/// The layer controller while it still drives the scene: its stack root is the scene
+/// root. Replacing the root detaches it (`LayerCtl::detach`), and a root replaced behind
+/// the driver's back leaves it inert here.
+fn SceneDriver::live_layer_ctl(self : SceneDriver) -> LayerCtl? {
+  match self.layer_ctl {
+    Some(ctl) if ctl.root.is_alive() && self.scene.root_id() == ctl.root.id() =>
+      Some(ctl)
+    _ => None
+  }
 }
 
 ///|
@@ -231,34 +263,31 @@ fn LayerCtl::add_row(
   offset : (() -> (Float, Float))?,
   on_dismiss : ((DismissReason) -> Unit)?,
   on_exit_done : (() -> Unit)?,
-) -> Int32 {
+  tip_anchor : UInt64,
+) -> Bool {
   let d = self.driver
   guard !d.graph.is_write_gate_closed() && d.owns_scope(owner) else {
-    return -1
+    return false
   }
   guard spec.key != 0UL &&
     spec.key != self.main.key() &&
-    !self.rows.iter().any(r => r.live && r.spec.key == spec.key) else {
-    return -1
+    !self.rows.iter().any(r => r.spec.key == spec.key) else {
+    return false
   }
   let row : LayerRow = {
-    slot: self.rows.length(),
     owner,
     spec,
     build,
     on_dismiss,
     on_exit_done,
+    tip_anchor,
     want: false,
     offset: (0.0, 0.0),
     inst: None,
     live: true,
   }
   self.rows.push(row)
-  owner.on_cleanup(() => {
-    row.live = false
-    row.inst = None
-    self.dirty = true
-  })
+  owner.on_cleanup(() => self.retire(row))
   owner.effect(() => {
     let w = when()
     let o = match offset {
@@ -271,7 +300,64 @@ fn LayerCtl::add_row(
       self.dirty = true
     }
   })
-  row.slot
+  true
+}
+
+///|
+/// Takes the focus handoff snapshot once per commit, before the first release; the next
+/// `sync_layer_stack` consumes it.
+fn LayerCtl::open_handoff(self : LayerCtl) -> Unit {
+  if !self.handoff_open {
+    self.driver.scene.begin_layer_handoff()
+    self.handoff_open = true
+  }
+}
+
+///|
+/// Releases the instance of `r`, if any, after the handoff snapshot. Callers outside a
+/// commit mark the controller dirty.
+fn LayerCtl::release(self : LayerCtl, r : LayerRow) -> Unit {
+  guard r.inst is Some(i) else { return }
+  r.inst = None
+  self.open_handoff()
+  i.scope.dispose()
+}
+
+///|
+/// The one teardown of a declaration: release its instance, then drop the row and with it
+/// the owner, build and callbacks it holds. Runs from the owner's cleanup.
+fn LayerCtl::retire(self : LayerCtl, r : LayerRow) -> Unit {
+  guard r.live else { return }
+  r.live = false
+  self.release(r)
+  if self.rows.search_by(x => physical_equal(x, r)) is Some(i) {
+    self.rows.remove(i) |> ignore
+  }
+  self.dirty = true
+}
+
+///|
+/// Takes the controller off the driver when another root replaces the stack root. Every
+/// instance is released without callbacks; afterwards `show_layer` refuses.
+impl LayerHooks for LayerCtl with fn detach(self) {
+  let d = self.driver
+  // Releasing an instance can dispose the owner of another row: retire nothing twice.
+  let rows = self.rows.copy()
+  self.rows.clear()
+  for r in rows {
+    r.live = false
+  }
+  for r in rows {
+    if r.inst is Some(i) {
+      r.inst = None
+      i.scope.dispose()
+    }
+  }
+  self.exit_done.clear()
+  self.deferred_lost.clear()
+  self.scope.dispose()
+  d.layers = None
+  d.layer_ctl = None
 }
 
 ///|
@@ -305,7 +391,7 @@ fn LayerCtl::current(self : LayerCtl, id : @engine.StableId) -> LayerRow? {
 fn LayerCtl::open(self : LayerCtl, r : LayerRow) -> Unit {
   let d = self.driver
   let scene = d.scene
-  let scope = r.owner.child()
+  let scope = self.scope.child()
   let wrapper = NodeHandle::box(scope, scene, r.spec.key)
   let content = NodeHandle::box(
     scope,
@@ -339,31 +425,27 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
   guard !d.graph.is_write_gate_closed() else { return false }
   self.dirty = false
   guard self.root.is_alive() && self.main.is_alive() else { return false }
-  let mut leaving = false
   for r in self.rows {
-    if r.inst is Some(i) && (!r.live || !r.want || i.exiting) {
-      leaving = true
+    if r.inst is Some(i) && (!r.want || i.exiting) {
+      self.open_handoff()
     }
   }
-  if leaving {
-    scene.begin_layer_handoff()
-  }
-  for r in self.rows {
+  // A release can retire other rows (a declaration owned by released content).
+  for r in self.rows.copy() {
+    guard r.live else { continue }
     match r.inst {
-      None => if r.live && r.want { self.open(r) }
+      None => if r.want { self.open(r) }
       Some(i) =>
-        if !r.live || i.scope.is_disposed() {
+        if i.scope.is_disposed() {
           r.inst = None
         } else if r.want && i.exiting {
-          i.scope.dispose()
-          r.inst = None
+          self.release(r)
           self.open(r)
         } else if !r.want && !i.exiting {
           if r.spec.exit_phase {
             i.exiting = true
           } else {
-            i.scope.dispose()
-            r.inst = None
+            self.release(r)
           }
         }
     }
@@ -443,7 +525,9 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
     decls.push({ flags, logical_parent_key: s.logical_parent, anchor, })
     scopes.push(sf)
   }
+  // The sync consumes the handoff snapshot, whoever took it.
   scene.sync_layer_stack(self.root.id(), decls, scopes) |> ignore
+  self.handoff_open = false
   true
 }
 
@@ -574,8 +658,7 @@ fn LayerCtl::lifecycle(self : LayerCtl) -> Bool {
       }
       // The callback may have reopened the layer or torn its owner down.
       if r.live && r.inst is Some(now) && physical_equal(now, i) && i.exiting {
-        i.scope.dispose()
-        r.inst = None
+        self.release(r)
         self.dirty = true
       }
     }

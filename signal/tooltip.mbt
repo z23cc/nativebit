@@ -13,7 +13,9 @@ pub fn SceneDriver::tooltip(
   placement~ : @engine.Placement = TopStart,
   gap_pt~ : Float = 6.0,
 ) -> Bool {
-  guard self.layer_ctl is Some(ctl) && anchor_key != 0UL else { return false }
+  guard self.live_layer_ctl() is Some(ctl) && anchor_key != 0UL else {
+    return false
+  }
   let spec = LayerSpec::new(
     key,
     anchor_key~,
@@ -23,7 +25,7 @@ pub fn SceneDriver::tooltip(
     passive=true,
   )
   let shown = ctl.tip_shown
-  let slot = ctl.add_row(
+  ctl.add_row(
     owner,
     () => shown.get() == anchor_key,
     spec,
@@ -31,10 +33,8 @@ pub fn SceneDriver::tooltip(
     None,
     None,
     None,
+    anchor_key,
   )
-  guard slot >= 0 else { return false }
-  ctl.tips.push((slot, anchor_key))
-  true
 }
 
 ///|
@@ -75,7 +75,10 @@ fn LayerCtl::dismiss_tooltip(self : LayerCtl) -> Bool {
 
 ///|
 impl LayerHooks for LayerCtl with fn sync_tooltip(self) {
-  guard !self.tips.is_empty() else { return }
+  guard self.rows.iter().any(r => r.tip_anchor != 0UL) ||
+    self.tip_shown.peek() != 0UL else {
+    return
+  }
   let scene = self.driver.scene
   let hovered = scene.hovered_id()
   let focused = scene.focused_id()
@@ -86,10 +89,10 @@ impl LayerHooks for LayerCtl with fn sync_tooltip(self) {
   self.tip_suppressed.append(kept)
   let mut pick = 0UL
   for over in [hovered, focused] {
-    for tip in self.tips {
-      let (slot, anchor) = tip
+    for r in self.rows {
+      let anchor = r.tip_anchor
       if pick == 0UL &&
-        self.rows[slot].live &&
+        anchor != 0UL &&
         !self.tip_suppressed.contains(anchor) &&
         self.tip_over(anchor, over) {
         let a = scene.find_by_key(anchor)

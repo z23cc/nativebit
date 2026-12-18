@@ -93,6 +93,7 @@ pub fn Graph::deferred_cleanups(Self) -> Int32
 pub fn Graph::drain_deferred(Self) -> Int32
 pub fn Graph::flush(Self) -> Int32
 pub fn Graph::flushes(Self) -> Int32
+pub fn Graph::is_busy(Self) -> Bool
 pub fn Graph::is_write_gate_closed(Self) -> Bool
 pub fn Graph::live_scopes(Self) -> Int32
 pub fn Graph::live_subscriptions(Self) -> Int32
@@ -233,6 +234,7 @@ pub fn SceneDriver::ime_caret_rect(Self) -> (Int32, @nativebit.Rect)?
 pub fn SceneDriver::ime_model(Self) -> ImeModel?
 pub fn SceneDriver::ime_session(Self) -> UInt32
 pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
+pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32

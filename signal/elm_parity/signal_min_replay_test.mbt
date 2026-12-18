@@ -357,3 +357,58 @@ test "signal_min agent session answers every script line as the Elm twin does" {
   )
   assert_true(elm_audit.contains("stale=false hard=0 warn=0"), msg=elm_audit)
 }
+
+///|
+/// Known divergence: Signal resends the held packet on the frame after a
+/// `Retry` and applies that frame's input only once it settles, so the input
+/// is drawn one frame later than on Elm, which re-renders with it at once.
+test "input in the frame after a Retry is drawn a frame later on Signal" {
+  let script =
+    #|frame 1000000 accepted
+    #|frame 2000000 retry
+    #|ptr down x=80 y=44 seq=1
+    #|ptr up x=80 y=44 seq=1
+    #|frame 3000000 accepted
+    #|ptr down x=80 y=44 seq=2
+    #|ptr up x=80 y=44 seq=2
+    #|frame 4000000 accepted
+    #|frame 5000000 accepted
+  let rt = make_min_elm()
+  let elm_shaper = @engine.DeterministicMetricsShaper::new()
+  let host = @element.RecordingHostOutbound::new()
+  let clip = @element.MemoryClipboard::new()
+  let (replay, app) = make_min_signal(@engine.DeterministicMetricsShaper::new())
+  let elm = []
+  let signal = []
+  for chunk in frame_chunks(script) {
+    let e = @element.replay_script(rt, chunk, elm_shaper, host, clip)
+    let s = @signal_replay.replay_script(replay, chunk)
+    let es = elm_snapshot(rt, e[0])
+    let ss = signal_snapshot(app, s[0])
+    elm.push(
+      (es.result, es.clicks, es.visible[2], rt.scene().is_stale_since_accept()),
+    )
+    signal.push(
+      (
+        ss.result,
+        ss.clicks,
+        ss.visible[2],
+        app.host().driver().scene().is_stale_since_accept(),
+      ),
+    )
+  }
+  assert_eq(elm, [
+    (Some(Accepted), 0, "Clicks: 0", false),
+    (Some(Retry), 1, "Clicks: 1", true),
+    (Some(Accepted), 2, "Clicks: 2", false),
+    (None, 2, "Clicks: 2", false),
+    (None, 2, "Clicks: 2", false),
+  ])
+  assert_eq(signal, [
+    (Some(Accepted), 0, "Clicks: 0", false),
+    (Some(Retry), 1, "Clicks: 1", true),
+    (Some(Accepted), 1, "Clicks: 1", false),
+    (Some(Accepted), 2, "Clicks: 2", false),
+    (None, 2, "Clicks: 2", false),
+  ])
+}

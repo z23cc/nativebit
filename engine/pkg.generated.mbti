@@ -1248,6 +1248,7 @@ pub fn Scene::sync_hover_latch_after_pointer(Self, PointerPhase, Float, Float, S
 pub fn Scene::sync_layer_stack(Self, StableId, Array[LayerDecl], Array[UInt32]) -> Bool
 pub fn Scene::sync_spring_targets(Self, UInt64) -> Unit
 pub fn Scene::sync_springs_after_reconcile(Self, FrameArena) -> Unit
+pub fn Scene::tab_candidate(Self, Bool, Float, Float) -> StableId
 pub fn Scene::take_scroll_settled(Self) -> Array[(StableId, Int32, Int32, Float, Float)]
 pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
 pub fn Scene::text_slot_of(Self, StableId) -> StableId

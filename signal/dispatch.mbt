@@ -1068,6 +1068,12 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
     ev.selector == @engine.sel_insert_backtab {
     let backwards = (ev.mods & @engine.mod_shift) != 0U ||
       ev.selector == @engine.sel_insert_backtab
+    // A Tab that would land in a layer input may not reach yet only consumes the key;
+    // the frame settles focus.
+    if self.layers is Some(l) && !l.tab_ok(backwards, self.vw, self.vh) {
+      self.log.record(L4)
+      return L4
+    }
     scene.apply_tab_in_scope(backwards, self.vw, self.vh) |> ignore
     self.sync_ime_owner() |> ignore
     self.log.record(L4)
@@ -1381,7 +1387,8 @@ pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
 fn SceneDriver::focused_overlay_edit(
   self : SceneDriver,
 ) -> (@engine.StableId, @engine.TextEditState, Int32)? {
-  let field = self.input_focus()
+  // Painting reads this frame's focus; whether input may reach it is checked on input.
+  let field = self.owner_focus()
   guard field.is_present() &&
     self.scene.is_node_interactive_in_stack(field) &&
     self.fields.get(pack_id(field)) is Some(entry) else {

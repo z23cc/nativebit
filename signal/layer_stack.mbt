@@ -154,6 +154,8 @@ priv trait LayerHooks {
   fn sync_tooltip(Self) -> Unit
   /// Another root replaces the stack root.
   fn detach(Self) -> Unit
+  /// Whether Tab may move focus: its candidate, if any, passes both sides of R3.
+  fn tab_ok(Self, Bool, Float, Float) -> Bool
 }
 
 ///|
@@ -681,9 +683,9 @@ fn LayerCtl::lifecycle(self : LayerCtl) -> Bool {
 impl LayerHooks for LayerCtl with fn settle_stage(self, lifecycle) {
   let committed = self.commit()
   let ran = lifecycle && self.lifecycle()
-  if committed || ran {
-    LayerHooks::sync_tooltip(self)
-  }
+  // Derived from focus, hover and anchors, whichever of them moved since: reselected on
+  // every round. A changed pick queues an effect, which brings the settle round back.
+  LayerHooks::sync_tooltip(self)
   committed || ran || self.dirty
 }
 
@@ -824,6 +826,12 @@ impl LayerHooks for LayerCtl with fn cancel(self, chord) {
 impl LayerHooks for LayerCtl with fn eligible(self, id) {
   let (accepted, live) = self.driver.scene.layer_eligibility(id)
   accepted && live
+}
+
+///|
+impl LayerHooks for LayerCtl with fn tab_ok(self, backwards, vw, vh) {
+  let c = self.driver.scene.tab_candidate(backwards, vw, vh)
+  !c.is_present() || LayerHooks::eligible(self, c)
 }
 
 ///|

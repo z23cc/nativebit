@@ -131,12 +131,15 @@ fn SceneDriver::commit_layers_in_frame(self : SceneDriver) -> Unit {
 }
 
 ///|
-/// Finalizes layer geometry for the frame (§6.1 step 5). Places when anything moved
-/// since the last placement; every AnchorLost callback that ran sends the frame back
-/// through commit, layout, focus and IME before placing again. The frame shares one
-/// budget of 8 callbacks; results beyond it wait in `deferred_lost` for the next settle.
-/// Returns `false` when a callback took the root down.
-fn[T : @engine.TextLayoutPort] SceneDriver::place_layers_in_frame(
+/// The frame's convergence point for everything derived from the tree, focus and hover
+/// (§6.1 steps 3–5, rule A): commit (with the tooltip pick), layout, focus scopes, the IME
+/// owner and the tooltip pick again, repeated while any step left a write behind; then
+/// placement. An AnchorLost callback sends the frame back through the same loop. A step
+/// is never skipped because the caller "did nothing": an IME handoff that commits text an
+/// effect reads, or a focus move that changes the tooltip, is a write like any other. The
+/// frame shares one budget of 8 AnchorLost callbacks; results beyond it wait in
+/// `deferred_lost` for the next settle. Returns `false` when a callback took the root down.
+fn[T : @engine.TextLayoutPort] SceneDriver::converge_frame(
   self : SceneDriver,
   shaper : T,
 ) -> Bool {
@@ -144,6 +147,18 @@ fn[T : @engine.TextLayoutPort] SceneDriver::place_layers_in_frame(
   let moved = @engine.dirty_hit | @engine.dirty_scroll | @engine.dirty_view
   let mut budget = 8
   for _ in 0..<9 {
+    for _ in 0..<8 {
+      self.commit_layers_in_frame()
+      self.run_layout(shaper)
+      if self.scene.settle_focus_scopes(self.vw, self.vh) {
+        self.run_layout(shaper)
+      }
+      let ime = self.sync_ime_owner()
+      l.sync_tooltip()
+      if !ime && self.graph.pending_effects() == 0 {
+        break
+      }
+    }
     if (self.scene.dirty_flags() & moved) == 0U {
       break
     }
@@ -157,16 +172,6 @@ fn[T : @engine.TextLayoutPort] SceneDriver::place_layers_in_frame(
     guard self.has_live_root() else { return false }
     if !ran {
       break
-    }
-    self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
-    self.commit_layers_in_frame()
-    self.run_layout(shaper)
-    if self.scene.settle_focus_scopes(self.vw, self.vh) {
-      self.run_layout(shaper)
-    }
-    if self.sync_ime_owner() {
-      self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
-      self.run_layout(shaper)
     }
   }
   true

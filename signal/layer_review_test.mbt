@@ -254,3 +254,179 @@ test "R10: replacing the layered root detaches the layer stack; show_layer refus
   lclick(d, btn)
   assert_eq(invoked(d), [20])
 }
+
+///|
+test "R02: Tab right after a modal closes does not take the restore away" {
+  for exiting in [true, false] {
+    let (d, main) = layered()
+    let s = d.root_scope()
+    lbtn(d, s, main, 10UL, 10) |> ignore
+    let second = lbtn(d, s, main, 20UL, 20)
+    let open = s.signal(false)
+    popover(
+      d,
+      30UL,
+      open,
+      [],
+      modal=true,
+      autofocus=true,
+      restore_focus=true,
+      exit_phase=exiting,
+      (sc, par) => lbtn(d, sc, par, 31UL, 1) |> ignore,
+    )
+    lframe(d) |> ignore
+    lclick(d, second)
+    open.set(true)
+    lframe(d) |> ignore
+    assert_eq(d.scene().focused_id(), d.scene().find_by_key(31UL))
+    d.push_key(esc()) |> ignore
+    assert_true(d.push_key(@signal.KeyInput::key(@engine.vk_tab)) is L4)
+    let focus = d.scene().focused_id()
+    assert_true(!focus.is_present() || d.scene().layer_eligibility(focus).0)
+    lframe(d) |> ignore
+    assert_eq(d.scene().focused_id(), second.id())
+  }
+}
+
+///|
+test "R02: Tab does not enter a layer that is not published yet" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  let a = lbtn(d, s, main, 10UL, 10)
+  let open = s.signal(false)
+  popover(d, 20UL, open, [], (sc, p) => lbtn(d, sc, p, 21UL, 21) |> ignore)
+  lframe(d) |> ignore
+  lclick(d, a)
+  d.invoke_app(() => open.set(true))
+  d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+  assert_eq(d.scene().focused_id(), a.id())
+  lframe(d) |> ignore
+  // Published now: Tab may enter it.
+  d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+  assert_eq(d.scene().focused_id(), d.scene().find_by_key(21UL))
+}
+
+///|
+test "R03: an IME commit that changes the layer decision is staged in the same frame" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  let (buf, field) = field_in(d, main, 2UL)
+  let submit = s.signal(false)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let frame = () => d.frame(shaper, viewport_w=400.0, viewport_h=300.0)
+  for key in [10UL, 20UL] {
+    assert_true(
+      d.show_layer(
+        s,
+        () => {
+          ignore(buf.display())
+          submit.get() && buf.text().is_empty() == (key == 10UL)
+        },
+        @signal.LayerSpec::new(
+          key,
+          modal=true,
+          autofocus=true,
+          restore_focus=true,
+        ),
+        (sc, m) => lbtn(d, sc, m, key + 1UL, key.to_int()) |> ignore,
+      ),
+    )
+  }
+  frame() |> ignore
+  lclick(d, field)
+  assert_true(d.push_ime_marked("中", session=d.ime_session()))
+  submit.set(true)
+  assert_true(
+    d.begin_frame(400.0, 300.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
+    is Staged(_),
+  )
+  assert_eq(buf.text(), "中")
+  assert_false(d.scene().find_by_key(10UL).is_present())
+  assert_true(d.scene().find_by_key(20UL).is_present())
+  assert_eq(d.scene().focused_id(), d.scene().find_by_key(21UL))
+  d.on_submit_result(Accepted)
+  assert_false(d.scene().is_stale_since_accept())
+}
+
+///|
+test "R04: entering or leaving a modal field paints the caret in the same frame" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let run = () => d.frame(shaper, viewport_w=400.0, viewport_h=300.0)
+  let (_, field) = field_in(d, main, 10UL)
+  let open = s.signal(false)
+  popover(d, 30UL, open, [], modal=true, autofocus=true, restore_focus=true, (
+    sc,
+    m,
+  ) => {
+    let b = @signal.TextBuffer::new(sc, initial="abc")
+    d
+    .mount_text_field(
+      sc,
+      m,
+      31UL,
+      b,
+      layout=@engine.LayoutStyle::default().with_w(Pt(160.0)).with_h(Pt(24.0)),
+    )
+    .unwrap()
+    |> ignore
+  })
+  run() |> ignore
+  lclick(d, field)
+  assert_true(d.push_paste("abc"))
+  run() |> ignore
+  assert_true(d.ime_caret_rect() is Some(_))
+  let caret_color = @engine.TextOverlayStyle::default().caret_color
+  for show in [true, false] {
+    open.set(show)
+    assert_true(run() is Staged(_))
+    let id = if show { d.scene().find_by_key(31UL) } else { field.id() }
+    assert_eq(d.scene().focused_id(), id)
+    d.take_actions() |> ignore
+    let quads = field_packet_quads(d).filter(q => q.fill == caret_color)
+    assert_eq(quads.length(), 1)
+    assert_true(d.ime_caret_rect() is Some(_))
+  }
+}
+
+///|
+test "R08: keyboard focus shows a tooltip in the next frame" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  let btn = lbtn(d, s, main, 10UL, 10)
+  assert_true(
+    d.tooltip(s, 11UL, 10UL, (sc, m) => {
+      m.append(@signal.NodeHandle::text(sc, d.scene(), 12UL, "Help")) |> ignore
+    }),
+  )
+  lframe(d) |> ignore
+  d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+  assert_eq(d.scene().focused_id(), btn.id())
+  lframe(d) |> ignore
+  assert_true(d.scene().find_by_key(11UL).is_present())
+  assert_false(d.needs_frame())
+}
+
+///|
+test "R08: an unmounted anchor takes its tooltip down; Esc goes past it" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  let a = s.child()
+  lbtn(d, a, main, 10UL, 10) |> ignore
+  assert_true(
+    d.tooltip(s, 11UL, 10UL, (sc, m) => {
+      m.append(@signal.NodeHandle::text(sc, d.scene(), 12UL, "Help")) |> ignore
+    }),
+  )
+  lframe(d) |> ignore
+  d.push_pointer(2.0, 2.0, Move)
+  lframe(d) |> ignore
+  assert_true(d.scene().find_by_key(11UL).is_present())
+  a.dispose()
+  // Before any frame: the next input settles, and the tooltip no longer takes Esc.
+  assert_false(d.push_key(esc()) is L3)
+  lframe(d) |> ignore
+  assert_false(d.scene().find_by_key(11UL).is_present())
+  assert_false(d.needs_frame())
+}

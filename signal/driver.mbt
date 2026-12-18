@@ -526,19 +526,23 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
   // field has nothing for it to find. `dirty_hit` is the honest trigger:
   // `mark_structural_change` sets it for every attach, detach and focus-scope
   // write, including the removal of the focused node itself.
-  let focus_relevant = self.staged == 0 ||
-    (self.scene.dirty_flags() & (@engine.dirty_view | @engine.dirty_hit)) != 0U ||
-    self.scene.has_layer_stack()
-  if focus_relevant && self.scene.settle_focus_scopes(self.vw, self.vh) {
-    self.run_layout(shaper)
+  if self.layers is Some(_) {
+    guard self.converge_frame(shaper) else { return NoRoot }
+  } else {
+    let focus_relevant = self.staged == 0 ||
+      (self.scene.dirty_flags() & (@engine.dirty_view | @engine.dirty_hit)) !=
+      0U ||
+      self.scene.has_layer_stack()
+    if focus_relevant && self.scene.settle_focus_scopes(self.vw, self.vh) {
+      self.run_layout(shaper)
+    }
+    // A focus scope that moved focus moved the IME owner too: the composition
+    // it left is discarded, and that edit has to be in this packet.
+    if self.sync_ime_owner() {
+      self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
+      self.run_layout(shaper)
+    }
   }
-  // A focus scope that moved focus moved the IME owner too: the composition
-  // it left is discarded, and that edit has to be in this packet.
-  if self.sync_ime_owner() {
-    self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
-    self.run_layout(shaper)
-  }
-  guard self.place_layers_in_frame(shaper) else { return NoRoot }
   let next_overlay = self.focused_overlay_edit()
   // Like Elm's edit generation, preserve reveal on a batch of edits that
   // returns the caret to its old state. The session detects a new focus owner.

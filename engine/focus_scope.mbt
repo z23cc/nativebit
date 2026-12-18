@@ -1086,6 +1086,57 @@ pub fn Scene::apply_tab_in_scope(
   if !self.is_valid(self.root) {
     return false
   }
+  let target_slot = self.tab_target_slot(
+    backwards, viewport_w_pt, viewport_h_pt,
+  )
+  if target_slot == tab_stay {
+    return true
+  }
+  if target_slot == tab_clear {
+    let _ = self.set_focused(StableId::invalid(), false)
+    return true
+  }
+  let target_id : StableId = {
+    idx: target_slot,
+    gen: self.slot_gen[target_slot],
+  }
+  let _ = self.set_focused(target_id, true)
+  self.record_roving_focus()
+  true
+}
+
+///|
+/// The node `apply_tab_in_scope` would focus, without moving focus: invalid when it would
+/// keep or clear focus instead. A frontend that gates input per layer checks the
+/// candidate before letting Tab write.
+pub fn Scene::tab_candidate(
+  self : Scene,
+  backwards : Bool,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+) -> StableId {
+  guard self.is_valid(self.root) else { return StableId::invalid() }
+  let slot = self.tab_target_slot(backwards, viewport_w_pt, viewport_h_pt)
+  guard slot >= 0 else { return StableId::invalid() }
+  { idx: slot, gen: self.slot_gen[slot], }
+}
+
+///|
+/// `tab_target_slot`: a trap with no focusables keeps focus where it is.
+let tab_stay : Int32 = -2
+
+///|
+/// `tab_target_slot`: nothing focusable outside a trap clears focus.
+let tab_clear : Int32 = -1
+
+///|
+/// The slot Tab moves focus to, or `tab_stay` / `tab_clear`. Reads only.
+fn Scene::tab_target_slot(
+  self : Scene,
+  backwards : Bool,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+) -> Int32 {
   let trap_slot = self.find_active_trap_slot()
   let sub_root = if trap_slot >= 0 { trap_slot } else { self.root.idx }
   let raw = self.collect_visible_focusables_in_subtree(
@@ -1129,12 +1180,8 @@ pub fn Scene::apply_tab_in_scope(
     }
   }
   if order.is_empty() {
-    if trap_slot >= 0 {
-      // Trap with no focusables consumes Tab without clearing or escaping focus
-      return true
-    }
-    let _ = self.set_focused(StableId::invalid(), false)
-    return true
+    // Trap with no focusables consumes Tab without clearing or escaping focus
+    return if trap_slot >= 0 { tab_stay } else { tab_clear }
   }
   let mut cur_pos = -1
   if self.is_valid(self.focused_node) {
@@ -1156,14 +1203,7 @@ pub fn Scene::apply_tab_in_scope(
   } else {
     (cur_pos + 1) % order.length()
   }
-  let target_slot = order[next_pos]
-  let target_id : StableId = {
-    idx: target_slot,
-    gen: self.slot_gen[target_slot],
-  }
-  let _ = self.set_focused(target_id, true)
-  self.record_roving_focus()
-  true
+  order[next_pos]
 }
 
 ///|

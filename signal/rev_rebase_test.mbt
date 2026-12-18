@@ -144,6 +144,27 @@ test "rev-rebase B04: unmatched key in a non-modal layer falls back to main" {
 }
 
 ///|
+/// B04 with Cancel: the main fallback does not take Esc from a focused non-modal layer that
+/// has no Esc of its own; the layer is dismissed and main's Esc does not run.
+test "rev-rebase B04: Esc in a non-modal layer dismisses it, not main's Esc" {
+  let (d, main) = layered()
+  let open = d.root_scope().signal(true)
+  let dismissed : Array[UInt64] = []
+  let mut main_esc = 0
+  let key = @engine.chord_key(0U, @engine.vk_escape)
+  assert_true(d.on_keys(main, () => [(key, () => main_esc += 1)]))
+  popover(d, 20UL, open, dismissed, autofocus=true, (sc, m) => {
+    lbtn(d, sc, m, 21UL, 21) |> ignore
+  })
+  lframe(d) |> ignore
+  lframe(d) |> ignore
+  assert_eq(d.scene().focused_id(), d.scene().find_by_key(21UL))
+  d.push_key(esc()) |> ignore
+  assert_eq(dismissed, [20UL])
+  assert_eq(main_esc, 0)
+}
+
+///|
 /// B05: a host-only app keeps entry timing: an ordinary write that disables a button after the
 /// frame does not land before the click on the direct, Accepted and NeedFull paths.
 test "rev-rebase B05: host-only ordinary write keeps entry timing" {

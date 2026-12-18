@@ -79,7 +79,9 @@ test "production field paints caret selection and marked underline, and commits 
   driver.push_pointer(rect.x + 2.0, rect.y + 2.0, Down)
   assert_true(driver.frame(shaper) is Staged(_))
   assert_eq(scene.focused_id(), button.id())
-  assert_eq(driver.take_actions(), [DiscardIme(session)])
+  // The composition replaced the selected `c`, so the committed value changed.
+  assert_eq(driver.take_actions(), [TextEdited(2), DiscardIme(session)])
+  assert_eq(buffer.text(), "ab")
   assert_false(buffer.is_composing())
   assert_eq(field_packet_quads(driver), [])
   assert_true(driver.ime_caret_rect() is None)

@@ -239,7 +239,7 @@ pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::primary_mod(Self) -> UInt32
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String) -> Bool
 pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String) -> Bool
-pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32) -> Bool
+pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32, replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause], replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
 pub fn SceneDriver::push_key(Self, KeyInput) -> KeyTier

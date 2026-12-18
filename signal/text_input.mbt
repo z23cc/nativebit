@@ -61,6 +61,59 @@ fn InputFilterSpec::admits(self : InputFilterSpec, ch : Char) -> Bool {
 }
 
 ///|
+/// One pass of the policy over text that arrives in pieces: the budget left and
+/// whether the pass has stopped carry from one piece to the next, so the pieces
+/// admit exactly what one string of them all would.
+priv struct Admission {
+  filter : InputFilterSpec
+  multiline : Bool
+  mut budget : Int32
+  mut stopped : Bool
+  mut rejected : Int32
+}
+
+///|
+fn InputFilterSpec::admission(
+  self : InputFilterSpec,
+  budget : Int32,
+  multiline~ : Bool = false,
+) -> Admission {
+  { filter: self, multiline, budget, stopped: false, rejected: 0, }
+}
+
+///|
+/// Admits the next piece. Once a refusal or the budget stops the pass, later
+/// pieces admit nothing.
+fn Admission::take(self : Admission, piece : String) -> String {
+  let out = StringBuilder()
+  for ch in piece {
+    if self.stopped {
+      break
+    }
+    let line_break = self.multiline &&
+      self.filter.allow is NoControl &&
+      (ch == '\r' || ch == '\n')
+    if !line_break && !self.filter.admits(ch) {
+      self.rejected = self.rejected + 1
+      if self.filter.drop_rejected {
+        continue
+      }
+      self.stopped = true
+      break
+    }
+    let units = if ch.to_int() >= 0x10000 { 2 } else { 1 }
+    if units > self.budget {
+      self.rejected = self.rejected + 1
+      self.stopped = true
+      break
+    }
+    self.budget = self.budget - units
+    out.write_char(ch)
+  }
+  out.to_string()
+}
+
+///|
 /// Applies the policy to `candidate` with `budget` UTF-16 units of room.
 /// Returns the admitted prefix-filtered text and how many characters were
 /// refused. Pure: same input, same output.
@@ -70,30 +123,9 @@ fn InputFilterSpec::admit(
   budget : Int32,
   multiline~ : Bool = false,
 ) -> (String, Int32) {
-  let out = StringBuilder()
-  let mut rejected = 0
-  let mut kept = 0
-  for ch in candidate {
-    let line_break = multiline &&
-      self.allow is NoControl &&
-      (ch == '\r' || ch == '\n')
-    if !line_break && !self.admits(ch) {
-      rejected = rejected + 1
-      if self.drop_rejected {
-        continue
-      } else {
-        break
-      }
-    }
-    let units = if ch.to_int() >= 0x10000 { 2 } else { 1 }
-    if kept + units > budget {
-      rejected = rejected + 1
-      break
-    }
-    kept = kept + units
-    out.write_char(ch)
-  }
-  (out.to_string(), rejected)
+  let pass = self.admission(budget, multiline~)
+  let kept = pass.take(candidate)
+  (kept, pass.rejected)
 }
 
 ///|
@@ -405,11 +437,16 @@ fn TextBuffer::install(self : TextBuffer, next : @engine.TextEditState) -> Bool 
 }
 
 ///|
-/// Every edit of the shown text: replaces `[start, start + len)` (`start < 0`:
-/// the composition, else the selection) with `text`, as a new composition when
-/// `mark`, else committed. Text leaving a composition, whether the edit commits
-/// it or cuts it out of the old run, passes the policy in shown order with one
-/// budget; committed text outside the range is kept and a composition is raw.
+/// Every edit of the shown text, from the state before it: replaces `[start,
+/// start + len)` (`start < 0`: the composition, else the selection) with
+/// `text`, as the new composition when `mark`, else committed.
+///
+/// What becomes committed text passes the policy in one pass, in shown order:
+/// the old composition before the range, the new text, the old composition
+/// after it. Committed text outside the range stays as it is and takes its
+/// share of the budget first; a composition is never filtered. Input the
+/// policy refuses entirely changes nothing, unless a composition ends or an
+/// explicit range is deleted with no text.
 fn TextBuffer::edit(
   self : TextBuffer,
   start : Int32,
@@ -429,40 +466,48 @@ fn TextBuffer::edit(
   } else {
     (n, n)
   }
-  // The composition's parts before and after the range, [a0, a1) and [b0, b1),
-  // leave it: they become committed text.
+  // The old composition's parts outside the range, [a0, a1) and [b0, b1).
   let a0 = ms.min(s)
   let a1 = me.max(a0).min(s)
   let b0 = ms.max(e).min(n)
   let b1 = me.max(b0).min(n)
   // An oversized source value can be edited without growing it.
   let limit = self.filter.max_utf16_len.max(utf16_len(st.committed_text()))
-  let budget = limit - (a0 + s - a1 + b0 - e + n - b1)
-  let before = self.admit(shown.unsafe_substring(start=a0, end=a1), budget)
+  let pass = self.filter.admission(
+    limit - (a0 + s - a1 + b0 - e + n - b1),
+    multiline=self.multiline,
+  )
+  let before = pass.take(shown.unsafe_substring(start=a0, end=a1))
   let kept = if mark {
     text
+  } else if self.multiline {
+    pass.take(text)
   } else {
-    self.admit(text, budget - before.length())
+    pass.take(@engine.sanitize_single_line(text))
   }
-  let used = before.length() + (if mark { 0 } else { kept.length() })
-  let after = self.admit(
-    shown.unsafe_substring(start=b0, end=b1),
-    budget - used,
-  )
-  // Input the policy refused leaves the selection as it was.
-  if !mark && kept.is_empty() && !st.has_marked() {
+  let after = pass.take(shown.unsafe_substring(start=b0, end=b1))
+  self.rejected = self.rejected + pass.rejected
+  if !mark &&
+    kept.is_empty() &&
+    !st.has_marked() &&
+    (start < 0 || !text.is_empty()) {
     return false
   }
-  // Rewrite back to front so earlier offsets hold, then edit at the shifted range.
-  let plain = @engine.TextEditState::new(text=shown)
-    .apply_insert_text(b0, b1 - b0, after, multiline=true)
-    .apply_insert_text(a0, a1 - a0, before, multiline=true)
-  let d = before.length() - (a1 - a0)
+  let head = shown.unsafe_substring(start=0, end=a0) +
+    before +
+    shown.unsafe_substring(start=a1, end=s)
+  let base = @engine.TextEditState::new(
+    text=head +
+      shown.unsafe_substring(start=e, end=b0) +
+      after +
+      shown.unsafe_substring(start=b1, end=n),
+  )
+  let at = utf16_len(head)
   self.install(
     if mark {
-      plain.apply_set_marked_text(
-        s + d,
-        e - s,
+      base.apply_set_marked_text(
+        at,
+        0,
         sel_start,
         sel_len,
         kept,
@@ -470,30 +515,9 @@ fn TextBuffer::edit(
         multiline=self.multiline,
       )
     } else {
-      plain.apply_insert_text(s + d, e - s, kept, multiline=self.multiline)
+      base.apply_insert_text(at, 0, kept, multiline=self.multiline)
     },
   )
-}
-
-///|
-/// Admits `piece` within `budget` UTF-16 units, counting what the policy refused.
-fn TextBuffer::admit(
-  self : TextBuffer,
-  piece : String,
-  budget : Int32,
-) -> String {
-  let candidate = if self.multiline {
-    piece
-  } else {
-    @engine.sanitize_single_line(piece)
-  }
-  let (kept, rejected) = self.filter.admit(
-    candidate,
-    budget.max(0),
-    multiline=self.multiline,
-  )
-  self.rejected = self.rejected + rejected
-  kept
 }
 
 ///|
@@ -602,7 +626,16 @@ pub fn TextBuffer::set_text(
 /// in one call. An empty value explicitly clears it.
 fn TextBuffer::replace_from_input(self : TextBuffer, text : String) -> Bool {
   let limit = self.filter.max_utf16_len.max(utf16_len(self.text()))
-  let kept = self.admit(text, limit)
+  let (kept, rejected) = self.filter.admit(
+    if self.multiline {
+      text
+    } else {
+      @engine.sanitize_single_line(text)
+    },
+    limit,
+    multiline=self.multiline,
+  )
+  self.rejected += rejected
   if kept.is_empty() && !text.is_empty() {
     return false
   }
@@ -626,8 +659,20 @@ pub fn TextBuffer::set_marked(
 ///|
 /// The host committed the composition: only now does the policy see the text.
 pub fn TextBuffer::commit(self : TextBuffer, text : String) -> Bool {
+  self.commit_range(text, -1, 0)
+}
+
+///|
+/// A commit over `[start, start + len)` of the shown text; `start < 0` is the
+/// composition, else the selection.
+fn TextBuffer::commit_range(
+  self : TextBuffer,
+  text : String,
+  start : Int32,
+  len : Int32,
+) -> Bool {
   let was_marked = self.state.has_marked()
-  let changed = self.insert_filtered(text)
+  let changed = self.edit(start, len, text, false, -1, 0, [])
   if was_marked {
     self.commits = self.commits + 1
   }

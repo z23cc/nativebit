@@ -91,6 +91,8 @@ priv enum PendingInput {
   Paste(String)
   Ax(Int32, UInt64, String)
   AxPacked(Int32, UInt64, String)
+  /// A driver-delivered completion (a file dialog result), queued like any input.
+  Deliver(() -> Unit)
 }
 
 ///|
@@ -594,46 +596,6 @@ fn SceneDriver::invoke(self : SceneDriver, e : ActionEntry) -> Unit {
 }
 
 ///|
-fn SceneDriver::replay_pending_input(self : SceneDriver) -> Unit {
-  if self.pending_input.is_empty() {
-    return
-  }
-  let queue = self.pending_input
-  self.pending_input = []
-  for input in queue {
-    if self.graph.is_write_gate_closed() {
-      self.pending_input.push(input)
-      continue
-    }
-    match input {
-      Pointer(x, y, phase, button) => self.apply_pointer(x, y, phase, button)
-      Scroll(now, phase, momentum, precise, x, y, dx, dy) =>
-        self.apply_scroll(now, phase, momentum, precise, x, y, dx, dy) |> ignore
-      Key(ev) => self.apply_key(ev) |> ignore
-      ImeMarked(text, s, l, clauses, session, rs, rl) =>
-        self.apply_ime_marked(text, s, l, clauses, session, rs, rl) |> ignore
-      ImeCommit(text, session, rs, rl) =>
-        self.apply_ime_commit(text, session, rs, rl) |> ignore
-      ImeUnmark(session) => self.apply_ime_unmark(session) |> ignore
-      Paste(text) => self.apply_paste(text) |> ignore
-      Ax(kind, key, value) => self.apply_ax(kind, key, value) |> ignore
-      AxPacked(kind, packed, value) =>
-        self.apply_ax_id(kind, engine_unpack(packed), value) |> ignore
-    }
-  }
-}
-
-///|
-fn SceneDriver::defer_input(self : SceneDriver, input : PendingInput) -> Bool {
-  if self.graph.is_write_gate_closed() {
-    self.pending_input.push(input)
-    true
-  } else {
-    false
-  }
-}
-
-///|
 /// A pointer event. `Down` focuses the nearest focusable ancestor of the
 /// target and arms the press; `Up` on the same accepted action node fires it
 /// once.
@@ -644,10 +606,12 @@ pub fn SceneDriver::push_pointer(
   phase : @engine.PointerPhase,
   button~ : @engine.PointerButton = Primary,
 ) -> Unit {
-  if self.defer_input(Pointer(x, y, phase, button)) {
+  guard self.begin_consume() else {
+    self.pending_input.push(Pointer(x, y, phase, button))
     return
   }
   self.apply_pointer(x, y, phase, button)
+  self.end_consume()
 }
 
 ///|
@@ -712,10 +676,15 @@ pub fn SceneDriver::push_scroll(
   momentum~ : @engine.MomentumPhase = None,
   precise~ : Bool = true,
 ) -> Bool {
-  if self.defer_input(Scroll(now_ns, phase, momentum, precise, x, y, dx, dy)) {
+  guard self.begin_consume() else {
+    self.pending_input.push(
+      Scroll(now_ns, phase, momentum, precise, x, y, dx, dy),
+    )
     return false
   }
-  self.apply_scroll(now_ns, phase, momentum, precise, x, y, dx, dy)
+  let result = self.apply_scroll(now_ns, phase, momentum, precise, x, y, dx, dy)
+  self.end_consume()
+  result
 }
 
 ///|
@@ -747,10 +716,13 @@ fn SceneDriver::apply_scroll(
 /// to discard the composition. An IME key stamped with an earlier session is
 /// dropped at `L0`.
 pub fn SceneDriver::push_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
-  if self.defer_input(Key(ev)) {
+  guard self.begin_consume() else {
+    self.pending_input.push(Key(ev))
     return Queued
   }
-  self.apply_key(ev)
+  let result = self.apply_key(ev)
+  self.end_consume()
+  result
 }
 
 ///|
@@ -1069,16 +1041,19 @@ pub fn SceneDriver::push_ime_marked(
   replace_start~ : Int32 = -1,
   replace_len~ : Int32 = 0,
 ) -> Bool {
-  if self.defer_input(
+  guard self.begin_consume() else {
+    self.pending_input.push(
       ImeMarked(
         text, sel_start, sel_len, clauses, session, replace_start, replace_len,
       ),
-    ) {
+    )
     return true
   }
-  self.apply_ime_marked(
+  let result = self.apply_ime_marked(
     text, sel_start, sel_len, clauses, session, replace_start, replace_len,
   )
+  self.end_consume()
+  result
 }
 
 ///|
@@ -1114,10 +1089,15 @@ pub fn SceneDriver::push_ime_commit(
   replace_start~ : Int32 = -1,
   replace_len~ : Int32 = 0,
 ) -> Bool {
-  if self.defer_input(ImeCommit(text, session, replace_start, replace_len)) {
+  guard self.begin_consume() else {
+    self.pending_input.push(
+      ImeCommit(text, session, replace_start, replace_len),
+    )
     return true
   }
-  self.apply_ime_commit(text, session, replace_start, replace_len)
+  let result = self.apply_ime_commit(text, session, replace_start, replace_len)
+  self.end_consume()
+  result
 }
 
 ///|
@@ -1141,10 +1121,13 @@ pub fn SceneDriver::push_ime_unmark(
   self : SceneDriver,
   session~ : UInt32,
 ) -> Bool {
-  if self.defer_input(ImeUnmark(session)) {
+  guard self.begin_consume() else {
+    self.pending_input.push(ImeUnmark(session))
     return true
   }
-  self.apply_ime_unmark(session)
+  let result = self.apply_ime_unmark(session)
+  self.end_consume()
+  result
 }
 
 ///|
@@ -1168,10 +1151,13 @@ fn SceneDriver::owner_key(self : SceneDriver) -> UInt64 {
 ///|
 /// Clipboard text the host read for a paste.
 pub fn SceneDriver::push_paste(self : SceneDriver, text : String) -> Bool {
-  if self.defer_input(Paste(text)) {
+  guard self.begin_consume() else {
+    self.pending_input.push(Paste(text))
     return true
   }
-  self.apply_paste(text)
+  let result = self.apply_paste(text)
+  self.end_consume()
+  result
 }
 
 ///|
@@ -1198,10 +1184,13 @@ pub fn SceneDriver::push_ax_action(
   node_key : UInt64,
   value~ : String = "",
 ) -> Bool {
-  if self.defer_input(Ax(kind, node_key, value)) {
+  guard self.begin_consume() else {
+    self.pending_input.push(Ax(kind, node_key, value))
     return true
   }
-  self.apply_ax(kind, node_key, value)
+  let result = self.apply_ax(kind, node_key, value)
+  self.end_consume()
+  result
 }
 
 ///|
@@ -1214,10 +1203,13 @@ pub fn SceneDriver::push_ax_action_packed(
   packed_id : UInt64,
   value~ : String = "",
 ) -> Bool {
-  if self.defer_input(AxPacked(kind, packed_id, value)) {
+  guard self.begin_consume() else {
+    self.pending_input.push(AxPacked(kind, packed_id, value))
     return true
   }
-  self.apply_ax_id(kind, engine_unpack(packed_id), value)
+  let result = self.apply_ax_id(kind, engine_unpack(packed_id), value)
+  self.end_consume()
+  result
 }
 
 ///|

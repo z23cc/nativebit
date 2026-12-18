@@ -129,7 +129,7 @@ pub struct SceneDriver {
   priv mut text_fields : Int32
   priv mut input_shaper : &@engine.TextLayoutPort?
   priv list_cursor : Map[UInt64, Int32]
-  priv mut pending_input : Array[PendingInput]
+  priv pending_input : Array[PendingInput]
   priv mut outbox : Array[HostAction]
   priv log : DispatchLog
   priv mut primary_mod : UInt32
@@ -153,6 +153,13 @@ pub struct SceneDriver {
   priv mut clipboard_reader : (() -> String)?
   priv mut clipboard_writer : ((String, (ClipboardResult) -> Unit) -> Unit)?
   priv mut frame_work : &FrameWorkPort?
+  /// The single input consumer is delivering (`input_queue.mbt`).
+  priv mut consuming : Bool
+  /// `begin_frame` is building a frame: input waits, callbacks do not settle.
+  priv mut in_frame : Bool
+  priv mut settling : Bool
+  /// The layer stack, installed by `mount_layered_root` (`layer_stack.mbt`).
+  priv layers : LayerHooks?
   priv mut frame_time : UInt64
   priv mut occluded : Bool
 }
@@ -213,6 +220,10 @@ pub fn SceneDriver::new(
     clipboard_reader: None,
     clipboard_writer: None,
     frame_work: None,
+    consuming: false,
+    in_frame: false,
+    settling: false,
+    layers: None,
     frame_time: 0UL,
     occluded: false,
   }
@@ -445,6 +456,29 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     self.retried = self.retried + 1
     return HeldForRetry
   }
+  // Frame start is a consumer boundary: input still waiting lands before the frame.
+  self.settle(true) |> ignore
+  self.drain_input()
+  self.in_frame = true
+  let outcome = self.stage_frame(
+    viewport_w, viewport_h, scale, clear_color, shaper,
+  )
+  self.in_frame = false
+  // Input pushed while the frame was being built waits for the gate when the frame was
+  // staged, and lands now otherwise.
+  self.drain_input()
+  outcome
+}
+
+///|
+fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
+  self : SceneDriver,
+  viewport_w : Float,
+  viewport_h : Float,
+  scale : Float,
+  clear_color : @nb.Color,
+  shaper : T,
+) -> FrameOutcome {
   // Teardown that happened while the gate was shut comes first: the frame has
   // to be staged from a tree with no nodes awaiting removal.
   self.graph.drain_deferred() |> ignore
@@ -622,9 +656,10 @@ pub fn SceneDriver::on_submit_result(
   if !(res is Retry) {
     self.phase = Idle
     self.graph.write_gate_closed = false
-    // Input that arrived while the frame was in flight lands now, in arrival
-    // order, against the snapshot just settled.
-    self.replay_pending_input()
+    // Teardown and writes made while the gate was shut take effect first; then the
+    // input that arrived meanwhile lands in arrival order against the settled state.
+    self.settle(false) |> ignore
+    self.drain_input(lifecycle=false)
   }
 }
 

@@ -1,0 +1,121 @@
+///|
+/// The single consumer of discrete input.
+///
+/// Every discrete input (pointer, wheel, key, IME, paste, AX, dialog completion) either
+/// runs now, as the consumer, or is appended to `pending_input`. It runs now only when
+/// nothing is queued ahead of it and nothing is in progress: no frame in flight, no frame
+/// being built, no consumer already running, no batch or flush open, and the driver
+/// settled. Input pushed from inside any of those — an effect, a callback, a replay —
+/// is appended, so arrival order is delivery order and nothing jumps the queue.
+fn SceneDriver::begin_consume(self : SceneDriver) -> Bool {
+  guard self.pending_input.is_empty() &&
+    !self.consuming &&
+    !self.in_frame &&
+    !self.graph.is_write_gate_closed() &&
+    !self.graph.is_busy() else {
+    return false
+  }
+  guard self.settle(true) else { return false }
+  self.consuming = true
+  true
+}
+
+///|
+/// Ends a direct delivery and delivers whatever was appended meanwhile.
+fn SceneDriver::end_consume(self : SceneDriver) -> Unit {
+  self.consuming = false
+  self.drain_input()
+}
+
+///|
+/// Delivers queued input in arrival order. Each item is preceded by a settle; an item
+/// whose settle still has input-affecting work left stays at the head of the queue, and
+/// the driver asks for another step (`needs_frame`) instead of draining recursively.
+///
+/// `lifecycle` is `false` only on the submit path: input replayed there must not consume
+/// the exit completions that same `Accepted` registered.
+fn SceneDriver::drain_input(
+  self : SceneDriver,
+  lifecycle~ : Bool = true,
+) -> Unit {
+  guard !self.consuming && !self.in_frame && !self.graph.is_busy() else {
+    return
+  }
+  self.consuming = true
+  while !self.pending_input.is_empty() && !self.graph.is_write_gate_closed() {
+    if !self.settle(lifecycle) {
+      break
+    }
+    let input = self.pending_input.remove(0)
+    self.apply_input(input)
+    if self.in_frame {
+      break
+    }
+  }
+  self.consuming = false
+}
+
+///|
+fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
+  match input {
+    Pointer(x, y, phase, button) => self.apply_pointer(x, y, phase, button)
+    Scroll(now, phase, momentum, precise, x, y, dx, dy) =>
+      self.apply_scroll(now, phase, momentum, precise, x, y, dx, dy) |> ignore
+    Key(ev) => self.apply_key(ev) |> ignore
+    ImeMarked(text, s, l, clauses, session, rs, rl) =>
+      self.apply_ime_marked(text, s, l, clauses, session, rs, rl) |> ignore
+    ImeCommit(text, session, rs, rl) =>
+      self.apply_ime_commit(text, session, rs, rl) |> ignore
+    ImeUnmark(session) => self.apply_ime_unmark(session) |> ignore
+    Paste(text) => self.apply_paste(text) |> ignore
+    Ax(kind, key, value) => self.apply_ax(kind, key, value) |> ignore
+    AxPacked(kind, packed, value) =>
+      self.apply_ax_id(kind, engine_unpack(packed), value) |> ignore
+    Deliver(f) => f()
+  }
+}
+
+///|
+/// Makes every write so far visible before the next input reads anything: deferred
+/// teardown, effects, then each installed stage (the layer commit and its lifecycle
+/// work). Returns whether input may be dispatched now. Without an installed stage this
+/// does nothing, so a driver that uses none of them behaves exactly as before.
+///
+/// Returns at once while the gate is shut or a frame is being built: the reopen and the
+/// frame pipeline run their own stages. `lifecycle` is `false` only for the settle right
+/// after a submit result, so exit completions registered by that `Accepted` are consumed
+/// at the next external input or frame start, never inside the commit that found them.
+fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
+  guard self.layers is Some(hooks) else { return true }
+  guard !self.graph.is_write_gate_closed() && !self.in_frame else {
+    return true
+  }
+  guard !self.settling else { return true }
+  self.settling = true
+  let mut ready = false
+  for _ in 0..<8 {
+    self.graph.drain_deferred() |> ignore
+    self.graph.flush() |> ignore
+    let more = (hooks.settle_stage)(lifecycle)
+    if !more && self.graph.pending_effects() == 0 {
+      ready = true
+      break
+    }
+  }
+  self.settling = false
+  ready
+}
+
+///|
+/// Runs application code: a callback the driver delivers, or app work started outside
+/// any input. The whole call is one batch, and the outermost call settles before it
+/// returns, so the next input sees every write and every layer change it made. A call
+/// nested in a batch, a flush, a settle or a frame being built commits nothing early:
+/// whoever is outermost settles.
+pub fn SceneDriver::invoke_app(self : SceneDriver, f : () -> Unit) -> Unit {
+  self.graph.batch(f)
+  if !self.graph.is_busy() && !self.settling && !self.in_frame {
+    self.settle(true) |> ignore
+    self.drain_input()
+  }
+}

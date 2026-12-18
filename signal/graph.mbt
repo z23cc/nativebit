@@ -228,6 +228,12 @@ pub fn Graph::batch(self : Graph, f : () -> Unit) -> Unit {
 }
 
 ///|
+/// Whether a batch or a flush is open: code running now is inside one.
+pub fn Graph::is_busy(self : Graph) -> Bool {
+  self.batch_depth > 0 || self.flushing
+}
+
+///|
 /// Runs every queued effect, owner first, and reports how many bodies ran.
 ///
 /// Returns `0` without touching the queue while the write gate is closed. Order

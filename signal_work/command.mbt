@@ -7,7 +7,6 @@ pub(all) enum CommandResult {
   MissingTarget
   Dropped
   Backpressured
-  Gap(UInt64)
 }
 
 ///|

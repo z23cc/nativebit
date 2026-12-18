@@ -114,3 +114,25 @@ test "closing a held root drops work and retires deferred node cleanup on settle
   assert_eq(pending.length(), 0)
   assert_false(driver.needs_frame())
 }
+
+///|
+test "an unmounted driver leaves host wait unchanged even with an expired task" {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let owner = driver.root_scope()
+  let mounted = owner.child()
+  assert_true(driver.mount_root_in(mounted, 1UL) is Some(_))
+  let work = @signal_work.FrameWork::install(driver).unwrap()
+  let seen = []
+  let tasks : @signal_work.ScopedTasks[Unit, String] = work
+    .tasks(owner, 1, _ => (), (_, update) => seen.push(update))
+    .unwrap()
+  assert_true(tasks.start(1, () => (), timeout=(5UL, "expired")))
+  driver.set_frame_time(10UL)
+  assert_eq(driver.work_wait_ms(10UL, 250), 0)
+  mounted.dispose()
+  assert_false(driver.needs_frame())
+  assert_eq(driver.work_wait_ms(10UL, 250), 250)
+  assert_eq(driver.work_wait_ms(10UL, -1), -1)
+  assert_true(driver.frame(@engine.DeterministicMetricsShaper::new()) is NoRoot)
+  assert_eq(seen.length(), 0)
+}

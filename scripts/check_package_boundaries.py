@@ -49,7 +49,13 @@ for path in pure_manifests:
         if re.search(rf'(^|[\s{{,"]){re.escape(key)}([\s":=}}]|$)', cleaned):
             sys.exit(f"FORBIDDEN native key '{key}' found in {path}")
 
-def extract_imports(path: str, *, test_only: tuple[str, ...] = (), production: bool = False) -> set[str]:
+def extract_imports(
+    path: str,
+    *,
+    test_only: tuple[str, ...] = (),
+    wbtest_only: tuple[str, ...] = (),
+    production: bool = False,
+) -> set[str]:
     cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
     out = set()
     i = 0
@@ -104,8 +110,10 @@ def extract_imports(path: str, *, test_only: tuple[str, ...] = (), production: b
                         j += 1
                     if production and re.match(r'\s*for\s+"(test|wbtest)"', cleaned[j:]):
                         block.clear()
-                    if re.match(r'\s*for\s+"(test|wbtest)"', cleaned[j:]):
+                    if re.match(r'\s*for\s+"test"', cleaned[j:]):
                         block.difference_update(test_only)
+                    if re.match(r'\s*for\s+"wbtest"', cleaned[j:]):
+                        block.difference_update(wbtest_only)
                     out.update(block)
                     i = j
                     continue
@@ -158,7 +166,7 @@ if not runtime_abi_imports or (runtime_abi_imports - runtime_abi_allowed):
 
 # The shared Signal desktop loop: the frontend, its bundle ABI and the host protocol only.
 signal_host_imports = extract_imports(
-    "signal_host/moon.pkg", test_only=("z23cc/nativebit/signal_work",)
+    "signal_host/moon.pkg", wbtest_only=("z23cc/nativebit/signal_work",)
 )
 signal_host_allowed = {
     "z23cc/nativebit",

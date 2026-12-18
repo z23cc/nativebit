@@ -23,6 +23,8 @@ pub struct FrameWork {
   priv commands : Array[PendingCommand]
   priv replies : Array[(PendingCommand, CommandResult)]
   priv mut running : Bool
+  priv mut max_append_pending_bytes : Int64
+  priv mut append_pending_bytes : Int64
 }
 
 ///|
@@ -35,6 +37,8 @@ pub fn FrameWork::install(driver : @signal.SceneDriver) -> FrameWork? {
     commands: [],
     replies: [],
     running: false,
+    max_append_pending_bytes: 4 * 1024 * 1024,
+    append_pending_bytes: 0L,
   }
   if driver.install_frame_work(work) {
     Some(work)
@@ -121,8 +125,10 @@ pub impl @signal.FrameWorkPort for FrameWork with fn before_frame(
   defer {
     self.running = false
   }
-  guard self.drain_streams() else { return false }
-  guard self.deliver_replies() else { return false }
+  guard self.deliver_replies() && self.finish_batch() else { return false }
+  if self.tasks.is_empty() && (hidden || self.frame_tasks.is_empty()) {
+    return true
+  }
   for source in self.tasks.copy() {
     guard (source.run)(now) else { return false }
   }
@@ -134,7 +140,7 @@ pub impl @signal.FrameWorkPort for FrameWork with fn before_frame(
       }
     }
   }
-  self.run_commands()
+  self.finish_batch()
 }
 
 ///|
@@ -163,7 +169,13 @@ pub impl @signal.FrameWorkPort for FrameWork with fn flush_commands(self) {
   defer {
     self.running = false
   }
-  self.drain_streams() && self.run_commands()
+  self.finish_batch()
+}
+
+///|
+fn FrameWork::finish_batch(self : FrameWork) -> Bool {
+  guard self.run_commands() else { return false }
+  self.drain_streams()
 }
 
 ///|

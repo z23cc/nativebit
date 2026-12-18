@@ -48,8 +48,8 @@ pub fn SceneDriver::work_wait_ms(
   now_ms : UInt64,
   current : Int32,
 ) -> Int32 {
-  guard self.frame_work is Some(work) &&
-    !self.root_scope.is_disposed() &&
+  guard self.has_live_root() &&
+    self.frame_work is Some(work) &&
     work.deadline() is Some(deadline) else {
     return current
   }
@@ -122,4 +122,9 @@ pub fn SceneDriver::owns_scope(self : SceneDriver, scope : Scope) -> Bool {
     }
   }
   false
+}
+
+///|
+fn SceneDriver::has_live_root(self : SceneDriver) -> Bool {
+  self.root is Some(_) && !self.root_scope.is_disposed()
 }

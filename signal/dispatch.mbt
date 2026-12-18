@@ -235,8 +235,7 @@ pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
   !self.outbox.is_empty() ||
   self.graph.deferred_cleanups() > 0 ||
   (
-    self.root is Some(_) &&
-    !self.root_scope.is_disposed() &&
+    self.has_live_root() &&
     (
       self.frame_work_ready() ||
       self.graph.pending_effects() > 0 ||

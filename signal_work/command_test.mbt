@@ -158,45 +158,145 @@ test "append backpressure, gap, sequence zero, reset and unavailable delivery" {
   let (driver, work) = work_fixture()
   let scope = driver.root_scope()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let seen : Array[@signal_work.AppendChunk] = []
-  let stream = work.bind_append(scope, chunk => seen.push(chunk)).unwrap()
+  let seen : Array[@signal_work.AppendBatch] = []
+  let stream = work.bind_append(scope, batch => seen.push(batch)).unwrap()
   let results = []
   let collect = result => results.push(result)
+
+  work.set_max_append_pending_bytes(18)
   assert_true(work.append(scope, Some(stream), 1UL, 0UL, "zero", collect))
   assert_true(work.append(scope, None, 1UL, 1UL, "unbound", collect))
   assert_true(work.append(scope, Some(stream), 1UL, 1UL, "A", collect))
   assert_true(work.append(scope, Some(stream), 1UL, 2UL, "B", collect))
   driver.frame(shaper) |> ignore
   assert_eq(results, [Dropped, Unavailable, Done, Backpressured])
-  driver.frame(shaper) |> ignore
-  assert_eq(seen, [
-    { epoch: 1UL, seq: 1UL, text: "A", reset: false, missing_before: false, },
-  ])
+  let first : @signal_work.AppendBatch = {
+    epoch: 1UL,
+    first_seq: 1UL,
+    last_seq: 1UL,
+    text: "A",
+    reset: false,
+    missing_before: false,
+  }
+  assert_eq(seen, [first])
+
   assert_true(work.append(scope, Some(stream), 1UL, 2UL, "B", collect))
   driver.frame(shaper) |> ignore
-  driver.frame(shaper) |> ignore
-  assert_eq(seen[1].text, "B")
+  assert_eq(results[4], Done)
+  assert_eq(seen[1], { ..first, first_seq: 2UL, last_seq: 2UL, text: "B", })
+
   assert_true(work.append(scope, Some(stream), 1UL, 4UL, "D", collect))
   driver.frame(shaper) |> ignore
-  driver.frame(shaper) |> ignore
-  assert_eq(results[5], Gap(3UL))
+  assert_eq(results[5], Done)
   assert_eq(seen[2], {
-    epoch: 1UL,
-    seq: 4UL,
+    ..first,
+    first_seq: 4UL,
+    last_seq: 4UL,
     text: "D",
+    missing_before: true,
+  })
+
+  assert_true(work.append(scope, Some(stream), 2UL, 1UL, "E", collect))
+  driver.frame(shaper) |> ignore
+  assert_eq(results[6], Done)
+  assert_eq(seen[3], { ..first, epoch: 2UL, text: "E", reset: true, })
+}
+
+///|
+test "append commands coalesce in the same render and input batches" {
+  let (driver, work) = work_fixture()
+  let scope = driver.root_scope()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let events = []
+  let seen = []
+  let stream = work
+    .bind_append(scope, batch => {
+      events.push("batch")
+      seen.push(batch)
+    })
+    .unwrap()
+  for i, text in ["L1", "L2", "L3"] {
+    assert_true(
+      work.append(scope, Some(stream), 1UL, (i + 1).to_uint64(), text, result => {
+        events.push(if result is Done { text } else { "unexpected" })
+      }),
+    )
+  }
+  driver.frame(shaper) |> ignore
+  assert_eq(events, ["L1", "L2", "L3", "batch"])
+  assert_eq(seen, [
+    {
+      epoch: 1UL,
+      first_seq: 1UL,
+      last_seq: 3UL,
+      text: "L1L2L3",
+      reset: false,
+      missing_before: false,
+    },
+  ])
+  assert_eq(stream.post(1UL, 4UL, "L4"), Done)
+  assert_true(
+    work.append(scope, Some(stream), 1UL, 6UL, "L6", result => {
+      events.push(if result is Done { "L6" } else { "unexpected" })
+    }),
+  )
+  assert_true(driver.flush_commands())
+  assert_eq(events, ["L1", "L2", "L3", "batch", "L6", "batch"])
+  assert_eq(seen[1], {
+    epoch: 1UL,
+    first_seq: 4UL,
+    last_seq: 6UL,
+    text: "L4L6",
     reset: false,
     missing_before: true,
   })
-  assert_true(work.append(scope, Some(stream), 2UL, 1UL, "new", collect))
+}
+
+///|
+test "an epoch arriving before the first drain resets the coalesced append batch" {
+  let (driver, work) = work_fixture()
+  let scope = driver.root_scope()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let results = []
+  let seen = []
+  let stream = work.bind_append(scope, batch => seen.push(batch)).unwrap()
+  assert_eq(stream.post(1UL, 2UL, "old"), Done)
+  assert_true(
+    work.append(scope, Some(stream), 2UL, 1UL, "new", result => {
+      results.push(result)
+    }),
+  )
+  assert_eq(stream.post(1UL, 3UL, "also old"), Done)
   driver.frame(shaper) |> ignore
-  driver.frame(shaper) |> ignore
-  assert_eq(seen[3], {
-    epoch: 2UL,
-    seq: 1UL,
-    text: "new",
-    reset: true,
-    missing_before: false,
-  })
+  assert_eq(results, [Done])
+  assert_eq(seen, [
+    {
+      epoch: 2UL,
+      first_seq: 1UL,
+      last_seq: 1UL,
+      text: "new",
+      reset: true,
+      missing_before: false,
+    },
+  ])
+}
+
+///|
+test "append bindings share the byte cap and release it on cancellation and close" {
+  let (driver, work) = work_fixture()
+  let scope = driver.root_scope()
+  work.set_max_append_pending_bytes(18)
+  let a = work.bind_append(scope, _ => ()).unwrap()
+  let b = work.bind_append(scope, _ => ()).unwrap()
+  assert_eq(a.post(1UL, 1UL, "A"), Done)
+  assert_eq(b.post(1UL, 1UL, "B"), Backpressured)
+  a.cancel(1UL)
+  assert_eq(b.post(1UL, 1UL, "B"), Done)
+  assert_eq(a.post(2UL, 1UL, "C"), Backpressured)
+  b.close()
+  assert_eq(a.post(2UL, 1UL, "C"), Done)
+  assert_true(driver.flush_commands())
+  assert_eq(a.post(2UL, 2UL, "D"), Done)
 }
 
 ///|
@@ -207,8 +307,9 @@ test "append cancellation drops queued data and scope close drops late posts" {
   let seen = []
   let stream = work.bind_append(scope, chunk => seen.push(chunk.text)).unwrap()
   let results = []
+  assert_eq(stream.post(1UL, 1UL, "host chunk to discard"), Done)
   assert_true(
-    work.append(scope, Some(stream), 1UL, 1UL, "discard", result => {
+    work.append(scope, Some(stream), 1UL, 2UL, "discard", result => {
       results.push(result)
     }),
   )

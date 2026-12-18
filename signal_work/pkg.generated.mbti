@@ -15,9 +15,10 @@ import {
 
 // Types and methods
 #derive(Eq, @debug.Debug)
-pub(all) struct AppendChunk {
+pub(all) struct AppendBatch {
   epoch : UInt64
-  seq : UInt64
+  first_seq : UInt64
+  last_seq : UInt64
   text : String
   reset : Bool
   missing_before : Bool
@@ -38,19 +39,19 @@ pub(all) enum CommandResult {
   MissingTarget
   Dropped
   Backpressured
-  Gap(UInt64)
 }
 
 pub struct FrameWork {
   // private fields
 }
 pub fn FrameWork::append(Self, @signal.Scope, AppendStream?, UInt64, UInt64, String, (CommandResult) -> Unit) -> Bool
-pub fn FrameWork::bind_append(Self, @signal.Scope, (AppendChunk) -> Unit) -> AppendStream?
+pub fn FrameWork::bind_append(Self, @signal.Scope, (AppendBatch) -> Unit) -> AppendStream?
 pub fn FrameWork::cancel_through(Self, @signal.Scope, AppendStream?, UInt64, (CommandResult) -> Unit) -> Bool
 pub fn FrameWork::copy(Self, @signal.Scope, String, (CommandResult) -> Unit) -> Bool
 pub fn FrameWork::install(@signal.SceneDriver) -> Self?
 pub fn FrameWork::on_frame(Self, @signal.Scope, () -> Bool, () -> Unit) -> Bool
 pub fn FrameWork::scroll_to(Self, @signal.Scope, UInt64, Double, (CommandResult) -> Unit) -> Bool
+pub fn FrameWork::set_max_append_pending_bytes(Self, Int32) -> Unit
 pub fn[H, T, P, E] FrameWork::streams(Self, @signal.Scope, Int32, (H) -> Unit, (Int32, @streams.Update[T, P, E]) -> Unit) -> ScopedStreams[H, T, P, E]?
 pub fn[H, M] FrameWork::tasks(Self, @signal.Scope, Int32, (H) -> Unit, (Int32, @task.TaskUpdate[M]) -> Unit, read? : (H) -> @task.TaskUpdate[M]?) -> ScopedTasks[H, M]?
 pub impl @signal.FrameWorkPort for FrameWork

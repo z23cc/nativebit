@@ -448,9 +448,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
   // Teardown that happened while the gate was shut comes first: the frame has
   // to be staged from a tree with no nodes awaiting removal.
   self.graph.drain_deferred() |> ignore
-  guard self.root is Some(_) && !self.root_scope.is_disposed() else {
-    return NoRoot
-  }
+  guard self.has_live_root() else { return NoRoot }
   if self.text_fields > 0 {
     self.input_shaper = Some(shaper as &@engine.TextLayoutPort)
   }

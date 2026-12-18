@@ -31,6 +31,7 @@ ROOTS = (
     "engine",
     "element",
     "host",
+    "host/dialog_codec",
     "task",
     "signal",
     "signal_work",

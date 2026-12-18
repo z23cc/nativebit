@@ -96,7 +96,7 @@ pub let dialog_spec_version : UInt32
 
 pub fn[Msg] div() -> Element[Msg]
 
-pub fn encode_file_dialog_spec(FileDialogSpec) -> FixedArray[Byte]
+pub fn encode_file_dialog_spec(@host.FileDialogSpec) -> FixedArray[Byte]
 
 pub fn encode_menu_snapshot(MenuSnapshot) -> FixedArray[Byte] raise MenuCodecError
 
@@ -369,23 +369,6 @@ pub(all) enum CommandResult {
   Backpressured
 }
 
-pub struct DeterministicDialogPort {
-  // private fields
-}
-pub fn DeterministicDialogPort::active_request_for_window(Self, UInt32) -> UInt64?
-pub fn DeterministicDialogPort::begin_file_dialog(Self, UInt32, FileDialogKind, FileDialogSpec) -> Result[UInt64, String]
-pub fn DeterministicDialogPort::cancel_file_dialog(Self, UInt64) -> Bool
-pub fn DeterministicDialogPort::complete_cancelled(Self, UInt64) -> Bool
-pub fn DeterministicDialogPort::complete_failed(Self, UInt64, String) -> Bool
-pub fn DeterministicDialogPort::complete_selected(Self, UInt64, Array[String]) -> Bool
-pub fn DeterministicDialogPort::drain_commands(Self) -> Array[@host.HostCommand]
-pub fn DeterministicDialogPort::is_pending(Self, UInt64) -> Bool
-pub fn DeterministicDialogPort::new() -> Self
-pub fn DeterministicDialogPort::on_window_closed(Self, UInt32) -> Bool
-pub fn DeterministicDialogPort::result_of(Self, UInt64) -> @host.DialogResult?
-pub fn DeterministicDialogPort::spec_of(Self, UInt64) -> (FileDialogKind, FileDialogSpec)?
-pub impl DialogPort for DeterministicDialogPort
-
 #derive(Eq, @debug.Debug)
 pub(all) enum DismissReason {
   Cancel
@@ -462,25 +445,6 @@ pub fn[Msg] Element::state_transform(Self[Msg], @engine.StateMask, @engine.Trans
 pub fn[Msg] Element::translate(Self[Msg], Float, Float) -> Self[Msg]
 pub fn[Msg] Element::w(Self[Msg], @engine.Dim) -> Self[Msg]
 pub fn[Msg] Element::w_pt(Self[Msg], Float) -> Self[Msg]
-
-#derive(Eq, @debug.Debug)
-pub(all) enum FileDialogKind {
-  OpenOne
-  OpenMany
-  Save
-}
-pub fn FileDialogKind::to_wire_u32(Self) -> UInt32
-
-#derive(Eq, @debug.Debug)
-pub(all) struct FileDialogSpec {
-  title : String
-  prompt : String
-  default_name : String
-  default_dir : String
-  allowed_extensions : Array[String]
-  can_choose_directories : Bool
-}
-pub fn FileDialogSpec::new(title? : String, prompt? : String, default_name? : String, default_dir? : String, allowed_extensions? : Array[String], can_choose_directories? : Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct FrameDemand {
@@ -825,11 +789,17 @@ pub using @host {type DecodedNbax}
 
 pub using @host {type DecodedNbaxNode}
 
+pub using @host {type DeterministicDialogPort}
+
 pub using @host {type DialogResult}
 
 pub using @host {type DispatchBatch}
 
 pub using @host {type DispatchItem}
+
+pub using @host {type FileDialogKind}
+
+pub using @host {type FileDialogSpec}
 
 pub using @host {type HostCommand}
 
@@ -855,10 +825,8 @@ pub using @task {type TaskUpdate}
 
 pub using @host {trait ClipboardPort}
 
+pub using @host {trait DialogPort}
+
 pub using @host {trait HostOutboundPort}
 
 // Traits
-pub(open) trait DialogPort {
-  fn begin_file_dialog(Self, UInt32, FileDialogKind, FileDialogSpec) -> Result[UInt64, String]
-  fn cancel_file_dialog(Self, UInt64) -> Bool
-}

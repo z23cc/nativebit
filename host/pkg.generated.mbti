@@ -100,6 +100,10 @@ pub fn decode_nbax_v4(FixedArray[Byte]) -> Result[DecodedNbax, String]
 
 pub fn decode_nbax_v5(FixedArray[Byte]) -> Result[DecodedNbax, String]
 
+pub let dialog_spec_magic : UInt32
+
+pub let dialog_spec_version : UInt32
+
 pub fn encode_nbax_v1(AxSnapshot, UInt32, Map[UInt64, String], label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
 
 pub fn encode_nbax_v2(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
@@ -320,6 +324,23 @@ pub(all) struct DecodedNbaxNode {
   row_count : Int32
 }
 
+pub struct DeterministicDialogPort {
+  // private fields
+}
+pub fn DeterministicDialogPort::active_request_for_window(Self, UInt32) -> UInt64?
+pub fn DeterministicDialogPort::begin_file_dialog(Self, UInt32, FileDialogKind, FileDialogSpec) -> Result[UInt64, String]
+pub fn DeterministicDialogPort::cancel_file_dialog(Self, UInt64) -> Bool
+pub fn DeterministicDialogPort::complete_cancelled(Self, UInt64) -> Bool
+pub fn DeterministicDialogPort::complete_failed(Self, UInt64, String) -> Bool
+pub fn DeterministicDialogPort::complete_selected(Self, UInt64, Array[String]) -> Bool
+pub fn DeterministicDialogPort::drain_commands(Self) -> Array[HostCommand]
+pub fn DeterministicDialogPort::is_pending(Self, UInt64) -> Bool
+pub fn DeterministicDialogPort::new() -> Self
+pub fn DeterministicDialogPort::on_window_closed(Self, UInt32) -> Bool
+pub fn DeterministicDialogPort::result_of(Self, UInt64) -> DialogResult?
+pub fn DeterministicDialogPort::spec_of(Self, UInt64) -> (FileDialogKind, FileDialogSpec)?
+pub impl DialogPort for DeterministicDialogPort
+
 #derive(Eq, @debug.Debug)
 pub(all) enum DialogResult {
   Selected(Array[String])
@@ -339,6 +360,25 @@ pub(all) enum DispatchItem {
   Command(HostCommand)
   AxAction(UInt32, AxAction)
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FileDialogKind {
+  OpenOne
+  OpenMany
+  Save
+}
+pub fn FileDialogKind::to_wire_u32(Self) -> UInt32
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FileDialogSpec {
+  title : String
+  prompt : String
+  default_name : String
+  default_dir : String
+  allowed_extensions : Array[String]
+  can_choose_directories : Bool
+}
+pub fn FileDialogSpec::new(title? : String, prompt? : String, default_name? : String, default_dir? : String, allowed_extensions? : Array[String], can_choose_directories? : Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum HostCommand {
@@ -396,6 +436,11 @@ pub impl HostOutboundPort for RecordingHostOutbound
 pub(open) trait ClipboardPort {
   fn get_text(Self) -> String
   fn set_text(Self, String) -> Bool
+}
+
+pub(open) trait DialogPort {
+  fn begin_file_dialog(Self, UInt32, FileDialogKind, FileDialogSpec) -> Result[UInt64, String]
+  fn cancel_file_dialog(Self, UInt64) -> Bool
 }
 
 pub(open) trait HostOutboundPort {

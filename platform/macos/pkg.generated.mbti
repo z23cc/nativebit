@@ -62,7 +62,7 @@ pub struct AppContext {
 pub fn AppContext::ack_barrier(Self, UInt64) -> Unit
 pub fn AppContext::active_display_links(Self) -> Int32
 pub fn AppContext::atlas_evictions(Self) -> UInt32
-pub fn AppContext::begin_file_dialog(Self, NativeWindow, @element.FileDialogKind, @element.FileDialogSpec) -> UInt64 raise HostError
+pub fn AppContext::begin_file_dialog(Self, NativeWindow, @host.FileDialogKind, @host.FileDialogSpec) -> UInt64 raise HostError
 pub fn AppContext::bump_font_epoch(Self) -> UInt32
 pub fn AppContext::bump_icon_epoch(Self) -> UInt32
 pub fn AppContext::cancel_file_dialog(Self, UInt64) -> Bool

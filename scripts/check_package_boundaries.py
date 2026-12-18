@@ -213,12 +213,19 @@ host_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine"}
 if host_imports - host_allowed:
     sys.exit(f"host/moon.pkg imports {sorted(host_imports)} violate whitelist {sorted(host_allowed)}")
 
+# The file dialog wire codec: the host types plus UTF-8, nothing else.
+dialog_codec_imports = extract_imports("host/dialog_codec/moon.pkg")
+dialog_codec_allowed = {"z23cc/nativebit/host", "moonbitlang/core/encoding/utf8"}
+if not dialog_codec_imports or (dialog_codec_imports - dialog_codec_allowed):
+    sys.exit(f"host/dialog_codec/moon.pkg imports {sorted(dialog_codec_imports)} violate whitelist {sorted(dialog_codec_allowed)}")
+
 task_imports = extract_imports("task/moon.pkg")
 if task_imports:
     sys.exit(f"task/moon.pkg must have no imports, found {sorted(task_imports)}")
 
 for path in ("base/moon.pkg", "headless/moon.pkg", "signal/moon.pkg", "signal_work/moon.pkg", "runtime_abi/moon.pkg",
-             "signal_host/moon.pkg", "examples/signal_min/moon.pkg", "host/moon.pkg", "task/moon.pkg"):
+             "signal_host/moon.pkg", "examples/signal_min/moon.pkg", "host/moon.pkg", "host/dialog_codec/moon.pkg",
+             "task/moon.pkg"):
     cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
     if re.search(r'(^|[\s{,"])supported_targets([\s":=}]|$)', cleaned):
         sys.exit(f"FORBIDDEN supported_targets restriction in {path} (must compile on all 4 targets)")
@@ -374,6 +381,7 @@ print("Package guardrails PASS:", {
     "signal_host": sorted(signal_host_imports),
     "element_free_signal_roots": list(SIGNAL_ROOTS),
     "host": sorted(host_imports),
+    "host/dialog_codec": sorted(dialog_codec_imports),
     "task": sorted(task_imports),
     "base_prod_files": len(base_prod_files),
 })

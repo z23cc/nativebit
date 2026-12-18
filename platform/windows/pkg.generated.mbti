@@ -3,12 +3,13 @@ package "z23cc/nativebit/platform/windows"
 
 import {
   "z23cc/nativebit/element",
+  "z23cc/nativebit/host",
   "z23cc/nativebit/platform/desktop",
   "z23cc/nativebit/platform/windows/core",
 }
 
 // Values
-pub fn begin_file_dialog(@core.AppContext, @core.NativeWindow, @element.FileDialogKind, @element.FileDialogSpec) -> UInt64 raise @core.HostError
+pub fn begin_file_dialog(@core.AppContext, @core.NativeWindow, @host.FileDialogKind, @host.FileDialogSpec) -> UInt64 raise @core.HostError
 
 pub fn clipboard_get_text() -> String
 
@@ -50,7 +51,7 @@ pub struct WinDialogPort {
 pub fn WinDialogPort::new(@core.AppContext) -> Self
 pub fn WinDialogPort::register(Self, @core.NativeWindow) -> Unit
 pub fn WinDialogPort::unregister(Self, UInt32) -> Unit
-pub impl @element.DialogPort for WinDialogPort
+pub impl @host.DialogPort for WinDialogPort
 
 pub struct WindowAxSync {
   // private fields

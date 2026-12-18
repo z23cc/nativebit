@@ -88,9 +88,12 @@ priv struct LayerInst {
 
 ///|
 /// A declaration: lives as long as its owner, and may open and close many times. The
-/// controller holds only live declarations: the owner's cleanup retires its row.
+/// controller holds only live declarations. Its effect and its teardown live in `decl`, a
+/// child of the owner, so whichever ends first — the owner, or the whole stack when the
+/// root is replaced — takes both with it and leaves nothing registered on the other.
 priv struct LayerRow {
   owner : Scope
+  decl : Scope
   spec : LayerSpec
   build : (Scope, NodeHandle) -> Unit
   on_dismiss : ((DismissReason) -> Unit)?
@@ -108,10 +111,11 @@ priv struct LayerCtl {
   driver : SceneDriver
   root : NodeHandle
   main : NodeHandle
-  /// Parent of every instance scope. Instances hang here rather than under their owner
+  /// Owns everything the stack itself holds: the stack root and `main` nodes, the tooltip
+  /// signal and every instance scope. Instances hang here rather than under their owner
   /// because `Scope::dispose` tears children down before it runs the owner's cleanups:
   /// under the owner, the focused node and its restore record would be gone before
-  /// `retire` could take the handoff snapshot.
+  /// `retire` could take the handoff snapshot. `detach` disposes it whole.
   scope : Scope
   rows : Array[LayerRow]
   mut dirty : Bool
@@ -154,6 +158,8 @@ priv trait LayerHooks {
   fn sync_tooltip(Self) -> Unit
   /// Another root replaces the stack root.
   fn detach(Self) -> Unit
+  /// Whether `detach` would dispose this scope: it lies in the stack's own scope.
+  fn holds(Self, Scope) -> Bool
   /// Whether Tab may move focus: its candidate, if any, passes both sides of R3.
   fn tab_ok(Self, Bool, Float, Float) -> Bool
 }
@@ -182,7 +188,7 @@ pub fn SceneDriver::mount_layered_root(
     self.layer_ctl is None else {
     return None
   }
-  let scope = self.root_scope
+  let scope = self.root_scope.child()
   let stack = NodeHandle::box(
     scope,
     self.scene,
@@ -195,7 +201,10 @@ pub fn SceneDriver::mount_layered_root(
     overflow: Clip,
   })
   main.lock_clip()
-  guard stack.append(main) else { return None }
+  guard stack.append(main) else {
+    scope.dispose()
+    return None
+  }
   self.scene.set_root_node(stack.id()) |> ignore
   if focus_scope_flags != 0U {
     self.scene.set_focus_scope(main.id(), focus_scope_flags) |> ignore
@@ -204,7 +213,7 @@ pub fn SceneDriver::mount_layered_root(
     driver: self,
     root: stack,
     main,
-    scope: scope.child(),
+    scope,
     rows: [],
     dirty: true,
     handoff_open: false,
@@ -276,8 +285,10 @@ fn LayerCtl::add_row(
     !self.rows.iter().any(r => r.spec.key == spec.key) else {
     return false
   }
+  let decl = owner.child()
   let row : LayerRow = {
     owner,
+    decl,
     spec,
     build,
     on_dismiss,
@@ -289,8 +300,8 @@ fn LayerCtl::add_row(
     live: true,
   }
   self.rows.push(row)
-  owner.on_cleanup(() => self.retire(row))
-  owner.effect(() => {
+  decl.on_cleanup(() => self.retire(row))
+  decl.effect(() => {
     let w = when()
     let o = match offset {
       Some(f) => f()
@@ -327,7 +338,8 @@ fn LayerCtl::release(self : LayerCtl, r : LayerRow) -> Unit {
 
 ///|
 /// The one teardown of a declaration: release its instance, then drop the row and with it
-/// the owner, build and callbacks it holds. Runs from the owner's cleanup.
+/// the owner, build and callbacks it holds. Runs from the cleanup of the row's `decl`
+/// scope, which the owner's disposal reaches.
 fn LayerCtl::retire(self : LayerCtl, r : LayerRow) -> Unit {
   guard r.live else { return }
   r.live = false
@@ -339,8 +351,12 @@ fn LayerCtl::retire(self : LayerCtl, r : LayerRow) -> Unit {
 }
 
 ///|
-/// Takes the controller off the driver when another root replaces the stack root. Every
-/// instance is released without callbacks; afterwards `show_layer` refuses.
+/// Takes the controller off the driver when another root replaces the stack root: the
+/// whole-stack `retire`, without callbacks or a handoff snapshot. Each declaration's
+/// effect and teardown go with its `decl` scope, unhooking it from its owner, and the
+/// stack's own scope takes the instances, the stack root, `main` and the tooltip signal.
+/// Nothing stays registered on a long-lived owner or on the driver's root scope.
+/// Afterwards `show_layer` refuses.
 impl LayerHooks for LayerCtl with fn detach(self) {
   let d = self.driver
   // Releasing an instance can dispose the owner of another row: retire nothing twice.
@@ -350,6 +366,7 @@ impl LayerHooks for LayerCtl with fn detach(self) {
     r.live = false
   }
   for r in rows {
+    r.decl.dispose()
     if r.inst is Some(i) {
       r.inst = None
       i.scope.dispose()
@@ -360,6 +377,16 @@ impl LayerHooks for LayerCtl with fn detach(self) {
   self.scope.dispose()
   d.layers = None
   d.layer_ctl = None
+}
+
+///|
+impl LayerHooks for LayerCtl with fn holds(self, scope) {
+  for cursor = Some(scope); cursor is Some(s); cursor = s.parent {
+    if physical_equal(s, self.scope) {
+      return true
+    }
+  }
+  false
 }
 
 ///|

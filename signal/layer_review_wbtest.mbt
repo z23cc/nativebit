@@ -33,3 +33,43 @@ test "R09: remounting a page that declares a tooltip keeps the controller bounde
   }
   assert_eq(registered.val, 100)
 }
+
+///|
+/// D1a review rev-2 N01: the stack's own nodes and signal go with the stack.
+test "N01: remounting the layered root leaves no cleanup on the driver's root scope" {
+  let d = SceneDriver::new(Graph::new())
+  let s = d.root_scope()
+  let show = s.signal(true)
+  let reads = Ref(0)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let mut first = -1
+  for i in 1..<=100 {
+    assert_true(d.mount_layered_root(1UL) is Some(_))
+    let page = s.child()
+    assert_true(
+      d.show_layer(
+        page,
+        () => {
+          reads.val += 1
+          show.get()
+        },
+        LayerSpec::new(20UL),
+        (_, _) => (),
+      ),
+    )
+    d.frame(shaper) |> ignore
+    let app = s.child()
+    assert_true(d.mount_root_in(app, 2UL) is Some(_))
+    page.dispose()
+    d.frame(shaper) |> ignore
+    app.dispose()
+    assert_eq(s.graph().live_subscriptions(), 0)
+    if i == 1 {
+      first = s.cleanups.length()
+    }
+    assert_eq(s.cleanups.length(), first)
+  }
+  reads.val = 0
+  d.invoke_app(() => show.set(false))
+  assert_eq(reads.val, 0)
+}

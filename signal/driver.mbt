@@ -371,6 +371,9 @@ pub fn SceneDriver::mount_root_in(
   guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
     return None
   }
+  // The new root may not belong to the layer stack it replaces: detaching would take it
+  // down with the stack. Refused before anything changes.
+  guard !(self.layers is Some(l) && l.holds(owner)) else { return None }
   self.detach_layers()
   let node = NodeHandle::box(owner, self.scene, key, layout={
     ..layout,

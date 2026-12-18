@@ -456,3 +456,73 @@ test "R08: the hover an Accepted frame restores after a modal closes shows the t
   lframe(d) |> ignore
   assert_true(d.scene().find_by_key(0x11UL).is_present())
 }
+
+///|
+test "N01: switching between a layered root and app roots keeps the graph flat" {
+  let d = @signal.SceneDriver::new(@signal.Graph::new())
+  let s = d.root_scope()
+  let show = s.signal(true)
+  let reads = Ref(0)
+  let mut first = (-1, -1)
+  for i in 1..<=100 {
+    assert_true(d.mount_layered_root(1UL) is Some(_))
+    assert_true(
+      d.show_layer(
+        s,
+        () => {
+          reads.val += 1
+          show.get()
+        },
+        @signal.LayerSpec::new(20UL, modal=true),
+        (sc, p) => lbtn(d, sc, p, 21UL, 1) |> ignore,
+      ),
+    )
+    lframe(d) |> ignore
+    let app = s.child()
+    assert_true(d.mount_root_in(app, 2UL) is Some(_))
+    lframe(d) |> ignore
+    app.dispose()
+    assert_true(d.root() is None)
+    let now = (s.graph().live_subscriptions(), s.graph().live_scopes())
+    if i == 1 {
+      first = now
+    }
+    assert_eq(now, first)
+  }
+  reads.val = 0
+  d.invoke_app(() => show.set(false))
+  assert_eq(reads.val, 0)
+}
+
+///|
+test "N02: a new root owned inside the layer stack is refused and the stack stays" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  let page : Ref[@signal.Scope?] = Ref(None)
+  assert_true(
+    d.dialog(
+      s,
+      () => true,
+      11UL,
+      "Open page",
+      (sc, _) => page.val = Some(sc.child()),
+      (_, _) => (),
+      _ => (),
+    ),
+  )
+  lframe(d) |> ignore
+  let owner = page.val.unwrap()
+  assert_true(d.owns_scope(owner))
+  let dialog = d.scene().find_by_key(11UL)
+  assert_true(d.mount_root_in(owner, 12UL) is None)
+  assert_false(owner.is_disposed())
+  assert_true(main.is_alive())
+  assert_true(d.root() is Some(r) && physical_equal(r, main))
+  assert_eq(d.scene().find_by_key(11UL), dialog)
+  lframe(d) |> ignore
+  assert_true(d.scene().find_by_key(11UL).is_present())
+  assert_true(d.scene().has_layer_stack())
+  // A root owned outside the stack still replaces it.
+  assert_true(d.mount_root_in(s.child(), 13UL) is Some(_))
+  assert_false(d.scene().has_layer_stack())
+}

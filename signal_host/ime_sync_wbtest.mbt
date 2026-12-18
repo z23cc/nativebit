@@ -385,6 +385,20 @@ test "an explicit replacement the policy refuses leaves committed text alone" {
     ]),
     ("62345", "", 0, true, true),
   )
+  // A composition elsewhere ends, but the refused text deletes no committed text.
+  assert_eq(
+    explicit_replacement(digits, initial="12", marked="34", marked_at=2, [
+      InsertText(0, 1, "x"),
+    ]),
+    ("1234", "", 1, true, true),
+  )
+  // Over the composition's tail and committed text, only the composition's part goes.
+  assert_eq(
+    explicit_replacement(digits, initial="2", marked="1234", [
+      InsertText(3, 2, "x"),
+    ]),
+    ("1232", "", 1, true, true),
+  )
 }
 
 ///|

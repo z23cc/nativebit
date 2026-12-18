@@ -444,9 +444,10 @@ fn TextBuffer::install(self : TextBuffer, next : @engine.TextEditState) -> Bool 
 /// What becomes committed text passes the policy in one pass, in shown order:
 /// the old composition before the range, the new text, the old composition
 /// after it. Committed text outside the range stays as it is and takes its
-/// share of the budget first; a composition is never filtered. Input the
-/// policy refuses entirely changes nothing, unless a composition ends or an
-/// explicit range is deleted with no text.
+/// share of the budget first; a composition is never filtered. Text the policy
+/// refuses entirely, rather than a pass already stopped before it, replaces only
+/// the composition's part of the range, so it deletes no committed text; an
+/// explicit range with no text deletes it.
 fn TextBuffer::edit(
   self : TextBuffer,
   start : Int32,
@@ -458,9 +459,76 @@ fn TextBuffer::edit(
   clauses : Array[@engine.MarkedClause],
 ) -> Bool {
   let st = self.state
+  let (s, e) = st.replacement_range(start, len)
+  let typed = if mark || self.multiline {
+    text
+  } else {
+    @engine.sanitize_single_line(text)
+  }
+  let mut plan = self.plan(s, e, typed, mark)
+  if !mark && !typed.is_empty() && plan.kept.is_empty() && !plan.cut {
+    let (lo, hi) = if st.has_marked() {
+      (s.max(st.marked_start), e.min(st.marked_start + st.marked_len))
+    } else {
+      (s, s)
+    }
+    plan = if lo < hi {
+      self.plan(lo, hi, typed, mark)
+    } else {
+      self.plan(s, s, typed, mark)
+    }
+  }
+  self.rejected = self.rejected + plan.rejected
+  if !mark &&
+    plan.kept.is_empty() &&
+    !st.has_marked() &&
+    (start < 0 || !text.is_empty()) {
+    return false
+  }
+  let base = @engine.TextEditState::new(text=plan.text)
+  self.install(
+    if mark {
+      base.apply_set_marked_text(
+        plan.at,
+        0,
+        sel_start,
+        sel_len,
+        plan.kept,
+        clauses,
+        multiline=self.multiline,
+      )
+    } else {
+      base.apply_insert_text(plan.at, 0, plan.kept, multiline=self.multiline)
+    },
+  )
+}
+
+///|
+/// The outcome of one policy pass over an edit.
+priv struct EditPlan {
+  /// The new committed text, without the new text.
+  text : String
+  /// Where the new text goes in `text`.
+  at : Int32
+  /// The new text as admitted, or the new composition verbatim.
+  kept : String
+  /// The pass stopped before it reached the new text.
+  cut : Bool
+  rejected : Int32
+}
+
+///|
+/// Runs the pass for replacing `[s, e)` of the shown text with `typed`.
+fn TextBuffer::plan(
+  self : TextBuffer,
+  s : Int32,
+  e : Int32,
+  typed : String,
+  mark : Bool,
+) -> EditPlan {
+  let st = self.state
   let shown = st.text
   let n = utf16_len(shown)
-  let (s, e) = st.replacement_range(start, len)
   let (ms, me) = if st.has_marked() {
     (st.marked_start, st.marked_start + st.marked_len)
   } else {
@@ -478,46 +546,22 @@ fn TextBuffer::edit(
     multiline=self.multiline,
   )
   let before = pass.take(shown.unsafe_substring(start=a0, end=a1))
-  let kept = if mark {
-    text
-  } else if self.multiline {
-    pass.take(text)
-  } else {
-    pass.take(@engine.sanitize_single_line(text))
-  }
+  let cut = pass.stopped
+  let kept = if mark { typed } else { pass.take(typed) }
   let after = pass.take(shown.unsafe_substring(start=b0, end=b1))
-  self.rejected = self.rejected + pass.rejected
-  if !mark &&
-    kept.is_empty() &&
-    !st.has_marked() &&
-    (start < 0 || !text.is_empty()) {
-    return false
-  }
   let head = shown.unsafe_substring(start=0, end=a0) +
     before +
     shown.unsafe_substring(start=a1, end=s)
-  let base = @engine.TextEditState::new(
-    text=head +
-      shown.unsafe_substring(start=e, end=b0) +
-      after +
-      shown.unsafe_substring(start=b1, end=n),
-  )
-  let at = utf16_len(head)
-  self.install(
-    if mark {
-      base.apply_set_marked_text(
-        at,
-        0,
-        sel_start,
-        sel_len,
-        kept,
-        clauses,
-        multiline=self.multiline,
-      )
-    } else {
-      base.apply_insert_text(at, 0, kept, multiline=self.multiline)
-    },
-  )
+  {
+    text: head +
+    shown.unsafe_substring(start=e, end=b0) +
+    after +
+    shown.unsafe_substring(start=b1, end=n),
+    at: utf16_len(head),
+    kept,
+    cut,
+    rejected: pass.rejected,
+  }
 }
 
 ///|

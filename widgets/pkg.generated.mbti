@@ -9,6 +9,14 @@ import {
 }
 
 // Values
+pub fn data_grid_column_widths(Array[DataGridColumn], Float) -> Array[Float]
+
+pub fn data_grid_header_key(UInt64, UInt64) -> UInt64
+
+pub fn data_grid_list_key(UInt64) -> UInt64
+
+pub fn data_grid_update(DataGridModel, DataGridEvent, Int32, (Int32) -> UInt64) -> (DataGridModel, DataGridOutcome)
+
 pub fn focus_scope(@signal.NodeHandle, trap? : Bool, restore? : Bool, autofocus? : Bool) -> Unit
 
 pub fn mix_color(@nativebit.Color, @nativebit.Color, Int32) -> @nativebit.Color
@@ -64,6 +72,56 @@ pub(all) enum ControlVariant {
   Outline
   Solid
   Ghost
+}
+
+pub struct DataGrid {
+  root : @signal.NodeHandle
+  header : @signal.NodeHandle
+  body : @signal.VirtualListHandle
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DataGridColumn {
+  id : UInt64
+  title : String
+  width_pt : Float
+  sortable : Bool
+}
+pub fn DataGridColumn::new(UInt64, String, width_pt? : Float, sortable? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DataGridEvent {
+  SetActive(Int32)
+  Activate(Int32)
+  Click(UInt64, Int32)
+  ToggleSort(UInt64)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DataGridModel {
+  active_key : UInt64?
+  selected_key : UInt64?
+  sort : DataGridSort?
+}
+pub fn DataGridModel::new(active_key? : UInt64?, selected_key? : UInt64?, sort? : DataGridSort?) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DataGridOutcome {
+  Idle
+  Activated(UInt64, Int32)
+  SortChanged(DataGridSort)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DataGridSort {
+  column : UInt64
+  dir : DataGridSortDir
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DataGridSortDir {
+  Ascending
+  Descending
 }
 
 #derive(Eq, @debug.Debug)
@@ -257,9 +315,11 @@ pub struct Ui {
 pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, overscan? : Int32, stride? : Int32) -> DataGrid
+pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
-pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, enabled? : () -> Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
+pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, accept_row? : (Int32) -> Bool, enabled? : () -> Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? : Metrics) -> Self
 pub fn Ui::new_box(Self, @signal.Scope, UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::next_key(Self) -> UInt64

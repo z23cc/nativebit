@@ -1,0 +1,471 @@
+///|
+/// Controlled multi-column data grid over the fixed-height virtual list.
+///
+/// - Rows are identified by an app-supplied stable key (`row_key`), so the active row, the
+///   selection and the keyboard cursor survive re-sorting, filtering and appends.
+/// - Sorting is controlled: a sortable header toggles through `data_grid_update` and reports
+///   `on_sort`; the app re-orders its own data.
+/// - AX: the body is the inferred `List`, rows are `Row` (with absolute `row_index`), sortable
+///   headers are `Button`s whose label carries the sort state, cells are `StaticText`.
+/// - Keyboard: Up/Down/PageUp/PageDown move the active row and Return/Space activates it;
+///   Tab reaches the sortable headers, then the body.
+
+///|
+#derive(Eq, Debug)
+pub(all) enum DataGridSortDir {
+  Ascending
+  Descending
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct DataGridSort {
+  column : UInt64
+  dir : DataGridSortDir
+}
+
+///|
+/// One grid column. `id` is a stable, app-chosen identifier (used for sorting and node keys).
+/// `width_pt > 0` is a fixed width; `width_pt <= 0` shares the width left over by the fixed
+/// columns equally with the other flexible columns.
+#derive(Eq, Debug)
+pub(all) struct DataGridColumn {
+  id : UInt64
+  title : String
+  width_pt : Float
+  sortable : Bool
+}
+
+///|
+pub fn DataGridColumn::new(
+  id : UInt64,
+  title : String,
+  width_pt~ : Float = 0.0,
+  sortable~ : Bool = false,
+) -> DataGridColumn {
+  { id, title, width_pt, sortable, }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct DataGridModel {
+  active_key : UInt64?
+  selected_key : UInt64?
+  sort : DataGridSort?
+}
+
+///|
+pub fn DataGridModel::new(
+  active_key~ : UInt64? = None,
+  selected_key~ : UInt64? = None,
+  sort~ : DataGridSort? = None,
+) -> DataGridModel {
+  { active_key, selected_key, sort, }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum DataGridEvent {
+  /// Display row index of the new keyboard cursor.
+  SetActive(Int32)
+  /// Display row index activated with Return/Enter.
+  Activate(Int32)
+  /// Pointer click on `(row_key, display_row)` as rendered at press time. The runtime captures
+  /// the click message on pointer-down, so a re-sort before release must not retarget it.
+  Click(UInt64, Int32)
+  /// Header click / Return / Space on a sortable column.
+  ToggleSort(UInt64)
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum DataGridOutcome {
+  Idle
+  /// `(row_key, display_row)` of the activated row; it is now active and selected.
+  Activated(UInt64, Int32)
+  /// The app must re-order its rows to match; keyed selection is preserved.
+  SortChanged(DataGridSort)
+}
+
+///|
+/// Pure update. `row_key(i)` maps a display index in `[0, total_rows)` to its stable key.
+/// A new sort column starts `Ascending`; toggling the current column flips the direction.
+pub fn data_grid_update(
+  model : DataGridModel,
+  ev : DataGridEvent,
+  total_rows : Int32,
+  row_key : (Int32) -> UInt64,
+) -> (DataGridModel, DataGridOutcome) {
+  let safe_total = if total_rows > 0 { total_rows } else { 0 }
+  match ev {
+    SetActive(row) => {
+      let active_key = if safe_total == 0 {
+        None
+      } else {
+        Some(row_key(row.clamp(min=0, max=safe_total - 1)))
+      }
+      ({ ..model, active_key, }, Idle)
+    }
+    Activate(row) =>
+      if row >= 0 && row < safe_total {
+        let k = row_key(row)
+        (
+          { ..model, active_key: Some(k), selected_key: Some(k), },
+          Activated(k, row),
+        )
+      } else {
+        (model, Idle)
+      }
+    Click(k, row) =>
+      if row >= 0 && row < safe_total && row_key(row) == k {
+        (
+          { ..model, active_key: Some(k), selected_key: Some(k), },
+          Activated(k, row),
+        )
+      } else {
+        (model, Idle)
+      }
+    ToggleSort(column) => {
+      let dir : DataGridSortDir = match model.sort {
+        Some({ column: c, dir: Ascending, }) if c == column => Descending
+        _ => Ascending
+      }
+      let sort = { column, dir, }
+      ({ ..model, sort: Some(sort), }, SortChanged(sort))
+    }
+  }
+}
+
+///|
+/// Resolved fixed widths per column for a grid of `width_pt` (see `DataGridColumn`).
+pub fn data_grid_column_widths(
+  columns : Array[DataGridColumn],
+  width_pt : Float,
+) -> Array[Float] {
+  let mut fixed : Float = 0.0
+  let mut flex_count = 0
+  for c in columns {
+    if c.width_pt > 0.0 {
+      fixed = fixed + c.width_pt
+    } else {
+      flex_count = flex_count + 1
+    }
+  }
+  let rest = width_pt - fixed
+  let flex_w : Float = if flex_count > 0 && rest > 0.0 {
+    rest / Float::from_int(flex_count)
+  } else {
+    0.0
+  }
+  columns.map(fn(c) { if c.width_pt > 0.0 { c.width_pt } else { flex_w } })
+}
+
+///|
+fn data_grid_mix(a : UInt64, b : UInt64) -> UInt64 {
+  let mut h = (a ^ 0x9E3779B97F4A7C15UL) + (b + 1UL) * 0xBF58476D1CE4E5B9UL
+  h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9UL
+  h = (h ^ (h >> 27)) * 0x94D049BB133111EBUL
+  h = h ^ (h >> 31)
+  if h == 0UL {
+    1UL
+  } else {
+    h
+  }
+}
+
+///|
+/// Node key of the grid body for a grid keyed `grid_key`.
+pub fn data_grid_list_key(grid_key : UInt64) -> UInt64 {
+  data_grid_mix(grid_key, 0x44474C4953540000UL)
+}
+
+///|
+/// Node key of the header cell for `column_id` in a grid keyed `grid_key`.
+pub fn data_grid_header_key(grid_key : UInt64, column_id : UInt64) -> UInt64 {
+  data_grid_mix(data_grid_mix(grid_key, 0x4447484541440000UL), column_id)
+}
+
+///|
+/// The parts of a grid: `root` holds the header and the body.
+pub struct DataGrid {
+  root : @signal.NodeHandle
+  header : @signal.NodeHandle
+  body : @signal.VirtualListHandle
+}
+
+///|
+fn ignore_activation(_ : UInt64, _ : Int32) -> Unit {
+
+}
+
+///|
+fn ignore_sort(_ : DataGridSort) -> Unit {
+
+}
+
+///|
+/// A single-line, clipped text cell in the grid's row colours.
+pub fn Ui::data_grid_text(
+  self : Ui,
+  sc : @signal.Scope,
+  cell : @signal.NodeHandle,
+  content : () -> String,
+  state : RowState,
+  muted~ : Bool = false,
+) -> @signal.NodeHandle {
+  self.add_text(
+    sc,
+    cell,
+    0UL,
+    content,
+    size=m => m.font_size_pt,
+    color=p => {
+      if (state.selected)() {
+        @nb.Color::rgb(255, 255, 255)
+      } else if muted {
+        p.text_muted
+      } else {
+        p.text_primary
+      }
+    },
+    layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
+  )
+}
+
+///|
+/// `render_cell(scope, cell, row, column, state)` fills one cell box whose width, height and
+/// clipping the grid has set. `index_of` is the inverse of `row_key` (`None` when the key is no
+/// longer shown). A click on a row that moved under the pointer since the press does not
+/// activate the row that took its place.
+pub fn Ui::data_grid(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  columns : Array[DataGridColumn],
+  total : () -> Int32,
+  viewport_h~ : Double,
+  row_key : (Int32) -> UInt64,
+  index_of : (UInt64) -> Int32?,
+  render_cell : (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit,
+  sort : () -> DataGridSort?,
+  on_sort~ : (DataGridSort) -> Unit = ignore_sort,
+  on_activate~ : (UInt64, Int32) -> Unit = ignore_activation,
+  row_label? : (Int32) -> String,
+  width_pt~ : Float = 480.0,
+  overscan~ : Int32 = 8,
+  stride~ : Int32 = 4,
+) -> DataGrid {
+  let widths = data_grid_column_widths(columns, width_pt)
+  let active_key : @signal.Signal[UInt64?] = sc.signal(None)
+  let selected_key : @signal.Signal[UInt64?] = sc.signal(None)
+  let active_idx = sc.signal(-1)
+  let selected_idx = sc.signal(-1)
+  let resolve = (k : UInt64?) => {
+    let n = total()
+    match k {
+      Some(kk) =>
+        match index_of(kk) {
+          Some(i) if i >= 0 && i < n => i
+          _ => -1
+        }
+      None => -1
+    }
+  }
+  // The keyed model drives the indexed list: data that moves under a key moves its index.
+  sc.effect(() => {
+    active_idx.set_if_changed(resolve(active_key.get())) |> ignore
+    selected_idx.set_if_changed(resolve(selected_key.get())) |> ignore
+  })
+  sc.effect(() => {
+    let i = active_idx.get()
+    if i >= 0 {
+      active_key.set_if_changed(Some(sc.graph().untrack(() => row_key(i))))
+      |> ignore
+    }
+  })
+  let root = self.add_box(sc, parent, key)
+  root.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pt(width_pt)),
+    direction: Column,
+    flex_shrink: 0.0,
+  })
+  let header = self.add_box(sc, root, 0UL)
+  header.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pt(width_pt)),
+    direction: Row,
+    flex_shrink: 0.0,
+    // Fixed columns wider than the grid must not paint or hit-test past its edge.
+    overflow: Clip,
+  })
+  header.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      bg: self.palette.get().bg_elevated,
+    })
+  })
+  for i, col in columns {
+    let cell = self.add_box(sc, header, data_grid_header_key(key, col.id))
+    cell.bind_layout(() => {
+      let m = self.metrics.get()
+      {
+        ..@engine.LayoutStyle::default()
+        .with_w(Pt(widths[i]))
+        .with_h(Pt(Float::from_double(m.row_h_pt))),
+        direction: Row,
+        align_items: Center,
+        flex_shrink: 0.0,
+        overflow: Clip,
+        pad_l: m.padding_pt,
+        pad_r: m.padding_pt,
+      }
+    })
+    let dir = () => {
+      match sort() {
+        Some(s) if s.column == col.id => Some(s.dir)
+        _ => None
+      }
+    }
+    let text = self.add_text(
+      sc,
+      cell,
+      0UL,
+      () => {
+        match dir() {
+          Some(Ascending) => col.title + " ↑"
+          Some(Descending) => col.title + " ↓"
+          None => col.title
+        }
+      },
+      size=m => m.label_size_pt,
+      color=p => if dir() is Some(_) { p.text_primary } else { p.text_muted },
+      layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
+    )
+    if col.sortable {
+      let toggle = () => {
+        let model : DataGridModel = {
+          active_key: None,
+          selected_key: None,
+          sort: sort(),
+        }
+        let (_, outcome) = data_grid_update(model, ToggleSort(col.id), 0, _ => {
+          0UL
+        })
+        if outcome is SortChanged(s) {
+          on_sort(s)
+        }
+      }
+      cell.bind_control_flags(() => @engine.ctrl_focusable)
+      cell.bind_style_deltas(() => {
+        let p = self.palette.get()
+        [
+          {
+            mask: @engine.StateMask::focus_visible(),
+            patch: @engine.patch().outline(2.0, p.focus_ring, offset_pt=0.0),
+          },
+          {
+            mask: @engine.StateMask::active(),
+            patch: @engine.patch().bg(p.bg_active),
+          },
+          {
+            mask: @engine.StateMask::hover(),
+            patch: @engine.patch().bg(p.bg_hover),
+          },
+        ]
+      })
+      self.driver.on_action(cell, toggle, keys=() => [(return_chord(), toggle)])
+      |> ignore
+      self.driver.set_ax_role(cell, Some(Button)) |> ignore
+      self.driver.set_ax_hidden(text, true) |> ignore
+      self.bind_ax_label(sc, cell, () => {
+        match dir() {
+          Some(Ascending) => col.title + ", sorted ascending"
+          Some(Descending) => col.title + ", sorted descending"
+          None => col.title
+        }
+      })
+    }
+  }
+  self.divider(sc, root) |> ignore
+  // The row pressed last, with the key it showed then.
+  let pressed : Ref[(Int32, UInt64)?] = Ref(None)
+  let body = self.list(
+    sc,
+    root,
+    data_grid_list_key(key),
+    total,
+    viewport_h~,
+    active=active_idx,
+    selected=selected_idx,
+    (rsc, row, index, state) => {
+      row.bind_layout(() => {
+        ..@engine.LayoutStyle::default().with_h(
+          Pt(Float::from_double(self.metrics.get().row_h_pt)),
+        ),
+        direction: Row,
+        flex_shrink: 0.0,
+      })
+      row.bind_paint(() => {
+        let p = self.palette.get()
+        Some({
+          ..@engine.PaintStyle::default(),
+          bg: if (state.selected)() {
+            p.bg_selected
+          } else if (state.active)() {
+            p.bg_hover
+          } else {
+            p.bg_surface
+          },
+        })
+      })
+      self.driver.on_drag(row, ev => {
+        if ev.phase is Down {
+          pressed.val = Some((index, row_key(index)))
+        }
+      })
+      |> ignore
+      for c in 0..<columns.length() {
+        let cell = self.new_box(rsc, 0UL)
+        cell.bind_layout(() => {
+          ..@engine.LayoutStyle::default().with_w(Pt(widths[c])),
+          direction: Row,
+          align_items: Center,
+          flex_shrink: 0.0,
+          overflow: Clip,
+          pad_l: self.metrics.get().padding_pt,
+          pad_r: self.metrics.get().padding_pt,
+        })
+        row.append(cell) |> ignore
+        render_cell(rsc, cell, index, c, state)
+      }
+      if row_label is Some(f) {
+        rsc.effect(() => self.driver.set_ax_label(row, f(index)) |> ignore)
+      }
+    },
+    on_activate=index => {
+      let k = row_key(index)
+      active_key.set(Some(k))
+      selected_key.set(Some(k))
+      on_activate(k, index)
+    },
+    accept_row=index => {
+      match pressed.val {
+        Some((i, k)) if i == index => {
+          pressed.val = None
+          k == row_key(index)
+        }
+        _ => true
+      }
+    },
+    overscan~,
+    stride~,
+  )
+  // The keyboard cursor follows the active key when the data moves under it.
+  sc.effect(() => {
+    let i = active_idx.get()
+    if i >= 0 && self.driver.list_cursor(body) != i {
+      self.driver.set_list_cursor(body, i)
+    }
+  })
+  { root, header, body, }
+}

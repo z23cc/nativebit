@@ -12,8 +12,8 @@ pub struct RowState {
 ///
 /// `active` is the keyboard cursor and `selected` the chosen row, both owned by the caller. Up and
 /// Down move `active` and scroll it into view; Space, Return or a click on a row sets `selected`,
-/// moves `active` to it and then calls `on_activate`. A focused list shows the focus ring. A
-/// disabled list takes no focus and its rows are neither enabled nor pressable. `active` is the
+/// moves `active` to it and then calls `on_activate`; `accept_row` can turn a row's activation down
+/// before any of that. A focused list shows the focus ring. A disabled list takes no focus and its rows are neither enabled nor pressable. `active` is the
 /// list's cursor itself, as last written by the caller or the keyboard: a row written there is
 /// scrolled into view, and the cursor row is that value held inside the list
 /// (`normalize_list_cursor`), so `-1` means no row.
@@ -28,6 +28,7 @@ pub fn Ui::list(
   selected~ : @signal.Signal[Int32],
   render_row : (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit,
   on_activate? : (Int32) -> Unit,
+  accept_row? : (Int32) -> Bool,
   enabled~ : () -> Bool = always,
   label~ : String = "",
   overscan~ : Int32 = 8,
@@ -38,7 +39,7 @@ pub fn Ui::list(
   let current = () => @signal.normalize_list_cursor(active.get(), total())
   // Choosing a row, by pointer or by Return on the cursor row.
   let pick = (index : Int32) => {
-    if !enabled() {
+    if !enabled() || (accept_row is Some(accept) && !accept(index)) {
       return
     }
     selected.set(index)

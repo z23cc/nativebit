@@ -930,13 +930,14 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
     return L1
   }
   if self.layers is Some(l) {
+    // A host may deliver Cmd+. as a plain chord with no selector.
+    let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
     let cancel = !ev.repeat &&
       (
         ev.selector == @engine.sel_cancel_operation ||
-        (ev.key_code == @engine.vk_escape && ev.mods == 0U)
+        @engine.is_cancel_chord(chord)
       )
-    if cancel &&
-      l.cancel(@engine.normalize_chord(ev.key_code, ev.mods, ev.chars)) {
+    if cancel && l.cancel(chord) {
       self.log.record(L3)
       return L3
     }

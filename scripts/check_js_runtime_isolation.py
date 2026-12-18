@@ -45,6 +45,9 @@ ROOTS = (
     "examples/signal_min",
     "examples/signal_min_mac",
     "examples/signal_min_win",
+    "widgets",
+    "examples/signal_gallery",
+    "examples/signal_gallery_mac",
 )
 
 FORBIDDEN_PREFIX = f"{MODULE}/js_runtime"

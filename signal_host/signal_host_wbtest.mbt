@@ -426,6 +426,7 @@ test "SignalHost routes Ctrl+N with or without the Cocoa moveDown selector" {
     () => ([@engine.chord_char(@engine.mod_ctrl, 'n')], [17U]),
     action=(0, 7),
   )
+  |> ignore
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(mac.step(shaper), 0)
   let rect = driver.scene().abs_rect(first.id()).unwrap()

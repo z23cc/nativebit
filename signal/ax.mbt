@@ -25,6 +25,22 @@ pub(all) enum AxRole {
   Row
   /// Checked.
   CheckBox(Bool)
+  RadioGroup
+  /// Checked.
+  RadioButton(Bool)
+  /// On.
+  Switch(Bool)
+  TabList
+  /// Selected.
+  Tab(Bool)
+  /// Names its tab through `set_ax_owner`; published while that tab is selected.
+  TabPanel
+  /// Expanded.
+  ComboBox(Bool)
+  /// Names its combo box through `set_ax_owner`; published while it is expanded.
+  ListBox
+  /// Selected, active.
+  ListOption(Bool, Bool)
   Status
   /// Error text naming its invalid control (`set_ax_error_message`).
   ErrorMessage
@@ -43,6 +59,15 @@ fn AxRole::code(self : AxRole) -> UInt32 {
     List => 6U
     Row => 7U
     CheckBox(_) => 11U
+    RadioGroup => 12U
+    RadioButton(_) => 13U
+    Switch(_) => 14U
+    TabList => 15U
+    Tab(_) => 16U
+    TabPanel => 17U
+    ComboBox(_) => 18U
+    ListBox => 19U
+    ListOption(_, _) => 20U
     Status => 22U
     ErrorMessage => 24U
     Tooltip => 21U
@@ -60,7 +85,45 @@ fn AxRole::is_passive(self : AxRole) -> Bool {
 /// Controls whose value can be rejected: the invalid bit and an error
 /// message owner are meaningful only on these.
 fn AxRole::allows_invalid(self : AxRole) -> Bool {
-  self is (TextField | TextArea | CheckBox(_))
+  self
+  is (TextField
+  | TextArea
+  | CheckBox(_)
+  | RadioButton(_)
+  | Switch(_)
+  | ComboBox(_))
+}
+
+///|
+/// The state bits a role carries on the wire.
+fn AxRole::state_flags(self : AxRole, enabled : Bool) -> UInt32 {
+  match self {
+    CheckBox(true) | RadioButton(true) | Switch(true) => FLAG_CHECKED
+    Tab(true) => FLAG_SELECTED
+    ComboBox(true) => FLAG_EXPANDED
+    ListOption(selected, active) =>
+      (if selected { FLAG_SELECTED } else { 0U }) |
+      (if active && enabled { FLAG_ACTIVE } else { 0U })
+    _ => 0U
+  }
+}
+
+///|
+/// Roles that publish the focusable bit while enabled (NBAX v3: 11..14, 16, 18).
+fn AxRole::publishes_focusable(self : AxRole) -> Bool {
+  self
+  is (CheckBox(_)
+  | RadioGroup
+  | RadioButton(_)
+  | Switch(_)
+  | Tab(_)
+  | ComboBox(_))
+}
+
+///|
+/// Roles whose `row_index` names the earlier node `set_ax_owner` chose.
+fn AxRole::links_owner(self : AxRole) -> Bool {
+  self is (ErrorMessage | TabPanel | ListBox)
 }
 
 ///|
@@ -68,10 +131,14 @@ fn AxRole::allows_invalid(self : AxRole) -> Bool {
 priv struct AxNote {
   mut role : AxRole?
   mut label : String
+  /// The value of a node that is not a field, a combo box's choice say.
+  mut value : String
   mut invalid : Bool
   /// Engine-packed id of the control an `ErrorMessage` describes, `0` for
   /// none.
   mut owner : UInt64
+  /// Left out of the AX tree, with its subtree, while input still reaches it.
+  mut ax_hidden : Bool
 }
 
 ///|
@@ -129,6 +196,15 @@ const VALUE_MODE_INLINE : UInt32 = 1U
 const FLAG_CHECKED : UInt32 = 64U
 
 ///|
+const FLAG_SELECTED : UInt32 = 128U
+
+///|
+const FLAG_EXPANDED : UInt32 = 256U
+
+///|
+const FLAG_ACTIVE : UInt32 = 1024U
+
+///|
 const FLAG_FOCUSABLE : UInt32 = 512U
 
 ///|
@@ -147,7 +223,14 @@ fn SceneDriver::ax_note(self : SceneDriver, node : NodeHandle) -> AxNote? {
   match self.ax_notes.get(k) {
     Some(n) => Some(n)
     None => {
-      let n : AxNote = { role: None, label: "", invalid: false, owner: 0UL, }
+      let n : AxNote = {
+        role: None,
+        label: "",
+        value: "",
+        invalid: false,
+        owner: 0UL,
+        ax_hidden: false,
+      }
       self.ax_notes[k] = n
       node
       .scope()
@@ -331,7 +414,8 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
     hidden[i] = nd.exiting ||
       nd.inert ||
       (parent_ok && hidden[p]) ||
-      self.hidden.get(pk) == Some(true)
+      self.hidden.get(pk) == Some(true) ||
+      self.ax_notes.get(pk) is Some({ ax_hidden: true, .. })
     // Every child of a list advances the ordinal, hidden ones included, so
     // the rows after them keep their absolute index.
     if parent_ok && (raw[p].control_flags & @engine.ctrl_virtual_list) != 0U {
@@ -434,23 +518,32 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       export_of[i] = parent_export
       continue
     }
-    let enabled = (nd.control_flags & @engine.ctrl_disabled) == 0U
+    // A row is disabled with its list.
+    let enabled = (nd.control_flags & @engine.ctrl_disabled) == 0U &&
+      !(is_row && (raw[p].control_flags & @engine.ctrl_disabled) != 0U)
     let is_focused = focused_pk != 0UL && pk == focused_pk
     let raw_label = if !label_note.is_empty() {
       label_note
     } else {
       match role {
         StaticText => nd.text
-        Button | Row | CheckBox(_) | ErrorMessage | Status =>
-          if nd.kind is Text {
-            nd.text
-          } else {
-            desc_text[i]
-          }
+        Button
+        | Row
+        | CheckBox(_)
+        | RadioButton(_)
+        | Switch(_)
+        | Tab(_)
+        | ListOption(_, _)
+        | ErrorMessage
+        | Status => if nd.kind is Text { nd.text } else { desc_text[i] }
         _ => ""
       }
     }
     let label = raw_label
+    let label_value = match note {
+      Some(n) => n.value
+      None => ""
+    }
     let (value, sel_start, sel_len) = match field {
       Some(Plain(b, _)) => {
         let st = b.state()
@@ -459,7 +552,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       }
       Some(Secret(s, _)) =>
         (self.graph.untrack(() => s.masked_display()), s.caret(), 0)
-      None => ("", 0, 0)
+      None => (label_value, 0, 0)
     }
     let mut flags = 0U
     if enabled {
@@ -475,10 +568,8 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       if enabled && field is Some(_) {
         flags = flags | FLAG_SETTABLE
       }
-      if role is CheckBox(true) {
-        flags = flags | FLAG_CHECKED
-      }
-      if role is CheckBox(_) && enabled && focusable {
+      flags = flags | role.state_flags(enabled)
+      if role.publishes_focusable() && enabled && focusable {
         flags = flags | FLAG_FOCUSABLE
       }
       if role.allows_invalid() && note is Some({ invalid: true, .. }) {
@@ -494,6 +585,18 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
         let ok = owner >= 0 &&
           out[owner].role.allows_invalid() &&
           (out[owner].flags & FLAG_INVALID) != 0U
+        (if ok { owner } else { -1 }, 0)
+      }
+      TabPanel | ListBox => {
+        let owner = match note {
+          Some(n) => exported.get(n.owner).unwrap_or(-1)
+          None => -1
+        }
+        let ok = owner >= 0 &&
+          (
+            (role is TabPanel && out[owner].role is Tab(true)) ||
+            (role is ListBox && out[owner].role is ComboBox(true))
+          )
         (if ok { owner } else { -1 }, 0)
       }
       List => (-1, nd.vl_total_rows)
@@ -569,7 +672,7 @@ fn ax_cap_nodes(
     } else {
       -1
     }
-    let row_index = if old.role is ErrorMessage && old.row_index >= 0 {
+    let row_index = if old.role.links_owner() && old.row_index >= 0 {
       remap[old.row_index]
     } else {
       old.row_index
@@ -618,7 +721,20 @@ pub fn SceneDriver::encode_ax_packet_v5(
   self : SceneDriver,
   rev : UInt32,
 ) -> FixedArray[Byte]? {
-  self.encode_ax_v5(rev).map(packet => packet.0)
+  let packet = self.encode_ax_v5(rev).map(packet => packet.0)
+  // A caller that reads the bytes itself has no refusal to report: its packet is the published one.
+  if packet is Some(_) {
+    self.ax_published()
+  }
+  packet
+}
+
+///|
+/// The ids of the packet last encoded with `encode_ax_publish_packet_v5` become the ones an AX
+/// request may name. Call it when the window took that packet; a refused or throttled one leaves
+/// the previous set in force, because the client still holds the previous tree.
+pub fn SceneDriver::ax_published(self : SceneDriver) -> Unit {
+  self.ax_published_ids = self.ax_staged_ids
 }
 
 ///|
@@ -647,6 +763,11 @@ fn SceneDriver::encode_ax_v5(
     return None
   }
   let n = nodes.length()
+  let ids : Map[UInt64, Bool] = Map([])
+  for node in nodes {
+    ids[node.packed_id] = true
+  }
+  self.ax_staged_ids = ids
   let mut str_truncated = false
   let pool : Array[Byte] = []
   let label_offs = FixedArray::make(n, 0U)

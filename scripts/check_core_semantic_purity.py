@@ -25,6 +25,8 @@ PURE_PACKAGES = (
     "terminal",
     "examples/workbench_app", "examples/gallery_app", "examples/logviewer_app", "examples/explorer_app",
     "examples/signal_min",
+    "widgets",
+    "examples/signal_gallery",
 )
 
 # Bare kVK magic literals that must ONLY appear as named constants in `engine/events.mbt`

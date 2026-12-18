@@ -87,6 +87,11 @@ pub struct Graph {
   /// refused cleanup would leak the node, so it is deferred rather than
   /// dropped. The driver drains this at the top of the next open frame.
   priv deferred : Array[() -> Unit]
+  /// Which binding source holds each node, per scene and by packed node id: `true` for a native
+  /// handler, `false` for a host binding. A node belongs to one source; the other is refused
+  /// (`claim_node`). Scenes number their nodes independently, so an id names a node only together
+  /// with its scene.
+  priv claims : Array[(@engine.Scene, Map[UInt64, Bool])]
 }
 
 ///|
@@ -103,6 +108,41 @@ pub fn Graph::new() -> Graph {
     write_gate_closed: false,
     flushing: false,
     deferred: [],
+    claims: [],
+  }
+}
+
+///|
+/// Gives the node `packed` to the native (`true`) or host (`false`) source and returns whether it
+/// is now theirs. A node already held by the other source is refused, before the caller writes
+/// any slot or registers any effect. The claim ends with `scope`.
+fn Graph::claim_node(
+  self : Graph,
+  scene : @engine.Scene,
+  scope : Scope,
+  packed : UInt64,
+  native : Bool,
+) -> Bool {
+  let claims = match self.claims.search_by(e => physical_equal(e.0, scene)) {
+    Some(i) => self.claims[i].1
+    None => {
+      let m : Map[UInt64, Bool] = Map([])
+      self.claims.push((scene, m))
+      m
+    }
+  }
+  match claims.get(packed) {
+    Some(held) => held == native
+    None => {
+      claims[packed] = native
+      scope.on_cleanup(() => {
+        claims.remove(packed)
+        if claims.is_empty() {
+          self.claims.retain(e => !physical_equal(e.1, claims))
+        }
+      })
+      true
+    }
   }
 }
 

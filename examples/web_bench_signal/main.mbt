@@ -503,6 +503,8 @@ fn make_ax_encoder() -> (@signal.SceneDriver) -> @host.AxEncodedPacket? {
     let packet = scene_driver.encode_ax_publish_packet_v5(next)
     if packet is Some(_) {
       ax_rev.val = next
+      // The web session keeps every packet it is handed.
+      scene_driver.ax_published()
     }
     packet
   }

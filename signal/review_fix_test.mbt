@@ -212,6 +212,7 @@ test "hiding a composing field discards it and blocks typing into it" {
   assert_eq(driver.take_actions(), [DiscardIme(s)])
   assert_eq(driver.push_key(@signal.KeyInput::text("x")), Unhandled)
   assert_false(driver.push_ime_commit("x", session=driver.ime_session()))
+  driver.encode_ax_packet_v5(1U) |> ignore
   assert_false(driver.push_ax_action(3, node.key(), value="x"))
   assert_eq(buf.text(), "")
   assert_true(driver.set_hidden(node, false))
@@ -225,6 +226,7 @@ test "an AX SetValue over a composition discards it and moves the session" {
   assert_true(
     driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
   )
+  driver.encode_ax_packet_v5(1U) |> ignore
   click_node(driver, node)
   let s = driver.ime_session()
   assert_true(driver.push_ime_marked("ni", session=s))
@@ -290,7 +292,7 @@ test "batch-flushed payloads and keymaps are staged, not skipped as unchanged" {
   let payload = scope.signal("old")
   let chord = @engine.chord_char(@engine.mod_meta, 'k')
   let cmd = scope.signal(40U)
-  root.bind_keymap(() => ([chord], [cmd.get()]), action=(0, 92))
+  root.bind_keymap(() => ([chord], [cmd.get()]), action=(0, 92)) |> ignore
   let action = @signal.NodeHandle::text(scope, driver.scene(), 0x80UL, "Go")
   assert_true(root.append(action))
   assert_true(driver.register_action(action, 7, payload=() => payload.get()))

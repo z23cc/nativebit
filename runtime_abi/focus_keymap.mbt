@@ -526,7 +526,7 @@ fn RuntimeHost::hand_back(
   if target.is_present() &&
     scene.is_valid(target) &&
     !self.driver.is_hidden(target) {
-    self.driver.push_ax_action_packed(2, engine_packed(target)) |> ignore
+    self.driver.focus_id(target) |> ignore
   }
 }
 

@@ -217,6 +217,24 @@ fn Scene::slot_pack(self : Scene, slot : Int32) -> UInt64 {
 }
 
 ///|
+/// Whether `id` is a live focus trap, the scope a keyboard walk must not leave.
+pub fn Scene::is_focus_trap(self : Scene, id : StableId) -> Bool {
+  self.is_valid(id) && (self.cold_scope_flags(id.idx) & scope_trap) != 0U
+}
+
+///|
+/// The live focus trap a keyboard walk starts from when focus is not inside it: the last
+/// interactive trap in tree order, or `invalid` when none is active.
+pub fn Scene::active_focus_trap(self : Scene) -> StableId {
+  let slot = self.find_active_trap_slot()
+  if slot < 0 {
+    StableId::invalid()
+  } else {
+    { idx: slot, gen: self.slot_gen[slot], }
+  }
+}
+
+///|
 fn Scene::cold_scope_flags(self : Scene, slot : Int32) -> UInt32 {
   match self.cold {
     Some(c) =>

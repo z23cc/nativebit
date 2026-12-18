@@ -172,11 +172,22 @@ pub struct DispatchLog {
   priv mut l4 : Int32
   priv mut edits : Int32
   priv mut stale_ime : Int32
+  priv mut native_miss : Int32
 }
 
 ///|
 pub fn DispatchLog::new() -> DispatchLog {
-  { l1a: 0, l1: 0, l2: 0, l2_5: 0, l3: 0, l4: 0, edits: 0, stale_ime: 0, }
+  {
+    l1a: 0,
+    l1: 0,
+    l2: 0,
+    l2_5: 0,
+    l3: 0,
+    l4: 0,
+    edits: 0,
+    stale_ime: 0,
+    native_miss: 0,
+  }
 }
 
 ///|
@@ -189,6 +200,7 @@ pub fn DispatchLog::reset(self : DispatchLog) -> Unit {
   self.l4 = 0
   self.edits = 0
   self.stale_ime = 0
+  self.native_miss = 0
 }
 
 ///|
@@ -196,6 +208,13 @@ pub fn DispatchLog::reset(self : DispatchLog) -> Unit {
 /// current one.
 pub fn DispatchLog::stale_ime(self : DispatchLog) -> Int32 {
   self.stale_ime
+}
+
+///|
+/// Native bindings an input found gone and dropped: an entry of the last accepted frame whose
+/// handler has left or whose node is no longer available.
+pub fn DispatchLog::native_miss(self : DispatchLog) -> Int32 {
+  self.native_miss
 }
 
 ///|
@@ -605,6 +624,12 @@ pub fn TextBuffer::selection(self : TextBuffer) -> (Int32, Int32) {
 ///|
 pub fn TextBuffer::is_composing(self : TextBuffer) -> Bool {
   self.state.has_marked()
+}
+
+///|
+/// Whether the buffer takes line breaks.
+pub fn TextBuffer::is_multiline(self : TextBuffer) -> Bool {
+  self.multiline
 }
 
 ///|

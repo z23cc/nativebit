@@ -447,6 +447,7 @@ test "bind_keymap installs an action before publishing each reactive binding" {
     },
     action=(3, 7),
   )
+  |> ignore
   assert_eq(scene.validate_keymap_owners(), [])
   assert_true(driver.frame(shaper) is Staged(1))
   assert_eq(

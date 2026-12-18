@@ -6,7 +6,7 @@ test "a bound chord produces one command with the binding's scope and action" {
   assert_eq(driver.primary_mod(), @engine.mod_ctrl)
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let chord = @engine.chord_char(driver.primary_mod(), 'k')
-  root.bind_keymap(() => ([chord], [42U]), action=(3, 7))
+  root.bind_keymap(() => ([chord], [42U]), action=(3, 7)) |> ignore
   assert_true(
     driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
   )
@@ -155,6 +155,7 @@ test "Cocoa Ctrl+N reaches single-line scoped keymap and remains with multiline 
       () => ([@engine.chord_char(@engine.mod_ctrl, 'n')], [17U]),
       action=(0, 7),
     )
+    |> ignore
     let buf = @signal.TextBuffer::new(scope, initial="abc", multiline~)
     let field = driver.mount_text_field(scope, palette, 3UL, buf).unwrap()
     assert_true(
@@ -217,6 +218,7 @@ test "a secret field roves only for a bound vertical key and otherwise moves its
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let scope = root.scope()
   root.bind_keymap(() => ([@engine.chord_key(0U, @engine.vk_down)], [23U]))
+  |> ignore
   let secret = @signal.SecretBuffer::new(scope)
   let field = driver.mount_secret_field(scope, root, 2UL, secret).unwrap()
   assert_true(

@@ -1572,6 +1572,9 @@ pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(
     self.in_frame = false
     return Frame(HeldForRetry, Some(res))
   }
+  // The bundle flushes against the size this frame draws at.
+  let (cw, ch) = self.driver.viewport()
+  self.driver.set_viewport(viewport_w.unwrap_or(cw), viewport_h.unwrap_or(ch))
   let rc = normalize_rc(self.call_bundle(b => b.flush()))
   if rc != OK {
     return Refused(rc)
@@ -1581,13 +1584,7 @@ pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(
   self.sync_forms()
   let (vw, vh) = self.driver.viewport()
   self.in_frame = true
-  let outcome = self.driver.begin_frame(
-    viewport_w.unwrap_or(vw),
-    viewport_h.unwrap_or(vh),
-    scale,
-    clear_color,
-    shaper,
-  )
+  let outcome = self.driver.begin_frame(vw, vh, scale, clear_color, shaper)
   let res = if outcome is Staged(_) {
     let r = match (submit, self.driver.staged_packet()) {
       (Some(f), Some(bytes)) => f(bytes)

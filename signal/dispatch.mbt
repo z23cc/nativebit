@@ -30,12 +30,22 @@
 let driver_action_scope : Int32 = 0
 
 ///|
+/// Who answers an action: the script host, which gets a `HostAction`, or a closure of the
+/// application (`native_actions.mbt`), which runs in the process.
+#derive(Eq)
+priv enum Source {
+  Host
+  Native
+}
+
+///|
 /// One row of the action table.
 #derive(Eq)
 priv struct ActionEntry {
   action_id : Int32
   payload : String
   node_key : UInt64
+  source : Source
 }
 
 ///|
@@ -89,7 +99,6 @@ priv enum PendingInput {
   ImeCommit(String, UInt32, Int32, Int32)
   ImeUnmark(UInt32)
   Paste(String)
-  Ax(Int32, UInt64, String)
   AxPacked(Int32, UInt64, String)
   /// A driver-delivered completion (a file dialog result), queued like any input.
   Deliver(() -> Unit)
@@ -267,15 +276,40 @@ pub fn SceneDriver::register_action(
     return false
   }
   guard action_id >= 0 else { return false }
-  let id = node.id()
-  let k = pack_id(id)
+  // The host holds the node before any slot or effect is written.
+  guard self.graph.claim_node(
+    self.scene,
+    node.scope(),
+    pack_id(node.id()),
+    false,
+  ) else {
+    return false
+  }
   let node_key = node.key()
-  self.scene.set_action(id, driver_action_scope, action_id) |> ignore
+  self.scene.set_action(node.id(), driver_action_scope, action_id) |> ignore
+  self.watch_action(node, () => {
+    action_id,
+    payload: payload(),
+    node_key,
+    source: Host,
+  })
+  true
+}
+
+///|
+/// Keeps the live action row of `node` equal to `entry()`, read in an effect of the node's scope,
+/// and drops the row with the scope.
+fn SceneDriver::watch_action(
+  self : SceneDriver,
+  node : NodeHandle,
+  entry : () -> ActionEntry,
+) -> Unit {
+  let k = pack_id(node.id())
   let scope = node.scope()
   scope.effect(() => {
-    let entry : ActionEntry = { action_id, payload: payload(), node_key, }
-    if self.live_actions.get(k) != Some(entry) {
-      self.live_actions[k] = entry
+    let e = entry()
+    if self.live_actions.get(k) != Some(e) {
+      self.live_actions[k] = e
       self.live_actions_rev = self.live_actions_rev + 1
     }
   })
@@ -285,7 +319,6 @@ pub fn SceneDriver::register_action(
       self.live_actions_rev = self.live_actions_rev + 1
     }
   })
-  true
 }
 
 ///|
@@ -648,19 +681,54 @@ fn SceneDriver::accepted_entry(
   self : SceneDriver,
   id : @engine.StableId,
 ) -> ActionEntry? {
-  if !id.is_present() ||
-    (
-      self.scene.is_valid(id) &&
-      (self.scene.control_flags_of(id) & @engine.ctrl_disabled) != 0U
-    ) {
+  if !id.is_present() || (self.scene.is_valid(id) && self.control_disabled(id)) {
     return None
   }
   self.accepted_actions.get(pack_id(id))
 }
 
 ///|
-fn SceneDriver::invoke(self : SceneDriver, e : ActionEntry) -> Unit {
-  self.outbox.push(Invoke(e.action_id, e.payload, e.node_key))
+/// Whether `id` refuses input as disabled: its own bit, or for a list row its list's bit.
+fn SceneDriver::control_disabled(
+  self : SceneDriver,
+  id : @engine.StableId,
+) -> Bool {
+  if (self.scene.control_flags_of(id) & @engine.ctrl_disabled) != 0U {
+    return true
+  }
+  let mut list_off = false
+  // The walk visits `id` first, then stops at its parent.
+  self.scene.ax_live_is_hidden(id, p => {
+    let at = engine_unpack(p)
+    if at == id {
+      return false
+    }
+    let f = self.scene.control_flags_of(at)
+    list_off = (f & @engine.ctrl_virtual_list) != 0U &&
+      (f & @engine.ctrl_disabled) != 0U
+    true
+  })
+  |> ignore
+  list_off
+}
+
+///|
+/// Carries out the action `e` of the accepted frame on `id`. A host action is queued as it was
+/// published. A native one runs the handler registered now, and is dropped when there is none: the
+/// frame saw a binding that has since left, which is no reason to ask the host for something else.
+fn SceneDriver::invoke(
+  self : SceneDriver,
+  e : ActionEntry,
+  id : @engine.StableId,
+) -> Unit {
+  match e.source {
+    Host => self.outbox.push(Invoke(e.action_id, e.payload, e.node_key))
+    Native =>
+      match self.native {
+        Some(h) => (h.run_click)(id, None) |> ignore
+        None => ()
+      }
+  }
 }
 
 ///|
@@ -690,9 +758,31 @@ fn SceneDriver::apply_pointer(
   phase : @engine.PointerPhase,
   button : @engine.PointerButton,
 ) -> Unit {
+  // Entry order (input-batch-rules §2.1): the layer stack hook, then outside-press handlers, then
+  // focus and press.
   if self.layers is Some(l) && l.pointer(x, y, phase, button) {
     return
   }
+  if self.focus_hook is Some(h) && button is Primary {
+    if phase is Down && (h.press_outside)(x, y) {
+      self.pressed = 0UL
+    } else {
+      self.apply_pointer_inner(x, y, phase, button)
+    }
+    (h.after_input)()
+  } else {
+    self.apply_pointer_inner(x, y, phase, button)
+  }
+}
+
+///|
+fn SceneDriver::apply_pointer_inner(
+  self : SceneDriver,
+  x : Float,
+  y : Float,
+  phase : @engine.PointerPhase,
+  button : @engine.PointerButton,
+) -> Unit {
   guard button is Primary else { return }
   match phase {
     Down => {
@@ -723,7 +813,7 @@ fn SceneDriver::apply_pointer(
       let hit = self.scene.hit_test_accepted(x, y, require_action=true)
       if hit.is_present() && pack_id(hit) == armed && self.layer_ok(hit) {
         if self.accepted_entry(hit) is Some(e) {
-          self.invoke(e)
+          self.invoke(e, hit)
         }
       }
     }
@@ -915,6 +1005,10 @@ fn SceneDriver::apply_field_selector(
 
 ///|
 fn SceneDriver::dispatch_keymap(self : SceneDriver, ev : KeyInput) -> Bool {
+  // With native bindings in play the chain is walked once, native and host alike.
+  if self.native is Some(h) {
+    return (h.keys_bubble)(ev)
+  }
   let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
   match self.scene.resolve_keymap_dispatch(chord) {
     Command(_, scope, slot, cmd) => {
@@ -932,6 +1026,15 @@ fn SceneDriver::dispatch_keymap(self : SceneDriver, ev : KeyInput) -> Bool {
 
 ///|
 fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
+  let tier = self.apply_key_inner(ev)
+  if self.focus_hook is Some(h) {
+    (h.after_input)()
+  }
+  tier
+}
+
+///|
+fn SceneDriver::apply_key_inner(self : SceneDriver, ev : KeyInput) -> KeyTier {
   let scene = self.scene
   // L0: there must be an accepted frame to arbitrate against, and an IME key
   // must belong to the current IME session. A plain key stamped with an
@@ -982,12 +1085,13 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
   if (up || down) && self.focused_list() is Some(list) {
     self.log.record(L1a)
     let total = list.total_rows()
-    if total > 0 {
-      let k = pack_id(list.id())
-      let cur = self.list_cursor.get(k).unwrap_or(-1)
+    if total > 0 && self.cursor_rec(list) is Some(rec) {
+      let cur = self.graph.untrack(() => rec.row())
       let next = (cur + (if down { 1 } else { -1 })).clamp(min=0, max=total - 1)
-      self.list_cursor[k] = next
-      list.reveal_row(next) |> ignore
+      // The app hears the move through the cursor signal, inside this one batch. It may release
+      // the list or move the cursor again; the reveal reads whatever record is left afterwards.
+      self.invoke_app(() => write_cursor(rec, next))
+      self.apply_reveals() |> ignore
     }
     return L1a
   }
@@ -1049,9 +1153,13 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
     self.sync_ime_owner() |> ignore
     let target = scene.focused_id()
     if target != focus &&
-      (scene.control_flags_of(target) & @engine.ctrl_roving_choice) != 0U &&
-      self.accepted_entry(target) is Some(entry) {
-      self.invoke(entry)
+      (scene.control_flags_of(target) & @engine.ctrl_roving_choice) != 0U {
+      // The selection follows the click the new target has now.
+      if self.native is Some(h) && (h.can_click)(target) {
+        (h.run_click)(target, None) |> ignore
+      } else if self.accepted_entry(target) is Some(entry) {
+        self.invoke(entry, target)
+      }
     }
     self.log.record(L2_5)
     return L2_5
@@ -1067,22 +1175,43 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
   if space || enter {
     match self.focused_list() {
       Some(list) => {
-        let cur = self.list_cursor.get(pack_id(list.id())).unwrap_or(-1)
-        if cur >= 0 &&
+        let cur = self.list_cursor(list)
+        if self.native is Some(h) && (h.has_row)(list.id()) {
+          // The cursor row, whether or not its node is mounted; a held key does not repeat it.
+          if cur >= 0 && cur < list.total_rows() && !ev.repeat {
+            (h.run_row)(list.id(), cur) |> ignore
+          }
+        } else if cur >= 0 &&
           list.row_id(cur) is Some(rid) &&
           self.accepted_entry(rid) is Some(e) {
-          self.invoke(e)
+          self.invoke(e, rid)
         }
         self.log.record(L2_5)
         return L2_5
       }
       None =>
         if space {
-          if self.accepted_entry(self.input_focus()) is Some(e) {
-            self.invoke(e)
+          let focus = self.input_focus()
+          if self.native is Some(h) {
+            // A native key binding on Space on the focused node itself (a select confirming its
+            // active option) takes it before the node's click does.
+            if (h.keys_focused)(ev) {
+              return L3
+            }
+            if (h.can_click)(focus) {
+              if !ev.repeat {
+                (h.run_click)(focus, None) |> ignore
+              }
+              self.log.record(L2_5)
+              return L2_5
+            }
           }
-          self.log.record(L2_5)
-          return L2_5
+          // A focused control without an action leaves Space to its keymap.
+          if self.accepted_entry(focus) is Some(e) {
+            self.invoke(e, focus)
+            self.log.record(L2_5)
+            return L2_5
+          }
         }
     }
   }
@@ -1102,8 +1231,18 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
       self.log.record(L4)
       return L4
     }
+    // A press held on a control is not released onto the node focus moved to.
+    if self.native is Some(_) {
+      self.pressed = 0UL
+    }
+    let from = scene.focused_id()
     scene.apply_tab_in_scope(backwards, self.vw, self.vh) |> ignore
     self.sync_ime_owner() |> ignore
+    if self.focus_hook is Some(h) &&
+      from.is_present() &&
+      scene.focused_id() == from {
+      (h.wrapped)()
+    }
     self.log.record(L4)
     return L4
   }
@@ -1278,21 +1417,18 @@ fn SceneDriver::apply_paste(self : SceneDriver, text : String) -> Bool {
 
 ///|
 /// An assistive-technology request on the node with scene key `node_key`:
-/// `1` press, `2` focus, `3` set value. A press resolves against the accepted
-/// action table, like a click. Nothing in a hidden subtree answers.
+/// `1` press, `2` focus, `3` set value, `4` expand, `5` collapse. The key is resolved to the node
+/// now, so a request that waits for a frame in flight keeps the node it named. Only a node of the
+/// tree the window last took may be named, and nothing in a hidden subtree answers.
 pub fn SceneDriver::push_ax_action(
   self : SceneDriver,
   kind : Int32,
   node_key : UInt64,
   value~ : String = "",
 ) -> Bool {
-  guard self.begin_consume() else {
-    self.pending_input.push(Ax(kind, node_key, value))
-    return true
-  }
-  let result = self.apply_ax(kind, node_key, value)
-  self.end_consume()
-  result
+  let id = self.scene.find_by_key(node_key)
+  guard id.is_present() else { return false }
+  self.push_ax_action_packed(kind, engine_pack(id), value~)
 }
 
 ///|
@@ -1315,13 +1451,24 @@ pub fn SceneDriver::push_ax_action_packed(
 }
 
 ///|
-fn SceneDriver::apply_ax(
-  self : SceneDriver,
-  kind : Int32,
-  node_key : UInt64,
-  value : String,
-) -> Bool {
-  self.apply_ax_id(kind, self.scene.find_by_key(node_key), value)
+/// Moves keyboard focus to `id` on the host's own behalf, as when a closed scope hands it back.
+/// Unlike an AX request it needs no published tree to name the node.
+pub fn SceneDriver::focus_id(self : SceneDriver, id : @engine.StableId) -> Bool {
+  let ok = self.focus_node(id)
+  if self.focus_hook is Some(h) {
+    (h.after_input)()
+  }
+  ok
+}
+
+///|
+/// Whether an AX request may name `id`: it was in the last packet the window took, and no ancestor
+/// has been taken out of the AX tree since (the packet the client holds is older than that).
+fn SceneDriver::ax_reachable(self : SceneDriver, id : @engine.StableId) -> Bool {
+  self.ax_published_ids.contains(engine_pack(id)) &&
+  !self.scene.ax_live_is_hidden(id, p => {
+    self.ax_notes.get(p) is Some({ ax_hidden: true, .. })
+  })
 }
 
 ///|
@@ -1334,21 +1481,49 @@ fn SceneDriver::apply_ax_id(
   guard id.is_present() &&
     self.scene.is_valid(id) &&
     !self.is_hidden(id) &&
-    self.layer_ok(id) else {
+    self.layer_ok(id) &&
+    self.ax_reachable(id) else {
     return false
   }
-  match kind {
-    1 =>
-      match self.accepted_entry(id) {
-        Some(e) => {
-          self.invoke(e)
-          true
+  let ok = match kind {
+    1 => {
+      // Opening a combo box from assistive technology puts focus on it first, in the same step.
+      let before = () => {
+        if self.ax_combo_state(id) is Some(false) {
+          self.focus_node(id) |> ignore
         }
+      }
+      if self.native is Some(h) && (h.can_click)(id) {
+        (h.run_click)(id, Some(before))
+      } else {
+        match self.accepted_entry(id) {
+          Some(e) => {
+            self.invoke(e, id)
+            true
+          }
+          None => false
+        }
+      }
+    }
+    2 => self.focus_node(id)
+    // Expand and collapse name the state they want; the handler makes asking for the state a
+    // control is in a no-op.
+    4 | 5 =>
+      match self.native {
+        Some(h) =>
+          (h.run_expand)(id, kind == 4, () => {
+            if kind == 4 {
+              self.focus_node(id) |> ignore
+            }
+          })
         None => false
       }
-    2 => self.focus_node(id)
     3 =>
       match self.fields.get(pack_id(id)) {
+        // A disabled field is not settable: the packet does not offer it, and a late request
+        // must not edit it either.
+        Some(_) if (self.scene.control_flags_of(id) & @engine.ctrl_disabled) !=
+          0U => false
         Some(f) =>
           self.edit_field(f, fr => {
             match fr {
@@ -1369,6 +1544,12 @@ fn SceneDriver::apply_ax_id(
       }
     _ => false
   }
+  // Press and Expand may move focus too: the blur watch must see every move, so a later Tab
+  // leaving the control is a change it reports.
+  if self.focus_hook is Some(h) {
+    (h.after_input)()
+  }
+  ok
 }
 
 ///|
@@ -1451,4 +1632,16 @@ pub fn SceneDriver::ime_caret_rect(self : SceneDriver) -> (Int32, @nb.Rect)? {
 ///|
 fn unpack_id(packed : UInt64) -> @engine.StableId {
   { idx: (packed >> 32).to_uint().reinterpret_as_int(), gen: packed.to_uint(), }
+}
+
+///|
+/// Whether the node is a combo box, and if so whether it is expanded now.
+fn SceneDriver::ax_combo_state(
+  self : SceneDriver,
+  id : @engine.StableId,
+) -> Bool? {
+  match self.ax_notes.get(engine_pack(id)) {
+    Some({ role: Some(ComboBox(open)), .. }) => Some(open)
+    _ => None
+  }
 }

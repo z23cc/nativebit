@@ -108,6 +108,9 @@ test "R1S133: a stale AX Press on main right after the published modal closed is
   let f = modal_fixture()
   let d = f.d
   assert_true(lframe(d) is Staged(_))
+  // AX may only name a node of a packet the window took: main's button is in this one.
+  d.encode_ax_publish_packet_v5(1U) |> ignore
+  d.ax_published()
   f.open.set(true)
   assert_true(lframe(d) is Staged(_))
   f.open.set(false)
@@ -116,6 +119,8 @@ test "R1S133: a stale AX Press on main right after the published modal closed is
   assert_false(d.push_ax_action_packed(1, pk))
   assert_eq(invoked(d), [])
   assert_true(lframe(d) is Staged(_))
+  d.encode_ax_publish_packet_v5(2U) |> ignore
+  d.ax_published()
   assert_true(d.push_ax_action_packed(1, pk))
   assert_eq(invoked(d), [10])
 }

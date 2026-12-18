@@ -1101,6 +1101,7 @@ pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::accepted_keymap_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_layer_view(Self) -> (Array[(StableId, Int32, UInt32, Int32, Int32)], Int32)
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
+pub fn Scene::active_focus_trap(Self) -> StableId
 pub fn Scene::active_icon_sources(Self) -> Array[(StableId, IconSource)]
 pub fn Scene::active_spring_count(Self) -> Int32
 pub fn Scene::active_surface_refs(Self) -> Array[(StableId, SurfaceRef)]
@@ -1163,6 +1164,7 @@ pub fn Scene::hovered_id(Self) -> StableId
 pub fn Scene::inert_floor(Self) -> Int32
 pub fn Scene::insert_child_before(Self, StableId, StableId, StableId) -> Bool
 pub fn Scene::is_code_text(Self, StableId) -> Bool
+pub fn Scene::is_focus_trap(Self, StableId) -> Bool
 pub fn Scene::is_focus_visible(Self) -> Bool
 pub fn Scene::is_key_duplicated(Self, UInt64) -> Bool
 pub fn Scene::is_mutated_since_accept(Self) -> Bool

@@ -31,6 +31,7 @@ test "focus-keymap: Tab roves once, Right moves inside the toolbar, and Primary+
         [7U],
       )
     })
+    |> ignore
     let toolbar = @signal.NodeHandle::box(root.scope(), scene, 2UL, layout={
       ..@engine.LayoutStyle::default().with_h(Pt(24.0)),
       direction: Row,
@@ -103,6 +104,7 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
       [7U, 8U],
     )
   })
+  |> ignore
   assert_true(driver.frame(shaper) is Staged(_))
   driver.push_pointer(10.0, 10.0, Down)
   driver.push_pointer(10.0, 10.0, Up)
@@ -140,6 +142,7 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
     },
     action=(0, 1),
   )
+  |> ignore
   let buffer = @signal.TextBuffer::new(panel_scope)
   let query = driver
     .mount_text_field(

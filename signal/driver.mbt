@@ -128,9 +128,12 @@ pub struct SceneDriver {
   priv fields : Map[UInt64, FieldRef]
   priv mut text_fields : Int32
   priv mut input_shaper : &@engine.TextLayoutPort?
-  priv list_cursor : Map[UInt64, Int32]
+  /// One cursor record per tracked list, by the list node's packed id (rule D).
+  priv cursors : Map[UInt64, CursorRec]
   priv pending_input : Array[PendingInput]
   priv mut outbox : Array[HostAction]
+  priv mut focus_hook : FocusHook?
+  priv mut native : NativeHook?
   priv log : DispatchLog
   priv mut primary_mod : UInt32
   priv mut pressed : UInt64
@@ -149,6 +152,10 @@ pub struct SceneDriver {
   /// AX annotations by engine-packed id, and their revision (`ax.mbt`).
   priv ax_notes : Map[UInt64, AxNote]
   priv mut ax_revision : Int32
+  /// The node ids (engine-packed) of the last AX packet encoded and of the one the window took:
+  /// an AX request may only name a node of the second (`ax.mbt`).
+  priv mut ax_staged_ids : Map[UInt64, Bool]
+  priv mut ax_published_ids : Map[UInt64, Bool]
   /// Synchronous clipboard read for primary-mod `V`, on hosts that have one.
   priv mut clipboard_reader : (() -> String)?
   priv mut clipboard_writer : ((String, (ClipboardResult) -> Unit) -> Unit)?
@@ -206,9 +213,11 @@ pub fn SceneDriver::new(
     fields: Map([]),
     text_fields: 0,
     input_shaper: None,
-    list_cursor: Map([]),
+    cursors: Map([]),
     pending_input: [],
     outbox: [],
+    focus_hook: None,
+    native: None,
     log: DispatchLog::new(),
     primary_mod: @engine.mod_meta,
     pressed: 0UL,
@@ -221,6 +230,8 @@ pub fn SceneDriver::new(
     hidden: Map([]),
     ax_notes: Map([]),
     ax_revision: 0,
+    ax_staged_ids: Map([]),
+    ax_published_ids: Map([]),
     clipboard_reader: None,
     clipboard_writer: None,
     frame_work: None,
@@ -291,6 +302,21 @@ pub fn SceneDriver::layout_runs(self : SceneDriver) -> Int32 {
 ///|
 pub fn SceneDriver::viewport(self : SceneDriver) -> (Float, Float) {
   (self.vw, self.vh)
+}
+
+///|
+/// Adopts a new window size; the next frame lays out against it. App code that
+/// reads `viewport` while flushing sees the size this frame will draw at.
+pub fn SceneDriver::set_viewport(
+  self : SceneDriver,
+  viewport_w : Float,
+  viewport_h : Float,
+) -> Unit {
+  if viewport_w != self.vw || viewport_h != self.vh {
+    self.vw = viewport_w
+    self.vh = viewport_h
+    self.scene.mark_dirty(@engine.dirty_layout)
+  }
 }
 
 ///|
@@ -400,26 +426,53 @@ pub fn SceneDriver::root(self : SceneDriver) -> NodeHandle? {
 }
 
 ///|
-/// Registers a `VirtualList` for per-frame window convergence.
+/// Registers a `VirtualList` for per-frame window convergence, with its cursor record. `cursor`,
+/// when given, is the caller's signal the record keeps its cursor in: the caller reads it and may
+/// write it, and a write of a row scrolls that row into view. Without one the record makes its
+/// own.
 ///
-/// Registering twice is a no-op, and the list unregisters itself when its
-/// owning scope is disposed — otherwise `begin_frame` would keep converging a
-/// list whose node is long gone.
+/// Registering twice keeps the first record and only takes up a `cursor` given later. The list
+/// unregisters itself, record and all, when its owning scope is disposed — otherwise
+/// `begin_frame` would keep converging a list whose node is long gone.
 pub fn SceneDriver::track_virtual_list(
   self : SceneDriver,
   list : VirtualListHandle,
+  cursor? : Signal[Int32],
 ) -> Unit {
-  if self.lists.search_by(l => physical_equal(l, list)) is Some(_) {
-    return
-  }
-  self.lists.push(list)
-  list
-  .owner()
-  .on_cleanup(() => {
-    if self.lists.search_by(l => physical_equal(l, list)) is Some(i) {
-      self.lists.remove(i) |> ignore
+  let owner = list.owner()
+  guard !owner.is_disposed() else { return }
+  let k = pack_id(list.id())
+  let rec = match self.cursor_rec(list) {
+    Some(rec) => rec
+    None => {
+      let raw = owner.signal(-1)
+      let rec : CursorRec = { list, raw, reveal: false, seen: -1, }
+      self.cursors[k] = rec
+      self.lists.push(list)
+      owner.on_cleanup(() => {
+        if self.cursor_rec(list) is Some(_) {
+          self.cursors.remove(k)
+        }
+        if self.lists.search_by(l => physical_equal(l, list)) is Some(i) {
+          self.lists.remove(i) |> ignore
+        }
+      })
+      rec
     }
-  })
+  }
+  if cursor is Some(sig) && !physical_equal(sig, rec.raw) {
+    rec.raw = sig
+    rec.seen = sig.peek()
+    rec.reveal = rec.seen >= 0
+    // A write the driver did not make asks for its row; reading `raw` only, it never writes it.
+    owner.effect(() => {
+      let v = sig.get()
+      if v != rec.seen {
+        rec.seen = v
+        rec.reveal = v >= 0
+      }
+    })
+  }
 }
 
 ///|
@@ -502,11 +555,7 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
     self.input_shaper = Some(shaper as &@engine.TextLayoutPort)
   }
 
-  if viewport_w != self.vw || viewport_h != self.vh {
-    self.vw = viewport_w
-    self.vh = viewport_h
-    self.scene.mark_dirty(@engine.dirty_layout)
-  }
+  self.set_viewport(viewport_w, viewport_h)
   guard self.run_frame_work() else { return Unchanged }
   self.effect_runs_in_frame = self.graph.flush()
   self.commit_layers_in_frame()
@@ -521,6 +570,11 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
     }
   }
   if converged {
+    self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
+    self.run_layout(shaper)
+  }
+  // A cursor set before the list had a height, or while a frame was in flight, scrolls now.
+  if self.apply_reveals() {
     self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
     self.run_layout(shaper)
   }

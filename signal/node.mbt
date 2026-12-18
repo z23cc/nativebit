@@ -386,7 +386,13 @@ pub fn NodeHandle::bind_keymap(
   self : NodeHandle,
   compute : () -> (Array[UInt32], Array[UInt32]),
   action~ : (Int32, Int32) = (0, 0),
-) -> Unit {
+) -> Bool {
+  // The host keymap holds the node even while its table is empty.
+  guard self.scope
+    .graph()
+    .claim_node(self.scene, self.scope, pack_id(self.id), false) else {
+    return false
+  }
   let scene = self.scene
   let id = self.id
   self.scope.effect(() => {
@@ -403,4 +409,5 @@ pub fn NodeHandle::bind_keymap(
       }
     }
   })
+  true
 }

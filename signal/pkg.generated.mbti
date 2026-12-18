@@ -13,6 +13,8 @@ pub fn for_each_in(Scope, NodeHandle, () -> Array[UInt64], (Scope, UInt64) -> No
 
 pub fn mount_virtual_list(Scope, NodeHandle, UInt64, row_h~ : Double, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, stride? : Int32, overscan? : Int32) -> VirtualListHandle
 
+pub fn normalize_list_cursor(Int32, Int32) -> Int32
+
 pub let proposal_node_budget : Int32
 
 pub let secret_mask_char : Char
@@ -36,6 +38,15 @@ pub(all) enum AxRole {
   List
   Row
   CheckBox(Bool)
+  RadioGroup
+  RadioButton(Bool)
+  Switch(Bool)
+  TabList
+  Tab(Bool)
+  TabPanel
+  ComboBox(Bool)
+  ListBox
+  ListOption(Bool, Bool)
   Status
   ErrorMessage
   Tooltip
@@ -75,6 +86,7 @@ pub fn DispatchLog::l2(Self) -> Int32
 pub fn DispatchLog::l2_5(Self) -> Int32
 pub fn DispatchLog::l3(Self) -> Int32
 pub fn DispatchLog::l4(Self) -> Int32
+pub fn DispatchLog::native_miss(Self) -> Int32
 pub fn DispatchLog::new() -> Self
 pub fn DispatchLog::non_ime_dispatches(Self) -> Int32
 pub fn DispatchLog::reset(Self) -> Unit
@@ -202,7 +214,7 @@ pub fn NodeHandle::bind_action(Self, () -> (Int32, Int32)) -> Unit
 pub fn NodeHandle::bind_code_spans(Self, () -> Array[@engine.TextSpan]?) -> Unit
 pub fn NodeHandle::bind_control_flags(Self, () -> UInt32) -> Unit
 pub fn NodeHandle::bind_focus_scope(Self, () -> UInt32) -> Unit
-pub fn NodeHandle::bind_keymap(Self, () -> (Array[UInt32], Array[UInt32]), action? : (Int32, Int32)) -> Unit
+pub fn NodeHandle::bind_keymap(Self, () -> (Array[UInt32], Array[UInt32]), action? : (Int32, Int32)) -> Bool
 pub fn NodeHandle::bind_layout(Self, () -> @engine.LayoutStyle) -> Unit
 pub fn NodeHandle::bind_paint(Self, () -> @engine.PaintStyle?) -> Unit
 pub fn NodeHandle::bind_style_deltas(Self, () -> Array[@engine.StateDelta]) -> Unit
@@ -245,6 +257,7 @@ pub struct SceneDriver {
 pub fn SceneDriver::accepted_action_count(Self) -> Int32
 pub fn SceneDriver::accepted_frames(Self) -> Int32
 pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
+pub fn SceneDriver::ax_published(Self) -> Unit
 pub fn SceneDriver::ax_revision(Self) -> Int32
 pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind, @host.FileDialogSpec, (@host.DialogResult) -> Unit) -> Result[UInt64, String]
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
@@ -254,6 +267,7 @@ pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host.AxEncodedPacket?
 pub fn SceneDriver::flush_commands(Self) -> Bool
+pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn SceneDriver::graph(Self) -> Graph
 pub fn SceneDriver::has_pending_action(Self, (HostAction) -> Bool) -> Bool
@@ -266,6 +280,7 @@ pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
 pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::layout_runs(Self) -> Int32
+pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
 pub fn SceneDriver::mount_layered_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
@@ -274,6 +289,12 @@ pub fn SceneDriver::mount_secret_field(Self, Scope, NodeHandle, UInt64, SecretBu
 pub fn SceneDriver::mount_text_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> NodeHandle?
 pub fn SceneDriver::needs_frame(Self) -> Bool
 pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
+pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
+pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
+pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
+pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
+pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
+pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::owns_scope(Self, Scope) -> Bool
 pub fn SceneDriver::pending_input(Self) -> Int32
@@ -299,16 +320,21 @@ pub fn SceneDriver::root_scope(Self) -> Scope
 pub fn SceneDriver::scene(Self) -> @engine.Scene
 pub fn SceneDriver::scroll_converges(Self) -> Int32
 pub fn SceneDriver::set_ax_error_message(Self, NodeHandle, NodeHandle?) -> Bool
+pub fn SceneDriver::set_ax_hidden(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_ax_invalid(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_ax_label(Self, NodeHandle, String) -> Bool
+pub fn SceneDriver::set_ax_owner(Self, NodeHandle, NodeHandle?) -> Bool
 pub fn SceneDriver::set_ax_role(Self, NodeHandle, AxRole?) -> Bool
+pub fn SceneDriver::set_ax_value(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?) -> Unit
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_frame_time(Self, UInt64) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
+pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
+pub fn SceneDriver::set_viewport(Self, Float, Float) -> Unit
 pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit) -> Bool
 pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
@@ -316,7 +342,7 @@ pub fn SceneDriver::staged_packet_digest(Self) -> UInt64
 pub fn SceneDriver::staged_packet_len(Self) -> Int32
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
 pub fn SceneDriver::tooltip(Self, Scope, UInt64, UInt64, (Scope, NodeHandle) -> Unit, placement? : @engine.Placement, gap_pt? : Float) -> Bool
-pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle) -> Unit
+pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::viewport(Self) -> (Float, Float)
@@ -385,6 +411,7 @@ pub fn TextBuffer::filter(Self) -> InputFilterSpec
 pub fn TextBuffer::insert_text(Self, String) -> Bool
 pub fn TextBuffer::is_composing(Self) -> Bool
 pub fn TextBuffer::is_dirty(Self) -> Bool
+pub fn TextBuffer::is_multiline(Self) -> Bool
 pub fn TextBuffer::mark_clean(Self) -> Unit
 pub fn TextBuffer::marked(Self) -> String
 pub fn TextBuffer::new(Scope, initial? : String, filter? : InputFilterSpec, multiline? : Bool) -> Self

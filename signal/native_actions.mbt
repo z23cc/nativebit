@@ -1,0 +1,349 @@
+///|
+/// Native handlers: closures of the application, run inside the process instead of being queued
+/// for a host as `HostAction`s.
+///
+/// Everything here is reached through `SceneDriver::native_hook`, which the first registration
+/// builds. An application that only uses host actions never calls a registration, so it links none
+/// of the code below: the input paths see a `None` hook and the host behaviour they had before.
+///
+/// A handler lives in its own slot on the node it is registered on, and one slot never replaces
+/// another:
+///
+/// - Click: pointer, Space and AX Press. The engine learns only that the node is clickable.
+/// - Keys: chords. They live in the registry alone, never in the engine keymap, so a node that has
+///   only keys is transparent to the pointer.
+/// - Row: Return and Space on a focused list, with the cursor row.
+/// - AxExpand: AX Expand and Collapse, with the target state.
+///
+/// A node belongs to the host or to native code, never both (`Graph::claim_node`). A handler is
+/// read as it is now: one whose scope has gone, whose node is hidden or disabled, or that left the
+/// registry is dropped and counted, and never turned into a host action.
+
+///|
+/// The action scope a native click is written with. The engine only asks whether a node has an
+/// action, so one `(scope, slot)` pair serves every native click.
+let native_action_scope : Int32 = 2
+
+///|
+/// A handler and the scope that owns it.
+priv struct Bound[F] {
+  scope : Scope
+  run : F
+}
+
+///|
+priv struct NativeKeys {
+  scope : Scope
+  keys : () -> Array[(UInt32, () -> Unit)]
+  repeat : (UInt32) -> Bool
+}
+
+///|
+priv struct NativeHook {
+  click : Map[UInt64, Bound[() -> Unit]]
+  keys : Map[UInt64, NativeKeys]
+  row : Map[UInt64, Bound[(Int32) -> Unit]]
+  expand : Map[UInt64, Bound[(Bool) -> Unit]]
+  /// Whether `id` has a click that can run now.
+  can_click : (@engine.StableId) -> Bool
+  /// Runs the click of `id` after `before`, in one application batch. `false` when it is gone.
+  run_click : (@engine.StableId, (() -> Unit)?) -> Bool
+  has_row : (@engine.StableId) -> Bool
+  run_row : (@engine.StableId, Int32) -> Bool
+  run_expand : (@engine.StableId, Bool, () -> Unit) -> Bool
+  /// Resolves `ev` along the focus chain and carries out what it names; `false` when nothing does.
+  keys_bubble : (KeyInput) -> Bool
+  /// The same for the focused node's own keys only.
+  keys_focused : (KeyInput) -> Bool
+}
+
+///|
+fn SceneDriver::native_hook(self : SceneDriver) -> NativeHook {
+  match self.native {
+    Some(h) => h
+    None => {
+      let h = self.make_native_hook()
+      self.native = Some(h)
+      h
+    }
+  }
+}
+
+///|
+/// The node can take an input now: it exists, is shown, is enabled, and its owner is alive.
+fn SceneDriver::native_available(
+  self : SceneDriver,
+  id : @engine.StableId,
+  scope : Scope,
+) -> Bool {
+  !scope.is_disposed() &&
+  self.scene.is_valid(id) &&
+  !self.is_hidden(id) &&
+  !self.control_disabled(id)
+}
+
+///|
+fn SceneDriver::native_dropped(self : SceneDriver) -> Bool {
+  self.log.native_miss = self.log.native_miss + 1
+  false
+}
+
+///|
+fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
+  let click : Map[UInt64, Bound[() -> Unit]] = Map([])
+  let keys : Map[UInt64, NativeKeys] = Map([])
+  let row : Map[UInt64, Bound[(Int32) -> Unit]] = Map([])
+  let expand : Map[UInt64, Bound[(Bool) -> Unit]] = Map([])
+  let can_click = id => {
+    match click.get(pack_id(id)) {
+      Some(b) => self.native_available(id, b.scope)
+      None => false
+    }
+  }
+  let run_click = (id, before) => {
+    match click.get(pack_id(id)) {
+      Some(b) if self.native_available(id, b.scope) => {
+        self.invoke_app(() => {
+          if before is Some(f) {
+            f()
+          }
+          (b.run)()
+        })
+        true
+      }
+      _ => self.native_dropped()
+    }
+  }
+  let has_row = id => {
+    match row.get(pack_id(id)) {
+      Some(b) => self.native_available(id, b.scope)
+      None => false
+    }
+  }
+  let run_row = (id, index) => {
+    match row.get(pack_id(id)) {
+      Some(b) if self.native_available(id, b.scope) => {
+        self.invoke_app(() => (b.run)(index))
+        true
+      }
+      _ => self.native_dropped()
+    }
+  }
+  let run_expand = (id, open, before) => {
+    match expand.get(pack_id(id)) {
+      Some(b) if self.native_available(id, b.scope) => {
+        self.invoke_app(() => {
+          before()
+          (b.run)(open)
+        })
+        true
+      }
+      _ => self.native_dropped()
+    }
+  }
+  // The binding of `chord` on node `n`, read now: the key list is a render-time closure.
+  let find = (n : @engine.StableId, chord : UInt32) => {
+    match keys.get(pack_id(n)) {
+      Some(nk) if self.native_available(n, nk.scope) => {
+        let mut hit : (() -> Unit)? = None
+        for entry in self.graph.untrack(nk.keys) {
+          if hit is None && entry.0 == chord {
+            hit = Some(entry.1)
+          }
+        }
+        match hit {
+          Some(f) => Some((nk, f))
+          None => None
+        }
+      }
+      _ => None
+    }
+  }
+  // Runs a match once. A key held down does not repeat a binding that did not ask for it, but it is
+  // still consumed, so it cannot reach an ancestor's binding in its place.
+  let carry_out = (
+    ev : KeyInput,
+    chord : UInt32,
+    nk : NativeKeys,
+    f : () -> Unit,
+  ) => {
+    if !ev.repeat || (nk.repeat)(chord) {
+      self.invoke_app(f)
+    }
+    self.log.record(L3)
+    true
+  }
+  let keys_focused = (ev : KeyInput) => {
+    let focus = self.input_focus()
+    if !focus.is_present() {
+      return false
+    }
+    let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
+    match find(focus, chord) {
+      Some((nk, f)) => carry_out(ev, chord, nk, f)
+      None => false
+    }
+  }
+  let keys_bubble = (ev : KeyInput) => {
+    let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
+    let host = self.scene.resolve_keymap_dispatch(chord)
+    let host_node = match host {
+      Command(id, _, _, _) => id
+      _ => @engine.StableId::invalid()
+    }
+    // B5: from focus when it is inside the active trap, else from the trap root; main only when no
+    // trap is active.
+    let focus = self.input_focus()
+    let trap = self.scene.active_focus_trap()
+    let chain : Array[@engine.StableId] = []
+    let walk = (from : @engine.StableId) => {
+      chain.clear()
+      self.scene.ax_live_is_hidden(from, p => {
+        chain.push(engine_unpack(p))
+        false
+      })
+      |> ignore
+    }
+    if focus.is_present() {
+      walk(focus)
+    }
+    if trap.is_present() && !chain.contains(trap) {
+      walk(trap)
+    } else if chain.is_empty() && self.root is Some(r) {
+      chain.push(r.id())
+    }
+    for n in chain {
+      if find(n, chord) is Some((nk, f)) {
+        return carry_out(ev, chord, nk, f)
+      }
+      if host_node.is_present() && n == host_node {
+        break
+      }
+      if self.scene.is_focus_trap(n) {
+        break
+      }
+    }
+    match host {
+      Command(_, scope, slot, cmd) => {
+        self.outbox.push(Command(cmd, scope, slot))
+        self.log.record(L3)
+        true
+      }
+      Dismiss(_, _, _) => {
+        self.log.record(L3)
+        true
+      }
+      NoMatch => false
+    }
+  }
+  {
+    click,
+    keys,
+    row,
+    expand,
+    can_click,
+    run_click,
+    has_row,
+    run_row,
+    run_expand,
+    keys_bubble,
+    keys_focused,
+  }
+}
+
+///|
+/// Whether `node` can be given to `native` (or to the host) now, and the claim if so.
+fn SceneDriver::claim_for_native(self : SceneDriver, node : NodeHandle) -> Bool {
+  physical_equal(node.scene(), self.scene) &&
+  node.is_alive() &&
+  self.graph.claim_node(self.scene, node.scope(), pack_id(node.id()), true)
+}
+
+///|
+/// Makes `node` clickable with a native `handler`, which the driver calls directly when the action
+/// fires (pointer, Space, AX Press), with no `HostAction` queued. The handler belongs to the node's
+/// `Scope` and goes away with it. `keys` adds chord bindings on the same node, `repeat` names the
+/// chords a held key may run again.
+///
+/// Refuses a node the host has bound (`register_action`, `bind_keymap`), while a frame is in
+/// flight, and a node that is not alive.
+pub fn SceneDriver::on_action(
+  self : SceneDriver,
+  node : NodeHandle,
+  handler : () -> Unit,
+  keys? : () -> Array[(UInt32, () -> Unit)],
+  repeat~ : (UInt32) -> Bool = _ => false,
+) -> Bool {
+  guard !self.graph.is_write_gate_closed() else { return false }
+  guard self.claim_for_native(node) else { return false }
+  let h = self.native_hook()
+  let k = pack_id(node.id())
+  let scope = node.scope()
+  h.click[k] = { scope, run: handler, }
+  self.scene.set_action(node.id(), native_action_scope, 0) |> ignore
+  let entry : ActionEntry = {
+    action_id: 0,
+    payload: "",
+    node_key: node.key(),
+    source: Native,
+  }
+  self.watch_action(node, () => entry)
+  scope.on_cleanup(() => h.click.remove(k))
+  if keys is Some(f) {
+    h.keys[k] = { scope, keys: f, repeat, }
+    scope.on_cleanup(() => h.keys.remove(k))
+  }
+  true
+}
+
+///|
+/// Binds chords to native handlers on `node` without making it clickable. A key resolves from the
+/// focused node up through its ancestors, so the node answers while focus is inside it. `repeat`
+/// names the chords a held key may run again; any other is consumed while held, not run.
+pub fn SceneDriver::on_keys(
+  self : SceneDriver,
+  node : NodeHandle,
+  keys : () -> Array[(UInt32, () -> Unit)],
+  repeat~ : (UInt32) -> Bool = _ => false,
+) -> Bool {
+  guard self.claim_for_native(node) else { return false }
+  let h = self.native_hook()
+  let k = pack_id(node.id())
+  let scope = node.scope()
+  h.keys[k] = { scope, keys, repeat, }
+  scope.on_cleanup(() => h.keys.remove(k))
+  true
+}
+
+///|
+/// Return and Space on the focused `list` call `handler` with the cursor row, whether or not that
+/// row is mounted. The list node itself is the node of the registration.
+pub fn SceneDriver::on_row(
+  self : SceneDriver,
+  list : VirtualListHandle,
+  handler : (Int32) -> Unit,
+) -> Bool {
+  let node = list.node()
+  guard self.claim_for_native(node) else { return false }
+  let h = self.native_hook()
+  let k = pack_id(node.id())
+  h.row[k] = { scope: node.scope(), run: handler, }
+  node.scope().on_cleanup(() => h.row.remove(k))
+  true
+}
+
+///|
+/// AX Expand and Collapse on `node` call `handler` with the state asked for. The handler decides
+/// what the state means; asking for the state a control is already in must change nothing.
+pub fn SceneDriver::on_ax_expand(
+  self : SceneDriver,
+  node : NodeHandle,
+  handler : (Bool) -> Unit,
+) -> Bool {
+  guard self.claim_for_native(node) else { return false }
+  let h = self.native_hook()
+  let k = pack_id(node.id())
+  h.expand[k] = { scope: node.scope(), run: handler, }
+  node.scope().on_cleanup(() => h.expand.remove(k))
+  true
+}

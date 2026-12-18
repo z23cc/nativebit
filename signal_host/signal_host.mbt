@@ -280,12 +280,14 @@ fn SignalHost::sync_ax(self : SignalHost, code : Int32) -> Unit {
   }
   guard self.ax_wait_ns(now) == Some(0UL) else { return }
   let d = self.host.driver()
-  guard d.encode_ax_packet_v5(self.ax_rev + 1U) is Some(bytes) else {
+  guard d.encode_ax_publish_packet_v5(self.ax_rev + 1U) is Some({ bytes, .. }) else {
     self.ax_not_before_ns = now + AX_THROTTLE_NS
     return
   }
   self.ax_rev = self.ax_rev + 1U
   if self.window.publish_ax(bytes, self.ax_rev) {
+    // The window holds this tree now: its ids are the ones a request may name.
+    d.ax_published()
     self.ax_synced = true
     self.ax_synced_revision = d.ax_revision()
     self.ax_synced_frame = d.scene().accepted_frame_id()
@@ -327,7 +329,8 @@ pub fn SignalHost::process(
           Focus(pk) => d.push_ax_action_packed(2, pk) |> ignore
           SetValue(pk, value) =>
             d.push_ax_action_packed(3, pk, value~) |> ignore
-          Expand(_) | Collapse(_) => ()
+          Expand(pk) => d.push_ax_action_packed(4, pk) |> ignore
+          Collapse(pk) => d.push_ax_action_packed(5, pk) |> ignore
         }
       }
     }

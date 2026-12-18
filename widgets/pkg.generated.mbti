@@ -1,0 +1,176 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/widgets"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn focus_scope(@signal.NodeHandle, trap? : Bool, restore? : Bool, autofocus? : Bool) -> Unit
+
+pub fn mix_color(@nativebit.Color, @nativebit.Color, Int32) -> @nativebit.Color
+
+pub fn modal_scope(@signal.NodeHandle, autofocus? : Bool, restore? : Bool) -> Unit
+
+pub fn part_key(UInt64, UInt64) -> UInt64
+
+pub fn roving(@signal.NodeHandle, UInt32) -> Bool
+
+pub fn roving_both(@signal.NodeHandle) -> Bool
+
+pub fn roving_horizontal(@signal.NodeHandle) -> Bool
+
+pub fn roving_vertical(@signal.NodeHandle) -> Bool
+
+pub fn select_update(SelectModel, SelectEvent, Array[SelectOption], UInt64, visible_rows? : Int32) -> (SelectModel, SelectOutcome)
+
+pub fn select_window_top(Int32, Int32, Int32, Int32) -> Int32
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct Choice {
+  key : UInt64
+  label : String
+  disabled : Bool
+}
+pub fn Choice::new(UInt64, String, disabled? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct ControlStyle {
+  foreground : @nativebit.Color
+  background : @nativebit.Color?
+  border : @nativebit.Color?
+  hover : @nativebit.Color
+  active : @nativebit.Color
+  focus : @nativebit.Color
+  disabled : Bool
+}
+pub fn ControlStyle::deltas(Self, Float) -> Array[@engine.StateDelta]
+pub fn ControlStyle::paint(Self, Float) -> @engine.PaintStyle
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ControlVariant {
+  Outline
+  Solid
+  Ghost
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Metrics {
+  font_size_pt : Float
+  label_size_pt : Float
+  row_h_pt : Double
+  radius_pt : Float
+  padding_pt : Float
+}
+pub fn Metrics::compact() -> Self
+pub fn Metrics::control_h(Self) -> Float
+pub fn Metrics::regular() -> Self
+pub fn Metrics::space(Self, Spacing) -> Float
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Palette {
+  bg_surface : @nativebit.Color
+  bg_elevated : @nativebit.Color
+  bg_input : @nativebit.Color
+  bg_hover : @nativebit.Color
+  bg_active : @nativebit.Color
+  bg_selected : @nativebit.Color
+  border : @nativebit.Color
+  border_error : @nativebit.Color
+  focus_ring : @nativebit.Color
+  text_primary : @nativebit.Color
+  text_muted : @nativebit.Color
+  text_disabled : @nativebit.Color
+  text_error : @nativebit.Color
+  accent : @nativebit.Color
+}
+pub fn Palette::control_style(Self, ControlVariant, disabled? : Bool) -> ControlStyle
+pub fn Palette::dark() -> Self
+pub fn Palette::light() -> Self
+
+pub struct RowState {
+  active : () -> Bool
+  selected : () -> Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SelectEvent {
+  Open
+  Close
+  Confirm
+  Step(Int32)
+  Edge(Bool)
+  Page(Int32)
+  Pick(UInt64)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SelectModel {
+  open : Bool
+  active : Int32
+  top : Int32
+}
+pub fn SelectModel::closed() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SelectOption {
+  key : UInt64
+  label : String
+  disabled : Bool
+}
+pub fn SelectOption::new(UInt64, String, disabled? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SelectOutcome {
+  Idle
+  Picked(UInt64)
+  Closed
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Spacing {
+  Xs
+  Sm
+  Md
+  Lg
+  Xl
+}
+
+pub struct Ui {
+  driver : @signal.SceneDriver
+  palette : @signal.Signal[Palette]
+  metrics : @signal.Signal[Metrics]
+  // private fields
+}
+pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
+pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
+pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, enabled? : () -> Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
+pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? : Metrics) -> Self
+pub fn Ui::new_box(Self, @signal.Scope, UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::next_key(Self) -> UInt64
+pub fn Ui::progress(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Float) -> @signal.NodeHandle
+pub fn Ui::radio_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, direction? : @engine.FlexDirection, gap? : Float) -> @signal.NodeHandle
+pub fn Ui::row(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
+pub fn Ui::set_metrics(Self, Metrics) -> Unit
+pub fn Ui::set_palette(Self, Palette) -> Unit
+pub fn Ui::spacer(Self, @signal.Scope, @signal.NodeHandle) -> @signal.NodeHandle
+pub fn Ui::surface(Self, @signal.Scope, @signal.NodeHandle, layout? : @engine.LayoutStyle, paint? : (Palette) -> @engine.PaintStyle, deltas? : (Palette) -> Array[@engine.StateDelta], key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, gap? : Float) -> @signal.NodeHandle
+pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::toggle_switch(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
+
+// Type aliases
+
+// Traits

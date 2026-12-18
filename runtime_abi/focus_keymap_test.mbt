@@ -55,6 +55,7 @@ test "a root keymap opens a trapped palette that hands focus back on close" {
   let driver = host.driver()
   let scene = driver.scene()
   let a_id = scene.find_by_key(11UL)
+  driver.encode_ax_packet_v5(1U) |> ignore
   assert_true(driver.push_ax_action(2, 11UL))
   step()
   assert_eq(scene.focused_id(), a_id)
@@ -443,12 +444,14 @@ test "autofocus switches zones and turning off restore respects focus outside th
   focus(right, 0)
   assert_eq(scene.focused_id(), scene.find_by_key(12UL))
 
+  host.driver().encode_ax_packet_v5(1U) |> ignore
   assert_true(host.driver().push_ax_action(2, 21UL))
   focus(left, 6)
   assert_eq(scene.focused_id(), scene.find_by_key(12UL))
   let outside = host.nb_rt_create_text(scope, root, 30, 0, "Outside", 0)
   assert_true(host.nb_rt_register_action(scope, outside, "pick") > 0)
   host.flush(shaper) |> ignore
+  host.driver().encode_ax_packet_v5(1U) |> ignore
   assert_true(host.driver().push_ax_action(2, 30UL))
   assert_eq(scene.focused_id(), scene.find_by_key(30UL))
   focus(left, 0)

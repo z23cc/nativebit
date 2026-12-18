@@ -526,3 +526,137 @@ test "N02: a new root owned inside the layer stack is refused and the stack stay
   assert_true(d.mount_root_in(s.child(), 13UL) is Some(_))
   assert_false(d.scene().has_layer_stack())
 }
+
+///|
+test "N03: a focused anchor hidden and collapsed takes its tooltip down; Esc closes the modal" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  lbtn(d, s, main, 10UL, 10) |> ignore
+  let open = s.signal(false)
+  let closed : Array[UInt64] = []
+  let btn : Ref[@signal.NodeHandle?] = Ref(None)
+  popover(
+    d,
+    20UL,
+    open,
+    closed,
+    modal=true,
+    autofocus=true,
+    restore_focus=true,
+    (sc, p) => {
+      lbtn(d, sc, p, 21UL, 1) |> ignore
+      btn.val = Some(lbtn(d, sc, p, 22UL, 2))
+    },
+  )
+  assert_true(
+    d.tooltip(s, 31UL, 22UL, (sc, m) => {
+      m.append(@signal.NodeHandle::text(sc, d.scene(), 32UL, "Help")) |> ignore
+    }),
+  )
+  lframe(d) |> ignore
+  open.set(true)
+  lframe(d) |> ignore
+  let b = btn.val.unwrap()
+  d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+  assert_eq(d.scene().focused_id(), b.id())
+  lframe(d) |> ignore
+  assert_true(d.scene().find_by_key(31UL).is_present())
+  assert_true(d.set_hidden(b, true))
+  assert_true(
+    b.write_layout({
+      ..@engine.LayoutStyle::default()
+      .with_w(Pt(0.0))
+      .with_h(Pt(0.0))
+      .with_max_w(Pt(0.0))
+      .with_max_h(Pt(0.0)),
+      overflow: Clip,
+    }),
+  )
+  lframe(d) |> ignore
+  assert_false(d.scene().find_by_key(31UL).is_present())
+  d.push_key(esc()) |> ignore
+  assert_eq(closed, [20UL])
+  assert_false(open.peek())
+}
+
+///|
+test "N03: an anchor hidden right after Tab never shows its tooltip" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  let btn = lbtn(d, s, main, 10UL, 10)
+  assert_true(
+    d.tooltip(s, 11UL, 10UL, (sc, m) => {
+      m.append(@signal.NodeHandle::text(sc, d.scene(), 12UL, "Help")) |> ignore
+    }),
+  )
+  lframe(d) |> ignore
+  d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+  assert_eq(d.scene().focused_id(), btn.id())
+  assert_true(d.set_hidden(btn, true))
+  lframe(d) |> ignore
+  assert_false(d.scene().find_by_key(11UL).is_present())
+  assert_false(d.push_key(esc()) is L3)
+}
+
+///|
+test "rev-2 IME: focus stops on the way to the final dialog open no session of their own" {
+  for tempfield in [true, false] {
+    let (d, main) = layered()
+    let s = d.root_scope()
+    let (buf, field) = field_in(d, main, 2UL)
+    let submit = s.signal(false)
+    for key in [10UL, 20UL] {
+      assert_true(
+        d.show_layer(
+          s,
+          () => {
+            ignore(buf.display())
+            submit.get() && buf.text().is_empty() == (key == 10UL)
+          },
+          @signal.LayerSpec::new(
+            key,
+            modal=true,
+            autofocus=true,
+            restore_focus=true,
+          ),
+          (sc, m) => {
+            if key == 10UL && !tempfield {
+              lbtn(d, sc, m, key + 1UL, key.to_int()) |> ignore
+            } else {
+              let b = @signal.TextBuffer::new(sc, initial="abc")
+              d
+              .mount_text_field(
+                sc,
+                m,
+                key + 1UL,
+                b,
+                layout=@engine.LayoutStyle::default()
+                  .with_w(Pt(160.0))
+                  .with_h(Pt(24.0)),
+              )
+              .unwrap()
+              |> ignore
+            }
+          },
+        ),
+      )
+    }
+    lframe(d) |> ignore
+    lclick(d, field)
+    d.take_actions() |> ignore
+    let ss = d.ime_session()
+    assert_true(d.push_ime_marked("中", session=ss))
+    submit.set(true)
+    assert_true(lstage(d) is Staged(_))
+    assert_eq(buf.text(), "中")
+    assert_eq(d.scene().focused_id(), d.scene().find_by_key(21UL))
+    d.on_submit_result(Accepted)
+    let discards = d.take_actions().filter(x => x is DiscardIme(_))
+    assert_eq(discards.length(), 1)
+    assert_eq(d.ime_session(), ss + 1U)
+    assert_true(d.ime_caret_rect() is Some(_))
+    lframe(d) |> ignore
+    assert_eq(d.ime_session(), ss + 1U)
+    assert_false(d.push_ime_commit("late", session=ss))
+  }
+}

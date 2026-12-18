@@ -79,9 +79,19 @@ impl LayerHooks for LayerCtl with fn sync_tooltip(self) {
     self.tip_shown.peek() != 0UL else {
     return
   }
-  let scene = self.driver.scene
-  let hovered = scene.hovered_id()
-  let focused = scene.focused_id()
+  let d = self.driver
+  let scene = d.scene
+  // Hover and focus count as input does: a hidden node (or one under a hidden ancestor)
+  // points at nothing, even while the engine still records it.
+  let visible = (id : @engine.StableId) => {
+    if id.is_present() && scene.is_valid(id) && !d.is_hidden(id) {
+      id
+    } else {
+      @engine.StableId::invalid()
+    }
+  }
+  let hovered = visible(scene.hovered_id())
+  let focused = visible(scene.focused_id())
   let kept = self.tip_suppressed.filter(a => {
     self.tip_over(a, hovered) || self.tip_over(a, focused)
   })
@@ -95,9 +105,16 @@ impl LayerHooks for LayerCtl with fn sync_tooltip(self) {
         anchor != 0UL &&
         !self.tip_suppressed.contains(anchor) &&
         self.tip_over(anchor, over) {
+        // The anchor itself must be able to take input and be on screen.
         let a = scene.find_by_key(anchor)
+        let sized = match scene.abs_rect(a) {
+          Some(r) => r.w > 0.0 && r.h > 0.0
+          None => false
+        }
         if LayerHooks::eligible(self, a) &&
-          (scene.control_flags_of(a) & @engine.ctrl_disabled) == 0U {
+          (scene.control_flags_of(a) & @engine.ctrl_disabled) == 0U &&
+          !d.is_hidden(a) &&
+          sized {
           pick = anchor
         }
       }

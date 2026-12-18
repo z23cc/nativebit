@@ -132,9 +132,9 @@ fn SceneDriver::commit_layers_in_frame(self : SceneDriver) -> Unit {
 
 ///|
 /// The frame's convergence point for everything derived from the tree, focus and hover
-/// (§6.1 steps 3–5, rule A): commit (with the tooltip pick), layout, focus scopes, the IME
-/// owner and the tooltip pick again, repeated while any step left a write behind; then
-/// placement. An AnchorLost callback sends the frame back through the same loop. A step
+/// (§6.1 steps 3–5, rule A): commit (with the tooltip pick), layout, focus scopes, a
+/// composition its field lost to a modal, and the tooltip pick again, repeated while any
+/// step left a write behind; the IME owner moves once the round is quiet; then placement. An AnchorLost callback sends the frame back through the same loop. A step
 /// is never skipped because the caller "did nothing": an IME handoff that commits text an
 /// effect reads, or a focus move that changes the tooltip, is a write like any other. The
 /// frame shares one budget of 8 AnchorLost callbacks; results beyond it wait in
@@ -153,9 +153,13 @@ fn[T : @engine.TextLayoutPort] SceneDriver::converge_frame(
       if self.scene.settle_focus_scopes(self.vw, self.vh) {
         self.run_layout(shaper)
       }
-      let ime = self.sync_ime_owner()
+      // The IME owner moves only once nothing is left to settle, so it moves once per
+      // frame, to the final focus.
+      let held = self.commit_lost_composition()
+      let quiet = !held && self.graph.pending_effects() == 0
+      let moved = quiet && self.sync_ime_owner()
       l.sync_tooltip()
-      if !ime && self.graph.pending_effects() == 0 {
+      if quiet && !moved && self.graph.pending_effects() == 0 {
         break
       }
     }

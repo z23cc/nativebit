@@ -542,6 +542,34 @@ fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
 }
 
 ///|
+/// Inside a frame's convergence loop: when focus has left an IME owner that is still
+/// mounted but lost its layer to a modal, commit what it was composing (as Elm does) and
+/// end the host composition, without moving the owner or the session. The committed text
+/// can change what the application declares, so the loop runs again; the owner then moves
+/// once, to the settled focus (`sync_ime_owner`), and focus stops in between open no
+/// session of their own. Returns whether it committed anything.
+fn SceneDriver::commit_lost_composition(self : SceneDriver) -> Bool {
+  guard self.layers is Some(l) && self.ime_owner != 0UL else { return false }
+  let f = self.owner_focus()
+  guard !f.is_present() || pack_id(f) != self.ime_owner else { return false }
+  let old = unpack_id(self.ime_owner)
+  match self.fields.get(self.ime_owner) {
+    Some(Plain(b, key)) if self.scene.is_valid(old) &&
+      !l.eligible(old) &&
+      b.is_composing() => {
+      self.edit_field(Plain(b, key), _ => {
+        b.unmark() |> ignore
+        true
+      })
+      |> ignore
+      self.outbox.push(DiscardIme(self.ime_session))
+      true
+    }
+    _ => false
+  }
+}
+
+///|
 /// The owner's composition is about to be overwritten by `buffer`'s new text:
 /// discard it on the host and start a new session, so no event composed
 /// against the old text can land on the new one.

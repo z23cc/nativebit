@@ -33,7 +33,9 @@ priv struct DragHook {
   up : (Float, Float) -> Unit
   cancel : () -> Bool
   key : (KeyInput) -> Bool
-  revalidate : () -> Unit
+  /// The settle stage: ends the session with `Cancel` once its node is gone, disabled or no
+  /// longer in a layer that may take input on both sides. Whether it ended one.
+  revalidate : () -> Bool
 }
 
 ///|
@@ -55,10 +57,12 @@ fn DragSession::event(
 fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
   let handlers : Map[UInt64, (DragEvent) -> Unit] = Map([])
   let session : Ref[DragSession?] = Ref(None)
-  // The handler bound now, if the node is still alive, enabled and interactive.
+  // The handler bound now, if the node is still alive, enabled and interactive, and its layer
+  // may take input on both the current and the accepted side.
   let live = (id : @engine.StableId) => {
     guard self.scene.is_valid(id) &&
       self.scene.is_node_interactive_in_stack(id) &&
+      self.layer_ok(id) &&
       (self.scene.control_flags_of(id) & @engine.ctrl_disabled) == 0U else {
       return None
     }
@@ -149,10 +153,8 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
       true
     },
     revalidate: () => {
-      guard session.val is Some(s) else { return }
-      if live(s.id) is None {
-        end(Cancel) |> ignore
-      }
+      guard session.val is Some(s) && live(s.id) is None else { return false }
+      end(Cancel)
     },
   }
 }
@@ -163,7 +165,8 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
 /// `handler` wherever the pointer is, and every session ends with exactly one `Up` or `Cancel`.
 /// `Cancel` comes from a pointer cancel (window focus loss), Esc or the primary modifier with
 /// `.`, `SceneDriver::cancel_drag`, a new press, or the node being released, disabled or
-/// covered by an overlay. The handler runs through `invoke_app` and goes away with the node's
+/// covered by an overlay; the last three are found by the settle that ends the batch which made
+/// them, or at the next pointer event. The handler runs through `invoke_app` and goes away with the node's
 /// `Scope`. With `on_action` on the same node, a release inside reports `Up` and then the click.
 pub fn SceneDriver::on_drag(
   self : SceneDriver,

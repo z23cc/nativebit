@@ -739,9 +739,6 @@ pub fn SceneDriver::on_submit_result(
     self.accepted_actions = self.staged_actions
     self.accepted_caret = self.staged_caret
     self.accepted = self.accepted + 1
-    if self.drag_hook is Some(h) {
-      (h.revalidate)()
-    }
   }
   if !(res is Retry) {
     self.phase = Idle

@@ -460,12 +460,7 @@ pub fn Ui::data_grid(
     overscan~,
     stride~,
   )
-  // The keyboard cursor follows the active key when the data moves under it.
-  sc.effect(() => {
-    let i = active_idx.get()
-    if i >= 0 && self.driver.list_cursor(body) != i {
-      self.driver.set_list_cursor(body, i)
-    }
-  })
+  // `active_idx` is the body's cursor (rule D): when the data moves under the active key, the
+  // effect above writes its new index there, and that write reveals the row.
   { root, header, body, }
 }

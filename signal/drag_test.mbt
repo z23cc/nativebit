@@ -114,14 +114,35 @@ test "a node that is disabled or released ends its session with Cancel, and a di
   driver.push_pointer(r.x + 4.0, r.y + 4.0, Down)
   driver.push_pointer(r.x + 4.0, r.y + 4.0, Up)
   assert_eq(log.val.length(), 0)
-  // Released mid-drag: the next accepted frame cancels it.
+  // Disabled by app code mid-drag: the settle that ends that code cancels it, with no pointer
+  // event in between.
   off.set(false)
   driver.graph().flush() |> ignore
   assert_true(driver.frame(shaper) is Staged(_))
+  log.val.clear()
   driver.push_pointer(r.x + 4.0, r.y + 4.0, Down)
   assert_true(driver.dragging())
-  sc.dispose()
+  driver.invoke_app(() => off.set(true))
+  assert_false(driver.dragging())
+  assert_true(drag_phases(log) == [Down, Cancel])
+  // Released by app code mid-drag: the same settle ends the session.
+  off.set(false)
+  driver.graph().flush() |> ignore
+  let cs = sc.child()
+  let other = @signal.NodeHandle::box(
+    cs,
+    driver.scene(),
+    0xA2UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(80.0)).with_h(Pt(30.0)),
+  )
+  assert_true(driver.root().unwrap().append(other))
+  other.bind_control_flags(() => @engine.ctrl_focusable)
+  let _ = drag_log(driver, other)
   assert_true(driver.frame(shaper) is Staged(_))
+  let o = driver.scene().abs_rect(other.id()).unwrap()
+  driver.push_pointer(o.x + 4.0, o.y + 4.0, Down)
+  assert_true(driver.dragging())
+  driver.invoke_app(() => cs.dispose())
   assert_false(driver.dragging())
 }
 

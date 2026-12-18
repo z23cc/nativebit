@@ -305,3 +305,23 @@ test "data grid columns wider than the grid are clipped for hit-testing" {
   f.frame()
   assert_true(g.outcomes.val == ["sort 20 Ascending"])
 }
+
+///|
+test "data grid reveals the active row when a re-sort moves it out of view" {
+  let rows = Array::makei(1000, i => i.to_uint64())
+  let g = make_grid(rows~)
+  let f = g.f
+  for _ in 0..<3 {
+    f.press(@engine.vk_tab) |> ignore
+  }
+  f.press(@engine.vk_down) |> ignore
+  f.press(@engine.vk_return) |> ignore
+  assert_eq(g.cursor_key(), Some(0UL))
+  g.click_header(10UL)
+  g.click_header(10UL)
+  assert_true(g.sort.get() is Some({ column: 10UL, dir: Descending, }))
+  assert_eq(g.cursor_key(), Some(0UL))
+  assert_eq(f.driver.list_cursor(g.grid.body), 999)
+  f.frame()
+  assert_true(g.grid.body.row_id(999) is Some(_))
+}

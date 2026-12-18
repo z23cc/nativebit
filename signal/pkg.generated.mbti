@@ -38,6 +38,8 @@ pub(all) enum AxRole {
   CheckBox(Bool)
   Status
   ErrorMessage
+  Tooltip
+  ModalDialog
 }
 
 #derive(Eq, @debug.Debug)
@@ -244,7 +246,9 @@ pub fn SceneDriver::accepted_action_count(Self) -> Int32
 pub fn SceneDriver::accepted_frames(Self) -> Int32
 pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
 pub fn SceneDriver::ax_revision(Self) -> Int32
+pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind, @host.FileDialogSpec, (@host.DialogResult) -> Unit) -> Result[UInt64, String]
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
+pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
@@ -277,6 +281,7 @@ pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::primary_mod(Self) -> UInt32
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String) -> Bool
 pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String) -> Bool
+pub fn SceneDriver::push_dialog_completed(Self, UInt64, @host.DialogResult) -> Bool
 pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32, replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause], replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
@@ -299,6 +304,7 @@ pub fn SceneDriver::set_ax_label(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_ax_role(Self, NodeHandle, AxRole?) -> Bool
 pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?) -> Unit
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
+pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_frame_time(Self, UInt64) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit

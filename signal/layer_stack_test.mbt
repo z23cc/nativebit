@@ -4,9 +4,7 @@ fn layered() -> (@signal.SceneDriver, @signal.NodeHandle) {
   let main = d
     .mount_layered_root(
       1UL,
-      layout=@engine.LayoutStyle::default()
-        .with_w(Pt(400.0))
-        .with_h(Pt(300.0)),
+      layout=@engine.LayoutStyle::default().with_w(Pt(400.0)).with_h(Pt(300.0)),
     )
     .unwrap()
   (d, main)
@@ -39,7 +37,11 @@ fn lbtn(
 
 ///|
 fn lframe(d : @signal.SceneDriver) -> @signal.FrameOutcome {
-  d.frame(@engine.DeterministicMetricsShaper::new(), viewport_w=400.0, viewport_h=300.0)
+  d.frame(
+    @engine.DeterministicMetricsShaper::new(),
+    viewport_w=400.0,
+    viewport_h=300.0,
+  )
 }
 
 ///|
@@ -70,9 +72,11 @@ fn lclick_at(d : @signal.SceneDriver, x : Float, y : Float) -> Unit {
 fn invoked(d : @signal.SceneDriver) -> Array[Int32] {
   d
   .take_actions()
-  .filter_map(a => match a {
-    Invoke(id, _, _) => Some(id)
-    _ => None
+  .filter_map(a => {
+    match a {
+      Invoke(id, _, _) => Some(id)
+      _ => None
+    }
   })
 }
 
@@ -123,7 +127,7 @@ fn modal_fixture(
   assert_true(ok) catch {
     _ => ()
   }
-  { d, main_btn, open, inner, dismissed }
+  { d, main_btn, open, inner, dismissed, }
 }
 
 ///|

@@ -317,6 +317,8 @@ pub fn SignalHost::process(
           self.quit_token = token
           self.exit_requested = true
         }
+      Command(DialogCompleted(id, result)) =>
+        d.push_dialog_completed(id, result) |> ignore
       Command(_) => ()
       AxAction(_, action) => {
         self.refused = false

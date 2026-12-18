@@ -28,6 +28,8 @@ pub(all) enum AxRole {
   Status
   /// Error text naming its invalid control (`set_ax_error_message`).
   ErrorMessage
+  Tooltip
+  ModalDialog
 }
 
 ///|
@@ -43,13 +45,15 @@ fn AxRole::code(self : AxRole) -> UInt32 {
     CheckBox(_) => 11U
     Status => 22U
     ErrorMessage => 24U
+    Tooltip => 21U
+    ModalDialog => 23U
   }
 }
 
 ///|
 /// Roles that carry only the enabled bit.
 fn AxRole::is_passive(self : AxRole) -> Bool {
-  self is (Status | ErrorMessage)
+  self is (Status | ErrorMessage | Tooltip | ModalDialog)
 }
 
 ///|

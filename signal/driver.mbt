@@ -161,6 +161,7 @@ pub struct SceneDriver {
   /// The layer stack's hooks, installed by `mount_layered_root` (`layer_stack.mbt`).
   priv mut layers : &LayerHooks?
   priv mut layer_ctl : LayerCtl?
+  priv mut dialogs : FileDialogs?
   priv mut frame_time : UInt64
   priv mut occluded : Bool
 }
@@ -226,6 +227,7 @@ pub fn SceneDriver::new(
     settling: false,
     layers: None,
     layer_ctl: None,
+    dialogs: None,
     frame_time: 0UL,
     occluded: false,
   }

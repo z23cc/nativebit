@@ -446,7 +446,7 @@ pub fn SceneDriver::track_virtual_list(
     Some(rec) => rec
     None => {
       let raw = owner.signal(-1)
-      let rec : CursorRec = { list, raw, reveal: false, seen: -1, }
+      let rec : CursorRec = { list, raw, reveal: false, seen: -1, watch: None, }
       self.cursors[k] = rec
       self.lists.push(list)
       owner.on_cleanup(() => {
@@ -464,8 +464,14 @@ pub fn SceneDriver::track_virtual_list(
     rec.raw = sig
     rec.seen = sig.peek()
     rec.reveal = rec.seen >= 0
+    // One watch per record: the previous signal stops steering this list.
+    if rec.watch is Some(old) {
+      old.dispose()
+    }
+    let watch = owner.child()
+    rec.watch = Some(watch)
     // A write the driver did not make asks for its row; reading `raw` only, it never writes it.
-    owner.effect(() => {
+    watch.effect(() => {
       let v = sig.get()
       if v != rec.seen {
         rec.seen = v

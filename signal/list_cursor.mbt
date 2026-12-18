@@ -9,6 +9,9 @@ priv struct CursorRec {
   /// The raw value the driver last wrote or saw, so the watch on a caller's signal only asks for
   /// a reveal on a write the driver did not make itself.
   mut seen : Int32
+  /// The scope of the watch on a caller's `raw`; replaced, with its subscription, when the
+  /// caller hands over another signal.
+  mut watch : Scope?
 }
 
 ///|
@@ -69,6 +72,19 @@ fn SceneDriver::apply_reveals(self : SceneDriver) -> Bool {
     }
   }
   moved
+}
+
+///|
+/// Whether a reveal is waiting on a list that already has a height, so a frame would carry it
+/// out (`needs_frame`). A list still without one waits for the frame that lays it out, rather
+/// than asking for frames that cannot reveal anything.
+fn SceneDriver::reveal_due(self : SceneDriver) -> Bool {
+  for _, rec in self.cursors {
+    if rec.reveal && self.scene.abs_rect(rec.list.id()) is Some(r) && r.h > 0.0 {
+      return true
+    }
+  }
+  false
 }
 
 ///|

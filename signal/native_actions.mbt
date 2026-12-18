@@ -208,25 +208,50 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
       })
       |> ignore
     }
+    // A start whose layer may not take input on both sides yet (a trap not yet accepted, main
+    // while a closed modal is still in the accepted frame) only consumes the key (R3).
+    let consume_only = (n : @engine.StableId) => {
+      let run : () -> Bool = () => {
+        self.log.record(L3)
+        true
+      }
+      Some((n, false, run))
+    }
+    let main = match self.root {
+      Some(r) => r.id()
+      None => @engine.StableId::invalid()
+    }
     if focus.is_present() {
       walk(focus)
     }
     if trap.is_present() && !chain.contains(trap) {
+      guard self.layer_ok(trap) else { return consume_only(trap) }
       walk(trap)
-    } else if chain.is_empty() && self.root is Some(r) {
-      chain.push(r.id())
+    } else if chain.is_empty() && main.is_present() {
+      guard self.layer_ok(main) else { return consume_only(main) }
+      chain.push(main)
     }
+    let mut stopped = false
     for n in chain {
       if find(n, chord) is Some((nk, f)) {
         let run : () -> Bool = () => carry_out(repeat, chord, nk, f)
         return Some((n, false, run))
       }
-      if host_node.is_present() && n == host_node {
+      if (host_node.is_present() && n == host_node) ||
+        self.scene.is_focus_trap(n) {
+        stopped = true
         break
       }
-      if self.scene.is_focus_trap(n) {
-        break
-      }
+    }
+    // B5 step 5: focus in a non-modal layer, no trap on the way: main's own bindings still
+    // answer, as the host keymap's fallback does.
+    if !stopped &&
+      main.is_present() &&
+      !chain.contains(main) &&
+      self.layer_ok(main) &&
+      find(main, chord) is Some((nk, f)) {
+      let run : () -> Bool = () => carry_out(repeat, chord, nk, f)
+      return Some((main, false, run))
     }
     match host {
       Command(id, scope, slot, cmd) => {

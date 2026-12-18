@@ -2,33 +2,30 @@
 /// The single consumer of discrete input.
 ///
 /// Every discrete input (pointer, wheel, key, IME, paste, AX, dialog completion) either
-/// runs now, as the consumer, or is appended to `pending_input`. It runs now only when
+/// runs now, as the consumer, or is queued in `pending_input`. It runs now only when
 /// nothing is queued ahead of it and nothing is in progress: no frame in flight, no frame
 /// being built, no consumer already running, no batch or flush open, and the driver
-/// settled. Input pushed from inside any of those — an effect, a callback, a replay —
-/// is appended, so arrival order is delivery order and nothing jumps the queue.
-fn SceneDriver::begin_consume(self : SceneDriver) -> Bool {
+/// settled. Input pushed from inside any of those — an effect, a callback, a replay, the
+/// settle that precedes this input — is appended, so arrival order is delivery order and
+/// nothing jumps the queue. Returns `false` with `input` queued.
+fn SceneDriver::begin_consume(self : SceneDriver, input : PendingInput) -> Bool {
   guard self.pending_input.is_empty() &&
     !self.consuming &&
     !self.in_frame &&
     !self.graph.is_write_gate_closed() &&
     !self.graph.is_busy() else {
+    self.pending_input.push(input)
     return false
   }
-  guard self.settle(true) else { return false }
-  self.land_edits()
+  // The input holds its place before the settle runs: anything the settle's cleanups or
+  // reveals push is appended behind it, as it would be on a replay.
   self.consuming = true
-  true
-}
-
-///|
-/// Before an input is dispatched, effects left by an edit that ran outside any batch (an IME
-/// commit, a paste) reach their subscribers, so the input reads what the edit changed (B1, §2.4
-/// Q3). Only at an input: a submit result or a frame keeps them for the frame.
-fn SceneDriver::land_edits(self : SceneDriver) -> Unit {
-  if self.graph.pending_effects() > 0 {
-    self.graph.flush() |> ignore
+  guard self.settle(true) else {
+    self.pending_input.insert(0, input)
+    self.consuming = false
+    return false
   }
+  true
 }
 
 ///|
@@ -51,7 +48,6 @@ fn SceneDriver::drain_input(self : SceneDriver) -> Unit {
     if !self.settle(true) {
       break
     }
-    self.land_edits()
     let input = self.pending_input.remove(0)
     self.apply_input(input)
     if self.in_frame {

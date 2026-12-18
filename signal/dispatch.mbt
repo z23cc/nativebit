@@ -250,6 +250,7 @@ pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
     self.has_live_root() &&
     (
       self.frame_work_ready() ||
+      self.reveal_due() ||
       self.graph.pending_effects() > 0 ||
       self.staged_actions_rev != self.live_actions_rev ||
       self.scene.needs_layout() ||
@@ -742,10 +743,7 @@ pub fn SceneDriver::push_pointer(
   phase : @engine.PointerPhase,
   button~ : @engine.PointerButton = Primary,
 ) -> Unit {
-  guard self.begin_consume() else {
-    self.pending_input.push(Pointer(x, y, phase, button))
-    return
-  }
+  guard self.begin_consume(Pointer(x, y, phase, button)) else { return }
   self.apply_pointer(x, y, phase, button)
   self.end_consume()
 }
@@ -838,10 +836,9 @@ pub fn SceneDriver::push_scroll(
   momentum~ : @engine.MomentumPhase = None,
   precise~ : Bool = true,
 ) -> Bool {
-  guard self.begin_consume() else {
-    self.pending_input.push(
-      Scroll(now_ns, phase, momentum, precise, x, y, dx, dy),
-    )
+  guard self.begin_consume(
+    Scroll(now_ns, phase, momentum, precise, x, y, dx, dy),
+  ) else {
     return false
   }
   let result = self.apply_scroll(now_ns, phase, momentum, precise, x, y, dx, dy)
@@ -884,10 +881,7 @@ fn SceneDriver::apply_scroll(
 /// to discard the composition. An IME key stamped with an earlier session is
 /// dropped at `L0`.
 pub fn SceneDriver::push_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
-  guard self.begin_consume() else {
-    self.pending_input.push(Key(ev))
-    return Queued
-  }
+  guard self.begin_consume(Key(ev)) else { return Queued }
   let result = self.apply_key(ev)
   self.end_consume()
   result
@@ -900,14 +894,31 @@ fn SceneDriver::edit_field(
   f : (FieldRef) -> Bool,
 ) -> Bool {
   let before = field_value_rev(field)
+  let composing = field_composing(field)
   let handled = f(field)
   let key = match field {
     Plain(_, k) | Secret(_, k) => k
   }
-  if handled && field_value_rev(field) != before {
+  let changed = field_value_rev(field) != before
+  if handled && changed {
     self.outbox.push(TextEdited(key))
   }
+  // An edit that changed the value or started or ended a composition settles what it woke
+  // before it returns, as `invoke_app` does for a native handler, so the next input reads it
+  // (N5). A caret or selection move keeps the old timing. Inside a frame the frame pipeline
+  // settles it.
+  if !self.in_frame && (changed || field_composing(field) != composing) {
+    self.invoke_app(() => ())
+  }
   handled
+}
+
+///|
+fn field_composing(field : FieldRef) -> Bool {
+  match field {
+    Plain(b, _) => b.is_composing()
+    Secret(_, _) => false
+  }
 }
 
 ///|
@@ -1282,12 +1293,11 @@ pub fn SceneDriver::push_ime_marked(
   replace_start~ : Int32 = -1,
   replace_len~ : Int32 = 0,
 ) -> Bool {
-  guard self.begin_consume() else {
-    self.pending_input.push(
-      ImeMarked(
-        text, sel_start, sel_len, clauses, session, replace_start, replace_len,
-      ),
-    )
+  guard self.begin_consume(
+    ImeMarked(
+      text, sel_start, sel_len, clauses, session, replace_start, replace_len,
+    ),
+  ) else {
     return true
   }
   let result = self.apply_ime_marked(
@@ -1330,10 +1340,7 @@ pub fn SceneDriver::push_ime_commit(
   replace_start~ : Int32 = -1,
   replace_len~ : Int32 = 0,
 ) -> Bool {
-  guard self.begin_consume() else {
-    self.pending_input.push(
-      ImeCommit(text, session, replace_start, replace_len),
-    )
+  guard self.begin_consume(ImeCommit(text, session, replace_start, replace_len)) else {
     return true
   }
   let result = self.apply_ime_commit(text, session, replace_start, replace_len)
@@ -1362,10 +1369,7 @@ pub fn SceneDriver::push_ime_unmark(
   self : SceneDriver,
   session~ : UInt32,
 ) -> Bool {
-  guard self.begin_consume() else {
-    self.pending_input.push(ImeUnmark(session))
-    return true
-  }
+  guard self.begin_consume(ImeUnmark(session)) else { return true }
   let result = self.apply_ime_unmark(session)
   self.end_consume()
   result
@@ -1392,10 +1396,7 @@ fn SceneDriver::owner_key(self : SceneDriver) -> UInt64 {
 ///|
 /// Clipboard text the host read for a paste.
 pub fn SceneDriver::push_paste(self : SceneDriver, text : String) -> Bool {
-  guard self.begin_consume() else {
-    self.pending_input.push(Paste(text))
-    return true
-  }
+  guard self.begin_consume(Paste(text)) else { return true }
   let result = self.apply_paste(text)
   self.end_consume()
   result
@@ -1441,8 +1442,7 @@ pub fn SceneDriver::push_ax_action_packed(
   packed_id : UInt64,
   value~ : String = "",
 ) -> Bool {
-  guard self.begin_consume() else {
-    self.pending_input.push(AxPacked(kind, packed_id, value))
+  guard self.begin_consume(AxPacked(kind, packed_id, value)) else {
     return true
   }
   let result = self.apply_ax_id(kind, engine_unpack(packed_id), value)

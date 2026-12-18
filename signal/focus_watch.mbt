@@ -33,7 +33,11 @@ fn SceneDriver::make_focus_hook(self : SceneDriver) -> FocusHook {
     let mut took = false
     for k in outside.keys().to_array() {
       let id = unpack_id(k)
-      guard self.scene.is_valid(id) && outside.get(k) is Some(f) else {
+      // A watch whose node sits in a layer this press may not reach (behind a modal, or not
+      // yet published) does not hear it: the press belongs to the layer it landed in.
+      guard self.scene.is_valid(id) &&
+        self.layer_ok(id) &&
+        outside.get(k) is Some(f) else {
         continue
       }
       let inside = top.is_present() &&

@@ -75,10 +75,9 @@ pub fn SceneDriver::push_dialog_completed(
   req_id : UInt64,
   result : @host.DialogResult,
 ) -> Bool {
-  guard self.begin_consume() else {
-    self.pending_input.push(
-      Deliver(() => self.apply_dialog_completed(req_id, result) |> ignore),
-    )
+  guard self.begin_consume(
+    Deliver(() => self.apply_dialog_completed(req_id, result) |> ignore),
+  ) else {
     return true
   }
   let delivered = self.apply_dialog_completed(req_id, result)

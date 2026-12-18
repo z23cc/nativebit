@@ -461,9 +461,12 @@ fn Scene::sync_overlay_after_reconcile(
     if !was_exiting && now_exiting {
       if self.is_valid(self.focused_node) &&
         self.is_slot_in_subtree(self.focused_node.idx, sc_child) {
+        // Refresh the node that held focus, not the layer root: only the focused node
+        // itself carries the focus-visible state bit.
+        let old_f = self.focused_node
         self.focused_node = StableId::invalid()
         self.focus_visible = false
-        let _ = self.sync_slot_state_and_resolve(sc_child)
+        let _ = self.sync_slot_state_and_resolve(old_f.idx)
       }
       // Enqueue any saved restore target recorded while this layer was Open
       let kept : Array[(StableId, StableId)] = []

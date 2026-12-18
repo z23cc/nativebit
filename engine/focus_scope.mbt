@@ -130,6 +130,9 @@ priv struct SceneColdState {
   keymaps : Map[UInt64, (Array[UInt32], Array[UInt32])]
   pending_autofocus_scopes : Array[StableId]
   pending_restore_targets : Array[StableId]
+  // Focus restore chain captured by `begin_layer_handoff` before a layer commit releases
+  // anything: the focused node, then each saved target its enclosing layers would restore to.
+  handoff_chain : Array[StableId]
   mut accepted_keymap : AcceptedKeymapSnapshot?
   // Duplicate-safe incremental key index: `key_primary` holds the single live slot for a
   // key, or `-2` when several live nodes share it; `key_dups` then lists every one of them,
@@ -171,6 +174,7 @@ fn SceneColdState::new() -> SceneColdState {
     keymaps: Map([]),
     pending_autofocus_scopes: [],
     pending_restore_targets: [],
+    handoff_chain: [],
     accepted_keymap: None,
     key_primary: Map([]),
     key_dups: Map([]),
@@ -529,6 +533,7 @@ pub fn Scene::sync_cold_after_reconcile(
   for pair in kept_restore {
     scold.restore_scopes.push(pair)
   }
+  self.finish_layer_handoff(scold)
 
   // Prune dead roving focus-group memories so stale StableIds never accumulate.
   let dead_groups : Array[UInt64] = []

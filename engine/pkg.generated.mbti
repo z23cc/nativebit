@@ -1108,6 +1108,7 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(Self, StableId, TextEd
 pub fn Scene::ax_live_is_hidden(Self, StableId, (UInt64) -> Bool) -> Bool
 pub fn Scene::ax_live_node_check(Self, StableId) -> (Bool, UInt32, Int32, Int32)
 pub fn Scene::ax_set_focused(Self, StableId) -> Bool
+pub fn Scene::begin_layer_handoff(Self) -> Unit
 pub fn Scene::cancel_active_pointer_and_hover(Self) -> UInt32
 pub fn Scene::capture_inspector_snapshot(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> InspectorSnapshot
 pub fn Scene::captured_pointer(Self) -> StableId

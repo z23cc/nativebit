@@ -1571,6 +1571,7 @@ fn[State, Msg] Runtime::reconcile_if_dirty_view(
     let root = self.filter_tooltips(self.app.render(self.state))
     let (next_actions, ax_arena_map) = lower_with_ax_data(root, self.arena)
     self.pending_actions = next_actions
+    self.scene.begin_layer_handoff()
     self.scene.reconcile(self.arena)
     self.scene.sync_cold_after_reconcile(self.arena, prev_focus)
     self.scene.sync_springs_after_reconcile(self.arena)

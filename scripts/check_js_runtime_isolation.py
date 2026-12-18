@@ -40,6 +40,7 @@ ROOTS = (
     "platform/web",
     "platform/web_signal",
     "signal_host",
+    "signal_replay",
     "platform/windows/core",
     "platform/windows/signal",
     "examples/signal_min",

@@ -5,4 +5,8 @@ import {
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_work",
+  "z23cc/nativebit/signal_replay",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/examples/signal_min",
 } for "test"

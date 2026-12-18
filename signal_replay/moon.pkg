@@ -1,0 +1,14 @@
+// `--script` replay and the `--agent-stdio` line protocol on the Signal frontend. Frames go
+// through the real `SignalHost` path; apps that never replay do not link this package. Pure on
+// all four targets and never imports `element`.
+import {
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_host",
+  "z23cc/nativebit/signal_work",
+  "z23cc/nativebit/runtime_abi",
+}
+
+import {
+  "z23cc/nativebit/examples/signal_min",
+} for "test"

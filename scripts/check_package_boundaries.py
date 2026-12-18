@@ -185,6 +185,7 @@ ELEMENT = f"{MODULE}/element"
 SIGNAL_ROOTS = (
     "signal_work",
     "signal_host",
+    "signal_replay",
     "platform/windows/core",
     "platform/windows/signal",
     "examples/signal_min",
@@ -226,8 +227,8 @@ if task_imports:
     sys.exit(f"task/moon.pkg must have no imports, found {sorted(task_imports)}")
 
 for path in ("base/moon.pkg", "headless/moon.pkg", "signal/moon.pkg", "signal_work/moon.pkg", "runtime_abi/moon.pkg",
-             "signal_host/moon.pkg", "examples/signal_min/moon.pkg", "host/moon.pkg", "host/dialog_codec/moon.pkg",
-             "task/moon.pkg"):
+             "signal_host/moon.pkg", "signal_replay/moon.pkg", "examples/signal_min/moon.pkg", "host/moon.pkg",
+             "host/dialog_codec/moon.pkg", "task/moon.pkg"):
     cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
     if re.search(r'(^|[\s{,"])supported_targets([\s":=}]|$)', cleaned):
         sys.exit(f"FORBIDDEN supported_targets restriction in {path} (must compile on all 4 targets)")

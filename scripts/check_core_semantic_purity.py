@@ -16,7 +16,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # The Web preview has a separate wasm-gc build and size gate.
 PURE_PACKAGES = (
-    ".", "cmd/main", "engine", "element", "host", "task", "headless", "signal", "signal_work", "signal/elm_parity", "signal_host", "runtime_abi", "base", "http",
+    ".", "cmd/main", "engine", "element", "host", "task", "headless", "signal", "signal_work", "signal/elm_parity", "signal_host", "signal_replay", "runtime_abi", "base", "http",
     "dock",
     "workspace",
     "filetree",

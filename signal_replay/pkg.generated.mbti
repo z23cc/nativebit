@@ -1,0 +1,51 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/signal_replay"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal_host",
+  "z23cc/nativebit/signal_work",
+}
+
+// Values
+pub fn eval_agent_line(SignalReplay, AgentCursor, String) -> String
+
+pub fn replay_script(SignalReplay, String) -> Array[@engine.SubmitResult?] raise ScriptReplayError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror ScriptReplayError {
+  ParseFailed(@engine.ScriptParseError)
+  DecodeFailed(Int32, @engine.EventDecodeError)
+  PacketFailed(Int32, Int32)
+  UnconsumedSubmitSpec(Int32, @engine.ScriptSubmitSpec)
+  StreamBackpressured(Int32, UInt32)
+  MissingReplaceMapper(Int32, UInt32)
+}
+
+// Types and methods
+pub struct AgentCursor {
+  // private fields
+}
+pub fn AgentCursor::executed_frames(Self) -> Int32
+pub fn AgentCursor::has_open_frame(Self) -> Bool
+pub fn AgentCursor::new() -> Self
+
+pub struct SignalReplay {
+  // private fields
+}
+pub fn SignalReplay::audit_last_accepted(Self) -> @engine.AuditReport
+pub fn SignalReplay::bind_append(Self, UInt32, @signal_work.AppendStream) -> Unit
+pub fn SignalReplay::bind_replace(Self, UInt32, @signal_work.ReplaceStream) -> Unit
+pub fn SignalReplay::clipboard(Self) -> String
+pub fn SignalReplay::last_accepted_packet(Self) -> FixedArray[Byte]?
+pub fn SignalReplay::last_accepted_svg(Self) -> String? raise @engine.PacketDecodeError
+pub fn SignalReplay::new(@runtime_abi.RuntimeHost, @engine.DeterministicMetricsShaper, width_pt? : Float, height_pt? : Float, scale? : Float, work? : @signal_work.FrameWork) -> Self
+pub fn SignalReplay::run_frame(Self, @engine.ScriptFrame, Int32) -> @engine.SubmitResult? raise ScriptReplayError
+pub fn SignalReplay::signal_host(Self) -> @signal_host.SignalHost
+
+// Type aliases
+
+// Traits

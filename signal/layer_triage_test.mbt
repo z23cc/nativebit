@@ -329,3 +329,436 @@ test "E35 (record): Esc releases a popover, then a click on main in the same bat
     "E35 Signal: dismissed=\{dismissed.length()} main_clicks=\{main_clicks}",
   )
 }
+
+///|
+fn focus_visible(d : @signal.SceneDriver, n : @signal.NodeHandle) -> Bool {
+  let @engine.StateMask(m) = d.scene().node_state_mask(n.id())
+  (m & @engine.state_focus_visible) != 0U
+}
+
+///|
+test "R1E44/E49: A leaves while B opens; closing B returns focus to the main opener" {
+  for exiting in [true, false] {
+    let (d, main) = layered()
+    let scope = d.root_scope()
+    let opener = lbtn(d, scope, main, 0x10UL, 10)
+    let (a_open, b_open) = (scope.signal(false), scope.signal(false))
+    let dismissed = []
+    let a_btn : Ref[@signal.NodeHandle?] = Ref(None)
+    let b_btn : Ref[@signal.NodeHandle?] = Ref(None)
+    popover(
+      d,
+      0xA00UL,
+      a_open,
+      dismissed,
+      modal=true,
+      autofocus=true,
+      restore_focus=true,
+      exit_phase=exiting,
+      (s, m) => a_btn.val = Some(lbtn(d, s, m, 0xA01UL, 30)),
+    )
+    popover(
+      d,
+      0xB00UL,
+      b_open,
+      dismissed,
+      modal=true,
+      autofocus=true,
+      restore_focus=true,
+      (s, m) => b_btn.val = Some(lbtn(d, s, m, 0xB01UL, 40)),
+    )
+    assert_true(lframe(d) is Staged(_))
+    lclick(d, opener)
+    assert_eq(d.scene().focused_id(), opener.id())
+    a_open.set(true)
+    assert_true(lframe(d) is Staged(_))
+    let a1 = a_btn.val.unwrap()
+    assert_eq(d.scene().focused_id(), a1.id())
+    d.invoke_app(() => {
+      a_open.set(false)
+      b_open.set(true)
+    })
+    assert_true(lframe(d) is Staged(_))
+    assert_eq(d.scene().focused_id(), b_btn.val.unwrap().id())
+    if a1.is_alive() {
+      assert_false(focus_visible(d, a1))
+    }
+    b_open.set(false)
+    for _ in 0..<4 {
+      if d.needs_frame() {
+        ignore(lframe(d))
+      }
+    }
+    assert_eq(d.scene().focused_id(), opener.id())
+    assert_false(a1.is_alive())
+  }
+}
+
+///|
+test "E49 nested: B opened from A, which stays, returns focus to A" {
+  let (d, main) = layered()
+  let scope = d.root_scope()
+  lbtn(d, scope, main, 0x10UL, 10) |> ignore
+  let (a_open, b_open) = (scope.signal(true), scope.signal(false))
+  let dismissed = []
+  let a_btn : Ref[@signal.NodeHandle?] = Ref(None)
+  popover(
+    d,
+    0xA00UL,
+    a_open,
+    dismissed,
+    modal=true,
+    autofocus=true,
+    restore_focus=true,
+    (s, m) => a_btn.val = Some(lbtn(d, s, m, 0xA01UL, 30)),
+  )
+  popover(
+    d,
+    0xB00UL,
+    b_open,
+    dismissed,
+    modal=true,
+    autofocus=true,
+    restore_focus=true,
+    (s, m) => lbtn(d, s, m, 0xB01UL, 40) |> ignore,
+  )
+  assert_true(lframe(d) is Staged(_))
+  assert_eq(d.scene().focused_id(), a_btn.val.unwrap().id())
+  b_open.set(true)
+  assert_true(lframe(d) is Staged(_))
+  b_open.set(false)
+  assert_true(lframe(d) is Staged(_))
+  assert_eq(d.scene().focused_id(), a_btn.val.unwrap().id())
+}
+
+///|
+test "R1E66/E144: an exit stays auditable when the submit returns and is released once at the next boundary" {
+  let (d, main) = layered()
+  let scope = d.root_scope()
+  lbtn(d, scope, main, 0x10UL, 10) |> ignore
+  let open = scope.signal(true)
+  let dismissed = []
+  let mut done = 0
+  popover(
+    d,
+    0xA00UL,
+    open,
+    dismissed,
+    anchor_key=0x10UL,
+    exit_phase=true,
+    on_exit_done=() => done = done + 1,
+    (s, m) => lbtn(d, s, m, 0xA01UL, 30) |> ignore,
+  )
+  assert_true(lframe(d) is Staged(_))
+  let wrapper = d.scene().find_by_key(0xA00UL)
+  open.set(false)
+  assert_true(lstage(d) is Staged(_))
+  let bytes = d.staged_packet().unwrap().copy()
+  // A queued input replays inside the submit; it must not consume the exit either.
+  d.push_pointer(1.0, 290.0, Move)
+  d.on_submit_result(Accepted)
+  assert_eq(done, 0)
+  assert_true(d.scene().is_valid(wrapper))
+  let report = @engine.audit_scene(d.scene(), bytes)
+  assert_false(report.stale)
+  assert_true(report.overlay_status is Pass)
+  assert_eq(report.hard_count(), 0)
+  assert_true(d.needs_frame())
+  d.push_pointer(2.0, 290.0, Move)
+  assert_eq(done, 1)
+  assert_false(d.scene().is_valid(wrapper))
+  ignore(lframe(d))
+  d.push_pointer(3.0, 290.0, Move)
+  ignore(lframe(d))
+  assert_eq(done, 1)
+  assert_false(d.needs_frame())
+}
+
+///|
+test "S104: an exit callback reopening itself or a sibling keeps the new layer" {
+  for reopen_self in [true, false] {
+    let (d, main) = layered()
+    let scope = d.root_scope()
+    lbtn(d, scope, main, 0x10UL, 10) |> ignore
+    let (a_open, b_open) = (scope.signal(true), scope.signal(false))
+    let dismissed = []
+    popover(
+      d,
+      0xA00UL,
+      a_open,
+      dismissed,
+      anchor_key=0x10UL,
+      exit_phase=true,
+      on_exit_done=() => {
+        if reopen_self {
+          a_open.set(true)
+        } else {
+          b_open.set(true)
+        }
+      },
+      (s, m) => lbtn(d, s, m, 0xA01UL, 30) |> ignore,
+    )
+    popover(d, 0xB00UL, b_open, dismissed, exit_phase=true, (s, m) => {
+      lbtn(d, s, m, 0xB01UL, 40) |> ignore
+    })
+    assert_true(lframe(d) is Staged(_))
+    let old = d.scene().find_by_key(0xA00UL)
+    a_open.set(false)
+    assert_true(lframe(d) is Staged(_))
+    assert_true(lframe(d) is Staged(_))
+    let key = if reopen_self { 0xA00UL } else { 0xB00UL }
+    let now = d.scene().find_by_key(key)
+    assert_true(now.is_present())
+    assert_false(now == old)
+    for _ in 0..<3 {
+      ignore(lframe(d))
+    }
+    assert_eq(d.scene().find_by_key(key), now)
+    assert_eq(d.scene().layer_index_of(now) > 0, true)
+  }
+}
+
+///|
+test "E117 (Signal): reopening an exiting layer builds a new instance with its own AnchorLost" {
+  let (d, main) = layered()
+  let scope = d.root_scope()
+  lbtn(d, scope, main, 0x10UL, 10) |> ignore
+  let open = scope.signal(true)
+  let reasons : Array[@signal.DismissReason] = []
+  assert_true(
+    d.show_layer(
+      scope,
+      () => open.get(),
+      @signal.LayerSpec::new(0xA00UL, anchor_key=0x99UL, exit_phase=true),
+      (s, m) => lbtn(d, s, m, 0xA01UL, 30) |> ignore,
+      on_dismiss=r => reasons.push(r),
+    ),
+  )
+  assert_true(lframe(d) is Staged(_))
+  assert_eq(reasons, [AnchorLost])
+  let old = d.scene().find_by_key(0xA00UL)
+  d.invoke_app(() => open.set(false))
+  d.invoke_app(() => open.set(true))
+  let now = d.scene().find_by_key(0xA00UL)
+  assert_false(now == old)
+  assert_true(lframe(d) is Staged(_))
+  assert_eq(reasons, [AnchorLost, AnchorLost])
+  assert_eq(d.push_key(esc()), L3)
+  assert_eq(reasons, [AnchorLost, AnchorLost, Cancel])
+}
+
+///|
+test "R1S105: a composition is committed once when a centered modal takes focus; late IME is refused" {
+  let (d, main) = layered()
+  let scope = d.root_scope()
+  let (buf, field) = field_in(d, main, 0xF1UL)
+  let open = scope.signal(false)
+  let dismissed = []
+  popover(d, 0xC00UL, open, dismissed, modal=true, autofocus=true, (s, m) => {
+    lbtn(d, s, m, 0xC01UL, 50, w=120.0, h=40.0) |> ignore
+  })
+  assert_true(lframe(d) is Staged(_))
+  lclick(d, field)
+  let session = d.ime_session()
+  assert_true(d.push_ime_marked("中", session~))
+  ignore(d.take_actions())
+  d.invoke_app(() => open.set(true))
+  assert_true(lframe(d) is Staged(_))
+  assert_eq(buf.text(), "中")
+  let actions = d.take_actions()
+  assert_eq(actions.filter(a => a is DiscardIme(_)).length(), 1)
+  assert_false(d.push_ime_marked("x", session~))
+  assert_false(d.push_ime_commit("y", session~))
+  assert_false(d.push_paste("z"))
+  assert_eq(buf.text(), "中")
+  let r = d.scene().abs_rect(d.scene().find_by_key(0xC00UL)).unwrap()
+  assert_eq(r.x + r.w / 2.0, 200.0)
+  assert_eq(r.y + r.h / 2.0, 150.0)
+}
+
+///|
+test "帧内换层: an AnchorLost callback that opens B lays out and places B in the same frame" {
+  let (d, main) = layered()
+  let scope = d.root_scope()
+  let y = lbtn(d, scope, main, 0x31UL, 11)
+  assert_true(
+    y.write_layout({
+      ..@engine.LayoutStyle::default().with_w(Pt(80.0)).with_h(Pt(24.0)),
+      margin_l: 170.0,
+    }),
+  )
+  let xs = scope.child()
+  lbtn(d, xs, main, 0x30UL, 10) |> ignore
+  let (a_open, b_open) = (scope.signal(true), scope.signal(false))
+  let mut lost = 0
+  assert_true(
+    d.show_layer(
+      scope,
+      () => a_open.get(),
+      @signal.LayerSpec::new(0xA00UL, anchor_key=0x30UL, placement=BottomStart),
+      (s, m) => lbtn(d, s, m, 0xA01UL, 30) |> ignore,
+      on_dismiss=_ => {
+        lost = lost + 1
+        a_open.set(false)
+        b_open.set(true)
+      },
+    ),
+  )
+  let dismissed = []
+  popover(
+    d,
+    0xB00UL,
+    b_open,
+    dismissed,
+    anchor_key=0x31UL,
+    placement=BottomStart,
+    (s, m) => lbtn(d, s, m, 0xB01UL, 40) |> ignore,
+  )
+  assert_true(lframe(d) is Staged(_))
+  xs.dispose()
+  assert_true(lframe(d) is Staged(_))
+  assert_eq(lost, 1)
+  let b = d.scene().find_by_key(0xB00UL)
+  assert_true(b.is_present())
+  assert_eq(d.scene().abs_rect(b).unwrap().x, 170.0)
+  assert_false(d.scene().find_by_key(0xA00UL).is_present())
+}
+
+///|
+test "跨帧放置: a ten-layer anchor chain losing its first anchor closes over a few frames and stops" {
+  let (d, main) = layered()
+  let scope = d.root_scope()
+  let xs = scope.child()
+  lbtn(d, xs, main, 0x30UL, 10) |> ignore
+  let opens = []
+  let lost = []
+  for i in 0..<10 {
+    let open = scope.signal(true)
+    opens.push(open)
+    let key = 0x1000UL + i.to_uint64() * 0x10UL
+    let anchor = if i == 0 { 0x30UL } else { key - 0x10UL + 1UL }
+    assert_true(
+      d.show_layer(
+        scope,
+        () => open.get(),
+        @signal.LayerSpec::new(
+          key,
+          anchor_key=anchor,
+          placement=RightStart,
+          gap_pt=0.0,
+        ),
+        (s, m) => lbtn(d, s, m, key + 1UL, 100 + i, w=10.0, h=10.0) |> ignore,
+        on_dismiss=_ => {
+          lost.push(i)
+          open.set(false)
+        },
+      ),
+    )
+  }
+  assert_true(lframe(d) is Staged(_))
+  assert_eq(lost, [])
+  xs.dispose()
+  assert_true(lframe(d) is Staged(_))
+  assert_true(d.needs_frame())
+  let mut frames = 1
+  while d.needs_frame() && frames < 10 {
+    ignore(lframe(d))
+    frames = frames + 1
+  }
+  assert_eq(lost, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  assert_true(opens.iter().all(o => !o.peek()))
+  assert_false(d.needs_frame())
+  assert_true(lframe(d) is Unchanged)
+}
+
+///|
+test "Retry 层序: a modal committed on reopen blocks the replayed wheel and outside click" {
+  for accepted in [true, false] {
+    let (d, main) = layered()
+    let scope = d.root_scope()
+    let scroller = @signal.NodeHandle::box(scope, d.scene(), 0x20UL, layout={
+      ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(100.0)),
+      overflow: Clip,
+    })
+    assert_true(main.append(scroller))
+    let tall = @signal.NodeHandle::box(
+      scope,
+      d.scene(),
+      0x21UL,
+      layout=@engine.LayoutStyle::default()
+        .with_w(Pt(180.0))
+        .with_h(Pt(400.0))
+        .with_min_h(Pt(400.0)),
+    )
+    assert_true(scroller.append(tall))
+    lbtn(d, scope, main, 0x10UL, 10) |> ignore
+    let (b_open, m_open) = (scope.signal(true), scope.signal(false))
+    let dismissed = []
+    popover(d, 0xB00UL, b_open, dismissed, anchor_key=0x10UL, (s, m) => {
+      lbtn(d, s, m, 0xB01UL, 40) |> ignore
+    })
+    popover(
+      d,
+      0xC00UL,
+      m_open,
+      dismissed,
+      modal=true,
+      dismiss_on_outside=false,
+      (s, m) => lbtn(d, s, m, 0xC01UL, 50) |> ignore,
+    )
+    assert_true(lframe(d) is Staged(_))
+    d.scene().mark_dirty(@engine.dirty_paint)
+    assert_true(lstage(d) is Staged(_))
+    d.on_submit_result(Retry)
+    m_open.set(true)
+    ignore(d.push_scroll(20.0, 20.0, 0.0, 30.0))
+    lclick_at(d, 20.0, 50.0)
+    d.on_submit_result(if accepted { Accepted } else { NeedFull })
+    assert_eq(d.scene().scroll_offset(scroller.id()), Some((0.0, 0.0)))
+    assert_eq(dismissed, [])
+    assert_true(lframe(d) is Staged(_))
+    assert_eq(dismissed, [])
+  }
+}
+
+///|
+test "R1F1/F2: the dialog port is fixed by the first request; late completions deliver nothing" {
+  let (d, _) = layered()
+  let scope = d.root_scope()
+  let p1 = @host.DeterministicDialogPort::new()
+  let p2 = @host.DeterministicDialogPort::new()
+  assert_true(d.set_dialog_port(p1))
+  assert_true(d.set_dialog_port(p2))
+  assert_true(d.set_dialog_port(p1))
+  let got : Array[@host.DialogResult] = []
+  let id = d
+    .begin_file_dialog(scope, 1U, OpenOne, @host.FileDialogSpec::new(), r => {
+      got.push(r)
+    })
+    .unwrap()
+  assert_false(d.set_dialog_port(p2))
+  assert_true(p1.complete_selected(id, ["/a"]))
+  for c in p1.drain_commands() {
+    if c is DialogCompleted(rid, r) {
+      assert_true(d.push_dialog_completed(rid, r))
+    }
+  }
+  assert_eq(got, [Selected(["/a"])])
+  // F2: cancel through the owner, then the stale Cancelled arrives.
+  let owner = scope.child()
+  let id2 = d
+    .begin_file_dialog(owner, 1U, OpenOne, @host.FileDialogSpec::new(), r => {
+      got.push(r)
+    })
+    .unwrap()
+  owner.dispose()
+  assert_false(p1.is_pending(id2))
+  assert_false(d.set_dialog_port(p2))
+  for c in p1.drain_commands() {
+    if c is DialogCompleted(rid, r) {
+      assert_false(d.push_dialog_completed(rid, r))
+      assert_false(d.push_dialog_completed(rid, r))
+    }
+  }
+  assert_eq(got.length(), 1)
+}

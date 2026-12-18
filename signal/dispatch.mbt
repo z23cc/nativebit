@@ -220,6 +220,16 @@ pub fn SceneDriver::ime_session(self : SceneDriver) -> UInt32 {
 }
 
 ///|
+/// The field that owns the IME session, `None` when no field does.
+pub fn SceneDriver::ime_owner_id(self : SceneDriver) -> @engine.StableId? {
+  if self.ime_owner == 0UL {
+    None
+  } else {
+    Some(unpack_id(self.ime_owner))
+  }
+}
+
+///|
 /// Checks queued actions without consuming them or changing their order.
 pub fn SceneDriver::has_pending_action(
   self : SceneDriver,

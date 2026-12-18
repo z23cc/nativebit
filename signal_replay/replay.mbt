@@ -123,13 +123,44 @@ pub fn SignalReplay::last_accepted_packet(
 
 ///|
 /// The physical checks against the last `Accepted` packet and the current
-/// scene. Signal frames carry no sidecar, so this is `audit_scene`.
+/// scene, plus Elm's check that the IME owner has not escaped into an inert or
+/// exiting layer. Signal frames carry no sidecar, so this is `audit_scene`.
 pub fn SignalReplay::audit_last_accepted(
   self : SignalReplay,
 ) -> @engine.AuditReport {
   match self.window.accepted {
-    Some(pkt) => @engine.audit_scene(self.driver.scene(), pkt)
+    Some(pkt) =>
+      audit_ime_owner(
+        @engine.audit_scene(self.driver.scene(), pkt),
+        self.driver.scene(),
+        self.driver.ime_owner_id(),
+      )
     None => @engine.AuditReport::no_accepted_frame()
+  }
+}
+
+///|
+/// Mirrors `element` `Runtime::audit_last_accepted`.
+fn audit_ime_owner(
+  rep : @engine.AuditReport,
+  scene : @engine.Scene,
+  owner : @engine.StableId?,
+) -> @engine.AuditReport {
+  match owner {
+    Some(id) if !rep.stale &&
+      scene.has_layer_stack() &&
+      id.is_present() &&
+      !scene.is_node_interactive_in_stack(id) => {
+      let issues = rep.issues.copy()
+      issues.push({
+        check: OverlayPenetration,
+        severity: Hard,
+        node: Some(id),
+        detail: "active IME owner escaped into inert or exiting overlay layer",
+      })
+      { ..rep, overlay_status: Hard, issues, }
+    }
+    _ => rep
   }
 }
 

@@ -61,3 +61,119 @@ test "R11: a layer whose logical parent and anchor are different layers follows 
   assert_true(at(20UL) < at(40UL))
   assert_true(at(40UL) < at(30UL))
 }
+
+///|
+test "R01: a passive logical child of a dismissible panel does not turn an outside click inside" {
+  for child in [false, true] {
+    let (d, main) = layered()
+    let s = d.root_scope()
+    lbtn(d, s, main, 10UL, 10, w=100.0, h=80.0) |> ignore
+    let open = s.signal(true)
+    let log : Array[UInt64] = []
+    popover(d, 20UL, open, log, (sc, p) => lbtn(d, sc, p, 21UL, 21) |> ignore)
+    let spec = @signal.LayerSpec::new(
+      30UL,
+      passive=true,
+      topmost=true,
+      logical_parent=if child { 20UL } else { 0UL },
+      placement=ViewportOffset(10.0, 10.0),
+    )
+    assert_true(
+      d.show_layer(s, () => open.get(), spec, (sc, m) => {
+        let tip = @signal.NodeHandle::box(
+          sc,
+          d.scene(),
+          31UL,
+          layout=@engine.LayoutStyle::default()
+            .with_w(Pt(60.0))
+            .with_h(Pt(30.0)),
+        )
+        m.append(tip) |> ignore
+      }),
+    )
+    lframe(d) |> ignore
+    let tip = d.scene().abs_rect(d.scene().find_by_key(30UL)).unwrap()
+    let panel = d.scene().abs_rect(d.scene().find_by_key(20UL)).unwrap()
+    let x = tip.x + 2.0
+    let y = tip.y + 2.0
+    assert_true(x < panel.x && y < panel.y)
+    assert_true(
+      d.scene().check_outside_click_accepted(x, y) is DismissOutside(_),
+    )
+    lclick_at(d, x, y)
+    assert_eq(log, [20UL])
+    assert_false(invoked(d).contains(10))
+  }
+}
+
+///|
+test "R05: a passive exiting layer is released once its exit completes" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  lbtn(d, s, main, 10UL, 10) |> ignore
+  let open = s.signal(true)
+  let exits = Ref(0)
+  assert_true(
+    d.show_layer(
+      s,
+      () => open.get(),
+      @signal.LayerSpec::new(20UL, passive=true, exit_phase=true),
+      (sc, m) => {
+        m.append(@signal.NodeHandle::text(sc, d.scene(), 21UL, "Saved"))
+        |> ignore
+      },
+      on_exit_done=() => exits.val += 1,
+    ),
+  )
+  lframe(d) |> ignore
+  let id = d.scene().find_by_key(20UL)
+  assert_true(id.is_present())
+  open.set(false)
+  lframe(d) |> ignore
+  assert_true(d.needs_frame())
+  for _ in 0..<3 {
+    lframe(d) |> ignore
+  }
+  assert_eq(exits.val, 1)
+  assert_false(d.scene().is_valid(id))
+  assert_false(d.needs_frame())
+}
+
+///|
+test "R05: a passive anchored layer is told when its anchor goes" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  let anchor = s.child()
+  lbtn(d, anchor, main, 10UL, 10) |> ignore
+  let lost = Ref(0)
+  let open = s.signal(true)
+  assert_true(
+    d.show_layer(
+      s,
+      () => open.get(),
+      @signal.LayerSpec::new(
+        20UL,
+        passive=true,
+        anchor_key=10UL,
+        placement=BottomStart,
+      ),
+      (sc, m) => {
+        m.append(@signal.NodeHandle::text(sc, d.scene(), 21UL, "Saved"))
+        |> ignore
+      },
+      on_dismiss=r => {
+        if r is AnchorLost {
+          lost.val += 1
+          open.set(false)
+        }
+      },
+    ),
+  )
+  lframe(d) |> ignore
+  anchor.dispose()
+  lframe(d) |> ignore
+  lframe(d) |> ignore
+  assert_eq(lost.val, 1)
+  assert_false(d.scene().find_by_key(20UL).is_present())
+  assert_false(d.needs_frame())
+}

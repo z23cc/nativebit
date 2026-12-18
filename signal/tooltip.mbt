@@ -89,7 +89,7 @@ impl LayerHooks for LayerCtl with fn sync_tooltip(self) {
     for tip in self.tips {
       let (slot, anchor) = tip
       if pick == 0UL &&
-        self.row(slot) is Some(_) &&
+        self.rows[slot].live &&
         !self.tip_suppressed.contains(anchor) &&
         self.tip_over(anchor, over) {
         let a = scene.find_by_key(anchor)

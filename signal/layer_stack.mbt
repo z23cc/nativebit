@@ -9,8 +9,15 @@ pub(all) enum DismissReason {
 
 ///|
 /// The engine action scope of a layer root. Signal's own actions use scope 0, so a hit or
-/// keymap result in this scope is never mistaken for a button: it names a controller slot.
+/// keymap result in this scope is never mistaken for a button. The action only makes the
+/// root a pointer barrier; results about a layer are resolved by its root's `StableId`.
 let layer_action_scope : Int32 = 1
+
+///|
+/// The action slot of a layer root that takes Cancel (dismissible or modal); other roots
+/// use slot 0. The accepted layer view freezes it, so Cancel routing still knows what a
+/// published layer that has since closed would have done with the key.
+let layer_slot_cancel : Int32 = 1
 
 ///|
 /// A layer declaration. `key` names the layer (its root's scene key, the value another
@@ -103,11 +110,11 @@ priv struct LayerCtl {
   mut dirty : Bool
   mut committed : Array[@engine.StableId]
   mut opened_seq : Int32
-  /// `(slot, layer root)` of exits the last `Accepted` completed, consumed at the next
-  /// external input or frame start.
-  exit_done : Array[(Int32, @engine.StableId)]
-  /// AnchorLost results found after the frame's callback budget ran out.
-  deferred_lost : Array[(@engine.StableId, Int32, Int32)]
+  /// Layer roots whose exit the last `Accepted` completed, consumed at the next external
+  /// input or frame start.
+  exit_done : Array[@engine.StableId]
+  /// Layer roots that lost their anchor after the frame's callback budget ran out.
+  deferred_lost : Array[@engine.StableId]
   mut swallow : Bool
   /// Tooltips: anchor key shown, anchors suppressed by Cancel until hover and focus leave.
   tip_shown : Signal[UInt64]
@@ -268,26 +275,26 @@ fn LayerCtl::add_row(
 }
 
 ///|
-fn LayerCtl::row(self : LayerCtl, slot : Int32) -> LayerRow? {
-  if slot >= 0 && slot < self.rows.length() && self.rows[slot].live {
-    Some(self.rows[slot])
-  } else {
-    None
+/// The live declaration whose instance root is `id`, open or exiting. Every engine result
+/// about a layer comes back through here: the root's `StableId` is the instance identity,
+/// and a passive layer has no action address to route by.
+fn LayerCtl::find(self : LayerCtl, id : @engine.StableId) -> LayerRow? {
+  guard id.is_present() else { return None }
+  for r in self.rows {
+    if r.live && r.inst is Some(i) && i.wrapper.id() == id {
+      return Some(r)
+    }
   }
+  None
 }
 
 ///|
-/// The open (not exiting) instance of `slot` whose root is `id`.
-fn LayerCtl::current(
-  self : LayerCtl,
-  slot : Int32,
-  id : @engine.StableId,
-) -> LayerRow? {
-  match self.row(slot) {
+/// The declaration whose open (not exiting) instance root is `id`.
+fn LayerCtl::current(self : LayerCtl, id : @engine.StableId) -> LayerRow? {
+  match self.find(id) {
     Some(r) =>
       match r.inst {
-        Some(i) if i.wrapper.id() == id && !i.exiting && !i.scope.is_disposed() =>
-          Some(r)
+        Some(i) if !i.exiting && !i.scope.is_disposed() => Some(r)
         _ => None
       }
     None => None
@@ -307,7 +314,12 @@ fn LayerCtl::open(self : LayerCtl, r : LayerRow) -> Unit {
   )
   wrapper.append(content) |> ignore
   if !r.spec.passive {
-    scene.set_action(wrapper.id(), layer_action_scope, r.slot) |> ignore
+    let slot = if r.on_dismiss is Some(_) || r.spec.modal {
+      layer_slot_cancel
+    } else {
+      0
+    }
+    scene.set_action(wrapper.id(), layer_action_scope, slot) |> ignore
     scene.set_control_flags(wrapper.id(), @engine.ctrl_pointer_barrier)
     |> ignore
   }
@@ -536,10 +548,9 @@ fn LayerCtl::ordered(self : LayerCtl) -> Array[(LayerRow, Bool)] {
 fn LayerCtl::dismiss(
   self : LayerCtl,
   id : @engine.StableId,
-  slot : Int32,
   reason : DismissReason,
 ) -> Unit {
-  if self.current(slot, id) is Some(r) && r.on_dismiss is Some(f) {
+  if self.current(id) is Some(r) && r.on_dismiss is Some(f) {
     self.driver.invoke_app(() => f(reason))
   }
 }
@@ -550,11 +561,9 @@ fn LayerCtl::lifecycle(self : LayerCtl) -> Bool {
   if !self.exit_done.is_empty() {
     let items = self.exit_done.copy()
     self.exit_done.clear()
-    for item in items {
-      let (slot, id) = item
-      guard self.row(slot) is Some(r) &&
+    for id in items {
+      guard self.find(id) is Some(r) &&
         r.inst is Some(i) &&
-        i.wrapper.id() == id &&
         i.exiting &&
         !r.owner.is_disposed() else {
         continue
@@ -574,13 +583,11 @@ fn LayerCtl::lifecycle(self : LayerCtl) -> Bool {
   if !self.deferred_lost.is_empty() {
     let items = self.deferred_lost.copy()
     self.deferred_lost.clear()
-    for item in items {
-      let (id, scope, slot) = item
-      if scope == layer_action_scope &&
-        self.current(slot, id) is Some(r) &&
+    for id in items {
+      if self.current(id) is Some(r) &&
         !self.driver.scene.find_by_key(r.spec.anchor_key).is_present() {
         ran = true
-        self.dismiss(id, slot, AnchorLost)
+        self.dismiss(id, AnchorLost)
       }
     }
   }
@@ -613,16 +620,15 @@ impl LayerHooks for LayerCtl with fn place(self, vw, vh, shaper, budget) {
   let mut left = budget
   let mut ran = false
   for item in lost {
-    let (id, scope, slot) = item
-    guard scope == layer_action_scope else { continue }
+    let id = item.0
     if left > 0 {
       left = left - 1
-      if self.current(slot, id) is Some(_) {
+      if self.current(id) is Some(_) {
         ran = true
-        self.dismiss(id, slot, AnchorLost)
+        self.dismiss(id, AnchorLost)
       }
     } else {
-      self.deferred_lost.push(item)
+      self.deferred_lost.push(id)
     }
   }
   (ran, left)
@@ -635,9 +641,9 @@ impl LayerHooks for LayerCtl with fn accepted(self, vw, vh) {
   scene.publish_accepted_snapshot(vw, vh)
   scene.republish_layer_hits(vw, vh)
   for item in scene.completed_exit_layers() {
-    let (id, scope, slot) = item
-    if scope == layer_action_scope && !self.exit_done.iter().any(e => e.1 == id) {
-      self.exit_done.push((slot, id))
+    let id = item.0
+    if self.find(id) is Some(_) && !self.exit_done.contains(id) {
+      self.exit_done.push(id)
     }
   }
 }
@@ -648,10 +654,8 @@ impl LayerHooks for LayerCtl with fn pointer(self, x, y, phase, button) {
   let scene = d.scene
   if button is Secondary {
     if phase is Down &&
-      scene.check_outside_click_accepted(x, y)
-      is DismissOutside(id, scope, slot) &&
-      scope == layer_action_scope {
-      self.dismiss(id, slot, OutsideClick)
+      scene.check_outside_click_accepted(x, y) is DismissOutside(id, _, _) {
+      self.dismiss(id, OutsideClick)
     }
     return false
   }
@@ -665,12 +669,10 @@ impl LayerHooks for LayerCtl with fn pointer(self, x, y, phase, button) {
   match phase {
     Down =>
       match scene.check_outside_click_accepted(x, y) {
-        DismissOutside(id, scope, slot) => {
+        DismissOutside(id, _, _) => {
           self.swallow = true
           d.pressed = 0UL
-          if scope == layer_action_scope {
-            self.dismiss(id, slot, OutsideClick)
-          }
+          self.dismiss(id, OutsideClick)
           true
         }
         BlockedByModal => {
@@ -697,34 +699,22 @@ impl LayerHooks for LayerCtl with fn cancel(self, chord) {
     return true
   }
   // R3's one exception: a live modal not yet published takes Cancel.
-  match scene.unpublished_modal_dismiss() {
-    Some((scope, slot)) if scope == layer_action_scope =>
-      match self.row(slot) {
-        Some(r) => {
-          if r.inst is Some(i) {
-            self.dismiss(i.wrapper.id(), slot, Cancel)
-          }
-          return true
-        }
-        None => return true
-      }
-    _ => ()
+  if scene.unpublished_modal() is Some(id) {
+    self.dismiss(id, Cancel)
+    return true
   }
   let (view, floor) = scene.accepted_layer_view()
   for k = view.length() - 1; k >= 1; k = k - 1 {
     let (id, li, flags, scope, slot) = view[k]
     if (flags & (@engine.layer_flag_exiting | @engine.layer_flag_passive)) != 0U ||
-      scope != layer_action_scope {
-      continue
-    }
-    guard self.rows.get(slot) is Some(r) &&
-      (r.on_dismiss is Some(_) || r.spec.modal) else {
+      scope != layer_action_scope ||
+      slot != layer_slot_cancel {
       continue
     }
     // The topmost published layer that handles Cancel takes it, even when it has
     // since closed: nothing below it receives the key before the next `Accepted`.
     guard li >= floor &&
-      self.current(slot, id) is Some(_) &&
+      self.current(id) is Some(_) &&
       LayerHooks::eligible(self, id) else {
       return true
     }
@@ -741,7 +731,7 @@ impl LayerHooks for LayerCtl with fn cancel(self, chord) {
         _ => ()
       }
     }
-    self.dismiss(id, slot, Cancel)
+    self.dismiss(id, Cancel)
     return true
   }
   false
@@ -755,5 +745,5 @@ impl LayerHooks for LayerCtl with fn eligible(self, id) {
 
 ///|
 impl LayerHooks for LayerCtl with fn keys_blocked(self) {
-  self.driver.scene.unpublished_modal_dismiss() is Some(_)
+  self.driver.scene.unpublished_modal() is Some(_)
 }

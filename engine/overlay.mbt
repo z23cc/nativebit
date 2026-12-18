@@ -1057,7 +1057,7 @@ pub fn Scene::check_outside_click_accepted(
     // Hit inside any open live-interactive logical descendant layer (e.g. submenu)?
     for j = i + 1; j < layers.length(); j = j + 1 {
       let desc = layers[j]
-      if (desc.flags & layer_flag_exiting) == 0U &&
+      if (desc.flags & (layer_flag_exiting | layer_flag_passive)) == 0U &&
         self.is_valid(desc.id) &&
         self.is_node_interactive_in_stack(desc.id) &&
         is_logical_descendant(layers, j, al.layer_idx) &&
@@ -1111,4 +1111,21 @@ pub fn Scene::unpublished_modal_dismiss(self : Scene) -> (Int32, Int32)? {
     }
   }
   self.action_ref(modal.id)
+}
+
+///|
+/// The root of the live modal at the floor while it is not yet published: the layer an
+/// early Escape belongs to. Unlike `unpublished_modal_dismiss` it needs no action on the
+/// root, so a frontend can resolve it by identity.
+pub fn Scene::unpublished_modal(self : Scene) -> StableId? {
+  guard self.cold is Some(cold) && cold.has_layer_stack && cold.inert_floor > 0 else {
+    return None
+  }
+  let modal = cold.layers[cold.inert_floor]
+  for layer in cold.accepted_layers {
+    if layer.id == modal.id && (layer.flags & layer_flag_modal) != 0U {
+      return None
+    }
+  }
+  Some(modal.id)
 }

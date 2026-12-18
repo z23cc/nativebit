@@ -782,6 +782,14 @@ fn SceneDriver::apply_pointer_inner(
   button : @engine.PointerButton,
 ) -> Unit {
   guard button is Primary else { return }
+  if self.drag_hook is Some(h) {
+    match phase {
+      Down => (h.down)(x, y)
+      Move => (h.move)(x, y)
+      Up => (h.up)(x, y)
+      Cancel => (h.cancel)() |> ignore
+    }
+  }
   match phase {
     Down => {
       // A press with nothing focusable under it leaves focus, and so the
@@ -1053,6 +1061,10 @@ fn SceneDriver::apply_key_inner(self : SceneDriver, ev : KeyInput) -> KeyTier {
   // right after a Tab or click in the same batch belongs to the new focus.
   if scene.accepted_frame_id() == 0U {
     return L0
+  }
+  if self.drag_hook is Some(h) && (h.key)(ev) {
+    self.log.record(L1)
+    return L1
   }
   self.sync_ime_owner() |> ignore
   if ev.synthetic_ime &&

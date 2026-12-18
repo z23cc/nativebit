@@ -93,6 +93,16 @@ pub fn DispatchLog::reset(Self) -> Unit
 pub fn DispatchLog::stale_ime(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
+pub(all) struct DragEvent {
+  phase : @engine.PointerPhase
+  x : Float
+  y : Float
+  start_x : Float
+  start_y : Float
+  rect : @nativebit.Rect
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum FrameOutcome {
   Staged(Int32)
   HeldForRetry
@@ -261,8 +271,10 @@ pub fn SceneDriver::ax_published(Self) -> Unit
 pub fn SceneDriver::ax_revision(Self) -> Int32
 pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind, @host.FileDialogSpec, (@host.DialogResult) -> Unit) -> Result[UInt64, String]
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
+pub fn SceneDriver::cancel_drag(Self) -> Bool
 pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
+pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host.AxEncodedPacket?
@@ -292,6 +304,7 @@ pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
 pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
+pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool

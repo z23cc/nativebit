@@ -132,6 +132,7 @@ pub struct SceneDriver {
   priv cursors : Map[UInt64, CursorRec]
   priv pending_input : Array[PendingInput]
   priv mut outbox : Array[HostAction]
+  priv mut drag_hook : DragHook?
   priv mut focus_hook : FocusHook?
   priv mut native : NativeHook?
   priv log : DispatchLog
@@ -216,6 +217,7 @@ pub fn SceneDriver::new(
     cursors: Map([]),
     pending_input: [],
     outbox: [],
+    drag_hook: None,
     focus_hook: None,
     native: None,
     log: DispatchLog::new(),
@@ -737,6 +739,9 @@ pub fn SceneDriver::on_submit_result(
     self.accepted_actions = self.staged_actions
     self.accepted_caret = self.staged_caret
     self.accepted = self.accepted + 1
+    if self.drag_hook is Some(h) {
+      (h.revalidate)()
+    }
   }
   if !(res is Retry) {
     self.phase = Idle

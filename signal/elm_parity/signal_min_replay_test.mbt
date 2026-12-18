@@ -188,6 +188,7 @@ priv struct MinSnapshot {
   clicks : Int32
   picked : String
   text : String
+  marked : String
   focus : String
   visible : Array[String]
 }
@@ -198,11 +199,24 @@ fn elm_snapshot(
   result : @engine.SubmitResult?,
 ) -> MinSnapshot {
   let st = rt.state()
+  let edit = st.text
+  // Elm keeps the composition inside the text; Signal keeps it apart.
+  let (text, marked) = if edit.marked_len > 0 {
+    let end = edit.marked_start + edit.marked_len
+    (
+      edit.text.unsafe_substring(start=0, end=edit.marked_start) +
+      edit.text.unsafe_substring(start=end, end=edit.text.length()),
+      edit.text.unsafe_substring(start=edit.marked_start, end~),
+    )
+  } else {
+    (edit.text, "")
+  }
   {
     result,
     clicks: st.clicks,
     picked: st.picked,
-    text: st.text.text,
+    text,
+    marked,
     focus: focus_name(rt.scene()),
     visible: visible_texts(
       rt.scene(),
@@ -224,6 +238,7 @@ fn signal_snapshot(
     clicks: app.clicks(),
     picked: app.picked(),
     text: app.text(),
+    marked: app.marked(),
     focus: focus_name(d.scene()),
     visible: visible_texts(d.scene(), w, h),
   }

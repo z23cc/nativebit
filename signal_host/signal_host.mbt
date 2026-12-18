@@ -565,6 +565,20 @@ fn SignalHost::sync_ime_model(self : SignalHost) -> Unit {
 }
 
 ///|
+/// What one `step` did, for a caller that must tell a failed frame from one
+/// with nothing to draw.
+pub(all) struct StepReport {
+  /// What `step` returns.
+  code : Int32
+  /// The window's answer to the packet sent this step, `None` when none was.
+  submitted : @engine.SubmitResult?
+  /// The step's first error, `0` when none: the code a failed mount,
+  /// dispatch, drain or refused flush returned, `-2` for a frame that could
+  /// not be encoded, `-1` when re-entered.
+  error : Int32
+}
+
+///|
 /// One frame step: mount if needed, dispatch the actions resolved from the
 /// last accepted frame, let the bundle drain, sync the IME model, then flush
 /// and submit. While a `Retry` holds the frame in flight, dispatch and drain
@@ -576,9 +590,21 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step(
   self : SignalHost,
   shaper : T,
 ) -> Int32 {
-  guard !self.in_step else { return -1 }
+  self.step_report(shaper).code
+}
+
+///|
+/// `step`, reporting what it did. With `present=false` the step does all of
+/// its work but the flush: nothing is encoded or submitted, as for a window
+/// that is not being shown.
+pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
+  self : SignalHost,
+  shaper : T,
+  present~ : Bool = true,
+) -> StepReport {
+  guard !self.in_step else { return { code: -1, submitted: None, error: -1, } }
   if self.host.state() is Loaded && self.mount_error != 0 {
-    return self.mount_error
+    return { code: self.mount_error, submitted: None, error: self.mount_error, }
   }
   self.in_step = true
   if self.host.state() is Loaded {
@@ -586,16 +612,27 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step(
     if rc != 0 {
       self.mount_error = rc
       self.in_step = false
-      return rc
+      return { code: rc, submitted: None, error: rc, }
     }
   }
-  let rc = self.host.dispatch_pending()
-  if rc < 0 {
-    self.dispatch_error = rc
+  let mut error = self.host.dispatch_pending()
+  if error < 0 {
+    self.dispatch_error = error
+  } else {
+    error = 0
   }
   self.apply_platform_actions()
-  self.host.drain(4) |> ignore
+  let drained = self.host.drain(4)
+  if error == 0 && drained < 0 {
+    error = drained
+  }
   self.sync_ime_model()
+  guard present else {
+    self.apply_platform_actions()
+    self.sync_ime_model()
+    self.in_step = false
+    return { code: -2, submitted: None, error, }
+  }
   self.host.driver().set_frame_time(self.window.now_ns() / 1_000_000UL)
   let outcome = self.host.flush(
     shaper,
@@ -621,6 +658,13 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step(
     Frame(_, None) => -2
     Refused(c) => c
   }
+  if error == 0 {
+    error = match outcome {
+      Refused(c) => c
+      Frame(EncodeFailed, _) => -2
+      _ => 0
+    }
+  }
   self.refused = outcome is Refused(_)
   self.sync_ax(code)
   self.window_dirty = false
@@ -628,7 +672,11 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step(
   self.apply_platform_actions()
   self.sync_ime_model()
   self.in_step = false
-  code
+  let submitted = match outcome {
+    Frame(_, r) => r
+    Refused(_) => None
+  }
+  { code, submitted, error, }
 }
 
 ///|

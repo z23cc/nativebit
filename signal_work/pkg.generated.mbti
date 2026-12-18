@@ -51,7 +51,7 @@ pub fn FrameWork::cancel_through(Self, @signal.Scope, AppendStream?, UInt64, (Co
 pub fn FrameWork::copy(Self, @signal.Scope, String, (CommandResult) -> Unit) -> Bool
 pub fn FrameWork::install(@signal.SceneDriver) -> Self?
 pub fn FrameWork::on_frame(Self, @signal.Scope, () -> Bool, () -> Unit) -> Bool
-pub fn FrameWork::scroll_to(Self, @signal.Scope, UInt64, Double, (CommandResult) -> Unit) -> Bool
+pub fn FrameWork::scroll_to(Self, @signal.Scope, UInt64, Double, (CommandResult) -> Unit, x? : Double) -> Bool
 pub fn FrameWork::set_max_append_pending_bytes(Self, Int32) -> Unit
 pub fn[H, T, P, E] FrameWork::streams(Self, @signal.Scope, Int32, (H) -> Unit, (Int32, @streams.Update[T, P, E]) -> Unit) -> ScopedStreams[H, T, P, E]?
 pub fn[H, M] FrameWork::tasks(Self, @signal.Scope, Int32, (H) -> Unit, (Int32, @task.TaskUpdate[M]) -> Unit, read? : (H) -> @task.TaskUpdate[M]?) -> ScopedTasks[H, M]?

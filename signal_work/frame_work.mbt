@@ -88,7 +88,7 @@ pub impl @signal.FrameWorkPort for FrameWork with fn ready(self, now, hidden) {
   .iter()
   .any(command => {
     match command.state {
-      Queued(_) | AfterLayout(_, _) => true
+      Queued(_) | AfterLayout(_, _, _) => true
       Dormant => false
     }
   }) ||
@@ -146,11 +146,14 @@ pub impl @signal.FrameWorkPort for FrameWork with fn before_frame(
 ///|
 pub impl @signal.FrameWorkPort for FrameWork with fn after_layout(self, scene) {
   for command in self.commands {
-    if command.state is AfterLayout(key, y) &&
+    if command.state is AfterLayout(key, x, y) &&
       self.driver.owns_scope(command.owner) {
       let id = scene.find_unique_by_key(key)
       let result = if scene.is_scroll_container(id) {
-        let (x, _) = scene.scroll_offset_d(id).unwrap_or((0.0, 0.0))
+        let x = match x {
+          Some(x) => x
+          None => scene.scroll_offset_d(id).unwrap_or((0.0, 0.0)).0
+        }
         scene.apply_scroll_request(id, x, y) |> ignore
         Done
       } else {

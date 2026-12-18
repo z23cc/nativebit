@@ -6,7 +6,6 @@ priv struct ReplayWindow {
   mut clipboard : String
   mut now : UInt64
   mut spec : @engine.ScriptSubmitSpec
-  mut submitted : @engine.SubmitResult?
   mut accepted : FixedArray[Byte]?
 }
 
@@ -35,7 +34,6 @@ impl @signal_host.SignalWindowPort for ReplayWindow with fn submit(self, bytes) 
     UnsupportedFeature => UnsupportedFeature
     NeedIconRefresh => NeedIconRefresh
   }
-  self.submitted = Some(res)
   res
 }
 

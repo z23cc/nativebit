@@ -28,6 +28,14 @@ pub struct SignalReplay {
   priv driver : @signal.SceneDriver
   priv work : @signal_work.FrameWork?
   priv streams : Map[UInt32, ReplayStream]
+  /// Added to every script IME session: scripts number sessions as Elm
+  /// does, from 0, and the driver starts from its own first session.
+  priv session_offset : UInt32
+  /// The script's window is hidden; nothing is submitted until it is shown.
+  priv mut occluded : Bool
+  /// The window answered `UnsupportedFeature`; as in Elm, nothing is
+  /// submitted until new input or a state update.
+  priv mut halted : Bool
 }
 
 ///|
@@ -46,7 +54,6 @@ pub fn SignalReplay::new(
     clipboard: "",
     now: 0UL,
     spec: Accepted,
-    submitted: None,
     accepted: None,
   }
   let sig = @signal_host.SignalHost::new(
@@ -61,7 +68,16 @@ pub fn SignalReplay::new(
     Some(w) => Some(w)
     None => @signal_work.FrameWork::install(driver)
   }
-  { sig, window, driver, work, streams: {}, }
+  {
+    sig,
+    window,
+    driver,
+    work,
+    streams: {},
+    session_offset: driver.ime_session(),
+    occluded: false,
+    halted: false,
+  }
 }
 
 ///|
@@ -128,76 +144,151 @@ pub fn SignalReplay::last_accepted_svg(
 }
 
 ///|
+/// Applies one out-of-band op; `true` when it queued data the app receives
+/// this frame.
 fn SignalReplay::apply_op(
   self : SignalReplay,
   op : @engine.ScriptOp,
   fi : Int32,
-) -> Unit raise ScriptReplayError {
+) -> Bool raise ScriptReplayError {
   match op {
-    Paste(text) => self.window.clipboard = text
-    // `FrameWork::scroll_to` keeps the horizontal offset; a missing target is
-    // reported to nobody, as Elm ignores it.
-    ScrollTo(key, _, y) =>
-      if self.work is Some(work) {
-        work.scroll_to(self.driver.root_scope(), key, y, _ => ()) |> ignore
+    Paste(text) => {
+      self.window.clipboard = text
+      false
+    }
+    // As Elm's request by key: both coordinates after layout, and the frame
+    // is drawn even if the offset does not move. A missing target is ignored.
+    ScrollTo(key, x, y) => {
+      if key != 0UL && self.work is Some(work) {
+        work.scroll_to(self.driver.root_scope(), key, y, _ => (), x~) |> ignore
+        self.driver
+        .scene()
+        .mark_dirty(@engine.dirty_scroll | @engine.dirty_paint)
       }
+      false
+    }
     StreamReplace(sid, epoch, seq, payload) =>
       match self.streams.get(sid) {
-        Some(Replace(stream)) =>
-          stream.post(epoch, seq + 1UL, payload) |> ignore
+        Some(Replace(stream)) => stream.post(epoch, seq + 1UL, payload) is Done
         _ => raise MissingReplaceMapper(fi, sid)
       }
     StreamAppend(sid, epoch, seq, payload) =>
-      if self.streams.get(sid) is Some(Append(stream)) &&
-        stream.post(epoch, seq + 1UL, payload) is Backpressured {
-        raise StreamBackpressured(fi, sid)
+      match self.streams.get(sid) {
+        Some(Append(stream)) =>
+          match stream.post(epoch, seq + 1UL, payload) {
+            Backpressured => raise StreamBackpressured(fi, sid)
+            result => result is Done
+          }
+        _ => false
       }
-    StreamCancel(sid, epoch) =>
+    StreamCancel(sid, epoch) => {
       match self.streams.get(sid) {
         Some(Append(stream)) => stream.cancel(epoch)
         Some(Replace(stream)) => stream.cancel(epoch)
         None => ()
       }
+      false
+    }
+  }
+}
+
+///|
+/// Moves a script key's Elm-numbered IME session onto the driver's, and
+/// follows the window's visibility.
+fn SignalReplay::admit_event(
+  self : SignalReplay,
+  ev : @engine.HostEvent,
+) -> @engine.HostEvent {
+  match ev {
+    Key(
+      w,
+      ts,
+      code,
+      mods,
+      phase,
+      composing,
+      synthetic,
+      session,
+      seq,
+      chars,
+      interps,
+    ) =>
+      Key(
+        w,
+        ts,
+        code,
+        mods,
+        phase,
+        composing,
+        synthetic,
+        session + self.session_offset,
+        seq,
+        chars,
+        interps,
+      )
+    Signal(_, _, WindowOccluded) => {
+      self.occluded = true
+      ev
+    }
+    Signal(_, _, WindowExposed) => {
+      // A shown window has lost what it drew while hidden.
+      self.occluded = false
+      self.driver.scene().mark_dirty(@engine.dirty_paint)
+      ev
+    }
+    _ => ev
   }
 }
 
 ///|
 /// Runs one frame: its out-of-band ops, its events through
-/// `SignalHost::process`, then one `step`. `fi` labels errors.
+/// `SignalHost::process`, then one `step`. `fi` labels errors. While the
+/// window is occluded, or halted after `UnsupportedFeature`, the step does
+/// its work but submits nothing.
 pub fn SignalReplay::run_frame(
   self : SignalReplay,
   frame : @engine.ScriptFrame,
   fi : Int32,
 ) -> @engine.SubmitResult? raise ScriptReplayError {
+  let mut updated = false
   for op in frame.ops {
-    self.apply_op(op, fi)
+    updated = self.apply_op(op, fi) || updated
   }
   let events = @engine.decode_event_ring(frame.ring_bytes) catch {
     err => raise DecodeFailed(fi, err)
   }
+  if self.halted && (updated || !events.is_empty()) {
+    // The frame the window refused is still owed.
+    self.halted = false
+    self.driver.scene().mark_dirty(@engine.dirty_paint)
+  }
+  let events = events.map(ev => self.admit_event(ev))
   self.window.now = frame.now_ns
   self.sig.process({ items: [Events(1U, events)], max_barrier_serial: 0UL, })
   |> ignore
   self.window.spec = frame.submit
-  self.window.submitted = None
-  let code = self.sig.step(self.window.shaper)
-  let submitted = self.window.submitted
-  let failed = match code {
-    0 | 1 | 2 => false
-    -2 => submitted is None && self.driver.staged_packet() is None
-    _ => true
+  let present = !self.occluded && !self.halted
+  let report = self.sig.step_report(self.window.shaper, present~)
+  if !present {
+    // Elm still brings its view up to date when it does not submit.
+    self.driver.graph().flush() |> ignore
   }
-  if failed {
-    raise PacketFailed(fi, code)
+  if report.error != 0 {
+    raise PacketFailed(fi, report.error)
   }
+  let submitted = report.submitted
   if submitted is None && !(frame.submit is Accepted) {
     raise UnconsumedSubmitSpec(fi, frame.submit)
   }
-  if submitted is Some(_) && frame.submit is NeedFull(w_px, h_px, sc) {
-    let scale : Float = if sc > 0.0 { sc } else { 1.0 }
-    self.sig.handle_events([
-      Signal(1U, frame.now_ns, ViewportChanged(w_px, h_px, scale)),
-    ])
+  match (submitted, frame.submit) {
+    (Some(UnsupportedFeature), _) => self.halted = true
+    (Some(_), NeedFull(w_px, h_px, sc)) => {
+      let scale : Float = if sc > 0.0 { sc } else { 1.0 }
+      self.sig.handle_events([
+        Signal(1U, frame.now_ns, ViewportChanged(w_px, h_px, scale)),
+      ])
+    }
+    _ => ()
   }
   submitted
 }

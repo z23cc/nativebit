@@ -30,7 +30,14 @@ pub fn SignalHost::process(Self, @host.DispatchBatch) -> UInt64
 pub fn SignalHost::quit_token(Self) -> UInt64
 pub fn SignalHost::stat(Self, Int32) -> Int32
 pub fn[T : @engine.TextLayoutPort] SignalHost::step(Self, T) -> Int32
+pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(Self, T, present? : Bool) -> StepReport
 pub fn SignalHost::wait_ms(Self) -> Int32
+
+pub(all) struct StepReport {
+  code : Int32
+  submitted : @engine.SubmitResult?
+  error : Int32
+}
 
 // Type aliases
 

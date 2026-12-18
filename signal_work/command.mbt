@@ -12,7 +12,7 @@ pub(all) enum CommandResult {
 ///|
 priv enum CommandEffect {
   Copy(String)
-  Scroll(UInt64, Double)
+  Scroll(UInt64, Double?, Double)
   Append(AppendStream?, UInt64, UInt64, String)
   Cancel(AppendStream?, UInt64)
 }
@@ -20,7 +20,7 @@ priv enum CommandEffect {
 ///|
 priv enum CommandState {
   Queued(CommandEffect)
-  AfterLayout(UInt64, Double)
+  AfterLayout(UInt64, Double?, Double)
   Dormant
 }
 
@@ -71,14 +71,17 @@ pub fn FrameWork::copy(
 }
 
 ///|
+/// Scrolls the container `key` after the next layout. The horizontal offset
+/// is kept unless `x` is given.
 pub fn FrameWork::scroll_to(
   self : FrameWork,
   owner : @signal.Scope,
   key : UInt64,
   y : Double,
   done : (CommandResult) -> Unit,
+  x? : Double,
 ) -> Bool {
-  self.submit(owner, Scroll(key, y), done)
+  self.submit(owner, Scroll(key, x, y), done)
 }
 
 ///|
@@ -189,8 +192,8 @@ fn FrameWork::run_commands(self : FrameWork) -> Bool {
       command.state is Queued(effect) {
       let keep_going = match effect {
         Copy(text) => self.start_copy(command, text)
-        Scroll(key, y) => {
-          command.state = AfterLayout(key, y)
+        Scroll(key, x, y) => {
+          command.state = AfterLayout(key, x, y)
           true
         }
         Append(stream, epoch, seq, text) => {

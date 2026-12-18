@@ -444,10 +444,17 @@ fn TextBuffer::install(self : TextBuffer, next : @engine.TextEditState) -> Bool 
 /// What becomes committed text passes the policy in one pass, in shown order:
 /// the old composition before the range, the new text, the old composition
 /// after it. Committed text outside the range stays as it is and takes its
-/// share of the budget first; a composition is never filtered. Text the policy
-/// refuses entirely, rather than a pass already stopped before it, replaces only
-/// the composition's part of the range, so it deletes no committed text; an
-/// explicit range with no text deletes it.
+/// share of the budget first; a composition is never filtered.
+///
+/// When the policy refuses every character of non-empty new text, only the
+/// composition's part of the range is replaced and committed text in the range
+/// stays, as a numeric field keeps its selection when a refused key is typed.
+/// The exception is a pass that stopped before reaching the new text (the
+/// policy breaks on refusal, or the budget ran out, in the composition before
+/// the range): the new text was never offered to the policy, so the empty
+/// result is not a refusal and the one-pass result stands ("1a" + "9" with
+/// digits only and no dropping gives "1"). An explicit range with no text
+/// deletes it.
 fn TextBuffer::edit(
   self : TextBuffer,
   start : Int32,

@@ -256,6 +256,19 @@ pub fn Scene::set_focus_scope(
   id : StableId,
   flags : UInt32,
 ) -> Bool {
+  self.set_focus_scope_from(id, flags, self.focused_node)
+}
+
+///|
+/// `set_focus_scope` with an explicit origin for a newly entered `scope_restore`: a layer
+/// commit records the focus captured before it released anything, not whatever focus is
+/// left after the release.
+fn Scene::set_focus_scope_from(
+  self : Scene,
+  id : StableId,
+  flags : UInt32,
+  origin : StableId,
+) -> Bool {
   guard self.is_valid(id) else { return false }
   let scold = self.ensure_cold()
   let pk = pack_stable_id(id)
@@ -276,7 +289,7 @@ pub fn Scene::set_focus_scope(
     scold.pending_autofocus_scopes.push(id)
   }
   if (prev & scope_restore) == 0U && (flags & scope_restore) != 0U {
-    scold.restore_scopes.push((id, self.focused_node))
+    scold.restore_scopes.push((id, origin))
   } else if (prev & scope_restore) != 0U && (flags & scope_restore) == 0U {
     let kept : Array[(StableId, StableId)] = []
     for pair in scold.restore_scopes {

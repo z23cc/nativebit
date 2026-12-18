@@ -372,12 +372,72 @@ fn Scene::is_slot_interactive_in_stack(self : Scene, slot : Int32) -> Bool {
 }
 
 ///|
+/// One layer root's declaration, in stack order (child 0 is `main`). The Elm runtime
+/// collects these from `FrameArena` overlay metadata; the Signal layer stack builds them
+/// on each commit. Both feed the same `apply_layer_decls`.
+pub(all) struct LayerDecl {
+  flags : UInt32
+  logical_parent_key : UInt64
+  anchor : AnchorSpec
+}
+
+///|
 /// Synchronize overlay stack metadata right after `reconcile`, clearing stale hover /
 /// capture / inertia / settle / exiting-focus from newly inerted or exiting layers.
 fn Scene::sync_overlay_after_reconcile(
   self : Scene,
   arena : FrameArena,
   scold : SceneColdState,
+) -> Unit {
+  let is_stack = match arena.cold {
+    Some(ac) =>
+      ac.is_layer_stack_root && arena.root >= 0 && self.is_valid(self.root)
+    None => false
+  }
+  if !is_stack {
+    scold.layers.clear()
+    scold.has_layer_stack = false
+    scold.inert_floor = 0
+    return
+  }
+  let ac = match arena.cold {
+    Some(a) => a
+    None => return
+  }
+  let decls : Array[LayerDecl] = []
+  let mut ac_child = arena.first_child[arena.root]
+  while ac_child >= 0 {
+    decls.push(
+      match ac.overlay_meta.get(ac_child) {
+        Some(m) =>
+          {
+            flags: m.flags,
+            logical_parent_key: m.logical_parent_key,
+            anchor: m.anchor,
+          }
+        None =>
+          {
+            flags: 0U,
+            logical_parent_key: 0UL,
+            anchor: AnchorSpec::centered(),
+          }
+      },
+    )
+    ac_child = arena.next_sibling[ac_child]
+  }
+  self.apply_layer_decls(scold, decls)
+}
+
+///|
+/// The layer core shared by the Elm and Signal frontends: rebuild the live layer table
+/// from the root's children paired with `decls` (stack order, stopping at the shorter),
+/// recompute `inert_floor`, retire focus and transfer restore records out of layers that
+/// just started exiting, and strip hover, capture, inertia, settle and accepted hits that
+/// fell below the floor or into an exiting layer.
+fn Scene::apply_layer_decls(
+  self : Scene,
+  scold : SceneColdState,
+  decls : Array[LayerDecl],
 ) -> Unit {
   let prev_exiting : Map[UInt64, Bool] = Map([])
   let prev_placed : Map[UInt64, (Float, Float, @nb.Rect, @nb.Rect, Bool)] = Map([],
@@ -393,34 +453,15 @@ fn Scene::sync_overlay_after_reconcile(
       l.has_anchor_rect,
     )
   }
-
   scold.layers.clear()
-  let is_stack = match arena.cold {
-    Some(ac) =>
-      ac.is_layer_stack_root && arena.root >= 0 && self.is_valid(self.root)
-    None => false
-  }
-  scold.has_layer_stack = is_stack
-  if !is_stack {
-    scold.inert_floor = 0
-    return
-  }
-
-  let ac = match arena.cold {
-    Some(a) => a
-    None => return
-  }
-  let mut ac_child = arena.first_child[arena.root]
+  scold.has_layer_stack = true
   let mut sc_child = self.first_child[self.root.idx]
   let mut floor = 0
   let mut layer_idx = 0
-  while ac_child >= 0 && sc_child >= 0 {
+  while layer_idx < decls.length() && sc_child >= 0 {
     let cid : StableId = { idx: sc_child, gen: self.slot_gen[sc_child], }
     let pk = pack_stable_id(cid)
-    let (flags, lp_key, anchor) = match ac.overlay_meta.get(ac_child) {
-      Some(m) => (m.flags, m.logical_parent_key, m.anchor)
-      None => (0U, 0UL, AnchorSpec::centered())
-    }
+    let { flags, logical_parent_key: lp_key, anchor, } = decls[layer_idx]
     let mut lp_idx = -1
     if lp_key != 0UL {
       for pi = 0; pi < scold.layers.length(); pi = pi + 1 {
@@ -486,7 +527,6 @@ fn Scene::sync_overlay_after_reconcile(
         scold.restore_scopes.push(pair)
       }
     }
-    ac_child = arena.next_sibling[ac_child]
     sc_child = self.next_sibling[sc_child]
     layer_idx = layer_idx + 1
   }

@@ -492,27 +492,35 @@ pub fn Ui::tree(
       _ => 8
     }
   }
-  self.driver.on_keys(root, () => {
-    if enabled() {
-      [
-        (@engine.chord_key(0U, @engine.vk_up), () => step_to(-1)),
-        (@engine.chord_key(0U, @engine.vk_down), () => step_to(1)),
-        (@engine.chord_key(0U, @engine.vk_page_up), () => step_to(-page())),
-        (@engine.chord_key(0U, @engine.vk_page_down), () => step_to(page())),
-        (
-          @engine.chord_key(0U, @engine.vk_return),
-          () => dispatch(Activate(position())),
-        ),
-        (@engine.chord_key(0U, @engine.vk_home), () => dispatch(Edge(false))),
-        (@engine.chord_key(0U, @engine.vk_end), () => dispatch(Edge(true))),
-        (@engine.chord_key(0U, @engine.vk_left), () => dispatch(Left)),
-        (@engine.chord_key(0U, @engine.vk_right), () => dispatch(Right)),
-        (@engine.chord_key(0U, @engine.vk_space), () => dispatch(Confirm)),
-      ]
-    } else {
-      []
-    }
-  })
+  self.driver.on_keys(
+    root,
+    () => {
+      if enabled() {
+        [
+          (@engine.chord_key(0U, @engine.vk_up), () => step_to(-1)),
+          (@engine.chord_key(0U, @engine.vk_down), () => step_to(1)),
+          (@engine.chord_key(0U, @engine.vk_page_up), () => step_to(-page())),
+          (@engine.chord_key(0U, @engine.vk_page_down), () => step_to(page())),
+          (
+            @engine.chord_key(0U, @engine.vk_return),
+            () => dispatch(Activate(position())),
+          ),
+          (@engine.chord_key(0U, @engine.vk_home), () => dispatch(Edge(false))),
+          (@engine.chord_key(0U, @engine.vk_end), () => dispatch(Edge(true))),
+          (@engine.chord_key(0U, @engine.vk_left), () => dispatch(Left)),
+          (@engine.chord_key(0U, @engine.vk_right), () => dispatch(Right)),
+          (@engine.chord_key(0U, @engine.vk_space), () => dispatch(Confirm)),
+        ]
+      } else {
+        []
+      }
+    },
+    repeat=chord => {
+      // Held arrows, pages, Home and End keep moving; Return and Space act once.
+      chord != @engine.chord_key(0U, @engine.vk_return) &&
+      chord != @engine.chord_key(0U, @engine.vk_space)
+    },
+  )
   |> ignore
   // The visible rows, in order, keyed by item key.
   let visible_keys = () => {
@@ -648,8 +656,14 @@ pub fn Ui::tree(
     disc.bind_paint(() => {
       Some({ ..@engine.PaintStyle::default(), radius: @nb.Corners::all(4.0), })
     })
+    let is_branch = () => {
+      match item() {
+        Some((_, it)) => !(it.branch is Leaf)
+        None => false
+      }
+    }
     disc.bind_style_deltas(() => {
-      if on() {
+      if on() && is_branch() {
         [
           {
             mask: @engine.StateMask::hover(),
@@ -661,19 +675,9 @@ pub fn Ui::tree(
       }
     })
     row.append(disc) |> ignore
-    let is_branch = () => {
-      match item() {
-        Some((_, it)) => !(it.branch is Leaf)
-        None => false
-      }
-    }
-    disc.bind_control_flags(() => {
-      if on() && is_branch() {
-        0U
-      } else {
-        @engine.ctrl_disabled
-      }
-    })
+    // A leaf keeps the disclosure slot as part of its row: a press there acts as one on the row,
+    // as the Elm tree's inert placeholder does, instead of landing on a disabled button.
+    disc.bind_control_flags(() => if on() { 0U } else { @engine.ctrl_disabled })
     let glyph = self.new_text(
       row_scope,
       0UL,
@@ -691,8 +695,10 @@ pub fn Ui::tree(
     disc.append(glyph) |> ignore
     self.driver.set_ax_hidden(glyph, true) |> ignore
     self.driver.on_action(disc, () => {
-      if item() is Some((_, it)) {
-        dispatch(Toggle(it.key))
+      match item() {
+        Some((_, { branch: Leaf, key, .. })) => dispatch(Click(key))
+        Some((_, it)) => dispatch(Toggle(it.key))
+        None => ()
       }
     })
     |> ignore

@@ -272,16 +272,37 @@ pub fn Ui::data_grid(
       None => -1
     }
   }
-  // The keyed model drives the indexed list: data that moves under a key moves its index.
+  // The selection is keyed: data that moves under the selected key moves its index.
   sc.effect(() => {
-    active_idx.set_if_changed(resolve(active_key.get())) |> ignore
     selected_idx.set_if_changed(resolve(selected_key.get())) |> ignore
   })
+  // The cursor (`active_idx`, the body's cursor record) and its key, rule D2: the last write
+  // wins. A run that finds the cursor changed since it last looked saw a write, by the keyboard,
+  // a click or the app, so the key follows the row that write names now (read normalized; `-1`
+  // clears the key). A run that finds the cursor unchanged saw only the data move, so the cursor
+  // follows the key to its new row; a key filtered out leaves the cursor empty but the key kept,
+  // and the row comes back with it. Both run in one effect, so a data change and a write in the
+  // same batch cannot overwrite each other in effect order.
+  let seen_idx = Ref(-1)
   sc.effect(() => {
     let i = active_idx.get()
-    if i >= 0 {
-      active_key.set_if_changed(Some(sc.graph().untrack(() => row_key(i))))
+    let n = total()
+    let follow = resolve(active_key.peek())
+    if i != seen_idx.val {
+      seen_idx.val = i
+      let row = @signal.normalize_list_cursor(i, n)
+      active_key.set_if_changed(
+        if row >= 0 {
+          Some(sc.graph().untrack(() => row_key(row)))
+        } else {
+          None
+        },
+      )
       |> ignore
+    } else if active_key.peek() is Some(_) &&
+      follow != @signal.normalize_list_cursor(i, n) {
+      seen_idx.val = follow
+      active_idx.set(follow)
     }
   })
   let root = self.add_box(sc, parent, key)
@@ -444,7 +465,6 @@ pub fn Ui::data_grid(
     },
     on_activate=index => {
       let k = row_key(index)
-      active_key.set(Some(k))
       selected_key.set(Some(k))
       on_activate(k, index)
     },
@@ -460,7 +480,40 @@ pub fn Ui::data_grid(
     overscan~,
     stride~,
   )
-  // `active_idx` is the body's cursor (rule D): when the data moves under the active key, the
-  // effect above writes its new index there, and that write reveals the row.
+  // PageUp and PageDown move the cursor by the rows the body shows (at least one), through the
+  // same cursor record, so the row is revealed like any other cursor write. With no cursor the
+  // page counts from the first row.
+  let page = () => {
+    let row_h = self.metrics.peek().row_h_pt
+    let h = match self.driver.scene().abs_rect(body.node().id()) {
+      Some(r) if r.h > 0.0 => r.h.to_double()
+      _ => viewport_h
+    }
+    if row_h > 0.0 {
+      (h / row_h).floor().to_int().max(1)
+    } else {
+      1
+    }
+  }
+  let page_by = (dir : Int32) => {
+    let n = total()
+    guard n > 0 else { return }
+    let cur = self.driver.list_cursor(body).max(0)
+    self.driver.set_list_cursor(
+      body,
+      (cur + dir * page()).clamp(min=0, max=n - 1),
+    )
+  }
+  self.driver.on_keys(
+    body.node(),
+    () => {
+      [
+        (@engine.chord_key(0U, @engine.vk_page_down), () => page_by(1)),
+        (@engine.chord_key(0U, @engine.vk_page_up), () => page_by(-1)),
+      ]
+    },
+    repeat=_ => true,
+  )
+  |> ignore
   { root, header, body, }
 }

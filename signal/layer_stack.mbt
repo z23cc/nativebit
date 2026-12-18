@@ -358,8 +358,8 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
   }
   let order = self.ordered()
   let ids = [self.main.id()]
-  for r in order {
-    if r.inst is Some(i) {
+  for entry in order {
+    if entry.0.inst is Some(i) {
       ids.push(i.wrapper.id())
     }
   }
@@ -375,14 +375,15 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
     },
   ]
   let scopes : Array[UInt32] = [0U]
-  for r in order {
+  for entry in order {
+    let (r, topmost) = entry
     guard r.inst is Some(i) else { continue }
     let s = r.spec
     let mut flags = @engine.layer_flag_layer
     if s.modal {
       flags = flags | @engine.layer_flag_modal
     }
-    if self.effective_topmost(r) {
+    if topmost {
       flags = flags | @engine.layer_flag_topmost
     }
     if s.dismiss_on_outside && !s.passive {
@@ -435,40 +436,23 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
 }
 
 ///|
-/// Whether `r` or a logical ancestor (by `logical_parent` or an anchor on a layer key)
-/// is topmost, so a child never sorts below a topmost parent.
-fn LayerCtl::effective_topmost(self : LayerCtl, r : LayerRow) -> Bool {
-  let mut cur = Some(r)
-  for _ in 0..<self.rows.length() {
-    guard cur is Some(c) && c.inst is Some(_) else { return false }
-    if c.spec.topmost {
-      return true
-    }
-    cur = self.parent_of(c)
-  }
-  false
+/// Whether layer `r` depends on layer `p`: `p` is its logical parent, or it is anchored
+/// on `p`'s root. A layer may depend on two different layers, one by each edge.
+fn depends_on(r : LayerRow, p : LayerRow) -> Bool {
+  !physical_equal(r, p) &&
+  (
+    (r.spec.logical_parent != 0UL && p.spec.key == r.spec.logical_parent) ||
+    (r.spec.anchor_key != 0UL && p.spec.key == r.spec.anchor_key)
+  )
 }
 
 ///|
-fn LayerCtl::parent_of(self : LayerCtl, r : LayerRow) -> LayerRow? {
-  for p in self.rows {
-    if p.live &&
-      p.inst is Some(_) &&
-      !physical_equal(p, r) &&
-      (
-        (r.spec.logical_parent != 0UL && p.spec.key == r.spec.logical_parent) ||
-        (r.spec.anchor_key != 0UL && p.spec.key == r.spec.anchor_key)
-      ) {
-      return Some(p)
-    }
-  }
-  None
-}
-
-///|
-/// Layers bottom to top: the non-topmost group then the topmost group, each in opening
-/// order with parents ahead of their children (a cycle falls back to opening order).
-fn LayerCtl::ordered(self : LayerCtl) -> Array[LayerRow] {
+/// Open layers bottom to top, each with its effective topmost flag, as Elm `layer_stack`
+/// orders them: topmost spreads from a layer to everything depending on it, the
+/// non-topmost group comes before the topmost one, and within a group each layer follows
+/// every layer it depends on, in opening order otherwise (a cycle falls back to opening
+/// order).
+fn LayerCtl::ordered(self : LayerCtl) -> Array[(LayerRow, Bool)] {
   let open = self.rows.filter(r => r.live && r.inst is Some(_))
   open.sort_by((a, b) => {
     let oa = match a.inst {
@@ -481,9 +465,37 @@ fn LayerCtl::ordered(self : LayerCtl) -> Array[LayerRow] {
     }
     oa - ob
   })
-  let out : Array[LayerRow] = []
+  let n = open.length()
+  let top = FixedArray::make(n, false)
+  for i, r in open {
+    top[i] = r.spec.topmost
+  }
+  for _ in 0..<n {
+    let mut changed = false
+    for i, r in open {
+      if top[i] {
+        continue
+      }
+      for p, q in open {
+        if top[p] && depends_on(r, q) {
+          top[i] = true
+          changed = true
+          break
+        }
+      }
+    }
+    if !changed {
+      break
+    }
+  }
+  let out : Array[(LayerRow, Bool)] = []
   for group_top in [false, true] {
-    let group = open.filter(r => self.effective_topmost(r) == group_top)
+    let group : Array[LayerRow] = []
+    for i, r in open {
+      if top[i] == group_top {
+        group.push(r)
+      }
+    }
     let emitted = FixedArray::make(group.length(), false)
     for _ in 0..<group.length() {
       let mut picked = -1
@@ -491,11 +503,12 @@ fn LayerCtl::ordered(self : LayerCtl) -> Array[LayerRow] {
         if emitted[gi] {
           continue
         }
-        let blocked = match self.parent_of(r) {
-          Some(p) =>
-            group.search_by(g => physical_equal(g, p)) is Some(pi) &&
-            !emitted[pi]
-          None => false
+        let mut blocked = false
+        for gj, p in group {
+          if gj != gi && !emitted[gj] && depends_on(r, p) {
+            blocked = true
+            break
+          }
         }
         if !blocked {
           picked = gi
@@ -511,7 +524,7 @@ fn LayerCtl::ordered(self : LayerCtl) -> Array[LayerRow] {
         }
       }
       emitted[picked] = true
-      out.push(group[picked])
+      out.push((group[picked], group_top))
     }
   }
   out

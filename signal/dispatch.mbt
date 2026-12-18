@@ -233,6 +233,7 @@ pub fn SceneDriver::take_actions(self : SceneDriver) -> Array[HostAction] {
 /// newer than the one staged, or a scene with work left.
 pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
   self.phase is InFlight ||
+  (self.layers is Some(l) && l.pending()) ||
   !self.pending_input.is_empty() ||
   !self.outbox.is_empty() ||
   self.graph.deferred_cleanups() > 0 ||
@@ -432,13 +433,34 @@ pub fn SceneDriver::is_hidden(
 }
 
 ///|
-/// The node input goes to: the focused node, unless it is hidden.
-fn SceneDriver::input_focus(self : SceneDriver) -> @engine.StableId {
+/// The focused node unless it is hidden: the node that owns the IME session.
+fn SceneDriver::owner_focus(self : SceneDriver) -> @engine.StableId {
   let f = self.scene.focused_id()
   if !f.is_present() || !self.scene.is_valid(f) || self.is_hidden(f) {
     @engine.StableId::invalid()
   } else {
     f
+  }
+}
+
+///|
+/// Whether the layer stack lets input reach `id` (R3); always without one.
+fn SceneDriver::layer_ok(self : SceneDriver, id : @engine.StableId) -> Bool {
+  match self.layers {
+    Some(l) => l.eligible(id)
+    None => true
+  }
+}
+
+///|
+/// The node input goes to: the focused node, unless it is hidden or its layer may not
+/// take input.
+fn SceneDriver::input_focus(self : SceneDriver) -> @engine.StableId {
+  let f = self.owner_focus()
+  if f.is_present() && self.layer_ok(f) {
+    f
+  } else {
+    @engine.StableId::invalid()
   }
 }
 
@@ -483,7 +505,7 @@ fn SceneDriver::release_owner(self : SceneDriver) -> Unit {
 /// moves focus — click, Tab, AX, a settling focus scope, hiding — discards the
 /// composition it leaves exactly once.
 fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
-  let f = self.input_focus()
+  let f = self.owner_focus()
   let next = if f.is_present() && self.fields.contains(pack_id(f)) {
     pack_id(f)
   } else {
@@ -493,7 +515,25 @@ fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
     return false
   }
   if self.ime_owner != 0UL {
-    self.release_owner()
+    let old = unpack_id(self.ime_owner)
+    match self.fields.get(self.ime_owner) {
+      // A field that is still mounted but lost its layer to a modal keeps what was
+      // being composed, as Elm does: commit it, then end the host session.
+      Some(Plain(b, key)) if self.layers is Some(l) &&
+        self.scene.is_valid(old) &&
+        !l.eligible(old) &&
+        b.is_composing() => {
+        self.edit_field(Plain(b, key), _ => {
+          b.unmark() |> ignore
+          true
+        })
+        |> ignore
+        self.outbox.push(DiscardIme(self.ime_session))
+        self.ime_owner = 0UL
+        self.ime_session = self.ime_session + 1U
+      }
+      _ => self.release_owner()
+    }
   } else {
     self.ime_session = self.ime_session + 1U
   }
@@ -622,6 +662,9 @@ fn SceneDriver::apply_pointer(
   phase : @engine.PointerPhase,
   button : @engine.PointerButton,
 ) -> Unit {
+  if self.layers is Some(l) && l.pointer(x, y, phase, button) {
+    return
+  }
   guard button is Primary else { return }
   match phase {
     Down => {
@@ -631,12 +674,13 @@ fn SceneDriver::apply_pointer(
       let top = self.scene.hit_test_accepted(x, y, require_action=false)
       if top.is_present() {
         let target = self.focus_target(top)
-        if target.is_present() {
+        if target.is_present() && self.layer_ok(target) {
           self.focus_node(target) |> ignore
         }
       }
       let hit = self.scene.hit_test_accepted(x, y, require_action=true)
-      self.pressed = if self.accepted_entry(hit) is Some(_) {
+      self.pressed = if self.layer_ok(hit) &&
+        self.accepted_entry(hit) is Some(_) {
         pack_id(hit)
       } else {
         0UL
@@ -649,7 +693,7 @@ fn SceneDriver::apply_pointer(
         return
       }
       let hit = self.scene.hit_test_accepted(x, y, require_action=true)
-      if hit.is_present() && pack_id(hit) == armed {
+      if hit.is_present() && pack_id(hit) == armed && self.layer_ok(hit) {
         if self.accepted_entry(hit) is Some(e) {
           self.invoke(e)
         }
@@ -699,6 +743,12 @@ fn SceneDriver::apply_scroll(
   dx : Float,
   dy : Float,
 ) -> Bool {
+  if self.layers is Some(l) {
+    let hit = self.scene.hit_test_accepted(x, y, require_action=false)
+    if hit.is_present() && !l.eligible(hit) {
+      return false
+    }
+  }
   let moved = self.scene.apply_scroll(
     now_ns, phase, momentum, precise, x, y, dx, dy,
   )
@@ -879,6 +929,22 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
     self.log.record(L1)
     return L1
   }
+  if self.layers is Some(l) {
+    let cancel = !ev.repeat &&
+      (
+        ev.selector == @engine.sel_cancel_operation ||
+        (ev.key_code == @engine.vk_escape && ev.mods == 0U)
+      )
+    if cancel &&
+      l.cancel(@engine.normalize_chord(ev.key_code, ev.mods, ev.chars)) {
+      self.log.record(L3)
+      return L3
+    }
+    let f = self.owner_focus()
+    if l.keys_blocked() || (f.is_present() && !l.eligible(f)) {
+      return L0
+    }
+  }
   // L1a: active-descendant pre-scan on a focused list.
   let up = ev.selector == @engine.sel_move_up ||
     (ev.selector == 0U && ev.key_code == @engine.vk_up)
@@ -1020,7 +1086,8 @@ fn SceneDriver::ime_target(self : SceneDriver, session : UInt32) -> TextBuffer? 
     return None
   }
   match self.fields.get(self.ime_owner) {
-    Some(Plain(b, _)) if self.ime_owner != 0UL => Some(b)
+    Some(Plain(b, _)) if self.ime_owner != 0UL &&
+      self.layer_ok(unpack_id(self.ime_owner)) => Some(b)
     _ => None
   }
 }
@@ -1229,7 +1296,10 @@ fn SceneDriver::apply_ax_id(
   id : @engine.StableId,
   value : String,
 ) -> Bool {
-  guard id.is_present() && self.scene.is_valid(id) && !self.is_hidden(id) else {
+  guard id.is_present() &&
+    self.scene.is_valid(id) &&
+    !self.is_hidden(id) &&
+    self.layer_ok(id) else {
     return false
   }
   match kind {
@@ -1340,4 +1410,9 @@ pub fn SceneDriver::ime_caret_rect(self : SceneDriver) -> (Int32, @nb.Rect)? {
     return None
   }
   Some((caret.caret_utf16, caret.rect_pt))
+}
+
+///|
+fn unpack_id(packed : UInt64) -> @engine.StableId {
+  { idx: (packed >> 32).to_uint().reinterpret_as_int(), gen: packed.to_uint(), }
 }

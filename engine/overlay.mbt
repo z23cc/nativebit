@@ -18,6 +18,11 @@ pub let layer_flag_topmost : UInt32 = 16U
 pub let layer_flag_dismiss_outside : UInt32 = 32U
 
 ///|
+/// A layer that only paints (a tooltip): it publishes no hits and takes no part in the
+/// outside-click check, so pointer input reaches whatever lies beneath it.
+pub let layer_flag_passive : UInt32 = 64U
+
+///|
 /// Pure declarative anchor placement direction (`docs/phase2-batch2-spec.md` §2.3).
 #derive(Eq, Debug)
 pub(all) enum Placement {
@@ -824,7 +829,9 @@ pub fn Scene::republish_layer_hits(
     let r = self.rects[layer.id.idx]
     let lrect = @nb.Rect::new(r.x, r.y, r.w, r.h)
     let hit_start = self.accepted_hits.length()
-    if li >= scold.inert_floor && !exiting {
+    if li >= scold.inert_floor &&
+      !exiting &&
+      (layer.flags & layer_flag_passive) == 0U {
       self.publish_node_snapshot(layer.id.idx, 0.0, 0.0, vp)
     }
     let hit_end = self.accepted_hits.length()
@@ -1033,7 +1040,7 @@ pub fn Scene::check_outside_click_accepted(
     if al.layer_idx < scold.accepted_inert_floor {
       break
     }
-    if (al.flags & layer_flag_exiting) != 0U {
+    if (al.flags & (layer_flag_exiting | layer_flag_passive)) != 0U {
       continue
     }
     if !self.is_valid(al.id) {

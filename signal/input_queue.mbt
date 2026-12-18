@@ -96,7 +96,7 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
   for _ in 0..<8 {
     self.graph.drain_deferred() |> ignore
     self.graph.flush() |> ignore
-    let more = (hooks.settle_stage)(lifecycle)
+    let more = hooks.settle_stage(lifecycle)
     if !more && self.graph.pending_effects() == 0 {
       ready = true
       break
@@ -118,4 +118,61 @@ pub fn SceneDriver::invoke_app(self : SceneDriver, f : () -> Unit) -> Unit {
     self.settle(true) |> ignore
     self.drain_input()
   }
+}
+
+///|
+/// The layer commit inside `begin_frame`, where `settle` does not run: apply the
+/// controller and the effects its builds queued until both are quiet.
+fn SceneDriver::commit_layers_in_frame(self : SceneDriver) -> Unit {
+  guard self.layers is Some(l) else { return }
+  for _ in 0..<8 {
+    let committed = l.settle_stage(false)
+    let ran = self.graph.flush()
+    self.effect_runs_in_frame = self.effect_runs_in_frame + ran
+    if !committed && ran == 0 {
+      break
+    }
+  }
+}
+
+///|
+/// Finalizes layer geometry for the frame (§6.1 step 5). Places when anything moved
+/// since the last placement; every AnchorLost callback that ran sends the frame back
+/// through commit, layout, focus and IME before placing again. The frame shares one
+/// budget of 8 callbacks; results beyond it wait in `deferred_lost` for the next settle.
+/// Returns `false` when a callback took the root down.
+fn[T : @engine.TextLayoutPort] SceneDriver::place_layers_in_frame(
+  self : SceneDriver,
+  shaper : T,
+) -> Bool {
+  guard self.layers is Some(l) else { return true }
+  let moved = @engine.dirty_hit | @engine.dirty_scroll | @engine.dirty_view
+  let mut budget = 8
+  for _ in 0..<9 {
+    if (self.scene.dirty_flags() & moved) == 0U {
+      break
+    }
+    let (ran, left) = l.place(
+      self.vw,
+      self.vh,
+      shaper as &@engine.TextLayoutPort,
+      budget,
+    )
+    budget = left
+    guard self.has_live_root() else { return false }
+    if !ran {
+      break
+    }
+    self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
+    self.commit_layers_in_frame()
+    self.run_layout(shaper)
+    if self.scene.settle_focus_scopes(self.vw, self.vh) {
+      self.run_layout(shaper)
+    }
+    if self.sync_ime_owner() {
+      self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
+      self.run_layout(shaper)
+    }
+  }
+  true
 }

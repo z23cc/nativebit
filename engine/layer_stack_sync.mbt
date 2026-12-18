@@ -84,3 +84,49 @@ fn layer_stack_signature(
   }
   (scold.has_layer_stack, scold.inert_floor, rows)
 }
+
+///|
+/// Whether the layer holding `id` may take input, as `(accepted, live)`: on the accepted
+/// side its layer root was published at or above the accepted floor and not exiting; on
+/// the live side it sits at or above the live floor and is not exiting. Each side is
+/// compared with its own floor. Both are `true` without a layer stack.
+pub fn Scene::layer_eligibility(self : Scene, id : StableId) -> (Bool, Bool) {
+  let scold = match self.cold {
+    Some(c) if c.has_layer_stack => c
+    _ => return (true, true)
+  }
+  let li = self.layer_index_of(id)
+  guard li >= 0 && li < scold.layers.length() else { return (false, false) }
+  let live = li >= scold.inert_floor &&
+    (scold.layers[li].flags & layer_flag_exiting) == 0U
+  let root = scold.layers[li].id
+  let mut accepted = false
+  for al in scold.accepted_layers {
+    if al.id == root {
+      accepted = al.layer_idx >= scold.accepted_inert_floor &&
+        (al.flags & layer_flag_exiting) == 0U
+      break
+    }
+  }
+  (accepted, live)
+}
+
+///|
+/// The accepted layer table, bottom to top: `(layer root, layer index, flags, action
+/// scope, action slot)` per layer, main first, plus the accepted floor. Read-only.
+pub fn Scene::accepted_layer_view(
+  self : Scene,
+) -> (Array[(StableId, Int32, UInt32, Int32, Int32)], Int32) {
+  let out : Array[(StableId, Int32, UInt32, Int32, Int32)] = []
+  match self.cold {
+    Some(c) if c.has_layer_stack => {
+      for al in c.accepted_layers {
+        out.push(
+          (al.id, al.layer_idx, al.flags, al.action_scope, al.action_slot),
+        )
+      }
+      (out, c.accepted_inert_floor)
+    }
+    _ => (out, 0)
+  }
+}

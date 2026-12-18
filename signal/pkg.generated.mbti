@@ -56,6 +56,13 @@ pub(all) enum ClipboardResult {
   Unavailable
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum DismissReason {
+  Cancel
+  OutsideClick
+  AnchorLost
+}
+
 pub struct DispatchLog {
   // private fields
 }
@@ -159,6 +166,24 @@ pub(all) enum KeyTier {
   Queued
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct LayerSpec {
+  key : UInt64
+  modal : Bool
+  topmost : Bool
+  dismiss_on_outside : Bool
+  autofocus : Bool
+  restore_focus : Bool
+  logical_parent : UInt64
+  anchor_key : UInt64
+  placement : @engine.Placement
+  gap_pt : Float
+  margin_pt : Float
+  exit_phase : Bool
+  passive : Bool
+}
+pub fn LayerSpec::new(UInt64, modal? : Bool, topmost? : Bool, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, logical_parent? : UInt64, anchor_key? : UInt64, placement? : @engine.Placement, gap_pt? : Float, margin_pt? : Float, exit_phase? : Bool, passive? : Bool) -> Self
+
 pub struct Memo[T] {
   // private fields
 }
@@ -238,6 +263,7 @@ pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
+pub fn SceneDriver::mount_layered_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_root_in(Self, Scope, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_secret_field(Self, Scope, NodeHandle, UInt64, SecretBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> NodeHandle?
@@ -277,11 +303,13 @@ pub fn SceneDriver::set_frame_time(Self, UInt64) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
+pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit) -> Bool
 pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
 pub fn SceneDriver::staged_packet_digest(Self) -> UInt64
 pub fn SceneDriver::staged_packet_len(Self) -> Int32
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
+pub fn SceneDriver::tooltip(Self, Scope, UInt64, UInt64, (Scope, NodeHandle) -> Unit, placement? : @engine.Placement, gap_pt? : Float) -> Bool
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle) -> Unit
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::unchanged_frames(Self) -> Int32

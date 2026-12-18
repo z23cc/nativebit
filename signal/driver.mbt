@@ -158,8 +158,9 @@ pub struct SceneDriver {
   /// `begin_frame` is building a frame: input waits, callbacks do not settle.
   priv mut in_frame : Bool
   priv mut settling : Bool
-  /// The layer stack, installed by `mount_layered_root` (`layer_stack.mbt`).
-  priv layers : LayerHooks?
+  /// The layer stack's hooks, installed by `mount_layered_root` (`layer_stack.mbt`).
+  priv mut layers : &LayerHooks?
+  priv mut layer_ctl : LayerCtl?
   priv mut frame_time : UInt64
   priv mut occluded : Bool
 }
@@ -224,6 +225,7 @@ pub fn SceneDriver::new(
     in_frame: false,
     settling: false,
     layers: None,
+    layer_ctl: None,
     frame_time: 0UL,
     occluded: false,
   }
@@ -427,7 +429,10 @@ fn[T : @engine.TextLayoutPort] SceneDriver::run_layout(
   shaper : T,
 ) -> Unit {
   if self.scene.needs_layout() {
-    self.scene.layout(self.vw, self.vh, shaper)
+    match self.layers {
+      Some(l) => l.layout(self.vw, self.vh, shaper as &@engine.TextLayoutPort)
+      None => self.scene.layout(self.vw, self.vh, shaper)
+    }
     self.scene.clear_dirty(@engine.dirty_layout)
     self.layout_runs = self.layout_runs + 1
   }
@@ -494,6 +499,7 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
   }
   guard self.run_frame_work() else { return Unchanged }
   self.effect_runs_in_frame = self.graph.flush()
+  self.commit_layers_in_frame()
   self.run_layout(shaper)
   if self.frame_work is Some(work) {
     work.after_layout(self.scene)
@@ -525,6 +531,7 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
     self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
     self.run_layout(shaper)
   }
+  guard self.place_layers_in_frame(shaper) else { return NoRoot }
   let next_overlay = self.focused_overlay_edit()
   // Like Elm's edit generation, preserve reveal on a batch of edits that
   // returns the caret to its old state. The session detects a new focus owner.
@@ -549,6 +556,7 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
   let settled_dirty = self.scene.dirty_flags()
   if self.staged > 0 &&
     self.effect_runs_in_frame == 0 &&
+    !(self.layers is Some(l) && l.pending()) &&
     !auto_reveal &&
     self.staged_actions_rev == self.live_actions_rev &&
     !converged &&
@@ -646,7 +654,10 @@ pub fn SceneDriver::on_submit_result(
   if self.phase is Idle {
     return
   }
-  self.scene.on_submit_result(res, self.vw, self.vh)
+  match (res, self.layers) {
+    (Accepted, Some(l)) => l.accepted(self.vw, self.vh)
+    _ => self.scene.on_submit_result(res, self.vw, self.vh)
+  }
   if res is Accepted {
     self.scene.publish_accepted_keymap()
     self.accepted_actions = self.staged_actions

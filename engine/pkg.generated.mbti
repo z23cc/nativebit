@@ -163,6 +163,8 @@ pub let layer_flag_layer : UInt32
 
 pub let layer_flag_modal : UInt32
 
+pub let layer_flag_passive : UInt32
+
 pub let layer_flag_stack_root : UInt32
 
 pub let layer_flag_topmost : UInt32
@@ -1097,6 +1099,7 @@ pub fn Scene::accepted_frame_id(Self) -> UInt32
 pub fn Scene::accepted_hits_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::accepted_keymap_rebuilds(Self) -> UInt32
+pub fn Scene::accepted_layer_view(Self) -> (Array[(StableId, Int32, UInt32, Int32, Int32)], Int32)
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
 pub fn Scene::active_icon_sources(Self) -> Array[(StableId, IconSource)]
 pub fn Scene::active_spring_count(Self) -> Int32
@@ -1168,6 +1171,7 @@ pub fn Scene::is_scroll_container(Self, StableId) -> Bool
 pub fn Scene::is_stale_since_accept(Self) -> Bool
 pub fn Scene::is_valid(Self, StableId) -> Bool
 pub fn Scene::laid_out_text_shape(Self, StableId, String, UInt32) -> (ShapedParagraph, Float)?
+pub fn Scene::layer_eligibility(Self, StableId) -> (Bool, Bool)
 pub fn Scene::layer_index_of(Self, StableId) -> Int32
 pub fn Scene::layer_main_root(Self) -> StableId
 pub fn[T : TextLayoutPort] Scene::layout(Self, Float, Float, T) -> Unit

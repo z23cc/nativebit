@@ -89,7 +89,7 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
       let cand = engine_unpack(p)
       if (self.scene.control_flags_of(cand) & @engine.ctrl_disabled) != 0U {
         true
-      } else if handlers.contains(p) {
+      } else if handlers.contains(pack_id(cand)) {
         found.val = cand
         true
       } else {

@@ -99,7 +99,6 @@ priv struct Grid {
   sort : @signal.Signal[@widgets.DataGridSort?]
   outcomes : Ref[Array[String]]
   grid : @widgets.DataGrid
-  before : @signal.NodeHandle
 }
 
 ///|
@@ -116,11 +115,6 @@ fn make_grid(
   let rows_sig = f.scope.signal(rows)
   let sort : @signal.Signal[@widgets.DataGridSort?] = f.scope.signal(None)
   let outcomes = Ref([])
-  let before = f.ui.surface(
-    f.scope,
-    f.root,
-    layout=@engine.LayoutStyle::default().with_h(Pt(8.0)),
-  )
   let grid = f.ui.data_grid(
     f.scope,
     f.root,
@@ -160,7 +154,7 @@ fn make_grid(
     width_pt=width,
   )
   f.frame()
-  { f, rows: rows_sig, sort, outcomes, grid, before, }
+  { f, rows: rows_sig, sort, outcomes, grid, }
 }
 
 ///|

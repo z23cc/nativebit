@@ -29,7 +29,7 @@ priv struct DragHook {
   handlers : Map[UInt64, (DragEvent) -> Unit]
   session : Ref[DragSession?]
   down : (Float, Float) -> Unit
-  move : (Float, Float) -> Unit
+  moved : (Float, Float) -> Unit
   up : (Float, Float) -> Unit
   cancel : () -> Bool
   key : (KeyInput) -> Bool
@@ -119,7 +119,7 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
       session.val = Some(s)
       deliver(s, Down, h)
     },
-    move: (x, y) => {
+    moved: (x, y) => {
       guard session.val is Some(s) else { return }
       guard live(s.id) is Some(h) else {
         end(Cancel) |> ignore

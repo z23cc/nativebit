@@ -148,7 +148,6 @@ fn tree_data() -> Array[@widgets.TreeItem] {
 ///|
 priv struct TreeFx {
   f : Fx
-  items : @signal.Signal[Array[@widgets.TreeItem]]
   selected : @signal.Signal[UInt64]
   root : @signal.NodeHandle
   events : Ref[Array[String]]
@@ -209,7 +208,7 @@ fn make_tree(
   )
   after.bind_control_flags(() => @engine.ctrl_focusable)
   f.frame()
-  { f, items, selected: sel, root, events, before, after, }
+  { f, selected: sel, root, events, before, after, }
 }
 
 ///|

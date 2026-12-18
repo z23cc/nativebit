@@ -785,7 +785,7 @@ fn SceneDriver::apply_pointer_inner(
   if self.drag_hook is Some(h) {
     match phase {
       Down => (h.down)(x, y)
-      Move => (h.move)(x, y)
+      Move => (h.moved)(x, y)
       Up => (h.up)(x, y)
       Cancel => (h.cancel)() |> ignore
     }

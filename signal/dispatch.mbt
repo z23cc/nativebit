@@ -233,13 +233,13 @@ pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
   self.phase is InFlight ||
   !self.pending_input.is_empty() ||
   !self.outbox.is_empty() ||
+  self.graph.deferred_cleanups() > 0 ||
   (
     self.root is Some(_) &&
     !self.root_scope.is_disposed() &&
     (
       self.frame_work_ready() ||
       self.graph.pending_effects() > 0 ||
-      self.graph.deferred_cleanups() > 0 ||
       self.staged_actions_rev != self.live_actions_rev ||
       self.scene.needs_layout() ||
       self.scene.dirty_flags() != 0U

@@ -445,6 +445,9 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     self.retried = self.retried + 1
     return HeldForRetry
   }
+  // Teardown that happened while the gate was shut comes first: the frame has
+  // to be staged from a tree with no nodes awaiting removal.
+  self.graph.drain_deferred() |> ignore
   guard self.root is Some(_) && !self.root_scope.is_disposed() else {
     return NoRoot
   }
@@ -457,9 +460,6 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     self.vh = viewport_h
     self.scene.mark_dirty(@engine.dirty_layout)
   }
-  // Teardown that happened while the gate was shut comes first: the frame has
-  // to be staged from a tree with no nodes awaiting removal.
-  self.graph.drain_deferred() |> ignore
   guard self.run_frame_work() else { return Unchanged }
   self.effect_runs_in_frame = self.graph.flush()
   self.run_layout(shaper)

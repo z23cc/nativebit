@@ -95,3 +95,22 @@ test "stream disposal ends the batch before task polls and frame steps" {
   driver.frame(shaper) |> ignore
   assert_eq(ran, ["poll", "step"])
 }
+
+///|
+test "closing a held root drops work and retires deferred node cleanup on settlement" {
+  let (driver, work) = work_fixture()
+  let scope = driver.root_scope()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let color = @nb.Color::rgb(0, 0, 0)
+  assert_true(driver.begin_frame(900.0, 600.0, 1.0, color, shaper) is Staged(_))
+  let pending = []
+  assert_true(work.copy(scope, "closed", result => pending.push(result)))
+  scope.dispose()
+  assert_true(driver.graph().deferred_cleanups() > 0)
+  driver.on_submit_result(Accepted)
+  assert_true(driver.needs_frame())
+  assert_true(driver.frame(shaper) is NoRoot)
+  assert_eq(driver.graph().deferred_cleanups(), 0)
+  assert_eq(pending.length(), 0)
+  assert_false(driver.needs_frame())
+}

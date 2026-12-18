@@ -17,6 +17,7 @@ test "task groups admit only new tickets and release reverse admission order on 
   assert_true(tasks.start(2, () => open_job(2)))
   assert_false(tasks.start(3, () => open_job(3)))
   assert_eq(opened, [1, 2])
+  assert_eq(tasks.post(1, Event(())), Accepted)
   assert_true(tasks.cancel(1))
   assert_eq(tasks.post(1, Event(())), Dropped)
   assert_true(tasks.start(3, () => open_job(3)))
@@ -78,6 +79,16 @@ test "mailbox coalesces progress, preserves events and reports timeout at the de
   assert_eq(tasks.post(1, Event("late")), Dropped)
   assert_false(tasks.start(2, () => 21))
   assert_eq(driver.work_wait_ms(50UL, -1), -1)
+
+  assert_true(tasks.start(3, () => 30))
+  assert_eq(tasks.post(3, Event("before retry")), Accepted)
+  assert_eq(tasks.post(3, Complete("after drain")), Backpressured)
+  driver.frame(shaper) |> ignore
+  assert_eq(tasks.post(3, Complete("after drain")), Accepted)
+  driver.frame(shaper) |> ignore
+  assert_eq(seen[4], (3, Event("before retry")))
+  assert_eq(seen[5], (3, Complete("after drain")))
+  assert_eq(released, [20, 10, 30])
 }
 
 ///|

@@ -53,6 +53,9 @@ priv struct NativeHook {
   run_expand : (@engine.StableId, Bool, () -> Unit) -> Bool
   /// Resolves `ev` along the focus chain and carries out what it names; `false` when nothing does.
   keys_bubble : (KeyInput) -> Bool
+  /// B5 without carrying anything out: the matched node, whether it is a host dismiss, and the
+  /// step that runs it.
+  resolve_keys : (UInt32, Bool) -> (@engine.StableId, Bool, () -> Bool)?
   /// The same for the focused node's own keys only.
   keys_focused : (KeyInput) -> Bool
 }
@@ -162,12 +165,12 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
   // Runs a match once. A key held down does not repeat a binding that did not ask for it, but it is
   // still consumed, so it cannot reach an ancestor's binding in its place.
   let carry_out = (
-    ev : KeyInput,
+    repeat : Bool,
     chord : UInt32,
     nk : NativeKeys,
     f : () -> Unit,
   ) => {
-    if !ev.repeat || (nk.repeat)(chord) {
+    if !repeat || (nk.repeat)(chord) {
       self.invoke_app(f)
     }
     self.log.record(L3)
@@ -180,16 +183,17 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     }
     let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
     match find(focus, chord) {
-      Some((nk, f)) => carry_out(ev, chord, nk, f)
+      Some((nk, f)) => carry_out(ev.repeat, chord, nk, f)
       None => false
     }
   }
-  let keys_bubble = (ev : KeyInput) => {
-    let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
+  // B5 as a query: the node whose binding `chord` names now and how to carry it out. Nothing runs
+  // until the caller calls the second half, so a caller may first check where the node is.
+  let resolve_keys = (chord : UInt32, repeat : Bool) => {
     let host = self.scene.resolve_keymap_dispatch(chord)
     let host_node = match host {
-      Command(id, _, _, _) => id
-      _ => @engine.StableId::invalid()
+      Command(id, _, _, _) | Dismiss(id, _, _) => id
+      NoMatch => @engine.StableId::invalid()
     }
     // B5: from focus when it is inside the active trap, else from the trap root; main only when no
     // trap is active.
@@ -214,7 +218,8 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     }
     for n in chain {
       if find(n, chord) is Some((nk, f)) {
-        return carry_out(ev, chord, nk, f)
+        let run : () -> Bool = () => carry_out(repeat, chord, nk, f)
+        return Some((n, false, run))
       }
       if host_node.is_present() && n == host_node {
         break
@@ -224,16 +229,29 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
       }
     }
     match host {
-      Command(_, scope, slot, cmd) => {
-        self.outbox.push(Command(cmd, scope, slot))
-        self.log.record(L3)
-        true
+      Command(id, scope, slot, cmd) => {
+        let run : () -> Bool = () => {
+          self.outbox.push(Command(cmd, scope, slot))
+          self.log.record(L3)
+          true
+        }
+        Some((id, false, run))
       }
-      Dismiss(_, _, _) => {
-        self.log.record(L3)
-        true
+      Dismiss(id, _, _) => {
+        let run : () -> Bool = () => {
+          self.log.record(L3)
+          true
+        }
+        Some((id, true, run))
       }
-      NoMatch => false
+      NoMatch => None
+    }
+  }
+  let keys_bubble = (ev : KeyInput) => {
+    let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
+    match resolve_keys(chord, ev.repeat) {
+      Some((_, _, run)) => run()
+      None => false
     }
   }
   {
@@ -248,6 +266,7 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     run_expand,
     keys_bubble,
     keys_focused,
+    resolve_keys,
   }
 }
 

@@ -16,8 +16,19 @@ fn SceneDriver::begin_consume(self : SceneDriver) -> Bool {
     return false
   }
   guard self.settle(true) else { return false }
+  self.land_edits()
   self.consuming = true
   true
+}
+
+///|
+/// Before an input is dispatched, effects left by an edit that ran outside any batch (an IME
+/// commit, a paste) reach their subscribers, so the input reads what the edit changed (B1, §2.4
+/// Q3). Only at an input: a submit result or a frame keeps them for the frame.
+fn SceneDriver::land_edits(self : SceneDriver) -> Unit {
+  if self.graph.pending_effects() > 0 {
+    self.graph.flush() |> ignore
+  }
 }
 
 ///|
@@ -40,6 +51,7 @@ fn SceneDriver::drain_input(self : SceneDriver) -> Unit {
     if !self.settle(true) {
       break
     }
+    self.land_edits()
     let input = self.pending_input.remove(0)
     self.apply_input(input)
     if self.in_frame {
@@ -71,15 +83,17 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
 ///|
 /// Makes every write so far visible before the next input reads anything: deferred
 /// teardown, effects, then each installed stage (the layer commit and its lifecycle
-/// work). Returns whether input may be dispatched now. Without an installed stage this
-/// does nothing, so a driver that uses none of them behaves exactly as before.
+/// work, the cursor reveals). Returns whether input may be dispatched now. Without an
+/// installed stage or a list cursor this does nothing, so such a driver behaves exactly as
+/// before.
 ///
 /// Returns at once while the gate is shut or a frame is being built: the reopen and the
 /// frame pipeline run their own stages. `lifecycle` is `false` only for the settle right
 /// after a submit result, so exit completions registered by that `Accepted` are consumed
 /// at the next external input or frame start, never inside the commit that found them.
 fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
-  guard self.layers is Some(hooks) else { return true }
+  let reveals = !self.cursors.is_empty()
+  guard self.layers is Some(_) || reveals else { return true }
   guard !self.graph.is_write_gate_closed() && !self.in_frame else {
     return true
   }
@@ -90,8 +104,14 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
   for _ in 0..<8 {
     self.graph.drain_deferred() |> ignore
     self.graph.flush() |> ignore
-    let more = hooks.settle_stage(lifecycle)
-    if !more && self.graph.pending_effects() == 0 {
+    let more = match self.layers {
+      Some(hooks) => hooks.settle_stage(lifecycle)
+      None => false
+    }
+    // Step 3.2 (rule D): a cursor row waiting to be revealed scrolls now, read as it is after
+    // every write so far; the rows that scroll in are built by the next round's flush.
+    let moved = reveals && self.apply_reveals()
+    if !more && !moved && self.graph.pending_effects() == 0 {
       ready = true
       break
     }

@@ -1089,9 +1089,9 @@ fn SceneDriver::apply_key_inner(self : SceneDriver, ev : KeyInput) -> KeyTier {
       let cur = self.graph.untrack(() => rec.row())
       let next = (cur + (if down { 1 } else { -1 })).clamp(min=0, max=total - 1)
       // The app hears the move through the cursor signal, inside this one batch. It may release
-      // the list or move the cursor again; the reveal reads whatever record is left afterwards.
+      // the list or move the cursor again; the settle that ends the batch reveals whatever
+      // record is left afterwards.
       self.invoke_app(() => write_cursor(rec, next))
-      self.apply_reveals() |> ignore
     }
     return L1a
   }

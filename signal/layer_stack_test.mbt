@@ -199,3 +199,61 @@ test "FIFO: input an effect pushes while queued input replays lands after it (AB
     assert_eq(d.pending_input(), 0)
   }
 }
+
+///|
+test "Cancel in a focused layer goes through B5: a native Esc inside the layer wins, one below it does not" {
+  let (d, main) = layered()
+  let scope = d.root_scope()
+  let log : Array[String] = []
+  let esc_chord = @engine.chord_key(0U, @engine.vk_escape)
+  assert_true(d.on_keys(main, () => [(esc_chord, () => log.push("main"))]))
+  let inner_on = scope.signal(true)
+  let open = scope.signal(true)
+  let dismissed : Array[@signal.DismissReason] = []
+  let ok = d.show_layer(
+    scope,
+    () => open.get(),
+    @signal.LayerSpec::new(0x700UL, modal=true, autofocus=true),
+    (s, mount) => {
+      let pad = @signal.NodeHandle::box(
+        s,
+        d.scene(),
+        0x701UL,
+        layout=@engine.LayoutStyle::default().with_w(Pt(120.0)).with_h(Pt(60.0)),
+      )
+      mount.append(pad) |> ignore
+      d.on_keys(pad, () => {
+        if inner_on.get() {
+          [(esc_chord, () => log.push("inner"))]
+        } else {
+          []
+        }
+      })
+      |> ignore
+      let field = @signal.NodeHandle::box(
+        s,
+        d.scene(),
+        0x702UL,
+        layout=@engine.LayoutStyle::default().with_w(Pt(40.0)).with_h(Pt(20.0)),
+      )
+      pad.append(field) |> ignore
+      field.bind_control_flags(() => @engine.ctrl_focusable)
+    },
+    on_dismiss=r => {
+      dismissed.push(r)
+      open.set(false)
+    },
+  )
+  assert_true(ok)
+  assert_true(lframe(d) is Staged(_))
+  assert_true(lframe(d) is (Staged(_) | Unchanged))
+  assert_true(d.scene().focused_id().is_present())
+  d.push_key(esc()) |> ignore
+  assert_eq(log, ["inner"])
+  assert_eq(dismissed, [])
+  inner_on.set(false)
+  d.push_key(esc()) |> ignore
+  // Nothing inside the layer binds Esc now: the layer closes, and main's binding stays out of it.
+  assert_eq(log, ["inner"])
+  assert_eq(dismissed, [Cancel])
+}

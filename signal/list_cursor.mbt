@@ -50,7 +50,8 @@ fn write_cursor(rec : CursorRec, row : Int32) -> Unit {
 
 ///|
 /// Scrolls each waiting cursor row into view once the write gate is open and its list has a
-/// height, reading the row as it is now. Whether any list scrolled.
+/// height, reading the row as it is now. Whether any list scrolled. Runs as `settle` step 3.2 and
+/// in `begin_frame` after the first layout.
 fn SceneDriver::apply_reveals(self : SceneDriver) -> Bool {
   if self.graph.is_write_gate_closed() {
     return false
@@ -84,9 +85,9 @@ pub fn SceneDriver::list_cursor(
 }
 
 ///|
-/// Puts the cursor of `list` on `row` and reveals it, now when the list can scroll and later
-/// otherwise; `-1` clears the cursor and cancels a waiting reveal. A list not yet tracked is
-/// tracked first.
+/// Puts the cursor of `list` on `row` and asks for it to be revealed at the next settle or frame;
+/// `-1` clears the cursor and cancels a waiting reveal. A list not yet tracked is tracked first.
+/// Called from application code, the row is revealed when the outermost `invoke_app` settles.
 pub fn SceneDriver::set_list_cursor(
   self : SceneDriver,
   list : VirtualListHandle,
@@ -95,5 +96,4 @@ pub fn SceneDriver::set_list_cursor(
   self.track_virtual_list(list)
   guard self.cursor_rec(list) is Some(rec) else { return }
   write_cursor(rec, row)
-  self.apply_reveals() |> ignore
 }

@@ -833,14 +833,25 @@ impl LayerHooks for LayerCtl with fn cancel(self, chord) {
     let f = scene.focused_id()
     let layer = scene.layer_index_of(id)
     if f.is_present() && scene.layer_index_of(f) == layer {
-      match scene.resolve_keymap_dispatch(chord) {
-        Command(hit, s, a, cmd) if scene.layer_index_of(hit) == layer => {
-          d.outbox.push(Command(cmd, s, a))
-          return true
-        }
-        Dismiss(hit, _, _) if hit != id && scene.layer_index_of(hit) == layer =>
-          return true
-        _ => ()
+      // Step 4 through B5: a binding inside this layer, native or host, comes before the layer's
+      // own Cancel; one found below it does not count.
+      match d.native {
+        Some(h) =>
+          match (h.resolve_keys)(chord, false) {
+            Some((hit, dismiss, run)) if scene.layer_index_of(hit) == layer &&
+              !(dismiss && hit == id) => return run()
+            _ => ()
+          }
+        None =>
+          match scene.resolve_keymap_dispatch(chord) {
+            Command(hit, s, a, cmd) if scene.layer_index_of(hit) == layer => {
+              d.outbox.push(Command(cmd, s, a))
+              return true
+            }
+            Dismiss(hit, _, _) if hit != id &&
+              scene.layer_index_of(hit) == layer => return true
+            _ => ()
+          }
       }
     }
     self.dismiss(id, Cancel)

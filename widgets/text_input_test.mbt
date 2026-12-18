@@ -107,8 +107,8 @@ test "the clear button empties the field and does nothing mid-composition" {
   f.click_key(clear_key)
   assert_true(buf.is_composing())
   assert_eq(buf.text(), "Ada")
+  // N5: the click right after the unmark sees the commit settled, with no frame between.
   assert_true(f.driver.push_ime_unmark(session=f.driver.ime_session()))
-  f.frame()
   f.click_key(clear_key)
   assert_eq(buf.text(), "")
   f.frame()

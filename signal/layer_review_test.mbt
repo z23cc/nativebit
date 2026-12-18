@@ -430,3 +430,29 @@ test "R08: an unmounted anchor takes its tooltip down; Esc goes past it" {
   assert_false(d.scene().find_by_key(11UL).is_present())
   assert_false(d.needs_frame())
 }
+
+///|
+test "R08: the hover an Accepted frame restores after a modal closes shows the tooltip" {
+  let f = modal_fixture()
+  let d = f.d
+  assert_true(
+    d.tooltip(d.root_scope(), 0x11UL, 0x10UL, (sc, m) => {
+      m.append(@signal.NodeHandle::text(sc, d.scene(), 0x12UL, "Help"))
+      |> ignore
+    }),
+  )
+  lframe(d) |> ignore
+  d.invoke_app(() => f.open.set(true))
+  lframe(d) |> ignore
+  // The pointer comes to rest on the anchor while the modal blocks it.
+  d.push_pointer(2.0, 2.0, Move)
+  lframe(d) |> ignore
+  assert_false(d.scene().find_by_key(0x11UL).is_present())
+  d.push_key(esc()) |> ignore
+  assert_eq(f.dismissed, [Cancel])
+  // This frame's Accepted republishes main and refreshes the hover onto the anchor.
+  lframe(d) |> ignore
+  assert_true(d.needs_frame())
+  lframe(d) |> ignore
+  assert_true(d.scene().find_by_key(0x11UL).is_present())
+}

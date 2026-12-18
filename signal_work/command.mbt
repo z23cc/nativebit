@@ -143,7 +143,7 @@ fn FrameWork::finish(
     return false
   }
   command.lifetime.dispose()
-  (command.done)(result)
+  self.driver.invoke_app(() => (command.done)(result))
   self.driver.owns_scope(command.owner)
 }
 

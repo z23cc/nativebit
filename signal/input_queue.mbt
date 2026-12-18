@@ -31,19 +31,13 @@ fn SceneDriver::end_consume(self : SceneDriver) -> Unit {
 /// Delivers queued input in arrival order. Each item is preceded by a settle; an item
 /// whose settle still has input-affecting work left stays at the head of the queue, and
 /// the driver asks for another step (`needs_frame`) instead of draining recursively.
-///
-/// `lifecycle` is `false` only on the submit path: input replayed there must not consume
-/// the exit completions that same `Accepted` registered.
-fn SceneDriver::drain_input(
-  self : SceneDriver,
-  lifecycle~ : Bool = true,
-) -> Unit {
+fn SceneDriver::drain_input(self : SceneDriver) -> Unit {
   guard !self.consuming && !self.in_frame && !self.graph.is_busy() else {
     return
   }
   self.consuming = true
   while !self.pending_input.is_empty() && !self.graph.is_write_gate_closed() {
-    if !self.settle(lifecycle) {
+    if !self.settle(true) {
       break
     }
     let input = self.pending_input.remove(0)
@@ -91,6 +85,7 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
     return true
   }
   guard !self.settling else { return true }
+  let lifecycle = lifecycle && !self.submit_replay
   self.settling = true
   let mut ready = false
   for _ in 0..<8 {

@@ -160,14 +160,33 @@ test "R1S23: Esc reaches a modal not yet published; background IME and paste are
   assert_eq(buf.text(), "")
   assert_eq(d.push_key(esc()), L3)
   assert_eq(dismissed, [0xC00UL])
-  // Replay: queued behind a frame in flight, the modal committed first on reopen.
-  open.set(true)
-  assert_true(lstage(d) is Staged(_))
-  d.on_submit_result(Retry)
-  open.set(false)
-  ignore(d.push_paste("p"))
-  d.on_submit_result(Accepted)
-  assert_eq(buf.text(), "")
+}
+
+///|
+test "R1S23 replay: background paste and IME queued while the modal opens in flight are refused" {
+  for accepted in [true, false] {
+    let (d, main) = layered()
+    let scope = d.root_scope()
+    let (buf, field) = field_in(d, main, 0xF1UL)
+    let open = scope.signal(false)
+    let dismissed = []
+    popover(d, 0xC00UL, open, dismissed, modal=true, autofocus=true, (s, m) => {
+      lbtn(d, s, m, 0xC01UL, 50) |> ignore
+    })
+    assert_true(lframe(d) is Staged(_))
+    lclick(d, field)
+    let session = d.ime_session()
+    d.scene().mark_dirty(@engine.dirty_paint)
+    assert_true(lstage(d) is Staged(_))
+    d.on_submit_result(Retry)
+    open.set(true)
+    assert_true(d.push_paste("p"))
+    ignore(d.push_ime_commit("q", session~))
+    d.on_submit_result(if accepted { Accepted } else { NeedFull })
+    assert_eq(buf.text(), "")
+    assert_eq(d.scene().focused_id(), field.id())
+    assert_eq(d.pending_input(), 0)
+  }
 }
 
 ///|
@@ -605,6 +624,7 @@ test "帧内换层: an AnchorLost callback that opens B lays out and places B in
     ),
   )
   let dismissed = []
+  let b_btn : Ref[@signal.NodeHandle?] = Ref(None)
   popover(
     d,
     0xB00UL,
@@ -612,7 +632,8 @@ test "帧内换层: an AnchorLost callback that opens B lays out and places B in
     dismissed,
     anchor_key=0x31UL,
     placement=BottomStart,
-    (s, m) => lbtn(d, s, m, 0xB01UL, 40) |> ignore,
+    autofocus=true,
+    (s, m) => b_btn.val = Some(lbtn(d, s, m, 0xB01UL, 40)),
   )
   assert_true(lframe(d) is Staged(_))
   xs.dispose()
@@ -621,6 +642,7 @@ test "帧内换层: an AnchorLost callback that opens B lays out and places B in
   let b = d.scene().find_by_key(0xB00UL)
   assert_true(b.is_present())
   assert_eq(d.scene().abs_rect(b).unwrap().x, 170.0)
+  assert_eq(d.scene().focused_id(), b_btn.val.unwrap().id())
   assert_false(d.scene().find_by_key(0xA00UL).is_present())
 }
 
@@ -692,8 +714,15 @@ test "Retry 层序: a modal committed on reopen blocks the replayed wheel and ou
     )
     assert_true(scroller.append(tall))
     lbtn(d, scope, main, 0x10UL, 10) |> ignore
-    let (b_open, m_open) = (scope.signal(true), scope.signal(false))
+    let (a_open, b_open, m_open) = (
+      scope.signal(true),
+      scope.signal(true),
+      scope.signal(false),
+    )
     let dismissed = []
+    popover(d, 0xA00UL, a_open, dismissed, dismiss_on_outside=false, (s, m) => {
+      lbtn(d, s, m, 0xA01UL, 30) |> ignore
+    })
     popover(d, 0xB00UL, b_open, dismissed, anchor_key=0x10UL, (s, m) => {
       lbtn(d, s, m, 0xB01UL, 40) |> ignore
     })
@@ -710,12 +739,17 @@ test "Retry 层序: a modal committed on reopen blocks the replayed wheel and ou
     d.scene().mark_dirty(@engine.dirty_paint)
     assert_true(lstage(d) is Staged(_))
     d.on_submit_result(Retry)
+    let b_before = d.scene().layer_index_of(d.scene().find_by_key(0xB00UL))
+    // In the same in-flight batch A closes and the modal opens: B shifts down a slot.
+    a_open.set(false)
     m_open.set(true)
     ignore(d.push_scroll(20.0, 20.0, 0.0, 30.0))
     lclick_at(d, 20.0, 50.0)
     d.on_submit_result(if accepted { Accepted } else { NeedFull })
     assert_eq(d.scene().scroll_offset(scroller.id()), Some((0.0, 0.0)))
     assert_eq(dismissed, [])
+    let b_after = d.scene().layer_index_of(d.scene().find_by_key(0xB00UL))
+    assert_eq((b_before, b_after), (2, 1))
     assert_true(lframe(d) is Staged(_))
     assert_eq(dismissed, [])
   }
@@ -761,4 +795,98 @@ test "R1F1/F2: the dialog port is fixed by the first request; late completions d
     }
   }
   assert_eq(got.length(), 1)
+}
+
+///|
+test "R1E66 variant: a replayed Esc that runs app code inside the submit still leaves the exit alone" {
+  let (d, main) = layered()
+  let scope = d.root_scope()
+  lbtn(d, scope, main, 0x10UL, 10) |> ignore
+  lbtn(d, scope, main, 0x11UL, 11) |> ignore
+  let (a_open, p_open) = (scope.signal(true), scope.signal(true))
+  let dismissed = []
+  let mut done = 0
+  popover(
+    d,
+    0xA00UL,
+    a_open,
+    dismissed,
+    anchor_key=0x10UL,
+    exit_phase=true,
+    on_exit_done=() => done = done + 1,
+    (s, m) => lbtn(d, s, m, 0xA01UL, 30) |> ignore,
+  )
+  popover(d, 0xB00UL, p_open, dismissed, anchor_key=0x11UL, (s, m) => {
+    lbtn(d, s, m, 0xB01UL, 40) |> ignore
+  })
+  assert_true(lframe(d) is Staged(_))
+  let wrapper = d.scene().find_by_key(0xA00UL)
+  a_open.set(false)
+  assert_true(lstage(d) is Staged(_))
+  assert_eq(d.push_key(esc()), Queued)
+  d.on_submit_result(Accepted)
+  assert_eq(dismissed, [0xB00UL])
+  assert_eq(done, 0)
+  assert_true(d.scene().is_valid(wrapper))
+  d.push_pointer(2.0, 290.0, Move)
+  assert_eq(done, 1)
+  assert_false(d.scene().is_valid(wrapper))
+}
+
+///|
+test "Retry 层序 re-expand: a scroll-only frame re-places a constrained popover from its intrinsic height" {
+  let (d, main) = layered()
+  let scope = d.root_scope()
+  let scroller = @signal.NodeHandle::box(scope, d.scene(), 0x20UL, layout={
+    ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(200.0)),
+    overflow: Clip,
+    direction: Column,
+  })
+  assert_true(main.append(scroller))
+  for spec in [(0x21UL, 112.0), (0x22UL, 24.0), (0x23UL, 400.0)] {
+    let (key, h) = spec
+    let n = @signal.NodeHandle::box(
+      scope,
+      d.scene(),
+      key,
+      layout=@engine.LayoutStyle::default()
+        .with_w(Pt(60.0))
+        .with_h(Pt(Float::from_double(h)))
+        .with_min_h(Pt(Float::from_double(h))),
+    )
+    assert_true(scroller.append(n))
+  }
+  let open = scope.signal(true)
+  let dismissed = []
+  popover(
+    d,
+    0xA00UL,
+    open,
+    dismissed,
+    anchor_key=0x22UL,
+    placement=BottomStart,
+    (s, m) => {
+      let tall = @signal.NodeHandle::box(
+        s,
+        d.scene(),
+        0xA01UL,
+        layout=@engine.LayoutStyle::default()
+          .with_w(Pt(60.0))
+          .with_h(Pt(400.0))
+          .with_min_h(Pt(400.0)),
+      )
+      m.append(tall) |> ignore
+    },
+  )
+  assert_true(lframe(d) is Staged(_))
+  let layer = d.scene().find_by_key(0xA00UL)
+  let before = d.scene().abs_rect(layer).unwrap()
+  let runs = d.layout_runs()
+  assert_true(d.push_scroll(150.0, 20.0, 0.0, 20.0))
+  assert_true(lframe(d) is Staged(_))
+  let after = d.scene().abs_rect(layer).unwrap()
+  println("re-expand: y \{before.y}->\{after.y} h \{before.h}->\{after.h}")
+  assert_eq(d.layout_runs(), runs)
+  assert_eq(after.y, before.y - 20.0)
+  assert_eq(after.h, before.h + 20.0)
 }

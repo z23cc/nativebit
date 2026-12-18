@@ -158,6 +158,8 @@ pub struct SceneDriver {
   /// `begin_frame` is building a frame: input waits, callbacks do not settle.
   priv mut in_frame : Bool
   priv mut settling : Bool
+  /// The submit path is replaying input: no lifecycle work, whoever settles.
+  priv mut submit_replay : Bool
   /// The layer stack's hooks, installed by `mount_layered_root` (`layer_stack.mbt`).
   priv mut layers : &LayerHooks?
   priv mut layer_ctl : LayerCtl?
@@ -225,6 +227,7 @@ pub fn SceneDriver::new(
     consuming: false,
     in_frame: false,
     settling: false,
+    submit_replay: false,
     layers: None,
     layer_ctl: None,
     dialogs: None,
@@ -671,8 +674,12 @@ pub fn SceneDriver::on_submit_result(
     self.graph.write_gate_closed = false
     // Teardown and writes made while the gate was shut take effect first; then the
     // input that arrived meanwhile lands in arrival order against the settled state.
+    // Exit completions this result registered wait for the next external input or
+    // frame start, even when replayed input runs application code that settles.
+    self.submit_replay = true
     self.settle(false) |> ignore
-    self.drain_input(lifecycle=false)
+    self.drain_input()
+    self.submit_replay = false
   }
 }
 

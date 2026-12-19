@@ -19,6 +19,22 @@ pub fn data_grid_update(DataGridModel, DataGridEvent, Int32, (Int32) -> UInt64) 
 
 pub fn focus_scope(@signal.NodeHandle, trap? : Bool, restore? : Bool, autofocus? : Bool) -> Unit
 
+pub fn menu_action(UInt64, String, UInt32, shortcut_label? : String, disabled? : Bool) -> MenuItem
+
+pub fn menu_item_key(UInt64, UInt64) -> UInt64
+
+pub fn menu_live_count(Array[MenuLevel], (UInt64) -> Array[MenuItem]) -> Int32
+
+pub fn menu_reconcile(MenuModel, (UInt64) -> Array[MenuItem]) -> (MenuModel, MenuOutcome)
+
+pub fn menu_separator(UInt64) -> MenuItem
+
+pub fn menu_submenu(UInt64, String, UInt64, disabled? : Bool) -> MenuItem
+
+pub fn menu_submenu_anchor_key(UInt64, UInt64, UInt64) -> UInt64
+
+pub fn menu_update(MenuModel, MenuEvent, (UInt64) -> Array[MenuItem]) -> (MenuModel, MenuOutcome)
+
 pub fn mix_color(@nativebit.Color, @nativebit.Color, Int32) -> @nativebit.Color
 
 pub fn modal_scope(@signal.NodeHandle, autofocus? : Bool, restore? : Bool) -> Unit
@@ -122,6 +138,54 @@ pub(all) struct DataGridSort {
 pub(all) enum DataGridSortDir {
   Ascending
   Descending
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuEvent {
+  Open(UInt64)
+  SetActive(Int32, Int32)
+  Activate(Int32, Int32)
+  ActivateItem(UInt64, UInt64)
+  OpenSub(Int32)
+  Back(Int32)
+  Dismiss(Int32, @signal.DismissReason)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MenuItem {
+  id : UInt64
+  label : String
+  shortcut_label : String
+  disabled : Bool
+  kind : MenuItemKind
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuItemKind {
+  Action(UInt32)
+  Submenu(UInt64)
+  Separator
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MenuLevel {
+  menu_id : UInt64
+  active : Int32
+  parent_item_id : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MenuModel {
+  levels : Array[MenuLevel]
+}
+pub fn MenuModel::closed() -> Self
+pub fn MenuModel::is_open(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuOutcome {
+  Idle
+  Picked(UInt32)
+  Closed
 }
 
 #derive(Eq, @debug.Debug)
@@ -315,11 +379,14 @@ pub struct Ui {
 pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit) -> Bool
 pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, overscan? : Int32, stride? : Int32) -> DataGrid
 pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle
+pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
 pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
+pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit
 pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? : Metrics) -> Self
 pub fn Ui::new_box(Self, @signal.Scope, UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::next_key(Self) -> UInt64
@@ -336,7 +403,9 @@ pub fn Ui::surface(Self, @signal.Scope, @signal.NodeHandle, layout? : @engine.La
 pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, gap? : Float) -> @signal.NodeHandle
 pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::toast(Self, @signal.Scope, () -> UInt64, () -> String, width? : Float) -> Unit
 pub fn Ui::toggle_switch(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::tooltip(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> String, when? : () -> Bool, width? : Float) -> Unit
 pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, width_pt? : Float, indent_pt? : Float, initial_active? : UInt64) -> @signal.NodeHandle
 pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
 

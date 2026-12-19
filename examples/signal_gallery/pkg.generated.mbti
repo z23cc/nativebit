@@ -4,6 +4,7 @@ package "z23cc/nativebit/examples/signal_gallery"
 import {
   "moonbitlang/core/debug",
   "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/widgets",
 }
 
 // Values
@@ -25,7 +26,15 @@ pub let key_delivery : UInt64
 
 pub let key_desktop : UInt64
 
+pub let key_dialog : UInt64
+
+pub let key_dialog_cancel : UInt64
+
+pub let key_dialog_save : UInt64
+
 pub let key_disabled : UInt64
+
+pub let key_dismiss_toast : UInt64
 
 pub let key_email : UInt64
 
@@ -35,15 +44,25 @@ pub let key_last : UInt64
 
 pub let key_list : UInt64
 
+pub let key_list_reversed : UInt64
+
 pub let key_name : UInt64
 
 pub let key_reset : UInt64
+
+pub let key_review : UInt64
+
+pub let key_show_toast : UInt64
+
+pub let key_sort : UInt64
 
 pub let key_sound : UInt64
 
 pub let key_tabs : UInt64
 
 pub let key_theme : UInt64
+
+pub let key_tooltip : UInt64
 
 pub let key_zone : UInt64
 
@@ -52,6 +71,8 @@ pub let layers : UInt64
 pub fn layout_for(Float, Float) -> Mode
 
 pub let schedule : UInt64
+
+pub let sort_menu : UInt64
 
 // Errors
 
@@ -64,10 +85,13 @@ pub fn Gallery::count(Self) -> Int32
 pub fn Gallery::dark(Self) -> Bool
 pub fn Gallery::host(Self) -> @runtime_abi.RuntimeHost
 pub fn Gallery::input_text(Self) -> String
+pub fn Gallery::layers(Self) -> (Bool, String?)
 pub fn Gallery::list_rows(Self) -> (Int32, Int32)
 pub fn Gallery::load(platform~ : String, width? : Float, height? : Float) -> Self raise
+pub fn Gallery::menu(Self) -> @widgets.MenuModel
 pub fn Gallery::mode(Self) -> Mode
 pub fn Gallery::section(Self) -> UInt64
+pub fn Gallery::sort(Self) -> (Bool, Bool)
 pub fn Gallery::submitted(Self) -> String
 pub fn Gallery::zone(Self) -> UInt64
 

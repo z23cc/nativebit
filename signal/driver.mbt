@@ -134,6 +134,7 @@ pub struct SceneDriver {
   priv pending_input : Array[PendingInput]
   priv mut outbox : Array[HostAction]
   priv mut drag_hook : DragHook?
+  priv mut context_hook : ContextHook?
   priv mut focus_hook : FocusHook?
   priv mut native : NativeHook?
   priv log : DispatchLog
@@ -240,6 +241,7 @@ pub fn SceneDriver::new(
     pending_input: [],
     outbox: [],
     drag_hook: None,
+    context_hook: None,
     focus_hook: None,
     native: None,
     log: DispatchLog::new(),

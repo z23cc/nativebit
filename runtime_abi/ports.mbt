@@ -187,6 +187,16 @@ pub(all) struct HostConfig {
   write_only_fields : Array[String]
   /// Scene key of the application root.
   root_key : UInt64
+  /// Mounts the root in place of `SceneDriver::mount_root_in`, with the same arguments
+  /// (owner, key, layout). An application whose layers stack above its root passes
+  /// `SceneDriver::mount_layered_root_in`; `None` keeps the plain root, so a host that never
+  /// asks for layers links none of that code.
+  mount_root : ((
+    @signal.SceneDriver,
+    @signal.Scope,
+    UInt64,
+    @engine.LayoutStyle,
+  ) -> @signal.NodeHandle?)?
 }
 
 ///|
@@ -196,6 +206,19 @@ pub fn HostConfig::new(
   platform~ : String = "headless",
   write_only_fields~ : Array[String] = [],
   root_key~ : UInt64 = 0x6E625F726F6F74UL,
+  mount_root? : (
+    @signal.SceneDriver,
+    @signal.Scope,
+    UInt64,
+    @engine.LayoutStyle,
+  ) -> @signal.NodeHandle?,
 ) -> HostConfig {
-  { contract_version, contract_sha256, platform, write_only_fields, root_key, }
+  {
+    contract_version,
+    contract_sha256,
+    platform,
+    write_only_fields,
+    root_key,
+    mount_root,
+  }
 }

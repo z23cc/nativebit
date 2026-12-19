@@ -23,6 +23,8 @@ pub(all) enum AxRole {
   StaticText
   List
   Row
+  Menu
+  MenuItem
   /// Checked.
   CheckBox(Bool)
   RadioGroup
@@ -58,6 +60,8 @@ fn AxRole::code(self : AxRole) -> UInt32 {
     StaticText => 5U
     List => 6U
     Row => 7U
+    Menu => 8U
+    MenuItem => 9U
     CheckBox(_) => 11U
     RadioGroup => 12U
     RadioButton(_) => 13U
@@ -123,7 +127,7 @@ fn AxRole::publishes_focusable(self : AxRole) -> Bool {
 ///|
 /// Roles whose `row_index` names the earlier node `set_ax_owner` chose.
 fn AxRole::links_owner(self : AxRole) -> Bool {
-  self is (ErrorMessage | TabPanel | ListBox)
+  self is (ErrorMessage | TabPanel | ListBox | Tooltip)
 }
 
 ///|
@@ -529,6 +533,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
         StaticText => nd.text
         Button
         | Row
+        | MenuItem
         | CheckBox(_)
         | RadioButton(_)
         | Switch(_)
@@ -598,6 +603,21 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
             (role is ListBox && out[owner].role is ComboBox(true))
           )
         (if ok { owner } else { -1 }, 0)
+      }
+      // A tooltip names the control it describes: an earlier node with an NBAX v3 role.
+      Tooltip => {
+        let owner = match note {
+          Some(n) => exported.get(n.owner).unwrap_or(-1)
+          None => -1
+        }
+        (
+          if owner >= 0 && out[owner].role.code() <= 20U {
+            owner
+          } else {
+            -1
+          },
+          0,
+        )
       }
       List => (-1, nd.vl_total_rows)
       Row if is_row => (vl_row_idx[i], vl_row_cnt[i])

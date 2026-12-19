@@ -39,7 +39,39 @@ pub let key_name : UInt64 = 5UL
 pub let key_last : UInt64 = 6UL
 
 ///|
+pub let key_sort : UInt64 = 7UL
+
+///|
+/// The accent list in palette order; reversed, it is mounted again under `key_list_reversed`.
 pub let key_list : UInt64 = 8UL
+
+///|
+pub let key_list_reversed : UInt64 = 9UL
+
+///|
+pub let key_review : UInt64 = 51UL
+
+///|
+pub let key_show_toast : UInt64 = 52UL
+
+///|
+pub let key_dismiss_toast : UInt64 = 53UL
+
+///|
+pub let key_dialog_cancel : UInt64 = 54UL
+
+///|
+pub let key_dialog_save : UInt64 = 55UL
+
+///|
+pub let key_dialog : UInt64 = 56UL
+
+///|
+pub let key_tooltip : UInt64 = 57UL
+
+///|
+/// The Sort menu's id.
+pub let sort_menu : UInt64 = 100UL
 
 ///|
 pub let key_tabs : UInt64 = 10UL
@@ -210,8 +242,12 @@ fn sizes_of(mode : Mode) -> Sizes {
 }
 
 ///|
-fn swatch(row : Int32) -> (String, @nb.Color, String) {
-  let (name, rgb) = colors[row]
+fn swatch(row : Int32, reversed : Bool) -> (String, @nb.Color, String) {
+  let (name, rgb) = colors[if reversed {
+      colors.length() - 1 - row
+    } else {
+      row
+    }]
   let color = @nb.Color::rgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)
   (name, color, "#" + rgb.to_string(radix=16).to_upper())
 }
@@ -270,6 +306,13 @@ priv struct State {
   last : @signal.TextBuffer
   active : @signal.Signal[Int32]
   selected : @signal.Signal[Int32]
+  menu : @signal.Signal[@widgets.MenuModel]
+  reversed : @signal.Signal[Bool]
+  list_disabled : @signal.Signal[Bool]
+  dialog_open : @signal.Signal[Bool]
+  /// The toast's text and key; a new key announces the text again.
+  notice : @signal.Signal[String?]
+  notice_key : @signal.Signal[UInt64]
 }
 
 ///|
@@ -291,7 +334,13 @@ pub fn Gallery::load(
       viewport_w=width,
       viewport_h=height,
     ),
-    @runtime_abi.HostConfig::new(contract_version~, platform~),
+    // The page's menus, dialog, toast and tooltip stack above the root.
+    @runtime_abi.HostConfig::new(contract_version~, platform~, mount_root=(
+      d,
+      owner,
+      key,
+      layout,
+    ) => d.mount_layered_root_in(owner, key, layout~)),
   )
   let app : Gallery = { host, state: None, }
   let rc = host.load(app, templates_json)
@@ -359,6 +408,33 @@ pub fn Gallery::list_rows(self : Gallery) -> (Int32, Int32) {
   match self.state {
     Some(s) => (s.active.peek(), s.selected.peek())
     None => (-1, -1)
+  }
+}
+
+///|
+/// The Sort menu's state.
+pub fn Gallery::menu(self : Gallery) -> @widgets.MenuModel {
+  match self.state {
+    Some(s) => s.menu.peek()
+    None => @widgets.MenuModel::closed()
+  }
+}
+
+///|
+/// `(reversed, list disabled)` of the accent list.
+pub fn Gallery::sort(self : Gallery) -> (Bool, Bool) {
+  match self.state {
+    Some(s) => (s.reversed.peek(), s.list_disabled.peek())
+    None => (false, false)
+  }
+}
+
+///|
+/// `(dialog open, toast text)` of the Layers page.
+pub fn Gallery::layers(self : Gallery) -> (Bool, String?) {
+  match self.state {
+    Some(s) => (s.dialog_open.peek(), s.notice.peek())
+    None => (false, None)
   }
 }
 
@@ -664,84 +740,134 @@ fn color_list(
   })
   label(s, sc, head, () => "Accent colors", 20.0, primary_text) |> ignore
   s.ui.spacer(sc, head) |> ignore
+  s.ui.button(
+    sc,
+    head,
+    key_sort,
+    () => "Sort",
+    () => {
+      s.menu.set(
+        @widgets.menu_update(s.menu.peek(), Open(sort_menu), sort_items(s)).0,
+      )
+    },
+    layout=l => l.with_w(Pt(74.0)),
+  )
+  |> ignore
+  s.ui.menu(
+    sc,
+    s.menu,
+    sort_items(s),
+    cmd => pick_sort(s, cmd),
+    anchor_key=key_sort,
+    placement=BottomEnd,
+    width=188.0,
+  )
   s.ui.divider(sc, c) |> ignore
-  let list = s.ui.list(
+  // Reversing mounts the list again: it starts over at the top, as the Elm Gallery's does.
+  @signal.for_each_in(
     sc,
     c,
-    key_list,
-    () => colors.length(),
-    viewport_h=list_h(s.mode.peek()).to_double(),
-    active=s.active,
-    selected=s.selected,
-    label="Accent colors",
-    fn(rsc, row, index, state) {
-      let (name, color, hex) = swatch(index)
-      row.bind_layout(() => {
-        ..@engine.LayoutStyle::default().with_h(Pt(sizes_of(s.mode.peek()).row)),
-        direction: Row,
-        align_items: Center,
-        gap: 12.0,
-        pad_l: 8.0,
-        pad_r: 8.0,
-        pad_t: 8.0,
-        pad_b: 8.0,
-        flex_shrink: 0.0,
-      })
-      row.bind_paint(() => {
-        let p = s.ui.palette.get()
-        Some({
-          ..@engine.PaintStyle::default(),
-          bg: if (state.active)() {
-            p.bg_selected
-          } else {
-            p.bg_elevated
-          },
-          radius: @nb.Corners::all(8.0),
-        })
-      })
-      row.bind_style_deltas(() => {
-        let p = s.ui.palette.get()
-        [
-          {
-            mask: @engine.StateMask::hover(),
-            patch: @engine.patch().bg(
-              if (state.active)() {
+    () => [if s.reversed.get() { key_list_reversed } else { key_list }],
+    (lsc, key) => {
+      let reversed = key == key_list_reversed
+      let wrap = s.ui.new_box(lsc, 0UL)
+      let list = s.ui.list(
+        lsc,
+        wrap,
+        key,
+        () => colors.length(),
+        viewport_h=list_h(s.mode.peek()).to_double(),
+        active=s.active,
+        selected=s.selected,
+        label="Accent colors",
+        enabled=() => !s.list_disabled.get(),
+        fn(rsc, row, index, state) {
+          let (name, color, hex) = swatch(index, reversed)
+          row.bind_layout(() => {
+            ..@engine.LayoutStyle::default().with_h(
+              Pt(sizes_of(s.mode.peek()).row),
+            ),
+            direction: Row,
+            align_items: Center,
+            gap: 12.0,
+            pad_l: 8.0,
+            pad_r: 8.0,
+            pad_t: 8.0,
+            pad_b: 8.0,
+            flex_shrink: 0.0,
+          })
+          row.bind_paint(() => {
+            let p = s.ui.palette.get()
+            Some({
+              ..@engine.PaintStyle::default(),
+              bg: if (state.active)() {
                 p.bg_selected
               } else {
-                p.bg_hover
+                p.bg_elevated
               },
-            ),
-          },
-        ]
-      })
-      s.ui.surface(
-        rsc,
-        row,
-        layout=@engine.LayoutStyle::default().with_w(Pt(36.0)).with_h(Pt(22.0)),
-        paint=_ => {
-          ..@engine.PaintStyle::default(),
-          bg: color,
-          radius: @nb.Corners::all(6.0),
+              radius: @nb.Corners::all(8.0),
+            })
+          })
+          row.bind_style_deltas(() => {
+            let p = s.ui.palette.get()
+            [
+              {
+                mask: @engine.StateMask::hover(),
+                patch: @engine.patch().bg(
+                  if (state.active)() {
+                    p.bg_selected
+                  } else {
+                    p.bg_hover
+                  },
+                ),
+              },
+            ]
+          })
+          s.ui.surface(
+            rsc,
+            row,
+            layout=@engine.LayoutStyle::default()
+              .with_w(Pt(36.0))
+              .with_h(Pt(22.0)),
+            paint=_ => {
+              ..@engine.PaintStyle::default(),
+              bg: color,
+              radius: @nb.Corners::all(6.0),
+            },
+          )
+          |> ignore
+          label(s, rsc, row, () => name, 14.0, primary_text) |> ignore
+          s.ui.spacer(rsc, row) |> ignore
+          label(
+            s,
+            rsc,
+            row,
+            () => if (state.selected)() { "✓  " + hex } else { hex },
+            13.0,
+            p => if (state.active)() { p.text_primary } else { p.text_muted },
+          )
+          |> ignore
+          s.ui.driver.set_ax_label(row, name) |> ignore
         },
       )
-      |> ignore
-      label(s, rsc, row, () => name, 14.0, primary_text) |> ignore
-      s.ui.spacer(rsc, row) |> ignore
-      label(
-        s,
-        rsc,
-        row,
-        () => if (state.selected)() { "✓  " + hex } else { hex },
-        13.0,
-        p => if (state.active)() { p.text_primary } else { p.text_muted },
-      )
-      |> ignore
-      s.ui.driver.set_ax_label(row, name) |> ignore
+      list
+      .node()
+      .bind_paint(() => {
+        Some({
+          ..@engine.PaintStyle::default(),
+          opacity: if s.list_disabled.get() {
+            0.52
+          } else {
+            1.0
+          },
+        })
+      })
+      lsc.effect(() => {
+        list.set_viewport_h(list_h(s.mode.get()).to_double()) |> ignore
+      })
+      wrap
     },
   )
-  sc.effect(() => {
-    list.set_viewport_h(list_h(s.mode.get()).to_double()) |> ignore
-  })
   s.ui.divider(sc, c) |> ignore
   let foot = s.ui.row(sc, c, gap=8.0)
   foot.bind_layout(() => {
@@ -755,14 +881,61 @@ fn color_list(
     s,
     sc,
     foot,
-    () => "Current: " + swatch(s.selected.get()).0,
+    () => "Current: " + swatch(s.selected.get(), s.reversed.get()).0,
     14.0,
     primary_text,
   )
   s.ui.driver.set_ax_role(status, Some(StaticText)) |> ignore
   s.ui.spacer(sc, foot) |> ignore
-  label(s, sc, foot, () => "\{colors.length()} swatches", 13.0, muted_text)
+  label(
+    s,
+    sc,
+    foot,
+    () => {
+      if s.list_disabled.get() {
+        "List disabled"
+      } else {
+        "\{colors.length()} swatches"
+      }
+    },
+    13.0,
+    muted_text,
+  )
   |> ignore
+}
+
+///|
+/// The Sort menu's rows; the last one names what it will do to the list.
+fn sort_items(s : State) -> (UInt64) -> Array[@widgets.MenuItem] {
+  _ => {
+    [
+      @widgets.menu_action(1UL, "Palette order", 1U),
+      @widgets.menu_action(2UL, "Most used", 2U, disabled=true),
+      @widgets.menu_action(3UL, "Reverse order", 3U),
+      @widgets.menu_action(
+        4UL,
+        if s.list_disabled.get() {
+          "Enable list"
+        } else {
+          "Disable list"
+        },
+        4U,
+      ),
+    ]
+  }
+}
+
+///|
+/// A Sort command: toggle the list, or change the order. The chosen colour stays chosen and
+/// the keyboard starts over at the first row.
+fn pick_sort(s : State, cmd : UInt32) -> Unit {
+  if cmd == 4U {
+    s.list_disabled.update(v => !v)
+  } else if (cmd == 3U) != s.reversed.peek() {
+    s.selected.set(colors.length() - 1 - s.selected.peek())
+    s.active.set(0)
+    s.reversed.update(v => !v)
+  }
 }
 
 ///|
@@ -973,26 +1146,110 @@ fn layers_panels(
   let h = (m : Mode) => pick(m, 132.0, 158.0, 216.0)
   let review = card(s, sc, left, h)
   label(s, sc, review, () => "Confirmation", 20.0, primary_text) |> ignore
-  label(
-    s,
+  label(s, sc, review, () => "Review notification settings.", 14.0, muted_text)
+  |> ignore
+  let opener = s.ui.button(
     sc,
     review,
-    () => "Dialogs arrive with the overlay controls.",
-    14.0,
-    muted_text,
+    key_review,
+    () => "Review changes",
+    () => {
+      s.dialog_open.set(true)
+      s.notice.set(None)
+    },
+    primary=true,
   )
-  |> ignore
   let feedback = card(s, sc, right, h)
   label(s, sc, feedback, () => "Notifications", 20.0, primary_text) |> ignore
   label(
     s,
     sc,
     feedback,
-    () => "Toasts and tooltips arrive with the overlay controls.",
+    () => "Show a message without moving focus.",
     14.0,
     muted_text,
   )
   |> ignore
+  let row = s.ui.row(sc, feedback, gap=8.0)
+  let grow = (l : @engine.LayoutStyle) => { ..l, flex_grow: 1.0, }
+  s.ui.button(
+    sc,
+    row,
+    key_show_toast,
+    () => "Show toast",
+    () => announce(s, "Preview ready"),
+    layout=grow,
+  )
+  |> ignore
+  s.ui.button(
+    sc,
+    row,
+    key_dismiss_toast,
+    () => "Dismiss toast",
+    () => s.notice.set(None),
+    enabled=() => s.notice.get() is Some(_),
+    layout=grow,
+  )
+  |> ignore
+  // One overlay at a time, as on the Elm page: the dialog, else the toast, else the tooltip.
+  s.ui.dialog(
+    sc,
+    key_dialog,
+    () => s.dialog_open.get(),
+    "Save changes?",
+    (bsc, panel) => {
+      let body = s.ui.column(bsc, panel, gap=20.0)
+      label(
+        s,
+        bsc,
+        body,
+        () => "Apply your notification settings?",
+        14.0,
+        muted_text,
+      )
+      |> ignore
+      let actions = s.ui.row(bsc, body, gap=10.0)
+      s.ui.spacer(bsc, actions) |> ignore
+      s.ui.button(bsc, actions, key_dialog_cancel, () => "Cancel", () => {
+        s.dialog_open.set(false)
+      })
+      |> ignore
+      s.ui.button(
+        bsc,
+        actions,
+        key_dialog_save,
+        () => "Save",
+        () => announce(s, "Changes saved"),
+        primary=true,
+      )
+      |> ignore
+    },
+    _ => s.dialog_open.set(false),
+    width=() => if s.mode.get().compact { 280.0 } else { 352.0 },
+  )
+  |> ignore
+  s.ui.toast(
+    sc,
+    () => {
+      if !s.dialog_open.get() && s.notice.get() is Some(_) {
+        s.notice_key.get()
+      } else {
+        0UL
+      }
+    },
+    () => s.notice.get().unwrap_or(""),
+  )
+  s.ui.tooltip(sc, key_tooltip, opener, () => "Preview before saving", when=() => {
+    !s.dialog_open.get() && s.notice.get() is None
+  })
+}
+
+///|
+/// Closes the dialog and shows `text` as a new toast.
+fn announce(s : State, text : String) -> Unit {
+  s.dialog_open.set(false)
+  s.notice.set(Some(text))
+  s.notice_key.update(k => k + 1UL)
 }
 
 ///|
@@ -1242,7 +1499,16 @@ fn build_page(s : State, sc : @signal.Scope) -> @signal.NodeHandle {
     }
   })
   page.bind_paint(() => {
-    Some({ ..@engine.PaintStyle::default(), bg: s.ui.palette.get().bg_surface, })
+    Some({
+      ..@engine.PaintStyle::default(),
+      bg: s.ui.palette.get().bg_surface,
+      // The page dims behind the modal dialog.
+      opacity: if s.dialog_open.get() {
+        0.45
+      } else {
+        1.0
+      },
+    })
   })
   heading_row(s, sc, page)
   let panel = s.tab_ui.tabs(
@@ -1262,6 +1528,9 @@ fn build_page(s : State, sc : @signal.Scope) -> @signal.NodeHandle {
       if k != s.section.peek() {
         s.section.set(k)
         s.picker.set(@widgets.SelectModel::closed())
+        s.menu.set(@widgets.MenuModel::closed())
+        s.dialog_open.set(false)
+        s.notice.set(None)
         s.active.set(0)
       }
     },
@@ -1305,7 +1574,7 @@ fn Gallery::build(
   let d = self.host.driver()
   let (w, h) = d.viewport()
   let mode0 = layout_for(w, h)
-  let (_, c0, _) = swatch(0)
+  let (_, c0, _) = swatch(0, false)
   let metrics = {
     ..@widgets.Metrics::regular(),
     row_h_pt: wide.row.to_double(),
@@ -1334,10 +1603,16 @@ fn Gallery::build(
     last: @signal.TextBuffer::new(owner),
     active: owner.signal(0),
     selected: owner.signal(0),
+    menu: owner.signal(@widgets.MenuModel::closed()),
+    reversed: owner.signal(false),
+    list_disabled: owner.signal(false),
+    dialog_open: owner.signal(false),
+    notice: owner.signal(None),
+    notice_key: owner.signal(5000UL),
   }
   self.state = Some(s)
   owner.effect(() => {
-    let (_, color, _) = swatch(s.selected.get())
+    let (_, color, _) = swatch(s.selected.get(), s.reversed.get())
     ui.set_palette(gallery_palette(s.dark.get(), color))
   })
   owner.effect(() => {

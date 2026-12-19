@@ -37,6 +37,8 @@ pub(all) enum AxRole {
   StaticText
   List
   Row
+  Menu
+  MenuItem
   CheckBox(Bool)
   RadioGroup
   RadioButton(Bool)
@@ -279,6 +281,7 @@ pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind,
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool
+pub fn SceneDriver::cancel_pointer_capture(Self) -> Bool
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
 pub fn SceneDriver::dark_appearance(Self) -> Bool
 pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
@@ -307,6 +310,7 @@ pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
 pub fn SceneDriver::mount_layered_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
+pub fn SceneDriver::mount_layered_root_in(Self, Scope, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_root_in(Self, Scope, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_secret_field(Self, Scope, NodeHandle, UInt64, SecretBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> NodeHandle?
@@ -316,6 +320,7 @@ pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
 pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
+pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit) -> Bool
 pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool

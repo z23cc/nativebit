@@ -188,7 +188,59 @@ pub fn SceneDriver::mount_layered_root(
     self.layer_ctl is None else {
     return None
   }
-  let scope = self.root_scope.child()
+  self
+  .install_layer_stack(self.root_scope.child(), key, layout, focus_scope_flags)
+  .map(ctl => ctl.main)
+}
+
+///|
+/// `mount_layered_root`, but the stack belongs to `owner`, as `mount_root_in`'s root does, and it
+/// replaces whatever root is mounted: what a host that mounts and disposes an application many
+/// times needs. Disposing `owner` takes the stack down by the whole-stack `retire` before any of
+/// its nodes go; a later root is never touched by it. Refused while a frame is in flight, for a
+/// disposed scope or one of another graph, and for a scope inside the stack being replaced.
+pub fn SceneDriver::mount_layered_root_in(
+  self : SceneDriver,
+  owner : Scope,
+  key : UInt64,
+  layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
+  focus_scope_flags~ : UInt32 = 0U,
+) -> NodeHandle? {
+  guard !self.graph.is_write_gate_closed() else { return None }
+  guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
+    return None
+  }
+  guard !(self.layers is Some(l) && l.holds(owner)) else { return None }
+  self.detach_layers()
+  guard self.install_layer_stack(owner.child(), key, layout, focus_scope_flags)
+    is Some(ctl) else {
+    return None
+  }
+  // `Scope::dispose` takes children last-made first and runs cleanups after them, so this
+  // child of `owner` goes before the stack's own scope while every layer node is still alive.
+  owner
+  .child()
+  .on_cleanup(() => {
+    if self.layer_ctl is Some(c) && physical_equal(c, ctl) {
+      LayerHooks::detach(ctl)
+    }
+    if self.root is Some(r) && physical_equal(r, ctl.main) {
+      self.root = None
+    }
+  })
+  Some(ctl.main)
+}
+
+///|
+/// Builds the stack root and `main` in `scope`, makes the stack root the scene root and installs
+/// its controller. `scope` is disposed when the stack cannot be built.
+fn SceneDriver::install_layer_stack(
+  self : SceneDriver,
+  scope : Scope,
+  key : UInt64,
+  layout : @engine.LayoutStyle,
+  focus_scope_flags : UInt32,
+) -> LayerCtl? {
   let stack = NodeHandle::box(
     scope,
     self.scene,
@@ -230,7 +282,7 @@ pub fn SceneDriver::mount_layered_root(
   self.layers = Some(ctl as &LayerHooks)
   self.scene.mark_dirty(@engine.dirty_view)
   ctl.commit() |> ignore
-  Some(main)
+  Some(ctl)
 }
 
 ///|
@@ -764,12 +816,18 @@ impl LayerHooks for LayerCtl with fn accepted(self, vw, vh) {
 impl LayerHooks for LayerCtl with fn pointer(self, x, y, phase, button) {
   let d = self.driver
   let scene = d.scene
+  // A Secondary press outside a dismissible layer closes it, and one under a modal is blocked;
+  // either way no context menu opens. It swallows nothing: the next primary press is its own.
   if button is Secondary {
-    if phase is Down &&
-      scene.check_outside_click_accepted(x, y) is DismissOutside(id, _, _) {
-      self.dismiss(id, OutsideClick)
+    guard phase is Down else { return false }
+    match scene.check_outside_click_accepted(x, y) {
+      DismissOutside(id, _, _) => {
+        self.dismiss(id, OutsideClick)
+        return true
+      }
+      BlockedByModal => return true
+      _ => return false
     }
-    return false
   }
   guard button is Primary else { return false }
   if self.swallow {

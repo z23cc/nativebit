@@ -57,6 +57,8 @@ test "Basics replays theme, name entry, the accent list and the counter in order
 
   // The accent list: Down moves the cursor, Return selects, AX Press and a click select too.
   assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_button, "Sort"))
+  assert_eq(r.press(@engine.vk_tab), L4)
   assert_true(r.focus_is(role_list, "Accent colors"))
   assert_eq(r.press(@engine.vk_down), L1a)
   assert_eq(r.g.list_rows(), (1, 0))
@@ -172,7 +174,7 @@ test "the accent list returns to its first row after a page round trip" {
   r.click(r.node(role_tab, "Basics"))
   assert_eq(r.g.list_rows(), (0, 1))
   r.click(r.node(role_tab, "Basics"))
-  for _ in 0..<3 {
+  for _ in 0..<4 {
     r.press(@engine.vk_tab) |> ignore
   }
   let palette = r.node(role_list, "Accent colors")
@@ -349,6 +351,7 @@ test "at 390 by 480 the keyboard scrolls the active accent row into view" {
     (role_tab, "Basics"),
     (role_button, "Add one"),
     (role_text_field, "Display name"),
+    (role_button, "Sort"),
     (role_list, "Accent colors"),
   ]
   for stop in stops {
@@ -451,6 +454,7 @@ test "a resize keeps focus, composition and the list position, and applies at on
   r.frame()
   assert_eq(r.node(role_text_field, "Display name").value, "Adani")
   // The list keeps its row while the window changes size again.
+  narrow.press(@engine.vk_tab) |> ignore
   narrow.press(@engine.vk_tab) |> ignore
   for _ in 0..<22 {
     narrow.press(@engine.vk_down) |> ignore

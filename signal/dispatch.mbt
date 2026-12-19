@@ -790,6 +790,10 @@ fn SceneDriver::apply_pointer(
   if self.layers is Some(l) && l.pointer(x, y, phase, button) {
     return
   }
+  if button is Secondary && phase is Down && self.context_hook is Some(h) {
+    self.open_context_menu(h, x, y) |> ignore
+    return
+  }
   if self.focus_hook is Some(h) && button is Primary {
     if !(phase is Down && (h.press_outside)(x, y)) {
       self.apply_pointer_inner(x, y, phase, button)

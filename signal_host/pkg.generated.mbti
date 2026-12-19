@@ -16,6 +16,7 @@ pub fn validate_window_size(Int32, Int32) -> Unit raise WindowSizeError
 // Errors
 pub(all) suberror SignalRunError {
   MountFailed(Int32)
+  SubmitStalled(@engine.SubmitResult, Int32)
 }
 
 pub(all) suberror WindowBindError {
@@ -32,6 +33,7 @@ pub struct SignalHost {
   // private fields
 }
 pub fn SignalHost::check_mount(Self) -> Unit raise SignalRunError
+pub fn SignalHost::check_stall(Self) -> Unit raise SignalRunError
 pub fn SignalHost::exit_requested(Self) -> Bool
 pub fn SignalHost::handle_events(Self, Array[@engine.HostEvent]) -> Unit
 pub fn SignalHost::host(Self) -> @runtime_abi.RuntimeHost
@@ -42,7 +44,9 @@ pub fn SignalHost::quit_token(Self) -> UInt64
 pub fn SignalHost::shutdown(Self) -> Int32
 pub fn SignalHost::stat(Self, Int32) -> Int32
 pub fn[T : @engine.TextLayoutPort] SignalHost::step(Self, T) -> Int32
+pub fn[T : @engine.TextLayoutPort] SignalHost::step_paced(Self, T, generation~ : UInt32, frame_ns~ : UInt64) -> StepReport?
 pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(Self, T) -> StepReport
+pub fn SignalHost::unaccepted_submits(Self) -> Int32
 pub fn SignalHost::wait_ms(Self) -> Int32
 
 pub(all) struct StepReport {

@@ -177,6 +177,11 @@ impl @host.DialogPort for SignalDialogPort with fn cancel_file_dialog(
 }
 
 ///|
+/// The Windows host exposes no display clock, so resubmits after a refused frame wait one 60 Hz
+/// period.
+const SIGNAL_FRAME_NS : UInt64 = 16_666_667UL
+
+///|
 /// Same-generation `(width_px, height_px, scale)`, or `None` while the size is changing or empty.
 fn read_metrics(win : @win.NativeWindow) -> (Int32, Int32, Float)? {
   let gen_before = win.metrics_gen()
@@ -246,9 +251,19 @@ pub fn run_signal(
       ctx.confirm_quit(token) |> ignore
     }
   }
-  sig.step(shaper) |> ignore
-  // A bundle that cannot mount ends the run with its code; the deferred cleanup still runs.
-  sig.check_mount()
+  // A bundle that cannot mount, or a window that keeps turning frames down, ends the run; the
+  // deferred cleanup still runs.
+  let step = fn() raise {
+    sig.step_paced(
+      shaper,
+      generation=win.metrics_gen(),
+      frame_ns=SIGNAL_FRAME_NS,
+    )
+    |> ignore
+    sig.check_mount()
+    sig.check_stall()
+  }
+  step()
   while !sig.exit_requested() {
     win.set_frame_demand(sig.needs_frame())
     // Commands and AX actions arrive through the same ordered ledger as events. Always
@@ -259,7 +274,6 @@ pub fn run_signal(
     if sig.exit_requested() {
       break
     }
-    sig.step(shaper) |> ignore
-    sig.check_mount()
+    step()
   }
 }

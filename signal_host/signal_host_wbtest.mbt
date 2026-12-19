@@ -560,6 +560,7 @@ test "SignalHost idles once settled and does not remount a failed bundle" {
   assert_eq(broken.step(shaper), -3)
   let failed = try broken.check_mount() catch {
     MountFailed(code) => code
+    SubmitStalled(_, _) => -999
   } noraise {
     _ => 0
   }

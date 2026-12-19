@@ -106,7 +106,17 @@ pub struct SignalHost {
   priv mut file_drop : Bool
   /// The driver's window session this host opened (`SceneDriver::attach_window`).
   priv files : UInt64
+  /// Consecutive submits the window did not accept, and the last answer among them.
+  priv mut unaccepted : Int32
+  priv mut last_unaccepted : @engine.SubmitResult
+  /// The drawable size generation and earliest time of the next resubmit (`step_paced`).
+  priv mut attempt_generation : UInt32
+  priv mut retry_not_before_ns : UInt64
 }
+
+///|
+/// Consecutive submits without an `Accepted` before a desktop run gives up (`check_stall`).
+const MAX_UNACCEPTED_SUBMITS : Int32 = 120
 
 ///|
 /// Publishes at most every 100 ms; a new client or a focus move goes out at
@@ -169,6 +179,10 @@ pub fn SignalHost::new(
     ax_refusals: 0,
     file_drop: false,
     files,
+    unaccepted: 0,
+    last_unaccepted: Retry,
+    attempt_generation: 0U,
+    retry_not_before_ns: 0UL,
   }
 }
 
@@ -193,6 +207,8 @@ pub fn SignalHost::exit_requested(self : SignalHost) -> Bool {
 pub(all) suberror SignalRunError {
   /// The bundle's `mount` failed with this code; the window has nothing to draw.
   MountFailed(Int32)
+  /// The last answer of a run of consecutive submits the window did not accept, and their count.
+  SubmitStalled(@engine.SubmitResult, Int32)
 }
 
 ///|
@@ -226,6 +242,22 @@ pub fn validate_window_size(
 pub fn SignalHost::check_mount(self : SignalHost) -> Unit raise SignalRunError {
   if self.host.state() is Loaded && self.mount_error != 0 {
     raise MountFailed(self.mount_error)
+  }
+}
+
+///|
+/// Consecutive submits the window answered with anything but `Accepted`. A step that sends
+/// nothing (no work, a hidden window, a refused flush) leaves the count as it was.
+pub fn SignalHost::unaccepted_submits(self : SignalHost) -> Int32 {
+  self.unaccepted
+}
+
+///|
+/// Raise `SubmitStalled` once 120 consecutive submits went unaccepted. A desktop host loop calls
+/// it after each step so a window that never takes a frame ends the run instead of spinning.
+pub fn SignalHost::check_stall(self : SignalHost) -> Unit raise SignalRunError {
+  if self.unaccepted >= MAX_UNACCEPTED_SUBMITS {
+    raise SubmitStalled(self.last_unaccepted, self.unaccepted)
   }
 }
 
@@ -671,7 +703,40 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
     Frame(_, r) => r
     Refused(_) => None
   }
+  match submitted {
+    Some(Accepted) => self.unaccepted = 0
+    Some(r) => {
+      self.unaccepted = self.unaccepted + 1
+      self.last_unaccepted = r
+    }
+    None => ()
+  }
   { code, submitted, error, }
+}
+
+///|
+/// `step_report` for a desktop window, paced like a display: after a submit the window did not
+/// accept, the next attempt waits `frame_ns` unless the drawable size `generation` moved on.
+/// `None` when it waited; nothing ran. A loop woken every few milliseconds, or AppKit's 8 ms
+/// live-resize timer, then counts stalled submits per frame period, not per wake.
+pub fn[T : @engine.TextLayoutPort] SignalHost::step_paced(
+  self : SignalHost,
+  shaper : T,
+  generation~ : UInt32,
+  frame_ns~ : UInt64,
+) -> StepReport? {
+  let now = self.window.now_ns()
+  if self.unaccepted > 0 &&
+    generation == self.attempt_generation &&
+    now < self.retry_not_before_ns {
+    return None
+  }
+  let report = self.step_report(shaper)
+  if report.code != -1 {
+    self.attempt_generation = generation
+    self.retry_not_before_ns = now + frame_ns
+  }
+  Some(report)
 }
 
 ///|

@@ -195,10 +195,52 @@ pub fn run_signal(
       ctx.cancel_quit(token) |> ignore
     }
   }
-  let step = fn() {
-    if mac.step_report(shaper).submitted is Some(result) {
+  defer win.set_frame_demand(false)
+  // The one place a step runs, in the loop and inside live resize alike, so each submit is
+  // counted once by the bench and once toward `SubmitStalled`.
+  let step = fn() raise {
+    let fps = win.max_fps()
+    let frame_ns = 1_000_000_000UL /
+      (if fps > 0 { fps } else { 60 }).to_uint64()
+    if mac.step_paced(shaper, generation=win.metrics_gen(), frame_ns~)
+      is Some({ submitted: Some(result), .. }) {
       bench.on_submit(result)
     }
+    mac.check_stall()
+  }
+  let resize_error : Ref[Error?] = Ref(None)
+  let in_resize = Ref(false)
+  let resize_demand = Ref(false)
+  // AppKit runs this inside its live-resize tracking loop, where the main loop below is
+  // suspended. It never blocks, never reinstalls itself and never tears the window down: a
+  // close only sets the exit flag, and the first error is re-raised once the poll returns.
+  let on_live_resize = fn() -> Unit {
+    if in_resize.val || resize_error.val is Some(_) || mac.exit_requested() {
+      return
+    }
+    in_resize.val = true
+    try {
+      for _i = 0; _i < live_resize_max_batches; _i = _i + 1 {
+        let batch = ctx.poll_dispatch(wait_ms=0)
+        if batch.items.is_empty() && batch.max_barrier_serial == 0UL {
+          break
+        }
+        ctx.ack_barrier(mac.process(batch))
+        if mac.exit_requested() {
+          break
+        }
+      }
+      if !mac.exit_requested() && mac.needs_frame() {
+        step()
+      }
+      // AppKit clears the tick's frame request first; this asks for the next one.
+      let demand = mac.needs_frame()
+      win.set_frame_demand(demand)
+      resize_demand.val = resize_demand.val || demand
+    } catch {
+      err => resize_error.val = Some(err)
+    }
+    in_resize.val = false
   }
   step()
   bench.emit_signal("start", ctx, win, host)
@@ -221,7 +263,15 @@ pub fn run_signal(
     }
     // Commands and AX actions arrive through the same ordered ledger as
     // events; a plain event poll would fail on the first one.
-    let batch = ctx.poll_dispatch(wait_ms~)
+    let batch = ctx.poll_dispatch(wait_ms~, on_live_resize~)
+    if resize_error.val is Some(err) {
+      raise err
+    }
+    if resize_demand.val {
+      // The loop paces itself with `wait_ms`; the display link was only for the tracking loop.
+      resize_demand.val = false
+      win.set_frame_demand(false)
+    }
     ctx.ack_barrier(mac.process(batch))
     if mac.exit_requested() {
       break

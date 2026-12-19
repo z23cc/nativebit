@@ -90,7 +90,11 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
 /// at the next external input or frame start, never inside the commit that found them.
 fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
   let reveals = !self.cursors.is_empty()
-  guard self.layers is Some(_) || reveals || self.drag_hook is Some(_) else {
+  // A context menu routes by what the node is now: its pending writes land first (rule A).
+  guard self.layers is Some(_) ||
+    reveals ||
+    self.drag_hook is Some(_) ||
+    self.context_hook is Some(_) else {
     return true
   }
   guard !self.graph.is_write_gate_closed() && !self.in_frame else {

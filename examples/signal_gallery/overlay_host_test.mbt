@@ -116,3 +116,16 @@ test "a dialog opened by AX Press while focus is elsewhere closes back onto its 
   assert_true(r.focus_is(role_button, "Review changes"))
   let _ = r.node(role_tooltip, "Preview before saving")
 }
+
+///|
+/// D1b3 review R7, as Elm's Gallery: PageDown in the Sort menu reaches its last row and Return
+/// runs it.
+test "the Sort menu pages to its last row and Return disables the list" {
+  let r = rig()
+  r.click(r.node(role_button, "Sort"))
+  r.press(@engine.vk_page_down) |> ignore
+  assert_eq(r.g.menu().levels[0].active, 3)
+  r.press(@engine.vk_return) |> ignore
+  assert_false(r.g.menu().is_open())
+  assert_eq(r.g.sort(), (false, true))
+}

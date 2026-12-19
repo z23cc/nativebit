@@ -14,10 +14,11 @@
 /// inherit the retired layer's target. Nothing is marked dirty when the stack, its flags
 /// and its scope flags are all unchanged.
 ///
-/// `opener` is the control whose activation led to this commit. When it is alive and
-/// focusable, restore scopes entered here return to it instead of the focused node, as
-/// `sync_cold_after_reconcile`'s `prev_focus` does: an AX Press, or a release after focus
-/// moved, opens a dialog that closes back onto the button that opened it.
+/// `opener` is the control whose activation led to this commit. When it is focusable and
+/// survives the handoff (alive, in no exiting layer), restore scopes entered here return to it
+/// instead of the focused node, as `sync_cold_after_reconcile`'s `prev_focus` does: an AX
+/// Press opens a dialog that closes back onto the button that opened it. An opener the
+/// commit takes away or starts exiting leaves the choice to the handoff chain.
 pub fn Scene::sync_layer_stack(
   self : Scene,
   root : StableId,
@@ -48,15 +49,19 @@ pub fn Scene::sync_layer_stack(
     )
   }
   let before = layer_stack_signature(scold)
-  let origin = if self.is_valid(opener) &&
-    (self.control_flags_of(opener) & ctrl_focusable) != 0U {
-    opener
-  } else if scold.handoff_chain.is_empty() {
+  let chained = if scold.handoff_chain.is_empty() {
     self.focused_node
   } else {
     scold.handoff_chain[0]
   }
   self.apply_layer_decls(scold, normalized)
+  // Read after the declarations apply: a layer this commit starts exiting holds no opener.
+  let origin = if self.survives_layer_handoff(opener) &&
+    (self.control_flags_of(opener) & ctrl_focusable) != 0U {
+    opener
+  } else {
+    chained
+  }
   let mut scopes_changed = false
   let mut child = self.next_sibling[self.first_child[root.idx]]
   let mut i = 1

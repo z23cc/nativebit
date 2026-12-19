@@ -198,6 +198,26 @@ fn menu_active(m : MenuModel, depth : Int32, menu_id : UInt64) -> Int32 {
 }
 
 ///|
+/// The row a level's active index means against its `n` rows now, read where it is used (rule D,
+/// as Elm's `menu_view`): an index past a menu that shrank is its last row, none is `-1`. The
+/// highlight, the keyboard steps and Return all read this, so they always agree.
+fn menu_effective(
+  m : MenuModel,
+  depth : Int32,
+  menu_id : UInt64,
+  n : Int32,
+) -> Int32 {
+  let a = menu_active(m, depth, menu_id)
+  if n <= 0 || a < 0 {
+    -1
+  } else if a >= n {
+    n - 1
+  } else {
+    a
+  }
+}
+
+///|
 fn Ui::menu_panel(
   self : Ui,
   sc : @signal.Scope,
@@ -245,20 +265,36 @@ fn Ui::menu_panel(
   panel.bind_control_flags(() => @engine.ctrl_focusable)
   self.driver.set_ax_role(panel, Some(Menu)) |> ignore
   // The keyboard drives the active row of this level; the rows themselves take no focus.
+  // Elm's active-descendant keys: steps start from the effective row and clamp to the rows.
   let step = (delta : Int32) => {
     let n = items(menu_id).length()
     guard n > 0 else { return }
-    let cur = menu_active(model.peek(), d, menu_id)
+    let cur = menu_effective(model.peek(), d, menu_id, n)
     let next = if cur < 0 { 0 } else { (cur + delta).clamp(min=0, max=n - 1) }
     dispatch(SetActive(d, next))
   }
+  // A page is the rows the panel shows, as Elm's `ad_page_step`.
+  let page = () => {
+    let row_h = self.metrics.get().row_h_pt
+    match self.driver.scene().layout_rect(panel.id()) {
+      Some(r) if r.h > 0.0 && row_h > 0.0 =>
+        (r.h.to_double() / row_h).floor().to_int().max(1)
+      _ => 10
+    }
+  }
   let chord = (code : UInt32) => @engine.chord_key(0U, code)
   let activate = () => {
-    dispatch(Activate(d, menu_active(model.peek(), d, menu_id)))
+    let n = items(menu_id).length()
+    let cur = menu_effective(model.peek(), d, menu_id, n)
+    if cur >= 0 {
+      dispatch(Activate(d, cur))
+    }
   }
   let keys : Array[(UInt32, () -> Unit)] = [
     (chord(@engine.vk_up), () => step(-1)),
     (chord(@engine.vk_down), () => step(1)),
+    (chord(@engine.vk_page_up), () => step(-page())),
+    (chord(@engine.vk_page_down), () => step(page())),
     (chord(@engine.vk_home), () => dispatch(SetActive(d, 0))),
     (
       chord(@engine.vk_end),
@@ -271,7 +307,12 @@ fn Ui::menu_panel(
   if d > 0 {
     keys.push((chord(@engine.vk_left), () => dispatch(Back(d))))
   }
-  let repeats = [chord(@engine.vk_up), chord(@engine.vk_down)]
+  let repeats = [
+    chord(@engine.vk_up),
+    chord(@engine.vk_down),
+    chord(@engine.vk_page_up),
+    chord(@engine.vk_page_down),
+  ]
   self.driver.on_keys(panel, () => keys, repeat=c => repeats.contains(c))
   |> ignore
   @signal.for_each_in(
@@ -312,7 +353,14 @@ fn Ui::menu_row(
   let disabled = () => item().disabled
   let active = () => {
     match index() {
-      Some(i) => menu_active(model.get(), decl.depth, menu_id) == i
+      Some(i) =>
+        menu_effective(
+          model.get(),
+          decl.depth,
+          menu_id,
+          items(menu_id).length(),
+        ) ==
+        i
       None => false
     }
   }

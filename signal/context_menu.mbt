@@ -67,7 +67,9 @@ fn SceneDriver::open_context_menu(
     return false
   }
   let layer = scene.layer_index_of(top)
-  let found : Ref[Bound[(Float, Float) -> Unit]?] = Ref(None)
+  let found : Ref[(@engine.StableId, Bound[(Float, Float) -> Unit])?] = Ref(
+    None,
+  )
   scene.ax_live_is_hidden(top, p => {
     let at = engine_unpack(p)
     if scene.layer_index_of(at) != layer {
@@ -76,15 +78,25 @@ fn SceneDriver::open_context_menu(
     match handlers.get(pack_id(at)) {
       // A disabled or hidden node passes the press on to its ancestors.
       Some(b) if self.native_available(at, b.scope) && self.layer_ok(at) => {
-        found.val = Some(b)
+        found.val = Some((at, b))
         true
       }
       _ => false
     }
   })
   |> ignore
-  guard found.val is Some(b) else { return false }
+  guard found.val is Some((at, b)) else { return false }
+  // The Cancel runs app code (a drag's handler) and the settle after it applies what that code
+  // did; the handler runs only if its node, its registration and their fitness all survived.
   self.release_pointer()
+  self.settle(true) |> ignore
+  guard handlers.get(pack_id(at)) is Some(now) &&
+    physical_equal(now, b) &&
+    scene.is_node_interactive_in_stack(at) &&
+    self.native_available(at, b.scope) &&
+    self.layer_ok(at) else {
+    return false
+  }
   self.invoke_app(() => (b.run)(x, y))
   true
 }
@@ -94,12 +106,19 @@ fn SceneDriver::open_context_menu(
 /// as a host must before it shows a native popup menu that takes the pointer: the release of
 /// a press held meanwhile clicks nothing, an open drag hears `Cancel`, and a press sequence the
 /// layer stack was swallowing ends. Returns whether a press or drag was open. While a frame is
-/// in flight the `Cancel` is queued like any pointer input and `false` is returned.
+/// in flight the same work waits in line with the other input and `false` is returned.
 pub fn SceneDriver::cancel_pointer_capture(self : SceneDriver) -> Bool {
-  guard !self.graph.is_write_gate_closed() && !self.in_frame else {
-    self.push_pointer(0.0, 0.0, Cancel)
+  guard self.begin_consume(Deliver(() => self.apply_cancel_capture() |> ignore)) else {
     return false
   }
+  let open = self.apply_cancel_capture()
+  self.end_consume()
+  open
+}
+
+///|
+/// `cancel_pointer_capture`, delivered now or from the input queue.
+fn SceneDriver::apply_cancel_capture(self : SceneDriver) -> Bool {
   let open = self.pointer is Some(_)
   self.release_pointer()
   // Hover moved: the tooltip pick is derived from it (rule A).

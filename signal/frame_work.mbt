@@ -36,8 +36,10 @@ pub fn SceneDriver::set_frame_time(self : SceneDriver, now_ms : UInt64) -> Unit 
 }
 
 ///|
+/// `false` is the window being shown: it repaints even with no hide before it,
+/// as a Windows restore reports.
 pub fn SceneDriver::set_occluded(self : SceneDriver, occluded : Bool) -> Unit {
-  if self.occluded && !occluded {
+  if !occluded {
     self.exposed()
   }
   self.occluded = occluded

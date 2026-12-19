@@ -89,3 +89,67 @@ test "context menu smoke: right press opens at the pointer and cancels a held pr
   f.frame()
   assert_eq(picked, [7U])
 }
+
+///|
+/// The opener of a dialog picked from a menu is a menu row the same commit retires: focus
+/// returns past it to the menu's trigger, by Return and by click alike.
+test "a dialog opened from a menu item closes back onto the menu's trigger" {
+  for by_click in [false, true] {
+    let f = layered_fx()
+    let model = f.scope.signal(@widgets.MenuModel::closed())
+    let open = f.scope.signal(false)
+    let items = (_ : UInt64) => {
+      [
+        @widgets.menu_action(1UL, "Rename…", 10U),
+        @widgets.menu_action(2UL, "Delete", 11U),
+      ]
+    }
+    let trigger = f.ui.button(f.scope, f.root, 50UL, () => "File", () => {
+      model.set(@widgets.menu_update(model.peek(), Open(100UL), items).0)
+    })
+    let other = f.ui.button(f.scope, f.root, 51UL, () => "Other", () => ())
+    f.ui.menu(
+      f.scope,
+      model,
+      items,
+      c => if c == 10U { open.set(true) },
+      anchor_key=50UL,
+    )
+    let cancel : Ref[@signal.NodeHandle?] = Ref(None)
+    f.ui.dialog(
+      f.scope,
+      60UL,
+      () => open.get(),
+      "Rename",
+      (s, panel) => {
+        cancel.val = Some(
+          f.ui.button(s, panel, 61UL, () => "Cancel", () => open.set(false)),
+        )
+      },
+      _ => open.set(false),
+    )
+    |> ignore
+    f.frame()
+    f.press(@engine.vk_tab) |> ignore
+    f.frame()
+    assert_true(f.is_focused(trigger))
+    f.press(@engine.vk_return) |> ignore
+    f.frame()
+    assert_true(model.peek().is_open())
+    if by_click {
+      f.click_key(@widgets.menu_item_key(100UL, 1UL))
+    } else {
+      // Open makes the first row active.
+      f.press(@engine.vk_return) |> ignore
+    }
+    f.frame()
+    assert_false(model.peek().is_open())
+    assert_true(open.peek())
+    assert_true(f.is_focused(cancel.val.unwrap()))
+    f.press(@engine.vk_escape) |> ignore
+    f.frame()
+    assert_false(open.peek())
+    assert_true(f.is_focused(trigger), msg="by_click=\{by_click}")
+    assert_false(f.is_focused(other))
+  }
+}

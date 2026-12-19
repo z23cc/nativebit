@@ -170,14 +170,15 @@ pub fn run_signal(
   let shaper = MacosTextShaper::for_window(ctx, win)
   // Keymaps resolve `Mod` when they are bound, so this precedes the mount.
   host.driver().set_primary_mod(ctx.primary_mod())
+  // Installed before the driver binds the window, so a refused toolbar leaves nothing bound.
+  if toolbar is Some(bar) {
+    bar.install(win)
+  }
   // One window per driver: an open one is refused before this one shows (rule K).
   guard host
     .driver()
     .bind_window(win.window_id(), dialogs=SignalDialogPort::{ ctx, win, }) else {
     raise @signal_host.DriverInUse
-  }
-  if toolbar is Some(bar) {
-    bar.install(win)
   }
   win.show()
   let (w_px, h_px, s) = win.metrics()

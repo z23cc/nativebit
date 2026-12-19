@@ -85,6 +85,8 @@ fn run(smoke : Bool) -> Unit raise {
   let mut smoke_presented = false
   let mut render_failed : Error? = None
   let mut viewport = (w, h, scale)
+  // A new viewport or an exposed window owes a frame the scene cannot see.
+  let mut window_dirty = true
   let turn = fn(batch : @nbhost.DispatchBatch) -> Unit raise {
     for item in batch.items {
       match item {
@@ -96,6 +98,7 @@ fn run(smoke : Bool) -> Unit raise {
           for event in events {
             match event {
               Signal(_, _, CloseRequested) => closed = true
+              Signal(_, _, WindowExposed) => window_dirty = true
               _ => input.handle(demo, event)
             }
           }
@@ -115,6 +118,7 @@ fn run(smoke : Bool) -> Unit raise {
     let next = window_size(win)
     if viewport != next {
       viewport = next
+      window_dirty = true
       let (width, height, _) = next
       let (rows, columns) = grid_size(width, height, cell_width)
       demo.resize(rows, columns)
@@ -140,9 +144,10 @@ fn run(smoke : Bool) -> Unit raise {
       let rc = host.mount()
       guard rc == 0 else { raise MountFailed(rc) }
     }
-    if !host.needs_frame() {
+    if !window_dirty && !host.needs_frame() {
       return
     }
+    window_dirty = false
     host.driver().set_frame_time_ns(@host.host_now_ns())
     let (width, height, scale) = viewport
     match

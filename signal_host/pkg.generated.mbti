@@ -25,7 +25,7 @@ pub fn SignalHost::exit_requested(Self) -> Bool
 pub fn SignalHost::handle_events(Self, Array[@engine.HostEvent]) -> Unit
 pub fn SignalHost::host(Self) -> @runtime_abi.RuntimeHost
 pub fn SignalHost::needs_frame(Self) -> Bool
-pub fn SignalHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float) -> Self
+pub fn SignalHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float, keys? : @signal.KeySource) -> Self
 pub fn SignalHost::process(Self, @host.DispatchBatch) -> UInt64
 pub fn SignalHost::quit_token(Self) -> UInt64
 pub fn SignalHost::stat(Self, Int32) -> Int32

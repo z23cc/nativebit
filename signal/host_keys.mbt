@@ -50,7 +50,7 @@ priv struct KeyOrigin {
 }
 
 ///|
-let plain_key : KeyOrigin = { batch: 0UL, paste: None, types: true }
+let plain_key : KeyOrigin = { batch: 0UL, paste: None, types: true, }
 
 ///|
 /// Edit sequences and clipboard state of host keys.
@@ -69,7 +69,13 @@ priv struct HostKeys {
 
 ///|
 fn HostKeys::new() -> HostKeys {
-  { ack_session: 0U, ack_seq: 0UL, read_batch: 0UL, clip_batch: 0UL, clip_text: "" }
+  {
+    ack_session: 0U,
+    ack_seq: 0UL,
+    read_batch: 0UL,
+    clip_batch: 0UL,
+    clip_text: "",
+  }
 }
 
 ///|
@@ -177,7 +183,7 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
       repeat: k.repeat,
       ime_session: stamp,
     }
-    self.apply_key(ev, origin={ batch: k.batch, paste: k.paste, types })
+    self.apply_key(ev, origin={ batch: k.batch, paste: k.paste, types, })
     |> ignore
   }
   if k.interps.is_empty() {

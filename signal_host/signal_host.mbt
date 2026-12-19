@@ -370,7 +370,7 @@ pub fn SignalHost::handle_events(
         edit_seq,
         chars,
         interps,
-      ) => {
+      ) =>
         // The driver reads the key's session, its edit sequence and what it
         // types when it runs, after the input ahead of it.
         if !(phase is Up) {
@@ -387,7 +387,6 @@ pub fn SignalHost::handle_events(
             batch=self.batch,
           )
         }
-      }
       Signal(_, _, sig) =>
         match sig {
           CloseRequested => self.exit_requested = true

@@ -332,6 +332,7 @@ pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)],
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
+pub fn SceneDriver::on_window_closing(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::owns_scope(Self, Scope) -> Bool
 pub fn SceneDriver::pending_input(Self) -> Int32
 pub fn SceneDriver::phase(Self) -> FramePhase

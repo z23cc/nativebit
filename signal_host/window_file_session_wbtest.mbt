@@ -216,3 +216,48 @@ test "reused driver, same id: a drop queued by the closed window is not replayed
   assert_eq(old_got, [])
   assert_eq(b.shutdown(), 0)
 }
+
+///|
+test "only the mounted window snapshots pending input and only up to close" {
+  let (host, win, runtime) = list_host(id=7U)
+  let d = runtime.driver()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(host.step(shaper), 0)
+  let old = d.root_scope().child()
+  let calls = []
+  assert_true(d.on_window_closing(old, () => calls.push("old")))
+  assert_true(d.on_files_dropped(d.root_scope(), _ => calls.push("drop")))
+  assert_true(
+    d.on_window_closing(d.root_scope(), () => {
+      calls.push(if d.accepts_file_drops() { "live" } else { "close" })
+      d.on_submit_result(NeedFull)
+    }),
+  )
+  old.dispose()
+  win.answer = Retry
+  d.scene().mark_dirty(@engine.dirty_paint)
+  assert_eq(host.step(shaper), 1)
+  host.process(
+    ax_batch([
+      Command(FilesDropped(7U, 0.0, 0.0, ["old"])),
+      Events(7U, [
+        Signal(7U, 0UL, CloseRequested),
+        Signal(7U, 1UL, AppearanceChanged(true)),
+      ]),
+      Command(AppQuitRequested(8UL)),
+      Command(FilesDropped(7U, 0.0, 0.0, ["late"])),
+    ]),
+  )
+  |> ignore
+  assert_eq(host.quit_token(), 8UL)
+  assert_eq(d.pending_input(), 1)
+  assert_eq(host.shutdown(), 0)
+  assert_eq(d.pending_input(), 0)
+  assert_eq(calls, ["close"])
+  let (next, _, _) = reuse_driver_host(d, id=7U)
+  let owner = d.root_scope().child()
+  assert_true(d.on_window_closing(owner, () => calls.push("disposed")))
+  owner.dispose()
+  assert_eq(next.shutdown(), 0)
+  assert_eq(calls, ["close"])
+}

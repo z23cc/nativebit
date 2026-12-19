@@ -40,6 +40,7 @@ priv struct FileSession {
   mut live : Bool
   mut dialogs : FileDialogs?
   drops : Array[DropTarget]
+  mut closing : (Scope, () -> Unit)?
 }
 
 ///|
@@ -52,6 +53,7 @@ fn FileSession::new(serial : UInt64) -> FileSession {
     live: true,
     dialogs: None,
     drops: [],
+    closing: None,
   }
 }
 
@@ -130,6 +132,27 @@ pub fn SceneDriver::window_serial(self : SceneDriver) -> UInt64 {
 }
 
 ///|
+/// Installs the mounted application's final snapshot hook for this window.
+/// It runs once, after file inputs are revoked but before the host releases
+/// the application. A remount replaces the old registration.
+pub fn SceneDriver::on_window_closing(
+  self : SceneDriver,
+  owner : Scope,
+  snapshot : () -> Unit,
+) -> Bool {
+  let s = self.files
+  guard s.live && self.owns_scope(owner) else { return false }
+  let registration = (owner, snapshot)
+  s.closing = Some(registration)
+  owner.on_cleanup(() => {
+    if s.closing is Some(current) && physical_equal(current, registration) {
+      s.closing = None
+    }
+  })
+  true
+}
+
+///|
 /// Ends the window session `serial` before its window goes away: no file event reaches the
 /// app from it any more, pending dialogs are cancelled through its port and the port is
 /// released. Ignored for a session already closed, so an old window's cleanup never touches
@@ -145,6 +168,12 @@ pub fn SceneDriver::close_window(self : SceneDriver, serial : UInt64) -> Bool {
   }
   s.dialogs = None
   s.drops.clear()
+  if s.closing is Some((owner, snapshot)) {
+    s.closing = None
+    if !owner.is_disposed() {
+      snapshot()
+    }
+  }
   true
 }
 

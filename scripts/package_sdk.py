@@ -174,7 +174,7 @@ REQUIRED = {
       for name in ("moon.pkg", "gallery.mbt", "gallery_wbtest.mbt", "harness_wbtest.mbt",
                    "layers_parity_wbtest.mbt", "overlay_host_wbtest.mbt")),
     *(f"examples/logviewer_app/{name}" for name in ("moon.pkg", "logviewer.mbt", "logviewer_wbtest.mbt",
-                                                    "rig_wbtest.mbt", "smoke_wbtest.mbt")),
+                                                    "rig_wbtest.mbt", "rule_l_wbtest.mbt", "smoke_wbtest.mbt")),
     "templates/logviewer/web/commands.mbt.in",
     *(f"examples/explorer_app/{name}"
       for name in ("moon.pkg", "app.mbt", "explorer.mbt", "view.mbt", "desktop_files.mbt",

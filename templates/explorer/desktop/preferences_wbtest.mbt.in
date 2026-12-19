@@ -127,3 +127,45 @@ test "desktop shared preferences preserve independent changes" {
     assert_eq(read_preferences(), Some((true, 288.0F, 14)))
   })
 }
+
+///|
+test "closing during Retry saves final input and merges fields restored to their original value" {
+  with_preferences_fixture((_, _) => {
+    for restore in [true, false] {
+      assert_true(write_preferences(false, 232.0, 14))
+      let session = start()
+      let app = session.load(platform="macos")
+      let d = app.driver()
+      assert_true(d.bind_window(7U))
+      assert_eq(app.host().mount(), 0)
+      flush_session(session, app)
+      d.push_pointer(259.0, 250.0, Down)
+      d.push_pointer(259.0, 250.0, Up)
+      flush_session(session, app)
+      let key = code => {
+        d.push_host_key(Window, code, 0U, session=d.ime_session(), ime=false)
+      }
+      key(@engine.vk_right)
+      assert_eq(@app.sidebar_width(app.state()), 240.0F)
+      assert_true(
+        d.begin_frame(
+          1100.0,
+          740.0,
+          1.0,
+          @nb.Color::rgb(0, 0, 0),
+          @engine.DeterministicMetricsShaper::new(),
+        )
+        is Staged(_),
+      )
+      d.on_submit_result(Retry)
+      key(if restore { @engine.vk_left } else { @engine.vk_home })
+      assert_eq(d.pending_input(), 1)
+      assert_true(write_preferences(true, 290.0, 16))
+      assert_true(d.close_window(d.window_serial()))
+      assert_eq(app.host().close(), 0)
+      session.dispose()
+      let expected = if restore { 290.0F } else { 164.0F }
+      assert_eq(read_preferences(), Some((true, expected, 16)))
+    }
+  })
+}

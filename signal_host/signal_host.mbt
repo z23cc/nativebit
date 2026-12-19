@@ -391,6 +391,10 @@ pub fn SignalHost::process(
 ) -> UInt64 {
   let d = self.host.driver()
   for item in batch.items {
+    // Still acknowledge the quit token and the batch barrier after close.
+    if self.exit_requested && !(item is Command(AppQuitRequested(_))) {
+      continue
+    }
     match item {
       Events(_, events) => self.handle_events(events)
       Command(AppQuitRequested(token)) =>
@@ -473,6 +477,9 @@ pub fn SignalHost::handle_events(
     self.batch = self.batch + 1UL
   }
   for ev in events {
+    if self.exit_requested {
+      break
+    }
     match ev {
       Pointer(_, _, _, phase, button, _, x, y) =>
         d.push_pointer(x, y, phase, button~)

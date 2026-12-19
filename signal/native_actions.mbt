@@ -106,12 +106,15 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
   let run_click = (id, before) => {
     match click.get(pack_id(id)) {
       Some(b) if self.native_available(id, b.scope) => {
+        let outer = self.opener
+        self.opener = id
         self.invoke_app(() => {
           if before is Some(f) {
             f()
           }
           (b.run)()
         })
+        self.opener = outer
         true
       }
       _ => self.native_dropped()

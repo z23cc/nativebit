@@ -95,3 +95,24 @@ test "the Gallery remounts 100 times with its dialog and menu open and leaves no
     assert_eq(driver.scene().live_node_count(), nodes0)
   }
 }
+
+///|
+/// Elm `gallery_wbtest`: "Gallery restores Review focus after opening by AX Press from Show toast".
+test "a dialog opened by AX Press while focus is elsewhere closes back onto its opener" {
+  let r = rig()
+  r.click(r.node(role_tab, "Layers"))
+  r.click(r.node(role_button, "Show toast"))
+  assert_true(r.focus_is(role_button, "Show toast"))
+  assert_true(r.has_role(role_status))
+  assert_true(
+    r
+    .driver()
+    .push_ax_action_packed(1, r.node(role_button, "Review changes").packed),
+  )
+  r.frame()
+  let _ = r.node(role_modal, "Save changes?")
+  assert_true(r.focus_is(role_button, "Cancel"))
+  r.press(@engine.vk_escape) |> ignore
+  assert_true(r.focus_is(role_button, "Review changes"))
+  let _ = r.node(role_tooltip, "Preview before saving")
+}

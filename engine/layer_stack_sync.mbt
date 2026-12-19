@@ -13,11 +13,17 @@
 /// record the focus captured there, and records pointing at a node this commit took away
 /// inherit the retired layer's target. Nothing is marked dirty when the stack, its flags
 /// and its scope flags are all unchanged.
+///
+/// `opener` is the control whose activation led to this commit. When it is alive and
+/// focusable, restore scopes entered here return to it instead of the focused node, as
+/// `sync_cold_after_reconcile`'s `prev_focus` does: an AX Press, or a release after focus
+/// moved, opens a dialog that closes back onto the button that opened it.
 pub fn Scene::sync_layer_stack(
   self : Scene,
   root : StableId,
   decls : Array[LayerDecl],
   scope_flags : Array[UInt32],
+  opener~ : StableId = StableId::invalid(),
 ) -> Bool {
   guard self.is_valid(root) && root == self.root else { return false }
   guard !decls.is_empty() && scope_flags.length() == decls.length() else {
@@ -42,7 +48,10 @@ pub fn Scene::sync_layer_stack(
     )
   }
   let before = layer_stack_signature(scold)
-  let origin = if scold.handoff_chain.is_empty() {
+  let origin = if self.is_valid(opener) &&
+    (self.control_flags_of(opener) & ctrl_focusable) != 0U {
+    opener
+  } else if scold.handoff_chain.is_empty() {
     self.focused_node
   } else {
     scold.handoff_chain[0]

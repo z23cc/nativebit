@@ -1247,7 +1247,7 @@ pub fn Scene::stable_ids_in_arena_order(Self, FrameArena) -> Array[StableId]
 pub fn Scene::style_table_live_count(Self) -> Int32
 pub fn Scene::sync_cold_after_reconcile(Self, FrameArena, StableId) -> Unit
 pub fn Scene::sync_hover_latch_after_pointer(Self, PointerPhase, Float, Float, StableId) -> Unit
-pub fn Scene::sync_layer_stack(Self, StableId, Array[LayerDecl], Array[UInt32]) -> Bool
+pub fn Scene::sync_layer_stack(Self, StableId, Array[LayerDecl], Array[UInt32], opener? : StableId) -> Bool
 pub fn Scene::sync_spring_targets(Self, UInt64) -> Unit
 pub fn Scene::sync_springs_after_reconcile(Self, FrameArena) -> Unit
 pub fn Scene::tab_candidate(Self, Bool, Float, Float) -> StableId

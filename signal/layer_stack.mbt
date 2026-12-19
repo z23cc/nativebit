@@ -607,7 +607,13 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
     scopes.push(sf)
   }
   // The sync consumes the handoff snapshot, whoever took it.
-  scene.sync_layer_stack(self.root.id(), decls, scopes) |> ignore
+  scene.sync_layer_stack(
+    self.root.id(),
+    decls,
+    scopes,
+    opener=self.driver.opener,
+  )
+  |> ignore
   self.handoff_open = false
   true
 }

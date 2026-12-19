@@ -135,6 +135,8 @@ pub struct SceneDriver {
   priv mut outbox : Array[HostAction]
   priv mut drag_hook : DragHook?
   priv mut context_hook : ContextHook?
+  /// The control whose click handler is running: a layer it opens restores focus to it.
+  priv mut opener : @engine.StableId
   priv mut focus_hook : FocusHook?
   priv mut native : NativeHook?
   priv log : DispatchLog
@@ -242,6 +244,7 @@ pub fn SceneDriver::new(
     outbox: [],
     drag_hook: None,
     context_hook: None,
+    opener: @engine.StableId::invalid(),
     focus_hook: None,
     native: None,
     log: DispatchLog::new(),

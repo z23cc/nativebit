@@ -198,3 +198,34 @@ test "a replace callback posting to itself delivers only once per frame, as Elm"
     assert_eq(signal_seen, elm_seen)
   }
 }
+
+///|
+test "script session 0 stays unstamped instead of taking the session offset" {
+  let (replay, app) = make_p25_signal(@engine.DeterministicMetricsShaper::new())
+  let d = app.host.driver()
+  ignore(
+    @signal_replay.replay_script(
+      replay,
+      (
+        #|frame 1000 accepted
+        #|frame 2000 accepted
+        #|ptr down x=20 y=20 seq=1 btn=primary
+        #|ptr up x=20 y=20 seq=1 btn=primary
+        #|frame 3000 accepted
+      ),
+    ),
+  )
+  assert_true(d.ime_session() > 1U)
+  let stale = d.dispatch_log().stale_ime()
+  ignore(
+    @signal_replay.replay_script(
+      replay,
+      (
+        #|frame 4000 accepted
+        #|key down code=4294967295 synthetic session=0 seq=1
+      ),
+    ),
+  )
+  // Mapped to 0 + offset it would quote an ended session and count as stale.
+  assert_eq(d.dispatch_log().stale_ime(), stale)
+}

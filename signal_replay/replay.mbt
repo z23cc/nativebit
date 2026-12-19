@@ -237,7 +237,12 @@ fn SignalReplay::admit_event(
         phase,
         composing,
         synthetic,
-        session + self.session_offset,
+        // Session 0 is an unstamped key, never stale on either frontend.
+        if session == 0U {
+          0U
+        } else {
+          session + self.session_offset
+        },
         seq,
         chars,
         interps,

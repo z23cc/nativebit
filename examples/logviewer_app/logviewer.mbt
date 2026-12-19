@@ -132,6 +132,7 @@ priv struct State {
   /// Only the latest copy may report its outcome.
   mut copy_token : UInt64
   mut stream : @signal_work.AppendStream?
+  mut list : @signal.VirtualListHandle?
 }
 
 ///|
@@ -231,10 +232,15 @@ fn selected_id(s : State) -> Int32 {
 }
 
 ///|
-/// Moves the cursor; the list scrolls the row into view and the notice clears.
+/// Moves the cursor; the list scrolls the row into view and the notice clears. Every explicit
+/// selection goes through the driver's cursor write (rule D2), so the row is revealed even when
+/// the cursor already holds it and the user has scrolled it away; `-1` drops a pending reveal.
 fn select(s : State, row : Int32) -> Unit {
   s.notice.set("")
-  s.cursor.set(row)
+  match s.list {
+    Some(list) => s.ui.driver.set_list_cursor(list, row)
+    None => s.cursor.set(row)
+  }
 }
 
 ///|
@@ -763,6 +769,8 @@ fn log_list(s : State, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     enabled=() => hit_count(s) > 0,
     label="Log entries",
   )
+  s.list = Some(list)
+  sc.on_cleanup(() => s.list = None)
   list
   .node()
   .bind_paint(() => {
@@ -900,6 +908,7 @@ fn LogViewer::build(
     seq: 0UL,
     copy_token: 0UL,
     stream: None,
+    list: None,
   }
   s.stream = work.bind_append(owner, append_sid, batch => receive(s, batch))
   self.state = Some(s)

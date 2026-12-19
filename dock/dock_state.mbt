@@ -91,7 +91,7 @@ pub fn DockState::update(self : DockState, event : DockEvent) -> DockState {
             let cleared = { ..self, drag: None, }
             if (is_tab_drag(ev) || self.drag is Some(_)) &&
               target is Some(target) &&
-              self.layout.tree.drop_index(target, tab) is Some(index) {
+              self.layout.root().drop_index(target, tab) is Some(index) {
               {
                 ..cleared,
                 layout: self.layout.move_tab(tab, target.group, index),

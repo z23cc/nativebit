@@ -4,7 +4,25 @@ The `z23cc/nativebit/dock` package provides a controlled two-pane `split_view`
 and a `dock_view` for nested splits and tab groups. The package uses NativeBit
 elements and pointer capture and builds without a native host library.
 
-## Integrate the controls
+## Choose a package
+
+Use `z23cc/nativebit/dock/layout` for layout validation, transitions and JSON
+persistence without a view runtime. Both frontends re-export its types.
+With MoonBit 1.0.0-rc2, type re-exports require qualified constructors such
+as `@dock.DockNode::Split`, `@dock.DockNode::Tabs` and
+`@dock.SplitAxis::Horizontal`. Match errors with
+`@dock.DockError::UnknownTab(_)`. Short forms such as `@dock.Split`
+are only available from the defining package.
+
+For Signal apps, import `z23cc/nativebit/dock/signal` with a distinct alias
+such as `@dock_ui`. Pass a Signal holding `@dock_ui.DockState::new(layout)`,
+a bounds reader and a tab label function to `@dock_ui.dock_view` after
+the UI, scope, parent and key. Its content callback receives the active
+tab's scope, panel and ID. Append content to the panel using that scope.
+Reordering tabs preserves the content while the active ID stays the same.
+The standalone `@dock_ui.split_view` returns handles for the two panes.
+
+## Integrate the element controls
 
 Construct a `DockLayout` with a tree of `DockNode::Split` and
 `DockNode::Tabs` nodes. A horizontal split puts its first child on the left.

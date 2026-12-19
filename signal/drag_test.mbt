@@ -245,3 +245,209 @@ test "G17: a drag cancelled by disabling its node leaves no click for the releas
   assert_eq(hits, 1)
   assert_true(drag_phases(log) == [Down, Cancel, Down, Up])
 }
+
+///|
+test "Retry replays Down against the accepted hit area and freezes that rect through Up" {
+  let (d, node, _) = native_fixture()
+  let log = drag_log(d, node)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(d.frame(shaper) is Staged(_))
+  let shown = d.scene().abs_rect(node.id()).unwrap()
+  let x = shown.x + shown.w - 2.0
+  let y = shown.y + 4.0
+  assert_true(
+    node.write_layout(
+      @engine.LayoutStyle::default().with_w(Pt(20.0)).with_h(Pt(30.0)),
+    ),
+  )
+  let (w, h) = d.viewport()
+  assert_true(
+    d.begin_frame(w, h, 1.0, @nb.Color::rgb(0, 0, 0), shaper) is Staged(_),
+  )
+  let staged = d.scene().abs_rect(node.id()).unwrap()
+  assert_true(staged.x + staged.w < x)
+  d.on_submit_result(Retry)
+  d.push_pointer(x, y, Down)
+  assert_eq(d.pending_input(), 1)
+  assert_true(log.val.is_empty())
+  d.on_submit_result(NeedFull)
+  assert_eq(drag_phases(log), [Down])
+  assert_eq(log.val[0].rect, shown)
+  assert_true(d.frame(shaper) is Staged(_))
+  assert_eq(d.scene().abs_rect(node.id()), Some(staged))
+  d.push_pointer(x + 100.0, y, Move)
+  d.push_pointer(x + 150.0, y, Up)
+  assert_eq(drag_phases(log), [Down, Move, Up])
+  for event in log.val {
+    assert_eq(event.rect, shown)
+    assert_eq(event.start_x, x)
+    assert_eq(event.start_y, y)
+  }
+}
+
+///|
+test "Down settles pending disable and removal before looking up a drag handler" {
+  for remove in [false, true] {
+    let (_, d) = sig_driver()
+    let root = d.mount_root(1UL, layout=sig_root_layout()).unwrap()
+    let sc = d.root_scope()
+    let child = sc.child()
+    let node = @signal.NodeHandle::box(
+      child,
+      d.scene(),
+      2UL,
+      layout=field_layout(),
+    )
+    assert_true(root.append(node))
+    let stale = sc.signal(false)
+    node.bind_control_flags(() => {
+      if stale.get() && !remove {
+        @engine.ctrl_disabled
+      } else {
+        @engine.ctrl_focusable
+      }
+    })
+    sc.effect(() => if stale.get() && remove { child.dispose() })
+    let log = drag_log(d, node)
+    assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+    let r = d.scene().abs_rect(node.id()).unwrap()
+    stale.set(true)
+    d.push_pointer(r.x + 2.0, r.y + 2.0, Down)
+    assert_false(d.dragging())
+    assert_eq(node.is_alive(), !remove)
+    d.push_pointer(r.x + 8.0, r.y + 2.0, Up)
+    assert_true(log.val.is_empty())
+  }
+}
+
+///|
+test "opening a modal from drag Down cancels that same session before the next input" {
+  let f = modal_fixture()
+  let phases = []
+  assert_true(
+    f.d.on_drag(f.main_btn, ev => {
+      phases.push(ev.phase)
+      if ev.phase is Down {
+        f.open.set(true)
+      }
+    }),
+  )
+  assert_true(lframe(f.d) is Staged(_))
+  let r = f.d.scene().abs_rect(f.main_btn.id()).unwrap()
+  f.d.push_pointer(r.x + 2.0, r.y + 2.0, Down)
+  assert_false(f.d.dragging())
+  assert_eq(phases, [Down, Cancel])
+  f.d.push_pointer(r.x + 22.0, r.y + 2.0, Move)
+  f.d.push_pointer(r.x + 22.0, r.y + 2.0, Up)
+  assert_eq(phases, [Down, Cancel])
+}
+
+///|
+test "secondary and auxiliary presses neither start nor interrupt a primary drag" {
+  let (d, node, _) = native_fixture()
+  let log = drag_log(d, node)
+  assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+  let r = d.scene().abs_rect(node.id()).unwrap()
+  let other_buttons = () => {
+    for button in [@engine.PointerButton::Secondary, Aux] {
+      d.push_pointer(r.x + 2.0, r.y + 2.0, Down, button~)
+      d.push_pointer(r.x + 2.0, r.y + 2.0, Up, button~)
+    }
+  }
+  other_buttons()
+  assert_true(log.val.is_empty())
+  d.push_pointer(r.x + 5.0, r.y + 5.0, Down)
+  other_buttons()
+  assert_true(d.dragging())
+  d.push_pointer(r.x + 100.0, r.y + 100.0, Up)
+  assert_eq(drag_phases(log), [Down, Up])
+  assert_eq(log.val[1].start_x, r.x + 5.0)
+}
+
+///|
+test "host Cancel and explicit capture loss each report the last position only once" {
+  for explicit in [false, true] {
+    let (d, node, _) = native_fixture()
+    let log = drag_log(d, node)
+    assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+    let r = d.scene().abs_rect(node.id()).unwrap()
+    d.push_pointer(r.x + 4.0, r.y + 3.0, Down)
+    d.push_pointer(r.x + 100.0, r.y + 45.0, Move)
+    if explicit {
+      assert_true(d.cancel_pointer_capture())
+      assert_false(d.cancel_pointer_capture())
+    } else {
+      d.push_pointer(0.0, 0.0, Cancel)
+    }
+    d.push_pointer(r.x + 110.0, r.y + 50.0, Up)
+    assert_eq(drag_phases(log), [Down, Move, Cancel])
+    assert_eq(log.val[2], { ..log.val[1], phase: Cancel, })
+  }
+}
+
+///|
+test "disposing the driver root scope drops an active drag silently" {
+  let (d, node, _) = native_fixture()
+  let log = drag_log(d, node)
+  assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+  let r = d.scene().abs_rect(node.id()).unwrap()
+  d.push_pointer(r.x + 2.0, r.y + 2.0, Down)
+  assert_true(d.dragging())
+  d.root_scope().dispose()
+  assert_false(d.dragging())
+  assert_false(d.cancel_drag())
+  assert_eq(drag_phases(log), [Down])
+}
+
+///|
+test "a click on the drag target is delivered after drag Up" {
+  let (d, node, _) = native_fixture()
+  let order = []
+  assert_true(d.on_action(node, () => order.push("click")))
+  assert_true(
+    d.on_drag(node, ev => {
+      order.push(
+        match ev.phase {
+          Down => "down"
+          Up => "up"
+          Move => "move"
+          Cancel => "cancel"
+        },
+      )
+    }),
+  )
+  assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+  click_node(d, node)
+  assert_eq(order, ["down", "up", "click"])
+}
+
+///|
+test "a tracked drop zone follows accepted frames without becoming a drag source" {
+  let (d, node, _) = native_fixture()
+  let bounds = d.track_drag_bounds(node)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(bounds(), None)
+  assert_true(d.frame(shaper) is Staged(_))
+  let shown = d.scene().abs_rect(node.id()).unwrap()
+  assert_eq(bounds(), Some(shown))
+  d.push_pointer(shown.x + 2.0, shown.y + 2.0, Down)
+  assert_false(d.dragging())
+  d.push_pointer(shown.x + 2.0, shown.y + 2.0, Up)
+  assert_true(node.write_layout(field_layout()))
+  let (w, h) = d.viewport()
+  assert_true(
+    d.begin_frame(w, h, 1.0, @nb.Color::rgb(0, 0, 0), shaper) is Staged(_),
+  )
+  let resized = d.scene().abs_rect(node.id()).unwrap()
+  assert_true(resized != shown)
+  d.on_submit_result(Retry)
+  assert_eq(bounds(), Some(shown))
+  d.on_submit_result(Accepted)
+  assert_eq(bounds(), Some(resized))
+  assert_true(d.set_hidden(node, true))
+  assert_eq(bounds(), None)
+  assert_true(d.set_hidden(node, false))
+  assert_eq(bounds(), Some(resized))
+  d.root_scope().dispose()
+  assert_eq(bounds(), None)
+}

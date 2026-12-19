@@ -25,6 +25,8 @@ PURE_PACKAGES = (
     "terminal",
     "examples/workbench_app", "examples/gallery_app", "examples/logviewer_app", "examples/explorer_app",
     "examples/signal_min",
+    "dock/layout",
+    "dock/signal",
     "widgets",
 )
 

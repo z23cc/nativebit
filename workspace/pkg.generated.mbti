@@ -3,7 +3,7 @@ package "z23cc/nativebit/workspace"
 
 import {
   "moonbitlang/core/debug",
-  "z23cc/nativebit/dock",
+  "z23cc/nativebit/dock/layout",
 }
 
 // Values
@@ -32,8 +32,8 @@ pub struct WorkspaceSnapshot {
 pub fn WorkspaceSnapshot::decode(String) -> Self raise WorkspaceError
 pub fn WorkspaceSnapshot::encode(Self) -> String
 pub fn WorkspaceSnapshot::geometry(Self) -> WindowGeometry
-pub fn WorkspaceSnapshot::layout(Self) -> @dock.DockLayout
-pub fn WorkspaceSnapshot::new(@dock.DockLayout, WindowGeometry) -> Self
+pub fn WorkspaceSnapshot::layout(Self) -> @layout.DockLayout
+pub fn WorkspaceSnapshot::new(@layout.DockLayout, WindowGeometry) -> Self
 pub fn WorkspaceSnapshot::restore(Self, Self) -> Self
 
 // Type aliases

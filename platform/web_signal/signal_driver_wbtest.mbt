@@ -89,7 +89,9 @@ test "a compositionend that trails a pointerdown into another field is dropped" 
   click(second)
   web.push_ime_commit("你")
   web.push_ime_unmark()
-  assert_eq(a.text(), "")
+  // Focus handoff committed the mark once. The late commit must not replace it.
+  assert_eq(a.text(), "ni")
+  assert_eq(a.commits(), 1)
   assert_eq(b.text(), "")
   assert_eq(web.stat(9), 2)
   web.last_ime = driver.ime_model()

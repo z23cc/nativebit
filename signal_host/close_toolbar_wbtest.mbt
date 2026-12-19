@@ -130,3 +130,40 @@ test "close and toolbar callbacks settle Signal writes and wake an idle host" {
   assert_true(desktop.needs_frame())
   assert_eq(desktop.shutdown(), 0)
 }
+
+///|
+test "host pointer forwarding preserves seq_id so unrelated sequences do not touch a drag" {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let (desktop, _, _) = list_host(driver~)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(desktop.step(shaper), 0)
+  let root = driver.root().unwrap()
+  let box = @signal.NodeHandle::box(
+    root.scope(),
+    driver.scene(),
+    901UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(120.0)).with_h(Pt(60.0)),
+  )
+  root.append(box) |> ignore
+  let phases : Array[@engine.PointerPhase] = []
+  assert_true(driver.on_drag(box, ev => phases.push(ev.phase)))
+  assert_eq(desktop.step(shaper), 0)
+  let rect = driver.scene().abs_rect(box.id()).unwrap()
+  let x = rect.x + 10.0
+  let y = rect.y + 10.0
+  desktop.handle_events([
+    Pointer(1U, 100UL, 7U, Down, Primary, 0U, x, y),
+    Pointer(1U, 120UL, 99U, Move, Primary, 0U, x + 20.0, y),
+    Pointer(1U, 140UL, 99U, Up, Primary, 0U, x + 20.0, y),
+    Pointer(1U, 160UL, 99U, Cancel, Primary, 0U, x + 20.0, y),
+  ])
+  assert_eq(phases, [Down])
+  assert_true(driver.dragging())
+  desktop.handle_events([
+    Pointer(1U, 180UL, 7U, Move, Primary, 0U, x + 30.0, y),
+    Pointer(1U, 200UL, 7U, Up, Primary, 0U, x + 30.0, y),
+  ])
+  assert_eq(phases, [Down, Move, Up])
+  assert_false(driver.dragging())
+  assert_eq(desktop.shutdown(), 0)
+}

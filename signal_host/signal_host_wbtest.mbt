@@ -198,7 +198,7 @@ test "SignalHost drives wheel and clicks from host events headlessly" {
   let row = ((sy + 5.0) / 20.0).floor().to_int()
   mac.handle_events([
     Pointer(1U, 0UL, 1U, Down, Primary, 0U, x, y),
-    Pointer(1U, 0UL, 2U, Up, Primary, 0U, x, y),
+    Pointer(1U, 0UL, 1U, Up, Primary, 0U, x, y),
   ])
   mac.step(shaper) |> ignore
   assert_eq(bundle.dispatched, ["syn-\{row}"])
@@ -399,7 +399,7 @@ test "SignalHost keeps a key typed right after Tab in the same batch" {
   let r = mac.host().driver().scene().abs_rect(first.id()).unwrap()
   mac.handle_events([
     Pointer(1U, 0UL, 1U, Down, Primary, 0U, r.x + 2.0, r.y + 2.0),
-    Pointer(1U, 0UL, 2U, Up, Primary, 0U, r.x + 2.0, r.y + 2.0),
+    Pointer(1U, 0UL, 1U, Up, Primary, 0U, r.x + 2.0, r.y + 2.0),
   ])
   assert_eq(mac.step(shaper), 0)
   let s = win.session
@@ -430,7 +430,7 @@ test "SignalHost pastes the system clipboard on primary-mod V" {
   let r = mac.host().driver().scene().abs_rect(first.id()).unwrap()
   mac.handle_events([
     Pointer(1U, 0UL, 1U, Down, Primary, 0U, r.x + 2.0, r.y + 2.0),
-    Pointer(1U, 0UL, 2U, Up, Primary, 0U, r.x + 2.0, r.y + 2.0),
+    Pointer(1U, 0UL, 1U, Up, Primary, 0U, r.x + 2.0, r.y + 2.0),
   ])
   win.clipboard = "pasted"
   mac.handle_events([mac_key(win.session, "v", mods=@engine.mod_meta)])
@@ -460,7 +460,7 @@ test "SignalHost routes Ctrl+N with or without the Cocoa moveDown selector" {
   let rect = driver.scene().abs_rect(first.id()).unwrap()
   mac.handle_events([
     Pointer(1U, 0UL, 1U, Down, Primary, 0U, rect.x + 2.0, rect.y + 2.0),
-    Pointer(1U, 0UL, 2U, Up, Primary, 0U, rect.x + 2.0, rect.y + 2.0),
+    Pointer(1U, 0UL, 1U, Up, Primary, 0U, rect.x + 2.0, rect.y + 2.0),
   ])
   assert_eq(mac.step(shaper), 0)
   assert_eq(driver.scene().focused_id(), first.id())

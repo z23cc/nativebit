@@ -11,7 +11,7 @@ fn focus_first(
   let r = mac.host().driver().scene().abs_rect(first.id()).unwrap()
   mac.handle_events([
     Pointer(1U, 0UL, 1U, Down, Primary, 0U, r.x + 2.0, r.y + 2.0),
-    Pointer(1U, 0UL, 2U, Up, Primary, 0U, r.x + 2.0, r.y + 2.0),
+    Pointer(1U, 0UL, 1U, Up, Primary, 0U, r.x + 2.0, r.y + 2.0),
   ])
   assert_eq(mac.step(shaper), 0)
   assert_true(win.session != 0U)

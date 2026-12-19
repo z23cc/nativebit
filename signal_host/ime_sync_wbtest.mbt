@@ -119,7 +119,7 @@ fn ime_click(sig : SignalHost, node : @signal.NodeHandle) -> Unit {
   let r = sig.host().driver().scene().abs_rect(node.id()).unwrap()
   sig.handle_events([
     Pointer(1U, 0UL, 1U, Down, Primary, 0U, r.x + 2.0, r.y + 2.0),
-    Pointer(1U, 0UL, 2U, Up, Primary, 0U, r.x + 2.0, r.y + 2.0),
+    Pointer(1U, 0UL, 1U, Up, Primary, 0U, r.x + 2.0, r.y + 2.0),
   ])
 }
 

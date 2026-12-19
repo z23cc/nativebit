@@ -51,6 +51,7 @@ ROOTS = (
     "widgets",
     "examples/gallery_app",
     "examples/signal_gallery_mac",
+    "examples/terminal_demo",
     "examples/logviewer_app",
     "examples/explorer_app",
 )

@@ -95,11 +95,12 @@ fn files_panel(
   area : () -> @nb.Rect,
 ) -> Unit {
   let panel = ui.surface(sc, body, paint=p => {
-    { ..@engine.PaintStyle::default(), bg: p.bg_surface }
+    ..@engine.PaintStyle::default(),
+    bg: p.bg_surface,
   })
   panel.bind_layout(() => {
     let r = area()
-    { ..fixed(r.w, r.h), direction: Column }
+    { ..fixed(r.w, r.h), direction: Column, }
   })
   let controls_h : Float = if s.native_toolbar { 0 } else { 90 }
   if !s.native_toolbar {
@@ -207,30 +208,22 @@ fn files_panel(
     active=s.active,
     selected=s.selected,
     (rs, row_node, i, state) => {
-      let item = ui.surface(
-        rs,
-        row_node,
-        paint=p => {
-          {
-            ..@engine.PaintStyle::default(),
-            bg: if (state.selected)() {
-              p.bg_selected
-            } else if (state.active)() {
-              p.bg_hover
-            } else {
-              p.bg_surface
-            },
-            radius: @nb.Corners::all(7),
-          }
+      let item = ui.surface(rs, row_node, paint=p => {
+        ..@engine.PaintStyle::default(),
+        bg: if (state.selected)() {
+          p.bg_selected
+        } else if (state.active)() {
+          p.bg_hover
+        } else {
+          p.bg_surface
         },
-      )
+        radius: @nb.Corners::all(7),
+      })
       item.bind_layout(() => {
         s.watch()
         let depth = s.rows.get(i).map(r => r.depth).unwrap_or(0)
         {
-          ..@engine.LayoutStyle::default()
-          .with_w(Pct(100.0))
-          .with_h(Pct(100.0)),
+          ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
           direction: Row,
           align_items: Center,
           pad_l: 8.0 + Float::from_int(depth) * 12.0,
@@ -317,7 +310,7 @@ fn terminal_panel(
       shell.status
     },
     p => p.text_muted,
-    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0 },
+    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0, },
   )
   |> ignore
   let screen = ui.new_box(sc, 0UL, layout={
@@ -367,7 +360,7 @@ fn terminal_panel(
       shell.writable
     },
     on_submit=line => s.send(Submit(line)),
-    layout=l => { ..l.with_w(Pct(100.0)), flex_shrink: 0 },
+    layout=l => { ..l.with_w(Pct(100.0)), flex_shrink: 0, },
   )
   |> ignore
 }
@@ -468,7 +461,7 @@ fn editor_panel(
   let panel = ui.column(sc, body)
   panel.bind_layout(() => {
     let r = area()
-    { ..fixed(r.w, r.h), direction: Column, overflow: Clip }
+    { ..fixed(r.w, r.h), direction: Column, overflow: Clip, }
   })
   ui.driver.on_keys(panel, () => s.editor_keys()) |> ignore
   let bar = ui.column(sc, panel)
@@ -582,8 +575,11 @@ fn editor_panel(
       )
       s.mounted = Some((doc.key, field))
       c.on_cleanup(() => s.unmounted(field))
+      // A new field has no layout yet, so `focus_id` would refuse it; an autofocus scope
+      // settles after layout, and the field is the first control under `frame`.
       if s.focus_editor {
-        ui.driver.push_app_input(c, () => s.apply_editor_focus()) |> ignore
+        s.focus_editor = false
+        @widgets.focus_scope(frame, autofocus=true)
       }
       frame
     },
@@ -637,7 +633,7 @@ fn document_bar(
     s.watch_input()
     doc.buffer.is_composing()
   }
-  let keep = (l : @engine.LayoutStyle) => { ..l, flex_shrink: 0 }
+  let keep = (l : @engine.LayoutStyle) => { ..l, flex_shrink: 0, }
   if !s.native_toolbar {
     ui.button(
       sc,
@@ -716,7 +712,7 @@ fn document_bar(
         @nb.Color::rgb(141, 194, 255)
       }
     },
-    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0 },
+    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0, },
   )
   |> ignore
   caption(ui, sc, bar, () => path, p => p.text_primary, layout={
@@ -797,13 +793,9 @@ fn close_dialog(
       )
       |> ignore
       let actions = ui.row(c, panel, gap=8)
-      ui.button(
-        c,
-        actions,
-        @widgets.part_key(key, 1),
-        () => "Cancel",
-        () => s.send(CancelClose(path)),
-      )
+      ui.button(c, actions, @widgets.part_key(key, 1), () => "Cancel", () => {
+        s.send(CancelClose(path))
+      })
       |> ignore
       // Review sits on a separate row. Neither click of a double-click can reach Discard.
       @signal.show_in(
@@ -881,13 +873,9 @@ fn recovery_dialog(ui : @widgets.Ui, s : Studio, sc : @signal.Scope) -> Unit {
       )
       |> ignore
       let row = ui.row(c, panel, gap=8)
-      ui.button(
-        c,
-        row,
-        @widgets.part_key(930, 1),
-        () => "Cancel",
-        () => s.send(CancelExit),
-      )
+      ui.button(c, row, @widgets.part_key(930, 1), () => "Cancel", () => {
+        s.send(CancelExit)
+      })
       |> ignore
       ui.button(
         c,
@@ -898,13 +886,9 @@ fn recovery_dialog(ui : @widgets.Ui, s : Studio, sc : @signal.Scope) -> Unit {
         primary=true,
       )
       |> ignore
-      ui.button(
-        c,
-        row,
-        @widgets.part_key(930, 3),
-        () => "Quit anyway",
-        () => s.send(LeaveRecovery),
-      )
+      ui.button(c, row, @widgets.part_key(930, 3), () => "Quit anyway", () => {
+        s.send(LeaveRecovery)
+      })
       |> ignore
     },
     _ => s.send(CancelExit),
@@ -936,7 +920,11 @@ fn view(
     {
       ..@engine.PaintStyle::default(),
       bg: p.bg_surface,
-      opacity: if s.overlay_open() { 0.45 } else { 1.0 },
+      opacity: if s.overlay_open() {
+        0.45
+      } else {
+        1.0
+      },
     }
   })
   page.bind_layout(() => {

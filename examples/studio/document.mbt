@@ -132,9 +132,9 @@ fn document_error(err : @files.DocumentError) -> String {
 
 ///|
 #warnings("-unused_constructor")
-/// The editor operations the Studio drives itself: the smoke run and the tests. `Edit` installs a
-/// whole edit state as the user would type it, composition included.
 priv enum EditorCmd {
+  /// The editor operations the Studio drives itself: the smoke run and the tests. `Edit` installs a
+  /// whole edit state as the user would type it, composition included.
   Edit(@engine.TextEditState)
   SetQuery(String)
   SetReplacement(String)
@@ -158,7 +158,10 @@ fn Studio::apply_editor(self : Studio, doc : Document, cmd : EditorCmd) -> Unit 
         committed.text,
         committed.selection_range(),
       )
-      guard self.driver.set_edit_state(buffer, committed) else { return }
+      guard self.driver.set_edit_state(buffer, committed) ||
+        buffer.state() == committed.normalized() else {
+        return
+      }
       if op is Some(op) {
         editor.record(op)
       }

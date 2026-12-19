@@ -169,7 +169,7 @@ fn StudioApp::load(
       layout,
     ) => d.mount_layered_root_in(owner, key, layout~)),
   )
-  let app = { studio, host, background }
+  let app = { studio, host, background, }
   let rc = host.load_static(app)
   guard rc == 0 else { fail("studio: load failed with \{rc}") }
   app
@@ -263,8 +263,7 @@ fn Smoke::turn(self : Smoke, s : Studio) -> Bool {
   if s.driver.graph().is_write_gate_closed() {
     return false
   }
-  if self.phase == 0 &&
-    s.rows.search_by(r => r.path == "demo.mbt") is Some(i) {
+  if self.phase == 0 && s.rows.search_by(r => r.path == "demo.mbt") is Some(i) {
     s.send(Files(Activate(i), Some("demo.mbt")))
     guard self.check(s.path == "demo.mbt", "demo.mbt did not open") else {
       return true
@@ -273,9 +272,9 @@ fn Smoke::turn(self : Smoke, s : Studio) -> Bool {
     s.send(Edit(s.path, SetReplacement("example")))
     s.send(Edit(s.path, ReplaceAll))
     guard self.check(
-        s.documents[s.path].buffer.text().contains("example"),
-        "replace all did not apply",
-      ) else {
+      s.documents[s.path].buffer.text().contains("example"),
+      "replace all did not apply",
+    ) else {
       return true
     }
     guard s.rows.search_by(r => r.path == "untouched.txt") is Some(other) else {
@@ -288,23 +287,23 @@ fn Smoke::turn(self : Smoke, s : Studio) -> Bool {
     }
     s.send(Edit("demo.mbt", Undo))
     guard self.check(
-        s.documents[s.path].buffer.text().contains("Unrelated file"),
-        "undo reached the wrong document",
-      ) else {
+      s.documents[s.path].buffer.text().contains("Unrelated file"),
+      "undo reached the wrong document",
+    ) else {
       return true
     }
     s.send(Files(Activate(i), Some("demo.mbt")))
     guard self.check(
-        s.documents[s.path].buffer.text().contains("main"),
-        "delayed undo did not restore demo.mbt",
-      ) else {
+      s.documents[s.path].buffer.text().contains("main"),
+      "delayed undo did not restore demo.mbt",
+    ) else {
       return true
     }
     s.send(Edit(s.path, Redo))
     guard self.check(
-        s.documents[s.path].buffer.text().contains("example"),
-        "redo did not reapply the replacement",
-      ) else {
+      s.documents[s.path].buffer.text().contains("example"),
+      "redo did not reapply the replacement",
+    ) else {
       return true
     }
     let command = "printf 'STUDIO_%s\\n' READY"
@@ -399,9 +398,7 @@ fn run(smoke : Bool) -> Unit raise {
     if checkpoint {
       ignore(s.flush_recovery())
     }
-    let dirty = shell.poll(
-      s.dock.peek().content_bounds("Terminal", s.bounds()),
-    ) catch {
+    let dirty = shell.poll(s.dock.peek().content_bounds("Terminal", s.bounds())) catch {
       err => {
         shell.status = @debug.to_string(err)
         shell.writable = false
@@ -450,7 +447,9 @@ fn run(smoke : Bool) -> Unit raise {
     if probe.failure is Some(what) {
       raise SmokeFailed(what)
     }
-    guard probe.phase == 3 else { raise SmokeFailed("ended in phase \{probe.phase}") }
+    guard probe.phase == 3 else {
+      raise SmokeFailed("ended in phase \{probe.phase}")
+    }
   }
   if can_save &&
     store is Some(file) &&

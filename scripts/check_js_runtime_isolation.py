@@ -54,6 +54,7 @@ ROOTS = (
     "examples/terminal_demo",
     "examples/logviewer_app",
     "examples/explorer_app",
+    "examples/studio",
 )
 
 FORBIDDEN_PREFIX = f"{MODULE}/js_runtime"

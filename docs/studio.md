@@ -40,21 +40,22 @@ Finish composing text or dismiss an open dialog before using the toolbar. The fi
 
 [AppKit](https://developer.apple.com/videos/play/wwdc2025/310/) supplies the system toolbar material, SF Symbols, overflow menu and accessibility labels. Build with the macOS 26 SDK or later for Liquid Glass on macOS 26 and later. Earlier systems use their standard toolbar. Studio uses a dark window to match the editor. The toolbar sits outside the Metal content area. Offscreen `--nb-snapshot` renders the canvas alone, so Studio retains its inline controls in that mode.
 
-To add a toolbar to another macOS app, import `z23cc/nativebit/platform/macos` as `@host` and pass `toolbar=bar` to `run`, `run_with_commands` or `run_windows`. For example, an app with a `busy` flag and a `Refresh` message can define the following toolbar.
+To add a toolbar to another Signal app on macOS, import `z23cc/nativebit/platform/macos` as `@host` and pass `toolbar=bar` to `run_signal`. For example, an app with a `busy` signal and a `refresh` function can define the following toolbar.
 
 ```moonbit
-let bar : @host.Toolbar[State, Msg] = @host.Toolbar::new([
+let bar = @host.SignalToolbar::new([
   {
     label: "Refresh",
     symbol: "arrow.clockwise",
-    action: state => if state.busy { None } else { Some(Refresh) },
+    enabled: () => !busy.get(),
+    on_click: () => refresh(),
   },
 ])
 ```
 
-Use `@host.Toolbar::grouped([[undo, redo], [save, reload]], navigation=[previous, next])` to put navigation beside the title and separate editing and file actions. Each name stands for a `ToolbarItem` like the one above. Navigation items come first, followed by the groups in order. Empty groups and system spacing consume no action indices.
+Use `@host.SignalToolbar::grouped([[undo, redo], [save, reload]], navigation=[previous, next])` to put navigation beside the title and separate editing and file actions. Each name stands for a `SignalToolbarItem` like the one above. Navigation items come first, followed by the groups in order. Empty groups and system spacing take no item positions.
 
-Use 1–32 items with nonempty labels. If a symbol is unavailable, the toolbar shows labels. By default the window follows system appearance. Pass `dark=true` for a fixed dark canvas as in [Studio](../examples/studio/main.mbt). Keep actions pure. The host checks them for each window at render time and again when delivering a click. A result of `None` disables the button or ignores a queued click. Apps that match every `@element.HostCommand` case must handle the new `ToolbarAction(window_id, index)` case. The index starts at zero.
+Use 1–32 items with nonempty labels. If a symbol is unavailable, the toolbar shows labels. By default the window follows system appearance. Pass `dark=true` for a fixed dark canvas as in [Studio](../examples/studio/main.mbt). The host reads `enabled` each turn to enable or disable the button, and checks it again when a click arrives, so `on_click` runs only while the command is available.
 
 ## Search project text
 

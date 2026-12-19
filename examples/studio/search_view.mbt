@@ -50,11 +50,13 @@ fn search_row(
     sc,
     row_node,
     paint=p => {
-      {
-        ..@engine.PaintStyle::default(),
-        bg: if selected() { p.bg_selected } else { p.bg_elevated },
-        radius: @nb.Corners::all(10),
-      }
+      ..@engine.PaintStyle::default(),
+      bg: if selected() {
+        p.bg_selected
+      } else {
+        p.bg_elevated
+      },
+      radius: @nb.Corners::all(10),
     },
     deltas=p => {
       if selected() {
@@ -106,7 +108,7 @@ fn search_row(
       }
     },
     p => if selected() { p.text_primary } else { p.text_muted },
-    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0 },
+    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0, },
   )
   let preview = @signal.NodeHandle::text(
     sc,
@@ -118,7 +120,7 @@ fn search_row(
       color: ui.palette.peek().text_primary,
       wrap: false,
     },
-    layout={ ..@engine.LayoutStyle::default(), overflow: Clip },
+    layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
   )
   item.append(preview) |> ignore
   preview.bind_text(() => {
@@ -250,7 +252,7 @@ fn search_dialog(ui : @widgets.Ui, s : Studio, sc : @signal.Scope) -> Unit {
         label="Search project",
         show_label=false,
         input_h=36,
-        layout=l => { ..l, flex_grow: 1, flex_shrink: 1 },
+        layout=l => { ..l, flex_grow: 1, flex_shrink: 1, },
       )
       let step = (delta : Int32) => {
         let g = search.generation
@@ -301,13 +303,9 @@ fn search_dialog(ui : @widgets.Ui, s : Studio, sc : @signal.Scope) -> Unit {
         },
       )
       |> ignore
-      ui.button(
-        c,
-        bar,
-        @widgets.part_key(940, 3),
-        () => "Close",
-        () => s.send(SearchDismiss),
-      )
+      ui.button(c, bar, @widgets.part_key(940, 3), () => "Close", () => {
+        s.send(SearchDismiss)
+      })
       |> ignore
       caption(
         ui,
@@ -341,7 +339,9 @@ fn search_dialog(ui : @widgets.Ui, s : Studio, sc : @signal.Scope) -> Unit {
         ui,
         c,
         panel,
-        () => "Case sensitive    ·    ↑ ↓  Select    ·    Return  Open    ·    Esc  Close",
+        () => {
+          "Case sensitive    ·    ↑ ↓  Select    ·    Return  Open    ·    Esc  Close"
+        },
         p => p.text_muted,
       )
       |> ignore

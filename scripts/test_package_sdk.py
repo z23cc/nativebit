@@ -106,15 +106,14 @@ class PackageSdkTests(unittest.TestCase):
             self.assertIn("templates/explorer/desktop/explorer_file.c.in", names)
             required = {
                 *(
-                    f"templates/{starter}/{path}.in"
-                    for starter in ("elm", "counter")
+                    f"templates/counter/{path}.in"
                     for path in (
                         "macos/moon.pkg", "macos/main.mbt",
                         "windows/moon.pkg", "windows/main.mbt",
                         "web/moon.pkg", "web/main.mbt", "web/app.mjs", "web/index.html",
                     )
                 ),
-                # Each Elm template brings its own probes.
+                # The counter template brings its own probes.
                 *(f"templates/counter/{leaf}/probe.mbt.in" for leaf in ("macos", "windows")),
                 "templates/explorer/desktop/explorer_prefs.c.in",
                 "templates/explorer/desktop/preferences.mbt.in",
@@ -124,6 +123,7 @@ class PackageSdkTests(unittest.TestCase):
                 "templates/explorer/web/files-worker.mjs.in",
                 "templates/explorer/desktop/window.mbt.in",
                 "signal/app_input.mbt",
+                "platform/web_signal/entry.mbt",
                 "platform/web_signal/post.mbt",
                 "examples/explorer_app/app.mbt",
                 "examples/explorer_app/desktop_files.mbt",

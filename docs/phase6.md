@@ -132,11 +132,11 @@ python3 -B scripts/nativebit.py package "../Explorer" --target web --out-dir "..
 
 ### 接入其他桌面工程
 
-在 [macOS](../platform/macos/file_inbox.mbt) 或 [Windows](../platform/windows/file_inbox.mbt) 入口创建一个 `@host.FileInbox::new()`，用 `files~` 传给 `run_with_commands`。只有该窗口接收拖放。UI 线程调用 `choose()` 请求多选面板，调用 `take()` 消费最新的未读结果。取消或没有新结果时返回 `None`，选择失败或超限时返回 `Some(Err(()))`，成功时交付一至八条路径。宿主先将拖放或选择反馈交给窗口，再处理后续按键，确保紧接着按下的 Esc 能取消新任务。
+生成工程的桌面适配器在应用挂载时把系统选择器和拖放绑定到本窗口（[window.mbt.in](../templates/explorer/desktop/window.mbt.in) 的 `bind_window`）：选择器面板与拖入文件都经驱动的输入队列按到达顺序交给 `deliver`，只有该窗口接收拖放。宿主先将拖放或选择反馈交给窗口，再处理后续按键，确保紧接着按下的 Esc 能取消新任务。自己接入桌面工程时不要再照搬旧的 `@host.FileInbox` 加 `run_with_commands` 入口，应重新生成工程并对照合并 `app/`、`desktop/` 与两个桌面入口。
 
-[生成工程的桌面适配器](../templates/explorer/desktop/session.mbt.in)为每次导入分配新票号，整批提交后才把文件加入最近列表。`WindowSource::new` 的可选 `active` 回调决定是否限制系统等待时间。等待下一次用户操作时返回 `false`，系统事件仍能唤醒窗口并调用消息源。后台任务若不主动唤醒宿主，应在等待结果期间返回 `true`。旧工程可继续使用原先的轮询策略。迁移时请重新生成工程，对照更新 `app/`、`desktop/` 和两个桌面入口，并重建宿主库。
+[生成工程的桌面适配器](../templates/explorer/desktop/session.mbt.in)为每次导入分配新票号，整批提交后才把文件加入最近列表。适配器在有工作时登记 `FrameWork::on_frame`，每帧轮询一次，空闲时不请求帧，系统选择器和拖放的结果经输入队列唤醒窗口。迁移时请重新生成工程，对照更新 `app/`、`desktop/` 和两个桌面入口，并重建宿主库。
 
-[脚手架](../scripts/nativebit.py)将 Explorer 初始化逻辑填入 [macOS](../templates/elm/macos/main.mbt.in) 和 [Windows](../templates/elm/windows/main.mbt.in) 共用的入口模板。生成后可查看项目的 `macos/main.mbt` 和 `windows/main.mbt`。入口用 `@desktop.start()` 创建 `Launch`，用 `defer launch.dispose()` 确保退出时释放后台任务。窗口空闲时保留消息源以便下一次选择，只有不再需要任何消息时才返回 `Finished`。
+[脚手架](../scripts/nativebit.py)将 Explorer 初始化逻辑填入共用的 Signal 桌面入口（[macOS](../templates/counter/macos/main.mbt.in) 和 [Windows](../templates/counter/windows/main.mbt.in)）：入口先执行 `@desktop.start()` 创建 `Launch`，并以 `defer launch.dispose()` 覆盖退出路径，再加载应用并交给 `run_signal`。生成后可查看项目的 `macos/main.mbt` 和 `windows/main.mbt`，窗口关闭时适配器保存偏好。窗口空闲时保留消息源以便下一次选择，只有不再需要任何消息时才返回 `Finished`。
 
 ## 本地构建记录
 

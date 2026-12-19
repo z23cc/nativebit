@@ -136,7 +136,7 @@ REQUIRED = {
     "templates/counter/nativebit.json.in",
     "templates/counter/app/counter.mbt.in",
     "templates/counter/app/counter_wbtest.mbt.in",
-    *(f"templates/{base}/web/{name}.in" for base in ("counter", "elm") for name in ("index.html", "app.mjs")),
+    *(f"templates/counter/web/{name}.in" for name in ("index.html", "app.mjs")),
     "element/window_source.mbt",
     "element/protocol_exports.mbt",
     *(f"task/{name}" for name in ("moon.pkg", "task_slot.mbt", "task_group.mbt")),
@@ -163,8 +163,8 @@ REQUIRED = {
     "platform/web/driver.mbt",
     *WEB_HOST_FILES,
     "templates/counter/app/moon.pkg.in",
-    *(f"templates/{base}/{leaf}/moon.pkg.in" for base in ("counter", "elm") for leaf in ("macos", "windows", "web")),
-    *(f"templates/{base}/{leaf}/main.mbt.in" for base in ("counter", "elm") for leaf in ("macos", "windows", "web")),
+    *(f"templates/counter/{leaf}/moon.pkg.in" for leaf in ("macos", "windows", "web")),
+    *(f"templates/counter/{leaf}/main.mbt.in" for leaf in ("macos", "windows", "web")),
     *(
         f"templates/{name}/{leaf}/probe.mbt.in"
         for name in ("counter", "gallery", "logviewer", "explorer")
@@ -184,6 +184,7 @@ REQUIRED = {
                    "clipboard_wbtest.mbt", "settings_wbtest.mbt", "tree_wbtest.mbt",
                    "desktop_wbtest.mbt", "smoke_wbtest.mbt")),
     "signal/app_input.mbt",
+    "platform/web_signal/entry.mbt",
     "platform/web_signal/post.mbt",
     "templates/explorer/macos/moon.pkg.in",
     "templates/explorer/windows/moon.pkg.in",

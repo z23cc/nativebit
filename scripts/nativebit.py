@@ -26,31 +26,12 @@ WEB_HOST_FILES = tuple(
     f"platform/web/js/nb_{name}.mjs"
     for name in ("web_host", "input_ime", "aria_mirror", "canvas_renderer", "text_shaper", "wire")
 )
-# The counter template holds the module files shared by every template.
+# The counter template holds the module files and platform entries shared by every template.
 TEMPLATE = SDK / "templates/counter"
-# Elm platform entry points for the templates whose apps still run on Elm. A template moves to
-# the counter's entries when its app switches to Signal; the folder goes with the last one.
-ELM_TEMPLATE = SDK / "templates/elm"
-ELM_DEFAULTS = {
-    "RUN": "run",
-    "DESKTOP_APP_ARGS": "",
-    "DESKTOP_SETUP": "",
-    "WEB_APP_ARGS": "",
-    "COMMANDS": "",
-    "WEB_FACTORY": "@element.Runtime::new",
-    "WEB_ELEMENT_IMPORT": '  "z23cc/nativebit/element",\n',
-}
-WEB_VIEWPORT = """\
-  on_viewport=(rt, w_px, h_px, scale) => {
-    if @app.resize(rt.state(), w_px, h_px, scale) is Some(msg) {
-      rt.dispatch_msg(msg)
-    }
-  },
-"""
 
 
 class Starter(NamedTuple):
-    """A template. On the Signal entries (base TEMPLATE) the app package provides
+    """A template. On the Signal entries (TEMPLATE) the app package provides
     `LOAD(platform~ : String) -> APP_TYPE raise` and `APP_TYPE::host(self) -> RuntimeHost`;
     `templates` supplies `probe()` for macOS and `probe()` plus `smoke()` for Windows.
     MACOS_PROBE_IMPORTS and WINDOWS_PROBE_IMPORTS list the packages only those functions use:
@@ -59,7 +40,6 @@ class Starter(NamedTuple):
     app: Path  # moon.pkg and *.mbt sources copied verbatim into app/
     templates: Path  # platform templates supplementing or overriding shared files
     values: dict[str, str]  # @@NB_<KEY>@@ placeholder values
-    base: Path = ELM_TEMPLATE  # platform entry points the templates supplement
 
 
 TEMPLATES = {
@@ -76,7 +56,6 @@ TEMPLATES = {
             "WIDTH": "480",
             "HEIGHT": "320",
         },
-        base=TEMPLATE,
     ),
     "gallery": Starter(
         app=SDK / "examples/gallery_app",
@@ -89,7 +68,6 @@ TEMPLATES = {
             "WIDTH": "960",
             "HEIGHT": "720",
         },
-        base=TEMPLATE,
     ),
     "logviewer": Starter(
         app=SDK / "examples/logviewer_app",
@@ -102,7 +80,6 @@ TEMPLATES = {
             "WIDTH": "1060",
             "HEIGHT": "720",
         },
-        base=TEMPLATE,
     ),
     "explorer": Starter(
         app=SDK / "examples/explorer_app",
@@ -118,7 +95,6 @@ TEMPLATES = {
             "WIDTH": "1100",
             "HEIGHT": "740",
         },
-        base=TEMPLATE,
     ),
 }
 PLACEHOLDER = re.compile(r"@@NB_([A-Z_]+)@@")
@@ -150,13 +126,10 @@ def module_name(manifest: Path) -> str:
 
 def template_files(name: str) -> dict[Path, bytes]:
     starter = TEMPLATES[name]
-    values = {"DESKTOP_SETUP": ""} | starter.values
-    if starter.base == ELM_TEMPLATE:
-        values = ELM_DEFAULTS | values
-        values["DESKTOP_COMMANDS"] = values["COMMANDS"].replace(", ", ",\n      ")
-        values["DESKTOP_OPTIONS"] = values["DESKTOP_OPTIONS"].replace(", ", ",\n      ")
-    else:
-        values = {"MACOS_PROBE_IMPORTS": "", "WINDOWS_PROBE_IMPORTS": ""} | values
+    values = (
+        {"DESKTOP_SETUP": "", "MACOS_PROBE_IMPORTS": "", "WINDOWS_PROBE_IMPORTS": ""}
+        | starter.values
+    )
     used = set()
 
     def render(source: Path) -> bytes:
@@ -171,8 +144,8 @@ def template_files(name: str) -> dict[Path, bytes]:
     files = {}
     for source in sorted(TEMPLATE.glob("*.in")):
         files[source.relative_to(TEMPLATE).with_suffix("")] = render(source)
-    for source in sorted(starter.base.rglob("*.in")):
-        relative = source.relative_to(starter.base)
+    for source in sorted(TEMPLATE.rglob("*.in")):
+        relative = source.relative_to(TEMPLATE)
         if len(relative.parts) > 1 and relative.parts[0] != "app":
             files[relative.with_suffix("")] = render(source)
     if starter.templates != TEMPLATE:

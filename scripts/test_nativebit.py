@@ -124,16 +124,38 @@ class NativeBitTests(unittest.TestCase):
             Path("web/moon.pkg"),
         }
         self.assertEqual(required - files, set())
+        # app/ is the SDK's Gallery package verbatim, its whitebox tests included.
+        sdk_app = CLI.parents[1] / "examples" / "gallery_app"
+        self.assertEqual(
+            {path.name for path in (self.project / "app").iterdir()},
+            {path.name for path in sdk_app.iterdir() if path.suffix != ".mbti"},
+        )
         self.assertTrue(any((self.project / "app").glob("*_wbtest.mbt")))
         self.assertFalse(any(path.suffix == ".mbti" for path in files))
         module = (self.project / "moon.mod").read_text(encoding="utf-8")
         self.assertRegex(module, r'(?m)^\s*name\s*=\s*"outside/gallery"\s*$')
         for path in sorted(files):
             self.assertNotIn(b"@@NB_", (self.project / path).read_bytes(), str(path))
-        for entry in ("macos/main.mbt", "windows/main.mbt", "web/main.mbt"):
-            source = (self.project / entry).read_text(encoding="utf-8")
-            self.assertRegex(source, r"\bnbax_v4\s*=\s*true\b", entry)
-            self.assertNotRegex(source, r"\bnbax_v[23]\s*=\s*true\b", entry)
+        for pattern in ("moon.pkg", "*.mbt"):
+            for path in self.project.rglob(pattern):
+                source = path.read_text(encoding="utf-8")
+                self.assertNotIn("z23cc/nativebit/element", source, path)
+                self.assertNotIn("z23cc/nativebit/examples", source, path)
+                self.assertNotIn("@element", source, path)
+        for entry, platform in (("macos", "macos"), ("windows", "windows"), ("web", "web")):
+            source = (self.project / entry / "main.mbt").read_text(encoding="utf-8")
+            self.assertIn(f'@app.Gallery::load(platform="{platform}")', source, entry)
+            self.assertNotRegex(source, r"\bnbax_v\d\s*=", entry)
+        subprocess.run(
+            [
+                sys.executable,
+                CLI.with_name("check_core_semantic_purity.py"),
+                "--app",
+                self.project / "app",
+            ],
+            cwd=self.cwd,
+            check=True,
+        )
 
         self.invoke("check")
 
@@ -323,21 +345,10 @@ class NativeBitTests(unittest.TestCase):
         self.project = self.cwd / "Gallery 示例"
         self.new_project("--template", "gallery")
         tests = sorted((self.project / "app").glob("*_wbtest.mbt"))
-        private_app_paths = ("app/gallery.mbt", *(f"app/{path.name}" for path in tests))
-
-        entry = self.project / "web" / "main.mbt"
-        source = entry.read_text(encoding="utf-8")
-        opt_in = "nbax_v4=true"
-        self.assertEqual(source.count(opt_in), 1, "Expected one NBAX v4 opt-in")
-        try:
-            for version, flag in (
-                (2, "--expect-rejection"),
-                (3, "--expect-v4-rejection"),
-            ):
-                entry.write_text(source.replace(opt_in, f"nbax_v{version}=true"), encoding="utf-8")
-                self.verify_web_project("gallery", private_app_paths, flag)
-        finally:
-            entry.write_text(source, encoding="utf-8")
+        private_app_paths = (
+            "app/moon.pkg", "app/gallery.mbt", *(f"app/{path.name}" for path in tests)
+        )
+        # The Elm host's NBAX v2..v4 opt-in refusals live on in test_web_nbax_v4.
         self.verify_web_project("gallery", private_app_paths)
 
     @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")
@@ -370,6 +381,31 @@ class NativeBitTests(unittest.TestCase):
             source.replace(constructor, "WebDriver::new(nbax_v2=true)"), encoding="utf-8"
         )
         self.verify_web_project("nbax", private_app_paths)
+
+    @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")
+    @unittest.skipUnless(os.name == "posix", "Web CLI shutdown test requires POSIX SIGINT")
+    def test_web_nbax_v4(self):
+        self.new_project()
+        bench = CLI.parents[1] / "bench" / "web"
+        for path in ("app/moon.pkg", "web/moon.pkg", "web/main.mbt"):
+            shutil.copyfile(bench / "elm" / f"{path}.in", self.project / path)
+        shutil.copyfile(bench / "nbax_v4.mbt.in", self.project / "app" / "counter.mbt")
+        (self.project / "app" / "counter_wbtest.mbt").unlink()
+        private_app_paths = ("app/counter.mbt", "app/counter_wbtest.mbt", "app/moon.pkg")
+        entry = self.project / "web" / "main.mbt"
+        source = entry.read_text(encoding="utf-8")
+        constructor = "WebDriver::new()"
+        self.assertEqual(source.count(constructor), 1, "Expected one default WebDriver")
+        for opt_in, flag in (
+            ("nbax_v2=true", "--expect-rejection"),
+            ("nbax_v3=true", "--expect-v4-rejection"),
+            ("nbax_v4=true", None),
+        ):
+            with self.subTest(opt_in=opt_in):
+                entry.write_text(
+                    source.replace(constructor, f"WebDriver::new({opt_in})"), encoding="utf-8"
+                )
+                self.verify_web_project("nbax_v4", private_app_paths, *filter(None, (flag,)))
 
     def verify_web_project(self, template, private_app_paths, *args):
         parent_workspace = self.cwd / "moon.work"

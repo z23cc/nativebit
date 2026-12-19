@@ -1,929 +1,678 @@
 ///|
-priv struct GalleryReplay {
-  rt : @element.Runtime[State, Msg]
-  shaper : @engine.DeterministicMetricsShaper
-  mut now : UInt64
-}
-
-///|
-fn GalleryReplay::frame(
-  self : GalleryReplay,
-  events : Array[@engine.HostEvent],
-) -> Unit raise {
-  self.now += 16_000_000UL
-  let _ = self.rt.frame(events, self.now, self.shaper, _ => Accepted)
-}
-
-///|
-fn GalleryReplay::key(
-  self : GalleryReplay,
-  code : UInt32,
-  modifiers~ : UInt32 = 0U,
-  interps~ : Array[@engine.KeyInterp] = [],
-  seq~ : UInt64 = 0UL,
-) -> Unit raise {
-  let session = self.rt.ime_session_id()
-  self.frame([
-    Key(
-      1U,
-      self.now,
-      code,
-      modifiers,
-      Down,
-      false,
-      false,
-      session,
-      seq,
-      "",
-      interps,
-    ),
-    Key(
-      1U,
-      self.now + 1UL,
-      code,
-      modifiers,
-      Up,
-      false,
-      false,
-      session,
-      0UL,
-      "",
-      [],
-    ),
-  ])
-}
-
-///|
-fn GalleryReplay::click(
-  self : GalleryReplay,
-  node : @element.AxSnapshotNode,
-) -> Unit raise {
-  let { x, y, w, h, } = node.rect
-  assert_true(w > 0.0 && h > 0.0)
-  let x = x + w / 2.0
-  let y = y + h / 2.0
-  let seq = (self.now / 16_000_000UL).to_uint()
-  self.frame([
-    Pointer(1U, self.now, seq, Down, Primary, 0U, x, y),
-    Pointer(1U, self.now + 1UL, seq, Up, Primary, 0U, x, y),
-  ])
-}
-
-///|
-fn GalleryReplay::node(
-  self : GalleryReplay,
-  role : @element.AxRole,
-  label : String,
-) -> @element.AxSnapshotNode raise {
-  let snapshot = self.rt.capture_ax_snapshot().unwrap()
-  let matched = snapshot.nodes.filter(node => {
-    node.role == role && node.label == label
-  })
-  assert_eq(
-    matched.length(),
-    1,
-    msg="expected exactly one AX node named \{label}",
-  )
-  matched[0]
-}
-
-///|
-test "Gallery replays layout, theme, controls and accessibility together" {
-  let rt = @element.Runtime::new(
-    gallery_app(),
-    initial_state(),
-    960.0,
-    720.0,
-    1.0,
-  )
-  rt.set_host_caps(@engine.host_cap_all)
-  rt.set_ax_capture(true)
-  let replay : GalleryReplay = {
-    rt,
-    shaper: @engine.DeterministicMetricsShaper::new(),
-    now: 0UL,
-  }
-  replay.frame([])
-  assert_false(rt.state().dark)
-  assert_false(rt.state().compact)
-  let add = replay.node(Button, "Add one")
-  let reset = replay.node(Button, "Reset")
-  let name = replay.node(TextField, "Display name")
-  let sort = replay.node(Button, "Sort")
-  let list = replay.node(List, "Accent colors")
-  assert_eq(add.rect.y, reset.rect.y)
-  assert_true(add.rect.x + add.rect.w < reset.rect.x)
-  assert_true(add.rect.y + add.rect.h < name.rect.y)
-  let buttons_heading = replay.node(StaticText, "Buttons")
-  let count_label = replay.node(StaticText, "Count: 0")
-  assert_true(
-    count_label.rect.x > buttons_heading.rect.x + buttons_heading.rect.w + 10.0,
-  )
-  let divider = rt
-    .scene()
-    .find_unique_by_key(@element.hash_key_str("palette-divider"))
-  let line = rt.scene().abs_rect(divider).unwrap()
-  assert_true(line.w > line.h && line.h > 0.0)
-  assert_true(
-    sort.rect.y + sort.rect.h <= line.y && line.y + line.h <= list.rect.y,
-  )
-  let light_divider = rt.scene().resolved_paint(divider).unwrap().bg
-
-  assert_true(add.enabled && add.pressable)
-  assert_false(reset.enabled || reset.pressable)
-  assert_false(rt.apply_ax_action(Press(reset.packed_id)))
-  let disabled_field = replay.node(TextField, "Last submitted")
-  assert_false(disabled_field.enabled || disabled_field.settable)
+/// Elm gallery_wbtest :91
+test "the Basics page mounts with its controls, roles and states" {
+  let r = rig()
+  assert_false(r.g.dark())
+  assert_false(r.g.mode().compact)
+  let add = r.node(role_button, "Add one")
+  let reset = r.node(role_button, "Reset")
+  let name = r.node(role_text_field, "Display name")
+  let list = r.node(role_list, "Accent colors")
+  assert_eq(add.y, reset.y)
+  assert_true(add.x + add.w < reset.x)
+  assert_true(add.y + add.h < name.y)
+  assert_true(flag(add, f_enabled | f_press))
+  assert_false(flag(reset, f_enabled) || flag(reset, f_press))
+  assert_false(r.driver().push_ax_action_packed(1, reset.packed))
+  let last = r.node(role_text_field, "Last submitted")
+  assert_false(flag(last, f_enabled) || flag(last, f_settable))
   assert_false(
-    rt.apply_ax_action(SetValue(disabled_field.packed_id, "blocked")),
+    r.driver().push_ax_action_packed(3, last.packed, value="blocked"),
   )
-  assert_true(name.settable)
+  assert_true(flag(name, f_settable))
   assert_eq(name.value, "Ada")
-
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Button, "Dark theme").focused)
-  let theme_id = rt.scene().focused_id()
-  assert_true(rt.scene().is_focus_visible())
-  assert_true(
-    rt.scene().resolved_paint(theme_id).unwrap().outline_width_pt > 0.0,
-  )
-  replay.key(@engine.vk_space)
-  assert_true(rt.state().dark)
-  assert_true(replay.node(Button, "Light theme").focused)
-  assert_true(rt.scene().resolved_paint(divider).unwrap().bg != light_divider)
-
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Tab(true), "Basics").focused)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Button, "Add one").focused)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(TextField, "Display name").focused)
-  assert_true(rt.ime_session_id() != 0U)
-  replay.key(0U, seq=1UL, interps=[InsertText(0, 3, "Grace")])
-  assert_eq(rt.state().input.edit.committed_text(), "Grace")
-  assert_eq(rt.state().submitted, "")
-  replay.key(@engine.vk_return, seq=2UL, interps=[
-    Selector(@engine.sel_insert_newline),
-  ])
-  assert_eq(rt.state().submitted, "Grace")
-  assert_eq(replay.node(TextField, "Last submitted").value, "Grace")
-  assert_eq(rt.state().count, 0)
-
-  replay.key(@engine.vk_tab, interps=[Selector(@engine.sel_insert_tab)])
-  assert_true(replay.node(Button, "Sort").focused)
-  replay.key(@engine.vk_return)
-  assert_true(rt.state().menu.is_open())
-  let most_used = replay.node(MenuItem, "Most used")
-  assert_false(most_used.enabled || most_used.pressable)
-  assert_false(rt.apply_ax_action(Press(most_used.packed_id)))
-  replay.click(most_used)
-  assert_true(rt.state().menu.is_open())
-  assert_false(rt.state().reversed)
-  replay.key(@engine.vk_down)
-  assert_eq(rt.state().menu.levels[0].active, 2)
-  replay.key(@engine.vk_return)
-  assert_false(rt.state().menu.is_open())
-  assert_true(rt.state().reversed)
-  assert_eq(replay.node(Row, "Slate").row_index, 0)
-  let _ = replay.node(StaticText, "Current: Iris")
-
-  replay.click(replay.node(Button, "Sort"))
-  replay.click(replay.node(MenuItem, "Palette order"))
-  assert_false(rt.state().menu.is_open() || rt.state().reversed)
-  assert_eq(replay.node(List, "Accent colors").row_count, 24)
-  let ocean = replay.node(Row, "Ocean")
-  assert_eq(ocean.row_index, 1)
-  assert_eq(ocean.row_count, 24)
-  assert_true(ocean.enabled && ocean.pressable)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(List, "Accent colors").focused)
-  replay.key(@engine.vk_down)
-  assert_eq(rt.state().list.active, 1)
-  assert_eq(rt.state().list.selected, 0)
-  replay.key(@engine.vk_return)
-  assert_eq(rt.state().list.selected, 1)
-  let _ = replay.node(StaticText, "Current: Ocean")
-  let iris = replay.node(Row, "Iris")
-  assert_true(rt.apply_ax_action(Press(iris.packed_id)))
-  replay.frame([])
-  assert_eq(rt.state().list.selected, 0)
-  replay.click(replay.node(Row, "Ocean"))
-  assert_eq(rt.state().list.selected, 1)
-
-  replay.click(replay.node(Button, "Add one"))
-  assert_eq(rt.state().count, 1)
-  replay.key(@engine.vk_space)
-  assert_eq(rt.state().count, 2)
-  replay.key(@engine.vk_return)
-  assert_eq(rt.state().count, 3)
-  assert_true(
-    rt.apply_ax_action(Press(replay.node(Button, "Add one").packed_id)),
-  )
-  replay.frame([])
-  assert_eq(rt.state().count, 4)
-  let disabled = replay.node(Button, "Disabled")
-  assert_false(disabled.enabled || disabled.pressable)
-  assert_false(rt.apply_ax_action(Press(disabled.packed_id)))
-  replay.click(disabled)
-  assert_eq(rt.state().count, 4)
-  let reset = replay.node(Button, "Reset")
-  assert_true(reset.enabled && reset.pressable)
-  replay.click(reset)
-  assert_eq(rt.state().count, 0)
-  assert_false(replay.node(Button, "Reset").enabled)
-
-  replay.click(replay.node(Button, "Sort"))
-  replay.click(replay.node(MenuItem, "Disable list"))
-  let palette = replay.node(List, "Accent colors")
-  assert_false(palette.enabled)
-  for node in rt.capture_ax_snapshot().unwrap().nodes {
-    if node.role is Row {
-      assert_false(node.enabled || node.pressable)
-    }
-  }
-  assert_true(replay.node(Button, "Sort").focused)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Button, "Light theme").focused)
-  let iris = replay.node(Row, "Iris")
-  assert_false(rt.apply_ax_action(Press(iris.packed_id)))
-  replay.click(iris)
-  assert_eq(rt.state().list.selected, 1)
-  let _ = replay.node(StaticText, "Current: Ocean")
-
-  replay.click(replay.node(Button, "Sort"))
-  replay.click(replay.node(MenuItem, "Enable list"))
-  assert_true(replay.node(List, "Accent colors").enabled)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(List, "Accent colors").focused)
-  let iris = replay.node(Row, "Iris")
-  assert_true(iris.enabled && iris.pressable)
-  replay.click(iris)
-  assert_eq(rt.state().list.selected, 0)
-  let _ = replay.node(StaticText, "Current: Iris")
-  assert_true(rt.state().dark)
-  assert_false(rt.state().reversed)
-  assert_eq(rt.audit_last_accepted().hard_count(), 0)
+  assert_eq(list.row_count, 24)
+  let heading = r.node(role_static, "Buttons")
+  let count = r.node(role_static, "Count: 0")
+  assert_true(count.x > heading.x + heading.w + 10.0)
+  let _ = r.node(role_static, "Current: Iris")
 }
 
 ///|
-test "Gallery choices retain keyboard focus and expose checked and disabled states" {
-  let rt = @element.Runtime::new(
-    gallery_app(),
-    initial_state(),
-    960.0,
-    720.0,
-    1.0,
+/// Elm gallery_wbtest :91
+test "Basics replays theme, name entry, the accent list and the counter in order" {
+  let r = rig()
+  let light = r.driver().staged_packet_digest()
+  let scene = r.scene()
+  let sort = r.node(role_button, "Sort")
+  let list = r.node(role_list, "Accent colors")
+  // Ui::divider has no key. Locate the horizontal line in the gap above the list.
+  let lines = scene
+    .collect_ax_scene_nodes()
+    .filter(n => {
+      let line = scene.abs_rect(n.id).unwrap()
+      line.w > line.h &&
+      line.h == 1.0 &&
+      line.x < list.x + list.w &&
+      line.x + line.w > list.x &&
+      sort.y + sort.h <= line.y &&
+      line.y + line.h <= list.y
+    })
+  assert_eq(lines.length(), 1)
+  let divider = lines[0].id
+  let light_divider = scene.resolved_paint(divider).unwrap().bg
+  // The first Tab lands on the theme button, the second on the selected section tab.
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_button, "Dark theme"))
+  assert_true(scene.is_focus_visible())
+  assert_true(
+    scene.resolved_paint(scene.focused_id()).unwrap().outline_width_pt > 0.0,
   )
-  rt.set_host_caps(@engine.host_cap_all)
-  rt.set_ax_capture(true)
-  let replay : GalleryReplay = {
-    rt,
-    shaper: @engine.DeterministicMetricsShaper::new(),
-    now: 0UL,
-  }
-  replay.frame([])
-  replay.key(@engine.vk_tab)
-  replay.key(@engine.vk_tab)
-  replay.key(@engine.vk_right)
-  assert_true(replay.node(Tab(true), "Choices").focused)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Switch(true), "Enable alerts").focused)
-  replay.key(@engine.vk_space)
-  assert_true(replay.node(Switch(false), "Enable alerts").focused)
+  assert_eq(r.press(@engine.vk_space), L2_5)
+  assert_true(r.g.dark())
+  assert_true(r.focus_is(role_button, "Light theme"))
+  assert_true(r.driver().staged_packet_digest() != light)
+  assert_true(scene.resolved_paint(divider).unwrap().bg != light_divider)
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_tab, "Basics"))
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_button, "Add one"))
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_text_field, "Display name"))
+  assert_true(r.driver().ime_session() != 0U)
+  assert_true(
+    r
+    .driver()
+    .push_ime_commit(
+      "Grace",
+      session=r.driver().ime_session(),
+      replace_start=0,
+      replace_len=3,
+    ),
+  )
+  r.frame()
+  assert_eq(r.g.input_text(), "Grace")
+  assert_eq(r.g.submitted(), "")
+  assert_eq(r.press(@engine.vk_return), L3)
+  assert_eq(r.g.submitted(), "Grace")
+  assert_eq(r.node(role_text_field, "Last submitted").value, "Grace")
+  assert_eq(r.g.count(), 0)
 
-  let choices : Array[(@element.AxRole, String)] = [
-    (CheckBox(true), "Email alerts"),
-    (CheckBox(false), "Desktop alerts"),
-    (RadioButton(false), "Instant"),
-    (RadioButton(false), "Hourly"),
-    (RadioButton(true), "Daily"),
+  // The accent list: Down moves the cursor, Return selects, AX Press and a click select too.
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_button, "Sort"))
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_list, "Accent colors"))
+  assert_eq(r.press(@engine.vk_down), L1a)
+  assert_eq(r.g.list_rows(), (1, 0))
+  assert_eq(r.press(@engine.vk_return), L2_5)
+  assert_eq(r.g.list_rows(), (1, 1))
+  assert_true(r.has_node(role_static, "Current: Ocean"))
+  let iris = r.node(role_row, "Iris")
+  assert_eq(iris.row_index, 0)
+  assert_true(flag(iris, f_enabled | f_press))
+  assert_true(r.driver().push_ax_action_packed(1, iris.packed))
+  r.frame()
+  assert_eq(r.g.list_rows().1, 0)
+  r.click(r.node(role_row, "Ocean"))
+  assert_eq(r.g.list_rows().1, 1)
+
+  // The counter: click, Space, Return and AX Press fire; the disabled button never does.
+  r.click(r.node(role_button, "Add one"))
+  assert_eq(r.g.count(), 1)
+  assert_eq(r.press(@engine.vk_space), L2_5)
+  assert_eq(r.g.count(), 2)
+  assert_eq(r.press(@engine.vk_return), L3)
+  assert_eq(r.g.count(), 3)
+  assert_true(
+    r.driver().push_ax_action_packed(1, r.node(role_button, "Add one").packed),
+  )
+  r.frame()
+  assert_eq(r.g.count(), 4)
+  let disabled = r.node(role_button, "Disabled")
+  assert_false(flag(disabled, f_enabled) || flag(disabled, f_press))
+  assert_false(r.driver().push_ax_action_packed(1, disabled.packed))
+  r.click(disabled)
+  assert_eq(r.g.count(), 4)
+  let reset = r.node(role_button, "Reset")
+  assert_true(flag(reset, f_enabled | f_press))
+  r.click(reset)
+  assert_eq(r.g.count(), 0)
+  assert_false(flag(r.node(role_button, "Reset"), f_enabled))
+}
+
+///|
+/// Elm gallery_wbtest :269
+test "Choices keep keyboard focus and expose checked and disabled states" {
+  let r = rig()
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(flag(r.selected_tab("Basics"), f_focused))
+  assert_eq(r.press(@engine.vk_right), L2_5)
+  assert_true(flag(r.selected_tab("Choices"), f_focused))
+  assert_eq(r.g.section(), choices)
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_switch, "Enable alerts"))
+  assert_true(flag(r.node(role_switch, "Enable alerts"), f_checked))
+  assert_eq(r.press(@engine.vk_space), L2_5)
+  assert_false(flag(r.node(role_switch, "Enable alerts"), f_checked))
+  assert_true(r.focus_is(role_switch, "Enable alerts"))
+  // With alerts off the channels and the delivery choices are drawn but inert.
+  let paused : Array[(UInt32, String)] = [
+    (role_checkbox, "Email alerts"),
+    (role_checkbox, "Desktop alerts"),
+    (role_radio, "Instant"),
+    (role_radio, "Hourly"),
+    (role_radio, "Daily"),
   ]
-  for choice in choices {
-    let node = replay.node(choice.0, choice.1)
-    assert_false(node.enabled || node.pressable)
-    assert_false(rt.apply_ax_action(Press(node.packed_id)))
+  for p in paused {
+    let node = r.node(p.0, p.1)
+    assert_eq(flag(node, f_checked), p.1 == "Email alerts" || p.1 == "Daily")
+    assert_false(flag(node, f_enabled) || flag(node, f_press))
+    assert_false(r.driver().push_ax_action_packed(1, node.packed))
   }
-  let desktop = replay.node(CheckBox(false), "Desktop alerts")
-  replay.click(desktop)
-  assert_false(replay.node(CheckBox(false), "Desktop alerts").enabled)
-  let sound = replay.node(Switch(false), "Sound")
-  assert_false(sound.enabled || sound.pressable)
-  replay.click(replay.node(Switch(false), "Enable alerts"))
-  for choice in choices {
-    let node = replay.node(choice.0, choice.1)
-    assert_eq(node.enabled, choice.1 != "Hourly")
-    assert_eq(node.pressable, node.enabled)
+  r.click(r.node(role_checkbox, "Desktop alerts"))
+  let desktop = r.node(role_checkbox, "Desktop alerts")
+  assert_eq(desktop.flags & (f_enabled | f_checked), 0U)
+  let sound = r.node(role_switch, "Sound")
+  assert_eq(sound.flags & (f_enabled | f_press | f_checked), 0U)
+  r.click(r.node(role_switch, "Enable alerts"))
+  for p in paused {
+    let node = r.node(p.0, p.1)
+    assert_eq(flag(node, f_checked), p.1 == "Email alerts" || p.1 == "Daily")
+    assert_eq(flag(node, f_enabled), p.1 != "Hourly")
+    assert_eq(flag(node, f_press), flag(node, f_enabled))
   }
-
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(CheckBox(true), "Email alerts").focused)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(CheckBox(false), "Desktop alerts").focused)
-  replay.key(@engine.vk_tab)
-  let daily = replay.node(RadioButton(true), "Daily")
-  assert_true(daily.focused && daily.parent_idx >= 0)
-  let snapshot = rt.capture_ax_snapshot().unwrap()
-  assert_eq(
-    snapshot.nodes[daily.parent_idx],
-    replay.node(RadioGroup, "Delivery"),
-  )
-  replay.key(@engine.vk_left)
-  assert_true(replay.node(RadioButton(true), "Instant").focused)
-  replay.key(@engine.vk_space)
-  assert_true(replay.node(RadioButton(true), "Instant").focused)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Button, "Dark theme").focused)
-  replay.key(@engine.vk_tab)
-  replay.key(@engine.vk_left)
-  assert_true(replay.node(Tab(true), "Basics").focused)
-  replay.key(@engine.vk_right)
-  assert_true(replay.node(Tab(true), "Choices").focused)
-  assert_true(replay.node(RadioButton(true), "Instant").enabled)
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_checkbox, "Email alerts"))
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_checkbox, "Desktop alerts"))
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_radio, "Daily"))
+  let nodes = r.ax()
+  let group = ax_node(nodes, role_radio_group, "Delivery")
+  let daily = ax_node(nodes, role_radio, "Daily")
+  assert_true(flag(daily, f_checked))
+  assert_true(daily.parent_idx >= 0)
+  assert_eq(nodes[daily.parent_idx].packed, group.packed)
+  assert_eq(r.press(@engine.vk_left), L2_5)
+  assert_true(r.focus_is(role_radio, "Instant"))
+  assert_true(flag(r.node(role_radio, "Instant"), f_checked))
+  assert_eq(r.press(@engine.vk_space), L2_5)
+  assert_true(flag(r.node(role_radio, "Instant"), f_checked | f_focused))
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_true(r.focus_is(role_button, "Dark theme"))
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_eq(r.press(@engine.vk_left), L2_5)
+  assert_true(flag(r.selected_tab("Basics"), f_focused))
+  assert_eq(r.press(@engine.vk_right), L2_5)
+  assert_true(flag(r.selected_tab("Choices"), f_focused))
+  assert_true(flag(r.node(role_radio, "Instant"), f_enabled | f_checked))
 }
 
 ///|
-fn gallery_replay(
-  width~ : Float = 960.0,
-  height~ : Float = 720.0,
-) -> GalleryReplay raise {
-  let rt = @element.Runtime::new(
-    gallery_app(),
-    initial_state(width~, height~),
-    width,
-    height,
-    1.0,
-  )
-  rt.set_host_caps(@engine.host_cap_all)
-  rt.set_shell_caps(
-    @element.shell_cap_nbax_v2 |
-    @element.shell_cap_nbax_v3 |
-    @element.shell_cap_nbax_v4,
-  )
-  rt.set_ax_capture(true)
-  let replay : GalleryReplay = {
-    rt,
-    shaper: @engine.DeterministicMetricsShaper::new(),
-    now: 0UL,
-  }
-  replay.frame([])
-  replay
-}
-
-///|
-fn gallery_replay_at_sections() -> GalleryReplay raise {
-  let replay = gallery_replay()
-  replay.key(@engine.vk_tab)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Tab(true), "Basics").focused)
-  replay
-}
-
-///|
-fn GalleryReplay::key_down(
-  self : GalleryReplay,
-  code : UInt32,
-  offset : UInt64,
-) -> @engine.HostEvent {
-  Key(1U, self.now + offset, code, 0U, Down, false, false, 0U, 0UL, "", [])
-}
-
-///|
-test "Gallery restores palette navigation to the first visible row after a page round trip" {
-  let replay = gallery_replay_at_sections()
-  replay.click(replay.node(Row, "Ocean"))
-  replay.click(replay.node(Button, "Sort"))
-  replay.key(@engine.vk_escape)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(List, "Accent colors").focused)
-  assert_eq(replay.rt.state().list.active, 1)
+/// Elm gallery_wbtest :391
+test "the accent list returns to its first row after a page round trip" {
+  let r = rig()
+  assert_eq(r.press(@engine.vk_tab), L4)
+  assert_eq(r.press(@engine.vk_tab), L4)
+  r.click(r.node(role_row, "Ocean"))
+  assert_eq(r.g.list_rows(), (1, 1))
+  assert_true(r.focus_is(role_list, "Accent colors"))
+  r.click(r.node(role_button, "Sort"))
+  r.press(@engine.vk_escape) |> ignore
+  r.press(@engine.vk_tab) |> ignore
+  assert_true(r.focus_is(role_list, "Accent colors"))
+  assert_eq(r.g.list_rows(), (1, 1))
   for _ in 1..<23 {
-    replay.key(@engine.vk_down)
+    r.press(@engine.vk_down) |> ignore
   }
-  assert_eq(replay.rt.state().list.active, 23)
-  assert_eq(replay.rt.state().list.selected, 1)
-  replay.click(replay.node(Tab(false), "Choices"))
-  replay.click(replay.node(Tab(false), "Basics"))
+  assert_eq(r.g.list_rows(), (23, 1))
+  r.click(r.node(role_tab, "Choices"))
+  r.click(r.node(role_tab, "Basics"))
+  assert_eq(r.g.list_rows(), (0, 1))
   for _ in 0..<4 {
-    replay.key(@engine.vk_tab)
+    r.press(@engine.vk_tab) |> ignore
   }
-  let palette = replay.node(List, "Accent colors")
-  assert_true(palette.focused)
-  let first = replay.node(Row, "Iris")
+  let palette = r.node(role_list, "Accent colors")
+  assert_true(r.focus_is(role_list, "Accent colors"))
+  let first = r.node(role_row, "Iris")
   assert_true(
-    first.rect.h > 0.0 &&
-    first.rect.y >= palette.rect.y &&
-    first.rect.y + first.rect.h <= palette.rect.y + palette.rect.h,
+    first.h > 0.0 &&
+    first.y >= palette.y &&
+    first.y + first.h <= palette.y + palette.h,
   )
-  assert_eq(replay.rt.state().list.active, first.row_index)
-  assert_eq(replay.rt.state().list.selected, 1)
-  replay.key(@engine.vk_return)
-  assert_eq(replay.rt.state().list.selected, first.row_index)
-  let _ = replay.node(StaticText, "Current: Iris")
+  assert_eq(r.g.list_rows(), (first.row_index, 1))
+  assert_eq(r.press(@engine.vk_return), L2_5)
+  assert_eq(r.g.list_rows().1, first.row_index)
+  assert_true(r.has_node(role_static, "Current: Iris"))
 }
 
 ///|
-test "Gallery processes page switch, Tab and Space in order within one frame" {
-  let split = gallery_replay_at_sections()
-  let keys = [@engine.vk_right, @engine.vk_tab, @engine.vk_space]
-  for code in keys {
-    split.frame([split.key_down(code, 0UL)])
+/// Elm gallery_wbtest :425
+test "a page switch and Tab queued together land on the new page in order" {
+  let split = rig()
+  let batched = rig()
+  for r in [split, batched] {
+    r.press(@engine.vk_tab) |> ignore
+    r.press(@engine.vk_tab) |> ignore
+    assert_true(r.focus_is(role_tab, "Basics"))
   }
-  let batched = gallery_replay_at_sections()
-  batched.frame([
-    batched.key_down(keys[0], 0UL),
-    batched.key_down(keys[1], 1UL),
-    batched.key_down(keys[2], 2UL),
-  ])
-  for replay in [split, batched] {
-    assert_true(replay.node(Switch(false), "Enable alerts").focused)
-    assert_false(replay.rt.state().dark)
+  for code in [@engine.vk_right, @engine.vk_tab] {
+    split.press(code) |> ignore
+    batched.driver().push_key(@signal.KeyInput::key(code)) |> ignore
+  }
+  batched.frame()
+  for r in [split, batched] {
+    assert_true(r.focus_is(role_switch, "Enable alerts"))
+    assert_eq(r.g.section(), choices)
+    assert_eq(r.g.count(), 0)
+  }
+  // Both routes end on the same switch and it toggles on the next Space.
+  assert_eq(split.press(@engine.vk_space), L2_5)
+  assert_false(split.g.channels().0)
+  assert_true(batched.g.channels().0)
+  assert_eq(batched.press(@engine.vk_space), L2_5)
+  assert_false(batched.g.channels().0)
+}
+
+///|
+/// Elm gallery_wbtest :425
+test "Right, Tab and Space toggle alerts in the same order in one frame or three" {
+  let split = rig()
+  let batched = rig()
+  for r in [split, batched] {
+    r.press(@engine.vk_tab) |> ignore
+    r.press(@engine.vk_tab) |> ignore
+    assert_true(r.focus_is(role_tab, "Basics"))
+  }
+  for code in [@engine.vk_right, @engine.vk_tab, @engine.vk_space] {
+    split.press(code) |> ignore
+    batched.driver().push_key(@signal.KeyInput::key(code)) |> ignore
+  }
+  batched.frame()
+  for r in [split, batched] {
+    assert_eq(r.g.section(), choices)
+    assert_true(r.focus_is(role_switch, "Enable alerts"))
+    assert_false(flag(r.node(role_switch, "Enable alerts"), f_checked))
+    assert_false(r.g.channels().0)
+    assert_false(r.g.dark())
   }
 }
 
 ///|
-test "Gallery rejects a click on a checkbox disabled earlier in the same frame" {
-  let replay = gallery_replay_at_sections()
-  replay.key(@engine.vk_right)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Switch(true), "Enable alerts").focused)
-  let email = replay.node(CheckBox(true), "Email alerts")
-  assert_true(email.enabled && email.pressable)
-  let { x, y, w, h, } = email.rect
-  assert_true(w > 0.0 && h > 0.0)
-  let x = x + w / 2.0
-  let y = y + h / 2.0
-  replay.frame([
-    replay.key_down(@engine.vk_space, 0UL),
-    Pointer(1U, replay.now + 1UL, 1U, Down, Primary, 0U, x, y),
-    Pointer(1U, replay.now + 2UL, 1U, Up, Primary, 0U, x, y),
-  ])
-  let _ = replay.node(Switch(false), "Enable alerts")
-  let email = replay.node(CheckBox(true), "Email alerts")
-  assert_false(email.enabled || email.pressable || email.focused)
-  assert_eq(replay.rt.audit_last_accepted().hard_count(), 0)
+/// Elm gallery_wbtest :444
+test "a click on a checkbox disabled earlier in the same batch is rejected" {
+  let r = rig()
+  r.press(@engine.vk_tab) |> ignore
+  r.press(@engine.vk_tab) |> ignore
+  r.press(@engine.vk_right) |> ignore
+  r.press(@engine.vk_tab) |> ignore
+  assert_true(r.focus_is(role_switch, "Enable alerts"))
+  let email = r.node(role_checkbox, "Email alerts")
+  assert_true(flag(r.node(role_switch, "Enable alerts"), f_checked))
+  assert_true(flag(email, f_enabled | f_press | f_checked))
+  assert_true(email.w > 0.0 && email.h > 0.0)
+  r.driver().push_key(@signal.KeyInput::key(@engine.vk_space)) |> ignore
+  r.click(email)
+  let email = r.node(role_checkbox, "Email alerts")
+  assert_false(flag(r.node(role_switch, "Enable alerts"), f_checked))
+  assert_eq(email.flags & (f_enabled | f_press | f_focused), 0U)
+  assert_true(flag(email, f_checked))
+  let (alerts, on_email, _, _) = r.g.channels()
+  assert_false(alerts)
+  assert_true(on_email)
 }
 
 ///|
-fn gallery_replay_with_open_zone() -> GalleryReplay raise {
-  let replay = gallery_replay_at_sections()
-  replay.click(replay.node(Tab(false), "Schedule"))
-  replay.click(replay.time_zone("London"))
-  let _ = replay.time_zone("London", active="London")
-  replay
-}
-
-///|
-test "Gallery handles Escape, Enter and an outside click in one frame without toggling the theme" {
-  let replay = gallery_replay_with_open_zone()
-  let { x, y, w, h, } = replay.node(Button, "Dark theme").rect
-  let x = x + w / 2.0
-  let y = y + h / 2.0
-  let seq = (replay.now / 16_000_000UL).to_uint()
-  replay.frame([
-    replay.key_down(@engine.vk_escape, 0UL),
-    replay.key_down(@engine.vk_return, 1UL),
-    Pointer(1U, replay.now + 2UL, seq, Down, Primary, 0U, x, y),
-    Pointer(1U, replay.now + 3UL, seq, Up, Primary, 0U, x, y),
-  ])
-  let _ = replay.time_zone("London")
-  assert_false(replay.rt.state().dark)
-}
-
-///|
-test "Gallery Ctrl+Tab closes the popup and focuses the theme button" {
-  let replay = gallery_replay_with_open_zone()
-  replay.key(@engine.vk_tab, modifiers=@engine.mod_ctrl)
-  let _ = replay.time_zone("London")
-  assert_true(replay.node(Button, "Dark theme").focused)
-}
-
-///|
-test "Gallery Select drops a held trigger when Tab moves focus before release" {
-  let replay = gallery_replay_at_sections()
-  replay.click(replay.node(Tab(false), "Schedule"))
-  let { x, y, w, h, } = replay.time_zone("London").rect
-  let x = x + w / 2.0
-  let y = y + h / 2.0
-  let seq = (replay.now / 16_000_000UL).to_uint()
-  replay.frame([Pointer(1U, replay.now, seq, Down, Primary, 0U, x, y)])
-  assert_true(replay.time_zone("London").focused)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Button, "Dark theme").focused)
-  replay.frame([Pointer(1U, replay.now, seq, Up, Primary, 0U, x, y)])
-  let _ = replay.time_zone("London")
-  assert_true(replay.node(Button, "Dark theme").focused)
-}
-
-///|
-test "Gallery 390 by 480 scrolls the active palette row into view with the keyboard" {
-  let replay = gallery_replay(width=390.0, height=480.0)
-  let stops : Array[(@element.AxRole, String)] = [
-    (Button, "Dark theme"),
-    (Tab(true), "Basics"),
-    (Button, "Add one"),
-    (TextField, "Display name"),
-    (Button, "Sort"),
-    (List, "Accent colors"),
-  ]
-  for (role, label) in stops {
-    replay.key(@engine.vk_tab)
-    assert_true(replay.node(role, label).focused, msg="Tab must focus \{label}")
+/// Elm gallery_wbtest :632
+test "tabs skip History and relate the selected tab to its panel" {
+  let r = rig()
+  r.press(@engine.vk_tab) |> ignore
+  r.press(@engine.vk_tab) |> ignore
+  assert_true(flag(r.selected_tab("Basics"), f_focused))
+  let history = r.node(role_tab, "History")
+  assert_eq(history.flags & (f_enabled | f_press | f_focused | f_selected), 0U)
+  assert_false(r.driver().push_ax_action_packed(1, history.packed))
+  r.click(history)
+  let _ = r.selected_tab("Basics")
+  for next in ["Choices", "Schedule", "Layers"] {
+    r.press(@engine.vk_right) |> ignore
+    assert_true(flag(r.selected_tab(next), f_focused))
   }
-  replay.key(@engine.vk_down)
-  let ocean = replay.node(Row, "Ocean")
-  let palette = replay.node(List, "Accent colors")
-  assert_eq(replay.rt.state().list.active, ocean.row_index)
-  assert_eq(replay.rt.state().list.selected, replay.node(Row, "Iris").row_index)
+  for next in ["Schedule", "Choices"] {
+    r.press(@engine.vk_left) |> ignore
+    assert_true(flag(r.selected_tab(next), f_focused))
+  }
   assert_true(
-    ocean.rect.w > 0.0 &&
-    ocean.rect.h > 0.0 &&
-    ocean.rect.y >= 0.0 &&
-    ocean.rect.y >= palette.rect.y &&
-    ocean.rect.y + ocean.rect.h <= 480.0 &&
-    ocean.rect.y + ocean.rect.h <= palette.rect.y + palette.rect.h,
+    r.driver().push_ax_action_packed(1, r.node(role_tab, "Basics").packed),
   )
-  replay.key(@engine.vk_return)
-  assert_eq(replay.rt.state().list.selected, ocean.row_index)
-  let _ = replay.node(StaticText, "Current: Ocean")
+  r.frame()
+  let _ = r.selected_tab("Basics")
+  r.click(r.node(role_tab, "Schedule"))
+  assert_true(flag(r.selected_tab("Schedule"), f_focused))
+  r.press(@engine.vk_tab) |> ignore
+  assert_true(flag(r.time_zone("London"), f_focused))
 }
 
 ///|
-test "Gallery Schedule and its Select popup fit a 320 point viewport" {
-  let replay = gallery_replay(width=320.0)
-  replay.click(replay.node(Tab(false), "Schedule"))
-  let combo = replay.time_zone("London")
-  let panel = replay.node(TabPanel, "Schedule")
-  let language = replay.node(ComboBox(false), "Language")
-  for node in [panel, combo, language] {
-    assert_true(
-      node.rect.x + node.rect.w <= 320.0,
-      msg="\{node.label} overflows",
-    )
-  }
-  replay.click(combo)
-  let _ = replay.time_zone("London", active="London")
-  for node in replay.rt.capture_ax_snapshot().unwrap().nodes {
-    if node.role is ListBox || node.role is ListOption(_, _) {
-      assert_true(
-        node.rect.x + node.rect.w <= 320.0,
-        msg="\{node.label} overflows",
-      )
-    }
-  }
-}
-
-///|
-fn GalleryReplay::selected_tab(
-  self : GalleryReplay,
-  label : String,
-) -> @element.AxSnapshotNode raise {
-  let snapshot = self.rt.capture_ax_snapshot().unwrap()
-  let tab = self.node(Tab(true), label)
-  let panel = self.node(TabPanel, label)
-  assert_eq(snapshot.nodes[tab.parent_idx], self.node(TabList, "Sections"))
-  assert_eq(snapshot.nodes[panel.row_index], tab)
-  assert_eq(snapshot.nodes.filter(node => node.role is Tab(true)).length(), 1)
-  assert_eq(snapshot.nodes.filter(node => node.role is TabPanel).length(), 1)
-  tab
-}
-
-///|
-fn GalleryReplay::time_zone(
-  self : GalleryReplay,
-  value : String,
-  active? : String,
-) -> @element.AxSnapshotNode raise {
-  let snapshot = self.rt.capture_ax_snapshot().unwrap()
-  let lists = snapshot.nodes.filter(node => node.role is ListBox)
-  let options = snapshot.nodes.filter(node => node.role is ListOption(_, _))
-  let combo = self.node(ComboBox(active is Some(_)), "Time zone")
-  assert_true(combo.enabled && combo.pressable && !combo.settable)
-  assert_eq(combo.value, value)
-  match active {
-    None => {
-      assert_eq(lists.length(), 0)
-      assert_eq(options.length(), 0)
-    }
-    Some(active) => {
-      assert_true(combo.focused)
-      assert_eq(lists.length(), 1)
-      let list = lists[0]
-      assert_eq(snapshot.nodes[list.row_index], combo)
-      assert_eq(options.map(node => node.label), [
-        "London", "Paris", "Tokyo", "Sydney",
-      ])
-      for option in options {
-        let enabled = option.label != "Paris"
-        assert_eq(snapshot.nodes[option.parent_idx], list)
-        assert_eq(option.enabled, enabled)
-        assert_eq(option.pressable, enabled)
-        assert_false(option.focused)
-        assert_eq(
-          option.role,
-          ListOption(option.label == value, option.label == active),
-        )
-      }
-    }
-  }
-  combo
-}
-
-///|
-test "Gallery tabs skip History and relate the selected tab to its panel" {
-  let replay = gallery_replay_at_sections()
-  assert_true(replay.selected_tab("Basics").focused)
-  let history = replay.node(Tab(false), "History")
-  assert_false(history.enabled || history.pressable || history.focused)
-  assert_false(replay.rt.apply_ax_action(Press(history.packed_id)))
-  replay.click(history)
-  let _ = replay.selected_tab("Basics")
-  replay.key(@engine.vk_right)
-  assert_true(replay.selected_tab("Choices").focused)
-  replay.key(@engine.vk_right)
-  assert_true(replay.selected_tab("Schedule").focused)
-  replay.key(@engine.vk_right)
-  assert_true(replay.selected_tab("Layers").focused)
-  replay.key(@engine.vk_left)
-  assert_true(replay.selected_tab("Schedule").focused)
-  replay.key(@engine.vk_left)
-  assert_true(replay.selected_tab("Choices").focused)
-  let basics = replay.node(Tab(false), "Basics")
-  assert_true(replay.rt.apply_ax_action(Press(basics.packed_id)))
-  replay.frame([])
-  let _ = replay.selected_tab("Basics")
-  replay.click(replay.node(Tab(false), "Schedule"))
-  assert_true(replay.selected_tab("Schedule").focused)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.time_zone("London").focused)
-}
-
-///|
-test "Gallery Select keeps combo focus and distinguishes active from selected" {
-  let replay = gallery_replay_at_sections()
-  replay.click(replay.node(Tab(false), "Schedule"))
-  let language = replay.node(ComboBox(false), "Language")
+/// Elm gallery_wbtest :661
+test "Schedule select keeps focus on its combo and tells the active option from the selected one" {
+  let r = rig()
+  r.press(@engine.vk_tab) |> ignore
+  r.press(@engine.vk_tab) |> ignore
+  r.click(r.node(role_tab, "Schedule"))
+  let language = r.node(role_combo, "Language")
   assert_eq(language.value, "English")
-  assert_false(language.enabled || language.pressable || language.settable)
-  assert_false(replay.rt.apply_ax_action(Press(language.packed_id)))
-  assert_false(replay.rt.apply_ax_action(Expand(language.packed_id)))
-  assert_false(replay.rt.apply_ax_action(Collapse(language.packed_id)))
-  replay.click(language)
-  let _ = replay.time_zone("London")
-  replay.click(replay.node(Tab(true), "Schedule"))
-  replay.key(@engine.vk_tab)
-  assert_true(replay.time_zone("London").focused)
-  replay.key(@engine.vk_space)
-  let _ = replay.time_zone("London", active="London")
-  replay.key(@engine.vk_down)
-  let _ = replay.time_zone("London", active="Tokyo")
-  let paris = replay.node(ListOption(false, false), "Paris")
-  assert_false(replay.rt.apply_ax_action(Press(paris.packed_id)))
-  replay.key(@engine.vk_escape)
-  assert_true(replay.time_zone("London").focused)
-  replay.key(@engine.vk_return)
-  replay.key(@engine.vk_down)
-  replay.key(@engine.vk_up)
-  let _ = replay.time_zone("London", active="London")
-  replay.key(@engine.vk_down)
-  replay.key(@engine.vk_return)
-  assert_true(replay.time_zone("Tokyo").focused)
-  replay.key(@engine.vk_return)
-  replay.key(@engine.vk_down)
-  let _ = replay.time_zone("Tokyo", active="Sydney")
-  replay.key(@engine.vk_tab)
-  let _ = replay.time_zone("Tokyo")
-  assert_true(replay.node(Button, "Dark theme").focused)
+  assert_eq(
+    language.flags & (f_enabled | f_press | f_settable | f_expanded),
+    0U,
+  )
+  for action in [1, 4, 5] {
+    assert_false(r.driver().push_ax_action_packed(action, language.packed))
+  }
+  r.click(language)
+  assert_false(flag(r.node(role_combo, "Language"), f_expanded))
+  let _ = r.time_zone("London")
+  r.press(@engine.vk_tab) |> ignore
+  assert_true(flag(r.time_zone("London"), f_focused))
+  assert_eq(r.press(@engine.vk_down), L3)
+  let _ = r.time_zone("London", active="London")
+  assert_eq(r.press(@engine.vk_down), L3)
+  let _ = r.time_zone("London", active="Tokyo")
+  assert_false(
+    r.driver().push_ax_action_packed(1, r.node(role_option, "Paris").packed),
+  )
+  assert_eq(r.press(@engine.vk_escape), L3)
+  assert_true(flag(r.time_zone("London"), f_focused))
+  assert_eq(r.press(@engine.vk_down), L3)
+  assert_eq(r.press(@engine.vk_down), L3)
+  assert_eq(r.press(@engine.vk_return), L3)
+  assert_eq(r.g.zone(), 33UL)
+  assert_true(flag(r.time_zone("Tokyo"), f_focused))
+  assert_true(r.has_node(role_static, "Tokyo local time"))
+  r.press(@engine.vk_return) |> ignore
+  r.press(@engine.vk_down) |> ignore
+  let _ = r.time_zone("Tokyo", active="Sydney")
+  r.press(@engine.vk_tab) |> ignore
+  let _ = r.time_zone("Tokyo")
+  assert_true(r.focus_is(role_button, "Dark theme"))
 
-  let combo = replay.time_zone("Tokyo")
-  assert_true(replay.rt.apply_ax_action(Expand(combo.packed_id)))
-  assert_true(replay.rt.apply_ax_action(Expand(combo.packed_id)))
-  replay.frame([])
-  let combo = replay.time_zone("Tokyo", active="Tokyo")
-  assert_true(replay.rt.apply_ax_action(Collapse(combo.packed_id)))
-  assert_true(replay.rt.apply_ax_action(Collapse(combo.packed_id)))
-  replay.frame([])
-  let combo = replay.time_zone("Tokyo")
-  assert_true(replay.rt.apply_ax_action(Press(combo.packed_id)))
-  replay.frame([])
-  let _ = replay.time_zone("Tokyo", active="Tokyo")
-  let sydney = replay.node(ListOption(false, false), "Sydney")
-  assert_true(replay.rt.apply_ax_action(Press(sydney.packed_id)))
-  replay.frame([])
-  assert_true(replay.time_zone("Sydney").focused)
-
-  replay.click(replay.time_zone("Sydney"))
-  let _ = replay.time_zone("Sydney", active="Sydney")
-  replay.click(replay.node(ListOption(false, false), "Tokyo"))
-  assert_true(replay.time_zone("Tokyo").focused)
-  replay.click(replay.time_zone("Tokyo"))
-  replay.key(@engine.vk_down)
-  let _ = replay.time_zone("Tokyo", active="Sydney")
-  let seq = (replay.now / 16_000_000UL).to_uint()
-  replay.frame([
-    Pointer(1U, replay.now, seq, Down, Primary, 0U, 1.0, 1.0),
-    Pointer(1U, replay.now + 1UL, seq, Up, Primary, 0U, 1.0, 1.0),
-  ])
-  let _ = replay.time_zone("Tokyo")
-  replay.click(replay.node(Tab(false), "Choices"))
-  let _ = replay.selected_tab("Choices")
-  replay.click(replay.node(Tab(false), "Schedule"))
-  let _ = replay.selected_tab("Schedule")
-  let _ = replay.time_zone("Tokyo")
-  assert_eq(replay.rt.audit_last_accepted().hard_count(), 0)
+  // Repeated Expand and Collapse requests must each leave the requested state.
+  let combo = r.node(role_combo, "Time zone")
+  for _ in 0..<2 {
+    assert_true(r.driver().push_ax_action_packed(4, combo.packed))
+  }
+  r.frame()
+  let combo = r.time_zone("Tokyo", active="Tokyo")
+  for _ in 0..<2 {
+    assert_true(r.driver().push_ax_action_packed(5, combo.packed))
+  }
+  r.frame()
+  let combo = r.time_zone("Tokyo")
+  assert_true(r.driver().push_ax_action_packed(1, combo.packed))
+  r.frame()
+  let _ = r.time_zone("Tokyo", active="Tokyo")
+  let sydney = r.node(role_option, "Sydney")
+  assert_true(r.driver().push_ax_action_packed(1, sydney.packed))
+  r.frame()
+  assert_eq(r.g.zone(), 34UL)
+  assert_true(flag(r.time_zone("Sydney"), f_focused))
+  r.click(r.node(role_combo, "Time zone"))
+  let _ = r.time_zone("Sydney", active="Sydney")
+  r.click(r.node(role_option, "Tokyo"))
+  assert_eq(r.g.zone(), 33UL)
+  assert_true(flag(r.time_zone("Tokyo"), f_focused))
+  r.click(r.node(role_combo, "Time zone"))
+  r.press(@engine.vk_down) |> ignore
+  let _ = r.time_zone("Tokyo", active="Sydney")
+  r.driver().push_pointer(1.0, 1.0, Down)
+  r.driver().push_pointer(1.0, 1.0, Up)
+  r.frame()
+  let _ = r.time_zone("Tokyo")
+  r.click(r.node(role_tab, "Choices"))
+  let _ = r.selected_tab("Choices")
+  r.click(r.node(role_tab, "Schedule"))
+  let _ = r.selected_tab("Schedule")
+  let _ = r.time_zone("Tokyo")
 }
 
 ///|
-fn GalleryReplay::check_layer_roles(
-  self : GalleryReplay,
-  tooltip~ : Bool = false,
-  dialog~ : Bool = false,
-  status~ : Bool = false,
-) -> Unit raise {
-  let nodes = self.rt.capture_ax_snapshot().unwrap().nodes
-  let roles : Array[(@element.AxRole, Bool)] = [
-    (Tooltip, tooltip),
-    (ModalDialog, dialog),
-    (Status, status),
+/// Elm gallery_wbtest :661
+test "Space opens the time zone list and the arrows skip Paris in both directions" {
+  let r = rig()
+  r.click(r.node(role_tab, "Schedule"))
+  r.press(@engine.vk_tab) |> ignore
+  assert_true(flag(r.time_zone("London"), f_focused))
+  r.press(@engine.vk_space) |> ignore
+  let _ = r.time_zone("London", active="London")
+  r.press(@engine.vk_down) |> ignore
+  let _ = r.time_zone("London", active="Tokyo")
+  r.press(@engine.vk_escape) |> ignore
+  assert_true(flag(r.time_zone("London"), f_focused))
+  r.press(@engine.vk_return) |> ignore
+  r.press(@engine.vk_down) |> ignore
+  r.press(@engine.vk_up) |> ignore
+  let _ = r.time_zone("London", active="London")
+  r.press(@engine.vk_down) |> ignore
+  r.press(@engine.vk_return) |> ignore
+  assert_true(flag(r.time_zone("Tokyo"), f_focused))
+}
+
+///|
+/// Elm gallery_wbtest :661 and verifySchedule in bench/web/verify_gallery.mjs
+test "AX Press toggles Time zone, rejects disabled controls and commits an option" {
+  let r = rig(w=390.0, h=600.0)
+  r.click(r.node(role_tab, "Schedule"))
+  let language = r.node(role_combo, "Language")
+  assert_false(r.driver().push_ax_action_packed(1, language.packed))
+  let combo = r.time_zone("London")
+  assert_true(r.driver().push_ax_action_packed(1, combo.packed))
+  let combo = r.time_zone("London", active="London")
+  assert_true(r.driver().push_ax_action_packed(1, combo.packed))
+  let combo = r.time_zone("London")
+  assert_true(r.driver().push_ax_action_packed(1, combo.packed))
+  let _ = r.time_zone("London", active="London")
+  let paris = r.node(role_option, "Paris")
+  assert_false(r.driver().push_ax_action_packed(1, paris.packed))
+  let _ = r.time_zone("London", active="London")
+  let sydney = r.node(role_option, "Sydney")
+  assert_true(r.driver().push_ax_action_packed(1, sydney.packed))
+  assert_true(flag(r.time_zone("Sydney"), f_focused))
+}
+
+///|
+/// Elm gallery_wbtest :518
+test "at 390 by 480 the keyboard scrolls the active accent row into view" {
+  let r = rig(w=390.0, h=480.0)
+  assert_true(r.g.mode().compact)
+  let stops : Array[(UInt32, String)] = [
+    (role_button, "Dark theme"),
+    (role_tab, "Basics"),
+    (role_button, "Add one"),
+    (role_text_field, "Display name"),
+    (role_button, "Sort"),
+    (role_list, "Accent colors"),
   ]
-  for (role, expected) in roles {
-    let matches = nodes.filter(node => node.role == role)
-    assert_eq(matches.length(), if expected { 1 } else { 0 })
-    for node in matches {
-      assert_false(node.focused || node.pressable || node.settable)
-      assert_false(self.rt.apply_ax_action(Press(node.packed_id)))
-      assert_false(self.rt.apply_ax_action(Focus(node.packed_id)))
+  for stop in stops {
+    assert_eq(r.press(@engine.vk_tab), L4)
+    assert_true(r.focus_is(stop.0, stop.1), msg="Tab must focus \{stop.1}")
+  }
+  assert_eq(r.press(@engine.vk_down), L1a)
+  let ocean = r.node(role_row, "Ocean")
+  let palette = r.node(role_list, "Accent colors")
+  assert_eq(r.g.list_rows().0, ocean.row_index)
+  assert_eq(r.g.list_rows().1, r.node(role_row, "Iris").row_index)
+  assert_true(
+    ocean.w > 0.0 &&
+    ocean.h > 0.0 &&
+    ocean.y >= 0.0 &&
+    ocean.y >= palette.y &&
+    ocean.y + ocean.h <= 480.0 &&
+    ocean.y + ocean.h <= palette.y + palette.h,
+  )
+  assert_eq(r.press(@engine.vk_return), L2_5)
+  assert_eq(r.g.list_rows().1, ocean.row_index)
+  assert_true(r.has_node(role_static, "Current: Ocean"))
+}
+
+///|
+/// Elm gallery_wbtest :551
+test "Schedule and its list fit a 320 point window" {
+  let r = rig(w=320.0, h=720.0)
+  r.click(r.node(role_tab, "Schedule"))
+  let combo = r.time_zone("London")
+  let panel = r.node(role_tab_panel, "Schedule")
+  let language = r.node(role_combo, "Language")
+  assert_false(flag(language, f_expanded))
+  for node in [panel, combo, language] {
+    assert_true(node.x + node.w <= 320.0, msg="\{node.label} overflows")
+  }
+  r.click(combo)
+  let _ = r.time_zone("London", active="London")
+  for node in r.ax() {
+    if node.role == role_list_box || node.role == role_option {
+      assert_true(node.x + node.w <= 320.0, msg="\{node.label} overflows")
     }
   }
 }
 
 ///|
-fn GalleryReplay::move_mouse(
-  self : GalleryReplay,
-  x : Float,
-  y : Float,
-) -> Unit raise {
-  self.frame([Pointer(1U, self.now, 0U, Move, Primary, 0U, x, y)])
+test "a window resize swaps the layout without touching the theme or the state" {
+  let r = rig()
+  r.click(r.node(role_button, "Add one"))
+  assert_eq(r.g.count(), 1)
+  let wide_mode = r.g.mode()
+  assert_false(wide_mode.compact)
+  let narrow = { ..r, w: 390.0, h: 480.0, }
+  narrow.frame()
+  assert_true(r.g.mode().compact)
+  assert_eq(r.g.count(), 1)
+  assert_true(r.has_node(role_static, "Count: 1"))
 }
 
 ///|
-test "Gallery tooltip describes its opener and Escape suppresses both activation paths" {
-  let replay = gallery_replay_at_sections()
-  assert_true(replay.rt.requires_nbax_v3())
-  assert_false(replay.rt.requires_nbax_v4())
-  replay.click(replay.node(Tab(false), "Layers"))
-  replay.check_layer_roles()
-  assert_false(replay.rt.requires_nbax_v4())
-  let review = replay.node(Button, "Review changes")
-  let { x, y, w, h, } = review.rect
-  let x = x + w / 2.0
-  let y = y + h / 2.0
-
-  replay.key(@engine.vk_tab)
-  replay.check_layer_roles(tooltip=true)
-  let tip = replay.node(Tooltip, "Preview before saving")
-  let nodes = replay.rt.capture_ax_snapshot().unwrap().nodes
-  assert_eq(nodes[tip.row_index], replay.node(Button, "Review changes"))
-  assert_true(replay.rt.requires_nbax_v4())
-  replay.move_mouse(x, y)
-  replay.key(@engine.vk_escape)
-  replay.check_layer_roles()
-  assert_true(replay.node(Button, "Review changes").focused)
-
-  replay.move_mouse(1.0, 1.0)
-  replay.move_mouse(x, y)
-  replay.check_layer_roles()
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Button, "Show toast").focused)
-  replay.check_layer_roles()
-  replay.move_mouse(1.0, 1.0)
-  replay.move_mouse(x, y)
-  replay.check_layer_roles(tooltip=true)
-  assert_true(replay.node(Button, "Show toast").focused)
-  replay.move_mouse(1.0, 1.0)
-  replay.check_layer_roles()
+test "at 960 by 720 the Language select does not cover the open time zone list" {
+  let r = rig()
+  r.click(r.node(role_tab, "Schedule"))
+  r.click(r.node(role_combo, "Time zone"))
+  let sydney = r.ax().filter(x => x.role == role_option && x.label == "Sydney")[0]
+  let language = r.node(role_combo, "Language")
+  assert_true(
+    language.y >= sydney.y + sydney.h || sydney.y >= language.y + language.h,
+    msg="Language \{language.y}+\{language.h} overlaps Sydney \{sydney.y}+\{sydney.h}",
+  )
+  r.click(sydney)
+  assert_eq(r.g.zone(), 34UL)
 }
 
 ///|
-test "Gallery modal traps focus and toasts can be dismissed and sent again" {
-  let viewports : Array[(Float, Float)] = [(320.0, 480.0), (960.0, 720.0)]
-  for (width, height) in viewports {
-    let replay = gallery_replay(width~, height~)
-    replay.click(replay.node(Tab(false), "Layers"))
-    let review = replay.node(Button, "Review changes")
-    let dismiss = replay.node(Button, "Dismiss toast")
-    assert_false(dismiss.enabled || dismiss.pressable)
-    assert_false(replay.rt.apply_ax_action(Press(dismiss.packed_id)))
+test "the shortcut hints follow the page" {
+  let r = rig()
+  assert_true(r.has_node(role_static, "Navigate"))
+  assert_false(r.has_node(role_static, "Browse"))
+  r.click(r.node(role_tab, "Schedule"))
+  assert_true(r.has_node(role_static, "Browse"))
+  assert_true(r.has_node(role_static, "Choose"))
+  assert_true(r.has_node(role_static, "Cancel"))
+  assert_false(r.has_node(role_static, "Navigate"))
+  r.click(r.node(role_tab, "Choices"))
+  assert_true(r.has_node(role_static, "First / last"))
+  assert_false(r.has_node(role_static, "Browse"))
+}
 
-    replay.key(@engine.vk_tab)
-    replay.key(@engine.vk_space)
-    replay.check_layer_roles(dialog=true)
-    let dialog = replay.node(ModalDialog, "Save changes?")
-    let cancel = replay.node(Button, "Cancel")
-    let save = replay.node(Button, "Save")
-    for node in [dialog, cancel, save] {
-      let { x, y, w, h, } = node.rect
-      assert_true(w > 0.0 && h > 0.0 && x >= 0.0 && y >= 0.0)
-      assert_true(x + w <= width && y + h <= height)
-    }
-    let nodes = replay.rt.capture_ax_snapshot().unwrap().nodes
-    assert_false(nodes.any(node => node.packed_id == review.packed_id))
-    assert_false(replay.rt.apply_ax_action(Press(review.packed_id)))
-    assert_true(cancel.focused)
-    replay.key(@engine.vk_tab, modifiers=@engine.mod_shift)
-    assert_true(replay.node(Button, "Save").focused)
-    replay.key(@engine.vk_tab)
-    assert_true(replay.node(Button, "Cancel").focused)
-    replay.key(@engine.vk_escape)
-    assert_true(replay.node(Button, "Review changes").focused)
-    replay.check_layer_roles(tooltip=true)
+///|
+test "a resize keeps focus, composition and the list position, and applies at once" {
+  let r = rig()
+  r.click(r.node(role_text_field, "Display name"))
+  assert_true(r.focus_is(role_text_field, "Display name"))
+  let session = r.driver().ime_session()
+  assert_true(r.driver().push_ime_marked("ni", session~))
+  r.frame()
+  let narrow = { ..r, w: 390.0, h: 480.0, }
+  narrow.frame()
+  assert_true(r.g.mode().compact)
+  assert_true(r.focus_is(role_text_field, "Display name"))
+  assert_eq(r.driver().ime_session(), session)
+  assert_true(r.driver().push_ime_unmark(session~))
+  r.frame()
+  assert_eq(r.node(role_text_field, "Display name").value, "Adani")
+  // The list keeps its row while the window changes size again.
+  narrow.press(@engine.vk_tab) |> ignore
+  narrow.press(@engine.vk_tab) |> ignore
+  for _ in 0..<22 {
+    narrow.press(@engine.vk_down) |> ignore
+  }
+  let rows = r.g.list_rows()
+  let tall = { ..r, w: 960.0, h: 720.0, }
+  tall.frame()
+  assert_false(r.g.mode().compact)
+  assert_eq(rows.0, 22)
+  assert_eq(r.g.list_rows().0, 22)
+  assert_true(r.focus_is(role_list, "Accent colors"))
+  assert_true(r.has_node(role_row, "Slate"))
+}
 
-    replay.key(@engine.vk_return)
-    assert_true(replay.node(Button, "Cancel").focused)
-    replay.key(@engine.vk_return)
-    assert_true(replay.node(Button, "Review changes").focused)
-    replay.check_layer_roles(tooltip=true)
-
-    replay.click(replay.node(Button, "Review changes"))
-    replay.check_layer_roles(dialog=true)
-    let seq = (replay.now / 16_000_000UL).to_uint()
-    replay.frame([
-      Pointer(1U, replay.now, seq, Down, Primary, 0U, 1.0, 1.0),
-      Pointer(1U, replay.now + 1UL, seq, Up, Primary, 0U, 1.0, 1.0),
-    ])
-    assert_true(replay.node(Button, "Review changes").focused)
-    replay.check_layer_roles(tooltip=true)
-
-    replay.key(@engine.vk_return)
-    replay.click(replay.node(Button, "Save"))
-    assert_true(replay.node(Button, "Review changes").focused)
-    replay.check_layer_roles(status=true)
-    let _ = replay.node(Status, "Changes saved")
-    assert_true(replay.node(Button, "Dismiss toast").enabled)
-
-    replay.click(replay.node(Button, "Show toast"))
-    replay.check_layer_roles(status=true)
-    let first = replay.node(Status, "Preview ready")
-    let { x, y, w, h, } = first.rect
-    assert_true(w > 0.0 && h > 0.0 && x >= 0.0 && y >= 0.0)
-    assert_true(x + w <= width && y + h <= height)
-    assert_true(replay.node(Button, "Show toast").focused)
-    replay.key(@engine.vk_space)
-    replay.check_layer_roles(status=true)
-    let second = replay.node(Status, "Preview ready")
-    assert_true(first.packed_id != second.packed_id)
-    assert_true(replay.node(Button, "Show toast").focused)
-    replay.click(replay.node(Button, "Dismiss toast"))
-    replay.check_layer_roles()
-    assert_false(replay.node(Button, "Dismiss toast").enabled)
-
-    replay.click(replay.node(Button, "Show toast"))
-    replay.click(replay.node(Button, "Review changes"))
-    replay.check_layer_roles(dialog=true)
-    replay.click(replay.node(Button, "Cancel"))
-    replay.check_layer_roles(tooltip=true)
-    replay.click(replay.node(Button, "Show toast"))
-    replay.click(replay.node(Tab(false), "Schedule"))
-    replay.check_layer_roles()
-    replay.click(replay.node(Tab(false), "Layers"))
-    replay.check_layer_roles()
-    assert_false(replay.node(Button, "Dismiss toast").enabled)
-    assert_eq(replay.rt.audit_last_accepted().hard_count(), 0)
+///|
+test "the text fields keep their size and take a click at every window size" {
+  let sizes : Array[(Float, Float)] = [
+    (960.0, 720.0),
+    (390.0, 480.0),
+    (320.0, 720.0),
+  ]
+  for size in sizes {
+    let (w, h) = size
+    let r = rig(w~, h~)
+    let n = r.node(role_text_field, "Display name")
+    let other = r.node(role_text_field, "Last submitted")
+    assert_eq(n.h, 36.0)
+    assert_eq(other.h, 36.0)
+    assert_true(n.w > 100.0 && other.w > 100.0)
+    r.driver().push_pointer(n.x + 9.0, n.y + 18.0, Down)
+    r.driver().push_pointer(n.x + 9.0, n.y + 18.0, Up)
+    r.frame()
+    r.driver().push_key(@signal.KeyInput::text("!")) |> ignore
+    r.frame()
+    assert_true(r.focus_is(role_text_field, "Display name"))
+    assert_eq(r.g.input_text(), "Ada!")
   }
 }
 
 ///|
-test "Gallery restores Review focus after opening by AX Press from Show toast" {
-  let replay = gallery_replay()
-  replay.click(replay.node(Tab(false), "Layers"))
-  replay.click(replay.node(Button, "Show toast"))
-  assert_true(replay.node(Button, "Show toast").focused)
-  replay.check_layer_roles(status=true)
-  let review = replay.node(Button, "Review changes")
-  assert_true(replay.rt.apply_ax_action(Press(review.packed_id)))
-  replay.frame([])
-  replay.check_layer_roles(dialog=true)
-  assert_true(replay.node(Button, "Cancel").focused)
-  replay.key(@engine.vk_escape)
-  assert_true(replay.node(Button, "Review changes").focused)
-  replay.check_layer_roles(tooltip=true)
+/// Elm gallery_wbtest :476
+test "Escape, Return and an outside click in one batch leave the theme alone" {
+  let r = rig()
+  r.click(r.node(role_tab, "Schedule"))
+  r.click(r.node(role_combo, "Time zone"))
+  let _ = r.time_zone("London", active="London")
+  let theme = r.node(role_button, "Dark theme")
+  let d = r.driver()
+  d.push_key(@signal.KeyInput::key(@engine.vk_escape)) |> ignore
+  d.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore
+  d.push_pointer(theme.x + theme.w / 2.0, theme.y + theme.h / 2.0, Down)
+  d.push_pointer(theme.x + theme.w / 2.0, theme.y + theme.h / 2.0, Up)
+  r.frame()
+  assert_false(r.g.dark())
+  let _ = r.time_zone("London")
 }
 
 ///|
-test "Gallery restores Review focus after opening on release with focus moved" {
-  let replay = gallery_replay()
-  replay.click(replay.node(Tab(false), "Layers"))
-  let { x, y, w, h, } = replay.node(Button, "Review changes").rect
-  let x = x + w / 2.0
-  let y = y + h / 2.0
-  let seq = 7U
-  replay.frame([Pointer(1U, replay.now, seq, Down, Primary, 0U, x, y)])
-  assert_true(replay.node(Button, "Review changes").focused)
-  replay.key(@engine.vk_tab)
-  assert_true(replay.node(Button, "Show toast").focused)
-  replay.frame([Pointer(1U, replay.now, seq, Up, Primary, 0U, x, y)])
-  replay.check_layer_roles(dialog=true)
-  assert_true(replay.node(Button, "Cancel").focused)
-  replay.key(@engine.vk_escape)
-  assert_true(replay.node(Button, "Review changes").focused)
-  replay.check_layer_roles(tooltip=true)
+/// Elm gallery_wbtest :493
+test "Ctrl+Tab closes the time zone list and focuses the theme button" {
+  let r = rig()
+  r.click(r.node(role_tab, "Schedule"))
+  r.click(r.time_zone("London"))
+  let _ = r.time_zone("London", active="London")
+  r.press(@engine.vk_tab, mods=@engine.mod_ctrl) |> ignore
+  let _ = r.time_zone("London")
+  assert_true(r.focus_is(role_button, "Dark theme"))
+}
+
+///|
+/// Elm gallery_wbtest :501
+test "Tab cancels a held time zone press before release" {
+  let r = rig()
+  r.click(r.node(role_tab, "Schedule"))
+  let combo = r.time_zone("London")
+  let x = combo.x + combo.w / 2.0
+  let y = combo.y + combo.h / 2.0
+  r.driver().push_pointer(x, y, Down)
+  r.frame()
+  assert_true(flag(r.time_zone("London"), f_focused))
+  r.press(@engine.vk_tab) |> ignore
+  assert_true(r.focus_is(role_button, "Dark theme"))
+  r.driver().push_pointer(x, y, Up)
+  r.frame()
+  let _ = r.time_zone("London")
+  assert_true(r.focus_is(role_button, "Dark theme"))
 }

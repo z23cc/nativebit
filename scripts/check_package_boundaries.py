@@ -191,7 +191,7 @@ SIGNAL_ROOTS = (
     "examples/signal_min",
     "examples/signal_min_win",
     "widgets",
-    "examples/signal_gallery",
+    "examples/gallery_app",
     "examples/logviewer_app",
     "examples/explorer_app",
 )

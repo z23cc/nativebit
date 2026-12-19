@@ -170,9 +170,9 @@ REQUIRED = {
         for name in ("counter", "gallery", "logviewer", "explorer")
         for leaf in ("macos", "windows")
     ),
-    "examples/gallery_app/moon.pkg",
-    "examples/gallery_app/gallery.mbt",
-    "examples/gallery_app/gallery_wbtest.mbt",
+    *(f"examples/gallery_app/{name}"
+      for name in ("moon.pkg", "gallery.mbt", "gallery_wbtest.mbt", "harness_wbtest.mbt",
+                   "layers_parity_wbtest.mbt", "overlay_host_wbtest.mbt")),
     *(f"examples/logviewer_app/{name}" for name in ("moon.pkg", "logviewer.mbt", "logviewer_wbtest.mbt",
                                                     "rig_wbtest.mbt", "smoke_wbtest.mbt")),
     "templates/logviewer/web/commands.mbt.in",

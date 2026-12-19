@@ -1,10 +1,10 @@
 ///|
 /// Gallery has no headless probe; fail explicitly instead of opening a window.
-fn probe(_app : @element.App[@app.State, @app.Msg]) -> Unit {
+fn probe() -> Unit {
   fail("NATIVEBIT_PROBE_UNSUPPORTED gallery: use check or run")
 }
 
 ///|
-fn smoke(_app : @element.App[@app.State, @app.Msg]) -> Unit raise {
+fn smoke() -> Unit raise {
   raise Failure("gallery has no WARP smoke: use check or run")
 }

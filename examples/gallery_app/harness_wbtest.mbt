@@ -1,6 +1,6 @@
 ///|
 priv struct Rig {
-  g : @gallery.Gallery
+  g : Gallery
   shaper : @engine.DeterministicMetricsShaper
   w : Float
   h : Float
@@ -8,7 +8,7 @@ priv struct Rig {
 
 ///|
 fn rig(w~ : Float = 960.0, h~ : Float = 720.0) -> Rig raise {
-  let g = @gallery.Gallery::load(platform="test", width=w, height=h)
+  let g = Gallery::load(platform="test", width=w, height=h)
   let r : Rig = { g, shaper: @engine.DeterministicMetricsShaper::new(), w, h, }
   assert_eq(g.host().mount(), 0)
   r.frame()
@@ -63,6 +63,7 @@ fn Rig::click(self : Rig, rec : Rec) -> Unit {
 ///|
 priv struct Rec {
   packed : UInt64
+  parent_idx : Int32
   role : UInt32
   flags : UInt32
   label : String
@@ -118,6 +119,7 @@ fn Rig::ax(self : Rig) -> Array[Rec] {
       .unwrap_or(@nb.Rect::new(0.0, 0.0, 0.0, 0.0))
     out.push({
       packed: u32(b, r).to_uint64() | (u32(b, r + 4).to_uint64() << 32),
+      parent_idx: i32(b, r + 8),
       role: u32(b, r + 12),
       x: rect.x,
       y: rect.y,
@@ -135,7 +137,12 @@ fn Rig::ax(self : Rig) -> Array[Rec] {
 
 ///|
 fn Rig::node(self : Rig, role : UInt32, label : String) -> Rec raise {
-  let matched = self.ax().filter(r => r.role == role && r.label == label)
+  ax_node(self.ax(), role, label)
+}
+
+///|
+fn ax_node(nodes : Array[Rec], role : UInt32, label : String) -> Rec raise {
+  let matched = nodes.filter(r => r.role == role && r.label == label)
   assert_eq(matched.length(), 1, msg="expected one AX node named \{label}")
   matched[0]
 }
@@ -236,3 +243,65 @@ let f_selected : UInt32 = 128U
 
 ///|
 let f_expanded : UInt32 = 256U
+
+///|
+let f_active : UInt32 = 1024U
+
+///|
+fn Rig::selected_tab(self : Rig, label : String) -> Rec raise {
+  let recs = self.ax()
+  let tabs = recs.filter(x => x.role == role_tab && flag(x, f_selected))
+  assert_eq(tabs.length(), 1)
+  let tab = tabs[0]
+  assert_eq(tab.label, label)
+  let groups = recs.filter(x => x.role == role_tab_list)
+  assert_eq(groups.length(), 1)
+  let sections = groups[0]
+  assert_eq(sections.label, "Sections")
+  assert_true(tab.parent_idx >= 0)
+  assert_eq(recs[tab.parent_idx].packed, sections.packed)
+  let panels = recs.filter(x => x.role == role_tab_panel)
+  assert_eq(panels.length(), 1)
+  assert_eq(panels[0].label, label)
+  assert_true(panels[0].row_index >= 0)
+  assert_eq(recs[panels[0].row_index].packed, tab.packed)
+  tab
+}
+
+///|
+fn Rig::time_zone(self : Rig, value : String, active? : String) -> Rec raise {
+  let nodes = self.ax()
+  let combo = ax_node(nodes, role_combo, "Time zone")
+  assert_true(flag(combo, f_enabled | f_press))
+  assert_false(flag(combo, f_settable))
+  assert_eq(combo.value, value)
+  assert_eq(flag(combo, f_expanded), active is Some(_))
+  let lists = nodes.filter(n => n.role == role_list_box)
+  let options = nodes.filter(n => n.role == role_option)
+  match active {
+    None => {
+      assert_eq(lists.length(), 0)
+      assert_eq(options.length(), 0)
+    }
+    Some(active) => {
+      assert_true(flag(combo, f_focused))
+      assert_eq(lists.length(), 1)
+      let list = lists[0]
+      assert_true(list.row_index >= 0)
+      assert_eq(nodes[list.row_index].packed, combo.packed)
+      assert_eq(options.map(o => o.label), [
+        "London", "Paris", "Tokyo", "Sydney",
+      ])
+      for o in options {
+        assert_true(o.parent_idx >= 0)
+        assert_eq(nodes[o.parent_idx].packed, list.packed)
+        assert_eq(flag(o, f_enabled), o.label != "Paris")
+        assert_eq(flag(o, f_press), o.label != "Paris")
+        assert_false(flag(o, f_focused))
+        assert_eq(flag(o, f_selected), o.label == value)
+        assert_eq(flag(o, f_active), o.label == active)
+      }
+    }
+  }
+  combo
+}

@@ -52,7 +52,9 @@ WEB_VIEWPORT = """\
 class Starter(NamedTuple):
     """A template. On the Signal entries (base TEMPLATE) the app package provides
     `LOAD(platform~ : String) -> APP_TYPE raise` and `APP_TYPE::host(self) -> RuntimeHost`;
-    `templates` supplies `probe()` for macOS and `probe()` plus `smoke()` for Windows."""
+    `templates` supplies `probe()` for macOS and `probe()` plus `smoke()` for Windows.
+    MACOS_PROBE_IMPORTS and WINDOWS_PROBE_IMPORTS list the packages only those functions use:
+    `--deny-warn` rejects an entry importing a package its probe never touches."""
 
     app: Path  # moon.pkg and *.mbt sources copied verbatim into app/
     templates: Path  # platform templates supplementing or overriding shared files
@@ -81,17 +83,13 @@ TEMPLATES = {
         templates=SDK / "templates/gallery",
         values={
             "MODULE": "outside/gallery",
-            "APP": "gallery_app",
-            "STATE": "@app.State",
-            "INITIAL": "@app.initial_state()",
-            "WEB_INITIAL": "@app.initial_state(width=vw, height=vh)",
-            "WEB_DRIVER": "\n  nbax_v4=true,\n" + WEB_VIEWPORT,
-            "DESKTOP_OPTIONS": ", nbax_v4=true",
+            "LOAD": "@app.Gallery::load",
+            "APP_TYPE": "@app.Gallery",
             "TITLE": "NativeBit Gallery",
             "WIDTH": "960",
             "HEIGHT": "720",
-            "WINDOWS_PROBE_IMPORTS": "",
         },
+        base=TEMPLATE,
     ),
     "logviewer": Starter(
         app=SDK / "examples/logviewer_app",

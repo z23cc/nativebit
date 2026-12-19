@@ -4,39 +4,9 @@ import { join } from "node:path";
 import { chromium, webkit } from "playwright";
 
 const url = process.argv[2];
-assert(url, "usage: node bench/web/verify_gallery.mjs <url> [--expect-rejection | --expect-v4-rejection]");
-const rejection = process.argv[3];
+assert(url, "usage: node bench/web/verify_gallery.mjs <url>");
 const screenshots = process.env.GALLERY_SCREENSHOTS;
 if (screenshots) await mkdir(screenshots, { recursive: true });
-
-async function verifyRejection(page) {
-  assert((await page.goto(url))?.ok(), "Gallery page did not load");
-  const failure = page.locator("#failure");
-  await failure.waitFor({ state: "visible" });
-  assert.equal(await failure.textContent(),
-    "NativeBit failed to start. NBAX v3 roles used without nbax_v3 opt-in");
-  assert.equal(await page.evaluate(() => Object.hasOwn(window, "__nbWebHost")), false);
-  assert.equal(await page.locator("#mirror").evaluate(node => node.childNodes.length), 0);
-}
-
-async function verifyV4Rejection(page) {
-  assert((await page.goto(url))?.ok(), "Gallery page did not load");
-  await page.waitForFunction(() => window.__nbWebHost?.acceptedFrames > 0);
-  const mirror = page.locator("#mirror");
-  await assertTabPanel(mirror, "Basics");
-  assert.equal(await page.evaluate(() => window.__nbWebHost.exports.nb_wb_protocol_version(4)), 3);
-  await pointerClick(page, mirror.getByRole("tab", { name: "Layers", exact: true }));
-  await assertSettled(page);
-  await assertTabPanel(mirror, "Layers");
-  const review = mirror.getByRole("button", { name: "Review changes", exact: true });
-  const [error] = await Promise.all([
-    page.waitForEvent("pageerror"),
-    pointerClick(page, review),
-  ]);
-  assert.equal(error.message, "NBAX v4 roles used without nbax_v4 opt-in");
-  assert.equal(await page.evaluate(() => Object.hasOwn(window, "__nbWebHost")), false);
-  assert.equal(await mirror.evaluate(node => node.childNodes.length), 0);
-}
 
 async function canvasPoint(page, target) {
   const box = await target.boundingBox();
@@ -666,7 +636,8 @@ async function verify(page, engine) {
   await button("Dark theme").waitFor({ state: "attached" });
   const versions = await page.evaluate(() => Array.from({ length: 6 }, (_, index) =>
     window.__nbWebHost.exports.nb_wb_protocol_version(index)));
-  assert.deepEqual(versions, [1, 1, 1, 1, 4, 1]);
+  // Index 4 is the NBAX version: Signal entries publish v5.
+  assert.deepEqual(versions, [1, 1, 1, 1, 5, 1]);
   await assertTabPanel(mirror, "Basics");
   await count(0);
   await current("Iris");
@@ -791,16 +762,6 @@ for (const engine of [webkit, chromium]) {
   try {
     const page = await browser.newPage({ viewport: { width: 960, height: 720 } });
     page.setDefaultTimeout(12000);
-    if (rejection === "--expect-rejection") {
-      await verifyRejection(page);
-      console.log("WEB_GALLERY_REJECTION_PASS", engine.name());
-      continue;
-    }
-    if (rejection === "--expect-v4-rejection") {
-      await verifyV4Rejection(page);
-      console.log("WEB_GALLERY_V4_REJECTION_PASS", engine.name());
-      continue;
-    }
     await verify(page, engine.name());
     console.log("WEB_GALLERY_PASS", engine.name());
   } finally {

@@ -1,7 +1,7 @@
-// The Signal Gallery in a macOS window.
+// The Gallery (`examples/gallery_app`) in a macOS window, run from the source checkout.
 import {
   "moonbitlang/core/env",
-  "z23cc/nativebit/examples/signal_gallery" @gallery,
+  "z23cc/nativebit/examples/gallery_app" @gallery,
   "z23cc/nativebit/platform/macos" @mac,
 }
 

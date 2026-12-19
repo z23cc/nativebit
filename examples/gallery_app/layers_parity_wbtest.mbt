@@ -1,5 +1,5 @@
 ///|
-/// gallery_wbtest: Gallery replays layout, theme, controls and accessibility together.
+/// Elm gallery_wbtest :91
 test "D1b3 Gallery Sort skips Most used and preserves the chosen color in both orders" {
   let r = rig()
   let sort = r.node(role_button, "Sort")
@@ -24,6 +24,7 @@ test "D1b3 Gallery Sort skips Most used and preserves the chosen color in both o
   r.click(r.node(role_menu_item, "Palette order"))
   assert_false(r.g.menu().is_open())
   assert_eq(r.g.sort(), (false, false))
+  assert_eq(r.node(role_list, "Accent colors").row_count, 24)
   let ocean = r.node(role_row, "Ocean")
   assert_eq((ocean.row_index, ocean.row_count), (1, 24))
   assert_true(flag(ocean, f_enabled | f_press))
@@ -32,7 +33,7 @@ test "D1b3 Gallery Sort skips Most used and preserves the chosen color in both o
 }
 
 ///|
-/// gallery_wbtest: Gallery replays layout, theme, controls and accessibility together.
+/// Elm gallery_wbtest :91
 test "D1b3 Gallery Disable list excludes rows from input until Enable list" {
   let r = rig()
   r.click(r.node(role_button, "Dark theme"))
@@ -84,6 +85,7 @@ fn Rig::check_overlay(self : Rig, expected : UInt32) -> Unit raise {
 }
 
 ///|
+/// Elm gallery_wbtest :769
 test "D1b3 Gallery tooltip describes its opener and Escape suppresses both activation paths" {
   let r = rig()
   r.click(r.node(role_tab, "Layers"))
@@ -129,6 +131,7 @@ fn Rig::inside_viewport(self : Rig, n : Rec) -> Unit raise {
 }
 
 ///|
+/// Elm gallery_wbtest :807
 test "D1b3 Gallery modal traps focus and toasts can be dismissed and sent again" {
   for (w, h) in [(320.0F, 480.0F), (960.0F, 720.0F)] {
     let r = rig(w~, h~)
@@ -198,7 +201,7 @@ test "D1b3 Gallery modal traps focus and toasts can be dismissed and sent again"
 }
 
 ///|
-/// Elm "Gallery restores Review focus after opening on release with focus moved".
+/// Elm gallery_wbtest :912
 /// D1b1 规则：Tab 解除按下。Signal cancels the pending click before release.
 test "D1b3 Gallery Tab cancels a held Review press and leaves focus on Show toast" {
   let r = rig()

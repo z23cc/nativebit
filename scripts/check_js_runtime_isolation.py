@@ -47,7 +47,7 @@ ROOTS = (
     "examples/signal_min_mac",
     "examples/signal_min_win",
     "widgets",
-    "examples/signal_gallery",
+    "examples/gallery_app",
     "examples/signal_gallery_mac",
     "examples/logviewer_app",
     "examples/explorer_app",

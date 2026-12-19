@@ -131,7 +131,7 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 - In **Schedule**, open **Time zone** with Space or Enter. Press Down to move from London to Tokyo, skipping Paris. The preview keeps London until you confirm with Enter or Space. Escape, Tab and clicking outside cancel the change.
 - In **Layers**, hover over or focus **Review changes** to see its tooltip. Press Escape to hide the tip, then open the dialog. Tab and Shift+Tab cycle between **Cancel** and **Save**. Escape returns focus to **Review changes**. Save shows a status message. Try **Show toast** twice, then **Dismiss toast**.
 
-The Gallery template enables [NBAX v4](docs/phase5-spec.md#51b4-对话框提示与通知) on all three hosts. To use [Dialog, Tooltip or Toast](base/overlays.mbt) in an existing project, pass `nbax_v4=true` to both desktop `@host.run` calls and the Web `WebDriver::new`. Export `driver.protocol_version(index)` from the Web entry. Each version includes the earlier roles. [Tabs](base/tabs.mbt) and [Select](base/select.mbt) require at least v3, and [checkboxes, radio groups and switches](base/checkable.mbt) require at least v2. The counter stays on v1.
+The Gallery template, like the counter, runs on the Signal entry points, which always publish NBAX v5 and need no opt-in. Elm projects still opt in to [NBAX v4](docs/phase5-spec.md#51b4-对话框提示与通知): to use [Dialog, Tooltip or Toast](base/overlays.mbt) in an existing Elm project, pass `nbax_v4=true` to both desktop `@host.run` calls and the Web `WebDriver::new`. Export `driver.protocol_version(index)` from the Web entry. Each version includes the earlier roles. [Tabs](base/tabs.mbt) and [Select](base/select.mbt) require at least v3, and [checkboxes, radio groups and switches](base/checkable.mbt) require at least v2. An Elm Web entry without an opt-in stays on v1.
 
 ## Standalone log viewer
 
@@ -460,7 +460,7 @@ python3 scripts/build_web_workbench.py
 npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
 PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
 python3 scripts/build_web_workbench.py --cross-browser
-NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer NativeBitTests.test_web_nbax -v
+NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer NativeBitTests.test_web_nbax NativeBitTests.test_web_nbax_v4 -v
 node platform/web/js/test_explorer_files.mjs
 NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_explorer.py -v
 ```

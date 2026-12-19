@@ -237,7 +237,8 @@ jobs:
           NATIVEBIT_TEST_WEB: "1"
         run: >-
           python3 scripts/test_nativebit.py NativeBitTests.test_web_counter
-          NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer NativeBitTests.test_web_nbax -v
+          NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer NativeBitTests.test_web_nbax
+          NativeBitTests.test_web_nbax_v4 -v
 
   # Phase 4 P4.0c Windows x64 MSVC + headless D3D11 WARP probe (`docs/phase4-spec.md` §2.3 W-P1).
   windows-warp-probe:

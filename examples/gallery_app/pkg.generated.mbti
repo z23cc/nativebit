@@ -2,43 +2,104 @@
 package "z23cc/nativebit/examples/gallery_app"
 
 import {
-  "z23cc/nativebit/base",
-  "z23cc/nativebit/element",
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/widgets",
 }
 
 // Values
-pub fn gallery_app() -> @element.App[State, Msg]
+pub let basics : UInt64
 
-pub fn initial_state(width? : Float, height? : Float) -> State
+pub let choices : UInt64
 
-pub fn resize(State, Int32, Int32, Float) -> Msg?
+pub let colors : Array[(String, Int32)]
+
+pub let contract_version : String
+
+pub let history : UInt64
+
+pub let key_add : UInt64
+
+pub let key_alerts : UInt64
+
+pub let key_delivery : UInt64
+
+pub let key_desktop : UInt64
+
+pub let key_dialog : UInt64
+
+pub let key_dialog_cancel : UInt64
+
+pub let key_dialog_save : UInt64
+
+pub let key_disabled : UInt64
+
+pub let key_dismiss_toast : UInt64
+
+pub let key_email : UInt64
+
+pub let key_language : UInt64
+
+pub let key_last : UInt64
+
+pub let key_list : UInt64
+
+pub let key_list_reversed : UInt64
+
+pub let key_name : UInt64
+
+pub let key_reset : UInt64
+
+pub let key_review : UInt64
+
+pub let key_show_toast : UInt64
+
+pub let key_sort : UInt64
+
+pub let key_sound : UInt64
+
+pub let key_tabs : UInt64
+
+pub let key_theme : UInt64
+
+pub let key_tooltip : UInt64
+
+pub let key_zone : UInt64
+
+pub let layers : UInt64
+
+pub fn layout_for(Float, Float) -> Mode
+
+pub let schedule : UInt64
+
+pub let sort_menu : UInt64
 
 // Errors
 
 // Types and methods
-pub enum Msg {
-  ToggleTheme
-  ShowSection(UInt64)
-  Review
-  CloseDialog
-  Save
-  ShowToast
-  DismissToast
-  Zone(@base.SelectEvent)
-  ToggleAlerts
-  ToggleEmail
-  ToggleDesktop
-  SetDelivery(UInt64)
-  Add
-  Reset
-  Input(@base.TextInputEvent)
-  Menu(@base.MenuEvent)
-  Palette(@base.VirtualListEvent)
-  Resize(Bool, Bool, Int32)
-}
-
-pub struct State {
+pub struct Gallery {
   // private fields
+}
+pub fn Gallery::channels(Self) -> (Bool, Bool, Bool, UInt64)
+pub fn Gallery::count(Self) -> Int32
+pub fn Gallery::dark(Self) -> Bool
+pub fn Gallery::host(Self) -> @runtime_abi.RuntimeHost
+pub fn Gallery::input_text(Self) -> String
+pub fn Gallery::layers(Self) -> (Bool, String?)
+pub fn Gallery::list_rows(Self) -> (Int32, Int32)
+pub fn Gallery::load(platform~ : String, width? : Float, height? : Float) -> Self raise
+pub fn Gallery::menu(Self) -> @widgets.MenuModel
+pub fn Gallery::mode(Self) -> Mode
+pub fn Gallery::section(Self) -> UInt64
+pub fn Gallery::sort(Self) -> (Bool, Bool)
+pub fn Gallery::submitted(Self) -> String
+pub fn Gallery::zone(Self) -> UInt64
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Mode {
+  compact : Bool
+  short : Bool
+  visible_rows : Int32
 }
 
 // Type aliases

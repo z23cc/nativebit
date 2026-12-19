@@ -67,7 +67,7 @@ test "on a RuntimeHost the Sort menu opens from its button, picks and closes on 
 
 ///|
 test "the Gallery remounts 100 times with its dialog and menu open and leaves nothing behind" {
-  let g = @gallery.Gallery::load(platform="test")
+  let g = Gallery::load(platform="test")
   let r : Rig = {
     g,
     shaper: @engine.DeterministicMetricsShaper::new(),
@@ -97,23 +97,25 @@ test "the Gallery remounts 100 times with its dialog and menu open and leaves no
 }
 
 ///|
-/// Elm `gallery_wbtest`: "Gallery restores Review focus after opening by AX Press from Show toast".
+/// Elm gallery_wbtest :895
 test "a dialog opened by AX Press while focus is elsewhere closes back onto its opener" {
   let r = rig()
   r.click(r.node(role_tab, "Layers"))
   r.click(r.node(role_button, "Show toast"))
   assert_true(r.focus_is(role_button, "Show toast"))
-  assert_true(r.has_role(role_status))
+  r.check_overlay(role_status)
   assert_true(
     r
     .driver()
     .push_ax_action_packed(1, r.node(role_button, "Review changes").packed),
   )
   r.frame()
+  r.check_overlay(role_modal)
   let _ = r.node(role_modal, "Save changes?")
   assert_true(r.focus_is(role_button, "Cancel"))
   r.press(@engine.vk_escape) |> ignore
   assert_true(r.focus_is(role_button, "Review changes"))
+  r.check_overlay(role_tooltip)
   let _ = r.node(role_tooltip, "Preview before saving")
 }
 

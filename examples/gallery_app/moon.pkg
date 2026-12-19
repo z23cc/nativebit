@@ -1,6 +1,10 @@
+// The Gallery: controls, keyboard navigation, overlays and accessibility on Signal `widgets`.
+// Pure on all targets. Its tests are whitebox and import nothing by this package's path, so
+// `nativebit new --template gallery` copies the directory verbatim into a project's `app/`.
 import {
   "z23cc/nativebit" @nb,
-  "z23cc/nativebit/base",
-  "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/widgets",
 }

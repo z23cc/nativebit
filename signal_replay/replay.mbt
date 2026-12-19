@@ -197,26 +197,16 @@ fn SignalReplay::stream(
 }
 
 ///|
-/// Moves a script key's Elm-numbered IME session onto the driver's, and
-/// follows the window's visibility.
-fn SignalReplay::admit_event(
+/// Interpret each script key against the owner left by earlier events in
+/// this frame. Only process the final segment as a batch so commands flush
+/// exactly once, even if every key was stale.
+fn SignalReplay::dispatch_events(
   self : SignalReplay,
-  ev : @engine.HostEvent,
-) -> @engine.HostEvent {
-  match ev {
-    Key(
-      w,
-      ts,
-      code,
-      mods,
-      phase,
-      composing,
-      synthetic,
-      session,
-      seq,
-      chars,
-      interps,
-    ) =>
+  events : Array[@engine.HostEvent],
+) -> Unit {
+  let pending = []
+  for ev in events {
+    match ev {
       Key(
         w,
         ts,
@@ -225,26 +215,44 @@ fn SignalReplay::admit_event(
         phase,
         composing,
         synthetic,
-        // Session 0 is an unstamped key, never stale on either frontend.
-        if session == 0U {
-          0U
-        } else {
-          session + self.session_offset
-        },
+        session,
         seq,
         chars,
         interps,
-      )
-    Signal(_, _, WindowOccluded) => {
-      self.occluded = true
-      ev
+      ) => {
+        if !pending.is_empty() {
+          self.sig.handle_events(pending)
+          pending.clear()
+        }
+        let current = self.driver.ime_session()
+        if session != 0U && session != current - self.session_offset {
+          continue
+        }
+        // Script session zero means unstamped. IME operations still need a
+        // concrete owner at the native driver boundary.
+        let stamp = if session == 0U && interps.is_empty() {
+          0U
+        } else {
+          current
+        }
+        pending.push(
+          Key(
+            w, ts, code, mods, phase, composing, synthetic, stamp, seq, chars, interps,
+          ),
+        )
+      }
+      _ => {
+        match ev {
+          Signal(_, _, WindowOccluded) => self.occluded = true
+          Signal(_, _, WindowExposed) => self.occluded = false
+          _ => ()
+        }
+        pending.push(ev)
+      }
     }
-    Signal(_, _, WindowExposed) => {
-      self.occluded = false
-      ev
-    }
-    _ => ev
   }
+  self.sig.process({ items: [Events(1U, pending)], max_barrier_serial: 0UL, })
+  |> ignore
 }
 
 ///|
@@ -263,10 +271,8 @@ pub fn SignalReplay::run_frame(
   let events = @engine.decode_event_ring(frame.ring_bytes) catch {
     err => raise DecodeFailed(fi, err)
   }
-  let events = events.map(ev => self.admit_event(ev))
   self.window.now = frame.now_ns
-  self.sig.process({ items: [Events(1U, events)], max_barrier_serial: 0UL, })
-  |> ignore
+  self.dispatch_events(events)
   self.window.spec = frame.submit
   let present = !self.occluded
   let report = self.sig.step_report(self.window.shaper, present~)

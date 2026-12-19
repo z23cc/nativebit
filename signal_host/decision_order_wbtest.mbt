@@ -182,7 +182,18 @@ test "shutdown cancels a queued quit or retains its token without a cancel callb
 }
 
 ///|
-test "a close behind Retry in a hidden window settles once the window is shown" {
+/// How a hide, a decision and a show reach the host after a `Retry`.
+priv enum HiddenDecision {
+  /// Hide, close and show, each in its own event batch.
+  CloseApart
+  /// Hide, close and show in one event batch.
+  CloseTogether
+  /// Hide, a quit request and show in one dispatch batch.
+  QuitTogether
+}
+
+///|
+fn check_hidden_decision(order : HiddenDecision) -> Unit raise {
   let seen = []
   let (desktop, win, _, first, _) = mac_two_fields(on_close=buf => {
     seen.push(buf.text())
@@ -193,22 +204,79 @@ test "a close behind Retry in a hidden window settles once the window is shown" 
   win.answer = Retry
   desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
   assert_eq(desktop.step(shaper), 1)
-  desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
-  desktop.handle_events([Signal(1U, 0UL, CloseRequested)])
   win.answer = Accepted
-  // Hidden: the held packet is not resent, so the close keeps waiting.
   let submits = win.submits
-  desktop.step(shaper) |> ignore
-  desktop.step(shaper) |> ignore
-  assert_eq(win.submits, submits)
+  let hide : @engine.HostEvent = Signal(1U, 0UL, WindowOccluded)
+  let show : @engine.HostEvent = Signal(1U, 0UL, WindowExposed)
+  match order {
+    CloseApart => {
+      desktop.handle_events([hide])
+      desktop.handle_events([Signal(1U, 0UL, CloseRequested)])
+      // Hidden: the held packet is not resent, so the close keeps waiting.
+      desktop.step(shaper) |> ignore
+      desktop.step(shaper) |> ignore
+      assert_eq(win.submits, submits)
+      assert_eq(seen, [])
+      assert_false(desktop.exit_requested())
+      desktop.handle_events([show])
+    }
+    CloseTogether =>
+      desktop.handle_events([hide, Signal(1U, 0UL, CloseRequested), show])
+    QuitTogether =>
+      desktop.process(
+        ax_batch([
+          Events(1U, [hide]),
+          Command(AppQuitRequested(42UL)),
+          Events(1U, [show]),
+        ]),
+      )
+      |> ignore
+  }
+  // Shown again behind the waiting decision: the resend goes out and the decision is made.
   assert_eq(seen, [])
-  assert_false(desktop.exit_requested())
-  // Shown again behind the waiting close: the resend goes out and the close is decided.
-  desktop.handle_events([Signal(1U, 0UL, WindowExposed)])
+  assert_false(desktop.host.driver().is_occluded())
   assert_true(desktop.needs_frame())
   assert_eq(desktop.step(shaper), 0)
   assert_eq(win.submits, submits + 1)
   assert_eq(seen, [""])
   assert_true(desktop.exit_requested())
+  if order is QuitTogether {
+    assert_eq(desktop.quit_token(), 42UL)
+  }
+  assert_eq(desktop.shutdown(), 0)
+}
+
+///|
+test "a close behind Retry in a hidden window settles once the window is shown" {
+  check_hidden_decision(CloseApart)
+}
+
+///|
+test "a hide, close and show in one batch behind Retry settle the close" {
+  check_hidden_decision(CloseTogether)
+}
+
+///|
+test "a hide, quit and show in one dispatch behind Retry settle the quit" {
+  check_hidden_decision(QuitTogether)
+}
+
+///|
+test "a close decided at once sees the window as it was, not a later hide" {
+  let hidden_at_close = []
+  let occluded : Ref[() -> Bool] = Ref(() => false)
+  let (desktop, win, _, first, _) = mac_two_fields(on_close=_ => {
+    hidden_at_close.push((occluded.val)())
+    false
+  })
+  occluded.val = () => desktop.host.driver().is_occluded()
+  focus_first(desktop, win, first) |> ignore
+  desktop.handle_events([
+    Signal(1U, 0UL, CloseRequested),
+    Signal(1U, 0UL, WindowOccluded),
+  ])
+  assert_eq(hidden_at_close, [false])
+  assert_true(desktop.host.driver().is_occluded())
+  assert_false(desktop.exit_requested())
   assert_eq(desktop.shutdown(), 0)
 }

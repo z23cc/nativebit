@@ -217,7 +217,27 @@ fn search_results(
     // an unrelated update leaves the user's scroll position alone.
     let cursor = c.signal(c.graph().untrack(() => search.row))
     ui.driver.track_virtual_list(list, cursor~)
-    c.effect(() => list.set_viewport_h(list_h()) |> ignore)
+    // A new height keeps the selected row in view. The reveal is asked for from a frame task, so
+    // the list scrolls against its new height after layout, not the old one.
+    let height = Ref(c.graph().untrack(list_h))
+    let resized = Ref(false)
+    c.effect(() => {
+      let h = list_h()
+      if h != height.val && list.set_viewport_h(h) {
+        height.val = h
+        resized.val = true
+      }
+    })
+    if s.work is Some(work) {
+      work.on_frame(c, () => resized.val, () => {
+        resized.val = false
+        let row = search.row
+        if row >= 0 && row < search.results.length() {
+          ui.driver.set_list_cursor(list, row)
+        }
+      })
+      |> ignore
+    }
     c.effect(() => {
       s.watch()
       if search.row >= 0 && search.row < search.results.length() {

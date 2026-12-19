@@ -587,12 +587,10 @@ pub fn SignalHost::process(
   batch : @host.DispatchBatch,
 ) -> UInt64 {
   for item in batch.items {
-    if item is Events(_, events) {
-      self.see_ahead(events)
-    }
     self.pending.push(Item(item))
   }
   self.drain_pending()
+  self.expose_ahead()
   if !self.exit_requested {
     self.host.driver().flush_commands() |> ignore
   }
@@ -639,33 +637,37 @@ pub fn SignalHost::handle_events(
   self : SignalHost,
   events : Array[@engine.HostEvent],
 ) -> Unit {
-  self.see_ahead(events)
   self.pending.push(Item(Events(self.window.window_id(), events)))
   self.drain_pending()
+  self.expose_ahead()
 }
 
 ///|
-/// Visibility does not wait behind a decision. A close that waits for a frame in flight waits for
-/// a `Retry` resend, which a hidden window never gets; queued behind that close, the window being
-/// shown again would wait for it in turn. The newest visibility signal of `events` therefore
-/// applies at once while anything is queued; replaying it in order later changes nothing.
-fn SignalHost::see_ahead(
-  self : SignalHost,
-  events : Array[@engine.HostEvent],
-) -> Unit {
-  guard !self.pending.is_empty() else { return }
-  for ev in events.rev_iter() {
-    match ev {
-      Signal(_, _, WindowExposed) => {
-        self.host.driver().set_occluded(false)
-        self.window_dirty = true
-        return
+/// Showing the window does not wait behind a decision. A close or quit that waits for a frame in
+/// flight waits for its `Retry` resend, which a hidden window never gets; the window being shown
+/// again, queued behind that decision, would wait for it in turn. So once draining stops at such
+/// a decision, a queue whose newest visibility signal is `WindowExposed` shows the window now.
+/// Hiding is never applied early; the queued signals still replay in order once the decision
+/// is made.
+fn SignalHost::expose_ahead(self : SignalHost) -> Unit {
+  guard !self.pending.is_empty() && self.host.driver().is_occluded() else {
+    return
+  }
+  for entry in self.pending.rev_iter() {
+    let events = match entry {
+      Item(Events(_, events)) | Rest(events) => events
+      Item(_) => continue
+    }
+    for ev in events.rev_iter() {
+      match ev {
+        Signal(_, _, WindowExposed) => {
+          self.host.driver().set_occluded(false)
+          self.window_dirty = true
+          return
+        }
+        Signal(_, _, WindowOccluded) => return
+        _ => ()
       }
-      Signal(_, _, WindowOccluded) => {
-        self.host.driver().set_occluded(true)
-        return
-      }
-      _ => ()
     }
   }
 }

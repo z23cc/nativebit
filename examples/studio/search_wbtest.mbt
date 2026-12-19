@@ -377,7 +377,16 @@ fn LifecycleReplay::move_to_result(
     self.key(@engine.vk_down, interps=[Selector(@engine.sel_move_down)])
   }
   assert_eq(search.row, row)
-  let hit = search.results[row].hit
+  self.result_in_view(row)
+}
+
+///|
+/// The button of result `row`, after checking that its row lies inside the results viewport.
+fn LifecycleReplay::result_in_view(
+  self : LifecycleReplay,
+  row : Int32,
+) -> AxNode raise {
+  let hit = self.studio.search.results[row].hit
   let label = "many.mbt  ·  \{hit.line}:\{hit.column}  \{hit.preview}"
   let viewport = self.node("Search results").rect
   let nodes = self.nodes()
@@ -448,5 +457,19 @@ async test "Studio search keeps row nine visible after shrinking the window" {
     assert_true(resized.h < initial.h)
     assert_true(resized.y >= 0 && resized.y + resized.h <= 420)
     replay.move_to_result(9) |> ignore
+  })
+}
+
+///|
+async test "Studio search keeps a selected row visible when the window shrinks after it" {
+  with_save_fixture(studio => {
+    defer studio.search.stop()
+    let replay = open_many_results(studio)
+    replay.move_to_result(9) |> ignore
+    studio.height = 420
+    studio.touch()
+    replay.frame()
+    assert_eq(studio.search.row, 9)
+    replay.result_in_view(9) |> ignore
   })
 }

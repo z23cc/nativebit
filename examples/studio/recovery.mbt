@@ -197,3 +197,15 @@ fn Studio::flush_recovery(self : Studio) -> Bool {
   r.warning = ""
   true
 }
+
+///|
+/// A checkpoint that came due while a frame waits in flight, as for a hidden window that gets no
+/// resend: the background step cannot run until the gate reopens, but writing the draft needs no
+/// Signal write. The warning it may change is shown by the next background step.
+fn Studio::checkpoint_held(self : Studio) -> Unit {
+  guard self.driver.graph().is_write_gate_closed() else { return }
+  let due = self.recovery.due
+  guard due != 0UL && @host.host_now_ns() >= due else { return }
+  ignore(self.flush_recovery())
+  self.checkpoint_unseen = true
+}

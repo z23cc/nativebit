@@ -473,3 +473,65 @@ async test "Studio showing and clearing a recovery warning retains the focused e
     }
   })
 }
+
+///|
+async test "Studio writes a due checkpoint while a hidden window holds a Retry frame" {
+  with_recovery_fixture((studio, path) => {
+    with_recovery_session(studio, path, studio => {
+      let service = @files.Service::new(studio.root)
+      defer service.dispose()
+      let replay = LifecycleReplay::new(
+        studio,
+        background=studio.background(service, smoke=false),
+      )
+      assert_true(replay.focus(replay.node("Code editor")))
+      replay.key(7U, chars="x", interps=[InsertText(-1, 0, "x")])
+      assert_true(studio.recovery.due != 0UL)
+      // The next edit's frame is answered Retry, then the window is hidden: nothing is resent and
+      // the gate stays shut, so no frame runs the background step.
+      let driver = studio.driver
+      driver.push_host_key(Window, 16U, 0U, chars="y", interps=[
+        InsertText(-1, 0, "y"),
+      ])
+      replay.now += 16_000_000UL
+      driver.set_frame_time_ns(replay.now)
+      assert_true(
+        replay.app.host.flush(replay.shaper, submit=_ => Retry)
+        is Frame(Staged(_), Some(Retry)),
+      )
+      driver.set_occluded(true)
+      studio.recovery.due = 1UL
+      for _ in 0..<3 {
+        replay.now += 16_000_000UL
+        driver.set_frame_time_ns(replay.now)
+        assert_true(
+          replay.app.host.flush(replay.shaper) is Frame(HeldForRetry, None),
+        )
+      }
+      assert_true(driver.graph().is_write_gate_closed())
+      assert_eq(studio.recovery.due, 1UL)
+
+      // The window's turn writes it anyway.
+      studio.checkpoint_held()
+      assert_eq(studio.recovery.due, 0UL)
+      let saved = studio.recovery.store.unwrap().load().unwrap()
+      let checkpoint : Checkpoint = @json.from_json(@json.parse(saved))
+      assert_eq(checkpoint.drafts.length(), 1)
+      assert_eq(checkpoint.drafts[0].text, "original\nxy")
+      assert_true(studio.checkpoint_unseen)
+
+      // Shown again, the resend is accepted and the next step shows the checkpoint.
+      driver.set_occluded(false)
+      replay.now += 16_000_000UL
+      driver.set_frame_time_ns(replay.now)
+      assert_true(
+        replay.app.host.flush(replay.shaper)
+        is Frame(HeldForRetry, Some(Accepted)),
+      )
+      replay.frame()
+      assert_false(driver.graph().is_write_gate_closed())
+      assert_false(studio.checkpoint_unseen)
+      assert_eq(studio.documents[save_test_path].buffer.text(), "original\nxy")
+    })
+  })
+}

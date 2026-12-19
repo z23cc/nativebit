@@ -185,12 +185,13 @@ impl @runtime_abi.BundlePort for StudioApp with fn mount(self, _, _) {
   let driver = self.host.driver()
   guard driver.root() is Some(root) else { return -1 }
   let owner = root.scope()
+  guard @signal_work.FrameWork::install(driver) is Some(work) else { return -1 }
+  self.studio.work = Some(work)
   let ui = @widgets.Ui::new(driver, owner, palette=studio_palette())
   view(ui, self.studio, owner, root)
   if self.background is Some((ready, step)) {
     // A hidden window still checkpoints drafts and keeps the shell flowing; it only draws nothing.
-    guard @signal_work.FrameWork::install(driver) is Some(work) &&
-      work.on_frame(owner, ready, step, while_hidden=true) else {
+    guard work.on_frame(owner, ready, step, while_hidden=true) else {
       return -1
     }
   }
@@ -342,10 +343,12 @@ fn Studio::background(
     let files_changed = service.pump(s.tree)
     let search_changed = s.pump_search()
     let due = s.recovery.due
-    let checkpoint = due != 0UL && @host.host_now_ns() >= due
-    if checkpoint {
+    let flushed = due != 0UL && @host.host_now_ns() >= due
+    if flushed {
       ignore(s.flush_recovery())
     }
+    let checkpoint = flushed || s.checkpoint_unseen
+    s.checkpoint_unseen = false
     let dirty = shell.poll(s.dock.peek().content_bounds("Terminal", s.bounds())) catch {
       err => {
         shell.status = @debug.to_string(err)
@@ -365,6 +368,7 @@ fn Studio::background(
   let ready = () => {
     self.search.active() ||
     self.recovery.due != 0UL ||
+    self.checkpoint_unseen ||
     service.active() ||
     shell.stream.active() ||
     smoke
@@ -451,6 +455,7 @@ fn run(smoke : Bool) -> Unit raise {
       state.exit_ready
     },
     on_turn=mac => {
+      state.checkpoint_held()
       if state.exit_ready || (smoke && probe.turn(state)) {
         mac.request_exit()
       }

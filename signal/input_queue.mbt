@@ -164,9 +164,9 @@ fn SceneDriver::commit_layers_in_frame(self : SceneDriver) -> Unit {
 /// effect reads, or a focus move that changes the tooltip, is a write like any other. The
 /// frame shares one budget of 8 AnchorLost callbacks; results beyond it wait in
 /// `deferred_lost` for the next settle. Returns `false` when a callback took the root down.
-fn[T : @engine.TextLayoutPort] SceneDriver::converge_frame(
+fn SceneDriver::converge_frame(
   self : SceneDriver,
-  shaper : T,
+  shaper : &@engine.TextLayoutPort,
 ) -> Bool {
   guard self.layers is Some(l) else { return true }
   let moved = @engine.dirty_hit | @engine.dirty_scroll | @engine.dirty_view
@@ -191,12 +191,7 @@ fn[T : @engine.TextLayoutPort] SceneDriver::converge_frame(
     if (self.scene.dirty_flags() & moved) == 0U {
       break
     }
-    let (ran, left) = l.place(
-      self.vw,
-      self.vh,
-      shaper as &@engine.TextLayoutPort,
-      budget,
-    )
+    let (ran, left) = l.place(self.vw, self.vh, shaper, budget)
     budget = left
     guard self.has_live_root() else { return false }
     if !ran {

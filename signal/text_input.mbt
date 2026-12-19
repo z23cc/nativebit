@@ -796,16 +796,26 @@ pub fn TextBuffer::apply_selector(self : TextBuffer, sel : UInt32) -> Bool {
     // trailing empty lines via the engine's editable-line helpers.
     let hard_lines = self.shaper.shape_paragraph(self.state.text, 14.0, -1.0)
     defer self.shaper.release_shape(hard_lines.shape_id)
-    return self.apply_shaped_selector(sel, self.shaper, Some(hard_lines), 14.0)
+    return self.apply_shaped_selector(
+      sel,
+      self.shaper as &@engine.TextLayoutPort,
+      Some(hard_lines),
+      14.0,
+    )
   }
-  self.apply_shaped_selector(sel, self.shaper, None, 0.0)
+  self.apply_shaped_selector(
+    sel,
+    self.shaper as &@engine.TextLayoutPort,
+    None,
+    0.0,
+  )
 }
 
 ///|
-fn[T : @engine.TextLayoutPort] TextBuffer::apply_shaped_selector(
+fn TextBuffer::apply_shaped_selector(
   self : TextBuffer,
   sel : UInt32,
-  shaper : T,
+  shaper : &@engine.TextLayoutPort,
   shape : @engine.ShapedParagraph?,
   size : Float,
 ) -> Bool {

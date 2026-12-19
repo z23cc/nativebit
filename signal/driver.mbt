@@ -540,13 +540,13 @@ pub fn SceneDriver::tracked_virtual_lists(self : SceneDriver) -> Int32 {
 /// `needs_layout` — not the `dirty_layout` bit — is the condition, because a
 /// change inside a Relayout Boundary deliberately leaves that bit clear and is
 /// settled by the in-place re-placement queue instead.
-fn[T : @engine.TextLayoutPort] SceneDriver::run_layout(
+fn SceneDriver::run_layout(
   self : SceneDriver,
-  shaper : T,
+  shaper : &@engine.TextLayoutPort,
 ) -> Unit {
   if self.scene.needs_layout() {
     match self.layers {
-      Some(l) => l.layout(self.vw, self.vh, shaper as &@engine.TextLayoutPort)
+      Some(l) => l.layout(self.vw, self.vh, shaper)
       None => self.scene.layout(self.vw, self.vh, shaper)
     }
     self.scene.clear_dirty(@engine.dirty_layout)
@@ -582,7 +582,11 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
   self.drain_input()
   self.in_frame = true
   let outcome = self.stage_frame(
-    viewport_w, viewport_h, scale, clear_color, shaper,
+    viewport_w,
+    viewport_h,
+    scale,
+    clear_color,
+    shaper as &@engine.TextLayoutPort,
   )
   self.in_frame = false
   // Input pushed while the frame was being built waits for the gate when the frame was
@@ -592,20 +596,20 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
 }
 
 ///|
-fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
+fn SceneDriver::stage_frame(
   self : SceneDriver,
   viewport_w : Float,
   viewport_h : Float,
   scale : Float,
   clear_color : @nb.Color,
-  shaper : T,
+  shaper : &@engine.TextLayoutPort,
 ) -> FrameOutcome {
   // Teardown that happened while the gate was shut comes first: the frame has
   // to be staged from a tree with no nodes awaiting removal.
   self.graph.drain_deferred() |> ignore
   guard self.has_live_root() else { return NoRoot }
   if self.text_fields > 0 {
-    self.input_shaper = Some(shaper as &@engine.TextLayoutPort)
+    self.input_shaper = Some(shaper)
   }
 
   self.set_viewport(viewport_w, viewport_h)
@@ -661,7 +665,7 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
     }
   }
   if self.code is Some(h) {
-    (h.stage)(shaper as &@engine.TextLayoutPort)
+    (h.stage)(shaper)
   }
   let next_overlay = self.focused_overlay_edit()
   // Like Elm's edit generation, preserve reveal on a batch of edits that

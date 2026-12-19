@@ -4,174 +4,23 @@ fn Studio::bounds(self : Studio) -> @nb.Rect {
 }
 
 ///|
-fn caption(text : String, color : @nb.Color) -> @element.Element[Msg] {
-  @element.text(text, color~, size_pt=12.0, wrap=false).overflow(Clip)
-}
-
-///|
-fn files_panel(
-  s : Studio,
-  area : @nb.Rect,
-  theme : @base.Theme,
-) -> @element.Element[Msg] {
-  let rows = s.rows
-  let warning = s.file_notice != ""
-  let controls_h : Float = if s.native_toolbar { 0 } else { 90 }
-  let list = @base.virtual_list_view(
-    s.list,
-    event => {
-      let path = match event {
-        Activate(i) | SetActive(i) => rows.get(i).map(r => r.path)
-        _ => None
-      }
-      Files(event, path)
-    },
-    theme,
-    600UL,
-    rows.length(),
-    (area.h - controls_h - (if warning { 20.0 } else { 0.0 }) - 8)
-    .max(1.0)
-    .to_double(),
-    (i, active, selected) => {
-      let row = rows[i]
-      let name = if row.path == "" { "Project" } else { row.name }
-      let tag = match row.folder {
-        Some(Loading) => "… "
-        Some(Failed(_)) => "! "
-        Some(Ready(watch_error=Some(_), ..)) => "! Manual refresh · "
-        Some(Ready(truncated=true, ..)) => "⌄  Partial · "
-        Some(_) => "⌄  "
-        None => if row.kind == Directory { "›  " } else { "   " }
-      }
-      @element.div()
-      .padding_xy(8.0 + Float::from_int(row.depth) * 12.0, 0.0)
-      .radius(7)
-      .bg(
-        if selected {
-          theme.bg_selected
-        } else if active {
-          theme.bg_hover
-        } else {
-          theme.bg_surface
-        },
-      )
-      .justify_content(Center)
-      .child(
-        caption(
-          tag +
-          (if s.documents.get(row.path) is Some(doc) && doc.dirty() {
-            "● "
-          } else {
-            ""
-          }) +
-          name,
-          if row.kind == Directory && !selected {
-            theme.accent
-          } else {
-            theme.text_primary
-          },
-        ),
-      )
-    },
-    width_pt=(area.w - 12).max(1),
-  )
-  let panel = @element.div().bg(theme.bg_surface)
-  if !s.native_toolbar {
-    ignore(
-      panel
-      .child(
-        @element.div()
-        .row()
-        .gap(4)
-        .padding(6)
-        .child(@base.button("Refresh", Refresh, theme, 601UL))
-        .child(
-          @base.button(
-            "Buffers (" + s.paths().length().to_string() + ")",
-            Picker(Open),
-            theme,
-            602UL,
-            disabled=s.paths().is_empty(),
-          ),
-        ),
-      )
-      .child(
-        @element.div()
-        .padding_xy(6, 3)
-        .child(
-          @base.button(
-            "Search project    ⇧⌘F",
-            OpenSearch,
-            theme,
-            603UL,
-            disabled=!s.can_search(),
-          ),
-        ),
-      ),
-    )
+/// Subscribes the calling binding to every change, compositions in any of the Studio's text fields
+/// included: those reach the buffers without passing `update`.
+fn Studio::watch_input(self : Studio) -> Unit {
+  self.watch()
+  self.command.display() |> ignore
+  self.search.edit.display() |> ignore
+  if self.documents.get(self.path) is Some(doc) {
+    doc.buffer.buffer().display() |> ignore
+    doc.buffer.query_buffer().display() |> ignore
+    doc.buffer.replacement_buffer().display() |> ignore
   }
-  panel
-  .child_opt(
-    if warning {
-      Some(caption(s.file_notice, theme.text_error).h_pt(20))
-    } else {
-      None
-    },
-  )
-  .child(@element.div().padding_xy(6, 4).child(list))
 }
 
 ///|
-fn terminal_panel(
-  s : Studio,
-  area : @nb.Rect,
-  theme : @base.Theme,
-) -> @element.Element[Msg] {
-  let shell = s.shell
-  let rows = shell.screen.transcript()
-  let lines : Array[@element.Element[Msg]] = []
-  let end = (rows.length() - shell.rows + shell.screen.cursor().0 + 1).clamp(
-    min=0,
-    max=rows.length(),
-  )
-  for i in (end - shell.rows).max(0)..<end {
-    lines.push(
-      @element.text(
-        rows[i],
-        code=[],
-        size_pt=12.0,
-        color=theme.text_primary,
-        wrap=false,
-      )
-      .h_pt(16.0)
-      .overflow(Clip),
-    )
-  }
-  @element.div()
-  .w_pt(area.w)
-  .h_pt(area.h)
-  .padding_xy(10.0, 4.0)
-  .gap(3.0)
-  .child(caption(shell.status, theme.text_muted))
-  .child(@element.div().flex_grow(1).overflow(Clip).children(lines))
-  .child(
-    @base.text_input_view(
-      s.command,
-      e => Input(e),
-      theme,
-      800UL,
-      label="Local shell command",
-      show_label=false,
-      width_pt=(area.w - 20.0).max(1.0),
-      disabled=!shell.writable,
-    ),
-  )
-}
-
-///|
-fn view(s : Studio) -> @element.Element[Msg] {
-  let theme : @base.Theme = {
-    ..@base.Theme::dark(),
+fn studio_palette() -> @widgets.Palette {
+  {
+    ..@widgets.Palette::dark(),
     bg_surface: @nb.Color::rgb(28, 30, 36),
     bg_elevated: @nb.Color::rgb(41, 44, 51),
     bg_input: @nb.Color::rgb(21, 23, 29),
@@ -181,158 +30,593 @@ fn view(s : Studio) -> @element.Element[Msg] {
     border: @nb.Color::rgb(62, 66, 75),
     accent: @nb.Color::rgb(105, 181, 255),
     text_muted: @nb.Color::rgb(174, 180, 192),
-    radius_pt: 16,
   }
-  let bounds = s.bounds()
-  let page = @dock.dock_view(
-    s.dock,
-    e => Dock(e),
-    bounds,
-    theme,
-    100UL,
-    id => id,
-    id => {
-      guard s.dock.content_bounds(id, bounds) is Some(area) else {
-        return @element.div()
-      }
-      let path = s.path
-      match id {
-        "Files" => files_panel(s, area, theme)
-        "Terminal" => terminal_panel(s, area, theme)
-        "Editor" => {
-          let doc = s.documents[path]
-          let warning = s.recovery.warning
-          let shortcuts = [
-            (@engine.chord_char(@engine.mod_meta, 's'), 1U),
-            (@engine.chord_char(@engine.mod_meta, 'w'), 2U),
-            (@engine.chord_char(@engine.mod_meta, 'p'), 3U),
-            (@engine.chord_key(0U, @engine.vk_f6), 4U),
-          ]
-          if s.native_toolbar {
-            shortcuts.push((@engine.chord_char(@engine.mod_meta, 'f'), 5U))
-          }
-          let header = if s.native_toolbar && !doc.confirm_reload {
-            32.0F
-          } else {
-            48.0F
-          }
-          let editor = @editor.view(
-            doc.buffer,
-            doc.key,
-            event => Edit(path, event),
-            controls_theme=theme,
-            find_open?=if s.native_toolbar { Some(s.find_open) } else { None },
-            width_pt=area.w,
-            height_pt=(area.h -
-            header -
-            (if warning == "" { 0.0 } else { 20.0 })).max(1),
-          ).focus_scope(autofocus=s.focus_editor)
-          if s.find_open {
-            ignore(editor.on_dismiss(ToggleFind))
-          }
-          @element.div()
-          .w_pt(area.w)
-          .h_pt(area.h)
-          .overflow(Clip)
-          .keymap(shortcuts, command => {
-            match command {
-              1U => Save(path)
-              2U => CloseBuffer(path)
-              3U => Picker(Open)
-              4U => NextBuffer
-              _ => ToggleFind
-            }
-          })
-          .child(document_bar(s, doc, theme, header))
-          .child_opt(
-            if warning != "" {
-              Some(caption(warning, theme.text_error).h_pt(20))
+}
+
+///|
+fn fixed(w : Float, h : Float) -> @engine.LayoutStyle {
+  @engine.LayoutStyle::default().with_w(Pt(w.max(0))).with_h(Pt(h.max(0)))
+}
+
+///|
+/// One line of 12 pt text, clipped.
+fn caption(
+  ui : @widgets.Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  text : () -> String,
+  color : (@widgets.Palette) -> @nb.Color,
+  layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
+) -> @signal.NodeHandle {
+  ui.text(sc, parent, text, size=12.0, color~, layout={
+    ..layout,
+    overflow: Clip,
+  })
+}
+
+///|
+/// `build` for the current `key()` in its own scope of `sc`, rebuilt when the key changes and
+/// gone while it is 0. Disposing that scope retires the layers declared in it.
+fn keyed_scope(
+  sc : @signal.Scope,
+  key : () -> UInt64,
+  build : (@signal.Scope, UInt64) -> Unit,
+) -> Unit {
+  let live : Array[(UInt64, @signal.Scope)] = []
+  sc.effect(() => {
+    let wanted = key()
+    if live is [(current, _)] && current == wanted {
+      return
+    }
+    for entry in live {
+      entry.1.dispose()
+    }
+    live.clear()
+    if wanted != 0UL {
+      let child = sc.child()
+      live.push((wanted, child))
+      sc.graph().untrack(() => build(child, wanted))
+    }
+  })
+  sc.on_cleanup(() => {
+    for entry in live {
+      entry.1.dispose()
+    }
+    live.clear()
+  })
+}
+
+///|
+fn files_panel(
+  ui : @widgets.Ui,
+  s : Studio,
+  sc : @signal.Scope,
+  body : @signal.NodeHandle,
+  area : () -> @nb.Rect,
+) -> Unit {
+  let panel = ui.surface(sc, body, paint=p => {
+    { ..@engine.PaintStyle::default(), bg: p.bg_surface }
+  })
+  panel.bind_layout(() => {
+    let r = area()
+    { ..fixed(r.w, r.h), direction: Column }
+  })
+  let controls_h : Float = if s.native_toolbar { 0 } else { 90 }
+  if !s.native_toolbar {
+    let top = ui.row(sc, panel, gap=4)
+    top.write_layout({
+      ..@engine.LayoutStyle::default(),
+      direction: Row,
+      gap: 4,
+      pad_l: 6,
+      pad_r: 6,
+      pad_t: 6,
+      pad_b: 6,
+      flex_shrink: 0,
+    })
+    |> ignore
+    ui.button(sc, top, 601UL, () => "Refresh", () => s.send(Refresh)) |> ignore
+    ui.button(
+      sc,
+      top,
+      602UL,
+      () => {
+        s.watch()
+        "Buffers (" + s.paths().length().to_string() + ")"
+      },
+      () => s.send(OpenPicker),
+      enabled=() => {
+        s.watch()
+        !s.paths().is_empty()
+      },
+    )
+    |> ignore
+    let search = ui.row(sc, panel)
+    search.write_layout({
+      ..@engine.LayoutStyle::default(),
+      direction: Row,
+      pad_l: 6,
+      pad_r: 6,
+      pad_t: 3,
+      pad_b: 3,
+      flex_shrink: 0,
+    })
+    |> ignore
+    ui.button(
+      sc,
+      search,
+      603UL,
+      () => "Search project    ⇧⌘F",
+      () => s.send(OpenSearch),
+      enabled=() => {
+        s.watch_input()
+        s.can_search()
+      },
+    )
+    |> ignore
+  }
+  let warning = () => {
+    s.watch()
+    s.file_notice != ""
+  }
+  @signal.show_in(sc, panel, warning, c => {
+    let row = ui.new_box(c, 0UL, layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(20)),
+      flex_shrink: 0,
+      pad_l: 6,
+    })
+    caption(
+      ui,
+      c,
+      row,
+      () => {
+        s.watch()
+        s.file_notice
+      },
+      p => p.text_error,
+    )
+    |> ignore
+    row
+  })
+  let wrap = ui.column(sc, panel)
+  wrap.write_layout({
+    ..@engine.LayoutStyle::default(),
+    direction: Column,
+    flex_grow: 1,
+    pad_l: 6,
+    pad_r: 6,
+    pad_t: 4,
+    pad_b: 4,
+  })
+  |> ignore
+  let list_h = () => {
+    let r = area()
+    (r.h - controls_h - (if warning() { 20.0 } else { 0.0 }) - 8)
+    .max(1.0)
+    .to_double()
+  }
+  let list = ui.list(
+    sc,
+    wrap,
+    600UL,
+    () => {
+      s.watch()
+      s.rows.length()
+    },
+    viewport_h=sc.graph().untrack(list_h),
+    active=s.active,
+    selected=s.selected,
+    (rs, row_node, i, state) => {
+      let item = ui.surface(
+        rs,
+        row_node,
+        paint=p => {
+          {
+            ..@engine.PaintStyle::default(),
+            bg: if (state.selected)() {
+              p.bg_selected
+            } else if (state.active)() {
+              p.bg_hover
             } else {
-              None
+              p.bg_surface
             },
-          )
-          .child(editor)
-          .map(event => FromEditor(doc.key, event))
+            radius: @nb.Corners::all(7),
+          }
+        },
+      )
+      item.bind_layout(() => {
+        s.watch()
+        let depth = s.rows.get(i).map(r => r.depth).unwrap_or(0)
+        {
+          ..@engine.LayoutStyle::default()
+          .with_w(Pct(100.0))
+          .with_h(Pct(100.0)),
+          direction: Row,
+          align_items: Center,
+          pad_l: 8.0 + Float::from_int(depth) * 12.0,
+          pad_r: 8.0,
         }
-        _ =>
-          @element.div()
-          .padding(12)
-          .gap(8)
-          .child(caption("PROJECT   " + s.root, theme.text_primary))
-          .child(
-            caption(
-              (s.documents.length() - 1).to_string() +
-              " project buffers   ·   " +
-              s.shell.seq.to_string() +
-              " terminal chunks",
-              theme.accent,
-            ),
-          )
-          .child(
-            caption(
-              if s.recovery.store is Some(_) {
-                "Draft recovery enabled"
-              } else {
-                "Draft recovery off"
-              },
-              theme.text_muted,
-            ),
-          )
+      })
+      caption(
+        ui,
+        rs,
+        item,
+        () => {
+          s.watch()
+          guard s.rows.get(i) is Some(row) else { return "" }
+          let name = if row.path == "" { "Project" } else { row.name }
+          let tag = match row.folder {
+            Some(Loading) => "… "
+            Some(Failed(_)) => "! "
+            Some(Ready(watch_error=Some(_), ..)) => "! Manual refresh · "
+            Some(Ready(truncated=true, ..)) => "⌄  Partial · "
+            Some(_) => "⌄  "
+            None => if row.kind == Directory { "›  " } else { "   " }
+          }
+          let dirty = if s.documents.get(row.path) is Some(doc) && doc.dirty() {
+            "● "
+          } else {
+            ""
+          }
+          tag + dirty + name
+        },
+        p => {
+          s.watch()
+          if s.rows.get(i) is Some(row) &&
+            row.kind == Directory &&
+            !(state.selected)() {
+            p.accent
+          } else {
+            p.text_primary
+          }
+        },
+      )
+      |> ignore
+    },
+    on_activate=i => s.send(Files(Activate(i), s.rows.get(i).map(r => r.path))),
+    row_key=i => {
+      match s.rows.get(i) {
+        Some(row) => s.row_id(row.path)
+        None => 0UL
       }
     },
-    pill_tabs=true,
+    index_of=k => s.rows.search_by(r => s.row_ids.get(r.path) == Some(k)),
+    label="Files",
   )
-  ignore(
-    page.keymap(
-      [(@engine.chord_char(@engine.mod_meta | @engine.mod_shift, 'f'), 1U)],
-      _ => OpenSearch,
-    ),
-  )
-  let overlays = []
-  if s.recovery.exit_warning {
-    overlays.push(recovery_dialog(s, theme))
-  } else if s.pending_close is Some(path) {
-    overlays.push(close_dialog(s, path, theme))
-  } else if s.search.open {
-    overlays.push(search_dialog(s, theme))
-  } else if s.picker.open {
-    if @base.command_palette_view(
-        s.picker,
-        event => Picker(event),
-        theme,
-        900UL,
-        s.buffer_items(),
-        width_pt=(bounds.w - 24).clamp(min=180, max=480),
-        list_h_pt=(bounds.h - 156).clamp(min=60, max=320).to_double(),
-        placeholder_header="Open buffers",
-      )
-      is Some(picker) {
-      overlays.push(picker)
+  sc.effect(() => list.set_viewport_h(list_h()) |> ignore)
+}
+
+///|
+fn terminal_panel(
+  ui : @widgets.Ui,
+  s : Studio,
+  sc : @signal.Scope,
+  body : @signal.NodeHandle,
+  area : () -> @nb.Rect,
+) -> Unit {
+  let shell = s.shell
+  let panel = ui.column(sc, body, gap=3)
+  panel.bind_layout(() => {
+    let r = area()
+    {
+      ..fixed(r.w, r.h),
+      direction: Column,
+      gap: 3,
+      pad_l: 10,
+      pad_r: 10,
+      pad_t: 4,
+      pad_b: 4,
     }
+  })
+  caption(
+    ui,
+    sc,
+    panel,
+    () => {
+      s.watch()
+      shell.status
+    },
+    p => p.text_muted,
+    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0 },
+  )
+  |> ignore
+  let screen = ui.new_box(sc, 0UL, layout={
+    ..@engine.LayoutStyle::default(),
+    flex_grow: 1,
+    overflow: Clip,
+  })
+  panel.append(screen) |> ignore
+  let lines = @signal.NodeHandle::text(
+    sc,
+    ui.driver.scene(),
+    ui.next_key(),
+    "",
+    style={
+      font_size_pt: 12.0,
+      color: ui.palette.peek().text_primary,
+      wrap: false,
+    },
+  )
+  screen.append(lines) |> ignore
+  lines.bind_text(() => {
+    s.watch()
+    let rows = shell.screen.transcript()
+    let end = (rows.length() - shell.rows + shell.screen.cursor().0 + 1).clamp(
+      min=0,
+      max=rows.length(),
+    )
+    let out = StringBuilder()
+    for i in (end - shell.rows).max(0)..<end {
+      if i > (end - shell.rows).max(0) {
+        out.write_char('\n')
+      }
+      out.write_string(rows[i])
+    }
+    out.to_string()
+  })
+  lines.bind_code_spans(() => Some([]))
+  ui.text_input(
+    sc,
+    panel,
+    800UL,
+    s.command,
+    label="Local shell command",
+    show_label=false,
+    enabled=() => {
+      s.watch()
+      shell.writable
+    },
+    on_submit=line => s.send(Submit(line)),
+    layout=l => { ..l.with_w(Pct(100.0)), flex_shrink: 0 },
+  )
+  |> ignore
+}
+
+///|
+fn activity_panel(
+  ui : @widgets.Ui,
+  s : Studio,
+  sc : @signal.Scope,
+  body : @signal.NodeHandle,
+) -> Unit {
+  let panel = ui.column(sc, body, gap=8)
+  panel.write_layout({
+    ..@engine.LayoutStyle::default(),
+    direction: Column,
+    gap: 8,
+    pad_l: 12,
+    pad_r: 12,
+    pad_t: 12,
+    pad_b: 12,
+  })
+  |> ignore
+  caption(ui, sc, panel, () => "PROJECT   " + s.root, p => p.text_primary)
+  |> ignore
+  caption(
+    ui,
+    sc,
+    panel,
+    () => {
+      s.watch()
+      (s.documents.length() - 1).to_string() +
+      " project buffers   ·   " +
+      s.shell.seq.to_string() +
+      " terminal chunks"
+    },
+    p => p.accent,
+  )
+  |> ignore
+  caption(
+    ui,
+    sc,
+    panel,
+    () => {
+      s.watch()
+      if s.recovery.store is Some(_) {
+        "Draft recovery enabled"
+      } else {
+        "Draft recovery off"
+      }
+    },
+    p => p.text_muted,
+  )
+  |> ignore
+}
+
+///|
+/// The document bar's height: the native toolbar leaves only the status line.
+fn Studio::header_h(self : Studio) -> Float {
+  if self.native_toolbar &&
+    !(self.documents.get(self.path) is Some(doc) && doc.confirm_reload) {
+    32.0
+  } else {
+    48.0
   }
-  if !overlays.is_empty() {
-    ignore(page.opacity(0.45))
+}
+
+///|
+/// Keys of the Editor page; a key names the document it was bound for, so a key aimed at a buffer
+/// that has since been replaced does nothing.
+fn Studio::editor_keys(self : Studio) -> Array[(UInt32, () -> Unit)] {
+  guard self.documents.get(self.path) is Some(doc) else { return [] }
+  let path = self.path
+  let key = doc.key
+  let run = (msg : Msg) => () => self.send(FromEditor(key, msg))
+  let keys = [
+    (@engine.chord_char(@engine.mod_meta, 's'), run(Save(path))),
+    (@engine.chord_char(@engine.mod_meta, 'w'), run(CloseBuffer(path))),
+    (@engine.chord_char(@engine.mod_meta, 'p'), run(OpenPicker)),
+    (@engine.chord_key(0U, @engine.vk_f6), run(NextBuffer)),
+  ]
+  if self.native_toolbar {
+    keys.push((@engine.chord_char(@engine.mod_meta, 'f'), run(ToggleFind)))
   }
-  @element.layer_stack(@base.focus_scope(page), overlays)
+  if self.find_open {
+    keys.push((@engine.chord_key(0U, @engine.vk_escape), run(ToggleFind)))
+  }
+  keys
+}
+
+///|
+fn editor_panel(
+  ui : @widgets.Ui,
+  s : Studio,
+  sc : @signal.Scope,
+  body : @signal.NodeHandle,
+  area : () -> @nb.Rect,
+) -> Unit {
+  let panel = ui.column(sc, body)
+  panel.bind_layout(() => {
+    let r = area()
+    { ..fixed(r.w, r.h), direction: Column, overflow: Clip }
+  })
+  ui.driver.on_keys(panel, () => s.editor_keys()) |> ignore
+  let bar = ui.column(sc, panel)
+  bar.bind_layout(() => {
+    s.watch()
+    {
+      ..@engine.LayoutStyle::default().with_h(Pt(s.header_h())),
+      direction: Column,
+      flex_shrink: 0,
+    }
+  })
+  @signal.for_each_in(
+    sc,
+    bar,
+    () => {
+      s.watch()
+      guard s.documents.get(s.path) is Some(doc) else { return [] }
+      let mode = if s.path == "" {
+        0UL
+      } else if doc.confirm_reload {
+        2UL
+      } else {
+        1UL
+      }
+      [doc.key * 4UL + mode]
+    },
+    (c, _) => document_bar(ui, s, c, s.path),
+  )
+  @signal.show_in(
+    sc,
+    panel,
+    () => {
+      s.watch()
+      s.recovery.warning != ""
+    },
+    c => {
+      let row = ui.new_box(c, 0UL, layout={
+        ..@engine.LayoutStyle::default().with_h(Pt(20)),
+        flex_shrink: 0,
+        pad_l: 8,
+      })
+      caption(
+        ui,
+        c,
+        row,
+        () => {
+          s.watch()
+          s.recovery.warning
+        },
+        p => p.text_error,
+      )
+      |> ignore
+      row
+    },
+  )
+  let holder = ui.column(sc, panel)
+  holder.write_layout({
+    ..@engine.LayoutStyle::default(),
+    direction: Column,
+    flex_grow: 1,
+  })
+  |> ignore
+  // `Ui::code_editor` takes a fixed size, so a new size mounts the editor again.
+  let spec : Ref[(UInt64, Int32, Int32)] = Ref((0UL, 0, 0))
+  let generation = Ref(0UL)
+  let size = () => {
+    let r = area()
+    let warning : Float = if s.recovery.warning == "" { 0 } else { 20 }
+    (r.w, (r.h - s.header_h() - warning).max(1))
+  }
+  @signal.for_each_in(
+    sc,
+    holder,
+    () => {
+      s.watch()
+      guard s.documents.get(s.path) is Some(doc) else { return [] }
+      let (w, h) = size()
+      let next = (doc.key, w.to_int(), h.to_int())
+      if next != spec.val {
+        // The same document mounted again at another size keeps keyboard focus.
+        if spec.val.0 == doc.key &&
+          s.mounted is Some((_, field)) &&
+          field.is_alive() &&
+          ui.driver.scene().focused_id() == field.id() {
+          s.focus_editor = true
+        }
+        spec.val = next
+        generation.val += 1UL
+      }
+      [generation.val]
+    },
+    (c, _) => {
+      let doc = s.documents[s.path]
+      let (w, h) = size()
+      let frame = ui.new_box(c, 0UL, layout=fixed(w, h))
+      let field = ui.code_editor(
+        c,
+        frame,
+        doc.key,
+        doc.buffer,
+        width=w,
+        height=h,
+        find_open?=if s.native_toolbar {
+          Some(() => {
+            s.watch()
+            s.find_open
+          })
+        } else {
+          None
+        },
+      )
+      s.mounted = Some((doc.key, field))
+      c.on_cleanup(() => s.unmounted(field))
+      if s.focus_editor {
+        ui.driver.push_app_input(c, () => s.apply_editor_focus()) |> ignore
+      }
+      frame
+    },
+  )
 }
 
 ///|
 fn document_bar(
+  ui : @widgets.Ui,
   s : Studio,
-  doc : Document,
-  theme : @base.Theme,
-  height : Float,
-) -> @element.Element[Msg] {
-  let path = s.path
-  let bar = @element.div()
-    .row()
-    .align_items(Center)
-    .h_pt(height)
-    .padding_xy(8, 0)
-    .gap(8)
+  sc : @signal.Scope,
+  path : String,
+) -> @signal.NodeHandle {
+  let doc = s.documents[path]
+  let bar = ui.new_box(sc, 0UL)
+  bar.bind_layout(() => {
+    s.watch()
+    {
+      ..@engine.LayoutStyle::default().with_h(Pt(s.header_h())),
+      direction: Row,
+      align_items: Center,
+      gap: 8,
+      pad_l: 8,
+      pad_r: 8,
+    }
+  })
   if path == "" {
-    return bar.child(
-      caption(
+    caption(
+      ui,
+      sc,
+      bar,
+      () => {
+        s.watch_input()
         "Welcome.mbt   ·   " +
         (if doc.error != "" {
           doc.error
@@ -342,89 +626,135 @@ fn document_bar(
           "Unsaved scratch buffer"
         } else {
           s.notice
-        }),
-        theme.text_muted,
-      ),
+        })
+      },
+      p => p.text_muted,
     )
+    |> ignore
+    return bar
   }
-  let busy = doc.buffer.is_composing()
+  let busy = () => {
+    s.watch_input()
+    doc.buffer.is_composing()
+  }
+  let keep = (l : @engine.LayoutStyle) => { ..l, flex_shrink: 0 }
   if !s.native_toolbar {
-    ignore(
-      bar.child(
-        @base.button(
-          "Save",
-          Save(path),
-          theme,
-          701UL,
-          disabled=doc.file is None ||
-            busy ||
-            !doc.dirty() ||
-            doc.confirm_reload,
-        ).flex_shrink(0),
-      ),
+    ui.button(
+      sc,
+      bar,
+      701UL,
+      () => "Save",
+      () => s.send(Save(path)),
+      enabled=() => {
+        !busy() && doc.file is Some(_) && doc.dirty() && !doc.confirm_reload
+      },
+      layout=keep,
     )
+    |> ignore
   }
   if doc.confirm_reload {
     // A second click at the previous Reload position must be harmless.
+    ui.button(
+      sc,
+      bar,
+      706UL,
+      () => "Keep editing",
+      () => s.send(CancelReload(path)),
+      layout=keep,
+    )
+    |> ignore
+    ui.button(
+      sc,
+      bar,
+      705UL,
+      () => "Discard & reload",
+      () => s.send(ConfirmReload(path)),
+      layout=keep,
+    )
+    |> ignore
+    caption(ui, sc, bar, () => "Discard edits to " + path + "?", p => {
+      p.text_error
+    })
+    |> ignore
     return bar
-      .child(
-        @base.button("Keep editing", CancelReload(path), theme, 706UL).flex_shrink(
-          0,
-        ),
-      )
-      .child(
-        @base.button("Discard & reload", ConfirmReload(path), theme, 705UL),
-      )
-      .child(caption("Discard edits to " + path + "?", theme.text_error))
-  }
-  let status = if doc.error != "" {
-    doc.error
-  } else if doc.dirty() {
-    if doc.recovered {
-      "Recovered · Unsaved"
-    } else {
-      "Unsaved"
-    }
-  } else {
-    "Saved"
   }
   if !s.native_toolbar {
-    ignore(
-      bar.child(
-        @base.button("Reload", Reload(path), theme, 702UL, disabled=busy),
-      ),
+    ui.button(
+      sc,
+      bar,
+      702UL,
+      () => "Reload",
+      () => s.send(Reload(path)),
+      enabled=() => !busy(),
+      layout=keep,
     )
+    |> ignore
   }
-  ignore(
-    bar
-    .child(
-      caption(
-        status,
-        if doc.error != "" {
-          theme.text_error
+  caption(
+    ui,
+    sc,
+    bar,
+    () => {
+      s.watch_input()
+      if doc.error != "" {
+        doc.error
+      } else if doc.dirty() {
+        if doc.recovered {
+          "Recovered · Unsaved"
         } else {
-          @nb.Color::rgb(141, 194, 255)
-        },
-      ),
-    )
-    .child(caption(path, theme.text_primary).flex_grow(1)),
+          "Unsaved"
+        }
+      } else {
+        "Saved"
+      }
+    },
+    p => {
+      s.watch()
+      if doc.error != "" {
+        p.text_error
+      } else {
+        @nb.Color::rgb(141, 194, 255)
+      }
+    },
+    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0 },
   )
+  |> ignore
+  caption(ui, sc, bar, () => path, p => p.text_primary, layout={
+    ..@engine.LayoutStyle::default(),
+    flex_grow: 1,
+    flex_shrink: 1,
+  })
+  |> ignore
   if !s.native_toolbar {
-    ignore(
-      bar.child(
-        @base.button("Close", CloseBuffer(path), theme, 703UL, disabled=busy),
-      ),
+    ui.button(
+      sc,
+      bar,
+      703UL,
+      () => "Close",
+      () => s.send(CloseBuffer(path)),
+      enabled=() => !busy(),
+      layout=keep,
     )
+    |> ignore
   }
   bar
 }
 
 ///|
+fn dialog_width(s : Studio, widest : Float) -> () -> Float {
+  () => {
+    s.watch()
+    (s.bounds().w - 24).clamp(min=180, max=widest)
+  }
+}
+
+///|
 fn close_dialog(
+  ui : @widgets.Ui,
   s : Studio,
+  sc : @signal.Scope,
   path : String,
-  theme : @base.Theme,
-) -> @element.OverlayEntry[Msg] {
+) -> Unit {
   let doc = s.documents[path]
   let title = if s.closing_window {
     "Unsaved changes before quitting"
@@ -432,101 +762,254 @@ fn close_dialog(
     "Save before closing?"
   }
   let name = if path == "" { "Welcome (scratch)" } else { path }
-  let actions = @element.div()
-    .row()
-    .gap(8)
-    .child(@base.button("Cancel", CancelClose(path), theme, 1UL))
-  // Review sits on a separate row. Neither click of a double-click can reach Discard.
-  if s.review_next {
-    ignore(
-      actions.child(
-        @base.button("Review next", ReviewNext(path), theme, 4UL, primary=true),
-      ),
-    )
-  }
-  let decisions = @element.div()
-    .row()
-    .gap(8)
-    .child(
-      @base.button(
-        "Discard",
-        DiscardAndClose(path),
-        theme,
-        2UL,
-        disabled=s.review_next,
-      ),
-    )
-  if doc.file is Some(_) {
-    ignore(
-      decisions.child(
-        @base.button(
-          "Save & close",
-          SaveAndClose(path),
-          theme,
-          3UL,
-          primary=true,
-          disabled=s.review_next,
-        ),
-      ),
-    )
-  }
-  let body = @element.div()
-    .gap(14)
-    .child(@element.text(name, color=theme.text_primary, size_pt=14))
-    .child(
-      @element.text(
-        if doc.error != "" {
-          doc.error
-        } else if doc.file is None {
-          "Copy your edits before discarding this draft."
-        } else {
-          "Discarding removes your unsaved edits."
-        },
-        color=if doc.error != "" { theme.text_error } else { theme.text_muted },
-        size_pt=13,
-      ),
-    )
-    .child(actions)
-    .child(decisions)
-  @base.dialog(
+  let key = doc.key + 1000UL
+  ui.dialog(
+    sc,
+    key,
+    () => true,
     title,
-    body,
-    _ => CancelClose(path),
-    theme,
-    doc.key + 1000UL,
-    width_pt=(s.bounds().w - 24).clamp(min=180, max=420),
+    (c, panel) => {
+      ui.text(c, panel, () => name, size=14, color=p => p.text_primary)
+      |> ignore
+      ui.text(
+        c,
+        panel,
+        () => {
+          s.watch()
+          if doc.error != "" {
+            doc.error
+          } else if doc.file is None {
+            "Copy your edits before discarding this draft."
+          } else {
+            "Discarding removes your unsaved edits."
+          }
+        },
+        size=13,
+        color=p => {
+          s.watch()
+          if doc.error != "" {
+            p.text_error
+          } else {
+            p.text_muted
+          }
+        },
+        wrap=true,
+      )
+      |> ignore
+      let actions = ui.row(c, panel, gap=8)
+      ui.button(
+        c,
+        actions,
+        @widgets.part_key(key, 1),
+        () => "Cancel",
+        () => s.send(CancelClose(path)),
+      )
+      |> ignore
+      // Review sits on a separate row. Neither click of a double-click can reach Discard.
+      @signal.show_in(
+        c,
+        actions,
+        () => {
+          s.watch()
+          s.review_next
+        },
+        rc => {
+          let slot = ui.new_box(rc, 0UL)
+          ui.button(
+            rc,
+            slot,
+            @widgets.part_key(key, 4),
+            () => "Review next",
+            () => s.send(ReviewNext(path)),
+            primary=true,
+          )
+          |> ignore
+          slot
+        },
+      )
+      let decisions = ui.row(c, panel, gap=8)
+      let open = () => {
+        s.watch()
+        !s.review_next
+      }
+      ui.button(
+        c,
+        decisions,
+        @widgets.part_key(key, 2),
+        () => "Discard",
+        () => s.send(DiscardAndClose(path)),
+        enabled=open,
+      )
+      |> ignore
+      if doc.file is Some(_) {
+        ui.button(
+          c,
+          decisions,
+          @widgets.part_key(key, 3),
+          () => "Save & close",
+          () => s.send(SaveAndClose(path)),
+          primary=true,
+          enabled=open,
+        )
+        |> ignore
+      }
+    },
+    _ => s.send(CancelClose(path)),
+    width=dialog_width(s, 420),
     dismiss_on_outside=false,
   )
+  |> ignore
 }
 
 ///|
-fn recovery_dialog(
-  s : Studio,
-  theme : @base.Theme,
-) -> @element.OverlayEntry[Msg] {
-  let body = @element.div()
-    .gap(14)
-    .child(
-      caption(
-        "The last recovery file may still contain old drafts.",
-        theme.text_primary,
-      ),
-    )
-    .child(
-      @element.div()
-      .row()
-      .gap(8)
-      .child(@base.button("Cancel", CancelExit, theme, 1UL))
-      .child(@base.button("Retry", RetryRecovery, theme, 2UL, primary=true))
-      .child(@base.button("Quit anyway", LeaveRecovery, theme, 3UL)),
-    )
-  @base.dialog(
-    "Could not clear recovery data",
-    body,
-    _ => CancelExit,
-    theme,
+fn recovery_dialog(ui : @widgets.Ui, s : Studio, sc : @signal.Scope) -> Unit {
+  ui.dialog(
+    sc,
     930UL,
-    width_pt=(s.bounds().w - 24).clamp(min=180, max=420),
+    () => {
+      s.watch()
+      s.recovery.exit_warning
+    },
+    "Could not clear recovery data",
+    (c, panel) => {
+      caption(
+        ui,
+        c,
+        panel,
+        () => "The last recovery file may still contain old drafts.",
+        p => p.text_primary,
+      )
+      |> ignore
+      let row = ui.row(c, panel, gap=8)
+      ui.button(
+        c,
+        row,
+        @widgets.part_key(930, 1),
+        () => "Cancel",
+        () => s.send(CancelExit),
+      )
+      |> ignore
+      ui.button(
+        c,
+        row,
+        @widgets.part_key(930, 2),
+        () => "Retry",
+        () => s.send(RetryRecovery),
+        primary=true,
+      )
+      |> ignore
+      ui.button(
+        c,
+        row,
+        @widgets.part_key(930, 3),
+        () => "Quit anyway",
+        () => s.send(LeaveRecovery),
+      )
+      |> ignore
+    },
+    _ => s.send(CancelExit),
+    width=dialog_width(s, 420),
     dismiss_on_outside=false,
   )
+  |> ignore
+}
+
+///|
+fn Studio::overlay_open(self : Studio) -> Bool {
+  self.recovery.exit_warning ||
+  self.pending_close is Some(_) ||
+  self.search.open ||
+  self.picker.get().open
+}
+
+///|
+/// The Studio window: the dock with its four pages and, above it, at most one of the quit warning,
+/// the close confirmation, project search and the buffer picker.
+fn view(
+  ui : @widgets.Ui,
+  s : Studio,
+  sc : @signal.Scope,
+  root : @signal.NodeHandle,
+) -> Unit {
+  let page = ui.surface(sc, root, paint=p => {
+    s.watch()
+    {
+      ..@engine.PaintStyle::default(),
+      bg: p.bg_surface,
+      opacity: if s.overlay_open() { 0.45 } else { 1.0 },
+    }
+  })
+  page.bind_layout(() => {
+    s.watch()
+    let r = s.bounds()
+    fixed(r.w, r.h)
+  })
+  ui.driver.on_keys(page, () => {
+    [
+      (
+        @engine.chord_char(@engine.mod_meta | @engine.mod_shift, 'f'),
+        () => s.send(OpenSearch),
+      ),
+    ]
+  })
+  |> ignore
+  let bounds = () => {
+    s.watch()
+    s.bounds()
+  }
+  @dock.dock_view(
+    ui,
+    sc,
+    page,
+    100UL,
+    s.dock,
+    bounds,
+    id => id,
+    (c, body, id) => {
+      let area = () => {
+        s.watch()
+        s.dock.get().content_bounds(id, s.bounds()).unwrap_or(@nb.Rect::zero())
+      }
+      match id {
+        "Files" => files_panel(ui, s, c, body, area)
+        "Terminal" => terminal_panel(ui, s, c, body, area)
+        "Editor" => editor_panel(ui, s, c, body, area)
+        _ => activity_panel(ui, s, c, body)
+      }
+    },
+    pill_tabs=true,
+  )
+  |> ignore
+  recovery_dialog(ui, s, sc)
+  keyed_scope(
+    sc,
+    () => {
+      s.watch()
+      guard !s.recovery.exit_warning &&
+        s.pending_close is Some(path) &&
+        s.documents.get(path) is Some(doc) else {
+        return 0UL
+      }
+      doc.key
+    },
+    (c, _) => {
+      guard s.pending_close is Some(path) else { return }
+      close_dialog(ui, s, c, path)
+    },
+  )
+  search_dialog(ui, s, sc)
+  ui.command_palette(
+    sc,
+    900UL,
+    s.picker,
+    () => {
+      s.watch()
+      s.buffer_items()
+    },
+    id => s.send(PickBuffer(id)),
+    title="Open buffers",
+    placeholder="Open buffers",
+    width=(s.bounds().w - 24).clamp(min=180, max=480),
+  )
+  |> ignore
 }

@@ -1,17 +1,24 @@
 ///|
+/// The Studio's state. `update` is the only place it changes; it bumps `rev`, which every view
+/// binding reads before the plain fields it shows.
 priv struct Studio {
+  driver : @signal.SceneDriver
+  owner : @signal.Scope
+  rev : @signal.Signal[Int32]
   root : String
   native_toolbar : Bool
   tree : @filetree.Tree
   mut rows : Array[@filetree.Row]
-  mut list : @base.VirtualListModel
+  /// The file list's cursor and chosen row, shared with the list widget.
+  active : @signal.Signal[Int32]
+  selected : @signal.Signal[Int32]
   documents : Map[String, Document]
   mut path : String
-  mut dock : @dock.DockState
+  dock : @signal.Signal[@dock.DockState]
   mut width : Int32
   mut height : Int32
   shell : Shell
-  mut command : @base.TextInputModel
+  command : @signal.TextBuffer
   notice : String
   mut file_notice : String
   recovery : Recovery
@@ -23,16 +30,91 @@ priv struct Studio {
   mut review_next : Bool
   mut focus_editor : Bool
   mut find_open : Bool
-  mut picker : @base.CommandPaletteModel
+  picker : @signal.Signal[@widgets.CommandPaletteModel]
+  /// The document whose editor is mounted, and its document field.
+  mut mounted : (UInt64, @signal.NodeHandle)?
+  /// Closed documents whose editor is still mounted; their scopes go when it unmounts.
+  retired : Array[Document]
+  /// Stable row keys of the file list, by path.
+  row_ids : Map[String, UInt64]
+}
+
+///|
+fn Studio::new(
+  driver : @signal.SceneDriver,
+  root : String,
+  tree : @filetree.Tree,
+  shell : Shell,
+  layout : @dock.DockLayout,
+  width : Int32,
+  height : Int32,
+  native_toolbar~ : Bool,
+  notice~ : String,
+) -> Studio {
+  let owner = driver.root_scope()
+  {
+    driver,
+    owner,
+    rev: owner.signal(0),
+    root,
+    native_toolbar,
+    tree,
+    rows: tree.rows(),
+    active: owner.signal(-1),
+    selected: owner.signal(-1),
+    documents: {},
+    path: "",
+    dock: owner.signal(@dock.DockState::new(layout)),
+    width,
+    height,
+    shell,
+    command: @signal.TextBuffer::new(owner),
+    notice,
+    file_notice: "",
+    next_key: 10000UL,
+    recovery: Recovery::new(),
+    search: Search::new(owner),
+    pending_close: None,
+    closing_window: false,
+    exit_ready: false,
+    review_next: false,
+    focus_editor: false,
+    find_open: false,
+    picker: owner.signal(@widgets.CommandPaletteModel::closed()),
+    mounted: None,
+    retired: [],
+    row_ids: {},
+  }
+}
+
+///|
+/// Wakes every view binding.
+fn Studio::touch(self : Studio) -> Unit {
+  self.rev.update(n => n + 1)
+}
+
+///|
+/// Subscribes the calling binding to every change.
+fn Studio::watch(self : Studio) -> Unit {
+  self.rev.get() |> ignore
+}
+
+///|
+/// Applies `msg` as application input.
+fn Studio::send(self : Studio, msg : Msg) -> Unit {
+  self.driver.invoke_app(() => update(self, msg) |> ignore)
+}
+
+///|
+priv enum ListEvent {
+  Activate(Int32)
 }
 
 ///|
 priv enum Msg {
-  Dock(@dock.DockEvent)
-  Resize(Int32, Int32)
-  Files(@base.VirtualListEvent, String?)
+  Files(ListEvent, String?)
   Refresh
-  Edit(String, @editor.Msg)
+  Edit(String, EditorCmd)
   Save(String)
   Reload(String)
   ConfirmReload(String)
@@ -46,7 +128,8 @@ priv enum Msg {
   CancelClose(String)
   DiscardAndClose(String)
   ReviewNext(String)
-  Picker(@base.CommandPaletteEvent)
+  OpenPicker
+  PickBuffer(UInt32)
   FromEditor(UInt64, Msg)
   PreviousBuffer
   NextBuffer
@@ -55,24 +138,36 @@ priv enum Msg {
   SearchEdit(@engine.TextEditState)
   SearchPick(UInt64, Int32)
   SearchMove(UInt64, Int32)
-  SearchScroll(UInt64, Int32)
   SearchRefresh
   SearchDismiss
   SearchChanged
-  Input(@base.TextInputEvent)
+  Submit(String)
   TerminalChanged
   FilesChanged
 }
 
 ///|
+fn Studio::row_id(self : Studio, path : String) -> UInt64 {
+  match self.row_ids.get(path) {
+    Some(id) => id
+    None => {
+      let id = (self.row_ids.length() + 1).to_uint64()
+      self.row_ids[path] = id
+      id
+    }
+  }
+}
+
+///|
 fn Studio::reload_rows(self : Studio) -> Unit {
-  let active = self.rows.get(self.list.active).map(r => r.path)
+  let active = self.rows.get(self.active.peek()).map(r => r.path)
   let selected = self.tree.selected()
   self.rows = self.tree.rows()
   let index = fn(path : String?) {
     self.rows.search_by(r => Some(r.path) == path).unwrap_or(-1)
   }
-  self.list = { ..self.list, active: index(active), selected: index(selected), }
+  self.active.set_if_changed(index(active)) |> ignore
+  self.selected.set_if_changed(index(selected)) |> ignore
 }
 
 ///|
@@ -100,7 +195,7 @@ fn Studio::activate(self : Studio, path : String) -> Unit {
       self.file_notice = "16 buffers open"
       return
     }
-    let doc = open_document(self.root, path, self.allocate_key()) catch {
+    let doc = self.open_document(path) catch {
       err => {
         self.file_notice = document_error(err)
         return
@@ -126,15 +221,38 @@ fn Studio::show_document(self : Studio, path : String) -> Unit {
   self.path = path
   ignore(self.tree.select(path))
   self.reload_rows()
-  self.dock = @dock.DockState::new(
-    self.dock.layout().select("Editor") catch {
-      _ => return
-    },
-  )
+  let layout = self.dock.peek().layout().select("Editor") catch { _ => return }
+  self.dock.set(@dock.DockState::new(layout))
+}
+
+///|
+/// Moves keyboard focus to the active document once its editor is mounted, after the input that
+/// asked has settled: a closing dialog hands focus back to its opener first.
+fn Studio::request_editor_focus(self : Studio) -> Unit {
+  self.focus_editor = true
+  // Outside an input there is nothing to settle; mounting the editor applies the request.
+  if self.driver.graph().is_busy() {
+    self.driver.push_app_input(self.owner, () => self.apply_editor_focus())
+    |> ignore
+  }
+}
+
+///|
+fn Studio::apply_editor_focus(self : Studio) -> Unit {
+  guard self.focus_editor &&
+    self.mounted is Some((key, field)) &&
+    self.documents.get(self.path) is Some(doc) &&
+    doc.key == key &&
+    field.is_alive() else {
+    return
+  }
+  self.focus_editor = false
+  self.driver.focus_id(field.id()) |> ignore
 }
 
 ///|
 fn update(s : Studio, msg : Msg) -> Studio {
+  s.touch()
   if s.exit_ready {
     return s
   }
@@ -143,10 +261,6 @@ fn update(s : Studio, msg : Msg) -> Studio {
       RetryRecovery => s.review_window()
       LeaveRecovery => s.exit_ready = true
       CancelExit => s.cancel_close()
-      Resize(w, h) => {
-        s.width = w
-        s.height = h
-      }
       FilesChanged => s.reload_rows()
       _ => ()
     }
@@ -156,26 +270,21 @@ fn update(s : Studio, msg : Msg) -> Studio {
   if q.open {
     match msg {
       SearchEdit(edit) => {
-        q.edit = edit
-        if !edit.has_marked() && edit.committed_text() != q.query {
-          q.restart(edit.committed_text())
+        if edit != q.edit.state() {
+          s.driver.set_edit_state(q.edit, edit) |> ignore
         }
+        s.search_typed()
       }
-      SearchRefresh => if !q.edit.has_marked() { q.restart(q.query) }
+      SearchRefresh => if !q.edit.is_composing() { q.restart(q.query) }
       SearchDismiss => q.stop()
       SearchMove(g, row) =>
         if q.generation == g && q.results.get(row) is Some(_) {
           q.row = row
         }
-      SearchScroll(g, bucket) => if q.generation == g { q.bucket = bucket }
       SearchPick(g, row) => s.jump_to_result(g, row)
       CloseWindow => {
         q.stop()
         s.review_window()
-      }
-      Resize(w, h) => {
-        s.width = w
-        s.height = h
       }
       FilesChanged => s.reload_rows()
       _ => ()
@@ -185,16 +294,15 @@ fn update(s : Studio, msg : Msg) -> Studio {
   match msg {
     OpenSearch =>
       if s.can_search() {
-        // Re-arm editor autofocus for a new jump, even within the same buffer.
+        // Re-arm editor focus for a new jump, even within the same buffer.
         s.focus_editor = false
         q.open = true
-        q.edit = @engine.TextEditState::new(text=q.query)
+        s.driver.reload_text(q.edit, q.query) |> ignore
         q.restart(q.query)
       }
     SearchEdit(_)
     | SearchMove(_, _)
     | SearchPick(_, _)
-    | SearchScroll(_, _)
     | SearchRefresh
     | SearchDismiss
     | SearchChanged => ()
@@ -205,7 +313,8 @@ fn update(s : Studio, msg : Msg) -> Studio {
       }
     CloseWindow =>
       if s.pending_close is None {
-        s.picker = @base.CommandPaletteModel::closed()
+        s.picker.set_if_changed(@widgets.CommandPaletteModel::closed())
+        |> ignore
         s.review_window()
       }
     CloseBuffer(path) =>
@@ -232,60 +341,45 @@ fn update(s : Studio, msg : Msg) -> Studio {
           s.review_next = s.pending_close is Some(_)
         }
       }
-    Picker(event) =>
-      if s.picker.open || (event is Open && s.can_search()) {
-        if event is Open {
-          s.focus_editor = false
-        }
-        let (picker, outcome) = @base.command_palette_update(
-          s.picker,
-          event,
+    OpenPicker =>
+      if !s.picker.peek().open && s.can_search() {
+        s.focus_editor = false
+        let (picker, _) = @widgets.command_palette_update(
+          s.picker.peek(),
+          Open,
           s.buffer_items(),
+          "",
         )
-        s.picker = picker
-        if outcome is Run(id) {
-          for path, doc in s.documents {
-            if doc.key.to_uint() == id {
-              s.show_document(path)
-              s.focus_editor = true
-              break
-            }
+        s.picker.set(picker)
+      }
+    PickBuffer(id) =>
+      if s.pending_close is None && !s.recovery.exit_warning {
+        for path, doc in s.documents {
+          if doc.key.to_uint() == id {
+            s.show_document(path)
+            s.request_editor_focus()
+            break
           }
         }
       }
-    Resize(w, h) => {
-      s.width = w
-      s.height = h
-    }
-    Dock(event) => {
-      s.focus_editor = false
-      s.dock = s.dock.update(event)
-    }
     Files(event, path) => {
-      if s.pending_close is Some(_) || s.picker.open {
+      if s.pending_close is Some(_) || s.picker.peek().open {
         return s
       }
       // A list event may have been queued before a watch changed row order.
-      let event = match (event, path) {
-        (Activate(_), Some(name)) | (SetActive(_), Some(name)) => {
+      let index = match (event, path) {
+        (Activate(_), Some(name)) => {
           guard s.rows.search_by(r => r.path == name) is Some(i) else {
             return s
           }
-          if event is Activate(_) {
-            @base.VirtualListEvent::Activate(i)
-          } else {
-            @base.VirtualListEvent::SetActive(i)
-          }
+          i
         }
-        _ => event
+        (Activate(i), None) => i
       }
-      let (list, outcome) = @base.virtual_list_update(
-        s.list,
-        event,
-        s.rows.length(),
-      )
-      s.list = list
-      if outcome is Activated(_) && path is Some(name) {
+      guard index >= 0 && index < s.rows.length() else { return s }
+      s.active.set_if_changed(index) |> ignore
+      s.selected.set_if_changed(index) |> ignore
+      if path is Some(name) {
         s.activate(name)
       }
     }
@@ -298,27 +392,21 @@ fn update(s : Studio, msg : Msg) -> Studio {
       }
       s.reload_rows()
     }
-    Edit(path, event) =>
+    Edit(path, cmd) =>
       if s.documents.get(path) is Some(doc) {
-        if s.pending_close == Some(path) {
-          s.cancel_close()
-        }
-        doc.confirm_reload = false
-        let before = doc.buffer.text()
-        doc.buffer = @editor.update(doc.buffer, event)
-        if doc.buffer.text() != before {
-          s.recovery.schedule()
-        }
-        if !doc.conflict {
-          doc.error = ""
-        }
+        s.apply_editor(doc, cmd)
+        s.edited(path, doc)
       }
     ToggleFind =>
       if s.native_toolbar &&
         s.can_search() &&
         !s.documents[s.path].confirm_reload {
         s.find_open = !s.find_open
-        s.focus_editor = !s.find_open
+        if s.find_open {
+          s.focus_editor = false
+        } else {
+          s.request_editor_focus()
+        }
       }
     NextBuffer | PreviousBuffer => {
       if !s.can_search() {
@@ -334,7 +422,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
           paths[(index + 1) % n]
         }
         s.show_document(next)
-        s.focus_editor = true
+        s.request_editor_focus()
       }
     }
     Save(path) | Reload(path) | ConfirmReload(path) | CancelReload(path) => {
@@ -357,26 +445,24 @@ fn update(s : Studio, msg : Msg) -> Studio {
             doc.confirm_reload = true
             return s
           }
-          // Use a fresh editor subtree so old input and scroll state do not survive a reload.
-          let replacement = open_document(s.root, path, s.allocate_key()) catch {
+          // A fresh editor, so old input, history and scroll state do not survive a reload.
+          let replacement = s.open_document(path) catch {
             err => {
               doc.error = document_error(err)
               return s
             }
           }
           s.documents[path] = replacement
+          s.release(doc)
           ignore(s.flush_recovery())
         }
         _ => ()
       }
     }
-    Input(event) => {
-      let (input, result) = @base.text_input_update(s.command, event)
-      s.command = input
-      if result is Submitted(line) && s.shell.enqueue(line) {
-        s.command = @base.TextInputModel::new()
+    Submit(line) =>
+      if !s.command.is_composing() && s.shell.enqueue(line) {
+        s.driver.reload_text(s.command, "") |> ignore
       }
-    }
     TerminalChanged => ()
     FilesChanged => s.reload_rows()
   }

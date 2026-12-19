@@ -22,7 +22,7 @@ fn Document::save(self : Document) -> Bool {
   }
   self.file = Some(next)
   self.recovered = false
-  self.buffer = self.buffer.checkpoint()
+  self.buffer.checkpoint()
   self.conflict = false
   self.error = ""
   true
@@ -39,12 +39,12 @@ fn Studio::paths(self : Studio) -> Array[String] {
 }
 
 ///|
-fn Studio::buffer_items(self : Studio) -> Array[@base.CommandItem] {
+fn Studio::buffer_items(self : Studio) -> Array[@widgets.CommandItem] {
   self
   .paths()
   .map(path => {
     let doc = self.documents[path]
-    @base.command_item(
+    @widgets.CommandItem::new(
       doc.key.to_uint(),
       if path == "" {
         "Welcome (scratch)"
@@ -107,14 +107,49 @@ fn Studio::review_window(self : Studio) -> Unit {
 }
 
 ///|
+fn Studio::scratch(self : Studio) -> Document {
+  self.new_document(welcome, MoonBit, None)
+}
+
+///|
 fn Studio::retire(self : Studio, path : String) -> Unit {
-  self.documents.remove(path)
+  if self.documents.get(path) is Some(doc) {
+    self.documents.remove(path)
+    self.release(doc)
+  }
   if self.documents.get("") is None {
-    self.documents[""] = Document::new(
-      self.allocate_key(),
-      @editor.State::new(welcome, language=MoonBit),
-      None,
-    )
+    self.documents[""] = self.scratch()
   }
   self.show_document(self.paths().get(0).unwrap_or(""))
+}
+
+///|
+/// Disposes a closed or replaced document. A mounted editor still shows its buffer, so its scope
+/// waits until the editor unmounts.
+fn Studio::release(self : Studio, doc : Document) -> Unit {
+  if self.mounted is Some((key, _)) && key == doc.key {
+    self.retired.push(doc)
+  } else {
+    doc.scope.dispose()
+  }
+}
+
+///|
+/// The editor showing `field` was unmounted: closed documents it no longer shows go now.
+fn Studio::unmounted(self : Studio, field : @signal.NodeHandle) -> Unit {
+  if self.mounted is Some((_, current)) && current.id() == field.id() {
+    self.mounted = None
+  }
+  let live = match self.mounted {
+    Some((key, _)) => key
+    None => 0UL
+  }
+  let kept = self.retired.filter(doc => doc.key == live)
+  for doc in self.retired {
+    if doc.key != live {
+      doc.scope.dispose()
+    }
+  }
+  self.retired.clear()
+  self.retired.append(kept)
 }

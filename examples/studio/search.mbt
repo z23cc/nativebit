@@ -8,36 +8,35 @@ priv enum SearchSource {
 priv struct Location {
   path : String
   source : SearchSource
-  hit : @editor.SearchHit
+  hit : @widgets.SearchHit
 }
 
 ///|
 priv struct Search {
   mut open : Bool
-  mut edit : @engine.TextEditState
+  /// The query field's buffer; it outlives the dialog, which shows the last query again.
+  edit : @signal.TextBuffer
   mut query : String
   mut generation : UInt64
   mut due : UInt64
   mut scan : @files.ProjectScan?
   results : Array[Location]
   mut row : Int32
-  mut bucket : Int32
   mut status : String
   mut notice : String
 }
 
 ///|
-fn Search::new() -> Search {
+fn Search::new(owner : @signal.Scope) -> Search {
   {
     open: false,
-    edit: @engine.TextEditState::new(),
+    edit: @signal.TextBuffer::new(owner),
     query: "",
     generation: 0UL,
     due: 0UL,
     scan: None,
     results: [],
     row: 0,
-    bucket: 0,
     status: "",
     notice: "",
   }
@@ -70,7 +69,6 @@ fn Search::restart(self : Search, query : String) -> Unit {
   self.generation += 1UL
   self.results.clear()
   self.row = 0
-  self.bucket = 0
   self.notice = ""
   self.query = query
   if query.is_empty() {
@@ -93,7 +91,7 @@ fn Search::add(
   source : SearchSource,
   text : String,
 ) -> Unit {
-  for hit in @editor.search_text(text, self.query, 201 - self.results.length()) {
+  for hit in @widgets.search_text(text, self.query, 201 - self.results.length()) {
     if self.results.length() == 200 {
       self.cancel()
       self.status = "Result limit reached · refine your search"
@@ -184,7 +182,7 @@ fn Studio::jump_to_result(
 ) -> Unit {
   let q = self.search
   guard q.open &&
-    !q.edit.has_marked() &&
+    !q.edit.is_composing() &&
     generation == q.generation &&
     q.results.get(row) is Some(location) else {
     return
@@ -206,7 +204,7 @@ fn Studio::jump_to_result(
         q.notice = "Close a buffer first · 16 files open"
         return
       }
-      let doc = open_document(self.root, path, self.allocate_key()) catch {
+      let doc = self.open_document(path) catch {
         _ => {
           q.notice = stale
           return
@@ -215,29 +213,41 @@ fn Studio::jump_to_result(
       guard doc.file is Some(file) &&
         !self.shadows_disk(path, file) &&
         file.version() == version else {
+        doc.scope.dispose()
         q.notice = stale
         return
       }
       doc
     }
   }
-  guard doc.buffer.reveal_match(location.hit.start, q.query) is Some(next) else {
+  guard doc.buffer.reveal_range(location.hit.start, q.query) else {
+    if location.source is Disk(_) {
+      doc.scope.dispose()
+    }
     q.notice = "Finish composition or refresh the search"
     return
   }
   q.stop()
-  doc.buffer = next
   self.documents[path] = doc
   self.show_document(path)
-  self.focus_editor = true
+  self.request_editor_focus()
 }
 
 ///|
 /// AX activation can arrive before the old field commits its marked text.
 fn Studio::can_search(self : Studio) -> Bool {
   self.pending_close is None &&
-  !self.picker.open &&
+  !self.picker.peek().open &&
   !self.recovery.exit_warning &&
-  !self.command.edit.has_marked() &&
+  !self.command.is_composing() &&
   !(self.documents.get(self.path) is Some(doc) && doc.buffer.is_composing())
+}
+
+///|
+/// The query field changed: a new committed query searches again, a composition waits.
+fn Studio::search_typed(self : Studio) -> Unit {
+  let q = self.search
+  if q.open && !q.edit.is_composing() && q.edit.text() != q.query {
+    q.restart(q.edit.text())
+  }
 }

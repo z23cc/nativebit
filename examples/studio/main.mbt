@@ -33,25 +33,30 @@ let welcome : String =
   #|
 
 ///|
-fn studio_toolbar() -> @host.Toolbar[Studio, Msg] {
+let contract_version : String = "nativebit-studio@1"
+
+///|
+fn studio_toolbar(s : Studio) -> @host.SignalToolbar {
   let button = fn(
     label : String,
     symbol : String,
-    action : (Studio) -> Msg?,
-  ) -> @host.ToolbarItem[Studio, Msg] {
+    action : () -> Msg?,
+  ) -> @host.SignalToolbarItem {
+    let current = () => {
+      if s.exit_ready ||
+        s.search.open ||
+        !s.can_search() ||
+        s.documents[s.path].confirm_reload {
+        None
+      } else {
+        action()
+      }
+    }
     {
       label,
       symbol,
-      action: s => {
-        if s.exit_ready ||
-          s.search.open ||
-          !s.can_search() ||
-          s.documents[s.path].confirm_reload {
-          None
-        } else {
-          action(s)
-        }
-      },
+      enabled: () => current() is Some(_),
+      on_click: () => if current() is Some(msg) { s.send(msg) },
     }
   }
   let editor = fn(
@@ -59,14 +64,14 @@ fn studio_toolbar() -> @host.Toolbar[Studio, Msg] {
     symbol : String,
     action : (String, Document) -> Msg?,
   ) {
-    button(label, symbol, s => {
-      guard s.dock.content_bounds("Editor", s.bounds()) is Some(_) else {
+    button(label, symbol, () => {
+      guard s.dock.peek().content_bounds("Editor", s.bounds()) is Some(_) else {
         return None
       }
       action(s.path, s.documents[s.path])
     })
   }
-  let cycle = fn(s : Studio, msg : Msg) {
+  let cycle = fn(msg : Msg) {
     let paths = s.paths()
     if paths.length() > 1 || (paths.length() == 1 && paths[0] != s.path) {
       Some(msg)
@@ -74,7 +79,7 @@ fn studio_toolbar() -> @host.Toolbar[Studio, Msg] {
       None
     }
   }
-  @host.Toolbar::grouped(
+  @host.SignalToolbar::grouped(
     [
       [
         editor("Undo", "arrow.uturn.backward", (path, doc) => {
@@ -119,34 +124,220 @@ fn studio_toolbar() -> @host.Toolbar[Studio, Msg] {
         }),
       ],
       [
-        button("Refresh files", "arrow.clockwise", _ => Some(Refresh)),
-        button("Search project", "magnifyingglass", _ => Some(OpenSearch)),
+        button("Refresh files", "arrow.clockwise", () => Some(Refresh)),
+        button("Search project", "magnifyingglass", () => Some(OpenSearch)),
       ],
     ],
     navigation=[
-      button("Open buffers", "rectangle.stack", s => {
+      button("Open buffers", "rectangle.stack", () => {
         if s.paths().is_empty() {
           None
         } else {
-          Some(Picker(Open))
+          Some(OpenPicker)
         }
       }),
-      button("Previous buffer", "chevron.left", s => cycle(s, PreviousBuffer)),
-      button("Next buffer", "chevron.right", s => cycle(s, NextBuffer)),
+      button("Previous buffer", "chevron.left", () => cycle(PreviousBuffer)),
+      button("Next buffer", "chevron.right", () => cycle(NextBuffer)),
     ],
     dark=true,
   )
 }
 
 ///|
+/// The Studio as a static bundle: mounting builds the view in the host's root, and each flush
+/// takes the window size.
+priv struct StudioApp {
+  studio : Studio
+  host : @runtime_abi.RuntimeHost
+  /// The window step that polls files, search, recovery and the shell; off for snapshots and
+  /// tests, which drive those themselves.
+  background : (() -> Bool, () -> Unit)?
+}
+
+///|
+fn StudioApp::load(
+  studio : Studio,
+  background? : (() -> Bool, () -> Unit),
+) -> StudioApp raise {
+  let host = @runtime_abi.RuntimeHost::new(
+    studio.driver,
+    // The dialogs and the picker stack above the page.
+    @runtime_abi.HostConfig::new(contract_version~, platform="macos", mount_root=(
+      d,
+      owner,
+      key,
+      layout,
+    ) => d.mount_layered_root_in(owner, key, layout~)),
+  )
+  let app = { studio, host, background }
+  let rc = host.load_static(app)
+  guard rc == 0 else { fail("studio: load failed with \{rc}") }
+  app
+}
+
+///|
+impl @runtime_abi.BundlePort for StudioApp with fn load(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for StudioApp with fn mount(self, _, _) {
+  let driver = self.host.driver()
+  guard driver.root() is Some(root) else { return -1 }
+  let owner = root.scope()
+  let ui = @widgets.Ui::new(driver, owner, palette=studio_palette())
+  view(ui, self.studio, owner, root)
+  if self.background is Some((ready, step)) {
+    guard @signal_work.FrameWork::install(driver) is Some(work) &&
+      work.on_frame(owner, ready, step) else {
+      return -1
+    }
+  }
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for StudioApp with fn dispatch(_, _, _, _) {
+  0
+}
+
+///|
+/// The window size is persisted with the layout.
+impl @runtime_abi.BundlePort for StudioApp with fn flush(self) {
+  let s = self.studio
+  let (w, h) = self.host.driver().viewport()
+  let (w, h) = (w.to_int(), h.to_int())
+  if w > 0 && h > 0 && (w != s.width || h != s.height) {
+    s.width = w
+    s.height = h
+    s.touch()
+  }
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for StudioApp with fn drain(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for StudioApp with fn dispose(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for StudioApp with fn close(_) {
+  0
+}
+
+///|
+#derive(Debug)
+priv suberror SmokeError {
+  SmokeFailed(String)
+}
+
+///|
+/// The scripted `--smoke` session, one step per host turn: edit demo.mbt, check that undo stays
+/// with its own document across a switch, run a shell command, then quit without saving.
+priv struct Smoke {
+  mut phase : Int32
+  mut failure : String?
+  deadline : UInt64
+}
+
+///|
+fn Smoke::check(self : Smoke, ok : Bool, what : String) -> Bool {
+  if !ok && self.failure is None {
+    self.failure = Some(what)
+  }
+  ok
+}
+
+///|
+fn Smoke::turn(self : Smoke, s : Studio) -> Bool {
+  if @host.host_now_ns() >= self.deadline {
+    self.check(false, "timed out in phase \{self.phase}") |> ignore
+    return true
+  }
+  // Program edits are refused while a frame is in flight; try again next turn.
+  if s.driver.graph().is_write_gate_closed() {
+    return false
+  }
+  if self.phase == 0 &&
+    s.rows.search_by(r => r.path == "demo.mbt") is Some(i) {
+    s.send(Files(Activate(i), Some("demo.mbt")))
+    guard self.check(s.path == "demo.mbt", "demo.mbt did not open") else {
+      return true
+    }
+    s.send(Edit(s.path, SetQuery("main")))
+    s.send(Edit(s.path, SetReplacement("example")))
+    s.send(Edit(s.path, ReplaceAll))
+    guard self.check(
+        s.documents[s.path].buffer.text().contains("example"),
+        "replace all did not apply",
+      ) else {
+      return true
+    }
+    guard s.rows.search_by(r => r.path == "untouched.txt") is Some(other) else {
+      self.check(false, "untouched.txt is not listed") |> ignore
+      return true
+    }
+    s.send(Files(Activate(other), Some("untouched.txt")))
+    guard self.check(s.path == "untouched.txt", "untouched.txt did not open") else {
+      return true
+    }
+    s.send(Edit("demo.mbt", Undo))
+    guard self.check(
+        s.documents[s.path].buffer.text().contains("Unrelated file"),
+        "undo reached the wrong document",
+      ) else {
+      return true
+    }
+    s.send(Files(Activate(i), Some("demo.mbt")))
+    guard self.check(
+        s.documents[s.path].buffer.text().contains("main"),
+        "delayed undo did not restore demo.mbt",
+      ) else {
+      return true
+    }
+    s.send(Edit(s.path, Redo))
+    guard self.check(
+        s.documents[s.path].buffer.text().contains("example"),
+        "redo did not reapply the replacement",
+      ) else {
+      return true
+    }
+    let command = "printf 'STUDIO_%s\\n' READY"
+    s.driver.reload_text(s.command, command) |> ignore
+    guard self.check(s.command.text() == command, "shell command not typed") else {
+      return true
+    }
+    s.send(Submit(command))
+    guard self.check(s.command.text() == "", "shell command not submitted") else {
+      return true
+    }
+    self.phase = 1
+  } else if self.phase == 1 &&
+    s.shell.screen.transcript().contains("STUDIO_READY") {
+    self.phase = 2
+  } else if self.phase == 2 {
+    // demo.mbt is still dirty: the smoke run leaves without saving it.
+    self.phase = 3
+    return true
+  }
+  false
+}
+
+///|
 fn run(smoke : Bool) -> Unit raise {
+  let snapshot = @env.args().get(1) == Some("--nb-snapshot")
   let root = @env.get_env_var("NATIVEBIT_STUDIO_ROOT").unwrap_or(".")
   let store = match @env.get_env_var("NATIVEBIT_STUDIO_LAYOUT") {
     Some(path) => Some(@workspace_store.WorkspaceStore::new(path))
     None => None
   }
   let initial = defaults()
-  let (snapshot, restored, can_save) = match store {
+  let (saved, restored, can_save) = match store {
     None => (initial, false, false)
     Some(file) =>
       match file.restore(initial) {
@@ -154,73 +345,43 @@ fn run(smoke : Bool) -> Unit raise {
         Defaults(_, reason) => (initial, false, reason is None)
       }
   }
-  let size = snapshot.geometry()
+  let size = saved.geometry()
   let service = @files.Service::new(root)
   defer service.dispose()
   let shell = Shell::new()
   defer shell.stream.dispose()
-  let state : Studio = {
+  let driver = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=Float::from_int(size.width_pt),
+    viewport_h=Float::from_int(size.height_pt),
+  )
+  let tree = @filetree.Tree::new()
+  let state = Studio::new(
+    driver,
     root,
-    native_toolbar: @env.args().get(1) != Some("--nb-snapshot"),
+    tree,
     shell,
-    tree: @filetree.Tree::new(),
-    rows: [],
-    list: @base.VirtualListModel::new(),
-    documents: {
-      "": Document::new(
-        9000UL,
-        @editor.State::new(welcome, language=MoonBit),
-        None,
-      ),
-    },
-    path: "",
-    dock: @dock.DockState::new(snapshot.layout()),
-    width: size.width_pt,
-    height: size.height_pt,
-    command: @base.TextInputModel::new(),
-    file_notice: "",
-    next_key: 10000UL,
-    recovery: Recovery::new(),
-    search: Search::new(),
-    pending_close: None,
-    closing_window: false,
-    exit_ready: false,
-    review_next: false,
-    focus_editor: false,
-    find_open: false,
-    picker: @base.CommandPaletteModel::closed(),
-    notice: if !can_save && store is Some(_) {
+    saved.layout(),
+    size.width_pt,
+    size.height_pt,
+    native_toolbar=!snapshot,
+    notice=if !can_save && store is Some(_) {
       "Layout unreadable · original preserved"
     } else {
       "Scratch buffer · copy edits before closing"
     },
-  }
-  ignore(service.pump(state.tree))
-  state.rows = state.tree.rows()
-  let app : @element.App[Studio, Msg] = {
-    update,
-    view,
-    on_host: signal => {
-      match signal {
-        ViewportChanged(w, h, scale) if scale > 0.0 =>
-          Some(
-            Resize(
-              (Float::from_int(w) / scale).to_int(),
-              (Float::from_int(h) / scale).to_int(),
-            ),
-          )
-        _ => None
-      }
-    },
-  }
-  if !state.native_toolbar {
-    @host.run(
-      app,
-      state,
+  )
+  state.documents[""] = state.scratch()
+  ignore(service.pump(tree))
+  state.rows = tree.rows()
+  if snapshot {
+    // The first frame only: no window, no toolbar, no background work, nothing persisted.
+    let app = StudioApp::load(state)
+    @host.run_signal(
+      app.host,
       title="NativeBit Studio",
       width=state.width,
       height=state.height,
-      nbax_v4=true,
     )
     return
   }
@@ -229,116 +390,67 @@ fn run(smoke : Bool) -> Unit raise {
   if !smoke && @env.get_env_var("NATIVEBIT_STUDIO_DRAFTS") is Some(drafts) {
     state.enable_recovery(drafts)
   }
-  let source : @element.WindowSource[Studio, Msg] = @element.WindowSource::new(
-    s => {
-      let files_changed = service.pump(s.tree)
-      let search_changed = s.pump_search()
-      let due = s.recovery.due
-      let checkpoint = due != 0UL && @host.host_now_ns() >= due
-      if checkpoint {
-        ignore(s.flush_recovery())
+  let step = () => {
+    let s = state
+    let files_changed = service.pump(s.tree)
+    let search_changed = s.pump_search()
+    let due = s.recovery.due
+    let checkpoint = due != 0UL && @host.host_now_ns() >= due
+    if checkpoint {
+      ignore(s.flush_recovery())
+    }
+    let dirty = shell.poll(
+      s.dock.peek().content_bounds("Terminal", s.bounds()),
+    ) catch {
+      err => {
+        shell.status = @debug.to_string(err)
+        shell.writable = false
+        shell.stream.dispose()
+        true
       }
-      let dirty = shell.poll(s.dock.content_bounds("Terminal", s.bounds())) catch {
-        err => {
-          shell.status = @debug.to_string(err)
-          shell.writable = false
-          shell.stream.dispose()
-          true
-        }
-      }
-      if files_changed {
-        Message(FilesChanged)
-      } else if search_changed {
-        Message(SearchChanged)
-      } else if dirty || checkpoint {
-        Message(TerminalChanged)
-      } else {
-        Waiting
-      }
+    }
+    if files_changed {
+      s.send(FilesChanged)
+    } else if search_changed {
+      s.send(SearchChanged)
+    } else if dirty || checkpoint {
+      s.send(TerminalChanged)
+    }
+  }
+  let ready = () => {
+    state.search.active() ||
+    state.recovery.due != 0UL ||
+    service.active() ||
+    shell.stream.active() ||
+    smoke
+  }
+  let app = StudioApp::load(state, background=(ready, step))
+  let probe : Smoke = {
+    phase: 0,
+    failure: None,
+    deadline: @host.host_now_ns() + 10000000000UL,
+  }
+  @host.run_signal(
+    app.host,
+    title="NativeBit Studio",
+    width=state.width,
+    height=state.height,
+    toolbar=studio_toolbar(state),
+    on_close=() => {
+      state.send(CloseWindow)
+      state.exit_ready
     },
-    active=() => {
-      state.search.active() ||
-      state.recovery.due != 0UL ||
-      service.active() ||
-      shell.stream.active() ||
-      smoke
-    },
-  )
-  let deadline = @host.host_now_ns() + 10000000000UL
-  let mut phase = 0
-  @host.run_windows(
-    app,
-    manager => {
-      ignore(
-        manager.open(
-          state,
-          title="NativeBit Studio",
-          width=state.width,
-          height=state.height,
-          source~,
-        ),
-      )
-    },
-    nbax_v4=true,
-    toolbar=studio_toolbar(),
-    on_close=_ => Some(CloseWindow),
-    on_turn=manager => {
-      if state.exit_ready && manager.ids().get(0) is Some(closing) {
-        ignore(manager.close(closing))
-        return
-      }
-      guard smoke && manager.ids().get(0) is Some(id) else { return }
-      assert_true(@host.host_now_ns() < deadline)
-      if phase == 0 &&
-        state.rows.search_by(r => r.path == "demo.mbt") is Some(i) {
-        assert_true(manager.post(id, Files(Activate(i), Some("demo.mbt"))))
-        assert_eq(state.path, "demo.mbt")
-        assert_true(manager.post(id, Edit(state.path, SetQuery("main"))))
-        assert_true(
-          manager.post(id, Edit(state.path, SetReplacement("example"))),
-        )
-        assert_true(manager.post(id, Edit(state.path, ReplaceAll)))
-        assert_true(
-          state.documents[state.path].buffer.text().contains("example"),
-        )
-        let other = state.rows
-          .search_by(r => r.path == "untouched.txt")
-          .unwrap()
-        assert_true(
-          manager.post(id, Files(Activate(other), Some("untouched.txt"))),
-        )
-        assert_eq(state.path, "untouched.txt")
-        assert_true(manager.post(id, Edit("demo.mbt", Undo)))
-        assert_true(
-          state.documents[state.path].buffer.text().contains("Unrelated file"),
-        )
-        assert_true(manager.post(id, Files(Activate(i), Some("demo.mbt"))))
-        assert_true(state.documents[state.path].buffer.text().contains("main"))
-        assert_true(manager.post(id, Edit(state.path, Redo)))
-        assert_true(
-          state.documents[state.path].buffer.text().contains("example"),
-        )
-        let command = "printf 'STUDIO_%s\\n' READY"
-        assert_true(
-          manager.post(
-            id,
-            Input(Edit(@engine.TextEditState::new(text=command))),
-          ),
-        )
-        assert_eq(state.command.edit.committed_text(), command)
-        assert_true(manager.post(id, Input(Submit(command))))
-        assert_eq(state.command.edit.committed_text(), "")
-        phase = 1
-      } else if phase == 1 && shell.screen.transcript().contains("STUDIO_READY") {
-        phase = 2
-      } else if phase == 2 {
-        assert_true(manager.close(id))
-        phase = 3
+    on_turn=mac => {
+      if state.exit_ready || (smoke && probe.turn(state)) {
+        mac.request_exit()
       }
     },
   )
   if smoke {
-    assert_eq(phase, 3)
+    if probe.failure is Some(what) {
+      raise SmokeFailed(what)
+    }
+    guard probe.phase == 3 else { raise SmokeFailed("ended in phase \{probe.phase}") }
   }
   if can_save &&
     store is Some(file) &&
@@ -347,7 +459,9 @@ fn run(smoke : Bool) -> Unit raise {
       width_pt=state.width,
       height_pt=state.height,
     )
-    file.save(@workspace.WorkspaceSnapshot::new(state.dock.layout(), geometry))
+    file.save(
+      @workspace.WorkspaceSnapshot::new(state.dock.peek().layout(), geometry),
+    )
   }
   if smoke {
     println("STUDIO_PASS restored=" + restored.to_string())

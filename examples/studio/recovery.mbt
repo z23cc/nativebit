@@ -65,6 +65,12 @@ fn Studio::restore_drafts(self : Studio, text : String) -> Unit raise {
     fail("Invalid draft snapshot")
   }
   let opened : Map[String, Document] = Map([])
+  // Drafts that fail validation leave no editor behind.
+  let discard = () => {
+    for _, doc in opened {
+      doc.scope.dispose()
+    }
+  }
   for draft in saved.drafts {
     let path = draft.path
     guard valid_path(path) &&
@@ -72,44 +78,50 @@ fn Studio::restore_drafts(self : Studio, text : String) -> Unit raise {
       (path == "") == (draft.baseline == "") &&
       draft.baseline.length() <= 256 &&
       @utf8.encode(draft.text).length() <= 1048576 else {
+      discard()
       fail("Invalid draft entry")
     }
-    let editor = @editor.State::new(
-      draft.text,
-      language=if path == "" || path.has_suffix(".mbt") {
-        MoonBit
-      } else {
-        PlainText
-      },
-    )
-    let key = self.allocate_key()
+    let language = language_of(path)
     if path == "" {
-      opened[path] = { ..Document::new(key, editor, None), initial: welcome, }
+      opened[path] = self.new_document(
+        draft.text,
+        language,
+        None,
+        initial=welcome,
+      )
     } else {
       let current = Some(@files.DocumentFile::open(self.root, path)) catch {
         _ => None
       }
       if current is Some(file) && file.version() == draft.baseline {
-        opened[path] = Document::new(key, editor, Some(file))
+        opened[path] = self.new_document(draft.text, language, Some(file))
       } else {
         // Never rebase a recovered edit on an unreviewed external replacement.
-        opened[path] = {
-          ..Document::new(key, editor, None),
-          detached: draft.baseline,
-          conflict: true,
-          error: "Disk changed · recovered copy",
-        }
+        let doc = self.new_document(
+          draft.text,
+          language,
+          None,
+          detached=draft.baseline,
+        )
+        doc.conflict = true
+        doc.error = "Disk changed · recovered copy"
+        opened[path] = doc
       }
     }
   }
   guard opened.length() <= 16 || opened.contains("") else {
+    discard()
     fail("Too many drafts")
   }
   guard opened.is_empty() || opened.contains(saved.active) else {
+    discard()
     fail("Invalid active draft")
   }
   for path, doc in opened {
     doc.recovered = true
+    if self.documents.get(path) is Some(previous) {
+      self.release(previous)
+    }
     self.documents[path] = doc
   }
   if !opened.is_empty() {

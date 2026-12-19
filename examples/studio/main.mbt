@@ -188,8 +188,9 @@ impl @runtime_abi.BundlePort for StudioApp with fn mount(self, _, _) {
   let ui = @widgets.Ui::new(driver, owner, palette=studio_palette())
   view(ui, self.studio, owner, root)
   if self.background is Some((ready, step)) {
+    // A hidden window still checkpoints drafts and keeps the shell flowing; it only draws nothing.
     guard @signal_work.FrameWork::install(driver) is Some(work) &&
-      work.on_frame(owner, ready, step) else {
+      work.on_frame(owner, ready, step, while_hidden=true) else {
       return -1
     }
   }
@@ -328,6 +329,50 @@ fn Smoke::turn(self : Smoke, s : Studio) -> Bool {
 }
 
 ///|
+/// The window step and its readiness: it polls files, search, the recovery checkpoint and the
+/// shell, and runs while the window is hidden too.
+fn Studio::background(
+  self : Studio,
+  service : @files.Service,
+  smoke~ : Bool,
+) -> (() -> Bool, () -> Unit) {
+  let shell = self.shell
+  let step = () => {
+    let s = self
+    let files_changed = service.pump(s.tree)
+    let search_changed = s.pump_search()
+    let due = s.recovery.due
+    let checkpoint = due != 0UL && @host.host_now_ns() >= due
+    if checkpoint {
+      ignore(s.flush_recovery())
+    }
+    let dirty = shell.poll(s.dock.peek().content_bounds("Terminal", s.bounds())) catch {
+      err => {
+        shell.status = @debug.to_string(err)
+        shell.writable = false
+        shell.stream.dispose()
+        true
+      }
+    }
+    if files_changed {
+      s.send(FilesChanged)
+    } else if search_changed {
+      s.send(SearchChanged)
+    } else if dirty || checkpoint {
+      s.send(TerminalChanged)
+    }
+  }
+  let ready = () => {
+    self.search.active() ||
+    self.recovery.due != 0UL ||
+    service.active() ||
+    shell.stream.active() ||
+    smoke
+  }
+  (ready, step)
+}
+
+///|
 fn run(smoke : Bool) -> Unit raise {
   let snapshot = @env.args().get(1) == Some("--nb-snapshot")
   let root = @env.get_env_var("NATIVEBIT_STUDIO_ROOT").unwrap_or(".")
@@ -389,39 +434,7 @@ fn run(smoke : Bool) -> Unit raise {
   if !smoke && @env.get_env_var("NATIVEBIT_STUDIO_DRAFTS") is Some(drafts) {
     state.enable_recovery(drafts)
   }
-  let step = () => {
-    let s = state
-    let files_changed = service.pump(s.tree)
-    let search_changed = s.pump_search()
-    let due = s.recovery.due
-    let checkpoint = due != 0UL && @host.host_now_ns() >= due
-    if checkpoint {
-      ignore(s.flush_recovery())
-    }
-    let dirty = shell.poll(s.dock.peek().content_bounds("Terminal", s.bounds())) catch {
-      err => {
-        shell.status = @debug.to_string(err)
-        shell.writable = false
-        shell.stream.dispose()
-        true
-      }
-    }
-    if files_changed {
-      s.send(FilesChanged)
-    } else if search_changed {
-      s.send(SearchChanged)
-    } else if dirty || checkpoint {
-      s.send(TerminalChanged)
-    }
-  }
-  let ready = () => {
-    state.search.active() ||
-    state.recovery.due != 0UL ||
-    service.active() ||
-    shell.stream.active() ||
-    smoke
-  }
-  let app = StudioApp::load(state, background=(ready, step))
+  let app = StudioApp::load(state, background=state.background(service, smoke~))
   let probe : Smoke = {
     phase: 0,
     failure: None,

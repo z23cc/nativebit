@@ -587,6 +587,9 @@ pub fn SignalHost::process(
   batch : @host.DispatchBatch,
 ) -> UInt64 {
   for item in batch.items {
+    if item is Events(_, events) {
+      self.see_ahead(events)
+    }
     self.pending.push(Item(item))
   }
   self.drain_pending()
@@ -636,8 +639,35 @@ pub fn SignalHost::handle_events(
   self : SignalHost,
   events : Array[@engine.HostEvent],
 ) -> Unit {
+  self.see_ahead(events)
   self.pending.push(Item(Events(self.window.window_id(), events)))
   self.drain_pending()
+}
+
+///|
+/// Visibility does not wait behind a decision. A close that waits for a frame in flight waits for
+/// a `Retry` resend, which a hidden window never gets; queued behind that close, the window being
+/// shown again would wait for it in turn. The newest visibility signal of `events` therefore
+/// applies at once while anything is queued; replaying it in order later changes nothing.
+fn SignalHost::see_ahead(
+  self : SignalHost,
+  events : Array[@engine.HostEvent],
+) -> Unit {
+  guard !self.pending.is_empty() else { return }
+  for ev in events.rev_iter() {
+    match ev {
+      Signal(_, _, WindowExposed) => {
+        self.host.driver().set_occluded(false)
+        self.window_dirty = true
+        return
+      }
+      Signal(_, _, WindowOccluded) => {
+        self.host.driver().set_occluded(true)
+        return
+      }
+      _ => ()
+    }
+  }
 }
 
 ///|

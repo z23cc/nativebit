@@ -100,6 +100,6 @@ python3 -B scripts/test_studio.py -v
 NATIVEBIT_METAL_DAMAGE=1 MTL_DEBUG_LAYER=1 python3 -B scripts/test_studio.py -v
 ```
 
-The native tests exercise saving and conflict handling on disposable files. The Python smoke test creates separate files, opens real windows, routes file and editor messages through the window manager and checks terminal output from a fixed command. It covers a fresh start, restore, malformed layout preservation, and byte-for-byte preservation of the two project files. It does not automate physical keyboard, IME, VoiceOver or drag input. The separate [dock tests](dock.md) exercise captured input.
+The native tests drive the Signal scene with replayed keys, clicks and accessibility actions, and exercise saving, conflict handling and recovery on disposable files. The Python smoke test creates separate files, opens a real window through `run_signal`, edits, switches and undoes documents through the Studio itself and checks terminal output from a fixed command. It covers a fresh start, restore, malformed layout preservation, and byte-for-byte preservation of the two project files. It does not automate physical keyboard, IME, VoiceOver or drag input. The separate [dock tests](dock.md) exercise captured input.
 
 For a static initial frame, use `moon run --target native examples/studio -- --nb-snapshot "$state_dir/studio.png"`. Choose a fresh output path. The initial snapshot precedes asynchronous directory listings and terminal output.

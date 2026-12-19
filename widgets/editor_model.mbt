@@ -56,8 +56,9 @@ pub fn CodeEditor::new(
     filter~,
     multiline=true,
   )
-  let query = @signal.TextBuffer::new(scope)
-  let replacement = @signal.TextBuffer::new(scope)
+  // Find and Replace keep tabs and long text exactly; a single line still takes no line break.
+  let query = @signal.TextBuffer::new(scope, filter~)
+  let replacement = @signal.TextBuffer::new(scope, filter~)
   let source = scope.memo(() => {
     doc.display() |> ignore
     driver.committed_source(doc)

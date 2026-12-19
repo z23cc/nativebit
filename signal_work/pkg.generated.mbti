@@ -50,7 +50,7 @@ pub fn FrameWork::bind_replace(Self, @signal.Scope, UInt32, (String) -> Unit) ->
 pub fn FrameWork::cancel_through(Self, @signal.Scope, AppendStream?, UInt64, (CommandResult) -> Unit) -> Bool
 pub fn FrameWork::copy(Self, @signal.Scope, String, (CommandResult) -> Unit) -> Bool
 pub fn FrameWork::install(@signal.SceneDriver) -> Self?
-pub fn FrameWork::on_frame(Self, @signal.Scope, () -> Bool, () -> Unit) -> Bool
+pub fn FrameWork::on_frame(Self, @signal.Scope, () -> Bool, () -> Unit, while_hidden? : Bool) -> Bool
 pub fn FrameWork::scroll_to(Self, @signal.Scope, UInt64, Double, (CommandResult) -> Unit, x? : Double) -> Bool
 pub fn FrameWork::set_max_append_pending_bytes(Self, Int32) -> Unit
 pub fn FrameWork::stream(Self, UInt32) -> StreamBinding?

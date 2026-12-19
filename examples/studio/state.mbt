@@ -35,8 +35,17 @@ priv struct Studio {
   mut mounted : (UInt64, @signal.NodeHandle)?
   /// Closed documents whose editor is still mounted; their scopes go when it unmounts.
   retired : Array[Document]
-  /// Stable row keys of the file list, by path.
+  /// Stable row keys of the file list, by path, for the rows it shows now.
   row_ids : Map[String, UInt64]
+  /// The next row key; keys are never reused, so a new path never takes an old row's key.
+  mut next_row_id : UInt64
+}
+
+///|
+fn line_filter() -> @signal.InputFilterSpec {
+  // The shell command and the search query keep tabs and are never cut short behind the user's
+  // back; a single line still takes no line break.
+  { max_utf16_len: 0x7FFF_FFFF, allow: Any, drop_rejected: true, }
 }
 
 ///|
@@ -68,7 +77,7 @@ fn Studio::new(
     width,
     height,
     shell,
-    command: @signal.TextBuffer::new(owner),
+    command: @signal.TextBuffer::new(owner, filter=line_filter()),
     notice,
     file_notice: "",
     next_key: 10000UL,
@@ -84,6 +93,7 @@ fn Studio::new(
     mounted: None,
     retired: [],
     row_ids: {},
+    next_row_id: 1UL,
   }
 }
 
@@ -151,7 +161,8 @@ fn Studio::row_id(self : Studio, path : String) -> UInt64 {
   match self.row_ids.get(path) {
     Some(id) => id
     None => {
-      let id = (self.row_ids.length() + 1).to_uint64()
+      let id = self.next_row_id
+      self.next_row_id += 1UL
       self.row_ids[path] = id
       id
     }
@@ -163,6 +174,11 @@ fn Studio::reload_rows(self : Studio) -> Unit {
   let active = self.rows.get(self.active.peek()).map(r => r.path)
   let selected = self.tree.selected()
   self.rows = self.tree.rows()
+  let live : Set[String] = Set(self.rows.map(row => row.path))
+  let gone = self.row_ids.keys().filter(path => !live.contains(path)).collect()
+  for path in gone {
+    self.row_ids.remove(path)
+  }
   let index = fn(path : String?) {
     self.rows.search_by(r => Some(r.path) == path).unwrap_or(-1)
   }

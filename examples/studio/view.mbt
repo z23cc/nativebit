@@ -524,10 +524,10 @@ fn editor_panel(
     flex_grow: 1,
   })
   |> ignore
-  // `Ui::code_editor` takes a fixed size, so a new size mounts the editor again.
-  let spec : Ref[(UInt64, Int32, Int32)] = Ref((0UL, 0, 0))
-  let generation = Ref(0UL)
+  // The editor is mounted once per document and follows the panel's size, so a resize keeps its
+  // field, scroll position, composition and focus.
   let size = () => {
+    s.watch()
     let r = area()
     let warning : Float = if s.recovery.warning == "" { 0 } else { 20 }
     (r.w, (r.h - s.header_h() - warning).max(1))
@@ -538,25 +538,16 @@ fn editor_panel(
     () => {
       s.watch()
       guard s.documents.get(s.path) is Some(doc) else { return [] }
-      let (w, h) = size()
-      let next = (doc.key, w.to_int(), h.to_int())
-      if next != spec.val {
-        // The same document mounted again at another size keeps keyboard focus.
-        if spec.val.0 == doc.key &&
-          s.mounted is Some((_, field)) &&
-          field.is_alive() &&
-          ui.driver.scene().focused_id() == field.id() {
-          s.focus_editor = true
-        }
-        spec.val = next
-        generation.val += 1UL
-      }
-      [generation.val]
+      [doc.key]
     },
     (c, _) => {
       let doc = s.documents[s.path]
-      let (w, h) = size()
-      let frame = ui.new_box(c, 0UL, layout=fixed(w, h))
+      let (w, h) = ui.driver.graph().untrack(size)
+      let frame = ui.new_box(c, 0UL)
+      frame.bind_layout(() => {
+        let (w, h) = size()
+        fixed(w, h)
+      })
       let field = ui.code_editor(
         c,
         frame,
@@ -564,6 +555,7 @@ fn editor_panel(
         doc.buffer,
         width=w,
         height=h,
+        size~,
         find_open?=if s.native_toolbar {
           Some(() => {
             s.watch()
@@ -932,7 +924,8 @@ fn view(
     let r = s.bounds()
     fixed(r.w, r.h)
   })
-  ui.driver.on_keys(page, () => {
+  // On the root: with nothing focused, as at launch, only the root's bindings answer.
+  ui.driver.on_keys(root, () => {
     [
       (
         @engine.chord_char(@engine.mod_meta | @engine.mod_shift, 'f'),

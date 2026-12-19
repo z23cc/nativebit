@@ -36,6 +36,9 @@ fn CodeEditor::count_label(self : CodeEditor, idle : String) -> String {
 /// has its own undo and redo shows just the find and replace controls while `find_open()` holds,
 /// and focus moves into the Find field each time they appear.
 ///
+/// With `size`, the editor follows `size()` as `(width, height)` instead, so a host that resizes
+/// it keeps the same field, its scroll position and a live composition.
+///
 /// Returns the document field.
 pub fn Ui::code_editor(
   self : Ui,
@@ -46,12 +49,19 @@ pub fn Ui::code_editor(
   width~ : Float,
   height~ : Float,
   find_open? : () -> Bool,
+  size? : () -> (Float, Float),
 ) -> @signal.NodeHandle {
   let root = self.add_box(sc, parent, key)
   root.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_w(Pt(width)).with_h(Pt(height)),
-    direction: Column,
-    overflow: Clip,
+    let (w, h) = match size {
+      Some(size) => size()
+      None => (width, height)
+    }
+    {
+      ..@engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h)),
+      direction: Column,
+      overflow: Clip,
+    }
   })
   root.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), bg: self.palette.get().bg_input, })

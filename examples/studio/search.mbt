@@ -30,7 +30,7 @@ priv struct Search {
 fn Search::new(owner : @signal.Scope) -> Search {
   {
     open: false,
-    edit: @signal.TextBuffer::new(owner),
+    edit: @signal.TextBuffer::new(owner, filter=line_filter()),
     query: "",
     generation: 0UL,
     due: 0UL,

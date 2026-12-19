@@ -155,7 +155,7 @@ fn search_results(
   sc : @signal.Scope,
   field : @signal.NodeHandle,
   generation : UInt64,
-  list_h : Double,
+  list_h : () -> Double,
 ) -> @signal.NodeHandle {
   let search = s.search
   let total = () => {
@@ -168,8 +168,9 @@ fn search_results(
     flex_shrink: 0,
   })
   @signal.show_in(sc, holder, () => total() == 0, c => {
-    let empty = ui.new_box(c, 0UL, layout={
-      ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(list_h))),
+    let empty = ui.new_box(c, 0UL)
+    empty.bind_layout(() => {
+      ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(list_h()))),
       direction: Column,
       justify_content: Center,
       align_items: Center,
@@ -194,8 +195,9 @@ fn search_results(
     empty
   })
   @signal.show_in(sc, holder, () => total() > 0, c => {
-    let frame = ui.new_box(c, 0UL, layout={
-      ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(list_h))),
+    let frame = ui.new_box(c, 0UL)
+    frame.bind_layout(() => {
+      ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(list_h()))),
       direction: Column,
     })
     let list = @signal.mount_virtual_list(
@@ -203,7 +205,7 @@ fn search_results(
       frame,
       @widgets.part_key(0x5345415243480000UL, generation),
       row_h=56.0,
-      viewport_h=list_h,
+      viewport_h=c.graph().untrack(list_h),
       total,
       (rs, row_node, row) => search_row(ui, s, rs, row_node, generation, row),
       overscan=4,
@@ -211,10 +213,15 @@ fn search_results(
     ui.driver.set_ax_role(list.node(), Some(List)) |> ignore
     ui.driver.set_ax_label(list.node(), "Search results") |> ignore
     ui.driver.set_ax_owner(list.node(), Some(field)) |> ignore
+    // The driver converges the rows each frame and scrolls only when the selected row changes, so
+    // an unrelated update leaves the user's scroll position alone.
+    let cursor = c.signal(c.graph().untrack(() => search.row))
+    ui.driver.track_virtual_list(list, cursor~)
+    c.effect(() => list.set_viewport_h(list_h()) |> ignore)
     c.effect(() => {
       s.watch()
       if search.row >= 0 && search.row < search.results.length() {
-        list.reveal_row(search.row) |> ignore
+        cursor.set_if_changed(search.row) |> ignore
       }
     })
     frame
@@ -235,7 +242,10 @@ fn search_dialog(ui : @widgets.Ui, s : Studio, sc : @signal.Scope) -> Unit {
     },
     "Search project",
     (c, panel) => {
-      let list_h = (s.bounds().h - 210).clamp(min=52, max=364).to_double()
+      let list_h = () => {
+        s.watch()
+        (s.bounds().h - 210).clamp(min=52, max=364).to_double()
+      }
       let bar = ui.row(c, panel, gap=8)
       bar.write_layout({
         ..@engine.LayoutStyle::default(),

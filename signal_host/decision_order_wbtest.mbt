@@ -180,3 +180,35 @@ test "shutdown cancels a queued quit or retains its token without a cancel callb
     assert_eq(desktop.quit_token(), if can_cancel { 0UL } else { 71UL })
   }
 }
+
+///|
+test "a close behind Retry in a hidden window settles once the window is shown" {
+  let seen = []
+  let (desktop, win, _, first, _) = mac_two_fields(on_close=buf => {
+    seen.push(buf.text())
+    true
+  })
+  focus_first(desktop, win, first) |> ignore
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  win.answer = Retry
+  desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
+  assert_eq(desktop.step(shaper), 1)
+  desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
+  desktop.handle_events([Signal(1U, 0UL, CloseRequested)])
+  win.answer = Accepted
+  // Hidden: the held packet is not resent, so the close keeps waiting.
+  let submits = win.submits
+  desktop.step(shaper) |> ignore
+  desktop.step(shaper) |> ignore
+  assert_eq(win.submits, submits)
+  assert_eq(seen, [])
+  assert_false(desktop.exit_requested())
+  // Shown again behind the waiting close: the resend goes out and the close is decided.
+  desktop.handle_events([Signal(1U, 0UL, WindowExposed)])
+  assert_true(desktop.needs_frame())
+  assert_eq(desktop.step(shaper), 0)
+  assert_eq(win.submits, submits + 1)
+  assert_eq(seen, [""])
+  assert_true(desktop.exit_requested())
+  assert_eq(desktop.shutdown(), 0)
+}

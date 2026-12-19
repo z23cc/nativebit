@@ -82,10 +82,11 @@ fn Studio::new_document(
 ///|
 /// What any edit of a document does to the Studio: it cancels a close confirmation for it, ends a
 /// reload confirmation, schedules a recovery checkpoint when the text changed and clears an error
-/// that is not a conflict. Repeating it for the same text does nothing.
+/// that is not a conflict. Repeating it for the same text does nothing. A composition committed
+/// as the text it showed changes only the committed text, so both are compared.
 fn Studio::note_edit(self : Studio, path : String, doc : Document) -> Unit {
   let shown = doc.buffer.buffer().state().text
-  if shown == doc.shown {
+  if shown == doc.shown && doc.buffer.text() == doc.seen {
     return
   }
   self.edited(path, doc)

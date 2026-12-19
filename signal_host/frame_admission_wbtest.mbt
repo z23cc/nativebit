@@ -99,6 +99,47 @@ test "I2: halted window runs commands and streams but defers frame tasks" {
 }
 
 ///|
+test "I2: a while_hidden frame task runs in a hidden window without a packet" {
+  let (mac, win, host) = list_host()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(mac.step(shaper), 0)
+  mac.handle_events([Signal(1U, win.now, WindowOccluded)])
+  let driver = host.driver()
+  let work = @signal_work.FrameWork::install(driver).unwrap()
+  let scope = driver.root_scope()
+  let mut hidden_ticks = 0
+  let mut visible_ticks = 0
+  assert_true(
+    work.on_frame(
+      scope,
+      () => hidden_ticks < 2,
+      () => {
+        hidden_ticks += 1
+        driver.scene().mark_dirty(@engine.dirty_paint)
+      },
+      while_hidden=true,
+    ),
+  )
+  assert_true(
+    work.on_frame(scope, () => visible_ticks == 0, () => visible_ticks += 1),
+  )
+  let submits = win.submits
+  for expected in [1, 2] {
+    assert_true(mac.needs_frame())
+    assert_eq(mac.step(shaper), -2)
+    assert_eq(hidden_ticks, expected)
+  }
+  assert_eq(visible_ticks, 0)
+  assert_eq(win.submits, submits)
+  assert_false(mac.needs_frame())
+  mac.handle_events([Signal(1U, win.now, WindowExposed)])
+  assert_eq(mac.step(shaper), 0)
+  assert_eq((hidden_ticks, visible_ticks), (2, 1))
+  assert_eq(win.submits, submits + 1)
+  assert_eq(mac.shutdown(), 0)
+}
+
+///|
 test "on_frame polls once per active step and otherwise leaves the host idle" {
   let (desktop, _, host) = list_host()
   let shaper = @engine.DeterministicMetricsShaper::new()

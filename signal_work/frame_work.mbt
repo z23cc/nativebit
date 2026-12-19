@@ -10,6 +10,7 @@ priv struct FrameTask {
   owner : @signal.Scope
   ready : () -> Bool
   step : () -> Unit
+  while_hidden : Bool
 }
 
 ///|
@@ -118,15 +119,17 @@ fn FrameWork::bound_ready(self : FrameWork) -> Bool {
 
 ///|
 /// Registers one nonblocking step per visible render while ready. The
-/// readiness predicate must be side-effect free.
+/// readiness predicate must be side-effect free. With `while_hidden`, the step
+/// also runs while the window is hidden, in turns that draw nothing.
 pub fn FrameWork::on_frame(
   self : FrameWork,
   owner : @signal.Scope,
   ready : () -> Bool,
   step : () -> Unit,
+  while_hidden~ : Bool = false,
 ) -> Bool {
   guard self.driver.owns_scope(owner) else { return false }
-  let task : FrameTask = { owner, ready, step, }
+  let task : FrameTask = { owner, ready, step, while_hidden, }
   self.frame_tasks.push(task)
   owner.on_cleanup(() => {
     if self.frame_tasks.search_by(value => physical_equal(value, task))
@@ -151,12 +154,13 @@ pub impl @signal.FrameWorkPort for FrameWork with fn ready(self, now, hidden) {
   self.bound_ready() ||
   self.streams.iter().any(source => (source.ready)(now)) ||
   self.tasks.iter().any(source => (source.ready)(now)) ||
-  (
-    !hidden &&
-    self.frame_tasks
-    .iter()
-    .any(task => self.driver.owns_scope(task.owner) && (task.ready)())
-  )
+  self.frame_tasks
+  .iter()
+  .any(task => {
+    (task.while_hidden || !hidden) &&
+    self.driver.owns_scope(task.owner) &&
+    (task.ready)()
+  })
 }
 
 ///|
@@ -182,20 +186,19 @@ pub impl @signal.FrameWorkPort for FrameWork with fn before_frame(
     self.running = false
   }
   guard self.deliver_replies() && self.finish_batch() else { return false }
-  if self.tasks.is_empty() && (hidden || self.frame_tasks.is_empty()) {
+  let runs = (task : FrameTask) => task.while_hidden || !hidden
+  if self.tasks.is_empty() && !self.frame_tasks.iter().any(runs) {
     return true
   }
   for source in self.tasks.copy() {
     guard (source.run)(now) else { return false }
   }
   let mut stepped = false
-  if !hidden {
-    for task in self.frame_tasks.copy() {
-      if self.driver.owns_scope(task.owner) && (task.ready)() {
-        stepped = true
-        (task.step)()
-        guard self.driver.owns_scope(task.owner) else { return false }
-      }
+  for task in self.frame_tasks.copy() {
+    if runs(task) && self.driver.owns_scope(task.owner) && (task.ready)() {
+      stepped = true
+      (task.step)()
+      guard self.driver.owns_scope(task.owner) else { return false }
     }
   }
   // Streams get a second delivery only after a frame task ran, as in Elm.

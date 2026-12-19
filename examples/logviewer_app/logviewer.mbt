@@ -2,10 +2,6 @@
 let contract_version : String = "logviewer@1"
 
 ///|
-let templates_json : String =
-  #|{"version":1,"contract_version":"logviewer@1","templates":[]}
-
-///|
 let list_key : UInt64 = 0x4C4F4753UL
 
 ///|
@@ -157,7 +153,7 @@ pub fn LogViewer::load(
     @runtime_abi.HostConfig::new(contract_version~, platform~),
   )
   let app : LogViewer = { host, state: None, }
-  let rc = host.load(app, templates_json)
+  let rc = host.load_static(app)
   guard rc == 0 else { fail("logviewer: load failed with \{rc}") }
   app
 }

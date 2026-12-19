@@ -2,10 +2,6 @@
 pub let contract_version : String = "signal-gallery@1"
 
 ///|
-let templates_json : String =
-  #|{"version":1,"contract_version":"signal-gallery@1","templates":[]}
-
-///|
 pub let basics : UInt64 = 101UL
 
 ///|
@@ -343,7 +339,7 @@ pub fn Gallery::load(
     ) => d.mount_layered_root_in(owner, key, layout~)),
   )
   let app : Gallery = { host, state: None, }
-  let rc = host.load(app, templates_json)
+  let rc = host.load_static(app)
   guard rc == 0 else { fail("gallery: load failed with \{rc}") }
   app
 }

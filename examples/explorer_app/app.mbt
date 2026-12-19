@@ -2,10 +2,6 @@
 pub let contract_version : String = "signal-explorer@1"
 
 ///|
-let templates_json : String =
-  #|{"version":1,"contract_version":"signal-explorer@1","templates":[]}
-
-///|
 /// Explorer in a Signal window: four pages over the same reducer as before.
 /// `update` stays pure; the store reads the list cursor in before each update
 /// and carries out what the new state asks for afterwards (scrolling the
@@ -81,7 +77,7 @@ pub fn Explorer::load(
     attach,
     store: None,
   }
-  let rc = host.load(app, templates_json)
+  let rc = host.load_static(app)
   guard rc == 0 else { fail("explorer: load failed with \{rc}") }
   app
 }

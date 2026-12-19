@@ -1351,14 +1351,9 @@ pub fn RuntimeHost::load(
   bundle : &BundlePort,
   row_templates_json : String,
 ) -> Int32 {
-  let g = self.lifecycle_guard()
+  let g = self.begin_load()
   if g != OK {
     return g
-  }
-  match self.state {
-    Created => ()
-    Closed => return ERR_STALE_HANDLE
-    _ => return ERR_INVALID_ARG
   }
   let (table, keymaps) = load_manifest(
     row_templates_json,
@@ -1367,6 +1362,50 @@ pub fn RuntimeHost::load(
   ) catch {
     e => return e.code()
   }
+  self.finish_load(bundle, table, keymaps)
+}
+
+///|
+/// Primitive 1 for a native app that ships no compiler manifest: loads the
+/// bundle with no row templates and no keymaps under the host's contract
+/// version, exactly as `load` does for an empty manifest. A bundle that comes
+/// with a manifest (TSX, QuickJS) must use `load`, because this entry
+/// validates nothing external.
+pub fn RuntimeHost::load_static(
+  self : RuntimeHost,
+  bundle : &BundlePort,
+) -> Int32 {
+  let g = self.begin_load()
+  if g != OK {
+    return g
+  }
+  self.finish_load(
+    bundle,
+    { contract_version: self.config.contract_version, templates: [], },
+    [],
+  )
+}
+
+///|
+fn RuntimeHost::begin_load(self : RuntimeHost) -> Int32 {
+  let g = self.lifecycle_guard()
+  if g != OK {
+    return g
+  }
+  match self.state {
+    Created => OK
+    Closed => ERR_STALE_HANDLE
+    _ => ERR_INVALID_ARG
+  }
+}
+
+///|
+fn RuntimeHost::finish_load(
+  self : RuntimeHost,
+  bundle : &BundlePort,
+  table : RowTemplateTable,
+  keymaps : Array[KeymapTable],
+) -> Int32 {
   self.bundle = Some(bundle)
   self.templates = Some(table)
   self.keymaps = keymaps

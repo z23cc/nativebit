@@ -354,3 +354,150 @@ test "log viewer stays idle after mount, search and viewport changes" {
   r.visible_line(100)
   r.expect_idle()
 }
+
+///|
+fn Rig::scroll_away(self : Rig, id : Int32, dy : Float) -> Unit raise {
+  self.visible_line(id)
+  let list = self.node(role_list, "Log entries")
+  let before = self.scroll_y()
+  self.scroll_list(dy)
+  let delta = self.scroll_y() - before
+  assert_true(
+    if dy > 0.0 {
+      delta > list.h.to_double()
+    } else {
+      delta < -list.h.to_double()
+    },
+  )
+  assert_eq(selected_id(self.state()), id)
+  let label = ax_label(source(id))
+  assert_false(
+    self
+    .ax()
+    .any(row => {
+      row.role == role_row &&
+      row.label == label &&
+      row.y < list.y + list.h &&
+      row.y + row.h > list.y
+    }),
+  )
+}
+
+///|
+fn Rig::reselect_edges(self : Rig) -> Unit raise {
+  self.click_node(role_row, source(1))
+  self.scroll_away(1, 1800.0)
+  self.press(@engine.vk_home) |> ignore
+  self.visible_line(1)
+
+  self.scroll_away(1, 1800.0)
+  self.replace_search("ERROR")
+  self.press(@engine.vk_return) |> ignore
+  self.results(1000)
+  self.visible_line(100)
+
+  self.click_node(role_row, source(100))
+  self.press(@engine.vk_end) |> ignore
+  self.scroll_away(100000, -1800.0)
+  self.press(@engine.vk_end) |> ignore
+  self.visible_line(100000)
+}
+
+///|
+test "Home, search and End reveal an unchanged cursor on a wide page" {
+  rig(w=1060.0, h=720.0).reselect_edges()
+}
+
+///|
+test "Home, search and End reveal an unchanged cursor on a compact page" {
+  rig(w=390.0, h=600.0).reselect_edges()
+}
+
+///|
+test "PageUp reveals the first row when already at the start" {
+  let r = rig()
+  r.click_node(role_row, source(1))
+  r.scroll_away(1, 1800.0)
+  r.press(@engine.vk_page_up) |> ignore
+  r.visible_line(1)
+}
+
+///|
+test "PageDown reveals the last row when already at the end" {
+  let r = rig()
+  r.click_node(role_row, source(1))
+  r.press(@engine.vk_end) |> ignore
+  r.scroll_away(100000, -1800.0)
+  r.press(@engine.vk_page_down) |> ignore
+  r.visible_line(100000)
+}
+
+///|
+test "Clear reveals the anchor even when both lists select row zero" {
+  let r = rig()
+  r.replace_search("INFO")
+  r.press(@engine.vk_return) |> ignore
+  r.scroll_away(1, 1800.0)
+  assert_eq(r.state().cursor.peek(), 0)
+  r.click_node(role_button, "Clear")
+  r.results(100000)
+  assert_eq(r.state().cursor.peek(), 0)
+  r.visible_line(1)
+}
+
+///|
+test "Next reselects the only result after a wheel event" {
+  let r = rig()
+  r.replace_search("#37 ")
+  r.press(@engine.vk_return) |> ignore
+  r.results(1)
+  r.visible_line(37)
+  r.click_node(role_button, "Copy line")
+  assert_eq(r.copies.length(), 1)
+  (r.copies[0].1)(Done)
+  r.frame()
+  let _ = r.node(role_static, "Copied")
+  // One row fits even in the minimum viewport. Next clearing the notice
+  // distinguishes a real reselection from an ignored click.
+  let list = r.node(role_list, "Log entries")
+  assert_false(
+    r
+    .driver()
+    .push_scroll(list.x + list.w / 2.0, list.y + list.h / 2.0, 0.0, 1800.0),
+  )
+  r.frame()
+  assert_eq(r.scroll_y(), 0.0)
+  r.click_node(role_button, "Next")
+  assert_false(r.has_node(role_static, "Copied"))
+  r.results(1)
+  r.visible_line(37)
+}
+
+///|
+test "an empty search leaves no reveal pending and Clear restores the anchor" {
+  let r = rig()
+  r.search_and_next()
+  r.scroll_away(200, 1800.0)
+  r.replace_search("no-such-entry")
+  r.press(@engine.vk_return) |> ignore
+  r.empty_results()
+  assert_eq(r.state().cursor.peek(), -1)
+  assert_eq(r.scroll_y(), 0.0)
+  r.expect_idle()
+  r.click_node(role_button, "Clear")
+  r.results(100000)
+  r.visible_line(200)
+}
+
+///|
+test "Home wins over End in one input batch even when the first row was selected" {
+  let r = rig()
+  r.click_node(role_row, source(1))
+  r.scroll_away(1, 1800.0)
+  let d = r.driver()
+  let session = d.ime_session()
+  d.push_host_key(Window, @engine.vk_end, 0U, session~, seq=1UL, batch=1UL)
+  d.push_host_key(Window, @engine.vk_home, 0U, session~, seq=2UL, batch=1UL)
+  r.frame()
+  r.visible_line(1)
+}

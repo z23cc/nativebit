@@ -239,9 +239,9 @@ async test "Studio double-clicking Reload preserves the draft and undo history" 
     assert_true(w > 0.0 && h > 0.0)
     let (px, py) = (x + w / 2.0, y + h / 2.0)
     assert_true(studio.documents[save_test_path].buffer.can_undo())
-    replay.click_at(px, py, 1U)
+    replay.click_at(px, py, 1U, require_accepted=true)
     assert_true(studio.documents[save_test_path].confirm_reload)
-    replay.click_at(px, py, 2U)
+    replay.click_at(px, py, 2U, require_accepted=true)
 
     let doc = studio.documents[save_test_path]
     assert_eq(doc.buffer.text(), "local draft\n")

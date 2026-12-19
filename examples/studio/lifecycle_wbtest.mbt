@@ -190,15 +190,18 @@ fn LifecycleReplay::new(studio : Studio) -> LifecycleReplay raise {
     now: 0UL,
     rev: 0U,
   }
-  replay.frame()
+  replay.frame(require_accepted=true)
   replay
 }
 
 ///|
 /// Renders until the scene settles, then publishes its AX tree.
-fn LifecycleReplay::frame(self : LifecycleReplay) -> Unit raise {
+fn LifecycleReplay::frame(
+  self : LifecycleReplay,
+  require_accepted~ : Bool = false,
+) -> Unit raise {
   let driver = self.studio.driver
-  for _ in 0..<9 {
+  for i in 0..<9 {
     self.now += 16_000_000UL
     driver.set_frame_time_ns(self.now)
     self.app.host.dispatch_pending() |> ignore
@@ -208,7 +211,11 @@ fn LifecycleReplay::frame(self : LifecycleReplay) -> Unit raise {
       viewport_h=Float::from_int(self.studio.height),
       scale=1.0,
     )
-    assert_true(outcome is Frame(Staged(_) | Unchanged, _))
+    if require_accepted && i == 0 {
+      assert_true(outcome is Frame(Staged(_), Some(Accepted)))
+    } else {
+      assert_true(outcome is Frame(Staged(_) | Unchanged, _))
+    }
     if !driver.needs_frame() {
       break
     }
@@ -248,11 +255,12 @@ fn LifecycleReplay::click_at(
   x : Float,
   y : Float,
   seq : UInt32,
+  require_accepted~ : Bool = false,
 ) -> Unit raise {
   let driver = self.studio.driver
   driver.push_pointer(x, y, Down, now_ns=self.now + 1UL, seq_id=seq)
   driver.push_pointer(x, y, Up, now_ns=self.now + 2UL, seq_id=seq)
-  self.frame()
+  self.frame(require_accepted~)
 }
 
 ///|

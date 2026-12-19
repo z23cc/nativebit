@@ -42,6 +42,30 @@ fn assert_recovered_draft(
 }
 
 ///|
+async test "Studio typing schedules recovery and invalidates a pending close" {
+  with_recovery_fixture((studio, recovery_path) => {
+    with_recovery_session(studio, recovery_path, studio => {
+      let replay = LifecycleReplay::new(studio)
+      assert_true(replay.focus(replay.node("Code editor")))
+      let doc = studio.documents[save_test_path]
+      assert_false(doc.dirty())
+      assert_eq(studio.recovery.due, 0UL)
+      replay.key(7U, chars="x", interps=[InsertText(-1, 0, "x")])
+      assert_eq(doc.buffer.text(), "original\nx")
+      assert_true(doc.dirty())
+      assert_true(studio.recovery.due != 0UL)
+
+      // Model a close pending before the modal mounts. A mounted modal traps typing.
+      studio.request_close(save_test_path)
+      assert_eq(studio.pending_close, Some(save_test_path))
+      replay.key(16U, chars="y", interps=[InsertText(-1, 0, "y")])
+      assert_eq(doc.buffer.text(), "original\nxy")
+      assert_true(studio.pending_close is None)
+    })
+  })
+}
+
+///|
 async test "Studio restarts with two committed drafts and the previous active draft" {
   with_recovery_fixture((studio, recovery_path) => {
     with_recovery_session(studio, recovery_path, studio => {

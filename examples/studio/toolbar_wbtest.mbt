@@ -133,6 +133,23 @@ async test "Studio cycles three buffers in both directions and resets Find on sw
 }
 
 ///|
+async test "Studio buffer cycling sends typing to the newly focused editor" {
+  with_save_fixture(native_toolbar=true, studio => {
+    let replay = LifecycleReplay::new(studio)
+    assert_true(replay.focus(replay.node("Local shell command")))
+    replay.frame()
+    assert_true(replay.node("Local shell command").focused)
+    studio.send(PreviousBuffer)
+    replay.frame()
+    assert_eq(studio.path, save_test_other)
+    assert_true(replay.node("Code editor").focused)
+    replay.key(7U, chars="x", interps=[InsertText(-1, 0, "x")])
+    assert_eq(studio.documents[save_test_other].buffer.text(), "unrelated\nx")
+    assert_eq(studio.documents[save_test_path].buffer.text(), "original\n")
+  })
+}
+
+///|
 async test "Studio guards Find and buffer cycling during close confirmation and IME" {
   with_save_fixture(native_toolbar=true, studio => {
     let studio = edit_save_draft(studio, "local draft\n")

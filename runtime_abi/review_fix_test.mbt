@@ -215,7 +215,7 @@ test "a clean draft reloads text and check fields from the backend" {
   let checked = scene.text_of(done).unwrap().0
   // An edit typed but not yet forwarded is the user's: no reload over it.
   let r = scene.abs_rect(title).unwrap()
-  click_at(driver, r.x + 1.0, r.y + 1.0)
+  click_at(driver, r.x + r.w - 1.0, r.y + 1.0)
   assert_eq(driver.push_key(@signal.KeyInput::text("!")), L1)
   forms.backend["/title"] = "other"
   forms.backend["/done"] = "false"

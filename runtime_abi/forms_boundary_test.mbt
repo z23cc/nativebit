@@ -312,7 +312,7 @@ test "a multiline field keeps line breaks, moves between lines and takes a style
   let id = scene.children_ids(scene.root_id())[0]
   assert_eq(scene.text_of(id).unwrap(), ("seed", style.text))
   let r = scene.abs_rect(id).unwrap()
-  click_at(driver, r.x + 1.0, r.y + 1.0)
+  click_at(driver, r.x + r.w - 1.0, r.y + 1.0)
   assert_eq(scene.focused_id(), id)
   let key = (sel : UInt32) => @signal.KeyInput::selector(sel)
   assert_eq(driver.push_key(@signal.KeyInput::text("one")), L1)

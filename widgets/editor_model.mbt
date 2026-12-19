@@ -211,6 +211,8 @@ pub fn CodeEditor::checkpoint(self : CodeEditor) -> Unit {
 /// view once.
 /// `false`, changing nothing, while a frame is in flight.
 fn CodeEditor::show(self : CodeEditor, state : @engine.TextEditState) -> Bool {
+  // Every program write passes here: a history the document left behind ends first.
+  self.resync() |> ignore
   guard self.driver.set_edit_state(self.doc, state) || self.doc.state() == state else {
     return false
   }

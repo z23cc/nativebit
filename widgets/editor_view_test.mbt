@@ -519,6 +519,27 @@ test "a reload behind the history's back starts a new history" {
   v.insert("!")
   assert_true(v.ed.undo())
   assert_eq(v.ed.text(), "new")
+  // A reveal or a find after a reload does not bring the old history back.
+  for find in [false, true] {
+    let v = EditorFixture::new("old")
+    v.click("Code editor")
+    assert_true(v.ed.reveal_range(0, "old"))
+    ignore(
+      v.f.driver.push_key(
+        @signal.KeyInput::selector(@engine.sel_delete_backward),
+      ),
+    )
+    assert_true(v.f.driver.reload_text(v.ed.buffer(), "new"))
+    if find {
+      assert_true(v.ed.set_query("new"))
+      assert_true(v.ed.find_next())
+    } else {
+      assert_true(v.ed.reveal_range(0, "new"))
+    }
+    assert_false(v.ed.can_undo())
+    assert_false(v.ed.undo())
+    assert_eq(v.ed.text(), "new")
+  }
 }
 
 ///|

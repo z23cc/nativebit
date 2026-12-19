@@ -486,6 +486,34 @@ test "two code fields on one buffer each hear their own edits" {
   ignore(fx.driver.push_key(@signal.KeyInput::text("!")))
   assert_eq(fx.ops.length(), 0)
   assert_eq(ops.length(), 1)
+  // An AX value set on the field without focus is that field's edit.
+  assert_true(fx.driver.focus_id(fx.field.id()))
+  fx.frame()
+  let id = second.id()
+  let pk = (id.gen.to_uint64() << 32) | id.idx.reinterpret_as_uint().to_uint64()
+  ignore(fx.driver.encode_ax_packet_v5(1U).unwrap())
+  assert_true(fx.driver.push_ax_action_packed(3, pk, value="other"))
+  assert_eq(fx.buffer.text(), "other")
+  assert_eq(fx.ops.length(), 0)
+  assert_eq(ops.map(op => op.kind), [Insert, AxSetValue])
+}
+
+///|
+test "a code field disposed by the effects of its edit has heard the edit" {
+  let fx = code_fx("Hello World")
+  fx.select_world()
+  fx.driver
+  .root_scope()
+  .effect(() => {
+    if fx.buffer.display() == "Hello !" {
+      fx.field.scope().dispose()
+    }
+  })
+  ignore(fx.driver.push_key(@signal.KeyInput::text("!")))
+  assert_false(fx.field.is_alive())
+  assert_eq(fx.ops.map(op => (op.kind, op.removed, op.inserted)), [
+    (Replace, "World", "!"),
+  ])
 }
 
 ///|

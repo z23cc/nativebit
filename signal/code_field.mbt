@@ -97,26 +97,29 @@ fn SceneDriver::code_hook(self : SceneDriver) -> CodeHook {
 }
 
 ///|
-/// The code field an edit of `buffer` is on: the focused one or the IME
-/// owner when it shows `buffer` (two fields may share a buffer), else any.
+/// The code field an edit of `buffer` through the field ref keyed `key` is
+/// on (two fields may share a buffer): the one of that key, and among equals
+/// the focused one or the IME owner.
 fn SceneDriver::code_field_of(
   self : SceneDriver,
   fields : Array[CodeField],
   buffer : TextBuffer,
+  key : UInt64,
 ) -> CodeField? {
   let focus = self.input_focus()
-  let mut any = None
+  let mut best = None
+  let mut best_rank = -1
   for cf in fields {
     if physical_equal(cf.buffer, buffer) {
-      if cf.id == focus || pack_id(cf.id) == self.ime_owner {
-        return Some(cf)
-      }
-      if any is None {
-        any = Some(cf)
+      let rank = (if cf.key == key { 2 } else { 0 }) +
+        (if cf.id == focus || pack_id(cf.id) == self.ime_owner { 1 } else { 0 })
+      if rank > best_rank {
+        best = Some(cf)
+        best_rank = rank
       }
     }
   }
-  any
+  best
 }
 
 ///|
@@ -146,7 +149,7 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
       let known = bounds.val
       intent.val = None
       bounds.val = None
-      guard field is Plain(b, _) && self.code_field_of(fields, b) is Some(cf) else {
+      guard field is Plain(b, k) && self.code_field_of(fields, b, k) is Some(cf) else {
         return self.apply_edit(field, f)
       }
       let prev = b.state

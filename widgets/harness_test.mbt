@@ -83,6 +83,7 @@ fn ax_utf16(b : FixedArray[Byte], off : Int32, cu : Int32) -> String {
 ///|
 priv struct AxView {
   packed : UInt64
+  parent_idx : Int32
   role : UInt32
   flags : UInt32
   label : String
@@ -99,6 +100,7 @@ fn ax_view(b : FixedArray[Byte]) -> Array[AxView] {
     let r = 32 + i * 72
     out.push({
       packed: ax_u32(b, r).to_uint64() | (ax_u32(b, r + 4).to_uint64() << 32),
+      parent_idx: ax_i32(b, r + 8),
       role: ax_u32(b, r + 12),
       flags: ax_u32(b, r + 56),
       label: ax_utf16(b, pool + ax_i32(b, r + 32), ax_i32(b, r + 36)),
@@ -201,3 +203,14 @@ fn part_key_of(key : UInt64, k : UInt64) -> UInt64 {
 
 ///|
 let ax_selected : UInt32 = 128U
+
+///|
+fn Fx::step_key(self : Fx, code : UInt32) -> Unit raise {
+  self.press(code) |> ignore
+  self.frame()
+}
+
+///|
+fn Fx::key_rect(self : Fx, key : UInt64) -> @nb.Rect {
+  self.scene().abs_rect(self.scene().find_unique_by_key(key)).unwrap()
+}

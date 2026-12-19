@@ -1,6 +1,10 @@
 ///|
 /// Runs `lines` through both p25 agents and checks every reply matches.
-fn p25_lockstep(name : String, lines : Array[String]) -> Unit raise {
+fn p25_lockstep(
+  name : String,
+  lines : Array[String],
+  expected_log? : String,
+) -> Unit raise {
   let rt = make_p25_elm()
   let elm_cursor = @element.AgentCursor::new()
   let elm_shaper = @engine.DeterministicMetricsShaper::new()
@@ -20,8 +24,18 @@ fn p25_lockstep(name : String, lines : Array[String]) -> Unit raise {
     )
     let s = @signal_replay.eval_agent_line(replay, cursor, line)
     assert_eq(s, e, msg="\{name}: \{line}")
+    if expected_log is Some(_) {
+      assert_true(s.has_prefix("ok"), msg="\{line}: \{s}")
+    }
   }
-  assert_eq(app.log.peek(), rt.state().log, msg=name)
+  assert_eq(
+    app.log.peek(),
+    rt.state().log,
+    msg="\{name}: Signal=\{app.log.peek()} Elm=\{rt.state().log}",
+  )
+  if expected_log is Some(log) {
+    assert_eq(rt.state().log, log)
+  }
 }
 
 ///|
@@ -106,4 +120,81 @@ test "script IME sessions are Elm-numbered and stale ones are still dropped" {
   assert_eq((signal[7].text, signal[7].marked), ("你好🚀", ""))
   assert_eq(signal[8].marked, "y")
   assert_eq(signal[9].text, "你好🚀好")
+}
+
+///|
+test "replace 1 precedes append 10 in either script order, as Elm" {
+  let replace = "stream_replace 1 1 0 \"R\""
+  let append = "stream_append 10 1 0 \"A\""
+  for ops in [[replace, append], [append, replace]] {
+    p25_lockstep(
+      ops.join(", "),
+      ["frame 1 accepted", "commit", "frame 2 accepted"] + ops + ["commit"],
+      expected_log="RA",
+    )
+  }
+}
+
+///|
+test "an occluded frame delivers replace before exposure, as Elm" {
+  p25_lockstep(
+    "occluded delivery",
+    [
+      "frame 1 accepted", "commit", "frame 2 accepted", "stream_replace 1 1 0 \"hidden\"",
+      "signal occluded", "commit",
+    ],
+    expected_log="hidden",
+  )
+}
+
+///|
+test "a replace callback posting to itself delivers only once per frame, as Elm" {
+  let elm_seen = []
+  let slot : Ref[@element.Runtime[String, String]?] = Ref(None)
+  let app : @element.App[String, String] = {
+    update: (_, msg) => {
+      elm_seen.push(msg)
+      if msg == "first" {
+        slot.val.unwrap().post_stream_replace(2U, 1UL, 1UL, "second") |> ignore
+      }
+      msg
+    },
+    view: text => @element.text(text),
+    on_host: _ => None,
+  }
+  let elm = @element.Runtime::new(app, "", 400.0, 240.0, 2.0)
+  elm.open_replace_stream(2U)
+  slot.val = Some(elm)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let host = @element.RecordingHostOutbound::new()
+  let clip = @element.MemoryClipboard::new()
+  let (replay, signal) = make_p25_signal(
+    @engine.DeterministicMetricsShaper::new(),
+  )
+  let signal_seen = []
+  let owner = signal.host.driver().root_scope()
+  signal.work
+  .bind_replace(owner, 2U, text => {
+    signal_seen.push(text)
+    if text == "first" && signal.work.stream(2U) is Some(Replace(stream)) {
+      stream.post(1UL, 2UL, "second") |> ignore
+    }
+  })
+  .unwrap()
+  |> ignore
+  for
+    (script, expected) in [
+      ("frame 1 accepted", []),
+      ("frame 2 accepted\nstream_replace 2 1 0 \"first\"", ["first"]),
+      ("frame 3 accepted", ["first", "second"]),
+    ] {
+    @element.replay_script(elm, script, shaper, host, clip, replace_mapper=(
+      _,
+      s,
+    ) => Some(s))
+    |> ignore
+    @signal_replay.replay_script(replay, script) |> ignore
+    assert_eq(elm_seen, expected, msg=script)
+    assert_eq(signal_seen, elm_seen)
+  }
 }

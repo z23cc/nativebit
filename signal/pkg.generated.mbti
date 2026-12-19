@@ -295,6 +295,7 @@ pub fn SceneDriver::input_record(Self) -> UInt64?
 pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
 pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
+pub fn SceneDriver::is_occluded(Self) -> Bool
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32

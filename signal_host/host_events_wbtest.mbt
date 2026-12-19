@@ -234,12 +234,17 @@ test "A07: after UnsupportedFeature nothing is resubmitted until something chang
     mac.step(shaper) |> ignore
   }
   assert_eq(win.submits, refused)
-  // Any new input wakes it, even one that changes nothing: the refused frame is still owed.
+  // Input ends the halt, but one that changes nothing sends nothing (rule I3).
   mac.handle_events([Pointer(1U, 0UL, 0U, Move, Primary, 0U, 1.0, 1.0)])
+  assert_false(mac.needs_frame())
+  assert_eq(mac.step(shaper), -2)
+  assert_eq(win.submits, refused)
+  // Input that changes what the window shows is drawn, with the refused edit.
+  mac.handle_events([typed(s, 2UL, "y")])
   assert_true(mac.needs_frame())
   assert_eq(mac.step(shaper), 0)
   assert_eq(win.submits, refused + 1)
-  assert_eq(a.text(), "x")
+  assert_eq(a.text(), "xy")
 }
 
 ///|

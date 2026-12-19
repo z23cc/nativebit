@@ -72,9 +72,12 @@ test "UnsupportedFeature halts submission until new input or a state update, as 
     "frame 1 unsupported_feature", "commit", "query audit", "frame 2 retry", "commit",
     "query audit",
   ])
+  // Input ends the halt but sends nothing by itself: a move over no control
+  // stays idle, and a click that focuses the field is drawn.
   p25_lockstep("unsupported in a later frame", [
     "frame 1 accepted", "commit", "frame 2 unsupported_feature", replace, "commit",
-    "frame 3 accepted", "commit", "query audit", "frame 4 accepted", "ptr move x=10 y=10",
+    "frame 3 accepted", "commit", "query audit", "frame 4 accepted", "ptr move x=390 y=230",
+    "commit", "query audit", "frame 5 accepted", "ptr down x=10 y=10 seq=1", "ptr up x=10 y=10 seq=1",
     "commit", "query audit",
   ])
 }

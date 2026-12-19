@@ -31,7 +31,8 @@ pub(all) enum FrameOutcome {
   HeldForRetry
   /// Nothing changed: no effect ran, no window moved and the scene owes no
   /// paint or scroll. Nothing was encoded and no frame is in flight, so the
-  /// packet the host already has is still correct.
+  /// packet the host already has is still correct. Also the answer while the
+  /// window is hidden: its commands and streams ran, and nothing was encoded.
   Unchanged
   /// Nothing is mounted yet.
   NoRoot
@@ -182,6 +183,9 @@ pub struct SceneDriver {
   priv mut occluded : Bool
   /// The window answered `UnsupportedFeature` (`host_events.mbt`).
   priv mut halted : Bool
+  /// The last packet was refused without `Accepted`, so its `dirty_hit` is
+  /// left over and asks for no frame on its own (`restage_mask`).
+  priv mut refused_hits : Bool
   /// The window's appearance as the host last reported it.
   priv dark : Signal[Bool]
   /// Whether the window has key focus; without it no field owns the IME.
@@ -265,6 +269,7 @@ pub fn SceneDriver::new(
     frame_ns: 0UL,
     occluded: false,
     halted: false,
+    refused_hits: false,
     dark: root_scope.signal(false),
     window_focused: true,
     focus_floor: 0U,
@@ -587,6 +592,12 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
 
   self.set_viewport(viewport_w, viewport_h)
   guard self.run_frame_work() else { return Unchanged }
+  // A hidden window is drawn nothing (I2): commands and streams ran above, and
+  // the view settles so it is current when the window is shown.
+  if self.occluded {
+    self.graph.flush() |> ignore
+    return Unchanged
+  }
   self.tick_inertia()
   self.effect_runs_in_frame = self.graph.flush()
   self.commit_layers_in_frame()
@@ -771,6 +782,7 @@ pub fn SceneDriver::on_submit_result(
   }
   if !(res is Retry) {
     self.halted = res is UnsupportedFeature
+    self.refused_hits = res is UnsupportedFeature
     self.phase = Idle
     self.graph.write_gate_closed = false
     // Teardown and writes made while the gate was shut take effect first; then the

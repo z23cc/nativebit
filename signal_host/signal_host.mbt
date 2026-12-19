@@ -591,13 +591,12 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step(
 }
 
 ///|
-/// `step`, reporting what it did. With `present=false` the step does all of
-/// its work but the flush: nothing is encoded or submitted, as for a window
-/// that is not being shown.
+/// `step`, reporting what it did. While the window is hidden the driver
+/// sends nothing, a `Retry` resend included, and still runs commands and
+/// streams (`SceneDriver::is_occluded`).
 pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   self : SignalHost,
   shaper : T,
-  present~ : Bool = true,
 ) -> StepReport {
   guard !self.in_step else { return { code: -1, submitted: None, error: -1, } }
   if self.host.state() is Loaded && self.mount_error != 0 {
@@ -624,12 +623,6 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
     error = drained
   }
   self.sync_ime_model()
-  guard present else {
-    self.apply_platform_actions()
-    self.sync_ime_model()
-    self.in_step = false
-    return { code: -2, submitted: None, error, }
-  }
   self.host.driver().set_frame_time_ns(self.window.now_ns())
   let outcome = self.host.flush(
     shaper,

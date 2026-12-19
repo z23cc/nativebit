@@ -61,6 +61,13 @@ pub fn SceneDriver::set_occluded(self : SceneDriver, occluded : Bool) -> Unit {
 }
 
 ///|
+/// Whether the host reported the window hidden. A hidden window is sent no
+/// packet, not even a `Retry` resend, until it is shown again.
+pub fn SceneDriver::is_occluded(self : SceneDriver) -> Bool {
+  self.occluded
+}
+
+///|
 /// Bounds the host wait using the same monotonic milliseconds as set_frame_time.
 /// A negative current wait means there is no other deadline.
 pub fn SceneDriver::work_wait_ms(

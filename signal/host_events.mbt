@@ -4,11 +4,21 @@
 /// reads, and the window's appearance.
 
 ///|
-/// Dirty bits that ask for a new frame. After `UnsupportedFeature` the refused
-/// frame leaves hit-table work behind; that alone stages nothing, so a halted
-/// window is sent a packet only once something changed.
+/// Rule I: three separate questions, each answered here.
+///
+/// - Writable: the write gate is open, so no `Retry` holds a packet. Callbacks
+///   and stream delivery need it (I1).
+/// - Scheduled: frame tasks and inertia run only while the window is neither
+///   hidden nor halted (`paused`); commands and streams run either way (I2).
+/// - Owed a packet: something the window shows changed (`restage_mask`), or the
+///   window was shown again (`exposed`). Ending a halt is not one (I3).
+
+///|
+/// Dirty bits that ask for a new frame. A frame the window refused leaves
+/// hit-table work behind; that alone stages nothing, so after a refusal a
+/// packet is sent only once something changed.
 fn SceneDriver::restage_mask(self : SceneDriver) -> UInt32 {
-  if self.halted {
+  if self.refused_hits {
     @engine.dirty_view |
     @engine.dirty_layout |
     @engine.dirty_paint |
@@ -26,13 +36,10 @@ fn SceneDriver::paused(self : SceneDriver) -> Bool {
 }
 
 ///|
-/// Any input, as in Elm, ends the halt: the refused frame is owed again even
-/// when the input changes nothing.
+/// Any input, as in Elm, ends the halt. That only lets frame tasks and inertia
+/// run again: a packet is sent once the input changes something.
 fn SceneDriver::wake(self : SceneDriver) -> Unit {
-  if self.halted {
-    self.halted = false
-    self.scene.mark_dirty(@engine.dirty_paint)
-  }
+  self.halted = false
 }
 
 ///|

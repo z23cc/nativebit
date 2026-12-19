@@ -25,8 +25,6 @@ pub struct SignalReplay {
   /// Added to every script IME session: scripts number sessions as Elm
   /// does, from 0, and the driver starts from its own first session.
   priv session_offset : UInt32
-  /// The script's window is hidden; nothing is submitted until it is shown.
-  priv mut occluded : Bool
 }
 
 ///|
@@ -59,14 +57,7 @@ pub fn SignalReplay::new(
     Some(w) => Some(w)
     None => @signal_work.FrameWork::install(driver)
   }
-  {
-    sig,
-    window,
-    driver,
-    work,
-    session_offset: driver.ime_session(),
-    occluded: false,
-  }
+  { sig, window, driver, work, session_offset: driver.ime_session(), }
 }
 
 ///|
@@ -241,14 +232,7 @@ fn SignalReplay::dispatch_events(
           ),
         )
       }
-      _ => {
-        match ev {
-          Signal(_, _, WindowOccluded) => self.occluded = true
-          Signal(_, _, WindowExposed) => self.occluded = false
-          _ => ()
-        }
-        pending.push(ev)
-      }
+      _ => pending.push(ev)
     }
   }
   self.sig.process({ items: [Events(1U, pending)], max_barrier_serial: 0UL, })
@@ -257,9 +241,9 @@ fn SignalReplay::dispatch_events(
 
 ///|
 /// Runs one frame: its out-of-band ops, its events through
-/// `SignalHost::process`, then one `step`. `fi` labels errors. While the
-/// window is occluded, or halted after `UnsupportedFeature`, the step does
-/// its work but submits nothing.
+/// `SignalHost::process`, then one `step`. `fi` labels errors. The step is the
+/// desktop host's: while the window is occluded it submits nothing, and after
+/// `UnsupportedFeature` it submits only once something changed.
 pub fn SignalReplay::run_frame(
   self : SignalReplay,
   frame : @engine.ScriptFrame,
@@ -274,21 +258,7 @@ pub fn SignalReplay::run_frame(
   self.window.now = frame.now_ns
   self.dispatch_events(events)
   self.window.spec = frame.submit
-  let present = !self.occluded
-  let report = self.sig.step_report(self.window.shaper, present~)
-  if !present {
-    // As Elm, a frame that submits nothing still delivers commands and
-    // streams, skips frame tasks, and brings its view up to date.
-    if self.work is Some(work) {
-      @signal.FrameWorkPort::before_frame(
-        work,
-        frame.now_ns / 1_000_000UL,
-        true,
-      )
-      |> ignore
-    }
-    self.driver.graph().flush() |> ignore
-  }
+  let report = self.sig.step_report(self.window.shaper)
   if report.error != 0 {
     raise PacketFailed(fi, report.error)
   }

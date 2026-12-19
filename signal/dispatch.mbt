@@ -251,6 +251,20 @@ pub fn SceneDriver::take_actions(self : SceneDriver) -> Array[HostAction] {
 /// input or actions waiting, effects or teardown queued, an action table
 /// newer than the one staged, or a scene with work left.
 pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
+  // A hidden window is sent nothing, so only work that runs without a packet is
+  // owed, and none of it while a held packet keeps the gate shut (rule I).
+  if self.occluded {
+    return !self.graph.is_write_gate_closed() &&
+      (
+        !self.pending_input.is_empty() ||
+        !self.outbox.is_empty() ||
+        self.graph.deferred_cleanups() > 0 ||
+        (
+          self.has_live_root() &&
+          (self.frame_work_ready() || self.graph.pending_effects() > 0)
+        )
+      )
+  }
   self.phase is InFlight ||
   (self.layers is Some(l) && l.pending()) ||
   !self.pending_input.is_empty() ||

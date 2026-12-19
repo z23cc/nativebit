@@ -9,6 +9,8 @@ import {
 }
 
 // Values
+pub fn command_palette_update(CommandPaletteModel, CommandPaletteEvent, Array[CommandItem], String, visible_rows? : Int32) -> (CommandPaletteModel, CommandPaletteOutcome)
+
 pub fn data_grid_column_widths(Array[DataGridColumn], Float) -> Array[Float]
 
 pub fn data_grid_header_key(UInt64, UInt64) -> UInt64
@@ -17,7 +19,11 @@ pub fn data_grid_list_key(UInt64) -> UInt64
 
 pub fn data_grid_update(DataGridModel, DataGridEvent, Int32, (Int32) -> UInt64) -> (DataGridModel, DataGridOutcome)
 
+pub fn filter_commands(Array[CommandItem], String) -> Array[CommandMatch]
+
 pub fn focus_scope(@signal.NodeHandle, trap? : Bool, restore? : Bool, autofocus? : Bool) -> Unit
+
+pub fn fuzzy_match_score(String, String) -> Int32?
 
 pub fn menu_action(UInt64, String, UInt32, shortcut_label? : String, disabled? : Bool) -> MenuItem
 
@@ -69,6 +75,51 @@ pub struct Choice {
   disabled : Bool
 }
 pub fn Choice::new(UInt64, String, disabled? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CommandItem {
+  id : UInt32
+  title : String
+  subtitle : String
+  shortcut_label : String
+}
+pub fn CommandItem::new(UInt32, String, subtitle? : String, shortcut_label? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CommandMatch {
+  index : Int32
+  id : UInt32
+  score : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandPaletteEvent {
+  Open
+  Close
+  Step(Int32)
+  Page(Int32)
+  Edge(Bool)
+  Activate
+  Pick(UInt32)
+  Dismiss(@signal.DismissReason)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CommandPaletteModel {
+  open : Bool
+  query : String
+  active : Int32
+  top : Int32
+}
+pub fn CommandPaletteModel::at(Self, String, Int32, Int32) -> Self
+pub fn CommandPaletteModel::closed() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandPaletteOutcome {
+  Idle
+  Run(UInt32)
+  Closed
+}
 
 #derive(Eq, @debug.Debug)
 pub struct ControlStyle {
@@ -379,6 +430,7 @@ pub struct Ui {
 pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], () -> Array[CommandItem], (UInt32) -> Unit, title? : String, placeholder? : String, width? : Float, visible_rows? : Int32) -> Bool
 pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit) -> Bool
 pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, overscan? : Int32, stride? : Int32) -> DataGrid
 pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle

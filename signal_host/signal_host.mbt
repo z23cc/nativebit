@@ -112,6 +112,12 @@ pub struct SignalHost {
   /// The drawable size generation and earliest time of the next resubmit (`step_paced`).
   priv mut attempt_generation : UInt32
   priv mut retry_not_before_ns : UInt64
+  /// Asked before a window close or an app quit ends the run; `false` keeps the window open.
+  priv on_close : (() -> Bool)?
+  /// Hands a quit request `on_close` refused back to the platform.
+  priv cancel_quit : ((UInt64) -> Unit)?
+  /// Gets the index of a native toolbar item pressed in this window.
+  priv on_toolbar_action : ((UInt32) -> Unit)?
 }
 
 ///|
@@ -131,6 +137,12 @@ const AX_REFUSAL_BACKOFF_NS : UInt64 = 500_000_000UL
 /// `host()`; the first `step` mounts it if that has not happened yet. `keys`
 /// says how the driver reads the IME sessions keys quote: a desktop window's,
 /// or a replay script's.
+///
+/// Without `on_close` a `CloseRequested` or an `AppQuitRequested` ends the run at once. With it,
+/// the app is asked first, as app code: `false` keeps the window open, and a refused quit request
+/// goes straight to `cancel_quit` so the platform can issue the next one. The app ends the run
+/// later with `request_exit`. `on_toolbar_action` gets the item index of a `ToolbarAction` this
+/// window sent.
 pub fn SignalHost::new(
   host : @runtime_abi.RuntimeHost,
   window : &SignalWindowPort,
@@ -138,6 +150,9 @@ pub fn SignalHost::new(
   height_pt~ : Float = 600.0,
   scale~ : Float = 1.0,
   keys~ : @signal.KeySource = Window,
+  on_close? : () -> Bool,
+  cancel_quit? : (UInt64) -> Unit,
+  on_toolbar_action? : (UInt32) -> Unit,
 ) -> SignalHost {
   host.driver().set_clipboard_reader(Some(() => window.read_clipboard()))
   // The window's file events live in its own session (rule K). A driver drives one window at
@@ -183,6 +198,9 @@ pub fn SignalHost::new(
     last_unaccepted: Retry,
     attempt_generation: 0U,
     retry_not_before_ns: 0UL,
+    on_close,
+    cancel_quit,
+    on_toolbar_action,
   }
 }
 
@@ -200,6 +218,24 @@ pub fn SignalHost::host(self : SignalHost) -> @runtime_abi.RuntimeHost {
 ///|
 pub fn SignalHost::exit_requested(self : SignalHost) -> Bool {
   self.exit_requested
+}
+
+///|
+/// Ends the run: the loop stops after the current turn and `shutdown` runs as for a close.
+pub fn SignalHost::request_exit(self : SignalHost) -> Unit {
+  self.exit_requested = true
+}
+
+///|
+/// Whether the app lets a close or a quit end the run. `on_close` runs as app code, so the
+/// writes it makes (a confirmation dialog it opens) settle before the next input.
+fn SignalHost::allow_close(self : SignalHost) -> Bool {
+  guard self.on_close is Some(ask) else { return true }
+  let allowed = Ref(true)
+  self.host.driver().invoke_app(() => allowed.val = ask())
+  // Whatever the app changed owes a frame, even after a refused flush.
+  self.refused = false
+  allowed.val
 }
 
 ///|
@@ -399,8 +435,13 @@ pub fn SignalHost::process(
       Events(_, events) => self.handle_events(events)
       Command(AppQuitRequested(token)) =>
         if token != 0UL && self.quit_token == 0UL {
-          self.quit_token = token
-          self.exit_requested = true
+          if self.exit_requested || self.allow_close() {
+            self.quit_token = token
+            self.exit_requested = true
+          } else if self.cancel_quit is Some(cancel) {
+            // The platform issues no new quit request while this one is pending.
+            cancel(token)
+          }
         }
       Command(DialogCompleted(id, result)) if self.files_open() => {
         self.refused = false
@@ -411,6 +452,12 @@ pub fn SignalHost::process(
         self.files_open() => {
         self.refused = false
         d.push_files_dropped(paths) |> ignore
+      }
+      Command(ToolbarAction(wid, index)) if wid != 0U &&
+        wid == self.window.window_id() &&
+        self.on_toolbar_action is Some(run) => {
+        self.refused = false
+        d.invoke_app(() => run(index))
       }
       Command(_) => ()
       AxAction(_, action) => {
@@ -517,7 +564,7 @@ pub fn SignalHost::handle_events(
         }
       Signal(_, _, sig) =>
         match sig {
-          CloseRequested => self.exit_requested = true
+          CloseRequested => if self.allow_close() { self.exit_requested = true }
           ViewportChanged(w_px, h_px, s) =>
             if w_px > 0 && h_px > 0 && s > 0.0 {
               self.vw = Float::from_int(w_px) / s

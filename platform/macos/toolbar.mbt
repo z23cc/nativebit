@@ -34,6 +34,17 @@ pub fn[S, M] Toolbar::grouped(
   navigation~ : Array[ToolbarItem[S, M]] = [],
   dark~ : Bool = false,
 ) -> Toolbar[S, M] {
+  let (items, placement) = toolbar_layout(groups, navigation)
+  { items, placement, dark, }
+}
+
+///|
+/// Items in toolbar order, navigation first, and each item's placement: `1` next to the title,
+/// `2` opening a new group, `0` otherwise.
+fn[T] toolbar_layout(
+  groups : Array[Array[T]],
+  navigation : Array[T],
+) -> (Array[T], Array[Int32]) {
   let items = navigation.copy()
   let placement = Array::make(items.length(), 1)
   for group in groups {
@@ -43,7 +54,33 @@ pub fn[S, M] Toolbar::grouped(
       items.push(item)
     }
   }
-  { items, placement, dark, }
+  (items, placement)
+}
+
+///|
+/// Installs `(label, symbol, placement)` items on `win` with `mask` enabled.
+fn install_toolbar_items(
+  win : NativeWindow,
+  specs : Array[(String, String, Int32)],
+  mask : UInt32,
+  dark : Bool,
+) -> Unit raise HostError {
+  guard specs.length() <= 32 else { raise WindowInitFailed }
+  let json = @utf8.encode(@json.ToJson::to_json(specs).stringify())
+  guard install_toolbar(
+      win.handle,
+      json,
+      json.length(),
+      mask,
+      if dark {
+        1
+      } else {
+        0
+      },
+    ) ==
+    1 else {
+    raise WindowInitFailed
+  }
 }
 
 ///|
@@ -76,25 +113,10 @@ fn[S, M] Toolbar::install(
   win : NativeWindow,
   state : S,
 ) -> Unit raise HostError {
-  guard self.items.length() <= 32 else { raise WindowInitFailed }
   let specs = self.items.mapi((i, item) => {
     (item.label, item.symbol, self.placement[i])
   })
-  let json = @utf8.encode(@json.ToJson::to_json(specs).stringify())
-  guard install_toolbar(
-      win.handle,
-      json,
-      json.length(),
-      self.enabled(state),
-      if self.dark {
-        1
-      } else {
-        0
-      },
-    ) ==
-    1 else {
-    raise WindowInitFailed
-  }
+  install_toolbar_items(win, specs, self.enabled(state), self.dark)
 }
 
 ///|

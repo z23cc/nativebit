@@ -1,0 +1,583 @@
+///|
+/// One command a palette offers. `id` is what the palette hands back when it runs.
+#derive(Eq, Debug)
+pub(all) struct CommandItem {
+  id : UInt32
+  title : String
+  subtitle : String
+  shortcut_label : String
+}
+
+///|
+pub fn CommandItem::new(
+  id : UInt32,
+  title : String,
+  subtitle~ : String = "",
+  shortcut_label~ : String = "",
+) -> CommandItem {
+  { id, title, subtitle, shortcut_label, }
+}
+
+///|
+/// A command that matched a query: its position in the items, its id and its rank.
+#derive(Eq, Debug)
+pub(all) struct CommandMatch {
+  index : Int32
+  id : UInt32
+  score : Int32
+}
+
+///|
+fn fold_ascii_cp(cp : Int32) -> Int32 {
+  if cp >= 65 && cp <= 90 {
+    cp + 32
+  } else {
+    cp
+  }
+}
+
+///|
+fn is_word_sep_cp(cp : Int32) -> Bool {
+  cp == 32 || cp == 45 || cp == 95 || cp == 47 || cp == 46 || cp == 58
+}
+
+///|
+fn string_to_codepoints(s : String) -> Array[Int32] {
+  let out : Array[Int32] = Array(capacity=s.length())
+  for ch in s {
+    out.push(ch.to_int())
+  }
+  out
+}
+
+///|
+/// Scores `target` against a query decoded once, without allocating per item.
+fn fuzzy_match_codepoints(
+  q_raw : Array[Int32],
+  q_folded : Array[Int32],
+  target : String,
+) -> Int32? {
+  let q_len = q_raw.length()
+  if q_len == 0 {
+    return Some(0)
+  }
+  // A target has no more code points than UTF-16 code units.
+  if target.length() < q_len {
+    return None
+  }
+  let mut qi = 0
+  let mut ti = 0
+  let mut prev_cp = 0
+  let mut score = 0
+  let mut prev_match = -2
+  let mut consecutive = 0
+  for ch in target {
+    let cp = ch.to_int()
+    if qi < q_len && fold_ascii_cp(cp) == q_folded[qi] {
+      let mut pts = 10
+      if ti == 0 {
+        pts = pts + 24
+      } else if is_word_sep_cp(prev_cp) {
+        pts = pts + 16
+      }
+      if ti == prev_match + 1 {
+        consecutive = consecutive + 1
+        pts = pts + 12 + consecutive * 4
+      } else {
+        consecutive = 0
+      }
+      if cp == q_raw[qi] {
+        pts = pts + 1
+      }
+      score = score + pts
+      prev_match = ti
+      qi = qi + 1
+    }
+    prev_cp = cp
+    ti = ti + 1
+  }
+  if qi < q_len {
+    None
+  } else {
+    // Tighter matches rank ahead of longer ones.
+    Some(score - ti)
+  }
+}
+
+///|
+/// A deterministic subsequence match over code points, ASCII case-folded: `Some(score)` when every
+/// character of `query` appears in order in `target`, else `None`. The same ranking as
+/// `@base.fuzzy_match_score`.
+pub fn fuzzy_match_score(query : String, target : String) -> Int32? {
+  let q_raw = string_to_codepoints(query)
+  if q_raw.is_empty() {
+    return Some(0)
+  }
+  fuzzy_match_codepoints(q_raw, q_raw.map(fold_ascii_cp), target)
+}
+
+///|
+fn trim_spaces(s : String) -> String {
+  s.trim(chars=" ").to_owned()
+}
+
+///|
+/// The items matching `query`, best first: higher score, then shorter title, then the earlier
+/// item. A title match ranks 20 above the same subtitle match. A blank query keeps every item in
+/// order.
+pub fn filter_commands(
+  items : Array[CommandItem],
+  query : String,
+) -> Array[CommandMatch] {
+  let q = trim_spaces(query)
+  if q.is_empty() {
+    return items.mapi((i, it) => { index: i, id: it.id, score: 0, })
+  }
+  let q_raw = string_to_codepoints(q)
+  let q_folded = q_raw.map(fold_ascii_cp)
+  let out : Array[CommandMatch] = []
+  for i, it in items {
+    let title_score = fuzzy_match_codepoints(q_raw, q_folded, it.title).map(s => {
+      s + 20
+    })
+    let sub_score = if it.subtitle.is_empty() {
+      None
+    } else {
+      fuzzy_match_codepoints(q_raw, q_folded, it.subtitle)
+    }
+    let best = match (title_score, sub_score) {
+      (Some(t), Some(s)) => Some(if t >= s { t } else { s })
+      (Some(t), None) => Some(t)
+      (None, s) => s
+    }
+    if best is Some(score) {
+      out.push({ index: i, id: it.id, score, })
+    }
+  }
+  out.sort_by((a, b) => {
+    if a.score != b.score {
+      b.score.compare(a.score)
+    } else {
+      let la = items[a.index].title.length()
+      let lb = items[b.index].title.length()
+      if la != lb {
+        la.compare(lb)
+      } else {
+        a.index.compare(b.index)
+      }
+    }
+  })
+  out
+}
+
+///|
+/// What a command palette shows besides its query text: whether it is open, the active result and
+/// the first result in view. `query` is the committed query `active` and `top` were chosen for;
+/// a different query starts again from the first result (`CommandPaletteModel::at`).
+#derive(Eq, Debug)
+pub(all) struct CommandPaletteModel {
+  open : Bool
+  query : String
+  active : Int32
+  top : Int32
+}
+
+///|
+pub fn CommandPaletteModel::closed() -> CommandPaletteModel {
+  { open: false, query: "", active: -1, top: 0, }
+}
+
+///|
+/// The model for `query` over `total` results showing `rows` of them: a new query starts at the
+/// first result, and the active result is clamped into the results and kept in view.
+pub fn CommandPaletteModel::at(
+  self : CommandPaletteModel,
+  query : String,
+  total : Int32,
+  rows : Int32,
+) -> CommandPaletteModel {
+  let rows = rows.max(1)
+  let active = if total == 0 {
+    -1
+  } else if self.query != query || self.active < 0 {
+    0
+  } else {
+    self.active.min(total - 1)
+  }
+  let top = if self.query != query { 0 } else { self.top }
+  {
+    open: self.open,
+    query,
+    active,
+    top: select_window_top(top, active, total, rows),
+  }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum CommandPaletteEvent {
+  /// Opens with an empty query.
+  Open
+  Close
+  /// Moves the active result by this many results, clamped.
+  Step(Int32)
+  /// Moves the active result by this many pages of visible results, clamped.
+  Page(Int32)
+  /// Jumps to the first (`false`) or the last (`true`) result.
+  Edge(Bool)
+  /// Runs the active result.
+  Activate
+  /// Runs the command with this id if the query still matches it.
+  Pick(UInt32)
+  Dismiss(@signal.DismissReason)
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum CommandPaletteOutcome {
+  Idle
+  /// The palette closed to run the command with this id.
+  Run(UInt32)
+  Closed
+}
+
+///|
+/// The palette's state machine. `query` is the committed query text now; `visible_rows` how many
+/// results the palette shows at once. A closed palette only opens.
+pub fn command_palette_update(
+  model : CommandPaletteModel,
+  ev : CommandPaletteEvent,
+  items : Array[CommandItem],
+  query : String,
+  visible_rows~ : Int32 = 8,
+) -> (CommandPaletteModel, CommandPaletteOutcome) {
+  let rows = visible_rows.max(1)
+  if ev is Open {
+    let opened : CommandPaletteModel = {
+      open: true,
+      query: "",
+      active: -1,
+      top: 0,
+    }
+    return (opened.at("", filter_commands(items, "").length(), rows), Idle)
+  }
+  if !model.open {
+    return (model, Idle)
+  }
+  let matches = filter_commands(items, query)
+  let total = matches.length()
+  let m = model.at(query, total, rows)
+  let moved = fn(
+    target : Int32,
+  ) -> (CommandPaletteModel, CommandPaletteOutcome) {
+    let next = { ..m, active: if total == 0 { -1 } else { target }, }
+    (next.at(query, total, rows), Idle)
+  }
+  match ev {
+    Open => (m, Idle)
+    Close | Dismiss(_) => ({ ..m, open: false, }, Closed)
+    Step(d) => moved((m.active + d).clamp(min=0, max=(total - 1).max(0)))
+    Page(d) => moved((m.active + d * rows).clamp(min=0, max=(total - 1).max(0)))
+    Edge(last) => moved(if last { total - 1 } else { 0 })
+    Activate =>
+      if m.active >= 0 && m.active < total {
+        ({ ..m, open: false, }, Run(matches[m.active].id))
+      } else {
+        (m, Idle)
+      }
+    Pick(id) =>
+      if matches.iter().any(x => x.id == id) {
+        ({ ..m, open: false, }, Run(id))
+      } else {
+        (m, Idle)
+      }
+  }
+}
+
+///|
+fn palette_chords() -> Array[(UInt32, CommandPaletteEvent)] {
+  [
+    (@engine.chord_key(0U, @engine.vk_up), Step(-1)),
+    (@engine.chord_key(0U, @engine.vk_down), Step(1)),
+    (@engine.chord_char(@engine.mod_ctrl, 'p'), Step(-1)),
+    (@engine.chord_char(@engine.mod_ctrl, 'n'), Step(1)),
+    (@engine.chord_key(0U, @engine.vk_page_up), Page(-1)),
+    (@engine.chord_key(0U, @engine.vk_page_down), Page(1)),
+    (return_chord(), Activate),
+  ]
+}
+
+///|
+/// A themed command palette keyed `key`: a modal panel named `title`, open while `model` says so.
+/// The caller opens it by dispatching `Open` through `command_palette_update` (or writing an open
+/// model) and owns `items`, a reactive read.
+///
+/// Each opening starts a fresh query field that takes focus; focus returns to the opener when
+/// the palette closes. Typing filters the results (`filter_commands` over the committed text, so
+/// a live composition keeps the results where they are). Up/Down and Ctrl+P/N step the active
+/// result, PageUp/PageDown page, Return or a click runs one: the palette closes, then `on_run`
+/// gets the command id. Escape and a press outside close it. `visible_rows` results show at once,
+/// following the active one. AX: a modal dialog named `title` with the field and a list box of
+/// options the field owns.
+pub fn Ui::command_palette(
+  self : Ui,
+  sc : @signal.Scope,
+  key : UInt64,
+  model : @signal.Signal[CommandPaletteModel],
+  items : () -> Array[CommandItem],
+  on_run : (UInt32) -> Unit,
+  title~ : String = "Command Palette",
+  placeholder~ : String = "Type a command",
+  width~ : Float = 460.0,
+  visible_rows~ : Int32 = 8,
+) -> Bool {
+  let rows = visible_rows.max(1)
+  // Replaced on every opening; read by `dispatch` outside the layer's own scope.
+  let query_buffer : Ref[@signal.TextBuffer?] = Ref(None)
+  let query = () => {
+    match query_buffer.val {
+      Some(b) => b.text()
+      None => ""
+    }
+  }
+  let dispatch = (ev : CommandPaletteEvent) => {
+    let (next, outcome) = command_palette_update(
+      model.peek(),
+      ev,
+      items(),
+      query(),
+      visible_rows=rows,
+    )
+    model.set_if_changed(next) |> ignore
+    if outcome is Run(id) {
+      on_run(id)
+    }
+  }
+  let spec = @signal.LayerSpec::new(
+    key,
+    modal=true,
+    topmost=true,
+    autofocus=true,
+    restore_focus=true,
+    dismiss_on_outside=true,
+    margin_pt=12.0,
+  )
+  self.driver.show_layer(
+    sc,
+    () => model.get().open,
+    spec,
+    (s, mount) => {
+      mount.write_layout({ ..@engine.LayoutStyle::default(), direction: Row, })
+      |> ignore
+      let buffer = @signal.TextBuffer::new(s)
+      query_buffer.val = Some(buffer)
+      // The committed query, read so that every edit wakes the reader.
+      let committed = () => {
+        buffer.display() |> ignore
+        buffer.text()
+      }
+      let matches = s.memo(() => {
+        let all = items()
+        filter_commands(all, committed()).map(m => all[m.index])
+      })
+      let total = () => matches.get().length()
+      let view = () => model.get().at(committed(), total(), rows)
+      let panel = self.add_box(s, mount, part_key(key, 0x50414C5F424F4459UL))
+      panel.bind_layout(() => {
+        let m = self.metrics.get()
+        let pad = m.padding_pt * 1.5
+        {
+          ..@engine.LayoutStyle::default().with_w(Pt(width)),
+          direction: Column,
+          gap: m.padding_pt,
+          flex_shrink: 1.0,
+          border_width: 1.0,
+          pad_l: pad,
+          pad_r: pad,
+          pad_t: pad,
+          pad_b: pad,
+        }
+      })
+      panel.bind_paint(() => Some(self.overlay_paint(96, 16.0, 6.0)))
+      self.driver.set_ax_role(panel, Some(ModalDialog)) |> ignore
+      self.driver.set_ax_label(panel, title) |> ignore
+      let header = self.add_text(
+        s,
+        panel,
+        part_key(key, 0x50414C5F48454144UL),
+        () => "\{title} · \{total()} results",
+        size=m => m.label_size_pt,
+        color=p => p.text_muted,
+        layout={
+          ..@engine.LayoutStyle::default(),
+          flex_shrink: 0.0,
+          overflow: Clip,
+        },
+      )
+      self.driver.set_ax_hidden(header, true) |> ignore
+      let field = self.text_input(
+        s,
+        panel,
+        part_key(key, 0x50414C5F494E5055UL),
+        buffer,
+        label=placeholder,
+        show_label=false,
+        width~,
+        layout=l => l.with_w(Pct(100.0)),
+      )
+      self.driver.on_keys(
+        field,
+        () => {
+          palette_chords().map(entry => {
+            let ev = entry.1
+            (entry.0, () => dispatch(ev))
+          })
+        },
+        repeat=chord => {
+          palette_chords().any(entry => {
+            entry.0 == chord && entry.1 is (Step(_) | Page(_))
+          })
+        },
+      )
+      |> ignore
+      let list = self.add_box(s, panel, part_key(key, 0x50414C5F4C495354UL), layout={
+        ..@engine.LayoutStyle::default(),
+        direction: Column,
+        flex_shrink: 0.0,
+      })
+      self.driver.set_ax_role(list, Some(ListBox)) |> ignore
+      self.driver.set_ax_label(list, title) |> ignore
+      self.driver.set_ax_owner(list, Some(field)) |> ignore
+      @signal.show_in(s, list, () => total() == 0, empty_scope => {
+        self.new_text(
+          empty_scope,
+          part_key(key, 0x50414C5F4E4F4E45UL),
+          () => "No matching commands",
+          size=m => m.font_size_pt,
+          color=p => p.text_muted,
+          layout={
+            ..@engine.LayoutStyle::default(),
+            flex_shrink: 0.0,
+            pad_t: 4.0,
+            pad_b: 4.0,
+          },
+        )
+      })
+      for slot in 0..<rows {
+        let row = () => view().top + slot
+        @signal.show_in(s, list, () => row() < total(), row_scope => {
+          let item = self.new_box(
+            row_scope,
+            part_key(key, 0x50414C5F524F5700UL + slot.to_uint64()),
+          )
+          let entry = () => {
+            let ms = matches.get()
+            let r = row()
+            if r >= 0 && r < ms.length() {
+              Some(ms[r])
+            } else {
+              None
+            }
+          }
+          let is_active = () => view().active == row()
+          item.bind_layout(() => {
+            let m = self.metrics.get()
+            {
+              ..@engine.LayoutStyle::default().with_h(
+                Pt(Float::from_double(m.row_h_pt)),
+              ),
+              direction: Row,
+              align_items: Center,
+              flex_shrink: 0.0,
+              gap: m.padding_pt,
+              pad_l: m.padding_pt,
+              pad_r: m.padding_pt,
+            }
+          })
+          item.bind_paint(() => {
+            let p = self.palette.get()
+            Some({
+              ..@engine.PaintStyle::default(),
+              bg: if is_active() {
+                p.bg_selected
+              } else {
+                @nb.Color::transparent()
+              },
+              radius: @nb.Corners::all(4.0),
+            })
+          })
+          item.bind_style_deltas(() => {
+            [
+              {
+                mask: @engine.StateMask::hover(),
+                patch: @engine.patch().bg(self.palette.get().bg_hover),
+              },
+            ]
+          })
+          // A click runs the command the row showed in the accepted frame (rule G).
+          self.driver.bind_record_key(item, () => {
+            entry().map(it => it.id.to_uint64())
+          })
+          |> ignore
+          self.driver.on_action(item, () => {
+            if self.driver.input_record() is Some(id) {
+              dispatch(Pick(id.to_uint()))
+            }
+          })
+          |> ignore
+          let label = self.add_text(
+            row_scope,
+            item,
+            0UL,
+            () => {
+              match entry() {
+                Some(it) => it.title
+                None => ""
+              }
+            },
+            size=m => m.font_size_pt,
+            color=p => p.text_primary,
+            layout={
+              ..@engine.LayoutStyle::default(),
+              flex_grow: 1.0,
+              flex_shrink: 1.0,
+              overflow: Clip,
+            },
+          )
+          let detail = self.add_text(
+            row_scope,
+            item,
+            0UL,
+            () => {
+              match entry() {
+                Some(it) =>
+                  if it.shortcut_label.is_empty() {
+                    it.subtitle
+                  } else {
+                    it.shortcut_label
+                  }
+                None => ""
+              }
+            },
+            size=m => m.label_size_pt,
+            color=p => if is_active() { p.text_primary } else { p.text_muted },
+            layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
+          )
+          self.driver.set_ax_hidden(label, true) |> ignore
+          self.driver.set_ax_hidden(detail, true) |> ignore
+          row_scope.effect(() => {
+            let name = match entry() {
+              Some(it) => it.title
+              None => ""
+            }
+            self.driver.set_ax_label(item, name) |> ignore
+            self.driver.set_ax_role(item, Some(ListOption(false, is_active())))
+            |> ignore
+          })
+          item
+        })
+      }
+    },
+    on_dismiss=reason => dispatch(Dismiss(reason)),
+  )
+}

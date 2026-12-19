@@ -65,6 +65,29 @@ pub fn SignalWebDriver::step(Self, Float, Float, Float, now_ms? : UInt64) -> Int
 pub fn SignalWebDriver::sync_input(Self) -> Int32
 pub fn SignalWebDriver::wait_ms(Self, UInt64) -> Int32
 
+pub struct SignalWebEntry[A] {
+  // private fields
+}
+pub fn[A] SignalWebEntry::app(Self[A]) -> A?
+pub fn[A] SignalWebEntry::dispose(Self[A]) -> Int32
+pub fn[A] SignalWebEntry::font_ready(Self[A]) -> Unit
+pub fn[A] SignalWebEntry::init(Self[A], Float, Float, Float, Int32, Int32, () -> A raise) -> Int32
+pub fn[A] SignalWebEntry::input_settled(Self[A]) -> Int32
+pub fn[A] SignalWebEntry::needs_frame(Self[A]) -> Int32
+pub fn[A] SignalWebEntry::new((A) -> @runtime_abi.RuntimeHost) -> Self[A]
+pub fn[A] SignalWebEntry::protocol_version(Self[A], Int32) -> Int32
+pub fn[A] SignalWebEntry::push_ax_action(Self[A], Int32, Int32, Int32, Int32, String) -> Unit
+pub fn[A] SignalWebEntry::push_ime_commit(Self[A], String) -> Unit
+pub fn[A] SignalWebEntry::push_ime_marked(Self[A], String, Int32, Int32, Int32, Int32, Int32) -> Unit
+pub fn[A] SignalWebEntry::push_ime_unmark(Self[A]) -> Unit
+pub fn[A] SignalWebEntry::push_key(Self[A], Int32, Int32, Int32, Int32, String, String) -> Int32
+pub fn[A] SignalWebEntry::push_paste(Self[A], String) -> Unit
+pub fn[A] SignalWebEntry::push_pointer(Self[A], Float, Float, Int32, Int32, Int32, Int32) -> Unit
+pub fn[A] SignalWebEntry::push_scroll(Self[A], Float, Float, Float, Float, Int32, Int32, Int32, Int32) -> Unit
+pub fn[A] SignalWebEntry::stat(Self[A], Int32) -> Int32
+pub fn[A] SignalWebEntry::step(Self[A], Double, Float, Float, Float) -> Int32
+pub fn[A] SignalWebEntry::sync_input(Self[A], Double) -> Int32
+
 pub struct WebJsBundlePort {
   // private fields
 }

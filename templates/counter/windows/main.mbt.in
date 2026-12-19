@@ -1,34 +1,38 @@
 ///|
 fn fail(msg : String) -> Unit {
   println(msg)
-  @host.host_flush_stdout()
+  @win.host_flush_stdout()
   @env.exit(1)
 }
 
 ///|
+fn run() -> Unit raise {
+  @@NB_DESKTOP_SETUP@@let app = @@NB_LOAD@@(platform="windows")
+  @win_signal.run_signal(
+    app.host(),
+    title="@@NB_TITLE@@",
+    width=@@NB_WIDTH@@,
+    height=@@NB_HEIGHT@@,
+  )
+}
+
+///|
 fn main {
-  let app = @app.@@NB_APP@@(@@NB_DESKTOP_APP_ARGS@@)
   let args = @env.args()
   if args.contains("--probe") {
-    probe(app)
+    probe()
   } else if args.contains("--smoke") {
-    smoke(app) catch {
+    smoke() catch {
       err => fail("NATIVEBIT_SMOKE_FAILED \{@debug.to_string(err)}")
     }
   } else {
-    @@NB_DESKTOP_SETUP@@@host.@@NB_RUN@@(
-      app,
-      @@NB_INITIAL@@@@NB_DESKTOP_COMMANDS@@,
-      title="@@NB_TITLE@@",
-      width=@@NB_WIDTH@@,
-      height=@@NB_HEIGHT@@@@NB_DESKTOP_OPTIONS@@,
-    ) catch {
+    run() catch {
       err => {
         fail(@debug.to_string(err))
         return
       }
     }
     println("NATIVEBIT_WINDOW_CLOSED")
-    @host.host_flush_stdout()
+    @win.host_flush_stdout()
   }
 }

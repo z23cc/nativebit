@@ -1,16 +1,20 @@
 ///|
+fn run() -> Unit raise {
+  @@NB_DESKTOP_SETUP@@let app = @@NB_LOAD@@(platform="macos")
+  @mac.run_signal(
+    app.host(),
+    title="@@NB_TITLE@@",
+    width=@@NB_WIDTH@@,
+    height=@@NB_HEIGHT@@,
+  )
+}
+
+///|
 fn main {
-  let app = @app.@@NB_APP@@(@@NB_DESKTOP_APP_ARGS@@)
   if @env.args().contains("--probe") {
-    probe(app)
+    probe()
   } else {
-    @@NB_DESKTOP_SETUP@@@host.@@NB_RUN@@(
-      app,
-      @@NB_INITIAL@@@@NB_DESKTOP_COMMANDS@@,
-      title="@@NB_TITLE@@",
-      width=@@NB_WIDTH@@,
-      height=@@NB_HEIGHT@@@@NB_DESKTOP_OPTIONS@@,
-    ) catch {
+    run() catch {
       err => {
         println(@debug.to_string(err))
         @env.exit(1)

@@ -1,5 +1,7 @@
 ///|
-let driver : @host.WebDriver[@@NB_STATE@@, @app.Msg] = @host.WebDriver::new(@@NB_WEB_DRIVER@@)
+let driver : @host.SignalWebEntry[@@NB_APP_TYPE@@] = @host.SignalWebEntry::new(app => {
+  app.host()
+})
 
 ///|
 #export_name("nb_wb_protocol_version")
@@ -16,9 +18,15 @@ pub fn nb_wb_init(
   primary_mod : Int32,
   shell_caps : Int32,
 ) -> Int32 {
-  driver.init(dpr, primary_mod, shell_caps, scale => {
-    @@NB_WEB_FACTORY@@(@app.@@NB_APP@@(@@NB_WEB_APP_ARGS@@), @@NB_WEB_INITIAL@@, vw, vh, scale@@NB_COMMANDS@@)
+  driver.init(vw, vh, dpr, primary_mod, shell_caps, () => {
+    @@NB_LOAD@@(platform="web")
   })
+}
+
+///|
+#export_name("nb_wb_input_settled")
+pub fn nb_wb_input_settled() -> Int32 {
+  driver.input_settled()
 }
 
 ///|
@@ -87,7 +95,7 @@ pub fn nb_wb_push_key(
   composing : Int32,
   unmod_text : String,
   insert_text : String,
-) -> Unit {
+) -> Int32 {
   driver.push_key(vk, mods, phase, composing, unmod_text, insert_text)
 }
 

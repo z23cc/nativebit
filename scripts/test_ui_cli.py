@@ -26,8 +26,8 @@ COUNTER_ACTION_EXPORTS = """
 ///|
 #export_name("nb_actions_json")
 pub fn nb_actions_json() -> String {
-  let enabled = match driver.runtime() {
-    Some(runtime) => runtime.state() == 0
+  let enabled = match driver.app() {
+    Some(c) => c.count() == 0
     None => false
   }
   let catalog : Json = [
@@ -53,7 +53,8 @@ pub fn nb_actions_json() -> String {
 #export_name("nb_invoke_action")
 pub fn nb_invoke_action(id : String) -> Int32 {
   // The host must enforce the catalog's enabled state before calling this export.
-  if id == "counter.increment" && driver.post_message(@app.Increment) {
+  if id == "counter.increment" && driver.app() is Some(c) {
+    c.increment()
     1
   } else {
     0

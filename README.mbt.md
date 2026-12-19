@@ -234,7 +234,7 @@ pub fn counter_app() -> @element.App[Int32, Msg] {
 }
 ```
 
-The [counter template](templates/counter/app/counter.mbt.in) also shows how to build a custom control from lower-level elements. See the [Phase 5 implementation plan](docs/phase5-spec.md) for the single-window API and platform acceptance criteria.
+The [counter template](templates/counter/app/counter.mbt.in) that `nativebit new` creates by default is the same app on the Signal frontend, without `element`: one `Signal` holds the count and a custom button built from Signal nodes reads it. The Gallery, Logviewer and Explorer templates still use `element`. See the [Phase 5 implementation plan](docs/phase5-spec.md) for the single-window API and platform acceptance criteria.
 
 To test just the root package and the geometry example below, run `moon test --target all -p z23cc/nativebit`.
 

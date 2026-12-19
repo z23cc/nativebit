@@ -1,15 +1,20 @@
 ///|
-fn probe(app : @element.App[Int32, @app.Msg]) -> Unit {
-  guard @host.host_arc_enabled() else {
+/// Checks the host, then adds one to a fresh counter without opening a window.
+fn probe() -> Unit {
+  guard @mac.host_arc_enabled() else {
     println("NativeBit requires an ARC-enabled macOS host")
     @env.exit(1)
   }
-  @element.check_host_protocol(@host.host_protocol_versions()) catch {
+  let counter = (() => {
+    @host.check_host_protocol(@mac.host_protocol_versions())
+    @app.Counter::load(platform="macos")
+  })() catch {
     err => {
       println(@debug.to_string(err))
       @env.exit(1)
+      return
     }
   }
-  let count = (app.update)(0, @app.Increment)
-  println("NATIVEBIT_PROBE_OK count=\{count}")
+  counter.increment()
+  println("NATIVEBIT_PROBE_OK count=\{counter.count()}")
 }

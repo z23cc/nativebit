@@ -145,6 +145,7 @@ pub fn run_signal(
   width~ : Int32 = 900,
   height~ : Int32 = 600,
 ) -> Unit raise {
+  @signal_host.validate_window_size(width, height)
   @host.check_host_protocol(@win.host_protocol_versions())
   let ctx = @win.AppContext::new()
   defer ctx.destroy()

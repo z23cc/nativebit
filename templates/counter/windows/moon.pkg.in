@@ -2,8 +2,8 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/env",
   "@@NB_MODULE@@/app",
-  "z23cc/nativebit/element",
-@@NB_WINDOWS_PROBE_IMPORTS@@  "z23cc/nativebit/platform/windows" @host,
+@@NB_WINDOWS_PROBE_IMPORTS@@  "z23cc/nativebit/platform/windows/core" @win,
+  "z23cc/nativebit/platform/windows/signal" @win_signal,
 }
 
 supported_targets = "-all+native"

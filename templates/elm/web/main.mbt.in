@@ -1,0 +1,149 @@
+///|
+let driver : @host.WebDriver[@@NB_STATE@@, @app.Msg] = @host.WebDriver::new(@@NB_WEB_DRIVER@@)
+
+///|
+#export_name("nb_wb_protocol_version")
+pub fn nb_wb_protocol_version(index : Int32) -> Int32 {
+  driver.protocol_version(index)
+}
+
+///|
+#export_name("nb_wb_init")
+pub fn nb_wb_init(
+  vw : Float,
+  vh : Float,
+  dpr : Float,
+  primary_mod : Int32,
+  shell_caps : Int32,
+) -> Int32 {
+  driver.init(dpr, primary_mod, shell_caps, scale => {
+    @@NB_WEB_FACTORY@@(@app.@@NB_APP@@(@@NB_WEB_APP_ARGS@@), @@NB_WEB_INITIAL@@, vw, vh, scale@@NB_COMMANDS@@)
+  })
+}
+
+///|
+#export_name("nb_wb_sync_input")
+pub fn nb_wb_sync_input(now_ms : Double) -> Int32 {
+  driver.sync_input(now_ms)
+}
+
+///|
+#export_name("nb_wb_step")
+pub fn nb_wb_step(
+  now_ms : Double,
+  vw : Float,
+  vh : Float,
+  dpr : Float,
+) -> Int32 {
+  driver.step(now_ms, vw, vh, dpr)
+}
+
+///|
+#export_name("nb_wb_needs_frame")
+pub fn nb_wb_needs_frame() -> Int32 {
+  driver.needs_frame()
+}
+
+///|
+#export_name("nb_wb_dispose")
+pub fn nb_wb_dispose() -> Int32 {
+  driver.dispose()
+}
+
+///|
+#export_name("nb_wb_push_pointer")
+pub fn nb_wb_push_pointer(
+  x : Float,
+  y : Float,
+  phase : Int32,
+  button : Int32,
+  mods : Int32,
+  seq : Int32,
+) -> Unit {
+  driver.push_pointer(x, y, phase, button, mods, seq)
+}
+
+///|
+#export_name("nb_wb_push_scroll")
+pub fn nb_wb_push_scroll(
+  x : Float,
+  y : Float,
+  dx : Float,
+  dy : Float,
+  precise : Int32,
+  phase : Int32,
+  momentum : Int32,
+  mods : Int32,
+) -> Unit {
+  driver.push_scroll(x, y, dx, dy, precise, phase, momentum, mods)
+}
+
+///|
+#export_name("nb_wb_push_key")
+pub fn nb_wb_push_key(
+  vk : Int32,
+  mods : Int32,
+  phase : Int32,
+  composing : Int32,
+  unmod_text : String,
+  insert_text : String,
+) -> Unit {
+  driver.push_key(vk, mods, phase, composing, unmod_text, insert_text)
+}
+
+///|
+#export_name("nb_wb_push_ime_marked")
+pub fn nb_wb_push_ime_marked(
+  text : String,
+  sel_start : Int32,
+  sel_len : Int32,
+  clause_start : Int32,
+  clause_len : Int32,
+  clause_style : Int32,
+) -> Unit {
+  driver.push_ime_marked(
+    text, sel_start, sel_len, clause_start, clause_len, clause_style,
+  )
+}
+
+///|
+#export_name("nb_wb_push_ime_commit")
+pub fn nb_wb_push_ime_commit(text : String) -> Unit {
+  driver.push_ime_commit(text)
+}
+
+///|
+#export_name("nb_wb_push_ime_unmark")
+pub fn nb_wb_push_ime_unmark() -> Unit {
+  driver.push_ime_unmark()
+}
+
+///|
+#export_name("nb_wb_push_paste")
+pub fn nb_wb_push_paste(text : String) -> Unit {
+  driver.push_paste(text)
+}
+
+///|
+#export_name("nb_wb_push_ax_action")
+pub fn nb_wb_push_ax_action(
+  action_kind : Int32,
+  ax_rev : Int32,
+  id_lo : Int32,
+  id_hi : Int32,
+  value : String,
+) -> Unit {
+  driver.push_ax_action(action_kind, ax_rev, id_lo, id_hi, value)
+}
+
+///|
+#export_name("nb_wb_font_ready")
+pub fn nb_wb_font_ready() -> Unit {
+  driver.font_ready()
+}
+
+///|
+#export_name("nb_wb_debug_stat")
+pub fn nb_wb_debug_stat(kind : Int32) -> Int32 {
+  driver.stat(kind)
+}

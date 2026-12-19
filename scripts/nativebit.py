@@ -26,8 +26,20 @@ WEB_HOST_FILES = tuple(
     f"platform/web/js/nb_{name}.mjs"
     for name in ("web_host", "input_ime", "aria_mirror", "canvas_renderer", "text_shaper", "wire")
 )
-# The counter template holds the platform entry points shared by every template.
+# The counter template holds the module files shared by every template.
 TEMPLATE = SDK / "templates/counter"
+# Elm platform entry points for the templates whose apps still run on Elm. A template moves to
+# the counter's entries when its app switches to Signal; the folder goes with the last one.
+ELM_TEMPLATE = SDK / "templates/elm"
+ELM_DEFAULTS = {
+    "RUN": "run",
+    "DESKTOP_APP_ARGS": "",
+    "DESKTOP_SETUP": "",
+    "WEB_APP_ARGS": "",
+    "COMMANDS": "",
+    "WEB_FACTORY": "@element.Runtime::new",
+    "WEB_ELEMENT_IMPORT": '  "z23cc/nativebit/element",\n',
+}
 WEB_VIEWPORT = """\
   on_viewport=(rt, w_px, h_px, scale) => {
     if @app.resize(rt.state(), w_px, h_px, scale) is Some(msg) {
@@ -38,9 +50,14 @@ WEB_VIEWPORT = """\
 
 
 class Starter(NamedTuple):
+    """A template. On the Signal entries (base TEMPLATE) the app package provides
+    `LOAD(platform~ : String) -> APP_TYPE raise` and `APP_TYPE::host(self) -> RuntimeHost`;
+    `templates` supplies `probe()` for macOS and `probe()` plus `smoke()` for Windows."""
+
     app: Path  # moon.pkg and *.mbt sources copied verbatim into app/
     templates: Path  # platform templates supplementing or overriding shared files
     values: dict[str, str]  # @@NB_<KEY>@@ placeholder values
+    base: Path = ELM_TEMPLATE  # platform entry points the templates supplement
 
 
 TEMPLATES = {
@@ -49,18 +66,15 @@ TEMPLATES = {
         templates=TEMPLATE,
         values={
             "MODULE": "outside/counter",
-            "APP": "counter_app",
-            "STATE": "Int32",
-            "INITIAL": "0",
-            "WEB_INITIAL": "0",
-            "WEB_DRIVER": "",
-            "DESKTOP_OPTIONS": "",
+            "LOAD": "@app.Counter::load",
+            "APP_TYPE": "@app.Counter",
+            "MACOS_PROBE_IMPORTS": '  "z23cc/nativebit/host",\n',
+            "WINDOWS_PROBE_IMPORTS": '  "z23cc/nativebit/host",\n  "z23cc/nativebit/signal_host",\n',
             "TITLE": "NativeBit Counter",
             "WIDTH": "480",
             "HEIGHT": "320",
-            # Only the counter's WARP smoke test uses the engine package.
-            "WINDOWS_PROBE_IMPORTS": '  "z23cc/nativebit/engine",\n',
         },
+        base=TEMPLATE,
     ),
     "gallery": Starter(
         app=SDK / "examples/gallery_app",
@@ -164,17 +178,13 @@ def module_name(manifest: Path) -> str:
 
 def template_files(name: str) -> dict[Path, bytes]:
     starter = TEMPLATES[name]
-    values = {
-        "RUN": "run",
-        "DESKTOP_APP_ARGS": "",
-        "DESKTOP_SETUP": "",
-        "WEB_APP_ARGS": "",
-        "COMMANDS": "",
-        "WEB_FACTORY": "@element.Runtime::new",
-        "WEB_ELEMENT_IMPORT": '  "z23cc/nativebit/element",\n',
-    } | starter.values
-    values["DESKTOP_COMMANDS"] = values["COMMANDS"].replace(", ", ",\n      ")
-    values["DESKTOP_OPTIONS"] = values["DESKTOP_OPTIONS"].replace(", ", ",\n      ")
+    values = {"DESKTOP_SETUP": ""} | starter.values
+    if starter.base == ELM_TEMPLATE:
+        values = ELM_DEFAULTS | values
+        values["DESKTOP_COMMANDS"] = values["COMMANDS"].replace(", ", ",\n      ")
+        values["DESKTOP_OPTIONS"] = values["DESKTOP_OPTIONS"].replace(", ", ",\n      ")
+    else:
+        values = {"MACOS_PROBE_IMPORTS": "", "WINDOWS_PROBE_IMPORTS": ""} | values
     used = set()
 
     def render(source: Path) -> bytes:
@@ -187,11 +197,11 @@ def template_files(name: str) -> dict[Path, bytes]:
         return PLACEHOLDER.sub(value, source.read_text(encoding="utf-8")).encode()
 
     files = {}
-    for source in sorted(TEMPLATE.rglob("*.in")):
-        relative = source.relative_to(TEMPLATE)
-        if relative.parts[0] != "app" and (
-            starter.templates == TEMPLATE or source.name != "probe.mbt.in"
-        ):
+    for source in sorted(TEMPLATE.glob("*.in")):
+        files[source.relative_to(TEMPLATE).with_suffix("")] = render(source)
+    for source in sorted(starter.base.rglob("*.in")):
+        relative = source.relative_to(starter.base)
+        if len(relative.parts) > 1 and relative.parts[0] != "app":
             files[relative.with_suffix("")] = render(source)
     if starter.templates != TEMPLATE:
         for source in sorted(starter.templates.rglob("*.in")):

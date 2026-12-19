@@ -81,14 +81,16 @@ export async function startApp(canvas, mirror, wasmURL, {
   const module = await WebAssembly.compile(await response.arrayBuffer(), {
     builtins: ["js-string"], importedStringConstants: "_",
   });
-  let wasm, pending = 0, rafCount = 0, copyCount = 0, axActionCount = 0, accepted = 0;
+  let signal = false, wasm, pending = 0, rafCount = 0, copyCount = 0, axActionCount = 0, accepted = 0;
   let commandCopyCount = 0;
   let disposed = false, stepping = false, observer = null, scaleQuery = null, mirrorHost = null, hooks = {};
   const push = (name, ...args) => {
     if (disposed) return;
-    wasm[name](...args);
+    // A Signal key push returns its tier, so the input layer can claim a keymap hit.
+    const result = wasm[name](...args);
     if (name === "nb_wb_push_ax_action") axActionCount++;
     wake();
+    return result;
   };
   const fonts = canvas.ownerDocument.fonts;
   const shaper = createShaper(), renderer = createRenderer(canvas, shaper);
@@ -117,7 +119,8 @@ export async function startApp(canvas, mirror, wasmURL, {
         throw new Error(missingNbaxOptIn(-demand));
       }
       if (demand < 0) throw new Error("reentrant NativeBit step");
-      input.frameSettled();
+      // A Signal Retry keeps the frame in flight, and with it any focus change.
+      if (!signal || wasm.nb_wb_input_settled() === 1) input.frameSettled();
       if (demand) wake();
     } finally {
       stepping = false;
@@ -228,15 +231,22 @@ export async function startApp(canvas, mirror, wasmURL, {
       },
     };
     wasm = (await WebAssembly.instantiate(module, { host })).exports;
+    // A Signal entry (`@web_signal.SignalWebEntry`) exports nb_wb_input_settled. It negotiates
+    // NBAX v5, resolves keymaps in Wasm and pastes into a focused secret field.
+    signal = typeof wasm.nb_wb_input_settled === "function";
+    if (signal) input.configure({ pasteWhileImeInactive: true, scriptKeymap: true });
     if (typeof wasm.nb_wb_sync_input === "function") {
       input.setFocusSync(() => wasm.nb_wb_sync_input(view.performance.now()));
     }
     // Index 4 is NBAX: a v2 entry gets NB_SHELLCAP_NBAX_V2 (1 << 11) at init, a v3 entry
     // also NB_SHELLCAP_NBAX_V3 (1 << 12), and a v4 entry also NB_SHELLCAP_NBAX_V4 (1 << 13).
+    // A Signal entry speaks only v5 and gets NB_SHELLCAP_NBAX_V5 (1 << 14) on top; an Elm
+    // entry never speaks v5.
     let nbax = 1;
     for (let i = 0; i < 6; i++) {
       const version = wasm.nb_wb_protocol_version(i);
-      if (version !== 1 && !(i === 4 && version >= 2 && version <= 4)) throw new Error("unsupported protocol " + i);
+      const supported = i !== 4 ? version === 1 : signal ? version === 5 : version >= 1 && version <= 4;
+      if (!supported) throw new Error("unsupported protocol " + i);
       if (i === 4) nbax = version;
     }
     mirrorHost.negotiate(nbax);
@@ -247,7 +257,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     const mobile = /Android|iPhone|iPad|iPod/.test(view.navigator.userAgent) || (apple && touch);
     const caps = (view.matchMedia("(any-hover:hover)").matches ? 16 : 0) |
       (touch ? 32 : 0) | (mobile ? 64 : 0) | (nbax >= 2 ? 2048 : 0) |
-      (nbax >= 3 ? 4096 : 0) | (nbax === 4 ? 8192 : 0);
+      (nbax >= 3 ? 4096 : 0) | (nbax >= 4 ? 8192 : 0) | (nbax === 5 ? 16384 : 0);
     const result = wasm.nb_wb_init(...lastSize, apple ? 8 : 2, caps, ...initArgs);
     if (result === 4 && wasm.nb_wb_debug_stat?.(15) === 1) {
       const required = wasm.nb_wb_debug_stat(17) === 1 ? 4 : wasm.nb_wb_debug_stat(16) === 1 ? 3 : 2;

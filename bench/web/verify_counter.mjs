@@ -118,6 +118,13 @@ for (const engine of [chromium, webkit]) {
     await page.locator(button(0)).waitFor({ state: "attached" });
     const initialSize = await drawnCanvas(page);
     await clickCounter(page, 0);
+    // Rejected initializations must leave the existing count and input route intact.
+    const refusals = await page.evaluate(() => {
+      const { nb_wb_init } = window.__nbWebHost.exports;
+      return [2048, 2048 | 4096, 2048 | 4096 | 8192].map(caps =>
+        nb_wb_init(800, 600, 2, 8, caps));
+    });
+    assert.deepEqual(refusals, [4, 4, 4]);
     await page.setViewportSize({ width: 640, height: 480 });
     await drawnCanvas(page, initialSize);
     await clickCounter(page, 1);

@@ -76,6 +76,11 @@ class NativeBitTests(unittest.TestCase):
 
     def test_new_and_check_from_external_directory(self):
         self.new_project()
+        for pattern in ("moon.pkg", "*.mbt"):
+            for path in self.project.rglob(pattern):
+                source = path.read_text(encoding="utf-8")
+                self.assertNotIn("z23cc/nativebit/element", source, path)
+                self.assertNotIn("@element", source, path)
         module = (self.project / "moon.mod").read_text(encoding="utf-8")
         self.assertRegex(module, r'(?m)^\s*name\s*=\s*"outside/counter"\s*$')
         subprocess.run(
@@ -331,9 +336,12 @@ class NativeBitTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "Web CLI shutdown test requires POSIX SIGINT")
     def test_web_nbax(self):
         self.new_project()
-        probe = CLI.parents[1] / "bench" / "web" / "nbax.mbt.in"
-        shutil.copyfile(probe, self.project / "app" / "counter.mbt")
-        private_app_paths = ("app/counter.mbt", "app/counter_wbtest.mbt")
+        bench = CLI.parents[1] / "bench" / "web"
+        for path in ("app/moon.pkg", "web/moon.pkg", "web/main.mbt"):
+            shutil.copyfile(bench / "elm" / f"{path}.in", self.project / path)
+        shutil.copyfile(bench / "nbax.mbt.in", self.project / "app" / "counter.mbt")
+        (self.project / "app" / "counter_wbtest.mbt").unlink()
+        private_app_paths = ("app/counter.mbt", "app/counter_wbtest.mbt", "app/moon.pkg")
         self.verify_web_project("nbax", private_app_paths, "--expect-rejection")
 
         entry = self.project / "web" / "main.mbt"

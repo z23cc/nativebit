@@ -884,7 +884,7 @@ function publishAx(host, bytes) {
 
 async function withWebHostFixture(test, {
   initResult = 0, protocolVersions = [1, 1, 1, 1, 1, 1], initialAx = axSnapshot(), debugStats = {},
-  clipboard = {}, hasFinishCopy = false, needsFrame = true,
+  clipboard = {}, hasFinishCopy = false, needsFrame = true, signal = false,
 } = {}) {
   const canvas = Object.assign(new HostTarget(), { tabIndex: -1, getContext: () => ({}) });
   Object.assign(canvas.style, { touchAction: "pan-y", cursor: "crosshair" });
@@ -949,11 +949,12 @@ async function withWebHostFixture(test, {
   const { compile, instantiate } = WebAssembly;
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
   globalThis.document = document;
+  // Keep the module opaque. WebKit can throw when reflecting WasmGC export descriptors.
   WebAssembly.compile = async () => ({});
   WebAssembly.instantiate = async (_module, { host }) => {
     const calls = [];
     const record = name => (...args) => calls.push([name, ...args]);
-    const session = { host, calls, initCaps: [] };
+    const session = { host, calls, initCaps: [], settled: 1 };
     sessions.push(session);
     return {
       exports: {
@@ -966,6 +967,7 @@ async function withWebHostFixture(test, {
         },
         nb_wb_needs_frame: () => Number(needsFrame),
         nb_wb_step(now) { calls.push(["step", now]); return 0; },
+        ...(signal ? { nb_wb_input_settled: () => session.settled } : {}),
         nb_wb_dispose: record("dispose"),
         nb_wb_push_ax_action: record("ax_action"),
         nb_wb_push_key: record("key"),
@@ -1094,6 +1096,52 @@ async function testWebHostNbaxV1() {
     assert.throws(() => callback(16), { message: "NBAX v2 roles used without nbax_v2 opt-in" });
     assert.equal(handle.disposed, true);
   });
+}
+
+async function testWebHostSignalInput() {
+  for (const signal of [false, true]) {
+    const version = signal ? 5 : 1;
+    await withWebHostFixture(async ({ start, sessions, canvas, mirror, frames }) => {
+      const handle = await start();
+      const [session] = sessions;
+      const { host, calls, initCaps } = session;
+      assert.deepEqual(initCaps, [signal ? 2048 | 4096 | 8192 | 16384 : 0]);
+      assert.equal(mirror.firstElementChild.getAttribute("role"), "button");
+      if (signal) {
+        assert.throws(() => publishAx(host, axSnapshot({ version: 4 })), /unsupported packet version/);
+      }
+
+      host.sync_ime_model(0, 7, 0, "", 0, 0);
+      const clipboardData = { getData: () => "hello" };
+      assert.equal(dispatch(canvas, "paste", { clipboardData }), !signal);
+      assert.deepEqual(calls, signal ? [["paste", "hello"]] : []);
+
+      // Only the script keymap normalizes Shift+1 to the physical digit.
+      handle.exports.nb_wb_push_key = (...args) => {
+        calls.push(["key", ...args]);
+        return signal && args[4] === "1" ? 5 : 0;
+      };
+      const chord = { code: "Digit1", key: "!", metaKey: true, shiftKey: true };
+      assert.equal(dispatch(canvas, "keydown", chord), !signal, "only a handled chord prevents default");
+      assert.equal(calls.at(-1)[5], signal ? "1" : "!");
+
+      // Tab starts a focus change. Keep typing inline until the frame settles.
+      dispatch(canvas, "keydown", { code: "Tab", key: "Tab" });
+      function stepAndType(now, settled, key, inline) {
+        handle.exports.nb_wb_step = () => {
+          session.settled = settled;
+          return 0;
+        };
+        const [[id, callback]] = frames;
+        frames.delete(id);
+        callback(now);
+        assert.equal(dispatch(canvas, "keydown", { code: "Key" + key.toUpperCase(), key }), !inline);
+        assert.equal(calls.at(-1)[6], inline ? key : "");
+      }
+      stepAndType(16, 0, "a", signal);
+      stepAndType(32, 1, "b", false);
+    }, { signal, protocolVersions: [1, 1, 1, 1, version, 1], initialAx: axSnapshot({ version }) });
+  }
 }
 
 async function testWebHostNbaxV3Mirror() {
@@ -1670,7 +1718,11 @@ async function testWebHostStartupFailureCleanup() {
     [{ initResult: 4, debugStats: { 15: 1, 16: 1 } }, { message: "NBAX v3 roles used without nbax_v3 opt-in" }],
     [{ initResult: 4, debugStats: { 15: 1, 17: 1 } }, { message: "NBAX v4 roles used without nbax_v4 opt-in" }],
     [{ protocolVersions: [1, 1, 1, 1, 5, 1] }, /unsupported protocol 4$/],
+    [{ signal: true, protocolVersions: [5, 1, 1, 1, 5, 1] }, /unsupported protocol 0$/],
   ];
+  for (const version of [1, 2, 3, 4, 6]) {
+    failures.push([{ signal: true, protocolVersions: [1, 1, 1, 1, version, 1] }, /unsupported protocol 4$/]);
+  }
   for (const index of [0, 1, 2, 3, 5]) {
     for (const version of [2, 3, 4]) {
       const protocolVersions = [1, 1, 1, 1, 1, 1];
@@ -1798,6 +1850,7 @@ await testWebHostNbaxV2();
 await testWebHostNbaxV3Mirror();
 await testWebHostNbaxV3Actions();
 await testWebHostNbaxV4Mirror();
+await testWebHostSignalInput();
 await testAccessibilityV4LiveRegion();
 await testWebHostLegacyFocus();
 await testWebHostNbaxStepRefusal();

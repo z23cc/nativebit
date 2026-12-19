@@ -1,51 +1,143 @@
 ///|
-pub(all) enum Msg {
-  Increment
+let templates_json : String =
+  #|{"version":1,"contract_version":"counter@1","templates":[]}
+
+///|
+/// The counter: one Signal holds the count, and the view reads it where it is shown.
+pub struct Counter {
+  priv host : @runtime_abi.RuntimeHost
+  priv count : @signal.Signal[Int32]
 }
 
 ///|
-fn update(count : Int32, msg : Msg) -> Int32 {
-  match msg {
-    Increment => count + 1
-  }
+/// A host loaded with the counter. Each platform entry hands `host()` to its
+/// runner, which mounts the view on the first frame.
+pub fn Counter::load(platform~ : String) -> Counter raise {
+  let host = @runtime_abi.RuntimeHost::new(
+    @signal.SceneDriver::new(@signal.Graph::new()),
+    @runtime_abi.HostConfig::new(contract_version="counter@1", platform~),
+  )
+  let counter = { host, count: host.driver().root_scope().signal(0) }
+  let rc = host.load(counter, templates_json)
+  guard rc == 0 else { fail("counter: load failed with \{rc}") }
+  counter
 }
 
 ///|
-fn view(count : Int32) -> @element.Element[Msg] {
+pub fn Counter::host(self : Counter) -> @runtime_abi.RuntimeHost {
+  self.host
+}
+
+///|
+pub fn Counter::count(self : Counter) -> Int32 {
+  self.count.peek()
+}
+
+///|
+pub fn Counter::increment(self : Counter) -> Unit {
+  self.count.update(count => count + 1)
+}
+
+///|
+fn Counter::view(self : Counter, root : @signal.NodeHandle) -> Unit {
+  let driver = self.host.driver()
+  let scope = root.scope()
+  let scene = driver.scene()
   let mint = @nb.Color::rgb(116, 241, 203)
   let ink = @nb.Color::rgb(15, 39, 49)
-  @element.div()
-  .w(Pct(100.0))
-  .h(Pct(100.0))
-  .bg(@nb.Color::rgb(234, 244, 243))
-  .padding(12.0)
-  .child(
-    @element.div()
-    .w(Pct(100.0))
-    .h(Pct(100.0))
-    .align_items(Center)
-    .justify_content(Center)
-    .gap(8.0)
-    .radius(16.0)
-    .bg(ink)
-    .active_bg(@nb.Color::rgb(26, 69, 80))
-    .focusable()
-    .focus_outline(2.0, ink, offset_pt=3.0)
-    .ax(role=Button, label="Add one. Clicks: \{count}")
-    .on_click(Increment)
-    .child(@element.text("CLICKS", size_pt=13.0, color=mint))
-    .child(@element.text("\{count}", size_pt=84.0, color=mint))
-    .child(
-      @element.text(
-        "Click to add one",
-        size_pt=15.0,
-        color=@nb.Color::rgb(209, 229, 232),
-      ),
-    ),
+  let full = @engine.LayoutStyle::default()
+    .with_w(Pct(100.0))
+    .with_h(Pct(100.0))
+  let page = @signal.NodeHandle::box(
+    scope,
+    scene,
+    1UL,
+    layout={ ..full, pad_t: 12.0, pad_r: 12.0, pad_b: 12.0, pad_l: 12.0 },
+    paint={ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(234, 244, 243) },
   )
+  let button = @signal.NodeHandle::box(
+    scope,
+    scene,
+    2UL,
+    layout={ ..full, align_items: Center, justify_content: Center, gap: 8.0 },
+    paint={
+      ..@engine.PaintStyle::default(),
+      bg: ink,
+      radius: @nb.Corners::all(16.0),
+    },
+  )
+  button.bind_control_flags(() => @engine.ctrl_focusable)
+  button.bind_style_deltas(() => [
+    {
+      mask: @engine.StateMask::focus_visible(),
+      patch: @engine.patch().outline(2.0, ink, offset_pt=3.0),
+    },
+    {
+      mask: @engine.StateMask::active(),
+      patch: @engine.patch().bg(@nb.Color::rgb(26, 69, 80)),
+    },
+  ])
+  let line = (key, text, size, color) => {
+    let node = @signal.NodeHandle::text(
+      scope,
+      scene,
+      key,
+      text,
+      style={ font_size_pt: size, color, wrap: false },
+    )
+    button.append(node) |> ignore
+    driver.set_ax_hidden(node, true) |> ignore
+    node
+  }
+  line(3UL, "CLICKS", 13.0, mint) |> ignore
+  line(4UL, "", 84.0, mint).bind_text(() => "\{self.count.get()}")
+  line(5UL, "Click to add one", 15.0, @nb.Color::rgb(209, 229, 232)) |> ignore
+  page.append(button) |> ignore
+  root.append(page) |> ignore
+  let add = () => self.increment()
+  driver.on_action(button, add, keys=() => [
+    (@engine.chord_key(0U, @engine.vk_return), add),
+  ])
+  |> ignore
+  driver.set_ax_role(button, Some(Button)) |> ignore
+  scope.effect(() => {
+    driver.set_ax_label(button, "Add one. Clicks: \{self.count.get()}") |> ignore
+  })
 }
 
 ///|
-pub fn counter_app() -> @element.App[Int32, Msg] {
-  { update, view, on_host: _ => None, }
+impl @runtime_abi.BundlePort for Counter with fn load(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Counter with fn mount(self, _, _) {
+  guard self.host.driver().root() is Some(root) else { return -1 }
+  self.view(root)
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Counter with fn dispatch(_, _, _, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Counter with fn flush(_) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Counter with fn drain(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Counter with fn dispose(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Counter with fn close(_) {
+  0
 }

@@ -170,6 +170,24 @@ pub(all) suberror SignalRunError {
 }
 
 ///|
+#derive(Eq, Debug)
+pub(all) suberror WindowSizeError {
+  /// The requested logical content size `(width, height)` is not positive.
+  InvalidWindowSize(Int32, Int32)
+}
+
+///|
+/// Rejects a non-positive logical content size before a host creates any window resource.
+pub fn validate_window_size(
+  width : Int32,
+  height : Int32,
+) -> Unit raise WindowSizeError {
+  if width <= 0 || height <= 0 {
+    raise InvalidWindowSize(width, height)
+  }
+}
+
+///|
 /// Raise `MountFailed` once a `step` has seen the bundle fail to mount. A host loop calls it
 /// after each step so a failed app ends the run with its code instead of leaving an empty
 /// window open.

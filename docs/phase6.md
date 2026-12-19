@@ -136,7 +136,7 @@ python3 -B scripts/nativebit.py package "../Explorer" --target web --out-dir "..
 
 [生成工程的桌面适配器](../templates/explorer/desktop/session.mbt.in)为每次导入分配新票号，整批提交后才把文件加入最近列表。`WindowSource::new` 的可选 `active` 回调决定是否限制系统等待时间。等待下一次用户操作时返回 `false`，系统事件仍能唤醒窗口并调用消息源。后台任务若不主动唤醒宿主，应在等待结果期间返回 `true`。旧工程可继续使用原先的轮询策略。迁移时请重新生成工程，对照更新 `app/`、`desktop/` 和两个桌面入口，并重建宿主库。
 
-[脚手架](../scripts/nativebit.py)将 Explorer 初始化逻辑填入 [macOS](../templates/counter/macos/main.mbt.in) 和 [Windows](../templates/counter/windows/main.mbt.in) 共用的入口模板。生成后可查看项目的 `macos/main.mbt` 和 `windows/main.mbt`。入口用 `@desktop.start()` 创建 `Launch`，用 `defer launch.dispose()` 确保退出时释放后台任务。窗口空闲时保留消息源以便下一次选择，只有不再需要任何消息时才返回 `Finished`。
+[脚手架](../scripts/nativebit.py)将 Explorer 初始化逻辑填入 [macOS](../templates/elm/macos/main.mbt.in) 和 [Windows](../templates/elm/windows/main.mbt.in) 共用的入口模板。生成后可查看项目的 `macos/main.mbt` 和 `windows/main.mbt`。入口用 `@desktop.start()` 创建 `Launch`，用 `defer launch.dispose()` 确保退出时释放后台任务。窗口空闲时保留消息源以便下一次选择，只有不再需要任何消息时才返回 `Finished`。
 
 ## 本地构建记录
 

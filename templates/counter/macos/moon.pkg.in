@@ -2,8 +2,7 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/env",
   "@@NB_MODULE@@/app",
-  "z23cc/nativebit/element",
-  "z23cc/nativebit/platform/macos" @host,
+@@NB_MACOS_PROBE_IMPORTS@@  "z23cc/nativebit/platform/macos" @mac,
 }
 
 supported_targets = "-all+native"

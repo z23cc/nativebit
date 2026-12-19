@@ -92,13 +92,21 @@ pub impl SignalWindowPort for NativeWindow with fn publish_ax(self, bytes, rev) 
 ///|
 /// Opens one window and runs `host` in it until the window closes, then
 /// closes the host and releases the window. The bundle must already be
-/// loaded; it is mounted on the first step.
+/// loaded; it is mounted on the first step. With `--nb-snapshot` first on the
+/// command line it opens no window and writes the first frame as a PNG instead
+/// (see `parse_snapshot_args`).
 pub fn run_signal(
   host : @runtime_abi.RuntimeHost,
   title~ : String = "NativeBit",
   width~ : Int32 = 900,
   height~ : Int32 = 600,
 ) -> Unit raise {
+  @signal_host.validate_window_size(width, height)
+  @host.check_host_protocol(host_protocol_versions())
+  if parse_snapshot_args(@env.args()) is Some(req) {
+    run_signal_snapshot(host, req, width, height)
+    return
+  }
   let ctx = AppContext::new()
   defer ctx.destroy()
   // `SignalMacHost` publishes NBAX v5 packets and takes AX actions by their

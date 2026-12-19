@@ -1,25 +1,47 @@
 ///|
-test "counter increments once on a primary click" {
-  let app : @element.App[Int32, Msg] = counter_app()
-  let runtime = @element.Runtime::new(app, 0, 480.0, 320.0, 1.0)
+fn counter_button(
+  driver : @signal.SceneDriver,
+  rev : UInt32,
+) -> @host.DecodedNbaxNode raise {
+  let bytes = driver.encode_ax_packet_v5(rev).unwrap()
+  let packet = @host.decode_nbax_v5(bytes).unwrap()
+  for node in packet.nodes {
+    if node.role is Button {
+      assert_true((node.flags & @host.ax_node_flag_press) != 0U)
+      return node
+    }
+  }
+  fail("Counter has no accessible button")
+}
+
+///|
+test "counter increments once on primary release and once on AX press" {
+  let app = Counter::load(platform="headless")
+  let host = app.host()
+  assert_eq(host.mount(), 0)
+  let driver = host.driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let accept = fn(_packet) -> @engine.SubmitResult { Accepted }
-  assert_true(runtime.frame([], 1000UL, shaper, accept) is Some(Accepted))
-  assert_eq(runtime.state(), 0)
+  let frame = () => {
+    assert_true(host.dispatch_pending() >= 0)
+    host.flush(shaper, viewport_w=480.0, viewport_h=320.0)
+  }
+  assert_true(frame() is Frame(_, Some(Accepted)))
+  assert_eq(app.count(), 0)
+  assert_eq(counter_button(driver, 1U).label, "Add one. Clicks: 0")
 
-  let _ = runtime.frame(
-    [Pointer(1U, 2000UL, 1U, Down, Primary, 0U, 20.0, 20.0)],
-    2000UL,
-    shaper,
-    accept,
-  )
-  assert_eq(runtime.state(), 0)
+  driver.push_pointer(20.0, 20.0, Down, button=Primary)
+  frame() |> ignore
+  assert_eq(app.count(), 0)
 
-  let _ = runtime.frame(
-    [Pointer(1U, 3000UL, 1U, Up, Primary, 0U, 20.0, 20.0)],
-    3000UL,
-    shaper,
-    accept,
-  )
-  assert_eq(runtime.state(), 1)
+  driver.push_pointer(20.0, 20.0, Up, button=Primary)
+  assert_true(frame() is Frame(_, Some(Accepted)))
+  assert_eq(app.count(), 1)
+  let button = counter_button(driver, 2U)
+  assert_eq(button.label, "Add one. Clicks: 1")
+
+  assert_true(driver.push_ax_action_packed(1, button.packed_id))
+  assert_true(frame() is Frame(_, Some(Accepted)))
+  assert_eq(app.count(), 2)
+  assert_eq(counter_button(driver, 3U).label, "Add one. Clicks: 2")
+  assert_eq(host.close(), 0)
 }

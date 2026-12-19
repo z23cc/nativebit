@@ -87,6 +87,116 @@ fn save_png_new(target : OffscreenTarget, path : String) -> Unit raise {
 }
 
 ///|
+/// An offscreen target behind the Signal host loop: frames only, no IME, clipboard or AX client.
+priv struct SnapshotPort {
+  target : OffscreenTarget
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn submit(self, bytes) {
+  self.target.submit_packet(bytes)
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn sync_ime_model(
+  _,
+  _,
+  _,
+  _,
+  _,
+  _,
+  _,
+  _,
+  _,
+) {
+  ()
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn sync_ime_geometry(
+  _,
+  _,
+  _,
+  _,
+) {
+  ()
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn discard_ime(_, _) {
+  ()
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn write_clipboard(
+  _,
+  _,
+) {
+  ()
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn read_clipboard(_) {
+  ""
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn ax_active(_) {
+  false
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn ax_expire(_, _) {
+  false
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn publish_ax(_, _, _) {
+  false
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn now_ns(_) {
+  host_now_ns()
+}
+
+///|
+/// `run_signal`'s counterpart of `run_snapshot`: mounts `host` on an offscreen Metal target at
+/// scale 1, renders until a frame is accepted and writes it as a PNG. The image depends only on
+/// what the bundle builds on mount and the size.
+fn run_signal_snapshot(
+  host : @runtime_abi.RuntimeHost,
+  req : SnapshotRequest,
+  width : Int32,
+  height : Int32,
+) -> Unit raise {
+  let (w, h) = req.size.unwrap_or((width, height))
+  @signal_host.validate_window_size(w, h)
+  let ctx = AppContext::new()
+  defer ctx.destroy()
+  @host.check_nbax_v5(ctx.shell_caps())
+  let target = OffscreenTarget::new(ctx, w, h)
+  defer target.destroy()
+  let shaper = MacosTextShaper::new(ctx)
+  host.driver().set_primary_mod(ctx.primary_mod())
+  let sig = SignalMacHost::new(
+    host,
+    SnapshotPort::{ target, },
+    width_pt=Float::from_int(w),
+    height_pt=Float::from_int(h),
+  )
+  defer host.close() |> ignore
+  let mut accepted = false
+  for _i = 0; _i < snapshot_max_frames && !accepted; _i = _i + 1 {
+    accepted = sig.step(shaper) == 0
+    sig.check_mount()
+  }
+  guard accepted else { raise NotAccepted(snapshot_max_frames) }
+  save_png_new(target, req.path)
+  println("NATIVEBIT_SNAPSHOT_OK path=\{req.path} size=\{w}x\{h}")
+}
+
+///|
 /// Maximum initial frames tried before the snapshot gives up.
 let snapshot_max_frames : Int32 = 16
 

@@ -1,0 +1,350 @@
+///|
+fn host_monotonic_ms() -> Double = "host" "monotonic_ms"
+
+///|
+/// A pure-Signal app behind the `nb_wb_*` entry ABI the Elm `@web.WebDriver`
+/// serves (`platform/web/WEB_ABI.md` §3): every method takes the arguments
+/// `nb_web_host.mjs` passes to the matching export, so one page host drives
+/// both. An entry built on it also exports `nb_wb_input_settled`, which is how
+/// the page tells it from an Elm entry before instantiating it. It negotiates
+/// NBAX v5 and publishes the accepted tree on every accepted frame.
+pub struct SignalWebEntry[A] {
+  priv host_of : (A) -> @runtime_abi.RuntimeHost
+  priv mut app : A?
+  priv mut web : SignalWebDriver?
+  priv mut in_init : Bool
+  priv mut ax_rev : UInt32
+  priv mut ax_bytes : Int32
+}
+
+///|
+/// `host` names the `RuntimeHost` of an app `init` loads.
+pub fn[A] SignalWebEntry::new(
+  host : (A) -> @runtime_abi.RuntimeHost,
+) -> SignalWebEntry[A] {
+  {
+    host_of: host,
+    app: None,
+    web: None,
+    in_init: false,
+    ax_rev: 0U,
+    ax_bytes: 0,
+  }
+}
+
+///|
+/// The app of the current session, `None` before `init` and after `dispose`.
+pub fn[A] SignalWebEntry::app(self : SignalWebEntry[A]) -> A? {
+  self.app
+}
+
+///|
+fn[A] SignalWebEntry::busy(self : SignalWebEntry[A]) -> Bool {
+  self.in_init || (self.web is Some(web) && web.in_step)
+}
+
+///|
+/// The Elm entry's versions, except NBAX (index 4), which is v5.
+pub fn[A] SignalWebEntry::protocol_version(
+  self : SignalWebEntry[A],
+  index : Int32,
+) -> Int32 {
+  ignore(self)
+  if index == 4 {
+    @host.nbax_version_v5.to_int()
+  } else {
+    @web.protocol_version(index)
+  }
+}
+
+///|
+/// Loads a fresh app, mounts it and submits its first frame, replacing any
+/// previous session. Returns the first frame's submit code (`0` Accepted),
+/// `4` without touching the current session when `shell_caps` lack the NBAX
+/// v2–v5 chain, `-1` when re-entered, `-5` when `load` raises and the mount's
+/// error code when the bundle does not mount.
+pub fn[A] SignalWebEntry::init(
+  self : SignalWebEntry[A],
+  vw : Float,
+  vh : Float,
+  dpr : Float,
+  primary_mod : Int32,
+  shell_caps : Int32,
+  load : () -> A raise,
+) -> Int32 {
+  let refused = self.check_init(shell_caps)
+  guard refused == 0 else { return refused }
+  self.in_init = true
+  self.release()
+  let app = load() catch {
+    _ => {
+      self.in_init = false
+      return -5
+    }
+  }
+  let web = SignalWebDriver::new((self.host_of)(app), ax_encoder=d => {
+    self.encode_ax(d)
+  })
+  web.set_primary_mod(primary_mod.reinterpret_as_uint())
+  let host = web.host()
+  if host.state() is Loaded {
+    let rc = host.mount()
+    if rc != 0 {
+      host.close() |> ignore
+      self.in_init = false
+      return rc
+    }
+  }
+  self.app = Some(app)
+  self.web = Some(web)
+  self.in_init = false
+  let rc = web.step(vw, vh, dpr)
+  if rc < 0 {
+    rc
+  } else {
+    web.last_submit
+  }
+}
+
+///|
+/// What `init` answers before it touches the session: `0` to go on, `-1`
+/// when re-entered, `4` when `shell_caps` lack the NBAX v2–v5 chain.
+fn[A] SignalWebEntry::check_init(
+  self : SignalWebEntry[A],
+  shell_caps : Int32,
+) -> Int32 {
+  guard !self.busy() else { return -1 }
+  @host.check_nbax_v5(shell_caps.reinterpret_as_uint()) catch {
+    _ => return 4
+  }
+  0
+}
+
+///|
+fn[A] SignalWebEntry::encode_ax(
+  self : SignalWebEntry[A],
+  driver : @signal.SceneDriver,
+) -> @host.AxEncodedPacket? {
+  guard driver.encode_ax_publish_packet_v5(self.ax_rev + 1U) is Some(packet) else {
+    return None
+  }
+  // The page takes every packet it is handed: its ids are the ones an AX
+  // request may name from now on.
+  driver.ax_published()
+  self.ax_rev = packet.rev
+  self.ax_bytes = packet.bytes.length()
+  Some(packet)
+}
+
+///|
+fn[A] SignalWebEntry::release(self : SignalWebEntry[A]) -> Unit {
+  if self.web is Some(web) {
+    web.dispose() |> ignore
+  }
+  self.web = None
+  self.app = None
+  self.ax_rev = 0U
+  self.ax_bytes = 0
+}
+
+///|
+pub fn[A] SignalWebEntry::sync_input(
+  self : SignalWebEntry[A],
+  now_ms : Double,
+) -> Int32 {
+  ignore(now_ms)
+  match self.web {
+    Some(web) => web.sync_input()
+    None => 0
+  }
+}
+
+///|
+/// One frame step: `-1` when re-entered, a negative ABI code when the bundle
+/// refuses it, otherwise `1` while another frame is owed and `0` when idle.
+pub fn[A] SignalWebEntry::step(
+  self : SignalWebEntry[A],
+  now_ms : Double,
+  vw : Float,
+  vh : Float,
+  dpr : Float,
+) -> Int32 {
+  guard !self.in_init else { return -1 }
+  guard self.web is Some(web) else { return 0 }
+  if !web.in_step {
+    web.driver().set_frame_time_ns(@web.frame_time(now_ms))
+  }
+  web.step(vw, vh, dpr)
+}
+
+///|
+pub fn[A] SignalWebEntry::needs_frame(self : SignalWebEntry[A]) -> Int32 {
+  match self.web {
+    Some(web) => web.needs_frame().to_int()
+    None => 0
+  }
+}
+
+///|
+/// `1` once the last frame settled, so the page may drop focus it deferred;
+/// `0` while a `Retry` holds it in flight.
+pub fn[A] SignalWebEntry::input_settled(self : SignalWebEntry[A]) -> Int32 {
+  match self.web {
+    Some(web) => (!(web.driver().phase() is InFlight)).to_int()
+    None => 1
+  }
+}
+
+///|
+/// Closes the session. `-1` from inside a step; repeated calls are no-ops.
+pub fn[A] SignalWebEntry::dispose(self : SignalWebEntry[A]) -> Int32 {
+  guard !self.busy() else { return -1 }
+  self.release()
+  0
+}
+
+///|
+pub fn[A] SignalWebEntry::push_pointer(
+  self : SignalWebEntry[A],
+  x : Float,
+  y : Float,
+  phase : Int32,
+  button : Int32,
+  mods : Int32,
+  seq : Int32,
+) -> Unit {
+  ignore((mods, seq))
+  if self.web is Some(web) {
+    web.push_pointer(x, y, phase, button)
+  }
+}
+
+///|
+pub fn[A] SignalWebEntry::push_scroll(
+  self : SignalWebEntry[A],
+  x : Float,
+  y : Float,
+  dx : Float,
+  dy : Float,
+  precise : Int32,
+  phase : Int32,
+  momentum : Int32,
+  mods : Int32,
+) -> Unit {
+  ignore(mods)
+  if self.web is Some(web) {
+    web.push_scroll(x, y, dx, dy, precise, phase, momentum, host_monotonic_ms())
+  }
+}
+
+///|
+/// Returns the tier that took the key (see `SignalWebDriver::push_key`).
+pub fn[A] SignalWebEntry::push_key(
+  self : SignalWebEntry[A],
+  vk : Int32,
+  mods : Int32,
+  phase : Int32,
+  composing : Int32,
+  unmod_text : String,
+  insert_text : String,
+) -> Int32 {
+  match self.web {
+    Some(web) =>
+      web.push_key(vk, mods, phase, composing, unmod_text, insert_text)
+    None => 7
+  }
+}
+
+///|
+pub fn[A] SignalWebEntry::push_ime_marked(
+  self : SignalWebEntry[A],
+  text : String,
+  sel_start : Int32,
+  sel_len : Int32,
+  clause_start : Int32,
+  clause_len : Int32,
+  clause_style : Int32,
+) -> Unit {
+  if self.web is Some(web) {
+    web.push_ime_marked(
+      text, sel_start, sel_len, clause_start, clause_len, clause_style,
+    )
+  }
+}
+
+///|
+pub fn[A] SignalWebEntry::push_ime_commit(
+  self : SignalWebEntry[A],
+  text : String,
+) -> Unit {
+  if self.web is Some(web) {
+    web.push_ime_commit(text)
+  }
+}
+
+///|
+pub fn[A] SignalWebEntry::push_ime_unmark(self : SignalWebEntry[A]) -> Unit {
+  if self.web is Some(web) {
+    web.push_ime_unmark()
+  }
+}
+
+///|
+pub fn[A] SignalWebEntry::push_paste(
+  self : SignalWebEntry[A],
+  text : String,
+) -> Unit {
+  if self.web is Some(web) {
+    web.push_paste(text)
+  }
+}
+
+///|
+/// An AX request on the node an NBAX v5 packet names `(id_hi << 32) | id_lo`.
+/// The packet revision is not needed: a stale generation names no node.
+pub fn[A] SignalWebEntry::push_ax_action(
+  self : SignalWebEntry[A],
+  action_kind : Int32,
+  ax_rev : Int32,
+  id_lo : Int32,
+  id_hi : Int32,
+  value : String,
+) -> Unit {
+  ignore(ax_rev)
+  guard self.web is Some(web) else { return }
+  let packed = (id_hi.reinterpret_as_uint().to_uint64() << 32) |
+    id_lo.reinterpret_as_uint().to_uint64()
+  web.driver().push_ax_action_packed(action_kind, packed, value~) |> ignore
+}
+
+///|
+pub fn[A] SignalWebEntry::font_ready(self : SignalWebEntry[A]) -> Unit {
+  if self.web is Some(web) {
+    web.font_ready()
+  }
+}
+
+///|
+/// The kinds of `nb_wb_debug_stat` an Elm entry reports, where Signal has
+/// them: `0` accepted frames, `1` font epoch, `2` IME discards, `3` AX
+/// revision, `11` AX packet bytes, `12` IME session, `18` live scene nodes,
+/// `19` layout passes, `21`/`22` computed/reused layout nodes and `23` (`1`)
+/// that the layout counters are available. Other kinds read `0`.
+pub fn[A] SignalWebEntry::stat(self : SignalWebEntry[A], kind : Int32) -> Int32 {
+  guard self.web is Some(web) else { return 0 }
+  let scene = web.driver().scene()
+  match kind {
+    0 => web.stat(0)
+    1 => web.stat(1)
+    2 => web.stat(2)
+    3 => self.ax_rev.reinterpret_as_int()
+    11 => self.ax_bytes
+    12 => web.driver().ime_session().reinterpret_as_int()
+    18 => scene.live_node_count()
+    19 => scene.layout_count()
+    21 => scene.layout_work().0.to_int()
+    22 => scene.layout_work().1.to_int()
+    23 => 1
+    _ => 0
+  }
+}

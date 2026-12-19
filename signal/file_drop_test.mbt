@@ -125,7 +125,7 @@ test "a nested drop waits for the callback and sees its settled writes" {
 }
 
 ///|
-test "cancel_file_dialogs releases every request and ignores late completions" {
+test "closing the window releases every request and ignores late completions" {
   let (d, _) = layered()
   let owner = d.root_scope().child()
   let port = @host.DeterministicDialogPort::new()
@@ -141,7 +141,8 @@ test "cancel_file_dialogs releases every request and ignores late completions" {
     assert_true(port.is_pending(id))
     ids.push(id)
   }
-  d.cancel_file_dialogs()
+  assert_true(d.bind_window(1U))
+  assert_true(d.close_window(d.window_serial()))
   assert_false(owner.is_disposed())
   assert_eq(owner.child_count(), 0)
   for id in ids {

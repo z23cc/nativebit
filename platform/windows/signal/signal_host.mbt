@@ -211,7 +211,12 @@ pub fn run_signal(
   let shaper = @win.WinTextShaper::for_window(ctx, win)
   // Keymaps resolve `Mod` when they are bound, so this precedes the mount.
   host.driver().set_primary_mod(ctx.primary_mod())
-  host.driver().set_dialog_port(SignalDialogPort::{ ctx, win, }) |> ignore
+  // One window per driver: an open one is refused before this one shows (rule K).
+  guard host
+    .driver()
+    .bind_window(win.window_id(), dialogs=SignalDialogPort::{ ctx, win, }) else {
+    raise @signal_host.DriverInUse
+  }
   win.show()
   let port = SignalWinWindow::new(win)
   let sig = match read_metrics(win) {

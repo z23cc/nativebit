@@ -18,6 +18,10 @@ pub(all) suberror SignalRunError {
   MountFailed(Int32)
 }
 
+pub(all) suberror WindowBindError {
+  DriverInUse
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) suberror WindowSizeError {
   InvalidWindowSize(Int32, Int32)

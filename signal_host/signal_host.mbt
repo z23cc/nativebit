@@ -104,6 +104,8 @@ pub struct SignalHost {
   priv mut ax_refusals : Int32
   /// What the window was last told about file drops.
   priv mut file_drop : Bool
+  /// The driver's window session this host opened (`SceneDriver::attach_window`).
+  priv files : UInt64
 }
 
 ///|
@@ -128,7 +130,12 @@ pub fn SignalHost::new(
   keys~ : @signal.KeySource = Window,
 ) -> SignalHost {
   host.driver().set_clipboard_reader(Some(() => window.read_clipboard()))
-  host.driver().set_window_id(window.window_id())
+  // The window's file events live in its own session (rule K). A driver drives one window at
+  // a time: `bind_window` before the window shows reports a second one as an error.
+  let files = match host.driver().attach_window(window.window_id()) {
+    Some(serial) => serial
+    None => abort("SignalHost: the driver already drives another open window")
+  }
   host
   .driver()
   .set_clipboard_writer(Some((text, done) => window.request_copy(text, done)))
@@ -161,6 +168,7 @@ pub fn SignalHost::new(
     ax_publishes: 0,
     ax_refusals: 0,
     file_drop: false,
+    files,
   }
 }
 
@@ -185,6 +193,12 @@ pub fn SignalHost::exit_requested(self : SignalHost) -> Bool {
 pub(all) suberror SignalRunError {
   /// The bundle's `mount` failed with this code; the window has nothing to draw.
   MountFailed(Int32)
+}
+
+///|
+/// A host refused to open a window for a driver that still drives another open window.
+pub(all) suberror WindowBindError {
+  DriverInUse
 }
 
 ///|
@@ -352,12 +366,13 @@ pub fn SignalHost::process(
           self.quit_token = token
           self.exit_requested = true
         }
-      Command(DialogCompleted(id, result)) => {
+      Command(DialogCompleted(id, result)) if self.files_open() => {
         self.refused = false
         d.push_dialog_completed(id, result) |> ignore
       }
       Command(FilesDropped(wid, _, _, paths)) if wid != 0U &&
-        wid == self.window.window_id() => {
+        wid == self.window.window_id() &&
+        self.files_open() => {
         self.refused = false
         d.push_files_dropped(paths) |> ignore
       }
@@ -385,7 +400,9 @@ pub fn SignalHost::process(
 ///|
 /// The window takes drops exactly while the app has a live `on_files_dropped`.
 fn SignalHost::sync_file_drop(self : SignalHost) -> Unit {
-  let want = !self.exit_requested && self.host.driver().accepts_file_drops()
+  let want = !self.exit_requested &&
+    self.files_open() &&
+    self.host.driver().accepts_file_drops()
   if want != self.file_drop {
     self.file_drop = want
     self.window.set_file_drop(want)
@@ -393,13 +410,21 @@ fn SignalHost::sync_file_drop(self : SignalHost) -> Unit {
 }
 
 ///|
-/// Ends the run: cancels any open file dialog, stops taking drops and closes the host. Call
-/// it while the window and its context are still alive.
+/// Ends the run: stops taking drops, closes the window's file session (no file event reaches
+/// the app from it any more, pending dialogs are cancelled and the port is released), then
+/// closes the host. Call it while the window and its context are still alive; the driver may
+/// then drive a new window.
 pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   self.exit_requested = true
-  self.host.driver().cancel_file_dialogs()
   self.sync_file_drop()
+  self.host.driver().close_window(self.files) |> ignore
   self.host.close()
+}
+
+///|
+/// Whether this host's window session is still the driver's open one.
+fn SignalHost::files_open(self : SignalHost) -> Bool {
+  self.host.driver().window_serial() == self.files
 }
 
 ///|

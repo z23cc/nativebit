@@ -182,11 +182,10 @@ pub struct SceneDriver {
   /// The layer stack's hooks, installed by `mount_layered_root` (`layer_stack.mbt`).
   priv mut layers : &LayerHooks?
   priv mut layer_ctl : LayerCtl?
-  priv mut dialogs : FileDialogs?
-  /// The host window this driver draws into, `0` without one (`file_dialog.mbt`).
-  priv mut window_id : UInt32
-  /// File drop registrations, oldest first; the newest live one takes a drop.
-  priv drops : Array[DropTarget]
+  /// The current window's file events (`file_dialog.mbt`, rule K).
+  priv mut files : FileSession
+  /// The serial of the last window session.
+  priv mut file_serial : UInt64
   /// The host frame clock in nanoseconds; frame tasks read it in milliseconds.
   priv mut frame_ns : UInt64
   priv mut occluded : Bool
@@ -277,9 +276,8 @@ pub fn SceneDriver::new(
     submit_replay: false,
     layers: None,
     layer_ctl: None,
-    dialogs: None,
-    window_id: 0U,
-    drops: [],
+    files: FileSession::new(0UL),
+    file_serial: 0UL,
     frame_ns: 0UL,
     occluded: false,
     halted: false,

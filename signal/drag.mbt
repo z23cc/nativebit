@@ -19,6 +19,8 @@ pub(all) struct DragEvent {
 /// session itself is the driver's pointer session (rule F1); the hook keeps the handlers.
 priv struct DragHook {
   handlers : Map[UInt64, (DragEvent) -> Unit]
+  /// What else a node's session needs to go on, when its binder says.
+  guards : Map[UInt64, () -> Bool]
   /// The drag node a press at the point would start a session on, if it may take one now.
   start : (Float, Float, UInt64, UInt32) -> DragSession?
   /// Runs the node's handler, through `invoke_app`, if it is still bound.
@@ -47,6 +49,7 @@ fn DragSession::event(
 ///|
 fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
   let handlers : Map[UInt64, (DragEvent) -> Unit] = Map([])
+  let guards : Map[UInt64, () -> Bool] = Map([])
   let hit_node = (x : Float, y : Float) => {
     let top = self.scene.hit_test_accepted(x, y, require_action=false)
     guard top.is_present() else { return @engine.StableId::invalid() }
@@ -67,6 +70,7 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
   }
   {
     handlers,
+    guards,
     start: (x, y, ns, mods) => {
       let id = hit_node(x, y)
       guard id.is_present() &&
@@ -101,7 +105,14 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
         self.invoke_app(() => h(ev))
       }
     },
-    bound: id => handlers.contains(pack_id(id)),
+    bound: id => {
+      let k = pack_id(id)
+      handlers.contains(k) &&
+      (match guards.get(k) {
+        Some(ok) => ok()
+        None => true
+      })
+    },
     cancels: ev => {
       (ev.key_code == @engine.vk_escape && ev.mods == 0U) ||
       (ev.chars == "." && ev.mods == self.primary_mod)
@@ -143,6 +154,7 @@ pub fn SceneDriver::on_drag(
     .scope()
     .on_cleanup(() => {
       hook.handlers.remove(key)
+      hook.guards.remove(key)
       // The session on this node ends with it; the owner is gone, so nothing hears it.
       if self.pointer is Some({ drag: Some(ds), .. }) && pack_id(ds.id) == key {
         self.pointer = None
@@ -152,6 +164,19 @@ pub fn SceneDriver::on_drag(
   hook.handlers[key] = handler
   self.publish_hook().publish_rect(node)
   true
+}
+
+///|
+/// Makes a session on the drag node `node` also need `ok()`: the settle that
+/// finds it false, or the next `Move` or `Up`, ends it with `Cancel` (rule F3).
+fn SceneDriver::guard_drag(
+  self : SceneDriver,
+  node : NodeHandle,
+  ok : () -> Bool,
+) -> Unit {
+  if self.drag_hook is Some(h) && h.handlers.contains(pack_id(node.id())) {
+    h.guards[pack_id(node.id())] = ok
+  }
 }
 
 ///|

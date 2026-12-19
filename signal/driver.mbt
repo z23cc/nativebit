@@ -136,6 +136,8 @@ pub struct SceneDriver {
   priv mut drag_hook : DragHook?
   /// Code editing, installed by `mount_code_field` (`code_field.mbt`).
   priv mut code : CodeHook?
+  /// Pointer presses of any button so far; a click run counts only adjacent ones.
+  priv mut presses : UInt32
   priv mut context_hook : ContextHook?
   /// The control whose click handler is running: a layer it opens restores focus to it.
   priv mut opener : @engine.StableId
@@ -249,6 +251,7 @@ pub fn SceneDriver::new(
     outbox: [],
     drag_hook: None,
     code: None,
+    presses: 0U,
     context_hook: None,
     opener: @engine.StableId::invalid(),
     focus_hook: None,
@@ -635,9 +638,6 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
     self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
     self.run_layout(shaper)
   }
-  if self.code is Some(h) {
-    (h.stage)()
-  }
   // `settle_focus_scopes` walks the whole tree for the innermost active trap on
   // every call, so a frame that changed no structure, no focus scope and no hit
   // field has nothing for it to find. `dirty_hit` is the honest trigger:
@@ -659,6 +659,9 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
       self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
       self.run_layout(shaper)
     }
+  }
+  if self.code is Some(h) {
+    (h.stage)(shaper as &@engine.TextLayoutPort)
   }
   let next_overlay = self.focused_overlay_edit()
   // Like Elm's edit generation, preserve reveal on a batch of edits that

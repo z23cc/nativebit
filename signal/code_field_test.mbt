@@ -13,7 +13,8 @@ fn code_fx(
   tab_inserts~ : Bool = true,
   line_numbers~ : Bool = false,
   filter~ : @signal.InputFilterSpec = {
-    ..@signal.InputFilterSpec::default(),
+    allow: Any,
+    drop_rejected: true,
     max_utf16_len: 1_000_000,
   },
   on_op? : (@signal.SceneDriver, @signal.TextBuffer, @engine.EditOp) -> Unit,
@@ -45,7 +46,7 @@ fn code_fx(
       buffer,
       layout=@engine.LayoutStyle::default().with_w(Pt(360.0)).with_h(Pt(80.0)),
       line_numbers?=if line_numbers {
-        Some(@nb.Color::rgb(120, 120, 120))
+        Some(() => @nb.Color::rgb(120, 120, 120))
       } else {
         None
       },
@@ -100,7 +101,7 @@ test "code field tab indents, shift tab dedents and ctrl tab leaves" {
       focus: 0,
     }),
   )
-  assert_eq(fx.driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L3)
+  assert_eq(fx.driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L1)
   assert_eq(fx.buffer.text(), "\tHello World")
   assert_eq(fx.ops.length(), 1)
   assert_eq(fx.ops[0].kind, Insert)
@@ -108,7 +109,7 @@ test "code field tab indents, shift tab dedents and ctrl tab leaves" {
     fx.driver.push_key(
       @signal.KeyInput::key(@engine.vk_tab, mods=@engine.mod_shift),
     ),
-    L3,
+    L1,
   )
   assert_eq(fx.buffer.text(), "Hello World")
   assert_eq(fx.ops[1].kind, Delete)
@@ -414,4 +415,277 @@ test "an untimed press cannot start a double click" {
     fx.frame()
     assert_eq(fx.buffer.selected_text(), "")
   }
+}
+
+///|
+test "a code field's discarded composition puts back the source it replaced" {
+  // Hidden: the composition is discarded, and the selection it replaced returns.
+  let fx = code_fx("Hello World")
+  fx.select_world()
+  assert_true(fx.driver.push_ime_marked("n", session=fx.driver.ime_session()))
+  fx.frame()
+  assert_eq(fx.driver.committed_source(fx.buffer), "Hello World")
+  assert_true(fx.driver.set_hidden(fx.field, true))
+  fx.frame()
+  assert_eq(fx.buffer.state().text, "Hello World")
+  assert_eq(fx.buffer.selection(), (6, 11))
+  assert_false(fx.buffer.is_composing())
+  assert_true(fx.ops.is_empty())
+  // Disposed: the same, after the field is gone.
+  let fx = code_fx("Hello World")
+  fx.select_world()
+  assert_true(fx.driver.push_ime_marked("n", session=fx.driver.ime_session()))
+  fx.frame()
+  fx.field.scope().dispose()
+  fx.frame()
+  assert_eq(fx.buffer.state().text, "Hello World")
+  assert_true(fx.driver.take_actions().iter().any(a => a is DiscardIme(_)))
+  assert_true(fx.ops.is_empty())
+}
+
+///|
+test "a code field records an edit before the effects it wakes" {
+  // An effect that moves focus while the field composes commits the composition once.
+  let fx = code_fx("Hello World")
+  let sibling = fx.sibling()
+  fx.select_world()
+  fx.driver
+  .root_scope()
+  .effect(() => {
+    ignore(fx.buffer.display())
+    if fx.buffer.is_composing() {
+      ignore(fx.driver.focus_id(sibling.id()))
+    }
+  })
+  ignore(fx.driver.push_ime_marked("ni", session=fx.driver.ime_session()))
+  fx.frame()
+  assert_eq(fx.driver.scene().focused_id(), sibling.id())
+  assert_eq(fx.buffer.text(), "Hello ni")
+  assert_eq(fx.ops.map(op => (op.kind, op.removed, op.inserted)), [
+    (ImeCommit, "World", "ni"),
+  ])
+}
+
+///|
+test "two code fields on one buffer each hear their own edits" {
+  let fx = code_fx("hello")
+  let root = fx.driver.root().unwrap()
+  let ops = []
+  let (_, second) = fx.driver
+    .mount_code_field(
+      root.scope(),
+      root,
+      55UL,
+      fx.buffer,
+      layout=field_layout(),
+      on_edit_op=op => ops.push(op),
+    )
+    .unwrap()
+  fx.frame()
+  assert_true(fx.driver.focus_id(second.id()))
+  ignore(fx.driver.push_key(@signal.KeyInput::text("!")))
+  assert_eq(fx.ops.length(), 0)
+  assert_eq(ops.length(), 1)
+}
+
+///|
+test "code field ops keep the real edit range so repeated characters coalesce" {
+  let fx = code_fx("abc")
+  fx.frame()
+  assert_true(fx.driver.focus_id(fx.field.id()))
+  assert_true(
+    fx.driver.set_edit_state(fx.buffer, {
+      ..fx.buffer.state(),
+      anchor: 0,
+      focus: 0,
+    }),
+  )
+  ignore(fx.driver.push_key(@signal.KeyInput::text("a")))
+  ignore(fx.driver.push_key(@signal.KeyInput::text("b")))
+  assert_eq(fx.ops.map(op => (op.start_u16, op.inserted)), [(0, "a"), (1, "b")])
+  let history = @engine.EditHistory::empty().push(fx.ops[0]).push(fx.ops[1])
+  assert_eq(history.undo(fx.buffer.state()).0.text, "abc")
+  // A backspace and a forward delete in repeated text delete where the caret is.
+  ignore(
+    fx.driver.push_key(@signal.KeyInput::selector(@engine.sel_delete_backward)),
+  )
+  assert_eq(
+    (fx.ops[2].kind, fx.ops[2].start_u16, fx.ops[2].removed),
+    (Delete, 1, "b"),
+  )
+}
+
+///|
+test "code field indentation obeys the field's character policy and length" {
+  let fx = code_fx("123", filter={
+    allow: AsciiDigits,
+    max_utf16_len: 3,
+    drop_rejected: true,
+  })
+  fx.frame()
+  ignore(fx.driver.push_key(@signal.KeyInput::key(@engine.vk_tab)))
+  assert_eq(fx.driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L1)
+  assert_eq(fx.buffer.text(), "123")
+  assert_true(fx.ops.is_empty())
+  let fx = code_fx("ab", filter={
+    allow: Any,
+    max_utf16_len: 2,
+    drop_rejected: true,
+  })
+  fx.frame()
+  ignore(fx.driver.push_key(@signal.KeyInput::key(@engine.vk_tab)))
+  ignore(fx.driver.push_key(@signal.KeyInput::key(@engine.vk_tab)))
+  assert_eq(fx.buffer.text(), "ab")
+}
+
+///|
+test "code field Tab follows the insertTab and insertBacktab selectors" {
+  // The selector alone indents.
+  let fx = code_fx("hello")
+  fx.sibling() |> ignore
+  fx.frame()
+  ignore(fx.driver.push_key(@signal.KeyInput::key(@engine.vk_tab)))
+  assert_eq(
+    fx.driver.push_key(@signal.KeyInput::selector(@engine.sel_insert_tab)),
+    L1,
+  )
+  assert_eq(fx.driver.scene().focused_id(), fx.field.id())
+  assert_eq(fx.buffer.text(), "hello\t")
+  // Tab whose selector is insertBacktab dedents, Shift or not.
+  let fx = code_fx("  hello")
+  let sibling = fx.sibling()
+  fx.frame()
+  ignore(fx.driver.push_key(@signal.KeyInput::key(@engine.vk_tab)))
+  fx.driver.push_host_key(
+    Window,
+    @engine.vk_tab,
+    0U,
+    session=fx.driver.ime_session(),
+    interps=[Selector(@engine.sel_insert_backtab)],
+  )
+  assert_eq(fx.buffer.text(), "hello")
+  assert_eq(fx.ops.map(op => op.kind), [Delete])
+  // Ctrl+Tab and Ctrl+Shift+Tab leave the field even as insertTab.
+  fx.driver.push_host_key(
+    Window,
+    @engine.vk_tab,
+    @engine.mod_ctrl,
+    session=fx.driver.ime_session(),
+    interps=[Selector(@engine.sel_insert_tab)],
+  )
+  assert_eq(fx.driver.scene().focused_id(), sibling.id())
+  assert_eq(fx.buffer.text(), "hello")
+  let fx = code_fx("a")
+  let other = fx.sibling()
+  fx.frame()
+  assert_true(fx.driver.focus_id(fx.field.id()))
+  fx.driver.push_host_key(
+    Window,
+    @engine.vk_tab,
+    @engine.mod_ctrl | @engine.mod_shift,
+    session=fx.driver.ime_session(),
+    chars="\t",
+  )
+  assert_eq(fx.driver.scene().focused_id(), other.id())
+  assert_eq(fx.buffer.text(), "a")
+  assert_true(fx.ops.is_empty())
+}
+
+///|
+test "a cancel, another button or a press elsewhere breaks a click run" {
+  let fx = code_fx("hello world")
+  fx.frame()
+  let r = fx.driver.scene().abs_rect(fx.field.id()).unwrap()
+  fx.driver.push_pointer(r.x + 12.0, r.y + 4.0, Down, now_ns=100UL, seq_id=1U)
+  fx.driver.push_pointer(r.x + 12.0, r.y + 4.0, Cancel, now_ns=200UL, seq_id=1U)
+  fx.driver.push_pointer(r.x + 12.0, r.y + 4.0, Down, now_ns=300UL, seq_id=2U)
+  fx.driver.push_pointer(r.x + 12.0, r.y + 4.0, Up, now_ns=400UL, seq_id=2U)
+  assert_eq(fx.buffer.selected_text(), "")
+  for elsewhere in [true, false] {
+    let fx = code_fx("hello world")
+    fx.frame()
+    let r = fx.driver.scene().abs_rect(fx.field.id()).unwrap()
+    let d = fx.driver
+    let click = (t : UInt64) => {
+      d.push_pointer(r.x + 12.0, r.y + 4.0, Down, now_ns=t)
+      d.push_pointer(r.x + 12.0, r.y + 4.0, Up, now_ns=t + 1UL)
+    }
+    click(100UL)
+    if elsewhere {
+      d.push_pointer(390.0, 180.0, Down, now_ns=200UL)
+      d.push_pointer(390.0, 180.0, Up, now_ns=201UL)
+    } else {
+      d.push_pointer(
+        r.x + 12.0,
+        r.y + 4.0,
+        Down,
+        button=Secondary,
+        now_ns=200UL,
+      )
+      d.push_pointer(r.x + 12.0, r.y + 4.0, Up, button=Secondary, now_ns=201UL)
+    }
+    click(300UL)
+    assert_eq(fx.buffer.selected_text(), "")
+    // Without one in between, the same two clicks select the word.
+    click(400UL)
+    assert_eq(fx.buffer.selected_text(), "hello")
+  }
+}
+
+///|
+test "a code field's selection drag ends when focus or input leaves it" {
+  // Focus moved away.
+  let fx = code_fx("hello world")
+  let sibling = fx.sibling()
+  fx.frame()
+  let r = fx.driver.scene().abs_rect(fx.field.id()).unwrap()
+  fx.driver.push_pointer(r.x + 1.0, r.y + 4.0, Down, seq_id=1U)
+  assert_true(fx.driver.dragging())
+  ignore(fx.driver.focus_id(sibling.id()))
+  fx.frame()
+  assert_false(fx.driver.dragging())
+  ignore(fx.driver.focus_id(fx.field.id()))
+  fx.frame()
+  fx.driver.push_pointer(r.x + 70.0, r.y + 4.0, Up, seq_id=1U)
+  assert_eq(fx.buffer.selected_text(), "")
+  // The field disabled.
+  let fx = code_fx("hello world")
+  fx.frame()
+  let r = fx.driver.scene().abs_rect(fx.field.id()).unwrap()
+  fx.driver.push_pointer(r.x + 1.0, r.y + 4.0, Down, seq_id=1U)
+  let s = fx.driver.scene()
+  ignore(
+    s.set_control_flags(
+      fx.field.id(),
+      s.control_flags_of(fx.field.id()) | @engine.ctrl_disabled,
+    ),
+  )
+  fx.driver.push_pointer(r.x + 70.0, r.y + 4.0, Move, seq_id=1U)
+  assert_false(fx.driver.dragging())
+  assert_eq(fx.buffer.selected_text(), "")
+  // The window blurred.
+  let fx = code_fx("hello world")
+  fx.frame()
+  let r = fx.driver.scene().abs_rect(fx.field.id()).unwrap()
+  fx.driver.push_pointer(r.x + 1.0, r.y + 4.0, Down, seq_id=1U)
+  fx.driver.push_window_focus(false)
+  fx.driver.push_pointer(r.x + 70.0, r.y + 4.0, Move, seq_id=1U)
+  assert_false(fx.driver.dragging())
+  assert_eq(fx.buffer.selected_text(), "")
+}
+
+///|
+test "an outside-mark press yields to the selection the commit callback set" {
+  let fx = code_fx("Hello World", on_op=(driver, b, _) => {
+    ignore(driver.set_edit_state(b, { ..b.state(), anchor: 1, focus: 4, }))
+  })
+  fx.select_world()
+  assert_true(fx.driver.push_ime_marked("n", session=fx.driver.ime_session()))
+  fx.frame()
+  let r = fx.driver.scene().abs_rect(fx.field.id()).unwrap()
+  fx.driver.push_pointer(r.x + 1.0, r.y + 4.0, Down)
+  fx.driver.push_pointer(r.x + 1.0, r.y + 4.0, Up)
+  assert_eq(fx.ops.map(op => op.kind), [ImeCommit])
+  assert_eq(fx.buffer.selection(), (1, 4))
+  assert_eq(fx.buffer.selected_text(), "ell")
 }

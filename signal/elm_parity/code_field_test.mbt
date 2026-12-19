@@ -72,7 +72,12 @@ fn CodePair::new(
     })
     .unwrap()
   let sc = root.scope()
-  let buffer = @signal.TextBuffer::new(sc, initial=text, multiline=true)
+  // Elm's text input has no character policy; Signal's default refuses Tab.
+  let buffer = @signal.TextBuffer::new(sc, initial=text, multiline=true, filter={
+    allow: Any,
+    drop_rejected: true,
+    max_utf16_len: 1_000_000,
+  })
   let ops = []
   let (_, field) = driver
     .mount_code_field(
@@ -226,4 +231,75 @@ test "code fields agree on PageDown and PageUp by the field viewport height" {
   assert_true(pair.buffer.state().focus > 24)
   pair.key(@engine.vk_page_up)
   assert_eq(pair.buffer.selection(), (4, 4))
+}
+
+///|
+/// Both frontends' ops carry the range really edited, so inserts into repeated
+/// text coalesce the same way.
+test "code fields agree on the ranges of edits in repeated text" {
+  let pair = CodePair::new("abc", 0, 0)
+  pair.now += 1UL
+  let it : Array[@engine.KeyInterp] = [
+    InsertText(-1, 0, "a"),
+    InsertText(-1, 0, "b"),
+  ]
+  let event : @engine.HostEvent = Key(
+    1U,
+    pair.now,
+    0U,
+    0U,
+    Down,
+    false,
+    false,
+    pair.elm.ime_session_id(),
+    pair.now,
+    "",
+    it,
+  )
+  pair.driver.push_host_key(
+    Window,
+    0U,
+    0U,
+    session=pair.driver.ime_session(),
+    seq=pair.now,
+    interps=it,
+  )
+  ignore(pair.elm.frame([event], pair.now, pair.elm_shaper, _ => Accepted))
+  ignore(pair.driver.frame(pair.signal_shaper))
+  assert_eq(pair.ops, pair.elm_ops)
+  let history = @engine.EditHistory::empty().push(pair.ops[0]).push(pair.ops[1])
+  assert_eq(history.undo(pair.buffer.state()).0.text, "abc")
+}
+
+///|
+test "code fields agree that an insertBacktab selector dedents" {
+  let pair = CodePair::new("  abc", 2, 2)
+  pair.now += 1UL
+  let it : Array[@engine.KeyInterp] = [Selector(@engine.sel_insert_backtab)]
+  let event : @engine.HostEvent = Key(
+    1U,
+    pair.now,
+    @engine.vk_tab,
+    0U,
+    Down,
+    false,
+    false,
+    pair.elm.ime_session_id(),
+    pair.now,
+    "",
+    it,
+  )
+  pair.driver.push_host_key(
+    Window,
+    @engine.vk_tab,
+    0U,
+    session=pair.driver.ime_session(),
+    seq=pair.now,
+    interps=it,
+  )
+  ignore(pair.elm.frame([event], pair.now, pair.elm_shaper, _ => Accepted))
+  ignore(pair.driver.frame(pair.signal_shaper))
+  assert_eq(pair.buffer.state(), pair.elm.state())
+  assert_eq(pair.buffer.text(), "abc")
+  assert_eq(pair.ops, pair.elm_ops)
 }

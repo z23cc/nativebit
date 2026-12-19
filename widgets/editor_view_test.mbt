@@ -446,3 +446,196 @@ test "find_open mounts only search controls and focuses Find on each opening" {
     v.frame()
   }
 }
+
+///|
+test "code editor keeps its committed source through a composition and its discard" {
+  let v = EditorFixture::new("Hello World")
+  v.click("Code editor")
+  assert_true(v.ed.set_query("World"))
+  assert_true(v.ed.reveal_range(6, "World"))
+  let d = v.f.driver
+  assert_true(d.push_ime_marked("n", session=d.ime_session()))
+  v.frame()
+  assert_eq(v.ed.text(), "Hello World")
+  assert_eq(v.ed.match_count(), 1)
+  assert_true(d.set_hidden(v.field, true))
+  v.frame()
+  assert_eq(v.ed.text(), "Hello World")
+  assert_eq(v.ed.buffer().state().text, "Hello World")
+  assert_false(v.ed.is_composing())
+}
+
+///|
+test "unmounting a composing code editor loses no unsaved text" {
+  let f = fx(w=640.0, h=200.0)
+  let e = @widgets.CodeEditor::new(f.driver, f.scope, "")
+  let sc = f.scope.child()
+  let field = f.ui.code_editor(sc, f.root, 81UL, e, width=640.0, height=200.0, find_open=() => {
+    false
+  })
+  f.frame()
+  let d = f.driver
+  assert_true(d.focus_id(field.id()))
+  ignore(d.push_key(@signal.KeyInput::text("unsaved")))
+  assert_true(e.reveal_range(0, "unsaved"))
+  assert_true(d.push_ime_marked("n", session=d.ime_session()))
+  sc.dispose()
+  f.frame()
+  assert_eq(e.text(), "unsaved")
+  assert_eq(e.selection_range(), (0, 7))
+  assert_true(e.can_undo())
+  // Mounted again, the document and its history carry on.
+  let field = f.ui.code_editor(
+    f.scope,
+    f.root,
+    81UL,
+    e,
+    width=640.0,
+    height=200.0,
+    find_open=() => false,
+  )
+  f.frame()
+  assert_true(d.focus_id(field.id()))
+  ignore(d.push_key(@signal.KeyInput::text("!")))
+  assert_eq(e.text(), "!")
+  assert_true(e.undo())
+  assert_eq(e.text(), "unsaved")
+}
+
+///|
+test "a reload behind the history's back starts a new history" {
+  let v = EditorFixture::new("old")
+  v.click("Code editor")
+  assert_true(v.ed.reveal_range(0, "old"))
+  ignore(
+    v.f.driver.push_key(@signal.KeyInput::selector(@engine.sel_delete_backward)),
+  )
+  assert_eq(v.ed.text(), "")
+  assert_true(v.f.driver.reload_text(v.ed.buffer(), "new"))
+  assert_false(v.ed.can_undo())
+  assert_false(v.ed.undo())
+  assert_eq(v.ed.text(), "new")
+  // What is typed after it is undoable again.
+  v.insert("!")
+  assert_true(v.ed.undo())
+  assert_eq(v.ed.text(), "new")
+}
+
+///|
+test "code editor commands change nothing while a frame is in flight" {
+  let v = EditorFixture::new("hello")
+  v.click("Code editor")
+  ignore(v.f.driver.push_key(@signal.KeyInput::text("!")))
+  let d = v.f.driver
+  assert_true(
+    d.begin_frame(640.0, 320.0, 1.0, @nb.Color::transparent(), v.shaper)
+    is Staged(_),
+  )
+  d.on_submit_result(Retry)
+  assert_false(v.ed.undo())
+  d.on_submit_result(Accepted)
+  assert_eq(v.ed.text(), "!hello")
+  assert_true(v.ed.can_undo())
+  assert_false(v.ed.can_redo())
+  assert_true(v.ed.undo())
+  assert_eq(v.ed.text(), "hello")
+  assert_true(v.ed.redo())
+  assert_eq(v.ed.text(), "!hello")
+  let v = EditorFixture::new("aa")
+  assert_true(v.ed.set_query("aa"))
+  assert_true(v.ed.set_replacement("bb"))
+  let d = v.f.driver
+  assert_true(
+    d.begin_frame(640.0, 320.0, 1.0, @nb.Color::transparent(), v.shaper)
+    is Staged(_),
+  )
+  d.on_submit_result(Retry)
+  assert_false(v.ed.replace_all())
+  d.on_submit_result(Accepted)
+  assert_eq(v.ed.text(), "aa")
+  assert_false(v.ed.can_undo())
+}
+
+///|
+test "code editor replaces nothing while its replacement composes" {
+  let v = EditorFixture::new("foo foo")
+  assert_true(v.ed.set_query("foo"))
+  assert_true(v.ed.set_replacement("bar"))
+  v.frame()
+  let replace_all = v.ax("Replace all").packed
+  v.click("Replace with")
+  let d = v.f.driver
+  assert_true(d.push_ime_marked("x", session=d.ime_session()))
+  v.frame()
+  assert_true(v.ed.is_composing())
+  assert_false(v.ed.replace_all())
+  assert_false(v.ed.replace_current())
+  ignore(d.push_ax_action_packed(1, replace_all))
+  v.frame()
+  assert_eq(v.ed.text(), "foo foo")
+}
+
+///|
+test "a reveal asked before the editor mounts scrolls in its first frame" {
+  for autofocus in [false, true] {
+    let p = "test\n".repeat(80)
+    let f = fx(w=640.0, h=200.0)
+    let e = @widgets.CodeEditor::new(f.driver, f.scope, p + "needle")
+    assert_true(e.reveal_range(p.length(), "needle"))
+    let field = f.ui.code_editor(
+      f.scope,
+      f.root,
+      81UL,
+      e,
+      width=640.0,
+      height=200.0,
+      find_open=() => false,
+    )
+    if autofocus {
+      @widgets.focus_scope(f.root, autofocus=true)
+    }
+    let shaper : EditorShaper = {
+      inner: @engine.DeterministicMetricsShaper::new(),
+      code_shapes: Map([]),
+    }
+    ignore(f.driver.frame(shaper, viewport_w=640.0, viewport_h=200.0))
+    let box = f.scene().find_unique_by_key(part_key_of(81UL, 0x434F4445UL))
+    let first = f.scene().scroll_offset(box).unwrap().1
+    assert_true(first > 1000.0)
+    assert_eq(f.is_focused(field), autofocus)
+    ignore(f.driver.frame(shaper, viewport_w=640.0, viewport_h=200.0))
+    assert_eq(f.scene().scroll_offset(box).unwrap().1, first)
+  }
+}
+
+///|
+test "code editor undoes repeated typing at the start in one step" {
+  let v = EditorFixture::new("abc")
+  v.click("Code editor")
+  v.f.driver.set_edit_state(v.ed.buffer(), {
+    ..v.ed.buffer().state(),
+    anchor: 0,
+    focus: 0,
+  })
+  |> ignore
+  assert_eq(v.ed.selection_range(), (0, 0))
+  v.insert("a")
+  v.insert("b")
+  assert_eq(v.ed.text(), "ababc")
+  assert_true(v.ed.undo())
+  assert_eq(v.ed.text(), "abc")
+}
+
+///|
+test "the code editor's line numbers follow the palette" {
+  let v = EditorFixture::new("a\nb")
+  let scene = v.f.scene()
+  let gutter = scene
+    .collect_ax_scene_nodes()
+    .filter(n => n.kind is Text && n.text == "1\n2")[0].id
+  let dark = @widgets.Palette::dark()
+  assert_true(scene.text_of(gutter).unwrap().1.color != dark.text_muted)
+  v.f.ui.set_palette(dark)
+  v.frame()
+  assert_eq(scene.text_of(gutter).unwrap().1.color, dark.text_muted)
+}

@@ -12,7 +12,12 @@ pub(all) enum CodeLanguage {
 /// time, a whole composition as one (rule L); find, replace, undo and redo are edits of the
 /// program, which select their result and scroll it into view once. Matches are literal,
 /// case-sensitive and non-overlapping, counted in UTF-16 code units, and nothing here searches,
-/// replaces, undoes or redoes while the document composes.
+/// undoes or redoes while the document composes, nor replaces while any of its fields does.
+///
+/// The committed source is what the editor's text, matches and colours read: while the
+/// document composes it stays the text the composition started from, and a composition the
+/// code field discards (hidden, disabled or unmounted) puts that text back. A change of the
+/// document the history did not make, such as `SceneDriver::reload_text`, starts a new history.
 ///
 /// `Ui::code_editor` mounts it.
 pub struct CodeEditor {
@@ -22,6 +27,8 @@ pub struct CodeEditor {
   priv replacement : @signal.TextBuffer
   priv language : CodeLanguage
   priv mut history : @engine.EditHistory
+  /// The committed source as `history` last left it.
+  priv mut known : String
   /// Bumped on every change of `history`, so `can_undo` and `can_redo` are reactive.
   priv history_rev : @signal.Signal[Int32]
   /// The committed query, which changes less often than what its field shows.
@@ -53,7 +60,7 @@ pub fn CodeEditor::new(
   let replacement = @signal.TextBuffer::new(scope)
   let source = scope.memo(() => {
     doc.display() |> ignore
-    doc.text()
+    driver.committed_source(doc)
   })
   let needle = scope.memo(() => {
     query.display() |> ignore
@@ -68,6 +75,7 @@ pub fn CodeEditor::new(
     replacement,
     language,
     history: @engine.EditHistory::empty(),
+    known: text,
     history_rev: scope.signal(0),
     needle,
     syntax,
@@ -99,9 +107,10 @@ pub fn CodeEditor::language(self : CodeEditor) -> CodeLanguage {
 }
 
 ///|
-/// The latest committed document, without a live composition.
+/// The committed source: the latest committed document, and while it composes the text the
+/// composition started from.
 pub fn CodeEditor::text(self : CodeEditor) -> String {
-  self.doc.text()
+  self.driver.committed_source(self.doc)
 }
 
 ///|
@@ -126,7 +135,7 @@ pub fn CodeEditor::query(self : CodeEditor) -> String {
 pub fn CodeEditor::can_undo(self : CodeEditor) -> Bool {
   self.history_rev.get() |> ignore
   self.doc.display() |> ignore
-  self.history.can_undo() && !self.doc.is_composing()
+  self.history.can_undo() && !self.doc.is_composing() && self.in_sync()
 }
 
 ///|
@@ -134,7 +143,25 @@ pub fn CodeEditor::can_undo(self : CodeEditor) -> Bool {
 pub fn CodeEditor::can_redo(self : CodeEditor) -> Bool {
   self.history_rev.get() |> ignore
   self.doc.display() |> ignore
-  self.history.can_redo() && !self.doc.is_composing()
+  self.history.can_redo() && !self.doc.is_composing() && self.in_sync()
+}
+
+///|
+/// Whether the history still describes the document.
+fn CodeEditor::in_sync(self : CodeEditor) -> Bool {
+  self.text() == self.known
+}
+
+///|
+/// Starts a new history when the document changed behind the history's back. Whether the old
+/// one still held.
+fn CodeEditor::resync(self : CodeEditor) -> Bool {
+  if self.in_sync() {
+    return true
+  }
+  self.known = self.text()
+  self.set_history(@engine.EditHistory::empty())
+  false
 }
 
 ///|
@@ -155,9 +182,22 @@ fn CodeEditor::set_history(
 }
 
 ///|
-/// Records one user edit of the document; `Ui::code_editor` routes the field's ops here.
+/// Records one user edit of the document, which the buffer already shows; `Ui::code_editor`
+/// routes the field's ops here. An edit of a document the history no longer describes starts a
+/// new history.
 pub fn CodeEditor::record(self : CodeEditor, op : @engine.EditOp) -> Unit {
-  self.set_history(self.history.push(op))
+  let now = self.doc.text()
+  let at = op.start_u16
+  let rest = at + op.inserted.length()
+  let held = at >= 0 &&
+    rest <= now.length() &&
+    now.unsafe_substring(start=0, end=at) +
+    op.removed +
+    now.unsafe_substring(start=rest, end=now.length()) ==
+    self.known
+  let base = if held { self.history } else { @engine.EditHistory::empty() }
+  self.known = now
+  self.set_history(base.push(op))
 }
 
 ///|
@@ -169,36 +209,39 @@ pub fn CodeEditor::checkpoint(self : CodeEditor) -> Unit {
 ///|
 /// Installs `state` in the document as an edit of the program and scrolls its selection into
 /// view once.
+/// `false`, changing nothing, while a frame is in flight.
 fn CodeEditor::show(self : CodeEditor, state : @engine.TextEditState) -> Bool {
   guard self.driver.set_edit_state(self.doc, state) || self.doc.state() == state else {
     return false
   }
+  self.known = self.doc.text()
   self.driver.reveal_selection(self.doc) |> ignore
   true
 }
 
 ///|
-/// Undoes the last edit and shows its selection. `false` with nothing to undo or while the
-/// document composes.
+/// Undoes the last edit and shows its selection. `false`, changing nothing, with nothing to
+/// undo, while the document composes, after the document changed behind the history's back
+/// (which drops the history) or while a frame is in flight.
 pub fn CodeEditor::undo(self : CodeEditor) -> Bool {
-  guard self.history.can_undo() && !self.doc.is_composing() else {
+  guard self.resync() && self.history.can_undo() && !self.doc.is_composing() else {
     return false
   }
-  let (edit, history, _) = self.history.undo(self.doc.state())
+  let (edit, history, applied) = self.history.undo(self.doc.state())
+  guard applied && self.show(edit) else { return false }
   self.set_history(history)
-  self.show(edit) |> ignore
   true
 }
 
 ///|
-/// Redoes the last undone edit and shows its selection.
+/// Redoes the last undone edit and shows its selection, under the same conditions as `undo`.
 pub fn CodeEditor::redo(self : CodeEditor) -> Bool {
-  guard self.history.can_redo() && !self.doc.is_composing() else {
+  guard self.resync() && self.history.can_redo() && !self.doc.is_composing() else {
     return false
   }
-  let (edit, history, _) = self.history.redo(self.doc.state())
+  let (edit, history, applied) = self.history.redo(self.doc.state())
+  guard applied && self.show(edit) else { return false }
   self.set_history(history)
-  self.show(edit) |> ignore
   true
 }
 
@@ -302,31 +345,33 @@ pub fn CodeEditor::find_previous(self : CodeEditor) -> Bool {
 }
 
 ///|
-/// Installs `next` as one undoable `Replace` of the document.
+/// Installs `next` as one undoable `Replace` of the document: the document first, then the
+/// history, so a refused write leaves both as they were.
 fn CodeEditor::replace_with(
   self : CodeEditor,
   next : @engine.TextEditState,
-) -> Unit {
+) -> Bool {
+  self.resync() |> ignore
   let prev = self.doc.state()
-  match
-    @engine.EditOp::from_diff(
-      Replace,
-      prev.text,
-      (prev.anchor, prev.focus),
-      next.text,
-      (next.anchor, next.focus),
-    ) {
-    Some(op) => self.set_history(self.history.push(op))
-    None => ()
+  let op = @engine.EditOp::from_diff(
+    Replace,
+    prev.text,
+    (prev.anchor, prev.focus),
+    next.text,
+    (next.anchor, next.focus),
+  )
+  guard self.show(next) else { return false }
+  if op is Some(op) {
+    self.set_history(self.history.push(op))
   }
-  self.show(next) |> ignore
+  true
 }
 
 ///|
 /// Replaces the selected match, or the next one, and selects the match after it.
 pub fn CodeEditor::replace_current(self : CodeEditor) -> Bool {
   let matches = self.matches.peek()
-  guard !self.doc.is_composing() && !matches.is_empty() else { return false }
+  guard !self.is_composing() && !matches.is_empty() else { return false }
   let (start, finish) = self.doc.selection()
   let length = self.needle.peek().length()
   let index = match_index(matches, start)
@@ -340,7 +385,7 @@ pub fn CodeEditor::replace_current(self : CodeEditor) -> Bool {
   let next = self.doc
     .state()
     .apply_insert_text(at, length, self.replacement.text(), multiline=true)
-  self.replace_with(next)
+  guard self.replace_with(next) else { return false }
   let after = self.matches.peek()
   if !after.is_empty() {
     let start = next_match(after, next.focus)
@@ -353,7 +398,7 @@ pub fn CodeEditor::replace_current(self : CodeEditor) -> Bool {
 /// Replaces every match in one undoable edit and puts the caret after the first replacement.
 pub fn CodeEditor::replace_all(self : CodeEditor) -> Bool {
   let matches = self.matches.peek()
-  guard !self.doc.is_composing() && !matches.is_empty() else { return false }
+  guard !self.is_composing() && !matches.is_empty() else { return false }
   let query = self.needle.peek()
   let replacement = self.replacement.text()
   guard query != replacement else { return false }
@@ -369,7 +414,6 @@ pub fn CodeEditor::replace_all(self : CodeEditor) -> Bool {
   let caret = matches[0] + replacement.length()
   let edit = @engine.TextEditState::new(text=result.to_string())
   self.replace_with({ ..edit, anchor: caret, focus: caret, })
-  true
 }
 
 ///|

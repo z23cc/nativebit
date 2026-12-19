@@ -81,7 +81,7 @@ pub fn Ui::code_editor(
         pad_b: 8.0,
       },
       code=() => editor.display_spans(),
-      line_numbers=self.palette.peek().text_muted,
+      line_numbers=() => self.palette.get().text_muted,
       tab_inserts=true,
       on_edit_op=op => editor.record(op),
       keys=() => editor.shortcuts(),
@@ -140,6 +140,12 @@ fn Ui::code_editor_controls(
   let has_matches = () => {
     editor.buffer().display() |> ignore
     editor.match_count() > 0 && !editor.buffer().is_composing()
+  }
+  // Replacing reads the replacement too, so a composition in any field holds it.
+  let can_replace = () => {
+    editor.query_buffer().display() |> ignore
+    editor.replacement_buffer().display() |> ignore
+    has_matches() && !editor.is_composing()
   }
   let caption = (row : @signal.NodeHandle, salt : UInt64, text : String) => {
     self.add_text(
@@ -239,7 +245,7 @@ fn Ui::code_editor_controls(
     part_key(key, 0x52504C31UL),
     () => "Replace",
     () => editor.replace_current() |> ignore,
-    enabled=has_matches,
+    enabled=can_replace,
   )
   |> ignore
   self.button(
@@ -248,7 +254,7 @@ fn Ui::code_editor_controls(
     part_key(key, 0x52504C41UL),
     () => "Replace all",
     () => editor.replace_all() |> ignore,
-    enabled=has_matches,
+    enabled=can_replace,
   )
   |> ignore
   if !inline {

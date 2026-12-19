@@ -563,6 +563,9 @@ fn SceneDriver::focused_list(self : SceneDriver) -> VirtualListHandle? {
 fn SceneDriver::release_owner(self : SceneDriver) -> Unit {
   if self.fields.get(self.ime_owner) is Some(Plain(b, _)) &&
     b.cancel_composition() {
+    if self.code is Some(h) {
+      (h.cancelled)(b)
+    }
     self.outbox.push(DiscardIme(self.ime_session))
   }
   self.ime_owner = 0UL
@@ -818,6 +821,9 @@ fn SceneDriver::apply_pointer(
     s.seq != 0U &&
     s.seq != seq_id {
     return
+  }
+  if phase is Down {
+    self.presses = self.presses + 1U
   }
   // Entry order (input-batch-rules §2.1): the layer stack hook, then outside-press handlers, then
   // focus and press. Any new press first ends the session before it, even one that a layer or
@@ -1216,6 +1222,10 @@ fn SceneDriver::apply_key_inner(
     return L1a
   }
   if field is Some(f) {
+    if self.code is Some(h) && (h.key)(ev) {
+      self.log.record(L1)
+      return L1
+    }
     // A palette's scoped navigation takes precedence, but an ordinary field
     // still owns the vertical selector when no binding matches.
     if is_vertical_navigation_selector(ev.selector) &&

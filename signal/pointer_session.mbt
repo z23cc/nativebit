@@ -153,12 +153,16 @@ fn SceneDriver::press_text_field(
   let st = b.state
   if st.has_marked() &&
     (off < st.marked_start || off > st.marked_start + st.marked_len) {
+    // What the app makes of the commit, selection included, outranks the
+    // press, as in Elm: any change of the committed state ends it.
+    let mut committed = st
     self.edit_field(Plain(b, key), _ => {
       b.unmark() |> ignore
+      committed = b.state
       true
     })
     |> ignore
-    guard b.state.text == g.text else { return None }
+    guard b.state == committed && b.state.text == g.text else { return None }
   }
   self.edit_field(Plain(b, key), _ => b.apply_pointer_caret(off, aff)) |> ignore
   Some({ id, text: b.state.text, })

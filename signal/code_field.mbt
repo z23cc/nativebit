@@ -29,9 +29,7 @@ priv struct CodeField {
   key : UInt64
   buffer : TextBuffer
   on_op : ((@engine.EditOp) -> Unit)?
-  /// The state a composition started from, and its IME session: the one
-  /// `ImeCommit` that ends it spans from here (rule L).
-  mut base : (UInt32, @engine.TextEditState)?
+  tab_inserts : Bool
   mut reveal : Bool
   /// What the focused field last revealed: its IME session, buffer version
   /// and caret, as the driver's own `overlay_revision`.
@@ -42,6 +40,9 @@ priv struct CodeField {
   mut click_x : Float
   mut click_y : Float
   mut click_session : UInt32
+  /// The driver's press count at the last click: a press anywhere else in
+  /// between, of any button, breaks the run.
+  mut press_no : UInt32
   /// `0` caret, `1` word, `2` paragraph: what a drag of this press extends by.
   mut unit : Int32
   mut anchor : (Int32, Int32)
@@ -52,13 +53,27 @@ priv struct CodeField {
 ///|
 priv struct CodeHook {
   fields : Array[CodeField]
+  /// Per composing code buffer, the state its composition started from and
+  /// its IME session (rule L): the one `ImeCommit` that ends it spans from
+  /// here, and a discard puts it back.
+  bases : Array[(TextBuffer, UInt32, @engine.TextEditState)]
+  /// Buffers asked to reveal their selection before a code field showed them.
+  pending : Array[TextBuffer]
   /// What the next edit is, when its effect does not say: a paste, a cut or
   /// an AX value.
   intent : Ref[@engine.EditOpKind?]
+  /// The exact UTF-16 bounds of the next edit, when its maker knows them.
+  bounds : Ref[(Int32, Int32, Int32)?]
   double_click_ns : Ref[UInt64]
   edit : (FieldRef, (FieldRef) -> Bool) -> Bool
-  /// Runs after the frame's layout: the reveals asked for since the last one.
-  stage : () -> Unit
+  /// Runs once focus has settled after the frame's layout: the reveals asked
+  /// for since the last one.
+  stage : (&@engine.TextLayoutPort) -> Unit
+  /// `Tab` and `Shift+Tab`, as keys or selectors, on a focused code field
+  /// that indents. Whether it took the key.
+  key : (KeyInput) -> Bool
+  /// The owner's composition of `buffer` was discarded.
+  cancelled : (TextBuffer) -> Unit
 }
 
 ///|
@@ -82,52 +97,115 @@ fn SceneDriver::code_hook(self : SceneDriver) -> CodeHook {
 }
 
 ///|
-fn CodeHook::find(self : CodeHook, buffer : TextBuffer) -> CodeField? {
-  for cf in self.fields {
+/// The code field an edit of `buffer` is on: the focused one or the IME
+/// owner when it shows `buffer` (two fields may share a buffer), else any.
+fn SceneDriver::code_field_of(
+  self : SceneDriver,
+  fields : Array[CodeField],
+  buffer : TextBuffer,
+) -> CodeField? {
+  let focus = self.input_focus()
+  let mut any = None
+  for cf in fields {
     if physical_equal(cf.buffer, buffer) {
-      return Some(cf)
+      if cf.id == focus || pack_id(cf.id) == self.ime_owner {
+        return Some(cf)
+      }
+      if any is None {
+        any = Some(cf)
+      }
     }
   }
-  None
+  any
+}
+
+///|
+/// The entry of `bases` for `buffer`.
+fn code_base(
+  bases : Array[(TextBuffer, UInt32, @engine.TextEditState)],
+  buffer : TextBuffer,
+) -> Int32? {
+  bases.search_by(entry => physical_equal(entry.0, buffer))
 }
 
 ///|
 fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
   let fields : Array[CodeField] = []
+  let bases : Array[(TextBuffer, UInt32, @engine.TextEditState)] = []
   let intent : Ref[@engine.EditOpKind?] = Ref(None)
-  let find = (b : TextBuffer) => {
-    for cf in fields {
-      if physical_equal(cf.buffer, b) {
-        return Some(cf)
-      }
-    }
-    None
-  }
+  let bounds : Ref[(Int32, Int32, Int32)?] = Ref(None)
   {
     fields,
+    bases,
+    pending: [],
     intent,
+    bounds,
     double_click_ns: Ref(500_000_000UL),
     edit: (field, f) => {
       let kind = intent.val
+      let known = bounds.val
       intent.val = None
-      guard field is Plain(b, _) && find(b) is Some(cf) else {
+      bounds.val = None
+      guard field is Plain(b, _) && self.code_field_of(fields, b) is Some(cf) else {
         return self.apply_edit(field, f)
       }
       let prev = b.state
       let session = self.ime_session
-      // The record is of the edit itself: what the app's effects do to the
-      // value when the edit settles is its own write, as in Elm's `update`.
-      let mut next = prev
-      let handled = self.apply_edit(field, fld => {
+      let rejected = b.rejected
+      // The record is of the edit itself, made and heard before the edit
+      // settles: what the app's effects then do to the value is their own
+      // write, as Elm's `update` is, and a field they dispose of has heard
+      // its edit already.
+      self.apply_edit(field, fld => {
         let applied = f(fld)
-        next = b.state
+        let op = code_edited(
+          bases,
+          b,
+          prev,
+          session,
+          kind,
+          if b.rejected == rejected {
+            known
+          } else {
+            None
+          },
+          b.rejected != rejected,
+        )
+        if op is Some(op) &&
+          cf.on_op is Some(heard) &&
+          fields.search_by(x => physical_equal(x, cf)) is Some(_) {
+          self.invoke_app(() => heard(op))
+        }
         applied
       })
-      self.code_edited(cf, prev, next, session, kind)
-      handled
     },
-    stage: () => {
-      guard self.input_shaper is Some(shaper) else { return }
+    key: ev => {
+      let tab = ev.selector == @engine.sel_insert_tab ||
+        ev.selector == @engine.sel_insert_backtab ||
+        (ev.selector == 0U && ev.key_code == @engine.vk_tab)
+      // `Ctrl+Tab` and `Ctrl+Shift+Tab` leave the field, as a composing one does.
+      guard tab && (ev.mods & @engine.mod_ctrl) == 0U else { return false }
+      let focus = self.input_focus()
+      guard fields.search_by(cf => cf.id == focus && cf.tab_inserts) is Some(i) &&
+        !fields[i].buffer.is_composing() else {
+        return false
+      }
+      self.code_indent(
+        fields[i],
+        ev.selector == @engine.sel_insert_backtab ||
+        (ev.mods & @engine.mod_shift) != 0U,
+      )
+      true
+    },
+    cancelled: b => {
+      // A code buffer keeps its source: the discarded composition takes
+      // nothing with it, not even the selection it replaced.
+      if code_base(bases, b) is Some(i) {
+        let (_, _, base) = bases.remove(i)
+        b.install(base) |> ignore
+      }
+    },
+    stage: shaper => {
       let focus = self.window_text_focus()
       let mut revealed = false
       for cf in fields {
@@ -164,33 +242,48 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
 }
 
 ///|
-/// The history record of one edit of `cf`, from `prev`, as Elm's
-/// `commit_text_edit` makes it: nothing while a composition runs, one
-/// `ImeCommit` (or `AxSetValue`) from the state the composition started from
-/// when it ends, else the change itself. Without a stated kind, an edit is an
-/// `Insert`, a `Delete` or a `Replace` by what it did, which is also what a
-/// filter that altered the text leaves it.
-fn SceneDriver::code_edited(
-  self : SceneDriver,
-  cf : CodeField,
+/// The history record of one edit of `buffer`, from `prev` to what it shows
+/// now, as Elm's `commit_text_edit` makes it: nothing while a composition
+/// runs, one `ImeCommit` (or `AxSetValue`) from the state the composition
+/// started from when it ends, else the change itself, over the range it
+/// really edited. Only an edit the filter altered falls back to a diff.
+/// Without a stated kind, an edit is an `Insert`, a `Delete` or a `Replace`
+/// by what it did.
+fn code_edited(
+  bases : Array[(TextBuffer, UInt32, @engine.TextEditState)],
+  buffer : TextBuffer,
   prev : @engine.TextEditState,
-  next : @engine.TextEditState,
   session : UInt32,
   kind : @engine.EditOpKind?,
-) -> Unit {
+  known : (Int32, Int32, Int32)?,
+  altered : Bool,
+) -> @engine.EditOp? {
+  let next = buffer.state
   let was = prev.has_marked()
   let now = next.has_marked()
+  let entry = code_base(bases, buffer)
   if !was && now {
-    cf.base = Some((session, prev))
-    return
-  }
-  let op = if was && !now {
-    let base = match cf.base {
-      Some((s, st)) if s == session => st
-      _ => prev
+    match entry {
+      Some(i) => bases[i] = (buffer, session, prev)
+      None => bases.push((buffer, session, prev))
     }
-    cf.base = None
-    @engine.EditOp::from_diff(
+    return None
+  }
+  let pre = (prev.anchor, prev.focus)
+  let post = (next.anchor, next.focus)
+  if was && !now {
+    let base = match entry {
+      Some(i) => {
+        let (_, s, st) = bases.remove(i)
+        if s == session {
+          st
+        } else {
+          prev
+        }
+      }
+      None => prev
+    }
+    return @engine.EditOp::from_diff(
       if kind is Some(AxSetValue) {
         AxSetValue
       } else {
@@ -199,38 +292,106 @@ fn SceneDriver::code_edited(
       base.text,
       (base.anchor, base.focus),
       next.text,
-      (next.anchor, next.focus),
+      post,
     )
-  } else if !was && !now {
-    match
-      @engine.EditOp::from_diff(
+  }
+  guard !was && prev.text != next.text else { return None }
+  let range = match known {
+    Some(r) => Some(r)
+    None => if altered { None } else { edit_bounds(prev, next) }
+  }
+  let op = match range {
+    Some((s, oe, ne)) =>
+      @engine.EditOp::from_bounds(
         Replace,
         prev.text,
-        (prev.anchor, prev.focus),
+        pre,
         next.text,
-        (next.anchor, next.focus),
-      ) {
-      Some(op) => {
-        let k : @engine.EditOpKind = match kind {
-          Some(k) => k
-          None =>
-            if op.removed.is_empty() {
-              Insert
-            } else if op.inserted.is_empty() {
-              Delete
-            } else {
-              Replace
-            }
-        }
-        Some({ ..op, kind: k, })
-      }
-      None => None
-    }
-  } else {
-    None
+        post,
+        s,
+        oe,
+        ne,
+      )
+    None => @engine.EditOp::from_diff(Replace, prev.text, pre, next.text, post)
   }
-  if op is Some(op) && cf.on_op is Some(heard) {
-    self.invoke_app(() => heard(op))
+  op.map(op => {
+    let k : @engine.EditOpKind = match kind {
+      Some(k) => k
+      None =>
+        if op.removed.is_empty() {
+          Insert
+        } else if op.inserted.is_empty() {
+          Delete
+        } else {
+          Replace
+        }
+    }
+    { ..op, kind: k, }
+  })
+}
+
+///|
+/// Whether `a[ai:ai + n)` and `b[bi:bi + n)` hold the same code units.
+fn same_units(
+  a : String,
+  ai : Int32,
+  b : String,
+  bi : Int32,
+  n : Int32,
+) -> Bool {
+  for i in 0..<n {
+    if a.code_unit_at(ai + i) != b.code_unit_at(bi + i) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// The UTF-16 range `(start, old_end, new_end)` an unfiltered edit from
+/// `prev` to `next` replaced, as Elm's edit primitives report it: the
+/// selection replaced by new text (typing, paste, cut, a deletion of the
+/// selection), or a deletion that leaves the caret where it starts. `None`
+/// when the change is neither.
+fn edit_bounds(
+  prev : @engine.TextEditState,
+  next : @engine.TextEditState,
+) -> (Int32, Int32, Int32)? {
+  let p = prev.text
+  let n = next.text
+  let (s, e) = prev.selection_range()
+  let delta = n.length() - p.length()
+  let ne = e + delta
+  if ne >= s &&
+    ne <= n.length() &&
+    same_units(p, 0, n, 0, s) &&
+    same_units(p, e, n, ne, p.length() - e) {
+    return Some((s, e, ne))
+  }
+  let d = next.focus
+  if s == e && delta < 0 && d >= 0 && d - delta <= p.length() {
+    let oe = d - delta
+    if same_units(p, 0, n, 0, d) && same_units(p, oe, n, d, p.length() - oe) {
+      return Some((d, oe, d))
+    }
+  }
+  None
+}
+
+///|
+/// The committed source of `buffer`: while a code field's composition runs,
+/// the text it started from, else the committed text. Read it with
+/// `buffer.display()` to track it.
+pub fn SceneDriver::committed_source(
+  self : SceneDriver,
+  buffer : TextBuffer,
+) -> String {
+  if buffer.is_composing() &&
+    self.code is Some(h) &&
+    code_base(h.bases, buffer) is Some(i) {
+    h.bases[i].2.text
+  } else {
+    buffer.text()
   }
 }
 
@@ -280,18 +441,28 @@ fn SceneDriver::code_indent(
   dedent : Bool,
 ) -> Unit {
   let b = cf.buffer
-  self.edit_field(Plain(b, cf.key), _ => {
-    let next = if dedent {
-      match b.state.apply_dedent() {
-        Some((st, _)) => st
-        None => return false
-      }
+  let st = b.state
+  let (s, e) = st.selection_range()
+  let edit = if dedent { st.apply_dedent() } else { Some(st.apply_indent()) }
+  guard edit is Some((next, range)) else { return }
+  // Indentation is typed text: the field's policy admits the tab and the
+  // length, as it would for the key itself, or nothing changes.
+  if !dedent {
+    let limit = b.filter.max_utf16_len.max(utf16_len(st.text))
+    guard b.filter.admits('\t') && utf16_len(next.text) <= limit else { return }
+  }
+  let h = self.code_hook()
+  h.intent.val = Some(
+    if s != e {
+      Replace
+    } else if dedent {
+      Delete
     } else {
-      b.state.apply_indent().0
-    }
-    b.install(next)
-  })
-  |> ignore
+      Insert
+    },
+  )
+  h.bounds.val = Some(range)
+  self.edit_field(Plain(b, cf.key), _ => b.install(next)) |> ignore
 }
 
 ///|
@@ -421,6 +592,7 @@ fn SceneDriver::code_press(
   let dx = x - cf.click_x
   let dy = y - cf.click_y
   let again = cf.clicks > 0 &&
+    self.presses == cf.press_no + 1U &&
     ns > 0UL &&
     cf.click_ns > 0UL &&
     ns >= cf.click_ns &&
@@ -430,6 +602,7 @@ fn SceneDriver::code_press(
     dy.abs() <= 4.0
   let count = if again && cf.clicks < 3 { cf.clicks + 1 } else { 1 }
   cf.clicks = count
+  cf.press_no = self.presses
   cf.click_ns = ns
   cf.click_x = x
   cf.click_y = y
@@ -492,8 +665,9 @@ pub fn SceneDriver::set_double_click_interval_ns(
 ///|
 /// Mounts a code field under `parent` showing `buffer`, which must be
 /// multiline: a scrolling box holding the editable text, and with
-/// `line_numbers` a line-number gutter before it whose numbers sit on the
-/// first visual line of every hard line, wrapped or not. The text node is the
+/// `line_numbers` a line-number gutter before it, in the colour it reads
+/// reactively, whose numbers sit on the first visual line of every hard line,
+/// wrapped or not. The text node is the
 /// field: it takes focus, the IME, clipboard and AX like `mount_text_field`. A
 /// press anywhere in the box focuses it. Returns `(box, field)`.
 ///
@@ -519,7 +693,7 @@ pub fn SceneDriver::mount_code_field(
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   paint? : @engine.PaintStyle,
   code? : () -> Array[@engine.TextSpan],
-  line_numbers? : @nb.Color,
+  line_numbers? : () -> @nb.Color,
   tab_inserts~ : Bool = false,
   on_edit_op? : (@engine.EditOp) -> Unit,
   keys? : () -> Array[(UInt32, () -> Unit)],
@@ -572,13 +746,28 @@ pub fn SceneDriver::mount_code_field(
     flex_shrink: 0.0,
   }
   if line_numbers is Some(color) {
+    let gutter_style = () => {
+      let style : @engine.TextStyle = {
+        font_size_pt: size,
+        color: color(),
+        wrap: false,
+      }
+      style
+    }
     let gutter = NodeHandle::text(
       sc,
       self.scene,
       0UL,
       self.graph.untrack(numbers),
-      style={ font_size_pt: size, color, wrap: false, },
+      style=self.graph.untrack(gutter_style),
     )
+    let gutter_id = gutter.id()
+    sc.effect(() => {
+      let style = gutter_style()
+      if self.scene.is_valid(gutter_id) {
+        self.scene.set_text_style(gutter_id, style) |> ignore
+      }
+    })
     gutter.bind_text(numbers)
     gutter.bind_code_spans(() => Some([]))
     gutter.bind_layout(() => {
@@ -624,7 +813,7 @@ pub fn SceneDriver::mount_code_field(
     key,
     buffer,
     on_op: on_edit_op,
-    base: None,
+    tab_inserts,
     reveal: false,
     shown: (0U, -1, -1),
     clicks: 0,
@@ -632,11 +821,20 @@ pub fn SceneDriver::mount_code_field(
     click_x: 0.0,
     click_y: 0.0,
     click_session: 0U,
+    press_no: 0U,
     unit: 0,
     anchor: (0, 0),
     press_text: None,
   }
   hook.fields.push(cf)
+  // A reveal asked for before the buffer was shown happens in the first frame.
+  match hook.pending.search_by(b => physical_equal(b, buffer)) {
+    Some(i) => {
+      hook.pending.remove(i) |> ignore
+      cf.reveal = true
+    }
+    None => ()
+  }
   sc.on_cleanup(() => {
     match hook.fields.search_by(f => physical_equal(f, cf)) {
       Some(i) => hook.fields.remove(i) |> ignore
@@ -648,13 +846,19 @@ pub fn SceneDriver::mount_code_field(
     match ev.phase {
       Down => self.code_press(cf, ev.x, ev.y)
       Move | Up => self.code_drag(cf, ev.x, ev.y)
-      Cancel => cf.press_text = None
+      Cancel => {
+        cf.press_text = None
+        cf.clicks = 0
+      }
     }
   })
   |> ignore
-  // `chord_key` refuses Tab, which keymaps may not bind; a field's own keys may.
-  let tab = @engine.normalize_chord(@engine.vk_tab, 0U, "")
-  let backtab = @engine.normalize_chord(@engine.vk_tab, @engine.mod_shift, "")
+  // A selection drag lives only while the field keeps the focus and may take
+  // text (rule L3): the settle that takes either away ends it.
+  self.guard_drag(outer, () => {
+    cf.press_text is None ||
+    (self.window_text_focus() == cf.id && self.pointer_ok(cf.id))
+  })
   let pg_up = @engine.chord_key(0U, @engine.vk_page_up)
   let pg_down = @engine.chord_key(0U, @engine.vk_page_down)
   let shift = @engine.mod_shift
@@ -666,10 +870,6 @@ pub fn SceneDriver::mount_code_field(
       let out : Array[(UInt32, () -> Unit)] = []
       // A composing field leaves every one of these to traversal, which commits first.
       if !buffer.is_composing() {
-        if tab_inserts {
-          out.push((tab, () => self.code_indent(cf, false)))
-          out.push((backtab, () => self.code_indent(cf, true)))
-        }
         out.push((pg_up, () => self.code_page(cf, -1, false)))
         out.push((pg_down, () => self.code_page(cf, 1, false)))
         out.push((sel_up, () => self.code_page(cf, -1, true)))
@@ -687,21 +887,29 @@ pub fn SceneDriver::mount_code_field(
 }
 
 ///|
-/// Scrolls the selection of the code field showing `buffer` into view once,
-/// after the next frame's layout, whether or not the field has focus; later
-/// scrolling is the user's. Refused while it composes, and for a buffer no code
-/// field shows.
+/// Scrolls the selection of every code field showing `buffer` into view once,
+/// in the next frame, after its layout and once focus settled, whether or not
+/// the field has focus; later scrolling is the user's. A buffer no code field
+/// shows yet keeps the request for the first one that mounts it. Refused while
+/// it composes.
 pub fn SceneDriver::reveal_selection(
   self : SceneDriver,
   buffer : TextBuffer,
 ) -> Bool {
-  guard self.code is Some(h) &&
-    h.find(buffer) is Some(cf) &&
-    !buffer.is_composing() else {
-    return false
+  guard !buffer.is_composing() else { return false }
+  let h = self.code_hook()
+  let mut shown = false
+  for cf in h.fields {
+    if physical_equal(cf.buffer, buffer) {
+      cf.reveal = true
+      shown = true
+    }
   }
-  cf.reveal = true
-  self.scene.mark_dirty(@engine.dirty_paint)
+  if shown {
+    self.scene.mark_dirty(@engine.dirty_paint)
+  } else if h.pending.search_by(b => physical_equal(b, buffer)) is None {
+    h.pending.push(buffer)
+  }
   true
 }
 

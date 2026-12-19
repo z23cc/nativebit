@@ -115,8 +115,15 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
       }
       let prev = b.state
       let session = self.ime_session
-      let handled = self.apply_edit(field, f)
-      self.code_edited(cf, prev, session, kind)
+      // The record is of the edit itself: what the app's effects do to the
+      // value when the edit settles is its own write, as in Elm's `update`.
+      let mut next = prev
+      let handled = self.apply_edit(field, fld => {
+        let applied = f(fld)
+        next = b.state
+        applied
+      })
+      self.code_edited(cf, prev, next, session, kind)
       handled
     },
     stage: () => {
@@ -167,10 +174,10 @@ fn SceneDriver::code_edited(
   self : SceneDriver,
   cf : CodeField,
   prev : @engine.TextEditState,
+  next : @engine.TextEditState,
   session : UInt32,
   kind : @engine.EditOpKind?,
 ) -> Unit {
-  let next = cf.buffer.state
   let was = prev.has_marked()
   let now = next.has_marked()
   if !was && now {
@@ -415,6 +422,7 @@ fn SceneDriver::code_press(
   let dy = y - cf.click_y
   let again = cf.clicks > 0 &&
     ns > 0UL &&
+    cf.click_ns > 0UL &&
     ns >= cf.click_ns &&
     ns - cf.click_ns <= self.code_hook().double_click_ns.val &&
     cf.click_session == self.ime_session &&

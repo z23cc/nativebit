@@ -193,6 +193,11 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
     // Each interpretation reads what the one before it wrote.
     if i > 0 {
       self.settle(true) |> ignore
+      // A session that ended meanwhile (a controlled reload discarded the
+      // composition, or focus moved) abandons the rest of the key.
+      if self.ime_session != current {
+        break
+      }
     }
     match interp {
       // A replacement range (a TSF SetText over existing text) is kept; -1

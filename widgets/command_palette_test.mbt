@@ -291,3 +291,127 @@ test "Escape and outside clicks dismiss the palette and restore its opener" {
   assert_true(f.on(10UL))
   assert_eq(t.ran, [])
 }
+
+///|
+test "Backspace to an empty palette query does not revive the previous selection" {
+  let t = open_palette(rows=2)
+  let f = t.f
+  f.step_key(@engine.vk_down)
+  f.step_key(@engine.vk_down)
+  assert_eq((t.model.peek().active, t.model.peek().top), (2, 1))
+  f.driver.push_key(@signal.KeyInput::text("f")) |> ignore
+  f.frame()
+  let edited = t.model.peek()
+  assert_eq((edited.query, edited.active, edited.top), ("f", 0, 0))
+  // The host supplies the editing selector along with the physical key.
+  f.driver.push_key({
+    ..@signal.KeyInput::key(@engine.vk_backspace),
+    selector: @engine.sel_delete_backward,
+  })
+  |> ignore
+  f.frame()
+  let cleared = t.model.peek()
+  assert_eq((cleared.query, cleared.active, cleared.top), ("", 0, 0))
+  let active = f.ax().filter(n => n.role == 20U && has(n.flags, ax_active))
+  assert_eq(active.map(n => n.label), ["Open File"])
+}
+
+///|
+test "marked text keeps the scrolled palette selection until commit" {
+  let t = open_palette(rows=2)
+  let f = t.f
+  f.step_key(@engine.vk_page_down)
+  let before = t.model.peek()
+  assert_eq((before.active, before.top), (2, 1))
+  let session = f.driver.ime_session()
+  assert_true(f.driver.push_ime_marked("file", session~))
+  f.frame()
+  assert_eq(t.model.peek(), before)
+  let active = f.ax().filter(n => n.role == 20U && has(n.flags, ax_active))
+  assert_eq(active.map(n => n.label), ["Close Buffer"])
+  assert_true(f.driver.push_ime_commit("file", session~))
+  f.frame()
+  let committed = t.model.peek()
+  assert_eq((committed.query, committed.active, committed.top), ("file", 0, 0))
+}
+
+///|
+test "PageDown and Down keep the active palette row fully inside a short viewport" {
+  let f = layered_fx(h=240.0)
+  let items = Array::makei(20, i => {
+    @widgets.CommandItem::new(i.reinterpret_as_uint(), "Command \{i}")
+  })
+  let model = f.scope.signal(@widgets.CommandPaletteModel::closed())
+  assert_true(
+    f.ui.command_palette(
+      f.scope,
+      50UL,
+      model,
+      () => items,
+      _ => (),
+      visible_rows=8,
+    ),
+  )
+  assert_true(
+    f.driver.frame(
+      @engine.DeterministicMetricsShaper::new(),
+      viewport_w=480.0,
+      viewport_h=240.0,
+    )
+    is Staged(_),
+  )
+  model.set(@widgets.command_palette_update(model.peek(), Open, items, "").0)
+  f.frame()
+  let rows = f.palette_rows().length()
+  assert_true(rows > 0 && rows < 8)
+  fn check_row(expected : Int32) -> Unit raise {
+    let m = model.peek()
+    assert_eq(m.active, expected)
+    let slot = m.active - m.top
+    assert_true(slot >= 0 && slot < rows)
+    let key = part_key_of(50UL, 0x50414C5F524F5700UL + slot.to_uint64())
+    let option = f.ax_by_key(key)
+    assert_eq(option.label, items[expected].title)
+    assert_true(has(option.flags, ax_active))
+    let r = f.key_rect(key)
+    assert_true(r.h > 0.0 && r.y >= 0.0 && r.y + r.h <= 240.0)
+  }
+  check_row(0)
+  let mut active = 0
+  while active < 19 {
+    f.step_key(@engine.vk_page_down)
+    active = (active + rows).min(19)
+    check_row(active)
+    f.step_key(@engine.vk_down)
+    active = (active + 1).min(19)
+    check_row(active)
+  }
+}
+
+///|
+test "a command can move focus away from the opener after palette dismissal" {
+  let f = layered_fx()
+  let model = f.scope.signal(@widgets.CommandPaletteModel::closed())
+  let opener = f.ui.button(f.scope, f.root, 10UL, () => "Commands", () => {
+    model.set(
+      @widgets.command_palette_update(model.peek(), Open, palette_items(), "").0,
+    )
+  })
+  let target = f.ui.button(f.scope, f.root, 11UL, () => "Editor", () => ())
+  let focused = []
+  assert_true(
+    f.ui.command_palette(f.scope, 50UL, model, palette_items, id => {
+      focused.push((id, f.driver.focus_id(target.id())))
+    }),
+  )
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.is_focused(opener))
+  f.step_key(@engine.vk_return)
+  assert_true(model.peek().open)
+  f.step_key(@engine.vk_return)
+  f.frame()
+  assert_false(model.peek().open)
+  assert_eq(focused, [(1U, true)])
+  assert_true(f.is_focused(target))
+}

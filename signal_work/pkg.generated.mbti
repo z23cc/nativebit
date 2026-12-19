@@ -45,14 +45,15 @@ pub struct FrameWork {
   // private fields
 }
 pub fn FrameWork::append(Self, @signal.Scope, AppendStream?, UInt64, UInt64, String, (CommandResult) -> Unit) -> Bool
-pub fn FrameWork::bind_append(Self, @signal.Scope, (AppendBatch) -> Unit) -> AppendStream?
-pub fn FrameWork::bind_replace(Self, @signal.Scope, (String) -> Unit) -> ReplaceStream?
+pub fn FrameWork::bind_append(Self, @signal.Scope, UInt32, (AppendBatch) -> Unit) -> AppendStream?
+pub fn FrameWork::bind_replace(Self, @signal.Scope, UInt32, (String) -> Unit) -> ReplaceStream?
 pub fn FrameWork::cancel_through(Self, @signal.Scope, AppendStream?, UInt64, (CommandResult) -> Unit) -> Bool
 pub fn FrameWork::copy(Self, @signal.Scope, String, (CommandResult) -> Unit) -> Bool
 pub fn FrameWork::install(@signal.SceneDriver) -> Self?
 pub fn FrameWork::on_frame(Self, @signal.Scope, () -> Bool, () -> Unit) -> Bool
 pub fn FrameWork::scroll_to(Self, @signal.Scope, UInt64, Double, (CommandResult) -> Unit, x? : Double) -> Bool
 pub fn FrameWork::set_max_append_pending_bytes(Self, Int32) -> Unit
+pub fn FrameWork::stream(Self, UInt32) -> StreamBinding?
 pub fn[H, T, P, E] FrameWork::streams(Self, @signal.Scope, Int32, (H) -> Unit, (Int32, @streams.Update[T, P, E]) -> Unit) -> ScopedStreams[H, T, P, E]?
 pub fn[H, M] FrameWork::tasks(Self, @signal.Scope, Int32, (H) -> Unit, (Int32, @task.TaskUpdate[M]) -> Unit, read? : (H) -> @task.TaskUpdate[M]?) -> ScopedTasks[H, M]?
 pub impl @signal.FrameWorkPort for FrameWork
@@ -88,6 +89,11 @@ pub fn[H, M] ScopedTasks::close(Self[H, M]) -> Unit
 pub fn[H, M] ScopedTasks::post(Self[H, M], Int32, @task.TaskUpdate[M]) -> @task.StreamPostResult
 pub fn[H, M] ScopedTasks::start(Self[H, M], Int32, () -> H, timeout? : (UInt64, M)) -> Bool
 pub fn[H, M] ScopedTasks::wake(Self[H, M]) -> Unit
+
+pub(all) enum StreamBinding {
+  Append(AppendStream)
+  Replace(ReplaceStream)
+}
 
 // Type aliases
 

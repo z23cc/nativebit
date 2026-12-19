@@ -165,7 +165,7 @@ test "equal tickets in independent owning scopes are isolated and foreign scopes
   driver.frame(shaper) |> ignore
   assert_eq(seen, [(1, Complete(200))])
   let fresh = driver.root_scope().child()
-  let binding = work.bind_append(fresh, _ => ()).unwrap()
+  let binding = work.bind_append(fresh, 1U, _ => ()).unwrap()
   assert_false(
     work.append(second, Some(binding), 1UL, 1UL, "wrong scope", _ => ()),
   )

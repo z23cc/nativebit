@@ -37,8 +37,6 @@ pub struct SignalReplay {
   // private fields
 }
 pub fn SignalReplay::audit_last_accepted(Self) -> @engine.AuditReport
-pub fn SignalReplay::bind_append(Self, UInt32, @signal_work.AppendStream) -> Unit
-pub fn SignalReplay::bind_replace(Self, UInt32, @signal_work.ReplaceStream) -> Unit
 pub fn SignalReplay::clipboard(Self) -> String
 pub fn SignalReplay::last_accepted_packet(Self) -> FixedArray[Byte]?
 pub fn SignalReplay::last_accepted_svg(Self) -> String? raise @engine.PacketDecodeError

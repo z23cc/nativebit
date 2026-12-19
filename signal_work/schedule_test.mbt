@@ -40,7 +40,9 @@ test "stream updates and cancellation precede frame tasks, which precede command
   let shaper = @engine.DeterministicMetricsShaper::new()
   let mut pending = "initial"
   let results = []
-  let stream = work.bind_append(scope, chunk => pending = chunk.text).unwrap()
+  let stream = work
+    .bind_append(scope, 1U, chunk => pending = chunk.text)
+    .unwrap()
   driver.set_clipboard_writer(
     Some((text, done) => {
       results.push(text)

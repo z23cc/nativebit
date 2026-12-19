@@ -159,7 +159,7 @@ test "append backpressure, gap, sequence zero, reset and unavailable delivery" {
   let scope = driver.root_scope()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let seen : Array[@signal_work.AppendBatch] = []
-  let stream = work.bind_append(scope, batch => seen.push(batch)).unwrap()
+  let stream = work.bind_append(scope, 1U, batch => seen.push(batch)).unwrap()
   let results = []
   let collect = result => results.push(result)
 
@@ -203,14 +203,14 @@ test "append backpressure, gap, sequence zero, reset and unavailable delivery" {
 }
 
 ///|
-test "append commands coalesce in the same render and input batches" {
+test "append commands coalesce per render; an input batch delivers at the next frame" {
   let (driver, work) = work_fixture()
   let scope = driver.root_scope()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let events = []
   let seen = []
   let stream = work
-    .bind_append(scope, batch => {
+    .bind_append(scope, 1U, batch => {
       events.push("batch")
       seen.push(batch)
     })
@@ -240,7 +240,10 @@ test "append commands coalesce in the same render and input batches" {
       events.push(if result is Done { "L6" } else { "unexpected" })
     }),
   )
+  // The input boundary runs the command but leaves streams to the frame.
   assert_true(driver.flush_commands())
+  assert_eq(events, ["L1", "L2", "L3", "batch", "L6"])
+  driver.frame(shaper) |> ignore
   assert_eq(events, ["L1", "L2", "L3", "batch", "L6", "batch"])
   assert_eq(seen[1], {
     epoch: 1UL,
@@ -259,7 +262,7 @@ test "an epoch arriving before the first drain resets the coalesced append batch
   let shaper = @engine.DeterministicMetricsShaper::new()
   let results = []
   let seen = []
-  let stream = work.bind_append(scope, batch => seen.push(batch)).unwrap()
+  let stream = work.bind_append(scope, 1U, batch => seen.push(batch)).unwrap()
   assert_eq(stream.post(1UL, 2UL, "old"), Done)
   assert_true(
     work.append(scope, Some(stream), 2UL, 1UL, "new", result => {
@@ -286,8 +289,8 @@ test "append bindings share the byte cap and release it on cancellation and clos
   let (driver, work) = work_fixture()
   let scope = driver.root_scope()
   work.set_max_append_pending_bytes(18)
-  let a = work.bind_append(scope, _ => ()).unwrap()
-  let b = work.bind_append(scope, _ => ()).unwrap()
+  let a = work.bind_append(scope, 1U, _ => ()).unwrap()
+  let b = work.bind_append(scope, 2U, _ => ()).unwrap()
   assert_eq(a.post(1UL, 1UL, "A"), Done)
   assert_eq(b.post(1UL, 1UL, "B"), Backpressured)
   a.cancel(1UL)
@@ -296,6 +299,8 @@ test "append bindings share the byte cap and release it on cancellation and clos
   b.close()
   assert_eq(a.post(2UL, 1UL, "C"), Done)
   assert_true(driver.flush_commands())
+  assert_eq(a.post(2UL, 2UL, "D"), Backpressured)
+  driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
   assert_eq(a.post(2UL, 2UL, "D"), Done)
 }
 
@@ -305,7 +310,9 @@ test "append cancellation drops queued data and scope close drops late posts" {
   let scope = driver.root_scope().child()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let seen = []
-  let stream = work.bind_append(scope, chunk => seen.push(chunk.text)).unwrap()
+  let stream = work
+    .bind_append(scope, 1U, chunk => seen.push(chunk.text))
+    .unwrap()
   let results = []
   assert_eq(stream.post(1UL, 1UL, "host chunk to discard"), Done)
   assert_true(

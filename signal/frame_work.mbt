@@ -86,7 +86,8 @@ fn SceneDriver::run_frame_work(self : SceneDriver) -> Bool {
 
 ///|
 /// Drives commands from an input boundary, including browser user activation.
-/// Frame tasks and post-layout work stay at the render boundary.
+/// Streams, frame tasks and post-layout work stay at the render boundary, so
+/// a stream posted from an input callback is delivered in the next frame.
 pub fn SceneDriver::flush_commands(self : SceneDriver) -> Bool {
   match self.frame_work {
     Some(work) if self.phase is Idle =>

@@ -151,8 +151,7 @@ test "StreamBackpressured fires when the append budget is full; stale chunks are
   let (replay, work) = stub_replay()
   let log = StringBuilder()
   let owner = replay.signal_host().host().driver().root_scope()
-  let stream = work.bind_append(owner, b => log.write_string(b.text)).unwrap()
-  replay.bind_append(5U, stream)
+  work.bind_append(owner, 5U, b => log.write_string(b.text)).unwrap() |> ignore
   // One 1-character chunk costs 2 + 16 bytes.
   work.set_max_append_pending_bytes(18)
   assert_true(
@@ -166,8 +165,7 @@ test "StreamBackpressured fires when the append budget is full; stale chunks are
   let (replay, work) = stub_replay()
   let log = StringBuilder()
   let owner = replay.signal_host().host().driver().root_scope()
-  let stream = work.bind_append(owner, b => log.write_string(b.text)).unwrap()
-  replay.bind_append(5U, stream)
+  work.bind_append(owner, 5U, b => log.write_string(b.text)).unwrap() |> ignore
   work.set_max_append_pending_bytes(18)
   ignore(
     @signal_replay.replay_script(
@@ -192,7 +190,7 @@ test "MissingReplaceMapper fires for a replace stream with no binding" {
   )
   // An append binding does not take replace payloads either.
   let owner = replay.signal_host().host().driver().root_scope()
-  replay.bind_append(10U, work.bind_append(owner, _ => ()).unwrap())
+  work.bind_append(owner, 10U, _ => ()).unwrap() |> ignore
   assert_true(
     replay_error(replay, "frame 3000 accepted\nstream_replace 10 1 1 \"x\"")
     is MissingReplaceMapper(0, 10U),
@@ -204,8 +202,7 @@ test "replace streams deliver the newest admitted payload once per frame" {
   let (replay, work) = stub_replay()
   let seen : Array[String] = []
   let owner = replay.signal_host().host().driver().root_scope()
-  let stream = work.bind_replace(owner, text => seen.push(text)).unwrap()
-  replay.bind_replace(1U, stream)
+  let stream = work.bind_replace(owner, 1U, text => seen.push(text)).unwrap()
   ignore(
     @signal_replay.replay_script(
       replay, "frame 1000 accepted\nstream_replace 1 1 0 \"a\"\nstream_replace 1 1 2 \"c\"\nstream_replace 1 1 1 \"b\"",
@@ -268,7 +265,7 @@ test "the agent reports each replay error on one line" {
   let (replay, work) = stub_replay()
   let cursor = @signal_replay.AgentCursor::new()
   let owner = replay.signal_host().host().driver().root_scope()
-  replay.bind_append(5U, work.bind_append(owner, _ => ()).unwrap())
+  work.bind_append(owner, 5U, _ => ()).unwrap() |> ignore
   work.set_max_append_pending_bytes(18)
   let eval = line => @signal_replay.eval_agent_line(replay, cursor, line)
   assert_eq(eval("frame 500 accepted"), "ok")

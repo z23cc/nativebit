@@ -13,10 +13,27 @@ priv struct FrameTask {
 }
 
 ///|
+/// A live stream bound to a sid.
+pub(all) enum StreamBinding {
+  Append(AppendStream)
+  Replace(ReplaceStream)
+}
+
+///|
+priv struct BoundStream {
+  binding : StreamBinding
+  ready : () -> Bool
+  run : () -> Bool
+}
+
+///|
 /// The opt-in command queue and scheduler for one Signal driver. Everything
 /// admitted to it belongs to a live scope in that driver's tree.
 pub struct FrameWork {
   priv driver : @signal.SceneDriver
+  /// One gate for every sid-bound stream, Append and Replace alike.
+  priv gate : @engine.StreamGate
+  priv bound : Map[UInt32, BoundStream]
   priv streams : Array[WorkSource]
   priv tasks : Array[WorkSource]
   priv frame_tasks : Array[FrameTask]
@@ -31,6 +48,8 @@ pub struct FrameWork {
 pub fn FrameWork::install(driver : @signal.SceneDriver) -> FrameWork? {
   let work : FrameWork = {
     driver,
+    gate: @engine.StreamGate::new(),
+    bound: {},
     streams: [],
     tasks: [],
     frame_tasks: [],
@@ -59,6 +78,42 @@ fn register_source(
       sources.remove(i) |> ignore
     }
   })
+}
+
+///|
+/// Binds `source` to `sid` for the lifetime of `lifetime`. The cleanup only
+/// removes the entry it added, so an old binding never unbinds a newer one.
+fn FrameWork::bind_sid(
+  self : FrameWork,
+  lifetime : @signal.Scope,
+  sid : UInt32,
+  mode : @engine.StreamMode,
+  source : BoundStream,
+) -> Unit {
+  self.gate.open(sid, mode)
+  self.bound[sid] = source
+  lifetime.on_cleanup(() => {
+    if self.bound.get(sid) is Some(current) && physical_equal(current, source) {
+      self.bound.remove(sid)
+      self.gate.close(sid)
+    }
+  })
+}
+
+///|
+/// The live Append or Replace binding for `sid`.
+pub fn FrameWork::stream(self : FrameWork, sid : UInt32) -> StreamBinding? {
+  self.bound.get(sid).map(source => source.binding)
+}
+
+///|
+fn FrameWork::bound_ready(self : FrameWork) -> Bool {
+  for _, source in self.bound {
+    if (source.ready)() {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -93,6 +148,7 @@ pub impl @signal.FrameWorkPort for FrameWork with fn ready(self, now, hidden) {
     }
   }) ||
   !self.replies.is_empty() ||
+  self.bound_ready() ||
   self.streams.iter().any(source => (source.ready)(now)) ||
   self.tasks.iter().any(source => (source.ready)(now)) ||
   (
@@ -132,15 +188,22 @@ pub impl @signal.FrameWorkPort for FrameWork with fn before_frame(
   for source in self.tasks.copy() {
     guard (source.run)(now) else { return false }
   }
+  let mut stepped = false
   if !hidden {
     for task in self.frame_tasks.copy() {
       if self.driver.owns_scope(task.owner) && (task.ready)() {
+        stepped = true
         (task.step)()
         guard self.driver.owns_scope(task.owner) else { return false }
       }
     }
   }
-  self.finish_batch()
+  // Streams get a second delivery only after a frame task ran, as in Elm.
+  if stepped {
+    self.finish_batch()
+  } else {
+    self.run_commands()
+  }
 }
 
 ///|
@@ -166,13 +229,15 @@ pub impl @signal.FrameWorkPort for FrameWork with fn after_layout(self, scene) {
 }
 
 ///|
+/// Runs commands only: streams are delivered at the frame boundary, so a post
+/// made from an input callback reaches the app in the next frame.
 pub impl @signal.FrameWorkPort for FrameWork with fn flush_commands(self) {
   guard !self.running else { return false }
   self.running = true
   defer {
     self.running = false
   }
-  self.finish_batch()
+  self.run_commands()
 }
 
 ///|
@@ -182,7 +247,15 @@ fn FrameWork::finish_batch(self : FrameWork) -> Bool {
 }
 
 ///|
+/// Delivers sid-bound streams in ascending sid order, taking each sid's
+/// pending data when its turn comes: a post to a sid already passed waits for
+/// the next boundary. Stream groups follow in registration order.
 fn FrameWork::drain_streams(self : FrameWork) -> Bool {
+  for sid in self.gate.sorted_stream_ids() {
+    if self.bound.get(sid) is Some(source) && (source.ready)() {
+      guard (source.run)() else { return false }
+    }
+  }
   for source in self.streams.copy() {
     guard (source.run)(0UL) else { return false }
   }

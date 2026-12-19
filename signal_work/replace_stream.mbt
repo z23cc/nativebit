@@ -6,40 +6,38 @@ priv struct ReplaceSlot {
 }
 
 ///|
-/// Each binding owns one entry in its stream gate.
-let replace_stream_id : UInt32 = 0U
-
-///|
 /// A latest-wins stream: only the newest admitted payload since the last
 /// frame reaches the consumer.
 pub struct ReplaceStream {
   priv work : FrameWork
   priv lifetime : @signal.Scope
-  priv gate : @engine.StreamGate
+  priv sid : UInt32
   priv mut pending : ReplaceSlot?
 }
 
 ///|
+/// Binds a replace stream to `sid` until `owner` or `close` ends it. `None`
+/// for a scope this driver does not own or a sid that is already bound.
 pub fn FrameWork::bind_replace(
   self : FrameWork,
   owner : @signal.Scope,
+  sid : UInt32,
   receive : (String) -> Unit,
 ) -> ReplaceStream? {
-  guard self.driver.owns_scope(owner) else { return None }
+  guard self.driver.owns_scope(owner) && !self.bound.contains(sid) else {
+    return None
+  }
   let lifetime = owner.child()
-  let gate = @engine.StreamGate::new()
-  gate.open(replace_stream_id, Replace)
-  let stream : ReplaceStream = { work: self, lifetime, gate, pending: None, }
-  register_source(self.streams, lifetime, {
-    ready: _ => stream.pending is Some(_),
-    deadline: () => None,
-    run: _ => {
+  let stream : ReplaceStream = { work: self, lifetime, sid, pending: None, }
+  self.bind_sid(lifetime, sid, Replace, {
+    binding: Replace(stream),
+    ready: () => stream.pending is Some(_),
+    run: () => {
       guard self.driver.owns_scope(lifetime) && stream.pending is Some(slot) else {
         return true
       }
       stream.pending = None
-      if stream.gate.admit_drain(replace_stream_id, slot.epoch, slot.seq - 1UL)
-        is Accept(_, _) {
+      if self.gate.admit_drain(sid, slot.epoch, slot.seq - 1UL) is Accept(_, _) {
         receive(slot.text)
         self.driver.owns_scope(lifetime)
       } else {
@@ -62,11 +60,11 @@ pub fn ReplaceStream::post(
 ) -> CommandResult {
   guard self.work.driver.owns_scope(self.lifetime) &&
     seq > 0UL &&
-    self.gate.pre_admit(replace_stream_id, epoch, seq - 1UL) is Accept(_, _) else {
+    self.work.gate.pre_admit(self.sid, epoch, seq - 1UL) is Accept(_, _) else {
     return Dropped
   }
   if self.pending is Some(old) {
-    self.gate.record_replace_drop(replace_stream_id)
+    self.work.gate.record_replace_drop(self.sid)
     guard epoch > old.epoch || (epoch == old.epoch && seq > old.seq) else {
       return Dropped
     }
@@ -77,10 +75,12 @@ pub fn ReplaceStream::post(
 
 ///|
 pub fn ReplaceStream::cancel(self : ReplaceStream, through : UInt64) -> Unit {
-  self.gate.cancel(replace_stream_id, through)
+  // A closed binding's sid may already belong to a newer binding.
+  guard self.work.driver.owns_scope(self.lifetime) else { return }
+  self.work.gate.cancel(self.sid, through)
   if self.pending is Some(slot) && slot.epoch <= through {
     self.pending = None
-    self.gate.record_canceled_drops(replace_stream_id, 1UL)
+    self.work.gate.record_canceled_drops(self.sid, 1UL)
   }
 }
 

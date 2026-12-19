@@ -117,18 +117,17 @@ fn make_p25_signal(
     scale=2.0,
     work~,
   )
-  let append = work
-    .bind_append(owner, batch => {
-      if batch.reset {
-        app.log.set(batch.text)
-      } else {
-        app.log.set(app.log.peek() + batch.text)
-      }
-    })
-    .unwrap()
-  let replace = work.bind_replace(owner, text => app.log.set(text)).unwrap()
-  replay.bind_append(10U, append)
-  replay.bind_replace(1U, replace)
+  work
+  .bind_append(owner, 10U, batch => {
+    if batch.reset {
+      app.log.set(batch.text)
+    } else {
+      app.log.set(app.log.peek() + batch.text)
+    }
+  })
+  .unwrap()
+  |> ignore
+  work.bind_replace(owner, 1U, text => app.log.set(text)).unwrap() |> ignore
   (replay, app)
 }
 

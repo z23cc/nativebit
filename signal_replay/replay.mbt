@@ -15,19 +15,13 @@ pub suberror ScriptReplayError {
 }
 
 ///|
-priv enum ReplayStream {
-  Append(@signal_work.AppendStream)
-  Replace(@signal_work.ReplaceStream)
-}
-
-///|
 /// A `SignalHost` driven by a script instead of a window.
 pub struct SignalReplay {
   priv sig : @signal_host.SignalHost
   priv window : ReplayWindow
   priv driver : @signal.SceneDriver
+  /// Script streams are addressed by sid through `FrameWork::stream`.
   priv work : @signal_work.FrameWork?
-  priv streams : Map[UInt32, ReplayStream]
   /// Added to every script IME session: scripts number sessions as Elm
   /// does, from 0, and the driver starts from its own first session.
   priv session_offset : UInt32
@@ -73,7 +67,6 @@ pub fn SignalReplay::new(
     window,
     driver,
     work,
-    streams: {},
     session_offset: driver.ime_session(),
     occluded: false,
     halted: false,
@@ -85,26 +78,6 @@ pub fn SignalReplay::signal_host(
   self : SignalReplay,
 ) -> @signal_host.SignalHost {
   self.sig
-}
-
-///|
-/// The script's stream `sid` feeds `stream`. Script sequences are zero-based
-/// like Elm's; the binding receives them one-based.
-pub fn SignalReplay::bind_append(
-  self : SignalReplay,
-  sid : UInt32,
-  stream : @signal_work.AppendStream,
-) -> Unit {
-  self.streams[sid] = Append(stream)
-}
-
-///|
-pub fn SignalReplay::bind_replace(
-  self : SignalReplay,
-  sid : UInt32,
-  stream : @signal_work.ReplaceStream,
-) -> Unit {
-  self.streams[sid] = Replace(stream)
 }
 
 ///|
@@ -198,13 +171,14 @@ fn SignalReplay::apply_op(
       }
       false
     }
+    // Script sequences are zero-based like Elm's; bindings take them one-based.
     StreamReplace(sid, epoch, seq, payload) =>
-      match self.streams.get(sid) {
+      match self.stream(sid) {
         Some(Replace(stream)) => stream.post(epoch, seq + 1UL, payload) is Done
         _ => raise MissingReplaceMapper(fi, sid)
       }
     StreamAppend(sid, epoch, seq, payload) =>
-      match self.streams.get(sid) {
+      match self.stream(sid) {
         Some(Append(stream)) =>
           match stream.post(epoch, seq + 1UL, payload) {
             Backpressured => raise StreamBackpressured(fi, sid)
@@ -213,13 +187,24 @@ fn SignalReplay::apply_op(
         _ => false
       }
     StreamCancel(sid, epoch) => {
-      match self.streams.get(sid) {
+      match self.stream(sid) {
         Some(Append(stream)) => stream.cancel(epoch)
         Some(Replace(stream)) => stream.cancel(epoch)
         None => ()
       }
       false
     }
+  }
+}
+
+///|
+fn SignalReplay::stream(
+  self : SignalReplay,
+  sid : UInt32,
+) -> @signal_work.StreamBinding? {
+  match self.work {
+    Some(work) => work.stream(sid)
+    None => None
   }
 }
 
@@ -301,7 +286,16 @@ pub fn SignalReplay::run_frame(
   let present = !self.occluded && !self.halted
   let report = self.sig.step_report(self.window.shaper, present~)
   if !present {
-    // Elm still brings its view up to date when it does not submit.
+    // As Elm, a frame that submits nothing still delivers commands and
+    // streams, skips frame tasks, and brings its view up to date.
+    if self.work is Some(work) {
+      @signal.FrameWorkPort::before_frame(
+        work,
+        frame.now_ns / 1_000_000UL,
+        true,
+      )
+      |> ignore
+    }
     self.driver.graph().flush() |> ignore
   }
   if report.error != 0 {

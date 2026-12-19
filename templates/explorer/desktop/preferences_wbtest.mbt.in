@@ -116,7 +116,7 @@ test "desktop shared preferences preserve independent changes" {
     assert_true(write_preferences(false, 232.0, 14))
     let a = start()
     let b = start()
-    let update = @app.explorer_app().update
+    let update = (s, m) => @app.step(s, m)
     let sa = update(a.initial(), @app.preferences(true, 232.0))
     let sb = update(b.initial(), @app.preferences(false, 288.0))
     ignore(session_input().poll(a, sa))

@@ -193,6 +193,7 @@ SIGNAL_ROOTS = (
     "widgets",
     "examples/signal_gallery",
     "examples/logviewer_app",
+    "examples/explorer_app",
 )
 for root in SIGNAL_ROOTS:
     parents: dict[str, str | None] = {root: None}

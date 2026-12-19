@@ -174,7 +174,7 @@ fn with_fixtures(
 fn next_poll(
   job : Launch,
   state : @app.State,
-) -> @element.SourcePoll[@app.Msg] raise {
+) -> Poll raise {
   let deadline = @env.now() + 5000UL
   for i in 0..<100_000_000 {
     match job.poll(state) {
@@ -202,7 +202,7 @@ test "launch delivers files in argument order with basenames" {
       name == "\{prefix}z.txt" else {
       fail("expected z.txt to be delivered first")
     }
-    let state = (@app.explorer_app().update)(state, first)
+    let state = @app.step(state, first)
     assert_true(
       next_poll(job, state) is Message(Loaded(1, name, "second 📄")) &&
       name == "\{prefix}a.txt",

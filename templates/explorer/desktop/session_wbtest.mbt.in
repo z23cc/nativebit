@@ -15,7 +15,7 @@ fn SessionInput::poll(
   self : SessionInput,
   launch : Launch,
   state : @app.State,
-) -> @element.SourcePoll[@app.Msg] {
+) -> Poll {
   launch.events(
     state,
     () => {
@@ -41,20 +41,19 @@ fn settle_session(
   input : SessionInput,
   initial : @app.State,
 ) -> @app.State raise {
-  let app = @app.explorer_app()
   let mut state = initial
   let deadline = @env.now() + 5000UL
   for i in 0..<100_000_000 {
     let waiting = match input.poll(launch, state) {
       Message(msg) => {
-        state = (app.update)(state, msg)
+        state = @app.step(state, msg)
         false
       }
       Waiting => true
       Finished => fail("desktop events detached before session ended")
     }
     if @app.frame_task(state) is Some(msg) {
-      state = (app.update)(state, msg)
+      state = @app.step(state, msg)
     } else if waiting && !launch.active() {
       return state
     }
@@ -95,7 +94,7 @@ test "a successful CLI import publishes a basename and can reopen its stable ID"
     assert_eq(label, name)
 
     let reopen = @app.request_files(Reopen(id))
-    let state = (@app.explorer_app().update)(state, reopen)
+    let state = @app.step(state, reopen)
     let reopened = settle_session(launch, input, state)
     assert_eq(@app.committed_ticket(reopened), 2)
     assert_eq(@app.recent_files(reopened), recent)
@@ -110,7 +109,7 @@ test "an Open request invokes the picker once and cancellation leaves the sessio
     let launch = launch([])
     defer launch.dispose()
     let input = session_input()
-    let update = @app.explorer_app().update
+    let update = (s, m) => @app.step(s, m)
     let state = update(launch.initial(), @app.request_files(Choose))
     let cancelled = settle_session(launch, input, state)
     assert_true(input.poll(launch, cancelled) is Waiting)
@@ -184,7 +183,7 @@ test "a drop replaces an uncommitted CLI batch and Forget invalidates its recent
       assert_eq(label, "\{prefix}drop.txt")
       assert_eq(input.choose_calls, 0)
 
-      let update = @app.explorer_app().update
+      let update = (s, m) => @app.step(s, m)
       let forgotten = settle_session(
         launch,
         input,
@@ -213,11 +212,164 @@ test "desktop clear followed by chooser in same input batch" {
     let input = session_input()
     let s = settle_session(launch, input, launch.initial())
     assert_eq(@app.recent_files(s).length(), 1)
-    let update = @app.explorer_app().update
+    let update = (s, m) => @app.step(s, m)
     let cleared = update(s, @app.request_files(Forget))
     let opened = update(cleared, @app.request_files(Choose))
     let result = settle_session(launch, input, opened)
     assert_eq(input.choose_calls, 1)
     assert_eq(@app.recent_files(result).length(), 0)
+  })
+}
+
+///|
+test "deliver accepts one to eight absolute paths and rejects the whole invalid selection" {
+  let session = launch([])
+  defer session.dispose()
+  let posix = "/tmp/report.log"
+  for
+    paths in [
+      [],
+      Array::make(9, posix),
+      ["report.log"],
+      [posix, "relative/file"],
+    ] {
+    session.deliver(Ok(paths))
+    assert_true(session.take() is Some(Err(_)))
+    assert_true(session.take() is None)
+  }
+  for
+    paths in [
+      [posix],
+      ["C:\\logs\\report.log"],
+      ["\\\\server\\share\\report.log"],
+      Array::make(8, posix),
+    ] {
+    session.deliver(Ok(paths))
+    assert_eq(session.take(), Some(Ok(paths)))
+    assert_true(session.take() is None)
+  }
+}
+
+///|
+test "wants_poll tracks new requests, pending names, deliveries and disposal" {
+  let session = launch([])
+  let initial = session.initial()
+  assert_false(session.wants_poll(initial))
+  let requested = @app.step(initial, @app.request_files(Choose))
+  assert_true(session.wants_poll(requested))
+  let input = session_input()
+  assert_true(input.poll(session, requested) is Waiting)
+  assert_eq(input.choose_calls, 1)
+  assert_false(session.wants_poll(requested))
+  session.publish = true
+  assert_true(session.wants_poll(requested))
+  assert_true(input.poll(session, requested) is Message(RecentFiles([])))
+  assert_false(session.wants_poll(requested))
+  session.deliver(Err(()))
+  assert_true(session.wants_poll(requested))
+  assert_true(session.take() is Some(Err(_)))
+  assert_false(session.wants_poll(requested))
+  session.deliver(Ok(["/tmp/a.log"]))
+  assert_true(session.wants_poll(requested))
+  session.dispose()
+  assert_false(
+    session.wants_poll(@app.step(requested, @app.request_files(Choose))),
+  )
+}
+
+///|
+fn mount_session(session : Launch, choose : () -> Unit) -> @app.Explorer raise {
+  let mut attached = false
+  let app = @app.Explorer::load(platform="test", initial=session.initial(), attach=app => {
+    attached = session.attach(app, choose)
+  })
+  assert_false(session.attach(app, choose))
+  assert_eq(app.host().mount(), 0)
+  assert_true(attached)
+  app
+}
+
+///|
+fn flush_session(session : Launch, app : @app.Explorer) -> Unit raise {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let deadline = @env.now() + 5000UL
+  while @env.now() < deadline {
+    app.host().dispatch_pending() |> ignore
+    assert_true(
+      app.host().flush(shaper, viewport_w=1100.0, viewport_h=740.0)
+      is Frame(Staged(_) | Unchanged, _),
+    )
+    if !session.wants_poll(app.state()) &&
+      @app.frame_task(app.state()) is None &&
+      !app.driver().needs_frame() {
+      return
+    }
+  }
+  fail("mounted Explorer did not settle within five seconds")
+}
+
+///|
+test "attached CLI import pumps frames through parsing, commit and recent publication" {
+  with_fixtures([("cli.log", @utf8.encode("row\n".repeat(12_000)))], prefix => {
+    let name = prefix + "cli.log"
+    let session = launch(["--open", "./" + name])
+    defer session.dispose()
+    let app = mount_session(session, () => ())
+    defer ignore(app.host().close())
+    assert_true(session.wants_poll(app.state()))
+    assert_true(@app.accepts_import(app.state(), 1))
+    assert_eq(@app.committed_ticket(app.state()), 0)
+    flush_session(session, app)
+    assert_eq(@app.committed_ticket(app.state()), 1)
+    assert_eq(app.table().unwrap().total_rows(), 12_001)
+    assert_eq(@app.recent_files(app.state()).map(item => item.1), [name])
+    assert_false(session.wants_poll(app.state()))
+  })
+}
+
+///|
+test "the attached picker delivers an absolute path to the frame pump" {
+  with_fixtures([("picked.txt", b"one\ntwo")], prefix => {
+    let name = prefix + "picked.txt"
+    let path = @env.current_dir().unwrap() + "/" + name
+    let session = launch([])
+    defer session.dispose()
+    let mut calls = 0
+    let app = mount_session(session, () => {
+      calls += 1
+      session.deliver(Ok([path]))
+    })
+    defer ignore(app.host().close())
+    flush_session(session, app)
+    assert_eq(calls, 0)
+    assert_true(app.send(@app.request_files(Choose)))
+    assert_true(session.wants_poll(app.state()))
+    flush_session(session, app)
+    assert_eq(calls, 1)
+    assert_eq(@app.committed_ticket(app.state()), 1)
+    assert_eq(app.table().unwrap().total_rows(), 2)
+    assert_eq(@app.recent_files(app.state()).map(item => item.1), [name])
+    assert_false(session.wants_poll(app.state()))
+  })
+}
+
+///|
+test "an idle attached window tracks preference changes and saves only on dispose" {
+  with_preferences_fixture((_, _) => {
+    assert_true(write_preferences(false, 232.0, 14))
+    let session = launch([])
+    session.saved = read_preferences()
+    defer session.dispose()
+    let app = mount_session(session, () => ())
+    defer ignore(app.host().close())
+    flush_session(session, app)
+    assert_true(session.changed is None)
+    assert_true(app.send(@app.preferences(true, 288.0)))
+    assert_false(session.wants_poll(app.state()))
+    flush_session(session, app)
+    assert_eq(session.changed, Some((true, 288.0F, 14)))
+    assert_eq(read_preferences(), Some((false, 232.0F, 14)))
+    session.dispose()
+    assert_eq(read_preferences(), Some((true, 288.0F, 14)))
   })
 }

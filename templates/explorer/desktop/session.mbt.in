@@ -37,10 +37,9 @@ pub fn Launch::events(
   state : @app.State,
   choose : () -> Unit,
   take : () -> Result[Array[String], Unit]?,
-) -> @element.SourcePoll[@app.Msg] {
+) -> Poll {
   guard !self.closed else { return Finished }
-  let prefs = @app.desktop_preferences(state)
-  self.changed = if self.saved == Some(prefs) { None } else { Some(prefs) }
+  self.track(state)
   if !self.paths.is_empty() && !@app.accepts_import(state, self.job.ticket()) {
     self.job.clear()
     if @app.committed_ticket(state) == self.job.ticket() {
@@ -96,4 +95,95 @@ pub fn Launch::events(
     Finished => Waiting
     event => event
   }
+}
+
+///|
+/// Note which preferences differ from those this window started with, so
+/// `dispose` saves only what changed here.
+fn Launch::track(self : Launch, state : @app.State) -> Unit {
+  let prefs = @app.desktop_preferences(state)
+  self.changed = if self.saved == Some(prefs) { None } else { Some(prefs) }
+}
+
+///|
+/// A path the system picker or a drop may hand over: rooted on POSIX, or a
+/// drive or UNC path on Windows.
+fn is_absolute(path : String) -> Bool {
+  let n = path.length()
+  n > 0 &&
+  (
+    path.code_unit_at(0) == '/' ||
+    (
+      n > 2 &&
+      path.code_unit_at(1) == ':' &&
+      is_separator(path.code_unit_at(2))
+    ) ||
+    (n > 1 && path.code_unit_at(0) == '\\' && path.code_unit_at(1) == '\\')
+  )
+}
+
+///|
+/// Keep the newest pick or drop for the next poll: one to eight absolute
+/// paths, or `Err(())` for a failed picker or an unusable selection.
+pub fn Launch::deliver(
+  self : Launch,
+  selection : Result[Array[String], Unit],
+) -> Unit {
+  guard !self.closed else { return }
+  self.inbox = Some(
+    match selection {
+      Ok(paths) if !paths.is_empty() &&
+        paths.length() <= max_files &&
+        paths.iter().all(is_absolute) => Ok(paths)
+      _ => Err(())
+    },
+  )
+}
+
+///|
+fn Launch::take(self : Launch) -> Result[Array[String], Unit]? {
+  let out = self.inbox
+  self.inbox = None
+  out
+}
+
+///|
+/// Whether a poll has something to do: a read in progress, a request from
+/// the window, a pick or drop to start, or recent files to publish.
+pub fn Launch::wants_poll(self : Launch, state : @app.State) -> Bool {
+  !self.closed &&
+  (
+    self.active() ||
+    self.inbox is Some(_) ||
+    @app.desktop_request(state, after=self.handled) is Some(_)
+  )
+}
+
+///|
+/// Hands the app every message ready now; the reader yields one file per poll.
+pub fn Launch::pump(
+  self : Launch,
+  app : @app.Explorer,
+  choose : () -> Unit,
+) -> Unit {
+  for _ in 0..<(max_files + 2) {
+    match self.events(app.state(), choose, () => self.take()) {
+      Message(msg) => app.send(msg) |> ignore
+      Waiting | Finished => break
+    }
+  }
+}
+
+///|
+/// Connects this adapter to the mounted window: it polls once per frame while
+/// it has work, and keeps the preferences to save in step with the window.
+/// `choose` opens the system picker, whose result comes back to `deliver`.
+pub fn Launch::attach(
+  self : Launch,
+  app : @app.Explorer,
+  choose : () -> Unit,
+) -> Bool {
+  guard app.owner() is Some(owner) else { return false }
+  owner.effect(() => self.track(app.state()))
+  app.on_frame(() => self.wants_poll(app.state()), () => self.pump(app, choose))
 }

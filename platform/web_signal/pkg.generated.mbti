@@ -77,6 +77,7 @@ pub fn[A] SignalWebEntry::init(Self[A], Float, Float, Float, Int32, Int32, () ->
 pub fn[A] SignalWebEntry::input_settled(Self[A]) -> Int32
 pub fn[A] SignalWebEntry::needs_frame(Self[A]) -> Int32
 pub fn[A] SignalWebEntry::new((A) -> @runtime_abi.RuntimeHost) -> Self[A]
+pub fn[A] SignalWebEntry::post(Self[A], (A) -> Unit) -> Int32
 pub fn[A] SignalWebEntry::protocol_version(Self[A], Int32) -> Int32
 pub fn[A] SignalWebEntry::push_ax_action(Self[A], Int32, Int32, Int32, Int32, String) -> Unit
 pub fn[A] SignalWebEntry::push_ime_commit(Self[A], String) -> Unit

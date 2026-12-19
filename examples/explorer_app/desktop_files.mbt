@@ -1,6 +1,7 @@
 ///|
 /// Paths are private to the desktop adapter. The UI only sees a stable handle
 /// and a display name for each successfully opened file.
+#derive(Eq, Debug)
 pub(all) enum DesktopRequest {
   Choose
   Reopen(UInt64)
@@ -22,16 +23,11 @@ pub fn desktop_state(s : State, prefs : (Bool, Float, Int32)?) -> State {
     desktop: Some({ request: None, cleared: 0, recent: [], committed: 0, }),
   }
   if prefs is Some((dark, width, font)) &&
-    width >= 164.0 &&
-    width <= 360.0 &&
+    width >= min_sidebar &&
+    width <= max_sidebar &&
     font >= 12 &&
     font <= 18 {
-    {
-      ..next,
-      dark,
-      split: @base.SplitPaneModel::new(width),
-      font: @base.SliderModel::new(font.to_double()),
-    }
+    { ..next, dark, sidebar: width, font: font.to_double(), }
   } else {
     next
   }
@@ -39,7 +35,7 @@ pub fn desktop_state(s : State, prefs : (Bool, Float, Int32)?) -> State {
 
 ///|
 pub fn desktop_preferences(s : State) -> (Bool, Float, Int32) {
-  (s.dark, s.split.size_pt, s.font.value.to_int())
+  (s.dark, s.sidebar, s.font.to_int())
 }
 
 ///|
@@ -98,42 +94,4 @@ pub fn local_begin(ticket : Int32, count : Int32) -> Msg {
 ///|
 pub fn local_failure(ticket : Int32, reason : String) -> Msg {
   LocalFailure(ticket, reason)
-}
-
-///|
-fn recent_panel(
-  s : State,
-  theme : @base.Theme,
-  width : Float,
-) -> @element.Element[Msg] {
-  let recent = recent_files(s)
-  let items = [
-    @base.row([
-      label("This window", 15.0, theme.text_primary).w_pt(0.0).flex_grow(1.0),
-      @base.button(
-        "Clear recent",
-        RequestFiles(Forget),
-        theme,
-        812UL,
-        disabled=recent.is_empty(),
-      ),
-    ]).align_items(Center),
-  ]
-  if recent.is_empty() {
-    items.push(
-      label("Open or drop files to see them here.", 13.0, theme.text_muted),
-    )
-  }
-  for i, (id, name) in recent {
-    let text = (i + 1).to_string() + ".  " + short(name)
-    items.push(
-      @base.button(
-        text,
-        RequestFiles(Reopen(id)),
-        theme,
-        0x5245430000000000UL + id,
-      ).w_pt(width),
-    )
-  }
-  @base.column(items, gap=8.0).w_pt(width)
 }

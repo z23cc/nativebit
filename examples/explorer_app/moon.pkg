@@ -1,6 +1,11 @@
+// Explorer on Signal: the File, Matches, Settings and Recent pages over a pure
+// reducer, on `widgets`. Never imports `element`, `base` or `headless`, and no
+// other example: a standalone project copies this package as is.
 import {
   "z23cc/nativebit" @nb,
-  "z23cc/nativebit/base",
-  "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_work",
+  "z23cc/nativebit/widgets",
 }

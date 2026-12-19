@@ -122,10 +122,13 @@ class PackageSdkTests(unittest.TestCase):
                 "templates/explorer/desktop/session.mbt.in",
                 "templates/explorer/desktop/session_wbtest.mbt.in",
                 "templates/explorer/web/files-worker.mjs.in",
-                "element/window_source.mbt",
+                "templates/explorer/desktop/window.mbt.in",
+                "signal/app_input.mbt",
+                "platform/web_signal/post.mbt",
+                "examples/explorer_app/app.mbt",
                 "examples/explorer_app/desktop_files.mbt",
-                "examples/explorer_app/p65_import_wbtest.mbt",
-                "examples/explorer_app/p66_files_wbtest.mbt",
+                "examples/explorer_app/import_wbtest.mbt",
+                "examples/explorer_app/desktop_wbtest.mbt",
             }
             self.assertEqual(required - names, set())
             hashes = {

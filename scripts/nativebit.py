@@ -111,34 +111,16 @@ TEMPLATES = {
         templates=SDK / "templates/explorer",
         values={
             "MODULE": "outside/explorer",
-            "APP": "explorer_app",
-            "DESKTOP_APP_ARGS": (
-                "now_ms=() => {\n    @host.host_now_ns().to_double() / 1_000_000.0\n  }"
-            ),
-            "WEB_APP_ARGS": "now_ms=explorer_now_ms",
-            "STATE": "@app.State",
-            "DESKTOP_SETUP": (
-                "let launch = @desktop.start()\n    defer launch.dispose()\n    "
-                "let files = @host.FileInbox::new()\n    "
-                "let source = @element.WindowSource::new(\n      "
-                "state => launch.events(state, () => files.choose(), () => files.take()),\n      "
-                "active=() => launch.active(),\n    )\n    "
-            ),
-            "INITIAL": "launch.initial()",
-            "WEB_INITIAL": "@app.initial_state(width=vw, height=vh)",
-            "WEB_DRIVER": "\n  nbax_v4=true,\n" + WEB_VIEWPORT,
-            "WEB_FACTORY": "driver.runtime_with_commands",
-            "WEB_ELEMENT_IMPORT": "",
-            "RUN": "run_with_commands",
-            "COMMANDS": ", @app.commands(), frame_task=@app.frame_task",
-            "DESKTOP_OPTIONS": (
-                ", nbax_v4=true, files~, source~"
-            ),
+            "LOAD": "launch.load",
+            "APP_TYPE": "@app.Explorer",
+            # The adapter restores preferences, reads --open files and binds the
+            # window's picker and drops; it saves preferences when the window closes.
+            "DESKTOP_SETUP": "let launch = @desktop.start()\n  defer launch.dispose()\n  ",
             "TITLE": "NativeBit Explorer",
             "WIDTH": "1100",
             "HEIGHT": "740",
-            "WINDOWS_PROBE_IMPORTS": "",
         },
+        base=TEMPLATE,
     ),
 }
 PLACEHOLDER = re.compile(r"@@NB_([A-Z_]+)@@")

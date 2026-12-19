@@ -2,7 +2,8 @@ import {
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
   "@@NB_MODULE@@/app",
-  "z23cc/nativebit/element",
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/task",
 }
 
 supported_targets = "-all+native"
@@ -10,3 +11,7 @@ supported_targets = "-all+native"
 options(
   "native-stub": [ "explorer_file.c", "explorer_prefs.c" ],
 )
+
+import {
+  "z23cc/nativebit/engine",
+} for "wbtest"

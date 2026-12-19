@@ -429,3 +429,20 @@ MOONBIT_FFI_EXPORT moonbit_string_t nb_explorer_decode(moonbit_bytes_t data, int
   free(text);
   return result;
 }
+
+// Monotonic milliseconds for the window's task budget; only differences matter.
+#ifndef _WIN32
+#include <time.h>
+#endif
+MOONBIT_FFI_EXPORT double nb_explorer_now_ms(void) {
+#ifdef _WIN32
+  LARGE_INTEGER freq, now;
+  QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&now);
+  return (double)now.QuadPart * 1000.0 / (double)freq.QuadPart;
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+#endif
+}

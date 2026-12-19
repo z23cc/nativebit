@@ -70,14 +70,14 @@ Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) �
 
 ### 2.4 从选择文件到替换表格
 
-[Explorer](phase6.md) 的两个入口复用同一份 [State 和 update](../examples/explorer_app/explorer.mbt)。后台完成 I/O 和 UTF-8 校验，应用线程负责分行与提交。两边的唤醒方式不同。
+[Explorer](phase6.md) 是纯 Signal 应用。两个入口复用同一份 [State 和 update](../examples/explorer_app/explorer.mbt)，[Explorer 视图](../examples/explorer_app/app.mbt)把每次更新的结果交给 Signal 控件。后台完成 I/O 和 UTF-8 校验，应用线程负责分行与提交。两边的唤醒方式不同。
 
 | 路径 | 文件从哪里来 | 结果如何进入应用 |
 |---|---|---|
-| macOS、Windows x64 | [桌面适配器](../templates/explorer/desktop/session.mbt.in)处理 `--open`、Recent 和 `FileInbox` 交付的选择或拖放。每批由原生线程按顺序读取 | [WindowSource](../element/window_source.mbt) 在处理输入后查询一次最新状态。`Waiting` 不请求帧，`Message` 投递一条消息，`Finished` 解除回调 |
-| Web | [导入器](../templates/explorer/web/files.mjs.in)把用户选择或拖入的文件交给模块 Worker。启动失败时用 FileReader | [WebDriver::post_message](../platform/web/driver.mbt) 成功后由 JS 唤醒。下一步先处理已显示帧上的输入，再依次应用排队消息 |
+| macOS、Windows x64 | [桌面适配器](../templates/explorer/desktop/session.mbt.in)处理 `--open`、Recent，以及[窗口](../templates/explorer/desktop/window.mbt.in)上系统选择器和拖放交来的文件。每批由原生线程按顺序读取 | 适配器在有工作时登记 `FrameWork::on_frame`，每帧轮询一次，空闲时不请求帧。选择器和拖放的结果经驱动的输入队列按到达顺序交给 `deliver` |
+| Web | [导入器](../templates/explorer/web/files.mjs.in)把用户选择或拖入的文件交给模块 Worker。启动失败时用 FileReader | [SignalWebEntry::post](../platform/web_signal/post.mbt) 把回调排进驱动的输入队列，成功后由 JS 唤醒。回调排在先到的输入之后，写门关闭时等待 |
 
-桌面 `FileInbox` 绑定到单个窗口。宿主用已有的 `FilesDropped` 和 `DialogCompleted` 传递结果，用事件栅栏隔开后续按键。因此拖入后紧接着按 Esc 可以取消新导入。等待用户操作时 `active` 返回 `false`，让系统休眠。后台读取尚未返回时，消息源将长等待缩至 16 ms。这个上限只约束等待时间。
+选择器结果和拖放都绑定到本窗口，与按键走同一条输入队列，所以拖入后紧接着按 Esc 可以取消新导入。等待用户操作时适配器不请求帧，系统可以休眠。后台读取进行中，宿主按帧任务的就绪条件缩短等待。
 
 [帧任务](../examples/explorer_app/tasks.mbt)从最新状态选择一个推进动作，在应用线程内分片处理搜索、排序或分行。没有工作时返回 `None`。导入使用票号丢弃迟到结果，整批分行成功才替换工作区。取消和错误都保留原表。详见[切片上限](phase6.md#64-排序和导入也可取消)与[桌面偏好边界](phase6.md#66-桌面文件选择与偏好)。
 

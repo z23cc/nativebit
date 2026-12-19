@@ -2,7 +2,7 @@
 /// Merge runs into fresh blocks. Neither the visible order nor a previous
 /// state's partially sorted rows can be mutated by the next frame.
 priv struct SortJob {
-  order : @base.DataGridSort
+  order : @widgets.DataGridSort
   width : Int32
   input : Array[Array[Int32]]
   output : Array[Array[Int32]]
@@ -30,7 +30,7 @@ fn sort_progress(job : SortJob, n : Int32) -> Float {
 ///|
 fn commit_sort(
   s : State,
-  order : @base.DataGridSort,
+  order : @widgets.DataGridSort,
   rows : Array[Int32],
 ) -> State {
   let cursor = match s.grid.active_key {
@@ -42,9 +42,9 @@ fn commit_sort(
 }
 
 ///|
-fn start_sort(s : State, order : @base.DataGridSort) -> State {
+fn start_sort(s : State, order : @widgets.DataGridSort) -> State {
   guard s.batch is None else { return s }
-  let s = { ..s, search: None, notice: "", menu: @base.MenuModel::closed(), }
+  let s = close_menu({ ..s, search: None, notice: "", })
   if s.rows.length() <= 128 {
     let rows = s.rows.copy()
     rows.sort_by((a, b) => compare_rows(s, order, a, b))

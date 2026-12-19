@@ -2,12 +2,21 @@
 let max_files : Int32 = 8
 
 ///|
+/// What one poll of the adapter yields: a message for the app, nothing yet,
+/// or nothing ever again (the window is closing).
+pub(all) enum Poll {
+  Waiting
+  Finished
+  Message(@app.Msg)
+}
+
+///|
 /// Paths stay in this window's adapter. Keep the current batch until the app
 /// commits it, which may take several frames after the reader has exited.
 pub struct Launch {
   priv mut paths : Array[String]
   priv mut error : String?
-  priv job : @element.TaskSlot[Int64]
+  priv job : @task.TaskSlot[Int64]
   priv mut next : Int32
   priv mut handled : Int32
   priv mut recent : Array[(UInt64, String)]
@@ -15,6 +24,8 @@ pub struct Launch {
   priv mut saved : (Bool, Float, Int32)?
   priv mut changed : (Bool, Float, Int32)?
   priv mut closed : Bool
+  /// The newest unread pick or drop, as `FileInbox::take` reported it.
+  priv mut inbox : Result[Array[String], Unit]?
 }
 
 ///|
@@ -29,7 +40,7 @@ fn launch(args : ArrayView[String]) -> Launch {
   let self : Launch = {
     paths: [],
     error: None,
-    job: @element.TaskSlot::new(job_release),
+    job: @task.TaskSlot::new(job_release),
     next: 0,
     handled: 0,
     recent: [],
@@ -37,6 +48,7 @@ fn launch(args : ArrayView[String]) -> Launch {
     saved: None,
     changed: None,
     closed: false,
+    inbox: None,
   }
   match parse(args) {
     Ok([]) => ()
@@ -81,7 +93,7 @@ pub fn Launch::initial(self : Launch) -> @app.State {
 }
 
 ///|
-fn Launch::poll(self : Launch, s : @app.State) -> @element.SourcePoll[@app.Msg] {
+fn Launch::poll(self : Launch, s : @app.State) -> Poll {
   let ticket = self.job.ticket()
   guard self.job.get(ticket) is Some(handle) else { return Finished }
   guard @app.accepts_import(s, ticket) else {

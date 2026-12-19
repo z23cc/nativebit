@@ -50,6 +50,7 @@ ROOTS = (
     "examples/signal_gallery",
     "examples/signal_gallery_mac",
     "examples/logviewer_app",
+    "examples/explorer_app",
 )
 
 FORBIDDEN_PREFIX = f"{MODULE}/js_runtime"

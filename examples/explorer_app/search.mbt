@@ -45,14 +45,13 @@ fn start_search(s : State, query : String) -> State {
     chunks: [],
     hits: 0,
   }
-  {
+  close_menu({
     ..s,
     search: Some(job),
     sort: None,
     notice: "",
     copy_status: s.copy_status.clear_result(),
-    menu: @base.MenuModel::closed(),
-  }
+  })
 }
 
 ///|

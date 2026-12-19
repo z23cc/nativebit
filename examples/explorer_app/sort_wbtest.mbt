@@ -14,8 +14,7 @@ fn p64_sort_matches() -> State raise {
     (files[doc], lines.join("\n"))
   })
   let initial = with_files(initial_state(), files)
-  let initial = { ..initial, input: @base.TextInputModel::new(text="hit"), }
-  let mut state = update(initial, Search)
+  let mut state = update(initial, Search("hit"))
   while frame_task(state) is Some(msg) {
     state = update(state, msg)
   }
@@ -34,7 +33,7 @@ fn p64_assert_committed_order(actual : State, committed : State) -> Unit raise {
 fn p64_assert_sorted(
   actual : State,
   committed : State,
-  order : @base.DataGridSort,
+  order : @widgets.DataGridSort,
 ) -> Unit raise {
   let expected = committed.rows.copy()
   expected.sort_by((a, b) => compare_rows(committed, order, a, b))
@@ -70,6 +69,7 @@ fn p64_start_text_sort(state : State, committed : State) -> State raise {
 }
 
 ///|
+// Elm: large text sort can restart, reverse while pending, and keep the latest selection
 test "large text sort can restart, reverse while pending, and keep the latest selection" {
   let start = p64_sort_matches()
   let committed = { ..start, rows: start.rows.copy(), }
@@ -104,6 +104,7 @@ test "large text sort can restart, reverse while pending, and keep the latest se
 }
 
 ///|
+// Elm: line and file sorts each replace an in-progress text sort
 test "line and file sorts each replace an in-progress text sort" {
   let initial = p64_sort_matches()
   let committed = { ..initial, rows: initial.rows.copy(), }
@@ -122,16 +123,16 @@ test "line and file sorts each replace an in-progress text sort" {
 }
 
 ///|
+// Elm: search, import, Clear, file changes, and Settings abandon a pending sort
 test "search, import, Clear, file changes, and Settings abandon a pending sort" {
   let start = p64_sort_matches()
-  let start = { ..start, input: @base.TextInputModel::new(text="猫"), }
   let committed = { ..start, rows: start.rows.copy(), }
   let transitions : Array[(String, Msg)] = [
-    ("Search", Search),
+    ("Search", Search("猫")),
     ("Begin", begin_import(1, 1)),
     ("Clear", Clear),
     ("Next file", NextFile),
-    ("File tree", Tree(Click(file_key(1)))),
+    ("File tree", TreeSelect(file_key(1))),
     ("Settings", Navigate(Settings)),
   ]
   for transition in transitions {
@@ -144,7 +145,7 @@ test "search, import, Clear, file changes, and Settings abandon a pending sort" 
     assert_true(cancelled.page == expected.page, msg=name)
     assert_eq(cancelled.current, expected.current, msg=name)
     p64_assert_committed_order(cancelled, expected)
-    if msg is Search {
+    if msg is Search(_) {
       assert_true(frame_task(cancelled) is Some(AdvanceSearch))
     } else {
       assert_true(frame_task(cancelled) is None, msg=name)
@@ -153,6 +154,7 @@ test "search, import, Clear, file changes, and Settings abandon a pending sort" 
 }
 
 ///|
+// Elm: a small table can commit text sort immediately
 test "a small table can commit text sort immediately" {
   let start = with_files(initial_state(), [("small.log", "zebra\nalpha\nalpha")])
   let committed = { ..start, rows: start.rows.copy(), }
@@ -164,35 +166,33 @@ test "a small table can commit text sort immediately" {
 }
 
 ///|
-fn p64_run_sort_frames(
-  replay : ExplorerReplay,
-  committed : State,
-) -> Unit raise {
+fn p64_run_sort_frames(replay : Rig, committed : State) -> Unit raise {
   let mut steps = 0
-  while replay.rt.needs_tick() {
-    let state = replay.rt.state()
+  while replay.driver().needs_frame() {
+    let state = replay.s()
     if state.sort is Some(_) {
       p64_assert_committed_order(state, committed)
     }
-    replay.step([])
+    replay.tick()
     steps += 1
     guard steps < 4096 else { fail("Runtime did not return to idle") }
   }
 }
 
 ///|
+// Elm: Runtime cancels large sort with the button and Esc, then reveals the selected row on commit
 test "Runtime cancels large sort with the button and Esc, then reveals the selected row on commit" {
   let content = "zebra\nyak\n" + "alpha\n".repeat(19_997) + "alpha"
-  let replay = explorer_replay(
-    with_files(initial_state(), [("large.log", content)]),
+  let replay = rig(
+    initial=with_files(initial_state(), [("large.log", content)]),
   )
-  let start = replay.rt.state()
+  let start = replay.s()
   let committed = { ..start, rows: start.rows.copy(), }
   for escape in [false, true] {
     replay.click(replay.node(Button, "Text"), settle=false)
-    let pending = replay.rt.state()
+    let pending = replay.s()
     assert_true(pending.sort is Some(_))
-    assert_true(replay.rt.needs_tick())
+    assert_true(replay.driver().needs_frame())
     p64_assert_committed_order(pending, committed)
     let cancel = replay.node(Button, "Cancel sort")
     if escape {
@@ -200,12 +200,12 @@ test "Runtime cancels large sort with the button and Esc, then reveals the selec
     } else {
       replay.click(cancel, settle=false)
     }
-    let cancelled = replay.rt.state()
+    let cancelled = replay.s()
     assert_true(cancelled.sort is None)
     assert_true(frame_task(cancelled) is None)
     p64_assert_committed_order(cancelled, committed)
     p64_run_sort_frames(replay, committed)
-    assert_false(replay.rt.needs_tick())
+    assert_false(replay.driver().needs_frame())
     assert_false(
       replay
       .nodes()
@@ -215,11 +215,11 @@ test "Runtime cancels large sort with the button and Esc, then reveals the selec
   }
 
   replay.click(replay.node(Button, "Text"), settle=false)
-  assert_true(replay.rt.state().sort is Some(_))
+  assert_true(replay.s().sort is Some(_))
   replay.click(replay.visible_row(1), settle=false)
-  assert_eq(replay.rt.state().grid.selected_key, Some(2UL))
+  assert_eq(replay.s().grid.selected_key, Some(2UL))
   p64_run_sort_frames(replay, committed)
-  let sorted = replay.rt.state()
+  let sorted = replay.s()
   p64_assert_sorted(sorted, committed, { column: 3UL, dir: Ascending, })
   assert_eq(sorted.grid.selected_key, Some(2UL))
   assert_eq(sorted.grid.active_key, Some(2UL))
@@ -228,86 +228,58 @@ test "Runtime cancels large sort with the button and Esc, then reveals the selec
   let selected = replay.visible_row(sorted.cursor)
   assert_eq(selected.label, "Selected · large.log · 2 · yak")
   let _ = replay.node(Button, "Text, sorted ascending")
-  assert_false(replay.rt.needs_tick())
+  assert_false(replay.driver().needs_frame())
 }
 
 ///|
+// Elm: Runtime Escape cancels a Text sort started in the same input batch
 test "Runtime Escape cancels a Text sort started in the same input batch" {
-  let replay = explorer_replay(initial_state())
-  let before = replay.rt.state()
+  let replay = rig(initial=initial_state())
+  let before = replay.s()
   let committed = { ..before, rows: before.rows.copy(), }
   let { x, y, w, h, } = replay.node(Button, "Text").rect
   assert_true(w > 0.0 && h > 0.0)
   let px = x + w / 2.0
   let py = y + h / 2.0
-  let now = replay.now
-  let session = replay.rt.ime_session_id()
-  let seq = now / 16_000_000UL
-  replay.step([
-    Pointer(1U, now, seq.to_uint(), Down, Primary, 0U, px, py),
-    Pointer(1U, now + 1UL, seq.to_uint(), Up, Primary, 0U, px, py),
-    Key(
-      1U,
-      now + 2UL,
-      @engine.vk_escape,
-      0U,
-      Down,
-      false,
-      false,
-      session,
-      seq + 1UL,
-      "",
-      [],
-    ),
-    Key(
-      1U,
-      now + 3UL,
-      @engine.vk_escape,
-      0U,
-      Up,
-      false,
-      false,
-      session,
-      0UL,
-      "",
-      [],
-    ),
-  ])
+  replay.driver().push_pointer(px, py, Down)
+  replay.driver().push_pointer(px, py, Up)
+  replay.key(@engine.vk_escape, settle=false)
 
-  let cancelled = replay.rt.state()
+  let cancelled = replay.s()
   assert_true(
     cancelled.sort is None,
     msg="same-frame Escape left a sort pending",
   )
   assert_true(frame_task(cancelled) is None)
   p64_assert_committed_order(cancelled, committed)
-  replay.frame([])
-  assert_false(replay.rt.needs_tick())
-  p64_assert_committed_order(replay.rt.state(), committed)
+  replay.tick(settle=true)
+  assert_false(replay.driver().needs_frame())
+  p64_assert_committed_order(replay.s(), committed)
 }
 
 ///|
+// Elm: Runtime keeps sorting when File is clicked again or F3 reopens Matches
 test "Runtime keeps sorting when File is clicked again or F3 reopens Matches" {
   let content = "hit zebra\nhit yak\n" +
     "hit alpha\n".repeat(19_997) +
     "hit alpha"
   let initial = with_files(initial_state(), [("large.log", content)])
   for matches in [false, true] {
-    let replay = explorer_replay(initial)
+    let replay = rig(initial~)
     if matches {
       replay.search("hit", settle=false)
       let _ = replay.finish_search(initial)
-      replay.frame([])
+      replay.tick(settle=true)
       let _ = replay.node(Tab(true), "Matches")
     }
-    let before = replay.rt.state()
+    let before = replay.s()
     assert_eq(before.rows.length(), 20_000)
     let committed = { ..before, rows: before.rows.copy(), }
-    let order : @base.DataGridSort = { column: 3UL, dir: Ascending, }
+    let order : @widgets.DataGridSort = { column: 3UL, dir: Ascending, }
 
     replay.click(replay.node(Button, "Text"), settle=false)
-    assert_true(replay.rt.state().sort is Some(_))
-    p64_assert_committed_order(replay.rt.state(), committed)
+    assert_true(replay.s().sort is Some(_))
+    p64_assert_committed_order(replay.s(), committed)
     let action = if matches {
       replay.key(@engine.vk_f3, settle=false)
       "F3 on Matches"
@@ -316,15 +288,15 @@ test "Runtime keeps sorting when File is clicked again or F3 reopens Matches" {
       "another click on File"
     }
 
-    let after = replay.rt.state()
+    let after = replay.s()
     assert_true(after.page == committed.page, msg=action)
     assert_true(
       after.sort is Some(_) || after.grid.sort == Some(order),
       msg="\{action} dropped the Text sort",
     )
     p64_run_sort_frames(replay, committed)
-    p64_assert_sorted(replay.rt.state(), committed, order)
+    p64_assert_sorted(replay.s(), committed, order)
     let _ = replay.node(Button, "Text, sorted ascending")
-    assert_false(replay.rt.needs_tick())
+    assert_false(replay.driver().needs_frame())
   }
 }

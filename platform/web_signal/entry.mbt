@@ -140,11 +140,14 @@ fn[A] SignalWebEntry::encode_ax(
 
 ///|
 fn[A] SignalWebEntry::release(self : SignalWebEntry[A]) -> Unit {
-  if self.web is Some(web) {
-    web.dispose() |> ignore
-  }
+  // Detach first: disposing settles the driver's queue, and nothing it runs
+  // may still find this session current.
+  let web = self.web
   self.web = None
   self.app = None
+  if web is Some(w) {
+    w.dispose() |> ignore
+  }
   self.ax_rev = 0U
   self.ax_bytes = 0
 }

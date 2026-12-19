@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -31,10 +32,12 @@ class ExplorerTests(unittest.TestCase):
             "moon.mod",
             "nativebit.json",
             "app/moon.pkg",
+            "app/app.mbt",
             "app/explorer.mbt",
+            "app/view.mbt",
             "app/desktop_files.mbt",
-            "app/p65_import_wbtest.mbt",
-            "app/p66_files_wbtest.mbt",
+            "app/import_wbtest.mbt",
+            "app/desktop_wbtest.mbt",
             "desktop/moon.pkg",
             "desktop/desktop.mbt",
             "desktop/explorer_file.c",
@@ -43,6 +46,7 @@ class ExplorerTests(unittest.TestCase):
             "desktop/preferences_wbtest.mbt",
             "desktop/session.mbt",
             "desktop/session_wbtest.mbt",
+            "desktop/window.mbt",
             "macos/moon.pkg",
             "macos/probe.mbt",
             "windows/moon.pkg",
@@ -50,10 +54,10 @@ class ExplorerTests(unittest.TestCase):
             "web/moon.pkg",
             "web/index.html",
             "web/app.mjs",
-            "web/commands.mbt",
             "web/files.mjs",
             "web/files-worker.mjs",
             "web/files.mbt",
+            "web/commands.mbt",
             *entries,
         )
         self.assertEqual({Path(path) for path in required} - files, set())
@@ -64,29 +68,37 @@ class ExplorerTests(unittest.TestCase):
         self.assertEqual(marker, {"format": 1})
         for path in sorted(files):
             self.assertNotIn(b"@@NB_", (self.project / path).read_bytes(), str(path))
+        # A pure Signal app: no generated package imports the Elm runtime.
+        for path in sorted(files):
+            if path.name == "moon.pkg":
+                with self.subTest(package=str(path)):
+                    manifest = (self.project / path).read_text(encoding="utf-8")
+                    self.assertNotIn('"z23cc/nativebit/element"', manifest)
+                    self.assertNotIn('"z23cc/nativebit/base"', manifest)
         for entry in entries:
             with self.subTest(entry=entry):
                 source = (self.project / entry).read_text(encoding="utf-8")
-                self.assertRegex(source, r"\bnbax_v4\s*=\s*true\b")
-                self.assertNotRegex(source, r"\bnbax_v[23]\s*=\s*true\b")
+                target = entry.split("/")[0]
+                self.assertRegex(source, rf'\blaunch\.load\(platform="{target}"\)')
 
-    def test_desktop_entry_wires_file_inbox_and_session_source(self):
+    def test_desktop_entry_wires_launch_picker_and_drops(self):
         self.new_project()
-        for target in ("macos", "windows"):
+        for target, run in (("macos", "@mac.run_signal("), ("windows", "@win_signal.run_signal(")):
             with self.subTest(target=target):
                 source = (self.project / target / "main.mbt").read_text(encoding="utf-8")
-                self.assertIn("@desktop.start()", source)
-                self.assertIn("@host.FileInbox::new()", source)
-                self.assertIn("@element.WindowSource::new(", source)
-                self.assertRegex(
-                    source,
-                    r"launch\.events\(\s*state\s*,\s*\(\)\s*=>\s*files\.choose\(\)\s*,"
-                    r"\s*\(\)\s*=>\s*files\.take\(\)",
-                )
-                self.assertRegex(source, r"\bactive\s*=\s*\(\)\s*=>\s*launch\.active\(\)")
-                self.assertRegex(source, r"[(,]\s*files(?:~\s*[,)]|\s*=)")
-                self.assertRegex(source, r"[(,]\s*source(?:~\s*[,)]|\s*=)")
-                self.assertRegex(source, r"(?m)^\s*defer\s+launch\.dispose\(\)")
+                start = source.index("@desktop.start()")
+                dispose = re.search(r"(?m)^\s*defer\s+launch\.dispose\(\)", source)
+                self.assertIsNotNone(dispose)
+                load = source.index(f'launch.load(platform="{target}")')
+                self.assertLess(start, dispose.start())
+                self.assertLess(dispose.start(), load)
+                self.assertLess(load, source.index(run))
+        window = (self.project / "desktop" / "window.mbt").read_text(encoding="utf-8")
+        self.assertIn("attach=app => self.bind_window(app)", window)
+        self.assertRegex(window, r"begin_file_dialog\(\s*owner,\s*d\.window_id\(\),\s*OpenMany")
+        self.assertRegex(window, r"on_files_dropped\(owner,\s*paths\s*=>\s*self\.deliver\(Ok\(paths\)\)\)")
+        session = (self.project / "desktop" / "session.mbt").read_text(encoding="utf-8")
+        self.assertRegex(session, r"app\.on_frame\(\s*\(\)\s*=>\s*self\.wants_poll")
 
     def test_check_from_external_directory(self):
         self.new_project()

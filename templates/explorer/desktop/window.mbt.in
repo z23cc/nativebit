@@ -1,0 +1,50 @@
+///|
+/// The window's Explorer: restored preferences, the command line's import,
+/// task steps bounded by a monotonic clock, and this adapter attached once
+/// mounted. The desktop entries load it as `launch.load(platform=...)`.
+pub fn Launch::load(self : Launch, platform~ : String) -> @app.Explorer raise {
+  @app.Explorer::load(
+    platform~,
+    initial=self.initial(),
+    now_ms~,
+    attach=app => self.bind_window(app) |> ignore,
+  )
+}
+
+///|
+extern "c" fn now_ms() -> Double = "nb_explorer_now_ms"
+
+///|
+/// Connects this adapter to the window `app` runs in: Open files and Ctrl/Cmd+O
+/// show the system picker, files dropped on the window replace the workspace,
+/// and both arrive through `deliver` in input order. Run it from the app's
+/// `attach`, once mounted.
+pub fn Launch::bind_window(self : Launch, app : @app.Explorer) -> Bool {
+  guard app.owner() is Some(owner) else { return false }
+  let d = app.driver()
+  // One picker at a time, as `FileInbox::choose` did.
+  let picking = Ref(false)
+  let choose = () => {
+    guard !picking.val else { return }
+    let opened = d.begin_file_dialog(
+      owner,
+      d.window_id(),
+      OpenMany,
+      @host.FileDialogSpec::new(),
+      result => {
+        picking.val = false
+        match result {
+          Selected(paths) => self.deliver(Ok(paths))
+          Cancelled => ()
+          Failed(_) => self.deliver(Err(()))
+        }
+      },
+    )
+    match opened {
+      Ok(_) => picking.val = true
+      Err(_) => self.deliver(Err(()))
+    }
+  }
+  d.on_files_dropped(owner, paths => self.deliver(Ok(paths))) |> ignore
+  self.attach(app, choose)
+}

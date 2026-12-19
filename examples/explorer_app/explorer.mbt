@@ -8,7 +8,7 @@ priv struct Document {
 priv enum CopyStatus {
   Idle
   Writing(UInt64)
-  Finished(@element.CommandResult)
+  Finished(@signal_work.CommandResult)
 }
 
 ///|
@@ -21,7 +21,7 @@ fn CopyStatus::clear_result(self : CopyStatus) -> CopyStatus {
 }
 
 ///|
-#derive(Eq)
+#derive(Eq, Debug)
 pub enum Page {
   File
   Matches
@@ -30,6 +30,10 @@ pub enum Page {
 }
 
 ///|
+/// The whole application state, replaced by `update`. What a control keeps
+/// for itself (the text field's buffer, the tree's focused row, a drag in
+/// progress, the open menu's levels) lives in the view; the list cursor is
+/// read in before and written back after each update.
 pub struct State {
   priv desktop : Desktop?
   priv docs : Array[Document]
@@ -37,25 +41,28 @@ pub struct State {
   priv current : Int32
   priv ticket : Int32
   priv batch : ImportBatch?
-  priv tree : @base.TreeModel
   priv expanded : Bool
-  priv split : @base.SplitPaneModel
-  priv font : @base.SliderModel
+  /// Bumped when the tree's focused row must follow the current file again.
+  priv tree_reset : UInt64
+  priv sidebar : Float
+  priv font : Double
   priv page : Page
-  priv input : @base.TextInputModel
   priv query : String
   priv search : SearchJob?
   priv sort : SortJob?
   priv table_generation : UInt64
-  priv grid : @base.DataGridModel
+  priv grid : @widgets.DataGridModel
   priv rows : Array[Int32]
   priv cursor : Int32
-  priv menu : @base.MenuModel
+  /// Bumped when the cursor row must be scrolled into view even if unchanged.
+  priv jump : UInt64
+  /// Bumped when the context menu must close or open at `at`.
+  priv menu_close : UInt64
+  priv menu_open : UInt64
   priv at : (Float, Float)
   priv dark : Bool
-  priv width : Float
-  priv height : Float
-  priv pending : Array[@element.AppCommand]
+  /// Clipboard writes not yet acknowledged, in request order.
+  priv pending : Array[(UInt64, String)]
   priv last_id : UInt64
   priv copy_status : CopyStatus
   priv notice : String
@@ -71,15 +78,14 @@ pub enum Msg {
   Loaded(Int32, String, String)
   Failed(Int32, String)
   Prefs(Bool, Float)
-  Resize(Float, Float)
   Theme
-  Split(@base.SplitPaneEvent)
-  Font(@base.SliderEvent)
-  Tree(@base.TreeEvent)
+  Sidebar(Float)
+  Font(Double)
+  TreeSelect(UInt64)
+  TreeExpanded(Bool)
   Navigate(Page)
   NextFile
-  Input(@base.TextInputEvent)
-  Search
+  Search(String)
   CancelTask
   AdvanceSearch
   CancelSearch
@@ -88,12 +94,12 @@ pub enum Msg {
   AdvanceImport
   CancelImport
   Clear
-  Table(@base.DataGridEvent)
+  Table(@widgets.DataGridEvent)
   Edge(Bool)
   Context(Int32, Float, Float)
-  Menu(@base.MenuEvent)
+  MenuPick(UInt32)
   Copy
-  Ack(UInt64, @element.CommandResult)
+  Ack(UInt64, @signal_work.CommandResult)
 }
 
 ///|
@@ -123,23 +129,7 @@ pub fn is_dark(s : State) -> Bool {
 
 ///|
 pub fn sidebar_width(s : State) -> Float {
-  s.split.size_pt
-}
-
-///|
-fn viewport(w : Int32, h : Int32, scale : Float) -> Msg {
-  let ratio = if scale > 0.0 { scale } else { 1.0 }
-  Resize(Float::from_int(w) / ratio, Float::from_int(h) / ratio)
-}
-
-///|
-pub fn resize(state : State, w : Int32, h : Int32, scale : Float) -> Msg? {
-  let event = viewport(w, h, scale)
-  if event is Resize(x, y) && x == state.width && y == state.height {
-    None
-  } else {
-    Some(event)
-  }
+  s.sidebar
 }
 
 ///|
@@ -167,33 +157,26 @@ fn row_key(s : State, row : Int32) -> UInt64 {
 }
 
 ///|
-let table_key : UInt64 = 301UL
-
-///|
 let line_pitch : Double = 34.0
 
 ///|
-/// A queued jump is resolved after layout. A later cursor move in the same batch
-/// already requests its own reveal, so only keep the last scroll intent.
-fn without_jump(s : State) -> Array[@element.AppCommand] {
-  s.pending.filter(c => !(c.effect is ScrollTo(_, _)))
+let min_sidebar : Float = 164.0
+
+///|
+let max_sidebar : Float = 360.0
+
+///|
+/// The cursor row is scrolled into view once the update is applied.
+fn reveal(s : State) -> State {
+  if s.rows.is_empty() {
+    return s
+  }
+  { ..s, jump: s.jump + 1UL, }
 }
 
 ///|
-fn reveal(s : State) -> State {
-  let pending = without_jump(s)
-  if s.rows.is_empty() {
-    return { ..s, pending, }
-  }
-  let id = s.last_id + 1UL
-  pending.push({
-    id,
-    effect: ScrollTo(
-      @base.data_grid_list_key(table_key),
-      s.cursor.to_double() * line_pitch,
-    ),
-  })
-  { ..s, pending, last_id: id, }
+fn close_menu(s : State) -> State {
+  { ..s, menu_close: s.menu_close + 1UL, }
 }
 
 ///|
@@ -215,7 +198,7 @@ fn commit_rows(
   rows : Array[Int32],
 ) -> State {
   let key = if rows.is_empty() { None } else { Some((rows[0] + 1).to_uint64()) }
-  let next = {
+  let next = close_menu({
     ..s,
     current,
     page,
@@ -229,10 +212,9 @@ fn commit_rows(
     },
     table_generation: s.table_generation + 1UL,
     cursor: 0,
-    grid: @base.DataGridModel::new(active_key=key, selected_key=key),
-    menu: @base.MenuModel::closed(),
+    grid: @widgets.DataGridModel::new(active_key=key, selected_key=key),
     notice: "",
-  }
+  })
   if s.rows.is_empty() {
     next
   } else {
@@ -241,7 +223,7 @@ fn commit_rows(
 }
 
 ///|
-pub fn initial_state(width~ : Float = 1100.0, height~ : Float = 740.0) -> State {
+pub fn initial_state() -> State {
   let sample = [
     "INFO    Connected to the local workspace", "INFO    Indexed 14 documents", "WARN    Background refresh delayed",
     "INFO    Snapshot saved", "ERROR   Sync timed out · retry scheduled", "INFO    Connection restored",
@@ -266,24 +248,23 @@ pub fn initial_state(width~ : Float = 1100.0, height~ : Float = 740.0) -> State 
       current: 0,
       ticket: 0,
       batch: None,
-      tree: @base.TreeModel::new(),
       expanded: true,
-      split: @base.SplitPaneModel::new(232.0),
-      font: @base.SliderModel::new(14.0),
+      tree_reset: 0UL,
+      sidebar: 232.0,
+      font: 14.0,
       page: File,
-      input: @base.TextInputModel::new(),
       query: "",
       search: None,
       sort: None,
       table_generation: 0x54424C0000000000UL,
-      grid: @base.DataGridModel::new(),
+      grid: @widgets.DataGridModel::new(),
       rows: [],
       cursor: 0,
-      menu: @base.MenuModel::closed(),
+      jump: 0UL,
+      menu_close: 0UL,
+      menu_open: 0UL,
       at: (0.0, 0.0),
       dark: false,
-      width,
-      height,
       pending: [],
       last_id: 0UL,
       copy_status: Idle,
@@ -313,9 +294,7 @@ fn replace_docs(s : State, docs : Array[Document]) -> State {
       // committing a complete batch so a held press cannot cross workspaces.
       workspace_key: s.workspace_key + 1UL,
       batch: None,
-      tree: @base.TreeModel::new(),
       expanded: true,
-      input: @base.TextInputModel::new(),
       query: "",
       copy_status: Idle,
     },
@@ -357,32 +336,38 @@ fn file_key(i : Int32) -> UInt64 {
 }
 
 ///|
-fn items(s : State) -> Array[@base.TreeItem] {
+let workspace_item : UInt64 = 200UL
+
+///|
+fn items(s : State) -> Array[@widgets.TreeItem] {
   let result = [
-    @base.TreeItem::new(
-      200UL,
+    @widgets.TreeItem::new(
+      workspace_item,
       "Workspace",
       branch=if s.expanded { Expanded } else { Collapsed },
     ),
   ]
   for i, doc in s.docs {
-    result.push(@base.TreeItem::new(file_key(i), doc.name, depth=1))
+    result.push(@widgets.TreeItem::new(file_key(i), doc.name, depth=1))
   }
   result
 }
 
 ///|
-fn menu_items(_id : UInt64) -> Array[@base.MenuItem] {
+let context_menu_id : UInt64 = 400UL
+
+///|
+fn menu_items(_id : UInt64) -> Array[@widgets.MenuItem] {
   [
-    @base.menu_action(401UL, "Copy line", 1U),
-    @base.menu_action(402UL, "Settings", 2U),
+    @widgets.menu_action(401UL, "Copy line", 1U),
+    @widgets.menu_action(402UL, "Settings", 2U),
   ]
 }
 
 ///|
 fn compare_rows(
   s : State,
-  order : @base.DataGridSort,
+  order : @widgets.DataGridSort,
   a : Int32,
   b : Int32,
 ) -> Int32 {
@@ -441,51 +426,29 @@ fn update(s : State, msg : Msg) -> State {
         s
       }
     Prefs(dark, w) =>
-      if w >= 164.0 && w <= 360.0 {
-        { ..s, dark, split: @base.SplitPaneModel::new(w), }
+      if w >= min_sidebar && w <= max_sidebar {
+        { ..s, dark, sidebar: w, }
       } else {
         s
       }
-    Resize(width, height) => { ..s, width, height, }
     Theme => { ..s, dark: !s.dark, }
-    Split(event) => {
-      let (split, _) = @base.split_pane_update(
-        s.split,
-        event,
-        min_pt=164.0,
-        max_pt=360.0,
-      )
-      { ..s, split, }
-    }
-    Font(event) => {
-      let (font, _) = @base.slider_update(
-        s.font,
-        event,
-        min=12.0,
-        max=18.0,
-        step=1.0,
-      )
-      { ..s, font, }
-    }
-    Tree(event) => {
-      let (tree, outcome) = @base.tree_update(
-        s.tree,
-        event,
-        items(s),
-        file_key(s.current),
-      )
-      let next = { ..s, tree, }
-      match outcome {
-        Expand(_) => { ..next, expanded: true, }
-        Collapse(_) => { ..next, expanded: false, }
-        Selected(k) if k == 200UL => { ..next, expanded: !s.expanded, }
-        Selected(k) => show(next, File, k.to_int() - 201)
-        Idle => next
+    Sidebar(w) => { ..s, sidebar: w.clamp(min=min_sidebar, max=max_sidebar), }
+    Font(size) => { ..s, font: size.clamp(min=12.0, max=18.0).round(), }
+    TreeExpanded(expanded) => { ..s, expanded, }
+    TreeSelect(k) =>
+      if k == workspace_item {
+        { ..s, expanded: !s.expanded, }
+      } else {
+        let i = k.to_int() - 201
+        if i >= 0 && i < s.docs.length() {
+          show(s, File, i)
+        } else {
+          s
+        }
       }
-    }
     NextFile =>
       show(
-        { ..s, tree: @base.TreeModel::new(), },
+        { ..s, tree_reset: s.tree_reset + 1UL, },
         File,
         (s.current + 1) % s.docs.length(),
       )
@@ -497,21 +460,7 @@ fn update(s : State, msg : Msg) -> State {
       } else {
         show(s, page, s.current)
       }
-    Input(event) => {
-      let (input, outcome) = @base.text_input_update(s.input, event)
-      let next = { ..s, input, }
-      if outcome is Submitted(_) {
-        update(next, Search)
-      } else {
-        next
-      }
-    }
-    Search =>
-      if s.input.edit.has_marked() {
-        s
-      } else {
-        start_search(s, s.input.edit.committed_text())
-      }
+    Search(query) => start_search(s, query)
     // The keymap belongs to the displayed frame. An earlier input in this
     // batch may already have replaced the task that Escape should cancel.
     CancelTask =>
@@ -535,16 +484,7 @@ fn update(s : State, msg : Msg) -> State {
       } else {
         s
       }
-    Clear =>
-      if s.input.edit.has_marked() {
-        s
-      } else {
-        show(
-          { ..s, input: @base.TextInputModel::new(), query: "", },
-          File,
-          s.current,
-        )
-      }
+    Clear => show({ ..s, query: "", }, File, s.current)
     Edge(last) => {
       guard !s.rows.is_empty() else { return s }
       let pos = if last { s.rows.length() - 1 } else { 0 }
@@ -558,7 +498,7 @@ fn update(s : State, msg : Msg) -> State {
       } else {
         s.grid
       }
-      let (grid, outcome) = @base.data_grid_update(
+      let (grid, outcome) = @widgets.data_grid_update(
         current,
         event,
         s.rows.length(),
@@ -581,7 +521,6 @@ fn update(s : State, msg : Msg) -> State {
                 ..s,
                 grid: { ..grid, selected_key: grid.active_key, },
                 cursor: i,
-                pending: without_jump(s),
                 copy_status: s.copy_status.clear_result(),
                 notice: "",
               }
@@ -592,26 +531,20 @@ fn update(s : State, msg : Msg) -> State {
     Context(row, x, y) => {
       guard row >= 0 && row < s.rows.length() else { return s }
       let next = update(s, Table(Activate(row)))
-      update({ ..next, at: (x, y), }, Menu(Open(400UL)))
+      { ..next, at: (x, y), menu_open: next.menu_open + 1UL, }
     }
-    Menu(event) => {
-      let (menu, outcome) = @base.menu_update(s.menu, event, menu_items)
-      let next = { ..s, menu, }
-      match outcome {
-        Picked(1U) => update(next, Copy)
-        Picked(2U) => update(next, Navigate(Settings))
-        _ => next
-      }
-    }
+    MenuPick(1U) => update(s, Copy)
+    MenuPick(2U) => update(s, Navigate(Settings))
+    MenuPick(_) => s
     Copy => {
       guard s.grid.selected_key is Some(k) else { return s }
       let id = s.last_id + 1UL
       let pending = s.pending.copy()
-      pending.push({ id, effect: Copy(source(s, k.to_int() - 1)), })
+      pending.push((id, source(s, k.to_int() - 1)))
       { ..s, pending, last_id: id, copy_status: Writing(id), notice: "", }
     }
     Ack(id, result) => {
-      let pending = s.pending.filter(c => c.id != id)
+      let pending = s.pending.filter(c => c.0 != id)
       if s.copy_status is Writing(active) && active == id {
         { ..s, pending, copy_status: Finished(result), }
       } else {
@@ -622,29 +555,11 @@ fn update(s : State, msg : Msg) -> State {
 }
 
 ///|
-pub fn commands() -> @element.CommandBindings[State, Msg] {
-  {
-    pending: s => s.pending,
-    on_result: (id, result) => Ack(id, result),
-    append: None,
-  }
-}
-
-///|
-/// Without a monotonic clock each task message processes one fixed unit.
-pub fn explorer_app(now_ms? : () -> Double) -> @element.App[State, Msg] {
-  let step = match now_ms {
-    None => update
-    Some(clock) => (s, msg) => timed_update(s, msg, clock)
-  }
-  {
-    update: step,
-    view,
-    on_host: signal => {
-      match signal {
-        ViewportChanged(w, h, scale) => Some(viewport(w, h, scale))
-        _ => None
-      }
-    },
+/// The state after `msg`, as the window would apply it (`now_ms` bounds the
+/// task slices like the window's clock does). For tests and adapters.
+pub fn step(s : State, msg : Msg, now_ms? : () -> Double) -> State {
+  match now_ms {
+    Some(clock) => timed_update(s, msg, clock)
+    None => update(s, msg)
   }
 }

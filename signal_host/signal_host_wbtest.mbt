@@ -1,5 +1,7 @@
 ///|
 priv struct RecordingWindow {
+  id : UInt32
+  drop_changes : Array[Bool]
   mut submits : Int32
   mut discards : Int32
   mut ime_models : Int32
@@ -14,6 +16,16 @@ priv struct RecordingWindow {
   mut tick : UInt64
   /// The next `ax_expire` reports a dropped AX cache.
   mut expire : Bool
+}
+
+///|
+impl SignalWindowPort for RecordingWindow with fn window_id(self) {
+  self.id
+}
+
+///|
+impl SignalWindowPort for RecordingWindow with fn set_file_drop(self, enabled) {
+  self.drop_changes.push(enabled)
 }
 
 ///|
@@ -151,6 +163,8 @@ test "SignalHost drives wheel and clicks from host events headlessly" {
     #| "on_click_action":"pick","slots":[{"slot_id":"t","kind":"text","field":"title"}]}]}
   assert_eq(host.load(bundle, tpl), 0)
   let win : RecordingWindow = {
+    id: 1U,
+    drop_changes: [],
     submits: 0,
     discards: 0,
     ime_models: 0,
@@ -242,6 +256,8 @@ test "SignalHost sends a single window IME discard when focus leaves the composi
     )
     .unwrap()
   let win : RecordingWindow = {
+    id: 1U,
+    drop_changes: [],
     submits: 0,
     discards: 0,
     ime_models: 0,
@@ -337,6 +353,8 @@ fn mac_two_fields(
   let first = driver.mount_text_field(scope, owner, 31UL, a, layout~).unwrap()
   driver.mount_text_field(scope, owner, 32UL, b, layout~).unwrap() |> ignore
   let win : RecordingWindow = {
+    id: 1U,
+    drop_changes: [],
     submits: 0,
     discards: 0,
     ime_models: 0,
@@ -522,6 +540,8 @@ test "SignalHost idles once settled and does not remount a failed bundle" {
     #|{"version":1,"contract_version":"c@1","templates":[{"id":"row","row_height_pt":20,"slots":[]}]}
   assert_eq(host.load(bundle, templates), 0)
   let win : RecordingWindow = {
+    id: 1U,
+    drop_changes: [],
     submits: 0,
     discards: 0,
     ime_models: 0,
@@ -727,6 +747,8 @@ test "SignalHost publishes the accepted AX tree, never a Retry, and never spins 
     #|{"version":1,"contract_version":"c@1","templates":[{"id":"row","row_height_pt":20,"slots":[]}]}
   assert_eq(host.load(bundle, templates), 0)
   let win : RecordingWindow = {
+    id: 1U,
+    drop_changes: [],
     submits: 0,
     discards: 0,
     ime_models: 0,
@@ -1088,6 +1110,8 @@ fn ax_form_host() -> (
     #|{"version":1,"contract_version":"c@1","templates":[{"id":"row","row_height_pt":20,"slots":[]}]}
   assert_eq(host.load(bundle, templates), 0)
   let win : RecordingWindow = {
+    id: 1U,
+    drop_changes: [],
     submits: 0,
     discards: 0,
     ime_models: 0,

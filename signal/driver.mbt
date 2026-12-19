@@ -183,6 +183,10 @@ pub struct SceneDriver {
   priv mut layers : &LayerHooks?
   priv mut layer_ctl : LayerCtl?
   priv mut dialogs : FileDialogs?
+  /// The host window this driver draws into, `0` without one (`file_dialog.mbt`).
+  priv mut window_id : UInt32
+  /// File drop registrations, oldest first; the newest live one takes a drop.
+  priv drops : Array[DropTarget]
   /// The host frame clock in nanoseconds; frame tasks read it in milliseconds.
   priv mut frame_ns : UInt64
   priv mut occluded : Bool
@@ -274,6 +278,8 @@ pub fn SceneDriver::new(
     layers: None,
     layer_ctl: None,
     dialogs: None,
+    window_id: 0U,
+    drops: [],
     frame_ns: 0UL,
     occluded: false,
     halted: false,

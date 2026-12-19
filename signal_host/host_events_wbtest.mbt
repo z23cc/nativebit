@@ -152,7 +152,9 @@ test "A12: a paste after a cut in the same batch pastes what was cut" {
 }
 
 ///|
-fn list_host() -> (SignalHost, RecordingWindow, @runtime_abi.RuntimeHost) raise {
+fn list_host(
+  id~ : UInt32 = 1U,
+) -> (SignalHost, RecordingWindow, @runtime_abi.RuntimeHost) raise {
   let host = @runtime_abi.RuntimeHost::new(
     @signal.SceneDriver::new(@signal.Graph::new()),
     @runtime_abi.HostConfig::new(contract_version="c@1", platform="macos"),
@@ -163,6 +165,8 @@ fn list_host() -> (SignalHost, RecordingWindow, @runtime_abi.RuntimeHost) raise 
     #| "slots":[{"slot_id":"t","kind":"text","field":"title"}]}]}
   assert_eq(host.load(bundle, tpl), 0)
   let win : RecordingWindow = {
+    id,
+    drop_changes: [],
     submits: 0,
     discards: 0,
     ime_models: 0,

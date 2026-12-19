@@ -123,6 +123,60 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn publish_ax(
 }
 
 ///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn window_id(
+  self,
+) {
+  self.win.window_id()
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_file_drop(
+  self,
+  enabled,
+) {
+  self.win.set_file_drop(enabled)
+}
+
+///|
+/// The Signal window's file dialogs: non-blocking `IFileOpenDialog` / `IFileSaveDialog` owned
+/// by that one window. Any other window id is refused.
+priv struct SignalDialogPort {
+  ctx : @win.AppContext
+  win : @win.NativeWindow
+}
+
+///|
+impl @host.DialogPort for SignalDialogPort with fn begin_file_dialog(
+  self,
+  window_id,
+  kind,
+  spec,
+) {
+  guard window_id != 0U && window_id == self.win.window_id() else {
+    return Err("unknown_window")
+  }
+  try
+    self.ctx.begin_file_dialog_wire(
+      self.win,
+      kind.to_wire_u32(),
+      @dialog_codec.encode_file_dialog_spec(spec),
+    )
+  catch {
+    _ => Err("dialog_begin_failed")
+  } noraise {
+    req => Ok(req)
+  }
+}
+
+///|
+impl @host.DialogPort for SignalDialogPort with fn cancel_file_dialog(
+  self,
+  req_id,
+) {
+  self.ctx.cancel_file_dialog(req_id)
+}
+
+///|
 /// Same-generation `(width_px, height_px, scale)`, or `None` while the size is changing or empty.
 fn read_metrics(win : @win.NativeWindow) -> (Int32, Int32, Float)? {
   let gen_before = win.metrics_gen()
@@ -157,6 +211,7 @@ pub fn run_signal(
   let shaper = @win.WinTextShaper::for_window(ctx, win)
   // Keymaps resolve `Mod` when they are bound, so this precedes the mount.
   host.driver().set_primary_mod(ctx.primary_mod())
+  host.driver().set_dialog_port(SignalDialogPort::{ ctx, win, }) |> ignore
   win.show()
   let port = SignalWinWindow::new(win)
   let sig = match read_metrics(win) {
@@ -176,7 +231,8 @@ pub fn run_signal(
         height_pt=Float::from_int(height),
       )
   }
-  defer host.close() |> ignore
+  // Open dialogs are cancelled while the window and its context still exist.
+  defer sig.shutdown() |> ignore
   defer win.set_frame_demand(false)
   defer {
     let token = sig.quit_token()

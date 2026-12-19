@@ -35,6 +35,7 @@ pub fn SignalHost::needs_frame(Self) -> Bool
 pub fn SignalHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float, keys? : @signal.KeySource) -> Self
 pub fn SignalHost::process(Self, @host.DispatchBatch) -> UInt64
 pub fn SignalHost::quit_token(Self) -> UInt64
+pub fn SignalHost::shutdown(Self) -> Int32
 pub fn SignalHost::stat(Self, Int32) -> Int32
 pub fn[T : @engine.TextLayoutPort] SignalHost::step(Self, T) -> Int32
 pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(Self, T) -> StepReport
@@ -61,4 +62,6 @@ pub(open) trait SignalWindowPort {
   fn ax_expire(Self, UInt64) -> Bool
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
   fn now_ns(Self) -> UInt64
+  fn window_id(Self) -> UInt32 = _
+  fn set_file_drop(Self, Bool) -> Unit = _
 }

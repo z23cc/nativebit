@@ -274,6 +274,7 @@ pub struct SceneDriver {
 }
 pub fn SceneDriver::accepted_action_count(Self) -> Int32
 pub fn SceneDriver::accepted_frames(Self) -> Int32
+pub fn SceneDriver::accepts_file_drops(Self) -> Bool
 pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
 pub fn SceneDriver::ax_published(Self) -> Unit
 pub fn SceneDriver::ax_revision(Self) -> Int32
@@ -281,6 +282,7 @@ pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind,
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool
+pub fn SceneDriver::cancel_file_dialogs(Self) -> Unit
 pub fn SceneDriver::cancel_pointer_capture(Self) -> Bool
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
 pub fn SceneDriver::dark_appearance(Self) -> Bool
@@ -323,6 +325,7 @@ pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
 pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
 pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit, owner? : Scope) -> Bool
 pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
+pub fn SceneDriver::on_files_dropped(Self, Scope, (Array[String]) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
@@ -335,6 +338,7 @@ pub fn SceneDriver::push_appearance(Self, Bool) -> Unit
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String) -> Bool
 pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String) -> Bool
 pub fn SceneDriver::push_dialog_completed(Self, UInt64, @host.DialogResult) -> Bool
+pub fn SceneDriver::push_files_dropped(Self, Array[String]) -> Bool
 pub fn SceneDriver::push_host_key(Self, KeySource, UInt32, UInt32, repeat? : Bool, ime? : Bool, session? : UInt32, seq? : UInt64, chars? : String, interps? : Array[@engine.KeyInterp], batch? : UInt64) -> Unit
 pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32, replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause], replace_start? : Int32, replace_len? : Int32) -> Bool
@@ -370,6 +374,7 @@ pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::set_viewport(Self, Float, Float) -> Unit
+pub fn SceneDriver::set_window_id(Self, UInt32) -> Unit
 pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit) -> Bool
 pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
@@ -382,6 +387,7 @@ pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::viewport(Self) -> (Float, Float)
+pub fn SceneDriver::window_id(Self) -> UInt32
 pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32
 
 pub struct Scope {

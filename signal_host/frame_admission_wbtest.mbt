@@ -97,3 +97,84 @@ test "I2: hidden window runs commands and streams but defers frame tasks" {
 test "I2: halted window runs commands and streams but defers frame tasks" {
   check_paused_work(occluded=false)
 }
+
+///|
+test "on_frame polls once per active step and otherwise leaves the host idle" {
+  let (desktop, _, host) = list_host()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(desktop.step(shaper), 0)
+  let d = host.driver()
+  let work = @signal_work.FrameWork::install(d).unwrap()
+  assert_false(desktop.needs_frame())
+  assert_eq(desktop.wait_ms(), 250)
+  let owner = d.root_scope().child()
+  let mut active = true
+  let mut polls = 0
+  assert_true(work.on_frame(owner, () => active, () => polls += 1))
+  for expected in [1, 2] {
+    assert_true(desktop.needs_frame())
+    assert_eq(desktop.wait_ms(), 8)
+    desktop.step(shaper) |> ignore
+    assert_eq(polls, expected)
+  }
+  active = false
+  assert_false(desktop.needs_frame())
+  assert_eq(desktop.wait_ms(), 250)
+  desktop.step(shaper) |> ignore
+  assert_eq(polls, 2)
+  active = true
+  assert_true(desktop.needs_frame())
+  owner.dispose()
+  assert_false(desktop.needs_frame())
+  assert_eq(desktop.wait_ms(), 250)
+  desktop.step(shaper) |> ignore
+  assert_eq(polls, 2)
+  assert_eq(desktop.shutdown(), 0)
+}
+
+///|
+test "on_frame skips every Retry resend until the gate reopens" {
+  let (desktop, win, host) = list_host()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(desktop.step(shaper), 0)
+  let d = host.driver()
+  let work = @signal_work.FrameWork::install(d).unwrap()
+  let mut polls = 0
+  assert_true(work.on_frame(d.root_scope(), () => true, () => polls += 1))
+  d.scene().mark_dirty(@engine.dirty_paint)
+  win.answer = Retry
+  assert_eq(desktop.step(shaper), 1)
+  assert_eq(polls, 1)
+  assert_true(d.graph().is_write_gate_closed())
+  assert_eq(desktop.step(shaper), 1)
+  assert_eq(polls, 1)
+  win.answer = Accepted
+  assert_eq(desktop.step(shaper), 0)
+  assert_false(d.graph().is_write_gate_closed())
+  assert_eq(polls, 1)
+  desktop.step(shaper) |> ignore
+  assert_eq(polls, 2)
+  assert_eq(desktop.shutdown(), 0)
+}
+
+///|
+test "CloseRequested ends frame demand with an active poller" {
+  let (desktop, _, host) = list_host()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(desktop.step(shaper), 0)
+  let d = host.driver()
+  let work = @signal_work.FrameWork::install(d).unwrap()
+  let mut polls = 0
+  assert_true(work.on_frame(d.root_scope(), () => true, () => polls += 1))
+  desktop.step(shaper) |> ignore
+  assert_eq(polls, 1)
+  assert_true(desktop.needs_frame())
+  desktop.process(ax_batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]))
+  |> ignore
+  assert_true(desktop.exit_requested())
+  assert_false(desktop.needs_frame())
+  assert_eq(desktop.wait_ms(), 250)
+  // Both desktop loops break before the next step and shut down immediately.
+  assert_eq(desktop.shutdown(), 0)
+  assert_eq(polls, 1)
+}

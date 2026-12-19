@@ -90,6 +90,49 @@ pub impl SignalWindowPort for NativeWindow with fn publish_ax(self, bytes, rev) 
 }
 
 ///|
+pub impl SignalWindowPort for NativeWindow with fn window_id(self) {
+  NativeWindow::window_id(self)
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn set_file_drop(self, enabled) {
+  let _ = nb_host_window_set_file_drop(self.handle, if enabled { 1 } else { 0 })
+}
+
+///|
+/// The Signal window's file dialogs: `NSOpenPanel` / `NSSavePanel` sheets on that one window.
+/// Any other window id is refused.
+priv struct SignalDialogPort {
+  ctx : AppContext
+  win : NativeWindow
+}
+
+///|
+impl @host.DialogPort for SignalDialogPort with fn begin_file_dialog(
+  self,
+  window_id,
+  kind,
+  spec,
+) {
+  guard window_id != 0U && window_id == self.win.window_id() else {
+    return Err("unknown_window")
+  }
+  try self.ctx.begin_file_dialog(self.win, kind, spec) catch {
+    _ => Err("dialog_begin_failed")
+  } noraise {
+    req => Ok(req)
+  }
+}
+
+///|
+impl @host.DialogPort for SignalDialogPort with fn cancel_file_dialog(
+  self,
+  req_id,
+) {
+  self.ctx.cancel_file_dialog(req_id)
+}
+
+///|
 /// Opens one window and runs `host` in it until the window closes, then
 /// closes the host and releases the window. The bundle must already be
 /// loaded; it is mounted on the first step. With `--nb-snapshot` first on the
@@ -119,6 +162,7 @@ pub fn run_signal(
   let shaper = MacosTextShaper::for_window(ctx, win)
   // Keymaps resolve `Mod` when they are bound, so this precedes the mount.
   host.driver().set_primary_mod(ctx.primary_mod())
+  host.driver().set_dialog_port(SignalDialogPort::{ ctx, win, }) |> ignore
   win.show()
   let (w_px, h_px, s) = win.metrics()
   let mac = if w_px > 0 && h_px > 0 && s > 0.0 {
@@ -137,7 +181,8 @@ pub fn run_signal(
       height_pt=Float::from_int(height),
     )
   }
-  defer host.close() |> ignore
+  // Open sheets are cancelled while the window and its context still exist.
+  defer mac.shutdown() |> ignore
   defer {
     let token = mac.quit_token()
     if token != 0UL {

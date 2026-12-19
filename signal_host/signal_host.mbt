@@ -37,11 +37,25 @@ pub(open) trait SignalWindowPort {
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
   /// The monotonic clock AX publishing is paced by.
   fn now_ns(Self) -> UInt64
+  /// The id the window's dispatch ledger stamps on its commands; `0` for none.
+  fn window_id(Self) -> UInt32 = _
+  /// Accept or refuse files dropped on the window.
+  fn set_file_drop(Self, Bool) -> Unit = _
 }
 
 ///|
 impl SignalWindowPort with fn request_copy(_, _, done) {
   done(Unavailable)
+}
+
+///|
+impl SignalWindowPort with fn window_id(_) {
+  0U
+}
+
+///|
+impl SignalWindowPort with fn set_file_drop(_, _) {
+  ()
 }
 
 ///|
@@ -88,6 +102,8 @@ pub struct SignalHost {
   priv mut ax_not_before_ns : UInt64
   priv mut ax_publishes : Int32
   priv mut ax_refusals : Int32
+  /// What the window was last told about file drops.
+  priv mut file_drop : Bool
 }
 
 ///|
@@ -112,6 +128,7 @@ pub fn SignalHost::new(
   keys~ : @signal.KeySource = Window,
 ) -> SignalHost {
   host.driver().set_clipboard_reader(Some(() => window.read_clipboard()))
+  host.driver().set_window_id(window.window_id())
   host
   .driver()
   .set_clipboard_writer(Some((text, done) => window.request_copy(text, done)))
@@ -143,6 +160,7 @@ pub fn SignalHost::new(
     ax_not_before_ns: 0UL,
     ax_publishes: 0,
     ax_refusals: 0,
+    file_drop: false,
   }
 }
 
@@ -334,8 +352,15 @@ pub fn SignalHost::process(
           self.quit_token = token
           self.exit_requested = true
         }
-      Command(DialogCompleted(id, result)) =>
+      Command(DialogCompleted(id, result)) => {
+        self.refused = false
         d.push_dialog_completed(id, result) |> ignore
+      }
+      Command(FilesDropped(wid, _, _, paths)) if wid != 0U &&
+        wid == self.window.window_id() => {
+        self.refused = false
+        d.push_files_dropped(paths) |> ignore
+      }
       Command(_) => ()
       AxAction(_, action) => {
         self.refused = false
@@ -353,7 +378,28 @@ pub fn SignalHost::process(
   if !self.exit_requested {
     d.flush_commands() |> ignore
   }
+  self.sync_file_drop()
   batch.max_barrier_serial
+}
+
+///|
+/// The window takes drops exactly while the app has a live `on_files_dropped`.
+fn SignalHost::sync_file_drop(self : SignalHost) -> Unit {
+  let want = !self.exit_requested && self.host.driver().accepts_file_drops()
+  if want != self.file_drop {
+    self.file_drop = want
+    self.window.set_file_drop(want)
+  }
+}
+
+///|
+/// Ends the run: cancels any open file dialog, stops taking drops and closes the host. Call
+/// it while the window and its context are still alive.
+pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
+  self.exit_requested = true
+  self.host.driver().cancel_file_dialogs()
+  self.sync_file_drop()
+  self.host.close()
 }
 
 ///|
@@ -594,6 +640,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   // Input replayed when the frame settled may have produced work.
   self.apply_platform_actions()
   self.sync_ime_model()
+  self.sync_file_drop()
   self.in_step = false
   let submitted = match outcome {
     Frame(_, r) => r

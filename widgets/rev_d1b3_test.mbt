@@ -148,3 +148,161 @@ test "R2 a queued pointer capture cancel clears hover and the tooltip like a dir
     assert_false(f.ax().any(n => n.role == 21U))
   }
 }
+
+///|
+fn menu_open_in(f : Fx) -> Bool raise {
+  f.ax().any(n => n.role == 8U)
+}
+
+///|
+/// D1b3 review R4 (rule J2): the declaration of a context menu goes, and with it the handler; a
+/// right press then leaves the shared model alone. A new declaration on the same target works,
+/// and the old one's late cleanup does not take it away.
+test "R4 a released context menu declaration takes its handler and leaves a new one working" {
+  let f = layered_fx()
+  let old = f.scope.child()
+  let b = f.ui.button(f.scope, f.root, 10UL, () => "Target", () => ())
+  let m = f.scope.signal(@widgets.MenuModel::closed())
+  let picks : Array[UInt32] = []
+  assert_true(
+    f.ui.context_menu(old, b, 100UL, m, nested_items, c => picks.push(c)),
+  )
+  f.frame()
+  let r = f.key_rect(10UL)
+  old.dispose()
+  f.driver.push_pointer(r.x + 5.0, r.y + 5.0, Down, button=Secondary)
+  f.frame()
+  assert_false(m.peek().is_open())
+  assert_false(menu_open_in(f))
+  // A newer declaration, then the older one's scope goes again: the new one stays.
+  let older = f.scope.child()
+  assert_true(
+    f.ui.context_menu(older, b, 100UL, m, nested_items, c => picks.push(c)),
+  )
+  let newer = f.scope.child()
+  assert_true(
+    f.ui.context_menu(newer, b, 100UL, m, nested_items, c => {
+      picks.push(c + 100U)
+    }),
+  )
+  older.dispose()
+  f.frame()
+  f.driver.push_pointer(r.x + 5.0, r.y + 5.0, Down, button=Secondary)
+  f.frame()
+  assert_true(m.peek().is_open())
+  assert_true(menu_open_in(f))
+  f.step_key(@engine.vk_return)
+  assert_eq(picks, [110U])
+}
+
+///|
+/// D1b3 review R20 (rule J2): the target goes while its context menu is open. The menu and its
+/// submenu leave, Return runs nothing and neither callback hears it; the model is left as it is.
+/// The target built again with a new declaration opens its menu as before.
+test "R20 a context menu whose target is disposed closes without a callback" {
+  let f = layered_fx()
+  let m = f.scope.signal(@widgets.MenuModel::closed())
+  let picks : Array[UInt32] = []
+  let closed = Ref(0)
+  let target_scope = f.scope.child()
+  let b = f.ui.button(target_scope, f.root, 10UL, () => "Topic", () => ())
+  assert_true(
+    f.ui.context_menu(f.scope, b, 100UL, m, nested_items, c => picks.push(c), on_close=() => {
+      closed.val += 1
+    }),
+  )
+  f.frame()
+  let r = f.key_rect(10UL)
+  f.driver.push_pointer(r.x + 3.0, r.y + 3.0, Down, button=Secondary)
+  f.frame()
+  f.step_key(@engine.vk_down)
+  f.step_key(@engine.vk_right)
+  assert_eq(m.peek().levels.length(), 2)
+  target_scope.dispose()
+  f.frame()
+  assert_false(menu_open_in(f))
+  f.step_key(@engine.vk_return)
+  f.step_key(@engine.vk_escape)
+  assert_eq(picks, [])
+  assert_eq(closed.val, 0)
+  assert_eq(m.peek().levels.length(), 2)
+  // The application closes its model and builds the target again.
+  m.set(@widgets.MenuModel::closed())
+  let again = f.scope.child()
+  let b2 = f.ui.button(again, f.root, 10UL, () => "Topic", () => ())
+  assert_true(
+    f.ui.context_menu(again, b2, 100UL, m, nested_items, c => picks.push(c)),
+  )
+  f.frame()
+  let r2 = f.key_rect(10UL)
+  f.driver.push_pointer(r2.x + 3.0, r2.y + 3.0, Down, button=Secondary)
+  f.frame()
+  assert_true(menu_open_in(f))
+  f.step_key(@engine.vk_return)
+  assert_eq(picks, [10U])
+}
+
+///|
+/// D1b3 review R15 (rule J1): a menu and a toast declared for a layered root never show on the
+/// root that replaces it, and the old menu's callback never runs; the new root's own declarations
+/// open as usual.
+test "R15 declarations of a replaced layered root stay off the new root" {
+  let d = @signal.SceneDriver::new(@signal.Graph::new())
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let old = d.root_scope().child()
+  let current = d.root_scope().child()
+  let main = d.mount_layered_root_in(old, 1UL).unwrap()
+  let ui = @widgets.Ui::new(d, old)
+  let m = old.signal(@widgets.MenuModel::closed())
+  let toast = old.signal(0UL)
+  let calls = Ref(0)
+  ui.menu(
+    old,
+    m,
+    nested_items,
+    _ => calls.val += 1,
+    placement=ViewportOffset(16.0, 16.0),
+  )
+  ui.toast(old, () => toast.get(), () => "stale toast")
+  d.frame(shaper) |> ignore
+  let _ = d.mount_layered_root_in(current, 2UL).unwrap()
+  d.frame(shaper) |> ignore
+  assert_false(main.is_alive())
+  m.set(@widgets.menu_update(m.peek(), Open(100UL), nested_items).0)
+  toast.set(30UL)
+  d.frame(shaper) |> ignore
+  let records = ax_view(d.encode_ax_packet_v5(1U).unwrap())
+  assert_false(records.iter().any(n => n.role == 8U || n.role == 22U))
+  d.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore
+  assert_eq(calls.val, 0)
+  // The new root declares its own menu and toast, which work.
+  let ui2 = @widgets.Ui::new(d, current)
+  let m2 = current.signal(@widgets.MenuModel::closed())
+  let toast2 = current.signal(0UL)
+  let picks : Array[UInt32] = []
+  ui2.menu(
+    current,
+    m2,
+    nested_items,
+    c => picks.push(c),
+    placement=ViewportOffset(16.0, 16.0),
+  )
+  ui2.toast(current, () => toast2.get(), () => "fresh toast")
+  m2.set(@widgets.menu_update(m2.peek(), Open(100UL), nested_items).0)
+  toast2.set(31UL)
+  d.frame(shaper) |> ignore
+  d.frame(shaper) |> ignore
+  let fresh = ax_view(d.encode_ax_packet_v5(1U).unwrap())
+  assert_true(fresh.iter().any(n => n.role == 8U))
+  assert_true(fresh.iter().any(n => n.role == 22U && n.label == "fresh toast"))
+  d.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore
+  assert_eq(picks, [10U])
+  assert_eq(calls.val, 0)
+  old.dispose()
+  d.frame(shaper) |> ignore
+  assert_true(
+    ax_view(d.encode_ax_packet_v5(1U).unwrap())
+    .iter()
+    .any(n => n.role == 22U && n.label == "fresh toast"),
+  )
+}

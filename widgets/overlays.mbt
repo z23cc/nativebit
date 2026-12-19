@@ -144,6 +144,8 @@ pub fn Ui::toast(
   text : () -> String,
   width~ : Float = 256.0,
 ) -> Unit {
+  // Bound to the layered root mounted now (rule J1): nothing without one.
+  guard self.driver.layer_scope(sc) is Some(sc) else { return }
   keyed_scopes(
     sc,
     () => {
@@ -230,6 +232,7 @@ pub fn Ui::tooltip(
   when~ : () -> Bool = always,
   width~ : Float = 220.0,
 ) -> Unit {
+  guard self.driver.layer_scope(sc) is Some(sc) else { return }
   keyed_scopes(sc, () => if when() { [key] } else { [] }, (s, k) => {
     self.driver.tooltip(s, k, anchor.key(), (ls, mount) => {
       let tip = self.add_box(ls, mount, part_key(k, 0x5449505F524F4F54UL))

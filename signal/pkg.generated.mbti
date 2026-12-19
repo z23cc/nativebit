@@ -306,6 +306,7 @@ pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
 pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::is_occluded(Self) -> Bool
+pub fn SceneDriver::layer_scope(Self, Scope) -> Scope?
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
@@ -320,7 +321,7 @@ pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
 pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
-pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit) -> Bool
+pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit, owner? : Scope) -> Bool
 pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool

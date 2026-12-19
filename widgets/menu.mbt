@@ -42,6 +42,8 @@ pub fn Ui::menu(
   topmost~ : Bool = false,
   on_close? : () -> Unit,
 ) -> Unit {
+  // Bound to the layered root mounted now (rule J1): nothing without one.
+  guard self.driver.layer_scope(sc) is Some(sc) else { return }
   self.menu_layers(
     sc,
     model,
@@ -59,7 +61,11 @@ pub fn Ui::menu(
 /// A menu that opens on a Secondary press on `target`, or inside it, at the pointer: the
 /// root menu `menu_id` placed in the window at the press point, otherwise as `Ui::menu`. The
 /// press first ends the primary pointer's session, so a press held through it clicks nothing.
-/// Returns `false` when the handler cannot be registered.
+///
+/// The menu lives no longer than `sc`, `target` and the layered root mounted now (rule J2):
+/// when any of them goes, the handler is unregistered and an open menu with its submenus is taken
+/// down without `on_pick` or `on_close`; `model` is left as it is. Returns `false` without a
+/// layered root or when the handler cannot be registered.
 pub fn Ui::context_menu(
   self : Ui,
   sc : @signal.Scope,
@@ -71,6 +77,16 @@ pub fn Ui::context_menu(
   width~ : Float = 220.0,
   on_close? : () -> Unit,
 ) -> Bool {
+  guard self.driver.layer_scope(sc) is Some(sc) else { return false }
+  // The target's scope takes the declaration down with it; the link goes with whichever is
+  // disposed first, so a long-lived target keeps nothing of a menu that went before it.
+  if !target.is_alive() {
+    sc.dispose()
+    return false
+  }
+  let link = target.scope().child()
+  link.on_cleanup(() => sc.dispose())
+  sc.on_cleanup(() => link.dispose())
   let origin : (Float, Float) = (0.0, 0.0)
   let at = sc.signal(origin)
   self.menu_layers(
@@ -87,11 +103,19 @@ pub fn Ui::context_menu(
     width,
     true,
   )
-  self.driver.on_context_menu(target, (x, y) => {
-    at.set((x, y))
-    let (next, _) = menu_update(model.peek(), Open(menu_id), items)
-    model.set_if_changed(next) |> ignore
-  })
+  let registered = self.driver.on_context_menu(
+    target,
+    (x, y) => {
+      at.set((x, y))
+      let (next, _) = menu_update(model.peek(), Open(menu_id), items)
+      model.set_if_changed(next) |> ignore
+    },
+    owner=sc,
+  )
+  if !registered {
+    sc.dispose()
+  }
+  registered
 }
 
 ///|
@@ -108,6 +132,8 @@ fn Ui::menu_layers(
   topmost : Bool,
 ) -> Unit {
   let dispatch = (ev : MenuEvent) => {
+    // A declaration that is gone runs no application callback (rule J1).
+    guard !sc.is_disposed() else { return }
     let (next, outcome) = menu_update(model.peek(), ev, items)
     model.set_if_changed(next) |> ignore
     match outcome {

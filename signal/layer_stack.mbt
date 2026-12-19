@@ -132,6 +132,8 @@ priv struct LayerCtl {
   /// Tooltips: anchor key shown, anchors suppressed by Cancel until hover and focus leave.
   tip_shown : Signal[UInt64]
   tip_suppressed : Array[UInt64]
+  /// Scopes from `layer_scope`, disposed first when the stack detaches (rule J1).
+  bound : Array[Scope]
 }
 
 ///|
@@ -171,6 +173,28 @@ fn SceneDriver::detach_layers(self : SceneDriver) -> Unit {
   if self.layers is Some(l) {
     l.detach()
   }
+}
+
+///|
+/// A child of `owner` that lives no longer than the layered root mounted now (rule J1): it is
+/// disposed when that root is replaced or taken down, before the root's layers go. A control that
+/// declares layers as its state changes (a menu, a toast) declares them in this scope, so it
+/// never declares on a later root and stops listening with the root it was built for; a later
+/// root declares its own. `None` without a layered root, for a disposed owner and for one of
+/// another graph.
+pub fn SceneDriver::layer_scope(self : SceneDriver, owner : Scope) -> Scope? {
+  guard self.layer_ctl is Some(ctl) else { return None }
+  guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
+    return None
+  }
+  let s = owner.child()
+  ctl.bound.push(s)
+  s.on_cleanup(() => {
+    if ctl.bound.search_by(b => physical_equal(b, s)) is Some(i) {
+      ctl.bound.remove(i) |> ignore
+    }
+  })
+  Some(s)
 }
 
 ///|
@@ -276,6 +300,7 @@ fn SceneDriver::install_layer_stack(
     swallow: false,
     tip_shown: scope.signal(0UL),
     tip_suppressed: [],
+    bound: [],
   }
   self.root = Some(main)
   self.layer_ctl = Some(ctl)
@@ -411,6 +436,13 @@ fn LayerCtl::retire(self : LayerCtl, r : LayerRow) -> Unit {
 /// Afterwards `show_layer` refuses.
 impl LayerHooks for LayerCtl with fn detach(self) {
   let d = self.driver
+  // Declarations bound to this stack go first, each retiring its layers the usual way (rule C);
+  // none of them may declare again on a stack mounted later (rule J1).
+  let bound = self.bound.copy()
+  self.bound.clear()
+  for s in bound {
+    s.dispose()
+  }
   // Releasing an instance can dispose the owner of another row: retire nothing twice.
   let rows = self.rows.copy()
   self.rows.clear()

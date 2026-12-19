@@ -12,22 +12,33 @@
 /// Built by the first `on_context_menu`, so a driver without context menus links none of it.
 priv struct ContextHook {
   handlers : Map[UInt64, Bound[(Float, Float) -> Unit]]
+  /// The scope each registration lives in (rule J3): disposed when the node's scope or the
+  /// registration's owner goes, or when a new registration replaces it, and removing only its own
+  /// handler, so a late cleanup never takes away a newer binding on the same node.
+  regs : Map[UInt64, Scope]
   /// Runs the handler a Secondary press at the point reaches; whether one ran.
   open : (Float, Float) -> Bool
 }
 
 ///|
 /// Calls `handler` with the pointer position when a Secondary press lands on `node` or inside
-/// it and no nearer node takes it. The handler belongs to the node's `Scope`. Refuses while a
-/// frame is in flight and for a node that is not alive or not in this scene.
+/// it and no nearer node takes it. The handler belongs to the node's `Scope` and, given an
+/// `owner`, to that scope too: whichever goes first takes the handler away (rule J2). A new
+/// registration on the node replaces this one. Refuses while a frame is in flight, for a node
+/// that is not alive or not in this scene, and for a disposed owner or one of another graph.
 pub fn SceneDriver::on_context_menu(
   self : SceneDriver,
   node : NodeHandle,
   handler : (Float, Float) -> Unit,
+  owner? : Scope,
 ) -> Bool {
   guard !self.graph.is_write_gate_closed() &&
     physical_equal(node.scene(), self.scene) &&
     node.is_alive() else {
+    return false
+  }
+  if owner is Some(o) &&
+    (o.is_disposed() || !physical_equal(o.graph(), self.graph)) {
     return false
   }
   let hook = match self.context_hook {
@@ -36,6 +47,7 @@ pub fn SceneDriver::on_context_menu(
       let handlers = Map([])
       let h : ContextHook = {
         handlers,
+        regs: Map([]),
         open: (x, y) => self.open_context_menu(handlers, x, y),
       }
       self.context_hook = Some(h)
@@ -44,10 +56,25 @@ pub fn SceneDriver::on_context_menu(
   }
   let k = pack_id(node.id())
   let scope = node.scope()
-  if !hook.handlers.contains(k) {
-    scope.on_cleanup(() => hook.handlers.remove(k))
+  let bound : Bound[(Float, Float) -> Unit] = { scope, run: handler, }
+  let reg = scope.child()
+  reg.on_cleanup(() => {
+    if hook.handlers.get(k) is Some(b) && physical_equal(b, bound) {
+      hook.handlers.remove(k)
+      hook.regs.remove(k)
+    }
+  })
+  if owner is Some(o) {
+    let link = o.child()
+    link.on_cleanup(() => reg.dispose())
+    reg.on_cleanup(() => link.dispose())
   }
-  hook.handlers[k] = { scope, run: handler, }
+  let previous = hook.regs.get(k)
+  hook.handlers[k] = bound
+  hook.regs[k] = reg
+  if previous is Some(p) {
+    p.dispose()
+  }
   true
 }
 

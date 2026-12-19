@@ -920,6 +920,7 @@ fn SceneDriver::apply_clipboard_chord(
   self : SceneDriver,
   field : FieldRef,
   ev : KeyInput,
+  origin : KeyOrigin,
 ) -> Bool {
   let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
   let pm = self.primary_mod
@@ -930,18 +931,18 @@ fn SceneDriver::apply_clipboard_chord(
     true
   } else if chord == @engine.chord_char(pm, 'c') {
     if field is Plain(b, _) && !b.selected_text().is_empty() {
-      self.outbox.push(ClipboardWrite(b.selected_text()))
+      self.write_clipboard(origin, b.selected_text())
     }
     true
   } else if chord == @engine.chord_char(pm, 'x') {
     if field is Plain(b, _) && !b.selected_text().is_empty() {
-      self.outbox.push(ClipboardWrite(b.selected_text()))
+      self.write_clipboard(origin, b.selected_text())
       self.edit_field(field, _ => b.delete_selection()) |> ignore
     }
     true
   } else if chord == @engine.chord_char(pm, 'v') {
     if self.clipboard_reader is Some(read) {
-      let text = self.pending_clipboard().unwrap_or_else(read)
+      let text = self.paste_text(origin, read)
       if !text.is_empty() {
         self.apply_paste(text) |> ignore
       }
@@ -1017,8 +1018,12 @@ fn SceneDriver::dispatch_keymap(self : SceneDriver, ev : KeyInput) -> Bool {
 }
 
 ///|
-fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
-  let tier = self.apply_key_inner(ev)
+fn SceneDriver::apply_key(
+  self : SceneDriver,
+  ev : KeyInput,
+  origin~ : KeyOrigin = plain_key,
+) -> KeyTier {
+  let tier = self.apply_key_inner(ev, origin)
   if self.focus_hook is Some(h) {
     (h.after_input)()
   }
@@ -1026,7 +1031,11 @@ fn SceneDriver::apply_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
 }
 
 ///|
-fn SceneDriver::apply_key_inner(self : SceneDriver, ev : KeyInput) -> KeyTier {
+fn SceneDriver::apply_key_inner(
+  self : SceneDriver,
+  ev : KeyInput,
+  origin : KeyOrigin,
+) -> KeyTier {
   let scene = self.scene
   // L0: there must be an accepted frame to arbitrate against, and an IME key
   // must belong to the current IME session. A plain key stamped with an
@@ -1113,7 +1122,7 @@ fn SceneDriver::apply_key_inner(self : SceneDriver, ev : KeyInput) -> KeyTier {
     // Shift and Option both produce real text on macOS; only a command or
     // control chord is not typing.
     let plain_mods = (ev.mods & (@engine.mod_meta | @engine.mod_ctrl)) == 0U
-    if ev.selector == 0U && !ev.chars.is_empty() && plain_mods {
+    if origin.types && ev.selector == 0U && !ev.chars.is_empty() && plain_mods {
       self.edit_field(f, fr => {
         match fr {
           Plain(b, _) => b.insert_text(ev.chars)
@@ -1140,7 +1149,7 @@ fn SceneDriver::apply_key_inner(self : SceneDriver, ev : KeyInput) -> KeyTier {
     }
     // L2: the field's clipboard chords. Without a focused field they fall
     // through to the keymap.
-    if self.apply_clipboard_chord(f, ev) {
+    if self.apply_clipboard_chord(f, ev, origin) {
       self.log.record(L2)
       return L2
     }

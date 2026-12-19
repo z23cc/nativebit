@@ -63,14 +63,10 @@ pub struct SignalHost {
   priv mut last_ime : @signal.ImeModel?
   /// What the window was last told besides the model: `(active, session, confirmed edit)`.
   priv mut last_ime_sync : (Bool, UInt32, UInt64)?
-  /// The IME session whose host edits `confirmed_seq` counts, and the highest host edit
-  /// sequence (a key's `edit_seq`) the driver has applied in it. The window keeps its own text
-  /// mirror while this lags its edits, so it is confirmed only once the driver applied the edit.
-  priv mut confirmed_session : UInt32
-  priv mut confirmed_seq : UInt64
-  /// A host edit the driver queued behind a frame in flight, confirmed once it is applied.
-  priv mut queued_session : UInt32
-  priv mut queued_seq : UInt64
+  /// How the driver reads this host's key sessions.
+  priv keys : @signal.KeySource
+  /// The dispatch batch `handle_events` is feeding, numbered from `1`.
+  priv mut batch : UInt64
   priv mut vw : Float
   priv mut vh : Float
   priv mut scale : Float
@@ -104,13 +100,16 @@ const AX_REFUSAL_BACKOFF_NS : UInt64 = 500_000_000UL
 
 ///|
 /// Wraps a configured host and a window. The caller loads the bundle through
-/// `host()`; the first `step` mounts it if that has not happened yet.
+/// `host()`; the first `step` mounts it if that has not happened yet. `keys`
+/// says how the driver reads the IME sessions keys quote: a desktop window's,
+/// or a replay script's.
 pub fn SignalHost::new(
   host : @runtime_abi.RuntimeHost,
   window : &SignalWindowPort,
   width_pt~ : Float = 900.0,
   height_pt~ : Float = 600.0,
   scale~ : Float = 1.0,
+  keys~ : @signal.KeySource = Window,
 ) -> SignalHost {
   host.driver().set_clipboard_reader(Some(() => window.read_clipboard()))
   host
@@ -128,10 +127,8 @@ pub fn SignalHost::new(
     discards: 0,
     last_ime: None,
     last_ime_sync: None,
-    confirmed_session: 0U,
-    confirmed_seq: 0UL,
-    queued_session: 0U,
-    queued_seq: 0UL,
+    keys,
+    batch: 0UL,
     vw: width_pt,
     vh: height_pt,
     scale,
@@ -352,6 +349,7 @@ pub fn SignalHost::handle_events(
   let d = self.host.driver()
   if !events.is_empty() {
     self.refused = false
+    self.batch = self.batch + 1UL
   }
   for ev in events {
     match ev {
@@ -373,63 +371,22 @@ pub fn SignalHost::handle_events(
         chars,
         interps,
       ) => {
-        if phase is Up || !self.admits_key(session, edit_seq) {
-          continue
-        }
-        // Every key and IME interp quotes the session the window had when it
-        // produced them; the driver drops whatever belongs to an earlier one.
-        let ime = composing || synthetic
-        let repeat = phase is Repeat
-        let key = (chars : String, sel : UInt32, synthetic_ime : Bool, mods) => {
-          d.push_key({
-            key_code: code,
+        // The driver reads the key's session, its edit sequence and what it
+        // types when it runs, after the input ahead of it.
+        if !(phase is Up) {
+          d.push_host_key(
+            self.keys,
+            code,
             mods,
-            chars,
-            selector: sel,
-            synthetic_ime,
-            repeat,
-            ime_session: session,
-          })
-          |> ignore
+            repeat=phase is Repeat,
+            ime=composing || synthetic,
+            session~,
+            seq=edit_seq,
+            chars~,
+            interps~,
+            batch=self.batch,
+          )
         }
-        if interps.is_empty() {
-          key(key_chars(session, chars, mods), 0U, ime, mods)
-        }
-        for interp in interps {
-          match interp {
-            // A replacement range (a TSF SetText over existing text) is kept; -1 targets the
-            // composition or selection.
-            InsertText(start, len, text) =>
-              if ime || start >= 0 {
-                d.push_ime_commit(
-                  text,
-                  session~,
-                  replace_start=start,
-                  replace_len=len,
-                )
-                |> ignore
-              } else {
-                // The platform already decided this is text, e.g. AltGr arrives as Ctrl+Alt.
-                // Chords without text never carry InsertText, so they keep their modifiers.
-                key(text, 0U, false, mods & text_mods_mask)
-              }
-            Selector(sel) => key(chars, sel, ime, mods)
-            SetMarkedText(start, len, sel_start, sel_len, text, clauses) =>
-              d.push_ime_marked(
-                text,
-                session~,
-                sel_start~,
-                sel_len~,
-                clauses~,
-                replace_start=start,
-                replace_len=len,
-              )
-              |> ignore
-            UnmarkText => d.push_ime_unmark(session~) |> ignore
-            SpillRef(_) => ()
-          }
-        }
-        self.note_edit(session, edit_seq)
       }
       Signal(_, _, sig) =>
         match sig {
@@ -451,6 +408,7 @@ pub fn SignalHost::handle_events(
         }
     }
   }
+  self.write_clipboard()
 }
 
 ///|
@@ -465,65 +423,23 @@ fn SignalHost::apply_platform_actions(self : SignalHost) -> Unit {
       _ => ()
     }
   }
+  self.write_clipboard()
 }
 
 ///|
-/// Modifiers kept on text the platform inserted: Ctrl and Command make a chord, not text.
-let text_mods_mask : UInt32 = (@engine.mod_ctrl | @engine.mod_meta) ^
-  0xFFFF_FFFFU
-
-///|
-/// Records the host edit a key carried: confirmed now if the driver applied it, else once the
-/// queued input is replayed.
-fn SignalHost::note_edit(
-  self : SignalHost,
-  session : UInt32,
-  seq : UInt64,
-) -> Unit {
-  if seq == 0UL {
-    return
-  }
-  if self.host.driver().pending_input() > 0 {
-    if self.queued_session != session {
-      self.queued_session = session
-      self.queued_seq = 0UL
-    }
-    if seq > self.queued_seq {
-      self.queued_seq = seq
-    }
-  } else {
-    self.confirm_edit(session, seq)
-  }
-}
-
-///|
-fn SignalHost::confirm_edit(
-  self : SignalHost,
-  session : UInt32,
-  seq : UInt64,
-) -> Unit {
-  // An edit quoting an older session was dropped by the driver.
-  let current = self.host.driver().ime_session()
-  if session != current {
-    return
-  }
-  if self.confirmed_session != current {
-    self.confirmed_session = current
-    self.confirmed_seq = 0UL
-  }
-  if seq > self.confirmed_seq {
-    self.confirmed_seq = seq
+/// A cut or copy reaches the system clipboard before the next batch's paste
+/// reads it, even when it ran behind a frame in flight.
+fn SignalHost::write_clipboard(self : SignalHost) -> Unit {
+  for text in self.host.driver().take_clipboard_writes() {
+    self.window.write_clipboard(text)
   }
 }
 
 ///|
 fn SignalHost::sync_ime_model(self : SignalHost) -> Unit {
   let d = self.host.driver()
-  if self.queued_seq > 0UL && d.pending_input() == 0 {
-    self.confirm_edit(self.queued_session, self.queued_seq)
-    self.queued_seq = 0UL
-  }
   let model = d.ime_model()
+  let (acked_session, acked_seq) = d.confirmed_edit()
   // Without a field the window still hears the driver's current session: sessions only grow,
   // and the window ignores a deactivation that quotes an older one.
   let sync = match model {
@@ -531,8 +447,8 @@ fn SignalHost::sync_ime_model(self : SignalHost) -> Unit {
       (
         m.active,
         m.session,
-        if m.session == self.confirmed_session {
-          self.confirmed_seq
+        if m.session == acked_session {
+          acked_seq
         } else {
           0UL
         },

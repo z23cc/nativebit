@@ -60,16 +60,14 @@ test "A08/A12: stamped Cmd chords read a pending copy then the system clipboard 
   settle_ime(mac, shaper)
   win.clipboard = "old"
   mac.handle_events([cmd("a"), cmd("c"), cmd("v")])
-  // Paste replaces the selection before the host has applied the copy.
-  assert_eq(win.clipboard, "old")
+  // Paste reads the copy of its own batch; the copy reaches the system
+  // clipboard once the batch is through.
+  assert_eq(win.clipboard, "ab")
   assert_eq(field.text(), "ab")
   assert_eq(field.selected_text(), "")
-  mac.step(shaper) |> ignore
-  assert_eq(win.clipboard, "ab")
   win.clipboard = "other"
   mac.handle_events([cmd("a"), cmd("x")])
   assert_eq(field.text(), "")
-  mac.step(shaper) |> ignore
   assert_eq(win.clipboard, "ab")
   // A different application replaces the clipboard between polls.
   win.clipboard = "new"

@@ -1,0 +1,260 @@
+///|
+/// Host keys are read when they run (rule H). A key from a window or a script
+/// waits in the driver's one input queue whole: the session it was stamped
+/// with, its edit sequence, its characters and the platform's
+/// interpretations. Its session, a repeated edit, what it types and where it
+/// goes are decided only once every focus, pointer and window event ahead of
+/// it took effect.
+
+///|
+/// Where a host key comes from, which decides how its IME session is read.
+#derive(Eq, Debug)
+pub(all) enum KeySource {
+  /// A desktop window. A stamped key quotes the session the window had, and
+  /// an edit sequence it already sent is not applied twice. A key the window
+  /// did not interpret for a field (no session: a secret field, or one typed
+  /// before the window learned of the field) types its characters; a stamped
+  /// one types only its `InsertText`, its characters name a chord.
+  Window
+  /// A replay script numbering sessions as Elm does: session `n` is the
+  /// driver's `n + base`, and only the current one runs. Session `0` is
+  /// unstamped: its IME operations land on the field that owns the IME when
+  /// it runs, and it confirms no edit sequence. Only `InsertText` types.
+  Script(UInt32)
+}
+
+///|
+priv struct HostKey {
+  source : KeySource
+  code : UInt32
+  mods : UInt32
+  repeat : Bool
+  /// The window flagged the key composing or synthetic: IME-only.
+  ime : Bool
+  session : UInt32
+  seq : UInt64
+  chars : String
+  interps : Array[@engine.KeyInterp]
+  batch : UInt64
+  /// The clipboard as it was when a primary-mod `V` arrived.
+  paste : String?
+}
+
+///|
+/// What a key carries besides its `KeyInput`: whether its characters may be
+/// typed, and for a host key its input batch and the clipboard it saw.
+priv struct KeyOrigin {
+  batch : UInt64
+  paste : String?
+  types : Bool
+}
+
+///|
+let plain_key : KeyOrigin = { batch: 0UL, paste: None, types: true }
+
+///|
+/// Edit sequences and clipboard state of host keys.
+priv struct HostKeys {
+  /// The IME session whose host edits `ack_seq` counts, and the highest edit
+  /// sequence the driver applied in it.
+  mut ack_session : UInt32
+  mut ack_seq : UInt64
+  /// The newest input batch that read the clipboard for a paste.
+  mut read_batch : UInt64
+  /// The last text a cut or copy of input batch `clip_batch` wrote: later
+  /// pastes of the same batch read it.
+  mut clip_batch : UInt64
+  mut clip_text : String
+}
+
+///|
+fn HostKeys::new() -> HostKeys {
+  { ack_session: 0U, ack_seq: 0UL, read_batch: 0UL, clip_batch: 0UL, clip_text: "" }
+}
+
+///|
+/// Modifiers kept on text the platform inserted: Ctrl and Command make a
+/// chord, not text.
+let text_mods_mask : UInt32 = (@engine.mod_ctrl | @engine.mod_meta) ^
+  0xFFFF_FFFFU
+
+///|
+/// Queues one key-down or repeat from a host behind the input ahead of it.
+/// `batch` numbers the host's dispatch batches, from `1`; a primary-mod `V`
+/// reads the clipboard now, for a paste that may run later.
+pub fn SceneDriver::push_host_key(
+  self : SceneDriver,
+  source : KeySource,
+  code : UInt32,
+  mods : UInt32,
+  repeat~ : Bool = false,
+  ime~ : Bool = false,
+  session~ : UInt32 = 0U,
+  seq~ : UInt64 = 0UL,
+  chars~ : String = "",
+  interps~ : Array[@engine.KeyInterp] = [],
+  batch~ : UInt64 = 0UL,
+) -> Unit {
+  let paste = match self.clipboard_reader {
+    Some(read) if @engine.normalize_chord(code, mods, chars) ==
+      @engine.chord_char(self.primary_mod, 'v') => {
+      if batch > self.keys.read_batch {
+        self.keys.read_batch = batch
+      }
+      Some(read())
+    }
+    _ => None
+  }
+  let key : HostKey = {
+    source,
+    code,
+    mods,
+    repeat,
+    ime,
+    session,
+    seq,
+    chars,
+    interps,
+    batch,
+    paste,
+  }
+  let apply = () => self.apply_host_key(key)
+  guard self.begin_consume(Deliver(apply)) else { return }
+  apply()
+  self.end_consume()
+}
+
+///|
+/// The host edit the driver applied last: its IME session and edit sequence.
+/// The window keeps its own text mirror until this confirms its edits.
+pub fn SceneDriver::confirmed_edit(self : SceneDriver) -> (UInt32, UInt64) {
+  (self.keys.ack_session, self.keys.ack_seq)
+}
+
+///|
+/// Takes the clipboard writes still queued, in order, leaving every other
+/// action. A host hands them to the system clipboard before it reads it for
+/// the next paste.
+pub fn SceneDriver::take_clipboard_writes(self : SceneDriver) -> Array[String] {
+  let out = []
+  let rest = []
+  for a in self.outbox {
+    match a {
+      ClipboardWrite(text) => out.push(text)
+      _ => rest.push(a)
+    }
+  }
+  if !out.is_empty() {
+    self.outbox = rest
+  }
+  out
+}
+
+///|
+fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
+  self.sync_ime_owner() |> ignore
+  let current = self.ime_session
+  // The session the key runs under, and whether it counts as a host edit.
+  let (stamp, counted) = match k.source {
+    Window => (k.session, k.seq > 0UL)
+    Script(_) if k.session == 0U =>
+      (if k.interps.is_empty() { 0U } else { current }, false)
+    Script(base) if k.session + base == current => (current, k.seq > 0UL)
+    Script(_) => return
+  }
+  let keys = self.keys
+  if counted && stamp == keys.ack_session && k.seq <= keys.ack_seq {
+    return
+  }
+  let types = k.source is Window && k.session == 0U
+  let key = (chars : String, sel : UInt32, ime : Bool, mods : UInt32, types) => {
+    let ev : KeyInput = {
+      key_code: k.code,
+      mods,
+      chars,
+      selector: sel,
+      synthetic_ime: ime,
+      repeat: k.repeat,
+      ime_session: stamp,
+    }
+    self.apply_key(ev, origin={ batch: k.batch, paste: k.paste, types })
+    |> ignore
+  }
+  if k.interps.is_empty() {
+    key(k.chars, 0U, k.ime, k.mods, types)
+  }
+  for i, interp in k.interps {
+    // Each interpretation reads what the one before it wrote.
+    if i > 0 {
+      self.settle(true) |> ignore
+    }
+    match interp {
+      // A replacement range (a TSF SetText over existing text) is kept; -1
+      // targets the composition or selection.
+      InsertText(start, len, text) =>
+        if k.ime || start >= 0 {
+          self.apply_ime_commit(text, stamp, start, len) |> ignore
+        } else {
+          // The platform already decided this is text, e.g. AltGr arrives as
+          // Ctrl+Alt. Chords without text never carry InsertText.
+          key(text, 0U, false, k.mods & text_mods_mask, true)
+        }
+      Selector(sel) => key(k.chars, sel, k.ime, k.mods, types)
+      SetMarkedText(start, len, sel_start, sel_len, text, clauses) =>
+        self.apply_ime_marked(
+          text, sel_start, sel_len, clauses, stamp, start, len,
+        )
+        |> ignore
+      UnmarkText => self.apply_ime_unmark(stamp) |> ignore
+      SpillRef(_) => ()
+    }
+  }
+  // An edit quoting a session that ended (a Tab or a blur it caused, or one
+  // stamped before) was not applied to the session the window now mirrors.
+  if counted && stamp == self.ime_session {
+    if keys.ack_session != stamp {
+      keys.ack_session = stamp
+      keys.ack_seq = 0UL
+    }
+    if k.seq > keys.ack_seq {
+      keys.ack_seq = k.seq
+    }
+  }
+}
+
+///|
+/// The text a primary-mod `V` pastes: what a cut or copy earlier in its own
+/// batch wrote, else the clipboard as the key found it, else the clipboard
+/// now.
+fn SceneDriver::paste_text(
+  self : SceneDriver,
+  origin : KeyOrigin,
+  read : () -> String,
+) -> String {
+  if origin.batch != 0UL && origin.batch == self.keys.clip_batch {
+    self.keys.clip_text
+  } else {
+    match origin.paste {
+      Some(text) => text
+      None => read()
+    }
+  }
+}
+
+///|
+/// A cut or copy. Later pastes of the same batch read it. Once a newer batch
+/// read the clipboard, the write is too late for the system clipboard: it
+/// would overwrite what that batch found there.
+fn SceneDriver::write_clipboard(
+  self : SceneDriver,
+  origin : KeyOrigin,
+  text : String,
+) -> Unit {
+  if origin.batch != 0UL {
+    self.keys.clip_batch = origin.batch
+    self.keys.clip_text = text
+  }
+  if origin.batch == 0UL || self.keys.read_batch <= origin.batch {
+    self.outbox.push(ClipboardWrite(text))
+  }
+}

@@ -166,6 +166,8 @@ pub struct SceneDriver {
   /// Synchronous clipboard read for primary-mod `V`, on hosts that have one.
   priv mut clipboard_reader : (() -> String)?
   priv mut clipboard_writer : ((String, (ClipboardResult) -> Unit) -> Unit)?
+  /// Edit sequences and clipboard batches of host keys (`host_keys.mbt`).
+  priv keys : HostKeys
   priv mut frame_work : &FrameWorkPort?
   /// The single input consumer is delivering (`input_queue.mbt`).
   priv mut consuming : Bool
@@ -258,6 +260,7 @@ pub fn SceneDriver::new(
     ax_published_ids: Map([]),
     clipboard_reader: None,
     clipboard_writer: None,
+    keys: HostKeys::new(),
     frame_work: None,
     consuming: false,
     in_frame: false,

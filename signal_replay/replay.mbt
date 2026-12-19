@@ -22,9 +22,6 @@ pub struct SignalReplay {
   priv driver : @signal.SceneDriver
   /// Script streams are addressed by sid through `FrameWork::stream`.
   priv work : @signal_work.FrameWork?
-  /// Added to every script IME session: scripts number sessions as Elm
-  /// does, from 0, and the driver starts from its own first session.
-  priv session_offset : UInt32
 }
 
 ///|
@@ -45,19 +42,22 @@ pub fn SignalReplay::new(
     spec: Accepted,
     accepted: None,
   }
+  let driver = host.driver()
+  // Scripts number IME sessions as Elm does, from 0; the driver starts from
+  // its own first session.
   let sig = @signal_host.SignalHost::new(
     host,
     window,
     width_pt~,
     height_pt~,
     scale~,
+    keys=Script(driver.ime_session()),
   )
-  let driver = host.driver()
   let work = match work {
     Some(w) => Some(w)
     None => @signal_work.FrameWork::install(driver)
   }
-  { sig, window, driver, work, session_offset: driver.ime_session(), }
+  { sig, window, driver, work, }
 }
 
 ///|
@@ -188,54 +188,14 @@ fn SignalReplay::stream(
 }
 
 ///|
-/// Interpret each script key against the owner left by earlier events in
-/// this frame. Only process the final segment as a batch so commands flush
-/// exactly once, even if every key was stale.
+/// Feeds the frame's events as one batch, so commands flush exactly once. The
+/// driver reads each script key's session when the key runs, in input order
+/// (`KeySource::Script`).
 fn SignalReplay::dispatch_events(
   self : SignalReplay,
   events : Array[@engine.HostEvent],
 ) -> Unit {
-  let pending = []
-  for ev in events {
-    match ev {
-      Key(
-        w,
-        ts,
-        code,
-        mods,
-        phase,
-        composing,
-        synthetic,
-        session,
-        seq,
-        chars,
-        interps,
-      ) => {
-        if !pending.is_empty() {
-          self.sig.handle_events(pending)
-          pending.clear()
-        }
-        let current = self.driver.ime_session()
-        if session != 0U && session != current - self.session_offset {
-          continue
-        }
-        // Script session zero means unstamped. IME operations still need a
-        // concrete owner at the native driver boundary.
-        let stamp = if session == 0U && interps.is_empty() {
-          0U
-        } else {
-          current
-        }
-        pending.push(
-          Key(
-            w, ts, code, mods, phase, composing, synthetic, stamp, seq, chars, interps,
-          ),
-        )
-      }
-      _ => pending.push(ev)
-    }
-  }
-  self.sig.process({ items: [Events(1U, pending)], max_barrier_serial: 0UL, })
+  self.sig.process({ items: [Events(1U, events)], max_barrier_serial: 0UL, })
   |> ignore
 }
 

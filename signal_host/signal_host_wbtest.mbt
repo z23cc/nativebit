@@ -410,9 +410,9 @@ test "SignalHost pastes the system clipboard on primary-mod V" {
   assert_eq(mac.step(shaper), 0)
   assert_eq(a.text(), "pasted")
   mac.handle_events([mac_key(win.session, "a", mods=@engine.mod_meta)])
-  mac.handle_events([mac_key(win.session, "c", mods=@engine.mod_meta)])
   win.clipboard = ""
-  mac.step(shaper) |> ignore
+  // The copy reaches the system clipboard once its batch is through.
+  mac.handle_events([mac_key(win.session, "c", mods=@engine.mod_meta)])
   assert_eq(win.clipboard, "pasted")
 }
 

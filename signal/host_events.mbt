@@ -1,7 +1,7 @@
 ///|
 /// Window events and the frame clock as the driver sees them: the
-/// `UnsupportedFeature` halt, discrete-wheel inertia, the clipboard a paste
-/// reads, and the window's appearance.
+/// `UnsupportedFeature` halt, discrete-wheel inertia and the window's
+/// appearance.
 
 ///|
 /// Rule I: three separate questions, each answered here.
@@ -87,18 +87,6 @@ fn SceneDriver::window_text_focus(self : SceneDriver) -> @engine.StableId {
   } else {
     @engine.StableId::invalid()
   }
-}
-
-///|
-/// What the clipboard holds once the host applies the writes still queued:
-/// a paste after a cut or copy in the same batch reads that text.
-fn SceneDriver::pending_clipboard(self : SceneDriver) -> String? {
-  for i = self.outbox.length() - 1; i >= 0; i = i - 1 {
-    if self.outbox[i] is ClipboardWrite(text) {
-      return Some(text)
-    }
-  }
-  None
 }
 
 ///|

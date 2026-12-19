@@ -114,11 +114,20 @@ export async function startApp(canvas, mirror, wasmURL, {
     stepping = true;
     try {
       const demand = wasm.nb_wb_step(now, ...lastSize);
-      if (demand <= -2 && demand >= -4) {
+      // The -2/-3/-4 NBAX refusal is the Elm step contract only. A Signal
+      // entry returns its ABI codes there (-2 write gate, -3 invalid arg,
+      // -4 secret boundary, ...), which must not read as a version error.
+      if (!signal && demand <= -2 && demand >= -4) {
         handle.dispose();
         throw new Error(missingNbaxOptIn(-demand));
       }
-      if (demand < 0) throw new Error("reentrant NativeBit step");
+      if (demand < 0) {
+        if (signal) {
+          handle.dispose();
+          throw new Error("Signal step refused (" + demand + ")");
+        }
+        throw new Error("reentrant NativeBit step");
+      }
       // A Signal Retry keeps the frame in flight, and with it any focus change.
       if (!signal || wasm.nb_wb_input_settled() === 1) input.frameSettled();
       if (demand) wake();

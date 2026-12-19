@@ -34,6 +34,10 @@ pub struct SignalWebDriver {
   /// The last error a `dispatch` returned, `0` when none has.
   priv mut dispatch_error : Int32
   priv mut step_error : Int32
+  priv mut last_cursor : @host.CursorKind
+  /// Nonzero while a press this driver forwarded is down, so the scene's own
+  /// pointer state (hover, capture, focus visibility) tracks the same press.
+  priv mut press_seq : UInt32
 }
 
 ///|
@@ -74,6 +78,8 @@ pub fn SignalWebDriver::new(
     last_submit: 0,
     dispatch_error: 0,
     step_error: 0,
+    last_cursor: Arrow,
+    press_seq: 0U,
   }
 }
 
@@ -111,6 +117,47 @@ pub fn SignalWebDriver::push_pointer(
     _ => return
   }
   self.driver().push_pointer(x, y, phase, button~)
+}
+
+///|
+/// Drives the scene's own pointer state for a forwarded press. The driver
+/// resolves clicks and focus itself, but hover, capture (the active state)
+/// and focus visibility only move when the scene sees the event, so mirror
+/// it there after the driver has taken the press: a mouse press then shows
+/// no keyboard focus ring, and a press on nothing focusable moves focus
+/// away. A focused text field keeps the press it already had (rule P2.7):
+/// a blank press that would blur it hands focus straight back. Layered
+/// scenes drive their own pointer state and are left alone.
+fn SignalWebDriver::sync_pointer_state(
+  self : SignalWebDriver,
+  x : Float,
+  y : Float,
+  phase : @engine.PointerPhase,
+) -> Unit {
+  let scene = self.driver().scene()
+  guard !scene.has_layer_stack() else { return }
+  let seq = match phase {
+    Down => {
+      self.press_seq = self.press_seq + 1U
+      if self.press_seq == 0U {
+        self.press_seq = 1U
+      }
+      self.press_seq
+    }
+    _ => self.press_seq
+  }
+  let focused_before = scene.focused_id()
+  let keep_field = phase is Down &&
+    focused_before.is_present() &&
+    (scene.control_flags_of(focused_before) & @engine.ctrl_text_input) != 0U
+  scene.apply_pointer_ext(seq, phase, x, y) |> ignore
+  if keep_field && !scene.focused_id().is_present() {
+    self.driver().focus_id(focused_before) |> ignore
+  }
+  match phase {
+    Up | Cancel => self.press_seq = 0U
+    _ => ()
+  }
 }
 
 ///|
@@ -391,6 +438,54 @@ fn SignalWebDriver::sync_ime_model(self : SignalWebDriver) -> Unit {
         -1,
         0,
       )
+  }
+}
+
+///|
+/// Publishes an inactive IME model under session `0`, unconditionally.
+/// A fresh driver would otherwise stay silent while its model is `None`,
+/// leaving the page holding the previous session's field and composition;
+/// a late `compositionend` from that composition must find nothing to
+/// commit into. The next model change publishes again as usual.
+fn SignalWebDriver::invalidate_ime(self : SignalWebDriver) -> Unit {
+  self.ime_seq = self.ime_seq + 1UL
+  self.last_ime = None
+  @host.HostOutboundPort::sync_ime_model(
+    self.outbound,
+    false,
+    0U,
+    self.ime_seq,
+    "",
+    0,
+    0,
+    -1,
+    0,
+  )
+}
+
+///|
+/// Publishes the hovered node's cursor when it changed: a hand over a
+/// clickable node, an I-beam over a text field, an arrow elsewhere.
+fn SignalWebDriver::sync_cursor(self : SignalWebDriver) -> Unit {
+  let scene = self.driver().scene()
+  let hov = scene.hovered_id()
+  let desired : @host.CursorKind = if scene.is_valid(hov) {
+    let flags = scene.control_flags_of(hov)
+    if (flags & @engine.ctrl_disabled) != 0U {
+      Arrow
+    } else if (flags & @engine.ctrl_text_input) != 0U {
+      IBeam
+    } else if scene.action_ref(hov) is Some(_) {
+      PointingHand
+    } else {
+      Arrow
+    }
+  } else {
+    Arrow
+  }
+  if desired != self.last_cursor {
+    self.last_cursor = desired
+    @host.HostOutboundPort::set_cursor(self.outbound, desired)
   }
 }
 

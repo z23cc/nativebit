@@ -15,6 +15,9 @@ pub struct SignalWebEntry[A] {
   priv mut in_init : Bool
   priv mut ax_rev : UInt32
   priv mut ax_bytes : Int32
+  /// The scale the in-flight or last staged frame draws at, so a size or
+  /// DPR change a `Retry` resend could not take is owed one more step.
+  priv mut staged_scale : Float
 }
 
 ///|
@@ -29,6 +32,7 @@ pub fn[A] SignalWebEntry::new(
     in_init: false,
     ax_rev: 0U,
     ax_bytes: 0,
+    staged_scale: 0.0,
   }
 }
 
@@ -62,7 +66,10 @@ pub fn[A] SignalWebEntry::protocol_version(
 /// previous session. Returns the first frame's submit code (`0` Accepted),
 /// `4` without touching the current session when `shell_caps` lack the NBAX
 /// v2–v5 chain, `-1` when re-entered, `-5` when `load` raises and the mount's
-/// error code when the bundle does not mount.
+/// error code when the bundle does not mount. A refused or failed `load`
+/// leaves the current session in place; a successful replacement first
+/// publishes an inactive IME model, so the page drops the old session and
+/// any composition it still holds before the new field can be named.
 pub fn[A] SignalWebEntry::init(
   self : SignalWebEntry[A],
   vw : Float,
@@ -75,13 +82,13 @@ pub fn[A] SignalWebEntry::init(
   let refused = self.check_init(shell_caps)
   guard refused == 0 else { return refused }
   self.in_init = true
-  self.release()
   let app = load() catch {
     _ => {
       self.in_init = false
       return -5
     }
   }
+  self.release()
   let web = SignalWebDriver::new((self.host_of)(app), ax_encoder=d => {
     self.encode_ax(d)
   })
@@ -99,7 +106,9 @@ pub fn[A] SignalWebEntry::init(
   }
   self.app = Some(app)
   self.web = Some(web)
+  self.staged_scale = @web.dpr_or_one(dpr)
   self.in_init = false
+  web.invalidate_ime()
   let rc = web.step(vw, vh, dpr)
   if rc < 0 {
     rc
@@ -140,16 +149,17 @@ fn[A] SignalWebEntry::encode_ax(
 
 ///|
 fn[A] SignalWebEntry::release(self : SignalWebEntry[A]) -> Unit {
-  // Detach first: disposing settles the driver's queue, and nothing it runs
-  // may still find this session current.
+  // Detach before destroying: a push re-entered from the dying session's
+  // teardown must find no session to land on.
   let web = self.web
   self.web = None
   self.app = None
-  if web is Some(w) {
-    w.dispose() |> ignore
-  }
   self.ax_rev = 0U
   self.ax_bytes = 0
+  self.staged_scale = 0.0
+  if web is Some(web) {
+    web.dispose() |> ignore
+  }
 }
 
 ///|
@@ -179,7 +189,23 @@ pub fn[A] SignalWebEntry::step(
   if !web.in_step {
     web.driver().set_frame_time_ns(@web.frame_time(now_ms))
   }
-  web.step(vw, vh, dpr)
+  // A frame in flight is resent as staged, so a size or scale change this
+  // step carries cannot land until it settles. The viewport the driver
+  // staged at is the one it still reports; anything newer is owed a step.
+  let in_flight = web.driver().phase() is InFlight
+  let (staged_w, staged_h) = web.driver().viewport()
+  let scale = @web.dpr_or_one(dpr)
+  let rc = web.step(vw, vh, dpr)
+  guard rc >= 0 else { return rc }
+  web.sync_cursor()
+  if in_flight {
+    if vw != staged_w || vh != staged_h || scale != self.staged_scale {
+      return 1
+    }
+  } else {
+    self.staged_scale = scale
+  }
+  rc
 }
 
 ///|
@@ -245,6 +271,20 @@ pub fn[A] SignalWebEntry::push_pointer(
   ignore((mods, seq))
   if self.web is Some(web) {
     web.push_pointer(x, y, phase, button)
+    // Only the starter host owns CSS cursor and press feedback. Keep the
+    // feedback behind the same write gate as the corresponding input.
+    if button == 0 && !web.driver().scene().has_layer_stack() {
+      let kind : @engine.PointerPhase = match phase {
+        0 => Down
+        1 => Move
+        2 => Up
+        3 => Cancel
+        _ => return
+      }
+      let d = web.driver()
+      d.push_app_input(d.root_scope(), () => web.sync_pointer_state(x, y, kind))
+      |> ignore
+    }
   }
   self.input_boundary()
 }

@@ -93,6 +93,10 @@ pub fn Ui::dialog(
     when,
     spec,
     (s, mount) => {
+      // A row, as Elm's dialog root: the panel's width is on the main axis, so it shrinks
+      // inside the 12 pt margins of a window narrower than `width`.
+      mount.write_layout({ ..@engine.LayoutStyle::default(), direction: Row, })
+      |> ignore
       let panel = self.add_box(s, mount, part_key(key, 0x444C475F50414E4CUL))
       panel.bind_layout(() => {
         let m = self.metrics.get()

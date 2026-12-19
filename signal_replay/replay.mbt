@@ -27,9 +27,6 @@ pub struct SignalReplay {
   priv session_offset : UInt32
   /// The script's window is hidden; nothing is submitted until it is shown.
   priv mut occluded : Bool
-  /// The window answered `UnsupportedFeature`; as in Elm, nothing is
-  /// submitted until new input or a state update.
-  priv mut halted : Bool
 }
 
 ///|
@@ -69,7 +66,6 @@ pub fn SignalReplay::new(
     work,
     session_offset: driver.ime_session(),
     occluded: false,
-    halted: false,
   }
 }
 
@@ -148,33 +144,27 @@ pub fn SignalReplay::last_accepted_svg(
 }
 
 ///|
-/// Applies one out-of-band op; `true` when it queued data the app receives
-/// this frame.
 fn SignalReplay::apply_op(
   self : SignalReplay,
   op : @engine.ScriptOp,
   fi : Int32,
-) -> Bool raise ScriptReplayError {
+) -> Unit raise ScriptReplayError {
   match op {
-    Paste(text) => {
-      self.window.clipboard = text
-      false
-    }
+    Paste(text) => self.window.clipboard = text
     // As Elm's request by key: both coordinates after layout, and the frame
     // is drawn even if the offset does not move. A missing target is ignored.
-    ScrollTo(key, x, y) => {
+    ScrollTo(key, x, y) =>
       if key != 0UL && self.work is Some(work) {
         work.scroll_to(self.driver.root_scope(), key, y, _ => (), x~) |> ignore
         self.driver
         .scene()
         .mark_dirty(@engine.dirty_scroll | @engine.dirty_paint)
       }
-      false
-    }
     // Script sequences are zero-based like Elm's; bindings take them one-based.
     StreamReplace(sid, epoch, seq, payload) =>
       match self.stream(sid) {
-        Some(Replace(stream)) => stream.post(epoch, seq + 1UL, payload) is Done
+        Some(Replace(stream)) =>
+          stream.post(epoch, seq + 1UL, payload) |> ignore
         _ => raise MissingReplaceMapper(fi, sid)
       }
     StreamAppend(sid, epoch, seq, payload) =>
@@ -182,18 +172,16 @@ fn SignalReplay::apply_op(
         Some(Append(stream)) =>
           match stream.post(epoch, seq + 1UL, payload) {
             Backpressured => raise StreamBackpressured(fi, sid)
-            result => result is Done
+            _ => ()
           }
-        _ => false
+        _ => ()
       }
-    StreamCancel(sid, epoch) => {
+    StreamCancel(sid, epoch) =>
       match self.stream(sid) {
         Some(Append(stream)) => stream.cancel(epoch)
         Some(Replace(stream)) => stream.cancel(epoch)
         None => ()
       }
-      false
-    }
   }
 }
 
@@ -252,9 +240,7 @@ fn SignalReplay::admit_event(
       ev
     }
     Signal(_, _, WindowExposed) => {
-      // A shown window has lost what it drew while hidden.
       self.occluded = false
-      self.driver.scene().mark_dirty(@engine.dirty_paint)
       ev
     }
     _ => ev
@@ -271,24 +257,18 @@ pub fn SignalReplay::run_frame(
   frame : @engine.ScriptFrame,
   fi : Int32,
 ) -> @engine.SubmitResult? raise ScriptReplayError {
-  let mut updated = false
   for op in frame.ops {
-    updated = self.apply_op(op, fi) || updated
+    self.apply_op(op, fi)
   }
   let events = @engine.decode_event_ring(frame.ring_bytes) catch {
     err => raise DecodeFailed(fi, err)
-  }
-  if self.halted && (updated || !events.is_empty()) {
-    // The frame the window refused is still owed.
-    self.halted = false
-    self.driver.scene().mark_dirty(@engine.dirty_paint)
   }
   let events = events.map(ev => self.admit_event(ev))
   self.window.now = frame.now_ns
   self.sig.process({ items: [Events(1U, events)], max_barrier_serial: 0UL, })
   |> ignore
   self.window.spec = frame.submit
-  let present = !self.occluded && !self.halted
+  let present = !self.occluded
   let report = self.sig.step_report(self.window.shaper, present~)
   if !present {
     // As Elm, a frame that submits nothing still delivers commands and
@@ -311,7 +291,6 @@ pub fn SignalReplay::run_frame(
     raise UnconsumedSubmitSpec(fi, frame.submit)
   }
   match (submitted, frame.submit) {
-    (Some(UnsupportedFeature), _) => self.halted = true
     (Some(_), NeedFull(w_px, h_px, sc)) => {
       let scale : Float = if sc > 0.0 { sc } else { 1.0 }
       self.sig.handle_events([

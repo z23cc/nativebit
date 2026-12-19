@@ -32,6 +32,24 @@ priv struct Store {
   mut issued : UInt64
   /// The mounted table body, if the page shows one.
   mut table : @signal.VirtualListHandle?
+  /// Run after every update, in the same input, before the next message.
+  watchers : Array[() -> Unit]
+}
+
+///|
+/// Runs `f` after every update, as part of the input that caused it, so an
+/// adapter can answer a request before any later input sees the state (a
+/// window's file reader starts its batch before the next key). Messages it
+/// sends are applied in turn. `false` before the mount.
+pub fn Explorer::on_update(self : Explorer, f : () -> Unit) -> Bool {
+  guard self.store is Some(st) else { return false }
+  st.watchers.push(f)
+  st.owner.on_cleanup(() => {
+    if st.watchers.search_by(w => physical_equal(w, f)) is Some(i) {
+      st.watchers.remove(i) |> ignore
+    }
+  })
+  true
 }
 
 ///|
@@ -118,6 +136,16 @@ pub fn Explorer::send(self : Explorer, msg : Msg) -> Bool {
 }
 
 ///|
+/// Whether an update is being applied now: a message sent meanwhile waits
+/// for it, and the watchers run again once that message is applied.
+pub fn Explorer::updating(self : Explorer) -> Bool {
+  match self.store {
+    Some(st) => st.busy
+    None => false
+  }
+}
+
+///|
 /// One step per displayed frame while `ready()` holds, for adapters that
 /// poll outside work (the desktop file reader). `false` before the mount.
 pub fn Explorer::on_frame(
@@ -179,6 +207,9 @@ fn Explorer::dispatch(self : Explorer, st : Store, msg : Msg) -> Unit {
     }
     st.state.set(after)
     self.apply(st, synced, after)
+    for watch in st.watchers.copy() {
+      watch()
+    }
   }
   st.busy = false
 }
@@ -247,6 +278,7 @@ fn Explorer::mount(
     busy: false,
     issued: s0.last_id,
     table: None,
+    watchers: [],
   }
   self.store = Some(st)
   owner.effect(() => ui.set_palette(palette(st.state.get().dark)))

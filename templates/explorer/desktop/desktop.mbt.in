@@ -26,6 +26,11 @@ pub struct Launch {
   priv mut closed : Bool
   /// The newest unread pick or drop, as `FileInbox::take` reported it.
   priv mut inbox : Result[Array[String], Unit]?
+  /// The window this adapter serves once attached, and how it opens a picker.
+  priv mut window : (@app.Explorer, () -> Unit)?
+  /// Set while a step runs; a nested request only asks for one more pass.
+  priv mut reacting : Bool
+  priv mut again : Bool
 }
 
 ///|
@@ -49,6 +54,9 @@ fn launch(args : ArrayView[String]) -> Launch {
     changed: None,
     closed: false,
     inbox: None,
+    window: None,
+    reacting: false,
+    again: false,
   }
   match parse(args) {
     Ok([]) => ()
@@ -125,6 +133,7 @@ pub fn Launch::dispose(self : Launch) -> Unit {
     return
   }
   self.closed = true
+  self.window = None
   self.job.clear()
   self.paths = []
   self.recent = []

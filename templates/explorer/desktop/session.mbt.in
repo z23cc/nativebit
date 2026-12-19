@@ -123,8 +123,10 @@ fn is_absolute(path : String) -> Bool {
 }
 
 ///|
-/// Keep the newest pick or drop for the next poll: one to eight absolute
-/// paths, or `Err(())` for a failed picker or an unusable selection.
+/// Takes the newest pick or drop: one to eight absolute paths, or `Err(())`
+/// for a failed picker or an unusable selection. Attached to a window, it
+/// starts the batch at once, in the input that delivered it, so a later key
+/// (Escape) already sees it and an older batch can no longer commit.
 pub fn Launch::deliver(
   self : Launch,
   selection : Result[Array[String], Unit],
@@ -138,6 +140,7 @@ pub fn Launch::deliver(
       _ => Err(())
     },
   )
+  self.react()
 }
 
 ///|
@@ -148,42 +151,62 @@ fn Launch::take(self : Launch) -> Result[Array[String], Unit]? {
 }
 
 ///|
-/// Whether a poll has something to do: a read in progress, a request from
-/// the window, a pick or drop to start, or recent files to publish.
+/// Whether the window must poll each frame: only while the reader works.
+/// Requests, picks and drops are answered in the input that brings them.
 pub fn Launch::wants_poll(self : Launch, state : @app.State) -> Bool {
-  !self.closed &&
-  (
-    self.active() ||
-    self.inbox is Some(_) ||
-    @app.desktop_request(state, after=self.handled) is Some(_)
-  )
+  ignore(state)
+  !self.closed && self.active()
 }
 
 ///|
-/// Hands the app every message ready now; the reader yields one file per poll.
-pub fn Launch::pump(
-  self : Launch,
-  app : @app.Explorer,
-  choose : () -> Unit,
-) -> Unit {
-  for _ in 0..<(max_files + 2) {
+/// One step of the session against the attached window's current state. A
+/// message it yields is applied at once, and the update that applies it runs
+/// this again, so a chain of answers (begin, then the first file) completes
+/// within the same input.
+fn Launch::react(self : Launch) -> Unit {
+  guard !self.closed && self.window is Some((app, choose)) else { return }
+  // A picker that answers at once, or an update applied inside this step,
+  // must not run a second step against the state this one is reading.
+  if self.reacting {
+    self.again = true
+    return
+  }
+  self.reacting = true
+  self.again = true
+  while self.again && !self.closed {
+    self.again = false
     match self.events(app.state(), choose, () => self.take()) {
-      Message(msg) => app.send(msg) |> ignore
-      Waiting | Finished => break
+      Message(msg) => {
+        // Inside an update the message waits its turn, and the update that
+        // applies it runs this step again with the state it produces.
+        let queued = app.updating()
+        app.send(msg) |> ignore
+        if queued {
+          self.again = false
+        }
+      }
+      Waiting | Finished => ()
     }
   }
+  self.reacting = false
 }
 
 ///|
-/// Connects this adapter to the mounted window: it polls once per frame while
-/// it has work, and keeps the preferences to save in step with the window.
-/// `choose` opens the system picker, whose result comes back to `deliver`.
+/// Connects this adapter to the mounted window. After every update it answers
+/// the window's requests and keeps the preferences to save in step; while the
+/// reader works it polls once per frame. `choose` opens the system picker,
+/// whose result comes back to `deliver`.
 pub fn Launch::attach(
   self : Launch,
   app : @app.Explorer,
   choose : () -> Unit,
 ) -> Bool {
-  guard app.owner() is Some(owner) else { return false }
-  owner.effect(() => self.track(app.state()))
-  app.on_frame(() => self.wants_poll(app.state()), () => self.pump(app, choose))
+  guard !self.closed && app.owner() is Some(_) else { return false }
+  self.window = Some((app, choose))
+  app.on_update(() => self.react()) |> ignore
+  let polling = app.on_frame(() => self.wants_poll(app.state()), () => {
+    self.react()
+  })
+  self.react()
+  polling
 }

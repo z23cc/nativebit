@@ -251,27 +251,29 @@ test "deliver accepts one to eight absolute paths and rejects the whole invalid 
 }
 
 ///|
-test "wants_poll tracks new requests, pending names, deliveries and disposal" {
+test "wants_poll holds only while the reader works" {
   let session = launch([])
   let initial = session.initial()
   assert_false(session.wants_poll(initial))
+  // Requests, picks and drops are answered in the input that brings them.
   let requested = @app.step(initial, @app.request_files(Choose))
-  assert_true(session.wants_poll(requested))
-  let input = session_input()
-  assert_true(input.poll(session, requested) is Waiting)
-  assert_eq(input.choose_calls, 1)
   assert_false(session.wants_poll(requested))
   session.publish = true
   assert_true(session.wants_poll(requested))
+  let input = session_input()
   assert_true(input.poll(session, requested) is Message(RecentFiles([])))
+  assert_eq(input.choose_calls, 1)
   assert_false(session.wants_poll(requested))
+  // Not attached to a window, a delivery waits for the next step.
   session.deliver(Err(()))
-  assert_true(session.wants_poll(requested))
-  assert_true(session.take() is Some(Err(_)))
   assert_false(session.wants_poll(requested))
+  assert_true(session.take() is Some(Err(_)))
   session.deliver(Ok(["/tmp/a.log"]))
-  assert_true(session.wants_poll(requested))
+  assert_false(session.wants_poll(requested))
+  assert_eq(session.take(), Some(Ok(["/tmp/a.log"])))
   session.dispose()
+  session.publish = true
+  assert_false(session.wants_poll(requested))
   assert_false(
     session.wants_poll(@app.step(requested, @app.request_files(Choose))),
   )
@@ -328,7 +330,7 @@ test "attached CLI import pumps frames through parsing, commit and recent public
 }
 
 ///|
-test "the attached picker delivers an absolute path to the frame pump" {
+test "the attached picker starts its batch in the request's input" {
   with_fixtures([("picked.txt", b"one\ntwo")], prefix => {
     let name = prefix + "picked.txt"
     let path = @env.current_dir().unwrap() + "/" + name
@@ -343,7 +345,14 @@ test "the attached picker delivers an absolute path to the frame pump" {
     flush_session(session, app)
     assert_eq(calls, 0)
     assert_true(app.send(@app.request_files(Choose)))
-    assert_true(session.wants_poll(app.state()))
+    // The request opens the picker, and its answer starts the batch, before
+    // any frame.
+    assert_eq(calls, 1)
+    // The reader may already have finished the short file within that input.
+    assert_true(
+      @app.accepts_import(app.state(), 1) ||
+      @app.committed_ticket(app.state()) == 1,
+    )
     flush_session(session, app)
     assert_eq(calls, 1)
     assert_eq(@app.committed_ticket(app.state()), 1)
@@ -372,4 +381,72 @@ test "an idle attached window tracks preference changes and saves only on dispos
     session.dispose()
     assert_eq(read_preferences(), Some((true, 288.0F, 14)))
   })
+}
+
+///|
+test "a drop replaces a pending CLI batch in its input, so the old batch never commits" {
+  with_fixtures(
+    [
+      ("old.log", @utf8.encode("p\n".repeat(20_000))),
+      ("bad.txt", b"bad\x00"),
+    ],
+    prefix => {
+      let session = launch(["--open", "./" + prefix + "old.log"])
+      defer session.dispose()
+      let app = mount_session(session, () => ())
+      defer ignore(app.host().close())
+      // No frame has run yet: the old batch is begun but cannot have
+      // committed, because its text is queued for frame steps.
+      assert_true(@app.accepts_import(app.state(), 1))
+      assert_eq(@app.committed_ticket(app.state()), 0)
+      let bad = @env.current_dir().unwrap() + "/" + prefix + "bad.txt"
+      session.deliver(Ok([bad]))
+      // The drop's own input already replaced ticket 1, so the next frame
+      // can no longer finish the old parsing and remember it. The reader
+      // may already have failed the bad file within that same input.
+      assert_false(@app.accepts_import(app.state(), 1))
+      assert_true(
+        @app.accepts_import(app.state(), 2) ||
+        @app.committed_ticket(app.state()) == 0,
+      )
+      flush_session(session, app)
+      assert_eq(@app.committed_ticket(app.state()), 0)
+      assert_eq(@app.recent_files(app.state()), [])
+      assert_false(@app.accepts_import(app.state(), 2))
+    },
+  )
+}
+
+///|
+test "a dropped batch begun in its input can be cancelled by Escape before any frame" {
+  with_fixtures(
+    [("dropped.log", @utf8.encode("row\n".repeat(12_000)))],
+    prefix => {
+      let session = launch([])
+      defer session.dispose()
+      let app = mount_session(session, () => ())
+      defer ignore(app.host().close())
+      flush_session(session, app)
+      let dropped = @env.current_dir().unwrap() + "/" + prefix + "dropped.log"
+      session.deliver(Ok([dropped]))
+      // Begun in the deliver input, before the next frame, so the Escape
+      // key's CancelTask already sees this batch. Its text is queued for
+      // frame steps, so it cannot have committed yet.
+      assert_true(@app.accepts_import(app.state(), 1))
+      assert_eq(@app.committed_ticket(app.state()), 0)
+      app
+      .driver()
+      .push_host_key(
+        Window,
+        @engine.vk_escape,
+        0U,
+        session=app.driver().ime_session(),
+        ime=false,
+      )
+      flush_session(session, app)
+      assert_eq(@app.committed_ticket(app.state()), 0)
+      assert_eq(@app.recent_files(app.state()), [])
+      assert_false(@app.accepts_import(app.state(), 1))
+    },
+  )
 }

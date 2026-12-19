@@ -77,10 +77,12 @@ pub fn Explorer::host(Self) -> @runtime_abi.RuntimeHost
 pub fn Explorer::load(platform~ : String, width? : Float, height? : Float, initial? : State, now_ms? : () -> Double, attach? : (Self) -> Unit) -> Self raise
 pub fn Explorer::menu_open(Self) -> Bool
 pub fn Explorer::on_frame(Self, () -> Bool, () -> Unit) -> Bool
+pub fn Explorer::on_update(Self, () -> Unit) -> Bool
 pub fn Explorer::owner(Self) -> @signal.Scope?
 pub fn Explorer::send(Self, Msg) -> Bool
 pub fn Explorer::state(Self) -> State
 pub fn Explorer::table(Self) -> @signal.VirtualListHandle?
+pub fn Explorer::updating(Self) -> Bool
 
 pub enum Msg {
   RequestFiles(DesktopRequest)

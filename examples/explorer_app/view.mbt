@@ -362,12 +362,16 @@ fn View::body(
     overflow: Clip,
   })
   self.label(sc, side, () => "FILES", 12.0, muted_text) |> ignore
-  // The tree takes the widest sidebar; the sidebar clips it to its width.
-  let tree_reset = sc.memo(() => self.state().tree_reset)
+  // The tree lays out at the sidebar's width, so the rows it publishes (and
+  // their AX bounds) end where the sidebar does: a new width remounts it.
+  let tree_key = sc.memo(() => {
+    let s = self.state()
+    (s.tree_reset << 32) | s.sidebar.reinterpret_as_uint().to_uint64()
+  })
   self.keyed(
     sc,
     side,
-    () => tree_reset.get(),
+    () => tree_key.get(),
     (tsc, holder, _) => {
       self.ui.tree(
         tsc,
@@ -379,7 +383,7 @@ fn View::body(
         on_select=k => self.send(TreeSelect(k)),
         on_expand=_ => self.send(TreeExpanded(true)),
         on_collapse=_ => self.send(TreeExpanded(false)),
-        width_pt=max_sidebar - 16.0,
+        width_pt=self.st.state.peek().sidebar - 16.0,
       )
       |> ignore
     },

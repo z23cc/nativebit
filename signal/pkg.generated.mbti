@@ -314,6 +314,7 @@ pub fn SceneDriver::layer_scope(Self, Scope) -> Scope?
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
+pub fn SceneDriver::mount_code_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle, code? : () -> Array[@engine.TextSpan], line_numbers? : @nativebit.Color, tab_inserts? : Bool, on_edit_op? : (@engine.EditOp) -> Unit, keys? : () -> Array[(UInt32, () -> Unit)]) -> (NodeHandle, NodeHandle)?
 pub fn SceneDriver::mount_layered_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_layered_root_in(Self, Scope, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
@@ -349,13 +350,14 @@ pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? 
 pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
 pub fn SceneDriver::push_key(Self, KeyInput) -> KeyTier
 pub fn SceneDriver::push_paste(Self, String) -> Bool
-pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton) -> Unit
+pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton, now_ns? : UInt64, seq_id? : UInt32, mods? : UInt32) -> Unit
 pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool) -> Bool
 pub fn SceneDriver::push_window_focus(Self, Bool) -> Unit
 pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> String) -> Bool
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
 pub fn SceneDriver::reload_text(Self, TextBuffer, String) -> Bool
 pub fn SceneDriver::request_copy(Self, String, (ClipboardResult) -> Unit) -> Unit
+pub fn SceneDriver::reveal_selection(Self, TextBuffer) -> Bool
 pub fn SceneDriver::revoke_proposal(Self) -> Bool
 pub fn SceneDriver::root(Self) -> NodeHandle?
 pub fn SceneDriver::root_scope(Self) -> Scope
@@ -371,6 +373,8 @@ pub fn SceneDriver::set_ax_value(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?) -> Unit
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
+pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
+pub fn SceneDriver::set_edit_state(Self, TextBuffer, @engine.TextEditState) -> Bool
 pub fn SceneDriver::set_frame_time(Self, UInt64) -> Unit
 pub fn SceneDriver::set_frame_time_ns(Self, UInt64) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool

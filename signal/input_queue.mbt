@@ -61,7 +61,8 @@ fn SceneDriver::drain_input(self : SceneDriver) -> Unit {
 ///|
 fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
   match input {
-    Pointer(x, y, phase, button) => self.apply_pointer(x, y, phase, button)
+    Pointer(x, y, phase, button, ns, seq, mods) =>
+      self.apply_pointer(x, y, phase, button, ns, seq, mods)
     Scroll(now, phase, momentum, precise, x, y, dx, dy) =>
       self.apply_scroll(now, phase, momentum, precise, x, y, dx, dy) |> ignore
     Key(ev) => self.apply_key(ev) |> ignore

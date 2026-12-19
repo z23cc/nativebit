@@ -134,6 +134,8 @@ pub struct SceneDriver {
   priv pending_input : Array[PendingInput]
   priv mut outbox : Array[HostAction]
   priv mut drag_hook : DragHook?
+  /// Code editing, installed by `mount_code_field` (`code_field.mbt`).
+  priv mut code : CodeHook?
   priv mut context_hook : ContextHook?
   /// The control whose click handler is running: a layer it opens restores focus to it.
   priv mut opener : @engine.StableId
@@ -246,6 +248,7 @@ pub fn SceneDriver::new(
     pending_input: [],
     outbox: [],
     drag_hook: None,
+    code: None,
     context_hook: None,
     opener: @engine.StableId::invalid(),
     focus_hook: None,
@@ -631,6 +634,9 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
   if self.apply_reveals() {
     self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
     self.run_layout(shaper)
+  }
+  if self.code is Some(h) {
+    (h.stage)()
   }
   // `settle_focus_scopes` walks the whole tree for the innermost active trap on
   // every call, so a frame that changed no structure, no focus scope and no hit

@@ -20,7 +20,7 @@ pub(all) struct DragEvent {
 priv struct DragHook {
   handlers : Map[UInt64, (DragEvent) -> Unit]
   /// The drag node a press at the point would start a session on, if it may take one now.
-  start : (Float, Float) -> DragSession?
+  start : (Float, Float, UInt64, UInt32) -> DragSession?
   /// Runs the node's handler, through `invoke_app`, if it is still bound.
   deliver : (DragSession, @engine.PointerPhase) -> Unit
   /// Whether the node still has a handler.
@@ -67,7 +67,7 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
   }
   {
     handlers,
-    start: (x, y) => {
+    start: (x, y, ns, mods) => {
       let id = hit_node(x, y)
       guard id.is_present() &&
         handlers.contains(pack_id(id)) &&
@@ -84,7 +84,16 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
         Some(r) => r
         None => self.scene.abs_rect(id).unwrap_or(@nb.Rect::zero())
       }
-      Some({ id, start_x: x, start_y: y, rect, last_x: x, last_y: y, })
+      Some({
+        id,
+        start_x: x,
+        start_y: y,
+        rect,
+        last_x: x,
+        last_y: y,
+        down_ns: ns,
+        down_mods: mods,
+      })
     },
     deliver: (s, phase) => {
       if handlers.get(pack_id(s.id)) is Some(h) {

@@ -279,3 +279,30 @@ test "a secret field shows only its mask and refuses composition and copy" {
   assert_true(driver.frame(shaper) is Staged(_))
   assert_eq(secret.with_plaintext(s => s), "hunter2")
 }
+
+///|
+test "pointer events of another numbered sequence neither move nor end a drag" {
+  let (driver, node, _) = native_fixture()
+  let log = drag_log(driver, node)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  let r = driver.scene().abs_rect(node.id()).unwrap()
+  driver.push_pointer(r.x + 4.0, r.y + 4.0, Down, seq_id=7U)
+  driver.push_pointer(r.x + 40.0, r.y + 40.0, Move, seq_id=8U)
+  driver.push_pointer(r.x + 40.0, r.y + 40.0, Up, seq_id=8U)
+  driver.push_pointer(r.x + 40.0, r.y + 40.0, Cancel, seq_id=8U)
+  assert_true(driver.dragging())
+  assert_true(drag_phases(log) == [Down])
+  // Unnumbered events still belong to whatever session is open.
+  driver.push_pointer(r.x + 20.0, r.y + 20.0, Move)
+  driver.push_pointer(r.x + 30.0, r.y + 30.0, Move, seq_id=7U)
+  driver.push_pointer(r.x + 30.0, r.y + 30.0, Up, seq_id=7U)
+  assert_false(driver.dragging())
+  assert_true(drag_phases(log) == [Down, Move, Move, Up])
+  assert_eq(log.val[2].x, r.x + 30.0)
+  // An unnumbered press opens a session any numbered event may end.
+  log.val.clear()
+  driver.push_pointer(r.x + 4.0, r.y + 4.0, Down)
+  driver.push_pointer(r.x + 6.0, r.y + 6.0, Up, seq_id=9U)
+  assert_true(drag_phases(log) == [Down, Up])
+}

@@ -9,6 +9,9 @@ priv struct DragSession {
   rect : @nb.Rect
   mut last_x : Float
   mut last_y : Float
+  /// The press's host event time and modifiers.
+  down_ns : UInt64
+  down_mods : UInt32
 }
 
 ///|
@@ -31,6 +34,8 @@ priv struct PointerSession {
   key : UInt64?
   drag : DragSession?
   text : TextDragSession?
+  /// The host's number for the press sequence, `0` when unnumbered.
+  seq : UInt32
 }
 
 ///|
@@ -189,6 +194,9 @@ fn SceneDriver::apply_pointer_inner(
   y : Float,
   phase : @engine.PointerPhase,
   button : @engine.PointerButton,
+  now_ns : UInt64,
+  seq_id : UInt32,
+  mods : UInt32,
 ) -> Unit {
   guard button is Primary else { return }
   match phase {
@@ -210,7 +218,7 @@ fn SceneDriver::apply_pointer_inner(
       // A press in a plain text field folds its selection to the pointer
       // caret unless the app explicitly captured this drag (rule F).
       let drag_asked = match self.drag_hook {
-        Some(h) => (h.start)(x, y)
+        Some(h) => (h.start)(x, y, now_ns, mods)
         None => None
       }
       let text_sess = if target.is_present() &&
@@ -237,7 +245,7 @@ fn SceneDriver::apply_pointer_inner(
       }
       // The press is in place before the drag hears Down, so a Cancel its handler causes ends
       // the press too (rule F4).
-      self.pointer = Some({ click, key, drag, text: text_sess, })
+      self.pointer = Some({ click, key, drag, text: text_sess, seq: seq_id, })
       if drag is Some(ds) && self.drag_hook is Some(h) {
         (h.deliver)(ds, Down)
       }

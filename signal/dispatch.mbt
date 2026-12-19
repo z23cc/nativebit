@@ -75,7 +75,15 @@ priv enum FieldRef {
 
 ///|
 priv enum PendingInput {
-  Pointer(Float, Float, @engine.PointerPhase, @engine.PointerButton)
+  Pointer(
+    Float,
+    Float,
+    @engine.PointerPhase,
+    @engine.PointerButton,
+    UInt64,
+    UInt32,
+    UInt32,
+  )
   Scroll(
     UInt64,
     @engine.ScrollPhase,
@@ -771,16 +779,24 @@ fn SceneDriver::invoke(
 ///|
 /// A pointer event. `Down` focuses the nearest focusable ancestor of the
 /// target and arms the press; `Up` on the same accepted action node fires it
-/// once.
+/// once. `now_ns` is the host's event time, `seq_id` the host's number for the
+/// press sequence (`0`: unnumbered) and `mods` the modifiers held. A primary
+/// `Move`, `Up` or `Cancel` numbered differently from the press that opened the
+/// session is not part of it and is dropped: it neither moves nor ends it.
 pub fn SceneDriver::push_pointer(
   self : SceneDriver,
   x : Float,
   y : Float,
   phase : @engine.PointerPhase,
   button~ : @engine.PointerButton = Primary,
+  now_ns~ : UInt64 = 0UL,
+  seq_id~ : UInt32 = 0U,
+  mods~ : UInt32 = 0U,
 ) -> Unit {
-  guard self.begin_consume(Pointer(x, y, phase, button)) else { return }
-  self.apply_pointer(x, y, phase, button)
+  guard self.begin_consume(Pointer(x, y, phase, button, now_ns, seq_id, mods)) else {
+    return
+  }
+  self.apply_pointer(x, y, phase, button, now_ns, seq_id, mods)
   self.end_consume()
 }
 
@@ -791,7 +807,18 @@ fn SceneDriver::apply_pointer(
   y : Float,
   phase : @engine.PointerPhase,
   button : @engine.PointerButton,
+  now_ns : UInt64,
+  seq_id : UInt32,
+  mods : UInt32,
 ) -> Unit {
+  if button is Primary &&
+    !(phase is Down) &&
+    seq_id != 0U &&
+    self.pointer is Some(s) &&
+    s.seq != 0U &&
+    s.seq != seq_id {
+    return
+  }
   // Entry order (input-batch-rules §2.1): the layer stack hook, then outside-press handlers, then
   // focus and press. Any new press first ends the session before it, even one that a layer or
   // an outside-press handler then takes (rule F2).
@@ -807,11 +834,11 @@ fn SceneDriver::apply_pointer(
   }
   if self.focus_hook is Some(h) && button is Primary {
     if !(phase is Down && (h.press_outside)(x, y)) {
-      self.apply_pointer_inner(x, y, phase, button)
+      self.apply_pointer_inner(x, y, phase, button, now_ns, seq_id, mods)
     }
     (h.after_input)()
   } else {
-    self.apply_pointer_inner(x, y, phase, button)
+    self.apply_pointer_inner(x, y, phase, button, now_ns, seq_id, mods)
   }
 }
 
@@ -889,6 +916,20 @@ fn SceneDriver::edit_field(
   field : FieldRef,
   f : (FieldRef) -> Bool,
 ) -> Bool {
+  match self.code {
+    Some(h) => (h.edit)(field, f)
+    None => self.apply_edit(field, f)
+  }
+}
+
+///|
+/// Runs one user edit `f` of `field`: the host hears a change of the committed value, and a change
+/// of value or composition settles what it woke.
+fn SceneDriver::apply_edit(
+  self : SceneDriver,
+  field : FieldRef,
+  f : (FieldRef) -> Bool,
+) -> Bool {
   let before = field_value_rev(field)
   let composing = field_composing(field)
   let handled = f(field)
@@ -952,6 +993,7 @@ fn SceneDriver::apply_clipboard_chord(
   } else if chord == @engine.chord_char(pm, 'x') {
     if field is Plain(b, _) && !b.selected_text().is_empty() {
       self.write_clipboard(origin, b.selected_text())
+      self.intend(Cut)
       self.edit_field(field, _ => b.delete_selection()) |> ignore
     }
     true
@@ -1472,13 +1514,15 @@ pub fn SceneDriver::push_paste(self : SceneDriver, text : String) -> Bool {
 ///|
 fn SceneDriver::apply_paste(self : SceneDriver, text : String) -> Bool {
   match self.focused_field() {
-    Some(f) =>
+    Some(f) => {
+      self.intend(Paste)
       self.edit_field(f, fr => {
         match fr {
           Plain(b, _) => b.insert_text(text)
           Secret(s, _) => s.insert_text(text)
         }
       })
+    }
     None => false
   }
 }
@@ -1596,7 +1640,8 @@ fn SceneDriver::apply_ax_id(
         // must not edit it either.
         Some(_) if (self.scene.control_flags_of(id) & @engine.ctrl_disabled) !=
           0U => false
-        Some(f) =>
+        Some(f) => {
+          self.intend(AxSetValue)
           self.edit_field(f, fr => {
             match fr {
               Plain(b, _) => {
@@ -1612,6 +1657,7 @@ fn SceneDriver::apply_ax_id(
               }
             }
           })
+        }
         None => false
       }
     _ => false

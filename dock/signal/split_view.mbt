@@ -98,14 +98,14 @@ fn button(
   parent : @sg.NodeHandle,
   layout : () -> @engine.LayoutStyle,
   glyph : String,
-  label : String,
+  label : () -> String,
   enabled : () -> Bool,
   action : () -> Unit,
 ) -> Unit {
   let node = box(ui, sc, parent, layout)
   interactive(ui, node, enabled)
   ui.driver.set_ax_role(node, Some(Button)) |> ignore
-  ui.driver.set_ax_label(node, label) |> ignore
+  sc.effect(() => ui.driver.set_ax_label(node, label()) |> ignore)
   ui.driver.on_action(node, action, keys=() => {
     [(@engine.chord_key(0U, @engine.vk_return), action)]
   })
@@ -189,7 +189,7 @@ pub fn split_view(
       handle,
       () => part(false),
       glyph,
-      "\{direction} first pane, \{label}",
+      () => "\{direction} first pane, \{label}",
       () => next() != value(),
       () => on_resize(next()),
     )

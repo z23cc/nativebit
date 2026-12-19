@@ -6,7 +6,7 @@ priv struct View {
   group_label : (String) -> String
   content : (@sg.Scope, @sg.NodeHandle, String) -> Unit
   pill_tabs : Bool
-  groups : Array[(String, Int32)]
+  groups : @sg.Memo[Array[(String, Int32)]]
   zones : Array[() -> @nb.Rect?]
 }
 
@@ -23,7 +23,7 @@ fn View::target(self : View, ev : @sg.DragEvent) -> DropTarget? {
       ev.y >= r.y &&
       ev.x < r.x + r.w &&
       ev.y < r.y + r.h {
-      let (group, count) = self.groups[i]
+      let (group, count) = self.groups.get()[i]
       let slot = if ev.y < r.y + tab_bar_height && count > 0 {
         ((ev.x - r.x) / tab_width(r.w, count) + 0.5).to_int().min(count)
       } else {
@@ -68,6 +68,13 @@ fn View::tab(
   ui.driver.on_action(node, () => self.send(Select(tab))) |> ignore
   ui.driver.on_drag(node, ev => self.send(DragTab(tab, ev, self.target(ev))))
   |> ignore
+  // The driver drops capture silently when the source scope goes away.
+  sc.on_cleanup(() => {
+    let state = self.state.peek()
+    if state.drag is Some(d) && d.tab == tab {
+      self.state.set({ ..state, drag: None, })
+    }
+  })
   sc.effect(() => {
     ui.driver.set_ax_label(node, (self.tab_label)(tab)) |> ignore
     ui.driver.set_ax_role(node, Some(Tab(selected()))) |> ignore
@@ -178,36 +185,39 @@ fn View::toolbar(
   sc : @sg.Scope,
   parent : @sg.NodeHandle,
   group : String,
-  tabs : Array[String],
-  selected : String,
+  tabs : () -> Array[String],
+  active : () -> String?,
   bounds : () -> @nb.Rect,
 ) -> Unit {
-  let group_index = self.groups.search_by(entry => entry.0 == group).unwrap()
-  let tab_index = tabs.search(selected).unwrap()
-  let tab_label = (self.tab_label)(selected)
-  let actions = [
-    (
-      "←",
-      "Move \{tab_label} one position left",
-      Some((group, tab_index - 1)).filter(_ => tab_index > 0),
-    ),
-    (
-      "→",
-      "Move \{tab_label} one position right",
-      Some((group, tab_index + 1)).filter(_ => tab_index + 1 < tabs.length()),
-    ),
-    ("⇤", "previous group", self.groups.get(group_index - 1)),
-    ("⇥", "next group", self.groups.get(group_index + 1)),
-  ]
-  for index, action in actions {
-    let (glyph, label, destination) = action
-    let (destination_id, position) = destination.unwrap_or((group, tab_index))
-    let label = if index < 2 {
-      label
-    } else {
-      match destination {
-        Some((id, _)) => "Move \{tab_label} to \{(self.group_label)(id)}"
-        None => "Move \{tab_label} to \{label}"
+  let group_index = self.groups
+    .get()
+    .search_by(entry => entry.0 == group)
+    .unwrap()
+  for index, glyph in ["←", "→", "⇤", "⇥"] {
+    let destination = () => {
+      guard active() is Some(tab) && tabs().search(tab) is Some(i) else {
+        return None
+      }
+      match index {
+        0 => if i > 0 { Some((group, i - 1)) } else { None }
+        1 => if i + 1 < tabs().length() { Some((group, i + 1)) } else { None }
+        2 => self.groups.get().get(group_index - 1)
+        _ => self.groups.get().get(group_index + 1)
+      }
+    }
+    let label = () => {
+      guard active() is Some(tab) else { return "" }
+      let name = (self.tab_label)(tab)
+      match index {
+        0 => "Move \{name} one position left"
+        1 => "Move \{name} one position right"
+        _ => {
+          let target = match destination() {
+            Some((id, _)) => (self.group_label)(id)
+            None => if index == 2 { "previous group" } else { "next group" }
+          }
+          "Move \{name} to \{target}"
+        }
       }
     }
     button(
@@ -217,8 +227,12 @@ fn View::toolbar(
       () => fixed((bounds().w / 4.0).min(34.0), bounds().h, center=true),
       glyph,
       label,
-      () => destination is Some(_),
-      () => self.send(MoveTab(selected, destination_id, position)),
+      () => destination() is Some(_),
+      () => {
+        if active() is Some(tab) && destination() is Some((id, pos)) {
+          self.send(MoveTab(tab, id, pos))
+        }
+      },
     )
   }
 }
@@ -229,13 +243,13 @@ fn View::group(
   sc : @sg.Scope,
   parent : @sg.NodeHandle,
   group : String,
-  tabs : Array[String],
+  tabs : () -> Array[String],
   active : () -> String?,
   bounds : () -> @nb.Rect,
 ) -> Unit {
   let ui = self.ui
   let root = box(ui, sc, parent, () => {
-    fixed(bounds().w, bounds().h, center=tabs.is_empty())
+    fixed(bounds().w, bounds().h, center=tabs().is_empty())
   })
   self.zones.push(ui.driver.track_drag_bounds(root))
   root.bind_paint(() => {
@@ -249,52 +263,70 @@ fn View::group(
       },
     })
   })
-  if tabs.is_empty() {
-    ui.text(
-      sc,
-      root,
-      () => "\{(self.group_label)(group)} · No tabs",
-      size=13.0,
-      color=p => p.text_muted,
-    )
-    |> ignore
-    return
-  }
-  let strip_rect = () => tab_rects(bounds()).0
-  let strip = box(ui, sc, root, () => {
-    fixed(strip_rect().w, strip_rect().h, row=true)
-  })
-  @widgets.roving_horizontal(strip) |> ignore
-  ui.driver.set_ax_role(strip, Some(TabList)) |> ignore
-  ui.driver.set_ax_label(strip, (self.group_label)(group)) |> ignore
-  let nodes = tabs.mapi((i, tab) => {
-    self.tab(
-      sc,
-      strip,
-      group,
-      tab,
-      i,
-      tabs.length(),
-      () => active() == Some(tab),
-      strip_rect,
-    )
-  })
-  let body = box(ui, sc, root, () => {
-    let r = tab_rects(bounds()).1
-    fixed(r.w, r.h)
-  })
-  ui.driver.set_ax_role(body, Some(TabPanel)) |> ignore
-  let actions = () => tab_rects(bounds()).2
-  let row = box(ui, sc, root, () => fixed(actions().w, actions().h, row=true))
-  mount(sc, active, (child, id) => {
-    guard id is Some(tab) && tabs.search(tab) is Some(i) else { return }
-    ui.driver.set_ax_owner(body, Some(nodes[i])) |> ignore
-    child.effect(() => {
-      ui.driver.set_ax_label(body, (self.tab_label)(tab)) |> ignore
+  mount(sc, () => tabs().is_empty(), (sc, empty) => {
+    if empty {
+      ui.text(
+        sc,
+        root,
+        () => "\{(self.group_label)(group)} · No tabs",
+        size=13.0,
+        color=p => p.text_muted,
+      )
+      |> ignore
+      return
+    }
+    let strip_rect = () => tab_rects(bounds()).0
+    let strip = box(ui, sc, root, () => {
+      fixed(strip_rect().w, strip_rect().h, row=true)
     })
-    (self.content)(child, body, tab)
-    self.toolbar(child, row, group, tabs, tab, actions)
+    @widgets.roving_horizontal(strip) |> ignore
+    ui.driver.set_ax_role(strip, Some(TabList)) |> ignore
+    ui.driver.set_ax_label(strip, (self.group_label)(group)) |> ignore
+    let body = box(ui, sc, root, () => {
+      let r = tab_rects(bounds()).1
+      fixed(r.w, r.h)
+    })
+    ui.driver.set_ax_role(body, Some(TabPanel)) |> ignore
+    let actions = () => tab_rects(bounds()).2
+    let row = box(ui, sc, root, () => fixed(actions().w, actions().h, row=true))
+    self.toolbar(sc, row, group, tabs, active, actions)
+    mount(sc, tabs, (sc, tabs) => {
+      let nodes = tabs.mapi((i, tab) => {
+        self.tab(
+          sc,
+          strip,
+          group,
+          tab,
+          i,
+          tabs.length(),
+          () => active() == Some(tab),
+          strip_rect,
+        )
+      })
+      sc.effect(() => {
+        let owner = if active() is Some(tab) && tabs.search(tab) is Some(i) {
+          Some(nodes[i])
+        } else {
+          None
+        }
+        ui.driver.set_ax_owner(body, owner) |> ignore
+      })
+    })
+    mount(sc, active, (child, id) => {
+      guard id is Some(tab) else { return }
+      child.effect(() => {
+        ui.driver.set_ax_label(body, (self.tab_label)(tab)) |> ignore
+      })
+      (self.content)(child, body, tab)
+    })
   })
+}
+
+///|
+#derive(Eq)
+priv enum Shape {
+  Group(String)
+  Branch(String, SplitAxis, Shape, Shape)
 }
 
 ///|
@@ -302,17 +334,22 @@ fn View::node(
   self : View,
   sc : @sg.Scope,
   parent : @sg.NodeHandle,
-  tree : DockNode,
+  tree : Shape,
   read : () -> DockNode,
   bounds : () -> @nb.Rect,
 ) -> Unit {
   match tree {
-    Tabs(group, tabs, _) =>
+    Group(group) =>
       self.group(
         sc,
         parent,
         group,
-        tabs,
+        () => {
+          match read() {
+            Tabs(_, tabs, _) => tabs
+            _ => []
+          }
+        },
         () => {
           match read() {
             Tabs(_, _, active) => active
@@ -321,11 +358,11 @@ fn View::node(
         },
         bounds,
       )
-    Split(id, axis, initial, a, b) => {
+    Branch(id, axis, a, b) => {
       let ratio = () => {
         match read() {
           Split(_, _, v, _, _) => v
-          _ => initial
+          _ => 0.5
         }
       }
       let panes = split_view(
@@ -346,7 +383,7 @@ fn View::node(
         () => {
           match read() {
             Split(_, _, _, left, _) => left
-            _ => a
+            other => other
           }
         },
         () => split_rects(bounds(), axis, ratio()).0,
@@ -358,7 +395,7 @@ fn View::node(
         () => {
           match read() {
             Split(_, _, _, _, right) => right
-            _ => b
+            other => other
           }
         },
         () => split_rects(bounds(), axis, ratio()).2,
@@ -368,10 +405,10 @@ fn View::node(
 }
 
 ///|
-fn structure(tree : DockNode) -> DockNode {
+fn structure(tree : DockNode) -> Shape {
   match tree {
-    Tabs(group, tabs, _) => Tabs(group, tabs, None)
-    Split(id, axis, _, a, b) => Split(id, axis, 0.0, structure(a), structure(b))
+    Tabs(group, _, _) => Group(group)
+    Split(id, axis, _, a, b) => Branch(id, axis, structure(a), structure(b))
   }
 }
 
@@ -407,9 +444,12 @@ pub fn dock_view(
   let rect = () => bounds().sanitize()
   let root = box(ui, sc, parent, () => fixed(rect().w, rect().h), key~)
   let tree = sc.memo(() => state.get().layout.root())
+  let groups = sc.memo(() => {
+    let result = []
+    tree.get().collect_groups(result)
+    result
+  })
   mount(sc, () => structure(tree.get()), (child, shape) => {
-    let groups = []
-    shape.collect_groups(groups)
     let view : View = {
       ui,
       state,

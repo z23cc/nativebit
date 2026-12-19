@@ -48,6 +48,7 @@ fn DockHarness::new(
         ..@engine.LayoutStyle::default(),
         flex_grow: 1.0,
       })
+      body.bind_control_flags(() => @engine.ctrl_focusable)
       driver.set_ax_role(body, Some(Group)) |> ignore
       driver.set_ax_label(body, "body \{tab}") |> ignore
     },
@@ -82,6 +83,8 @@ fn DockHarness::ratio(self : DockHarness) -> Double raise {
 priv struct DockAx {
   id : @engine.StableId
   packed : UInt64
+  index : Int32
+  owner_index : Int32
   rect : @nb.Rect
   enabled : Bool
   focused : Bool
@@ -141,6 +144,8 @@ fn DockHarness::ax(
     matches.push(DockAx::{
       id,
       packed: word(rec).to_uint64() | (id.gen.to_uint64() << 32),
+      index: i,
+      owner_index: word(rec + 60).reinterpret_as_int(),
       rect: @nb.Rect::new(
         Float::reinterpret_from_uint(word(rec + 16)),
         Float::reinterpret_from_uint(word(rec + 20)),
@@ -321,20 +326,27 @@ fn find_descendant(
 }
 
 ///|
+fn DockHarness::drop_marker(
+  self : DockHarness,
+  root : @engine.StableId,
+) -> @engine.StableId? {
+  let scene = self.driver.scene()
+  find_descendant(scene, root, id => {
+    scene.resolved_paint(id) is Some(p) &&
+    p.bg == self.palette.accent &&
+    scene.abs_rect(id) is Some(r) &&
+    r.h > r.w
+  })
+}
+
+///|
 test "drop indicator starts at five points, stays latched and clears on Escape" {
   let h = DockHarness::new()
   let original = h.tree()
   let (x, y) = center(h.ax("one", Tab(false)).rect)
   let target = h.ax("two", Tab(true))
   let scene = h.driver.scene()
-  let marker = () => {
-    find_descendant(scene, target.id, id => {
-      scene.resolved_paint(id) is Some(p) &&
-      p.bg == h.palette.accent &&
-      scene.abs_rect(id) is Some(r) &&
-      r.h > r.w
-    })
-  }
+  let marker = () => h.drop_marker(target.id)
   h.pointer(Down, x, y)
   h.pointer(Move, x + 4.0, y)
   assert_eq(marker(), None)
@@ -463,4 +475,115 @@ test "sub-threshold clicks move the selected underline or pill and mount the new
     assert_eq(h.ax("body one", Group).rect, h.ax("one", TabPanel).rect)
     assert_eq(h.state.peek().content_bounds("two", h.bounds), None)
   }
+}
+
+///|
+test "two Returns move the selected tab from third to first without losing toolbar focus" {
+  let h = DockHarness::new(
+    tree=Tabs("row", ["one", "two", "three"], Some("three")),
+  )
+  let label = "Move three one position left"
+  let button = h.ax(label, Button)
+  let body = h.ax("body three", Group)
+  assert_true(h.driver.push_ax_action_packed(2, button.packed))
+  h.key(@engine.vk_return)
+  assert_eq(h.tree(), Tabs("row", ["one", "three", "two"], Some("three")))
+  let moved = h.ax(label, Button)
+  assert_eq(moved.id, button.id)
+  assert_true(moved.focused && moved.enabled)
+  assert_eq(h.ax("body three", Group).id, body.id)
+  assert_eq(h.ax("three", TabPanel).owner_index, h.ax("three", Tab(true)).index)
+  h.key(@engine.vk_return)
+  assert_eq(h.tree(), Tabs("row", ["three", "one", "two"], Some("three")))
+  assert_false(h.ax(label, Button).enabled)
+  assert_eq(h.ax("body three", Group).id, body.id)
+  assert_eq(h.ax("three", TabPanel).owner_index, h.ax("three", Tab(true)).index)
+}
+
+///|
+test "moving an inactive tab into a nested group preserves both unaffected bodies and their focus" {
+  for focused in ["one", "four"] {
+    let left : @layout.DockNode = Tabs("left", ["one", "two"], Some("one"))
+    let right : @layout.DockNode = Tabs("right", ["four"], Some("four"))
+    let h = DockHarness::new(
+      tree=Split(
+        "main",
+        Horizontal,
+        0.5,
+        left,
+        Split(
+          "inner",
+          Vertical,
+          0.5,
+          Tabs("mid", ["three"], Some("three")),
+          right,
+        ),
+      ),
+    )
+    let one = h.ax("body one", Group)
+    let four = h.ax("body four", Group)
+    let target = h.ax("body \{focused}", Group)
+    assert_true(h.driver.push_ax_action_packed(2, target.packed))
+    h.frame()
+    assert_true(h.ax("body \{focused}", Group).focused)
+    h.driver.invoke_app(() => {
+      h.state.update(s => s.update(MoveTab("two", "mid", 1)))
+    })
+    h.frame()
+    assert_eq(
+      h.tree(),
+      Split(
+        "main",
+        Horizontal,
+        0.5,
+        Tabs("left", ["one"], Some("one")),
+        Split(
+          "inner",
+          Vertical,
+          0.5,
+          Tabs("mid", ["three", "two"], Some("two")),
+          right,
+        ),
+      ),
+    )
+    assert_eq(h.ax("body one", Group).id, one.id)
+    assert_eq(h.ax("body four", Group).id, four.id)
+    assert_true(h.ax("body \{focused}", Group).focused)
+    for tab in ["one", "two", "four"] {
+      assert_eq(h.ax(tab, TabPanel).owner_index, h.ax(tab, Tab(true)).index)
+    }
+  }
+}
+
+///|
+test "moving a captured tab out of its group ends capture and clears the preview without Up" {
+  let h = DockHarness::new()
+  let scene = h.driver.scene()
+  let source = h.ax("two", Tab(true))
+  let target = h.ax("three", Tab(true))
+  let (x, y) = center(source.rect)
+  let tx = target.rect.x + 2.0
+  h.pointer(Down, x, y)
+  h.pointer(Move, tx, y)
+  assert_true(h.driver.dragging())
+  assert_true(h.drop_marker(target.id) is Some(_))
+  assert_true(
+    scene.resolved_paint(source.id) is Some(p) && p.bg == h.palette.bg_active,
+  )
+  // Move after three while the preview indicates a drop before it.
+  h.driver.invoke_app(() => {
+    h.state.update(s => s.update(MoveTab("two", "right", 1)))
+  })
+  h.frame()
+  assert_false(h.driver.dragging())
+  assert_false(h.driver.cancel_drag())
+  let moved = h.ax("two", Tab(true))
+  assert_true(moved.rect.x > h.ax("three", Tab(false)).rect.x)
+  assert_eq(h.drop_marker(scene.root_id()), None)
+  assert_false(
+    scene.resolved_paint(moved.id) is Some(p) && p.bg == h.palette.bg_active,
+  )
+  let committed = h.tree()
+  h.pointer(Up, tx, y)
+  assert_eq(h.tree(), committed)
 }

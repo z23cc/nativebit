@@ -217,6 +217,11 @@ for root in SIGNAL_ROOTS:
                 parents[dep] = rel
                 queue.append(dep)
 
+dock_imports = extract_imports("dock/signal/moon.pkg")
+dock_allowed = {MODULE, f"{MODULE}/engine", f"{MODULE}/signal", f"{MODULE}/widgets", f"{MODULE}/dock/layout"}
+if dock_imports - dock_allowed:
+    sys.exit(f"dock/signal/moon.pkg imports {sorted(dock_imports)} violate whitelist {sorted(dock_allowed)}")
+
 host_imports = extract_imports("host/moon.pkg")
 host_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine"}
 if host_imports - host_allowed:

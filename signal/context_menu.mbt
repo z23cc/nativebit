@@ -12,6 +12,8 @@
 /// Built by the first `on_context_menu`, so a driver without context menus links none of it.
 priv struct ContextHook {
   handlers : Map[UInt64, Bound[(Float, Float) -> Unit]]
+  /// Runs the handler a Secondary press at the point reaches; whether one ran.
+  open : (Float, Float) -> Bool
 }
 
 ///|
@@ -31,7 +33,11 @@ pub fn SceneDriver::on_context_menu(
   let hook = match self.context_hook {
     Some(h) => h
     None => {
-      let h : ContextHook = { handlers: Map([]), }
+      let handlers = Map([])
+      let h : ContextHook = {
+        handlers,
+        open: (x, y) => self.open_context_menu(handlers, x, y),
+      }
       self.context_hook = Some(h)
       h
     }
@@ -49,7 +55,7 @@ pub fn SceneDriver::on_context_menu(
 /// Runs the context menu handler a Secondary press at `(x, y)` reaches, if any.
 fn SceneDriver::open_context_menu(
   self : SceneDriver,
-  hook : ContextHook,
+  handlers : Map[UInt64, Bound[(Float, Float) -> Unit]],
   x : Float,
   y : Float,
 ) -> Bool {
@@ -67,7 +73,7 @@ fn SceneDriver::open_context_menu(
     if scene.layer_index_of(at) != layer {
       return true
     }
-    match hook.handlers.get(pack_id(at)) {
+    match handlers.get(pack_id(at)) {
       // A disabled or hidden node passes the press on to its ancestors.
       Some(b) if self.native_available(at, b.scope) && self.layer_ok(at) => {
         found.val = Some(b)

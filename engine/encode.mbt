@@ -261,6 +261,7 @@ pub fn Scene::encode(
   if self.is_valid(self.root) {
     self.encode_node(
       self.root.idx,
+      1.0,
       0.0,
       0.0,
       scale,
@@ -351,19 +352,26 @@ fn Scene::encode_text_line_numbers(
 fn Scene::encode_node(
   self : Scene,
   slot : Int32,
+  parent_opacity : Float,
   parent_origin_x : Double,
   parent_origin_y : Double,
   scale : Float,
   clip : PixelClip,
   enc : PacketEncoder,
 ) -> Unit raise PacketError {
+  let rp = self.resolved_paints[slot]
+  let node_opacity = parent_opacity *
+    @nb.sanitize_float(rp.opacity).clamp(min=0.0, max=1.0)
+  if node_opacity <= 0.0 {
+    return
+  }
   if (self.control_flags[slot] & ctrl_text_line_numbers) != 0U {
     self.encode_text_line_numbers(
       slot,
       parent_origin_x,
       parent_origin_y,
       Affine2D::identity(),
-      self.resolved_paints[slot].opacity,
+      node_opacity,
       scale,
       clip,
       enc,
@@ -380,8 +388,6 @@ fn Scene::encode_node(
   let bw_pt = max_f(0.0, @nb.sanitize_float(st.border_width))
   let bw_d = bw_pt.to_double()
 
-  let rp = self.resolved_paints[slot]
-  let node_opacity : Float = rp.opacity
   // ADR-3: everything this node can paint -- body quad, shadow spread, focus outline, glyph
   // ink and the text overlays anchored with it -- lies inside its layout rect grown by
   // `cull_reach_pt`, so one intersection decides whether it contributes a single byte.
@@ -547,7 +553,9 @@ fn Scene::encode_node(
       (child_origin_y + self.rects[c].y.to_double()) * scale_d > stop_below {
       break
     }
-    self.encode_node(c, child_origin_x, child_origin_y, scale, child_clip, enc)
+    self.encode_node(
+      c, node_opacity, child_origin_x, child_origin_y, scale, child_clip, enc,
+    )
     c = self.next_sibling[c]
   }
   if clipped {

@@ -526,3 +526,32 @@ test "nested scissors cull children and restore the parent clip for siblings" {
     ])
   }
 }
+
+///|
+test "base and extended packets inherit opacity without dimming siblings" {
+  let scene = @engine.Scene::new()
+  let arena = @engine.FrameArena::new()
+  let layout = @engine.LayoutStyle::default()
+  let half = { ..@engine.PaintStyle::default(), opacity: 0.5, }
+  let ink = { ..half, bg: @nb.Color::rgb(100, 120, 130), }
+  let root = arena.push_box(-1, 1UL, layout, None, -1, -1)
+  arena.set_root(root)
+  let parent = arena.push_box(root, 2UL, layout, Some(half), -1, -1)
+  let _ = arena.push_box(parent, 3UL, layout, Some(ink), -1, -1)
+  let _ = arena.push_box(root, 4UL, layout, Some(ink), -1, -1)
+  scene.reconcile(arena)
+  let children = scene.children_ids(scene.root_id())
+  let leaf = scene.children_ids(children[0])[0]
+  let rect = { ..@engine.LayoutRect::zero(), w: 8.0, h: 8.0, }
+  scene.set_layout_rect(leaf, rect)
+  scene.set_layout_rect(children[1], { ..rect, x: 8.0, })
+  let clear = @nb.Color::transparent()
+  let base = scene.encode(32.0, 32.0, 1.0, clear)
+  let (extended, _, _) = scene.encode_ext(32.0, 32.0, 1.0, clear, 0U)
+  for packet in [base, extended] {
+    let frame = @engine.decode_packet(packet)
+    assert_eq(frame.quads.length(), 2)
+    assert_eq(frame.quads[0].fill.a(), 64)
+    assert_eq(frame.quads[1].fill.a(), 128)
+  }
+}

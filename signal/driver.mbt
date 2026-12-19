@@ -732,20 +732,8 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
     self.staged_caret = None
   }
   self.overlay_revision = revision
-  // Like Elm's frame paths: only a frame that needs it (a container below full
-  // opacity, whose alpha its children inherit, or an extended node) leaves the
-  // fast encode for `encode_ext`, which carries that inherited opacity into
-  // every quad; the sidecar is not this driver's to submit, so the base packet
-  // is staged as it stands.
   let packet : FixedArray[Byte]? = Some(
-    if self.scene.needs_ext_encode() {
-      let (base, _, _) = self.scene.encode_ext(
-        viewport_w, viewport_h, scale, clear_color, @engine.host_cap_none,
-      )
-      base
-    } else {
-      self.scene.encode(viewport_w, viewport_h, scale, clear_color)
-    },
+    self.scene.encode(viewport_w, viewport_h, scale, clear_color),
   ) catch {
     _ => None
   }

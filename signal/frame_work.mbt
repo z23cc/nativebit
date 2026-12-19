@@ -37,6 +37,9 @@ pub fn SceneDriver::set_frame_time(self : SceneDriver, now_ms : UInt64) -> Unit 
 
 ///|
 pub fn SceneDriver::set_occluded(self : SceneDriver, occluded : Bool) -> Unit {
+  if self.occluded && !occluded {
+    self.exposed()
+  }
   self.occluded = occluded
 }
 
@@ -66,7 +69,7 @@ pub fn SceneDriver::work_wait_ms(
 fn SceneDriver::frame_work_ready(self : SceneDriver) -> Bool {
   self.frame_work is Some(work) &&
   !self.root_scope.is_disposed() &&
-  work.ready(self.frame_time, self.occluded)
+  work.ready(self.frame_time, self.paused())
 }
 
 ///|
@@ -74,7 +77,7 @@ fn SceneDriver::run_frame_work(self : SceneDriver) -> Bool {
   match self.frame_work {
     Some(work) =>
       !self.root_scope.is_disposed() &&
-      work.before_frame(self.frame_time, self.occluded)
+      work.before_frame(self.frame_time, self.paused())
     None => true
   }
 }

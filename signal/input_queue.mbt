@@ -9,6 +9,7 @@
 /// settle that precedes this input — is appended, so arrival order is delivery order and
 /// nothing jumps the queue. Returns `false` with `input` queued.
 fn SceneDriver::begin_consume(self : SceneDriver, input : PendingInput) -> Bool {
+  self.wake()
   guard self.pending_input.is_empty() &&
     !self.consuming &&
     !self.in_frame &&

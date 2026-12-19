@@ -254,7 +254,8 @@ pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
       self.graph.pending_effects() > 0 ||
       self.staged_actions_rev != self.live_actions_rev ||
       self.scene.needs_layout() ||
-      self.scene.dirty_flags() != 0U
+      (self.scene.dirty_flags() & self.restage_mask()) != 0U ||
+      self.inertia_live()
     )
   )
 }
@@ -915,7 +916,7 @@ fn SceneDriver::apply_clipboard_chord(
     true
   } else if chord == @engine.chord_char(pm, 'v') {
     if self.clipboard_reader is Some(read) {
-      let text = read()
+      let text = self.pending_clipboard().unwrap_or_else(read)
       if !text.is_empty() {
         self.apply_paste(text) |> ignore
       }

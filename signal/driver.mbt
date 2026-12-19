@@ -179,6 +179,10 @@ pub struct SceneDriver {
   priv mut dialogs : FileDialogs?
   priv mut frame_time : UInt64
   priv mut occluded : Bool
+  /// The window answered `UnsupportedFeature` (`host_events.mbt`).
+  priv mut halted : Bool
+  /// The window's appearance as the host last reported it.
+  priv dark : Signal[Bool]
 }
 
 ///|
@@ -187,10 +191,11 @@ pub fn SceneDriver::new(
   viewport_w~ : Float = 900.0,
   viewport_h~ : Float = 600.0,
 ) -> SceneDriver {
+  let root_scope = Scope::root(graph)
   {
     scene: @engine.Scene::new(),
     graph,
-    root_scope: Scope::root(graph),
+    root_scope,
     lists: [],
     rejections: [],
     phase: Idle,
@@ -253,6 +258,8 @@ pub fn SceneDriver::new(
     dialogs: None,
     frame_time: 0UL,
     occluded: false,
+    halted: false,
+    dark: root_scope.signal(false),
   }
 }
 
@@ -572,6 +579,7 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
 
   self.set_viewport(viewport_w, viewport_h)
   guard self.run_frame_work() else { return Unchanged }
+  self.tick_inertia()
   self.effect_runs_in_frame = self.graph.flush()
   self.commit_layers_in_frame()
   self.run_layout(shaper)
@@ -635,8 +643,8 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
   // too: a `Graph::batch` that ran the payload effects before this frame
   // leaves no effect run and no dirty bit, only a newer table. Keymap and
   // focus-scope writes mark the scene themselves (`node.mbt`). The first
-  // frame never skips.
-  let settled_dirty = self.scene.dirty_flags()
+  // frame never skips, and a halted one skips unless something changed.
+  let settled_dirty = self.scene.dirty_flags() & self.restage_mask()
   if self.staged > 0 &&
     self.effect_runs_in_frame == 0 &&
     !(self.layers is Some(l) && l.pending()) &&
@@ -754,6 +762,7 @@ pub fn SceneDriver::on_submit_result(
     }
   }
   if !(res is Retry) {
+    self.halted = res is UnsupportedFeature
     self.phase = Idle
     self.graph.write_gate_closed = false
     // Teardown and writes made while the gate was shut take effect first; then the

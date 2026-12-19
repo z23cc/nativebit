@@ -273,6 +273,7 @@ pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind,
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool
+pub fn SceneDriver::dark_appearance(Self) -> Bool
 pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::dragging(Self) -> Bool
@@ -315,6 +316,7 @@ pub fn SceneDriver::owns_scope(Self, Scope) -> Bool
 pub fn SceneDriver::pending_input(Self) -> Int32
 pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::primary_mod(Self) -> UInt32
+pub fn SceneDriver::push_appearance(Self, Bool) -> Unit
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String) -> Bool
 pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String) -> Bool
 pub fn SceneDriver::push_dialog_completed(Self, UInt64, @host.DialogResult) -> Bool

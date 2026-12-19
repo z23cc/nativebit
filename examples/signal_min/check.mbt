@@ -306,13 +306,17 @@ pub fn CheckReport::summary(self : CheckReport) -> String {
 }
 
 ///|
-/// Text typed by the default `type_text`: one key per character, as a keyboard without an
-/// IME delivers them.
+/// Text typed by the default `type_text`: one key per character, as a window interpreting keys
+/// for the focused field delivers them without a composition.
 pub fn typed_keys(session : UInt32, text : String) -> Array[@engine.HostEvent] {
   let out : Array[@engine.HostEvent] = []
   for ch in text {
     let s = ch.to_string()
-    out.push(Key(1U, 0UL, 0U, 0U, Down, false, false, session, 0UL, s, []))
+    out.push(
+      Key(1U, 0UL, 0U, 0U, Down, false, false, session, 0UL, s, [
+        InsertText(-1, 0, s),
+      ]),
+    )
   }
   out
 }

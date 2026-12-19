@@ -376,10 +376,11 @@ test "SignalHost keeps a key typed right after Tab in the same batch" {
   ])
   assert_eq(mac.step(shaper), 0)
   let s = win.session
-  // Both keys quote the session the window had before the Tab moved focus.
+  // Both keys quote the session the window had before the Tab moved focus; the
+  // window interpreted both for the first field, so the letter is `InsertText`.
   mac.handle_events([
     mac_key(s, "", interps=[Selector(@engine.sel_insert_tab)]),
-    mac_key(s, "x"),
+    mac_key(s, "x", interps=[InsertText(-1, 0, "x")]),
   ])
   assert_eq(mac.step(shaper), 0)
   assert_eq(a.text(), "")

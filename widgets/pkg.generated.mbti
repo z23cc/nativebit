@@ -49,6 +49,8 @@ pub fn roving_horizontal(@signal.NodeHandle) -> Bool
 
 pub fn roving_vertical(@signal.NodeHandle) -> Bool
 
+pub fn search_text(String, String, Int32) -> Array[SearchHit]
+
 pub fn select_update(SelectModel, SelectEvent, Array[SelectOption], UInt64, visible_rows? : Int32) -> (SelectModel, SelectOutcome)
 
 pub fn select_window_top(Int32, Int32, Int32, Int32) -> Int32
@@ -69,6 +71,40 @@ pub struct Choice {
   disabled : Bool
 }
 pub fn Choice::new(UInt64, String, disabled? : Bool) -> Self
+
+pub struct CodeEditor {
+  // private fields
+}
+pub fn CodeEditor::buffer(Self) -> @signal.TextBuffer
+pub fn CodeEditor::can_redo(Self) -> Bool
+pub fn CodeEditor::can_undo(Self) -> Bool
+pub fn CodeEditor::checkpoint(Self) -> Unit
+pub fn CodeEditor::display_spans(Self) -> Array[@engine.TextSpan]
+pub fn CodeEditor::find_next(Self) -> Bool
+pub fn CodeEditor::find_previous(Self) -> Bool
+pub fn CodeEditor::is_composing(Self) -> Bool
+pub fn CodeEditor::language(Self) -> CodeLanguage
+pub fn CodeEditor::match_count(Self) -> Int32
+pub fn CodeEditor::new(@signal.SceneDriver, @signal.Scope, String, language? : CodeLanguage) -> Self
+pub fn CodeEditor::query(Self) -> String
+pub fn CodeEditor::query_buffer(Self) -> @signal.TextBuffer
+pub fn CodeEditor::record(Self, @engine.EditOp) -> Unit
+pub fn CodeEditor::redo(Self) -> Bool
+pub fn CodeEditor::replace_all(Self) -> Bool
+pub fn CodeEditor::replace_current(Self) -> Bool
+pub fn CodeEditor::replacement_buffer(Self) -> @signal.TextBuffer
+pub fn CodeEditor::reveal_range(Self, Int32, String) -> Bool
+pub fn CodeEditor::selection_range(Self) -> (Int32, Int32)
+pub fn CodeEditor::set_query(Self, String) -> Bool
+pub fn CodeEditor::set_replacement(Self, String) -> Bool
+pub fn CodeEditor::text(Self) -> String
+pub fn CodeEditor::undo(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CodeLanguage {
+  PlainText
+  MoonBit
+}
 
 #derive(Eq, @debug.Debug)
 pub struct ControlStyle {
@@ -227,6 +263,14 @@ pub struct RowState {
   selected : () -> Bool
 }
 
+pub struct SearchHit {
+  start : Int32
+  line : Int32
+  column : Int32
+  preview : String
+  preview_offset : Int32
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum SelectEvent {
   Open
@@ -378,6 +422,7 @@ pub struct Ui {
 }
 pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::code_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, CodeEditor, width~ : Float, height~ : Float, find_open? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit) -> Bool
 pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, overscan? : Int32, stride? : Int32) -> DataGrid

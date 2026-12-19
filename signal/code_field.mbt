@@ -245,10 +245,9 @@ fn SceneDriver::with_code_shape(
     self.graph.flush() |> ignore
   }
   guard self.scene.is_valid(id) && self.input_focus() == id else { return }
-  let slot = self.scene.text_slot_of(id)
   let text = buffer.state.text
   let epoch = shaper.font_epoch()
-  let mut laid_out = self.scene.laid_out_text_shape(slot, text, epoch)
+  let mut laid_out = self.scene.laid_out_text_shape(id, text, epoch)
   if self.scene.needs_layout() || laid_out is None {
     if !self.scene.needs_layout() {
       self.scene.mark_dirty(@engine.dirty_layout)
@@ -259,7 +258,7 @@ fn SceneDriver::with_code_shape(
       self.scene.mark_dirty(@engine.dirty_layout)
       return
     }
-    laid_out = self.scene.laid_out_text_shape(slot, text, epoch)
+    laid_out = self.scene.laid_out_text_shape(id, text, epoch)
   }
   if laid_out is Some((shape, size)) {
     f(shaper, shape, size)
@@ -299,7 +298,7 @@ fn SceneDriver::code_page(
 ) -> Unit {
   let b = cf.buffer
   self.with_code_shape(cf.id, b, (shaper, shape, size) => {
-    let vh = match self.scene.abs_rect(cf.id) {
+    let vh = match self.scene.abs_rect(cf.box) {
       Some(r) if r.h > 0.0 => if r.h > self.vh { self.vh } else { r.h }
       _ => self.vh
     }
@@ -645,8 +644,9 @@ pub fn SceneDriver::mount_code_field(
     }
   })
   |> ignore
-  let tab = @engine.chord_key(0U, @engine.vk_tab)
-  let backtab = @engine.chord_key(@engine.mod_shift, @engine.vk_tab)
+  // `chord_key` refuses Tab, which keymaps may not bind; a field's own keys may.
+  let tab = @engine.normalize_chord(@engine.vk_tab, 0U, "")
+  let backtab = @engine.normalize_chord(@engine.vk_tab, @engine.mod_shift, "")
   let pg_up = @engine.chord_key(0U, @engine.vk_page_up)
   let pg_down = @engine.chord_key(0U, @engine.vk_page_down)
   let shift = @engine.mod_shift

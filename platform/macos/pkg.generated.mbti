@@ -32,7 +32,7 @@ pub fn host_thread_cpu_ns() -> UInt64
 
 pub fn[S, M] run(@element.App[S, M], S, frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], toolbar? : Toolbar[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
 
-pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32) -> Unit raise
+pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32, toolbar? : SignalToolbar, on_close? : () -> Bool, on_turn? : (@signal_host.SignalHost) -> Unit) -> Unit raise
 
 pub fn[S, M] run_windows(@element.App[S, M], (@desktop.WindowManager[S, M]) -> Unit raise, on_turn? : (@desktop.WindowManager[S, M]) -> Unit raise, frame_task? : (S) -> M?, toolbar? : Toolbar[S, M], on_close? : (S) -> M?, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
 
@@ -212,6 +212,19 @@ pub fn OffscreenTarget::save_png(Self, Bytes) -> Unit raise HostError
 pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
 pub fn OffscreenTarget::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 pub fn OffscreenTarget::wait_timing(Self) -> (UInt64, UInt64)?
+
+pub struct SignalToolbar {
+  // private fields
+}
+pub fn SignalToolbar::grouped(Array[Array[SignalToolbarItem]], navigation? : Array[SignalToolbarItem], dark? : Bool) -> Self
+pub fn SignalToolbar::new(Array[SignalToolbarItem], dark? : Bool) -> Self
+
+pub(all) struct SignalToolbarItem {
+  label : String
+  symbol : String
+  enabled : () -> Bool
+  on_click : () -> Unit
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SurfaceStorageMode {

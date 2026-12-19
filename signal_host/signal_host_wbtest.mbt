@@ -328,6 +328,8 @@ test "SignalHost sends a single window IME discard when focus leaves the composi
 ///|
 fn mac_two_fields(
   first_filter~ : @signal.InputFilterSpec = @signal.InputFilterSpec::default(),
+  on_close? : (@signal.TextBuffer) -> Bool,
+  on_toolbar_action? : (@signal.TextBuffer, UInt32) -> Unit,
 ) -> (
   SignalHost,
   RecordingWindow,
@@ -368,7 +370,14 @@ fn mac_two_fields(
     tick: 1_000_000_000UL,
     expire: false,
   }
-  let mac = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
+  let mac = SignalHost::new(
+    host,
+    win,
+    width_pt=300.0,
+    height_pt=500.0,
+    on_close?=on_close.map(ask => () => ask(a)),
+    on_toolbar_action?=on_toolbar_action.map(run => i => run(a, i)),
+  )
   (mac, win, a, first, b)
 }
 
@@ -1080,7 +1089,10 @@ test "SignalHost waits for a new accepted frame after replay changes focus" {
 }
 
 ///|
-fn ax_form_host() -> (
+fn ax_form_host(
+  on_close? : (AxForms) -> Bool,
+  on_toolbar_action? : (AxForms, UInt32) -> Unit,
+) -> (
   SignalHost,
   RecordingWindow,
   AxFormBundle,
@@ -1126,7 +1138,14 @@ fn ax_form_host() -> (
     tick: 0UL,
     expire: false,
   }
-  let mac = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
+  let mac = SignalHost::new(
+    host,
+    win,
+    width_pt=300.0,
+    height_pt=500.0,
+    on_close?=on_close.map(ask => () => ask(forms)),
+    on_toolbar_action?=on_toolbar_action.map(run => i => run(forms, i)),
+  )
   (mac, win, bundle, forms, host)
 }
 

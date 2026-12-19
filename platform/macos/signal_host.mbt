@@ -138,11 +138,19 @@ impl @host.DialogPort for SignalDialogPort with fn cancel_file_dialog(
 /// loaded; it is mounted on the first step. With `--nb-snapshot` first on the
 /// command line it opens no window and writes the first frame as a PNG instead
 /// (see `parse_snapshot_args`).
+///
+/// `toolbar` is installed before the window shows and its enabled mask follows the app each turn.
+/// `on_close` is asked before a close or Cmd+Q ends the run (`SignalHost::new`); a refused quit
+/// request is cancelled at once, and the app ends the run later with `request_exit`. `on_turn`
+/// runs after every turn's input and step, live resize included.
 pub fn run_signal(
   host : @runtime_abi.RuntimeHost,
   title~ : String = "NativeBit",
   width~ : Int32 = 900,
   height~ : Int32 = 600,
+  toolbar? : SignalToolbar,
+  on_close? : () -> Bool,
+  on_turn? : (SignalMacHost) -> Unit,
 ) -> Unit raise {
   @signal_host.validate_window_size(width, height)
   @host.check_host_protocol(host_protocol_versions())
@@ -162,6 +170,10 @@ pub fn run_signal(
   let shaper = MacosTextShaper::for_window(ctx, win)
   // Keymaps resolve `Mod` when they are bound, so this precedes the mount.
   host.driver().set_primary_mod(ctx.primary_mod())
+  // Installed before the driver binds the window, so a refused toolbar leaves nothing bound.
+  if toolbar is Some(bar) {
+    bar.install(win)
+  }
   // One window per driver: an open one is refused before this one shows (rule K).
   guard host
     .driver()
@@ -170,21 +182,30 @@ pub fn run_signal(
   }
   win.show()
   let (w_px, h_px, s) = win.metrics()
-  let mac = if w_px > 0 && h_px > 0 && s > 0.0 {
-    SignalMacHost::new(
-      host,
-      win,
-      width_pt=Float::from_int(w_px) / s,
-      height_pt=Float::from_int(h_px) / s,
-      scale=s,
-    )
+  let (width_pt, height_pt, scale) = if w_px > 0 && h_px > 0 && s > 0.0 {
+    (Float::from_int(w_px) / s, Float::from_int(h_px) / s, s)
   } else {
-    SignalMacHost::new(
-      host,
-      win,
-      width_pt=Float::from_int(width),
-      height_pt=Float::from_int(height),
-    )
+    (Float::from_int(width), Float::from_int(height), 1.0)
+  }
+  let mac = SignalMacHost::new(
+    host,
+    win,
+    width_pt~,
+    height_pt~,
+    scale~,
+    on_close?,
+    // Clears the native pending token so the next Cmd+Q asks again.
+    cancel_quit=token => ctx.cancel_quit(token) |> ignore,
+    on_toolbar_action?=toolbar.map(bar => index => bar.activate(index)),
+  )
+  // The mask follows whatever the turn changed, `on_turn` included.
+  let after_turn = fn() {
+    if on_turn is Some(f) {
+      f(mac)
+    }
+    if toolbar is Some(bar) {
+      bar.sync(win)
+    }
   }
   // Open sheets are cancelled while the window and its context still exist.
   defer mac.shutdown() |> ignore
@@ -233,6 +254,7 @@ pub fn run_signal(
       if !mac.exit_requested() && mac.needs_frame() {
         step()
       }
+      after_turn()
       // AppKit clears the tick's frame request first; this asks for the next one.
       let demand = mac.needs_frame()
       win.set_frame_demand(demand)
@@ -243,6 +265,7 @@ pub fn run_signal(
     in_resize.val = false
   }
   step()
+  after_turn()
   bench.emit_signal("start", ctx, win, host)
   defer bench.emit_signal("stop", ctx, win, host)
   while !mac.exit_requested() {
@@ -277,5 +300,6 @@ pub fn run_signal(
       break
     }
     step()
+    after_turn()
   }
 }

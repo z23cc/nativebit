@@ -154,9 +154,13 @@ test "A12: a paste after a cut in the same batch pastes what was cut" {
 ///|
 fn list_host(
   id~ : UInt32 = 1U,
+  driver~ : @signal.SceneDriver = @signal.SceneDriver::new(@signal.Graph::new()),
+  on_close? : () -> Bool,
+  cancel_quit? : (UInt64) -> Unit,
+  on_toolbar_action? : (UInt32) -> Unit,
 ) -> (SignalHost, RecordingWindow, @runtime_abi.RuntimeHost) raise {
   let host = @runtime_abi.RuntimeHost::new(
-    @signal.SceneDriver::new(@signal.Graph::new()),
+    driver,
     @runtime_abi.HostConfig::new(contract_version="c@1", platform="macos"),
   )
   let bundle : ListBundle = { host: Some(host), calls: 0, dispatched: [], }
@@ -180,7 +184,16 @@ fn list_host(
     tick: 0UL,
     expire: false,
   }
-  (SignalHost::new(host, win, width_pt=300.0, height_pt=500.0), win, host)
+  let desktop = SignalHost::new(
+    host,
+    win,
+    width_pt=300.0,
+    height_pt=500.0,
+    on_close?,
+    cancel_quit?,
+    on_toolbar_action?,
+  )
+  (desktop, win, host)
 }
 
 ///|

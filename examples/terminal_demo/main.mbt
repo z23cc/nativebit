@@ -3,6 +3,7 @@
 priv suberror DemoError {
   SmokeFailed
   UnsupportedFrame
+  MountFailed(Int32)
 }
 
 ///|
@@ -27,6 +28,38 @@ fn grid_size(
 }
 
 ///|
+/// Whether the window took a frame that shows the smoke command's result. Only a frame staged
+/// once the result was there counts, accepted at once or on a later resend; a resend of an older
+/// frame held for retry does not.
+priv struct SmokeProbe {
+  /// The frame in flight was staged with the result on screen.
+  mut staged : Bool
+  mut presented : Bool
+}
+
+///|
+/// Records one flush; `ready` says whether the demo shows the result now.
+fn SmokeProbe::observe(
+  self : SmokeProbe,
+  ready : Bool,
+  outcome : @runtime_abi.FlushOutcome,
+) -> Unit {
+  match outcome {
+    Frame(Staged(_), result) => {
+      self.staged = ready
+      if ready && result is Some(Accepted) {
+        self.presented = true
+      }
+    }
+    Frame(HeldForRetry, Some(Accepted)) =>
+      if self.staged {
+        self.presented = true
+      }
+    _ => ()
+  }
+}
+
+///|
 fn run(smoke : Bool) -> Unit raise {
   let host = @host.AppContext::new()
   defer host.destroy()
@@ -35,7 +68,6 @@ fn run(smoke : Bool) -> Unit raise {
   let win = @host.NativeWindow::new(host, b"NativeBit Terminal", 790, 530)
   defer win.destroy()
   let shaper = @host.MacosTextShaper::for_window(host, win)
-  let icons = @host.MacosIconPort::for_window(host, win)
   let probe = @engine.TextLayoutPort::shape_code(
     shaper,
     "MMMMMMMM",
@@ -50,13 +82,12 @@ fn run(smoke : Bool) -> Unit raise {
   let shell = @pty.Session::start(rows, columns)
   defer shell.close()
   let demo = Demo::new(shell, cell_width, rows, columns)
-  let app : @element.App[Demo, Unit] = {
-    update: (state, _) => state,
-    view,
-    on_host: _ => None,
+  let view = TerminalView::load(demo, w, h)
+  // The scene and its shapes are released while the window and its text shaper still exist.
+  defer {
+    view.host.driver().scene().release_all_shapes(shaper)
+    view.host.close() |> ignore
   }
-  let rt = @element.Runtime::new(app, demo, w, h, scale, clear_color=background)
-  defer rt.dispose(shaper, icons)
   let input : Input = { marked: false, edit_seq: 0UL, }
   win.sync_ime_model(true, 1U, 0UL, "", 0, 0, -1, 0)
   win.show()
@@ -87,9 +118,12 @@ fn run(smoke : Bool) -> Unit raise {
   let deadline = @host.host_now_ns() + 5_000_000_000UL
   let mut closed = false
   let mut smoke_presented = false
+  let probe = SmokeProbe::{ staged: false, presented: false, }
   let mut render_failed : Error? = None
   let mut viewport = (w, h, scale)
-  let turn = fn(batch : @element.DispatchBatch) -> Unit raise {
+  // A new viewport or an exposed window owes a frame the scene cannot see.
+  let mut window_dirty = true
+  let turn = fn(batch : @nbhost.DispatchBatch) -> Unit raise {
     for item in batch.items {
       match item {
         Command(AppQuitRequested(token)) => {
@@ -100,6 +134,7 @@ fn run(smoke : Bool) -> Unit raise {
           for event in events {
             match event {
               Signal(_, _, CloseRequested) => closed = true
+              Signal(_, _, WindowExposed) => window_dirty = true
               _ => input.handle(demo, event)
             }
           }
@@ -119,14 +154,14 @@ fn run(smoke : Bool) -> Unit raise {
     let next = window_size(win)
     if viewport != next {
       viewport = next
-      let (width, height, scale) = next
+      window_dirty = true
+      let (width, height, _) = next
       let (rows, columns) = grid_size(width, height, cell_width)
       demo.resize(rows, columns)
-      rt.apply_need_full_metrics(width, height, scale)
     }
     if demo.changed {
       demo.changed = false
-      rt.dispatch_msg(())
+      view.refresh()
       let (row, column) = demo.terminal.cursor()
       win.sync_ime_geometry(
         1U,
@@ -140,22 +175,37 @@ fn run(smoke : Bool) -> Unit raise {
         invalidate_coords=true,
       )
     }
+    let host = view.host
+    if host.state() is Loaded {
+      let rc = host.mount()
+      guard rc == 0 else { raise MountFailed(rc) }
+    }
+    if !window_dirty && !host.needs_frame() {
+      return
+    }
+    window_dirty = false
+    host.driver().set_frame_time_ns(@host.host_now_ns())
+    let (width, height, scale) = viewport
     match
-      rt.frame([], @host.host_now_ns(), shaper, packet => {
-        win.submit_packet(packet)
-      }) {
-      Some(Accepted) =>
-        if smoke &&
-          demo.status == Exited(17) &&
-          demo.terminal.transcript().contains("NATIVEBIT_TERMINAL_OK") {
-          smoke_presented = true
+      host.flush(
+        shaper,
+        submit=packet => win.submit_packet(packet),
+        viewport_w=width,
+        viewport_h=height,
+        scale~,
+        clear_color=background,
+      ) {
+      Frame(_, Some(UnsupportedFeature)) => raise UnsupportedFrame
+      Frame(EncodeFailed, _) => raise UnsupportedFrame
+      outcome =>
+        if smoke {
+          probe.observe(
+            demo.status == Exited(17) &&
+            demo.terminal.transcript().contains("NATIVEBIT_TERMINAL_OK"),
+            outcome,
+          )
+          smoke_presented = probe.presented
         }
-      Some(UnsupportedFeature) => raise UnsupportedFrame
-      Some(NeedFull) => {
-        let (width, height, scale) = window_size(win)
-        rt.apply_need_full_metrics(width, height, scale)
-      }
-      _ => ()
     }
   }
   let on_live_resize = fn() {

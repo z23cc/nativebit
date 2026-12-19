@@ -1,7 +1,8 @@
 ///|
 /// A report of one primary-pointer drag on a node bound with `SceneDriver::on_drag`.
 /// `phase` is `Down` (session start), `Move`, `Up` or `Cancel`; coordinates are logical window
-/// points and `rect` is the node's absolute rect sampled at `Down`.
+/// points and `rect` is the node's absolute rect as the accepted frame the press landed on showed
+/// it.
 #derive(Eq, Debug)
 pub(all) struct DragEvent {
   phase : @engine.PointerPhase
@@ -13,29 +14,19 @@ pub(all) struct DragEvent {
 }
 
 ///|
-priv struct DragSession {
-  id : @engine.StableId
-  start_x : Float
-  start_y : Float
-  rect : @nb.Rect
-  mut last_x : Float
-  mut last_y : Float
-}
-
-///|
 /// The drag machinery, reachable only through `SceneDriver::on_drag`: an app that never binds
-/// a drag never links any of it, and the pointer and key paths just see a `None` hook.
+/// a drag never links any of it, and the pointer and key paths just see a `None` hook. The
+/// session itself is the driver's pointer session (rule F1); the hook keeps the handlers.
 priv struct DragHook {
   handlers : Map[UInt64, (DragEvent) -> Unit]
-  session : Ref[DragSession?]
-  down : (Float, Float) -> Unit
-  moved : (Float, Float) -> Unit
-  up : (Float, Float) -> Unit
-  cancel : () -> Bool
-  key : (KeyInput) -> Bool
-  /// The settle stage: ends the session with `Cancel` once its node is gone, disabled or no
-  /// longer in a layer that may take input on both sides. Whether it ended one.
-  revalidate : () -> Bool
+  /// The drag node a press at the point would start a session on, if it may take one now.
+  start : (Float, Float) -> DragSession?
+  /// Runs the node's handler, through `invoke_app`, if it is still bound.
+  deliver : (DragSession, @engine.PointerPhase) -> Unit
+  /// Whether the node still has a handler.
+  bound : (@engine.StableId) -> Bool
+  /// Whether the key cancels an open drag: Escape, or the primary modifier with `.`.
+  cancels : (KeyInput) -> Bool
 }
 
 ///|
@@ -56,40 +47,6 @@ fn DragSession::event(
 ///|
 fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
   let handlers : Map[UInt64, (DragEvent) -> Unit] = Map([])
-  let session : Ref[DragSession?] = Ref(None)
-  // The handler bound now, if the node is still alive, shown, enabled and interactive, and its
-  // layer may take input on both the current and the accepted side.
-  let live = (id : @engine.StableId) => {
-    guard self.scene.is_valid(id) &&
-      !self.is_hidden(id) &&
-      self.scene.is_node_interactive_in_stack(id) &&
-      self.layer_ok(id) &&
-      (self.scene.control_flags_of(id) & @engine.ctrl_disabled) == 0U else {
-      return None
-    }
-    handlers.get(pack_id(id))
-  }
-  let deliver = (
-    s : DragSession,
-    phase : @engine.PointerPhase,
-    h : (DragEvent) -> Unit,
-  ) => {
-    let ev = s.event(phase)
-    self.invoke_app(() => h(ev))
-  }
-  let end = (phase : @engine.PointerPhase) => {
-    guard session.val is Some(s) else { return false }
-    session.val = None
-    // A cancelled drag takes its press with it: the release that follows clicks nothing.
-    if phase is Cancel {
-      self.pressed = 0UL
-    }
-    match handlers.get(pack_id(s.id)) {
-      Some(h) => deliver(s, phase, h)
-      None => ()
-    }
-    true
-  }
   let hit_node = (x : Float, y : Float) => {
     let top = self.scene.hit_test_accepted(x, y, require_action=false)
     guard top.is_present() else { return @engine.StableId::invalid() }
@@ -110,56 +67,35 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
   }
   {
     handlers,
-    session,
-    down: (x, y) => {
-      // A new press ends whatever session was still open.
-      end(Cancel) |> ignore
+    start: (x, y) => {
       let id = hit_node(x, y)
-      guard id.is_present() && live(id) is Some(h) else { return }
-      let rect = self.scene.abs_rect(id).unwrap_or(@nb.Rect::zero())
-      let s : DragSession = {
-        id,
-        start_x: x,
-        start_y: y,
-        rect,
-        last_x: x,
-        last_y: y,
+      guard id.is_present() &&
+        handlers.contains(pack_id(id)) &&
+        self.pointer_ok(id) else {
+        return None
       }
-      session.val = Some(s)
-      deliver(s, Down, h)
-    },
-    moved: (x, y) => {
-      guard session.val is Some(s) else { return }
-      guard live(s.id) is Some(h) else {
-        end(Cancel) |> ignore
-        return
+      // The rect the accepted frame showed (rule G2); a node staged but never accepted falls
+      // back to its layout now.
+      let published = match self.publish {
+        Some(p) => (p.rect)(id)
+        None => None
       }
-      s.last_x = x
-      s.last_y = y
-      deliver(s, Move, h)
+      let rect = match published {
+        Some(r) => r
+        None => self.scene.abs_rect(id).unwrap_or(@nb.Rect::zero())
+      }
+      Some({ id, start_x: x, start_y: y, rect, last_x: x, last_y: y, })
     },
-    up: (x, y) => {
-      guard session.val is Some(s) else { return }
-      if live(s.id) is Some(_) {
-        s.last_x = x
-        s.last_y = y
-        end(Up) |> ignore
-      } else {
-        end(Cancel) |> ignore
+    deliver: (s, phase) => {
+      if handlers.get(pack_id(s.id)) is Some(h) {
+        let ev = s.event(phase)
+        self.invoke_app(() => h(ev))
       }
     },
-    cancel: () => end(Cancel),
-    key: ev => {
-      guard session.val is Some(_) else { return false }
-      let is_esc = ev.key_code == @engine.vk_escape && ev.mods == 0U
-      let is_dot = ev.chars == "." && ev.mods == self.primary_mod
-      guard is_esc || is_dot else { return false }
-      end(Cancel) |> ignore
-      true
-    },
-    revalidate: () => {
-      guard session.val is Some(s) && live(s.id) is None else { return false }
-      end(Cancel)
+    bound: id => handlers.contains(pack_id(id)),
+    cancels: ev => {
+      (ev.key_code == @engine.vk_escape && ev.mods == 0U) ||
+      (ev.chars == "." && ev.mods == self.primary_mod)
     },
   }
 }
@@ -167,13 +103,15 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
 ///|
 /// Binds a single-node drag on `node`. A press on the node, or on a descendant that is not
 /// itself a drag, opens a session that owns the pointer until it ends: `Move` and `Up` reach
-/// `handler` wherever the pointer is, and every session ends with exactly one `Up` or `Cancel`.
-/// `Cancel` comes from a pointer cancel (window focus loss), Esc or the primary modifier with
-/// `.`, `SceneDriver::cancel_drag`, a new press, or the node being released, hidden, disabled
-/// or covered by an overlay; the last three are found by the settle that ends the batch which made
-/// them, or at the next pointer event. The handler runs through `invoke_app` and goes away with the node's
-/// `Scope`. With `on_action` on the same node, a release inside reports `Up` and then the click;
-/// after a `Cancel` the release clicks nothing.
+/// `handler` wherever the pointer is, other nodes' hover stays as it was, and every session ends
+/// with exactly one `Up` or `Cancel`. `Cancel` comes from a pointer cancel (window focus loss), Esc
+/// or the primary modifier with `.`, `SceneDriver::cancel_drag` (also from inside the handler), a
+/// new press (even one a layer or an outside-press handler takes), or the node being hidden,
+/// disabled (it or its list), covered by an overlay or taken out of input by its layer; those are
+/// found by the settle that ends the batch which made them, or at the next Move or Up. A node
+/// released with its `Scope` ends the session without a report. The handler runs through
+/// `invoke_app` and goes away with the node's `Scope`. With `on_action` on the same node, a release
+/// inside reports `Up` and then the click; after a `Cancel` the release clicks nothing.
 pub fn SceneDriver::on_drag(
   self : SceneDriver,
   node : NodeHandle,
@@ -191,25 +129,32 @@ pub fn SceneDriver::on_drag(
     }
   }
   let key = pack_id(node.id())
+  if !hook.handlers.contains(key) {
+    node
+    .scope()
+    .on_cleanup(() => {
+      hook.handlers.remove(key)
+      // The session on this node ends with it; the owner is gone, so nothing hears it.
+      if self.pointer is Some({ drag: Some(ds), .. }) && pack_id(ds.id) == key {
+        self.pointer = None
+      }
+    })
+  }
   hook.handlers[key] = handler
-  node.scope().on_cleanup(() => hook.handlers.remove(key))
+  self.publish_hook().publish_rect(node)
   true
 }
 
 ///|
-/// Ends the open drag, if any, with `Cancel`. Returns whether a session was open.
+/// Ends the open drag, if any, with `Cancel`, and with it the press: the release clicks nothing.
+/// Returns whether a drag was open.
 pub fn SceneDriver::cancel_drag(self : SceneDriver) -> Bool {
-  match self.drag_hook {
-    Some(h) => (h.cancel)()
-    None => false
-  }
+  guard self.pointer is Some({ drag: Some(_), .. }) else { return false }
+  self.end_pointer(Cancel)
 }
 
 ///|
 /// Whether a drag session is open.
 pub fn SceneDriver::dragging(self : SceneDriver) -> Bool {
-  match self.drag_hook {
-    Some(h) => h.session.val is Some(_)
-    None => false
-  }
+  self.pointer is Some({ drag: Some(_), .. })
 }

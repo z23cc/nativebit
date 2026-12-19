@@ -258,7 +258,7 @@ test "data grid AX reports List, Row, sortable Button and static header text" {
 }
 
 ///|
-test "a click pressed before an external re-sort does not activate the row that moved under it" {
+test "a click pressed before an external re-sort activates the record it pressed, not the row that moved under it" {
   let g = make_grid()
   let f = g.f
   let list = g.grid.body
@@ -270,11 +270,12 @@ test "a click pressed before an external re-sort does not activate the row that 
   f.frame()
   f.driver.push_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Up)
   f.frame()
-  assert_eq(g.outcomes.val.length(), 0)
-  // A plain click on the same row afterwards works.
+  // Rule G: the press found the row showing 90, so the click acts on 90 where it is now.
+  assert_true(g.outcomes.val == ["activate 90 4"])
+  // A plain click on the same row afterwards acts on what it shows now.
   f.driver.push_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Down)
   f.driver.push_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Up)
-  assert_true(g.outcomes.val == ["activate 10 0"])
+  assert_true(g.outcomes.val == ["activate 90 4", "activate 10 0"])
 }
 
 ///|

@@ -319,7 +319,7 @@ pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[Data
 pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
-pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, accept_row? : (Int32) -> Bool, enabled? : () -> Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
+pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? : Metrics) -> Self
 pub fn Ui::new_box(Self, @signal.Scope, UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::next_key(Self) -> UInt64

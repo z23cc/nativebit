@@ -783,17 +783,17 @@ impl LayerHooks for LayerCtl with fn pointer(self, x, y, phase, button) {
       match scene.check_outside_click_accepted(x, y) {
         DismissOutside(id, _, _) => {
           self.swallow = true
-          d.pressed = 0UL
           self.dismiss(id, OutsideClick)
           true
         }
         BlockedByModal => {
           self.swallow = true
-          d.pressed = 0UL
           true
         }
         _ => false
       }
+    // A drag owns the pointer: other nodes keep their hover and tooltips (rule F5).
+    Move if d.dragging() => false
     Move => {
       scene.apply_pointer(0U, Move, x, y) |> ignore
       LayerHooks::sync_tooltip(self)

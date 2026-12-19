@@ -408,8 +408,6 @@ pub fn Ui::data_grid(
     }
   }
   self.divider(sc, root) |> ignore
-  // The row pressed last, with the key it showed then.
-  let pressed : Ref[(Int32, UInt64)?] = Ref(None)
   let body = self.list(
     sc,
     root,
@@ -439,12 +437,6 @@ pub fn Ui::data_grid(
           },
         })
       })
-      self.driver.on_drag(row, ev => {
-        if ev.phase is Down {
-          pressed.val = Some((index, row_key(index)))
-        }
-      })
-      |> ignore
       for c in 0..<columns.length() {
         let cell = self.new_box(rsc, 0UL)
         cell.bind_layout(() => {
@@ -468,13 +460,12 @@ pub fn Ui::data_grid(
       selected_key.set(Some(k))
       on_activate(k, index)
     },
-    accept_row=index => {
-      match pressed.val {
-        Some((i, k)) if i == index => {
-          pressed.val = None
-          k == row_key(index)
-        }
-        _ => true
+    // A click acts on the record the row showed, wherever it is now (rule G).
+    row_key~,
+    index_of=k => {
+      match index_of(k) {
+        Some(i) if i >= 0 && i < total() => Some(i)
+        _ => None
       }
     },
     overscan~,

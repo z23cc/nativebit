@@ -137,7 +137,12 @@ pub struct SceneDriver {
   priv mut native : NativeHook?
   priv log : DispatchLog
   priv mut primary_mod : UInt32
-  priv mut pressed : UInt64
+  /// The primary pointer's session (rule F1); `None` is Idle.
+  priv mut pointer : PointerSession?
+  /// The frozen targets of rule G, installed by `on_drag` and `bind_record_key`.
+  priv mut publish : PublishHook?
+  /// The record key of the activation running now (`input_record`).
+  priv mut input_record : UInt64?
   priv mut scroll_converges : Int32
   /// The one IME session the host quotes back. It moves on every change of
   /// IME owner and whenever the owner's text is replaced under a composition,
@@ -222,7 +227,9 @@ pub fn SceneDriver::new(
     native: None,
     log: DispatchLog::new(),
     primary_mod: @engine.mod_meta,
-    pressed: 0UL,
+    pointer: None,
+    publish: None,
+    input_record: None,
     scroll_converges: 0,
     ime_session: 1U,
     ime_owner: 0UL,
@@ -698,6 +705,9 @@ fn[T : @engine.TextLayoutPort] SceneDriver::stage_frame(
   }
   self.staged_packet = Some(bytes)
   self.packet_digest_valid = false
+  if self.publish is Some(p) {
+    (p.stage)()
+  }
   self.last_scale = scale
   self.last_clear = clear_color
   self.stage_actions()
@@ -739,6 +749,9 @@ pub fn SceneDriver::on_submit_result(
     self.accepted_actions = self.staged_actions
     self.accepted_caret = self.staged_caret
     self.accepted = self.accepted + 1
+    if self.publish is Some(p) {
+      (p.promote)()
+    }
   }
   if !(res is Retry) {
     self.phase = Idle

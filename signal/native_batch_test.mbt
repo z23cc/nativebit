@@ -120,7 +120,9 @@ test "a released native click is dropped, never turned into a host action" {
   }
   assert_eq(hits, 1)
   assert_eq(driver.take_actions(), [])
-  assert_eq(driver.dispatch_log().native_miss(), 1)
+  // The second press is dropped by the pointer session's check (rule F3) before any binding is
+  // looked up, so it never reaches the native-miss path.
+  assert_eq(driver.dispatch_log().native_miss(), 0)
   for _ in 0..<5 {
     driver.frame(shaper) |> ignore
   }

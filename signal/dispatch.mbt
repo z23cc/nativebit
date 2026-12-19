@@ -757,74 +757,21 @@ fn SceneDriver::apply_pointer(
   button : @engine.PointerButton,
 ) -> Unit {
   // Entry order (input-batch-rules §2.1): the layer stack hook, then outside-press handlers, then
-  // focus and press.
+  // focus and press. Any new press first ends the session before it, even one that a layer or
+  // an outside-press handler then takes (rule F2).
+  if button is Primary && phase is Down {
+    self.end_pointer(Cancel) |> ignore
+  }
   if self.layers is Some(l) && l.pointer(x, y, phase, button) {
     return
   }
   if self.focus_hook is Some(h) && button is Primary {
-    if phase is Down && (h.press_outside)(x, y) {
-      self.pressed = 0UL
-    } else {
+    if !(phase is Down && (h.press_outside)(x, y)) {
       self.apply_pointer_inner(x, y, phase, button)
     }
     (h.after_input)()
   } else {
     self.apply_pointer_inner(x, y, phase, button)
-  }
-}
-
-///|
-fn SceneDriver::apply_pointer_inner(
-  self : SceneDriver,
-  x : Float,
-  y : Float,
-  phase : @engine.PointerPhase,
-  button : @engine.PointerButton,
-) -> Unit {
-  guard button is Primary else { return }
-  if self.drag_hook is Some(h) {
-    match phase {
-      Down => (h.down)(x, y)
-      Move => (h.moved)(x, y)
-      Up => (h.up)(x, y)
-      Cancel => (h.cancel)() |> ignore
-    }
-  }
-  match phase {
-    Down => {
-      // A press with nothing focusable under it leaves focus, and so the
-      // composition, alone (P2.7: the IME is discarded only when focus leaves
-      // the field).
-      let top = self.scene.hit_test_accepted(x, y, require_action=false)
-      if top.is_present() {
-        let target = self.focus_target(top)
-        if target.is_present() && self.layer_ok(target) {
-          self.focus_node(target) |> ignore
-        }
-      }
-      let hit = self.scene.hit_test_accepted(x, y, require_action=true)
-      self.pressed = if self.layer_ok(hit) &&
-        self.accepted_entry(hit) is Some(_) {
-        pack_id(hit)
-      } else {
-        0UL
-      }
-    }
-    Up => {
-      let armed = self.pressed
-      self.pressed = 0UL
-      if armed == 0UL {
-        return
-      }
-      let hit = self.scene.hit_test_accepted(x, y, require_action=true)
-      if hit.is_present() && pack_id(hit) == armed && self.layer_ok(hit) {
-        if self.accepted_entry(hit) is Some(e) {
-          self.invoke(e, hit)
-        }
-      }
-    }
-    Cancel => self.pressed = 0UL
-    Move => ()
   }
 }
 
@@ -1062,10 +1009,6 @@ fn SceneDriver::apply_key_inner(self : SceneDriver, ev : KeyInput) -> KeyTier {
   if scene.accepted_frame_id() == 0U {
     return L0
   }
-  if self.drag_hook is Some(h) && (h.key)(ev) {
-    self.log.record(L1)
-    return L1
-  }
   self.sync_ime_owner() |> ignore
   if ev.synthetic_ime &&
     ev.ime_session != 0U &&
@@ -1080,6 +1023,14 @@ fn SceneDriver::apply_key_inner(self : SceneDriver, ev : KeyInput) -> KeyTier {
     _ => false
   }
   if composing || ev.synthetic_ime {
+    self.log.record(L1)
+    return L1
+  }
+  // An open drag takes its cancel keys after L0 and L1 and before the Cancel route (rule F6).
+  if self.pointer is Some({ drag: Some(_), .. }) &&
+    self.drag_hook is Some(h) &&
+    (h.cancels)(ev) {
+    self.end_pointer(Cancel) |> ignore
     self.log.record(L1)
     return L1
   }
@@ -1255,8 +1206,8 @@ fn SceneDriver::apply_key_inner(self : SceneDriver, ev : KeyInput) -> KeyTier {
       return L4
     }
     // A press held on a control is not released onto the node focus moved to.
-    if self.native is Some(_) {
-      self.pressed = 0UL
+    if self.native is Some(_) && self.pointer is Some(s) {
+      s.click = @engine.StableId::invalid()
     }
     let from = scene.focused_id()
     scene.apply_tab_in_scope(backwards, self.vw, self.vh) |> ignore
@@ -1497,6 +1448,11 @@ fn SceneDriver::apply_ax_id(
     self.ax_reachable(id) else {
     return false
   }
+  // An AX Press on a data row acts on the record its published frame showed (rule G2).
+  self.input_record = match self.publish {
+    Some(p) if kind == 1 => (p.key)(id)
+    _ => None
+  }
   let ok = match kind {
     1 => {
       // Opening a combo box from assistive technology puts focus on it first, in the same step.
@@ -1556,6 +1512,7 @@ fn SceneDriver::apply_ax_id(
       }
     _ => false
   }
+  self.input_record = None
   // Press and Expand may move focus too: the blur watch must see every move, so a later Tab
   // leaving the control is a change it reports.
   if self.focus_hook is Some(h) {

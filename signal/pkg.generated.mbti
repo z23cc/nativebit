@@ -271,6 +271,7 @@ pub fn SceneDriver::ax_published(Self) -> Unit
 pub fn SceneDriver::ax_revision(Self) -> Int32
 pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind, @host.FileDialogSpec, (@host.DialogResult) -> Unit) -> Result[UInt64, String]
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
+pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool
 pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
@@ -288,6 +289,7 @@ pub fn SceneDriver::held_frames(Self) -> Int32
 pub fn SceneDriver::ime_caret_rect(Self) -> (Int32, @nativebit.Rect)?
 pub fn SceneDriver::ime_model(Self) -> ImeModel?
 pub fn SceneDriver::ime_session(Self) -> UInt32
+pub fn SceneDriver::input_record(Self) -> UInt64?
 pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
 pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool

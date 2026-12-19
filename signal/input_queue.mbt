@@ -79,8 +79,8 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
 ///|
 /// Makes every write so far visible before the next input reads anything: deferred
 /// teardown, effects, then each installed stage (the layer commit and its lifecycle
-/// work, the cursor reveals, the open drag's check). Returns whether input may be dispatched now.
-/// Without an installed stage, a list cursor or an open drag this does nothing, so such a driver behaves exactly as
+/// work, the cursor reveals, the pointer session's check). Returns whether input may be dispatched
+/// now. Without an installed stage, a list cursor or a drag binding this does nothing, so such a driver behaves exactly as
 /// before.
 ///
 /// Returns at once while the gate is shut or a frame is being built: the reopen and the
@@ -89,7 +89,7 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
 /// at the next external input or frame start, never inside the commit that found them.
 fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
   let reveals = !self.cursors.is_empty()
-  guard self.layers is Some(_) || reveals || self.dragging() else {
+  guard self.layers is Some(_) || reveals || self.drag_hook is Some(_) else {
     return true
   }
   guard !self.graph.is_write_gate_closed() && !self.in_frame else {
@@ -109,11 +109,8 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
     // Step 3.2 (rule D): a cursor row waiting to be revealed scrolls now, read as it is after
     // every write so far; the rows that scroll in are built by the next round's flush.
     let moved = reveals && self.apply_reveals()
-    // Step 3.3: an open drag whose node this round released, disabled or covered ends with Cancel.
-    let dropped = match self.drag_hook {
-      Some(h) => (h.revalidate)()
-      None => false
-    }
+    // Step 3.3 (rule F3): a pointer session whose node this round made unfit for input ends.
+    let dropped = self.check_pointer()
     if !more && !moved && !dropped && self.graph.pending_effects() == 0 {
       ready = true
       break

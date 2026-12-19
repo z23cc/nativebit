@@ -349,6 +349,7 @@ pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?) -> Unit
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_frame_time(Self, UInt64) -> Unit
+pub fn SceneDriver::set_frame_time_ns(Self, UInt64) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit

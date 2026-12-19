@@ -194,7 +194,7 @@ pub fn SignalHost::needs_frame(self : SignalHost) -> Bool {
 
 ///|
 fn SignalHost::needs_frame_at(self : SignalHost, now : UInt64) -> Bool {
-  self.host.driver().set_frame_time(now / 1_000_000UL)
+  self.host.driver().set_frame_time_ns(now)
   !self.exit_requested &&
   !(self.host.state() is Loaded && self.mount_error != 0) &&
   (
@@ -630,7 +630,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
     self.in_step = false
     return { code: -2, submitted: None, error, }
   }
-  self.host.driver().set_frame_time(self.window.now_ns() / 1_000_000UL)
+  self.host.driver().set_frame_time_ns(self.window.now_ns())
   let outcome = self.host.flush(
     shaper,
     submit=bytes => self.window.submit(bytes),

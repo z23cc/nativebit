@@ -550,10 +550,8 @@ fn SceneDriver::release_owner(self : SceneDriver) -> Unit {
 /// moves focus — click, Tab, AX, a settling focus scope, hiding — discards the
 /// composition it leaves exactly once.
 fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
-  let f = self.owner_focus()
-  let next = if self.window_focused &&
-    f.is_present() &&
-    self.fields.contains(pack_id(f)) {
+  let f = self.window_text_focus()
+  let next = if f.is_present() && self.fields.contains(pack_id(f)) {
     pack_id(f)
   } else {
     0UL
@@ -835,6 +833,7 @@ fn SceneDriver::apply_scroll(
   let moved = self.scene.apply_scroll(
     now_ns, phase, momentum, precise, x, y, dx, dy,
   )
+  self.drop_scroll_settled()
   for list in self.lists {
     self.scroll_converges = self.scroll_converges + list.converge()
   }
@@ -1583,7 +1582,7 @@ fn SceneDriver::focused_overlay_edit(
   self : SceneDriver,
 ) -> (@engine.StableId, @engine.TextEditState, Int32)? {
   // Painting reads this frame's focus; whether input may reach it is checked on input.
-  let field = self.owner_focus()
+  let field = self.window_text_focus()
   guard field.is_present() &&
     self.scene.is_node_interactive_in_stack(field) &&
     self.fields.get(pack_id(field)) is Some(entry) else {

@@ -177,7 +177,8 @@ pub struct SceneDriver {
   priv mut layers : &LayerHooks?
   priv mut layer_ctl : LayerCtl?
   priv mut dialogs : FileDialogs?
-  priv mut frame_time : UInt64
+  /// The host frame clock in nanoseconds; frame tasks read it in milliseconds.
+  priv mut frame_ns : UInt64
   priv mut occluded : Bool
   /// The window answered `UnsupportedFeature` (`host_events.mbt`).
   priv mut halted : Bool
@@ -261,7 +262,7 @@ pub fn SceneDriver::new(
     layers: None,
     layer_ctl: None,
     dialogs: None,
-    frame_time: 0UL,
+    frame_ns: 0UL,
     occluded: false,
     halted: false,
     dark: root_scope.signal(false),

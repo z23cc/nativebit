@@ -32,7 +32,22 @@ pub fn SceneDriver::install_frame_work(
 
 ///|
 pub fn SceneDriver::set_frame_time(self : SceneDriver, now_ms : UInt64) -> Unit {
-  self.frame_time = now_ms
+  self.frame_ns = now_ms * 1_000_000UL
+}
+
+///|
+/// The same clock from a host that keeps nanoseconds. Frame tasks still read
+/// whole milliseconds; discrete-wheel inertia reads the clock as given.
+pub fn SceneDriver::set_frame_time_ns(
+  self : SceneDriver,
+  now_ns : UInt64,
+) -> Unit {
+  self.frame_ns = now_ns
+}
+
+///|
+fn SceneDriver::frame_ms(self : SceneDriver) -> UInt64 {
+  self.frame_ns / 1_000_000UL
 }
 
 ///|
@@ -71,7 +86,7 @@ pub fn SceneDriver::work_wait_ms(
 fn SceneDriver::frame_work_ready(self : SceneDriver) -> Bool {
   self.frame_work is Some(work) &&
   !self.root_scope.is_disposed() &&
-  work.ready(self.frame_time, self.paused())
+  work.ready(self.frame_ms(), self.paused())
 }
 
 ///|
@@ -79,7 +94,7 @@ fn SceneDriver::run_frame_work(self : SceneDriver) -> Bool {
   match self.frame_work {
     Some(work) =>
       !self.root_scope.is_disposed() &&
-      work.before_frame(self.frame_time, self.paused())
+      work.before_frame(self.frame_ms(), self.paused())
     None => true
   }
 }

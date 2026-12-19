@@ -46,7 +46,7 @@ fn SceneDriver::exposed(self : SceneDriver) -> Unit {
 /// Discrete-wheel inertia runs on the host's frame clock: none before
 /// `set_frame_time`, and none while hidden or halted.
 fn SceneDriver::inertia_live(self : SceneDriver) -> Bool {
-  self.frame_time > 0UL &&
+  self.frame_ns > 0UL &&
   !self.paused() &&
   self.scene.has_active_scroll_inertia()
 }
@@ -55,7 +55,30 @@ fn SceneDriver::inertia_live(self : SceneDriver) -> Bool {
 /// One inertia step per staged frame, after input and before layout, as Elm.
 fn SceneDriver::tick_inertia(self : SceneDriver) -> Unit {
   if self.inertia_live() {
-    self.scene.tick_scroll_inertia(self.frame_time * 1_000_000UL) |> ignore
+    self.scene.tick_scroll_inertia(self.frame_ns) |> ignore
+    self.drop_scroll_settled()
+  }
+}
+
+///|
+/// Signal has no scroll-settled action: a click handler or host action on a
+/// scroll node answers a press. What the engine reports when a scroll on such
+/// a node comes to rest is dropped here, so it neither piles up nor fires the
+/// click.
+fn SceneDriver::drop_scroll_settled(self : SceneDriver) -> Unit {
+  self.scene.take_scroll_settled() |> ignore
+}
+
+///|
+/// The node window key focus reaches, as Elm's `active_ime_candidate`: none
+/// while the window is blurred. The IME owner, the text overlay with its caret,
+/// and the caret reveal all follow it, so a blurred window draws no caret and
+/// scrolls no field back to one.
+fn SceneDriver::window_text_focus(self : SceneDriver) -> @engine.StableId {
+  if self.window_focused {
+    self.owner_focus()
+  } else {
+    @engine.StableId::invalid()
   }
 }
 

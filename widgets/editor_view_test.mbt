@@ -660,3 +660,54 @@ test "the code editor's line numbers follow the palette" {
   v.frame()
   assert_eq(scene.text_of(gutter).unwrap().1.color, dark.text_muted)
 }
+
+///|
+test "code editor follows its size signals without replacing the focused field" {
+  let f = fx(w=640.0, h=400.0)
+  let w = f.scope.signal(560.0F)
+  let h = f.scope.signal(320.0F)
+  let ed = @widgets.CodeEditor::new(f.driver, f.scope, "draft")
+  let field = f.ui.code_editor(
+    f.scope,
+    f.root,
+    81UL,
+    ed,
+    width=640,
+    height=400,
+    size=() => (w.get(), h.get()),
+  )
+  f.frame()
+  let scene = f.scene()
+  let root = scene.find_unique_by_key(81UL)
+  let before = scene.layout_rect(root).unwrap()
+  assert_eq((before.w, before.h), (560.0, 320.0))
+  let id = field.id()
+  assert_true(f.driver.focus_id(id))
+  w.set(480.0)
+  h.set(240.0)
+  f.frame()
+  let after = scene.layout_rect(root).unwrap()
+  assert_eq((after.w, after.h), (480.0, 240.0))
+  assert_eq(f.focused(), id)
+  assert_true(field.is_alive())
+}
+
+///|
+test "Find and Replace keep tabs and long replacements but reject line breaks" {
+  let v = EditorFixture::new("a\tb, a\tb")
+  v.click("Find")
+  v.insert("a\tb")
+  assert_eq(v.ed.query(), "a\tb")
+  assert_eq(v.ed.match_count(), 2)
+  v.click("Replace with")
+  let replacement = "a\tb".repeat(400) + "!"
+  v.insert(replacement)
+  assert_eq(v.ed.replacement_buffer().text(), replacement)
+  v.click("Replace all")
+  assert_eq(v.ed.text(), replacement + ", " + replacement)
+  for field in [v.ed.query_buffer(), v.ed.replacement_buffer()] {
+    let before = field.text()
+    assert_true(field.insert_text("\r\n"))
+    assert_eq(field.text(), before + " ")
+  }
+}

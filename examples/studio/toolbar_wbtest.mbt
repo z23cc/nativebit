@@ -183,3 +183,51 @@ async test "Studio guards Find and buffer cycling during close confirmation and 
     assert_eq(studio.documents[save_test_path].buffer.text(), "local draft\n")
   })
 }
+
+///|
+async test "Studio composing through the reload bar resize cancels confirmation in place" {
+  with_save_fixture(native_toolbar=true, studio => {
+    let studio = edit_save_draft(studio, "draft")
+    let replay = LifecycleReplay::new(studio)
+    let editor = replay.focus_editor()
+    let doc = studio.documents[save_test_path]
+    assert_eq(studio.header_h(), 32.0)
+    studio.send(Reload(save_test_path))
+    replay.frame()
+    assert_true(doc.confirm_reload)
+    assert_eq(studio.header_h(), 48.0)
+    assert_true(replay.node("Keep editing").role == Button)
+    assert_true(replay.node("Discard & reload").role == Button)
+    replay.assert_editor_focus(editor)
+    replay.key(0U, chars="あ", interps=[SetMarkedText(-1, 0, 1, 0, "あ", [])])
+    assert_false(doc.confirm_reload)
+    assert_eq(studio.header_h(), 32.0)
+    replay.assert_editor_focus(editor)
+    assert_true(doc.buffer.is_composing())
+    assert_eq(doc.buffer.buffer().marked(), "あ")
+    assert_eq(doc.buffer.text(), "draft")
+  })
+}
+
+///|
+async test "Studio resizing with Find open leaves focus in Replace" {
+  with_save_fixture(native_toolbar=true, studio => {
+    let replay = LifecycleReplay::new(studio)
+    let editor = replay.focus_editor()
+    studio.send(ToggleFind)
+    replay.frame()
+    assert_true(find_field(replay).focused)
+    let replace = replay.node("Replace with")
+    assert_true(replay.focus(replace))
+    replay.frame()
+    assert_true(replay.node("Replace with").focused)
+    studio.height -= 80
+    studio.touch()
+    replay.frame()
+    assert_eq(replay.node("Code editor").packed_id, editor.packed_id)
+    assert_false(find_field(replay).focused)
+    let after = replay.node("Replace with")
+    assert_eq(after.packed_id, replace.packed_id)
+    assert_true(after.focused)
+  })
+}

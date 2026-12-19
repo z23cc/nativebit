@@ -179,9 +179,12 @@ priv struct LifecycleReplay {
 }
 
 ///|
-fn LifecycleReplay::new(studio : Studio) -> LifecycleReplay raise {
+fn LifecycleReplay::new(
+  studio : Studio,
+  background? : (() -> Bool, () -> Unit),
+) -> LifecycleReplay raise {
   studio.driver.set_primary_mod(@engine.mod_meta)
-  let app = StudioApp::load(studio)
+  let app = StudioApp::load(studio, background?)
   assert_eq(app.host.mount(), 0)
   let replay = {
     studio,
@@ -513,5 +516,66 @@ async test "Studio double-clicking Review next leaves the second draft open" {
       assert_eq(studio.documents[second].buffer.text(), draft)
       assert_eq(@fs.read_text(path), disk)
     }
+  })
+}
+
+///|
+fn LifecycleReplay::focus_editor(self : LifecycleReplay) -> AxNode raise {
+  assert_true(self.focus(self.node("Code editor")))
+  self.frame()
+  let editor = self.node("Code editor")
+  assert_true(editor.focused)
+  editor
+}
+
+///|
+fn LifecycleReplay::assert_editor_focus(
+  self : LifecycleReplay,
+  original : AxNode,
+) -> Unit raise {
+  let editor = self.node("Code editor")
+  assert_eq(editor.packed_id, original.packed_id)
+  assert_true(editor.focused)
+}
+
+///|
+async test "Studio window resize preserves editor focus, composition and manual scroll" {
+  with_save_fixture(studio => {
+    let studio = edit_save_draft(studio, "line\n".repeat(160))
+    let replay = LifecycleReplay::new(studio)
+    let editor = replay.focus_editor()
+    let doc = studio.documents[save_test_path]
+    replay.key(0U, chars="あ", interps=[SetMarkedText(-1, 0, 1, 0, "あ", [])])
+    assert_true(doc.buffer.is_composing())
+    // The code field's outer box owns the scroll position.
+    let scene = studio.driver.scene()
+    let box = scene.find_unique_by_key(@widgets.part_key(doc.key, 0x434F4445UL))
+    assert_true(scene.apply_scroll_request(box, 0, 180))
+    replay.frame()
+    let offset = scene.scroll_offset_d(box).unwrap()
+    assert_eq(offset.1, 180.0)
+    let before = scene.abs_rect(box).unwrap()
+    studio.width -= 140
+    studio.height -= 100
+    studio.touch()
+    replay.frame()
+    replay.assert_editor_focus(editor)
+    let after = scene.abs_rect(box).unwrap()
+    assert_true(after.w < before.w && after.h < before.h)
+    assert_true(doc.buffer.is_composing())
+    assert_eq(doc.buffer.buffer().marked(), "あ")
+    assert_eq(scene.scroll_offset_d(box), Some(offset))
+  })
+}
+
+///|
+async test "Studio splitter resize retains the focused editor" {
+  with_save_fixture(studio => {
+    let replay = LifecycleReplay::new(studio)
+    let editor = replay.focus_editor()
+    studio.dock.set(studio.dock.peek().update(Resize("columns", 0.4)))
+    replay.frame()
+    replay.assert_editor_focus(editor)
+    assert_true(replay.node("Code editor").rect.w < editor.rect.w)
   })
 }

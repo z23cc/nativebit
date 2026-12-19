@@ -338,3 +338,115 @@ async test "Studio search shadows a case-renamed file while keeping distinct fil
     assert_eq(@fs.read_text(renamed), "original\n")
   })
 }
+
+///|
+async test "Studio Shift Cmd F opens project search with nothing focused" {
+  with_save_fixture(studio => {
+    defer studio.search.stop()
+    let replay = LifecycleReplay::new(studio)
+    assert_false(studio.driver.scene().focused_id().is_present())
+    replay.key(3U, modifiers=@engine.mod_meta | @engine.mod_shift, chars="f")
+    assert_true(studio.search.open)
+  })
+}
+
+///|
+async fn open_many_results(studio : Studio) -> LifecycleReplay {
+  @fs.write_text("\{studio.root}/many.mbt", "needle\n".repeat(150))
+  let replay = LifecycleReplay::new(studio)
+  studio.send(OpenSearch)
+  replay.frame()
+  replay.key(@engine.key_code_synthetic_ime, chars="needle", interps=[
+    InsertText(-1, 0, "needle"),
+  ])
+  finish_project_search(studio)
+  studio.send(SearchChanged)
+  replay.frame()
+  assert_eq(studio.search.results.length(), 150)
+  assert_eq(studio.search.row, 0)
+  replay
+}
+
+///|
+fn LifecycleReplay::move_to_result(
+  self : LifecycleReplay,
+  row : Int32,
+) -> AxNode raise {
+  let search = self.studio.search
+  for _ in search.row..<row {
+    self.key(@engine.vk_down, interps=[Selector(@engine.sel_move_down)])
+  }
+  assert_eq(search.row, row)
+  let hit = search.results[row].hit
+  let label = "many.mbt  ·  \{hit.line}:\{hit.column}  \{hit.preview}"
+  let viewport = self.node("Search results").rect
+  let nodes = self.nodes()
+  // The row and its actionable child share the result label.
+  let find = fn(role : @signal.AxRole) -> AxNode raise {
+    guard nodes.search_by(n => n.label == label && n.role == role) is Some(i) else {
+      fail("missing \{@debug.to_string(role)} for \{label}")
+    }
+    nodes[i]
+  }
+  let rect = find(Row).rect
+  assert_true(rect.w > 0 && rect.h > 0)
+  assert_true(
+    rect.x >= viewport.x && rect.x + rect.w <= viewport.x + viewport.w,
+  )
+  assert_true(rect.y >= viewport.y)
+  assert_true(rect.y + rect.h <= viewport.y + viewport.h)
+  find(Button)
+}
+
+///|
+async test "Studio search reveals distant selections and preserves manual scroll on terminal updates" {
+  with_save_fixture(studio => {
+    defer studio.search.stop()
+    let replay = open_many_results(studio)
+    let scene = studio.driver.scene()
+    let list = scene.find_unique_by_key(
+      @widgets.part_key(0x5345415243480000UL, studio.search.generation),
+    )
+    replay.move_to_result(30) |> ignore
+    let selected = scene.scroll_offset_d(list).unwrap()
+    assert_true(selected.1 > 0)
+    assert_true(scene.apply_scroll_request(list, 0, 56 * 80))
+    replay.frame()
+    let manual = scene.scroll_offset_d(list).unwrap()
+    assert_eq(manual.1, 56 * 80)
+    assert_true(
+      manual.1 > selected.1 + replay.node("Search results").rect.h.to_double(),
+    )
+    studio.send(TerminalChanged)
+    replay.frame()
+    assert_eq(studio.search.row, 30)
+    assert_eq(scene.scroll_offset_d(list), Some(manual))
+
+    let item = replay.move_to_result(31)
+    assert_true(replay.press(item))
+    replay.frame()
+    assert_false(studio.search.open)
+    assert_eq(studio.path, "many.mbt")
+    assert_eq(
+      studio.documents[studio.path].buffer.selection_range(),
+      (31 * 7, 31 * 7 + 6),
+    )
+  })
+}
+
+///|
+async test "Studio search keeps row nine visible after shrinking the window" {
+  with_save_fixture(studio => {
+    defer studio.search.stop()
+    let replay = open_many_results(studio)
+    assert_eq(studio.height, 780)
+    let initial = replay.node("Search results").rect
+    studio.height = 420
+    studio.touch()
+    replay.frame()
+    let resized = replay.node("Search results").rect
+    assert_true(resized.h < initial.h)
+    assert_true(resized.y >= 0 && resized.y + resized.h <= 420)
+    replay.move_to_result(9) |> ignore
+  })
+}

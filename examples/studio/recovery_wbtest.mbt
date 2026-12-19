@@ -388,3 +388,88 @@ async test "Studio quit after undo to clean waits when the old checkpoint cannot
     assert_true(studio.exit_ready)
   })
 }
+
+///|
+async test "Studio checkpoints a composition committed exactly as shown" {
+  with_recovery_fixture((studio, path) => {
+    with_recovery_session(studio, path, studio => {
+      let replay = LifecycleReplay::new(studio)
+      assert_true(replay.focus(replay.node("Code editor")))
+      let editor = studio.documents[save_test_path].buffer
+      replay.key(0U, chars="あ", interps=[
+        SetMarkedText(-1, 0, 1, 0, "あ", []),
+      ])
+      assert_true(editor.is_composing())
+      assert_eq(editor.buffer().state().text, "original\nあ")
+      assert_eq(editor.text(), "original\n")
+      assert_eq(studio.recovery.due, 0UL)
+      replay.key(0U, chars="あ", interps=[InsertText(-1, 0, "あ")])
+      assert_false(editor.is_composing())
+      assert_eq(editor.text(), "original\nあ")
+      assert_true(studio.recovery.due != 0UL)
+    })
+  })
+}
+
+///|
+async test "Studio checkpoints drafts and drains the shell while hidden without submitting frames" {
+  with_recovery_fixture((studio, path) => {
+    with_recovery_session(studio, path, studio => {
+      let service = @files.Service::new(studio.root)
+      defer service.dispose()
+      let replay = LifecycleReplay::new(
+        studio,
+        background=studio.background(service, smoke=false),
+      )
+      assert_true(replay.focus(replay.node("Code editor")))
+      replay.key(7U, chars="x", interps=[InsertText(-1, 0, "x")])
+      assert_true(studio.documents[save_test_path].dirty())
+      assert_true(studio.recovery.due != 0UL)
+      studio.driver.set_occluded(true)
+      studio.recovery.due = 1UL
+      let hidden_frame = fn() -> Unit raise {
+        replay.now += 16_000_000UL
+        studio.driver.set_frame_time_ns(replay.now)
+        assert_true(
+          replay.app.host.flush(replay.shaper) is Frame(Unchanged, None),
+        )
+      }
+      hidden_frame()
+      assert_eq(studio.recovery.due, 0UL)
+      let saved = studio.recovery.store.unwrap().load().unwrap()
+      let checkpoint : Checkpoint = @json.from_json(@json.parse(saved))
+      assert_eq(checkpoint.drafts.length(), 1)
+      assert_eq(checkpoint.drafts[0].path, save_test_path)
+      assert_eq(checkpoint.drafts[0].text, "original\nx")
+
+      // The echo of the command cannot itself satisfy the transcript check.
+      studio.send(Submit("printf 'HIDDEN_%s\\n' OK"))
+      for _ in 0..<250 {
+        hidden_frame()
+        if studio.shell.screen.transcript().contains("HIDDEN_OK") {
+          return
+        }
+        @async.sleep(8)
+      }
+      fail("hidden shell did not report HIDDEN_OK")
+    })
+  })
+}
+
+///|
+async test "Studio showing and clearing a recovery warning retains the focused editor" {
+  with_save_fixture(studio => {
+    let replay = LifecycleReplay::new(studio)
+    let editor = replay.focus_editor()
+    for warning in ["Recovery unavailable", ""] {
+      studio.recovery.warning = warning
+      studio.touch()
+      replay.frame()
+      assert_eq(
+        replay.nodes().any(n => n.label == "Recovery unavailable"),
+        warning != "",
+      )
+      replay.assert_editor_focus(editor)
+    }
+  })
+}

@@ -112,3 +112,39 @@ test "shell rejects new input when it stops accepting writes" {
   assert_false(shell.enqueue("echo hello"))
   assert_eq(shell.pending, b"")
 }
+
+///|
+test "Studio prunes retired file rows without reusing their keys" {
+  let tree = @filetree.Tree::new()
+  let keep : @filetree.Entry = { name: "keep", kind: File, }
+  complete_listing(tree, "", [keep])
+  let shell = Shell::new()
+  defer shell.stream.dispose()
+  let studio = studio_for_test(tree, shell)
+  let stable = studio.row_id("keep")
+  let mut last = stable
+  for i in 0..<120 {
+    let name = "new-\{i}"
+    assert_true(tree.refresh(""))
+    complete_listing(tree, "", [keep, { name, kind: File, }])
+    ignore(update(studio, FilesChanged))
+    let key = studio.row_id(name)
+    assert_true(key > last)
+    assert_eq(studio.row_id("keep"), stable)
+    assert_eq(studio.row_ids.length(), 2)
+    last = key
+  }
+}
+
+///|
+async test "Studio shell and search accept long tabbed input but no line breaks" {
+  with_save_fixture(studio => {
+    let text = "a\tb".repeat(400)
+    for field in [studio.command, studio.search.edit] {
+      assert_true(field.insert_text(text))
+      assert_eq(field.text(), text)
+      assert_true(field.insert_text("\r\n"))
+      assert_eq(field.text(), text + " ")
+    }
+  })
+}

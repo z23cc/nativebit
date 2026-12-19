@@ -1090,26 +1090,37 @@ fn schedule_panels(
     width~,
   )
   |> ignore
-  let lang_col = s.ui.column(sc, settings, gap=6.0)
-  let caption = label(s, sc, lang_col, () => "Language", 14.0, muted_text)
-  s.ui.driver.set_ax_hidden(caption, true) |> ignore
-  s.ui.select(
-    sc,
-    lang_col,
-    key_language,
-    "Language",
-    [@widgets.SelectOption::new(41UL, "English")],
-    () => 41UL,
-    _ => (),
-    sc.signal(@widgets.SelectModel::closed()),
-    enabled=() => false,
-    width~,
-  )
-  |> ignore
-  let preview = card(s, sc, right, m => pick(m, 180.0, 180.0, 272.0))
+  // In the short layout the open time zone list would push the preview below
+  // the fold, so the disabled Language select gives way while it is open.
+  when(s, sc, settings, () => !(s.mode.get().short && s.picker.get().open), (
+    lsc,
+    w,
+  ) => {
+    let lang_col = s.ui.column(lsc, w, gap=6.0)
+    let caption = label(s, lsc, lang_col, () => "Language", 14.0, muted_text)
+    s.ui.driver.set_ax_hidden(caption, true) |> ignore
+    s.ui.select(
+      lsc,
+      lang_col,
+      key_language,
+      "Language",
+      [@widgets.SelectOption::new(41UL, "English")],
+      () => 41UL,
+      _ => (),
+      lsc.signal(@widgets.SelectModel::closed()),
+      enabled=() => false,
+      width~,
+    )
+    |> ignore
+  })
+  let preview = card(s, sc, right, m => pick(m, 150.0, 180.0, 272.0))
   label(s, sc, preview, () => "Daily digest", 20.0, primary_text) |> ignore
   let time = s.ui.column(sc, preview, gap=4.0)
-  label(s, sc, time, () => "09:00", 42.0, p => p.accent) |> ignore
+  // The big clock gives way with the Language select while the zone list is
+  // open in the short layout, so the city line under it stays in the window.
+  when(s, sc, time, () => !(s.mode.get().short && s.picker.get().open), (bsc, w) => {
+    label(s, bsc, w, () => "09:00", 42.0, p => p.accent) |> ignore
+  })
   label(
     s,
     sc,

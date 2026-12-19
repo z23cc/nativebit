@@ -624,7 +624,7 @@ test "the text fields keep their size and take a click at every window size" {
     r.driver().push_key(@signal.KeyInput::text("!")) |> ignore
     r.frame()
     assert_true(r.focus_is(role_text_field, "Display name"))
-    assert_eq(r.g.input_text(), "Ada!")
+    assert_eq(r.g.input_text(), "!Ada")
   }
 }
 
@@ -675,4 +675,26 @@ test "Tab cancels a held time zone press before release" {
   r.frame()
   let _ = r.time_zone("London")
   assert_true(r.focus_is(role_button, "Dark theme"))
+}
+
+///|
+test "the palette pages by visible rows and leaves modified arrow chords alone" {
+  let r = rig()
+  r.click(r.node(role_row, "Ocean"))
+  for mods in [@engine.mod_meta, @engine.mod_ctrl, @engine.mod_alt] {
+    r
+    .driver()
+    .push_key({
+      ..@signal.KeyInput::key(@engine.vk_down),
+      mods,
+      selector: @engine.sel_move_down,
+    })
+    |> ignore
+    r.frame()
+    assert_eq(r.g.list_rows(), (1, 1))
+  }
+  assert_eq(r.press(@engine.vk_page_down), L1a)
+  assert_eq(r.g.list_rows(), (8, 1))
+  assert_eq(r.press(@engine.vk_page_up), L1a)
+  assert_eq(r.g.list_rows(), (1, 1))
 }

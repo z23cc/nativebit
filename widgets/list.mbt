@@ -11,7 +11,8 @@ pub struct RowState {
 /// `metrics.row_h_pt` at mount.
 ///
 /// `active` is the keyboard cursor and `selected` the chosen row, both owned by the caller. Up and
-/// Down move `active` and scroll it into view; Space, Return or a click on a row sets `selected`,
+/// Down move `active` by one row and PageUp/PageDown by the rows the list shows, each scrolling it
+/// into view (a chord with modifiers moves nothing); Space, Return or a click on a row sets `selected`,
 /// moves `active` to it and then calls `on_activate`. A focused list shows the focus ring. A
 /// disabled list takes no focus and its rows are neither enabled nor pressable.
 ///

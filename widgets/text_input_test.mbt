@@ -39,9 +39,11 @@ test "text input edits through the driver and submits on Return" {
   f.click(field)
   assert_true(f.is_focused(field))
   assert_eq(f.driver.push_key(@signal.KeyInput::text("!")), L1)
-  assert_eq(buf.text(), "Ada!")
+  // Rule L3: the harness click lands near the field's left edge, where
+  // the accepted glyphs put the caret at offset 0, so "!" goes first.
+  assert_eq(buf.text(), "!Ada")
   assert_eq(f.press(@engine.vk_return), L3)
-  assert_eq(submitted, "Ada!")
+  assert_eq(submitted, "!Ada")
 }
 
 ///|

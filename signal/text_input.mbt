@@ -826,6 +826,21 @@ pub fn TextBuffer::select_all(self : TextBuffer) -> Bool {
 }
 
 ///|
+/// Places the caret at a pointer offset, folding the old selection unless
+/// `extend` grows it from the anchor a press left. A live composition in
+/// the state is kept: committing it first is the caller's call (rule L3).
+fn TextBuffer::apply_pointer_caret(
+  self : TextBuffer,
+  offset : Int32,
+  affinity : @engine.CaretAffinity,
+  extend_selection~ : Bool = false,
+) -> Bool {
+  self.install(
+    self.state.apply_pointer_caret(offset, affinity, extend_selection~),
+  )
+}
+
+///|
 /// The selected committed text, for copy.
 pub fn TextBuffer::selected_text(self : TextBuffer) -> String {
   self.state.selected_text()

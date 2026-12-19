@@ -551,6 +551,22 @@ fn Scene::publish_node_snapshot(
 }
 
 ///|
+/// The displayed text origin includes border, padding and scroll. A selection
+/// can extend outside the field, so look up the captured id, not the pointer.
+pub fn Scene::accepted_text_origin(
+  self : Scene,
+  id : StableId,
+) -> (Float, Float)? {
+  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
+    let e = self.accepted_hits[i]
+    if e.id == id && (e.control_flags & ctrl_text_input) != 0U {
+      return Some((e.text_origin_x, e.text_origin_y))
+    }
+  }
+  None
+}
+
+///|
 fn Scene::hit_test_entry_accepted(
   self : Scene,
   x_pt : Float,

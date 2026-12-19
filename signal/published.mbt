@@ -1,25 +1,41 @@
 ///|
-/// What one node showed in a frame (rule G1): its record key, for a data row bound with
-/// `bind_record_key`, and its rect, for a drag node.
-priv struct Published {
-  key : UInt64?
-  rect : @nb.Rect?
+/// The glyph geometry one plain text field showed in a staged frame (rule
+/// L3): the text it was shaped from, the shaped paragraph, its font size
+/// as presented in that frame. Pointer positioning
+/// reads an offset out of it only while the buffer still shows exactly
+/// this text, so an offset from an older frame is never applied to a
+/// different text instance.
+priv struct TextGeometry {
+  text : String
+  shape : @engine.ShapedParagraph
+  font_size : Float
 }
 
 ///|
-/// The frozen targets of rule G, reachable only through `on_drag` and `bind_record_key`. Each
+/// What one node showed in a frame (rule G1): its record key, for a data row bound with
+/// `bind_record_key`, its rect, for a drag node, and its text geometry, for a plain text field.
+priv struct Published {
+  key : UInt64?
+  rect : @nb.Rect?
+  text_geom : TextGeometry?
+}
+
+///|
+/// The frozen targets of rule G, including plain text fields. Each
 /// staged frame records the key and rect of every registered node; `Accepted` promotes that record
 /// to the published one, which `Retry` and the other results leave as it was, like the accepted
 /// hit table it goes with. Input found by the published hits reads its key and rect from here.
 priv struct PublishHook {
   keys : Map[UInt64, () -> UInt64?]
   rects : Map[UInt64, Bool]
+  texts : Map[UInt64, Bool]
   /// Records the registered nodes for the frame being staged.
   stage : () -> Unit
   /// Makes the staged record the published one.
   promote : () -> Unit
   key : (@engine.StableId) -> UInt64?
   rect : (@engine.StableId) -> @nb.Rect?
+  text_geom : (@engine.StableId) -> TextGeometry?
 }
 
 ///|
@@ -29,6 +45,7 @@ fn SceneDriver::publish_hook(self : SceneDriver) -> PublishHook {
     None => {
       let keys : Map[UInt64, () -> UInt64?] = Map([])
       let rects : Map[UInt64, Bool] = Map([])
+      let texts : Map[UInt64, Bool] = Map([])
       let staged : Ref[Map[UInt64, Published]] = Ref(Map([]))
       let published : Ref[Map[UInt64, Published]] = Ref(Map([]))
       let record = (pk : UInt64) => {
@@ -42,17 +59,49 @@ fn SceneDriver::publish_hook(self : SceneDriver) -> PublishHook {
         } else {
           None
         }
-        { key, rect, }
+        let text_geom = if texts.contains(pk) {
+          match self.fields.get(pk) {
+            Some(Plain(b, _)) => {
+              let shown = b.state.text
+              // A managed field is its own text slot; an outer wrapper
+              // would name its child instead.
+              let named = self.scene.text_slot_of(id)
+              let slot = if named.is_present() { named } else { id }
+              let geom = match
+                (
+                  slot.is_present(),
+                  self.scene.text_of(slot),
+                  self.scene.shaped_of(slot),
+                ) {
+                (true, Some((scene_text, style)), Some(shape)) if scene_text ==
+                  shown =>
+                  Some({ text: shown, shape, font_size: style.font_size_pt, })
+                _ => None
+              }
+              geom
+            }
+            _ => None
+          }
+        } else {
+          None
+        }
+        { key, rect, text_geom, }
       }
       let h : PublishHook = {
         keys,
         rects,
+        texts,
         stage: () => {
           let next : Map[UInt64, Published] = Map([])
           for pk, _ in keys {
             next[pk] = record(pk)
           }
           for pk, _ in rects {
+            if !next.contains(pk) {
+              next[pk] = record(pk)
+            }
+          }
+          for pk, _ in texts {
             if !next.contains(pk) {
               next[pk] = record(pk)
             }
@@ -72,10 +121,27 @@ fn SceneDriver::publish_hook(self : SceneDriver) -> PublishHook {
             None => None
           }
         },
+        text_geom: id => {
+          match published.val.get(pack_id(id)) {
+            Some(p) => p.text_geom
+            None => None
+          }
+        },
       }
       self.publish = Some(h)
       h
     }
+  }
+}
+
+///|
+/// Registers `node` for its text geometry to be published; the entry goes
+/// with the node's `Scope`.
+fn PublishHook::publish_text(self : PublishHook, node : NodeHandle) -> Unit {
+  let pk = pack_id(node.id())
+  if !self.texts.contains(pk) {
+    self.texts[pk] = true
+    node.scope().on_cleanup(() => self.texts.remove(pk))
   }
 }
 

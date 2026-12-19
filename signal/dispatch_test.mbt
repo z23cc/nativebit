@@ -42,11 +42,15 @@ test "composition consumes every key at L1 and never asks the host to discard" {
   assert_true(buf.is_composing())
   assert_false(buf.is_dirty())
   let log = driver.dispatch_log()
+  // Rule L1: Tab is not consumed by a live composition — it traverses
+  // (L4), and only an effective handoff commits. This fixture's one field
+  // keeps focus under Tab, so the composition survives it.
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_true(buf.is_composing())
   log.reset()
   for
     ev in [
       @signal.KeyInput::key(@engine.vk_space),
-      @signal.KeyInput::key(@engine.vk_tab),
       @signal.KeyInput::key(@engine.vk_up),
       @signal.KeyInput::key(@engine.vk_down),
       @signal.KeyInput::key(@engine.vk_left),
@@ -61,7 +65,9 @@ test "composition consumes every key at L1 and never asks the host to discard" {
   assert_eq(log.non_ime_dispatches(), 0)
   assert_true(driver.push_ime_marked("你好", session=driver.ime_session()))
   assert_true(driver.push_ime_commit("你好", session=driver.ime_session()))
-  assert_eq(buf.text(), "ab你好")
+  // Rule L3: the opening click at +2pt placed the caret at offset 0, so
+  // the composition committed at the front of "ab".
+  assert_eq(buf.text(), "你好ab")
   assert_true(buf.is_dirty())
   assert_eq(buf.discard_requests(), 0)
   let actions = driver.take_actions()
@@ -70,7 +76,7 @@ test "composition consumes every key at L1 and never asks the host to discard" {
 }
 
 ///|
-test "IME marks bypass the filter, caret moves stay clean, and only focus loss discards" {
+test "IME marks bypass the filter, caret moves stay clean, and focus loss commits" {
   let (driver, digits, field) = field_fixture(initial="12", filter={
     max_utf16_len: 4,
     allow: AsciiDigits,
@@ -113,11 +119,13 @@ test "IME marks bypass the filter, caret moves stay clean, and only focus loss d
   assert_false(digits.is_dirty())
   assert_eq(driver.take_actions(), [])
   assert_true(driver.push_ime_commit("3a", session=s))
-  assert_eq(digits.text(), "123")
+  // Rule L3: the opening click at +2pt placed the caret at offset 0, so
+  // the committed "3" lands after the first digit, not at the end.
+  assert_eq(digits.text(), "132")
   assert_true(driver.push_ime_marked("4b5", session=s))
   assert_eq(digits.marked(), "4b5")
   assert_true(driver.push_ime_unmark(session=s))
-  assert_eq(digits.text(), "1234")
+  assert_eq(digits.text(), "1342")
   assert_true(digits.rejected() > 0)
   assert_eq(digits.discard_requests(), 0)
   assert_eq(driver.take_actions(), [
@@ -146,8 +154,12 @@ test "IME marks bypass the filter, caret moves stay clean, and only focus loss d
   }
   assert_eq(scene.focused_id(), next_field.id())
   assert_false(digits.is_composing())
-  assert_eq(digits.text(), "1234")
-  assert_eq(digits.discard_requests(), 1)
+  assert_eq(digits.text(), "1342")
+  // Rule L1: the handoff to the next field commits the composition
+  // instead of discarding it; the digits filter refuses "中", so the
+  // committed value is unchanged and no discard was requested — but the
+  // host session still ends under its old number.
+  assert_eq(digits.discard_requests(), 0)
   assert_eq(driver.take_actions(), [DiscardIme(session)])
 }
 

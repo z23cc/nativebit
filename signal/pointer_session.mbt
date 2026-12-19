@@ -12,14 +12,25 @@ priv struct DragSession {
 }
 
 ///|
+/// An open text-selection drag (rule L3): the plain field a press landed
+/// in, and the exact shown text its accepted geometry was read from. The
+/// session lives only while the buffer still shows that text.
+priv struct TextDragSession {
+  id : @engine.StableId
+  text : String
+}
+
+///|
 /// The one session of the primary pointer (rule F1), held in `SceneDriver.pointer`; `None` is
 /// Idle. A press arms `click`, the Click target under it, with `key`, the record key that node
-/// published (rule G1), and opens `drag` when a drag node took it. The session ends at Up, at
+/// published (rule G1), opens `drag` when a drag node took it, and opens `text` when it
+/// landed in a plain text field without an explicit drag handler (rule L3). The session ends at Up, at
 /// Cancel, at any new Down, or when a check finds its node no longer fit for input (rule F3).
 priv struct PointerSession {
   mut click : @engine.StableId
   key : UInt64?
   drag : DragSession?
+  text : TextDragSession?
 }
 
 ///|
@@ -56,12 +67,118 @@ fn SceneDriver::end_pointer(
 /// Whether it ended one.
 fn SceneDriver::check_pointer(self : SceneDriver) -> Bool {
   guard self.pointer is Some(s) else { return false }
-  let ok = match s.drag {
-    Some(ds) =>
-      self.pointer_ok(ds.id) && self.drag_hook is Some(h) && (h.bound)(ds.id)
-    None => self.pointer_ok(s.click)
+  let ok = match s.text {
+    Some(ts) =>
+      self.pointer_ok(ts.id) &&
+      self.input_focus() == ts.id &&
+      (match self.fields.get(pack_id(ts.id)) {
+        Some(Plain(b, _)) => b.state.text == ts.text
+        _ => false
+      })
+    None =>
+      match s.drag {
+        Some(ds) =>
+          self.pointer_ok(ds.id) &&
+          self.drag_hook is Some(h) &&
+          (h.bound)(ds.id)
+        None => self.pointer_ok(s.click)
+      }
   }
   !ok && self.end_pointer(Cancel)
+}
+
+///|
+/// The caret offset the accepted frame's geometry for field `id` reads at
+/// viewport `(x, y)` (rule L3): the published glyphs of the last
+/// `Accepted` frame, never the live layout, and only while the buffer
+/// still shows the exact text those glyphs were shaped from.
+fn SceneDriver::text_pointer_offset(
+  self : SceneDriver,
+  id : @engine.StableId,
+  x : Float,
+  y : Float,
+) -> (Int32, @engine.CaretAffinity)? {
+  guard self.publish is Some(p) && (p.text_geom)(id) is Some(g) else {
+    return None
+  }
+  guard self.fields.get(pack_id(id)) is Some(Plain(b, _)) &&
+    b.state.text == g.text else {
+    return None
+  }
+  guard self.input_shaper is Some(shaper) else { return None }
+  guard self.scene.accepted_text_origin(id) is Some((ox, oy)) else {
+    return None
+  }
+  @engine.hit_test_visual_text(
+    shaper,
+    g.text,
+    g.shape,
+    g.font_size,
+    x - ox,
+    y - oy,
+  )
+}
+
+///|
+/// A press in the plain field `id` (rule L3), after focus — and with it
+/// any handoff commit of the previous owner — is settled: fold the old
+/// selection to the caret under the pointer and open the drag that
+/// extends it. A click outside a live composition's marked range commits
+/// the composition first, as the Elm runtime does; if that commit's
+/// filter changes the text, the accepted offset no longer names this
+/// text instance and the press positions nothing. Returns the session
+/// the press opens, `None` when the press is not in a plain field or no
+/// accepted geometry matches its text.
+fn SceneDriver::press_text_field(
+  self : SceneDriver,
+  id : @engine.StableId,
+  x : Float,
+  y : Float,
+) -> TextDragSession? {
+  guard self.publish is Some(p) && (p.text_geom)(id) is Some(g) else {
+    return None
+  }
+  guard self.fields.get(pack_id(id)) is Some(Plain(b, key)) &&
+    b.state.text == g.text else {
+    return None
+  }
+  guard self.text_pointer_offset(id, x, y) is Some((off, aff)) else {
+    return None
+  }
+  let st = b.state
+  if st.has_marked() &&
+    (off < st.marked_start || off > st.marked_start + st.marked_len) {
+    self.edit_field(Plain(b, key), _ => {
+      b.unmark() |> ignore
+      true
+    })
+    |> ignore
+    guard b.state.text == g.text else { return None }
+  }
+  self.edit_field(Plain(b, key), _ => b.apply_pointer_caret(off, aff)) |> ignore
+  Some({ id, text: b.state.text, })
+}
+
+///|
+/// A text drag at `(x, y)`: extend the selection from the anchor the
+/// press folded, by the same accepted geometry (rule L3).
+fn SceneDriver::extend_text_selection(
+  self : SceneDriver,
+  ts : TextDragSession,
+  x : Float,
+  y : Float,
+) -> Unit {
+  guard self.fields.get(pack_id(ts.id)) is Some(Plain(b, key)) &&
+    b.state.text == ts.text else {
+    return
+  }
+  guard self.text_pointer_offset(ts.id, x, y) is Some((off, aff)) else {
+    return
+  }
+  self.edit_field(Plain(b, key), _ => {
+    b.apply_pointer_caret(off, aff, extend_selection=true)
+  })
+  |> ignore
 }
 
 ///|
@@ -78,13 +195,31 @@ fn SceneDriver::apply_pointer_inner(
     Down => {
       // A press with nothing focusable under it leaves focus, and so the
       // composition, alone (P2.7: the IME is discarded only when focus leaves
-      // the field).
+      // the field). A press that does move focus commits a composing old
+      // owner first, inside `focus_node` (rule L1), before anything here
+      // reads a text value.
       let top = self.scene.hit_test_accepted(x, y, require_action=false)
-      if top.is_present() {
-        let target = self.focus_target(top)
-        if target.is_present() && self.layer_ok(target) {
-          self.focus_node(target) |> ignore
-        }
+      let target = if top.is_present() {
+        self.focus_target(top)
+      } else {
+        @engine.StableId::invalid()
+      }
+      if target.is_present() && self.layer_ok(target) {
+        self.focus_node(target) |> ignore
+      }
+      // A press in a plain text field folds its selection to the pointer
+      // caret unless the app explicitly captured this drag (rule F).
+      let drag_asked = match self.drag_hook {
+        Some(h) => (h.start)(x, y)
+        None => None
+      }
+      let text_sess = if target.is_present() &&
+        self.layer_ok(target) &&
+        self.scene.focused_id() == target &&
+        drag_asked is None {
+        self.press_text_field(target, x, y)
+      } else {
+        None
       }
       let hit = self.scene.hit_test_accepted(x, y, require_action=true)
       let click = if self.layer_ok(hit) && self.accepted_entry(hit) is Some(_) {
@@ -92,23 +227,27 @@ fn SceneDriver::apply_pointer_inner(
       } else {
         @engine.StableId::invalid()
       }
-      let drag = match self.drag_hook {
-        Some(h) => (h.start)(x, y)
-        None => None
+      let drag = drag_asked
+      guard click.is_present() || drag is Some(_) || text_sess is Some(_) else {
+        return
       }
-      guard click.is_present() || drag is Some(_) else { return }
       let key = match self.publish {
         Some(p) if click.is_present() => (p.key)(click)
         _ => None
       }
       // The press is in place before the drag hears Down, so a Cancel its handler causes ends
       // the press too (rule F4).
-      self.pointer = Some({ click, key, drag, })
+      self.pointer = Some({ click, key, drag, text: text_sess, })
       if drag is Some(ds) && self.drag_hook is Some(h) {
         (h.deliver)(ds, Down)
       }
     }
     Move => {
+      if self.pointer is Some({ text: Some(ts), .. }) {
+        guard !self.check_pointer() else { return }
+        self.extend_text_selection(ts, x, y)
+        return
+      }
       guard self.pointer is Some({ drag: Some(ds), .. }) &&
         self.drag_hook is Some(h) else {
         return
@@ -121,6 +260,9 @@ fn SceneDriver::apply_pointer_inner(
     Up => {
       guard self.pointer is Some(s) else { return }
       guard !self.check_pointer() else { return }
+      if s.text is Some(ts) {
+        self.extend_text_selection(ts, x, y)
+      }
       if s.drag is Some(ds) {
         ds.last_x = x
         ds.last_y = y

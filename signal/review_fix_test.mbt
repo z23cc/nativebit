@@ -50,14 +50,18 @@ test "IME events of an earlier session are dropped, not applied to the new owner
   assert_eq(a.marked(), "ni")
   click_node(driver, nb)
   assert_true(driver.ime_session() != s)
-  assert_eq(driver.take_actions(), [DiscardIme(s)])
+  // Rule L1: clicking the other field commits "ni" into `a` (one edit)
+  // and ends the old host session; a late event for it is still stale.
+  assert_eq(driver.take_actions(), [TextEdited(na.key()), DiscardIme(s)])
   let stale = driver.dispatch_log().stale_ime()
   // The `compositionend` of the field just left arrives late.
   assert_false(driver.push_ime_commit("你", session=s))
   assert_false(driver.push_ime_marked("hao", session=s))
   assert_false(driver.push_ime_unmark(session=s))
   assert_eq(driver.dispatch_log().stale_ime(), stale + 3)
-  assert_eq(a.text(), "")
+  // The late events changed nothing: `a` holds exactly the text the
+  // handoff committed, and none of it landed in `b`.
+  assert_eq(a.text(), "ni")
   assert_eq(b.text(), "")
   assert_false(b.is_composing())
   assert_eq(driver.take_actions(), [])
@@ -166,8 +170,10 @@ test "clipboard chords belong to a focused field only and match exactly" {
 }
 
 ///|
-/// P1-6: every way focus leaves a composing field discards the composition.
-test "a focus scope that moves focus off a composing field discards it" {
+/// P1-6, as amended by rule L1: a focus scope that moves focus off a
+/// composing field is a valid handoff, so it commits; only hiding or
+/// disposing the field itself discards.
+test "a focus scope that moves focus off a composing field commits it" {
   let (_, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -194,7 +200,9 @@ test "a focus scope that moves focus off a composing field discards it" {
   assert_true(scene.focused_id() != field.id())
   assert_false(buf.is_composing())
   assert_true(driver.ime_session() != s)
-  assert_eq(driver.take_actions(), [DiscardIme(s)])
+  assert_eq(buf.text(), "ni")
+  assert_eq(buf.discard_requests(), 0)
+  assert_eq(driver.take_actions(), [TextEdited(field.key()), DiscardIme(s)])
   assert_eq(driver.ime_model(), None)
 }
 

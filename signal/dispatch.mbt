@@ -370,6 +370,9 @@ fn SceneDriver::adopt_field(
   let plain = field is Plain(_, _)
   if plain {
     self.text_fields += 1
+    // Pointer positioning reads only the accepted frame's geometry (rule
+    // L3), so a plain field's text is published like a drag rect.
+    self.publish_hook().publish_text(node)
   }
   node
   .scope()
@@ -561,8 +564,18 @@ fn SceneDriver::release_owner(self : SceneDriver) -> Unit {
 ///|
 /// Brings the IME owner in line with input focus. Returns whether it moved.
 /// This is the one place a change of owner is recognised, so every path that
-/// moves focus — click, Tab, AX, a settling focus scope, hiding — discards the
-/// composition it leaves exactly once.
+/// moves focus — click, Tab, AX, a settling focus scope — resolves the
+/// composition it leaves exactly once (rule L1).
+///
+/// A valid handoff commits the composition: the old field is still mounted,
+/// shown and editable, so what was being composed is kept as typed, then
+/// the host session ends under its old number and the session moves on,
+/// which is also what makes a late host commit for the old owner stale. A
+/// field that lost its layer to a modal is such a handoff too, as is window
+/// blur (whose caller has already committed, so nothing is composing here).
+/// Only a field that is hidden, disabled or not mounted at all keeps the
+/// discard: hiding, disabling and disposal are not handoffs, and disposal
+/// never gets here — its cleanup released the owner already.
 fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
   let f = self.window_text_focus()
   let next = if f.is_present() && self.fields.contains(pack_id(f)) {
@@ -576,11 +589,9 @@ fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
   if self.ime_owner != 0UL {
     let old = unpack_id(self.ime_owner)
     match self.fields.get(self.ime_owner) {
-      // A field that is still mounted but lost its layer to a modal keeps what was
-      // being composed, as Elm does: commit it, then end the host session.
-      Some(Plain(b, key)) if self.layers is Some(l) &&
-        self.scene.is_valid(old) &&
-        !l.eligible(old) &&
+      Some(Plain(b, key)) if self.scene.is_valid(old) &&
+        !self.is_hidden(old) &&
+        (self.scene.control_flags_of(old) & @engine.ctrl_disabled) == 0U &&
         b.is_composing() => {
         self.edit_field(Plain(b, key), _ => {
           b.unmark() |> ignore
@@ -1064,7 +1075,14 @@ fn SceneDriver::apply_key_inner(
     Some(Plain(b, _)) => b.is_composing()
     _ => false
   }
-  if composing || ev.synthetic_ime {
+  // Tab is the one key a live composition does not consume (rule L1):
+  // traversal is a focus handoff, so it falls through to L4, whose
+  // `sync_ime_owner` commits the composition before the new focus acts.
+  // Every other key, Return included, is consumed here as before.
+  let tab_key = ev.key_code == @engine.vk_tab ||
+    ev.selector == @engine.sel_insert_tab ||
+    ev.selector == @engine.sel_insert_backtab
+  if (composing && !tab_key) || ev.synthetic_ime {
     self.log.record(L1)
     return L1
   }
@@ -1093,17 +1111,61 @@ fn SceneDriver::apply_key_inner(
       return L0
     }
   }
-  // L1a: active-descendant pre-scan on a focused list.
-  let up = ev.selector == @engine.sel_move_up ||
-    (ev.selector == 0U && ev.key_code == @engine.vk_up)
-  let down = ev.selector == @engine.sel_move_down ||
-    (ev.selector == 0U && ev.key_code == @engine.vk_down)
-  if (up || down) && self.focused_list() is Some(list) {
+  // L1a: active-descendant pre-scan on a focused list. Like Elm's L2.5, a plain
+  // key moves the cursor only without modifiers, so Meta+Down and the like leave
+  // the active row alone; the platform's move selectors (Ctrl+N/P) keep their
+  // meaning. PageUp/PageDown step by the rows the list shows.
+  let plain = ev.mods == 0U
+  let up = (
+      ev.selector == @engine.sel_move_up &&
+      (plain || ev.key_code != @engine.vk_up)
+    ) ||
+    (plain && ev.selector == 0U && ev.key_code == @engine.vk_up)
+  let down = (
+      ev.selector == @engine.sel_move_down &&
+      (plain || ev.key_code != @engine.vk_down)
+    ) ||
+    (plain && ev.selector == 0U && ev.key_code == @engine.vk_down)
+  let page_up = plain && ev.selector == 0U && ev.key_code == @engine.vk_page_up
+  let page_down = plain &&
+    ev.selector == 0U &&
+    ev.key_code == @engine.vk_page_down
+  if (up || down || page_up || page_down) && self.focused_list() is Some(list) {
+    // A binding of the page keys on the list or an ancestor keeps them, as it
+    // did when the app owned paging (a grid's own PageUp/PageDown); the shared
+    // step below is only the fallback when no binding matches.
+    if (page_up || page_down) && self.dispatch_keymap(ev) {
+      return L3
+    }
     self.log.record(L1a)
     let total = list.total_rows()
     if total > 0 && self.cursor_rec(list) is Some(rec) {
       let cur = self.graph.untrack(() => rec.row())
-      let next = (cur + (if down { 1 } else { -1 })).clamp(min=0, max=total - 1)
+      let step = if down {
+        1
+      } else if page_down || page_up {
+        let h = match scene.abs_rect(list.id()) {
+          Some(r) if r.h > 0.0 => r.h.to_double()
+          _ => list.viewport_h
+        }
+        let page = if list.row_h > 0.0 && h > 0.0 {
+          (h / list.row_h).floor().to_int().max(1)
+        } else {
+          1
+        }
+        if page_up {
+          -page
+        } else {
+          page
+        }
+      } else {
+        -1
+      }
+      let next = if cur < 0 {
+        0
+      } else {
+        (cur + step).clamp(min=0, max=total - 1)
+      }
       // The app hears the move through the cursor signal, inside this one batch. It may release
       // the list or move the cursor again; the settle that ends the batch reveals whatever
       // record is left afterwards.

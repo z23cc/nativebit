@@ -316,7 +316,7 @@ test "SignalHost sends a single window IME discard when focus leaves the composi
   mac.step(shaper) |> ignore
   assert_eq(driver.scene().focused_id(), second.id())
   assert_false(buffer.is_composing())
-  assert_eq(buffer.text(), "你!")
+  assert_eq(buffer.text(), "你!x")
   assert_eq(win.discards, 1)
   click(second)
   mac.step(shaper) |> ignore

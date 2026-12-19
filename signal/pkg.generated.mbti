@@ -328,6 +328,7 @@ pub fn SceneDriver::push_key(Self, KeyInput) -> KeyTier
 pub fn SceneDriver::push_paste(Self, String) -> Bool
 pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton) -> Unit
 pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool) -> Bool
+pub fn SceneDriver::push_window_focus(Self, Bool) -> Unit
 pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> String) -> Bool
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
 pub fn SceneDriver::reload_text(Self, TextBuffer, String) -> Bool

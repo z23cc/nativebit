@@ -551,7 +551,9 @@ fn SceneDriver::release_owner(self : SceneDriver) -> Unit {
 /// composition it leaves exactly once.
 fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
   let f = self.owner_focus()
-  let next = if f.is_present() && self.fields.contains(pack_id(f)) {
+  let next = if self.window_focused &&
+    f.is_present() &&
+    self.fields.contains(pack_id(f)) {
     pack_id(f)
   } else {
     0UL
@@ -1021,6 +1023,9 @@ fn SceneDriver::apply_key_inner(self : SceneDriver, ev : KeyInput) -> KeyTier {
     return L0
   }
   self.sync_ime_owner() |> ignore
+  if !self.typed_while_focused(ev.ime_session) {
+    return L0
+  }
   if ev.synthetic_ime &&
     ev.ime_session != 0U &&
     ev.ime_session != self.ime_session {
@@ -1536,6 +1541,7 @@ fn SceneDriver::apply_ax_id(
 /// The IME model of the field with input focus, for the host's model channel;
 /// `None` when no field has it.
 pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
+  guard self.window_focused else { return None }
   match self.focused_field() {
     Some(Plain(b, _)) => {
       let st = b.state()

@@ -1,17 +1,16 @@
 ///|
-/// How a host key event is read before it reaches the driver (Elm's L0 and
-/// edit-sequence rules).
+/// How a host key event is read before it reaches the driver (Elm's
+/// edit-sequence rule). Window focus is the driver's (`push_window_focus`).
 
 ///|
-/// Whether a key may reach the driver at all: the window must have key focus,
-/// and a host edit the driver already took (same IME session, an edit
-/// sequence at or below the highest it applied or queued) is a repeat.
+/// Whether a key may reach the driver at all: a host edit the driver already
+/// took (same IME session, an edit sequence at or below the highest it applied
+/// or queued) is a repeat.
 fn SignalHost::admits_key(
   self : SignalHost,
   session : UInt32,
   seq : UInt64,
 ) -> Bool {
-  guard self.window_focused else { return false }
   seq == 0UL ||
   !((session == self.confirmed_session && seq <= self.confirmed_seq) ||
   (session == self.queued_session && seq <= self.queued_seq))

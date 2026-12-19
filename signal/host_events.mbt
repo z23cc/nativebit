@@ -89,3 +89,54 @@ pub fn SceneDriver::push_appearance(self : SceneDriver, dark : Bool) -> Unit {
   apply()
   self.end_consume()
 }
+
+///|
+/// The host's `WindowFocusChanged`, applied in input order.
+pub fn SceneDriver::push_window_focus(
+  self : SceneDriver,
+  focused : Bool,
+) -> Unit {
+  let apply = () => self.apply_window_focus(focused)
+  guard self.begin_consume(Deliver(apply)) else { return }
+  apply()
+  self.end_consume()
+}
+
+///|
+/// Window key focus moves the IME owner the way a focus move does, through
+/// `sync_ime_owner`: a blur ends the owner's session and a refocus opens a new
+/// one. A blur keeps what was being composed, as Elm does: it is committed,
+/// then the host's composition ends under its old session, so a late host
+/// commit of the same text is stale and dropped.
+fn SceneDriver::apply_window_focus(self : SceneDriver, focused : Bool) -> Unit {
+  guard focused != self.window_focused else { return }
+  self.window_focused = focused
+  if !focused &&
+    self.fields.get(self.ime_owner) is Some(Plain(b, key)) &&
+    b.is_composing() {
+    self.edit_field(Plain(b, key), _ => {
+      b.unmark() |> ignore
+      true
+    })
+    |> ignore
+    self.outbox.push(DiscardIme(self.ime_session))
+  }
+  if self.sync_ime_owner() {
+    self.scene.mark_dirty(@engine.dirty_paint)
+  }
+  if !focused {
+    self.focus_floor = self.ime_session
+  }
+}
+
+///|
+/// Elm's `L0` for the window: no key reaches a window without key focus, and a
+/// key stamped with a session that ended before the last blur was typed then.
+/// An unstamped key (no IME session) and one stamped after a Tab or click
+/// within the window still route.
+fn SceneDriver::typed_while_focused(
+  self : SceneDriver,
+  session : UInt32,
+) -> Bool {
+  self.window_focused && (session == 0U || session >= self.focus_floor)
+}

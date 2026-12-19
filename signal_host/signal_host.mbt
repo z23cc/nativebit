@@ -92,8 +92,6 @@ pub struct SignalHost {
   priv mut ax_not_before_ns : UInt64
   priv mut ax_publishes : Int32
   priv mut ax_refusals : Int32
-  /// Whether the window has key focus; keys reaching it otherwise are dropped.
-  priv mut window_focused : Bool
 }
 
 ///|
@@ -148,7 +146,6 @@ pub fn SignalHost::new(
     ax_not_before_ns: 0UL,
     ax_publishes: 0,
     ax_refusals: 0,
-    window_focused: true,
   }
 }
 
@@ -449,7 +446,7 @@ pub fn SignalHost::handle_events(
             d.set_occluded(false)
             self.window_dirty = true
           }
-          WindowFocusChanged(focused) => self.window_focused = focused
+          WindowFocusChanged(focused) => d.push_window_focus(focused)
           AppearanceChanged(dark) => d.push_appearance(dark)
         }
     }

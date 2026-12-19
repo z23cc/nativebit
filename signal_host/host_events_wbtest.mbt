@@ -19,22 +19,76 @@ fn focus_first(
 }
 
 ///|
-test "A08: keys reaching an unfocused window type nothing" {
+test "A08: a window blur ends the IME session; keys from before it stay out" {
   let (mac, win, a, first, _) = mac_two_fields()
   let s = focus_first(mac, win, first)
   let shaper = @engine.DeterministicMetricsShaper::new()
+  let driver = mac.host().driver()
   mac.handle_events([
     Signal(1U, 0UL, WindowFocusChanged(false)),
     typed(s, 1UL, "x"),
   ])
+  // The blur is an owner change, as in Elm: a frame, a new session, no IME.
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(a.text(), "")
+  assert_true(driver.ime_model() is None)
+  let blurred = win.session
+  assert_true(blurred > s)
+  mac.handle_events([Signal(1U, 0UL, WindowFocusChanged(true))])
+  assert_eq(mac.step(shaper), 0)
+  let refocused = win.session
+  assert_true(refocused > blurred)
+  assert_eq(driver.ime_model().map(m => m.active), Some(true))
+  // A key the window stamped before the blur is refused, a new one types.
+  mac.handle_events([typed(s, 2UL, "y")])
   mac.step(shaper) |> ignore
   assert_eq(a.text(), "")
-  mac.handle_events([
-    Signal(1U, 0UL, WindowFocusChanged(true)),
-    typed(s, 2UL, "y"),
-  ])
+  mac.handle_events([typed(refocused, 1UL, "z")])
   mac.step(shaper) |> ignore
-  assert_eq(a.text(), "y")
+  assert_eq(a.text(), "z")
+  assert_eq(driver.scene().focused_id(), first.id())
+}
+
+///|
+test "A08: a window blur commits the composition once" {
+  let (mac, win, a, first, _) = mac_two_fields()
+  let s = focus_first(mac, win, first)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  mac.handle_events(mac_ime_events(s, [SetMarkedText(-1, 0, 2, 0, "ni", [])]))
+  mac.step(shaper) |> ignore
+  assert_true(a.is_composing())
+  mac.handle_events([Signal(1U, 0UL, WindowFocusChanged(false))])
+  mac.step(shaper) |> ignore
+  assert_eq(a.text(), "ni")
+  assert_false(a.is_composing())
+  assert_eq(win.discards, 1)
+  // The host's own late commit quotes the ended session and is dropped.
+  mac.handle_events(mac_ime_events(s, [InsertText(-1, 0, "ni")]))
+  mac.handle_events([Signal(1U, 0UL, WindowFocusChanged(true))])
+  mac.step(shaper) |> ignore
+  assert_eq(a.text(), "ni")
+  mac.handle_events([typed(win.session, 1UL, "!")])
+  mac.step(shaper) |> ignore
+  assert_eq(a.text(), "ni!")
+}
+
+///|
+test "A08: behind a frame in flight, keys before the blur land and keys after it do not" {
+  let (mac, win, a, first, _) = mac_two_fields()
+  let s = focus_first(mac, win, first)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  win.answer = Retry
+  mac.handle_events([Scroll(1U, 0UL, None, None, true, 0U, 1.0, 1.0, 0.0, 1.0)])
+  assert_eq(mac.step(shaper), 1)
+  mac.handle_events([
+    typed(s, 1UL, "a"),
+    Signal(1U, 0UL, WindowFocusChanged(false)),
+    typed(s, 2UL, "b"),
+  ])
+  win.answer = Accepted
+  mac.step(shaper) |> ignore
+  mac.step(shaper) |> ignore
+  assert_eq(a.text(), "a")
 }
 
 ///|

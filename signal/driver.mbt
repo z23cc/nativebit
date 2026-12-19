@@ -183,6 +183,11 @@ pub struct SceneDriver {
   priv mut halted : Bool
   /// The window's appearance as the host last reported it.
   priv dark : Signal[Bool]
+  /// Whether the window has key focus; without it no field owns the IME.
+  priv mut window_focused : Bool
+  /// The first IME session after the window last lost focus: keys stamped
+  /// with an earlier one were typed before the blur.
+  priv mut focus_floor : UInt32
 }
 
 ///|
@@ -260,6 +265,8 @@ pub fn SceneDriver::new(
     occluded: false,
     halted: false,
     dark: root_scope.signal(false),
+    window_focused: true,
+    focus_floor: 0U,
   }
 }
 

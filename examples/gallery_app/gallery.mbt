@@ -1090,35 +1090,30 @@ fn schedule_panels(
     width~,
   )
   |> ignore
-  // In the short layout the open time zone list would push the preview below
-  // the fold, so the disabled Language select gives way while it is open.
-  when(s, sc, settings, () => !(s.mode.get().short && s.picker.get().open), (
-    lsc,
-    w,
-  ) => {
-    let lang_col = s.ui.column(lsc, w, gap=6.0)
-    let caption = label(s, lsc, lang_col, () => "Language", 14.0, muted_text)
-    s.ui.driver.set_ax_hidden(caption, true) |> ignore
-    s.ui.select(
-      lsc,
-      lang_col,
-      key_language,
-      "Language",
-      [@widgets.SelectOption::new(41UL, "English")],
-      () => 41UL,
-      _ => (),
-      lsc.signal(@widgets.SelectModel::closed()),
-      enabled=() => false,
-      width~,
-    )
-    |> ignore
-  })
+  let lang_col = s.ui.column(sc, settings, gap=6.0)
+  let caption = label(s, sc, lang_col, () => "Language", 14.0, muted_text)
+  s.ui.driver.set_ax_hidden(caption, true) |> ignore
+  s.ui.select(
+    sc,
+    lang_col,
+    key_language,
+    "Language",
+    [@widgets.SelectOption::new(41UL, "English")],
+    () => 41UL,
+    _ => (),
+    sc.signal(@widgets.SelectModel::closed()),
+    enabled=() => false,
+    width~,
+  )
+  |> ignore
   let preview = card(s, sc, right, m => pick(m, 150.0, 180.0, 272.0))
-  label(s, sc, preview, () => "Daily digest", 20.0, primary_text) |> ignore
+  // Keep the committed city above the fold while the inline choices are open.
+  let show_clock = () => !(s.mode.get().short && s.picker.get().open)
+  when(s, sc, preview, show_clock, (bsc, w) => {
+    label(s, bsc, w, () => "Daily digest", 20.0, primary_text) |> ignore
+  })
   let time = s.ui.column(sc, preview, gap=4.0)
-  // The big clock gives way with the Language select while the zone list is
-  // open in the short layout, so the city line under it stays in the window.
-  when(s, sc, time, () => !(s.mode.get().short && s.picker.get().open), (bsc, w) => {
+  when(s, sc, time, show_clock, (bsc, w) => {
     label(s, bsc, w, () => "09:00", 42.0, p => p.accent) |> ignore
   })
   label(

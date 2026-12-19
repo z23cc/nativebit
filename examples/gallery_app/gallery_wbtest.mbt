@@ -698,3 +698,22 @@ test "the palette pages by visible rows and leaves modified arrow chords alone" 
   assert_eq(r.press(@engine.vk_page_up), L1a)
   assert_eq(r.g.list_rows(), (1, 1))
 }
+
+///|
+test "short Schedule keeps the language and committed city visible while browsing zones" {
+  let r = rig(w=320.0, h=480.0)
+  r.click(r.node(role_tab, "Schedule"))
+  r.click(r.time_zone("London"))
+  r.press(@engine.vk_down) |> ignore
+  let _ = r.time_zone("London", active="Tokyo")
+  for
+    node in [
+      r.node(role_combo, "Language"),
+      r.node(role_static, "London local time"),
+    ] {
+    assert_true(
+      node.y >= 0.0 && node.y + node.h <= 480.0,
+      msg="\{node.label} at \{node.y} + \{node.h}",
+    )
+  }
+}

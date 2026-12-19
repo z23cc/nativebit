@@ -295,6 +295,18 @@ pub fn command_palette_update(
 }
 
 ///|
+/// The palette layer's margin inside the window.
+let palette_margin_pt : Float = 12.0
+
+///|
+let palette_field_h : Float = 34.0
+
+///|
+fn palette_header_h(m : Metrics) -> Float {
+  m.label_size_pt + 6.0
+}
+
+///|
 fn palette_chords() -> Array[(UInt32, CommandPaletteEvent)] {
   [
     (@engine.chord_key(0U, @engine.vk_up), Step(-1)),
@@ -340,17 +352,37 @@ pub fn Ui::command_palette(
       None => ""
     }
   }
+  // The results that fit the window now, at most `rows`: the window less the layer margins, the
+  // panel's padding and border, the header, the field and the gaps between them.
+  let fit = sc.signal(rows)
+  let refit = () => {
+    let m = self.metrics.peek()
+    let (_, vh) = self.driver.viewport()
+    let chrome : Float = 2.0 * palette_margin_pt +
+      2.0 * (m.padding_pt * 1.5) +
+      2.0 +
+      palette_header_h(m) +
+      palette_field_h +
+      2.0 * m.padding_pt
+    let row_h = Float::from_double(m.row_h_pt)
+    let n = if row_h > 0.0 { ((vh - chrome) / row_h).to_int() } else { rows }
+    let n = n.clamp(min=1, max=rows)
+    fit.set_if_changed(n) |> ignore
+    n
+  }
   let dispatch = (ev : CommandPaletteEvent) => {
     let (next, outcome) = command_palette_update(
       model.peek(),
       ev,
       items(),
       query(),
-      visible_rows=rows,
+      visible_rows=refit(),
     )
     model.set_if_changed(next) |> ignore
     if outcome is Run(id) {
-      on_run(id)
+      // After this input settles: the layer is gone and focus is back where the palette was
+      // opened, so `on_run` may move focus itself.
+      self.driver.push_app_input(sc, () => on_run(id)) |> ignore
     }
   }
   let spec = @signal.LayerSpec::new(
@@ -360,7 +392,7 @@ pub fn Ui::command_palette(
     autofocus=true,
     restore_focus=true,
     dismiss_on_outside=true,
-    margin_pt=12.0,
+    margin_pt=palette_margin_pt,
   )
   self.driver.show_layer(
     sc,
@@ -369,6 +401,7 @@ pub fn Ui::command_palette(
     (s, mount) => {
       mount.write_layout({ ..@engine.LayoutStyle::default(), direction: Row, })
       |> ignore
+      refit() |> ignore
       let buffer = @signal.TextBuffer::new(s)
       query_buffer.val = Some(buffer)
       // The committed query, read so that every edit wakes the reader.
@@ -381,7 +414,22 @@ pub fn Ui::command_palette(
         filter_commands(all, committed()).map(m => all[m.index])
       })
       let total = () => matches.get().length()
-      let view = () => model.get().at(committed(), total(), rows)
+      // A new committed query starts again from the first result, in the model itself, so going
+      // back to an earlier query does not bring its old cursor back. A composition commits
+      // nothing and moves nothing.
+      s.effect(() => {
+        let q = committed()
+        let n = total()
+        s
+        .graph()
+        .untrack(() => {
+          let m = model.peek()
+          if m.open && m.query != q {
+            model.set(m.at(q, n, refit()))
+          }
+        })
+      })
+      let view = () => model.get().at(committed(), total(), fit.get())
       let panel = self.add_box(s, mount, part_key(key, 0x50414C5F424F4459UL))
       panel.bind_layout(() => {
         let m = self.metrics.get()
@@ -409,7 +457,9 @@ pub fn Ui::command_palette(
         size=m => m.label_size_pt,
         color=p => p.text_muted,
         layout={
-          ..@engine.LayoutStyle::default(),
+          ..@engine.LayoutStyle::default().with_h(
+            Pt(palette_header_h(self.metrics.peek())),
+          ),
           flex_shrink: 0.0,
           overflow: Clip,
         },
@@ -423,6 +473,7 @@ pub fn Ui::command_palette(
         label=placeholder,
         show_label=false,
         width~,
+        input_h=palette_field_h,
         layout=l => l.with_w(Pct(100.0)),
       )
       self.driver.on_keys(
@@ -465,7 +516,7 @@ pub fn Ui::command_palette(
       })
       for slot in 0..<rows {
         let row = () => view().top + slot
-        @signal.show_in(s, list, () => row() < total(), row_scope => {
+        @signal.show_in(s, list, () => slot < fit.get() && row() < total(), row_scope => {
           let item = self.new_box(
             row_scope,
             part_key(key, 0x50414C5F524F5700UL + slot.to_uint64()),

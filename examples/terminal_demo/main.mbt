@@ -28,6 +28,38 @@ fn grid_size(
 }
 
 ///|
+/// Whether the window took a frame that shows the smoke command's result. Only a frame staged
+/// once the result was there counts, accepted at once or on a later resend; a resend of an older
+/// frame held for retry does not.
+priv struct SmokeProbe {
+  /// The frame in flight was staged with the result on screen.
+  mut staged : Bool
+  mut presented : Bool
+}
+
+///|
+/// Records one flush; `ready` says whether the demo shows the result now.
+fn SmokeProbe::observe(
+  self : SmokeProbe,
+  ready : Bool,
+  outcome : @runtime_abi.FlushOutcome,
+) -> Unit {
+  match outcome {
+    Frame(Staged(_), result) => {
+      self.staged = ready
+      if ready && result is Some(Accepted) {
+        self.presented = true
+      }
+    }
+    Frame(HeldForRetry, Some(Accepted)) =>
+      if self.staged {
+        self.presented = true
+      }
+    _ => ()
+  }
+}
+
+///|
 fn run(smoke : Bool) -> Unit raise {
   let host = @host.AppContext::new()
   defer host.destroy()
@@ -51,8 +83,11 @@ fn run(smoke : Bool) -> Unit raise {
   defer shell.close()
   let demo = Demo::new(shell, cell_width, rows, columns)
   let view = TerminalView::load(demo, w, h)
-  // The scene is released while the window and its text shaper still exist.
-  defer view.host.close() |> ignore
+  // The scene and its shapes are released while the window and its text shaper still exist.
+  defer {
+    view.host.driver().scene().release_all_shapes(shaper)
+    view.host.close() |> ignore
+  }
   let input : Input = { marked: false, edit_seq: 0UL, }
   win.sync_ime_model(true, 1U, 0UL, "", 0, 0, -1, 0)
   win.show()
@@ -83,6 +118,7 @@ fn run(smoke : Bool) -> Unit raise {
   let deadline = @host.host_now_ns() + 5_000_000_000UL
   let mut closed = false
   let mut smoke_presented = false
+  let probe = SmokeProbe::{ staged: false, presented: false, }
   let mut render_failed : Error? = None
   let mut viewport = (w, h, scale)
   // A new viewport or an exposed window owes a frame the scene cannot see.
@@ -159,15 +195,17 @@ fn run(smoke : Bool) -> Unit raise {
         scale~,
         clear_color=background,
       ) {
-      Frame(_, Some(Accepted)) =>
-        if smoke &&
-          demo.status == Exited(17) &&
-          demo.terminal.transcript().contains("NATIVEBIT_TERMINAL_OK") {
-          smoke_presented = true
-        }
       Frame(_, Some(UnsupportedFeature)) => raise UnsupportedFrame
       Frame(EncodeFailed, _) => raise UnsupportedFrame
-      _ => ()
+      outcome =>
+        if smoke {
+          probe.observe(
+            demo.status == Exited(17) &&
+            demo.terminal.transcript().contains("NATIVEBIT_TERMINAL_OK"),
+            outcome,
+          )
+          smoke_presented = probe.presented
+        }
     }
   }
   let on_live_resize = fn() {

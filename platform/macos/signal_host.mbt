@@ -198,12 +198,13 @@ pub fn run_signal(
     cancel_quit=token => ctx.cancel_quit(token) |> ignore,
     on_toolbar_action?=toolbar.map(bar => index => bar.activate(index)),
   )
+  // The mask follows whatever the turn changed, `on_turn` included.
   let after_turn = fn() {
-    if toolbar is Some(bar) {
-      bar.sync(win)
-    }
     if on_turn is Some(f) {
       f(mac)
+    }
+    if toolbar is Some(bar) {
+      bar.sync(win)
     }
   }
   // Open sheets are cancelled while the window and its context still exist.

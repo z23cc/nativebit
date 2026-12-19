@@ -2,28 +2,22 @@
 package "z23cc/nativebit/dock"
 
 import {
-  "moonbitlang/core/debug",
-  "moonbitlang/core/json",
   "z23cc/nativebit",
   "z23cc/nativebit/base",
+  "z23cc/nativebit/dock/layout",
   "z23cc/nativebit/element",
 }
 
 // Values
 pub fn[Msg] dock_view(DockState, (DockEvent) -> Msg, @nativebit.Rect, @base.Theme, UInt64, (String) -> String, (String) -> @element.Element[Msg], group_label? : (String) -> String, pill_tabs? : Bool) -> @element.Element[Msg]
 
-pub fn[Msg] split_view(SplitAxis, Double, @element.Element[Msg], @element.Element[Msg], @nativebit.Rect, @base.Theme, UInt64, (Double) -> Msg, label? : String) -> @element.Element[Msg]
+pub let max_ratio : Double
+
+pub let min_ratio : Double
+
+pub fn[Msg] split_view(@layout.SplitAxis, Double, @element.Element[Msg], @element.Element[Msg], @nativebit.Rect, @base.Theme, UInt64, (Double) -> Msg, label? : String) -> @element.Element[Msg]
 
 // Errors
-#derive(@debug.Debug)
-pub suberror DockError {
-  InvalidLayout(String)
-  UnknownTab(String)
-  UnknownGroup(String)
-  UnknownSplit(String)
-  InvalidIndex(Int32)
-  InvalidRatio
-}
 
 // Types and methods
 pub enum DockEvent {
@@ -33,35 +27,21 @@ pub enum DockEvent {
   DragTab(String, @element.DragEvent, DropTarget?)
 }
 
-type DockLayout
-pub fn DockLayout::from_json(@json.Json) -> Self raise DockError
-pub fn DockLayout::move_tab(Self, String, String, Int32) -> Self raise DockError
-pub fn DockLayout::new(DockNode) -> Self raise DockError
-pub fn DockLayout::resize(Self, String, Double) -> Self raise DockError
-pub fn DockLayout::root(Self) -> DockNode
-pub fn DockLayout::select(Self, String) -> Self raise DockError
-pub fn DockLayout::to_json(Self) -> @json.Json
-
-#derive(Eq, @debug.Debug)
-pub(all) enum DockNode {
-  Split(String, SplitAxis, Double, DockNode, DockNode)
-  Tabs(String, Array[String], String?)
-}
-
 type DockState
 pub fn DockState::content_bounds(Self, String, @nativebit.Rect) -> @nativebit.Rect?
-pub fn DockState::layout(Self) -> DockLayout
-pub fn DockState::new(DockLayout) -> Self
+pub fn DockState::layout(Self) -> @layout.DockLayout
+pub fn DockState::new(@layout.DockLayout) -> Self
 pub fn DockState::update(Self, DockEvent) -> Self
 
 type DropTarget
 
-#derive(Eq, @debug.Debug)
-pub(all) enum SplitAxis {
-  Horizontal
-  Vertical
-}
-
 // Type aliases
+pub using @layout {type DockError}
+
+pub using @layout {type DockLayout}
+
+pub using @layout {type DockNode}
+
+pub using @layout {type SplitAxis}
 
 // Traits

@@ -158,3 +158,24 @@ pub fn SceneDriver::cancel_drag(self : SceneDriver) -> Bool {
 pub fn SceneDriver::dragging(self : SceneDriver) -> Bool {
   self.pointer is Some({ drag: Some(_), .. })
 }
+
+///|
+/// Track a drag container or drop zone without making it a drag source.
+/// The reader returns its last accepted window rectangle while eligible.
+pub fn SceneDriver::track_drag_bounds(
+  self : SceneDriver,
+  node : NodeHandle,
+) -> () -> @nb.Rect? {
+  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
+    return () => None
+  }
+  let hook = self.publish_hook()
+  hook.publish_rect(node)
+  () => {
+    if node.is_alive() && self.pointer_ok(node.id()) {
+      (hook.rect)(node.id())
+    } else {
+      None
+    }
+  }
+}

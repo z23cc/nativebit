@@ -1,6 +1,6 @@
 ///|
 fn assert_dock_rejected(
-  operation : () -> @dock.DockLayout raise @dock.DockError,
+  operation : () -> @layout.DockLayout raise @layout.DockError,
   reason : String,
 ) -> Unit raise {
   let result = Some(operation()) catch { _ => None }
@@ -9,7 +9,7 @@ fn assert_dock_rejected(
 
 ///|
 test "dock layout accepts empty groups, ratio endpoints, and separate ID namespaces" {
-  let root : @dock.DockNode = Split(
+  let root : @layout.DockNode = Split(
     "outer",
     Horizontal,
     0.1,
@@ -22,12 +22,12 @@ test "dock layout accepts empty groups, ratio endpoints, and separate ID namespa
       Tabs("right", ["left"], Some("left")),
     ),
   )
-  assert_eq(@dock.DockLayout::new(root).root(), root)
+  assert_eq(@layout.DockLayout::new(root).root(), root)
 }
 
 ///|
 test "dock layout rejects invalid IDs and active tabs" {
-  let invalid : Array[(String, @dock.DockNode)] = [
+  let invalid : Array[(String, @layout.DockNode)] = [
     (
       "empty split ID",
       Split("", Horizontal, 0.5, Tabs("a", [], None), Tabs("b", [], None)),
@@ -54,7 +54,7 @@ test "dock layout rejects invalid IDs and active tabs" {
     ("empty group with active tab", Tabs("a", [], Some("missing"))),
   ]
   for (reason, root) in invalid {
-    assert_dock_rejected(() => @dock.DockLayout::new(root), reason)
+    assert_dock_rejected(() => @layout.DockLayout::new(root), reason)
   }
 }
 
@@ -63,7 +63,7 @@ test "dock layout rejects nonfinite and out-of-range split ratios" {
   for ratio in [0.09, 0.91, 0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0] {
     assert_dock_rejected(
       () => {
-        @dock.DockLayout::new(
+        @layout.DockLayout::new(
           Split(
             "split",
             Horizontal,
@@ -81,7 +81,7 @@ test "dock layout rejects nonfinite and out-of-range split ratios" {
 ///|
 test "dock layout copies nested tab arrays on construction and snapshot access" {
   let tabs = ["one", "two"]
-  let layout = @dock.DockLayout::new(
+  let layout = @layout.DockLayout::new(
     Split(
       "split",
       Vertical,
@@ -107,8 +107,8 @@ test "dock layout copies nested tab arrays on construction and snapshot access" 
 }
 
 ///|
-fn dock_test_layout() -> @dock.DockLayout raise {
-  @dock.DockLayout::new(
+fn dock_test_layout() -> @layout.DockLayout raise {
+  @layout.DockLayout::new(
     Split(
       "split",
       Horizontal,
@@ -291,11 +291,11 @@ test "dock v1 JSON restores a nested layout and saves its full state" {
       },
     },
   }
-  let layout = @dock.DockLayout::from_json(persisted)
+  let layout = @layout.DockLayout::from_json(persisted)
   let updated = layout.move_tab("two", "right", 0).resize("inner", 0.3)
   assert_eq(layout.to_json(), persisted)
   assert_eq(dock_test_layout().to_json(), persisted)
-  let restored = @dock.DockLayout::from_json(updated.to_json())
+  let restored = @layout.DockLayout::from_json(updated.to_json())
   guard restored.root()
     is Split(
       "split",
@@ -367,6 +367,6 @@ test "dock JSON rejects unsupported versions, malformed fields, and invalid tree
     ),
   ]
   for (reason, persisted) in invalid {
-    assert_dock_rejected(() => @dock.DockLayout::from_json(persisted), reason)
+    assert_dock_rejected(() => @layout.DockLayout::from_json(persisted), reason)
   }
 }

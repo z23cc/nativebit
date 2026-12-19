@@ -1,4 +1,5 @@
 import {
+  "z23cc/nativebit/dock/layout",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/base",
   "z23cc/nativebit/element",

@@ -1,5 +1,5 @@
 import {
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
-  "z23cc/nativebit/dock",
+  "z23cc/nativebit/dock/layout" @dock,
 }

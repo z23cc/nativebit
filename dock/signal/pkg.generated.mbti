@@ -1,0 +1,56 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/dock/signal"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/dock/layout",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn dock_view(@widgets.Ui, @z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle, UInt64, @z23cc/nativebit/signal.Signal[DockState], () -> @nativebit.Rect, (String) -> String, (@z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle, String) -> Unit, group_label? : (String) -> String, pill_tabs? : Bool) -> @z23cc/nativebit/signal.NodeHandle
+
+pub let max_ratio : Double
+
+pub let min_ratio : Double
+
+pub fn split_view(@widgets.Ui, @z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle, UInt64, @layout.SplitAxis, () -> Double, () -> @nativebit.Rect, (Double) -> Unit, label? : String) -> SplitPane
+
+// Errors
+
+// Types and methods
+pub(all) enum DockEvent {
+  Select(String)
+  Resize(String, Double)
+  MoveTab(String, String, Int32)
+  DragTab(String, @z23cc/nativebit/signal.DragEvent, DropTarget?)
+}
+
+type DockState
+pub fn DockState::content_bounds(Self, String, @nativebit.Rect) -> @nativebit.Rect?
+pub fn DockState::layout(Self) -> @layout.DockLayout
+pub fn DockState::new(@layout.DockLayout) -> Self
+pub fn DockState::update(Self, DockEvent) -> Self
+
+pub(all) struct DropTarget {
+  group : String
+  slot : Int32
+}
+
+pub struct SplitPane {
+  root : @z23cc/nativebit/signal.NodeHandle
+  start : @z23cc/nativebit/signal.NodeHandle
+  divider : @z23cc/nativebit/signal.NodeHandle
+  end : @z23cc/nativebit/signal.NodeHandle
+}
+
+// Type aliases
+pub using @layout {type DockError}
+
+pub using @layout {type DockLayout}
+
+pub using @layout {type DockNode}
+
+pub using @layout {type SplitAxis}
+
+// Traits

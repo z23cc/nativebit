@@ -44,7 +44,7 @@ pub fn DockState::content_bounds(
   tab : String,
   bounds : @nb.Rect,
 ) -> @nb.Rect? {
-  self.layout.tree.content_bounds(tab, bounds.sanitize())
+  self.layout.root().content_bounds(tab, bounds.sanitize())
 }
 
 ///|
@@ -230,7 +230,9 @@ fn[Msg] DockView::tab_skin(
     .active_bg(theme.bg_active)
     .hover_bg(theme.bg_hover)
     .on_drag(ev => {
-      let target = self.state.layout.tree.drop_at(self.bounds, ev.x_pt, ev.y_pt)
+      let target = self.state.layout
+        .root()
+        .drop_at(self.bounds, ev.x_pt, ev.y_pt)
       (self.lift)(DragTab(tab, ev, target))
     })
     .children([edge(leading), face, edge(trailing)])
@@ -361,7 +363,7 @@ pub fn[Msg] dock_view(
   pill_tabs~ : Bool = false,
 ) -> @element.Element[Msg] {
   let bounds = bounds.sanitize()
-  let tree = state.layout.tree
+  let tree = state.layout.root()
   let groups = []
   tree.collect_groups(groups)
   let view : DockView[Msg] = {

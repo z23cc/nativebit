@@ -31,10 +31,10 @@ struct DockLayout {
 }
 
 ///|
-let min_ratio : Double = 0.1
+pub let min_ratio : Double = 0.1
 
 ///|
-let max_ratio : Double = 0.9
+pub let max_ratio : Double = 0.9
 
 ///|
 let depth_limit : Int32 = 32

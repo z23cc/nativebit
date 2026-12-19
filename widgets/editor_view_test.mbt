@@ -1,0 +1,448 @@
+///|
+priv struct EditorShaper {
+  inner : @engine.DeterministicMetricsShaper
+  code_shapes : Map[UInt32, (String, Array[@engine.TextSpan])]
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn font_epoch(self) {
+  self.inner.current_font_epoch()
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn shape_paragraph(
+  self,
+  text,
+  size,
+  width,
+) {
+  self.inner.shape_paragraph(text, size, width)
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn shape_code(
+  self,
+  text,
+  size,
+  width,
+  spans,
+) {
+  let shape = self.inner.shape_paragraph(text, size, width)
+  self.code_shapes[shape.shape_id] = (text, spans.copy())
+  shape
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn release_shape(self, id) {
+  self.code_shapes.remove(id)
+  self.inner.release_shape(id)
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn caret_x_for_utf16(
+  self,
+  id,
+  line,
+  index,
+) {
+  self.inner.caret_x_for_utf16(id, line, index)
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn utf16_for_x(
+  self,
+  id,
+  line,
+  x,
+) {
+  self.inner.utf16_for_x(id, line, x)
+}
+
+///|
+priv struct EditorFixture {
+  f : Fx
+  ed : @widgets.CodeEditor
+  field : @signal.NodeHandle
+  box : @engine.StableId
+  shaper : EditorShaper
+  open : @signal.Signal[Bool]
+}
+
+///|
+fn EditorFixture::new(
+  text : String,
+  height~ : Float = 320.0,
+  toggle~ : Bool = false,
+) -> EditorFixture raise {
+  let f = fx(w=640.0, h=height)
+  let ed = @widgets.CodeEditor::new(f.driver, f.scope, text, language=MoonBit)
+  let open = f.scope.signal(false)
+  let field = f.ui.code_editor(
+    f.scope,
+    f.root,
+    81UL,
+    ed,
+    width=640.0,
+    height~,
+    find_open?=if toggle { Some(() => open.get()) } else { None },
+  )
+  let shaper : EditorShaper = {
+    inner: @engine.DeterministicMetricsShaper::new(),
+    code_shapes: Map([]),
+  }
+  assert_true(
+    f.driver.frame(shaper, viewport_w=640.0, viewport_h=height) is Staged(_),
+  )
+  let box = f.scene().find_unique_by_key(part_key_of(81UL, 0x434F4445UL))
+  assert_true(f.scene().is_valid(box))
+  { f, ed, field, box, shaper, open, }
+}
+
+///|
+fn EditorFixture::frame(self : EditorFixture) -> Unit raise {
+  assert_true(self.f.driver.frame(self.shaper) is (Staged(_) | Unchanged))
+}
+
+///|
+fn EditorFixture::ax(self : EditorFixture, label : String) -> AxView raise {
+  let records = ax_view(self.f.driver.encode_ax_packet_v5(1U).unwrap())
+  for item in records {
+    if item.label == label && has_any(item.flags, ax_settable | ax_press) {
+      return item
+    }
+  }
+  fail("missing editor control " + label)
+}
+
+///|
+fn EditorFixture::control(
+  self : EditorFixture,
+  label : String,
+) -> @engine.StableId raise {
+  let pk = self.ax(label).packed
+  { idx: pk.to_uint().reinterpret_as_int(), gen: (pk >> 32).to_uint(), }
+}
+
+///|
+fn EditorFixture::click(self : EditorFixture, label : String) -> Unit raise {
+  let id = self.control(label)
+  let rect = self.f.scene().abs_rect(id).unwrap()
+  self.f.driver.push_pointer(rect.x + 3.0, rect.y + 3.0, Down)
+  self.f.driver.push_pointer(rect.x + 3.0, rect.y + 3.0, Up)
+  self.frame()
+}
+
+///|
+fn EditorFixture::insert(self : EditorFixture, text : String) -> Unit raise {
+  assert_eq(self.f.driver.push_key(@signal.KeyInput::text(text)), L1)
+  self.frame()
+}
+
+///|
+fn EditorFixture::assert_keyword(
+  self : EditorFixture,
+  text : String,
+  offset : Int32,
+) -> Unit raise {
+  let scene = self.f.scene()
+  let nodes = scene
+    .collect_ax_scene_nodes()
+    .filter(fn(node) {
+      node.kind is Text && node.text == text && scene.is_code_text(node.id)
+    })
+  assert_eq(nodes.length(), 1)
+  let shape_id = scene.shaped_of(nodes[0].id).unwrap().shape_id
+  let (shaped_text, spans) = self.shaper.code_shapes[shape_id]
+  assert_eq(shaped_text, text)
+  assert_true(
+    spans.any(fn(span) { span.start == offset && span.end == offset + 3 }),
+  )
+}
+
+///|
+fn EditorFixture::assert_gutter(
+  self : EditorFixture,
+  numbers : String,
+) -> Unit raise {
+  let shape_id = self.gutter_shape(numbers).shape_id
+  assert_eq(self.shaper.code_shapes[shape_id].0, numbers)
+}
+
+///|
+fn EditorFixture::gutter_shape(
+  self : EditorFixture,
+  numbers : String,
+) -> @engine.ShapedParagraph raise {
+  let scene = self.f.scene()
+  let nodes = scene
+    .collect_ax_scene_nodes()
+    .filter(fn(node) {
+      node.kind is Text && node.text == numbers && scene.is_code_text(node.id)
+    })
+  assert_eq(nodes.length(), 1)
+  scene.shaped_of(nodes[0].id).unwrap()
+}
+
+///|
+fn gutter_draws(
+  packet : FixedArray[Byte],
+  gutter_shape : UInt32,
+) -> Array[(UInt32, UInt32, Float, Float, UInt32)] raise {
+  let draws = []
+  for cmd in @engine.decode_packet(packet).cmds {
+    if cmd is DrawShape(shape, line, count, x, y, _, opacity, _) &&
+      shape == gutter_shape {
+      draws.push((line, count, x, y, opacity))
+    }
+  }
+  draws
+}
+
+///|
+test "extended and presented encoders preserve wrapped editor gutter origins" {
+  let source = "abc ".repeat(50) + "\nsecond\nthird"
+  let fixture = EditorFixture::new(source)
+  let scene = fixture.f.scene()
+  let numbers = fixture.gutter_shape("1\n2\n3")
+  let gutter = numbers.shape_id
+  let clear = @nb.Color::transparent()
+  let base = scene.encode(640.0, 320.0, 1.0, clear)
+  let (extended, _, _) = scene.encode_ext(
+    640.0, 320.0, 1.0, clear, @engine.host_cap_all,
+  )
+  let presented = scene.encode_presented(640.0, 320.0, 1.0, clear)
+  let base_draws = gutter_draws(base, gutter)
+  assert_eq(base_draws.map(fn(draw) { (draw.0, draw.1) }), [
+    (0U, 1U),
+    (1U, 1U),
+    (2U, 1U),
+  ])
+  // DrawShape positions the whole paragraph. Add each label's own baseline.
+  let baseline = (i : Int32) => base_draws[i].3 + numbers.lines[i].baseline_y_pt
+  let first_gap = baseline(1) - baseline(0)
+  let second_gap = baseline(2) - baseline(1)
+  assert_true(first_gap > second_gap && second_gap > 0.0)
+  assert_eq(gutter_draws(extended, gutter), base_draws)
+  assert_eq(gutter_draws(presented, gutter), base_draws)
+
+  // Signal exposes paint on handles. Attach the root transform using
+  // the engine's presentation metadata without replacing the live tree.
+  fixture.f.root.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), opacity: 0.5, })
+  })
+  fixture.frame()
+  let arena = @engine.FrameArena::new()
+  let root = arena.push_box(
+    -1,
+    1UL,
+    @engine.LayoutStyle::default(),
+    None,
+    -1,
+    -1,
+  )
+  arena.set_root(root)
+  arena.set_transform(
+    root,
+    { ..@engine.TransformStyle::default(), translate_y_pt: 23.0, },
+    [],
+  )
+  scene.sync_springs_after_reconcile(arena)
+  scene.sync_spring_targets(1UL)
+  ignore(scene.evaluate_springs_and_xforms(1UL))
+  let gutter = fixture.gutter_shape("1\n2\n3").shape_id
+  let (extended, _, _) = scene.encode_ext(
+    640.0, 320.0, 1.0, clear, @engine.host_cap_all,
+  )
+  let presented = scene.encode_presented(640.0, 320.0, 1.0, clear)
+  let shifted_draws = gutter_draws(extended, gutter)
+  assert_eq(gutter_draws(presented, gutter), shifted_draws)
+  assert_eq(shifted_draws.length(), base_draws.length())
+  for i, draw in shifted_draws {
+    let (line, count, x, y, _) = base_draws[i]
+    assert_eq((draw.0, draw.1, draw.2, draw.4), (line, count, x, 32768U))
+    assert_true((draw.3 - y - 23.0).abs() < 0.001)
+  }
+}
+
+///|
+test "typing into the editor updates the document, gutter, syntax and history" {
+  let original = "let x = 1\nlet y = 2"
+  let inserted = "// 😀\n"
+  let v = EditorFixture::new(original)
+  v.assert_gutter("1\n2")
+  v.assert_keyword(original, 0)
+  v.click("Code editor")
+  assert_true(v.f.is_focused(v.field))
+  assert_true(
+    v.f.driver.push_ime_commit(
+      inserted,
+      session=v.f.driver.ime_session(),
+      replace_start=0,
+      replace_len=0,
+    ),
+  )
+  v.frame()
+  assert_eq(v.ed.text(), inserted + original)
+  assert_eq(v.ed.selection_range(), (6, 6))
+  assert_true(v.ed.can_undo())
+  v.assert_gutter("1\n2\n3")
+  v.assert_keyword(inserted + original, 6)
+  for primary in [@engine.mod_meta, @engine.mod_ctrl] {
+    v.f.driver.set_primary_mod(primary)
+    assert_eq(v.f.driver.push_key(@signal.KeyInput::chord(primary, 'z')), L3)
+    v.frame()
+    assert_eq(v.ax("Code editor").value, original)
+    v.assert_gutter("1\n2")
+    assert_true(v.ed.can_redo())
+    assert_eq(
+      v.f.driver.push_key(
+        @signal.KeyInput::chord(primary | @engine.mod_shift, 'z'),
+      ),
+      L3,
+    )
+    v.frame()
+    assert_eq(v.ax("Code editor").value, inserted + original)
+    v.assert_gutter("1\n2\n3")
+    assert_false(v.ed.can_redo())
+  }
+}
+
+///|
+test "find and replace controls update the document through runtime events" {
+  let original = "😀 let x\nlet y"
+  let v = EditorFixture::new(original)
+  v.click("Find")
+  v.insert("let")
+  assert_eq(v.ed.match_count(), 2)
+  assert_eq(v.ax("Code editor").value, original)
+  v.click("Next")
+  assert_eq(v.ed.selection_range(), (3, 6))
+  v.click("Previous")
+  assert_eq(v.ed.selection_range(), (9, 12))
+  v.click("Replace with")
+  v.insert("val")
+  v.click("Replace")
+  assert_eq(v.ax("Code editor").value, "😀 let x\nval y")
+  assert_eq(v.ed.selection_range(), (3, 6))
+  v.click("Replace all")
+  assert_eq(v.ax("Code editor").value, "😀 val x\nval y")
+  assert_eq(v.ed.match_count(), 0)
+  v.click("Undo")
+  assert_eq(v.ax("Code editor").value, "😀 let x\nval y")
+  v.click("Redo")
+  assert_eq(v.ax("Code editor").value, "😀 val x\nval y")
+}
+
+///|
+test "submitting Find reveals an offscreen match and preserves later manual scrolling" {
+  let prefix = "plain line\n".repeat(64)
+  let v = EditorFixture::new(prefix + "needle\n" + prefix, height=200.0)
+  let scene = v.f.scene()
+  v.click("Code editor")
+  v.click("Find")
+  v.insert("needle")
+  let find = v.control("Find")
+  assert_eq(v.f.focused(), find)
+  assert_eq(scene.scroll_offset(v.box), Some((0.0, 0.0)))
+  let before = scene.accepted_frame_id()
+  v.f.driver.push_host_key(
+    Window,
+    @engine.vk_return,
+    0U,
+    session=v.f.driver.ime_session(),
+    seq=1UL,
+    chars="\n",
+    interps=[Selector(@engine.sel_insert_newline)],
+  )
+  v.frame()
+  assert_true(scene.accepted_frame_id() > before)
+  assert_eq(v.f.focused(), find)
+  let hit = (prefix.length(), prefix.length() + 6)
+  assert_eq(v.ed.selection_range(), hit)
+  let (_, y) = scene.scroll_offset(v.box).unwrap()
+  assert_true(y > 0.0)
+  let r = scene.abs_rect(v.box).unwrap()
+  assert_true(
+    v.f.driver.push_scroll(
+      r.x + r.w / 2.0,
+      r.y + r.h / 2.0,
+      0.0,
+      -y - 1.0,
+      precise=true,
+    ),
+  )
+  v.frame()
+  assert_eq(scene.scroll_offset(v.box), Some((0.0, 0.0)))
+  v.click("Replace with")
+  v.insert("replacement")
+  assert_eq(v.ed.selection_range(), hit)
+  assert_eq(scene.scroll_offset(v.box), Some((0.0, 0.0)))
+}
+
+///|
+test "external search reveals its offscreen hit while Find retains focus and query" {
+  let prefix = "plain line\n".repeat(64) + "😀"
+  let text = prefix + "needle"
+  let v = EditorFixture::new(text, height=200.0)
+  let scene = v.f.scene()
+  v.click("Code editor")
+  v.click("Find")
+  v.insert("plain")
+  assert_eq(scene.scroll_offset(v.box), Some((0.0, 0.0)))
+  assert_eq(v.ed.match_count(), 64)
+  let before = scene.accepted_frame_id()
+  let hit = @widgets.search_text(text, "needle", 1)[0]
+  assert_true(v.ed.reveal_range(hit.start, "needle"))
+  v.frame()
+  assert_true(scene.accepted_frame_id() > before)
+  assert_eq(v.ed.selection_range(), (prefix.length(), text.length()))
+  assert_true(scene.scroll_offset(v.box).unwrap().1 > 0.0)
+  assert_eq(v.f.focused(), v.control("Find"))
+  assert_eq(v.ax("Find").value, "plain")
+  assert_eq(v.ed.match_count(), 64)
+  assert_false(v.ed.can_undo())
+}
+
+///|
+test "external reveal refuses while a document or search field holds marked text" {
+  for label in ["Code editor", "Find", "Replace with"] {
+    let v = EditorFixture::new("needle at the start")
+    v.click(label)
+    assert_eq(v.f.focused(), v.control(label))
+    assert_true(
+      v.f.driver.push_ime_marked("ni", session=v.f.driver.ime_session()),
+    )
+    v.frame()
+    assert_true(v.ed.is_composing(), msg=label)
+    assert_eq(v.ed.text(), "needle at the start")
+    let selection = v.ed.selection_range()
+    assert_false(v.ed.reveal_range(0, "needle"), msg=label)
+    assert_eq(v.ed.selection_range(), selection)
+    assert_true(v.ed.is_composing())
+  }
+}
+
+///|
+test "find_open mounts only search controls and focuses Find on each opening" {
+  let v = EditorFixture::new("hello", toggle=true)
+  for i in 0..<2 {
+    let records = ax_view(v.f.driver.encode_ax_packet_v5(1U).unwrap())
+    assert_false(
+      records.any(a => a.label == "Find" || a.label == "Replace with"),
+    )
+    v.click("Code editor")
+    assert_true(v.f.is_focused(v.field))
+    v.open.set(true)
+    v.frame()
+    assert_eq(v.f.focused(), v.control("Find"))
+    assert_true(v.control("Replace with").is_present())
+    let records = ax_view(v.f.driver.encode_ax_packet_v5(1U).unwrap())
+    assert_false(records.any(a => a.label == "Undo" || a.label == "Redo"))
+    if i == 0 {
+      v.insert("hello")
+    }
+    assert_eq(v.ax("Find").value, "hello")
+    v.open.set(false)
+    v.frame()
+  }
+}

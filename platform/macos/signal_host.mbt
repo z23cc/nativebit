@@ -107,6 +107,8 @@ pub fn run_signal(
     run_signal_snapshot(host, req, width, height)
     return
   }
+  let bench = RunBench::from_env(host_now_ns())
+  defer bench.emit_exit()
   let ctx = AppContext::new()
   defer ctx.destroy()
   // `SignalMacHost` publishes NBAX v5 packets and takes AX actions by their
@@ -143,15 +145,37 @@ pub fn run_signal(
       ctx.cancel_quit(token) |> ignore
     }
   }
-  mac.step(shaper) |> ignore
+  let step = fn() {
+    if mac.step_report(shaper).submitted is Some(result) {
+      bench.on_submit(result)
+    }
+  }
+  step()
+  bench.emit_signal("start", ctx, win, host)
+  defer bench.emit_signal("stop", ctx, win, host)
   while !mac.exit_requested() {
+    let mut wait_ms = mac.wait_ms()
+    if bench.next_deadline_ns() != 0UL {
+      let now = host_now_ns()
+      if bench.sample_due(now) {
+        bench.emit_signal("sample", ctx, win, host)
+      }
+      let frame_ns = if bench.scroll_pt > 0.0 {
+        let fps = win.max_fps()
+        1_000_000_000UL / (if fps > 0 { fps } else { 60 }).to_uint64()
+      } else {
+        0UL
+      }
+      bench.drive(win, now, frame_ns)
+      wait_ms = bench.cap_wait_ms(now, wait_ms)
+    }
     // Commands and AX actions arrive through the same ordered ledger as
     // events; a plain event poll would fail on the first one.
-    let batch = ctx.poll_dispatch(wait_ms=mac.wait_ms())
+    let batch = ctx.poll_dispatch(wait_ms~)
     ctx.ack_barrier(mac.process(batch))
     if mac.exit_requested() {
       break
     }
-    mac.step(shaper) |> ignore
+    step()
   }
 }

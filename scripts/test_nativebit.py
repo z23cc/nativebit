@@ -142,18 +142,36 @@ class NativeBitTests(unittest.TestCase):
         self.new_project("--template", "logviewer")
         module = (self.project / "moon.mod").read_text(encoding="utf-8")
         self.assertRegex(module, r'(?m)^\s*name\s*=\s*"outside/logviewer"\s*$')
+        for pattern in ("moon.pkg", "*.mbt"):
+            for path in self.project.rglob(pattern):
+                source = path.read_text(encoding="utf-8")
+                self.assertNotIn("z23cc/nativebit/element", source, path)
+                self.assertNotIn("@element", source, path)
+        subprocess.run(
+            [
+                sys.executable,
+                CLI.with_name("check_core_semantic_purity.py"),
+                "--app",
+                self.project / "app",
+            ],
+            cwd=self.cwd,
+            check=True,
+        )
+        self.assertTrue(any((self.project / "app").glob("*_wbtest.mbt")))
 
-        for entry in ("macos/main.mbt", "windows/main.mbt", "web/main.mbt"):
+        # The app owns its command queue; every entry loads it and runs it on Signal.
+        for entry, run in (
+            ("macos/main.mbt", r"@mac\.run_signal\s*\("),
+            ("windows/main.mbt", r"@win_signal\.run_signal\s*\("),
+            ("web/main.mbt", r"@host\.SignalWebEntry\[@app\.LogViewer\]"),
+        ):
             source = (self.project / entry).read_text(encoding="utf-8")
             self.assertNotRegex(source, r"\bnbax_v[234]\s*=\s*true\b", entry)
-            if entry == "web/main.mbt":
-                self.assertIn("driver.runtime_with_commands(", source, entry)
-                self.assertIn("@app.commands()", source, entry)
-            else:
-                self.assertRegex(source, r"@host\.run_with_commands\s*\(", entry)
-                self.assertIn("@app.commands()", source, entry)
+            self.assertIn("@app.LogViewer::load(", source, entry)
+            self.assertRegex(source, run, entry)
         commands = (self.project / "web" / "commands.mbt").read_text(encoding="utf-8")
         self.assertIn('#export_name("nb_wb_finish_copy")', commands)
+        self.assertIn("driver.finish_copy(", commands)
 
         self.invoke("check")
 

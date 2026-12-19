@@ -360,7 +360,9 @@ fn[S, M] run_session(
   defer bench.emit_live("stop", ctx, win, rt)
   while !session.exit_requested() {
     let now_ns = host_now_ns()
-    bench.sample(ctx, win, rt, now_ns)
+    if bench.sample_due(now_ns) {
+      bench.emit_live("sample", ctx, win, rt)
+    }
     bench.drive(win, now_ns, clock.frame_ns)
     if ax.sync(win, rt, now_ns) {
       session.request_frame()

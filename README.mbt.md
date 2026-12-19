@@ -148,7 +148,7 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 
 Search for `超时` and press Enter after committing the composition. The first match is line 100. **Next** moves to line 200 and **Clear** returns to that line in the full list. **Append 100** adds another batch of sample lines. Search for `#37` followed by a space to try **Copy line** on a long record. The app waits for the host to acknowledge the full text before showing **Copied**.
 
-The generated desktop entries call `run_with_commands`. The Web entry uses `driver.runtime_with_commands` and forwards asynchronous copy results to the same session. Both use the [shared command bindings](element/command.mbt). See the [Web ABI](platform/web/WEB_ABI.md) for the copy callback and the [log viewer measurements](#log-viewer-resource-checks) for resource use.
+The app is pure Signal: it queues copy, cancel and append through its own [`FrameWork`](signal_work/command.mbt), and the generated entries run it with `run_signal` on the desktop and `SignalWebEntry` on the Web. The Web entry forwards asynchronous copy results to the session that started them. See the [Web ABI](platform/web/WEB_ABI.md) for the copy callback and the [log viewer measurements](#log-viewer-resource-checks) for resource use.
 
 ## File and log explorer
 
@@ -276,8 +276,8 @@ On an M5 Max at `1454ec5`, 5K text entry took 0.639 ms of GPU time per frame wit
 
 These measurements come from [Phase 5.3](docs/phase5-spec.md#53-资源与性能验收). The 7.4 verification covers the benchmark build and recording tests.
 
-- **macOS** · During a 30-minute scroll run on a 60 Hz display, each of the 25 post-warm-up samples had 203 live nodes, 113 text shapes and two atlas pages. A separate 100-window run ended each cycle with zero live window contexts and zero in-flight submissions.
-- **Web** · Chromium and WebKit each recorded zero animation frame callbacks and zero accepted frames during 10 seconds of idle time. After 100 remounts per browser, the tracked listeners, observers and pending frames were all released. GPU and Wasm heap reclamation were not measured.
+- **macOS** · These figures are from the Elm app; the Signal soak is pending. During a 30-minute scroll run on a 60 Hz display, each of the 25 post-warm-up samples had 203 live nodes, 113 text shapes and two atlas pages. A separate 100-window run ended each cycle with zero live window contexts and zero in-flight submissions.
+- **Web** · On the Signal app, Chromium and WebKit each recorded zero animation frame callbacks, zero accepted frames and zero submit attempts during 10 seconds of idle time, as the Elm app did. The Scene holds 165 live nodes at 1060 × 720 and 145 at 390 × 600, against 163 and 142 before the switch. In the remount probe, each dispose released observers, shapes, icons, Scene nodes, mirror and IME resources, the debug handle and pending frames, but two tracked listeners remained after the first dispose in both browsers. The Elm app at `463bc0f` left the same two, so the 100-cycle run stops there. GPU and Wasm heap reclamation were not measured.
 
 See [macOS commands and sampling details](docs/phase5-spec.md#53-资源与性能验收), the [browser benchmark](bench/web/README.md) and the [Windows W1 workbench test](docs/windows-acceptance.md#同机基准).
 

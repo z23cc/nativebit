@@ -86,6 +86,8 @@ pub fn[A] SignalWebEntry::init(
     self.encode_ax(d)
   })
   web.set_primary_mod(primary_mod.reinterpret_as_uint())
+  // An app's copy commands write through the page's `command_copy`.
+  web.enable_command_clipboard()
   let host = web.host()
   if host.state() is Loaded {
     let rc = host.mount()
@@ -204,6 +206,30 @@ pub fn[A] SignalWebEntry::dispose(self : SignalWebEntry[A]) -> Int32 {
 }
 
 ///|
+/// Runs the commands an input callback queued while the browser event is still being handled,
+/// so a clipboard write keeps its user activation; the desktop `SignalHost` does the same after
+/// each batch. Streams still wait for the next frame, and nothing runs while a frame is in flight.
+fn[A] SignalWebEntry::input_boundary(self : SignalWebEntry[A]) -> Unit {
+  if self.web is Some(web) && !web.in_step {
+    web.driver().flush_commands() |> ignore
+  }
+}
+
+///|
+/// The page's `nb_wb_finish_copy`: completes a clipboard write this session started, once.
+pub fn[A] SignalWebEntry::finish_copy(
+  self : SignalWebEntry[A],
+  lo : Int32,
+  hi : Int32,
+  code : Int32,
+  generation : Int32,
+) -> Unit {
+  if self.web is Some(web) {
+    web.finish_host_copy(lo, hi, code, generation)
+  }
+}
+
+///|
 pub fn[A] SignalWebEntry::push_pointer(
   self : SignalWebEntry[A],
   x : Float,
@@ -217,6 +243,7 @@ pub fn[A] SignalWebEntry::push_pointer(
   if self.web is Some(web) {
     web.push_pointer(x, y, phase, button)
   }
+  self.input_boundary()
 }
 
 ///|
@@ -248,11 +275,13 @@ pub fn[A] SignalWebEntry::push_key(
   unmod_text : String,
   insert_text : String,
 ) -> Int32 {
-  match self.web {
+  let tier = match self.web {
     Some(web) =>
       web.push_key(vk, mods, phase, composing, unmod_text, insert_text)
     None => 7
   }
+  self.input_boundary()
+  tier
 }
 
 ///|
@@ -280,6 +309,7 @@ pub fn[A] SignalWebEntry::push_ime_commit(
   if self.web is Some(web) {
     web.push_ime_commit(text)
   }
+  self.input_boundary()
 }
 
 ///|
@@ -297,6 +327,7 @@ pub fn[A] SignalWebEntry::push_paste(
   if self.web is Some(web) {
     web.push_paste(text)
   }
+  self.input_boundary()
 }
 
 ///|
@@ -315,6 +346,7 @@ pub fn[A] SignalWebEntry::push_ax_action(
   let packed = (id_hi.reinterpret_as_uint().to_uint64() << 32) |
     id_lo.reinterpret_as_uint().to_uint64()
   web.driver().push_ax_action_packed(action_kind, packed, value~) |> ignore
+  self.input_boundary()
 }
 
 ///|
@@ -327,8 +359,9 @@ pub fn[A] SignalWebEntry::font_ready(self : SignalWebEntry[A]) -> Unit {
 ///|
 /// The kinds of `nb_wb_debug_stat` an Elm entry reports, where Signal has
 /// them: `0` accepted frames, `1` font epoch, `2` IME discards, `3` AX
-/// revision, `11` AX packet bytes, `12` IME session, `18` live scene nodes,
-/// `19` layout passes, `21`/`22` computed/reused layout nodes and `23` (`1`)
+/// revision, `5` (`1`) while a composition is marked, `11` AX packet bytes,
+/// `12` IME session, `18` live scene nodes, `19` layout passes, `20` frames
+/// handed to submit, `21`/`22` computed/reused layout nodes and `23` (`1`)
 /// that the layout counters are available. Other kinds read `0`.
 pub fn[A] SignalWebEntry::stat(self : SignalWebEntry[A], kind : Int32) -> Int32 {
   guard self.web is Some(web) else { return 0 }
@@ -338,10 +371,12 @@ pub fn[A] SignalWebEntry::stat(self : SignalWebEntry[A], kind : Int32) -> Int32 
     1 => web.stat(1)
     2 => web.stat(2)
     3 => self.ax_rev.reinterpret_as_int()
+    5 => web.stat(13)
     11 => self.ax_bytes
     12 => web.driver().ime_session().reinterpret_as_int()
     18 => scene.live_node_count()
     19 => scene.layout_count()
+    20 => web.stat(12)
     21 => scene.layout_work().0.to_int()
     22 => scene.layout_work().1.to_int()
     23 => 1

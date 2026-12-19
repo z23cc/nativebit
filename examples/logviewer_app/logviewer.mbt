@@ -1,98 +1,55 @@
 ///|
-pub struct State {
-  priv count : Int32
-  priv input : @base.TextInputModel
-  priv query : String
-  priv matches : Array[Int32]
-  priv list : @base.VirtualListModel
-  priv anchor : Int32
-  priv dark : Bool
-  priv compact : Bool
-  priv list_height : Double
-  priv epoch : UInt64
-  priv seq : UInt64
-  priv pending : Array[@element.AppCommand]
-  priv last_command : UInt64
-  priv last_copy : UInt64
-  priv notice : String
-}
+let contract_version : String = "logviewer@1"
 
 ///|
-pub enum Msg {
-  Input(@base.TextInputEvent)
-  Search
-  Next
-  Clear
-  List(@base.VirtualListEvent)
-  Edge(Bool)
-  CopyLine
-  ToggleTheme
-  Resize(Bool, Double)
-  AppendMore
-  Lines(@element.AppendBatch)
-  Ack(UInt64, @element.CommandResult)
-}
+let templates_json : String =
+  #|{"version":1,"contract_version":"logviewer@1","templates":[]}
 
 ///|
-let list_key : UInt64 = @element.hash_key_str("logs-list")
+let list_key : UInt64 = 0x4C4F4753UL
+
+///|
+let input_key : UInt64 = 0x51554552UL
+
+///|
+let key_theme : UInt64 = 1UL
+
+///|
+let key_append : UInt64 = 2UL
+
+///|
+let key_search : UInt64 = 3UL
+
+///|
+let key_next : UInt64 = 4UL
+
+///|
+let key_clear : UInt64 = 5UL
+
+///|
+let key_copy : UInt64 = 6UL
+
+///|
+/// The stream that delivers appended batches; one token per block of 100 lines.
+let append_sid : UInt32 = 1U
 
 ///|
 let pitch : Double = 36.0
 
 ///|
-fn dimensions(width : Float, height : Float) -> (Bool, Double) {
+/// The window size picks the arrangement; a change moves layout values, it rebuilds nothing but
+/// the title.
+#derive(Eq)
+priv struct Mode {
+  compact : Bool
+  list_height : Double
+}
+
+///|
+fn mode_for(width : Float, height : Float) -> Mode {
   let compact = width < 680.0
   let available = height.to_double() - (if compact { 256.0 } else { 264.0 })
-  (compact, if available > pitch { available } else { pitch })
-}
-
-///|
-pub fn initial_state(width~ : Float = 1060.0, height~ : Float = 720.0) -> State {
-  let (compact, list_height) = dimensions(width, height)
-  {
-    count: 100000,
-    input: @base.TextInputModel::new(),
-    query: "",
-    matches: [],
-    list: @base.VirtualListModel::new(active=0, selected=0),
-    anchor: 1,
-    dark: false,
-    compact,
-    list_height,
-    epoch: 1UL,
-    seq: 0UL,
-    pending: [],
-    last_command: 0UL,
-    last_copy: 0UL,
-    notice: "",
-  }
-}
-
-///|
-fn viewport(w : Int32, h : Int32, scale : Float) -> Msg {
-  let ratio = if scale > 0.0 { scale } else { 1.0 }
-  let (compact, height) = dimensions(
-    Float::from_int(w) / ratio,
-    Float::from_int(h) / ratio,
-  )
-  Resize(compact, height)
-}
-
-///|
-pub fn resize(
-  state : State,
-  width_px : Int32,
-  height_px : Int32,
-  scale : Float,
-) -> Msg? {
-  let event = viewport(width_px, height_px, scale)
-  if event is Resize(compact, height) &&
-    compact == state.compact &&
-    height == state.list_height {
-    None
-  } else {
-    Some(event)
-  }
+  { compact, list_height: if available > pitch { available } else { pitch }, }
 }
 
 ///|
@@ -152,74 +109,183 @@ fn find(query : String, first : Int32, last : Int32) -> Array[Int32] {
 }
 
 ///|
+priv struct State {
+  ui : @widgets.Ui
+  work : @signal_work.FrameWork
+  owner : @signal.Scope
+  mode : @signal.Signal[Mode]
+  dark : @signal.Signal[Bool]
+  /// Lines in the log; line ids run from 1 to `count`.
+  count : @signal.Signal[Int32]
+  input : @signal.TextBuffer
+  /// The submitted query and its matching line ids in ascending order.
+  query : @signal.Signal[String]
+  matches : @signal.Signal[Array[Int32]]
+  /// The list's single cursor record: the keyboard cursor and the selection are the same row.
+  cursor : @signal.Signal[Int32]
+  notice : @signal.Signal[String]
+  /// The line Clear returns to: the last selected line, kept while a search has no matches.
+  mut anchor : Int32
+  /// Appended batches carry the epoch of the query they were requested under.
+  mut epoch : UInt64
+  mut seq : UInt64
+  /// Only the latest copy may report its outcome.
+  mut copy_token : UInt64
+  mut stream : @signal_work.AppendStream?
+}
+
+///|
+/// The Log viewer on a `RuntimeHost`. The host mounts it on its first step.
+pub struct LogViewer {
+  priv host : @runtime_abi.RuntimeHost
+  priv mut state : State?
+}
+
+///|
+pub fn LogViewer::load(
+  platform~ : String,
+  width~ : Float = 1060.0,
+  height~ : Float = 720.0,
+) -> LogViewer raise {
+  let host = @runtime_abi.RuntimeHost::new(
+    @signal.SceneDriver::new(
+      @signal.Graph::new(),
+      viewport_w=width,
+      viewport_h=height,
+    ),
+    @runtime_abi.HostConfig::new(contract_version~, platform~),
+  )
+  let app : LogViewer = { host, state: None, }
+  let rc = host.load(app, templates_json)
+  guard rc == 0 else { fail("logviewer: load failed with \{rc}") }
+  app
+}
+
+///|
+pub fn LogViewer::host(self : LogViewer) -> @runtime_abi.RuntimeHost {
+  self.host
+}
+
+///|
 fn hit_count(s : State) -> Int32 {
-  if s.query == "" {
-    s.count
+  if s.query.get() == "" {
+    s.count.get()
   } else {
-    s.matches.length()
+    s.matches.get().length()
   }
 }
 
 ///|
+/// The line shown at `row` of the current view, or 0 past its end.
 fn line_id(s : State, row : Int32) -> Int32 {
-  if s.query == "" {
-    row + 1
+  if row < 0 {
+    0
+  } else if s.query.get() == "" {
+    if row < s.count.get() {
+      row + 1
+    } else {
+      0
+    }
   } else {
-    s.matches[row]
+    let matches = s.matches.get()
+    if row < matches.length() {
+      matches[row]
+    } else {
+      0
+    }
   }
+}
+
+///|
+/// The row of line `id` in the current view.
+fn row_of(s : State, id : Int32) -> Int32? {
+  if s.query.peek() == "" {
+    return if id >= 1 && id <= s.count.peek() { Some(id - 1) } else { None }
+  }
+  let matches = s.matches.peek()
+  let mut lo = 0
+  let mut hi = matches.length()
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    if matches[mid] < id {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  if lo < matches.length() && matches[lo] == id {
+    Some(lo)
+  } else {
+    None
+  }
+}
+
+///|
+fn current_row(s : State) -> Int32 {
+  @signal.normalize_list_cursor(s.cursor.get(), hit_count(s))
 }
 
 ///|
 fn selected_id(s : State) -> Int32 {
-  if s.list.selected < 0 {
-    0
-  } else {
-    line_id(s, s.list.selected)
+  line_id(s, current_row(s))
+}
+
+///|
+/// Moves the cursor; the list scrolls the row into view and the notice clears.
+fn select(s : State, row : Int32) -> Unit {
+  s.notice.set("")
+  s.cursor.set(row)
+}
+
+///|
+fn next(s : State) -> Unit {
+  let n = hit_count(s)
+  if n > 0 {
+    select(s, (current_row(s) + 1) % n)
   }
 }
 
 ///|
-fn enqueue(s : State, effect : @element.AppEffect) -> State {
-  let pending = s.pending.copy()
-  let id = s.last_command + 1UL
-  pending.push({ id, effect, })
-  { ..s, pending, last_command: id, }
+fn edge(s : State, last : Bool) -> Unit {
+  let n = hit_count(s)
+  if n > 0 {
+    select(s, if last { n - 1 } else { 0 })
+  }
 }
 
 ///|
-fn select(s : State, row : Int32) -> State {
-  let list = @base.VirtualListModel::new(
-    active=row,
-    selected=row,
-    bucket=s.list.bucket,
-  )
-  if row < 0 {
-    return { ..s, list, notice: "", }
-  }
-  let next = { ..s, list, anchor: line_id(s, row), notice: "", }
-  enqueue(next, ScrollTo(list_key, row.to_double() * pitch))
+/// PageUp and PageDown move the cursor by the rows the list viewport holds.
+fn page_by(s : State, dir : Int32) -> Unit {
+  let n = hit_count(s)
+  guard n > 0 else { return }
+  let rows = (s.mode.peek().list_height / pitch).floor().to_int().max(1)
+  select(s, (current_row(s).max(0) + dir * rows).clamp(min=0, max=n - 1))
 }
 
 ///|
-fn search(s : State, query : String) -> State {
-  if s.query == query && query != "" {
-    return update(s, Next)
+/// Searching the query already shown moves to its next match. A new query cancels batches
+/// still queued for the previous one; an empty query returns to the anchor line.
+fn search(s : State, query : String) -> Unit {
+  if s.query.peek() == query && query != "" {
+    next(s)
+    return
   }
-  let next = enqueue(
-    {
-      ..s,
-      query,
-      matches: find(query, 1, s.count),
-      epoch: s.epoch + 1UL,
-      seq: 0UL,
-    },
-    CancelThrough(s.epoch),
-  )
+  let id = selected_id(s)
+  if id > 0 {
+    s.anchor = id
+  }
+  let previous = s.epoch
+  s.epoch = s.epoch + 1UL
+  s.seq = 0UL
+  let matches = find(query, 1, s.count.peek())
+  s.matches.set(matches)
+  s.query.set(query)
+  s.work.cancel_through(s.owner, s.stream, previous, _ => ()) |> ignore
   select(
-    next,
+    s,
     if query == "" {
       s.anchor - 1
-    } else if next.matches.is_empty() {
+    } else if matches.is_empty() {
       -1
     } else {
       0
@@ -228,380 +294,675 @@ fn search(s : State, query : String) -> State {
 }
 
 ///|
-fn update(s : State, msg : Msg) -> State {
-  match msg {
-    Edge(last) =>
-      if hit_count(s) == 0 {
-        s
-      } else {
-        select(s, if last { hit_count(s) - 1 } else { 0 })
-      }
-    ToggleTheme => { ..s, dark: !s.dark, }
-    Resize(compact, list_height) => { ..s, compact, list_height, }
-    Input(ev) => {
-      let (input, outcome) = @base.text_input_update(s.input, ev)
-      let next = { ..s, input, }
-      if outcome is Submitted(text) && !input.edit.has_marked() {
-        search(next, text)
-      } else {
-        next
-      }
-    }
-    Search =>
-      if s.input.edit.has_marked() {
-        s
-      } else {
-        search(s, s.input.edit.committed_text())
-      }
-    Clear =>
-      if s.input.edit.has_marked() {
-        s
-      } else {
-        search({ ..s, input: @base.TextInputModel::new(), }, "")
-      }
-    Next =>
-      if hit_count(s) == 0 {
-        s
-      } else {
-        select(s, (s.list.selected + 1) % hit_count(s))
-      }
-    List(ev) => {
-      let (list, _) = @base.virtual_list_update(s.list, ev, hit_count(s))
-      if ev is SetBucket(_) || list.active < 0 {
-        { ..s, list, }
-      } else {
-        {
-          ..s,
-          list: { ..list, selected: list.active, },
-          // The list already requested reveal of its new active row. A preceding
-          // jump in this batch would otherwise run after it and hide that row.
-          pending: s.pending.filter(command => {
-            !(command.effect is ScrollTo(_, _))
-          }),
-          anchor: line_id(s, list.active),
-          notice: "",
-        }
-      }
-    }
-    CopyLine =>
-      if selected_id(s) == 0 {
-        s
-      } else {
-        let next = enqueue(s, Copy(source(selected_id(s))))
-        { ..next, last_copy: next.last_command, notice: "Copying…", }
-      }
-    AppendMore => {
-      let seq = s.seq + 1UL
-      // One token identifies the next deterministic block of 100 source rows.
-      enqueue({ ..s, seq, }, Append(s.epoch, seq, "+"))
-    }
-    Lines(batch) => {
-      guard batch.epoch == s.epoch && !batch.text.is_empty() else { return s }
-      let count = s.count + 100 * batch.text.length()
-      if s.query == "" {
-        return { ..s, count, }
-      }
-      let more = find(s.query, s.count + 1, count)
-      if more.is_empty() {
-        return { ..s, count, }
-      }
-      let matches = s.matches.copy()
-      for id in more {
-        matches.push(id)
-      }
-      let next = { ..s, count, matches, }
-      if s.matches.is_empty() {
-        select(next, 0)
-      } else {
-        next
-      }
-    }
-    Ack(id, result) => {
-      let pending = s.pending.filter(c => c.id != id)
-      if pending.length() == s.pending.length() {
-        return s
-      }
-      let notice = if id == s.last_copy && s.notice == "Copying…" {
+fn copy_line(s : State) -> Unit {
+  let id = selected_id(s)
+  guard id > 0 else { return }
+  s.copy_token = s.copy_token + 1UL
+  let token = s.copy_token
+  s.notice.set("Copying…")
+  s.work.copy(s.owner, source(id), result => {
+    if token == s.copy_token && s.notice.peek() == "Copying…" {
+      s.notice.set(
         match result {
           Done => "Copied"
           Denied => "Copy denied"
           _ => "Clipboard unavailable"
-        }
-      } else if result is Backpressured {
-        "Append queue full"
-      } else if result is MissingTarget {
-        "Scroll unavailable"
-      } else {
-        s.notice
-      }
-      { ..s, pending, notice, }
-    }
-  }
-}
-
-///|
-pub fn commands() -> @element.CommandBindings[State, Msg] {
-  {
-    pending: s => s.pending,
-    on_result: (id, result) => Ack(id, result),
-    append: Some((1U, batch => Lines(batch))),
-  }
-}
-
-///|
-pub fn logviewer_app() -> @element.App[State, Msg] {
-  {
-    update,
-    view,
-    on_host: signal => {
-      match signal {
-        ViewportChanged(w, h, scale) => Some(viewport(w, h, scale))
-        _ => None
-      }
-    },
-  }
-}
-
-///|
-fn label(
-  text : String,
-  size : Float,
-  color : @nb.Color,
-) -> @element.Element[Msg] {
-  @element.text(text, size_pt=size, color~, wrap=false).overflow(Clip)
-}
-
-///|
-fn toolbar(s : State, t : @base.Theme) -> @element.Element[Msg] {
-  let mark = @base.column(
-    [(18.0 : Float), 12.0, 16.0].map(w => {
-      @element.div().w_pt(w).h_pt(3.0).bg(t.accent).radius(1.5)
-    }),
-    gap=3.0,
-  ).ax_hidden()
-  let title = label(
-    "Logbook",
-    if s.compact {
-      17.0
-    } else {
-      26.0
-    },
-    t.text_primary,
-  )
-  let name = if s.compact {
-    title
-  } else {
-    @base.row(
-      [mark, title, label("Sample stream", 14.0, t.text_muted)],
-      gap=12.0,
-    ).align_items(Center)
-  }
-  @base.row(
-    [
-      name,
-      @base.spacer(),
-      @base.button(
-        if s.dark {
-          "Light theme"
-        } else {
-          "Dark theme"
         },
-        ToggleTheme,
-        t,
-        1UL,
-      ),
-      @base.button("Append 100", AppendMore, t, 2UL),
-    ],
-    gap=if s.compact { 5.0 } else { 10.0 },
-  )
-  .align_items(Center)
-  .h_pt(40.0)
+      )
+    }
+  })
+  |> ignore
 }
 
 ///|
-fn filters(s : State, t : @base.Theme) -> @element.Element[Msg] {
-  let input = @base.text_input_view(
-    s.input,
-    ev => Input(ev),
-    t,
-    @element.hash_key_str("logs-input"),
-    label="Search logs",
-    input_h_pt=36.0,
-  )
-  let actions = @base.row(
-      [
-        @base.button("Search", Search, t, 3UL, primary=true),
-        @base.button(
-          "Next",
-          Next,
-          t,
-          4UL,
-          disabled=s.query == "" || hit_count(s) == 0,
-        ),
-        @base.button(
-          "Clear",
-          Clear,
-          t,
-          5UL,
-          disabled=s.query == "" && s.input.edit.committed_text() == "",
-        ),
-      ],
-      gap=8.0,
-    )
-    .align_items(Center)
-    .h_pt(36.0)
-  if s.compact {
-    @base.column([input.w(Auto), actions], gap=6.0).h_pt(100.0)
+fn append_more(s : State) -> Unit {
+  s.seq = s.seq + 1UL
+  s.work.append(s.owner, s.stream, s.epoch, s.seq, "+", result => {
+    if result is Backpressured {
+      s.notice.set("Append queue full")
+    }
+  })
+  |> ignore
+}
+
+///|
+/// Each token is the next deterministic block of 100 lines. New lines that match the query join
+/// its results; the first ones to arrive for a query that had none are selected.
+fn receive(s : State, batch : @signal_work.AppendBatch) -> Unit {
+  guard batch.epoch == s.epoch && !batch.text.is_empty() else { return }
+  let before = s.count.peek()
+  let count = before + 100 * batch.text.length()
+  s.count.set(count)
+  let query = s.query.peek()
+  guard query != "" else { return }
+  let more = find(query, before + 1, count)
+  guard !more.is_empty() else { return }
+  let was_empty = s.matches.peek().is_empty()
+  let matches = s.matches.peek().copy()
+  for id in more {
+    matches.push(id)
+  }
+  s.matches.set(matches)
+  if was_empty {
+    select(s, 0)
+  }
+}
+
+///|
+fn palette_for(dark : Bool) -> @widgets.Palette {
+  let base = if dark {
+    @widgets.Palette::dark()
   } else {
-    @base.row([input.w_pt(0.0).flex_grow(1.0), actions], gap=12.0)
-    .align_items(End)
-    .h_pt(60.0)
+    @widgets.Palette::light()
   }
-}
-
-///|
-fn entry(
-  s : State,
-  t : @base.Theme,
-  id : Int32,
-  selected : Bool,
-) -> @element.Element[Msg] {
-  let kind = sample_index(id)
-  let (level, body) = samples[kind]
-  let ink = match level {
-    "ERROR" => t.text_error
-    "WARN" =>
-      if s.dark {
-        @nb.Color::rgb(252, 191, 95)
-      } else {
-        @nb.Color::rgb(145, 76, 0)
-      }
-    "DEBUG" => t.text_muted
-    _ => t.accent
-  }
-  let bg = if selected { t.bg_selected } else { t.bg_elevated }
-  let preview = if kind == 11 {
-    "Batch received 节点数据 · sample / …"
-  } else {
-    body
-  }
-  @base.row(
-    [
-      @element.div()
-      .w_pt(3.0)
-      .h_pt(20.0)
-      .radius(1.5)
-      .bg(if selected { t.accent } else { bg }),
-      label("#" + id.to_string(), 12.0, t.text_muted).w_pt(64.0),
-      label(level, 12.0, ink).w_pt(46.0),
-      label(preview, 14.0, t.text_primary).w_pt(0.0).flex_grow(1.0),
-    ],
-    gap=if s.compact { 5.0 } else { 14.0 },
-  )
-  .align_items(Center)
-  .padding_xy(8.0, 0.0)
-  .bg(bg)
-  .hover_bg(if selected { bg } else { t.bg_hover })
-  .ax(role=Row, label=source(id))
-}
-
-///|
-fn view(s : State) -> @element.Element[Msg] {
-  let theme = if s.dark { @base.Theme::dark() } else { @base.Theme::light() }
-  let accent = if s.dark {
+  let accent = if dark {
     @nb.Color::rgb(94, 226, 203)
   } else {
     @nb.Color::rgb(0, 105, 93)
   }
-  let t : @base.Theme = {
-    ..theme,
+  {
+    ..base,
     accent,
     focus_ring: accent,
-    bg_selected: if s.dark {
+    bg_selected: if dark {
       @nb.Color::rgb(18, 59, 66)
     } else {
       @nb.Color::rgb(215, 245, 237)
     },
+  }
+}
+
+///|
+fn metrics_for(compact : Bool) -> @widgets.Metrics {
+  {
+    ..@widgets.Metrics::regular(),
     row_h_pt: pitch,
-    padding_pt: if s.compact {
+    padding_pt: if compact {
       4.0
     } else {
       8.0
     },
-    font_size_pt: if s.compact {
+    font_size_pt: if compact {
       12.0
     } else {
       14.0
     },
   }
-  let n = hit_count(s)
-  let summary = @base.row([
-      label(
-        n.to_string() + (if n == 1 { " result" } else { " results" }),
-        14.0,
-        t.text_primary,
-      ),
-      @base.spacer(),
-      label(
-        if s.query == "" {
-          "All entries"
-        } else {
-          "Filtered"
-        },
-        13.0,
-        t.text_muted,
-      ),
-    ])
-    .align_items(Center)
-    .h_pt(24.0)
-  let list = @base.virtual_list_view(
-      s.list,
-      ev => List(ev),
-      t,
-      list_key,
-      n,
-      s.list_height,
-      fn(row, _, selected) { entry(s, t, line_id(s, row), selected) },
-    )
-    .w(Auto)
-    .ax(role=List, label="Log entries")
-    .keymap(
-      [
-        (@engine.chord_key(0U, @engine.vk_home), 1U),
-        (@engine.chord_key(0U, @engine.vk_end), 2U),
-      ],
-      id => Edge(id == 2U),
-    )
-    .bg(t.bg_elevated)
-    .radius(8.0)
-    .disabled(enabled=n == 0)
-  let footer = @base.row(
-      [
-        label(
-          if n == 0 {
-            "No matches"
+}
+
+///|
+fn primary_text(p : @widgets.Palette) -> @nb.Color {
+  p.text_primary
+}
+
+///|
+fn muted_text(p : @widgets.Palette) -> @nb.Color {
+  p.text_muted
+}
+
+///|
+fn clipped(width~ : Float? = None) -> @engine.LayoutStyle {
+  match width {
+    Some(w) =>
+      {
+        ..@engine.LayoutStyle::default().with_w(Pt(w)),
+        flex_shrink: 0.0,
+        overflow: Clip,
+      }
+    None => { ..@engine.LayoutStyle::default(), overflow: Clip, }
+  }
+}
+
+///|
+fn label(
+  s : State,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  text : () -> String,
+  size : Float,
+  color : (@widgets.Palette) -> @nb.Color,
+  layout~ : @engine.LayoutStyle = clipped(),
+) -> @signal.NodeHandle {
+  s.ui.text(sc, parent, text, size~, color~, layout~)
+}
+
+///|
+fn toolbar(s : State, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let bar = s.ui.row(sc, page)
+  bar.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_h(Pt(40.0)),
+    direction: Row,
+    align_items: Center,
+    gap: if s.mode.get().compact {
+      5.0
+    } else {
+      10.0
+    },
+    flex_shrink: 0.0,
+  })
+  let name = s.ui.row(sc, bar)
+  // The compact title drops the mark and the subtitle and uses a smaller face.
+  @signal.for_each_in(
+    sc,
+    name,
+    () => [if s.mode.get().compact { 1UL } else { 0UL }],
+    (nsc, key) => {
+      let w = s.ui.new_box(nsc, 0UL, layout={
+        ..@engine.LayoutStyle::default(),
+        direction: Row,
+        align_items: Center,
+        gap: 12.0,
+      })
+      if key == 1UL {
+        label(s, nsc, w, () => "Logbook", 17.0, primary_text) |> ignore
+      } else {
+        let mark = s.ui.column(nsc, w, gap=3.0)
+        s.ui.driver.set_ax_hidden(mark, true) |> ignore
+        for width in [(18.0 : Float), 12.0, 16.0] {
+          s.ui.surface(
+            nsc,
+            mark,
+            layout=@engine.LayoutStyle::default()
+              .with_w(Pt(width))
+              .with_h(Pt(3.0)),
+            paint=p => {
+              ..@engine.PaintStyle::default(),
+              bg: p.accent,
+              radius: @nb.Corners::all(1.5),
+            },
+          )
+          |> ignore
+        }
+        label(s, nsc, w, () => "Logbook", 26.0, primary_text) |> ignore
+        label(s, nsc, w, () => "Sample stream", 14.0, muted_text) |> ignore
+      }
+      w
+    },
+  )
+  s.ui.spacer(sc, bar) |> ignore
+  s.ui.button(
+    sc,
+    bar,
+    key_theme,
+    () => if s.dark.get() { "Light theme" } else { "Dark theme" },
+    () => s.dark.update(v => !v),
+  )
+  |> ignore
+  s.ui.button(sc, bar, key_append, () => "Append 100", () => append_more(s))
+  |> ignore
+}
+
+///|
+fn filters(s : State, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let compact = () => s.mode.get().compact
+  let box = s.ui.row(sc, page)
+  box.bind_layout(() => {
+    if compact() {
+      {
+        ..@engine.LayoutStyle::default().with_h(Pt(100.0)),
+        direction: Column,
+        gap: 6.0,
+        flex_shrink: 0.0,
+      }
+    } else {
+      {
+        ..@engine.LayoutStyle::default().with_h(Pt(60.0)),
+        direction: Row,
+        gap: 12.0,
+        align_items: End,
+        flex_shrink: 0.0,
+      }
+    }
+  })
+  let cell = s.ui.column(sc, box)
+  cell.bind_layout(() => {
+    if compact() {
+      { ..@engine.LayoutStyle::default().with_w(Auto), direction: Column, }
+    } else {
+      {
+        ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
+        direction: Column,
+        flex_grow: 1.0,
+      }
+    }
+  })
+  // Return after a committed composition searches; Return that only commits it does not.
+  s.ui.text_input(
+    sc,
+    cell,
+    input_key,
+    s.input,
+    label="Search logs",
+    input_h=36.0,
+    on_submit=text => if !s.input.is_composing() { search(s, text) },
+    layout=l => l.with_w(Pct(100.0)),
+  )
+  |> ignore
+  let actions = s.ui.row(sc, box, gap=8.0)
+  actions.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_h(Pt(36.0)),
+    direction: Row,
+    align_items: Center,
+    gap: 8.0,
+    flex_shrink: 0.0,
+  })
+  s.ui.button(
+    sc,
+    actions,
+    key_search,
+    () => "Search",
+    () => if !s.input.is_composing() { search(s, s.input.text()) },
+    primary=true,
+  )
+  |> ignore
+  s.ui.button(sc, actions, key_next, () => "Next", () => next(s), enabled=() => {
+    s.query.get() != "" && hit_count(s) > 0
+  })
+  |> ignore
+  s.ui.button(
+    sc,
+    actions,
+    key_clear,
+    () => "Clear",
+    () => {
+      if !s.input.is_composing() {
+        s.input.set_text("") |> ignore
+        search(s, "")
+      }
+    },
+    enabled=() => {
+      s.input.display() |> ignore
+      s.query.get() != "" || s.input.text() != ""
+    },
+  )
+  |> ignore
+}
+
+///|
+fn summary(s : State, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let row = s.ui.row(sc, page)
+  row.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_h(Pt(24.0)),
+    direction: Row,
+    align_items: Center,
+    flex_shrink: 0.0,
+  })
+  label(
+    s,
+    sc,
+    row,
+    () => {
+      let n = hit_count(s)
+      n.to_string() + (if n == 1 { " result" } else { " results" })
+    },
+    14.0,
+    primary_text,
+  )
+  |> ignore
+  s.ui.spacer(sc, row) |> ignore
+  label(
+    s,
+    sc,
+    row,
+    () => if s.query.get() == "" { "All entries" } else { "Filtered" },
+    13.0,
+    muted_text,
+  )
+  |> ignore
+}
+
+///|
+fn level_ink(s : State, level : String, p : @widgets.Palette) -> @nb.Color {
+  match level {
+    "ERROR" => p.text_error
+    "WARN" =>
+      if s.dark.get() {
+        @nb.Color::rgb(252, 191, 95)
+      } else {
+        @nb.Color::rgb(145, 76, 0)
+      }
+    "DEBUG" => p.text_muted
+    _ => p.accent
+  }
+}
+
+///|
+/// One log row. The row at an index shows whatever line the current view puts there, so every
+/// part reads the line id reactively; the row's AX label is the full source line.
+fn entry(
+  s : State,
+  rsc : @signal.Scope,
+  row : @signal.NodeHandle,
+  index : Int32,
+  state : @widgets.RowState,
+) -> Unit {
+  let id = () => line_id(s, index)
+  let part = (n : Int32) => {
+    let id = id()
+    if id <= 0 {
+      ""
+    } else {
+      let (level, body) = samples[sample_index(id)]
+      match n {
+        0 => "#" + id.to_string()
+        1 => level
+        _ =>
+          if sample_index(id) == 11 {
+            "Batch received 节点数据 · sample / …"
           } else {
-            "Line " + selected_id(s).to_string()
+            body
+          }
+      }
+    }
+  }
+  let bg = (p : @widgets.Palette) => {
+    if (state.selected)() {
+      p.bg_selected
+    } else {
+      p.bg_elevated
+    }
+  }
+  row.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(pitch))),
+    direction: Row,
+    align_items: Center,
+    gap: if s.mode.get().compact {
+      5.0
+    } else {
+      14.0
+    },
+    pad_l: 8.0,
+    pad_r: 8.0,
+    flex_shrink: 0.0,
+  })
+  row.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), bg: bg(s.ui.palette.get()), })
+  })
+  row.bind_style_deltas(() => {
+    let p = s.ui.palette.get()
+    [
+      {
+        mask: @engine.StateMask::hover(),
+        patch: @engine.patch().bg(
+          if (state.selected)() {
+            bg(p)
+          } else {
+            p.bg_hover
           },
-          14.0,
-          t.text_primary,
         ),
-        @base.spacer(),
-        label(s.notice, 12.0, t.accent),
-        @base.button("Copy line", CopyLine, t, 6UL, disabled=n == 0),
-      ],
-      gap=8.0,
-    )
-    .h_pt(40.0)
-    .align_items(Center)
-  let page = @base.column(
-      [toolbar(s, t), filters(s, t), summary, list, footer],
-      gap=if s.compact { 8.0 } else { 12.0 },
-    )
-    .padding(if s.compact { 10.0 } else { 26.0 })
-    .w(Pct(100.0))
-    .h(Pct(100.0))
-    .overflow(Clip)
-    .bg(t.bg_surface)
-  @base.focus_scope(page)
+      },
+    ]
+  })
+  s.ui.surface(
+    rsc,
+    row,
+    layout={
+      ..@engine.LayoutStyle::default().with_w(Pt(3.0)).with_h(Pt(20.0)),
+      flex_shrink: 0.0,
+    },
+    paint=p => {
+      ..@engine.PaintStyle::default(),
+      bg: if (state.selected)() {
+        p.accent
+      } else {
+        bg(p)
+      },
+      radius: @nb.Corners::all(1.5),
+    },
+  )
+  |> ignore
+  let texts = [
+    label(
+      s,
+      rsc,
+      row,
+      () => part(0),
+      12.0,
+      muted_text,
+      layout=clipped(width=Some(64.0)),
+    ),
+    label(
+      s,
+      rsc,
+      row,
+      () => part(1),
+      12.0,
+      p => level_ink(s, part(1), p),
+      layout=clipped(width=Some(46.0)),
+    ),
+    label(s, rsc, row, () => part(2), 14.0, primary_text, layout={
+      ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
+      flex_grow: 1.0,
+      overflow: Clip,
+    }),
+  ]
+  for text in texts {
+    s.ui.driver.set_ax_hidden(text, true) |> ignore
+  }
+  rsc.effect(() => {
+    let id = id()
+    s.ui.driver.set_ax_label(row, if id > 0 { source(id) } else { "" })
+    |> ignore
+  })
+}
+
+///|
+fn log_list(s : State, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let list = s.ui.list(
+    sc,
+    page,
+    list_key,
+    () => hit_count(s),
+    viewport_h=s.mode.peek().list_height,
+    active=s.cursor,
+    selected=s.cursor,
+    (rsc, row, index, state) => entry(s, rsc, row, index, state),
+    on_activate=_ => s.notice.set(""),
+    row_key=index => line_id(s, index).to_uint64(),
+    index_of=key => row_of(s, key.to_int()),
+    enabled=() => hit_count(s) > 0,
+    label="Log entries",
+  )
+  list
+  .node()
+  .bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      bg: s.ui.palette.get().bg_elevated,
+      radius: @nb.Corners::all(8.0),
+    })
+  })
+  // A new viewport height keeps the selected line in view. The reveal is requested from a frame
+  // task: it runs inside the frame, so the list scrolls against its new height after layout
+  // rather than against the old one in the settle that follows the app's flush.
+  let resized : Ref[Bool] = { val: false, }
+  sc.effect(() => {
+    if list.set_viewport_h(s.mode.get().list_height) {
+      resized.val = true
+    }
+  })
+  s.work.on_frame(sc, () => resized.val, () => {
+    resized.val = false
+    s.ui.driver.set_list_cursor(list, s.cursor.peek())
+  })
+  |> ignore
+  s.ui.driver.on_keys(
+    list.node(),
+    () => {
+      [
+        (@engine.chord_key(0U, @engine.vk_home), () => edge(s, false)),
+        (@engine.chord_key(0U, @engine.vk_end), () => edge(s, true)),
+        (@engine.chord_key(0U, @engine.vk_page_up), () => page_by(s, -1)),
+        (@engine.chord_key(0U, @engine.vk_page_down), () => page_by(s, 1)),
+      ]
+    },
+    repeat=_ => true,
+  )
+  |> ignore
+}
+
+///|
+fn footer(s : State, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let row = s.ui.row(sc, page, gap=8.0)
+  row.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_h(Pt(40.0)),
+    direction: Row,
+    align_items: Center,
+    gap: 8.0,
+    flex_shrink: 0.0,
+  })
+  label(
+    s,
+    sc,
+    row,
+    () => {
+      if hit_count(s) == 0 {
+        "No matches"
+      } else {
+        "Line " + selected_id(s).to_string()
+      }
+    },
+    14.0,
+    primary_text,
+  )
+  |> ignore
+  s.ui.spacer(sc, row) |> ignore
+  label(s, sc, row, () => s.notice.get(), 12.0, p => p.accent) |> ignore
+  s.ui.button(sc, row, key_copy, () => "Copy line", () => copy_line(s), enabled=() => {
+    hit_count(s) > 0
+  })
+  |> ignore
+}
+
+///|
+fn build_page(s : State, sc : @signal.Scope) -> @signal.NodeHandle {
+  let page = s.ui.new_box(sc, 0UL)
+  page.bind_layout(() => {
+    let compact = s.mode.get().compact
+    let pad : Float = if compact { 10.0 } else { 26.0 }
+    {
+      ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
+      direction: Column,
+      gap: if compact {
+        8.0
+      } else {
+        12.0
+      },
+      pad_l: pad,
+      pad_r: pad,
+      pad_t: pad,
+      pad_b: pad,
+      overflow: Clip,
+    }
+  })
+  page.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), bg: s.ui.palette.get().bg_surface, })
+  })
+  toolbar(s, sc, page)
+  filters(s, sc, page)
+  summary(s, sc, page)
+  log_list(s, sc, page)
+  footer(s, sc, page)
+  @widgets.focus_scope(page)
+  page
+}
+
+///|
+fn LogViewer::build(
+  self : LogViewer,
+  owner : @signal.Scope,
+  root : @signal.NodeHandle,
+) -> Bool {
+  let d = self.host.driver()
+  guard @signal_work.FrameWork::install(d) is Some(work) else { return false }
+  let (w, h) = d.viewport()
+  let mode = mode_for(w, h)
+  let ui = @widgets.Ui::new(
+    d,
+    owner,
+    palette=palette_for(false),
+    metrics=metrics_for(mode.compact),
+  )
+  let s : State = {
+    ui,
+    work,
+    owner,
+    mode: owner.signal(mode),
+    dark: owner.signal(false),
+    count: owner.signal(100000),
+    input: @signal.TextBuffer::new(owner),
+    query: owner.signal(""),
+    matches: owner.signal([]),
+    cursor: owner.signal(0),
+    notice: owner.signal(""),
+    anchor: 1,
+    epoch: 1UL,
+    seq: 0UL,
+    copy_token: 0UL,
+    stream: None,
+  }
+  s.stream = work.bind_append(owner, append_sid, batch => receive(s, batch))
+  self.state = Some(s)
+  owner.effect(() => {
+    let dark = s.dark.get()
+    let compact = s.mode.get().compact
+    ui.set_palette(palette_for(dark))
+    ui.set_metrics(metrics_for(compact))
+  })
+  // The keyboard moves the cursor without the app; a move to another row clears the notice.
+  let seen : Ref[Int32] = { val: s.cursor.peek(), }
+  owner.effect(() => {
+    let row = s.cursor.get()
+    if row != seen.val {
+      seen.val = row
+      s.notice.set("")
+    }
+  })
+  root.append(build_page(s, owner)) |> ignore
+  true
+}
+
+///|
+impl @runtime_abi.BundlePort for LogViewer with fn load(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for LogViewer with fn mount(self, _, _) {
+  guard self.host.driver().root() is Some(root) else { return -1 }
+  if self.build(root.scope(), root) {
+    0
+  } else {
+    -1
+  }
+}
+
+///|
+impl @runtime_abi.BundlePort for LogViewer with fn dispatch(_, _, _, _) {
+  0
+}
+
+///|
+/// Each frame the window size picks the arrangement.
+impl @runtime_abi.BundlePort for LogViewer with fn flush(self) {
+  if self.state is Some(s) {
+    let (w, h) = self.host.driver().viewport()
+    s.mode.set_if_changed(mode_for(w, h)) |> ignore
+  }
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for LogViewer with fn drain(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for LogViewer with fn dispose(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for LogViewer with fn close(_) {
+  0
 }

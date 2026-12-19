@@ -3,7 +3,7 @@
 
 Creates a private external project with the SDK's `scripts/nativebit.py new --template ...`,
 builds its macOS entry exactly like `nativebit.py run`, and drives the window through the
-opt-in `@host.run` environment switches (no Inspector, no extra entry API):
+opt-in macOS host environment switches (no Inspector, no extra entry API):
 
   NATIVEBIT_TELEMETRY_MS    `NATIVEBIT_TELEMETRY {json}` start/sample/stop/exit records
   NATIVEBIT_BENCH_SCROLL    one synthetic wheel event per display interval (scroll mode)
@@ -74,16 +74,16 @@ def load_nativebit(sdk: Path) -> Any:
 
 
 def cycle_main(source: str, cycles: int) -> str:
-    """Wrap the generated entry's `@host.run...` statement and its close marker in a loop.
-
-    Works for both `@host.run(...)` and `@host.run_with_commands(...)` entries, so the soak
-    always uses the template's own call.
-    """
+    """Repeat the generated window lifetime, including app creation for Signal."""
     lines = source.splitlines()
-    start = next((i for i, ln in enumerate(lines) if ln.lstrip().startswith("@host.run")), None)
+    # Each run() loads a fresh app because run_signal closes its host before returning.
+    start = next(
+        (i for i, ln in enumerate(lines) if ln.lstrip().startswith(("@host.run", "run() catch"))),
+        None,
+    )
     end = next((i for i, ln in enumerate(lines) if "NATIVEBIT_WINDOW_CLOSED" in ln), None)
     if start is None or end is None or end <= start:
-        raise ValueError("macos/main.mbt has no `@host.run...` call followed by NATIVEBIT_WINDOW_CLOSED")
+        raise ValueError("macos/main.mbt has no window run call followed by NATIVEBIT_WINDOW_CLOSED")
     indent = lines[start][: len(lines[start]) - len(lines[start].lstrip())]
     body = ["  " + ln if ln.strip() else ln for ln in lines[start : end + 1]]
     loop = [f"{indent}for _cycle = 0; _cycle < {cycles}; _cycle = _cycle + 1 {{", *body, f"{indent}}}"]

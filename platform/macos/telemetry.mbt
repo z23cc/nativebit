@@ -26,8 +26,7 @@ extern "C" fn nb_host_bench_request_close(window_handle : Int64) -> Int32 = "nb_
 let run_bench_scroll_leg : Int32 = 120
 
 ///|
-/// Opt-in soak instrumentation for `run`, configured only from the environment so external
-/// templates keep the same `run` call:
+/// Opt-in soak instrumentation for the Elm and Signal window loops:
 /// - `NATIVEBIT_TELEMETRY_MS`: print `NATIVEBIT_TELEMETRY {json}` at start, every interval and
 ///   after teardown.
 /// - `NATIVEBIT_BENCH_SCROLL`: queue one wheel event of that many points per display interval.
@@ -245,6 +244,33 @@ fn[S, M] RunBench::emit_live(
 }
 
 ///|
+fn RunBench::emit_signal(
+  self : RunBench,
+  phase : String,
+  ctx : AppContext,
+  win : NativeWindow,
+  host : @runtime_abi.RuntimeHost,
+) -> Unit {
+  if self.telemetry_ns > 0UL {
+    let driver = host.driver()
+    let scene = driver.scene()
+    // Signal runs effects instead of whole-view renders. Retries reuse the staged packet.
+    self.emit(
+      phase,
+      host_now_ns(),
+      Some(ctx),
+      Some(win),
+      scene.live_node_count(),
+      (
+        driver.graph().total_effect_runs(),
+        scene.layout_count(),
+        driver.staged_frames(),
+      ),
+    )
+  }
+}
+
+///|
 /// Final record after every host resource is released: only process-wide live counts are read.
 fn RunBench::emit_exit(self : RunBench) -> Unit {
   if self.telemetry_ns > 0UL {
@@ -260,20 +286,13 @@ fn RunBench::emit_exit(self : RunBench) -> Unit {
 }
 
 ///|
-/// Emit a periodic sample when one is due.
-fn[S, M] RunBench::sample(
-  self : RunBench,
-  ctx : AppContext,
-  win : NativeWindow,
-  rt : @element.Runtime[S, M],
-  now_ns : UInt64,
-) -> Unit {
+fn RunBench::sample_due(self : RunBench, now_ns : UInt64) -> Bool {
   if self.telemetry_ns == 0UL || now_ns < self.next_sample_ns {
-    return
+    return false
   }
   // Skip missed intervals instead of bursting after a long stall.
   while self.next_sample_ns <= now_ns {
     self.next_sample_ns += self.telemetry_ns
   }
-  self.emit_live("sample", ctx, win, rt)
+  true
 }

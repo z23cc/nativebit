@@ -17,6 +17,10 @@ pub struct SignalWebDriver {
   priv form_statuses : Map[Int32, String]
   priv copies : Map[Int32, (@signal.ClipboardResult) -> Unit]
   priv mut next_copy : Int32
+  /// Tells this driver's clipboard replies from those of earlier drivers in the same instance.
+  priv copy_session : Int32
+  /// Frames handed to the page's submit, whatever it answered.
+  priv mut submit_attempts : Int32
   priv pending_pastes : Array[(UInt32, String)]
   priv mut accepting_ax : Bool
   priv host : @runtime_abi.RuntimeHost
@@ -30,6 +34,15 @@ pub struct SignalWebDriver {
   /// The last error a `dispatch` returned, `0` when none has.
   priv mut dispatch_error : Int32
   priv mut step_error : Int32
+}
+
+///|
+let copy_sessions : Ref[Int32] = { val: 0, }
+
+///|
+fn next_copy_session() -> Int32 {
+  copy_sessions.val = copy_sessions.val + 1
+  copy_sessions.val
 }
 
 ///|
@@ -48,6 +61,8 @@ pub fn SignalWebDriver::new(
     form_statuses: {},
     copies: {},
     next_copy: 0,
+    copy_session: next_copy_session(),
+    submit_attempts: 0,
     pending_pastes: [],
     accepting_ax: false,
     shaper: @web.WebTextShaper::new(),
@@ -467,6 +482,7 @@ fn SignalWebDriver::step_frame(
   )
   match outcome {
     Frame(_, Some(res)) => {
+      self.submit_attempts = self.submit_attempts + 1
       self.last_submit = @web.submit_code(Some(res))
       match res {
         Accepted => {
@@ -518,7 +534,8 @@ fn SignalWebDriver::sync_ime_geometry(self : SignalWebDriver) -> Unit {
 /// `0` accepted frames, `1` font epoch, `2` IME discards, `3` last submit code,
 /// `4` queued input, `5` application entries, `6` live handles, `7` live scene nodes,
 /// `8` the last `dispatch` error, `9` stale IME events dropped,
-/// `10` all JS bundle lifecycle calls, `11` the last drain/flush error.
+/// `10` all JS bundle lifecycle calls, `11` the last drain/flush error,
+/// `12` frames handed to submit, `13` (`1`) while a composition is marked.
 /// Unknown kinds read `0`.
 pub fn SignalWebDriver::stat(self : SignalWebDriver, kind : Int32) -> Int32 {
   match kind {
@@ -534,6 +551,8 @@ pub fn SignalWebDriver::stat(self : SignalWebDriver, kind : Int32) -> Int32 {
     9 => self.driver().dispatch_log().stale_ime()
     10 => self.bundle.lifecycle_calls()
     11 => self.step_error
+    12 => self.submit_attempts
+    13 => self.marked().to_int()
     _ => 0
   }
 }

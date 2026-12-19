@@ -1,9 +1,9 @@
 ///|
-fn probe(_app : @element.App[@app.State, @app.Msg]) -> Unit {
+fn probe() -> Unit {
   fail("NATIVEBIT_PROBE_UNSUPPORTED logviewer: use check or run")
 }
 
 ///|
-fn smoke(_app : @element.App[@app.State, @app.Msg]) -> Unit raise {
+fn smoke() -> Unit raise {
   raise Failure("logviewer has no WARP smoke: use check or run")
 }

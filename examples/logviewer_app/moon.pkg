@@ -1,6 +1,11 @@
+// The Log viewer on Signal: a searchable 100,000-line virtual list with an append stream and
+// acknowledged copy. Standalone projects copy this package verbatim, so it imports SDK
+// packages only and its tests are white-box.
 import {
   "z23cc/nativebit" @nb,
-  "z23cc/nativebit/base",
-  "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_work",
+  "z23cc/nativebit/widgets",
 }

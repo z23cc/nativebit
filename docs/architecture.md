@@ -46,7 +46,7 @@ flowchart TD
 - 保留层的设计约束包括不保存用户闭包、trait object 或 `Msg` 泛型，交叉引用使用整数 ID。MoonBit UI 状态在 UI 线程更新，系统回调将变更入队。需要同步回答的输入法和无障碍查询读取已发布的镜像。
 - 样式由纯值补丁表达。动画使用[解析弹簧](phase2-p210-spring-spec.md)和呈现变换。持久化由应用显式选择 `PersistSlice`，运行中的系统资源由宿主重新创建。
 
-[日志查看器](../examples/logviewer_app/logviewer.mbt)用可选的 [CommandBindings](../element/command.mbt) 从状态读出待执行的命令。运行时按递增编号消费，绘制重试不会重放复制或追加。滚动请求等待布局，复制结果由宿主回送。Web 的回执还带初始化代次，避免旧请求确认新会话中复用的编号。查询切换时通过 `StreamGate` 取消旧代数据。
+[日志查看器](../examples/logviewer_app/logviewer.mbt)是纯 Signal 应用，在挂载时安装 [`FrameWork`](../signal_work/command.mbt)，复制、取消和追加都作为命令提交。命令只执行一次，绘制重试不会重放。复制结果由宿主回送。Web 回执在编号高位带上驱动实例的会话号，旧会话的回执不能确认新会话中复用的编号。查询切换时取消旧代的追加数据。
 
 [拖动捕获](../element/drag.mbt)开始时保存已接受帧的命中矩形，捕获失效后派发取消，避免重试中的新布局改变旧画面上的拖动坐标。
 

@@ -59,6 +59,21 @@ class CycleMainTests(unittest.TestCase):
             "    )"
         )
 
+    def test_signal_counter_reloads_app_each_cycle_and_leaves_probe_alone(self) -> None:
+        sdk = mac_logviewer.load_nativebit(Path(__file__).resolve().parents[1])
+        source = sdk.template_files("counter")[Path("macos/main.mbt")].decode("utf-8")
+        helper, main = source.split("fn main {", 1)
+        self.assertIn('let app = @app.Counter::load(platform="macos")', helper)
+        body = "    run()" + self.RUN_BODY
+        self.assertTrue(main.endswith("    probe()\n  } else {\n" + body + self.ENTRY_END))
+
+        loop = (
+            "    for _cycle = 0; _cycle < 7; _cycle = _cycle + 1 {\n"
+            + textwrap.indent(body, "  ")
+            + "    }\n"
+        )
+        self.assertEqual(mac_logviewer.cycle_main(source, 7), source.replace(body, loop))
+
     def test_rejects_missing_call_or_marker(self) -> None:
         for body in ('    println("NATIVEBIT_WINDOW_CLOSED")\n', "    @host.run(app, init)\n"):
             with self.subTest(body=body):

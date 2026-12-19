@@ -21,6 +21,7 @@ pub fn SignalWebDriver::dispatch_activation(Self, String) -> Int32
 pub fn SignalWebDriver::dispose(Self) -> Int32
 pub fn SignalWebDriver::enable_command_clipboard(Self) -> Unit
 pub fn SignalWebDriver::finish_copy(Self, Int32, Int32, Int32) -> Unit
+pub fn SignalWebDriver::finish_host_copy(Self, Int32, Int32, Int32, Int32) -> Unit
 pub fn SignalWebDriver::font_ready(Self) -> Unit
 pub fn SignalWebDriver::host(Self) -> @runtime_abi.RuntimeHost
 pub fn SignalWebDriver::mount_bundle(Self, String) -> Int32
@@ -70,6 +71,7 @@ pub struct SignalWebEntry[A] {
 }
 pub fn[A] SignalWebEntry::app(Self[A]) -> A?
 pub fn[A] SignalWebEntry::dispose(Self[A]) -> Int32
+pub fn[A] SignalWebEntry::finish_copy(Self[A], Int32, Int32, Int32, Int32) -> Unit
 pub fn[A] SignalWebEntry::font_ready(Self[A]) -> Unit
 pub fn[A] SignalWebEntry::init(Self[A], Float, Float, Float, Int32, Int32, () -> A raise) -> Int32
 pub fn[A] SignalWebEntry::input_settled(Self[A]) -> Int32

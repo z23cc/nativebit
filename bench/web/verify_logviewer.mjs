@@ -86,7 +86,9 @@ async function verify(page, engine, viewport, otherViewport) {
   await page.waitForFunction(() =>
     window.__nbWebHost?.acceptedFrames > 0 || !document.querySelector("#failure").hidden);
   assert.equal(await page.locator("#failure").textContent(), "");
-  assert.equal(await page.evaluate(() => window.__nbWebHost.exports.nb_wb_protocol_version(4)), 1);
+  // A Signal entry speaks NBAX v5 only.
+  assert.equal(await page.evaluate(() => window.__nbWebHost.exports.nb_wb_protocol_version(4)), 5);
+  assert.equal(await page.evaluate(() => typeof window.__nbWebHost.exports.nb_wb_input_settled), "function");
 
   const canvas = page.locator("#app");
   const mirror = page.locator("#mirror");
@@ -267,10 +269,12 @@ async function verify(page, engine, viewport, otherViewport) {
   await expectVisible(longLine.slice(0, 256));
   await expectCopy(() => click(button("Copy line")), longLine, true);
   const final = await stats();
-  // Two sessions in one Wasm instance both start their command IDs at one.
+  // Two sessions in one Wasm instance both start their command IDs at one. A Signal entry
+  // requires the NBAX v2–v5 chain (2048 | 4096 | 8192 | 16384) the page grants it.
   for (let i = 0; i < 2; i++) {
     assert.equal(await page.evaluate(({ width, height }) =>
-      window.__nbWebHost.exports.nb_wb_init(width, height, devicePixelRatio, 2, 16), viewport), 0);
+      window.__nbWebHost.exports.nb_wb_init(
+        width, height, devicePixelRatio, 2, 16 | 2048 | 4096 | 8192 | 16384), viewport), 0);
     await expectState(100000, 1);
     await click(button("Copy line"));
     await waitText("Copying…");

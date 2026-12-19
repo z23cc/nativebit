@@ -31,7 +31,7 @@ fn SignalWebDriver::request_copy(
   let id = self.next_copy
   let generation = self.host.generation()
   self.copies[id] = done
-  let code = host_command_copy(id, 0, text, generation)
+  let code = host_command_copy(id, self.copy_session, text, generation)
   if code != -1 {
     self.finish_copy(id, code, generation)
   }
@@ -58,6 +58,22 @@ pub fn SignalWebDriver::finish_copy(
         _ => Unavailable
       },
     )
+  }
+}
+
+///|
+/// Completes a clipboard command from the page's `nb_wb_finish_copy(lo, hi, code, generation)`.
+/// `hi` is the driver instance the write started in: every driver numbers its copies from one,
+/// so a reply from an earlier session in the same Wasm instance must not complete a new one.
+pub fn SignalWebDriver::finish_host_copy(
+  self : SignalWebDriver,
+  lo : Int32,
+  hi : Int32,
+  code : Int32,
+  generation : Int32,
+) -> Unit {
+  if hi == self.copy_session {
+    self.finish_copy(lo, code, generation)
   }
 }
 

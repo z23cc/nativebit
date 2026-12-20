@@ -1043,9 +1043,7 @@ fn SceneDriver::apply_field_selector(
       self.scene.mark_dirty(@engine.dirty_layout)
     }
     self.scene.mark_dirty(@engine.dirty_paint)
-    self.run_layout(shaper)
-    if shaper.font_epoch() != epoch {
-      self.scene.mark_dirty(@engine.dirty_layout)
+    if !self.layout_for_input(shaper) {
       return true
     }
     laid_out = self.scene.laid_out_text_shape(id, text, epoch)

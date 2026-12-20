@@ -1193,6 +1193,7 @@ pub fn Scene::on_submit_result(
       self.mutated_since_accept = true
       // Host already invalidated old-epoch shape_ids: clear without calling release_shape!
       self.stale_shape_ids.clear()
+      self.fresh_shape_ids.clear()
       self.text_overlays.clear()
       for i = 0; i < self.shaped.length(); i = i + 1 {
         self.shaped[i] = None

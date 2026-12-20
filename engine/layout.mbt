@@ -169,6 +169,50 @@ pub fn[T : TextLayoutPort] Scene::release_all_shapes(
 }
 
 ///|
+/// Whether the host's font epoch moved away from `before`, the epoch a shaping pass started at.
+/// The epoch is the host's and may be shared by several scenes, so it can move in the middle of
+/// a pass; a pass that saw it move holds shapes of a font table that is gone. Then every shape
+/// of the current epoch the scene holds or let go of during the pass is released exactly once,
+/// shapes of earlier epochs are never released, and the scene forgets them all as on
+/// `NeedReshape`, so the next layout shapes against the current table.
+pub fn[T : TextLayoutPort] Scene::discard_if_font_epoch_moved(
+  self : Scene,
+  shaper : T,
+  before : UInt32,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+) -> Bool {
+  let now = shaper.font_epoch()
+  guard now != before else { return false }
+  if now != 0U {
+    // Each id is in at most one of the three: a shape leaves `shaped` for
+    // `stale_shape_ids` (synced epoch) or `fresh_shape_ids` (newer), or is released.
+    if self.fresh_epoch == now {
+      for id in self.fresh_shape_ids {
+        if id != 0U {
+          shaper.release_shape(id)
+        }
+      }
+    }
+    if self.font_epoch == now {
+      for id in self.stale_shape_ids {
+        if id != 0U {
+          shaper.release_shape(id)
+        }
+      }
+    }
+    for shape in self.shaped {
+      if shape is Some(sp) && sp.font_epoch == now && sp.shape_id != 0U {
+        shaper.release_shape(sp.shape_id)
+      }
+    }
+  }
+  // Forgets every shape and cache without releasing anything more.
+  self.on_submit_result(NeedReshape, viewport_w_pt, viewport_h_pt)
+  true
+}
+
+///|
 
 ///|
 /// Returns true iff every visual line in `sp` ended at a hard `'\n'` or end-of-string
@@ -244,6 +288,8 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
         shaper.release_shape(existing.shape_id)
       } else if existing.font_epoch == self.font_epoch {
         shaper.release_shape(existing.shape_id)
+      } else {
+        self.let_go_fresh(existing)
       }
     None => ()
   }

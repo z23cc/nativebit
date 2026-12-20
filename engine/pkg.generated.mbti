@@ -1138,6 +1138,7 @@ pub fn Scene::control_flags_of(Self, StableId) -> UInt32
 pub fn Scene::create_box(Self, UInt64, LayoutStyle, paint? : PaintStyle) -> StableId
 pub fn Scene::create_text(Self, UInt64, LayoutStyle, String, TextStyle, paint? : PaintStyle) -> StableId
 pub fn Scene::dirty_flags(Self) -> UInt32
+pub fn[T : TextLayoutPort] Scene::discard_if_font_epoch_moved(Self, T, UInt32, Float, Float) -> Bool
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError

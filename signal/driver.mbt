@@ -623,128 +623,157 @@ fn SceneDriver::stage_frame(
   self.tick_inertia()
   self.effect_runs_in_frame = self.graph.flush()
   self.commit_layers_in_frame()
-  self.run_layout(shaper)
-  if self.frame_work is Some(work) {
-    work.after_layout(self.scene)
-  }
-  let mut converged = false
-  for list in self.lists {
-    if list.converge() > 0 {
-      converged = true
+  // Every shaping step of the frame is one pass, run at most three times: a
+  // pass that saw the font epoch move is discarded and shaped again, and one
+  // that never holds still leaves the frame on screen and layout owed.
+  let shown = self.overlay_revision
+  for attempt = 0; attempt < 3; attempt = attempt + 1 {
+    let before = shaper.font_epoch()
+    // Another window may have reset the shared font table since this scene
+    // last shaped: its shapes are gone even with nothing dirty here.
+    if before != self.scene.font_epoch() {
+      self.scene.on_submit_result(NeedReshape, self.vw, self.vh)
     }
-  }
-  if converged {
-    self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
+    // A discarded pass reveals the caret again.
+    self.overlay_revision = shown
     self.run_layout(shaper)
-  }
-  // A cursor set before the list had a height, or while a frame was in flight, scrolls now.
-  if self.apply_reveals() {
-    self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
-    self.run_layout(shaper)
-  }
-  // `settle_focus_scopes` walks the whole tree for the innermost active trap on
-  // every call, so a frame that changed no structure, no focus scope and no hit
-  // field has nothing for it to find. `dirty_hit` is the honest trigger:
-  // `mark_structural_change` sets it for every attach, detach and focus-scope
-  // write, including the removal of the focused node itself.
-  if self.layers is Some(_) {
-    guard self.converge_frame(shaper) else { return NoRoot }
-  } else {
-    let focus_relevant = self.staged == 0 ||
-      (self.scene.dirty_flags() & (@engine.dirty_view | @engine.dirty_hit)) !=
-      0U ||
-      self.scene.has_layer_stack()
-    if focus_relevant && self.scene.settle_focus_scopes(self.vw, self.vh) {
-      self.run_layout(shaper)
+    if self.frame_work is Some(work) {
+      work.after_layout(self.scene)
     }
-    // A focus scope that moved focus moved the IME owner too: the composition
-    // it left is discarded, and that edit has to be in this packet.
-    if self.sync_ime_owner() {
+    let mut converged = false
+    for list in self.lists {
+      if list.converge() > 0 {
+        converged = true
+      }
+    }
+    if converged {
       self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
       self.run_layout(shaper)
     }
-  }
-  if self.code is Some(h) {
-    (h.stage)(shaper)
-  }
-  let next_overlay = self.focused_overlay_edit()
-  // Like Elm's edit generation, preserve reveal on a batch of edits that
-  // returns the caret to its old state. The session detects a new focus owner.
-  let revision = next_overlay.map(overlay => {
-    let (_, edit, version) = overlay
-    (self.ime_session, version, edit.focus)
-  })
-  let auto_reveal = self.overlay_revision != revision
-  // Skip a frame that settled to nothing.
-  //
-  // `element::Runtime` gets away with testing `dirty_paint | dirty_scroll`
-  // alone (`runtime.mbt` §4) because its whole-tree reconcile marks paint for
-  // every change it makes. A fine-grained write does not: `set_keymap` moves
-  // only `keymap_dirty`, which no public flag reports. So the test here is the
-  // conjunction — nothing ran, nothing converged, nothing is dirty — and the
-  // encode inputs that carry no dirty bit of their own are compared directly.
-  // An action table that moved since it was last staged counts as a change
-  // too: a `Graph::batch` that ran the payload effects before this frame
-  // leaves no effect run and no dirty bit, only a newer table. Keymap and
-  // focus-scope writes mark the scene themselves (`node.mbt`). The first
-  // frame never skips, and a halted one skips unless something changed.
-  let settled_dirty = self.scene.dirty_flags() & self.restage_mask()
-  if self.staged > 0 &&
-    self.effect_runs_in_frame == 0 &&
-    !(self.layers is Some(l) && l.pending()) &&
-    !auto_reveal &&
-    self.staged_actions_rev == self.live_actions_rev &&
-    !converged &&
-    scale == self.last_scale &&
-    clear_color == self.last_clear &&
-    (
-      settled_dirty &
+    // A cursor set before the list had a height, or while a frame was in flight, scrolls now.
+    if self.apply_reveals() {
+      self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
+      self.run_layout(shaper)
+    }
+    // `settle_focus_scopes` walks the whole tree for the innermost active trap on
+    // every call, so a frame that changed no structure, no focus scope and no hit
+    // field has nothing for it to find. `dirty_hit` is the honest trigger:
+    // `mark_structural_change` sets it for every attach, detach and focus-scope
+    // write, including the removal of the focused node itself.
+    if self.layers is Some(_) {
+      if !self.converge_frame(shaper) {
+        if self.epoch_moved(shaper, before) {
+          continue
+        }
+        return NoRoot
+      }
+    } else {
+      let focus_relevant = self.staged == 0 ||
+        (self.scene.dirty_flags() & (@engine.dirty_view | @engine.dirty_hit)) !=
+        0U ||
+        self.scene.has_layer_stack()
+      if focus_relevant && self.scene.settle_focus_scopes(self.vw, self.vh) {
+        self.run_layout(shaper)
+      }
+      // A focus scope that moved focus moved the IME owner too: the composition
+      // it left is discarded, and that edit has to be in this packet.
+      if self.sync_ime_owner() {
+        self.effect_runs_in_frame = self.effect_runs_in_frame +
+          self.graph.flush()
+        self.run_layout(shaper)
+      }
+    }
+    if self.code is Some(h) {
+      (h.stage)(shaper)
+    }
+    let next_overlay = self.focused_overlay_edit()
+    // Like Elm's edit generation, preserve reveal on a batch of edits that
+    // returns the caret to its old state. The session detects a new focus owner.
+    let revision = next_overlay.map(overlay => {
+      let (_, edit, version) = overlay
+      (self.ime_session, version, edit.focus)
+    })
+    let auto_reveal = self.overlay_revision != revision
+    // Skip a frame that settled to nothing.
+    //
+    // `element::Runtime` gets away with testing `dirty_paint | dirty_scroll`
+    // alone (`runtime.mbt` §4) because its whole-tree reconcile marks paint for
+    // every change it makes. A fine-grained write does not: `set_keymap` moves
+    // only `keymap_dirty`, which no public flag reports. So the test here is the
+    // conjunction — nothing ran, nothing converged, nothing is dirty — and the
+    // encode inputs that carry no dirty bit of their own are compared directly.
+    // An action table that moved since it was last staged counts as a change
+    // too: a `Graph::batch` that ran the payload effects before this frame
+    // leaves no effect run and no dirty bit, only a newer table. Keymap and
+    // focus-scope writes mark the scene themselves (`node.mbt`). The first
+    // frame never skips, and a halted one skips unless something changed.
+    let settled_dirty = self.scene.dirty_flags() & self.restage_mask()
+    if self.staged > 0 &&
+      self.effect_runs_in_frame == 0 &&
+      !(self.layers is Some(l) && l.pending()) &&
+      !auto_reveal &&
+      self.staged_actions_rev == self.live_actions_rev &&
+      !converged &&
+      scale == self.last_scale &&
+      clear_color == self.last_clear &&
       (
-        @engine.dirty_paint |
-        @engine.dirty_scroll |
-        @engine.dirty_view |
-        @engine.dirty_hit
-      )
-    ) ==
-    0U {
+        settled_dirty &
+        (
+          @engine.dirty_paint |
+          @engine.dirty_scroll |
+          @engine.dirty_view |
+          @engine.dirty_hit
+        )
+      ) ==
+      0U {
+      self.scene.clear_dirty(@engine.dirty_view)
+      if self.epoch_moved(shaper, before) {
+        continue
+      }
+      self.unchanged = self.unchanged + 1
+      return Unchanged
+    }
     self.scene.clear_dirty(@engine.dirty_view)
-    self.unchanged = self.unchanged + 1
-    return Unchanged
-  }
-  self.scene.clear_dirty(@engine.dirty_view)
-  if next_overlay is Some((id, edit, _)) {
-    self.scene.clear_all_text_overlays()
-    let style = @engine.TextOverlayStyle::default()
-    let mut caret = self.scene.apply_text_edit_overlay(
-      id,
-      edit,
-      style,
-      true,
-      auto_reveal,
-      self.vw,
-      self.vh,
-      shaper,
-    )
-    if auto_reveal {
-      caret = self.scene.apply_text_edit_overlay(
+    if next_overlay is Some((id, edit, _)) {
+      self.scene.clear_all_text_overlays()
+      let style = @engine.TextOverlayStyle::default()
+      let mut caret = self.scene.apply_text_edit_overlay(
         id,
         edit,
         style,
         true,
-        false,
+        auto_reveal,
         self.vw,
         self.vh,
         shaper,
       )
+      if auto_reveal {
+        caret = self.scene.apply_text_edit_overlay(
+          id,
+          edit,
+          style,
+          true,
+          false,
+          self.vw,
+          self.vh,
+          shaper,
+        )
+      }
+      self.staged_caret = caret.map(value => (self.ime_session, value))
+    } else {
+      if self.overlay_revision is Some(_) {
+        self.scene.clear_all_text_overlays()
+      }
+      self.staged_caret = None
     }
-    self.staged_caret = caret.map(value => (self.ime_session, value))
-  } else {
-    if self.overlay_revision is Some(_) {
-      self.scene.clear_all_text_overlays()
+    self.overlay_revision = revision
+    if !self.epoch_moved(shaper, before) {
+      break
     }
-    self.staged_caret = None
+  } nobreak {
+    self.scene.mark_dirty(@engine.dirty_layout)
+    return Unchanged
   }
-  self.overlay_revision = revision
   let packet : FixedArray[Byte]? = Some(
     self.scene.encode(viewport_w, viewport_h, scale, clear_color),
   ) catch {

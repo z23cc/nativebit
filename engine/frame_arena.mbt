@@ -460,6 +460,10 @@ pub struct Scene {
   priv shaped_max_wq : Array[Int32]
   priv shaped_wrapped : Array[Bool]
   priv stale_shape_ids : Array[UInt32]
+  /// Shapes of `fresh_epoch`, newer than `font_epoch`, that a pass let go of: the host moved
+  /// the epoch mid-pass. Only `discard_if_font_epoch_moved` releases them.
+  priv fresh_shape_ids : Array[UInt32]
+  priv mut fresh_epoch : UInt32
   // ADR-3: set by `layout_box`'s placement loop when it placed this container's children at
   // non-decreasing `y` with no vertical overlap. It rides on exactly the invalidation of
   // that loop -- any structural change already has to re-place the children, or layout
@@ -597,6 +601,8 @@ pub fn Scene::new() -> Scene {
     shaped_max_wq: [],
     shaped_wrapped: [],
     stale_shape_ids: [],
+    fresh_shape_ids: [],
+    fresh_epoch: 0U,
     children_y_sorted: [],
     cull_reach_pt: 0.0,
     cull_layout_ordered: true,
@@ -1210,11 +1216,25 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
 }
 
 ///|
+/// `sp` left the scene with an epoch other than `font_epoch`. Shapes the scene holds are synced
+/// to `font_epoch` at the start of every layout, so it is newer: the host moved the epoch during
+/// this pass. A still newer one drops the list, as the host already dropped its shapes.
+fn Scene::let_go_fresh(self : Scene, sp : ShapedParagraph) -> Unit {
+  if sp.font_epoch != self.fresh_epoch {
+    self.fresh_shape_ids.clear()
+    self.fresh_epoch = sp.font_epoch
+  }
+  self.fresh_shape_ids.push(sp.shape_id)
+}
+
+///|
 fn Scene::retire_shape(self : Scene, slot : Int32) -> Unit {
   match self.shaped[slot] {
     Some(sp) => {
       if sp.font_epoch == self.font_epoch {
         self.stale_shape_ids.push(sp.shape_id)
+      } else {
+        self.let_go_fresh(sp)
       }
       self.shaped[slot] = None
       self.shaped_wrapped[slot] = false

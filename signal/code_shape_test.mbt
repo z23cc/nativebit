@@ -4,6 +4,7 @@ priv struct CodeTestShaper {
   calls : Map[UInt32, (String, Array[@engine.TextSpan]?)]
   released : Array[UInt32]
   hits : Array[UInt32]
+  mut bump_on_code : Bool
 }
 
 ///|
@@ -13,6 +14,7 @@ fn CodeTestShaper::new() -> CodeTestShaper {
     calls: Map([]),
     released: [],
     hits: [],
+    bump_on_code: false,
   }
 }
 
@@ -41,6 +43,10 @@ impl @engine.TextLayoutPort for CodeTestShaper with fn shape_code(
   width,
   spans,
 ) {
+  if self.bump_on_code {
+    self.bump_on_code = false
+    ignore(self.inner.bump_font_epoch())
+  }
   let shape = self.inner.shape_paragraph(text, size, width)
   self.calls[shape.shape_id] = (text, Some(spans.copy()))
   shape
@@ -265,4 +271,53 @@ test "code input hits and edits using retained shapes with current spans" {
   assert_true(shaper.released.contains(first))
   scene.release_all_shapes(shaper)
   assert_true(shaper.released.contains(retained))
+}
+
+///|
+test "code shaping releases the abandoned shape when the font epoch changes" {
+  let shaper = CodeTestShaper::new()
+  shaper.bump_on_code = true
+  let (driver, label, _) = code_label()
+  assert_true(driver.frame(shaper) is Staged(_))
+  let scene = driver.scene()
+  assert_eq(scene.font_epoch(), shaper.inner.current_font_epoch())
+  let shape = scene.shaped_of(label.id()).unwrap()
+  assert_eq(shape.font_epoch, shaper.inner.current_font_epoch())
+  assert_true(!shaper.released.is_empty())
+  assert_true(!shaper.released.contains(shape.shape_id))
+  scene.release_all_shapes(shaper)
+  for id, call in shaper.calls {
+    assert_eq(call, shaper.calls[shape.shape_id])
+    assert_eq(
+      shaper.released.filter(fn(released) { released == id }).length(),
+      1,
+    )
+  }
+}
+
+///|
+test "line editing discards a forced layout if its font epoch changes" {
+  let (driver, buffer, tid) = shaped_code_input("abc", 32.0, _ => [])
+  let shaper = CodeTestShaper::new()
+  assert_true(driver.frame(shaper) is Staged(_))
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  ignore(driver.frame(shaper))
+  shaper.bump_on_code = true
+  insert_then_select_line(driver, @engine.sel_delete_to_beginning_of_line)
+  assert_true(driver.frame(shaper) is Staged(_))
+  assert_eq(buffer.text(), "abcx")
+  let current = driver.scene().shaped_of(tid).unwrap()
+  assert_eq(current.font_epoch, shaper.inner.current_font_epoch())
+  assert_eq(shaper.calls[current.shape_id], ("abcx", Some([])))
+  let abandoned = shaper.released.filter(id => shaper.calls[id].0 == "abcx")
+  assert_false(
+    abandoned.is_empty(),
+    msg="forced layout must release its abandoned abcx shape",
+  )
+  assert_false(abandoned.contains(current.shape_id))
+  for id, (text, _) in shaper.calls {
+    if text == "abcx" && id != current.shape_id {
+      assert_eq(abandoned.filter(released => released == id).length(), 1)
+    }
+  }
 }

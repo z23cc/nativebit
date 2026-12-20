@@ -260,21 +260,19 @@ pub fn SceneDriver::take_actions(self : SceneDriver) -> Array[HostAction] {
 /// newer than the one staged, or a scene with work left.
 pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
   // A hidden window is sent nothing, so only work that runs without a packet is
-  // owed, and none of it while a held packet keeps the gate shut (rule I).
+  // owed (rule I). It holds no frame in flight, so the gate is open.
   if self.occluded {
-    return !self.graph.is_write_gate_closed() &&
+    return !self.pending_input.is_empty() ||
+      !self.outbox.is_empty() ||
+      self.graph.deferred_cleanups() > 0 ||
       (
-        !self.pending_input.is_empty() ||
-        !self.outbox.is_empty() ||
-        self.graph.deferred_cleanups() > 0 ||
-        (
-          self.has_live_root() &&
-          (self.frame_work_ready() || self.graph.pending_effects() > 0)
-        )
+        self.has_live_root() &&
+        (self.frame_work_ready() || self.graph.pending_effects() > 0)
       )
   }
   self.phase is InFlight ||
   (self.layers is Some(l) && l.pending()) ||
+  (self.ext is Some(h) && (h.needs_frame)()) ||
   !self.pending_input.is_empty() ||
   !self.outbox.is_empty() ||
   self.graph.deferred_cleanups() > 0 ||

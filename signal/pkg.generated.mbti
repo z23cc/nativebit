@@ -104,6 +104,11 @@ pub(all) struct DragEvent {
   rect : @nativebit.Rect
 }
 
+pub struct FrameExtHook {
+  // private fields
+}
+pub fn FrameExtHook::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, needs_frame? : () -> Bool, encode? : (Float, Float, Float, @nativebit.Color) -> StagedExtPacket?, on_submit? : (@engine.SubmitResult) -> Unit, teardown? : () -> Unit) -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) enum FrameOutcome {
   Staged(Int32)
@@ -290,6 +295,7 @@ pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
 pub fn SceneDriver::dark_appearance(Self) -> Bool
 pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
+pub fn SceneDriver::discard_pending_input(Self) -> Int32
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
@@ -298,6 +304,7 @@ pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host.AxEncoded
 pub fn SceneDriver::flush_commands(Self) -> Bool
 pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
+pub fn SceneDriver::frame_ext(Self) -> FrameExtHook?
 pub fn SceneDriver::graph(Self) -> Graph
 pub fn SceneDriver::has_pending_action(Self, (HostAction) -> Bool) -> Bool
 pub fn SceneDriver::has_proposal(Self) -> Bool
@@ -358,6 +365,7 @@ pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> St
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
 pub fn SceneDriver::reload_text(Self, TextBuffer, String) -> Bool
 pub fn SceneDriver::request_copy(Self, String, (ClipboardResult) -> Unit) -> Unit
+pub fn SceneDriver::retire_in_flight(Self) -> Bool
 pub fn SceneDriver::reveal_selection(Self, TextBuffer) -> Bool
 pub fn SceneDriver::revoke_proposal(Self) -> Bool
 pub fn SceneDriver::root(Self) -> NodeHandle?
@@ -376,6 +384,7 @@ pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Un
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
 pub fn SceneDriver::set_edit_state(Self, TextBuffer, @engine.TextEditState) -> Bool
+pub fn SceneDriver::set_frame_ext(Self, FrameExtHook?) -> Bool
 pub fn SceneDriver::set_frame_time(Self, UInt64) -> Unit
 pub fn SceneDriver::set_frame_time_ns(Self, UInt64) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
@@ -384,6 +393,7 @@ pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::set_viewport(Self, Float, Float) -> Unit
 pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit) -> Bool
+pub fn SceneDriver::staged_ext_packet(Self) -> StagedExtPacket?
 pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
 pub fn SceneDriver::staged_packet_digest(Self) -> UInt64
@@ -440,6 +450,14 @@ pub fn[T : Eq] Signal::set_if_changed(Self[T], T) -> Bool
 pub fn[T] Signal::subscriber_count(Self[T]) -> Int32
 pub fn[T] Signal::update(Self[T], (T) -> T) -> Unit
 pub fn[T] Signal::writes(Self[T]) -> Int32
+
+pub struct StagedExtPacket {
+  base : FixedArray[Byte]
+  sidecar : FixedArray[Byte]?
+  required_caps : UInt32
+  metrics_gen : UInt32
+}
+pub fn StagedExtPacket::new(FixedArray[Byte], sidecar? : FixedArray[Byte], required_caps? : UInt32, metrics_gen? : UInt32) -> Self
 
 pub struct StyleRegistry[T] {
   // private fields

@@ -1588,7 +1588,11 @@ pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
 ///
 /// A frame a `Retry` left in flight is resent as is, and script is not asked
 /// to flush: its writes would be refused by the closed gate anyway. A hidden
-/// window gets no resend: the packet waits until it is shown again.
+/// window holds no frame in flight (`SceneDriver::set_occluded`).
+///
+/// `submit` gets the staged packet's base bytes; a host that sends extended
+/// packets reads the same frozen packet from `SceneDriver::staged_ext_packet`,
+/// on a resend too.
 pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(
   self : RuntimeHost,
   shaper : T,
@@ -1604,9 +1608,6 @@ pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(
   }
   guard self.state is Mounted else { return Refused(ERR_INVALID_ARG) }
   if self.driver.phase() is InFlight {
-    if self.driver.is_occluded() {
-      return Frame(HeldForRetry, None)
-    }
     guard self.driver.staged_packet() is Some(bytes) else {
       return Refused(ERR_WRITE_GATE_CLOSED)
     }

@@ -53,16 +53,23 @@ fn SceneDriver::frame_ms(self : SceneDriver) -> UInt64 {
 ///|
 /// `false` is the window being shown: it repaints even with no hide before it,
 /// as a Windows restore reports.
+///
+/// A hidden window never holds a frame in flight: hiding retires one
+/// (`retire_in_flight`), so nothing waits on a `Retry` resend that a hidden
+/// window would never get, and showing it again stages a whole new frame.
 pub fn SceneDriver::set_occluded(self : SceneDriver, occluded : Bool) -> Unit {
   if !occluded {
     self.exposed()
   }
   self.occluded = occluded
+  if occluded {
+    self.retire_in_flight() |> ignore
+  }
 }
 
 ///|
 /// Whether the host reported the window hidden. A hidden window is sent no
-/// packet, not even a `Retry` resend, until it is shown again.
+/// packet and holds none in flight until it is shown again.
 pub fn SceneDriver::is_occluded(self : SceneDriver) -> Bool {
   self.occluded
 }

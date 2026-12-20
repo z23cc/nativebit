@@ -92,6 +92,8 @@ pub struct Graph {
   /// (`claim_node`). Scenes number their nodes independently, so an id names a node only together
   /// with its scene.
   priv claims : Array[(@engine.Scene, Map[UInt64, Bool])]
+  /// A `SceneDriver` owns this graph: one window, one write gate.
+  priv mut driven : Bool
 }
 
 ///|
@@ -109,6 +111,7 @@ pub fn Graph::new() -> Graph {
     flushing: false,
     deferred: [],
     claims: [],
+    driven: false,
   }
 }
 

@@ -185,22 +185,17 @@ pub fn[T : TextLayoutPort] Scene::discard_if_font_epoch_moved(
   let now = shaper.font_epoch()
   guard now != before else { return false }
   if now != 0U {
-    // Each id is in at most one of the three: a shape leaves `shaped` for
+    // Each id is in at most one place: a shape leaves `shaped` for
     // `stale_shape_ids` (synced epoch) or `fresh_shape_ids` (newer), or is released.
+    if self.font_epoch != now {
+      self.stale_shape_ids.clear()
+    }
     if self.fresh_epoch == now {
       for id in self.fresh_shape_ids {
-        if id != 0U {
-          shaper.release_shape(id)
-        }
+        self.stale_shape_ids.push(id)
       }
     }
-    if self.font_epoch == now {
-      for id in self.stale_shape_ids {
-        if id != 0U {
-          shaper.release_shape(id)
-        }
-      }
-    }
+    self.flush_stale_shapes(shaper)
     for shape in self.shaped {
       if shape is Some(sp) && sp.font_epoch == now && sp.shape_id != 0U {
         shaper.release_shape(sp.shape_id)

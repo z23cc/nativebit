@@ -205,14 +205,23 @@ pub struct SceneDriver {
   /// The first IME session after the window last lost focus: keys stamped
   /// with an earlier one were typed before the blur.
   priv mut focus_floor : UInt32
+  /// The extension slot (`frame_ext.mbt`) and the packet its `encode` staged.
+  priv mut ext : FrameExtHook?
+  priv mut staged_ext : StagedExtPacket?
 }
 
 ///|
+/// A driver for one window. It owns `graph`: the graph's one write gate is
+/// this window's, so a graph that already has a driver aborts.
 pub fn SceneDriver::new(
   graph : Graph,
   viewport_w~ : Float = 900.0,
   viewport_h~ : Float = 600.0,
 ) -> SceneDriver {
+  if graph.driven {
+    abort("SceneDriver: graph already driven")
+  }
+  graph.driven = true
   let root_scope = Scope::root(graph)
   {
     scene: @engine.Scene::new(),
@@ -291,6 +300,8 @@ pub fn SceneDriver::new(
     dark: root_scope.signal(false),
     window_focused: true,
     focus_floor: 0U,
+    ext: None,
+    staged_ext: None,
   }
 }
 
@@ -623,11 +634,14 @@ fn SceneDriver::stage_frame(
   self.tick_inertia()
   self.effect_runs_in_frame = self.graph.flush()
   self.commit_layers_in_frame()
+  if self.ext is Some(h) {
+    (h.before_layout)(shaper)
+  }
   // Every shaping step of the frame is one pass, run at most three times: a
   // pass that saw the font epoch move is discarded and shaped again, and one
   // that never holds still leaves the frame on screen and layout owed.
   let shown = self.overlay_revision
-  for attempt = 0; attempt < 3; attempt = attempt + 1 {
+  let early = for attempt = 0; attempt < 3; attempt = attempt + 1 {
     let before = shaper.font_epoch()
     // Another window may have reset the shared font table since this scene
     // last shaped: its shapes are gone even with nothing dirty here.
@@ -641,6 +655,15 @@ fn SceneDriver::stage_frame(
       work.after_layout(self.scene)
     }
     let mut converged = false
+    if self.ext is Some(h) {
+      for _ in 0..<2 {
+        guard (h.after_layout)(shaper) else { break }
+        self.effect_runs_in_frame = self.effect_runs_in_frame +
+          self.graph.flush()
+        self.run_layout(shaper)
+        converged = true
+      }
+    }
     for list in self.lists {
       if list.converge() > 0 {
         converged = true
@@ -660,12 +683,11 @@ fn SceneDriver::stage_frame(
     // field has nothing for it to find. `dirty_hit` is the honest trigger:
     // `mark_structural_change` sets it for every attach, detach and focus-scope
     // write, including the removal of the focused node itself.
+    // How the pass ends short of encoding, `None` when it encodes.
+    let mut early : FrameOutcome? = None
     if self.layers is Some(_) {
       if !self.converge_frame(shaper) {
-        if self.epoch_moved(shaper, before) {
-          continue
-        }
-        return NoRoot
+        early = Some(NoRoot)
       }
     } else {
       let focus_relevant = self.staged == 0 ||
@@ -683,101 +705,111 @@ fn SceneDriver::stage_frame(
         self.run_layout(shaper)
       }
     }
-    if self.code is Some(h) {
-      (h.stage)(shaper)
-    }
-    let next_overlay = self.focused_overlay_edit()
-    // Like Elm's edit generation, preserve reveal on a batch of edits that
-    // returns the caret to its old state. The session detects a new focus owner.
-    let revision = next_overlay.map(overlay => {
-      let (_, edit, version) = overlay
-      (self.ime_session, version, edit.focus)
-    })
-    let auto_reveal = self.overlay_revision != revision
-    // Skip a frame that settled to nothing.
-    //
-    // `element::Runtime` gets away with testing `dirty_paint | dirty_scroll`
-    // alone (`runtime.mbt` §4) because its whole-tree reconcile marks paint for
-    // every change it makes. A fine-grained write does not: `set_keymap` moves
-    // only `keymap_dirty`, which no public flag reports. So the test here is the
-    // conjunction — nothing ran, nothing converged, nothing is dirty — and the
-    // encode inputs that carry no dirty bit of their own are compared directly.
-    // An action table that moved since it was last staged counts as a change
-    // too: a `Graph::batch` that ran the payload effects before this frame
-    // leaves no effect run and no dirty bit, only a newer table. Keymap and
-    // focus-scope writes mark the scene themselves (`node.mbt`). The first
-    // frame never skips, and a halted one skips unless something changed.
-    let settled_dirty = self.scene.dirty_flags() & self.restage_mask()
-    if self.staged > 0 &&
-      self.effect_runs_in_frame == 0 &&
-      !(self.layers is Some(l) && l.pending()) &&
-      !auto_reveal &&
-      self.staged_actions_rev == self.live_actions_rev &&
-      !converged &&
-      scale == self.last_scale &&
-      clear_color == self.last_clear &&
-      (
-        settled_dirty &
-        (
-          @engine.dirty_paint |
-          @engine.dirty_scroll |
-          @engine.dirty_view |
-          @engine.dirty_hit
-        )
-      ) ==
-      0U {
-      self.scene.clear_dirty(@engine.dirty_view)
-      if self.epoch_moved(shaper, before) {
-        continue
+    if early is None {
+      if self.code is Some(h) {
+        (h.stage)(shaper)
       }
-      self.unchanged = self.unchanged + 1
-      return Unchanged
-    }
-    self.scene.clear_dirty(@engine.dirty_view)
-    if next_overlay is Some((id, edit, _)) {
-      self.scene.clear_all_text_overlays()
-      let style = @engine.TextOverlayStyle::default()
-      let mut caret = self.scene.apply_text_edit_overlay(
-        id,
-        edit,
-        style,
-        true,
-        auto_reveal,
-        self.vw,
-        self.vh,
-        shaper,
-      )
-      if auto_reveal {
-        caret = self.scene.apply_text_edit_overlay(
+      let next_overlay = self.focused_overlay_edit()
+      // Like Elm's edit generation, preserve reveal on a batch of edits that
+      // returns the caret to its old state. The session detects a new focus owner.
+      let revision = next_overlay.map(overlay => {
+        let (_, edit, version) = overlay
+        (self.ime_session, version, edit.focus)
+      })
+      let auto_reveal = self.overlay_revision != revision
+      // Skip a frame that settled to nothing.
+      //
+      // `element::Runtime` gets away with testing `dirty_paint | dirty_scroll`
+      // alone (`runtime.mbt` §4) because its whole-tree reconcile marks paint for
+      // every change it makes. A fine-grained write does not: `set_keymap` moves
+      // only `keymap_dirty`, which no public flag reports. So the test here is the
+      // conjunction — nothing ran, nothing converged, nothing is dirty — and the
+      // encode inputs that carry no dirty bit of their own are compared directly.
+      // An action table that moved since it was last staged counts as a change
+      // too: a `Graph::batch` that ran the payload effects before this frame
+      // leaves no effect run and no dirty bit, only a newer table. Keymap and
+      // focus-scope writes mark the scene themselves (`node.mbt`). The first
+      // frame never skips, and a halted one skips unless something changed.
+      let settled_dirty = self.scene.dirty_flags() & self.restage_mask()
+      self.scene.clear_dirty(@engine.dirty_view)
+      if self.staged > 0 &&
+        self.effect_runs_in_frame == 0 &&
+        !(self.layers is Some(l) && l.pending()) &&
+        !auto_reveal &&
+        self.staged_actions_rev == self.live_actions_rev &&
+        !converged &&
+        !(self.ext is Some(h) && (h.needs_frame)()) &&
+        scale == self.last_scale &&
+        clear_color == self.last_clear &&
+        (
+          settled_dirty &
+          (
+            @engine.dirty_paint |
+            @engine.dirty_scroll |
+            @engine.dirty_view |
+            @engine.dirty_hit
+          )
+        ) ==
+        0U {
+        early = Some(Unchanged)
+      } else if next_overlay is Some((id, edit, _)) {
+        self.scene.clear_all_text_overlays()
+        let style = @engine.TextOverlayStyle::default()
+        let mut caret = self.scene.apply_text_edit_overlay(
           id,
           edit,
           style,
           true,
-          false,
+          auto_reveal,
           self.vw,
           self.vh,
           shaper,
         )
+        if auto_reveal {
+          caret = self.scene.apply_text_edit_overlay(
+            id,
+            edit,
+            style,
+            true,
+            false,
+            self.vw,
+            self.vh,
+            shaper,
+          )
+        }
+        self.staged_caret = caret.map(value => (self.ime_session, value))
+        self.overlay_revision = revision
+      } else {
+        if self.overlay_revision is Some(_) {
+          self.scene.clear_all_text_overlays()
+        }
+        self.staged_caret = None
+        self.overlay_revision = revision
       }
-      self.staged_caret = caret.map(value => (self.ime_session, value))
-    } else {
-      if self.overlay_revision is Some(_) {
-        self.scene.clear_all_text_overlays()
-      }
-      self.staged_caret = None
     }
-    self.overlay_revision = revision
     if !self.epoch_moved(shaper, before) {
-      break
+      break early
     }
   } nobreak {
     self.scene.mark_dirty(@engine.dirty_layout)
     return Unchanged
   }
-  let packet : FixedArray[Byte]? = Some(
-    self.scene.encode(viewport_w, viewport_h, scale, clear_color),
-  ) catch {
-    _ => None
+  if early is Some(outcome) {
+    if outcome is Unchanged {
+      self.unchanged = self.unchanged + 1
+    }
+    return outcome
+  }
+  self.staged_ext = match self.ext {
+    Some(h) => (h.encode)(viewport_w, viewport_h, scale, clear_color)
+    None => None
+  }
+  let packet : FixedArray[Byte]? = match self.staged_ext {
+    Some(p) => Some(p.base)
+    None =>
+      Some(self.scene.encode(viewport_w, viewport_h, scale, clear_color)) catch {
+        _ => None
+      }
   }
   guard packet is Some(bytes) else {
     self.staged_packet = None
@@ -834,6 +866,9 @@ pub fn SceneDriver::on_submit_result(
       (p.promote)()
     }
   }
+  if self.ext is Some(h) {
+    (h.on_submit)(res)
+  }
   if !(res is Retry) {
     self.halted = res is UnsupportedFeature
     self.refused_hits = res is UnsupportedFeature
@@ -848,6 +883,35 @@ pub fn SceneDriver::on_submit_result(
     self.drain_input()
     self.submit_replay = false
   }
+}
+
+///|
+/// Takes the frame in flight out of flight without it being accepted: a hidden
+/// window (`set_occluded`) and a closing one (`SignalHost::shutdown`) never
+/// hold one. Nothing is promoted, the packet is dropped and the scene owes a
+/// whole new frame; the write gate reopens, the input that waited for it lands
+/// and the teardown deferred behind it runs. A caller that must not deliver
+/// that input drops it first (`discard_pending_input`). `false` when no frame
+/// was in flight.
+pub fn SceneDriver::retire_in_flight(self : SceneDriver) -> Bool {
+  guard self.phase is InFlight else { return false }
+  self.staged_packet = None
+  self.staged_ext = None
+  self.packet_digest_valid = false
+  // The settle of a refused packet that asks for a new one, the window halted
+  // or not; the extension hears it as that too.
+  self.on_submit_result(NeedFull)
+  self.graph.drain_deferred() |> ignore
+  true
+}
+
+///|
+/// Drops the input waiting for the write gate, for a window that closes before
+/// it reopens. Returns how many events were dropped.
+pub fn SceneDriver::discard_pending_input(self : SceneDriver) -> Int32 {
+  let n = self.pending_input.length()
+  self.pending_input.clear()
+  n
 }
 
 ///|

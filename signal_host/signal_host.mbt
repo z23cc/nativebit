@@ -121,6 +121,8 @@ pub struct SignalHost {
   /// Input not applied yet, in arrival order: from the first app decision that waits for the
   /// input ahead of it (`decision_ready`) to the newest item.
   priv pending : Array[Pending]
+  /// `shutdown` ran.
+  priv mut shut_down : Bool
 }
 
 ///|
@@ -218,6 +220,7 @@ pub fn SignalHost::new(
     cancel_quit,
     on_toolbar_action,
     pending: [],
+    shut_down: false,
   }
 }
 
@@ -590,7 +593,6 @@ pub fn SignalHost::process(
     self.pending.push(Item(item))
   }
   self.drain_pending()
-  self.expose_ahead()
   if !self.exit_requested {
     self.host.driver().flush_commands() |> ignore
   }
@@ -611,16 +613,25 @@ fn SignalHost::sync_file_drop(self : SignalHost) -> Unit {
 }
 
 ///|
-/// Ends the run: stops taking drops, closes the window's file session (no file event reaches
-/// the app from it any more, pending dialogs are cancelled and the port is released), then
-/// closes the host. Call it while the window and its context are still alive; the driver may
-/// then drive a new window.
+/// Ends the run: drops the input no longer delivered and retires a frame in flight, so the
+/// write gate is open and every cleanup of the teardown runs now, even behind a `Retry`. Then
+/// it stops taking drops, closes the window's file session (no file event reaches the app from
+/// it any more, pending dialogs are cancelled and the port is released), removes the frame
+/// extension and closes the host. Call it while the window and its context are still alive; the
+/// driver may then drive a new window. Only the first call does anything; later ones return `0`.
 pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
+  guard !self.shut_down else { return 0 }
+  self.shut_down = true
   self.exit_requested = true
+  let d = self.host.driver()
+  d.discard_pending_input() |> ignore
+  d.retire_in_flight() |> ignore
   self.release_pending_quits()
   self.sync_file_drop()
-  self.host.driver().close_window(self.files) |> ignore
-  self.host.close()
+  d.close_window(self.files) |> ignore
+  let rc = self.host.close()
+  d.graph().drain_deferred() |> ignore
+  rc
 }
 
 ///|
@@ -639,37 +650,6 @@ pub fn SignalHost::handle_events(
 ) -> Unit {
   self.pending.push(Item(Events(self.window.window_id(), events)))
   self.drain_pending()
-  self.expose_ahead()
-}
-
-///|
-/// Showing the window does not wait behind a decision. A close or quit that waits for a frame in
-/// flight waits for its `Retry` resend, which a hidden window never gets; the window being shown
-/// again, queued behind that decision, would wait for it in turn. So once draining stops at such
-/// a decision, a queue whose newest visibility signal is `WindowExposed` shows the window now.
-/// Hiding is never applied early; the queued signals still replay in order once the decision
-/// is made.
-fn SignalHost::expose_ahead(self : SignalHost) -> Unit {
-  guard !self.pending.is_empty() && self.host.driver().is_occluded() else {
-    return
-  }
-  for entry in self.pending.rev_iter() {
-    let events = match entry {
-      Item(Events(_, events)) | Rest(events) => events
-      Item(_) => continue
-    }
-    for ev in events.rev_iter() {
-      match ev {
-        Signal(_, _, WindowExposed) => {
-          self.host.driver().set_occluded(false)
-          self.window_dirty = true
-          return
-        }
-        Signal(_, _, WindowOccluded) => return
-        _ => ()
-      }
-    }
-  }
 }
 
 ///|

@@ -5,10 +5,11 @@
 /// inspector). A driver without one runs none of it. Several extensions share
 /// the slot by composing their closures into one hook.
 ///
-/// Only the `_ext` entries (`begin_frame_ext`, `on_submit_result_ext`,
-/// `frame_ext`, `ext_needs_frame`, `RuntimeHost::flush_ext`) call the hook,
-/// so a driver entered through the plain ones links none of it. `begin_frame`
-/// panics while a hook is installed: a frame never skips the hook it has.
+/// A driver with a hook installed is driven only through the `_ext` entries
+/// (`begin_frame_ext`, `on_submit_result_ext`, `frame_ext`, `ext_needs_frame`,
+/// `RuntimeHost::flush_ext`); the plain ones never call the hook, so a driver
+/// entered through them links none of it. `begin_frame` panics while a hook
+/// is installed: a frame never skips the hook it has.
 ///
 /// The frame calls, in order:
 /// - `before_layout` once per staged frame, before the first layout.
@@ -16,11 +17,16 @@
 ///   effects and layout to run again, at most twice per pass.
 /// - `needs_frame` whenever the driver decides whether a frame is owed.
 /// - `encode` in place of `Scene::encode`; `None` encodes the base packet.
-/// - `on_submit` with the window's answer to the staged packet, before the
-///   driver settles it and the write gate reopens. A frame taken
-///   out of flight without an answer (`retire_in_flight`) is reported as
-///   `NeedFull`: nothing was accepted, and a whole new frame is owed.
-/// - `teardown` when the hook is replaced or removed (`set_frame_ext`).
+/// - `on_submit` with the window's answer to the staged packet, after the
+///   scene applied it and an `Accepted` frame was promoted (`accepted`, the
+///   accepted tables, `publish`), and before the write gate reopens and the
+///   input that waited for it lands.
+/// - A frame taken out of flight without an answer (`retire_in_flight`: a
+///   hidden or closing window) reaches `on_submit` as `NeedFull`, never
+///   `teardown`: nothing was accepted, a whole new frame is owed, and the
+///   hook stays installed.
+/// - `teardown` only when the hook is replaced or removed (`set_frame_ext`,
+///   `SignalHost::shutdown`).
 pub struct FrameExtHook {
   priv before_layout : (&@engine.TextLayoutPort) -> Unit
   priv after_layout : (&@engine.TextLayoutPort) -> Bool
@@ -112,6 +118,7 @@ priv trait FramePoints {
   fn after_layout(Self, SceneDriver, &@engine.TextLayoutPort) -> Bool
   fn needs_frame(Self, SceneDriver) -> Bool
   fn encode(Self, SceneDriver, Float, Float, Float, @nb.Color) -> StagedExtPacket?
+  fn on_submit(Self, SceneDriver, @engine.SubmitResult) -> Unit
 }
 
 ///|
@@ -137,6 +144,11 @@ impl FramePoints for NoExt with fn needs_frame(_, _) {
 ///|
 impl FramePoints for NoExt with fn encode(_, _, _, _, _, _) {
   None
+}
+
+///|
+impl FramePoints for NoExt with fn on_submit(_, _, _) {
+  ()
 }
 
 ///|
@@ -205,10 +217,7 @@ pub fn SceneDriver::on_submit_result_ext(
   self : SceneDriver,
   res : @engine.SubmitResult,
 ) -> Unit {
-  if !(self.phase is Idle) && self.ext is Some(h) {
-    (h.on_submit)(res)
-  }
-  self.on_submit_result(res)
+  self.settle_submit(res, ExtSlot)
 }
 
 ///|
@@ -249,4 +258,11 @@ pub fn SceneDriver::ext_needs_frame(self : SceneDriver) -> Bool {
 /// packet was staged alone (`staged_packet`).
 pub fn SceneDriver::staged_ext_packet(self : SceneDriver) -> StagedExtPacket? {
   self.staged_ext
+}
+
+///|
+impl FramePoints for ExtSlot with fn on_submit(_, d, res) {
+  if d.ext is Some(h) {
+    (h.on_submit)(res)
+  }
 }

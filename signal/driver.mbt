@@ -567,6 +567,16 @@ fn SceneDriver::run_layout(
 }
 
 ///|
+/// Runs the effects a step of the frame queued, then the layout they owe.
+fn SceneDriver::flush_and_layout(
+  self : SceneDriver,
+  shaper : &@engine.TextLayoutPort,
+) -> Unit {
+  self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
+  self.run_layout(shaper)
+}
+
+///|
 /// Stages the next frame.
 ///
 /// While a frame is in flight this returns `HeldForRetry` having run nothing
@@ -586,16 +596,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
   shaper : T,
 ) -> FrameOutcome {
   self.refuse_with_ext()
-  // `enter_frame` with `NoExt`, written out so the plain entry adds no call.
-  if self.phase is InFlight {
-    self.retried = self.retried + 1
-    return HeldForRetry
-  }
-  // Frame start is a consumer boundary: input still waiting lands before the frame.
-  self.settle(true) |> ignore
-  self.drain_input()
-  self.in_frame = true
-  let outcome = self.stage_frame(
+  self.enter_frame(
     viewport_w,
     viewport_h,
     scale,
@@ -603,11 +604,6 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     shaper as &@engine.TextLayoutPort,
     NoExt,
   )
-  self.in_frame = false
-  // Input pushed while the frame was being built waits for the gate when the frame was
-  // staged, and lands now otherwise.
-  self.drain_input()
-  outcome
 }
 
 ///|
@@ -695,13 +691,11 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       }
     }
     if converged {
-      self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
-      self.run_layout(shaper)
+      self.flush_and_layout(shaper)
     }
     // A cursor set before the list had a height, or while a frame was in flight, scrolls now.
     if self.apply_reveals() {
-      self.effect_runs_in_frame = self.effect_runs_in_frame + self.graph.flush()
-      self.run_layout(shaper)
+      self.flush_and_layout(shaper)
     }
     // `settle_focus_scopes` walks the whole tree for the innermost active trap on
     // every call, so a frame that changed no structure, no focus scope and no hit
@@ -725,9 +719,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       // A focus scope that moved focus moved the IME owner too: the composition
       // it left is discarded, and that edit has to be in this packet.
       if self.sync_ime_owner() {
-        self.effect_runs_in_frame = self.effect_runs_in_frame +
-          self.graph.flush()
-        self.run_layout(shaper)
+        self.flush_and_layout(shaper)
       }
     }
     if early is None {
@@ -875,6 +867,15 @@ pub fn SceneDriver::on_submit_result(
   self : SceneDriver,
   res : @engine.SubmitResult,
 ) -> Unit {
+  self.settle_submit(res, NoExt)
+}
+
+///|
+fn[X : FramePoints] SceneDriver::settle_submit(
+  self : SceneDriver,
+  res : @engine.SubmitResult,
+  points : X,
+) -> Unit {
   if self.phase is Idle {
     return
   }
@@ -891,6 +892,8 @@ pub fn SceneDriver::on_submit_result(
       (p.promote)()
     }
   }
+  // After the answer is applied and before the gate reopens and input lands.
+  points.on_submit(self, res)
   if !(res is Retry) {
     self.halted = res is UnsupportedFeature
     self.refused_hits = res is UnsupportedFeature

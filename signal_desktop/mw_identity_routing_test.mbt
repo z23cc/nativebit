@@ -232,7 +232,7 @@ test "MW-1: fail_next_create closes the host and leaves no window" {
 }
 
 ///|
-test "MW-1: first-frame MountFailed tears down once and excludes the window" {
+test "MW-1: first-frame MountFailed tears down once, without hooks, and excludes the window" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let group = @signal_desktop.SignalWindowGroup::new(
     create=req => backend.create(req),
@@ -259,8 +259,9 @@ test "MW-1: first-frame MountFailed tears down once and excludes the window" {
   assert_true(res is Some(@signal_host.MountFailed(-13)))
   assert_eq(closes.val, 1)
   assert_true(broken_host.unwrap().state() is Closed)
-  assert_eq(closing_calls.val, 1)
-  assert_eq(done_calls.val, 1)
+  // The app never got this window: its hooks do not run.
+  assert_eq(closing_calls.val, 0)
+  assert_eq(done_calls.val, 0)
   assert_true(backend.window(1U).unwrap().destroyed())
   assert_eq(group.ids(), [])
   assert_eq(group.live_count(), 0)
@@ -272,8 +273,8 @@ test "MW-1: first-frame MountFailed tears down once and excludes the window" {
 
   // Finishing the group must not tear down the failed window again.
   group.finish()
-  assert_eq(closing_calls.val, 1)
-  assert_eq(done_calls.val, 1)
+  assert_eq(closing_calls.val, 0)
+  assert_eq(done_calls.val, 0)
   assert_eq(backend.log().filter(entry => entry == "1:destroy").length(), 1)
 }
 
@@ -296,8 +297,8 @@ test "MW-1: opening a host already driven by a live window raises DriverInUse wi
   assert_true(live_host.state() is Mounted)
   assert_eq(group.ids(), [1U])
   assert_false(backend.window(1U).unwrap().destroyed())
-  // The rejected native shell created for the second open was destroyed.
-  assert_true(backend.window(2U).unwrap().destroyed())
+  // The host is refused before any native window is made for it.
+  assert_true(backend.window(2U) is None)
 
   group.finish()
   assert_eq(closes.val, 1)

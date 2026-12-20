@@ -12,7 +12,8 @@ priv struct Entry {
   on_closing : (() -> Unit)?
   on_close_done : (() -> Unit)?
   /// This window's items behind a menu command that waits for the input ahead of it, in
-  /// arrival order (rule H: `SignalHost` takes no menu commands itself).
+  /// arrival order (rule H: `SignalHost` takes no menu commands itself). An application menu
+  /// command held here is `MenuCommand(0, ..)`.
   held : Array[@host.DispatchItem]
   /// Closed: no input, steps or frame demand any more; `flush` tears it down.
   mut closing : Bool
@@ -23,8 +24,13 @@ priv struct Entry {
 /// The windows of one native dispatch ledger. Each owns its `Graph`, `SceneDriver`,
 /// `RuntimeHost` and `SignalHost`. The group routes ledger items to windows by id, file dialog
 /// completions by request id and menu commands by window id (`0` for the app); it alone answers
-/// `AppQuitRequested`. A window that asks to close stops at once and is torn down by `flush`,
-/// outside dispatch, steps and native tracking.
+/// `AppQuitRequested`, and a close that would take other guarded windows with it. A window that
+/// asks to close stops at once and is torn down by `flush`, outside dispatch, steps and native
+/// tracking.
+///
+/// Every piece of app code the group runs (a window's decision, a menu command, a vote) can
+/// close windows, its own or others: the group re-reads which windows are open after each one
+/// and acts only on those.
 pub struct SignalWindowGroup {
   priv create : (WindowRequest) -> NativeWindowOps raise
   priv cancel_quit : (UInt64) -> Unit
@@ -35,11 +41,17 @@ pub struct SignalWindowGroup {
   priv mut highest : UInt32
   /// Open file dialogs: request id to `(window id, the window's file session serial)`.
   priv dialogs : Map[UInt64, (UInt32, UInt64)]
+  /// The vote in progress. `Pending(0)` is a window close (`scope`), without a platform token.
   priv mut quit : QuitState
+  /// What a pending vote closes: `0` for the whole group (an app quit), else the window whose
+  /// close takes its guarded panels, or every window for the primary one.
+  priv mut scope : UInt32
   priv mut last_quit : UInt64
-  /// Items after the pending quit request, in arrival order.
+  /// Items after the request being voted on, in arrival order.
   priv queue : Array[@host.DispatchItem]
-  /// Inside dispatch, a step or a teardown: `flush` waits.
+  /// Quit tokens of batches the group never consumed; handed back by `finish`.
+  priv orphans : Array[UInt64]
+  /// Inside dispatch, a step, an open or a teardown: `flush` waits and windows stay as they are.
   priv mut depth : Int32
   /// Inside `start` or `on_turn`: windows may open and close.
   priv mut active : Bool
@@ -56,8 +68,9 @@ pub struct SignalWindowManager {
 ///|
 /// `create` makes a hidden native window for a request. `cancel_quit` hands a refused or
 /// superseded quit token back to the platform; `confirm_quit` honours the accepted one once
-/// every window is gone. `on_app_menu` gets `MenuCommand(0, rev, item)`; without it they go to
-/// the primary window. `on_window_error` hears a window closed alone because it stalled.
+/// every window is gone. `on_app_menu` gets `MenuCommand(0, rev, item)` as app code of the
+/// primary window (else the first open one), after its input; without it they go to the primary
+/// window's `on_menu_command`. `on_window_error` hears a window closed alone because it stalled.
 pub fn SignalWindowGroup::new(
   create~ : (WindowRequest) -> NativeWindowOps raise,
   cancel_quit~ : (UInt64) -> Unit,
@@ -75,8 +88,10 @@ pub fn SignalWindowGroup::new(
     highest: 0U,
     dialogs: {},
     quit: Idle,
+    scope: 0U,
     last_quit: 0UL,
     queue: [],
+    orphans: [],
     depth: 0,
     active: false,
     stopped: false,
@@ -91,6 +106,8 @@ pub fn SignalWindowGroup::manager(
 }
 
 ///|
+/// The vote in progress: `Pending(t)` for an app quit with token `t`, `Pending(0)` for a window
+/// close that takes other guarded windows with it.
 pub fn SignalWindowGroup::quit_state(self : SignalWindowGroup) -> QuitState {
   self.quit
 }
@@ -135,6 +152,13 @@ fn SignalWindowGroup::primary_entry(self : SignalWindowGroup) -> Entry? {
 }
 
 ///|
+/// Whether the app may change which windows are open now: inside a turn, outside anything the
+/// group runs.
+fn SignalWindowGroup::in_turn(self : SignalWindowGroup) -> Bool {
+  self.active && self.depth == 0
+}
+
+///|
 /// Runs `f` as a turn: windows may open and close until it returns.
 pub fn SignalWindowGroup::turn(
   self : SignalWindowGroup,
@@ -170,6 +194,17 @@ fn SignalWindowGroup::owned_by(
 }
 
 ///|
+/// Whether closing `e` closes `x` too: `x` is `e`, one of its panels, or any window when `e`
+/// is the primary one.
+fn SignalWindowGroup::takes(
+  self : SignalWindowGroup,
+  e : Entry,
+  x : Entry,
+) -> Bool {
+  e.primary || self.owned_by(x, e.id)
+}
+
+///|
 /// Closes `e` now: it takes no input, steps or frame demand any more. Its panels close with it;
 /// the primary window takes every window with it. `flush` tears them down.
 fn SignalWindowGroup::mark_closing(self : SignalWindowGroup, e : Entry) -> Unit {
@@ -189,18 +224,44 @@ fn SignalWindowGroup::mark_closing(self : SignalWindowGroup, e : Entry) -> Unit 
 }
 
 ///|
-/// A window whose host asked to exit closes at once (MW-4).
-fn SignalWindowGroup::sweep(self : SignalWindowGroup, e : Entry) -> Unit {
-  if !e.closing && e.sig.exit_requested() {
-    self.mark_closing(e)
+/// Every window whose host asked to exit closes at once (MW-4). Runs after anything that may
+/// have run app code: that code can end any window's run, not only its own.
+fn SignalWindowGroup::sweep_all(self : SignalWindowGroup) -> Unit {
+  for e in self.entries.copy() {
+    if !e.closing && e.sig.exit_requested() {
+      self.mark_closing(e)
+    }
   }
 }
 
 ///|
-fn SignalWindowGroup::sweep_all(self : SignalWindowGroup) -> Unit {
-  for e in self.entries.copy() {
-    self.sweep(e)
+/// Runs `f` as app code of `e` once the input ahead of it reached the bundle, then re-reads
+/// which windows are open. Nothing runs for a window that closed.
+fn SignalWindowGroup::call_app(
+  self : SignalWindowGroup,
+  e : Entry,
+  f : () -> Unit,
+) -> Unit {
+  guard !e.closing else { return }
+  e.sig.prepare_decision() |> ignore
+  e.sig.host().driver().invoke_app(f)
+  self.sweep_all()
+}
+
+///|
+/// Hands `e` its host's `process` for one item, then re-reads which windows are open.
+fn SignalWindowGroup::process(
+  self : SignalWindowGroup,
+  e : Entry,
+  item : @host.DispatchItem?,
+) -> Unit {
+  guard !e.closing else { return }
+  let items = match item {
+    Some(i) => [i]
+    None => []
   }
+  e.sig.process({ items, max_barrier_serial: 0UL, }) |> ignore
+  self.sweep_all()
 }
 
 ///|
@@ -229,14 +290,14 @@ fn SignalWindowGroup::unblock_hidden(
   self : SignalWindowGroup,
   e : Entry,
 ) -> Unit {
+  guard !e.closing else { return }
   let hidden = match last_visibility(self.queue, e.id) {
     Some(h) => h
     None => last_visibility(e.held, e.id).unwrap_or(false)
   }
   let d = e.sig.host().driver()
   if hidden && d.phase() is InFlight && d.retire_in_flight() {
-    e.sig.process({ items: [], max_barrier_serial: 0UL, }) |> ignore
-    self.sweep(e)
+    self.process(e, None)
   }
 }
 
@@ -251,37 +312,39 @@ fn SignalWindowGroup::deliver(
     e.held.push(item)
     return
   }
-  e.sig.process({ items: [item], max_barrier_serial: 0UL, }) |> ignore
-  self.sweep(e)
+  self.process(e, Some(item))
 }
 
 ///|
-/// A menu command runs as app code once every input ahead of it reached the bundle.
+/// The callback a menu command held by `e` runs: the app's for `menu_wid == 0`, else the
+/// window's own.
+fn SignalWindowGroup::menu_callback(
+  self : SignalWindowGroup,
+  e : Entry,
+  menu_wid : UInt32,
+) -> ((UInt64, UInt32) -> Unit)? {
+  if menu_wid == 0U {
+    self.on_app_menu
+  } else {
+    e.on_menu_command
+  }
+}
+
+///|
+/// A menu command runs as app code of `e` once every input ahead of it reached the bundle.
 fn SignalWindowGroup::deliver_menu(
   self : SignalWindowGroup,
   e : Entry,
+  menu_wid : UInt32,
   rev : UInt64,
   item : UInt32,
 ) -> Unit {
-  guard e.on_menu_command is Some(_) else { return }
+  guard self.menu_callback(e, menu_wid) is Some(f) else { return }
   if !e.held.is_empty() || !e.sig.quit_ready() {
-    e.held.push(Command(MenuCommand(e.id, rev, item)))
+    e.held.push(Command(MenuCommand(menu_wid, rev, item)))
     return
   }
-  self.run_menu(e, rev, item)
-}
-
-///|
-fn SignalWindowGroup::run_menu(
-  self : SignalWindowGroup,
-  e : Entry,
-  rev : UInt64,
-  item : UInt32,
-) -> Unit {
-  guard e.on_menu_command is Some(f) else { return }
-  e.sig.prepare_decision() |> ignore
-  e.sig.host().driver().invoke_app(() => f(rev, item))
-  self.sweep(e)
+  self.call_app(e, () => f(rev, item))
 }
 
 ///|
@@ -289,21 +352,43 @@ fn SignalWindowGroup::run_menu(
 fn SignalWindowGroup::drain_held(self : SignalWindowGroup, e : Entry) -> Unit {
   while !e.held.is_empty() && !e.closing {
     match e.held[0] {
-      Command(MenuCommand(_, rev, item)) => {
+      Command(MenuCommand(menu_wid, rev, item)) => {
         if !e.sig.quit_ready() {
           self.unblock_hidden(e)
         }
-        guard e.sig.quit_ready() else { return }
+        guard !e.closing && e.sig.quit_ready() else { return }
         e.held.remove(0) |> ignore
-        self.run_menu(e, rev, item)
+        if self.menu_callback(e, menu_wid) is Some(f) {
+          self.call_app(e, () => f(rev, item))
+        }
       }
       item => {
         e.held.remove(0) |> ignore
-        e.sig.process({ items: [item], max_barrier_serial: 0UL, }) |> ignore
-        self.sweep(e)
+        self.process(e, Some(item))
       }
     }
   }
+}
+
+///|
+/// Where an application menu command runs: the primary window, else the first open one.
+fn SignalWindowGroup::app_menu_window(self : SignalWindowGroup) -> Entry? {
+  match self.primary_entry() {
+    Some(e) => Some(e)
+    None => self.entries.search_by(e => !e.closing).map(i => self.entries[i])
+  }
+}
+
+///|
+/// Whether a `CloseRequested` of `e` is the group's to decide: closing `e` would take another
+/// window that asks before it closes.
+fn SignalWindowGroup::close_takes_guarded(
+  self : SignalWindowGroup,
+  e : Entry,
+) -> Bool {
+  self.entries.any(x => {
+    !x.closing && x.id != e.id && x.sig.has_close_guard() && self.takes(e, x)
+  })
 }
 
 ///|
@@ -326,93 +411,172 @@ fn SignalWindowGroup::route(
       }
     Command(MenuCommand(0U, rev, menu_item)) =>
       match self.on_app_menu {
-        Some(f) => f(rev, menu_item)
+        Some(f) =>
+          match self.app_menu_window() {
+            Some(e) => self.deliver_menu(e, 0U, rev, menu_item)
+            None => {
+              f(rev, menu_item)
+              self.sweep_all()
+            }
+          }
         None =>
           if self.primary_entry() is Some(e) {
-            self.deliver_menu(e, rev, menu_item)
+            self.deliver_menu(e, e.id, rev, menu_item)
           }
       }
     Command(MenuCommand(wid, rev, menu_item)) =>
       if self.live(wid) is Some(e) {
-        self.deliver_menu(e, rev, menu_item)
+        self.deliver_menu(e, wid, rev, menu_item)
       }
     Command(ToolbarAction(wid, _)) | Command(FilesDropped(wid, _, _, _)) =>
       if self.live(wid) is Some(e) {
         self.deliver(e, item)
       }
     Command(_) => ()
-    Events(wid, _) | AxAction(wid, _) =>
+    AxAction(wid, _) => if self.live(wid) is Some(e) { self.deliver(e, item) }
+    Events(wid, events) =>
       if self.live(wid) is Some(e) {
-        self.deliver(e, item)
+        self.route_events(e, events)
       }
   }
 }
 
 ///|
+/// A close that would take other guarded windows with it is not the window's own decision: the
+/// events before it go to the window, the close becomes a group vote over every guarded window
+/// it would take, and the events after it wait in the group behind the vote.
+fn SignalWindowGroup::route_events(
+  self : SignalWindowGroup,
+  e : Entry,
+  events : Array[@engine.HostEvent],
+) -> Unit {
+  let close = events.search_by(ev => ev is Signal(_, _, CloseRequested))
+  guard close is Some(i) && self.close_takes_guarded(e) else {
+    self.deliver(e, Events(e.id, events))
+    return
+  }
+  if i > 0 {
+    self.deliver(e, Events(e.id, events[:i].to_owned()))
+  }
+  guard !e.closing else { return }
+  self.quit = Pending(0UL)
+  self.scope = e.id
+  if i + 1 < events.length() {
+    self.queue.push(Events(e.id, events[i + 1:].to_owned()))
+  }
+  self.advance_quit()
+}
+
+///|
 /// The group alone answers a quit request (MW-6). Another token while one is pending or
-/// accepted, or a stale one, goes straight back to the platform.
+/// accepted, or a stale one, goes straight back to the platform. A quit arriving during a
+/// window-close vote widens that vote to the whole group.
 fn SignalWindowGroup::request_app_quit(
   self : SignalWindowGroup,
   token : UInt64,
 ) -> Unit {
   guard token != 0UL else { return }
   match self.quit {
-    Pending(t) | Accepted(t) => if token != t { (self.cancel_quit)(token) }
-    Idle =>
+    Pending(t) | Accepted(t) if t != 0UL =>
+      if token != t {
+        (self.cancel_quit)(token)
+      }
+    _ =>
       if token <= self.last_quit {
         (self.cancel_quit)(token)
       } else if self.stopped {
         // The app is already closing every window.
         self.last_quit = token
         self.quit = Accepted(token)
+        self.scope = 0U
       } else {
         self.last_quit = token
         self.quit = Pending(token)
+        self.scope = 0U
         self.advance_quit()
       }
   }
 }
 
 ///|
-/// Whether a guarded window can answer a quit now: nothing ahead of the decision waits.
+/// Whether a guarded window can answer now: nothing ahead of the decision waits.
 fn ready(e : Entry) -> Bool {
   e.held.is_empty() && e.sig.quit_ready()
 }
 
 ///|
-/// Decides a pending quit once every guarded window is ready: each brings its bundle up to
-/// date, then each is asked in order, all of them. All allow: the group closes. One refuses:
-/// the token goes back, every window stays and the items queued behind the request replay.
+/// Whether `x` votes on the pending request: an open window with a close guard that the request
+/// would close.
+fn SignalWindowGroup::votes(self : SignalWindowGroup, x : Entry) -> Bool {
+  guard !x.closing && x.sig.has_close_guard() else { return false }
+  self.scope == 0U ||
+  (match self.live(self.scope) {
+    Some(e) => self.takes(e, x)
+    None => false
+  })
+}
+
+///|
+/// Ends the vote in progress without closing anything more: the items queued behind it replay
+/// in order.
+fn SignalWindowGroup::end_vote(self : SignalWindowGroup) -> Unit {
+  self.quit = Idle
+  self.scope = 0U
+  let items = self.queue.copy()
+  self.queue.clear()
+  for item in items {
+    self.route(item)
+  }
+}
+
+///|
+/// Decides the pending request once every voter is ready: each brings its bundle up to date,
+/// then each still open is asked in order, all of them. All allow: an app quit closes the group,
+/// a window close its window and what it takes. One refuses: an app quit's token goes back, and
+/// the items queued behind the request replay.
 fn SignalWindowGroup::advance_quit(self : SignalWindowGroup) -> Unit {
   guard self.quit is Pending(token) else { return }
+  if self.scope != 0U && self.live(self.scope) is None {
+    // The window being closed went another way; what it took went with it.
+    self.end_vote()
+    return
+  }
   for e in self.entries.copy() {
-    if !e.closing && e.sig.has_close_guard() && !ready(e) {
+    if self.votes(e) && !ready(e) {
       self.drain_held(e)
-      if !e.closing && !ready(e) {
+      if self.votes(e) && !ready(e) {
         self.unblock_hidden(e)
       }
     }
   }
-  let voters = self.entries.filter(e => !e.closing && e.sig.has_close_guard())
-  guard voters.all(ready) else { return }
-  for e in voters {
+  guard self.quit is Pending(t) && t == token else { return }
+  guard self.entries.filter(e => self.votes(e)).all(ready) else { return }
+  for e in self.entries.filter(e => self.votes(e)) {
     e.sig.prepare_decision() |> ignore
   }
+  self.sweep_all()
   let mut allowed = true
-  for e in voters {
-    if !e.sig.ask_close() {
-      allowed = false
+  for e in self.entries.copy() {
+    // A decision may close windows: each is asked only while it is still open.
+    if self.votes(e) && !e.sig.exit_requested() {
+      if !e.sig.ask_close() {
+        allowed = false
+      }
+      self.sweep_all()
     }
   }
-  if allowed {
-    self.accept_quit(token)
-  } else {
-    (self.cancel_quit)(token)
-    self.quit = Idle
-    let items = self.queue.copy()
-    self.queue.clear()
-    for item in items {
-      self.route(item)
+  match (allowed, token) {
+    (true, 0UL) => {
+      if self.live(self.scope) is Some(e) {
+        self.mark_closing(e)
+      }
+      self.end_vote()
+    }
+    (true, _) => self.accept_quit(token)
+    (false, 0UL) => self.end_vote()
+    (false, _) => {
+      (self.cancel_quit)(token)
+      self.end_vote()
     }
   }
   self.sweep_all()
@@ -424,6 +588,7 @@ fn SignalWindowGroup::accept_quit(
   token : UInt64,
 ) -> Unit {
   self.quit = Accepted(token)
+  self.scope = 0U
   self.queue.clear()
   self.stop()
 }
@@ -438,7 +603,7 @@ fn SignalWindowGroup::stop(self : SignalWindowGroup) -> Unit {
 
 ///|
 /// Consumes one ledger batch in order and acknowledges its barrier exactly once, whatever
-/// happens. Items after a quit request wait in the group until it is decided.
+/// happens. Items after a request being voted on wait in the group until it is decided.
 pub fn SignalWindowGroup::dispatch(
   self : SignalWindowGroup,
   batch : @host.DispatchBatch,
@@ -455,28 +620,49 @@ pub fn SignalWindowGroup::dispatch(
 }
 
 ///|
-/// Moves held menu commands and a pending quit on, after dispatch or a step settled frames.
+/// Acknowledges a batch the run will not deliver, as it ends on an error. Its quit tokens go
+/// back to the platform from `finish`, after the windows are torn down.
+pub fn SignalWindowGroup::abandon(
+  self : SignalWindowGroup,
+  batch : @host.DispatchBatch,
+  ack : (UInt64) -> Unit,
+) -> Unit {
+  defer ack(batch.max_barrier_serial)
+  let held = match self.quit {
+    Pending(t) | Accepted(t) => t
+    Idle => 0UL
+  }
+  for item in batch.items {
+    if item is Command(AppQuitRequested(t)) &&
+      t != 0UL &&
+      t != held &&
+      !self.orphans.contains(t) {
+      self.orphans.push(t)
+    }
+  }
+}
+
+///|
+/// Moves held menu commands and a pending vote on, after dispatch or a step settled frames.
 pub fn SignalWindowGroup::advance(self : SignalWindowGroup) -> Unit {
   self.depth += 1
   defer {
     self.depth -= 1
   }
   for e in self.entries.copy() {
-    if !e.closing {
-      self.drain_held(e)
-    }
+    self.drain_held(e)
   }
   self.advance_quit()
   self.sweep_all()
 }
 
 ///|
-/// While a quit is pending, only guarded windows that are not ready yet step: a ready one keeps
-/// its frame so it stays ready.
+/// While a vote is pending, only voters that are not ready yet step: a ready one keeps its frame
+/// so it stays ready.
 fn SignalWindowGroup::may_step(self : SignalWindowGroup, e : Entry) -> Bool {
   match self.quit {
     Idle => !self.stopped
-    Pending(_) => e.sig.has_close_guard() && !ready(e)
+    Pending(_) => self.votes(e) && !ready(e)
     Accepted(_) => false
   }
 }
@@ -493,7 +679,7 @@ fn SignalWindowGroup::step_entry(
     f(e.sig)
   }
   (e.native.sync_chrome)()
-  self.sweep(e)
+  self.sweep_all()
 }
 
 ///|
@@ -530,20 +716,21 @@ pub fn SignalWindowGroup::step_all(
 }
 
 ///|
-/// How long the loop may sleep: the shortest wait of any open window, 8 ms while a quit or a
-/// menu command waits for frames, `0` with no window left.
+/// How long the loop may sleep: the shortest wait of the windows that step now, 8 ms while a
+/// vote or a menu command waits for frames, `0` with no window left.
 pub fn SignalWindowGroup::wait_ms(self : SignalWindowGroup) -> Int32 {
-  let mut wait = -1
+  guard self.live_count() > 0 else { return 0 }
+  let pending = self.quit is Pending(_)
+  let mut wait = if pending { 8 } else { -1 }
   for e in self.entries {
-    guard !e.closing else { continue }
+    // A window frozen for a vote has no work to wake for.
+    guard !e.closing && (!pending || self.may_step(e)) else { continue }
     let w = if !e.held.is_empty() { 8 } else { e.sig.wait_ms() }
     if wait < 0 || w < wait {
       wait = w
     }
   }
   if wait < 0 {
-    0
-  } else if self.quit is Pending(_) && wait > 8 {
     8
   } else {
     wait
@@ -575,12 +762,17 @@ pub fn SignalWindowGroup::clear_frame_demand(self : SignalWindowGroup) -> Unit {
 ///|
 /// Tears one window down, in this order: the closing hook, `SignalHost::shutdown` (pending
 /// input dropped, the frame in flight retired, dialogs cancelled, host closed), frame demand
-/// off, shapes released, the native window destroyed, then `on_close_done`.
-fn SignalWindowGroup::teardown(self : SignalWindowGroup, e : Entry) -> Unit {
+/// off, shapes released, the native window destroyed, then `on_close_done`. A window the app
+/// never got (its open failed) runs neither hook.
+fn SignalWindowGroup::teardown(
+  self : SignalWindowGroup,
+  e : Entry,
+  hooks~ : Bool = true,
+) -> Unit {
   guard !e.torn_down else { return }
   e.torn_down = true
   e.closing = true
-  if e.on_closing is Some(f) {
+  if hooks && e.on_closing is Some(f) {
     f()
   }
   e.sig.shutdown() |> ignore
@@ -592,14 +784,14 @@ fn SignalWindowGroup::teardown(self : SignalWindowGroup, e : Entry) -> Unit {
   for req in stale {
     self.dialogs.remove(req)
   }
-  if e.on_close_done is Some(f) {
+  if hooks && e.on_close_done is Some(f) {
     f()
   }
 }
 
 ///|
-/// Tears down every closed window, panels before their owners. Called inside dispatch, a step
-/// or a teardown, it waits for the next call outside them.
+/// Tears down every closed window, panels before their owners. Called inside dispatch, a step,
+/// an open or a teardown, it waits for the next call outside them.
 pub fn SignalWindowGroup::flush(self : SignalWindowGroup) -> Unit {
   guard self.depth == 0 else { return }
   self.depth += 1
@@ -614,18 +806,24 @@ pub fn SignalWindowGroup::flush(self : SignalWindowGroup) -> Unit {
       self.teardown(closing[i])
     }
   }
-  if !self.stopped && self.entries.is_empty() && self.quit is Pending(_) {
-    // The app closed its last window while the quit waited: nothing refuses it any more. A run
-    // ending on an error (`finish`) hands the token back instead.
-    self.quit = Accepted(self.last_quit)
-    self.stopped = true
+  if !self.stopped && self.entries.is_empty() && self.quit is Pending(t) {
+    if t == 0UL {
+      self.quit = Idle
+      self.scope = 0U
+      self.queue.clear()
+    } else {
+      // The app closed its last window while the quit waited: nothing refuses it any more. A
+      // run ending on an error (`finish`) hands the token back instead.
+      self.quit = Accepted(t)
+      self.stopped = true
+    }
   }
 }
 
 ///|
-/// Ends the run: closes and tears down every window, then gives the quit token back
-/// (`cancel_quit` while still pending) or honours it (`confirm_quit` once accepted). The caller
-/// acknowledged its batch first and destroys its context after.
+/// Ends the run: closes and tears down every window, then gives quit tokens back (`cancel_quit`
+/// while still pending, and those of abandoned batches) or honours the accepted one
+/// (`confirm_quit`). The caller acknowledged its batch first and destroys its context after.
 pub fn SignalWindowGroup::finish(self : SignalWindowGroup) -> Unit {
   self.stopped = true
   self.active = false
@@ -635,11 +833,16 @@ pub fn SignalWindowGroup::finish(self : SignalWindowGroup) -> Unit {
   self.flush()
   self.queue.clear()
   match self.quit {
-    Pending(t) => (self.cancel_quit)(t)
-    Accepted(t) => (self.confirm_quit)(t)
-    Idle => ()
+    Pending(t) if t != 0UL => (self.cancel_quit)(t)
+    Accepted(t) if t != 0UL => (self.confirm_quit)(t)
+    _ => ()
   }
+  for t in self.orphans {
+    (self.cancel_quit)(t)
+  }
+  self.orphans.clear()
   self.quit = Idle
+  self.scope = 0U
 }
 
 ///|
@@ -657,13 +860,15 @@ fn SignalWindowGroup::create_native(
 /// native window (hidden, its toolbar installed), `bind_window` with the group's dialog port,
 /// `show`, the `SignalHost`, then the first step with the run's mount and stall checks. The id
 /// counts only once the group holds the window: anything failing on the way releases what was
-/// made, a window torn down exactly once.
+/// made, a window torn down exactly once and without its hooks. A host another open window
+/// drives is refused before anything is made for it.
 ///
-/// `on_close` is asked before a native close or an app quit closes the window (`SignalHost`).
-/// `on_menu_command` gets `(rev, item)` of the window's menu commands as app code, after the
-/// input ahead of them. `after_step` runs after each step, live resize included, and may only
-/// read (MW-3). `on_closing` runs before teardown, `on_close_done` after the native window went.
-/// A `primary` window takes every window with it when it closes, and its stall ends the run.
+/// `on_close` is asked before a native close or an app quit closes the window (`SignalHost`);
+/// a close that would take other guarded windows asks each of them. `on_menu_command` gets
+/// `(rev, item)` of the window's menu commands as app code, after the input ahead of them.
+/// `after_step` runs after each step, live resize included, and may only read (MW-3).
+/// `on_closing` runs before teardown, `on_close_done` after the native window went. A `primary`
+/// window takes every window with it when it closes, and its stall ends the run.
 pub fn SignalWindowManager::open(
   self : SignalWindowManager,
   host : () -> @runtime_abi.RuntimeHost raise,
@@ -681,18 +886,25 @@ pub fn SignalWindowManager::open(
   on_close_done? : () -> Unit,
 ) -> UInt32 raise {
   let g = self.group
-  guard g.active else { raise OutsideTurn }
+  guard g.in_turn() else { raise OutsideTurn }
   guard !g.stopped else { raise GroupStopped }
   @signal_host.validate_window_size(width, height)
   if role is AuxPanel(owner) && g.live(owner) is None {
     raise UnknownOwner(owner)
   }
-  // Nothing this open runs may open or close windows.
+  // Nothing this open runs may open, close or tear down windows, or start a turn.
   g.active = false
+  g.depth += 1
   defer {
+    g.depth -= 1
     g.active = true
   }
   let rt = host()
+  let d = rt.driver()
+  if d.window_serial() != 0UL {
+    // Another open window drives this host; it stays with that window, untouched.
+    raise @signal_host.DriverInUse
+  }
   let native = g.create_native({
     host: rt,
     title,
@@ -702,13 +914,7 @@ pub fn SignalWindowManager::open(
     domain,
     toolbar,
   })
-  let d = rt.driver()
   let id = native.window_id
-  if d.window_serial() != 0UL {
-    // Another open window drives this host; it stays with that window.
-    (native.destroy)()
-    raise @signal_host.DriverInUse
-  }
   guard id != 0U && id > g.highest else {
     rt.close() |> ignore
     (native.destroy)()
@@ -754,16 +960,14 @@ pub fn SignalWindowManager::open(
   }
   g.entries.push(entry)
   g.highest = id
-  g.depth += 1
   let first = try g.step_entry(entry) catch {
     err => Some(err)
   } noraise {
     _ => None
   }
-  g.depth -= 1
   if first is Some(err) {
     g.entries = g.entries.filter(e => e.id != id)
-    g.teardown(entry)
+    g.teardown(entry, hooks=false)
     raise err
   }
   id
@@ -811,7 +1015,7 @@ pub fn SignalWindowManager::close(
   self : SignalWindowManager,
   id : UInt32,
 ) -> Bool {
-  guard self.group.active && self.group.live(id) is Some(e) else {
+  guard self.group.in_turn() && self.group.live(id) is Some(e) else {
     return false
   }
   self.group.mark_closing(e)
@@ -823,9 +1027,16 @@ pub fn SignalWindowManager::close(
 /// refused; a quit request still pending is accepted. `false` outside a turn.
 pub fn SignalWindowManager::request_quit(self : SignalWindowManager) -> Bool {
   let g = self.group
-  guard g.active else { return false }
+  guard g.in_turn() else { return false }
   match g.quit {
-    Pending(t) => g.accept_quit(t)
+    Pending(t) if t != 0UL => g.accept_quit(t)
+    Pending(_) => {
+      // A window-close vote has no token: the group just closes.
+      g.quit = Idle
+      g.scope = 0U
+      g.queue.clear()
+      g.stop()
+    }
     _ => g.stop()
   }
   true

@@ -75,6 +75,7 @@ pub(all) enum QuitState {
 pub struct SignalWindowGroup {
   // private fields
 }
+pub fn SignalWindowGroup::abandon(Self, @host.DispatchBatch, (UInt64) -> Unit) -> Unit
 pub fn SignalWindowGroup::advance(Self) -> Unit
 pub fn SignalWindowGroup::clear_frame_demand(Self) -> Unit
 pub fn SignalWindowGroup::dispatch(Self, @host.DispatchBatch, (UInt64) -> Unit) -> Unit

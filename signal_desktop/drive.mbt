@@ -66,7 +66,12 @@ pub fn drive(
         resize_demand.val = true
       }
     } catch {
-      err => resize_error.val = Some(err)
+      err => {
+        resize_error.val = Some(err)
+        // The run ends: no display tick may outlive the error.
+        group.clear_frame_demand()
+        resize_demand.val = false
+      }
     }
     in_resize.val = false
   }
@@ -81,7 +86,8 @@ pub fn drive(
     }
     let batch = poll(group.wait_ms(), resize)
     if resize_error.val is Some(err) {
-      ack(batch.max_barrier_serial)
+      // Not delivered: its quit tokens go back once the windows are gone.
+      group.abandon(batch, ack)
       raise err
     }
     if resize_demand.val {

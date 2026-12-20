@@ -27,6 +27,7 @@ pub struct SignalReplay {
 ///|
 /// Wraps a loaded host; the first frame mounts it. An app with its own
 /// `FrameWork` passes it as `work`, otherwise one is installed for `scroll`.
+/// `window_id` is the window this replay plays in a `SignalReplayGroup`.
 pub fn SignalReplay::new(
   host : @runtime_abi.RuntimeHost,
   shaper : @engine.DeterministicMetricsShaper,
@@ -34,14 +35,9 @@ pub fn SignalReplay::new(
   height_pt~ : Float = 600.0,
   scale~ : Float = 1.0,
   work? : @signal_work.FrameWork,
+  window_id~ : UInt32 = 0U,
 ) -> SignalReplay {
-  let window : ReplayWindow = {
-    shaper,
-    clipboard: "",
-    now: 0UL,
-    spec: Accepted,
-    accepted: None,
-  }
+  let window = ReplayWindow::new(shaper, window_id)
   let driver = host.driver()
   // Scripts number IME sessions as Elm does, from 0; the driver starts from
   // its own first session.
@@ -84,18 +80,27 @@ pub fn SignalReplay::last_accepted_packet(
 ///|
 /// The physical checks against the last `Accepted` packet and the current
 /// scene, plus Elm's check that the IME owner has not escaped into an inert or
-/// exiting layer. Signal frames carry no sidecar, so this is `audit_scene`.
+/// exiting layer. A frame accepted with a sidecar is audited with it
+/// (`audit_scene_ext`, against the host capabilities extended packets were
+/// enabled with).
 pub fn SignalReplay::audit_last_accepted(
   self : SignalReplay,
 ) -> @engine.AuditReport {
-  match self.window.accepted {
-    Some(pkt) =>
+  let scene = self.driver.scene()
+  match (self.window.accepted, self.window.accepted_sidecar) {
+    (Some(pkt), Some(sidecar)) =>
       audit_ime_owner(
-        @engine.audit_scene(self.driver.scene(), pkt),
-        self.driver.scene(),
+        @engine.audit_scene_ext(scene, pkt, sidecar, self.window.host_caps),
+        scene,
         self.driver.ime_owner_id(),
       )
-    None => @engine.AuditReport::no_accepted_frame()
+    (Some(pkt), None) =>
+      audit_ime_owner(
+        @engine.audit_scene(scene, pkt),
+        scene,
+        self.driver.ime_owner_id(),
+      )
+    (None, _) => @engine.AuditReport::no_accepted_frame()
   }
 }
 
@@ -125,12 +130,19 @@ fn audit_ime_owner(
 }
 
 ///|
+/// The last `Accepted` frame as SVG, its sidecar drawn when it had one.
 pub fn SignalReplay::last_accepted_svg(
   self : SignalReplay,
 ) -> String? raise @engine.PacketDecodeError {
-  match self.window.accepted {
-    Some(pkt) => Some(@engine.nbfp_to_svg(pkt))
-    None => None
+  match (self.window.accepted, self.window.accepted_sidecar) {
+    (Some(pkt), Some(sidecar)) =>
+      Some(
+        @engine.nbfp_to_svg_ext(pkt, sidecar, self.window.host_caps) catch {
+          _ => @engine.nbfp_to_svg(pkt)
+        },
+      )
+    (Some(pkt), None) => Some(@engine.nbfp_to_svg(pkt))
+    (None, _) => None
   }
 }
 
@@ -218,9 +230,24 @@ pub fn SignalReplay::run_frame(
   self.window.now = frame.now_ns
   self.dispatch_events(events)
   self.window.spec = frame.submit
-  let report = self.sig.step_report(self.window.shaper)
+  let mut report = self.sig.step_report(self.window.shaper)
   if report.error != 0 {
     raise PacketFailed(fi, report.error)
+  }
+  // A refusal the window recovers from without input (an extension that
+  // narrowed its packet, a refreshed icon cache) resubmits in the same
+  // frame, at most three submits, each answered by the next planned answer
+  // or else the frame's own.
+  let mut steps = 1
+  while steps < 3 &&
+        self.driver.frame_ext_hook() is Some(_) &&
+        report.submitted is Some(UnsupportedFeature | NeedIconRefresh) &&
+        self.sig.needs_frame() {
+    report = self.sig.step_report(self.window.shaper)
+    if report.error != 0 {
+      raise PacketFailed(fi, report.error)
+    }
+    steps = steps + 1
   }
   let submitted = report.submitted
   if submitted is None && !(frame.submit is Accepted) {

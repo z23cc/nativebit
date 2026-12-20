@@ -1,12 +1,46 @@
 ///|
 /// The window a replay drives: it answers each submit with the frame's
 /// scripted result, keeps the clipboard in memory and reads the script's clock.
+/// With extended packets on it takes `submit_ext` and records the sidecar with
+/// the base; with AX on it records every published AX packet.
 priv struct ReplayWindow {
   shaper : @engine.DeterministicMetricsShaper
+  wid : UInt32
   mut clipboard : String
   mut now : UInt64
   mut spec : @engine.ScriptSubmitSpec
+  /// Answers for the next submits, before `spec`: a frame that resubmits
+  /// after a refusal takes them in order.
+  plan : Array[@engine.ScriptSubmitSpec]
+  mut submits : Int32
   mut accepted : FixedArray[Byte]?
+  mut accepted_sidecar : FixedArray[Byte]?
+  mut ext : Bool
+  mut host_caps : UInt32
+  mut ax : Bool
+  ax_packets : Array[FixedArray[Byte]]
+}
+
+///|
+fn ReplayWindow::new(
+  shaper : @engine.DeterministicMetricsShaper,
+  wid : UInt32,
+) -> ReplayWindow {
+  {
+    shaper,
+    wid,
+    clipboard: "",
+    now: 0UL,
+    spec: Accepted,
+    plan: [],
+    submits: 0,
+    accepted: None,
+    accepted_sidecar: None,
+    ext: false,
+    host_caps: 0U,
+    ax: false,
+    ax_packets: [],
+  }
 }
 
 ///|
@@ -19,10 +53,18 @@ fn copy_bytes(src : FixedArray[Byte]) -> FixedArray[Byte] {
 }
 
 ///|
-impl @signal_host.SignalWindowPort for ReplayWindow with fn submit(self, bytes) {
-  let res : @engine.SubmitResult = match self.spec {
+/// The answer to this submit: the next planned one, else the frame's.
+fn ReplayWindow::answer(
+  self : ReplayWindow,
+  bytes : FixedArray[Byte],
+  sidecar : FixedArray[Byte]?,
+) -> @engine.SubmitResult {
+  self.submits = self.submits + 1
+  let spec = if self.plan.is_empty() { self.spec } else { self.plan.remove(0) }
+  match spec {
     Accepted => {
       self.accepted = Some(copy_bytes(bytes))
+      self.accepted_sidecar = sidecar.map(copy_bytes)
       Accepted
     }
     Retry => Retry
@@ -34,7 +76,32 @@ impl @signal_host.SignalWindowPort for ReplayWindow with fn submit(self, bytes) 
     UnsupportedFeature => UnsupportedFeature
     NeedIconRefresh => NeedIconRefresh
   }
-  res
+}
+
+///|
+impl @signal_host.SignalWindowPort for ReplayWindow with fn submit(self, bytes) {
+  self.answer(bytes, None)
+}
+
+///|
+impl @signal_host.SignalWindowPort for ReplayWindow with fn supports_ext(self) {
+  self.ext
+}
+
+///|
+impl @signal_host.SignalWindowPort for ReplayWindow with fn submit_ext(
+  self,
+  base,
+  sidecar,
+  _,
+  _,
+) {
+  self.answer(base, Some(sidecar))
+}
+
+///|
+impl @signal_host.SignalWindowPort for ReplayWindow with fn window_id(self) {
+  self.wid
 }
 
 ///|
@@ -91,8 +158,8 @@ impl @signal_host.SignalWindowPort for ReplayWindow with fn read_clipboard(self)
 }
 
 ///|
-impl @signal_host.SignalWindowPort for ReplayWindow with fn ax_active(_) {
-  false
+impl @signal_host.SignalWindowPort for ReplayWindow with fn ax_active(self) {
+  self.ax
 }
 
 ///|
@@ -101,8 +168,14 @@ impl @signal_host.SignalWindowPort for ReplayWindow with fn ax_expire(_, _) {
 }
 
 ///|
-impl @signal_host.SignalWindowPort for ReplayWindow with fn publish_ax(_, _, _) {
-  false
+impl @signal_host.SignalWindowPort for ReplayWindow with fn publish_ax(
+  self,
+  packet,
+  _,
+) {
+  guard self.ax else { return false }
+  self.ax_packets.push(copy_bytes(packet))
+  true
 }
 
 ///|

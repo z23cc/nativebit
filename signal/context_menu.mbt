@@ -177,7 +177,7 @@ fn SceneDriver::open_context_menu(
   seq_id : UInt32,
 ) -> Bool {
   let scene = self.scene
-  let top = scene.hit_test_accepted(x, y)
+  let top = self.hit_accepted(x, y, false)
   guard top.is_present() &&
     scene.is_valid(top) &&
     scene.is_node_interactive_in_stack(top) else {

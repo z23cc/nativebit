@@ -334,3 +334,24 @@ test "review P1-3: structural edits keep mounted rows that survive and clamp the
   assert_eq(f.list.total_rows(), 0)
   assert_eq(f.list.active_row(), -1)
 }
+
+///|
+test "integration P1-5: context menu respects presented rounded clip hit testing" {
+  let (d, _, card) = review_rounded_fixture(false)
+  let opens : Ref[Int32] = Ref(0)
+  assert_true(d.on_context_menu(card, (_, _) => opens.val = opens.val + 1))
+  let ext = @signal.WorkbenchExt::new(
+    d,
+    host_caps=@engine.host_cap_rounded_clip,
+  )
+  assert_true(ext.install())
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(d.frame_ext(shaper) is Staged(_))
+  // Clipped corner (2, 2) must not open context menu; interior (50, 50) must.
+  d.push_pointer(2.0, 2.0, Down, button=Secondary, seq_id=1U)
+  d.push_pointer(2.0, 2.0, Up, button=Secondary, seq_id=1U)
+  assert_eq(opens.val, 0)
+  d.push_pointer(50.0, 50.0, Down, button=Secondary, seq_id=2U)
+  d.push_pointer(50.0, 50.0, Up, button=Secondary, seq_id=2U)
+  assert_eq(opens.val, 1)
+}

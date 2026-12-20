@@ -185,11 +185,16 @@ ELEMENT = f"{MODULE}/element"
 SIGNAL_ROOTS = (
     "signal_work",
     "signal_host",
+    "signal_desktop",
+    "signal_persist",
+    "signal_inspector",
     "signal_replay",
     "platform/windows/core",
     "platform/windows/signal",
     "examples/signal_min",
     "examples/signal_min_win",
+    "examples/peers_app",
+    "examples/peers_win",
     "dock/layout",
     "dock/signal",
     "workspace",
@@ -233,13 +238,20 @@ dialog_codec_allowed = {"z23cc/nativebit/host", "moonbitlang/core/encoding/utf8"
 if not dialog_codec_imports or (dialog_codec_imports - dialog_codec_allowed):
     sys.exit(f"host/dialog_codec/moon.pkg imports {sorted(dialog_codec_imports)} violate whitelist {sorted(dialog_codec_allowed)}")
 
+# The native menu wire codec: engine modifier constants plus UTF-8, nothing else.
+menu_codec_imports = extract_imports("host/menu_codec/moon.pkg")
+menu_codec_allowed = {"z23cc/nativebit/engine", "moonbitlang/core/encoding/utf8"}
+if not menu_codec_imports or (menu_codec_imports - menu_codec_allowed):
+    sys.exit(f"host/menu_codec/moon.pkg imports {sorted(menu_codec_imports)} violate whitelist {sorted(menu_codec_allowed)}")
+
 task_imports = extract_imports("task/moon.pkg")
 if task_imports:
     sys.exit(f"task/moon.pkg must have no imports, found {sorted(task_imports)}")
 
 for path in ("base/moon.pkg", "headless/moon.pkg", "signal/moon.pkg", "signal_work/moon.pkg", "runtime_abi/moon.pkg",
-             "signal_host/moon.pkg", "signal_replay/moon.pkg", "examples/signal_min/moon.pkg", "host/moon.pkg",
-             "host/dialog_codec/moon.pkg", "task/moon.pkg"):
+             "signal_host/moon.pkg", "signal_desktop/moon.pkg", "signal_persist/moon.pkg", "signal_inspector/moon.pkg",
+             "signal_replay/moon.pkg", "examples/signal_min/moon.pkg", "host/moon.pkg",
+             "host/dialog_codec/moon.pkg", "host/menu_codec/moon.pkg", "task/moon.pkg"):
     cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
     if re.search(r'(^|[\s{,"])supported_targets([\s":=}]|$)', cleaned):
         sys.exit(f"FORBIDDEN supported_targets restriction in {path} (must compile on all 4 targets)")
@@ -396,6 +408,7 @@ print("Package guardrails PASS:", {
     "element_free_signal_roots": list(SIGNAL_ROOTS),
     "host": sorted(host_imports),
     "host/dialog_codec": sorted(dialog_codec_imports),
+    "host/menu_codec": sorted(menu_codec_imports),
     "task": sorted(task_imports),
     "base_prod_files": len(base_prod_files),
 })

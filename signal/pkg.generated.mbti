@@ -11,6 +11,8 @@ import {
 // Values
 pub fn for_each_in(Scope, NodeHandle, () -> Array[UInt64], (Scope, UInt64) -> NodeHandle) -> Unit
 
+pub fn mount_var_list(WorkbenchExt, Scope, NodeHandle, UInt64, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, edit_log? : () -> @engine.VarListEditLog, initial_est_pt? : Double, overscan_pt? : Double, anchor_mode? : @engine.VarListAnchorMode, row_key? : (Int32) -> UInt64) -> VarListHandle
+
 pub fn mount_virtual_list(Scope, NodeHandle, UInt64, row_h~ : Double, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, stride? : Int32, overscan? : Int32) -> VirtualListHandle
 
 pub fn normalize_list_cursor(Int32, Int32) -> Int32
@@ -503,6 +505,33 @@ pub fn TextBuffer::set_text(Self, String, dirty? : Bool) -> Bool
 pub fn TextBuffer::state(Self) -> @engine.TextEditState
 pub fn TextBuffer::text(Self) -> String
 pub fn TextBuffer::unmark(Self) -> Bool
+
+pub struct VarListHandle {
+  // private fields
+}
+pub fn VarListHandle::active_row(Self) -> Int32
+pub fn VarListHandle::anchor(Self) -> (Int32, Double)
+pub fn VarListHandle::anchor_content_key(Self) -> UInt64
+pub fn VarListHandle::est_pt(Self) -> Double
+pub fn VarListHandle::handle_key(Self, KeyInput) -> Bool
+pub fn VarListHandle::id(Self) -> @engine.StableId
+pub fn VarListHandle::is_unconverged(Self) -> Bool
+pub fn VarListHandle::measured_count(Self) -> Int32
+pub fn VarListHandle::mounted_rows(Self) -> Int32
+pub fn VarListHandle::node(Self) -> NodeHandle
+pub fn VarListHandle::page_target(Self, Int32) -> Int32
+pub fn VarListHandle::pinned_bottom(Self) -> Bool
+pub fn VarListHandle::remounts(Self) -> Int32
+pub fn VarListHandle::restore_anchor(Self, Int32, Double) -> Unit
+pub fn VarListHandle::row_height(Self, Int32) -> Double
+pub fn VarListHandle::row_id(Self, Int32) -> @engine.StableId?
+pub fn VarListHandle::row_top(Self, Int32) -> Double
+pub fn VarListHandle::scroll_to(Self, Double) -> Unit
+pub fn VarListHandle::scroll_y(Self) -> Double
+pub fn VarListHandle::set_active_row(Self, Int32) -> Bool
+pub fn VarListHandle::set_viewport_h(Self, Double) -> Bool
+pub fn VarListHandle::total_rows(Self) -> Int32
+pub fn VarListHandle::window(Self) -> (Int32, Int32)
 
 pub struct VirtualListHandle {
   // private fields

@@ -395,7 +395,7 @@ fn center(scene : @engine.Scene, key : UInt64) -> (Float, Float) raise {
 fn click(sig : @signal_host.SignalHost, x : Float, y : Float) -> Unit {
   sig.handle_events([
     Pointer(1U, 0UL, 1U, Down, Primary, 0U, x, y),
-    Pointer(1U, 0UL, 2U, Up, Primary, 0U, x, y),
+    Pointer(1U, 0UL, 1U, Up, Primary, 0U, x, y),
   ])
 }
 

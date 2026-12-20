@@ -286,6 +286,7 @@ pub fn SceneDriver::ax_published(Self) -> Unit
 pub fn SceneDriver::ax_revision(Self) -> Int32
 pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind, @host.FileDialogSpec, (@host.DialogResult) -> Unit) -> Result[UInt64, String]
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
+pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame_ext(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool
@@ -301,10 +302,12 @@ pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host.AxEncodedPacket?
+pub fn SceneDriver::ext_needs_frame(Self) -> Bool
 pub fn SceneDriver::flush_commands(Self) -> Bool
 pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
-pub fn SceneDriver::frame_ext(Self) -> FrameExtHook?
+pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
+pub fn SceneDriver::frame_ext_hook(Self) -> FrameExtHook?
 pub fn SceneDriver::graph(Self) -> Graph
 pub fn SceneDriver::has_pending_action(Self, (HostAction) -> Bool) -> Bool
 pub fn SceneDriver::has_proposal(Self) -> Bool
@@ -341,6 +344,7 @@ pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)],
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
+pub fn SceneDriver::on_submit_result_ext(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::on_window_closing(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::owns_scope(Self, Scope) -> Bool
 pub fn SceneDriver::pending_input(Self) -> Int32

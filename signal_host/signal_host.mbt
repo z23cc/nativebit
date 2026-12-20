@@ -41,6 +41,28 @@ pub(open) trait SignalWindowPort {
   fn window_id(Self) -> UInt32 = _
   /// Accept or refuse files dropped on the window.
   fn set_file_drop(Self, Bool) -> Unit = _
+  /// Whether the window takes extended packets (`submit_ext`).
+  fn supports_ext(Self) -> Bool = _
+  /// Submits an extended packet: the base NBFP bytes, the sidecar, the capabilities it needs
+  /// and the metrics generation it was encoded against.
+  fn submit_ext(Self, FixedArray[Byte], FixedArray[Byte], UInt32, UInt32) -> @engine.SubmitResult = _
+  /// The generation of the window's text metrics, which an extended packet is encoded against.
+  fn metrics_gen(Self) -> UInt32 = _
+}
+
+///|
+impl SignalWindowPort with fn supports_ext(_) {
+  false
+}
+
+///|
+impl SignalWindowPort with fn submit_ext(_, _, _, _, _) {
+  UnsupportedFeature
+}
+
+///|
+impl SignalWindowPort with fn metrics_gen(_) {
+  0U
 }
 
 ///|
@@ -123,6 +145,8 @@ pub struct SignalHost {
   priv pending : Array[Pending]
   /// `shutdown` ran.
   priv mut shut_down : Bool
+  /// Staged extended packets go to `submit_ext` (`enable_extended_packets`).
+  priv mut ext_packets : Bool
 }
 
 ///|
@@ -221,6 +245,7 @@ pub fn SignalHost::new(
     on_toolbar_action,
     pending: [],
     shut_down: false,
+    ext_packets: false,
   }
 }
 
@@ -255,13 +280,99 @@ fn SignalHost::decision_ready(self : SignalHost) -> Bool {
   if d.graph().is_write_gate_closed() || d.pending_input() > 0 {
     return false
   }
-  d.flush_commands() |> ignore
+  self.bring_up_to_date() |> ignore
+  true
+}
+
+///|
+/// Commands, then the actions input produced, then the platform actions they left. Returns the
+/// `dispatch` error, `0` when none.
+fn SignalHost::bring_up_to_date(self : SignalHost) -> Int32 {
+  self.host.driver().flush_commands() |> ignore
   let rc = self.host.dispatch_pending()
   if rc < 0 {
     self.dispatch_error = rc
   }
   self.apply_platform_actions()
+  if rc < 0 {
+    rc
+  } else {
+    0
+  }
+}
+
+///|
+/// Whether this window asks the app before it closes (`on_close`). A window group polls only such
+/// windows before an app quit.
+pub fn SignalHost::has_close_guard(self : SignalHost) -> Bool {
+  self.on_close is Some(_)
+}
+
+///|
+/// Whether an app decision could be made now, with no side effect: no frame in flight, no input
+/// waiting for one, and nothing queued in this host ahead of it.
+pub fn SignalHost::quit_ready(self : SignalHost) -> Bool {
+  let d = self.host.driver()
+  !d.graph().is_write_gate_closed() &&
+  d.pending_input() == 0 &&
+  self.pending.is_empty()
+}
+
+///|
+/// Brings the bundle up to date before a group asks this window about a quit, as a close
+/// decision does (`SignalHost::new`): commands, the actions input produced (form edits included)
+/// and the platform actions they left. Returns the `dispatch` error, `0` when none, and
+/// `@runtime_abi.ERR_WRITE_GATE_CLOSED` without doing anything unless `quit_ready`.
+pub fn SignalHost::prepare_decision(self : SignalHost) -> Int32 {
+  guard self.quit_ready() else { return @runtime_abi.ERR_WRITE_GATE_CLOSED }
+  self.bring_up_to_date()
+}
+
+///|
+/// Asks `on_close` whether this window may close, as app code; `true` without one. It only
+/// answers: ending the run is the group's call (`request_exit`), once every window agreed.
+pub fn SignalHost::ask_close(self : SignalHost) -> Bool {
+  self.allow_close()
+}
+
+///|
+/// The answer to the last submit the window did not accept, `None` while the last one was
+/// accepted (`unaccepted_submits` is `0`).
+pub fn SignalHost::last_unaccepted(self : SignalHost) -> @engine.SubmitResult? {
+  if self.unaccepted > 0 {
+    Some(self.last_unaccepted)
+  } else {
+    None
+  }
+}
+
+///|
+/// Sends staged extended packets (`SceneDriver::staged_ext_packet`) to `submit_ext`. `false`, and
+/// nothing changes, when the window takes none: a sidecar is never dropped to send the base alone.
+pub fn SignalHost::enable_extended_packets(self : SignalHost) -> Bool {
+  guard self.window.supports_ext() else { return false }
+  self.ext_packets = true
   true
+}
+
+///|
+/// Submits the staged packet. A `Retry` resend sends the same frozen packet: the driver keeps it
+/// until the frame settles.
+fn SignalHost::submit(
+  self : SignalHost,
+  bytes : FixedArray[Byte],
+) -> @engine.SubmitResult {
+  match self.host.driver().staged_ext_packet() {
+    Some({ sidecar: Some(sidecar), base, required_caps, metrics_gen, }) =>
+      // A sidecar is never dropped to send the base alone: without extended
+      // packets the frame is refused as the window would refuse it.
+      if self.ext_packets {
+        self.window.submit_ext(base, sidecar, required_caps, metrics_gen)
+      } else {
+        UnsupportedFeature
+      }
+    _ => self.window.submit(bytes)
+  }
 }
 
 ///|
@@ -476,7 +587,10 @@ fn SignalHost::needs_frame_at(self : SignalHost, now : UInt64) -> Bool {
   (
     self.window_dirty ||
     !self.pending.is_empty() ||
-    (!self.refused && self.host.needs_frame()) ||
+    (
+      !self.refused &&
+      (self.host.needs_frame() || self.host.driver().ext_needs_frame())
+    ) ||
     self.ax_wait_ns(now) == Some(0UL)
   )
 }
@@ -626,6 +740,7 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   let d = self.host.driver()
   d.discard_pending_input() |> ignore
   d.retire_in_flight() |> ignore
+  d.set_frame_ext(None) |> ignore
   self.release_pending_quits()
   self.sync_file_drop()
   d.close_window(self.files) |> ignore
@@ -863,9 +978,9 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   }
   self.sync_ime_model()
   self.host.driver().set_frame_time_ns(self.window.now_ns())
-  let outcome = self.host.flush(
+  let outcome = self.host.flush_ext(
     shaper,
-    submit=bytes => self.window.submit(bytes),
+    submit=bytes => self.submit(bytes),
     viewport_w=self.vw,
     viewport_h=self.vh,
     scale=self.scale,

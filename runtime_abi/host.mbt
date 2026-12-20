@@ -1590,9 +1590,8 @@ pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
 /// to flush: its writes would be refused by the closed gate anyway. A hidden
 /// window holds no frame in flight (`SceneDriver::set_occluded`).
 ///
-/// `submit` gets the staged packet's base bytes; a host that sends extended
-/// packets reads the same frozen packet from `SceneDriver::staged_ext_packet`,
-/// on a resend too.
+/// `submit` gets the staged packet's base bytes. A driver with a
+/// `FrameExtHook` installed is flushed with `flush_ext`.
 pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(
   self : RuntimeHost,
   shaper : T,
@@ -1639,6 +1638,65 @@ pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(
       _ => Accepted
     }
     self.driver.on_submit_result(r)
+    Some(r)
+  } else {
+    None
+  }
+  self.in_frame = false
+  Frame(outcome, res)
+}
+
+///|
+/// `flush` through the driver's extension entries (`begin_frame_ext`,
+/// `on_submit_result_ext`); `flush` itself links none of them. `submit` still
+/// gets the base bytes; a host that sends extended packets reads the same
+/// frozen packet from `SceneDriver::staged_ext_packet`, on a resend too.
+pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush_ext(
+  self : RuntimeHost,
+  shaper : T,
+  submit? : (FixedArray[Byte]) -> @engine.SubmitResult,
+  viewport_w? : Float,
+  viewport_h? : Float,
+  scale~ : Float = 1.0,
+  clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
+) -> FlushOutcome {
+  let g = self.lifecycle_guard()
+  if g != OK {
+    return Refused(g)
+  }
+  guard self.state is Mounted else { return Refused(ERR_INVALID_ARG) }
+  if self.driver.phase() is InFlight {
+    guard self.driver.staged_packet() is Some(bytes) else {
+      return Refused(ERR_WRITE_GATE_CLOSED)
+    }
+    self.in_frame = true
+    let res = match submit {
+      Some(f) => f(bytes)
+      None => Accepted
+    }
+    self.driver.on_submit_result_ext(res)
+    self.in_frame = false
+    return Frame(HeldForRetry, Some(res))
+  }
+  // The bundle flushes against the size this frame draws at.
+  let (cw, ch) = self.driver.viewport()
+  self.driver.set_viewport(viewport_w.unwrap_or(cw), viewport_h.unwrap_or(ch))
+  let rc = normalize_rc(self.call_bundle(b => b.flush()))
+  if rc != OK {
+    return Refused(rc)
+  }
+  // Fields bound since the last sync show their backend state, AX included,
+  // in the very frame that first draws them.
+  self.sync_forms()
+  let (vw, vh) = self.driver.viewport()
+  self.in_frame = true
+  let outcome = self.driver.begin_frame_ext(vw, vh, scale, clear_color, shaper)
+  let res = if outcome is Staged(_) {
+    let r = match (submit, self.driver.staged_packet()) {
+      (Some(f), Some(bytes)) => f(bytes)
+      _ => Accepted
+    }
+    self.driver.on_submit_result_ext(r)
     Some(r)
   } else {
     None

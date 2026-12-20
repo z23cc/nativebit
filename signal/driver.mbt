@@ -218,8 +218,9 @@ pub fn SceneDriver::new(
   viewport_w~ : Float = 900.0,
   viewport_h~ : Float = 600.0,
 ) -> SceneDriver {
+  // A bare `panic`: a message would be a string import in every build.
   if graph.driven {
-    abort("SceneDriver: graph already driven")
+    panic()
   }
   graph.driven = true
   let root_scope = Scope::root(graph)
@@ -584,6 +585,8 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
   clear_color : @nb.Color,
   shaper : T,
 ) -> FrameOutcome {
+  self.refuse_with_ext()
+  // `enter_frame` with `NoExt`, written out so the plain entry adds no call.
   if self.phase is InFlight {
     self.retried = self.retried + 1
     return HeldForRetry
@@ -598,6 +601,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
     scale,
     clear_color,
     shaper as &@engine.TextLayoutPort,
+    NoExt,
   )
   self.in_frame = false
   // Input pushed while the frame was being built waits for the gate when the frame was
@@ -607,13 +611,42 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
 }
 
 ///|
-fn SceneDriver::stage_frame(
+fn[X : FramePoints] SceneDriver::enter_frame(
   self : SceneDriver,
   viewport_w : Float,
   viewport_h : Float,
   scale : Float,
   clear_color : @nb.Color,
   shaper : &@engine.TextLayoutPort,
+  points : X,
+) -> FrameOutcome {
+  if self.phase is InFlight {
+    self.retried = self.retried + 1
+    return HeldForRetry
+  }
+  // Frame start is a consumer boundary: input still waiting lands before the frame.
+  self.settle(true) |> ignore
+  self.drain_input()
+  self.in_frame = true
+  let outcome = self.stage_frame(
+    viewport_w, viewport_h, scale, clear_color, shaper, points,
+  )
+  self.in_frame = false
+  // Input pushed while the frame was being built waits for the gate when the frame was
+  // staged, and lands now otherwise.
+  self.drain_input()
+  outcome
+}
+
+///|
+fn[X : FramePoints] SceneDriver::stage_frame(
+  self : SceneDriver,
+  viewport_w : Float,
+  viewport_h : Float,
+  scale : Float,
+  clear_color : @nb.Color,
+  shaper : &@engine.TextLayoutPort,
+  points : X,
 ) -> FrameOutcome {
   // Teardown that happened while the gate was shut comes first: the frame has
   // to be staged from a tree with no nodes awaiting removal.
@@ -634,9 +667,7 @@ fn SceneDriver::stage_frame(
   self.tick_inertia()
   self.effect_runs_in_frame = self.graph.flush()
   self.commit_layers_in_frame()
-  if self.ext is Some(h) {
-    (h.before_layout)(shaper)
-  }
+  points.before_layout(self, shaper)
   // Every shaping step of the frame is one pass, run at most three times: a
   // pass that saw the font epoch move is discarded and shaped again, and one
   // that never holds still leaves the frame on screen and layout owed.
@@ -655,14 +686,8 @@ fn SceneDriver::stage_frame(
       work.after_layout(self.scene)
     }
     let mut converged = false
-    if self.ext is Some(h) {
-      for _ in 0..<2 {
-        guard (h.after_layout)(shaper) else { break }
-        self.effect_runs_in_frame = self.effect_runs_in_frame +
-          self.graph.flush()
-        self.run_layout(shaper)
-        converged = true
-      }
+    if points.after_layout(self, shaper) {
+      converged = true
     }
     for list in self.lists {
       if list.converge() > 0 {
@@ -738,7 +763,7 @@ fn SceneDriver::stage_frame(
         !auto_reveal &&
         self.staged_actions_rev == self.live_actions_rev &&
         !converged &&
-        !(self.ext is Some(h) && (h.needs_frame)()) &&
+        !points.needs_frame(self) &&
         scale == self.last_scale &&
         clear_color == self.last_clear &&
         (
@@ -800,10 +825,9 @@ fn SceneDriver::stage_frame(
     }
     return outcome
   }
-  self.staged_ext = match self.ext {
-    Some(h) => (h.encode)(viewport_w, viewport_h, scale, clear_color)
-    None => None
-  }
+  self.staged_ext = points.encode(
+    self, viewport_w, viewport_h, scale, clear_color,
+  )
   let packet : FixedArray[Byte]? = match self.staged_ext {
     Some(p) => Some(p.base)
     None =>
@@ -866,9 +890,6 @@ pub fn SceneDriver::on_submit_result(
       (p.promote)()
     }
   }
-  if self.ext is Some(h) {
-    (h.on_submit)(res)
-  }
   if !(res is Retry) {
     self.halted = res is UnsupportedFeature
     self.refused_hits = res is UnsupportedFeature
@@ -900,7 +921,7 @@ pub fn SceneDriver::retire_in_flight(self : SceneDriver) -> Bool {
   self.packet_digest_valid = false
   // The settle of a refused packet that asks for a new one, the window halted
   // or not; the extension hears it as that too.
-  self.on_submit_result(NeedFull)
+  self.on_submit_result_ext(NeedFull)
   self.graph.drain_deferred() |> ignore
   true
 }

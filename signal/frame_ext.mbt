@@ -5,13 +5,19 @@
 /// inspector). A driver without one runs none of it. Several extensions share
 /// the slot by composing their closures into one hook.
 ///
+/// Only the `_ext` entries (`begin_frame_ext`, `on_submit_result_ext`,
+/// `frame_ext`, `ext_needs_frame`, `RuntimeHost::flush_ext`) call the hook,
+/// so a driver entered through the plain ones links none of it. `begin_frame`
+/// panics while a hook is installed: a frame never skips the hook it has.
+///
 /// The frame calls, in order:
 /// - `before_layout` once per staged frame, before the first layout.
 /// - `after_layout` after each layout of a shaping pass; `true` asks for
 ///   effects and layout to run again, at most twice per pass.
 /// - `needs_frame` whenever the driver decides whether a frame is owed.
 /// - `encode` in place of `Scene::encode`; `None` encodes the base packet.
-/// - `on_submit` with the window's answer to the staged packet. A frame taken
+/// - `on_submit` with the window's answer to the staged packet, before the
+///   driver settles it and the write gate reopens. A frame taken
 ///   out of flight without an answer (`retire_in_flight`) is reported as
 ///   `NeedFull`: nothing was accepted, and a whole new frame is owed.
 /// - `teardown` when the hook is replaced or removed (`set_frame_ext`).
@@ -82,8 +88,160 @@ pub fn SceneDriver::set_frame_ext(
 }
 
 ///|
-pub fn SceneDriver::frame_ext(self : SceneDriver) -> FrameExtHook? {
+pub fn SceneDriver::frame_ext_hook(self : SceneDriver) -> FrameExtHook? {
   self.ext
+}
+
+///|
+/// The guard of `begin_frame`, which skips the hook. A bare `panic` because
+/// a message is a string import every plain-entry build would carry.
+fn SceneDriver::refuse_with_ext(self : SceneDriver) -> Unit {
+  if self.ext is Some(_) {
+    panic()
+  }
+}
+
+///|
+/// Where a frame calls out, fixed by the entry it came through: `begin_frame`
+/// is built with `NoExt` and links no extension call, `begin_frame_ext` with
+/// `ExtSlot`, which calls the installed hook.
+priv trait FramePoints {
+  fn before_layout(Self, SceneDriver, &@engine.TextLayoutPort) -> Unit
+  /// Runs the hook's `after_layout` and the reruns it asks for; `true` when
+  /// any ran.
+  fn after_layout(Self, SceneDriver, &@engine.TextLayoutPort) -> Bool
+  fn needs_frame(Self, SceneDriver) -> Bool
+  fn encode(Self, SceneDriver, Float, Float, Float, @nb.Color) -> StagedExtPacket?
+}
+
+///|
+priv enum NoExt {
+  NoExt
+}
+
+///|
+impl FramePoints for NoExt with fn before_layout(_, _, _) {
+  ()
+}
+
+///|
+impl FramePoints for NoExt with fn after_layout(_, _, _) {
+  false
+}
+
+///|
+impl FramePoints for NoExt with fn needs_frame(_, _) {
+  false
+}
+
+///|
+impl FramePoints for NoExt with fn encode(_, _, _, _, _, _) {
+  None
+}
+
+///|
+priv enum ExtSlot {
+  ExtSlot
+}
+
+///|
+impl FramePoints for ExtSlot with fn before_layout(_, d, shaper) {
+  if d.ext is Some(h) {
+    (h.before_layout)(shaper)
+  }
+}
+
+///|
+impl FramePoints for ExtSlot with fn after_layout(_, d, shaper) {
+  guard d.ext is Some(h) else { return false }
+  let mut reran = false
+  for _ in 0..<2 {
+    guard (h.after_layout)(shaper) else { break }
+    d.effect_runs_in_frame = d.effect_runs_in_frame + d.graph.flush()
+    d.run_layout(shaper)
+    reran = true
+  }
+  reran
+}
+
+///|
+impl FramePoints for ExtSlot with fn needs_frame(_, d) {
+  d.ext is Some(h) && (h.needs_frame)()
+}
+
+///|
+impl FramePoints for ExtSlot with fn encode(_, d, w, h, scale, clear) {
+  match d.ext {
+    Some(hook) => (hook.encode)(w, h, scale, clear)
+    None => None
+  }
+}
+
+///|
+/// `begin_frame` for a host that installs a `FrameExtHook`: the same frame,
+/// with the hook called at its points. A host on these entries settles with
+/// `on_submit_result_ext` and asks `ext_needs_frame` besides `needs_frame`.
+pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame_ext(
+  self : SceneDriver,
+  viewport_w : Float,
+  viewport_h : Float,
+  scale : Float,
+  clear_color : @nb.Color,
+  shaper : T,
+) -> FrameOutcome {
+  self.enter_frame(
+    viewport_w,
+    viewport_h,
+    scale,
+    clear_color,
+    shaper as &@engine.TextLayoutPort,
+    ExtSlot,
+  )
+}
+
+///|
+/// `on_submit_result` that first hands the answer to the installed hook.
+pub fn SceneDriver::on_submit_result_ext(
+  self : SceneDriver,
+  res : @engine.SubmitResult,
+) -> Unit {
+  if !(self.phase is Idle) && self.ext is Some(h) {
+    (h.on_submit)(res)
+  }
+  self.on_submit_result(res)
+}
+
+///|
+/// `frame` through the extension entries.
+pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(
+  self : SceneDriver,
+  shaper : T,
+  viewport_w? : Float,
+  viewport_h? : Float,
+  scale~ : Float = 1.0,
+  clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
+) -> FrameOutcome {
+  let outcome = self.begin_frame_ext(
+    viewport_w.unwrap_or(self.vw),
+    viewport_h.unwrap_or(self.vh),
+    scale,
+    clear_color,
+    shaper,
+  )
+  if outcome is Staged(_) {
+    self.on_submit_result_ext(Accepted)
+  }
+  outcome
+}
+
+///|
+/// Whether the installed hook asks for a frame. A hidden window or one with
+/// nothing mounted draws nothing, so the hook is not asked there.
+pub fn SceneDriver::ext_needs_frame(self : SceneDriver) -> Bool {
+  !self.occluded &&
+  self.has_live_root() &&
+  self.ext is Some(h) &&
+  (h.needs_frame)()
 }
 
 ///|

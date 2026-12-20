@@ -527,10 +527,9 @@ test "keys with no focus start at the active trap, not at the root" {
 }
 
 ///|
-test "two scenes on one graph claim their own nodes" {
-  let graph = @signal.Graph::new()
-  let a = @signal.SceneDriver::new(graph)
-  let b = @signal.SceneDriver::new(graph)
+test "two scenes claim their own nodes" {
+  let a = @signal.SceneDriver::new(@signal.Graph::new())
+  let b = @signal.SceneDriver::new(@signal.Graph::new())
   let na = a.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let nb = b.mount_root(2UL, layout=sig_root_layout()).unwrap()
   // Each scene numbers its own nodes, so the two roots share an id.

@@ -272,7 +272,6 @@ pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
   }
   self.phase is InFlight ||
   (self.layers is Some(l) && l.pending()) ||
-  (self.ext is Some(h) && (h.needs_frame)()) ||
   !self.pending_input.is_empty() ||
   !self.outbox.is_empty() ||
   self.graph.deferred_cleanups() > 0 ||

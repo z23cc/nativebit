@@ -9,3 +9,7 @@ import {
 import {
   "z23cc/nativebit" @nb,
 } for "test"
+
+import {
+  "z23cc/nativebit" @nb,
+} for "wbtest"

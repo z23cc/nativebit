@@ -339,7 +339,7 @@ test "MW-6: Pending(t) splits same-batch FIFO, freezes ready windows, retires hi
 }
 
 ///|
-test "MW-6: two-phase voting prepares every voter before asking any, never short-circuits, and ignores unguarded windows" {
+test "MW-6: two-phase voting prepares every voter before asking any, never short-circuits, and asks no unguarded window" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let cancelled : Array[UInt64] = []
   let confirmed : Array[UInt64] = []
@@ -360,7 +360,8 @@ test "MW-6: two-phase voting prepares every voter before asking any, never short
       ask_order.push("1:a1=\{actions1.length()}:a2=\{actions2.length()}")
       allow1.val
     })
-    // Window 2 has no on_close: it must not vote and must not block quit even when in flight.
+    // Window 2 has no on_close: it is never asked, but the quit would close it, so its frame
+    // in flight lands first.
     m.open(one_text) |> ignore
     let w3 = m.open(() => probe_host(actions=actions2), on_close=() => {
       ask_order.push("3:a1=\{actions1.length()}:a2=\{actions2.length()}")
@@ -372,7 +373,7 @@ test "MW-6: two-phase voting prepares every voter before asking any, never short
   let pk1 = publish_ax_and_pack(sig1.unwrap(), 0x20UL)
   let pk3 = publish_ax_and_pack(sig2.unwrap(), 0x20UL)
 
-  // Put unguarded window 2 into Retry: it must NOT block quit voting!
+  // Put unguarded window 2 into Retry: the vote waits for it.
   let win2 = backend.window(2U).unwrap()
   win2.set_answer(Retry)
   group.dispatch(
@@ -392,6 +393,11 @@ test "MW-6: two-phase voting prepares every voter before asking any, never short
     ]),
     _ => (),
   )
+  assert_eq(ask_order, [])
+  assert_eq(group.quit_state(), Pending(5UL))
+  win2.set_answer(Accepted)
+  group.step_all()
+  group.advance()
   assert_eq(ask_order, ["1:a1=1:a2=1", "3:a1=1:a2=1"])
   assert_eq(cancelled, [5UL])
   assert_eq(group.quit_state(), Idle)

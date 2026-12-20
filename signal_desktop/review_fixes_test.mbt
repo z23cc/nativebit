@@ -124,34 +124,39 @@ test "P1-1: a window close with nothing guarded to take stays the window's own d
 }
 
 ///|
-test "P1-1: a quit arriving during a window-close vote widens it to the whole group" {
+test "P1-1: a quit arriving during a window-close vote waits behind earlier input, then decides" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let cancelled = []
   let confirmed = []
   let group = headless_group(backend, cancelled~, confirmed~)
-  let asked = []
+  let actions3 : Array[String] = []
+  let seen3 : Array[Array[String]] = []
+  let sig3 : Ref[@signal_host.SignalHost?] = Ref(None)
   group.turn(m => {
-    m.open(one_text, primary=true, on_close=() => {
-      asked.push(1)
+    let owner = m.open(one_text)
+    m.open(one_text, role=AuxPanel(owner), on_close=() => true) |> ignore
+    let w3 = m.open(() => probe_host(actions=actions3), on_close=() => {
+      seen3.push(actions3.copy())
       true
     })
-    |> ignore
-    m.open(one_text, on_close=() => {
-      asked.push(2)
-      true
-    })
-    |> ignore
+    sig3.val = m.host(w3)
   })
+  let pk3 = publish_ax_and_pack(sig3.val.unwrap(), 0x20UL)
   hold_frame(group, backend, 2U)
   group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => ())
   assert_eq(group.quit_state(), Pending(0UL))
-  group.dispatch(batch([Command(AppQuitRequested(9UL))]), _ => ())
-  assert_eq(group.quit_state(), Pending(9UL))
-  assert_eq(asked, [])
+  group.dispatch(
+    batch([AxAction(3U, Press(pk3)), Command(AppQuitRequested(9UL))]),
+    _ => (),
+  )
+  // The close vote keeps going; the quit waits in line behind window 3's input.
+  assert_eq(group.quit_state(), Pending(0UL))
+  assert_eq(actions3, [])
   backend.window(2U).unwrap().set_answer(Accepted)
   group.step_all()
   group.advance()
-  assert_eq(asked, [1, 2])
+  // The close went through, window 3's input landed, and only then was it asked to quit.
+  assert_eq(seen3, [["press"]])
   assert_eq(group.quit_state(), Accepted(9UL))
   group.finish()
   assert_eq(confirmed, [9UL])

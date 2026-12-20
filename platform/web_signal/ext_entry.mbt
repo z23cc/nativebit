@@ -31,7 +31,18 @@ pub fn[A] SignalWebExtEntry::new(
     shell_caps: 0,
     primary_mod: 0,
   }
-  self.entry.on_session = web => web.submit = bytes => self.submit(web, bytes)
+  self.entry.on_session = web => {
+    web.flush = (web, vw, vh, scale) => {
+      web.host.flush_ext(
+        web.shaper,
+        submit=bytes => self.submit(web, bytes),
+        viewport_w=vw,
+        viewport_h=vh,
+        scale~,
+        clear_color=web.clear_color,
+      )
+    }
+  }
   self
 }
 
@@ -120,7 +131,24 @@ pub fn[A] SignalWebExtEntry::step(
   dpr : Float,
 ) -> Int32 {
   self.poll_surfaces()
-  self.entry.step(now_ms, vw, vh, dpr)
+  let rc = self.entry.step(now_ms, vw, vh, dpr)
+  if rc == 0 && self.ext_needs_frame() {
+    1
+  } else {
+    rc
+  }
+}
+
+///|
+/// Whether the extension still owes frames (springs, transforms, surfaces).
+fn[A] SignalWebExtEntry::ext_needs_frame(self : SignalWebExtEntry[A]) -> Bool {
+  self.entry.web is Some(web) && web.driver().ext_needs_frame()
+}
+
+///|
+/// `SignalWebEntry::needs_frame` plus the frames the extension owes.
+pub fn[A] SignalWebExtEntry::needs_frame(self : SignalWebExtEntry[A]) -> Int32 {
+  (self.entry.needs_frame() == 1 || self.ext_needs_frame()).to_int()
 }
 
 ///|

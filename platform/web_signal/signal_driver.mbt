@@ -38,8 +38,9 @@ pub struct SignalWebDriver {
   /// Nonzero while a press this driver forwarded is down, so the scene's own
   /// pointer state (hover, capture, focus visibility) tracks the same press.
   priv mut press_seq : UInt32
-  /// Hands a staged frame to the page; `ext_entry.mbt` swaps in the extended path.
-  priv mut submit : (FixedArray[Byte]) -> @engine.SubmitResult
+  /// Flushes the host and hands its frame to the page at `(vw, vh, scale)`;
+  /// `ext_entry.mbt` swaps in the extended path.
+  priv mut flush : (SignalWebDriver, Float, Float, Float) -> @runtime_abi.FlushOutcome
   /// The text of the last clipboard write, for the ext entry's debug counters.
   priv mut last_clipboard : String
 }
@@ -84,14 +85,26 @@ pub fn SignalWebDriver::new(
     step_error: 0,
     last_cursor: Arrow,
     press_seq: 0U,
-    submit: submit_base,
+    flush: flush_base,
     last_clipboard: "",
   }
 }
 
 ///|
-fn submit_base(bytes : FixedArray[Byte]) -> @engine.SubmitResult {
-  @web.submit_frame(bytes, [])
+fn flush_base(
+  self : SignalWebDriver,
+  vw : Float,
+  vh : Float,
+  scale : Float,
+) -> @runtime_abi.FlushOutcome {
+  self.host.flush(
+    self.shaper,
+    submit=bytes => @web.submit_frame(bytes, []),
+    viewport_w=vw,
+    viewport_h=vh,
+    scale~,
+    clear_color=self.clear_color,
+  )
 }
 
 ///|
@@ -580,14 +593,7 @@ fn SignalWebDriver::step_frame(
     self.driver().scene().mark_dirty(@engine.dirty_layout | @engine.dirty_paint)
   }
   self.sync_ime_model()
-  let outcome = self.host.flush(
-    self.shaper,
-    submit=self.submit,
-    viewport_w=vw,
-    viewport_h=vh,
-    scale=@web.dpr_or_one(dpr),
-    clear_color=self.clear_color,
-  )
+  let outcome = (self.flush)(self, vw, vh, @web.dpr_or_one(dpr))
   match outcome {
     Frame(_, Some(res)) => {
       self.submit_attempts = self.submit_attempts + 1

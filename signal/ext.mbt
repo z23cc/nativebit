@@ -224,6 +224,9 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
       scene.apply_pointer_ext(0U, Move, x, y) |> ignore
       scene.sync_hover_latch_after_pointer(Move, x, y, prev)
     },
+    hit=(x, y, require_action) => {
+      d.scene.hit_test_accepted_ext(x, y, require_action~)
+    },
     teardown=() => {
       for p in self.parts {
         (p.teardown)()

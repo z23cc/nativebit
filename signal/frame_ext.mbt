@@ -35,6 +35,8 @@
 /// - `hover`, when set, takes the pointer moves a layered root tracks hover
 ///   from, in place of the plain logical hit test: a presented (transformed,
 ///   rounded-clip) scene hovers what the window shows.
+/// - `hit`, when set, answers the press and release hit tests (point,
+///   `require_action`) so focus and clicks land where `hover` does.
 /// - `teardown` only when the hook is replaced or removed (`set_frame_ext`,
 ///   `SignalHost::shutdown`).
 pub struct FrameExtHook {
@@ -45,6 +47,7 @@ pub struct FrameExtHook {
   priv on_submit : (@engine.SubmitResult) -> Unit
   priv recover_unsupported : () -> Bool
   priv hover : ((Float, Float) -> Unit)?
+  priv hit : ((Float, Float, Bool) -> @engine.StableId)?
   priv teardown : () -> Unit
 }
 
@@ -58,6 +61,7 @@ pub fn FrameExtHook::new(
   on_submit? : (@engine.SubmitResult) -> Unit,
   recover_unsupported? : () -> Bool,
   hover? : (Float, Float) -> Unit,
+  hit? : (Float, Float, Bool) -> @engine.StableId,
   teardown? : () -> Unit,
 ) -> FrameExtHook {
   {
@@ -68,6 +72,7 @@ pub fn FrameExtHook::new(
     on_submit: on_submit.unwrap_or(_ => ()),
     recover_unsupported: recover_unsupported.unwrap_or(() => false),
     hover,
+    hit,
     teardown: teardown.unwrap_or(() => ()),
   }
 }

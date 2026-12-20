@@ -332,9 +332,12 @@ test "ext_parity: exiting layer exit collected on spring-terminal Accepted and l
   assert_true(driver.scene().has_active_springs())
   assert_eq(exit_done.val, 0)
 
-  // At terminal time, Accepted retires the spring and collects the exit once.
+  // At terminal time the host first asks for the same packet again; the
+  // resent packet's Accepted still retires the spring and collects the exit once.
   t = t + 5_000_000_000UL
-  assert_true(ext_frame(driver, t, Accepted) is Staged(_))
+  assert_true(ext_frame(driver, t, Retry) is Staged(_))
+  assert_eq(exit_done.val, 0)
+  driver.on_submit_result_ext(Accepted)
   // Next frame boundary drains the queued exit_done callback exactly once.
   t = t + 8_000_000UL
   ignore(ext_frame(driver, t, Accepted))
@@ -701,4 +704,57 @@ test "ext_parity: rounded-clip presented hover matches host_caps (corner rejecte
   assert_true(ext.last_accepted() is Some((_, None, 0U)))
   driver.push_pointer(2.0, 2.0, Move, now_ns=3_100_000UL)
   assert_eq(driver.scene().hovered_id(), btn.id())
+}
+
+///|
+test "ext_parity: rounded clip survives Retry and gates press, focus and click like hover" {
+  let driver = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=200.0,
+    viewport_h=200.0,
+  )
+  let root = driver
+    .mount_layered_root(
+      1UL,
+      layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(200.0)),
+    )
+    .unwrap()
+  let ext = @signal.WorkbenchExt::new(driver, host_caps=@engine.host_cap_all)
+  let btn = @signal.NodeHandle::box(
+    root.scope(),
+    driver.scene(),
+    101UL,
+    layout={
+      ..@engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(100.0)),
+      overflow: Clip,
+    },
+    paint={
+      ..@engine.PaintStyle::default(),
+      bg: @nb.Color::rgb(30, 41, 59),
+      radius: @nb.Corners::all(24.0),
+    },
+  )
+  ignore(driver.scene().set_control_flags(btn.id(), @engine.ctrl_clip_rounded))
+  ignore(driver.register_action(btn, 1))
+  ignore(root.append(btn))
+  assert_true(ext.install())
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  driver.set_frame_time_ns(1_000_000UL)
+  assert_true(
+    driver.begin_frame_ext(200.0, 200.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
+    is Staged(_),
+  )
+  // The host asks for the same frozen packet again, then accepts it.
+  driver.on_submit_result_ext(Retry)
+  driver.on_submit_result_ext(Accepted)
+  assert_true(ext.last_accepted() is Some((_, Some(_), _)))
+  driver.push_pointer(2.0, 2.0, Move, now_ns=2_000_000UL)
+  assert_true(driver.scene().hovered_id() != btn.id())
+  driver.push_pointer(2.0, 2.0, Down, now_ns=2_100_000UL)
+  driver.push_pointer(2.0, 2.0, Up, now_ns=2_200_000UL)
+  assert_eq(driver.take_actions(), [])
+  assert_true(driver.scene().focused_id() != btn.id())
+  driver.push_pointer(50.0, 50.0, Down, now_ns=2_300_000UL)
+  driver.push_pointer(50.0, 50.0, Up, now_ns=2_400_000UL)
+  assert_eq(driver.take_actions().length(), 1)
 }

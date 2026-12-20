@@ -114,7 +114,7 @@ pub fn ExtPart::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_la
 pub struct FrameExtHook {
   // private fields
 }
-pub fn FrameExtHook::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, needs_frame? : () -> Bool, encode? : (Float, Float, Float, @nativebit.Color) -> StagedExtPacket? raise @engine.PacketError, on_submit? : (@engine.SubmitResult) -> Unit, recover_unsupported? : () -> Bool, hover? : (Float, Float) -> Unit, teardown? : () -> Unit) -> Self
+pub fn FrameExtHook::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, needs_frame? : () -> Bool, encode? : (Float, Float, Float, @nativebit.Color) -> StagedExtPacket? raise @engine.PacketError, on_submit? : (@engine.SubmitResult) -> Unit, recover_unsupported? : () -> Bool, hover? : (Float, Float) -> Unit, hit? : (Float, Float, Bool) -> @engine.StableId, teardown? : () -> Unit) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FrameOutcome {

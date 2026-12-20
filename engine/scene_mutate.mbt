@@ -1029,7 +1029,9 @@ pub fn Scene::prune_direct_ext(self : Scene) -> Unit {
 /// The presentation half of a submit answer, for a frontend whose base settle
 /// (`on_submit_result`) already ran: `Accepted` commits springs and extended
 /// clips and republishes hits in presented space (`on_submit_result_presented`);
-/// any other answer drops the candidates the refused packet carried.
+/// `Retry` keeps them, because the same frozen packet is resent and may still
+/// be accepted; any other answer drops the candidates the refused packet
+/// carried.
 pub fn Scene::settle_presented_after_base(
   self : Scene,
   res : SubmitResult,
@@ -1038,7 +1040,7 @@ pub fn Scene::settle_presented_after_base(
 ) -> Unit {
   if res is Accepted {
     self.on_submit_result_presented(Accepted, viewport_w_pt, viewport_h_pt)
-  } else {
+  } else if !(res is Retry) {
     self.discard_springs_submitted()
     self.discard_ext_candidates()
   }

@@ -263,7 +263,7 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   // would leave the bound short of the ink.
   self.refresh_slot_text_reach(slot)
   match self.shaped[slot] {
-    Some(existing) =>
+    Some(existing) => {
       if existing.font_epoch == self.font_epoch &&
         self.shaped_text[slot] == text &&
         self.shaped_size_q[slot] == size_q {
@@ -280,12 +280,14 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
           ) {
           return existing
         }
-        shaper.release_shape(existing.shape_id)
-      } else if existing.font_epoch == self.font_epoch {
-        shaper.release_shape(existing.shape_id)
-      } else {
-        self.let_go_fresh(existing)
       }
+      // A shape goes back only to the table that made it. The host epoch can
+      // move during this layout (a shared table reset by another shape), and
+      // an earlier table's ids mean nothing to the current one.
+      if existing.font_epoch == shaper.font_epoch() {
+        shaper.release_shape(existing.shape_id)
+      }
+    }
     None => ()
   }
   let sp = match self.code_spans[slot] {

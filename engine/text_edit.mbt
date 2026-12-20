@@ -956,13 +956,13 @@ fn TextEditState::delete_range(
 }
 
 ///|
-/// Execute one frozen `KeyInterp::Selector` (`1..23`), returning `(next_state, consumed)`.
-pub fn[T : TextLayoutPort] TextEditState::apply_selector(
+/// Execute one frozen `KeyInterp::Selector` (`1..23`) without a layout,
+/// returning `(next_state, consumed)`. Visual-line selectors treat the whole
+/// text as one line; `apply_selector` with a shaped paragraph moves by its
+/// visual lines instead.
+pub fn TextEditState::apply_unshaped_selector(
   self : TextEditState,
   selector_id : UInt32,
-  shaper : T,
-  sp_opt : ShapedParagraph?,
-  font_size_pt : Float,
   multiline~ : Bool = false,
 ) -> (TextEditState, Bool) {
   let (sel_s, sel_e) = self.selection_range()
@@ -1055,127 +1055,153 @@ pub fn[T : TextLayoutPort] TextEditState::apply_selector(
       selector_id == sel_move_down_and_modify_selection ||
       selector_id == sel_move_to_beginning_of_line_and_modify_selection ||
       selector_id == sel_move_to_end_of_line_and_modify_selection
-    match sp_opt {
-      None => {
-        if is_bol || is_up {
-          return (
-            self.move_caret_to(0, expand, Downstream, self.goal_x_pt),
-            true,
-          )
-        }
-        if is_eol || is_down {
-          return (
-            self.move_caret_to(len, expand, Downstream, self.goal_x_pt),
-            true,
-          )
-        }
-        if is_del_bol {
-          return (
-            if has_sel {
-              self.delete_range(sel_s, sel_e)
-            } else {
-              self.delete_range(0, cur)
-            },
-            true,
-          )
-        }
+    if is_bol || is_up {
+      return (self.move_caret_to(0, expand, Downstream, self.goal_x_pt), true)
+    }
+    if is_eol || is_down {
+      return (self.move_caret_to(len, expand, Downstream, self.goal_x_pt), true)
+    }
+    if is_del_bol {
+      return (
+        if has_sel {
+          self.delete_range(sel_s, sel_e)
+        } else {
+          self.delete_range(0, cur)
+        },
+        true,
+      )
+    }
+  }
+  (self, false)
+}
+
+///|
+/// Execute one frozen `KeyInterp::Selector` (`1..23`), returning `(next_state, consumed)`.
+/// Only a visual-line selector with a shaped paragraph consults `shaper`;
+/// every other one is `apply_unshaped_selector`.
+pub fn[T : TextLayoutPort] TextEditState::apply_selector(
+  self : TextEditState,
+  selector_id : UInt32,
+  shaper : T,
+  sp_opt : ShapedParagraph?,
+  font_size_pt : Float,
+  multiline~ : Bool = false,
+) -> (TextEditState, Bool) {
+  guard is_visual_line_selector(selector_id) && sp_opt is Some(sp) else {
+    return self.apply_unshaped_selector(selector_id, multiline~)
+  }
+  let (sel_s, sel_e) = self.selection_range()
+  let has_sel = sel_s < sel_e
+  let cur = align_utf16_down(self.text, self.focus)
+  let len = self.text.length()
+  let is_up = selector_id == sel_move_up ||
+    selector_id == sel_move_up_and_modify_selection
+  let is_down = selector_id == sel_move_down ||
+    selector_id == sel_move_down_and_modify_selection
+  let is_bol = selector_id == sel_move_to_beginning_of_line ||
+    selector_id == sel_move_to_beginning_of_line_and_modify_selection
+  let is_eol = selector_id == sel_move_to_end_of_line ||
+    selector_id == sel_move_to_end_of_line_and_modify_selection
+  let is_del_bol = selector_id == sel_delete_to_beginning_of_line
+
+  if is_up || is_down || is_bol || is_eol || is_del_bol {
+    let expand = selector_id == sel_move_up_and_modify_selection ||
+      selector_id == sel_move_down_and_modify_selection ||
+      selector_id == sel_move_to_beginning_of_line_and_modify_selection ||
+      selector_id == sel_move_to_end_of_line_and_modify_selection
+    let lines = editable_visual_lines(self.text, sp, font_size_pt)
+    let n = lines.length()
+    let (cur_line, _) = resolve_caret_visual_line(lines, cur, self.affinity)
+    if is_bol {
+      let target = lines[cur_line].utf16_start
+      return (self.move_caret_to(target, expand, Downstream, -1.0), true)
+    }
+    if is_eol {
+      let ln = lines[cur_line]
+      let target = ln.utf16_start + ln.utf16_len
+      let aff : CaretAffinity = if is_soft_wrap_boundary(lines, cur_line) {
+        Upstream
+      } else {
+        Downstream
       }
-      Some(sp) => {
-        let lines = editable_visual_lines(self.text, sp, font_size_pt)
-        let n = lines.length()
-        let (cur_line, _) = resolve_caret_visual_line(lines, cur, self.affinity)
-        if is_bol {
-          let target = lines[cur_line].utf16_start
-          return (self.move_caret_to(target, expand, Downstream, -1.0), true)
-        }
-        if is_eol {
-          let ln = lines[cur_line]
-          let target = ln.utf16_start + ln.utf16_len
-          let aff : CaretAffinity = if is_soft_wrap_boundary(lines, cur_line) {
+      return (self.move_caret_to(target, expand, aff, -1.0), true)
+    }
+    if is_del_bol {
+      if has_sel {
+        return (self.delete_range(sel_s, sel_e), true)
+      }
+      let target = lines[cur_line].utf16_start
+      return (self.delete_range(target, cur), true)
+    }
+    // Up / Down with sticky goal_x_pt
+    let gx : Float = if self.goal_x_pt >= 0.0 &&
+      !self.goal_x_pt.is_nan() &&
+      !self.goal_x_pt.is_inf() {
+      self.goal_x_pt
+    } else {
+      match caret_x_on_visual_line(shaper, sp, lines, cur_line, cur) {
+        Some(x) => x
+        None => 0.0
+      }
+    }
+    if is_up {
+      if cur_line <= 0 {
+        return (self.move_caret_to(0, expand, Downstream, gx), true)
+      }
+      let dst_line = cur_line - 1
+      let dst_ln = lines[dst_line]
+      let raw_off = if dst_line >= sp.lines.length() {
+        Some(dst_ln.utf16_start)
+      } else {
+        shaper.utf16_for_x(sp.shape_id, dst_line, gx)
+      }
+      match raw_off {
+        Some(off) => {
+          let aligned = align_utf16_down(self.text, off)
+          let hi = dst_ln.utf16_start + dst_ln.utf16_len
+          let aff : CaretAffinity = if aligned == hi &&
+            is_soft_wrap_boundary(lines, dst_line) {
             Upstream
           } else {
             Downstream
           }
-          return (self.move_caret_to(target, expand, aff, -1.0), true)
+          return (self.move_caret_to(aligned, expand, aff, gx), true)
         }
-        if is_del_bol {
-          if has_sel {
-            return (self.delete_range(sel_s, sel_e), true)
-          }
-          let target = lines[cur_line].utf16_start
-          return (self.delete_range(target, cur), true)
-        }
-        // Up / Down with sticky goal_x_pt
-        let gx : Float = if self.goal_x_pt >= 0.0 &&
-          !self.goal_x_pt.is_nan() &&
-          !self.goal_x_pt.is_inf() {
-          self.goal_x_pt
-        } else {
-          match caret_x_on_visual_line(shaper, sp, lines, cur_line, cur) {
-            Some(x) => x
-            None => 0.0
-          }
-        }
-        if is_up {
-          if cur_line <= 0 {
-            return (self.move_caret_to(0, expand, Downstream, gx), true)
-          }
-          let dst_line = cur_line - 1
-          let dst_ln = lines[dst_line]
-          let raw_off = if dst_line >= sp.lines.length() {
-            Some(dst_ln.utf16_start)
+        None =>
+          return (
+            self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx),
+            true,
+          )
+      }
+    }
+    if is_down {
+      if cur_line + 1 >= n {
+        return (self.move_caret_to(len, expand, Downstream, gx), true)
+      }
+      let dst_line = cur_line + 1
+      let dst_ln = lines[dst_line]
+      let raw_off = if dst_line >= sp.lines.length() {
+        Some(dst_ln.utf16_start)
+      } else {
+        shaper.utf16_for_x(sp.shape_id, dst_line, gx)
+      }
+      match raw_off {
+        Some(off) => {
+          let aligned = align_utf16_down(self.text, off)
+          let hi = dst_ln.utf16_start + dst_ln.utf16_len
+          let aff : CaretAffinity = if aligned == hi &&
+            is_soft_wrap_boundary(lines, dst_line) {
+            Upstream
           } else {
-            shaper.utf16_for_x(sp.shape_id, dst_line, gx)
+            Downstream
           }
-          match raw_off {
-            Some(off) => {
-              let aligned = align_utf16_down(self.text, off)
-              let hi = dst_ln.utf16_start + dst_ln.utf16_len
-              let aff : CaretAffinity = if aligned == hi &&
-                is_soft_wrap_boundary(lines, dst_line) {
-                Upstream
-              } else {
-                Downstream
-              }
-              return (self.move_caret_to(aligned, expand, aff, gx), true)
-            }
-            None =>
-              return (
-                self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx),
-                true,
-              )
-          }
+          return (self.move_caret_to(aligned, expand, aff, gx), true)
         }
-        if is_down {
-          if cur_line + 1 >= n {
-            return (self.move_caret_to(len, expand, Downstream, gx), true)
-          }
-          let dst_line = cur_line + 1
-          let dst_ln = lines[dst_line]
-          let raw_off = if dst_line >= sp.lines.length() {
-            Some(dst_ln.utf16_start)
-          } else {
-            shaper.utf16_for_x(sp.shape_id, dst_line, gx)
-          }
-          match raw_off {
-            Some(off) => {
-              let aligned = align_utf16_down(self.text, off)
-              let hi = dst_ln.utf16_start + dst_ln.utf16_len
-              let aff : CaretAffinity = if aligned == hi &&
-                is_soft_wrap_boundary(lines, dst_line) {
-                Upstream
-              } else {
-                Downstream
-              }
-              return (self.move_caret_to(aligned, expand, aff, gx), true)
-            }
-            None =>
-              return (
-                self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx),
-                true,
-              )
-          }
-        }
+        None =>
+          return (
+            self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx),
+            true,
+          )
       }
     }
   }

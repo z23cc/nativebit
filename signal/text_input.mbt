@@ -413,9 +413,6 @@ pub struct TextBuffer {
   priv mut rejected : Int32
   priv mut discard_requests : Int32
   priv mut commits : Int32
-  /// Horizontal selectors on a single line never consult the shaper, but the
-  /// engine API is generic over one.
-  priv shaper : @engine.DeterministicMetricsShaper
 }
 
 ///|
@@ -435,7 +432,6 @@ pub fn TextBuffer::new(
     rejected: 0,
     discard_requests: 0,
     commits: 0,
-    shaper: @engine.DeterministicMetricsShaper::new(),
   }
 }
 
@@ -782,8 +778,30 @@ pub fn TextBuffer::cancel_composition(self : TextBuffer) -> Bool {
 
 ///|
 /// Applies an editing or navigation selector. Returns whether the field owns
-/// it; a navigation selector never dirties the draft.
+/// it; a navigation selector never dirties the draft. With no layout to ask,
+/// a visual-line selector moves by hard lines.
 pub fn TextBuffer::apply_selector(self : TextBuffer, sel : UInt32) -> Bool {
+  guard @engine.is_visual_line_selector(sel) &&
+    is_field_selector(sel, self.multiline) else {
+    return self.apply_unshaped_selector(sel)
+  }
+  // An unbounded deterministic paragraph splits only on LF, including
+  // trailing empty lines via the engine's editable-line helpers. Built here
+  // so a buffer only ever edited by a driver links no shaper of its own.
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let hard_lines = shaper.shape_paragraph(self.state.text, 14.0, -1.0)
+  self.apply_shaped_selector(
+    sel,
+    shaper as &@engine.TextLayoutPort,
+    Some(hard_lines),
+    14.0,
+  )
+}
+
+///|
+/// `apply_selector` without a layout: a visual-line selector treats the whole
+/// text as one line.
+fn TextBuffer::apply_unshaped_selector(self : TextBuffer, sel : UInt32) -> Bool {
   if !is_field_selector(sel, self.multiline) {
     return false
   }
@@ -791,24 +809,12 @@ pub fn TextBuffer::apply_selector(self : TextBuffer, sel : UInt32) -> Bool {
     self.insert_filtered("\n") |> ignore
     return true
   }
-  if @engine.is_visual_line_selector(sel) {
-    // An unbounded deterministic paragraph splits only on LF, including
-    // trailing empty lines via the engine's editable-line helpers.
-    let hard_lines = self.shaper.shape_paragraph(self.state.text, 14.0, -1.0)
-    defer self.shaper.release_shape(hard_lines.shape_id)
-    return self.apply_shaped_selector(
-      sel,
-      self.shaper as &@engine.TextLayoutPort,
-      Some(hard_lines),
-      14.0,
-    )
-  }
-  self.apply_shaped_selector(
+  let (next, _) = self.state.apply_unshaped_selector(
     sel,
-    self.shaper as &@engine.TextLayoutPort,
-    None,
-    0.0,
+    multiline=self.multiline,
   )
+  self.install(next) |> ignore
+  true
 }
 
 ///|
@@ -863,7 +869,7 @@ pub fn TextBuffer::delete_selection(self : TextBuffer) -> Bool {
   if s >= e {
     return false
   }
-  self.apply_selector(@engine.sel_delete_backward)
+  self.apply_unshaped_selector(@engine.sel_delete_backward)
 }
 
 ///|

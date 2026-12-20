@@ -1533,6 +1533,7 @@ pub fn TextEditState::apply_select_all(Self) -> Self
 pub fn[T : TextLayoutPort] TextEditState::apply_selector(Self, UInt32, T, ShapedParagraph?, Float, multiline? : Bool) -> (Self, Bool)
 pub fn TextEditState::apply_set_marked_text(Self, Int32, Int32, Int32, Int32, String, Array[MarkedClause], multiline? : Bool) -> Self
 pub fn TextEditState::apply_unmark_text(Self) -> Self
+pub fn TextEditState::apply_unshaped_selector(Self, UInt32, multiline? : Bool) -> (Self, Bool)
 pub fn TextEditState::committed_text(Self) -> String
 pub fn TextEditState::has_marked(Self) -> Bool
 pub fn TextEditState::new(text? : String) -> Self

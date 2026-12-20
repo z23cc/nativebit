@@ -1021,7 +1021,7 @@ fn SceneDriver::apply_field_selector(
 ) -> Bool {
   guard @engine.is_visual_line_selector(sel) &&
     self.input_shaper is Some(shaper) else {
-    return buffer.apply_selector(sel)
+    return buffer.apply_unshaped_selector(sel)
   }
   let id = self.input_focus()
   if self.graph.pending_effects() > 0 {

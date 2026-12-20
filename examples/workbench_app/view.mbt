@@ -940,16 +940,14 @@ fn Workbench::build_var_row(
 }
 
 ///|
-fn Workbench::build_left_pane(
+fn Workbench::make_left_pane(
   self : Workbench,
   sc : @signal.Scope,
-  body : @signal.NodeHandle,
-) -> Unit {
+) -> @signal.NodeHandle {
   let s = self.st()
   let unified = self.unified_titlebar
-  let pane = self.new_box(
+  let pane = self.make_box(
     sc,
-    body,
     wb_key("wb-left-pane"),
     () => {
       let g = s.geometry(unified)
@@ -987,6 +985,7 @@ fn Workbench::build_left_pane(
       holder
     },
   )
+  pane
 }
 
 ///|
@@ -1444,51 +1443,68 @@ fn Workbench::surface_card(
 }
 
 ///|
-fn Workbench::build_right_pane(
+fn Workbench::make_right_pane(
   self : Workbench,
   sc : @signal.Scope,
-  body : @signal.NodeHandle,
-) -> Unit {
+) -> @signal.NodeHandle {
   let s = self.st()
   let unified = self.unified_titlebar
+  let pane = @signal.NodeHandle::box(
+    sc,
+    self.driver().scene(),
+    wb_key("wb-right-pane"),
+  )
+  pane.bind_layout(() => {
+    let g = s.geometry(unified)
+    let base = @engine.LayoutStyle::default()
+      .with_w(Pt(g.right_w))
+      .with_h(Pt(g.right_h))
+    if s.surface_demo_mode.get() {
+      {
+        ..pad_all(base, 12.0),
+        flex_grow: 1.0,
+        gap: 10.0,
+        border_width: 1.0,
+        overflow: Clip,
+      }
+    } else {
+      { ..base, flex_grow: 1.0, gap: 10.0, overflow: Clip, }
+    }
+  })
+  pane.bind_paint(() => {
+    if s.surface_demo_mode.get() {
+      Some(card_paint(12.0)(s.ui.palette.get()))
+    } else {
+      None
+    }
+  })
+  pane.bind_control_flags(() => {
+    if s.surface_demo_mode.get() {
+      @engine.ctrl_clip_rounded
+    } else {
+      0U
+    }
+  })
   @signal.for_each_in(
     sc,
-    body,
+    pane,
     () => [if s.surface_demo_mode.get() { 2UL } else { 1UL }],
     (psc, mode) => {
-      let demo = mode == 2UL
-      let pane = @signal.NodeHandle::box(
-        psc,
-        self.driver().scene(),
-        wb_key("wb-right-pane"),
-      )
-      pane.bind_layout(() => {
-        let g = s.geometry(unified)
-        let base = @engine.LayoutStyle::default()
-          .with_w(Pt(g.right_w))
-          .with_h(Pt(g.right_h))
-        if demo {
-          {
-            ..pad_all(base, 12.0),
-            flex_grow: 1.0,
-            gap: 10.0,
-            border_width: 1.0,
-            overflow: Clip,
-          }
-        } else {
-          { ..base, flex_grow: 1.0, gap: 10.0, overflow: Clip, }
-        }
+      let holder = self.make_box(psc, 0UL, () => {
+        ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
+        flex_grow: 1.0,
+        gap: 10.0,
+        overflow: Clip,
       })
-      if demo {
-        pane.bind_paint(() => Some(card_paint(12.0)(s.ui.palette.get())))
-        pane.bind_control_flags(() => @engine.ctrl_clip_rounded)
-        self.build_surface_pane(psc, pane)
+      if mode == 2UL {
+        self.build_surface_pane(psc, holder)
       } else {
-        self.build_editor_pane(psc, pane)
+        self.build_editor_pane(psc, holder)
       }
-      pane
+      holder
     },
   )
+  pane
 }
 
 ///|
@@ -1499,43 +1515,36 @@ fn Workbench::build_body(
 ) -> Unit {
   let s = self.st()
   let unified = self.unified_titlebar
+  let body = self.new_box(sc, root, wb_key("wb-body"), () => {
+    let g = s.geometry(unified)
+    {
+      ..pad_all(
+        @engine.LayoutStyle::default()
+        .with_w(Pct(100.0))
+        .with_h(Pt(g.body_h + body_pad * 2.0)),
+        body_pad,
+      ),
+      direction: if g.compact {
+        Column
+      } else {
+        Row
+      },
+      gap: pane_gap,
+      overflow: Clip,
+    }
+  })
+  // Reorder the two persistent panes instead of remounting `wb-body` across
+  // compact <-> wide resizes, so the editor keeps its StableId and active IME.
   @signal.for_each_in(
     sc,
-    root,
-    () => [if s.geometry(unified).compact { 2UL } else { 1UL }],
-    (bsc, mode) => {
-      let compact = mode == 2UL
-      let body = @signal.NodeHandle::box(
-        bsc,
-        self.driver().scene(),
-        wb_key("wb-body"),
-      )
-      body.bind_layout(() => {
-        let g = s.geometry(unified)
-        {
-          ..pad_all(
-            @engine.LayoutStyle::default()
-            .with_w(Pct(100.0))
-            .with_h(Pt(g.body_h + body_pad * 2.0)),
-            body_pad,
-          ),
-          direction: if compact {
-            Column
-          } else {
-            Row
-          },
-          gap: pane_gap,
-          overflow: Clip,
-        }
-      })
-      if compact {
-        self.build_right_pane(bsc, body)
-        self.build_left_pane(bsc, body)
+    body,
+    () => if s.geometry(unified).compact { [2UL, 1UL] } else { [1UL, 2UL] },
+    (psc, pane_id) => {
+      if pane_id == 1UL {
+        self.make_left_pane(psc)
       } else {
-        self.build_left_pane(bsc, body)
-        self.build_right_pane(bsc, body)
+        self.make_right_pane(psc)
       }
-      body
     },
   )
 }

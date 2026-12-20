@@ -717,3 +717,44 @@ test "an outside-mark press yields to the selection the commit callback set" {
   assert_eq(fx.buffer.selection(), (1, 4))
   assert_eq(fx.buffer.selected_text(), "ell")
 }
+
+///|
+fn ax_textarea_rect(b : FixedArray[Byte]) -> @nb.Rect raise {
+  let n = ax_i32(b, 16)
+  for i in 0..<n {
+    let r = 32 + i * 72
+    if ax_u32(b, r + 12) == 4U {
+      return @nb.Rect::new(
+        Float::reinterpret_from_uint(ax_u32(b, r + 16)),
+        Float::reinterpret_from_uint(ax_u32(b, r + 20)),
+        Float::reinterpret_from_uint(ax_u32(b, r + 24)),
+        Float::reinterpret_from_uint(ax_u32(b, r + 28)),
+      )
+    }
+  }
+  fail("TextArea not found in AX packet")
+}
+
+///|
+test "code field AX rect tracks clipped scroll box even when text overflows and scrolls" {
+  let lines = StringBuilder()
+  for i in 0..<20 {
+    if i > 0 {
+      lines.write_char('\n')
+    }
+    lines.write_string("line ")
+    lines.write_string(i.to_string())
+  }
+  let fx = code_fx(lines.to_string(), line_numbers=true)
+  fx.frame()
+  let inner_r = fx.driver.scene().abs_rect(fx.field.id()).unwrap()
+  assert_true(inner_r.h > 80.0)
+  let r0 = ax_textarea_rect(fx.driver.encode_ax_packet_v5(1U).unwrap())
+  assert_eq(r0, @nb.Rect::new(0.0, 0.0, 360.0, 80.0))
+  assert_true(fx.driver.push_scroll(10.0, 10.0, 0.0, 40.0))
+  fx.frame()
+  let inner_r1 = fx.driver.scene().abs_rect(fx.field.id()).unwrap()
+  assert_true(inner_r1.y < inner_r.y)
+  let r1 = ax_textarea_rect(fx.driver.encode_ax_packet_v5(2U).unwrap())
+  assert_eq(r1, @nb.Rect::new(0.0, 0.0, 360.0, 80.0))
+}

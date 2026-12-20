@@ -513,7 +513,17 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       export_of[i] = parent_export
       continue
     }
-    let r = nd.presented_rect
+    let mut r = nd.presented_rect
+    // A scrollable code field's editable text grows to its full content height
+    // inside a clipped scroll box; export the visible box, not the overflowing text.
+    if p >= 0 && p < i && self.code is Some(h) {
+      for cf in h.fields {
+        if cf.id == nd.id && cf.box == raw[p].id {
+          r = raw[p].presented_rect
+          break
+        }
+      }
+    }
     let keep_zero_area = focused_chain[i] ||
       is_root ||
       declared is Some(_) ||

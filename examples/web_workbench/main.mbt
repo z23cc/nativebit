@@ -5,26 +5,27 @@ let entry : @web_signal.SignalWebExtEntry[@wb_app.Workbench] = @web_signal.Signa
 )
 
 ///|
-/// Debug stats `6` dark, `7` palette open and `8` list scroll x10 as of the last accepted frame,
-/// with that frame's count: the Elm entry changed its state and drew it in the same step, so
-/// a page that sees a stat change can rely on the frame (and its AX tree) showing it.
-let presented : FixedArray[Int32] = [0, 0, 0, -1]
+/// Debug stats `5` composing, `6` dark, `7` palette open and `8` list scroll x10 as of the last
+/// accepted frame, with that frame's count: the Elm entry changed its state and drew it in the
+/// same step, so a page that sees a stat change can rely on the frame (and its AX tree) showing it.
+let presented : FixedArray[Int32] = [0, 0, 0, 0, -1]
 
 ///|
 fn snapshot_presented() -> Unit {
   guard entry.entry().app() is Some(wb) else { return }
   let frames = entry.stat(0)
-  guard frames != presented[3] else { return }
-  presented[3] = frames
-  presented[0] = wb.dark().to_int()
-  presented[1] = wb.palette_open().to_int()
+  guard frames != presented[4] else { return }
+  presented[4] = frames
+  presented[0] = entry.stat(5)
+  presented[1] = wb.dark().to_int()
+  presented[2] = wb.palette_open().to_int()
   let scene = wb.driver().scene()
   let list = if wb.var_vl_mode() {
     @wb_app.wb_var_vl_key
   } else {
     @wb_app.wb_vl_key
   }
-  presented[2] = match scene.scroll_offset_d(scene.find_by_key(list)) {
+  presented[3] = match scene.scroll_offset_d(scene.find_by_key(list)) {
     Some((_, y)) => (y * 10.0).to_int()
     None => 0
   }
@@ -55,7 +56,7 @@ pub fn nb_wb_init(
   } else {
     @engine.SurfaceRef::invalid()
   }
-  presented[3] = -1
+  presented[4] = -1
   let rc = entry.init(vw, vh, dpr, primary_mod, shell_caps, () => {
     @wb_app.Workbench::load(
       platform="web",
@@ -223,7 +224,7 @@ pub fn nb_wb_surface_dirty() -> Unit {
 #export_name("nb_wb_debug_stat")
 pub fn nb_wb_debug_stat(kind : Int32) -> Int32 {
   match kind {
-    6 | 7 | 8 => presented[kind - 6]
+    5 | 6 | 7 | 8 => presented[kind - 5]
     _ => entry.stat(kind)
   }
 }

@@ -187,3 +187,129 @@ test "P1-8 the Inspector panel fills its window as the window resizes" {
   assert_eq(height_at(900.0), 900.0)
   assert_eq(height_at(480.0), 480.0)
 }
+
+///|
+fn rf_frames_wh(
+  wb : Workbench,
+  shaper : @engine.DeterministicMetricsShaper,
+  now : UInt64,
+  width : Float,
+  height : Float,
+) -> Unit raise {
+  for i in 0..<2 {
+    let r = wb_ext_frame(
+      wb.host(),
+      shaper,
+      now + i.to_uint64() * 1_000UL,
+      (_, _) => Accepted,
+      width_pt=width,
+      height_pt=height,
+      scale=1.0,
+    )
+    guard r is (Some(Accepted) | None) else {
+      fail("frame at \{width}x\{height} not accepted: \{@debug.to_string(r)}")
+    }
+  }
+}
+
+///|
+fn rf_ax_rect(
+  wb : Workbench,
+  want : (@host.DecodedNbaxNode) -> Bool,
+) -> @nb.Rect raise {
+  guard wb.driver().encode_ax_packet_v5(0U) is Some(bytes) else {
+    fail("no AX packet")
+  }
+  guard @host.decode_nbax_v5(bytes) is Ok(p) else { fail("bad AX packet") }
+  for n in p.nodes {
+    if want(n) {
+      return n.rect
+    }
+  }
+  fail("AX node not found")
+}
+
+///|
+test "phone viewport AX editor and list fit inside viewport without overlap" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let wb = Workbench::load(
+    platform="web",
+    width=390.0,
+    height=664.0,
+    safe_left=0.0,
+    unified_titlebar=false,
+    host_caps=@engine.host_cap_all,
+    icon_port=@engine.DeterministicIconPort::new(),
+  )
+  guard wb_mount_host(wb.host()) is Ok(_) else { fail("mount failed") }
+  rf_frames_wh(wb, shaper, 1_000_000UL, 390.0, 664.0)
+  let field = rf_ax_rect(wb, n => n.role is TextArea)
+  let rows = rf_ax_rect(wb, n => n.role is List)
+  assert_true(
+    field.x >= 0.0 &&
+    field.x + field.w <= 390.0 &&
+    field.y >= 0.0 &&
+    field.y + field.h <= 664.0,
+    msg="editor AX rect out of 390x664 viewport: \{@debug.to_string(field)}",
+  )
+  assert_true(
+    rows.x >= 0.0 &&
+    rows.x + rows.w <= 390.0 &&
+    rows.y >= 0.0 &&
+    rows.y + rows.h <= 664.0,
+    msg="list AX rect out of 390x664 viewport: \{@debug.to_string(rows)}",
+  )
+  assert_true(
+    field.w >= 280.0 && field.h >= 100.0,
+    msg="editor AX rect too small on phone: \{@debug.to_string(field)}",
+  )
+  assert_true(
+    rows.h > 80.0 && rows.y >= field.y + field.h,
+    msg="list overlaps editor: field=\{@debug.to_string(field)}, rows=\{@debug.to_string(rows)}",
+  )
+}
+
+///|
+test "IME composition survives compact to wide viewport resizes" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let wb = Workbench::load(
+    platform="web",
+    width=390.0,
+    height=664.0,
+    safe_left=0.0,
+    unified_titlebar=false,
+    host_caps=@engine.host_cap_all,
+    icon_port=@engine.DeterministicIconPort::new(),
+  )
+  guard wb_mount_host(wb.host()) is Ok(_) else { fail("mount failed") }
+  rf_frames_wh(wb, shaper, 1_000_000UL, 390.0, 664.0)
+  rf_click_editor(wb, 2_000_000UL)
+  rf_frames_wh(wb, shaper, 2_100_000UL, 390.0, 664.0)
+  assert_true(wb.editor_focused())
+  wb.take_ime_discards() |> ignore
+  let d = wb.driver()
+  let sess = d.ime_session()
+  d.push_host_key(Window, 45U, 0U, session=sess, seq=1UL, chars="n", interps=[
+    SetMarkedText(-1, 0, 2, 0, "ni", []),
+  ])
+  rf_frames_wh(wb, shaper, 2_200_000UL, 390.0, 664.0)
+  assert_true(wb.editor().is_composing())
+  let mut t = 3_000_000UL
+  let sizes : Array[(Float, Float)] = [
+    (844.0, 390.0),
+    (640.0, 520.0),
+    (390.0, 664.0),
+  ]
+  for size in sizes {
+    rf_frames_wh(wb, shaper, t, size.0, size.1)
+    t = t + 100_000UL
+    let field = rf_ax_rect(wb, n => n.role is TextArea)
+    assert_true(
+      field.x + field.w <= size.0 && field.h > 80.0,
+      msg="editor at \{size.0}x\{size.1}: \{@debug.to_string(field)}",
+    )
+    assert_eq(wb.take_ime_discards(), 0)
+    assert_true(wb.editor().is_composing())
+    assert_eq(d.ime_session(), sess)
+  }
+}

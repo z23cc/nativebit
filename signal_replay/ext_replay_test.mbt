@@ -184,3 +184,29 @@ test "a replay group resubmits in-frame and applies the NeedFull it took" {
   ignore(@signal_replay.replay_script_group(group, "frame 6000 accepted"))
   assert_eq(d1.viewport(), vp)
 }
+
+///|
+test "a replay group owes a frame's answer once: one window drawing consumes it" {
+  let (w1, _) = ext_min_replay(window_id=1U)
+  let (w2, app2) = ext_min_replay(window_id=2U)
+  let group = @signal_replay.SignalReplayGroup::new([w1, w2])
+  ignore(@signal_replay.replay_script_group(group, "frame 1000 accepted"))
+  // Only window 2 has something to draw.
+  app2.host().driver().scene().mark_dirty(@engine.dirty_paint)
+  assert_eq(@signal_replay.replay_script_group(group, "frame 2000 retry"), [
+    [None, Some(Retry)],
+  ])
+  // A frame no window draws cannot consume a refusal.
+  let (v1, _) = ext_min_replay(window_id=1U)
+  let (v2, _) = ext_min_replay(window_id=2U)
+  let idle = @signal_replay.SignalReplayGroup::new([v1, v2])
+  ignore(@signal_replay.replay_script_group(idle, "frame 1000 accepted"))
+  let res = try
+    @signal_replay.replay_script_group(idle, "frame 2000 retry")
+  catch {
+    err => Err(err)
+  } noraise {
+    _ => Ok(())
+  }
+  assert_true(res is Err(UnconsumedSubmitSpec(0, Retry)))
+}

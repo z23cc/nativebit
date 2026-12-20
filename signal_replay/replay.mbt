@@ -248,12 +248,15 @@ pub fn SignalReplay::run_frame(
 
 ///|
 /// The step of a frame, after its ops and events: one submit, and in the same
-/// frame the resubmits a recoverable refusal owes; then the frame's own
-/// answer is checked as consumed and a `NeedFull` taken applies its viewport.
+/// frame the resubmits a recoverable refusal owes; then, with
+/// `check_consumed`, the frame's own answer is checked as consumed, and a
+/// `NeedFull` taken applies its viewport. A group checks consumption across
+/// its windows instead.
 fn SignalReplay::step_frame(
   self : SignalReplay,
   frame : @engine.ScriptFrame,
   fi : Int32,
+  check_consumed~ : Bool = true,
 ) -> @engine.SubmitResult? raise ScriptReplayError {
   self.window.spec = frame.submit
   self.window.last_spec = None
@@ -277,7 +280,7 @@ fn SignalReplay::step_frame(
     steps = steps + 1
   }
   let submitted = report.submitted
-  if submitted is None && !(frame.submit is Accepted) {
+  if check_consumed && submitted is None && !(frame.submit is Accepted) {
     raise UnconsumedSubmitSpec(fi, frame.submit)
   }
   match self.window.last_spec {

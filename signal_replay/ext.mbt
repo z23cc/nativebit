@@ -93,7 +93,7 @@ fn SignalReplay::run_window_frame(
   }
   self.window.now = frame.now_ns
   self.dispatch_events(events)
-  self.step_frame(frame, fi)
+  self.step_frame(frame, fi, check_consumed=false)
 }
 
 ///|
@@ -139,6 +139,10 @@ pub fn SignalReplayGroup::run_frame(
   for i, w in self.windows {
     let mine = events.filter(ev => event_window(ev) == w.window_id())
     out.push(w.run_window_frame(frame, mine, fi, i == 0))
+  }
+  // The frame's answer is owed by the group: one window drawing consumes it.
+  if !(frame.submit is Accepted) && out.iter().all(r => r is None) {
+    raise UnconsumedSubmitSpec(fi, frame.submit)
   }
   out
 }

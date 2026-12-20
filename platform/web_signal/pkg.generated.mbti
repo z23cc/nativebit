@@ -9,6 +9,7 @@ import {
 }
 
 // Values
+pub const EXT_STEP_RENDER_ABORTED : Int32 = -7
 
 // Errors
 
@@ -90,6 +91,19 @@ pub fn[A] SignalWebEntry::push_scroll(Self[A], Float, Float, Float, Float, Int32
 pub fn[A] SignalWebEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebEntry::sync_input(Self[A], Double) -> Int32
+
+pub struct SignalWebExtEntry[A] {
+  // private fields
+}
+pub fn[A] SignalWebExtEntry::dispose(Self[A]) -> Int32
+pub fn[A] SignalWebExtEntry::entry(Self[A]) -> SignalWebEntry[A]
+pub fn[A] SignalWebExtEntry::init(Self[A], Float, Float, Float, Int32, Int32, () -> A raise) -> Int32
+pub fn[A] SignalWebExtEntry::last_clipboard(Self[A]) -> String
+pub fn[A] SignalWebExtEntry::needs_frame(Self[A]) -> Int32
+pub fn[A] SignalWebExtEntry::new((A) -> @runtime_abi.RuntimeHost, (A) -> @signal.WorkbenchExt) -> Self[A]
+pub fn[A] SignalWebExtEntry::stat(Self[A], Int32) -> Int32
+pub fn[A] SignalWebExtEntry::step(Self[A], Double, Float, Float, Float) -> Int32
+pub fn[A] SignalWebExtEntry::surface_dirty(Self[A]) -> Unit
 
 pub struct WebJsBundlePort {
   // private fields

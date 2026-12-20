@@ -18,6 +18,8 @@ pub struct SignalWebEntry[A] {
   /// The scale the in-flight or last staged frame draws at, so a size or
   /// DPR change a `Retry` resend could not take is owed one more step.
   priv mut staged_scale : Float
+  /// Runs on each new session's driver before its first frame (`ext_entry.mbt`).
+  priv mut on_session : (SignalWebDriver) -> Unit
 }
 
 ///|
@@ -33,6 +35,7 @@ pub fn[A] SignalWebEntry::new(
     ax_rev: 0U,
     ax_bytes: 0,
     staged_scale: 0.0,
+    on_session: _ => (),
   }
 }
 
@@ -95,6 +98,7 @@ pub fn[A] SignalWebEntry::init(
   web.set_primary_mod(primary_mod.reinterpret_as_uint())
   // An app's copy commands write through the page's `command_copy`.
   web.enable_command_clipboard()
+  (self.on_session)(web)
   let host = web.host()
   if host.state() is Loaded {
     let rc = host.mount()

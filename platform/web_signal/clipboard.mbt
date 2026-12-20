@@ -31,6 +31,7 @@ fn SignalWebDriver::request_copy(
   let id = self.next_copy
   let generation = self.host.generation()
   self.copies[id] = done
+  self.last_clipboard = text
   let code = host_command_copy(id, self.copy_session, text, generation)
   if code != -1 {
     self.finish_copy(id, code, generation)

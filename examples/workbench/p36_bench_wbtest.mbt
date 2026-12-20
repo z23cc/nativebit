@@ -11,8 +11,6 @@ test "p36_opt2_shape_stats_and_opt3_offscreen_gpu_timing_instruments" {
   let shaper = @macos_host.MacosTextShaper::new(app)
   let icons = @macos_host.MacosIconPort::new(app)
   let target = @macos_host.OffscreenTarget::new(app, 640, 400)
-  let host = @element.NoopHostOutbound::new()
-  let clip = @element.MemoryClipboard::new()
 
   app.reset_shape_stats()
   app.reset_gpu_stats()
@@ -24,19 +22,22 @@ test "p36_opt2_shape_stats_and_opt3_offscreen_gpu_timing_instruments" {
   let g0 = app.gpu_stats()
   assert_eq(g0.sample_count, 0UL)
 
-  let rt = @element.Runtime::new(
-    workbench_app(),
-    WorkbenchState::initial(w_px=640, h_px=400, scale=1.0),
-    640.0,
-    400.0,
-    1.0,
-    clear_color=@base.Theme::dark().bg_surface,
+  let wb = wbt_load(
+    width=640.0,
+    height=400.0,
+    host_caps=app.caps(),
+    icon_port=icons,
   )
-  rt.set_host_caps(app.caps())
   assert_eq(
-    rt.frame_with_host_ext([], 1_000UL, shaper, icons, host, clip, fn(b, s) {
-      target.submit_packet_ext(b, s)
-    }),
+    wbt_gpu_frame(
+      wb,
+      shaper,
+      target,
+      1_000UL,
+      width=640.0,
+      height=400.0,
+      scale=1.0,
+    ),
     Some(Accepted),
   )
   // Codex P1-4 regression: deliberately delay 60ms AFTER submission (long after GPU completes)
@@ -60,11 +61,17 @@ test "p36_opt2_shape_stats_and_opt3_offscreen_gpu_timing_instruments" {
 
   // Warm second frame (theme toggle): glyph cache MUST produce hits.
   app.reset_shape_stats()
-  rt.dispatch_msg(ToggleTheme)
+  wb.run_command(@wb_app.wb_cmd_toggle_theme)
   assert_eq(
-    rt.frame_with_host_ext([], 2_000UL, shaper, icons, host, clip, fn(b, s) {
-      target.submit_packet_ext(b, s)
-    }),
+    wbt_gpu_frame(
+      wb,
+      shaper,
+      target,
+      2_000UL,
+      width=640.0,
+      height=400.0,
+      scale=1.0,
+    ),
     Some(Accepted),
   )
   assert_true(target.wait_timing() is Some(_))
@@ -80,7 +87,8 @@ test "p36_opt2_shape_stats_and_opt3_offscreen_gpu_timing_instruments" {
   let c1 = @macos_host.host_thread_cpu_ns()
   assert_true(acc > 0 && c1 >= c0)
 
-  rt.dispose(shaper, icons)
+  wb.ext().release_icons()
+  wb.driver().scene().release_all_shapes(shaper)
   target.destroy()
   app.destroy()
 }

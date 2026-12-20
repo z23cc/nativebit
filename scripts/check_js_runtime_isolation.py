@@ -25,6 +25,8 @@ MODULE = "z23cc/nativebit"
 # The artifacts with a zero-JS budget, and the shared layers under them.
 ROOTS = (
     "examples/workbench",
+    "examples/workbench_app",
+    "examples/workbench_win",
     "examples/web_preview",
     "examples/web_workbench",
     ".",

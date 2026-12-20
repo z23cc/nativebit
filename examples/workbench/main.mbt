@@ -1,123 +1,93 @@
 ///|
-/// macOS executable shell for `examples/workbench_app` (`docs/phase4-spec.md` §2.1).
-/// All pure state, view, update, and 13 deterministic `--script` gates live in the
-/// 4-target package `z23cc/nativebit/examples/workbench_app`.
+/// macOS executable shell for `examples/workbench_app`: the main window, a second peer in the
+/// shared resource domain and the Inspector panel in its own, on `run_signal_windows`. The app,
+/// its view and the deterministic `--script` gates live in `examples/workbench_app`.
 using @wb_app {
-  type WorkbenchMsg,
-  type WorkbenchState,
-  wb_vl_key,
-  wb_var_vl_key,
-  wb_search_key,
-  wb_editor_key,
-  wb_stream_replace_id,
-  wb_stream_append_id,
-  wb_row_h_pt,
-  wb_cmd_undo,
-  wb_cmd_redo,
-  wb_menu_cmd_undo,
-  wb_menu_cmd_cut,
-  wb_menu_cmd_copy,
-  wb_menu_cmd_paste,
-  wb_menu_cmd_select_all,
-  wb_menu_cmd_redo,
+  type Workbench,
+  type InspectorPanel,
   wb_menu_cmd_open_file,
   wb_menu_cmd_save_file,
   wb_menu_cmd_close_win,
-  wb_menu_cmd_toggle_peer2,
-  wb_native_menu_bar,
-  wb_context_menu_snapshot,
-  wb_is_editor_focused,
-  wb_can_undo_focused,
-  wb_can_redo_focused,
-  workbench_persist_hooks,
-  workbench_app,
-  compute_safe_drag_rects,
-  wb_event_window_id,
-  is_peer2_toggle_key,
-  is_inspector_toggle_key,
-  utf8_bytes,
   run_headless_script,
-  rec_last_ime_session,
+  utf8_bytes,
 }
 
 ///|
-struct WorkbenchHostAdapter {
-  win : @macos_host.NativeWindow
-  mut model_syncs : Int32
-  mut geom_syncs : Int32
-  mut discards : Int32
+/// The clear colour of the workbench's dark surface.
+let wb_clear_dark : @nb.Color = @nb.Color::rgb(13, 17, 26)
+
+///|
+/// Mounts `host`'s bundle when that has not happened yet.
+fn wb_mount(host : @runtime_abi.RuntimeHost) -> Unit raise {
+  if host.state() is Loaded {
+    let rc = host.mount()
+    guard rc == 0 else { fail("workbench: mount failed with \{rc}") }
+  }
 }
 
 ///|
-impl @element.HostOutboundPort for WorkbenchHostAdapter with fn sync_ime_model(
-  self,
-  active,
-  session_id,
-  confirmed_seq,
-  text,
-  sel_start,
-  sel_len,
-  marked_start,
-  marked_len,
-) {
-  self.model_syncs = self.model_syncs + 1
-  self.win.sync_ime_model(
-    active, session_id, confirmed_seq, text, sel_start, sel_len, marked_start, marked_len,
+/// One frame of `host` at `now_ns`: the staged extended packet goes to `submit_ext` when the
+/// frame has a sidecar, the base packet to `submit` otherwise.
+fn[T : @engine.TextLayoutPort] wb_frame(
+  host : @runtime_abi.RuntimeHost,
+  shaper : T,
+  now_ns : UInt64,
+  width_pt : Float,
+  height_pt : Float,
+  scale : Float,
+  submit~ : (FixedArray[Byte]) -> @engine.SubmitResult,
+  submit_ext~ : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult,
+  clear_color~ : @nb.Color = wb_clear_dark,
+) -> @runtime_abi.FlushOutcome {
+  let d = host.driver()
+  d.set_frame_time_ns(now_ns)
+  host.flush_ext(
+    shaper,
+    submit=bytes => {
+      match d.staged_ext_packet() {
+        Some({ sidecar: Some(sidecar), base, .. }) => submit_ext(base, sidecar)
+        _ => submit(bytes)
+      }
+    },
+    viewport_w=width_pt,
+    viewport_h=height_pt,
+    scale~,
+    clear_color~,
   )
 }
 
 ///|
-impl @element.HostOutboundPort for WorkbenchHostAdapter with fn sync_ime_geometry(
-  self,
-  session_id,
-  caret_utf16,
-  rect,
-  invalidate_coords,
-) {
-  self.geom_syncs = self.geom_syncs + 1
-  self.win.sync_ime_geometry(session_id, caret_utf16, rect, invalidate_coords~)
+/// `wb_frame` into an offscreen target.
+fn[T : @engine.TextLayoutPort] wb_offscreen_frame(
+  host : @runtime_abi.RuntimeHost,
+  shaper : T,
+  target : @macos_host.OffscreenTarget,
+  now_ns : UInt64,
+  width_pt : Float,
+  height_pt : Float,
+  scale : Float,
+  clear_color~ : @nb.Color = wb_clear_dark,
+) -> @runtime_abi.FlushOutcome {
+  wb_frame(
+    host,
+    shaper,
+    now_ns,
+    width_pt,
+    height_pt,
+    scale,
+    submit=bytes => target.submit_packet(bytes),
+    submit_ext=(base, sidecar) => target.submit_packet_ext(base, sidecar),
+    clear_color~,
+  )
 }
 
 ///|
-impl @element.HostOutboundPort for WorkbenchHostAdapter with fn discard_ime(
-  self,
-  session_id,
-) {
-  self.discards = self.discards + 1
-  self.win.discard_ime(session_id)
-}
-
-///|
-impl @element.HostOutboundPort for WorkbenchHostAdapter with fn set_cursor(
-  self,
-  cursor,
-) {
-  self.win.set_cursor(cursor)
-}
-
-///|
-impl @element.HostOutboundPort for WorkbenchHostAdapter with fn set_drag_rects(
-  self,
-  metrics_gen,
-  rects,
-) {
-  self.win.set_drag_rects(metrics_gen, rects)
-}
-
-///|
-struct WorkbenchSystemClipboard {}
-
-///|
-impl @element.ClipboardPort for WorkbenchSystemClipboard with fn get_text(_self) {
-  @macos_host.clipboard_get_text()
-}
-
-///|
-impl @element.ClipboardPort for WorkbenchSystemClipboard with fn set_text(
-  _self,
-  text,
-) {
-  @macos_host.clipboard_set_text(text)
+/// The submit result of a flush, `None` when nothing was sent.
+fn wb_submitted(outcome : @runtime_abi.FlushOutcome) -> @engine.SubmitResult? {
+  match outcome {
+    Frame(_, r) => r
+    Refused(_) => None
+  }
 }
 
 ///|
@@ -126,97 +96,33 @@ fn run_offscreen_snap(path : String) -> Unit raise {
   let shaper = @macos_host.MacosTextShaper::new(app)
   let icon_port = @macos_host.MacosIconPort::new(app)
   let target = @macos_host.OffscreenTarget::new(app, 2160, 1400)
-  let host = @element.NoopHostOutbound::new()
-  let clip = @element.NoopClipboard::new()
-  let rt = @element.Runtime::new(
-    workbench_app(),
-    WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
-    1080.0,
-    700.0,
-    2.0,
-    clear_color=@nb.Color::rgb(13, 17, 26),
+  let wb = Workbench::load(
+    platform="macos",
+    width=1080.0,
+    height=700.0,
+    host_caps=app.caps(),
+    icon_port~,
   )
-  rt.set_host_caps(app.caps())
-  let res = rt.frame_with_host_ext(
-    [],
-    @macos_host.host_now_ns(),
-    shaper,
-    icon_port,
-    host,
-    clip,
-    fn(base, sc) { target.submit_packet_ext(base, sc) },
+  wb_mount(wb.host())
+  let res = wb_submitted(
+    wb_offscreen_frame(
+      wb.host(),
+      shaper,
+      target,
+      @macos_host.host_now_ns(),
+      1080.0,
+      700.0,
+      2.0,
+    ),
   )
   target.save_png(utf8_bytes(path))
   println(
     "NativeBit workbench --snap: arc=\{@macos_host.host_arc_enabled()} metal=\{app.metal_available()} caps=\{app.caps()} submit=\{@debug.to_string(res)} png=\{path}",
   )
-  rt.release_icons(icon_port)
+  wb.ext().release_icons()
   target.destroy()
   app.destroy()
 }
-
-///|
-/// Sandwich-read `(consistent, metrics_gen, w_px, h_px, scale, titlebar_h, safe_left)`.
-fn read_window_metrics_snapshot(
-  win : @macos_host.NativeWindow,
-) -> (Bool, UInt32, Int32, Int32, Float, Float, Float) {
-  for _i = 0; _i < 3; _i = _i + 1 {
-    let g0 = win.metrics_gen()
-    let (w_px, h_px, sc) = win.metrics()
-    let (tb_h, safe_l) = win.titlebar_insets()
-    let g1 = win.metrics_gen()
-    if g0 == g1 {
-      return (
-        true,
-        g0,
-        w_px,
-        h_px,
-        if sc > 0.0 {
-          sc
-        } else {
-          1.0
-        },
-        tb_h,
-        safe_l,
-      )
-    }
-  }
-  let g = win.metrics_gen()
-  let (w_px, h_px, sc) = win.metrics()
-  let (tb_h, safe_l) = win.titlebar_insets()
-  (false, g, w_px, h_px, if sc > 0.0 { sc } else { 1.0 }, tb_h, safe_l)
-}
-
-///|
-priv struct LiveInspectorState {
-  win : @macos_host.NativeWindow
-  win_id : UInt32
-  shaper : @macos_host.MacosTextShaper
-  icon_port : @macos_host.MacosIconPort
-  rt : @element.Runtime[@base.InspectorPanelModel, @base.InspectorPanelEvent]
-  snap_ref : Ref[@engine.InspectorSnapshot?]
-  theme_dark_ref : Ref[Bool]
-  dim_ref : Ref[(Float, Float)]
-  mut last_push_ns : UInt64
-  mut last_pushed_snap : @engine.InspectorSnapshot?
-  mut last_pushed_token : (UInt32, Bool)?
-  mut pending_snap_push : Bool
-  mut next_push_due_ns : UInt64
-  ax_sync : @macos_host.WindowAxSync
-}
-
-///|
-/// Second live `Peer` window hosting variable-height stream + live `SurfaceQuad` Metal canvas
-/// under the single foreground `AppContext` coordinator (`docs/phase3-spec.md` §4.3.1).
-priv struct LiveSecondPeerState {
-  win : @macos_host.NativeWindow
-  win_id : UInt32
-  rt : @element.Runtime[WorkbenchState, WorkbenchMsg]
-  host_adapter : WorkbenchHostAdapter
-  ax_sync : @macos_host.WindowAxSync
-}
-
-///|
 
 ///|
 fn wb_tri_u8(v : Int32) -> Int32 {
@@ -304,1289 +210,580 @@ fn wb_cycle_priv_color(tick : Int32) -> @nb.Color {
 }
 
 ///|
+/// The Inspector panel's Inspector snapshot push, at most every 100 ms and only when the main
+/// window's token moved: an unchanged token copies nothing.
+priv struct LiveInspector {
+  id : UInt32
+  panel : InspectorPanel
+  mut last_push_ns : UInt64
+  mut last_token : (UInt32, Bool)?
+  mut pending : Bool
+}
+
+///|
+/// One window's sync state the host keeps between steps.
+priv struct WindowSync {
+  mut accepted : Int32
+  mut drag : (UInt32, Array[@nb.Rect])?
+  mut menu_key : (Bool, Bool, Bool, Bool, Bool, Bool)?
+  mut menu_rev : UInt64
+  mut bar : (Float, Float)
+  mut peer2_gen : Int32
+  mut inspector_gen : Int32
+}
+
+///|
+fn WindowSync::new() -> WindowSync {
+  {
+    accepted: -1,
+    drag: None,
+    menu_key: None,
+    menu_rev: 1UL,
+    bar: (-1.0, -1.0),
+    peer2_gen: 0,
+    inspector_gen: 0,
+  }
+}
+
+///|
+/// The live demo surfaces: a shared plasma the main window and the second peer show, and a
+/// private GPU-filled one, animated every 16 ms while a window plays them.
+priv struct DemoSurfaces {
+  mut shared : @engine.SurfaceRef
+  mut private : @engine.SurfaceRef
+  mut inited : Bool
+  mut w : Int32
+  mut h : Int32
+  mut buf : FixedArray[Byte]
+  mut tick : Int32
+  mut next_ns : UInt64
+  mut resize_gen : Int32
+  mut destroy_gen : Int32
+  mut recreate_gen : Int32
+}
+
+///|
+priv struct Live {
+  main : Workbench
+  inspect : @signal_inspector.SignalInspector
+  mut surface_port : @macos_host.MacosSurfacePort?
+  mut main_id : UInt32
+  main_sync : WindowSync
+  mut peer2 : (UInt32, Workbench, WindowSync)?
+  mut inspector : LiveInspector?
+  mut close_main : Bool
+  mut close_peer2 : Bool
+  surfaces : DemoSurfaces
+}
+
+///|
+fn Live::new() -> Live raise {
+  let main = Workbench::load(
+    platform="macos",
+    stream_clock=@macos_host.host_now_ns,
+  )
+  main
+  .driver()
+  .set_double_click_interval_ns(@macos_host.double_click_interval_ns())
+  {
+    main,
+    inspect: @signal_inspector.SignalInspector::new(main.ext()),
+    surface_port: None,
+    main_id: 0U,
+    main_sync: WindowSync::new(),
+    peer2: None,
+    inspector: None,
+    close_main: false,
+    close_peer2: false,
+    surfaces: {
+      shared: @engine.SurfaceRef::invalid(),
+      private: @engine.SurfaceRef::invalid(),
+      inited: false,
+      w: 320,
+      h: 180,
+      buf: FixedArray::make(320 * 180 * 4, b'\x00'),
+      tick: 0,
+      next_ns: 0UL,
+      resize_gen: 0,
+      destroy_gen: 0,
+      recreate_gen: 0,
+    },
+  }
+}
+
+///|
+/// The workbench whose host `host` is, the main window's or the second peer's.
+fn Live::workbench_of(
+  self : Live,
+  host : @runtime_abi.RuntimeHost,
+) -> Workbench? {
+  if physical_equal(host, self.main.host()) {
+    return Some(self.main)
+  }
+  match self.peer2 {
+    Some((_, wb, _)) if physical_equal(host, wb.host()) => Some(wb)
+    _ => None
+  }
+}
+
+///|
+/// Attaches a native window's ports before it shows: the extended capabilities, its icon port,
+/// and for the main window the fused titlebar.
+fn Live::on_window(
+  self : Live,
+  ctx : @macos_host.AppContext,
+  win : @macos_host.NativeWindow,
+  req : @signal_desktop.WindowRequest,
+) -> Unit {
+  if self.surface_port is None {
+    self.surface_port = Some(@macos_host.MacosSurfacePort::new(ctx))
+  }
+  guard self.workbench_of(req.host) is Some(wb) else { return }
+  wb.ext().set_host_caps(ctx.caps())
+  wb.ext().set_icon_port(Some(@macos_host.MacosIconPort::for_window(ctx, win)))
+  if physical_equal(wb, self.main) {
+    win.set_unified_titlebar(true)
+    let (h, left) = win.titlebar_insets()
+    wb.set_titlebar(h, left)
+    self.main_sync.bar = (h, left)
+  }
+}
+
+///|
+/// After each step of a workbench window: publish the titlebar drag rectangles for the
+/// `metrics_gen` the accepted frame was laid out at, and the menu bar when its checks moved.
+fn Live::after_step(
+  self : Live,
+  wb : Workbench,
+  sync : WindowSync,
+  sig : @signal_host.SignalHost,
+  drag : Bool,
+) -> Unit {
+  guard wb.mounted() else { return }
+  let accepted = sig.stat(0)
+  if drag && accepted != sync.accepted {
+    sync.accepted = accepted
+    let gen = sig.accepted_metrics_gen()
+    let rects = wb.drag_rects()
+    let publish = match sync.drag {
+      Some((g, r)) => g != gen || r != rects
+      None => true
+    }
+    if publish {
+      sync.drag = Some((gen, rects))
+      sig.set_drag_rects(gen, rects)
+    }
+  }
+  let peer2_open = self.peer2 is Some(_)
+  let key = (
+    wb.dark(),
+    wb.can_undo(),
+    wb.can_redo(),
+    wb.var_vl_mode(),
+    wb.surface_demo_mode(),
+    peer2_open,
+  )
+  if sync.menu_key != Some(key) {
+    sync.menu_key = Some(key)
+    sync.menu_rev = sync.menu_rev + 1UL
+    let bytes = @menu_codec.encode_menu_snapshot(
+      wb.menu_bar(sync.menu_rev, peer2_open~),
+    ) catch {
+      _ => return
+    }
+    sig.set_menu(bytes, sync.menu_rev) |> ignore
+  }
+}
+
+///|
+/// A file dialog on `wb`'s window, its result shown in the status line.
+fn Live::begin_dialog(
+  wb : Workbench,
+  window_id : UInt32,
+  kind : @host.FileDialogKind,
+) -> Unit {
+  let spec = match kind {
+    Save =>
+      @host.FileDialogSpec::new(
+        title="Save NativeBit Note",
+        default_name="nativebit-note.txt",
+      )
+    _ =>
+      @host.FileDialogSpec::new(title="Open File in NativeBit", allowed_extensions=[
+        "mbt", "md", "txt",
+      ])
+  }
+  let d = wb.driver()
+  let req_id = Ref(0UL)
+  match
+    d.begin_file_dialog(d.root_scope(), window_id, kind, spec, res => {
+      let desc = match res {
+        Selected(paths) =>
+          "dialog#\{req_id.val} selected (\{paths.length()}): " +
+          (if paths.is_empty() { "" } else { paths[0] })
+        Cancelled => "dialog#\{req_id.val} cancelled"
+        Failed(msg) => "dialog#\{req_id.val} failed: \{msg}"
+      }
+      wb.show_status(desc)
+    }) {
+    Ok(id) => req_id.val = id
+    Err(msg) => wb.show_status("dialog failed: \{msg}")
+  }
+}
+
+///|
+/// The main window's menu commands: files, close, then the workbench's own.
+fn Live::main_menu(self : Live, item : UInt32) -> Unit {
+  if item == wb_menu_cmd_close_win {
+    self.close_main = true
+  } else if item == wb_menu_cmd_open_file {
+    Live::begin_dialog(self.main, self.main_id, OpenOne)
+  } else if item == wb_menu_cmd_save_file {
+    Live::begin_dialog(self.main, self.main_id, Save)
+  } else {
+    self.main.menu_command(item) |> ignore
+  }
+}
+
+///|
+fn Live::peer2_menu(self : Live, wb : Workbench, item : UInt32) -> Unit {
+  if item == wb_menu_cmd_close_win {
+    self.close_peer2 = true
+  } else {
+    wb.menu_command(item) |> ignore
+  }
+}
+
+///|
+fn Live::open_main(
+  self : Live,
+  m : @signal_desktop.SignalWindowManager,
+) -> Unit raise {
+  let id = m.open(
+    () => self.main.host(),
+    title="NativeBit Phase 2 Workbench",
+    width=1080,
+    height=700,
+    primary=true,
+    extended_packets=true,
+    on_menu_command=(_, item) => self.main_menu(item),
+    after_step=sig => self.after_step(self.main, self.main_sync, sig, true),
+    on_closing=() => self.main.ext().release_icons(),
+  )
+  self.main_id = id
+  let work = self.main.work()
+  let root = self.main.driver().root_scope()
+  // Keeps the window turning while the demo plays or an Inspector push waits for its slot.
+  work.on_frame(
+    root,
+    () => self.main.surface_demo_mode() && self.main.surface_playing(),
+    () => (),
+  )
+  |> ignore
+  work.on_frame(root, () => self.inspector is Some(insp) && insp.pending, () => {
+    ()
+  })
+  |> ignore
+}
+
+///|
+fn Live::open_peer2(
+  self : Live,
+  m : @signal_desktop.SignalWindowManager,
+) -> Unit raise {
+  guard self.peer2 is None else { return }
+  self.ensure_surfaces(false)
+  let wb = Workbench::load(
+    platform="macos",
+    width=860.0,
+    height=560.0,
+    var_vl=true,
+    surface_demo=true,
+    surface=self.surfaces.shared,
+    dark=self.main.dark(),
+    stream_clock=@macos_host.host_now_ns,
+  )
+  wb
+  .driver()
+  .set_double_click_interval_ns(@macos_host.double_click_interval_ns())
+  let sync = WindowSync::new()
+  let opened = Ref(0U)
+  self.peer2 = Some((0U, wb, sync))
+  errdefer {
+    self.peer2 = None
+  }
+  let id = m.open(
+    () => wb.host(),
+    title="NativeBit Peer 2 · VarVL + SurfaceQuad",
+    width=860,
+    height=560,
+    extended_packets=true,
+    on_menu_command=(_, item) => self.peer2_menu(wb, item),
+    after_step=sig => self.after_step(wb, sync, sig, false),
+    on_closing=() => wb.ext().release_icons(),
+    on_close_done=() => {
+      if self.peer2 is Some((pid, _, _)) && pid == opened.val {
+        self.peer2 = None
+      }
+    },
+  )
+  opened.val = id
+  self.peer2 = Some((id, wb, sync))
+  wb.set_surface_refs(self.surfaces.shared, self.surfaces.private)
+  wb
+  .work()
+  .on_frame(
+    wb.driver().root_scope(),
+    () => wb.surface_demo_mode() && wb.surface_playing(),
+    () => (),
+  )
+  |> ignore
+}
+
+///|
+fn Live::open_inspector(
+  self : Live,
+  m : @signal_desktop.SignalWindowManager,
+) -> Unit raise {
+  guard self.inspector is None else { return }
+  self.inspect.set_capture(true)
+  let snapshot = self.inspect.snapshot()
+  let panel = InspectorPanel::load(
+    platform="macos",
+    width=420.0,
+    height=620.0,
+    dark=self.main.dark(),
+    snapshot~,
+  )
+  let opened = Ref(0U)
+  errdefer self.inspect.set_capture(false)
+  let id = m.open(
+    () => panel.host(),
+    title="NativeBit Inspector",
+    width=420,
+    height=620,
+    role=AuxPanel(self.main_id),
+    domain=Isolated,
+    on_close_done=() => {
+      if self.inspector is Some(insp) && insp.id == opened.val {
+        self.inspector = None
+        self.inspect.set_capture(false)
+      }
+    },
+  )
+  opened.val = id
+  self.inspector = Some({
+    id,
+    panel,
+    last_push_ns: @macos_host.host_now_ns(),
+    last_token: Some(self.inspect.token()),
+    pending: false,
+  })
+}
+
+///|
+/// The Inspector follows the main window's theme and gets its newest snapshot at most every
+/// 100 ms, the token checked first so an unchanged window copies nothing.
+fn Live::sync_inspector(self : Live, now_ns : UInt64) -> Unit {
+  guard self.inspector is Some(insp) else { return }
+  insp.panel.set_dark(self.main.dark())
+  let token = self.inspect.token()
+  if insp.last_token == Some(token) {
+    insp.pending = false
+    return
+  }
+  let throttle_ns : UInt64 = 100_000_000UL
+  if insp.last_push_ns != 0UL && now_ns < insp.last_push_ns + throttle_ns {
+    insp.pending = true
+    return
+  }
+  let snapshot = self.inspect.snapshot()
+  insp.last_token = Some(token)
+  insp.pending = false
+  if snapshot != insp.panel.shown() {
+    insp.panel.show(snapshot)
+    insp.last_push_ns = now_ns
+  }
+}
+
+///|
+/// Creates the demo surfaces once, or again with `force`, at the main window's requested size.
+fn Live::ensure_surfaces(self : Live, force : Bool) -> Unit {
+  guard self.surface_port is Some(port) else { return }
+  let s = self.surfaces
+  if !force && s.inited {
+    return
+  }
+  if s.shared.is_valid() {
+    port.release(s.shared)
+  }
+  if s.private.is_valid() {
+    port.release(s.private)
+  }
+  let ((w, h), _, _, _) = self.main.surface_requests()
+  s.w = w
+  s.h = h
+  if s.buf.length() < w * h * 4 {
+    s.buf = FixedArray::make(w * h * 4, b'\x00')
+  }
+  s.shared = port.create(w, h, storage=Shared)
+  s.private = port.create(240, 120, storage=Private)
+  s.inited = true
+  wb_render_surface_plasma_bgra(s.buf, s.w, s.h, s.tick)
+  port.upload_bgra8(s.shared, s.buf, s.w, s.h, s.w * 4) |> ignore
+  port.gpu_fill_rgba(s.private, wb_cycle_priv_color(s.tick)) |> ignore
+  self.main.set_surface_refs(s.shared, s.private)
+  if self.peer2 is Some((_, wb, _)) {
+    wb.set_surface_refs(s.shared, s.private)
+  }
+}
+
+///|
+/// The demo surfaces' lifecycle while a window shows them: the main window's recreate, destroy
+/// and resize requests, and a new plasma and colour every 16 ms while one plays. A destroy
+/// keeps the windows' refs, so they draw their placeholder.
+fn Live::drive_surfaces(self : Live, now_ns : UInt64) -> Unit {
+  guard self.surface_port is Some(port) else { return }
+  let peer2 = match self.peer2 {
+    Some((_, wb, _)) => Some(wb)
+    None => None
+  }
+  let active = self.main.surface_demo_mode() ||
+    (peer2 is Some(wb) && wb.surface_demo_mode())
+  if active {
+    self.ensure_surfaces(false)
+    let s = self.surfaces
+    let ((w, h), resize, destroy, recreate) = self.main.surface_requests()
+    if recreate != s.recreate_gen {
+      s.recreate_gen = recreate
+      self.ensure_surfaces(true)
+    }
+    if destroy != s.destroy_gen {
+      s.destroy_gen = destroy
+      if s.shared.is_valid() {
+        port.release(s.shared)
+      }
+      if s.private.is_valid() {
+        port.release(s.private)
+      }
+    }
+    if resize != s.resize_gen {
+      s.resize_gen = resize
+      s.w = w
+      s.h = h
+      if s.buf.length() < w * h * 4 {
+        s.buf = FixedArray::make(w * h * 4, b'\x00')
+      }
+      if port.resize(s.shared, w, h) {
+        wb_render_surface_plasma_bgra(s.buf, s.w, s.h, s.tick)
+        port.upload_bgra8(s.shared, s.buf, s.w, s.h, s.w * 4) |> ignore
+      }
+    }
+    let playing = (wb : Workbench) => {
+      wb.surface_playing() && !wb.driver().is_occluded()
+    }
+    if (playing(self.main) || (peer2 is Some(wb) && playing(wb))) &&
+      now_ns >= s.next_ns {
+      s.next_ns = now_ns + 16_000_000UL
+      s.tick = s.tick + 1
+      if port.is_alive(s.shared) {
+        wb_render_surface_plasma_bgra(s.buf, s.w, s.h, s.tick)
+        port.upload_bgra8(s.shared, s.buf, s.w, s.h, s.w * 4) |> ignore
+      }
+      if port.is_alive(s.private) {
+        port.gpu_fill_rgba(s.private, wb_cycle_priv_color(s.tick)) |> ignore
+      }
+    }
+  }
+  self.main.ext().poll_surfaces(port) |> ignore
+  if peer2 is Some(wb) {
+    wb.ext().poll_surfaces(port) |> ignore
+  }
+}
+
+///|
+/// After each turn: the window requests of both workbenches (Peer 2, the Inspector, close), the
+/// main window's titlebar, the demo surfaces and the Inspector's snapshot.
+fn Live::on_turn(
+  self : Live,
+  m : @signal_desktop.SignalWindowManager,
+) -> Unit raise {
+  if self.close_main {
+    self.close_main = false
+    m.close(self.main_id) |> ignore
+    return
+  }
+  let mut toggle_peer2 = false
+  let mut toggle_inspector = false
+  let watch = (wb : Workbench, sync : WindowSync) => {
+    if wb.mounted() {
+      let p = wb.peer2_requests()
+      if p != sync.peer2_gen {
+        sync.peer2_gen = p
+        toggle_peer2 = !toggle_peer2
+      }
+      let i = wb.inspector_requests()
+      if i != sync.inspector_gen {
+        sync.inspector_gen = i
+        toggle_inspector = !toggle_inspector
+      }
+    }
+  }
+  watch(self.main, self.main_sync)
+  if self.peer2 is Some((_, wb, sync)) {
+    watch(wb, sync)
+  }
+  if self.close_peer2 {
+    self.close_peer2 = false
+    if self.peer2 is Some((id, _, _)) {
+      m.close(id) |> ignore
+    }
+  }
+  if toggle_peer2 {
+    match self.peer2 {
+      Some((id, _, _)) => m.close(id) |> ignore
+      None => self.open_peer2(m)
+    }
+  }
+  if toggle_inspector {
+    match self.inspector {
+      Some(insp) => m.close(insp.id) |> ignore
+      None => self.open_inspector(m)
+    }
+  }
+  if m.host(self.main_id) is Some(sig) {
+    let bar = sig.titlebar_insets()
+    if bar != self.main_sync.bar {
+      self.main_sync.bar = bar
+      self.main.set_titlebar(bar.0, bar.1)
+    }
+  }
+  let now_ns = @macos_host.host_now_ns()
+  self.drive_surfaces(now_ns)
+  self.sync_inspector(now_ns)
+}
+
+///|
+/// Releases the demo surfaces once every window closed.
+fn Live::finish(self : Live) -> Unit {
+  guard self.surface_port is Some(port) else { return }
+  if self.surfaces.shared.is_valid() {
+    port.release(self.surfaces.shared)
+  }
+  if self.surfaces.private.is_valid() {
+    port.release(self.surfaces.private)
+  }
+}
+
+///|
 fn run_live_window() -> Unit raise {
-  let app = @macos_host.AppContext::new()
-  let shaper = @macos_host.MacosTextShaper::new(app)
-  let icon_port = @macos_host.MacosIconPort::new(app)
-  let win = @macos_host.NativeWindow::new(
-    app, b"NativeBit Phase 2 Workbench", 1080, 700,
+  let live = Live::new()
+  @macos_host.run_signal_windows(
+    m => live.open_main(m),
+    on_turn=m => live.on_turn(m),
+    on_window=(ctx, win, req) => live.on_window(ctx, win, req),
   )
-  let main_win_id = win.window_id()
-  win.set_unified_titlebar(true)
-  win.show()
-  let host_adapter : WorkbenchHostAdapter = {
-    win,
-    model_syncs: 0,
-    geom_syncs: 0,
-    discards: 0,
-  }
-  let clip_adapter = WorkbenchSystemClipboard::{ }
-  let (_, _, init_w_px, init_h_px, init_sc, init_tb_h, init_safe_l) = read_window_metrics_snapshot(
-    win,
-  )
-  let rt = @element.Runtime::new(
-    workbench_app(),
-    WorkbenchState::initial(
-      w_px=init_w_px,
-      h_px=init_h_px,
-      scale=init_sc,
-      titlebar_h=init_tb_h,
-      safe_left=init_safe_l,
-      unified_titlebar=true,
-    ),
-    Float::from_int(init_w_px) / init_sc,
-    Float::from_int(init_h_px) / init_sc,
-    init_sc,
-    clear_color=@nb.Color::rgb(13, 17, 26),
-  )
-  rt.set_host_caps(app.caps())
-  rt.open_replace_stream(wb_stream_replace_id)
-  rt.open_append_stream(wb_stream_append_id, fn(b) { AppendLog(b) })
-  rt.set_persist_hooks(workbench_persist_hooks())
-
-  let mut inspector : LiveInspectorState? = None
-  let mut peer2 : LiveSecondPeerState? = None
-  let insp_noop_host = @element.NoopHostOutbound::new()
-  let insp_noop_clip = @element.NoopClipboard::new()
-
-  let close_peer2 = fn() -> Unit {
-    match peer2 {
-      Some(p2) => {
-        p2.win.set_frame_demand(false)
-        p2.rt.dispose(shaper, icon_port)
-        p2.win.destroy()
-        peer2 = None
-      }
-      None => ()
-    }
-  }
-
-  let close_inspector = fn() -> Unit {
-    match inspector {
-      Some(insp) => {
-        rt.set_inspector_capture(false)
-        insp.win.set_frame_demand(false)
-        insp.rt.dispose(insp.shaper, insp.icon_port)
-        insp.win.destroy()
-        inspector = None
-      }
-      None => ()
-    }
-  }
-
-  let open_inspector = fn() -> Unit raise {
-    if inspector is Some(_) {
-      return
-    }
-    let pwin = @macos_host.NativeWindow::new_inspector_panel(
-      app, b"NativeBit Inspector", 420, 620,
-    )
-    pwin.show()
-    let p_shaper = @macos_host.MacosTextShaper::for_window(app, pwin)
-    let p_icon_port = @macos_host.MacosIconPort::for_window(app, pwin)
-    let (pw_px, ph_px, p_sc0) = pwin.metrics()
-    let p_sc : Float = if p_sc0 > 0.0 { p_sc0 } else { 1.0 }
-    let pw_pt : Float = if pw_px > 0 {
-      Float::from_int(pw_px) / p_sc
-    } else {
-      420.0
-    }
-    let ph_pt : Float = if ph_px > 0 {
-      Float::from_int(ph_px) / p_sc
-    } else {
-      620.0
-    }
-    rt.set_inspector_capture(true)
-    let init_snap = rt.capture_inspector_snapshot()
-    let snap_ref : Ref[@engine.InspectorSnapshot?] = { val: init_snap, }
-    let theme_dark_ref : Ref[Bool] = { val: rt.state().dark, }
-    let dim_ref : Ref[(Float, Float)] = { val: (pw_pt, ph_pt), }
-    let p_app : @element.App[
-      @base.InspectorPanelModel,
-      @base.InspectorPanelEvent,
-    ] = {
-      update: fn(m, ev) { @base.inspector_panel_update(m, ev, snap_ref.val) },
-      view: fn(m) {
-        let th = if theme_dark_ref.val {
-          @base.Theme::dark()
-        } else {
-          @base.Theme::light()
-        }
-        let (w_pt, h_pt) = dim_ref.val
-        @base.inspector_panel_view(
-          m,
-          snap_ref.val,
-          fn(ev) { ev },
-          th,
-          width_pt=w_pt,
-          height_pt=h_pt,
-        )
-      },
-      on_host: fn(_) { None },
-    }
-    let p_rt = @element.Runtime::new(
-      p_app,
-      @base.InspectorPanelModel::new(),
-      pw_pt,
-      ph_pt,
-      p_sc,
-      clear_color=rt.state().theme().bg_surface,
-    )
-    p_rt.set_host_caps(app.caps())
-    inspector = Some({
-      win: pwin,
-      win_id: pwin.window_id(),
-      shaper: p_shaper,
-      icon_port: p_icon_port,
-      rt: p_rt,
-      snap_ref,
-      theme_dark_ref,
-      dim_ref,
-      last_push_ns: @macos_host.host_now_ns(),
-      last_pushed_snap: init_snap,
-      last_pushed_token: Some(rt.inspector_snapshot_token()),
-      pending_snap_push: false,
-      next_push_due_ns: 0UL,
-      ax_sync: @macos_host.WindowAxSync::new(),
-    })
-  }
-
-  let mut last_published_drag : (UInt32, Array[@nb.Rect])? = None
-  let mut last_dark = true
-  let mut menu_synced_dark = true
-  let mut menu_synced_undo = false
-  let mut menu_synced_redo = false
-  let mut menu_synced_var_vl = false
-  let mut menu_synced_surface_demo = false
-  let mut menu_synced_peer2_open = false
-  let mut menu_rev : UInt64 = 1UL
-  let mut ctx_menu_rev : UInt64 = 1000UL
-  let mut deferred_dialog_kind : @element.FileDialogKind? = None
-  rt.set_double_click_interval_ns(@macos_host.double_click_interval_ns())
-  let _ = win.set_menu(
-    wb_native_menu_bar(
-      menu_rev,
-      menu_synced_dark,
-      can_undo=menu_synced_undo,
-      can_redo=menu_synced_redo,
-      var_vl_mode=menu_synced_var_vl,
-      surface_demo_mode=menu_synced_surface_demo,
-    ),
-  )
-  let mut last_jump_gen = 0
-  let mut last_var_jump_gen = 0
-  let mut last_cancel_gen = 0
-  let mut last_epoch_gen = 0
-  let mut sim_epoch = 1UL
-  let mut sim_replace_seq = 0UL
-  let mut sim_append_seq = 0UL
-  let mut next_emit_ns = 0UL
-
-  let sync_insets_before_frame = fn(
-    w_px : Int32,
-    h_px : Int32,
-    sc : Float,
-    tb_h : Float,
-    safe_l : Float,
-  ) -> Unit {
-    let st = rt.state()
-    if st.w_px != w_px ||
-      st.h_px != h_px ||
-      st.scale != sc ||
-      st.titlebar_h != tb_h ||
-      st.safe_left != safe_l {
-      let _ = rt.set_viewport(
-        Float::from_int(w_px) / sc,
-        Float::from_int(h_px) / sc,
-        sc,
-      )
-      rt.dispatch_msg(SetWinMetrics(w_px, h_px, sc, tb_h, safe_l))
-    }
-  }
-
-  let apply_metrics_on_need_full = fn() -> UInt32 {
-    let (_, g, w_px, h_px, sc, tb_h, safe_l) = read_window_metrics_snapshot(win)
-    rt.apply_need_full_metrics(
-      Float::from_int(w_px) / sc,
-      Float::from_int(h_px) / sc,
-      sc,
-    )
-    rt.dispatch_msg(SetWinMetrics(w_px, h_px, sc, tb_h, safe_l))
-    g
-  }
-
-  let render_step = fn(evs : Array[@engine.HostEvent]) -> Unit raise {
-    let mut step_evs = evs
-    let mut retries = 0
-    while !rt.state().should_close {
-      let now_ns = @macos_host.host_now_ns()
-      // Time-driven background stream simulator (paused when streams_on==false or window occluded)
-      if rt.state().streams_on && !rt.is_occluded() {
-        let interval_ns : UInt64 = 16_000_000UL
-        if next_emit_ns == 0UL {
-          next_emit_ns = now_ns
-        }
-        if now_ns >= next_emit_ns {
-          let elapsed = now_ns - next_emit_ns
-          let raw_batches = elapsed / interval_ns + 1UL
-          let batches = if raw_batches > 4UL { 4UL } else { raw_batches }
-          next_emit_ns = now_ns + interval_ns
-          for _b = 0UL; _b < batches; _b = _b + 1UL {
-            // Burst 50 Replace ticks per batch (49 stale dropped by StreamGate!)
-            for _r = 0; _r < 50; _r = _r + 1 {
-              sim_replace_seq = sim_replace_seq + 1UL
-              let _ = rt.post_stream_replace(
-                wb_stream_replace_id,
-                sim_epoch,
-                sim_replace_seq,
-                ReplaceDiag("e\{sim_epoch} seq=\{sim_replace_seq}"),
-              )
-            }
-            // Append 4 tokens per batch
-            for _a = 0; _a < 4; _a = _a + 1 {
-              let _ = rt.post_stream_append(
-                wb_stream_append_id,
-                sim_epoch,
-                sim_append_seq,
-                "[\{sim_epoch}:\{sim_append_seq}] ",
-              )
-              sim_append_seq = sim_append_seq + 1UL
-            }
-          }
-        }
-      } else {
-        next_emit_ns = 0UL
-      }
-
-      // Sandwich-read metrics_gen + insets BEFORE frame_with_host so drag_rects carry the exact pre-layout gen
-      let (
-        snap_consistent,
-        frame_gen,
-        cur_w_px,
-        cur_h_px,
-        cur_sc,
-        cur_tb_h,
-        cur_safe_l,
-      ) = read_window_metrics_snapshot(win)
-      sync_insets_before_frame(cur_w_px, cur_h_px, cur_sc, cur_tb_h, cur_safe_l)
-
-      let res = rt.frame_with_host_ext(
-        step_evs,
-        now_ns,
-        shaper,
-        icon_port,
-        host_adapter,
-        clip_adapter,
-        fn(base, sc) { win.submit_packet_ext(base, sc) },
-      )
-      step_evs = []
-
-      // Process pure State-side jump / cancel / epoch / theme clear_color updates cleanly after frame
-      let st_after = rt.state()
-      if st_after.dark != last_dark {
-        last_dark = st_after.dark
-        rt.set_clear_color(st_after.theme().bg_surface)
-      }
-      if st_after.jump_req_gen != last_jump_gen {
-        last_jump_gen = st_after.jump_req_gen
-        rt.request_scroll(
-          wb_vl_key,
-          0.0,
-          st_after.jump_req_row.to_double() * wb_row_h_pt,
-        )
-      }
-      if st_after.var_vl_jump_gen != last_var_jump_gen {
-        last_var_jump_gen = st_after.var_vl_jump_gen
-        rt.request_scroll(wb_var_vl_key, 0.0, st_after.var_vl_jump_y)
-      }
-      if st_after.cancel_req_gen != last_cancel_gen {
-        last_cancel_gen = st_after.cancel_req_gen
-        rt.cancel_stream(wb_stream_append_id, sim_epoch)
-        rt.cancel_stream(wb_stream_replace_id, sim_epoch)
-        sim_epoch = sim_epoch + 1UL
-        sim_replace_seq = 0UL
-        sim_append_seq = 0UL
-      }
-      if st_after.new_epoch_req_gen != last_epoch_gen {
-        last_epoch_gen = st_after.new_epoch_req_gen
-        sim_epoch = sim_epoch + 1UL
-        sim_replace_seq = 0UL
-        sim_append_seq = 0UL
-      }
-
-      match res {
-        Some(Accepted) => {
-          // Publish versioned drag_rects STRICTLY after Accepted using pre-frame `frame_gen`
-          // (skip publish if sandwich read observed an in-flight metricsGen transition).
-          if snap_consistent {
-            let rects = compute_safe_drag_rects(rt.scene(), rt.state())
-            let should_pub = match last_published_drag {
-              Some((pg, pr)) => pg != frame_gen || pr != rects
-              None => true
-            }
-            if should_pub {
-              last_published_drag = Some((frame_gen, rects))
-              win.set_drag_rects(frame_gen, rects)
-            }
-          }
-          break
-        }
-        Some(NeedFull) => {
-          let _ = apply_metrics_on_need_full()
-          if retries < 2 {
-            retries = retries + 1
-            continue
-          }
-          break
-        }
-        Some(NeedReshape) =>
-          if retries < 2 {
-            retries = retries + 1
-            continue
-          } else {
-            break
-          }
-        Some(UnsupportedFeature) => break
-        Some(NeedIconRefresh) =>
-          if retries < 2 {
-            retries = retries + 1
-            continue
-          } else {
-            break
-          }
-        _ => break
-      }
-    }
-  }
-
-  let render_inspector_step = fn(
-    insp_evs : Array[@engine.HostEvent],
-  ) -> Unit raise {
-    match inspector {
-      None => ()
-      Some(insp) => {
-        let now_ns = @macos_host.host_now_ns()
-        // Account for visibility signals arriving in this batch before the occlusion guard.
-        let mut will_be_occluded = insp.rt.is_occluded()
-        for ev in insp_evs {
-          match ev {
-            Signal(_, _, WindowOccluded) => will_be_occluded = true
-            Signal(_, _, WindowExposed) => will_be_occluded = false
-            _ => ()
-          }
-        }
-        // Sync theme and <= 10Hz Eq-deduped Accepted snapshot using an O(1) token check so we
-        // never deep-copy snapshot arrays before the throttle window expires.
-        if !will_be_occluded {
-          let mut need_refresh = false
-          if insp.theme_dark_ref.val != rt.state().dark {
-            insp.theme_dark_ref.val = rt.state().dark
-            insp.rt.set_clear_color(rt.state().theme().bg_surface)
-            need_refresh = true
-          }
-          let throttle_ns : UInt64 = 100_000_000UL
-          let cur_tok = rt.inspector_snapshot_token()
-          let tok_changed = match insp.last_pushed_token {
-            Some(prev) => prev != cur_tok
-            None => true
-          }
-          if tok_changed {
-            if insp.last_push_ns == 0UL ||
-              now_ns >= insp.last_push_ns + throttle_ns {
-              let cur_snap = rt.capture_inspector_snapshot()
-              insp.last_pushed_token = Some(cur_tok)
-              insp.pending_snap_push = false
-              insp.next_push_due_ns = 0UL
-              if cur_snap != insp.last_pushed_snap {
-                insp.last_pushed_snap = cur_snap
-                insp.snap_ref.val = cur_snap
-                insp.last_push_ns = now_ns
-                need_refresh = true
-              }
-            } else {
-              insp.pending_snap_push = true
-              insp.next_push_due_ns = insp.last_push_ns + throttle_ns
-            }
-          } else {
-            insp.pending_snap_push = false
-            insp.next_push_due_ns = 0UL
-          }
-          if need_refresh {
-            insp.rt.dispatch_msg(SelectTab(insp.rt.state().active_tab))
-          }
-        }
-        // Sync Inspector viewport metrics before frame.
-        let (pw_px, ph_px, p_sc0) = insp.win.metrics()
-        let p_sc : Float = if p_sc0 > 0.0 { p_sc0 } else { 1.0 }
-        if pw_px > 0 && ph_px > 0 {
-          let pw_pt = Float::from_int(pw_px) / p_sc
-          let ph_pt = Float::from_int(ph_px) / p_sc
-          let (old_w, old_h) = insp.dim_ref.val
-          if old_w != pw_pt || old_h != ph_pt {
-            insp.dim_ref.val = (pw_pt, ph_pt)
-            let _ = insp.rt.set_viewport(pw_pt, ph_pt, p_sc)
-            insp.rt.dispatch_msg(SelectTab(insp.rt.state().active_tab))
-          }
-        }
-        let mut step_evs = insp_evs
-        let mut retries = 0
-        while retries <= 2 {
-          let r = insp.rt.frame_with_host_ext(
-            step_evs,
-            @macos_host.host_now_ns(),
-            insp.shaper,
-            insp.icon_port,
-            insp_noop_host,
-            insp_noop_clip,
-            fn(base, sc) { insp.win.submit_packet_ext(base, sc) },
-          )
-          step_evs = []
-          match r {
-            Some(NeedFull) => {
-              let (nw, nh, nsc0) = insp.win.metrics()
-              let nsc : Float = if nsc0 > 0.0 { nsc0 } else { 1.0 }
-              if nw > 0 && nh > 0 {
-                let nw_pt = Float::from_int(nw) / nsc
-                let nh_pt = Float::from_int(nh) / nsc
-                insp.dim_ref.val = (nw_pt, nh_pt)
-                insp.rt.apply_need_full_metrics(nw_pt, nh_pt, nsc)
-                insp.rt.dispatch_msg(SelectTab(insp.rt.state().active_tab))
-              }
-              retries = retries + 1
-            }
-            Some(NeedReshape) => retries = retries + 1
-            _ => break
-          }
-        }
-      }
-    }
-  }
-
-  let mut pending_quit_token : UInt64 = 0UL
-  let mut quit_requested = false
-  let mut deferred_toggle_inspector = false
-  let mut deferred_close_inspector = false
-  let mut deferred_toggle_peer2 = false
-  let mut deferred_close_peer2 = false
-  let mut main_last_display_tick : UInt64 = 0UL
-  let mut main_next_due_ns : UInt64 = 0UL
-  let mut peer2_last_display_tick : UInt64 = 0UL
-  let mut peer2_next_due_ns : UInt64 = 0UL
-  let mut insp_last_display_tick : UInt64 = 0UL
-  let mut insp_next_due_ns : UInt64 = 0UL
-
-  let render_peer2_step = fn(p2_evs : Array[@engine.HostEvent]) -> Unit raise {
-    match peer2 {
-      None => ()
-      Some(p2) => {
-        let (pw_px, ph_px, p_sc0) = p2.win.metrics()
-        let p_sc : Float = if p_sc0 > 0.0 { p_sc0 } else { 1.0 }
-        if pw_px > 0 && ph_px > 0 {
-          let pw_pt = Float::from_int(pw_px) / p_sc
-          let ph_pt = Float::from_int(ph_px) / p_sc
-          let st2 = p2.rt.state()
-          if st2.w_px != pw_px || st2.h_px != ph_px || st2.scale != p_sc {
-            p2.rt.dispatch_msg(SetViewportOnly(pw_px, ph_px, p_sc))
-            let _ = p2.rt.set_viewport(pw_pt, ph_pt, p_sc)
-          }
-        }
-        let mut step_evs = p2_evs
-        let mut retries = 0
-        while retries <= 2 {
-          let res = p2.rt.frame_with_host_ext(
-            step_evs,
-            @macos_host.host_now_ns(),
-            shaper,
-            icon_port,
-            p2.host_adapter,
-            clip_adapter,
-            fn(base, sidecar) { p2.win.submit_packet_ext(base, sidecar) },
-          )
-          step_evs = []
-          match res {
-            Some(Accepted) => break
-            Some(NeedFull) | Some(NeedReshape) | Some(NeedIconRefresh) =>
-              if retries < 2 {
-                retries = retries + 1
-                continue
-              } else {
-                break
-              }
-            _ => break
-          }
-        }
-      }
-    }
-  }
-
-  // Ingest one ordered DispatchBatch strictly in arrival order (zero rendering inside!).
-  // When `defer_window_ops` is true (live-resize trampoline), Inspector/Peer2 open/close is deferred
-  // to the outer loop so no window is ever created or destroyed while g_nb_in_live_resize_tick == YES.
-  let process_batch_events = fn(
-    batch : @element.DispatchBatch,
-    defer_window_ops : Bool,
-  ) -> (Bool, Bool, Bool) {
-    let now_ns = @macos_host.host_now_ns()
-    let mut main_had_input = false
-    let mut peer2_had_input = false
-    let mut insp_had_input = false
-    for item in batch.items {
-      match item {
-        Command(AppQuitRequested(tok)) => {
-          pending_quit_token = tok
-          quit_requested = true
-        }
-        Command(MenuCommand(cw_id, _rev, item_id)) =>
-          if item_id == wb_menu_cmd_toggle_peer2 {
-            deferred_toggle_peer2 = !deferred_toggle_peer2
-            main_had_input = true
-          } else if peer2 is Some(p2) && cw_id == p2.win_id {
-            peer2_had_input = true
-            if item_id == wb_menu_cmd_close_win {
-              deferred_close_peer2 = true
-            } else if item_id == wb_menu_cmd_undo {
-              if wb_is_editor_focused(p2.rt) {
-                p2.rt.dispatch_msg(RunCommand(wb_cmd_undo))
-              }
-            } else if item_id == wb_menu_cmd_redo {
-              if wb_is_editor_focused(p2.rt) {
-                p2.rt.dispatch_msg(RunCommand(wb_cmd_redo))
-              }
-            } else if item_id == wb_menu_cmd_cut {
-              let _ = p2.rt.apply_standard_edit(
-                Cut,
-                p2.host_adapter,
-                clip_adapter,
-              )
-            } else if item_id == wb_menu_cmd_copy {
-              let _ = p2.rt.apply_standard_edit(
-                Copy,
-                p2.host_adapter,
-                clip_adapter,
-              )
-            } else if item_id == wb_menu_cmd_paste {
-              let _ = p2.rt.apply_standard_edit(
-                Paste,
-                p2.host_adapter,
-                clip_adapter,
-              )
-            } else if item_id == wb_menu_cmd_select_all {
-              let _ = p2.rt.apply_standard_edit(
-                SelectAll,
-                p2.host_adapter,
-                clip_adapter,
-              )
-            } else if item_id >= 100U && item_id < 200U {
-              p2.rt.dispatch_msg(RunCommand(item_id))
-            }
-          } else if cw_id == main_win_id || cw_id == 0U {
-            main_had_input = true
-            if item_id == wb_menu_cmd_close_win {
-              rt.dispatch_msg(Quit)
-            } else if item_id == wb_menu_cmd_open_file {
-              deferred_dialog_kind = Some(OpenOne)
-            } else if item_id == wb_menu_cmd_save_file {
-              deferred_dialog_kind = Some(Save)
-            } else if item_id == wb_menu_cmd_undo {
-              if wb_is_editor_focused(rt) {
-                rt.dispatch_msg(RunCommand(wb_cmd_undo))
-              }
-            } else if item_id == wb_menu_cmd_redo {
-              if wb_is_editor_focused(rt) {
-                rt.dispatch_msg(RunCommand(wb_cmd_redo))
-              }
-            } else if item_id == wb_menu_cmd_cut {
-              let _ = rt.apply_standard_edit(Cut, host_adapter, clip_adapter)
-            } else if item_id == wb_menu_cmd_copy {
-              let _ = rt.apply_standard_edit(Copy, host_adapter, clip_adapter)
-            } else if item_id == wb_menu_cmd_paste {
-              let _ = rt.apply_standard_edit(Paste, host_adapter, clip_adapter)
-            } else if item_id == wb_menu_cmd_select_all {
-              let _ = rt.apply_standard_edit(
-                SelectAll,
-                host_adapter,
-                clip_adapter,
-              )
-            } else if item_id >= 100U && item_id < 200U {
-              rt.dispatch_msg(RunCommand(item_id))
-            }
-          }
-        Command(DialogCompleted(req_id, res)) => {
-          main_had_input = true
-          let desc = match res {
-            Selected(paths) =>
-              "dialog#\{req_id} selected (\{paths.length()}): " +
-              (if paths.is_empty() { "" } else { paths[0] })
-            Cancelled => "dialog#\{req_id} cancelled"
-            Failed(msg) => "dialog#\{req_id} failed: \{msg}"
-          }
-          rt.dispatch_msg(DialogStatusUpdated(desc))
-        }
-        Command(_) => ()
-        AxAction(wid, ax_act) =>
-          if wid == main_win_id {
-            if rt.apply_ax_action_with_host(ax_act, host_adapter) {
-              main_had_input = true
-            }
-          } else if peer2 is Some(p2) && wid == p2.win_id {
-            if p2.rt.apply_ax_action_with_host(ax_act, p2.host_adapter) {
-              peer2_had_input = true
-            }
-          } else {
-            match inspector {
-              Some(insp) if wid == insp.win_id =>
-                if insp.rt.apply_ax_action_with_host(
-                    ax_act,
-                    @element.NoopHostOutbound::new(),
-                  ) {
-                  insp_had_input = true
-                }
-              _ => ()
-            }
-          }
-        Events(wid, evs) => {
-          let filtered : Array[@engine.HostEvent] = []
-          for ev in evs {
-            if is_inspector_toggle_key(ev) {
-              deferred_toggle_inspector = !deferred_toggle_inspector
-              continue
-            }
-            if is_peer2_toggle_key(ev) {
-              deferred_toggle_peer2 = !deferred_toggle_peer2
-              continue
-            }
-            let ev_wid = if wid != 0U { wid } else { wb_event_window_id(ev) }
-            if ev_wid == main_win_id {
-              filtered.push(ev)
-            } else if peer2 is Some(p2) && ev_wid == p2.win_id {
-              if ev is Signal(_, _, CloseRequested) {
-                deferred_close_peer2 = true
-              } else {
-                filtered.push(ev)
-              }
-            } else {
-              match inspector {
-                Some(insp) if ev_wid == insp.win_id =>
-                  if ev is Signal(_, _, CloseRequested) {
-                    deferred_close_inspector = true
-                  } else {
-                    filtered.push(ev)
-                  }
-                _ => ()
-              }
-            }
-          }
-          if !filtered.is_empty() {
-            let target_wid = if wid != 0U {
-              wid
-            } else {
-              wb_event_window_id(filtered[0])
-            }
-            if target_wid == main_win_id {
-              main_had_input = true
-              rt.process_events_with_host(
-                filtered, now_ns, shaper, host_adapter, clip_adapter,
-              )
-            } else if peer2 is Some(p2) && target_wid == p2.win_id {
-              peer2_had_input = true
-              p2.rt.process_events_with_host(
-                filtered,
-                now_ns,
-                shaper,
-                p2.host_adapter,
-                clip_adapter,
-              )
-            } else {
-              match inspector {
-                Some(insp) if target_wid == insp.win_id => {
-                  insp_had_input = true
-                  insp.rt.process_events_with_host(
-                    filtered,
-                    now_ns,
-                    insp.shaper,
-                    insp_noop_host,
-                    insp_noop_clip,
-                  )
-                }
-                _ => ()
-              }
-            }
-          }
-        }
-      }
-    }
-    if batch.max_barrier_serial != 0UL {
-      app.ack_barrier(batch.max_barrier_serial)
-    }
-    if !defer_window_ops && deferred_close_inspector {
-      deferred_close_inspector = false
-      close_inspector()
-    }
-    if !defer_window_ops && deferred_close_peer2 {
-      deferred_close_peer2 = false
-      close_peer2()
-    }
-    (main_had_input, peer2_had_input, insp_had_input)
-  }
-
-  let on_live_resize = fn() -> Unit {
-    try {
-      while true {
-        let batch = app.poll_dispatch(wait_ms=0)
-        let empty = batch.items.is_empty()
-        let _ = process_batch_events(batch, true)
-        if empty {
-          break
-        }
-      }
-      // Always attempt one resize frame even on an empty ledger so an 8ms Retry timer tick
-      // re-presents the pending frame instead of clearing liveResizeDirty!
-      if !quit_requested && !rt.state().should_close {
-        let sp = @macos_host.MacosSurfacePort::new(app)
-        let _ = rt.poll_surfaces(sp)
-        render_step([])
-        if peer2 is Some(p2) {
-          let _ = p2.rt.poll_surfaces(sp)
-          render_peer2_step([])
-        }
-      }
-    } catch {
-      err => println("workbench live resize error: \{@debug.to_string(err)}")
-    }
-  }
-
-  let mut main_pending_render = false
-  let mut peer2_pending_render = false
-  let mut insp_pending_render = false
-  let surface_port = @macos_host.MacosSurfacePort::new(app)
-  let mut demo_surf_shared = @engine.SurfaceRef::invalid()
-  let mut demo_surf_priv = @engine.SurfaceRef::invalid()
-  let mut demo_surf_inited = false
-  let mut demo_surf_w : Int32 = 320
-  let mut demo_surf_h : Int32 = 180
-  let mut demo_surf_buf : FixedArray[Byte] = FixedArray::make(
-    320 * 180 * 4,
-    b'\x00',
-  )
-  let mut demo_surf_tick : Int32 = 0
-  let mut demo_surf_next_ns : UInt64 = 0UL
-  let mut last_surf_resize_gen : Int32 = 0
-  let mut last_surf_destroy_gen : Int32 = 0
-  let mut last_surf_recreate_gen : Int32 = 0
-  let main_ax = @macos_host.WindowAxSync::new()
-  let sync_ax_for_all = fn(now_ns : UInt64) -> Unit {
-    if main_ax.sync(win, rt, now_ns) {
-      main_pending_render = true
-    }
-    match peer2 {
-      Some(p2) =>
-        if p2.ax_sync.sync(p2.win, p2.rt, now_ns) {
-          peer2_pending_render = true
-        }
-      None => ()
-    }
-    match inspector {
-      Some(insp) =>
-        if insp.ax_sync.sync(insp.win, insp.rt, now_ns) {
-          insp_pending_render = true
-        }
-      None => ()
-    }
-  }
-  let ensure_demo_surfaces = fn(force_recreate : Bool) -> Unit {
-    if !force_recreate && demo_surf_inited {
-      return
-    }
-    if demo_surf_shared.is_valid() {
-      surface_port.release(demo_surf_shared)
-    }
-    if demo_surf_priv.is_valid() {
-      surface_port.release(demo_surf_priv)
-    }
-    let st = rt.state()
-    demo_surf_w = st.surface_shared_w_px
-    demo_surf_h = st.surface_shared_h_px
-    if demo_surf_buf.length() < demo_surf_w * demo_surf_h * 4 {
-      demo_surf_buf = FixedArray::make(demo_surf_w * demo_surf_h * 4, b'\x00')
-    }
-    demo_surf_shared = surface_port.create(
-      demo_surf_w,
-      demo_surf_h,
-      storage=Shared,
-    )
-    demo_surf_priv = surface_port.create(240, 120, storage=Private)
-    demo_surf_inited = true
-    wb_render_surface_plasma_bgra(
-      demo_surf_buf, demo_surf_w, demo_surf_h, demo_surf_tick,
-    )
-    let _ = surface_port.upload_bgra8(
-      demo_surf_shared,
-      demo_surf_buf,
-      demo_surf_w,
-      demo_surf_h,
-      demo_surf_w * 4,
-    )
-    let _ = surface_port.gpu_fill_rgba(
-      demo_surf_priv,
-      wb_cycle_priv_color(demo_surf_tick),
-    )
-    rt.dispatch_msg(SetSurfaceRefs(demo_surf_shared, demo_surf_priv))
-    if peer2 is Some(p2) {
-      p2.rt.dispatch_msg(SetSurfaceRefs(demo_surf_shared, demo_surf_priv))
-      peer2_pending_render = true
-    }
-    main_pending_render = true
-  }
-  let open_peer2 = fn() -> Unit raise {
-    if peer2 is Some(_) {
-      return
-    }
-    ensure_demo_surfaces(false)
-    let p2win = @macos_host.NativeWindow::open(app, {
-      title_utf8: b"NativeBit Peer 2 · VarVL + SurfaceQuad",
-      width_pt: 860,
-      height_pt: 560,
-      role: Peer,
-      domain_policy: MainShared,
-      owner_window_id: 0U,
-    })
-    p2win.show()
-    let (w2_px0, h2_px0, sc2_0) = p2win.metrics()
-    let sc2 : Float = if sc2_0 > 0.0 { sc2_0 } else { 1.0 }
-    let w2_px = if w2_px0 > 0 { w2_px0 } else { 860 }
-    let h2_px = if h2_px0 > 0 { h2_px0 } else { 560 }
-    let p2_rt = @element.Runtime::new(
-      workbench_app(),
-      {
-        ..WorkbenchState::initial(w_px=w2_px, h_px=h2_px, scale=sc2),
-        dark: rt.state().dark,
-        var_vl_mode: true,
-        surface_demo_mode: true,
-        surface_shared_ref: demo_surf_shared,
-        surface_priv_ref: demo_surf_priv,
-      },
-      Float::from_int(w2_px) / sc2,
-      Float::from_int(h2_px) / sc2,
-      sc2,
-      clear_color=rt.state().theme().bg_surface,
-    )
-    p2_rt.set_host_caps(app.caps())
-    p2_rt.set_double_click_interval_ns(@macos_host.double_click_interval_ns())
-    peer2 = Some({
-      win: p2win,
-      win_id: p2win.window_id(),
-      rt: p2_rt,
-      host_adapter: { win: p2win, model_syncs: 0, geom_syncs: 0, discards: 0, },
-      ax_sync: @macos_host.WindowAxSync::new(),
-    })
-  }
-  let poll_all_surfaces = fn() -> Unit {
-    if rt.poll_surfaces(surface_port) {
-      main_pending_render = true
-    }
-    match peer2 {
-      Some(p2) =>
-        if p2.rt.poll_surfaces(surface_port) {
-          peer2_pending_render = true
-        }
-      None => ()
-    }
-    match inspector {
-      Some(insp) =>
-        if insp.rt.poll_surfaces(surface_port) {
-          insp_pending_render = true
-        }
-      None => ()
-    }
-  }
-  render_step([])
-  while !quit_requested && !rt.state().should_close {
-    poll_all_surfaces()
-    let now_pre = @macos_host.host_now_ns()
-    sync_ax_for_all(now_pre)
-    let main_fps = win.max_fps()
-    let main_frame_ns : UInt64 = 1_000_000_000UL /
-      (if main_fps > 0 { main_fps } else { 60 }).to_uint64()
-    let main_tick = main_pending_render || rt.needs_tick()
-    win.set_frame_demand(main_tick)
-
-    let mut min_wait_ms : Int32 = -1
-    if main_tick {
-      let rem_ms = if now_pre >= main_next_due_ns {
-        ((main_frame_ns + 999_999UL) / 1_000_000UL)
-        .to_int()
-        .clamp(min=4, max=33)
-      } else {
-        ((main_next_due_ns - now_pre + 999_999UL) / 1_000_000UL)
-        .to_int()
-        .clamp(min=1, max=33)
-      }
-      min_wait_ms = rem_ms
-    } else if (
-        rt.state().streams_on ||
-        (rt.state().surface_demo_mode && rt.state().surface_demo_playing)
-      ) &&
-      !rt.is_occluded() {
-      min_wait_ms = 16
-    }
-    // P3.5: bounded wake for trailing-edge AX push, failure backoff, or 30s inactivity check.
-    min_wait_ms = main_ax.next_wait_ms(now_pre, min_wait_ms)
-
-    match peer2 {
-      Some(p2) => {
-        let p2_tick = peer2_pending_render || p2.rt.needs_tick()
-        p2.win.set_frame_demand(p2_tick)
-        if p2_tick {
-          let p2fps = p2.win.max_fps()
-          let p2frame_ns : UInt64 = 1_000_000_000UL /
-            (if p2fps > 0 { p2fps } else { 60 }).to_uint64()
-          let p2rem = if now_pre >= peer2_next_due_ns {
-            ((p2frame_ns + 999_999UL) / 1_000_000UL)
-            .to_int()
-            .clamp(min=4, max=33)
-          } else {
-            ((peer2_next_due_ns - now_pre + 999_999UL) / 1_000_000UL)
-            .to_int()
-            .clamp(min=1, max=33)
-          }
-          if min_wait_ms < 0 || p2rem < min_wait_ms {
-            min_wait_ms = p2rem
-          }
-        } else if p2.rt.state().surface_demo_playing && !p2.rt.is_occluded() {
-          if min_wait_ms < 0 || 16 < min_wait_ms {
-            min_wait_ms = 16
-          }
-        }
-        min_wait_ms = p2.ax_sync.next_wait_ms(now_pre, min_wait_ms)
-      }
-      None => ()
-    }
-
-    match inspector {
-      Some(insp) => {
-        let insp_tick = insp_pending_render || insp.rt.needs_tick()
-        insp.win.set_frame_demand(insp_tick)
-        if insp_tick {
-          let ifps = insp.win.max_fps()
-          let iframe_ns : UInt64 = 1_000_000_000UL /
-            (if ifps > 0 { ifps } else { 60 }).to_uint64()
-          let irem = if now_pre >= insp_next_due_ns {
-            ((iframe_ns + 999_999UL) / 1_000_000UL)
-            .to_int()
-            .clamp(min=4, max=33)
-          } else {
-            ((insp_next_due_ns - now_pre + 999_999UL) / 1_000_000UL)
-            .to_int()
-            .clamp(min=1, max=33)
-          }
-          if min_wait_ms < 0 || irem < min_wait_ms {
-            min_wait_ms = irem
-          }
-        }
-        if insp.pending_snap_push && !insp.rt.is_occluded() {
-          let rem_ms = if now_pre >= insp.next_push_due_ns {
-            1
-          } else {
-            ((insp.next_push_due_ns - now_pre + 999_999UL) / 1_000_000UL)
-            .to_int()
-            .clamp(min=1, max=100)
-          }
-          if min_wait_ms < 0 || rem_ms < min_wait_ms {
-            min_wait_ms = rem_ms
-          }
-        }
-        min_wait_ms = insp.ax_sync.next_wait_ms(now_pre, min_wait_ms)
-      }
-      None => ()
-    }
-
-    let batch = app.poll_dispatch(wait_ms=min_wait_ms, on_live_resize~)
-    let (main_had_input, peer2_had_input, insp_had_input) = process_batch_events(
-      batch, false,
-    )
-    if main_had_input {
-      main_pending_render = true
-    }
-    if peer2_had_input {
-      peer2_pending_render = true
-    }
-    if insp_had_input {
-      insp_pending_render = true
-    }
-    if deferred_toggle_peer2 {
-      deferred_toggle_peer2 = false
-      if peer2 is Some(_) {
-        close_peer2()
-        peer2_pending_render = false
-      } else {
-        open_peer2()
-        peer2_last_display_tick = 0UL
-        peer2_next_due_ns = 0UL
-        peer2_pending_render = true
-      }
-    }
-    if deferred_toggle_inspector {
-      deferred_toggle_inspector = false
-      if inspector is Some(_) {
-        close_inspector()
-        insp_pending_render = false
-      } else {
-        open_inspector()
-        insp_last_display_tick = 0UL
-        insp_next_due_ns = 0UL
-        insp_pending_render = true
-      }
-    }
-    if quit_requested || rt.state().should_close {
-      break
-    }
-    // Outer safe-point P3.2 host operations (never inside liveResize trampoline or AppKit callback):
-    // 1. Keep native NSMenu bar checked/enabled states in sync via revision-deduped set_menu
-    //    (tracked independently of render_step's last_dark so liveResize toggles never go stale).
-    let cur_can_undo = wb_can_undo_focused(rt)
-    let cur_can_redo = wb_can_redo_focused(rt)
-    let cur_var_vl = rt.state().var_vl_mode
-    let cur_surface_demo = rt.state().surface_demo_mode
-    let cur_peer2_open = peer2 is Some(_)
-    if rt.state().dark != menu_synced_dark ||
-      cur_can_undo != menu_synced_undo ||
-      cur_can_redo != menu_synced_redo ||
-      cur_var_vl != menu_synced_var_vl ||
-      cur_surface_demo != menu_synced_surface_demo ||
-      cur_peer2_open != menu_synced_peer2_open {
-      menu_synced_dark = rt.state().dark
-      menu_synced_undo = cur_can_undo
-      menu_synced_redo = cur_can_redo
-      menu_synced_var_vl = cur_var_vl
-      menu_synced_surface_demo = cur_surface_demo
-      menu_synced_peer2_open = cur_peer2_open
-      menu_rev = menu_rev + 1UL
-      let _ = win.set_menu(
-        wb_native_menu_bar(
-          menu_rev,
-          menu_synced_dark,
-          can_undo=menu_synced_undo,
-          can_redo=menu_synced_redo,
-          var_vl_mode=menu_synced_var_vl,
-          surface_demo_mode=menu_synced_surface_demo,
-          peer2_open=menu_synced_peer2_open,
-        ),
-      )
-    }
-    // 1b. Live Metal SurfaceQuad demo lifecycle (active when either Peer 1 or Peer 2 shows surfaces).
-    let surface_active_any = rt.state().surface_demo_mode ||
-      (match peer2 {
-        Some(p2) => p2.rt.state().surface_demo_mode
-        None => false
-      })
-    if surface_active_any {
-      ensure_demo_surfaces(false)
-      let st_sf = rt.state()
-      if st_sf.surface_recreate_req_gen != last_surf_recreate_gen {
-        last_surf_recreate_gen = st_sf.surface_recreate_req_gen
-        ensure_demo_surfaces(true)
-      }
-      if st_sf.surface_destroy_req_gen != last_surf_destroy_gen {
-        last_surf_destroy_gen = st_sf.surface_destroy_req_gen
-        // Intentionally destroy native surfaces WITHOUT clearing WorkbenchState refs
-        // so Metal immediately demonstrates graceful placeholder fallback (Accepted, 0 crash).
-        if demo_surf_shared.is_valid() {
-          surface_port.release(demo_surf_shared)
-        }
-        if demo_surf_priv.is_valid() {
-          surface_port.release(demo_surf_priv)
-        }
-      }
-      if st_sf.surface_resize_req_gen != last_surf_resize_gen {
-        last_surf_resize_gen = st_sf.surface_resize_req_gen
-        demo_surf_w = st_sf.surface_shared_w_px
-        demo_surf_h = st_sf.surface_shared_h_px
-        if demo_surf_buf.length() < demo_surf_w * demo_surf_h * 4 {
-          demo_surf_buf = FixedArray::make(
-            demo_surf_w * demo_surf_h * 4,
-            b'\x00',
-          )
-        }
-        if surface_port.resize(demo_surf_shared, demo_surf_w, demo_surf_h) {
-          wb_render_surface_plasma_bgra(
-            demo_surf_buf, demo_surf_w, demo_surf_h, demo_surf_tick,
-          )
-          let _ = surface_port.upload_bgra8(
-            demo_surf_shared,
-            demo_surf_buf,
-            demo_surf_w,
-            demo_surf_h,
-            demo_surf_w * 4,
-          )
-        }
-      }
-      let now_sf = @macos_host.host_now_ns()
-      let peer2_playing = match peer2 {
-        Some(p2) => p2.rt.state().surface_demo_playing && !p2.rt.is_occluded()
-        None => false
-      }
-      if ((st_sf.surface_demo_playing && !rt.is_occluded()) || peer2_playing) &&
-        now_sf >= demo_surf_next_ns {
-        demo_surf_next_ns = now_sf + 16_000_000UL
-        demo_surf_tick = demo_surf_tick + 1
-        if surface_port.is_alive(demo_surf_shared) {
-          wb_render_surface_plasma_bgra(
-            demo_surf_buf, demo_surf_w, demo_surf_h, demo_surf_tick,
-          )
-          let _ = surface_port.upload_bgra8(
-            demo_surf_shared,
-            demo_surf_buf,
-            demo_surf_w,
-            demo_surf_h,
-            demo_surf_w * 4,
-          )
-        }
-        if surface_port.is_alive(demo_surf_priv) {
-          let _ = surface_port.gpu_fill_rgba(
-            demo_surf_priv,
-            wb_cycle_priv_color(demo_surf_tick),
-          )
-        }
-      }
-    }
-    // 2. Open deferred non-blocking NSOpenPanel / NSSavePanel sheet.
-    match deferred_dialog_kind {
-      Some(dkind) => {
-        deferred_dialog_kind = None
-        let dspec = match dkind {
-          Save =>
-            @element.FileDialogSpec::new(
-              title="Save NativeBit Note",
-              default_name="nativebit-note.txt",
-            )
-          _ =>
-            @element.FileDialogSpec::new(title="Open File in NativeBit", allowed_extensions=[
-              "mbt", "md", "txt",
-            ])
-        }
-        let _ = app.begin_file_dialog(win, dkind, dspec) catch { _ => 0UL }
-      }
-      None => ()
-    }
-    // 3. Present synchronous context menu AFTER cancelling active pointer capture in MoonBit first!
-    match rt.state().pending_ctx_menu {
-      Some((cx, cy, trigger_seq)) => {
-        rt.dispatch_msg(ClearContextMenuRequest)
-        let _ = rt.cancel_pointer_capture()
-        ctx_menu_rev = ctx_menu_rev + 1UL
-        let _ = win.popup_context_menu(
-          wb_context_menu_snapshot(ctx_menu_rev, rt.state().dark),
-          cx,
-          cy,
-          trigger_seq,
-        )
-        main_pending_render = true
-      }
-      None => ()
-    }
-
-    // Per-screen display pacing: input is dispatched & acked immediately above, while rendering
-    // coalesces strictly to each window's own per-screen vblank tick (or fallback deadline).
-    poll_all_surfaces()
-    let now_post = @macos_host.host_now_ns()
-    let main_cur_tick = win.display_tick_serial()
-    let main_vblank_due = if main_cur_tick > 0UL {
-      main_cur_tick != main_last_display_tick
-    } else {
-      now_post >= main_next_due_ns
-    }
-    let main_stream_due = rt.state().streams_on &&
-      !rt.is_occluded() &&
-      now_post >= main_next_due_ns
-    if main_stream_due {
-      main_pending_render = true
-    }
-    if (main_pending_render || rt.needs_tick()) && main_vblank_due {
-      if main_cur_tick > 0UL {
-        main_last_display_tick = main_cur_tick
-      }
-      main_next_due_ns = now_post + main_frame_ns
-      main_pending_render = false
-      render_step([])
-    }
-    sync_ax_for_all(@macos_host.host_now_ns())
-
-    if !rt.state().should_close {
-      match peer2 {
-        Some(p2) => {
-          let p2fps = p2.win.max_fps()
-          let p2frame_ns : UInt64 = 1_000_000_000UL /
-            (if p2fps > 0 { p2fps } else { 60 }).to_uint64()
-          let p2_cur_tick = p2.win.display_tick_serial()
-          let p2_vblank_due = if p2_cur_tick > 0UL {
-            p2_cur_tick != peer2_last_display_tick
-          } else {
-            now_post >= peer2_next_due_ns
-          }
-          if (peer2_pending_render || p2.rt.needs_tick()) && p2_vblank_due {
-            if p2_cur_tick > 0UL {
-              peer2_last_display_tick = p2_cur_tick
-            }
-            peer2_next_due_ns = now_post + p2frame_ns
-            peer2_pending_render = false
-            render_peer2_step([])
-          }
-          if p2.ax_sync.sync(p2.win, p2.rt, @macos_host.host_now_ns()) {
-            peer2_pending_render = true
-          }
-        }
-        None => ()
-      }
-      match inspector {
-        Some(insp) => {
-          let ifps = insp.win.max_fps()
-          let iframe_ns : UInt64 = 1_000_000_000UL /
-            (if ifps > 0 { ifps } else { 60 }).to_uint64()
-          let icur_tick = insp.win.display_tick_serial()
-          let ivblank_due = if icur_tick > 0UL {
-            icur_tick != insp_last_display_tick
-          } else {
-            now_post >= insp_next_due_ns
-          }
-          let snap_due = insp.pending_snap_push &&
-            now_post >= insp.next_push_due_ns
-          let tok_changed = insp.last_pushed_token !=
-            Some(rt.inspector_snapshot_token())
-          if snap_due || tok_changed {
-            insp_pending_render = true
-          }
-          if (insp_pending_render || insp.rt.needs_tick()) && ivblank_due {
-            if icur_tick > 0UL {
-              insp_last_display_tick = icur_tick
-            }
-            insp_next_due_ns = now_post + iframe_ns
-            insp_pending_render = false
-            render_inspector_step([])
-          }
-          if insp.ax_sync.sync(insp.win, insp.rt, @macos_host.host_now_ns()) {
-            insp_pending_render = true
-          }
-        }
-        None => ()
-      }
-    }
-  }
-
-  close_peer2()
-  close_inspector()
-  if demo_surf_shared.is_valid() {
-    surface_port.release(demo_surf_shared)
-  }
-  if demo_surf_priv.is_valid() {
-    surface_port.release(demo_surf_priv)
-  }
-  win.set_frame_demand(false)
-  rt.dispose(shaper, icon_port)
-  win.destroy()
-  if pending_quit_token != 0UL {
-    let _ = app.confirm_quit(pending_quit_token)
-  }
-  app.destroy()
+  live.finish()
 }
 
 ///|

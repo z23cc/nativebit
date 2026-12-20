@@ -1,46 +1,104 @@
 ///|
-priv struct P31NativeState {
-  title : String
+/// A one-window Signal app: a title and an SF Symbol on a dark root.
+priv struct P31Window {
+  driver : @signal.SceneDriver
+  ext : @signal.WorkbenchExt
+  title : @signal.Signal[String]
+  w : Float
+  h : Float
 }
 
 ///|
-priv enum P31NativeMsg {
-  Rename(String)
-}
-
-///|
-fn p31_native_app() -> @element.App[P31NativeState, P31NativeMsg] {
-  {
-    update: fn(_st, msg) {
-      match msg {
-        Rename(t) => { title: t, }
-      }
-    },
-    view: fn(st) {
-      @element.div()
-      .key_str("p31-root")
-      .w(Pct(100.0))
-      .h(Pct(100.0))
-      .padding(12.0)
-      .gap(8.0)
-      .bg(@nb.Color::rgb(20, 24, 34))
-      .child(
-        @element.text(
-          st.title,
-          size_pt=15.0,
-          color=@nb.Color::rgb(240, 244, 250),
-        ),
-      )
-      .child(
-        @element.icon(
-          @engine.IconSource::SfSymbol("gearshape.fill", 16.0, 0),
-          size_pt=16.0,
-          color=@nb.Color::rgb(120, 180, 255),
-        ),
-      )
-    },
-    on_host: fn(_) { None },
+fn p31_window(
+  title : String,
+  w : Float,
+  h : Float,
+  caps : UInt32,
+  icon_port : &@engine.IconPort,
+) -> P31Window raise {
+  let driver = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=w,
+    viewport_h=h,
+  )
+  let ext = @signal.WorkbenchExt::new(driver, host_caps=caps, icon_port~)
+  guard ext.install() else { fail("p31: extension refused") }
+  let scene = driver.scene()
+  guard driver.mount_root(@wb_app.wb_key("p31-root"), layout={
+      ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
+      pad_l: 12.0,
+      pad_r: 12.0,
+      pad_t: 12.0,
+      pad_b: 12.0,
+      gap: 8.0,
+    })
+    is Some(root) else {
+    fail("p31: no root")
   }
+  root.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(20, 24, 34), })
+  })
+  let sc = root.scope()
+  let t = sc.signal(title)
+  let text = @signal.NodeHandle::text(sc, scene, 0UL, title, style={
+    font_size_pt: 15.0,
+    color: @nb.Color::rgb(240, 244, 250),
+    wrap: false,
+  })
+  text.bind_text(() => t.get())
+  root.append(text) |> ignore
+  let icon = @signal.NodeHandle::box(
+    sc,
+    scene,
+    0UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(16.0)).with_h(Pt(16.0)),
+  )
+  ext.bind_icon(icon, () => {
+    Some((SfSymbol("gearshape.fill", 16.0, 0), @nb.Color::rgb(120, 180, 255)))
+  })
+  root.append(icon) |> ignore
+  { driver, ext, title: t, w, h, }
+}
+
+///|
+/// One frame drawn into `target`.
+fn[T : @engine.TextLayoutPort] P31Window::frame(
+  self : P31Window,
+  shaper : T,
+  target : @macos_host.OffscreenTarget,
+  now_ns : UInt64,
+) -> @engine.SubmitResult? {
+  self.driver.set_frame_time_ns(now_ns)
+  match
+    self.driver.begin_frame_ext(
+      self.w,
+      self.h,
+      1.0,
+      @nb.Color::rgb(20, 24, 34),
+      shaper,
+    ) {
+    Staged(_) => {
+      let r = match self.driver.staged_ext_packet() {
+        Some({ base, sidecar: Some(sc), .. }) =>
+          target.submit_packet_ext(base, sc)
+        Some({ base, sidecar: None, .. }) => target.submit_packet(base)
+        None => return None
+      }
+      self.driver.on_submit_result_ext(r)
+      Some(r)
+    }
+    _ => None
+  }
+}
+
+///|
+/// Releases the window's shaped text and icons.
+fn[T : @engine.TextLayoutPort] P31Window::dispose(
+  self : P31Window,
+  shaper : T,
+) -> Unit {
+  self.ext.release_icons()
+  self.driver.scene().release_all_shapes(shaper)
 }
 
 ///|
@@ -102,50 +160,18 @@ test "p31_native_dual_peer_shared_domain_and_isolated_panel_teardown" {
   let ic1 = @macos_host.MacosIconPort::for_window(app, w1)
   let ic2 = @macos_host.MacosIconPort::for_window(app, w2)
   let ic_p = @macos_host.MacosIconPort::for_window(app, panel)
-  let host = @element.NoopHostOutbound::new()
-  let clip = @element.NoopClipboard::new()
 
-  let rt1 = @element.Runtime::new(
-    p31_native_app(),
-    { title: "Window One", },
-    320.0,
-    220.0,
-    1.0,
-  )
-  let rt2 = @element.Runtime::new(
-    p31_native_app(),
-    { title: "Window Two", },
-    320.0,
-    220.0,
-    1.0,
-  )
-  let rt_p = @element.Runtime::new(
-    p31_native_app(),
-    { title: "Panel Iso", },
-    260.0,
-    200.0,
-    1.0,
-  )
-  rt1.set_host_caps(app.caps())
-  rt2.set_host_caps(app.caps())
-  rt_p.set_host_caps(app.caps())
+  let rt1 = p31_window("Window One", 320.0, 220.0, app.caps(), ic1)
+  let rt2 = p31_window("Window Two", 320.0, 220.0, app.caps(), ic2)
+  let rt_p = p31_window("Panel Iso", 260.0, 200.0, app.caps(), ic_p)
 
   let off1 = @macos_host.OffscreenTarget::new_for_window(w1, 320, 220)
   let off2 = @macos_host.OffscreenTarget::new_for_window(w2, 320, 220)
   let off_p = @macos_host.OffscreenTarget::new_for_window(panel, 260, 200)
 
-  let r1 = rt1.frame_with_host_ext([], 100UL, sh1, ic1, host, clip, fn(b, s) {
-    off1.submit_packet_ext(b, s)
-  })
-  let r2 = rt2.frame_with_host_ext([], 200UL, sh2, ic2, host, clip, fn(b, s) {
-    off2.submit_packet_ext(b, s)
-  })
-  let rp = rt_p.frame_with_host_ext([], 300UL, sh_p, ic_p, host, clip, fn(
-    b,
-    s,
-  ) {
-    off_p.submit_packet_ext(b, s)
-  })
+  let r1 = rt1.frame(sh1, off1, 100UL)
+  let r2 = rt2.frame(sh2, off2, 200UL)
+  let rp = rt_p.frame(sh_p, off_p, 300UL)
   assert_true(r1 is Some(Accepted))
   assert_true(r2 is Some(Accepted))
   assert_true(rp is Some(Accepted))
@@ -182,23 +208,21 @@ test "p31_native_dual_peer_shared_domain_and_isolated_panel_teardown" {
   app.ack_barrier(batch.max_barrier_serial)
 
   // Alternating teardown: dispose Peer 2 first -> Peer 1 keeps rendering cleanly, no epoch bump!
-  rt2.dispose(sh2, ic2)
+  rt2.dispose(sh2)
   off2.destroy()
   w2.destroy()
   assert_eq(app.font_epoch(), ep_font0)
   assert_eq(app.icon_epoch(), ep_icon0)
   assert_eq(app.icon_count(), 1)
-  rt1.dispatch_msg(Rename("Window One Alive"))
-  let r1b = rt1.frame_with_host_ext([], 400UL, sh1, ic1, host, clip, fn(b, s) {
-    off1.submit_packet_ext(b, s)
-  })
+  rt1.title.set("Window One Alive")
+  let r1b = rt1.frame(sh1, off1, 400UL)
   assert_true(r1b is Some(Accepted))
 
   // Dispose panel + Peer 1 -> shared mainDomain hits exact 0 shapes and 0 icons without epoch bump!
-  rt_p.dispose(sh_p, ic_p)
+  rt_p.dispose(sh_p)
   off_p.destroy()
   panel.destroy()
-  rt1.dispose(sh1, ic1)
+  rt1.dispose(sh1)
   off1.destroy()
   w1.destroy()
   assert_eq(app.shape_count(), 0)

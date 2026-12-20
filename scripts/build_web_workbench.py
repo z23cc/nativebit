@@ -29,7 +29,10 @@ def budget(files):
         raw += len(data)
         compressed += size
     print(f"{'total':66} {raw:9} {compressed:9}", flush=True)
-    if raw > 600_000 or compressed > 225_000:
+    # 2026-12-20, approved by the owner: the Signal-era baseline replaces the Elm one
+    # (600,000 raw / 225,000 gzip). Slimming the Signal framework Wasm is a separate
+    # follow-up after phase 4.
+    if raw > 760_000 or compressed > 280_000:
         raise SystemExit("Web workbench download budget exceeded")
 
 

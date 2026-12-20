@@ -235,10 +235,10 @@ fn record_frame(
 }
 
 ///|
-/// Runs the real `examples/workbench_app` (100k-row VirtualList) through `@element.Runtime`:
-/// first frame, `ToggleTheme` through `update`, second frame. Each NBFP v1 frame is decoded here
-/// for stats and handed to `nb_android_spike_host_submit`. Returns 0 when both frames were
-/// Accepted, 1 when frames were produced but not Accepted, and -1 on an encode/decode error.
+/// Runs the real `examples/workbench_app` (100k-row VirtualList) through its Signal
+/// `RuntimeHost`: first frame, the theme toggle as a command, second frame. Each NBFP v1 frame is
+/// decoded here for stats and handed to `nb_android_spike_host_submit`. Returns 0 when both frames
+/// were Accepted, 1 when frames were produced but not Accepted, and -1 on a load/decode error.
 #export_name("nb_android_spike_run_workbench")
 pub fn nb_android_spike_run_workbench(
   w_pt : Float,
@@ -251,29 +251,33 @@ pub fn nb_android_spike_run_workbench(
   }
   let shaper = @engine.DeterministicMetricsShaper::new()
   let icons = @engine.DeterministicIconPort::new()
-  let host = @element.RecordingHostOutbound::new()
-  let clip = @element.MemoryClipboard::new()
-  let rt = @element.Runtime::new(
-    @wb_app.workbench_app(),
-    @wb_app.WorkbenchState::initial(
-      w_px=(w_pt * scale).to_int(),
-      h_px=(h_pt * scale).to_int(),
-      scale~,
-    ),
-    w_pt,
-    h_pt,
-    scale,
-    clear_color=@base.Theme::dark().bg_surface,
-  )
   // The thin Vulkan renderer consumes NBFP v1 only, so no NBEX render capability is advertised.
-  rt.set_host_caps(@engine.host_cap_none)
-  rt.set_shell_caps(nb_host_shell_caps(0L))
-  rt.set_primary_mod(nb_host_primary_mod(0L))
-  stats[STAT_WB_EFFECTIVE_CAPS] = rt.effective_caps().reinterpret_as_int()
-  stats[STAT_WB_SHELL_CAPS] = rt.shell_caps().reinterpret_as_int()
-  stats[STAT_WB_PRIMARY_MOD] = rt.primary_mod().reinterpret_as_int()
+  // Signal keeps no runtime copy of the shell caps, so the spike reports the shell's value.
+  let primary_mod = nb_host_primary_mod(0L)
+  stats[STAT_WB_SHELL_CAPS] = nb_host_shell_caps(0L).reinterpret_as_int()
+  let wb = @wb_app.Workbench::load(
+    platform="android",
+    width=w_pt,
+    height=h_pt,
+    primary_mod~,
+    host_caps=@engine.host_cap_none,
+    icon_port=icons,
+  ) catch {
+    _ => return -1
+  }
+  let host = wb.host()
+  if host.state() is Loaded && host.mount() != 0 {
+    return -1
+  }
+  stats[STAT_WB_EFFECTIVE_CAPS] = wb.ext().effective_caps().reinterpret_as_int()
+  stats[STAT_WB_PRIMARY_MOD] = wb.primary_mod().reinterpret_as_int()
+  let d = host.driver()
   let mut decode_failed = false
-  let submit = fn(base : FixedArray[Byte], sidecar : FixedArray[Byte]) {
+  let submit = fn(bytes : FixedArray[Byte]) {
+    let (base, sidecar) = match d.staged_ext_packet() {
+      Some({ base, sidecar: Some(sidecar), .. }) => (base, sidecar)
+      _ => (bytes, [])
+    }
     let idx = stats[STAT_WB_FRAMES_SUBMITTED]
     stats[STAT_WB_FRAMES_SUBMITTED] = idx + 1
     record_frame(idx, base, sidecar) catch {
@@ -293,39 +297,35 @@ pub fn nb_android_spike_run_workbench(
     }
     result
   }
-  let status = try {
-    let first = rt.frame_with_host_ext(
-      [],
-      now_ns,
-      shaper,
-      icons,
-      host,
-      clip,
-      submit,
-    )
-    rt.dispatch_msg(@wb_app.WorkbenchMsg::ToggleTheme)
-    let second = rt.frame_with_host_ext(
-      [],
-      now_ns + 16_666_667UL,
-      shaper,
-      icons,
-      host,
-      clip,
-      submit,
-    )
-    stats[STAT_WB_LAST_RESULT] = submit_code(second)
-    if decode_failed {
-      -1
-    } else if first is Some(Accepted) && second is Some(Accepted) {
-      0
-    } else {
-      1
+  let frame = fn(t : UInt64) {
+    d.set_frame_time_ns(t)
+    match
+      host.flush_ext(
+        shaper,
+        submit~,
+        viewport_w=w_pt,
+        viewport_h=h_pt,
+        scale~,
+        clear_color=@nb.Color::rgb(15, 23, 42),
+      ) {
+      Frame(_, r) => r
+      Refused(_) => None
     }
-  } catch {
-    _ => -1
   }
-  stats[STAT_WB_DARK_AFTER] = if rt.state().dark { 1 } else { 0 }
-  stats[STAT_WB_TOTAL_ROWS] = rt.state().total_rows
-  rt.dispose(shaper, icons)
+  let first = frame(now_ns)
+  wb.run_command(@wb_app.wb_cmd_toggle_theme)
+  let second = frame(now_ns + 16_666_667UL)
+  stats[STAT_WB_LAST_RESULT] = submit_code(second)
+  let status = if decode_failed {
+    -1
+  } else if first is Some(Accepted) && second is Some(Accepted) {
+    0
+  } else {
+    1
+  }
+  stats[STAT_WB_DARK_AFTER] = if wb.dark() { 1 } else { 0 }
+  stats[STAT_WB_TOTAL_ROWS] = wb.total_rows()
+  d.scene().release_all_shapes(shaper)
+  wb.ext().release_icons()
   status
 }

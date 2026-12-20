@@ -198,6 +198,10 @@ REQUIRED = {
     "signal/app_input.mbt",
     "platform/web_signal/entry.mbt",
     "platform/web_signal/post.mbt",
+    "platform/web_signal/ext_entry.mbt",
+    *(f"signal_work/{name}" for name in ("moon.pkg", "frame_work.mbt", "streams.mbt",
+                                         "replace_stream.mbt", "append_stream.mbt")),
+    *(f"signal_replay/{name}" for name in ("moon.pkg", "replay.mbt", "ext.mbt", "window.mbt")),
     "templates/explorer/macos/moon.pkg.in",
     "templates/explorer/windows/moon.pkg.in",
     *(f"templates/explorer/desktop/{name}.in"

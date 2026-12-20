@@ -8,10 +8,6 @@ package "z23cc/nativebit/examples/workbench"
 // Types and methods
 type CliMode
 
-type WorkbenchHostAdapter
-
-type WorkbenchSystemClipboard
-
 // Type aliases
 
 // Traits

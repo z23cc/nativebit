@@ -1,8 +1,11 @@
 ///|
 using @wb_app {
+  wb_key,
+  wb_var_vl_key,
   wb_menu_anchor_key,
   wb_menu_root_id,
   wb_menu_nav_id,
+  wb_cmd_jump_mid,
   wb_parse_i32_simple,
   wb_bytes_eq,
 }
@@ -69,75 +72,51 @@ test "Phase 2 P2.4 workbench Metal offscreen render, safe drag_rects exclusion, 
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
   let target = @macos_host.OffscreenTarget::new(app, 2160, 1400)
-  let host = @element.RecordingHostOutbound::new()
-  let clip = @element.MemoryClipboard::new()
-  let rt = @element.Runtime::new(
-    workbench_app(),
-    WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
-    1080.0,
-    700.0,
-    2.0,
-    clear_color=@nb.Color::rgb(13, 17, 26),
-  )
-  assert_eq(
-    rt.frame_with_host([], 1000UL, shaper, host, clip, fn(pkt) {
-      target.submit_packet(pkt)
-    }),
-    Some(Accepted),
-  )
+  let wb = wbt_load()
+  assert_eq(wbt_gpu_frame(wb, shaper, target, 1000UL), Some(Accepted))
   target.save_png(b"/tmp/nativebit_workbench_test.png")
   let px = target.read_pixel(20, 20)
   assert_true(px.a() == 255)
   // P2.5 audit regression: zero Hard and zero Warn at standard 2160x1400@2 CoreText layout
-  let audit_initial = rt.audit_last_accepted()
+  let audit_initial = wb.audit_last_accepted()
   assert_eq(audit_initial.stale, false)
   assert_eq(audit_initial.hard_count(), 0)
   assert_eq(audit_initial.warn_count(), 0)
 
   // Verify safe drag_rects exclude traffic lights (>= safe_left=78), top 4pt edge, and right buttons
-  let rects = compute_safe_drag_rects(rt.scene(), rt.state())
+  let scene = wb.driver().scene()
+  let rects = wb.drag_rects()
   assert_eq(rects.length(), 1)
   let dr = rects[0]
   assert_true(dr.x >= 78.0)
   assert_true(dr.y >= 4.0)
   assert_true(dr.w > 100.0)
-  let actions_id = rt
-    .scene()
-    .find_by_key(@element.hash_key_str("wb-titlebar-actions"))
-  match rt.scene().abs_rect(actions_id) {
+  let actions_id = scene.find_by_key(wb_key("wb-titlebar-actions"))
+  match scene.abs_rect(actions_id) {
     Some(ar) => assert_true(dr.x + dr.w <= ar.x + 0.5)
     None => assert_true(false)
   }
   // Fullscreen / zero titlebar_h produces empty drag_rects
-  assert_eq(
-    compute_safe_drag_rects(rt.scene(), { ..rt.state(), titlebar_h: 0.0, }).length(),
-    0,
-  )
-  assert_eq(
-    compute_safe_drag_rects(rt.scene(), {
-      ..rt.state(),
-      unified_titlebar: false,
-    }).length(),
-    0,
-  )
+  wb.set_titlebar(0.0, 78.0)
+  let _ = wbt_gpu_frame(wb, shaper, target, 1500UL)
+  assert_eq(wb.drag_rects().length(), 0)
+  wb.set_titlebar(32.0, 78.0)
+  let _ = wbt_gpu_frame(wb, shaper, target, 1600UL)
+  assert_eq(wb.drag_rects().length(), 1)
+  let plain = wbt_load(unified_titlebar=false)
+  assert_true(wbt_frame(plain, shaper, 1000UL, scale=2.0) is Some(Accepted))
+  assert_eq(plain.drag_rects().length(), 0)
 
   // Dynamic resize (1080x700 -> 900x520) via ViewportChanged keeps VL height locked with zero uncovered rows
   let target2 = @macos_host.OffscreenTarget::new(app, 1800, 1040)
   assert_eq(
-    rt.frame_with_host(
-      [Signal(1U, 2000UL, ViewportChanged(1800, 1040, 2.0))],
-      2100UL,
-      shaper,
-      host,
-      clip,
-      fn(pkt) { target2.submit_packet(pkt) },
-    ),
+    wbt_gpu_frame(wb, shaper, target2, 2100UL, width=900.0, height=520.0),
     Some(Accepted),
   )
-  let vl_id = rt.scene().find_by_key(wb_vl_key)
-  assert_eq(rt.scene().virtual_list_needs_bucket(vl_id), None)
+  let vl_id = scene.find_by_key(wb_vl_key)
+  assert_eq(scene.virtual_list_needs_bucket(vl_id), None)
   // P2.5 audit regression: zero Hard and zero Warn after narrow resize (1800x1040@2)
-  let audit_resized = rt.audit_last_accepted()
+  let audit_resized = wb.audit_last_accepted()
   assert_eq(audit_resized.stale, false)
   assert_eq(audit_resized.hard_count(), 0)
   assert_eq(audit_resized.warn_count(), 0)
@@ -146,20 +125,17 @@ test "Phase 2 P2.4 workbench Metal offscreen render, safe drag_rects exclusion, 
   // (accounting for BOTH left_pad=10 and left_border=1) across odd & even scales/sizes!
   let check_vl_fit = fn(w_px : Int32, h_px : Int32, sc : Float) -> Unit raise {
     let sh_det = @engine.DeterministicMetricsShaper::new()
-    let rt_f = @element.Runtime::new(
-      workbench_app(),
-      WorkbenchState::initial(w_px~, h_px~, scale=sc),
-      Float::from_int(w_px) / sc,
-      Float::from_int(h_px) / sc,
-      sc,
-    )
+    let w = Float::from_int(w_px) / sc
+    let h = Float::from_int(h_px) / sc
+    let wb_f = wbt_load(width=w, height=h)
     assert_eq(
-      rt_f.frame_with_host([], 1000UL, sh_det, host, clip, fn(_) { Accepted }),
+      wbt_frame(wb_f, sh_det, 1000UL, width=w, height=h, scale=sc),
       Some(Accepted),
     )
-    let lp_id = rt_f.scene().find_by_key(@element.hash_key_str("wb-left-pane"))
-    let fvl_id = rt_f.scene().find_by_key(wb_vl_key)
-    match (rt_f.scene().abs_rect(lp_id), rt_f.scene().abs_rect(fvl_id)) {
+    let sc_f = wb_f.driver().scene()
+    let lp_id = sc_f.find_by_key(wb_key("wb-left-pane"))
+    let fvl_id = sc_f.find_by_key(wb_vl_key)
+    match (sc_f.abs_rect(lp_id), sc_f.abs_rect(fvl_id)) {
       (Some(lp), Some(vlr)) => {
         let lp_content_bottom = lp.y + lp.h - 11.0 // left_pad(10) + left_border(1)
         assert_true(vlr.y + vlr.h <= lp_content_bottom + 0.001)
@@ -171,6 +147,8 @@ test "Phase 2 P2.4 workbench Metal offscreen render, safe drag_rects exclusion, 
   check_vl_fit(1081, 701, 1.0)
   check_vl_fit(2161, 1399, 2.0)
 
+  scene.release_all_shapes(shaper)
+  plain.driver().scene().release_all_shapes(shaper)
   target2.destroy()
   target.destroy()
   app.destroy()
@@ -217,77 +195,36 @@ test "Phase 2 P2.9b workbench Metal render with open Command Palette & Nested Me
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
   let target = @macos_host.OffscreenTarget::new(app, 2160, 1400)
-  let host = @element.RecordingHostOutbound::new()
-  let clip = @element.MemoryClipboard::new()
-  let rt = @element.Runtime::new(
-    workbench_app(),
-    WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
-    1080.0,
-    700.0,
-    2.0,
-    clear_color=@nb.Color::rgb(13, 17, 26),
+  let wb = wbt_load()
+  let persist = @signal_persist.SignalPersist::new(
+    wb.ext(),
+    hooks=wb.persist_hooks(),
   )
-  rt.set_persist_hooks(workbench_persist_hooks())
-  let submit_gpu = fn(pkt : FixedArray[Byte]) -> @engine.SubmitResult {
-    let r = target.submit_packet(pkt)
-    if r is Accepted {
+  let d = wb.driver()
+  let scene = d.scene()
+  let gpu = (now : UInt64) => {
+    let r = wbt_gpu_frame(wb, shaper, target, now)
+    if r is Some(Accepted) {
       let _ = target.read_pixel(0, 0)
     }
     r
   }
-  assert_eq(
-    rt.frame_with_host([], 1000UL, shaper, host, clip, submit_gpu),
-    Some(Accepted),
-  )
+  assert_eq(gpu(1000UL), Some(Accepted))
 
   // 1. Open nested submenu via Cmd+M -> Down -> Right on real Metal/CoreText and verify audit #5 & viewport bounds
-  assert_eq(
-    rt.frame_with_host(
-      [
-        Key(
-          1U,
-          2000UL,
-          46U,
-          @engine.mod_meta,
-          Down,
-          false,
-          false,
-          0U,
-          0UL,
-          "m",
-          [],
-        ),
-      ],
-      2000UL,
-      shaper,
-      host,
-      clip,
-      submit_gpu,
-    ),
-    Some(Accepted),
-  )
-  assert_eq(rt.state().menu.levels.length(), 1)
-  assert_eq(
-    rt.frame_with_host(
-      [
-        Key(1U, 3000UL, 125U, 0U, Down, false, false, 0U, 0UL, "", []),
-        Key(1U, 3001UL, 124U, 0U, Down, false, false, 0U, 0UL, "", []),
-      ],
-      3001UL,
-      shaper,
-      host,
-      clip,
-      submit_gpu,
-    ),
-    Some(Accepted),
-  )
-  assert_eq(rt.state().menu.levels.length(), 2)
+  wbt_key(wb, 46U, mods=@engine.mod_meta, chars="m")
+  assert_eq(gpu(2000UL), Some(Accepted))
+  assert_eq(wb.menu_model().levels.length(), 1)
+  wbt_key(wb, 125U)
+  wbt_key(wb, 124U)
+  assert_eq(gpu(3001UL), Some(Accepted))
+  assert_eq(wb.menu_model().levels.length(), 2)
   // Native titlebar drag rects MUST be suppressed while menu is open (prevents hijacking OutsideClick)
-  assert_eq(compute_safe_drag_rects(rt.scene(), rt.state()).length(), 0)
+  assert_eq(wb.drag_rects().length(), 0)
   // Both menu panels must sit strictly inside viewport (0..1080, 0..700) — submenu flips left near right edge!
-  let root_menu_id = rt.scene().find_by_key(wb_menu_root_id)
-  let sub_menu_id = rt.scene().find_by_key(wb_menu_nav_id)
-  match (rt.scene().abs_rect(root_menu_id), rt.scene().abs_rect(sub_menu_id)) {
+  let root_menu_id = scene.find_by_key(wb_menu_root_id)
+  let sub_menu_id = scene.find_by_key(wb_menu_nav_id)
+  match (scene.abs_rect(root_menu_id), scene.abs_rect(sub_menu_id)) {
     (Some(rr), Some(sr)) => {
       assert_true(rr.x >= 0.0 && rr.x + rr.w <= 1080.0 + 0.5)
       assert_true(rr.y >= 0.0 && rr.y + rr.h <= 700.0 + 0.5)
@@ -296,172 +233,77 @@ test "Phase 2 P2.9b workbench Metal render with open Command Palette & Nested Me
     }
     _ => assert_true(false)
   }
-  let audit_menu = rt.audit_last_accepted()
+  let audit_menu = wb.audit_last_accepted()
   assert_eq(audit_menu.stale, false)
   assert_eq(audit_menu.hard_count(), 0)
 
   // 2. Open modal Command Palette via Cmd+K (closes menu), verify modal inert_floor > 0,
   //    continuous Chinese IME composition (0 discards during composition), and audit #5 Pass
-  assert_eq(
-    rt.frame_with_host(
-      [
-        Key(
-          1U,
-          4000UL,
-          40U,
-          @engine.mod_meta,
-          Down,
-          false,
-          false,
-          0U,
-          0UL,
-          "k",
-          [],
-        ),
-      ],
-      4000UL,
-      shaper,
-      host,
-      clip,
-      submit_gpu,
-    ),
-    Some(Accepted),
-  )
-  assert_true(rt.state().palette.open)
-  assert_false(rt.state().menu.is_open())
-  assert_true(rt.scene().inert_floor() > 0)
+  wbt_key(wb, 40U, mods=@engine.mod_meta, chars="k")
+  assert_eq(gpu(4000UL), Some(Accepted))
+  assert_true(wb.palette_open())
+  assert_false(wb.menu_open())
+  assert_true(scene.inert_floor() > 0)
   // Native titlebar drag rects MUST be suppressed while modal Command Palette is open
-  assert_eq(compute_safe_drag_rects(rt.scene(), rt.state()).length(), 0)
+  assert_eq(wb.drag_rects().length(), 0)
   // Modal trap MUST block main_root global shortcuts (Cmd+M must NOT open menu behind modal!)
-  let _ = rt.frame_with_host(
-    [
-      Key(1U, 4100UL, 46U, @engine.mod_meta, Down, false, false, 0U, 0UL, "m", []),
-    ],
-    4100UL,
-    shaper,
-    host,
-    clip,
-    submit_gpu,
-  )
-  assert_false(rt.state().menu.is_open())
+  wbt_key(wb, 46U, mods=@engine.mod_meta, chars="m")
+  let _ = gpu(4100UL)
+  assert_false(wb.menu_open())
   // Chinese IME composition inside palette must produce 0 discard_ime while composing
-  let discards_before_comp = host.discard_ime_count
-  let pal_sess = rt.ime_session_id()
-  assert_eq(
-    rt.frame_with_host(
-      [
-        Key(1U, 4200UL, 37U, 0U, Down, false, false, pal_sess, 1UL, "l", [
-          SetMarkedText(-1, 0, 0, 7, "liebiao", [
-            { start: 0U, len: 7U, style: 1U, },
-          ]),
-        ]),
-      ],
-      4200UL,
-      shaper,
-      host,
-      clip,
-      submit_gpu,
-    ),
-    Some(Accepted),
+  let _ = wbt_take_discards(wb)
+  let pal_sess = d.ime_session()
+  d.push_host_key(Window, 37U, 0U, session=pal_sess, seq=1UL, chars="l", interps=[
+    SetMarkedText(-1, 0, 0, 7, "liebiao", [{ start: 0U, len: 7U, style: 1U, }]),
+  ])
+  assert_eq(gpu(4200UL), Some(Accepted))
+  assert_eq(wbt_take_discards(wb), 0)
+  assert_eq(wb.palette_model().query, "")
+  d.push_host_key(
+    Window,
+    @engine.key_code_synthetic_ime,
+    0U,
+    repeat=true,
+    ime=true,
+    session=pal_sess,
+    seq=2UL,
+    interps=[InsertText(-1, 0, "列表")],
   )
-  assert_eq(host.discard_ime_count, discards_before_comp)
-  assert_eq(rt.state().palette.query.committed_text(), "")
-  assert_eq(
-    rt.frame_with_host(
-      [
-        Key(
-          1U,
-          4300UL,
-          @engine.key_code_synthetic_ime,
-          0U,
-          Down,
-          true,
-          true,
-          pal_sess,
-          2UL,
-          "",
-          [InsertText(-1, 0, "列表")],
-        ),
-      ],
-      4300UL,
-      shaper,
-      host,
-      clip,
-      submit_gpu,
-    ),
-    Some(Accepted),
-  )
-  assert_eq(host.discard_ime_count, discards_before_comp)
-  assert_eq(rt.state().palette.query.committed_text(), "列表")
-  let audit_pal = rt.audit_last_accepted()
+  assert_eq(gpu(4300UL), Some(Accepted))
+  assert_eq(wbt_take_discards(wb), 0)
+  assert_eq(wb.palette_model().query, "列表")
+  let audit_pal = wb.audit_last_accepted()
   assert_eq(audit_pal.stale, false)
   assert_eq(audit_pal.overlay_status, Pass)
   assert_eq(audit_pal.hard_count(), 0)
 
   // Close Command Palette via Esc
-  assert_eq(
-    rt.frame_with_host(
-      [Key(1U, 5000UL, 53U, 0U, Down, false, false, 0U, 0UL, "", [])],
-      5000UL,
-      shaper,
-      host,
-      clip,
-      submit_gpu,
-    ),
-    Some(Accepted),
-  )
-  assert_false(rt.state().palette.open)
+  wbt_key(wb, 53U)
+  assert_eq(gpu(5000UL), Some(Accepted))
+  assert_false(wb.palette_open())
   // Closing all overlays restores safe drag rects
-  assert_eq(compute_safe_drag_rects(rt.scene(), rt.state()).length(), 1)
+  assert_eq(wb.drag_rects().length(), 1)
   // Verify roving toolbar actually moves focus to wb-btn-palette on Right arrow
-  assert_eq(
-    rt.frame_with_host(
-      [Key(1U, 5100UL, 48U, 0U, Down, false, false, 0U, 0UL, "", [])],
-      5100UL,
-      shaper,
-      host,
-      clip,
-      submit_gpu,
-    ),
-    Some(Accepted),
-  )
-  assert_eq(rt.scene().focused_id(), rt.scene().find_by_key(wb_menu_anchor_key))
-  assert_eq(
-    rt.frame_with_host(
-      [Key(1U, 5200UL, 124U, 0U, Down, false, false, 0U, 0UL, "", [])],
-      5200UL,
-      shaper,
-      host,
-      clip,
-      submit_gpu,
-    ),
-    Some(Accepted),
-  )
-  assert_eq(
-    rt.scene().focused_id(),
-    rt.scene().find_by_key(@element.hash_key_str("wb-btn-palette")),
-  )
+  wbt_key(wb, 48U)
+  assert_eq(gpu(5100UL), Some(Accepted))
+  assert_eq(scene.focused_id(), scene.find_by_key(wb_menu_anchor_key))
+  wbt_key(wb, 124U)
+  assert_eq(gpu(5200UL), Some(Accepted))
+  assert_eq(scene.focused_id(), scene.find_by_key(wb_key("wb-btn-palette")))
 
   // 3. 100 consecutive Theme hot-swaps: 0 layout_runs delta and 0 StyleTable live_count growth
-  let (_, layout_before, _) = rt.stats()
-  let style_before = rt.scene().style_table_live_count()
+  let layout_before = d.layout_runs()
+  let style_before = scene.style_table_live_count()
   for i = 0; i < 100; i = i + 1 {
     let want_dark = i % 2 == 1
+    d.push_appearance(want_dark)
     assert_eq(
-      rt.frame_with_host(
-        [Signal(1U, 6000UL + i.to_uint64(), AppearanceChanged(want_dark))],
-        6000UL + i.to_uint64(),
-        shaper,
-        host,
-        clip,
-        fn(_) { Accepted },
-      ),
+      wbt_frame(wb, shaper, 6000UL + i.to_uint64(), scale=2.0),
       Some(Accepted),
     )
   }
-  let (_, layout_after, _) = rt.stats()
-  assert_eq(layout_after - layout_before, 0)
-  assert_eq(rt.scene().style_table_live_count(), style_before)
+  assert_eq(d.layout_runs() - layout_before, 0)
+  assert_eq(scene.style_table_live_count(), style_before)
 
   // 4. PersistSlice export & restore preserves Light theme, active_row, focused_key, and 100k VL anchor,
   //    and rejects overflowing Int32 payloads cleanly without wrapping.
@@ -469,54 +311,42 @@ test "Phase 2 P2.9b workbench Metal render with open Command Palette & Nested Me
   assert_eq(wb_parse_i32_simple("-2147483649"), None)
   assert_eq(wb_parse_i32_simple("2147483647"), Some(2147483647))
   assert_eq(wb_parse_i32_simple("-2147483648"), Some(-2147483648))
-  rt.dispatch_msg(SetDark(false))
-  rt.dispatch_msg(JumpToRow(50_000))
-  rt.request_scroll(wb_vl_key, 0.0, 1_000_000.5)
-  assert_eq(
-    rt.frame_with_host([], 7000UL, shaper, host, clip, submit_gpu),
-    Some(Accepted),
-  )
-  let bundle = rt.export_persist_slice()
+  d.push_appearance(false)
+  wb.run_command(wb_cmd_jump_mid)
+  wb.work().scroll_to(d.root_scope(), wb_vl_key, 1_000_000.5, _ => ()) |> ignore
+  assert_eq(gpu(7000UL), Some(Accepted))
+  assert_false(wb.dark())
+  let bundle = persist.export_bundle()
 
-  let rt2 = @element.Runtime::new(
-    workbench_app(),
-    WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
-    1080.0,
-    700.0,
-    2.0,
-    clear_color=@base.Theme::dark().bg_surface,
+  let wb2 = wbt_load()
+  let persist2 = @signal_persist.SignalPersist::new(
+    wb2.ext(),
+    hooks=wb2.persist_hooks(),
   )
-  rt2.set_persist_hooks(workbench_persist_hooks())
-  assert_eq(
-    rt2.frame_with_host([], 1000UL, shaper, host, clip, submit_gpu),
-    Some(Accepted),
-  )
+  assert_eq(wbt_gpu_frame(wb2, shaper, target, 1000UL), Some(Accepted))
   // Overflow payload MUST be rejected (app_restored == false)
-  let bad_rep = rt2.restore_persist_slice(
+  let bad_rep = persist2.restore(
     "NBPS 1 1 1 0000000000000000 0\nA 0;4294967296;4294967297",
   )
   assert_false(bad_rep.app_restored)
-  assert_eq(rt2.state().dark, true)
-  assert_eq(rt2.state().vl.active, 0)
+  assert_eq(wb2.dark(), true)
+  assert_eq(wb2.vl_active(), 0)
 
-  let rep = rt2.restore_persist_slice(bundle)
+  let rep = persist2.restore(bundle)
   assert_false(rep.version_mismatch)
   assert_true(rep.app_restored)
-  assert_eq(rt2.state().dark, false)
-  assert_eq(rt2.state().vl.active, 50_000)
-  assert_eq(
-    rt2.frame_with_host([], 2000UL, shaper, host, clip, submit_gpu),
-    Some(Accepted),
-  )
-  let rep_after = rt2.last_restore_report().unwrap()
+  assert_eq(wb2.dark(), false)
+  assert_eq(wb2.vl_active(), 50_000)
+  assert_eq(wbt_gpu_frame(wb2, shaper, target, 2000UL), Some(Accepted))
+  let rep_after = persist2.last_restore_report().unwrap()
   assert_true(rep_after.focus_restored)
-  assert_eq(
-    rt2.scene().focused_id(),
-    rt2.scene().find_by_key(@element.hash_key_str("wb-btn-palette")),
-  )
-  let vl2_id = rt2.scene().find_by_key(wb_vl_key)
-  assert_eq(rt2.scene().scroll_offset_d(vl2_id), Some((0.0, 1_000_000.5)))
+  let scene2 = wb2.driver().scene()
+  assert_eq(scene2.focused_id(), scene2.find_by_key(wb_key("wb-btn-palette")))
+  let vl2_id = scene2.find_by_key(wb_vl_key)
+  assert_eq(scene2.scroll_offset_d(vl2_id), Some((0.0, 1_000_000.5)))
 
+  scene.release_all_shapes(shaper)
+  scene2.release_all_shapes(shaper)
   target.destroy()
   app.destroy()
 }
@@ -532,55 +362,26 @@ test "Phase 2 P2.11 workbench Metal zero-interference Inspector panel and isolat
   // Assert main's base_v1, NBEX sidecar, AND full offscreen RGBA pixels are 100% byte-identical!
   let run_session = fn(
     with_inspector : Bool,
-  ) -> (FixedArray[Byte], FixedArray[Byte], FixedArray[Byte]) raise {
+  ) -> (FixedArray[Byte], FixedArray[Byte]?, FixedArray[Byte]) raise {
     let app = @macos_host.AppContext::new()
     let shaper = @macos_host.MacosTextShaper::new(app)
     let icon_port = @macos_host.MacosIconPort::new(app)
     let target = @macos_host.OffscreenTarget::new(app, 2160, 1400)
-    let host = @element.RecordingHostOutbound::new()
-    let clip = @element.MemoryClipboard::new()
-    let rt = @element.Runtime::new(
-      workbench_app(),
-      WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
-      1080.0,
-      700.0,
-      2.0,
-      clear_color=@base.Theme::dark().bg_surface,
-    )
-    rt.set_host_caps(app.caps())
+    let wb = wbt_load(host_caps=app.caps(), icon_port~)
+    let d = wb.driver()
 
     // Frame 1: initial accepted frame + click into right-pane editor to focus TextInput.
-    assert_eq(
-      rt.frame_with_host_ext([], 1_000_000UL, shaper, icon_port, host, clip, fn(
-        b,
-        s,
-      ) {
-        target.submit_packet_ext(b, s)
-      }),
-      Some(Accepted),
-    )
-    let focus_evs : Array[@engine.HostEvent] = [
-      Pointer(1U, 2_000_000UL, 1U, Down, Primary, 0U, 760.0, 220.0),
-      Pointer(1U, 2_100_000UL, 1U, Up, Primary, 0U, 760.0, 220.0),
-    ]
-    assert_eq(
-      rt.frame_with_host_ext(
-        focus_evs,
-        2_200_000UL,
-        shaper,
-        icon_port,
-        host,
-        clip,
-        fn(b, s) { target.submit_packet_ext(b, s) },
-      ),
-      Some(Accepted),
-    )
-    let ed_id = rt.scene().find_by_key(wb_editor_key)
-    assert_eq(rt.scene().focused_id(), ed_id)
-    let frame_before = rt.scene().accepted_frame_id()
+    assert_eq(wbt_gpu_frame(wb, shaper, target, 1_000_000UL), Some(Accepted))
+    d.push_pointer(760.0, 220.0, Down, now_ns=2_000_000UL, seq_id=1U)
+    d.push_pointer(760.0, 220.0, Up, now_ns=2_100_000UL, seq_id=1U)
+    assert_eq(wbt_gpu_frame(wb, shaper, target, 2_200_000UL), Some(Accepted))
+    assert_eq(d.scene().focused_id(), wb.editor_field_id())
+    assert_true(d.scene().find_by_key(wb_editor_key).is_present())
+    let frame_before = d.scene().accepted_frame_id()
 
     let mut insp_panel_opt : @macos_host.NativeWindow? = None
     let mut insp_target_opt : @macos_host.OffscreenTarget? = None
+    let inspector = @signal_inspector.SignalInspector::new(wb.ext())
     if with_inspector {
       let panel = @macos_host.NativeWindow::new_inspector_panel(
         app, b"P2.11 Zero-Interference Inspector", 420, 620,
@@ -588,127 +389,71 @@ test "Phase 2 P2.11 workbench Metal zero-interference Inspector panel and isolat
       panel.show()
       assert_eq(panel.is_key(), false)
       let insp_shaper = @macos_host.MacosTextShaper::for_window(app, panel)
-      let insp_icon_port = @macos_host.MacosIconPort::for_window(app, panel)
       let insp_target = @macos_host.OffscreenTarget::new_for_window(
         panel, 840, 1240,
       )
-      let insp_host = @element.NoopHostOutbound::new()
-      let insp_clip = @element.NoopClipboard::new()
 
       // Idle zero-submit capture must NOT advance main frame_id.
-      rt.set_inspector_capture(true)
-      let snap = rt.capture_inspector_snapshot().unwrap()
+      inspector.set_capture(true)
+      let snap = inspector.snapshot().unwrap()
       assert_eq(snap.accepted_frame_id, frame_before)
       assert_eq(snap.stale, false)
-      assert_eq(rt.scene().accepted_frame_id(), frame_before)
+      assert_eq(d.scene().accepted_frame_id(), frame_before)
 
-      let snap_ref : Ref[@engine.InspectorSnapshot?] = { val: Some(snap), }
-      let insp_app : @element.App[
-        @base.InspectorPanelModel,
-        @base.InspectorPanelEvent,
-      ] = {
-        update: fn(m, ev) { @base.inspector_panel_update(m, ev, snap_ref.val) },
-        view: fn(m) {
-          @base.inspector_panel_view(
-            m,
-            snap_ref.val,
-            fn(ev) { ev },
-            @base.Theme::dark(),
-            width_pt=420.0,
-            height_pt=620.0,
-          )
-        },
-        on_host: fn(_) { None },
+      let insp = InspectorPanel::load(
+        platform="macos",
+        width=420.0,
+        height=620.0,
+        snapshot=Some(snap),
+      )
+      wb_mount(insp.host())
+      let insp_frame = (now : UInt64) => {
+        wb_submitted(
+          wb_offscreen_frame(
+            insp.host(),
+            insp_shaper,
+            insp_target,
+            now,
+            420.0,
+            620.0,
+            2.0,
+          ),
+        )
       }
-      let insp_rt = @element.Runtime::new(
-        insp_app,
-        @base.InspectorPanelModel::new(),
-        420.0,
-        620.0,
-        2.0,
-        clear_color=@base.Theme::dark().bg_surface,
-      )
-      insp_rt.set_host_caps(app.caps())
-      assert_eq(
-        insp_rt.frame_with_host_ext(
-          [],
-          2_500_000UL,
-          insp_shaper,
-          insp_icon_port,
-          insp_host,
-          insp_clip,
-          fn(b, s) { insp_target.submit_packet_ext(b, s) },
-        ),
-        Some(Accepted),
-      )
+      assert_eq(insp_frame(2_500_000UL), Some(Accepted))
       // Click Tab 1 ("Box & Props") in Inspector -> shapes lots of new text strictly in Inspector's domain!
-      let tab1_click : Array[@engine.HostEvent] = [
-        Pointer(
-          panel.window_id(),
-          2_600_000UL,
-          1U,
-          Down,
-          Primary,
-          0U,
-          210.0,
-          96.0,
-        ),
-        Pointer(
-          panel.window_id(),
-          2_700_000UL,
-          1U,
-          Up,
-          Primary,
-          0U,
-          210.0,
-          96.0,
-        ),
-      ]
-      assert_eq(
-        insp_rt.frame_with_host_ext(
-          tab1_click,
-          2_800_000UL,
-          insp_shaper,
-          insp_icon_port,
-          insp_host,
-          insp_clip,
-          fn(b, s) { insp_target.submit_packet_ext(b, s) },
-        ),
-        Some(Accepted),
-      )
-      assert_eq(insp_rt.state().active_tab, 1)
+      let tab1 = insp.tab_rect(1).unwrap()
+      let (tx, ty) = (tab1.x + tab1.w / 2.0, tab1.y + tab1.h / 2.0)
+      let pd = insp.driver()
+      pd.push_pointer(tx, ty, Down, now_ns=2_600_000UL, seq_id=1U)
+      pd.push_pointer(tx, ty, Up, now_ns=2_700_000UL, seq_id=1U)
+      assert_eq(insp_frame(2_800_000UL), Some(Accepted))
+      assert_eq(insp.active_tab(), 1)
       let _ = insp_target.read_pixel(10, 10)
-      insp_rt.release_icons(insp_icon_port)
+      pd.scene().release_all_shapes(insp_shaper)
       insp_panel_opt = Some(panel)
       insp_target_opt = Some(insp_target)
     }
 
     // Frame 3: Main window shapes brand-new text ("新排版测试") AFTER Inspector was opened & operated!
-    let type_evs : Array[@engine.HostEvent] = [
-      Key(1U, 3_000_000UL, 0U, 0U, Down, false, false, 1U, 1UL, "a", [
-        InsertText(-1, 0, "新排版测试"),
-      ]),
-    ]
-    assert_eq(
-      rt.frame_with_host_ext(
-        type_evs,
-        3_100_000UL,
-        shaper,
-        icon_port,
-        host,
-        clip,
-        fn(b, s) { target.submit_packet_ext(b, s) },
-      ),
-      Some(Accepted),
+    d.push_host_key(
+      Window,
+      0U,
+      0U,
+      session=d.ime_session(),
+      seq=1UL,
+      chars="a",
+      interps=[InsertText(-1, 0, "新排版测试")],
     )
-    assert_eq(rt.audit_last_accepted().hard_count(), 0)
-    let base_out = rt.last_accepted_packet().unwrap()
-    let sc_out = rt.last_accepted_sidecar()
+    assert_eq(wbt_gpu_frame(wb, shaper, target, 3_100_000UL), Some(Accepted))
+    assert_eq(wb.audit_last_accepted().hard_count(), 0)
+    let (base_out, sc_out, _) = wb.ext().last_accepted().unwrap()
     let rgba_out = target.read_all_rgba()
     assert_true(rgba_out.length() == 2160 * 1400 * 4)
 
-    rt.set_inspector_capture(false)
-    rt.release_icons(icon_port)
+    inspector.set_capture(false)
+    wb.ext().release_icons()
+    d.scene().release_all_shapes(shaper)
     match insp_target_opt {
       Some(t) => t.destroy()
       None => ()
@@ -725,7 +470,11 @@ test "Phase 2 P2.11 workbench Metal zero-interference Inspector panel and isolat
   let (base_a, sc_a, rgba_a) = run_session(false)
   let (base_b, sc_b, rgba_b) = run_session(true)
   assert_true(wb_bytes_eq(base_a, base_b))
-  assert_true(wb_bytes_eq(sc_a, sc_b))
+  match (sc_a, sc_b) {
+    (Some(a), Some(b)) => assert_true(wb_bytes_eq(a, b))
+    (None, None) => ()
+    _ => assert_true(false)
+  }
   assert_true(wb_bytes_eq(rgba_a, rgba_b))
 }
 
@@ -735,41 +484,33 @@ test "Phase 3 P3.3b workbench variable-height VirtualList CoreText+Metal audit a
   let shaper = @macos_host.MacosTextShaper::new(app)
   let icon_port = @macos_host.MacosIconPort::new(app)
   let target = @macos_host.OffscreenTarget::new(app, 2160, 1400)
-  let host = @element.RecordingHostOutbound::new()
-  let clip = @element.MemoryClipboard::new()
-  let rt = @element.Runtime::new(
-    workbench_app(),
-    WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
-    1080.0,
-    700.0,
-    2.0,
-    clear_color=@base.Theme::dark().bg_surface,
-  )
-  rt.set_host_caps(app.caps())
-
-  // Switch to variable-height VirtualList mode and render until converged.
-  rt.dispatch_msg(ToggleVarVlMode)
+  let wb = wbt_load(host_caps=app.caps(), icon_port~)
+  let scene = wb.driver().scene()
   let mut t_ns = 1_000_000UL
-  for _i = 0; _i < 5; _i = _i + 1 {
-    let _ = rt.frame_with_host_ext([], t_ns, shaper, icon_port, host, clip, fn(
-      b,
-      s,
-    ) {
-      target.submit_packet_ext(b, s)
-    })
-    t_ns = t_ns + 16_000_000UL
-    if !rt.needs_tick() {
-      break
+  let settle = (n : Int32) => {
+    for _i = 0; _i < n; _i = _i + 1 {
+      let _ = wbt_gpu_frame(wb, shaper, target, t_ns)
+      t_ns = t_ns + 16_000_000UL
+      if !wbt_needs_frame(wb) {
+        break
+      }
     }
   }
-  let rep0 = rt.audit_last_accepted()
+  assert_eq(wbt_gpu_frame(wb, shaper, target, t_ns), Some(Accepted))
+  t_ns = t_ns + 16_000_000UL
+
+  // Switch to variable-height VirtualList mode and render until converged.
+  wb.run_command(@wb_app.wb_cmd_toggle_var_vl)
+  settle(5)
+  assert_true(wb.var_vl_mode())
+  let rep0 = wb.audit_last_accepted()
   assert_eq(rep0.hard_count(), 0)
   assert_eq(rep0.warn_count(), 0)
 
   // Verify real CoreText-wrapped rows have genuinely varied heights (>= 60pt spread).
-  let vl_id = rt.scene().find_unique_by_key(wb_var_vl_key)
+  let vl_id = scene.find_unique_by_key(wb_var_vl_key)
   assert_true(vl_id.is_present())
-  let hs = rt.scene().var_vl_child_heights(vl_id)
+  let hs = scene.var_vl_child_heights(vl_id)
   assert_true(hs.length() >= 8)
   let mut min_h : Float = 99999.0
   let mut max_h : Float = 0.0
@@ -784,26 +525,16 @@ test "Phase 3 P3.3b workbench variable-height VirtualList CoreText+Metal audit a
   assert_true(max_h - min_h >= (60.0 : Float))
 
   // Scroll to y=2000pt, capture first visible row Y, then prepend 20 rows -> 0 px visual drift!
-  rt.request_scroll(wb_var_vl_key, 0.0, 2_000.0)
-  for _i = 0; _i < 6; _i = _i + 1 {
-    let _ = rt.frame_with_host_ext([], t_ns, shaper, icon_port, host, clip, fn(
-      b,
-      s,
-    ) {
-      target.submit_packet_ext(b, s)
-    })
-    t_ns = t_ns + 16_000_000UL
-    if !rt.needs_tick() {
-      break
-    }
-  }
-  let vl_rect = rt.scene().abs_rect(vl_id).unwrap()
-  let kids_before = rt.scene().var_vl_child_heights(vl_id)
-  let ws_before = rt.state().var_vl_win_s
+  let list = wb.var_list().unwrap()
+  list.scroll_to(2_000.0)
+  settle(6)
+  let vl_rect = scene.abs_rect(vl_id).unwrap()
+  let kids_before = scene.var_vl_child_heights(vl_id)
+  let ws_before = list.window().0
   let mut anchor_row = -1
   let mut anchor_y : Float = 0.0
   for i = 0; i < kids_before.length(); i = i + 1 {
-    let r = rt.scene().abs_rect(kids_before[i].0).unwrap()
+    let r = scene.abs_rect(kids_before[i].0).unwrap()
     if r.y >= vl_rect.y && r.y < vl_rect.y + vl_rect.h {
       anchor_row = ws_before + i
       anchor_y = r.y
@@ -812,23 +543,14 @@ test "Phase 3 P3.3b workbench variable-height VirtualList CoreText+Metal audit a
   }
   assert_true(anchor_row >= 0)
 
-  rt.dispatch_msg(VarVlPrepend(20))
-  for _i = 0; _i < 6; _i = _i + 1 {
-    let _ = rt.frame_with_host_ext([], t_ns, shaper, icon_port, host, clip, fn(
-      b,
-      s,
-    ) {
-      target.submit_packet_ext(b, s)
-    })
-    t_ns = t_ns + 16_000_000UL
-    if !rt.needs_tick() {
-      break
-    }
-  }
-  let kids_after = rt.scene().var_vl_child_heights(vl_id)
-  let rel_after = anchor_row + 20 - rt.state().var_vl_win_s
+  // "+20顶" prepends 20 rows.
+  wbt_click_key(wb, wb_key("wb-var-prepend"), t_ns, 1U)
+  settle(6)
+  assert_eq(wb.var_vl_total(), 2_020)
+  let kids_after = scene.var_vl_child_heights(vl_id)
+  let rel_after = anchor_row + 20 - list.window().0
   assert_true(rel_after >= 0 && rel_after < kids_after.length())
-  let after_y = rt.scene().abs_rect(kids_after[rel_after].0).unwrap().y
+  let after_y = scene.abs_rect(kids_after[rel_after].0).unwrap().y
   let dy = if after_y > anchor_y {
     after_y - anchor_y
   } else {
@@ -837,28 +559,22 @@ test "Phase 3 P3.3b workbench variable-height VirtualList CoreText+Metal audit a
   assert_true(dy <= (0.5 : Float))
 
   // O(1) Append 100,000 rows + jump to bottom -> converges cleanly with 0 Hard / 0 Warn!
-  rt.dispatch_msg(VarVlAppend(100_000))
-  rt.dispatch_msg(VarVlToggleAnchor)
-  rt.request_scroll(wb_var_vl_key, 0.0, 1.0e12)
-  for _i = 0; _i < 8; _i = _i + 1 {
-    let _ = rt.frame_with_host_ext([], t_ns, shaper, icon_port, host, clip, fn(
-      b,
-      s,
-    ) {
-      target.submit_packet_ext(b, s)
-    })
-    t_ns = t_ns + 16_000_000UL
-    if !rt.needs_tick() {
-      break
-    }
-  }
-  assert_eq(rt.state().var_vl_total, 102_020)
-  assert_true(rt.state().var_vl_win_e == 102_020)
-  let rep_end = rt.audit_last_accepted()
+  wbt_click_key(wb, wb_key("wb-var-append100k"), t_ns, 2U)
+  wbt_click_key(wb, wb_key("wb-var-anchor"), t_ns + 10_000UL, 3U)
+  let _ = wbt_gpu_frame(wb, shaper, target, t_ns)
+  t_ns = t_ns + 16_000_000UL
+  // The anchor switch remounts the list in its new mode.
+  let list = wb.var_list().unwrap()
+  list.scroll_to(1.0e12)
+  settle(8)
+  assert_eq(wb.var_vl_total(), 102_020)
+  assert_true(list.window().1 == 102_020)
+  let rep_end = wb.audit_last_accepted()
   assert_eq(rep_end.hard_count(), 0)
   assert_eq(rep_end.warn_count(), 0)
 
-  rt.release_icons(icon_port)
+  wb.ext().release_icons()
+  scene.release_all_shapes(shaper)
   target.destroy()
   app.destroy()
 }

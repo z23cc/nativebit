@@ -10,7 +10,8 @@ let tab_gap_pt : Float = 2.0
 /// page, usually through `show_in`. The tab strip is a roving group: Tab enters on the selected
 /// tab if it is enabled, otherwise on the first enabled one; Left/Right, Home and End move focus
 /// and select, skipping disabled tabs. `label` names the strip for AX; the panel takes the
-/// selected tab's label and points at that tab.
+/// selected tab's label and points at that tab. Without `focusable` the tabs answer clicks
+/// only, for a panel that never takes keyboard focus.
 pub fn Ui::tabs(
   self : Ui,
   sc : @signal.Scope,
@@ -22,6 +23,7 @@ pub fn Ui::tabs(
   on_select : (UInt64) -> Unit,
   enabled~ : () -> Bool = always,
   gap~ : Float = 12.0,
+  focusable~ : Bool = true,
 ) -> @signal.NodeHandle {
   let outer = self.add_box(sc, parent, key, layout={
     ..@engine.LayoutStyle::default(),
@@ -124,7 +126,7 @@ pub fn Ui::tabs(
       })
     })
     tab.bind_control_flags(() => {
-      control_flags(
+      let flags = control_flags(
         item_on(),
         if is_selected() {
           @engine.ctrl_roving_choice | @engine.ctrl_roving_selected
@@ -132,6 +134,11 @@ pub fn Ui::tabs(
           @engine.ctrl_roving_choice
         },
       )
+      if focusable {
+        flags
+      } else {
+        flags & (@engine.ctrl_focusable ^ 0xFFFF_FFFFU)
+      }
     })
     self.driver.on_action(tab, () => on_select(item.key)) |> ignore
     self.driver.set_ax_label(tab, item.label) |> ignore

@@ -1,21 +1,39 @@
 ///|
-using @wb_app {type WorkbenchState, type WorkbenchMsg}
+let entry : @web_signal.SignalWebExtEntry[@wb_app.Workbench] = @web_signal.SignalWebExtEntry::new(
+  wb => wb.host(),
+  wb => wb.ext(),
+)
 
 ///|
-let driver : @web.WebDriver[WorkbenchState, WorkbenchMsg] = @web.WebDriver::new(
-  on_viewport=(rt, w_px, h_px, scale) => {
-    let state = rt.state()
-    if state.w_px != w_px || state.h_px != h_px || state.scale != scale {
-      rt.dispatch_msg(SetViewportOnly(w_px, h_px, scale))
-    }
-  },
-  after_input=rt => rt.set_clear_color(rt.state().theme().bg_surface),
-)
+/// Debug stats `6` dark, `7` palette open and `8` list scroll x10 as of the last accepted frame,
+/// with that frame's count: the Elm entry changed its state and drew it in the same step, so
+/// a page that sees a stat change can rely on the frame (and its AX tree) showing it.
+let presented : FixedArray[Int32] = [0, 0, 0, -1]
+
+///|
+fn snapshot_presented() -> Unit {
+  guard entry.entry().app() is Some(wb) else { return }
+  let frames = entry.stat(0)
+  guard frames != presented[3] else { return }
+  presented[3] = frames
+  presented[0] = wb.dark().to_int()
+  presented[1] = wb.palette_open().to_int()
+  let scene = wb.driver().scene()
+  let list = if wb.var_vl_mode() {
+    @wb_app.wb_var_vl_key
+  } else {
+    @wb_app.wb_vl_key
+  }
+  presented[2] = match scene.scroll_offset_d(scene.find_by_key(list)) {
+    Some((_, y)) => (y * 10.0).to_int()
+    None => 0
+  }
+}
 
 ///|
 #export_name("nb_wb_protocol_version")
 pub fn nb_wb_protocol_version(index : Int32) -> Int32 {
-  @web.protocol_version(index)
+  entry.entry().protocol_version(index)
 }
 
 ///|
@@ -29,39 +47,34 @@ pub fn nb_wb_init(
   demo_surface_id : Int32,
   demo_surface_gen : Int32,
 ) -> Int32 {
-  driver.init(dpr, primary_mod, shell_caps, scale => {
-    let mut state = WorkbenchState::initial(
-      w_px=(vw * scale).to_int(),
-      h_px=(vh * scale).to_int(),
-      scale~,
+  let surface : @engine.SurfaceRef = if demo_surface_id > 0 {
+    {
+      id: demo_surface_id.reinterpret_as_uint(),
+      gen: demo_surface_gen.reinterpret_as_uint(),
+    }
+  } else {
+    @engine.SurfaceRef::invalid()
+  }
+  presented[3] = -1
+  let rc = entry.init(vw, vh, dpr, primary_mod, shell_caps, () => {
+    @wb_app.Workbench::load(
+      platform="web",
+      width=vw,
+      height=vh,
       safe_left=0.0,
       unified_titlebar=false,
       primary_mod=primary_mod.reinterpret_as_uint(),
-    )
-    if demo_surface_id > 0 {
-      state = {
-        ..state,
-        surface_shared_ref: {
-          id: demo_surface_id.reinterpret_as_uint(),
-          gen: demo_surface_gen.reinterpret_as_uint(),
-        },
-      }
-    }
-    @element.Runtime::new(
-      @wb_app.workbench_app(),
-      state,
-      vw,
-      vh,
-      scale,
-      clear_color=state.theme().bg_surface,
+      surface~,
     )
   })
+  snapshot_presented()
+  rc
 }
 
 ///|
 #export_name("nb_wb_sync_input")
 pub fn nb_wb_sync_input(now_ms : Double) -> Int32 {
-  driver.sync_input(now_ms)
+  entry.entry().sync_input(now_ms)
 }
 
 ///|
@@ -72,19 +85,27 @@ pub fn nb_wb_step(
   vh : Float,
   dpr : Float,
 ) -> Int32 {
-  driver.step(now_ms, vw, vh, dpr)
+  let rc = entry.step(now_ms, vw, vh, dpr)
+  snapshot_presented()
+  rc
 }
 
 ///|
 #export_name("nb_wb_needs_frame")
 pub fn nb_wb_needs_frame() -> Int32 {
-  driver.needs_frame()
+  entry.needs_frame()
+}
+
+///|
+#export_name("nb_wb_input_settled")
+pub fn nb_wb_input_settled() -> Int32 {
+  entry.entry().input_settled()
 }
 
 ///|
 #export_name("nb_wb_dispose")
 pub fn nb_wb_dispose() -> Int32 {
-  driver.dispose()
+  entry.dispose()
 }
 
 ///|
@@ -97,7 +118,7 @@ pub fn nb_wb_push_pointer(
   mods : Int32,
   seq : Int32,
 ) -> Unit {
-  driver.push_pointer(x, y, phase, button, mods, seq)
+  entry.entry().push_pointer(x, y, phase, button, mods, seq)
 }
 
 ///|
@@ -112,7 +133,7 @@ pub fn nb_wb_push_scroll(
   momentum : Int32,
   mods : Int32,
 ) -> Unit {
-  driver.push_scroll(x, y, dx, dy, precise, phase, momentum, mods)
+  entry.entry().push_scroll(x, y, dx, dy, precise, phase, momentum, mods)
 }
 
 ///|
@@ -124,8 +145,8 @@ pub fn nb_wb_push_key(
   composing : Int32,
   unmod_text : String,
   insert_text : String,
-) -> Unit {
-  driver.push_key(vk, mods, phase, composing, unmod_text, insert_text)
+) -> Int32 {
+  entry.entry().push_key(vk, mods, phase, composing, unmod_text, insert_text)
 }
 
 ///|
@@ -138,7 +159,9 @@ pub fn nb_wb_push_ime_marked(
   clause_len : Int32,
   clause_style : Int32,
 ) -> Unit {
-  driver.push_ime_marked(
+  entry
+  .entry()
+  .push_ime_marked(
     text, sel_start, sel_len, clause_start, clause_len, clause_style,
   )
 }
@@ -146,19 +169,19 @@ pub fn nb_wb_push_ime_marked(
 ///|
 #export_name("nb_wb_push_ime_commit")
 pub fn nb_wb_push_ime_commit(text : String) -> Unit {
-  driver.push_ime_commit(text)
+  entry.entry().push_ime_commit(text)
 }
 
 ///|
 #export_name("nb_wb_push_ime_unmark")
 pub fn nb_wb_push_ime_unmark() -> Unit {
-  driver.push_ime_unmark()
+  entry.entry().push_ime_unmark()
 }
 
 ///|
 #export_name("nb_wb_push_paste")
 pub fn nb_wb_push_paste(text : String) -> Unit {
-  driver.push_paste(text)
+  entry.entry().push_paste(text)
 }
 
 ///|
@@ -170,48 +193,45 @@ pub fn nb_wb_push_ax_action(
   id_hi : Int32,
   value : String,
 ) -> Unit {
-  driver.push_ax_action(action_kind, ax_rev, id_lo, id_hi, value)
+  entry.entry().push_ax_action(action_kind, ax_rev, id_lo, id_hi, value)
+}
+
+///|
+#export_name("nb_wb_finish_copy")
+pub fn nb_wb_finish_copy(
+  lo : Int32,
+  hi : Int32,
+  code : Int32,
+  generation : Int32,
+) -> Unit {
+  entry.entry().finish_copy(lo, hi, code, generation)
 }
 
 ///|
 #export_name("nb_wb_font_ready")
 pub fn nb_wb_font_ready() -> Unit {
-  driver.font_ready()
+  entry.entry().font_ready()
 }
 
 ///|
 #export_name("nb_wb_surface_dirty")
 pub fn nb_wb_surface_dirty() -> Unit {
-  driver.surface_dirty()
+  entry.surface_dirty()
 }
 
 ///|
 #export_name("nb_wb_debug_stat")
 pub fn nb_wb_debug_stat(kind : Int32) -> Int32 {
-  guard driver.runtime() is Some(rt) else { return 0 }
   match kind {
-    6 => rt.state().dark.to_int()
-    7 => rt.state().palette.open.to_int()
-    8 => {
-      let scene = rt.scene()
-      let list = if rt.state().var_vl_mode {
-        @wb_app.wb_var_vl_key
-      } else {
-        @wb_app.wb_vl_key
-      }
-      match scene.scroll_offset_d(scene.find_by_key(list)) {
-        Some((_, y)) => (y * 10.0).to_int()
-        None => 0
-      }
-    }
-    _ => driver.stat(kind)
+    6 | 7 | 8 => presented[kind - 6]
+    _ => entry.stat(kind)
   }
 }
 
 ///|
 #export_name("nb_wb_debug_last_clipboard")
 pub fn nb_wb_debug_last_clipboard() -> String {
-  driver.last_clipboard()
+  entry.last_clipboard()
 }
 
 ///|

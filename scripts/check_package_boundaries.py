@@ -203,6 +203,12 @@ SIGNAL_ROOTS = (
     "examples/gallery_app",
     "examples/logviewer_app",
     "examples/explorer_app",
+    "examples/workbench_app",
+    "examples/workbench_win",
+    "examples/web_probe",
+    "examples/web_probe/browser",
+    "examples/ios_probe",
+    "examples/android_spike",
 )
 for root in SIGNAL_ROOTS:
     parents: dict[str, str | None] = {root: None}
@@ -221,6 +227,13 @@ for root in SIGNAL_ROOTS:
             if dep not in parents and (pathlib.Path(dep) / "moon.pkg").is_file():
                 parents[dep] = rel
                 queue.append(dep)
+
+# The macOS and Web workbenches run on Signal; they reach `element` only through `platform/macos`
+# and `platform/web`, which still carry the Elm hosts next to the shared bindings, so no package
+# of their own may import it.
+for pkg in ("examples/workbench", "examples/web_workbench", "platform/web_signal"):
+    if ELEMENT in extract_imports(f"{pkg}/moon.pkg"):
+        sys.exit(f"{pkg}/moon.pkg imports element")
 
 dock_imports = extract_imports("dock/signal/moon.pkg")
 dock_allowed = {MODULE, f"{MODULE}/engine", f"{MODULE}/signal", f"{MODULE}/widgets", f"{MODULE}/dock/layout"}

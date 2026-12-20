@@ -2,12 +2,22 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/env",
   "z23cc/nativebit" @nb,
-  "z23cc/nativebit/base",
-  "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/host/menu_codec",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_desktop",
+  "z23cc/nativebit/signal_host",
+  "z23cc/nativebit/signal_inspector",
   "z23cc/nativebit/examples/workbench_app" @wb_app,
   "z23cc/nativebit/platform/macos" @macos_host,
 }
+
+import {
+  "z23cc/nativebit/signal_persist",
+  "z23cc/nativebit/widgets",
+} for "wbtest"
 
 supported_targets = "-all+native"
 

@@ -1,177 +1,266 @@
 ///|
 /// Windows executable shell for `examples/workbench_app` (`docs/phase4-spec.md` §2.1).
 /// All pure state, view, update, and deterministic `--script` gates live in the 4-target
-/// package `z23cc/nativebit/examples/workbench_app`; this shell only wires the Win32 host.
-using @wb_app {
-  type WorkbenchState,
-  wb_editor_key,
-  workbench_persist_hooks,
-  workbench_app,
-  compute_safe_drag_rects,
-  is_peer2_toggle_key,
-  is_inspector_toggle_key,
-  utf8_bytes,
-  run_headless_script,
-  wb_stream_replace_id,
-  wb_stream_append_id,
+/// package `z23cc/nativebit/examples/workbench_app`; this shell only wires the Win32 Signal host.
+using @wb_app {type Workbench, wb_editor_key, utf8_bytes, run_headless_script}
+
+///|
+let wb_clear_dark : @nb.Color = @nb.Color::rgb(13, 17, 26)
+
+///|
+/// A workbench for a Win32 window of `width` × `height` points: Ctrl is the primary modifier,
+/// the streams run on the host clock and double clicks use the system interval.
+fn win_workbench(
+  width : Float,
+  height : Float,
+  host_caps~ : UInt32 = 0U,
+  icon_port? : &@engine.IconPort,
+  titlebar_h~ : Float = 32.0,
+  safe_left~ : Float = 78.0,
+) -> Workbench raise {
+  let wb = Workbench::load(
+    platform="windows",
+    width~,
+    height~,
+    titlebar_h~,
+    safe_left~,
+    primary_mod=@engine.mod_ctrl,
+    host_caps~,
+    icon_port?,
+    stream_clock=@win.host_now_ns,
+  )
+  wb.driver().set_double_click_interval_ns(@win.double_click_interval_ns())
+  wb
 }
 
 ///|
-struct WorkbenchHostAdapter {
-  win : @win_host.NativeWindow
+/// Mounts `wb`'s bundle when that has not happened yet.
+fn win_mount(wb : Workbench) -> Unit raise {
+  let host = wb.host()
+  if host.state() is Loaded {
+    let rc = host.mount()
+    guard rc == 0 else { fail("workbench_win: mount failed with \{rc}") }
+  }
 }
 
 ///|
-impl @element.HostOutboundPort for WorkbenchHostAdapter with fn sync_ime_model(
+/// One frame of `wb` at `now_ns`: the staged extended packet goes to `submit_ext` with its
+/// sidecar, an empty one when the frame has none.
+fn[T : @engine.TextLayoutPort] win_frame(
+  wb : Workbench,
+  shaper : T,
+  now_ns : UInt64,
+  width_pt : Float,
+  height_pt : Float,
+  scale : Float,
+  submit_ext : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult,
+  clear_color~ : @nb.Color = wb_clear_dark,
+) -> @engine.SubmitResult? {
+  let d = wb.driver()
+  d.set_frame_time_ns(now_ns)
+  let outcome = wb
+    .host()
+    .flush_ext(
+      shaper,
+      submit=bytes => {
+        match d.staged_ext_packet() {
+          Some({ sidecar: Some(sidecar), base, .. }) =>
+            submit_ext(base, sidecar)
+          _ => submit_ext(bytes, [])
+        }
+      },
+      viewport_w=width_pt,
+      viewport_h=height_pt,
+      scale~,
+      clear_color~,
+    )
+  match outcome {
+    Frame(_, r) => r
+    Refused(_) => None
+  }
+}
+
+///|
+fn run_offscreen_snap(path : String) -> Unit raise {
+  let app = @win.AppContext::new()
+  let shaper = @win.WinTextShaper::new(app)
+  let icon_port = @win.WinIconPort::new(app)
+  let target = @win.OffscreenTarget::new(app, 2160, 1400)
+  let wb = win_workbench(1080.0, 700.0, host_caps=app.caps(), icon_port~)
+  win_mount(wb)
+  let res = win_frame(wb, shaper, @win.host_now_ns(), 1080.0, 700.0, 2.0, (
+    base,
+    sc,
+  ) => target.submit_packet_ext(base, sc))
+  target.save_png(utf8_bytes(path))
+  println(
+    "NativeBit workbench_win --snap: d3d11=\{app.d3d11_available()} warp=\{app.is_warp()} caps=\{app.caps()} submit=\{@debug.to_string(res)} png=\{path}",
+  )
+  wb.driver().scene().release_all_shapes(shaper)
+  wb.ext().release_icons()
+  target.destroy()
+  app.destroy()
+}
+
+///|
+/// The `--ci-smoke` window port: the real Win32 window with an in-memory clipboard, so the
+/// smoke reads exactly what a copy wrote.
+priv struct SmokePort {
+  inner : @win_signal.SignalWinWindow
+  mut clip : String
+}
+
+///|
+impl @signal_host.SignalWindowPort for SmokePort with fn submit(self, bytes) {
+  @signal_host.SignalWindowPort::submit(self.inner, bytes)
+}
+
+///|
+impl @signal_host.SignalWindowPort for SmokePort with fn sync_ime_model(
   self,
   active,
-  session_id,
-  confirmed_seq,
+  session,
+  seq,
   text,
   sel_start,
   sel_len,
   marked_start,
   marked_len,
 ) {
-  self.win.sync_ime_model(
-    active, session_id, confirmed_seq, text, sel_start, sel_len, marked_start, marked_len,
+  @signal_host.SignalWindowPort::sync_ime_model(
+    self.inner,
+    active,
+    session,
+    seq,
+    text,
+    sel_start,
+    sel_len,
+    marked_start,
+    marked_len,
   )
 }
 
 ///|
-impl @element.HostOutboundPort for WorkbenchHostAdapter with fn sync_ime_geometry(
+impl @signal_host.SignalWindowPort for SmokePort with fn sync_ime_geometry(
   self,
-  session_id,
-  caret_utf16,
+  session,
+  caret,
   rect,
-  invalidate_coords,
 ) {
-  self.win.sync_ime_geometry(session_id, caret_utf16, rect, invalidate_coords~)
+  @signal_host.SignalWindowPort::sync_ime_geometry(
+    self.inner,
+    session,
+    caret,
+    rect,
+  )
 }
 
 ///|
-impl @element.HostOutboundPort for WorkbenchHostAdapter with fn discard_ime(
+impl @signal_host.SignalWindowPort for SmokePort with fn discard_ime(
   self,
-  session_id,
+  session,
 ) {
-  self.win.discard_ime(session_id)
+  @signal_host.SignalWindowPort::discard_ime(self.inner, session)
 }
 
 ///|
-impl @element.HostOutboundPort for WorkbenchHostAdapter with fn set_cursor(
+impl @signal_host.SignalWindowPort for SmokePort with fn write_clipboard(
   self,
-  cursor,
-) {
-  self.win.set_cursor(cursor)
-}
-
-///|
-impl @element.HostOutboundPort for WorkbenchHostAdapter with fn set_drag_rects(
-  self,
-  metrics_gen,
-  rects,
-) {
-  self.win.set_drag_rects(metrics_gen, rects)
-}
-
-///|
-struct WorkbenchSystemClipboard {}
-
-///|
-impl @element.ClipboardPort for WorkbenchSystemClipboard with fn get_text(_self) {
-  @win_host.clipboard_get_text()
-}
-
-///|
-impl @element.ClipboardPort for WorkbenchSystemClipboard with fn set_text(
-  _self,
   text,
 ) {
-  @win_host.clipboard_set_text(text)
+  self.clip = text
 }
 
 ///|
-fn configure_runtime(
-  rt : @element.Runtime[WorkbenchState, @wb_app.WorkbenchMsg],
-  app : @win_host.AppContext,
-) -> Unit {
-  rt.set_host_caps(app.caps())
-  rt.set_shell_caps(app.shell_caps())
-  rt.set_primary_mod(app.primary_mod())
-  rt.set_double_click_interval_ns(@win_host.double_click_interval_ns())
+impl @signal_host.SignalWindowPort for SmokePort with fn request_copy(
+  self,
+  text,
+  done,
+) {
+  self.clip = text
+  done(Done)
 }
 
 ///|
-fn run_offscreen_snap(path : String) -> Unit raise {
-  let app = @win_host.AppContext::new()
-  let shaper = @win_host.WinTextShaper::new(app)
-  let icon_port = @win_host.WinIconPort::new(app)
-  let target = @win_host.OffscreenTarget::new(app, 2160, 1400)
-  let host = @element.NoopHostOutbound::new()
-  let clip = @element.NoopClipboard::new()
-  let rt = @element.Runtime::new(
-    workbench_app(),
-    WorkbenchState::initial(w_px=2160, h_px=1400, scale=2.0),
-    1080.0,
-    700.0,
-    2.0,
-    clear_color=@nb.Color::rgb(13, 17, 26),
-  )
-  configure_runtime(rt, app)
-  let res = rt.frame_with_host_ext(
-    [],
-    @win_host.host_now_ns(),
-    shaper,
-    icon_port,
-    host,
-    clip,
-    fn(base, sc) { target.submit_packet_ext(base, sc) },
-  )
-  target.save_png(utf8_bytes(path))
-  println(
-    "NativeBit workbench_win --snap: d3d11=\{app.d3d11_available()} warp=\{app.is_warp()} caps=\{app.caps()} submit=\{@debug.to_string(res)} png=\{path}",
-  )
-  rt.release_icons(icon_port)
-  target.destroy()
-  app.destroy()
+impl @signal_host.SignalWindowPort for SmokePort with fn read_clipboard(self) {
+  self.clip
 }
 
 ///|
-/// Drain one dispatch batch through `step_window` and acknowledge its barrier outside any OS
-/// callback stack. Returns the submit result of the frame (if one was rendered).
+impl @signal_host.SignalWindowPort for SmokePort with fn ax_active(self) {
+  @signal_host.SignalWindowPort::ax_active(self.inner)
+}
+
+///|
+impl @signal_host.SignalWindowPort for SmokePort with fn ax_expire(self, now_ns) {
+  @signal_host.SignalWindowPort::ax_expire(self.inner, now_ns)
+}
+
+///|
+impl @signal_host.SignalWindowPort for SmokePort with fn publish_ax(
+  self,
+  bytes,
+  rev,
+) {
+  @signal_host.SignalWindowPort::publish_ax(self.inner, bytes, rev)
+}
+
+///|
+impl @signal_host.SignalWindowPort for SmokePort with fn now_ns(self) {
+  @signal_host.SignalWindowPort::now_ns(self.inner)
+}
+
+///|
+impl @signal_host.SignalWindowPort for SmokePort with fn window_id(self) {
+  @signal_host.SignalWindowPort::window_id(self.inner)
+}
+
+///|
+impl @signal_host.SignalWindowPort for SmokePort with fn supports_ext(self) {
+  @signal_host.SignalWindowPort::supports_ext(self.inner)
+}
+
+///|
+impl @signal_host.SignalWindowPort for SmokePort with fn submit_ext(
+  self,
+  base,
+  sidecar,
+  caps,
+  gen,
+) {
+  @signal_host.SignalWindowPort::submit_ext(
+    self.inner,
+    base,
+    sidecar,
+    caps,
+    gen,
+  )
+}
+
+///|
+impl @signal_host.SignalWindowPort for SmokePort with fn metrics_gen(self) {
+  @signal_host.SignalWindowPort::metrics_gen(self.inner)
+}
+
+///|
+/// Drain one dispatch batch into `sig`, acknowledge its barrier outside any OS callback stack
+/// and step a frame. Returns the number of dispatch items.
 fn ci_pump_step(
-  app : @win_host.AppContext,
-  win : @win_host.NativeWindow,
-  rt : @element.Runtime[WorkbenchState, @wb_app.WorkbenchMsg],
-  shaper : @win_host.WinTextShaper,
-  icons : @win_host.WinIconPort,
-  host : WorkbenchHostAdapter,
-  clip : @element.MemoryClipboard,
-) -> (Int32, @engine.SubmitResult?) raise {
+  app : @win.AppContext,
+  sig : @signal_host.SignalHost,
+  shaper : @win.WinTextShaper,
+) -> Int32 raise {
   let batch = app.poll_dispatch(wait_ms=0)
-  let demand = @element.step_window(
-    rt,
-    win.window_id(),
-    batch,
-    @win_host.host_now_ns(),
-    shaper,
-    icons,
-    host,
-    clip,
-    fn(_) { () },
-    fn(base, sc) { win.submit_packet_ext(base, sc) },
-  )
-  if demand.max_ack_serial != 0UL {
-    app.ack_barrier(demand.max_ack_serial)
-  }
-  (batch.items.length(), demand.submitted)
+  app.ack_barrier(sig.process(batch))
+  sig.step_report(shaper) |> ignore
+  batch.items.length()
 }
 
 ///|
 /// `--ci-smoke`: WARP offscreen logical window renders the real workbench_app twice, then drives
 /// Ctrl+C (primary-mod copy) vs Win+C (must NOT copy) through the real Win32 key encoder + ledger.
 fn run_ci_smoke() -> Result[String, String] {
-  let app = @win_host.AppContext::new_warp() catch {
+  let app = @win.AppContext::new_warp() catch {
     e => return Err("AppContext::new_warp failed: \{@debug.to_string(e)}")
   }
   let result = ci_smoke_body(app)
@@ -180,7 +269,7 @@ fn run_ci_smoke() -> Result[String, String] {
 }
 
 ///|
-fn ci_smoke_body(app : @win_host.AppContext) -> Result[String, String] {
+fn ci_smoke_body(app : @win.AppContext) -> Result[String, String] {
   if app.primary_mod() != @engine.mod_ctrl {
     return Err("primary_mod must be mod_ctrl on Windows")
   }
@@ -188,65 +277,48 @@ fn ci_smoke_body(app : @win_host.AppContext) -> Result[String, String] {
     e => return Err("logical window failed: \{@debug.to_string(e)}")
   }
   let wid = win.window_id()
-  let shaper = @win_host.WinTextShaper::for_window(app, win)
-  let icons = @win_host.WinIconPort::for_window(app, win)
-  let host = { win, }
-  let clip = @element.MemoryClipboard::new()
-  let rt = @element.Runtime::new(
-    workbench_app(),
-    WorkbenchState::initial(
-      w_px=1080,
-      h_px=700,
-      scale=1.0,
-      primary_mod=app.primary_mod(),
-    ),
-    1080.0,
-    700.0,
-    1.0,
-    clear_color=@nb.Color::rgb(13, 17, 26),
+  let shaper = @win.WinTextShaper::for_window(app, win)
+  let icons = @win.WinIconPort::for_window(app, win)
+  let wb = win_workbench(1080.0, 700.0, host_caps=app.caps(), icon_port=icons) catch {
+    e => {
+      win.destroy()
+      return Err("workbench load failed: \{@debug.to_string(e)}")
+    }
+  }
+  let port = { inner: @win_signal.SignalWinWindow::new(win), clip: "", }
+  let sig = @signal_host.SignalHost::new(
+    wb.host(),
+    port,
+    width_pt=1080.0,
+    height_pt=700.0,
   )
-  configure_runtime(rt, app)
-  let submit = fn(base, sc) { win.submit_packet_ext(base, sc) }
   let outcome = try {
+    guard sig.enable_extended_packets() else {
+      return Err("extended packets refused")
+    }
     // Frame 1: initial layout of the real workbench.
-    let f1 = rt.frame_with_host_ext(
-      [],
-      @win_host.host_now_ns(),
-      shaper,
-      icons,
-      host,
-      clip,
-      submit,
-    )
+    let f1 = sig.step_report(shaper).submitted
     guard f1 is Some(Accepted) else {
       return Err("frame 1 not accepted: \{@debug.to_string(f1)}")
     }
     // Frame 2: double-click the editor's first word ("NativeBit") to focus + select it.
-    let ed_id = rt.scene().find_unique_by_key(wb_editor_key)
-    guard rt.scene().abs_rect(ed_id) is Some(r) else {
+    let d = wb.driver()
+    let ed_id = d.scene().find_unique_by_key(wb_editor_key)
+    guard d.scene().abs_rect(ed_id) is Some(r) else {
       return Err("missing editor rect")
     }
     let ex = r.x + 24.0
     let ey = r.y + 18.0
-    let t0 = @win_host.host_now_ns()
-    let f2 = rt.frame_with_host_ext(
-      [
-        Pointer(wid, t0, 1U, Down, Primary, 0U, ex, ey),
-        Pointer(wid, t0 + 10_000UL, 1U, Up, Primary, 0U, ex, ey),
-        Pointer(wid, t0 + 100_000UL, 2U, Down, Primary, 0U, ex, ey),
-        Pointer(wid, t0 + 110_000UL, 2U, Up, Primary, 0U, ex, ey),
-      ],
-      t0 + 110_000UL,
-      shaper,
-      icons,
-      host,
-      clip,
-      submit,
-    )
+    let t0 = @win.host_now_ns()
+    d.push_pointer(ex, ey, Down, now_ns=t0, seq_id=1U)
+    d.push_pointer(ex, ey, Up, now_ns=t0 + 10_000UL, seq_id=1U)
+    d.push_pointer(ex, ey, Down, now_ns=t0 + 100_000UL, seq_id=2U)
+    d.push_pointer(ex, ey, Up, now_ns=t0 + 110_000UL, seq_id=2U)
+    let f2 = sig.step_report(shaper).submitted
     guard f2 is Some(Accepted) else {
       return Err("frame 2 not accepted: \{@debug.to_string(f2)}")
     }
-    let selected = rt.state().editor.edit.edit.selected_text()
+    let selected = wb.editor().buffer().selected_text()
     if selected.length() == 0 {
       return Err("editor double-click selected nothing")
     }
@@ -255,31 +327,31 @@ fn ci_smoke_body(app : @win_host.AppContext) -> Result[String, String] {
     if barrier == 0UL {
       return Err("focus barrier not armed")
     }
-    let _ = ci_pump_step(app, win, rt, shaper, icons, host, clip)
+    ci_pump_step(app, sig, shaper) |> ignore
     // Win+C (mod_meta) must not hit the primary-mod copy path.
     let vk_c : UInt32 = 0x43U
     if !app.test_enqueue_key(wid, vk_c, false, @engine.mod_meta, 0, "") ||
       !app.test_enqueue_key(wid, vk_c, false, @engine.mod_meta, 1, "") {
       return Err("Win+C injection failed")
     }
-    let (n_meta, _) = ci_pump_step(app, win, rt, shaper, icons, host, clip)
+    let n_meta = ci_pump_step(app, sig, shaper)
     if n_meta == 0 {
       return Err("Win+C produced no dispatch items")
     }
-    if clip.text != "" {
-      return Err("Win+C must not copy (clipboard='\{clip.text}')")
+    if port.clip != "" {
+      return Err("Win+C must not copy (clipboard='\{port.clip}')")
     }
     // Ctrl+C (primary mod on Windows) copies the selection.
     if !app.test_enqueue_key(wid, vk_c, false, @engine.mod_ctrl, 0, "") ||
       !app.test_enqueue_key(wid, vk_c, false, @engine.mod_ctrl, 1, "") {
       return Err("Ctrl+C injection failed")
     }
-    let (n_ctrl, _) = ci_pump_step(app, win, rt, shaper, icons, host, clip)
+    let n_ctrl = ci_pump_step(app, sig, shaper)
     if n_ctrl == 0 {
       return Err("Ctrl+C produced no dispatch items")
     }
-    if clip.text != selected {
-      return Err("Ctrl+C must copy '\{selected}' (clipboard='\{clip.text}')")
+    if port.clip != selected {
+      return Err("Ctrl+C must copy '\{selected}' (clipboard='\{port.clip}')")
     }
     Ok(
       "WIN_WORKBENCH_CI_SMOKE_PASS warp=\{app.is_warp()} frames=2 copied=\{selected}",
@@ -287,216 +359,102 @@ fn ci_smoke_body(app : @win_host.AppContext) -> Result[String, String] {
   } catch {
     e => Err("ci-smoke raised: \{@debug.to_string(e)}")
   }
-  rt.release_icons(icons)
+  sig.shutdown() |> ignore
+  wb.driver().scene().release_all_shapes(shaper)
+  wb.ext().release_icons()
   win.destroy()
   outcome
 }
 
 ///|
-/// Sandwich-read `(consistent, metrics_gen, w_px, h_px, scale, titlebar_h, safe_left)`.
-fn read_window_metrics_snapshot(
-  win : @win_host.NativeWindow,
-) -> (Bool, UInt32, Int32, Int32, Float, Float, Float) {
-  for _i = 0; _i < 3; _i = _i + 1 {
-    let g0 = win.metrics_gen()
-    let (w_px, h_px, sc) = win.metrics()
-    let (tb_h, safe_l) = win.titlebar_insets()
-    let g1 = win.metrics_gen()
-    if g0 == g1 {
-      return (
-        true,
-        g0,
-        w_px,
-        h_px,
-        if sc > 0.0 {
-          sc
-        } else {
-          1.0
-        },
-        tb_h,
-        safe_l,
-      )
-    }
-  }
-  let g = win.metrics_gen()
-  let (w_px, h_px, sc) = win.metrics()
-  let (tb_h, safe_l) = win.titlebar_insets()
-  (false, g, w_px, h_px, if sc > 0.0 { sc } else { 1.0 }, tb_h, safe_l)
+/// The live window's sync state: the titlebar drag rectangles published for an accepted frame's
+/// `metrics_gen`, and the titlebar insets the workbench was last told.
+priv struct WinLive {
+  main : Workbench
+  mut main_id : UInt32
+  mut accepted : Int32
+  mut drag : (UInt32, Array[@nb.Rect])?
+  mut bar : (Float, Float)
 }
 
 ///|
-/// Drop events the single-window Windows shell does not support (peer/inspector toggles) and
-/// detect `CloseRequested` for the main window.
-fn filter_batch(
-  batch : @element.DispatchBatch,
-  wid : UInt32,
-) -> (@element.DispatchBatch, Bool) {
-  let mut close = false
-  let items : Array[@element.DispatchItem] = []
-  for item in batch.items {
-    match item {
-      Events(w, evs) => {
-        let kept : Array[@engine.HostEvent] = []
-        for ev in evs {
-          if w == wid && ev is Signal(_, _, CloseRequested) {
-            close = true
-          } else if !is_peer2_toggle_key(ev) && !is_inspector_toggle_key(ev) {
-            kept.push(ev)
-          }
-        }
-        if !kept.is_empty() {
-          items.push(Events(w, kept))
-        }
-      }
-      other => items.push(other)
-    }
-  }
-  ({ items, max_barrier_serial: batch.max_barrier_serial, }, close)
-}
-
-///|
-fn run_live_window() -> Unit raise {
-  let app = @win_host.AppContext::new()
-  let win = @win_host.NativeWindow::new(
-    app,
-    utf8_bytes("NativeBit Workbench"),
-    1080,
-    700,
-  )
+/// Attaches the native window's ports before it shows: the extended capabilities, its icon port
+/// and the fused titlebar.
+fn WinLive::on_window(
+  self : WinLive,
+  ctx : @win.AppContext,
+  win : @win.NativeWindow,
+) -> Unit {
+  let wb = self.main
+  wb.ext().set_host_caps(ctx.caps())
+  wb.ext().set_icon_port(Some(@win.WinIconPort::for_window(ctx, win)))
   win.set_unified_titlebar(true)
-  win.show()
-  let wid = win.window_id()
-  let shaper = @win_host.WinTextShaper::for_window(app, win)
-  let icons = @win_host.WinIconPort::for_window(app, win)
-  let host = { win, }
-  let clip = WorkbenchSystemClipboard::{ }
-  let ax_sync = @win_host.WindowAxSync::new()
-  let (_, _, w_px0, h_px0, sc0, tb0, sl0) = read_window_metrics_snapshot(win)
-  let rt = @element.Runtime::new(
-    workbench_app(),
-    WorkbenchState::initial(
-      w_px=w_px0,
-      h_px=h_px0,
-      scale=sc0,
-      titlebar_h=tb0,
-      safe_left=sl0,
-      primary_mod=app.primary_mod(),
-      unified_titlebar=true,
-    ),
-    Float::from_int(w_px0) / sc0,
-    Float::from_int(h_px0) / sc0,
-    sc0,
-    clear_color=@nb.Color::rgb(13, 17, 26),
-  )
-  configure_runtime(rt, app)
-  rt.open_replace_stream(wb_stream_replace_id)
-  rt.open_append_stream(wb_stream_append_id, fn(b) { AppendLog(b) })
-  rt.set_persist_hooks(workbench_persist_hooks())
-  let mut last_dark = rt.state().dark
-  rt.set_clear_color(rt.state().theme().bg_surface)
-  let mut last_drag : (UInt32, Array[@nb.Rect])? = None
-  let mut pending_render = true
-  let mut quit = false
-  let mut wait_ms = 0
-  while !quit && !rt.state().should_close {
-    let raw = app.poll_dispatch(wait_ms~)
-    let (batch, close) = filter_batch(raw, wid)
-    if close {
-      quit = true
-    }
-    let (consistent, frame_gen, w_px, h_px, sc, tb_h, safe_l) = read_window_metrics_snapshot(
-      win,
-    )
-    let st = rt.state()
-    if st.w_px != w_px ||
-      st.h_px != h_px ||
-      st.scale != sc ||
-      st.titlebar_h != tb_h ||
-      st.safe_left != safe_l {
-      let _ = rt.set_viewport(
-        Float::from_int(w_px) / sc,
-        Float::from_int(h_px) / sc,
-        sc,
-      )
-      rt.dispatch_msg(SetWinMetrics(w_px, h_px, sc, tb_h, safe_l))
-      pending_render = true
-    }
-    let mut quit_token = 0UL
-    let demand = @element.step_window(
-      rt,
-      wid,
-      batch,
-      @win_host.host_now_ns(),
-      shaper,
-      icons,
-      host,
-      clip,
-      fn(cmd) {
-        match cmd {
-          AppQuitRequested(tok) => quit_token = tok
-          DialogCompleted(req_id, res) => {
-            let desc = match res {
-              Selected(paths) =>
-                "dialog#\{req_id} selected (\{paths.length()}): " +
-                (if paths.is_empty() { "" } else { paths[0] })
-              Cancelled => "dialog#\{req_id} cancelled"
-              Failed(msg) => "dialog#\{req_id} failed: \{msg}"
-            }
-            rt.dispatch_msg(DialogStatusUpdated(desc))
-          }
-          _ => ()
-        }
-      },
-      fn(base, sc) { win.submit_packet_ext(base, sc) },
-      render_due=!rt.is_occluded(),
-    )
-    if demand.max_ack_serial != 0UL {
-      app.ack_barrier(demand.max_ack_serial)
-    }
-    if quit_token != 0UL {
-      let _ = app.confirm_quit(quit_token)
-      quit = true
-    }
-    if pending_render && demand.submitted is None && !rt.is_occluded() {
-      let _ = rt.frame_with_host_ext(
-        [],
-        @win_host.host_now_ns(),
-        shaper,
-        icons,
-        host,
-        clip,
-        fn(base, sc) { win.submit_packet_ext(base, sc) },
-      )
-    }
-    pending_render = false
-    if rt.state().dark != last_dark {
-      last_dark = rt.state().dark
-      rt.set_clear_color(rt.state().theme().bg_surface)
-      pending_render = true
-    }
-    if consistent {
-      let rects = compute_safe_drag_rects(rt.scene(), rt.state())
-      let should_pub = match last_drag {
-        Some((g, r)) => g != frame_gen || r != rects
-        None => true
-      }
-      if should_pub {
-        last_drag = Some((frame_gen, rects))
-        win.set_drag_rects(frame_gen, rects)
-      }
-    }
-    let now_ns = @win_host.host_now_ns()
-    if ax_sync.sync(win, rt, now_ns) {
-      pending_render = true
-    }
-    let tick = pending_render || (demand.needs_frame && !rt.is_occluded())
-    win.set_frame_demand(tick)
-    wait_ms = ax_sync.next_wait_ms(now_ns, if tick { 0 } else { 1000 })
+  let (h, left) = win.titlebar_insets()
+  wb.set_titlebar(h, left)
+  self.bar = (h, left)
+}
+
+///|
+/// After each step: publish the titlebar drag rectangles for the `metrics_gen` the accepted
+/// frame was laid out at.
+fn WinLive::after_step(self : WinLive, sig : @signal_host.SignalHost) -> Unit {
+  let wb = self.main
+  guard wb.mounted() else { return }
+  let accepted = sig.stat(0)
+  guard accepted != self.accepted else { return }
+  self.accepted = accepted
+  let gen = sig.accepted_metrics_gen()
+  let rects = wb.drag_rects()
+  let publish = match self.drag {
+    Some((g, r)) => g != gen || r != rects
+    None => true
   }
-  win.set_frame_demand(false)
-  rt.release_icons(icons)
-  win.destroy()
-  app.destroy()
+  if publish {
+    self.drag = Some((gen, rects))
+    sig.set_drag_rects(gen, rects)
+  }
+}
+
+///|
+/// After each turn: the titlebar insets, which move with the DPI and the maximized state.
+fn WinLive::on_turn(
+  self : WinLive,
+  m : @signal_desktop.SignalWindowManager,
+) -> Unit {
+  guard m.host(self.main_id) is Some(sig) else { return }
+  let bar = sig.titlebar_insets()
+  if bar != self.bar {
+    self.bar = bar
+    self.main.set_titlebar(bar.0, bar.1)
+  }
+}
+
+///|
+/// The single-window shell: the Peer 2 and Inspector toggles of the macOS host open nothing here.
+fn run_live_window() -> Unit raise {
+  let live : WinLive = {
+    main: win_workbench(1080.0, 700.0),
+    main_id: 0U,
+    accepted: -1,
+    drag: None,
+    bar: (-1.0, -1.0),
+  }
+  @win_signal.run_signal_windows(
+    m => {
+      live.main_id = m.open(
+        () => live.main.host(),
+        title="NativeBit Workbench",
+        width=1080,
+        height=700,
+        primary=true,
+        extended_packets=true,
+        after_step=sig => live.after_step(sig),
+        on_closing=() => live.main.ext().release_icons(),
+      )
+    },
+    on_turn=m => live.on_turn(m),
+    on_window=(ctx, win, _) => live.on_window(ctx, win),
+  )
 }
 
 ///|
@@ -613,17 +571,17 @@ fn main {
         }
       }
       println("WIN_BENCH_SMOKE_PASS")
-      @win_host.host_flush_stdout()
+      @win.host_flush_stdout()
     }
     Ok(CiSmoke) =>
       match run_ci_smoke() {
         Ok(line) => {
           println(line)
-          @win_host.host_flush_stdout()
+          @win.host_flush_stdout()
         }
         Err(msg) => {
           println("workbench_win --ci-smoke FAILED: \{msg}")
-          @win_host.host_flush_stdout()
+          @win.host_flush_stdout()
           @env.exit(1)
         }
       }

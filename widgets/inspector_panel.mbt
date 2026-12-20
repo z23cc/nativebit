@@ -213,6 +213,8 @@ fn Ui::inspector_kv_page(
 /// The Inspector panel in `parent`, `height` points tall. `snapshot` is a
 /// reactive read of the window's latest snapshot; `selected` the tree row
 /// shown on the props page, owned by the caller so it survives a remount.
+/// Without `focusable` its tabs answer clicks only, for a panel in a window that never becomes
+/// key.
 pub fn Ui::inspector_panel(
   self : Ui,
   sc : @signal.Scope,
@@ -221,6 +223,7 @@ pub fn Ui::inspector_panel(
   snapshot : () -> @engine.InspectorSnapshot?,
   selected~ : @signal.Signal[Int32],
   height~ : Double = 620.0,
+  focusable~ : Bool = true,
 ) -> @signal.NodeHandle {
   let root = self.add_box(sc, parent, key, layout={
     ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(height))),
@@ -268,6 +271,7 @@ pub fn Ui::inspector_panel(
     ],
     () => tab.get(),
     k => tab.set(k),
+    focusable~,
   )
   let node_count = () => {
     match snapshot() {

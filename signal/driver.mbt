@@ -900,6 +900,7 @@ fn[X : FramePoints] SceneDriver::settle_submit(
     return
   }
   match (res, self.layers) {
+    (Accepted, _) if points.settle_accepted(self) => ()
     (Accepted, Some(l)) => l.accepted(self.vw, self.vh)
     _ => self.scene.on_submit_result(res, self.vw, self.vh)
   }
@@ -915,8 +916,11 @@ fn[X : FramePoints] SceneDriver::settle_submit(
   // After the answer is applied and before the gate reopens and input lands.
   points.on_submit(self, res)
   if !(res is Retry) {
-    self.halted = res is UnsupportedFeature
-    self.refused_hits = res is UnsupportedFeature
+    // A refusal the extension answered by narrowing its packet halts nothing:
+    // the narrower packet is owed now, with no input to wake the window.
+    let halt = res is UnsupportedFeature && !points.recover_unsupported(self)
+    self.halted = halt
+    self.refused_hits = halt
     self.phase = Idle
     self.graph.write_gate_closed = false
     if replay {

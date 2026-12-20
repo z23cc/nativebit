@@ -1,0 +1,25 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/signal_inspector"
+
+import {
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct SignalInspector {
+  // private fields
+}
+pub fn SignalInspector::is_capturing(Self) -> Bool
+pub fn SignalInspector::new(@signal.WorkbenchExt) -> Self
+pub fn SignalInspector::set_capture(Self, Bool) -> Unit
+pub fn SignalInspector::snapshot(Self) -> @engine.InspectorSnapshot?
+pub fn SignalInspector::token(Self) -> (UInt32, Bool)
+
+// Type aliases
+
+// Traits

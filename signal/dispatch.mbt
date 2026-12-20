@@ -884,14 +884,16 @@ fn SceneDriver::apply_scroll(
   dy : Float,
 ) -> Bool {
   if self.layers is Some(l) {
-    let hit = self.scene.hit_test_accepted(x, y, require_action=false)
+    let hit = self.hit_accepted(x, y, false)
     if hit.is_present() && !l.eligible(hit) {
       return false
     }
   }
-  let moved = self.scene.apply_scroll(
-    now_ns, phase, momentum, precise, x, y, dx, dy,
-  )
+  let moved = match self.ext {
+    Some({ scroll: Some(f), .. }) =>
+      f(now_ns, phase, momentum, precise, x, y, dx, dy)
+    _ => self.scene.apply_scroll(now_ns, phase, momentum, precise, x, y, dx, dy)
+  }
   self.drop_scroll_settled()
   for list in self.lists {
     self.scroll_converges = self.scroll_converges + list.converge()

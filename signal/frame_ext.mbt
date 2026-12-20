@@ -15,10 +15,16 @@
 /// - `before_layout` once per staged frame, before the first layout.
 /// - `after_layout` after each layout of a shaping pass; `true` asks for
 ///   effects and layout to run again, at most twice per pass.
+/// - `finish_layout` once after those reruns, when any ran: a read-only
+///   pass over the last layout (measure, compensate, publish), never another
+///   rerun.
 /// - `needs_frame` whenever the driver decides whether a frame is owed.
 /// - `encode` in place of `Scene::encode`; `None` encodes the base packet, and
 ///   a `PacketError` fails the frame (`EncodeFailed`) rather than sending the
 ///   base packet without its sidecar.
+/// - `settle_accepted`, when set, settles an `Accepted` answer in place of
+///   the scene's plain settle (logical hits, hover, layers), so the hook
+///   publishes the presented state once instead of correcting the logical one.
 /// - `on_submit` with the window's answer to the staged packet, after the
 ///   scene applied it and an `Accepted` frame was promoted (`accepted`, the
 ///   accepted tables, `publish`), and before the write gate reopens and the
@@ -27,14 +33,43 @@
 ///   hidden or closing window) reaches `on_submit` as `NeedFull`, never
 ///   `teardown`: nothing was accepted, a whole new frame is owed, and the
 ///   hook stays installed.
+/// - `recover_unsupported` right after `on_submit` hears `UnsupportedFeature`:
+///   `true` when the hook narrowed what it encodes (fewer capabilities), so
+///   the window is not halted and the narrower packet is owed at once. It
+///   must answer `false` once nothing is left to drop, or the window would
+///   resend a refused packet forever.
+/// - `hover`, when set, takes the pointer moves a layered root tracks hover
+///   from, in place of the plain logical hit test: a presented (transformed,
+///   rounded-clip) scene hovers what the window shows.
+/// - `hover`, when set, also tracks hover for a root without layers.
+/// - `hit`, when set, answers every pointer hit test of the driver (press,
+///   release, drag targets, outside presses, the layer of a wheel; point and
+///   `require_action`) so they land where `hover` does.
+/// - `scroll`, when set, takes wheel and trackpad scrolls in place of
+///   `Scene::apply_scroll`, routed by the presented scene.
 /// - `teardown` only when the hook is replaced or removed (`set_frame_ext`,
 ///   `SignalHost::shutdown`).
 pub struct FrameExtHook {
   priv before_layout : (&@engine.TextLayoutPort) -> Unit
   priv after_layout : (&@engine.TextLayoutPort) -> Bool
+  priv finish_layout : (&@engine.TextLayoutPort) -> Unit
   priv needs_frame : () -> Bool
   priv encode : (Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError
+  priv settle_accepted : ((Float, Float) -> Unit)?
   priv on_submit : (@engine.SubmitResult) -> Unit
+  priv recover_unsupported : () -> Bool
+  priv hover : ((Float, Float) -> Unit)?
+  priv hit : ((Float, Float, Bool) -> @engine.StableId)?
+  priv scroll : ((
+    UInt64,
+    @engine.ScrollPhase,
+    @engine.MomentumPhase,
+    Bool,
+    Float,
+    Float,
+    Float,
+    Float,
+  ) -> Bool)?
   priv teardown : () -> Unit
 }
 
@@ -43,17 +78,38 @@ pub struct FrameExtHook {
 pub fn FrameExtHook::new(
   before_layout? : (&@engine.TextLayoutPort) -> Unit,
   after_layout? : (&@engine.TextLayoutPort) -> Bool,
+  finish_layout? : (&@engine.TextLayoutPort) -> Unit,
   needs_frame? : () -> Bool,
   encode? : (Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError,
+  settle_accepted? : (Float, Float) -> Unit,
   on_submit? : (@engine.SubmitResult) -> Unit,
+  recover_unsupported? : () -> Bool,
+  hover? : (Float, Float) -> Unit,
+  hit? : (Float, Float, Bool) -> @engine.StableId,
+  scroll? : (
+    UInt64,
+    @engine.ScrollPhase,
+    @engine.MomentumPhase,
+    Bool,
+    Float,
+    Float,
+    Float,
+    Float,
+  ) -> Bool,
   teardown? : () -> Unit,
 ) -> FrameExtHook {
   {
     before_layout: before_layout.unwrap_or(_ => ()),
     after_layout: after_layout.unwrap_or(_ => false),
+    finish_layout: finish_layout.unwrap_or(_ => ()),
     needs_frame: needs_frame.unwrap_or(() => false),
     encode: encode.unwrap_or((_, _, _, _) => None),
+    settle_accepted,
     on_submit: on_submit.unwrap_or(_ => ()),
+    recover_unsupported: recover_unsupported.unwrap_or(() => false),
+    hover,
+    hit,
+    scroll,
     teardown: teardown.unwrap_or(() => ()),
   }
 }
@@ -120,7 +176,13 @@ priv trait FramePoints {
   fn after_layout(Self, SceneDriver, &@engine.TextLayoutPort) -> Bool
   fn needs_frame(Self, SceneDriver) -> Bool
   fn encode(Self, SceneDriver, Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError
+  /// Settles an `Accepted` answer in the hook's place of the scene's plain
+  /// settle; `false` leaves it to the driver.
+  fn settle_accepted(Self, SceneDriver) -> Bool
   fn on_submit(Self, SceneDriver, @engine.SubmitResult) -> Unit
+  /// After `UnsupportedFeature`: whether the extension narrowed its packet, so
+  /// the window stays live.
+  fn recover_unsupported(Self, SceneDriver) -> Bool
 }
 
 ///|
@@ -149,8 +211,18 @@ impl FramePoints for NoExt with fn encode(_, _, _, _, _, _) {
 }
 
 ///|
+impl FramePoints for NoExt with fn settle_accepted(_, _) {
+  false
+}
+
+///|
 impl FramePoints for NoExt with fn on_submit(_, _, _) {
   ()
+}
+
+///|
+impl FramePoints for NoExt with fn recover_unsupported(_, _) {
+  false
 }
 
 ///|
@@ -174,6 +246,9 @@ impl FramePoints for ExtSlot with fn after_layout(_, d, shaper) {
     d.effect_runs_in_frame = d.effect_runs_in_frame + d.graph.flush()
     d.run_layout(shaper)
     reran = true
+  }
+  if reran {
+    (h.finish_layout)(shaper)
   }
   reran
 }
@@ -264,8 +339,27 @@ pub fn SceneDriver::staged_ext_packet(self : SceneDriver) -> StagedExtPacket? {
 }
 
 ///|
+impl FramePoints for ExtSlot with fn settle_accepted(_, d) {
+  match d.ext {
+    Some({ settle_accepted: Some(f), .. }) => {
+      f(d.vw, d.vh)
+      true
+    }
+    _ => false
+  }
+}
+
+///|
 impl FramePoints for ExtSlot with fn on_submit(_, d, res) {
   if d.ext is Some(h) {
     (h.on_submit)(res)
+  }
+}
+
+///|
+impl FramePoints for ExtSlot with fn recover_unsupported(_, d) {
+  match d.ext {
+    Some(h) => (h.recover_unsupported)()
+    None => false
   }
 }

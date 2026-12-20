@@ -192,6 +192,21 @@ fn SceneDriver::extend_text_selection(
 }
 
 ///|
+/// The pointer hit test of the driver: the extension's presented one when it
+/// set `hit`, else the plain accepted-snapshot one.
+fn SceneDriver::hit_accepted(
+  self : SceneDriver,
+  x : Float,
+  y : Float,
+  require_action : Bool,
+) -> @engine.StableId {
+  match self.ext {
+    Some({ hit: Some(f), .. }) => f(x, y, require_action)
+    _ => self.scene.hit_test_accepted(x, y, require_action~)
+  }
+}
+
+///|
 /// Primary pointer input after the layer hook and the outside-press handlers (§2.1).
 fn SceneDriver::apply_pointer_inner(
   self : SceneDriver,
@@ -211,7 +226,7 @@ fn SceneDriver::apply_pointer_inner(
       // the field). A press that does move focus commits a composing old
       // owner first, inside `focus_node` (rule L1), before anything here
       // reads a text value.
-      let top = self.scene.hit_test_accepted(x, y, require_action=false)
+      let top = self.hit_accepted(x, y, false)
       let target = if top.is_present() {
         self.focus_target(top)
       } else {
@@ -234,7 +249,7 @@ fn SceneDriver::apply_pointer_inner(
       } else {
         None
       }
-      let hit = self.scene.hit_test_accepted(x, y, require_action=true)
+      let hit = self.hit_accepted(x, y, true)
       let click = if self.layer_ok(hit) && self.accepted_entry(hit) is Some(_) {
         hit
       } else {
@@ -256,6 +271,13 @@ fn SceneDriver::apply_pointer_inner(
       }
     }
     Move => {
+      // A layered root tracks hover in its layer hook; without layers the
+      // extension's presented hover runs here (a drag owns the pointer).
+      if self.layers is None &&
+        !self.dragging() &&
+        self.ext is Some({ hover: Some(f), .. }) {
+        f(x, y)
+      }
       if self.pointer is Some({ text: Some(ts), .. }) {
         guard !self.check_pointer() else { return }
         self.extend_text_selection(ts, x, y)
@@ -282,7 +304,7 @@ fn SceneDriver::apply_pointer_inner(
       }
       self.end_pointer(Up) |> ignore
       guard s.click.is_present() else { return }
-      let hit = self.scene.hit_test_accepted(x, y, require_action=true)
+      let hit = self.hit_accepted(x, y, true)
       if pack_id(hit) == pack_id(s.click) &&
         self.layer_ok(hit) &&
         self.accepted_entry(hit) is Some(e) {

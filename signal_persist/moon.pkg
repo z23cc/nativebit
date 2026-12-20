@@ -1,0 +1,11 @@
+// Persistence for the Signal frontend: the persist bundle codec and the
+// restore state machine, run as a part of the workbench extension. Pure on
+// all four targets and never imports `element`.
+import {
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+}
+
+import {
+  "z23cc/nativebit" @nb,
+} for "test"

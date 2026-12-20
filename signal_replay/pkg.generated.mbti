@@ -14,6 +14,8 @@ pub fn eval_agent_line(SignalReplay, AgentCursor, String) -> String
 
 pub fn replay_script(SignalReplay, String) -> Array[@engine.SubmitResult?] raise ScriptReplayError
 
+pub fn replay_script_group(SignalReplayGroup, String) -> Array[Array[@engine.SubmitResult?]] raise ScriptReplayError
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub suberror ScriptReplayError {
@@ -37,12 +39,27 @@ pub struct SignalReplay {
   // private fields
 }
 pub fn SignalReplay::audit_last_accepted(Self) -> @engine.AuditReport
+pub fn SignalReplay::ax_packets(Self) -> Array[FixedArray[Byte]]
 pub fn SignalReplay::clipboard(Self) -> String
+pub fn SignalReplay::enable_ax(Self) -> Unit
+pub fn SignalReplay::enable_extended_packets(Self, UInt32) -> Bool
 pub fn SignalReplay::last_accepted_packet(Self) -> FixedArray[Byte]?
+pub fn SignalReplay::last_accepted_sidecar(Self) -> FixedArray[Byte]?
 pub fn SignalReplay::last_accepted_svg(Self) -> String? raise @engine.PacketDecodeError
-pub fn SignalReplay::new(@runtime_abi.RuntimeHost, @engine.DeterministicMetricsShaper, width_pt? : Float, height_pt? : Float, scale? : Float, work? : @signal_work.FrameWork) -> Self
+pub fn SignalReplay::new(@runtime_abi.RuntimeHost, @engine.DeterministicMetricsShaper, width_pt? : Float, height_pt? : Float, scale? : Float, work? : @signal_work.FrameWork, window_id? : UInt32) -> Self
+pub fn SignalReplay::now_ns(Self) -> UInt64
+pub fn SignalReplay::plan_submits(Self, Array[@engine.ScriptSubmitSpec]) -> Unit
 pub fn SignalReplay::run_frame(Self, @engine.ScriptFrame, Int32) -> @engine.SubmitResult? raise ScriptReplayError
 pub fn SignalReplay::signal_host(Self) -> @signal_host.SignalHost
+pub fn SignalReplay::submits(Self) -> Int32
+pub fn SignalReplay::window_id(Self) -> UInt32
+
+pub struct SignalReplayGroup {
+  // private fields
+}
+pub fn SignalReplayGroup::new(Array[SignalReplay]) -> Self
+pub fn SignalReplayGroup::run_frame(Self, @engine.ScriptFrame, Int32) -> Array[@engine.SubmitResult?] raise ScriptReplayError
+pub fn SignalReplayGroup::window(Self, UInt32) -> SignalReplay?
 
 // Type aliases
 

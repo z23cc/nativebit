@@ -51,7 +51,7 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
   let handlers : Map[UInt64, (DragEvent) -> Unit] = Map([])
   let guards : Map[UInt64, () -> Bool] = Map([])
   let hit_node = (x : Float, y : Float) => {
-    let top = self.scene.hit_test_accepted(x, y, require_action=false)
+    let top = self.hit_accepted(x, y, false)
     guard top.is_present() else { return @engine.StableId::invalid() }
     let found = Ref(@engine.StableId::invalid())
     self.scene.ax_live_is_hidden(top, p => {

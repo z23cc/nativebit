@@ -149,6 +149,9 @@ priv trait LayerHooks {
   /// Places the layers and runs AnchorLost callbacks; returns whether a callback ran.
   fn place(Self, Float, Float, &@engine.TextLayoutPort, Int32) -> (Bool, Int32)
   fn accepted(Self, Float, Float) -> Unit
+  /// Queues the exiting layers whose exit finished as of the accepted frame;
+  /// `accepted` runs it, and an extension that settles springs after it again.
+  fn collect_exits(Self) -> Unit
   /// Returns whether the layer stack consumed the pointer event.
   fn pointer(Self, Float, Float, @engine.PointerPhase, @engine.PointerButton) -> Bool
   /// Routes a Cancel key. Returns whether a layer took it.
@@ -842,7 +845,12 @@ impl LayerHooks for LayerCtl with fn accepted(self, vw, vh) {
   scene.clear_dirty(@engine.dirty_paint | @engine.dirty_scroll)
   scene.publish_accepted_snapshot(vw, vh)
   scene.republish_layer_hits(vw, vh)
-  for item in scene.completed_exit_layers() {
+  LayerHooks::collect_exits(self)
+}
+
+///|
+impl LayerHooks for LayerCtl with fn collect_exits(self) {
+  for item in self.driver.scene.completed_exit_layers() {
     let id = item.0
     if self.find(id) is Some(_) && !self.exit_done.contains(id) {
       self.exit_done.push(id)
@@ -891,7 +899,10 @@ impl LayerHooks for LayerCtl with fn pointer(self, x, y, phase, button) {
     // A drag owns the pointer: other nodes keep their hover and tooltips (rule F5).
     Move if d.dragging() => false
     Move => {
-      scene.apply_pointer(0U, Move, x, y) |> ignore
+      match d.ext {
+        Some({ hover: Some(f), .. }) => f(x, y)
+        _ => scene.apply_pointer(0U, Move, x, y) |> ignore
+      }
       LayerHooks::sync_tooltip(self)
       false
     }

@@ -201,9 +201,11 @@ fn check_hidden_decision(order : HiddenDecision) -> Unit raise {
   })
   focus_first(desktop, win, first) |> ignore
   let shaper = @engine.DeterministicMetricsShaper::new()
+  let driver = desktop.host.driver()
   win.answer = Retry
   desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
   assert_eq(desktop.step(shaper), 1)
+  let accepted_before = driver.accepted_frames()
   win.answer = Accepted
   let submits = win.submits
   let hide : @engine.HostEvent = Signal(1U, 0UL, WindowOccluded)
@@ -211,14 +213,19 @@ fn check_hidden_decision(order : HiddenDecision) -> Unit raise {
   match order {
     CloseApart => {
       desktop.handle_events([hide])
+      // Hiding immediately retired the in-flight Retry without faking Accepted.
+      assert_false(driver.graph().is_write_gate_closed())
+      assert_true(driver.staged_packet() is None)
+      assert_eq(driver.accepted_frames(), accepted_before)
+      assert_true(driver.is_occluded())
       desktop.handle_events([Signal(1U, 0UL, CloseRequested)])
-      // Hidden: the held packet is not resent, so the close keeps waiting.
-      desktop.step(shaper) |> ignore
+      // Gate is already open, so close settles immediately while still hidden.
+      assert_eq(seen, [""])
+      assert_true(desktop.exit_requested())
+      assert_eq(win.submits, submits)
+      assert_false(desktop.needs_frame())
       desktop.step(shaper) |> ignore
       assert_eq(win.submits, submits)
-      assert_eq(seen, [])
-      assert_false(desktop.exit_requested())
-      desktop.handle_events([show])
     }
     CloseTogether =>
       desktop.handle_events([hide, Signal(1U, 0UL, CloseRequested), show])
@@ -232,14 +239,15 @@ fn check_hidden_decision(order : HiddenDecision) -> Unit raise {
       )
       |> ignore
   }
-  // Shown again behind the waiting decision: the resend goes out and the decision is made.
-  assert_eq(seen, [])
-  assert_false(desktop.host.driver().is_occluded())
-  assert_true(desktop.needs_frame())
-  assert_eq(desktop.step(shaper), 0)
-  assert_eq(win.submits, submits + 1)
+  // In every order, hiding retired the in-flight frame so the decision settled
+  // at once without waiting for exposure or sending a hidden packet.
+  assert_false(driver.graph().is_write_gate_closed())
+  assert_true(driver.staged_packet() is None)
+  assert_eq(driver.accepted_frames(), accepted_before)
   assert_eq(seen, [""])
   assert_true(desktop.exit_requested())
+  assert_true(driver.is_occluded())
+  assert_eq(win.submits, submits)
   if order is QuitTogether {
     assert_eq(desktop.quit_token(), 42UL)
   }
@@ -247,7 +255,7 @@ fn check_hidden_decision(order : HiddenDecision) -> Unit raise {
 }
 
 ///|
-test "a close behind Retry in a hidden window settles once the window is shown" {
+test "a close behind Retry in a hidden window settles once hide retires the frame" {
   check_hidden_decision(CloseApart)
 }
 

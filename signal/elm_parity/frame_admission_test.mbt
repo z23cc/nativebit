@@ -1,5 +1,5 @@
 ///|
-test "I1: a hidden Retry keeps Replace pending until the next writable frame" {
+test "I1: hiding retires an in-flight Retry and lets queued Replace run without a packet" {
   let (replay, app) = make_p25_signal(@engine.DeterministicMetricsShaper::new())
   let driver = app.host.driver()
   let deliveries = []
@@ -23,21 +23,24 @@ test "I1: a hidden Retry keeps Replace pending until the next writable frame" {
     Some(Retry),
     None,
   ])
-  assert_true(driver.graph().is_write_gate_closed())
-  assert_eq(deliveries, [])
-  assert_true(!driver.needs_frame())
-  // Exposure resends the old packet. Only the next frame can take the stream.
+  // Hiding retired the in-flight frame without a fake Accepted: the gate opened,
+  // the queued Replace ran on the hidden step, and no packet was submitted.
+  assert_false(driver.graph().is_write_gate_closed())
+  assert_true(driver.staged_packet() is None)
+  assert_eq(driver.accepted_frames(), 1)
+  assert_eq(deliveries, [("New", false, true)])
+  assert_eq(app.text(), "New")
+  assert_false(driver.needs_frame())
+  // Exposure stages a fresh frame carrying the replaced text.
   assert_eq(
     @signal_replay.replay_script(replay, "frame 4 accepted\nsignal exposed"),
     [Some(Accepted)],
   )
-  assert_true(!driver.graph().is_write_gate_closed())
-  assert_eq(deliveries, [])
-  assert_eq(@signal_replay.replay_script(replay, "frame 5 accepted"), [
-    Some(Accepted),
-  ])
-  assert_eq(deliveries, [("New", false, true)])
-  @signal_replay.replay_script(replay, "frame 6 accepted") |> ignore
+  assert_false(driver.graph().is_write_gate_closed())
+  assert_eq(driver.accepted_frames(), 2)
+  assert_eq(deliveries.length(), 1)
+  assert_eq(app.text(), "New")
+  assert_eq(@signal_replay.replay_script(replay, "frame 5 accepted"), [None])
   assert_eq(deliveries.length(), 1)
   assert_eq(app.text(), "New")
 }

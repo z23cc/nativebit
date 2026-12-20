@@ -1,0 +1,73 @@
+///|
+test "RuntimeHost::flush_ext drives FrameExtHook and freezes StagedExtPacket across Retry" {
+  let host = @runtime_abi.RuntimeHost::new(
+    @signal.SceneDriver::new(
+      @signal.Graph::new(),
+      viewport_w=300.0,
+      viewport_h=200.0,
+    ),
+    @runtime_abi.HostConfig::new(contract_version=contract_v, platform="macos"),
+  )
+  let bundle = MockBundle::new()
+  bundle.host = Some(host)
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+
+  let events : Array[String] = []
+  let live_gen = Ref(7U)
+  let base_bytes : FixedArray[Byte] = [b'N', b'B', b'F', b'P']
+  let sidecar_bytes : FixedArray[Byte] = [b'E', b'X', b'T', b'1']
+  let hook = @signal.FrameExtHook::new(
+    before_layout=_ => events.push("before"),
+    after_layout=_ => {
+      events.push("after")
+      false
+    },
+    encode=(_, _, _, _) => {
+      events.push("encode")
+      Some(
+        @signal.StagedExtPacket::new(
+          base_bytes,
+          sidecar=sidecar_bytes,
+          required_caps=0x3U,
+          metrics_gen=live_gen.val,
+        ),
+      )
+    },
+    on_submit=res => {
+      let tag = match res {
+        Accepted => "Accepted"
+        Retry => "Retry"
+        _ => "Other"
+      }
+      events.push("submit:" + tag)
+    },
+  )
+  assert_true(host.driver().set_frame_ext(Some(hook)))
+
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let submitted : Array[(FixedArray[Byte], FixedArray[Byte]?, UInt32, UInt32)] = []
+  let out1 = host.flush_ext(shaper, submit=bytes => {
+    let ext = host.driver().staged_ext_packet().unwrap()
+    submitted.push((bytes, ext.sidecar, ext.required_caps, ext.metrics_gen))
+    Retry
+  })
+  assert_true(out1 is Frame(Staged(1), Some(Retry)))
+  assert_eq(events, ["before", "after", "encode", "submit:Retry"])
+  assert_eq(submitted.length(), 1)
+  assert_eq(submitted[0], (base_bytes, Some(sidecar_bytes), 0x3U, 7U))
+
+  // Retry resends the frozen packet without calling before/after/encode again.
+  events.clear()
+  live_gen.val = 99U
+  let out2 = host.flush_ext(shaper, submit=bytes => {
+    let ext = host.driver().staged_ext_packet().unwrap()
+    submitted.push((bytes, ext.sidecar, ext.required_caps, ext.metrics_gen))
+    Accepted
+  })
+  assert_true(out2 is Frame(HeldForRetry, Some(Accepted)))
+  assert_eq(events, ["submit:Accepted"])
+  assert_eq(submitted.length(), 2)
+  assert_eq(submitted[1], (base_bytes, Some(sidecar_bytes), 0x3U, 7U))
+  assert_eq(host.close(), 0)
+}

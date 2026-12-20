@@ -12,16 +12,26 @@ fn check_hidden_packet(retry~ : Bool) -> Unit raise {
     win.answer = Accepted
   }
   let submits = win.submits
+  let accepted_before = driver.accepted_frames()
+  let staged_before = driver.staged_frames()
   mac.handle_events([Signal(1U, 0UL, WindowOccluded)])
+  // Hiding retires any in-flight frame without a fake Accepted.
+  assert_false(driver.graph().is_write_gate_closed())
+  assert_eq(driver.accepted_frames(), accepted_before)
+  if retry {
+    assert_true(driver.staged_packet() is None)
+  }
   let needed = mac.needs_frame()
   let code = mac.step(shaper)
   assert_eq((needed, code, win.submits), (false, -2, submits))
-  assert_eq(driver.graph().is_write_gate_closed(), retry)
+  assert_false(driver.graph().is_write_gate_closed())
   assert_true(!mac.needs_frame())
   mac.handle_events([Signal(1U, 0UL, WindowExposed)])
   assert_true(mac.needs_frame())
   assert_eq(mac.step(shaper), 0)
   assert_eq(win.submits, submits + 1)
+  assert_eq(driver.staged_frames(), staged_before + 1)
+  assert_eq(driver.accepted_frames(), accepted_before + 1)
   assert_true(!driver.graph().is_write_gate_closed())
 }
 
@@ -31,7 +41,7 @@ test "I2: hidden dirty scene waits for exposure without waking the host" {
 }
 
 ///|
-test "I2: hidden Retry waits for exposure without waking the host" {
+test "I2: hidden Retry retires in flight and restages on exposure without waking while hidden" {
   check_hidden_packet(retry=true)
 }
 

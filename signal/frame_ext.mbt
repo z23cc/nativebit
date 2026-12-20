@@ -27,6 +27,14 @@
 ///   hidden or closing window) reaches `on_submit` as `NeedFull`, never
 ///   `teardown`: nothing was accepted, a whole new frame is owed, and the
 ///   hook stays installed.
+/// - `recover_unsupported` right after `on_submit` hears `UnsupportedFeature`:
+///   `true` when the hook narrowed what it encodes (fewer capabilities), so
+///   the window is not halted and the narrower packet is owed at once. It
+///   must answer `false` once nothing is left to drop, or the window would
+///   resend a refused packet forever.
+/// - `hover`, when set, takes the pointer moves a layered root tracks hover
+///   from, in place of the plain logical hit test: a presented (transformed,
+///   rounded-clip) scene hovers what the window shows.
 /// - `teardown` only when the hook is replaced or removed (`set_frame_ext`,
 ///   `SignalHost::shutdown`).
 pub struct FrameExtHook {
@@ -35,6 +43,8 @@ pub struct FrameExtHook {
   priv needs_frame : () -> Bool
   priv encode : (Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError
   priv on_submit : (@engine.SubmitResult) -> Unit
+  priv recover_unsupported : () -> Bool
+  priv hover : ((Float, Float) -> Unit)?
   priv teardown : () -> Unit
 }
 
@@ -46,6 +56,8 @@ pub fn FrameExtHook::new(
   needs_frame? : () -> Bool,
   encode? : (Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError,
   on_submit? : (@engine.SubmitResult) -> Unit,
+  recover_unsupported? : () -> Bool,
+  hover? : (Float, Float) -> Unit,
   teardown? : () -> Unit,
 ) -> FrameExtHook {
   {
@@ -54,6 +66,8 @@ pub fn FrameExtHook::new(
     needs_frame: needs_frame.unwrap_or(() => false),
     encode: encode.unwrap_or((_, _, _, _) => None),
     on_submit: on_submit.unwrap_or(_ => ()),
+    recover_unsupported: recover_unsupported.unwrap_or(() => false),
+    hover,
     teardown: teardown.unwrap_or(() => ()),
   }
 }
@@ -121,6 +135,9 @@ priv trait FramePoints {
   fn needs_frame(Self, SceneDriver) -> Bool
   fn encode(Self, SceneDriver, Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError
   fn on_submit(Self, SceneDriver, @engine.SubmitResult) -> Unit
+  /// After `UnsupportedFeature`: whether the extension narrowed its packet, so
+  /// the window stays live.
+  fn recover_unsupported(Self, SceneDriver) -> Bool
 }
 
 ///|
@@ -151,6 +168,11 @@ impl FramePoints for NoExt with fn encode(_, _, _, _, _, _) {
 ///|
 impl FramePoints for NoExt with fn on_submit(_, _, _) {
   ()
+}
+
+///|
+impl FramePoints for NoExt with fn recover_unsupported(_, _) {
+  false
 }
 
 ///|
@@ -267,5 +289,13 @@ pub fn SceneDriver::staged_ext_packet(self : SceneDriver) -> StagedExtPacket? {
 impl FramePoints for ExtSlot with fn on_submit(_, d, res) {
   if d.ext is Some(h) {
     (h.on_submit)(res)
+  }
+}
+
+///|
+impl FramePoints for ExtSlot with fn recover_unsupported(_, d) {
+  match d.ext {
+    Some(h) => (h.recover_unsupported)()
+    None => false
   }
 }

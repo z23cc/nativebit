@@ -803,3 +803,243 @@ pub fn Scene::set_text_target(
   self.mark_slot_hit_dirty(owner.idx)
   true
 }
+
+///|
+/// Direct presentation and extension writes by `StableId`, for a frontend that
+/// writes the `Scene` without `FrameArena::reconcile` (the Signal driver's
+/// extension slot). `reconcile` fills the same cold tables through
+/// `sync_springs_after_reconcile` / `sync_ext_after_reconcile`; a scene is
+/// written through one path or the other, never both.
+///
+/// Entries are keyed by the packed `StableId`, generation included, so a freed
+/// slot reused by a new node never inherits them; `prune_direct_ext` drops the
+/// dead ones.
+
+///|
+/// Sets the presentation transform of `id` and its state deltas, or clears both
+/// when the style is identity and there are no deltas.
+pub fn Scene::set_node_transform(
+  self : Scene,
+  id : StableId,
+  style : TransformStyle,
+  deltas : Array[TransformDelta],
+) -> Bool {
+  guard self.is_valid(id) else { return false }
+  let clean = style.sanitize()
+  let pk = pack_stable_id(id)
+  if clean.is_identity() && deltas.is_empty() {
+    guard self.cold is Some({ springs: Some(st), .. }) &&
+      (st.base_xforms.contains(pk) || st.xform_deltas.contains(pk)) else {
+      return false
+    }
+    st.base_xforms.remove(pk)
+    st.xform_deltas.remove(pk)
+  } else {
+    let st = self.ensure_cold().ensure_springs()
+    st.base_xforms[pk] = clean
+    if deltas.is_empty() {
+      st.xform_deltas.remove(pk)
+    } else {
+      st.xform_deltas[pk] = deltas.copy()
+    }
+  }
+  self.mark_slot_paint_dirty(id.idx)
+  self.mark_slot_hit_dirty(id.idx)
+  true
+}
+
+///|
+/// Sets the springs declared on `id`, last one per property winning; an empty
+/// array removes them, and the channels they drive stop at the next
+/// `sync_spring_targets`.
+pub fn Scene::set_node_springs(
+  self : Scene,
+  id : StableId,
+  specs : Array[SpringSpec],
+) -> Bool {
+  guard self.is_valid(id) else { return false }
+  let pk = pack_stable_id(id)
+  if specs.is_empty() {
+    guard self.cold is Some({ springs: Some(st), .. }) && st.specs.contains(pk) else {
+      return false
+    }
+    st.specs.remove(pk)
+  } else {
+    let dedup : Array[SpringSpec] = []
+    for s in specs {
+      let clean : SpringSpec = { ..s, config: s.config.sanitize(), }
+      let tag = spring_prop_tag(s.prop)
+      match dedup.search_by(d => spring_prop_tag(d.prop) == tag) {
+        Some(j) => dedup[j] = clean
+        None => dedup.push(clean)
+      }
+    }
+    self.ensure_cold().ensure_springs().specs[pk] = dedup
+  }
+  self.mark_slot_paint_dirty(id.idx)
+  true
+}
+
+///|
+/// Sets the icon `id` draws, tinted `tint`, or removes it with `None`.
+pub fn Scene::set_node_icon(
+  self : Scene,
+  id : StableId,
+  icon : (IconSource, @nb.Color)?,
+) -> Bool {
+  guard self.is_valid(id) else { return false }
+  let pk = pack_stable_id(id)
+  match icon {
+    Some((source, tint)) => {
+      let ext = self.ensure_cold().ensure_ext()
+      ext.icon_sources[pk] = source
+      let ts = self.text_styles[id.idx]
+      self.text_styles[id.idx] = { ..ts, color: tint, }
+    }
+    None => {
+      guard self.cold is Some({ ext: Some(ext), .. }) &&
+        ext.icon_sources.contains(pk) else {
+        return false
+      }
+      ext.icon_sources.remove(pk)
+      ext.resolved_icons.remove(pk)
+    }
+  }
+  self.recount_ext_nodes()
+  self.mark_slot_paint_dirty(id.idx)
+  true
+}
+
+///|
+/// Sets the offscreen surface `id` shows, or removes it with `None`.
+pub fn Scene::set_node_surface(
+  self : Scene,
+  id : StableId,
+  spec : SurfaceSpec?,
+) -> Bool {
+  guard self.is_valid(id) else { return false }
+  let pk = pack_stable_id(id)
+  match spec {
+    Some(s) => self.ensure_cold().ensure_ext().surface_specs[pk] = s
+    None => {
+      guard self.cold is Some({ ext: Some(ext), .. }) &&
+        ext.surface_specs.contains(pk) else {
+        return false
+      }
+      ext.surface_specs.remove(pk)
+    }
+  }
+  self.recount_ext_nodes()
+  self.mark_slot_paint_dirty(id.idx)
+  true
+}
+
+///|
+/// Recounts the nodes that need the extended encoder: rounded clips, icons and
+/// surfaces, each node once.
+fn Scene::recount_ext_nodes(self : Scene) -> Unit {
+  let mut total = 0
+  for s = 0; s < self.alive.length(); s = s + 1 {
+    if self.alive[s] && (self.control_flags[s] & ctrl_clip_rounded) != 0U {
+      total = total + 1
+    }
+  }
+  guard self.cold is Some({ ext: Some(ext), .. }) else {
+    if total > 0 {
+      self.ensure_cold().ensure_ext().ext_node_count = total
+    }
+    return
+  }
+  for pk, _ in ext.icon_sources {
+    let id = unpack_stable_id(pk)
+    if self.is_valid(id) &&
+      (self.control_flags[id.idx] & ctrl_clip_rounded) == 0U {
+      total = total + 1
+    }
+  }
+  for pk, _ in ext.surface_specs {
+    let id = unpack_stable_id(pk)
+    if self.is_valid(id) &&
+      (self.control_flags[id.idx] & ctrl_clip_rounded) == 0U &&
+      !ext.icon_sources.contains(pk) {
+      total = total + 1
+    }
+  }
+  ext.ext_node_count = total
+}
+
+///|
+/// Drops the direct-write entries of nodes freed since, so a reused slot starts
+/// clean, and recounts the extended nodes (a rounded clip set through
+/// `set_control_flags` counts too). Once per staged frame, before encoding.
+pub fn Scene::prune_direct_ext(self : Scene) -> Unit {
+  guard self.cold is Some(scold) else { return }
+  if scold.springs is Some(st) {
+    let dead : Array[UInt64] = []
+    for pk, _ in st.base_xforms {
+      if !self.is_valid(unpack_stable_id(pk)) {
+        dead.push(pk)
+      }
+    }
+    for pk, _ in st.xform_deltas {
+      if !self.is_valid(unpack_stable_id(pk)) {
+        dead.push(pk)
+      }
+    }
+    for pk, _ in st.specs {
+      if !self.is_valid(unpack_stable_id(pk)) {
+        dead.push(pk)
+      }
+    }
+    for pk in dead {
+      st.base_xforms.remove(pk)
+      st.xform_deltas.remove(pk)
+      st.specs.remove(pk)
+    }
+    self.sweep_spring_reconcile_invariants(st)
+    st.prune_dead_channels(self)
+  }
+  if scold.ext is Some(ext) {
+    let dead : Array[UInt64] = []
+    for pk, _ in ext.icon_sources {
+      if !self.is_valid(unpack_stable_id(pk)) {
+        dead.push(pk)
+      }
+    }
+    for pk, _ in ext.surface_specs {
+      if !self.is_valid(unpack_stable_id(pk)) {
+        dead.push(pk)
+      }
+    }
+    for pk, _ in ext.resolved_icons {
+      if !self.is_valid(unpack_stable_id(pk)) {
+        dead.push(pk)
+      }
+    }
+    for pk in dead {
+      ext.icon_sources.remove(pk)
+      ext.surface_specs.remove(pk)
+      ext.resolved_icons.remove(pk)
+    }
+  }
+  self.recount_ext_nodes()
+}
+
+///|
+/// The presentation half of a submit answer, for a frontend whose base settle
+/// (`on_submit_result`) already ran: `Accepted` commits springs and extended
+/// clips and republishes hits in presented space (`on_submit_result_presented`);
+/// any other answer drops the candidates the refused packet carried.
+pub fn Scene::settle_presented_after_base(
+  self : Scene,
+  res : SubmitResult,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+) -> Unit {
+  if res is Accepted {
+    self.on_submit_result_presented(Accepted, viewport_w_pt, viewport_h_pt)
+  } else {
+    self.discard_springs_submitted()
+    self.discard_ext_candidates()
+  }
+}

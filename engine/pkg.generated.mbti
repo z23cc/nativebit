@@ -1201,6 +1201,7 @@ pub fn Scene::on_submit_result_presented(Self, SubmitResult, Float, Float, pt_si
 pub fn Scene::overflow_of(Self, StableId) -> Overflow?
 pub fn[T : TextLayoutPort] Scene::place_overlay_layers(Self, Float, Float, T) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::presented_rect(Self, StableId) -> @nativebit.Rect?
+pub fn Scene::prune_direct_ext(Self) -> Unit
 pub fn Scene::prune_var_vl_indexed_heights(Self) -> Unit
 pub fn Scene::publish_accepted_keymap(Self) -> Unit
 pub fn Scene::publish_accepted_snapshot(Self, Float, Float) -> Unit
@@ -1230,6 +1231,10 @@ pub fn Scene::set_focus_scope(Self, StableId, UInt32) -> Bool
 pub fn Scene::set_keymap(Self, StableId, Array[UInt32], Array[UInt32]) -> Bool
 pub fn Scene::set_layout(Self, StableId, LayoutStyle) -> Bool
 pub fn Scene::set_layout_rect(Self, StableId, LayoutRect) -> Unit
+pub fn Scene::set_node_icon(Self, StableId, (IconSource, @nativebit.Color)?) -> Bool
+pub fn Scene::set_node_springs(Self, StableId, Array[SpringSpec]) -> Bool
+pub fn Scene::set_node_surface(Self, StableId, SurfaceSpec?) -> Bool
+pub fn Scene::set_node_transform(Self, StableId, TransformStyle, Array[TransformDelta]) -> Bool
 pub fn Scene::set_paint(Self, StableId, PaintStyle?) -> Bool
 pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
 pub fn Scene::set_root_node(Self, StableId) -> Bool
@@ -1243,6 +1248,7 @@ pub fn Scene::set_var_vl_indexed_heights(Self, StableId, Array[Float]) -> Unit
 pub fn Scene::set_var_vl_metrics(Self, StableId, Int32, Int32, Double, Double) -> Unit
 pub fn Scene::set_virtual_list_window(Self, StableId, VirtualListWindowSpec, Array[StableId]) -> Result[Unit, VirtualListDefect]
 pub fn Scene::settle_focus_scopes(Self, Float, Float) -> Bool
+pub fn Scene::settle_presented_after_base(Self, SubmitResult, Float, Float) -> Unit
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
 pub fn Scene::stable_ids_in_arena_order(Self, FrameArena) -> Array[StableId]

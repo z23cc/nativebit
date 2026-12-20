@@ -32,6 +32,7 @@ pub(all) suberror WindowSizeError {
 pub struct SignalHost {
   // private fields
 }
+pub fn SignalHost::accepted_metrics_gen(Self) -> UInt32
 pub fn SignalHost::ask_close(Self) -> Bool
 pub fn SignalHost::check_mount(Self) -> Unit raise SignalRunError
 pub fn SignalHost::check_stall(Self) -> Unit raise SignalRunError
@@ -41,18 +42,24 @@ pub fn SignalHost::handle_events(Self, Array[@engine.HostEvent]) -> Unit
 pub fn SignalHost::has_close_guard(Self) -> Bool
 pub fn SignalHost::host(Self) -> @runtime_abi.RuntimeHost
 pub fn SignalHost::last_unaccepted(Self) -> @engine.SubmitResult?
+pub fn SignalHost::metrics_gen(Self) -> UInt32
 pub fn SignalHost::needs_frame(Self) -> Bool
-pub fn SignalHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float, keys? : @signal.KeySource, on_close? : () -> Bool, cancel_quit? : (UInt64) -> Unit, on_toolbar_action? : (UInt32) -> Unit) -> Self
+pub fn SignalHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float, keys? : @signal.KeySource, on_close? : () -> Bool, cancel_quit? : (UInt64) -> Unit, on_toolbar_action? : (UInt32) -> Unit, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit) -> Self
+pub fn SignalHost::popup_context_menu(Self, FixedArray[Byte], UInt32, Float, Float) -> Bool
 pub fn SignalHost::prepare_decision(Self) -> Int32
 pub fn SignalHost::process(Self, @host.DispatchBatch) -> UInt64
 pub fn SignalHost::quit_ready(Self) -> Bool
 pub fn SignalHost::quit_token(Self) -> UInt64
 pub fn SignalHost::request_exit(Self) -> Unit
+pub fn SignalHost::set_cursor(Self, @host.CursorKind) -> Unit
+pub fn SignalHost::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
+pub fn SignalHost::set_menu(Self, FixedArray[Byte], UInt64) -> Bool
 pub fn SignalHost::shutdown(Self) -> Int32
 pub fn SignalHost::stat(Self, Int32) -> Int32
 pub fn[T : @engine.TextLayoutPort] SignalHost::step(Self, T) -> Int32
 pub fn[T : @engine.TextLayoutPort] SignalHost::step_paced(Self, T, generation~ : UInt32, frame_ns~ : UInt64) -> StepReport?
 pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(Self, T) -> StepReport
+pub fn SignalHost::titlebar_insets(Self) -> (Float, Float)
 pub fn SignalHost::unaccepted_submits(Self) -> Int32
 pub fn SignalHost::wait_ms(Self) -> Int32
 
@@ -82,4 +89,9 @@ pub(open) trait SignalWindowPort {
   fn supports_ext(Self) -> Bool = _
   fn submit_ext(Self, FixedArray[Byte], FixedArray[Byte], UInt32, UInt32) -> @engine.SubmitResult = _
   fn metrics_gen(Self) -> UInt32 = _
+  fn set_cursor(Self, @host.CursorKind) -> Unit = _
+  fn titlebar_insets(Self) -> (Float, Float) = _
+  fn set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit = _
+  fn set_menu(Self, FixedArray[Byte], UInt64) -> Bool = _
+  fn popup_context_menu(Self, FixedArray[Byte], UInt32, Float, Float) -> Bool = _
 }

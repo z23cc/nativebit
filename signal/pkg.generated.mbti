@@ -72,6 +72,14 @@ pub(all) enum ClipboardResult {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct ContextMenuRequest {
+  bytes : FixedArray[Byte]
+  x_pt : Float
+  y_pt : Float
+  trigger_seq_id : UInt32
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum DismissReason {
   Cancel
   OutsideClick
@@ -321,6 +329,7 @@ pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
 pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::is_occluded(Self) -> Bool
+pub fn SceneDriver::last_context_menu_seq(Self) -> UInt32
 pub fn SceneDriver::layer_scope(Self, Scope) -> Scope?
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
@@ -338,6 +347,7 @@ pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[
 pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
 pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
 pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit, owner? : Scope) -> Bool
+pub fn SceneDriver::on_context_menu_with_seq(Self, NodeHandle, (Float, Float, UInt32) -> Unit, owner? : Scope) -> Bool
 pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
 pub fn SceneDriver::on_files_dropped(Self, Scope, (Array[String]) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
@@ -368,6 +378,7 @@ pub fn SceneDriver::push_window_focus(Self, Bool) -> Unit
 pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> String) -> Bool
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
 pub fn SceneDriver::reload_text(Self, TextBuffer, String) -> Bool
+pub fn SceneDriver::request_context_menu(Self, FixedArray[Byte], Float, Float, trigger_seq_id? : UInt32) -> Bool
 pub fn SceneDriver::request_copy(Self, String, (ClipboardResult) -> Unit) -> Unit
 pub fn SceneDriver::retire_in_flight(Self, replay_input? : Bool) -> Bool
 pub fn SceneDriver::reveal_selection(Self, TextBuffer) -> Bool
@@ -404,6 +415,7 @@ pub fn SceneDriver::staged_packet_digest(Self) -> UInt64
 pub fn SceneDriver::staged_packet_len(Self) -> Int32
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
 pub fn SceneDriver::take_clipboard_writes(Self) -> Array[String]
+pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
 pub fn SceneDriver::tooltip(Self, Scope, UInt64, UInt64, (Scope, NodeHandle) -> Unit, placement? : @engine.Placement, gap_pt? : Float) -> Bool
 pub fn SceneDriver::track_drag_bounds(Self, NodeHandle) -> () -> @nativebit.Rect?
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit

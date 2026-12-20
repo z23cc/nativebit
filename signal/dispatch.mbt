@@ -832,7 +832,7 @@ fn SceneDriver::apply_pointer(
     return
   }
   if button is Secondary && phase is Down && self.context_hook is Some(h) {
-    (h.open)(x, y) |> ignore
+    (h.open)(x, y, seq_id) |> ignore
     return
   }
   if self.focus_hook is Some(h) && button is Primary {

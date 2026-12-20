@@ -100,6 +100,88 @@ pub impl SignalWindowPort for NativeWindow with fn set_file_drop(self, enabled) 
 }
 
 ///|
+pub impl SignalWindowPort for NativeWindow with fn supports_ext(_self) {
+  true
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn submit_ext(
+  self,
+  base_bytes,
+  sidecar_bytes,
+  _required_caps,
+  _metrics_gen,
+) {
+  self.submit_packet_ext(base_bytes, sidecar_bytes)
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn metrics_gen(self) {
+  NativeWindow::metrics_gen(self)
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn set_cursor(self, cursor) {
+  NativeWindow::set_cursor(self, cursor)
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn titlebar_insets(self) {
+  NativeWindow::titlebar_insets(self)
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn set_drag_rects(
+  self,
+  metrics_gen,
+  rects,
+) {
+  NativeWindow::set_drag_rects(self, metrics_gen, rects)
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn set_menu(
+  self,
+  bytes,
+  revision,
+) {
+  if self.handle == 0L {
+    return false
+  }
+  if revision != 0UL && revision == self.last_menu_revision {
+    return true
+  }
+  if self.set_menu_raw(bytes) {
+    self.last_menu_revision = revision
+    true
+  } else {
+    false
+  }
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn popup_context_menu(
+  self,
+  bytes,
+  trigger_seq_id,
+  x_pt,
+  y_pt,
+) {
+  if self.handle == 0L {
+    return false
+  }
+  nb_host_menu_popup(
+    self.handle,
+    bytes,
+    bytes.length(),
+    x_pt,
+    y_pt,
+    trigger_seq_id,
+  ) ==
+  1
+}
+
+///|
 /// The Signal window's file dialogs: `NSOpenPanel` / `NSSavePanel` sheets on that one window.
 /// Any other window id is refused.
 priv struct SignalDialogPort {
@@ -150,6 +232,7 @@ pub fn run_signal(
   height~ : Int32 = 600,
   toolbar? : SignalToolbar,
   on_close? : () -> Bool,
+  on_menu_command? : (UInt32, UInt64, UInt32) -> Unit,
   on_turn? : (SignalMacHost) -> Unit,
 ) -> Unit raise {
   @signal_host.validate_window_size(width, height)
@@ -197,6 +280,7 @@ pub fn run_signal(
     // Clears the native pending token so the next Cmd+Q asks again.
     cancel_quit=token => ctx.cancel_quit(token) |> ignore,
     on_toolbar_action?=toolbar.map(bar => index => bar.activate(index)),
+    on_menu_command?,
   )
   // The mask follows whatever the turn changed, `on_turn` included.
   let after_turn = fn() {

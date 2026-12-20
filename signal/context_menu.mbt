@@ -1,23 +1,60 @@
 ///|
+/// A pending request for the host to present a native popup context menu at a safe turn point.
+/// Never assumes a `ContextMenuDismissed` event: the request is consumed once before popup,
+/// active pointer capture is cancelled first, and any selection arrives asynchronously via
+/// `HostCommand::MenuCommand`.
+#derive(Eq, Debug)
+pub(all) struct ContextMenuRequest {
+  bytes : FixedArray[Byte]
+  x_pt : Float
+  y_pt : Float
+  trigger_seq_id : UInt32
+}
+
+///|
 /// Context menus. A Secondary press goes to the topmost node of the last accepted frame under
 /// the pointer and bubbles up its ancestors, within that node's layer, to the nearest node with a
-/// handler from `on_context_menu` that may take input now. It never reaches a covered sibling and
-/// never leaves an overlay for the layers below. A press the layer stack takes (outside a
-/// dismissible layer, or under a modal) opens no menu.
+/// handler from `on_context_menu` / `on_context_menu_with_seq` that may take input now. It never
+/// reaches a covered sibling and never leaves an overlay for the layers below. A press the layer
+/// stack takes (outside a dismissible layer, or under a modal) opens no menu.
 ///
 /// The menu takes the pointer: before its handler runs, the primary pointer's session ends with
 /// `Cancel` (rule F), so a press held through the right click clicks nothing on release and an
 /// open drag hears `Cancel`.
 ///
-/// Built by the first `on_context_menu`, so a driver without context menus links none of it.
+/// Built by the first context menu registration or request, so a driver without context menus
+/// links none of it.
 priv struct ContextHook {
-  handlers : Map[UInt64, Bound[(Float, Float) -> Unit]]
+  handlers : Map[UInt64, Bound[(Float, Float, UInt32) -> Unit]]
   /// The scope each registration lives in (rule J3): disposed when the node's scope or the
   /// registration's owner goes, or when a new registration replaces it, and removing only its own
   /// handler, so a late cleanup never takes away a newer binding on the same node.
   regs : Map[UInt64, Scope]
+  /// The `seq_id` of the Secondary `Down` that triggered the most recent context menu handler.
+  mut last_trigger_seq : UInt32
+  /// Latest unconsumed native popup request staged for the host's next safe turn point.
+  mut pending_popup : ContextMenuRequest?
   /// Runs the handler a Secondary press at the point reaches; whether one ran.
-  open : (Float, Float) -> Bool
+  open : (Float, Float, UInt32) -> Bool
+}
+
+///|
+fn SceneDriver::ensure_context_hook(self : SceneDriver) -> ContextHook {
+  match self.context_hook {
+    Some(h) => h
+    None => {
+      let handlers = Map([])
+      let h : ContextHook = {
+        handlers,
+        regs: Map([]),
+        last_trigger_seq: 0U,
+        pending_popup: None,
+        open: (x, y, seq_id) => self.open_context_menu(handlers, x, y, seq_id),
+      }
+      self.context_hook = Some(h)
+      h
+    }
+  }
 }
 
 ///|
@@ -32,6 +69,19 @@ pub fn SceneDriver::on_context_menu(
   handler : (Float, Float) -> Unit,
   owner? : Scope,
 ) -> Bool {
+  self.on_context_menu_with_seq(node, (x, y, _) => handler(x, y), owner?)
+}
+
+///|
+/// Like `on_context_menu`, also delivering the triggering Secondary press's `trigger_seq_id`
+/// so the app can pass it to `request_context_menu` / native `popup_context_menu` for strict
+/// late Secondary `Up` suppression.
+pub fn SceneDriver::on_context_menu_with_seq(
+  self : SceneDriver,
+  node : NodeHandle,
+  handler : (Float, Float, UInt32) -> Unit,
+  owner? : Scope,
+) -> Bool {
   guard !self.graph.is_write_gate_closed() &&
     physical_equal(node.scene(), self.scene) &&
     node.is_alive() else {
@@ -41,22 +91,10 @@ pub fn SceneDriver::on_context_menu(
     (o.is_disposed() || !physical_equal(o.graph(), self.graph)) {
     return false
   }
-  let hook = match self.context_hook {
-    Some(h) => h
-    None => {
-      let handlers = Map([])
-      let h : ContextHook = {
-        handlers,
-        regs: Map([]),
-        open: (x, y) => self.open_context_menu(handlers, x, y),
-      }
-      self.context_hook = Some(h)
-      h
-    }
-  }
+  let hook = self.ensure_context_hook()
   let k = pack_id(node.id())
   let scope = node.scope()
-  let bound : Bound[(Float, Float) -> Unit] = { scope, run: handler, }
+  let bound : Bound[(Float, Float, UInt32) -> Unit] = { scope, run: handler, }
   let reg = scope.child()
   reg.on_cleanup(() => {
     if hook.handlers.get(k) is Some(b) && physical_equal(b, bound) {
@@ -79,12 +117,64 @@ pub fn SceneDriver::on_context_menu(
 }
 
 ///|
+/// The `trigger_seq_id` of the Secondary `Down` that most recently invoked a context menu
+/// handler, or `0` if none has.
+pub fn SceneDriver::last_context_menu_seq(self : SceneDriver) -> UInt32 {
+  match self.context_hook {
+    Some(h) => h.last_trigger_seq
+    None => 0U
+  }
+}
+
+///|
+/// Stages an encoded `NBMN` context menu popup for the host to present at the next safe turn
+/// point (outside any frame in flight and after cancelling active pointer capture). When
+/// `trigger_seq_id` is omitted, inherits `last_context_menu_seq()`. Replaces any earlier
+/// unconsumed request; refuses an empty payload.
+pub fn SceneDriver::request_context_menu(
+  self : SceneDriver,
+  bytes : FixedArray[Byte],
+  x_pt : Float,
+  y_pt : Float,
+  trigger_seq_id? : UInt32,
+) -> Bool {
+  guard !bytes.is_empty() else { return false }
+  let hook = self.ensure_context_hook()
+  let seq = match trigger_seq_id {
+    Some(s) => s
+    None => hook.last_trigger_seq
+  }
+  hook.pending_popup = Some({ bytes, x_pt, y_pt, trigger_seq_id: seq, })
+  true
+}
+
+///|
+/// Takes the pending native context menu popup request at a safe turn point (write gate open
+/// and not inside input consumption), cancelling active pointer capture first so the native
+/// menu tracking loop never leaves a stuck press or drag behind. Never assumes a
+/// `ContextMenuDismissed` event.
+pub fn SceneDriver::take_context_menu_request(
+  self : SceneDriver,
+) -> ContextMenuRequest? {
+  guard !self.graph.is_write_gate_closed() && !self.consuming else {
+    return None
+  }
+  guard self.context_hook is Some(hook) && hook.pending_popup is Some(req) else {
+    return None
+  }
+  hook.pending_popup = None
+  self.cancel_pointer_capture() |> ignore
+  Some(req)
+}
+
+///|
 /// Runs the context menu handler a Secondary press at `(x, y)` reaches, if any.
 fn SceneDriver::open_context_menu(
   self : SceneDriver,
-  handlers : Map[UInt64, Bound[(Float, Float) -> Unit]],
+  handlers : Map[UInt64, Bound[(Float, Float, UInt32) -> Unit]],
   x : Float,
   y : Float,
+  seq_id : UInt32,
 ) -> Bool {
   let scene = self.scene
   let top = scene.hit_test_accepted(x, y)
@@ -94,7 +184,7 @@ fn SceneDriver::open_context_menu(
     return false
   }
   let layer = scene.layer_index_of(top)
-  let found : Ref[(@engine.StableId, Bound[(Float, Float) -> Unit])?] = Ref(
+  let found : Ref[(@engine.StableId, Bound[(Float, Float, UInt32) -> Unit])?] = Ref(
     None,
   )
   scene.ax_live_is_hidden(top, p => {
@@ -124,7 +214,10 @@ fn SceneDriver::open_context_menu(
     self.layer_ok(at) else {
     return false
   }
-  self.invoke_app(() => (b.run)(x, y))
+  if self.context_hook is Some(hook) {
+    hook.last_trigger_seq = seq_id
+  }
+  self.invoke_app(() => (b.run)(x, y, seq_id))
   true
 }
 

@@ -1,6 +1,6 @@
 import {
   "z23cc/nativebit/host/dialog_codec",
-  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/host/menu_codec",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",

@@ -6,6 +6,7 @@ import {
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
+  "z23cc/nativebit/host/menu_codec",
   "z23cc/nativebit/task",
 }
 
@@ -76,7 +77,7 @@ pub fn check_nbax_v4(UInt32) -> Unit raise @host.HostProtocolError
 
 pub fn check_nbax_v5(UInt32) -> Unit raise @host.HostProtocolError
 
-pub fn decode_menu_snapshot(FixedArray[Byte]) -> MenuSnapshot raise MenuCodecError
+pub fn decode_menu_snapshot(FixedArray[Byte]) -> @menu_codec.MenuSnapshot raise @menu_codec.MenuCodecError
 
 pub fn decode_nbax_v1(FixedArray[Byte]) -> Result[@host.DecodedNbax, String]
 
@@ -98,7 +99,7 @@ pub fn[Msg] div() -> Element[Msg]
 
 pub fn encode_file_dialog_spec(@host.FileDialogSpec) -> FixedArray[Byte]
 
-pub fn encode_menu_snapshot(MenuSnapshot) -> FixedArray[Byte] raise MenuCodecError
+pub fn encode_menu_snapshot(@menu_codec.MenuSnapshot) -> FixedArray[Byte] raise @menu_codec.MenuCodecError
 
 pub fn encode_nbax_v1(@host.AxSnapshot, UInt32, Map[UInt64, String], label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> @host.AxEncodedPacket
 
@@ -239,26 +240,6 @@ pub fn[Msg] virtual_list_var(UInt64, Int32, Double, Int32, Int32, (Int32, Int32)
 pub fn virtual_list_window(Int32, Int32, Double, Double, overscan? : Int32, stride? : Int32) -> (Int32, Int32)
 
 // Errors
-#derive(Eq, @debug.Debug)
-pub suberror MenuCodecError {
-  TruncatedHeader
-  BadMagic(UInt32)
-  UnsupportedVersion(UInt32)
-  NonZeroReservedFlags(UInt32)
-  TooManyItems(Int32)
-  TruncatedPayload
-  TrailingBytes(Int32)
-  InvalidItemId(Int32, UInt32)
-  DuplicateItemId(Int32, UInt32)
-  InvalidParentId(Int32, UInt32)
-  InvalidItemKind(Int32, UInt32)
-  InvalidItemFlags(Int32, UInt32)
-  InvalidUtf8(Int32)
-  InvalidShortcut(Int32, String)
-  DuplicateSystemShortcut(Int32, String)
-  TitleTooLong(Int32, Int32)
-}
-
 #derive(Eq, @debug.Debug)
 pub suberror ScriptReplayError {
   ParseFailed(@engine.ScriptParseError)
@@ -452,57 +433,6 @@ pub(all) struct FrameDemand {
   max_ack_serial : UInt64
   submitted : @engine.SubmitResult?
 }
-
-#derive(Eq, @debug.Debug)
-pub(all) enum MenuItemKind {
-  Action
-  Submenu
-  Separator
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) enum MenuKeyOwner {
-  System
-  Runtime
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) enum MenuRole {
-  Normal
-  AppQuit
-  AppHide
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) struct MenuRow {
-  id : UInt32
-  parent_id : UInt32
-  kind : MenuItemKind
-  title : String
-  enabled : Bool
-  checked : Bool
-  shortcut : MenuShortcut?
-  role : MenuRole
-}
-pub fn MenuRow::action(UInt32, UInt32, String, enabled? : Bool, checked? : Bool, shortcut? : MenuShortcut, role? : MenuRole) -> Self
-pub fn MenuRow::separator(UInt32, id? : UInt32) -> Self
-pub fn MenuRow::submenu(UInt32, UInt32, String, enabled? : Bool) -> Self
-
-#derive(Eq, @debug.Debug)
-pub(all) struct MenuShortcut {
-  key : String
-  modifiers : UInt32
-  owner : MenuKeyOwner
-}
-pub fn MenuShortcut::runtime_only() -> Self
-pub fn MenuShortcut::system(String, UInt32) -> Self
-
-#derive(Eq, @debug.Debug)
-pub(all) struct MenuSnapshot {
-  revision : UInt64
-  items : Array[MenuRow]
-}
-pub fn MenuSnapshot::empty() -> Self
 
 pub struct ModuleRef {
   id : UInt64
@@ -806,6 +736,20 @@ pub using @host {type HostCommand}
 pub using @host {type HostProtocolError}
 
 pub using @host {type MemoryClipboard}
+
+pub using @menu_codec {type MenuCodecError}
+
+pub using @menu_codec {type MenuItemKind}
+
+pub using @menu_codec {type MenuKeyOwner}
+
+pub using @menu_codec {type MenuRole}
+
+pub using @menu_codec {type MenuRow}
+
+pub using @menu_codec {type MenuShortcut}
+
+pub using @menu_codec {type MenuSnapshot}
 
 pub using @host {type NoopClipboard}
 

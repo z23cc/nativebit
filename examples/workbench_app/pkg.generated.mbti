@@ -7,6 +7,7 @@ import {
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
+  "z23cc/nativebit/host/menu_codec",
 }
 
 // Values
@@ -72,7 +73,7 @@ pub let wb_cmd_undo : UInt32
 
 pub fn wb_command_items() -> Array[@base.CommandItem]
 
-pub fn wb_context_menu_snapshot(UInt64, Bool) -> @element.MenuSnapshot
+pub fn wb_context_menu_snapshot(UInt64, Bool) -> @menu_codec.MenuSnapshot
 
 pub let wb_drag_spacer_key : UInt64
 
@@ -124,7 +125,7 @@ pub let wb_menu_stream_id : UInt64
 
 pub fn wb_min_f(Float, Float) -> Float
 
-pub fn wb_native_menu_bar(UInt64, Bool, can_undo? : Bool, can_redo? : Bool, var_vl_mode? : Bool, surface_demo_mode? : Bool, peer2_open? : Bool) -> @element.MenuSnapshot
+pub fn wb_native_menu_bar(UInt64, Bool, can_undo? : Bool, can_redo? : Bool, var_vl_mode? : Bool, surface_demo_mode? : Bool, peer2_open? : Bool) -> @menu_codec.MenuSnapshot
 
 pub let wb_palette_id : UInt64
 

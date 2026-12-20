@@ -312,3 +312,198 @@ test "multiline batch edits delete only the current soft-wrapped line" {
 test "multiline Retry replays editing and line deletion with fresh wrapping" {
   assert_eq(edit_then_delete_wrapped_line(true), "abcdefghijkl")
 }
+
+///|
+test "first TextField mounted inside a frame effect sets input_shaper for line deletion" {
+  // Case A: multiline field mounted when effect runs during frame 2.
+  {
+    let driver = @signal.SceneDriver::new(
+      @signal.Graph::new(),
+      viewport_w=300.0,
+      viewport_h=200.0,
+    )
+    let root = driver
+      .mount_root(1UL, focus_scope_flags=@engine.scope_autofocus)
+      .unwrap()
+    let editing = root.scope().signal(false)
+    let buf_ref : Ref[@signal.TextBuffer?] = Ref(None)
+    root
+    .scope()
+    .effect(() => {
+      if editing.get() && buf_ref.val is None {
+        let buf = @signal.TextBuffer::new(
+          root.scope(),
+          initial="line1\nline2\nline3",
+          multiline=true,
+        )
+        buf_ref.val = Some(buf)
+        ignore(
+          driver
+          .mount_text_field(
+            root.scope(),
+            root,
+            101UL,
+            buf,
+            layout=@engine.LayoutStyle::default()
+              .with_w(Pt(200.0))
+              .with_h(Pt(80.0)),
+          )
+          .unwrap(),
+        )
+      }
+    })
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    // Frame 1 has zero text fields.
+    assert_true(driver.frame(shaper) is Staged(1))
+    // Frame 2 mounts the first multiline field inside its effect pass.
+    editing.set(true)
+    assert_true(driver.frame(shaper) is Staged(2))
+    let buf = buf_ref.val.unwrap()
+    assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+    assert_true(driver.ime_owner_id() is Some(_))
+    driver.push_host_key(
+      Window,
+      0U,
+      0U,
+      session=driver.ime_session(),
+      seq=1UL,
+      interps=[Selector(@engine.sel_delete_to_beginning_of_line)],
+    )
+    assert_eq(buf.text(), "line1\nline2\n")
+  }
+  // Case B: soft-wrapped field mounted during frame 2 proves input_shaper is set
+  // (not falling back to unshaped hard-line deletion of the entire single hard line).
+  let driver = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=32.0,
+    viewport_h=120.0,
+  )
+  let layout = @engine.LayoutStyle::default().with_w(Pt(32.0)).with_h(Pt(100.0))
+  let root = driver.mount_root(1UL, layout~).unwrap()
+  let show = root.scope().signal(false)
+  let buf_ref : Ref[@signal.TextBuffer?] = Ref(None)
+  let node_ref : Ref[@signal.NodeHandle?] = Ref(None)
+  root
+  .scope()
+  .effect(() => {
+    if show.get() && buf_ref.val is None {
+      let buf = @signal.TextBuffer::new(
+        root.scope(),
+        initial="abcdefghijkl",
+        multiline=true,
+      )
+      buf_ref.val = Some(buf)
+      node_ref.val = driver.mount_text_field(
+        root.scope(),
+        root,
+        102UL,
+        buf,
+        layout~,
+      )
+    }
+  })
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(1))
+  show.set(true)
+  assert_true(driver.frame(shaper) is Staged(2))
+  let buf = buf_ref.val.unwrap()
+  assert_true(driver.focus_id(node_ref.val.unwrap().id()))
+  assert_eq(
+    driver.push_key(
+      @signal.KeyInput::selector(@engine.sel_delete_to_beginning_of_line),
+    ),
+    L1,
+  )
+  // Only the last visual (soft-wrapped) line was deleted, not the whole hard line.
+  assert_true(buf.text().length() > 0)
+  assert_true(buf.text().length() < "abcdefghijkl".length())
+}
+
+///|
+fn mount_swapped_field(
+  initial : String,
+  width : Float,
+  left_steps : Int32,
+) -> (@signal.SceneDriver, Ref[@signal.TextBuffer?], Ref[@signal.NodeHandle?]) raise {
+  let driver = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=width,
+    viewport_h=120.0,
+  )
+  let root = driver.mount_root(1UL).unwrap()
+  let scope = root.scope()
+  let doc = scope.signal(0)
+  let current : Ref[@signal.Scope?] = Ref(None)
+  let buf : Ref[@signal.TextBuffer?] = Ref(None)
+  let node : Ref[@signal.NodeHandle?] = Ref(None)
+  scope.effect(() => {
+    let d = doc.get()
+    if current.val is Some(old) {
+      old.dispose()
+    }
+    let child = scope.child()
+    current.val = Some(child)
+    let buffer = @signal.TextBuffer::new(child, multiline=true, initial~)
+    for _ in 0..<left_steps {
+      buffer.apply_selector(@engine.sel_move_left) |> ignore
+    }
+    buf.val = Some(buffer)
+    node.val = driver.mount_text_field(
+      child,
+      root,
+      (10 + d).to_uint64(),
+      buffer,
+      layout=@engine.LayoutStyle::default().with_w(Pt(width)).with_h(Pt(100.0)),
+    )
+  })
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(driver.frame(shaper) is Staged(1))
+  // Switch document: old scope disposes (text_fields hits 0) and mounts replacement in frame 2.
+  doc.set(1)
+  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.focus_id(node.val.unwrap().id()))
+  (driver, buf, node)
+}
+
+///|
+test "sole TextField swapped by a frame effect keeps input_shaper for Cmd+Backspace and MoveUp" {
+  // Hard-line multiline swap (matches probe_swapped_field).
+  {
+    let (driver, buf, _) = mount_swapped_field(
+      "first\nsecond\nthird", 140.0, 10,
+    )
+    let buffer = buf.val.unwrap()
+    assert_eq(buffer.state().focus, 8)
+    assert_eq(
+      driver.push_key(
+        @signal.KeyInput::selector(@engine.sel_delete_to_beginning_of_line),
+      ),
+      L1,
+    )
+    assert_eq(buffer.text(), "first\ncond\nthird")
+    assert_eq(buffer.state().focus, 6)
+  }
+  {
+    let (driver, buf, _) = mount_swapped_field(
+      "first\nsecond\nthird", 140.0, 10,
+    )
+    let buffer = buf.val.unwrap()
+    assert_eq(buffer.state().focus, 8)
+    assert_eq(
+      driver.push_key(@signal.KeyInput::selector(@engine.sel_move_up)),
+      L1,
+    )
+    assert_eq(buffer.state().focus, 2)
+  }
+  // Soft-wrapped swap proves input_shaper is restored after text_fields dipped to 0.
+  let (driver, buf, _) = mount_swapped_field("abcdefghijkl", 32.0, 0)
+  let buffer = buf.val.unwrap()
+  assert_eq(
+    driver.push_key(
+      @signal.KeyInput::selector(@engine.sel_delete_to_beginning_of_line),
+    ),
+    L1,
+  )
+  assert_true(buffer.text().length() > 0)
+  assert_true(buffer.text().length() < "abcdefghijkl".length())
+}

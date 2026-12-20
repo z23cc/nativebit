@@ -533,3 +533,220 @@ test "SignalHost narrow API: has_close_guard, quit_ready, prepare_decision, ask_
   assert_true(guarded.exit_requested())
   assert_eq(guarded.shutdown(), 0)
 }
+
+///|
+test "halted SignalHost with active FrameExtHook.needs_frame does not stall and recovers on wake" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  // Case A: unsupported port refuses sidecar -> halts; active hook does not spin to SubmitStalled.
+  {
+    let (mac, win, host) = ext_list_host(can_ext=false)
+    let driver = host.driver()
+    assert_true(
+      driver.set_frame_ext(
+        Some(
+          @signal.FrameExtHook::new(needs_frame=() => true, encode=(_, _, _, _) => {
+            Some(
+              @signal.StagedExtPacket::new(
+                [b'B', b'A', b'S', b'E'],
+                sidecar=[b'S', b'I', b'D', b'E'],
+                required_caps=1U,
+                metrics_gen=1U,
+              ),
+            )
+          }),
+        ),
+      ),
+    )
+    let r1 = mac.step_report(shaper)
+    assert_eq(r1.submitted, Some(UnsupportedFeature))
+    assert_false(driver.ext_needs_frame())
+    assert_false(mac.needs_frame())
+    for _ in 0..<125 {
+      let r = mac.step_report(shaper)
+      assert_eq(r.submitted, None)
+      mac.check_stall()
+    }
+    assert_eq(mac.unaccepted_submits(), 1)
+    assert_eq(win.base.submits, 0)
+    assert_eq(win.ext_submits.length(), 0)
+    assert_eq(mac.shutdown(), 0)
+  }
+  // Case B: supported port answers UnsupportedFeature -> halts, then input wakes and recovers.
+  let (mac, win, host) = ext_list_host(can_ext=true)
+  assert_true(mac.enable_extended_packets())
+  let driver = host.driver()
+  assert_true(
+    driver.set_frame_ext(
+      Some(
+        @signal.FrameExtHook::new(needs_frame=() => true, encode=(_, _, _, _) => {
+          Some(
+            @signal.StagedExtPacket::new(
+              [b'B', b'A', b'S', b'E'],
+              sidecar=[b'S', b'I', b'D', b'E'],
+              required_caps=1U,
+              metrics_gen=5U,
+            ),
+          )
+        }),
+      ),
+    ),
+  )
+  win.base.answer = UnsupportedFeature
+  let r1 = mac.step_report(shaper)
+  assert_eq(r1.submitted, Some(UnsupportedFeature))
+  assert_false(driver.ext_needs_frame())
+  assert_false(mac.needs_frame())
+  for _ in 0..<125 {
+    let r = mac.step_report(shaper)
+    assert_eq(r.submitted, None)
+    mac.check_stall()
+  }
+  assert_eq(win.ext_submits.length(), 1)
+
+  // Input wakes the driver and restores frame demand from the extension hook.
+  win.base.answer = Accepted
+  mac.handle_events([Pointer(1U, 10UL, 1U, Move, Primary, 0U, 10.0, 10.0)])
+  assert_true(driver.ext_needs_frame())
+  assert_true(mac.needs_frame())
+  let r2 = mac.step_report(shaper)
+  assert_eq(r2.code, 0)
+  assert_eq(r2.submitted, Some(Accepted))
+  assert_eq(mac.unaccepted_submits(), 0)
+  assert_eq(win.ext_submits.length(), 2)
+  assert_eq(mac.shutdown(), 0)
+}
+
+///|
+test "SignalHost does not submit when FrameExtHook.encode raises PacketError and recovers next frame" {
+  let (mac, win, host) = ext_list_host(can_ext=true)
+  assert_true(mac.enable_extended_packets())
+  let driver = host.driver()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let fail_encode = Ref(true)
+  let hook_submits : Array[@engine.SubmitResult] = []
+  let base_bytes : FixedArray[Byte] = [b'B', b'A', b'S', b'E']
+  let sidecar_bytes : FixedArray[Byte] = [b'S', b'I', b'D', b'E']
+  assert_true(
+    driver.set_frame_ext(
+      Some(
+        @signal.FrameExtHook::new(
+          encode=(_, _, _, c) => {
+            if fail_encode.val {
+              @engine.PacketEncoder::new(1U, 300, 500, 1.0, c).pop_clip()
+              None
+            } else {
+              Some(
+                @signal.StagedExtPacket::new(
+                  base_bytes,
+                  sidecar=sidecar_bytes,
+                  required_caps=0x2U,
+                  metrics_gen=5U,
+                ),
+              )
+            }
+          },
+          on_submit=r => hook_submits.push(r),
+        ),
+      ),
+    ),
+  )
+
+  let r1 = mac.step_report(shaper)
+  assert_eq(r1.code, -2)
+  assert_eq(r1.error, -2)
+  assert_eq(r1.submitted, None)
+  assert_eq(win.base.submits, 0)
+  assert_eq(win.ext_submits.length(), 0)
+  assert_true(driver.staged_packet() is None)
+  assert_true(driver.staged_ext_packet() is None)
+  assert_eq(hook_submits, [])
+
+  // Next frame stages and submits normally once encode succeeds.
+  fail_encode.val = false
+  driver.scene().mark_dirty(@engine.dirty_paint)
+  let r2 = mac.step_report(shaper)
+  assert_eq(r2.code, 0)
+  assert_eq(r2.error, 0)
+  assert_eq(r2.submitted, Some(Accepted))
+  assert_eq(win.base.submits, 0)
+  assert_eq(win.ext_submits, [(base_bytes, sidecar_bytes, 0x2U, 5U)])
+  assert_eq(hook_submits, [Accepted])
+  assert_eq(mac.shutdown(), 0)
+}
+
+///|
+test "shutdown during Retry skips pending effects before close while draining deferred teardown" {
+  let (desktop, win, field, first, _) = mac_two_fields()
+  let driver = desktop.host.driver()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let root = driver.root().unwrap()
+  // Attach a context-menu handler so the layered/context path is active.
+  assert_true(driver.on_context_menu(root, (_, _) => ()))
+
+  let sig = root.scope().signal(0)
+  let effect_runs : Array[Int32] = []
+  root.scope().effect(() => effect_runs.push(sig.get()))
+
+  let child = root.scope().child()
+  let doomed = @signal.NodeHandle::text(child, driver.scene(), 92UL, "doomed")
+  ignore(root.append(doomed))
+
+  let events : Array[String] = []
+  assert_true(
+    driver.set_frame_ext(
+      Some(
+        @signal.FrameExtHook::new(
+          on_submit=res => {
+            if res is NeedFull {
+              let valid = driver.scene().is_valid(doomed.id())
+              events.push(
+                "on_submit:NeedFull:doomed=\{valid}:effects=\{effect_runs.length()}",
+              )
+            }
+          },
+          teardown=() => {
+            // Runs right after retire_in_flight(replay_input=false) and before host.close().
+            let valid = driver.scene().is_valid(doomed.id())
+            events.push(
+              "teardown:doomed=\{valid}:effects=\{effect_runs.length()}",
+            )
+          },
+        ),
+      ),
+    ),
+  )
+  root
+  .scope()
+  .on_cleanup(() => events.push("root_cleanup:effects=\{effect_runs.length()}"))
+
+  let session = focus_first(desktop, win, first)
+  desktop.step(shaper) |> ignore
+  effect_runs.clear()
+  events.clear()
+
+  // Put a frame into Retry (write gate closed).
+  win.answer = Retry
+  desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
+  assert_eq(desktop.step(shaper), 1)
+  assert_true(driver.graph().is_write_gate_closed())
+
+  // While gate is closed: defer a node teardown, enqueue a reactive effect, and queue input.
+  child.dispose()
+  sig.set(42)
+  desktop.handle_events([typed(session, 1UL, "z")])
+  assert_eq(driver.graph().deferred_cleanups(), 1)
+  assert_true(driver.scene().is_valid(doomed.id()))
+  assert_eq(effect_runs, [])
+  assert_eq(field.text(), "")
+
+  // Shutdown must drain deferred node teardown without running the queued effect or input.
+  assert_eq(desktop.shutdown(), 0)
+  assert_eq(effect_runs, [])
+  assert_eq(field.text(), "")
+  assert_false(driver.scene().is_valid(doomed.id()))
+  assert_eq(driver.graph().deferred_cleanups(), 0)
+  assert_eq(events, [
+    "on_submit:NeedFull:doomed=true:effects=0", "teardown:doomed=false:effects=0",
+    "root_cleanup:effects=0",
+  ])
+}

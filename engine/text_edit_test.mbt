@@ -357,3 +357,213 @@ test "Double scroll offset preserves 0.1pt precision at 1,999,000pt (P2.2 Step 0
   let (_, y1) = scene.scroll_offset_d(rid).unwrap()
   assert_true((y1 - y0 - 0.1).abs() < 1.0e-9)
 }
+
+///|
+fn check_unshaped_selector(
+  state : @engine.TextEditState,
+  selector : UInt32,
+  multiline~ : Bool = true,
+) -> @engine.TextEditState raise {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let (direct, direct_ok) = state.apply_unshaped_selector(selector, multiline~)
+  let (via_none, none_ok) = state.apply_selector(
+    selector,
+    shaper,
+    None,
+    14.0,
+    multiline~,
+  )
+  assert_true(direct_ok)
+  assert_true(none_ok)
+  assert_eq(direct, via_none)
+  direct
+}
+
+///|
+test "apply_unshaped_selector and apply_selector(_, None) use hard lines with UTF-16 alignment" {
+  // 1. Multiline: "abcdef\nxy\nabcdef"
+  //    line 0: [0..6], '\n' at 6
+  //    line 1: [7..9], '\n' at 9
+  //    line 2: [10..16]
+  let ml = "abcdef\nxy\nabcdef"
+  let at = (pos : Int32) => {
+    ..@engine.TextEditState::new(text=ml),
+    anchor: pos,
+    focus: pos,
+  }
+
+  // Beginning / end of line stay inside the current hard line.
+  let bol_mid = check_unshaped_selector(
+    at(8),
+    @engine.sel_move_to_beginning_of_line,
+  )
+  assert_eq((bol_mid.anchor, bol_mid.focus), (7, 7))
+  let bol_sel = check_unshaped_selector(
+    at(8),
+    @engine.sel_move_to_beginning_of_line_and_modify_selection,
+  )
+  assert_eq((bol_sel.anchor, bol_sel.focus), (8, 7))
+  let eol_mid = check_unshaped_selector(at(8), @engine.sel_move_to_end_of_line)
+  assert_eq((eol_mid.anchor, eol_mid.focus), (9, 9))
+  let eol_sel = check_unshaped_selector(
+    at(8),
+    @engine.sel_move_to_end_of_line_and_modify_selection,
+  )
+  assert_eq((eol_sel.anchor, eol_sel.focus), (8, 9))
+  let bol_last = check_unshaped_selector(
+    at(14),
+    @engine.sel_move_to_beginning_of_line,
+  )
+  assert_eq((bol_last.anchor, bol_last.focus), (10, 10))
+  let eol_first = check_unshaped_selector(
+    at(2),
+    @engine.sel_move_to_end_of_line,
+  )
+  assert_eq((eol_first.anchor, eol_first.focus), (6, 6))
+
+  // Delete to beginning of line deletes only the current hard-line prefix (or active selection).
+  let del_mid = check_unshaped_selector(
+    at(8),
+    @engine.sel_delete_to_beginning_of_line,
+  )
+  assert_eq(del_mid.text, "abcdef\ny\nabcdef")
+  assert_eq((del_mid.anchor, del_mid.focus), (7, 7))
+  let del_last = check_unshaped_selector(
+    at(16),
+    @engine.sel_delete_to_beginning_of_line,
+  )
+  assert_eq(del_last.text, "abcdef\nxy\n")
+  assert_eq((del_last.anchor, del_last.focus), (10, 10))
+  let with_sel = { ..at(14), anchor: 11, focus: 14, }
+  let del_sel = check_unshaped_selector(
+    with_sel, @engine.sel_delete_to_beginning_of_line,
+  )
+  assert_eq(del_sel.text, "abcdef\nxy\naef")
+  assert_eq((del_sel.anchor, del_sel.focus), (11, 11))
+
+  // Up preserves UTF-16 column, clamps to shorter line, and goes to 0 on the first line.
+  let up_clamp = check_unshaped_selector(at(14), @engine.sel_move_up)
+  assert_eq((up_clamp.anchor, up_clamp.focus), (9, 9))
+  let up_clamp_sel = check_unshaped_selector(
+    at(14),
+    @engine.sel_move_up_and_modify_selection,
+  )
+  assert_eq((up_clamp_sel.anchor, up_clamp_sel.focus), (14, 9))
+  let up_keep = check_unshaped_selector(at(11), @engine.sel_move_up)
+  assert_eq((up_keep.anchor, up_keep.focus), (8, 8))
+  let up_to_first = check_unshaped_selector(at(8), @engine.sel_move_up)
+  assert_eq((up_to_first.anchor, up_to_first.focus), (1, 1))
+  let up_first_line = check_unshaped_selector(at(3), @engine.sel_move_up)
+  assert_eq((up_first_line.anchor, up_first_line.focus), (0, 0))
+  let up_first_sel = check_unshaped_selector(
+    at(3),
+    @engine.sel_move_up_and_modify_selection,
+  )
+  assert_eq((up_first_sel.anchor, up_first_sel.focus), (3, 0))
+
+  // Down preserves UTF-16 column, clamps to shorter line, and goes to len on the last line.
+  let dn_clamp = check_unshaped_selector(at(4), @engine.sel_move_down)
+  assert_eq((dn_clamp.anchor, dn_clamp.focus), (9, 9))
+  let dn_clamp_sel = check_unshaped_selector(
+    at(4),
+    @engine.sel_move_down_and_modify_selection,
+  )
+  assert_eq((dn_clamp_sel.anchor, dn_clamp_sel.focus), (4, 9))
+  let dn_keep = check_unshaped_selector(at(1), @engine.sel_move_down)
+  assert_eq((dn_keep.anchor, dn_keep.focus), (8, 8))
+  let dn_to_last = check_unshaped_selector(at(8), @engine.sel_move_down)
+  assert_eq((dn_to_last.anchor, dn_to_last.focus), (11, 11))
+  let dn_last_line = check_unshaped_selector(at(12), @engine.sel_move_down)
+  assert_eq((dn_last_line.anchor, dn_last_line.focus), (16, 16))
+  let dn_last_sel = check_unshaped_selector(
+    at(12),
+    @engine.sel_move_down_and_modify_selection,
+  )
+  assert_eq((dn_last_sel.anchor, dn_last_sel.focus), (12, 16))
+
+  // 2. Single-line text matches the previous 0 / len behavior for every selector.
+  let sl = {
+    ..@engine.TextEditState::new(text="hello world"),
+    anchor: 5,
+    focus: 5,
+  }
+  assert_eq(
+    check_unshaped_selector(
+      sl,
+      @engine.sel_move_to_beginning_of_line,
+      multiline=false,
+    ).focus,
+    0,
+  )
+  assert_eq(
+    check_unshaped_selector(sl, @engine.sel_move_up, multiline=false).focus,
+    0,
+  )
+  assert_eq(
+    check_unshaped_selector(
+      sl,
+      @engine.sel_move_to_end_of_line,
+      multiline=false,
+    ).focus,
+    11,
+  )
+  assert_eq(
+    check_unshaped_selector(sl, @engine.sel_move_down, multiline=false).focus,
+    11,
+  )
+  let sl_up_sel = check_unshaped_selector(
+    sl,
+    @engine.sel_move_up_and_modify_selection,
+    multiline=false,
+  )
+  assert_eq((sl_up_sel.anchor, sl_up_sel.focus), (5, 0))
+  let sl_dn_sel = check_unshaped_selector(
+    sl,
+    @engine.sel_move_down_and_modify_selection,
+    multiline=false,
+  )
+  assert_eq((sl_dn_sel.anchor, sl_dn_sel.focus), (5, 11))
+  let sl_del = check_unshaped_selector(
+    sl,
+    @engine.sel_delete_to_beginning_of_line,
+    multiline=false,
+  )
+  assert_eq(sl_del.text, " world")
+  assert_eq(sl_del.focus, 0)
+
+  // 3. Surrogate pair boundary alignment on Up / Down and line operations.
+  //    line 0: 'A'(0), '🚀'(1..3), 'B'(3), 'C'(4), '\n'(5)
+  //    line 1: '1'(6), '2'(7), '3'(8), '4'(9), '\n'(10)
+  //    line 2: 'X'(11), '😀'(12..14), 'Y'(14), 'Z'(15)
+  let sp_text = "A🚀BC\n1234\nX😀YZ"
+  let sp_mid = {
+    ..@engine.TextEditState::new(text=sp_text),
+    anchor: 8,
+    focus: 8,
+  }
+  // Col 2 on line 1 lands in the middle of '🚀' (2) on line 0 -> aligns down to 1.
+  let sp_up = check_unshaped_selector(sp_mid, @engine.sel_move_up)
+  assert_eq((sp_up.anchor, sp_up.focus), (1, 1))
+  let sp_up_sel = check_unshaped_selector(
+    sp_mid, @engine.sel_move_up_and_modify_selection,
+  )
+  assert_eq((sp_up_sel.anchor, sp_up_sel.focus), (8, 1))
+  // Col 2 on line 1 lands in the middle of '😀' (13) on line 2 -> aligns down to 12.
+  let sp_dn = check_unshaped_selector(sp_mid, @engine.sel_move_down)
+  assert_eq((sp_dn.anchor, sp_dn.focus), (12, 12))
+  let sp_dn_sel = check_unshaped_selector(
+    sp_mid, @engine.sel_move_down_and_modify_selection,
+  )
+  assert_eq((sp_dn_sel.anchor, sp_dn_sel.focus), (8, 12))
+  // Delete to BOL from after '😀' deletes only "X😀" on line 2.
+  let sp_line2 = {
+    ..@engine.TextEditState::new(text=sp_text),
+    anchor: 14,
+    focus: 14,
+  }
+  let sp_del = check_unshaped_selector(
+    sp_line2, @engine.sel_delete_to_beginning_of_line,
+  )
+  assert_eq(sp_del.text, "A🚀BC\n1234\nYZ")
+  assert_eq(sp_del.focus, 11)
+}

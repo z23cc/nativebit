@@ -61,6 +61,29 @@ impl @engine.TextLayoutPort for EpochAuditShaper with fn shape_paragraph(
 }
 
 ///|
+impl @engine.TextLayoutPort for EpochAuditShaper with fn shape_code(
+  self,
+  text,
+  size,
+  width,
+  spans,
+) {
+  self.shape_calls += 1
+  if self.bump_every_shape || self.shape_calls == self.bump_on_call {
+    self.inner.bump_font_epoch() |> ignore
+  }
+  let sp = @engine.TextLayoutPort::shape_code(
+    self.inner,
+    text,
+    size,
+    width,
+    spans,
+  )
+  self.shape_epochs[sp.shape_id] = sp.font_epoch
+  sp
+}
+
+///|
 impl @engine.TextLayoutPort for EpochAuditShaper with fn release_shape(self, id) {
   let cur = self.inner.current_font_epoch()
   match self.shape_epochs.get(id) {
@@ -259,4 +282,278 @@ test "mid-pass font epoch bump never releases an earlier-epoch shape on a siblin
   assert_eq(shaper.live_current_epoch_shapes(), [])
   assert_eq(shaper.stale_releases, [])
   assert_eq(shaper.double_releases, [])
+}
+
+///|
+test "double mid-pass epoch jump with reverse-order node retirement releases only latest epoch once" {
+  let shaper = EpochAuditShaper::new()
+  let driver = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=200.0,
+    viewport_h=120.0,
+  )
+  let root = driver.mount_root(1UL).unwrap()
+  let child1 = root.scope().child()
+  let child2 = root.scope().child()
+  let n1 = @signal.NodeHandle::text(child1, driver.scene(), 11UL, "a")
+  let n2 = @signal.NodeHandle::text(child2, driver.scene(), 12UL, "b")
+  ignore(root.append(n1))
+  ignore(root.append(n2))
+
+  // Frame 1 at epoch 1: both nodes shaped (calls 1 & 2).
+  assert_true(driver.frame_ext(shaper) is Staged(1))
+  assert_eq(shaper.shape_calls, 2)
+
+  // Frame 2 first pass bumps on every shape call:
+  // n1 shapes in epoch 2, n2 shapes in epoch 3.
+  // after_layout retires n2 (epoch 3) FIRST, then n1 (epoch 2) SECOND.
+  let retired = Ref(false)
+  assert_true(
+    driver.set_frame_ext(
+      Some(
+        @signal.FrameExtHook::new(after_layout=_ => {
+          if !retired.val {
+            retired.val = true
+            shaper.bump_every_shape = false
+            child2.dispose()
+            child1.dispose()
+          }
+          false
+        }),
+      ),
+    ),
+  )
+
+  driver.scene().mark_dirty(@engine.dirty_layout)
+  driver.scene().set_text(n1.id(), "a2") |> ignore
+  driver.scene().set_text(n2.id(), "b2") |> ignore
+  shaper.bump_every_shape = true
+  assert_true(driver.frame_ext(shaper) is Staged(2))
+
+  let latest = shaper.inner.current_font_epoch()
+  assert_true(latest >= 3U)
+  let mut latest_count = 0
+  let mut older_count = 0
+  for id, ep in shaper.shape_epochs {
+    if ep == latest {
+      // Latest-epoch shapes were released exactly once when the pass was discarded.
+      assert_eq(shaper.release_counts.get(id), Some(1))
+      latest_count += 1
+    } else if ep > 1U {
+      // Older mid-pass epoch shapes were never released (table already gone).
+      assert_eq(shaper.release_counts.get(id), None)
+      older_count += 1
+    }
+  }
+  assert_true(latest_count >= 1)
+  assert_true(older_count >= 1)
+  assert_eq(shaper.stale_releases, [])
+  assert_eq(shaper.double_releases, [])
+  driver.scene().release_all_shapes(shaper)
+  assert_eq(shaper.live_current_epoch_shapes(), [])
+}
+
+///|
+fn make_narrow_plain_field() -> (
+  @signal.SceneDriver,
+  @signal.NodeHandle,
+  EpochAuditShaper,
+) raise {
+  let nowrap : @engine.TextStyle = {
+    ..@engine.TextStyle::default(),
+    wrap: false,
+  }
+  let shaper = EpochAuditShaper::new()
+  let driver = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=200.0,
+    viewport_h=80.0,
+  )
+  let root = driver.mount_root(1UL).unwrap()
+  let buf = @signal.TextBuffer::new(root.scope(), initial="")
+  let field = driver
+    .mount_text_field(
+      root.scope(),
+      root,
+      10UL,
+      buf,
+      style=nowrap,
+      layout=@engine.LayoutStyle::default().with_w(Pt(40.0)).with_h(Pt(28.0)),
+    )
+    .unwrap()
+  assert_true(driver.frame(shaper) is Staged(1))
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_true(driver.frame(shaper) is Staged(2))
+  assert_eq(driver.scene().scroll_offset(field.id()), Some((0.0, 0.0)))
+  (driver, field, shaper)
+}
+
+///|
+test "plain TextField preserves caret auto-reveal across single and three-drift font epoch bumps" {
+  let typed_long = "01234567890123456789"
+  // Control run without drift.
+  let (driver_ok, field_ok, shaper_ok) = make_narrow_plain_field()
+  driver_ok.push_host_key(
+    Window,
+    0U,
+    0U,
+    session=driver_ok.ime_session(),
+    seq=1UL,
+    chars=typed_long,
+    interps=[InsertText(-1, 0, typed_long)],
+  )
+  assert_true(driver_ok.frame(shaper_ok) is Staged(3))
+  let (sx_ok, _) = driver_ok.scene().scroll_offset(field_ok.id()).unwrap()
+  assert_true(sx_ok > 0.0)
+
+  // Single mid-pass drift (retries and stages in the same frame).
+  let (driver1, field1, shaper1) = make_narrow_plain_field()
+  driver1.push_host_key(
+    Window,
+    0U,
+    0U,
+    session=driver1.ime_session(),
+    seq=1UL,
+    chars=typed_long,
+    interps=[InsertText(-1, 0, typed_long)],
+  )
+  shaper1.bump_on_call = shaper1.shape_calls + 1
+  assert_true(driver1.frame(shaper1) is Staged(3))
+  let (sx1, _) = driver1.scene().scroll_offset(field1.id()).unwrap()
+  assert_eq(sx1, sx_ok)
+  assert_eq(shaper1.stale_releases, [])
+  assert_eq(shaper1.double_releases, [])
+
+  // Three consecutive drifts (nobreak -> Unchanged); next stable frame still reveals.
+  let (driver3, field3, shaper3) = make_narrow_plain_field()
+  driver3.push_host_key(
+    Window,
+    0U,
+    0U,
+    session=driver3.ime_session(),
+    seq=1UL,
+    chars=typed_long,
+    interps=[InsertText(-1, 0, typed_long)],
+  )
+  shaper3.bump_every_shape = true
+  assert_eq(
+    driver3.begin_frame(200.0, 80.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper3),
+    Unchanged,
+  )
+  shaper3.bump_every_shape = false
+  // Reset scroll offset back to 0 to prove the next frame actually runs auto-reveal.
+  driver3.scene().set_scroll_offset(field3.id(), 0.0, 0.0)
+  assert_true(driver3.frame(shaper3) is Staged(3))
+  let (sx3, _) = driver3.scene().scroll_offset(field3.id()).unwrap()
+  assert_eq(sx3, sx_ok)
+  assert_eq(shaper3.stale_releases, [])
+  assert_eq(shaper3.double_releases, [])
+}
+
+///|
+fn make_short_code_field() -> (
+  @signal.SceneDriver,
+  @signal.TextBuffer,
+  @engine.StableId,
+  EpochAuditShaper,
+) raise {
+  let shaper = EpochAuditShaper::new()
+  let driver = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=160.0,
+    viewport_h=60.0,
+  )
+  let root = driver.mount_root(1UL).unwrap()
+  let buf = @signal.TextBuffer::new(root.scope(), initial="", multiline=true)
+  ignore(
+    driver
+    .mount_code_field(
+      root.scope(),
+      root,
+      73UL,
+      buf,
+      layout=@engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(60.0)),
+      code=() => [],
+    )
+    .unwrap(),
+  )
+  assert_true(driver.frame(shaper) is Staged(1))
+  assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_true(driver.frame(shaper) is Staged(2))
+  let box_id = driver.scene().find_by_key(73UL)
+  assert_eq(driver.scene().scroll_offset(box_id), Some((0.0, 0.0)))
+  (driver, buf, box_id, shaper)
+}
+
+///|
+test "CodeField preserves caret auto-reveal and reveal_selection across single and three-drift bumps" {
+  let lines = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10"
+
+  // Control run without drift.
+  let (driver_ok, buf_ok, box_ok, shaper_ok) = make_short_code_field()
+  driver_ok.push_host_key(
+    Window,
+    0U,
+    0U,
+    session=driver_ok.ime_session(),
+    seq=1UL,
+    chars=lines,
+    interps=[InsertText(-1, 0, lines)],
+  )
+  assert_true(driver_ok.reveal_selection(buf_ok))
+  assert_true(driver_ok.frame(shaper_ok) is Staged(3))
+  let (_, sy_ok) = driver_ok.scene().scroll_offset(box_ok).unwrap()
+  assert_true(sy_ok > 0.0)
+
+  // Single mid-pass drift on CodeField (both edit auto-reveal and explicit reveal_selection).
+  for explicit_reveal in [false, true] {
+    let (driver1, buf1, box1, shaper1) = make_short_code_field()
+    driver1.push_host_key(
+      Window,
+      0U,
+      0U,
+      session=driver1.ime_session(),
+      seq=1UL,
+      chars=lines,
+      interps=[InsertText(-1, 0, lines)],
+    )
+    if explicit_reveal {
+      assert_true(driver1.reveal_selection(buf1))
+    }
+    shaper1.bump_on_call = shaper1.shape_calls + 1
+    assert_true(driver1.frame(shaper1) is Staged(3))
+    let (_, sy1) = driver1.scene().scroll_offset(box1).unwrap()
+    assert_eq(sy1, sy_ok)
+    assert_eq(shaper1.stale_releases, [])
+    assert_eq(shaper1.double_releases, [])
+  }
+
+  // Three consecutive drifts (nobreak -> Unchanged) on CodeField; next stable frame still reveals.
+  for explicit_reveal in [false, true] {
+    let (driver3, buf3, box3, shaper3) = make_short_code_field()
+    driver3.push_host_key(
+      Window,
+      0U,
+      0U,
+      session=driver3.ime_session(),
+      seq=1UL,
+      chars=lines,
+      interps=[InsertText(-1, 0, lines)],
+    )
+    if explicit_reveal {
+      assert_true(driver3.reveal_selection(buf3))
+    }
+    shaper3.bump_every_shape = true
+    assert_eq(
+      driver3.begin_frame(160.0, 60.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper3),
+      Unchanged,
+    )
+    shaper3.bump_every_shape = false
+    driver3.scene().set_scroll_offset(box3, 0.0, 0.0)
+    assert_true(driver3.frame(shaper3) is Staged(3))
+    let (_, sy3) = driver3.scene().scroll_offset(box3).unwrap()
+    assert_eq(sy3, sy_ok)
+    assert_eq(shaper3.stale_releases, [])
+    assert_eq(shaper3.double_releases, [])
+  }
 }

@@ -288,3 +288,208 @@ test "a close decided at once sees the window as it was, not a later hide" {
   assert_false(desktop.exit_requested())
   assert_eq(desktop.shutdown(), 0)
 }
+
+///|
+test "Retry + CloseRequested then WindowOccluded settles close with preceding input and no stall" {
+  for allow in [false, true] {
+    for same_batch in [false, true] {
+      let seen : Array[(String, Bool)] = []
+      let occluded : Ref[() -> Bool] = Ref(() => false)
+      let (desktop, win, field, first, _) = mac_two_fields(on_close=buf => {
+        seen.push((buf.text(), (occluded.val)()))
+        allow
+      })
+      let driver = desktop.host.driver()
+      occluded.val = () => driver.is_occluded()
+      let session = focus_first(desktop, win, first)
+      let shaper = @engine.DeterministicMetricsShaper::new()
+      win.answer = Retry
+      desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
+      assert_eq(desktop.step(shaper), 1)
+      assert_true(driver.phase() is InFlight)
+
+      desktop.handle_events([typed(session, 1UL, "a")])
+      assert_eq(field.text(), "")
+      if same_batch {
+        desktop.handle_events([
+          Signal(1U, 0UL, CloseRequested),
+          Signal(1U, 0UL, WindowOccluded),
+        ])
+      } else {
+        desktop.handle_events([Signal(1U, 0UL, CloseRequested)])
+        assert_eq(seen, [])
+        assert_true(driver.phase() is InFlight)
+        desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
+      }
+
+      // Decision settled immediately, saw input 'a' landed and window still visible (not occluded yet).
+      assert_eq(seen, [("a", false)])
+      assert_eq(field.text(), "a")
+      assert_true(driver.phase() is Idle)
+      assert_false(driver.graph().is_write_gate_closed())
+      assert_eq(desktop.exit_requested(), allow)
+      // When close was refused, the trailing WindowOccluded applied normally afterwards,
+      // and subsequent steps while hidden never stall with SubmitStalled.
+      // When close was accepted, exit_requested ends the run (needs_frame is false).
+      assert_false(desktop.needs_frame())
+      if !allow {
+        assert_true(driver.is_occluded())
+        let submits_after = win.submits
+        for _ in 0..<125 {
+          desktop.step(shaper) |> ignore
+          desktop.check_stall()
+        }
+        assert_eq(win.submits, submits_after)
+      } else {
+        desktop.check_stall()
+      }
+      assert_eq(desktop.shutdown(), 0)
+    }
+  }
+}
+
+///|
+test "Retry + AppQuitRequested then WindowOccluded settles quit with preceding input and no stall" {
+  for allow in [false, true] {
+    let seen : Array[(String, Bool)] = []
+    let occluded : Ref[() -> Bool] = Ref(() => false)
+    let (desktop, win, field, first, _) = mac_two_fields(on_close=buf => {
+      seen.push((buf.text(), (occluded.val)()))
+      allow
+    })
+    let driver = desktop.host.driver()
+    occluded.val = () => driver.is_occluded()
+    let session = focus_first(desktop, win, first)
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    win.answer = Retry
+    desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
+    assert_eq(desktop.step(shaper), 1)
+    assert_true(driver.phase() is InFlight)
+
+    desktop.handle_events([typed(session, 1UL, "q")])
+    desktop.process(ax_batch([Command(AppQuitRequested(77UL))])) |> ignore
+    assert_eq(seen, [])
+    assert_true(driver.phase() is InFlight)
+
+    desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
+    assert_eq(seen, [("q", false)])
+    assert_eq(field.text(), "q")
+    assert_true(driver.phase() is Idle)
+    assert_eq(desktop.exit_requested(), allow)
+    assert_eq(desktop.quit_token(), if allow { 77UL } else { 0UL })
+    assert_false(desktop.needs_frame())
+    if !allow {
+      assert_true(driver.is_occluded())
+      let submits_after = win.submits
+      for _ in 0..<125 {
+        desktop.step(shaper) |> ignore
+        desktop.check_stall()
+      }
+      assert_eq(win.submits, submits_after)
+    } else {
+      desktop.check_stall()
+    }
+    assert_eq(desktop.shutdown(), 0)
+  }
+}
+
+///|
+test "Retry + ToolbarAction then WindowOccluded settles toolbar with preceding input and applies hide" {
+  let seen : Array[(UInt32, String, Bool)] = []
+  let occluded : Ref[() -> Bool] = Ref(() => false)
+  let (desktop, win, field, first, _) = mac_two_fields(on_toolbar_action=(
+    buf,
+    i,
+  ) => seen.push((i, buf.text(), (occluded.val)())))
+  let driver = desktop.host.driver()
+  occluded.val = () => driver.is_occluded()
+  let session = focus_first(desktop, win, first)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  win.answer = Retry
+  desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
+  assert_eq(desktop.step(shaper), 1)
+  assert_true(driver.phase() is InFlight)
+
+  desktop.handle_events([typed(session, 1UL, "t")])
+  desktop.process(ax_batch([Command(ToolbarAction(1U, 9U))])) |> ignore
+  assert_eq(seen, [])
+  assert_true(driver.phase() is InFlight)
+
+  desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
+  assert_eq(seen, [(9U, "t", false)])
+  assert_eq(field.text(), "t")
+  assert_true(driver.phase() is Idle)
+  assert_true(driver.is_occluded())
+  let submits_after = win.submits
+  for _ in 0..<125 {
+    desktop.step(shaper) |> ignore
+    desktop.check_stall()
+  }
+  assert_eq(win.submits, submits_after)
+  assert_eq(desktop.shutdown(), 0)
+}
+
+///|
+test "Retry + waiting decision followed by WindowOccluded then WindowExposed does not retire" {
+  for kind in [0, 1, 2] {
+    let closes : Array[(String, Bool)] = []
+    let toolbars : Array[(UInt32, String, Bool)] = []
+    let occluded : Ref[() -> Bool] = Ref(() => false)
+    let (desktop, win, field, first, _) = mac_two_fields(
+      on_close=buf => {
+        closes.push((buf.text(), (occluded.val)()))
+        false
+      },
+      on_toolbar_action=(buf, i) => {
+        toolbars.push((i, buf.text(), (occluded.val)()))
+      },
+    )
+    let driver = desktop.host.driver()
+    occluded.val = () => driver.is_occluded()
+    let session = focus_first(desktop, win, first)
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    win.answer = Retry
+    desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
+    assert_eq(desktop.step(shaper), 1)
+    assert_true(driver.phase() is InFlight)
+
+    // Queue preceding input, the waiting decision, then Occluded followed by Exposed.
+    let items : Array[@host.DispatchItem] = [
+      Events(1U, [typed(session, 1UL, "x")]),
+    ]
+    if kind == 0 {
+      items.push(Events(1U, [Signal(1U, 0UL, CloseRequested)]))
+    } else if kind == 1 {
+      items.push(Command(AppQuitRequested(88UL)))
+    } else {
+      items.push(Command(ToolbarAction(1U, 5U)))
+    }
+    items.push(
+      Events(1U, [
+        Signal(1U, 0UL, WindowOccluded),
+        Signal(1U, 0UL, WindowExposed),
+      ]),
+    )
+    desktop.process(ax_batch(items)) |> ignore
+
+    // Last visibility signal is WindowExposed: must NOT retire in-flight frame.
+    assert_true(driver.phase() is InFlight)
+    assert_false(driver.is_occluded())
+    assert_eq(field.text(), "")
+    assert_eq(closes, [])
+    assert_eq(toolbars, [])
+
+    // Once the frame is accepted, the decision settles normally with input landed.
+    win.answer = Accepted
+    assert_eq(desktop.step(shaper), 0)
+    assert_true(driver.phase() is Idle)
+    assert_false(driver.is_occluded())
+    assert_eq(field.text(), "x")
+    if kind == 2 {
+      assert_eq(toolbars, [(5U, "x", false)])
+    } else {
+      assert_eq(closes, [("x", false)])
+    }
+    assert_eq(desktop.shutdown(), 0)
+  }
+}

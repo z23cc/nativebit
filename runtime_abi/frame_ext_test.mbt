@@ -71,3 +71,59 @@ test "RuntimeHost::flush_ext drives FrameExtHook and freezes StagedExtPacket acr
   assert_eq(submitted[1], (base_bytes, Some(sidecar_bytes), 0x3U, 7U))
   assert_eq(host.close(), 0)
 }
+
+///|
+test "RuntimeHost::flush_ext returns EncodeFailed without submitting when FrameExtHook.encode raises PacketError" {
+  let host = @runtime_abi.RuntimeHost::new(
+    @signal.SceneDriver::new(
+      @signal.Graph::new(),
+      viewport_w=300.0,
+      viewport_h=200.0,
+    ),
+    @runtime_abi.HostConfig::new(contract_version=contract_v, platform="macos"),
+  )
+  let bundle = MockBundle::new()
+  bundle.host = Some(host)
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+
+  let fail_encode = Ref(true)
+  let base_bytes : FixedArray[Byte] = [b'N', b'B', b'F', b'P']
+  assert_true(
+    host
+    .driver()
+    .set_frame_ext(
+      Some(
+        @signal.FrameExtHook::new(encode=(_, _, _, c) => {
+          if fail_encode.val {
+            @engine.PacketEncoder::new(1U, 300, 200, 1.0, c).pop_clip()
+            None
+          } else {
+            Some(@signal.StagedExtPacket::new(base_bytes))
+          }
+        }),
+      ),
+    ),
+  )
+
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let submits = Ref(0)
+  let out1 = host.flush_ext(shaper, submit=_ => {
+    submits.val += 1
+    Accepted
+  })
+  assert_eq(out1, Frame(EncodeFailed, None))
+  assert_eq(submits.val, 0)
+  assert_true(host.driver().staged_packet() is None)
+  assert_true(host.driver().staged_ext_packet() is None)
+
+  fail_encode.val = false
+  host.driver().scene().mark_dirty(@engine.dirty_paint)
+  let out2 = host.flush_ext(shaper, submit=_ => {
+    submits.val += 1
+    Accepted
+  })
+  assert_true(out2 is Frame(Staged(1), Some(Accepted)))
+  assert_eq(submits.val, 1)
+  assert_eq(host.close(), 0)
+}

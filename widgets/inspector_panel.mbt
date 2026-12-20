@@ -210,7 +210,7 @@ fn Ui::inspector_kv_page(
 }
 
 ///|
-/// The Inspector panel in `parent`, `height` points tall. `snapshot` is a
+/// The Inspector panel in `parent`, `height` points tall, followed as it changes. `snapshot` is a
 /// reactive read of the window's latest snapshot; `selected` the tree row
 /// shown on the props page, owned by the caller so it survives a remount.
 /// Without `focusable` its tabs answer clicks only, for a panel in a window that never becomes
@@ -222,14 +222,16 @@ pub fn Ui::inspector_panel(
   key : UInt64,
   snapshot : () -> @engine.InspectorSnapshot?,
   selected~ : @signal.Signal[Int32],
-  height~ : Double = 620.0,
+  height~ : () -> Double = () => 620.0,
   focusable~ : Bool = true,
 ) -> @signal.NodeHandle {
-  let root = self.add_box(sc, parent, key, layout={
-    ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(height))),
+  let layout = () => {
+    ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(height()))),
     direction: Column,
     gap: 8.0,
-  })
+  }
+  let root = self.add_box(sc, parent, key, layout=sc.graph().untrack(layout))
+  root.bind_layout(layout)
   root.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), bg: self.palette.get().bg_surface, })
   })
@@ -295,12 +297,20 @@ pub fn Ui::inspector_panel(
     gap: 4.0,
   })
   let active = sc.signal(-1)
-  self.list(
+  let tree_viewport_h = () => {
+    let h = height()
+    if h > 240.0 {
+      h - 200.0
+    } else {
+      40.0
+    }
+  }
+  let tree_list = self.list(
     sc,
     tree,
     part_key(key, 0x4C495354UL),
     node_count,
-    viewport_h=if height > 240.0 { height - 200.0 } else { 40.0 },
+    viewport_h=sc.graph().untrack(tree_viewport_h),
     active~,
     selected~,
     (rs, row, i, _) => {
@@ -320,7 +330,7 @@ pub fn Ui::inspector_panel(
     },
     label="Scene nodes",
   )
-  |> ignore
+  sc.effect(() => tree_list.set_viewport_h(tree_viewport_h()) |> ignore)
   self.text(
     sc,
     tree,

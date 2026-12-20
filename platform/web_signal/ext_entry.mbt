@@ -32,7 +32,7 @@ pub fn[A] SignalWebExtEntry::new(
     primary_mod: 0,
   }
   self.entry.on_session = web => {
-    web.flush = (web, vw, vh, scale) => {
+    web.flush = Some((web, vw, vh, scale) => {
       web.host.flush_ext(
         web.shaper,
         submit=bytes => self.submit(web, bytes),
@@ -41,7 +41,7 @@ pub fn[A] SignalWebExtEntry::new(
         scale~,
         clear_color=web.clear_color,
       )
-    }
+    })
   }
   self
 }
@@ -91,12 +91,14 @@ pub fn[A] SignalWebExtEntry::init(
   shell_caps : Int32,
   load : () -> A raise,
 ) -> Int32 {
-  self.base_bytes = 0
-  self.ext_bytes = 0
-  self.shell_caps = shell_caps
-  self.primary_mod = primary_mod
   self.entry.init(vw, vh, dpr, primary_mod, shell_caps, () => {
     let app = load()
+    // From here the replacement goes ahead: a refused, re-entered or failed
+    // `init` returned before, with the current session and its counters intact.
+    self.base_bytes = 0
+    self.ext_bytes = 0
+    self.shell_caps = shell_caps
+    self.primary_mod = primary_mod
     // The session this one replaces gives its icons back first.
     if self.entry.app() is Some(old) {
       (self.ext_of)(old).release_icons()
@@ -122,7 +124,16 @@ fn[A] SignalWebExtEntry::poll_surfaces(self : SignalWebExtEntry[A]) -> Unit {
 }
 
 ///|
-/// `SignalWebEntry::step` after polling the shown surfaces.
+/// The step code of a session whose window refused a packet it cannot be made
+/// to take (`WorkbenchExt::render_aborted`): the page disposes the session and
+/// reports it, as for any negative Signal step code.
+pub const EXT_STEP_RENDER_ABORTED : Int32 = -7
+
+///|
+/// `SignalWebEntry::step` between two surface polls: before it, and again once
+/// a frame that was in flight settled, since a poll skips the revisions that
+/// move while one is (`WorkbenchExt::poll_surfaces`). Answers
+/// `EXT_STEP_RENDER_ABORTED` once rendering aborted, `-1` when re-entered.
 pub fn[A] SignalWebExtEntry::step(
   self : SignalWebExtEntry[A],
   now_ms : Double,
@@ -130,9 +141,44 @@ pub fn[A] SignalWebExtEntry::step(
   vh : Float,
   dpr : Float,
 ) -> Int32 {
-  self.poll_surfaces()
+  guard !self.entry.busy() else { return -1 }
+  guard self.entry.web is Some(web) && self.entry.app() is Some(app) else {
+    return self.entry.step(now_ms, vw, vh, dpr)
+  }
+  let ext = (self.ext_of)(app)
+  let d = web.driver()
+  ext.poll_surfaces(self.surfaces) |> ignore
+  let was_in_flight = d.phase() is InFlight
   let rc = self.entry.step(now_ms, vw, vh, dpr)
-  if rc == 0 && self.ext_needs_frame() {
+  let repoll = was_in_flight && ext_settled_poll(ext, d, self.surfaces)
+  ext_step_code(rc, ext, d, repoll)
+}
+
+///|
+/// Polls `port` for a driver whose in-flight frame just settled; `true` when a
+/// shown surface moved, which owes the page another step.
+fn[S : @engine.SurfacePort] ext_settled_poll(
+  ext : @signal.WorkbenchExt,
+  driver : @signal.SceneDriver,
+  port : S,
+) -> Bool {
+  !(driver.phase() is InFlight) && ext.poll_surfaces(port)
+}
+
+///|
+/// The code an extended step answers for the plain step's `rc`: its error,
+/// `EXT_STEP_RENDER_ABORTED` once the window aborted rendering, `1` while the
+/// extension owes frames or a settled poll found a moved surface.
+fn ext_step_code(
+  rc : Int32,
+  ext : @signal.WorkbenchExt,
+  driver : @signal.SceneDriver,
+  repoll : Bool,
+) -> Int32 {
+  guard rc >= 0 else { return rc }
+  if ext.render_aborted() {
+    EXT_STEP_RENDER_ABORTED
+  } else if rc == 0 && (repoll || driver.ext_needs_frame()) {
     1
   } else {
     rc
@@ -179,12 +225,24 @@ pub fn[A] SignalWebExtEntry::stat(
 }
 
 ///|
-/// Releases the extension's icons with the session.
+/// Tears the extension down with the session (its icons, surfaces and frozen
+/// packets) before the plain entry closes it. `-1` from inside a step.
 pub fn[A] SignalWebExtEntry::dispose(self : SignalWebExtEntry[A]) -> Int32 {
-  if self.entry.app() is Some(app) && !self.entry.busy() {
-    (self.ext_of)(app).release_icons()
+  guard !self.entry.busy() else { return -1 }
+  if self.entry.web is Some(web) {
+    ext_session_teardown(web.driver())
   }
   self.entry.dispose()
+}
+
+///|
+/// Ends a dying session's extension: its held input is dropped, a frame in
+/// flight is retired without replaying input, and the emptied slot runs the
+/// extension's `teardown`, so nothing of the session runs or submits again.
+fn ext_session_teardown(driver : @signal.SceneDriver) -> Unit {
+  driver.discard_pending_input() |> ignore
+  driver.retire_in_flight(replay_input=false) |> ignore
+  driver.set_frame_ext(None) |> ignore
 }
 
 ///|

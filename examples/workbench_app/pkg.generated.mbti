@@ -220,6 +220,7 @@ pub fn Workbench::surface_demo_mode(Self) -> Bool
 pub fn Workbench::surface_playing(Self) -> Bool
 pub fn Workbench::surface_refs(Self) -> (@engine.SurfaceRef, @engine.SurfaceRef)
 pub fn Workbench::surface_requests(Self) -> ((Int32, Int32), Int32, Int32, Int32)
+pub fn Workbench::take_ime_discards(Self) -> Int32
 pub fn Workbench::titlebar_h(Self) -> Float
 pub fn Workbench::total_rows(Self) -> Int32
 pub fn Workbench::var_list(Self) -> @signal.VarListHandle?

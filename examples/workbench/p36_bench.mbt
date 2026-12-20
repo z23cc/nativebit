@@ -293,9 +293,10 @@ fn bench_needs_frame(wb : Workbench) -> Bool {
 }
 
 ///|
-/// The editor's IME discard requests, the `discard_ime` a window host carried out.
-fn bench_editor_discards(wb : Workbench) -> Int32 {
-  wb.editor().buffer().discard_requests()
+/// The IME discards the window sent its host since the last call, the `discard_ime` a window
+/// host carries out.
+fn bench_take_discards(wb : Workbench) -> Int32 {
+  wb.take_ime_discards()
 }
 
 ///|
@@ -833,7 +834,7 @@ fn run_bench_w6() -> Unit raise {
     |> ignore
     let _ = target.wait_timing()
   }
-  let discards0 = bench_editor_discards(wb)
+  bench_take_discards(wb) |> ignore
   sim_ns = sim_ns + 10_000_000UL
   bench_key(wb, 45U, 1UL, "z", SetMarkedText(-1, 0, 8, 0, "zhongwen", []))
   bench_offscreen(wb, shaper, target, sim_ns, 1080.0, 700.0) |> ignore
@@ -857,7 +858,7 @@ fn run_bench_w6() -> Unit raise {
       _ => ()
     }
   }
-  let discards = bench_editor_discards(wb) - discards0
+  let discards = bench_take_discards(wb)
   let marked = wb.editor().is_composing()
   let valid = accepted == frames &&
     gpu_ns.length() == frames &&
@@ -951,7 +952,7 @@ fn run_bench_w7() -> Unit raise {
   let deadline = @macos_host.host_now_ns() + 8_000_000_000UL
   let peer_b_inject_ns : Array[UInt64] = []
   let peer_b_edit_len_before = b.wb.editor_text().length()
-  let discards0 = bench_editor_discards(b.wb)
+  bench_take_discards(b.wb) |> ignore
 
   while steps < target_frames && @macos_host.host_now_ns() < deadline {
     bench_pump(app, 8)
@@ -1024,7 +1025,7 @@ fn run_bench_w7() -> Unit raise {
     }
   }
   let edit_delta = b.wb.editor_text().length() - peer_b_edit_len_before
-  let discards = bench_editor_discards(b.wb) - discards0
+  let discards = bench_take_discards(b.wb)
   let valid = iv_a.length() >= 20 &&
     iv_b.length() >= 20 &&
     e2p_ns.length() >= 20 &&

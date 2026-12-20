@@ -708,6 +708,19 @@ fn Live::on_turn(
   self : Live,
   m : @signal_desktop.SignalWindowManager,
 ) -> Unit raise {
+  // A window that refused a packet it cannot be made to take stops rendering
+  // (`WorkbenchExt::render_aborted`): the main window ends the run with that
+  // error, Peer 2 is closed alone.
+  if self.main.ext().render_aborted() {
+    fail(
+      "workbench: the main window aborted rendering (a packet it cannot take)",
+    )
+  }
+  if self.peer2 is Some((id, wb, _)) && wb.ext().render_aborted() {
+    if m.close(id) {
+      println("workbench: Peer 2 aborted rendering and was closed")
+    }
+  }
   if self.close_main {
     self.close_main = false
     m.close(self.main_id) |> ignore

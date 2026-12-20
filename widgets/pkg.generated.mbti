@@ -492,7 +492,7 @@ pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String,
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
-pub fn Ui::inspector_panel(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32], height? : Double, focusable? : Bool) -> @signal.NodeHandle
+pub fn Ui::inspector_panel(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32], height? : () -> Double, focusable? : Bool) -> @signal.NodeHandle
 pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit
 pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? : Metrics) -> Self

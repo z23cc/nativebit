@@ -9,6 +9,8 @@ priv struct PanelState {
   snapshot : @signal.Signal[@engine.InspectorSnapshot?]
   dark : @signal.Signal[Bool]
   selected : @signal.Signal[Int32]
+  /// The window's size in points, adopted at each frame.
+  vp : @signal.Signal[(Float, Float)]
 }
 
 ///|
@@ -17,7 +19,6 @@ priv struct PanelState {
 /// reading it never touches the inspected window.
 pub struct InspectorPanel {
   priv host : @runtime_abi.RuntimeHost
-  priv height : Float
   priv mut snapshot : @engine.InspectorSnapshot?
   priv mut dark : Bool
   priv mut state : PanelState?
@@ -43,7 +44,7 @@ pub fn InspectorPanel::load(
       platform~,
     ),
   )
-  let panel : InspectorPanel = { host, height, snapshot, dark, state: None, }
+  let panel : InspectorPanel = { host, snapshot, dark, state: None, }
   let rc = host.load_static(panel)
   guard rc == 0 else { fail("inspector panel: load failed with \{rc}") }
   panel
@@ -107,6 +108,7 @@ impl @runtime_abi.BundlePort for InspectorPanel with fn mount(self, _, _) {
     snapshot: owner.signal(self.snapshot),
     dark: owner.signal(self.dark),
     selected: owner.signal(0),
+    vp: owner.signal(d.viewport()),
   }
   self.state = Some(s)
   owner.effect(() => ui.set_palette(palette(s.dark.get())))
@@ -123,7 +125,7 @@ impl @runtime_abi.BundlePort for InspectorPanel with fn mount(self, _, _) {
     wb_inspector_panel_key,
     () => s.snapshot.get(),
     selected=s.selected,
-    height=self.height.to_double(),
+    height=() => s.vp.get().1.to_double(),
     // The panel's window never becomes key: it answers the mouse only, as Elm's did.
     focusable=false,
   )
@@ -137,7 +139,11 @@ impl @runtime_abi.BundlePort for InspectorPanel with fn dispatch(_, _, _, _) {
 }
 
 ///|
-impl @runtime_abi.BundlePort for InspectorPanel with fn flush(_) {
+/// Each frame adopts the window size the driver will lay out against.
+impl @runtime_abi.BundlePort for InspectorPanel with fn flush(self) {
+  if self.state is Some(s) {
+    s.vp.set_if_changed(self.host.driver().viewport()) |> ignore
+  }
   0
 }
 

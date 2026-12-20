@@ -249,7 +249,7 @@ fn Workbench::button(
     }
   })
   |> ignore
-  d.set_ax_label(b, d.graph().untrack(label)) |> ignore
+  sc.effect(() => d.set_ax_label(b, label()) |> ignore)
   b
 }
 
@@ -292,9 +292,10 @@ fn Workbench::action_button(
   self : Workbench,
   sc : @signal.Scope,
   key : UInt64,
-  compact : Bool,
 ) -> @signal.NodeHandle {
   let s = self.st()
+  // A keyed button survives a compact <-> wide switch, so it reads the width live.
+  let compact = () => s.geometry(self.unified_titlebar).compact
   let palette_key = wb_shortcut_label(self.shortcuts(), wb_cmd_open_palette)
   let (label, accent, run) : (() -> String, () -> Bool, () -> Unit) = if key ==
     wb_menu_anchor_key {
@@ -328,7 +329,7 @@ fn Workbench::action_button(
   } else if key == wb_key("wb-btn-surface-demo") {
     (
       () => {
-        if compact {
+        if compact() {
           "退出演示"
         } else if s.surface_demo_mode.get() {
           "✓ GPU表面"
@@ -336,7 +337,7 @@ fn Workbench::action_button(
           "GPU表面"
         }
       },
-      () => compact || s.surface_demo_mode.get(),
+      () => compact() || s.surface_demo_mode.get(),
       () => self.execute(wb_cmd_toggle_surface_demo),
     )
   } else {
@@ -446,7 +447,7 @@ fn Workbench::build_titlebar(
     sc,
     actions,
     () => s.action_keys(s.geometry(unified).compact),
-    (bsc, key) => self.action_button(bsc, key, s.geometry(unified).compact),
+    (bsc, key) => self.action_button(bsc, key),
   )
 }
 
@@ -1135,7 +1136,12 @@ fn Workbench::build_editor_pane(
   })
   d.set_ax_label(field, "多行中文 IME 编辑器") |> ignore
   s.editor_field.val = field_id
-  sc.on_cleanup(() => s.editor_field.val = @engine.StableId::invalid())
+  // A remount mounts the new editor before this scope is disposed: clear only our own id.
+  sc.on_cleanup(() => {
+    if s.editor_field.val == field_id {
+      s.editor_field.val = @engine.StableId::invalid()
+    }
+  })
   // A fixed-height stream card below both editors: stream ticks never move the fields or the
   // IME candidate window.
   @signal.show_in(

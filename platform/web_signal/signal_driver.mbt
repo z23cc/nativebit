@@ -39,8 +39,9 @@ pub struct SignalWebDriver {
   /// pointer state (hover, capture, focus visibility) tracks the same press.
   priv mut press_seq : UInt32
   /// Flushes the host and hands its frame to the page at `(vw, vh, scale)`;
-  /// `ext_entry.mbt` swaps in the extended path.
-  priv mut flush : (SignalWebDriver, Float, Float, Float) -> @runtime_abi.FlushOutcome
+  /// `ext_entry.mbt` swaps in the extended path. `None` is `flush_base`, named only from the step
+  /// so a driver built without stepping links none of the page's imports.
+  priv mut flush : ((SignalWebDriver, Float, Float, Float) -> @runtime_abi.FlushOutcome)?
   /// The text of the last clipboard write, for the ext entry's debug counters.
   priv mut last_clipboard : String
 }
@@ -85,7 +86,7 @@ pub fn SignalWebDriver::new(
     step_error: 0,
     last_cursor: Arrow,
     press_seq: 0U,
-    flush: flush_base,
+    flush: None,
     last_clipboard: "",
   }
 }
@@ -593,7 +594,11 @@ fn SignalWebDriver::step_frame(
     self.driver().scene().mark_dirty(@engine.dirty_layout | @engine.dirty_paint)
   }
   self.sync_ime_model()
-  let outcome = (self.flush)(self, vw, vh, @web.dpr_or_one(dpr))
+  let scale = @web.dpr_or_one(dpr)
+  let outcome = match self.flush {
+    Some(f) => f(self, vw, vh, scale)
+    None => flush_base(self, vw, vh, scale)
+  }
   match outcome {
     Frame(_, Some(res)) => {
       self.submit_attempts = self.submit_attempts + 1

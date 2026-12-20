@@ -420,7 +420,14 @@ fn WinLive::after_step(self : WinLive, sig : @signal_host.SignalHost) -> Unit {
 fn WinLive::on_turn(
   self : WinLive,
   m : @signal_desktop.SignalWindowManager,
-) -> Unit {
+) -> Unit raise {
+  // A window that refused a packet it cannot be made to take stops rendering
+  // (`WorkbenchExt::render_aborted`): the run ends with that error.
+  if self.main.ext().render_aborted() {
+    fail(
+      "workbench_win: the main window aborted rendering (a packet it cannot take)",
+    )
+  }
   guard m.host(self.main_id) is Some(sig) else { return }
   let bar = sig.titlebar_insets()
   if bar != self.bar {

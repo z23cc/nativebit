@@ -65,13 +65,7 @@ fn[T : @engine.TextLayoutPort] wbt_gpu_frame(
 /// The IME discards the host was asked for since the last call (the `discard_ime` a window
 /// carries out).
 fn wbt_take_discards(wb : Workbench) -> Int32 {
-  let mut n = 0
-  for a in wb.host().take_platform_actions() {
-    if a is DiscardIme(_) {
-      n = n + 1
-    }
-  }
-  n
+  wb.take_ime_discards()
 }
 
 ///|

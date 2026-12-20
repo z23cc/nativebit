@@ -292,6 +292,21 @@ pub fn Workbench::editor_focused(self : Workbench) -> Bool {
 }
 
 ///|
+/// The `DiscardIme` requests this window has sent its host since the last call, driver- and
+/// buffer-initiated alike. A host turn routes the driver's actions (`dispatch_pending`); this
+/// runs that routing for a host that drives frames itself, and drops the other platform actions.
+pub fn Workbench::take_ime_discards(self : Workbench) -> Int32 {
+  self.host.dispatch_pending() |> ignore
+  let mut n = 0
+  for a in self.host.take_platform_actions() {
+    if a is DiscardIme(_) {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
 /// The editor's focusable text node.
 pub fn Workbench::editor_field_id(self : Workbench) -> @engine.StableId {
   self.st().editor_field.val

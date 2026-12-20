@@ -142,7 +142,7 @@ test "inspector_panel_parity: reactive snapshot transitions, selected clamping, 
     0x7711UL,
     () => snap.get(),
     selected~,
-    height=420.0,
+    height=() => 420.0,
   )
   f.frame()
   assert_true(f.driver.scene().is_valid(panel.id()))

@@ -162,11 +162,14 @@ fn WorkbenchExt::icon_refresh(self : WorkbenchExt) -> Unit {
 /// Compares the revision of every surface the scene shows with the one this
 /// window last saw, and owes a repaint (no layout) when one moved, was resized
 /// or destroyed. Call it before asking whether a step is due, for each window:
-/// windows that share a surface each see the change.
+/// windows that share a surface each see the change. While a frame is in
+/// flight it sees nothing: the repaint it would owe is cleared when that frame
+/// settles, so the revision is left for the first poll after it.
 pub fn[S : @engine.SurfacePort] WorkbenchExt::poll_surfaces(
   self : WorkbenchExt,
   port : S,
 ) -> Bool {
+  guard !(self.driver.phase() is InFlight) else { return false }
   let seen = self.surface_revs
   let active = self.driver.scene.active_surface_refs()
   if active.is_empty() {

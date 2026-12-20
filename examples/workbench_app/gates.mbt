@@ -650,13 +650,7 @@ pub fn run_multi_window_shell_script() -> Result[String, String] {
       wb_b.run_command(wb_cmd_toggle_theme)
       frame_b(2_600UL) |> ignore
       // Every `DiscardIme` Peer A sent its host so far, driver- or buffer-initiated.
-      let host_discards = wb_a
-        .host()
-        .take_platform_actions()
-        .iter()
-        .filter(a => a is DiscardIme(_))
-        .count()
-      if host_discards != 0 ||
+      if wb_a.take_ime_discards() != 0 ||
         wb_a.editor().buffer().discard_requests() != discards0 ||
         !wb_a.editor().is_composing() {
         return Err("multi-window-shell: Peer B activity disturbed Peer A IME")

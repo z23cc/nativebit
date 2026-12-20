@@ -970,6 +970,8 @@ fn SignalWindowGroup::create_native(
 /// `after_step` runs after each step, live resize included, and may only read (MW-3).
 /// `on_closing` runs before teardown, `on_close_done` after the native window went. A `primary`
 /// window takes every window with it when it closes, and its stall ends the run.
+/// `extended_packets` sends the window extended packets from its first frame on, where the
+/// window supports them (`SignalHost::enable_extended_packets`).
 pub fn SignalWindowManager::open(
   self : SignalWindowManager,
   host : () -> @runtime_abi.RuntimeHost raise,
@@ -985,6 +987,7 @@ pub fn SignalWindowManager::open(
   after_step? : (@signal_host.SignalHost) -> Unit,
   on_closing? : () -> Unit,
   on_close_done? : () -> Unit,
+  extended_packets~ : Bool = false,
 ) -> UInt32 raise {
   let g = self.group
   guard g.in_turn() else { raise OutsideTurn }
@@ -1044,6 +1047,11 @@ pub fn SignalWindowManager::open(
     cancel_quit=g.cancel_quit,
     on_toolbar_action?=native.toolbar_action,
   )
+  // Before the first step, which mounts and submits: an ext-only first frame would otherwise be
+  // refused as unsupported.
+  if extended_packets {
+    sig.enable_extended_packets() |> ignore
+  }
   let entry : Entry = {
     id,
     role,

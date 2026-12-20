@@ -8,12 +8,20 @@
 /// `on_app_menu` gets application menu commands (`MenuCommand(0, rev, item)`); without it they
 /// go to the primary window. `on_window_error` hears a window that stalled and was closed
 /// alone; a stalled primary or last window ends the run with its error.
+///
+/// `on_window` sees each native window once it is created and before it is shown. A raise
+/// closes the window and fails its `open`.
 pub fn run_signal_windows(
   start : (@signal_desktop.SignalWindowManager) -> Unit raise,
   on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise,
   on_app_menu? : (UInt64, UInt32) -> Unit,
   on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
   warp~ : Bool = false,
+  on_window? : (
+    @win.AppContext,
+    @win.NativeWindow,
+    @signal_desktop.WindowRequest,
+  ) -> Unit raise,
 ) -> Unit raise {
   @host.check_host_protocol(@win.host_protocol_versions())
   let ctx = if warp {
@@ -27,7 +35,7 @@ pub fn run_signal_windows(
   @signal_desktop.drive(
     start,
     on_turn?,
-    create=req => signal_window_ops(ctx, req),
+    create=req => signal_window_ops(ctx, req, on_window),
     poll=(ms, _) => ctx.poll_dispatch(wait_ms=ms),
     ack=serial => ctx.ack_barrier(serial),
     cancel_quit=token => ctx.cancel_quit(token) |> ignore,
@@ -45,10 +53,19 @@ pub fn run_signal_windows(
 fn signal_window_ops(
   ctx : @win.AppContext,
   req : @signal_desktop.WindowRequest,
+  on_window : ((
+    @win.AppContext,
+    @win.NativeWindow,
+    @signal_desktop.WindowRequest,
+  ) -> Unit raise)?,
 ) -> @signal_desktop.NativeWindowOps raise {
   let win = @win.NativeWindow::standard(ctx, req.title, req.width, req.height)
+  errdefer win.destroy()
   let shaper = @win.WinTextShaper::for_window(ctx, win)
   req.host.driver().set_primary_mod(ctx.primary_mod())
+  if on_window is Some(f) {
+    f(ctx, win, req)
+  }
   let width = Float::from_int(req.width)
   let height = Float::from_int(req.height)
   {

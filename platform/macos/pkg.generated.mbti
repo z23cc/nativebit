@@ -36,7 +36,7 @@ pub fn[S, M] run(@element.App[S, M], S, frame_task? : (S) -> M?, source? : @elem
 
 pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32, toolbar? : SignalToolbar, on_close? : () -> Bool, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit, on_turn? : (@signal_host.SignalHost) -> Unit) -> Unit raise
 
-pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit) -> Unit raise
+pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, on_window? : (AppContext, NativeWindow, @signal_desktop.WindowRequest) -> Unit raise) -> Unit raise
 
 pub fn[S, M] run_windows(@element.App[S, M], (@desktop.WindowManager[S, M]) -> Unit raise, on_turn? : (@desktop.WindowManager[S, M]) -> Unit raise, frame_task? : (S) -> M?, toolbar? : Toolbar[S, M], on_close? : (S) -> M?, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
 

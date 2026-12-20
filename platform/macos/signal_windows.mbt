@@ -9,11 +9,16 @@
 /// `on_app_menu` gets application menu commands (`MenuCommand(0, rev, item)`); without it they
 /// go to the primary window. `on_window_error` hears a window that stalled and was closed
 /// alone; a stalled primary or last window ends the run with its error.
+///
+/// `on_window` sees each native window once it is created and before it is shown, to attach
+/// what the app needs from it (icon and surface ports, unified titlebar). A raise closes the
+/// window and fails its `open`.
 pub fn run_signal_windows(
   start : (@signal_desktop.SignalWindowManager) -> Unit raise,
   on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise,
   on_app_menu? : (UInt64, UInt32) -> Unit,
   on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
+  on_window? : (AppContext, NativeWindow, @signal_desktop.WindowRequest) -> Unit raise,
 ) -> Unit raise {
   @host.check_host_protocol(host_protocol_versions())
   let ctx = AppContext::new()
@@ -23,7 +28,7 @@ pub fn run_signal_windows(
   @signal_desktop.drive(
     start,
     on_turn?,
-    create=req => signal_window_ops(ctx, req),
+    create=req => signal_window_ops(ctx, req, on_window),
     poll=(ms, resize) => {
       match resize {
         Some(cb) => ctx.poll_dispatch(wait_ms=ms, on_live_resize=cb)
@@ -55,6 +60,7 @@ fn signal_toolbar_item(item : @signal_desktop.ToolbarItem) -> SignalToolbarItem 
 fn signal_window_ops(
   ctx : AppContext,
   req : @signal_desktop.WindowRequest,
+  on_window : ((AppContext, NativeWindow, @signal_desktop.WindowRequest) -> Unit raise)?,
 ) -> @signal_desktop.NativeWindowOps raise {
   let (role, owner_window_id) = match req.role {
     Peer => (WindowRole::Peer, 0U)
@@ -84,6 +90,9 @@ fn signal_window_ops(
   })
   if toolbar is Some(bar) {
     bar.install(win)
+  }
+  if on_window is Some(f) {
+    f(ctx, win, req)
   }
   let width = Float::from_int(req.width)
   let height = Float::from_int(req.height)

@@ -825,10 +825,11 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     }
     return outcome
   }
-  self.staged_ext = points.encode(
+  let ext_packet = points.encode(
     self, viewport_w, viewport_h, scale, clear_color,
   )
-  let packet : FixedArray[Byte]? = match self.staged_ext {
+  self.staged_ext = ext_packet
+  let packet : FixedArray[Byte]? = match ext_packet {
     Some(p) => Some(p.base)
     None =>
       Some(self.scene.encode(viewport_w, viewport_h, scale, clear_color)) catch {

@@ -1139,6 +1139,7 @@ pub fn Scene::create_box(Self, UInt64, LayoutStyle, paint? : PaintStyle) -> Stab
 pub fn Scene::create_text(Self, UInt64, LayoutStyle, String, TextStyle, paint? : PaintStyle) -> StableId
 pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn[T : TextLayoutPort] Scene::discard_if_font_epoch_moved(Self, T, UInt32, Float, Float) -> Bool
+pub fn Scene::discard_presented_on_refusal(Self, SubmitResult) -> Unit
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
@@ -1217,6 +1218,7 @@ pub fn Scene::republish_layer_hits(Self, Float, Float) -> Unit
 pub fn Scene::reset_measure_cache_stats(Self) -> Unit
 pub fn[P : IconPort] Scene::resolve_icons_with_port(Self, P) -> Unit
 pub fn Scene::resolve_keymap_dispatch(Self, UInt32) -> KeymapMatch
+pub fn Scene::resolved_icon_id(Self, StableId) -> UInt32?
 pub fn Scene::resolved_paint(Self, StableId) -> PaintProps?
 pub fn Scene::reveal_virtual_list_row(Self, StableId, Int32) -> Bool
 pub fn Scene::root_id(Self) -> StableId
@@ -1248,7 +1250,6 @@ pub fn Scene::set_var_vl_indexed_heights(Self, StableId, Array[Float]) -> Unit
 pub fn Scene::set_var_vl_metrics(Self, StableId, Int32, Int32, Double, Double) -> Unit
 pub fn Scene::set_virtual_list_window(Self, StableId, VirtualListWindowSpec, Array[StableId]) -> Result[Unit, VirtualListDefect]
 pub fn Scene::settle_focus_scopes(Self, Float, Float) -> Bool
-pub fn Scene::settle_presented_after_base(Self, SubmitResult, Float, Float) -> Unit
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
 pub fn Scene::stable_ids_in_arena_order(Self, FrameArena) -> Array[StableId]

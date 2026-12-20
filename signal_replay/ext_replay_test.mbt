@@ -85,3 +85,102 @@ test "a replay group routes each window's events and steps every window" {
   assert_eq(results[1], [Some(Accepted), None])
   assert_true(w1.last_accepted_packet() != w2.last_accepted_packet())
 }
+
+///|
+test "an extended window without a sidecar is audited with the extended checks" {
+  let (replay, app) = ext_min_replay()
+  let d = app.host().driver()
+  let ext = @signal.WorkbenchExt::new(d, host_caps=@engine.host_cap_all)
+  assert_true(ext.install())
+  assert_true(replay.enable_extended_packets(@engine.host_cap_all))
+  ignore(@signal_replay.replay_script(replay, "frame 1000 accepted"))
+  let root = d.root().unwrap()
+  let vl = @signal.mount_var_list(
+    ext,
+    root.scope(),
+    root,
+    0x7701UL,
+    viewport_h=400.0,
+    () => 100,
+    (sc, row, _) => {
+      ignore(
+        row.append(
+          @signal.NodeHandle::box(
+            sc,
+            d.scene(),
+            0UL,
+            layout=@engine.LayoutStyle::default().with_h(Pt(20.0)),
+          ),
+        ),
+      )
+    },
+    initial_est_pt=100.0,
+    overscan_pt=0.0,
+  )
+  ignore(@signal_replay.replay_script(replay, "frame 2000 accepted"))
+  assert_true(replay.last_accepted_sidecar() is None)
+  let clean = replay.audit_last_accepted().warn_count()
+  // Indexed heights that disagree with the rows are caught.
+  let bad = d
+    .scene()
+    .var_vl_child_heights(vl.id())
+    .map(p => p.1 + (50.0 : Float))
+  d.scene().set_var_vl_indexed_heights(vl.id(), bad)
+  assert_true(replay.audit_last_accepted().warn_count() > clean)
+}
+
+///|
+test "a replay group resubmits in-frame and applies the NeedFull it took" {
+  let (w1, app1) = ext_min_replay(window_id=1U)
+  let d1 = app1.host().driver()
+  let ext1 = @signal.WorkbenchExt::new(
+    d1,
+    host_caps=@engine.host_cap_all,
+    icon_port=@engine.DeterministicIconPort::new(),
+  )
+  assert_true(ext1.install())
+  assert_true(w1.enable_extended_packets(@engine.host_cap_all))
+  let group = @signal_replay.SignalReplayGroup::new([w1])
+  ignore(@signal_replay.replay_script_group(group, "frame 1000 accepted"))
+  let root = d1.root().unwrap()
+  let icon_node = @signal.NodeHandle::box(
+    root.scope(),
+    d1.scene(),
+    0x7702UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(16.0)).with_h(Pt(16.0)),
+  )
+  ext1.bind_icon(icon_node, () => {
+    Some((SfSymbol("star.fill", 16.0, 1), @nb.Color::rgb(255, 255, 255)))
+  })
+  ignore(root.append(icon_node))
+  let before = w1.submits()
+  w1.plan_submits([NeedIconRefresh])
+  assert_eq(@signal_replay.replay_script_group(group, "frame 2000 accepted"), [
+    [Some(Accepted)],
+  ])
+  assert_eq(w1.submits() - before, 2)
+  // A frame with nothing to submit cannot consume a refusal.
+  let unconsumed = try
+    @signal_replay.replay_script_group(group, "frame 3000 need_full 640 480 2")
+  catch {
+    err => Err(err)
+  } noraise {
+    _ => Ok(())
+  }
+  assert_true(unconsumed is Err(UnconsumedSubmitSpec(0, _)))
+  d1.scene().mark_dirty(@engine.dirty_paint)
+  ignore(
+    @signal_replay.replay_script_group(group, "frame 4000 need_full 640 480 2"),
+  )
+  ignore(@signal_replay.replay_script_group(group, "frame 4500 accepted"))
+  assert_true(d1.viewport() != (480.0, 400.0))
+  // A planned answer is what the submit took: the frame's NeedFull is not.
+  let vp = d1.viewport()
+  d1.scene().mark_dirty(@engine.dirty_paint)
+  w1.plan_submits([Accepted])
+  ignore(
+    @signal_replay.replay_script_group(group, "frame 5000 need_full 900 700 1"),
+  )
+  ignore(@signal_replay.replay_script_group(group, "frame 6000 accepted"))
+  assert_eq(d1.viewport(), vp)
+}

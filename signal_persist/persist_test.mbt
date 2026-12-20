@@ -81,3 +81,68 @@ test "persist round-trips a var list anchor and app payload, rejects bad bundles
   )
   assert_eq(app.val, "draft")
 }
+
+///|
+test "persist counts one frame of waiting per frame, however often it lays out" {
+  let d = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=400.0,
+    viewport_h=400.0,
+  )
+  let root = d
+    .mount_root(
+      1UL,
+      layout=@engine.LayoutStyle::default().with_w(Pt(400.0)).with_h(Pt(400.0)),
+    )
+    .unwrap()
+  let ext = @signal.WorkbenchExt::new(d)
+  // A list with rows remounts after its first layout, so the frame lays out
+  // again; the other list has no rows yet.
+  let _ready = @signal.mount_var_list(
+    ext,
+    root.scope(),
+    root,
+    0x6101UL,
+    viewport_h=150.0,
+    () => 50,
+    (sc, row, _) => {
+      ignore(
+        row.append(
+          @signal.NodeHandle::box(
+            sc,
+            d.scene(),
+            0UL,
+            layout=@engine.LayoutStyle::default().with_h(Pt(30.0)),
+          ),
+        ),
+      )
+    },
+  )
+  let loading = @signal.mount_var_list(
+    ext,
+    root.scope(),
+    root,
+    0x6102UL,
+    viewport_h=150.0,
+    () => 0,
+    (_, _, _) => (),
+  )
+  let p = @signal_persist.SignalPersist::new(ext)
+  p.track_var_list(loading)
+  assert_true(ext.install())
+  let bundle = @signal_persist.encode_persist_bundle(0, "", {
+    version: @engine.ui_persist_slice_version,
+    focused_key: 0UL,
+    scrolls: [VirtualListAnchor(0x6102UL, 5, 0UL, 0UL)],
+  })
+  ignore(p.restore(bundle, max_vl_wait_frames=2))
+  persist_frame(d)
+  let rep = p.last_restore_report().unwrap()
+  assert_eq(rep.pending_vl_scrolls, 1)
+  assert_eq(rep.expired_vl_scrolls, 0)
+  d.scene().mark_dirty(@engine.dirty_paint)
+  persist_frame(d)
+  let done = p.last_restore_report().unwrap()
+  assert_eq(done.pending_vl_scrolls, 0)
+  assert_eq(done.expired_vl_scrolls, 1)
+}

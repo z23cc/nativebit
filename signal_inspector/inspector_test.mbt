@@ -64,3 +64,42 @@ test "inspector: idle first open needs no submit, capture freezes, edits mark st
   insp.set_capture(false)
   assert_false(insp.is_capturing())
 }
+
+///|
+test "inspector: a host_caps change since the accepted frame is stale and audits against the accepted caps" {
+  let d = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=200.0,
+    viewport_h=200.0,
+  )
+  let root = d.mount_root(1UL).unwrap()
+  let icon_port = @engine.DeterministicIconPort::new()
+  let ext = @signal.WorkbenchExt::new(
+    d,
+    host_caps=@engine.host_cap_all,
+    icon_port~,
+  )
+  let icon_box = @signal.NodeHandle::box(
+    root.scope(),
+    d.scene(),
+    11UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(16.0)).with_h(Pt(16.0)),
+  )
+  ext.bind_icon(icon_box, () => {
+    Some((SfSymbol("star.fill", 16.0, 1), @nb.Color::rgb(255, 255, 255)))
+  })
+  ignore(root.append(icon_box))
+  let insp = @signal_inspector.SignalInspector::new(ext)
+  insp.set_capture(true)
+  assert_true(ext.install())
+  assert_true(insp_frame(d, Accepted))
+  assert_false(insp.token().1)
+  ext.set_host_caps(0U)
+  assert_true(insp.token().1)
+  let snap = insp.snapshot().unwrap()
+  assert_true(snap.stale)
+  assert_eq(snap.audit_hard_count, 0)
+  // Closed and changed: no snapshot of a frame the host would now refuse.
+  insp.set_capture(false)
+  assert_true(insp.snapshot() is None)
+}

@@ -185,8 +185,13 @@ test "var_list_parity: k=10 estimate (10pt -> 100pt) converges within 3 frames, 
   assert_false(f.driver.ext_needs_frame())
   assert_true((f.list.est_pt() - 100.0).abs() < 0.5)
   assert_true(f.list.mounted_rows() > 0 && f.list.mounted_rows() <= 12)
-  let (pkt, _, _) = f.ext.last_accepted().unwrap()
-  let rep = @engine.audit_scene(f.driver.scene(), pkt)
+  let (pkt, side, _) = f.ext.last_accepted().unwrap()
+  let rep = @engine.audit_scene_ext(
+    f.driver.scene(),
+    pkt,
+    side.unwrap_or(FixedArray::make(0, b'\x00')),
+    0U,
+  )
   assert_eq(rep.hard_count(), 0)
   assert_eq(rep.warn_count(), 0)
 }

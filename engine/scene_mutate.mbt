@@ -892,6 +892,10 @@ pub fn Scene::set_node_icon(
   match icon {
     Some((source, tint)) => {
       let ext = self.ensure_cold().ensure_ext()
+      // A resolved id belongs to the source it was resolved for.
+      if !(ext.icon_sources.get(pk) is Some(old) && old == source) {
+        ext.resolved_icons.remove(pk)
+      }
       ext.icon_sources[pk] = source
       let ts = self.text_styles[id.idx]
       self.text_styles[id.idx] = { ..ts, color: tint, }
@@ -973,7 +977,14 @@ fn Scene::recount_ext_nodes(self : Scene) -> Unit {
 /// clean, and recounts the extended nodes (a rounded clip set through
 /// `set_control_flags` counts too). Once per staged frame, before encoding.
 pub fn Scene::prune_direct_ext(self : Scene) -> Unit {
-  guard self.cold is Some(scold) else { return }
+  if self.cold is Some(scold) {
+    self.prune_direct_cold(scold)
+  }
+  self.recount_ext_nodes()
+}
+
+///|
+fn Scene::prune_direct_cold(self : Scene, scold : SceneColdState) -> Unit {
   if scold.springs is Some(st) {
     let dead : Array[UInt64] = []
     for pk, _ in st.base_xforms {
@@ -1022,26 +1033,29 @@ pub fn Scene::prune_direct_ext(self : Scene) -> Unit {
       ext.resolved_icons.remove(pk)
     }
   }
-  self.recount_ext_nodes()
 }
 
 ///|
-/// The presentation half of a submit answer, for a frontend whose base settle
-/// (`on_submit_result`) already ran: `Accepted` commits springs and extended
-/// clips and republishes hits in presented space (`on_submit_result_presented`);
-/// `Retry` keeps them, because the same frozen packet is resent and may still
-/// be accepted; any other answer drops the candidates the refused packet
-/// carried.
-pub fn Scene::settle_presented_after_base(
+/// The presentation half of a refused submit, for a frontend that settles an
+/// `Accepted` answer with `on_submit_result_presented` and every other one
+/// with `on_submit_result`: drops the springs and extended clips the refused
+/// packet carried. `Retry` keeps them, because the same frozen packet is sent
+/// again and may still be accepted; `Accepted` is not a refusal.
+pub fn Scene::discard_presented_on_refusal(
   self : Scene,
   res : SubmitResult,
-  viewport_w_pt : Float,
-  viewport_h_pt : Float,
 ) -> Unit {
-  if res is Accepted {
-    self.on_submit_result_presented(Accepted, viewport_w_pt, viewport_h_pt)
-  } else if !(res is Retry) {
-    self.discard_springs_submitted()
-    self.discard_ext_candidates()
+  guard !(res is Accepted || res is Retry) else { return }
+  self.discard_springs_submitted()
+  self.discard_ext_candidates()
+}
+
+///|
+/// The icon id resolved for `id`'s icon, `None` while it draws as a
+/// placeholder.
+pub fn Scene::resolved_icon_id(self : Scene, id : StableId) -> UInt32? {
+  match self.cold {
+    Some({ ext: Some(ext), .. }) => ext.resolved_icons.get(pack_stable_id(id))
+    _ => None
   }
 }

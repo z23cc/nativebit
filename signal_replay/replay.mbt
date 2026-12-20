@@ -87,10 +87,24 @@ pub fn SignalReplay::audit_last_accepted(
   self : SignalReplay,
 ) -> @engine.AuditReport {
   let scene = self.driver.scene()
+  // An extended window is audited with its sidecar, empty for a base packet:
+  // the extended checks (indexed list heights) read the scene, not the bytes.
+  let ext = self.window.ext || self.driver.frame_ext_hook() is Some(_)
   match (self.window.accepted, self.window.accepted_sidecar) {
     (Some(pkt), Some(sidecar)) =>
       audit_ime_owner(
         @engine.audit_scene_ext(scene, pkt, sidecar, self.window.host_caps),
+        scene,
+        self.driver.ime_owner_id(),
+      )
+    (Some(pkt), None) if ext =>
+      audit_ime_owner(
+        @engine.audit_scene_ext(
+          scene,
+          pkt,
+          FixedArray::make(0, b'\x00'),
+          self.window.host_caps,
+        ),
         scene,
         self.driver.ime_owner_id(),
       )
@@ -229,7 +243,20 @@ pub fn SignalReplay::run_frame(
   }
   self.window.now = frame.now_ns
   self.dispatch_events(events)
+  self.step_frame(frame, fi)
+}
+
+///|
+/// The step of a frame, after its ops and events: one submit, and in the same
+/// frame the resubmits a recoverable refusal owes; then the frame's own
+/// answer is checked as consumed and a `NeedFull` taken applies its viewport.
+fn SignalReplay::step_frame(
+  self : SignalReplay,
+  frame : @engine.ScriptFrame,
+  fi : Int32,
+) -> @engine.SubmitResult? raise ScriptReplayError {
   self.window.spec = frame.submit
+  self.window.last_spec = None
   let mut report = self.sig.step_report(self.window.shaper)
   if report.error != 0 {
     raise PacketFailed(fi, report.error)
@@ -253,8 +280,8 @@ pub fn SignalReplay::run_frame(
   if submitted is None && !(frame.submit is Accepted) {
     raise UnconsumedSubmitSpec(fi, frame.submit)
   }
-  match (submitted, frame.submit) {
-    (Some(_), NeedFull(w_px, h_px, sc)) => {
+  match self.window.last_spec {
+    Some(NeedFull(w_px, h_px, sc)) => {
       let scale : Float = if sc > 0.0 { sc } else { 1.0 }
       self.sig.handle_events([
         Signal(1U, frame.now_ns, ViewportChanged(w_px, h_px, scale)),

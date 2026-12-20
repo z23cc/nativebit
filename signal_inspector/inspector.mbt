@@ -61,7 +61,7 @@ fn SignalInspector::freeze(
     self.scene.capture_inspector_snapshot(
       base,
       sidecar.unwrap_or(self.empty),
-      self.ext.host_caps(),
+      self.ext.accepted_host_caps(),
       stale=false,
     ),
   )
@@ -83,11 +83,12 @@ pub fn SignalInspector::is_capturing(self : SignalInspector) -> Bool {
 
 ///|
 /// Whether the shown frame is behind the scene: changed since it was
-/// accepted (a write whose effect has not run yet included), or the last
-/// answer refused a newer one.
+/// accepted (a write whose effect has not run yet included), the host's
+/// capabilities changed since, or the last answer refused a newer one.
 fn SignalInspector::is_stale(self : SignalInspector) -> Bool {
   self.scene.is_mutated_since_accept() ||
   self.last_refused ||
+  self.ext.host_caps() != self.ext.accepted_host_caps() ||
   self.ext.driver().graph().pending_effects() > 0
 }
 

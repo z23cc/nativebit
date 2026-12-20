@@ -98,6 +98,8 @@ pub fn WorkbenchExt::set_icon_port(
   if self.icon_port is Some(old) {
     self.icons.release_all(old)
   }
+  // Released ids must not be drawn: placeholders until the new port resolves.
+  self.driver.scene.set_resolved_icons(Map([]), 0U)
   self.icon_port = port
   self.icons.epoch = 0U
   self.icons.downgraded = false
@@ -123,7 +125,10 @@ pub fn WorkbenchExt::held_icons(self : WorkbenchExt) -> Int32 {
 /// Icon work of one encode: an `r8_icon_atlas` dropped after refreshes comes
 /// back once the port moved to a new epoch, then the icons resolve.
 fn WorkbenchExt::sync_icons(self : WorkbenchExt) -> Unit {
-  guard self.icon_port is Some(port) else { return }
+  guard self.icon_port is Some(port) else {
+    self.driver.scene.set_resolved_icons(Map([]), 0U)
+    return
+  }
   let ep = port.icon_epoch()
   if ep != self.icons.epoch &&
     self.icons.downgraded &&

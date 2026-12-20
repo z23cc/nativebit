@@ -91,11 +91,13 @@ pub struct SignalPersist {
   priv lists : Array[@signal.VarListHandle]
   priv mut pending : Pending?
   priv mut report : PersistRestoreReport?
+  /// A waiting list anchor already counted this frame's wait.
+  priv mut waited : Bool
 }
 
 ///|
-/// Persistence for the window `ext` extends, attached as one of its parts.
-/// Attach it after the variable-height lists it restores.
+/// Persistence for the window `ext` extends, attached before every other
+/// part, so a restored list anchor is in place before the list converges.
 pub fn SignalPersist::new(
   ext : @signal.WorkbenchExt,
   hooks? : PersistHooks,
@@ -106,13 +108,16 @@ pub fn SignalPersist::new(
     lists: [],
     pending: None,
     report: None,
+    waited: false,
   }
   ext.attach(
     @signal.ExtPart::new(
+      before_layout=_ => p.waited = false,
       after_layout=_ => p.step(),
       needs_frame=() => p.pending is Some(_),
       teardown=() => p.pending = None,
     ),
+    first=true,
   )
   p
 }
@@ -303,7 +308,10 @@ fn SignalPersist::apply_list(
         }
     }
   }
-  vl.wait_frames = vl.wait_frames + 1
+  // A frame lays out more than once; it counts as one frame of waiting.
+  if !self.waited {
+    vl.wait_frames = vl.wait_frames + 1
+  }
   guard vl.wait_frames >= p.max_wait else { return false }
   p.expired = p.expired + 1
   p.warnings.push("VL restore expired waiting for data: " + hex(vl.key))
@@ -340,6 +348,7 @@ fn SignalPersist::step(self : SignalPersist) -> Bool {
   }
   p.plain.clear()
   let waiting = p.lists.filter(vl => !self.apply_list(p, vl))
+  self.waited = true
   p.lists.clear()
   p.lists.append(waiting)
   if p.focused_key != 0UL {

@@ -36,8 +36,12 @@ fn direct_ext_frame(
   } else {
     let _ = scene.encode(300.0, 200.0, 1.0, @nb.Color::rgb(0, 0, 0))
   }
-  scene.on_submit_result(res, 300.0, 200.0)
-  scene.settle_presented_after_base(res, 300.0, 200.0)
+  if res is Accepted {
+    scene.on_submit_result_presented(res, 300.0, 200.0)
+  } else {
+    scene.on_submit_result(res, 300.0, 200.0)
+    scene.discard_presented_on_refusal(res)
+  }
   if res is Accepted {
     scene.clear_dirty(@engine.dirty_view)
   }

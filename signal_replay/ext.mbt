@@ -93,12 +93,7 @@ fn SignalReplay::run_window_frame(
   }
   self.window.now = frame.now_ns
   self.dispatch_events(events)
-  self.window.spec = frame.submit
-  let report = self.sig.step_report(self.window.shaper)
-  if report.error != 0 {
-    raise PacketFailed(fi, report.error)
-  }
-  report.submitted
+  self.step_frame(frame, fi)
 }
 
 ///|

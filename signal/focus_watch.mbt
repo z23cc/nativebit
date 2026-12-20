@@ -29,7 +29,7 @@ fn SceneDriver::make_focus_hook(self : SceneDriver) -> FocusHook {
   // Runs the outside handlers of a primary Down before the press lands, and says whether one of
   // them took the press.
   let press_outside = (x : Float, y : Float) => {
-    let top = self.scene.hit_test_accepted(x, y, require_action=false)
+    let top = self.hit_accepted(x, y, false)
     let mut took = false
     for k in outside.keys().to_array() {
       let id = unpack_id(k)

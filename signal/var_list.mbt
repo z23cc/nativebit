@@ -11,7 +11,10 @@
 ///    mounted rows are measured, the offset compensated for rows above the
 ///    viewport that changed height, and the window remounted; a remount asks
 ///    for one more layout, at most twice a frame.
-/// 3. Focus and IME follow in the driver.
+/// 3. After the last of those layouts, rows it mounted are measured, the
+///    offset compensated and the indexed heights published once more,
+///    without remounting.
+/// 4. Focus and IME follow in the driver.
 /// A window still short of the viewport after that asks for another frame.
 
 ///|
@@ -63,6 +66,9 @@ pub struct VarListHandle {
   priv mut pending_scroll : VarScroll?
   priv mut active_row : Int32
   priv mut remounts : Int32
+  /// The last `after_layout` remounted: its rows are measured by
+  /// `finish_layout`.
+  priv mut remounted_pass : Bool
 }
 
 ///|
@@ -196,6 +202,7 @@ pub fn mount_var_list(
     pending_scroll: None,
     active_row: -1,
     remounts: 0,
+    remounted_pass: false,
   }
   let graph = owner.graph()
   let mut first_read = true
@@ -221,9 +228,11 @@ pub fn mount_var_list(
     ExtPart::new(
       before_layout=_ => h.before_layout(),
       after_layout=_ => h.after_layout(),
+      finish_layout=_ => h.finish_layout(),
       needs_frame=() => h.unconverged && h.is_live(),
       teardown=() => h.unconverged = false,
     ),
+    owner~,
   )
   h
 }
@@ -549,6 +558,7 @@ fn VarListHandle::publish_metrics(self : VarListHandle) -> Unit {
 /// Step 1: replays the edit log into the index and remaps the anchor through
 /// it.
 fn VarListHandle::before_layout(self : VarListHandle) -> Unit {
+  self.remounted_pass = false
   guard self.is_live() else { return }
   let sy = self.scroll_y()
   if !self.unconverged {
@@ -581,6 +591,9 @@ fn VarListHandle::before_layout(self : VarListHandle) -> Unit {
   }
   let log = self.log
   let mut remapped : VarAnchor? = None
+  // Mounted rows follow their records through splices; a reset drops them.
+  let mut drop_rows = false
+  let mut shifted = false
   if log.rev != self.applied_rev {
     let missed = log.rev - self.applied_rev
     let kept = log.edits.length()
@@ -610,10 +623,15 @@ fn VarListHandle::before_layout(self : VarListHandle) -> Unit {
               }
             }
             self.index.splice(p, d, k)
+            if d > 0 || k > 0 {
+              self.shift_rows(p, d, k)
+              shifted = true
+            }
           }
           Reset(tot) => {
             self.index.reset(tot)
             valid = false
+            drop_rows = true
           }
         }
       }
@@ -621,6 +639,7 @@ fn VarListHandle::before_layout(self : VarListHandle) -> Unit {
       if self.index.len() != self.total {
         self.index.reset(self.total)
         valid = false
+        drop_rows = true
       }
       remapped = if valid && self.index.len() > 0 {
         Some(Row(a_row.clamp(min=0, max=self.index.len() - 1), a_off))
@@ -632,6 +651,7 @@ fn VarListHandle::before_layout(self : VarListHandle) -> Unit {
       // again by its content key when there is one.
       self.index.reset(self.total)
       self.applied_rev = log.rev
+      drop_rows = true
       remapped = Some(Pixel(sy))
       if self.row_key is Some(rk) &&
         self.last_content_key != 0UL &&
@@ -661,11 +681,23 @@ fn VarListHandle::before_layout(self : VarListHandle) -> Unit {
     }
   } else if self.index.len() != self.total {
     self.index.reset(self.total)
+    drop_rows = true
     remapped = Some(Pixel(sy))
   }
-  // Rows the edits moved are remounted under the window computed after layout.
-  if remapped is Some(_) {
+  if drop_rows {
     self.remap_rows()
+  } else if shifted {
+    // Kept rows are re-laid in order by the mount below.
+    self.first = 0
+    self.end = 0
+  }
+  let n = self.index.len()
+  self.active_row = if n == 0 || self.active_row < 0 {
+    -1
+  } else if self.active_row >= n {
+    n - 1
+  } else {
+    self.active_row
   }
   self.publish_metrics()
   guard remapped is Some(anc) else { return }
@@ -683,9 +715,50 @@ fn VarListHandle::before_layout(self : VarListHandle) -> Unit {
 }
 
 ///|
-/// After a structural edit the row numbers of mounted rows no longer name
-/// the same records: drop them all so the next mount rebuilds the window
-/// (rows keyed by content keep their node keys).
+/// A splice of `d` rows at `p` replaced by `k`: mounted rows above it stay,
+/// rows below follow their records when keyed by content (an index-keyed
+/// node would carry another row's key, so it is remounted), deleted rows
+/// go. The active row moves with its record, or to the splice point when
+/// deleted.
+fn VarListHandle::shift_rows(
+  self : VarListHandle,
+  p : Int32,
+  d : Int32,
+  k : Int32,
+) -> Unit {
+  let a = self.active_row
+  if a >= p {
+    self.active_row = if a >= p + d { a - d + k } else { p }
+  }
+  guard !self.rows.is_empty() else { return }
+  let kept : Array[(Int32, (Scope, @engine.StableId))] = []
+  let leaving : Array[Scope] = []
+  for row, e in self.rows {
+    if row < p {
+      kept.push((row, e))
+    } else if row >= p + d && self.row_key is Some(_) {
+      kept.push((row - d + k, e))
+    } else {
+      leaving.push(e.0)
+    }
+  }
+  kept.sort_by_key(pair => pair.0)
+  self.rows.clear()
+  let ids : Array[@engine.StableId] = []
+  for pair in kept {
+    self.rows[pair.0] = pair.1
+    ids.push(pair.1.1)
+  }
+  self.scene.replace_children(self.list.id(), ids) |> ignore
+  for sc in leaving {
+    sc.dispose()
+  }
+}
+
+///|
+/// After a reset the row numbers of mounted rows no longer name the same
+/// records: drop them all so the next mount rebuilds the window (rows keyed
+/// by content keep their node keys).
 fn VarListHandle::remap_rows(self : VarListHandle) -> Unit {
   if self.rows.is_empty() {
     return
@@ -827,6 +900,17 @@ fn VarListHandle::after_layout(self : VarListHandle) -> Bool {
   if changed || explicit {
     self.scene.set_scroll_offset_d(id, 0.0, self.target_sy(self.scroll_y()))
   }
+  let (needs, want_s, want_e) = self.window_due()
+  let moved = needs && self.mount_window(want_s, want_e)
+  self.remounted_pass = moved
+  self.settle(moved)
+  moved
+}
+
+///|
+/// Whether the mounted window has to move for the current offset, and to
+/// which rows.
+fn VarListHandle::window_due(self : VarListHandle) -> (Bool, Int32, Int32) {
   let sy = self.scroll_y()
   let n = self.index.len()
   let (want_s, want_e) = self.wanted_window(sy, 1.0)
@@ -843,9 +927,24 @@ fn VarListHandle::after_layout(self : VarListHandle) -> Bool {
       ce > n ||
       (cs == ce && want_s < want_e)
     )
-  let moved = needs && self.mount_window(want_s, want_e)
-  self.settle(moved)
-  moved
+  (needs, want_s, want_e)
+}
+
+///|
+/// Step 3: the read-only pass after the last layout of a frame whose last
+/// `after_layout` remounted. A window still short asks for another frame.
+fn VarListHandle::finish_layout(self : VarListHandle) -> Unit {
+  guard self.remounted_pass && self.is_live() else { return }
+  self.remounted_pass = false
+  if self.measure() {
+    self.scene.set_scroll_offset_d(
+      self.list.id(),
+      0.0,
+      self.target_sy(self.scroll_y()),
+    )
+  }
+  let (needs, _, _) = self.window_due()
+  self.settle(needs)
 }
 
 ///|

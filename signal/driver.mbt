@@ -900,6 +900,7 @@ fn[X : FramePoints] SceneDriver::settle_submit(
     return
   }
   match (res, self.layers) {
+    (Accepted, _) if points.settle_accepted(self) => ()
     (Accepted, Some(l)) => l.accepted(self.vw, self.vh)
     _ => self.scene.on_submit_result(res, self.vw, self.vh)
   }

@@ -8,12 +8,14 @@
 ///
 /// Frame order, per staged frame:
 /// 1. `before_layout`: the attached parts, in attach order.
-/// 2. `after_layout`: the parts; any `true` reruns effects and layout.
+/// 2. `after_layout`: the parts; any `true` reruns effects and layout. After
+///    the reruns, `finish_layout` gives the parts one read-only pass.
 /// 3. `encode`: freed nodes are pruned, spring targets synchronized and
 ///    evaluated at the frame clock, icons resolved, and the extended encoder
 ///    run with the capabilities still in effect.
-/// 4. `on_submit`: the presented half of the answer (springs, clips,
-///    presented hits, exit layers), then icon refresh, then the parts.
+/// 4. An `Accepted` answer settles once, in presented space (springs, clips,
+///    hits, hover, layers, exit layers); then `on_submit`: what a refusal
+///    leaves owed, icon refresh, then the parts.
 ///
 /// A hidden window runs no hook: logical targets written while hidden are
 /// picked up by the first frame after it is shown, timed from that frame.
@@ -33,7 +35,12 @@ pub struct WorkbenchExt {
   priv mut accepted_base : FixedArray[Byte]?
   priv mut accepted_sidecar : FixedArray[Byte]?
   priv mut accepted_caps : UInt32
+  /// `host_caps` when the last packet was accepted: what it is audited against.
+  priv mut accepted_host_caps : UInt32
   priv mut accepted_count : Int32
+  /// A base packet was refused, or a sidecar with nothing left to drop.
+  priv mut aborted : Bool
+  priv mut parts_dead : Bool
 }
 
 ///|
@@ -42,15 +49,18 @@ pub struct WorkbenchExt {
 pub struct ExtPart {
   priv before_layout : (&@engine.TextLayoutPort) -> Unit
   priv after_layout : (&@engine.TextLayoutPort) -> Bool
+  priv finish_layout : (&@engine.TextLayoutPort) -> Unit
   priv needs_frame : () -> Bool
   priv on_submit : (@engine.SubmitResult) -> Unit
   priv teardown : () -> Unit
+  priv mut live : Bool
 }
 
 ///|
 pub fn ExtPart::new(
   before_layout? : (&@engine.TextLayoutPort) -> Unit,
   after_layout? : (&@engine.TextLayoutPort) -> Bool,
+  finish_layout? : (&@engine.TextLayoutPort) -> Unit,
   needs_frame? : () -> Bool,
   on_submit? : (@engine.SubmitResult) -> Unit,
   teardown? : () -> Unit,
@@ -58,9 +68,11 @@ pub fn ExtPart::new(
   {
     before_layout: before_layout.unwrap_or(_ => ()),
     after_layout: after_layout.unwrap_or(_ => false),
+    finish_layout: finish_layout.unwrap_or(_ => ()),
     needs_frame: needs_frame.unwrap_or(() => false),
     on_submit: on_submit.unwrap_or(_ => ()),
     teardown: teardown.unwrap_or(() => ()),
+    live: true,
   }
 }
 
@@ -90,7 +102,10 @@ pub fn WorkbenchExt::new(
     accepted_base: None,
     accepted_sidecar: None,
     accepted_caps: 0U,
+    accepted_host_caps: 0U,
     accepted_count: 0,
+    aborted: false,
+    parts_dead: false,
   }
 }
 
@@ -107,9 +122,47 @@ pub fn WorkbenchExt::install(self : WorkbenchExt) -> Bool {
 }
 
 ///|
-/// Adds `part`; it runs from the next frame on, after the parts before it.
-pub fn WorkbenchExt::attach(self : WorkbenchExt, part : ExtPart) -> Unit {
-  self.parts.push(part)
+/// Adds `part`; it runs from the next frame on, after the parts before it,
+/// or before all of them with `first`. With `owner` it is detached when that
+/// scope is disposed.
+pub fn WorkbenchExt::attach(
+  self : WorkbenchExt,
+  part : ExtPart,
+  owner? : Scope,
+  first~ : Bool = false,
+) -> Unit {
+  if first {
+    self.parts.insert(0, part)
+  } else {
+    self.parts.push(part)
+  }
+  if owner is Some(sc) {
+    sc.on_cleanup(() => self.detach(part))
+  }
+}
+
+///|
+/// Removes `part`: it is called no more, from now on, and dropped at the
+/// next frame start (never while the parts are being called).
+pub fn WorkbenchExt::detach(self : WorkbenchExt, part : ExtPart) -> Unit {
+  if part.live {
+    part.live = false
+    self.parts_dead = true
+  }
+}
+
+///|
+/// Number of attached parts.
+pub fn WorkbenchExt::part_count(self : WorkbenchExt) -> Int32 {
+  self.parts.iter().filter(p => p.live).count()
+}
+
+///|
+fn WorkbenchExt::compact_parts(self : WorkbenchExt) -> Unit {
+  if self.parts_dead {
+    self.parts.retain(p => p.live)
+    self.parts_dead = false
+  }
 }
 
 ///|
@@ -117,6 +170,7 @@ pub fn WorkbenchExt::attach(self : WorkbenchExt, part : ExtPart) -> Unit {
 pub fn WorkbenchExt::set_host_caps(self : WorkbenchExt, caps : UInt32) -> Unit {
   self.host_caps = caps
   self.effective_caps = caps
+  self.aborted = false
   self.icons.downgraded = false
   self.driver.scene.mark_dirty(@engine.dirty_paint)
 }
@@ -144,6 +198,22 @@ pub fn WorkbenchExt::last_accepted(
     Some(base) => Some((base, self.accepted_sidecar, self.accepted_caps))
     None => None
   }
+}
+
+///|
+/// `host_caps` as of the last accepted packet, the capabilities it is
+/// audited against.
+pub fn WorkbenchExt::accepted_host_caps(self : WorkbenchExt) -> UInt32 {
+  self.accepted_host_caps
+}
+
+///|
+/// The window refused a packet it cannot be made to take: a base packet, or a
+/// sidecar with no capability left to drop. The driver halted; a workbench
+/// host ends the window's rendering (`RenderAborted`). Cleared by the next
+/// accepted packet or a change of `host_caps`.
+pub fn WorkbenchExt::render_aborted(self : WorkbenchExt) -> Bool {
+  self.aborted
 }
 
 ///|
@@ -198,24 +268,41 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
   let d = self.driver
   FrameExtHook::new(
     before_layout=shaper => {
+      self.compact_parts()
       for p in self.parts {
-        (p.before_layout)(shaper)
+        if p.live {
+          (p.before_layout)(shaper)
+        }
       }
     },
     after_layout=shaper => {
       let mut again = false
       for p in self.parts {
-        if (p.after_layout)(shaper) {
+        if p.live && (p.after_layout)(shaper) {
           again = true
         }
       }
       again
     },
+    finish_layout=shaper => {
+      for p in self.parts {
+        if p.live {
+          (p.finish_layout)(shaper)
+        }
+      }
+    },
     needs_frame=() => {
       d.scene.has_active_springs() ||
-      self.parts.iter().any(p => (p.needs_frame)())
+      self.parts.iter().any(p => p.live && (p.needs_frame)())
     },
     encode=(w, h, scale, clear) => self.encode(w, h, scale, clear),
+    settle_accepted=(vw, vh) => {
+      d.scene.on_submit_result_presented(Accepted, vw, vh)
+      // Springs retired on this answer may have finished an exit.
+      if d.layers is Some(l) {
+        l.collect_exits()
+      }
+    },
     on_submit=res => self.on_submit(res),
     recover_unsupported=() => self.recover_unsupported(),
     hover=(x, y) => {
@@ -227,9 +314,14 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
     hit=(x, y, require_action) => {
       d.scene.hit_test_accepted_ext(x, y, require_action~)
     },
+    scroll=(now, phase, momentum, precise, x, y, dx, dy) => {
+      d.scene.apply_scroll_ext(now, phase, momentum, precise, x, y, dx, dy)
+    },
     teardown=() => {
       for p in self.parts {
-        (p.teardown)()
+        if p.live {
+          (p.teardown)()
+        }
       }
       self.release_icons()
       self.surface_revs.clear()
@@ -284,7 +376,7 @@ fn WorkbenchExt::on_submit(
   res : @engine.SubmitResult,
 ) -> Unit {
   let d = self.driver
-  d.scene.settle_presented_after_base(res, d.vw, d.vh)
+  d.scene.discard_presented_on_refusal(res)
   match res {
     Accepted => {
       // Frozen when staged, so held by reference.
@@ -299,38 +391,36 @@ fn WorkbenchExt::on_submit(
         }
       }
       self.accepted_caps = self.staged_caps
+      self.accepted_host_caps = self.host_caps
       self.accepted_count = self.accepted_count + 1
+      self.aborted = false
       self.icons.refreshes = 0
-      // Springs retired on this answer may have finished an exit.
-      if d.layers is Some(l) {
-        l.collect_exits()
-      }
     }
     NeedIconRefresh => self.icon_refresh()
     _ => ()
   }
   for p in self.parts {
-    (p.on_submit)(res)
+    if p.live {
+      (p.on_submit)(res)
+    }
   }
 }
 
 ///|
-/// `UnsupportedFeature`: drop the capabilities the refused sidecar needed, or
-/// all of them for a refused base packet. `true` only when that left fewer,
-/// so the narrower packet goes out at once; a base packet refused with none
-/// left halts the window.
+/// `UnsupportedFeature`: drop the capabilities the refused sidecar needed.
+/// `true` only when that left fewer, so the narrower packet goes out at once.
+/// A refused base packet has nothing to drop: sending it again would be
+/// refused again, so the window halts and the render is aborted.
 fn WorkbenchExt::recover_unsupported(self : WorkbenchExt) -> Bool {
   let prev = self.effective_caps
-  if self.staged_caps != 0U {
-    self.effective_caps = prev & self.staged_caps.lnot()
-    if (self.staged_caps & @engine.host_cap_r8_icon_atlas) != 0U {
-      self.icons.downgraded = false
-    }
-  } else {
-    self.effective_caps = 0U
+  self.effective_caps = prev & self.staged_caps.lnot()
+  if (self.staged_caps & @engine.host_cap_r8_icon_atlas) != 0U {
     self.icons.downgraded = false
   }
-  guard self.effective_caps != prev else { return false }
+  guard self.effective_caps != prev else {
+    self.aborted = true
+    return false
+  }
   self.driver.scene.mark_dirty(@engine.dirty_paint)
   true
 }

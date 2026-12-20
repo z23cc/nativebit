@@ -109,12 +109,12 @@ pub(all) struct DragEvent {
 pub struct ExtPart {
   // private fields
 }
-pub fn ExtPart::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, needs_frame? : () -> Bool, on_submit? : (@engine.SubmitResult) -> Unit, teardown? : () -> Unit) -> Self
+pub fn ExtPart::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, finish_layout? : (&@engine.TextLayoutPort) -> Unit, needs_frame? : () -> Bool, on_submit? : (@engine.SubmitResult) -> Unit, teardown? : () -> Unit) -> Self
 
 pub struct FrameExtHook {
   // private fields
 }
-pub fn FrameExtHook::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, needs_frame? : () -> Bool, encode? : (Float, Float, Float, @nativebit.Color) -> StagedExtPacket? raise @engine.PacketError, on_submit? : (@engine.SubmitResult) -> Unit, recover_unsupported? : () -> Bool, hover? : (Float, Float) -> Unit, hit? : (Float, Float, Bool) -> @engine.StableId, teardown? : () -> Unit) -> Self
+pub fn FrameExtHook::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, finish_layout? : (&@engine.TextLayoutPort) -> Unit, needs_frame? : () -> Bool, encode? : (Float, Float, Float, @nativebit.Color) -> StagedExtPacket? raise @engine.PacketError, settle_accepted? : (Float, Float) -> Unit, on_submit? : (@engine.SubmitResult) -> Unit, recover_unsupported? : () -> Bool, hover? : (Float, Float) -> Unit, hit? : (Float, Float, Bool) -> @engine.StableId, scroll? : (UInt64, @engine.ScrollPhase, @engine.MomentumPhase, Bool, Float, Float, Float, Float) -> Bool, teardown? : () -> Unit) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FrameOutcome {
@@ -555,10 +555,12 @@ pub struct WorkbenchExt {
   // private fields
 }
 pub fn WorkbenchExt::accepted_frames(Self) -> Int32
-pub fn WorkbenchExt::attach(Self, ExtPart) -> Unit
+pub fn WorkbenchExt::accepted_host_caps(Self) -> UInt32
+pub fn WorkbenchExt::attach(Self, ExtPart, owner? : Scope, first? : Bool) -> Unit
 pub fn WorkbenchExt::bind_icon(Self, NodeHandle, () -> (@engine.IconSource, @nativebit.Color)?) -> Unit
 pub fn WorkbenchExt::bind_surface(Self, NodeHandle, () -> @engine.SurfaceSpec?) -> Unit
 pub fn WorkbenchExt::bind_transform(Self, NodeHandle, () -> @engine.TransformStyle, deltas? : Array[@engine.TransformDelta]) -> Unit
+pub fn WorkbenchExt::detach(Self, ExtPart) -> Unit
 pub fn WorkbenchExt::driver(Self) -> SceneDriver
 pub fn WorkbenchExt::effective_caps(Self) -> UInt32
 pub fn WorkbenchExt::held_icons(Self) -> Int32
@@ -566,9 +568,11 @@ pub fn WorkbenchExt::host_caps(Self) -> UInt32
 pub fn WorkbenchExt::install(Self) -> Bool
 pub fn WorkbenchExt::last_accepted(Self) -> (FixedArray[Byte], FixedArray[Byte]?, UInt32)?
 pub fn WorkbenchExt::new(SceneDriver, host_caps? : UInt32, clock? : () -> UInt64, metrics_gen? : () -> UInt32, icon_port? : &@engine.IconPort) -> Self
+pub fn WorkbenchExt::part_count(Self) -> Int32
 pub fn[S : @engine.SurfacePort] WorkbenchExt::poll_surfaces(Self, S) -> Bool
 pub fn WorkbenchExt::presented_rect(Self, NodeHandle) -> @nativebit.Rect?
 pub fn WorkbenchExt::release_icons(Self) -> Unit
+pub fn WorkbenchExt::render_aborted(Self) -> Bool
 pub fn WorkbenchExt::set_host_caps(Self, UInt32) -> Unit
 pub fn WorkbenchExt::set_icon_port(Self, &@engine.IconPort?) -> Unit
 pub fn WorkbenchExt::set_springs(Self, NodeHandle, Array[@engine.SpringSpec]) -> Bool

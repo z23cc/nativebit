@@ -192,8 +192,8 @@ fn SceneDriver::extend_text_selection(
 }
 
 ///|
-/// The press and release hit test: the extension's presented one when it set
-/// `hit`, else the plain accepted-snapshot one.
+/// The pointer hit test of the driver: the extension's presented one when it
+/// set `hit`, else the plain accepted-snapshot one.
 fn SceneDriver::hit_accepted(
   self : SceneDriver,
   x : Float,
@@ -271,6 +271,13 @@ fn SceneDriver::apply_pointer_inner(
       }
     }
     Move => {
+      // A layered root tracks hover in its layer hook; without layers the
+      // extension's presented hover runs here (a drag owns the pointer).
+      if self.layers is None &&
+        !self.dragging() &&
+        self.ext is Some({ hover: Some(f), .. }) {
+        f(x, y)
+      }
       if self.pointer is Some({ text: Some(ts), .. }) {
         guard !self.check_pointer() else { return }
         self.extend_text_selection(ts, x, y)

@@ -1,0 +1,11 @@
+// Inspector capture for the Signal frontend: frozen snapshots of the last
+// accepted frame, taken as a part of the workbench extension. Pure on all
+// four targets and never imports `element`.
+import {
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+}
+
+import {
+  "z23cc/nativebit" @nb,
+} for "test"

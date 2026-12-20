@@ -1,0 +1,49 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/signal_persist"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn decode_persist_bundle(String) -> (Int32, String, @engine.UiPersistSlice)?
+
+pub fn encode_persist_bundle(Int32, String, @engine.UiPersistSlice) -> String
+
+// Errors
+
+// Types and methods
+pub(all) struct PersistHooks {
+  version : Int32
+  persist : () -> String
+  restore : (String) -> Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PersistRestoreReport {
+  version_mismatch : Bool
+  app_restored : Bool
+  applied_scrolls : Int32
+  pending_vl_scrolls : Int32
+  expired_vl_scrolls : Int32
+  missing_keys : Int32
+  duplicate_keys : Int32
+  focus_restored : Bool
+  warnings : Array[String]
+}
+pub fn PersistRestoreReport::empty() -> Self
+
+pub struct SignalPersist {
+  // private fields
+}
+pub fn SignalPersist::export_bundle(Self) -> String
+pub fn SignalPersist::last_restore_report(Self) -> PersistRestoreReport?
+pub fn SignalPersist::new(@signal.WorkbenchExt, hooks? : PersistHooks) -> Self
+pub fn SignalPersist::restore(Self, String, max_vl_wait_frames? : Int32) -> PersistRestoreReport
+pub fn SignalPersist::track_var_list(Self, @signal.VarListHandle) -> Unit
+
+// Type aliases
+
+// Traits

@@ -21,6 +21,9 @@ priv struct ReplayWindow {
   mut host_caps : UInt32
   mut ax : Bool
   ax_packets : Array[FixedArray[Byte]]
+  mut ime_discards : Int32
+  ime_geometry : Array[@nb.Rect]
+  mut ime_session : UInt32
 }
 
 ///|
@@ -43,6 +46,9 @@ fn ReplayWindow::new(
     host_caps: 0U,
     ax: false,
     ax_packets: [],
+    ime_discards: 0,
+    ime_geometry: [],
+    ime_session: 0U,
   }
 }
 
@@ -110,9 +116,9 @@ impl @signal_host.SignalWindowPort for ReplayWindow with fn window_id(self) {
 
 ///|
 impl @signal_host.SignalWindowPort for ReplayWindow with fn sync_ime_model(
-  _,
-  _,
-  _,
+  self,
+  active,
+  session,
   _,
   _,
   _,
@@ -120,22 +126,22 @@ impl @signal_host.SignalWindowPort for ReplayWindow with fn sync_ime_model(
   _,
   _,
 ) {
-
+  self.ime_session = if active { session } else { 0U }
 }
 
 ///|
 impl @signal_host.SignalWindowPort for ReplayWindow with fn sync_ime_geometry(
+  self,
   _,
   _,
-  _,
-  _,
+  rect,
 ) {
-
+  self.ime_geometry.push(rect)
 }
 
 ///|
-impl @signal_host.SignalWindowPort for ReplayWindow with fn discard_ime(_, _) {
-
+impl @signal_host.SignalWindowPort for ReplayWindow with fn discard_ime(self, _) {
+  self.ime_discards = self.ime_discards + 1
 }
 
 ///|

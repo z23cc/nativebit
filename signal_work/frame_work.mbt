@@ -264,3 +264,9 @@ fn FrameWork::drain_streams(self : FrameWork) -> Bool {
   }
   self.driver.owns_scope(self.driver.root_scope())
 }
+
+///|
+/// Drop and gap totals across the streams still open on this work's gate.
+pub fn FrameWork::stream_stats(self : FrameWork) -> @engine.StreamGateStats {
+  self.gate.total_stats()
+}

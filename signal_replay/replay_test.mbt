@@ -298,3 +298,27 @@ test "the agent reports each replay error on one line" {
     "err replay_error: packet_failed(frame=0)",
   )
 }
+
+///|
+test "the replay window records IME model, geometry and discards" {
+  let (replay, _) = min_replay(@engine.DeterministicMetricsShaper::new())
+  let compose : String =
+    #|frame 1000 accepted
+    #|frame 2000 accepted
+    #|ptr down x=40 y=98 seq=1
+    #|ptr up x=40 y=98 seq=1
+    #|frame 3000 accepted
+    #|key down code=45 session=1 seq=1 unmod="n" ;; set_marked repl=-1,0 sel=0,2 text="ni" clause=0,2,selected
+  let _ = @signal_replay.replay_script(replay, compose)
+  let session = replay.last_ime_session()
+  assert_true(session != 0U)
+  assert_eq(replay.discard_ime_count(), 0)
+  assert_true(replay.ime_geometry().length() > 0)
+  let blur : String =
+    #|frame 4000 accepted
+    #|ptr down x=80 y=44 seq=2
+    #|ptr up x=80 y=44 seq=2
+  let _ = @signal_replay.replay_script(replay, blur)
+  assert_eq(replay.discard_ime_count(), 1)
+  assert_eq(replay.last_ime_session(), 0U)
+}

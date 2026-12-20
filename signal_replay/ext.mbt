@@ -62,6 +62,24 @@ pub fn SignalReplay::ax_packets(self : SignalReplay) -> Array[FixedArray[Byte]] 
 }
 
 ///|
+/// IME compositions the host told the window to discard.
+pub fn SignalReplay::discard_ime_count(self : SignalReplay) -> Int32 {
+  self.window.ime_discards
+}
+
+///|
+/// Every caret rect the host synced to the window's IME, oldest first.
+pub fn SignalReplay::ime_geometry(self : SignalReplay) -> Array[@nb.Rect] {
+  self.window.ime_geometry.copy()
+}
+
+///|
+/// The session of the last IME model sync; 0 when that sync deactivated it.
+pub fn SignalReplay::last_ime_session(self : SignalReplay) -> UInt32 {
+  self.window.ime_session
+}
+
+///|
 pub fn SignalReplay::window_id(self : SignalReplay) -> UInt32 {
   self.window.wid
 }

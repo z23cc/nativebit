@@ -3,6 +3,7 @@ package "z23cc/nativebit/signal_replay"
 
 import {
   "moonbitlang/core/debug",
+  "z23cc/nativebit",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal_host",
@@ -41,11 +42,14 @@ pub struct SignalReplay {
 pub fn SignalReplay::audit_last_accepted(Self) -> @engine.AuditReport
 pub fn SignalReplay::ax_packets(Self) -> Array[FixedArray[Byte]]
 pub fn SignalReplay::clipboard(Self) -> String
+pub fn SignalReplay::discard_ime_count(Self) -> Int32
 pub fn SignalReplay::enable_ax(Self) -> Unit
 pub fn SignalReplay::enable_extended_packets(Self, UInt32) -> Bool
+pub fn SignalReplay::ime_geometry(Self) -> Array[@nativebit.Rect]
 pub fn SignalReplay::last_accepted_packet(Self) -> FixedArray[Byte]?
 pub fn SignalReplay::last_accepted_sidecar(Self) -> FixedArray[Byte]?
 pub fn SignalReplay::last_accepted_svg(Self) -> String? raise @engine.PacketDecodeError
+pub fn SignalReplay::last_ime_session(Self) -> UInt32
 pub fn SignalReplay::new(@runtime_abi.RuntimeHost, @engine.DeterministicMetricsShaper, width_pt? : Float, height_pt? : Float, scale? : Float, work? : @signal_work.FrameWork, window_id? : UInt32) -> Self
 pub fn SignalReplay::now_ns(Self) -> UInt64
 pub fn SignalReplay::plan_submits(Self, Array[@engine.ScriptSubmitSpec]) -> Unit

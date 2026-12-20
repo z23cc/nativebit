@@ -69,6 +69,9 @@ priv struct CodeHook {
   /// Runs once focus has settled after the frame's layout: the reveals asked
   /// for since the last one.
   stage : (&@engine.TextLayoutPort) -> Unit
+  /// Puts back what the last `stage` marked shown, for a pass the font epoch
+  /// discarded: the next pass reveals it again.
+  rewind : () -> Unit
   /// `Tab` and `Shift+Tab`, as keys or selectors, on a focused code field
   /// that indents. Whether it took the key.
   key : (KeyInput) -> Bool
@@ -137,6 +140,7 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
   let bases : Array[(TextBuffer, UInt32, @engine.TextEditState)] = []
   let intent : Ref[@engine.EditOpKind?] = Ref(None)
   let bounds : Ref[(Int32, Int32, Int32)?] = Ref(None)
+  let staged : Array[(CodeField, (UInt32, Int32, Int32), Bool)] = []
   {
     fields,
     bases,
@@ -208,20 +212,28 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
         b.install(base) |> ignore
       }
     },
+    rewind: () => {
+      for entry in staged {
+        let (cf, shown, reveal) = entry
+        cf.shown = shown
+        cf.reveal = reveal
+      }
+      staged.clear()
+    },
     stage: shaper => {
       let focus = self.window_text_focus()
       let mut revealed = false
+      staged.clear()
       for cf in fields {
+        staged.push((cf, cf.shown, cf.reveal))
         let b = cf.buffer
         // An edit of the focused field shows its caret once, as a plain field's own scroll does.
         let rev = (self.ime_session, b.version.peek(), b.state.focus)
         let edited = focus == cf.id && rev != cf.shown
-        if focus == cf.id {
-          cf.shown = rev
-        }
         let asked = cf.reveal && !b.is_composing()
-        cf.reveal = false
-        if (edited || asked) && self.scene.is_valid(cf.box) {
+        // A reveal is spent only once the overlay scrolled to it.
+        if (edited || asked) &&
+          self.scene.is_valid(cf.box) &&
           self.scene.apply_text_edit_overlay(
             cf.box,
             b.state,
@@ -232,7 +244,11 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
             self.vh,
             shaper,
           )
-          |> ignore
+          is Some(_) {
+          if focus == cf.id {
+            cf.shown = rev
+          }
+          cf.reveal = false
           revealed = true
         }
       }

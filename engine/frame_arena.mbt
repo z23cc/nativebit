@@ -1220,7 +1220,11 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
 /// to `font_epoch` at the start of every layout, so it is newer: the host moved the epoch during
 /// this pass. A still newer one drops the list, as the host already dropped its shapes.
 fn Scene::let_go_fresh(self : Scene, sp : ShapedParagraph) -> Unit {
-  if sp.font_epoch != self.fresh_epoch {
+  // Epochs only grow: a shape older than the list is of a table already gone.
+  if sp.shape_id == 0U || sp.font_epoch < self.fresh_epoch {
+    return
+  }
+  if sp.font_epoch > self.fresh_epoch {
     self.fresh_shape_ids.clear()
     self.fresh_epoch = sp.font_epoch
   }

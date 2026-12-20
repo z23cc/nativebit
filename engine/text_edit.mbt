@@ -1055,21 +1055,51 @@ pub fn TextEditState::apply_unshaped_selector(
       selector_id == sel_move_down_and_modify_selection ||
       selector_id == sel_move_to_beginning_of_line_and_modify_selection ||
       selector_id == sel_move_to_end_of_line_and_modify_selection
-    if is_bol || is_up {
-      return (self.move_caret_to(0, expand, Downstream, self.goal_x_pt), true)
+    // Without a layout the lines are the hard lines: a soft wrap is not
+    // known, and the whole text is never taken for one line.
+    let bol = find_hard_line_start(self.text, cur)
+    let eol = find_hard_line_end(self.text, cur)
+    let gx = self.goal_x_pt
+    if is_bol {
+      return (self.move_caret_to(bol, expand, Downstream, gx), true)
     }
-    if is_eol || is_down {
-      return (self.move_caret_to(len, expand, Downstream, self.goal_x_pt), true)
+    if is_eol {
+      return (self.move_caret_to(eol, expand, Downstream, gx), true)
     }
     if is_del_bol {
       return (
         if has_sel {
           self.delete_range(sel_s, sel_e)
         } else {
-          self.delete_range(0, cur)
+          self.delete_range(bol, cur)
         },
         true,
       )
+    }
+    // Up and Down keep the UTF-16 column, clamped to the target line.
+    let col = cur - bol
+    if is_up {
+      if bol == 0 {
+        return (self.move_caret_to(0, expand, Downstream, gx), true)
+      }
+      let start = find_hard_line_start(self.text, bol - 1)
+      let target = align_utf16_down(
+        self.text,
+        clamp_i32(start + col, start, bol - 1),
+      )
+      return (self.move_caret_to(target, expand, Downstream, gx), true)
+    }
+    if is_down {
+      if eol == len {
+        return (self.move_caret_to(len, expand, Downstream, gx), true)
+      }
+      let start = eol + 1
+      let end = find_hard_line_end(self.text, start)
+      let target = align_utf16_down(
+        self.text,
+        clamp_i32(start + col, start, end),
+      )
+      return (self.move_caret_to(target, expand, Downstream, gx), true)
     }
   }
   (self, false)
@@ -1480,6 +1510,17 @@ pub fn[T : TextLayoutPort] TextEditState::apply_page_move(
       None => self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx)
     }
   }
+}
+
+///|
+/// The end of the hard line holding `pos`: the next LF, or the end of `text`.
+fn find_hard_line_end(text : String, pos : Int32) -> Int32 {
+  let len = text.length()
+  let mut p = clamp_i32(pos, 0, len)
+  while p < len && text.code_unit_at(p).to_int() != 0x0A {
+    p = p + 1
+  }
+  p
 }
 
 ///|

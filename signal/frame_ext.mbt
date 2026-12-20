@@ -16,7 +16,9 @@
 /// - `after_layout` after each layout of a shaping pass; `true` asks for
 ///   effects and layout to run again, at most twice per pass.
 /// - `needs_frame` whenever the driver decides whether a frame is owed.
-/// - `encode` in place of `Scene::encode`; `None` encodes the base packet.
+/// - `encode` in place of `Scene::encode`; `None` encodes the base packet, and
+///   a `PacketError` fails the frame (`EncodeFailed`) rather than sending the
+///   base packet without its sidecar.
 /// - `on_submit` with the window's answer to the staged packet, after the
 ///   scene applied it and an `Accepted` frame was promoted (`accepted`, the
 ///   accepted tables, `publish`), and before the write gate reopens and the
@@ -31,7 +33,7 @@ pub struct FrameExtHook {
   priv before_layout : (&@engine.TextLayoutPort) -> Unit
   priv after_layout : (&@engine.TextLayoutPort) -> Bool
   priv needs_frame : () -> Bool
-  priv encode : (Float, Float, Float, @nb.Color) -> StagedExtPacket?
+  priv encode : (Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError
   priv on_submit : (@engine.SubmitResult) -> Unit
   priv teardown : () -> Unit
 }
@@ -42,7 +44,7 @@ pub fn FrameExtHook::new(
   before_layout? : (&@engine.TextLayoutPort) -> Unit,
   after_layout? : (&@engine.TextLayoutPort) -> Bool,
   needs_frame? : () -> Bool,
-  encode? : (Float, Float, Float, @nb.Color) -> StagedExtPacket?,
+  encode? : (Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError,
   on_submit? : (@engine.SubmitResult) -> Unit,
   teardown? : () -> Unit,
 ) -> FrameExtHook {
@@ -117,7 +119,7 @@ priv trait FramePoints {
   /// any ran.
   fn after_layout(Self, SceneDriver, &@engine.TextLayoutPort) -> Bool
   fn needs_frame(Self, SceneDriver) -> Bool
-  fn encode(Self, SceneDriver, Float, Float, Float, @nb.Color) -> StagedExtPacket?
+  fn encode(Self, SceneDriver, Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError
   fn on_submit(Self, SceneDriver, @engine.SubmitResult) -> Unit
 }
 
@@ -178,7 +180,8 @@ impl FramePoints for ExtSlot with fn after_layout(_, d, shaper) {
 
 ///|
 impl FramePoints for ExtSlot with fn needs_frame(_, d) {
-  d.ext is Some(h) && (h.needs_frame)()
+  // A halted window restages only for a change of its own (`wake`).
+  !d.halted && d.ext is Some(h) && (h.needs_frame)()
 }
 
 ///|
@@ -217,7 +220,7 @@ pub fn SceneDriver::on_submit_result_ext(
   self : SceneDriver,
   res : @engine.SubmitResult,
 ) -> Unit {
-  self.settle_submit(res, ExtSlot)
+  self.settle_submit(res, ExtSlot, true)
 }
 
 ///|
@@ -244,10 +247,10 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(
 }
 
 ///|
-/// Whether the installed hook asks for a frame. A hidden window or one with
-/// nothing mounted draws nothing, so the hook is not asked there.
+/// Whether the installed hook asks for a frame. A hidden or halted window, or
+/// one with nothing mounted, draws nothing for it, so the hook is not asked.
 pub fn SceneDriver::ext_needs_frame(self : SceneDriver) -> Bool {
-  !self.occluded &&
+  !self.paused() &&
   self.has_live_root() &&
   self.ext is Some(h) &&
   (h.needs_frame)()

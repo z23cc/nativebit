@@ -416,32 +416,71 @@ fn SignalHost::allow_close(self : SignalHost) -> Bool {
 /// Applies queued input in order until a decision has to wait for a frame in flight.
 fn SignalHost::drain_pending(self : SignalHost) -> Unit {
   while !self.pending.is_empty() {
-    match self.pending[0] {
+    let waits = match self.pending[0] {
       Item(Events(_, events)) =>
         match self.feed_events(events, true) {
-          None => self.pending.remove(0) |> ignore
+          None => {
+            self.pending.remove(0) |> ignore
+            false
+          }
           Some(rest) => {
             self.pending[0] = Rest(rest)
-            return
+            true
           }
         }
       Rest(events) =>
         match self.feed_events(events, false) {
-          None => self.pending.remove(0) |> ignore
+          None => {
+            self.pending.remove(0) |> ignore
+            false
+          }
           Some(rest) => {
             self.pending[0] = Rest(rest)
-            return
+            true
           }
         }
-      Item(item) => {
+      Item(item) =>
         if self.item_asks_app(item) && !self.decision_ready() {
-          return
+          true
+        } else {
+          self.pending.remove(0) |> ignore
+          self.apply_item(item)
+          false
         }
-        self.pending.remove(0) |> ignore
-        self.apply_item(item)
+    }
+    if waits && !self.retire_before_queued_hide() {
+      return
+    }
+  }
+}
+
+///|
+/// The decision at the head of the queue waits for the frame in flight, and a hide queued
+/// behind it would retire that frame (`SceneDriver::set_occluded`): waiting would never end.
+/// When the window is hidden by the last visibility signal queued, the frame is retired now;
+/// the hide itself still applies in its turn, so the decision sees the window as it was.
+fn SignalHost::retire_before_queued_hide(self : SignalHost) -> Bool {
+  let d = self.host.driver()
+  d.phase() is InFlight && self.hide_queued() && d.retire_in_flight()
+}
+
+///|
+/// Whether the last visibility signal queued hides the window.
+fn SignalHost::hide_queued(self : SignalHost) -> Bool {
+  for i = self.pending.length() - 1; i >= 0; i = i - 1 {
+    let events = match self.pending[i] {
+      Item(Events(_, events)) | Rest(events) => events
+      _ => continue
+    }
+    for j = events.length() - 1; j >= 0; j = j - 1 {
+      match events[j] {
+        Signal(_, _, WindowOccluded) => return true
+        Signal(_, _, WindowExposed) => return false
+        _ => ()
       }
     }
   }
+  false
 }
 
 ///|
@@ -699,6 +738,10 @@ fn SignalHost::sync_ax(self : SignalHost, code : Int32) -> Unit {
 /// flight keeps itself and everything after it queued (`SignalHost::new`).
 /// Returns the barrier serial the caller acknowledges once the batch is
 /// processed.
+///
+/// A window group owns `AppQuitRequested`: it asks each guarded window
+/// (`has_close_guard`, `prepare_decision`, `ask_close`) and does not pass the
+/// request to any window's `process`. Only a single-window run hands it here.
 pub fn SignalHost::process(
   self : SignalHost,
   batch : @host.DispatchBatch,
@@ -739,7 +782,7 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   self.exit_requested = true
   let d = self.host.driver()
   d.discard_pending_input() |> ignore
-  d.retire_in_flight() |> ignore
+  d.retire_in_flight(replay_input=false) |> ignore
   d.set_frame_ext(None) |> ignore
   self.release_pending_quits()
   self.sync_file_drop()

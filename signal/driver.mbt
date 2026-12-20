@@ -668,6 +668,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
   // pass that saw the font epoch move is discarded and shaped again, and one
   // that never holds still leaves the frame on screen and layout owed.
   let shown = self.overlay_revision
+  let caret = self.staged_caret
   let early = for attempt = 0; attempt < 3; attempt = attempt + 1 {
     let before = shaper.font_epoch()
     // Another window may have reset the shared font table since this scene
@@ -675,8 +676,6 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     if before != self.scene.font_epoch() {
       self.scene.on_submit_result(NeedReshape, self.vw, self.vh)
     }
-    // A discarded pass reveals the caret again.
-    self.overlay_revision = shown
     self.run_layout(shaper)
     if self.frame_work is Some(work) {
       work.after_layout(self.scene)
@@ -804,8 +803,18 @@ fn[X : FramePoints] SceneDriver::stage_frame(
         self.overlay_revision = revision
       }
     }
+    // Effects of this pass may have mounted the window's first text field.
+    if self.text_fields > 0 {
+      self.input_shaper = Some(shaper)
+    }
     if !self.epoch_moved(shaper, before) {
       break early
+    }
+    // A discarded pass showed nothing: the next one reveals the caret again.
+    self.overlay_revision = shown
+    self.staged_caret = caret
+    if self.code is Some(h) {
+      (h.rewind)()
     }
   } nobreak {
     self.scene.mark_dirty(@engine.dirty_layout)
@@ -817,18 +826,28 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     }
     return outcome
   }
-  let ext_packet = points.encode(
-    self, viewport_w, viewport_h, scale, clear_color,
-  )
-  self.staged_ext = ext_packet
+  let ext_packet = try
+    points.encode(self, viewport_w, viewport_h, scale, clear_color)
+  catch {
+    _ => None
+  } noraise {
+    p => Some(p)
+  }
+  // `None` when the hook failed; `Some(None)` when it left the frame to the base packet.
   let packet : FixedArray[Byte]? = match ext_packet {
-    Some(p) => Some(p.base)
-    None =>
+    Some(Some(p)) => Some(p.base)
+    Some(None) =>
       Some(self.scene.encode(viewport_w, viewport_h, scale, clear_color)) catch {
         _ => None
       }
+    None => None
+  }
+  self.staged_ext = match ext_packet {
+    Some(p) => p
+    None => None
   }
   guard packet is Some(bytes) else {
+    self.staged_ext = None
     self.staged_packet = None
     self.packet_digest_valid = false
     return EncodeFailed
@@ -867,7 +886,7 @@ pub fn SceneDriver::on_submit_result(
   self : SceneDriver,
   res : @engine.SubmitResult,
 ) -> Unit {
-  self.settle_submit(res, NoExt)
+  self.settle_submit(res, NoExt, true)
 }
 
 ///|
@@ -875,6 +894,7 @@ fn[X : FramePoints] SceneDriver::settle_submit(
   self : SceneDriver,
   res : @engine.SubmitResult,
   points : X,
+  replay : Bool,
 ) -> Unit {
   if self.phase is Idle {
     return
@@ -899,34 +919,48 @@ fn[X : FramePoints] SceneDriver::settle_submit(
     self.refused_hits = res is UnsupportedFeature
     self.phase = Idle
     self.graph.write_gate_closed = false
-    // Teardown and writes made while the gate was shut take effect first; then the
-    // input that arrived meanwhile lands in arrival order against the settled state.
-    // Exit completions this result registered wait for the next external input or
-    // frame start, even when replayed input runs application code that settles.
-    self.submit_replay = true
-    self.settle(false) |> ignore
-    self.drain_input()
-    self.submit_replay = false
+    if replay {
+      self.replay_held_input()
+    }
   }
+}
+
+///|
+/// Teardown and writes made while the gate was shut take effect first; then the
+/// input that arrived meanwhile lands in arrival order against the settled state.
+/// Exit completions this result registered wait for the next external input or
+/// frame start, even when replayed input runs application code that settles.
+fn SceneDriver::replay_held_input(self : SceneDriver) -> Unit {
+  self.submit_replay = true
+  self.settle(false) |> ignore
+  self.drain_input()
+  self.submit_replay = false
 }
 
 ///|
 /// Takes the frame in flight out of flight without it being accepted: a hidden
 /// window (`set_occluded`) and a closing one (`SignalHost::shutdown`) never
 /// hold one. Nothing is promoted, the packet is dropped and the scene owes a
-/// whole new frame; the write gate reopens, the input that waited for it lands
-/// and the teardown deferred behind it runs. A caller that must not deliver
-/// that input drops it first (`discard_pending_input`). `false` when no frame
-/// was in flight.
-pub fn SceneDriver::retire_in_flight(self : SceneDriver) -> Bool {
+/// whole new frame; the write gate reopens and the teardown deferred behind it
+/// runs. Then, with `replay_input`, the writes and input that waited for the
+/// gate land as after any settled frame; a closing window passes `false`, so
+/// no app effect or input runs while it goes. `false` when no frame was in
+/// flight.
+pub fn SceneDriver::retire_in_flight(
+  self : SceneDriver,
+  replay_input~ : Bool = true,
+) -> Bool {
   guard self.phase is InFlight else { return false }
   self.staged_packet = None
   self.staged_ext = None
   self.packet_digest_valid = false
   // The settle of a refused packet that asks for a new one, the window halted
   // or not; the extension hears it as that too.
-  self.on_submit_result_ext(NeedFull)
+  self.settle_submit(NeedFull, ExtSlot, false)
   self.graph.drain_deferred() |> ignore
+  if replay_input {
+    self.replay_held_input()
+  }
   true
 }
 

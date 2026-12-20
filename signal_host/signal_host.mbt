@@ -48,6 +48,17 @@ pub(open) trait SignalWindowPort {
   fn submit_ext(Self, FixedArray[Byte], FixedArray[Byte], UInt32, UInt32) -> @engine.SubmitResult = _
   /// The generation of the window's text metrics, which an extended packet is encoded against.
   fn metrics_gen(Self) -> UInt32 = _
+  /// Sets the logical mouse cursor shape on this window.
+  fn set_cursor(Self, @host.CursorKind) -> Unit = _
+  /// Queries the unified titlebar insets `(titlebar_h_pt, safe_left_pt)`.
+  fn titlebar_insets(Self) -> (Float, Float) = _
+  /// Publishes versioned titlebar drag rectangles in flipped view `pt`, carrying `metrics_gen`.
+  fn set_drag_rects(Self, UInt32, Array[@nb.Rect]) -> Unit = _
+  /// Installs or updates the window's native menu bar from encoded `NBMN` bytes and `revision`.
+  fn set_menu(Self, FixedArray[Byte], UInt64) -> Bool = _
+  /// Presents a native context popup menu from encoded `NBMN` bytes at `(x_pt, y_pt)`,
+  /// suppressing late Secondary `Up` for `trigger_seq_id`.
+  fn popup_context_menu(Self, FixedArray[Byte], UInt32, Float, Float) -> Bool = _
 }
 
 ///|
@@ -63,6 +74,31 @@ impl SignalWindowPort with fn submit_ext(_, _, _, _, _) {
 ///|
 impl SignalWindowPort with fn metrics_gen(_) {
   0U
+}
+
+///|
+impl SignalWindowPort with fn set_cursor(_, _) {
+  ()
+}
+
+///|
+impl SignalWindowPort with fn titlebar_insets(_) {
+  (0.0, 0.0)
+}
+
+///|
+impl SignalWindowPort with fn set_drag_rects(_, _, _) {
+  ()
+}
+
+///|
+impl SignalWindowPort with fn set_menu(_, _, _) {
+  false
+}
+
+///|
+impl SignalWindowPort with fn popup_context_menu(_, _, _, _, _) {
+  false
 }
 
 ///|
@@ -140,6 +176,16 @@ pub struct SignalHost {
   priv cancel_quit : ((UInt64) -> Unit)?
   /// Gets the index of a native toolbar item pressed in this window.
   priv on_toolbar_action : ((UInt32) -> Unit)?
+  /// Gets `(window_id, revision, item_id)` of a native menu command routed to this window.
+  priv on_menu_command : ((UInt32, UInt64, UInt32) -> Unit)?
+  /// Last menu snapshot revision accepted by `window.set_menu`.
+  priv mut last_menu_revision : UInt64
+  /// Last logical cursor shape pushed to `window.set_cursor`.
+  priv mut last_cursor : @host.CursorKind?
+  /// Window `metrics_gen` observed on the last same-generation `Accepted` frame.
+  priv mut accepted_metrics_gen : UInt32
+  /// Window `metrics_gen` frozen when the current in-flight frame was first staged.
+  priv mut staged_metrics_gen : UInt32?
   /// Input not applied yet, in arrival order: from the first app decision that waits for the
   /// input ahead of it (`decision_ready`) to the newest item.
   priv pending : Array[Pending]
@@ -195,6 +241,7 @@ pub fn SignalHost::new(
   on_close? : () -> Bool,
   cancel_quit? : (UInt64) -> Unit,
   on_toolbar_action? : (UInt32) -> Unit,
+  on_menu_command? : (UInt32, UInt64, UInt32) -> Unit,
 ) -> SignalHost {
   host.driver().set_clipboard_reader(Some(() => window.read_clipboard()))
   // The window's file events live in its own session (rule K). A driver drives one window at
@@ -243,6 +290,11 @@ pub fn SignalHost::new(
     on_close,
     cancel_quit,
     on_toolbar_action,
+    on_menu_command,
+    last_menu_revision: 0UL,
+    last_cursor: None,
+    accepted_metrics_gen: 0U,
+    staged_metrics_gen: None,
     pending: [],
     shut_down: false,
     ext_packets: false,
@@ -376,6 +428,109 @@ fn SignalHost::submit(
 }
 
 ///|
+/// Sets the window's logical mouse cursor shape, deduplicating redundant updates.
+pub fn SignalHost::set_cursor(
+  self : SignalHost,
+  cursor : @host.CursorKind,
+) -> Unit {
+  if self.last_cursor == Some(cursor) {
+    return
+  }
+  self.last_cursor = Some(cursor)
+  self.window.set_cursor(cursor)
+}
+
+///|
+/// Queries the window's unified titlebar insets `(titlebar_h_pt, safe_left_pt)`.
+pub fn SignalHost::titlebar_insets(self : SignalHost) -> (Float, Float) {
+  self.window.titlebar_insets()
+}
+
+///|
+/// The window's current `metrics_gen`.
+pub fn SignalHost::metrics_gen(self : SignalHost) -> UInt32 {
+  self.window.metrics_gen()
+}
+
+///|
+/// The `metrics_gen` observed across the last same-generation `Accepted` frame.
+pub fn SignalHost::accepted_metrics_gen(self : SignalHost) -> UInt32 {
+  self.accepted_metrics_gen
+}
+
+///|
+/// Publishes versioned titlebar drag rectangles for `metrics_gen`.
+pub fn SignalHost::set_drag_rects(
+  self : SignalHost,
+  metrics_gen : UInt32,
+  rects : Array[@nb.Rect],
+) -> Unit {
+  self.window.set_drag_rects(metrics_gen, rects)
+}
+
+///|
+/// Installs or updates the window's native menu bar from encoded `NBMN` bytes and `revision`.
+/// Deduplicates non-zero revisions already accepted by the window.
+pub fn SignalHost::set_menu(
+  self : SignalHost,
+  bytes : FixedArray[Byte],
+  revision : UInt64,
+) -> Bool {
+  if revision != 0UL && revision == self.last_menu_revision {
+    return true
+  }
+  if self.window.set_menu(bytes, revision) {
+    self.last_menu_revision = revision
+    true
+  } else {
+    false
+  }
+}
+
+///|
+/// Presents a native context popup menu at a safe turn point (outside any frame in flight),
+/// cancelling active pointer capture first. Never assumes a `ContextMenuDismissed` event.
+pub fn SignalHost::popup_context_menu(
+  self : SignalHost,
+  bytes : FixedArray[Byte],
+  trigger_seq_id : UInt32,
+  x_pt : Float,
+  y_pt : Float,
+) -> Bool {
+  guard !self.exit_requested &&
+    !self.host.driver().graph().is_write_gate_closed() else {
+    return false
+  }
+  self.host.driver().cancel_pointer_capture() |> ignore
+  let ok = self.window.popup_context_menu(bytes, trigger_seq_id, x_pt, y_pt)
+  if ok {
+    self.window_dirty = true
+    self.refused = false
+  }
+  ok
+}
+
+///|
+fn SignalHost::drain_context_menu(self : SignalHost) -> Unit {
+  guard !self.exit_requested &&
+    !self.host.driver().is_occluded() &&
+    self.files_open() else {
+    return
+  }
+  if self.host.driver().take_context_menu_request() is Some(req) {
+    if self.window.popup_context_menu(
+        req.bytes,
+        req.trigger_seq_id,
+        req.x_pt,
+        req.y_pt,
+      ) {
+      self.window_dirty = true
+      self.refused = false
+    }
+  }
+}
+
+///|
 /// Whether `ev` asks the app before it can be applied.
 fn SignalHost::asks_app(self : SignalHost, ev : @engine.HostEvent) -> Bool {
   ev is Signal(_, _, CloseRequested) &&
@@ -396,6 +551,7 @@ fn SignalHost::item_asks_app(
       self.on_close is Some(_) &&
       !self.exit_requested
     Command(ToolbarAction(_, _)) => self.on_toolbar_action is Some(_)
+    Command(MenuCommand(_, _, _)) => self.on_menu_command is Some(_)
     _ => false
   }
 }
@@ -461,7 +617,12 @@ fn SignalHost::drain_pending(self : SignalHost) -> Unit {
 /// the hide itself still applies in its turn, so the decision sees the window as it was.
 fn SignalHost::retire_before_queued_hide(self : SignalHost) -> Bool {
   let d = self.host.driver()
-  d.phase() is InFlight && self.hide_queued() && d.retire_in_flight()
+  if d.phase() is InFlight && self.hide_queued() && d.retire_in_flight() {
+    self.staged_metrics_gen = None
+    true
+  } else {
+    false
+  }
 }
 
 ///|
@@ -520,6 +681,14 @@ fn SignalHost::apply_item(self : SignalHost, item : @host.DispatchItem) -> Unit 
       self.on_toolbar_action is Some(run) => {
       self.refused = false
       d.invoke_app(() => run(index))
+    }
+    Command(MenuCommand(wid, rev, item_id)) if (
+        wid == 0U || wid == self.window.window_id()
+      ) &&
+      self.files_open() &&
+      self.on_menu_command is Some(run) => {
+      self.refused = false
+      d.invoke_app(() => run(wid, rev, item_id))
     }
     Command(_) => ()
     AxAction(_, action) => {
@@ -754,6 +923,7 @@ pub fn SignalHost::process(
     self.host.driver().flush_commands() |> ignore
   }
   self.sync_file_drop()
+  self.drain_context_menu()
   batch.max_barrier_serial
 }
 
@@ -783,6 +953,8 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   let d = self.host.driver()
   d.discard_pending_input() |> ignore
   d.retire_in_flight(replay_input=false) |> ignore
+  self.staged_metrics_gen = None
+  d.take_context_menu_request() |> ignore
   d.set_frame_ext(None) |> ignore
   self.release_pending_quits()
   self.sync_file_drop()
@@ -878,7 +1050,10 @@ fn SignalHost::feed_events(
               self.scale = s
               self.window_dirty = true
             }
-          WindowOccluded => d.set_occluded(true)
+          WindowOccluded => {
+            d.set_occluded(true)
+            self.staged_metrics_gen = None
+          }
           WindowExposed => {
             d.set_occluded(false)
             self.window_dirty = true
@@ -1021,6 +1196,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   }
   self.sync_ime_model()
   self.host.driver().set_frame_time_ns(self.window.now_ns())
+  let gen_before = self.window.metrics_gen()
   let outcome = self.host.flush_ext(
     shaper,
     submit=bytes => self.submit(bytes),
@@ -1029,8 +1205,21 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
     scale=self.scale,
   )
   let code = match outcome {
-    Frame(_, Some(Accepted)) => {
+    Frame(frame_res, Some(Accepted)) => {
       self.accepted_frames = self.accepted_frames + 1
+      let gen_after = self.window.metrics_gen()
+      match frame_res {
+        Staged(_) =>
+          if gen_before == gen_after {
+            self.accepted_metrics_gen = gen_after
+          }
+        HeldForRetry =>
+          if self.staged_metrics_gen == Some(gen_after) {
+            self.accepted_metrics_gen = gen_after
+          }
+        _ => ()
+      }
+      self.staged_metrics_gen = None
       if self.host.driver().ime_caret_rect() is Some((caret, rect)) {
         let session = match self.last_ime {
           Some(m) => m.session
@@ -1040,10 +1229,24 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
       }
       0
     }
+    Frame(Staged(_), Some(Retry)) => {
+      self.staged_metrics_gen = Some(gen_before)
+      1
+    }
+    Frame(HeldForRetry, Some(Retry)) => 1
     Frame(_, Some(Retry)) => 1
-    Frame(_, Some(_)) => 2
-    Frame(_, None) => -2
-    Refused(c) => c
+    Frame(_, Some(_)) => {
+      self.staged_metrics_gen = None
+      2
+    }
+    Frame(_, None) => {
+      self.staged_metrics_gen = None
+      -2
+    }
+    Refused(c) => {
+      self.staged_metrics_gen = None
+      c
+    }
   }
   if error == 0 {
     error = match outcome {
@@ -1062,6 +1265,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   self.sync_ime_model()
   self.sync_file_drop()
   self.in_step = false
+  self.drain_context_menu()
   let submitted = match outcome {
     Frame(_, r) => r
     Refused(_) => None

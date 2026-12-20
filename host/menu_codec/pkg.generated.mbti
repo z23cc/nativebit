@@ -1,0 +1,98 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/host/menu_codec"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn decode_menu_snapshot(FixedArray[Byte]) -> MenuSnapshot raise MenuCodecError
+
+pub fn encode_menu_snapshot(MenuSnapshot) -> FixedArray[Byte] raise MenuCodecError
+
+pub let menu_max_items : Int32
+
+pub let menu_max_key_utf8_bytes : Int32
+
+pub let menu_max_title_utf8_bytes : Int32
+
+pub let menu_wire_magic : UInt32
+
+pub let menu_wire_version : UInt32
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror MenuCodecError {
+  TruncatedHeader
+  BadMagic(UInt32)
+  UnsupportedVersion(UInt32)
+  NonZeroReservedFlags(UInt32)
+  TooManyItems(Int32)
+  TruncatedPayload
+  TrailingBytes(Int32)
+  InvalidItemId(Int32, UInt32)
+  DuplicateItemId(Int32, UInt32)
+  InvalidParentId(Int32, UInt32)
+  InvalidItemKind(Int32, UInt32)
+  InvalidItemFlags(Int32, UInt32)
+  InvalidUtf8(Int32)
+  InvalidShortcut(Int32, String)
+  DuplicateSystemShortcut(Int32, String)
+  TitleTooLong(Int32, Int32)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuItemKind {
+  Action
+  Submenu
+  Separator
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuKeyOwner {
+  System
+  Runtime
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuRole {
+  Normal
+  AppQuit
+  AppHide
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MenuRow {
+  id : UInt32
+  parent_id : UInt32
+  kind : MenuItemKind
+  title : String
+  enabled : Bool
+  checked : Bool
+  shortcut : MenuShortcut?
+  role : MenuRole
+}
+pub fn MenuRow::action(UInt32, UInt32, String, enabled? : Bool, checked? : Bool, shortcut? : MenuShortcut, role? : MenuRole) -> Self
+pub fn MenuRow::separator(UInt32, id? : UInt32) -> Self
+pub fn MenuRow::submenu(UInt32, UInt32, String, enabled? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MenuShortcut {
+  key : String
+  modifiers : UInt32
+  owner : MenuKeyOwner
+}
+pub fn MenuShortcut::runtime_only() -> Self
+pub fn MenuShortcut::system(String, UInt32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MenuSnapshot {
+  revision : UInt64
+  items : Array[MenuRow]
+}
+pub fn MenuSnapshot::empty() -> Self
+
+// Type aliases
+
+// Traits

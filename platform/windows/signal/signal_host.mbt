@@ -138,6 +138,55 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_file_drop
 }
 
 ///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn supports_ext(
+  _self,
+) {
+  true
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn submit_ext(
+  self,
+  base_bytes,
+  sidecar_bytes,
+  _required_caps,
+  _metrics_gen,
+) {
+  self.win.submit_packet_ext(base_bytes, sidecar_bytes)
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn metrics_gen(
+  self,
+) {
+  self.win.metrics_gen()
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_cursor(
+  self,
+  cursor,
+) {
+  self.win.set_cursor(cursor)
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn titlebar_insets(
+  self,
+) {
+  self.win.titlebar_insets()
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_drag_rects(
+  self,
+  metrics_gen,
+  rects,
+) {
+  self.win.set_drag_rects(metrics_gen, rects)
+}
+
+///|
 /// The Signal window's file dialogs: non-blocking `IFileOpenDialog` / `IFileSaveDialog` owned
 /// by that one window. Any other window id is refused.
 priv struct SignalDialogPort {
@@ -203,6 +252,7 @@ pub fn run_signal(
   title~ : String = "NativeBit",
   width~ : Int32 = 900,
   height~ : Int32 = 600,
+  on_menu_command? : (UInt32, UInt64, UInt32) -> Unit,
 ) -> Unit raise {
   @signal_host.validate_window_size(width, height)
   @host.check_host_protocol(@win.host_protocol_versions())
@@ -232,6 +282,7 @@ pub fn run_signal(
         width_pt=Float::from_int(w_px) / s,
         height_pt=Float::from_int(h_px) / s,
         scale=s,
+        on_menu_command?,
       )
     None =>
       @signal_host.SignalHost::new(
@@ -239,6 +290,7 @@ pub fn run_signal(
         port,
         width_pt=Float::from_int(width),
         height_pt=Float::from_int(height),
+        on_menu_command?,
       )
   }
   // Open dialogs are cancelled while the window and its context still exist.

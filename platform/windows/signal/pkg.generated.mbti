@@ -4,6 +4,7 @@ package "z23cc/nativebit/platform/windows/signal"
 import {
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
   "z23cc/nativebit/platform/windows/core",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal_desktop",
@@ -11,7 +12,7 @@ import {
 }
 
 // Values
-pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32) -> Unit raise
+pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit) -> Unit raise
 
 pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, warp? : Bool) -> Unit raise
 

@@ -726,3 +726,45 @@ test "no request is drained after exit was requested" {
   assert_eq(win.popups, [])
   assert_eq(mac.shutdown(), 0)
 }
+
+///|
+test "accepted_metrics_gen is not advanced when metrics_gen moves during Retry resend" {
+  let (mac, win, _, _, _) = caps_host()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  win.gen = 5U
+  mac.handle_events([Signal(1U, 0UL, ViewportChanged(310, 500, 1.0))])
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(mac.accepted_metrics_gen(), 5U)
+
+  // Next frame is staged under gen=5 and held for Retry.
+  win.answer = Retry
+  mac.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
+  assert_eq(mac.step(shaper), 1)
+  assert_eq(mac.accepted_metrics_gen(), 5U)
+
+  // Window metrics_gen advances to 6 while the gen=5 frame is still in flight;
+  // accepting the held resend must NOT claim accepted_metrics_gen == 6.
+  win.gen = 6U
+  win.answer = Accepted
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(mac.accepted_metrics_gen(), 5U)
+
+  // A fresh frame staged and accepted under gen=6 advances accepted_metrics_gen to 6.
+  mac.handle_events([Signal(1U, 0UL, ViewportChanged(330, 500, 1.0))])
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(mac.accepted_metrics_gen(), 6U)
+  assert_eq(mac.shutdown(), 0)
+}
+
+///|
+test "pending context menu is not drained while occluded and is discarded on shutdown" {
+  let (mac, win, _, _, _) = caps_host()
+  let driver = mac.host().driver()
+  mac.handle_events([Signal(1U, 0UL, WindowOccluded)])
+  assert_true(driver.request_context_menu([b'O'], 5.0, 6.0, trigger_seq_id=3U))
+  mac.process(menu_batch([])) |> ignore
+  assert_eq(win.popups, [])
+  // Shutdown drops the unpopped request so a newly bound window cannot inherit it.
+  assert_eq(mac.shutdown(), 0)
+  assert_eq(driver.take_context_menu_request(), None)
+}

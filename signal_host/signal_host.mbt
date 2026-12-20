@@ -184,6 +184,8 @@ pub struct SignalHost {
   priv mut last_cursor : @host.CursorKind?
   /// Window `metrics_gen` observed on the last same-generation `Accepted` frame.
   priv mut accepted_metrics_gen : UInt32
+  /// Window `metrics_gen` frozen when the current in-flight frame was first staged.
+  priv mut staged_metrics_gen : UInt32?
   /// Input not applied yet, in arrival order: from the first app decision that waits for the
   /// input ahead of it (`decision_ready`) to the newest item.
   priv pending : Array[Pending]
@@ -292,6 +294,7 @@ pub fn SignalHost::new(
     last_menu_revision: 0UL,
     last_cursor: None,
     accepted_metrics_gen: 0U,
+    staged_metrics_gen: None,
     pending: [],
     shut_down: false,
     ext_packets: false,
@@ -509,7 +512,11 @@ pub fn SignalHost::popup_context_menu(
 
 ///|
 fn SignalHost::drain_context_menu(self : SignalHost) -> Unit {
-  guard !self.exit_requested else { return }
+  guard !self.exit_requested &&
+    !self.host.driver().is_occluded() &&
+    self.files_open() else {
+    return
+  }
   if self.host.driver().take_context_menu_request() is Some(req) {
     if self.window.popup_context_menu(
         req.bytes,
@@ -610,7 +617,12 @@ fn SignalHost::drain_pending(self : SignalHost) -> Unit {
 /// the hide itself still applies in its turn, so the decision sees the window as it was.
 fn SignalHost::retire_before_queued_hide(self : SignalHost) -> Bool {
   let d = self.host.driver()
-  d.phase() is InFlight && self.hide_queued() && d.retire_in_flight()
+  if d.phase() is InFlight && self.hide_queued() && d.retire_in_flight() {
+    self.staged_metrics_gen = None
+    true
+  } else {
+    false
+  }
 }
 
 ///|
@@ -941,6 +953,8 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   let d = self.host.driver()
   d.discard_pending_input() |> ignore
   d.retire_in_flight(replay_input=false) |> ignore
+  self.staged_metrics_gen = None
+  d.take_context_menu_request() |> ignore
   d.set_frame_ext(None) |> ignore
   self.release_pending_quits()
   self.sync_file_drop()
@@ -1036,7 +1050,10 @@ fn SignalHost::feed_events(
               self.scale = s
               self.window_dirty = true
             }
-          WindowOccluded => d.set_occluded(true)
+          WindowOccluded => {
+            d.set_occluded(true)
+            self.staged_metrics_gen = None
+          }
           WindowExposed => {
             d.set_occluded(false)
             self.window_dirty = true
@@ -1188,12 +1205,21 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
     scale=self.scale,
   )
   let code = match outcome {
-    Frame(_, Some(Accepted)) => {
+    Frame(frame_res, Some(Accepted)) => {
       self.accepted_frames = self.accepted_frames + 1
       let gen_after = self.window.metrics_gen()
-      if gen_before == gen_after {
-        self.accepted_metrics_gen = gen_after
+      match frame_res {
+        Staged(_) =>
+          if gen_before == gen_after {
+            self.accepted_metrics_gen = gen_after
+          }
+        HeldForRetry =>
+          if self.staged_metrics_gen == Some(gen_after) {
+            self.accepted_metrics_gen = gen_after
+          }
+        _ => ()
       }
+      self.staged_metrics_gen = None
       if self.host.driver().ime_caret_rect() is Some((caret, rect)) {
         let session = match self.last_ime {
           Some(m) => m.session
@@ -1203,10 +1229,24 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
       }
       0
     }
+    Frame(Staged(_), Some(Retry)) => {
+      self.staged_metrics_gen = Some(gen_before)
+      1
+    }
+    Frame(HeldForRetry, Some(Retry)) => 1
     Frame(_, Some(Retry)) => 1
-    Frame(_, Some(_)) => 2
-    Frame(_, None) => -2
-    Refused(c) => c
+    Frame(_, Some(_)) => {
+      self.staged_metrics_gen = None
+      2
+    }
+    Frame(_, None) => {
+      self.staged_metrics_gen = None
+      -2
+    }
+    Refused(c) => {
+      self.staged_metrics_gen = None
+      c
+    }
   }
   if error == 0 {
     error = match outcome {

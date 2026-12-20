@@ -2,31 +2,40 @@
 package "z23cc/nativebit/examples/peers_app"
 
 import {
-  "z23cc/nativebit/element",
-  "z23cc/nativebit/platform/desktop",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal_desktop",
 }
 
 // Values
-pub fn app() -> @element.App[Counter, Msg]
+pub let contract_version : String
 
-pub fn route(@desktop.WindowManager[Counter, Msg]) -> Unit raise
+pub let key_button : UInt64
 
-pub fn start(@desktop.WindowManager[Counter, Msg], smoke~ : Bool) -> Unit raise
+pub let key_count : UInt64
 
 // Errors
 
 // Types and methods
-pub struct Counter {
+pub struct PeerApp {
   left : Bool
-  received : Int32
-  pending : Int32
+  // private fields
 }
+pub fn PeerApp::host(Self) -> @runtime_abi.RuntimeHost
+pub fn PeerApp::new(left~ : Bool, platform~ : String) -> Self raise
+pub fn PeerApp::pending(Self) -> Int32
+pub fn PeerApp::received(Self) -> Int32
+pub fn PeerApp::send(Self) -> Unit
+pub fn PeerApp::shown_count(Self) -> String?
 
-pub enum Msg {
-  Send
-  Sent
-  Receive(Int32)
+pub struct Peers {
+  // private fields
 }
+pub fn Peers::app(Self, UInt32) -> PeerApp?
+pub fn Peers::new(platform? : String) -> Self
+pub fn Peers::open(Self, @signal_desktop.SignalWindowManager, Bool, on_close_done? : () -> Unit) -> UInt32 raise
+pub fn Peers::route(Self, @signal_desktop.SignalWindowManager) -> Unit raise
+pub fn Peers::send(Self, @signal_desktop.SignalWindowManager, UInt32) -> Bool
+pub fn Peers::start(Self, @signal_desktop.SignalWindowManager, smoke~ : Bool) -> Unit raise
 
 // Type aliases
 

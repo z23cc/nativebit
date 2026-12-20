@@ -1,11 +1,10 @@
 ///|
 fn main {
   let smoke = @env.args().contains("--smoke")
-  @host.run_windows(
-    @pair.app(),
-    manager => @pair.start(manager, smoke~),
-    on_turn=@pair.route,
-  ) catch {
+  let peers = @pair.Peers::new(platform="macos")
+  @host.run_signal_windows(m => peers.start(m, smoke~), on_turn=m => {
+    peers.route(m)
+  }) catch {
     err => {
       println(@debug.to_string(err))
       @env.exit(1)

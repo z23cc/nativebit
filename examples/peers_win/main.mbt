@@ -1,10 +1,10 @@
 ///|
 fn main {
   let smoke = @env.args().contains("--smoke")
-  @host.run_windows(
-    @pair.app(),
-    manager => @pair.start(manager, smoke~),
-    on_turn=@pair.route,
+  let peers = @pair.Peers::new(platform="windows")
+  @host.run_signal_windows(
+    m => peers.start(m, smoke~),
+    on_turn=m => peers.route(m),
     warp=smoke,
   ) catch {
     err => {

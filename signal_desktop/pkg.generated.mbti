@@ -1,0 +1,144 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/signal_desktop"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal_host",
+}
+
+// Values
+pub fn drive((SignalWindowManager) -> Unit raise, on_turn? : (SignalWindowManager) -> Unit raise, create~ : (WindowRequest) -> NativeWindowOps raise, poll~ : (Int32, (() -> Unit)?) -> @host.DispatchBatch raise, tracking_poll? : () -> @host.DispatchBatch raise, ack~ : (UInt64) -> Unit, cancel_quit~ : (UInt64) -> Unit, confirm_quit? : (UInt64) -> Unit, pace_in_loop? : Bool, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit) -> Unit raise
+
+// Errors
+pub(all) suberror HeadlessCreateError {
+  CreateRefused
+}
+
+#derive(@debug.Debug)
+pub(all) suberror WindowManagerError {
+  OutsideTurn
+  GroupStopped
+  InvalidWindowId(UInt32)
+  UnknownOwner(UInt32)
+}
+
+// Types and methods
+pub struct HeadlessWindow {
+  id : UInt32
+  title : String
+  role : WindowRole
+  domain : WindowDomain
+  // private fields
+}
+pub fn HeadlessWindow::destroyed(Self) -> Bool
+pub fn HeadlessWindow::frame_demand(Self) -> Bool
+pub fn HeadlessWindow::set_answer(Self, @engine.SubmitResult) -> Unit
+pub fn HeadlessWindow::shown(Self) -> Bool
+pub fn HeadlessWindow::submits(Self) -> Int32
+pub impl @signal_host.SignalWindowPort for HeadlessWindow
+
+pub struct HeadlessWindows {
+  // private fields
+}
+pub fn HeadlessWindows::create(Self, WindowRequest) -> NativeWindowOps raise HeadlessCreateError
+pub fn HeadlessWindows::dialogs(Self) -> @host.DeterministicDialogPort
+pub fn HeadlessWindows::fail_next_create(Self) -> Unit
+pub fn HeadlessWindows::log(Self) -> Array[String]
+pub fn HeadlessWindows::new() -> Self
+pub fn HeadlessWindows::window(Self, UInt32) -> HeadlessWindow?
+
+pub(all) struct NativeWindowOps {
+  window_id : UInt32
+  port : &@signal_host.SignalWindowPort
+  dialogs : &@host.DialogPort
+  show : () -> Unit
+  metrics : () -> (Float, Float, Float)
+  step : (@signal_host.SignalHost) -> @signal_host.StepReport?
+  set_frame_demand : (Bool) -> Unit
+  release_shapes : (@engine.Scene) -> Unit
+  destroy : () -> Unit
+  toolbar_action : ((UInt32) -> Unit)?
+  sync_chrome : () -> Unit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum QuitState {
+  Idle
+  Pending(UInt64)
+  Accepted(UInt64)
+}
+
+pub struct SignalWindowGroup {
+  // private fields
+}
+pub fn SignalWindowGroup::advance(Self) -> Unit
+pub fn SignalWindowGroup::clear_frame_demand(Self) -> Unit
+pub fn SignalWindowGroup::dispatch(Self, @host.DispatchBatch, (UInt64) -> Unit) -> Unit
+pub fn SignalWindowGroup::finish(Self) -> Unit
+pub fn SignalWindowGroup::flush(Self) -> Unit
+pub fn SignalWindowGroup::ids(Self) -> Array[UInt32]
+pub fn SignalWindowGroup::live_count(Self) -> Int32
+pub fn SignalWindowGroup::manager(Self) -> SignalWindowManager
+pub fn SignalWindowGroup::new(create~ : (WindowRequest) -> NativeWindowOps raise, cancel_quit~ : (UInt64) -> Unit, confirm_quit? : (UInt64) -> Unit, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit) -> Self
+pub fn SignalWindowGroup::open_dialogs(Self) -> Int32
+pub fn SignalWindowGroup::pace_frame_demand(Self) -> Bool
+pub fn SignalWindowGroup::quit_state(Self) -> QuitState
+pub fn SignalWindowGroup::step_all(Self) -> Unit raise @signal_host.SignalRunError
+pub fn SignalWindowGroup::turn(Self, (SignalWindowManager) -> Unit raise) -> Unit raise
+pub fn SignalWindowGroup::wait_ms(Self) -> Int32
+
+pub struct SignalWindowManager {
+  // private fields
+}
+pub fn SignalWindowManager::close(Self, UInt32) -> Bool
+pub fn SignalWindowManager::domain(Self, UInt32) -> WindowDomain?
+pub fn SignalWindowManager::host(Self, UInt32) -> @signal_host.SignalHost?
+pub fn SignalWindowManager::ids(Self) -> Array[UInt32]
+pub fn SignalWindowManager::open(Self, () -> @runtime_abi.RuntimeHost raise, title? : String, width? : Int32, height? : Int32, role? : WindowRole, domain? : WindowDomain, primary? : Bool, toolbar? : ToolbarSpec, on_close? : () -> Bool, on_menu_command? : (UInt64, UInt32) -> Unit, after_step? : (@signal_host.SignalHost) -> Unit, on_closing? : () -> Unit, on_close_done? : () -> Unit) -> UInt32 raise
+pub fn SignalWindowManager::quit_state(Self) -> QuitState
+pub fn SignalWindowManager::request_quit(Self) -> Bool
+pub fn SignalWindowManager::role(Self, UInt32) -> WindowRole?
+
+pub(all) struct ToolbarItem {
+  label : String
+  symbol : String
+  enabled : () -> Bool
+  on_click : () -> Unit
+}
+
+pub(all) struct ToolbarSpec {
+  groups : Array[Array[ToolbarItem]]
+  navigation : Array[ToolbarItem]
+  dark : Bool
+}
+pub fn ToolbarSpec::new(Array[Array[ToolbarItem]], navigation? : Array[ToolbarItem], dark? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowDomain {
+  Shared
+  Isolated
+}
+
+pub(all) struct WindowRequest {
+  host : @runtime_abi.RuntimeHost
+  title : String
+  width : Int32
+  height : Int32
+  role : WindowRole
+  domain : WindowDomain
+  toolbar : ToolbarSpec?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowRole {
+  Peer
+  AuxPanel(UInt32)
+}
+
+// Type aliases
+
+// Traits

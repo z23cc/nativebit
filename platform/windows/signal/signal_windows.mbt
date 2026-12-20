@@ -1,0 +1,79 @@
+///|
+/// Runs Signal windows on one Win32 ledger until the last one closes or the app is asked to
+/// quit (`@signal_desktop.drive`). `start` opens the first windows and `on_turn` runs after each
+/// turn's input and steps; only they may open and close windows. Every window is a standard
+/// window in the shared resource domain: an `AuxPanel` is closed with its owner by the group, and
+/// a requested toolbar is not drawn. `warp` renders through WARP, for machines without a GPU.
+///
+/// `on_app_menu` gets application menu commands (`MenuCommand(0, rev, item)`); without it they
+/// go to the primary window. `on_window_error` hears a window that stalled and was closed
+/// alone; a stalled primary or last window ends the run with its error.
+pub fn run_signal_windows(
+  start : (@signal_desktop.SignalWindowManager) -> Unit raise,
+  on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise,
+  on_app_menu? : (UInt64, UInt32) -> Unit,
+  on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
+  warp~ : Bool = false,
+) -> Unit raise {
+  @host.check_host_protocol(@win.host_protocol_versions())
+  let ctx = if warp {
+    @win.AppContext::new_warp()
+  } else {
+    @win.AppContext::new()
+  }
+  defer ctx.destroy()
+  // Signal windows publish NBAX v5 packets and take AX actions by their `packed_id`.
+  @host.check_nbax_v5(ctx.shell_caps())
+  @signal_desktop.drive(
+    start,
+    on_turn?,
+    create=req => signal_window_ops(ctx, req),
+    poll=(ms, _) => ctx.poll_dispatch(wait_ms=ms),
+    ack=serial => ctx.ack_barrier(serial),
+    cancel_quit=token => ctx.cancel_quit(token) |> ignore,
+    // The run honours the quit, so the token is confirmed before the context goes.
+    confirm_quit=token => ctx.confirm_quit(token) |> ignore,
+    pace_in_loop=true,
+    on_app_menu?,
+    on_window_error?,
+  )
+}
+
+///|
+/// A hidden standard window for a group's request, its driver set to the platform's primary
+/// modifier before the first step mounts the bundle.
+fn signal_window_ops(
+  ctx : @win.AppContext,
+  req : @signal_desktop.WindowRequest,
+) -> @signal_desktop.NativeWindowOps raise {
+  let win = @win.NativeWindow::standard(ctx, req.title, req.width, req.height)
+  let shaper = @win.WinTextShaper::for_window(ctx, win)
+  req.host.driver().set_primary_mod(ctx.primary_mod())
+  let width = Float::from_int(req.width)
+  let height = Float::from_int(req.height)
+  {
+    window_id: win.window_id(),
+    port: SignalWinWindow::new(win),
+    dialogs: SignalDialogPort::{ ctx, win, },
+    show: () => win.show(),
+    metrics: () => {
+      match read_metrics(win) {
+        Some((w_px, h_px, s)) =>
+          (Float::from_int(w_px) / s, Float::from_int(h_px) / s, s)
+        None => (width, height, 1.0)
+      }
+    },
+    step: sig => {
+      sig.step_paced(
+        shaper,
+        generation=win.metrics_gen(),
+        frame_ns=SIGNAL_FRAME_NS,
+      )
+    },
+    set_frame_demand: demand => win.set_frame_demand(demand),
+    release_shapes: scene => scene.release_all_shapes(shaper),
+    destroy: () => win.destroy(),
+    toolbar_action: None,
+    sync_chrome: () => (),
+  }
+}

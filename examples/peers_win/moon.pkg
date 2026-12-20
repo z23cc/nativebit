@@ -2,7 +2,7 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/env",
   "z23cc/nativebit/examples/peers_app" @pair,
-  "z23cc/nativebit/platform/windows" @host,
+  "z23cc/nativebit/platform/windows/signal" @host,
 }
 
 supported_targets = "-all+native"

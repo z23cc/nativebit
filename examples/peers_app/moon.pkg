@@ -1,7 +1,14 @@
+// Counter windows that send to each other, on the Signal multi-window group. Pure on all four
+// targets and never imports `element`; `peers` (macOS) and `peers_win` (Windows) run it.
 import {
-  "z23cc/nativebit/base",
-  "z23cc/nativebit/element",
-  "z23cc/nativebit/platform/desktop" @host,
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal_desktop",
 }
 
-supported_targets = "-all+native"
+import {
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/examples/peers_app",
+} for "test"

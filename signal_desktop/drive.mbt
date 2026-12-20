@@ -1,0 +1,109 @@
+///|
+/// Batches a live-resize tick drains at most before it paints.
+const LIVE_RESIZE_MAX_BATCHES : Int32 = 8
+
+///|
+/// Runs a group on one native ledger until its last window closes or the app quits. Each turn
+/// delivers input, steps every window, then runs `on_turn`; teardown follows each phase outside
+/// dispatch. `start` opens the first windows.
+///
+/// `poll(wait_ms, on_live_resize)` returns the next batch; `on_live_resize` is offered only while
+/// a single window is open, for a platform whose native tracking loop suspends this one, and it
+/// then drains batches with `tracking_poll`, steps and asks for display ticks itself. It never
+/// opens, closes or tears down a window. `pace_in_loop` sets each window's frame demand before
+/// every poll, for a platform that paces display ticks that way.
+///
+/// The batch barrier is acknowledged exactly once. On the way out every window is torn down,
+/// then the quit token is handed back or honoured (`SignalWindowGroup::finish`).
+pub fn drive(
+  start : (SignalWindowManager) -> Unit raise,
+  on_turn? : (SignalWindowManager) -> Unit raise,
+  create~ : (WindowRequest) -> NativeWindowOps raise,
+  poll~ : (Int32, (() -> Unit)?) -> @host.DispatchBatch raise,
+  tracking_poll? : () -> @host.DispatchBatch raise,
+  ack~ : (UInt64) -> Unit,
+  cancel_quit~ : (UInt64) -> Unit,
+  confirm_quit~ : (UInt64) -> Unit = cancel_quit,
+  pace_in_loop~ : Bool = false,
+  on_app_menu? : (UInt64, UInt32) -> Unit,
+  on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
+) -> Unit raise {
+  let group = SignalWindowGroup::new(
+    create~,
+    cancel_quit~,
+    confirm_quit~,
+    on_app_menu?,
+    on_window_error?,
+  )
+  defer group.finish()
+  group.turn(start)
+  group.flush()
+  let resize_error : Ref[Error?] = Ref(None)
+  let in_resize = Ref(false)
+  let resize_demand = Ref(false)
+  let on_live_resize = fn() -> Unit {
+    if in_resize.val || resize_error.val is Some(_) || group.live_count() != 1 {
+      return
+    }
+    guard tracking_poll is Some(drain) else { return }
+    in_resize.val = true
+    try {
+      for _i = 0; _i < LIVE_RESIZE_MAX_BATCHES; _i = _i + 1 {
+        let batch = drain()
+        if batch.items.is_empty() && batch.max_barrier_serial == 0UL {
+          break
+        }
+        group.dispatch(batch, ack)
+        if group.live_count() != 1 {
+          break
+        }
+      }
+      group.advance()
+      group.step_all()
+      group.advance()
+      // The native tick cleared its frame request; this asks for the next one.
+      if group.pace_frame_demand() {
+        resize_demand.val = true
+      }
+    } catch {
+      err => resize_error.val = Some(err)
+    }
+    in_resize.val = false
+  }
+  while group.live_count() > 0 {
+    if pace_in_loop {
+      group.pace_frame_demand() |> ignore
+    }
+    let resize = if tracking_poll is Some(_) && group.live_count() == 1 {
+      Some(on_live_resize)
+    } else {
+      None
+    }
+    let batch = poll(group.wait_ms(), resize)
+    if resize_error.val is Some(err) {
+      ack(batch.max_barrier_serial)
+      raise err
+    }
+    if resize_demand.val {
+      // The loop paces itself with `wait_ms`; display ticks were only for the tracking loop.
+      resize_demand.val = false
+      group.clear_frame_demand()
+    }
+    group.dispatch(batch, ack)
+    group.advance()
+    group.flush()
+    if group.live_count() == 0 {
+      break
+    }
+    group.step_all()
+    group.advance()
+    group.flush()
+    if group.live_count() == 0 {
+      break
+    }
+    if on_turn is Some(f) {
+      group.turn(f)
+    }
+    group.flush()
+  }
+}

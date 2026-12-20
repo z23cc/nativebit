@@ -1,0 +1,15 @@
+// Signal windows on one desktop dispatch ledger: one `Graph`, `SceneDriver`, `RuntimeHost` and
+// `SignalHost` per window, grouped by `SignalWindowGroup`. Pure on all four targets: a window is
+// reached only through `NativeWindowOps`, so the group and its tests run headless everywhere.
+// The macOS and Windows `run_signal_windows` supply the native windows.
+import {
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal_host",
+}
+
+import {
+  "z23cc/nativebit/signal_desktop",
+} for "test"

@@ -2,10 +2,7 @@
 /// A backend whose values, draft state and secret flag the test sets.
 struct ScriptedForms {
   backend : Map[String, String]
-  mut dirty : Bool
-  mut secret_kept : Bool
-  mut reconcile_revision : String?
-  mut reconcile_error : String?
+  mut report : @runtime_abi.FormStatus
   mut submits : Int32
   mut secret : @signal.SecretBuffer?
 }
@@ -14,10 +11,7 @@ struct ScriptedForms {
 fn ScriptedForms::new() -> ScriptedForms {
   {
     backend: { "/title": "seed", "/done": "false" },
-    dirty: false,
-    secret_kept: false,
-    reconcile_revision: None,
-    reconcile_error: None,
+    report: @runtime_abi.FormStatus::idle(),
     submits: 0,
     secret: None,
   }
@@ -69,15 +63,14 @@ impl @runtime_abi.FormPort for ScriptedForms with fn write_secret(
   buffer,
 ) {
   self.secret = Some(buffer)
-  self.secret_kept = buffer.has_value()
+  self.report = { ..self.report, secret_has_value: buffer.has_value(), }
 }
 
 ///|
 impl @runtime_abi.FormPort for ScriptedForms with fn submit_form(self, _) {
   self.submits = self.submits + 1
   // A successful submit discards the draft and its secret.
-  self.secret_kept = false
-  self.dirty = false
+  self.report = { ..self.report, secret_has_value: false, dirty: false, }
   0
 }
 
@@ -93,13 +86,7 @@ impl @runtime_abi.FormPort for ScriptedForms with fn resolve_frozen(_, _, _) {
 
 ///|
 impl @runtime_abi.FormPort for ScriptedForms with fn status(self, _) {
-  {
-    ..@runtime_abi.FormStatus::idle(),
-    dirty: self.dirty,
-    secret_has_value: self.secret_kept,
-    reconcile_revision: self.reconcile_revision,
-    reconcile_error: self.reconcile_error,
-  }
+  self.report
 }
 
 ///|
@@ -154,26 +141,120 @@ test "a backend that dropped the secret clears the widget and reports false" {
   assert_eq(driver.push_key(@signal.KeyInput::text("again")), L1)
   host.dispatch_pending() |> ignore
   assert_true(forms.secret.unwrap().has_value())
-  forms.secret_kept = false
+  forms.report = { ..forms.report, secret_has_value: false, }
   assert_true(status_obj(host, form).get("secret_has_value") is Some(False))
   assert_false(forms.secret.unwrap().has_value())
 }
 
 ///|
-test "the status JSON carries the reconcile revision and error" {
+test "status JSON follows every combination of backend flags on one form" {
   let forms = ScriptedForms::new()
   let (host, bundle) = fixture(forms~)
   assert_eq(host.load(bundle, task_templates), 0)
   assert_eq(host.mount(), 0)
   let form = host.nb_rt_open_form("update", "rev", "{}")
-  let idle = status_obj(host, form)
-  assert_true(idle.get("reconcile_revision") is Some(Null))
-  assert_true(idle.get("reconcile_error") is Some(Null))
-  forms.reconcile_revision = Some("rev-2")
-  forms.reconcile_error = Some("stale_revision")
+  for flags in 0..<16 {
+    let dirty = (flags & 1) != 0
+    let in_flight = (flags & 2) != 0
+    let has_conflict = (flags & 4) != 0
+    let secret_has_value = (flags & 8) != 0
+    forms.report = {
+      ..forms.report,
+      dirty,
+      in_flight,
+      has_conflict,
+      secret_has_value,
+    }
+    let expected : Json = {
+      "dirty": dirty,
+      "in_flight": in_flight,
+      "has_conflict": has_conflict,
+      "has_frozen": false,
+      "frozen_intent_h": 0,
+      "frozen_key_masked": "",
+      "field_errors": [],
+      "secret_has_value": secret_has_value,
+      "reconcile_revision": null,
+      "reconcile_error": null,
+    }
+    let status = host.nb_rt_form_status_json(form)
+    assert_eq(@json.parse(status), expected)
+    assert_eq(host.nb_rt_form_status_json(form), status)
+  }
+}
+
+///|
+test "status JSON follows backend details appearing and clearing independently" {
+  let forms = ScriptedForms::new()
+  let (host, bundle) = fixture(forms~)
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let form = host.nb_rt_open_form("update", "rev", "{}")
+  let idle = forms.report
+  let plain = host.nb_rt_form_status_json(form)
+  forms.report = { ..idle, reconcile_revision: Some("rev-2"), }
+  assert_true(
+    status_obj(host, form).get("reconcile_revision") is Some(String("rev-2")),
+  )
+  forms.report = { ..forms.report, reconcile_error: Some("stale_revision"), }
   let st = status_obj(host, form)
   assert_true(st.get("reconcile_revision") is Some(String("rev-2")))
   assert_true(st.get("reconcile_error") is Some(String("stale_revision")))
+  forms.report = { ..forms.report, reconcile_revision: None, }
+  let failed = status_obj(host, form)
+  assert_true(failed.get("reconcile_revision") is Some(Null))
+  assert_true(failed.get("reconcile_error") is Some(String("stale_revision")))
+  forms.report = { ..idle, frozen_key: test_frozen_key, }
+  let keyed = status_obj(host, form)
+  assert_true(keyed.get("reconcile_error") is Some(Null))
+  assert_true(keyed.get("frozen_key_masked") is Some(String("****7259")))
+  forms.report = { ..idle, frozen_intent: 42, }
+  let frozen = status_obj(host, form)
+  assert_true(frozen.get("frozen_key_masked") is Some(String("")))
+  assert_true(frozen.get("has_frozen") is Some(True))
+  assert_true(frozen.get("frozen_intent_h") is Some(Number(h, ..)) && h > 0)
+  forms.report = idle
+  assert_eq(host.nb_rt_form_status_json(form), plain)
+  let errors = idle.field_errors
+  errors.push(("/title", "required"))
+  let required : Json = [{ "pointer": "/title", "code": "required" }]
+  assert_eq(status_obj(host, form).get("field_errors"), Some(required))
+  errors[0] = ("/done", "invalid")
+  let invalid : Json = [{ "pointer": "/done", "code": "invalid" }]
+  assert_eq(status_obj(host, form).get("field_errors"), Some(invalid))
+  errors.clear()
+  assert_eq(host.nb_rt_form_status_json(form), plain)
+}
+
+///|
+test "identical status reads still reload a changed backend field" {
+  let forms = ScriptedForms::new()
+  let (host, bundle) = fixture(forms~)
+  assert_eq(host.load(bundle, task_templates), 0)
+  assert_eq(host.mount(), 0)
+  let form = host.nb_rt_open_form("update", "rev", "{}")
+  assert_true(
+    host.nb_rt_bind_field(
+      host.root_scope(),
+      host.root_node(),
+      form,
+      "/title",
+      @runtime_abi.WIDGET_TEXT,
+    ) >
+    0,
+  )
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let scene = host.driver().scene()
+  let title = scene.children_ids(scene.root_id())[0]
+  assert_eq(scene.text_of(title).unwrap().0, "seed")
+  let plain = host.nb_rt_form_status_json(form)
+  forms.backend["/title"] = "refreshed"
+  assert_eq(host.nb_rt_form_status_json(form), plain)
+  // Prevent flush's own sync from reloading the field and hiding a missed read.
+  forms.report = { ..forms.report, dirty: true, }
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_eq(scene.text_of(title).unwrap().0, "refreshed")
 }
 
 ///|

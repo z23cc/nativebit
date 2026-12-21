@@ -113,6 +113,7 @@ priv struct FormRec {
   secrets : Array[@signal.SecretBuffer]
   /// Port intent id to intent handle.
   intents : Map[Int32, Int32]
+  mut plain_status : ((Bool, Bool, Bool, Bool), String)?
 }
 
 ///|

@@ -251,6 +251,13 @@ fn QuickJsBundle::current_form_digest(self : QuickJsBundle) -> String {
   if self.open_forms.is_empty() {
     return ""
   }
+  if self.open_forms.length() == 1 {
+    let status = self.host.nb_rt_form_status_json(self.open_forms[0])
+    if status == "{\"error\":-1}" {
+      self.open_forms.clear()
+    }
+    return status
+  }
   let sb = StringBuilder()
   let gone : Array[Int32] = []
   for form_h in self.open_forms {

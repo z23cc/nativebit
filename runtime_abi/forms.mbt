@@ -178,7 +178,13 @@ pub fn RuntimeHost::nb_rt_open_form(
     return id
   }
   let h = self.table.alloc(
-    FormObj({ port_id: id, op_name, secrets: [], intents: Map([]), }),
+    FormObj({
+      port_id: id,
+      op_name,
+      secrets: [],
+      intents: Map([]),
+      plain_status: None,
+    }),
     0,
   )
   if h <= 0 {
@@ -663,6 +669,19 @@ pub fn RuntimeHost::nb_rt_form_status_json(
     return error_json(ERR_STALE_HANDLE)
   }
   let st = self.sync_form(form_h, form)
+  // Always sync widgets. Only reuse the encoding when the four flags are
+  // the entire payload. Never retain a backend key or a mutable error list.
+  let plain = st.frozen_intent < 0 &&
+    st.frozen_key.is_empty() &&
+    st.field_errors.is_empty() &&
+    st.reconcile_revision is None &&
+    st.reconcile_error is None
+  let flags = (st.dirty, st.in_flight, st.has_conflict, st.secret_has_value)
+  if plain &&
+    form.plain_status is Some((previous, encoded)) &&
+    previous == flags {
+    return encoded
+  }
   let frozen_h = if st.frozen_intent < 0 {
     0
   } else {
@@ -710,7 +729,11 @@ pub fn RuntimeHost::nb_rt_form_status_json(
     Some(e) if is_action_name(e) => Json::string(e)
     _ => Json::null()
   }
-  Json::object(m).stringify()
+  let encoded = Json::object(m).stringify()
+  if plain {
+    form.plain_status = Some((flags, encoded))
+  }
+  encoded
 }
 
 ///|

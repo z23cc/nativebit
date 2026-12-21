@@ -6,7 +6,7 @@ import {
 import {
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
-  "z23cc/nativebit/dock",
+  "z23cc/nativebit/dock/layout" @dock,
 } for "test"
 
 supported_targets = "-all+native"

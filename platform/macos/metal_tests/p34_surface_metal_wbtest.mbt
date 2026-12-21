@@ -583,7 +583,6 @@ test "p34_metal_straight_alpha_premultiplied_linear_filter_no_rgb_bleed" {
 }
 
 ///|
-// 4c 时改为 Signal 等价测试
 test "p34_metal_end_to_end_runtime_poll_surfaces_with_macos_port" {
   let app = @macos_host.AppContext::new()
   let target_a = @macos_host.OffscreenTarget::new(app, 64, 64)
@@ -591,84 +590,52 @@ test "p34_metal_end_to_end_runtime_poll_surfaces_with_macos_port" {
   let surfaces = @macos_host.MacosSurfacePort::new(app)
   let shaper = @macos_host.MacosTextShaper::new(app)
   let icons = @macos_host.MacosIconPort::new(app)
-  let host_out = @element.NoopHostOutbound::new()
-  let clip = @element.MemoryClipboard::new()
-
   let sref = surfaces.create(32, 32, storage=Shared)
-  let app_def : @element.App[@engine.SurfaceRef, Unit] = {
-    update: fn(st, _) { st },
-    view: fn(st) {
-      @element.div()
-      .key_str("e2e-root")
-      .w_pt(64.0)
-      .h_pt(64.0)
-      .bg(@nb.Color::rgb(0, 0, 0))
-      .child(
-        @element.surface(
-          st,
-          32.0,
-          32.0,
-          fit=TopLeft1to1,
-          bg=@nb.Color::rgb(30, 60, 90),
-        ).key_str("e2e-surf"),
-      )
-    },
-    on_host: fn(_) { None },
+  let mount = fn(
+    target : @macos_host.OffscreenTarget,
+  ) -> (MetalFixture, @signal.WorkbenchExt) raise {
+    let rt = MetalFixture::new(64.0, 64.0, 1.0, target~)
+    let ext = @signal.WorkbenchExt::new(
+      rt.driver,
+      host_caps=app.caps(),
+      icon_port=icons,
+    )
+    assert_true(ext.install())
+    assert_true(rt.host.enable_extended_packets())
+    rt.root.bind_paint(() => Some(solid(@nb.Color::rgb(0, 0, 0))))
+    let node = @signal.NodeHandle::box(
+      rt.root.scope(),
+      rt.driver.scene(),
+      2UL,
+      layout=@engine.LayoutStyle::default().with_w(Pt(32.0)).with_h(Pt(32.0)),
+      paint=solid(@nb.Color::rgb(30, 60, 90)),
+    )
+    assert_true(rt.root.append(node))
+    ext.bind_surface(node, () => {
+      Some({ surface: sref, fit: TopLeft1to1, straight_alpha: false, })
+    })
+    (rt, ext)
   }
-  let rt_a = @element.Runtime::new(app_def, sref, 64.0, 64.0, 1.0)
-  let rt_b = @element.Runtime::new(app_def, sref, 64.0, 64.0, 1.0)
-  rt_a.set_host_caps(app.caps())
-  rt_b.set_host_caps(app.caps())
+  let (rt_a, ext_a) = mount(target_a)
+  let (rt_b, ext_b) = mount(target_b)
+  let placeholder = @nb.Color::rgb(30, 60, 90)
+  rt_a.frame([], 1_000UL, shaper)
+  rt_b.frame([], 1_000UL, shaper)
+  assert_eq(target_a.read_pixel(10, 10), placeholder)
+  assert_eq(target_b.read_pixel(10, 10), placeholder)
 
-  // Initial mount renders placeholder (30, 60, 90)
-  assert_eq(
-    rt_a.frame_with_host_ext([], 1_000UL, shaper, icons, host_out, clip, fn(
-      b,
-      sc,
-    ) {
-      target_a.submit_packet_ext(b, sc)
-    }),
-    Some(Accepted),
-  )
-  assert_eq(
-    rt_b.frame_with_host_ext([], 1_000UL, shaper, icons, host_out, clip, fn(
-      b,
-      sc,
-    ) {
-      target_b.submit_packet_ext(b, sc)
-    }),
-    Some(Accepted),
-  )
-  let (r0, g0, b0, _) = p34_unpack_rgba(target_a.read_pixel(10, 10))
-  assert_eq(r0, 30)
-  assert_eq(g0, 60)
-  assert_eq(b0, 90)
+  // Drain both targets between pairs of submissions on the shared 3-slot ring.
+  assert_true(ext_a.poll_surfaces(surfaces))
+  assert_true(ext_b.poll_surfaces(surfaces))
+  rt_a.frame([], 2_000UL, shaper)
+  rt_b.frame([], 2_000UL, shaper)
+  assert_eq(target_a.read_pixel(10, 10), placeholder)
+  assert_eq(target_b.read_pixel(10, 10), placeholder)
+  assert_false(rt_a.host.needs_frame())
+  assert_false(rt_b.host.needs_frame())
 
-  // Seed poll_surfaces and settle to idle (sync both offscreen targets before submitting more frames
-  // on the shared 3-slot upload ring so GPU completion never races under MTL_DEBUG_LAYER=1).
-  let _ = target_b.read_pixel(10, 10)
-  assert_true(rt_a.poll_surfaces(surfaces))
-  assert_true(rt_b.poll_surfaces(surfaces))
-  let _ = rt_a.frame_with_host_ext([], 2_000UL, shaper, icons, host_out, clip, fn(
-    b,
-    sc,
-  ) {
-    target_a.submit_packet_ext(b, sc)
-  })
-  let _ = target_a.read_pixel(10, 10)
-  let _ = rt_b.frame_with_host_ext([], 2_000UL, shaper, icons, host_out, clip, fn(
-    b,
-    sc,
-  ) {
-    target_b.submit_packet_ext(b, sc)
-  })
-  let _ = target_b.read_pixel(10, 10)
-  assert_true(!rt_a.needs_tick())
-  assert_true(!rt_b.needs_tick())
-
-  // Upload solid magenta (255, 0, 255) via MacosSurfacePort -> BOTH Runtimes wake via poll_surfaces!
-  let (_, lay_a0, _) = rt_a.stats()
-  let (_, lay_b0, _) = rt_b.stats()
+  let lay_a0 = rt_a.driver.layout_runs()
+  let lay_b0 = rt_b.driver.layout_runs()
   assert_true(
     surfaces.upload_bgra8(
       sref,
@@ -678,32 +645,14 @@ test "p34_metal_end_to_end_runtime_poll_surfaces_with_macos_port" {
       32 * 4,
     ),
   )
-  assert_true(rt_a.poll_surfaces(surfaces))
-  assert_true(rt_b.poll_surfaces(surfaces))
-  assert_true(rt_a.needs_tick())
-  assert_true(rt_b.needs_tick())
-  assert_eq(
-    rt_a.frame_with_host_ext([], 3_000UL, shaper, icons, host_out, clip, fn(
-      b,
-      sc,
-    ) {
-      target_a.submit_packet_ext(b, sc)
-    }),
-    Some(Accepted),
-  )
-  assert_eq(
-    rt_b.frame_with_host_ext([], 3_000UL, shaper, icons, host_out, clip, fn(
-      b,
-      sc,
-    ) {
-      target_b.submit_packet_ext(b, sc)
-    }),
-    Some(Accepted),
-  )
-  let (_, lay_a1, _) = rt_a.stats()
-  let (_, lay_b1, _) = rt_b.stats()
-  assert_eq(lay_a1, lay_a0)
-  assert_eq(lay_b1, lay_b0)
+  assert_true(ext_a.poll_surfaces(surfaces))
+  assert_true(ext_b.poll_surfaces(surfaces))
+  assert_true(rt_a.host.needs_frame())
+  assert_true(rt_b.host.needs_frame())
+  rt_a.frame([], 3_000UL, shaper)
+  rt_b.frame([], 3_000UL, shaper)
+  assert_eq(rt_a.driver.layout_runs(), lay_a0)
+  assert_eq(rt_b.driver.layout_runs(), lay_b0)
   let (ra, ga, ba, _) = p34_unpack_rgba(target_a.read_pixel(10, 10))
   let (rb, gb, bb, _) = p34_unpack_rgba(target_b.read_pixel(10, 10))
   assert_eq(ra, 255)
@@ -715,24 +664,17 @@ test "p34_metal_end_to_end_runtime_poll_surfaces_with_macos_port" {
 
   // Release surface -> revision drops to 0 -> both Runtimes repaint placeholder (30, 60, 90)
   surfaces.release(sref)
-  assert_true(rt_a.poll_surfaces(surfaces))
-  assert_true(rt_b.poll_surfaces(surfaces))
-  assert_eq(
-    rt_a.frame_with_host_ext([], 4_000UL, shaper, icons, host_out, clip, fn(
-      b,
-      sc,
-    ) {
-      target_a.submit_packet_ext(b, sc)
-    }),
-    Some(Accepted),
-  )
-  let (rf, gf, bf, _) = p34_unpack_rgba(target_a.read_pixel(10, 10))
-  assert_eq(rf, 30)
-  assert_eq(gf, 60)
-  assert_eq(bf, 90)
+  assert_true(ext_a.poll_surfaces(surfaces))
+  assert_true(ext_b.poll_surfaces(surfaces))
+  rt_a.frame([], 4_000UL, shaper)
+  rt_b.frame([], 4_000UL, shaper)
+  assert_eq(target_a.read_pixel(10, 10), placeholder)
+  assert_eq(target_b.read_pixel(10, 10), placeholder)
 
-  rt_a.dispose(shaper, icons)
-  rt_b.dispose(shaper, icons)
+  ext_a.release_icons()
+  ext_b.release_icons()
+  rt_a.close(shaper)
+  rt_b.close(shaper)
   target_a.destroy()
   target_b.destroy()
   app.destroy()

@@ -4,7 +4,7 @@ test "M1.1 ARC gate: libnb_host_macos.a is compiled with -fobjc-arc (nb_host_arc
 }
 
 ///|
-test "M1.1 host integration: AppContext lifecycle, Metal device, and element/engine lowering" {
+test "M1.1 host integration: AppContext lifecycle, Metal device, and engine lowering" {
   let app = @macos_host.AppContext::new()
   assert_true(app.is_alive())
   assert_true(app.metal_available())
@@ -644,106 +644,132 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
 }
 
 ///|
-struct Gate5State {
-  dark : Bool
-  clicks : Int32
-  selected : Int32
-  item_count : Int32
+priv struct Gate5State {
+  dark : @signal.Signal[Bool]
+  clicks : @signal.Signal[Int32]
+  selected : @signal.Signal[Int32]
 }
 
 ///|
-enum Gate5Msg {
-  ToggleTheme
-  SelectCard(Int32)
-}
-
-///|
-fn gate5_app() -> @element.App[Gate5State, Gate5Msg] {
-  {
-    update: fn(state, msg) {
-      match msg {
-        ToggleTheme => { ..state, dark: !state.dark, clicks: state.clicks + 1, }
-        SelectCard(i) => { ..state, selected: i, clicks: state.clicks + 1, }
-      }
-    },
-    view: fn(state) {
-      let bg_root = if state.dark {
-        @nb.Color::rgb(15, 23, 42)
-      } else {
-        @nb.Color::rgb(241, 245, 249)
-      }
-      let bg_card = if state.dark {
-        @nb.Color::rgba(30, 41, 59, 215)
-      } else {
-        @nb.Color::rgba(255, 255, 255, 240)
-      }
-      let header = @element.div()
-        .key_str("gate5-header")
-        .row()
-        .w(Pct(100.0))
-        .h_pt(78.0)
-        .flex_shrink(0.0)
-        .padding(16.0)
-        .gap(16.0)
-        .align_items(Center)
-        .justify_content(SpaceBetween)
-        .child(
-          @element.div()
-          .flex_grow(1.0)
-          .child(@element.text("Gate5 Title", size_pt=20.0)),
-        )
-        .child(
-          @element.div()
-          .key_str("theme-toggle")
-          .w_pt(138.0)
-          .h_pt(38.0)
-          .flex_shrink(0.0)
-          .focusable()
-          .on_click(ToggleTheme)
-          .child(@element.text("Theme", size_pt=13.5)),
-        )
-      let cards : Array[@element.Element[Gate5Msg]] = []
-      for i = 0; i < state.item_count; i = i + 1 {
-        let is_disabled = i == 2
-        cards.push(
-          @element.div()
-          .key((i + 1).to_uint64())
-          .row()
-          .w(Pct(100.0))
-          .h_pt(64.0)
-          .flex_shrink(0.0)
-          .padding(12.0)
-          .bg(bg_card)
-          .focusable()
-          .disabled(enabled=is_disabled)
-          .on_click(SelectCard(i))
-          .child(@element.text("Card #\{i + 1}", size_pt=14.5)),
-        )
-      }
-      let list = @element.div()
-        .key_str("card-list")
-        .w(Pct(100.0))
-        .flex_grow(1.0)
-        .padding(4.0)
-        .gap(10.0)
-        .overflow(Clip)
-        .children(cards)
-      @element.div()
-      .key_str("gate5-root")
-      .w(Pct(100.0))
-      .h(Pct(100.0))
-      .padding(20.0)
-      .gap(16.0)
-      .bg(bg_root)
-      .child(header)
-      .child(list)
-    },
-    on_host: fn(_) { None },
+fn gate5_app(rt : MetalFixture) -> Gate5State raise {
+  let root = rt.root
+  let scope = root.scope()
+  let scene = rt.driver.scene()
+  let state : Gate5State = {
+    dark: scope.signal(true),
+    clicks: scope.signal(0),
+    selected: scope.signal(0),
   }
+  let full = @engine.LayoutStyle::default().with_w(Pct(100.0))
+  assert_true(
+    root.write_layout({ ..padded(full.with_h(Pct(100.0)), 20.0), gap: 16.0, }),
+  )
+  root.bind_paint(() => {
+    Some(
+      solid(
+        if state.dark.get() {
+          @nb.Color::rgb(15, 23, 42)
+        } else {
+          @nb.Color::rgb(241, 245, 249)
+        },
+      ),
+    )
+  })
+  let header = @signal.NodeHandle::box(scope, scene, 101UL, layout={
+    ..padded(full.with_h(Pt(78.0)), 16.0),
+    direction: Row,
+    flex_shrink: 0.0,
+    gap: 16.0,
+    align_items: Center,
+    justify_content: SpaceBetween,
+  })
+  assert_true(root.append(header))
+  let title = @signal.NodeHandle::box(scope, scene, 102UL, layout={
+    ..@engine.LayoutStyle::default(),
+    flex_grow: 1.0,
+  })
+  assert_true(header.append(title))
+  assert_true(
+    title.append(
+      @signal.NodeHandle::text(scope, scene, 103UL, "Gate5 Title", style={
+        ..@engine.TextStyle::default(),
+        font_size_pt: 20.0,
+      }),
+    ),
+  )
+  let toggle = @signal.NodeHandle::box(scope, scene, 104UL, layout={
+    ..@engine.LayoutStyle::default().with_w(Pt(138.0)).with_h(Pt(38.0)),
+    flex_shrink: 0.0,
+  })
+  assert_true(header.append(toggle))
+  assert_true(
+    toggle.append(
+      @signal.NodeHandle::text(scope, scene, 105UL, "Theme", style={
+        ..@engine.TextStyle::default(),
+        font_size_pt: 13.5,
+      }),
+    ),
+  )
+  assert_true(scene.set_control_flags(toggle.id(), @engine.ctrl_focusable))
+  assert_true(
+    rt.driver.on_action(toggle, () => {
+      state.dark.update(dark => !dark)
+      state.clicks.update(n => n + 1)
+    }),
+  )
+  let list = @signal.NodeHandle::box(scope, scene, 106UL, layout={
+    ..padded(full, 4.0),
+    flex_grow: 1.0,
+    gap: 10.0,
+    overflow: Clip,
+  })
+  assert_true(root.append(list))
+  for i in 0..<20 {
+    let card = @signal.NodeHandle::box(scope, scene, (i + 1).to_uint64(), layout={
+      ..padded(full.with_h(Pt(64.0)), 12.0),
+      direction: Row,
+      flex_shrink: 0.0,
+    })
+    assert_true(list.append(card))
+    card.bind_paint(() => {
+      Some(
+        solid(
+          if state.dark.get() {
+            @nb.Color::rgba(30, 41, 59, 215)
+          } else {
+            @nb.Color::rgba(255, 255, 255, 240)
+          },
+        ),
+      )
+    })
+    let flags = if i == 2 {
+      @engine.ctrl_focusable | @engine.ctrl_disabled
+    } else {
+      @engine.ctrl_focusable
+    }
+    assert_true(scene.set_control_flags(card.id(), flags))
+    assert_true(
+      rt.driver.on_action(card, () => {
+        state.selected.set(i)
+        state.clicks.update(n => n + 1)
+      }),
+    )
+    assert_true(
+      card.append(
+        @signal.NodeHandle::text(
+          scope,
+          scene,
+          (i + 201).to_uint64(),
+          "Card #\{i + 1}",
+          style={ ..@engine.TextStyle::default(), font_size_pt: 14.5, },
+        ),
+      ),
+    )
+  }
+  state
 }
 
 ///|
-// 4c 时改为 Signal 等价测试
 test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, and deterministic dump_tree" {
   // 1. Monotonic host clock
   let t0 = @macos_host.host_now_ns()
@@ -771,28 +797,20 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
   // byte-identical dump_tree() output (M1.1 Exit Gate 5).
   let run_script = fn() -> String raise {
     let shaper = @engine.DeterministicMetricsShaper::new()
-    let rt = @element.Runtime::new(
-      gate5_app(),
-      { dark: true, clicks: 0, selected: 0, item_count: 20, },
-      820.0,
-      640.0,
-      2.0,
-    )
-    let _ = rt.frame([], 1000UL, shaper, fn(_pkt) { Accepted })
+    let rt = MetalFixture::new(820.0, 640.0, 2.0)
+    let state = gate5_app(rt)
+    rt.frame([], 1000UL, shaper)
     // Standalone Secondary right-click on theme button must NOT toggle theme
-    let _ = rt.frame(
-      [
-        Pointer(1U, 1500UL, 10U, Down, Secondary, 0U, 710.0, 58.0),
-        Pointer(1U, 1600UL, 10U, Up, Secondary, 0U, 710.0, 58.0),
-      ],
-      1700UL,
-      shaper,
-      fn(_pkt) { Accepted },
-    )
-    assert_true(rt.state().dark)
-    assert_eq(rt.state().clicks, 0)
+    rt.window.now = 1700UL
+    rt.host.handle_events([
+      Pointer(1U, 1500UL, 10U, Down, Secondary, 0U, 710.0, 58.0),
+      Pointer(1U, 1600UL, 10U, Up, Secondary, 0U, 710.0, 58.0),
+    ])
+    assert_eq(rt.host.step_report(shaper).error, 0)
+    assert_true(state.dark.peek())
+    assert_eq(state.clicks.peek(), 0)
     // Scroll down card list + chorded Primary click on theme toggle + Disabled card #3 blocked + enabled card #4 clicked
-    let _ = rt.frame(
+    rt.frame(
       [
         Scroll(1U, 2000UL, Changed, None, true, 0U, 400.0, 300.0, 0.0, 140.0),
         Pointer(1U, 3000UL, 1U, Down, Primary, 0U, 710.0, 58.0),
@@ -808,15 +826,17 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
       ],
       5000UL,
       shaper,
-      fn(_pkt) { Accepted },
     )
-    assert_false(rt.state().dark)
-    assert_eq(rt.state().clicks, 2)
-    assert_eq(rt.state().selected, 3)
-    let root_children = rt.scene().children_ids(rt.scene().root_id())
+    assert_false(state.dark.peek())
+    assert_eq(state.clicks.peek(), 2)
+    assert_eq(state.selected.peek(), 3)
+    let scene = rt.driver.scene()
+    let root_children = scene.children_ids(scene.root_id())
     assert_eq(root_children.length(), 2)
-    assert_eq(rt.scene().scroll_offset(root_children[1]), Some((0.0, 140.0)))
-    rt.scene().dump_tree()
+    assert_eq(scene.scroll_offset(root_children[1]), Some((0.0, 140.0)))
+    let dump = scene.dump_tree()
+    rt.close(shaper)
+    dump
   }
   let dump_a = run_script()
   let dump_b = run_script()
@@ -826,32 +846,24 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
   // 4. Upgraded scrollable card-list renders cleanly to Metal OffscreenTarget in Dark & Light
   let shaper = @macos_host.MacosTextShaper::new(app)
   let target = @macos_host.OffscreenTarget::new(app, 1640, 1280)
-  let rt = @element.Runtime::new(
-    gate5_app(),
-    { dark: true, clicks: 0, selected: 0, item_count: 20, },
-    820.0,
-    640.0,
-    2.0,
-    clear_color=@nb.Color::rgb(15, 23, 42),
+  let rt = MetalFixture::new(820.0, 640.0, 2.0, target~)
+  let state = gate5_app(rt)
+  rt.frame([], 1000UL, shaper)
+  assert_eq(target.read_pixel(4, 4), @nb.Color::rgb(15, 23, 42))
+  rt.frame(
+    [
+      Pointer(1U, 1500UL, 1U, Down, Primary, 0U, 710.0, 58.0),
+      Pointer(1U, 1600UL, 1U, Up, Primary, 0U, 710.0, 58.0),
+      Scroll(1U, 2000UL, Changed, None, true, 0U, 400.0, 300.0, 0.0, 120.0),
+    ],
+    2000UL,
+    shaper,
   )
-  assert_eq(
-    rt.frame([], 1000UL, shaper, fn(pkt) { target.submit_packet(pkt) }),
-    Some(Accepted),
-  )
-  // Toggle to Light theme and scroll down
-  rt.dispatch_msg(ToggleTheme)
-  assert_eq(
-    rt.frame(
-      [Scroll(1U, 2000UL, Changed, None, true, 0U, 400.0, 300.0, 0.0, 120.0)],
-      2000UL,
-      shaper,
-      fn(pkt) { target.submit_packet(pkt) },
-    ),
-    Some(Accepted),
-  )
+  assert_false(state.dark.peek())
   // Corner background pixel matches light theme (#F1F5F9)
   let bg_px = target.read_pixel(4, 4)
   assert_eq(bg_px, @nb.Color::rgb(241, 245, 249))
+  rt.close(shaper)
 
   target.destroy()
   app.destroy()
@@ -1571,7 +1583,6 @@ test "Phase 2 P2.1 exit gates: NSTextInputClient mirror & KeyInterp wire round-t
 }
 
 ///|
-// 4c 时改为 Signal 等价测试
 test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underlines, and caret pixel readback" {
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
@@ -1601,63 +1612,85 @@ test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underline
       { start: 2U, len: 2U, style: @engine.clause_style_selected, },
     ],
   }
-  let ti_app : @element.App[@engine.TextEditState, @engine.TextEditState] = {
-    update: fn(_s, m) { m },
-    view: fn(s) {
-      @element.div()
-      .w_pt(320.0)
-      .h_pt(80.0)
-      .padding(12.0)
-      .bg(@nb.Color::rgb(10, 12, 18))
-      .child(
-        @element.text_input(
-          s,
-          fn(ns) { ns },
-          size_pt=20.0,
-          color=@nb.Color::rgb(245, 248, 255),
-          overlay_style=ov_style,
-        )
-        .key_str("metal_ti")
-        .w_pt(296.0)
-        .h_pt(48.0)
-        .padding(8.0)
-        .bg(@nb.Color::rgb(18, 22, 32)),
-      )
-    },
-    on_host: fn(_) { None },
-  }
-  let rt = @element.Runtime::new(
-    ti_app,
-    edit_state,
-    320.0,
-    80.0,
-    2.0,
-    clear_color=@nb.Color::rgb(10, 12, 18),
-  )
-  let host = @element.RecordingHostOutbound::new()
-  let clip = @element.NoopClipboard::new()
-  // Frame 0: layout & publish snapshot
-  assert_eq(
-    rt.frame_with_host([], 1000UL, shaper, host, clip, fn(pkt) {
-      target.submit_packet(pkt)
-    }),
-    Some(Accepted),
-  )
-  // Frame 1: Tab focuses the TextInput so TextOverlay (selection + underlines + caret) paints!
-  assert_eq(
-    rt.frame_with_host(
-      [Key(1U, 2000UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
-      2100UL,
-      shaper,
-      host,
-      clip,
-      fn(pkt) { target.submit_packet(pkt) },
+  let host = @host.RecordingHostOutbound::new()
+  let rt = MetalFixture::new(320.0, 80.0, 2.0, target~, outbound=host)
+  let layout = @engine.LayoutStyle::default()
+  assert_true(
+    rt.root.write_layout(
+      padded(layout.with_w(Pt(320.0)).with_h(Pt(80.0)), 12.0),
     ),
-    Some(Accepted),
   )
-  assert_eq(rt.ime_session_id(), 1U)
+  rt.root.bind_paint(() => Some(solid(@nb.Color::rgb(10, 12, 18))))
+  let buffer = @signal.TextBuffer::new(rt.root.scope(), initial="Hello ")
+  assert_true(
+    buffer.set_marked(
+      "中文世界",
+      sel_start=0,
+      sel_len=2,
+      clauses=edit_state.marked_clauses,
+    ),
+  )
+  let field = rt.driver
+    .mount_text_field(
+      rt.root.scope(),
+      rt.root,
+      2UL,
+      buffer,
+      style={
+        ..@engine.TextStyle::default(),
+        font_size_pt: 20.0,
+        color: @nb.Color::rgb(245, 248, 255),
+      },
+      layout=padded(layout.with_w(Pt(296.0)).with_h(Pt(48.0)), 8.0),
+      paint=solid(@nb.Color::rgb(18, 22, 32)),
+    )
+    .unwrap()
+  rt.frame([], 1000UL, shaper)
+  assert_eq(rt.driver.ime_session(), 1U)
+  rt.frame(
+    [Key(1U, 2000UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
+    2100UL,
+    shaper,
+  )
+  assert_eq(rt.driver.ime_session(), 2U)
   assert_true(host.geometry_sync_count >= 1)
+  assert_eq(buffer.display(), edit_state.text)
+  let defaults = @engine.TextOverlayStyle::default()
+  let quads = @engine.decode_packet(rt.driver.staged_packet().unwrap()).quads
+  assert_true(quads.any(q => q.fill == defaults.selection_bg))
+  assert_true(
+    quads.any(q => q.fill == defaults.underline_unselected && q.w > q.h),
+  )
+  // The default selected underline and caret share a color.
+  assert_true(
+    quads.any(q => q.fill == defaults.underline_selected && q.w > q.h),
+  )
+  assert_true(quads.any(q => q.fill == defaults.caret_color && q.h > q.w))
 
+  // Signal uses the default overlay palette. Re-encode the same focused field
+  // with distinct colors so Metal readback can isolate every layer.
+  let scene = rt.driver.scene()
+  assert_eq(scene.focused_id(), field.id())
+  scene.clear_all_text_overlays()
+  assert_true(
+    scene.apply_text_edit_overlay(
+      field.id(),
+      edit_state,
+      ov_style,
+      true,
+      false,
+      320.0,
+      80.0,
+      shaper,
+    )
+    is Some(_),
+  )
+  assert_eq(
+    target.submit_packet(
+      scene.encode(320.0, 80.0, 2.0, @nb.Color::rgb(10, 12, 18)),
+    ),
+    Accepted,
+  )
   let rgba = target.read_all_rgba()
   let mut red_sel_px = 0
   let mut green_und_px = 0
@@ -1682,6 +1715,7 @@ test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underline
   assert_true(white_glyph_px > 200)
   assert_true(green_und_px > 80)
   assert_true(cyan_caret_px > 60)
+  rt.close(shaper)
 
   target.destroy()
   app.destroy()
@@ -1696,7 +1730,7 @@ struct MacosWindowHostAdapter {
 }
 
 ///|
-impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_model(
+impl @host.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_model(
   self,
   active,
   session_id,
@@ -1714,7 +1748,7 @@ impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_model
 }
 
 ///|
-impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_geometry(
+impl @host.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_geometry(
   self,
   session_id,
   caret_utf16,
@@ -1726,7 +1760,7 @@ impl @element.HostOutboundPort for MacosWindowHostAdapter with fn sync_ime_geome
 }
 
 ///|
-impl @element.HostOutboundPort for MacosWindowHostAdapter with fn discard_ime(
+impl @host.HostOutboundPort for MacosWindowHostAdapter with fn discard_ime(
   self,
   session_id,
 ) {
@@ -1735,7 +1769,7 @@ impl @element.HostOutboundPort for MacosWindowHostAdapter with fn discard_ime(
 }
 
 ///|
-impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_cursor(
+impl @host.HostOutboundPort for MacosWindowHostAdapter with fn set_cursor(
   self,
   cursor,
 ) {
@@ -1743,7 +1777,7 @@ impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_cursor(
 }
 
 ///|
-impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_drag_rects(
+impl @host.HostOutboundPort for MacosWindowHostAdapter with fn set_drag_rects(
   self,
   metrics_gen,
   rects,
@@ -1755,14 +1789,12 @@ impl @element.HostOutboundPort for MacosWindowHostAdapter with fn set_drag_rects
 struct MacosTestClipboardAdapter {}
 
 ///|
-impl @element.ClipboardPort for MacosTestClipboardAdapter with fn get_text(
-  _self,
-) {
+impl @host.ClipboardPort for MacosTestClipboardAdapter with fn get_text(_self) {
   @macos_host.test_clipboard_get_text()
 }
 
 ///|
-impl @element.ClipboardPort for MacosTestClipboardAdapter with fn set_text(
+impl @host.ClipboardPort for MacosTestClipboardAdapter with fn set_text(
   _self,
   text,
 ) {
@@ -1770,8 +1802,33 @@ impl @element.ClipboardPort for MacosTestClipboardAdapter with fn set_text(
 }
 
 ///|
-// 4c 时改为 Signal 等价测试
-test "Phase 2 P2.2 end-to-end Runtime::frame_with_host -> real NativeWindow IME & private clipboard adapter" {
+fn mount_ime_panel(
+  rt : MetalFixture,
+  initial : String,
+) -> @signal.TextBuffer raise {
+  let layout = @engine.LayoutStyle::default()
+  assert_true(
+    rt.root.write_layout(
+      padded(layout.with_w(Pt(360.0)).with_h(Pt(120.0)), 10.0),
+    ),
+  )
+  let buffer = @signal.TextBuffer::new(rt.root.scope(), initial~)
+  assert_true(
+    rt.driver.mount_text_field(
+      rt.root.scope(),
+      rt.root,
+      2UL,
+      buffer,
+      style={ ..@engine.TextStyle::default(), font_size_pt: 16.0, },
+      layout=padded(layout.with_w(Pt(300.0)).with_h(Pt(40.0)), 6.0),
+    )
+    is Some(_),
+  )
+  buffer
+}
+
+///|
+test "Phase 2 P2.2 end-to-end SignalHost -> real NativeWindow IME & private clipboard adapter" {
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
   let win = @macos_host.NativeWindow::new(app, b"P2.2 Real Adapter", 360, 120)
@@ -1784,99 +1841,65 @@ test "Phase 2 P2.2 end-to-end Runtime::frame_with_host -> real NativeWindow IME 
   }
   let clip_adapter = MacosTestClipboardAdapter::{ }
   assert_true(@macos_host.test_clipboard_set_text("MacClip🚀"))
-  let ti_app : @element.App[@engine.TextEditState, @engine.TextEditState] = {
-    update: fn(_s, m) { m },
-    view: fn(s) {
-      @element.div()
-      .w_pt(360.0)
-      .h_pt(120.0)
-      .padding(10.0)
-      .child(
-        @element.text_input(s, fn(ns) { ns }, size_pt=16.0)
-        .key_str("real_ti")
-        .w_pt(300.0)
-        .h_pt(40.0)
-        .padding(6.0),
-      )
-    },
-    on_host: fn(_) { None },
-  }
-  let rt = @element.Runtime::new(
-    ti_app,
-    @engine.TextEditState::new(text="Hi "),
+  let rt = MetalFixture::new(
     360.0,
     120.0,
     2.0,
+    target~,
+    outbound=host_adapter,
+    clipboard=clip_adapter,
   )
-  assert_eq(
-    rt.frame_with_host([], 1000UL, shaper, host_adapter, clip_adapter, fn(pkt) {
-      target.submit_packet(pkt)
-    }),
-    Some(Accepted),
+  let buffer = mount_ime_panel(rt, "Hi ")
+  rt.frame([], 1000UL, shaper)
+  assert_eq(rt.driver.ime_session(), 1U)
+  rt.frame(
+    [Key(1U, 2000UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
+    2100UL,
+    shaper,
   )
-  // Tab focuses TextInput -> real NativeWindow sync_ime_model + sync_ime_geometry invoked!
-  assert_eq(
-    rt.frame_with_host(
-      [Key(1U, 2000UL, 48U, 0U, Down, false, false, 0U, 0UL, "\t", [])],
-      2100UL,
-      shaper,
-      host_adapter,
-      clip_adapter,
-      fn(pkt) { target.submit_packet(pkt) },
-    ),
-    Some(Accepted),
-  )
-  assert_eq(rt.ime_session_id(), 1U)
+  assert_eq(rt.driver.ime_session(), 2U)
   assert_true(host_adapter.model_syncs >= 2)
   assert_true(host_adapter.geom_syncs >= 1)
-  // Cmd+V pastes via real private NSPasteboard adapter into Runtime and syncs to NativeWindow!
-  assert_eq(
-    rt.frame_with_host(
-      [
-        Key(
-          1U,
-          3000UL,
-          9U,
-          @engine.mod_meta,
-          Down,
-          false,
-          false,
-          1U,
-          0UL,
-          "v",
-          [],
-        ),
-      ],
-      3100UL,
-      shaper,
-      host_adapter,
-      clip_adapter,
-      fn(pkt) { target.submit_packet(pkt) },
-    ),
-    Some(Accepted),
+  // Cmd+V pastes via the private NSPasteboard and syncs to NativeWindow.
+  let before = host_adapter.model_syncs
+  rt.frame(
+    [
+      Key(
+        1U,
+        3000UL,
+        9U,
+        @engine.mod_meta,
+        Down,
+        false,
+        false,
+        rt.driver.ime_session(),
+        0UL,
+        "v",
+        [],
+      ),
+    ],
+    3100UL,
+    shaper,
   )
-  assert_eq(rt.state().text, "Hi MacClip🚀")
+  assert_eq(buffer.text(), "Hi MacClip🚀")
+  assert_true(host_adapter.model_syncs > before)
   assert_true(@macos_host.test_clipboard_set_text(""))
-  // Drain the 3 in-flight GPU slots from the preceding frames before submitting a 4th offscreen frame
+  // Drain the 3 in-flight GPU slots before submitting a 4th offscreen frame.
   let _ = target.read_pixel(0, 0)
+  rt.close(shaper)
 
-  // Also verify a full-window IME panel renders cleanly via frame_with_host
-  let panel_rt = @element.Runtime::new(
-    ti_app,
-    @engine.TextEditState::new(text="NativeBit IME Panel"),
+  let panel_target = @macos_host.OffscreenTarget::new(app, 1720, 1440)
+  let panel = MetalFixture::new(
     860.0,
     720.0,
     2.0,
+    target=panel_target,
+    outbound=host_adapter,
+    clipboard=clip_adapter,
   )
-  let panel_target = @macos_host.OffscreenTarget::new(app, 1720, 1440)
-  assert_eq(
-    panel_rt.frame_with_host([], 4000UL, shaper, host_adapter, clip_adapter, fn(
-      pkt,
-    ) {
-      panel_target.submit_packet(pkt)
-    }),
-    Some(Accepted),
-  )
+  ignore(mount_ime_panel(panel, "NativeBit IME Panel"))
+  panel.frame([], 4000UL, shaper)
+  panel.close(shaper)
   panel_target.destroy()
   target.destroy()
   win.destroy()

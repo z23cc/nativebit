@@ -188,6 +188,15 @@ class SoakVerdictTests(unittest.TestCase):
             ],
         )
 
+    def test_occlusion_is_reported_without_excusing_a_stalled_interval(self) -> None:
+        records = soak_records(mode="scroll")
+        records[8]["occluded"] = True
+        records[8]["accepted"] = records[7]["accepted"]
+        verdict = self.verdict(records, mode="scroll")
+        self.assertFalse(verdict["ok"])
+        self.assertEqual(verdict["occluded_samples"], [8])
+        self.assertEqual(verdict["issues"], ["no new accepted frames in 1 of 30 scroll intervals"])
+
     def test_scroll_without_events_fails(self) -> None:
         verdict = self.verdict(soak_records(), mode="scroll")
         self.assertEqual(verdict["issues"], ["no synthetic scroll event reached the window"])

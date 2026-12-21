@@ -331,6 +331,9 @@ def soak_verdict(
     verdict: dict[str, Any] = {"warmup_samples": len(samples) - len(warm), "ok": not issues, "issues": issues}
     if missing:
         verdict["missing_memory_samples"] = missing
+    occluded = [s["app_seq"] for s in samples if s.get("occluded") is True]
+    if occluded:
+        verdict["occluded_samples"] = occluded
     return verdict
 
 

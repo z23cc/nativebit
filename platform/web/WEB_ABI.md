@@ -219,7 +219,7 @@ to check worker use, fallback and input ordering.
 
 The [HTTP adapter](http_client.mjs) offers `connectHttp` for one request and `connectHttpGroup` for concurrent requests. This adapter is optional and adds no imports to the minimal Web preview. In `web/app.mjs` import it from `./js/http_client.mjs` so [`run` and `package`](../../docs/package-app.md#deployment-contents) include the file. Deploy it with the matching Wasm and host modules.
 
-Pass the `startApp` setup context to `connectHttp(context)`. Call the returned object's `beforeStep()` on every step. It queues a microtask to read the request after synchronous input processing, including steps that go idle. Call `dispose()` when unmounting.
+Pass the `startApp` setup context to `connectHttp(context)`. Call the returned object's `beforeStep()` on every step. It queues a microtask to read the request after synchronous input processing, including steps that go idle. Return a `dispose()` hook from `setup` to cancel timers and dispose the transport. The host calls it once after releasing the session, including when startup fails after setup.
 
 | Application export | Contract |
 |---|---|

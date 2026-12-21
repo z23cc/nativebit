@@ -981,7 +981,7 @@ async function withWebHostFixture(test, {
       },
     };
   };
-  async function start() {
+  async function start(dispose) {
     const handle = await startApp(canvas, mirror, "workbench.wasm", {
       debugGlobal: "__testHost",
       setup({ shaper }) {
@@ -990,6 +990,7 @@ async function withWebHostFixture(test, {
           setFontFamilyCalls.push(args);
           setFontFamily(...args);
         };
+        return { dispose };
       },
     });
     handles.push(handle);
@@ -1706,7 +1707,9 @@ async function testWebHostStartupFailureCleanup() {
   }
   for (const [options, message] of failures) {
     await withWebHostFixture(async ({ start, sessions, canvas, mirror, view, frames, fonts, observers, queries }) => {
-      await assert.rejects(start(), message);
+      let releases = 0;
+      await assert.rejects(start(() => releases++), message);
+      assert.equal(releases, 1);
       assert.deepEqual(sessions[0].calls, [["dispose"]]);
       if (options.initResult === undefined) assert.deepEqual(sessions[0].initCaps, []);
       assert.equal(Object.hasOwn(view, "__testHost"), false);
@@ -1722,11 +1725,12 @@ async function testWebHostStartupFailureCleanup() {
 
 async function testWebHostDisposeDuringStep() {
   await withWebHostFixture(async ({ start, sessions, canvas, mirror, view, frames }) => {
-    const old = await start();
+    let stepping = false;
+    const releases = [];
+    const old = await start(() => releases.push(stepping));
     const oldButton = mirror.firstElementChild;
     assert(oldButton);
     const { calls } = sessions[0];
-    let stepping = false;
     let duringStep;
     old.exports.nb_wb_dispose = () => {
       calls.push(["dispose", stepping]);
@@ -1764,6 +1768,7 @@ async function testWebHostDisposeDuringStep() {
       calls: [["step", 16]],
     }, "dispose stops input and frames immediately but leaves teardown until Wasm returns");
     assert.deepEqual(calls, [["step", 16], ["dispose", false]]);
+    assert.deepEqual(releases, [false]);
     assert.equal(old.pendingFrame, false);
     assert.equal(frames.size, 0, "a disposed step cannot schedule another frame even if Wasm requests one");
     assert.equal(Object.hasOwn(view, "__testHost"), false);

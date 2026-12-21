@@ -61,8 +61,9 @@ function readActions(readJson) {
  * input and mirror, and unmounts `debugGlobal`. A failed start cleans up before rejecting.
  *
  * Options: `forceTextarea` selects the textarea IME route; `initArgs` are appended to
- * `nb_wb_init`; `setup(context)` may return `{ beforeStep, debug }`, where `beforeStep`
+ * `nb_wb_init`; `setup(context)` may return `{ beforeStep, debug, dispose }`, where `beforeStep`
  * runs before the first frame and every step and `debug` holds extra handle properties;
+ * `dispose` runs once after session teardown, including a failed start.
  * `debugGlobal` names a window property that exposes the handle until disposal.
  */
 export async function startApp(canvas, mirror, wasmURL, {
@@ -163,6 +164,7 @@ export async function startApp(canvas, mirror, wasmURL, {
       if (debugGlobal && Object.getOwnPropertyDescriptor(view, debugGlobal)?.value === handle) {
         delete view[debugGlobal];
       }
+      hooks.dispose?.();
     }
   }
 

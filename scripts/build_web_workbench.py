@@ -19,6 +19,19 @@ def run(*args):
     subprocess.run(args, check=True, cwd=ROOT)
 
 
+def build_wasm():
+    run("moon", "build", "--target", "wasm-gc", "--release", "--strip", APP)
+    linked = Path("_build/wasm-gc/release/build") / APP / "web_workbench.wasm"
+    # Keep Moon's cached linker output intact on incremental builds.
+    output = Path("_build/dist/web_workbench.wasm")
+    (ROOT / output).parent.mkdir(parents=True, exist_ok=True)
+    run("moon-wasm-opt", linked, "-Os", "--converge",
+        "--enable-gc", "--enable-reference-types", "--enable-multivalue",
+        "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int",
+        "-o", output)
+    return output
+
+
 def budget(files):
     raw = compressed = 0
     print(f"{'asset':66} {'raw':>9} {'gzip':>9}", flush=True)
@@ -29,10 +42,7 @@ def budget(files):
         raw += len(data)
         compressed += size
     print(f"{'total':66} {raw:9} {compressed:9}", flush=True)
-    # 2026-12-20, approved by the owner: the Signal-era baseline replaces the Elm one
-    # (600,000 raw / 225,000 gzip). Slimming the Signal framework Wasm is a separate
-    # follow-up after phase 4.
-    if raw > 760_000 or compressed > 280_000:
+    if raw > 600_000 or compressed > 230_000:
         raise SystemExit("Web workbench download budget exceeded")
 
 
@@ -83,8 +93,7 @@ def main():
     if args.check_js_only:
         budget(modules)
         return
-    run("moon", "build", "--target", "wasm-gc", "--release", "--strip", APP)
-    wasm = Path("_build/wasm-gc/release/build") / APP / "web_workbench.wasm"
+    wasm = build_wasm()
     assets = [*modules, APP / "index.html"]
     budget([wasm, *assets])
     run("moon", "test", "platform/web_core", "platform/web_signal", "--target", "wasm-gc")

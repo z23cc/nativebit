@@ -304,8 +304,10 @@ The two Web builds serve different purposes. The [preview](examples/web_preview/
 |---|---:|---:|
 | Preview Wasm, uncompressed | 95,742 B | 98,200 B |
 | Preview defined functions / imports | 479 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 746,586 B | 760,000 B |
-| Workbench assets, gzip | 274,564 B | 280,000 B |
+| Workbench Wasm, JS and HTML | 573,173 B | 600,000 B |
+| Workbench assets, gzip | 224,531 B | 230,000 B |
+
+The workbench build runs the MoonBit toolchain's `moon-wasm-opt` after linking. The browser tests, benchmark and local server use the optimized `_build/dist/web_workbench.wasm`. Moon's intermediate Wasm stays in its build cache. Keep both `moon` and `moon-wasm-opt` on PATH.
 
 The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) and zero-import red lines; [`bench/run_bench.py`](bench/run_bench.py) records the measured section breakdown behind each change to it. The workbench download budget is enforced at build time. The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 

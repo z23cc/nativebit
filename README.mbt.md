@@ -4,11 +4,11 @@ NativeBit is a self-drawn UI framework for MoonBit. Build a retained scene with 
 
 The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The desktop hosts draw with Metal or D3D11 and run without a bundled browser. iOS and Android are experimental [platform probes](#ios-and-android-probes).
 
-[Quick start](#quick-start) · [NativeBit Studio](#nativebit-studio) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [中文文档](docs/README.md)
+[Quick start](#quick-start) · [Signal and TSX](#signal-and-tsx) · [NativeBit Studio](#nativebit-studio) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [中文文档](docs/README.md)
 
 **Signal SDK · [Migrating an existing project](docs/README.md#升级到-signal)**
 
-In Studio on macOS, press **⇧⌘F** to search unsaved edits and files on disk. Press **Return** to open a result with the matching text selected. The [source SDK](#local-source-sdk) remains at `0.1.0`. Pin the exact snapshot for reproducible builds.
+The [source SDK](#local-source-sdk) is still at `0.1.0`. Apps built with the retired Elm API need new platform entries and a Signal view. Pin the exact SDK snapshot so the app and its host use the same interfaces.
 
 ## What to try
 
@@ -20,7 +20,8 @@ In Studio on macOS, press **⇧⌘F** to search unsaved edits and files on disk.
 | Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) uses [actions and subscriptions](docs/actions.md), [concurrent tasks](docs/phase7.md#79-并发任务组) and [JSON diagnostics](docs/phase7.md#73-代码排版与-json) on macOS and Web |
 | Coordinate macOS and Windows peers | Run two counters on [macOS](docs/phase7.md#716-macos-多窗口) or [Windows](docs/phase7.md#717-windows-多窗口) with independent state and [send a message to the other window](examples/peers_app/app.mbt) |
 | Check an interaction | [Capture screenshots and replay UI tests](docs/ui-testing.md) in Chromium and WebKit, or capture a native macOS first frame |
-| Find repeated work | Inspect [view builds](docs/phase7.md#711-局部更新与子树复用) with `--updates` and [layout reuse](docs/phase7.md#712-布局复用与工作量统计) with `--layout` |
+| Bind a form to a Webbit operation | Try the [Issues client](https://github.com/z23cc/op_binding/tree/main/examples/web_preview) with a local HTTP server |
+| Compare Signal and TSX | Run the [same workloads](#signal-and-tsx-benchmarks) and inspect frame output and timing separately |
 
 ## Quick Start
 
@@ -45,6 +46,14 @@ Edit `app/counter.mbt` in the generated project. The `check` command tests a cli
 - Web `run` prints a local URL. Open it in a browser with Wasm-GC support. Press Ctrl+C in the terminal to stop the server. Only the generated site is served.
 
 Builds use the SDK containing the CLI. The CLI creates a temporary workspace under the project's `_build/` and leaves existing `moon.work` files alone. If your counter predates `nativebit.json` or lacks a platform entry, create a fresh project with `new` and copy your `app/` sources into it. Keep the new platform entries.
+
+## Signal and TSX
+
+**MoonBit apps** use [Signal](signal/) directly. Start with the [Counter view](templates/counter/app/counter.mbt.in) or use [widgets](widgets/) for editable fields, menus and lists. A scope owns the bindings. Reading a signal with `get()` inside a binding subscribes it to updates.
+
+**TypeScript apps** can use the optional [Run-Once TSX compiler](tools/nb-tsx/README.md). It compiles a screen into a bundle for the [runtime ABI](runtime_abi/). The macOS TSX host uses [QuickJS-NG](js_runtime/quickjs/). The [Web TSX example](examples/web_tsx_smoke/README.md) loads the bundle alongside a Wasm-GC module. The MoonBit templates run without QuickJS or Bun.
+
+**Connecting a service** is optional. [Webbit](https://github.com/z23cc/webbit) defines operations and serves them over HTTP or MCP. For a MoonBit client, [op_binding](https://github.com/z23cc/op_binding) turns an `OpSpec` into a Signal form and tracks drafts, conflicts and retries. For TSX, export Contract IR and generate the TypeScript types with [webbit-tsgen](https://github.com/z23cc/webbit/tree/main/tools/webbit-tsgen).
 
 ## NativeBit Studio
 
@@ -91,7 +100,7 @@ These examples use the same macOS host archive as Studio. The [shared workbench]
 
 These commands build the repository's workbench directly. They do not use the project generated above.
 
-**Web** · With Node.js 24 installed, run the following command and open the printed localhost URL in Chrome. Stop the server with Ctrl+C.
+**Web** · With Node.js 24 and `moon-wasm-opt` on PATH, run the following command and open the printed localhost URL in Chrome. Stop the server with Ctrl+C.
 
 ```sh
 python3 scripts/build_web_workbench.py --serve
@@ -202,7 +211,13 @@ See the [Phase 4 evidence and next checks](docs/phase4-spec.md#验证记录). Th
 
 ## Quick Example
 
-In the [Counter template](templates/counter/app/counter.mbt.in), the root scope owns a signal for the count. The button updates it, and the label subscribes through `bind_text`. A read with `peek()` returns the current value without subscribing.
+In the [Counter template](templates/counter/app/counter.mbt.in), the root scope owns a signal for the count. The button updates it, and the label subscribes through `bind_text`. Inside `Counter::view`, the local `line` helper creates a text node. Its binding reads `get()` on every update.
+
+```mbt nocheck
+line(4UL, "", 84.0, mint).bind_text(() => "\{self.count.get()}")
+```
+
+The action updates the same signal. To read the count once without subscribing, use `peek()`.
 
 ```mbt nocheck
 ///|
@@ -237,6 +252,12 @@ test "basic color and geometry primitives" {
 ```
 
 ## Benchmarks
+
+### Signal and TSX benchmarks
+
+On macOS, follow the [native benchmark setup](examples/bench_gate/README.md), then run `python3 -B bench/run_bench.py --mode compare`. The default run interleaves three rounds of Signal and TSX for W2, W3, W5, W6 and W8. These cover list scrolling, editing, IME composition and key handling.
+
+Open `_build/bench/compare_results.json` to check each workload. Signal supplies the reference frames. Matching draw output and passing the timing thresholds are separate results. A successful command can still report a timing failure.
 
 ### Partial repaint
 
@@ -319,7 +340,8 @@ The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) 
 |---|---|
 | [Root](nativebit.mbt) | Color, rectangles and math primitives |
 | [engine](engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
-| [runtime_abi](runtime_abi/) and [signal_host](signal_host/) | Mounting, frame scheduling, input and host callbacks |
+| [signal_host](signal_host/) and [runtime_abi](runtime_abi/) | Mounting, frame scheduling, input and host callbacks |
+| [tools/nb-tsx](tools/nb-tsx/) and [js_runtime/quickjs](js_runtime/quickjs/) | Optional TSX compiler and native JavaScript runtime |
 | [signal_work](signal_work/), [signal_inspector](signal_inspector/) and [signal_replay](signal_replay/) | Commands, tasks, inspection and script replay |
 | [signal](signal/) | Fine-grained signals, memos, scopes, order-preserving control flow, virtual list binding and the frame driver that writes straight into the retained scene |
 | [widgets](widgets/) | Text inputs, menus, command palette, lists, tabs and other Signal controls |
@@ -339,7 +361,8 @@ The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) 
 | [templates](templates/) | Shared macOS, Windows and Web entry templates with application-specific overrides |
 | [platform/common](platform/common/) | Wire format and shared host ABI headers |
 | [platform/apple/native](platform/apple/native/) | Shared Metal renderer, CoreText, glyph atlases and GPU submission control |
-| [platform/macos](platform/macos/), [platform/windows/signal](platform/windows/signal/), [platform/web_signal](platform/web_signal/) | Window, input, text, graphics and accessibility integrations |
+| [platform/macos](platform/macos/), [platform/windows/signal](platform/windows/signal/) | Desktop windows, input, text, graphics and accessibility |
+| [platform/web_core](platform/web_core/), [platform/web_signal](platform/web_signal/) and [platform/web/js](platform/web/js/) | Shared browser ports, Signal entry point and JavaScript host for [NBAX v5](platform/web/WEB_ABI.md) |
 | [scripts](scripts/) | Project CLI, SDK verification, build and acceptance tools |
 | [bench](bench/) | Deterministic CI checks, hardware comparisons and browser tests |
 
@@ -437,14 +460,14 @@ python scripts/build_windows_host.py --package
 
 ### Web Workbench
 
-Use Node.js 24 and Chrome or Chromium on PATH, or set `CHROME_PATH`. The pinned Playwright dependencies are only needed for cross-browser tests on macOS.
+Put the MoonBit toolchain (including `moon-wasm-opt`) and Node.js 24 on PATH. The build optimizes a copy of the linked Wasm before measuring and serving it. Put Chrome or Chromium on PATH or set `CHROME_PATH`. The pinned Playwright dependencies are only needed for cross-browser tests on macOS.
 
 ```sh
 python3 scripts/build_web_workbench.py
 npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
 PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
 python3 scripts/build_web_workbench.py --cross-browser
-NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer NativeBitTests.test_web_nbax NativeBitTests.test_web_nbax_v4 -v
+NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer -v
 node platform/web/js/test_explorer_files.mjs
 NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_explorer.py -v
 ```

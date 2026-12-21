@@ -26,7 +26,7 @@ extern "C" fn nb_host_bench_request_close(window_handle : Int64) -> Int32 = "nb_
 let run_bench_scroll_leg : Int32 = 120
 
 ///|
-/// Opt-in soak instrumentation for the Elm and Signal window loops:
+/// Opt-in soak instrumentation for the Signal window loop:
 /// - `NATIVEBIT_TELEMETRY_MS`: print `NATIVEBIT_TELEMETRY {json}` at start, every interval and
 ///   after teardown.
 /// - `NATIVEBIT_BENCH_SCROLL`: queue one wheel event of that many points per display interval.
@@ -172,6 +172,7 @@ fn RunBench::emit(
   win : NativeWindow?,
   live_nodes : Int32,
   stats : (Int32, Int32, Int32),
+  occluded? : Bool,
 ) -> Unit {
   let domain = FixedArray::make(6, -1)
   let mut gpu_samples = 0UL
@@ -201,10 +202,15 @@ fn RunBench::emit(
     Some(c) => c.active_display_links()
     None => 0
   }
+  let visibility = match occluded {
+    Some(value) => "\"occluded\":\{value},"
+    None => ""
+  }
   let (views, layouts, encodes) = stats
   let t_ms = (now_ns - self.start_ns) / 1_000_000UL
   println(
     "NATIVEBIT_TELEMETRY {\"v\":1,\"phase\":\"\{phase}\",\"seq\":\{self.seq},\"t_ms\":\{t_ms}," +
+    visibility +
     "\"window_id\":\{window_id},\"display_hz\":\{display_hz},\"live_nodes\":\{live_nodes},\"views\":\{views}," +
     "\"layouts\":\{layouts},\"encodes\":\{encodes},\"submits\":\{self.submits}," +
     "\"accepted\":\{self.accepted},\"in_flight\":\{process[1]}," +
@@ -246,6 +252,7 @@ fn RunBench::emit_signal(
         scene.layout_count(),
         driver.staged_frames(),
       ),
+      occluded=driver.is_occluded(),
     )
   }
 }

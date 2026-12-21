@@ -233,6 +233,53 @@ class SoakVerdictTests(unittest.TestCase):
 
 
 class RecomputeTests(unittest.TestCase):
+    def test_last_exit_zero_cannot_hide_sustained_growth(self) -> None:
+        exits = [
+            {"phase": "exit", "in_flight": 0, "live_nswindows": 0,
+             "rss_bytes": 90 * MIB, "phys_footprint_bytes": (50 + i) * MIB}
+            for i in range(100)
+        ]
+        exits[-1]["phys_footprint_bytes"] = 0
+        verdict = mac_logviewer.windows_verdict(exits, 100, 0)
+        self.assertFalse(verdict["ok"])
+        self.assertEqual(verdict["missing_memory_samples"], {"phys_footprint_bytes": 1})
+        self.assertIn(f"phys_footprint_bytes grows {60 * MIB} -> {148 * MIB} across windows", verdict["issues"])
+        for record in exits[:-1]:
+            record["phys_footprint_bytes"] = 50 * MIB
+        self.assertTrue(mac_logviewer.windows_verdict(exits, 100, 0)["ok"])
+
+    def test_soak_zero_readings_do_not_move_the_baseline_or_mask_growth(self) -> None:
+        for rss, ok in (([90] * 30, True), (list(range(90, 120)), False)):
+            rss[5] = rss[-1] = 0
+            records = soak_records(rss_mib=rss)
+            samples = mac_logviewer.samples_from_records(records)
+            verdict = mac_logviewer.soak_verdict(samples, records, "idle", 30, INTERVAL_MS)
+            self.assertEqual(verdict["ok"], ok)
+            self.assertEqual(verdict["missing_memory_samples"], {"rss_mib": 2})
+
+    def test_missing_usage_field_does_not_discard_the_other_metric(self) -> None:
+        records = soak_records()
+        del records[-3]["usage"]["rss_bytes"]
+        samples = mac_logviewer.samples_from_records(records)
+        self.assertEqual(samples[-1]["phys_footprint_mib"], 50.0)
+        verdict = mac_logviewer.soak_verdict(samples, records, "idle", 30, INTERVAL_MS)
+        self.assertTrue(verdict["ok"])
+        self.assertEqual(verdict["missing_memory_samples"], {"rss_mib": 1})
+
+    def test_missing_memory_cannot_certify_a_window_series(self) -> None:
+        exits = [{"phase": "exit", "in_flight": 0, "live_nswindows": 0,
+                  "rss_bytes": None, "phys_footprint_bytes": 0} for _ in range(100)]
+        verdict = mac_logviewer.windows_verdict(exits, 100, None)
+        self.assertFalse(verdict["ok"])
+        self.assertEqual(verdict["missing_memory_samples"], {"rss_bytes": 90, "phys_footprint_bytes": 90})
+
+    def test_build_only_is_not_a_completed_soak(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "build.json"
+            path.write_text('{"modes": {}}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "no recorded modes"):
+                mac_logviewer.recompute(path, None, 30, 60, 100)
+
     def test_process_readings_keep_their_minute_when_the_app_seq_lags(self) -> None:
         records = soak_records(2, in_flight=[1, 0])
         for record in records:

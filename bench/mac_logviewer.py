@@ -194,8 +194,10 @@ def samples_from_records(
         sample: dict[str, Any] = {"minute": round(int(record.get("t_ms", 0)) / 60_000, 3)}
         usage, last = record.get("usage"), (prev or {}).get("usage")
         if usage is not None:
-            sample["rss_mib"] = round(usage["rss_bytes"] / 2**20, 2)
-            sample["phys_footprint_mib"] = round(usage["phys_footprint_bytes"] / 2**20, 2)
+            for metric in ("rss", "phys_footprint"):
+                value = usage.get(f"{metric}_bytes")
+                if isinstance(value, (int, float)):
+                    sample[f"{metric}_mib"] = round(value / 2**20, 2)
             if prev is not None and last is not None:
                 wall = max(1, int(record["host_ns"]) - int(prev["host_ns"]))
                 sample["cpu_pct"] = round(100.0 * (usage["cpu_ns"] - last["cpu_ns"]) / wall, 3)
@@ -261,6 +263,23 @@ def floor_rises(values: list[float]) -> bool:
     return len(values) >= 2 * k and min(values[-k:]) > min(values[:k])
 
 
+def memory_series(
+    records: list[dict[str, Any]], key: str, missing: dict[str, int], issues: list[str]
+) -> list[float]:
+    # proc_pid_rusage can return zero as the last window's process exits.
+    # Keep the raw reading but never use it as a baseline or a drop in usage.
+    values = []
+    for record in records:
+        value = record.get(key)
+        if isinstance(value, (int, float)) and math.isfinite(value) and value > 0:
+            values.append(float(value))
+    if len(values) < len(records):
+        missing[key] = len(records) - len(values)
+    if len(records) >= 3 and len(values) < 3:
+        issues.append(f"{key} has only {len(values)} valid readings for the growth check")
+    return values
+
+
 def soak_verdict(
     samples: list[dict[str, Any]],
     records: list[dict[str, Any]],
@@ -279,8 +298,9 @@ def soak_verdict(
     ]
     if stale:
         issues.append(f"{len(stale)} sample intervals without fresh on-time telemetry (seq {stale[:5]})")
+    missing: dict[str, int] = {}
     for key, tol in (("rss_mib", 8.0), ("phys_footprint_mib", 8.0)):
-        series = [float(s[key]) for s in warm if key in s]
+        series = memory_series(warm, key, missing, issues)
         if growth(series, tol):
             issues.append(f"{key} grows {series[0]} -> {series[-1]}")
     for key in FLAT_COUNTERS:
@@ -308,7 +328,10 @@ def soak_verdict(
         issues.append("missing stop record (run loop did not finish)")
     if "exit" not in phases:
         issues.append("missing exit record (window did not close cleanly)")
-    return {"warmup_samples": len(samples) - len(warm), "ok": not issues, "issues": issues}
+    verdict: dict[str, Any] = {"warmup_samples": len(samples) - len(warm), "ok": not issues, "issues": issues}
+    if missing:
+        verdict["missing_memory_samples"] = missing
+    return verdict
 
 
 def windows_verdict(records: list[dict[str, Any]], cycles: int, code: int | None) -> dict[str, Any]:
@@ -329,12 +352,16 @@ def windows_verdict(records: list[dict[str, Any]], cycles: int, code: int | None
         series = [float(r.get(key, 0)) for r in starts]
         if series and series[-1] > 2:
             issues.append(f"{key} = {int(series[-1])} at the start of the last window")
-    tail = exits[min(len(exits), 10) :]
+    tail = exits[10:]
+    missing: dict[str, int] = {}
     for key, tol in (("rss_bytes", 16 * 2**20), ("phys_footprint_bytes", 16 * 2**20)):
-        series = [float(r[key]) for r in tail if key in r]
+        series = memory_series(tail, key, missing, issues)
         if growth(series, tol):
             issues.append(f"{key} grows {int(series[0])} -> {int(series[-1])} across windows")
-    return {"ok": code in (0, None) and not issues, "issues": issues}
+    verdict: dict[str, Any] = {"ok": code in (0, None) and not issues, "issues": issues}
+    if missing:
+        verdict["missing_memory_samples"] = missing
+    return verdict
 
 
 def run_windows(binary: Path, project: Path, logs: Path, cycles: int, close_ms: int) -> dict[str, Any]:
@@ -377,6 +404,8 @@ def recompute(path: Path, mode: str | None, minutes: float, interval_s: float, w
         samples = samples_from_records(records)
         return {mode: {"samples": samples, "verdict": soak_verdict(samples, records, mode, expected, interval_ms)}}
     result = json.loads(path.read_text(encoding="utf-8"))
+    if not result.get("modes"):
+        raise ValueError("no recorded modes to recompute")
     config = result.get("config", {})
     interval_ms, expected = soak_timing(
         float(config.get("minutes", minutes)), float(config.get("interval_s", interval_s))

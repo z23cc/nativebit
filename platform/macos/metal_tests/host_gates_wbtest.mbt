@@ -1583,6 +1583,38 @@ test "Phase 2 P2.1 exit gates: NSTextInputClient mirror & KeyInterp wire round-t
 }
 
 ///|
+// Decoded quads are already in device pixels, including at 2x scale.
+fn overlay_pixel_count(
+  pixels : FixedArray[Byte],
+  quad : @engine.NbQuad,
+  color : @nb.Color,
+  exclude? : @engine.NbQuad,
+) -> Int32 raise {
+  let right = (quad.x + quad.w).to_int()
+  let bottom = (quad.y + quad.h).to_int()
+  assert_true(quad.x >= 0.0 && quad.y >= 0.0 && right <= 640 && bottom <= 160)
+  let mut count = 0
+  for y in quad.y.to_int()..<bottom {
+    for x in quad.x.to_int()..<right {
+      if exclude is Some(other) &&
+        x >= other.x.to_int() &&
+        x < (other.x + other.w).to_int() &&
+        y >= other.y.to_int() &&
+        y < (other.y + other.h).to_int() {
+        continue
+      }
+      let offset = (y * 640 + x) * 4
+      if (pixels[offset].to_int() - color.r()).abs() <= 3 &&
+        (pixels[offset + 1].to_int() - color.g()).abs() <= 3 &&
+        (pixels[offset + 2].to_int() - color.b()).abs() <= 3 {
+        count = count + 1
+      }
+    }
+  }
+  count
+}
+
+///|
 test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underlines, and caret pixel readback" {
   let app = @macos_host.AppContext::new()
   let shaper = @macos_host.MacosTextShaper::new(app)
@@ -1599,19 +1631,6 @@ test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underline
     underline_selected: und_c,
     caret_w_pt: 2.0,
   }
-  let edit_state : @engine.TextEditState = {
-    text: "Hello 中文世界",
-    anchor: 0,
-    focus: 5,
-    goal_x_pt: -1.0,
-    affinity: Downstream,
-    marked_start: 6,
-    marked_len: 4,
-    marked_clauses: [
-      { start: 0U, len: 2U, style: @engine.clause_style_unselected, },
-      { start: 2U, len: 2U, style: @engine.clause_style_selected, },
-    ],
-  }
   let host = @host.RecordingHostOutbound::new()
   let rt = MetalFixture::new(320.0, 80.0, 2.0, target~, outbound=host)
   let layout = @engine.LayoutStyle::default()
@@ -1623,12 +1642,10 @@ test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underline
   rt.root.bind_paint(() => Some(solid(@nb.Color::rgb(10, 12, 18))))
   let buffer = @signal.TextBuffer::new(rt.root.scope(), initial="Hello ")
   assert_true(
-    buffer.set_marked(
-      "中文世界",
-      sel_start=0,
-      sel_len=2,
-      clauses=edit_state.marked_clauses,
-    ),
+    buffer.set_marked("中文世界", sel_start=0, sel_len=2, clauses=[
+      { start: 0U, len: 2U, style: @engine.clause_style_unselected, },
+      { start: 2U, len: 2U, style: @engine.clause_style_selected, },
+    ]),
   )
   let field = rt.driver
     .mount_text_field(
@@ -1654,18 +1671,53 @@ test "Phase 2 P2.2 Metal offscreen gate: TextOverlay selection, marked underline
   )
   assert_eq(rt.driver.ime_session(), 2U)
   assert_true(host.geometry_sync_count >= 1)
+  let edit_state = buffer.state()
+  assert_eq(edit_state.text, "Hello 中文世界")
   assert_eq(buffer.display(), edit_state.text)
+  assert_eq((edit_state.anchor, edit_state.focus), (6, 8))
+  assert_eq((edit_state.marked_start, edit_state.marked_len), (6, 4))
+  let pixels = target.read_all_rgba()
+  assert_eq(pixels.length(), 640 * 160 * 4)
   let defaults = @engine.TextOverlayStyle::default()
   let quads = @engine.decode_packet(rt.driver.staged_packet().unwrap()).quads
-  assert_true(quads.any(q => q.fill == defaults.selection_bg))
+  guard quads.filter(q => q.fill == defaults.selection_bg) is [selection] else {
+    fail("expected a selection quad")
+  }
+  guard quads.filter(q => q.fill == defaults.underline_unselected && q.w > q.h)
+    is [unselected] else {
+    fail("expected an unselected clause underline")
+  }
+  guard quads.filter(q => q.fill == defaults.underline_selected && q.w > q.h)
+    is [selected] else {
+    fail("expected a selected clause underline")
+  }
+  guard quads.filter(q => q.fill == defaults.caret_color && q.h > q.w)
+    is [caret] else {
+    fail("expected a caret quad")
+  }
+
+  // Linear-light blends in sRGB: selection over the field, then the
+  // translucent first underline over the selection.
   assert_true(
-    quads.any(q => q.fill == defaults.underline_unselected && q.w > q.h),
+    overlay_pixel_count(pixels, selection, @nb.Color::rgb(37, 80, 153)) > 200,
   )
-  // The default selected underline and caret share a color.
   assert_true(
-    quads.any(q => q.fill == defaults.underline_selected && q.w > q.h),
+    overlay_pixel_count(pixels, unselected, @nb.Color::rgb(139, 155, 180)) > 80,
   )
-  assert_true(quads.any(q => q.fill == defaults.caret_color && q.h > q.w))
+  // The second underline and caret share cyan. Ignore their intersection in both counts.
+  assert_true(
+    overlay_pixel_count(
+      pixels,
+      selected,
+      defaults.underline_selected,
+      exclude=caret,
+    ) >
+    80,
+  )
+  assert_true(
+    overlay_pixel_count(pixels, caret, defaults.caret_color, exclude=selected) >
+    60,
+  )
 
   // Signal uses the default overlay palette. Re-encode the same focused field
   // with distinct colors so Metal readback can isolate every layer.

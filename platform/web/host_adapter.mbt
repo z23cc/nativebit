@@ -119,3 +119,22 @@ pub fn[State, Msg] WebAxBridge::publish_accepted(
   self.node_count = snap.nodes.length()
   self.packet_bytes = pkt.bytes.length()
 }
+
+///|
+/// Keep the Elm driver's existing import path for callers of the shared ports.
+pub using @web_core {
+  type WebHostOutbound,
+  type WebIconPort,
+  type WebSurfacePort,
+  type WebTextShaper,
+  dpr_or_one,
+  frame_time,
+  host_clipboard_write,
+  key_selector,
+  pack_bytes_u16,
+  pack_bytes_view_u16,
+  protocol_version,
+  submit_code,
+  submit_frame,
+  web_host_caps,
+}

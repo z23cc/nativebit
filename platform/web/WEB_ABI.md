@@ -9,7 +9,7 @@ The [Signal driver](../web_signal/signal_driver.mbt) uses [web_core](../web_core
 | Counter | v5 | — | Shared host |
 | Gallery | v5 | — | Shared host |
 | Logviewer | v5 | `nb_wb_finish_copy` | Command bindings |
-| Explorer | v5 | `nb_wb_finish_copy` | Command bindings, `host.monotonic_ms` and [template exports](#5-explorer-template) |
+| Explorer | v5 | `nb_wb_finish_copy` | Command bindings and [template exports](#5-explorer-template) |
 
 The Web packages and `examples/web_workbench` compile with `supported_targets = "wasm-gc"` and `link: { "wasm-gc": { "use-js-builtin-string": true } }`.
 JS compiles the module with:
@@ -58,7 +58,7 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 
 ### 2.3 Frame Submit & Outbound Host Ports
 
-- `host.monotonic_ms() -> Double` is an optional import used by the Explorer entry to budget work within a frame. The host reads `performance.now()` on every call. Other entries do not require this import. Ship the JavaScript host with its matching Wasm.
+- `host.monotonic_ms() -> Double` timestamps scroll events in Signal entries and lets Explorer budget work within a frame. The host reads `performance.now()` on every call. Ship the JavaScript host with its matching Wasm.
 - `host.submit_frame_ext(nbfp_u16: String, nbfp_len: Int32, nbex_u16: String, nbex_len: Int32) -> Int32`
   Returns `NB_SUBMIT_*` (`0=Accepted`, `1=Retry`, `2=NeedFull`, `3=NeedReshape`, `4=UnsupportedFeature`, `5=NeedIconRefresh`).
   JS renders NBFP v1 + NBEX v1 on Canvas2D (if `Retry` is returned, JS MUST NOT commit candidate geometry/ARIA/IME bounds).
@@ -88,7 +88,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 - `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[NBFP, NBEX, event ring, dispatch ledger, NBAX, wire ABI]`; others `0`).
   Legacy entries forward `@web_core.protocol_version(idx)` (all `1`). An entry built with `WebDriver::new(nbax_v2=true)`, `nbax_v3=true` or `nbax_v4=true` forwards `driver.protocol_version(idx)`, which reports `2`, `3` or `4` at index `4` only (the highest opt-in wins). The same flag selects the NBAX packet version. A Signal entry reports `5` there, and only a Signal entry may. JS rejects any other value before `nb_wb_init`. For a Signal entry it adds `NB_SHELLCAP_NBAX_V5` (`1 << 14`) to the caps, pastes into a focused secret field and treats digit chords and AltGraph text as the Wasm keymap expects.
 - `nb_wb_init(vw_pt: Float, vh_pt: Float, dpr: Float, primary_mod: Int32, shell_caps: Int32, ...) -> Int32`
-  Creates the entry's `Runtime` (`set_host_caps(NB_CAP_ALL)`, `set_shell_caps(shell_caps)`, `set_primary_mod(primary_mod)`), disposes any previous session, renders the first frame synchronously via `host.submit_frame_ext`, and returns `NB_SUBMIT_*` (`-1` if reentered). JS sets `NB_SHELLCAP_NBAX_V2` (`1 << 11`) in `shell_caps` only when index `4` reported `2`, `3` or `4`, `NB_SHELLCAP_NBAX_V3` (`1 << 12`) only when it reported `3` or `4`, and `NB_SHELLCAP_NBAX_V4` (`1 << 13`) only when it reported `4`. A v2, v3 or v4 driver returns `4` (`UnsupportedFeature`) without creating a `Runtime` when a bit it needs is missing. Roles `11..14` require v2, roles `15..20` require v3, and roles `21..23` require v4. If the first accepted view exceeds the negotiated version, the driver withholds the packet and returns `4`. Stats `15`–`17` identify the missing version. The workbench appends `demo_surface_id: Int32, demo_surface_gen: Int32` and builds `WorkbenchState`.
+  Creates the entry's `Runtime` (`set_host_caps(NB_CAP_ALL)`, `set_shell_caps(shell_caps)`, `set_primary_mod(primary_mod)`), disposes any previous session, renders the first frame synchronously via `host.submit_frame_ext`, and returns `NB_SUBMIT_*` (`-1` if reentered). JS sets the NBAX capability bits cumulatively through the version reported at index `4`. Version 5 sets all four bits for v2 through v5 (bits 11 through 14). A v2, v3 or v4 driver returns `4` (`UnsupportedFeature`) without creating a `Runtime` when a bit it needs is missing. Roles `11..14` require v2, roles `15..20` require v3, and roles `21..23` require v4. If the first accepted view exceeds the negotiated version, the driver withholds the packet and returns `4`. Stats `15`–`17` identify the missing version. The workbench appends `demo_surface_id: Int32, demo_surface_gen: Int32` and builds `WorkbenchState`.
 - `nb_wb_dispose() -> Int32`
   Releases the session's shapes and icons through the host and drops queued input. Repeated calls return `0`. A call made during a step returns `-1`.
 - `nb_wb_sync_input(now_ms: Double) -> Int32` (optional)

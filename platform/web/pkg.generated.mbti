@@ -3,10 +3,31 @@ package "z23cc/nativebit/platform/web"
 
 import {
   "z23cc/nativebit/element",
+  "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
+  "z23cc/nativebit/platform/web_core",
 }
 
 // Values
+pub fn dpr_or_one(Float) -> Float
+
+pub fn frame_time(Double) -> UInt64
+
+pub fn host_clipboard_write(String) -> Unit
+
+pub fn key_selector(UInt32, UInt32) -> UInt32
+
+pub fn pack_bytes_u16(FixedArray[Byte]) -> String
+
+pub fn pack_bytes_view_u16(BytesView) -> String
+
+pub fn protocol_version(Int32) -> Int32
+
+pub fn submit_code(@engine.SubmitResult?) -> Int32
+
+pub fn submit_frame(FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
+
+pub let web_host_caps : UInt32
 
 // Errors
 
@@ -55,5 +76,12 @@ pub fn[State, Msg] WebDriver::surface_dirty(Self[State, Msg]) -> Unit
 pub fn[State, Msg] WebDriver::sync_input(Self[State, Msg], Double) -> Int32
 
 // Type aliases
+pub using @web_core {type WebHostOutbound}
+
+pub using @web_core {type WebIconPort}
+
+pub using @web_core {type WebSurfacePort}
+
+pub using @web_core {type WebTextShaper}
 
 // Traits

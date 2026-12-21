@@ -92,7 +92,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   };
   const fonts = canvas.ownerDocument.fonts;
   const shaper = createShaper(), renderer = createRenderer(canvas, shaper);
-  const input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
+  let input;
 
   function size() {
     const rect = canvas.getBoundingClientRect();
@@ -157,7 +157,8 @@ export async function startApp(canvas, mirror, wasmURL, {
     try {
       wasm?.nb_wb_dispose?.();
     } finally {
-      input.dispose();
+      renderer.dispose();
+      input?.dispose();
       mirrorHost?.dispose();
       if (debugGlobal && Object.getOwnPropertyDescriptor(view, debugGlobal)?.value === handle) {
         delete view[debugGlobal];
@@ -193,6 +194,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   };
 
   try {
+    input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
     mirrorHost = createMirror(mirror, input.push);
     hooks = setup?.({
       canvas, renderer, shaper, input, wake,

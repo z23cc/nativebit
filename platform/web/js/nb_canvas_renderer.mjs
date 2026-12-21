@@ -290,9 +290,6 @@ function overlaps(box, rect) {
 }
 
 const canvasOwners = new WeakMap();
-function invalidateCanvas(event) {
-  canvasOwners.delete(event.target);
-}
 
 // Only an explicitly armed inspector retains the complete decoded frame.
 const inspections = new WeakMap();
@@ -308,8 +305,6 @@ export function createRenderer(canvas, shaper) {
   const output = canvas.getContext("2d");
   const owner = {};
   let previousPaint = null;
-  canvas.addEventListener?.("contextlost", invalidateCanvas);
-  canvas.addEventListener?.("contextrestored", invalidateCanvas);
   const staging = makeCanvas(1, 1);
   const ctx = staging.getContext("2d");
   const maskAtlas = createAtlas(2);
@@ -683,7 +678,20 @@ export function createRenderer(canvas, shaper) {
     return accepted;
   }
 
+  // Each renderer owns its listeners, even when a replacement uses the same canvas.
+  function invalidateCanvas() {
+    if (canvasOwners.get(canvas) === owner) canvasOwners.delete(canvas);
+    previousPaint = null;
+  }
+  canvas.addEventListener?.("contextlost", invalidateCanvas);
+  canvas.addEventListener?.("contextrestored", invalidateCanvas);
+
   return {
+    dispose() {
+      canvas.removeEventListener?.("contextlost", invalidateCanvas);
+      canvas.removeEventListener?.("contextrestored", invalidateCanvas);
+      invalidateCanvas();
+    },
     imports: {
       register_r8_icon,
       release_icon,

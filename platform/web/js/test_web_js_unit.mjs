@@ -1014,6 +1014,8 @@ function assertInputRestored(canvas, view) {
   assert.equal(canvas.style.touchAction, "pan-y");
   assert.equal(canvas.style.cursor, "crosshair");
   assert.equal(canvas.listenerCount("paste"), 0);
+  assert.equal(canvas.listenerCount("contextlost"), 0);
+  assert.equal(canvas.listenerCount("contextrestored"), 0);
   assert.equal(view.listenerCount("resize"), 0);
   assert.equal(view.listenerCount("scroll"), 0);
 }
@@ -1459,6 +1461,8 @@ async function testWebHostDisposeAndRestart() {
       fonts, faces, finishFonts, setFontFamilyCalls } = fixture;
     const old = await start();
     assert.equal(view.__testHost, old);
+    assert.equal(canvas.listenerCount("contextlost"), 1);
+    assert.equal(canvas.listenerCount("contextrestored"), 1);
     assert.equal(old.pendingFrame, true);
     assert(canvas.editContext instanceof TestEditContext);
     assert.deepEqual([canvas.tabIndex, canvas.style.touchAction, canvas.style.cursor], [0, "none", "text"]);
@@ -1504,6 +1508,7 @@ async function testWebHostDisposeAndRestart() {
     const foreign = {};
     Object.defineProperty(view, "__testHost", { value: foreign });
     current.dispose();
+    assertInputRestored(canvas, view);
     assert.equal(view.__testHost, foreign, "dispose preserves a global owned by someone else");
   });
 }

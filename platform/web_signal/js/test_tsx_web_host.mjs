@@ -474,6 +474,19 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
       const { default: app } = await import("/bundle.mjs");
       const templatesJson = await (await fetch("/templates.json")).text();
       const canvas = document.querySelector("canvas"), mirror = document.querySelector("#mirror");
+      const contextListeners = new Map([["contextlost", new Set()], ["contextrestored", new Set()]]);
+      for (const [method, update] of [["addEventListener", "add"], ["removeEventListener", "delete"]]) {
+        const original = canvas[method].bind(canvas);
+        canvas[method] = (type, handler, options) => {
+          original(type, handler, options);
+          contextListeners.get(type)?.[update](handler);
+        };
+      }
+      function checkContextListeners(expected) {
+        for (const [type, handlers] of contextListeners) {
+          if (handlers.size !== expected) throw new Error(type + " listeners: " + handlers.size);
+        }
+      }
       const dispatch = app.dispatch, load = app.load;
       let action, form;
       app.load = (host, meta) => load({
@@ -660,6 +673,7 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         await runFrame();
         if (demands.length !== resumed + 1) throw new Error("the next frame did not run");
 
+        checkContextListeners(1);
         const beforeDisposal = order.length;
         nextBefore = () => session.dispose();
         await runFrame();
@@ -667,6 +681,7 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
           throw new Error("disposing from beforeStep must skip step and afterStep");
         }
 
+        checkContextListeners(0);
         const { default: freshApp } = await import("/bundle.mjs#after-dispose");
         let afterCalls = 0;
         const afterDisposal = await startTsxApp(canvas, mirror, "/smoke.wasm", {
@@ -677,11 +692,13 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
           },
         });
         try {
+          checkContextListeners(1);
           afterDisposal.wake();
           await frame();
           if (afterCalls !== 2 || afterDisposal.stat(6) !== 0) {
             throw new Error("disposing from afterStep must close the app");
           }
+          checkContextListeners(0);
         } finally { afterDisposal.dispose(); }
         result.hookErrors = errors.map(error => [error.message, error.code ?? null]);
         return result;

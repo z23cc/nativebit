@@ -115,6 +115,7 @@ export async function checkRender(scale) {
 
   const damageCanvas = document.createElement("canvas");
   const damageInspection = inspectFrames(damageCanvas);
+  const previous = createRenderer(damageCanvas, createShaper());
   const damageRenderer = createRenderer(damageCanvas, createShaper());
   const counts = { full: 0, partial: 0, unchanged: 0 };
   let paintedPixels = 0, totalPixels = 0, frameId = 0;
@@ -171,6 +172,13 @@ export async function checkRender(scale) {
     damageCanvas.width === 96 * scale && damageCanvas.height === 72 * scale &&
     samePixels(read(damageCanvas), beforePixels), "rejected frame changed accepted state");
   compareFrame("identical frame after rejection", "unchanged", wideClip, scene(18));
+
+  previous.dispose();
+  compareFrame("dispose previous renderer", "unchanged", wideClip, scene(18));
+  for (const type of ["contextlost", "contextrestored"]) {
+    damageCanvas.dispatchEvent(new Event(type));
+    compareFrame(type, "full", wideClip, scene(18));
+  }
 
   compareFrame("rectangular clip change", "partial", narrowClip, scene(18));
   compareFrame("rounded clip change", "partial", narrowClip, scene(18), {},

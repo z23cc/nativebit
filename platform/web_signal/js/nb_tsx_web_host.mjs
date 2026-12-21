@@ -315,6 +315,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
     }
   }
   function release() {
+    renderer.dispose();
     input?.dispose();
     ax?.dispose();
   }

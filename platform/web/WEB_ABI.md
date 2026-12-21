@@ -1,21 +1,25 @@
 # NativeBit Web Production Host ABI (`platform/web/WEB_ABI.md`)
 
-This document covers the Wasm-GC ↔ JS contract for `platform/web`, `examples/web_workbench` and generated `web/` entries. See the [platform specification](../../docs/phase4-spec.md), [bridge measurements](../../docs/probes/p40c-web-probe-report.md) and [deployment instructions](../../docs/package-app.md#deployment-contents).
+This document covers the Wasm-GC ↔ JS contract for `platform/web_signal`, `examples/web_workbench` and generated `web/` entries. See the [platform specification](../../docs/phase4-spec.md), [bridge measurements](../../docs/probes/p40c-web-probe-report.md) and [deployment instructions](../../docs/package-app.md#deployment-contents).
+
+The [Signal driver](../web_signal/signal_driver.mbt) uses [web_core](../web_core/) for browser ports, packing and input translation. It has no dependency on the Elm driver. The JS host remains in [platform/web/js](js/).
 
 | Generated entry | NBAX | Copy command completion | Additional entry requirements |
 |---|---:|---|---|
-| Counter | v1 | — | Shared host |
-| Gallery | v4 | — | v4 shell capabilities |
-| Logviewer | v1 | `nb_wb_finish_copy` | Command bindings |
-| Explorer | v4 | `nb_wb_finish_copy` | Command bindings, `host.monotonic_ms` and [template exports](#5-explorer-template) |
+| Counter | v5 | — | Shared host |
+| Gallery | v5 | — | Shared host |
+| Logviewer | v5 | `nb_wb_finish_copy` | Command bindings |
+| Explorer | v5 | `nb_wb_finish_copy` | Command bindings, `host.monotonic_ms` and [template exports](#5-explorer-template) |
 
-Both `platform/web` and `examples/web_workbench` compile with `supported_targets = "wasm-gc"` and `link: { "wasm-gc": { "use-js-builtin-string": true } }`.
+The Web packages and `examples/web_workbench` compile with `supported_targets = "wasm-gc"` and `link: { "wasm-gc": { "use-js-builtin-string": true } }`.
 JS compiles the module with:
 ```js
 WebAssembly.compile(bytes, { builtins: ["js-string"], importedStringConstants: "_" })
 ```
 
-An application with asynchronous JS callbacks can use the MoonBit method [`WebDriver::post_message(msg)`](driver.mbt). It returns false without a session. On success, wake the host. The next step applies posted messages in order after processing input for the displayed frame, before rendering. Replacing or disposing the session discards its queue. For example, a click on **Copy line** queued before import completion still copies from the displayed document.
+Use [`SignalWebEntry::post`](../web_signal/post.mbt) for asynchronous JS callbacks. Wake the host when it returns `1`. The callback runs in input order and only for the session that accepted it.
+
+An Elm application can use [`WebDriver::post_message(msg)`](driver.mbt). It returns false without a session. On success, wake the host. The next step applies posted messages in order after processing input for the displayed frame, before rendering. Replacing or disposing the session discards its queue. For example, a click on **Copy line** queued before import completion still copies from the displayed document.
 
 ## 1. Bulk Binary Packing over JS String Builtins (UTF-16 Code Units)
 
@@ -82,7 +86,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 `dispose()` is idempotent. It cancels the pending rAF, the ResizeObserver, the DPR media query and the font listener, calls `nb_wb_dispose`, disposes input and the ARIA mirror, and removes `debugGlobal`. After disposal, late input such as an asynchronous paste is dropped. A failed start disposes before it rejects.
 
 - `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[NBFP, NBEX, event ring, dispatch ledger, NBAX, wire ABI]`; others `0`).
-  Legacy entries forward `@web.protocol_version(idx)` (all `1`). An entry built with `WebDriver::new(nbax_v2=true)`, `nbax_v3=true` or `nbax_v4=true` forwards `driver.protocol_version(idx)`, which reports `2`, `3` or `4` at index `4` only (the highest opt-in wins). The same flag selects the NBAX packet version. A Signal entry reports `5` there, and only a Signal entry may. JS rejects any other value before `nb_wb_init`. For a Signal entry it adds `NB_SHELLCAP_NBAX_V5` (`1 << 14`) to the caps, pastes into a focused secret field and treats digit chords and AltGraph text as the Wasm keymap expects.
+  Legacy entries forward `@web_core.protocol_version(idx)` (all `1`). An entry built with `WebDriver::new(nbax_v2=true)`, `nbax_v3=true` or `nbax_v4=true` forwards `driver.protocol_version(idx)`, which reports `2`, `3` or `4` at index `4` only (the highest opt-in wins). The same flag selects the NBAX packet version. A Signal entry reports `5` there, and only a Signal entry may. JS rejects any other value before `nb_wb_init`. For a Signal entry it adds `NB_SHELLCAP_NBAX_V5` (`1 << 14`) to the caps, pastes into a focused secret field and treats digit chords and AltGraph text as the Wasm keymap expects.
 - `nb_wb_init(vw_pt: Float, vh_pt: Float, dpr: Float, primary_mod: Int32, shell_caps: Int32, ...) -> Int32`
   Creates the entry's `Runtime` (`set_host_caps(NB_CAP_ALL)`, `set_shell_caps(shell_caps)`, `set_primary_mod(primary_mod)`), disposes any previous session, renders the first frame synchronously via `host.submit_frame_ext`, and returns `NB_SUBMIT_*` (`-1` if reentered). JS sets `NB_SHELLCAP_NBAX_V2` (`1 << 11`) in `shell_caps` only when index `4` reported `2`, `3` or `4`, `NB_SHELLCAP_NBAX_V3` (`1 << 12`) only when it reported `3` or `4`, and `NB_SHELLCAP_NBAX_V4` (`1 << 13`) only when it reported `4`. A v2, v3 or v4 driver returns `4` (`UnsupportedFeature`) without creating a `Runtime` when a bit it needs is missing. Roles `11..14` require v2, roles `15..20` require v3, and roles `21..23` require v4. If the first accepted view exceeds the negotiated version, the driver withholds the packet and returns `4`. Stats `15`–`17` identify the missing version. The workbench appends `demo_surface_id: Int32, demo_surface_gen: Int32` and builds `WorkbenchState`.
 - `nb_wb_dispose() -> Int32`

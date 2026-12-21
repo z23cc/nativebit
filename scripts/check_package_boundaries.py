@@ -89,7 +89,6 @@ def extract_imports(
                         c = cleaned[j]
                         if c == '"':
                             j += 1
-                            start = j
                             buf = []
                             while j < n:
                                 if cleaned[j] == "\\" and j + 1 < n:
@@ -182,6 +181,11 @@ if not signal_host_imports or (signal_host_imports - signal_host_allowed):
 # directly or transitively, may be `element`.
 MODULE = "z23cc/nativebit"
 ELEMENT = f"{MODULE}/element"
+web_core_imports = extract_imports("platform/web_core/moon.pkg")
+web_core_allowed = {MODULE, f"{MODULE}/engine", f"{MODULE}/host"}
+if web_core_imports - web_core_allowed:
+    sys.exit(f"platform/web_core/moon.pkg has unexpected imports: {sorted(web_core_imports - web_core_allowed)}")
+
 SIGNAL_ROOTS = (
     "signal_work",
     "signal_host",
@@ -189,6 +193,9 @@ SIGNAL_ROOTS = (
     "signal_persist",
     "signal_inspector",
     "signal_replay",
+    "platform/web_core",
+    "platform/web_signal",
+    "examples/web_workbench",
     "platform/windows/core",
     "platform/windows/signal",
     "examples/signal_min",
@@ -218,8 +225,8 @@ for root in SIGNAL_ROOTS:
         for imp in sorted(extract_imports(f"{rel}/moon.pkg", production=True)):
             if imp == ELEMENT:
                 chain = [rel]
-                while parents[chain[-1]] is not None:
-                    chain.append(parents[chain[-1]])
+                while (parent := parents[chain[-1]]) is not None:
+                    chain.append(parent)
                 sys.exit(f"Signal root {root} reaches element: {' <- '.join(['element', *chain])}")
             if imp == MODULE or not imp.startswith(f"{MODULE}/"):
                 continue
@@ -228,12 +235,9 @@ for root in SIGNAL_ROOTS:
                 parents[dep] = rel
                 queue.append(dep)
 
-# The macOS and Web workbenches run on Signal; they reach `element` only through `platform/macos`
-# and `platform/web`, which still carry the Elm hosts next to the shared bindings, so no package
-# of their own may import it.
-for pkg in ("examples/workbench", "examples/web_workbench", "platform/web_signal"):
-    if ELEMENT in extract_imports(f"{pkg}/moon.pkg"):
-        sys.exit(f"{pkg}/moon.pkg imports element")
+# macOS still shares a package with its Elm host.
+if ELEMENT in extract_imports("examples/workbench/moon.pkg"):
+    sys.exit("examples/workbench/moon.pkg imports element")
 
 dock_imports = extract_imports("dock/signal/moon.pkg")
 dock_allowed = {MODULE, f"{MODULE}/engine", f"{MODULE}/signal", f"{MODULE}/widgets", f"{MODULE}/dock/layout"}

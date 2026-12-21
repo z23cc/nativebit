@@ -2,7 +2,7 @@
 fn host_monotonic_ms() -> Double = "host" "monotonic_ms"
 
 ///|
-/// A pure-Signal app behind the `nb_wb_*` entry ABI the Elm `@web.WebDriver`
+/// A pure-Signal app behind the `nb_wb_*` entry ABI the Elm `WebDriver`
 /// serves (`platform/web/WEB_ABI.md` §3): every method takes the arguments
 /// `nb_web_host.mjs` passes to the matching export, so one page host drives
 /// both. An entry built on it also exports `nb_wb_input_settled`, which is how

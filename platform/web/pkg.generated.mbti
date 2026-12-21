@@ -2,32 +2,11 @@
 package "z23cc/nativebit/platform/web"
 
 import {
-  "z23cc/nativebit",
   "z23cc/nativebit/element",
-  "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
 }
 
 // Values
-pub fn dpr_or_one(Float) -> Float
-
-pub fn frame_time(Double) -> UInt64
-
-pub fn host_clipboard_write(String) -> Unit
-
-pub fn key_selector(UInt32, UInt32) -> UInt32
-
-pub fn pack_bytes_u16(FixedArray[Byte]) -> String
-
-pub fn pack_bytes_view_u16(BytesView) -> String
-
-pub fn protocol_version(Int32) -> Int32
-
-pub fn submit_code(@engine.SubmitResult?) -> Int32
-
-pub fn submit_frame(FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
-
-pub let web_host_caps : UInt32
 
 // Errors
 
@@ -74,39 +53,6 @@ pub fn[State, Msg] WebDriver::stat(Self[State, Msg], Int32) -> Int32
 pub fn[State, Msg] WebDriver::step(Self[State, Msg], Double, Float, Float, Float) -> Int32
 pub fn[State, Msg] WebDriver::surface_dirty(Self[State, Msg]) -> Unit
 pub fn[State, Msg] WebDriver::sync_input(Self[State, Msg], Double) -> Int32
-
-pub struct WebHostOutbound {
-  // private fields
-}
-pub fn WebHostOutbound::discard_ime_count(Self) -> Int32
-pub fn WebHostOutbound::has_marked(Self) -> Bool
-pub fn WebHostOutbound::new() -> Self
-pub impl @host.HostOutboundPort for WebHostOutbound
-
-pub struct WebIconPort {
-  // private fields
-}
-pub fn WebIconPort::new() -> Self
-pub fn WebIconPort::refresh(Self) -> Unit
-pub fn WebIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
-pub impl @engine.IconPort for WebIconPort
-
-pub struct WebSurfacePort {
-}
-pub fn WebSurfacePort::new() -> Self
-pub impl @engine.SurfacePort for WebSurfacePort
-
-pub struct WebTextShaper {
-  // private fields
-}
-pub fn WebTextShaper::apply_pending_font_bump(Self, Bool) -> Bool
-pub fn WebTextShaper::current_font_epoch(Self) -> UInt32
-pub fn WebTextShaper::font_ready(Self) -> Unit
-pub fn WebTextShaper::needs_font_bump(Self, Bool) -> Bool
-pub fn WebTextShaper::new() -> Self
-pub fn WebTextShaper::request_reshape(Self) -> Unit
-pub fn WebTextShaper::retire_old_shapes(Self) -> Unit
-pub impl @engine.TextLayoutPort for WebTextShaper
 
 // Type aliases
 

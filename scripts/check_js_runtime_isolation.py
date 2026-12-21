@@ -44,6 +44,7 @@ ROOTS = (
     "runtime_abi",
     "platform/macos",
     "platform/web",
+    "platform/web_core",
     "platform/web_signal",
     "signal_host",
     "signal_replay",

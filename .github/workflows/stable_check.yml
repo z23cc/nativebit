@@ -339,12 +339,12 @@ jobs:
       - name: moon update
         run: moon update
 
-      - name: moon check (headless, platform/web, platform/web_signal & examples/web_workbench, wasm-gc)
+      - name: moon check (headless, platform/web, platform/web_core, platform/web_signal & examples/web_workbench, wasm-gc)
         run: |
-          moon check --deny-warn --target wasm-gc headless platform/web platform/web_signal examples/web_workbench
+          moon check --deny-warn --target wasm-gc headless platform/web platform/web_core platform/web_signal examples/web_workbench
           # Native is the canonical backend. Compare Wasm-GC's generated interfaces explicitly.
-          moon info --target wasm-gc headless platform/web platform/web_signal examples/web_workbench
-          for pkg in headless platform/web platform/web_signal examples/web_workbench; do
+          moon info --target wasm-gc headless platform/web platform/web_core platform/web_signal examples/web_workbench
+          for pkg in headless platform/web platform/web_core platform/web_signal examples/web_workbench; do
             diff -u "$pkg/pkg.generated.mbti" "_build/wasm-gc/debug/check/$pkg/${pkg##*/}.mbti"
           done
 

@@ -1,5 +1,5 @@
 import {
-  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/platform/web_core",
   "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
 }

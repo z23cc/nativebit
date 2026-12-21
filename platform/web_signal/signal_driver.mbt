@@ -1,15 +1,7 @@
 ///|
-/// The fine-grained Web driver: a `@signal.SceneDriver` and a
-/// `@runtime_abi.RuntimeHost` behind the same browser host the Elm `WebDriver`
-/// uses — `WebTextShaper`, `submit_frame` and `WebHostOutbound`.
-///
-/// Strictly additive and parallel to `WebDriver`: no existing entry, export or
-/// `nb_wb_*` path reaches it. It lives in its own package so that apps built
-/// on `platform/web` link no byte of `signal` or `runtime_abi`. Input arrives
-/// with the same integer codes as the
-/// `WebDriver::push_*` family; the step order is fixed: dispatch the discrete
-/// actions of the last accepted frame, let the bundle drain, then flush and
-/// submit one frame.
+/// Web input drives a Signal scene through RuntimeHost. The browser ports
+/// live in platform/web_core. Dispatch actions from the accepted frame,
+/// drain the bundle, then flush and submit one frame.
 pub struct SignalWebDriver {
   priv bundle : WebJsBundlePort
   priv ax_encoder : ((@signal.SceneDriver) -> @host.AxEncodedPacket?)?

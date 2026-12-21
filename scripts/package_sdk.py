@@ -173,6 +173,10 @@ REQUIRED = {
     *(f"platform/windows/signal/{name}" for name in ("moon.pkg", "signal_host.mbt", "signal_windows.mbt")),
     *(f"signal_host/{name}" for name in ("moon.pkg", "signal_host.mbt")),
     "platform/web/driver.mbt",
+    *(f"platform/web_core/{name}" for name in (
+        "moon.pkg", "bridge.mbt", "host_adapter.mbt", "icon_surface_port.mbt",
+        "input.mbt", "text_port.mbt",
+    )),
     *WEB_HOST_FILES,
     "templates/counter/app/moon.pkg.in",
     *(f"templates/counter/{leaf}/moon.pkg.in" for leaf in ("macos", "windows", "web")),

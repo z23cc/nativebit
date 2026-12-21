@@ -946,7 +946,7 @@ pub fn AppContext::poll_dispatch(
   self : AppContext,
   wait_ms~ : Int32 = 0,
   on_live_resize? : () -> Unit,
-) -> @element.DispatchBatch raise HostError {
+) -> @host.DispatchBatch raise HostError {
   if self.handle == 0L {
     return { items: [], max_barrier_serial: 0UL, }
   }
@@ -998,7 +998,7 @@ pub fn AppContext::poll_dispatch(
 
   // Entries are peeked non-destructively and consumed one-by-one only AFTER exact-size payload
   // retrieval succeeds; any failure retains unconsumed entries & barriers for lossless recovery.
-  let items : Array[@element.DispatchItem] = []
+  let items : Array[@host.DispatchItem] = []
   let mut max_barrier : UInt64 = 0UL
   let meta4 : FixedArray[UInt32] = FixedArray::make(4, 0U)
   let u64_out : FixedArray[UInt64] = FixedArray::make(1, 0UL)
@@ -1212,7 +1212,7 @@ pub fn AppContext::poll_dispatch(
               )
             }
           }
-          let res : @element.DialogResult = if rd == 1 {
+          let res : @host.DialogResult = if rd == 1 {
             nb_host_dialog_release(self.handle, req_id)
             if d_status[0] == 0U {
               Cancelled
@@ -2040,7 +2040,7 @@ pub fn NativeWindow::discard_ime(
 ///|
 pub fn NativeWindow::set_cursor(
   self : NativeWindow,
-  kind : @element.CursorKind,
+  kind : @host.CursorKind,
 ) -> Unit {
   if self.handle == 0L {
     return
@@ -2328,10 +2328,10 @@ pub fn host_protocol_versions() -> (
 }
 
 ///|
-/// Group 2 host shell & input capabilities (`@element.shell_cap_*`).
+/// Group 2 host shell & input capabilities (`@host.shell_cap_*`).
 pub fn AppContext::shell_caps(self : AppContext) -> UInt32 {
   if self.handle == 0L {
-    @element.shell_cap_none
+    @host.shell_cap_none
   } else {
     nb_host_shell_caps(self.handle)
   }
@@ -2654,7 +2654,7 @@ pub fn NativeWindow::submit_packet_ext(
 /// actively tracking and applied atomically upon tracking end (`docs/phase3-spec.md` §2.2.1).
 pub fn NativeWindow::set_menu(
   self : NativeWindow,
-  snap : @element.MenuSnapshot,
+  snap : @menu_codec.MenuSnapshot,
 ) -> Bool {
   if self.handle == 0L {
     return false
@@ -2662,7 +2662,7 @@ pub fn NativeWindow::set_menu(
   if snap.revision != 0UL && snap.revision == self.last_menu_revision {
     return true
   }
-  let wire = @element.encode_menu_snapshot(snap) catch { _ => return false }
+  let wire = @menu_codec.encode_menu_snapshot(snap) catch { _ => return false }
   if nb_host_menu_set(self.handle, wire, wire.length()) == 1 {
     self.last_menu_revision = snap.revision
     true
@@ -2690,7 +2690,7 @@ pub fn NativeWindow::set_menu_raw(
 /// the sequenced dispatch ledger; late Secondary `Up` is suppressed strictly for `trigger_seq_id`.
 pub fn NativeWindow::popup_context_menu(
   self : NativeWindow,
-  snap : @element.MenuSnapshot,
+  snap : @menu_codec.MenuSnapshot,
   x_pt : Float,
   y_pt : Float,
   trigger_seq_id : UInt32,
@@ -2698,7 +2698,7 @@ pub fn NativeWindow::popup_context_menu(
   if self.handle == 0L {
     return false
   }
-  let wire = @element.encode_menu_snapshot(snap) catch { _ => return false }
+  let wire = @menu_codec.encode_menu_snapshot(snap) catch { _ => return false }
   nb_host_menu_popup(
     self.handle,
     wire,
@@ -2717,11 +2717,11 @@ pub fn NativeWindow::popup_context_menu(
 pub fn AppContext::begin_file_dialog(
   self : AppContext,
   win : NativeWindow,
-  kind : @element.FileDialogKind,
-  spec : @element.FileDialogSpec,
+  kind : @host.FileDialogKind,
+  spec : @host.FileDialogSpec,
 ) -> UInt64 raise HostError {
   guard self.handle != 0L && win.handle != 0L else { raise DialogBeginFailed }
-  let wire = @element.encode_file_dialog_spec(spec)
+  let wire = @dialog_codec.encode_file_dialog_spec(spec)
   let req_id = nb_host_dialog_begin(
     self.handle,
     win.handle,
@@ -2990,7 +2990,7 @@ pub fn NativeWindow::ax_check_inactivity(
 /// Returns `true` iff ALL chunks and `publish_ax_snapshot` succeeded.
 pub fn NativeWindow::publish_ax_packet(
   self : NativeWindow,
-  pkt : @element.AxEncodedPacket,
+  pkt : @host.AxEncodedPacket,
 ) -> Bool {
   if self.handle == 0L {
     return false

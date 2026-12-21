@@ -224,26 +224,6 @@ fn RunBench::emit(
 }
 
 ///|
-fn[S, M] RunBench::emit_live(
-  self : RunBench,
-  phase : String,
-  ctx : AppContext,
-  win : NativeWindow,
-  rt : @element.Runtime[S, M],
-) -> Unit {
-  if self.telemetry_ns > 0UL {
-    self.emit(
-      phase,
-      host_now_ns(),
-      Some(ctx),
-      Some(win),
-      rt.scene().live_node_count(),
-      rt.stats(),
-    )
-  }
-}
-
-///|
 fn RunBench::emit_signal(
   self : RunBench,
   phase : String,

@@ -1,6 +1,6 @@
 ///|
 /// Frozen Wave 3 · P3.5 `NBAX` v1 binary protocol & accessibility model (`docs/phase3-spec.md` §4.1).
-/// Strictly confined to `element/` (zero impact on `examples/web_preview.wasm`).
+/// Defined in `host/` (zero impact on `examples/web_preview.wasm`).
 pub let nbax_magic : UInt32 = 0x5841424EU
 
 ///|
@@ -160,7 +160,7 @@ let ax_flag_expanded_state : UInt32 = 1U << 19
 let ax_flag_active_state : UInt32 = 1U << 20
 
 ///|
-/// `Element::ax_invalid` state; lowered to the wire `ax_node_flag_invalid` only under v5.
+/// Invalid control state; lowered to the wire `ax_node_flag_invalid` only under v5.
 pub let ax_flag_invalid_state : UInt32 = 1U << 21
 
 ///|

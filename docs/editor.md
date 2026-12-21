@@ -1,41 +1,30 @@
 # Code editor
 
-The `z23cc/nativebit/editor` package provides a controlled multiline editor for NativeBit apps. It uses the regular text-input runtime for selection, clipboard, caret movement, and IME composition. The gutter follows the first visual row of each source line, including blank lines. Long lines wrap inside the editor.
+The `z23cc/nativebit/widgets` package provides a controlled multiline editor for NativeBit apps. It uses the regular text-input runtime for selection, clipboard, caret movement, and IME composition. The gutter follows the first visual row of each source line, including blank lines. Long lines wrap inside the editor.
 
 ## Embed an editor
 
-Add `"z23cc/nativebit/editor"` to your app's `moon.pkg` imports. Give each open document its own editor state and a stable, distinct view key.
+Create one `CodeEditor` per document and mount it under a stable key. Pass a long-lived scope for the document state. See [Studio](../examples/studio/) for a complete example.
 
 ```moonbit
-let editor = @editor.State::new(source, language=MoonBit)
+let editor = @widgets.CodeEditor::new(driver, scope, source, language=MoonBit)
+ui.code_editor(scope, parent, document_key, editor, width=width, height=height)
 ```
 
-Store this value in the parent model. Wrap editor messages in an app message such as `Editor(@editor.Msg)` and pass each one to `@editor.update(editor, msg)` in the parent reducer. Use `editor.text()` when saving to retrieve committed source, including while the user is composing text with an IME.
-
-[Studio](studio.md) waits until `editor.is_composing()` is false before saving or reloading. After a successful write, store `editor.checkpoint()` as the new editor state. It separates later typing from the last saved edit, so Undo can return to the saved text. It preserves the selection and both history stacks. Keep the previous state when a save fails.
-
-```moonbit
-@editor.view(
-  editor,
-  document_key,
-  msg => Editor(msg),
-  width_pt=width,
-  height_pt=height,
-)
-```
+Save `editor.text()` after composition ends. Call `editor.checkpoint()` only after a successful write. The checkpoint separates later typing from the saved edit.
 
 `PlainText` is the default. `MoonBit` adds lexical colors for keywords, comments, quoted and line strings, and number tokens. NativeBit hosts with code shaping render the monospace font and colors. The lexer processes the complete source when text changes. The editor is intended for ordinary source files and uses a built-in dark palette.
 
 ## Edit and search
 
-Use the Find and Replace fields or dispatch `SetQuery` and `SetReplacement`. Search uses case-sensitive, literal, non-overlapping matches. Changing the query refreshes highlights. Previous and Next select a match, scroll it into view, and wrap at the document ends. Replace replaces the selection when it is a match, or the next match from the caret, then selects the following match. Replace all handles all current matches as one undo entry within the runtime's history budget.
+Use the Find and Replace fields or call `editor.set_query` and `editor.set_replacement`. Search uses case-sensitive, literal, non-overlapping matches. Changing the query refreshes highlights. Previous and Next select a match, scroll it into view, and wrap at the document ends. Replace replaces the selection when it is a match, or the next match from the caret, then selects the following match. Replace all handles all current matches as one undo entry within the runtime's history budget.
 
-Within the document, Tab indents and Ctrl+Tab moves focus out. On macOS, use Cmd+Z and Cmd+Shift+Z for undo and redo and Cmd+G and Cmd+Shift+G for next and previous match. Ctrl is supported for the same editor commands on other hosts. By default, `@editor.view` includes inline Undo, Redo and search controls. If the host supplies Undo and Redo, pass `find_open=false` to show just the document and `find_open=true` to reveal the search controls and focus Find. Keep the document key stable and avoid hiding a field while `editor.is_composing()` is true. History uses the runtime's edit coalescing and retains up to 200 entries and one million UTF-16 code units of changed text.
+Within the document, Tab indents and Ctrl+Tab moves focus out. On macOS, use Cmd+Z and Cmd+Shift+Z for undo and redo and Cmd+G and Cmd+Shift+G for next and previous match. Ctrl is supported for the same editor commands on other hosts. Supply a `find_open` callback to control visibility of the search controls. Keep the document key stable and avoid hiding a field while `editor.is_composing()` is true. History uses the runtime's edit coalescing and retains up to 200 entries and one million UTF-16 code units of changed text.
 
 ## Literal search
 
-Use `@editor.search_text(text, query, limit)` to obtain non-overlapping matches in document order. Empty or multiline queries and nonpositive limits return no hits. Matching is case-sensitive. LF, CR and CRLF each advance one line.
+Use `@widgets.search_text(text, query, limit)` to obtain non-overlapping matches in document order. Empty or multiline queries and nonpositive limits return no hits. Matching is case-sensitive. LF, CR and CRLF each advance one line.
 
 Each `SearchHit` carries a zero-based UTF-16 `start`, one-based `line` and `column`, and a preview of up to 80 UTF-16 units. The zero-based `preview_offset` identifies this occurrence when the preview has several matches. Clip the highlight end to the preview length.
 
-Call `state.reveal_match(hit.start, query)` after checking document identity. It returns a new state with the range selected and revealed, preserving Find and undo history. Active composition and stale or invalid ranges return `None`.
+Call `editor.reveal_range(hit.start, query)` after checking document identity. Check the Boolean result before treating the range as selected.

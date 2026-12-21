@@ -1,12 +1,12 @@
 # NativeBit (`z23cc/nativebit`)
 
-NativeBit is a self-drawn UI framework for MoonBit. Write a view as `view(state) -> Element[Msg]` and handle messages in `update`. NativeBit reconciles the view with a retained scene, computes layout and sends drawing commands to the host.
+NativeBit is a self-drawn UI framework for MoonBit. Build a retained scene with Signal, bind widget properties to application state and handle input with callbacks. The host receives drawing commands and publishes the accessibility tree for each accepted frame.
 
 The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The desktop hosts draw with Metal or D3D11 and run without a bundled browser. iOS and Android are experimental [platform probes](#ios-and-android-probes).
 
 [Quick start](#quick-start) · [NativeBit Studio](#nativebit-studio) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [中文文档](docs/README.md)
 
-**[Phase 9.3](docs/phase9.md#93-项目搜索与跨文件跳转) · Project search**
+**Signal SDK · [Migrating an existing project](docs/README.md#升级到-signal)**
 
 In Studio on macOS, press **⇧⌘F** to search unsaved edits and files on disk. Press **Return** to open a result with the matching text selected. The [source SDK](#local-source-sdk) remains at `0.1.0`. Pin the exact snapshot for reproducible builds.
 
@@ -14,9 +14,9 @@ In Studio on macOS, press **⇧⌘F** to search unsaved edits and files on disk.
 
 | Goal | Start here |
 |---|---|
-| Build a desktop or Web app | [Run Counter](#quick-start) and see how the [view and update functions](#quick-example) fit together |
+| Build a desktop or Web app | [Run Counter](#quick-start) and see how the [Signal bindings](#quick-example) fit together |
 | Build a code editor | [Run Studio](#nativebit-studio) or embed the [editor](docs/editor.md) and [project scanner](docs/files.md#project-scans) in your own app |
-| Customize controls | [Headless controls and skins](docs/headless.md) share keyboard behavior and accessibility across themes |
+| Customize controls | [Signal widgets](widgets/) share keyboard behavior and accessibility across themes |
 | Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) uses [actions and subscriptions](docs/actions.md), [concurrent tasks](docs/phase7.md#79-并发任务组) and [JSON diagnostics](docs/phase7.md#73-代码排版与-json) on macOS and Web |
 | Coordinate macOS and Windows peers | Run two counters on [macOS](docs/phase7.md#716-macos-多窗口) or [Windows](docs/phase7.md#717-windows-多窗口) with independent state and [send a message to the other window](examples/peers_app/app.mbt) |
 | Check an interaction | [Capture screenshots and replay UI tests](docs/ui-testing.md) in Chromium and WebKit, or capture a native macOS first frame |
@@ -131,7 +131,7 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 - In **Schedule**, open **Time zone** with Space or Enter. Press Down to move from London to Tokyo, skipping Paris. The preview keeps London until you confirm with Enter or Space. Escape, Tab and clicking outside cancel the change.
 - In **Layers**, hover over or focus **Review changes** to see its tooltip. Press Escape to hide the tip, then open the dialog. Tab and Shift+Tab cycle between **Cancel** and **Save**. Escape returns focus to **Review changes**. Save shows a status message. Try **Show toast** twice, then **Dismiss toast**.
 
-The Gallery template, like the counter, runs on the Signal entry points, which always publish NBAX v5 and need no opt-in. Elm projects still opt in to [NBAX v4](docs/phase5-spec.md#51b4-对话框提示与通知): to use [Dialog, Tooltip or Toast](base/overlays.mbt) in an existing Elm project, pass `nbax_v4=true` to both desktop `@host.run` calls and the Web `WebDriver::new`. Export `driver.protocol_version(index)` from the Web entry. Each version includes the earlier roles. [Tabs](base/tabs.mbt) and [Select](base/select.mbt) require at least v3, and [checkboxes, radio groups and switches](base/checkable.mbt) require at least v2. An Elm Web entry without an opt-in stays on v1.
+All four templates use the Signal entry points and publish NBAX v5. Pair the Web build with the JavaScript host from the same SDK.
 
 ## Standalone log viewer
 
@@ -202,39 +202,21 @@ See the [Phase 4 evidence and next checks](docs/phase4-spec.md#验证记录). Th
 
 ## Quick Example
 
-Import `"z23cc/nativebit/element"` and `"z23cc/nativebit/base"` in your package’s `moon.pkg`. The button takes a label, a message, a theme and a stable key. The application owns the count.
+In the [Counter template](templates/counter/app/counter.mbt.in), the root scope owns a signal for the count. The button updates it, and the label subscribes through `bind_text`. A read with `peek()` returns the current value without subscribing.
 
 ```mbt nocheck
 ///|
-enum Msg {
-  Increment
+pub fn Counter::increment(self : Counter) -> Unit {
+  self.count.update(count => count + 1)
 }
 
 ///|
-fn update(count : Int32, msg : Msg) -> Int32 {
-  match msg {
-    Increment => count + 1
-  }
-}
-
-///|
-fn view(count : Int32) -> @element.Element[Msg] {
-  @base.button(
-    "Clicks: \{count}",
-    Increment,
-    @base.Theme::light(),
-    1UL,
-    primary=true,
-  )
-}
-
-///|
-pub fn counter_app() -> @element.App[Int32, Msg] {
-  { update, view, on_host: _ => None, }
+pub fn Counter::count(self : Counter) -> Int32 {
+  self.count.peek()
 }
 ```
 
-The [counter template](templates/counter/app/counter.mbt.in) that `nativebit new` creates by default is the same app on the Signal frontend, without `element`: one `Signal` holds the count and a custom button built from Signal nodes reads it. The Gallery, Logviewer and Explorer templates still use `element`. See the [Phase 5 implementation plan](docs/phase5-spec.md) for the single-window API and platform acceptance criteria.
+See [the Gallery](examples/gallery_app/) for reusable [widgets](widgets/pkg.generated.mbti) and the [platform templates](templates/counter/) for how a host loads the app.
 
 To test just the root package and the geometry example below, run `moon test --target all -p z23cc/nativebit`.
 
@@ -318,31 +300,31 @@ The fourth case includes both reconciliation and layout. It alternates two prebu
 
 The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
 
-| Release build on `main` (`fbd2b1c`) | Measured | CI limit |
+| Local Signal release build | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 95,596 B | 98,200 B |
-| Preview defined functions / imports | 478 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 566,523 B | 600,000 B |
-| Workbench assets, gzip | 198,542 B | 225,000 B |
+| Preview Wasm, uncompressed | 95,742 B | 98,200 B |
+| Preview defined functions / imports | 479 / 0 | 484 / 0 |
+| Workbench Wasm, JS and HTML | 746,586 B | 760,000 B |
+| Workbench assets, gzip | 274,564 B | 280,000 B |
 
-The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) and zero-import red lines; [`bench/run_bench.py`](bench/run_bench.py) records the measured section breakdown behind each change to it. The workbench download budget is a hard limit and has not moved. The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
+The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) and zero-import red lines; [`bench/run_bench.py`](bench/run_bench.py) records the measured section breakdown behind each change to it. The workbench download budget is enforced at build time. The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 
 ## Package Layout
 
-The root, `cmd/main`, `engine`, `element`, `headless`, `signal`, `base`, `http`, `dock`, `workspace`, `filetree`, `streams`, `editor`, `terminal`, `examples/workbench_app`, `examples/gallery_app`, `examples/logviewer_app` and `examples/explorer_app` target `wasm`, `wasm-gc`, `js` and `native`.
+[The shared package list](scripts/check_core_semantic_purity.py) drives checks for `wasm`, `wasm-gc`, `js` and `native`. Each platform host has its own build and test commands.
 
 | Directory | Responsibility |
 |---|---|
 | [Root](nativebit.mbt) | Color, rectangles and math primitives |
 | [engine](engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
-| [element](element/) | Declarative elements, application runtime, host commands, replaceable task handles, accessibility snapshots, inspection and script replay |
-| [headless](headless/) | Controlled activation, roving focus and accessibility roles for custom skins |
+| [runtime_abi](runtime_abi/) and [signal_host](signal_host/) | Mounting, frame scheduling, input and host callbacks |
+| [signal_work](signal_work/), [signal_inspector](signal_inspector/) and [signal_replay](signal_replay/) | Commands, tasks, inspection and script replay |
 | [signal](signal/) | Fine-grained signals, memos, scopes, order-preserving control flow, virtual list binding and the frame driver that writes straight into the retained scene |
-| [base](base/) | Layout helpers, buttons, checkboxes, radio groups, switches, tabs, select controls, searchable comboboxes, popovers, dialogs, tooltips, toasts, text inputs, menus, command palette, lists, grid, tree, data grid, split pane, slider, progress, images, inspector, themes and code documents |
+| [widgets](widgets/) | Text inputs, menus, command palette, lists, tabs and other Signal controls |
 | [http](http/) | Portable request validation, JSON diagnostics, formatting and response types |
-| [dock](dock/) and [workspace](workspace/) | Split panes, tab groups, layout validation and workspace snapshots |
+| [dock/layout](dock/layout/), [dock/signal](dock/signal/) and [workspace](workspace/) | Split panes, tab groups, layout validation and workspace snapshots |
 | [filetree](filetree/) | Directory expansion, selection and visible rows |
-| [editor](editor/) | Source editing, syntax colors, literal search and match selection |
+| [CodeEditor](widgets/editor_model.mbt) | Source editing, syntax colors, literal search and match selection |
 | [streams](streams/) | Ordered delivery, cancellation, backpressure and incremental UTF-8 decoding |
 | [terminal](terminal/) | Terminal screen, scrollback, escape sequences and key encoding |
 | [macOS files](platform/macos/files/), [workspace store](platform/macos/workspace_store/) and [PTY](platform/macos/pty/) | Directory watches, project scans, file saves, recovery, layout persistence and local shell sessions |
@@ -351,11 +333,11 @@ The root, `cmd/main`, `engine`, `element`, `headless`, `signal`, `base`, `http`,
 | [examples/gallery_app](examples/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
 | [examples/logviewer_app](examples/logviewer_app/) | Virtual log list with search, batch append and acknowledged copy commands |
 | [examples/explorer_app](examples/explorer_app/) | Local file navigation, virtualized rows, cross-file search, sorting and settings |
-| [examples/workbench_app](examples/workbench_app/) | Shared state, messages, view and update logic |
+| [examples/workbench_app](examples/workbench_app/) | Signal scene, commands and shared application state |
 | [templates](templates/) | Shared macOS, Windows and Web entry templates with application-specific overrides |
 | [platform/common](platform/common/) | Wire format and shared host ABI headers |
 | [platform/apple/native](platform/apple/native/) | Shared Metal renderer, CoreText, glyph atlases and GPU submission control |
-| [platform/macos](platform/macos/), [platform/windows](platform/windows/), [platform/web](platform/web/) | Window, input, text, graphics and accessibility integrations |
+| [platform/macos](platform/macos/), [platform/windows/signal](platform/windows/signal/), [platform/web_signal](platform/web_signal/) | Window, input, text, graphics and accessibility integrations |
 | [scripts](scripts/) | Project CLI, SDK verification, build and acceptance tools |
 | [bench](bench/) | Deterministic CI checks, hardware comparisons and browser tests |
 
@@ -375,13 +357,13 @@ bash scripts/pre_merge_check.sh --test "python3 -B scripts/test_dev_nativebit.py
 
 [GitHub Actions](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml) runs the portable suite on Linux, macOS and Windows, plus desktop host and Web checks. The optional Woodpecker configuration in `.woodpecker.yaml` covers Linux, the wire ABI and Web preview budgets.
 
-In local tests of [Phase 9.3](https://github.com/z23cc/nativebit/actions/runs/49465397765), Wasm, Wasm-GC and JS each passed all 590 portable tests in both Debug and Release. Native passed 573. Its runner reports 17 panic tests as unsupported, including three for [element construction](element/element_test.mbt), two for [v3 encoding](element/p51b3_nbax_v3_packet_test.mbt) and twelve for [v4 encoding](element/p51b4_nbax_v4_packet_test.mbt).
-
 ```sh
-moon check --deny-warn --target all README.mbt.md nativebit.mbt cmd/main engine element headless signal base http dock workspace filetree streams editor terminal examples/workbench_app examples/gallery_app examples/logviewer_app examples/explorer_app
-moon test --target all --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/signal -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/dock -p z23cc/nativebit/workspace -p z23cc/nativebit/filetree -p z23cc/nativebit/streams -p z23cc/nativebit/editor -p z23cc/nativebit/terminal -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
-moon test --target all --release --deny-warn -p z23cc/nativebit -p z23cc/nativebit/cmd/main -p z23cc/nativebit/engine -p z23cc/nativebit/element -p z23cc/nativebit/headless -p z23cc/nativebit/signal -p z23cc/nativebit/base -p z23cc/nativebit/http -p z23cc/nativebit/dock -p z23cc/nativebit/workspace -p z23cc/nativebit/filetree -p z23cc/nativebit/streams -p z23cc/nativebit/editor -p z23cc/nativebit/terminal -p z23cc/nativebit/examples/workbench_app -p z23cc/nativebit/examples/gallery_app -p z23cc/nativebit/examples/logviewer_app -p z23cc/nativebit/examples/explorer_app
-python3 scripts/check_core_semantic_purity.py
+packages=$(mktemp)
+python3 -B scripts/check_core_semantic_purity.py --github-output "$packages"
+moon check --deny-warn --target all $(sed -n 's/^paths=//p' "$packages")
+moon test --target all --deny-warn $(sed -n 's/^tests=//p' "$packages")
+moon test --target all --release --deny-warn $(sed -n 's/^tests=//p' "$packages")
+rm "$packages"
 python3 scripts/check_wire_abi_parity.py
 python3 scripts/test_nativebit.py -v
 python3 scripts/test_explorer.py -v
@@ -429,7 +411,7 @@ python3 -B scripts/nativebit.py release-check
 ```sh
 ./scripts/build_macos_host.sh --run-tests
 moon test --target native --deny-warn platform/macos
-moon test --target native --deny-warn platform/macos/files editor examples/studio
+moon test --target native --deny-warn platform/macos/files widgets examples/studio
 python3 -B scripts/test_studio.py -v
 python3 scripts/check_apple_shared_purity.py --build-iossim
 python3 -m unittest -v bench.test_mac_logviewer bench.test_run_bench

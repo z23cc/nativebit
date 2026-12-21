@@ -1,29 +1,12 @@
 ///|
-fn deterministic_fixtures(
+fn deterministic_signal(
   workload : Workload,
-  elm_submit~ : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult = (
+  submit~ : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult = (
     _,
     _,
   ) => Accepted,
-  signal_submit~ : (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult = (
-    _,
-    _,
-  ) => Accepted,
-) -> (BenchFixture, BenchFixture) {
-  (
-    elm_fixture(
-      workload,
-      @engine.DeterministicMetricsShaper::new(),
-      @engine.DeterministicIconPort::new(),
-      0U,
-      elm_submit,
-    ),
-    signal_fixture(
-      workload,
-      @engine.DeterministicMetricsShaper::new(),
-      signal_submit,
-    ),
-  )
+) -> BenchFixture {
+  signal_fixture(workload, @engine.DeterministicMetricsShaper::new(), submit)
 }
 
 ///|
@@ -50,30 +33,17 @@ fn deterministic_tsx(
 fn deterministic_packet_fixtures(
   workload : Workload,
   name : String,
-) -> (
-  BenchFixture,
-  BenchFixture,
-  BenchFixture,
-  TsxCounts,
-  Array[FixedArray[Byte]],
-) raise {
-  let packets : Array[FixedArray[Byte]] = [[], [], []]
-  let (elm, signal) = deterministic_fixtures(
-    workload,
-    elm_submit=(packet, _) => {
-      packets[0] = packet
-      Accepted
-    },
-    signal_submit=(packet, _) => {
-      packets[1] = packet
-      Accepted
-    },
-  )
-  let (tsx, counts) = deterministic_tsx(workload, name, submit=(packet, _) => {
-    packets[2] = packet
+) -> (BenchFixture, BenchFixture, TsxCounts, Array[FixedArray[Byte]]) raise {
+  let packets : Array[FixedArray[Byte]] = [[], []]
+  let signal = deterministic_signal(workload, submit=(packet, _) => {
+    packets[0] = packet
     Accepted
   })
-  (elm, signal, tsx, counts, packets)
+  let (tsx, counts) = deterministic_tsx(workload, name, submit=(packet, _) => {
+    packets[1] = packet
+    Accepted
+  })
+  (signal, tsx, counts, packets)
 }
 
 ///|
@@ -84,8 +54,7 @@ fn assert_packet_parity(
   let digests = packets.map(packet => {
     packet_parity_digests(packet, editor=false).0
   })
-  assert_eq(digests[1], digests[0], msg="Signal packet at input \{index}")
-  assert_eq(digests[2], digests[0], msg="TSX packet at input \{index}")
+  assert_eq(digests[1], digests[0], msg="TSX packet at input \{index}")
 }
 
 ///|
@@ -115,40 +84,37 @@ fn visible_scene_texts(scene : @engine.Scene) -> Array[String] {
 
 ///|
 fn assert_benchmark_frame(
-  fixtures : (BenchFixture, BenchFixture),
+  signal : BenchFixture,
   workload : Workload,
   index : Int32,
   expected_texts : Array[String],
   tsx~ : BenchFixture? = None,
 ) -> Int32 raise {
-  let (elm, signal) = fixtures
   let input = workload.input(index)
   let now_ns = 1_000_000_000UL + index.to_uint64() * 8_333_333UL
   let msg = "at input \{index}"
-  assert_true((elm.step)(input, now_ns) is Some(Accepted), msg~)
-  let elm_summary = summarize_frame(elm.scene)
-  assert_true(elm_summary.nodes > 0, msg~)
-  assert_eq(elm_summary.visible_texts, expected_texts.length(), msg~)
-  assert_eq(visible_scene_texts(elm.scene), expected_texts, msg~)
-  for other in [Some(signal), tsx] {
-    guard other is Some(other) else { continue }
-    assert_true((other.step)(input, now_ns) is Some(Accepted), msg~)
-    let summary = summarize_frame(other.scene)
-    assert_eq(summary.nodes, elm_summary.nodes, msg~)
+  assert_true((signal.step)(input, now_ns) is Some(Accepted), msg~)
+  let reference = summarize_frame(signal.scene)
+  assert_true(reference.nodes > 0, msg~)
+  assert_eq(reference.visible_texts, expected_texts.length(), msg~)
+  assert_eq(visible_scene_texts(signal.scene), expected_texts, msg~)
+  if tsx is Some(tsx) {
+    assert_true((tsx.step)(input, now_ns) is Some(Accepted), msg~)
+    let summary = summarize_frame(tsx.scene)
+    assert_eq(summary.nodes, reference.nodes, msg~)
     assert_eq(summary.visible_texts, expected_texts.length(), msg~)
-    assert_eq(visible_scene_texts(other.scene), expected_texts, msg~)
-    assert_eq(summary.text_digest, elm_summary.text_digest, msg~)
+    assert_eq(visible_scene_texts(tsx.scene), expected_texts, msg~)
+    assert_eq(summary.text_digest, reference.text_digest, msg~)
   }
-  elm_summary.nodes
+  reference.nodes
 }
 
 ///|
-test "W2 Elm, Signal and TSX render the same virtualized rows across scroll buckets" {
+test "W2 Signal and TSX render the same virtualized rows across scroll buckets" {
   let workload : Workload = W2
-  let (elm, signal, tsx, counts, packets) = deterministic_packet_fixtures(
+  let (signal, tsx, counts, packets) = deterministic_packet_fixtures(
     workload, "W2",
   )
-  defer (elm.dispose)()
   defer (signal.dispose)()
   defer (tsx.dispose)()
 
@@ -162,7 +128,7 @@ test "W2 Elm, Signal and TSX render the same virtualized rows across scroll buck
     let (index, first_row) = checkpoint
     let texts = Array::makei(35, offset => "Row \{first_row + offset}")
     let nodes = assert_benchmark_frame(
-      (elm, signal),
+      signal,
       workload,
       index,
       texts,
@@ -180,12 +146,12 @@ test "W2 Elm, Signal and TSX render the same virtualized rows across scroll buck
 
 ///|
 test "W2 frame parity detects a color change with identical text content" {
-  let (elm, signal) = deterministic_fixtures(W2)
-  defer (elm.dispose)()
+  let signal = deterministic_signal(W2)
   defer (signal.dispose)()
 
   let expected_texts = Array::makei(35, row => "Row \{row}")
-  ignore(assert_benchmark_frame((elm, signal), W2, 0, expected_texts))
+  ignore(assert_benchmark_frame(signal, W2, 0, expected_texts))
+  let before = summarize_frame(signal.scene)
 
   let label = signal.scene.find_unique_by_key(list_label_key(10))
   guard signal.scene.text_of(label) is Some((value, style)) else {
@@ -199,21 +165,19 @@ test "W2 frame parity detects a color change with identical text content" {
     }),
   )
 
-  let elm_summary = summarize_frame(elm.scene)
-  let signal_summary = summarize_frame(signal.scene)
-  assert_eq(visible_scene_texts(signal.scene), visible_scene_texts(elm.scene))
-  assert_eq(signal_summary.nodes, elm_summary.nodes)
-  assert_eq(signal_summary.visible_texts, elm_summary.visible_texts)
-  assert_true(signal_summary.text_digest != elm_summary.text_digest)
+  let after = summarize_frame(signal.scene)
+  assert_eq(visible_scene_texts(signal.scene), expected_texts)
+  assert_eq(after.nodes, before.nodes)
+  assert_eq(after.visible_texts, before.visible_texts)
+  assert_true(after.text_digest != before.text_digest)
 }
 
 ///|
-test "W8 Elm, Signal and TSX render all 1000 texts and rotate single-cell edits" {
+test "W8 Signal and TSX render all 1000 texts and rotate single-cell edits" {
   let workload : Workload = W8
-  let (elm, signal, tsx, counts, packets) = deterministic_packet_fixtures(
+  let (signal, tsx, counts, packets) = deterministic_packet_fixtures(
     workload, "W8",
   )
-  defer (elm.dispose)()
   defer (signal.dispose)()
   defer (tsx.dispose)()
 
@@ -226,7 +190,7 @@ test "W8 Elm, Signal and TSX render all 1000 texts and rotate single-cell edits"
     texts[index % 1000] = (1000 + index).to_string()
     if checkpoints.contains(index) {
       let nodes = assert_benchmark_frame(
-        (elm, signal),
+        signal,
         workload,
         index,
         texts,
@@ -236,7 +200,7 @@ test "W8 Elm, Signal and TSX render all 1000 texts and rotate single-cell edits"
       assert_eq(nodes, 1 + 20 + 1000, msg="at input \{index}")
     } else {
       let input = workload.input(index)
-      for fixture in [elm, signal, tsx] {
+      for fixture in [signal, tsx] {
         ignore((fixture.step)(input, 0UL))
       }
     }
@@ -247,16 +211,15 @@ test "W8 Elm, Signal and TSX render all 1000 texts and rotate single-cell edits"
 ///|
 test "submitted packet parity detects missing shapes, scale, extra quads and clear color" {
   let mut packet : FixedArray[Byte] = []
-  let (elm, signal) = deterministic_fixtures(W3, elm_submit=(bytes, _) => {
+  let signal = deterministic_signal(W3, submit=(bytes, _) => {
     packet = bytes
     Accepted
   })
-  defer (elm.dispose)()
   defer (signal.dispose)()
   let workload : Workload = W3
   for index in 0..<=workload.warmup() {
     ignore(
-      (elm.step)(
+      (signal.step)(
         workload.input(index),
         1_000_000_000UL + index.to_uint64() * workload.interval(),
       ),

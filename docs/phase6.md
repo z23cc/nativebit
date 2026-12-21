@@ -1,5 +1,7 @@
 # NativeBit Phase 6 · 组件、工具与本地文件查看器
 
+> 历史说明：文中的 Elm 示例对应旧版 SDK。当前项目请参阅[升级到 Signal](README.md#升级到-signal)和[控件接口](../widgets/pkg.generated.mbti)。
+
 [Explorer](../examples/explorer_app/) 是第四个独立应用模板。它用一份 MoonBit 应用代码处理文件导航、跨文件搜索、排序和复制。桌面和浏览器都支持文件选择和拖放，桌面还可用启动参数指定文件。当前交付供本地开发使用，版本与发布条件见 [5.5 开发者预览准备](phase5-spec.md#55-开发者预览准备)。
 
 [文档索引](README.md) · [运行 Explorer](#运行-explorer) · [文件限制](#62-文件合同) · [接入桌面工程](#接入其他桌面工程) · [验证记录](#本地构建记录)
@@ -34,15 +36,15 @@ python3 -B scripts/nativebit.py run "../Explorer" --target web
 
 | 接口 | 使用方式和边界 |
 |---|---|
-| [grid](../base/grid.mbt) | 按行排列等宽列，末行保留空列位置。子内容裁剪到列宽 |
-| [tree_view](../base/tree_view.mbt) | 应用提供完整先序数组、深度、非零唯一键和展开状态，处理 `tree_update` 返回的意图。适用于小树，未虚拟化 |
-| [data_grid_view](../base/data_grid.mbt) | 表头与虚拟行共享列宽。稳定主键保存光标和单选项，应用负责排序与反查。按下后若该行已换键，松开不会选中另一项。支持整行右键回调 |
-| [split_pane_view](../base/split_pane.mbt) | 水平分栏。可拖动分隔条，也可用方向、翻页、Home 和 End 键调整 |
-| [slider_view](../base/slider.mbt) | 受控水平滑块。正步长时取范围内网格点，连续模式的方向键每次移动范围的 1% |
-| [progress](../base/progress.mbt) | 输入 0–1，越界时限幅。通过 NBAX v4 的 Status 提供名称和整数百分比 |
-| [image](../base/image.mbt) | 调用方管理 SurfaceRef、解码与上传。指定点尺寸，支持拉伸与左上角 1:1，加载和失败时保留占位。可提供替代文本或隐藏装饰图 |
+| [grid](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/grid.mbt) | 按行排列等宽列，末行保留空列位置。子内容裁剪到列宽 |
+| [tree_view](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/tree_view.mbt) | 应用提供完整先序数组、深度、非零唯一键和展开状态，处理 `tree_update` 返回的意图。适用于小树，未虚拟化 |
+| [data_grid_view](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/data_grid.mbt) | 表头与虚拟行共享列宽。稳定主键保存光标和单选项，应用负责排序与反查。按下后若该行已换键，松开不会选中另一项。支持整行右键回调 |
+| [split_pane_view](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/split_pane.mbt) | 水平分栏。可拖动分隔条，也可用方向、翻页、Home 和 End 键调整 |
+| [slider_view](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/slider.mbt) | 受控水平滑块。正步长时取范围内网格点，连续模式的方向键每次移动范围的 1% |
+| [progress](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/progress.mbt) | 输入 0–1，越界时限幅。通过 NBAX v4 的 Status 提供名称和整数百分比 |
+| [image](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/image.mbt) | 调用方管理 SurfaceRef、解码与上传。指定点尺寸，支持拉伸与左上角 1:1，加载和失败时保留占位。可提供替代文本或隐藏装饰图 |
 
-[拖动](../element/drag.mbt)按主指针序列匹配。Down 依据最近一次已接受帧的命中矩形，同时核对当前绑定是否仍可交互。离开原矩形后仍能移动。Esc、捕获失效或控件被禁用时结束拖动并回滚。Web 触摸手势仍可能被识别为滚动，触屏拖动待实机验证。
+[拖动](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/drag.mbt)按主指针序列匹配。Down 依据最近一次已接受帧的命中矩形，同时核对当前绑定是否仍可交互。离开原矩形后仍能移动。Esc、捕获失效或控件被禁用时结束拖动并回滚。Web 触摸手势仍可能被识别为滚动，触屏拖动待实机验证。
 
 辅助技术复用现有协议。树使用 ListBox 和 ListOption，展开状态通过按钮名称表达。表格使用 List 与 Row，应用可在行名中标明选择。分隔条和滑块用可聚焦 Group 的名称报告值。树深度、专用滑块调整动作和表格单元格导航还需扩展协议。
 
@@ -58,7 +60,7 @@ python3 -B scripts/nativebit.py package "../Explorer" --target web --out-dir "..
 
 从 7.4 起，`dev` 与 `package` 和 `run` 共用入口检查。已验证的解压包可用 [`pin` 固定](phase7.md#74-开发命令与-sdk-快照)，随后在重启和打包时加 `--locked`。原独立脚本仍可用。
 
-[WebDriver::post_message](../platform/web/driver.mbt) 接收异步回调。投递成功后由宿主唤醒。每一步先处理已显示内容收到的输入，再按顺序提交应用消息，最后渲染。即使文件在一次点击与下一帧之间读完，复制仍使用点击时的行。卸载会话时丢弃待处理消息。该接口用于 UI 线程投递，当前没有跨平台后台任务调度器。
+[WebDriver::post_message](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/platform/web/driver.mbt) 接收异步回调。投递成功后由宿主唤醒。每一步先处理已显示内容收到的输入，再按顺序提交应用消息，最后渲染。即使文件在一次点击与下一帧之间读完，复制仍使用点击时的行。卸载会话时丢弃待处理消息。该接口用于 UI 线程投递，当前没有跨平台后台任务调度器。
 
 ## 6.2 文件合同
 
@@ -74,7 +76,7 @@ python3 -B scripts/nativebit.py package "../Explorer" --target web --out-dir "..
 
 ### 接入自己的应用
 
-给 [`Runtime::new`](../element/runtime.mbt)、桌面 `run` 或 `run_with_commands`、Web `driver.runtime_with_commands` 传入可选的 `frame_task`。生成的 Explorer 入口已传入 `frame_task=@app.frame_task`。已有项目若只迁移 `app/`，还需同步三个平台入口的这个参数。
+给 [`Runtime::new`](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/runtime.mbt)、桌面 `run` 或 `run_with_commands`、Web `driver.runtime_with_commands` 传入可选的 `frame_task`。生成的 Explorer 入口已传入 `frame_task=@app.frame_task`。已有项目若只迁移 `app/`，还需同步三个平台入口的这个参数。
 
 1. 选择函数类型为 `(State) -> Msg?`。有工作返回一条推进消息，取消或完成返回 `None`。`needs_tick()` 也会查询它，因此函数应廉价且无副作用。
 2. 在 `update` 中处理推进消息，为一次调用设置工作量上限。运行时先处理输入、待交付的命令回执与消息流，再根据此时的状态派发至多一条推进消息。单独处理输入、布局重试或同帧重提交都不会额外推进。
@@ -106,7 +108,7 @@ python3 -B scripts/nativebit.py package "../Explorer" --target web --out-dir "..
 
 现行模板使用 [`TaskSlot`](phase7.md#生命周期) 管理当前读取句柄。更换导入批次时先释放旧句柄，已进入应用队列的消息仍需检查批次编号。
 
-在 macOS 和 Windows 上，`run` 和 `run_with_commands` 都接受可选的 [`WindowSource`](../element/window_source.mbt)。窗口每轮先处理输入，再用最新状态非阻塞地查询一次。回调只在 UI 线程执行。按取消时已经就绪的旧结果也会被丢弃。自定义导入器应给每批使用递增票号。
+在 macOS 和 Windows 上，`run` 和 `run_with_commands` 都接受可选的 [`WindowSource`](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/window_source.mbt)。窗口每轮先处理输入，再用最新状态非阻塞地查询一次。回调只在 UI 线程执行。按取消时已经就绪的旧结果也会被丢弃。自定义导入器应给每批使用递增票号。
 
 已有外部导入尚未结束时，请先停掉该来源再调用 `with_files`。这个辅助函数沿用状态中的票号，旧来源的迟到错误可能终止新的分行任务。生成的入口使用独立的导入流程。
 

@@ -417,8 +417,14 @@ def preflight(
         raise ValueError(f"{command} requires macOS or Windows x64. For Web use run PROJECT --target web.")
     if target:
         require_entry(project, target)
-        if not (sdk / "platform" / target / "moon.pkg").is_file():
-            raise ValueError(f"missing SDK platform/{target}/moon.pkg in {sdk}. Restore the SDK.")
+        packages = {
+            "web": ("web_core", "web_signal"),
+            "windows": ("windows/core", "windows/signal"),
+            "macos": ("macos",),
+        }
+        for package in packages[target]:
+            if not (sdk / "platform" / package / "moon.pkg").is_file():
+                raise ValueError(f"missing SDK platform/{package}/moon.pkg in {sdk}. Restore the SDK.")
         if target == "web":
             web_assets(project, sdk)
         elif target != desktop_target():

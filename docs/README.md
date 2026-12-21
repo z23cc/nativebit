@@ -2,7 +2,15 @@
 
 [项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-**当前阶段为 [9.3](phase9.md)**。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。另有一条并行的 [TSX 界面线](#tsx-界面)，B1 编译器和 B2 的 macOS、Web 运行时已合入 main。
+**应用界面统一采用 Signal**。[Studio 9.3](phase9.md) 支持项目搜索。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。另有一条并行的 [TSX 界面线](#tsx-界面)，B1 编译器和 B2 的 macOS、Web 运行时已合入 main。
+
+## 升级到 Signal
+
+旧版 Elm 项目需要迁移。要复现旧应用，请保留原 SDK 快照和锁文件。新建项目请从当前模板开始，把应用状态放入 Signal，在作用域内挂载控件并绑定回调。不要把旧版平台入口复制到新模板。
+
+- 界面从 [Counter](../templates/counter/app/counter.mbt.in) 和 [Gallery](../examples/gallery_app/) 开始。`widgets` 提供控件和编辑器，`dock/layout` 处理布局数据，`dock/signal` 负责交互。
+- 桌面端使用 `run_signal` 或 `run_signal_windows`。Web 使用 [SignalWebEntry](../platform/web_signal/entry.mbt)，与同一 SDK 的 JS 一起发布。宿主要求 NBAX v5。
+- 旧版阶段记录和示例保留历史接口。当前 API 以各包的 `pkg.generated.mbti` 和模板为准。
 
 ## 先选一个入口
 
@@ -20,14 +28,14 @@
 | 在同一个桌面窗口验证文件、编辑器、终端和工作区恢复 | [8.3 · NativeBit Studio](studio.md) |
 | 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是四套模板中唯一支持 `probe` 的模板 |
 | 试用受控组件、键盘导航和无障碍 | [Gallery](../README.mbt.md#component-gallery) 展示选择控件、标签页、模态框和通知 |
-| 共享模块状态和分发异步回执 | [模块订阅与生命周期](actions.md#模块订阅与生命周期)介绍主题广播、定向回执和资源释放 |
+| 管理标签页与后台任务 | [模块订阅与生命周期](actions.md#模块订阅与生命周期)介绍文档身份、任务回执和资源释放 |
 | 并发任务、进度、持续事件和取消 | [任务组](phase7.md#79-并发任务组)按编号管理窗口内的任务 |
 | 发送 GET 或 JSON POST | [HTTP 接入](phase7.md#71-http)介绍 macOS 和 Web 适配器。查看独立示例 [RequestLab](https://github.com/z23cc/RequestLab) 的源码与复建步骤 |
-| 自定义控件外观、搜索选择器、弹层与菜单 | [Headless 控件与统一样式](headless.md) |
+| 自定义控件外观、搜索选择器、弹层与菜单 | [Signal 控件](../widgets/pkg.generated.mbti) |
 | 组织多个标签页、快捷键与命令面板 | [动作目录与多标签应用](actions.md) |
 | 复现一次交互，查看语义树与截图差异 | [UI 检查和回放](ui-testing.md) 覆盖 Web 脚本、视觉基线和 macOS 离屏首帧 |
-| 编辑 JSON、标记错误位置或搜索长响应 | [代码排版与 JSON](phase7.md#73-代码排版与-json) 介绍文本着色、原始行号和查找 |
-| 统一配色、布局间距和键盘选择行为 | [主题与控件](phase7.md#72-主题与控件) 介绍双色主题、紧凑模式、分段选择和状态标记 |
+| 编辑 JSON、标记错误位置或搜索长响应 | [代码排版与 JSON](phase7.md#73-代码排版与-json) 介绍文本着色与查找 |
+| 统一配色、布局间距和键盘选择行为 | [主题与控件](phase7.md#72-主题与控件) 介绍配色和控件样式 |
 | 测试十万行虚拟列表、流式追加和复制回执 | [Logviewer](../README.mbt.md#standalone-log-viewer) 使用生成的日志，适合可重复的测量 |
 | 打开自己的文本文件，跨文件搜索、排序和复制 | [Explorer](phase6.md#运行-explorer) 支持桌面与 Web 选择、拖放，以及桌面 `--open`、最近文件和偏好 |
 | 管理多个桌面窗口 | [窗口生命周期](phase7.md#716-macos-多窗口)与[双计数器示例](../examples/peers_app/app.mbt) |
@@ -49,7 +57,7 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 - **修改应用** · 从生成项目的 `app/` 开始。参阅[组件表](phase6.md#60-组件)、[分帧任务](phase6.md#接入自己的应用)、[桌面文件事件](phase6.md#接入其他桌面工程)和 [Web ABI](../platform/web/WEB_ABI.md)。
 - **调试与打包** · [保存后重启](dev-restart.md)监视外部项目。[应用打包](package-app.md)输出本机应用或静态网站。[源码 SDK 打包](../README.mbt.md#local-source-sdk)输出供开发者复建的 ZIP。
 - **严格复建** · 用 [`pin`](phase7.md#74-开发命令与-sdk-快照) 记录已验证的解压包，构建时加 `--locked`。维护者在源码仓库运行 `python3 -B scripts/nativebit.py release-check` 检查 Web 预览。
-- **升级现有项目** · 先读[安装与升级步骤](phase5-spec.md#55-开发者预览准备)。旧项目保留自己的入口，新增功能需要对照新模板迁移。
+- **升级现有项目** · 请按[升级到 Signal](#升级到-signal)迁移应用和平台入口。
 
 ## TSX 界面
 

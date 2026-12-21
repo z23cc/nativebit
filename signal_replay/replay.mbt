@@ -1,6 +1,5 @@
 ///|
-/// Deterministic `--script` replay on Signal, the counterpart of the Elm
-/// `@element.replay_script`. Each `ScriptFrame` is exactly one
+/// Each `ScriptFrame` in a deterministic replay is exactly one
 /// `SignalHost::step` with no hidden retry; its decoded event ring goes through
 /// `SignalHost::process` first. `PacketFailed` carries the step's error code:
 /// a refused flush, a failed mount, or `-2` when the frame could not be encoded.

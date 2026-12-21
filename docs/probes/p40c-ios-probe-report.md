@@ -15,7 +15,7 @@
 
 | 项 | 结果 | 证据级别 |
 |---|---|---|
-| MoonBit 真实核心（`@engine`+`@element`+`@base`+`@wb_app`）→ iOS device / simulator 静态库 | 通过：11/11 对象分别标 `IOS` / `IOSSIMULATOR`，0 个 `MACOS` | 本机实测 + `macos-latest` CI 实测 |
+| MoonBit 真实核心（`engine`+`element`+`base`+`workbench_app`）→ iOS device / simulator 静态库 | 通过：11/11 对象分别标 `IOS` / `IOSSIMULATOR`，0 个 `MACOS` | 本机实测 + `macos-latest` CI 实测 |
 | `.xcframework`（`ios-arm64` + `ios-arm64-simulator`） | 通过，内含归档与已验证 slice 逐字节一致 | 本机实测 + `macos-latest` CI 实测 |
 | 最小 UIKit + `CAMetalLayer` `.app`（device + simulator） | 链接通过；`minos 17.0`；`otool -L` 仅含 iOS 系统框架，0 AppKit | 本机实测 + `macos-latest` CI 实测 |
 | 端到端链路（Mac Catalyst 正常 + 强制 `METAL_DEVICE=nil` 降级） | 通过 | Mac Catalyst 宿主冒烟（本机 M5 Max + `macos-latest`） |

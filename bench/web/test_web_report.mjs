@@ -38,7 +38,7 @@ describe("web_report helpers", () => {
   });
 
   it("compares parity across text digests, overlay digests, and node counts", () => {
-    const elm = {
+    const reference = {
       text_digests: ["aaa", "bbb"],
       overlay_digests: ["o1", "o2"],
       node_counts: [100, 100],
@@ -48,7 +48,7 @@ describe("web_report helpers", () => {
       overlay_digests: ["o1", "o2"],
       node_counts: [105, 95],
     };
-    assert.deepEqual(compareParity(elm, exact, { workload: "W3", expectedFrames: 2 }), {
+    assert.deepEqual(compareParity(reference, exact, { workload: "W3", expectedFrames: 2 }), {
       match: true,
       mismatch_count: 0,
       mismatches: [],
@@ -59,7 +59,7 @@ describe("web_report helpers", () => {
       overlay_digests: ["o1", "ODIFF"],
       node_counts: [100, 106],
     };
-    const res = compareParity(elm, bad, { workload: "W3", expectedFrames: 2 });
+    const res = compareParity(reference, bad, { workload: "W3", expectedFrames: 2 });
     assert.equal(res.match, false);
     assert.equal(res.mismatch_count, 3);
     assert.deepEqual(
@@ -90,15 +90,13 @@ describe("web_report helpers", () => {
       ...(impl === "tsx" ? { app_handler_calls: Array(60).fill(0), bundle_calls: Array(60).fill(0) } : {}),
     });
     const agg = aggregateWorkload("W5", {
-      elm: [makeIncomplete("elm")],
       signal: [makeIncomplete("signal")],
       tsx: [makeIncomplete("tsx")],
     });
     assert.equal(agg.parity.status, "invalid");
-    assert.equal(agg.implementations.elm.valid, false);
     assert.equal(agg.implementations.signal.valid, false);
     assert.equal(agg.implementations.tsx.valid, false);
-    assert.equal(agg.parity.vs_elm.signal.match, false);
+    assert.equal(agg.parity.tsx_vs_signal.match, false);
   });
 
   it("fails closed on identical decode errors across all implementations", () => {
@@ -122,14 +120,12 @@ describe("web_report helpers", () => {
       ...(impl === "tsx" ? { app_handler_calls: Array(120).fill(0), bundle_calls: Array(120).fill(0) } : {}),
     });
     const agg = aggregateWorkload("W3", {
-      elm: [makeDecodeErr("elm")],
       signal: [makeDecodeErr("signal")],
       tsx: [makeDecodeErr("tsx")],
     });
     assert.equal(agg.parity.status, "invalid");
-    assert.ok(agg.parity.invalid_reasons.length >= 3);
-    assert.equal(agg.parity.vs_elm.signal.match, false);
-    assert.equal(agg.parity.vs_elm.tsx.match, false);
+    assert.ok(agg.parity.invalid_reasons.length >= 2);
+    assert.equal(agg.parity.tsx_vs_signal.match, false);
   });
 
   it("folds TSX app_handler_calls_ok into run validity", () => {
@@ -179,14 +175,12 @@ describe("web_report helpers", () => {
     const agg = aggregateWorkload(
       "W2",
       {
-        elm: [makeRaw("elm", 3.0), makeRaw("elm", 4.0), makeRaw("elm", 5.0)],
         signal: [makeRaw("signal", 1.0), makeRaw("signal", 2.0), makeRaw("signal", 3.0)],
         tsx: [makeRaw("tsx", 1.5), makeRaw("tsx", 2.5), makeRaw("tsx", 3.5)],
       },
       { expectedFrames: 2 },
     );
     assert.equal(agg.parity.status, "match");
-    assert.equal(agg.implementations.elm.medians.p50_ms, 4);
     assert.equal(agg.implementations.signal.medians.p50_ms, 2);
     assert.equal(agg.implementations.tsx.medians.p50_ms, 2.5);
   });

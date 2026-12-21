@@ -3,8 +3,7 @@
  * C2c Web benchmark report runner (observational only, no gate).
  *
  * Runs the W2/W3/W5/W6/W8 workloads in headless Chrome across:
- *   - elm:    wasm-gc WebDriver (platform/web)
- *   - signal: wasm-gc SignalWebDriver (platform/web_signal)
+ *   - signal: wasm-gc SignalWebDriver (platform/web_signal), the parity reference
  *   - tsx:    browser-native TSX bundle on SignalWebDriver (platform/web_signal/js/nb_tsx_web_host.mjs)
  *
  * Reuses scripts/chrome_page.mjs and scripts/proc_harness.mjs (C1x).
@@ -22,7 +21,8 @@ import { withHarness } from "../../scripts/proc_harness.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const ALL_WORKLOADS = ["W2", "W3", "W5", "W6", "W8"];
-export const ALL_IMPLS = ["elm", "signal", "tsx"];
+export const REFERENCE_IMPL = "signal";
+export const ALL_IMPLS = [REFERENCE_IMPL, "tsx"];
 export const EXPECTED_FRAMES = { W2: 240, W3: 120, W5: 60, W6: 60, W8: 600 };
 export const EDITOR_WORKLOADS = new Set(["W3", "W5", "W6"]);
 export const EXPECTED_TSX_HANDLER_CALLS = { W2: 0, W3: 0, W5: 0, W6: 0, W8: 1 };
@@ -73,13 +73,13 @@ export function compareParity(reference, sample, { workload, expectedFrames = EX
   const actTexts = sample?.text_digests ?? [];
   const textFrames = Math.max(expectedFrames ?? 0, refTexts.length, actTexts.length);
   for (let i = 0; i < textFrames; i++) {
-    const elmText = refTexts[i];
+    const refText = refTexts[i];
     const actualText = actTexts[i];
-    if (!isValidDigest(elmText) || !isValidDigest(actualText) || elmText !== actualText) {
+    if (!isValidDigest(refText) || !isValidDigest(actualText) || refText !== actualText) {
       mismatches.push({
         frame: i + 1,
         component: "text_digest",
-        elm: elmText ?? null,
+        reference: refText ?? null,
         actual: actualText ?? null,
       });
     }
@@ -89,13 +89,13 @@ export function compareParity(reference, sample, { workload, expectedFrames = EX
     const actOverlays = sample?.overlay_digests ?? [];
     const overlayFrames = Math.max(expectedFrames ?? 0, refOverlays.length, actOverlays.length);
     for (let i = 0; i < overlayFrames; i++) {
-      const elmOverlay = refOverlays[i];
+      const refOverlay = refOverlays[i];
       const actOverlay = actOverlays[i];
-      if (!isValidDigest(elmOverlay) || !isValidDigest(actOverlay) || elmOverlay !== actOverlay) {
+      if (!isValidDigest(refOverlay) || !isValidDigest(actOverlay) || refOverlay !== actOverlay) {
         mismatches.push({
           frame: i + 1,
           component: "overlay_digest",
-          elm: elmOverlay ?? null,
+          reference: refOverlay ?? null,
           actual: actOverlay ?? null,
         });
       }
@@ -105,19 +105,19 @@ export function compareParity(reference, sample, { workload, expectedFrames = EX
   const actNodes = sample?.node_counts ?? [];
   const nodeFrames = Math.max(expectedFrames ?? 0, refNodes.length, actNodes.length);
   for (let i = 0; i < nodeFrames; i++) {
-    const elmNodes = refNodes[i];
+    const refNodeCount = refNodes[i];
     const actualNodes = actNodes[i];
     if (
-      !Number.isInteger(elmNodes) ||
-      elmNodes <= 0 ||
+      !Number.isInteger(refNodeCount) ||
+      refNodeCount <= 0 ||
       !Number.isInteger(actualNodes) ||
       actualNodes <= 0 ||
-      Math.abs(elmNodes - actualNodes) * 100 > elmNodes * 5
+      Math.abs(refNodeCount - actualNodes) * 100 > refNodeCount * 5
     ) {
       mismatches.push({
         frame: i + 1,
         component: "node_count",
-        elm: elmNodes ?? null,
+        reference: refNodeCount ?? null,
         actual: actualNodes ?? null,
       });
     }
@@ -248,39 +248,31 @@ export function aggregateWorkload(workload, rawByImpl, { expectedFrames = EXPECT
       runs,
     };
   }
-  const elmRuns = Array.isArray(rawByImpl?.elm) ? rawByImpl.elm : [];
-  const elmRef = elmRuns[0];
-  const roundConsistency = {
-    elm: elmRuns.slice(1).map((run, idx) => ({
-      round: idx + 2,
-      ...compareParity(elmRef, run, { workload, expectedFrames }),
-    })),
+  const refRuns = Array.isArray(rawByImpl?.[REFERENCE_IMPL]) ? rawByImpl[REFERENCE_IMPL] : [];
+  const refFirst = refRuns[0];
+  const signalRoundConsistency = refRuns.slice(1).map((run, idx) => ({
+    round: idx + 2,
+    ...compareParity(refFirst, run, { workload, expectedFrames }),
+  }));
+  const tsxRuns = Array.isArray(rawByImpl?.tsx) ? rawByImpl.tsx : [];
+  const tsxRounds = tsxRuns.map((run, idx) => ({
+    round: idx + 1,
+    ...compareParity(refRuns[idx] ?? refFirst, run, { workload, expectedFrames }),
+  }));
+  const tsxVsSignal = {
+    match: tsxRounds.length > 0 && tsxRounds.every((r) => r.match),
+    rounds: tsxRounds,
   };
-  const vsElm = {};
-  for (const impl of ["signal", "tsx"]) {
-    const implRuns = Array.isArray(rawByImpl?.[impl]) ? rawByImpl[impl] : [];
-    const rounds = implRuns.map((run, idx) => ({
-      round: idx + 1,
-      ...compareParity(elmRuns[idx] ?? elmRef, run, { workload, expectedFrames }),
-    }));
-    vsElm[impl] = {
-      match: rounds.length > 0 && rounds.every((r) => r.match),
-      rounds,
-    };
-  }
   const digestsAgree =
-    elmRuns.length > 0 &&
-    roundConsistency.elm.every((r) => r.match) &&
-    vsElm.signal.match &&
-    vsElm.tsx.match;
+    refRuns.length > 0 && signalRoundConsistency.every((r) => r.match) && tsxVsSignal.match;
   const allValid = invalidReasons.length === 0;
   const status = !allValid ? "invalid" : digestsAgree ? "match" : "mismatch";
   return {
     parity: {
       status,
       ...(invalidReasons.length > 0 ? { invalid_reasons: invalidReasons } : {}),
-      elm_round_consistency: roundConsistency.elm,
-      vs_elm: vsElm,
+      signal_round_consistency: signalRoundConsistency,
+      tsx_vs_signal: tsxVsSignal,
     },
     implementations: result,
   };
@@ -393,16 +385,8 @@ import { createMirror } from "/platform/web/js/nb_aria_mirror.mjs";
 import { instantiateTsxApp } from "/platform/web_signal/js/nb_tsx_web_host.mjs";
 
 const WASM_OPTS = { builtins: ["js-string"], importedStringConstants: "_" };
-let elmModulePromise;
 let signalModulePromise;
 let runCounter = 0;
-
-function getElmModule() {
-  elmModulePromise ??= fetch("/wasm/web_bench_elm.wasm")
-    .then(r => { if (!r.ok) throw new Error("elm wasm fetch " + r.status); return r.arrayBuffer(); })
-    .then(bytes => WebAssembly.compile(bytes, WASM_OPTS));
-  return elmModulePromise;
-}
 
 function getSignalModule() {
   signalModulePromise ??= fetch("/wasm/web_bench_signal.wasm")
@@ -438,95 +422,6 @@ function recordParity(parity, frameIndex, isEditor, out) {
   out.text_digests.push(parity.text_digest);
   out.nbfp_digests.push(parity.nbfp_digest);
   if (isEditor) out.overlay_digests.push(parity.overlay_digest);
-}
-
-async function runElm(workload) {
-  const { canvas, mirror } = createStage();
-  const shaper = createShaper();
-  const renderer = createRenderer(canvas, shaper);
-  let lastPacked = "";
-  let lastLen = 0;
-  let axPublishCount = 0;
-  let exports;
-  const push = (name, ...args) => { exports?.[name]?.(...args); };
-  const input = createInput(canvas, push, { forceTextarea: true });
-  const mirrorHost = createMirror(mirror, push);
-  mirrorHost.negotiate(1);
-  const host = {
-    ...shaper.imports,
-    ...renderer.imports,
-    ...input.imports,
-    monotonic_ms: () => performance.now(),
-    publish_ax_snapshot(packed, len) {
-      axPublishCount++;
-      return mirrorHost.publish_ax_snapshot(packed, len);
-    },
-    ax_stage_value: mirrorHost.ax_stage_value,
-    submit_frame_ext(basePacked, baseLen, extPacked, extLen) {
-      lastPacked = basePacked;
-      lastLen = baseLen;
-      return renderer.imports.submit_frame_ext(basePacked, baseLen, extPacked, extLen);
-    },
-  };
-  const mod = await getElmModule();
-  exports = (await WebAssembly.instantiate(mod, { host })).exports;
-  try {
-    const initRc = exports.bench_init(workload, 2.0, primaryMod(), 16);
-    if (initRc !== 0) throw new Error("elm bench_init failed: " + initRc);
-    const meta = JSON.parse(exports.bench_meta_json());
-    canvas.style.width = meta.width + "px";
-    canvas.style.height = meta.height + "px";
-    let nowMs = 1000.0;
-    for (let i = 0; i < meta.warmup; i++) {
-      exports.bench_prepare_step(i);
-      const rc = exports.bench_step(i, nowMs);
-      if (rc < 0) throw new Error("elm warmup step failed: " + rc);
-      nowMs += meta.interval_ms;
-    }
-    axPublishCount = 0;
-    const frame_ms = [];
-    const parityOut = {
-      node_counts: [],
-      visible_text_counts: [],
-      text_digests: [],
-      nbfp_digests: [],
-      overlay_digests: [],
-      parity_errors: [],
-    };
-    let accepted = 0;
-    for (let i = 0; i < meta.frames; i++) {
-      exports.bench_prepare_step(meta.warmup + i);
-      const t0 = performance.now();
-      const rc = exports.bench_step(meta.warmup + i, nowMs);
-      const t1 = performance.now();
-      if (rc < 0) throw new Error("elm sample step failed: " + rc);
-      frame_ms.push(t1 - t0);
-      if (rc === 1) {
-        accepted++;
-        const parity = JSON.parse(exports.bench_frame_parity_json(lastPacked, lastLen));
-        recordParity(parity, i + 1, meta.is_editor, parityOut);
-      }
-      nowMs += meta.interval_ms;
-    }
-    const ime = JSON.parse(exports.bench_ime_json());
-    return {
-      workload, impl: "elm", frames: meta.frames, accepted,
-      expected_visible: meta.expected_visible,
-      ax_publish_count: axPublishCount,
-      frame_ms,
-      node_counts: parityOut.node_counts,
-      visible_text_counts: parityOut.visible_text_counts,
-      text_digests: parityOut.text_digests,
-      nbfp_digests: parityOut.nbfp_digests,
-      parity_errors: parityOut.parity_errors,
-      ...(meta.is_editor ? { overlay_digests: parityOut.overlay_digests } : {}),
-      ...(ime ? { ime } : {}),
-    };
-  } finally {
-    exports.nb_wb_dispose();
-    input.dispose();
-    mirrorHost.dispose();
-  }
 }
 
 async function runSignal(workload) {
@@ -729,7 +624,6 @@ async function runTsx(workload) {
 
 window.__runBench = async (workload, impl) => {
   await document.fonts.ready;
-  if (impl === "elm") return await runElm(workload);
   if (impl === "signal") return await runSignal(workload);
   if (impl === "tsx") return await runTsx(workload);
   throw new Error("Unknown impl: " + impl);
@@ -739,7 +633,6 @@ window.__benchReady = true;
 
 async function startAssetServer() {
   const routes = new Map([
-    ["/wasm/web_bench_elm.wasm", join(REPO_ROOT, "_build/wasm-gc/release/build/examples/web_bench_elm/web_bench_elm.wasm")],
     ["/wasm/web_bench_signal.wasm", join(REPO_ROOT, "_build/wasm-gc/release/build/examples/web_bench_signal/web_bench_signal.wasm")],
   ]);
   const server = createServer(async (req, res) => {
@@ -800,14 +693,13 @@ async function main() {
         "examples/bench_gate/tsx/build.sh",
         ...opts.workloads,
       ]);
-      console.log("Building wasm-gc benchmark modules...");
+      console.log("Building wasm-gc benchmark module...");
       await runSubprocess(harness, "moon-build", "moon", [
         "build",
         "--target",
         "wasm-gc",
         "--release",
         "--strip",
-        "examples/web_bench_elm",
         "examples/web_bench_signal",
       ]);
     }
@@ -834,7 +726,7 @@ async function main() {
         }
 
         for (const workload of opts.workloads) {
-          const rawByImpl = { elm: [], signal: [], tsx: [] };
+          const rawByImpl = Object.fromEntries(ALL_IMPLS.map((impl) => [impl, []]));
           roundOrders[workload] = [];
           for (let round = 0; round < opts.rounds; round++) {
             const start = round % ALL_IMPLS.length;
@@ -891,13 +783,13 @@ async function main() {
       browser_product: browserInfo.product ?? "unknown",
       browser_user_agent: browserInfo.userAgent ?? "unknown",
       timing_method:
-        "performance.now() around per-frame input application + WebDriver/SignalWebDriver step (main thread; workload inputs prepared before the timed span)",
+        "performance.now() around per-frame input application + SignalWebDriver step (main thread; workload inputs prepared before the timed span)",
       parity_definition:
-        "Shared examples/bench_gate/shared definitions: visible text digest (FNV-1a), NBFP overlay quad digest for W3/W5/W6, and scene node counts within 5% of Elm; fail-closed on missing frames, decode errors, or invalid runs",
+        "Shared examples/bench_gate/shared definitions: visible text digest (FNV-1a), NBFP overlay quad digest for W3/W5/W6, and scene node counts within 5% of Signal; TSX is compared with Signal round by round and Signal rounds with its first round; fail-closed on missing frames, decode errors, or invalid runs",
       ax_disclosure:
-        "All three Web implementations run their production Web AX path inside the timed frame (Elm WebDriver.publish_accepted; Signal/TSX SignalWebDriver with SceneDriver.encode_ax_packet_v5). macOS bench_gate does no AX work, so Web-vs-macOS comparisons include AX only on Web.",
+        "Both Web implementations run their production Web AX path inside the timed frame (SignalWebDriver with SceneDriver.encode_ax_packet_v5). macOS bench_gate does no AX work, so Web-vs-macOS comparisons include AX only on Web.",
       input_semantics:
-        "The drivers receive the same characters, scroll offsets and marked text. Elm W3/W5 simulate browser keydown, text commit and keyup without DOM event delivery. Only the commit carries the current session and an increasing Web edit sequence. Native Elm embeds the edit in the key event with the workload sequence. Signal and TSX send W3/W5 text directly to SceneDriver as KeyInput::text. Elm W6 uses a synthetic IME event with empty chars instead of native key 45/'z'.",
+        "The drivers receive the same characters, scroll offsets and marked text. Signal and TSX send W3/W5 text directly to SceneDriver as KeyInput::text.",
     },
     round_orders: roundOrders,
     parity_summary: {

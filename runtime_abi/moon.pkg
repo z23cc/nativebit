@@ -2,8 +2,7 @@
 // handle surface and the native `RowTemplateIR` renderer, shared verbatim by
 // the desktop (QuickJS) and Web (browser JS) hosts.
 //
-// Pure on all four targets and imported by nothing under the root package,
-// `engine/`, `element/` or `examples/`, so no zero-JS artifact can reach it.
+// Pure on all four targets and shared by Signal applications and TSX hosts.
 // It never links a JS engine: script is reached only through `BundlePort`.
 import {
   "z23cc/nativebit" @nb,

@@ -49,10 +49,8 @@ function buttonOf(button) {
 }
 
 export function createInput(canvas, send, {
-  forceTextarea = false, pasteWhileImeInactive: pasteInactive = false, scriptKeymap: keymap = false,
+  forceTextarea = false, pasteWhileImeInactive = false, scriptKeymap = false,
 } = {}) {
-  // A page that learns the entry's kind only once it is instantiated sets these with configure().
-  let pasteWhileImeInactive = pasteInactive, scriptKeymap = keymap;
   const document = canvas.ownerDocument;
   const view = document.defaultView ?? globalThis;
   const nav = view.navigator;
@@ -536,9 +534,6 @@ export function createInput(canvas, send, {
   return {
     imports, push,
     setFocusSync(fn) { syncInput = fn; },
-    configure(options) {
-      ({ pasteWhileImeInactive = pasteWhileImeInactive, scriptKeymap = scriptKeymap } = options);
-    },
     frameSettled() { pendingFocus = false; },
     get editContext() { return editContext; },
     textarea,

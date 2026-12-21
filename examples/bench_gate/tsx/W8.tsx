@@ -1,8 +1,8 @@
 import { Box, Keymap, Text, createSignal } from "@nativebit/tsx";
 
 // W8: a 20×50 grid of text cells. Each `write` (F1 from the host) changes the
-// next cell in row-major order, the same sequence as the Elm and Signal
-// versions: write `i` sets cell `i % 1000` to `1000 + i`. The mount root is
+// next cell in row-major order, the same sequence as the Signal version:
+// write `i` sets cell `i % 1000` to `1000 + i`. The mount root is
 // the screen's root box.
 const rows = 20;
 const columns = 50;

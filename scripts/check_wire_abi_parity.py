@@ -4,7 +4,7 @@
 1. Compiles `platform/common/nb_wire.h` using the host C compiler (`clang`, `gcc`, or MSVC `cl`)
    verifying all `NB_STATIC_ASSERT` sizes and critical `offsetof` field layouts.
 2. Parses C constants from `platform/common/nb_wire.h` and cross-checks exact numeric parity
-   against MoonBit `pub let` constants in `engine/` and `element/`.
+   against MoonBit `pub let` constants in `engine/` and `host/`.
 """
 
 from __future__ import annotations

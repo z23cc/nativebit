@@ -11,8 +11,8 @@ Implements `docs/phase3-spec.md` §4.2, §4.3.2, and §5 row P3.6:
                    macOS `CLOCK_UPTIME_RAW` spawn alignment, lifecycle-aware whole-process-tree
                    `proc_pid_rusage` (`ri_phys_footprint` + live/exited-child CPU%), symmetric
                    optional Electron baseline (`W0`–`W7`), and explicit `"NSH: not measured"`.
-  - `--mode compare`: Interleaved Elm, Signal and TSX release runs with per-frame parity
-                      checks and timing gates against the Elm median.
+  - `--mode compare`: Interleaved Signal and TSX release runs. Signal is the reference;
+                      TSX gets per-frame parity checks and timing gates against the Signal median.
 """
 
 from __future__ import annotations
@@ -718,7 +718,8 @@ def run_live_mode(out_json: Path, w0_runs: int, idle_ms: int) -> int:
     return 0
 
 
-COMPARE_IMPLS = ("elm", "signal", "tsx")
+COMPARE_REFERENCE = "signal"
+COMPARE_IMPLS = (COMPARE_REFERENCE, "tsx")
 COMPARE_SAMPLE_TIMEOUT_SECONDS = 120
 COMPARE_FRAMES = {"W2": 240, "W3": 120, "W5": 60, "W6": 60, "W8": 600}
 COMPARE_GATES = {
@@ -780,7 +781,7 @@ def compare_sample_error(workload: str, implementation: str, sample: dict[str, A
         if value is None or value < 0:
             return f"invalid timing metric: {key}"
     if workload == "W6":
-        for metric, expected in w6_hard_metrics(implementation).items():
+        for metric, expected in W6_HARD_METRICS.items():
             value = sample.get(metric)
             if type(value) is not type(expected) or (type(value) is int and value < 0):
                 return f"missing or invalid W6 behavior metric: {metric}"
@@ -804,30 +805,28 @@ def compare_sample_error(workload: str, implementation: str, sample: dict[str, A
     return None
 
 
-def w6_hard_metrics(implementation: str) -> dict[str, int | bool]:
-    expected: dict[str, int | bool] = {"discard_ime": 0, "marked_preserved": True}
-    if implementation in ("signal", "tsx"):
-        expected["ime_l1a_l4_dispatches"] = 0
-    return expected
+W6_HARD_METRICS: dict[str, int | bool] = {"discard_ime": 0, "marked_preserved": True, "ime_l1a_l4_dispatches": 0}
 
 
 def compare_parity(reference: dict[str, Any], sample: dict[str, Any]) -> str | None:
-    for frame, (elm, actual) in enumerate(zip(reference["text_digests"], sample["text_digests"]), 1):
-        if elm != actual:
+    for frame, (expected, actual) in enumerate(zip(reference["text_digests"], sample["text_digests"]), 1):
+        if expected != actual:
             return f"frame {frame}: visible text digest differs"
     if "overlay_digests" in reference and "overlay_digests" in sample:
-        for frame, (elm, actual) in enumerate(zip(reference["overlay_digests"], sample["overlay_digests"]), 1):
-            if elm != actual:
+        for frame, (expected, actual) in enumerate(zip(reference["overlay_digests"], sample["overlay_digests"]), 1):
+            if expected != actual:
                 return f"frame {frame}: text overlay digest differs"
-    for frame, (elm, actual) in enumerate(zip(reference["node_counts"], sample["node_counts"]), 1):
-        if abs(elm - actual) * 100 > elm * 5:
-            return f"frame {frame}: {actual} scene nodes vs {elm} in Elm (limit 5%)"
-    for frame, (elm, actual) in enumerate(zip(reference["normalized_nbfp_digests"], sample["normalized_nbfp_digests"]), 1):
-        if elm != actual:
+    for frame, (expected, actual) in enumerate(zip(reference["node_counts"], sample["node_counts"]), 1):
+        if abs(expected - actual) * 100 > expected * 5:
+            return f"frame {frame}: {actual} scene nodes vs {expected} in Signal (limit 5%)"
+    for frame, (expected, actual) in enumerate(
+        zip(reference["normalized_nbfp_digests"], sample["normalized_nbfp_digests"]), 1
+    ):
+        if expected != actual:
             return f"frame {frame}: normalized NBFP digest differs"
     for metric in COMPARE_SHAPE_COUNTERS:
-        if (actual := sample[metric]) != (elm := reference[metric]):
-            return f"{metric}: {actual} vs {elm} in Elm"
+        if (actual := sample[metric]) != (expected := reference[metric]):
+            return f"{metric}: {actual} vs {expected} in Signal"
     return None
 
 
@@ -835,12 +834,13 @@ def compare_verdict(
     workload: str, samples: dict[str, list[dict[str, Any]]], rounds: int
 ) -> dict[str, Any]:
     results: dict[str, Any] = {}
-    baseline = samples["elm"]
+    baseline = samples[COMPARE_REFERENCE]
     for implementation in COMPARE_IMPLS:
         runs = samples[implementation]
         result: dict[str, Any] = {"runs": runs}
         results[implementation] = result
-        if len(runs) == 1 and runs[0].get("status") == "unavailable" and implementation != "elm":
+        is_reference = implementation == COMPARE_REFERENCE
+        if len(runs) == 1 and runs[0].get("status") == "unavailable" and not is_reference:
             result["status"] = "unavailable"
             continue
         errors = []
@@ -851,22 +851,22 @@ def compare_verdict(
                 errors.append(f"round {index}: {reason}")
         hard_gates = {}
         if not errors and workload == "W6":
-            for key, expected in w6_hard_metrics(implementation).items():
+            for key, expected in W6_HARD_METRICS.items():
                 actual = [run[key] for run in runs]
                 hard_gates[key] = {"expected": expected, "actual": actual, "pass": all(value == expected for value in actual)}
             result["hard_gates"] = hard_gates
-        if not errors and implementation == "elm":
+        if not errors and is_reference:
             if any(not gate["pass"] for gate in hard_gates.values()):
-                errors.append("Elm reference failed a W6 behavior gate")
+                errors.append("Signal reference failed a W6 behavior gate")
             for index, run in enumerate(runs[1:], 2):
                 if reason := compare_parity(baseline[0], run):
                     errors.append(f"round {index} vs round 1: {reason}")
-        if not errors and implementation != "elm":
-            if results["elm"]["status"] == "invalid":
-                errors.append("Elm reference is invalid")
+        if not errors and not is_reference:
+            if results[COMPARE_REFERENCE]["status"] == "invalid":
+                errors.append("Signal reference is invalid")
             else:
-                for index, (elm, run) in enumerate(zip(baseline, runs), 1):
-                    if reason := compare_parity(elm, run):
+                for index, (reference, run) in enumerate(zip(baseline, runs), 1):
+                    if reason := compare_parity(reference, run):
                         errors.append(f"round {index}: {reason}")
         if errors:
             result.update(status="invalid", errors=errors)
@@ -877,12 +877,16 @@ def compare_verdict(
             if len(values) == rounds:
                 medians[key] = statistics.median(values)
         result["medians"] = medians
-        if implementation == "elm":
+        if is_reference:
             result["status"] = "reference"
             continue
-        elm_medians = results["elm"]["medians"]
+        reference_medians = results[COMPARE_REFERENCE]["medians"]
         gates = {
-            key: {"elm": elm_medians[key], "actual": medians[key], "pass": medians[key] <= elm_medians[key]}
+            key: {
+                "reference": reference_medians[key],
+                "actual": medians[key],
+                "pass": medians[key] <= reference_medians[key],
+            }
             for key in COMPARE_GATES[workload]
         }
         passed = all(gate["pass"] for gate in gates.values()) and all(

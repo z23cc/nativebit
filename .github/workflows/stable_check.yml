@@ -178,7 +178,7 @@ jobs:
 
       - name: Exercise Studio with a temporary project and workspace
         run: |
-          moon test --target native --deny-warn platform/desktop examples/studio
+          moon test --target native --deny-warn platform/macos/workspace_store examples/studio
           python3 -B scripts/test_studio.py -v
 
       - name: Test Windows library build isolation
@@ -232,13 +232,12 @@ jobs:
           node platform/web/js/test_explorer_files.mjs
           python3 -B scripts/test_explorer.py -v
 
-      - name: Test the counter, gallery, log viewer and NBAX v1–v4 in Chromium and WebKit
+      - name: Test the Signal counter, gallery and log viewer in Chromium and WebKit
         env:
           NATIVEBIT_TEST_WEB: "1"
         run: >-
           python3 scripts/test_nativebit.py NativeBitTests.test_web_counter
-          NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer NativeBitTests.test_web_nbax
-          NativeBitTests.test_web_nbax_v4 -v
+          NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer -v
 
   # Phase 4 P4.0c Windows x64 MSVC + headless D3D11 WARP probe (`docs/phase4-spec.md` §2.3 W-P1).
   windows-warp-probe:
@@ -339,12 +338,12 @@ jobs:
       - name: moon update
         run: moon update
 
-      - name: moon check (headless, platform/web, platform/web_core, platform/web_signal & examples/web_workbench, wasm-gc)
+      - name: moon check (platform/web_core, platform/web_signal & examples/web_workbench, wasm-gc)
         run: |
-          moon check --deny-warn --target wasm-gc headless platform/web platform/web_core platform/web_signal examples/web_workbench
+          moon check --deny-warn --target wasm-gc platform/web_core platform/web_signal examples/web_workbench
           # Native is the canonical backend. Compare Wasm-GC's generated interfaces explicitly.
-          moon info --target wasm-gc headless platform/web platform/web_core platform/web_signal examples/web_workbench
-          for pkg in headless platform/web platform/web_core platform/web_signal examples/web_workbench; do
+          moon info --target wasm-gc platform/web_core platform/web_signal examples/web_workbench
+          for pkg in platform/web_core platform/web_signal examples/web_workbench; do
             diff -u "$pkg/pkg.generated.mbti" "_build/wasm-gc/debug/check/$pkg/${pkg##*/}.mbti"
           done
 

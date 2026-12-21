@@ -2,7 +2,7 @@
 
 This document covers the Wasm-GC ↔ JS contract for `platform/web_signal`, `examples/web_workbench` and generated `web/` entries. See the [platform specification](../../docs/phase4-spec.md), [bridge measurements](../../docs/probes/p40c-web-probe-report.md) and [deployment instructions](../../docs/package-app.md#deployment-contents).
 
-The [Signal driver](../web_signal/signal_driver.mbt) uses [web_core](../web_core/) for browser ports, packing and input translation. It has no dependency on the Elm driver. The JS host remains in [platform/web/js](js/).
+The [Signal driver](../web_signal/signal_driver.mbt) uses [web_core](../web_core/) for browser ports, packing and input translation. The JS host remains in [platform/web/js](js/).
 
 | Generated entry | NBAX | Copy command completion | Additional entry requirements |
 |---|---:|---|---|
@@ -19,7 +19,7 @@ WebAssembly.compile(bytes, { builtins: ["js-string"], importedStringConstants: "
 
 Use [`SignalWebEntry::post`](../web_signal/post.mbt) for asynchronous JS callbacks. Wake the host when it returns `1`. The callback runs in input order and only for the session that accepted it.
 
-An Elm application can use [`WebDriver::post_message(msg)`](driver.mbt). It returns false without a session. On success, wake the host. The next step applies posted messages in order after processing input for the displayed frame, before rendering. Replacing or disposing the session discards its queue. For example, a click on **Copy line** queued before import completion still copies from the displayed document.
+
 
 ## 1. Bulk Binary Packing over JS String Builtins (UTF-16 Code Units)
 
@@ -68,7 +68,7 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 - `host.set_cursor(cursor_kind: Int32) -> Unit`
 - `host.clipboard_write(text: String) -> Unit` (async fire-and-forget `navigator.clipboard.writeText`; `NB_SHELLCAP_SYNC_CLIPBOARD == 0`).
 - `host.command_copy(id_lo: Int32, id_hi: Int32, text: String, generation: Int32) -> Int32`
-  Copies the text of an app `Copy` command `id` (UInt64 split into two 32-bit halves). Only entries built with `driver.runtime_with_commands(...)`, or Signal entries whose app submits a `FrameWork` copy, call it. The JS host always provides it, so entries that do not import it keep working. It returns `-1` while `navigator.clipboard.writeText` is pending and later calls `nb_wb_finish_copy(id_lo, id_hi, result, generation)` exactly once. Then it requests a frame. A fulfilled write reports `0` (Done), a `NotAllowedError` reports `1` (Denied) and any other failure reports `2` (Unavailable). It returns `2` immediately when `writeText` or the `nb_wb_finish_copy` export is missing or the session is disposed, and `1` or `2` when `writeText` throws synchronously. After disposal a late result is dropped, so a remounted instance never receives it. Edit-shortcut copies keep using `clipboard_write`.
+  Copies the text of an app `Copy` command `id` (UInt64 split into two 32-bit halves). Signal entries call it for `FrameWork` copy commands. The JS host always provides it, so entries that do not import it keep working. It returns `-1` while `navigator.clipboard.writeText` is pending and later calls `nb_wb_finish_copy(id_lo, id_hi, result, generation)` exactly once. Then it requests a frame. A fulfilled write reports `0` (Done), a `NotAllowedError` reports `1` (Denied) and any other failure reports `2` (Unavailable). It returns `2` immediately when `writeText` or the `nb_wb_finish_copy` export is missing or the session is disposed, and `1` or `2` when `writeText` throws synchronously. After disposal a late result is dropped, so a remounted instance never receives it. Edit-shortcut copies keep using `clipboard_write`.
 - `host.publish_ax_snapshot(nbax_u16: String, nbax_len: Int32) -> Unit` (materializes/updates lightweight sibling ARIA mirror on `Accepted`; see §4).
 - `host.ax_stage_value(rev: UInt32, packed_id_lo: UInt32, packed_id_hi: UInt32, value: String) -> Unit` (stages >64KB external value string before `publish_ax_snapshot`).
 
@@ -76,31 +76,31 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 
 Each Web entry is a `wasm-gc` foreign library. It declares its own `#export_name` wrappers and keeps the workbench ABI's `nb_wb_` prefix. All entries export `nb_wb_protocol_version`, `nb_wb_init`, `nb_wb_step`, `nb_wb_needs_frame`, `nb_wb_dispose`, `nb_wb_push_*`, `nb_wb_font_ready` and `nb_wb_debug_stat`.
 
-An Elm entry owns one `@web.WebDriver[State, Msg]`. It reports debug kinds `0–5` and `9–23`. Only the workbench uses the two demo surface arguments of `nb_wb_init`, `nb_wb_surface_dirty`, debug kinds `6–8`, `nb_wb_debug_last_clipboard` and `nb_wb_run_script`.
+Only the workbench uses the two demo surface arguments of `nb_wb_init`, `nb_wb_surface_dirty`, debug kinds `6–8`, `nb_wb_debug_last_clipboard` and `nb_wb_run_script`.
 
 A Signal entry owns one `@web_signal.SignalWebEntry[A]`. Its `nb_wb_input_settled() -> Int32` export identifies the entry and returns `1` unless a `Retry` holds a frame in flight. It reports NBAX `5` at index `4`. If the shell lacks the NBAX v2–v5 capability chain, `nb_wb_init` returns `4` without disturbing the active session. The key handler `nb_wb_push_key` returns the tier that took the key. Signal reports debug kinds `0–3`, `5`, `11`, `12` and `18–23`. See `templates/counter/web/main.mbt.in`.
 
-Elm entries built with `driver.runtime_with_commands(...)` and Signal apps that request a copy export `nb_wb_finish_copy`. The Signal Log viewer starts the write during the input event and forwards the result to `driver.finish_copy(...)`. It puts the session in `id_hi` so replies from an earlier session are ignored.
+Signal apps that request a copy export `nb_wb_finish_copy`. The Signal Log viewer starts the write during the input event and forwards the result to `driver.finish_copy(...)`. It puts the session in `id_hi` so replies from an earlier session are ignored.
 
 JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initArgs, setup, debugGlobal })` from `js/nb_web_host.mjs`. It resolves after the first `Accepted` frame with a frozen handle (`exports`, `disposed`, `stat`, `rafCount`, `pendingFrame`, `acceptedFrames`, `copyCount`, `commandCopyCount`, `axActionCount`, `p95`, `pixel`, `dispose`). `copyCount` counts `clipboard_write` calls and `commandCopyCount` counts `command_copy` calls. The host retains no copy of the text.
 `dispose()` is idempotent. It cancels the pending rAF, the ResizeObserver, the DPR media query and the font listener, calls `nb_wb_dispose`, disposes input and the ARIA mirror, and removes `debugGlobal`. After disposal, late input such as an asynchronous paste is dropped. A failed start disposes before it rejects.
 
 - `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[NBFP, NBEX, event ring, dispatch ledger, NBAX, wire ABI]`; others `0`).
-  Legacy entries forward `@web_core.protocol_version(idx)` (all `1`). An entry built with `WebDriver::new(nbax_v2=true)`, `nbax_v3=true` or `nbax_v4=true` forwards `driver.protocol_version(idx)`, which reports `2`, `3` or `4` at index `4` only (the highest opt-in wins). The same flag selects the NBAX packet version. A Signal entry reports `5` there, and only a Signal entry may. JS rejects any other value before `nb_wb_init`. For a Signal entry it adds `NB_SHELLCAP_NBAX_V5` (`1 << 14`) to the caps, pastes into a focused secret field and treats digit chords and AltGraph text as the Wasm keymap expects.
+  The required values are `[1, 1, 1, 1, 5, 1]`. The JS host rejects a mismatched version or a missing `nb_wb_input_settled` export before initialization.
 - `nb_wb_init(vw_pt: Float, vh_pt: Float, dpr: Float, primary_mod: Int32, shell_caps: Int32, ...) -> Int32`
-  Creates the entry's `Runtime` (`set_host_caps(NB_CAP_ALL)`, `set_shell_caps(shell_caps)`, `set_primary_mod(primary_mod)`), disposes any previous session, renders the first frame synchronously via `host.submit_frame_ext`, and returns `NB_SUBMIT_*` (`-1` if reentered). JS sets the NBAX capability bits cumulatively through the version reported at index `4`. Version 5 sets all four bits for v2 through v5 (bits 11 through 14). A v2, v3 or v4 driver returns `4` (`UnsupportedFeature`) without creating a `Runtime` when a bit it needs is missing. Roles `11..14` require v2, roles `15..20` require v3, and roles `21..23` require v4. If the first accepted view exceeds the negotiated version, the driver withholds the packet and returns `4`. Stats `15`–`17` identify the missing version. The workbench appends `demo_surface_id: Int32, demo_surface_gen: Int32` and builds `WorkbenchState`.
+  The host sets all four NBAX capability bits (11–14) and passes the viewport, primary keyboard modifier and shell capabilities. A nonzero result fails initialization.
 - `nb_wb_dispose() -> Int32`
   Releases the session's shapes and icons through the host and drops queued input. Repeated calls return `0`. A call made during a step returns `-1`.
 - `nb_wb_sync_input(now_ms: Double) -> Int32` (optional)
-  Forward to `WebDriver::sync_input`. After pointer down, Tab or AX focus, drain input and publish the new IME owner without drawing (`0`, or `-1` on reentry). The host waits for any active composition to end. Without this export only plain keystrokes can follow a focus change immediately.
+  Forward to `SignalWebEntry::sync_input`. After pointer down, Tab or AX focus, drain input and publish the new IME owner without drawing (`0`, or `-1` on reentry). The host waits for any active composition to end. Without this export only plain keystrokes can follow a focus change immediately.
 - `nb_wb_step(now_ms: Double, vw_pt: Float, vh_pt: Float, dpr: Float) -> Int32`
-  Drains queued input, IME, AX and paste events, updates scrolling and springs, then calls `frame_with_host_ext`. After an accepted frame the driver publishes NBAX at the negotiated version. The return value is `0` when idle and `1` to request another animation frame. A reentrant call returns `-1`. If the accepted view requires a newer NBAX version than the driver negotiated, the driver withholds the packet and returns `-2` (v2 required), `-3` (v3 required) or `-4` (v4 required). The JS host disposes the session and throws `NBAX v<N> roles used without nbax_v<N> opt-in` for the required version `N`. Refusals during `nb_wb_init` produce the same messages from stats `15`–`17`.
+  Drains input and updates the scene. The driver publishes NBAX v5 after an accepted frame. Zero means idle and a positive result requests another frame. Negative step results terminate the session.
 - `nb_wb_needs_frame() -> Int32` (`0` or `1`).
 - `nb_wb_push_pointer(x_pt: Float, y_pt: Float, phase: Int32, btn: Int32, mods: Int32, seq_id: Int32) -> Unit`
   (`phase`: `0=Down, 1=Move, 2=Up, 3=Cancel`; `btn`: `0=Primary, 1=Aux, 2=Secondary`).
 - `nb_wb_push_scroll(x_pt: Float, y_pt: Float, dx_pt: Float, dy_pt: Float, precise: Int32, scroll_phase: Int32, momentum_phase: Int32, mods: Int32) -> Unit`
   (`phase`: `0=None, 1=MayBegin, 2=Began, 3=Changed, 4=Ended, 5=Cancelled`).
-- `nb_wb_push_key(vk: Int32, mods: Int32, phase: Int32, composing: Int32, unmod_text: String, insert_text: String) -> Unit`
+- `nb_wb_push_key(vk: Int32, mods: Int32, phase: Int32, composing: Int32, unmod_text: String, insert_text: String) -> Int32`
   (`vk`: NB Virtual Key Table v1 `NB_VK_*`; `phase`: `0=Down, 1=Up, 2=Repeat`).
 - `nb_wb_push_ime_marked(text: String, sel_start: Int32, sel_len: Int32, clause_start: Int32, clause_len: Int32, clause_style: Int32) -> Unit`
   Enqueues synthetic IME `Key` (`NB_KEY_CODE_SYNTHETIC_IME`, `SetMarkedText`).
@@ -119,14 +119,17 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 - `nb_wb_surface_dirty() -> Unit`
   Notifies Wasm that an external canvas surface updated its revision.
 - `nb_wb_debug_stat(kind: Int32) -> Int32`
-  Inspection counters for E2E & telemetry:
-  `0=accepted_frames, 1=font_epoch, 2=discard_ime_count, 3=ax_rev, 4=ax_node_count, 5=active_ime_marked(0/1), 6=dark_theme(0/1), 7=palette_open(0/1), 8=vl_scroll_y_x10, 9=last_nbfp_bytes, 10=last_nbex_bytes, 11=last_nbax_bytes, 12=ime_session_id, 13=shell_caps, 14=primary_mod, 15=nbax_refused(0/1), 16=nbax_v3_required(0/1), 17=nbax_v4_required(0/1), 18=scene_live_nodes, 19=layout_count, 20=render_attempts, 21=layout_computed, 22=layout_reused, 23=layout_stats_available`. Kind `18` is the Scene's live node count, kind `19` the Scene's cumulative layout count and kind `20` the number of frame attempts of the session (`nb_wb_init` included, whatever the submit result). Kind `15` is set while the driver withholds NBAX because the accepted view needs a newer version than negotiated. Kind `16` indicates a v3 requirement and kind `17` a v4 requirement.
+  Signal reports accepted frames (0), font epoch (1), discarded compositions (2), AX revision (3),
+  active composition (5), AX packet bytes (11), IME session (12), live nodes (18), layout passes (19),
+  submit attempts (20), computed and reused layout nodes (21 and 22), and layout counter availability (23).
+  Other indices return zero. The workbench snapshots indices 5 through 8 at frame acceptance to expose
+  composition, dark theme, palette visibility and list scroll offset multiplied by ten.
 - `nb_wb_debug_last_clipboard() -> String` (returns last text passed to `clipboard_write` for E2E assertions).
 - `nb_wb_run_script(name: String) -> String` (placeholder in the browser production bundle so headless SVG/audit script harnesses do not inflate cold download; all 13 `--script` gates run via `examples/workbench_app` / desktop hosts).
 
 ## 4. NBAX Versions and ARIA Mirror
 
-JS rejects packets that do not match the version negotiated at startup. NBFP and NBEX stay at version `1`. All NBAX versions use the same record layout and sizes.
+JS rejects packets that do not match the version negotiated at startup. NBFP and NBEX stay at version `1`. The Signal host negotiates v5 only. Earlier versions below document the evolution of the wire format and the low-level decoder.
 
 - v1 accepts roles `1..10` with a node flag mask of `0x3f`.
 - v2 accepts roles `1..14` with a node flag mask of `0x27f`. Only roles `11`, `13` and `14` can set `CHECKED` (`0x40`). Only enabled nodes with roles `11..14` can set `FOCUSABLE` (`0x200`), independently of `PRESS`. Bits 7, 8 and 10 are reserved in v2.
@@ -175,7 +178,12 @@ When DOM focus is inside a mirrored modal, the mirror forwards Tab, Shift+Tab an
 
 Each v4 session keeps one visually hidden live region with `role="status"`, `aria-live="polite"` and `aria-atomic="true"`. After each accepted snapshot the mirror compares the first Status node with the last announcement. A nonempty label is announced when the packed ID or the text changes. Alternating a trailing U+00A0 ensures that repeated text under a new ID causes a DOM mutation. Hiding the status clears the live region and retains the last announced pair. Announcements use no timers and leave focus unchanged.
 
-If the accepted view requires a newer NBAX version, the driver withholds the packet and reports an error through `nb_wb_init` or `nb_wb_step` as described in §3.
+### Invalid controls and error messages in v5
+
+Version 5 keeps the record layout and expands the flag mask to `0xfff`. An invalid control
+sets `0x800`, which the mirror maps to `aria-invalid="true"`. Role 24 (`ErrorMessage`)
+is passive and allows only the enabled bit. Its `row_index` identifies the invalid owner.
+The mirror links the owner to the message using `aria-errormessage`.
 
 ## 5. Explorer template
 
@@ -218,7 +226,7 @@ Pass the `startApp` setup context to `connectHttp(context)`. Call the returned o
 | `request_ticket()` | Return zero for idle or a new positive ID for a request. A change cancels the previous fetch. |
 | `request_url()`, `request_headers()`, `request_body()` | Return the fields of the [validated request](../../docs/phase7.md#71-http). |
 | `request_method()` | Return the request method as `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. When a single-request app omits this export, `connectHttp` warns on its first use of the fallback. An empty body selects GET and a nonempty body selects POST. |
-| `receive(id, status, ms, text)` | Queue the result with `WebDriver::post_message`. Return 1 to wake the host on successful enqueue. HTTP errors retain their status. Status zero signals a transport failure. |
+| `receive(id, status, ms, text)` | Queue the result with `SignalWebEntry::post`. Return 1 to wake the host on successful enqueue. HTTP errors retain their status. Status zero signals a transport failure. |
 
 The adapter omits credentials, rejects redirects and limits responses to 256 KiB with a 15-second timeout. Browser CORS rules still apply. Replacement and disposal suppress late completions. Application state must also reject stale messages already in the queue.
 
@@ -256,8 +264,7 @@ from `inspectActions(canvas)` reads this export only on `updates()` and returns
 null when unavailable. The CLI includes the resulting array on `inspect --updates`
 and uses an empty array for missing instrumentation. Each row contains a unique,
 nonblank string `id`, nonnegative safe integers `builds` and `reuses`, and `last`
-set to `"cold"`, `"inputsChanged"`, `"reused"` or null. Use
-`@element.view_updates_json` with stable names and stats from the current session.
+set to `"cold"`, `"inputsChanged"`, `"reused"` or null. Use stable names and stats from the current session.
 These are counts of calls to memoized view builders and cache hits. A single
 accepted frame can involve several such calls. The action exports are optional.
 

@@ -28,22 +28,39 @@ pub let viewport_h : Float = 700.0
 pub let scale : Float = 2.0
 
 ///|
-pub let clear_color : @nb.Color = @base.Theme::dark().bg_surface
+pub let clear_color : @nb.Color = @nb.Color::rgb(15, 23, 42)
 
 ///|
-pub let list_key : UInt64 = @element.hash_key_str("bench/list")
+/// FNV-1a 64-bit over UTF-16 code units; never 0, which marks an unkeyed node.
+fn hash_key_str(s : String) -> UInt64 {
+  let mut h : UInt64 = 0xcbf29ce484222325UL
+  let prime : UInt64 = 0x100000001b3UL
+  for i = 0; i < s.length(); i = i + 1 {
+    let cu = s.code_unit_at(i).to_int().to_uint64()
+    h = (h ^ (cu & 0xFFUL)) * prime
+    h = (h ^ ((cu >> 8) & 0xFFUL)) * prime
+  }
+  if h == 0UL {
+    1UL
+  } else {
+    h
+  }
+}
 
 ///|
-pub let root_key : UInt64 = @element.hash_key_str("bench/root")
+pub let list_key : UInt64 = hash_key_str("bench/list")
 
 ///|
-pub let field_key : UInt64 = @element.hash_key_str("bench/editor")
+pub let root_key : UInt64 = hash_key_str("bench/root")
 
 ///|
-pub let editor_text_key : UInt64 = @element.hash_key_str("bench/editor-text")
+pub let field_key : UInt64 = hash_key_str("bench/editor")
 
 ///|
-pub let log_key : UInt64 = @element.hash_key_str("bench/log")
+pub let editor_text_key : UInt64 = hash_key_str("bench/editor-text")
+
+///|
+pub let log_key : UInt64 = hash_key_str("bench/log")
 
 ///|
 pub let field_color : @nb.Color = @nb.Color::rgb(241, 245, 249)
@@ -57,7 +74,7 @@ pub let list_row_h : Double = 20.0
 ///|
 /// The gap of a W2 row's inner box. Every W2 row is a row box, an inner box
 /// and the label: the shape `runtime_abi` renders a TSX row template in, so
-/// all three implementations mount the same nodes.
+/// Signal and TSX mount the same nodes.
 pub let list_row_gap : Float = 8.0
 
 ///|
@@ -240,30 +257,27 @@ pub fn list_label(row : Int32) -> String {
 
 ///|
 pub fn grid_row_key(row : Int32) -> UInt64 {
-  @element.virtual_list_row_key(root_key, row)
+  @signal.virtual_list_row_key(root_key, row)
 }
 
 ///|
 pub fn cell_key(row : Int32, column : Int32) -> UInt64 {
-  @element.virtual_list_row_key(grid_row_key(row), column)
+  @signal.virtual_list_row_key(grid_row_key(row), column)
 }
 
 ///|
 pub fn list_label_key(row : Int32) -> UInt64 {
-  @element.virtual_list_row_key(@element.hash_key_str("bench/list-label"), row)
+  @signal.virtual_list_row_key(hash_key_str("bench/list-label"), row)
 }
 
 ///|
 pub fn workload_row_inner_key(row : Int32) -> UInt64 {
-  @element.virtual_list_row_key(
-    @element.hash_key_str("bench/list-row-inner"),
-    row,
-  )
+  @signal.virtual_list_row_key(hash_key_str("bench/list-row-inner"), row)
 }
 
 ///|
 pub fn workload_log_label_key(index : Int32) -> UInt64 {
-  @element.virtual_list_row_key(log_key, index)
+  @signal.virtual_list_row_key(log_key, index)
 }
 
 ///|
@@ -289,7 +303,7 @@ pub fn summarize_frame(
   {
     nodes: scene.live_node_count(),
     visible_texts,
-    text_digest: @element.hash_key_str(text.to_string()).to_string(radix=16),
+    text_digest: hash_key_str(text.to_string()).to_string(radix=16),
   }
 }
 
@@ -413,7 +427,7 @@ fn overlay_quad_digest(decoded_quads : Array[@engine.NbQuad]) -> String {
       "\{quad.x},\{quad.y},\{quad.w},\{quad.h},\{quad.fill.to_uint()};",
     )
   }
-  @element.hash_key_str(quads.to_string()).to_string(radix=16)
+  hash_key_str(quads.to_string()).to_string(radix=16)
 }
 
 ///|

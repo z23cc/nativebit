@@ -14,7 +14,6 @@ fn run_bench(
   )
   defer target.destroy()
   let shaper = @macos_host.MacosTextShaper::new(app)
-  let icons = @macos_host.MacosIconPort::new(app)
   let mut last_packet : FixedArray[Byte] = []
   let submit = (packet, sidecar) => {
     last_packet = packet
@@ -22,7 +21,6 @@ fn run_bench(
   }
   let mut tsx_counts : TsxCounts? = None
   let fixture = match implementation {
-    "elm" => elm_fixture(workload, shaper, icons, app.caps(), submit)
     "signal" => signal_fixture(workload, shaper, submit)
     "tsx" => {
       let (fixture, counts) = tsx_fixture(workload, name, shaper, submit)
@@ -46,7 +44,7 @@ fn run_bench(
 fn main {
   let args = @env.args()
   guard args is [_, "--workload", name, "--impl", implementation] else {
-    println("Usage: bench_gate --workload W2|W8|W3|W5|W6 --impl elm|signal|tsx")
+    println("Usage: bench_gate --workload W2|W8|W3|W5|W6 --impl signal|tsx")
     @env.exit(2)
   }
   guard Workload::from_name(name) is Some(workload) else {
@@ -54,7 +52,7 @@ fn main {
     @env.exit(2)
   }
   let report : Json = match implementation {
-    "elm" | "signal" | "tsx" =>
+    "signal" | "tsx" =>
       run_bench(workload, name, implementation) catch {
         error => {
           println("Benchmark failed: \{error}")

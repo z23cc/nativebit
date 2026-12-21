@@ -14,7 +14,6 @@ using @shared {
   field_color,
   list_rows,
   list_row_h,
-  list_row_gap,
   grid_rows,
   grid_columns,
   cell_width,

@@ -14,7 +14,7 @@
 
 | 项 | 结果 | 证据级别 |
 |---|---|---|
-| MoonBit 真实核心（`@engine`+`@element`+`@base`+`@wb_app`）→ NDK 生成 C 编译 | 通过：arm64-v8a 与 x86_64 均 **0 警告** | 本机构建实测 |
+| MoonBit 真实核心（`engine`+`element`+`base`+`workbench_app`）→ NDK 生成 C 编译 | 通过：arm64-v8a 与 x86_64 均 **0 警告** | 本机构建实测 |
 | MoonBit runtime（`runtime.c`/`utf.c`/`backtrace.c`/`env.c`）@ API 28 | 通过：**0 处补丁**，4 个源文件 SHA-256 锁定 | 本机构建实测 |
 | 同一 runtime @ API 26 | 失败：`env.c:260/291` 调用的 `getentropy` 在 API 26 未声明（2 个 error） | 本机构建实测 |
 | 双 ABI `libnb_android_spike.so`（JNI） | 通过：`llvm-readelf` 校验架构为 `AArch64` / `Advanced Micro Devices X86-64`、类型 `DYN`、LOAD 段 16 KB 对齐、无 TEXTREL；`DT_NEEDED` 只有 `liblog.so libdl.so libm.so libc.so`；动态导出只有 7 个符号 | 本机构建实测 |

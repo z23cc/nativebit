@@ -19,7 +19,7 @@ priv struct TsxCounts {
 let tsx_contract_version : String = "bench@0.1.0"
 
 ///|
-/// The styles the TSX screens name by `styleId`, matching the Elm views. The
+/// The styles the TSX screens name by `styleId`, matching the Signal scenes. The
 /// mount root (full viewport, a column) is each screen's root box.
 fn tsx_styles() -> Array[(Int32, @runtime_abi.StyleSpec)] {
   let text = @engine.TextStyle::default()
@@ -93,7 +93,7 @@ fn tsx_styles() -> Array[(Int32, @runtime_abi.StyleSpec)] {
 let tsx_log_label_style : Int32 = 12
 
 ///|
-/// An editor's wrapper box: `text_input`'s outer box in the Elm view.
+/// An editor's wrapper box: the Signal field's wrapper box.
 fn tsx_field_box_style(
   workload : Workload,
   id : Int32,
@@ -130,7 +130,7 @@ fn tsx_field_box_style(
 }
 
 ///|
-/// An editor's managed text node: `text_input`'s inner text in the Elm view.
+/// An editor's managed text node: the Signal field's managed text node.
 fn tsx_field_text_style(
   multiline : Bool,
   id : Int32,
@@ -479,7 +479,7 @@ fn tsx_report(counts : TsxCounts, frames : Int32) -> Map[String, Json] {
       "host input (W2/W6 scroll, W3/W5 keys and W3 label text, W8 key F1 routed to the root Keymap), dispatch_pending, drain, then flush: bundle flush, begin_frame, submit, on_submit_result; plus the TSX-only bookkeeping: two js_entries reads, two clock reads for write_route and three counter appends",
     ),
     "tsx_notes": Json::string(
-      "Setup flushes and submits the mounted frame before warmup: keys route only against an accepted frame. QuickJS runs with its default budgets: evaluation, load and mount within the 250 ms startup budget, each dispatch, flush and drain within 16 ms. bench_gate is the one manifest outside js_runtime/ that links libnb_qjs.a (ARCHIVE_LINKERS in scripts/check_js_runtime_isolation.py). W8's handler computes the cell index and value string itself; Elm and Signal get both precomputed from the workload input, outside the timer, since a key carries no data. W6's composition starts in warmup; the report covers the 60 scroll frames after it.",
+      "Setup flushes and submits the mounted frame before warmup: keys route only against an accepted frame. QuickJS runs with its default budgets: evaluation, load and mount within the 250 ms startup budget, each dispatch, flush and drain within 16 ms. bench_gate is the one manifest outside js_runtime/ that links libnb_qjs.a (ARCHIVE_LINKERS in scripts/check_js_runtime_isolation.py). W8's handler computes the cell index and value string itself; Signal gets both precomputed from the workload input, outside the timer, since a key carries no data. W6's composition starts in warmup; the report covers the 60 scroll frames after it.",
     ),
   }
 }

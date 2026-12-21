@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """iOS-P1 probe build (`docs/phase4-spec.md` §2.3 / §4.2 / §6.2 P-IOS-1).
 
-Builds the MoonBit `examples/ios_probe` foreign library (real `@engine` + `@element` + `@base` +
+Builds the MoonBit `examples/ios_probe` foreign library (real `@engine` + `@signal` + `@widgets` +
 `@wb_app`) and the zero-AppKit `platform/apple/native/` layer into device (arm64-apple-ios) and
 simulator (arm64-apple-ios-simulator) slices with the Xcode SDK clang only:
 

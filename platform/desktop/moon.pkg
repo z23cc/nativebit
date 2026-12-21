@@ -1,5 +1,0 @@
-import {
-  "z23cc/nativebit/element",
-}
-
-supported_targets = "-all+native"

@@ -1,6 +1,0 @@
-import {
-  "z23cc/nativebit" @nb,
-  "z23cc/nativebit/base",
-  "z23cc/nativebit/element",
-  "z23cc/nativebit/engine",
-}

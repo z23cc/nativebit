@@ -164,16 +164,6 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
   ignore(driver.take_actions())
   let session = driver.ime_session()
   assert_true(session != editor_session)
-  let items = [
-    @base.command_item(0U, "列表顶部"),
-    @base.command_item(50_000U, "列表中部"),
-    @base.command_item(99_999U, "列表底部"),
-  ]
-  let (palette, _) = @base.command_palette_update(
-    @base.CommandPaletteModel::closed(),
-    Open,
-    items,
-  )
   driver.dispatch_log().reset()
   assert_true(
     driver.push_ime_marked("liebiao", session~, sel_start=0, sel_len=7, clauses=[
@@ -181,13 +171,7 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
     ]),
   )
   assert_true(driver.frame(shaper) is Staged(_))
-  let (palette, _) = @base.command_palette_update(
-    palette,
-    Edit(buffer.state()),
-    items,
-  )
-  assert_eq(palette.query.committed_text(), "")
-  assert_eq(palette.active, 0)
+  assert_eq(buffer.text(), "")
   assert_eq(buffer.marked(), "liebiao")
   assert_eq(driver.ime_model().unwrap().text, "liebiao")
   assert_eq(
@@ -213,25 +197,8 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
   assert_eq(buffer.text(), "列表")
   assert_false(buffer.is_composing())
   assert_eq(driver.take_actions(), [TextEdited(4UL)])
-  let (palette, _) = @base.command_palette_update(
-    palette,
-    Edit(buffer.state()),
-    items,
-  )
-  assert_eq(
-    @base.filter_commands(items, palette.query.committed_text()).map(item => {
-      item.id
-    }),
-    [0U, 50_000U, 99_999U],
-  )
   assert_eq(driver.push_key(move_down), L3)
   assert_eq(driver.take_actions(), [Command(9U, 0, 1)])
-  let (palette, _) = @base.command_palette_update(
-    palette,
-    SetActive(palette.active + 1),
-    items,
-  )
-  assert_eq(palette.active, 1)
 
   let enter = {
     ..@signal.KeyInput::key(@engine.vk_return),
@@ -240,13 +207,6 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
   }
   assert_eq(driver.push_key(enter), L3)
   assert_eq(driver.take_actions(), [Command(10U, 0, 1)])
-  let (palette, outcome) = @base.command_palette_update(
-    palette,
-    Activate(palette.active),
-    items,
-  )
-  assert_true(outcome is Run(50_000U))
-  assert_false(palette.open)
   panel_scope.dispose()
   assert_true(driver.frame(shaper) is Staged(_))
   assert_eq(driver.take_actions(), [])

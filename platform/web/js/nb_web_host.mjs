@@ -3,8 +3,6 @@ import { createShaper } from "./nb_text_shaper.mjs";
 import { createInput, startClipboardWrite } from "./nb_input_ime.mjs";
 import { createMirror } from "./nb_aria_mirror.mjs";
 
-const missingNbaxOptIn = version => `NBAX v${version} roles used without nbax_v${version} opt-in`;
-
 // Arm before startApp, as with inspectFrames.
 const actionInspections = new WeakMap();
 export function inspectActions(canvas) {
@@ -81,7 +79,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   const module = await WebAssembly.compile(await response.arrayBuffer(), {
     builtins: ["js-string"], importedStringConstants: "_",
   });
-  let signal = false, wasm, pending = 0, rafCount = 0, copyCount = 0, axActionCount = 0, accepted = 0;
+  let wasm, pending = 0, rafCount = 0, copyCount = 0, axActionCount = 0, accepted = 0;
   let commandCopyCount = 0;
   let disposed = false, stepping = false, observer = null, scaleQuery = null, mirrorHost = null, hooks = {};
   const push = (name, ...args) => {
@@ -94,7 +92,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   };
   const fonts = canvas.ownerDocument.fonts;
   const shaper = createShaper(), renderer = createRenderer(canvas, shaper);
-  const input = createInput(canvas, push, { forceTextarea });
+  const input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
 
   function size() {
     const rect = canvas.getBoundingClientRect();
@@ -114,22 +112,12 @@ export async function startApp(canvas, mirror, wasmURL, {
     stepping = true;
     try {
       const demand = wasm.nb_wb_step(now, ...lastSize);
-      // The -2/-3/-4 NBAX refusal is the Elm step contract only. A Signal
-      // entry returns its ABI codes there (-2 write gate, -3 invalid arg,
-      // -4 secret boundary, ...), which must not read as a version error.
-      if (!signal && demand <= -2 && demand >= -4) {
-        handle.dispose();
-        throw new Error(missingNbaxOptIn(-demand));
-      }
       if (demand < 0) {
-        if (signal) {
-          handle.dispose();
-          throw new Error("Signal step refused (" + demand + ")");
-        }
-        throw new Error("reentrant NativeBit step");
+        handle.dispose();
+        throw new Error("Signal step refused (" + demand + ")");
       }
       // A Signal Retry keeps the frame in flight, and with it any focus change.
-      if (!signal || wasm.nb_wb_input_settled() === 1) input.frameSettled();
+      if (wasm.nb_wb_input_settled() === 1) input.frameSettled();
       if (demand) wake();
     } finally {
       stepping = false;
@@ -240,38 +228,28 @@ export async function startApp(canvas, mirror, wasmURL, {
       },
     };
     wasm = (await WebAssembly.instantiate(module, { host })).exports;
-    // A Signal entry (`@web_signal.SignalWebEntry`) exports nb_wb_input_settled. It negotiates
-    // NBAX v5, resolves keymaps in Wasm and pastes into a focused secret field.
-    signal = typeof wasm.nb_wb_input_settled === "function";
-    if (signal) input.configure({ pasteWhileImeInactive: true, scriptKeymap: true });
+    if (typeof wasm.nb_wb_input_settled !== "function") {
+      throw new Error("missing nb_wb_input_settled");
+    }
     if (typeof wasm.nb_wb_sync_input === "function") {
       input.setFocusSync(() => wasm.nb_wb_sync_input(view.performance.now()));
     }
-    // Index 4 is NBAX: a v2 entry gets NB_SHELLCAP_NBAX_V2 (1 << 11) at init, a v3 entry
-    // also NB_SHELLCAP_NBAX_V3 (1 << 12), and a v4 entry also NB_SHELLCAP_NBAX_V4 (1 << 13).
-    // A Signal entry speaks only v5 and gets NB_SHELLCAP_NBAX_V5 (1 << 14) on top; an Elm
-    // entry never speaks v5.
-    let nbax = 1;
     for (let i = 0; i < 6; i++) {
-      const version = wasm.nb_wb_protocol_version(i);
-      const supported = i !== 4 ? version === 1 : signal ? version === 5 : version >= 1 && version <= 4;
-      if (!supported) throw new Error("unsupported protocol " + i);
-      if (i === 4) nbax = version;
+      if (wasm.nb_wb_protocol_version(i) !== (i === 4 ? 5 : 1)) {
+        throw new Error("unsupported protocol " + i);
+      }
     }
-    mirrorHost.negotiate(nbax);
+    mirrorHost.negotiate(5);
     hooks.beforeStep?.();
     const platform = view.navigator.userAgentData?.platform || view.navigator.platform;
     const apple = /Mac|iPhone|iPad|iPod/i.test(platform);
     const touch = view.navigator.maxTouchPoints > 0;
     const mobile = /Android|iPhone|iPad|iPod/.test(view.navigator.userAgent) || (apple && touch);
-    const caps = (view.matchMedia("(any-hover:hover)").matches ? 16 : 0) |
-      (touch ? 32 : 0) | (mobile ? 64 : 0) | (nbax >= 2 ? 2048 : 0) |
-      (nbax >= 3 ? 4096 : 0) | (nbax >= 4 ? 8192 : 0) | (nbax === 5 ? 16384 : 0);
+    // NBAX v5 requires the full v2–v5 capability chain.
+    const axCaps = (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14);
+    const caps = axCaps | (view.matchMedia("(any-hover:hover)").matches ? 16 : 0) |
+      (touch ? 32 : 0) | (mobile ? 64 : 0);
     const result = wasm.nb_wb_init(...lastSize, apple ? 8 : 2, caps, ...initArgs);
-    if (result === 4 && wasm.nb_wb_debug_stat?.(15) === 1) {
-      const required = wasm.nb_wb_debug_stat(17) === 1 ? 4 : wasm.nb_wb_debug_stat(16) === 1 ? 3 : 2;
-      throw new Error(missingNbaxOptIn(required));
-    }
     if (result !== 0) throw new Error("initial submit returned " + result);
     observer = new view.ResizeObserver(resize);
     observer.observe(canvas);

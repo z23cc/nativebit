@@ -1,8 +1,0 @@
-// Compile-only check of the constructor spellings `platform/windows` keeps after its types moved
-// to `platform/windows/core`. Nothing here runs; `moon check` failing is the test.
-import {
-  "z23cc/nativebit/platform/windows" @win,
-  "z23cc/nativebit/platform/windows/core",
-}
-
-supported_targets = "-all+native"

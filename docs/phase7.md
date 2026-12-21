@@ -1,10 +1,12 @@
 # Phase 7 · 窗口后台任务、HTTP、主题、代码排版与开发工具
 
+> 历史说明：文中的 Elm 示例对应旧版 SDK。当前项目请参阅[升级到 Signal](README.md#升级到-signal)和[控件接口](../widgets/pkg.generated.mbti)。
+
 [文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [模块订阅](#710-模块订阅与任务归属) · [视图复用](#711-局部更新与子树复用) · [布局复用](#712-布局复用与工作量统计) · [Web 重绘](#713-web-局部重绘) · [Metal 重绘](#714-macos-metal-局部重绘) · [D3D11 重绘](#715-windows-d3d11-局部重绘) · [macOS 多窗口](#716-macos-多窗口) · [Windows 多窗口](#717-windows-多窗口) · [验证记录](#74-本地验证记录)
 
 **已集成到 7.21**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
-Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../task/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，配合 [WindowSource](../element/window_source.mbt) 轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
+Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../task/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，由宿主轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
 ## 生命周期
 
@@ -21,7 +23,7 @@ Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../task/task_slot.mbt)。�
 [Explorer 适配器](../templates/explorer/desktop/desktop.mbt.in)的 `begin`、`poll` 和 `dispose` 给出完整接法。读取完成后，文件的分行和整批提交可能还在运行，因此 [窗口是否需要唤醒](../templates/explorer/desktop/session.mbt.in) 仍由应用判断。对照生成项目时同时更新这两个文件和 SDK。
 
 ```sh
-moon test --target all element/task_slot_test.mbt
+moon test --target all task/task_slot_test.mbt
 python3 -B scripts/nativebit.py new ../Explorer7 --template explorer
 python3 -B scripts/nativebit.py check ../Explorer7
 ```
@@ -65,53 +67,11 @@ python3 -B scripts/test_package_app.py
 
 ## 7.2 主题与控件
 
-应用将外观偏好保存在自己的状态里。每次构建视图时，调用 [Theme::resolve](../base/appearance.mbt) 根据偏好生成主题值。已有的 `Theme::light()`、`Theme::dark()` 和 `Theme` 字段保持原样。
-
-```mbt
-let theme = @base.Theme::resolve(Dark, density=Compact, accent=Indigo)
-let method_picker = @base.segmented_control(
-  "Method",
-  [@base.RadioOption::new(11UL, "GET", 1), @base.RadioOption::new(12UL, "POST", 2)],
-  11UL, theme, 10UL,
-)
-let status = @base.status_badge("HTTP 200", Highlight, theme)
-let row = @base.row([method_picker, status], gap=theme.space(Md))
-```
-
-- `Light` 和 `Dark` 分别提供浅色和深色方案。`Teal`（默认）和 `Indigo` 控制主色、焦点环、选区与输入法下划线。切换颜色不会修改布局尺寸。
-- `Regular`（默认）和 `Compact` 决定字号、列表行高、圆角与内边距。`theme.space(Xs/Sm/Md/Lg/Xl)` 在常规模式依次为 4、8、12、16、24 点，紧凑模式依次为 3、6、9、12、18 点。按钮与选项仍保留至少 34 点的默认高度。
-- [分段选择](../base/checkable.mbt)使用单选组语义。选中值是选项的稳定键。应用收到消息后更新选中键。Tab 进入，方向键、Home 和 End 移动并触发选择，跳过禁用项。
-- `status_badge` 支持 `Neutral`、`Highlight`、`Negative` 三种样式，状态文字同时作为无障碍名称。`text_input_view` 传入 `show_label=false` 可隐藏可见标题，保留 `label` 对应的读屏名称。使用上述全部控件的宿主入口要启用 `nbax_v4=true`。
-- 独立应用 RequestLab 在宽度达到 800 点时并排显示请求和响应。macOS 使用 CFPreferences，Web 使用 localStorage。外观单独保存，切换时保留编辑内容、进行中的请求和响应原文。
-
-```sh
-moon test --target all base/appearance_test.mbt
-```
+应用可在创建 `Ui` 时选择 `Palette::light()` 或 `Palette::dark()`，控件共享配色与尺寸。参考[主题定义](../widgets/theme.mbt)、[自定义外观](headless.md)和 [Gallery](../examples/gallery_app/)。
 
 ## 7.3 代码排版与 JSON
 
-在 `@element.text`、`@element.text_input` 或 `@base.text_input_view` 传入 `code=[]` 可请求等宽排版。传入 [TextSpan](../engine/text_port.mbt) 数组还可以设置局部前景色。省略该参数沿用原有排版。下面的例子让 JSON 草稿在输入期间也有高亮。
-
-```mbt
-let t = @base.Theme::resolve(Light)
-let draft = @base.TextInputModel::new(text="{\"items\":[1,true]}")
-let doc = @base.CodeDocument::json(draft.edit.edit.text)
-let input = @base.text_input_view(
-  draft, event => event, t, 212UL,
-  label="JSON body", multiline=true, code=doc.spans(t),
-)
-```
-
-- `TextSpan.start` 和 `end` 是从零开始的 UTF-16 偏移，区间左闭右开。依次传入有序、不重叠的区间。越界、空、重叠或切断代理对的区间会被跳过，空隙使用原文字色。输入期间应使用包含组字的当前文本计算区间，提交时才取 `committed_text()`。
-- [CodeDocument](../base/code.mbt) 保留与颜色无关的词元。使用 `CodeDocument::plain` 可处理普通文本。`doc.rows(80, query="items")` 返回匹配的显示行和非重叠命中数。查询区分大小写，同一原文行可以跨折行匹配。无查询时返回所有行，使用 `row.spans(t)` 获取局部颜色。宽度按近似显示单元计数，不能代替字形测量。行号从 1 开始，续行沿用原行号。
-- [Request::prepare 与 format_json_detailed](../http/request.mbt) 返回结构化诊断。存在位置时 `JsonIssue.offset` 可直接用于编辑器，面向用户的行号和 Unicode 码点列号都从 1 开始。大小与深度限制没有位置。校验使用系统 JSON 解析器，词法高亮不能判定输入是否有效。原有 `Request::new` 与 `format_json` 保留字符串错误接口。
-- macOS 用 CoreText 排版，通过 Metal 绘制每段颜色。Web 在 Canvas 上使用等宽字体，对双向混排行保留统一字色。两端共用光标、选区和组字的排版结果，NBFP 帧协议版本不变。请一起更新 Web 的 Wasm 和宿主脚本，并重建 macOS 静态库。未实现 `shape_code` 的宿主（包括 Windows）回退到普通文本。
-
-```sh
-moon test --target all base/code_document_test.mbt element/p73_code_text_test.mbt http/json_diagnostics_test.mbt
-node platform/web/js/test_web_js_unit.mjs
-bash scripts/build_macos_host.sh --run-tests
-```
+[代码编辑器](editor.md)支持纯文本、MoonBit 着色和查找替换。编辑 JSON 时可以使用纯文本模式。原有 JSON 词元、错误定位和行号示例使用旧版控件，见[历史示例](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/docs/phase7.md#73-代码排版与-json)。
 
 ## 7.4 开发命令与 SDK 快照
 
@@ -206,21 +166,15 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 
 ## 7.6 动作目录与多标签应用
 
-[动作与模块指南](actions.md)说明如何用一个 MVU 更新函数处理多个子模块。SDK 提供 `ActionCatalog` 和 `ModuleSet`。Web CLI 增加 `actions`、`inspect --actions` 和脚本步骤 `invoke`。这些接口保留原有帧协议，旧应用可继续使用原有 UI 命令。
-
-独立应用 RequestLab 在 macOS 与 Web 共享四标签工作区、命令面板与快捷键。每份草稿保留自己的请求、响应和搜索状态。7.6 的窗口只有一个在途请求，[7.9](#79-并发任务组) 起每份草稿可独立发送。切换标签不会取消，关闭请求所属标签会取消客户端等待。草稿仅驻留内存。原生系统菜单、Windows 版 RequestLab 和多窗口运行时不在本阶段范围内。
+[命令面板与多标签应用](actions.md)说明如何使用稳定的命令编号和文档 ID 管理操作。
 
 ## 7.7 控件行为与设计系统
 
-[自定义控件外观](headless.md)介绍独立的 headless 包和基于 Theme 的控件样式。按钮、复选框、开关、单选组、分段选择和标签页保留原 base 接口，底层共用键盘和无障碍行为。headless 只依赖 element 与 engine，沿用现有帧协议。平台检查和源码 SDK 已包含此包。
-
-在同一台 Mac 上，用 7.7 SDK 运行未改动的 RequestLab 7.6，借助 Chromium 和 WebKit 回放三个场景，16 张画布截图与各自的 7.6 基线逐像素一致。RequestLab 7.7 改用自定义工具栏和带请求方法的标签页，单独记录视觉基线。
+参阅[自定义控件外观](headless.md)和[控件接口](../widgets/pkg.generated.mbti)。
 
 ## 7.8 组合控件
 
-[搜索和选择](headless.md#搜索和选择)示例展示如何用 `ComboBoxModel` 管理查询、高亮和分页。Select、菜单、对话框、提示和状态通知共享无样式行为。新增的 [Popover](headless.md#弹层与菜单) 可锚定到任意带键控件。原有 base 接口和 NBAX 协议不变。
-
-独立应用 RequestLab 在 **Jump to** 中按请求名称、方法或地址切换草稿。34 步回放覆盖过滤、键盘与指针选择、空结果、外部点击和焦点恢复。Chromium 和 WebKit 均已通过。另用新框架运行未修改的 RequestLab 7.7，同机回放原有三个场景，16 张画布截图均与各自的 7.7 基线逐像素一致。这些检查不覆盖系统输入法的真实候选窗和读屏器。
+[搜索和选择](headless.md#搜索和选择)介绍如何读取选择状态和过滤命令。[弹层与菜单](headless.md#弹层与菜单)介绍命令回调和焦点恢复。
 
 ## 7.9 并发任务组
 
@@ -228,8 +182,8 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 
 ```mbt
 test "task group" {
-  let released : Array[Int] = []
-  let tasks : @element.TaskGroup[Int, String] = @element.TaskGroup::new(
+  let released : Array[Int32] = []
+  let tasks : @task.TaskGroup[Int32, String] = @task.TaskGroup::new(
     2, handle => released.push(handle),
   )
   defer tasks.dispose()
@@ -258,61 +212,15 @@ RequestLab 的[工作区](https://github.com/z23cc/RequestLab/blob/main/app/work
 
 macOS 创建 `@http_client.ClientGroup::new(4)`，用 `client.poll(requests)` 处理 `Array[(Int, @http.Request)]`。返回值、唤醒与清理方式同 [单请求客户端](#macos)。Web 使用 [connectHttpGroup](../platform/web/WEB_ABI.md#concurrent-requests)，通过 `request_count()` 和五个按索引读取的函数提供同一快照。每个请求沿用 15 秒传输超时和 256 KiB 响应上限，等待空位的时间不计入传输超时。取消不会撤回服务端已处理的操作。
 
-[共享测试](../element/task_group_test.mbt)覆盖轮询、截止时间、容量与资源释放。`node --test scripts/test_http_group.mjs` 验证 Fetch 乱序、补位、取消与旧接口。独立应用的 [`tests/concurrent.json`](https://github.com/z23cc/RequestLab/blob/main/tests/concurrent.json) 使用 [延迟响应](ui-testing.md) 在两个浏览器复现并发和独立取消。
+[共享测试](../task/task_group_test.mbt)覆盖轮询、截止时间、容量与资源释放。`node --test scripts/test_http_group.mjs` 验证 Fetch 乱序、补位、取消与旧接口。独立应用的 [`tests/concurrent.json`](https://github.com/z23cc/RequestLab/blob/main/tests/concurrent.json) 使用 [延迟响应](ui-testing.md) 在两个浏览器复现并发和独立取消。
 
 ## 7.10 模块订阅与任务归属
 
-[ModuleSet](../element/modules.mbt) 根据子状态维护主题和回执索引。下面的例子让第一个标签在后台接收消息，关闭它后，宿主同步一次就可以释放资源。
-
-```mbt
-test "closing an inactive module releases its handle" {
-  let tabs = @element.ModuleSet::subscribed(1UL, ticket => {
-    [@element.Topic("window"), @element.Ticket("load", ticket)]
-  }).open(2UL)
-  let released : Array[Int] = []
-  let tasks : @element.ModuleTasks[Int, String] = @element.ModuleTasks::new(
-    "load", 2, handle => released.push(handle),
-  )
-  defer tasks.dispose()
-  assert_true(tasks.start(tabs, 1, () => 41))
-  assert_true(tasks.post_status(tabs, 1, Event("data")) is Accepted)
-  guard tasks.poll(tabs, 0UL) is Some((owner, 1, Event("data"))) else {
-    fail("expected a background update")
-  }
-  assert_eq(tabs.resolve(owner), Some(1UL))
-  let next = tabs.close(owner.id)
-  tasks.sync(next)
-  assert_eq(next.resolve(owner), None)
-  assert_eq(released, [41])
-}
-```
-
-[ModuleTasks](../element/module_tasks.mbt) 复用 7.9 任务组的容量、超时、公平轮询和背压规则。模块状态更新是纯操作，释放宿主资源发生在同步时。订阅变化或打开、关闭模块会重建路由索引，普通编辑只重新计算被替换模块的订阅。此阶段没有改变视图重建和绘制策略。详见[订阅约定](actions.md#模块订阅与生命周期)。
+[作用域与任务归属](actions.md#模块订阅与生命周期)决定关闭面板后仍需继续的工作。把任务交给 [FrameWork](../signal_work/tasks.mbt) 时传入对应的作用域。
 
 ## 7.11 局部更新与子树复用
 
-把构建代价较高、依赖明确的区域拆成独立函数。每个窗口为每个区域保留一个 [ViewMemo](../element/view_memo.mbt)，放在创建 App 时捕获的闭包里。每次调用 `render` 都提供不可变的输入快照。输入相等时跳过构建函数，返回一个可以单独修改的根节点，子节点保持封存。每个实例只保存最近一份输入和声明树。
-
-```mbt
-test "only rebuild the title when it changes" {
-  let title : @element.ViewMemo[String, Unit] = @element.ViewMemo::new(
-    value => @element.text(value),
-  )
-  ignore(title.render("Inbox").w_pt(180.0))
-  ignore(title.render("Inbox").w_pt(240.0))
-  ignore(title.render("Archive"))
-  let stats = title.stats()
-  assert_eq((stats.builds, stats.reuses), (2UL, 1UL))
-  assert_eq(stats.last, Some(@element.InputsChanged))
-  title.clear()
-  assert_eq(title.stats().last, None)
-}
-```
-
-- `ViewMemo::new` 使用输入类型的 `Eq`。用 `ViewMemo::by(build, same)` 自定义比较时，判等必须保证显示、事件目标和无障碍语义都相同。不要就地修改缓存输入。依赖项由应用显式提供，包含构建时读取的主题、选区、焦点请求和禁用状态等。
-- 视图向模块发送消息时，可把 `ModuleSet::active_ref()` 放入输入。不同窗口里编号相同的模块具有不同身份。在返回的根节点上绑定当前帧的快捷键和尺寸。调用 `clear()` 释放上次输入和子树，保留累计次数。
-- [RequestLab](https://github.com/z23cc/RequestLab) 将请求编辑区与响应区分别缓存。只改 URL 时，两张卡片都可复用。后台响应改变历史记录时，打开的历史面板需要重建。切换标签时，两张卡片都要更新消息目标。
-- `stats()` 记录构建数、复用数和最近一次决定。Web 应用可用 `view_updates_json` 将具名统计通过 [Web 导出](../platform/web/WEB_ABI.md#8-optional-view-counters) 交给 [inspect --updates](ui-testing.md)。计数发生在构建视图时。运行时仍对整个声明树执行协调，按原有流程处理布局、绘制和无障碍快照，计数不能直接换算为帧率。
+Signal 控件在挂载时建立节点，读取信号的绑定会在值变化时更新。对照[组件示例](../examples/gallery_app/)和[回归测试](../signal/regression/)检查焦点、滚动与编辑状态。旧版 ViewMemo 和局部构建计数仅适用于[历史实现](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/docs/phase7.md#711-局部更新与子树复用)。
 
 ## 7.12 布局复用与工作量统计
 
@@ -408,14 +316,14 @@ moon run --target native examples/peers
 
 把较小的 B 窗口拖到一边。在 A 点 **Send +1 to B**，只有 B 的数字增加。关闭 B，回到 A 再按一次，新的 B 从 1 开始。关闭最后一个窗口或按 ⌘Q 退出。
 
-[run_windows](../platform/macos/windows.mbt) 在主线程用一个 AppContext 驱动多个同类型的 App 实例。每个窗口有自己的状态、焦点、输入法会话、无障碍同步、渲染资源与刷新时钟。应用通过两个回调协调它们。
+[run_windows](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/platform/macos/windows.mbt) 在主线程用一个 AppContext 驱动多个同类型的 App 实例。每个窗口有自己的状态、焦点、输入法会话、无障碍同步、渲染资源与刷新时钟。应用通过两个回调协调它们。
 
 - 在 `start` 中调用 `manager.open(init, title~, width~, height~)`，保存它返回的窗口 ID。每个窗口都能传入自己的 `source` 和 `on_close`。窗口 ID 只在本次运行内有效。
-- 在 `on_turn` 中用 `ids()` 枚举存活窗口，`state(id)` 读取状态，`post(id, msg)` 同步更新目标并请求绘制。本轮输入先于后台结果处理。空闲时事件循环可以无限等待，定期工作请用 [WindowSource](../element/window_source.mbt)。
+- 在 `on_turn` 中用 `ids()` 枚举存活窗口，`state(id)` 读取状态，`post(id, msg)` 同步更新目标并请求绘制。本轮输入先于后台结果处理。空闲时事件循环可以无限等待，定期工作请用 [WindowSource](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/window_source.mbt)。
 - `close(id)` 立即撤销地址，该 ID 的后续消息返回 `false`。离开回调后，宿主释放资源并将最终状态交给 `on_close`，可在这里清理该窗口的后台任务。原生关闭最后一个窗口后不会再调用 `on_turn`。启动或运行出错也会清理已打开的窗口。
 - 只有 `start` 和 `on_turn` 可开窗、关窗或投递。不要从更新函数、后台线程或关闭回调重入管理器。应用可以在两个窗口使用相同的局部控件键。
 
-[WindowGroup](../element/window_group.mbt) 是可移植的分发层。宿主按严格递增的非零 ID 注册窗口，按原顺序投递输入与 AX 动作，每批只确认一次屏障。默认情况下，首个非零退出令牌停止整个窗口组。应用也可通过 [9.2 的关闭回调](phase9.md) 暂缓退出。原生拖动调整大小时只分发和绘制，待退出跟踪后再调用 `flush()` 销毁已关闭的窗口。宿主退出时调用 `dispose()`。
+[WindowGroup](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/window_group.mbt) 是可移植的分发层。宿主按严格递增的非零 ID 注册窗口，按原顺序投递输入与 AX 动作，每批只确认一次屏障。默认情况下，首个非零退出令牌停止整个窗口组。应用也可通过 [9.2 的关闭回调](phase9.md) 暂缓退出。原生拖动调整大小时只分发和绘制，待退出跟踪后再调用 `flush()` 销毁已关闭的窗口。宿主退出时调用 `dispose()`。
 
 此入口面向普通同级窗口。命令绑定、文件收件箱和初始截图继续使用单窗入口。系统菜单、面板和对话框需要[工作台](../examples/workbench/)使用的底层宿主接口。Windows x64 从 7.17 开始支持同级窗口，RequestLab 的标签仍在同一个窗口内。
 
@@ -437,7 +345,7 @@ moon run --target native --release examples/peers_win -- --smoke
 moon run --target native --release examples/peers_win
 ```
 
-Windows 与 macOS 使用同一个 [WindowManager](../platform/desktop/windows.mbt) 和[计数器应用](../examples/peers_app/app.mbt)。导入 `z23cc/nativebit/platform/windows` 后使用与 7.16 相同的 `run_windows`、`open`、`post` 和 `close`。Windows 还可传入 `warp=true` 选择软件绘制。
+Windows 与 macOS 使用同一个 [WindowManager](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/platform/desktop/windows.mbt) 和[计数器应用](../examples/peers_app/app.mbt)。导入 `z23cc/nativebit/platform/windows` 后使用与 7.16 相同的 `run_windows`、`open`、`post` 和 `close`。Windows 还可传入 `warp=true` 选择软件绘制。
 
 同一线程上的每个 Win32 窗口都有独立的交换链、DPI、TSF 和 UIA 状态。事件按 ID 分发，销毁窗口时清理它的待处理输入与焦点屏障。宿主共享一个消息队列，等待时间取各窗口帧、无障碍同步与后台源的最早期限。顺序呈现可能受到其他窗口的垂直同步影响。原有工作台和四套模板仍用单窗入口。硬件多屏、真实输入法和 Narrator 需要按[设备验收步骤](windows-acceptance.md)另行验证。
 
@@ -452,7 +360,7 @@ Windows 宿主的绑定已移到不依赖 `element` 的 `platform/windows/core`�
 | `SurfaceStorageMode` | `Shared`、`Private` |
 | `HostError` | `AppInitFailed`、`TargetInitFailed`、`WindowInitFailed`、`EventPollFailed`、`CommandPending`、`SavePngFailed`、`DialogBeginFailed` |
 
-例如 `@win.Peer` 改为 `@win.WindowRole::Peer`，`@win.WindowInitFailed => ...` 改为 `@win.HostError::WindowInitFailed => ...`。`@win.WindowRole` 与 `@core.WindowRole` 是同一个类型，值和错误可以在两个包之间直接传递。[编译检查](../platform/windows/api_check/api_check.mbt)覆盖全部写法。
+例如 `@win.Peer` 改为 `@win.WindowRole::Peer`，`@win.WindowInitFailed => ...` 改为 `@win.HostError::WindowInitFailed => ...`。`@win.WindowRole` 与 `@core.WindowRole` 是同一个类型，值和错误可以在两个包之间直接传递。[编译检查](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/platform/windows/api_check/api_check.mbt)覆盖全部写法。
 
 ## 7.18 Dock and SplitView
 

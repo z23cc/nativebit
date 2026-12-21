@@ -1,7 +1,5 @@
 ///|
-/// Cursor for the line-oriented `--agent-stdio` protocol on Signal. Grammar,
-/// escaping and error text match `@element.eval_agent_line` line for line; the
-/// parity tests in `signal/elm_parity` compare them.
+/// Cursor for the line-oriented `--agent-stdio` protocol.
 pub struct AgentCursor {
   priv parser : @engine.ScriptParser
   priv mut executed_frames : Int32

@@ -849,7 +849,7 @@ class AxTarget extends HostTarget {
 }
 
 function axSnapshot({
-  version = 1, revision = 1, nodes = [{ role: 2, flags: 5 }], focused = nodes.findIndex(({ flags }) => flags & 2),
+  version = 5, revision = 1, nodes = [{ role: 2, flags: 5 }], focused = nodes.findIndex(({ flags }) => flags & 2),
 } = {}) {
   const pool = 32 + nodes.length * 72;
   const labelBytes = nodes.reduce((length, { label = "" }) => length + label.length * 2, 0);
@@ -882,9 +882,12 @@ function publishAx(host, bytes) {
   host.publish_ax_snapshot(packBytesU16(bytes), bytes.length);
 }
 
+const webProtocols = [1, 1, 1, 1, 5, 1];
+const nbaxCaps = 2048 | 4096 | 8192 | 16384;
+
 async function withWebHostFixture(test, {
-  initResult = 0, protocolVersions = [1, 1, 1, 1, 1, 1], initialAx = axSnapshot(), debugStats = {},
-  clipboard = {}, hasFinishCopy = false, needsFrame = true, signal = false,
+  initResult = 0, protocolVersions = webProtocols, initialAx = axSnapshot(), debugStats = {},
+  clipboard = {}, hasFinishCopy = false, needsFrame = true, hasInputSettled = true,
 } = {}) {
   const canvas = Object.assign(new HostTarget(), { tabIndex: -1, getContext: () => ({}) });
   Object.assign(canvas.style, { touchAction: "pan-y", cursor: "crosshair" });
@@ -967,7 +970,7 @@ async function withWebHostFixture(test, {
         },
         nb_wb_needs_frame: () => Number(needsFrame),
         nb_wb_step(now) { calls.push(["step", now]); return 0; },
-        ...(signal ? { nb_wb_input_settled: () => session.settled } : {}),
+        ...(hasInputSettled ? { nb_wb_input_settled: () => session.settled } : {}),
         nb_wb_dispose: record("dispose"),
         nb_wb_push_ax_action: record("ax_action"),
         nb_wb_push_key: record("key"),
@@ -1033,7 +1036,7 @@ function dispatchAx(mirror, target, type, fields = {}) {
   return event;
 }
 
-async function testWebHostNbaxV2() {
+async function testWebHostCheckableRoles() {
   const nodes = [
     { role: 11, flags: 0x45 },
     { role: 12, flags: 1 },
@@ -1041,13 +1044,13 @@ async function testWebHostNbaxV2() {
     { role: 14, flags: 0x44 },
     { role: 11, flags: 1 },
   ];
-  const initialAx = axSnapshot({ version: 2, nodes });
+  const initialAx = axSnapshot({ nodes });
   await withWebHostFixture(async ({ start, sessions, mirror, view }) => {
     view.navigator.maxTouchPoints = 1;
     const handle = await start();
     const [{ host, calls, initCaps }] = sessions;
-    assert.deepEqual(initCaps, [32 | 64 | 2048]);
-    const [checkbox, group, toggle, readOnly] = mirror.children;
+    assert.deepEqual(initCaps, [32 | 64 | nbaxCaps]);
+    const [checkbox, group, toggle, readOnly, live] = mirror.children;
     const radio = group.firstElementChild;
     const attrs = element => [element.getAttribute("role"), element.getAttribute("aria-checked")];
     assert.deepEqual([checkbox, group, radio, toggle, readOnly].map(attrs), [
@@ -1055,7 +1058,7 @@ async function testWebHostNbaxV2() {
     ]);
     assert.equal(toggle.getAttribute("aria-disabled"), "true");
 
-    assert.throws(() => publishAx(host, axSnapshot()), /unsupported packet version/);
+    assert.equal(live.getAttribute("role"), "status");
     clickAx(mirror, toggle);
     clickAx(mirror, readOnly);
     assert.deepEqual(calls, [], "disabled nodes and nodes without PRESS cannot invoke");
@@ -1063,7 +1066,7 @@ async function testWebHostNbaxV2() {
     assert.deepEqual(calls, [["ax_action", 1, 1, 1, 0, ""]]);
     assert.equal(handle.axActionCount, 1);
 
-    publishAx(host, axSnapshot({ version: 2, revision: 2, nodes: [
+    publishAx(host, axSnapshot({ revision: 2, nodes: [
       { role: 11, flags: 5 },
       nodes[1],
       { role: 13, flags: 0x45, parent: 1 },
@@ -1076,75 +1079,57 @@ async function testWebHostNbaxV2() {
     assert.deepEqual([checkbox, radio, toggle].map(attrs),
       [["checkbox", "false"], ["radio", "true"], ["button", null]]);
 
-    publishAx(host, axSnapshot({ version: 2, revision: 3, nodes: [] }));
-    assert.deepEqual(mirror.children, []);
-  }, { protocolVersions: [1, 1, 1, 1, 2, 1], initialAx });
-}
-
-async function testWebHostNbaxV1() {
-  await withWebHostFixture(async ({ start, sessions, mirror, view, frames }) => {
-    view.navigator.maxTouchPoints = 1;
-    const handle = await start();
-    const [{ host, initCaps }] = sessions;
-    assert.deepEqual(initCaps, [32 | 64]);
-    assert.equal(mirror.firstElementChild.getAttribute("role"), "button");
-    assert.throws(() => publishAx(host, axSnapshot({ version: 2 })), /unsupported packet version/);
-
-    handle.exports.nb_wb_step = () => -2;
-    const [[id, callback]] = frames;
-    frames.delete(id);
-    assert.throws(() => callback(16), { message: "NBAX v2 roles used without nbax_v2 opt-in" });
-    assert.equal(handle.disposed, true);
-  });
+    publishAx(host, axSnapshot({ revision: 3, nodes: [] }));
+    assert.deepEqual(mirror.children, [live]);
+  }, { initialAx });
 }
 
 async function testWebHostSignalInput() {
-  for (const signal of [false, true]) {
-    const version = signal ? 5 : 1;
-    await withWebHostFixture(async ({ start, sessions, canvas, mirror, frames }) => {
-      const handle = await start();
-      const [session] = sessions;
-      const { host, calls, initCaps } = session;
-      assert.deepEqual(initCaps, [signal ? 2048 | 4096 | 8192 | 16384 : 0]);
-      assert.equal(mirror.firstElementChild.getAttribute("role"), "button");
-      if (signal) {
-        assert.throws(() => publishAx(host, axSnapshot({ version: 4 })), /unsupported packet version/);
-      }
+  await withWebHostFixture(async ({ start, sessions, canvas, mirror, frames }) => {
+    const handle = await start();
+    const [session] = sessions;
+    const { host, calls, initCaps } = session;
+    assert.deepEqual(initCaps, [nbaxCaps]);
+    assert.equal(mirror.firstElementChild.getAttribute("role"), "button");
+    for (const version of [1, 2, 3, 4]) {
+      assert.throws(() => publishAx(host, axSnapshot({ version })),
+        { message: "unsupported packet version", submitResult: 4 });
+    }
 
-      host.sync_ime_model(0, 7, 0, "", 0, 0);
-      const clipboardData = { getData: () => "hello" };
-      assert.equal(dispatch(canvas, "paste", { clipboardData }), !signal);
-      assert.deepEqual(calls, signal ? [["paste", "hello"]] : []);
+    host.sync_ime_model(0, 7, 0, "", 0, 0);
+    const clipboardData = { getData: () => "hello" };
+    assert.equal(dispatch(canvas, "paste", { clipboardData }), false);
+    assert.deepEqual(calls, [["paste", "hello"]]);
 
-      // Only the script keymap normalizes Shift+1 to the physical digit.
-      handle.exports.nb_wb_push_key = (...args) => {
-        calls.push(["key", ...args]);
-        return signal && args[4] === "1" ? 5 : 0;
+    // The script keymap normalizes Shift+1 to the physical digit.
+    handle.exports.nb_wb_push_key = (...args) => {
+      calls.push(["key", ...args]);
+      return args[4] === "1" ? 5 : 0;
+    };
+    const chord = { code: "Digit1", key: "!", metaKey: true, shiftKey: true };
+    assert.equal(dispatch(canvas, "keydown", chord), false, "a handled chord prevents default");
+    assert.equal(calls.at(-1)[5], "1");
+    assert.equal(dispatch(canvas, "keydown", { ...chord, code: "Digit2", key: "@" }), true);
+
+    // Tab starts a focus change. Keep typing inline until the frame settles.
+    dispatch(canvas, "keydown", { code: "Tab", key: "Tab" });
+    function stepAndType(now, settled, key, inline) {
+      handle.exports.nb_wb_step = () => {
+        session.settled = settled;
+        return 0;
       };
-      const chord = { code: "Digit1", key: "!", metaKey: true, shiftKey: true };
-      assert.equal(dispatch(canvas, "keydown", chord), !signal, "only a handled chord prevents default");
-      assert.equal(calls.at(-1)[5], signal ? "1" : "!");
-
-      // Tab starts a focus change. Keep typing inline until the frame settles.
-      dispatch(canvas, "keydown", { code: "Tab", key: "Tab" });
-      function stepAndType(now, settled, key, inline) {
-        handle.exports.nb_wb_step = () => {
-          session.settled = settled;
-          return 0;
-        };
-        const [[id, callback]] = frames;
-        frames.delete(id);
-        callback(now);
-        assert.equal(dispatch(canvas, "keydown", { code: "Key" + key.toUpperCase(), key }), !inline);
-        assert.equal(calls.at(-1)[6], inline ? key : "");
-      }
-      stepAndType(16, 0, "a", signal);
-      stepAndType(32, 1, "b", false);
-    }, { signal, protocolVersions: [1, 1, 1, 1, version, 1], initialAx: axSnapshot({ version }) });
-  }
+      const [[id, callback]] = frames;
+      frames.delete(id);
+      callback(now);
+      assert.equal(dispatch(canvas, "keydown", { code: "Key" + key.toUpperCase(), key }), !inline);
+      assert.equal(calls.at(-1)[6], inline ? key : "");
+    }
+    stepAndType(16, 0, "a", true);
+    stepAndType(32, 1, "b", false);
+  });
 }
 
-async function testWebHostNbaxV3Mirror() {
+async function testWebHostTabAndComboRelations() {
   const nodes = [
     { role: 15, flags: 1 },
     { role: 16, flags: 0x285, parent: 0 },
@@ -1156,12 +1141,10 @@ async function testWebHostNbaxV3Mirror() {
     { role: 20, flags: 5, parent: 5 },
     { role: 11, flags: 0x45, lo: 9, hi: 23 },
   ];
-  const snapshot = (revision, nodes) => axSnapshot({ version: 3, revision, nodes });
-  await withWebHostFixture(async ({ start, sessions, mirror, view }) => {
-    view.navigator.maxTouchPoints = 1;
+  const snapshot = (revision, nodes) => axSnapshot({ revision, nodes });
+  await withWebHostFixture(async ({ start, sessions, mirror }) => {
     await start();
-    const [{ host, initCaps }] = sessions;
-    assert.deepEqual(initCaps, [32 | 64 | 2048 | 4096]);
+    const [{ host }] = sessions;
     const [tabs, panel, combo, list, checkbox] = mirror.children;
     const [tab, secondTab] = tabs.children;
     const [active, option] = list.children;
@@ -1182,8 +1165,6 @@ async function testWebHostNbaxV3Mirror() {
     assert.equal(attr(combo, "aria-controls"), list.id);
     assert.equal(attr(list, "aria-labelledby"), combo.id);
     assert.equal(attr(combo, "aria-activedescendant"), active.id);
-    assert.throws(() => publishAx(host, axSnapshot({ version: 2 })),
-      { message: "unsupported packet version", submitResult: 4 });
 
     const switched = [
       nodes[0],
@@ -1237,10 +1218,10 @@ async function testWebHostNbaxV3Mirror() {
     assert.equal(list.parentElement, null);
     assert.equal(mirror.children[3], checkbox);
     assert.equal(attr(checkbox, "aria-checked"), "false");
-  }, { protocolVersions: [1, 1, 1, 1, 3, 1], initialAx: snapshot(1, nodes) });
+  }, { initialAx: snapshot(1, nodes) });
 }
 
-async function testWebHostNbaxV3Actions() {
+async function testWebHostTabAndComboActions() {
   const nodes = [
     { role: 15, flags: 1 },
     { role: 16, flags: 5 },
@@ -1250,7 +1231,7 @@ async function testWebHostNbaxV3Actions() {
     { role: 20, flags: 5 },
     ...[16, 18, 20].flatMap(role => [{ role, flags: 4 }, { role, flags: 1 }]),
   ];
-  const snapshot = (revision, nodes) => axSnapshot({ version: 3, revision, nodes });
+  const snapshot = (revision, nodes) => axSnapshot({ revision, nodes });
   await withWebHostFixture(async ({ start, sessions, mirror }) => {
     const handle = await start();
     const [{ host, calls }] = sessions;
@@ -1313,22 +1294,21 @@ async function testWebHostNbaxV3Actions() {
     assertMirrorDisposed(mirror);
     assert.equal(key(combo, "Escape"), false);
     assert.deepEqual(calls, [["dispose"]]);
-  }, { protocolVersions: [1, 1, 1, 1, 3, 1], initialAx: snapshot(1, nodes) });
+  }, { initialAx: snapshot(1, nodes) });
 }
 
-async function testWebHostNbaxV4Mirror() {
+async function testWebHostTooltipsAndDialogs() {
   const trigger = { role: 2, flags: 5, lo: 1 };
   const otherTrigger = { role: 10, flags: 1, lo: 2 };
   const tooltip = { role: 21, flags: 1, lo: 3, rowIndex: 0, label: "Open settings" };
   const secondTooltip = { ...tooltip, lo: 4, label: "Shortcut: O" };
   const status = { role: 22, flags: 1, lo: 5, label: "Saved" };
   const modal = { role: 23, flags: 1, lo: 6 };
-  const snapshot = (revision, nodes) => axSnapshot({ version: 4, revision, nodes });
+  const snapshot = (revision, nodes) => axSnapshot({ revision, nodes });
   const initialAx = snapshot(1, [trigger, otherTrigger, tooltip, secondTooltip, status, modal]);
   await withWebHostFixture(async ({ start, sessions, mirror }) => {
     await start();
-    const [{ host, calls, initCaps }] = sessions;
-    assert.deepEqual(initCaps, [2048 | 4096 | 8192]);
+    const [{ host, calls }] = sessions;
     const [owner, otherOwner, tip, secondTip, statusNode, dialog] = mirror.children;
     const describedBy = element => element.getAttribute("aria-describedby");
     assert.deepEqual([tip, secondTip, statusNode, dialog].map(element => element.getAttribute("role")),
@@ -1369,7 +1349,7 @@ async function testWebHostNbaxV4Mirror() {
     assert.equal(mirror.children[1], otherOwner);
     assert.equal(otherOwner.getAttribute("role"), null);
     assert.equal(describedBy(otherOwner), null);
-  }, { protocolVersions: [1, 1, 1, 1, 4, 1], initialAx });
+  }, { initialAx });
 }
 
 async function testAccessibilityV4LiveRegion() {
@@ -1445,30 +1425,25 @@ async function testAccessibilityV4LiveRegion() {
   });
 }
 
-async function testWebHostLegacyFocus() {
-  for (const [version, role] of [[1, 2], [2, 11]]) {
-    const initialAx = axSnapshot({ version, nodes: [{ role, flags: 1 }, { role, flags: 0 }] });
+async function testWebHostButtonAndCheckboxFocus() {
+  for (const role of [2, 11]) {
+    const initialAx = axSnapshot({ nodes: [{ role, flags: 1 }, { role, flags: 0 }] });
     await withWebHostFixture(async ({ start, sessions, mirror }) => {
       await start();
-      const [{ host, calls }] = sessions;
-      if (version === 2) {
-        assert.throws(() => publishAx(host, axSnapshot({ version: 3 })),
-          { message: "unsupported packet version", submitResult: 4 });
-      }
       for (const target of mirror.children) dispatchAx(mirror, target, "focusin");
-      assert.deepEqual(calls, [["ax_action", 2, 1, 1, 0, ""]]);
-    }, { protocolVersions: [1, 1, 1, 1, version, 1], initialAx });
+      assert.deepEqual(sessions[0].calls, [["ax_action", 2, 1, 1, 0, ""]]);
+    }, { initialAx });
   }
 }
 
-async function testWebHostNbaxStepRefusal() {
-  for (const version of [3, 4]) {
+async function testWebHostSignalStepRefusal() {
+  for (const result of [-1, -2, -3, -4, -5]) {
     await withWebHostFixture(async ({ start, sessions, frames, canvas, view, mirror }) => {
       const handle = await start();
-      handle.exports.nb_wb_step = () => -version;
+      handle.exports.nb_wb_step = () => result;
       const [[id, callback]] = frames;
       frames.delete(id);
-      assert.throws(() => callback(16), { message: `NBAX v${version} roles used without nbax_v${version} opt-in` });
+      assert.throws(() => callback(16), { message: `Signal step refused (${result})` });
       assert.equal(handle.disposed, true);
       assert.equal(frames.size, 0);
       assert.deepEqual(sessions[0].calls, [["dispose"]]);
@@ -1639,7 +1614,7 @@ async function testWebHostCommandCopySyncFailure() {
   }, { clipboard, hasFinishCopy: true, needsFrame: false });
 }
 
-async function testWebHostCommandCopyLegacyEntry() {
+async function testWebHostCommandCopyWithoutFinish() {
   const { clipboard, writes } = deferredClipboard();
   await withWebHostFixture(async ({ start, sessions, frames }) => {
     const handle = await start();
@@ -1712,21 +1687,15 @@ async function testWebHostCommandCopiesOutOfOrder() {
 
 async function testWebHostStartupFailureCleanup() {
   const failures = [
-    [{ initResult: 1 }, /initial submit returned 1/],
-    [{ initResult: 4, debugStats: { 16: 1, 17: 1 } }, { message: "initial submit returned 4" }],
-    [{ initResult: 4, debugStats: { 15: 1 } }, { message: "NBAX v2 roles used without nbax_v2 opt-in" }],
-    [{ initResult: 4, debugStats: { 15: 1, 16: 1 } }, { message: "NBAX v3 roles used without nbax_v3 opt-in" }],
-    [{ initResult: 4, debugStats: { 15: 1, 17: 1 } }, { message: "NBAX v4 roles used without nbax_v4 opt-in" }],
-    [{ protocolVersions: [1, 1, 1, 1, 5, 1] }, /unsupported protocol 4$/],
-    [{ signal: true, protocolVersions: [5, 1, 1, 1, 5, 1] }, /unsupported protocol 0$/],
+    [{ hasInputSettled: false }, { message: "missing nb_wb_input_settled" }],
+    [{ initResult: 1 }, { message: "initial submit returned 1" }],
+    [{ initResult: -1 }, { message: "initial submit returned -1" }],
+    [{ initResult: 4, debugStats: { 15: 1, 16: 1, 17: 1 } }, { message: "initial submit returned 4" }],
   ];
-  for (const version of [1, 2, 3, 4, 6]) {
-    failures.push([{ signal: true, protocolVersions: [1, 1, 1, 1, version, 1] }, /unsupported protocol 4$/]);
-  }
-  for (const index of [0, 1, 2, 3, 5]) {
-    for (const version of [2, 3, 4]) {
-      const protocolVersions = [1, 1, 1, 1, 1, 1];
-      protocolVersions[index] = version;
+  for (const [index, expected] of webProtocols.entries()) {
+    for (const version of [1, 2, 3, 4, 5, 6]) {
+      if (version === expected) continue;
+      const protocolVersions = webProtocols.with(index, version);
       failures.push([{ protocolVersions }, { message: `unsupported protocol ${index}` }]);
     }
   }
@@ -1734,7 +1703,7 @@ async function testWebHostStartupFailureCleanup() {
     await withWebHostFixture(async ({ start, sessions, canvas, mirror, view, frames, fonts, observers, queries }) => {
       await assert.rejects(start(), message);
       assert.deepEqual(sessions[0].calls, [["dispose"]]);
-      if (options.protocolVersions) assert.deepEqual(sessions[0].initCaps, []);
+      if (options.initResult === undefined) assert.deepEqual(sessions[0].initCaps, []);
       assert.equal(Object.hasOwn(view, "__testHost"), false);
       assert.equal(frames.size, 0);
       assert.equal(observers.length, 0);
@@ -1845,20 +1814,19 @@ testKeys();
 testTouch();
 testImeRoutes();
 testWheel();
-await testWebHostNbaxV1();
-await testWebHostNbaxV2();
-await testWebHostNbaxV3Mirror();
-await testWebHostNbaxV3Actions();
-await testWebHostNbaxV4Mirror();
+await testWebHostCheckableRoles();
+await testWebHostTabAndComboRelations();
+await testWebHostTabAndComboActions();
+await testWebHostTooltipsAndDialogs();
 await testWebHostSignalInput();
 await testAccessibilityV4LiveRegion();
-await testWebHostLegacyFocus();
-await testWebHostNbaxStepRefusal();
+await testWebHostButtonAndCheckboxFocus();
+await testWebHostSignalStepRefusal();
 await testWebHostDisposeAndRestart();
 await testPasteAcrossWebHostRestart();
 await testWebHostCommandCopyCompletion();
 await testWebHostCommandCopySyncFailure();
-await testWebHostCommandCopyLegacyEntry();
+await testWebHostCommandCopyWithoutFinish();
 await testWebHostCommandCopyAfterDispose();
 await testWebHostCommandCopiesOutOfOrder();
 await testWebHostStartupFailureCleanup();

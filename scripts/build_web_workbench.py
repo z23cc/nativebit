@@ -87,7 +87,7 @@ def main():
     wasm = Path("_build/wasm-gc/release/build") / APP / "web_workbench.wasm"
     assets = [*modules, APP / "index.html"]
     budget([wasm, *assets])
-    run("moon", "test", "platform/web", "platform/web_core", "platform/web_signal", "--target", "wasm-gc")
+    run("moon", "test", "platform/web_core", "platform/web_signal", "--target", "wasm-gc")
     if args.bench or args.serve:
         browser_test(wasm, assets, None if args.serve else "bench/web/scroll.mjs")
         return

@@ -34,7 +34,7 @@
    - 冻结 `NBFP v1`（64B Header + 32B Cmd + 64B Quad）、`NBEX v1`（32B Header + 48B Entry）、`NBMN v1`、`NBDG v1`、`NBAX v1`（32B Header + 72B Record）及 16B `NbEventHeader` / 24B `NbDispatchEntry` 的既有字节布局；Y 轴翻转留各后端着色器（HLSL/WGSL/GLSL）。
    - 为补齐 16B 事件环与 24B 调度账本缺失的协议版本标识，新增一次性启动握手 `nb_host_protocol_versions(out)`，不改逐条帧/事件字节格式。
 5. **非阻塞步进入口与单一权威几何快照**：
-   - 纯包提供非阻塞的 [`@element.step_window`](../element/host_command.mbt)。Windows 工作台用它驱动单窗。事件循环、系统回调和屏障确认留在宿主。macOS 多窗、Web 和移动探针各自安排调度。
+   - 纯包提供非阻塞的 [`element.step_window`](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/host_command.mbt)。Windows 工作台用它驱动单窗。事件循环、系统回调和屏障确认留在宿主。macOS 多窗、Web 和移动探针各自安排调度。
    - 所有同步 OS 查询（Win32 `WndProc`/TSF/UIA、`UITextInput`、Web ARIA）一律只读已提交镜像，变更只入队禁止同步重入；`Retry` 帧绝不提前发布候选几何。
 
 ### 1.2 核心源头架构裁决表
@@ -222,13 +222,13 @@ Android 分成两个独立 APK，使用 NDK 和 Android SDK 命令行工具直�
    - `scripts/check_apple_shared_purity.py --build-iossim` 持续通过（7 文件 0 AppKit，`arm64-apple-ios17.0-simulator -fobjc-arc -Werror` 0 告警）；`scripts/build_macos_host.sh --run-tests` 82/27/13 项 ObjC 回归、34/34 `MTL_DEBUG_LAYER=1` 测试与可重现 `.app` 打包全绿。（`nb_apple_ax_store.m` 顺延至 iOS 无障碍切片。）
 3. **P-WIN-1 & P-WIN-2（已实证 Go，commit `526a1a5` + `4945867`，GitHub `windows-latest` Run `48810295799` / Job `150071575588` & Run `48821558750` / Job `150111489040`）**：
    - 确认 `windows-latest` 实跑工具链为 **`MSVC 14.52.37025 (x64 cl.exe)` + `Windows SDK 10.0.26100.0` + `moon 0.1.20261207`**；`cl.exe /W4 /WX /std:c++17 /MT` 静态 `.lib` 与 MoonBit native COFF 产物直接混链通过，高位 `u64=fedcba9876543210` 往返通过。
-   - `94f6598` 的三系统 Debug 与 Release 测试结果一致。每次 wasm、wasm-gc、js 各通过 156 项。native 通过 153 项，另有 [3 项 panic 测试](../element/element_test.mbt) 标记为 `unsupported`，覆盖已封存节点的修改和自引用。
+   - `94f6598` 的三系统 Debug 与 Release 测试结果一致。每次 wasm、wasm-gc、js 各通过 156 项。native 通过 153 项，另有 [3 项 panic 测试](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/element_test.mbt) 标记为 `unsupported`，覆盖已封存节点的修改和自引用。
    - 无 `HWND` D3D11 Feature Level `11_0` WARP 离屏渲染 `NBFP v1` 样张（`160×120`）9 处参考像素 **0 LSB 偏差**，两轮独立构建运行 76,800 B RGBA 逐字节一致（`fnv1a64=5d0653d7dec553f4`）。
 4. **P-WEB-1 & P-WEB-2 Chromium 部分（已实证 Go，commit `c96d39e` + `801c14d`，本机 M5 Max + GitHub `ubuntu-latest` Run `48821558544` / Job `150111487232`，详见 `docs/probes/p40c-web-probe-report.md`）**：
    - 真实 `workbench_app` 100k `VirtualList` 1,000 帧对比拍板 **甲案 `wasm-gc` UTF-16 批量桥（`use-js-builtin-string`）**：1 次跨界/帧、`444,500 B / 160,701 B gzip`（比乙案 `--target wasm` 线性视图省 **82,977 B gzip** 且无 `memory.grow` 视图脱离风险；乙案实测发生 2 次脱离）、0 JS 宿主导入，每帧取包 p95 本机 `16.7–18.6 µs`、`ubuntu-latest` `44.95 µs`。
    - 无头 Chrome（本机 `158.0.8127.109` / `ubuntu-latest` `158.0.8127.88`）实跑通过 `WEB_PROBE_PASS`：同步回退首帧、`FontFaceSet.loadingdone` 单次 `font_epoch` + `Retry` 隔离 + 旧 `shape_id` 不可变、`Accepted` 原子切换几何/命中/ARIA/IME bounds、活跃 CDP `MarkedText` 期延迟切换（`discard_ime = 0`）、Chrome AX 树暴露 `textbox` 及 `EditContext`/隐藏 `<textarea>` 双路径真实事件序采样。
 5. **P-IOS-1 工具链与 Simulator 部分（准入证据 (1)(2) 已实证 Go，commit `04f2cf8` + `9f23a64` + `801c14d`，本机 Xcode 27.2 + GitHub `macos-latest` Run `48821558544` / Job `150111487942`，详见 `docs/probes/p40c-ios-probe-report.md`）**：
-   - 真实 `workbench_app`（`@engine`+`@element`+`@base`+`@wb_app`）生成 C + `MOONBIT_ALLOCATOR_SYSTEM` + 纯 C 标量 `utf.c` + SHA-256 锁定隔离修补的 `env.c`（4 处替换，`getentropy` → `SecRandomCopyBytes`，不动 `~/.moon/`）+ `platform/apple/native/` 成功构建双 slice 静态库、`.xcframework` 与最小 UIKit `.app`：11/11 对象分别标 `IOS` / `IOSSIMULATOR`（0 `MACOS`），`strip -x` 后可执行体 **`890 KB`（device）/ `881 KB`（simulator）**，`otool -L` 零 AppKit。
+   - 真实 `workbench_app`（`engine`+`element`+`base`+`workbench_app`）生成 C + `MOONBIT_ALLOCATOR_SYSTEM` + 纯 C 标量 `utf.c` + SHA-256 锁定隔离修补的 `env.c`（4 处替换，`getentropy` → `SecRandomCopyBytes`，不动 `~/.moon/`）+ `platform/apple/native/` 成功构建双 slice 静态库、`.xcframework` 与最小 UIKit `.app`：11/11 对象分别标 `IOS` / `IOSSIMULATOR`（0 `MACOS`），`strip -x` 后可执行体 **`890 KB`（device）/ `881 KB`（simulator）**，`otool -L` 零 AppKit。
    - GitHub `macos-latest`（Xcode 26.6 / `iPhone 17 Pro / iOS 26.5` Simulator）实跑 `--run-sim --require-sim` 通过：`MTLCreateSystemDefaultDevice()` 返回 `Apple_iOS_simulator_GPU`（`metal_available=1`），`--selftest` 跑通 CoreText、两帧 `Accepted`（`2388×1668` 离屏渲染 `ink=454243`、`rgba_fnv=9af9d1354663d526`）、SF Symbol 正立光栅化与后台 GPU 闸门，UIKit App `simctl launch` 8 秒存活校验通过。
 6. **P-AND-1（P4.5 Android 有界 Spike，模拟器实证 Go — 详见 `docs/probes/p45-android-vulkan-spike-report.md` 与 `docs/probes/p45-android-text-route-report.md`）**：
    - **最低 API 与零补丁实证**：NDK `27.2.12479018` 在 **API 28** 下原样零补丁、0 告警编译 MoonBit 生成 C + 全部 4 个 runtime 源文件（`runtime.c`/`utf.c`/`backtrace.c`/`env.c`，SHA-256 锁定）；API 26 因 `getentropy` 缺失编译失败。双 ABI `.so` 满足 16 KB 页对齐（`LOAD align 0x4000`）、0 `libc++_shared`、仅 7 导出符号；含真实 `workbench_app` + 薄 Vulkan 1.1（`glslc` SPIR-V）的双 ABI Debug APK 仅 **`893 KB`**（单 ABI 约 445 KB）。

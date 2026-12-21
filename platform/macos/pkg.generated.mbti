@@ -4,11 +4,9 @@ package "z23cc/nativebit/platform/macos"
 import {
   "moonbitlang/core/debug",
   "z23cc/nativebit",
-  "z23cc/nativebit/element",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
   "z23cc/nativebit/host/menu_codec",
-  "z23cc/nativebit/platform/desktop",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/signal_desktop",
@@ -32,15 +30,9 @@ pub fn host_protocol_versions() -> (UInt32, UInt32, UInt32, UInt32, UInt32, UInt
 
 pub fn host_thread_cpu_ns() -> UInt64
 
-pub fn[S, M] run(@element.App[S, M], S, frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], toolbar? : Toolbar[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
-
 pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32, toolbar? : SignalToolbar, on_close? : () -> Bool, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit, on_turn? : (@signal_host.SignalHost) -> Unit) -> Unit raise
 
 pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, on_window? : (AppContext, NativeWindow, @signal_desktop.WindowRequest) -> Unit raise) -> Unit raise
-
-pub fn[S, M] run_windows(@element.App[S, M], (@desktop.WindowManager[S, M]) -> Unit raise, on_turn? : (@desktop.WindowManager[S, M]) -> Unit raise, frame_task? : (S) -> M?, toolbar? : Toolbar[S, M], on_close? : (S) -> M?, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
-
-pub fn[S, M] run_with_commands(@element.App[S, M], S, @element.CommandBindings[S, M], frame_task? : (S) -> M?, source? : @element.WindowSource[S, M], files? : FileInbox, toolbar? : Toolbar[S, M], title~ : String, width~ : Int32, height~ : Int32, nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Unit raise
 
 pub fn test_clipboard_get_text() -> String
 
@@ -118,13 +110,6 @@ pub(all) struct DomainShapeStats {
   glyph_cache_hits : UInt64
   glyph_cache_misses : UInt64
 }
-
-pub struct FileInbox {
-  // private fields
-}
-pub fn FileInbox::choose(Self) -> Unit
-pub fn FileInbox::new() -> Self
-pub fn FileInbox::take(Self) -> Result[Array[String], Unit]?
 
 pub struct MacosIconPort {
   // private fields
@@ -236,25 +221,6 @@ pub(all) enum SurfaceStorageMode {
   Private
 }
 
-pub struct Toolbar[S, M] {
-  // private fields
-}
-pub fn[S, M] Toolbar::grouped(Array[Array[ToolbarItem[S, M]]], navigation? : Array[ToolbarItem[S, M]], dark? : Bool) -> Self[S, M]
-pub fn[S, M] Toolbar::new(Array[ToolbarItem[S, M]], dark? : Bool) -> Self[S, M]
-
-pub(all) struct ToolbarItem[S, M] {
-  label : String
-  symbol : String
-  action : (S) -> M?
-}
-
-pub struct WindowAxSync {
-  // private fields
-}
-pub fn WindowAxSync::new(nbax_v2? : Bool, nbax_v3? : Bool, nbax_v4? : Bool, nbax_v5? : Bool) -> Self
-pub fn WindowAxSync::next_wait_ms(Self, UInt64, Int32) -> Int32
-pub fn[State, Msg] WindowAxSync::sync(Self, NativeWindow, @element.Runtime[State, Msg], UInt64) -> Bool
-
 #derive(Eq, @debug.Debug)
 pub(all) struct WindowPresentTimeline {
   timestamps_ns : Array[UInt64]
@@ -280,8 +246,6 @@ pub(all) struct WindowSpec {
 
 // Type aliases
 pub using @signal_host {type SignalHost as SignalMacHost}
-
-pub using @desktop {type WindowManager}
 
 pub using @signal_host {trait SignalWindowPort}
 

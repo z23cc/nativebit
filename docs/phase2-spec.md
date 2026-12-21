@@ -2,7 +2,7 @@
 
 第一批以 Phase 1 的 `9204598` 为基础，依次完成 P2.1 `df7077e`、P2.2 `070bb45`、P2.3 `98506fe` 和 P2.4 `5711a01`。[当时的 CI](https://github.com/z23cc/nativebit/actions/runs/48482321555) 通过，macOS 本机验证了中文组字滚动、十万行列表、并发消息流和融合标题栏拖动。下文保留 Apple M5 Max、macOS 27.0.1 的 H1–H4 实验和第一批实现范围。
 
-现行实现可从[虚拟列表](../element/virtual_list.mbt)和 [StreamGate](../engine/stream_gate.mbt) 阅读。后台读文件和 HTTP 请求可用 [`TaskSlot`](phase7.md#生命周期) 管理当前句柄，回到应用时仍要检查任务编号。窗口投递顺序见[桌面消息源](phase6.md#桌面消息源)和 [Web 消息顺序](phase6.md#61-工具和宿主消息)。组件与动画在[第二批](phase2-batch2-spec.md)展开。
+现行实现可从[虚拟列表](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/virtual_list.mbt)和 [StreamGate](../engine/stream_gate.mbt) 阅读。后台读文件和 HTTP 请求可用 [`TaskSlot`](phase7.md#生命周期) 管理当前句柄，回到应用时仍要检查任务编号。窗口投递顺序见[桌面消息源](phase6.md#桌面消息源)和 [Web 消息顺序](phase6.md#61-工具和宿主消息)。组件与动画在[第二批](phase2-batch2-spec.md)展开。
 
 > **范围对齐（已同步修订 `docs/architecture.md` §7）**：
 > 1. **Phase 2 第一批（P2.1–P2.4）仅交付产品证明纵切**：可滚动不断连中文 IME 文本框 + 10 万行固定行高 `VirtualList` + 后台流过期世代丢弃 + `--script` 确定性回放 + 融合标题栏/光标底座。弹簧动画、Overlay 栈、`focus_scope`/`keymap`、图标图集、`--agent-stdio` 与 UI Inspector 均严格归入 **Phase 2 第二批（P2.5+）**，纵切全部门禁过关前禁止插入。

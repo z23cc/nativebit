@@ -106,8 +106,7 @@ fn fuzzy_match_codepoints(
 
 ///|
 /// A deterministic subsequence match over code points, ASCII case-folded: `Some(score)` when every
-/// character of `query` appears in order in `target`, else `None`. The same ranking as
-/// `@base.fuzzy_match_score`.
+/// character of `query` appears in order in `target`, else `None`.
 pub fn fuzzy_match_score(query : String, target : String) -> Int32? {
   let q_raw = string_to_codepoints(query)
   if q_raw.is_empty() {

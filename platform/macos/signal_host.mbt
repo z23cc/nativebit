@@ -1,4 +1,14 @@
 ///|
+extern "C" fn nb_host_window_set_file_drop(
+  window_handle : Int64,
+  enabled : Int32,
+) -> Int32 = "nb_host_window_set_file_drop"
+
+///|
+/// Nested dispatch batches drained by one live-resize callback before it renders.
+let live_resize_max_batches : Int32 = 8
+
+///|
 /// The macOS window behind the shared `@signal_host.SignalHost` loop.
 pub using @signal_host {trait SignalWindowPort}
 

@@ -5,25 +5,16 @@ fn exercise_editor_frames(
   nodes : Array[Int32],
   visible : Int32,
 ) -> Unit raise {
-  let mut elm_packet : FixedArray[Byte] = []
   let mut signal_packet : FixedArray[Byte] = []
   let mut tsx_packet : FixedArray[Byte] = []
-  let (elm, signal) = deterministic_fixtures(
-    workload,
-    elm_submit=(packet, _) => {
-      elm_packet = packet
-      Accepted
-    },
-    signal_submit=(packet, _) => {
-      signal_packet = packet
-      Accepted
-    },
-  )
+  let signal = deterministic_signal(workload, submit=(packet, _) => {
+    signal_packet = packet
+    Accepted
+  })
   let (tsx, counts) = deterministic_tsx(workload, name, submit=(packet, _) => {
     tsx_packet = packet
     Accepted
   })
-  defer (elm.dispose)()
   defer (signal.dispose)()
   defer (tsx.dispose)()
   let (width, height) = workload.viewport()
@@ -32,34 +23,25 @@ fn exercise_editor_frames(
   for index in 0..<(warmup + workload.frames()) {
     let input = workload.input(index)
     let now = 1_000_000_000UL + index.to_uint64() * workload.interval()
-    let elm_result = (elm.step)(input, now)
     let signal_result = (signal.step)(input, now)
     let tsx_result = (tsx.step)(input, now)
     if index >= warmup {
       let msg = "at sampled frame \{index - warmup}"
-      assert_true(elm_result is Some(Accepted), msg~)
-      let a = summarize_frame(elm.scene, width~, height~)
+      assert_true(signal_result is Some(Accepted), msg~)
+      let a = summarize_frame(signal.scene, width~, height~)
       assert_true(nodes.contains(a.nodes), msg~)
       assert_eq(a.visible_texts, visible, msg~)
-      assert_true(!@engine.decode_packet(elm_packet).quads.is_empty(), msg~)
-      let packet_parity = packet_parity_digests(elm_packet, editor=true)
-      for
-        other in [
-          (signal, signal_result, signal_packet),
-          (tsx, tsx_result, tsx_packet),
-        ] {
-        let (fixture, result, packet) = other
-        assert_true(result is Some(Accepted), msg~)
-        let b = summarize_frame(fixture.scene, width~, height~)
-        assert_eq(b.nodes, a.nodes, msg~)
-        assert_eq(b.visible_texts, visible, msg~)
-        assert_eq(b.text_digest, a.text_digest, msg~)
-        assert_eq(
-          packet_parity_digests(packet, editor=true),
-          packet_parity,
-          msg~,
-        )
-      }
+      assert_true(!@engine.decode_packet(signal_packet).quads.is_empty(), msg~)
+      assert_true(tsx_result is Some(Accepted), msg~)
+      let b = summarize_frame(tsx.scene, width~, height~)
+      assert_eq(b.nodes, a.nodes, msg~)
+      assert_eq(b.visible_texts, visible, msg~)
+      assert_eq(b.text_digest, a.text_digest, msg~)
+      assert_eq(
+        packet_parity_digests(tsx_packet, editor=true),
+        packet_parity_digests(signal_packet, editor=true),
+        msg~,
+      )
       assert_true(a.text_digest != prior_digest, msg~)
       prior_digest = a.text_digest
     }
@@ -70,15 +52,11 @@ fn exercise_editor_frames(
     Array::make(workload.frames(), 0L),
   )
   if workload is W6 {
-    let (a, b, c) = (
-      (elm.ime)().unwrap(),
-      (signal.ime)().unwrap(),
-      (tsx.ime)().unwrap(),
-    )
-    assert_eq([a.discard, b.discard, c.discard], [0, 0, 0])
-    assert_true(a.preserved && b.preserved && c.preserved)
+    let (a, b) = ((signal.ime)().unwrap(), (tsx.ime)().unwrap())
+    assert_eq([a.discard, b.discard], [0, 0])
+    assert_true(a.preserved && b.preserved)
+    assert_eq(a.dispatches, Some(0))
     assert_eq(b.dispatches, Some(0))
-    assert_eq(c.dispatches, Some(0))
   }
 }
 
@@ -99,20 +77,14 @@ test "W6 60 scroll frames match without losing composition or dispatching a key 
 
 ///|
 fn check_editor_parity_counterexample(workload : Workload) -> Unit raise {
-  let (elm, signal) = deterministic_fixtures(workload)
-  defer (elm.dispose)()
+  let signal = deterministic_signal(workload)
   defer (signal.dispose)()
   for index in 0..<=workload.warmup() {
     let t = 1_000_000_000UL + index.to_uint64() * workload.interval()
-    ignore((elm.step)(workload.input(index), t))
     ignore((signal.step)(workload.input(index), t))
   }
   let (width, height) = workload.viewport()
-  let expected = summarize_frame(elm.scene, width~, height~)
-  assert_eq(
-    summarize_frame(signal.scene, width~, height~).text_digest,
-    expected.text_digest,
-  )
+  let expected = summarize_frame(signal.scene, width~, height~)
   let field = signal.scene.find_unique_by_key(editor_text_key)
   let (text, style) = signal.scene.text_of(field).unwrap()
   assert_true(
@@ -145,32 +117,20 @@ test "W6 rejects otherwise identical frames after a Signal field color change" {
 
 ///|
 test "W6 parity rejects a frame with the caret and marked underline removed" {
-  let mut elm_packet : FixedArray[Byte] = []
   let mut signal_packet : FixedArray[Byte] = []
-  let (elm, signal) = deterministic_fixtures(
-    W6,
-    elm_submit=(packet, _) => {
-      elm_packet = packet
-      Accepted
-    },
-    signal_submit=(packet, _) => {
-      signal_packet = packet
-      Accepted
-    },
-  )
-  defer (elm.dispose)()
+  let signal = deterministic_signal(W6, submit=(packet, _) => {
+    signal_packet = packet
+    Accepted
+  })
   defer (signal.dispose)()
   let w6 = Workload::W6
   for index in 0..<=w6.warmup() {
     let t = 1_000_000_000UL + index.to_uint64() * w6.interval()
-    let input = w6.input(index)
-    ignore((elm.step)(input, t))
-    ignore((signal.step)(input, t))
+    ignore((signal.step)(w6.input(index), t))
   }
   let (width, height) = w6.viewport()
   let before = summarize_frame(signal.scene, width~, height~)
-  let with_overlay = @shared.editor_overlay_digest(elm_packet)
-  assert_eq(@shared.editor_overlay_digest(signal_packet), with_overlay)
+  let with_overlay = @shared.editor_overlay_digest(signal_packet)
   assert_eq(@engine.decode_packet(signal_packet).quads.length(), 2)
 
   signal.scene.clear_all_text_overlays()

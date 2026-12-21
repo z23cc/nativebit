@@ -2,12 +2,9 @@
 fn host_monotonic_ms() -> Double = "host" "monotonic_ms"
 
 ///|
-/// A pure-Signal app behind the `nb_wb_*` entry ABI the Elm `WebDriver`
-/// serves (`platform/web/WEB_ABI.md` §3): every method takes the arguments
-/// `nb_web_host.mjs` passes to the matching export, so one page host drives
-/// both. An entry built on it also exports `nb_wb_input_settled`, which is how
-/// the page tells it from an Elm entry before instantiating it. It negotiates
-/// NBAX v5 and publishes the accepted tree on every accepted frame.
+/// A Signal app behind the `nb_wb_*` entry ABI in `platform/web/WEB_ABI.md` §3.
+/// The host requires `nb_wb_input_settled` and NBAX v5. Each accepted frame
+/// publishes its accessibility tree.
 pub struct SignalWebEntry[A] {
   priv host_of : (A) -> @runtime_abi.RuntimeHost
   priv mut app : A?
@@ -51,7 +48,7 @@ fn[A] SignalWebEntry::busy(self : SignalWebEntry[A]) -> Bool {
 }
 
 ///|
-/// The Elm entry's versions, except NBAX (index 4), which is v5.
+/// NBAX (index 4) uses v5. All other protocols use v1.
 pub fn[A] SignalWebEntry::protocol_version(
   self : SignalWebEntry[A],
   index : Int32,
@@ -404,8 +401,7 @@ pub fn[A] SignalWebEntry::font_ready(self : SignalWebEntry[A]) -> Unit {
 }
 
 ///|
-/// The kinds of `nb_wb_debug_stat` an Elm entry reports, where Signal has
-/// them: `0` accepted frames, `1` font epoch, `2` IME discards, `3` AX
+/// Counters exposed by `nb_wb_debug_stat`: `0` accepted frames, `1` font epoch, `2` IME discards, `3` AX
 /// revision, `5` (`1`) while a composition is marked, `11` AX packet bytes,
 /// `12` IME session, `18` live scene nodes, `19` layout passes, `20` frames
 /// handed to submit, `21`/`22` computed/reused layout nodes and `23` (`1`)

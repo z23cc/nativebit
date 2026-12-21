@@ -1,12 +1,12 @@
 # NativeBit 架构总览与分阶段路线图
 
-NativeBit 把视图、布局、交互和绘制指令保留在 MoonBit 中。宿主负责窗口、系统事件、字体、图形资源和无障碍接口。三套工作台共用[同一个应用](../examples/workbench_app/app.mbt)，从 `workbench_app()` 可以找到状态更新、视图构造和系统事件映射。
+NativeBit 把视图、布局、交互和绘制指令保留在 MoonBit 中。宿主负责窗口、系统事件、字体、图形资源和无障碍接口。三套工作台共用[同一个应用](../examples/workbench_app/app.mbt)，从 [view.mbt](../examples/workbench_app/view.mbt) 可以查看控件树和绑定方式。
 
 [文档索引](README.md) · [运行工作台](../README.mbt.md#run-the-shared-workbench) · [独立应用](phase6.md#运行-explorer) · [SDK 快照](phase7.md#74-开发命令与-sdk-快照) · [平台验收记录](phase4-spec.md#验证记录) · [设备验收](device-evidence.md)
 
 ## 1. 核心设计原则
 
-1. **状态显式传递**。应用以 `view(state) -> Element[Msg]` 描述界面，`update` 处理消息。`Theme` 是普通数据。`on_host` 把非节点事件映射为可选消息。
+1. **按依赖更新**。应用在作用域中创建 Signal，控件绑定读取它们。事件回调修改状态后，驱动刷新受影响的绑定。
 2. **按需生成帧**。输入、动画、帧任务和绘制请求都可以唤醒渲染。运行时按脏位决定是否重建视图、布局或绘制。等待读取文件时可以查询结果而不提交新帧。
 3. **批量提交**。每次提交将可见内容编码为 NBFP v1，按能力附带 NBEX v1。图元遍历留在引擎和宿主各自的执行环境中，避免逐图元跨语言调用。
 4. **宿主掌握平台资源**。核心不保存 OS 窗口指针、纹理地址或图集坐标。文本布局使用逻辑单位和 UTF-16 偏移，具体字形与回退由平台决定。
@@ -16,16 +16,12 @@ NativeBit 把视图、布局、交互和绘制指令保留在 MoonBit 中。宿�
 
 ```mermaid
 flowchart TD
-    Input["宿主事件与系统动作"] --> Runtime["element · Runtime 更新状态"]
-    Slot["TaskSlot · 当前任务句柄"] --> Desktop["桌面 WindowSource"]
-    Desktop --> Runtime
-    Callback["Fetch 或文件 Worker 回调"] --> Web["WebDriver 消息队列"]
-    Web --> Runtime
-    Runtime -->|每帧至多一条消息| Task["应用 frame_task"]
-    Task -->|推进进度或提交结果| Runtime
-    Runtime --> View["应用 view 与 base 组件"]
-    View --> Lower["Element 生成 FrameArena 与动作表"]
-    Lower --> Scene["engine · 对齐保留的 Scene"]
+    Input["宿主事件与系统动作"] --> Runtime["SignalHost 或 SignalWebEntry"]
+    Callback["文件与网络回调"] --> Runtime
+    Runtime --> Actions["事件回调与帧任务"]
+    Actions --> Graph["Signal 状态和依赖"]
+    Graph --> View["widgets 与节点绑定"]
+    View --> Scene["engine · 保留场景"]
     Scene --> Layout["布局与命中几何"]
     Layout <--> Text["TextLayoutPort · 平台排版或测试桩"]
     Layout --> Encode["裁剪、合批与指令编码"]
@@ -40,31 +36,32 @@ flowchart TD
 
 ### 2.1 应用与保留场景
 
-- [`headless/`](../headless/) 在 element 节点上绑定控件行为与语义，只依赖 element 和 engine。应用可直接提供皮肤，也可选择 base 的默认外观。
-- [`base/`](../base/) 提供受控输入框、列表、菜单和命令面板等组件。应用持有模型。焦点作用域、键盘导航、快捷键仲裁、滚动和指针捕获由引擎维护。
-- [`element/`](../element/) 将带 `Msg` 的视图转换为可复用的 `FrameArena`，单独保存动作映射。[保留场景](../engine/frame_arena.mbt) 通过槽位与代数组成的 `StableId` 关联节点，槽位复用后旧 ID 失效。
+- [`signal/`](../signal/) 管理作用域、响应式状态、节点和输入。应用在挂载时建立绑定，由 [SceneDriver](../signal/driver.mbt) 更新场景。
+- [`widgets/`](../widgets/) 提供控件、代码编辑器和命令面板。停靠视图由 [dock/signal](../dock/signal/) 提供。
+- [`runtime_abi/`](../runtime_abi/) 负责应用的加载、挂载、帧处理和释放。MoonBit 应用可通过 `load_static` 直接接入。
+
 - 保留层的设计约束包括不保存用户闭包、trait object 或 `Msg` 泛型，交叉引用使用整数 ID。MoonBit UI 状态在 UI 线程更新，系统回调将变更入队。需要同步回答的输入法和无障碍查询读取已发布的镜像。
 - 样式由纯值补丁表达。动画使用[解析弹簧](phase2-p210-spring-spec.md)和呈现变换。持久化由应用显式选择 `PersistSlice`，运行中的系统资源由宿主重新创建。
 
 [日志查看器](../examples/logviewer_app/logviewer.mbt)是纯 Signal 应用，在挂载时安装 [`FrameWork`](../signal_work/command.mbt)，复制、取消和追加都作为命令提交。命令只执行一次，绘制重试不会重放。复制结果由宿主回送。Web 回执在编号高位带上驱动实例的会话号，旧会话的回执不能确认新会话中复用的编号。查询切换时取消旧代的追加数据。
 
-[拖动捕获](../element/drag.mbt)开始时保存已接受帧的命中矩形，捕获失效后派发取消，避免重试中的新布局改变旧画面上的拖动坐标。
+[拖动捕获](../signal/drag.mbt)开始时保存已接受帧的命中矩形，捕获失效后派发取消，避免重试中的新布局改变旧画面上的拖动坐标。
 
 ### 2.2 一帧中哪些工作可以跳过
 
 | 环节 | 触发与复用 |
 |---|---|
-| 更新视图 | `dirty_view` 同时标记 `dirty_paint`。视图无需更新时，运行时可继续使用原有场景。 |
-| 匹配子节点 | `Scene::reconcile_node` 顺序扫描相同键的前缀。顺序稳定、尾部追加或截短时省去查找表。两侧都有未匹配的后缀时才按键建立队列，重复键按原顺序消费。节点类型和键均匹配才复用槽位。 |
+| 更新视图 | 绑定读取 Signal 后建立依赖，写入会通知相关绑定。 |
+| 匹配子节点 | 通过稳定键维护列表行和控件身份，避免仅因位置变化而重新挂载。 |
 | 布局 | 场景对齐发现结构、几何或文本度量变化时置 `dirty_layout`。单纯换色可以跳过布局。窗口尺寸等外部变化也可以直接请求布局。 |
 | 编码 | [编码器](../engine/packet.mbt) 用同一组相交边界生成裁剪指令和子树裁剪范围。矩形计算透明度后再判定可见性，按画序合批。 |
-| 提交 | [运行时](../element/runtime.mbt) 按需提交完整的可见帧指令。`Accepted` 后发布对应几何。`Retry` 保留重试需求。扩展能力不支持或图标失效时可降级或刷新后有限重试。 |
+| 提交 | [运行时](../signal/driver.mbt) 按需提交完整的可见帧指令。`Accepted` 后发布对应几何。`Retry` 保留重试需求。扩展能力不支持或图标失效时可降级或刷新后有限重试。 |
 
 这里的增量优化发生在调度、场景复用、布局和可见性处理。NBFP 包仍描述本帧可见内容。默认渲染不依赖上一帧的像素，也没有按脏矩形向宿主发送差量包。[128 行微基准](../engine/frame_bench_test.mbt) 分别测量场景匹配与编码，计时范围见 [README](../README.mbt.md#engine-cpu-cost)。
 
 ### 2.3 宿主边界
 
-Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) 驱动单窗。它消费 `DispatchBatch`，根据输入和帧需求决定是否调用渲染路径，返回 `FrameDemand`。宿主读取 `needs_frame`、`max_ack_serial` 和提交结果。macOS 的多窗口泵和 Web 的浏览器回调各自调度共享运行时。
+桌面宿主使用 [SignalHost](../signal_host/signal_host.mbt) 处理输入和帧提交。多窗口应用通过 [signal_desktop](../signal_desktop/) 管理窗口组。浏览器使用 [SignalWebEntry](../platform/web_signal/entry.mbt) 和 [web_core](../platform/web_core/) 中的浏览器接口。
 
 原生协议分为[线格式](../platform/common/nb_wire.h)、[公共宿主接口](../platform/common/nb_host_core.h)及各平台头文件。绘制扩展能力与窗口、剪贴板、输入等外壳能力分开协商。Web 另有 [Wasm-GC 与 JavaScript 批量传输合同](../platform/web/WEB_ABI.md)。
 
@@ -85,8 +82,8 @@ Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) �
 
 [`http`](../http/) 负责跨平台的请求校验、JSON 诊断和响应类型。独立项目 RequestLab 为每份草稿保存各自的在途请求编号，收到结果时再次核对该编号，避免取消或替换前发出的请求覆盖当前结果。
 
-- **macOS** 在窗口的 [`WindowSource`](../element/window_source.mbt) 中轮询[客户端](../platform/macos/http_client/)。[`TaskGroup`](../task/task_group.mbt) 在 UI 线程按编号管理并发任务句柄，平台适配器负责后台执行和取消。
-- **Web** 在每帧的 `beforeStep` 中安排同步，由 [Fetch 适配器](../platform/web/http_client.mjs)读取有序请求集合。每个请求单独持有 AbortController。收到响应后，入口调用 `WebDriver::post_message` 投递结果，成功才唤醒宿主。Windows 尚无对应的 HTTP 适配器。
+- **macOS** 可在窗口循环中轮询 [HTTP 客户端](../platform/macos/http_client/)。[TaskGroup](../task/task_group.mbt) 按编号管理并发任务句柄。
+- **Web** 在每帧的 `beforeStep` 中安排同步，由 [Fetch 适配器](../platform/web/http_client.mjs)读取有序请求集合。每个请求单独持有 AbortController。收到响应后，入口调用 `SignalWebEntry::post` 投递结果，成功才唤醒宿主。Windows 尚无对应的 HTTP 适配器。
 
 [外观和密度](phase7.md#72-主题与控件)由应用状态选择，`CodeDocument` 保存文本和词元，显示时才按主题生成 UTF-16 颜色区间。[代码排版](phase7.md#73-代码排版与-json)沿用形状 ID 和 NBFP v1。macOS 与 Web 支持局部着色，Windows 回退到普通文本。
 
@@ -110,7 +107,7 @@ Windows 工作台使用 [`@element.step_window`](../element/host_command.mbt) �
 
 事件环使用 16 B 记录头与变长载荷。按键信封将物理按键与系统解释结果关联，防止同一按键重复插入。应用根据宿主提供的 `primary_mod` 解释快捷键。
 
-`NSTextInputClient` 依据 UTF-16 文本镜像和最新滚动偏移定位中文候选窗。无障碍桥按需从已接受的帧生成 NBAX 快照，系统动作通过事件路径回到运行时。Counter 和日志查看器使用 v1。v2 支持复选、单选和开关。[v3](phase5-spec.md#51b3-标签页与下拉选择) 传递标签页和面板的关联，以及下拉框的展开、活动和选中状态。Gallery 和 Explorer 使用 [v4](phase5-spec.md#51b4-对话框提示与通知)，增加模态对话框、触发器的提示文本和状态播报。每个窗口只记录最近一次实际播报的节点和文本。编辑器、焦点和无障碍的验证条件见 [Phase 3](phase3-spec.md)。
+`NSTextInputClient` 依据 UTF-16 文本镜像和最新滚动偏移定位中文候选窗。无障碍桥从已接受的帧生成 NBAX v5 快照，系统动作通过事件路径回到运行时。
 
 ### 3.3 Metal 与文本
 
@@ -170,7 +167,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [Phase 4](phase4-spec.md) · 进行中 | 共享工作台和平台接口已落地。Windows 与 Web 待人工验收，iOS 待签名真机验证 |
 | [Phase 5](phase5-spec.md) · 预览准备 | Counter、Gallery 和日志查看器已在 macOS 和 Web 实测。[资源与性能记录](phase5-spec.md#53-资源与性能验收)覆盖持续滚动、空闲、开关窗与浏览器重挂。Windows 桌面交互和硬件对照待验。移动端等待[实体设备准入](phase5-spec.md#54-移动端准入决定) |
 | [Phase 6](phase6.md) · 已集成至 6.6 | 七个组件、拖动捕获、开发重启和应用打包。Explorer 支持[分帧任务](phase6.md#64-排序和导入也可取消)、[后台读取](phase6.md#65-后台读取文件)、[桌面多选、拖放、最近文件和偏好](phase6.md#66-桌面文件选择与偏好)。 |
-| [Phase 7](phase7.md) · 已集成至 7.21 | [组合控件与样式](headless.md)、[多标签模块和动作目录](actions.md)、[并发任务组](phase7.md#79-并发任务组)、HTTP、主题与密度、代码排版和 JSON 诊断。[模块订阅与视图复用](phase7.md#710-模块订阅与任务归属)、增量布局、局部重绘和[桌面窗口管理](../platform/desktop/windows.mbt)。[分栏](dock.md)和[工作区恢复](workspace.md)共享面板 ID。[文件树](files.md)和[数据流](streams.md)通过窗口事件循环更新。统一 CLI 支持 SDK 快照、严格复建和 [UI 检查与回放](ui-testing.md)。[四套模板与独立应用验证](phase7.md#74-本地验证记录) |
+| [Phase 7](phase7.md) · 已集成至 7.21 | [组合控件与样式](headless.md)、[多标签模块和动作目录](actions.md)、[并发任务组](phase7.md#79-并发任务组)、HTTP、主题与密度、代码排版和 JSON 诊断。[模块订阅与视图复用](phase7.md#710-模块订阅与任务归属)、增量布局、局部重绘和[桌面窗口管理](../signal_desktop/group.mbt)。[分栏](dock.md)和[工作区恢复](workspace.md)共享面板 ID。[文件树](files.md)和[数据流](streams.md)通过窗口事件循环更新。统一 CLI 支持 SDK 快照、严格复建和 [UI 检查与回放](ui-testing.md)。[四套模板与独立应用验证](phase7.md#74-本地验证记录) |
 | [Phase 8](phase8.md) · 已集成至 8.3 | [代码编辑器](editor.md)、[终端模型与 macOS PTY](terminal.md)及[桌面集成示例](studio.md) |
 | [Phase 9](phase9.md) · 已集成至 9.3 | [macOS 文件版本与原子保存](files.md#source-documents)、[Studio 冲突处理、关闭确认和草稿恢复](studio.md)、[项目搜索与定位](studio.md#search-project-text) |
 

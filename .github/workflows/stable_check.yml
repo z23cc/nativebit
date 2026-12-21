@@ -213,7 +213,15 @@ jobs:
         run: |
           npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
           PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
-          python3 scripts/build_web_workbench.py --cross-browser
+          python3 -B scripts/test_web_workbench.py
+          python3 scripts/build_web_workbench.py --package
+
+      - name: Upload tested Web workbench for Safari acceptance
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeBit-web-acceptance
+          path: _build/dist/NativeBit-web-acceptance.zip
+          if-no-files-found: error
 
       - name: Verify UI replay, visual diffs and CLI output protection
         run: |

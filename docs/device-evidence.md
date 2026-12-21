@@ -59,4 +59,4 @@ python3 scripts/build_android_spike.py --run-emu --serial DEVICE_SERIAL --lifecy
 
 ## Safari
 
-运行 `python3 scripts/build_web_workbench.py --serve`，用正式版 macOS Safari 打开输出的地址。在多行编辑器保留系统中文候选窗并滚动列表及编辑器，核对候选窗跟随光标、会话持续和选词只提交一次。用 VoiceOver 定位编辑器并激活主题控件，记录朗读和界面反馈。在 iPhone 或 iPad 上用可访问的同版站点复测。逐台记录机型、OS、Safari 版本、构建提交、UTC 日期时间和观察结果。 [Web 发布验收步骤](phase4-spec.md#63-下一轮验证顺序)
+优先使用同一提交的 [Web 验收包](web-acceptance.md)，包内附校验清单与逐台记录表。仅做本机检查时，也可运行 `python3 scripts/build_web_workbench.py --serve`，用正式版 macOS Safari 打开输出的地址。在多行编辑器保留系统中文候选窗并滚动列表及编辑器，核对候选窗跟随光标、会话持续和选词只提交一次。用 VoiceOver 定位编辑器并激活主题控件，记录朗读和界面反馈。在 iPhone 或 iPad 上用可访问的同版站点复测。逐台记录机型、OS、Safari 版本、构建提交、UTC 日期时间和观察结果。 [Web 发布验收步骤](phase4-spec.md#63-下一轮验证顺序)

@@ -3,16 +3,19 @@
 import argparse
 import functools
 import gzip
+import hashlib
 import http.server
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import threading
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path("examples/web_workbench")
 JS = Path("platform/web/js")
+KIT = Path("_build/dist/NativeBit-web-acceptance.zip")
 
 
 def run(*args):
@@ -46,7 +49,21 @@ def budget(files):
         raise SystemExit("Web workbench download budget exceeded")
 
 
-def browser_test(wasm, assets, runner):
+def package_kit(root: Path, output: Path) -> None:
+    # Archive the exact directory served to both engines, with fixed timestamps.
+    files = {f"site/{p.relative_to(root).as_posix()}": p for p in root.rglob("*") if p.is_file()}
+    files["LICENSE"] = ROOT / "LICENSE"
+    files["README.md"] = ROOT / "docs/web-acceptance.md"
+    sums = []
+    with zipfile.ZipFile(output, "w") as archive:
+        for name, source in sorted(files.items()):
+            data = source.read_bytes()
+            sums.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
+            archive.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+        archive.writestr(zipfile.ZipInfo("SHA256SUMS"), "".join(sums))
+
+
+def browser_test(wasm, assets, runner, *, package=False):
     with tempfile.TemporaryDirectory(prefix="nativebit-workbench-") as directory:
         root = Path(directory)
         for path in assets:
@@ -71,6 +88,9 @@ def browser_test(wasm, assets, runner):
             finally:
                 server.shutdown()
                 thread.join()
+        if package:
+            package_kit(root, ROOT / KIT)
+            print(f"Web acceptance kit: {KIT}", flush=True)
 
 
 def main():
@@ -79,6 +99,8 @@ def main():
     mode.add_argument("--check-js-only", action="store_true")
     mode.add_argument("--cross-browser", action="store_true",
                       help="Run the pinned Chromium and WebKit checks from bench/web")
+    mode.add_argument("--package", action="store_true",
+                      help="Test Chromium and WebKit, then package the tested site for Safari checks")
     mode.add_argument("--serve", action="store_true",
                       help="Serve release assets on localhost for Safari, IME and screen reader checks")
     mode.add_argument("--bench", action="store_true",
@@ -100,8 +122,8 @@ def main():
     if args.bench or args.serve:
         browser_test(wasm, assets, None if args.serve else "bench/web/scroll.mjs")
         return
-    runner = "bench/web/verify.mjs" if args.cross_browser else APP / "e2e_chrome.mjs"
-    browser_test(wasm, assets, runner)
+    runner = "bench/web/verify.mjs" if args.cross_browser or args.package else APP / "e2e_chrome.mjs"
+    browser_test(wasm, assets, runner, package=args.package)
     print("WEB_WORKBENCH_GATE_PASS")
 
 

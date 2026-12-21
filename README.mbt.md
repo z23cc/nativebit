@@ -472,6 +472,8 @@ node platform/web/js/test_explorer_files.mjs
 NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_explorer.py -v
 ```
 
+Run `python3 -B scripts/build_web_workbench.py --package` to test both engines and save the tested site to `_build/dist/NativeBit-web-acceptance.zip`. The [Safari checklist](docs/web-acceptance.md) covers the system IME and VoiceOver on Mac and mobile devices.
+
 For the [fixed scroll benchmark](docs/phase4-spec.md#canvas2d-固定滚动基准), run `python3 scripts/build_web_workbench.py --bench` with hardware-accelerated Chromium in the foreground. For the separate [batch and font probe](docs/probes/p40c-web-probe-report.md), run `python3 scripts/run_web_probe.py`.
 
 ### iOS and Android Probes

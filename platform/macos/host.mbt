@@ -468,6 +468,16 @@ extern "C" fn nb_host_test_clipboard_get_utf16(
 ) -> Int32 = "nb_host_test_clipboard_get_utf16"
 
 ///|
+#borrow(text)
+extern "C" fn nb_host_test_ime_matches(
+  window_handle : Int64,
+  session_id : UInt32,
+  text : String,
+  len : Int32,
+  caret : Int32,
+) -> Int32 = "nb_host_test_ime_matches"
+
+///|
 extern "C" fn nb_host_test_simulate_ime_session(window_handle : Int64) -> Int32 = "nb_host_test_simulate_ime_session"
 
 ///|
@@ -2118,6 +2128,25 @@ pub fn NativeWindow::set_unified_titlebar(
       },
     )
   }
+}
+
+///|
+/// Check the active NSTextInputClient's committed text, collapsed selection
+/// and published caret geometry without exposing the mirror to the caller.
+pub fn NativeWindow::test_ime_matches(
+  self : NativeWindow,
+  session_id : UInt32,
+  text : String,
+  caret_utf16 : Int32,
+) -> Bool {
+  nb_host_test_ime_matches(
+    self.handle,
+    session_id,
+    text,
+    text.length(),
+    caret_utf16,
+  ) !=
+  0
 }
 
 ///|

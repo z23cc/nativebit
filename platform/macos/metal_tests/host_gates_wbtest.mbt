@@ -1912,6 +1912,7 @@ test "Phase 2 P2.2 end-to-end SignalHost -> real NativeWindow IME & private clip
   assert_eq(rt.driver.ime_session(), 2U)
   assert_true(host_adapter.model_syncs >= 2)
   assert_true(host_adapter.geom_syncs >= 1)
+  assert_true(win.test_ime_matches(2U, "Hi ", 3))
   // Cmd+V pastes via the private NSPasteboard and syncs to NativeWindow.
   let before = host_adapter.model_syncs
   rt.frame(
@@ -1935,6 +1936,8 @@ test "Phase 2 P2.2 end-to-end SignalHost -> real NativeWindow IME & private clip
   )
   assert_eq(buffer.text(), "Hi MacClip🚀")
   assert_true(host_adapter.model_syncs > before)
+  assert_true(win.test_ime_matches(2U, "Hi MacClip🚀", 12))
+  assert_false(win.test_ime_matches(2U, "Hi ", 3))
   assert_true(@macos_host.test_clipboard_set_text(""))
   // Drain the 3 in-flight GPU slots before submitting a 4th offscreen frame.
   let _ = target.read_pixel(0, 0)

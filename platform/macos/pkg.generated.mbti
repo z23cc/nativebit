@@ -184,6 +184,7 @@ pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResu
 pub fn NativeWindow::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 pub fn NativeWindow::sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect, invalidate_coords? : Bool) -> Unit
 pub fn NativeWindow::sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
+pub fn NativeWindow::test_ime_matches(Self, UInt32, String, Int32) -> Bool
 pub fn NativeWindow::test_simulate_ime_session(Self) -> Int32
 pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
 pub fn NativeWindow::window_id(Self) -> UInt32

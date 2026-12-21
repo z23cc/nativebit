@@ -4043,6 +4043,25 @@ int32_t nb_host_test_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16) {
   }
 }
 
+int32_t nb_host_test_ime_matches(int64_t window_handle, uint32_t session_id,
+                                 const uint16_t *text, int32_t len, int32_t caret) {
+  if (!window_handle || !text || len < 0 || caret < 0 || caret > len) return 0;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    NbMetalView *view = ctx.metalView;
+    if (!view || !ctx.imeActive || ctx.imeSessionId != session_id || [view hasMarkedText]) return 0;
+    NSRange selection = NSMakeRange((NSUInteger)caret, 0);
+    if (!NSEqualRanges([view selectedRange], selection)) return 0;
+    NSRange actual = NSMakeRange(NSNotFound, 0);
+    NSRect rect = [view firstRectForCharacterRange:selection actualRange:&actual];
+    if (!NSEqualRanges(actual, selection) || NSIsEmptyRect(rect)) return 0;
+    NSString *expected = [[NSString alloc] initWithCharacters:text length:(NSUInteger)len];
+    NSAttributedString *mirror = [view attributedSubstringForProposedRange:NSMakeRange(0, NSNotFound)
+                                                               actualRange:NULL];
+    return [(mirror.string ?: @"") isEqualToString:expected];
+  }
+}
+
 int32_t nb_host_test_simulate_ime_session(int64_t window_handle) {
   if (window_handle == 0) return 0;
   @autoreleasepool {

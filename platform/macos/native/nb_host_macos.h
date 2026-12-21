@@ -96,6 +96,8 @@ int32_t nb_host_bench_request_close(int64_t window_handle);
 int32_t nb_host_test_enqueue_sample_events(int64_t app_handle, uint32_t window_id);
 int32_t nb_host_test_clipboard_set_utf16(const uint16_t *utf16, int32_t len);
 int32_t nb_host_test_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
+int32_t nb_host_test_ime_matches(int64_t window_handle, uint32_t session_id,
+                                 const uint16_t *text, int32_t len, int32_t caret);
 int32_t nb_host_test_simulate_ime_session(int64_t window_handle);
 
 #ifdef __cplusplus

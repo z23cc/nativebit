@@ -456,7 +456,7 @@ fn RuntimeHost::style(self : RuntimeHost, id : Int32) -> StyleSpec? {
 
 ///|
 fn RuntimeHost::style_or_default(self : RuntimeHost, id : Int32) -> StyleSpec {
-  self.styles.get(id).unwrap_or(StyleSpec::default())
+  self.styles.get(id).unwrap_or_else(StyleSpec::default)
 }
 
 ///|
@@ -912,13 +912,14 @@ fn RuntimeHost::render_row(
 ) -> Unit {
   let scene = row.scene()
   row.bind_paint(() => {
-    let k = row_key(source.get(), idx)
-    let style = if !k.is_empty() && k == selected.get() {
-      tpl.selected_style_id
-    } else {
-      tpl.style_id
+    // A fixed paint style needs no subscription to selection or row data.
+    if tpl.style_id != tpl.selected_style_id {
+      let key = selected.get()
+      if !key.is_empty() && key == row_key(source.get(), idx) {
+        return self.style_or_default(tpl.selected_style_id).paint
+      }
     }
-    self.style_or_default(style).paint
+    self.style_or_default(tpl.style_id).paint
   })
   let row_key_base = row.key()
   let inner = @signal.NodeHandle::box(
@@ -935,7 +936,7 @@ fn RuntimeHost::render_row(
   )
   row.append(inner) |> ignore
   for i, slot in tpl.slots {
-    let spec = self.style(slot.style_id).unwrap_or(StyleSpec::default())
+    let spec = self.style(slot.style_id).unwrap_or_else(StyleSpec::default)
     let t = @signal.NodeHandle::text(
       rsc,
       scene,

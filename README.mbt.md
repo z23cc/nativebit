@@ -304,8 +304,8 @@ The two Web builds serve different purposes. The [preview](examples/web_preview/
 |---|---:|---:|
 | Preview Wasm, uncompressed | 95,742 B | 98,200 B |
 | Preview defined functions / imports | 479 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 573,429 B | 600,000 B |
-| Workbench assets, gzip | 224,680 B | 230,000 B |
+| Workbench Wasm, JS and HTML | 573,484 B | 600,000 B |
+| Workbench assets, gzip | 224,715 B | 230,000 B |
 
 The workbench build runs the MoonBit toolchain's `moon-wasm-opt` after linking. The browser tests, benchmark and local server use the optimized `_build/dist/web_workbench.wasm`. Moon's intermediate Wasm stays in its build cache. Keep both `moon` and `moon-wasm-opt` on PATH.
 

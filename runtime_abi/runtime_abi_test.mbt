@@ -276,6 +276,61 @@ test "style replacement updates visible virtual rows and rows materialized durin
 }
 
 ///|
+test "mounted virtual rows follow selection, row keys and selected style changes" {
+  let (host, bundle) = fixture()
+  defer host.close() |> ignore
+  let templates =
+    #|{"version":1,"contract_version":"taskdesk@0.1.0","templates":[
+    #| {"id":"task_row","row_height_pt":44,"style_id":1,"selected_style_id":2,
+    #|  "slots":[{"slot_id":"primary","kind":"text","field":"title","fallback":""}]}]}
+  fn style(bg : @nb.Color) -> @runtime_abi.StyleSpec {
+    {
+      ..@runtime_abi.StyleSpec::default(),
+      paint: Some({ ..@engine.PaintStyle::default(), bg, }),
+    }
+  }
+  let normal = @nb.Color::rgb(240, 240, 240)
+  let selected = @nb.Color::rgb(30, 90, 180)
+  let updated = @nb.Color::rgb(20, 120, 60)
+  assert_true(host.register_styles([(1, style(normal)), (2, style(selected))]))
+  assert_eq(host.load(bundle, templates), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let vl = host.nb_rt_mount_vlist(
+    host.root_scope(),
+    host.root_node(),
+    9,
+    0,
+    "task_row",
+    220.0,
+  )
+  assert_true(vl > 0)
+  let initial =
+    #|[{"id":"a","title":"One"},{"id":"b","title":"Two"}]
+  let reordered =
+    #|[{"id":"b","title":"Two"},{"id":"a","title":"One"}]
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let scene = host.driver().scene()
+  fn check_colors(first : @nb.Color, second : @nb.Color) -> Unit raise {
+    assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+    let rows = scene.children_ids(scene.find_by_key(9UL))
+    assert_eq(scene.resolved_paint(rows[0]).unwrap().bg, first)
+    assert_eq(scene.resolved_paint(rows[1]).unwrap().bg, second)
+  }
+  assert_eq(host.nb_rt_vlist_set_rows_json(vl, initial), @runtime_abi.OK)
+  check_colors(normal, normal)
+  assert_eq(host.nb_rt_vlist_set_selected(vl, "a"), @runtime_abi.OK)
+  check_colors(selected, normal)
+  assert_eq(host.nb_rt_vlist_set_selected(vl, "b"), @runtime_abi.OK)
+  check_colors(normal, selected)
+  assert_eq(host.nb_rt_vlist_set_rows_json(vl, reordered), @runtime_abi.OK)
+  check_colors(selected, normal)
+  assert_true(host.register_style(2, style(updated)))
+  check_colors(updated, normal)
+  assert_eq(host.nb_rt_vlist_set_selected(vl, ""), @runtime_abi.OK)
+  check_colors(normal, normal)
+}
+
+///|
 test "user activation dispatch selects the named action and keeps queued order" {
   let (host, bundle) = fixture()
   defer host.close() |> ignore

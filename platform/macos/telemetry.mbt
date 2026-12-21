@@ -30,13 +30,15 @@ let run_bench_scroll_leg : Int32 = 120
 /// - `NATIVEBIT_TELEMETRY_MS`: print `NATIVEBIT_TELEMETRY {json}` at start, every interval and
 ///   after teardown.
 /// - `NATIVEBIT_BENCH_SCROLL`: queue one wheel event of that many points per display interval.
+/// - `NATIVEBIT_BENCH_STOP_ON_STALL=1`: end a scroll run on the first stalled sample.
 /// - `NATIVEBIT_BENCH_CLOSE_MS`: press the window close button once after that many milliseconds.
 ///
 /// Every deadline only bounds the loop's wait, so an idle window still blocks between them.
 priv struct RunBench {
   telemetry_ns : UInt64
   scroll_pt : Float
-  close_at_ns : UInt64
+  mut close_at_ns : UInt64
+  mut last_progress : (Int32, Int32)?
   start_ns : UInt64
   mut next_sample_ns : UInt64
   mut next_scroll_ns : UInt64
@@ -61,11 +63,19 @@ fn RunBench::from_env(now_ns : UInt64) -> RunBench {
   let telemetry_ms = run_bench_env_int("NATIVEBIT_TELEMETRY_MS")
   let close_ms = run_bench_env_int("NATIVEBIT_BENCH_CLOSE_MS")
   let telemetry_ns = telemetry_ms.to_uint64() * 1_000_000UL
+  let scroll_pt = run_bench_env_int("NATIVEBIT_BENCH_SCROLL").clamp(
+    min=0,
+    max=2000,
+  )
   {
     telemetry_ns,
-    scroll_pt: Float::from_int(
-      run_bench_env_int("NATIVEBIT_BENCH_SCROLL").clamp(min=0, max=2000),
-    ),
+    scroll_pt: Float::from_int(scroll_pt),
+    last_progress: if scroll_pt > 0 &&
+      run_bench_env_int("NATIVEBIT_BENCH_STOP_ON_STALL") == 1 {
+      Some((0, 0))
+    } else {
+      None
+    },
     close_at_ns: if close_ms > 0 {
       now_ns + close_ms.to_uint64() * 1_000_000UL
     } else {
@@ -230,6 +240,21 @@ fn RunBench::emit(
 }
 
 ///|
+/// Record the first frame as the baseline. Only a full interval can fail.
+fn RunBench::check_progress(
+  self : RunBench,
+  phase : String,
+  now_ns : UInt64,
+) -> Unit {
+  guard self.last_progress is Some((events, frames)) else { return }
+  if phase == "sample" &&
+    (self.scroll_events <= events || self.accepted <= frames) {
+    self.close_at_ns = now_ns
+  }
+  self.last_progress = Some((self.scroll_events, self.accepted))
+}
+
+///|
 fn RunBench::emit_signal(
   self : RunBench,
   phase : String,
@@ -240,10 +265,12 @@ fn RunBench::emit_signal(
   if self.telemetry_ns > 0UL {
     let driver = host.driver()
     let scene = driver.scene()
+    let now = host_now_ns()
+    self.check_progress(phase, now)
     // Signal runs effects instead of whole-view renders. Retries reuse the staged packet.
     self.emit(
       phase,
-      host_now_ns(),
+      now,
       Some(ctx),
       Some(win),
       scene.live_node_count(),

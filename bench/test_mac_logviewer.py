@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import textwrap
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mac_logviewer  # noqa: E402
@@ -395,6 +397,13 @@ class AppProcessTests(unittest.TestCase):
         )
         binary.chmod(binary.stat().st_mode | stat.S_IEXEC)
         return binary
+
+    def test_stop_on_stall_is_opt_in_and_only_for_scroll(self) -> None:
+        key = "NATIVEBIT_BENCH_STOP_ON_STALL"
+        with patch.dict(os.environ, {key: "1"}):
+            self.assertNotIn(key, mac_logviewer.bench_env(1000, 3000, 40))
+            self.assertNotIn(key, mac_logviewer.bench_env(1000, 3000, 0, stop_on_stall=True))
+            self.assertEqual(mac_logviewer.bench_env(1000, 3000, 40, stop_on_stall=True)[key], "1")
 
     def test_app_process_collects_records_and_preserves_stdout(self) -> None:
         log = self.project / "app.log"

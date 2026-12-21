@@ -155,14 +155,17 @@ class AppProcess:
         return code
 
 
-def bench_env(telemetry_ms: int, close_ms: int, scroll_pt: int) -> dict[str, str]:
+def bench_env(telemetry_ms: int, close_ms: int, scroll_pt: int, *, stop_on_stall: bool = False) -> dict[str, str]:
     env = os.environ.copy()
-    for key in ("NATIVEBIT_TELEMETRY_MS", "NATIVEBIT_BENCH_CLOSE_MS", "NATIVEBIT_BENCH_SCROLL"):
+    for key in ("NATIVEBIT_TELEMETRY_MS", "NATIVEBIT_BENCH_CLOSE_MS",
+                "NATIVEBIT_BENCH_SCROLL", "NATIVEBIT_BENCH_STOP_ON_STALL"):
         env.pop(key, None)
     env["NATIVEBIT_TELEMETRY_MS"] = str(telemetry_ms)
     env["NATIVEBIT_BENCH_CLOSE_MS"] = str(close_ms)
     if scroll_pt > 0:
         env["NATIVEBIT_BENCH_SCROLL"] = str(scroll_pt)
+        if stop_on_stall:
+            env["NATIVEBIT_BENCH_STOP_ON_STALL"] = "1"
     return env
 
 
@@ -225,13 +228,15 @@ def samples_from_records(
 
 
 def run_soak(
-    binary: Path, project: Path, logs: Path, mode: str, minutes: float, interval_s: float, scroll_pt: int
+    binary: Path, project: Path, logs: Path, mode: str, minutes: float, interval_s: float, scroll_pt: int,
+    *, stop_on_stall: bool = False,
 ) -> dict[str, Any]:
     interval_ms, expected = soak_timing(minutes, interval_s)
     duration_ms = expected * interval_ms
     # Close half an interval after the last sample so it is recorded.
     close_ms = duration_ms + interval_ms // 2
-    env = bench_env(interval_ms, close_ms, scroll_pt if mode == "scroll" else 0)
+    env = bench_env(interval_ms, close_ms, scroll_pt if mode == "scroll" else 0,
+                    stop_on_stall=stop_on_stall)
     app = AppProcess(binary, project, env, logs / f"{mode}.log")
     # The reader thread samples on each app record; this thread only blocks until exit.
     code = app.finish(timeout_s=close_ms / 1000 + max(60.0, interval_s * 2))
@@ -450,6 +455,8 @@ def main() -> int:
     parser.add_argument("--minutes", type=float, default=30.0)
     parser.add_argument("--interval-s", type=float, default=60.0)
     parser.add_argument("--scroll-pt", type=int, default=40)
+    parser.add_argument("--stop-on-stall", action="store_true",
+                        help="Close the scroll window on the first interval without new events or accepted frames")
     parser.add_argument("--windows", type=int, default=100)
     parser.add_argument("--window-ms", type=int, default=1500, help="lifetime of each window")
     parser.add_argument("--out", type=Path, help="result JSON (default: ./mac_logviewer.json)")
@@ -513,7 +520,8 @@ def main() -> int:
                     out = run_windows(cycled_bin, cycled, logs, args.windows, args.window_ms)
                 else:
                     out = run_soak(
-                        single_bin, single, logs, mode, args.minutes, args.interval_s, args.scroll_pt
+                        single_bin, single, logs, mode, args.minutes, args.interval_s, args.scroll_pt,
+                        stop_on_stall=args.stop_on_stall,
                     )
                 result["modes"][mode] = out
                 print(f"[mac_logviewer] {mode}: {json.dumps(out['verdict'], ensure_ascii=False)}", flush=True)

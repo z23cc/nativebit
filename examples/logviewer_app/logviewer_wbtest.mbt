@@ -501,3 +501,25 @@ test "Home wins over End in one input batch even when the first row was selected
   r.frame()
   r.visible_line(1)
 }
+
+///|
+test "exposing the log viewer presents scroll input received while occluded" {
+  let r = rig()
+  let d = r.driver()
+  r.click_node(role_row, source(1))
+  r.scroll_away(1, 1800.0)
+  let list = r.node(role_list, "Log entries")
+  let before = d.accepted_frames()
+  d.set_occluded(true)
+  assert_true(
+    d.push_scroll(list.x + list.w / 2.0, list.y + list.h / 2.0, 0.0, -1800.0),
+  )
+  assert_true(r.step() is Frame(Unchanged, None))
+  assert_eq(d.accepted_frames(), before)
+  d.set_occluded(false)
+  r.frame()
+  assert_true(d.accepted_frames() > before)
+  assert_eq(r.scroll_y(), 0.0)
+  r.visible_line(1)
+  r.expect_idle()
+}

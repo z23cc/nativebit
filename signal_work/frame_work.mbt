@@ -77,6 +77,9 @@ fn register_source(
   owner.on_cleanup(() => {
     if sources.search_by(value => physical_equal(value, source)) is Some(i) {
       sources.remove(i) |> ignore
+      if sources.is_empty() {
+        sources.shrink_to_fit()
+      }
     }
   })
 }
@@ -135,6 +138,9 @@ pub fn FrameWork::on_frame(
     if self.frame_tasks.search_by(value => physical_equal(value, task))
       is Some(i) {
       self.frame_tasks.remove(i) |> ignore
+      if self.frame_tasks.is_empty() {
+        self.frame_tasks.shrink_to_fit()
+      }
     }
   })
   true

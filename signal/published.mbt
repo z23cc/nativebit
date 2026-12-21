@@ -129,6 +129,7 @@ fn SceneDriver::publish_hook(self : SceneDriver) -> PublishHook {
         },
       }
       self.publish = Some(h)
+      self.root_scope.on_cleanup(() => self.publish = None)
       h
     }
   }

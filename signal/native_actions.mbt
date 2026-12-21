@@ -67,6 +67,7 @@ fn SceneDriver::native_hook(self : SceneDriver) -> NativeHook {
     None => {
       let h = self.make_native_hook()
       self.native = Some(h)
+      self.root_scope.on_cleanup(() => self.native = None)
       h
     }
   }

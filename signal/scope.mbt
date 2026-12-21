@@ -104,10 +104,14 @@ pub fn Scope::dispose(self : Scope) -> Unit {
   for node in self.nodes {
     node.dispose()
   }
+  // Array.clear keeps the backing slots. Drop them too, since a callback
+  // can point back to this scope even after it has run.
   self.nodes.clear()
+  self.nodes.shrink_to_fit()
   // Snapshot first: each child unlinks itself from `children` as it disposes.
   let kids = self.children.copy()
   self.children.clear()
+  self.children.shrink_to_fit()
   for i = kids.length() - 1; i >= 0; i = i - 1 {
     kids[i].parent = None
     kids[i].dispose()
@@ -116,6 +120,7 @@ pub fn Scope::dispose(self : Scope) -> Unit {
     self.cleanups[i]()
   }
   self.cleanups.clear()
+  self.cleanups.shrink_to_fit()
 }
 
 ///|

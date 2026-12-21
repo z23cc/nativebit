@@ -1,6 +1,7 @@
 ///|
 fn run() -> Unit raise {
   @@NB_DESKTOP_SETUP@@let app = @@NB_LOAD@@(platform="macos")
+  defer app.host().driver().root_scope().dispose()
   @mac.run_signal(
     app.host(),
     title="@@NB_TITLE@@",

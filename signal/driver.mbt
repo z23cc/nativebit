@@ -514,6 +514,9 @@ pub fn SceneDriver::track_virtual_list(
         }
         if self.lists.search_by(l => physical_equal(l, list)) is Some(i) {
           self.lists.remove(i) |> ignore
+          if self.lists.is_empty() {
+            self.lists.shrink_to_fit()
+          }
         }
       })
       rec

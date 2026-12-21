@@ -31,3 +31,37 @@ test "a list released from its own cursor notification leaves no cursor record b
   assert_eq(d.tracked_virtual_lists(), 0)
   assert_eq(d.cursors.length(), 0)
 }
+
+///|
+test "window teardown releases list storage and driver callbacks after the last mount" {
+  let d = SceneDriver::new(Graph::new())
+  let owner = d.root_scope()
+  for _ in 0..<2 {
+    let sc = owner.child()
+    let root = d.mount_root_in(sc, 1UL).unwrap()
+    let list = mount_virtual_list(
+      sc,
+      root,
+      2UL,
+      row_h=20.0,
+      viewport_h=60.0,
+      () => 4,
+      (_, _, _) => (),
+    )
+    d.track_virtual_list(list)
+    assert_true(d.on_action(root, () => ()))
+    assert_true(d.bind_record_key(root, () => Some(3UL)))
+    d.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+    sc.dispose()
+    assert_eq(sc.cleanups.capacity(), 0)
+    assert_eq(sc.nodes.capacity(), 0)
+    assert_eq(sc.children.capacity(), 0)
+    assert_eq(d.lists.capacity(), 0)
+    assert_true(d.native is Some(_))
+    assert_true(d.publish is Some(_))
+  }
+  owner.dispose()
+  assert_true(d.native is None)
+  assert_true(d.publish is None)
+  assert_eq(owner.cleanups.capacity(), 0)
+}

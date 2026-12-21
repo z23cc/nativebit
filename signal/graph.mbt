@@ -424,6 +424,8 @@ fn Node::execute(self : Node) -> Unit {
   let g = self.graph
   g.trackers.push(Some(self))
   (self.run)()
+  // A popped observer would otherwise keep the graph alive via Node.graph.
+  g.trackers[g.trackers.length() - 1] = None
   g.trackers.unsafe_pop() |> ignore
 }
 

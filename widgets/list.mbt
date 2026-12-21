@@ -41,7 +41,7 @@ pub fn Ui::list(
   overscan~ : Int32 = 8,
   stride~ : Int32 = 4,
 ) -> @signal.VirtualListHandle {
-  let holder : Array[@signal.VirtualListHandle] = []
+  let holder : Ref[@signal.VirtualListHandle?] = Ref(None)
   // `active` is the driver's cursor record for this list; the row it names is read normalized.
   let current = () => @signal.normalize_list_cursor(active.get(), total())
   // Choosing a row, by pointer or by Return on the cursor row.
@@ -49,8 +49,9 @@ pub fn Ui::list(
     if !enabled() {
       return
     }
+    guard holder.val is Some(list) else { return }
     selected.set(index)
-    self.driver.set_list_cursor(holder[0], index)
+    self.driver.set_list_cursor(list, index)
     if on_activate is Some(f) {
       f(index)
     }
@@ -95,7 +96,9 @@ pub fn Ui::list(
     overscan~,
     stride~,
   )
-  holder.push(list)
+  // The list retains the row renderer, which captures pick and its holder.
+  holder.val = Some(list)
+  sc.on_cleanup(() => holder.val = None)
   self.driver.track_virtual_list(list, cursor=active)
   self.driver.on_row(list, pick) |> ignore
   list

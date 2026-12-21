@@ -279,8 +279,8 @@ On an M5 Max at `1454ec5`, 5K text entry took 0.639 ms of GPU time per frame wit
 
 These measurements come from [Phase 5.3](docs/phase5-spec.md#53-资源与性能验收). The 7.4 verification covers the benchmark build and recording tests.
 
-- **macOS** · These figures are from the Elm app; the Signal soak is pending. During a 30-minute scroll run on a 60 Hz display, each of the 25 post-warm-up samples had 203 live nodes, 113 text shapes and two atlas pages. A separate 100-window run ended each cycle with zero live window contexts and zero in-flight submissions.
-- **Web** · On the Signal app, Chromium and WebKit each recorded zero animation frame callbacks, zero accepted frames and zero submit attempts during 10 seconds of idle time, as the Elm app did. The Scene holds 165 live nodes at 1060 × 720 and 145 at 390 × 600, against 163 and 142 before the switch. In the remount probe, each dispose released observers, shapes, icons, Scene nodes, mirror and IME resources, the debug handle and pending frames, but two tracked listeners remained after the first dispose in both browsers. The Elm app at `463bc0f` left the same two, so the 100-cycle run stops there. GPU and Wasm heap reclamation were not measured.
+- **macOS** · The Signal app passed 30 seconds each of idle and scroll checks and 100 window cycles in one process. From window 11 to 100, resident memory grew by 2.12 MiB, down from 32.41 MiB before the fix. Each close left zero live windows and zero in-flight submissions. The earlier 30-minute scroll run covered the Elm app only.
+- **Web** · Chromium 151 and WebKit 26.5 each completed 100 remounts of the Signal app on the same canvas. Every disposal left zero tracked listeners, observers, shapes, icons, Scene nodes and pending frames. At 1060 × 720 and DPR 1, both browsers held 165 live nodes before scrolling and recorded no animation frame callbacks, accepted frames or submit attempts during 10 seconds of idle time. GPU and Wasm heap reclamation were not measured.
 
 See [macOS commands and sampling details](docs/phase5-spec.md#53-资源与性能验收), the [browser benchmark](bench/web/README.md) and the [Windows W1 workbench test](docs/windows-acceptance.md#同机基准).
 
@@ -325,8 +325,8 @@ The two Web builds serve different purposes. The [preview](examples/web_preview/
 |---|---:|---:|
 | Preview Wasm, uncompressed | 95,742 B | 98,200 B |
 | Preview defined functions / imports | 479 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 573,484 B | 600,000 B |
-| Workbench assets, gzip | 224,715 B | 230,000 B |
+| Workbench Wasm, JS and HTML | 574,473 B | 600,000 B |
+| Workbench assets, gzip | 225,088 B | 230,000 B |
 
 The workbench build runs the MoonBit toolchain's `moon-wasm-opt` after linking. The browser tests, benchmark and local server use the optimized `_build/dist/web_workbench.wasm`. Moon's intermediate Wasm stays in its build cache. Keep both `moon` and `moon-wasm-opt` on PATH.
 

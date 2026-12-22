@@ -28,6 +28,10 @@ pub struct WorkbenchExt {
   priv mut icon_port : &@engine.IconPort?
   priv icons : IconCache
   priv surface_revs : Map[UInt64, UInt64]
+  /// Springs declared per node, by `StableId` index and generation. The scene
+  /// holds them only while motion is not reduced.
+  priv springs : Map[(Int32, UInt32), Array[@engine.SpringSpec]]
+  priv mut reduced_motion : Bool
   priv parts : Array[ExtPart]
   /// Capabilities the sidecar staged in flight needs, `0` for a base packet.
   priv mut staged_caps : UInt32
@@ -97,6 +101,8 @@ pub fn WorkbenchExt::new(
     icon_port,
     icons: IconCache::new(),
     surface_revs: Map([]),
+    springs: Map([]),
+    reduced_motion: false,
     parts: [],
     staged_caps: 0U,
     accepted_base: None,
@@ -245,13 +251,76 @@ pub fn WorkbenchExt::bind_transform(
 
 ///|
 /// Declares the springs that animate `node`'s paint and transform toward the
-/// values written to it.
+/// values written to it, in place of the ones declared before; an empty array
+/// removes them. Under reduced motion they are kept but do not run.
+///
+/// `false` for a dead or foreign node, or when there was nothing to remove.
 pub fn WorkbenchExt::set_springs(
   self : WorkbenchExt,
   node : NodeHandle,
   specs : Array[@engine.SpringSpec],
 ) -> Bool {
-  self.driver.scene.set_node_springs(node.id(), specs)
+  let id = node.id()
+  let scene = self.driver.scene
+  guard physical_equal(node.scene(), scene) && node.is_alive() else {
+    return false
+  }
+  let key = (id.idx, id.gen)
+  let known = self.springs.get(key)
+  if specs.is_empty() && (known is None || known is Some([])) {
+    // Nothing declared here; the scene may hold springs written to it directly.
+    return scene.set_node_springs(id, [])
+  }
+  self.springs[key] = specs.copy()
+  if known is None {
+    // Once per node: a cleared entry stays until the node's scope goes.
+    node.scope().on_cleanup(() => self.springs.remove(key))
+  }
+  self.driver.graph.run_or_defer(() => self.write_springs(key))
+  true
+}
+
+///|
+/// Gives the scene the springs in effect for the node `key`: the declared
+/// ones, or none under reduced motion.
+fn WorkbenchExt::write_springs(
+  self : WorkbenchExt,
+  key : (Int32, UInt32),
+) -> Unit {
+  let specs = if self.reduced_motion {
+    []
+  } else {
+    self.springs.get(key).unwrap_or([])
+  }
+  let (idx, gen) = key
+  self.driver.scene.set_node_springs({ idx, gen, }, specs) |> ignore
+}
+
+///|
+/// Turns the springs declared with `set_springs` off or back on.
+///
+/// Turned off, what is moving is drawn at its target by the next frame staged,
+/// which leaves no spring to ask for another, and later changes show at once.
+/// The declarations are kept: turned back on, a change after the next frame
+/// animates again, and nothing that settled meanwhile is replayed.
+pub fn WorkbenchExt::set_reduced_motion(
+  self : WorkbenchExt,
+  reduced : Bool,
+) -> Unit {
+  guard self.reduced_motion != reduced else { return }
+  self.reduced_motion = reduced
+  // Accepting a frame in flight clears the paint dirt these writes leave, and
+  // with it the frame they need, so they wait for the gate.
+  self.driver.graph.run_or_defer(() => {
+    for key, _ in self.springs {
+      self.write_springs(key)
+    }
+  })
+}
+
+///|
+pub fn WorkbenchExt::reduced_motion(self : WorkbenchExt) -> Bool {
+  self.reduced_motion
 }
 
 ///|

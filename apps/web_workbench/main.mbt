@@ -5,6 +5,26 @@ let entry : @web_signal.SignalWebExtEntry[@wb_app.Workbench] = @web_signal.Signa
 )
 
 ///|
+// beforeStep runs before init as well as before each subsequent frame.
+let motion_preference : Ref[Bool] = Ref(false)
+
+///|
+#export_name("nb_wb_set_reduced_motion")
+pub fn nb_wb_set_reduced_motion(reduced : Int32) -> Unit {
+  motion_preference.val = reduced != 0
+  if entry.entry().app() is Some(wb) {
+    wb.ext().set_reduced_motion(motion_preference.val)
+  }
+}
+
+///|
+#export_name("nb_wb_reduced_motion")
+pub fn nb_wb_reduced_motion() -> Int32 {
+  guard entry.entry().app() is Some(wb) else { return 0 }
+  wb.ext().reduced_motion().to_int()
+}
+
+///|
 /// Debug stats `5` composing, `6` dark, `7` palette open and `8` list scroll x10 as of the last
 /// accepted frame, with that frame's count: the Elm entry changed its state and drew it in the
 /// same step, so a page that sees a stat change can rely on the frame (and its AX tree) showing it.
@@ -58,7 +78,7 @@ pub fn nb_wb_init(
   }
   presented[4] = -1
   let rc = entry.init(vw, vh, dpr, primary_mod, shell_caps, () => {
-    @wb_app.Workbench::load(
+    let wb = @wb_app.Workbench::load(
       platform="web",
       width=vw,
       height=vh,
@@ -67,6 +87,8 @@ pub fn nb_wb_init(
       primary_mod=primary_mod.reinterpret_as_uint(),
       surface~,
     )
+    wb.ext().set_reduced_motion(motion_preference.val)
+    wb
   })
   snapshot_presented()
   rc

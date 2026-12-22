@@ -386,6 +386,7 @@ fn WinLive::on_window(
   win : @win.NativeWindow,
 ) -> Unit {
   let wb = self.main
+  wb.ext().set_reduced_motion(@win.prefers_reduced_motion())
   wb.ext().set_host_caps(ctx.caps())
   wb.ext().set_icon_port(Some(@win.WinIconPort::for_window(ctx, win)))
   win.set_unified_titlebar(true)
@@ -421,6 +422,7 @@ fn WinLive::on_turn(
   self : WinLive,
   m : @signal_desktop.SignalWindowManager,
 ) -> Unit raise {
+  self.main.ext().set_reduced_motion(@win.prefers_reduced_motion())
   // A window that refused a packet it cannot be made to take stops rendering
   // (`WorkbenchExt::render_aborted`): the run ends with that error.
   if self.main.ext().render_aborted() {

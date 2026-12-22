@@ -807,6 +807,11 @@ uint64_t nb_host_now_ns(void) {
   return (v / f) * 1000000000ULL + ((v % f) * 1000000000ULL) / f;
 }
 
+int32_t nb_host_prefers_reduced_motion(void) {
+  BOOL animate = TRUE;
+  return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate ? 1 : 0;
+}
+
 uint64_t nb_host_double_click_interval_ns(void) {
   uint64_t ms = static_cast<uint64_t>(GetDoubleClickTime());
   if (ms < 150ULL) {

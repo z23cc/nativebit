@@ -14,6 +14,24 @@
 
 用 [Palette::light() 或 Palette::dark()](../packages/nativebit/widgets/theme.mbt) 选择配色，并在 `Ui::new` 中传入 `palette` 和 `metrics`。尺寸和间距由布局决定，见[控件接口](../packages/nativebit/widgets/pkg.generated.mbti)。
 
+## 响应式布局与动效
+
+在布局绑定内读取 `ui.driver.watch_viewport()`，可在窗口尺寸变化时更新几何信息。事件处理器只需要读取一次时用 `viewport()`。工作台在宽度小于 640 点时，通过 `ui.responsive_stack` 切换为上下布局，复用带键的两个面板，保留编辑器的焦点和组字状态。
+
+对随侧栏宽度变化的网格，将可用宽度绑定到 `ui.adaptive_columns` 的 `width`。未提供时按窗口宽度计算。列数取决于最小列宽、列间距和上限。例如最小列宽 180 点、间距 12 点，三列至少需要 564 点。
+
+[工作台按钮](../apps/workbench_app/view.mbt)通过 `ui.transition(node, ext, specs)` 为背景色和按下时的缩放设置弹簧。传入同一窗口安装的 `WorkbenchExt`，用扩展帧流程提交。动画作用于绘制和变换，布局几何仍由布局绑定决定。用空数组移除该节点的过渡。
+
+```moonbit
+let config = @engine.SpringConfig::snappy()
+ui.transition(panel, ext, [
+  @engine.SpringSpec::new(Opacity, config),
+  @engine.SpringSpec::new(Bg, config),
+]) |> ignore
+```
+
+自定义宿主可调用 `ext.set_reduced_motion(true)` 直接呈现目标状态，恢复时传入 `false`。工作台在 macOS 和 Windows 打开窗口时读取系统偏好，并在事件循环中更新。Web 监听 `prefers-reduced-motion`，卸载时移除监听器。
+
 ## 搜索和选择
 
 [Ui::select](../packages/nativebit/widgets/select.mbt) 通过稳定键读取和提交选项。命令搜索使用[命令面板](actions.md)，过滤和高亮行为可对照[测试](../packages/nativebit/widgets/command_palette_test.mbt)。
@@ -51,6 +69,8 @@ ui.combo_box(
 [菜单](../packages/nativebit/widgets/menu.mbt)通过命令编号回调应用。[浮层](../packages/nativebit/widgets/overlays.mbt)负责弹出内容。关闭弹层后应检查焦点是否返回触发控件。
 
 [Ui::popover](../packages/nativebit/widgets/popover.mbt) 将非模态面板锚定到带唯一键的触发控件。由应用保存打开状态，在 `on_dismiss` 中将它设为 `false`。默认情况下，Escape、点击外部或锚点消失都会请求关闭。面板内容使用 `build` 提供的作用域，关闭时释放。用 `label` 为面板命名。可在宽屏 Gallery 的 Layers 页打开 Preview message，检查焦点进入、选择消息与取消。
+
+传入 `fade_out=ext` 可让弹层在关闭时淡出。退出中的面板不再接收输入。最后一帧成功提交后，下一帧边界执行 `on_exit_done`。淡出期间重新打开会创建新面板并取消旧面板的完成回调。
 
 ## 验证
 

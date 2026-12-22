@@ -24,12 +24,23 @@ export function startWorkbench(canvas, mirror, wasmURL, { forceTextarea = false 
       surface.width = 256;
       surface.height = 96;
       const prepare = () => paintSurface(surface.getContext("2d"), context.acceptedFrames + 1);
-      let revision = 0;
+      const motion = canvas.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)");
+      let applied, revision = 0;
       return {
+        dispose() {
+          motion.removeEventListener("change", context.wake);
+        },
         beforeStep() {
+          // setup precedes Wasm instantiation. Only wake the app after its exports exist.
+          if (applied === undefined) motion.addEventListener("change", context.wake);
+          if (applied !== motion.matches) {
+            applied = motion.matches;
+            context.exports.nb_wb_set_reduced_motion(Number(applied));
+          }
           renderer.registerSurface(1, 1, surface, ++revision, prepare);
         },
         debug: {
+          get reducedMotion() { return Boolean(context.exports.nb_wb_reduced_motion()); },
           clipboard: () => context.exports.nb_wb_debug_last_clipboard(),
           get surfaceRect() { return renderer.surfaceRect && { ...renderer.surfaceRect }; },
           get evaluateWebGPU() { return renderer.p95() > 4.16; },

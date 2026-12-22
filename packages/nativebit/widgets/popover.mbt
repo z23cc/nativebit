@@ -8,6 +8,9 @@
 /// (`OutsideClick`), and losing the anchor (`AnchorLost`) call `on_dismiss`; the caller closes
 /// the popover by making `when()` false. When `autofocus` is set, focus moves to the first
 /// focusable control inside; when `restore_focus` is set, closing returns focus to the opener.
+/// Pass the installed extension as `fade_out` to keep painting the inert panel until
+/// its opacity settles. `on_exit_done` fires after the final accepted frame of that
+/// exit. Reopening during the fade cancels that completion.
 /// Passing a non-positive `width()` leaves the panel width content-sized (`Auto`). Returns
 /// `false` if the anchor is unkeyed, disposed or from another scene, or if
 /// `SceneDriver::show_layer` rejects the declaration.
@@ -28,6 +31,8 @@ pub fn Ui::popover(
   gap_pt~ : Float = 4.0,
   margin_pt~ : Float = 8.0,
   label~ : String = "",
+  fade_out? : @signal.WorkbenchExt,
+  on_exit_done? : () -> Unit,
 ) -> Bool {
   guard anchor.is_alive() &&
     physical_equal(anchor.scene(), self.driver.scene()) &&
@@ -35,9 +40,13 @@ pub fn Ui::popover(
     anchor.key() != key else {
     return false
   }
+  if fade_out is Some(ext) && !physical_equal(ext.driver(), self.driver) {
+    return false
+  }
   let spec = @signal.LayerSpec::new(
     key,
     topmost~,
+    exit_phase=fade_out is Some(_) || on_exit_done is Some(_),
     dismiss_on_outside~,
     autofocus~,
     restore_focus~,
@@ -77,11 +86,22 @@ pub fn Ui::popover(
           pad_b: pad,
         }
       })
+      if fade_out is Some(ext) {
+        self.transition(panel, ext, [
+          @engine.SpringSpec::new(Opacity, @engine.SpringConfig::snappy()),
+        ])
+        |> ignore
+      }
       panel.bind_paint(() => {
         let p = self.palette.get()
         Some({
           ..@engine.PaintStyle::default(),
           bg: p.bg_elevated,
+          opacity: if fade_out is Some(_) && !when() {
+            0.0
+          } else {
+            1.0
+          },
           border_color: p.border,
           radius: @nb.Corners::all(self.metrics.get().radius(Md)),
           shadow_color: @nb.Color::rgba(0, 0, 0, 72),
@@ -101,5 +121,6 @@ pub fn Ui::popover(
       build(s, panel)
     },
     on_dismiss~,
+    on_exit_done?,
   )
 }

@@ -585,10 +585,12 @@ pub fn WorkbenchExt::new(SceneDriver, host_caps? : UInt32, clock? : () -> UInt64
 pub fn WorkbenchExt::part_count(Self) -> Int32
 pub fn[S : @engine.SurfacePort] WorkbenchExt::poll_surfaces(Self, S) -> Bool
 pub fn WorkbenchExt::presented_rect(Self, NodeHandle) -> @nativebit.Rect?
+pub fn WorkbenchExt::reduced_motion(Self) -> Bool
 pub fn WorkbenchExt::release_icons(Self) -> Unit
 pub fn WorkbenchExt::render_aborted(Self) -> Bool
 pub fn WorkbenchExt::set_host_caps(Self, UInt32) -> Unit
 pub fn WorkbenchExt::set_icon_port(Self, &@engine.IconPort?) -> Unit
+pub fn WorkbenchExt::set_reduced_motion(Self, Bool) -> Unit
 pub fn WorkbenchExt::set_springs(Self, NodeHandle, Array[@engine.SpringSpec]) -> Bool
 
 // Type aliases

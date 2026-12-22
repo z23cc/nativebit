@@ -21,9 +21,11 @@ function compose(textarea, type, data) {
 }
 
 async function check(page, engine) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(engine === webkit ? url : url + "?forceTextarea=1");
   await page.waitForFunction(() => window.__nbWebHost || !document.querySelector("#failure").hidden);
   assert.equal(await page.locator("#failure").textContent(), "");
+  assert.equal(await page.evaluate(() => __nbWebHost.reducedMotion), false);
   const canvas = page.locator("#workbench");
   const textarea = page.locator("textarea[data-nb-ime]");
   await page.locator(editor).waitFor({ state: "attached" });
@@ -47,6 +49,20 @@ async function check(page, engine) {
   await compose(textarea, "compositionstart", "");
   await compose(textarea, "compositionupdate", "ni");
   await page.waitForFunction(() => __nbWebHost.stat(5) === 1);
+  const editorId = await page.locator(editor).getAttribute("data-nb-id");
+  assert(editorId, "composing editor has no mirror ID");
+  for (const width of [639, 640, 1180]) {
+    await page.setViewportSize({ width, height: 760 });
+    await page.waitForFunction(w =>
+      document.querySelector("#workbench").width === w * devicePixelRatio && !__nbWebHost.pendingFrame, width);
+    assert.equal(await page.locator(editor).getAttribute("data-nb-id"), editorId, `editor ID at width ${width}`);
+    assert.deepEqual(await page.evaluate(() => [5, 12].map(k => __nbWebHost.stat(k))),
+      [1, before[2]], `composition and IME session at width ${width}`);
+    const field = await page.locator(editor).boundingBox();
+    const rows = await page.locator(list).boundingBox();
+    assert(width < 640 ? rows.y >= field.y + field.height : rows.x + rows.width <= field.x,
+      `list placement at width ${width}: ${JSON.stringify({ field, rows })}`);
+  }
   await page.evaluate(async () => {
     const face = new FontFace("WorkbenchProbe", 'local("Times New Roman"),local("Liberation Serif"),local("DejaVu Serif")');
     document.fonts.add(face);
@@ -106,6 +122,8 @@ async function check(page, engine) {
   await page.keyboard.insertText("ok");
   await page.waitForFunction(selector => document.querySelector(selector).textContent.includes("ok"), search);
 
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(() => __nbWebHost.reducedMotion === true);
   await page.keyboard.press("ControlOrMeta+k");
   await page.waitForFunction(() => __nbWebHost.stat(7) === 1);
   await page.keyboard.press("Escape");
@@ -118,6 +136,8 @@ async function check(page, engine) {
   assert.deepEqual(await counters(), idle, "idle must not submit frames");
   assert.equal(await page.evaluate(() => __nbWebHost.stat(1)), before[0] + 1);
 
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.waitForFunction(() => __nbWebHost.reducedMotion === false);
   const theme = page.getByRole("button", { name: "主题", exact: true });
   await theme.focus();
   await page.waitForFunction(() => !__nbWebHost.pendingFrame);
@@ -131,9 +151,29 @@ async function check(page, engine) {
   }
 }
 
+async function checkMotionAfterDispose(page) {
+  const probe = await page.evaluateHandle(() => {
+    const host = __nbWebHost;
+    host.dispose();
+    const state = { host, frames: host.rafCount, changed: false };
+    matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", event => {
+      state.changed = event.matches;
+    }, { once: true });
+    return state;
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(state => state.changed, probe);
+  assert(await probe.evaluate(({ host, frames }) =>
+    host.disposed && !window.__nbWebHost && !host.pendingFrame && host.rafCount === frames),
+    "motion change woke a disposed workbench");
+  await probe.dispose();
+}
+
 async function checkTouch(page) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(url);
   await page.locator(editor).waitFor({ state: "attached" });
+  assert.equal(await page.evaluate(() => __nbWebHost.reducedMotion), true);
   const textarea = page.locator("textarea[data-nb-ime]");
   assert.equal(await textarea.count(), 1);
   assert.equal(await page.evaluate(() => __nbWebHost.stat(13) & 64), 64);
@@ -210,6 +250,7 @@ for (const engine of [webkit, chromium]) {
     try {
       await check(page, engine);
       for (const scale of [1, 2]) await page.evaluate(checkRender, scale);
+      await checkMotionAfterDispose(page);
       console.log("WEB_RENDER_PASS", engine.name());
     } catch (error) {
       console.error(await page.evaluate(() => ({

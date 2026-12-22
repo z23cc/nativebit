@@ -26,6 +26,8 @@ pub fn host_protocol_versions() -> (UInt32, UInt32, UInt32, UInt32, UInt32, UInt
 
 pub fn host_thread_cpu_ns() -> UInt64
 
+pub fn prefers_reduced_motion() -> Bool
+
 pub fn translate_vk(UInt32, Bool) -> UInt32
 
 // Errors

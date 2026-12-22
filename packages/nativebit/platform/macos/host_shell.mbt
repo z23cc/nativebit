@@ -285,3 +285,12 @@ pub fn NativeWindow::publish_ax_packet(
   nb_host_window_publish_ax_snapshot(self.handle, pkt.bytes, pkt.bytes.length()) !=
   0
 }
+
+///|
+extern "C" fn nb_host_prefers_reduced_motion() -> Int32 = "nb_host_prefers_reduced_motion"
+
+///|
+/// Reads the desktop motion preference for the current session.
+pub fn prefers_reduced_motion() -> Bool {
+  nb_host_prefers_reduced_motion() != 0
+}

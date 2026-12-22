@@ -14,6 +14,9 @@ priv struct Geometry {
 }
 
 ///|
+let compact_width : Float = 640.0
+
+///|
 let body_pad : Float = 12.0
 
 ///|
@@ -30,10 +33,10 @@ let left_border : Float = 1.0
 
 ///|
 fn State::geometry(self : State, unified : Bool) -> Geometry {
-  let (win_w, win_h) = self.vp.get()
+  let (win_w, win_h) = self.ui.driver.watch_viewport()
   let bar_h = titlebar_h_of(unified, self.bar.get().0)
   let body_h = wb_max_f(0.0, win_h - bar_h - body_pad * 2.0)
-  let compact = win_w < 640.0
+  let compact = self.ui.is_compact(compact_width)
   let left_h = if compact {
     wb_min_f(body_h * 0.4, wb_max_f(0.0, body_h - pane_gap - 240.0))
   } else {
@@ -234,7 +237,7 @@ fn Workbench::button(
     },
   ])
   let snappy = @engine.SpringConfig::snappy()
-  self.ext.set_springs(b, [
+  s.ui.transition(b, self.ext, [
     @engine.SpringSpec::new(Bg, snappy),
     @engine.SpringSpec::new(ScaleX, snappy),
     @engine.SpringSpec::new(ScaleY, snappy),
@@ -1524,24 +1527,23 @@ fn Workbench::build_body(
 ) -> Unit {
   let s = self.st()
   let unified = self.unified_titlebar
-  let body = self.new_box(sc, root, wb_key("wb-body"), () => {
-    let g = s.geometry(unified)
-    {
-      ..pad_all(
-        @engine.LayoutStyle::default()
-        .with_w(Pct(100.0))
-        .with_h(Pt(g.body_h + body_pad * 2.0)),
-        body_pad,
-      ),
-      direction: if g.compact {
-        Column
-      } else {
-        Row
-      },
-      gap: pane_gap,
-      overflow: Clip,
-    }
-  })
+  let body = s.ui.responsive_stack(
+    sc,
+    root,
+    breakpoint=compact_width,
+    gap=pane_gap,
+    key=wb_key("wb-body"),
+    layout=style => {
+      let g = s.geometry(unified)
+      {
+        ..pad_all(
+          style.with_w(Pct(100.0)).with_h(Pt(g.body_h + body_pad * 2.0)),
+          body_pad,
+        ),
+        overflow: Clip,
+      }
+    },
+  )
   // Reorder the two persistent panes instead of remounting `wb-body` across
   // compact <-> wide resizes, so the editor keeps its StableId and active IME.
   @signal.for_each_in(
@@ -1573,7 +1575,6 @@ fn Workbench::build(
   let ui = @widgets.Ui::new(d, owner, palette=@widgets.Palette::dark())
   let s : State = {
     ui,
-    vp: owner.signal(d.viewport()),
     bar: owner.signal(self.initial_bar),
     dark: owner.signal(true),
     total_rows: 100_000,

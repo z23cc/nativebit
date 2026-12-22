@@ -237,6 +237,8 @@ pub fn Counter::count(self : Counter) -> Int32 {
 
 See [the Gallery](apps/gallery_app/) for reusable [widgets](packages/nativebit/widgets/pkg.generated.mbti) and the [platform templates](templates/counter/) for how a host loads the app.
 
+Resize the [workbench](apps/workbench_app/view.mbt) below 640 points to stack the list and editor. The editor keeps its focus and composition as the panes move. Its buttons follow the system motion preference. See [responsive layout and transitions](docs/headless.md#响应式布局与动效) for the widget APIs.
+
 To test just the root package and the geometry example below, run `moon test --target all -p z23cc/nativebit`.
 
 ```mbt check

@@ -105,8 +105,9 @@ int32_t nb_host_offscreen_save_png(
     const uint8_t *path_utf8,
     int32_t path_len);
 
-// Monotonic host clocks & stdout flush
+// Host clocks, desktop preferences and stdout flush
 uint64_t nb_host_now_ns(void);
+int32_t nb_host_prefers_reduced_motion(void);
 uint64_t nb_host_double_click_interval_ns(void);
 void nb_host_flush_stdout(void);
 

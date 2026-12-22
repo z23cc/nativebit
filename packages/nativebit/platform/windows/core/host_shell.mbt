@@ -192,3 +192,12 @@ pub fn AppContext::begin_file_dialog_wire(
   guard req_id != 0UL else { raise DialogBeginFailed }
   req_id
 }
+
+///|
+extern "C" fn nb_host_prefers_reduced_motion() -> Int32 = "nb_host_prefers_reduced_motion"
+
+///|
+/// Reads the desktop motion preference for the current session.
+pub fn prefers_reduced_motion() -> Bool {
+  nb_host_prefers_reduced_motion() != 0
+}

@@ -9,8 +9,6 @@ priv struct PanelState {
   snapshot : @signal.Signal[@engine.InspectorSnapshot?]
   dark : @signal.Signal[Bool]
   selected : @signal.Signal[Int32]
-  /// The window's size in points, adopted at each frame.
-  vp : @signal.Signal[(Float, Float)]
 }
 
 ///|
@@ -108,7 +106,6 @@ impl @runtime_abi.BundlePort for InspectorPanel with fn mount(self, _, _) {
     snapshot: owner.signal(self.snapshot),
     dark: owner.signal(self.dark),
     selected: owner.signal(0),
-    vp: owner.signal(d.viewport()),
   }
   self.state = Some(s)
   owner.effect(() => ui.set_palette(palette(s.dark.get())))
@@ -125,7 +122,7 @@ impl @runtime_abi.BundlePort for InspectorPanel with fn mount(self, _, _) {
     wb_inspector_panel_key,
     () => s.snapshot.get(),
     selected=s.selected,
-    height=() => s.vp.get().1.to_double(),
+    height=() => d.watch_viewport().1.to_double(),
     // The panel's window never becomes key: it answers the mouse only, as Elm's did.
     focusable=false,
   )
@@ -139,11 +136,7 @@ impl @runtime_abi.BundlePort for InspectorPanel with fn dispatch(_, _, _, _) {
 }
 
 ///|
-/// Each frame adopts the window size the driver will lay out against.
-impl @runtime_abi.BundlePort for InspectorPanel with fn flush(self) {
-  if self.state is Some(s) {
-    s.vp.set_if_changed(self.host.driver().viewport()) |> ignore
-  }
+impl @runtime_abi.BundlePort for InspectorPanel with fn flush(_) {
   0
 }
 

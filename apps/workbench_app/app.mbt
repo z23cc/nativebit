@@ -14,8 +14,7 @@ pub fn wb_editor_text(primary : String) -> String {
 /// The workbench's reactive state, owned by the root scope of its window.
 priv struct State {
   ui : @widgets.Ui
-  /// The window in points and the fused titlebar's `(height, traffic-light inset)`.
-  vp : @signal.Signal[(Float, Float)]
+  /// The fused titlebar’s height and traffic-light inset.
   bar : @signal.Signal[(Float, Float)]
   dark : @signal.Signal[Bool]
   total_rows : Int32
@@ -743,7 +742,7 @@ pub fn Workbench::drag_rects(self : Workbench) -> Array[@nb.Rect] {
   let spacer = scene.find_by_key(wb_drag_spacer_key)
   guard spacer.is_present() else { return [] }
   guard scene.abs_rect(spacer) is Some(r) else { return [] }
-  let (win_w, _) = s.vp.peek()
+  let (win_w, _) = self.driver().viewport()
   let bar_h = titlebar_h_of(true, bar_h0)
   let x0 = wb_max_f(r.x, wb_max_f(4.0, safe_left))
   let y0 = wb_max_f(r.y, 4.0)
@@ -774,11 +773,7 @@ impl @runtime_abi.BundlePort for Workbench with fn dispatch(_, _, _, _) {
 }
 
 ///|
-/// Each frame adopts the window size the driver will lay out against.
-impl @runtime_abi.BundlePort for Workbench with fn flush(self) {
-  if self.state is Some(s) {
-    s.vp.set_if_changed(self.host.driver().viewport()) |> ignore
-  }
+impl @runtime_abi.BundlePort for Workbench with fn flush(_) {
   0
 }
 

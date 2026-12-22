@@ -339,6 +339,7 @@ fn Live::on_window(
     self.surface_port = Some(@macos_host.MacosSurfacePort::new(ctx))
   }
   guard self.workbench_of(req.host) is Some(wb) else { return }
+  wb.ext().set_reduced_motion(@macos_host.prefers_reduced_motion())
   wb.ext().set_host_caps(ctx.caps())
   wb.ext().set_icon_port(Some(@macos_host.MacosIconPort::for_window(ctx, win)))
   if physical_equal(wb, self.main) {
@@ -708,6 +709,11 @@ fn Live::on_turn(
   self : Live,
   m : @signal_desktop.SignalWindowManager,
 ) -> Unit raise {
+  let reduced = @macos_host.prefers_reduced_motion()
+  self.main.ext().set_reduced_motion(reduced)
+  if self.peer2 is Some((_, peer, _)) {
+    peer.ext().set_reduced_motion(reduced)
+  }
   // A window that refused a packet it cannot be made to take stops rendering
   // (`WorkbenchExt::render_aborted`): the main window ends the run with that
   // error, Peer 2 is closed alone.

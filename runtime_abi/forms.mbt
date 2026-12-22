@@ -489,16 +489,16 @@ fn RuntimeHost::sync_form(
       }
     }
   }
-  if !st.dirty {
-    for _, node_h in self.field_by_key {
-      guard self.table.get(node_h) is Some(NodeObj({ field: Some(f), .. })) &&
-        f.form == form_h else {
-        continue
-      }
+  for _, node_h in self.field_by_key {
+    guard self.table.get(node_h) is Some(NodeObj({ field: Some(f), node, .. })) &&
+      f.form == form_h else {
+      continue
+    }
+    if !st.dirty {
       match f.value {
         PlainField(b) => {
           let v = self.forms.read_field(form.port_id, f.pointer)
-          if b.text() == f.shown && v != f.synced {
+          if v != f.synced && b.text() == f.shown {
             self.driver.reload_text(b, v) |> ignore
             f.synced = v
             f.shown = b.text()
@@ -506,7 +506,7 @@ fn RuntimeHost::sync_form(
         }
         CheckField(c) => {
           let v = self.forms.read_field(form.port_id, f.pointer)
-          if bool_text(c.peek()) == f.shown && v != f.synced {
+          if v != f.synced && bool_text(c.peek()) == f.shown {
             c.set(v == "true")
             f.synced = v
             f.shown = bool_text(c.peek())
@@ -515,16 +515,9 @@ fn RuntimeHost::sync_form(
         SecretField(_) => ()
       }
     }
-  }
-  // The backend's field errors are the AX `invalid` state of the bound
-  // widgets; a check box also publishes its checked state, after any reload
-  // above.
-  for _, node_h in self.field_by_key {
-    guard self.table.get(node_h) is Some(NodeObj({ field: Some(f), node, .. })) &&
-      f.form == form_h else {
-      continue
-    }
-    let invalid = st.field_errors.iter().any(e => e.0 == f.pointer)
+    // Publish the checked state after any reload in this same pass.
+    let invalid = !st.field_errors.is_empty() &&
+      st.field_errors.iter().any(e => e.0 == f.pointer)
     self.driver.set_ax_invalid(node, invalid) |> ignore
     if f.value is CheckField(c) {
       self.driver.set_ax_role(node, Some(CheckBox(c.peek()))) |> ignore
@@ -559,10 +552,20 @@ pub fn RuntimeHost::sync_forms(self : RuntimeHost) -> Unit {
   if self.state is Closed {
     return
   }
-  for h in self.open_forms.copy() {
+  // Snapshot the handles before calling the backend. A single handle
+  // needs no array copy.
+  fn sync(h : Int32) -> Unit {
     if self.form_rec(h) is Some(form) {
       self.sync_form(h, form) |> ignore
     }
+  }
+  match self.open_forms {
+    [] => ()
+    [h] => sync(h)
+    _ =>
+      for h in self.open_forms.copy() {
+        sync(h)
+      }
   }
 }
 

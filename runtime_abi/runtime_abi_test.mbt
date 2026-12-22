@@ -267,12 +267,66 @@ test "style replacement updates visible virtual rows and rows materialized durin
   assert_eq(row_slot(), original_slot)
   let (original_text, text_style) = scene.text_of(original_slot).unwrap()
   assert_eq(text_style, updated.text)
+  let previous = scene.children_ids(list)
+  let effects = driver.graph().total_effect_runs()
   let bounds = scene.abs_rect(list).unwrap()
   driver.push_scroll(bounds.x + 10.0, bounds.y + 10.0, 0.0, 900.0) |> ignore
   assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
   let (scrolled_text, scrolled_style) = scene.text_of(row_slot()).unwrap()
   assert_true(scrolled_text != original_text)
   assert_eq(scrolled_style, updated.text)
+  // Only the click payload needs its own effect for each entering row.
+  let entered = scene.children_ids(list).filter(id => !previous.contains(id))
+  assert_eq(driver.graph().total_effect_runs() - effects, entered.length())
+  assert_true(host.register_style(0, style))
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_eq(scene.text_of(row_slot()).unwrap().1, style.text)
+}
+
+///|
+test "list subscriptions update retained slots after shrink and regrowth" {
+  let (host, bundle) = fixture()
+  defer host.close() |> ignore
+  assert_eq(host.load(bundle, task_templates), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let list = host.nb_rt_mount_vlist(
+    host.root_scope(),
+    host.root_node(),
+    9,
+    0,
+    "task_row",
+    220.0,
+  )
+  assert_true(list > 0)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let scene = host.driver().scene()
+  fn replace(json : String) -> Array[@engine.StableId] raise {
+    assert_eq(host.nb_rt_vlist_set_rows_json(list, json), @runtime_abi.OK)
+    assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+    scene.children_ids(scene.find_by_key(9UL))
+  }
+  fn labels(row : @engine.StableId) -> Array[String] {
+    let inner = scene.children_ids(row)[0]
+    scene.children_ids(inner).map(id => scene.text_of(id).unwrap().0)
+  }
+  let both =
+    #|[{"id":"a","title":"First","priority":3},{"id":"b","title":"Second","needs_review":true}]
+  let single =
+    #|[{"id":"b","title":"Moved","priority":1,"needs_review":true}]
+  let original = replace(both)
+  assert_eq(labels(original[0]), ["First", "P3", ""])
+  let shrunk = replace(single)
+  assert_eq(shrunk, [original[0]])
+  assert_false(scene.is_valid(original[1]))
+  assert_eq(labels(shrunk[0]), ["Moved", "P1", "REVIEW"])
+  let grown = replace(both)
+  assert_eq(labels(grown[0]), ["First", "P3", ""])
+  assert_eq(labels(grown[1]), ["Second", "", "REVIEW"])
+  let swapped =
+    #|[{"id":"b","title":"Second"},{"id":"a","title":"Changed","priority":2}]
+  let retained = replace(swapped)
+  assert_eq(retained, grown)
+  assert_eq(labels(retained[1]), ["Changed", "P2", ""])
 }
 
 ///|

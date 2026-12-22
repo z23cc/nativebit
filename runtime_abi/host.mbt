@@ -898,6 +898,84 @@ fn slot_text(src : RowSource, idx : Int32, slot : RowSlot) -> String {
 }
 
 ///|
+priv struct MountedRow {
+  id : @engine.StableId
+  slots : Array[@engine.StableId]
+}
+
+///|
+fn row_style_id(
+  tpl : RowTemplate,
+  src : RowSource,
+  idx : Int32,
+  key : String,
+) -> Int32 {
+  if tpl.style_id != tpl.selected_style_id &&
+    !key.is_empty() &&
+    key == row_key(src, idx) {
+    tpl.selected_style_id
+  } else {
+    tpl.style_id
+  }
+}
+
+///|
+fn RuntimeHost::bind_mounted_rows(
+  self : RuntimeHost,
+  sc : @signal.Scope,
+  scene : @engine.Scene,
+  tpl : RowTemplate,
+  source : @signal.Signal[RowSource],
+  selected : @signal.Signal[String],
+) -> Map[Int32, MountedRow] {
+  // Subscribe once per list. Scrolling only creates the new nodes, and
+  // a rejected window releases its entries through the same row cleanup.
+  let mounted : Map[Int32, MountedRow] = Map([])
+  sc.effect(() => {
+    let src = source.get()
+    for idx, row in mounted {
+      for i, slot in tpl.slots {
+        scene.set_text(row.slots[i], slot_text(src, idx, slot)) |> ignore
+      }
+    }
+  })
+  sc.effect(() => {
+    let normal = self.style_or_default(tpl.style_id).paint
+    let key = if tpl.style_id == tpl.selected_style_id {
+      ""
+    } else {
+      selected.get()
+    }
+    let highlight = if key.is_empty() {
+      normal
+    } else {
+      self.style_or_default(tpl.selected_style_id).paint
+    }
+    let src = if key.is_empty() { source.peek() } else { source.get() }
+    for idx, row in mounted {
+      let paint = if row_style_id(tpl, src, idx, key) == tpl.style_id {
+        normal
+      } else {
+        highlight
+      }
+      scene.set_paint(row.id, paint) |> ignore
+    }
+  })
+  for i, slot in tpl.slots {
+    sc.effect(() => {
+      let spec = self.style_or_default(slot.style_id)
+      for _, row in mounted {
+        let id = row.slots[i]
+        scene.set_layout(id, spec.layout) |> ignore
+        scene.set_paint(id, spec.paint) |> ignore
+        scene.set_text_style(id, spec.text) |> ignore
+      }
+    })
+  }
+  mounted
+}
+
+///|
 /// Builds one row of a template list. Runs inside the list's window commit —
 /// in MoonBit, with no call into script — whenever a row enters the window.
 fn RuntimeHost::render_row(
@@ -909,18 +987,15 @@ fn RuntimeHost::render_row(
   source : @signal.Signal[RowSource],
   selected : @signal.Signal[String],
   action_id : Int32,
+  mounted : Map[Int32, MountedRow],
 ) -> Unit {
   let scene = row.scene()
-  row.bind_paint(() => {
-    // A fixed paint style needs no subscription to selection or row data.
-    if tpl.style_id != tpl.selected_style_id {
-      let key = selected.get()
-      if !key.is_empty() && key == row_key(source.get(), idx) {
-        return self.style_or_default(tpl.selected_style_id).paint
-      }
-    }
-    self.style_or_default(tpl.style_id).paint
-  })
+  let src = source.peek()
+  let style_id = row_style_id(tpl, src, idx, selected.peek())
+  if self.style(style_id) is Some({ paint: Some(paint), .. }) {
+    scene.set_paint(row.id(), Some(paint)) |> ignore
+  }
+  let slots = Array(capacity=tpl.slots.length())
   let row_key_base = row.key()
   let inner = @signal.NodeHandle::box(
     rsc,
@@ -941,22 +1016,16 @@ fn RuntimeHost::render_row(
       rsc,
       scene,
       @signal.virtual_list_row_key(row_key_base, i + 1),
-      "",
+      slot_text(src, idx, slot),
       style=spec.text,
       layout=spec.layout,
       paint?=spec.paint,
     )
-    t.bind_text(() => slot_text(source.get(), idx, slot))
-    t
-    .scope()
-    .effect(() => {
-      let spec = self.style_or_default(slot.style_id)
-      t.write_layout(spec.layout) |> ignore
-      scene.set_paint(t.id(), spec.paint) |> ignore
-      scene.set_text_style(t.id(), spec.text) |> ignore
-    })
+    slots.push(t.id())
     inner.append(t) |> ignore
   }
+  mounted[idx] = { id: row.id(), slots, }
+  rsc.on_cleanup(() => mounted.remove(idx))
   if action_id > 0 {
     self.driver.register_action(row, action_id, payload=() => {
       row_key(source.get(), idx)
@@ -1000,6 +1069,13 @@ pub fn RuntimeHost::nb_rt_mount_vlist(
   } else {
     -1
   }
+  let mounted = self.bind_mounted_rows(
+    sc,
+    pr.node.scene(),
+    tpl,
+    source,
+    selected,
+  )
   let list = @signal.mount_virtual_list(
     sc,
     pr.node,
@@ -1008,7 +1084,7 @@ pub fn RuntimeHost::nb_rt_mount_vlist(
     viewport_h~,
     () => row_count(source.get()),
     (rsc, row, idx) => {
-      self.render_row(rsc, row, idx, tpl, source, selected, action_id)
+      self.render_row(rsc, row, idx, tpl, source, selected, action_id, mounted)
     },
   )
   self.driver.track_virtual_list(list)
@@ -1537,6 +1613,10 @@ pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
     return 0
   }
   let actions = self.driver.take_actions()
+  if actions.is_empty() {
+    self.sync_forms()
+    return 0
+  }
   let mut n = 0
   let mut err = OK
   let run_script = (name : String, payload : String, owner : Int32) => {

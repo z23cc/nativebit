@@ -149,3 +149,27 @@ test "inspector and pick reject malformed queries before flushing" {
   assert_eq(replay.submits(), 0)
   assert_eq(send("commit"), "ok frame=0 result=accepted")
 }
+
+///|
+test "pending signal effects make replay inspection stale until acceptance" {
+  let (replay, cursor) = inspector_replay()
+  let send = line => @signal_replay.eval_agent_line(replay, cursor, line)
+  assert_eq(send("frame 1000 accepted"), "ok")
+  assert_eq(send("commit"), "ok frame=0 result=accepted")
+  let driver = replay.signal_host().host().driver()
+  let root = driver.root().unwrap()
+  let size = root.scope().signal((14.0 : Float))
+  root.bind_layout(() => {
+    @engine.LayoutStyle::default().with_w(Pt(size.get())).with_h(Pt(size.get()))
+  })
+  assert_eq(send("frame 2000 accepted"), "ok")
+  assert_true(send("query inspector").has_prefix("ok frame="))
+  size.set(100.0)
+  assert_true(driver.graph().pending_effects() > 0)
+  assert_eq(send("query inspector"), "err stale_scene")
+  assert_eq(send("query pick 90 90"), "err stale_scene")
+  assert_eq(send("frame 3000 accepted"), "ok")
+  assert_eq(send("commit"), "ok frame=2 result=accepted")
+  assert_true(send("query pick 90 90").has_prefix("ok frame="))
+  assert_true(send("query inspector").has_prefix("ok frame="))
+}

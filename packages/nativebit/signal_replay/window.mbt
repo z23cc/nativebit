@@ -14,6 +14,8 @@ priv struct ReplayWindow {
   plan : Array[@engine.ScriptSubmitSpec]
   /// The answer the last submit took.
   mut last_spec : @engine.ScriptSubmitSpec?
+  // last_spec resets on every step, including idle steps with no submit.
+  mut last_refused : Bool
   mut submits : Int32
   mut accepted : FixedArray[Byte]?
   mut accepted_sidecar : FixedArray[Byte]?
@@ -39,6 +41,7 @@ fn ReplayWindow::new(
     spec: Accepted,
     plan: [],
     last_spec: None,
+    last_refused: false,
     submits: 0,
     accepted: None,
     accepted_sidecar: None,
@@ -71,6 +74,7 @@ fn ReplayWindow::answer(
   self.submits = self.submits + 1
   let spec = if self.plan.is_empty() { self.spec } else { self.plan.remove(0) }
   self.last_spec = Some(spec)
+  self.last_refused = !(spec is Accepted)
   match spec {
     Accepted => {
       self.accepted = Some(copy_bytes(bytes))

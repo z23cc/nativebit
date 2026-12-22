@@ -170,10 +170,13 @@ impl @runtime_abi.BundlePort for InspectorPanel with fn mount(self, _, _) {
     issues=() => s.issues.get(),
     trace=() => s.trace.get(),
     on_trace=event => {
-      guard self.source is Some(src) &&
-        src.frame(event.accepted_frame) is Some(frame) else {
-        return false
+      guard self.source is Some(src) else {
+        return s.snapshot
+          .get()
+          .map(f => f.accepted_frame_id == event.accepted_frame)
+          .unwrap_or(false)
       }
+      guard src.frame(event.accepted_frame) is Some(frame) else { return false }
       self.display(s, Some(frame), true)
       true
     },

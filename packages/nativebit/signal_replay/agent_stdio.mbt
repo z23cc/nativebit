@@ -189,7 +189,9 @@ fn query_inspector(replay : SignalReplay, pick : (Float, Float)?) -> String {
     return "err no_accepted_frame"
   }
   let scene = replay.driver.scene()
-  if scene.is_stale_since_accept() {
+  if replay.window.last_refused ||
+    replay.driver.graph().pending_effects() > 0 ||
+    scene.is_stale_since_accept() {
     return "err stale_scene"
   }
   let sidecar = match replay.window.accepted_sidecar {

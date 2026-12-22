@@ -1,0 +1,611 @@
+///|
+/// Single-producer presentation + capability-negotiated `NBEX` v1 encoder
+/// (`docs/phase2-p211-inspector-spec.md` §3.1, §4.1).
+/// Returns `(base_v1_bytes, sidecar_bytes, sidecar_required_caps)`.
+/// Freezes both intersected child hardware scissors (`candidate_rclip_child_scissor`) and
+/// unsnapped rounded clip chains (`candidate_rclip_of` / `candidate_rclip_floats`) to be
+/// atomically promoted strictly on `SubmitResult::Accepted`.
+pub fn Scene::encode_ext(
+  self : Scene,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+  scale_factor : Float,
+  clear_color : @nb.Color,
+  effective_caps : UInt32,
+) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError {
+  let clean_scale = @nb.sanitize_float(scale_factor)
+  let scale : Float = if clean_scale > 0.0 { clean_scale } else { 1.0 }
+  let vw_px = snap_edge_px(max_f(0.0, @nb.sanitize_float(viewport_w_pt)), scale)
+  let vh_px = snap_edge_px(max_f(0.0, @nb.sanitize_float(viewport_h_pt)), scale)
+  let vw_i64 = vw_px.to_int64()
+  let vh_i64 = vh_px.to_int64()
+  let fid = self.next_frame_id()
+  let enc = PacketEncoder::new(fid, vw_px, vh_px, scale, clear_color)
+
+  let scold = self.ensure_cold()
+  let st_opt = scold.springs
+  let ext = scold.ensure_ext()
+  ext.candidate_frame_id = 0U
+  ext.candidate_caps_used = effective_caps
+  ext.candidate_rclip_child_scissor.clear()
+  ext.candidate_rclip_floats.clear()
+  ext.candidate_rclip_of.clear()
+
+  let sidecar = SidecarEncoder::new(fid, ext.resolved_icon_epoch)
+  let active_rclips : Array[Float] = []
+
+  if self.is_valid(self.root) {
+    self.encode_node_ext(
+      self.root.idx,
+      0.0,
+      0.0,
+      Affine2D::identity(),
+      1.0,
+      st_opt,
+      ext,
+      effective_caps,
+      scale,
+      { x0: 0L, y0: 0L, x1: vw_i64, y1: vh_i64, },
+      active_rclips,
+      enc,
+      sidecar,
+    )
+  }
+
+  let base_bytes = enc.finish()
+  let sidecar_bytes = sidecar.finish()
+  // Stamp candidate_frame_id strictly after both base and sidecar finish without raising.
+  ext.candidate_frame_id = fid
+  (base_bytes, sidecar_bytes, sidecar.required_caps())
+}
+
+///|
+/// ADR-3: how much `cull_reach_pt` grows when a node is drawn under `m`.
+///
+/// `cull_reach_pt` is a mixed-space scalar. Its shadow and outline part is drawn through `m`
+/// and so scales with it, but its glyph ink and text overlay part is glyph-local and stays at
+/// 1.0x (the NBFP v1 contract `encode_text_layers` is called under). Clamping at 1.0 keeps the
+/// bound above both: it tracks `m` when `m` magnifies and holds the unscaled reach when `m`
+/// shrinks. `compose_node_affine` guarantees `sx > 0.0 && sy > 0.0`, so there is no mirrored
+/// axis to take an absolute value of.
+fn xform_reach_scale(m : Affine2D) -> Double {
+  max_d(1.0, max_d(m.sx, m.sy))
+}
+
+///|
+/// ADR-3: true when no node carries a non-identity transform, so every descendant still sits
+/// where `layout_box` placed it and the sibling stop rule holds. `evaluate_springs_and_xforms`
+/// seeds `candidate_local_xforms` from the static `base_xforms` as well and prunes whatever
+/// settled back to identity, so this answers for settled transforms, not just animating ones.
+fn Scene::cull_xforms_idle(self : Scene, st_opt : SpringState?) -> Bool {
+  ignore(self)
+  match st_opt {
+    Some(st) => st.candidate_local_xforms.is_empty()
+    None => true
+  }
+}
+
+///|
+fn Scene::encode_node_ext(
+  self : Scene,
+  slot : Int32,
+  parent_layout_x : Double,
+  parent_layout_y : Double,
+  parent_m : Affine2D,
+  parent_opacity : Float,
+  st_opt : SpringState?,
+  ext : SceneExtState,
+  effective_caps : UInt32,
+  scale : Float,
+  clip : PixelClip,
+  active_rclips : Array[Float],
+  enc : PacketEncoder,
+  sidecar : SidecarEncoder,
+) -> Unit raise PacketError {
+  let r = self.rects[slot]
+  let abs_x = parent_layout_x + r.x.to_double()
+  let abs_y = parent_layout_y + r.y.to_double()
+  let w_d = r.w.to_double()
+  let h_d = r.h.to_double()
+  let xforms_opt = match st_opt {
+    Some(st) => Some(st.candidate_local_xforms)
+    None => None
+  }
+  let m = match self.local_xform_from(xforms_opt, slot) {
+    Some(lxf) => compose_node_affine(parent_m, abs_x, abs_y, w_d, h_d, lxf)
+    None => parent_m
+  }
+
+  let rp = self.candidate_paint_for(st_opt, slot)
+  let own_op = @nb.sanitize_float(rp.opacity).clamp(min=0.0, max=1.0)
+  let eff_opacity : Float = (parent_opacity * own_op).clamp(min=0.0, max=1.0)
+  if eff_opacity <= 0.0 {
+    return
+  }
+
+  if (self.control_flags[slot] & ctrl_text_line_numbers) != 0U {
+    self.encode_text_line_numbers(
+      slot, parent_layout_x, parent_layout_y, m, eff_opacity, scale, clip, enc,
+    )
+    return
+  }
+
+  let scale_d = scale.to_double()
+  let st = self.layouts[slot]
+  let flags = self.control_flags[slot]
+  let bw_pt = max_f(0.0, @nb.sanitize_float(st.border_width))
+  let bw_d = bw_pt.to_double()
+  let min_ms_d = if m.sx <= m.sy { m.sx } else { m.sy }
+  let min_ms_f = Float::from_double(min_ms_d)
+  let msx_f = Float::from_double(m.sx)
+  let msy_f = Float::from_double(m.sy)
+
+  let (px0_pt, py0_pt, pw_pt, ph_pt) = m.map_rect_d(abs_x, abs_y, w_d, h_d)
+  let px0 = snap_edge_px_i64_d(px0_pt, scale_d)
+  let py0 = snap_edge_px_i64_d(py0_pt, scale_d)
+  let px1 = snap_edge_px_i64_d(px0_pt + pw_pt, scale_d)
+  let py1 = snap_edge_px_i64_d(py0_pt + ph_pt, scale_d)
+  let pw = if px1 > px0 { px1 - px0 } else { 0L }
+  let ph = if py1 > py0 { py1 - py0 } else { 0L }
+  // ADR-3 on the transformed box: `Affine2D` carries only translation and scale, so
+  // `map_rect_d` is the exact axis-aligned box and the reach scales with the larger axis.
+  let own_visible = node_touches_clip(
+    clip,
+    px0_pt,
+    py0_pt,
+    pw_pt,
+    ph_pt,
+    self.cull_reach_pt.to_double() * xform_reach_scale(m) * scale_d,
+    scale_d,
+  )
+
+  let pk = pack_stable_id({ idx: slot, gen: self.slot_gen[slot], })
+  let cap_rclip_on = (effective_caps & host_cap_rounded_clip) != 0U
+  let is_opt_in_rounded = (flags & ctrl_clip_rounded) != 0U
+
+  // Record node's own rounded-clip hit chain: active ancestor inner shapes (<= 8) + optional own outer shape.
+  let anc_count = active_rclips.length() / 8
+  let mut has_own_outer = false
+  let mut own_x : Float = 0.0
+  let mut own_y : Float = 0.0
+  let mut own_w : Float = 0.0
+  let mut own_h : Float = 0.0
+  let mut own_rtl : Float = 0.0
+  let mut own_rtr : Float = 0.0
+  let mut own_rbr : Float = 0.0
+  let mut own_rbl : Float = 0.0
+  if cap_rclip_on && is_opt_in_rounded && pw > 0L && ph > 0L {
+    let ow_l = pw.to_double() / scale_d
+    let oh_l = ph.to_double() / scale_d
+    let half_min_l = (if ow_l < oh_l { ow_l } else { oh_l }) * 0.5
+    let rtl_l = clamp_d_ext(
+      max_d(0.0, rp.radius.tl.to_double() * min_ms_d),
+      0.0,
+      half_min_l,
+    )
+    let rtr_l = clamp_d_ext(
+      max_d(0.0, rp.radius.tr.to_double() * min_ms_d),
+      0.0,
+      half_min_l,
+    )
+    let rbr_l = clamp_d_ext(
+      max_d(0.0, rp.radius.br.to_double() * min_ms_d),
+      0.0,
+      half_min_l,
+    )
+    let rbl_l = clamp_d_ext(
+      max_d(0.0, rp.radius.bl.to_double() * min_ms_d),
+      0.0,
+      half_min_l,
+    )
+    if rtl_l > 0.0 || rtr_l > 0.0 || rbr_l > 0.0 || rbl_l > 0.0 {
+      has_own_outer = true
+      own_x = Float::from_double(px0.to_double() / scale_d)
+      own_y = Float::from_double(py0.to_double() / scale_d)
+      own_w = Float::from_double(ow_l)
+      own_h = Float::from_double(oh_l)
+      own_rtl = Float::from_double(rtl_l)
+      own_rtr = Float::from_double(rtr_l)
+      own_rbr = Float::from_double(rbr_l)
+      own_rbl = Float::from_double(rbl_l)
+    }
+  }
+  let total_rclips = anc_count + (if has_own_outer { 1 } else { 0 })
+  if total_rclips > 0 {
+    let start_shape = ext.candidate_rclip_floats.length() / 8
+    for f in active_rclips {
+      ext.candidate_rclip_floats.push(f)
+    }
+    if has_own_outer {
+      ext.candidate_rclip_floats.push(own_x)
+      ext.candidate_rclip_floats.push(own_y)
+      ext.candidate_rclip_floats.push(own_w)
+      ext.candidate_rclip_floats.push(own_h)
+      ext.candidate_rclip_floats.push(own_rtl)
+      ext.candidate_rclip_floats.push(own_rtr)
+      ext.candidate_rclip_floats.push(own_rbr)
+      ext.candidate_rclip_floats.push(own_rbl)
+    }
+    ext.candidate_rclip_of[pk] = (start_shape.reinterpret_as_uint() << 4) |
+      (total_rclips.reinterpret_as_uint() & 0xFU)
+  }
+
+  let surface_opt : SurfaceSpec? = if ext.surface_specs.is_empty() {
+    None
+  } else {
+    ext.surface_specs.get(pk)
+  }
+  if rp.has_quad && surface_opt is None && own_visible {
+    let quad : NbQuad = {
+      x: Float::from_double(px0.to_double()),
+      y: Float::from_double(py0.to_double()),
+      w: Float::from_double(pw.to_double()),
+      h: Float::from_double(ph.to_double()),
+      r_tl: rp.radius.tl * min_ms_f * scale,
+      r_tr: rp.radius.tr * min_ms_f * scale,
+      r_br: rp.radius.br * min_ms_f * scale,
+      r_bl: rp.radius.bl * min_ms_f * scale,
+      fill: rp.bg,
+      border: rp.border_color,
+      border_width: bw_pt * min_ms_f * scale,
+      shadow_blur: rp.shadow_blur_pt * min_ms_f * scale,
+      shadow: rp.shadow_color,
+      shadow_offset_y: rp.shadow_offset_y_pt * msy_f * scale,
+      shadow_offset_x: rp.shadow_offset_x_pt * msx_f * scale,
+    }
+    enc.push_clipped_quad(quad, eff_opacity, clip)
+  }
+
+  // Controlled host offscreen surface quad (`docs/phase3-spec.md` §3.3.1):
+  // NEVER culled because placeholder `bg` is transparent; carries presented radii for `surfacePSO`.
+  match surface_opt {
+    Some(spec) if pw > 0L && ph > 0L => {
+      let sx0 = px0.to_double()
+      let sy0 = py0.to_double()
+      let sx1 = (px0 + pw).to_double()
+      let sy1 = (py0 + ph).to_double()
+      if clip.intersects(sx0, sy0, sx1, sy1) {
+        let squad : NbQuad = {
+          x: Float::from_double(sx0),
+          y: Float::from_double(sy0),
+          w: Float::from_double(pw.to_double()),
+          h: Float::from_double(ph.to_double()),
+          r_tl: rp.radius.tl * min_ms_f * scale,
+          r_tr: rp.radius.tr * min_ms_f * scale,
+          r_br: rp.radius.br * min_ms_f * scale,
+          r_bl: rp.radius.bl * min_ms_f * scale,
+          fill: rp.bg,
+          border: @nb.Color::transparent(),
+          border_width: 0.0,
+          shadow_blur: 0.0,
+          shadow: @nb.Color::transparent(),
+          shadow_offset_y: 0.0,
+          shadow_offset_x: 0.0,
+        }
+        let cap_surface_on = (effective_caps & host_cap_offscreen_surface) != 0U
+        if cap_surface_on && spec.surface.is_valid() {
+          let ord = enc.push_surface_quad(squad, eff_opacity)
+          if ord >= 0 {
+            let op_u16 = (eff_opacity.clamp(min=0.0, max=1.0) *
+              (65535.0 : Float))
+              .round()
+              .to_int()
+              .clamp(min=0, max=65535)
+              .reinterpret_as_uint()
+            sidecar.push_surface_quad(
+              ord.reinterpret_as_uint(),
+              spec.surface.id,
+              spec.surface.gen,
+              op_u16,
+              spec.fit,
+              straight_alpha=spec.straight_alpha,
+            )
+          }
+        } else {
+          enc.push_quad(squad, eff_opacity)
+        }
+      }
+    }
+    _ => ()
+  }
+
+  // Declarative R8 icon box (`docs/phase2-p211-inspector-spec.md` §4.1)
+  if ext.icon_sources.contains(pk) && pw > 0L && ph > 0L && own_visible {
+    let tint = if rp.has_text_color {
+      rp.text_color
+    } else {
+      self.text_styles[slot].color
+    }
+    let iquad : NbQuad = {
+      x: Float::from_double(px0.to_double()),
+      y: Float::from_double(py0.to_double()),
+      w: Float::from_double(pw.to_double()),
+      h: Float::from_double(ph.to_double()),
+      r_tl: 0.0,
+      r_tr: 0.0,
+      r_br: 0.0,
+      r_bl: 0.0,
+      fill: tint,
+      border: @nb.Color::transparent(),
+      border_width: 0.0,
+      shadow_blur: 0.0,
+      shadow: @nb.Color::transparent(),
+      shadow_offset_y: 0.0,
+      shadow_offset_x: 0.0,
+    }
+    let iscaled = sanitize_quad(iquad, eff_opacity)
+    if iscaled.w > 0.0 && iscaled.h > 0.0 && !quad_is_fully_transparent(iscaled) {
+      let (qx0, qy0, qx1, qy1) = quad_paint_extents_px_d(iscaled)
+      if clip.intersects(qx0, qy0, qx1, qy1) {
+        let cap_icon_on = (effective_caps & host_cap_r8_icon_atlas) != 0U
+        match ext.resolved_icons.get(pk) {
+          Some(icon_id) if cap_icon_on &&
+            icon_id > 0U &&
+            ext.resolved_icon_epoch > 0U => {
+            let ord = enc.push_isolated_quad(iscaled)
+            let op_u16 = (eff_opacity.clamp(min=0.0, max=1.0) *
+              (65535.0 : Float))
+              .round()
+              .to_int()
+              .clamp(min=0, max=65535)
+              .reinterpret_as_uint()
+            sidecar.push_icon_quad(
+              ord.reinterpret_as_uint(),
+              icon_id,
+              tint,
+              op_u16,
+            )
+          }
+          _ => enc.quads.push(iscaled)
+        }
+      }
+    }
+  }
+
+  let ow_pt = max_f(0.0, @nb.sanitize_float(rp.outline_width_pt))
+  if ow_pt > 0.0 &&
+    rp.outline_color.a() > 0 &&
+    r.w > 0.0 &&
+    r.h > 0.0 &&
+    own_visible {
+    let ooff_pt = @nb.sanitize_float(rp.outline_offset_pt)
+    let expand_pt = ooff_pt + ow_pt
+    let expand_d = expand_pt.to_double()
+    let (ox0_pt, oy0_pt, ow_pt_m, oh_pt_m) = m.map_rect_d(
+      abs_x - expand_d,
+      abs_y - expand_d,
+      w_d + expand_d * 2.0,
+      h_d + expand_d * 2.0,
+    )
+    let ox0 = snap_edge_px_i64_d(ox0_pt, scale_d)
+    let oy0 = snap_edge_px_i64_d(oy0_pt, scale_d)
+    let ox1 = snap_edge_px_i64_d(ox0_pt + ow_pt_m, scale_d)
+    let oy1 = snap_edge_px_i64_d(oy0_pt + oh_pt_m, scale_d)
+    let ow_px = if ox1 > ox0 { ox1 - ox0 } else { 0L }
+    let oh_px = if oy1 > oy0 { oy1 - oy0 } else { 0L }
+    let expand_px = max_f(0.0, expand_pt * min_ms_f * scale)
+    let or_tl = if rp.radius.tl > 0.0 {
+      rp.radius.tl * min_ms_f * scale + expand_px
+    } else {
+      0.0
+    }
+    let or_tr = if rp.radius.tr > 0.0 {
+      rp.radius.tr * min_ms_f * scale + expand_px
+    } else {
+      0.0
+    }
+    let or_br = if rp.radius.br > 0.0 {
+      rp.radius.br * min_ms_f * scale + expand_px
+    } else {
+      0.0
+    }
+    let or_bl = if rp.radius.bl > 0.0 {
+      rp.radius.bl * min_ms_f * scale + expand_px
+    } else {
+      0.0
+    }
+    let oquad : NbQuad = {
+      x: Float::from_double(ox0.to_double()),
+      y: Float::from_double(oy0.to_double()),
+      w: Float::from_double(ow_px.to_double()),
+      h: Float::from_double(oh_px.to_double()),
+      r_tl: or_tl,
+      r_tr: or_tr,
+      r_br: or_br,
+      r_bl: or_bl,
+      fill: @nb.Color::transparent(),
+      border: rp.outline_color,
+      border_width: ow_pt * min_ms_f * scale,
+      shadow_blur: 0.0,
+      shadow: @nb.Color::transparent(),
+      shadow_offset_y: 0.0,
+      shadow_offset_x: 0.0,
+    }
+    enc.push_clipped_quad(oquad, eff_opacity, clip)
+  }
+
+  let clipped = st.overflow is Clip
+  if !own_visible && clipped {
+    // The inner clip box sits inside this rect, so `push_clip_edges` would have intersected
+    // to empty and taken the whole subtree with it -- including any transformed descendant,
+    // which is still scissored to `child_clip`. Publishing the same zero child scissor keeps
+    // `publish_node_snapshot_presented` reading exactly what the empty-clip path left it.
+    if is_opt_in_rounded {
+      ext.candidate_rclip_child_scissor[pk] = @nb.Rect::zero()
+    }
+    return
+  }
+  let mut child_clip = clip
+  let mut pushed_rclip = false
+
+  if clipped {
+    if is_opt_in_rounded {
+      let ox0_d = px0.to_double()
+      let oy0_d = py0.to_double()
+      let ow_px_d = pw.to_double()
+      let oh_px_d = ph.to_double()
+      let bw_px = max_d(0.0, bw_d * min_ms_d * scale_d)
+      let ix = ox0_d + bw_px
+      let iy = oy0_d + bw_px
+      let iw = ow_px_d - 2.0 * bw_px
+      let ih = oh_px_d - 2.0 * bw_px
+      // Collapsed-axis empty clip guard (`docs/phase2-p211-inspector-spec.md` §3.1.2)
+      if iw <= 0.0 || ih <= 0.0 {
+        enc.push_clip(0, 0, 0, 0)
+        ext.candidate_rclip_child_scissor[pk] = @nb.Rect::zero()
+        enc.pop_clip()
+        return
+      }
+      let raw_cx0 = ix.floor().to_int64()
+      let raw_cy0 = iy.floor().to_int64()
+      let raw_cx1 = (ix + iw).ceil().to_int64()
+      let raw_cy1 = (iy + ih).ceil().to_int64()
+      child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
+      if child_clip.is_empty() {
+        ext.candidate_rclip_child_scissor[pk] = @nb.Rect::zero()
+        enc.pop_clip()
+        return
+      }
+      // Freeze the actual intersected hardware scissor for descendants (preserving self e.clip = inherited_clip).
+      ext.candidate_rclip_child_scissor[pk] = @nb.Rect::new(
+        Float::from_double(child_clip.x0.to_double() / scale_d),
+        Float::from_double(child_clip.y0.to_double() / scale_d),
+        Float::from_double(
+          (child_clip.x1 - child_clip.x0).to_double() / scale_d,
+        ),
+        Float::from_double(
+          (child_clip.y1 - child_clip.y0).to_double() / scale_d,
+        ),
+      )
+      let half_min_px = (if iw < ih { iw } else { ih }) * 0.5
+      let ir_tl = clamp_d_ext(
+        max_d(0.0, rp.radius.tl.to_double() * min_ms_d * scale_d - bw_px),
+        0.0,
+        half_min_px,
+      )
+      let ir_tr = clamp_d_ext(
+        max_d(0.0, rp.radius.tr.to_double() * min_ms_d * scale_d - bw_px),
+        0.0,
+        half_min_px,
+      )
+      let ir_br = clamp_d_ext(
+        max_d(0.0, rp.radius.br.to_double() * min_ms_d * scale_d - bw_px),
+        0.0,
+        half_min_px,
+      )
+      let ir_bl = clamp_d_ext(
+        max_d(0.0, rp.radius.bl.to_double() * min_ms_d * scale_d - bw_px),
+        0.0,
+        half_min_px,
+      )
+      let cur_rdepth = active_rclips.length() / 8
+      if cap_rclip_on &&
+        (ir_tl > 0.0 || ir_tr > 0.0 || ir_br > 0.0 || ir_bl > 0.0) &&
+        cur_rdepth < max_rounded_clip_depth {
+        let clip_ord = (enc.current_cmd_count() - 1).reinterpret_as_uint()
+        sidecar.push_rounded_clip(
+          clip_ord,
+          Float::from_double(ix),
+          Float::from_double(iy),
+          Float::from_double(iw),
+          Float::from_double(ih),
+          Float::from_double(ir_tl),
+          Float::from_double(ir_tr),
+          Float::from_double(ir_br),
+          Float::from_double(ir_bl),
+        )
+        active_rclips.push(Float::from_double(ix / scale_d))
+        active_rclips.push(Float::from_double(iy / scale_d))
+        active_rclips.push(Float::from_double(iw / scale_d))
+        active_rclips.push(Float::from_double(ih / scale_d))
+        active_rclips.push(Float::from_double(ir_tl / scale_d))
+        active_rclips.push(Float::from_double(ir_tr / scale_d))
+        active_rclips.push(Float::from_double(ir_br / scale_d))
+        active_rclips.push(Float::from_double(ir_bl / scale_d))
+        pushed_rclip = true
+      }
+    } else {
+      let (icx_pt, icy_pt, icw_pt, ich_pt) = m.map_rect_d(
+        abs_x + bw_d,
+        abs_y + bw_d,
+        max_d(0.0, w_d - bw_d * 2.0),
+        max_d(0.0, h_d - bw_d * 2.0),
+      )
+      let raw_cx0 = snap_edge_px_i64_d(icx_pt, scale_d)
+      let raw_cy0 = snap_edge_px_i64_d(icy_pt, scale_d)
+      let raw_cx1 = snap_edge_px_i64_d(icx_pt + icw_pt, scale_d)
+      let raw_cy1 = snap_edge_px_i64_d(icy_pt + ich_pt, scale_d)
+      child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
+      if child_clip.is_empty() {
+        enc.pop_clip()
+        return
+      }
+    }
+  }
+
+  if self.kinds[slot] is Text {
+    match self.shaped[slot] {
+      Some(sp) =>
+        if own_visible && sp.font_epoch == self.font_epoch {
+          let (sx, sy) = self.effective_scroll(slot)
+          let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
+            bw_d
+          let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
+            bw_d
+          let (tx_pt, ty_pt) = m.map_point(
+            abs_x + pad_l - sx,
+            abs_y + pad_t - sy,
+          )
+          let tx_px_d = snap_edge_px_i64_d(tx_pt, scale_d).to_double()
+          let ty_px_d = snap_edge_px_i64_d(ty_pt, scale_d).to_double()
+          let color = if rp.has_text_color {
+            rp.text_color
+          } else {
+            self.text_styles[slot].color
+          }
+          self.encode_text_layers(
+            slot, sp, color, tx_px_d, ty_px_d, scale_d, eff_opacity, child_clip,
+            enc,
+          )
+        }
+      None => ()
+    }
+  }
+
+  let (child_ox, child_oy) = self.child_origin_d(slot, abs_x, abs_y)
+  // ADR-3: same stop rule as the plain path, additionally retired while any spring holds a
+  // candidate transform, because a transformed descendant is not bound by the top
+  // `layout_box` placed it at.
+  let can_stop = self.cull_layout_ordered &&
+    self.children_y_sorted[slot] &&
+    self.cull_xforms_idle(st_opt)
+  let stop_below = child_clip.y1.to_double() +
+    self.cull_reach_pt.to_double() * xform_reach_scale(m) * scale_d +
+    3.0
+  let mut c = self.first_child[slot]
+  while c >= 0 {
+    if can_stop &&
+      m.map_point(
+        child_ox + self.rects[c].x.to_double(),
+        child_oy + self.rects[c].y.to_double(),
+      ).1 *
+      scale_d >
+      stop_below {
+      break
+    }
+    self.encode_node_ext(
+      c, child_ox, child_oy, m, eff_opacity, st_opt, ext, effective_caps, scale,
+      child_clip, active_rclips, enc, sidecar,
+    )
+    c = self.next_sibling[c]
+  }
+
+  if pushed_rclip {
+    for _i = 0; _i < 8; _i = _i + 1 {
+      let _ = active_rclips.pop()
+    }
+  }
+  if clipped {
+    enc.pop_clip()
+  }
+}

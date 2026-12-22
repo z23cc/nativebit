@@ -155,6 +155,7 @@ IOS_PROBE_SIM_UI launch="dev.nativebit.iosprobe: 8543" running_after_8s=1 screen
 
 | 字段 | 内容 |
 |---|---|
+| `captured_at` | 本轮结束的 UTC 时间，回调间隔仍用单调时钟 |
 | `ticks.timestamp` / `ticks.target` | 每次 `CADisplayLink` 回调的原始 `timestamp` 与 `targetTimestamp`，请求 60–120 Hz、首选 120 Hz |
 | `composition` | 运行开始与结束时是否有 marked text，`checks` 与 `present` 计数，首次丢失的来源 |
 | `observers` | 各来源的组字检查次数：tick、scroll、text、selection、keyboard、end |

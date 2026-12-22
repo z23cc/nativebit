@@ -198,16 +198,23 @@ class DeviceReportTests(unittest.TestCase):
         with (TemporaryDirectory() as tmp, patch.object(spike, "OUT", Path(tmp)),
               patch.object(spike, "run_emu", side_effect=[{"device": args.serial}, SystemExit(reason)])):
             path = Path(tmp) / "emu_summary.json"
-            spike.record_emu(tools, [], {"sha256": "first"}, args)
+            build = {"commit": "a" * 40, "abis": [], "apk": {"sha256": "first"}}
+            spike.record_emu(tools, build, args)
+            original = path.read_bytes()
             self.assertEqual(json.loads(path.read_text())["status"], "passed")
             with self.assertRaises(SystemExit) as error:
-                spike.record_emu(tools, [], {"sha256": "second"}, args)
+                spike.record_emu(tools, dict(build, apk={"sha256": "second"}), args)
             self.assertEqual(str(error.exception), reason)
             report = json.loads(path.read_text())
             self.assertEqual(report["status"], "failed")
             self.assertEqual(report["reason"], reason)
             self.assertEqual(report["apk_sha256"], "second")
             self.assertEqual(report["requested_cycles"], 100)
+            self.assertEqual(report["build"]["apk"]["sha256"], "second")
+            self.assertEqual(report["build"]["commit"], build["commit"])
+            self.assertTrue(report["captured_at"].endswith("+00:00"))
+            self.assertCountEqual([p.read_bytes() for p in (Path(tmp) / "runs").glob("*.json")],
+                                  [original, path.read_bytes()])
 
 
 class PhysicalGpuGateTests(unittest.TestCase):

@@ -150,7 +150,7 @@ CI 的窗口调试 APK 为 **901,485 B**，剥离后的 arm64-v8a 与 x86_64 动
 
 ## 8. Phase 5 准入验证
 
-先按[设备手册](../device-evidence.md#android-adreno-和-mali)分别准备 Adreno 和 Mali 两份归档。每次运行后保存当次 `_build/android_spike/emu_summary.json` 和 `summary.json`，再切换设备。汇总器按序检查窗口代次，包括后台销毁记录，重复使用同一轮检查点会失败。可先在主机执行 `python3 scripts/test_android_lifecycle.py` 与 `python3 scripts/test_device_evidence.py` 检查判定逻辑。
+先按[设备手册](../device-evidence.md#android-adreno-和-mali)分别准备 Adreno 和 Mali 两份归档。每次设备测试都会自动保存一份含构建信息的独立报告，见 `_build/android_spike/runs/`。汇总器按序检查窗口代次，包括后台销毁记录，重复使用同一轮检查点会失败。可先在主机执行 `python3 scripts/test_android_lifecycle.py` 与 `python3 scripts/test_device_evidence.py` 检查判定逻辑。
 
 在解锁的专用测试设备或模拟器运行以下命令。连接多台设备时用 `--serial` 指定 adb 序列号。脚本需要调试包的 `run-as` 权限，发现已安装同包名应用会停止。脚本只卸载自己安装的 APK，保留设备日志和系统旋转设置。
 

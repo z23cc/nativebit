@@ -1,7 +1,7 @@
 // Foundation-only admission recorder (see nb_ios_admission.h). Linked into the probe library so
 // the Mac Catalyst host smoke can exercise the exact serializer the device app uses.
 
-#import "platform/ios_probe/nb_ios_admission.h"
+#import "nb_ios_admission.h"
 #include <stdio.h>
 
 static NSString *const kSourceNames[NbAdmissionSourceCount] = {
@@ -91,6 +91,7 @@ static NSString *const kSourceNames[NbAdmissionSourceCount] = {
   NSDictionary *record = @{
     @"schema" : NB_ADMISSION_RUN_SCHEMA,
     @"session" : _sessionId,
+    @"captured_at" : [[NSISO8601DateFormatter new] stringFromDate:NSDate.date],
     @"run_index" : @(_runCount),
     @"status" : completed ? @"completed" : @"aborted",
     @"end_reason" : reason,

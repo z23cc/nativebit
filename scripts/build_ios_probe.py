@@ -42,6 +42,7 @@ import time
 from dataclasses import dataclass
 
 import check_ios_admission
+from probe_source import git_commit
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "_build" / "ios_probe"
@@ -265,14 +266,6 @@ def check_binary(exe: pathlib.Path, s: Slice) -> list[str]:
     return deps
 
 
-def git_commit() -> str:
-    proc = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
-    commit = proc.stdout.strip() if proc.returncode == 0 else "unknown"
-    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True,
-                           text=True).stdout.strip()
-    return f"{commit}-dirty" if dirty else commit
-
-
 def bundle_app(s: Slice, s_out: pathlib.Path, exe: pathlib.Path, stamp: dict) -> pathlib.Path:
     app = s_out / f"{APP_NAME}.app"
     shutil.rmtree(app, ignore_errors=True)
@@ -432,7 +425,10 @@ def check_admission_exporter(exe: pathlib.Path) -> str:
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout + proc.stderr)
         raise SystemExit(f"FAIL: synthetic admission export (exit {proc.returncode})")
-    good = check_ios_admission.evaluate(check_ios_admission.load_jsonl(out / "pass_120hz.jsonl"))
+    runs = check_ios_admission.load_jsonl(out / "pass_120hz.jsonl")
+    if not all(r.get("captured_at", "").endswith("Z") for r in runs):
+        raise SystemExit("FAIL: missing UTC collection time in the iOS export")
+    good = check_ios_admission.evaluate(runs)
     slow = check_ios_admission.evaluate(check_ios_admission.load_jsonl(out / "fail_60hz.jsonl"))
     # Synthetic evidence must never pass the gate itself: only the device check may reject 120 Hz.
     good_ok = (good["runs_passed"] == 3 and good["streak"] == [1, 2, 3] and not good["pass"]
@@ -540,7 +536,7 @@ def main() -> int:
         print(f"{k}: {v}")
     generated = build_moonbit()
     env_c = patch_env_c(lock)
-    stamp = {"NBBuildCommit": git_commit(), "NBEnvCPatchedSHA256": lock["patched_sha256"]}
+    stamp = {"NBBuildCommit": git_commit(ROOT), "NBEnvCPatchedSHA256": lock["patched_sha256"]}
     results = []
     for s in SLICES:
         print(f"Building {s.sdk} ({s.triple})")

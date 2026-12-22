@@ -16,6 +16,7 @@ on:
       - "scripts/run_web_probe.py"
       - "scripts/chrome_page.mjs"
       - "scripts/build_ios_probe.py"
+      - "scripts/probe_source.py"
       - "scripts/check_ios_admission.py"
       - "scripts/test_check_ios_admission.py"
       - ".github/workflows/phase4_probes.yml"

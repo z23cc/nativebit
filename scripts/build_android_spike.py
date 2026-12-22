@@ -42,9 +42,13 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from probe_source import git_commit
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "_build" / "android_spike"
@@ -848,19 +852,31 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
 
 
 
-def record_emu(tools: Tools, abis: list[dict], apk: dict, args: argparse.Namespace) -> dict:
-    """Replace the previous device verdict on failure as well as on success."""
-    path = OUT / "emu_summary.json"
+def record_emu(tools: Tools, build: dict, args: argparse.Namespace) -> dict:
+    """Keep one self-contained report per run, including failed device checks."""
+    apk = build["apk"]
+
+    def save(result: dict) -> None:
+        now = datetime.now(timezone.utc)
+        result.update(build=build, captured_at=now.isoformat(timespec="seconds"), argv=sys.argv)
+        data = json.dumps(result, indent=2) + "\n"
+        runs = OUT / "runs"
+        runs.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=runs, prefix=now.strftime("%Y%m%dT%H%M%SZ-"),
+                                         suffix=".json", encoding="utf-8", delete=False) as archive:
+            archive.write(data)
+        print(f"Android device report: {rel(pathlib.Path(archive.name))}", flush=True)
+        (OUT / "emu_summary.json").write_text(data, encoding="utf-8")
+
     try:
-        result = run_emu(tools, abis, apk, args.serial, args.lifecycle, args.require_physical_gpu)
+        result = run_emu(tools, build["abis"], apk, args.serial, args.lifecycle, args.require_physical_gpu)
     except (SystemExit, subprocess.SubprocessError, OSError) as exc:
-        failure = {"status": "failed", "device": args.serial, "apk_sha256": apk["sha256"],
-                   "requested_cycles": args.lifecycle, "require_physical_gpu": args.require_physical_gpu,
-                   "reason": str(exc)}
-        path.write_text(json.dumps(failure, indent=2) + "\n", encoding="utf-8")
+        save({"status": "failed", "device": args.serial, "apk_sha256": apk["sha256"],
+              "requested_cycles": args.lifecycle, "require_physical_gpu": args.require_physical_gpu,
+              "reason": str(exc)})
         raise
     result["status"] = "passed"
-    path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    save(result)
     return result
 
 
@@ -893,6 +909,7 @@ def main() -> int:
     tools, info = check_toolchain(lock)
     for k, v in info.items():
         print(f"{k}: {v}")
+    commit = git_commit(ROOT)
     runtime = prepare_runtime(lock)
     generated = build_moonbit()
     spirv = compile_shaders(tools)
@@ -903,7 +920,7 @@ def main() -> int:
     print("Packaging APK")
     apk = build_apk(tools, abis)
 
-    summary = {"toolchain": info, "runtime_lock": {k: v for k, v in lock["sources"].items()},
+    summary = {"commit": commit, "toolchain": info, "runtime_lock": {k: v for k, v in lock["sources"].items()},
                "runtime_replacements": len(lock["replacements"]), "spirv_bytes": spirv,
                "abis": abis, "apk": apk}
     (OUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -916,7 +933,7 @@ def main() -> int:
         + f" summary={rel(OUT / 'summary.json')}")
 
     if args.run_emu:
-        emu = record_emu(tools, abis, apk, args)
+        emu = record_emu(tools, summary, args)
         print(f"ANDROID_SPIKE_EMU_OK device={emu['device']} summary={rel(OUT / 'emu_summary.json')}")
     return 0
 

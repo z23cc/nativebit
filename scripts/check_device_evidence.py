@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,15 +13,26 @@ import check_ios_admission as ios
 ANDROID_MIN_CYCLES = 10
 
 
+def captured_at(value: str | None) -> str | None:
+    if value is None:
+        return None  # Older probes did not record wall time.
+    timestamp = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    if timestamp.tzinfo is None:
+        raise ValueError("captured_at needs a time zone")
+    return timestamp.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
 def android_evidence(path: Path, family: str, check: dict) -> None:
     summary = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(summary, dict):
         raise TypeError("Android summary must be an object")
     props = summary.get("props", {})
     cycles = summary.get("lifecycle_cycles")
+    build = summary.get("build", {})
     check.update(
+        captured_at=captured_at(summary.get("captured_at")),
         device={"serial": summary.get("device"), "properties": props},
-        build={"apk_sha256": summary.get("apk_sha256")},
+        build={"apk_sha256": summary.get("apk_sha256"), "commit": build.get("commit")},
         cycles=cycles,
         requested_cycles=summary.get("requested_cycles"),
         gpu=summary.get("gpu"),
@@ -33,6 +45,8 @@ def android_evidence(path: Path, family: str, check: dict) -> None:
     serial = summary.get("device")
     if not serial or not summary.get("apk_sha256"):
         raise ValueError("Android device serial or APK hash missing")
+    if "build" in summary and build["apk"]["sha256"] != summary["apk_sha256"]:
+        raise ValueError("Android build and device APK hashes disagree")
     if serial.startswith("emulator-") or props.get("ro.kernel.qemu") not in ("", "0"):
         raise ValueError("Android emulator or missing physical device evidence")
     version_props = ("ro.product.model", "ro.build.version.release", "ro.build.version.sdk")
@@ -63,7 +77,10 @@ def android_evidence(path: Path, family: str, check: dict) -> None:
 
 
 def ios_evidence(path: Path, check: dict) -> None:
-    verdict = ios.evaluate(ios.load_jsonl(path))
+    runs = ios.load_jsonl(path)
+    verdict = ios.evaluate(runs)
+    check["captured_at"] = captured_at(runs[-1].get("captured_at")) if runs else None
+    check["build"] = verdict.get("build")
     check["verdict"] = verdict
     check["reasons"] = verdict["reasons"]
 
@@ -95,16 +112,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--android-adreno", type=Path, help="Adreno device emu_summary.json")
     parser.add_argument("--android-mali", type=Path, help="Mali device emu_summary.json")
     parser.add_argument("--ios", type=Path, help="iOS device admission session JSONL")
+    parser.add_argument("--expected-commit", help="require a full Git commit ID for every mobile build")
     args = parser.parse_args(argv)
+    if args.expected_commit is not None and not re.fullmatch(r"[a-f0-9]{40}", args.expected_commit):
+        parser.error("--expected-commit requires a full lowercase Git commit ID")
 
     checks = {
         "android_adreno": check_file(args.android_adreno, android_evidence, "adreno"),
         "android_mali": check_file(args.android_mali, android_evidence, "mali"),
         "ios": check_file(args.ios, ios_evidence),
     }
+    if args.expected_commit:
+        for check in checks.values():
+            if check["status"] == "passed" and check["build"].get("commit") != args.expected_commit:
+                check["status"] = "failed"
+                check["reasons"].append(f"build does not match expected commit {args.expected_commit}")
     passed = all(check["status"] == "passed" for check in checks.values())
     report = {
         "status": "passed" if passed else "blocked",
+        "expected_commit": args.expected_commit,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "checks": checks,
         "manual_checks": {

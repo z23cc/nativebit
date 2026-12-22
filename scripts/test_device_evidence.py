@@ -89,8 +89,10 @@ class DeviceEvidenceTests(unittest.TestCase):
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return path
 
-    def assert_gate(self, expected, **sources):
+    def assert_gate(self, expected, *, expected_commit=None, **sources):
         command = [sys.executable, str(SCRIPTS / "check_device_evidence.py")]
+        if expected_commit:
+            command.extend(["--expected-commit", expected_commit])
         for name, path in sources.items():
             command.extend([f"--{name.replace('_', '-')}", str(path)])
         result = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
@@ -221,6 +223,38 @@ class DeviceEvidenceTests(unittest.TestCase):
         with path.open("a", encoding="utf-8") as output:
             output.write("IOS_ADMISSION_RUN {\n")
         self.assert_gate({"ios": "failed"}, ios=path)
+
+    def test_pinned_device_runs_report_utc_and_reject_mixed_revisions(self):
+        sha = "a" * 40
+        adreno = passing_android("adreno")
+        adreno.update(captured_at="2026-12-22T09:00:00+08:00",
+                      build={"commit": sha, "apk": {"sha256": adreno["apk_sha256"]}})
+        ios = self.write_ios()
+        session = [dict(passing_run(i), captured_at=f"2026-12-22T01:00:0{i}Z") for i in range(1, 4)]
+        ios.write_text("".join(json.dumps(r) + "\n" for r in session))
+        sources = dict(android_adreno=self.write_android(adreno), ios=ios,
+                       android_mali=self.write_android(passing_android("mali"), name="legacy.json"))
+        statuses = {"android_adreno": "passed", "android_mali": "failed", "ios": "passed"}
+        checks = self.assert_gate(statuses, expected_commit=sha, **sources)
+        self.assertEqual(checks["android_adreno"]["captured_at"], "2026-12-22T01:00:00+00:00")
+        self.assertEqual(checks["ios"]["captured_at"], "2026-12-22T01:00:03+00:00")
+        self.assertIn("expected commit", checks["android_mali"]["reasons"][0])
+        self.assert_gate(dict.fromkeys(statuses, "failed"), expected_commit="b" * 40, **sources)
+        mali = passing_android("mali")
+        mali["build"] = adreno["build"]
+        sources["android_mali"] = self.write_android(mali, name="mali.json")
+        self.assert_gate(dict.fromkeys(statuses, "passed"), expected_commit=sha, **sources)
+        adreno["build"]["commit"] += "-dirty"
+        self.assert_gate({"android_adreno": "failed"}, expected_commit=sha,
+                         android_adreno=self.write_android(adreno))
+
+    def test_mismatched_apk_or_invalid_collection_time_fails_offline(self):
+        run = passing_android("adreno")
+        for changes in ({"build": {"apk": {"sha256": "b" * 64}}},
+                        {"captured_at": "2026-12-22T01:00:00"}, {"captured_at": "invalid"}):
+            with self.subTest(changes=changes):
+                self.assert_gate({"android_adreno": "failed"},
+                                 android_adreno=self.write_android(dict(run, **changes)))
 
     def test_all_three_pass_without_manual_results(self):
         checks = self.assert_gate(

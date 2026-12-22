@@ -116,7 +116,7 @@ export function createMirror(container, push) {
   }
   function mirrorKey(event) {
     const record = records.get(event.target.closest("[data-nb-id]")?.dataset.nbId);
-    if (!record || event.isComposing) return;
+    if (!record || event.isComposing || event.keyCode === 229) return;
     const code = event.key === " " ? "Space" : event.key;
     if (record.inModal && !event.ctrlKey && !event.altKey && !event.metaKey &&
         (code === "Tab" || code === "Escape" ||
@@ -125,7 +125,19 @@ export function createMirror(container, push) {
       event.preventDefault();
       return;
     }
-    if (record.role !== 18 || (record.flags & 5) !== 5) return;
+    if ((record.flags & 5) !== 5) return;
+    if (record.role !== 18) {
+      // Mirror divs have no default keyboard activation.
+      if (record.inModal || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      const role = roles[record.role];
+      const activate = code === "Enter" && role === "button" ||
+        code === "Space" && ["button", "checkbox", "radio", "switch"].includes(role);
+      if (activate) {
+        event.preventDefault();
+        if (!event.repeat) action(event, 1);
+      }
+      return;
+    }
     const expanded = Boolean(record.flags & 0x100);
     if (event.key === "Tab") {
       if (expanded) action(event, 5);

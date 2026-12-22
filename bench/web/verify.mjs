@@ -81,6 +81,15 @@ async function check(page, engine) {
   await wheelProbe.dispose();
   assert(sameEditor, "wheel replaced the editor element during composition");
   assert.deepEqual(attributes, [], "wheel rewrote editor attributes during composition");
+  const top = await textarea.evaluate(el => parseFloat(el.style.top));
+  const field = await page.locator(editor).boundingBox();
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.wheel(0, 32);
+  await page.waitForFunction(previous =>
+    parseFloat(document.querySelector("textarea[data-nb-ime]").style.top) < previous, top);
+  const moved = await textarea.evaluate(el => parseFloat(el.style.top));
+  assert(moved >= field.y && moved <= field.y + field.height, "IME anchor left the editor");
+  assert(await textarea.evaluate(el => document.activeElement === el), "wheel moved IME focus");
   assert.deepEqual(await page.evaluate(() => [1, 2, 5, 12].map(k => __nbWebHost.stat(k))),
     [before[0], 0, 1, before[2]]);
   await compose(textarea, "compositionend", "你好");
@@ -108,6 +117,18 @@ async function check(page, engine) {
   await new Promise(resolve => setTimeout(resolve, 350));
   assert.deepEqual(await counters(), idle, "idle must not submit frames");
   assert.equal(await page.evaluate(() => __nbWebHost.stat(1)), before[0] + 1);
+
+  const theme = page.getByRole("button", { name: "主题", exact: true });
+  await theme.focus();
+  await page.waitForFunction(() => !__nbWebHost.pendingFrame);
+  for (const key of ["Enter", "Space"]) {
+    const [dark, actions] = await page.evaluate(() => [__nbWebHost.stat(6), __nbWebHost.axActionCount]);
+    await page.keyboard.press(key);
+    await page.waitForFunction(old => __nbWebHost.stat(6) !== old, dark);
+    assert.equal(await page.evaluate(() => __nbWebHost.axActionCount), actions + 1);
+    assert(await theme.evaluate(el => document.activeElement === el), "theme activation moved focus");
+    assert.equal(await page.locator(editor).textContent(), committed);
+  }
 }
 
 async function checkTouch(page) {

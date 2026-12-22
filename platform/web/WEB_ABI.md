@@ -162,6 +162,11 @@ The mirror removes obsolete attributes when a node changes role, state or relati
 
 Clicking an enabled node with `PRESS` sends `Press`. A ComboBox instead requests the explicit target state through `Expand` or `Collapse`. Repeated clicks against one snapshot request the same state. With DOM focus on the ComboBox, ArrowDown opens the popup. Escape and Alt+ArrowUp close it. The mirror forwards navigation and confirmation keys to the same runtime bindings as the canvas. Tab closes the popup and leaves browser focus traversal intact. Composition events do not operate the popup.
 
+Outside modals, a focused mirror button accepts Enter and Space. Checkboxes,
+radio buttons and switches accept Space. Plain keydown sends one `Press` to
+the enabled, pressable target. Holding the key does not repeat the action.
+Modified keys and IME processing keys remain available to the browser.
+
 ### Modal dialogs, tooltips and status messages in v4
 
 Version 4 keeps the v3 flag mask and all rules for roles `1..20`. Roles `21..23` allow only the `ENABLED` flag. They carry their text in the label and have no actions.

@@ -18,13 +18,14 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 
 ## 在 iPhone 或 iPad 上打开
 
-将同一包的 `site/` 内容放在测试设备可访问的 HTTPS 测试站点，保留 `examples/` 和 `platform/` 的相对路径。用 Safari 打开该站点下的 `apps/web_workbench/index.html`。Mac 上的回环地址仅限本机使用。若启动失败，检查服务器是否将 `.wasm` 作为 `application/wasm`、`.mjs` 作为 JavaScript 返回。
+将同一包的 `site/` 内容放在测试设备可访问的 HTTPS 测试站点，保留 `apps/` 和 `platform/` 的相对路径。用 Safari 打开该站点下的 `apps/web_workbench/index.html`。Mac 上的回环地址仅限本机使用。若启动失败，检查服务器是否将 `.wasm` 作为 `application/wasm`、`.mjs` 作为 JavaScript 返回。
 
 ## 每台设备各记录一次
 
 1. 等待列表、编辑器和工具栏出现。检查多行中文排版、圆角、阴影及滚动时的裁剪。
 2. 在多行编辑器输入拼音，保持候选窗打开，依次滚动列表和编辑器。记录候选窗是否跟随光标、拼音是否保留，以及选词后文字是否只插入一次。
-3. 用 VoiceOver 定位多行编辑器并记录实际朗读。找到“主题”按钮并激活，核对朗读、焦点和界面颜色变化。
+3. 用 VoiceOver 定位“多行中文 IME 编辑器”并记录实际朗读。找到“主题”按钮并激活，核对朗读、焦点和界面颜色变化。确认一次激活只切换一次，编辑器原文未变。
+4. 若使用硬件键盘且 DOM 焦点已在“主题”按钮上，分别轻按 Enter 和空格。每次应切换一次主题，焦点留在按钮上。读屏软件接管按键时，单独记录 VoiceOver 激活结果。
 
 | 记录项 | 本次观察 |
 | --- | --- |
@@ -33,4 +34,5 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 | 视觉检查 | 未测 |
 | 输入法、候选窗位置、会话与提交次数 | 未测 |
 | VoiceOver 朗读与主题切换 | 未测 |
+| 硬件键盘激活与焦点保持（如适用） | 未测 |
 | 结论与可复现步骤 | 未测 |

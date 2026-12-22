@@ -1039,6 +1039,32 @@ function dispatchAx(mirror, target, type, fields = {}) {
   return event;
 }
 
+async function testMirrorKeyboardActivation() {
+  const nodes = [
+    { role: 2, flags: 5 }, { role: 11, flags: 5 }, { role: 13, flags: 5 },
+    { role: 14, flags: 5 }, { role: 2, flags: 4 }, { role: 2, flags: 1 },
+  ];
+  await withWebHostFixture(async ({ start, sessions, mirror }) => {
+    await start();
+    const [{ calls }] = sessions;
+    const press = (index, key, fields = {}) =>
+      dispatchAx(mirror, mirror.children[index], "keydown", { key, ...fields }).defaultPrevented;
+    for (const [index, key] of [[0, "Enter"], [0, " "], [1, " "], [2, " "], [3, " "]]) {
+      assert(press(index, key));
+      assert(press(index, key, { repeat: true }));
+      assert.deepEqual(calls.splice(0), [["ax_action", 1, 1, index + 1, 0, ""]]);
+    }
+    for (const fields of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true },
+      { metaKey: true }, { altKey: true }, { shiftKey: true }]) {
+      assert.equal(press(0, "Enter", fields), false);
+    }
+    for (const [index, key] of [[0, "Tab"], [1, "Enter"], [4, "Enter"], [5, " "]]) {
+      assert.equal(press(index, key), false);
+    }
+    assert.deepEqual(calls, []);
+  }, { initialAx: axSnapshot({ nodes }) });
+}
+
 async function testWebHostCheckableRoles() {
   const nodes = [
     { role: 11, flags: 0x45 },
@@ -1824,6 +1850,7 @@ testKeys();
 testTouch();
 testImeRoutes();
 testWheel();
+await testMirrorKeyboardActivation();
 await testWebHostCheckableRoles();
 await testWebHostTabAndComboRelations();
 await testWebHostTabAndComboActions();

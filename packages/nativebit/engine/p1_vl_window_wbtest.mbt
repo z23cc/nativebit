@@ -199,3 +199,60 @@ test "P1 D11 refuses Visible containers and nonpositive row height" {
   assert_eq(scene.scroll_offset_d(list), Some((0.0, 0.0)))
   assert_eq(scene.dirty_flags(), 0U)
 }
+
+///|
+test "window replacement recovers from rejected prefixes and frees only dropped subtrees" {
+  let scene = Scene::new()
+  let layout = LayoutStyle::default()
+  let ancestor = scene.create_box(1UL, layout)
+  let list = scene.create_box(2UL, p1_vl_layout(Clip))
+  assert_true(scene.append_child(ancestor, list))
+  let rows = Array::makei(6, i => scene.create_box(i.to_uint64() + 10UL, layout))
+  let nested = scene.create_box(30UL, layout)
+  assert_true(scene.append_child(rows[2], nested))
+  let spec = p1_vl_spec()
+  assert_true(scene.set_virtual_list_window(list, spec, rows) is Ok(_))
+  let fresh = scene.create_box(31UL, layout)
+  for bad in [rows[1], ancestor, StableId::invalid()] {
+    p1_vl_assert_rejected(
+      scene,
+      list,
+      list,
+      spec,
+      [rows[1], fresh, rows[5], bad],
+      InvalidListNode,
+    )
+  }
+  let kept = [rows[5], fresh, rows[1], rows[3]]
+  assert_true(scene.set_virtual_list_window(list, spec, kept) is Ok(_))
+  assert_eq(scene.children_ids(list), kept)
+  for id in [rows[0], rows[2], rows[4], nested] {
+    assert_false(scene.is_valid(id))
+  }
+  let reused = scene.create_box(32UL, layout)
+  assert_eq(reused.idx, rows[4].idx)
+  assert_false(scene.replace_children(list, [fresh, rows[4]]))
+  assert_eq(scene.children_ids(list), kept)
+  assert_true(scene.replace_children(list, [fresh, reused]))
+  assert_eq(scene.children_ids(list), [fresh, reused])
+  assert_true(scene.replace_children(list, []))
+  assert_eq(scene.live_node_count(), 2)
+}
+
+///|
+test "window audit preserves defect ordering" {
+  let scene = Scene::new()
+  let list = scene.create_box(1UL, p1_vl_layout(Clip))
+  let spec = p1_vl_spec()
+  assert_true(scene.set_virtual_list_window(list, spec, []) is Ok(_))
+  scene.vl_row_h[list.idx] = 0.0
+  scene.vl_bucket_h[list.idx] = -1.0
+  scene.vl_first_row[list.idx] = -2
+  scene.vl_rendered_bucket[list.idx] = -1
+  assert_eq(scene.validate_virtual_list(list), [
+    NonPositiveRowHeight(0.0),
+    NonPositiveBucketHeight(-1.0),
+    NegativeFirstRow(-2),
+    BucketWindowMismatch(-1, -2),
+  ])
+}

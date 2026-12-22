@@ -450,7 +450,7 @@ pub fn Scene::remove_subtree(self : Scene, id : StableId) -> Bool {
 
 ///|
 /// Atomically set `parent`'s child list to exactly `new_children`, freeing every current
-/// child that is not carried over. Rejects (with zero writes) any list that is not a
+/// child that is not carried over. Rejects without changing the tree if the list is not a
 /// duplicate-free set of live, attachable nodes.
 pub fn Scene::replace_children(
   self : Scene,
@@ -459,49 +459,65 @@ pub fn Scene::replace_children(
 ) -> Bool {
   guard self.is_valid(parent) else { return false }
   let p = parent.idx
-  for i = 0; i < new_children.length(); i = i + 1 {
-    let c = new_children[i]
-    guard self.is_valid(c) && c.idx != p else { return false }
-    guard !self.slot_has_ancestor(p, c.idx) else { return false }
+  // Only the validated prefix can be indexed safely on a failed attempt.
+  let marks = self.child_marks
+  let mut marked = 0
+  while marked < new_children.length() {
+    let c = new_children[marked]
+    guard self.is_valid(c) && self.root != c && marks[c.idx] == 0 else { break }
     let cp = self.parents[c.idx]
-    guard cp < 0 || cp == p else { return false }
-    guard self.root != c else { return false }
-    for j = 0; j < i; j = j + 1 {
-      guard new_children[j].idx != c.idx else { return false }
-    }
+    guard cp < 0 || cp == p else { break }
+    marks[c.idx] = 1
+    marked += 1
   }
-  // Detach the whole current list first so carried-over children are never freed.
-  let old : Array[Int32] = []
+  // Check the parent chain once for the whole batch, including p itself.
+  let mut ancestor = p
+  while ancestor >= 0 && marks[ancestor] == 0 {
+    ancestor = self.parents[ancestor]
+  }
+  if marked != new_children.length() || ancestor >= 0 {
+    for i in 0..<marked {
+      marks[new_children[i].idx] = 0
+    }
+    return false
+  }
+  // Keep the discarded siblings in their original order. Release only after
+  // publishing the new chain, since cold key lookup may rebuild from the tree.
+  let mut dropped = -1
+  let mut tail = -1
   let mut cur = self.first_child[p]
   while cur >= 0 {
-    old.push(cur)
+    if marks[cur] == 0 {
+      self.parents[cur] = -1
+      if tail < 0 {
+        dropped = cur
+      } else {
+        self.next_sibling[tail] = cur
+      }
+      tail = cur
+    }
     cur = self.next_sibling[cur]
   }
-  self.first_child[p] = -1
-  for i = 0; i < old.length(); i = i + 1 {
-    self.parents[old[i]] = -1
-    self.next_sibling[old[i]] = -1
+  if tail >= 0 {
+    self.next_sibling[tail] = -1
   }
-  let mut prev = -1
-  for i = 0; i < new_children.length(); i = i + 1 {
+  let mut next = -1
+  for i = new_children.length() - 1; i >= 0; i = i - 1 {
     let c = new_children[i].idx
+    marks[c] = 0
     self.parents[c] = p
-    self.next_sibling[c] = -1
-    if prev < 0 {
-      self.first_child[p] = c
-    } else {
-      self.next_sibling[prev] = c
-    }
-    prev = c
+    self.next_sibling[c] = next
+    next = c
   }
-  for i = 0; i < old.length(); i = i + 1 {
-    let o = old[i]
-    if self.parents[o] < 0 && self.alive[o] {
-      if self.text_slot[p] == o {
-        self.text_slot[p] = -1
-      }
-      self.release_subtree(o)
+  self.first_child[p] = next
+  while dropped >= 0 {
+    let slot = dropped
+    dropped = self.next_sibling[slot]
+    self.next_sibling[slot] = -1
+    if self.text_slot[p] == slot {
+      self.text_slot[p] = -1
     }
+    self.release_subtree(slot)
   }
   self.mark_structural_change(p)
   true

@@ -58,6 +58,10 @@ test "VirtualList stays valid and bounded across 240 scroll frames" {
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(driver.frame(shaper) is Staged(1))
   assert_virtual_list_window(scene, list, 100000)
+  let graph = driver.root_scope().graph()
+  let fixed_scopes = graph.live_scopes() - list.mounted_rows()
+  let fixed_nodes = scene.live_node_count() - 2 * list.mounted_rows()
+  let subscriptions = graph.live_subscriptions()
   let mut peak = list.mounted_rows()
   for frame in 1..<241 {
     let offset = (frame * 400).to_double()
@@ -65,9 +69,16 @@ test "VirtualList stays valid and bounded across 240 scroll frames" {
     assert_eq(driver.frame(shaper), Staged(frame + 1))
     assert_virtual_list_window(scene, list, 100000)
     assert_eq(scene.scroll_offset_d(list.id()), Some((0.0, offset)))
+    assert_eq(graph.live_scopes(), fixed_scopes + list.mounted_rows())
+    assert_eq(graph.live_subscriptions(), subscriptions)
+    assert_eq(scene.live_node_count(), fixed_nodes + 2 * list.mounted_rows())
     peak = peak.max(list.mounted_rows())
   }
   assert_true(peak <= 80)
+  driver.root_scope().dispose()
+  assert_eq(graph.live_scopes(), 0)
+  assert_eq(graph.live_subscriptions(), 0)
+  assert_eq(scene.live_node_count(), 0)
 }
 
 ///|

@@ -59,3 +59,34 @@ test "one of 1000 Signal cells updates with a constant allocation count" {
   )
   owner.dispose()
 }
+
+///|
+test "reordering a mounted virtual window has a fixed allocation budget" {
+  for n in [8, 64, 256, 1024] {
+    let scene = @engine.Scene::new()
+    let layout = @engine.LayoutStyle::default()
+    let list = scene.create_box(1UL, layout)
+    assert_true(scene.set_root_node(list))
+    let rows = Array::makei(n, i => {
+      scene.create_box(i.to_uint64() + 2UL, layout)
+    })
+    let reversed = Array::makei(n, i => rows[n - 1 - i])
+    let spec : @engine.VirtualListWindowSpec = {
+      row_h_pt: 20.0,
+      total_rows: n,
+      first_row: 0,
+      bucket_h_pt: 80.0,
+      rendered_bucket: 0,
+    }
+    assert_true(scene.set_virtual_list_window(list, spec, rows) is Ok(_))
+    for i in 0..<32 {
+      let ordered = if i % 2 == 0 { reversed } else { rows }
+      count_allocations_begin()
+      let result = scene.set_virtual_list_window(list, spec, ordered)
+      let calls = count_allocations_end()
+      assert_true(result is Ok(_))
+      assert_true(calls <= 3, msg="mounted rows=\{n}, allocations=\{calls}")
+    }
+    assert_eq(scene.children_ids(list), rows)
+  }
+}

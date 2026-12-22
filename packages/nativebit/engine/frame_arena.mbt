@@ -405,6 +405,7 @@ pub struct Scene {
   priv parents : Array[Int32]
   priv first_child : Array[Int32]
   priv next_sibling : Array[Int32]
+  priv child_marks : Array[Byte]
   priv layouts : Array[LayoutStyle]
   priv paints : Array[PaintStyle?]
   priv texts : Array[String]
@@ -559,6 +560,7 @@ pub fn Scene::new() -> Scene {
     parents: [],
     first_child: [],
     next_sibling: [],
+    child_marks: [],
     layouts: [],
     paints: [],
     texts: [],
@@ -1177,6 +1179,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.parents.push(-1)
       self.first_child.push(-1)
       self.next_sibling.push(-1)
+      self.child_marks.push(0)
       self.layouts.push(LayoutStyle::default())
       self.paints.push(None)
       self.texts.push("")

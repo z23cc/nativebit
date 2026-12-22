@@ -2,10 +2,6 @@
 /// First-class fixed-row-height `VirtualList` binding on top of the engine's
 /// D2 atomic window commit and D11 reveal geometry.
 ///
-/// The window arithmetic is duplicated here rather than imported from
-/// `element/`: this package may only reach the root package and `engine/`, and
-/// the formula is four lines of clamped integer maths.
-///
 /// Mounted rows are DIRECT children of the list node and the metadata lands
 /// with them in one `Scene::set_virtual_list_window` call, so the frontend has
 /// no way to leave `vl_first_row` and the mounted slice one frame — a whole
@@ -93,7 +89,7 @@ pub struct VirtualListHandle {
   /// not mention — the row count, which `vl_total_h` and so `max_scroll` come
   /// from — drift away from what the engine actually holds.
   priv mut committed : @engine.VirtualListWindowSpec?
-  priv committed_rows : Array[@engine.StableId]
+  priv mut committed_count : Int32
   priv mut commits : Int32
   priv mut last_defect : @engine.VirtualListDefect?
 }
@@ -200,7 +196,7 @@ pub fn mount_virtual_list(
     rows: Map([]),
     total_rows: 0,
     committed: None,
-    committed_rows: [],
+    committed_count: 0,
     commits: 0,
     last_defect: None,
   }
@@ -242,8 +238,7 @@ pub fn VirtualListHandle::mounted_rows(self : VirtualListHandle) -> Int32 {
 /// The committed half-open row interval, straight off the accepted spec.
 pub fn VirtualListHandle::window(self : VirtualListHandle) -> (Int32, Int32) {
   match self.committed {
-    Some(spec) =>
-      (spec.first_row, spec.first_row + self.committed_rows.length())
+    Some(spec) => (spec.first_row, spec.first_row + self.committed_count)
     None => (0, 0)
   }
 }
@@ -366,14 +361,14 @@ fn VirtualListHandle::apply_bucket(
   // subset of it.
   if self.committed is Some(prev) &&
     prev == spec &&
-    self.committed_rows.length() == end - first {
+    self.committed_count == end - first {
     return false
   }
   let graph = self.owner.graph()
   // Rows built for this attempt, held aside until the engine accepts them. A
   // refused commit must not leave a half-mounted window behind.
   let created : Array[(Int32, Scope, @engine.StableId)] = []
-  let row_ids : Array[@engine.StableId] = []
+  let row_ids : Array[@engine.StableId] = Array(capacity=end - first)
   for row = first; row < end; row = row + 1 {
     match self.rows.get(row) {
       Some((_, id)) => row_ids.push(id)
@@ -426,10 +421,7 @@ fn VirtualListHandle::apply_bucket(
         sc.dispose()
       }
       self.committed = Some(spec)
-      self.committed_rows.clear()
-      for id in row_ids {
-        self.committed_rows.push(id)
-      }
+      self.committed_count = row_ids.length()
       self.commits = self.commits + 1
       true
     }

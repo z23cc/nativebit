@@ -48,14 +48,14 @@ fn vl_bad_double(v : Double) -> Bool {
 }
 
 ///|
-/// Half-open data-row interval `[first, end)` covered by `rendered_bucket`, clamped into
-/// `[0, total_rows]`.
+/// Does the mounted slice intersect the bucket interval `[first, end)` clamped into
+/// `[0, total_rows]`?
 ///
 /// A bucket is normally several rows tall, so the mounted window is a legal subrange of it
 /// rather than a range starting exactly where the bucket does. Overscan windows start mid
 /// bucket by design, which is why the window check intersects this interval instead of
 /// asking whether the bucket's first row is the window's first row.
-fn vl_bucket_row_span(spec : VirtualListWindowSpec) -> (Int32, Int32) {
+fn vl_bucket_overlaps(spec : VirtualListWindowSpec, mounted : Int32) -> Bool {
   let total = if spec.total_rows > 0 { spec.total_rows } else { 0 }
   let total_d = total.to_double()
   let rows_per_bucket = spec.bucket_h_pt / spec.row_h_pt
@@ -81,7 +81,7 @@ fn vl_bucket_row_span(spec : VirtualListWindowSpec) -> (Int32, Int32) {
   if end < first + 1 {
     end = first + 1
   }
-  (first, end)
+  first < spec.first_row + mounted && end > spec.first_row
 }
 
 ///|
@@ -117,19 +117,16 @@ fn vl_check_spec(
     mounted > 0 &&
     !vl_bad_double(spec.row_h_pt) &&
     !vl_bad_double(spec.bucket_h_pt) &&
-    spec.first_row >= 0 {
-    let (bfirst, bend) = vl_bucket_row_span(spec)
-    // Only a genuinely disjoint pair of intervals is a contract violation.
-    if bfirst >= spec.first_row + mounted || bend <= spec.first_row {
-      out.push(BucketWindowMismatch(spec.rendered_bucket, spec.first_row))
-    }
+    spec.first_row >= 0 &&
+    !vl_bucket_overlaps(spec, mounted) {
+    out.push(BucketWindowMismatch(spec.rendered_bucket, spec.first_row))
   }
 }
 
 ///|
 /// D2: atomically install `spec` and `row_ids` as `list_id`'s window.
 ///
-/// Every check runs BEFORE the first write, so a rejected window leaves the scene byte-for-byte
+/// All checks precede changes to the tree or window metadata. Rejection leaves the scene
 /// unchanged. On success the container's `vl_*` columns, its `ctrl_virtual_list` flag and its
 /// direct children are committed together, and rows dropped from the previous window are freed
 /// exactly as `reconcile` would free them.
@@ -149,22 +146,10 @@ pub fn Scene::set_virtual_list_window(
   if !defects.is_empty() {
     return Err(defects[0])
   }
-  // Rows must be a duplicate-free set of live nodes this list can legally own as DIRECT
-  // children; a wrapper or a foreign parent is rejected rather than silently flattened.
-  for i = 0; i < row_ids.length(); i = i + 1 {
-    let r = row_ids[i]
-    guard self.is_valid(r) && r.idx != list_slot else {
-      return Err(InvalidListNode)
-    }
-    guard !self.slot_has_ancestor(list_slot, r.idx) else {
-      return Err(InvalidListNode)
-    }
-    let rp = self.parents[r.idx]
-    guard rp < 0 || rp == list_slot else { return Err(InvalidListNode) }
-    guard self.root != r else { return Err(InvalidListNode) }
-    for j = 0; j < i; j = j + 1 {
-      guard row_ids[j].idx != r.idx else { return Err(InvalidListNode) }
-    }
+  // The child transaction validates ownership and uniqueness before changing
+  // links. The remaining metadata writes cannot fail.
+  guard self.replace_children(list_id, row_ids) else {
+    return Err(InvalidListNode)
   }
   let total = if spec.total_rows > 0 { spec.total_rows } else { 0 }
   self.apply_slot_vl(
@@ -177,8 +162,6 @@ pub fn Scene::set_virtual_list_window(
   )
   self.control_flags[list_slot] = self.control_flags[list_slot] |
     ctrl_virtual_list
-  // `replace_children` cannot fail here: the same guards already passed above.
-  let _ = self.replace_children(list_id, row_ids)
   self.mark_slot_hit_dirty(list_slot)
   Ok(())
 }

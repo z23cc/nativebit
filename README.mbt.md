@@ -17,7 +17,7 @@ The [same workbench](apps/workbench_app/app.mbt) runs on macOS, Windows x64 and 
 | Build a desktop or Web app | [Run Counter](#quick-start) and see how the [Signal bindings](#quick-example) fit together |
 | Build a code editor | [Run Studio](#nativebit-studio) or embed the [editor](docs/editor.md) and [project scanner](docs/files.md#project-scans) in your own app |
 | Customize controls | [Signal widgets](packages/nativebit/widgets/) share keyboard behavior and accessibility across themes |
-| Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) uses [actions and subscriptions](docs/actions.md), [concurrent tasks](docs/phase7.md#79-并发任务组) and [JSON diagnostics](docs/phase7.md#73-代码排版与-json) on macOS and Web |
+| Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) demonstrates [concurrent requests](docs/phase7.md#79-并发任务组) on macOS and Web with its pinned 0.1.0 SDK |
 | Coordinate macOS and Windows peers | Run two counters on [macOS](docs/phase7.md#716-macos-多窗口) or [Windows](docs/phase7.md#717-windows-多窗口) with independent state and [send a message to the other window](apps/peers_app/app.mbt) |
 | Check an interaction | [Capture screenshots and replay UI tests](docs/ui-testing.md) in Chromium and WebKit, or capture a native macOS first frame |
 | Bind a form to a Webbit operation | Try the [Issues client](https://github.com/z23cc/op_binding/tree/main/examples/web_preview) with a local HTTP server |
@@ -197,7 +197,7 @@ python3 scripts/nativebit.py package "../Explorer" --target web --out-dir "../Ex
 
 **Before 0.2.0** · The [developer preview checklist](docs/phase5-spec.md#55-开发者预览准备) still requires an [interactive Windows desktop](docs/windows-acceptance.md), [Safari on real devices](docs/web-acceptance.md), Chinese IME candidate windows and screen reader testing. Automated copy tests use clipboard substitutes.
 
-[RequestLab](https://github.com/z23cc/RequestLab) is a standalone HTTP client for macOS and Web that pins the SDK in its own repository. [Studio](#nativebit-studio) uses macOS file and PTY adapters. Its [editor and text search](docs/editor.md#literal-search) are portable. Windows currently falls back to ordinary text for colored code spans.
+[RequestLab](https://github.com/z23cc/RequestLab) is a standalone HTTP client. Its [pinned sources](https://github.com/z23cc/RequestLab/tree/82ee536c3e58e7e674aeae091d189686df7e2f98) use the Elm UI packages from 0.1.0. Follow the [rebuild instructions](examples/README.md) to run it or migrate its UI and platform entries to Signal before upgrading. [Studio](#nativebit-studio) uses macOS file and PTY adapters. Its [editor and text search](docs/editor.md#literal-search) are portable. Windows currently falls back to ordinary text for colored code spans.
 
 [Phase 5.3](docs/phase5-spec.md#53-资源与性能验收) records resource use and performance. [Phase 5.4](docs/phase5-spec.md#54-移动端准入决定) adds mobile probes. Both mobile platforms still need physical device results. See [main CI](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain), [iOS and Web probes](https://github.com/z23cc/nativebit/actions/workflows/phase4_probes.yml) and [Android builds](https://github.com/z23cc/nativebit/actions/workflows/android_spike.yml) for results by commit.
 
@@ -451,7 +451,7 @@ python3 -B scripts/test_package_sdk.py -v
 python3 -B scripts/test_sdk_cli.py -v
 ```
 
-**Upgrade from 0.1.0** · Keep a copy of the project, its lock file and its old SDK. In a separate project copy, change the dependency in `moon.mod` to `"z23cc/nativebit@0.2.0-rc.1"`. Leave the application's own version alone. Compare custom platform entries with a fresh project of the same template. Run `doctor`, `check` and the target builds with the new SDK before using `pin`. A snapshot mismatch warning is expected until you pin. To roll back, restore the old project and SDK together. See the [candidate checklist](docs/preview.md).
+**Upgrade from 0.1.0** · Keep a copy of the project, its lock file and its old SDK. In a separate project copy, change the dependency in `moon.mod` to `"z23cc/nativebit@0.2.0-rc.1"`. Leave the application's own version alone. Compare custom platform entries with a fresh project of the same template. Run `doctor`, `check` and the target builds with the new SDK before using `pin`. A snapshot mismatch warning is expected until you pin. If `doctor` lists missing imports such as `z23cc/nativebit/element`, migrate those entries to Signal first. The project lock covers all platform entries, so `pin` checks their direct SDK imports even when you tested only one target. To roll back, restore the old project and SDK together. See the [candidate checklist](docs/preview.md).
 
 **Pin a tested SDK** · From the installed SDK root, run [Quick Start](#quick-start) or use an existing format 1 project. `new` verifies the snapshot before copying templates. Test the intended targets before recording the SDK. The example assumes the verified Counter project is a sibling of the SDK.
 

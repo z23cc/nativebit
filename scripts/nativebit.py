@@ -100,9 +100,11 @@ TEMPLATES = {
 PLACEHOLDER = re.compile(r"@@NB_([A-Z_]+)@@")
 
 
-def field(manifest: str, name: str) -> str:
+def field(manifest: str, name: str, *, default: str | None = None) -> str:
     match = re.search(rf'^\s*{name}\s*=\s*"([^"]+)"', manifest, re.MULTILINE)
     if not match:
+        if default is not None:
+            return default
         raise ValueError(f"missing {name} in moon.mod")
     return match[1]
 
@@ -246,6 +248,28 @@ def artifact(output: str, package: str, backend: str, work: Path) -> Path:
     return path
 
 
+def build_diagnostic(line: str, project: Path) -> str:
+    try:
+        item = json.loads(line)
+    except json.JSONDecodeError:
+        return line
+    if not isinstance(item, dict) or item.get("$message_type") != "diagnostic" or not item.get("message"):
+        return line
+    location = "moon"
+    if item.get("path"):
+        path = Path(item["path"])
+        location = str(path.relative_to(project) if path.is_relative_to(project) else path)
+        if item.get("loc"):
+            location += ":" + item["loc"]
+    level = item.get("level", "diagnostic")
+    if "error_code" in item:
+        level += f" [{item['error_code']}]"
+    message = f"{location}: {level} {item['message']}"
+    if item.get("context"):
+        message += "\n" + item["context"].rstrip("\n")
+    return message
+
+
 def build_app(
     work: Path, project: Path, module: str, target: str, *, release: bool = False
 ) -> Path:
@@ -297,8 +321,9 @@ def build_app(
         encoding="utf-8",
     )
     if build.returncode:
-        print(build.stdout, file=sys.stderr, end="")
-        build.check_returncode()
+        for line in build.stdout.splitlines():
+            print(build_diagnostic(line, project), file=sys.stderr)
+        raise ValueError(f"moon build failed for {target} (exit {build.returncode})")
     return artifact(build.stdout, f"{module}/{target}", backend, work)
 
 
@@ -398,6 +423,28 @@ def inspect_sdk(sdk: Path) -> tuple[str, dict | None]:
     return metadata, sdk_snapshot.identify(sdk, name, version)
 
 
+def check_entry_imports(project: Path, source: Path, entries: tuple[str, ...]) -> None:
+    from moon_manifest import extract_imports
+
+    missing = []
+    module = Path("z23cc/nativebit")
+    for entry in entries:
+        manifest = project / entry / "moon.pkg"
+        if not manifest.is_file():
+            continue
+        for name in sorted(extract_imports(manifest)):
+            package = Path(name)
+            if not package.is_relative_to(module):
+                continue
+            if not (source / package.relative_to(module) / "moon.pkg").is_file():
+                missing.append(f"{entry}/moon.pkg: {name}")
+    if missing:
+        raise ValueError(
+            "SDK packages unavailable in the selected snapshot:\n  " + "\n  ".join(missing)
+            + "\nRestore the project's SDK or migrate the imports and verify the build before pinning."
+        )
+
+
 def preflight(
     project: Path, command: str, target: str = "", *, sdk: Path = SDK, locked: bool = False
 ) -> str:
@@ -412,7 +459,18 @@ def preflight(
     metadata, record = inspect_sdk(sdk)
     module = consumer_module((project / "moon.mod").read_text(encoding="utf-8"), metadata)
     require_entry(project, "app")
-    if command == "doctor":
+    # Snapshots before the workspace split used the module root as their source.
+    source = sdk / field(metadata, "source", default=".")
+    if command == "pin":
+        # A single lock covers all shipped entries. Check them before writing it.
+        check_entry_imports(project, source, ("app", "desktop", "macos", "windows", "web"))
+    elif command == "doctor":
+        entries = ("app",)
+        if target in ("macos", "windows"):
+            entries += ("desktop",)
+        if target:
+            entries += (target,)
+        check_entry_imports(project, source, entries)
         identity = f"SHA-256 {record['sha256']}" if record else "source checkout (no manifest)"
         print(f"SDK z23cc/nativebit@{field(metadata, 'version')} {identity} at {sdk}")
         print(f"Project {module} at {project}")
@@ -424,13 +482,14 @@ def preflight(
     if target:
         require_entry(project, target)
         packages = {
-            "web": ("web_core", "web_signal"),
+            "web": ("web",) if (source / "platform/web/moon.pkg").is_file() else ("web_core", "web_signal"),
             "windows": ("windows/core", "windows/signal"),
             "macos": ("macos",),
         }
         for package in packages[target]:
-            if not (sdk / "packages/nativebit/platform" / package / "moon.pkg").is_file():
-                raise ValueError(f"missing SDK packages/nativebit/platform/{package}/moon.pkg in {sdk}. Restore the SDK.")
+            manifest = source / "platform" / package / "moon.pkg"
+            if not manifest.is_file():
+                raise ValueError(f"missing SDK {manifest.relative_to(sdk)} in {sdk}. Restore the SDK.")
         if target == "web":
             web_assets(project, sdk)
         elif target != desktop_target():

@@ -1,5 +1,7 @@
 """Read import blocks for the NativeBit package and runtime checks."""
 
+from __future__ import annotations
+
 from pathlib import Path
 import re
 

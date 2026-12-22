@@ -20,6 +20,7 @@ REQUIRED = {
     "LICENSE",
     "moon.mod",
     "scripts/nativebit.py",
+    "scripts/moon_manifest.py",
     "scripts/repo_layout.py",
     "packages/nativebit/moon.pkg",
     "scripts/sdk_snapshot.py",

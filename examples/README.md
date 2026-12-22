@@ -2,7 +2,7 @@
 
 ## Standalone app
 
-[RequestLab](https://github.com/z23cc/RequestLab) is a MoonBit HTTP client for macOS and Web. It lives in its own repository and uses the public NativeBit SDK. Follow its [build instructions](https://github.com/z23cc/RequestLab#从-github-开始) to recreate the SDK pinned by the app.
+[RequestLab](https://github.com/z23cc/RequestLab) is a MoonBit HTTP client for macOS and Web. The [tested revision](https://github.com/z23cc/RequestLab/tree/82ee536c3e58e7e674aeae091d189686df7e2f98) uses the Elm packages in [NativeBit 0.1.0](https://github.com/z23cc/nativebit/tree/36ae92dfee2d508672c7bd34cc27b27f60666527). Keep that SDK and its lock together. The current Signal SDK requires changes to the view and platform entries. Follow its [build instructions](https://github.com/z23cc/RequestLab#从-github-开始) to recreate the SDK pinned by the app.
 
 To see how cancellation works, send a slow request, open a second tab and send a faster request. Cancel the first one. The second tab keeps its response. Compare the [workspace logic](https://github.com/z23cc/RequestLab/blob/main/app/workspace.mbt) with the [replay scenario](https://github.com/z23cc/RequestLab/blob/main/tests/concurrent.json).
 

@@ -125,8 +125,8 @@ python3 -B scripts/nativebit.py check "../MyApp" --locked
 python3 -B scripts/nativebit.py package "../MyApp" --target web --out-dir "../Release" --locked
 ```
 
-- `doctor` 只读检查 `nativebit.json`、`moon.mod`、共享入口、SDK 及工具路径。不指定目标时检查共享测试所需的 MoonBit、Node.js 和 C 编译器。指定 `--target web|macos|windows` 时检查对应入口和该目标的构建工具。先检查应用入口，再检查当前宿主。共享检查通过的 RequestLab 仍缺少 `windows/moon.pkg`。工具在 PATH 中并不能保证工具版本、平台库和应用代码兼容。
-- `pin` 是唯一写入或更新 `nativebit.lock` 的命令。它校验 SDK 并记录快照，不执行应用测试。`new` 保留 `nativebit.json` 格式 1，已有项目无须改依赖或添加记录即可继续开发。
+- `doctor` 只读检查 `nativebit.json`、`moon.mod`、共享入口、SDK 及工具路径。不指定目标时检查共享测试所需的 MoonBit、Node.js 和 C 编译器。指定 `--target web|macos|windows` 时检查对应入口和该目标的构建工具。工具会列出 `app/moon.pkg` 和所选入口中找不到的 NativeBit 直接导入。桌面目标还会检查已有的 `desktop/moon.pkg`。工具在 PATH 中并不能保证工具版本、平台库和应用代码兼容。
+- `pin` 是唯一写入或更新 `nativebit.lock` 的命令。写锁前会检查 `app`、`desktop`、`macos`、`windows` 和 `web` 中已有的 `moon.pkg`。若直接导入的 NativeBit 包缺失，命令列出入口和包名并保留原锁。它不解析传递依赖、不检查 API 签名，也不执行应用测试。仍需先运行 `check` 和各目标构建。
 - `doctor`、`check`、`probe`、`run`、[`dev`](dev-restart.md) 和 [`package`](package-app.md) 支持 `--locked`。严格模式在创建构建目录或运行编译器前拒绝缺失或不匹配的记录。保存重启会在每次重新构建前检查。普通模式允许试用另一份完整快照，提示摘要差异，保留原记录。打包始终要求新的输出目录。
 - 验证提取目录时按该包自己的 `nativebit-sdk.json` 逐文件检查。文件被修改、缺失或增加源码时，重新解压原 ZIP 到空目录。快照标识是完整清单的规范 JSON（按键排序、紧凑分隔、保留 Unicode、UTF-8 编码）的 SHA-256，与路径、压缩方式和时间无关。它只能核对内容，不能认证发布者。没有清单的仓库源码可以日常开发，不能固定或用于严格复建。
 
@@ -143,7 +143,7 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 
 ### 比较旧版与升级
 
-从新版工具目录运行 `python3 -B scripts/nativebit.py doctor ../MyApp --sdk ../OldSDK --locked`，可以只读比较指定目录，期间不会执行旧脚本。`--sdk` 只适用于 `doctor` 和 `pin`。构建命令使用脚本所在的 SDK。旧版脚本仍按原逻辑构建，无法执行 `--locked`。复建旧应用时先用新版 `doctor` 比较内容，再使用旧包自带的工具。
+从新版工具目录运行 `python3 -B scripts/nativebit.py doctor ../MyApp --sdk ../OldSDK --locked`，可以只读比较指定目录，期间不会执行旧脚本。`--sdk` 只适用于 `doctor` 和 `pin`。构建命令使用脚本所在的 SDK。复建旧应用时先用新版 `doctor` 比较内容，再使用旧包自带的工具。若旧工具支持 `--locked`，复建时也要传入该参数。
 
 若出现快照差异，先按提示核对记录的摘要、实际摘要和 SDK 路径。复现旧版须换回随项目交付的 SDK。升级时使用新版 SDK 运行普通检查和目标验证，确认后再执行 `pin`。损坏的锁文件须从项目版本库还原。`pin` 会拒绝无法识别的记录。以下情况应分别处理。
 
@@ -152,6 +152,7 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 | `source checkout` | 在解压包根目录运行需要快照的命令。源码仓库中的日常构建省略 `--locked` |
 | `no nativebit.lock` | 先查项目是否漏交锁文件。新项目完成首次验证后才执行 `pin` |
 | `modified`、`missing` 或 `unexpected SDK file` | 重新解压可信 ZIP 到空目录。仅更新锁文件不能修复损坏的 SDK |
+| `SDK packages unavailable` | 对照报错中的入口和包名检查依赖。比如 [RequestLab 的锁定版本](../examples/README.md) 使用 `base`、`element` 和旧 Web 宿主，仅改版本号无法升级。可恢复原 SDK 或按 [Signal 迁移说明](README.md#升级到-signal)修改界面和入口 |
 | `missing windows/moon.pkg` | 检查应用支持的目标。RequestLab 只支持 macOS 和 Web |
 | `output path already exists` | 选择父目录已存在的新路径，已有产物保持原样 |
 

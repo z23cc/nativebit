@@ -135,6 +135,63 @@ class SdkCliTests(unittest.TestCase):
         (self.project / "moon.mod").unlink()
         self.invoke("doctor", error="moon.mod")
 
+    def test_unavailable_sdk_imports_prevent_repinning_a_legacy_app(self):
+        self.invoke("pin")
+        update_sdk_file(self.sdk, "notes.txt", b"new snapshot")
+        with (self.project / "app/moon.pkg").open("a", encoding="utf-8") as manifest:
+            manifest.write('\nimport { "z23cc/nativebit/base", "z23cc/nativebit/element" @elm }\n')
+        before = snapshot(self.project)
+        for command in ("doctor", "pin"):
+            result = self.invoke(command, error="app/moon.pkg: z23cc/nativebit/base")
+            self.assertIn("app/moon.pkg: z23cc/nativebit/element", result)
+            self.assertEqual(snapshot(self.project), before)
+
+    def test_doctor_checks_selected_entry_but_pin_covers_all_entries(self):
+        with (self.project / "app/moon.pkg").open("a", encoding="utf-8") as manifest:
+            manifest.write('\n// import { "z23cc/nativebit/base" }\n')
+        with (self.project / "web/moon.pkg").open("a", encoding="utf-8") as manifest:
+            manifest.write('\nimport { "z23cc/nativebit/platform/web" @old }\n')
+        self.invoke("doctor", moon=True)
+        error = "web/moon.pkg: z23cc/nativebit/platform/web"
+        self.invoke("doctor", "--target", "web", error=error)
+        self.invoke("pin", "--sdk", self.sdk.name, sdk=ROOT, error=error)
+        self.assertFalse(self.lock.exists())
+
+    def test_doctor_resolves_imports_in_a_pre_workspace_sdk(self):
+        legacy = self.cwd / "legacy"
+        legacy.mkdir()
+        metadata = (self.sdk / "moon.mod").read_text(encoding="utf-8")
+        (legacy / "moon.mod").write_text(
+            metadata.replace('source = "packages/nativebit"', ''), encoding="utf-8"
+        )
+        for package in ("", "element", "platform/web"):
+            entry = legacy / package
+            entry.mkdir(parents=True, exist_ok=True)
+            (entry / "moon.pkg").touch()
+        shutil.copytree(self.sdk / "platform/web/js", legacy / "platform/web/js")
+        (self.project / "app/moon.pkg").write_text(
+            'import { "z23cc/nativebit", "z23cc/nativebit/element" }', encoding="utf-8"
+        )
+        (self.project / "web/moon.pkg").write_text(
+            'import { "z23cc/nativebit/platform/web" }', encoding="utf-8"
+        )
+        self.invoke("doctor", "--target", "web", "--sdk", legacy.name, moon=True)
+
+    def test_web_build_error_names_the_source_and_preserves_the_lock(self):
+        self.invoke("pin")
+        before = self.lock.read_bytes()
+        with (self.project / "app/counter.mbt").open("a", encoding="utf-8") as source:
+            source.write("\nfn invalid_edit(\n")
+        output = self.invoke(
+            "package", "--target", "web", "--out-dir", "Site", "--locked",
+            moon=True, error="moon build failed for web",
+        )
+        self.assertRegex(output, r"app/counter\.mbt:\d+:\d+")
+        self.assertIn("fn invalid_edit(", output)
+        self.assertNotIn('"$message_type"', output)
+        self.assertFalse((self.cwd / "Site").exists())
+        self.assertEqual(self.lock.read_bytes(), before)
+
     def test_rejects_project_and_output_inside_extraction(self):
         before = snapshot(self.sdk)
         result = python(self.sdk / CLI, "new", self.sdk / "Q", cwd=self.cwd, moon=False)

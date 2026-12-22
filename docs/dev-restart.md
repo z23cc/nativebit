@@ -57,6 +57,15 @@ Recent list. [Explorer preferences](phase6.md#66-桌面文件选择与偏好) al
 on disk can be read on the next launch. Stop the watcher before
 [packaging the application](package-app.md).
 
+## Recover from a build error
+
+For a MoonBit compiler diagnostic, look for a line such as
+`app/counter.mbt:141:17-141:17: error [3002]` followed by the compiler message
+and source excerpt. Fix the file and save it. Wait for a new loopback URL
+before reopening a Web build. If the watcher reports a missing lock instead,
+restore the verified `nativebit.lock` and save again. Rebuilding starts a
+fresh app instance.
+
 ## What triggers a build
 
 Edits, additions, removals, and renames of regular project files count.

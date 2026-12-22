@@ -1133,7 +1133,7 @@ pub fn Scene::clear_text_overlay(Self, StableId) -> Unit
 pub fn Scene::collect_ax_scene_nodes(Self) -> Array[AxSceneNode]
 pub fn Scene::collect_var_vl_ids(Self) -> Array[StableId]
 pub fn Scene::collect_virtual_list_ids(Self) -> Array[StableId]
-pub fn Scene::completed_exit_layers(Self) -> Array[(StableId, Int32, Int32)]
+pub fn Scene::completed_exit_layers(Self, exit_target? : (StableId) -> StableId?) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::control_flags_of(Self, StableId) -> UInt32
 pub fn Scene::create_box(Self, UInt64, LayoutStyle, paint? : PaintStyle) -> StableId
 pub fn Scene::create_text(Self, UInt64, LayoutStyle, String, TextStyle, paint? : PaintStyle) -> StableId

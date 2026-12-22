@@ -84,6 +84,7 @@ priv struct LayerInst {
   wrapper : NodeHandle
   opened : Int32
   mut exiting : Bool
+  mut target : @engine.StableId?
 }
 
 ///|
@@ -98,6 +99,7 @@ priv struct LayerRow {
   build : (Scope, NodeHandle) -> Unit
   on_dismiss : ((DismissReason) -> Unit)?
   on_exit_done : (() -> Unit)?
+  exit_target : (() -> @engine.StableId)?
   /// The anchor key of a tooltip row, `0` for any other layer.
   tip_anchor : UInt64
   mut want : Bool
@@ -123,6 +125,7 @@ priv struct LayerCtl {
   mut handoff_open : Bool
   mut committed : Array[@engine.StableId]
   mut opened_seq : Int32
+  mut has_exits : Bool
   /// Layer roots whose exit the last `Accepted` completed, consumed at the next external
   /// input or frame start.
   exit_done : Array[@engine.StableId]
@@ -298,6 +301,7 @@ fn SceneDriver::install_layer_stack(
     handoff_open: false,
     committed: [],
     opened_seq: 0,
+    has_exits: false,
     exit_done: [],
     deferred_lost: [],
     swallow: false,
@@ -317,7 +321,8 @@ fn SceneDriver::install_layer_stack(
 /// Declares a layer owned by `owner`: open while `when()` holds, built by `build` into a
 /// content node each time it opens. Returns `false` (and declares nothing) without a
 /// layered root, for a scope this driver does not own, while a frame is in flight, for
-/// key `0`, or for a key another live declaration uses.
+/// key `0`, or for a key another live declaration uses. For an exit phase, supply
+/// `exit_target` to wait only for that node's springs. It is read once after each build.
 pub fn SceneDriver::show_layer(
   self : SceneDriver,
   owner : Scope,
@@ -327,9 +332,20 @@ pub fn SceneDriver::show_layer(
   offset? : () -> (Float, Float),
   on_dismiss? : (DismissReason) -> Unit,
   on_exit_done? : () -> Unit,
+  exit_target? : () -> @engine.StableId,
 ) -> Bool {
   guard self.live_layer_ctl() is Some(ctl) else { return false }
-  ctl.add_row(owner, when, spec, build, offset, on_dismiss, on_exit_done, 0UL)
+  ctl.add_row(
+    owner,
+    when,
+    spec,
+    build,
+    offset,
+    on_dismiss,
+    on_exit_done,
+    0UL,
+    exit_target?,
+  )
 }
 
 ///|
@@ -355,6 +371,7 @@ fn LayerCtl::add_row(
   on_dismiss : ((DismissReason) -> Unit)?,
   on_exit_done : (() -> Unit)?,
   tip_anchor : UInt64,
+  exit_target? : () -> @engine.StableId,
 ) -> Bool {
   let d = self.driver
   guard !d.graph.is_write_gate_closed() && d.owns_scope(owner) else {
@@ -365,6 +382,13 @@ fn LayerCtl::add_row(
     !self.rows.iter().any(r => r.spec.key == spec.key) else {
     return false
   }
+  if self.has_exits {
+    for parent in self.rows {
+      if parent.inst is Some(i) && i.exiting && owner.within_layer(i.scope) {
+        return false
+      }
+    }
+  }
   let decl = owner.child()
   let row : LayerRow = {
     owner,
@@ -373,6 +397,7 @@ fn LayerCtl::add_row(
     build,
     on_dismiss,
     on_exit_done,
+    exit_target,
     tip_anchor,
     want: false,
     offset: (0.0, 0.0),
@@ -467,13 +492,18 @@ impl LayerHooks for LayerCtl with fn detach(self) {
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn holds(self, scope) {
-  for cursor = Some(scope); cursor is Some(s); cursor = s.parent {
-    if physical_equal(s, self.scope) {
+fn Scope::within_layer(self : Scope, root : Scope) -> Bool {
+  for cursor = Some(self); cursor is Some(s); cursor = s.parent {
+    if physical_equal(s, root) {
       return true
     }
   }
   false
+}
+
+///|
+impl LayerHooks for LayerCtl with fn holds(self, scope) {
+  scope.within_layer(self.scope)
 }
 
 ///|
@@ -526,8 +556,20 @@ fn LayerCtl::open(self : LayerCtl, r : LayerRow) -> Unit {
     |> ignore
   }
   self.opened_seq = self.opened_seq + 1
-  r.inst = Some({ scope, wrapper, opened: self.opened_seq, exiting: false, })
-  d.graph.untrack(() => (r.build)(scope, content))
+  let inst : LayerInst = {
+    scope,
+    wrapper,
+    opened: self.opened_seq,
+    exiting: false,
+    target: None,
+  }
+  r.inst = Some(inst)
+  d.graph.untrack(() => {
+    (r.build)(scope, content)
+    if r.exit_target is Some(target) && !scope.is_disposed() {
+      inst.target = Some(target())
+    }
+  })
 }
 
 ///|
@@ -560,6 +602,14 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
         } else if !r.want && !i.exiting {
           if r.spec.exit_phase {
             i.exiting = true
+            self.has_exits = true
+            // Nested declarations own sibling layers. Retain only the closing
+            // panel's physical content, never its interactive descendants.
+            for child in self.rows.copy() {
+              if child.live && child.owner.within_layer(i.scope) {
+                child.decl.dispose()
+              }
+            }
           } else {
             self.release(r)
           }
@@ -585,6 +635,7 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
     },
   ]
   let scopes : Array[UInt32] = [0U]
+  self.has_exits = false
   for entry in order {
     let (r, topmost) = entry
     guard r.inst is Some(i) else { continue }
@@ -603,6 +654,7 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
       flags = flags | @engine.layer_flag_passive
     }
     if i.exiting {
+      self.has_exits = true
       flags = flags | @engine.layer_flag_exiting
     }
     let mut sf = 0U
@@ -850,7 +902,15 @@ impl LayerHooks for LayerCtl with fn accepted(self, vw, vh) {
 
 ///|
 impl LayerHooks for LayerCtl with fn collect_exits(self) {
-  for item in self.driver.scene.completed_exit_layers() {
+  guard self.has_exits else { return }
+  let exits = self.driver.scene.completed_exit_layers(exit_target=id => {
+    if self.find(id) is Some(r) && r.inst is Some(inst) {
+      inst.target
+    } else {
+      None
+    }
+  })
+  for item in exits {
     let id = item.0
     if self.find(id) is Some(_) && !self.exit_done.contains(id) {
       self.exit_done.push(id)

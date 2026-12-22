@@ -55,6 +55,7 @@ pub fn Ui::popover(
     gap_pt~,
     margin_pt~,
   )
+  let mut exit_id = @engine.StableId::invalid()
   self.driver.show_layer(
     sc,
     when,
@@ -65,6 +66,7 @@ pub fn Ui::popover(
       mount.write_layout({ ..@engine.LayoutStyle::default(), direction: Row, })
       |> ignore
       let panel = self.add_box(s, mount, part_key(key, 0x504F505F50414E4CUL))
+      exit_id = panel.id()
       panel.bind_layout(() => {
         let m = self.metrics.get()
         let pad = m.space(Md)
@@ -97,7 +99,7 @@ pub fn Ui::popover(
         Some({
           ..@engine.PaintStyle::default(),
           bg: p.bg_elevated,
-          opacity: if fade_out is Some(_) && !when() {
+          opacity: if spec.exit_phase && !when() {
             0.0
           } else {
             1.0
@@ -122,5 +124,6 @@ pub fn Ui::popover(
     },
     on_dismiss~,
     on_exit_done?,
+    exit_target=() => exit_id,
   )
 }

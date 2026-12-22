@@ -267,7 +267,10 @@ pub fn WorkbenchExt::set_springs(
   }
   let key = (id.idx, id.gen)
   let known = self.springs.get(key)
-  if specs.is_empty() && (known is None || known is Some([])) {
+  if specs.is_empty() && known is Some([]) {
+    return false
+  }
+  if specs.is_empty() && known is None {
     // Nothing declared here; the scene may hold springs written to it directly.
     return scene.set_node_springs(id, [])
   }

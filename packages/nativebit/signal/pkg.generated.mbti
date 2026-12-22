@@ -415,7 +415,7 @@ pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::set_viewport(Self, Float, Float) -> Unit
-pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit) -> Bool
+pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit, exit_target? : () -> @engine.StableId) -> Bool
 pub fn SceneDriver::staged_ext_packet(Self) -> StagedExtPacket?
 pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?

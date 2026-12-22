@@ -406,8 +406,11 @@ fn Scene::is_slot_or_ancestor_animating_xform(
 /// `Running` or `TerminalAwaitingAccept` spring channels and has not yet dispatched `on_exit_done`.
 /// `element::Runtime` iterates these in stable order, skipping any whose `on_exit_done` is `None`,
 /// and marks + dispatches at most ONE `Some(msg)` per `Accepted` frame.
+/// An optional exit target narrows the wait to one node, so an unrelated
+/// repeating animation inside the layer cannot keep it alive.
 pub fn Scene::completed_exit_layers(
   self : Scene,
+  exit_target? : (StableId) -> StableId?,
 ) -> Array[(StableId, Int32, Int32)] {
   let out : Array[(StableId, Int32, Int32)] = []
   let scold = match self.cold {
@@ -426,12 +429,20 @@ pub fn Scene::completed_exit_layers(
     if already_dispatched {
       continue
     }
+    let target = match exit_target {
+      Some(lookup) => lookup(al.id)
+      None => None
+    }
     let mut has_active_in_subtree = false
     match scold.springs {
       Some(st) =>
         for ch in st.channels {
-          if self.is_valid(ch.id) &&
-            self.is_slot_in_subtree(ch.id.idx, al.id.idx) {
+          guard self.is_valid(ch.id) else { continue }
+          let relevant = match target {
+            Some(id) => ch.id == id
+            None => self.is_slot_in_subtree(ch.id.idx, al.id.idx)
+          }
+          if relevant {
             has_active_in_subtree = true
             break
           }

@@ -93,6 +93,11 @@ pub fn Ui::popover(
       if !label.is_empty() {
         self.driver.set_ax_label(panel, label) |> ignore
       }
+      // A parent dialog traps focus in its own subtree. The anchored
+      // panel is mounted in a sibling layer and must take over that trap.
+      if autofocus && self.scene().active_focus_trap().is_present() {
+        panel.bind_focus_scope(() => @engine.scope_trap)
+      }
       build(s, panel)
     },
     on_dismiss~,

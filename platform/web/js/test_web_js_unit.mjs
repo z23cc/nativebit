@@ -936,7 +936,7 @@ async function withWebHostFixture(test, {
     createElement(tag) {
       if (tag === "canvas") return { getContext: () => ({}) };
       assert.equal(tag, "div");
-      return new AxTarget();
+      return Object.assign(new AxTarget(), { ownerDocument: this });
     },
     createTextNode(data) {
       return {
@@ -947,6 +947,7 @@ async function withWebHostFixture(test, {
     },
   };
   canvas.ownerDocument = document;
+  mirror.ownerDocument = document;
 
   const sessions = [], handles = [], setFontFamilyCalls = [];
   const { compile, instantiate } = WebAssembly;
@@ -1324,6 +1325,80 @@ async function testWebHostTabAndComboActions() {
     assert.equal(key(combo, "Escape"), false);
     assert.deepEqual(calls, [["dispose"]]);
   }, { initialAx: snapshot(1, nodes) });
+}
+
+async function testSearchableComboFocusAndKeys() {
+  const trigger = { role: 18, flags: 0x207, label: "Fruit" };
+  await withWebHostFixture(async ({ start, sessions, mirror, document }) => {
+    await start();
+    const [{ host, calls }] = sessions;
+    const opener = mirror.firstElementChild;
+    const press = (key, fields = {}) =>
+      dispatchAx(mirror, document.activeElement, "keydown", { key, ...fields }).defaultPrevented;
+    opener.focus();
+    assert(press("ArrowDown"));
+    assert.deepEqual(calls.splice(0), [["ax_action", 4, 1, 1, 0, ""]]);
+
+    publishAx(host, axSnapshot({ revision: 2, nodes: [
+      { ...trigger, flags: 0x305 },
+      { role: 10, flags: 1, label: "Fruit" },
+      { role: 3, flags: 11, parent: 1, label: "Search" },
+      { role: 19, flags: 1, parent: 1, rowIndex: 0 },
+      { role: 20, flags: 0x485, parent: 3, label: "Lime" },
+    ] }));
+    host.sync_ime_model(1, 1, 0, "", 0, 0);
+    const panel = mirror.children[1], field = panel.firstElementChild;
+    assert.equal(panel.getAttribute("role"), "dialog");
+    assert.equal(panel.getAttribute("aria-modal"), null);
+    assert.equal(field.getAttribute("role"), "textbox");
+    assert.equal(field.contentEditable, "plaintext-only");
+    assert.equal(document.activeElement, field);
+    assert.equal(press("a"), false);
+    assert.equal(press(" "), false);
+    assert.equal(press("Enter", { isComposing: true }), false);
+    assert.deepEqual(calls, []);
+    for (const char of "syd") {
+      field.textNode.data += char;
+      const value = field.textContent;
+      dispatchAx(mirror, field, "input", {});
+      assert.equal(field.textContent, value);
+      assert.deepEqual(calls.splice(0), [["ax_action", 3, 2, 3, 0, value]]);
+    }
+    assert.equal(field.textContent, "syd");
+    field.textNode.data = "li";
+    dispatchAx(mirror, field, "input", { isComposing: true });
+    assert.deepEqual(calls, []);
+    field.textNode.data = "梨";
+    dispatchAx(mirror, field, "compositionend", {});
+    dispatchAx(mirror, field, "input", {});
+    assert.deepEqual(calls.splice(0), [["ax_action", 3, 2, 3, 0, "梨"]]);
+    for (const key of ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter", "Tab", "Escape"]) {
+      assert(press(key), key);
+      assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", ""]], key);
+    }
+    publishAx(host, axSnapshot({ revision: 3, nodes: [trigger] }));
+    assert.equal(document.activeElement, opener);
+  }, { initialAx: axSnapshot({ nodes: [trigger] }) });
+}
+
+async function testPopoverEscapeFromOpener() {
+  const opener = { role: 2, flags: 7, label: "Open" };
+  await withWebHostFixture(async ({ start, sessions, mirror, document }) => {
+    await start();
+    const [{ host, calls }] = sessions;
+    const button = mirror.firstElementChild;
+    button.focus();
+    publishAx(host, axSnapshot({ revision: 2, nodes: [
+      opener, { role: 10, flags: 1 }, { role: 2, flags: 5, parent: 1, label: "Inside" },
+    ] }));
+    assert.equal(document.activeElement, button);
+    const escape = () => dispatchAx(mirror, document.activeElement, "keydown", { key: "Escape" });
+    assert(escape().defaultPrevented);
+    assert.deepEqual(calls.splice(0), [["key", keyCode("Escape"), 0, 0, 0, "", ""]]);
+    publishAx(host, axSnapshot({ revision: 3, nodes: [opener] }));
+    assert.equal(escape().defaultPrevented, false);
+    assert.deepEqual(calls, []);
+  }, { initialAx: axSnapshot({ nodes: [opener] }) });
 }
 
 async function testWebHostTooltipsAndDialogs() {
@@ -1854,6 +1929,8 @@ await testMirrorKeyboardActivation();
 await testWebHostCheckableRoles();
 await testWebHostTabAndComboRelations();
 await testWebHostTabAndComboActions();
+await testSearchableComboFocusAndKeys();
+await testPopoverEscapeFromOpener();
 await testWebHostTooltipsAndDialogs();
 await testWebHostSignalInput();
 await testAccessibilityV4LiveRegion();

@@ -430,6 +430,7 @@ pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::viewport(Self) -> (Float, Float)
+pub fn SceneDriver::watch_viewport(Self) -> (Float, Float)
 pub fn SceneDriver::window_id(Self) -> UInt32
 pub fn SceneDriver::window_serial(Self) -> UInt64
 pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32

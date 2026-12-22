@@ -81,6 +81,9 @@ function linkRelations(list) {
       append(owner.aria, "aria-controls", record.el.id);
       record.aria["aria-labelledby"] = owner.el.id;
     }
+    if (record.role === 19 && owner?.role === 18 && record.dialog && owner.dialog !== record.dialog) {
+      record.dialog.picker = true;
+    }
     const popup = list[record.parent];
     if (record.role === 20 && (record.flags & 0x400) && popup?.role === 19) {
       const combo = list[popup.relation];
@@ -91,7 +94,8 @@ function linkRelations(list) {
 
 export function createMirror(container, push) {
   let records = new Map(), rev = 0, version = 1, live = null, announced = null;
-  let syncingFocus = false;
+  let syncingFocus = false, hasPopover = false;
+  const composing = new WeakSet();
   const staged = new Map(), idPrefix = "nb-ax" + ++mirrorCount + "-";
   const readTree = () => treeFromRecords(rev, records);
   readers.set(container, readTree);
@@ -107,7 +111,17 @@ export function createMirror(container, push) {
     if (kind === 2 && record.role >= 15 && !(record.flags & 0x200)) return false;
     if (kind === 3 ? !(record.flags & 8) : kind !== 2 && !(record.flags & 4)) return false;
     const value = kind === 3 ? el.textContent : "";
-    if (kind === 3) {
+    // The browser owns the search caret. Restoring the previous frame's text
+    // here would erase characters typed between two accepted snapshots.
+    if (kind === 3 && record.dialog?.picker && record.role === 3) {
+      if (event.isComposing) {
+        composing.add(el);
+        return false;
+      }
+      composing.delete(el);
+      if (record.sent === value) return false;
+      record.sent = value;
+    } else if (kind === 3) {
       el.replaceChildren(record.text);
       record.text.data = record.value;
     }
@@ -118,9 +132,12 @@ export function createMirror(container, push) {
     const record = records.get(event.target.closest("[data-nb-id]")?.dataset.nbId);
     if (!record || event.isComposing || event.keyCode === 229) return;
     const code = event.key === " " ? "Space" : event.key;
-    if (record.inDialog && !event.ctrlKey && !event.altKey && !event.metaKey &&
-        (code === "Tab" || code === "Escape" ||
-          (record.flags & 4) && (code === "Enter" || code === "Space"))) {
+    const pickerKey = record.role === 3 && record.dialog?.picker && !event.shiftKey &&
+      ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"].includes(code);
+    if (!event.ctrlKey && !event.altKey && !event.metaKey &&
+        (pickerKey || (hasPopover && code === "Escape") ||
+          record.dialog && (code === "Tab" || code === "Escape" ||
+            (record.flags & 4) && (code === "Enter" || code === "Space")))) {
       push("nb_wb_push_key", keyCode(code), modifiers(event), event.repeat ? 2 : 0, 0, "", "");
       event.preventDefault();
       return;
@@ -128,7 +145,7 @@ export function createMirror(container, push) {
     if ((record.flags & 5) !== 5) return;
     if (record.role !== 18) {
       // Mirror divs have no default keyboard activation.
-      if (record.inDialog || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      if (record.dialog || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       const role = roles[record.role];
       const activate = code === "Enter" && role === "button" ||
         code === "Space" && ["button", "checkbox", "radio", "switch"].includes(role);
@@ -162,6 +179,11 @@ export function createMirror(container, push) {
     container.addEventListener(type, listener);
     return [type, listener];
   });
+  function finishSearch(event) {
+    if (composing.delete(event.target)) action(event, 3);
+  }
+  container.addEventListener("compositionend", finishSearch);
+  listeners.push(["compositionend", finishSearch]);
   container.addEventListener("keydown", mirrorKey);
   listeners.push(["keydown", mirrorKey]);
 
@@ -228,12 +250,18 @@ export function createMirror(container, push) {
         el.removeAttribute("aria-setsize");
       }
       const content = value || (n.role === 5 || n.role === 21 || n.role === 22 || n.role === 24 ? n.label : "");
-      if (text.data !== content) text.data = content;
-      const inDialog = n.role === 10 || n.role === 23 || Boolean(parent?.inDialog);
-      const record = { ...n, el, text, value, left, top, listed, inDialog, aria: stateAttributes(n), old };
+      if (old?.dialog?.picker && old.role === 3) {
+        if (!composing.has(el) && el.textContent !== content) {
+          el.replaceChildren(text);
+          text.data = content;
+        }
+      } else if (text.data !== content) text.data = content;
+      const dialog = n.role === 10 || n.role === 23 ? { picker: false } : parent?.dialog;
+      const record = { ...n, el, text, value, left, top, listed, dialog, aria: stateAttributes(n), old };
       next.set(key, record);
       parents.push(record);
     }
+    hasPopover = parents.some(n => n.role === 10);
     linkRelations(parents);
     for (const record of parents) {
       const { el, aria, old } = record;
@@ -253,7 +281,7 @@ export function createMirror(container, push) {
     // Let the runtime handle dialog focus and restoration. Only role 23 traps Tab.
     const focused = parents[snapshot.focused];
     if (previousFocus && previousFocus.el === active && focused &&
-        (previousFocus.inDialog || focused.inDialog) && focused.el !== container.ownerDocument.activeElement) {
+        (previousFocus.dialog || focused.dialog) && focused.el !== container.ownerDocument.activeElement) {
       syncingFocus = true;
       try { focused.el.focus({ preventScroll: true }); }
       finally { syncingFocus = false; }

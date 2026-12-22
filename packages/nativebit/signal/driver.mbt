@@ -98,6 +98,7 @@ pub struct SceneDriver {
   priv mut root : NodeHandle?
   priv mut vw : Float
   priv mut vh : Float
+  priv mut viewport_size : Signal[(Float, Float)]?
   priv mut staged : Int32
   priv mut unchanged : Int32
   priv mut accepted : Int32
@@ -234,6 +235,7 @@ pub fn SceneDriver::new(
     root: None,
     vw: viewport_w,
     vh: viewport_h,
+    viewport_size: None,
     staged: 0,
     unchanged: 0,
     accepted: 0,
@@ -364,6 +366,21 @@ pub fn SceneDriver::viewport(self : SceneDriver) -> (Float, Float) {
 }
 
 ///|
+/// Tracks viewport changes in a binding or effect. Plain viewport() reads
+/// remain untracked so existing bindings keep their original dependencies.
+pub fn SceneDriver::watch_viewport(self : SceneDriver) -> (Float, Float) {
+  let size = match self.viewport_size {
+    Some(size) => size
+    None => {
+      let size = self.root_scope.signal(self.viewport())
+      self.viewport_size = Some(size)
+      size
+    }
+  }
+  size.get()
+}
+
+///|
 /// Adopts a new window size; the next frame lays out against it. App code that
 /// reads `viewport` while flushing sees the size this frame will draw at.
 pub fn SceneDriver::set_viewport(
@@ -374,6 +391,9 @@ pub fn SceneDriver::set_viewport(
   if viewport_w != self.vw || viewport_h != self.vh {
     self.vw = viewport_w
     self.vh = viewport_h
+    if self.viewport_size is Some(size) {
+      size.set((viewport_w, viewport_h))
+    }
     self.scene.mark_dirty(@engine.dirty_layout)
   }
 }

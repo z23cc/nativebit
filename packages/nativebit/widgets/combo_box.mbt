@@ -246,7 +246,7 @@ fn Ui::combo_popup(
     let count = match self.scene().abs_rect(trigger.id()) {
       Some(r) if m.row_h_pt > 0.0 => {
         let below = vh - r.y - r.h
-        let room = (if below > r.y { below } else { r.y }) -
+        let room = (if below > r.y { below } else { r.y.min(vh) }) -
           combo_gap_pt -
           combo_margin_pt
         // The panel's padding, border and field, and the gap below the field.
@@ -312,6 +312,8 @@ fn Ui::combo_popup(
   sc.effect(() => {
     query.get() |> ignore
     matches.get() |> ignore
+    self.driver.watch_viewport() |> ignore
+    self.metrics.get() |> ignore
     sc.graph().untrack(() => if model.peek().open { reconcile() |> ignore })
   })
   let dispatch = (ev : SelectEvent) => {
@@ -361,7 +363,7 @@ fn Ui::combo_popup(
     true
   })
   |> ignore
-  self.driver.set_ax_role(panel, Some(Group)) |> ignore
+  self.driver.set_ax_role(panel, Some(Dialog)) |> ignore
   self.driver.set_ax_label(panel, label) |> ignore
   let search = self.row(sc, panel, gap=4.0)
   let field = self.text_input(

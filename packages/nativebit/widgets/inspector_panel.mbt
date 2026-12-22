@@ -151,10 +151,7 @@ pub fn inspector_perf(s : @engine.InspectorSnapshot) -> Array[(String, String)] 
       "\{inspector_caps_label(s.negotiated_caps)} (\{s.negotiated_caps})",
     ),
     ("Scene Nodes / Hits", "\{s.node_count} nodes / \{s.hit_count} hits"),
-    (
-      "Layers / Springs",
-      "\{s.layer_count} layers / \{s.active_spring_count} active springs",
-    ),
+    ("Layers / Springs", "\{s.layer_count} / \{s.active_spring_count} active"),
     (
       "Audit (Hard / Warn)",
       "\{s.audit_hard_count} hard / \{s.audit_warn_count} warn",
@@ -168,12 +165,11 @@ pub fn inspector_perf(s : @engine.InspectorSnapshot) -> Array[(String, String)] 
 fn Ui::inspector_kv_page(
   self : Ui,
   sc : @signal.Scope,
-  parent : @signal.NodeHandle,
   key : UInt64,
   rows : Int32,
   row : (Int32) -> (String, String)?,
 ) -> @signal.NodeHandle {
-  let page = self.add_box(sc, parent, key, layout={
+  let page = self.new_box(sc, key, layout={
     ..@engine.LayoutStyle::default(),
     direction: Column,
     flex_grow: 1.0,
@@ -184,6 +180,8 @@ fn Ui::inspector_kv_page(
       ..@engine.LayoutStyle::default().with_h(Pt(22.0)),
       direction: Row,
       justify_content: SpaceBetween,
+      gap: 8.0,
+      overflow: Clip,
       align_items: Center,
       flex_shrink: 0.0,
     })
@@ -192,6 +190,7 @@ fn Ui::inspector_kv_page(
       line,
       0UL,
       () => row(i).map(r => r.0).unwrap_or(""),
+      layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
       size=m => m.label_size_pt,
       color=p => p.text_muted,
     )
@@ -201,7 +200,7 @@ fn Ui::inspector_kv_page(
       line,
       0UL,
       () => row(i).map(r => r.1).unwrap_or(""),
-      size=m => m.label_size_pt,
+      size=m => m.label_size_pt.min(11.0),
       color=p => p.text_primary,
     )
     |> ignore
@@ -233,6 +232,9 @@ pub fn Ui::inspector_panel(
     ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(height()))),
     direction: Column,
     gap: 8.0,
+    pad_l: 15.0,
+    pad_r: 15.0,
+    pad_t: 8.0,
   }
   let root = self.add_box(sc, parent, key, layout=sc.graph().untrack(layout))
   root.bind_layout(layout)
@@ -249,7 +251,7 @@ pub fn Ui::inspector_panel(
   self.text(
     sc,
     head,
-    () => "NativeBit Inspector (Read-Only)",
+    () => "NativeBit Inspector",
     size=self.metrics.peek().font_size_pt,
     color=p => p.text_primary,
   )
@@ -303,14 +305,6 @@ pub fn Ui::inspector_panel(
       _ => None
     }
   }
-  // Tree page.
-  let tree = self.add_box(sc, body, part_key(key, 0x54524545UL), layout={
-    ..@engine.LayoutStyle::default(),
-    direction: Column,
-    flex_grow: 1.0,
-    gap: 4.0,
-  })
-  let active = sc.signal(-1)
   let tree_viewport_h = () => {
     let h = height()
     if h > 240.0 {
@@ -319,66 +313,6 @@ pub fn Ui::inspector_panel(
       40.0
     }
   }
-  let tree_list = self.list(
-    sc,
-    tree,
-    part_key(key, 0x4C495354UL),
-    node_count,
-    viewport_h=sc.graph().untrack(tree_viewport_h),
-    active~,
-    selected~,
-    (rs, row, i, _) => {
-      self.text(
-        rs,
-        row,
-        () => {
-          match snapshot() {
-            Some(s) if i < s.nodes.length() => inspector_tree_label(s.nodes[i])
-            _ => ""
-          }
-        },
-        size=11.0,
-        color=p => p.text_primary,
-      )
-      |> ignore
-    },
-    label="Scene nodes",
-    focusable~,
-  )
-  sc.effect(() => tree_list.set_viewport_h(tree_viewport_h()) |> ignore)
-  self.text(
-    sc,
-    tree,
-    () => {
-      match picked() {
-        Some(n) =>
-          "Selected #\{n.id.idx} (\{inspector_kind(n)}) pres=\{inspector_rect(n.presented_rect)}"
-        None => "No nodes in snapshot"
-      }
-    },
-    size=11.0,
-    color=p => p.text_muted,
-  )
-  |> ignore
-  // Props and perf pages.
-  let props = self.inspector_kv_page(sc, body, part_key(key, 0x50524F50UL), 9, i => {
-    picked().map(n => inspector_props(n)[i])
-  })
-  self.inspector_geometry(
-    sc,
-    props,
-    part_key(key, 0x47454F4DUL),
-    snapshot,
-    selected~,
-  )
-  |> ignore
-  let perf = self.inspector_kv_page(sc, body, part_key(key, 0x50455246UL), 7, i => {
-    if i == 1 && pinned() {
-      Some(("Snapshot State", "PAUSED"))
-    } else {
-      snapshot().map(s => inspector_perf(s)[i])
-    }
-  })
   let select_target = (target : @engine.StableId?) => {
     guard target is Some(id) && snapshot() is Some(s) else { return false }
     for i, n in s.nodes {
@@ -390,115 +324,188 @@ pub fn Ui::inspector_panel(
     }
     false
   }
-  let audit_rows = sc.memo(() => issues())
-  let audit_status : @signal.Signal[(UInt32, String)?] = sc.signal(None)
-  self.text(
-    sc,
-    perf,
-    () => {
-      let count = audit_rows.get().length()
-      if count == 0 {
-        return ""
-      }
-      "First \{count} findings · Select to inspect"
-    },
-    size=11.0,
-    color=p => p.text_muted,
-  )
-  |> ignore
-  self.inspector_log(
-    sc,
-    perf,
-    part_key(key, 0x49535355UL),
-    "Audit findings",
-    focusable,
-    () => audit_rows.get().length(),
-    () => (height() - 380.0).max(28.0),
-    i => {
-      let frame = snapshot().map(s => s.accepted_frame_id).unwrap_or(0U)
-      (frame.to_uint64() << 32) | (i + 1).to_uint64()
-    },
-    i => inspector_issue(audit_rows.get()[i]),
-    i => {
-      if snapshot() is Some(frame) && !select_target(audit_rows.get()[i].node) {
-        audit_status.set(
-          Some((frame.accepted_frame_id, audit_rows.get()[i].detail)),
+  // Input visibility alone leaves inactive pages in layout and paint.
+  @signal.show_in(sc, body, () => tab.get() == inspector_tab_tree, sc => {
+    let tree = self.new_box(sc, part_key(key, 0x54524545UL), layout={
+      ..@engine.LayoutStyle::default(),
+      direction: Column,
+      flex_grow: 1.0,
+      gap: 4.0,
+    })
+    let active = sc.signal(-1)
+    let tree_list = self.list(
+      sc,
+      tree,
+      part_key(key, 0x4C495354UL),
+      node_count,
+      viewport_h=sc.graph().untrack(tree_viewport_h),
+      active~,
+      selected~,
+      (rs, row, i, _) => {
+        self.text(
+          rs,
+          row,
+          () => {
+            match snapshot() {
+              Some(s) if i < s.nodes.length() =>
+                inspector_tree_label({ ..s.nodes[i], key: 0UL, })
+              _ => ""
+            }
+          },
+          size=11.0,
+          color=p => p.text_primary,
         )
-      } else {
-        audit_status.set(None)
-      }
-    },
-  )
-  self.text(
-    sc,
-    perf,
-    () => {
-      match (snapshot(), audit_status.get()) {
-        (Some(f), Some((id, detail))) if f.accepted_frame_id == id => detail
-        _ => ""
-      }
-    },
-    size=11.0,
-    color=p => p.text_muted,
-  )
-  |> ignore
-  let events = self.add_box(sc, body, part_key(key, 0x54524143UL), layout={
-    ..@engine.LayoutStyle::default(),
-    direction: Column,
-    gap: 6.0,
+        |> ignore
+      },
+      label="Scene nodes",
+      focusable~,
+    )
+    sc.effect(() => tree_list.set_viewport_h(tree_viewport_h()) |> ignore)
+    self.text(
+      sc,
+      tree,
+      () => {
+        match picked() {
+          Some(n) =>
+            "Selected #\{n.id.idx} (\{inspector_kind(n)}) pres=\{inspector_rect(n.presented_rect)}"
+          None => "No nodes in snapshot"
+        }
+      },
+      size=11.0,
+      color=p => p.text_muted,
+    )
+    |> ignore
+    tree
   })
-  let rows = sc.memo(() => trace().rev())
-  let message = sc.signal("")
-  self.text(
-    sc,
-    events,
-    () => {
-      if rows.get().is_empty() {
-        "Waiting for input in the inspected window"
-      } else if message.get() != "" {
-        message.get()
+  @signal.show_in(sc, body, () => tab.get() == inspector_tab_props, sc => {
+    let props = self.inspector_kv_page(sc, part_key(key, 0x50524F50UL), 9, i => {
+      picked().map(n => inspector_props(n)[i])
+    })
+    self.inspector_geometry(
+      sc,
+      props,
+      part_key(key, 0x47454F4DUL),
+      snapshot,
+      selected~,
+    )
+    |> ignore
+    props
+  })
+  @signal.show_in(sc, body, () => tab.get() == inspector_tab_perf, sc => {
+    let perf = self.inspector_kv_page(sc, part_key(key, 0x50455246UL), 7, i => {
+      if i == 1 && pinned() {
+        Some(("Snapshot State", "PAUSED"))
       } else {
-        "Latest input first · Select an event to inspect its frame"
+        snapshot().map(s => inspector_perf(s)[i])
       }
-    },
-    size=11.0,
-    color=p => p.text_muted,
-  )
-  |> ignore
-  self.inspector_log(
-    sc,
-    events,
-    part_key(key, 0x494E5054UL),
-    "Recent input",
-    focusable,
-    () => rows.get().length(),
-    tree_viewport_h,
-    i => rows.get()[i].seq,
-    i => inspector_event(rows.get()[i]),
-    i => {
-      let e = rows.get()[i]
-      let found = match on_trace {
-        Some(open) => open(e)
-        None =>
-          snapshot()
-          .map(s => s.accepted_frame_id == e.accepted_frame)
-          .unwrap_or(false)
-      }
-      if !found {
-        message.set("Frame #\{e.accepted_frame} is no longer available")
-      } else if !select_target(e.target) {
-        message.set("Frame #\{e.accepted_frame} · No target node")
-      } else {
-        message.set("")
-      }
-    },
-  )
-  sc.effect(() => {
-    let t = tab.get()
-    self.driver.set_hidden(events, t != inspector_tab_trace) |> ignore
-    self.driver.set_hidden(tree, t != inspector_tab_tree) |> ignore
-    self.driver.set_hidden(props, t != inspector_tab_props) |> ignore
-    self.driver.set_hidden(perf, t != inspector_tab_perf) |> ignore
+    })
+    let audit_rows = sc.memo(() => issues())
+    let audit_status : @signal.Signal[(UInt32, String)?] = sc.signal(None)
+    self.text(
+      sc,
+      perf,
+      () => {
+        let count = audit_rows.get().length()
+        if count == 0 {
+          return ""
+        }
+        "First \{count} findings · Select to inspect"
+      },
+      size=11.0,
+      color=p => p.text_muted,
+    )
+    |> ignore
+    self.inspector_log(
+      sc,
+      perf,
+      part_key(key, 0x49535355UL),
+      "Audit findings",
+      focusable,
+      () => audit_rows.get().length(),
+      () => (height() - 380.0).max(28.0),
+      i => {
+        let frame = snapshot().map(s => s.accepted_frame_id).unwrap_or(0U)
+        (frame.to_uint64() << 32) | (i + 1).to_uint64()
+      },
+      i => inspector_issue(audit_rows.get()[i]),
+      i => {
+        if snapshot() is Some(frame) && !select_target(audit_rows.get()[i].node) {
+          audit_status.set(
+            Some((frame.accepted_frame_id, audit_rows.get()[i].detail)),
+          )
+        } else {
+          audit_status.set(None)
+        }
+      },
+    )
+    self.text(
+      sc,
+      perf,
+      () => {
+        match (snapshot(), audit_status.get()) {
+          (Some(f), Some((id, detail))) if f.accepted_frame_id == id => detail
+          _ => ""
+        }
+      },
+      size=11.0,
+      color=p => p.text_muted,
+    )
+    |> ignore
+    perf
+  })
+  @signal.show_in(sc, body, () => tab.get() == inspector_tab_trace, sc => {
+    let events = self.new_box(sc, part_key(key, 0x54524143UL), layout={
+      ..@engine.LayoutStyle::default(),
+      direction: Column,
+      gap: 6.0,
+    })
+    let rows = sc.memo(() => trace().rev())
+    let message = sc.signal("")
+    self.text(
+      sc,
+      events,
+      () => {
+        if rows.get().is_empty() {
+          "Waiting for input in the inspected window"
+        } else if message.get() != "" {
+          message.get()
+        } else {
+          "Latest input first · Select an event to inspect its frame"
+        }
+      },
+      size=11.0,
+      color=p => p.text_muted,
+    )
+    |> ignore
+    self.inspector_log(
+      sc,
+      events,
+      part_key(key, 0x494E5054UL),
+      "Recent input",
+      focusable,
+      () => rows.get().length(),
+      tree_viewport_h,
+      i => rows.get()[i].seq,
+      i => inspector_event(rows.get()[i]),
+      i => {
+        let e = rows.get()[i]
+        let found = match on_trace {
+          Some(open) => open(e)
+          None =>
+            snapshot()
+            .map(s => s.accepted_frame_id == e.accepted_frame)
+            .unwrap_or(false)
+        }
+        if !found {
+          message.set("Frame #\{e.accepted_frame} is no longer available")
+        } else if !select_target(e.target) {
+          message.set("Frame #\{e.accepted_frame} · No target node")
+        } else {
+          message.set("")
+        }
+      },
+    )
+    events
   })
   root
 }

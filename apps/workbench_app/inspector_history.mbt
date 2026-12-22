@@ -71,6 +71,8 @@ fn InspectorPanel::mount_controls(
     ..@engine.LayoutStyle::default().with_h(Pt(40.0)),
     direction: Row,
     gap: 6.0,
+    pad_l: 15.0,
+    pad_t: 5.0,
     align_items: Center,
     flex_shrink: 0.0,
   })

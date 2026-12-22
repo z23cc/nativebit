@@ -69,7 +69,24 @@ test "inspector history: browse accepted frames, resume live and open Trace with
     click(rect)
   }
   let shown = () => panel.shown().unwrap().accepted_frame_id
+  let has_text = (text : String) => {
+    scene.collect_ax_scene_nodes().iter().any(n => n.text == text)
+  }
+  let check_page = fn(expected : Int32) -> Unit raise {
+    assert_eq(panel.active_tab(), expected)
+    // Input-hidden pages still participate in layout and paint.
+    let mounted = []
+    let pages = [0x54524545UL, 0x50524F50UL, 0x50455246UL, 0x54524143UL]
+    for i, salt in pages {
+      let key = @widgets.part_key(wb_inspector_panel_key, salt)
+      if scene.find_by_key(key).is_present() {
+        mounted.push(i)
+      }
+    }
+    assert_eq(mounted, [expected])
+  }
   assert_true(flush() is Some(Accepted))
+  check_page(0)
   assert_eq(shown(), second)
   button("inspector-previous")
   assert_eq(shown(), first)
@@ -86,8 +103,14 @@ test "inspector history: browse accepted frames, resume live and open Trace with
   panel.show_trace(trace.events())
   assert_true(flush() is Some(Accepted))
   assert_eq(shown(), fourth)
+  click(panel.tab_rect(1).unwrap())
+  check_page(1)
+  assert_true(has_text("StableId"))
+  click(panel.tab_rect(2).unwrap())
+  check_page(2)
+  assert_true(has_text("Accepted Frame"))
   click(panel.tab_rect(3).unwrap())
-  assert_eq(panel.active_tab(), 3)
+  check_page(3)
   assert_eq(d.scene().accepted_frame_id(), fourth)
 
   let open_recent = fn() -> Unit raise {
@@ -98,11 +121,8 @@ test "inspector history: browse accepted frames, resume live and open Trace with
       h: Float::from_double(@widgets.Metrics::regular().row_h_pt),
     })
   }
-  let has_text = (text : String) => {
-    scene.collect_ax_scene_nodes().iter().any(n => n.text == text)
-  }
   open_recent()
-  assert_eq(panel.active_tab(), 1)
+  check_page(1)
   assert_eq(shown(), second)
   let id = target.id()
   assert_true(has_text("idx=\{id.idx} gen=\{id.gen}"))
@@ -119,8 +139,15 @@ test "inspector history: browse accepted frames, resume live and open Trace with
   assert_true(flush() is Some(Accepted))
   click(panel.tab_rect(3).unwrap())
   open_recent()
-  assert_eq(panel.active_tab(), 3)
-  assert_true(has_text("Frame #\{second} is no longer available"))
+  check_page(3)
+  let expired = "Frame #\{second} is no longer available"
+  assert_true(has_text(expired))
+  assert_eq(shown(), latest)
+  click(panel.tab_rect(0).unwrap())
+  check_page(0)
+  assert_false(has_text("StableId"))
+  assert_false(has_text("Accepted Frame"))
+  assert_false(has_text(expired))
   assert_eq(shown(), latest)
   assert_eq(d.scene().accepted_frame_id(), latest)
 }

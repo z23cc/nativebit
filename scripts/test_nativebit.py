@@ -343,6 +343,14 @@ class NativeBitTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")
     @unittest.skipUnless(os.name == "posix", "Web CLI shutdown test requires POSIX SIGINT")
+    def test_web_dev_recovery(self):
+        self.new_project()
+        edit = self.project / "app/preview_edit.mbt"
+        edit.write_text("fn invalid_edit(\n", encoding="utf-8")
+        self.verify_web_project("dev_recovery", ("app/preview_edit.mbt",), edit, command="dev")
+
+    @unittest.skipUnless(os.environ.get("NATIVEBIT_TEST_WEB") == "1", "set NATIVEBIT_TEST_WEB=1")
+    @unittest.skipUnless(os.name == "posix", "Web CLI shutdown test requires POSIX SIGINT")
     def test_web_gallery(self):
         self.project = self.cwd / "Gallery 示例"
         self.new_project("--template", "gallery")
@@ -362,7 +370,7 @@ class NativeBitTests(unittest.TestCase):
         )
         self.verify_web_project("logviewer", private_app_paths)
 
-    def verify_web_project(self, template, private_app_paths, *args):
+    def verify_web_project(self, template, private_app_paths, *args, command="run"):
         parent_workspace = self.cwd / "moon.work"
         parent_contents = b"members = []\n"
         parent_workspace.write_bytes(parent_contents)
@@ -374,7 +382,7 @@ class NativeBitTests(unittest.TestCase):
         with (
             stdout_path.open("wb") as stdout,
             subprocess.Popen(
-                [sys.executable, "-B", str(CLI), "run", self.project.name, "--target", "web"],
+                [sys.executable, "-B", str(CLI), command, self.project.name, "--target", "web"],
                 cwd=self.cwd,
                 env={**os.environ, "PYTHONUTF8": "1"},
                 stdout=stdout,

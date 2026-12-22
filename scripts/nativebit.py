@@ -248,7 +248,7 @@ def artifact(output: str, package: str, backend: str, work: Path) -> Path:
     return path
 
 
-def build_diagnostic(line: str, project: Path) -> str:
+def build_diagnostic(line: str, project: Path, summaries: list[str] | None = None) -> str:
     try:
         item = json.loads(line)
     except json.JSONDecodeError:
@@ -256,6 +256,7 @@ def build_diagnostic(line: str, project: Path) -> str:
     if not isinstance(item, dict) or item.get("$message_type") != "diagnostic" or not item.get("message"):
         return line
     location = "moon"
+    path = None
     if item.get("path"):
         path = Path(item["path"])
         location = str(path.relative_to(project) if path.is_relative_to(project) else path)
@@ -265,6 +266,10 @@ def build_diagnostic(line: str, project: Path) -> str:
     if "error_code" in item:
         level += f" [{item['error_code']}]"
     message = f"{location}: {level} {item['message']}"
+    # Keep compiler context, SDK paths and unstructured output in the terminal.
+    if (summaries is not None and len(summaries) < 3 and item.get("level") == "error"
+            and path is not None and path.is_relative_to(project) and ".." not in path.parts):
+        summaries.append(message.splitlines()[0][:400])
     if item.get("context"):
         message += "\n" + item["context"].rstrip("\n")
     return message
@@ -321,8 +326,13 @@ def build_app(
         encoding="utf-8",
     )
     if build.returncode:
+        summaries: list[str] = []
         for line in build.stdout.splitlines():
-            print(build_diagnostic(line, project), file=sys.stderr)
+            print(build_diagnostic(line, project, summaries), file=sys.stderr)
+        report = os.environ.get("NATIVEBIT_DEV_DIAGNOSTICS")
+        if report and target == "web" and summaries:
+            with Path(report).open("x", encoding="utf-8") as stream:
+                stream.write("\n".join(summaries))
         raise ValueError(f"moon build failed for {target} (exit {build.returncode})")
     return artifact(build.stdout, f"{module}/{target}", backend, work)
 

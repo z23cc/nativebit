@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -182,10 +183,18 @@ class SdkCliTests(unittest.TestCase):
         before = self.lock.read_bytes()
         with (self.project / "app/counter.mbt").open("a", encoding="utf-8") as source:
             source.write("\nfn invalid_edit(\n")
-        output = self.invoke(
-            "package", "--target", "web", "--out-dir", "Site", "--locked",
-            moon=True, error="moon build failed for web",
-        )
+        self.assertTrue((self.sdk / "scripts/dev_preview.mjs").is_file())
+        report = self.cwd / "diagnostics.txt"
+        with patch.dict(os.environ, NATIVEBIT_DEV_DIAGNOSTICS=str(report)):
+            output = self.invoke(
+                "package", "--target", "web", "--out-dir", "Site", "--locked",
+                moon=True, error="moon build failed for web",
+            )
+        summary = report.read_text(encoding="utf-8")
+        self.assertRegex(summary.replace("\\", "/"), r"app/counter\.mbt:\d+:\d+")
+        self.assertLessEqual(len(summary.splitlines()), 3)
+        self.assertNotIn(str(self.cwd), summary)
+        self.assertNotIn("fn invalid_edit(", summary)
         self.assertRegex(output, r"app/counter\.mbt:\d+:\d+")
         self.assertIn("fn invalid_edit(", output)
         self.assertNotIn('"$message_type"', output)

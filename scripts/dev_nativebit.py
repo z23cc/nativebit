@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import http.server
+import json
 import math
 import os
 import runpy
@@ -20,6 +21,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 IGNORED = {
     ".DS_Store", ".git", ".hg", ".svn", ".mooncakes", ".moonagent",
@@ -155,10 +157,19 @@ if sys.platform == "win32":
             pass
 
 
+class PreviewState(NamedTuple):
+    revision: int
+    files: dict[str, bytes]
+    error: str
+    changed: threading.Event
+
+
 class WebPreview(http.server.ThreadingHTTPServer):
     def __init__(self, output: Path) -> None:
         self.output = output
-        self.current: tuple[int, dict[str, bytes], threading.Event] = (0, {}, threading.Event())
+        self.diagnostics = output.with_name("diagnostics.txt")
+        self.client = Path(__file__).with_name("dev_preview.mjs").read_bytes()
+        self.current = PreviewState(0, {}, "", threading.Event())
         super().__init__(("127.0.0.1", 0), PreviewHandler)
 
     def server_bind(self) -> None:
@@ -167,34 +178,48 @@ class WebPreview(http.server.ThreadingHTTPServer):
         self.server_name = str(self.server_address[0])
         self.server_port = self.server_address[1]
 
+    def install(self, *, files: dict[str, bytes] | None = None, error: str = "") -> None:
+        previous = self.current
+        revision = previous.revision
+        if files is not None:
+            revision += 1
+        elif not previous.files:
+            files = {"/index.html": (
+                b'<!doctype html><html lang="en"><meta charset="utf-8">'
+                b'<meta name="viewport" content="width=device-width,initial-scale=1">'
+                b'<title>NativeBit build failed</title><body style="background:#11151c">'
+                b'<noscript style="color:white">Build failed. See the terminal for details.</noscript></html>'
+            )}
+        if files is not None:
+            html = files["/index.html"]
+            closing = html.lower().rfind(b"</html>")
+            if closing < 0:
+                closing = len(html)
+            script = f'<script src="/__nativebit_preview.mjs" data-revision="{revision}"></script>'.encode()
+            files["/"] = files["/index.html"] = html[:closing] + script + html[closing:]
+            files["/__nativebit_preview.mjs"] = self.client
+        self.current = PreviewState(revision, files or previous.files, error, threading.Event())
+        previous.changed.set()
+        if not error or not previous.files:
+            print(f"http://127.0.0.1:{self.server_port}/", flush=True)
+
+    def build_failed(self, project: Path, locked: bool) -> None:
+        if locked and not (project / "nativebit.lock").is_file():
+            self.install(error="Missing nativebit.lock. Restore the verified lock file.")
+            return
+        try:
+            summary = self.diagnostics.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            summary = ""
+        self.install(error=summary or "Check the terminal for build details.")
+
     def publish(self) -> None:
         # Read the complete staged site before switching away from the last good build.
         files = {"/" + path.relative_to(self.output).as_posix(): path.read_bytes()
                  for path in self.output.rglob("*") if path.is_file()}
         if not all(files.get(name) for name in ("/index.html", "/app.mjs", "/web.wasm")):
             raise ValueError("incomplete Web build")
-        previous, _, changed = self.current
-        revision = previous + 1
-        reload_script = f"""<script>
-(() => {{
-  const updates = new EventSource('/__nativebit_updates');
-  updates.onmessage = event => {{
-    if (event.data !== '{revision}') {{
-      updates.close();
-      location.reload();
-    }}
-  }};
-}})();
-</script>
-""".encode()
-        html = files["/index.html"]
-        closing = html.lower().rfind(b"</html>")
-        if closing < 0:
-            closing = len(html)
-        files["/"] = files["/index.html"] = html[:closing] + reload_script + html[closing:]
-        self.current = revision, files, threading.Event()
-        changed.set()
-        print(f"http://127.0.0.1:{self.server_port}/", flush=True)
+        self.install(files=files)
 
 
 class PreviewHandler(http.server.BaseHTTPRequestHandler):
@@ -216,7 +241,7 @@ class PreviewHandler(http.server.BaseHTTPRequestHandler):
     def serve_asset(self, *, head: bool) -> None:
         assert isinstance(self.server, WebPreview)
         path = self.path.partition("?")[0]
-        data = self.server.current[1].get(path)
+        data = self.server.current.files.get(path)
         if data is None:
             self.send_error(404)
             return
@@ -235,20 +260,24 @@ class PreviewHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        revision, _, changed = self.server.current
-        self.wfile.write(f"data: {revision}\n\n".encode())
-        while not changed.wait(15):
-            self.wfile.write(b": keep-alive\n\n")
-        self.wfile.write(f"data: {self.server.current[0]}\n\n".encode())
+        while True:
+            state = self.server.current
+            payload = json.dumps({"revision": state.revision, "error": state.error})
+            self.wfile.write(f"data: {payload}\n\n".encode())
+            while not state.changed.wait(15):
+                self.wfile.write(b": keep-alive\n\n")
 
 
 class Run:
     def __init__(self, project: Path, web: WebPreview | None, locked: bool = False) -> None:
         script = Path(__file__).resolve()
         command = [str(script.with_name("nativebit.py"))]
+        env = None
         if web is None:
             command += ["run", str(project)]
         else:
+            web.diagnostics.unlink(missing_ok=True)
+            env = dict(os.environ, NATIVEBIT_DEV_DIAGNOSTICS=str(web.diagnostics))
             if web.output.exists():
                 shutil.rmtree(web.output)
             command += ["package", str(project), "--target", "web", "--out-dir", str(web.output)]
@@ -257,7 +286,7 @@ class Run:
         python = [sys.executable, "-B"]
         if sys.platform != "win32":
             self.child = subprocess.Popen(
-                python + command, cwd=project, stdin=subprocess.DEVNULL, start_new_session=True,
+                python + command, cwd=project, env=env, stdin=subprocess.DEVNULL, start_new_session=True,
             )
             return
 
@@ -265,7 +294,7 @@ class Run:
         try:
             self.child = subprocess.Popen(
                 python + [str(script), "--windows-child"] + command,
-                cwd=project,
+                cwd=project, env=env,
                 stdin=subprocess.PIPE,
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
             )
@@ -387,8 +416,11 @@ def watch(
                     try:
                         web.publish()
                     except (OSError, ValueError) as exc:
+                        web.install(error="Incomplete Web build. Check the terminal for details.")
                         report(f"cannot publish Web build: {exc}; waiting for changes")
                 elif status or web is None:
+                    if web is not None and current == attempted:
+                        web.build_failed(project, locked)
                     report(f"run exited ({status}); waiting for changes")
             if current != attempted and (attempted is None or now - changed_at >= debounce):
                 if run is not None:
@@ -401,6 +433,8 @@ def watch(
                 try:
                     run = Run(project, web, locked)
                 except OSError as exc:
+                    if web is not None:
+                        web.install(error="Could not start the build. Check the terminal for details.")
                     report(f"could not start run: {exc}; waiting for changes")
             wait_for_poll()
     finally:

@@ -13,6 +13,7 @@ import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 CLI = Path(__file__).resolve().with_name("dev_nativebit.py")
@@ -86,6 +87,9 @@ if sys.argv[1] == "package":
         sys.exit(0)
 
 if source == "// fail":
+    if "NATIVEBIT_DEV_DIAGNOSTICS" in os.environ:
+        Path(os.environ["NATIVEBIT_DEV_DIAGNOSTICS"]).write_text(
+            "app/main.mbt:3:2: error [3002] unexpected <input>", encoding="utf-8")
     print("fake build output")
     print("fake build error", file=sys.stderr)
     sys.exit(23)
@@ -106,6 +110,7 @@ class DevNativebitTests(unittest.TestCase):
         for directory in (self.sdk, self.cwd, self.project / "app"):
             directory.mkdir(parents=True)
         shutil.copyfile(CLI, self.sdk / CLI.name)
+        shutil.copyfile(CLI.with_name("dev_preview.mjs"), self.sdk / "dev_preview.mjs")
         (self.sdk / "nativebit.py").write_text(FAKE_RUNNER, encoding="utf-8")
         (self.project / "moon.mod").write_text('name = "outside/counter"\n', encoding="utf-8")
         (self.project / "moon.work").write_text("members = []\n", encoding="utf-8")
@@ -241,16 +246,43 @@ class DevNativebitTests(unittest.TestCase):
         original[self.source.relative_to(self.project)] = b"// final"
         self.assertEqual(self.project_files(), original)
 
+    def web_url(self):
+        for _ in self.while_running(TIMEOUT):
+            if match := re.search(r"http://127\.0\.0\.1:\d+/", self.log_text()):
+                return match.group()
+        self.fail(self.log_text())
+
+    def read_update(self, stream):
+        line = stream.readline()
+        self.assertTrue(line.startswith(b"data: "), line)
+        self.assertEqual(stream.readline(), b"\n")
+        return json.loads(line[6:])
+
+    def test_first_web_failure_serves_only_a_recovery_page(self):
+        self.edit("// fail")
+        self.start_dev("--target", "web")
+        url = self.web_url()
+        with urlopen(url, timeout=TIMEOUT) as page:
+            self.assertIn(b'data-revision="0"', page.read())
+        with self.assertRaises(HTTPError) as missing:
+            urlopen(url + "web.wasm", timeout=TIMEOUT)
+        with missing.exception as response:
+            self.assertEqual(response.code, 404)
+        with urlopen(url + "__nativebit_updates", timeout=TIMEOUT) as events:
+            failure = self.read_update(events)
+            self.assertEqual(failure["revision"], 0)
+            self.assertIn("unexpected <input>", failure["error"])
+            self.assertNotIn("fake build error", failure["error"])
+            self.edit("// recovered")
+            self.assertEqual(self.read_update(events), {"revision": 1, "error": ""})
+        with urlopen(url + "web.wasm", timeout=TIMEOUT) as reply:
+            self.assertEqual(reply.read(), b"// recovered")
+
     def test_web_keeps_last_good_site_and_notifies_only_on_publication(self):
         target = ("--target", "web")
         self.start_dev(*target)
         first = self.wait_for_run(1, "// initial", *target)
-        for _ in self.while_running(TIMEOUT):
-            if match := re.search(r"http://127\.0\.0\.1:\d+/", self.log_text()):
-                url = match.group()
-                break
-        else:
-            self.fail(self.log_text())
+        url = self.web_url()
 
         def asset(path):
             with urlopen(url + path, timeout=TIMEOUT) as reply:
@@ -258,20 +290,28 @@ class DevNativebitTests(unittest.TestCase):
                 return reply.read()
 
         with urlopen(url + "__nativebit_updates", timeout=TIMEOUT) as events:
-            self.assertEqual(events.readline(), b"data: 1\n")
-            self.assertEqual(events.readline(), b"\n")
+            self.assertEqual(self.read_update(events), {"revision": 1, "error": ""})
             html = asset("")
-            self.assertIn(b"EventSource", html)
-            self.assertIn(b"location.reload()", html)
+            self.assertIn(b'__nativebit_preview.mjs', html)
+            client = asset("__nativebit_preview.mjs")
+            self.assertIn(b"EventSource", client)
+            self.assertIn(b"location.reload()", client)
             for number, source in enumerate(("// fail", "// incomplete", "// building"), 2):
                 self.edit(source)
                 self.wait_for_run(number, source, *target)
                 self.assert_quiet(number)
                 self.assertEqual(asset("index.html"), html)
                 self.assertEqual(asset("web.wasm"), b"// initial")
+                if source != "// building":
+                    issue = self.read_update(events)
+                    self.assertEqual(issue["revision"], 1)
+                    expected = "unexpected <input>" if source == "// fail" else "Incomplete Web build"
+                    self.assertIn(expected, issue["error"])
+                    with urlopen(url + "__nativebit_updates", timeout=TIMEOUT) as other:
+                        self.assertEqual(self.read_update(other), issue)
             self.edit("// recovered")
             self.wait_for_run(5, "// recovered", *target)
-            self.assertEqual(events.readline(), b"data: 2\n")
+            self.assertEqual(self.read_update(events), {"revision": 2, "error": ""})
             self.assertEqual(asset("web.wasm"), b"// recovered")
             self.assertNotEqual(asset(""), html)
         self.stop_dev()

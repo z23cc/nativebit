@@ -12,8 +12,8 @@ python3 scripts/nativebit.py dev "../Counter Example" --target web
 ```
 
 The first command opens a desktop app on macOS or Windows x64. The second
-serves the Web build on any supported SDK platform. After the first successful
-build, open the printed loopback URL once. Save an edit to reload the page
+serves the Web build on any supported SDK platform. Open the printed
+loopback URL once, even if the first build fails. Save an edit to reload the page
 automatically. The address stays the same until you stop the watcher.
 Restarting the watcher can change the port and therefore the browser storage
 origin.
@@ -54,7 +54,7 @@ On Web it builds a temporary site with `nativebit.py package` and keeps serving
 the last successful build until the new one is ready. A development-only
 script listens for updates over EventSource. Each update reloads the whole
 page, so in-memory app state starts over. If your content security policy
-blocks inline scripts or EventSource, refresh the same URL manually.
+blocks the development script or EventSource, refresh the same URL manually.
 Standalone packages and `run --target web` contain no reload script.
 
 A build error or a closed window leaves the watcher running. Save another edit to try again. Press
@@ -66,12 +66,19 @@ on disk can be read on the next launch. Stop the watcher before
 
 ## Recover from a build error
 
-For a MoonBit compiler diagnostic, look for a line such as
+On Web, a failed first build opens a recovery page. A later failure shows
+a collapsible **Build failed** panel over the last working app. Click its
+heading to move the details out of the way. Each open tab gets the current
+error, including tabs opened after the failure. A successful rebuild clears
+the panel and reloads the app.
+
+The panel shows up to three project compiler errors, each limited to the
+first 400 characters of the first line. Look in the terminal for complete
+messages, source excerpts and errors in dependencies. For example, look for
 `app/counter.mbt:141:17-141:17: error [3002]` followed by the compiler message
 and source excerpt. Fix the file and save it. If the watcher reports a missing
-lock, restore the verified `nativebit.lock`. The open Web tab continues to
-run the previous build during either error. Check the terminal for the
-next successful build before testing your changes.
+lock, restore the verified `nativebit.lock`. A lock mismatch at startup
+stops the command before it opens a port.
 
 ## What triggers a build
 

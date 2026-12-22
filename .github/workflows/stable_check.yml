@@ -183,6 +183,8 @@ jobs:
         run: |
           python3 -B scripts/test_dev_nativebit.py -v
           python3 -B scripts/test_package_app.py -v
+          python3 -B scripts/test_android_lifecycle.py -v
+          python3 -B scripts/test_check_ios_admission.py -v
           python3 -B scripts/test_device_evidence.py -v
 
       - name: Native Workspace snapshots checks

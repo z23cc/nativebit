@@ -27,9 +27,9 @@ python3 scripts/check_device_evidence.py \
 python3 scripts/build_android_spike.py --run-emu --serial DEVICE_SERIAL --lifecycle 10 --require-physical-gpu
 ```
 
-每次运行后立即把 `_build/android_spike/emu_summary.json` 复制到对应 GPU 的独立归档目录。下一次设备运行会覆盖该文件，构建失败也可能留下旧的设备结果。确认归档对应本次运行。文件名沿用原探针约定，两类 GPU 都须有实体设备结果。脚本检查 GPU 家族、至少 10 轮的检查点覆盖、CLI 与 APK 自测以及窗口 GPU 计时。通过的探针原始记录还提供 PixelCopy 和生命周期判定。模拟器结果可另行归档作回归对照。
+每次运行后立即把 `_build/android_spike/emu_summary.json` 复制到对应 GPU 的独立归档目录。下一次 `--run-emu` 会在构建前清除该路径下的旧结果。构建失败时本次没有设备报告。`--build-only` 不更新设备报告，因此归档前要核对同次构建的 APK 摘要。文件名沿用原探针约定，两类 GPU 都须有实体设备结果。脚本核对 CLI、APK 和窗口记录的 Vulkan 厂商、设备、类型及时间戳能力，至少需要 10 轮完整记录。模拟器结果可另行归档作回归对照。
 
-所有窗口检查点的 `generation` 必须是严格递增的正整数，包括后台检查点。允许跳号。重复拼接同一轮记录会被拒绝。这里使用窗口 APK 的汇总，另一个[文本 APK](probes/p45-android-text-route-report.md)的结果请单独归档。
+所有窗口检查点的 `generation` 必须是严格递增的正整数，包括后台检查点。允许跳号。采集和离线复核共用同一套检查。进程号和 APK 会话必须保持一致，旋转须先切换方向再转回，恢复后须回到原方向。每个前台检查点要呈现两帧，PixelCopy 的 RGB 极差至少为 64，同尺寸的采样必须一致，旋转后采样必须变化。后台销毁时窗口尺寸和呈现计数都要归零。这里使用窗口 APK 的汇总，另一个[文本 APK](probes/p45-android-text-route-report.md)的结果请单独归档。
 
 报告记录设备序列号、型号、Android 版本、APK SHA-256、轮数和 GPU 摘要。归档时一并保存同次构建的 `_build/android_spike/summary.json`，登记提交号、工具链版本、采集 UTC 时间和实际命令。APK 哈希可用于对应构建与设备记录。
 
@@ -37,7 +37,7 @@ python3 scripts/build_android_spike.py --run-emu --serial DEVICE_SERIAL --lifecy
 
 在支持 120 Hz 的 iPhone 或 iPad 上按真机手册安装签名探针。在 `IME / Hz` 页保留中文候选窗并滚动，导出 `Documents/ios_admission/` 内单一会话的 JSONL。每台设备与每次会话分别归档。 [iOS 真机复测入口](probes/p40c-ios-probe-report.md#74-真机复测入口)
 
-汇总复用 iOS 离线判定，在 `checks.ios.verdict` 保留机型、系统版本、构建信息、轮数、连续通过轮次和逐轮原因。保留原始 JSONL，另行登记采集 UTC 时间。CADisplayLink 时间戳用于衡量回调间隔，窗口探针的 Vulkan 时间戳用于衡量 GPU 区间。两者均不能作为墙钟时间。
+汇总复用 iOS 离线判定，在 `checks.ios.verdict` 保留机型、系统版本、构建信息、轮数、连续通过轮次和逐轮原因。每个回调的 `timestamp` 与 `target` 必须成对，目标时间晚于回调记录的时间戳。六类观察计数之和须与组字检查总次数一致，且至少有一次滚动和一次且仅一次结束观察。保留原始 JSONL，另行登记采集 UTC 时间。CADisplayLink 时间戳用于衡量回调间隔，窗口探针的 Vulkan 时间戳用于衡量 GPU 区间。两者均不能作为墙钟时间。
 
 `generated_at` 使用带时区的 UTC 时间，表示报告生成时刻。当前两种输入格式均未记录采集墙钟时间，报告的 `captured_at` 保留为 `null`，采集时间以归档登记为准。输入应来自对应设备的原始归档，离线脚本无法验证文件来源。
 

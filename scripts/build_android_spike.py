@@ -616,17 +616,81 @@ def summarize_gpu(events: list[dict]) -> dict:
     }
 
 
+class WindowTrace:
+    """Apply the same checkpoint rules during adb collection and offline replay."""
+
+    def __init__(self, session: str, pid: str, require_gpu: bool):
+        self.session = session
+        self.pid = pid
+        self.require_gpu = require_gpu
+        self.events: list[dict] = []
+        self.samples: dict[str, str] = {}
+        self.initial_landscape = False
+
+    def append(self, event: dict) -> None:
+        stage = event["stage"]
+        generation = event["generation"]
+        previous = self.events[-1]["generation"] if self.events else 0
+        if type(generation) is not int or generation <= previous:
+            raise ValueError(f"{stage} generation {generation!r} must be an integer greater than {previous}")
+        if not self.pid or event["pid"] != self.pid:
+            raise ValueError(f"process restarted during {stage}")
+        if event["session"] != self.session or event["failures"] != "0":
+            raise ValueError(f"Activity restarted or failed during {stage}")
+
+        width, height = map(int, event["surface"].split("x"))
+        landscape = width > height
+        if not self.events:
+            self.initial_landscape = landscape
+            expected = "initial"
+        else:
+            turns = ("portrait", "landscape") if self.initial_landscape else ("landscape", "portrait")
+            expected = (*turns, "background", "restored")[(len(self.events) - 1) % 4]
+        if stage != expected:
+            raise ValueError(f"expected {expected}, got {stage} at generation {generation}")
+        if stage == "background":
+            if width or height or event["presented"] != "0":
+                raise ValueError(f"Surface still active at generation {generation}")
+        else:
+            expected_landscape = self.initial_landscape if stage == "restored" else stage == "landscape"
+            if stage != "initial" and landscape != expected_landscape:
+                raise ValueError(f"wrong orientation during {stage}")
+            if min(width, height) <= 0 or event["presented"] != "2":
+                raise ValueError(f"invalid Surface or frame count during {stage}")
+            detail = re.fullmatch(r"rgb_range_(\d+)", event["detail"])
+            if not detail or int(detail[1]) < 64:
+                raise ValueError(f"invalid PixelCopy range during {stage}")
+            sample = event["sample"]
+            if not sample or self.samples.setdefault(event["surface"], sample) != sample:
+                raise ValueError(f"different pixels at the same size during {stage}")
+            if stage in ("landscape", "portrait") and self.events[-1]["sample"] == sample:
+                raise ValueError("unchanged pixels after rotation")
+            problem = check_window_evidence(event, generation, self.require_gpu)
+            if problem:
+                raise ValueError(f"{stage} GPU evidence ({problem})")
+            if self.events and window_gpu(event) != window_gpu(self.events[0]):
+                raise ValueError(f"Vulkan device changed during {stage}")
+        self.events.append(event)
+
+
+def window_gpu(event: dict) -> tuple[str, str, str, str]:
+    return event["vk_vendor"], event["vk_device"], event["vk_type"], event["ts"]
+
+
+def apk_session(line: str) -> str:
+    session = re.match(r"ANDROID_APK_SELFTEST_OK session=(\d+)\b", line)
+    if not session:
+        raise SystemExit("FAIL: missing APK session")
+    return session[1]
+
+
 def run_lifecycle(sh, cycles: int, session: str, require_gpu: bool = False) -> list[dict]:
     """Require fresh SurfaceView generations in the original process and Activity."""
-    events: list[dict] = []
-    samples: dict[str, str] = {}
-    device: tuple[str, str, str, str] | None = None
-    pid = sh("pidof", APP_ID).stdout.strip()
+    trace = WindowTrace(session, sh("pidof", APP_ID).stdout.strip(), require_gpu)
 
     def wait_for(stage: str, landscape: bool | None = None) -> bool:
-        nonlocal device
         deadline = time.monotonic() + 25
-        previous = events[-1]["generation"] if events else 0
+        previous = trace.events[-1]["generation"] if trace.events else 0
         last = ""
         while time.monotonic() < deadline:
             line = sh("run-as", APP_ID, "cat", "files/window.txt", check=False).stdout
@@ -638,7 +702,6 @@ def run_lifecycle(sh, cycles: int, session: str, require_gpu: bool = False) -> l
             fields = dict(item.split("=", 1) for item in pairs)
             generation = int(fields["generation"])
             width, height = map(int, fields["surface"].split("x"))
-            frames = int(fields["presented"])
             if fields["session"] != session:
                 raise SystemExit(f"FAIL: Activity restarted at {stage}: {last}")
             if status == "ANDROID_WINDOW_FAIL" or fields["failures"] != "0":
@@ -649,29 +712,12 @@ def run_lifecycle(sh, cycles: int, session: str, require_gpu: bool = False) -> l
                     (landscape is not None and (width > height) != landscape)):
                 time.sleep(0.15)
                 continue
-            if destroyed:
-                valid = width == height == frames == 0
-            else:
-                valid = (min(width, height) > 0 and frames == 2 and
-                         fields.get("detail", "").startswith("rgb_range_") and
-                         int(fields["detail"].split("_")[-1]) >= 64)
-                # The final light-theme frame is deterministic for a given size on this device.
-                sample = fields["sample"]
-                if samples.setdefault(fields["surface"], sample) != sample:
-                    raise SystemExit(f"FAIL: different pixels at the same size during {stage}: {last}")
-                if stage in ("landscape", "portrait") and events[-1]["sample"] == sample:
-                    raise SystemExit(f"FAIL: unchanged pixels after rotation: {last}")
-                problem = check_window_evidence(fields, generation, require_gpu)
-                if problem:
-                    raise SystemExit(f"FAIL: {stage} GPU evidence ({problem}): {last}")
-                gpu = (fields["vk_vendor"], fields["vk_device"], fields["vk_type"], fields["ts"])
-                if device is not None and gpu != device:
-                    raise SystemExit(f"FAIL: Vulkan device changed during {stage}: {last}")
-                device = gpu
-            if not valid or sh("pidof", APP_ID, check=False).stdout.strip() != pid:
-                raise SystemExit(f"FAIL: invalid {stage} or process restarted: {last}")
+            pid = sh("pidof", APP_ID, check=False).stdout.strip()
+            try:
+                trace.append(dict(fields, stage=stage, generation=generation, pid=pid))
+            except (ValueError, KeyError) as exc:
+                raise SystemExit(f"FAIL: {exc}: {last}") from exc
             print(f"{stage}: {last}", flush=True)
-            events.append(dict(fields, stage=stage, generation=generation, pid=pid))
             return width > height
         raise SystemExit(f"FAIL: timed out during {stage}, last event: {last}")
 
@@ -689,10 +735,10 @@ def run_lifecycle(sh, cycles: int, session: str, require_gpu: bool = False) -> l
         wait_for("background")
         launch()
         wait_for("restored", initial)
-    return events
+    return trace.events
 
 
-def require_physical_gpu(line: str, source: str) -> None:
+def require_physical_gpu(line: str, source: str) -> tuple[str, str, str, str]:
     """Rejects software or virtual Vulkan devices and devices without GPU timestamps."""
     unquoted = re.sub(r'"[^"]*"', '""', line)  # the GPU and device names may contain anything
     kind = re.search(r"\btype=(\S+)", unquoted)
@@ -709,6 +755,11 @@ def require_physical_gpu(line: str, source: str) -> None:
         frame = re.search(rf"\bwb_f{index}=\S*/gpu_us([^/\s]+)", unquoted)
         if not frame or not positive(frame.group(1)):
             raise SystemExit(f"FAIL: {source} missing wb_f{index} GPU time")
+    vendor = re.search(r"\bvendor=(0x[0-9a-f]+)\b", unquoted)
+    device = re.search(r"\bdevice_id=(0x[0-9a-f]+)\b", unquoted)
+    if not vendor or not device:
+        raise SystemExit(f"FAIL: {source} missing Vulkan device identity")
+    return vendor[1], device[1], kind[1], timestamps[1]
 
 
 def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
@@ -752,8 +803,7 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
     if proc.returncode != 0 or cli_line is None:
         sys.stderr.write(proc.stderr)
         raise SystemExit(f"FAIL: {CLI_NAME} on {device} (exit {proc.returncode})")
-    if require_gpu:
-        require_physical_gpu(cli_line, CLI_NAME)
+    gpu = require_physical_gpu(cli_line, CLI_NAME) if require_gpu else None
 
     # 2. APK: install, launch SpikeActivity, wait for the self-test line, check liveness.
     run([adb, "-s", device, "install", str(ROOT / apk["path"])], timeout=300)
@@ -777,13 +827,13 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
             if window.startswith("ANDROID_WINDOW_FAIL "):
                 raise SystemExit(f"FAIL: APK self-test: {window}")
             raise SystemExit("FAIL: APK self-test failed or process exited")
-        session = re.search(r"\bsession=(\d+)", apk_line)
-        if not session:
-            raise SystemExit("FAIL: missing APK session")
-        if require_gpu:
-            require_physical_gpu(apk_line, "APK self-test")
+        session = apk_session(apk_line)
+        if gpu and require_physical_gpu(apk_line, "APK self-test") != gpu:
+            raise SystemExit("FAIL: CLI and APK Vulkan devices disagree")
         try:
-            events = run_lifecycle(sh, cycles, session.group(1), require_gpu)
+            events = run_lifecycle(sh, cycles, session, require_gpu)
+            if gpu and window_gpu(events[0]) != gpu:
+                raise SystemExit("FAIL: CLI and window Vulkan devices disagree")
         except SystemExit:
             logs = run([adb, "-s", device, "logcat", "-d", "-s", LOG_TAG], check=False)
             sys.stderr.write(logs.stdout[-6000:])
@@ -835,6 +885,9 @@ def main() -> int:
     if args.require_physical_gpu and not args.run_emu:
         ap.error("--require-physical-gpu needs --run-emu")
 
+    if args.run_emu:
+        # A build failure must not leave a previous pass at the current run's path.
+        (OUT / "emu_summary.json").unlink(missing_ok=True)
     lock = json.loads(PATCH_LOCK.read_text(encoding="utf-8"))
     OUT.mkdir(parents=True, exist_ok=True)
     tools, info = check_toolchain(lock)

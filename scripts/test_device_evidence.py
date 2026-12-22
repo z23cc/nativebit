@@ -169,6 +169,31 @@ class DeviceEvidenceTests(unittest.TestCase):
                 )
                 self.assertIn("generation", checks["android_adreno"]["reasons"][0])
 
+    def test_rechecks_saved_activity_and_pixelcopy_including_background(self):
+        for index, change in (
+            (1, {"pid": "18"}), (3, {"session": "46"}), (4, {"failures": "1"}),
+            (3, {"surface": "400x800"}), (3, {"presented": "2"}),
+            (4, {"presented": "1"}), (4, {"detail": "rgb_range_0"}),
+            (1, {"sample": "aaa"}), (4, {"sample": "ccc"}),
+            (1, {"stage": "portrait"}), (4, {"surface": "800x400", "view": "800x400",
+                                           "frame": "800x400", "sample": "bbb"}),
+        ):
+            with self.subTest(index=index, change=change):
+                run = passing_android("adreno")
+                run["window_events"][index].update(change)
+                self.assert_gate({"android_adreno": "failed"}, android_adreno=self.write_android(run))
+
+    def test_rejects_mixed_self_tests_and_window_trace(self):
+        run = passing_android("mali")
+        for key, before, after in (
+            ("apk", "session=45", "session=46"),
+            ("cli", "vendor=0x13b5", "vendor=0x5143"),
+            ("apk", "device_id=0x92020010", "device_id=0x92020011"),
+        ):
+            with self.subTest(key=key, before=before):
+                mixed = {**run, key: run[key].replace(before, after)}
+                self.assert_gate({"android_mali": "failed"}, android_mali=self.write_android(mixed))
+
     def test_reports_failed_android_probe_reason(self):
         reason = "FAIL: restored: ANDROID_WINDOW_FAIL generation=45"
         report = self.write_android({

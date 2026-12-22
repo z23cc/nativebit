@@ -32,6 +32,7 @@ MIN_INTERVALS = 60
 FAST_INTERVAL_S = 1.0 / 110.0
 MIN_FAST_SHARE = 0.80
 MIN_SCREEN_FPS = 120
+OBSERVER_SOURCES = ("tick", "scroll", "text", "selection", "keyboard", "end")
 THERMAL_STATES = ("nominal", "fair", "serious", "critical")
 METRIC_NOTE = "CADisplayLink callback cadence; not presentation rate"
 
@@ -60,6 +61,8 @@ def evaluate_run(run: dict) -> dict:
         reasons.append(f"schema {run.get('schema')!r} != {RUN_SCHEMA}")
     if run.get("status") != "completed":
         reasons.append(f"run {run.get('status', 'missing')} ({run.get('end_reason', '?')})")
+    elif run.get("end_reason") not in ("decelerated", "drag_end"):
+        reasons.append(f"completed run has invalid end_reason {run.get('end_reason')!r}")
 
     start, end = run.get("start") or {}, run.get("end") or {}
     if not (_num(start.get("t")) and _num(end.get("t")) and end["t"] >= start["t"]):
@@ -81,12 +84,24 @@ def evaluate_run(run: dict) -> dict:
         reasons.append("composition not marked at run start")
     if comp.get("marked_at_end") is not True:
         reasons.append("composition not marked at run end")
-    if not (isinstance(checks, int) and isinstance(present, int) and checks > 0
+    if not (type(checks) is int and type(present) is int and checks > 0
             and present == checks and comp.get("first_loss") is None):
         reasons.append(f"composition present {present!r}/{checks!r} observer checks "
                        f"(first loss: {comp.get('first_loss')})")
 
-    stamps = (run.get("ticks") or {}).get("timestamp")
+    # The recorder increments exactly one source and one composition check per observation.
+    observers = run.get("observers")
+    if not isinstance(observers, dict) or not all(
+        type(observers.get(key)) is int and observers[key] >= 0 for key in OBSERVER_SOURCES
+    ):
+        reasons.append("observer counts missing or invalid")
+    elif (observers["end"] != 1 or observers["scroll"] == 0
+          or sum(observers[key] for key in OBSERVER_SOURCES) != checks):
+        reasons.append("observer counts disagree with scroll, end or composition checks")
+
+    ticks = run.get("ticks") or {}
+    stamps = ticks.get("timestamp")
+    targets = ticks.get("target")
     intervals: list[float] = []
     if not (isinstance(stamps, list) and all(_num(t) for t in stamps)):
         reasons.append("raw tick timestamps missing")
@@ -94,11 +109,13 @@ def evaluate_run(run: dict) -> dict:
         intervals = [b - a for a, b in zip(stamps, stamps[1:])]
         if any(d <= 0 for d in intervals):
             reasons.append("non-increasing tick timestamps")
-        if isinstance(checks, int):
-            ticks_seen = (run.get("observers") or {}).get("tick")
-            if ticks_seen != len(stamps) or checks < len(stamps):
-                reasons.append(f"tick observer count {ticks_seen!r} disagrees with "
-                               f"{len(stamps)} timestamps")
+        if (not isinstance(targets, list) or len(targets) != len(stamps)
+                or not all(_num(t) and t > stamp for t, stamp in zip(targets, stamps))):
+            reasons.append("tick target timestamps missing or inconsistent")
+        ticks_seen = observers.get("tick") if isinstance(observers, dict) else None
+        if ticks_seen != len(stamps):
+            reasons.append(f"tick observer count {ticks_seen!r} disagrees with "
+                           f"{len(stamps)} timestamps")
     fast = sum(1 for d in intervals if 0 < d <= FAST_INTERVAL_S)
     share = fast / len(intervals) if intervals else 0.0
     if len(intervals) < MIN_INTERVALS:
@@ -128,7 +145,7 @@ def _session_errors(runs: list[dict]) -> list[str]:
     if len(sessions) != 1 or not all(isinstance(s, str) and s for s in ids):
         errors.append(f"expected one non-empty session id, got {sorted(sessions)}")
     indices = [r.get("run_index") for r in runs]
-    if not all(isinstance(i, int) for i in indices) or indices != list(range(1, len(runs) + 1)):
+    if not all(type(i) is int for i in indices) or indices != list(range(1, len(runs) + 1)):
         errors.append(f"run_index must be 1..{len(runs)} in order without gaps, got {indices}")
     windows = [((r.get("start") or {}).get("t"), (r.get("end") or {}).get("t")) for r in runs]
     for (_, prev_end), (cur_start, _) in zip(windows, windows[1:]):

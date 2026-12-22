@@ -64,6 +64,12 @@ class AndroidLifecycleTests(unittest.TestCase):
                          ["initial", "landscape", "portrait", "background", "restored"])
         self.assertEqual(events[1]["sample"], "bbb")
 
+    def test_landscape_start_returns_to_landscape_after_restore(self):
+        rows = [event(1, "800x400", "bbb"), event(3), event(5, "800x400", "bbb"),
+                event(8, "0x0", "0"), event(11, "800x400", "bbb")]
+        self.assertEqual([e["stage"] for e in replay(rows)],
+                         ["initial", "portrait", "landscape", "background", "restored"])
+
     def test_rejects_stale_pixels_wrong_count_and_failed_previous_generation(self):
         for index, source, replacement in [
             (1, "bbb", "aaa"), (2, "aaa", "ccc"), (3, "presented=0", "presented=1"),
@@ -174,6 +180,17 @@ class AndroidLifecycleTests(unittest.TestCase):
 
 
 class DeviceReportTests(unittest.TestCase):
+    def test_new_device_run_invalidates_previous_pass_before_build(self):
+        with (TemporaryDirectory() as tmp, patch.object(spike, "OUT", Path(tmp)),
+              patch.object(spike, "check_toolchain", side_effect=SystemExit("build failed"))):
+            path = Path(tmp) / "emu_summary.json"
+            path.write_text('{"status":"passed"}')
+            for mode in ("--build-only", "--run-emu"):
+                with patch.object(sys, "argv", ["spike", mode]), self.assertRaisesRegex(
+                        SystemExit, "build failed"):
+                    spike.main()
+                self.assertEqual(path.exists(), mode == "--build-only")
+
     def test_failure_replaces_previous_pass_and_keeps_first_generation(self):
         args = argparse.Namespace(serial="emulator-5556", lifecycle=100, require_physical_gpu=False)
         reason = "FAIL: restored: ANDROID_WINDOW_FAIL generation=1809 sample=67de0001 alpha=0/0"
@@ -207,7 +224,7 @@ class PhysicalGpuGateTests(unittest.TestCase):
 
     def test_accepts_integrated_gpu_self_test(self):
         line = ('ANDROID_APK_SELFTEST_OK session=45 vk_type=cpu gpu="Mali G-Example" '
-                'type=integrated ts=64b/1.000ns fx_gpu_us=150.1 '
+                'type=integrated vendor=0x13b5 device_id=0x92020010 ts=64b/1.000ns fx_gpu_us=150.1 '
                 'wb_f0=2160x1440/gpu_us113.1/rgba_fnv123 wb_f1=2160x1440/gpu_us52.2/rgba_fnvabc')
         spike.require_physical_gpu(line, "APK self-test")
         for measured in ("150.1", "113.1", "52.2"):

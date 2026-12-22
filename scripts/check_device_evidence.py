@@ -42,39 +42,19 @@ def android_evidence(path: Path, family: str, check: dict) -> None:
         raise ValueError(f"Android requires at least {ANDROID_MIN_CYCLES} lifecycle cycles")
     if summary.get("alive") is not True:
         raise ValueError("Android APK liveness evidence missing")
+    events = summary.get("window_events", [])
+    if not isinstance(events, list) or len(events) != 1 + 4 * cycles:
+        raise ValueError("Android lifecycle checkpoints missing or incomplete")
+    session = android.apk_session(summary["apk"])
+    trace = android.WindowTrace(session, events[0]["pid"], require_gpu=True)
+    for event in events:
+        trace.append(event)
     for name, prefix in (("cli", "ANDROID_VULKAN_CLI_OK "), ("apk", "ANDROID_APK_SELFTEST_OK ")):
         line = summary.get(name, "")
         if not line.startswith(prefix):
             raise ValueError(f"Android {name} success record missing")
-        android.require_physical_gpu(line, name)
-
-    # The producer already checks lifecycle behavior on-device. Check that the
-    # saved result carries every checkpoint and the corresponding GPU evidence.
-    events = summary.get("window_events", [])
-    if len(events) != 1 + 4 * cycles or events[0].get("stage") != "initial":
-        raise ValueError("Android lifecycle checkpoints missing or incomplete")
-    for offset in range(1, len(events), 4):
-        turn, return_turn, background, restored = (e.get("stage") for e in events[offset:offset + 4])
-        if ({turn, return_turn} != {"landscape", "portrait"}
-                or (background, restored) != ("background", "restored")):
-            raise ValueError("Android lifecycle checkpoint order is invalid")
-    gpu_identity = None
-    previous_generation = 0
-    for event in events:
-        generation = event["generation"]
-        if type(generation) is not int or generation <= previous_generation:
-            raise ValueError(f"Android {event['stage']} generation {generation!r} must be an integer "
-                             f"greater than {previous_generation}")
-        previous_generation = generation
-        if event["stage"] == "background":
-            continue
-        problem = android.check_window_evidence(event, generation, require_gpu=True)
-        if problem:
-            raise ValueError(f"Android {event['stage']} generation {generation}: {problem}")
-        identity = tuple(event[key] for key in ("vk_vendor", "vk_device", "vk_type", "ts"))
-        if gpu_identity is not None and gpu_identity != identity:
-            raise ValueError("Vulkan device or timestamp capability changed during the Android run")
-        gpu_identity = identity
+        if android.require_physical_gpu(line, name) != android.window_gpu(events[0]):
+            raise ValueError(f"Android {name} and window Vulkan devices disagree")
     gpu = android.summarize_gpu(events)
     if gpu.get("family") != family:
         raise ValueError(f"expected {family} GPU, found {gpu.get('family')}")

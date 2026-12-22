@@ -224,7 +224,7 @@ class IOSAdmissionTests(unittest.TestCase):
                 self.assert_session_rejected(runs, "expected one non-empty session id")
 
     def test_run_indices_must_be_contiguous_and_ordered(self):
-        for indices in [(1, 2, 4), (1, 2, 2), (1, 3, 2)]:
+        for indices in [(1, 2, 4), (1, 2, 2), (1, 3, 2), (True, 2, 3)]:
             with self.subTest(indices=indices):
                 for run, index in zip(self.runs, indices):
                     run["run_index"] = index
@@ -268,6 +268,32 @@ class IOSAdmissionTests(unittest.TestCase):
         run = passing_run()
         run["observers"]["tick"] -= 1
         self.assert_rejected(admission.evaluate_run(run), "tick observer count")
+
+    def test_observers_must_account_for_every_composition_check(self):
+        for changes in ({"keyboard": -1, "text": 1}, {"end": True}, {"end": 0, "text": 1},
+                        {"scroll": 0, "selection": 91}, {"selection": 1}):
+            with self.subTest(changes=changes):
+                run = passing_run()
+                run["observers"].update(changes)
+                self.assert_rejected(admission.evaluate_run(run), "observer")
+        run = passing_run()
+        del run["observers"]["keyboard"]
+        self.assert_rejected(admission.evaluate_run(run), "observer")
+
+    def test_incomplete_or_unpaired_targets_break_the_streak(self):
+        for value in ([], [False] * 91, self.runs[1]["ticks"]["timestamp"]):
+            with self.subTest(first=value[:1]):
+                self.runs[1]["ticks"]["target"] = value
+                verdict = admission.evaluate(self.runs)
+                self.assertFalse(verdict["pass"])
+                self.assert_rejected(verdict["runs"][1], "target")
+
+    def test_completed_drag_cannot_have_an_abort_reason(self):
+        run = passing_run()
+        run["end_reason"] = "drag_end"
+        self.assertTrue(admission.evaluate_run(run)["pass"])
+        run["end_reason"] = "resign_active"
+        self.assert_rejected(admission.evaluate_run(run), "end_reason")
 
     def test_displacement_must_be_positive(self):
         run = passing_run()

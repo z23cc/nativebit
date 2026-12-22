@@ -1,6 +1,7 @@
 """Exercise the repository guards against isolated manifest changes."""
 
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,7 @@ class PackageBoundaries(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         manifests = subprocess.check_output(
-            ["git", "ls-files", "moon.work", "*moon.mod", "*moon.pkg", "*moon.pkg.in"],
+            ["git", "ls-files", "moon.work", "*moon.mod", "*moon.mod.in", "*moon.pkg", "*moon.pkg.in"],
             cwd=ROOT, text=True,
         )
         for path in manifests.splitlines():
@@ -46,6 +47,25 @@ class PackageBoundaries(unittest.TestCase):
 
     def test_existing_workspace(self):
         self.check()
+
+    def test_workspace_override_cannot_hide_stale_versions(self):
+        for source, dependency in (
+            ("apps/moon.mod", "z23cc/nativebit"),
+            ("bench/moon.mod", "z23cc/nativebit_runtime"),
+            ("templates/counter/moon.mod.in", "z23cc/nativebit"),
+        ):
+            with self.subTest(source=source):
+                path = self.root / source
+                original = path.read_text(encoding="utf-8")
+                changed, count = re.subn(
+                    rf'"{re.escape(dependency)}@[^"]+"', f'"{dependency}@999.0.0"', original
+                )
+                self.assertEqual(count, 1)
+                path.write_text(changed, encoding="utf-8")
+                try:
+                    self.check(f"{source} must import {dependency}@")
+                finally:
+                    path.write_text(original, encoding="utf-8")
 
     def test_unlisted_helper_cannot_bridge_to_a_host(self):
         self.add_import("apps/helper", 'import { "z23cc/nativebit/platform/macos", }')

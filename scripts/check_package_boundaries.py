@@ -73,6 +73,8 @@ members = {("." if root == SDK else root): root for root in MODULES}
 workspace = strip_comments(pathlib.Path("moon.work").read_text(encoding="utf-8"))
 if set(re.findall(r'"([^"]+)"', workspace)) != set(members):
     sys.exit("moon.work members differ from scripts/repo_layout.py")
+versions = {}
+manifests = {}
 local_imports = {}
 for member, source in members.items():
     path = pathlib.Path(member) / "moon.mod"
@@ -82,12 +84,25 @@ for member, source in members.items():
     actual_root = path.parent / (source_dir[1] if source_dir else ".")
     if not name or name[1] != MODULES[source] or actual_root.as_posix() != source:
         sys.exit(f"{path} has unexpected module name or source directory")
-    declared = {dep.split("@")[0] for dep in extract_imports(str(path))}
-    local = declared.intersection(MODULES.values())
+    version = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
+    if not version:
+        sys.exit(f"{path} missing module version")
+    versions[name[1]] = version[1]
     allowed = {MODULES[dep] for dep in LOCAL_DEPS[source]}
+    manifests[path] = allowed
     local_imports[source] = allowed | {MODULES[source]}
+
+# moon.work can resolve a local module even when a consumer still names an old release.
+manifests[pathlib.Path("templates/counter/moon.mod.in")] = {MODULES[SDK]}
+for path, allowed in manifests.items():
+    imports = extract_imports(path)
+    local = {dep.partition("@")[0] for dep in imports}.intersection(versions)
     if local != allowed:
         sys.exit(f"{path} local dependencies {sorted(local)} differ from {sorted(allowed)}")
+    for dep in sorted(imports):
+        module = dep.partition("@")[0]
+        if module in local and dep != f"{module}@{versions[module]}":
+            sys.exit(f"{path} must import {module}@{versions[module]}, found {dep}")
 
 for root, dirs, files in os.walk("."):
     dirs[:] = [d for d in dirs if not d.startswith(".") and d not in {"_build", "node_modules"}]

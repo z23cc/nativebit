@@ -11,12 +11,12 @@
 ## 1. 全局硬约束、预算红线与核心架构裁决
 
 ### 1.1 不可退让的 5 条铁律
-1. **RC 三原则（R1/R2/R3）**：`engine/` 所有保留结构与冷表零闭包、零 `&Trait` 对象字段、零用户 `Msg` 泛型、仅标量与代际 `StableId(idx, gen)` / 整数句柄（`engine/pkg.generated.mbti` 持续由 CI 守卫）。`SurfacePort` 与 `TextLayoutPort`/`IconPort` 同款，**严格仅作静态泛型约束参数 `fn[P : SurfacePort]`**，严禁作为 trait object 存入 `Scene`/`SceneExtState`/`Runtime`/`Element`。
+1. **RC 三原则（R1/R2/R3）**：`engine/` 所有保留结构与冷表零闭包、零 `&Trait` 对象字段、零用户 `Msg` 泛型、仅标量与代际 `StableId(idx, gen)` / 整数句柄（`packages/nativebit/engine/pkg.generated.mbti` 持续由 CI 守卫）。`SurfacePort` 与 `TextLayoutPort`/`IconPort` 同款，**严格仅作静态泛型约束参数 `fn[P : SurfacePort]`**，严禁作为 trait object 存入 `Scene`/`SceneExtState`/`Runtime`/`Element`。
 2. **纯 MoonBit 四后端同构**：`engine/`、`element/`、`base/` 零原生依赖、零 `@async`、零 `native-stub`，四后端（`wasm`/`wasm-gc`/`js`/`native`）全绿；`engine/` 与 `element/` 严禁导入 `json`；`base/` 严禁 `Runtime`/`request_scroll` 且全部 `Model` 实现 `#derive(Eq, Debug, ToJson, FromJson)`。
 3. **`examples/web_preview.wasm` 体积与 DCE 硬锁**：
    - 基线（`7035e33`）：**`97,212 B`**、**`484` 定义函数**、**`0` imports**（CI 锁定 `< 102,400 B` 且 `defined_funcs <= 484`）。
    - **Phase 3 严格预算**：
-     - 冻结 `engine/events.mbt`（`HostEvent` / `HostSignal` / `encode_event_ring` / `decode_event_ring`）、`SubmitResult`（`engine/types.mbt:371`）、`FrameArena` 热列、`LayoutStyle`、`PaintStyle`、`AcceptedHitEntry` 与 `Scene::encode`；
+     - 冻结 `packages/nativebit/engine/events.mbt`（`HostEvent` / `HostSignal` / `encode_event_ring` / `decode_event_ring`）、`SubmitResult`（`packages/nativebit/engine/types.mbt:371`）、`FrameArena` 热列、`LayoutStyle`、`PaintStyle`、`AcceptedHitEntry` 与 `Scene::encode`；
      - **Wave 1（P3.1–P3.2）与 Wave 3（P3.5–P3.6）硬锁 `0 B` / `0` 新函数**；
      - **Wave 2（P3.3–P3.4）**：`vl_origin_d`/`vl_total_h_d` **仅加在 `Scene`（绝不加进 `FrameArena`）**；`SurfaceQuad` 元数据优先复用 `SceneExtState` 既有标量/Map 容器类型且绝不从 `web_preview` 可达路径产生静态边；Phase 3 全阶段累计上限收紧至 **`<= 98,200 B`**（保留 `>= 4,200 B` 余量）、**`<= 484` 定义函数（0 新增）**、`0` imports。
 4. **NBFP v1 主包与 `NBEX` v1 向后兼容**：`base_v1_bytes` 100% 不变；宿主离屏表面走 `NBEX` v1 能力位 `host_cap_offscreen_surface = 1U << 2`（`host_cap_all = 0x7U`）与 `kind = 3U`，无能力旧宿主走占位 Quad 降级。
@@ -40,13 +40,13 @@
 > **本波次 `web_preview.wasm` 增量硬限：`0 B`、`0` 函数。**
 
 ### 2.1 P3.1 — 多窗口协调器、统一有序账本、退出握手、共享域释放与 ProMotion 节拍
-1. **统一原生建窗原语与角色隔离（`nb_host.h` / `nb_window_macos.m` / `platform/macos/host.mbt`）**：
+1. **统一原生建窗原语与角色隔离（`nb_host.h` / `nb_window_macos.m` / `packages/nativebit/platform/macos/host.mbt`）**：
    - `int64_t nb_host_window_create_ex(int64_t app_handle, uint32_t role, uint32_t domain_policy, uint32_t owner_window_id, const uint8_t *title_utf8, int32_t title_len, int32_t width_pt, int32_t height_pt)`（`0` = 失败）：
      - `role`：`0 = Peer`、`1 = AuxiliaryNonactivating`；`domain_policy`：`0 = MainShared`、`1 = NewIsolated`。
      - `window_id : UInt32` 全局单调递增非零，耗尽返回 `0`（永不回绕）；单进程至多一个前台 AppKit 泵 `AppContext`，离屏测试上下文保持独立可用。
      - MoonBit 侧 `NativeWindow::open(app, spec : WindowSpec) -> NativeWindow raise HostError`，`new` / `new_inspector_panel` 为其薄封装。
 2. **统一有序调度账本（Sequenced Dispatch Ledger）与显式栅栏确认**：
-   - **保留 `engine/events.mbt` 冻结**：`HostEvent` 字节环零改动（`web_preview.wasm` 0 B）；同时新增 `element/host_command.mbt`（`HostCommand` 四变体全部在 **P3.1** 定义，消除 P3.1/P3.2 拆分矛盾）：
+   - **保留 `packages/nativebit/engine/events.mbt` 冻结**：`HostEvent` 字节环零改动（`web_preview.wasm` 0 B）；同时新增 `element/host_command.mbt`（`HostCommand` 四变体全部在 **P3.1** 定义，消除 P3.1/P3.2 拆分矛盾）：
      ```moonbit
      pub(all) enum DialogResult { Selected(Array[String]); Cancelled; Failed(String) }
      pub(all) enum HostCommand {
@@ -67,7 +67,7 @@
      - 协调器在安全点完成确认/保存/销毁全部窗口与资源后，调用 `nb_host_app_confirm_quit(app, token)`：原生设置 `authorizedQuitToken = token` 并触发 `[NSApp terminate:nil]` → 第二次 `applicationShouldTerminate:` 校验令牌匹配后清空令牌并返回 `NSTerminateNow`；用户取消退出则调用 `nb_host_app_cancel_quit(app, token)`。
    - 窗口关闭（红叉/`Cmd+W`）仅发该窗 `CloseRequested`；最后活跃 `Peer` 关闭时协调器自动关闭全部 `AuxiliaryNonactivating` 面板并退出。
 4. **共享资源域的原子释放（`Scene::release_all_shapes` + `Runtime::dispose`）**：
-   - 在 `engine/layout.mbt` 新增 Runtime 独占冷方法 `pub fn[T : TextLayoutPort] Scene::release_all_shapes(self : Scene, shaper : T) -> Unit`（`web_preview.wasm` 不可达，**0 B / 0 函数**）：仅当 `shaper.font_epoch() == self.font_epoch` 时释放 `self.stale_shape_ids`（防止未布局即关窗泄漏）及全部存活 `self.shaped[*]`（释放同时清空槽位避免重复释放），随后无条件清空 `stale_shape_ids`/`shaped`/`shaped_text`/`measure_cache`。
+   - 在 `packages/nativebit/engine/layout.mbt` 新增 Runtime 独占冷方法 `pub fn[T : TextLayoutPort] Scene::release_all_shapes(self : Scene, shaper : T) -> Unit`（`web_preview.wasm` 不可达，**0 B / 0 函数**）：仅当 `shaper.font_epoch() == self.font_epoch` 时释放 `self.stale_shape_ids`（防止未布局即关窗泄漏）及全部存活 `self.shaped[*]`（释放同时清空槽位避免重复释放），随后无条件清空 `stale_shape_ids`/`shaped`/`shaped_text`/`measure_cache`。
    - 原生 `nb_host_release_shape` 升级为在 `domain->_lock` 下原子校验 `(shape_id, expected_font_epoch)`（与 P2.11 `nb_host_release_icon` 同源，杜绝 epoch 竞态误删）。
    - `Runtime::dispose(self, shaper, icon_port)`（幂等、置 `disposed = true` 冻结后续分配）在 `win.destroy()` 前依次释放 shapes、icons（及 P3.4 surfaces），绝不 bump 共享域 epoch。
 5. **多屏 ProMotion 帧节拍与 Live Resize 确定性多窗治理**：
@@ -88,7 +88,7 @@
    - 仅使用 `beginSheetModalForWindow:completionHandler:`（禁 `runModal`）；结果表归 `AppContext` 所有直至 MoonBit 显式 `nb_host_dialog_read` + `nb_host_dialog_release(app, req_id)` 消费释放——宿窗关闭**仅取消 `Pending` 请求**（绝不覆盖已落盘的终态 `Selected`），过期原生回调校验令牌后丢弃。纯 MoonBit 侧提供 `DeterministicDialogPort`。
 3. **经 macOS 实测验证的可重现 `.app` 打包流水线（`scripts/package_macos_app.sh`）**：
    - 基于本机实测（直接 `moon build --release --strip` 仍残留 `libruntime.a(runtime-backtrace.o)` 绝对构建路径导致双目录哈希不等；**复制后先执行 `/usr/bin/strip -S` 再签名则逐字节相等**），冻结精确顺序：
-     1. 固定 MoonBit 工具链 / SDK / deployment target，构建 `-fobjc-arc -Wall -Wextra -Werror -O2` 静态库与 `moon build --target native --release --strip examples/workbench`（`--universal` 需真实 `arm64` + `x86_64` 产物经 `lipo` 合并）；
+     1. 固定 MoonBit 工具链 / SDK / deployment target，构建 `-fobjc-arc -Wall -Wextra -Werror -O2` 静态库与 `moon build --target native --release --strip apps/workbench`（`--universal` 需真实 `arm64` + `x86_64` 产物经 `lipo` 合并）；
      2. 拷贝可执行文件进 `NativeBit.app/Contents/MacOS/NativeBit` 并执行 **`/usr/bin/strip -S`** 剥离绝对调试路径；
      3. 组装 `Info.plist`（固定 Bundle ID / `APPL` / `NSHighResolutionCapable` / minOS）与入库 `NativeBit.icns`，按 `SOURCE_DATE_EPOCH` 规范化权限与时间戳；
      4. 最后执行 `codesign --force --sign - --timestamp=none`，并以 `codesign --verify --strict`、`plutil -lint`、`otool -L`（仅系统库/Framework）及**双不同绝对构建根目录**的相对路径/权限/内容哈希清单逐字节比对作为硬门禁（Developer ID / Notarization 另立公网分发里程碑）。
@@ -100,10 +100,10 @@
 > **本波次为 Phase 3 唯一触碰 `engine/` 的波次；全阶段 `web_preview.wasm` 累计硬锁 `<= 98,200 B`、`<= 484` 定义函数、`0` imports。**
 
 ### 3.1 P3.3a — 多行编辑器完备化（单点 `EditOp` 录制 + `ClickTracker` + 翻页/缩进）
-> **现状复用**：`engine/text_edit.mbt` 已具备粘性 `goal_x_pt`（`:1056-1126`）、软折行亲和性（`:744-790`）、按词移动（`:250-332`）与 L1 组字阻断。
+> **现状复用**：`packages/nativebit/engine/text_edit.mbt` 已具备粘性 `goal_x_pt`（`:1056-1126`）、软折行亲和性（`:744-790`）、按词移动（`:250-332`）与 L1 组字阻断。
 
 1. **单点 `EditOp` 通道与纯值 `EditHistory`（根除 diff 歧义与 IME 丢弃失同步）**：
-   - `TextEditState` 结构体保持 100% 不变（保护整值 `!=`、IME 镜像与 D3 `ToJson`）；在 `engine/edit_history.mbt` 定义纯值 `EditOp` 与 `EditHistory`（上限 **200 条记录** 且总正文 **<= 1M UTF-16 码元**；单条超过 1M 码元则清空历史）。
+   - `TextEditState` 结构体保持 100% 不变（保护整值 `!=`、IME 镜像与 D3 `ToJson`）；在 `packages/nativebit/engine/edit_history.mbt` 定义纯值 `EditOp` 与 `EditHistory`（上限 **200 条记录** 且总正文 **<= 1M UTF-16 码元**；单条超过 1M 码元则清空历史）。
    - **单点发射**：`element/runtime.mbt` 的单一咽喉 `commit_text_edit` 新增可选回调 `on_edit_op : ((@engine.TextEditState, @engine.EditOp) -> Msg)?`，记录 **filter 之后** 的真实操作类型（`Insert | Delete | Replace | Paste | Cut | ImeCommit | AxSetValue`），涵盖打字、粘贴/剪切、失焦提交（`sync_ime_owner_change` 的 blur-commit `element/runtime.mbt:849-858` 必须改道经 `commit_text_edit` 发出）、AX `SET_VALUE` 及全部 IME 退出路径（`ProgrammaticClear` 由 `base::UndoableEditField` 处理 Clear `Msg` 时直接记入，不经 `commit_text_edit`）。
    - **IME 铁律**：`ime_base` 按 `(owner, ime_session_id)` 建键（外部覆盖丢弃路径 `runtime.mbt:1316-1328` 丢弃 `ime_base` 并由应用清空历史）；从进入组字瞬间快照（含被替换的原选区）到首个非组字状态（无论经 `insertText` 提交、`unmark`、`blur-commit`，还是**替换选区后 Esc/`discard_ime` 删除选区**），统一合并为**单条 `ImeCommit` 记录**（若最终文本与 `ime_base` 完全相同则不入栈）；组字期间触发 Undo/Redo 为 no-op。
    - **合并与安全校验**：无时钟确定性合并要求：同 `kind`（`Paste`/`Cut` 永不合并）、`prev.sel_after == cur.sel_before`、相邻偏移、无 `\n`、不跨空白→单词边界；Undo/Redo 应用前断言 `text[start .. start + inserted.len] == inserted`，失配时安全清空历史（绝不静默误删字符）；任何绕过 `EditOp` 的外部文本覆盖必须显式清空历史。
@@ -120,13 +120,13 @@
 ### 3.2 P3.3b — 可变行高 `VirtualList`（`Scene` 独占列 + 双 Fenwick 自适应 + `VarListEditLog`）
 1. **热/冷单写者切分（精确列举全部 `vl_row_h` 路径与防覆写）**：
    - **`FrameArena` 零新增 `Double` 列**（较 v1 削减约一半 `web_preview.wasm` 增量）：仅在 `Scene` 新增 `vl_origin_d : Array[Double]` 与 `vl_total_h_d : Array[Double]`。
-   - **4 处共享热路径改按 `(self.control_flags[slot] & ctrl_virtual_list) != 0U` 门控**并直接读取 `vl_total_h_d[slot]` 与 `vl_origin_d[slot]`：`engine/layout.mbt:465`、`engine/frame_arena.mbt:648`（`set_scroll_offset_d`）、`:715`（`max_scroll_d`）、`:737`（`child_origin_d`）。
+   - **4 处共享热路径改按 `(self.control_flags[slot] & ctrl_virtual_list) != 0U` 门控**并直接读取 `vl_total_h_d[slot]` 与 `vl_origin_d[slot]`：`packages/nativebit/engine/layout.mbt:465`、`packages/nativebit/engine/frame_arena.mbt:648`（`set_scroll_offset_d`）、`:715`（`max_scroll_d`）、`:737`（`child_origin_d`）。
    - **明确模式隔离（4 处定高路径凭 `vl_row_h == 0.0` 自动跳过）**：
      - 定高 VL 维持 `vl_row_h > 0.0 && vl_bucket_h > 0.0`，`write_node_fields` 按 `vl_first_row * vl_row_h` / `vl_total_rows * vl_row_h` 写入 `vl_origin_d`/`vl_total_h_d`（与既有 100k 定高快路径和 `PersistSlice 1_999_000.1` **逐 bit 相等**）；
-     - 变高 VL 强制 `vl_row_h = 0.0 && vl_bucket_h = 0.0`，从而让定高专属路径自动跳过：`frame_arena.mbt:753`（`virtual_list_state`）、`:777`（`collect_virtual_list_ids`）、`:791`（`virtual_list_needs_bucket`）与 `engine/persist.mbt:131`（固定 `export_scrolls_dfs` 分支），`element/` 侧 AD 与恢复逻辑按变高 API 接管；
+     - 变高 VL 强制 `vl_row_h = 0.0 && vl_bucket_h = 0.0`，从而让定高专属路径自动跳过：`frame_arena.mbt:753`（`virtual_list_state`）、`:777`（`collect_virtual_list_ids`）、`:791`（`virtual_list_needs_bucket`）与 `packages/nativebit/engine/persist.mbt:131`（固定 `export_scrolls_dfs` 分支），`element/` 侧 AD 与恢复逻辑按变高 API 接管；
      - `write_node_fields` 遇 `new_vl_row_h == 0.0` 时仅在 `!reused` / `free_subtree` 归零，**跳过覆写 `vl_origin_d`/`vl_total_h_d`/`vl_total_rows`/`vl_first_row` 且不将其计入 `vl_changed`**，绝不覆写冷路径写入的值或误清 `measure_cache`！
      - **`virtual_list_var` 行包装器布局铁律**：每个已物化行包装器在 `lower` 时必须强制 **`flex_shrink = 0.0` 且主轴 `h = Auto`**（否则父容器视口定高 + 240 pt overscan 会触发 Flexbox 无底线压缩导致自适应 `est_q` 越压越小、永不收敛）；`VarHeightIndex` 测量并回写每行布局结果主轴尺寸；Runtime 独占入口 `Scene::set_var_vl_metrics(id, total_rows, first_row, origin_d, total_h_d)` 同步 `vl_total_rows`/`vl_first_row` 供 P3.5 AX 一致读取。
-2. **双 `Int64` Fenwick 自适应均值索引（`engine/var_height_vl.mbt`）**：
+2. **双 `Int64` Fenwick 自适应均值索引（`packages/nativebit/engine/var_height_vl.mbt`）**：
    - 使用两棵 `Int64` 1/64-pt Fenwick 树（`sum_measured_q`、`count_measured`），全局估计行高 `est_q` 动态取已测行均值（未测时用初始 `initial_est_pt`）：
      - `prefix_q(r) = (r - count_measured(r)) * est_q + sum_measured_q(r)`，**`est_q` 变化为 `O(1)`，彻底解决 `k=10` 慢收敛问题**；
      - `prefix_pt`、`row_at_y`、`set_measured` 与**尾追加快路径 `push(n)`** 均为 `O(log n)`；中段 `splice(pos, del, ins)` 重建 `O(n)`。
@@ -139,7 +139,7 @@
 
 ### 3.3 P3.4 — 受控宿主离屏表面逃生舱（`NBEX` v1 `SurfaceQuad` + 强租约三槽环）
 1. **声明式原语、静态泛型 `SurfacePort` 与专用 `push_surface_quad`**：
-   - `engine/surface_port.mbt`（Runtime 独占，R1/R2/R3 合规）：
+   - `packages/nativebit/engine/surface_port.mbt`（Runtime 独占，R1/R2/R3 合规）：
      - `SurfaceRef { id : UInt32, gen : UInt32 }`、`SurfaceFit { Stretch, TopLeft1to1 }`；
      - `pub(open) trait SurfacePort`（仅作静态泛型约束，禁 trait object）：`is_alive(Self, SurfaceRef) -> Bool`、`size_px(Self, SurfaceRef) -> (Int32, Int32)?`、`revision(Self, SurfaceRef) -> UInt64`、`release(Self, SurfaceRef) -> Unit`，配纯 MoonBit `MockSurfacePort` 供四后端与 `--script surface-ext` 测试。
      - `element::surface(ref_, w_pt, h_pt, fit~ = TopLeft1to1, bg~ = @nb.Color::transparent())`（强制 `border = 0`、`shadow = none`）。
@@ -171,7 +171,7 @@
 ### 4.1 P3.5 — 纯 `element/` 按需 `NSAccessibility` 树与 `NBAX` v1
 1. **无动作节点全覆盖映射（`web_preview.wasm` 0 B）**：
    - `Element[Msg]` 新增 `ax_role_flags : UInt32`（`Group=1..Dialog=10`, `ax_flag_hidden=1<<16`）与 `ax_label : String`（`Element::map` 透传），经 `.ax(role~, label~)`、`.ax_label(s)`、`.ax_hidden()` 声明；`lower()` 写入临时 `Map[Int32, AxMeta]`（**绝不**污染 `ActionTable` 或 `SceneColdState` / `ArenaColdData`）。
-   - 在 `engine/packet_ext.mbt`（或 `engine/inspector.mbt`）新增 Runtime 独占冷辅助 `pub fn Scene::stable_ids_in_arena_order(self : Scene, arena : FrameArena) -> Array[StableId]`（复用 `sync_ext_walk` 同源遍历，`web_preview` 不可达 -> **0 B / 0 函数**）；每次 `reconcile` 后整体重建 `Runtime.ax_by_pk : Map[UInt64, AxMeta]`，并在 `frame_settle_final_result` 的 `Accepted` 边界同步冻结进 `AxSnapshot`。
+   - 在 `packages/nativebit/engine/packet_ext.mbt`（或 `packages/nativebit/engine/inspector.mbt`）新增 Runtime 独占冷辅助 `pub fn Scene::stable_ids_in_arena_order(self : Scene, arena : FrameArena) -> Array[StableId]`（复用 `sync_ext_walk` 同源遍历，`web_preview` 不可达 -> **0 B / 0 函数**）；每次 `reconcile` 后整体重建 `Runtime.ax_by_pk : Map[UInt64, AxMeta]`，并在 `frame_settle_final_result` 的 `Accepted` 边界同步冻结进 `AxSnapshot`。
    - 默认推导与过滤：`Text` → `StaticText`、`ctrl_text_input` → `TextField`/`TextArea`（抑制内部 `ctrl_editable_text`）、可点/可聚焦 `Box` → `Button`（拼接子文本上限 256 CU）、`ctrl_virtual_list` → `List`（仅暴露已物化行并携带绝对 `row_index`/`row_count`，兼容定高与变高 VL）；过滤 `Exiting` 与 `< accepted_inert_floor`，保留零面积聚焦节点；`ctrl_disabled` 保留并置 `enabled = false`。
 2. **空闲激活、尾沿刷新与 30s 滞回（彻底杜绝首帧/尾帧失踪）**：
    - 首次 AppKit AX 查询触发 `axActive = YES` 并投递唤醒事件；协调器检测到 `axActive` 从 `false → true` 时，**复刻 `InspectorSnapshot` 空闲物化路径**：若窗口已至少接受过一帧且干净（`!is_mutated_since_accept && !last_submit_rejected`），**零额外提交**直接从已接受状态物化并推送首份 `NBAX` 快照；否则请求 1 帧捕获，绝不在 `Retry` 推送候选几何。
@@ -203,7 +203,7 @@ Phase 3 主线**仅落地测量仪器与实测决策文档 `docs/phase3-gate-dec
 | **Opt-4 · 双进程热重载** | 旗舰工作台开发期重启统计、重启→可交互 ms 与 `PersistRestoreReport` | 接入真实 PTY/LSP 后重启→可交互 **p50 > 2000 ms**，或每周 ≥3 次 `LiveState` 丢失阻塞且日均重启 >20 次（归 Phase 4 专题）。 |
 
 ### 4.3 P3.6 — 旗舰工作台演进与 Electron / NSH 量化基准体系
-1. **旗舰工作台（原地演进 `examples/workbench`，不新增 `examples/studio`）**：
+1. **旗舰工作台（原地演进 `apps/workbench`，不新增 `apps/studio`）**：
    - 既有 **9 条 CI `--script` 门禁**（`builtin`..`inspector-ext`）全部原样通过，新门禁严格**追加**于末尾：`multi-window-shell`、`editor-varlist`、`surface-ext`、`ax-tree`。
    - 组合形态：主 `Peer` 窗（100k 定高 VL + 含 Undo/Redo/双三击的多行中文 IME 编辑器 + `Cmd+K` + 嵌套菜单 + 原生菜单栏 + Open/Save 文件面板）+ 第二 `Peer` 窗（可变行高 AI/日志流 + 实时 `SurfaceQuad` Metal 图表/终端）+ `Cmd+Option+I` 非激活只读 Inspector + 按需 VoiceOver 无障碍树 + 可重现 `NativeBit.app`。
 2. **双层基准套件（`bench/run_bench.py` + `bench/electron-baseline/`）**：
@@ -224,7 +224,7 @@ Phase 3 主线**仅落地测量仪器与实测决策文档 `docs/phase3-gate-dec
 | **P3.3** | Wave 2 | 单点 `EditOp` + `EditHistory` + `base::UndoableEditField`、`ClickTracker`、L1/L2 多行翻页 & L4 `Ctrl+Tab`、可变行高 `VirtualList`（`Scene` 独占列 + `flex_shrink=0/Auto` + 双 Fenwick 自适应 + 滑窗 `VarListEditLog` + `encode/decode_vl_anchor_var`） | **`<= +200 B` / 0 函数**（`<= 97,500 B` / 484） | 100k 定高与 `PersistSlice 1_999_000.1` 逐 bit 不变；IME 替换选区后丢弃组字 Undo 准确；50 行前插与上滚锚点漂移 `0 px`；`k=10` 3 帧内收敛；四后端 `dump_tree` 逐字节一致；产出 10k/100k/1M 文档基准。 |
 | **P3.4** | Wave 2 | 静态泛型 `SurfacePort` + `MockSurfacePort`、专用 `push_surface_quad`（支持透明占位 + 节点圆角）、`NBEX` kind-3 严检 + 单一缓存 `host_caps` + 通用游标推进、强租约 Metal 3 槽环 + 逐消费端 `poll_surfaces` 标脏 + `surfacePSO` | **`<= +250 B` / 0 函数**（累计 `<= 98,200 B` / 484） | C/MoonBit kind-3 坏包（含 `icon_epoch=0`、`p3` 保留位）100% 一致；`icon→surface→icon` 与空裁剪对齐；多窗共享同一 `SurfaceRef` 发布新帧后双方均标脏重绘；`MTL_DEBUG_LAYER=1` 通过透明占位、1:1 像素交集、sRGB 半透明饱和色、圆角 SDF、在途销毁与无槽 `Retry` 零 pin 泄漏。 |
 | **P3.5** | Wave 3 | `element/` AX 元数据 + `Scene::stable_ids_in_arena_order`、`element/ax_packet.mbt`（72B `NBAX` v1 + 不可变宿主值仓库四态分块 + 2 MiB/2 MiB 标签值双分池）、空闲零提交首帧物化与尾沿/30s 定时器、单窗 `NbAxElement` 缓存 + 账本无重入动作 | **0 B / 0 函数** | `test_ax_bridge.m` 验证坏包拒收、未变非聚焦字段保持可见、节流 `A→B→B` 与缓存重置后基线不复用 `A`、纯标签 9,000×256-CU 按钮触达 2 MiB 标签预算按 UTF-16 标量边界截断并置 `str_truncated`、256×64KiB 变更字段分块不超 16 MiB、包装器代际与销毁失效、负原点多屏翻转、空闲首帧即达、AX 动作零同步重入与双侧语义校验；`--script ax-tree` 四后端通过；`[manual-foreground]` VoiceOver + Accessibility Inspector 验收。 |
-| **P3.6** | Wave 3 | 旗舰 `examples/workbench` v3、Opt-1..4 仪器与 `docs/phase3-gate-decisions.md`、`bench/run_bench.py` + `bench/electron-baseline/` + `docs/phase3-benchmark-report.md` | **0 B / 0 函数**（终态 `<= 98,200 B` / `<= 484` / `0` imports） | 原 9 条 + 新 4 条 `--script` 全绿；`MTL_DEBUG_LAYER=1` 全绿；PR CI 零墙钟门禁；进程树口径基准报告含完整披露块。 |
+| **P3.6** | Wave 3 | 旗舰 `apps/workbench` v3、Opt-1..4 仪器与 `docs/phase3-gate-decisions.md`、`bench/run_bench.py` + `bench/electron-baseline/` + `docs/phase3-benchmark-report.md` | **0 B / 0 函数**（终态 `<= 98,200 B` / `<= 484` / `0` imports） | 原 9 条 + 新 4 条 `--script` 全绿；`MTL_DEBUG_LAYER=1` 全绿；PR CI 零墙钟门禁；进程树口径基准报告含完整披露块。 |
 
 ---
 

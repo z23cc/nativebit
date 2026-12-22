@@ -20,7 +20,7 @@ tab's scope, panel and ID. Append content to the panel using that scope.
 Reordering tabs preserves the content while the active ID stays the same.
 The standalone `@dock_ui.split_view` returns handles for the two panes.
 
-See [Studio](../examples/studio/) for a working dock and workspace persistence.
+See [Studio](../apps/studio/) for a working dock and workspace persistence.
 
 ## Persist the layout
 
@@ -44,6 +44,6 @@ original layout available to the caller.
 ## Verify
 
 ```sh
-moon check dock/layout dock/signal --deny-warn --target all
-moon test dock/layout dock/signal --deny-warn --target all
+moon check packages/nativebit/dock/layout packages/nativebit/dock/signal --deny-warn --target all
+moon test packages/nativebit/dock/layout packages/nativebit/dock/signal --deny-warn --target all
 ```

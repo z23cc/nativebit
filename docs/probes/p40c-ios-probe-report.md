@@ -24,7 +24,7 @@
 
 ## 1. 构建方式（`scripts/build_ios_probe.py`）
 
-1. **取 MoonBit 生成 C**：`examples/ios_probe` 声明 `pkgtype(kind: "foreign_library")`，导出函数用 `#export_name` 标注。`moon build --target native --release --deny-warn --output-json` 返回 artifact 路径，同目录下恰好一个整程序 C 文件 `ios_probe.c`（9,779,679 B / 210,044 行），脚本断言只有这一个，并检查 4 个导出符号都在。**moon 自带的 `ios_probe.a` 不使用**：其中有预编译的 macOS `libmoonbitrun.o`（mimalloc）、`moonbit_simdutf.o`、`simdutf.o`，这正是 §6.1 第 4 条所述链接被拒的根源。
+1. **取 MoonBit 生成 C**：`experiments/ios_probe` 声明 `pkgtype(kind: "foreign_library")`，导出函数用 `#export_name` 标注。`moon build --target native --release --deny-warn --output-json` 返回 artifact 路径，同目录下恰好一个整程序 C 文件 `ios_probe.c`（9,779,679 B / 210,044 行），脚本断言只有这一个，并检查 4 个导出符号都在。**moon 自带的 `ios_probe.a` 不使用**：其中有预编译的 macOS `libmoonbitrun.o`（mimalloc）、`moonbit_simdutf.o`、`simdutf.o`，这正是 §6.1 第 4 条所述链接被拒的根源。
 2. **编译参数**：沿用 moon 自身的 `-fwrapv -fno-strict-aliasing -ffp-contract=off -Wno-unused-value -O2`，去掉 `-DMOONBIT_USE_SIMDUTF`，分配器从 `MOONBIT_ALLOCATOR_MIMALLOC` 改为 `MOONBIT_ALLOCATOR_SYSTEM`（mimalloc 只有 macOS 预编译对象，没有源码）。生成 C 与 runtime C 必须用同一个分配器宏，否则 `moonbit_malloc` 实现会不一致。
 3. **运行时 C**：只需要 `runtime.c`、`utf.c`（纯 C 标量路径）、`backtrace.c`，外加补丁后的 `env.c`。链接器没有要求其他 runtime 文件（`fs.c`、`thread_pool.c` 等都不需要）。
 4. **共享层与宿主**：`platform/apple/native/*.m` 与 `platform/ios_probe/*.m` / `.c` 都用 `-fobjc-arc -Wall -Wextra -Werror -O2` 编译；生成 C 与 runtime C 不加 `-Werror`，但实测 **0 条警告**。
@@ -34,7 +34,7 @@
 
 - 生成 C 定义了 `void moonbit_init(void)`（内部调用 `moonbit_runtime_init(0, 0)` 并初始化全局量），没有构造函数，也没有 `main`。宿主在第一次调用导出函数前，通过 `dispatch_once` 调用它一次。
 - 导出函数只用标量（`Int64`/`Float`/`UInt64`/`Int32`）：`nb_ios_probe_abi_version`、`nb_ios_probe_run_workbench`、`nb_ios_probe_stat`。帧字节反向走 `#borrow` extern `nb_ios_probe_host_submit(frame_index, base, len, sidecar, len)`，ObjC 在回调内同步提交，返回真实的 `NB_SUBMIT_*`。离屏自测调用 `nb_host_offscreen_submit_ext` 并留存包副本，界面直接提交到 drawable。
-- `examples/ios_probe` 内含 iOS 用的 `TextLayoutPort` / `IconPort`（直接调用 `nb_host_shape_*` / `nb_host_register_sf_symbol`，与 macOS shaper 同一合同）。因此包内的 `shape_id` / `icon_id` 能在同一个 app handle 的 Metal 图集中解析，提交结果是 `Accepted`，不会退化成 `NeedReshape`。
+- `experiments/ios_probe` 内含 iOS 用的 `TextLayoutPort` / `IconPort`（直接调用 `nb_host_shape_*` / `nb_host_register_sf_symbol`，与 macOS shaper 同一合同）。因此包内的 `shape_id` / `icon_id` 能在同一个 app handle 的 Metal 图集中解析，提交结果是 `Accepted`，不会退化成 `NeedReshape`。
 - 启动期能力协商：`rt.set_host_caps(nb_host_app_caps)`、`set_shell_caps(nb_host_shell_caps)`、`set_primary_mod(nb_host_primary_mod)`。iOS 外壳能力位 `0x7E0` = TOUCH_DIRECT | SOFT_KEYBOARD | SAFE_AREA_INSETS | SF_SYMBOLS | SYNC_CLIPBOARD | RELIABLE_AX_DETECTION；`primary_mod = NB_MOD_META`。不协商 render caps 时，SF Symbol 会退化成实心方块（实测确认过），所以这一步是必需的。
 
 ## 2. `env.c` 补丁锁定（`platform/ios_probe/env_c_patch.json`）
@@ -142,7 +142,7 @@ IOS_PROBE_SIM_UI launch="dev.nativebit.iosprobe: 8543" running_after_8s=1 screen
 - 正式宿主仍需接入按需 `CADisplayLink` 调度，在真机验证前后台切换与呈现。
 - **真机（准入证据 3）**：没有签名身份和描述文件，device `.app` 只做了 ad-hoc 签名，不可安装。`IME / Hz` 页面只采集系统 `UITextView` 滚动期间的组字与刷新回调，门禁见 [§7](#7-phase-5-8-签名真机准入门禁)。仍需真机确认候选窗和最终选词，后续自绘输入也须独立验证。
 - **分配器偏差**：iOS 用系统 malloc（`MOONBIT_ALLOCATOR_SYSTEM`），没有用 mimalloc，且 Simulator 跑在虚拟化环境中（`moonbit_ms=1623.99` 含软件/虚拟化开销），性能与 macOS 不可直接比较。若 P4.4 要用 mimalloc，需要上游提供源码或 iOS 对象。
-- **代码复用**：`examples/ios_probe/ports.mbt` 中的 shaper / icon port 与 `platform/macos/host.mbt` 同构，有重复。P4.4 应把它们抽成 Apple 共享 MoonBit 包，而不是继续复制。
+- **代码复用**：`experiments/ios_probe/ports.mbt` 中的 shaper / icon port 与 `packages/nativebit/platform/macos/host.mbt` 同构，有重复。P4.4 应把它们抽成 Apple 共享 MoonBit 包，而不是继续复制。
 - `platform/apple/native/` **未改动**，零 AppKit 门禁仍为绿。
 
 ## 7. Phase 5 §8 签名真机准入门禁

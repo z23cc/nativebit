@@ -1,6 +1,6 @@
 # NativeBit Phase 5 实施规范
 
-> 历史说明：文中的 Elm 示例对应旧版 SDK。当前项目请参阅[升级到 Signal](README.md#升级到-signal)和[控件接口](../widgets/pkg.generated.mbti)。
+> 历史说明：文中的 Elm 示例对应旧版 SDK。当前项目请参阅[升级到 Signal](README.md#升级到-signal)和[控件接口](../packages/nativebit/widgets/pkg.generated.mbti)。
 
 **实施稿 R4 · 2026-12-13 · 初始基线 `bb7c656`**。目标是让外部开发者用同一份 MoonBit 应用逻辑构建、运行并验证自己的窗口。版本号 `0.2.0` 是开发者预览目标。本文中未在实测记录列出的 API、命令和阈值均为拟议合同。发布、签名、上传和修改默认分支另行执行。
 
@@ -47,7 +47,7 @@ web/        绑定同一 counter_app 与初值，由浏览器驱动初始化、�
 ```
 
 - 桌面提供静态泛型单窗 `run`，参数为应用、初值、标题和初始内容区逻辑宽高。非法尺寸在创建窗口前失败。默认标准标题栏。返回正常退出或可诊断的错误，入口决定进程退出码。库不吞掉帧编码和宿主异常。
-- 首版只处理一个普通窗口和系统关闭。初值与 `App` 分离，避免为了启动再设计一套 builder。应用不创建 GPU 设备、不写 FFI、不依赖 `examples/workbench_app`。布局优先使用已有 Flex 约束。确有响应式断点需求时，在纯包显式传递视口变更，禁止偷读平台状态。
+- 首版只处理一个普通窗口和系统关闭。初值与 `App` 分离，避免为了启动再设计一套 builder。应用不创建 GPU 设备、不写 FFI、不依赖 `apps/workbench_app`。布局优先使用已有 Flex 约束。确有响应式断点需求时，在纯包显式传递视口变更，禁止偷读平台状态。
 - 多窗、文件面板、托盘、外部表面、菜单、检查器保留现有低层入口。主修饰键、双击间隔、渲染和外壳能力从宿主注入。仅公布 SDK 真正接通的能力。
 
 **可选命令接口的边界**。5.0B 保留最小的 `run`。5.2 增加独立的 `run_with_commands`，共用同一个单窗驱动。纯应用按操作顺序积累带单调编号的命令，投影只读出队列，不保存 Runtime 或系统句柄。驱动在输入批次后按序消费，结果以消息回送，应用收到确认再删除。重试绘制不能重放已消费命令。同一批内两次复制不得合并。
@@ -55,7 +55,7 @@ web/        绑定同一 counter_app 与初值，由浏览器驱动初始化、�
 - 复制把原文交给剪贴板端口并显式回送成功、拒绝或不可用。滚动命令携带列表键与目标偏移，等待目标布局可用后请求滚动，目标消失时报告失败。
 - 追加数据由驱动持有 `StreamGate`，切换查询和关闭时取消旧代。观测端只读取帧统计与资源计数，不在绘制中回调更新应用。无头驱动使用同样的顺序、确认和取消语义。5.2 在独立生成的应用上验收这条路径。
 
-**6.6 可选参数**。桌面 `run` 和 `run_with_commands` 都可接收 [`frame_task`](phase6.md#接入自己的应用) 与 [`source`](phase6.md#桌面消息源)。使用文件面板与拖放时，将同一个 `FileInbox` 传给 `run_with_commands` 的 `files` 参数并在消息源中消费结果。完整签名见 [macOS](../platform/macos/pkg.generated.mbti) 和 [Windows](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/platform/windows/pkg.generated.mbti)。Web 使用[浏览器自己的文件入口](../platform/web/WEB_ABI.md#5-explorer-template)。
+**6.6 可选参数**。桌面 `run` 和 `run_with_commands` 都可接收 [`frame_task`](phase6.md#接入自己的应用) 与 [`source`](phase6.md#桌面消息源)。使用文件面板与拖放时，将同一个 `FileInbox` 传给 `run_with_commands` 的 `files` 参数并在消息源中消费结果。完整签名见 [macOS](../packages/nativebit/platform/macos/pkg.generated.mbti) 和 [Windows](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/platform/windows/pkg.generated.mbti)。Web 使用[浏览器自己的文件入口](../platform/web/WEB_ABI.md#5-explorer-template)。
 
 ### 2.2 初始化、单帧与退出
 
@@ -137,8 +137,8 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 ## 4. 平台验证与兼容
 
-- **macOS** 从单窗原型与 [多窗工作台](../examples/workbench/main.mbt) 提炼单窗必需职责。保持 ARC、CoreText、Metal、IME、AX 与系统菜单行为。脚本验证不能代替 WindowServer 的真实关闭和输入。
-- **Windows** 按 [Windows 工作台](../examples/workbench_win/main.mbt) 的端口合同接入，先验证 MSVC、WARP 和现有 14 条回放，再执行[实体机流程](windows-acceptance.md)。混合 DPI、跨窗拼音、Narrator 与单屏 DXGI 独立报告。
+- **macOS** 从单窗原型与 [多窗工作台](../apps/workbench/main.mbt) 提炼单窗必需职责。保持 ARC、CoreText、Metal、IME、AX 与系统菜单行为。脚本验证不能代替 WindowServer 的真实关闭和输入。
+- **Windows** 按 [Windows 工作台](../apps/workbench_win/main.mbt) 的端口合同接入，先验证 MSVC、WARP 和现有 14 条回放，再执行[实体机流程](windows-acceptance.md)。混合 DPI、跨窗拼音、Narrator 与单屏 DXGI 独立报告。
 - **Web** 校验模块协议版本、启动、单击、缩放、组合期间滚动、字体版本、失焦异步粘贴和销毁重建。复跑 Chrome 和双引擎回退。正式 Safari、中文系统输入与读屏仍须人工验收。
 - 禁止为了 SDK 把工作台的特殊行为写入核心。旧工作台作为对照保留。任何 `.mbti` 变化要逐项列明，破坏性变更先给出迁移路径。
 
@@ -146,7 +146,7 @@ python3 scripts/nativebit.py run "../Counter 示例" --target web
 
 把可复用交互放在现有 `base` 与 `element`，默认样式读取 [Theme](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/theme.mbt)。已有输入、焦点、快捷键、菜单、列表和检查器优先复用。应用持有受控值，组件只发消息。样式、业务值、交互状态分离。禁用态应统一阻止指针、键盘和辅助动作。
 
-[NBAX v1](../host/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。v2 增加复选、单选和开关，v3 增加标签页与下拉选择，v4 增加模态对话框、提示关联与状态播报。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
+[NBAX v1](../packages/nativebit/host/ax_packet.mbt) 支持 Group、Button、TextField、TextArea、StaticText、List、Row、Menu、MenuItem、Dialog。None 仅供应用内部推断角色。v2 增加复选、单选和开关，v3 增加标签页与下拉选择，v4 增加模态对话框、提示关联与状态播报。各批控件在完成协议评审、跨端编解码、旧宿主兼容与真实辅助动作验证后才能计入发布范围。
 
 | 批次 | 范围 | 退出依据 |
 |---|---|---|
@@ -187,7 +187,7 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 
 ### 5.1B3 标签页与下拉选择
 
-[Gallery](../examples/gallery_app/gallery.mbt) 通过 `@base.tabs` 展示 Basics、Choices 和 Schedule。History 用于验证禁用项。Schedule 的 Time zone 演示可选择的下拉框，Language 演示禁用状态。控件只发消息，应用在 `update` 中写入选中键。
+[Gallery](../apps/gallery_app/gallery.mbt) 通过 `@base.tabs` 展示 Basics、Choices 和 Schedule。History 用于验证禁用项。Schedule 的 Time zone 演示可选择的下拉框，Language 演示禁用状态。控件只发消息，应用在 `update` 中写入选中键。
 
 - [标签页](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/tabs.mbt)用 `TabItem::new` 声明稳定键、名称、选中消息和可选的禁用状态。整个标签栏占一个 Tab 停靠点。进入时优先定位可用的选中项。左右键、Home 和 End 移动焦点并选择，跳过禁用项。Space 激活当前项。应用传入活动面板，面板的 `owner_key` 指向选中标签。
 - [下拉选择](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/select.mbt)将 `SelectModel::closed()` 与已确认的选项键分开保存。`select_view` 返回触发器和可选浮层。将触发器放进布局，把浮层交给常驻的 `layer_stack`。每次 `select_update` 返回新模型和结果，只有 `Picked(key)` 改变应用的选择。两处传入相同选项和 `visible_rows`，默认最多显示 8 项。
@@ -211,7 +211,7 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 
 ### 5.1B4 对话框、提示与通知
 
-[浮层组件](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/overlays.mbt)返回 `OverlayEntry`，使用独立的稳定键。应用把它们交给常驻的根 `element.layer_stack`。在 [Gallery](../examples/gallery_app/gallery.mbt) 的标签栏按 End 进入 Layers。
+[浮层组件](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/overlays.mbt)返回 `OverlayEntry`，使用独立的稳定键。应用把它们交给常驻的根 `element.layer_stack`。在 [Gallery](../apps/gallery_app/gallery.mbt) 的标签栏按 End 进入 Layers。
 
 - `@base.dialog` 接收标题、内容和关闭消息。应用提供可聚焦的按钮并控制浮层的增删。打开后背景立即停止接收键盘输入，布局完成后焦点移入弹窗。Tab 和 Shift+Tab 在弹窗内循环。Enter 作用于聚焦按钮。Esc 和外部点击发出关闭消息，可用 `dismiss_on_outside=false` 关闭外部点击行为。移除弹窗后焦点回到打开它的控件。示例中 Cancel 先获焦，只有 Save 会保存并显示 Changes saved。
 - `@base.tooltip` 的 `anchor_key` 指向触发器。声明提示后，[运行时](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/tooltip.mbt)按悬停和焦点决定显隐，悬停优先，每次只显示一个。Esc 单独抑制当前提示，直到该触发器同时失去悬停和焦点。提示不参与键盘遍历。
@@ -233,9 +233,9 @@ Gallery 保持纯应用包，桌面与 Web 用 5.0 的标准入口。每个组�
 
 1. 输入搜索词，确认组字未结束时结果不误提交。确认后可定位下一个命中、键盘切换选择、复制原文、清除过滤并恢复锚点。
 2. 切换主题、窗口缩放、列表滚动期间保持当前选择。空结果给出明确提示。追加数据沿用 `StreamGate` 限流，旧查询结果不得覆盖新查询。
-3. 用相同输入在无头与宿主检查选择行 ID、命中数和复制文本。记录布局次数、提交次数、常驻节点和内存。外部模块不得导入 `examples/workbench_app`，不得为应用添加私有引擎分支。
+3. 用相同输入在无头与宿主检查选择行 ID、命中数和复制文本。记录布局次数、提交次数、常驻节点和内存。外部模块不得导入 `apps/workbench_app`，不得为应用添加私有引擎分支。
 
-在 SDK 根目录执行以下命令，生成项目的 `app/` 包含[应用](../examples/logviewer_app/logviewer.mbt)和[回放](../examples/logviewer_app/logviewer_wbtest.mbt)。macOS、Windows 和 Web 入口共用这份应用逻辑，各会话独立持有状态。
+在 SDK 根目录执行以下命令，生成项目的 `app/` 包含[应用](../apps/logviewer_app/logviewer.mbt)和[回放](../apps/logviewer_app/logviewer_wbtest.mbt)。macOS、Windows 和 Web 入口共用这份应用逻辑，各会话独立持有状态。
 
 ```sh
 python3 scripts/nativebit.py new "../Log viewer" --template logviewer
@@ -277,7 +277,7 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 
 ## 9. 交付与回退
 
-每批先通过对应包的检查和定向测试，再推进依赖项。5.0A 起在三系统四后端 CI 物化外部模板。[共享包清单](../scripts/check_core_semantic_purity.py)统一驱动核心检查、测试与语义纯度验证。共享包禁止导入平台包、指定原生桩或硬编码编辑修饰键。macOS CI 对 SDK 自身执行 `moon info` 和接口差异检查。默认后端 native 会跳过纯 Web 包，Linux CI 另执行 `moon info --target wasm-gc platform/web examples/web_workbench`，比对 `_build/wasm-gc/debug/check/` 下的两份实际产物与仓库接口。无头验证状态更新与包结构，真实宿主验证加载与输入。发布时保存提交号、编译器、设备、命令、原始结果、跳过项和人工说明。
+每批先通过对应包的检查和定向测试，再推进依赖项。5.0A 起在三系统四后端 CI 物化外部模板。[共享包清单](../scripts/check_core_semantic_purity.py)统一驱动核心检查、测试与语义纯度验证。共享包禁止导入平台包、指定原生桩或硬编码编辑修饰键。macOS CI 对 SDK 自身执行 `moon info` 和接口差异检查。默认后端 native 会跳过纯 Web 包，Linux CI 另执行 `moon info --target wasm-gc platform/web apps/web_workbench`，比对 `_build/wasm-gc/debug/check/` 下的两份实际产物与仓库接口。无头验证状态更新与包结构，真实宿主验证加载与输入。发布时保存提交号、编译器、设备、命令、原始结果、跳过项和人工说明。
 
 - 核心验证沿用 [README 命令](../README.mbt.md#commands)，仅在 SDK 自身开发工作区执行 `moon info && moon fmt` 并审查 `.mbti`。基线 native 有三项 panic 测试不支持，不得增加无说明跳过。
 - 平台验证保留 [check](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) 的全部原有任务，移动探针按需单独运行。不因新增测试放宽旧预算。
@@ -361,9 +361,9 @@ python3 -B scripts/test_package_sdk.py -v
 
 基于 `8c0822b` 的本地工作区，macOS arm64，moon 0.1.20261207。[布局和按钮](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/controls.mbt)新增 `row`、`column`、`spacer`、`divider` 和 `button`，元素增加 `padding_xy`。分隔线默认横向，纵向依靠行的 Stretch 对齐撑满高度。按钮按下颜色优先于悬停颜色，键盘聚焦时显示焦点环。Enter 绑定在按钮自身的 keymap 上，重新调用 `.keymap(...)` 会替换该绑定。NBAX 版本与宿主协议保持不变。
 
-[Gallery](../examples/gallery_app/gallery.mbt) 共用 [SDK 入口](../scripts/nativebit.py)。按 [README](../README.mbt.md#component-gallery) 新建 `outside/gallery`，在外部编辑应用和测试。Gallery 使用 `check` 和 `run`，仅计数器支持 `probe`。列表显示 24 个色样，方向键移动活动行，Enter 确认颜色。排序保留选色，菜单可禁用并重新启用列表。宽度低于 760 个逻辑点时上下排列面板，列表按剩余高度显示完整行。
+[Gallery](../apps/gallery_app/gallery.mbt) 共用 [SDK 入口](../scripts/nativebit.py)。按 [README](../README.mbt.md#component-gallery) 新建 `outside/gallery`，在外部编辑应用和测试。Gallery 使用 `check` 和 `run`，仅计数器支持 `probe`。列表显示 24 个色样，方向键移动活动行，Enter 确认颜色。排序保留选色，菜单可禁用并重新启用列表。宽度低于 760 个逻辑点时上下排列面板，列表按剩余高度显示完整行。
 
-- [组件回放](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51a_controls_test.mbt)、[输入与菜单](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51a_existing_controls_test.mbt)、[布局和颜色](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51a_layout_test.mbt)与 [Gallery 回放](../examples/gallery_app/gallery_wbtest.mbt)合计新增 10 项，四后端均通过。覆盖点击、Tab、Space、Enter、祖先默认操作、组字保护、禁用态、焦点环及 NBAX 动作。原有三项 native 不支持的 panic 测试仍单列。
+- [组件回放](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51a_controls_test.mbt)、[输入与菜单](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51a_existing_controls_test.mbt)、[布局和颜色](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51a_layout_test.mbt)与 [Gallery 回放](../apps/gallery_app/gallery_wbtest.mbt)合计新增 10 项，四后端均通过。覆盖点击、Tab、Space、Enter、祖先默认操作、组字保护、禁用态、焦点环及 NBAX 动作。原有三项 native 不支持的 panic 测试仍单列。
 - macOS 在临时 SDK 副本上使用进程内 AppKit 合成事件。960×720 逻辑点初帧、Tab 和 Space 切换主题、再 Tab 和 Return 计数至 1、缩放至 600×700 后均收到 Metal Accepted，随后正常关窗、清理并返回 0。
 - [Web 回放](../bench/web/verify_gallery.mjs)使用锁定版本的 Playwright。WebKit 和 Chromium 均通过输入提交、菜单、焦点、禁用、镜像动作及缩放。评审发现原始布局在短窗口下会使 Tab 跳过列表，现已按视口调整行数。在 390×600 和 390×844 上，不用滚轮即可通过 Tab 聚焦列表，逐行下移至第 24 项，每一步都验证整行可见，最后 Enter 选中 Slate。
 - 运行 Web 回放前按 [CI](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) 安装 `bench/web` 的锁定依赖和两个浏览器，执行 `NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_nativebit.py NativeBitTests.test_web_gallery -v`。设置 `GALLERY_SCREENSHOTS` 可留存明暗主题及窄屏截图。
@@ -392,7 +392,7 @@ Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，
 基于 `7a91ed4` 的本地工作区，macOS arm64，moon 0.1.20261207。通过 [Gallery 模板](../README.mbt.md#component-gallery)生成独立项目，打开 **Choices** 查看通知开关、复选框和单选组。关闭总开关时保留选择并禁用从属控件，重新开启后恢复。
 
 - [14 项组件测试](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51b2_checkable_test.mbt)覆盖整行点击、焦点环、组字保护、键盘、禁用、消息映射与 NBAX v2。七个共享包的 Debug 和 Release 均在 Wasm、Wasm-GC、JS 各通过 207 项，native 通过 204 项，3 项既有 panic 测试不支持。纯度和 ABI 检查通过。
-- [Gallery 回放](../examples/gallery_app/gallery_wbtest.mbt)复现并验证了三项修复。切页返回后按 Enter 操作首个可见色样，同批 Enter → Tab → Space 与分帧输入得到相同的开关状态，刚禁用的复选框不会因上一帧的命中结果取得焦点。
+- [Gallery 回放](../apps/gallery_app/gallery_wbtest.mbt)复现并验证了三项修复。切页返回后按 Enter 操作首个可见色样，同批 Enter → Tab → Space 与分帧输入得到相同的开关状态，刚禁用的复选框不会因上一帧的命中结果取得焦点。
 - macOS 独立项目在真实 Metal 窗口中通过进程内 AppKit 事件与 NSAccessibility Press 驱动。逐次核对 11 次 Accepted 与对应的 v2 快照，验证了切换主题、切页、Email 勾选变化、从 Daily 跳过禁用的 Hourly 到 Instant，以及关窗、清理和正常返回。
 - WebKit 和 Chromium 均通过 [Gallery 回放](../bench/web/verify_gallery.mjs)的明暗主题、390×600 窄屏、960×720 宽屏、辅助动作与键盘选择。Counter、v2 接入及缺少显式启用时的拒绝路径也通过。复现命令见 [README](../README.mbt.md#web-workbench)。源码包四项测试通过，含只读目录断网复建。
 - 原生示例测试 34 项、工作台 13 条脚本、Chrome 端到端及双引擎工作台回放通过。预览器 96,978 B、484 个定义函数、零导入。Web 工作台 538,438 B、gzip 191,664 B。体积和函数数预算保持不变。
@@ -411,7 +411,7 @@ Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，
 基于 `32e19f3` 的本地工作区，macOS arm64，moon 0.1.20261207。先独立评审事件顺序和协议关系，再按控件、宿主和应用分组复核。
 
 - 七个共享包 Debug 和 Release 结果一致。Wasm、Wasm-GC、JS 各 263 项通过，native 通过 258 项，另有 5 项 panic 测试不受支持，含 2 项旧编码器拒绝 v3 角色的测试。[ABI 校验](../scripts/check_wire_abi_parity.py)核对 87 个常量、9 个结构体大小和 15 个字段偏移。
-- [标签页](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51b3_tabs_test.mbt) 4 项、[下拉选择](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51b3_select_test.mbt) 17 项、[辅助动作](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51b3_ax_test.mbt) 10 项。包含 24 项每页 8 项的分页、禁用页、键盘和组合输入。[Gallery 回放](../examples/gallery_app/gallery_wbtest.mbt) 12 项覆盖同批 Esc → Enter → 外点、按住触发器后 Tab 移焦、Ctrl+Tab 取消、短窗活动行和窄屏弹层。
+- [标签页](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51b3_tabs_test.mbt) 4 项、[下拉选择](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51b3_select_test.mbt) 17 项、[辅助动作](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51b3_ax_test.mbt) 10 项。包含 24 项每页 8 项的分页、禁用页、键盘和组合输入。[Gallery 回放](../apps/gallery_app/gallery_wbtest.mbt) 12 项覆盖同批 Esc → Enter → 外点、按住触发器后 Tab 移焦、Ctrl+Tab 取消、短窗活动行和窄屏弹层。
 - macOS 共享层 82 项、原生宿主 27 项、[AX 桥](../platform/macos/native/tests/test_ax_bridge.m) 29 项通过。生成独立项目后，在 AppKit / Metal 真窗中从 Basics 切换至 Choices 和 Schedule。通过 AXPress 展开 Time zone，跳过 Paris 移至 Tokyo，确认前回读 London，确认后回读 Tokyo。各步核对已接受帧、AX 修订和焦点，关窗后入口正常返回。
 - 交叉链接 `32e19f3` 的 macOS 宿主和本版 Gallery，启动在建窗前以 `ProtocolMismatch("NBAX", 3, 2)` 退出。旧版 Counter 与新宿主链接，`--probe` 返回 `NATIVEBIT_PROBE_OK count=1`。
 - WebKit、Chromium 均通过 [Web 验收](../bench/web/verify_gallery.mjs)。覆盖 v1 Counter、v2 独立应用、v3 Gallery、旧协议拒绝、同一快照的重复展开与收起、DOM 聚焦后的键盘选择和缺能力位时原会话保留。390×480、390×600、390×844 均可用键盘走完 24 行，320×480 可操作 Schedule 和时区浮层。独立 CLI 14 项通过，跳过 Windows WARP 1 项。源码包校验、只读解包和离线复建 4 项通过。
@@ -431,7 +431,7 @@ Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，
 基于 `b6ade5e` 的本地工作区，macOS arm64，moon 0.1.20261207。
 
 - 七个共享包的 Debug 和 Release 结果一致。Wasm、Wasm-GC、JS 各 304 项通过，native 通过 287 项，运行器不支持 17 项 panic 用例。其中 12 项在 [v4 编码测试](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/p51b4_nbax_v4_packet_test.mbt)中。[ABI 校验](../scripts/check_wire_abi_parity.py)核对 94 个常量、9 个结构体大小和 15 个字段偏移。
-- [浮层测试](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51b4_overlays_test.mbt) 12 项、[运行时测试](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/p51b4_runtime_test.mbt) 4 项、[Gallery 回放](../examples/gallery_app/gallery_wbtest.mbt) 16 项。覆盖同批打开再关闭、组字期间切换焦点和丢弃旧会话输入、双触发器分别按 Esc、按住按钮再移焦后释放，以及辅助操作打开弹窗时恢复到实际触发器。
+- [浮层测试](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51b4_overlays_test.mbt) 12 项、[运行时测试](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/p51b4_runtime_test.mbt) 4 项、[Gallery 回放](../apps/gallery_app/gallery_wbtest.mbt) 16 项。覆盖同批打开再关闭、组字期间切换焦点和丢弃旧会话输入、双触发器分别按 Esc、按住按钮再移焦后释放，以及辅助操作打开弹窗时恢复到实际触发器。
 - macOS 共享层 82 项、原生宿主 27 项、[AX 桥](../platform/macos/native/tests/test_ax_bridge.m) 36 项通过。独立生成 Gallery，在 960×720 和 320×480 的 AppKit / Metal 真窗核对已接受帧、AXHelp、弹窗焦点循环、取消与保存、重复通知和关窗清理。两次运行均收到 3 次播报请求。缩放时替换或撤回通知由桥接测试覆盖。
 - 交叉链接 `71e0c62` 的 macOS 宿主和 v4 Gallery，建窗前返回 `ProtocolMismatch("NBAX", 4, 3)`。旧 Counter 链接新宿主，探针返回 `NATIVEBIT_PROBE_OK count=1`。
 - WebKit 和 Chromium 均通过[独立项目回放](../bench/web/verify_gallery.mjs)，包含 v1 Counter、v2 选择控件、v2 下启动 Gallery 的拒绝、v3 下进入 Layers 的拒绝、v4 正常交互和缺少 v4 能力时保留原会话。DOM 聚焦 Cancel 后，用 Tab、Shift+Tab、Esc 和 Enter 检查按钮切换、弹窗关闭和焦点恢复。独立 CLI 通过 14 项，本机跳过 Windows WARP 1 项。源码包校验、只读解包和离线复建通过 4 项。
@@ -448,7 +448,7 @@ Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，
 
 本轮本地验收基于 `97ba1b4`，使用 moon 0.1.20261207 和 moonc v1.0.0-rc2+ca74ebe6d。第 6 节给出了生成与运行命令。
 
-- 八个共享包的 Debug 和 Release 各通过 Wasm、Wasm-GC、JS 329 项，native 312 项。native 运行器仍不支持原有 17 个 panic 用例。[命令测试](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/p52_command_test.mbt)覆盖重试、取消、乱序回执及复制回调内销毁运行时。[应用回放](../examples/logviewer_app/logviewer_wbtest.mbt)还检查同批 End、PageUp 后选中行仍可见。
+- 八个共享包的 Debug 和 Release 各通过 Wasm、Wasm-GC、JS 329 项，native 312 项。native 运行器仍不支持原有 17 个 panic 用例。[命令测试](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/p52_command_test.mbt)覆盖重试、取消、乱序回执及复制回调内销毁运行时。[应用回放](../apps/logviewer_app/logviewer_wbtest.mbt)还检查同批 End、PageUp 后选中行仍可见。
 - 独立 macOS 项目通过 23 个 Metal 提交与 NBAX v1 检查点。1060×720 与 640×540 下验证组字、搜索、定位、复制、缩放、追加、空结果、清除后恢复和退出。输入走 NSTextInputClient 回调，复制接入进程内替身。
 - Chromium 和 WebKit 在 1060×720、390×600 都通过[独立工程回放](../bench/web/verify_logviewer.mjs)。搜索“超时”命中 1,000 行，前两项为 100、200。第 37 行复制完整原文。剪贴板替身分别延迟返回成功和拒绝，同一 Wasm 重建会话后，上次成功回执不会覆盖新请求的拒绝。Counter、Gallery 无 `command_copy` 导入，Logviewer 有 1 个。
 - [CLI 测试](../scripts/test_nativebit.py)通过 16 项，跳过 Windows WARP 1 项。源码包、校验、只读解包和离线复建通过 4 项。三个 Windows 入口完成类型检查，渲染与输入两套测试经 Zig 交叉编译链接为 x64 PE。本机未跑 MSVC 和 Windows 桌面，MSVC 和 WARP 结果见[对应提交的 check 工作流](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain)。真实剪贴板授权、中文输入法候选窗与读屏仍需实测。
@@ -490,10 +490,10 @@ python3 -B bench/mac_logviewer.py --sdk . --modes idle,scroll,windows --minutes 
 - `a05bc7e` 复测第 4–30 分钟采样点均为遮挡状态，第 6–30 分钟未新增接受帧。第 30 分钟累计 87,526 个滚动事件、9,767 个接受帧。约 30 秒后的停止记录显示窗口已恢复可见，接受帧增至 11,226。两轮预热后的 RSS 分别为 90.30–90.98 和 90.55–90.78 MiB，退出时存活窗口和在途提交均为零。这些读数不能证明持续绘制下的内存稳定性。
 - 2026-12-21，`6bf6572` 在 macOS 27.3、60 Hz 下启用 `--stop-on-stall` 复测，**Signal 连续滚动 30 分钟及离线复算均通过**。30 个采样点均未报告遮挡，每分钟至少新增 516 个滚动事件和 516 个接受帧。第 30 分钟累计 23,433 个滚动事件、23,435 个接受帧。前 5 分钟预热，后 25 个样本 RSS 为 91.92–92.31 MiB，phys_footprint 为 229.28–236.88 MiB。字形缓存保持 118 项，单色和彩色图集各 1 页，未发生淘汰。退出时存活窗口、原生视图和在途提交均为零。同期有其他构建任务，这轮只验证持续进展和资源稳定性，不能据此推算独占设备帧率。
 - 反向验证使用没有可滚动内容的 Counter，目标 30 秒，每 2 秒采样。第二个区间收到滚动事件但接受帧没有增加，应用约 4.1 秒后正常关闭，采样器按预期判为失败。
-- 无窗口对照使用确定性文本布局和模拟提交。按每次 40 点、每 120 次换向回放 108,000 次，逐次检查滚动与帧生成。另按可见、遮挡、恢复可见各输入 240 次滚动，生成帧数依次为 240、0、240。[应用回归](../examples/logviewer_app/logviewer_wbtest.mbt)检查恢复可见后在没有新输入的情况下显示正确行并回到空闲状态。
+- 无窗口对照使用确定性文本布局和模拟提交。按每次 40 点、每 120 次换向回放 108,000 次，逐次检查滚动与帧生成。另按可见、遮挡、恢复可见各输入 240 次滚动，生成帧数依次为 240、0、240。[应用回归](../apps/logviewer_app/logviewer_wbtest.mbt)检查恢复可见后在没有新输入的情况下显示正确行并回到空闲状态。
 - 2026-12-21，Signal Logviewer 在 Chromium 151 和 WebKit 26.5 上复测。以 `3b9d67e` 为基线，保持生成项目的 Wasm 相同，单独检查首次卸载，两端的残留监听器均从 2 个降至 0 个。基线 WebKit 首次完整运行在静置阶段出现额外帧，未进入重挂载测试。修复版在 1060 × 720、DPR 1 下各完成 10 秒静置、150 次滚动和 100 次同画布重挂载。静置期间没有新帧，每次卸载后所有跟踪计数均为零。该检查不衡量 GPU 或 Wasm 堆回收。
 
-**引擎与工作台** 另行计量。同机交替执行五轮 `moon bench --target native --release engine/frame_bench_test.mbt`。相对 `97ba1b4`，128 行同键、平移一行、编码的各轮均值中位数从 15.95、18.45、6.91 µs 变为 15.55、18.35、7.01 µs。均未触发 10% 复核线，保留整帧编码。
+**引擎与工作台** 另行计量。同机交替执行五轮 `moon bench --target native --release packages/nativebit/engine/frame_bench_test.mbt`。相对 `97ba1b4`，128 行同键、平移一行、编码的各轮均值中位数从 15.95、18.45、6.91 µs 变为 15.55、18.35、7.01 µs。均未触发 10% 复核线，保留整帧编码。
 
 [工作台基准](../bench/run_bench.py)用 `--mode live --w0-runs 5 --idle-ms 10000`。同轮也有长时滚动任务，不能据此推算独占设备的性能比。NativeBit W0 进程启动到首次呈现 p50 为 262.651 ms，Electron 35 首次绘制 p50 为 388.691 ms。W1 的 NativeBit tick 和提交增量均为零，进程树空闲 CPU 0.0689%、RSS 110.61 MiB、phys_footprint 358.50 MiB。Electron 相应为 0.1903%、446.31 MiB、478.82 MiB。
 

@@ -4,7 +4,7 @@
 On Windows (x64 Visual Studio developer shell):
   1. cl.exe /W4 /WX /EHsc /std:c++17 /MT every nb_win_*.cpp -> _build/windows/libnb_host_win.lib
   2. build and run the damage planner, WARP renderer, and shell/TSF/UIA tests
-  3. build examples/workbench_win, run --ci-smoke (WARP), then run each script once
+  3. build apps/workbench_win, run --ci-smoke (WARP), then run each script once
      except `builtin`, which must produce byte-identical output in two runs.
   4. check W2/W5 mutations on WARP, running from the extracted kit with --package.
 
@@ -28,14 +28,16 @@ import sys
 import tempfile
 import zipfile
 
+from repo_layout import package_id
+
 ROOT = Path(__file__).resolve().parent.parent
 NATIVE = Path("platform/windows/native")
 TESTS = NATIVE / "tests"
 OUT = Path("_build/windows")
 LIB = OUT / "libnb_host_win.lib"
-EXAMPLE = "examples/workbench_win"
-PACKAGE = f"z23cc/nativebit/{EXAMPLE}"
-HOST_PACKAGES = ("platform/windows/core", "platform/windows/signal")
+EXAMPLE = "apps/workbench_win"
+PACKAGE = package_id(EXAMPLE)
+HOST_PACKAGES = ("packages/nativebit/platform/windows/core", "packages/nativebit/platform/windows/signal")
 MOON_PACKAGES = (*HOST_PACKAGES, "examples/signal_min_win", EXAMPLE)
 
 LANE_A_SOURCES = ("nb_win_d3d11.cpp", "nb_win_dwrite.cpp")
@@ -43,7 +45,7 @@ LANE_B_SOURCES = ("nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "n
 HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES
 
 # Lane A (D3D11 / DXGI / DirectWrite / D2D / WIC) + Lane B (Win32 shell / DWM / IMM / TSF / UIA).
-# Keep in sync with examples/workbench_win/moon.pkg `cc-link-flags`.
+# Keep in sync with apps/workbench_win/moon.pkg `cc-link-flags`.
 SYSTEM_LIBS = (
     "d3d11.lib", "d3dcompiler.lib", "dxgi.lib", "dwrite.lib", "d2d1.lib", "windowscodecs.lib",
     "ole32.lib", "uuid.lib",

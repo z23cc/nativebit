@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 import os, pathlib, re, sys
 
-_REPO_ROOT = str(pathlib.Path(__file__).resolve().parent.parent)
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
-
-from scripts.check_core_semantic_purity import PURE_PACKAGES
+from check_core_semantic_purity import PURE_PACKAGES
+from repo_layout import LOCAL_DEPS, MODULES, SDK, source_root
 
 def strip_comments_preserve_strings(text: str) -> str:
     out = []
@@ -124,13 +121,13 @@ if not wp_imports or (wp_imports - wp_allowed):
     sys.exit(f"examples/web_preview/moon.pkg imports {sorted(wp_imports)} violate whitelist {sorted(wp_allowed)}")
 
 # The fine-grained frontend uses the retained kernel and shared host protocol.
-signal_imports = extract_imports("signal/moon.pkg")
+signal_imports = extract_imports("packages/nativebit/signal/moon.pkg")
 signal_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine", "z23cc/nativebit/host"}
 if not signal_imports or (signal_imports - signal_allowed):
-    sys.exit(f"signal/moon.pkg imports {sorted(signal_imports)} violate whitelist {sorted(signal_allowed)}")
+    sys.exit(f"packages/nativebit/signal/moon.pkg imports {sorted(signal_imports)} violate whitelist {sorted(signal_allowed)}")
 
 # The Step B host ABI adds only the reactive frontend and JSON on top of that.
-runtime_abi_imports = extract_imports("runtime_abi/moon.pkg")
+runtime_abi_imports = extract_imports("packages/nativebit/runtime_abi/moon.pkg")
 runtime_abi_allowed = {
     "z23cc/nativebit",
     "z23cc/nativebit/engine",
@@ -138,11 +135,11 @@ runtime_abi_allowed = {
     "moonbitlang/core/json",
 }
 if not runtime_abi_imports or (runtime_abi_imports - runtime_abi_allowed):
-    sys.exit(f"runtime_abi/moon.pkg imports {sorted(runtime_abi_imports)} violate whitelist {sorted(runtime_abi_allowed)}")
+    sys.exit(f"packages/nativebit/runtime_abi/moon.pkg imports {sorted(runtime_abi_imports)} violate whitelist {sorted(runtime_abi_allowed)}")
 
 # The shared Signal desktop loop: the frontend, its bundle ABI and the host protocol only.
 signal_host_imports = extract_imports(
-    "signal_host/moon.pkg", wbtest_only=("z23cc/nativebit/signal_work",)
+    "packages/nativebit/signal_host/moon.pkg", wbtest_only=("z23cc/nativebit/signal_work",)
 )
 signal_host_allowed = {
     "z23cc/nativebit",
@@ -152,7 +149,7 @@ signal_host_allowed = {
     "z23cc/nativebit/runtime_abi",
 }
 if not signal_host_imports or (signal_host_imports - signal_host_allowed):
-    sys.exit(f"signal_host/moon.pkg imports {sorted(signal_host_imports)} violate whitelist {sorted(signal_host_allowed)}")
+    sys.exit(f"packages/nativebit/signal_host/moon.pkg imports {sorted(signal_host_imports)} violate whitelist {sorted(signal_host_allowed)}")
 
 MODULE = "z23cc/nativebit"
 # Check test imports too. A retired package may not be restored as a test dependency.
@@ -162,56 +159,86 @@ retired = {
         "platform/windows", "platform/web",
     )
 }
+# Keep the checkout graph explicit, including dependencies used only by tests.
+members = {("." if root == SDK else root): root for root in MODULES}
+workspace = strip_comments_preserve_strings(pathlib.Path("moon.work").read_text(encoding="utf-8"))
+if set(re.findall(r'"([^"]+)"', workspace)) != set(members):
+    sys.exit("moon.work members differ from scripts/repo_layout.py")
+local_imports = {}
+for member, source in members.items():
+    path = pathlib.Path(member) / "moon.mod"
+    text = strip_comments_preserve_strings(path.read_text(encoding="utf-8"))
+    name = re.search(r'(?m)^name\s*=\s*"([^"]+)"', text)
+    source_dir = re.search(r'(?m)^source\s*=\s*"([^"]+)"', text)
+    actual_root = path.parent / (source_dir[1] if source_dir else ".")
+    if not name or name[1] != MODULES[source] or actual_root.as_posix() != source:
+        sys.exit(f"{path} has unexpected module name or source directory")
+    declared = {dep.split("@")[0] for dep in extract_imports(str(path))}
+    local = declared.intersection(MODULES.values())
+    allowed = {MODULES[dep] for dep in LOCAL_DEPS[source]}
+    local_imports[source] = allowed | {MODULES[source]}
+    if local != allowed:
+        sys.exit(f"{path} local dependencies {sorted(local)} differ from {sorted(allowed)}")
+
 for root, dirs, files in os.walk("."):
     dirs[:] = [d for d in dirs if not d.startswith(".") and d not in {"_build", "node_modules"}]
     for name in {"moon.pkg", "moon.pkg.in"}.intersection(files):
         manifest = pathlib.Path(root) / name
-        forbidden = extract_imports(str(manifest)) & retired
+        imports = extract_imports(str(manifest))
+        if name == "moon.pkg":
+            allowed = local_imports[source_root(manifest.parent)]
+            unexpected = {
+                module for module in MODULES.values() if module not in allowed
+                and any(imp == module or imp.startswith(module + "/") for imp in imports)
+            }
+            if unexpected:
+                sys.exit(f"{manifest} imports forbidden modules {sorted(unexpected)}")
+        forbidden = imports & retired
         if forbidden:
             sys.exit(f"{manifest} imports retired packages {sorted(forbidden)}")
 
-web_core_imports = extract_imports("platform/web_core/moon.pkg")
+web_core_imports = extract_imports("packages/nativebit/platform/web_core/moon.pkg")
 web_core_allowed = {MODULE, f"{MODULE}/engine", f"{MODULE}/host"}
 if web_core_imports - web_core_allowed:
-    sys.exit(f"platform/web_core/moon.pkg has unexpected imports: {sorted(web_core_imports - web_core_allowed)}")
+    sys.exit(f"packages/nativebit/platform/web_core/moon.pkg has unexpected imports: {sorted(web_core_imports - web_core_allowed)}")
 
-dock_imports = extract_imports("dock/signal/moon.pkg")
+dock_imports = extract_imports("packages/nativebit/dock/signal/moon.pkg")
 dock_allowed = {MODULE, f"{MODULE}/engine", f"{MODULE}/signal", f"{MODULE}/widgets", f"{MODULE}/dock/layout"}
 if dock_imports - dock_allowed:
-    sys.exit(f"dock/signal/moon.pkg imports {sorted(dock_imports)} violate whitelist {sorted(dock_allowed)}")
+    sys.exit(f"packages/nativebit/dock/signal/moon.pkg imports {sorted(dock_imports)} violate whitelist {sorted(dock_allowed)}")
 
-host_imports = extract_imports("host/moon.pkg")
+host_imports = extract_imports("packages/nativebit/host/moon.pkg")
 host_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine"}
 if host_imports - host_allowed:
-    sys.exit(f"host/moon.pkg imports {sorted(host_imports)} violate whitelist {sorted(host_allowed)}")
+    sys.exit(f"packages/nativebit/host/moon.pkg imports {sorted(host_imports)} violate whitelist {sorted(host_allowed)}")
 
 # The file dialog wire codec: the host types plus UTF-8, nothing else.
-dialog_codec_imports = extract_imports("host/dialog_codec/moon.pkg")
+dialog_codec_imports = extract_imports("packages/nativebit/host/dialog_codec/moon.pkg")
 dialog_codec_allowed = {"z23cc/nativebit/host", "moonbitlang/core/encoding/utf8"}
 if not dialog_codec_imports or (dialog_codec_imports - dialog_codec_allowed):
-    sys.exit(f"host/dialog_codec/moon.pkg imports {sorted(dialog_codec_imports)} violate whitelist {sorted(dialog_codec_allowed)}")
+    sys.exit(f"packages/nativebit/host/dialog_codec/moon.pkg imports {sorted(dialog_codec_imports)} violate whitelist {sorted(dialog_codec_allowed)}")
 
 # The native menu wire codec: engine modifier constants plus UTF-8, nothing else.
-menu_codec_imports = extract_imports("host/menu_codec/moon.pkg")
+menu_codec_imports = extract_imports("packages/nativebit/host/menu_codec/moon.pkg")
 menu_codec_allowed = {"z23cc/nativebit/engine", "moonbitlang/core/encoding/utf8"}
 if not menu_codec_imports or (menu_codec_imports - menu_codec_allowed):
-    sys.exit(f"host/menu_codec/moon.pkg imports {sorted(menu_codec_imports)} violate whitelist {sorted(menu_codec_allowed)}")
+    sys.exit(f"packages/nativebit/host/menu_codec/moon.pkg imports {sorted(menu_codec_imports)} violate whitelist {sorted(menu_codec_allowed)}")
 
-task_imports = extract_imports("task/moon.pkg")
+task_imports = extract_imports("packages/nativebit/task/moon.pkg")
 if task_imports:
-    sys.exit(f"task/moon.pkg must have no imports, found {sorted(task_imports)}")
+    sys.exit(f"packages/nativebit/task/moon.pkg must have no imports, found {sorted(task_imports)}")
 
-for path in ("signal/moon.pkg", "signal_work/moon.pkg", "runtime_abi/moon.pkg",
-             "signal_host/moon.pkg", "signal_desktop/moon.pkg", "signal_persist/moon.pkg", "signal_inspector/moon.pkg",
-             "signal_replay/moon.pkg", "examples/signal_min/moon.pkg", "host/moon.pkg",
-             "host/dialog_codec/moon.pkg", "host/menu_codec/moon.pkg", "task/moon.pkg"):
+for path in ("packages/nativebit/signal/moon.pkg", "packages/nativebit/signal_work/moon.pkg", "packages/nativebit/runtime_abi/moon.pkg",
+             "packages/nativebit/signal_host/moon.pkg", "packages/nativebit/signal_desktop/moon.pkg", "packages/nativebit/signal_persist/moon.pkg", "packages/nativebit/signal_inspector/moon.pkg",
+             "packages/nativebit/signal_replay/moon.pkg", "examples/signal_min/moon.pkg", "packages/nativebit/host/moon.pkg",
+             "packages/nativebit/host/dialog_codec/moon.pkg", "packages/nativebit/host/menu_codec/moon.pkg", "packages/nativebit/task/moon.pkg"):
     cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
     if re.search(r'(^|[\s{,"])supported_targets([\s":=}]|$)', cleaned):
         sys.exit(f"FORBIDDEN supported_targets restriction in {path} (must compile on all 4 targets)")
 
-for imp in extract_imports("engine/moon.pkg"):
+for imp in extract_imports("packages/nativebit/engine/moon.pkg"):
     if "json" in imp or imp in retired or "async" in imp:
-        sys.exit(f"FORBIDDEN import '{imp}' in engine/moon.pkg")
+        sys.exit(f"FORBIDDEN import '{imp}' in packages/nativebit/engine/moon.pkg")
 
 print("Package guardrails PASS:", {
     "web_preview": sorted(wp_imports),

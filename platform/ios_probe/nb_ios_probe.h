@@ -2,7 +2,7 @@
 #define NATIVEBIT_IOS_PROBE_H
 
 // iOS-P1 probe C ABI (`docs/phase4-spec.md` §2.3 & §6.2 P-IOS-1).
-// Exported by the MoonBit `examples/ios_probe` foreign library (scalar-only), plus the host
+// Exported by the MoonBit `experiments/ios_probe` foreign library (scalar-only), plus the host
 // callback MoonBit calls for every frame and the zero-UIKit self-test core in
 // `nb_ios_probe_selftest.m`.
 
@@ -18,7 +18,7 @@ extern "C" {
 
 #define NB_IOS_PROBE_ABI_VERSION 1
 
-// Indices for nb_ios_probe_stat() (mirror `examples/ios_probe/main.mbt`).
+// Indices for nb_ios_probe_stat() (mirror `experiments/ios_probe/main.mbt`).
 #define NB_IOS_PROBE_STAT_FRAMES_SUBMITTED 0
 #define NB_IOS_PROBE_STAT_FRAMES_ACCEPTED 1
 #define NB_IOS_PROBE_STAT_SHAPES 2
@@ -30,7 +30,7 @@ extern "C" {
 #define NB_IOS_PROBE_STAT_SHELL_CAPS 8
 #define NB_IOS_PROBE_STAT_PRIMARY_MOD 9
 
-// --- Exported by MoonBit (`examples/ios_probe`). Call moonbit_init() exactly once first. ---
+// --- Exported by MoonBit (`experiments/ios_probe`). Call moonbit_init() exactly once first. ---
 void moonbit_init(void);
 int32_t nb_ios_probe_abi_version(void);
 int32_t nb_ios_probe_stat(int32_t idx);

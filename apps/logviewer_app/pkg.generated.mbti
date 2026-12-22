@@ -1,0 +1,21 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit_apps/logviewer_app"
+
+import {
+  "z23cc/nativebit/runtime_abi",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct LogViewer {
+  // private fields
+}
+pub fn LogViewer::host(Self) -> @runtime_abi.RuntimeHost
+pub fn LogViewer::load(platform~ : String, width? : Float, height? : Float) -> Self raise
+
+// Type aliases
+
+// Traits

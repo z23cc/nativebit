@@ -633,7 +633,7 @@ window.__benchReady = true;
 
 async function startAssetServer() {
   const routes = new Map([
-    ["/wasm/web_bench_signal.wasm", join(REPO_ROOT, "_build/wasm-gc/release/build/examples/web_bench_signal/web_bench_signal.wasm")],
+    ["/wasm/web_bench_signal.wasm", join(REPO_ROOT, "_build/wasm-gc/release/build/z23cc/nativebit_benchmarks/web_bench_signal/web_bench_signal.wasm")],
   ]);
   const server = createServer(async (req, res) => {
     try {
@@ -690,7 +690,7 @@ async function main() {
     if (!opts.skipBuild) {
       console.log(`Building TSX bundles for ${opts.workloads.join(", ")}...`);
       await runSubprocess(harness, "tsx-build", "bash", [
-        "examples/bench_gate/tsx/build.sh",
+        "bench/bench_gate/tsx/build.sh",
         ...opts.workloads,
       ]);
       console.log("Building wasm-gc benchmark module...");
@@ -700,7 +700,7 @@ async function main() {
         "wasm-gc",
         "--release",
         "--strip",
-        "examples/web_bench_signal",
+        "bench/web_bench_signal",
       ]);
     }
   });
@@ -785,7 +785,7 @@ async function main() {
       timing_method:
         "performance.now() around per-frame input application + SignalWebDriver step (main thread; workload inputs prepared before the timed span)",
       parity_definition:
-        "Shared examples/bench_gate/shared definitions: visible text digest (FNV-1a), NBFP overlay quad digest for W3/W5/W6, and scene node counts within 5% of Signal; TSX is compared with Signal round by round and Signal rounds with its first round; fail-closed on missing frames, decode errors, or invalid runs",
+        "Shared bench/bench_gate/shared definitions: visible text digest (FNV-1a), NBFP overlay quad digest for W3/W5/W6, and scene node counts within 5% of Signal; TSX is compared with Signal round by round and Signal rounds with its first round; fail-closed on missing frames, decode errors, or invalid runs",
       ax_disclosure:
         "Both Web implementations run their production Web AX path inside the timed frame (SignalWebDriver with SceneDriver.encode_ax_packet_v5). macOS bench_gate does no AX work, so Web-vs-macOS comparisons include AX only on Web.",
       input_semantics:

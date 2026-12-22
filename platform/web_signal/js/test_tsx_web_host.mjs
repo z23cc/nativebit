@@ -45,7 +45,7 @@ declare module "@nativebit/tsx" { interface Operations extends Generated {} }`),
   execFileSync("moon", ["build", "--target", "wasm-gc", "--release", "--strip", example],
     { cwd: root, stdio: "inherit" });
   return {
-    bytes: await readFile(join(root, "_build/wasm-gc/release/build", example, "web_tsx_smoke.wasm")),
+    bytes: await readFile(join(root, "_build/wasm-gc/release/build/z23cc/nativebit_examples/web_tsx_smoke", "web_tsx_smoke.wasm")),
     templatesJson: await readFile(join(dir, "dist/row_templates.ir.json"), "utf8"),
     bundle: join(dir, "dist/app.bundle.js"),
   };

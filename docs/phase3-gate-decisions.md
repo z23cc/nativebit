@@ -23,14 +23,14 @@
 
 ### Opt-1 · 触控板橡皮筋（Overscroll Rubber-Banding）
 - **仪器与协议**：
-  1. 滚动脚本门禁：`examples/workbench --script vl-100k` 与 `--script editor-varlist` 覆盖 100k 定高与可变行高列表边界停止与锚点保持；
+  1. 滚动脚本门禁：`apps/workbench --script vl-100k` 与 `--script editor-varlist` 覆盖 100k 定高与可变行高列表边界停止与锚点保持；
   2. 强迫选择 A/B 盲测协议：在同一台 120Hz ProMotion Mac 上并排运行原生 `NSScrollView` 列表与 `NativeBit.app` 工作台，由 `N >= 6` 位独立试测者在未告知实现差异的前提下分别做顶部/底部快速惯性轻扫，记录是否**主动**指出边界生硬。
 - **裁决**：当前尚未观察到用户或试测者反馈边界生硬，维持 **NO-GO**。
 
 ### Opt-2 · 宿主 ASCII 文本整形快路径
 - **落地仪器**：
   - 原生 C API：`nb_host_domain_shape_stats(domain_or_app_handle, out4)`（`CLOCK_THREAD_CPUTIME_ID` 线程 CPU）、`nb_host_domain_shape_wall_ns`（墙钟对照）与 `nb_host_domain_shape_stats_reset`，输出 `[shape_calls, shape_cpu_total_ns, glyph_cache_hits, glyph_cache_misses]`（当前见 [Apple 资源域](../platform/apple/native/nb_apple_context.m)与[文本图集](../platform/apple/native/nb_apple_text_atlas.m)）；
-  - MoonBit 封装：`AppContext::shape_stats()` / `AppContext::shape_wall_ns()` / `NativeWindow::shape_stats()`（`platform/macos/host.mbt`）。
+  - MoonBit 封装：`AppContext::shape_stats()` / `AppContext::shape_wall_ns()` / `NativeWindow::shape_stats()`（`packages/nativebit/platform/macos/host.mbt`）。
 - **实测证据（`MTL_DEBUG_LAYER=0`, `AC Power`, `CLOCK_THREAD_CPUTIME_ID`）**：
   - **稳态热缓存单输入框打字（`W5`, 5K `5120×2880`, 60/60 有效帧）**：
     - `shape_calls = 60`（精确每帧仅整形修改的 1 个输入框）

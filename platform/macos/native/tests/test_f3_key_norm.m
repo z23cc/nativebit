@@ -2,7 +2,7 @@
 // Compiled and executed in `macos-host` CI with `-fobjc-arc -Wall -Wextra -Werror -O2`.
 // Includes `nb_window_macos.m` directly so static `nb_key_base_chars` / `nb_truncate_unmod_u16`
 // AND real `NbMetalView` `keyDown:` / `keyUp:` / `interpretKeyEvents:` paths are all verified
-// without polluting production FFI exports or `platform/macos/moon.pkg`.
+// without polluting production FFI exports or `packages/nativebit/platform/macos/moon.pkg`.
 
 #import <Cocoa/Cocoa.h>
 #include <assert.h>

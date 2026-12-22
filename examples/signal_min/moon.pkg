@@ -11,5 +11,5 @@ import {
 }
 
 import {
-  "z23cc/nativebit/examples/signal_min",
+  "z23cc/nativebit_examples/signal_min",
 } for "test"

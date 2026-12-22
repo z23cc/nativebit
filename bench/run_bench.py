@@ -32,10 +32,10 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-WASM_PATH = REPO_ROOT / "_build/wasm-gc/release/build/examples/web_preview/web_preview.wasm"
-WORKBENCH_BIN = REPO_ROOT / "_build/native/release/build/examples/workbench/workbench.exe"
-BENCH_GATE_PACKAGE = "examples/bench_gate"
-BENCH_GATE_BIN = REPO_ROOT / f"_build/native/release/build/{BENCH_GATE_PACKAGE}/bench_gate.exe"
+WASM_PATH = REPO_ROOT / "_build/wasm-gc/release/build/z23cc/nativebit_examples/web_preview/web_preview.wasm"
+WORKBENCH_BIN = REPO_ROOT / "_build/native/release/build/z23cc/nativebit_apps/workbench/workbench.exe"
+BENCH_GATE_PACKAGE = "bench/bench_gate"
+BENCH_GATE_BIN = REPO_ROOT / "_build/native/release/build/z23cc/nativebit_benchmarks/bench_gate/bench_gate.exe"
 ELECTRON_DIR = REPO_ROOT / "bench/electron-baseline"
 
 # Phase 1 + Phase 2 unified retained-`Scene` kernel & ADR-3 viewport culling (ADR-5).
@@ -401,7 +401,7 @@ def run_ci_mode(skip_native: bool, skip_wasm: bool) -> int:
     if not skip_native:
         if not WORKBENCH_BIN.exists():
             sys.exit(
-                f"Missing {WORKBENCH_BIN}; run `moon build --target native --release --strip examples/workbench` first."
+                f"Missing {WORKBENCH_BIN}; run `moon build --target native --release --strip apps/workbench` first."
             )
         wb_size = WORKBENCH_BIN.stat().st_size
         print(f"workbench.exe: {wb_size} B (limit <= {WORKBENCH_MAX_BYTES})")
@@ -422,8 +422,8 @@ def run_ci_mode(skip_native: bool, skip_wasm: bool) -> int:
                 )
             print(out)
         # The TSX screens the package tests load; linking needs QuickJS-NG
-        # (`js_runtime/quickjs/build.sh`) built first.
-        subprocess.run(["bash", "examples/bench_gate/tsx/build.sh"], cwd=REPO_ROOT, check=True)
+        # (`packages/runtime/quickjs/build.sh`) built first.
+        subprocess.run(["bash", "bench/bench_gate/tsx/build.sh"], cwd=REPO_ROOT, check=True)
         result = subprocess.run(
             ["moon", "test", "--target", "native", "--deny-warn", BENCH_GATE_PACKAGE],
             cwd=REPO_ROOT,
@@ -924,7 +924,7 @@ def run_compare_mode(out_json: Path, workloads: list[str], rounds: int) -> int:
     env["MTL_DEBUG_LAYER"] = "0"
     env.setdefault("MACOSX_DEPLOYMENT_TARGET", "14.0")
     subprocess.run(
-        ["bash", "examples/bench_gate/tsx/build.sh", *workloads],
+        ["bash", "bench/bench_gate/tsx/build.sh", *workloads],
         cwd=REPO_ROOT,
         env=env,
         check=True,

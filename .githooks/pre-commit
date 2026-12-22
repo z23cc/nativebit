@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 
-moon check --deny-warn --fmt nativebit.mbt cmd/main engine signal widgets
+moon check --deny-warn --fmt packages/nativebit/nativebit.mbt packages/nativebit/cmd/main packages/nativebit/engine packages/nativebit/signal packages/nativebit/widgets

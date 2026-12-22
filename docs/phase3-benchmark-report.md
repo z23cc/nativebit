@@ -75,7 +75,7 @@
 
 ```bash
 ./scripts/build_macos_host.sh
-moon build --target native --release --strip examples/workbench
+moon build --target native --release --strip apps/workbench
 moon build --target wasm-gc --release --strip examples/web_preview
 npm install --prefix bench/electron-baseline --include=dev --no-package-lock --no-audit --no-fund
 python3 bench/run_bench.py --mode live --w0-runs 10 --idle-ms 10000 --out-json _build/bench/phase3_live_results.json

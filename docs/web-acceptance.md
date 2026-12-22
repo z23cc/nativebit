@@ -14,11 +14,11 @@ shasum -a 256 -c SHA256SUMS
 python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 ```
 
-所有文件校验通过后，用正式版 Safari 打开 <http://127.0.0.1:8000/examples/web_workbench/index.html>。结束后在终端按 Ctrl+C。运行已打包的站点无需 MoonBit、Node 或 Playwright。
+所有文件校验通过后，用正式版 Safari 打开 <http://127.0.0.1:8000/apps/web_workbench/index.html>。结束后在终端按 Ctrl+C。运行已打包的站点无需 MoonBit、Node 或 Playwright。
 
 ## 在 iPhone 或 iPad 上打开
 
-将同一包的 `site/` 内容放在测试设备可访问的 HTTPS 测试站点，保留 `examples/` 和 `platform/` 的相对路径。用 Safari 打开该站点下的 `examples/web_workbench/index.html`。Mac 上的回环地址仅限本机使用。若启动失败，检查服务器是否将 `.wasm` 作为 `application/wasm`、`.mjs` 作为 JavaScript 返回。
+将同一包的 `site/` 内容放在测试设备可访问的 HTTPS 测试站点，保留 `examples/` 和 `platform/` 的相对路径。用 Safari 打开该站点下的 `apps/web_workbench/index.html`。Mac 上的回环地址仅限本机使用。若启动失败，检查服务器是否将 `.wasm` 作为 `application/wasm`、`.mjs` 作为 JavaScript 返回。
 
 ## 每台设备各记录一次
 

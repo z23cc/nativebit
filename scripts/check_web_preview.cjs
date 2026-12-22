@@ -1,5 +1,5 @@
 const fs = require("fs");
-const buf = fs.readFileSync("_build/wasm-gc/release/build/examples/web_preview/web_preview.wasm");
+const buf = fs.readFileSync("_build/wasm-gc/release/build/z23cc/nativebit_examples/web_preview/web_preview.wasm");
 const mod = new WebAssembly.Module(buf);
 const imports = WebAssembly.Module.imports(mod);
 if (imports.length !== 0) {

@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "z23cc/nativebit/examples/web_preview"
+package "z23cc/nativebit_examples/web_preview"
 
 // Values
 pub fn nb_web_frame(Double, Float, Float, Float) -> Int32

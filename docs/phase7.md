@@ -1,12 +1,12 @@
 # Phase 7 · 窗口后台任务、HTTP、主题、代码排版与开发工具
 
-> 历史说明：文中的 Elm 示例对应旧版 SDK。当前项目请参阅[升级到 Signal](README.md#升级到-signal)和[控件接口](../widgets/pkg.generated.mbti)。
+> 历史说明：文中的 Elm 示例对应旧版 SDK。当前项目请参阅[升级到 Signal](README.md#升级到-signal)和[控件接口](../packages/nativebit/widgets/pkg.generated.mbti)。
 
 [文档索引](README.md) · [HTTP](#71-http) · [主题](#72-主题与控件) · [代码排版](#73-代码排版与-json) · [SDK 快照](#74-开发命令与-sdk-快照) · [组合控件](#78-组合控件) · [并发任务组](#79-并发任务组) · [模块订阅](#710-模块订阅与任务归属) · [视图复用](#711-局部更新与子树复用) · [布局复用](#712-布局复用与工作量统计) · [Web 重绘](#713-web-局部重绘) · [Metal 重绘](#714-macos-metal-局部重绘) · [D3D11 重绘](#715-windows-d3d11-局部重绘) · [macOS 多窗口](#716-macos-多窗口) · [Windows 多窗口](#717-windows-多窗口) · [验证记录](#74-本地验证记录)
 
 **已集成到 7.21**。[UI 回放指南](ui-testing.md)提供截图、语义断言和图像比对示例。开发项目可以从源码仓库运行，交付项目可以固定到解压后的 SDK。四套模板支持 macOS、Windows x64 和 Web。独立应用 RequestLab 只提供 macOS 与 Web 入口。设备验证仍按[预览条件](phase5-spec.md#55-开发者预览准备)执行。
 
-Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../task/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，由宿主轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
+Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../packages/nativebit/task/task_slot.mbt)。它在 UI 线程管理一个可替换的后台任务句柄，由宿主轮询。平台代码负责启动工作线程、读取结果和中断 I/O。它不会创建线程，也不改变现有帧协议。
 
 ## 生命周期
 
@@ -23,14 +23,14 @@ Phase 7 从 Explorer 桌面入口提取了 [TaskSlot](../task/task_slot.mbt)。�
 [Explorer 适配器](../templates/explorer/desktop/desktop.mbt.in)的 `begin`、`poll` 和 `dispose` 给出完整接法。读取完成后，文件的分行和整批提交可能还在运行，因此 [窗口是否需要唤醒](../templates/explorer/desktop/session.mbt.in) 仍由应用判断。对照生成项目时同时更新这两个文件和 SDK。
 
 ```sh
-moon test --target all task/task_slot_test.mbt
+moon test --target all packages/nativebit/task/task_slot_test.mbt
 python3 -B scripts/nativebit.py new ../Explorer7 --template explorer
 python3 -B scripts/nativebit.py check ../Explorer7
 ```
 
 ## 7.1 HTTP
 
-应用在共享包的 `moon.pkg` 导入 `"z23cc/nativebit/http"`。使用 [Request::new](../http/request.mbt) 校验草稿，成功后才为请求分配编号。GET 和 DELETE 禁止非空正文。POST、PUT 和 PATCH 可发送空正文或原始 JSON，缺少 Content-Type 时自动填充 `application/json`。手动调用 `@http.format_json` 可生成两空格缩进的文本并保留数字字面量。
+应用在共享包的 `moon.pkg` 导入 `"z23cc/nativebit/http"`。使用 [Request::new](../packages/nativebit/http/request.mbt) 校验草稿，成功后才为请求分配编号。GET 和 DELETE 禁止非空正文。POST、PUT 和 PATCH 可发送空正文或原始 JSON，缺少 Content-Type 时自动填充 `application/json`。手动调用 `@http.format_json` 可生成两空格缩进的文本并保留数字字面量。
 
 ```mbt
 let request = @http.Request::new(
@@ -67,7 +67,7 @@ python3 -B scripts/test_package_app.py
 
 ## 7.2 主题与控件
 
-应用可在创建 `Ui` 时选择 `Palette::light()` 或 `Palette::dark()`，控件共享配色与尺寸。参考[主题定义](../widgets/theme.mbt)、[自定义外观](headless.md)和 [Gallery](../examples/gallery_app/)。
+应用可在创建 `Ui` 时选择 `Palette::light()` 或 `Palette::dark()`，控件共享配色与尺寸。参考[主题定义](../packages/nativebit/widgets/theme.mbt)、[自定义外观](headless.md)和 [Gallery](../apps/gallery_app/)。
 
 ## 7.3 代码排版与 JSON
 
@@ -170,7 +170,7 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 
 ## 7.7 控件行为与设计系统
 
-参阅[自定义控件外观](headless.md)和[控件接口](../widgets/pkg.generated.mbti)。
+参阅[自定义控件外观](headless.md)和[控件接口](../packages/nativebit/widgets/pkg.generated.mbti)。
 
 ## 7.8 组合控件
 
@@ -178,7 +178,7 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 
 ## 7.9 并发任务组
 
-一个新任务替换旧任务时继续用 [TaskSlot](../task/task_slot.mbt)。几个任务需要同时进行时，在 UI 线程持有一个 [TaskGroup](../task/task_group.mbt)。以下例子用整数模拟平台句柄，时间来自同一单调时钟。
+一个新任务替换旧任务时继续用 [TaskSlot](../packages/nativebit/task/task_slot.mbt)。几个任务需要同时进行时，在 UI 线程持有一个 [TaskGroup](../packages/nativebit/task/task_group.mbt)。以下例子用整数模拟平台句柄，时间来自同一单调时钟。
 
 ```mbt
 test "task group" {
@@ -212,19 +212,19 @@ RequestLab 的[工作区](https://github.com/z23cc/RequestLab/blob/main/app/work
 
 macOS 创建 `@http_client.ClientGroup::new(4)`，用 `client.poll(requests)` 处理 `Array[(Int, @http.Request)]`。返回值、唤醒与清理方式同 [单请求客户端](#macos)。Web 使用 [connectHttpGroup](../platform/web/WEB_ABI.md#concurrent-requests)，通过 `request_count()` 和五个按索引读取的函数提供同一快照。每个请求沿用 15 秒传输超时和 256 KiB 响应上限，等待空位的时间不计入传输超时。取消不会撤回服务端已处理的操作。
 
-[共享测试](../task/task_group_test.mbt)覆盖轮询、截止时间、容量与资源释放。`node --test scripts/test_http_group.mjs` 验证 Fetch 乱序、补位、取消与旧接口。独立应用的 [`tests/concurrent.json`](https://github.com/z23cc/RequestLab/blob/main/tests/concurrent.json) 使用 [延迟响应](ui-testing.md) 在两个浏览器复现并发和独立取消。
+[共享测试](../packages/nativebit/task/task_group_test.mbt)覆盖轮询、截止时间、容量与资源释放。`node --test scripts/test_http_group.mjs` 验证 Fetch 乱序、补位、取消与旧接口。独立应用的 [`tests/concurrent.json`](https://github.com/z23cc/RequestLab/blob/main/tests/concurrent.json) 使用 [延迟响应](ui-testing.md) 在两个浏览器复现并发和独立取消。
 
 ## 7.10 模块订阅与任务归属
 
-[作用域与任务归属](actions.md#模块订阅与生命周期)决定关闭面板后仍需继续的工作。把任务交给 [FrameWork](../signal_work/tasks.mbt) 时传入对应的作用域。
+[作用域与任务归属](actions.md#模块订阅与生命周期)决定关闭面板后仍需继续的工作。把任务交给 [FrameWork](../packages/nativebit/signal_work/tasks.mbt) 时传入对应的作用域。
 
 ## 7.11 局部更新与子树复用
 
-Signal 控件在挂载时建立节点，读取信号的绑定会在值变化时更新。对照[组件示例](../examples/gallery_app/)和[回归测试](../signal/regression/)检查焦点、滚动与编辑状态。旧版 ViewMemo 和局部构建计数仅适用于[历史实现](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/docs/phase7.md#711-局部更新与子树复用)。
+Signal 控件在挂载时建立节点，读取信号的绑定会在值变化时更新。对照[组件示例](../apps/gallery_app/)和[回归测试](../tests/regression/)检查焦点、滚动与编辑状态。旧版 ViewMemo 和局部构建计数仅适用于[历史实现](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/docs/phase7.md#711-局部更新与子树复用)。
 
 ## 7.12 布局复用与工作量统计
 
-7.11 的 `ViewMemo` 节省应用构建视图的工作。7.12 在 [Scene 布局](../engine/layout.mbt) 中自动复用已经排好的容器，无需修改应用。即使按钮换了颜色或快捷键，布局仍可能复用。反过来，即使声明树相同，窗口变窄也可能需要重新换行。
+7.11 的 `ViewMemo` 节省应用构建视图的工作。7.12 在 [Scene 布局](../packages/nativebit/engine/layout.mbt) 中自动复用已经排好的容器，无需修改应用。即使按钮换了颜色或快捷键，布局仍可能复用。反过来，即使声明树相同，窗口变窄也可能需要重新换行。
 
 - 引擎比较容器实际宽高和父级提供的百分比基准。子节点坐标相对父容器，整组平移时只需更新容器原点。布局属性、文本、子节点顺序和字体代次变化会沿用测量缓存的失效规则。重新测量可能替换文本形状，因此也会清除该容器的摆放记录。
 - 每个槽位最多保留最近一次容器摆放的两个百分比基准和子树节点数。显式写入矩形时会让该节点和祖先重新布局。浮层的定位和必要的第二次约束计算仍然执行。
@@ -268,11 +268,11 @@ clang -fobjc-arc -Wall -Wextra -Werror -O2 -I. bench/metal_damage.m \
   -framework Foundation -framework Metal -framework QuartzCore -framework CoreText \
   -framework CoreGraphics -framework ImageIO -o _build/macos/metal_damage
 out=$(mktemp -d)
-moon build --target-dir "$out" --target native --release --strip examples/workbench
+moon build --target-dir "$out" --target native --release --strip apps/workbench
 for mode in 0 1; do
   NATIVEBIT_METAL_DAMAGE=$mode _build/macos/metal_damage
   for workload in W5 W3 W6 W2; do
-    NATIVEBIT_METAL_DAMAGE=$mode "$out/native/release/build/examples/workbench/workbench.exe" --bench-live "$workload"
+    NATIVEBIT_METAL_DAMAGE=$mode "$out/native/release/build/z23cc/nativebit_apps/workbench/workbench.exe" --bench-live "$workload"
   done
 done
 ```
@@ -307,11 +307,11 @@ done
 
 ## 7.16 macOS 多窗口
 
-在 macOS 上从源码根目录启动[双计数器](../examples/peers_app/app.mbt)。
+在 macOS 上从源码根目录启动[双计数器](../apps/peers_app/app.mbt)。
 
 ```sh
 bash scripts/build_macos_host.sh
-moon run --target native examples/peers
+moon run --target native apps/peers
 ```
 
 把较小的 B 窗口拖到一边。在 A 点 **Send +1 to B**，只有 B 的数字增加。关闭 B，回到 A 再按一次，新的 B 从 1 开始。关闭最后一个窗口或按 ⌘Q 退出。
@@ -325,27 +325,27 @@ moon run --target native examples/peers
 
 [WindowGroup](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/window_group.mbt) 是可移植的分发层。宿主按严格递增的非零 ID 注册窗口，按原顺序投递输入与 AX 动作，每批只确认一次屏障。默认情况下，首个非零退出令牌停止整个窗口组。应用也可通过 [9.2 的关闭回调](phase9.md) 暂缓退出。原生拖动调整大小时只分发和绘制，待退出跟踪后再调用 `flush()` 销毁已关闭的窗口。宿主退出时调用 `dispose()`。
 
-此入口面向普通同级窗口。命令绑定、文件收件箱和初始截图继续使用单窗入口。系统菜单、面板和对话框需要[工作台](../examples/workbench/)使用的底层宿主接口。Windows x64 从 7.17 开始支持同级窗口，RequestLab 的标签仍在同一个窗口内。
+此入口面向普通同级窗口。命令绑定、文件收件箱和初始截图继续使用单窗入口。系统菜单、面板和对话框需要[工作台](../apps/workbench/)使用的底层宿主接口。Windows x64 从 7.17 开始支持同级窗口，RequestLab 的标签仍在同一个窗口内。
 
 以下检查会实际打开并自动关闭窗口，需要有图形会话的 macOS。第一条检查双向投递和重开，第二条还覆盖后台源、回调边界和启动异常。
 
 ```sh
-moon run --target native examples/peers -- --smoke
-NATIVEBIT_TEST_PEERS=1 moon test --target native examples/peers/p716_windows_wbtest.mbt
+moon run --target native apps/peers -- --smoke
+NATIVEBIT_TEST_PEERS=1 moon test --target native apps/peers/p716_windows_wbtest.mbt
 ```
 
 ## 7.17 Windows 多窗口
 
-在 Windows x64 的 Visual Studio 开发者 PowerShell 中运行[双窗口示例](../examples/peers_win/main.mbt)。带 `--smoke` 的命令用 WARP 自动验证发送、关闭、重开与过期 ID，最后一条启动交互版。
+在 Windows x64 的 Visual Studio 开发者 PowerShell 中运行[双窗口示例](../apps/peers_win/main.mbt)。带 `--smoke` 的命令用 WARP 自动验证发送、关闭、重开与过期 ID，最后一条启动交互版。
 
 ```powershell
 python scripts/build_windows_host.py --build-only
 $env:MOON_CC = "cl"
-moon run --target native --release examples/peers_win -- --smoke
-moon run --target native --release examples/peers_win
+moon run --target native --release apps/peers_win -- --smoke
+moon run --target native --release apps/peers_win
 ```
 
-Windows 与 macOS 使用同一个 [WindowManager](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/platform/desktop/windows.mbt) 和[计数器应用](../examples/peers_app/app.mbt)。导入 `z23cc/nativebit/platform/windows` 后使用与 7.16 相同的 `run_windows`、`open`、`post` 和 `close`。Windows 还可传入 `warp=true` 选择软件绘制。
+Windows 与 macOS 使用同一个 [WindowManager](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/platform/desktop/windows.mbt) 和[计数器应用](../apps/peers_app/app.mbt)。导入 `z23cc/nativebit/platform/windows` 后使用与 7.16 相同的 `run_windows`、`open`、`post` 和 `close`。Windows 还可传入 `warp=true` 选择软件绘制。
 
 同一线程上的每个 Win32 窗口都有独立的交换链、DPI、TSF 和 UIA 状态。事件按 ID 分发，销毁窗口时清理它的待处理输入与焦点屏障。宿主共享一个消息队列，等待时间取各窗口帧、无障碍同步与后台源的最早期限。顺序呈现可能受到其他窗口的垂直同步影响。原有工作台和四套模板仍用单窗入口。硬件多屏、真实输入法和 Narrator 需要按[设备验收步骤](windows-acceptance.md)另行验证。
 

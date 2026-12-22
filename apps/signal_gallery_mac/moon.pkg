@@ -1,0 +1,18 @@
+// The Gallery (`apps/gallery_app`) in a macOS window, run from the source checkout.
+import {
+  "moonbitlang/core/env",
+  "z23cc/nativebit_apps/gallery_app" @gallery,
+  "z23cc/nativebit/platform/macos" @mac,
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
+
+options(
+  link: {
+    "native": {
+      "cc-link-flags": "_build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
+    },
+  },
+)

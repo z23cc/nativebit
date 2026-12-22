@@ -11,7 +11,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright")
 const directory = await mkdtemp(join(tmpdir(), "nativebit-focus-"));
 
 async function serve(test) {
-  const elm = "examples/web_workbench";
+  const elm = "apps/web_workbench";
   execFileSync("moon", ["build", "--target", "wasm-gc", "--release", "--strip", elm],
     { cwd: root, stdio: "inherit" });
   // Keep the two smoke fixture hit targets, but give both an IME session.

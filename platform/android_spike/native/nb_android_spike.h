@@ -2,7 +2,7 @@
 #define NATIVEBIT_ANDROID_SPIKE_H
 
 // P4.5 Android spike C ABI (`docs/phase4-spec.md` §4.3, P-AND-1).
-// Exported by the MoonBit `examples/android_spike` foreign library (scalar-only), plus the
+// Exported by the MoonBit `experiments/android_spike` foreign library (scalar-only), plus the
 // host functions MoonBit calls and the self-test entry shared by the JNI and CLI front ends.
 
 #include <stddef.h>
@@ -14,7 +14,7 @@ extern "C" {
 
 #define NB_ANDROID_SPIKE_ABI_VERSION 1
 
-// Indices for nb_android_spike_stat() (mirror `examples/android_spike/main.mbt`).
+// Indices for nb_android_spike_stat() (mirror `experiments/android_spike/main.mbt`).
 #define NB_ANDROID_STAT_HANDSHAKE_OK 0
 #define NB_ANDROID_STAT_FX_STATUS 1
 #define NB_ANDROID_STAT_FX_PACKET_BYTES 2
@@ -39,7 +39,7 @@ extern "C" {
 #define NB_ANDROID_STAT_WB_PRIMARY_MOD 32
 #define NB_ANDROID_WB_TRACKED_FRAMES 2
 
-// --- Exported by MoonBit (`examples/android_spike`). Call moonbit_init() exactly once first. ---
+// --- Exported by MoonBit (`experiments/android_spike`). Call moonbit_init() exactly once first. ---
 void moonbit_init(void);
 int32_t nb_android_spike_abi_version(void);
 int32_t nb_android_spike_stat(int32_t idx);

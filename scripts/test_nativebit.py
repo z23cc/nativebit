@@ -125,7 +125,7 @@ class NativeBitTests(unittest.TestCase):
         }
         self.assertEqual(required - files, set())
         # app/ is the SDK's Gallery package verbatim, its whitebox tests included.
-        sdk_app = CLI.parents[1] / "examples" / "gallery_app"
+        sdk_app = CLI.parents[1] / "apps" / "gallery_app"
         self.assertEqual(
             {path.name for path in (self.project / "app").iterdir()},
             {path.name for path in sdk_app.iterdir() if path.suffix != ".mbti"},
@@ -140,7 +140,7 @@ class NativeBitTests(unittest.TestCase):
             for path in self.project.rglob(pattern):
                 source = path.read_text(encoding="utf-8")
                 self.assertNotIn("z23cc/nativebit/element", source, path)
-                self.assertNotIn("z23cc/nativebit/examples", source, path)
+                self.assertNotIn("z23cc/nativebit_", source, path)
                 self.assertNotRegex(source, r"@(?:element|base|headless)\b", path)
         for entry, platform in (("macos", "macos"), ("windows", "windows"), ("web", "web")):
             source = (self.project / entry / "main.mbt").read_text(encoding="utf-8")
@@ -394,7 +394,7 @@ class NativeBitTests(unittest.TestCase):
                 private_paths = (
                     "moon.mod",
                     *private_app_paths,
-                    "platform/web_signal/moon.pkg",
+                    "packages/nativebit/platform/web_signal/moon.pkg",
                     "js/test_web_js_unit.mjs",
                     "scripts/nativebit.py",
                 )

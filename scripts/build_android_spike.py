@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """P4.5 Android spike build (`docs/phase4-spec.md` §4.3 / §6.2 P-AND-1).
 
-Builds the MoonBit `examples/android_spike` foreign library (real `@engine` + `@signal` + `@widgets`
+Builds the MoonBit `experiments/android_spike` foreign library (real `@engine` + `@signal` + `@widgets`
 + `@wb_app`) and the thin Vulkan 1.1 offscreen renderer in `platform/android_spike/native/` with the
 NDK clang only, for arm64-v8a and x86_64 at a minimum API level of 28:
 
@@ -52,8 +52,8 @@ SPIKE_DIR = ROOT / "platform" / "android_spike"
 NATIVE_DIR = SPIKE_DIR / "native"
 APK_DIR = SPIKE_DIR / "apk"
 PATCH_LOCK = SPIKE_DIR / "runtime_patch.json"
-PACKAGE = "examples/android_spike"
-PACKAGE_FQN = "z23cc/nativebit/examples/android_spike"
+PACKAGE = "experiments/android_spike"
+PACKAGE_FQN = "z23cc/nativebit_experiments/android_spike"
 NDK_VERSION = "27.2.12479018"
 BUILD_TOOLS = "35.0.0"
 COMPILE_SDK = 35

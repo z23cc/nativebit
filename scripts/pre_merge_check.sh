@@ -77,7 +77,7 @@ else
   done
 fi
 
-# One moon project: the checkout root.
+# Run Moon from the workspace root for all members.
 PROJECTS=(.)
 FMT_PROJECTS=(.)
 packages_of() {

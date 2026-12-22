@@ -1,0 +1,236 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit_apps/workbench_app"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/host/menu_codec",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_persist",
+  "z23cc/nativebit/signal_replay",
+  "z23cc/nativebit/signal_work",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn builtin_script_source(String) -> String?
+
+pub let contract_version : String
+
+pub fn find_var_vl_anchor_from_bundle(String, UInt64) -> (Int32, Double)?
+
+pub let inspector_contract_version : String
+
+pub fn run_ax_tree_script() -> Result[String, String]
+
+pub fn run_editor_varlist_script() -> Result[String, String]
+
+pub fn run_headless_script(String) -> Result[String, String]
+
+pub fn run_inspector_ext_script() -> Result[String, String]
+
+pub fn run_multi_window_shell_script() -> Result[String, String]
+
+pub fn run_surface_ext_script() -> Result[String, String]
+
+pub fn utf8_bytes(String) -> Bytes
+
+pub fn wb_bytes_eq(FixedArray[Byte], FixedArray[Byte]) -> Bool
+
+pub let wb_cmd_cancel_stream : UInt32
+
+pub let wb_cmd_clear_search : UInt32
+
+pub let wb_cmd_jump_bot : UInt32
+
+pub let wb_cmd_jump_mid : UInt32
+
+pub let wb_cmd_jump_top : UInt32
+
+pub let wb_cmd_next_epoch : UInt32
+
+pub let wb_cmd_open_palette : UInt32
+
+pub let wb_cmd_redo : UInt32
+
+pub let wb_cmd_toggle_menu : UInt32
+
+pub let wb_cmd_toggle_streams : UInt32
+
+pub let wb_cmd_toggle_surface_demo : UInt32
+
+pub let wb_cmd_toggle_theme : UInt32
+
+pub let wb_cmd_toggle_var_vl : UInt32
+
+pub let wb_cmd_undo : UInt32
+
+pub fn wb_command_items() -> Array[@widgets.CommandItem]
+
+pub fn wb_context_menu_snapshot(UInt64, Bool) -> @menu_codec.MenuSnapshot
+
+pub let wb_drag_spacer_key : UInt64
+
+pub let wb_editor_initial_rows : Int32
+
+pub let wb_editor_key : UInt64
+
+pub fn wb_editor_shortcuts() -> Array[WbShortcut]
+
+pub fn wb_editor_shortcuts_for_mod(UInt32) -> Array[WbShortcut]
+
+pub fn wb_editor_text(String) -> String
+
+pub fn wb_event_window_id(@engine.HostEvent) -> UInt32
+
+pub fn[T : @engine.TextLayoutPort] wb_ext_frame(@runtime_abi.RuntimeHost, T, UInt64, (FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult, width_pt? : Float, height_pt? : Float, scale? : Float) -> @engine.SubmitResult?
+
+pub let wb_inspector_panel_key : UInt64
+
+pub fn wb_key(String) -> UInt64
+
+pub fn wb_max_f(Float, Float) -> Float
+
+pub let wb_menu_anchor_key : UInt64
+
+pub let wb_menu_cmd_close_win : UInt32
+
+pub let wb_menu_cmd_copy : UInt32
+
+pub let wb_menu_cmd_cut : UInt32
+
+pub let wb_menu_cmd_open_file : UInt32
+
+pub let wb_menu_cmd_paste : UInt32
+
+pub let wb_menu_cmd_redo : UInt32
+
+pub let wb_menu_cmd_save_file : UInt32
+
+pub let wb_menu_cmd_select_all : UInt32
+
+pub let wb_menu_cmd_toggle_peer2 : UInt32
+
+pub let wb_menu_cmd_undo : UInt32
+
+pub fn wb_menu_items(UInt64) -> Array[@widgets.MenuItem]
+
+pub let wb_menu_nav_id : UInt64
+
+pub let wb_menu_root_id : UInt64
+
+pub let wb_menu_stream_id : UInt64
+
+pub fn wb_min_f(Float, Float) -> Float
+
+pub fn wb_native_menu_bar(UInt64, Bool, can_undo? : Bool, can_redo? : Bool, var_vl_mode? : Bool, surface_demo_mode? : Bool, peer2_open? : Bool) -> @menu_codec.MenuSnapshot
+
+pub let wb_palette_id : UInt64
+
+pub fn wb_parse_i32_simple(String) -> Int32?
+
+pub fn wb_replay(Workbench, @engine.DeterministicMetricsShaper, width_pt? : Float, height_pt? : Float, scale? : Float, window_id? : UInt32) -> @signal_replay.SignalReplay
+
+pub let wb_row_h_pt : Double
+
+pub let wb_search_key : UInt64
+
+pub fn wb_shortcuts() -> Array[WbShortcut]
+
+pub fn wb_shortcuts_for_mod(UInt32) -> Array[WbShortcut]
+
+pub let wb_stream_append_id : UInt32
+
+pub let wb_stream_replace_id : UInt32
+
+pub fn wb_trim_log_tail(String, Int32) -> String
+
+pub let wb_var_vl_key : UInt64
+
+pub let wb_vl_key : UInt64
+
+// Errors
+
+// Types and methods
+pub struct InspectorPanel {
+  // private fields
+}
+pub fn InspectorPanel::active_tab(Self) -> Int32
+pub fn InspectorPanel::driver(Self) -> @signal.SceneDriver
+pub fn InspectorPanel::host(Self) -> @runtime_abi.RuntimeHost
+pub fn InspectorPanel::load(platform~ : String, width? : Float, height? : Float, dark? : Bool, snapshot? : @engine.InspectorSnapshot?) -> Self raise
+pub fn InspectorPanel::set_dark(Self, Bool) -> Unit
+pub fn InspectorPanel::show(Self, @engine.InspectorSnapshot?) -> Unit
+pub fn InspectorPanel::shown(Self) -> @engine.InspectorSnapshot?
+pub fn InspectorPanel::tab_rect(Self, Int32) -> @nativebit.Rect?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WbShortcut {
+  chord : UInt32
+  command : UInt32
+  label : String
+}
+
+pub struct Workbench {
+  // private fields
+}
+pub fn Workbench::append_batches(Self) -> Int32
+pub fn Workbench::append_log(Self) -> String
+pub fn Workbench::append_saw_gap(Self) -> Bool
+pub fn Workbench::audit_last_accepted(Self) -> @engine.AuditReport
+pub fn Workbench::can_redo(Self) -> Bool
+pub fn Workbench::can_undo(Self) -> Bool
+pub fn Workbench::dark(Self) -> Bool
+pub fn Workbench::drag_rects(Self) -> Array[@nativebit.Rect]
+pub fn Workbench::driver(Self) -> @signal.SceneDriver
+pub fn Workbench::editor(Self) -> @widgets.CodeEditor
+pub fn Workbench::editor_field_id(Self) -> @engine.StableId
+pub fn Workbench::editor_focused(Self) -> Bool
+pub fn Workbench::editor_text(Self) -> String
+pub fn Workbench::ext(Self) -> @signal.WorkbenchExt
+pub fn Workbench::host(Self) -> @runtime_abi.RuntimeHost
+pub fn Workbench::inspector_requests(Self) -> Int32
+pub fn Workbench::jump_row(Self) -> Int32
+pub fn Workbench::last_accepted_svg(Self) -> String? raise
+pub fn Workbench::last_command(Self) -> UInt32
+pub fn Workbench::last_search(Self) -> String
+pub fn Workbench::load(platform~ : String, width? : Float, height? : Float, titlebar_h? : Float, safe_left? : Float, unified_titlebar? : Bool, primary_mod? : UInt32, host_caps? : UInt32, clock? : () -> UInt64, icon_port? : &@engine.IconPort, surface? : @engine.SurfaceRef, var_vl? : Bool, surface_demo? : Bool, stream_clock? : () -> UInt64, dark? : Bool) -> Self raise
+pub fn Workbench::menu_bar(Self, UInt64, peer2_open? : Bool) -> @menu_codec.MenuSnapshot
+pub fn Workbench::menu_command(Self, UInt32) -> Bool
+pub fn Workbench::menu_model(Self) -> @widgets.MenuModel
+pub fn Workbench::menu_open(Self) -> Bool
+pub fn Workbench::mounted(Self) -> Bool
+pub fn Workbench::palette(Self) -> @widgets.Palette
+pub fn Workbench::palette_model(Self) -> @widgets.CommandPaletteModel
+pub fn Workbench::palette_open(Self) -> Bool
+pub fn Workbench::peer2_requests(Self) -> Int32
+pub fn Workbench::persist_hooks(Self) -> @signal_persist.PersistHooks
+pub fn Workbench::primary_mod(Self) -> UInt32
+pub fn Workbench::replace_count(Self) -> Int32
+pub fn Workbench::replace_status(Self) -> String
+pub fn Workbench::run_command(Self, UInt32) -> Unit
+pub fn Workbench::search_text(Self) -> String
+pub fn Workbench::set_surface_refs(Self, @engine.SurfaceRef, @engine.SurfaceRef) -> Unit
+pub fn Workbench::set_titlebar(Self, Float, Float) -> Unit
+pub fn Workbench::show_status(Self, String) -> Unit
+pub fn Workbench::streams_on(Self) -> Bool
+pub fn Workbench::surface_demo_mode(Self) -> Bool
+pub fn Workbench::surface_playing(Self) -> Bool
+pub fn Workbench::surface_refs(Self) -> (@engine.SurfaceRef, @engine.SurfaceRef)
+pub fn Workbench::surface_requests(Self) -> ((Int32, Int32), Int32, Int32, Int32)
+pub fn Workbench::take_ime_discards(Self) -> Int32
+pub fn Workbench::titlebar_h(Self) -> Float
+pub fn Workbench::total_rows(Self) -> Int32
+pub fn Workbench::var_list(Self) -> @signal.VarListHandle?
+pub fn Workbench::var_vl_active(Self) -> Int32
+pub fn Workbench::var_vl_mode(Self) -> Bool
+pub fn Workbench::var_vl_total(Self) -> Int32
+pub fn Workbench::vl_active(Self) -> Int32
+pub fn Workbench::vl_selected(Self) -> Int32
+pub fn Workbench::work(Self) -> @signal_work.FrameWork
+
+// Type aliases
+
+// Traits

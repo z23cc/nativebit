@@ -1,9 +1,9 @@
 # NativeBit Phase 2 · P2.10 闭式解析弹簧
 
-本文展开[第二批规范](phase2-batch2-spec.md) §3.1，保留 `02a6513` 基线上的 v3 数学模型和逐帧约束。实现见[解析求解器](../engine/spring.mbt)。在仓库根目录运行以下命令可分别复核数值和运行时行为。
+本文展开[第二批规范](phase2-batch2-spec.md) §3.1，保留 `02a6513` 基线上的 v3 数学模型和逐帧约束。实现见[解析求解器](../packages/nativebit/engine/spring.mbt)。在仓库根目录运行以下命令可分别复核数值和运行时行为。
 
 ```sh
-moon test --target all engine/p210_spring_test.mbt element/p210_spring_runtime_test.mbt
+moon test --target all packages/nativebit/engine/p210_spring_test.mbt element/p210_spring_runtime_test.mbt
 ```
 
 拖动开始时使用已接受帧的命中矩形，指针捕获的取消与重试另见[拖动实现](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/drag.mbt)。下方记录的预览大小属于弹簧落地时的版本。用 [`release-check`](phase7.md#合入前的-web-预览检查) 可重建当前预览器，核对体积并验证滚轮惯性最终停止请求帧。弹簧的数值验证仍用上面的两组测试。
@@ -15,12 +15,12 @@ moon test --target all engine/p210_spring_test.mbt element/p210_spring_runtime_t
 ## 1. 硬性约束、DCE 边界与诚实渲染契约
 
 1. **RC 三原则（R1/R2/R3）零退让**：
-   - `engine/spring.mbt` 中所有类型与函数零闭包、零 trait object、零用户泛型、仅标量与完整代际句柄 `pack_stable_id(id) : UInt64`（杜绝反向指针成环与槽位复用串台）。
+   - `packages/nativebit/engine/spring.mbt` 中所有类型与函数零闭包、零 trait object、零用户泛型、仅标量与完整代际句柄 `pack_stable_id(id) : UInt64`（杜绝反向指针成环与槽位复用串台）。
    - `overlay_exit_done : Msg?` 仅存在于 `element::ActionEntry[Msg]` 每帧替换的回调表内（并在 `Element::map` 中同步映射），绝不进入 `engine`。
 2. **`examples/web_preview.wasm` 零运行时代码 DCE 隔离（硬锁 `< 102,400 B` 与 0 imports）**：
-   - **热路径结构零改动**：`PaintStyle`（`engine/types.mbt:242`）、`PaintPatch` / `PaintProps` / `StyleTable`（`engine/style_patch.mbt`）、`FrameArena` 热字段与 `push_box`/`push_text`、`Scene::free_subtree`、`Scene::encode`、`AcceptedHitEntry`、`PointerOutcome` **全部保持原样**，避免 `examples/web_preview` 静态触及任何新增函数或冷路径逻辑。
+   - **热路径结构零改动**：`PaintStyle`（`packages/nativebit/engine/types.mbt:242`）、`PaintPatch` / `PaintProps` / `StyleTable`（`packages/nativebit/engine/style_patch.mbt`）、`FrameArena` 热字段与 `push_box`/`push_text`、`Scene::free_subtree`、`Scene::encode`、`AcceptedHitEntry`、`PointerOutcome` **全部保持原样**，避免 `examples/web_preview` 静态触及任何新增函数或冷路径逻辑。
    - **全量下沉冷侧表**：`TransformStyle`、`TransformDelta` 与 `SpringSpec` 全部存入 `ArenaColdData.spring_data : ArenaSpringData?`，经 Runtime 独占入口 `Scene::sync_springs_after_reconcile` 同步至 `SceneColdState.springs : SpringState?`；死槽清理与 `exit_done_dispatched` 回收均在 Runtime 路径完成，`free_subtree` 永不触碰 `self.cold`。
-   - `engine/moon.pkg` 引入标准纯 MoonBit 库 `moonbitlang/core/math`（`exp`/`expm1`/`cos`/`sin`/`pow`），仅由 `engine/spring.mbt` 引用，在 `examples/web_preview.wasm` 中被完整 DCE（实测函数数保持 `484` 零增加、`0` imports；体积由 `95,563 B` 变为 `97,019 B`（`+1,456 B`，实测段变化为 Type `+649 B`、Code `+818 B`、Global `-11 B`），距 `102,400 B` 硬限仍有 `5,381 B` 余量）。
+   - `packages/nativebit/engine/moon.pkg` 引入标准纯 MoonBit 库 `moonbitlang/core/math`（`exp`/`expm1`/`cos`/`sin`/`pow`），仅由 `packages/nativebit/engine/spring.mbt` 引用，在 `examples/web_preview.wasm` 中被完整 DCE（实测函数数保持 `484` 零增加、`0` imports；体积由 `95,563 B` 变为 `97,019 B`（`+1,456 B`，实测段变化为 Type `+649 B`、Code `+818 B`、Global `-11 B`），距 `102,400 B` 硬限仍有 `5,381 B` 余量）。
 3. **NBFP v1 零改动与诚实 1.0x 文本空间契约**：
    - 不改动 NBFP v1 帧头、opcode `0..3`、`NbQuad`（64B）与 Metal 校验器。
    - **文本空间四端统一（实证驱动）**：Metal 渲染器（`nb_metal_renderer.m:718,780`）对 `DrawShape` 以 `origin_x + glyph_pos * window_scale` 绘制 `1.0x` 逻辑字号位图，无每节点缩放矩阵。因此当节点或祖先存在 `scale != 1.0` 时，**全部 4 个文本消费端统一运行在「变换后文本锚点 `M(text_origin)` + `1.0x` 字形局部偏移」空间**：
@@ -32,7 +32,7 @@ moon test --target all engine/p210_spring_test.mbt element/p210_spring_runtime_t
 
 ---
 
-## 2. 无奇点闭式解析数学模型（`engine/spring.mbt`）
+## 2. 无奇点闭式解析数学模型（`packages/nativebit/engine/spring.mbt`）
 
 ### 2.1 参数边界与净化
 
@@ -329,4 +329,4 @@ pub fn[State, Msg] Runtime::needs_tick(self : Runtime[State, Msg]) -> Bool {
 | **变换与文本 1.0x 同源** | (a) 静态 `.translate(12, 0)`（无 `.spring`）正确走 `encode_presented` 与呈现态命中；(b) 嵌套滚动 + `VirtualList` + `scale` 下 `encode_presented`、`accepted_hits`、`OutsideClick` 逐裁剪区精确并集（空白间隙正确关闭）、1.0x 文本命中与 `M(text_anchor) + local_caret`（含滚出裁剪 `visible=false` 同步）严格对齐；(c) 同代重布局 + `Retry` 绝不污染 `presented_rect`、`accepted_hits` 与 IME 几何；(d) 终帧回归单位变换时清空 `accepted_local_xforms`。 |
 | **退出层契约与零泄漏** | (a) `Exiting` 层退场动画期间零命中/零键位/零 `audit#5`，终帧 `Accepted` 单帧至多实际派发 1 次 `Some(msg)` `on_exit_done`（两层同帧完成且 A 重开 B 时 B 不被误删；前层回调为 `None` 时不饿死后层 `Some(msg)`）；(b) 零弹簧 `Exiting` 层反复挂载/退出/删除 50 次，`exit_done_dispatched` 长度归零零泄漏；(c) 同 key `Exiting -> Open` 中途重开取消 `on_exit_done` 并速度连续反向追回。 |
 | **`audit_scene` 与槽回收** | (a) 变换弹簧运动中豁免 #2 重叠与 #4 离屏 Warn（Hard 永不豁免），终帧 `Accepted` 后恢复全检（含静态 `translate` 移出视口检出 #4 Warn）；(b) 动画中途销毁子树并复用槽位零串台；(c) 100 次 Hover/Theme 动画循环后 `style_table_live_count` 零增长、活跃通道数归 0。 |
-| **体积、RC 与 CI 红线** | `examples/web_preview.wasm`（release `--strip`）硬锁 `< 102,400 B`、零导入、新增函数数为 `0`（实测 `97,019 B`，函数数保持 `484` 零增加，`+1,456 B` 段分布：Type `+649 B` / Code `+818 B` / Global `-11 B`）；`engine/pkg.generated.mbti` 符合 R1/R2/R3；四后端 Debug/Release + `MTL_DEBUG_LAYER=1` + CI Python 护栏全绿；`examples/workbench` 接入弹簧动效并新增毫秒步进 `--script` 确定性回放门禁。 |
+| **体积、RC 与 CI 红线** | `examples/web_preview.wasm`（release `--strip`）硬锁 `< 102,400 B`、零导入、新增函数数为 `0`（实测 `97,019 B`，函数数保持 `484` 零增加，`+1,456 B` 段分布：Type `+649 B` / Code `+818 B` / Global `-11 B`）；`packages/nativebit/engine/pkg.generated.mbti` 符合 R1/R2/R3；四后端 Debug/Release + `MTL_DEBUG_LAYER=1` + CI Python 护栏全绿；`apps/workbench` 接入弹簧动效并新增毫秒步进 `--script` 确定性回放门禁。 |

@@ -11,11 +11,13 @@ import shutil
 import subprocess
 import sys
 
+from repo_layout import package_id
+
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = Path("platform/windows/native/nb_warp_probe.cpp")
 OUT = Path("_build/windows")
-EXAMPLE = "examples/win_warp_probe"
-PACKAGE = f"z23cc/nativebit/{EXAMPLE}"
+EXAMPLE = "experiments/win_warp_probe"
+PACKAGE = package_id(EXAMPLE)
 SUMMARY_PREFIX = b"WARP_PROBE_OK "
 
 

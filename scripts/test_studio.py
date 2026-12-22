@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[1]
-STUDIO_PACKAGE = "z23cc/nativebit/examples/studio"
+STUDIO_PACKAGE = "z23cc/nativebit_apps/studio"
 DEMO_SOURCE = b'fn main {\n  println("Hello, Studio!")\n}\n'
 UNRELATED_CONTENT = b"Unrelated file\n"
 
@@ -24,7 +24,7 @@ class StudioSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         build = subprocess.run(
-            ["moon", "build", "--target", "native", "--deny-warn", "--output-json", "examples/studio"],
+            ["moon", "build", "--target", "native", "--deny-warn", "--output-json", "apps/studio"],
             cwd=REPO,
             capture_output=True,
             encoding="utf-8",

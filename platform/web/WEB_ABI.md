@@ -1,8 +1,8 @@
 # NativeBit Web Production Host ABI (`platform/web/WEB_ABI.md`)
 
-This document covers the Wasm-GC ↔ JS contract for `platform/web_signal`, `examples/web_workbench` and generated `web/` entries. See the [platform specification](../../docs/phase4-spec.md), [bridge measurements](../../docs/probes/p40c-web-probe-report.md) and [deployment instructions](../../docs/package-app.md#deployment-contents).
+This document covers the Wasm-GC ↔ JS contract for `platform/web_signal`, `apps/web_workbench` and generated `web/` entries. See the [platform specification](../../docs/phase4-spec.md), [bridge measurements](../../docs/probes/p40c-web-probe-report.md) and [deployment instructions](../../docs/package-app.md#deployment-contents).
 
-The [Signal driver](../web_signal/signal_driver.mbt) uses [web_core](../web_core/) for browser ports, packing and input translation. The JS host remains in [platform/web/js](js/).
+The [Signal driver](../../packages/nativebit/platform/web_signal/signal_driver.mbt) uses [web_core](../../packages/nativebit/platform/web_core/) for browser ports, packing and input translation. The JS host remains in [platform/web/js](js/).
 
 | Generated entry | NBAX | Copy command completion | Additional entry requirements |
 |---|---:|---|---|
@@ -11,13 +11,13 @@ The [Signal driver](../web_signal/signal_driver.mbt) uses [web_core](../web_core
 | Logviewer | v5 | `nb_wb_finish_copy` | Command bindings |
 | Explorer | v5 | `nb_wb_finish_copy` | Command bindings and [template exports](#5-explorer-template) |
 
-The Web packages and `examples/web_workbench` compile with `supported_targets = "wasm-gc"` and `link: { "wasm-gc": { "use-js-builtin-string": true } }`.
+The Web packages and `apps/web_workbench` compile with `supported_targets = "wasm-gc"` and `link: { "wasm-gc": { "use-js-builtin-string": true } }`.
 JS compiles the module with:
 ```js
 WebAssembly.compile(bytes, { builtins: ["js-string"], importedStringConstants: "_" })
 ```
 
-Use [`SignalWebEntry::post`](../web_signal/post.mbt) for asynchronous JS callbacks. Wake the host when it returns `1`. The callback runs in input order and only for the session that accepted it.
+Use [`SignalWebEntry::post`](../../packages/nativebit/platform/web_signal/post.mbt) for asynchronous JS callbacks. Wake the host when it returns `1`. The callback runs in input order and only for the session that accepted it.
 
 
 
@@ -125,7 +125,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
   Other indices return zero. The workbench snapshots indices 5 through 8 at frame acceptance to expose
   composition, dark theme, palette visibility and list scroll offset multiplied by ten.
 - `nb_wb_debug_last_clipboard() -> String` (returns last text passed to `clipboard_write` for E2E assertions).
-- `nb_wb_run_script(name: String) -> String` (placeholder in the browser production bundle so headless SVG/audit script harnesses do not inflate cold download; all 13 `--script` gates run via `examples/workbench_app` / desktop hosts).
+- `nb_wb_run_script(name: String) -> String` (placeholder in the browser production bundle so headless SVG/audit script harnesses do not inflate cold download; all 13 `--script` gates run via `apps/workbench_app` / desktop hosts).
 
 ## 4. NBAX Versions and ARIA Mirror
 

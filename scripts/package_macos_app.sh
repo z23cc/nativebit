@@ -78,7 +78,7 @@ build_native_in_root() {
     rm -rf _build/native/release
     mkdir -p _build/macos
     ./scripts/build_macos_host.sh --root "$root" --min-macos "${MIN_MACOS}"
-    moon build --target native --release --strip examples/workbench >/dev/null
+    moon build --target native --release --strip apps/workbench >/dev/null
   )
 }
 
@@ -311,8 +311,8 @@ if [[ "${VERIFY_REPRODUCIBLE}" -eq 1 ]]; then
   build_native_in_root "${ROOT_A}"
   build_native_in_root "${ROOT_B}"
 
-  package_single "${ROOT_A}" "${OUT_A}" "${ROOT_A}/_build/native/release/build/examples/workbench/workbench.exe"
-  package_single "${ROOT_B}" "${OUT_B}" "${ROOT_B}/_build/native/release/build/examples/workbench/workbench.exe"
+  package_single "${ROOT_A}" "${OUT_A}" "${ROOT_A}/_build/native/release/build/z23cc/nativebit_apps/workbench/workbench.exe"
+  package_single "${ROOT_B}" "${OUT_B}" "${ROOT_B}/_build/native/release/build/z23cc/nativebit_apps/workbench/workbench.exe"
 
   MAN_A="${TMP_PARENT}/manifest_a.txt"
   MAN_B="${TMP_PARENT}/manifest_b.txt"
@@ -331,7 +331,7 @@ fi
 BIN_TO_USE="${PREBUILT_BIN}"
 if [[ -z "${BIN_TO_USE}" && -z "${UNIVERSAL_PAIR}" ]]; then
   build_native_in_root "${REPO_ROOT}"
-  BIN_TO_USE="${REPO_ROOT}/_build/native/release/build/examples/workbench/workbench.exe"
+  BIN_TO_USE="${REPO_ROOT}/_build/native/release/build/z23cc/nativebit_apps/workbench/workbench.exe"
 fi
 
 mkdir -p "${OUT_DIR}"

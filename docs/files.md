@@ -17,7 +17,7 @@ Each listing takes up to 256 entries in filesystem enumeration order and sorts t
 ```sh
 moon check --deny-warn --target all filetree
 moon test --deny-warn --target all filetree
-moon test --deny-warn --target native platform/macos/files
+moon test --deny-warn --target native packages/nativebit/platform/macos/files
 ```
 
 The native tests use temporary directories and exercise real listings, symlink handling, change notifications, truncation, and descriptor cleanup.

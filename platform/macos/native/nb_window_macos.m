@@ -7,7 +7,7 @@
 #include <string.h>
 #include <time.h>
 
-// Binary event ring encoders strictly matching engine/events.mbt (Little-Endian, 4B aligned).
+// Binary event ring encoders strictly matching packages/nativebit/engine/events.mbt (Little-Endian, 4B aligned).
 #define NB_WAKE_EVENT_SUBTYPE ((short)0x4E42)
 
 // Main-thread process-wide re-entrancy guard preventing any AppContext from re-entering
@@ -1306,7 +1306,7 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   if (emitSignal && (changed || ctx.metricsGen != ctx.lastNotifiedMetricsGen) &&
       ctx.app != nil) {
     ctx.lastNotifiedMetricsGen = ctx.metricsGen;
-    // engine/events.mbt ViewportChanged decodes arg0=u32 width_px, arg1=f32 height_px, arg2=f32 scale
+    // packages/nativebit/engine/events.mbt ViewportChanged decodes arg0=u32 width_px, arg1=f32 height_px, arg2=f32 scale
     nb_event_append_signal(
         ctx.app, ctx.windowId, nb_host_now_ns(), 4U, (uint32_t)w_px, (float)h_px, (float)scale);
   }

@@ -12,23 +12,47 @@ import argparse
 import pathlib
 import re
 
+from repo_layout import SDK, package_id
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # The Web preview has a separate wasm-gc build and size gate.
 PURE_PACKAGES = (
-    ".", "cmd/main", "engine", "host", "host/menu_codec", "host/dialog_codec", "task", "signal", "signal_work", "signal/regression", "signal/microbench", "signal_host", "signal_desktop", "signal_persist", "signal_inspector", "signal_replay", "runtime_abi", "http",
-    "workspace",
-    "filetree",
-    "streams",
-    "terminal",
-    "examples/workbench_app", "examples/gallery_app", "examples/logviewer_app", "examples/explorer_app", "examples/peers_app",
+    SDK,
+    f"{SDK}/cmd/main",
+    f"{SDK}/engine",
+    f"{SDK}/host",
+    f"{SDK}/host/menu_codec",
+    f"{SDK}/host/dialog_codec",
+    f"{SDK}/task",
+    f"{SDK}/signal",
+    f"{SDK}/signal_work",
+    "tests/regression",
+    "tests/microbench",
+    f"{SDK}/signal_host",
+    f"{SDK}/signal_desktop",
+    f"{SDK}/signal_persist",
+    f"{SDK}/signal_inspector",
+    f"{SDK}/signal_replay",
+    f"{SDK}/runtime_abi",
+    f"{SDK}/http",
+    f"{SDK}/workspace",
+    f"{SDK}/filetree",
+    f"{SDK}/streams",
+    f"{SDK}/terminal",
+    "apps/workbench_app",
+    "apps/gallery_app",
+    "apps/logviewer_app",
+    "apps/explorer_app",
+    "apps/peers_app",
     "examples/signal_min",
-    "dock/layout",
-    "dock/signal",
-    "widgets",
+    f"{SDK}/dock/layout",
+    f"{SDK}/dock/signal",
+    f"{SDK}/widgets",
+    "tests/replay",
 )
 
-# Bare kVK magic literals that must ONLY appear as named constants in `engine/events.mbt`
+# Bare kVK magic literals that must ONLY appear as named constants in `packages/nativebit/engine/events.mbt`
 FORBIDDEN_KVK_PATTERN = re.compile(
     r"\b(?:keycode|kc|payload)\s*(?:==|!=)\s*"
     r"(?:36|48|49|51|53|76|96|97|98|99|100|101|103|109|111|115|116|117|118|119|120|121|122|123|124|125|126)U\b"
@@ -56,7 +80,7 @@ def check_pure_packages(packages: list[pathlib.Path]) -> list[str]:
         if not (pdir / "moon.pkg").is_file():
             violations.append(f"missing package manifest: {pdir / 'moon.pkg'}")
             continue
-        sources = pdir.glob("*.mbt") if pdir == REPO_ROOT else pdir.rglob("*.mbt")
+        sources = pdir.glob("*.mbt") if pdir == REPO_ROOT / SDK else pdir.rglob("*.mbt")
         for path in sorted(sources):
             name = path.name
             if name.endswith(("_test.mbt", "_wbtest.mbt")):
@@ -65,7 +89,7 @@ def check_pure_packages(packages: list[pathlib.Path]) -> list[str]:
             text = path.read_text(encoding="utf-8")
             for lineno, raw_line in enumerate(text.splitlines(), start=1):
                 code = strip_line_comments(raw_line)
-                if rel != "engine/events.mbt":
+                if rel != "packages/nativebit/engine/events.mbt":
                     if FORBIDDEN_KVK_PATTERN.search(code):
                         violations.append(
                             f"{rel}:{lineno}: bare macOS kVK literal in keycode check (use @engine.vk_*)"
@@ -87,7 +111,7 @@ def check_app(app: pathlib.Path) -> list[str]:
     manifest = app / "moon.pkg"
     text = "\n".join(strip_line_comments(line) for line in manifest.read_text(encoding="utf-8").splitlines())
     for forbidden in ("native-stub", "cc-flags", "cc-link-flags", "stub-cc-flags",
-                      "supported_targets", "z23cc/nativebit/platform/", "z23cc/nativebit/examples/"):
+                      "supported_targets", "z23cc/nativebit/platform/", "z23cc/nativebit_"):
         if forbidden in text:
             violations.append(f"{manifest}: {forbidden} is not allowed in a shared app")
     return violations
@@ -95,7 +119,7 @@ def check_app(app: pathlib.Path) -> list[str]:
 
 def check_paths() -> list[str]:
     # Checking '.' would include all native hosts. Select the root package by source file.
-    return [pkg if pkg != "." else "nativebit.mbt" for pkg in PURE_PACKAGES]
+    return [pkg if pkg != SDK else f"{SDK}/nativebit.mbt" for pkg in PURE_PACKAGES]
 
 
 def main() -> int:
@@ -118,7 +142,7 @@ def main() -> int:
         violations.extend(check_app(args.app.resolve()))
 
     # Ensure platform packages do not duplicate pure host protocol types
-    platform_dir = REPO_ROOT / "platform"
+    platform_dir = REPO_ROOT / SDK / "platform"
     if platform_dir.exists():
         for path in sorted(platform_dir.rglob("*.mbt")):
             rel = path.relative_to(REPO_ROOT).as_posix()
@@ -138,7 +162,7 @@ def main() -> int:
 
     if args.github_output:
         paths = check_paths()
-        packages = [(pathlib.Path("z23cc/nativebit") / pkg).as_posix() for pkg in PURE_PACKAGES]
+        packages = [package_id(pkg) for pkg in PURE_PACKAGES]
         with args.github_output.open("a", encoding="utf-8") as stream:
             print("paths=" + " ".join(paths), file=stream)
             print("tests=" + " ".join(f"-p {pkg}" for pkg in packages), file=stream)

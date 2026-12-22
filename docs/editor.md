@@ -4,7 +4,7 @@ The `z23cc/nativebit/widgets` package provides a controlled multiline editor for
 
 ## Embed an editor
 
-Create one `CodeEditor` per document and mount it under a stable key. Pass a long-lived scope for the document state. See [Studio](../examples/studio/) for a complete example.
+Create one `CodeEditor` per document and mount it under a stable key. Pass a long-lived scope for the document state. See [Studio](../apps/studio/) for a complete example.
 
 ```moonbit
 let editor = @widgets.CodeEditor::new(driver, scope, source, language=MoonBit)

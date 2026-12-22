@@ -1,0 +1,18 @@
+import {
+  "moonbitlang/core/json",
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/platform/web_signal",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit_benchmarks/bench_gate/workloads",
+  "z23cc/nativebit_benchmarks/bench_gate/shared" @common,
+}
+
+supported_targets = "wasm-gc"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "wasm-gc": { "use-js-builtin-string": true } },
+)

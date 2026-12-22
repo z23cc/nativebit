@@ -13,7 +13,7 @@ Run from the repository root with Xcode, MoonBit, Python 3, Node.js and npm. The
 
 ```sh
 ./scripts/build_macos_host.sh
-moon build --target native --release --strip examples/workbench
+moon build --target native --release --strip apps/workbench
 python3 -B scripts/nativebit.py release-check
 python3 bench/run_bench.py --mode ci
 npm install --prefix bench/electron-baseline --include=dev --no-package-lock --no-audit --no-fund

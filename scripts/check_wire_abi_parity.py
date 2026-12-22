@@ -18,6 +18,7 @@ import sys
 import tempfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+SDK_ROOT = REPO_ROOT / "packages/nativebit"
 WIRE_H = REPO_ROOT / "platform" / "common" / "nb_wire.h"
 
 C_PROBE_SOURCE = r'''
@@ -335,12 +336,12 @@ def main() -> int:
     c_vals = parse_c_macros(WIRE_H)
     mbt_vals = parse_mbt_uint_lets(
         [
-            REPO_ROOT / "host" / "host_protocol.mbt",
-            REPO_ROOT / "engine" / "packet.mbt",
-            REPO_ROOT / "engine" / "events.mbt",
-            REPO_ROOT / "engine" / "packet_ext.mbt",
-            REPO_ROOT / "host" / "shell_caps.mbt",
-            REPO_ROOT / "host" / "ax_packet.mbt",
+            SDK_ROOT / "host" / "host_protocol.mbt",
+            SDK_ROOT / "engine" / "packet.mbt",
+            SDK_ROOT / "engine" / "events.mbt",
+            SDK_ROOT / "engine" / "packet_ext.mbt",
+            SDK_ROOT / "host" / "shell_caps.mbt",
+            SDK_ROOT / "host" / "ax_packet.mbt",
         ]
     )
 

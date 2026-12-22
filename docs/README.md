@@ -1,6 +1,6 @@
 # NativeBit 文档
 
-[项目首页](../README.mbt.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
+[项目首页](../README.mbt.md) · [工作区与目录迁移](architecture/workspace.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
 **应用界面统一采用 Signal**。[Studio 9.3](phase9.md) 支持项目搜索。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。另有一条并行的 [TSX 界面线](#tsx-界面)，B1 编译器和 B2 的 macOS、Web 运行时已合入 main。
 
@@ -8,8 +8,8 @@
 
 旧版 Elm 项目需要迁移。要复现旧应用，请保留原 SDK 快照和锁文件。新建项目请从当前模板开始，把应用状态放入 Signal，在作用域内挂载控件并绑定回调。不要把旧版平台入口复制到新模板。
 
-- 界面从 [Counter](../templates/counter/app/counter.mbt.in) 和 [Gallery](../examples/gallery_app/) 开始。`widgets` 提供控件和编辑器，`dock/layout` 处理布局数据，`dock/signal` 负责交互。
-- 桌面端使用 `run_signal` 或 `run_signal_windows`。Web 使用 [SignalWebEntry](../platform/web_signal/entry.mbt)，与同一 SDK 的 JS 一起发布。宿主要求 NBAX v5。
+- 界面从 [Counter](../templates/counter/app/counter.mbt.in) 和 [Gallery](../apps/gallery_app/) 开始。`widgets` 提供控件和编辑器，`dock/layout` 处理布局数据，`dock/signal` 负责交互。
+- 桌面端使用 `run_signal` 或 `run_signal_windows`。Web 使用 [SignalWebEntry](../packages/nativebit/platform/web_signal/entry.mbt)，与同一 SDK 的 JS 一起发布。宿主要求 NBAX v5。
 - 旧版阶段记录和示例保留历史接口。当前 API 以各包的 `pkg.generated.mbti` 和模板为准。
 
 ## 先选一个入口
@@ -31,14 +31,14 @@
 | 管理标签页与后台任务 | [模块订阅与生命周期](actions.md#模块订阅与生命周期)介绍文档身份、任务回执和资源释放 |
 | 并发任务、进度、持续事件和取消 | [任务组](phase7.md#79-并发任务组)按编号管理窗口内的任务 |
 | 发送 GET 或 JSON POST | [HTTP 接入](phase7.md#71-http)介绍 macOS 和 Web 适配器。查看独立示例 [RequestLab](https://github.com/z23cc/RequestLab) 的源码与复建步骤 |
-| 自定义控件外观、搜索选择器、弹层与菜单 | [Signal 控件](../widgets/pkg.generated.mbti) |
+| 自定义控件外观、搜索选择器、弹层与菜单 | [Signal 控件](../packages/nativebit/widgets/pkg.generated.mbti) |
 | 组织多个标签页、快捷键与命令面板 | [动作目录与多标签应用](actions.md) |
 | 复现一次交互，查看语义树与截图差异 | [UI 检查和回放](ui-testing.md) 覆盖 Web 脚本、视觉基线和 macOS 离屏首帧 |
 | 编辑 JSON、标记错误位置或搜索长响应 | [代码排版与 JSON](phase7.md#73-代码排版与-json) 介绍文本着色与查找 |
 | 统一配色、布局间距和键盘选择行为 | [主题与控件](phase7.md#72-主题与控件) 介绍配色和控件样式 |
 | 测试十万行虚拟列表、流式追加和复制回执 | [Logviewer](../README.mbt.md#standalone-log-viewer) 使用生成的日志，适合可重复的测量 |
 | 打开自己的文本文件，跨文件搜索、排序和复制 | [Explorer](phase6.md#运行-explorer) 支持桌面与 Web 选择、拖放，以及桌面 `--open`、最近文件和偏好 |
-| 管理多个桌面窗口 | [窗口生命周期](phase7.md#716-macos-多窗口)与[双计数器示例](../examples/peers_app/app.mbt) |
+| 管理多个桌面窗口 | [窗口生命周期](phase7.md#716-macos-多窗口)与[双计数器示例](../apps/peers_app/app.mbt) |
 | 调试多窗口、编辑器、绘制或宿主集成 | [工作台](architecture.md#4-跨平台后端接入点) 直接从仓库构建，macOS 版本支持多窗口 |
 
 在仓库或解压后的 SDK 根目录运行下列命令。项目目录要放在 SDK 之外，创建时必须尚不存在。Windows x64 开发者终端可用 `python` 替代 `python3`。
@@ -67,7 +67,7 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 |---|---|---|
 | B1 · 响应式内核与宿主 ABI | `signal` 在保留式场景上提供细粒度响应式前端，包括条件渲染、`VirtualList` 和受管文本输入。`runtime_abi` 冻结宿主 ABI v1：句柄表、表单、行模板和 7 个生命周期原语 | 两个包的 `pkg.generated.mbti` |
 | B1 · `nb-tsx` 编译器 | Bun 编译受限 TSX，读取 `webbit-tsgen` 生成的契约或 Contract IR，输出 `app.bundle.js` 和 `row_templates.ir.json` | [nb-tsx 说明](../tools/nb-tsx/README.md)，`bun run tools/nb-tsx/verify.ts` |
-| B2 · macOS 运行时 | `js_runtime/quickjs` 用加固的 QuickJS-NG 实现桌面 `BundlePort`。`platform/macos` 的 `SignalMacHost` 接入窗口，并从已接受的场景发布 NBAX v5 无障碍树 | 先运行 `bash js_runtime/quickjs/build.sh`，再运行 `moon test --target native ./js_runtime/quickjs` |
+| B2 · macOS 运行时 | `packages/runtime/quickjs` 用加固的 QuickJS-NG 实现桌面 `BundlePort`。`platform/macos` 的 `SignalMacHost` 接入窗口，并从已接受的场景发布 NBAX v5 无障碍树 | 先运行 `bash packages/runtime/quickjs/build.sh`，再运行 `moon test --target native ./packages/runtime/quickjs` |
 | 1e · Windows Signal 宿主 | `signal_host` 是两个桌面共用的 Signal 窗口循环。`platform/windows/signal` 的 `run_signal` 经 D3D11/DirectWrite 提交帧，经 TSF 接入输入法，并通过 UIA 发布 NBAX v5 无障碍树，依赖链不含 `element`。`examples/signal_min` 是两端共用的最小应用和确定性检查 | `moon run --target native examples/signal_min_mac -- --check`；Windows 运行 `examples/signal_min_win -- --ci-smoke`，手工项见 [Signal 最小示例](windows-acceptance.md#signal-最小示例) |
 | B2 · Web 运行时 | `platform/web_signal` 提供 `SignalWebDriver`。`startTsxApp` 在浏览器挂载编译好的包，`connectSse` 接入带鉴权的 fetch SSE | [Web TSX 冒烟示例](../examples/web_tsx_smoke/README.md)，`node platform/web_signal/js/test_tsx_web_host.mjs` |
 

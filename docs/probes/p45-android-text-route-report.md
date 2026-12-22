@@ -48,7 +48,7 @@ FreeType 可在相应驱动和解码功能启用时加载 CBDT 或 sbix 彩色�
 
 ## 依据 TextLayoutPort 做选型
 
-当前合同见 [engine/text_port.mbt](../../engine/text_port.mbt) 和 [Apple 文本图集实现](../../platform/apple/native/nb_apple_text_atlas.m)。宿主按段落同步产出 `shape_id`、`font_epoch` 和逻辑点几何。每行含 UTF-16 起止、advance、ascent、descent、leading、baseline 和相对行原点的保守墨迹范围。最近 caret 与点击位置实际覆盖的视觉 glyph/cluster 是不同的查询。旧 Accepted 几何在候选形状获得 Accepted 前仍须可查，且组字期的字体 epoch 更新延迟生效。
+当前合同见 [packages/nativebit/engine/text_port.mbt](../../packages/nativebit/engine/text_port.mbt) 和 [Apple 文本图集实现](../../platform/apple/native/nb_apple_text_atlas.m)。宿主按段落同步产出 `shape_id`、`font_epoch` 和逻辑点几何。每行含 UTF-16 起止、advance、ascent、descent、leading、baseline 和相对行原点的保守墨迹范围。最近 caret 与点击位置实际覆盖的视觉 glyph/cluster 是不同的查询。旧 Accepted 几何在候选形状获得 Accepted 前仍须可查，且组字期的字体 epoch 更新延迟生效。
 
 | 对比 | A · StaticLayout + Canvas，逐行 JNI | A + 批量 JNI | B · HarfBuzz、FreeType、BiDi、NDK 字库 |
 | --- | --- | --- | --- |

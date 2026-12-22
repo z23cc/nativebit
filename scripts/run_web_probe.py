@@ -10,8 +10,10 @@ import subprocess
 import tempfile
 import threading
 
+from repo_layout import package_id
+
 ROOT = Path(__file__).resolve().parents[1]
-PROBE = ROOT / "examples/web_probe"
+PROBE = ROOT / "experiments/web_probe"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 
@@ -21,11 +23,11 @@ def run(*args):
 
 def artifact(target, package=PROBE):
     run("moon", "build", "--target", target, "--release", "--strip", package.relative_to(ROOT))
-    return ROOT / f"_build/{target}/release/build" / package.relative_to(ROOT) / f"{package.name}.wasm"
+    return ROOT / f"_build/{target}/release/build" / package_id(package.relative_to(ROOT)) / f"{package.name}.wasm"
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, _format, *_args):
+    def log_message(self, format, *_args):
         pass
 
 

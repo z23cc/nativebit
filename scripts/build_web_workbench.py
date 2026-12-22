@@ -12,8 +12,10 @@ import tempfile
 import threading
 import zipfile
 
+from repo_layout import package_id
+
 ROOT = Path(__file__).resolve().parents[1]
-APP = Path("examples/web_workbench")
+APP = Path("apps/web_workbench")
 JS = Path("platform/web/js")
 KIT = Path("_build/dist/NativeBit-web-acceptance.zip")
 
@@ -24,7 +26,7 @@ def run(*args):
 
 def build_wasm():
     run("moon", "build", "--target", "wasm-gc", "--release", "--strip", APP)
-    linked = Path("_build/wasm-gc/release/build") / APP / "web_workbench.wasm"
+    linked = Path("_build/wasm-gc/release/build") / package_id(APP) / "web_workbench.wasm"
     # Keep Moon's cached linker output intact on incremental builds.
     output = Path("_build/dist/web_workbench.wasm")
     (ROOT / output).parent.mkdir(parents=True, exist_ok=True)
@@ -118,7 +120,7 @@ def main():
     wasm = build_wasm()
     assets = [*modules, APP / "index.html"]
     budget([wasm, *assets])
-    run("moon", "test", "platform/web_core", "platform/web_signal", "--target", "wasm-gc")
+    run("moon", "test", "packages/nativebit/platform/web_core", "packages/nativebit/platform/web_signal", "--target", "wasm-gc")
     if args.bench or args.serve:
         browser_test(wasm, assets, None if args.serve else "bench/web/scroll.mjs")
         return

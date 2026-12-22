@@ -11,11 +11,11 @@ bash scripts/build_macos_host.sh
 state_dir="$(mktemp -d)"
 export NATIVEBIT_STUDIO_ROOT="$state_dir/project"
 mkdir "$NATIVEBIT_STUDIO_ROOT"
-cp examples/studio/main.mbt "$NATIVEBIT_STUDIO_ROOT/demo.mbt"
-cp examples/studio/view.mbt "$NATIVEBIT_STUDIO_ROOT/view.mbt"
+cp apps/studio/main.mbt "$NATIVEBIT_STUDIO_ROOT/demo.mbt"
+cp apps/studio/view.mbt "$NATIVEBIT_STUDIO_ROOT/view.mbt"
 export NATIVEBIT_STUDIO_LAYOUT="$state_dir/layout.json"
 export NATIVEBIT_STUDIO_DRAFTS="$state_dir/drafts"
-moon run --target native --deny-warn examples/studio
+moon run --target native --deny-warn apps/studio
 ```
 
 Select a source file, edit it, open another file, then return to the first. Each document keeps its own undo history. Drag the divider or move the Activity tab to another group. Close the window and run the last command again from the same shell. The split, tab order, selected panels and window size should return. Studio asks about modified buffers before closing. The layout file contains no source, shell history or terminal output.
@@ -55,7 +55,7 @@ let bar = @host.SignalToolbar::new([
 
 Use `@host.SignalToolbar::grouped([[undo, redo], [save, reload]], navigation=[previous, next])` to put navigation beside the title and separate editing and file actions. Each name stands for a `SignalToolbarItem` like the one above. Navigation items come first, followed by the groups in order. Empty groups and system spacing take no item positions.
 
-Use 1–32 items with nonempty labels. If a symbol is unavailable, the toolbar shows labels. By default the window follows system appearance. Pass `dark=true` for a fixed dark canvas as in [Studio](../examples/studio/main.mbt). The host reads `enabled` each turn to enable or disable the button, and checks it again when a click arrives, so `on_click` runs only while the command is available.
+Use 1–32 items with nonempty labels. If a symbol is unavailable, the toolbar shows labels. By default the window follows system appearance. Pass `dark=true` for a fixed dark canvas as in [Studio](../apps/studio/main.mbt). The host reads `enabled` each turn to enable or disable the button, and checks it again when a click arrives, so `on_click` runs only while the command is available.
 
 ## Search project text
 
@@ -95,11 +95,11 @@ The limit is 1 MiB of UTF-8 per draft and 12 MiB for the serialized snapshot. A 
 After building the macOS host, run the following in the checkout.
 
 ```sh
-moon test --target native --deny-warn platform/macos/files examples/studio
+moon test --target native --deny-warn packages/nativebit/platform/macos/files apps/studio
 python3 -B scripts/test_studio.py -v
 NATIVEBIT_METAL_DAMAGE=1 MTL_DEBUG_LAYER=1 python3 -B scripts/test_studio.py -v
 ```
 
 The native tests drive the Signal scene with replayed keys, clicks and accessibility actions, and exercise saving, conflict handling and recovery on disposable files. The Python smoke test creates separate files, opens a real window through `run_signal`, edits, switches and undoes documents through the Studio itself and checks terminal output from a fixed command. It covers a fresh start, restore, malformed layout preservation, and byte-for-byte preservation of the two project files. It does not automate physical keyboard, IME, VoiceOver or drag input. The separate [dock tests](dock.md) exercise captured input.
 
-For a static initial frame, use `moon run --target native examples/studio -- --nb-snapshot "$state_dir/studio.png"`. Choose a fresh output path. The initial snapshot precedes asynchronous directory listings and terminal output.
+For a static initial frame, use `moon run --target native apps/studio -- --nb-snapshot "$state_dir/studio.png"`. Choose a fresh output path. The initial snapshot precedes asynchronous directory listings and terminal output.

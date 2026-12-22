@@ -5,7 +5,7 @@
 查找可用控件时，请对照 [base 公共接口](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/pkg.generated.mbti)、[Gallery 键盘交互](../README.mbt.md#component-gallery)、[Phase 6 组件表](phase6.md#60-组件)和 [Phase 7 主题与控件](phase7.md#72-主题与控件)。编辑器的等宽样式、UTF-16 着色区间和 JSON 诊断见[代码排版](phase7.md#73-代码排版与-json)。
 
 > **核心铁律（与 `docs/architecture.md` 保持一致）**：
-> - **RC 三原则（R1/R2/R3）零退让**：`engine` 永远零闭包/零 trait object、零 `Msg` 泛型、仅整数/标量/句柄；`engine/pkg.generated.mbti` 持续作为 CI 门禁。
+> - **RC 三原则（R1/R2/R3）零退让**：`engine` 永远零闭包/零 trait object、零 `Msg` 泛型、仅整数/标量/句柄；`packages/nativebit/engine/pkg.generated.mbti` 持续作为 CI 门禁。
 > - **纯 MoonBit 四后端同构**：`engine`、`element`、`base`（新增）全部零原生依赖、零 `@async`、零 `native-stub`/`cc-link-flags`/`cc-flags`/`stub-cc-flags`，在 `ubuntu / macos / windows` × `wasm / wasm-gc / js / native` 全量通过。
 > - **NBFP v1 主包零破坏**：`frame_version = 1`、magic `0x5046424E`、opcode `0..3` 与 64B `NbQuad` stride 保持兼容；现有 Metal 校验器（`nb_metal_renderer.m:337–414`）严查 `flags`/`cmd_offset`/`quad_offset`/`total_bytes`、`PushClip.w5 == 0`、未用命令字为 0、未知 tag 与 `quad.reserved == 0`，因此不得向旧 v1 主包塞入非零 `clip_idx` 或尾表。
 > - **分波推进、拒绝膨胀**：严格按 **Wave 1（验证金字塔与体积锁 P2.5–P2.6）→ Wave 2（焦点/键位、有序 Overlay、Theme/PersistSlice、`base/` 六原语 P2.7–P2.9）→ Wave 3（闭式弹簧与协商渲染扩展 P2.10–P2.11）** 逐批交付；触控板橡皮筋与 ASCII 快路径列为 **按需门控项（Gate-Driven Optional）**，有实测依据或明确需求才开启。
@@ -14,9 +14,9 @@
 
 ## 1. Wave 1 · Tier 0/1 验证金字塔与 `<100KB wasm-gc` 预览器（P2.5–P2.6）
 
-### 1.1 NBFP v1 对称编解码（`engine/packet.mbt`）
+### 1.1 NBFP v1 对称编解码（`packages/nativebit/engine/packet.mbt`）
 现有仓库仅有 `PacketEncoder`，无对称解码器。P2.5 补充 `decode_packet(Bytes) -> Result[DecodedPacket, PacketDecodeError]` 与原样写回函数 `encode_decoded(DecodedPacket) -> Bytes`：
-- **精确布局等式（与 `PacketEncoder::finish()` `engine/packet.mbt:347-376` 及 `nb_metal_renderer.m:337-414` 对齐）**：
+- **精确布局等式（与 `PacketEncoder::finish()` `packages/nativebit/engine/packet.mbt:347-376` 及 `nb_metal_renderer.m:337-414` 对齐）**：
   - `magic == 0x5046424E`、`version == 1`、`flags <= 1`（`PacketEncoder::finish()` 产出 `flags == 1`，`DecodedPacket` 保留该值以便 `encode_decoded` 原样写回）。
   - `cmd_offset == 64`；每条命令 32B；**`quad_offset == (64 + cmd_count * 32 + 15) & ~15`**（16B 对齐；例如奇数条命令 `cmd_count = 1` 时 `quad_offset = 96`）；每个 `NbQuad` stride 为 **64B**（非 `quad_offset` 64B 对齐）；`total_bytes == quad_offset + quad_count * 64 == bytes.length()`；所有偏移与乘法使用宽整数防溢出。
   - `aux_offset == 0`、`aux_bytes == 0`、Header `reserved[56..64]` 与任何间隙填充字节全为 0。
@@ -26,7 +26,7 @@
   - `encode_decoded` 直接按 `DecodedPacket` 字段序列化，**不得**重走 `PacketEncoder::push_quad/push_clip`（避免重跑 sanitize/opacity/clip-intersect/合批掩盖解码差异），并逐 bit 保留 `-0.0` 符号位（不折叠负零）。
   - 对代表性帧与带 `-0.0` 边界帧执行 `encode → decode_packet → encode_decoded`，输出字节逐字节相等，四后端必过；手写篡改包（截断、空洞 `quad_offset`、非零保留字、NaN/Inf、错序/重叠 `DrawQuadRange`）必须返回对应错误码。
 
-### 1.2 六项物理不变量审计（`engine/audit.mbt`）
+### 1.2 六项物理不变量审计（`packages/nativebit/engine/audit.mbt`）
 零原生、不依赖 `element`。
 - **同帧 `Accepted` 强绑定**：`element::Runtime` 在帧 `Accepted` 时持有不可别名修改的私有快照 `last_accepted_packet`；`Scene` 记录 `accepted_frame_id` 及「自上次 Accepted 后是否发生几何/焦点/字形失效变更」标记（`reconcile`/`layout`/`set_layout_rect`/实际滚动/`set_focused` 换焦/`NeedReshape`）。`audit()` 先验证 `packet.header.frame_id == scene.accepted_frame_id` 且 `Scene` 未在 Accepted 后被改写，否则返回 `NotApplicable(Stale)`——绝不拿 Retry 后的候选 `Scene` 与旧包混拼。
 - 输出结构化 `AuditReport`（区分 `Hard` 阻断、`Warn` 告警与 `NotApplicable`）：
@@ -42,9 +42,9 @@
 
 *(P2.10 联动约束：存在活跃弹簧通道的节点在动画期间跳过几何/重叠误报校验，待收敛帧 `Accepted` 后恢复全检。)*
 
-### 1.3 零 GPU 确定性 SVG 导出（`engine/svg.mbt`）
+### 1.3 零 GPU 确定性 SVG 导出（`packages/nativebit/engine/svg.mbt`）
 - 纯函数 `nbfp_to_svg(Bytes) -> String`，仅依赖 `decode_packet` 结果，零原生依赖。
-- **物理像素与 `DrawShape` 事实**：NBFP v1 字节流中的坐标为**物理像素 `f32`**（非 pt），且 `DrawShape`（`engine/packet.mbt:396`）仅携带 `(shape_id, origin_x, origin_y, color, first_line, line_count)`、**不含 bounding box**。因此仅凭 `Bytes` 时 `DrawShape` 导出为带 `data-shape`、`data-first-line`、`data-line-count` 及 `(origin_x, origin_y)` 锚点的逻辑占位元素（需要显示包围盒时另由可选同帧布局元数据辅助，不改变 `nbfp_to_svg(Bytes)` 签名）。
+- **物理像素与 `DrawShape` 事实**：NBFP v1 字节流中的坐标为**物理像素 `f32`**（非 pt），且 `DrawShape`（`packages/nativebit/engine/packet.mbt:396`）仅携带 `(shape_id, origin_x, origin_y, color, first_line, line_count)`、**不含 bounding box**。因此仅凭 `Bytes` 时 `DrawShape` 导出为带 `data-shape`、`data-first-line`、`data-line-count` 及 `(origin_x, origin_y)` 锚点的逻辑占位元素（需要显示包围盒时另由可选同帧布局元数据辅助，不改变 `nbfp_to_svg(Bytes)` 签名）。
 - **单一确定性跨后端格式（冻结唯一算法，零 `Float::to_string` 依赖）**：
   - 所有几何坐标通过纯整数位解析自 `f32.reinterpret_as_uint()` 生成规范数值字符串，并在每个图元附带 8 位小写十六进制 IEEE-754 位型摘要（如 `-0.0` 恒为 `80000000`），避免大坐标/负零/平台浮点格式化漂移。
   - 映射规则：`PushClip`/`PopClip` → 嵌套 `<clipPath>`；`DrawQuadRange` → 四角同半径输出 `<rect rx=...>`，非对称圆角固定采用顺时针绝对命令模板 `M x0+r0,y0 L x1-r1,y0 A r1,r1 0 0 1 x1,y0+r1 L x1,y1-r2 A r2,r2 0 0 1 x1-r2,y1 L x0+r3,y1 A r3,r3 0 0 1 x0,y1-r3 L x0,y0+r0 A r0,r0 0 0 1 x0+r0,y0 Z`。
@@ -67,7 +67,7 @@
 - **CI 增量（`core-check` 仅 `matrix.os == 'ubuntu-latest'`）**：
   1. `moon build --target wasm-gc --release --strip examples/web_preview` 并校验未压缩 `.wasm < 102400` 字节；
   2. 解析 `examples/web_preview/moon.pkg` 的 `import` 块（跳过 `//` 注释），严格白名单仅允许根包与 `engine`；
-  3. 解析 `engine/moon.pkg`、`element/moon.pkg`（以及 P2.9 后的 `base/moon.pkg`），跳过 `//` 注释后禁止出现 `native-stub`、`cc-link-flags`、`cc-flags`、`stub-cc-flags`。
+  3. 解析 `packages/nativebit/engine/moon.pkg`、`element/moon.pkg`（以及 P2.9 后的 `base/moon.pkg`），跳过 `//` 注释后禁止出现 `native-stub`、`cc-link-flags`、`cc-flags`、`stub-cc-flags`。
 
 ---
 
@@ -77,16 +77,16 @@
 | 编号 | 代码事实 / 实测结论 | 影响与源头修法 |
 |---|---|---|
 | **F1** | `element/runtime.mbt:1188-1194`（仅在 **`interps` 非空**分支执行）：`!tab_passthrough` 导致 `text_edit` 返回 `false`（未消费）的 selector（如无选区时的 `sel_cancel_operation`，见 `text_edit.mbt:983-987`）仍被强制标记 `consumed = true`。 | 文本框聚焦且无选区时 Esc/`Cmd+.` 无法冒泡至 Overlay Dismiss。**源头修法**：在 `interps` 非空分支，仅当同时满足「全部 `interps` 均为 selector 且均未被 `text_edit` 消费、无 IME 变更、非 synthetic、键前非 `composing_before`、键后无 marked 文本」时放行冒泡；其余保持 consumed。 |
-| **F2** | `engine/text_edit.mbt:983-988, 1001-1019` 单行输入框把 `moveUp:`/`moveDown:` 消费为行首/行尾移动。 | Command Palette / Combobox 无法用 Up/Down 或 `Ctrl+N/P` 切换候选项。**源头修法**：在 L1 内部引入 **L1a** 分流（见 §2.2）。 |
+| **F2** | `packages/nativebit/engine/text_edit.mbt:983-988, 1001-1019` 单行输入框把 `moveUp:`/`moveDown:` 消费为行首/行尾移动。 | Command Palette / Combobox 无法用 Up/Down 或 `Ctrl+N/P` 切换候选项。**源头修法**：在 L1 内部引入 **L1a** 分流（见 §2.2）。 |
 | **F3** | **已实测（macOS 27.0.1 AppKit + Carbon TIS 探针）**，对应 **`interps` 为空**分支（`element/runtime.mbt:1195-1244`）：① 所有字母/数字/Return/Esc 的 `Cmd+*` 键及西里尔 `Cmd+с/л` 经 `interpretKeyEvents:` 仅触发 `noop:`，`nb_window_macos.m` 输出 `interps == []`；② 例外：`Cmd+.` 触发 `cancelOperation:`（code 10），`Cmd+Left/Right/Backspace` 触发 `Sel(11/12/19)`，`Opt+字母` 触发 `insertText`（`Opt+A → "å"`），`Ctrl+N/P` 触发 `Sel(4/3)`，`PageUp/PageDown` 映射到 `0`（`interps == []`）；③ `NSEvent.charactersIgnoringModifiers` 会应用 Shift（`Cmd+Shift+1 → "!"`）且忽略 Command（`Greek`/`Hebrew` `vk=12(Q)` 为 ASCII `";"`/`"/"`，`DVORAK-QWERTYCMD` 为 `"'"`）；而 macOS 原生 `uchr` 在 `cmdKey` 层已将 `Russian`/`RussianWin`/`Greek`/`Hebrew`/`Arabic`/`DVORAK-QWERTYCMD` 全部映射为拉丁 ASCII；④ `NSEvent.h:366-371` 明示 `charactersByApplyingModifiers:` 依当前输入源与 `keyCode` 重译、不改变 dead-key 状态且**可返回 `nil`**。 | **P2.7 冻结源头修法（分离 `wireChars` 回退与关闭授权）**：① 新增单一辅助函数 `nb_key_base_chars(event, mods, &translatedCommandQ)`，每个真实 `keyDown:`/`Repeat`/`keyUp:` 仅调用一次 `[event charactersByApplyingModifiers:(mods & 8U) ? NSEventModifierFlagCommand : 0]`（IME `interpretKeyEvents:` 始终使用原 `NSEvent`）；② `wireChars` 取「非空重译 → `charactersIgnoringModifiers` → `@""`」，并统一裁成 **1024 UTF-16 代理对安全前缀** 复用于预算、inline/spill、无 IME 分支与 `keyUp:`（合成 IME-only 保持 `@""`）；③ `translatedCommandQ` **仅**在 `(mods & 8U) != 0` 且原始未截断重译串恰好为单字符 ASCII `'q'`/`'Q'` 时为真（绝不从 fallback 或物理 `keyCode == 12` 推断），`keyDown:` 仅在 `mods == 8U && translatedCommandQ` 时非 repeat 发 `CloseRequested`、repeat 消费不重发；④ 符号快捷键以布局基键 + 独立 Shift 位表达（`nil` 回退时 `Cmd+Shift+.` 降级为 `'>'`，仍不冒充 `Cmd+.`），宿主改动必须与 `normalize_chord` 同批合入。 |
-| **F4** | `engine/frame_arena.mbt:968-978` reconcile 将新旧树 root 槽位直接对齐。 | 若仅在打开 Overlay 时才包装 root，主树会整棵重挂，丢失 `StableId`/IME/滚动。**源头修法**：常驻栈根 `layer_stack(main, layers)`。 |
+| **F4** | `packages/nativebit/engine/frame_arena.mbt:968-978` reconcile 将新旧树 root 槽位直接对齐。 | 若仅在打开 Overlay 时才包装 root，主树会整棵重挂，丢失 `StableId`/IME/滚动。**源头修法**：常驻栈根 `layer_stack(main, layers)`。 |
 
 ### 2.2 `focus_scope` / `focus_group` / `keymap` 稀疏列与仲裁链（P2.7，三模型评审冻结版）
 - **`engine` 严格纯整数扩展与 `<100KB wasm-gc` DCE 护栏（守死 R1/R2/R3）**：
   - 平行整数稀疏列（零 `Map`、零闭包、零 `Msg`）：`focus_scope_flags`（`Trap` / `Restore` / `AutoFocus` / `Dismissible`）、`focus_group_mode / axis / last`（Roving 组上次停靠点）、`keymap_start / keymap_len` 指向连续 `(chord : UInt32, command_id : UInt32)` 池。
   - **两级 `accepted_keymap` 快照**（不复用裁剪空子树的 `accepted_hits`）：
     - `AcceptedKeymapNode { id, parent_entry, action_scope, action_slot, scope_flags, bind_start, bind_len }` + 扁平深拷贝 `acc_binds : Array[(UInt32, UInt32)]` + 槽位索引表 `acc_entry_of_slot` / `acc_gen_of_slot`（支持从 `focused_node` 做 `O(1)` 代次查找，并让无绑定但带 Trap/Dismissible 标志的容器参与冒泡）。
-    - **wasm-gc DCE 硬隔离**：`Scene::publish_accepted_keymap()`、`Scene::apply_tab_in_scope()`、`Scene::apply_roving_arrow()`、`Scene::settle_focus_scopes()` 与独立 `normalize_chord()` 放在 `engine/focus_scope.mbt`，**仅由 `element::Runtime` 调用**；不进入 `examples/web_preview` 强引用的 `publish_accepted_snapshot` / `apply_key` 热路径，保证 `web_preview.wasm` 持续 `< 102400B`。
+    - **wasm-gc DCE 硬隔离**：`Scene::publish_accepted_keymap()`、`Scene::apply_tab_in_scope()`、`Scene::apply_roving_arrow()`、`Scene::settle_focus_scopes()` 与独立 `normalize_chord()` 放在 `packages/nativebit/engine/focus_scope.mbt`，**仅由 `element::Runtime` 调用**；不进入 `examples/web_preview` 强引用的 `publish_accepted_snapshot` / `apply_key` 热路径，保证 `web_preview.wasm` 持续 `< 102400B`。
   - **`ActionEntry` 与点击隔离（`element/element.mbt`）**：`ActionEntry.command : ((UInt32) -> Msg)?` 与 `ActionEntry.dismiss : Msg?` 严格留在 `element` 的每帧 `ActionTable`；`lower_node` 改为 **`click is None && text_input is None` 即置 `ctrl_scroll_only`**，确保仅挂 keymap / focus_scope 的容器绝不吞掉点击与悬停。
   - **冻结 `normalize_chord(keycode, mods, unmod_chars) -> UInt32` 位布局**：
     - `bits 0..3 = mods & 0xFU`；`bits 4..7 = tag (0 NONE / 1 CHAR / 2 KEY)`；`bits 8..31 = payload`；`0U` 永不匹配。
@@ -138,13 +138,13 @@
   4. `Command Palette`（输入框 + L1a + modal `OverlayEntry` + 纯整数子序列模糊匹配仅读 `committed_text()` + 查询变化以 `list_key = hash(palette_id, committed_query)` 复位滚动；**D1**：统一采用 `virtual_list`，`n <= 200` 设 `overscan = n` 全量渲染、`n > 200` 设 `overscan = 8` 虚拟化，跨阈值零重挂）；
   5. `VirtualList`（在 `element::virtual_list` 之上的键盘/选中薄助手）；
   6. `TextInput`（在 `element::text_input` 之上的标签/错误/清除薄助手，组字期清除为 no-op 防 `discard_ime`）。
-- **旗舰集成验证**（拆独立提交 P2.9b）：在 `examples/workbench` 接入 `Cmd+K` Command Palette（支持搜索框内不断连中文 IME 组字 + Up/Down/`Ctrl+N/P` 导航）与嵌套菜单，并新增 4 条 `--script` 回放门禁（聚焦/菜单/命令面板/热切换）。
+- **旗舰集成验证**（拆独立提交 P2.9b）：在 `apps/workbench` 接入 `Cmd+K` Command Palette（支持搜索框内不断连中文 IME 组字 + Up/Down/`Ctrl+N/P` 导航）与嵌套菜单，并新增 4 条 `--script` 回放门禁（聚焦/菜单/命令面板/热切换）。
 
 ---
 
 ## 3. Wave 3 · 闭式解析弹簧与能力协商渲染扩展（P2.10–P2.11）
 
-### 3.1 闭式解析弹簧通道（`engine/spring.mbt`，P2.10）
+### 3.1 闭式解析弹簧通道（`packages/nativebit/engine/spring.mbt`，P2.10）
 - **状态分离与数据结构**：`StyleTable` 始终保存逻辑目标样式；表现层插值存放在独立稠密活跃通道表，键为 `(full StableId, Prop)`（含代际，槽位回收立即清除），单写者仅在样式解析阶段更新目标值。弹簧参数（刚度/阻尼/质量）校验为有限正数。transform（offset/scale）统一定义 pivot 与合成顺序，绘制、命中与 IME 几何复用同一变换。
 - **时间与数学模型**：
   - 使用精确整数差 `dt_ns = now_ns - t0_ns`（单调非负）再转秒 `t`；途中改目标沿解析时间轴先求 `(x(t), v(t))` 再重置 `t0_ns = now_ns`，不回滚时钟、严格保持速度连续。
@@ -165,7 +165,7 @@
   - **命中与验证同源**：协商生效后的实际裁剪几何同时喂给 `Accepted` 命中、`audit()` 与可选 SVG 导出——base-only 矩形降级路径四角可点，完整圆角扩展路径四角不可点，避免视觉与命中分裂。
 - **两项扩展能力**：
   1. **opt-in 圆角裁剪**：sidecar 为指定 `PushClip` 关联原始未求交圆角矩形、物理像素半径与明确的最大嵌套 SDF 深度（超限行为确定性定义）；Metal 端采用 fast scissor + 有界嵌套圆角 SDF 栈，与文字/图标/阴影共享裁剪掩码。
-  2. **R8 Mask 图标图集（含 SF Symbol）**：编码器在每个图标 Quad **前后显式 flush 合批**（避免与普通 Quad 合并进同一 `DrawQuadRange`，见 `engine/packet.mbt:188, 292`），sidecar 指向该单项 `DrawQuadRange` 的独立图标命名空间 R8 覆盖率纹理，使用独立覆盖率着色器**绕开文本 stem darkening 曲线**并共享页 pin/回滚。
+  2. **R8 Mask 图标图集（含 SF Symbol）**：编码器在每个图标 Quad **前后显式 flush 合批**（避免与普通 Quad 合并进同一 `DrawQuadRange`，见 `packages/nativebit/engine/packet.mbt:188, 292`），sidecar 指向该单项 `DrawQuadRange` 的独立图标命名空间 R8 覆盖率纹理，使用独立覆盖率着色器**绕开文本 stem darkening 曲线**并共享页 pin/回滚。
 - **独立调试通道 UI Inspector**：
   - 绑定最近 `Accepted` 帧序的只读快照，渲染在独立调试通道/辅助窗口，严格排除在命中测试与指针捕获之外；开关 Inspector 前后主包字节、主屏截图与命中结果必须同值。
 
@@ -186,13 +186,13 @@
 
 | 批次 | 主题 | 主要目标文件 / 目录 | 退出门禁（全部必须通过） |
 |---|---|---|---|
-| **P2.5** | Tier 0/1 验证金字塔 | `engine/packet.mbt`（`decode_packet` + `encode_decoded`）、`engine/audit.mbt`、`engine/svg.mbt`、`element/agent_stdio.mbt`（`AgentCursor` + `eval_agent_line`）、`element/runtime.mbt`（`last_accepted_packet`） | `[core-check]` 四后端 `encode→decode_packet→encode_decoded` 逐字节相等（含 `-0.0` 与奇数 cmd `quad_offset=96`）；手写坏包必败；6 项不变量正反例（含同帧 `Stale` 检出与 `audit_overlay_not_applicable_before_p28` 锁死 #5）；SVG 物理像素确定性哈希四后端一致；`AgentCursor` 攒帧/`commit`/`query` 四后端通过；`engine/pkg.generated.mbti` 符合 RC。 |
+| **P2.5** | Tier 0/1 验证金字塔 | `packages/nativebit/engine/packet.mbt`（`decode_packet` + `encode_decoded`）、`packages/nativebit/engine/audit.mbt`、`packages/nativebit/engine/svg.mbt`、`element/agent_stdio.mbt`（`AgentCursor` + `eval_agent_line`）、`element/runtime.mbt`（`last_accepted_packet`） | `[core-check]` 四后端 `encode→decode_packet→encode_decoded` 逐字节相等（含 `-0.0` 与奇数 cmd `quad_offset=96`）；手写坏包必败；6 项不变量正反例（含同帧 `Stale` 检出与 `audit_overlay_not_applicable_before_p28` 锁死 #5）；SVG 物理像素确定性哈希四后端一致；`AgentCursor` 攒帧/`commit`/`query` 四后端通过；`packages/nativebit/engine/pkg.generated.mbti` 符合 RC。 |
 | **P2.6** | `<100KB wasm-gc` 预览器与包护栏 | `examples/web_preview/*`、`.github/workflows/stable_check.yml` | `[wasm-gc-size]` `ubuntu-latest` CI 未压缩 `.wasm < 102400B`；JS 仅传标量、wasm 调唯一 `encode_event_ring`；CI 跳过注释校验 `web_preview` 仅导入根包+`engine`，且 `engine`/`element` 零原生键。 |
-| **P2.7** | 焦点/键位仲裁骨架 | `platform/macos/native/nb_window_macos.m`（`nb_key_base_chars`）、`engine/focus_scope.mbt`、`element/element.mbt`、`element/runtime.mbt`（F1/F3/L1a–L4/AD） | `[core-check]` 单一仲裁归属（保留顺序编辑回调，至多 1 次非编辑命令）；组字期 L1a–L4 派发=0 & `discard_ime=0`；两级纯整数 `accepted_keymap` 与 `accepted_actions` 同帧一致；keymap-only 容器不吞点击；AutoFocus/Restore layout 后结算；Cancel 仅认 chord；`[wasm-gc-size]` `web_preview.wasm < 102400B`；`[macos-host]` 可控事件替身/真实 `keyDown`+`keyUp`/Carbon `uchr` 验证 `nb_key_base_chars` 与 `Cmd+Q`。 |
-| **P2.8** | 有序 Overlay 栈 + Theme + `PersistSlice` | `element/overlay.mbt`、`engine/layout.mbt`、`engine/audit.mbt`（激活 #5 双路）、`element/persist.mbt` | `[core-check]` 常驻栈根不改主树根尺寸/IME/滚动；`OverlayEntry.phase (Open \| Exiting)` 生效；modal 下层命中与键盘派发=0 且 `audit()` #5 双路激活为 Hard；`place` 恒在视口内且每层 `<= 2` 次布局；Theme 100 次切换 `layout_runs` 增量 0、`style_table_live_count` 零增；VL 行锚点 `PersistSlice` 往返与无 `LiveState` 夹具 `dump_tree` 一致。 |
-| **P2.9** | `base/` 六类薄原语与工作台升级 | `base/*`、`examples/workbench/*` | `[core-check]` `base/` 四后端全绿且跳过注释静态禁 `Runtime`/`request_scroll`/原生键；Model 全部 `Eq/Debug/ToJson/FromJson`；`[macos-host]` `MTL_DEBUG_LAYER=1` + 4 条新 `--script`（含 `Cmd+K` 中文 IME 过滤与嵌套菜单）；`[manual-foreground]` 前台实窗体验。 |
-| **P2.10** | 闭式解析弹簧 | `engine/spring.mbt`、`element/runtime.mbt` | `[core-check]` 三阻尼闭式解与慢根精度、途中改目标速度连续、双 ε + `pending_terminal_accept`（终帧 `Retry`→遮挡→曝光）、同 key 退出重开、退出动画层不入命中快照全绿。 |
-| **P2.11** | `submit_ext` 协商渲染与 UI Inspector | [Metal 渲染和图集](architecture.md#31-窗口与生命周期)、[扩展包](../engine/packet_ext.mbt) | `[core-check]` 主包 v1 兼容性、base-only 降级与 `UnsupportedFeature` 不可重试契约；`[macos-host]` `MTL_DEBUG_LAYER=1` 圆角 SDF 裁剪 + 前后 flush 的 R8 图标图集（前置预检零泄漏）+ 只读 Inspector 零主包/截图/命中干扰。 |
+| **P2.7** | 焦点/键位仲裁骨架 | `platform/macos/native/nb_window_macos.m`（`nb_key_base_chars`）、`packages/nativebit/engine/focus_scope.mbt`、`element/element.mbt`、`element/runtime.mbt`（F1/F3/L1a–L4/AD） | `[core-check]` 单一仲裁归属（保留顺序编辑回调，至多 1 次非编辑命令）；组字期 L1a–L4 派发=0 & `discard_ime=0`；两级纯整数 `accepted_keymap` 与 `accepted_actions` 同帧一致；keymap-only 容器不吞点击；AutoFocus/Restore layout 后结算；Cancel 仅认 chord；`[wasm-gc-size]` `web_preview.wasm < 102400B`；`[macos-host]` 可控事件替身/真实 `keyDown`+`keyUp`/Carbon `uchr` 验证 `nb_key_base_chars` 与 `Cmd+Q`。 |
+| **P2.8** | 有序 Overlay 栈 + Theme + `PersistSlice` | `element/overlay.mbt`、`packages/nativebit/engine/layout.mbt`、`packages/nativebit/engine/audit.mbt`（激活 #5 双路）、`element/persist.mbt` | `[core-check]` 常驻栈根不改主树根尺寸/IME/滚动；`OverlayEntry.phase (Open \| Exiting)` 生效；modal 下层命中与键盘派发=0 且 `audit()` #5 双路激活为 Hard；`place` 恒在视口内且每层 `<= 2` 次布局；Theme 100 次切换 `layout_runs` 增量 0、`style_table_live_count` 零增；VL 行锚点 `PersistSlice` 往返与无 `LiveState` 夹具 `dump_tree` 一致。 |
+| **P2.9** | `base/` 六类薄原语与工作台升级 | `base/*`、`apps/workbench/*` | `[core-check]` `base/` 四后端全绿且跳过注释静态禁 `Runtime`/`request_scroll`/原生键；Model 全部 `Eq/Debug/ToJson/FromJson`；`[macos-host]` `MTL_DEBUG_LAYER=1` + 4 条新 `--script`（含 `Cmd+K` 中文 IME 过滤与嵌套菜单）；`[manual-foreground]` 前台实窗体验。 |
+| **P2.10** | 闭式解析弹簧 | `packages/nativebit/engine/spring.mbt`、`element/runtime.mbt` | `[core-check]` 三阻尼闭式解与慢根精度、途中改目标速度连续、双 ε + `pending_terminal_accept`（终帧 `Retry`→遮挡→曝光）、同 key 退出重开、退出动画层不入命中快照全绿。 |
+| **P2.11** | `submit_ext` 协商渲染与 UI Inspector | [Metal 渲染和图集](architecture.md#31-窗口与生命周期)、[扩展包](../packages/nativebit/engine/packet_ext.mbt) | `[core-check]` 主包 v1 兼容性、base-only 降级与 `UnsupportedFeature` 不可重试契约；`[macos-host]` `MTL_DEBUG_LAYER=1` 圆角 SDF 裁剪 + 前后 flush 的 R8 图标图集（前置预检零泄漏）+ 只读 Inspector 零主包/截图/命中干扰。 |
 
 ---
 

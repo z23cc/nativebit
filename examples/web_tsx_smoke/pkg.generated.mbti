@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "z23cc/nativebit/examples/web_tsx_smoke"
+package "z23cc/nativebit_examples/web_tsx_smoke"
 
 // Values
 pub fn nb_rt_bind_field(Int32, Int32, Int32, String, Int32) -> Int32

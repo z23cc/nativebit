@@ -58,7 +58,7 @@ TEMPLATES = {
         },
     ),
     "gallery": Starter(
-        app=SDK / "examples/gallery_app",
+        app=SDK / "apps/gallery_app",
         templates=SDK / "templates/gallery",
         values={
             "MODULE": "outside/gallery",
@@ -70,7 +70,7 @@ TEMPLATES = {
         },
     ),
     "logviewer": Starter(
-        app=SDK / "examples/logviewer_app",
+        app=SDK / "apps/logviewer_app",
         templates=SDK / "templates/logviewer",
         values={
             "MODULE": "outside/logviewer",
@@ -82,7 +82,7 @@ TEMPLATES = {
         },
     ),
     "explorer": Starter(
-        app=SDK / "examples/explorer_app",
+        app=SDK / "apps/explorer_app",
         templates=SDK / "templates/explorer",
         values={
             "MODULE": "outside/explorer",
@@ -423,8 +423,8 @@ def preflight(
             "macos": ("macos",),
         }
         for package in packages[target]:
-            if not (sdk / "platform" / package / "moon.pkg").is_file():
-                raise ValueError(f"missing SDK platform/{package}/moon.pkg in {sdk}. Restore the SDK.")
+            if not (sdk / "packages/nativebit/platform" / package / "moon.pkg").is_file():
+                raise ValueError(f"missing SDK packages/nativebit/platform/{package}/moon.pkg in {sdk}. Restore the SDK.")
         if target == "web":
             web_assets(project, sdk)
         elif target != desktop_target():

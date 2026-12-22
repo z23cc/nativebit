@@ -50,9 +50,9 @@ textarea 的两对 `beforeinput/input` 均报告 `insertCompositionText` 和 `is
 
 先选择测量对象。下列探针检查批量传输和字体行为。[工作台体积](../../README.mbt.md#web-size-budgets)包含生产 JS 和 HTML。[独立应用](../phase6.md#本地构建记录)按各自站点计量，Explorer 的两个导入模块也计入总量。要验证导入确实在 Worker 上运行，使用 [Explorer 回放](../../bench/web/README.md#explorer-replay)。
 
-- `moon info && moon fmt` 通过。模块默认接口后端为 native，两个探针的接口从 `moon info --target wasm-gc examples/web_probe examples/web_probe/browser` 的生成结果保留。
-- 分别执行 `moon check --deny-warn --target wasm-gc examples/web_probe`、`moon check --deny-warn --target wasm examples/web_probe` 及 `moon check --deny-warn --target wasm-gc examples/web_probe/browser`。
-- `moon test --target wasm-gc -p z23cc/nativebit/examples/web_probe` 输出 `Total tests: 2, passed: 2, failed: 0.`。
+- `moon info && moon fmt` 通过。模块默认接口后端为 native，两个探针的接口从 `moon info --target wasm-gc experiments/web_probe experiments/web_probe/browser` 的生成结果保留。
+- 分别执行 `moon check --deny-warn --target wasm-gc experiments/web_probe`、`moon check --deny-warn --target wasm experiments/web_probe` 及 `moon check --deny-warn --target wasm-gc experiments/web_probe/browser`。
+- `moon test --target wasm-gc -p z23cc/nativebit_experiments/web_probe` 输出 `Total tests: 2, passed: 2, failed: 0.`。
 - `python3 scripts/run_web_probe.py` 输出三路传输数据、Chrome 事件记录和 `WEB_PROBE_PASS`。可用 `CHROME_PATH` 指定 Chrome 可执行文件。
 - `python3 scripts/check_core_semantic_purity.py` 输出 `CORE_SEMANTIC_PURITY_PASS`。
 - Wave 0 当时的 `python3 bench/run_bench.py --mode ci --skip-native` 输出 `BENCH_CI_GATE_PASS`。重建的 `web_preview.wasm` 为 **97,412 B / 484 defined funcs / 0 imports**，SHA-256 `25fdd4eaaeeda245d571d43cd7fff54a2524982b33ba7c6e2cb07720bc901079`，与独立重建的 `186297b` 产物一致。

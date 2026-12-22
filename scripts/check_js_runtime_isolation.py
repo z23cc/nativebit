@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Step B gate: no zero-JS artifact can reach `js_runtime/`.
+"""Step B gate: no zero-JS artifact can reach `packages/runtime/`.
 
-QuickJS-NG lives in the native-only package `js_runtime/quickjs`, linked only
+QuickJS-NG lives in the native-only package `packages/runtime/quickjs`, linked only
 by the TSX executables that opt in (plan ADR-B7). This walks the production
 `moon.pkg` import graph (test-only imports excluded) from every zero-JS root
-and fails if any `js_runtime/` package is reachable. It also fails if any
-manifest outside `js_runtime/` links the QuickJS archive, with one exception:
-`examples/bench_gate`, the benchmark executable that loads TSX bundles, links
+and fails if any `packages/runtime/` package is reachable. It also fails if any
+manifest outside `packages/runtime/` links the QuickJS archive, with one exception:
+`bench/bench_gate`, the benchmark executable that loads TSX bundles, links
 it itself because moon does not pass a library's link flags on to the
 executable (`ARCHIVE_LINKERS`).
 
@@ -19,56 +19,58 @@ import pathlib
 import re
 import sys
 
+from repo_layout import SDK, package_source
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 MODULE = "z23cc/nativebit"
 
 # The artifacts with a zero-JS budget, and the shared layers under them.
 ROOTS = (
-    "examples/workbench",
-    "examples/workbench_app",
-    "examples/workbench_win",
+    "apps/workbench",
+    "apps/workbench_app",
+    "apps/workbench_win",
     "examples/web_preview",
-    "examples/web_workbench",
-    ".",
-    "engine",
-    "host",
-    "host/dialog_codec",
-    "host/menu_codec",
-    "task",
-    "signal",
-    "signal_work",
-    "signal_desktop",
-    "signal_persist",
-    "signal_inspector",
-    "runtime_abi",
-    "platform/macos",
-    "platform/web_core",
-    "platform/web_signal",
-    "signal_host",
-    "signal_replay",
-    "platform/windows/core",
-    "platform/windows/signal",
+    "apps/web_workbench",
+    SDK,
+    f"{SDK}/engine",
+    f"{SDK}/host",
+    f"{SDK}/host/dialog_codec",
+    f"{SDK}/host/menu_codec",
+    f"{SDK}/task",
+    f"{SDK}/signal",
+    f"{SDK}/signal_work",
+    f"{SDK}/signal_desktop",
+    f"{SDK}/signal_persist",
+    f"{SDK}/signal_inspector",
+    f"{SDK}/runtime_abi",
+    f"{SDK}/platform/macos",
+    f"{SDK}/platform/web_core",
+    f"{SDK}/platform/web_signal",
+    f"{SDK}/signal_host",
+    f"{SDK}/signal_replay",
+    f"{SDK}/platform/windows/core",
+    f"{SDK}/platform/windows/signal",
     "examples/signal_min",
     "examples/signal_min_mac",
     "examples/signal_min_win",
-    "examples/peers_app",
-    "examples/peers",
-    "examples/peers_win",
-    "dock/layout",
-    "dock/signal",
-    "widgets",
-    "examples/gallery_app",
-    "examples/signal_gallery_mac",
+    "apps/peers_app",
+    "apps/peers",
+    "apps/peers_win",
+    f"{SDK}/dock/layout",
+    f"{SDK}/dock/signal",
+    f"{SDK}/widgets",
+    "apps/gallery_app",
+    "apps/signal_gallery_mac",
     "examples/terminal_demo",
-    "examples/logviewer_app",
-    "examples/explorer_app",
-    "examples/studio",
+    "apps/logviewer_app",
+    "apps/explorer_app",
+    "apps/studio",
 )
 
-FORBIDDEN_PREFIX = f"{MODULE}/js_runtime"
+FORBIDDEN_PREFIX = f"{MODULE}_runtime"
 ARCHIVE = "libnb_qjs.a"
 # The executables that opt in to QuickJS and so link the archive themselves.
-ARCHIVE_LINKERS = ("examples/bench_gate/moon.pkg",)
+ARCHIVE_LINKERS = ("bench/bench_gate/moon.pkg",)
 
 
 def strip_comments(text: str) -> str:
@@ -116,11 +118,8 @@ def production_imports(pkg_dir: pathlib.Path) -> set[str]:
 
 
 def package_dir(import_path: str) -> pathlib.Path | None:
-    if import_path == MODULE:
-        return REPO_ROOT
-    if import_path.startswith(MODULE + "/"):
-        return REPO_ROOT / import_path[len(MODULE) + 1 :]
-    return None
+    source = package_source(import_path)
+    return REPO_ROOT / source if source is not None else None
 
 
 def main() -> int:
@@ -153,7 +152,7 @@ def main() -> int:
 
     for manifest in sorted(REPO_ROOT.rglob("moon.pkg")):
         rel = manifest.relative_to(REPO_ROOT).as_posix()
-        if rel.startswith(("_build/", "js_runtime/", ".mooncakes/")) or rel in ARCHIVE_LINKERS:
+        if rel.startswith(("_build/", "packages/runtime/", ".mooncakes/")) or rel in ARCHIVE_LINKERS:
             continue
         if ARCHIVE in strip_comments(manifest.read_text(encoding="utf-8")):
             errors.append(f"{rel} links {ARCHIVE}")

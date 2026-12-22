@@ -217,7 +217,7 @@ class SdkCliTests(unittest.TestCase):
         for change in ("modified", "missing", "extra"):
             with self.subTest(change=change):
                 sdk = self.unpack(change)
-                path = sdk / ("extra.mbt" if change == "extra" else "task/task_slot.mbt")
+                path = sdk / ("extra.mbt" if change == "extra" else "packages/nativebit/task/task_slot.mbt")
                 if change == "missing":
                     path.unlink()
                 else:

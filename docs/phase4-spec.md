@@ -29,7 +29,7 @@
 3. **`examples/web_preview.wasm` 永久硬锁（永不放宽）**：
    - Wave 0 基线 `186297b` 为 97,412 B。引擎优化后，`94f6598` 的预览为 **96,602 B、484 个定义函数、零导入**。`python3 bench/run_bench.py --mode ci --skip-native` 要求不超过 98,200 B、484 个定义函数且零导入。外层工作流另检验体积小于 102,400 B。
    - **W0 验收条件**以改造前的 97,412 B 为参照。该轮仅余 788 B 空间，退出时要求逐字节不变。移动端和 Web 特有逻辑应放在预览不可达的代码路径，后续优化沿用同一组 CI 上限。
-   - **Web 生产宿主必须双产物双预算**：`examples/web_preview` 永久冻结为 `<100KB` DCE 看门狗；生产 Web 宿主另建独立包 `platform/web/` 与 `examples/web_workbench/` 并单独核算冷下载总预算。
+   - **Web 生产宿主必须双产物双预算**：`examples/web_preview` 永久冻结为 `<100KB` DCE 看门狗；生产 Web 宿主另建独立包 `platform/web/` 与 `apps/web_workbench/` 并单独核算冷下载总预算。
 4. **v1 线协议向后兼容 + 启动期版本握手**：
    - 冻结 `NBFP v1`（64B Header + 32B Cmd + 64B Quad）、`NBEX v1`（32B Header + 48B Entry）、`NBMN v1`、`NBDG v1`、`NBAX v1`（32B Header + 72B Record）及 16B `NbEventHeader` / 24B `NbDispatchEntry` 的既有字节布局；Y 轴翻转留各后端着色器（HLSL/WGSL/GLSL）。
    - 为补齐 16B 事件环与 24B 调度账本缺失的协议版本标识，新增一次性启动握手 `nb_host_protocol_versions(out)`，不改逐条帧/事件字节格式。
@@ -84,9 +84,9 @@
    - `CursorKind` 在纯包中统一定义，各宿主复用。
 3. **非阻塞入口 `step_window` 与共享工作台逻辑**
    - `DispatchBatch` 和 `DispatchItem` 是 `element/` 中的纯数据类型。`step_window` 接收运行时、窗口 ID、批次、时间及宿主端口，返回 `FrameDemand`，其中包含 `needs_frame`、`max_ack_serial` 和可选的 `submitted`。`render_due=false` 时仍处理事件，跳过该次绘制。
-   - [共享工作台](../examples/workbench_app/) 提供 `WorkbenchState`、`WorkbenchMsg`、`workbench_view`、`workbench_update` 与脚本，四个后端均可编译。窗口和系统集成留在各平台的可执行包。
+   - [共享工作台](../apps/workbench_app/) 提供 `WorkbenchState`、`WorkbenchMsg`、`workbench_view`、`workbench_update` 与脚本，四个后端均可编译。窗口和系统集成留在各平台的可执行包。
 4. **移动端/Web 扩展预备通道（`web_preview` 0 B）**：
-   - 在 `host/dispatch.mbt`（经 `NB_DISPATCH_CHAN_HOST_CMD`）预留三类扩展命令并**强制携带与 `ViewportChanged`/`drag_rects` 同源的单调 `metrics_gen`**：`SafeAreaInsetsChanged(win_id, metrics_gen, top, right, bottom, left)`、`KeyboardFrameChanged(win_id, metrics_gen, x, y, w, h, anim_ms, visible)`、`AppLifecycleChanged(Active | Inactive | Background | MemoryPressure)`。因仅在 `element/` 解码，对 `web_preview.wasm` 严格 **0 B / 0 函数**。
+   - 在 `packages/nativebit/host/dispatch.mbt`（经 `NB_DISPATCH_CHAN_HOST_CMD`）预留三类扩展命令并**强制携带与 `ViewportChanged`/`drag_rects` 同源的单调 `metrics_gen`**：`SafeAreaInsetsChanged(win_id, metrics_gen, top, right, bottom, left)`、`KeyboardFrameChanged(win_id, metrics_gen, x, y, w, h, anim_ms, visible)`、`AppLifecycleChanged(Active | Inactive | Background | MemoryPressure)`。因仅在 `element/` 解码，对 `web_preview.wasm` 严格 **0 B / 0 函数**。
    - 触屏防粘滞 `:hover` 统一采用 0 B 约定：触屏宿主在 `Up`/`Cancel` 同一事件组内紧跟补发 `Move(-1.0, -1.0)` 同帧清 hover（仅当后续真机探针暴露冲突或正式立项 Apple Pencil 悬停时再启用空闲位编码 `PointerKind`）。
 
 ### 2.2 P4.0b — C ABI 三层拆分、版本握手与双纯度 CI 门禁
@@ -119,12 +119,12 @@
 
 > **本波次是 Phase 4 唯一必达的主线产品波**：Windows 交付首个跨平台原生自绘桌面宿主，同时完成 Apple 底层共享抽离为后续 iOS 铺路且永锁零 AppKit 回归。
 
-### 3.1 P4.1 — Windows x64 单窗旗舰工作台（`platform/windows/` + `examples/workbench_win/`）
+### 3.1 P4.1 — Windows x64 单窗旗舰工作台（`platform/windows/` + `apps/workbench_win/`）
 
 宿主已合入 `main`，`windows-host` 已通过 MSVC 构建、WARP 离屏测试和工作台脚本回归。发布前实体机验收待完成，实测记录见 §6。
 
 1. **范围锁死为单窗产品（`NB_SHELLCAP_MULTI_WINDOW = 0`）**：
-   - 单窗 `examples/workbench_win` 复用 `examples/workbench_app`，覆盖 100k 定高与可变行高 `VirtualList`、多行中英文 IME 编辑器（`Undo`/`Redo`、双击/三击选区、Tab 缩进）、`StreamGate`、`Ctrl+K` 命令面板、Overlay 菜单、`SurfaceQuad`、主题热切换与 UIA 无障碍。共享工作台按宿主声明的 `primary_mod` 匹配快捷键。物理多工作台窗口留待 W1.5。
+   - 单窗 `apps/workbench_win` 复用 `apps/workbench_app`，覆盖 100k 定高与可变行高 `VirtualList`、多行中英文 IME 编辑器（`Undo`/`Redo`、双击/三击选区、Tab 缩进）、`StreamGate`、`Ctrl+K` 命令面板、Overlay 菜单、`SurfaceQuad`、主题热切换与 UIA 无障碍。共享工作台按宿主声明的 `primary_mod` 匹配快捷键。物理多工作台窗口留待 W1.5。
 2. **Win32 STA 消息泵、焦点围栏与零重入契约**：
    - 单一 UI STA 线程拥有消息泵与 `HWND`；`WndProc`、TSF 与 UIA 的同步回调**一律只读宿主镜像**，任何状态变更深拷贝载荷（绝不缓存含临时指针的 Win32 消息），附 `(window_gen, stable_group_handle, uint64_t serial)` 入账并合并唤醒。
    - 外泵在 `TranslateMessage` / TSF keystroke 之前暂存受焦点围栏阻挡的键，放行时只翻译一次；先消费旧组并同步 IME 模型，再在栈外 `ack_barrier(serial)`；过期组按 `exact_serial` 精确 retire。系统 sizing 或嵌套菜单泵期间仅允许 Win32 同步应答，禁止重入 MoonBit 更新。
@@ -164,7 +164,7 @@
 
 > **动态排波规则**：生产 Web 与 iOS/iPadOS 均为 **双门控候选**，不预先写死谁排 Wave 2、谁排 Wave 3；在 W0/W1 完成后，**哪个平台率先集齐各自准入证据与维护归属，哪个优先进入 Wave 2**。
 
-### 4.1 候选 A（P4.3）— 生产 Web 宿主（`platform/web/` + `examples/web_workbench/`）
+### 4.1 候选 A（P4.3）— 生产 Web 宿主（`platform/web/` + `apps/web_workbench/`）
 
 Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 上通过。Playwright WebKit 和 Chromium 的桌面输入回退检查已在本机与 `macos-host` 通过。前台人工验收仍待完成，见 §6。
 
@@ -203,7 +203,7 @@ Android 分成两个独立 APK，使用 NDK 和 Android SDK 命令行工具直�
 |---|---|---|---|
 | **Wave 0 (P4.0)** | 纯包去 macOS 化 + 三层头 + 版本握手 + `step_window` + `workbench_app` + 5 天三线探针 | `web_preview.wasm` **逐字节不变（97,412 B / 484 / 0）**；macOS 13/13 `--script` 逐字节一致；`core-semantic-purity` & `wire-abi-parity` 绿灯；`workbench_app` 四目标可编；Windows `windows-latest` 两次复跑 WARP 样张 | Web/iOS 探针超期未达标自动顺延、不阻塞 W1；Windows 若 MSVC 失败先验 `clang-cl`，仍阻断则停在探针重排 |
 | **Wave 1 (P4.1–P4.2)** | **Windows x64 单窗旗舰工作台** + **Apple `platform/apple/native/` 共享抽离** | CI 已通过 `windows-host` 和 Apple 共享层检查。发布前待验收双屏混合 DPI、最小第二 HWND 焦点切换、微软拼音、Narrator、DXGI 呈现及同机 Electron 对照 | W1 严守单窗（`multiWindow=false`），物理双工作台延后 W1.5 |
-| **Wave 2/3 · A (P4.3)** | **生产 Web 宿主**（`platform/web/` + `examples/web_workbench/`） | CI 已通过 Chromium E2E、独立冷下载门禁与 `web_preview` 检查。固定版本双浏览器桌面测试已通过 CI。待验正式版 Safari、前台真实 CJK IME（`discard_ime=0`）与读屏签字 | 双浏览器 CI 与人工验收完成前维持实验状态 |
+| **Wave 2/3 · A (P4.3)** | **生产 Web 宿主**（`platform/web/` + `apps/web_workbench/`） | CI 已通过 Chromium E2E、独立冷下载门禁与 `web_preview` 检查。固定版本双浏览器桌面测试已通过 CI。待验正式版 Safari、前台真实 CJK IME（`discard_ime=0`）与读屏签字 | 双浏览器 CI 与人工验收完成前维持实验状态 |
 | **Wave 2/3 · B (P4.4)** | **iOS / iPadOS 单窗宿主**（`platform/ios/`） | 双 slice Xcode App + 固定 runner Simulator + 真机（10s 0 提交、后台切回 100 次并发 Surface 0 崩、滚动拼音不断连、0 粘滞 hover、`MemoryPressure` 回收、VoiceOver） | 三项准入证据缺一不可；明确 `env.c` 补丁版本锁与上游淘汰归属 |
 | **Spike (P4.5)** | **Android 窗口与文本探针** | 已有双 ABI 构建、离屏与窗口模拟器结果和系统文本路线实测。实体机对照仍缺 | 仅手动触发构建。真机证据与维护归属明确后再决定生产立项 |
 
@@ -214,7 +214,7 @@ Android 分成两个独立 APK，使用 NDK 和 Android SDK 命令行工具直�
 ### 6.1 已在本机 / GitHub CI 实测确认的事实
 
 1. **P4.0a / P4.0b（Wave 0 底座，commit `842f469`，Run `48800079742` 全绿）**：
-   - 纯包隐性 macOS 耦合已清除：NB 虚拟键表 v1（`@engine.vk_*`）落地、`element/` 改按宿主 `primary_mod` 解析编辑快捷键、`CursorKind` 合并为单源、`DispatchBatch` 与非阻塞 `step_window` 下沉 `element/`、共享业务拆入四目标纯包 `examples/workbench_app/`。
+   - 纯包隐性 macOS 耦合已清除：NB 虚拟键表 v1（`@engine.vk_*`）落地、`element/` 改按宿主 `primary_mod` 解析编辑快捷键、`CursorKind` 合并为单源、`DispatchBatch` 与非阻塞 `step_window` 下沉 `element/`、共享业务拆入四目标纯包 `apps/workbench_app/`。
    - 三层头 `platform/common/nb_wire.h` / `nb_host_core.h` / `platform/macos/native/nb_host_macos.h` 落地；`scripts/check_core_semantic_purity.py` 与 `scripts/check_wire_abi_parity.py`（Ubuntu clang / macOS clang / Windows MSVC `cl.exe` 三平台 `9 _Static_assert + 15 offsetof + 48 constants`）持续绿灯。
    - `examples/web_preview.wasm` 保持精确 **`97,412 B / 484 defined funcs / 0 imports`**（SHA-256 与基线 `186297b` 逐字节一致），13/13 `--script` 门禁逐字节一致。
 2. **P4.2 Apple 共享层抽离（commit `4945867`，Run `48810295799` / `48821558750` 全绿）**：
@@ -274,8 +274,8 @@ Android 分成两个独立 APK，使用 NDK 和 Android SDK 命令行工具直�
     - 运行 `python3 scripts/build_android_spike.py --run-emu --serial <设备序列号> --lifecycle 10`。同一进程和 Activity 内逐次确认窗口代数推进，旋转后取样变化，恢复后同尺寸取样一致。实体 GPU 门禁仍开放。
 
 16. **MoonBit 引擎更新与绘制指令编码**
-    - 在 Apple M5 Max、macOS 27.0.1、MoonBit `0.1.20261207` 上，将同一份 [128 行基准](../engine/frame_bench_test.mbt) 分别编译到 `d166935` 与 `1fd6a37`。运行 `moon bench --target native --release engine/frame_bench_test.mbt` 可复测当前版本。两版交替先后顺序，各运行五轮，取各轮均值的中位数。
-    - [场景更新](../engine/frame_arena.mbt) 先匹配同序前缀，出现差异后才为后缀建立查找表。[指令编码](../engine/packet.mbt) 复用相交后的裁剪边界，矩形批次共用透明度处理。
+    - 在 Apple M5 Max、macOS 27.0.1、MoonBit `0.1.20261207` 上，将同一份 [128 行基准](../packages/nativebit/engine/frame_bench_test.mbt) 分别编译到 `d166935` 与 `1fd6a37`。运行 `moon bench --target native --release packages/nativebit/engine/frame_bench_test.mbt` 可复测当前版本。两版交替先后顺序，各运行五轮，取各轮均值的中位数。
+    - [场景更新](../packages/nativebit/engine/frame_arena.mbt) 先匹配同序前缀，出现差异后才为后缀建立查找表。[指令编码](../packages/nativebit/engine/packet.mbt) 复用相交后的裁剪边界，矩形批次共用透明度处理。
     - 子节点顺序不变时，场景更新从 24.74 µs 降至 14.88 µs。窗口每次平移一行时，从 25.34 µs 降至 17.85 µs。128 个可见矩形的 NBFP 编码从 9.22 µs 降至 6.79 µs。计时不含视图构造、布局、宿主提交或 GPU 渲染。
     - 对同一组点击、滚动、键盘、窗口尺寸与缩放变化，Web 预览前后 600 帧 NBFP 输出逐字节一致。预览从 97,412 B 降至 96,602 B，仍为 484 个定义函数、零导入。Web 工作台生产资源共 528,944 B，gzip 后 188,264 B。
 

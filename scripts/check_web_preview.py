@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from repo_layout import package_id
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PREVIEW_PACKAGE = "examples/web_preview"
 
@@ -12,7 +14,7 @@ PREVIEW_PACKAGE = "examples/web_preview"
 def main() -> int:
     commands = [
         ["moon", "check", "--deny-warn", "--target", "wasm-gc", PREVIEW_PACKAGE],
-        ["moon", "test", "--target", "wasm-gc", "-p", f"z23cc/nativebit/{PREVIEW_PACKAGE}"],
+        ["moon", "test", "--target", "wasm-gc", "-p", package_id(PREVIEW_PACKAGE)],
         ["moon", "build", "--target", "wasm-gc", "--release", "--strip", PREVIEW_PACKAGE],
         [sys.executable, "-B", "bench/run_bench.py", "--mode", "ci", "--skip-native"],
         ["node", "scripts/check_web_preview.cjs"],

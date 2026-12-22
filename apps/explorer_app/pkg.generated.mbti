@@ -1,0 +1,134 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit_apps/explorer_app"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_work",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn accepts_import(State, Int32) -> Bool
+
+pub fn begin_import(Int32, Int32) -> Msg
+
+pub fn begin_local_import(State, Int32, Int32) -> State
+
+pub fn committed_ticket(State) -> Int32
+
+pub let contract_version : String
+
+pub fn desktop_preferences(State) -> (Bool, Float, Int32)
+
+pub fn desktop_request(State, after? : Int32) -> (Int32, DesktopRequest)?
+
+pub fn desktop_state(State, (Bool, Float, Int32)?) -> State
+
+pub fn frame_task(State) -> Msg?
+
+pub fn import_error(Int32, String) -> Msg
+
+pub fn import_file(Int32, String, String) -> Msg
+
+pub fn initial_state() -> State
+
+pub fn is_dark(State) -> Bool
+
+pub fn local_begin(Int32, Int32) -> Msg
+
+pub fn local_failure(Int32, String) -> Msg
+
+pub fn preferences(Bool, Float) -> Msg
+
+pub fn recent_files(State) -> Array[(UInt64, String)]
+
+pub fn recent_names(Array[(UInt64, String)]) -> Msg
+
+pub fn request_files(DesktopRequest) -> Msg
+
+pub fn sidebar_width(State) -> Float
+
+pub fn step(State, Msg, now_ms? : () -> Double) -> State
+
+pub fn table_list_key() -> UInt64
+
+pub fn with_error(State, String) -> State
+
+pub fn with_files(State, Array[(String, String)], incremental? : Bool) -> State
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum DesktopRequest {
+  Choose
+  Reopen(UInt64)
+  Forget
+}
+
+pub struct Explorer {
+  // private fields
+}
+pub fn Explorer::cursor(Self) -> Int32
+pub fn Explorer::driver(Self) -> @signal.SceneDriver
+pub fn Explorer::host(Self) -> @runtime_abi.RuntimeHost
+pub fn Explorer::load(platform~ : String, width? : Float, height? : Float, initial? : State, now_ms? : () -> Double, attach? : (Self) -> Unit) -> Self raise
+pub fn Explorer::menu_open(Self) -> Bool
+pub fn Explorer::on_frame(Self, () -> Bool, () -> Unit) -> Bool
+pub fn Explorer::on_update(Self, () -> Unit) -> Bool
+pub fn Explorer::owner(Self) -> @signal.Scope?
+pub fn Explorer::send(Self, Msg) -> Bool
+pub fn Explorer::state(Self) -> State
+pub fn Explorer::table(Self) -> @signal.VirtualListHandle?
+pub fn Explorer::updating(Self) -> Bool
+
+pub enum Msg {
+  RequestFiles(DesktopRequest)
+  RecentFiles(Array[(UInt64, String)])
+  LocalBegin(Int32, Int32)
+  LocalFailure(Int32, String)
+  Begin(Int32, Int32)
+  Loaded(Int32, String, String)
+  Failed(Int32, String)
+  Prefs(Bool, Float)
+  Theme
+  Sidebar(Float)
+  Font(Double)
+  TreeSelect(UInt64)
+  TreeExpanded(Bool)
+  Navigate(Page)
+  NextFile
+  Search(String)
+  CancelTask
+  AdvanceSearch
+  CancelSearch
+  AdvanceSort
+  CancelSort
+  AdvanceImport
+  CancelImport
+  Clear
+  Table(@widgets.DataGridEvent)
+  Edge(Bool)
+  Context(Int32, Float, Float)
+  MenuPick(UInt32)
+  Copy
+  Ack(UInt64, @signal_work.CommandResult)
+}
+
+#derive(Eq, @debug.Debug)
+pub enum Page {
+  File
+  Matches
+  Settings
+  Recent
+}
+
+pub struct State {
+  // private fields
+}
+
+// Type aliases
+
+// Traits

@@ -57,13 +57,13 @@
 #define NB_SHELLCAP_NBAX_V4 (1U << 13)
 #define NB_SHELLCAP_NBAX_V5 (1U << 14)
 
-// Modifier bitmask matching `engine/events.mbt`
+// Modifier bitmask matching `packages/nativebit/engine/events.mbt`
 #define NB_MOD_SHIFT (1U << 0)
 #define NB_MOD_CTRL (1U << 1)
 #define NB_MOD_ALT (1U << 2)
 #define NB_MOD_META (1U << 3)
 
-// NB Virtual Key Table v1 (`docs/phase4-spec.md` §2.1, matching `engine/events.mbt` `vk_*`)
+// NB Virtual Key Table v1 (`docs/phase4-spec.md` §2.1, matching `packages/nativebit/engine/events.mbt` `vk_*`)
 #define NB_VK_RETURN 36U
 #define NB_VK_TAB 48U
 #define NB_VK_SPACE 49U

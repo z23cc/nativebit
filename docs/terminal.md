@@ -34,7 +34,7 @@ Run the package gates independently:
 ```sh
 moon check terminal --target all --deny-warn
 moon test terminal --target all --deny-warn
-moon test platform/macos/pty --target native --deny-warn
+moon test packages/nativebit/platform/macos/pty --target native --deny-warn
 moon build examples/terminal_demo --target native --deny-warn
 ```
 

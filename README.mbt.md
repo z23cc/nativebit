@@ -2,7 +2,7 @@
 
 NativeBit is a self-drawn UI framework for MoonBit. Build a retained scene with Signal, bind widget properties to application state and handle input with callbacks. The host receives drawing commands and publishes the accessibility tree for each accepted frame.
 
-The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The desktop hosts draw with Metal or D3D11 and run without a bundled browser. iOS and Android are experimental [platform probes](#ios-and-android-probes).
+The [same workbench](apps/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The desktop hosts draw with Metal or D3D11 and run without a bundled browser. iOS and Android are experimental [platform probes](#ios-and-android-probes).
 
 [Quick start](#quick-start) · [Signal and TSX](#signal-and-tsx) · [NativeBit Studio](#nativebit-studio) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [中文文档](docs/README.md)
 
@@ -16,9 +16,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 |---|---|
 | Build a desktop or Web app | [Run Counter](#quick-start) and see how the [Signal bindings](#quick-example) fit together |
 | Build a code editor | [Run Studio](#nativebit-studio) or embed the [editor](docs/editor.md) and [project scanner](docs/files.md#project-scans) in your own app |
-| Customize controls | [Signal widgets](widgets/) share keyboard behavior and accessibility across themes |
+| Customize controls | [Signal widgets](packages/nativebit/widgets/) share keyboard behavior and accessibility across themes |
 | Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) uses [actions and subscriptions](docs/actions.md), [concurrent tasks](docs/phase7.md#79-并发任务组) and [JSON diagnostics](docs/phase7.md#73-代码排版与-json) on macOS and Web |
-| Coordinate macOS and Windows peers | Run two counters on [macOS](docs/phase7.md#716-macos-多窗口) or [Windows](docs/phase7.md#717-windows-多窗口) with independent state and [send a message to the other window](examples/peers_app/app.mbt) |
+| Coordinate macOS and Windows peers | Run two counters on [macOS](docs/phase7.md#716-macos-多窗口) or [Windows](docs/phase7.md#717-windows-多窗口) with independent state and [send a message to the other window](apps/peers_app/app.mbt) |
 | Check an interaction | [Capture screenshots and replay UI tests](docs/ui-testing.md) in Chromium and WebKit, or capture a native macOS first frame |
 | Bind a form to a Webbit operation | Try the [Issues client](https://github.com/z23cc/op_binding/tree/main/examples/web_preview) with a local HTTP server |
 | Compare Signal and TSX | Run the [same workloads](#signal-and-tsx-benchmarks) and inspect frame output and timing separately |
@@ -49,15 +49,15 @@ Builds use the SDK containing the CLI. The CLI creates a temporary workspace und
 
 ## Signal and TSX
 
-**MoonBit apps** use [Signal](signal/) directly. Start with the [Counter view](templates/counter/app/counter.mbt.in) or use [widgets](widgets/) for editable fields, menus and lists. A scope owns the bindings. Reading a signal with `get()` inside a binding subscribes it to updates.
+**MoonBit apps** use [Signal](packages/nativebit/signal/) directly. Start with the [Counter view](templates/counter/app/counter.mbt.in) or use [widgets](packages/nativebit/widgets/) for editable fields, menus and lists. A scope owns the bindings. Reading a signal with `get()` inside a binding subscribes it to updates.
 
-**TypeScript apps** can use the optional [Run-Once TSX compiler](tools/nb-tsx/README.md). It compiles a screen into a bundle for the [runtime ABI](runtime_abi/). The macOS TSX host uses [QuickJS-NG](js_runtime/quickjs/). The [Web TSX example](examples/web_tsx_smoke/README.md) loads the bundle alongside a Wasm-GC module. The MoonBit templates run without QuickJS or Bun.
+**TypeScript apps** can use the optional [Run-Once TSX compiler](tools/nb-tsx/README.md). It compiles a screen into a bundle for the [runtime ABI](packages/nativebit/runtime_abi/). The macOS TSX host uses [QuickJS-NG](packages/runtime/quickjs/). The [Web TSX example](examples/web_tsx_smoke/README.md) loads the bundle alongside a Wasm-GC module. The MoonBit templates run without QuickJS or Bun.
 
 **Connecting a service** is optional. [Webbit](https://github.com/z23cc/webbit) defines operations and serves them over HTTP or MCP. For a MoonBit client, [op_binding](https://github.com/z23cc/op_binding) turns an `OpSpec` into a Signal form and tracks drafts, conflicts and retries. For TSX, export Contract IR and generate the TypeScript types with [webbit-tsgen](https://github.com/z23cc/webbit/tree/main/tools/webbit-tsgen).
 
 ## NativeBit Studio
 
-[Studio](examples/studio/) is a macOS example that combines a watched file tree, a code editor, a local shell and dockable panels. Its [search controller](examples/studio/search.mbt) searches open drafts first, then scans the project in the background. It checks each disk result again before opening it.
+[Studio](apps/studio/) is a macOS example that combines a watched file tree, a code editor, a local shell and dockable panels. Its [search controller](apps/studio/search.mbt) searches open drafts first, then scans the project in the background. It checks each disk result again before opening it.
 
 Studio puts buffer navigation next to the window title and groups editing, file and project actions in the [AppKit toolbar](docs/studio.md#native-macos-toolbar). Press **⌘F** for Find and Replace or **⇧⌘F** to search the project. On macOS 26 and later, apps linked against the macOS 26 SDK or newer get the system Liquid Glass toolbar. Code, file lists, search results and terminal output keep opaque backgrounds.
 
@@ -74,12 +74,12 @@ bash scripts/build_macos_host.sh
 state_dir="$(mktemp -d)"
 project="$state_dir/project"
 mkdir "$project"
-cp examples/studio/main.mbt "$project/demo.mbt"
-cp examples/studio/state.mbt examples/studio/view.mbt "$project/"
+cp apps/studio/main.mbt "$project/demo.mbt"
+cp apps/studio/state.mbt apps/studio/view.mbt "$project/"
 NATIVEBIT_STUDIO_ROOT="$project" \
 NATIVEBIT_STUDIO_LAYOUT="$state_dir/layout.json" \
 NATIVEBIT_STUDIO_DRAFTS="$state_dir/drafts" \
-  moon run --target native examples/studio
+  moon run --target native apps/studio
 ```
 
 1. Open `demo.mbt` and add `// unique draft` on a new line. Leave it unsaved and switch to `view.mbt`.
@@ -110,7 +110,7 @@ python3 scripts/build_web_workbench.py --serve
 
 ```sh
 ./scripts/build_macos_host.sh
-moon run --target native --release examples/workbench
+moon run --target native --release apps/workbench
 ```
 
 **Windows x64** · [Download and run the MSVC test kit](docs/windows-acceptance.md) on a Windows PC, or build it from an x64 Visual Studio developer shell with the Windows SDK installed.
@@ -121,7 +121,7 @@ python scripts/build_windows_host.py --package
 
 ## Component Gallery
 
-Generate a standalone copy of the [gallery](examples/gallery_app/gallery.mbt) in a new directory. Edit `app/gallery.mbt` to change the view or update logic. The desktop and Web entry points share that file. The headless `probe` command is specific to the counter.
+Generate a standalone copy of the [gallery](apps/gallery_app/gallery.mbt) in a new directory. Edit `app/gallery.mbt` to change the view or update logic. The desktop and Web entry points share that file. The headless `probe` command is specific to the counter.
 
 ```sh
 python3 scripts/nativebit.py new "../Gallery" --template gallery
@@ -144,7 +144,7 @@ All four templates use the Signal entry points and publish NBAX v5. Pair the Web
 
 ## Standalone log viewer
 
-Generate a [read-only log viewer](examples/logviewer_app/logviewer.mbt) with 100,000 deterministic sample lines. It uses no external log files or services.
+Generate a [read-only log viewer](apps/logviewer_app/logviewer.mbt) with 100,000 deterministic sample lines. It uses no external log files or services.
 
 ```sh
 python3 scripts/nativebit.py new "../Log viewer" --template logviewer
@@ -157,11 +157,11 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 
 Search for `超时` and press Enter after committing the composition. The first match is line 100. **Next** moves to line 200 and **Clear** returns to that line in the full list. **Append 100** adds another batch of sample lines. Search for `#37` followed by a space to try **Copy line** on a long record. The app waits for the host to acknowledge the full text before showing **Copied**.
 
-The app is pure Signal: it queues copy, cancel and append through its own [`FrameWork`](signal_work/command.mbt), and the generated entries run it with `run_signal` on the desktop and `SignalWebEntry` on the Web. The Web entry forwards asynchronous copy results to the session that started them. See the [Web ABI](platform/web/WEB_ABI.md) for the copy callback and the [log viewer measurements](#log-viewer-resource-checks) for resource use.
+The app is pure Signal: it queues copy, cancel and append through its own [`FrameWork`](packages/nativebit/signal_work/command.mbt), and the generated entries run it with `run_signal` on the desktop and `SignalWebEntry` on the Web. The Web entry forwards asynchronous copy results to the session that started them. See the [Web ABI](platform/web/WEB_ABI.md) for the copy callback and the [log viewer measurements](#log-viewer-resource-checks) for resource use.
 
 ## File and log explorer
 
-Start [Explorer](examples/explorer_app/) with 100,000 sample lines or open your own UTF-8 text files. On macOS, Windows and the Web, select **Open files** or drop files onto the window. On desktop, you can also press ⌘O on macOS or Ctrl+O on Windows, or pass `--open` at startup. A batch can contain up to eight files, 8 MiB in total and 120,000 lines per file.
+Start [Explorer](apps/explorer_app/) with 100,000 sample lines or open your own UTF-8 text files. On macOS, Windows and the Web, select **Open files** or drop files onto the window. On desktop, you can also press ⌘O on macOS or Ctrl+O on Windows, or pass `--open` at startup. A batch can contain up to eight files, 8 MiB in total and 120,000 lines per file.
 
 ```sh
 python3 scripts/nativebit.py new "../Explorer" --template explorer
@@ -203,8 +203,8 @@ python3 scripts/nativebit.py package "../Explorer" --target web --out-dir "../Ex
 
 | Platform | Verified scope | Remaining checks |
 |---|---|---|
-| [macOS](examples/workbench/) | The SDK supports [peer windows](examples/peers/) with AppKit, Metal and CoreText. The workbench also exercises native menus, IME and accessibility. CI runs 13 scripted scenarios. The 120 Hz probe presented 90/90 frames in one window. In [W7](docs/phase5-spec.md#53-资源与性能验收), both peers presented 72/72 frames in each of three runs on a 120 Hz screen. | W7 used fixed window placement on the 120 Hz screen. Sustained performance and moving between screens remain unverified. |
-| [Windows x64](docs/windows-acceptance.md) | [Peer windows](examples/peers_win/), Win32, D3D11, DirectWrite, TSF and UI Automation. MSVC tests, 14 replays and a WARP smoke test of the extracted kit passed. | Mixed DPI, Microsoft Pinyin, Narrator, single-display DXGI counters and paired hardware benchmarks. |
+| [macOS](apps/workbench/) | The SDK supports [peer windows](apps/peers/) with AppKit, Metal and CoreText. The workbench also exercises native menus, IME and accessibility. CI runs 13 scripted scenarios. The 120 Hz probe presented 90/90 frames in one window. In [W7](docs/phase5-spec.md#53-资源与性能验收), both peers presented 72/72 frames in each of three runs on a 120 Hz screen. | W7 used fixed window placement on the 120 Hz screen. Sustained performance and moving between screens remain unverified. |
+| [Windows x64](docs/windows-acceptance.md) | [Peer windows](apps/peers_win/), Win32, D3D11, DirectWrite, TSF and UI Automation. MSVC tests, 14 replays and a WARP smoke test of the extracted kit passed. | Mixed DPI, Microsoft Pinyin, Narrator, single-display DXGI counters and paired hardware benchmarks. |
 | [Web](platform/web/WEB_ABI.md) | Wasm-GC and Canvas2D. Chrome tests cover EditContext and the accessibility tree. WebKit and Chromium cover fallback input, simulated composition, touch and pixels at DPR 1 and 2. | Safari on real devices, desktop and mobile Chinese IMEs, screen readers and visual checks. |
 | [iOS / iPadOS](docs/probes/p40c-ios-probe-report.md) | Device and Simulator builds. UIKit rendered to Metal drawables in Simulator. The [admission checker](scripts/check_ios_admission.py) evaluates recorded composition and display callbacks. | Signed-device tests of composition while scrolling and 120 Hz callbacks, then a custom input host. |
 | [Android](docs/probes/p45-android-vulkan-spike-report.md#前台绘制与后台销毁) | Local Android 14 and 16 arm64 emulators each passed 100 rotation and background recovery cycles using software Vulkan. A [separate text probe](docs/probes/p45-android-text-route-report.md) verified mixed text and color glyphs. Both APKs build for arm64-v8a and x86_64. | The window draws rectangles and clips only. Glyph upload, Adreno/Mali measurements, IME and TalkBack remain open. |
@@ -233,7 +233,7 @@ pub fn Counter::count(self : Counter) -> Int32 {
 }
 ```
 
-See [the Gallery](examples/gallery_app/) for reusable [widgets](widgets/pkg.generated.mbti) and the [platform templates](templates/counter/) for how a host loads the app.
+See [the Gallery](apps/gallery_app/) for reusable [widgets](packages/nativebit/widgets/pkg.generated.mbti) and the [platform templates](templates/counter/) for how a host loads the app.
 
 To test just the root package and the geometry example below, run `moon test --target all -p z23cc/nativebit`.
 
@@ -257,7 +257,7 @@ test "basic color and geometry primitives" {
 
 ### Signal and TSX benchmarks
 
-On macOS, follow the [native benchmark setup](examples/bench_gate/README.md), then run `python3 -B bench/run_bench.py --mode compare`. The default run interleaves three rounds of Signal and TSX for W2, W3, W5, W6 and W8. These cover list scrolling, editing, IME composition and key handling.
+On macOS, follow the [native benchmark setup](bench/bench_gate/README.md), then run `python3 -B bench/run_bench.py --mode compare`. The default run interleaves three rounds of Signal and TSX for W2, W3, W5, W6 and W8. These cover list scrolling, editing, IME composition and key handling.
 
 Open `_build/bench/compare_results.json` to check each workload. Signal supplies the reference frames. Matching draw output and passing the timing thresholds are separate results. A successful command can still report a timing failure.
 
@@ -265,7 +265,7 @@ Open `_build/bench/compare_results.json` to check each workload. Signal supplies
 
 At [`d0d9b54`](https://github.com/z23cc/nativebit/commit/d0d9b54d5008682f073b5b508fdfe6bdb1ceff23), each TSX row owns its fixed template subtree. Scrolling no longer allocates a separate Signal handle and cleanup callback for every child. On an Apple M5 Max running macOS 27.3, TSX passed both W2 timing thresholds against Signal over 24 interleaved rounds. All 11,520 frames matched on visible text and normalized drawing commands. No measured scroll frame entered JavaScript.
 
-To repeat the W2 check after the [native setup](examples/bench_gate/README.md), run this from the repository root and inspect `verdict` in the output file.
+To repeat the W2 check after the [native setup](bench/bench_gate/README.md), run this from the repository root and inspect `verdict` in the output file.
 
 ```sh
 MACOSX_DEPLOYMENT_TARGET=14.0 python3 -B bench/run_bench.py --mode compare \
@@ -325,7 +325,7 @@ For W0, NativeBit used Metal presentation timestamps and Electron signaled after
 
 ### Engine CPU cost
 
-The first three cases of the [128-row benchmark](engine/frame_bench_test.mbt) measure reconciliation and packet encoding in isolation. Each entry is the median of five run means on the same M5 Max, alternating the two builds. These timings exclude view construction, layout, host submission and GPU work.
+The first three cases of the [128-row benchmark](packages/nativebit/engine/frame_bench_test.mbt) measure reconciliation and packet encoding in isolation. Each entry is the median of five run means on the same M5 Max, alternating the two builds. These timings exclude view construction, layout, host submission and GPU work.
 
 | Operation | Before (`d166935`) | After (`1fd6a37`) |
 |---|---:|---:|
@@ -334,14 +334,14 @@ The first three cases of the [128-row benchmark](engine/frame_bench_test.mbt) me
 | Encode 128 visible rectangles | 9.22 µs | 6.79 µs |
 
 ```sh
-moon bench --target native --release engine/frame_bench_test.mbt
+moon bench --target native --release packages/nativebit/engine/frame_bench_test.mbt
 ```
 
 The fourth case includes both reconciliation and layout. It alternates two prebuilt trees of 128 keyed rows, each with an empty child, shifting the key range by one. On an M5 Max with MoonBit 0.1.20261207, the median of five native Release run means was 39.28 µs at `c6e9224` and 24.99 µs at `00df894` with the same benchmark file. This synthetic case excludes text shaping, drawing and presentation.
 
 ### Web size budgets
 
-The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](examples/web_workbench/) includes the browser host, text input and accessibility.
+The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](apps/web_workbench/) includes the browser host, text input and accessibility.
 
 | Local Signal release build | Measured | CI limit |
 |---|---:|---:|
@@ -356,35 +356,39 @@ The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) 
 
 ## Package Layout
 
+The [MoonBit workspace](moon.work) has seven modules. The root [moon.mod](moon.mod) points to [packages/nativebit](packages/nativebit/), so existing SDK imports such as `z23cc/nativebit/signal` stay the same. Run the commands below from the checkout root.
+
+[Apps](apps/) contains the workbench and Studio. [Examples](examples/) contains small programs. [Benchmarks](bench/), [experiments](experiments/) and [cross-package tests](tests/) have their own manifests. Native QuickJS users add [packages/runtime](packages/runtime/) to their workspace and import `z23cc/nativebit_runtime/quickjs`. See the [module map and migration guide](docs/architecture/workspace.md).
+
 [The shared package list](scripts/check_core_semantic_purity.py) drives checks for `wasm`, `wasm-gc`, `js` and `native`. Each platform host has its own build and test commands.
 
 | Directory | Responsibility |
 |---|---|
-| [Root](nativebit.mbt) | Color, rectangles and math primitives |
-| [engine](engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
-| [signal_host](signal_host/) and [runtime_abi](runtime_abi/) | Mounting, frame scheduling, input and host callbacks |
-| [tools/nb-tsx](tools/nb-tsx/) and [js_runtime/quickjs](js_runtime/quickjs/) | Optional TSX compiler and native JavaScript runtime |
-| [signal_work](signal_work/), [signal_inspector](signal_inspector/) and [signal_replay](signal_replay/) | Commands, tasks, inspection and script replay |
-| [signal](signal/) | Fine-grained signals, memos, scopes, order-preserving control flow, virtual list binding and the frame driver that writes straight into the retained scene |
-| [widgets](widgets/) | Text inputs, menus, command palette, lists, tabs and other Signal controls |
-| [http](http/) | Portable request validation, JSON diagnostics, formatting and response types |
-| [dock/layout](dock/layout/), [dock/signal](dock/signal/) and [workspace](workspace/) | Split panes, tab groups, layout validation and workspace snapshots |
-| [filetree](filetree/) | Directory expansion, selection and visible rows |
-| [CodeEditor](widgets/editor_model.mbt) | Source editing, syntax colors, literal search and match selection |
-| [streams](streams/) | Ordered delivery, cancellation, backpressure and incremental UTF-8 decoding |
-| [terminal](terminal/) | Terminal screen, scrollback, escape sequences and key encoding |
-| [macOS files](platform/macos/files/), [workspace store](platform/macos/workspace_store/) and [PTY](platform/macos/pty/) | Directory watches, project scans, file saves, recovery, layout persistence and local shell sessions |
-| [examples/studio](examples/studio/) | macOS integration of project search, open buffers, close confirmation and recovery |
-| [macOS HTTP](platform/macos/http_client/) and [Web HTTP](platform/web/http_client.mjs) | Per-window libcurl client and opt-in Fetch adapter |
-| [examples/gallery_app](examples/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
-| [examples/logviewer_app](examples/logviewer_app/) | Virtual log list with search, batch append and acknowledged copy commands |
-| [examples/explorer_app](examples/explorer_app/) | Local file navigation, virtualized rows, cross-file search, sorting and settings |
-| [examples/workbench_app](examples/workbench_app/) | Signal scene, commands and shared application state |
+| [Root](packages/nativebit/nativebit.mbt) | Color, rectangles and math primitives |
+| [engine](packages/nativebit/engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
+| [signal_host](packages/nativebit/signal_host/) and [runtime_abi](packages/nativebit/runtime_abi/) | Mounting, frame scheduling, input and host callbacks |
+| [tools/nb-tsx](tools/nb-tsx/) and [packages/runtime/quickjs](packages/runtime/quickjs/) | Optional TSX compiler and native JavaScript runtime |
+| [signal_work](packages/nativebit/signal_work/), [signal_inspector](packages/nativebit/signal_inspector/) and [signal_replay](packages/nativebit/signal_replay/) | Commands, tasks, inspection and script replay |
+| [signal](packages/nativebit/signal/) | Fine-grained signals, memos, scopes, order-preserving control flow, virtual list binding and the frame driver that writes straight into the retained scene |
+| [widgets](packages/nativebit/widgets/) | Text inputs, menus, command palette, lists, tabs and other Signal controls |
+| [http](packages/nativebit/http/) | Portable request validation, JSON diagnostics, formatting and response types |
+| [dock/layout](packages/nativebit/dock/layout/), [dock/signal](packages/nativebit/dock/signal/) and [workspace](packages/nativebit/workspace/) | Split panes, tab groups, layout validation and workspace snapshots |
+| [filetree](packages/nativebit/filetree/) | Directory expansion, selection and visible rows |
+| [CodeEditor](packages/nativebit/widgets/editor_model.mbt) | Source editing, syntax colors, literal search and match selection |
+| [streams](packages/nativebit/streams/) | Ordered delivery, cancellation, backpressure and incremental UTF-8 decoding |
+| [terminal](packages/nativebit/terminal/) | Terminal screen, scrollback, escape sequences and key encoding |
+| [macOS files](packages/nativebit/platform/macos/files/), [workspace store](packages/nativebit/platform/macos/workspace_store/) and [PTY](packages/nativebit/platform/macos/pty/) | Directory watches, project scans, file saves, recovery, layout persistence and local shell sessions |
+| [apps/studio](apps/studio/) | macOS integration of project search, open buffers, close confirmation and recovery |
+| [macOS HTTP](packages/nativebit/platform/macos/http_client/) and [Web HTTP](platform/web/http_client.mjs) | Per-window libcurl client and opt-in Fetch adapter |
+| [apps/gallery_app](apps/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
+| [apps/logviewer_app](apps/logviewer_app/) | Virtual log list with search, batch append and acknowledged copy commands |
+| [apps/explorer_app](apps/explorer_app/) | Local file navigation, virtualized rows, cross-file search, sorting and settings |
+| [apps/workbench_app](apps/workbench_app/) | Signal scene, commands and shared application state |
 | [templates](templates/) | Shared macOS, Windows and Web entry templates with application-specific overrides |
 | [platform/common](platform/common/) | Wire format and shared host ABI headers |
 | [platform/apple/native](platform/apple/native/) | Shared Metal renderer, CoreText, glyph atlases and GPU submission control |
-| [platform/macos](platform/macos/), [platform/windows/signal](platform/windows/signal/) | Desktop windows, input, text, graphics and accessibility |
-| [platform/web_core](platform/web_core/), [platform/web_signal](platform/web_signal/) and [platform/web/js](platform/web/js/) | Shared browser ports, Signal entry point and JavaScript host for [NBAX v5](platform/web/WEB_ABI.md) |
+| [platform/macos](packages/nativebit/platform/macos/), [platform/windows/signal](packages/nativebit/platform/windows/signal/) | Desktop windows, input, text, graphics and accessibility |
+| [platform/web_core](packages/nativebit/platform/web_core/), [platform/web_signal](packages/nativebit/platform/web_signal/) and [platform/web/js](platform/web/js/) | Shared browser ports, Signal entry point and JavaScript host for [NBAX v5](platform/web/WEB_ABI.md) |
 | [scripts](scripts/) | Project CLI, SDK verification, build and acceptance tools |
 | [bench](bench/) | Deterministic CI checks, hardware comparisons and browser tests |
 
@@ -457,13 +461,13 @@ python3 -B scripts/nativebit.py release-check
 
 ```sh
 ./scripts/build_macos_host.sh --run-tests
-moon test --target native --deny-warn platform/macos
-moon test --target native --deny-warn platform/macos/files widgets examples/studio
+moon test --target native --deny-warn packages/nativebit/platform/macos
+moon test --target native --deny-warn packages/nativebit/platform/macos/files packages/nativebit/widgets apps/studio
 python3 -B scripts/test_studio.py -v
 python3 scripts/check_apple_shared_purity.py --build-iossim
 python3 -m unittest -v bench.test_mac_logviewer bench.test_run_bench
-MTL_DEBUG_LAYER=1 moon test --target native -p z23cc/nativebit/platform/macos/metal_tests -p z23cc/nativebit/examples/peers -p z23cc/nativebit/examples/workbench
-moon build --target native --release --strip examples/workbench
+MTL_DEBUG_LAYER=1 moon test --target native -p z23cc/nativebit/platform/macos/metal_tests -p z23cc/nativebit_apps/peers -p z23cc/nativebit_apps/workbench
+moon build --target native --release --strip apps/workbench
 python3 bench/run_bench.py --mode ci --skip-wasm
 ./scripts/package_macos_app.sh --verify-reproducible
 ```

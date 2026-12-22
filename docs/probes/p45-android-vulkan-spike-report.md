@@ -54,7 +54,7 @@ python3 scripts/build_android_text_spike.py --build-only
 CI 的窗口调试 APK 为 **901,485 B**，剥离后的 arm64-v8a 与 x86_64 动态库分别为 1,108,136 B 和 1,110,504 B。§8 的哈希和设备采样属于当时的本地构建。
 
 1. **工具链检查**：`moon version` 必须与 `runtime_patch.json` 锁定的版本一致；NDK 的 `source.properties` 必须是 `Pkg.Revision = 27.2.12479018`；还要求 `build-tools 35.0.0`（`aapt2`/`d8`/`zipalign`/`apksigner`）、`android-35/android.jar`、JDK 的 `javac`/`keytool` 都在。SDK 路径依次取 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、常见默认目录；NDK 可用 `ANDROID_NDK_HOME` 覆盖。
-2. **取 MoonBit 生成 C**：`examples/android_spike` 是 `foreign_library`。从 `moon build --target native --release --deny-warn --output-json` 的输出中取整程序 C 文件 `android_spike.c`，断言 5 个导出都存在。moon 自带的 `.a`（macOS mimalloc + simdutf）不使用。
+2. **取 MoonBit 生成 C**：`experiments/android_spike` 是 `foreign_library`。从 `moon build --target native --release --deny-warn --output-json` 的输出中取整程序 C 文件 `android_spike.c`，断言 5 个导出都存在。moon 自带的 `.a`（macOS mimalloc + simdutf）不使用。
 3. **runtime 锁定**（`platform/android_spike/runtime_patch.json`）：先校验 4 个源文件的 SHA-256，再复制到 `_build/android_spike/runtime/`，然后按 `replacements` 打补丁（当前为空）。`~/.moon` 不动。
 
    | 源 | SHA-256 |
@@ -89,10 +89,10 @@ CI 的窗口调试 APK 为 **901,485 B**，剥离后的 arm64-v8a 与 x86_64 动
 - APK 总计 **893,293 B**：两个 ABI 的 `.so` 压缩后约 880 KB，`classes.dex` 7,772 B（压缩后 4,039 B），Manifest 905 B，`resources.arsc` 40 B。只打包单个 ABI 时约为 440 KB。
 - SPIR-V：vert 2,512 B、frag 7,776 B，以 `uint32_t[]` 嵌入二进制，运行期不依赖 shaderc。
 
-## 4. MoonBit 核心（`examples/android_spike`）
+## 4. MoonBit 核心（`experiments/android_spike`）
 
 - `pkgtype(kind: "foreign_library")`，只支持 native；C ABI 只用标量，在 `platform/android_spike/native/nb_android_spike.h` 中镜像。宿主每个进程调用一次 `moonbit_init()`，由 `std::call_once` 保证。
-- **样张**：`fixture.mbt` 与 `examples/win_warp_probe/main.mbt` 的 160×120 夹具逐行同构，包括圆角 + 4pt 软阴影、半透明线性混合 + 硬阴影、裁剪栈 push/pop、clear `(34,54,78)`。9 个采样点和期望值也与 WARP 完全一致：clear / body / corner / blend / soft / sharp / clip_in / clip_out / pop。`nb_android_spike_run_fixture()` 的执行顺序：
+- **样张**：`fixture.mbt` 与 `experiments/win_warp_probe/main.mbt` 的 160×120 夹具逐行同构，包括圆角 + 4pt 软阴影、半透明线性混合 + 硬阴影、裁剪栈 push/pop、clear `(34,54,78)`。9 个采样点和期望值也与 WARP 完全一致：clear / body / corner / blend / soft / sharp / clip_in / clip_out / pop。`nb_android_spike_run_fixture()` 的执行顺序：
   1. `nb_android_spike_protocol_versions` 六项版本握手，再做高位 `UInt64` `0xfedcba9876543210` 往返；
   2. 编码 NBFP v1，经 `extern "C" nb_android_vk_render_nbfp` 交给 Vulkan 离屏渲染并读回 RGBA8；
   3. 在 MoonBit 内按 2 LSB 容差断言 9 点，计算 FNV-1a64，把打包后的像素和哈希的高低 32 位写入 stat。
@@ -112,8 +112,8 @@ CI 的窗口调试 APK 为 **901,485 B**，剥离后的 arm64-v8a 与 x86_64 动
 - **裁剪栈**：深度上限 64，每次 push 与父矩形求交，pop 时恢复父矩形。
 - **读回**：渲染结束时 render pass 把附件转为 `TRANSFER_SRC_OPTIMAL`，`vkCmdCopyImageToBuffer` 拷到 host-visible 缓冲（优先 `HOST_CACHED`，非 coherent 时做 invalidate），再加 `TRANSFER→HOST` buffer barrier，等待 fence（超时 10 s）后 map，紧密拷出 RGBA8（BGRA 格式时交换通道）。
 - **包校验**：与 WARP 的 `validate_packet` 逐条同构：magic/version/flags、viewport 不超过设备 `maxImageDimension2D`、偏移与总长精确、cmd padding 为 0、aux 为 0、clip 栈平衡、quad range 连续、所有 float 有限。严格模式下 `DrawShape` 返回 `UnsupportedFeature`。
-  - 已对照编码器 `engine/packet.mbt` 逐字核对（本机代码审读，非运行期证据）：
-    - 基础包里 `PushClip` 的编码路径 [`PacketEncoder::push_clip_edges`](../../engine/packet.mbt) 写 `clip_idx=0U`，圆角裁剪只走 NBEX，因此 w5–w7 恒为 0；
+  - 已对照编码器 `packages/nativebit/engine/packet.mbt` 逐字核对（本机代码审读，非运行期证据）：
+    - 基础包里 `PushClip` 的编码路径 [`PacketEncoder::push_clip_edges`](../../packages/nativebit/engine/packet.mbt) 写 `clip_idx=0U`，圆角裁剪只走 NBEX，因此 w5–w7 恒为 0；
     - `PopClip` w1–w7、`DrawQuadRange` w3–w7、`quad.reserved`（`off+60`）都写 0；
     - header flags 只有 `flag_full_clear`；引擎的 `max_clip_depth = 64`。
 
@@ -259,6 +259,6 @@ python3 scripts/build_android_spike.py --run-emu --serial <adb-serial> --lifecyc
 ## 9. 剩余未验证项与风险
 
 - **实体 GPU 与在屏呈现**：探针每帧同步等待队列空闲，尚未验证持续渲染、意外表面丢失时的自动恢复或生产帧调度。实体 Adreno/Mali 上的 GPU 帧耗时、旋转与后台恢复，文字图集、真实中文 IME 及 TalkBack 仍需验证。
-- 本线没有 MoonBit 单元测试：`foreign_library` 的 extern 只能在 Android 上解析，任何主机上的 native `moon test` 都会链接失败（`examples/ios_probe` 同样如此，CI 不对这类包跑 `moon test`）。夹具与已由 `win_warp_probe_wbtest.mbt` 覆盖的 WARP 夹具逐行一致，并已通过 Android 14 `--run-emu` 端到端断言。
+- 本线没有 MoonBit 单元测试：`foreign_library` 的 extern 只能在 Android 上解析，任何主机上的 native `moon test` 都会链接失败（`experiments/ios_probe` 同样如此，CI 不对这类包跑 `moon test`）。夹具与已由 `win_warp_probe_wbtest.mbt` 覆盖的 WARP 夹具逐行一致，并已通过 Android 14 `--run-emu` 端到端断言。
 - `.so` 体积由 MoonBit 整程序代码主导（`.text` 约 0.9 MB）。若 Phase 5 要压缩体积，需要评估 MoonBit 侧的 DCE / `-Os` / LTO，这属于 Phase 5 的工作。
 - APK 只做 debug 签名（v3）。生产签名、Play 上架所需的 AAB、`extractNativeLibs=false` + 16 KB 对齐的未压缩存储方案都未评估。

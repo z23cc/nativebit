@@ -13,7 +13,10 @@ You can browse and install extra skills here:
   `_wbtest.mbt`).
 
 - In the toplevel directory, there is a `moon.mod` file listing module
-  metadata.
+  metadata. The root SDK module uses `source = "packages/nativebit"`.
+  [Workspace layout](docs/architecture/workspace.md) explains the seven
+  modules in `moon.work`. Run workspace commands from the repository root.
+  After changing module boundaries, run `python3 -B scripts/check_package_boundaries.py`.
 
 - The [documentation index](docs/README.md) covers the SDK, standalone
   templates, workbench and platform probes. `README.mbt.md` is the module

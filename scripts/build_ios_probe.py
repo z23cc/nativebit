@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """iOS-P1 probe build (`docs/phase4-spec.md` §2.3 / §4.2 / §6.2 P-IOS-1).
 
-Builds the MoonBit `examples/ios_probe` foreign library (real `@engine` + `@signal` + `@widgets` +
+Builds the MoonBit `experiments/ios_probe` foreign library (real `@engine` + `@signal` + `@widgets` +
 `@wb_app`) and the zero-AppKit `platform/apple/native/` layer into device (arm64-apple-ios) and
 simulator (arm64-apple-ios-simulator) slices with the Xcode SDK clang only:
 
@@ -48,8 +48,8 @@ OUT = ROOT / "_build" / "ios_probe"
 PROBE_DIR = ROOT / "platform" / "ios_probe"
 APPLE_DIR = ROOT / "platform" / "apple" / "native"
 PATCH_LOCK = PROBE_DIR / "env_c_patch.json"
-PACKAGE = "examples/ios_probe"
-PACKAGE_FQN = "z23cc/nativebit/examples/ios_probe"
+PACKAGE = "experiments/ios_probe"
+PACKAGE_FQN = "z23cc/nativebit_experiments/ios_probe"
 APP_NAME = "NativeBitIOSProbe"
 BUNDLE_ID = "dev.nativebit.iosprobe"
 IOS_MIN = "17.0"

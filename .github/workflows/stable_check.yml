@@ -69,7 +69,7 @@ jobs:
 
       - name: Test Signal single-update allocation budget
         if: matrix.os == 'ubuntu-latest'
-        run: sh signal/alloc_regression/run.sh
+        run: sh tests/alloc_regression/run.sh
 
       - name: Test standalone apps on all targets and probe native linking on macOS
         run: ${{ env.CORE_PYTHON }} scripts/test_nativebit.py -v
@@ -133,7 +133,7 @@ jobs:
         run: ./scripts/build_macos_host.sh --run-tests
 
       - name: Test FileInbox routing and one-shot wakeup
-        run: moon test --target native --deny-warn platform/macos
+        run: moon test --target native --deny-warn packages/nativebit/platform/macos
 
       - name: Install Bun for the nb-tsx fixture compile
         uses: oven-sh/setup-bun@v2
@@ -142,8 +142,8 @@ jobs:
 
       - name: Build QuickJS-NG + the nb-tsx fixture and run the QuickJS runtime tests (1,000-round lifecycle)
         run: |
-          bash js_runtime/quickjs/build.sh
-          moon test --target native js_runtime/quickjs
+          bash packages/runtime/quickjs/build.sh
+          moon test --target native packages/runtime/quickjs
 
       - name: Phase 4 P4.2 apple-shared-purity gate (zero AppKit + iphonesimulator -Werror)
         run: python3 scripts/check_apple_shared_purity.py --build-iossim
@@ -168,33 +168,33 @@ jobs:
           python3 -B scripts/test_device_evidence.py -v
 
       - name: Native Workspace snapshots checks
-        run: moon test --target native --deny-warn platform/macos/workspace_store
+        run: moon test --target native --deny-warn packages/nativebit/platform/macos/workspace_store
 
       - name: Native File tree and directory watches checks
-        run: moon test --target native --deny-warn platform/macos/files
+        run: moon test --target native --deny-warn packages/nativebit/platform/macos/files
 
       - name: Native Terminal and PTY checks
-        run: moon test --target native --deny-warn platform/macos/pty examples/terminal_demo
+        run: moon test --target native --deny-warn packages/nativebit/platform/macos/pty examples/terminal_demo
 
       - name: Exercise Studio with a temporary project and workspace
         run: |
-          moon test --target native --deny-warn platform/macos/workspace_store examples/studio
+          moon test --target native --deny-warn packages/nativebit/platform/macos/workspace_store apps/studio
           python3 -B scripts/test_studio.py -v
 
       - name: Test Windows library build isolation
         run: python3 -B scripts/test_build_windows_host.py -v
 
       - name: moon test (macOS Metal & Phase 1 gates)
-        run: MTL_DEBUG_LAYER=1 moon test --target native platform/macos/metal_tests examples/peers
+        run: MTL_DEBUG_LAYER=1 moon test --target native packages/nativebit/platform/macos/metal_tests apps/peers
 
       - name: moon build --release (macOS peer windows)
-        run: moon build --target native --release --strip examples/peers
+        run: moon build --target native --release --strip apps/peers
 
       - name: moon test (macOS Phase 2 workbench gates)
-        run: MTL_DEBUG_LAYER=1 moon test --target native examples/workbench
+        run: MTL_DEBUG_LAYER=1 moon test --target native apps/workbench
 
       - name: moon build --release (macOS Phase 2 workbench)
-        run: moon build --target native --release --strip examples/workbench
+        run: moon build --target native --release --strip apps/workbench
 
       - name: Run the minimal Signal app's deterministic check in a macOS window
         run: moon run --target native --release --deny-warn examples/signal_min_mac -- --check
@@ -312,7 +312,7 @@ jobs:
         timeout-minutes: 3
         run: |
           $env:MOON_CC = "cl"
-          moon run --target native --release --deny-warn examples/peers_win -- --smoke
+          moon run --target native --release --deny-warn apps/peers_win -- --smoke
 
       - name: Smoke the minimal Signal app on WARP (first frame, keys, IME composition, NBAX v5, close)
         timeout-minutes: 3
@@ -327,7 +327,7 @@ jobs:
           path: _build/dist/NativeBit-windows-x64-acceptance.zip
           if-no-files-found: error
 
-  # Phase 4 P4.3 production Web host (`platform/web/` + `examples/web_workbench/`, `docs/phase4-spec.md` §4.1).
+  # Phase 4 P4.3 production Web host (`platform/web/` + `apps/web_workbench/`, `docs/phase4-spec.md` §4.1).
   web-workbench:
     name: web-workbench (ubuntu-latest, Chrome + Node 24)
     runs-on: ubuntu-latest
@@ -346,13 +346,14 @@ jobs:
       - name: moon update
         run: moon update
 
-      - name: moon check (platform/web_core, platform/web_signal & examples/web_workbench, wasm-gc)
+      - name: moon check (packages/nativebit/platform/web_core, packages/nativebit/platform/web_signal & apps/web_workbench, wasm-gc)
         run: |
-          moon check --deny-warn --target wasm-gc platform/web_core platform/web_signal examples/web_workbench
+          moon check --deny-warn --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal apps/web_workbench
           # Native is the canonical backend. Compare Wasm-GC's generated interfaces explicitly.
-          moon info --target wasm-gc platform/web_core platform/web_signal examples/web_workbench
-          for pkg in platform/web_core platform/web_signal examples/web_workbench; do
-            diff -u "$pkg/pkg.generated.mbti" "_build/wasm-gc/debug/check/$pkg/${pkg##*/}.mbti"
+          moon info --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal apps/web_workbench
+          for pkg in packages/nativebit/platform/web_core packages/nativebit/platform/web_signal apps/web_workbench; do
+            id=$(PYTHONPATH=scripts python3 -c 'from repo_layout import package_id; import sys; print(package_id(sys.argv[1]))' "$pkg")
+            diff -u "$pkg/pkg.generated.mbti" "_build/wasm-gc/debug/check/$id/${pkg##*/}.mbti"
           done
 
       - name: Build web_workbench, enforce cold-download budget & run headless Chrome E2E

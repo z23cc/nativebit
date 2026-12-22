@@ -30,7 +30,7 @@
 ### Opt-2 · 宿主 ASCII 文本整形快路径
 - **落地仪器**：
   - 原生 C API：`nb_host_domain_shape_stats(domain_or_app_handle, out4)`（`CLOCK_THREAD_CPUTIME_ID` 线程 CPU）、`nb_host_domain_shape_wall_ns`（墙钟对照）与 `nb_host_domain_shape_stats_reset`，输出 `[shape_calls, shape_cpu_total_ns, glyph_cache_hits, glyph_cache_misses]`（当前见 [Apple 资源域](../platform/apple/native/nb_apple_context.m)与[文本图集](../platform/apple/native/nb_apple_text_atlas.m)）；
-  - MoonBit 封装：`AppContext::shape_stats()` / `AppContext::shape_wall_ns()` / `NativeWindow::shape_stats()`（`packages/nativebit/platform/macos/host.mbt`）。
+  - MoonBit 封装：`AppContext::shape_stats()` / `AppContext::shape_wall_ns()` / `NativeWindow::shape_stats()`（`packages/nativebit/platform/macos/host_stats.mbt`）。
 - **实测证据（`MTL_DEBUG_LAYER=0`, `AC Power`, `CLOCK_THREAD_CPUTIME_ID`）**：
   - **稳态热缓存单输入框打字（`W5`, 5K `5120×2880`, 60/60 有效帧）**：
     - `shape_calls = 60`（精确每帧仅整形修改的 1 个输入框）

@@ -16,10 +16,30 @@ macOS 上用系统分配器和 `leaks --atExit` 对照同一段无窗口程序�
 
 检查器共用 [清单解析器](../../scripts/moon_manifest.py)。[边界回归测试](../../scripts/test_package_boundaries.py) 在临时目录修改工作区清单，覆盖共享包经辅助包引入宿主、遗漏四后端测试、白盒例外进入生产代码等情况。
 
-弹簧引擎按求解、通道、求值、编码、提交和交互拆分，保留在同一 `engine` 包内。四后端的引擎测试各通过 154 项。W2 在本机交错运行 24 轮，Signal 和 TSX 各接收 5,760 帧，原有两项 P95 门槛均通过。
+弹簧引擎按求解、通道、求值、编码、提交和交互拆分，保留在同一 `engine` 包内。四后端的相关测试各通过 154 项。W2 在本机交错运行 24 轮，Signal 和 TSX 各接收 5,760 帧，原有两项 P95 门槛均通过。
 
-## 后续检查
+## 桌面宿主与渲染协议
 
-- macOS 和 Windows 宿主的公开接口里分别有 5 个和 10 个带测试命名的函数。迁移前先核对跨包和外部调用方，本轮保持接口不变。
-- 后续整理大文件时优先检查两个平台的 `host.mbt` 和 `engine/packet_ext.mbt`，分别按宿主职责和协议边界拆分。
-- Windows 真机输入、Safari 输入法和屏幕阅读器仍需交互验收。Playwright WebKit 的结果只覆盖自动化用例。
+以 `c739080` 为基线，按职责拆分 [macOS](../../packages/nativebit/platform/macos/)、[Windows](../../packages/nativebit/platform/windows/core/) 和 [NBEX](../../packages/nativebit/engine/packet_ext.mbt)。三个包的导入路径和公开签名保持不变。
+
+两端的 `host.mbt` 保留应用上下文、协议协商和提交结果转换。其余文件按功能放置原生声明和 MoonBit 封装，排查跨平台差异时可对照同名文件。
+
+| 关注点 | 文件 |
+| --- | --- |
+| 窗口创建、帧请求与提交 | `host_window.mbt` |
+| 事件队列、命令和焦点屏障 | `host_dispatch.mbt` |
+| 输入法、剪贴板与文字排版 | `host_input.mbt`、`host_text.mbt` |
+| 文件对话框、无障碍与平台交互 | `host_shell.mbt` |
+| 图标、共享表面与离屏目标 | `host_icons.mbt`、`host_surfaces.mbt`、`host_offscreen.mbt` |
+| macOS 呈现与 GPU 计时 | `host_stats.mbt` |
+| 跨包测试和无窗口探针 | `host_test_hooks.mbt` |
+
+NBEX 的常量、编解码和校验留在 `packet_ext.mbt`，供 [C 与 MoonBit 协议检查](../../scripts/check_wire_abi_parity.py) 读取。排查绘制与输入不一致时，先查 [帧编码](../../packages/nativebit/engine/packet_ext_encode.mbt) 生成的候选裁剪数据，再查 [场景状态](../../packages/nativebit/engine/packet_ext_scene.mbt) 在提交成功后保存的快照。最后核对 [命中测试](../../packages/nativebit/engine/packet_ext_hit.mbt) 和 [指针与滚动处理](../../packages/nativebit/engine/packet_ext_input.mbt)。
+
+### 测试接口的调用方
+
+- [macOS 的 5 个接口](../../packages/nativebit/platform/macos/host_test_hooks.mbt) 都由 [Metal 测试](../../packages/nativebit/platform/macos/metal_tests/host_gates_wbtest.mbt) 使用。工作台的多窗口测试也会注入示例事件。
+- [Windows 的 10 个接口](../../packages/nativebit/platform/windows/core/host_test_hooks.mbt) 中，6 个有 MoonBit 调用方。除工作台、基准和最小示例外，还要检查 [Windows 专用白盒测试](../../packages/nativebit/platform/windows/signal/signal_host_wbtest.mbt) 和 [Counter 模板](../../templates/counter/windows/probe.mbt.in)。仅在 macOS 上查语言服务引用会漏掉条件编译和模板。
+- 在 NativeBit、op_binding 和 Webbit 的本地源码中，未找到 `test_idle_pump_count`、`test_set_origin_px`、`test_set_next_submit_retry`、`test_push_files_dropped` 的 MoonBit 调用方。对应原生入口仍有 [C++ 测试](../../platform/windows/native/tests/test_win_shell_tsf_uia.cpp)。无法排除第三方调用，本次保留这 4 个封装。
+
+Windows 真机输入、Safari 输入法和屏幕阅读器仍需交互验收。

@@ -1,6 +1,6 @@
 # NativeBit Phase 2 · P2.11 协商渲染与只读检查器
 
-本文展开[第二批规范](phase2-batch2-spec.md) §3.2，保留 `41d83a2` 基线上的 v3 设计和 macOS 验证记录。现行 [NBEX 编码器](../packages/nativebit/engine/packet_ext.mbt)还支持 [Phase 3](phase3-spec.md) 增加的 `SurfaceQuad`。应用可通过 [Image](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/image.mbt) 显示自己管理的表面。只读检查器属于 macOS 工作台。后续的[代码文本着色](phase7.md#73-代码排版与-json)由平台排版与普通 `DrawShape` 路径完成，无须新增 NBEX 能力位。
+本文展开[第二批规范](phase2-batch2-spec.md) §3.2，保留 `41d83a2` 基线上的 v3 设计和 macOS 验证记录。现行 [NBEX 帧编码器](../packages/nativebit/engine/packet_ext_encode.mbt)还支持 [Phase 3](phase3-spec.md) 增加的 `SurfaceQuad`。应用可通过 [Image](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/image.mbt) 显示自己管理的表面。只读检查器属于 macOS 工作台。后续的[代码文本着色](phase7.md#73-代码排版与-json)由平台排版与普通 `DrawShape` 路径完成，无须新增 NBEX 能力位。
 
 在仓库根目录运行 `moon test --target all packages/nativebit/signal/ext_parity_test.mbt packages/nativebit/signal/surface_inflight_test.mbt` 可以复核运行时的协商与表面提交。宿主绘制另按 [macOS 命令](../README.mbt.md#macos)验证。
 
@@ -51,7 +51,7 @@
   }
   ```
 - **全仓穷举 `SubmitResult` 匹配点清单**（严禁漏匹配落入 `_ => Retry`）：
-  1. `packages/nativebit/platform/macos/host.mbt:761-765, 890-894`：显式解码 `4 => UnsupportedFeature`, `5 => NeedIconRefresh`；
+  1. [提交结果解码](../packages/nativebit/platform/macos/host.mbt) 的 `decode_submit_code`：显式解码 `4 => UnsupportedFeature`, `5 => NeedIconRefresh`；
   2. `packages/nativebit/engine/runtime.mbt:1111-1146`（热 `on_submit_result`）：
      - `UnsupportedFeature`：`clear_dirty(dirty_paint | dirty_scroll); self.mutated_since_accept = true`；
      - `NeedIconRefresh`：`mark_dirty(dirty_paint); self.mutated_since_accept = true`（**绝不**清 `shaped`、**绝不**置 `font_epoch = 0`、**绝不**触碰 `dirty_layout`）；
@@ -226,7 +226,7 @@
   - `nb_host_release_icon(app_handle, icon_id, expected_epoch)`（在 `domain._lock` 内原子校验 `domain.iconEpoch == expected_epoch` 后再移除）
   - `nb_host_offscreen_submit_ext(target_handle, base_bytes, base_len, sidecar_bytes, sidecar_len) -> int32_t`
   - `nb_host_window_submit_ext(window_handle, base_bytes, base_len, sidecar_bytes, sidecar_len) -> int32_t`
-  - `packages/nativebit/platform/macos/host.mbt` 完整标注 `#borrow(base_bytes, sidecar_bytes)`、`#borrow(name_utf8, out_size_pt)`、`#borrow(alpha_bytes)`。
+  - macOS 的 [窗口](../packages/nativebit/platform/macos/host_window.mbt)、[离屏目标](../packages/nativebit/platform/macos/host_offscreen.mbt) 和 [图标](../packages/nativebit/platform/macos/host_icons.mbt) 绑定完整标注 `#borrow(base_bytes, sidecar_bytes)`、`#borrow(name_utf8, out_size_pt)`、`#borrow(alpha_bytes)`。
 - **SF Symbol 实机验证光栅化路径（RGBA8 中间缓冲抽 Alpha）**：
   1. 配置 `[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil]` + `[NSImageSymbolConfiguration configurationWithPointSize:point_size weight:nsWeight]`，取配置后图像的真实尺寸 `imgSize`，按 `scale_factor` 计算目标 `(iw, ih)` 并在 `iw + 2 > atlas_dim || ih + 2 > atlas_dim` 时等比缩放至 `atlas_dim - 2`；
   2. 创建清零 `(iw, ih)` 8-bit **`RGBA8`（`kCGImageAlphaPremultipliedLast`, `kCGColorSpaceSRGB`）** 临时 `CGBitmapContext`（显式固定第 0 行为图像顶行、纵横比居中绘制）；

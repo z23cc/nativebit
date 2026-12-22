@@ -92,20 +92,34 @@ def present_probe(exe: Path, output: Path) -> None:
                                      delete=False) as log:
         print(f"Scroll and type on one display, then close the window. Trace: {log.name}", flush=True)
         subprocess.run([exe], check=True, env=dict(os.environ, NB_WIN_PRESENT_STATS="1"), stdout=log)
+    check_present_log(Path(log.name))
+
+
+def check_present_log(path: Path) -> None:
     previous = None
     samples = changes = 0
-    with open(log.name, encoding="ascii", errors="replace") as trace:
-        for line in trace:
-            if not line.startswith("NB_DXGI "):
+    statuses = ("present", "last_hr", "stats_hr")
+    with path.open(encoding="ascii", errors="replace") as trace:
+        for number, line in enumerate(trace, 1):
+            fields = line.split()
+            if not fields or fields[0] != "NB_DXGI":
                 continue
-            row = dict(pair.split("=", 1) for pair in line.split()[1:])
+            try:
+                row = dict(pair.split("=", 1) for pair in fields[1:])
+                if (len(row) != len(fields) - 1 or row["warp"] not in ("0", "1")
+                        or not all(re.fullmatch(r"[0-9A-Fa-f]{8}", row[k]) for k in statuses)
+                        or not all(row[k].isdecimal() and int(row[k]) <= 0xffffffff
+                                   for k in ("gen", "metrics", "count"))):
+                    raise ValueError
+            except (ValueError, KeyError):
+                raise ValueError(f"{path}:{number}: invalid NB_DXGI record") from None
             if row["warp"] != "0":
                 raise RuntimeError("WARP session: no physical GPU evidence")
-            if any(row[key] != "00000000" for key in ("present", "last_hr", "stats_hr")):
+            if any(row[key] != "00000000" for key in statuses):
                 previous = None
                 continue
             samples += 1
-            key = (row["gen"], row["metrics"])
+            key = (int(row["gen"]), int(row["metrics"]))
             count = int(row["count"])
             if previous and key == previous[0] and count > previous[1] > 0:
                 changes += 1
@@ -429,6 +443,7 @@ def main() -> int:
     mode.add_argument("--focus-probe", action="store_true")
     mode.add_argument("--check-focus-log", type=Path, help="Check a recorded focus session offline")
     mode.add_argument("--present-probe", action="store_true")
+    mode.add_argument("--check-present-log", type=Path, help="Check a recorded DXGI session offline")
     mode.add_argument("--bench", nargs="+", choices=(*WORKLOADS, IDLE))
     parser.add_argument("--native", type=Path, default=ROOT / "NativeBit.exe")
     parser.add_argument("--electron", type=Path, default=PEER / "node_modules/electron/dist/electron.exe")
@@ -438,6 +453,9 @@ def main() -> int:
     args = parser.parse_args()
     if args.check_focus_log:
         check_focus_log(args.check_focus_log)
+        return 0
+    if args.check_present_log:
+        check_present_log(args.check_present_log)
         return 0
     if sys.platform != "win32":
         parser.error("an interactive Windows desktop is required")

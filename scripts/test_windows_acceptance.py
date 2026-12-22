@@ -82,6 +82,30 @@ class FocusTests(unittest.TestCase):
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_offline_dxgi_checks_every_record_and_resets_on_failure(self):
+        first = ("NB_DXGI frame=10 gen=1 metrics=2 width=800 height=600 scale=1.000 warp=0 "
+                 "present=00000000 last_hr=00000000 last=8 stats_hr=00000000 count=7\n")
+        second = first.replace("frame=10", "frame=11").replace("count=7", "count=8")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "dxgi.log"
+            for rows, message in (
+                (first + second, "advancing counts=1"),
+                (first + second.replace("gen=1", "gen=2"), "No advancing"),
+                (first + second.replace("stats_hr=00000000", "stats_hr=887A000B") + second,
+                 "No advancing"),
+                (first + second.replace("warp=0", "warp=1"), "WARP"),
+                (first + second + "NB_DXGI count=10\n", "invalid NB_DXGI"),
+                (first + second.replace("count=8", "count=8 count=9"), "invalid NB_DXGI"),
+                (first + second.replace("count=8", "count=4294967296"), "invalid NB_DXGI"),
+            ):
+                with self.subTest(rows=rows):
+                    path.write_text("startup\n" + rows, encoding="ascii")
+                    run = subprocess.run([sys.executable, "-B", win.__file__, "--check-present-log",
+                                          str(path)], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0 if rows == first + second else 1, run.stderr)
+                    self.assertIn(message, run.stdout + run.stderr)
+                    self.assertNotIn("Traceback", run.stderr)
+
     def test_dxgi_progress_requires_stable_generation_and_hardware(self):
         def trace(warp, generation, count):
             return (f"NB_DXGI warp={warp} gen=1 metrics={generation} count={count} "

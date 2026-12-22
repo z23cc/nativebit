@@ -1,4 +1,4 @@
-# NativeBit macOS 输入框与 VoiceOver 验收
+# NativeBit macOS 输入法与 VoiceOver 验收
 
 每台 Mac 单独记录。使用可信来源的 `NativeBit-macos-ax-acceptance.zip`。GitHub Actions 的同名产物需先解开外层归档。保留下载来源和 ZIP 摘要。示例仅供本地测试，未做 Developer ID 签名和公证。
 
@@ -26,7 +26,7 @@ moon run --target native --release --deny-warn examples/ax_validation_mac
 
 `--check` 在窗口内通过 AppKit 激活按钮，检查五个状态后自动退出。成功时打印 `MAC_AX_VALIDATION_PASS`。它检查应用提供的辅助功能树，无法确认读屏软件的实际输出。最后一条命令启动交互窗口。
 
-## 人工检查
+## VoiceOver 人工检查
 
 用 Cmd+F5 开启 VoiceOver。用 VO+方向键定位控件，VO+空格激活按钮，VO+Shift+H 可单独复述帮助。配合 Accessibility Inspector 检查属性。每次切换状态后重新定位两个输入框，分别记录实际朗读与手动复述的内容。
 
@@ -36,6 +36,23 @@ moon run --target native --release --deny-warn examples/ax_validation_mac
 4. 激活“仅标记无效”。两个控件的 `AXHelp` 均应为 `Invalid value`，没有独立错误节点。显示具体错误时该按钮禁用，需先清除。
 5. 再次激活“清除”。确认默认提示消失，继续编辑正常。关闭窗口结束。
 
+## 工作台中文输入法
+
+在同一解包目录运行以下命令。第一条回放合成输入和滚动，第二条启动交互窗口。
+
+```sh
+./NativeBit-Workbench --script ime-scroll-retry
+./NativeBit-Workbench
+```
+
+若从相同提交的源码构建，先运行上方的宿主构建命令，再用 `moon run --target native --release --deny-warn apps/workbench` 启动。
+
+1. 切换到系统中文输入法，点击多行编辑器，输入拼音并保持候选窗打开。
+2. 分别滚动列表和编辑器，保持插入点可见。记录拼音是否保留、候选窗是否仍跟随插入点。
+3. 选词后核对最终文本、插入次数和光标位置。再输入一次拼音并取消，检查是否留下多余文字。
+
+## 逐台记录
+
 | 记录项 | 本次观察 |
 | --- | --- |
 | 提交号、CI 链接、ZIP SHA-256 | |
@@ -44,6 +61,7 @@ moon run --target native --release --deny-warn examples/ax_validation_mac
 | 姓名单行，初始、报错、清除时的实际朗读和选区 | 未测 |
 | 备注多行，初始、报错、清除时的实际朗读和选区 | 未测 |
 | 双向关联、默认提示与再次清除 | 未测 |
+| 工作台滚动时的候选窗、组字、提交和取消 | 未测 |
 | 结论及异常复现步骤 | 未测 |
 
-滚动中的系统中文候选窗须另在工作台检查。请勿把自动检查通过记为人工验收通过。
+自动回放无法观察系统候选窗或 VoiceOver 实际朗读。请单独填写人工结果。

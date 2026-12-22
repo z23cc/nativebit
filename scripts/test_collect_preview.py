@@ -89,6 +89,34 @@ class PreviewTests(unittest.TestCase):
         for name, kit in self.kits.items():
             self.assertEqual(preview.read_files(files[name + ".zip"]), checked(kit))
 
+    def test_forms_identify_the_device_kit_not_its_github_wrapper(self):
+        files = preview.read_files(self.collect().read_bytes())
+        kits = {"windows-x64": preview.WINDOWS, "safari-macos": preview.WEB,
+                "safari-ios-ipados": preview.WEB, "macos-voiceover-ime": preview.MAC}
+        self.assertEqual(json.loads(files["preview.json"])["manual_required"], list(kits))
+        for area, kit in kits.items():
+            form = files[f"manual/{area}.md"].decode()
+            self.assertIn(COMMIT, form)
+            self.assertIn("https://github.com/z23cc/nativebit/actions/runs/72", form)
+            self.assertIn(kit + ".zip", form)
+            self.assertIn(preview.digest(files[kit + ".zip"]), form)
+            self.assertIn("| 结论及异常复现步骤 | 未测 |", form)
+
+    def test_macos_workbench_must_match_the_build_record(self):
+        kit = self.kits[preview.MAC]
+        kit["NativeBit-Workbench"] = b"workbench"
+        self.upload_kit(preview.MAC, checked(kit))
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            self.collect()
+        kit["BUILD.txt"] += b"workbench NativeBit-Workbench\n"
+        self.upload_kit(preview.MAC, checked(kit))
+        files = preview.read_files(self.collect().read_bytes())
+        self.assertEqual(preview.read_files(files[preview.MAC + ".zip"]), checked(kit))
+        del kit["NativeBit-Workbench"]
+        self.upload_kit(preview.MAC, checked(kit))
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.collect()
+
     def test_requires_successful_main_push_at_expected_commit(self):
         for key, value in dict(status="in_progress", conclusion="failure", event="pull_request",
                                head_branch="other", head_sha="2" * 40, path="other.yml").items():

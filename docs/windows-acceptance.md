@@ -103,6 +103,14 @@ python scripts/windows_acceptance.py --present-probe
 
 仅连接一台显示器，持续滚动和输入后关窗。保留当前目录的 `dxgi-*.log`。脚本要求同一设备代数和窗口指标代数内，成功查询的正呈现计数继续增加。不能由此推导单帧延迟。
 
+在任一系统上可用同一脚本离线复核。将文件名换成原始日志的路径。
+
+```powershell
+python scripts/windows_acceptance.py --check-present-log dxgi-example.log
+```
+
+遇到失败的查询会重新开始计数。WARP、损坏的计数或缺少连续进展都会导致检查失败。保留实机配置与画面观察，日志本身无法证明设备来源或画面质量。
+
 ## Signal 最小示例
 
 Signal 路径不在工作台验收包内，在源码目录的 x64 VS 开发者终端运行。

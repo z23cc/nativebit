@@ -41,7 +41,7 @@
 | 管理多个桌面窗口 | [窗口生命周期](phase7.md#716-macos-多窗口)与[双计数器示例](../apps/peers_app/app.mbt) |
 | 调试多窗口、编辑器、绘制或宿主集成 | [工作台](architecture.md#4-跨平台后端接入点) 直接从仓库构建，macOS 版本支持多窗口 |
 
-在仓库或解压后的 SDK 根目录运行下列命令。项目目录要放在 SDK 之外，创建时必须尚不存在。Windows x64 开发者终端可用 `python` 替代 `python3`。
+可以[离线安装源码 SDK](phase7.md#离线安装与恢复)，无需克隆仓库。在 SDK 或仓库根目录运行下列命令。项目目录要放在 SDK 之外，创建时必须尚不存在。Windows x64 开发者终端可用 `python` 替代 `python3`。
 
 ```sh
 python3 -B scripts/nativebit.py new "../MyApp" --template explorer

@@ -88,6 +88,26 @@ python3 -B scripts/test_package_app.py
 | 记录快照 | `pin PROJECT` | 按清单复核解压目录，写入项目锁文件 |
 | 检查 Web 预览 | `release-check` | 在源码仓库执行，独立于应用验收 |
 
+### 离线安装与恢复
+
+在 [GitHub Actions](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml) 中选择对应提交的成功运行，下载 `NativeBit-source-sdk`。解压外层文件，保留其中的 SDK ZIP。安装只需 Python 3.9+，不联网，不改 PATH。编译应用仍需本机工具链。也可以在仓库根目录执行 `python3 -B scripts/package_sdk.py`，从 `_build/dist/` 取得安装器和 ZIP。
+
+在放有安装器和 ZIP 的目录执行。首次安装可使用下面的命令。目标目录必须尚不存在，父目录必须存在。
+
+```sh
+python3 -I install-sdk.pyz nativebit-sdk-0.1.0.zip NativeBitSDK
+cd NativeBitSDK
+```
+
+- 从可信来源取得安装器和 ZIP。CI 附带的 `SHA256SUMS` 用于核对传输结果。另有可信 ZIP 摘要时，可在安装命令后加 `--sha256 预期摘要`。Windows 可用 `python` 代替 `python3`。
+- 安装器先校验压缩包，再在临时目录逐文件核对快照。校验通过后才将 SDK 移到目标位置。`new` 在生成项目之前也会检查已安装的快照。
+- 恢复已有应用时，从下载目录执行下列命令，假设应用位于该目录下的 `MyApp`。即使模块版本相同，快照不匹配也会停止安装。安装器只读锁文件。
+
+```sh
+python3 -I install-sdk.pyz nativebit-sdk-0.1.0.zip RestoredSDK --lock MyApp/nativebit.lock
+python3 -B RestoredSDK/scripts/nativebit.py check MyApp --locked
+```
+
 ### 首次验证与固定
 
 从解压后的 SDK 根目录执行。应用目录在 SDK 之外。已有格式 1 的应用跳过 `new`。先完成所需目标的构建和运行，再执行 `pin`。

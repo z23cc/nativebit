@@ -25,7 +25,7 @@ The [same workbench](apps/workbench_app/app.mbt) runs on macOS, Windows x64 and 
 
 ## Quick Start
 
-Run commands from the repository root with MoonBit (tested with `0.1.20261207`) and Python 3. Start with `moon update` on a fresh checkout. For a standalone app you can also run the CLI from the root of an [extracted SDK](#local-source-sdk). Keep the project outside that directory.
+For a standalone app, [install the source SDK offline](#local-source-sdk) and run the commands from its root. If you work from a fresh checkout, run `moon update` at the repository root first. Both workflows use MoonBit (tested with `0.1.20261207`). Keep the project outside the SDK.
 
 **Standalone counter** · Choose a directory that does not exist. Use Python 3.9+, Node.js for the JS test and a C compiler for the native test. Desktop builds require Xcode on macOS or an x64 Visual Studio developer shell with the Windows SDK on Windows. Use `python` in place of `python3` on Windows.
 
@@ -424,7 +424,25 @@ python3 -B scripts/test_package_app.py -v
 
 ### Local Source SDK
 
-Build a ZIP from a source checkout. The [packager](scripts/package_sdk.py) writes the archive under `_build/dist/`. The manifest `nativebit-sdk.json` lists the module, version, targets and file hashes. Verify the ZIP against a trusted digest before running scripts from it. Manifest checks alone cannot authenticate a publisher.
+Download the **NativeBit-source-sdk** artifact from a [successful check run](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml) for your commit. Unpack the outer artifact. Keep the SDK ZIP intact alongside `install-sdk.pyz` and `SHA256SUMS`. Use a trusted source for both files. The checksum list detects transfer errors and does not authenticate the publisher.
+
+From that folder, install into a **new** directory with Python 3.9+. The installer needs no network, MoonBit installation or administrator access. It verifies the manifest and files before moving the SDK into place. It leaves your PATH unchanged.
+
+```sh
+# macOS and Linux with shasum
+shasum -a 256 -c SHA256SUMS
+python3 -I install-sdk.pyz nativebit-sdk-0.1.0.zip NativeBitSDK
+cd NativeBitSDK
+```
+
+On Windows, compare `Get-FileHash install-sdk.pyz,nativebit-sdk-0.1.0.zip` with `SHA256SUMS` in PowerShell, then run the Python command with `python`. Continue with [Quick Start](#quick-start). When given a trusted ZIP digest, append `--sha256 HEX` to the install command. To restore a pinned project from the download folder, use a fresh destination and pass the project's lock file.
+
+```sh
+python3 -I install-sdk.pyz nativebit-sdk-0.1.0.zip RestoredSDK --lock "Counter Example/nativebit.lock"
+python3 -B RestoredSDK/scripts/nativebit.py check "Counter Example" --locked
+```
+
+**Build from source** · The [packager](scripts/package_sdk.py) writes the ZIP and installer under `_build/dist/`. Run these commands from a checkout.
 
 ```sh
 python3 -B scripts/package_sdk.py
@@ -433,7 +451,7 @@ python3 -B scripts/test_package_sdk.py -v
 python3 -B scripts/test_sdk_cli.py -v
 ```
 
-Extract into an empty directory and keep the project and output outside the SDK. From the extraction root, run [Quick Start](#quick-start) or use an existing format 1 project. Test the intended targets before recording the SDK. The following example assumes the verified Counter project is a sibling of the SDK.
+**Pin a tested SDK** · From the installed SDK root, run [Quick Start](#quick-start) or use an existing format 1 project. `new` verifies the snapshot before copying templates. Test the intended targets before recording the SDK. The example assumes the verified Counter project is a sibling of the SDK.
 
 ```sh
 python3 -B scripts/nativebit.py pin "../Counter Example"

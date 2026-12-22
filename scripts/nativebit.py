@@ -388,6 +388,16 @@ def require_entry(project: Path, name: str) -> None:
         raise ValueError(f"missing {name} sources in {project}. Restore the entry's .mbt files.")
 
 
+def inspect_sdk(sdk: Path) -> tuple[str, dict | None]:
+    import sdk_snapshot
+
+    metadata = (sdk / "moon.mod").read_text(encoding="utf-8")
+    name, version = field(metadata, "name"), field(metadata, "version")
+    if name != "z23cc/nativebit":
+        raise ValueError(f"expected z23cc/nativebit in {sdk / 'moon.mod'}")
+    return metadata, sdk_snapshot.identify(sdk, name, version)
+
+
 def preflight(
     project: Path, command: str, target: str = "", *, sdk: Path = SDK, locked: bool = False
 ) -> str:
@@ -399,16 +409,12 @@ def preflight(
         marker = project / "nativebit.json"
         if sdk_snapshot.read_json(marker) != {"format": 1}:
             raise ValueError(f"expected a format 1 nativebit.json: {marker}")
-    metadata = (sdk / "moon.mod").read_text(encoding="utf-8")
-    name, version = field(metadata, "name"), field(metadata, "version")
-    if name != "z23cc/nativebit":
-        raise ValueError(f"expected z23cc/nativebit in {sdk / 'moon.mod'}")
-    record = sdk_snapshot.identify(sdk, name, version)
+    metadata, record = inspect_sdk(sdk)
     module = consumer_module((project / "moon.mod").read_text(encoding="utf-8"), metadata)
     require_entry(project, "app")
     if command == "doctor":
         identity = f"SHA-256 {record['sha256']}" if record else "source checkout (no manifest)"
-        print(f"SDK {name}@{version} {identity} at {sdk}")
+        print(f"SDK z23cc/nativebit@{field(metadata, 'version')} {identity} at {sdk}")
         print(f"Project {module} at {project}")
         if not (project / sdk_snapshot.LOCK).exists():
             print("No nativebit.lock. Verify the app before pinning an extracted SDK.")
@@ -511,6 +517,7 @@ def main() -> int:
         import check_web_preview
         return check_web_preview.main()
     if args.command == "new":
+        inspect_sdk(SDK)
         new(args.project, args.template or "counter")
         return 0
     if args.template:

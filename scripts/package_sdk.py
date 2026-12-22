@@ -202,12 +202,15 @@ def describe(archive: ZipFile) -> dict:
     if missing := REQUIRED - names:
         raise ValueError(f"missing SDK files: {sorted(missing)}")
     sdk = archive.read("moon.mod").decode()
+    if field(sdk, "name") != "z23cc/nativebit":
+        raise ValueError("expected z23cc/nativebit in moon.mod")
     consumer_module(archive.read("templates/counter/moon.mod.in").decode(), sdk)
     hashes = {}
     for name in sorted(names - {MANIFEST}):
         path = PurePosixPath(name)
         if (
-            path.is_absolute()
+            not path.parts
+            or path.is_absolute()
             or ".." in path.parts
             or "\\" in name
             or ":" in name
@@ -226,14 +229,26 @@ def describe(archive: ZipFile) -> dict:
     }
 
 
+def verify_archive(archive: ZipFile) -> None:
+    if MANIFEST not in archive.namelist():
+        raise ValueError(f"missing {MANIFEST}")
+    if json.loads(archive.read(MANIFEST)) != describe(archive):
+        raise ValueError(
+            "SDK manifest mismatch: check module, version, targets and file digests"
+        )
+
+
 def verify(path: Path) -> None:
     with ZipFile(path) as archive:
-        if MANIFEST not in archive.namelist():
-            raise ValueError(f"missing {MANIFEST}")
-        if json.loads(archive.read(MANIFEST)) != describe(archive):
-            raise ValueError(
-                "SDK manifest mismatch: check module, version, targets and file digests"
-            )
+        verify_archive(archive)
+
+
+def build_installer(package: Path, output: Path) -> None:
+    # Bundle the verifier with the installer so installation runs no code from the input ZIP.
+    with ZipFile(package) as source, ZipFile(output, "w") as app:
+        for script in ("install_sdk.py", "package_sdk.py", "nativebit.py", "sdk_snapshot.py"):
+            name = "__main__.py" if script == "install_sdk.py" else script
+            app.writestr(ZipInfo(name), source.read("scripts/" + script), compress_type=ZIP_DEFLATED)
 
 
 def build() -> Path:
@@ -258,6 +273,9 @@ def build() -> Path:
             payload = json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
             archive.writestr(ZipInfo(MANIFEST), payload, compress_type=ZIP_DEFLATED)
         verify(package)
+        installer = Path(staging) / "install-sdk.pyz"
+        build_installer(package, installer)
+        installer.replace(dist / installer.name)
         return package.replace(dist / f"nativebit-sdk-{manifest['version']}.zip")
 
 

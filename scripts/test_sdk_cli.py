@@ -160,6 +160,14 @@ class SdkCliTests(unittest.TestCase):
         (self.sdk / "platform/web/js/nb_web_host.mjs").unlink()
         self.invoke("doctor", "--target", "web", error="nb_web_host.mjs")
 
+    def test_new_rejects_a_modified_template_before_creating_project(self):
+        template = self.sdk / "templates/counter/app/counter.mbt.in"
+        template.write_bytes(template.read_bytes() + b"\n// edited\n")
+        result = python(self.sdk / CLI, "new", "another", cwd=self.cwd, moon=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(template.name, result.stderr)
+        self.assertFalse((self.cwd / "another").exists())
+
     def test_original_option_order_and_benchmark_loader(self):
         result = python(self.sdk / CLI, "--template", "counter", "new", "another", cwd=self.cwd)
         self.assertEqual(result.returncode, 0, result.stderr)

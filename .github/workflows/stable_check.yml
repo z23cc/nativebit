@@ -74,6 +74,10 @@ jobs:
       - name: Test standalone apps on all targets and probe native linking on macOS
         run: ${{ env.CORE_PYTHON }} scripts/test_nativebit.py -v
 
+      - name: Test offline SDK installation and lock recovery
+        if: matrix.os != 'macos-latest'
+        run: ${{ env.CORE_PYTHON }} -B scripts/test_package_sdk.py -k test_install -v
+
       - name: Setup Node 24 for the process harness tests
         if: matrix.os != 'windows-latest'
         uses: actions/setup-node@v4
@@ -162,6 +166,18 @@ jobs:
         run: |
           python3 -B scripts/test_package_sdk.py -v
           python3 -B scripts/test_sdk_cli.py -v
+          cd _build/dist
+          shasum -a 256 nativebit-sdk-*.zip install-sdk.pyz | tee SHA256SUMS
+
+      - name: Upload the tested source SDK and offline installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeBit-source-sdk
+          path: |
+            _build/dist/nativebit-sdk-*.zip
+            _build/dist/install-sdk.pyz
+            _build/dist/SHA256SUMS
+          if-no-files-found: error
 
       - name: Test preview tooling and device evidence validation
         run: |

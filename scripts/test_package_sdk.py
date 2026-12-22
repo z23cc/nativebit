@@ -25,8 +25,9 @@ def digest(data):
 
 
 def invoke(script, *args, cwd, prefix=()):
+    flags = ["-I", "-X", "utf8"] if script.suffix == ".pyz" else ["-B"]
     return subprocess.run(
-        [*prefix, sys.executable, "-B", str(script), *args],
+        [*prefix, sys.executable, *flags, str(script), *args],
         cwd=cwd,
         env={**os.environ, "PYTHONUTF8": "1"},
         capture_output=True,
@@ -57,6 +58,8 @@ class PackageSdkTests(unittest.TestCase):
             raise AssertionError(f"packager did not print an absolute path: {result.stdout}")
         cls.bundle = Path(directory.name) / cls.built.name
         shutil.copyfile(cls.built, cls.bundle)
+        cls.installer = cls.bundle.with_name("install-sdk.pyz")
+        shutil.copyfile(cls.built.with_name(cls.installer.name), cls.installer)
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -169,22 +172,66 @@ class PackageSdkTests(unittest.TestCase):
         result = invoke(PACKAGER, "--verify", str(path), cwd=self.scratch)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_rebuild_from_unpacked_read_only_sdk(self):
-        sdk = self.scratch / "SDK 解包"
-        with ZipFile(self.bundle) as archive:
-            archive.extractall(sdk)
-        before = snapshot(sdk)
-        for path in [sdk, *sdk.rglob("*")]:
-            mode = stat.S_IMODE(path.stat().st_mode)
-            self.addCleanup(path.chmod, mode)
-            path.chmod(mode & ~0o222)
+    def test_install_relocates_pinned_sdk_and_preserves_lock(self):
+        sdk = self.scratch / "SDK"
+        cli = sdk / "scripts/nativebit.py"
+        project = self.scratch / "Counter"
+        lock = project / "nativebit.lock"
+        fingerprint = digest(self.bundle.read_bytes())
+        result = invoke(self.installer, self.bundle, sdk, "--sha256", fingerprint, cwd=self.scratch)
+        self.assert_success(result)
+        self.assertIn(fingerprint, result.stdout)
+        self.assert_success(invoke(cli, "new", project, cwd=self.scratch))
+        self.assert_success(invoke(cli, "pin", project, cwd=self.scratch))
+        original = lock.read_bytes()
+        restored = self.scratch / "SDK 副本"
+        result = invoke(self.installer, self.bundle, restored, "--lock", lock, cwd=self.scratch)
+        self.assert_success(result)
+        self.assertIn(json.loads(original)["sha256"], result.stdout)
+        self.assertEqual(snapshot(restored), snapshot(sdk))
+        self.assertEqual(lock.read_bytes(), original)
 
+    def test_install_failure_never_publishes_a_partial_sdk(self):
+        damaged = self.variant("damaged", {RESOURCE: b"changed"})
+        dest = self.scratch / "SDK"
+        lock = self.scratch / "nativebit.lock"
+        with ZipFile(self.bundle) as archive:
+            manifest = json.loads(archive.read(MANIFEST))
+        record = {key: manifest[key] for key in ("format", "module", "version")}
+        lock.write_text(json.dumps({**record, "sha256": "0" * 64}), encoding="utf-8")
+        for bundle, args, error in (
+            (damaged, [], "manifest mismatch"),
+            (self.bundle, ["--sha256", "0" * 64], "SHA-256 mismatch"),
+            (self.bundle, ["--lock", "absent.lock"], "missing lock"),
+            (self.bundle, ["--lock", lock], "snapshot does not match"),
+        ):
+            with self.subTest(error=error):
+                before = snapshot(self.scratch)
+                result = invoke(self.installer, bundle, dest, *args, cwd=self.scratch)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertEqual(snapshot(self.scratch), before)
+        dest.mkdir()
+        result = invoke(self.installer, self.bundle, dest, cwd=self.scratch)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("already exists", result.stderr)
+        self.assertEqual(list(dest.iterdir()), [])
+
+    def test_rebuild_from_unpacked_read_only_sdk(self):
         prefix = []
         sandbox = shutil.which("sandbox-exec") if sys.platform == "darwin" else None
         if sandbox:
             prefix = [sandbox, "-p", "(version 1)(allow default)(deny network*)"]
         else:
             print("SDK consumer rebuild: offline mode is not enforced", flush=True)
+
+        sdk = self.scratch / "SDK 解包"
+        self.assert_success(invoke(self.installer, self.bundle, sdk, cwd=self.scratch, prefix=prefix))
+        before = snapshot(sdk)
+        for path in [sdk, *sdk.rglob("*")]:
+            mode = stat.S_IMODE(path.stat().st_mode)
+            self.addCleanup(path.chmod, mode)
+            path.chmod(mode & ~0o222)
 
         cli = sdk / "scripts" / "nativebit.py"
         project = self.scratch / "Counter 示例"

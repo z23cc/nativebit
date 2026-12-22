@@ -1,4 +1,50 @@
 ///|
+test "both flush paths keep the original viewport and skip bundle work on retry" {
+  for extended in [false, true] {
+    let (host, bundle) = fixture()
+    defer host.close() |> ignore
+    let widths : Array[Float] = []
+    bundle.on_flush = h => {
+      widths.push(h.driver().viewport().0)
+      @runtime_abi.OK
+    }
+    assert_eq(host.load(bundle, task_templates), @runtime_abi.OK)
+    assert_eq(host.mount(), @runtime_abi.OK)
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    let packets : Array[FixedArray[Byte]] = []
+    let nested : Array[@runtime_abi.FlushOutcome] = []
+    fn submit(bytes : FixedArray[Byte]) -> @engine.SubmitResult {
+      packets.push(bytes)
+      nested.push(host.flush(shaper))
+      if packets.length() == 1 {
+        Retry
+      } else {
+        Accepted
+      }
+    }
+    fn run(width : Float) -> @runtime_abi.FlushOutcome {
+      if extended {
+        host.flush_ext(shaper, viewport_w=width, submit~)
+      } else {
+        host.flush(shaper, viewport_w=width, submit~)
+      }
+    }
+    assert_true(run(320.0) is Frame(Staged(_), Some(Retry)))
+    assert_eq(run(640.0), Frame(HeldForRetry, Some(Accepted)))
+    assert_eq(widths, [320.0])
+    assert_eq(host.driver().viewport().0, 320.0)
+    assert_eq(packets.length(), 2)
+    assert_eq(packets[0], packets[1])
+    assert_true(run(640.0) is Frame(Staged(_), Some(Accepted)))
+    assert_eq(widths, [320.0, 640.0])
+    let refused = @runtime_abi.FlushOutcome::Refused(
+      @runtime_abi.ERR_REENTRANCY,
+    )
+    assert_eq(nested, [refused, refused, refused])
+  }
+}
+
+///|
 test "RuntimeHost::flush_ext drives FrameExtHook and freezes StagedExtPacket across Retry" {
   let host = @runtime_abi.RuntimeHost::new(
     @signal.SceneDriver::new(

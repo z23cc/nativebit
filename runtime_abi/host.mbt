@@ -938,15 +938,17 @@ fn RuntimeHost::bind_mounted_rows(
   // committed window when its data, selection or styles change.
   let sc = list.owner()
   let scene = list.node().scene()
-  fn slots(row : @engine.StableId) -> Array[@engine.StableId] {
-    guard scene.children_ids(row) is [inner] else { return [] }
-    scene.children_ids(inner)
+  fn for_slots(visit : (Int32, Array[@engine.StableId]) -> Unit) -> Unit {
+    for_mounted_row(list, (idx, row) => {
+      guard scene.children_ids(row) is [inner] else { return }
+      let ids = scene.children_ids(inner)
+      guard ids.length() == tpl.slots.length() else { return }
+      visit(idx, ids)
+    })
   }
   sc.effect(() => {
     let src = source.get()
-    for_mounted_row(list, (idx, row) => {
-      let ids = slots(row)
-      guard ids.length() == tpl.slots.length() else { return }
+    for_slots((idx, ids) => {
       for i, slot in tpl.slots {
         scene.set_text(ids[i], slot_text(src, idx, slot)) |> ignore
       }
@@ -974,17 +976,19 @@ fn RuntimeHost::bind_mounted_rows(
       scene.set_paint(row, paint) |> ignore
     })
   })
-  for i, slot in tpl.slots {
-    sc.effect(() => {
-      let spec = self.style_or_default(slot.style_id)
-      for_mounted_row(list, (_, row) => {
-        guard slots(row).get(i) is Some(id) else { return }
+  // Collect dependencies even when the window is empty. Shared styles then
+  // invalidate a single pass over the mounted rows.
+  sc.effect(() => {
+    let styles = tpl.slots.map(slot => self.style_or_default(slot.style_id))
+    for_slots((_, ids) => {
+      for i, spec in styles {
+        let id = ids[i]
         scene.set_layout(id, spec.layout) |> ignore
         scene.set_paint(id, spec.paint) |> ignore
         scene.set_text_style(id, spec.text) |> ignore
-      })
+      }
     })
-  }
+  })
 }
 
 ///|
@@ -1684,49 +1688,16 @@ pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(
   scale~ : Float = 1.0,
   clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
 ) -> FlushOutcome {
-  let g = self.lifecycle_guard()
-  if g != OK {
-    return Refused(g)
-  }
-  guard self.state is Mounted else { return Refused(ERR_INVALID_ARG) }
-  if self.driver.phase() is InFlight {
-    guard self.driver.staged_packet() is Some(bytes) else {
-      return Refused(ERR_WRITE_GATE_CLOSED)
-    }
-    self.in_frame = true
-    let res = match submit {
-      Some(f) => f(bytes)
-      None => Accepted
-    }
-    self.driver.on_submit_result(res)
-    self.in_frame = false
-    return Frame(HeldForRetry, Some(res))
-  }
-  // The bundle flushes against the size this frame draws at.
-  let (cw, ch) = self.driver.viewport()
-  self.driver.set_viewport(viewport_w.unwrap_or(cw), viewport_h.unwrap_or(ch))
-  let rc = normalize_rc(self.call_bundle(b => b.flush()))
-  if rc != OK {
-    return Refused(rc)
-  }
-  // Fields bound since the last sync show their backend state, AX included,
-  // in the very frame that first draws them.
-  self.sync_forms()
-  let (vw, vh) = self.driver.viewport()
-  self.in_frame = true
-  let outcome = self.driver.begin_frame(vw, vh, scale, clear_color, shaper)
-  let res = if outcome is Staged(_) {
-    let r = match (submit, self.driver.staged_packet()) {
-      (Some(f), Some(bytes)) => f(bytes)
-      _ => Accepted
-    }
-    self.driver.on_submit_result(r)
-    Some(r)
-  } else {
-    None
-  }
-  self.in_frame = false
-  Frame(outcome, res)
+  self.flush_frame(
+    shaper,
+    viewport_w,
+    viewport_h,
+    scale,
+    clear_color,
+    submit,
+    @signal.SceneDriver::begin_frame,
+    @signal.SceneDriver::on_submit_result,
+  )
 }
 
 ///|
@@ -1743,49 +1714,68 @@ pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush_ext(
   scale~ : Float = 1.0,
   clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
 ) -> FlushOutcome {
+  self.flush_frame(
+    shaper,
+    viewport_w,
+    viewport_h,
+    scale,
+    clear_color,
+    submit,
+    @signal.SceneDriver::begin_frame_ext,
+    @signal.SceneDriver::on_submit_result_ext,
+  )
+}
+
+///|
+/// Passing unbound driver methods keeps extension hooks out of the base
+/// build and avoids capturing frame parameters on each call.
+fn[T] RuntimeHost::flush_frame(
+  self : RuntimeHost,
+  shaper : T,
+  viewport_w : Float?,
+  viewport_h : Float?,
+  scale : Float,
+  clear_color : @nb.Color,
+  submit : ((FixedArray[Byte]) -> @engine.SubmitResult)?,
+  begin : (@signal.SceneDriver, Float, Float, Float, @nb.Color, T) -> @signal.FrameOutcome,
+  settle : (@signal.SceneDriver, @engine.SubmitResult) -> Unit,
+) -> FlushOutcome {
   let g = self.lifecycle_guard()
   if g != OK {
     return Refused(g)
   }
   guard self.state is Mounted else { return Refused(ERR_INVALID_ARG) }
-  if self.driver.phase() is InFlight {
-    guard self.driver.staged_packet() is Some(bytes) else {
-      return Refused(ERR_WRITE_GATE_CLOSED)
+  let retrying = self.driver.phase() is InFlight
+  if !retrying {
+    // A retry keeps both the packet and its original viewport frozen.
+    let (cw, ch) = self.driver.viewport()
+    self.driver.set_viewport(viewport_w.unwrap_or(cw), viewport_h.unwrap_or(ch))
+    let rc = normalize_rc(self.call_bundle(b => b.flush()))
+    if rc != OK {
+      return Refused(rc)
     }
-    self.in_frame = true
-    let res = match submit {
-      Some(f) => f(bytes)
-      None => Accepted
-    }
-    self.driver.on_submit_result_ext(res)
-    self.in_frame = false
-    return Frame(HeldForRetry, Some(res))
+    // Include fields bound by the bundle in the frame that first draws them.
+    self.sync_forms()
   }
-  // The bundle flushes against the size this frame draws at.
-  let (cw, ch) = self.driver.viewport()
-  self.driver.set_viewport(viewport_w.unwrap_or(cw), viewport_h.unwrap_or(ch))
-  let rc = normalize_rc(self.call_bundle(b => b.flush()))
-  if rc != OK {
-    return Refused(rc)
-  }
-  // Fields bound since the last sync show their backend state, AX included,
-  // in the very frame that first draws them.
-  self.sync_forms()
-  let (vw, vh) = self.driver.viewport()
   self.in_frame = true
-  let outcome = self.driver.begin_frame_ext(vw, vh, scale, clear_color, shaper)
-  let res = if outcome is Staged(_) {
-    let r = match (submit, self.driver.staged_packet()) {
-      (Some(f), Some(bytes)) => f(bytes)
-      _ => Accepted
-    }
-    self.driver.on_submit_result_ext(r)
-    Some(r)
-  } else {
-    None
+  defer {
+    self.in_frame = false
   }
-  self.in_frame = false
-  Frame(outcome, res)
+  let outcome = if retrying {
+    @signal.FrameOutcome::HeldForRetry
+  } else {
+    let (w, h) = self.driver.viewport()
+    let frame = begin(self.driver, w, h, scale, clear_color, shaper)
+    guard frame is Staged(_) else { return Frame(frame, None) }
+    frame
+  }
+  let result = match (submit, self.driver.staged_packet()) {
+    (_, None) if retrying => return Refused(ERR_WRITE_GATE_CLOSED)
+    (Some(send), Some(bytes)) => send(bytes)
+    _ => Accepted
+  }
+  settle(self.driver, result)
+  Frame(outcome, Some(result))
 }
 
 ///|

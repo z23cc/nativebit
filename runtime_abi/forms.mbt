@@ -434,21 +434,14 @@ fn RuntimeHost::forward_edit(self : RuntimeHost, key : UInt64) -> Unit {
     return
   }
   guard self.form_rec(f.form) is Some(form) else { return }
-  match f.value {
-    PlainField(b) => {
-      let v = b.text()
-      self.forms.write_field(form.port_id, f.pointer, v)
-      f.synced = v
-      f.shown = v
-    }
-    SecretField(s) => self.forms.write_secret(form.port_id, f.pointer, s)
-    CheckField(c) => {
-      let v = bool_text(c.peek())
-      self.forms.write_field(form.port_id, f.pointer, v)
-      f.synced = v
-      f.shown = v
-    }
+  let value = match f.value {
+    SecretField(s) => return self.forms.write_secret(form.port_id, f.pointer, s)
+    PlainField(b) => b.text()
+    CheckField(c) => bool_text(c.peek())
   }
+  self.forms.write_field(form.port_id, f.pointer, value)
+  f.synced = value
+  f.shown = value
 }
 
 ///|
@@ -457,6 +450,37 @@ fn bool_text(b : Bool) -> String {
     "true"
   } else {
     "false"
+  }
+}
+
+///|
+/// Only replace a widget that still shows the last synchronized value.
+/// Keep the backend value separate from the widget's normalized display.
+fn RuntimeHost::reload_clean_field(
+  self : RuntimeHost,
+  port_id : Int32,
+  field : FieldRec,
+) -> Unit {
+  match field.value {
+    SecretField(_) => return
+    PlainField(buffer) => {
+      let value = self.forms.read_field(port_id, field.pointer)
+      guard value != field.synced && buffer.text() == field.shown else {
+        return
+      }
+      self.driver.reload_text(buffer, value) |> ignore
+      field.synced = value
+      field.shown = buffer.text()
+    }
+    CheckField(checked) => {
+      let value = self.forms.read_field(port_id, field.pointer)
+      guard value != field.synced && bool_text(checked.peek()) == field.shown else {
+        return
+      }
+      checked.set(value == "true")
+      field.synced = value
+      field.shown = bool_text(checked.peek())
+    }
   }
 }
 
@@ -495,25 +519,7 @@ fn RuntimeHost::sync_form(
       continue
     }
     if !st.dirty {
-      match f.value {
-        PlainField(b) => {
-          let v = self.forms.read_field(form.port_id, f.pointer)
-          if v != f.synced && b.text() == f.shown {
-            self.driver.reload_text(b, v) |> ignore
-            f.synced = v
-            f.shown = b.text()
-          }
-        }
-        CheckField(c) => {
-          let v = self.forms.read_field(form.port_id, f.pointer)
-          if v != f.synced && bool_text(c.peek()) == f.shown {
-            c.set(v == "true")
-            f.synced = v
-            f.shown = bool_text(c.peek())
-          }
-        }
-        SecretField(_) => ()
-      }
+      self.reload_clean_field(form.port_id, f)
     }
     // Publish the checked state after any reload in this same pass.
     let invalid = !st.field_errors.is_empty() &&

@@ -237,6 +237,52 @@ test "style replacement preserves a mounted field's draft and marked input" {
 }
 
 ///|
+test "one style update reaches all matching columns in one pass" {
+  let (host, bundle) = fixture()
+  defer host.close() |> ignore
+  let templates =
+    #|{"version":1,"contract_version":"taskdesk@0.1.0","templates":[
+    #| {"id":"task_row","row_height_pt":44.0,"style_id":0,"selected_style_id":0,
+    #|  "slots":[
+    #|   {"slot_id":"first","kind":"text","field":"a","fallback":"","style_id":1},
+    #|   {"slot_id":"middle","kind":"text","field":"b","fallback":"","style_id":0},
+    #|   {"slot_id":"last","kind":"text","field":"c","fallback":"","style_id":1}
+    #|  ]}]}
+  let style = @runtime_abi.StyleSpec::default()
+  assert_true(host.register_style(1, style))
+  assert_eq(host.load(bundle, templates), @runtime_abi.OK)
+  assert_eq(host.mount(), @runtime_abi.OK)
+  let list = host.nb_rt_mount_vlist(
+    host.root_scope(),
+    host.root_node(),
+    9,
+    0,
+    "task_row",
+    220.0,
+  )
+  assert_eq(host.nb_rt_vlist_set_synthetic_count(list, 2), @runtime_abi.OK)
+  let driver = host.driver()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let before = driver.graph().total_effect_runs()
+  let changed = { ..style.text, font_size_pt: 18.0, }
+  assert_true(host.register_style(1, { ..style, text: changed, }))
+  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  let scene = driver.scene()
+  let rows = scene.children_ids(scene.find_by_key(9UL))
+  assert_eq(rows.length(), 2)
+  for row in rows {
+    let slots = scene.children_ids(scene.children_ids(row)[0])
+    assert_eq(slots.map(id => scene.text_of(id).unwrap().1), [
+      changed,
+      style.text,
+      changed,
+    ])
+  }
+  assert_eq(driver.graph().total_effect_runs() - before, 1)
+}
+
+///|
 test "style replacement updates visible virtual rows and rows materialized during scroll" {
   let (host, bundle) = fixture()
   defer host.close() |> ignore

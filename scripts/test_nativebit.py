@@ -240,14 +240,16 @@ class NativeBitTests(unittest.TestCase):
         self.new_project()
         manifest = self.project / "moon.mod"
         source, replacements = re.subn(
-            r'("z23cc/nativebit@\d+\.\d+\.)(\d+)(?=")',
+            r'("z23cc/nativebit@)(\d+)(?=\.)',
             lambda match: f"{match[1]}{int(match[2]) + 1}",
             manifest.read_text(encoding="utf-8"),
         )
         self.assertEqual(replacements, 1)
         manifest.write_text(source, encoding="utf-8")
 
-        self.invoke("check", ok=False)
+        result = self.invoke("check", ok=False)
+        self.assertIn("consumer moon.mod must import z23cc/nativebit@", result.stderr)
+        self.assertFalse((self.project / "_build").exists())
 
     def test_check_rejects_zero_tests(self):
         self.new_project()

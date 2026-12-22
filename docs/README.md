@@ -2,7 +2,7 @@
 
 [项目首页](../README.mbt.md) · [工作区与目录迁移](architecture/workspace.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
 
-**应用界面统一采用 Signal**。[Studio 9.3](phase9.md) 支持项目搜索。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。多个快照共用[模块版本 `0.1.0`](../moon.mod)。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。另有一条并行的 [TSX 界面线](#tsx-界面)，B1 编译器和 B2 的 macOS、Web 运行时已合入 main。
+**应用界面统一采用 Signal**。[Studio 9.3](phase9.md) 支持项目搜索。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。当前[源码 SDK 候选版](preview.md)为 `0.2.0-rc.1`。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。另有一条并行的 [TSX 界面线](#tsx-界面)，B1 编译器和 B2 的 macOS、Web 运行时已合入 main。
 
 ## 升级到 Signal
 

@@ -6,7 +6,7 @@ The [same workbench](apps/workbench_app/app.mbt) runs on macOS, Windows x64 and 
 
 [Quick start](#quick-start) · [Signal and TSX](#signal-and-tsx) · [NativeBit Studio](#nativebit-studio) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [中文文档](docs/README.md)
 
-**[Source SDK 0.1.0](#local-source-sdk)** · Build a [Counter](#quick-start) for macOS, Windows x64 or Web from a source checkout or an extracted SDK. The next milestone is **0.2.0 Developer Preview**. See [platform status](#implementation-status) for the remaining device and accessibility checks.
+**[Source SDK 0.2.0-rc.1](#local-source-sdk)** · Build a [Counter](#quick-start) for macOS, Windows x64 or Web from a source checkout or an extracted SDK. This release candidate is for local evaluation. The **0.2.0 Developer Preview** still needs device testing. See [platform status](#implementation-status) for the remaining device and accessibility checks.
 
 **[Migrating from Elm](docs/README.md#升级到-signal)** · Replace the platform entries and port the view to Signal. Pin the exact SDK snapshot so the app and its host use the same interfaces.
 
@@ -424,21 +424,21 @@ python3 -B scripts/test_package_app.py -v
 
 ### Local Source SDK
 
-Download the **NativeBit-source-sdk** artifact from a [successful check run](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml) for your commit. Unpack the outer artifact. Keep the SDK ZIP intact alongside `install-sdk.pyz` and `SHA256SUMS`. Use a trusted source for both files. The checksum list detects transfer errors and does not authenticate the publisher.
+Use the candidate kit supplied with your build, or download the **NativeBit-source-sdk** artifact from a [successful check run](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml) for the same commit. Unpack the outer artifact. Keep the SDK ZIP intact alongside `install-sdk.pyz` and `SHA256SUMS`. Use a trusted source for both files. The checksum list detects transfer errors and does not authenticate the publisher.
 
 From that folder, install into a **new** directory with Python 3.9+. The installer needs no network, MoonBit installation or administrator access. It verifies the manifest and files before moving the SDK into place. It leaves your PATH unchanged.
 
 ```sh
 # macOS and Linux with shasum
 shasum -a 256 -c SHA256SUMS
-python3 -I install-sdk.pyz nativebit-sdk-0.1.0.zip NativeBitSDK
+python3 -I install-sdk.pyz nativebit-sdk-0.2.0-rc.1.zip NativeBitSDK
 cd NativeBitSDK
 ```
 
-On Windows, compare `Get-FileHash install-sdk.pyz,nativebit-sdk-0.1.0.zip` with `SHA256SUMS` in PowerShell, then run the Python command with `python`. Continue with [Quick Start](#quick-start). When given a trusted ZIP digest, append `--sha256 HEX` to the install command. To restore a pinned project from the download folder, use a fresh destination and pass the project's lock file.
+On Windows, compare `Get-FileHash install-sdk.pyz,nativebit-sdk-0.2.0-rc.1.zip` with `SHA256SUMS` in PowerShell, then run the Python command with `python`. Continue with [Quick Start](#quick-start). When given a trusted ZIP digest, append `--sha256 HEX` to the install command. To restore a pinned project from the download folder, use a fresh destination and pass the project's lock file.
 
 ```sh
-python3 -I install-sdk.pyz nativebit-sdk-0.1.0.zip RestoredSDK --lock "Counter Example/nativebit.lock"
+python3 -I install-sdk.pyz nativebit-sdk-0.2.0-rc.1.zip RestoredSDK --lock "Counter Example/nativebit.lock"
 python3 -B RestoredSDK/scripts/nativebit.py check "Counter Example" --locked
 ```
 
@@ -446,10 +446,12 @@ python3 -B RestoredSDK/scripts/nativebit.py check "Counter Example" --locked
 
 ```sh
 python3 -B scripts/package_sdk.py
-python3 -B scripts/package_sdk.py --verify _build/dist/nativebit-sdk-0.1.0.zip
+python3 -B scripts/package_sdk.py --verify _build/dist/nativebit-sdk-0.2.0-rc.1.zip
 python3 -B scripts/test_package_sdk.py -v
 python3 -B scripts/test_sdk_cli.py -v
 ```
+
+**Upgrade from 0.1.0** · Keep a copy of the project, its lock file and its old SDK. In a separate project copy, change the dependency in `moon.mod` to `"z23cc/nativebit@0.2.0-rc.1"`. Leave the application's own version alone. Compare custom platform entries with a fresh project of the same template. Run `doctor`, `check` and the target builds with the new SDK before using `pin`. A snapshot mismatch warning is expected until you pin. To roll back, restore the old project and SDK together. See the [candidate checklist](docs/preview.md).
 
 **Pin a tested SDK** · From the installed SDK root, run [Quick Start](#quick-start) or use an existing format 1 project. `new` verifies the snapshot before copying templates. Test the intended targets before recording the SDK. The example assumes the verified Counter project is a sibling of the SDK.
 

@@ -1,6 +1,6 @@
 name = "z23cc/nativebit"
 
-version = "0.1.0"
+version = "0.2.0-rc.1"
 
 source = "packages/nativebit"
 

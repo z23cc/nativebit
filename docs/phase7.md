@@ -75,7 +75,7 @@ python3 -B scripts/test_package_app.py
 
 ## 7.4 开发命令与 SDK 快照
 
-同一个 `z23cc/nativebit@0.1.0` 可能对应多份源码包。例如 7.2 与 7.3 都满足 RequestLab 的模块版本约束，只有后者提供 7.3 应用所需的 `CodeDocument`。交付应用时，把验证过的 `nativebit.lock` 和应用源码一起保存，并保留对应的 SDK ZIP。
+[从 0.1.0 升级到候选版](preview.md#升级与回退)需要更新应用的 SDK 依赖。同一个版本号也可能对应多份源码包。例如 7.2 与 7.3 都满足 RequestLab 的模块版本约束，只有后者提供 7.3 应用所需的 `CodeDocument`。交付应用时，把验证过的 `nativebit.lock` 和应用源码一起保存，并保留对应的 SDK ZIP。
 
 | 要执行的操作 | `python3 -B scripts/nativebit.py` 后的参数 | 检查范围 |
 |---|---|---|
@@ -95,7 +95,7 @@ python3 -B scripts/test_package_app.py
 在放有安装器和 ZIP 的目录执行。首次安装可使用下面的命令。目标目录必须尚不存在，父目录必须存在。
 
 ```sh
-python3 -I install-sdk.pyz nativebit-sdk-0.1.0.zip NativeBitSDK
+python3 -I install-sdk.pyz nativebit-sdk-0.2.0-rc.1.zip NativeBitSDK
 cd NativeBitSDK
 ```
 
@@ -104,7 +104,7 @@ cd NativeBitSDK
 - 恢复已有应用时，从下载目录执行下列命令，假设应用位于该目录下的 `MyApp`。即使模块版本相同，快照不匹配也会停止安装。安装器只读锁文件。
 
 ```sh
-python3 -I install-sdk.pyz nativebit-sdk-0.1.0.zip RestoredSDK --lock MyApp/nativebit.lock
+python3 -I install-sdk.pyz nativebit-sdk-0.2.0-rc.1.zip RestoredSDK --lock MyApp/nativebit.lock
 python3 -B RestoredSDK/scripts/nativebit.py check MyApp --locked
 ```
 

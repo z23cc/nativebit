@@ -45,6 +45,8 @@ moon test --target all tests/replay tests/regression
 moon test --target all -p z23cc/nativebit
 ```
 
+本地依赖的版本须与对应模块的 `moon.mod` 一致。SDK 换版时同步更新六个工作区使用方和 `templates/counter/moon.mod.in` 的 SDK 依赖。模板中应用自身的版本独立维护。
+
 新增模块时同步修改工作区、模块清单和 [模块映射](../../scripts/repo_layout.py)。新增 SDK 包时按以下规则选择位置和检查范围。
 
 - 跨平台代码放在 `packages/nativebit` 下，并把包路径加入 [`PURE_PACKAGES`](../../scripts/check_core_semantic_purity.py)。这份清单同时决定 CI 测试范围和依赖检查范围。其中每个包的本地依赖也必须在清单内，且不能用 `supported_targets` 跳过某个后端。

@@ -4,7 +4,7 @@
 
 **实施稿 R4 · 2026-12-13 · 初始基线 `bb7c656`**。目标是让外部开发者用同一份 MoonBit 应用逻辑构建、运行并验证自己的窗口。版本号 `0.2.0` 是开发者预览目标。本文中未在实测记录列出的 API、命令和阈值均为拟议合同。发布、签名、上传和修改默认分支另行执行。
 
-当前源码包版本为 `0.1.0`。[5.5 开发者预览准备](#55-开发者预览准备)列出了升级步骤和待验项目。[Phase 6](phase6.md) 记录第四个模板。[Phase 7.4](phase7.md#74-开发命令与-sdk-快照) 说明现行 CLI、快照标识与复建流程。[5.2 外部日志查看器](#52-外部日志查看器验收)已在 macOS 和 Web 运行。[5.3 性能与资源](#53-资源与性能验收)分别记录应用、工作台和引擎的测量口径。macOS 工作台 W7 已测 60 Hz 和 120 Hz，Windows 交互桌面仍待验。[5.4 移动端](#54-移动端准入决定)保留探针，等待实体设备证据。
+当前[源码 SDK 候选版](preview.md)为 `0.2.0-rc.1`。[5.5 开发者预览准备](#55-开发者预览准备)列出了升级步骤和待验项目。[Phase 6](phase6.md) 记录第四个模板。[Phase 7.4](phase7.md#74-开发命令与-sdk-快照) 说明现行 CLI、快照标识与复建流程。[5.2 外部日志查看器](#52-外部日志查看器验收)已在 macOS 和 Web 运行。[5.3 性能与资源](#53-资源与性能验收)分别记录应用、工作台和引擎的测量口径。macOS 工作台 W7 已测 60 Hz 和 120 Hz，Windows 交互桌面仍待验。[5.4 移动端](#54-移动端准入决定)保留探针，等待实体设备证据。
 
 ## 1. 范围和交付顺序
 
@@ -345,17 +345,17 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 
 ### 5.0D 本地源码包
 
-在 SDK 根目录运行以下命令。当前版本为 0.1.0，使用构建命令实际输出的路径。
+在 SDK 根目录运行以下命令。核对构建命令实际输出的路径。
 
 ```sh
 python3 -B scripts/package_sdk.py
-python3 -B scripts/package_sdk.py --verify _build/dist/nativebit-sdk-0.1.0.zip
+python3 -B scripts/package_sdk.py --verify _build/dist/nativebit-sdk-0.2.0-rc.1.zip
 python3 -B scripts/test_package_sdk.py -v
 ```
 
 [打包工具](../scripts/package_sdk.py)基于全新目录中的 `moon package --frozen` 输出，检查许可证、宿主和模板，附加 `nativebit-sdk.json` 后复验。清单记录模块名、版本、目标入口及其余文件相对路径和 SHA-256。摘要用于发现内容变化，不提供发布者身份验证。目标列表只表示包含相应入口。
 
-[四项测试](../scripts/test_package_sdk.py)在 macOS 通过。可检出文件篡改、资源缺失及更新摘要后仍然错误的模板依赖。在独立目录将 SDK 解压并设为只读，通过 `sandbox-exec` 禁止消费命令及其子进程联网，使用已安装工具链从解包脚本运行 new、四后端 check 和 macOS probe。消费后 SDK 文件树和摘要未变。未上传、签名或发布到注册表。Windows 交互桌面验收完成前，跨平台预览仍未放行。
+[源码包测试](../scripts/test_package_sdk.py)在 macOS 通过。可检出文件篡改、资源缺失及更新摘要后仍然错误的模板依赖。在独立目录将 SDK 解压并设为只读，通过 `sandbox-exec` 禁止消费命令及其子进程联网，使用已安装工具链从解包脚本运行 new、四后端 check 和 macOS probe。消费后 SDK 文件树和摘要未变。未上传、签名或发布到注册表。Windows 交互桌面验收完成前，跨平台预览仍未放行。
 
 ### 5.1A 受控组件与 Gallery
 
@@ -524,13 +524,13 @@ python3 -B bench/mac_logviewer.py --sdk . --modes idle,scroll,windows --minutes 
 
 ### 5.5 开发者预览准备
 
-当前交付是 `0.1.0` 本地源码 SDK。发布 `0.2.0` Developer Preview 前仍需验证 Windows 交互桌面、Safari、真实中文候选窗和读屏操作。移动端按各自证据独立决定准入。仓库未提供注册表安装、签名安装包或正式移动宿主。
+当前交付是 `0.2.0-rc.1` 本地候选版。发布 `0.2.0` Developer Preview 前仍需验证 Windows 交互桌面、Safari、真实中文候选窗和读屏操作。移动端按各自证据独立决定准入。仓库未提供注册表安装、签名安装包或正式移动宿主。
 
 **安装与升级**
 
 1. 准备 [README 中的工具链](../README.mbt.md#quick-start)，记录 MoonBit、Python、Node.js 和宿主编译器版本。新检出先运行 `moon update`。若已有 ZIP，先核对可信渠道提供的文件摘要。清单无法证明发布者身份。
-2. 将 ZIP 解压至空目录。用该包随附的 `python3 -B scripts/package_sdk.py --verify ../nativebit-sdk-0.1.0.zip` 核对同级归档。不同版本的打包器对必备文件的要求可能不同。比较旧包时使用新版 [`doctor --sdk`](phase7.md#比较旧版与升级)。
-3. 新项目可从 SDK 根目录执行 `python3 -B scripts/nativebit.py new ../Project --template explorer`。已有项目先保留旧 SDK 和应用。升级时在新目录生成同类模板，比较 `app/` 和自定义入口。Explorer 的 `desktop/`、Web 入口、Wasm 与脚本成套更新。直接构造 `ActionEntry` 的代码须补 `drag: None`，也可从 `ActionEntry::empty()` 开始。
+2. 按[离线安装与恢复](phase7.md#离线安装与恢复)安装到新目录。用该包随附的 `python3 -B scripts/package_sdk.py --verify ../nativebit-sdk-0.2.0-rc.1.zip` 核对同级归档。不同版本的打包器对必备文件的要求可能不同。比较旧包时使用新版 [`doctor --sdk`](phase7.md#比较旧版与升级)。
+3. 新项目可从 SDK 根目录执行 `python3 -B scripts/nativebit.py new ../Project --template explorer`。已有项目先保留旧 SDK 和应用，再按[升级与回退](preview.md#升级与回退)更新项目依赖。升级时在新目录生成同类模板，比较 `app/` 和自定义入口。Explorer 的 `desktop/`、Web 入口、Wasm 与脚本成套更新。直接构造 `ActionEntry` 的代码须补 `drag: None`，也可从 `ActionEntry::empty()` 开始。
 4. 用 `doctor` 检查目标入口，用 `check` 验证共享逻辑，再完成目标启动和[应用打包](package-app.md)。通过后从解压包执行 `python3 -B scripts/nativebit.py pin ../Project`，把 `nativebit.lock` 与应用一起提交。保存匹配的 ZIP。后续使用 `--locked` 复建。
 5. 回退时同时恢复应用源码、锁文件和对应 SDK，使用原工具链重新构建。更换 SDK 后需重新启动[保存重启工具](dev-restart.md)。
 

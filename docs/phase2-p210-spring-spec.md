@@ -1,9 +1,9 @@
 # NativeBit Phase 2 · P2.10 闭式解析弹簧
 
-本文展开[第二批规范](phase2-batch2-spec.md) §3.1，保留 `02a6513` 基线上的 v3 数学模型和逐帧约束。实现见[解析求解器](../packages/nativebit/engine/spring.mbt)。在仓库根目录运行以下命令可分别复核数值和运行时行为。
+本文展开[第二批规范](phase2-batch2-spec.md) §3.1，保留 `02a6513` 基线上的 v3 数学模型和逐帧约束。实现分为[解析求解器](../packages/nativebit/engine/spring.mbt)、[通道与目标同步](../packages/nativebit/engine/spring_channels.mbt)、[逐帧求值](../packages/nativebit/engine/spring_evaluate.mbt)、[绘制与光标编码](../packages/nativebit/engine/spring_encode.mbt)、[提交与快照](../packages/nativebit/engine/spring_submit.mbt)和[命中与退出](../packages/nativebit/engine/spring_interaction.mbt)。在仓库根目录运行以下命令可分别复核数值和运行时行为。
 
 ```sh
-moon test --target all packages/nativebit/engine/p210_spring_test.mbt element/p210_spring_runtime_test.mbt
+moon test --target all packages/nativebit/engine/p210_spring_test.mbt packages/nativebit/signal/ext_parity_test.mbt
 ```
 
 拖动开始时使用已接受帧的命中矩形，指针捕获的取消与重试另见[拖动实现](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/drag.mbt)。下方记录的预览大小属于弹簧落地时的版本。用 [`release-check`](phase7.md#合入前的-web-预览检查) 可重建当前预览器，核对体积并验证滚轮惯性最终停止请求帧。弹簧的数值验证仍用上面的两组测试。

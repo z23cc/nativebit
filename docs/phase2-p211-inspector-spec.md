@@ -2,7 +2,7 @@
 
 本文展开[第二批规范](phase2-batch2-spec.md) §3.2，保留 `41d83a2` 基线上的 v3 设计和 macOS 验证记录。现行 [NBEX 编码器](../packages/nativebit/engine/packet_ext.mbt)还支持 [Phase 3](phase3-spec.md) 增加的 `SurfaceQuad`。应用可通过 [Image](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/image.mbt) 显示自己管理的表面。只读检查器属于 macOS 工作台。后续的[代码文本着色](phase7.md#73-代码排版与-json)由平台排版与普通 `DrawShape` 路径完成，无须新增 NBEX 能力位。
 
-在仓库根目录运行 `moon test --target all element/p211_ext_runtime_test.mbt element/p34_surface_runtime_test.mbt` 可以复核运行时的协商与表面提交。宿主绘制另按 [macOS 命令](../README.mbt.md#macos)验证。
+在仓库根目录运行 `moon test --target all packages/nativebit/signal/ext_parity_test.mbt packages/nativebit/signal/surface_inflight_test.mbt` 可以复核运行时的协商与表面提交。宿主绘制另按 [macOS 命令](../README.mbt.md#macos)验证。
 
 > **实施状态**：**已完成并合入 `main`（`d198b23`）** — Phase A（`engine/`）、Phase B（`platform/macos/`）、Phase C（`element/`、`base/inspector_panel.mbt`、`apps/workbench/` 与 CI 门禁）全部落盘并通过跨模型代码评审（Codex & Claude 均 **PASS**）。实测：四后端 Debug/Release `104/104`（native `101 + 3 unsupported`）、`MTL_DEBUG_LAYER=1` 原生 `23/23`、`test_f3_key_norm` `9/9`、workbench 全部 9 条 `--script`（含 `inspector-ext`）、`examples/web_preview.wasm` 实测 **`97,212 B`**（`484` 定义函数、`0` imports、余量 `5,188 B`）。未实测项：物理鼠标/键盘人工交互会话中的前台 `NSPanel` 实操体验与远端 Linux/Windows CI runner。
 
@@ -55,7 +55,7 @@
   2. `packages/nativebit/engine/runtime.mbt:1111-1146`（热 `on_submit_result`）：
      - `UnsupportedFeature`：`clear_dirty(dirty_paint | dirty_scroll); self.mutated_since_accept = true`；
      - `NeedIconRefresh`：`mark_dirty(dirty_paint); self.mutated_since_accept = true`（**绝不**清 `shaped`、**绝不**置 `font_epoch = 0`、**绝不**触碰 `dirty_layout`）；
-  3. `packages/nativebit/engine/spring.mbt:2577-2588`（`on_submit_result_presented`）：非 `Accepted` 先调用 `discard_springs_submitted()` 再委托 `on_submit_result`；
+  3. `packages/nativebit/engine/spring_submit.mbt`（`on_submit_result_presented`）：非 `Accepted` 先调用 `discard_springs_submitted()` 再委托 `on_submit_result`；
   4. `packages/nativebit/engine/script.mbt:6-11`、`element/script_replay.mbt:58-66`、`element/agent_stdio.mbt:96-104`：补齐 `UnsupportedFeature` / `NeedIconRefresh` 关键字与分支；
   5. `apps/workbench/main.mbt:1849-1858`（及原 demo 宿主循环）：显式处理 `UnsupportedFeature`（不排程 8ms 重试）与 `NeedIconRefresh`（复用 Runtime 统一有界预算，主循环不再无限重提），且 `nb_host_window_submit_ext` 在所有提前返回路径均写入 `ctx.liveResizeLastSubmit = res`（保留 `nb_window_macos.m:1433-1451` 的独立 `has_more_events` 排空不变）。
 
@@ -155,7 +155,7 @@
    - **子节点求交剪刀 + 圆角链同步冻结与提升（严格保留自节点与子节点的 clip 区分）**：
      - `encode_ext` 在编码每个 `ctrl_clip_rounded` 节点（含深度降级节点）时，将第 2 步计算并**已与父/视口硬件剪刀求交后的实际子剪刀** `child_scissor = (child_cx0/scale, child_cy0/scale, (child_cx1-child_cx0)/scale, (child_cy1-child_cy0)/scale)`（塌陷轴或交集为空时记为空矩形）冻结进 `candidate_rclip_child_scissor[pk]`，同时将未求交、未取整的原始物理圆角形独立冻结进候选圆角链，并记录 `candidate_caps_used`；
      - 仅在最终 `SubmitResult::Accepted` 时由 `on_submit_result_presented` 原子提升为：
-       - `accepted_rclip_child_scissor`：供 `publish_node_snapshot_presented` 严格遵循 HEAD 语义（`packages/nativebit/engine/spring.mbt:2461, 2508-2529`）——**节点自身的 `e.clip` 仍保持 `inherited_clip`（确保可见边框区域本身始终可点！）**，而仅在计算该节点传给子树的 `inner_clip`（供子节点遍历、`child e.clip` 与层子区域裁剪）时使用冻结的 `accepted_rclip_child_scissor[pk]`，既保留全部祖先矩形裁剪、又彻底消除 `(2, 1)` 非等比缩放下子元素可见不可点缝隙；
+       - `accepted_rclip_child_scissor`：供 `publish_node_snapshot_presented` 严格遵循 HEAD 语义（`packages/nativebit/engine/spring_submit.mbt`）——**节点自身的 `e.clip` 仍保持 `inherited_clip`（确保可见边框区域本身始终可点！）**，而仅在计算该节点传给子树的 `inner_clip`（供子节点遍历、`child e.clip` 与层子区域裁剪）时使用冻结的 `accepted_rclip_child_scissor[pk]`，既保留全部祖先矩形裁剪、又彻底消除 `(2, 1)` 非等比缩放下子元素可见不可点缝隙；
        - `accepted_rclip_of : Map[UInt64, UInt32]`（键 `pack_stable_id(id)` -> `(start << 4) | len`，索引仅在 `Accepted` 重建的 `accepted_rclip_floats : Array[Float]`，彻底免疫 `accepted_hits` 压缩移位）；
        - `negotiated_caps = candidate_caps_used`。
 

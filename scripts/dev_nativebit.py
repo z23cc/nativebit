@@ -11,6 +11,7 @@ import os
 import runpy
 import shutil
 import signal
+import socketserver
 import stat
 import subprocess
 import sys
@@ -159,6 +160,12 @@ class WebPreview(http.server.ThreadingHTTPServer):
         self.output = output
         self.current: tuple[int, dict[str, bytes], threading.Event] = (0, {}, threading.Event())
         super().__init__(("127.0.0.1", 0), PreviewHandler)
+
+    def server_bind(self) -> None:
+        # HTTPServer otherwise waits for reverse DNS before starting the first build.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = str(self.server_address[0])
+        self.server_port = self.server_address[1]
 
     def publish(self) -> None:
         # Read the complete staged site before switching away from the last good build.

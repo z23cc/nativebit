@@ -12,6 +12,7 @@ import time
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 from urllib.request import urlopen
 
 CLI = Path(__file__).resolve().with_name("dev_nativebit.py")
@@ -199,6 +200,15 @@ class DevNativebitTests(unittest.TestCase):
             for path in self.project.rglob("*")
             if path.is_file()
         }
+
+    def test_web_startup_does_not_wait_for_name_resolution(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            from dev_nativebit import WebPreview
+
+        with patch("socket.getfqdn", side_effect=AssertionError("reverse DNS")), \
+                WebPreview(self.root / "site") as web:
+            self.assertEqual(web.server_name, "127.0.0.1")
+            self.assertGreater(web.server_port, 0)
 
     def test_web_ignores_build_and_vcs_changes_and_debounces_source_edits(self):
         ignored = ("_build/output.txt", ".git/index", ".hg/dirstate", ".svn/wc.db")

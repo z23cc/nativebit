@@ -88,6 +88,7 @@ REQUIRED = {
     "packages/nativebit/platform/macos/pty/session.mbt",
     "docs/studio.md",
     "apps/studio/document.mbt",
+    "apps/studio/extensions.mbt",
     "apps/studio/lifecycle.mbt",
     "apps/studio/main.mbt",
     "apps/studio/recovery.mbt",

@@ -6,9 +6,9 @@ The [same workbench](examples/workbench_app/app.mbt) runs on macOS, Windows x64 
 
 [Quick start](#quick-start) · [Signal and TSX](#signal-and-tsx) · [NativeBit Studio](#nativebit-studio) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [中文文档](docs/README.md)
 
-**Signal SDK · [Migrating an existing project](docs/README.md#升级到-signal)**
+**[Source SDK 0.1.0](#local-source-sdk)** · Build a [Counter](#quick-start) for macOS, Windows x64 or Web from a source checkout or an extracted SDK. The next milestone is **0.2.0 Developer Preview**. See [platform status](#implementation-status) for the remaining device and accessibility checks.
 
-The [source SDK](#local-source-sdk) is still at `0.1.0`. Apps built with the retired Elm API need new platform entries and a Signal view. Pin the exact SDK snapshot so the app and its host use the same interfaces.
+**[Migrating from Elm](docs/README.md#升级到-signal)** · Replace the platform entries and port the view to Signal. Pin the exact SDK snapshot so the app and its host use the same interfaces.
 
 ## What to try
 
@@ -193,9 +193,11 @@ python3 scripts/nativebit.py package "../Explorer" --target web --out-dir "../Ex
 
 ## Implementation Status
 
-**Source SDK 0.1.0** · Four standalone templates cover a minimal app (`counter`), controls and accessibility (`gallery`), synthetic logs (`logviewer`) and local files (`explorer`). The [developer preview checklist](docs/phase5-spec.md#55-开发者预览准备) tracks the remaining work before a 0.2.0 release. Interactive Windows checks, Safari, real IME candidate windows and screen readers remain open. Automated copy tests use clipboard substitutes.
+**Ready to try** · The source SDK includes four standalone templates. Start with [Counter](#quick-start) for a minimal app, [Gallery](#component-gallery) for controls and accessibility, [Logviewer](#standalone-log-viewer) for a large virtual list or [Explorer](#file-and-log-explorer) for local files.
 
-The four templates support macOS, Windows x64 and Web. [RequestLab](https://github.com/z23cc/RequestLab) is a standalone HTTP client for macOS and Web that pins the SDK in its own repository. [Studio](#nativebit-studio) uses macOS file and PTY adapters. Its [editor and text search](docs/editor.md#literal-search) are portable. Windows currently falls back to ordinary text for colored code spans.
+**Before 0.2.0** · The [developer preview checklist](docs/phase5-spec.md#55-开发者预览准备) still requires an [interactive Windows desktop](docs/windows-acceptance.md), [Safari on real devices](docs/web-acceptance.md), Chinese IME candidate windows and screen reader testing. Automated copy tests use clipboard substitutes.
+
+[RequestLab](https://github.com/z23cc/RequestLab) is a standalone HTTP client for macOS and Web that pins the SDK in its own repository. [Studio](#nativebit-studio) uses macOS file and PTY adapters. Its [editor and text search](docs/editor.md#literal-search) are portable. Windows currently falls back to ordinary text for colored code spans.
 
 [Phase 5.3](docs/phase5-spec.md#53-资源与性能验收) records resource use and performance. [Phase 5.4](docs/phase5-spec.md#54-移动端准入决定) adds mobile probes. Both mobile platforms still need physical device results. See [main CI](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml?query=branch%3Amain), [iOS and Web probes](https://github.com/z23cc/nativebit/actions/workflows/phase4_probes.yml) and [Android builds](https://github.com/z23cc/nativebit/actions/workflows/android_spike.yml) for results by commit.
 
@@ -258,6 +260,26 @@ test "basic color and geometry primitives" {
 On macOS, follow the [native benchmark setup](examples/bench_gate/README.md), then run `python3 -B bench/run_bench.py --mode compare`. The default run interleaves three rounds of Signal and TSX for W2, W3, W5, W6 and W8. These cover list scrolling, editing, IME composition and key handling.
 
 Open `_build/bench/compare_results.json` to check each workload. Signal supplies the reference frames. Matching draw output and passing the timing thresholds are separate results. A successful command can still report a timing failure.
+
+#### W2 · Scrolling 100,000 rows
+
+At [`d0d9b54`](https://github.com/z23cc/nativebit/commit/d0d9b54d5008682f073b5b508fdfe6bdb1ceff23), each TSX row owns its fixed template subtree. Scrolling no longer allocates a separate Signal handle and cleanup callback for every child. On an Apple M5 Max running macOS 27.3, TSX passed both W2 timing thresholds against Signal over 24 interleaved rounds. All 11,520 frames matched on visible text and normalized drawing commands. No measured scroll frame entered JavaScript.
+
+To repeat the W2 check after the [native setup](examples/bench_gate/README.md), run this from the repository root and inspect `verdict` in the output file.
+
+```sh
+MACOSX_DEPLOYMENT_TARGET=14.0 python3 -B bench/run_bench.py --mode compare \
+  --workloads W2 --rounds 24 --out-json _build/bench/w2.json
+```
+
+A separate 36-round comparison rotated the order of the two TSX versions and the Signal reference. Each value is the median of the per-round p95s, measured in milliseconds.
+
+| W2 metric | TSX before (`9d57bcb`) | TSX after (`d0d9b54`) | Signal (`d0d9b54`) |
+|---|---:|---:|---:|
+| Thread CPU p95 | 0.5006 | 0.4927 | 0.5099 |
+| Elapsed p95 | 0.5059 | 0.4994 | 0.5163 |
+
+The updated TSX renderer beat the previous version in 21 of 36 rounds for each metric. The gains were small and varied with system load. These results cover W2 only.
 
 ### Partial repaint
 

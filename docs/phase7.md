@@ -69,6 +69,25 @@ python3 -B scripts/test_package_app.py
 
 应用可在创建 `Ui` 时选择 `Palette::light()` 或 `Palette::dark()`，控件共享配色与尺寸。参考[主题定义](../packages/nativebit/widgets/theme.mbt)、[自定义外观](headless.md)和 [Gallery](../apps/gallery_app/)。
 
+### 局部主题与密度
+
+用 `ui.set_theme(@widgets.Theme::new(palette, metrics))` 一次更新配色和尺寸。只改颜色时仍可调用 `set_palette`。布局只订阅 `ui.metrics`，这样换色不会触发重排。常规、紧凑和触控尺寸分别用 `Metrics::regular()`、`compact()` 和 `touch()`，触控预设的行高和标准按钮高度均为 44 pt。
+
+```moonbit
+let toolbar = ui.with_theme(scope, () => {
+  let parent = ui.theme()
+  if narrow.get() {
+    { ..parent, metrics: @widgets.Metrics::compact() }
+  } else {
+    parent
+  }
+})
+```
+
+在同一个场景中创建子作用域，用返回的 `toolbar` 挂载其中的控件。它共享焦点和节点键分配，独立保存配色和尺寸。释放作用域时停止订阅。示例见 Gallery 的标签栏。
+
+以 `metrics.space(Md)` 表示常规内边距，`metrics.radius(Square | Sm | Md | Lg | Pill)` 对应直角、小圆角、标准圆角、大圆角和胶囊形。自定义按钮可组合 `palette.control_style`、`paint` 与 `deltas`，输入框用 `palette.input_style` 设置错误边框。禁用态不响应悬停或按压，按压优先于悬停，键盘焦点轮廓独立显示。
+
 ## 7.3 代码排版与 JSON
 
 [代码编辑器](editor.md)支持纯文本、MoonBit 着色和查找替换。编辑 JSON 时可以使用纯文本模式。原有 JSON 词元、错误定位和行号示例使用旧版控件，见[历史示例](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/docs/phase7.md#73-代码排版与-json)。

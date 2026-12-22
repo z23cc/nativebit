@@ -51,7 +51,7 @@ fn Ui::check_row(
     }
   })
   let style = () => self.palette.get().control_style(Ghost, disabled=!enabled())
-  node.bind_paint(() => Some(style().paint(self.metrics.get().radius_pt)))
+  node.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
   node.bind_style_deltas(() => style().deltas(0.0))
   node
 }
@@ -336,22 +336,26 @@ pub fn Ui::segmented_control(
 ) -> @signal.NodeHandle {
   let group = self.add_box(sc, parent, key)
   group.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_h(
-      Pt(self.metrics.get().control_h() + 6.0),
-    ),
-    direction: Row,
-    flex_shrink: 0.0,
-    gap: 2.0,
-    pad_l: 3.0,
-    pad_r: 3.0,
-    pad_t: 3.0,
-    pad_b: 3.0,
+    let m = self.metrics.get()
+    let inset = m.track_inset()
+    {
+      ..@engine.LayoutStyle::default().with_h(Pt(m.control_h() + 2.0 * inset)),
+      direction: Row,
+      flex_shrink: 0.0,
+      gap: m.space(Xs) * 0.5,
+      pad_l: inset,
+      pad_r: inset,
+      pad_t: inset,
+      pad_b: inset,
+    }
   })
   group.bind_paint(() => {
     Some({
       ..@engine.PaintStyle::default(),
       bg: self.palette.get().bg_input,
-      radius: @nb.Corners::all(self.metrics.get().radius_pt + 3.0),
+      radius: @nb.Corners::all(
+        self.metrics.get().radius(Md) + self.metrics.get().track_inset(),
+      ),
     })
   })
   self.bind_choices(sc, group, label, choices, selected, on_select, enabled, (
@@ -378,7 +382,7 @@ pub fn Ui::segmented_control(
         disabled=!item_on(),
       )
     }
-    row.bind_paint(() => Some(style().paint(self.metrics.get().radius_pt)))
+    row.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
     row.bind_style_deltas(() => style().deltas(0.0))
     self.check_label(
       sc,

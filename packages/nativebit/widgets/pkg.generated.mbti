@@ -297,8 +297,10 @@ pub(all) struct Metrics {
 }
 pub fn Metrics::compact() -> Self
 pub fn Metrics::control_h(Self) -> Float
+pub fn Metrics::radius(Self, Radius) -> Float
 pub fn Metrics::regular() -> Self
 pub fn Metrics::space(Self, Spacing) -> Float
+pub fn Metrics::touch() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Palette {
@@ -319,7 +321,17 @@ pub(all) struct Palette {
 }
 pub fn Palette::control_style(Self, ControlVariant, disabled? : Bool) -> ControlStyle
 pub fn Palette::dark() -> Self
+pub fn Palette::input_style(Self, disabled? : Bool, invalid? : Bool) -> ControlStyle
 pub fn Palette::light() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Radius {
+  Square
+  Sm
+  Md
+  Lg
+  Pill
+}
 
 pub struct RowState {
   active : () -> Bool
@@ -444,6 +456,13 @@ pub(all) enum SplitPaneOutcome {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct Theme {
+  palette : Palette
+  metrics : Metrics
+}
+pub fn Theme::new(Palette, Metrics) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) enum TreeBranch {
   Leaf
   Collapsed
@@ -516,6 +535,7 @@ pub fn Ui::segmented_control(Self, @signal.Scope, @signal.NodeHandle, UInt64, St
 pub fn Ui::select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::set_metrics(Self, Metrics) -> Unit
 pub fn Ui::set_palette(Self, Palette) -> Unit
+pub fn Ui::set_theme(Self, Theme) -> Unit
 pub fn Ui::slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double, (Double) -> Unit, on_commit? : (Double) -> Unit, min? : Double, max? : Double, step? : Double, page_steps? : Int32, enabled? : () -> Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
 pub fn Ui::spacer(Self, @signal.Scope, @signal.NodeHandle) -> @signal.NodeHandle
 pub fn Ui::split_pane(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Float, (Float) -> Unit, on_commit? : (Float) -> Unit, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float, label? : String, enabled? : () -> Bool, handle_pt? : Float) -> SplitPane
@@ -523,11 +543,13 @@ pub fn Ui::surface(Self, @signal.Scope, @signal.NodeHandle, layout? : @engine.La
 pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, gap? : Float, focusable? : Bool) -> @signal.NodeHandle
 pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::theme(Self) -> Theme
 pub fn Ui::toast(Self, @signal.Scope, () -> UInt64, () -> String, width? : Float) -> Unit
 pub fn Ui::toggle_switch(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::tooltip(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> String, when? : () -> Bool, width? : Float) -> Unit
 pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, width_pt? : Float, indent_pt? : Float, initial_active? : UInt64) -> @signal.NodeHandle
 pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
+pub fn Ui::with_theme(Self, @signal.Scope, () -> Theme) -> Self
 
 // Type aliases
 

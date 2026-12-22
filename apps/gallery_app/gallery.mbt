@@ -1587,13 +1587,21 @@ fn Gallery::build(
     palette=gallery_palette(false, c0),
     metrics~,
   )
-  let tab_metrics = owner.signal(ui.metrics.peek())
+  let mode = owner.signal(mode0)
+  let tab_ui = ui.with_theme(owner, () => {
+    let t = ui.theme()
+    if mode.get().compact {
+      { ..t, metrics: { ..t.metrics, padding_pt: 2.0, font_size_pt: 12.0, }, }
+    } else {
+      t
+    }
+  })
   let s : State = {
     ui,
-    tab_ui: ui.with_metrics(tab_metrics),
+    tab_ui,
     dark: owner.signal(false),
     section: owner.signal(basics),
-    mode: owner.signal(mode0),
+    mode,
     zone: owner.signal(31UL),
     picker: owner.signal(@widgets.SelectModel::closed()),
     alerts: owner.signal(true),
@@ -1616,17 +1624,6 @@ fn Gallery::build(
   owner.effect(() => {
     let (_, color, _) = swatch(s.selected.get(), s.reversed.get())
     ui.set_palette(gallery_palette(s.dark.get(), color))
-  })
-  owner.effect(() => {
-    let m = ui.metrics.get()
-    tab_metrics.set_if_changed(
-      if s.mode.get().compact {
-        { ..m, padding_pt: 2.0, font_size_pt: 12.0, }
-      } else {
-        m
-      },
-    )
-    |> ignore
   })
   root.append(build_page(s, owner)) |> ignore
 }

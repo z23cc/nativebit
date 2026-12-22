@@ -73,7 +73,7 @@ pub fn Ui::tabs(
     let style = () => {
       self.palette.get().control_style(Ghost, disabled=!item_on())
     }
-    tab.bind_paint(() => Some(style().paint(self.metrics.get().radius_pt)))
+    tab.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
     tab.bind_style_deltas(() => style().deltas(0.0))
     let face = self.add_box(sc, tab, part_key(item.key, 0x46414345UL))
     face.bind_layout(() => {

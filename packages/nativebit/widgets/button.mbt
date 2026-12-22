@@ -36,7 +36,7 @@ pub fn Ui::button(
   let style = () => {
     self.palette.get().control_style(variant, disabled=!enabled())
   }
-  node.bind_paint(() => Some(style().paint(self.metrics.get().radius_pt)))
+  node.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
   node.bind_style_deltas(() => style().deltas(2.0))
   node.bind_control_flags(() => control_flags(enabled(), 0U))
   let text = self.add_text(

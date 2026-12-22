@@ -616,7 +616,7 @@ pub fn Ui::command_palette(
               } else {
                 @nb.Color::transparent()
               },
-              radius: @nb.Corners::all(4.0),
+              radius: @nb.Corners::all(self.metrics.get().radius(Sm)),
             })
           })
           item.bind_style_deltas(() => {

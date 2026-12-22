@@ -89,17 +89,10 @@ pub fn Ui::text_input(
     })
     .unwrap()
   field.bind_paint(() => {
-    let p = self.palette.get()
-    Some({
-      ..@engine.PaintStyle::default(),
-      bg: p.bg_input,
-      border_color: if has_error() {
-        p.border_error
-      } else {
-        p.border
-      },
-      radius: @nb.Corners::all(self.metrics.get().radius_pt),
-    })
+    let style = self.palette
+      .get()
+      .input_style(disabled=!enabled(), invalid=has_error())
+    Some(style.paint(self.metrics.get().radius(Md)))
   })
   field.bind_style_deltas(() => {
     if enabled() {

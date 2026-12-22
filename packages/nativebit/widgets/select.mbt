@@ -89,39 +89,13 @@ pub fn Ui::select(
       flex_shrink: 0.0,
       gap: m.padding_pt,
       border_width: 1.0,
-      pad_l: m.padding_pt * 1.5,
-      pad_r: m.padding_pt * 1.5,
+      pad_l: m.space(Md),
+      pad_r: m.space(Md),
     }
   })
-  trigger.bind_paint(() => {
-    let p = self.palette.get()
-    Some({
-      ..@engine.PaintStyle::default(),
-      bg: p.bg_input,
-      border_color: p.border,
-      radius: @nb.Corners::all(self.metrics.get().radius_pt),
-    })
-  })
-  trigger.bind_style_deltas(() => {
-    if !enabled() {
-      return []
-    }
-    let p = self.palette.get()
-    [
-      {
-        mask: @engine.StateMask::focus_visible(),
-        patch: @engine.patch().outline(2.0, p.focus_ring, offset_pt=2.0),
-      },
-      {
-        mask: @engine.StateMask::active(),
-        patch: @engine.patch().bg(p.bg_active),
-      },
-      {
-        mask: @engine.StateMask::hover(),
-        patch: @engine.patch().bg(p.bg_hover),
-      },
-    ]
-  })
+  let style = () => self.palette.get().input_style(disabled=!enabled())
+  trigger.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
+  trigger.bind_style_deltas(() => style().deltas(2.0))
   let selected_label = sc.memo(() => {
     let k = selected()
     for opt in options {
@@ -225,7 +199,7 @@ pub fn Ui::select(
         ..@engine.PaintStyle::default(),
         bg: p.bg_elevated,
         border_color: p.border,
-        radius: @nb.Corners::all(self.metrics.get().radius_pt),
+        radius: @nb.Corners::all(self.metrics.get().radius(Md)),
       })
     })
     // A click on the panel's padding must not fall through to what lies below it.
@@ -246,7 +220,10 @@ pub fn Ui::select(
       )
       let on = () => if previous { top() > 0 } else { top() + rows < n }
       btn.bind_paint(() => {
-        Some({ ..@engine.PaintStyle::default(), radius: @nb.Corners::all(4.0), })
+        Some({
+          ..@engine.PaintStyle::default(),
+          radius: @nb.Corners::all(self.metrics.get().radius(Sm)),
+        })
       })
       btn.bind_style_deltas(() => {
         if on() {
@@ -340,7 +317,7 @@ pub fn Ui::select(
             } else {
               @nb.Color::transparent()
             },
-            radius: @nb.Corners::all(4.0),
+            radius: @nb.Corners::all(self.metrics.get().radius(Sm)),
           })
         })
         item.bind_style_deltas(() => {

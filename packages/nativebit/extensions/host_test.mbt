@@ -149,3 +149,39 @@ test "uninstall and owner disposal release activation scopes and retire old bind
   assert_false(load("late"))
   assert_eq(cleaned, ["first", "second"])
 }
+
+///|
+test "an effect installing a conflicting panel cannot invalidate itself or starve input" {
+  let graph = @signal.Graph::new()
+  let driver = @signal.SceneDriver::new(graph)
+  driver.mount_layered_root(1UL) |> ignore
+  let sc = driver.root_scope()
+  let host = @extensions.ExtensionHost::new(sc, (_ : String) => ())
+  assert_true(
+    host.install(
+      "editor",
+      commands=[@widgets.Command::new(1U, "Edit", "edit")],
+      panels=[panel("tools", "Tools")],
+    ),
+  )
+  let mut attempts = 0
+  let mut received = 0
+  sc.effect(() => {
+    if !host.ids().contains("inspect") && host.items().any(c => c.id == 1U) {
+      attempts += 1
+      host.install(
+        "inspect",
+        commands=[@widgets.Command::new(2U, "Inspect", "inspect")],
+        panels=[panel("tools", "Inspector")],
+      )
+      |> ignore
+    }
+  })
+  assert_true(driver.push_app_input(sc, () => received += 1))
+  driver.invoke_app(() => ())
+  assert_eq(attempts, 1)
+  assert_eq(graph.pending_effects(), 0)
+  assert_eq(received, 1)
+  assert_eq(host.ids(), ["editor"])
+  sc.dispose()
+}

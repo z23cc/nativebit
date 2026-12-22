@@ -59,6 +59,19 @@ pub fn Scene::sync_layer_stack(
   let origin = if self.survives_layer_handoff(opener) &&
     (self.control_flags_of(opener) & ctrl_focusable) != 0U {
     opener
+  } else if scold.handoff_chain.is_empty() && !self.is_valid(chained) {
+    // A queued action can replace a dialog in a separate commit before
+    // layout settles its restore. Inherit the pending opener in that gap.
+    let pending = scold.pending_restore_targets
+    let mut target = chained
+    for i = pending.length() - 1; i >= 0; i = i - 1 {
+      if self.survives_layer_handoff(pending[i]) &&
+        (self.control_flags_of(pending[i]) & ctrl_focusable) != 0U {
+        target = pending[i]
+        break
+      }
+    }
+    target
   } else {
     chained
   }

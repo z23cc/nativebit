@@ -79,3 +79,41 @@ async test "Studio commands respect the buffer picker, dismiss on Escape and fil
     )
   })
 }
+
+///|
+async test "Esc from a command's second dialog restores the editor and the next input" {
+  for query in ["Search project", "Open buffers"] {
+    with_save_fixture(native_toolbar=true, studio => {
+      defer studio.search.stop()
+      let replay = LifecycleReplay::new(studio)
+      let editor = replay.focus_editor()
+      replay.key(35U, modifiers=@engine.mod_meta | @engine.mod_shift, chars="P")
+      assert_true(replay.node("Type a command").focused)
+      replay.key(@engine.key_code_synthetic_ime, chars=query, interps=[
+        InsertText(-1, 0, query),
+      ])
+      assert_true(replay.node(query).role is ListOption(_, true))
+      replay.key(@engine.vk_return, chars="\r", interps=[
+        Selector(@engine.sel_insert_newline),
+      ])
+      assert_false(studio.commands.peek().open)
+      assert_true(
+        if query == "Search project" {
+          studio.search.open
+        } else {
+          studio.picker.peek().open
+        },
+      )
+      replay.key(@engine.vk_escape, interps=[
+        Selector(@engine.sel_cancel_operation),
+      ])
+      let restored = replay.node("Code editor")
+      assert_eq(restored.packed_id, editor.packed_id)
+      assert_true(restored.focused, msg=query)
+      let buffer = studio.documents[studio.path].buffer
+      let before = buffer.text()
+      replay.key(0U, chars="a", interps=[InsertText(-1, 0, "a")])
+      assert_true(buffer.text() != before, msg=query)
+    })
+  }
+}

@@ -60,3 +60,53 @@ test "R13 a layer opened from a layer it closes restores to that layer's opener"
     assert_eq(d.scene().focused_id(), opener.id())
   }
 }
+
+///|
+/// A palette closes before dispatching the selected action. The next dialog
+/// opens in a second commit, before layout has restored the opener.
+test "queued dialog replacement inherits focus unless the action chooses another opener" {
+  for redirect in [false, true] {
+    let (d, main) = layered()
+    let sc = d.root_scope()
+    let first = lbtn(d, sc, main, 10UL, 10)
+    let other = lbtn(d, sc, main, 20UL, 20)
+    let (a, b) = (sc.signal(false), sc.signal(false))
+    popover(d, 100UL, a, [], modal=true, autofocus=true, restore_focus=true, (
+      s,
+      mount,
+    ) => lbtn(d, s, mount, 101UL, 101) |> ignore)
+    popover(d, 200UL, b, [], modal=true, autofocus=true, restore_focus=true, (
+      s,
+      mount,
+    ) => lbtn(d, s, mount, 201UL, 201) |> ignore)
+    lframe(d) |> ignore
+    assert_true(d.focus_id(first.id()))
+    a.set(true)
+    lframe(d) |> ignore
+    assert_eq(d.scene().focused_id(), d.scene().find_by_key(101UL))
+    d.invoke_app(() => {
+      a.set(false)
+      d.push_app_input(sc, () => {
+        if redirect {
+          d.focus_id(other.id()) |> ignore
+        }
+        b.set(true)
+      })
+      |> ignore
+    })
+    lframe(d) |> ignore
+    assert_eq(d.scene().focused_id(), d.scene().find_by_key(201UL))
+    d.push_key(esc()) |> ignore
+    lframe(d) |> ignore
+    assert_false(b.peek())
+    assert_eq(
+      d.scene().focused_id(),
+      if redirect {
+        other.id()
+      } else {
+        first.id()
+      },
+    )
+    sc.dispose()
+  }
+}

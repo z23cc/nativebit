@@ -200,7 +200,8 @@ fn PanelRegistry::unregister(
 }
 
 ///|
-pub fn PanelRegistry::register(
+/// Check a batch without publishing it or subscribing the caller to registry changes.
+pub fn PanelRegistry::can_register(
   self : PanelRegistry,
   sc : @sg.Scope,
   panels : Array[Panel],
@@ -222,6 +223,19 @@ pub fn PanelRegistry::register(
       return false
     }
     seen[panel.id] = true
+  }
+  true
+}
+
+///|
+pub fn PanelRegistry::register(
+  self : PanelRegistry,
+  sc : @sg.Scope,
+  panels : Array[Panel],
+) -> Bool {
+  guard self.can_register(sc, panels) else { return false }
+  if panels.is_empty() {
+    return true
   }
   let registered : Array[(String, UInt64)] = []
   for panel in panels {

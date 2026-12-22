@@ -39,6 +39,9 @@ pub fn[A] ExtensionHost::install(
     !self.owner.graph().is_write_gate_closed() else {
     return false
   }
+  // A rollback after publishing commands would wake readers of items(),
+  // including the effect attempting this installation. Check panels first.
+  guard self.panels.can_register(self.owner, panels) else { return false }
   let sc = self.owner.child()
   guard self.commands.register(sc, commands) && self.panels.register(sc, panels) else {
     sc.dispose()

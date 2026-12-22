@@ -892,7 +892,16 @@ def compare_verdict(
         passed = all(gate["pass"] for gate in gates.values()) and all(
             gate["pass"] for gate in hard_gates.values()
         )
-        result.update(status="pass" if passed else "fail", gates=gates)
+        paired = {}
+        for key in gates:
+            deltas = [run[key] - reference[key] for reference, run in zip(baseline, runs)]
+            paired[key] = {
+                "median_delta_ms": statistics.median(deltas),
+                "faster": sum(delta < 0 for delta in deltas),
+                "tied": deltas.count(0),
+                "slower": sum(delta > 0 for delta in deltas),
+            }
+        result.update(status="pass" if passed else "fail", gates=gates, paired=paired)
     return results
 
 

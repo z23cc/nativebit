@@ -148,6 +148,23 @@ class BenchCompareTests(unittest.TestCase):
             "elapsed_p95_ms": {"reference": 6, "actual": 5, "pass": True},
         })
 
+    def test_paired_deltas_preserve_round_order_without_changing_the_gate(self) -> None:
+        samples = compare_samples("W2")
+        for sample, cpu in zip(samples["signal"], (1, 10, 11)):
+            sample["cpu_p95_ms"] = cpu
+        for sample, cpu in zip(samples["tsx"], (2, 11, 4)):
+            sample["cpu_p95_ms"] = cpu
+
+        tsx = run_bench.compare_verdict("W2", samples, 3)["tsx"]
+
+        self.assertEqual(tsx["status"], "pass")
+        self.assertEqual(tsx["paired"]["cpu_p95_ms"], {
+            "median_delta_ms": 1, "faster": 1, "tied": 0, "slower": 2,
+        })
+        self.assertEqual(tsx["paired"]["elapsed_p95_ms"], {
+            "median_delta_ms": 0, "faster": 0, "tied": 3, "slower": 0,
+        })
+
     def test_w8_fails_on_either_p99_regression(self) -> None:
         keys = ("cpu_p99_ms", "elapsed_p99_ms")
         for slower in keys:
@@ -191,6 +208,7 @@ class BenchCompareTests(unittest.TestCase):
         self.assertEqual(result["tsx"]["status"], "invalid")
         self.assertEqual(result["tsx"]["errors"], ["round 2: frame 17: visible text digest differs"])
         self.assertNotIn("gates", result["tsx"])
+        self.assertNotIn("paired", result["tsx"])
 
     def test_compare_mode_alternates_each_round_and_skips_unavailable_tsx(self) -> None:
         def sample(workload: str, implementation: str, _env: dict[str, str]) -> dict[str, Any]:

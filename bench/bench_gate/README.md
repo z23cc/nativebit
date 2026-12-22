@@ -23,6 +23,11 @@ has uncommitted changes. An unavailable implementation has a null SHA.
 
 Signal is the reference. Every Signal round must match the first Signal round.
 TSX is compared with the Signal round sampled in the same position.
+For valid comparisons, `workloads.W2.tsx.paired.cpu_p95_ms` and the other
+timing metrics report how often TSX was faster, tied or slower. The field
+`median_delta_ms` is the median of the per-round differences (TSX minus
+Signal). Negative values favor TSX. The timing gates still compare the two
+implementations' separate medians, so a pass can include slower rounds.
 
 | BENCH_JSON field | Meaning |
 | --- | --- |

@@ -50,11 +50,11 @@ fn FrameWork::submit(
   self.commands.push(command)
   lifetime.on_cleanup(() => {
     if self.commands.search_by(c => physical_equal(c, command)) is Some(i) {
-      self.commands.remove(i) |> ignore
+      remove_owned(self.commands, i)
     }
     if self.replies.search_by(reply => physical_equal(reply.0, command))
       is Some(i) {
-      self.replies.remove(i) |> ignore
+      remove_owned(self.replies, i)
     }
   })
   true

@@ -68,6 +68,19 @@ pub fn FrameWork::install(driver : @signal.SceneDriver) -> FrameWork? {
 }
 
 ///|
+// Array::remove leaves the vacated slot reachable. A middle removal shifts
+// the last live item into it. When removing that last item, release its
+// copies in the spare capacity too, without reordering the survivors.
+fn[T] remove_owned(items : Array[T], index : Int32) -> Unit {
+  items.remove(index) |> ignore
+  if items.is_empty() {
+    items.shrink_to_fit()
+  } else if index == items.length() {
+    items.release_unused(placeholder=items[index - 1])
+  }
+}
+
+///|
 fn register_source(
   sources : Array[WorkSource],
   owner : @signal.Scope,
@@ -76,10 +89,7 @@ fn register_source(
   sources.push(source)
   owner.on_cleanup(() => {
     if sources.search_by(value => physical_equal(value, source)) is Some(i) {
-      sources.remove(i) |> ignore
-      if sources.is_empty() {
-        sources.shrink_to_fit()
-      }
+      remove_owned(sources, i)
     }
   })
 }
@@ -137,10 +147,7 @@ pub fn FrameWork::on_frame(
   owner.on_cleanup(() => {
     if self.frame_tasks.search_by(value => physical_equal(value, task))
       is Some(i) {
-      self.frame_tasks.remove(i) |> ignore
-      if self.frame_tasks.is_empty() {
-        self.frame_tasks.shrink_to_fit()
-      }
+      remove_owned(self.frame_tasks, i)
     }
   })
   true

@@ -121,6 +121,11 @@ pub fn Scope::dispose(self : Scope) -> Unit {
   }
   self.cleanups.clear()
   self.cleanups.shrink_to_fit()
+  // Popped nodes retain their graph through the queue buffer. Keep that buffer
+  // reusable during updates, but break the cycle when the last owner leaves.
+  if self.graph.live_scopes == 0 {
+    self.graph.pending.shrink_to_fit()
+  }
 }
 
 ///|

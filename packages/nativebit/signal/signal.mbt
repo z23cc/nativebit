@@ -144,7 +144,8 @@ pub fn[T : Eq] Scope::memo(self : Scope, compute : () -> T) -> Memo[T] {
 /// surrounding computation.
 pub fn[T] Memo::get(self : Memo[T]) -> T {
   self.node.settle() |> ignore
-  if self.out.graph.current_observer() is Some(observer) {
+  // A disposed memo can still return its cached value, but cannot notify readers.
+  if !self.node.disposed && self.out.graph.current_observer() is Some(observer) {
     self.out.link(observer)
   }
   self.peek()

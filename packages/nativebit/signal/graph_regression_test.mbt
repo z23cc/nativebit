@@ -100,3 +100,24 @@ test "nested batches run each dependent effect once with the final values" {
   assert_eq(graph.total_effect_runs(), 6)
   assert_eq(graph.pending_effects(), 0)
 }
+
+///|
+test "a surviving reader can read a disposed memo without resubscribing" {
+  let graph = @signal.Graph::new()
+  let owner = @signal.Scope::root(graph)
+  let child = owner.child()
+  let trigger = owner.signal(0)
+  let memo = child.memo(() => trigger.get() + 1)
+  let seen = []
+  owner.effect(() => seen.push((trigger.get(), memo.get())))
+  assert_eq(memo.subscriber_count(), 1)
+  child.dispose()
+  assert_eq(memo.subscriber_count(), 0)
+  trigger.set(2)
+  assert_eq(graph.flush(), 1)
+  assert_eq(seen, [(0, 1), (2, 1)])
+  assert_eq(memo.subscriber_count(), 0)
+  assert_eq(graph.live_subscriptions(), 1)
+  owner.dispose()
+  assert_eq(graph.live_subscriptions(), 0)
+}

@@ -86,7 +86,7 @@ pub struct Graph {
   /// `Scope::dispose` is reachable from application code at any moment, and a
   /// refused cleanup would leak the node, so it is deferred rather than
   /// dropped. The driver drains this at the top of the next open frame.
-  priv deferred : Array[() -> Unit]
+  priv mut deferred : Array[() -> Unit]
   /// Which binding source holds each node, per scene and by packed node id: `true` for a native
   /// handler, `false` for a host binding. A node belongs to one source; the other is refused
   /// (`claim_node`). Scenes number their nodes independently, so an id names a node only together
@@ -142,6 +142,7 @@ fn Graph::claim_node(
         claims.remove(packed)
         if claims.is_empty() {
           self.claims.retain(e => !physical_equal(e.1, claims))
+          self.claims.shrink_to_fit()
         }
       })
       true
@@ -215,8 +216,9 @@ pub fn Graph::drain_deferred(self : Graph) -> Int32 {
   if self.write_gate_closed || self.deferred.is_empty() {
     return 0
   }
-  let queued = self.deferred.copy()
-  self.deferred.clear()
+  // Detach this batch so callbacks queued during teardown belong to the next drain.
+  let queued = self.deferred
+  self.deferred = []
   for f in queued {
     f()
   }
@@ -351,7 +353,7 @@ fn Graph::dequeue(self : Graph, node : Node) -> Unit {
 fn SourceCore::link(self : SourceCore, observer : Node) -> Unit {
   // A read taken after the reader was torn down must not create a subscription:
   // the observer's own `unlink` has already run, so nobody is left to release
-  // it. (A read *of* a dead memo is harmless — the reader still unlinks it.)
+  // it.
   if observer.disposed {
     return
   }

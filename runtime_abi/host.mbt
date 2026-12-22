@@ -898,9 +898,16 @@ fn slot_text(src : RowSource, idx : Int32, slot : RowSlot) -> String {
 }
 
 ///|
-priv struct MountedRow {
-  id : @engine.StableId
-  slots : Array[@engine.StableId]
+fn for_mounted_row(
+  list : @signal.VirtualListHandle,
+  visit : (Int32, @engine.StableId) -> Unit,
+) -> Unit {
+  let (first, end) = list.window()
+  for idx in first..<end {
+    if list.row_id(idx) is Some(row) {
+      visit(idx, row)
+    }
+  }
 }
 
 ///|
@@ -922,22 +929,28 @@ fn row_style_id(
 ///|
 fn RuntimeHost::bind_mounted_rows(
   self : RuntimeHost,
-  sc : @signal.Scope,
-  scene : @engine.Scene,
+  list : @signal.VirtualListHandle,
   tpl : RowTemplate,
   source : @signal.Signal[RowSource],
   selected : @signal.Signal[String],
-) -> Map[Int32, MountedRow] {
-  // Subscribe once per list. Scrolling only creates the new nodes, and
-  // a rejected window releases its entries through the same row cleanup.
-  let mounted : Map[Int32, MountedRow] = Map([])
+) -> Unit {
+  // New rows read the current values when they mount. Only revisit the
+  // committed window when its data, selection or styles change.
+  let sc = list.owner()
+  let scene = list.node().scene()
+  fn slots(row : @engine.StableId) -> Array[@engine.StableId] {
+    guard scene.children_ids(row) is [inner] else { return [] }
+    scene.children_ids(inner)
+  }
   sc.effect(() => {
     let src = source.get()
-    for idx, row in mounted {
+    for_mounted_row(list, (idx, row) => {
+      let ids = slots(row)
+      guard ids.length() == tpl.slots.length() else { return }
       for i, slot in tpl.slots {
-        scene.set_text(row.slots[i], slot_text(src, idx, slot)) |> ignore
+        scene.set_text(ids[i], slot_text(src, idx, slot)) |> ignore
       }
-    }
+    })
   })
   sc.effect(() => {
     let normal = self.style_or_default(tpl.style_id).paint
@@ -952,27 +965,26 @@ fn RuntimeHost::bind_mounted_rows(
       self.style_or_default(tpl.selected_style_id).paint
     }
     let src = if key.is_empty() { source.peek() } else { source.get() }
-    for idx, row in mounted {
+    for_mounted_row(list, (idx, row) => {
       let paint = if row_style_id(tpl, src, idx, key) == tpl.style_id {
         normal
       } else {
         highlight
       }
-      scene.set_paint(row.id, paint) |> ignore
-    }
+      scene.set_paint(row, paint) |> ignore
+    })
   })
   for i, slot in tpl.slots {
     sc.effect(() => {
       let spec = self.style_or_default(slot.style_id)
-      for _, row in mounted {
-        let id = row.slots[i]
+      for_mounted_row(list, (_, row) => {
+        guard slots(row).get(i) is Some(id) else { return }
         scene.set_layout(id, spec.layout) |> ignore
         scene.set_paint(id, spec.paint) |> ignore
         scene.set_text_style(id, spec.text) |> ignore
-      }
+      })
     })
   }
-  mounted
 }
 
 ///|
@@ -987,7 +999,6 @@ fn RuntimeHost::render_row(
   source : @signal.Signal[RowSource],
   selected : @signal.Signal[String],
   action_id : Int32,
-  mounted : Map[Int32, MountedRow],
 ) -> Unit {
   let scene = row.scene()
   let src = source.peek()
@@ -995,7 +1006,6 @@ fn RuntimeHost::render_row(
   if self.style(style_id) is Some({ paint: Some(paint), .. }) {
     scene.set_paint(row.id(), Some(paint)) |> ignore
   }
-  let slots = Array(capacity=tpl.slots.length())
   let row_key_base = row.key()
   let inner = @signal.NodeHandle::box(
     rsc,
@@ -1021,11 +1031,8 @@ fn RuntimeHost::render_row(
       layout=spec.layout,
       paint?=spec.paint,
     )
-    slots.push(t.id())
     inner.append(t) |> ignore
   }
-  mounted[idx] = { id: row.id(), slots, }
-  rsc.on_cleanup(() => mounted.remove(idx))
   if action_id > 0 {
     self.driver.register_action(row, action_id, payload=() => {
       row_key(source.get(), idx)
@@ -1069,13 +1076,6 @@ pub fn RuntimeHost::nb_rt_mount_vlist(
   } else {
     -1
   }
-  let mounted = self.bind_mounted_rows(
-    sc,
-    pr.node.scene(),
-    tpl,
-    source,
-    selected,
-  )
   let list = @signal.mount_virtual_list(
     sc,
     pr.node,
@@ -1084,9 +1084,10 @@ pub fn RuntimeHost::nb_rt_mount_vlist(
     viewport_h~,
     () => row_count(source.get()),
     (rsc, row, idx) => {
-      self.render_row(rsc, row, idx, tpl, source, selected, action_id, mounted)
+      self.render_row(rsc, row, idx, tpl, source, selected, action_id)
     },
   )
+  self.bind_mounted_rows(list, tpl, source, selected)
   self.driver.track_virtual_list(list)
   // The list container takes focus for its rows: a click on a row focuses
   // it, and Up/Down then move the cursor.

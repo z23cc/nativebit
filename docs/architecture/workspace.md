@@ -39,9 +39,16 @@
 ```sh
 python3 -B scripts/check_package_boundaries.py
 python3 -B scripts/check_js_runtime_isolation.py
+python3 -B scripts/test_package_boundaries.py
 moon check --target all --deny-warn
 moon test --target all tests/replay tests/regression
 moon test --target all -p z23cc/nativebit
 ```
 
-新增模块时同步修改工作区、模块清单和 [模块映射](../../scripts/repo_layout.py)。边界检查同时检查测试导入。生成物按完整包名放在工作区的 `_build` 下，构建工具优先读取 `moon build --output-json`，需要从源码目录换算包名时使用 `package_id`。平台链接、四后端测试和模板验收见 [构建命令](../../README.mbt.md#commands)。
+新增模块时同步修改工作区、模块清单和 [模块映射](../../scripts/repo_layout.py)。新增 SDK 包时按以下规则选择位置和检查范围。
+
+- 跨平台代码放在 `packages/nativebit` 下，并把包路径加入 [`PURE_PACKAGES`](../../scripts/check_core_semantic_purity.py)。这份清单同时决定 CI 测试范围和依赖检查范围。其中每个包的本地依赖也必须在清单内，且不能用 `supported_targets` 跳过某个后端。
+- 平台专用绑定放在 `packages/nativebit/platform` 下。共享层需要宿主能力时，在共享层定义接口，由宿主提供实现。
+- 模块边界检查包括黑盒和白盒测试导入。QuickJS 隔离检查只沿生产导入追踪依赖，另行检查 `libnb_qjs.a` 的链接声明。修改导入解析或依赖规则后，运行上面的三个 Python 命令。
+
+生成物按完整包名放在工作区的 `_build` 下，构建工具优先读取 `moon build --output-json`，需要从源码目录换算包名时使用 `package_id`。平台链接、四后端测试和模板验收见 [构建命令](../../README.mbt.md#commands)。本轮的检查结果和待办见 [工作区审计记录](workspace-audit.md)。

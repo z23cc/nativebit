@@ -16,13 +16,12 @@ Pure standard library; reads manifests only, builds nothing.
 from __future__ import annotations
 
 import pathlib
-import re
 import sys
 
-from repo_layout import SDK, package_source
+from moon_manifest import extract_imports, strip_comments
+from repo_layout import MODULES, SDK, package_source
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-MODULE = "z23cc/nativebit"
 
 # The artifacts with a zero-JS budget, and the shared layers under them.
 ROOTS = (
@@ -67,54 +66,10 @@ ROOTS = (
     "apps/studio",
 )
 
-FORBIDDEN_PREFIX = f"{MODULE}_runtime"
+FORBIDDEN_PREFIX = MODULES["packages/runtime"]
 ARCHIVE = "libnb_qjs.a"
 # The executables that opt in to QuickJS and so link the archive themselves.
 ARCHIVE_LINKERS = ("bench/bench_gate/moon.pkg",)
-
-
-def strip_comments(text: str) -> str:
-    out = []
-    in_str = False
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if in_str:
-            out.append(ch)
-            if ch == "\\" and i + 1 < len(text):
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if ch == '"':
-                in_str = False
-        elif ch == '"':
-            in_str = True
-            out.append(ch)
-        elif text.startswith("//", i):
-            while i < len(text) and text[i] != "\n":
-                i += 1
-            continue
-        else:
-            out.append(ch)
-        i += 1
-    return "".join(out)
-
-
-IMPORT_BLOCK = re.compile(r'\bimport\s*\{(?P<body>[^}]*)\}(?P<tail>\s*for\s+"(?P<kind>[^"]+)")?')
-STRING = re.compile(r'"([^"]+)"')
-
-
-def production_imports(pkg_dir: pathlib.Path) -> set[str]:
-    manifest = pkg_dir / "moon.pkg"
-    if not manifest.is_file():
-        return set()
-    text = strip_comments(manifest.read_text(encoding="utf-8"))
-    out: set[str] = set()
-    for m in IMPORT_BLOCK.finditer(text):
-        if m.group("kind"):  # `for "test"` / `for "wbtest"`
-            continue
-        out.update(STRING.findall(m.group("body")))
-    return out
 
 
 def package_dir(import_path: str) -> pathlib.Path | None:
@@ -133,8 +88,12 @@ def main() -> int:
         queue = [root]
         while queue:
             rel = queue.pop()
-            for imp in sorted(production_imports(REPO_ROOT / rel)):
-                if imp.startswith(FORBIDDEN_PREFIX):
+            manifest = REPO_ROOT / rel / "moon.pkg"
+            if not manifest.is_file():
+                errors.append(f"{root} reaches missing manifest {rel}/moon.pkg")
+                continue
+            for imp in sorted(extract_imports(manifest, production_only=True)):
+                if imp == FORBIDDEN_PREFIX or imp.startswith(FORBIDDEN_PREFIX + "/"):
                     chain = [imp, rel]
                     cur = seen[rel]
                     while cur is not None:

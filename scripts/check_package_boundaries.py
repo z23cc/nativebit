@@ -2,118 +2,27 @@
 import os, pathlib, re, sys
 
 from check_core_semantic_purity import PURE_PACKAGES
-from repo_layout import LOCAL_DEPS, MODULES, SDK, source_root
-
-def strip_comments_preserve_strings(text: str) -> str:
-    out = []
-    i = 0
-    n = len(text)
-    in_str = False
-    while i < n:
-        ch = text[i]
-        if in_str:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if ch == '"':
-                in_str = False
-            i += 1
-            continue
-        if ch == '"':
-            in_str = True
-            out.append(ch)
-            i += 1
-        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
-            i += 2
-            while i < n and text[i] != "\n":
-                i += 1
-        else:
-            out.append(ch)
-            i += 1
-    return "".join(out)
+from moon_manifest import extract_imports, strip_comments
+from repo_layout import LOCAL_DEPS, MODULES, SDK, package_source, source_root
 
 forbidden_native_keys = ("native-stub", "cc-link-flags", "cc-flags", "stub-cc-flags")
-pure_manifests = [
-    (pathlib.Path(pkg) / "moon.pkg").as_posix()
-    for pkg in (*PURE_PACKAGES, "examples/web_preview")
-]
-
-for path in pure_manifests:
-    cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
+shared = set(PURE_PACKAGES)
+for package in (*PURE_PACKAGES, "examples/web_preview"):
+    path = pathlib.Path(package) / "moon.pkg"
+    cleaned = strip_comments(path.read_text(encoding="utf-8"))
+    if package in shared and re.search(r'(^|[\s{,"])supported_targets([\s":=}]|$)', cleaned):
+        sys.exit(f"FORBIDDEN supported_targets restriction in {path} (must compile on all 4 targets)")
     for key in forbidden_native_keys:
         if re.search(rf'(^|[\s{{,"]){re.escape(key)}([\s":=}}]|$)', cleaned):
             sys.exit(f"FORBIDDEN native key '{key}' found in {path}")
 
-def extract_imports(
-    path: str,
-    *,
-    wbtest_only: tuple[str, ...] = (),
-) -> set[str]:
-    cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
-    out = set()
-    i = 0
-    n = len(cleaned)
-    while i < n:
-        # Skip top-level strings outside import blocks
-        if cleaned[i] == '"':
-            i += 1
-            while i < n:
-                if cleaned[i] == "\\" and i + 1 < n:
-                    i += 2
-                    continue
-                if cleaned[i] == '"':
-                    i += 1
-                    break
-                i += 1
-            continue
-        # Match keyword `import` at identifier boundary followed by `{`
-        if cleaned.startswith("import", i):
-            prev_ok = (i == 0) or not (cleaned[i - 1].isalnum() or cleaned[i - 1] == "_")
-            j = i + 6
-            next_ok = (j >= n) or not (cleaned[j].isalnum() or cleaned[j] == "_")
-            if prev_ok and next_ok:
-                while j < n and cleaned[j].isspace():
-                    j += 1
-                if j < n and cleaned[j] == "{":
-                    block = set()
-                    depth = 1
-                    j += 1
-                    while j < n and depth > 0:
-                        c = cleaned[j]
-                        if c == '"':
-                            j += 1
-                            buf = []
-                            while j < n:
-                                if cleaned[j] == "\\" and j + 1 < n:
-                                    buf.append(cleaned[j : j + 2])
-                                    j += 2
-                                    continue
-                                if cleaned[j] == '"':
-                                    block.add("".join(buf))
-                                    j += 1
-                                    break
-                                buf.append(cleaned[j])
-                                j += 1
-                            continue
-                        elif c == "{":
-                            depth += 1
-                        elif c == "}":
-                            depth -= 1
-                        j += 1
-                    if re.match(r'\s*for\s+"wbtest"', cleaned[j:]):
-                        block.difference_update(wbtest_only)
-                    out.update(block)
-                    i = j
-                    continue
-        i += 1
-    return out
-
-for path in pure_manifests:
+    # Every local dependency must also run in the four-backend suite.
     for imp in extract_imports(path):
         if imp.startswith("z23cc/nativebit/platform/"):
             sys.exit(f"FORBIDDEN platform import '{imp}' in {path}")
+        target = package_source(imp)
+        if target is not None and target.as_posix() not in shared:
+            sys.exit(f"{path} depends on {target.as_posix()} outside the four-backend package list")
 
 wp_imports = extract_imports("examples/web_preview/moon.pkg")
 wp_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine"}
@@ -161,13 +70,13 @@ retired = {
 }
 # Keep the checkout graph explicit, including dependencies used only by tests.
 members = {("." if root == SDK else root): root for root in MODULES}
-workspace = strip_comments_preserve_strings(pathlib.Path("moon.work").read_text(encoding="utf-8"))
+workspace = strip_comments(pathlib.Path("moon.work").read_text(encoding="utf-8"))
 if set(re.findall(r'"([^"]+)"', workspace)) != set(members):
     sys.exit("moon.work members differ from scripts/repo_layout.py")
 local_imports = {}
 for member, source in members.items():
     path = pathlib.Path(member) / "moon.mod"
-    text = strip_comments_preserve_strings(path.read_text(encoding="utf-8"))
+    text = strip_comments(path.read_text(encoding="utf-8"))
     name = re.search(r'(?m)^name\s*=\s*"([^"]+)"', text)
     source_dir = re.search(r'(?m)^source\s*=\s*"([^"]+)"', text)
     actual_root = path.parent / (source_dir[1] if source_dir else ".")
@@ -186,6 +95,11 @@ for root, dirs, files in os.walk("."):
         manifest = pathlib.Path(root) / name
         imports = extract_imports(str(manifest))
         if name == "moon.pkg":
+            package = manifest.parent.as_posix()
+            if (manifest.parent.is_relative_to(SDK)
+                    and not manifest.parent.is_relative_to(SDK + "/platform")
+                    and package not in shared):
+                sys.exit(f"{package} missing from the four-backend package list")
             allowed = local_imports[source_root(manifest.parent)]
             unexpected = {
                 module for module in MODULES.values() if module not in allowed
@@ -201,6 +115,12 @@ web_core_imports = extract_imports("packages/nativebit/platform/web_core/moon.pk
 web_core_allowed = {MODULE, f"{MODULE}/engine", f"{MODULE}/host"}
 if web_core_imports - web_core_allowed:
     sys.exit(f"packages/nativebit/platform/web_core/moon.pkg has unexpected imports: {sorted(web_core_imports - web_core_allowed)}")
+
+widget_path = f"{SDK}/widgets/moon.pkg"
+widget_deps = {MODULE, f"{MODULE}/engine", f"{MODULE}/signal"}
+for imp in extract_imports(widget_path):
+    if package_source(imp) is not None and imp not in widget_deps:
+        sys.exit(f"{widget_path} imports unexpected layer {imp}")
 
 dock_imports = extract_imports("packages/nativebit/dock/signal/moon.pkg")
 dock_allowed = {MODULE, f"{MODULE}/engine", f"{MODULE}/signal", f"{MODULE}/widgets", f"{MODULE}/dock/layout"}
@@ -227,14 +147,6 @@ if not menu_codec_imports or (menu_codec_imports - menu_codec_allowed):
 task_imports = extract_imports("packages/nativebit/task/moon.pkg")
 if task_imports:
     sys.exit(f"packages/nativebit/task/moon.pkg must have no imports, found {sorted(task_imports)}")
-
-for path in ("packages/nativebit/signal/moon.pkg", "packages/nativebit/signal_work/moon.pkg", "packages/nativebit/runtime_abi/moon.pkg",
-             "packages/nativebit/signal_host/moon.pkg", "packages/nativebit/signal_desktop/moon.pkg", "packages/nativebit/signal_persist/moon.pkg", "packages/nativebit/signal_inspector/moon.pkg",
-             "packages/nativebit/signal_replay/moon.pkg", "examples/signal_min/moon.pkg", "packages/nativebit/host/moon.pkg",
-             "packages/nativebit/host/dialog_codec/moon.pkg", "packages/nativebit/host/menu_codec/moon.pkg", "packages/nativebit/task/moon.pkg"):
-    cleaned = strip_comments_preserve_strings(pathlib.Path(path).read_text(encoding="utf-8"))
-    if re.search(r'(^|[\s{,"])supported_targets([\s":=}]|$)', cleaned):
-        sys.exit(f"FORBIDDEN supported_targets restriction in {path} (must compile on all 4 targets)")
 
 for imp in extract_imports("packages/nativebit/engine/moon.pkg"):
     if "json" in imp or imp in retired or "async" in imp:

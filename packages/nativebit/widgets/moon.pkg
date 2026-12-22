@@ -1,6 +1,4 @@
-// Themed controls on the Signal frontend: the `base/` set the Gallery and the stage 2 apps use,
-// built straight on `NodeHandle` and `SceneDriver`. Never imports `element`, `base`, `headless`
-// or `runtime_abi`; state lives in the caller's Signals and reaches a control as a closure.
+// Widgets bind to Signal controls. Application state stays with the caller.
 import {
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",

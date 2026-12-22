@@ -1,9 +1,3 @@
-// Fine-grained reactive frontend over the unified retained `engine::Scene`.
-//
-// Strictly additive: nothing under the root package, `engine/`, `element/`,
-// `base/` or `examples/` imports this package, so no existing Elm path, test or
-// size gate can observe it.
-//
 // The frontend depends on the retained engine and shared host protocol.
 import {
   "z23cc/nativebit" @nb,
